@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"encoding/json"
 	"fmt"
 	"kong/internal/client/agentchat"
@@ -14,47 +15,47 @@ import (
 )
 
 func TestAgentTurnCanForkExcludesOnlyActiveTurn(t *testing.T) {
-	sv := &agentSessionView{SessionCore: agentchat.SessionCore{Status: "running", ActiveTurnID: "turn-active"}}
+	sv := &chat.SessionView{SessionCore: agentchat.SessionCore{Status: "running", ActiveTurnID: "turn-active"}}
 	cases := []struct {
 		name string
-		sv   *agentSessionView
-		item *agentRenderItem
+		sv   *chat.SessionView
+		item *chat.AgentRenderItem
 		want bool
 	}{
 		{
 			name: "completed historical turn",
 			sv:   sv,
-			item: &agentRenderItem{TurnID: "turn-done", Status: "completed", Completed: true},
+			item: &chat.AgentRenderItem{TurnID: "turn-done", Status: "completed", Completed: true},
 			want: true,
 		},
 		{
 			name: "active turn",
 			sv:   sv,
-			item: &agentRenderItem{TurnID: "turn-active", Status: "completed", Completed: true},
+			item: &chat.AgentRenderItem{TurnID: "turn-active", Status: "completed", Completed: true},
 			want: false,
 		},
 		{
 			name: "running item",
 			sv:   sv,
-			item: &agentRenderItem{TurnID: "turn-done", Status: "running"},
+			item: &chat.AgentRenderItem{TurnID: "turn-done", Status: "running"},
 			want: false,
 		},
 		{
 			name: "missing turn id",
 			sv:   sv,
-			item: &agentRenderItem{Status: "completed", Completed: true},
+			item: &chat.AgentRenderItem{Status: "completed", Completed: true},
 			want: false,
 		},
 		{
 			name: "nil view",
 			sv:   nil,
-			item: &agentRenderItem{TurnID: "turn-done", Status: "completed", Completed: true},
+			item: &chat.AgentRenderItem{TurnID: "turn-done", Status: "completed", Completed: true},
 			want: false,
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := agentTurnCanFork(tc.sv, tc.item); got != tc.want {
+			if got := chat.AgentTurnCanFork(tc.sv, tc.item); got != tc.want {
 				t.Fatalf("agentTurnCanFork() = %v, want %v", got, tc.want)
 			}
 		})
@@ -94,7 +95,7 @@ func TestAgentRunningSessionKeepsForkOnCompletedTurns(t *testing.T) {
 		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, true, nil
 	})
 	tx := a.msg()
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	if sv == nil {
 		t.Fatal("missing session view")
 	}
@@ -103,12 +104,12 @@ func TestAgentRunningSessionKeepsForkOnCompletedTurns(t *testing.T) {
 	for i := 1; i <= 3; i++ {
 		turnID := fmt.Sprintf("turn-%d", i)
 		sv.Items = append(sv.Items,
-			&agentRenderItem{
+			&chat.AgentRenderItem{
 				ID: fmt.Sprintf("u-%d", i), TurnID: turnID, Kind: "user",
 				Text: fmt.Sprintf("Question %d", i), Status: "completed", Completed: true,
 				SentAtMs: now + int64(i*1000),
 			},
-			&agentRenderItem{
+			&chat.AgentRenderItem{
 				ID: fmt.Sprintf("a-%d", i), TurnID: turnID, Kind: "assistant", Phase: "final_answer",
 				Text: fmt.Sprintf("Answer %d", i), Status: "completed", Completed: true,
 				StartedAtMs: now + int64(i*1000), CompletedAtMs: now + int64(i*1000+500),

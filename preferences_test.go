@@ -452,7 +452,7 @@ func TestRemoteDeviceModelCatalogsRecoverFromFailureAndRestoreCrossDeviceSelecti
 	// 2. Custom Claude favorite is NOT prematurely hidden on remote server while Probed==false.
 	//    Calling favoriteComposerModelRows also triggers the first (failing) cli.runtime.list probe.
 	a.settingsCtrl().ApplyClaudeStatus(remoteNodeID, agentproto.ClaudeStatus{Installed: true, Probed: false})
-	favs := a.favoriteComposerModelRows(a.msg(), remoteNodeID, true, agentproto.EngineCodex)
+	favs := a.chatCtrl().FavoriteComposerModelRows(a.msg(), remoteNodeID, true, agentproto.EngineCodex)
 	foundCustomClaude := false
 	for _, r := range favs {
 		if r.Engine == agentproto.EngineClaude && r.Value == "codemaker/deepseek-flash[1m]" {
@@ -469,12 +469,12 @@ func TestRemoteDeviceModelCatalogsRecoverFromFailureAndRestoreCrossDeviceSelecti
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		a.gwMgr().EnsureExtCLIMaps()
-		if extListAttempts.Load() >= 1 && !a.agent.binExtB.ExtBinariesServerLoading[remoteNodeID] {
+		if extListAttempts.Load() >= 1 && !a.chatCtrl().State.BinExtB.ExtBinariesServerLoading[remoteNodeID] {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if a.agent.binExtB.ExtBinariesServerLoaded[remoteNodeID] {
+	if a.chatCtrl().State.BinExtB.ExtBinariesServerLoaded[remoteNodeID] {
 		t.Fatal("failed cli.runtime.list must NOT mark extBinariesServerLoaded=true")
 	}
 
@@ -483,30 +483,30 @@ func TestRemoteDeviceModelCatalogsRecoverFromFailureAndRestoreCrossDeviceSelecti
 	//    - cli.runtime.list retries (attempt #2) and succeeds.
 	//    - Antigravity fails its first models.refresh, then retrying via scope switch recovers.
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-	a.agentSelectProjectForPane(blkID, remoteProjID)
+	a.chatCtrl().AgentSelectProjectForPane(blkID, remoteProjID)
 
 	if cxMods := a.settingsCtrl().CodexModelsForServer(remoteNodeID); len(cxMods) != 1 || cxMods[0].Model != "gpt-remote-only" {
 		t.Fatalf("expected remote codex models loaded on project select, got %+v", cxMods)
 	}
 	// Remote Codex validation uses the remote node's catalog (not local daemon).
-	if got := a.agentValidComposerModelForServer(remoteNodeID, "gpt-remote-only"); got != "gpt-remote-only" {
+	if got := a.chatCtrl().AgentValidComposerModelForServer(remoteNodeID, "gpt-remote-only"); got != "gpt-remote-only" {
 		t.Fatalf("expected remote Codex model validation to keep gpt-remote-only, got %q", got)
 	}
 
 	deadline = time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		a.gwMgr().EnsureExtCLIMaps()
-		if a.agent.binExtB.ExtBinariesServerLoaded[remoteNodeID] {
+		if a.chatCtrl().State.BinExtB.ExtBinariesServerLoaded[remoteNodeID] {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if !a.agent.binExtB.ExtBinariesServerLoaded[remoteNodeID] || !a.agent.binExtB.ExtBinariesByServer[remoteNodeID][agentproto.EngineCursor].Installed {
-		t.Fatalf("expected cli.runtime.list retry on project select to succeed, loaded=%v map=%+v", a.agent.binExtB.ExtBinariesServerLoaded[remoteNodeID], a.agent.binExtB.ExtBinariesByServer[remoteNodeID])
+	if !a.chatCtrl().State.BinExtB.ExtBinariesServerLoaded[remoteNodeID] || !a.chatCtrl().State.BinExtB.ExtBinariesByServer[remoteNodeID][agentproto.EngineCursor].Installed {
+		t.Fatalf("expected cli.runtime.list retry on project select to succeed, loaded=%v map=%+v", a.chatCtrl().State.BinExtB.ExtBinariesServerLoaded[remoteNodeID], a.chatCtrl().State.BinExtB.ExtBinariesByServer[remoteNodeID])
 	}
 
 	// Retry Antigravity via scope switch -> second attempt succeeds!
-	a.ensureModelCatalogForScopeAsync(remoteNodeID, agentproto.EngineAntigravity)
+	a.chatCtrl().EnsureModelCatalogForScopeAsync(remoteNodeID, agentproto.EngineAntigravity)
 	if agyMods := a.settingsCtrl().AntigravityModelsForServer(remoteNodeID); len(agyMods) != 1 || agyMods[0].Model != "gemini-4-neon" {
 		t.Fatalf("expected Antigravity retry after transient refresh failure to populate models, got %+v (attempts=%d)", agyMods, agyRefreshAttempts.Load())
 	}

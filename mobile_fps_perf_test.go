@@ -3,6 +3,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"fmt"
 	"kong/internal/agentproto"
 	"os"
@@ -19,7 +20,7 @@ import (
 	"kong/internal/ui/kit"
 )
 
-func seedMobileFPSApp(tb testing.TB, numSessions int, numTurns int, material int) (*app, agentproto.Project, agentproto.Session, *UIBlock, *agentSessionView) {
+func seedMobileFPSApp(tb testing.TB, numSessions int, numTurns int, material int) (*app, agentproto.Project, agentproto.Session, *UIBlock, *chat.SessionView) {
 	tb.Helper()
 	a := newApp()
 	a.prefs.Interface.Language = "en"
@@ -67,17 +68,17 @@ func seedMobileFPSApp(tb testing.TB, numSessions int, numTurns int, material int
 			}
 		}
 	}
-	a.applyAgentIndex(lastSnap)
+	a.chatCtrl().ApplyAgentIndex(lastSnap)
 
 	wl := a.wsCtrl().EnsureLayout()
 	blk := wl.Blocks[wl.ActiveWindow().FocusedBlockID]
 	blk.ProjectID = firstProj.ID
-	a.switchBlockSession(blk, firstSess.ID)
+	a.chatCtrl().SwitchBlockSession(blk, firstSess.ID)
 
-	sv := a.agent.ensureSessionView(firstSess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(firstSess.ID)
 	sv.Hydration.Hydrated = true
 	now := time.Now()
-	var items []*agentRenderItem
+	var items []*chat.AgentRenderItem
 	for i := 0; i < numTurns; i++ {
 		tid := fmt.Sprintf("fps-t%d", i)
 		uText := fmt.Sprintf("Turn %02d: Analyze mobile scrolling FPS, list virtualization, clip mask overhead, and frame pacing on iPhone 16 Pro.", i+1)
@@ -91,19 +92,19 @@ func seedMobileFPSApp(tb testing.TB, numSessions int, numTurns int, material int
 			aText += "- Measured per-frame build, layout, and paint latency.\n- Eliminated CPU clip-mask software rasterization on scroll containers.\n- Deferred offscreen row builds and context menus."
 		}
 		items = append(items,
-			&agentRenderItem{
+			&chat.AgentRenderItem{
 				ID: fmt.Sprintf("fps-u%d", i), TurnID: tid, Kind: "user",
 				Completed: true, Status: "completed",
 				SentAtMs: now.Add(-time.Duration(numTurns-i) * time.Minute).UnixMilli(),
 				Text:     uText,
 			},
-			&agentRenderItem{
+			&chat.AgentRenderItem{
 				ID: fmt.Sprintf("fps-c%d", i), TurnID: tid, Kind: "command",
 				Completed: true, Status: "completed",
 				Command: "go test -bench=BenchmarkMobile -benchmem .",
 				Output:  "BenchmarkMobileSessionListScroll-10   100   12500000 ns/op\nPASS\nok  kong  1.42s",
 			},
-			&agentRenderItem{
+			&chat.AgentRenderItem{
 				ID: fmt.Sprintf("fps-a%d", i), TurnID: tid, Kind: "assistant",
 				Phase: "final_answer", Completed: true, Status: "completed",
 				Text: aText,
@@ -113,8 +114,8 @@ func seedMobileFPSApp(tb testing.TB, numSessions int, numTurns int, material int
 	sv.Items = items
 	sv.LatestTurnID = fmt.Sprintf("fps-t%d", numTurns-1)
 	sv.ContentSeq++
-	pv := a.agent.ensurePaneView(blk.ID)
-	pv.creating.pinnedBottom = true
+	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
+	pv.Creating.PinnedBottom = true
 	return a, firstProj, firstSess, blk, sv
 }
 
@@ -133,14 +134,14 @@ func BenchmarkMobileSessionListScroll(b *testing.B) {
 	a, _, _, _, _ := seedMobileFPSApp(b, 120, 4, 0)
 	a.wsCtrl().NavA.PhoneOnSessionList = true
 	tt := newMobileFPSTester(a)
-	maxY := a.agent.sidebarShelves.SidebarListScroll.MaxY
+	maxY := a.chatCtrl().State.SidebarShelves.SidebarListScroll.MaxY
 	if maxY < 200 {
 		b.Fatalf("expected scrollable session list, got maxY=%.1f", maxY)
 	}
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		a.agent.sidebarShelves.SidebarListScroll.Y = float32((i*37)%int(maxY-40)) + 20
+		a.chatCtrl().State.SidebarShelves.SidebarListScroll.Y = float32((i*37)%int(maxY-40)) + 20
 		tt.Advance(8 * time.Millisecond)
 		tt.Frame()
 	}
@@ -150,16 +151,16 @@ func BenchmarkMobileChatTimelineScroll20Turns(b *testing.B) {
 	a, _, _, blk, _ := seedMobileFPSApp(b, 10, 20, 0)
 	a.wsCtrl().NavA.PhoneOnSessionList = false
 	tt := newMobileFPSTester(a)
-	pv := a.agent.ensurePaneView(blk.ID)
-	pv.creating.pinnedBottom = false
-	maxY := pv.scroll.MaxY
+	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
+	pv.Creating.PinnedBottom = false
+	maxY := pv.Scroll.MaxY
 	if maxY < 400 {
 		b.Fatalf("expected scrollable 20-turn chat, got maxY=%.1f", maxY)
 	}
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		pv.scroll.Y = float32((i*53)%int(maxY-40)) + 20
+		pv.Scroll.Y = float32((i*53)%int(maxY-40)) + 20
 		tt.Advance(8 * time.Millisecond)
 		tt.Frame()
 	}
@@ -169,16 +170,16 @@ func BenchmarkMobileChatTimelineScroll40Turns(b *testing.B) {
 	a, _, _, blk, _ := seedMobileFPSApp(b, 10, 40, 0)
 	a.wsCtrl().NavA.PhoneOnSessionList = false
 	tt := newMobileFPSTester(a)
-	pv := a.agent.ensurePaneView(blk.ID)
-	pv.creating.pinnedBottom = false
-	maxY := pv.scroll.MaxY
+	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
+	pv.Creating.PinnedBottom = false
+	maxY := pv.Scroll.MaxY
 	if maxY < 400 {
 		b.Fatalf("expected scrollable 40-turn chat, got maxY=%.1f", maxY)
 	}
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		pv.scroll.Y = float32((i*67)%int(maxY-40)) + 20
+		pv.Scroll.Y = float32((i*67)%int(maxY-40)) + 20
 		tt.Advance(8 * time.Millisecond)
 		tt.Frame()
 	}
@@ -191,16 +192,16 @@ func BenchmarkMobileChatTimelineScroll40TurnsClassic(b *testing.B) {
 	// Advance 2 extra frames so offscreen user-message measurements settle.
 	tt.Frame()
 	tt.Frame()
-	pv := a.agent.ensurePaneView(blk.ID)
-	pv.creating.pinnedBottom = false
-	maxY := pv.scroll.MaxY
+	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
+	pv.Creating.PinnedBottom = false
+	maxY := pv.Scroll.MaxY
 	if maxY < 400 {
 		b.Fatalf("expected scrollable 40-turn chat, got maxY=%.1f", maxY)
 	}
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		pv.scroll.Y = float32((i*67)%int(maxY-40)) + 20
+		pv.Scroll.Y = float32((i*67)%int(maxY-40)) + 20
 		tt.Advance(8 * time.Millisecond)
 		tt.Frame()
 	}
@@ -215,14 +216,14 @@ func BenchmarkMobileQuickPaletteScroll(b *testing.B) {
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
 	}
-	maxY := a.agent.paletteNav.PaletteScroll.MaxY
+	maxY := a.chatCtrl().State.PaletteNav.PaletteScroll.MaxY
 	if maxY < 200 {
 		b.Fatalf("expected scrollable quick palette, got maxY=%.1f", maxY)
 	}
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		a.agent.paletteNav.PaletteScroll.Y = float32((i*41)%int(maxY-40)) + 20
+		a.chatCtrl().State.PaletteNav.PaletteScroll.Y = float32((i*41)%int(maxY-40)) + 20
 		tt.Advance(8 * time.Millisecond)
 		tt.Frame()
 	}
@@ -355,7 +356,7 @@ func TestMobileSessionListVirtualScrollAndTap(t *testing.T) {
 		return n, first
 	}
 
-	maxY := a.agent.sidebarShelves.SidebarListScroll.MaxY
+	maxY := a.chatCtrl().State.SidebarShelves.SidebarListScroll.MaxY
 	if maxY < 2000 {
 		t.Fatalf("expected 120-session list MaxY >= 2000, got %.1f", maxY)
 	}
@@ -365,7 +366,7 @@ func TestMobileSessionListVirtualScrollAndTap(t *testing.T) {
 		t.Fatalf("expected virtualized sidebar to mount 1..40 session rows, got %d", mountedTop)
 	}
 	// Scroll near bottom and verify bottom sessions mount cleanly without crashing.
-	a.agent.sidebarShelves.SidebarListScroll.Y = maxY - 20
+	a.chatCtrl().State.SidebarShelves.SidebarListScroll.Y = maxY - 20
 	tt.Advance(16 * time.Millisecond)
 	tt.Frame()
 	tt.Frame()
@@ -377,7 +378,7 @@ func TestMobileSessionListVirtualScrollAndTap(t *testing.T) {
 		t.Fatalf("expected scrolling to bottom to render different session rows than top (both %q)", firstTop)
 	}
 	// Scroll back to top and tap a session row to verify interaction still works.
-	a.agent.sidebarShelves.SidebarListScroll.Y = 0
+	a.chatCtrl().State.SidebarShelves.SidebarListScroll.Y = 0
 	tt.Advance(200 * time.Millisecond)
 	tt.Frame()
 	tt.Frame()
@@ -404,11 +405,11 @@ func TestMobileChatTimelineVirtualizationAndTrackScroll(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 
-	pv := a.agent.ensurePaneView(blk.ID)
-	if pv.scroll.MaxY < 600 {
-		t.Fatalf("expected scrollable 20-turn chat timeline, got maxY=%.1f", pv.scroll.MaxY)
+	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
+	if pv.Scroll.MaxY < 600 {
+		t.Fatalf("expected scrollable 20-turn chat timeline, got maxY=%.1f", pv.Scroll.MaxY)
 	}
-	if !pv.creating.pinnedBottom {
+	if !pv.Creating.PinnedBottom {
 		t.Fatalf("expected initial chat timeline to be pinned to bottom")
 	}
 	// Verify offscreen user messages were measured during build so virtualization settles.
@@ -416,41 +417,41 @@ func TestMobileChatTimelineVirtualizationAndTrackScroll(t *testing.T) {
 		t.Fatalf("expected offscreen user messages to be measured, got %d", len(sv.Disclosures.UserMsgMeasured))
 	}
 	// Verify TrackScroll unpins on upward wheel/trackpad scroll and does not snap back.
-	startY := pv.scroll.Y
+	startY := pv.Scroll.Y
 	for range 8 {
 		tt.Wheel(196, 360, 0, -120)
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
 	}
-	if pv.creating.pinnedBottom {
+	if pv.Creating.PinnedBottom {
 		t.Fatalf("expected upward wheel scroll to unpin pinnedBottom")
 	}
-	if pv.scroll.Y >= startY-40 {
-		t.Fatalf("expected upward wheel scroll to move Y up from %.1f, got %.1f", startY, pv.scroll.Y)
+	if pv.Scroll.Y >= startY-40 {
+		t.Fatalf("expected upward wheel scroll to move Y up from %.1f, got %.1f", startY, pv.Scroll.Y)
 	}
-	unpinnedY := pv.scroll.Y
+	unpinnedY := pv.Scroll.Y
 	// Idle frames must not force Y back to bottom.
 	for range 4 {
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
 	}
-	if pv.creating.pinnedBottom {
+	if pv.Creating.PinnedBottom {
 		t.Fatalf("expected chat timeline to stay unpinned during idle frames")
 	}
-	if pv.scroll.Y > unpinnedY+200 {
-		t.Fatalf("expected chat timeline not to snap back to bottom (was %.1f, now %.1f)", unpinnedY, pv.scroll.Y)
+	if pv.Scroll.Y > unpinnedY+200 {
+		t.Fatalf("expected chat timeline not to snap back to bottom (was %.1f, now %.1f)", unpinnedY, pv.Scroll.Y)
 	}
 	// Scrolling back to the bottom should re-pin pinnedBottom.
 	for range 30 {
 		tt.Wheel(196, 360, 0, 240)
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
-		if pv.creating.pinnedBottom {
+		if pv.Creating.PinnedBottom {
 			break
 		}
 	}
-	if !pv.creating.pinnedBottom {
-		t.Fatalf("expected scrolling back to bottom to re-pin pinnedBottom (Y=%.1f, MaxY=%.1f)", pv.scroll.Y, pv.scroll.MaxY)
+	if !pv.Creating.PinnedBottom {
+		t.Fatalf("expected scrolling back to bottom to re-pin pinnedBottom (Y=%.1f, MaxY=%.1f)", pv.Scroll.Y, pv.Scroll.MaxY)
 	}
 }
 
@@ -463,14 +464,14 @@ func TestMobileQuickPaletteVirtualScroll(t *testing.T) {
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
 	}
-	maxY := a.agent.paletteNav.PaletteScroll.MaxY
+	maxY := a.chatCtrl().State.PaletteNav.PaletteScroll.MaxY
 	if maxY < 1000 {
 		t.Fatalf("expected 120-session quick palette MaxY >= 1000, got %.1f", maxY)
 	}
-	a.agent.paletteNav.PaletteScroll.Y = maxY * 0.5
+	a.chatCtrl().State.PaletteNav.PaletteScroll.Y = maxY * 0.5
 	tt.Advance(16 * time.Millisecond)
 	tt.Frame()
-	if a.agent.paletteNav.PaletteCache.Sections == nil || len(a.agent.paletteNav.PaletteCache.Sections) == 0 {
+	if a.chatCtrl().State.PaletteNav.PaletteCache.Sections == nil || len(a.chatCtrl().State.PaletteNav.PaletteCache.Sections) == 0 {
 		t.Fatalf("expected quick palette sections cache to be populated")
 	}
 }

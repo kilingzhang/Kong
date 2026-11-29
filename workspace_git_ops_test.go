@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"context"
 
 	"kong/internal/kongd"
@@ -8,13 +9,13 @@ import (
 )
 
 func init() {
-	testLocalGitOps = &localGitTestOps{
-		summary:  kongd.GitSummary,
-		branches: kongd.GitBranches,
-		checkout: kongd.GitCheckout,
-		action: func(ctx context.Context, in kongrpc.FSGitActionInput) (kongrpc.FSGitActionOutput, error) {
+	chat.TestLocalGitOps = &chat.LocalGitTestOps{
+		Summary:  kongd.GitSummary,
+		Branches: kongd.GitBranches,
+		Checkout: kongd.GitCheckout,
+		Action: func(ctx context.Context, in kongrpc.FSGitActionInput) (kongrpc.FSGitActionOutput, error) {
 			return kongd.GitAction(ctx, in, nil)
 		},
-		diff: kongd.GitDiff,
+		Diff: kongd.GitDiff,
 	}
 }

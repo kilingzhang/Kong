@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"context"
 	"encoding/json"
 	"kong/internal/agentproto"
@@ -14,7 +15,7 @@ func TestAgentTurnStallBannerBadgeAndExtendRPC(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.agent.sidebarShelves.WorkingExpanded = true
+	a.chatCtrl().State.SidebarShelves.WorkingExpanded = true
 	gw := a.setTestAgentService(h.svc)
 	origFallback := gw.fallback
 
@@ -55,13 +56,13 @@ func TestAgentTurnStallBannerBadgeAndExtendRPC(t *testing.T) {
 	}
 
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(sess.ID)
-	a.applyAgentIndex(snap)
-	sv := a.agent.ensureSessionView(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
+	a.chatCtrl().ApplyAgentIndex(snap)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
 	sv.Status = "running"
 	sv.ActiveTurnID = "t-stall-1"
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u-1", TurnID: "t-stall-1", Kind: "user", Text: "run parser", Status: "completed", Completed: true},
 		{ID: "cmd-1", TurnID: "t-stall-1", Kind: "command", Command: "python3 parse.py", Status: "running"},
 	}
@@ -108,7 +109,7 @@ func TestAgentTurnStallBannerBadgeAndExtendRPC(t *testing.T) {
 			snap.Sessions[i].TurnStall = nil
 		}
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	a.invalidateAllWindows()
 	tt.Frame()
 	if tt.HasText("Keep waiting (+30m)") || tt.HasText("Stalled") {
@@ -125,7 +126,7 @@ func TestAgentTurnStallBannerBadgeAndExtendRPC(t *testing.T) {
 	}
 	sv.Status = "idle"
 	sv.ActiveTurnID = ""
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	a.invalidateAllWindows()
 	tt.Frame()
 	if !tt.HasText("1 background task · No output for 10m") || !tt.HasText("Waiting") {
@@ -142,7 +143,7 @@ func TestAgentTurnStallBannerBadgeAndExtendRPC(t *testing.T) {
 func TestAgentTurnStallReconcileSignatureAndFormatting(t *testing.T) {
 	a := newApp()
 	sessID := "s-reconcile-stall"
-	a.agent.index = agentproto.IndexSnapshot{
+	a.chatCtrl().State.Index = agentproto.IndexSnapshot{
 		Sessions: []agentproto.Session{{
 			ID:        sessID,
 			ProjectID: "p-1",
@@ -159,13 +160,13 @@ func TestAgentTurnStallReconcileSignatureAndFormatting(t *testing.T) {
 		CPUPercent:  0,
 	}
 	auth := agentproto.Session{ID: sessID, Status: "running", TurnStall: st1}
-	if !a.reconcileAgentSessionRuntimeStatus(sessID, auth) {
+	if !a.chatCtrl().ReconcileAgentSessionRuntimeStatus(sessID, auth) {
 		t.Fatal("expected reconcile to report dirty when TurnStall is set")
 	}
-	if cur, ok := a.agentFindSession(sessID); !ok || cur.TurnStall == nil || cur.TurnStall == st1 || *cur.TurnStall != *st1 {
+	if cur, ok := a.chatCtrl().AgentFindSession(sessID); !ok || cur.TurnStall == nil || cur.TurnStall == st1 || *cur.TurnStall != *st1 {
 		t.Fatalf("expected cloned TurnStall on session, got %+v", cur.TurnStall)
 	}
-	if a.reconcileAgentSessionRuntimeStatus(sessID, auth) {
+	if a.chatCtrl().ReconcileAgentSessionRuntimeStatus(sessID, auth) {
 		t.Fatal("expected identical TurnStall reconcile to report unchanged")
 	}
 	sigWarned := a.sidebarUI().BucketsSignature()
@@ -176,7 +177,7 @@ func TestAgentTurnStallReconcileSignatureAndFormatting(t *testing.T) {
 	st2 := *st1
 	st2.CPUPercent = 95
 	auth.TurnStall = &st2
-	if !a.reconcileAgentSessionRuntimeStatus(sessID, auth) {
+	if !a.chatCtrl().ReconcileAgentSessionRuntimeStatus(sessID, auth) {
 		t.Fatal("expected CPU bucket change to mark reconcile dirty")
 	}
 	if sigUpdated := a.sidebarUI().BucketsSignature(); sigUpdated == sigWarned {
@@ -184,17 +185,17 @@ func TestAgentTurnStallReconcileSignatureAndFormatting(t *testing.T) {
 	}
 
 	auth.TurnStall = nil
-	if !a.reconcileAgentSessionRuntimeStatus(sessID, auth) {
+	if !a.chatCtrl().ReconcileAgentSessionRuntimeStatus(sessID, auth) {
 		t.Fatal("expected clearing TurnStall to mark reconcile dirty")
 	}
-	if cur, _ := a.agentFindSession(sessID); cur.TurnStall != nil {
+	if cur, _ := a.chatCtrl().AgentFindSession(sessID); cur.TurnStall != nil {
 		t.Fatalf("expected TurnStall cleared, got %+v", cur.TurnStall)
 	}
 
 	a.prefs.Interface.Language = "en"
 	tx := a.msg()
 	now := time.UnixMilli(st1.SinceMs).Add(8*time.Minute + 5*time.Second)
-	if got := formatAgentTurnStallText(tx, now, &agentproto.SessionStallState{
+	if got := chat.FormatAgentTurnStallText(tx, now, &agentproto.SessionStallState{
 		Kind:        agentproto.StallKindIdleProcess,
 		SinceMs:     st1.SinceMs,
 		ProcessName: "node",
@@ -202,13 +203,13 @@ func TestAgentTurnStallReconcileSignatureAndFormatting(t *testing.T) {
 	}); got != "node (PID 4242) idle with no output for 8m" {
 		t.Fatalf("idle text = %q", got)
 	}
-	if got := formatAgentTurnStallText(tx, now, &agentproto.SessionStallState{
+	if got := chat.FormatAgentTurnStallText(tx, now, &agentproto.SessionStallState{
 		Kind:    agentproto.StallKindChannelSilent,
 		SinceMs: st1.SinceMs,
 	}); got != "No response from agent for 8m" {
 		t.Fatalf("channel silent text = %q", got)
 	}
-	if got := formatAgentTurnStallText(tx, now, &agentproto.SessionStallState{
+	if got := chat.FormatAgentTurnStallText(tx, now, &agentproto.SessionStallState{
 		Kind:    agentproto.StallKindSilentOutput,
 		SinceMs: st1.SinceMs,
 		Command: "cargo test",

@@ -7,7 +7,7 @@
 
 - **Native Sampler, Session Activity, FD Markers & Pressure Watcher**: [sampler.go](../../internal/resourcediag/sampler.go), [session_activity.go](../../internal/resourcediag/session_activity.go), [session_markers.go](../../internal/resourcediag/session_markers.go), [sampler_pressure_darwin.go](../../internal/resourcediag/sampler_pressure_darwin.go), [recorder.go](../../internal/resourcediag/recorder.go)
 - **Session Enforcement, Universal Turn Stall Detection & Recovery**: `internal/agentsvc/resource_protection*.go`, [turn_stall_monitor.go](../../internal/agentsvc/turn_stall_monitor.go), [turn_stall_policy.go](../../internal/agentsvc/turn_stall_policy.go)
-- **Timeline, Banners & Settings UI**: [agent_resource_diagnosis_timeline.go](../../agent_resource_diagnosis_timeline.go), [agent_timeline_steps_ui.go](../../agent_timeline_steps_ui.go), [resource_protection.go](../../internal/ui/settings/resource_protection.go)
+- **Timeline, Banners & Settings UI**: [resource_diagnosis_timeline.go](../../internal/ui/chat/resource_diagnosis_timeline.go), [timeline_steps_ui.go](../../internal/ui/chat/timeline_steps_ui.go), [resource_protection.go](../../internal/ui/settings/resource_protection.go)
 
 ## 2. Architecture & State Boundaries
 

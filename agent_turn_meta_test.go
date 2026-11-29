@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"fmt"
 	"image/png"
 	"kong/internal/agentproto"
@@ -29,7 +30,7 @@ func TestFormatAgentWorkDuration(t *testing.T) {
 		{5_430_000, "1h 30m"},
 	}
 	for _, tc := range cases {
-		if got := formatAgentWorkDuration(tc.ms); got != tc.want {
+		if got := chat.FormatAgentWorkDuration(tc.ms); got != tc.want {
 			t.Fatalf("formatCodexWorkDuration(%d) = %q, want %q", tc.ms, got, tc.want)
 		}
 	}
@@ -40,23 +41,23 @@ func TestFormatAgentSentTime(t *testing.T) {
 	today := time.Date(2026, 11, 16, 9, 5, 0, 0, time.Local)
 	earlier := time.Date(2026, 11, 2, 9, 5, 0, 0, time.Local)
 	lastYear := time.Date(2025, 12, 31, 23, 59, 0, 0, time.Local)
-	if got := formatAgentSentTime(today.UnixMilli(), now); got != "09:05" {
+	if got := chat.FormatAgentSentTime(today.UnixMilli(), now); got != "09:05" {
 		t.Fatalf("same-day time = %q, want 09:05", got)
 	}
-	if got := formatAgentSentTime(earlier.UnixMilli(), now); got != "11-02 09:05" {
+	if got := chat.FormatAgentSentTime(earlier.UnixMilli(), now); got != "11-02 09:05" {
 		t.Fatalf("same-year time = %q, want 11-02 09:05", got)
 	}
-	if got := formatAgentSentTime(lastYear.UnixMilli(), now); got != "2025-12-31 23:59" {
+	if got := chat.FormatAgentSentTime(lastYear.UnixMilli(), now); got != "2025-12-31 23:59" {
 		t.Fatalf("prior-year time = %q, want 2025-12-31 23:59", got)
 	}
-	if got := formatAgentSentTime(0, now); got != "" {
+	if got := chat.FormatAgentSentTime(0, now); got != "" {
 		t.Fatalf("missing time = %q, want empty", got)
 	}
 }
 
 func TestAgentTurnWorkedMsFor(t *testing.T) {
 	now := time.Now()
-	sv := &agentSessionView{
+	sv := &chat.SessionView{
 		SessionCore: agentchat.SessionCore{
 			Status:       "idle",
 			ActiveTurnID: "",
@@ -65,36 +66,36 @@ func TestAgentTurnWorkedMsFor(t *testing.T) {
 			},
 		},
 	}
-	item := &agentRenderItem{TurnID: "t1", SentAtMs: now.Add(-2 * time.Minute).UnixMilli()}
+	item := &chat.AgentRenderItem{TurnID: "t1", SentAtMs: now.Add(-2 * time.Minute).UnixMilli()}
 	if got, live := agentTurnWorkedMsFor(sv, item, now); got != 95_000 || live {
 		t.Fatalf("completed turn = (%d, %t), want (95000, false)", got, live)
 	}
 
 	sv.Status = "running"
 	sv.ActiveTurnID = "t2"
-	running := &agentRenderItem{TurnID: "t2", SentAtMs: now.Add(-3 * time.Second).UnixMilli()}
+	running := &chat.AgentRenderItem{TurnID: "t2", SentAtMs: now.Add(-3 * time.Second).UnixMilli()}
 	if got, live := agentTurnWorkedMsFor(sv, running, now); got < 2_500 || got > 3_500 || !live {
 		t.Fatalf("running turn = (%d, %t), want live elapsed near 3000ms", got, live)
 	}
 
 	// Mid-turn guidance shares the turn ID; the live clock must count from the
 	// message that started the turn, not from the guidance itself.
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{Kind: "user", TurnID: "t2", SentAtMs: now.Add(-90 * time.Second).UnixMilli()},
 		{Kind: "user", TurnID: "t2", Phase: "steer", SentAtMs: now.Add(-10 * time.Second).UnixMilli()},
 	}
-	steer := &agentRenderItem{TurnID: "t2", Kind: "user", Phase: "steer", SentAtMs: now.Add(-10 * time.Second).UnixMilli()}
+	steer := &chat.AgentRenderItem{TurnID: "t2", Kind: "user", Phase: "steer", SentAtMs: now.Add(-10 * time.Second).UnixMilli()}
 	if got, live := agentTurnWorkedMsFor(sv, steer, now); got < 89_000 || got > 91_000 || !live {
 		t.Fatalf("steer item elapsed = (%d, %t), want elapsed from turn start near 90000ms", got, live)
 	}
 
 	sv.Status = "idle"
 	sv.ActiveTurnID = ""
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{TurnID: "t3", DurationMs: 1_200},
 		{TurnID: "t3", DurationMs: 800},
 	}
-	fallback := &agentRenderItem{TurnID: "t3"}
+	fallback := &chat.AgentRenderItem{TurnID: "t3"}
 	if got, live := agentTurnWorkedMsFor(sv, fallback, now); got != 2_000 || live {
 		t.Fatalf("fallback sum = (%d, %t), want (2000, false)", got, live)
 	}
@@ -103,11 +104,11 @@ func TestAgentTurnWorkedMsFor(t *testing.T) {
 	// fall back to Session.TurnStartedAt so Worked keeps ticking live in sync with
 	// the sidebar instead of freezing at the static sum of completed steps.
 	sessStartMs := now.Add(-8 * time.Minute).UnixMilli()
-	svLiveMissingSent := &agentSessionView{
+	svLiveMissingSent := &chat.SessionView{
 		SessionCore: agentchat.SessionCore{
 			Status:       "running",
 			ActiveTurnID: "t-live",
-			Items: []*agentRenderItem{
+			Items: []*chat.AgentRenderItem{
 				{ID: "u-live", Kind: "user", TurnID: "t-live", SentAtMs: 0},
 				{ID: "c-done", Kind: "command", TurnID: "t-live", DurationMs: 281_000, Completed: true, Status: "completed"},
 				{ID: "th-run", Kind: "thought", TurnID: "t-live", Status: "running"},
@@ -118,17 +119,17 @@ func TestAgentTurnWorkedMsFor(t *testing.T) {
 		Status:        "running",
 		TurnStartedAt: &sessStartMs,
 	}
-	if got, live := agentUserMetaWorkedMsWithSession(svLiveMissingSent, sessLive, true, svLiveMissingSent.Items[0], now); !live || got < 479_000 || got > 481_000 {
+	if got, live := chat.AgentUserMetaWorkedMsWithSession(svLiveMissingSent, sessLive, true, svLiveMissingSent.Items[0], now); !live || got < 479_000 || got > 481_000 {
 		t.Fatalf("running turn without user SentAtMs = (%d, %t), want live ~480000ms matching TurnStartedAt", got, live)
 	}
 
 	// Also keep ticking live across background-task / wakeup-pending windows while
 	// sv.Status is idle but Session.HasActiveWork() is still true.
-	svBg := &agentSessionView{
+	svBg := &chat.SessionView{
 		SessionCore: agentchat.SessionCore{
 			Status:       "idle",
 			ActiveTurnID: "",
-			Items: []*agentRenderItem{
+			Items: []*chat.AgentRenderItem{
 				{ID: "u-bg", Kind: "user", TurnID: "t-bg", SentAtMs: 0},
 			},
 			Disclosures: agentchat.SessionDisclosureCore{
@@ -142,28 +143,28 @@ func TestAgentTurnWorkedMsFor(t *testing.T) {
 		BackgroundWakeupPending: true,
 		TurnStartedAt:           &sessStartMs,
 	}
-	if got, live := agentUserMetaWorkedMsWithSession(svBg, sessBg, true, svBg.Items[0], now); !live || got < 479_000 || got > 481_000 {
+	if got, live := chat.AgentUserMetaWorkedMsWithSession(svBg, sessBg, true, svBg.Items[0], now); !live || got < 479_000 || got > 481_000 {
 		t.Fatalf("background wakeup pending turn = (%d, %t), want live ~480000ms", got, live)
 	}
 }
 
 func TestAgentUserMetaWorkedMsForSkipsSteer(t *testing.T) {
 	now := time.Now()
-	sv := &agentSessionView{
+	sv := &chat.SessionView{
 		SessionCore: agentchat.SessionCore{
 			Status:       "running",
 			ActiveTurnID: "t1",
-			Items: []*agentRenderItem{
+			Items: []*chat.AgentRenderItem{
 				{Kind: "user", TurnID: "t1", SentAtMs: now.Add(-60 * time.Second).UnixMilli()},
 				{Kind: "user", TurnID: "t1", Phase: "steer", SentAtMs: now.Add(-5 * time.Second).UnixMilli()},
 			},
 		},
 	}
-	steer := &agentRenderItem{Kind: "user", TurnID: "t1", Phase: "steer", SentAtMs: now.Add(-5 * time.Second).UnixMilli()}
+	steer := &chat.AgentRenderItem{Kind: "user", TurnID: "t1", Phase: "steer", SentAtMs: now.Add(-5 * time.Second).UnixMilli()}
 	if got, live := agentUserMetaWorkedMsFor(sv, steer, now); got != 0 || live {
 		t.Fatalf("steer bubble worked = (%d, %t), want no timer", got, live)
 	}
-	start := &agentRenderItem{Kind: "user", TurnID: "t1", SentAtMs: now.Add(-60 * time.Second).UnixMilli()}
+	start := &chat.AgentRenderItem{Kind: "user", TurnID: "t1", SentAtMs: now.Add(-60 * time.Second).UnixMilli()}
 	if got, live := agentUserMetaWorkedMsFor(sv, start, now); got < 59_000 || got > 61_000 || !live {
 		t.Fatalf("turn start worked = (%d, %t), want live elapsed near 60000ms", got, live)
 	}
@@ -171,7 +172,7 @@ func TestAgentUserMetaWorkedMsForSkipsSteer(t *testing.T) {
 	// A steer that fell back to starting a fresh turn owns that turn's timer.
 	sv.Status = "running"
 	sv.ActiveTurnID = "t2"
-	freshSteer := &agentRenderItem{Kind: "user", TurnID: "t2", Phase: "steer", SentAtMs: now.Add(-4 * time.Second).UnixMilli()}
+	freshSteer := &chat.AgentRenderItem{Kind: "user", TurnID: "t2", Phase: "steer", SentAtMs: now.Add(-4 * time.Second).UnixMilli()}
 	if got, live := agentUserMetaWorkedMsFor(sv, freshSteer, now); got < 3_500 || got > 4_500 || !live {
 		t.Fatalf("steer-owned turn worked = (%d, %t), want live elapsed near 4000ms", got, live)
 	}
@@ -179,13 +180,13 @@ func TestAgentUserMetaWorkedMsForSkipsSteer(t *testing.T) {
 
 func TestAnalyzeAgentTurnTraceSkipsTurnDurationForSteeredTurn(t *testing.T) {
 	now := time.Now()
-	items := []*agentRenderItem{
+	items := []*chat.AgentRenderItem{
 		{ID: "u1", Kind: "user", TurnID: "t1", SentAtMs: now.Add(-90 * time.Second).UnixMilli()},
 		{ID: "c1", Kind: "command", TurnID: "t1", Command: "ls", Completed: true, Status: "completed"},
 		{ID: "u2", Kind: "user", TurnID: "t1", Phase: "steer", SentAtMs: now.Add(-10 * time.Second).UnixMilli()},
 		{ID: "c2", Kind: "command", TurnID: "t1", Command: "pwd", Completed: true, Status: "completed"},
 	}
-	sv := &agentSessionView{
+	sv := &chat.SessionView{
 		SessionCore: agentchat.SessionCore{
 			Items: items,
 			Disclosures: agentchat.SessionDisclosureCore{
@@ -194,63 +195,63 @@ func TestAnalyzeAgentTurnTraceSkipsTurnDurationForSteeredTurn(t *testing.T) {
 		},
 	}
 	for _, idx := range []int{1, 3} {
-		seg := agentTurnSegment{TurnID: "t1", TraceItems: []*agentRenderItem{items[idx]}}
-		if sum := analyzeAgentTurnTrace(sv, seg); sum.TraceDurMs != 0 {
+		seg := chat.AgentTurnSegment{TurnID: "t1", TraceItems: []*chat.AgentRenderItem{items[idx]}}
+		if sum := chat.AnalyzeAgentTurnTrace(sv, seg); sum.TraceDurMs != 0 {
 			t.Fatalf("segment %d borrowed the steered turn's total duration: %d", idx, sum.TraceDurMs)
 		}
 	}
 	// Without guidance the same fallback is still valid for a plain turn.
 	sv.Items = items[:2]
-	seg := agentTurnSegment{TurnID: "t1", TraceItems: []*agentRenderItem{items[1]}}
-	if sum := analyzeAgentTurnTrace(sv, seg); sum.TraceDurMs != 95_000 {
+	seg := chat.AgentTurnSegment{TurnID: "t1", TraceItems: []*chat.AgentRenderItem{items[1]}}
+	if sum := chat.AnalyzeAgentTurnTrace(sv, seg); sum.TraceDurMs != 95_000 {
 		t.Fatalf("plain turn fallback = %d, want 95000", sum.TraceDurMs)
 	}
 }
 
 func TestAgentIsMidTurnSteer(t *testing.T) {
-	start := &agentRenderItem{ID: "u1", Kind: "user", TurnID: "t1"}
-	steer := &agentRenderItem{ID: "u2", Kind: "user", TurnID: "t1", Phase: "steer"}
-	sv := &agentSessionView{SessionCore: agentchat.SessionCore{Items: []*agentRenderItem{start, steer}}}
-	if !agentIsMidTurnSteer(sv, steer) {
+	start := &chat.AgentRenderItem{ID: "u1", Kind: "user", TurnID: "t1"}
+	steer := &chat.AgentRenderItem{ID: "u2", Kind: "user", TurnID: "t1", Phase: "steer"}
+	sv := &chat.SessionView{SessionCore: agentchat.SessionCore{Items: []*chat.AgentRenderItem{start, steer}}}
+	if !chat.AgentIsMidTurnSteer(sv, steer) {
 		t.Fatal("guidance folded into a running turn must count as mid-turn")
 	}
-	if agentIsMidTurnSteer(sv, start) {
+	if chat.AgentIsMidTurnSteer(sv, start) {
 		t.Fatal("the turn's starting message is not mid-turn guidance")
 	}
-	fresh := &agentRenderItem{ID: "u3", Kind: "user", TurnID: "t2", Phase: "steer"}
-	if agentIsMidTurnSteer(sv, fresh) {
+	fresh := &chat.AgentRenderItem{ID: "u3", Kind: "user", TurnID: "t2", Phase: "steer"}
+	if chat.AgentIsMidTurnSteer(sv, fresh) {
 		t.Fatal("guidance that started its own turn must not count as mid-turn")
 	}
 
 	// A steer-phase message can itself start a turn (steer fell back to a new
 	// turn); guidance after it still belongs to that turn.
-	fallbackStart := &agentRenderItem{ID: "u4", Kind: "user", TurnID: "t3", Phase: "steer"}
-	fallbackSteer := &agentRenderItem{ID: "u5", Kind: "user", TurnID: "t3", Phase: "steer"}
-	sv.Items = []*agentRenderItem{fallbackStart, fallbackSteer}
-	if agentIsMidTurnSteer(sv, fallbackStart) {
+	fallbackStart := &chat.AgentRenderItem{ID: "u4", Kind: "user", TurnID: "t3", Phase: "steer"}
+	fallbackSteer := &chat.AgentRenderItem{ID: "u5", Kind: "user", TurnID: "t3", Phase: "steer"}
+	sv.Items = []*chat.AgentRenderItem{fallbackStart, fallbackSteer}
+	if chat.AgentIsMidTurnSteer(sv, fallbackStart) {
 		t.Fatal("the first message of a turn is its start even when phase says steer")
 	}
-	if !agentIsMidTurnSteer(sv, fallbackSteer) {
+	if !chat.AgentIsMidTurnSteer(sv, fallbackSteer) {
 		t.Fatal("later guidance in the same turn must count as mid-turn")
 	}
 
 	// Optimistic guidance has no turn ID until the server answers; it already
 	// belongs to the running turn and must not start a clock of its own.
 	sv.Status = "running"
-	pending := &agentRenderItem{ID: "u6", Kind: "user", Phase: "steer"}
-	if !agentIsMidTurnSteer(sv, pending) {
+	pending := &chat.AgentRenderItem{ID: "u6", Kind: "user", Phase: "steer"}
+	if !chat.AgentIsMidTurnSteer(sv, pending) {
 		t.Fatal("optimistic guidance without a turn ID belongs to the running turn")
 	}
 	sv.Status = "idle"
-	if agentIsMidTurnSteer(sv, pending) {
+	if chat.AgentIsMidTurnSteer(sv, pending) {
 		t.Fatal("an unknown-turn steer outside a running turn is not mid-turn")
 	}
 }
 
 func TestAgentTurnEndMsFor(t *testing.T) {
-	sv := &agentSessionView{
+	sv := &chat.SessionView{
 		SessionCore: agentchat.SessionCore{
-			Items: []*agentRenderItem{
+			Items: []*chat.AgentRenderItem{
 				{ID: "u2", Kind: "user", TurnID: "t2", SentAtMs: 1_000},
 				{TurnID: "t2", DurationMs: 500},
 			},
@@ -260,14 +261,14 @@ func TestAgentTurnEndMsFor(t *testing.T) {
 			},
 		},
 	}
-	if got := agentTurnEndMsFor(sv, &agentRenderItem{TurnID: "t1"}); got != 5_000 {
+	if got := chat.AgentTurnEndMsFor(sv, &chat.AgentRenderItem{TurnID: "t1"}); got != 5_000 {
 		t.Fatalf("recorded completion = %d, want 5000", got)
 	}
-	if got := agentTurnEndMsFor(sv, &agentRenderItem{TurnID: "t2"}); got != 3_000 {
+	if got := chat.AgentTurnEndMsFor(sv, &chat.AgentRenderItem{TurnID: "t2"}); got != 3_000 {
 		t.Fatalf("start plus duration = %d, want 3000", got)
 	}
 	sv.Disclosures.TurnDurationMs = map[string]int64{}
-	if got := agentTurnEndMsFor(sv, &agentRenderItem{TurnID: "t2"}); got != 1_500 {
+	if got := chat.AgentTurnEndMsFor(sv, &chat.AgentRenderItem{TurnID: "t2"}); got != 1_500 {
 		t.Fatalf("start plus summed item duration = %d, want 1500", got)
 	}
 }
@@ -285,19 +286,19 @@ func TestAgentRollbackConfirmHandlesManyFilesLazily(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	tt.Frame()
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-	sv := a.agent.ensureSessionView(sess.ID)
-	user := &agentRenderItem{
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
+	user := &chat.AgentRenderItem{
 		ID: "u-100", TurnID: "turn-100", Kind: "user", Text: "change 100 files",
 		Status: "completed", Completed: true, SentAtMs: time.Now().UnixMilli(),
 	}
-	sv.Items = []*agentRenderItem{user}
+	sv.Items = []*chat.AgentRenderItem{user}
 	for i := 0; i < 100; i++ {
-		sv.Items = append(sv.Items, &agentRenderItem{
+		sv.Items = append(sv.Items, &chat.AgentRenderItem{
 			ID: fmt.Sprintf("fc-%03d", i), TurnID: "turn-100", Kind: "file_change",
 			Status: "completed", Completed: true,
 			Changes: []agentproto.FileChangeMeta{{
@@ -307,15 +308,15 @@ func TestAgentRollbackConfirmHandlesManyFilesLazily(t *testing.T) {
 		})
 	}
 	sv.Status = "idle"
-	a.agentOpenRollbackConfirm(blkID, sv, user)
-	st := &a.agent.mediaModals.rollbackConfirm
-	if !st.open || st.fileCount != 100 || len(st.files) != 100 {
-		t.Fatalf("expected all 100 changed files listed, got open=%v count=%d files=%d", st.open, st.fileCount, len(st.files))
+	a.chatCtrl().AgentOpenRollbackConfirm(blkID, sv, user)
+	st := &a.chatCtrl().State.MediaModals.RollbackConfirm
+	if !st.Open || st.FileCount != 100 || len(st.Files) != 100 {
+		t.Fatalf("expected all 100 changed files listed, got open=%v count=%d files=%d", st.Open, st.FileCount, len(st.Files))
 	}
-	if st.totalAdditions != 100 || st.totalDeletions != 100 {
-		t.Fatalf("expected totals +100/-100, got +%d/-%d", st.totalAdditions, st.totalDeletions)
+	if st.TotalAdditions != 100 || st.TotalDeletions != 100 {
+		t.Fatalf("expected totals +100/-100, got +%d/-%d", st.TotalAdditions, st.TotalDeletions)
 	}
-	for idx, f := range st.files {
+	for idx, f := range st.Files {
 		if f.RowsLoaded || len(f.Rows) != 0 {
 			t.Fatalf("file %d parsed its diff before expansion", idx)
 		}
@@ -337,10 +338,10 @@ func TestAgentRollbackConfirmHandlesManyFilesLazily(t *testing.T) {
 		f.Close()
 	}
 	// Expanding one file parses only that file's rows.
-	st.expandedFiles[0] = true
-	st.files[0].RowsLoaded = true
-	st.files[0].Rows = []kit.DiffRow{{Kind: "add", Raw: "+new"}}
-	if st.files[1].RowsLoaded {
+	st.ExpandedFiles[0] = true
+	st.Files[0].RowsLoaded = true
+	st.Files[0].Rows = []kit.DiffRow{{Kind: "add", Raw: "+new"}}
+	if st.Files[1].RowsLoaded {
 		t.Fatalf("expanding one file must not load the others")
 	}
 }
@@ -358,16 +359,16 @@ func TestAgentSteerBubbleRunsSingleTurnTimer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	tt.Frame()
 
 	now := time.Now()
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Status = "running"
 	sv.ActiveTurnID = "turn-timer"
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u-start", TurnID: "turn-timer", Kind: "user", Text: "Start the work",
 			Status: "completed", Completed: true, SentAtMs: now.Add(-2 * time.Minute).UnixMilli()},
 		{ID: "u-steer", TurnID: "turn-timer", Kind: "user", Phase: "steer", Text: "Also check the sidebar",
@@ -414,21 +415,21 @@ func TestAgentSteerBubbleRunsSingleTurnTimer(t *testing.T) {
 
 func TestAgentTurnWorkedMsForCumulativeOrchestratorRelay(t *testing.T) {
 	base := time.Date(2026, 11, 20, 10, 0, 0, 0, time.Local)
-	u1 := &agentRenderItem{ID: "u1", Kind: "user", TurnID: "t1", Text: "Refactor auth", SentAtMs: base.UnixMilli()}
-	a1 := &agentRenderItem{ID: "a1", Kind: "assistant", TurnID: "t1", Text: "Plan ready", Completed: true}
-	u2 := &agentRenderItem{ID: "u2", Kind: "user", TurnID: "t2", Text: "Execute the approved plan and verify your changes.", SentAtMs: base.Add(62 * time.Second).UnixMilli()}
-	uSteer := &agentRenderItem{ID: "u2s", Kind: "user", TurnID: "t2", Phase: "steer", Text: "Keep one button", SentAtMs: base.Add(120 * time.Second).UnixMilli()}
-	a2 := &agentRenderItem{ID: "a2", Kind: "assistant", TurnID: "t2", Text: "Executor done", Completed: true}
-	u3 := &agentRenderItem{ID: "u3", Kind: "user", TurnID: "t3", Text: "Executor handed back for planner review. Reason: steer", SentAtMs: base.Add(245 * time.Second).UnixMilli()}
-	a3 := &agentRenderItem{ID: "a3", Kind: "assistant", TurnID: "t3", Text: "All checks passed", Completed: true}
+	u1 := &chat.AgentRenderItem{ID: "u1", Kind: "user", TurnID: "t1", Text: "Refactor auth", SentAtMs: base.UnixMilli()}
+	a1 := &chat.AgentRenderItem{ID: "a1", Kind: "assistant", TurnID: "t1", Text: "Plan ready", Completed: true}
+	u2 := &chat.AgentRenderItem{ID: "u2", Kind: "user", TurnID: "t2", Text: "Execute the approved plan and verify your changes.", SentAtMs: base.Add(62 * time.Second).UnixMilli()}
+	uSteer := &chat.AgentRenderItem{ID: "u2s", Kind: "user", TurnID: "t2", Phase: "steer", Text: "Keep one button", SentAtMs: base.Add(120 * time.Second).UnixMilli()}
+	a2 := &chat.AgentRenderItem{ID: "a2", Kind: "assistant", TurnID: "t2", Text: "Executor done", Completed: true}
+	u3 := &chat.AgentRenderItem{ID: "u3", Kind: "user", TurnID: "t3", Text: "Executor handed back for planner review. Reason: steer", SentAtMs: base.Add(245 * time.Second).UnixMilli()}
+	a3 := &chat.AgentRenderItem{ID: "a3", Kind: "assistant", TurnID: "t3", Text: "All checks passed", Completed: true}
 
 	// 1) Immediately after t1 finishes and t2 starts (even before u2 enters sv.Items),
 	//    u1's live timer keeps counting from u1.SentAtMs without resetting.
-	sv := &agentSessionView{
+	sv := &chat.SessionView{
 		SessionCore: agentchat.SessionCore{
 			Status:       "running",
 			ActiveTurnID: "t2",
-			Items:        []*agentRenderItem{u1, a1},
+			Items:        []*chat.AgentRenderItem{u1, a1},
 			Disclosures: agentchat.SessionDisclosureCore{
 				TurnDurationMs:    map[string]int64{"t1": 60_000},
 				TurnCompletedAtMs: map[string]int64{"t1": base.Add(60 * time.Second).UnixMilli()},
@@ -442,7 +443,7 @@ func TestAgentTurnWorkedMsForCumulativeOrchestratorRelay(t *testing.T) {
 
 	// 2) Once u2 + mid-turn steer are in sv.Items and t2 is still running,
 	//    u1 continues counting from base, and the mid-turn steer has no second clock.
-	sv.Items = []*agentRenderItem{u1, a1, u2, uSteer}
+	sv.Items = []*chat.AgentRenderItem{u1, a1, u2, uSteer}
 	nowDuringSteer := base.Add(150 * time.Second)
 	if got, live := agentUserMetaWorkedMsFor(sv, u1, nowDuringSteer); got != 150_000 || !live {
 		t.Fatalf("live during executor turn = (%d, %t), want (150000, true)", got, live)
@@ -455,7 +456,7 @@ func TestAgentTurnWorkedMsForCumulativeOrchestratorRelay(t *testing.T) {
 	//    duration from user submission to final relay completion (305s).
 	sv.Status = "idle"
 	sv.ActiveTurnID = ""
-	sv.Items = []*agentRenderItem{u1, a1, u2, uSteer, a2, u3, a3}
+	sv.Items = []*chat.AgentRenderItem{u1, a1, u2, uSteer, a2, u3, a3}
 	sv.Disclosures.TurnDurationMs["t2"] = 180_000
 	sv.Disclosures.TurnCompletedAtMs["t2"] = base.Add(242 * time.Second).UnixMilli()
 	sv.Disclosures.TurnDurationMs["t3"] = 60_000
@@ -471,7 +472,7 @@ func TestAgentTurnWorkedMsForCumulativeOrchestratorRelay(t *testing.T) {
 
 	// 4) A subsequent real user message t4 starts its own independent turn clock and
 	//    does not inflate u1's settled duration.
-	u4 := &agentRenderItem{ID: "u4", Kind: "user", TurnID: "t4", Text: "Next question", SentAtMs: base.Add(500 * time.Second).UnixMilli()}
+	u4 := &chat.AgentRenderItem{ID: "u4", Kind: "user", TurnID: "t4", Text: "Next question", SentAtMs: base.Add(500 * time.Second).UnixMilli()}
 	sv.Status = "running"
 	sv.ActiveTurnID = "t4"
 	sv.Items = append(sv.Items, u4)
@@ -485,10 +486,10 @@ func TestAgentTurnWorkedMsForCumulativeOrchestratorRelay(t *testing.T) {
 	}
 
 	// 5) When timestamps are missing (legacy history), fall back to summing all turn durations in the relay.
-	svNoTs := &agentSessionView{
+	svNoTs := &chat.SessionView{
 		SessionCore: agentchat.SessionCore{
 			Status: "idle",
-			Items: []*agentRenderItem{
+			Items: []*chat.AgentRenderItem{
 				{ID: "u1", Kind: "user", TurnID: "t1", Text: "Refactor auth"},
 				{ID: "u2", Kind: "user", TurnID: "t2", Text: "Execute the approved plan and verify your changes."},
 				{ID: "u3", Kind: "user", TurnID: "t3", Text: "Executor handed back for planner review. Reason: done"},
@@ -524,9 +525,9 @@ func TestAgentHydrateSeparatesTurnSentAtFromStepStartedAt(t *testing.T) {
 		},
 	}
 
-	uItem := agentRenderItemFromHydrate(ht, ht.Items[0], ht.Items[0].Text)
-	thItem := agentRenderItemFromHydrate(ht, ht.Items[1], ht.Items[1].Text)
-	cmdItem := agentRenderItemFromHydrate(ht, ht.Items[2], ht.Items[2].Text)
+	uItem := chat.AgentRenderItemFromHydrate(ht, ht.Items[0], ht.Items[0].Text)
+	thItem := chat.AgentRenderItemFromHydrate(ht, ht.Items[1], ht.Items[1].Text)
+	cmdItem := chat.AgentRenderItemFromHydrate(ht, ht.Items[2], ht.Items[2].Text)
 
 	if uItem.SentAtMs != turnStartMs {
 		t.Fatalf("user item SentAtMs = %d, want %d", uItem.SentAtMs, turnStartMs)
@@ -545,10 +546,10 @@ func TestAgentHydrateSeparatesTurnSentAtFromStepStartedAt(t *testing.T) {
 
 	var gotThinkMs, gotGroupMs int64
 	tt := ui.NewTester(func(c *ui.Context) {
-		thinkGs := &agentTimelineGroupState{}
-		gotThinkMs = agentLiveThinkingRawElapsedMs(c, thinkGs, thItem.ID, []*agentRenderItem{thItem})
-		groupGs := &agentTimelineGroupState{}
-		gotGroupMs = agentLiveGroupElapsedMs(c, groupGs, "grp-1", []*agentRenderItem{cmdItem})
+		thinkGs := &chat.AgentTimelineGroupState{}
+		gotThinkMs = chat.AgentLiveThinkingRawElapsedMs(c, thinkGs, thItem.ID, []*chat.AgentRenderItem{thItem})
+		groupGs := &chat.AgentTimelineGroupState{}
+		gotGroupMs = chat.AgentLiveGroupElapsedMs(c, groupGs, "grp-1", []*chat.AgentRenderItem{cmdItem})
 	}, 400, 200)
 	tt.Frame()
 
@@ -562,16 +563,16 @@ func TestAgentHydrateSeparatesTurnSentAtFromStepStartedAt(t *testing.T) {
 
 func TestAgentOutOfTurnEndMsAndMultiTurnWallClockWithoutUserItem(t *testing.T) {
 	base := time.Date(2026, 11, 22, 13, 0, 0, 0, time.Local)
-	u1 := &agentRenderItem{ID: "u1", TurnID: "t1", Kind: "user", Text: "Run verification", SentAtMs: base.UnixMilli(), Completed: true}
-	a1 := &agentRenderItem{ID: "a1", TurnID: "t1", Kind: "assistant", Text: "Started background tests.", Completed: true, CompletedAtMs: base.Add(60 * time.Second).UnixMilli()}
+	u1 := &chat.AgentRenderItem{ID: "u1", TurnID: "t1", Kind: "user", Text: "Run verification", SentAtMs: base.UnixMilli(), Completed: true}
+	a1 := &chat.AgentRenderItem{ID: "a1", TurnID: "t1", Kind: "assistant", Text: "Started background tests.", Completed: true, CompletedAtMs: base.Add(60 * time.Second).UnixMilli()}
 	// Out-of-turn wakeup t2 has NO user item and NO sv.turnCompletedAtMs entry;
 	// only item CompletedAtMs (or turnStartedAtMs + turnDurationMs) is available.
-	a2 := &agentRenderItem{ID: "a2", TurnID: "t2", Kind: "assistant", Text: "All tests passed.", Completed: true, StartedAtMs: base.Add(240 * time.Second).UnixMilli(), CompletedAtMs: base.Add(300 * time.Second).UnixMilli()}
+	a2 := &chat.AgentRenderItem{ID: "a2", TurnID: "t2", Kind: "assistant", Text: "All tests passed.", Completed: true, StartedAtMs: base.Add(240 * time.Second).UnixMilli(), CompletedAtMs: base.Add(300 * time.Second).UnixMilli()}
 
-	sv := &agentSessionView{
+	sv := &chat.SessionView{
 		SessionCore: agentchat.SessionCore{
 			Status: "idle",
-			Items:  []*agentRenderItem{u1, a1, a2},
+			Items:  []*chat.AgentRenderItem{u1, a1, a2},
 			Disclosures: agentchat.SessionDisclosureCore{
 				TurnStartedAtMs:   map[string]int64{"t1": base.UnixMilli(), "t2": base.Add(240 * time.Second).UnixMilli()},
 				TurnDurationMs:    map[string]int64{"t1": 60_000, "t2": 60_000},
@@ -580,7 +581,7 @@ func TestAgentOutOfTurnEndMsAndMultiTurnWallClockWithoutUserItem(t *testing.T) {
 		},
 	}
 
-	if endMs := agentTurnEndMsFor(sv, &agentRenderItem{TurnID: "t2"}); endMs != base.Add(300*time.Second).UnixMilli() {
+	if endMs := chat.AgentTurnEndMsFor(sv, &chat.AgentRenderItem{TurnID: "t2"}); endMs != base.Add(300*time.Second).UnixMilli() {
 		t.Fatalf("agentTurnEndMsFor(t2) = %d, want %d", endMs, base.Add(300*time.Second).UnixMilli())
 	}
 	// Multi-turn wall-clock duration must include the 180s background wait between t1 and t2 (300s total, not 120s sum).
@@ -609,7 +610,7 @@ func TestAgentOpenRollbackConfirmAndFooterDuringBackgroundWork(t *testing.T) {
 	endMs := now.Add(-1 * time.Minute).UnixMilli()
 	tt := newTester(t, a)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	for i := range snap.Sessions {
 		if snap.Sessions[i].ID == sess.ID {
 			snap.Sessions[i].Status = "idle"
@@ -617,19 +618,19 @@ func TestAgentOpenRollbackConfirmAndFooterDuringBackgroundWork(t *testing.T) {
 			snap.Sessions[i].TurnStartedAt = &startMs
 		}
 	}
-	a.applyAgentIndex(snap)
-	_, chatBlk := a.ensureChatTargetInActiveWindow()
+	a.chatCtrl().ApplyAgentIndex(snap)
+	_, chatBlk := a.chatCtrl().EnsureChatTargetInActiveWindow()
 	if chatBlk == nil {
 		t.Fatal("missing active chat block")
 	}
 
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
 	sv.Status = "idle"
 	sv.Disclosures.TurnStartedAtMs["t1"] = startMs
 	sv.Disclosures.TurnDurationMs["t1"] = 180_000
 	sv.Disclosures.TurnCompletedAtMs["t1"] = endMs
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Text: "Run full suite", Status: "completed", Completed: true, SentAtMs: startMs},
 		{ID: "cmd1", TurnID: "t1", Kind: "command", Command: "go test ./...", Status: "running", Completed: false, Background: true, StartedAtMs: startMs + 5000},
 		{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Text: "Running tests in background.", Status: "completed", Completed: true, CompletedAtMs: endMs},
@@ -637,25 +638,25 @@ func TestAgentOpenRollbackConfirmAndFooterDuringBackgroundWork(t *testing.T) {
 	sv.ContentSeq++
 
 	// 1. Rollback confirmation must stay blocked while BackgroundTaskCount > 0.
-	a.agentOpenRollbackConfirm(chatBlk.ID, sv, sv.Items[0])
-	if a.agent.mediaModals.rollbackConfirm.open {
+	a.chatCtrl().AgentOpenRollbackConfirm(chatBlk.ID, sv, sv.Items[0])
+	if a.chatCtrl().State.MediaModals.RollbackConfirm.Open {
 		t.Fatal("expected agentOpenRollbackConfirm to refuse opening while session has active background work")
 	}
 
 	// 2. While BackgroundTaskCount > 0, the latest turn must not prematurely render "Ended …".
 	tt.Frame()
 
-	endedLabel := a.msg().AgentTurnEndedAt(formatAgentSentTime(endMs, tt.Now()))
+	endedLabel := a.msg().AgentTurnEndedAt(chat.FormatAgentSentTime(endMs, tt.Now()))
 	if tt.HasText(endedLabel) {
 		t.Fatalf("expected %q to be suppressed while BackgroundTaskCount > 0; texts=%v", endedLabel, tt.Texts())
 	}
 
 	// 3. Once background work settles, "Ended …" renders cleanly and rollback confirmation can open.
-	for i := range a.agent.index.Sessions {
-		if a.agent.index.Sessions[i].ID == sess.ID {
-			a.agent.index.Sessions[i].BackgroundTaskCount = 0
-			a.agent.index.Sessions[i].BackgroundWakeupPending = false
-			a.agent.index.Sessions[i].TurnStartedAt = nil
+	for i := range a.chatCtrl().State.Index.Sessions {
+		if a.chatCtrl().State.Index.Sessions[i].ID == sess.ID {
+			a.chatCtrl().State.Index.Sessions[i].BackgroundTaskCount = 0
+			a.chatCtrl().State.Index.Sessions[i].BackgroundWakeupPending = false
+			a.chatCtrl().State.Index.Sessions[i].TurnStartedAt = nil
 		}
 	}
 	sv.Items[1].Completed = true
@@ -667,24 +668,24 @@ func TestAgentOpenRollbackConfirmAndFooterDuringBackgroundWork(t *testing.T) {
 	if !tt.HasText(endedLabel) {
 		t.Fatalf("expected %q once background work settled; texts=%v", endedLabel, tt.Texts())
 	}
-	a.agentOpenRollbackConfirm(chatBlk.ID, sv, sv.Items[0])
-	if !a.agent.mediaModals.rollbackConfirm.open {
+	a.chatCtrl().AgentOpenRollbackConfirm(chatBlk.ID, sv, sv.Items[0])
+	if !a.chatCtrl().State.MediaModals.RollbackConfirm.Open {
 		t.Fatal("expected agentOpenRollbackConfirm to open once background work settled")
 	}
-	a.agent.mediaModals.rollbackConfirm.open = false
+	a.chatCtrl().State.MediaModals.RollbackConfirm.Open = false
 }
 
 // codexTurnWorkedMsFor reports the turn's working time: the live elapsed time
 // while the turn (or any automatic scheduler continuation of it) runs, the
 // total elapsed time across all turns in an automatic scheduler relay once
 // complete, or the turn's recorded/summed duration for ordinary single turns.
-func agentTurnWorkedMsFor(sv *agentSessionView, item *agentRenderItem, now time.Time) (int64, bool) {
-	return agentTurnWorkedMsWithSession(sv, agentproto.Session{}, false, item, now)
+func agentTurnWorkedMsFor(sv *chat.SessionView, item *chat.AgentRenderItem, now time.Time) (int64, bool) {
+	return chat.AgentTurnWorkedMsWithSession(sv, agentproto.Session{}, false, item, now)
 }
 
 // codexUserMetaWorkedMsFor reports the working time shown under a user bubble.
 // Mid-turn guidance belongs to a turn that already has its timer on the message
 // that started it, so guidance bubbles never run a second clock.
-func agentUserMetaWorkedMsFor(sv *agentSessionView, item *agentRenderItem, now time.Time) (int64, bool) {
-	return agentUserMetaWorkedMsWithSession(sv, agentproto.Session{}, false, item, now)
+func agentUserMetaWorkedMsFor(sv *chat.SessionView, item *chat.AgentRenderItem, now time.Time) (int64, bool) {
+	return chat.AgentUserMetaWorkedMsWithSession(sv, agentproto.Session{}, false, item, now)
 }

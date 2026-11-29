@@ -87,10 +87,10 @@ func (a *app) renderPlatformSettings(c *ui.Context, p kit.Palette) {
 
 func (a *app) bindPlatformAttachmentPicker(c *ui.Context, p kit.Palette, btn ui.Element, blockID string) {
 	if !a.wsCtrl().IsDesktopPlatform() {
-		a.bindMobileAttachmentPickerSheet(c, p, btn, blockID)
+		a.chatCtrl().BindMobileAttachmentPickerSheet(c, p, btn, blockID)
 		return
 	}
-	btn.OnClick(func() { a.agentOpenAttachmentPicker(blockID) })
+	btn.OnClick(func() { a.chatCtrl().AgentOpenAttachmentPicker(blockID) })
 }
 
 func (a *app) bindFeedbackAttachmentPicker(_ *ui.Context, _ kit.Palette, btn ui.Element) {

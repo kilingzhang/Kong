@@ -85,8 +85,8 @@ func TestUnifiedSettingsNodeCapabilitiesAndMeshProfileParity(t *testing.T) {
 		HostLabel:    "Mac Studio",
 		Capabilities: &macCaps,
 	}
-	a.agent.kongCLILoaded = true
-	a.agent.kongCLI = agentproto.KongCLICommandState{Supported: true, InstalledPath: "/usr/local/bin/kong", OnPath: true}
+	a.chatCtrl().State.KongCLILoaded = true
+	a.chatCtrl().State.KongCLI = agentproto.KongCLICommandState{Supported: true, InstalledPath: "/usr/local/bin/kong", OnPath: true}
 
 	tx := a.msg()
 	prefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}

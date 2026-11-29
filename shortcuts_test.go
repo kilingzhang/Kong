@@ -627,11 +627,11 @@ func TestCloseFocusedPaneNeverStrandsOrphanedRightPanel(t *testing.T) {
 
 	// 2. Sole live session chat + non-sidechat Right Panel (Browser): closing the focused chat
 	//    parks the Right Panel with that session and replaces the chat with a fresh draft (never stranding an orphan).
-	a.applyAgentIndex(agentproto.IndexSnapshot{
+	a.chatCtrl().ApplyAgentIndex(agentproto.IndexSnapshot{
 		Sessions: []agentproto.Session{{ID: "sess-1", Title: "Live thread"}},
 	})
-	a.bindActivePaneToSession("sess-1")
-	chatBlk = a.primaryChatBlockInWindow(win)
+	a.chatCtrl().BindActivePaneToSession("sess-1")
+	chatBlk = a.chatCtrl().PrimaryChatBlockInWindow(win)
 	a.wsCtrl().OpenRightPanelSurface(chatBlk.ID, rpKindBrowser, "http://localhost:8080")
 	rpBlk = a.wsCtrl().FindOwnedRightPanelBlock(win, chatBlk)
 	if rpBlk == nil {
@@ -644,12 +644,12 @@ func TestCloseFocusedPaneNeverStrandsOrphanedRightPanel(t *testing.T) {
 	if a.wsCtrl().FindOwnedRightPanelBlock(win, nil) != nil {
 		t.Fatal("closing sole live chat stranded an orphaned Right Panel")
 	}
-	nextChat := a.primaryChatBlockInWindow(win)
+	nextChat := a.chatCtrl().PrimaryChatBlockInWindow(win)
 	if nextChat == nil || nextChat.SessionID != "" {
 		t.Fatalf("expected fresh draft chat after closing live session, got %+v", nextChat)
 	}
 	// Re-selecting the session restores its parked Right Panel too.
-	a.bindActivePaneToSession("sess-1")
+	a.chatCtrl().BindActivePaneToSession("sess-1")
 	if restored := a.wsCtrl().FindOwnedRightPanelBlock(win, nextChat); restored == nil {
 		t.Fatal("reopening session did not restore its parked Right Panel")
 	}

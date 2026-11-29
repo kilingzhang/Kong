@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"kong/internal/agentproto"
 	"testing"
 
@@ -14,9 +15,9 @@ func TestAgentTimelineProviderSwitchCardRendersLocalized(t *testing.T) {
 	_ = blkID
 	tt.SetSize(1100, 740)
 
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{
 			ID: "u1", TurnID: "t1", Kind: "user", Text: "Plan the refactor", Completed: true, Status: "completed",
 		},

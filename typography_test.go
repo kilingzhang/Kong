@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"image/png"
 	"kong/internal/agentproto"
 	"kong/internal/client/prefs"
@@ -247,10 +248,10 @@ func TestTypographyPropagatesAcrossWindowsMarkdownComposerAndFilePreview(t *test
 	}
 	proj := agentproto.Project{ID: "proj-1", Name: "Kong", RootPath: repoDir}
 	sess := agentproto.Session{ID: "sess-1", ProjectID: proj.ID, Title: "Typography Session", Status: "idle", CreatedAt: 1700000000, UpdatedAt: 1700000000}
-	a.applyAgentIndex(agentproto.IndexSnapshot{Projects: []agentproto.Project{proj}, Sessions: []agentproto.Session{sess}})
+	a.chatCtrl().ApplyAgentIndex(agentproto.IndexSnapshot{Projects: []agentproto.Project{proj}, Sessions: []agentproto.Session{sess}})
 
-	sv := a.agent.ensureSessionView(sess.ID)
-	sv.Items = []*agentRenderItem{
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "User prompt paragraph spanning multiple words for height and line spacing measurement."},
 		{ID: "r1", TurnID: "t1", Kind: "thought", Completed: true, Status: "completed", DurationMs: 1200, ThoughtSummary: "Reviewing typography"},
 		{ID: "cmd1", TurnID: "t1", Kind: "command", Completed: true, Status: "completed", DurationMs: 300, Command: "sed -n '1,4p' sample.go", Actions: []agentproto.CommandActionMeta{{Kind: "read", Path: sampleFile, Name: "sample.go"}}, Output: "1: package demo\n2: func hello() {}"},
@@ -268,7 +269,7 @@ func TestTypographyPropagatesAcrossWindowsMarkdownComposerAndFilePreview(t *test
 		mainFont = c.Theme().Font
 	}, 1100, 1100)
 	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	tt.Frame()
 
 	if mainZoom != 1.0 || mainFont != "" {
@@ -373,9 +374,9 @@ func TestTypographyPropagatesAcrossWindowsMarkdownComposerAndFilePreview(t *test
 		tObj, pal, _ := a.applyTheme(c)
 		tones := a.agentChatTones(tObj, pal)
 		ct := a.agentCardColors(tObj, pal, tones)
-		mdOpts := a.agentMarkdownOptions(c, tObj, nil, blkID, repoDir, a.tx(c), agentMarkdownChatStyle)
-		traceOpts := a.agentTraceMarkdownOptions(c, agentMarkdownOptsArgs{t: tObj, p: pal, tones: tones, blockID: blkID, projectRoot: repoDir, tx: a.tx(c)})
-		cardOpts := a.agentCardMarkdownOptions(c, agentMarkdownOptsArgs{t: tObj, p: pal, tones: tones, ct: ct, blockID: blkID, projectRoot: repoDir, tx: a.tx(c)})
+		mdOpts := a.chatCtrl().AgentMarkdownOptions(c, tObj, nil, blkID, repoDir, a.tx(c), chat.AgentMarkdownChatStyle)
+		traceOpts := a.chatCtrl().AgentTraceMarkdownOptions(c, chat.AgentMarkdownOptsArgs{T: tObj, P: pal, Tones: tones, BlockID: blkID, ProjectRoot: repoDir, Tx: a.tx(c)})
+		cardOpts := a.chatCtrl().AgentCardMarkdownOptions(c, chat.AgentMarkdownOptsArgs{T: tObj, P: pal, Tones: tones, Ct: ct, BlockID: blkID, ProjectRoot: repoDir, Tx: a.tx(c)})
 		a.shell().Updater.Phase = shellui.UpdatePhaseAvailable
 		a.shell().Updater.ReleaseNotes = "Release notes"
 		_, _, cardBg, _, _, _, _, _ := kit.SettingsSurfacesFor(tObj)
@@ -446,14 +447,14 @@ func TestFontShortcutsContextAndScrollAutoFollowUnderScale(t *testing.T) {
 	repoDir := t.TempDir()
 	proj := agentproto.Project{ID: "proj-1", Name: "Kong", RootPath: repoDir}
 	sess := agentproto.Session{ID: "sess-1", ProjectID: proj.ID, Title: "Scroll & Shortcuts", Status: "idle", CreatedAt: 1700000000, UpdatedAt: 1700000000}
-	a.applyAgentIndex(agentproto.IndexSnapshot{Projects: []agentproto.Project{proj}, Sessions: []agentproto.Session{sess}})
+	a.chatCtrl().ApplyAgentIndex(agentproto.IndexSnapshot{Projects: []agentproto.Project{proj}, Sessions: []agentproto.Session{sess}})
 
 	var longBuf strings.Builder
 	for i := 1; i <= 45; i++ {
 		longBuf.WriteString("Line item checking auto-follow scroll physics under custom typography scaling.\n")
 	}
-	sv := a.agent.ensureSessionView(sess.ID)
-	sv.Items = []*agentRenderItem{
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Test scroll lock"},
 		{ID: "r1", TurnID: "t1", Kind: "thought", Completed: true, Status: "completed", DurationMs: 1200, ThoughtSummary: "Inspecting scroll", ThoughtText: "Longer thought trace text line 1\n\nLonger thought trace text line 2\n\nLonger thought trace text line 3"},
 		{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", DurationMs: 900, Text: longBuf.String()},
@@ -461,7 +462,7 @@ func TestFontShortcutsContextAndScrollAutoFollowUnderScale(t *testing.T) {
 	sv.ContentSeq++
 
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	tt.Frame()
 
 	// 1. Shortcuts adjust Interface.FontSize when Chat pane is active (including Cmd+= alias).
@@ -495,9 +496,9 @@ func TestFontShortcutsContextAndScrollAutoFollowUnderScale(t *testing.T) {
 	tt.Frame()
 
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-	pv := a.agent.ensurePaneView(blkID)
-	if !pv.creating.pinnedBottom || pv.scroll.MaxY <= 100 {
-		t.Fatalf("expected overflowing scaled timeline pinned to bottom: pinned=%v maxY=%.1f", pv.creating.pinnedBottom, pv.scroll.MaxY)
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
+	if !pv.Creating.PinnedBottom || pv.Scroll.MaxY <= 100 {
+		t.Fatalf("expected overflowing scaled timeline pinned to bottom: pinned=%v maxY=%.1f", pv.Creating.PinnedBottom, pv.Scroll.MaxY)
 	}
 
 	// Test TrackScroll 3-input unpinning & re-pinning under Zoom=1.20 & FontSize=18.
@@ -511,7 +512,7 @@ func TestFontShortcutsContextAndScrollAutoFollowUnderScale(t *testing.T) {
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
 	}
-	if pv.creating.pinnedBottom {
+	if pv.Creating.PinnedBottom {
 		t.Fatal("expected wheel up under zoom to unpin pinnedBottom")
 	}
 	for range 15 {
@@ -521,8 +522,8 @@ func TestFontShortcutsContextAndScrollAutoFollowUnderScale(t *testing.T) {
 	}
 	tt.Advance(500 * time.Millisecond)
 	tt.Frame()
-	if !pv.creating.pinnedBottom || pv.scroll.Scrolling() {
-		t.Fatalf("expected wheel back to bottom under zoom to re-pin: pinned=%v dist=%.1f", pv.creating.pinnedBottom, pv.scroll.MaxY-pv.scroll.Y)
+	if !pv.Creating.PinnedBottom || pv.Scroll.Scrolling() {
+		t.Fatalf("expected wheel back to bottom under zoom to re-pin: pinned=%v dist=%.1f", pv.Creating.PinnedBottom, pv.Scroll.MaxY-pv.Scroll.Y)
 	}
 
 	// (b) Small-step trackpad swipe up unlocks; swipe down re-pins.
@@ -530,15 +531,15 @@ func TestFontShortcutsContextAndScrollAutoFollowUnderScale(t *testing.T) {
 		tt.Scroll(560, 260, 0, -24)
 		tt.Frame()
 	}
-	if pv.creating.pinnedBottom {
+	if pv.Creating.PinnedBottom {
 		t.Fatal("expected trackpad scroll up under zoom to unpin pinnedBottom")
 	}
 	for range 16 {
 		tt.Scroll(560, 260, 0, 30)
 		tt.Frame()
 	}
-	if !pv.creating.pinnedBottom {
-		t.Fatalf("expected trackpad scroll back to bottom under zoom to re-pin: dist=%.1f", pv.scroll.MaxY-pv.scroll.Y)
+	if !pv.Creating.PinnedBottom {
+		t.Fatalf("expected trackpad scroll back to bottom under zoom to re-pin: dist=%.1f", pv.Scroll.MaxY-pv.Scroll.Y)
 	}
 
 	// (c) Scrollbar thumb drag away from bottom and back to bottom.
@@ -568,8 +569,8 @@ func TestFontShortcutsContextAndScrollAutoFollowUnderScale(t *testing.T) {
 	tt.Release(barX, thumbUpY)
 	tt.Advance(100 * time.Millisecond)
 	tt.Frame()
-	if pv.creating.pinnedBottom {
-		t.Fatalf("expected scrollbar drag upward under zoom to unpin pinnedBottom (bounds=%+v y=%.1f maxY=%.1f)", paneInfo.Bounds, pv.scroll.Y, pv.scroll.MaxY)
+	if pv.Creating.PinnedBottom {
+		t.Fatalf("expected scrollbar drag upward under zoom to unpin pinnedBottom (bounds=%+v y=%.1f maxY=%.1f)", paneInfo.Bounds, pv.Scroll.Y, pv.Scroll.MaxY)
 	}
 	tt.Move(barX, thumbUpY)
 	tt.Frame()
@@ -580,8 +581,8 @@ func TestFontShortcutsContextAndScrollAutoFollowUnderScale(t *testing.T) {
 	tt.Release(barX, thumbStartY+60)
 	tt.Advance(100 * time.Millisecond)
 	tt.Frame()
-	if !pv.creating.pinnedBottom {
-		t.Fatalf("expected scrollbar drag back to bottom under zoom to re-pin: dist=%.1f", pv.scroll.MaxY-pv.scroll.Y)
+	if !pv.Creating.PinnedBottom {
+		t.Fatalf("expected scrollbar drag back to bottom under zoom to re-pin: dist=%.1f", pv.Scroll.MaxY-pv.Scroll.Y)
 	}
 
 	// Verify Reduce Motion immediate trace toggle.
@@ -620,15 +621,15 @@ func TestAdaptiveContentWidthAcrossViewportsSplitsAndModes(t *testing.T) {
 	}
 	proj := agentproto.Project{ID: "proj-w", Name: "Kong", RootPath: repoDir}
 	sess := agentproto.Session{ID: "sess-w", ProjectID: proj.ID, Title: "随便思考点啥", Status: "idle", CreatedAt: 1700000000, UpdatedAt: 1700000000}
-	a.applyAgentIndex(agentproto.IndexSnapshot{Projects: []agentproto.Project{proj}, Sessions: []agentproto.Session{sess}})
+	a.chatCtrl().ApplyAgentIndex(agentproto.IndexSnapshot{Projects: []agentproto.Project{proj}, Sessions: []agentproto.Session{sess}})
 
 	const sampleLine = "程序已经跑通了，你却又点开一个文件。那里有个变量名不太顺眼，还有一段逻辑似乎能再短一点。"
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	var scrollLines strings.Builder
 	for range 36 {
 		scrollLines.WriteString("长对话条目用于检查宽列布局下的滚动跟随。\n")
 	}
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "uw0", TurnID: "tw0", Kind: "user", Completed: true, Status: "completed", Text: "写到文件里"},
 		{ID: "cw1", TurnID: "tw0", Kind: "command", Completed: true, Status: "completed", DurationMs: 250, Command: "test ! -e late-night.txt", Actions: []agentproto.CommandActionMeta{{Kind: "read", Path: sampleFile, Name: "late-night.txt"}}, Output: "ok"},
 		{ID: "uw1", TurnID: "tw1", Kind: "user", Completed: true, Status: "completed", Text: "检查长句换行与宽列显示"},
@@ -641,7 +642,7 @@ func TestAdaptiveContentWidthAcrossViewportsSplitsAndModes(t *testing.T) {
 
 	tt := testpreview.NewTester(t, a.view, 1600, 900)
 	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	tt.Frame()
 	tt.Frame()
 
@@ -739,9 +740,9 @@ func TestAdaptiveContentWidthAcrossViewportsSplitsAndModes(t *testing.T) {
 	tt.Frame()
 
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-	pv := a.agent.ensurePaneView(blkID)
-	if !pv.creating.pinnedBottom || pv.scroll.MaxY <= 60 {
-		t.Fatalf("expected overflowing wide timeline pinned to bottom: pinned=%v maxY=%.1f", pv.creating.pinnedBottom, pv.scroll.MaxY)
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
+	if !pv.Creating.PinnedBottom || pv.Scroll.MaxY <= 60 {
+		t.Fatalf("expected overflowing wide timeline pinned to bottom: pinned=%v maxY=%.1f", pv.Creating.PinnedBottom, pv.Scroll.MaxY)
 	}
 	midX := proseRect.X + 200
 	tt.Wheel(midX, 300, 0, -140)
@@ -749,7 +750,7 @@ func TestAdaptiveContentWidthAcrossViewportsSplitsAndModes(t *testing.T) {
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
 	}
-	if pv.creating.pinnedBottom {
+	if pv.Creating.PinnedBottom {
 		t.Fatal("expected wheel up under wide Adaptive layout to unpin")
 	}
 	for range 15 {
@@ -759,22 +760,22 @@ func TestAdaptiveContentWidthAcrossViewportsSplitsAndModes(t *testing.T) {
 	}
 	tt.Advance(500 * time.Millisecond)
 	tt.Frame()
-	if !pv.creating.pinnedBottom {
-		t.Fatalf("expected wheel back to bottom under wide Adaptive layout to re-pin: dist=%.1f", pv.scroll.MaxY-pv.scroll.Y)
+	if !pv.Creating.PinnedBottom {
+		t.Fatalf("expected wheel back to bottom under wide Adaptive layout to re-pin: dist=%.1f", pv.Scroll.MaxY-pv.Scroll.Y)
 	}
 	for range 8 {
 		tt.Scroll(midX, 300, 0, -24)
 		tt.Frame()
 	}
-	if pv.creating.pinnedBottom {
+	if pv.Creating.PinnedBottom {
 		t.Fatal("expected trackpad swipe up under wide Adaptive layout to unpin")
 	}
 	for range 16 {
 		tt.Scroll(midX, 300, 0, 30)
 		tt.Frame()
 	}
-	if !pv.creating.pinnedBottom {
-		t.Fatalf("expected trackpad swipe down under wide Adaptive layout to re-pin: dist=%.1f", pv.scroll.MaxY-pv.scroll.Y)
+	if !pv.Creating.PinnedBottom {
+		t.Fatalf("expected trackpad swipe down under wide Adaptive layout to re-pin: dist=%.1f", pv.Scroll.MaxY-pv.Scroll.Y)
 	}
 
 	paneInfo, ok := tt.AccessByRole(ui.RoleRegion, a.msg().ContentPaneLabel())
@@ -802,7 +803,7 @@ func TestAdaptiveContentWidthAcrossViewportsSplitsAndModes(t *testing.T) {
 	tt.Release(barX, thumbUpY)
 	tt.Advance(100 * time.Millisecond)
 	tt.Frame()
-	if pv.creating.pinnedBottom {
+	if pv.Creating.PinnedBottom {
 		t.Fatalf("expected scrollbar drag up under wide Adaptive layout to unpin")
 	}
 	tt.Move(barX, thumbUpY)
@@ -814,7 +815,7 @@ func TestAdaptiveContentWidthAcrossViewportsSplitsAndModes(t *testing.T) {
 	tt.Release(barX, thumbStartY+60)
 	tt.Advance(100 * time.Millisecond)
 	tt.Frame()
-	if !pv.creating.pinnedBottom {
+	if !pv.Creating.PinnedBottom {
 		t.Fatalf("expected scrollbar drag back to bottom under wide Adaptive layout to re-pin")
 	}
 
@@ -863,11 +864,11 @@ func TestChatReadingHierarchyFontFallbackAndHoverActions(t *testing.T) {
 
 	proj := agentproto.Project{ID: "proj-read", Name: "Kong", RootPath: t.TempDir()}
 	sess := agentproto.Session{ID: "sess-read", ProjectID: proj.ID, Title: "阅读排版验证", Status: "idle", CreatedAt: 1700000000, UpdatedAt: 1700000000}
-	a.applyAgentIndex(agentproto.IndexSnapshot{Projects: []agentproto.Project{proj}, Sessions: []agentproto.Session{sess}})
+	a.chatCtrl().ApplyAgentIndex(agentproto.IndexSnapshot{Projects: []agentproto.Project{proj}, Sessions: []agentproto.Session{sess}})
 
 	sentAt := time.Date(2026, 11, 16, 14, 30, 0, 0, time.Local).UnixMilli()
-	sv := a.agent.ensureSessionView(sess.ID)
-	sv.Items = []*agentRenderItem{
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", SentAtMs: sentAt, Text: "随便思考点啥"},
 		{ID: "r1", TurnID: "t1", Kind: "thought", Completed: true, Status: "completed", DurationMs: 1000, ThoughtSummary: "思考设计问题"},
 		{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", DurationMs: 1200, Text: "第一轮结论：“好设计不仅提供选择，也要承担取舍责任。”"},
@@ -884,7 +885,7 @@ func TestChatReadingHierarchyFontFallbackAndHoverActions(t *testing.T) {
 	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
 	tt.SetDark(false)
 	tt.SetVibrancy(true)
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	tt.Frame()
 	tt.Frame()
 

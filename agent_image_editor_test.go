@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"kong/internal/agentproto"
 	"kong/internal/imageeditor"
 	"kong/internal/ui/kit"
@@ -96,8 +97,8 @@ func TestAgentImageEditorEntryPoints(t *testing.T) {
 	}
 
 	// 1. Sent chat-history image opens read-only preview (no Edit button).
-	sv := a.agent.ensureSessionView(sess.ID)
-	sv.Items = append(sv.Items, &agentRenderItem{
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
+	sv.Items = append(sv.Items, &chat.AgentRenderItem{
 		ID:     "u-sent-img",
 		TurnID: "turn-sent-img",
 		Kind:   "user",
@@ -134,11 +135,11 @@ func TestAgentImageEditorEntryPoints(t *testing.T) {
 	tt.Frame()
 
 	// 2. Composer image chip has direct Edit button AND opens preview with Edit button.
-	pv := a.agent.ensurePaneView(blkID)
-	pv.media = []agentproto.MediaInput{
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
+	pv.Media = []agentproto.MediaInput{
 		{Kind: agentproto.MediaKindLocalImage, Path: imgPath, Name: "ui-bug.png", Detail: agentproto.ImageDetailHigh},
 	}
-	pv.attachments = []string{imgPath}
+	pv.Attachments = []string{imgPath}
 	tt.Frame()
 
 	// Entry A: Composer chip -> Preview lightbox -> Edit button -> Editor.
@@ -196,15 +197,15 @@ func TestAgentImageEditorToolsUndoRotateCropAndNonDestructiveSave(t *testing.T) 
 		t.Fatal(err)
 	}
 
-	pv := a.agent.ensurePaneView(blkID)
-	pv.media = []agentproto.MediaInput{
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
+	pv.Media = []agentproto.MediaInput{
 		{Kind: agentproto.MediaKindLocalImage, Path: origPath, Name: "screenshot.png", Detail: agentproto.ImageDetailHigh},
 	}
-	pv.attachments = []string{origPath}
+	pv.Attachments = []string{origPath}
 	tt.Frame()
 
 	// Open editor from composer chip.
-	a.media().OpenEditorForComposer(blkID, 0, pv.media[0], "screenshot.png")
+	a.media().OpenEditorForComposer(blkID, 0, pv.Media[0], "screenshot.png")
 	tt.Frame()
 	st := &a.media().Editor
 	if !st.Open || st.WorkingRGBA == nil {
@@ -321,10 +322,10 @@ func TestAgentImageEditorToolsUndoRotateCropAndNonDestructiveSave(t *testing.T) 
 	}
 
 	// Composer attachment must point to new edited PNG while keeping Name & Detail.
-	if len(pv.media) != 1 {
-		t.Fatalf("expected 1 composer media item, got %d", len(pv.media))
+	if len(pv.Media) != 1 {
+		t.Fatalf("expected 1 composer media item, got %d", len(pv.Media))
 	}
-	edited := pv.media[0]
+	edited := pv.Media[0]
 	if edited.Path == origPath || !strings.Contains(filepath.Base(edited.Path), "edited-") {
 		t.Fatalf("expected new edited-*.png path, got %q", edited.Path)
 	}
@@ -334,8 +335,8 @@ func TestAgentImageEditorToolsUndoRotateCropAndNonDestructiveSave(t *testing.T) 
 	if edited.Detail != agentproto.ImageDetailHigh {
 		t.Fatalf("expected image detail High to be preserved, got %q", edited.Detail)
 	}
-	if len(pv.attachments) != 1 || pv.attachments[0] != edited.Path {
-		t.Fatalf("expected pv.attachments synced to [%q], got %v", edited.Path, pv.attachments)
+	if len(pv.Attachments) != 1 || pv.Attachments[0] != edited.Path {
+		t.Fatalf("expected pv.attachments synced to [%q], got %v", edited.Path, pv.Attachments)
 	}
 
 	exported := decodeTestPNG(t, edited.Path)
@@ -392,13 +393,13 @@ func TestAgentImageEditorRotateCropAndDataURI(t *testing.T) {
 
 	origBytes := makeImageEditorStripedTestPNG(t, 400, 240)
 	dataURL := "data:image/png;base64," + base64.StdEncoding.EncodeToString(origBytes)
-	pv := a.agent.ensurePaneView(blkID)
-	pv.media = []agentproto.MediaInput{
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
+	pv.Media = []agentproto.MediaInput{
 		{Kind: agentproto.MediaKindImage, URL: dataURL, Name: "clipboard.png"},
 	}
 	tt.Frame()
 
-	a.media().OpenEditorForComposer(blkID, 0, pv.media[0], "clipboard.png")
+	a.media().OpenEditorForComposer(blkID, 0, pv.Media[0], "clipboard.png")
 	tt.Frame()
 	st := &a.media().Editor
 	if st.WorkingRGBA == nil || st.WorkingRGBA.Bounds().Dx() != 400 || st.WorkingRGBA.Bounds().Dy() != 240 {
@@ -447,10 +448,10 @@ func TestAgentImageEditorRotateCropAndDataURI(t *testing.T) {
 	if a.media().Editor.Open {
 		t.Fatal("expected editor closed after Done")
 	}
-	if len(pv.media) != 1 || pv.media[0].Kind != agentproto.MediaKindLocalImage || pv.media[0].Path == "" || pv.media[0].URL != "" {
-		t.Fatalf("expected data URI replaced by local edited PNG, got %+v", pv.media)
+	if len(pv.Media) != 1 || pv.Media[0].Kind != agentproto.MediaKindLocalImage || pv.Media[0].Path == "" || pv.Media[0].URL != "" {
+		t.Fatalf("expected data URI replaced by local edited PNG, got %+v", pv.Media)
 	}
-	exported := decodeTestPNG(t, pv.media[0].Path)
+	exported := decodeTestPNG(t, pv.Media[0].Path)
 	if exported.Bounds().Dx() != 240 || exported.Bounds().Dy() != 240 {
 		t.Fatalf("expected 240x240 exported PNG, got %v", exported.Bounds())
 	}
@@ -471,14 +472,14 @@ func TestAgentImageEditorPointerDragAndInlineText(t *testing.T) {
 	if err := os.WriteFile(imgPath, makeImageEditorStripedTestPNG(t, 440, 280), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	pv := a.agent.ensurePaneView(blkID)
-	pv.media = []agentproto.MediaInput{
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
+	pv.Media = []agentproto.MediaInput{
 		{Kind: agentproto.MediaKindLocalImage, Path: imgPath, Name: "drag-test.png"},
 	}
-	pv.attachments = []string{imgPath}
+	pv.Attachments = []string{imgPath}
 	tt.Frame()
 
-	a.media().OpenEditorForComposer(blkID, 0, pv.media[0], "drag-test.png")
+	a.media().OpenEditorForComposer(blkID, 0, pv.Media[0], "drag-test.png")
 	tt.Frame()
 
 	// Locate center of editor dialog (where the canvas stage sits).
@@ -565,14 +566,14 @@ func TestAgentImageEditorContinuousBrushDragMouseAndTouch(t *testing.T) {
 	if err := os.WriteFile(imgPath, makeImageEditorStripedTestPNG(t, 480, 300), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	pv := a.agent.ensurePaneView(blkID)
-	pv.media = []agentproto.MediaInput{
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
+	pv.Media = []agentproto.MediaInput{
 		{Kind: agentproto.MediaKindLocalImage, Path: imgPath, Name: "brush-drag.png"},
 	}
-	pv.attachments = []string{imgPath}
+	pv.Attachments = []string{imgPath}
 	tt.Frame()
 
-	a.media().OpenEditorForComposer(blkID, 0, pv.media[0], "brush-drag.png")
+	a.media().OpenEditorForComposer(blkID, 0, pv.Media[0], "brush-drag.png")
 	tt.Frame()
 
 	dlg, ok := tt.AccessByRole(ui.RoleDialog, a.msg().AgentImageEditorTitle())
@@ -663,15 +664,15 @@ func TestAgentImageEditorStepPinsAndCalloutAnnotations(t *testing.T) {
 	if err := os.WriteFile(imgPath, makeImageEditorStripedTestPNG(t, 520, 320), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	pv := a.agent.ensurePaneView(blkID)
-	pv.media = []agentproto.MediaInput{
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
+	pv.Media = []agentproto.MediaInput{
 		{Kind: agentproto.MediaKindLocalImage, Path: imgPath, Name: "callout-demo.png"},
 	}
-	pv.attachments = []string{imgPath}
+	pv.Attachments = []string{imgPath}
 	tt.Frame()
 
 	a.setLanguage("zh-Hans")
-	a.media().OpenEditorForComposer(blkID, 0, pv.media[0], "callout-demo.png")
+	a.media().OpenEditorForComposer(blkID, 0, pv.Media[0], "callout-demo.png")
 	tt.Frame()
 
 	dlg, ok := tt.AccessByRole(ui.RoleDialog, a.msg().AgentImageEditorTitle())
@@ -739,7 +740,7 @@ func TestAgentImageEditorStepPinsAndCalloutAnnotations(t *testing.T) {
 	if a.media().Editor.Open {
 		t.Fatal("expected Done to save and close editor")
 	}
-	exported := decodeTestPNG(t, pv.media[0].Path)
+	exported := decodeTestPNG(t, pv.Media[0].Path)
 	redPx := countMatchingPixels(exported, exported.Bounds(), func(c color.RGBA) bool {
 		return c.R > 210 && c.G < 90 && c.B < 90
 	})
@@ -778,16 +779,16 @@ func TestAgentImageEditorMobileSmallScreenUX(t *testing.T) {
 	if err := os.WriteFile(imgPath, makeImageEditorStripedTestPNG(t, 480, 640), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	pv := a.agent.ensurePaneView(blkID)
-	pv.media = []agentproto.MediaInput{
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
+	pv.Media = []agentproto.MediaInput{
 		{Kind: agentproto.MediaKindLocalImage, Path: imgPath, Name: "mobile-shot.png"},
 	}
-	pv.attachments = []string{imgPath}
+	pv.Attachments = []string{imgPath}
 	tt.Frame()
 	tt.Frame()
 
 	// Open image editor on iPhone 16 Pro portrait viewport.
-	a.media().OpenEditorForComposer(blkID, 0, pv.media[0], "mobile-shot.png")
+	a.media().OpenEditorForComposer(blkID, 0, pv.Media[0], "mobile-shot.png")
 	tt.Frame()
 	tt.Frame()
 
@@ -951,7 +952,7 @@ func TestAgentImageEditorMobileSmallScreenUX(t *testing.T) {
 	if st.Open {
 		t.Fatal("expected Done to save and close mobile image editor")
 	}
-	if pv.media[0].Path == imgPath {
+	if pv.Media[0].Path == imgPath {
 		t.Fatal("expected non-destructive save to new edited PNG path")
 	}
 }

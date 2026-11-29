@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"context"
 	"encoding/json"
 	"errors"
@@ -55,25 +56,28 @@ func (a *app) gwMgr() *gateway.Manager {
 	if a.subsystems.gwMgr != nil {
 		return a.subsystems.gwMgr
 	}
-	if a.agent.statCaches.codeLinkStatCache == nil {
-		a.agent.statCaches.codeLinkStatCache = make(map[string]bool)
+	cc := a.ensureChatCtrl()
+	st := &cc.State
+	if st.StatCaches.CodeLinkStatCache == nil {
+		st.StatCaches.CodeLinkStatCache = make(map[string]bool)
 	}
-	if a.agent.statCaches.remoteCodeLinkStatCache == nil {
-		a.agent.statCaches.remoteCodeLinkStatCache = make(map[string]*agentRemoteStatEntry)
+	if st.StatCaches.RemoteCodeLinkStatCache == nil {
+		st.StatCaches.RemoteCodeLinkStatCache = make(map[string]*chat.AgentRemoteStatEntry)
 	}
 	mgr := gateway.NewManager(gateway.ManagerConfig{
 		RT:   &a.gw,
 		Srv:  &a.server,
-		ExtB: &a.agent.binExtB,
+		ExtB: &st.BinExtB,
 		FSCache: &gateway.FSCacheState{
-			CodeLinkStatCache:       a.agent.statCaches.codeLinkStatCache,
-			RemoteCodeLinkStatCache: a.agent.statCaches.remoteCodeLinkStatCache,
+			CodeLinkStatCache:       st.StatCaches.CodeLinkStatCache,
+			RemoteCodeLinkStatCache: st.StatCaches.RemoteCodeLinkStatCache,
 		},
 		Prefs:      &a.prefs,
 		NodeBridge: &a.nodeBridge,
 		Host:       &gatewayHost{a: a},
 	})
 	a.subsystems.gwMgr = mgr
+	cc.SetGatewayManager(mgr)
 	return mgr
 }
 
@@ -85,7 +89,7 @@ func (a *app) activeKongdClient() *kongrpc.Client {
 	return a.gwMgr().ActiveKongdClient()
 }
 
-func (a *app) canApplyAgentRPCResult(sid, sessionID string, sv *agentSessionView, gen uint64, err error) bool {
+func (a *app) canApplyAgentRPCResult(sid, sessionID string, sv *chat.SessionView, gen uint64, err error) bool {
 	var core *agentchat.SessionCore
 	if sv != nil {
 		core = &sv.SessionCore
@@ -141,46 +145,6 @@ func (a *app) blockWorkspaceServerIDByID(blockID string) string {
 	return a.blockWorkspaceServerID(a.layout.Blocks[blockID])
 }
 
-func (a *app) cacheAgentCodeLink(pv *agentPaneView, code, url string, ok bool) {
-	if pv == nil {
-		return
-	}
-	if pv.mdLayout.codeLinkCache == nil {
-		pv.mdLayout.codeLinkCache = make(map[string]agentCodeLinkCacheEntry, 64)
-	}
-	if len(pv.mdLayout.codeLinkCache) >= 2048 {
-		clear(pv.mdLayout.codeLinkCache)
-	}
-	pv.mdLayout.codeLinkCache[code] = agentCodeLinkCacheEntry{url: url, ok: ok}
-}
-
-func (a *app) invalidateAgentCodeLinkCachesForServer(serverID string) {
-	if a == nil || len(a.agent.panes) == 0 {
-		return
-	}
-	sid := normalizeServerID(serverID)
-	var blocks map[string]*UIBlock
-	if a.layout != nil {
-		blocks = a.layout.Blocks
-	}
-	for blockID, pv := range a.agent.panes {
-		if pv == nil || len(pv.mdLayout.codeLinkCache) == 0 {
-			continue
-		}
-		if pv.mdLayout.codeLinkCacheServerID != "" {
-			if normalizeServerID(pv.mdLayout.codeLinkCacheServerID) == sid {
-				clear(pv.mdLayout.codeLinkCache)
-			}
-			continue
-		}
-		if blocks != nil {
-			if blk := blocks[blockID]; blk != nil && a.blockWorkspaceServerID(blk) == sid {
-				clear(pv.mdLayout.codeLinkCache)
-			}
-		}
-	}
-}
-
 type gatewayHost struct {
 	a *app
 }
@@ -211,7 +175,7 @@ func (h *gatewayHost) TransportBadgeText(tx locales.Messages, kind string) strin
 	return kit.TransportBadgeText(tx, kind)
 }
 func (h *gatewayHost) InvalidateAgentCodeLinkCachesForServer(sid string) {
-	h.a.invalidateAgentCodeLinkCachesForServer(sid)
+	h.a.chatCtrl().InvalidateCodeLinkCachesForServer(sid)
 }
 
 func (h *gatewayHost) SetWorkspaceSection(section string) error {
@@ -359,26 +323,26 @@ func (h *gatewayHost) ToggleSidebar() bool {
 
 func (h *gatewayHost) ClearMachineFilter(keep map[string]bool, hasRemote bool) {
 	if !hasRemote {
-		clear(h.a.agent.sidebarSearch.MachineFilterIDs)
-		h.a.agent.sidebarSearch.MachineFilterPicking = false
+		clear(h.a.chatCtrl().State.SidebarSearch.MachineFilterIDs)
+		h.a.chatCtrl().State.SidebarSearch.MachineFilterPicking = false
 		return
 	}
-	for sid := range h.a.agent.sidebarSearch.MachineFilterIDs {
+	for sid := range h.a.chatCtrl().State.SidebarSearch.MachineFilterIDs {
 		if sid != localServerID && !keep[sid] {
-			delete(h.a.agent.sidebarSearch.MachineFilterIDs, sid)
+			delete(h.a.chatCtrl().State.SidebarSearch.MachineFilterIDs, sid)
 		}
 	}
 }
 
 func (h *gatewayHost) OnRemoteProjectAdded(projectID, bindBlockID string) {
-	delete(h.a.agent.collapsedProjects, projectID)
-	h.a.agent.sidebarSearch.SelectedProjectID = projectID
-	h.a.agent.sidebarSearch.SelectedProjectAuto = false
+	delete(h.a.chatCtrl().State.CollapsedProjects, projectID)
+	h.a.chatCtrl().State.SidebarSearch.SelectedProjectID = projectID
+	h.a.chatCtrl().State.SidebarSearch.SelectedProjectAuto = false
 	if bindBlockID != "" {
-		h.a.agentSelectProjectForPane(bindBlockID, projectID)
-	} else if _, blk := h.a.ensureChatTargetInActiveWindow(); blk != nil {
-		h.a.agentSelectProjectForPane(blk.ID, projectID)
-		h.a.switchChatBlockToDraft(blk, projectID)
+		h.a.chatCtrl().AgentSelectProjectForPane(bindBlockID, projectID)
+	} else if _, blk := h.a.chatCtrl().EnsureChatTargetInActiveWindow(); blk != nil {
+		h.a.chatCtrl().AgentSelectProjectForPane(blk.ID, projectID)
+		h.a.chatCtrl().SwitchChatBlockToDraft(blk, projectID)
 	}
 }
 
@@ -386,23 +350,23 @@ func (h *gatewayHost) ResetServerSessionsForDisconnect(sid string) {
 	if r := h.a.settingsCtrl().RemoteDeviceSettings(sid); r != nil {
 		r.ClaudeForm.StatusQuery = nil
 	}
-	delete(h.a.agent.prefetchActive, sid)
-	for id := range h.a.agent.attached {
+	delete(h.a.chatCtrl().State.PrefetchActive, sid)
+	for id := range h.a.chatCtrl().State.Attached {
 		if ownerSID, _ := splitServerEntityID(id); ownerSID == sid {
-			delete(h.a.agent.attached, id)
+			delete(h.a.chatCtrl().State.Attached, id)
 		}
 	}
-	for pid := range h.a.agent.statCaches.skillsLoading {
+	for pid := range h.a.chatCtrl().State.StatCaches.SkillsLoading {
 		if ownerSID, _ := splitServerEntityID(pid); ownerSID == sid {
-			delete(h.a.agent.statCaches.skillsLoading, pid)
+			delete(h.a.chatCtrl().State.StatCaches.SkillsLoading, pid)
 		}
 	}
-	for id, sv := range h.a.agent.sessions {
+	for id, sv := range h.a.chatCtrl().State.Sessions {
 		if sv == nil {
 			continue
 		}
 		if ownerSID, _ := splitServerEntityID(id); ownerSID == sid {
-			sv.stopDetachTimer()
+			sv.StopDetachTimer()
 			sv.Hydration.AttachOp++
 			sv.Hydration.AttachInFlight = false
 			sv.Hydration.Hydrating = false
@@ -414,18 +378,18 @@ func (h *gatewayHost) ResetServerSessionsForDisconnect(sid string) {
 }
 
 func (h *gatewayHost) ResetServerSessionsForReattach(sid string, sameEpoch bool) {
-	delete(h.a.agent.prefetchActive, sid)
-	for id := range h.a.agent.attached {
+	delete(h.a.chatCtrl().State.PrefetchActive, sid)
+	for id := range h.a.chatCtrl().State.Attached {
 		if ownerSID, _ := splitServerEntityID(id); ownerSID == sid {
-			delete(h.a.agent.attached, id)
+			delete(h.a.chatCtrl().State.Attached, id)
 		}
 	}
-	for id, view := range h.a.agent.sessions {
+	for id, view := range h.a.chatCtrl().State.Sessions {
 		if view == nil {
 			continue
 		}
 		if ownerSID, _ := splitServerEntityID(id); ownerSID == sid {
-			view.stopDetachTimer()
+			view.StopDetachTimer()
 			view.Hydration.AttachOp++
 			view.Hydration.AttachInFlight = false
 			view.Hydration.Hydrating = false
@@ -441,85 +405,85 @@ func (h *gatewayHost) ResetServerSessionsForReattach(sid string, sameEpoch bool)
 	}
 }
 
-func (h *gatewayHost) IsAgentIndexLoaded() bool   { return h.a.agent.indexLoaded }
-func (h *gatewayHost) SetAgentIndexLoaded(v bool) { h.a.agent.indexLoaded = v }
+func (h *gatewayHost) IsAgentIndexLoaded() bool   { return h.a.chatCtrl().State.IndexLoaded }
+func (h *gatewayHost) SetAgentIndexLoaded(v bool) { h.a.chatCtrl().State.IndexLoaded = v }
 func (h *gatewayHost) IndexSessions() []agentproto.Session {
-	return h.a.agent.index.Sessions
+	return h.a.chatCtrl().State.Index.Sessions
 }
 func (h *gatewayHost) AttachedSessionIDs() []string {
-	if len(h.a.agent.attached) == 0 {
+	if len(h.a.chatCtrl().State.Attached) == 0 {
 		return nil
 	}
-	out := make([]string, 0, len(h.a.agent.attached))
-	for id := range h.a.agent.attached {
+	out := make([]string, 0, len(h.a.chatCtrl().State.Attached))
+	for id := range h.a.chatCtrl().State.Attached {
 		out = append(out, id)
 	}
 	return out
 }
 func (h *gatewayHost) LookupSessionCore(id string) *agentchat.SessionCore {
-	if sv := h.a.agent.sessions[id]; sv != nil {
+	if sv := h.a.chatCtrl().State.Sessions[id]; sv != nil {
 		return &sv.SessionCore
 	}
 	return nil
 }
 func (h *gatewayHost) EnsureSessionCore(id string) *agentchat.SessionCore {
-	return &h.a.agent.ensureSessionView(id).SessionCore
+	return &h.a.chatCtrl().State.EnsureSessionView(id).SessionCore
 }
 func (h *gatewayHost) FindSession(id string) (agentproto.Session, bool) {
-	return h.a.agentFindSession(id)
+	return h.a.chatCtrl().AgentFindSession(id)
 }
 func (h *gatewayHost) FindProject(id string) (agentproto.Project, bool) {
-	return h.a.agentFindProject(id)
+	return h.a.chatCtrl().AgentFindProject(id)
 }
-func (h *gatewayHost) ApplyAgentIndex(snap agentproto.IndexSnapshot) { h.a.applyAgentIndex(snap) }
+func (h *gatewayHost) ApplyAgentIndex(snap agentproto.IndexSnapshot) { h.a.chatCtrl().ApplyAgentIndex(snap) }
 func (h *gatewayHost) ApplyAgentSessionEvent(ev agentproto.SessionEvent) {
-	h.a.applyAgentSessionEvent(ev)
+	h.a.chatCtrl().ApplyAgentSessionEvent(ev)
 }
 func (h *gatewayHost) ApplyAgentReplayedEvents(evs []agentproto.SessionEvent) (bool, bool) {
-	return h.a.applyAgentReplayedEvents(evs)
+	return h.a.chatCtrl().ApplyAgentReplayedEvents(evs)
 }
 func (h *gatewayHost) ApplyAgentHydrateResultWithOptions(res agentproto.HydrateResult, force, fromDiskCache bool) {
-	h.a.applyAgentHydrateResultWithOptions(res, force, fromDiskCache)
+	h.a.chatCtrl().ApplyAgentHydrateResultWithOptions(res, force, fromDiskCache)
 }
 func (h *gatewayHost) HandleAgentServerEvent(evType string, raw json.RawMessage) bool {
-	return h.a.handleAgentServerEvent(evType, raw)
+	return h.a.chatCtrl().HandleAgentServerEvent(evType, raw)
 }
 func (h *gatewayHost) HandleAgentTitleEvent(ev agentproto.TitleEvent) {
-	h.a.handleAgentTitleEvent(ev)
+	h.a.chatCtrl().HandleAgentTitleEvent(ev)
 }
 func (h *gatewayHost) ApplyAgentSwarmBoardDelta(sessionID string, delta agentproto.SwarmBoardDelta) {
-	h.a.applyAgentSwarmBoardDelta(sessionID, delta)
+	h.a.chatCtrl().ApplyAgentSwarmBoardDelta(sessionID, delta)
 }
 func (h *gatewayHost) AgentSessionEventRequiresRedraw(ev agentproto.SessionEvent) bool {
-	return h.a.agentSessionEventRequiresRedraw(ev)
+	return h.a.chatCtrl().AgentSessionEventRequiresRedraw(ev)
 }
 func (h *gatewayHost) AttachSession(sessionID string, hydrate bool) {
-	h.a.agentAttachSession(sessionID, hydrate)
+	h.a.chatCtrl().AgentAttachSession(sessionID, hydrate)
 }
-func (h *gatewayHost) SyncAgentAttachments()    { h.a.syncAgentAttachments() }
-func (h *gatewayHost) PruneStaleBlockSessions() { h.a.pruneStaleBlockSessions() }
+func (h *gatewayHost) SyncAgentAttachments()    { h.a.chatCtrl().SyncAgentAttachments() }
+func (h *gatewayHost) PruneStaleBlockSessions() { h.a.chatCtrl().PruneStaleBlockSessions() }
 func (h *gatewayHost) InvalidateAgentSkillsForServer(sid string) {
-	h.a.invalidateAgentSkillsForServer(sid)
+	h.a.chatCtrl().InvalidateAgentSkillsForServer(sid)
 }
 func (h *gatewayHost) HandleServerDraftChangedEvent(nid string, raw json.RawMessage) {
-	h.a.handleServerDraftChangedEvent(nid, raw)
+	h.a.chatCtrl().HandleServerDraftChangedEvent(nid, raw)
 }
 func (h *gatewayHost) ComposerDraftsState() *agentchat.ComposerDraftsState {
-	return &h.a.agent.composerDrafts
+	return &h.a.chatCtrl().State.ComposerDrafts
 }
 func (h *gatewayHost) ApplyProviderStatusSnapshot(sid string, snap agentproto.ProviderStatusSnapshot) bool {
-	return h.a.applyProviderStatusSnapshot(sid, snap)
+	return h.a.chatCtrl().ApplyProviderStatusSnapshot(sid, snap)
 }
 func (h *gatewayHost) EnsureModelCatalogsForServerAsync(sid string) {
-	h.a.ensureModelCatalogsForServerAsync(sid)
+	h.a.chatCtrl().EnsureModelCatalogsForServerAsync(sid)
 }
-func (h *gatewayHost) HasOpenPaneForServer(sid string) bool { return h.a.hasOpenPaneForServer(sid) }
+func (h *gatewayHost) HasOpenPaneForServer(sid string) bool { return h.a.chatCtrl().HasOpenPaneForServer(sid) }
 func (h *gatewayHost) OnAgentServerConnected(bootIndex agentproto.IndexSnapshot, sameEpoch bool) {
-	h.a.onAgentServerConnected(bootIndex, sameEpoch)
+	h.a.chatCtrl().OnAgentServerConnected(bootIndex, sameEpoch)
 }
-func (h *gatewayHost) OnAgentServerDisconnected() { h.a.onAgentServerDisconnected() }
+func (h *gatewayHost) OnAgentServerDisconnected() { h.a.chatCtrl().OnAgentServerDisconnected() }
 func (h *gatewayHost) ReconcileAgentServerConnected(bootIndex agentproto.IndexSnapshot, sameEpoch, refreshRuntimes bool) {
-	h.a.reconcileAgentServerConnected(bootIndex, sameEpoch, refreshRuntimes)
+	h.a.chatCtrl().ReconcileAgentServerConnected(bootIndex, sameEpoch, refreshRuntimes)
 }
 func (h *gatewayHost) ApplyServerMeshProfileLive(mp kongproto.MeshProfile) {
 	h.a.applyServerMeshProfileLive(mp)
@@ -537,11 +501,11 @@ func (h *gatewayHost) GetKongCLIState(serverID string) (gateway.KongCLIState, bo
 	sid := normalizeServerID(serverID)
 	if sid == localServerID {
 		return gateway.KongCLIState{
-			State:       h.a.agent.kongCLI,
-			Loaded:      h.a.agent.kongCLILoaded,
-			Loading:     h.a.agent.kongCLILoading,
-			ReqBusy:     h.a.agent.kongCLIReqBusy,
-			ErrFallback: h.a.agent.kongCLIErrFallback,
+			State:       h.a.chatCtrl().State.KongCLI,
+			Loaded:      h.a.chatCtrl().State.KongCLILoaded,
+			Loading:     h.a.chatCtrl().State.KongCLILoading,
+			ReqBusy:     h.a.chatCtrl().State.KongCLIReqBusy,
+			ErrFallback: h.a.chatCtrl().State.KongCLIErrFallback,
 		}, true
 	}
 	if r := h.a.settingsCtrl().RemoteDeviceSettings(sid); r != nil {
@@ -558,11 +522,11 @@ func (h *gatewayHost) GetKongCLIState(serverID string) (gateway.KongCLIState, bo
 func (h *gatewayHost) SetKongCLIState(serverID string, st gateway.KongCLIState) {
 	sid := normalizeServerID(serverID)
 	if sid == localServerID {
-		h.a.agent.kongCLI = st.State
-		h.a.agent.kongCLILoaded = st.Loaded
-		h.a.agent.kongCLILoading = st.Loading
-		h.a.agent.kongCLIReqBusy = st.ReqBusy
-		h.a.agent.kongCLIErrFallback = st.ErrFallback
+		h.a.chatCtrl().State.KongCLI = st.State
+		h.a.chatCtrl().State.KongCLILoaded = st.Loaded
+		h.a.chatCtrl().State.KongCLILoading = st.Loading
+		h.a.chatCtrl().State.KongCLIReqBusy = st.ReqBusy
+		h.a.chatCtrl().State.KongCLIErrFallback = st.ErrFallback
 		return
 	}
 	if r := h.a.settingsCtrl().RemoteDeviceSettings(sid); r != nil {
@@ -579,7 +543,7 @@ func (h *gatewayHost) ApplyCodexBinaryState(st agentproto.ProviderBinaryState) {
 func (h *gatewayHost) CurrentCodexBinaryState() agentproto.ProviderBinaryState {
 	return h.a.settingsCtrl().CurrentCodexBinaryState()
 }
-func (h *gatewayHost) SetCodexBinaryReqBusy(busy bool) { h.a.agent.binCodex.BinaryReqBusy = busy }
+func (h *gatewayHost) SetCodexBinaryReqBusy(busy bool) { h.a.chatCtrl().State.BinCodex.BinaryReqBusy = busy }
 func (h *gatewayHost) ApplyAntigravityBinaryState(st agentproto.ProviderBinaryState) {
 	h.a.settingsCtrl().ApplyAntigravityBinaryState(st)
 }
@@ -587,9 +551,9 @@ func (h *gatewayHost) CurrentAntigravityBinaryState() agentproto.ProviderBinaryS
 	return h.a.settingsCtrl().CurrentAntigravityBinaryState()
 }
 func (h *gatewayHost) SetAntigravityBinaryReqBusy(busy bool) {
-	h.a.agent.binExtA.AgyBinaryReqBusy = busy
+	h.a.chatCtrl().State.BinExtA.AgyBinaryReqBusy = busy
 }
-func (h *gatewayHost) SetExtBinaryLoading(busy bool) { h.a.agent.binExtA.ExtBinaryLoading = busy }
+func (h *gatewayHost) SetExtBinaryLoading(busy bool) { h.a.chatCtrl().State.BinExtA.ExtBinaryLoading = busy }
 func (h *gatewayHost) RunAntigravityBinaryRPC(method string, payload any, timeout time.Duration) {
 	h.a.settingsCtrl().RunAntigravityBinaryRPC(method, payload, timeout)
 }
@@ -620,12 +584,12 @@ func (a *app) handleServerOverlayUpdatedEvent(sid string, raw json.RawMessage) {
 		origCopy.OriginalText = citation.RestoreInPrompt(origCopy.OriginalText)
 		a.translation().RecordPendingUser(sessID, "", sentClean, &origCopy, "")
 	}
-	sv := a.agent.sessions[sessID]
+	sv := a.chatCtrl().State.Sessions[sessID]
 	if sv == nil {
 		return
 	}
 	beforeSeq := sv.ContentSeq
-	a.translation().ApplyExtensionOverlayEvent(&sessionOverlayTarget{sv: sv, sessID: sessID}, agentproto.SessionEvent{
+	a.translation().ApplyExtensionOverlayEvent(chat.NewSessionOverlayTarget(sv, sessID), agentproto.SessionEvent{
 		SessionID: sessID,
 		ItemID:    ev.ItemID,
 		Type:      agentproto.SessionEventExtensionOverlay,

@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -57,8 +58,8 @@ func TestAgentForkContextBannerNavigatesToSource(t *testing.T) {
 	if forked.Lineage.ForkedFromID != sess.ID {
 		t.Fatalf("expected forked_from_id %q, got %q", sess.ID, forked.Lineage.ForkedFromID)
 	}
-	a.applyAgentIndex(snap)
-	a.bindActivePaneToSession(forked.ID)
+	a.chatCtrl().ApplyAgentIndex(snap)
+	a.chatCtrl().BindActivePaneToSession(forked.ID)
 	tt.Frame()
 
 	if !tt.HasText(tx.AgentForkedFrom()) {
@@ -68,20 +69,20 @@ func TestAgentForkContextBannerNavigatesToSource(t *testing.T) {
 
 	// The origin line stays pinned above the transcript while the inherited
 	// history opens scrolled to the bottom.
-	sv := a.agent.ensureSessionView(forked.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(forked.ID)
 	sv.Hydration.Hydrated = true
 	for i := 1; i <= 12; i++ {
 		tid := fmt.Sprintf("fork-turn-%d", i)
 		sv.Items = append(sv.Items,
-			&agentRenderItem{ID: fmt.Sprintf("fork-u-%d", i), TurnID: tid, Kind: "user",
+			&chat.AgentRenderItem{ID: fmt.Sprintf("fork-u-%d", i), TurnID: tid, Kind: "user",
 				Text: fmt.Sprintf("Inherited question %d", i), Status: "completed", Completed: true},
-			&agentRenderItem{ID: fmt.Sprintf("fork-a-%d", i), TurnID: tid, Kind: "assistant",
+			&chat.AgentRenderItem{ID: fmt.Sprintf("fork-a-%d", i), TurnID: tid, Kind: "assistant",
 				Text: fmt.Sprintf("Inherited answer %d", i), Status: "completed", Completed: true},
 		)
 	}
 	sv.ContentSeq++
 	tt.Frame()
-	if pv := a.agent.ensurePaneView(blkID); pv == nil || pv.scroll.Y <= 0 {
+	if pv := a.chatCtrl().State.EnsurePaneView(blkID); pv == nil || pv.Scroll.Y <= 0 {
 		t.Fatalf("expected inherited history to open scrolled to the bottom")
 	}
 	originBtn := requireButtonByAccessOrText(t, tt, tx.AgentForkedFrom()+" "+sess.Title)
@@ -107,13 +108,13 @@ func TestAgentForkContextBannerNavigatesToSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
-	a.bindActivePaneToSession(forked.ID)
+	a.chatCtrl().ApplyAgentIndex(snap)
+	a.chatCtrl().BindActivePaneToSession(forked.ID)
 	tt.Frame()
 	originBtn = requireButtonByAccessOrText(t, tt, tx.AgentForkedFrom()+" "+sess.Title)
 	tt.ClickAt(originBtn.X+originBtn.W/2, originBtn.Y+originBtn.H/2)
 	tt.Frame()
-	if _, ok := a.agentFindSession(sess.ID); !ok {
+	if _, ok := a.chatCtrl().AgentFindSession(sess.ID); !ok {
 		t.Fatalf("expected the archived source session to reopen")
 	}
 	blk = a.wsCtrl().EnsureLayout().Blocks[blkID]

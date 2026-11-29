@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"encoding/json"
 	"kong/internal/agentproto"
 	"os"
@@ -25,7 +26,7 @@ func TestAgentMergeTypedFileMentions(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got := agentMergeTypedFileMentions(
+	got := chat.AgentMergeTypedFileMentions(
 		"按照 @docs/specs/2026-11-19-host-permissions-and-shared-desktop.md 审查下当前实现",
 		root,
 		nil,
@@ -37,18 +38,18 @@ func TestAgentMergeTypedFileMentions(t *testing.T) {
 		t.Fatalf("typed mention = %+v, want name %q path %q", got[0], rel, abs)
 	}
 
-	got = agentMergeTypedFileMentions("查看 @docs/specs/2026-11-19-host-permissions-and-shared-desktop.md，然后继续", root, nil)
+	got = chat.AgentMergeTypedFileMentions("查看 @docs/specs/2026-11-19-host-permissions-and-shared-desktop.md，然后继续", root, nil)
 	if len(got) != 1 || got[0].Path != abs {
 		t.Fatalf("punctuated typed mention = %+v, want %q", got, abs)
 	}
 
-	got = agentMergeTypedFileMentions("mail foo@bar.com and @docs/missing.md", root, nil)
+	got = chat.AgentMergeTypedFileMentions("mail foo@bar.com and @docs/missing.md", root, nil)
 	if len(got) != 0 {
 		t.Fatalf("email or missing file became mentions: %+v", got)
 	}
 
 	selected := agentproto.MentionInput{Name: "README.md", Path: filepath.Join(root, "README.md")}
-	got = agentMergeTypedFileMentions(
+	got = chat.AgentMergeTypedFileMentions(
 		"Read @README.md and @docs/specs/2026-11-19-host-permissions-and-shared-desktop.md",
 		root,
 		[]agentproto.MentionInput{selected},
@@ -131,12 +132,12 @@ func TestAgentUserMessageRendersFileMentionOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
 	tt.SetSize(1100, 900)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 
 	rel := "docs/specs/2026-11-19-host-permissions-and-shared-desktop.md"
 	abs := filepath.Join(h.repoDir, filepath.FromSlash(rel))
@@ -146,7 +147,7 @@ func TestAgentUserMessageRendersFileMentionOnce(t *testing.T) {
 	if err := os.WriteFile(abs, []byte("# Spec\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentHydrateResult(agentproto.HydrateResult{
+	a.chatCtrl().ApplyAgentHydrateResult(agentproto.HydrateResult{
 		Session: sess,
 		LastSeq: 1,
 		Turns: []agentproto.HydrateTurn{{

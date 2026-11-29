@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"image/png"
 	"kong/internal/agentproto"
 	approvalsui "kong/internal/ui/chat/approvals"
@@ -26,15 +27,15 @@ func TestAgentInlineAskAutoAdvance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	tt := newTester(t, a)
 	tt.SetSize(1100, 780)
 	tt.SetDark(true)
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Configure the deploy."},
 	}
 	sv.PendingRequests = []agentproto.PendingRequest{{
@@ -66,7 +67,7 @@ func TestAgentInlineAskAutoAdvance(t *testing.T) {
 	tt.Frame()
 
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-	pv := a.agent.ensurePaneView(blkID)
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
 	if !tt.HasText("Select environment") {
 		t.Fatalf("missing first question, texts=%v", tt.Texts())
 	}
@@ -76,19 +77,19 @@ func TestAgentInlineAskAutoAdvance(t *testing.T) {
 	}
 	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
 	tt.Frame()
-	if pv.reqDeck.reqQuestionIdx != 0 {
-		t.Fatalf("advanced before the 200ms cadence, idx=%d", pv.reqDeck.reqQuestionIdx)
+	if pv.ReqDeck.ReqQuestionIdx != 0 {
+		t.Fatalf("advanced before the 200ms cadence, idx=%d", pv.ReqDeck.ReqQuestionIdx)
 	}
 	tt.Advance(240 * time.Millisecond)
 	tt.Frame()
-	if pv.reqDeck.reqQuestionIdx != 1 {
-		t.Fatalf("expected auto-advance to question 2, idx=%d", pv.reqDeck.reqQuestionIdx)
+	if pv.ReqDeck.ReqQuestionIdx != 1 {
+		t.Fatalf("expected auto-advance to question 2, idx=%d", pv.ReqDeck.ReqQuestionIdx)
 	}
 	if !tt.HasText("Provide signing secret") || !tt.HasText("2 of 2") {
 		t.Fatalf("expected second question, texts=%v", tt.Texts())
 	}
-	if !slices.Equal(pv.reqDeck.reqDraftAnswers["q1"], []string{"Staging"}) {
-		t.Fatalf("answer lost across auto-advance: %+v", pv.reqDeck.reqDraftAnswers)
+	if !slices.Equal(pv.ReqDeck.ReqDraftAnswers["q1"], []string{"Staging"}) {
+		t.Fatalf("answer lost across auto-advance: %+v", pv.ReqDeck.ReqDraftAnswers)
 	}
 
 	// The question card docks directly above the composer without a separate
@@ -115,9 +116,9 @@ func TestAgentInlineAskAutoAdvance(t *testing.T) {
 			}
 		}
 	}
-	pv.creating.pinnedBottom = false
-	pv.scrollAnchor.holdScrollFrames = 0
-	pv.scroll.Y = 0
+	pv.Creating.PinnedBottom = false
+	pv.ScrollAnchor.HoldScrollFrames = 0
+	pv.Scroll.Y = 0
 	tt.Frame()
 	if !tt.HasText("Provide signing secret") {
 		t.Fatalf("expected docked question card to stay visible when scrolled up, texts=%v", tt.Texts())
@@ -138,20 +139,20 @@ func TestAgentUserInputMultiSelectAnswers(t *testing.T) {
 			IsOther: true,
 		}},
 	}
-	pv := &agentPaneView{
-		reqDeck: paneReqDeckInputState{
-			reqDraftAnswers:  map[string][]string{"q1": {"Staging", "Prod"}},
-			reqOtherSelected: map[string]bool{"q1": true},
-			reqOtherText:     map[string]string{"q1": "Canary"},
+	pv := &chat.PaneView{
+		ReqDeck: chat.PaneReqDeckInputState{
+			ReqDraftAnswers:  map[string][]string{"q1": {"Staging", "Prod"}},
+			ReqOtherSelected: map[string]bool{"q1": true},
+			ReqOtherText:     map[string]string{"q1": "Canary"},
 		},
 	}
-	answers := approvalsui.BuildUserInputAnswers(req, pv.reqDeck.approvalDraft())
+	answers := approvalsui.BuildUserInputAnswers(req, pv.ReqDeck.ApprovalDraft())
 	if !slices.Equal(answers["q1"], []string{"Staging", "Prod", "Canary"}) {
 		t.Fatalf("multi-select answers = %v", answers["q1"])
 	}
 
-	pv.reqDeck.reqMultiSelect = map[string]bool{"q1": false}
-	answers = approvalsui.BuildUserInputAnswers(req, pv.reqDeck.approvalDraft())
+	pv.ReqDeck.ReqMultiSelect = map[string]bool{"q1": false}
+	answers = approvalsui.BuildUserInputAnswers(req, pv.ReqDeck.ApprovalDraft())
 	if !slices.Equal(answers["q1"], []string{"Canary"}) {
 		t.Fatalf("single-select answers = %v", answers["q1"])
 	}

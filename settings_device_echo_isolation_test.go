@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"kong/internal/agentproto"
 	"kong/internal/client/prefs"
 	settingsui "kong/internal/ui/settings"
@@ -70,8 +71,8 @@ func seedTwoMachineSettingsApp(t *testing.T) (*app, *settingsui.RemoteDeviceSett
 		APIRevision: kongproto.APIRevision,
 	}
 
-	a.agent.providerStat.DaemonLoaded = true
-	a.agent.providerStat.Daemon = agentproto.DaemonStatus{
+	a.chatCtrl().State.ProviderStat.DaemonLoaded = true
+	a.chatCtrl().State.ProviderStat.Daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/usr/local/bin/codex-local",
 		Models: []agentproto.ModelOption{
@@ -98,8 +99,8 @@ func seedTwoMachineSettingsApp(t *testing.T) (*app, *settingsui.RemoteDeviceSett
 			},
 		},
 	})
-	a.agent.binCodex.BinaryLoaded = true
-	a.agent.binCodex.Binary = agentproto.ProviderBinaryState{
+	a.chatCtrl().State.BinCodex.BinaryLoaded = true
+	a.chatCtrl().State.BinCodex.Binary = agentproto.ProviderBinaryState{
 		Driver:           agentproto.EngineCodex,
 		Installed:        true,
 		InstalledVersion: "0.100.0", // intentionally older than 0.165.0 to expose local footnote leak
@@ -234,7 +235,7 @@ func TestSettingsScheduledTasksScopedToSelectedDevice(t *testing.T) {
 		t.Fatalf("local Codex model leaked into dev-host scheduled task model picker, texts=%v", tt.Texts())
 	}
 
-	a.applyCodexStatus("dev-host", agentproto.DaemonStatus{
+	a.chatCtrl().ApplyCodexStatus("dev-host", agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/srv/bin/codex-dev",
 		Models: []agentproto.ModelOption{
@@ -254,11 +255,11 @@ func TestSettingsScheduledTasksScopedToSelectedDevice(t *testing.T) {
 	if tt.HasText("Local Codex Model") {
 		t.Fatalf("local Codex model leaked after remote applyCodexStatus, texts=%v", tt.Texts())
 	}
-	if len(a.agent.providerStat.Daemon.Models) != 1 || a.agent.providerStat.Daemon.Models[0].Model != "local-codex-model" {
-		t.Fatalf("remote applyCodexStatus clobbered local daemon models: %+v", a.agent.providerStat.Daemon.Models)
+	if len(a.chatCtrl().State.ProviderStat.Daemon.Models) != 1 || a.chatCtrl().State.ProviderStat.Daemon.Models[0].Model != "local-codex-model" {
+		t.Fatalf("remote applyCodexStatus clobbered local daemon models: %+v", a.chatCtrl().State.ProviderStat.Daemon.Models)
 	}
 
-	a.settings.SchedTasks.EditorUI.PickerScope = composerScopeFavorites
+	a.settings.SchedTasks.EditorUI.PickerScope = chat.ComposerScopeFavorites
 	a.settings.SchedTasks.EditorUI.PickerFavOnly = true
 	tt.Frame()
 	if !tt.HasText("Dev Claude Model") {
@@ -290,7 +291,7 @@ func TestSettingsScheduledTasksScopedToSelectedDevice(t *testing.T) {
 
 func TestSettingsIntegrationsHistoryImportAndTranslationScopedToDevice(t *testing.T) {
 	a, devSt := seedTwoMachineSettingsApp(t)
-	a.applyCodexStatus("dev-host", agentproto.DaemonStatus{
+	a.chatCtrl().ApplyCodexStatus("dev-host", agentproto.DaemonStatus{
 		Running: true,
 		Models: []agentproto.ModelOption{
 			{
@@ -302,7 +303,7 @@ func TestSettingsIntegrationsHistoryImportAndTranslationScopedToDevice(t *testin
 			},
 		},
 	})
-	a.agent.profiles = []agentproto.ExecutionProfile{
+	a.chatCtrl().State.Profiles = []agentproto.ExecutionProfile{
 		{
 			ID:                 agentproto.ProfileSlotExecutor,
 			ProviderInstanceID: "codex:default",
@@ -467,7 +468,7 @@ func TestSettingsAllTabsCrossMachineEchoIsolation(t *testing.T) {
 	// 4. Integrations: agentModelDisplayLabelForEngine must resolve remote Codex model,
 	//    Translation drafts must resync when dev-host NodeConfig arrives asynchronously,
 	//    and History Import / Profile status errors must be isolated per device.
-	a.applyCodexStatus("dev-host", agentproto.DaemonStatus{
+	a.chatCtrl().ApplyCodexStatus("dev-host", agentproto.DaemonStatus{
 		Running: true,
 		Models: []agentproto.ModelOption{
 			{Model: "dev-codex-model", DisplayName: "Dev Codex Model", IsDefault: true},
@@ -542,14 +543,14 @@ func TestSettingsAllTabsCrossMachineEchoIsolation(t *testing.T) {
 
 func TestModelPickerSWRFavoritesAndLoadingState(t *testing.T) {
 	a, _ := seedTwoMachineSettingsApp(t)
-	a.applyCodexStatus("dev-host", agentproto.DaemonStatus{
+	a.chatCtrl().ApplyCodexStatus("dev-host", agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/srv/bin/codex-dev",
 		Models: []agentproto.ModelOption{
 			{Model: "dev-codex-model", DisplayName: "Dev Codex Model", IsDefault: true},
 		},
 	})
-	a.applyAntigravityStatus("dev-host", agentproto.AntigravityStatus{
+	a.chatCtrl().ApplyAntigravityStatus("dev-host", agentproto.AntigravityStatus{
 		Installed: false,
 	})
 
@@ -573,7 +574,7 @@ func TestModelPickerSWRFavoritesAndLoadingState(t *testing.T) {
 	}
 	a.gw.NodeConfigs["dev-host"] = devNC
 	a.gw.Mu.Unlock()
-	favs := a.favoriteComposerModelRows(a.msg(), "dev-host", true, agentproto.EngineCodex)
+	favs := a.chatCtrl().FavoriteComposerModelRows(a.msg(), "dev-host", true, agentproto.EngineCodex)
 	if len(favs) != 2 {
 		t.Fatalf("dev-host favorites = %+v, want 2 valid dev-host models only", favs)
 	}
@@ -611,16 +612,16 @@ func TestModelPickerSWRFavoritesAndLoadingState(t *testing.T) {
 	a.gwMgr().EnsureExtCLIMaps()
 	devKey := a.gwMgr().ExternalEngineModelsKey("dev-host", agentproto.EngineCursor)
 	localKey := a.gwMgr().ExternalEngineModelsKey(localServerID, agentproto.EngineCursor)
-	a.agent.binExtB.ExtModelsLoaded[localKey] = true
-	a.agent.binExtB.ExtModelsFailedAt[devKey] = tt.Now()
-	if a.agent.binExtB.ExtModelsLoaded[devKey] {
+	a.chatCtrl().State.BinExtB.ExtModelsLoaded[localKey] = true
+	a.chatCtrl().State.BinExtB.ExtModelsFailedAt[devKey] = tt.Now()
+	if a.chatCtrl().State.BinExtB.ExtModelsLoaded[devKey] {
 		t.Fatal("failed ext CLI fetch must not mark extModelsLoaded=true")
 	}
 	a.clearExternalEngineModelsCacheForServer("dev-host")
-	if _, ok := a.agent.binExtB.ExtModelsFailedAt[devKey]; ok {
+	if _, ok := a.chatCtrl().State.BinExtB.ExtModelsFailedAt[devKey]; ok {
 		t.Fatal("clearExternalEngineModelsCacheForServer did not clear dev-host failedAt")
 	}
-	if !a.agent.binExtB.ExtModelsLoaded[localKey] {
+	if !a.chatCtrl().State.BinExtB.ExtModelsLoaded[localKey] {
 		t.Fatal("clearExternalEngineModelsCacheForServer cleared local server cache")
 	}
 
@@ -629,18 +630,18 @@ func TestModelPickerSWRFavoritesAndLoadingState(t *testing.T) {
 		Type: "provider_status_changed",
 		Data: []byte(`{"driver":"codex","running":true,"detail":{"running":true,"codex_path":"/srv/bin/codex-v2","models":[{"model":"dev-codex-v2","display_name":"Dev Codex V2","is_default":true}]}}`),
 	})
-	if st, ok := a.codexStatusForServer("dev-host"); !ok || len(st.Models) != 1 || st.Models[0].Model != "dev-codex-v2" {
+	if st, ok := a.chatCtrl().CodexStatusForServer("dev-host"); !ok || len(st.Models) != 1 || st.Models[0].Model != "dev-codex-v2" {
 		t.Fatalf("remote provider_status_changed did not update dev-host status: ok=%v st=%+v", ok, st)
 	}
-	if len(a.agent.providerStat.Daemon.Models) != 1 || a.agent.providerStat.Daemon.Models[0].Model != "local-codex-model" {
-		t.Fatalf("remote provider_status_changed clobbered local Codex models: %+v", a.agent.providerStat.Daemon.Models)
+	if len(a.chatCtrl().State.ProviderStat.Daemon.Models) != 1 || a.chatCtrl().State.ProviderStat.Daemon.Models[0].Model != "local-codex-model" {
+		t.Fatalf("remote provider_status_changed clobbered local Codex models: %+v", a.chatCtrl().State.ProviderStat.Daemon.Models)
 	}
 }
 
 func TestRemoteMachineSwitchUpdatesModelPickerAgentsFavoritesAndEmptyStates(t *testing.T) {
 	a, _ := seedTwoMachineSettingsApp(t)
-	a.agent.providerStat.AntigravityLoaded = true
-	a.agent.providerStat.Antigravity = agentproto.AntigravityStatus{
+	a.chatCtrl().State.ProviderStat.AntigravityLoaded = true
+	a.chatCtrl().State.ProviderStat.Antigravity = agentproto.AntigravityStatus{
 		Installed:  true,
 		BinaryPath: "/usr/local/bin/agy",
 		Account:    agentproto.AccountStatus{SignedIn: true, AccountLabel: "mac@example.com"},
@@ -672,40 +673,40 @@ func TestRemoteMachineSwitchUpdatesModelPickerAgentsFavoritesAndEmptyStates(t *t
 	devNode.Providers = meshNodeProviderSnapshots{}
 	a.gw.Mu.Unlock()
 	a.gwMgr().EnsureExtCLIMaps()
-	a.agent.binExtB.ExtBinariesServerLoaded["dev-host"] = true
+	a.chatCtrl().State.BinExtB.ExtBinariesServerLoaded["dev-host"] = true
 
 	remoteProjID := qualifyServerEntityID("dev-host", "proj-dev")
 	wl := a.wsCtrl().EnsureLayout()
 	blk := wl.Blocks[wl.ActiveWindow().FocusedBlockID]
-	pv := a.agent.ensurePaneView(blk.ID)
+	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
 
-	a.agentSelectProjectForPane(blk.ID, "proj-local")
-	pv.pickerUI.modelPickerOpen = true
-	pv.pickerUI.modelListOpen = true
-	pv.pickerUI.modelPickerScope = agentproto.EngineAntigravity
+	a.chatCtrl().AgentSelectProjectForPane(blk.ID, "proj-local")
+	pv.PickerUI.ModelPickerOpen = true
+	pv.PickerUI.ModelListOpen = true
+	pv.PickerUI.ModelPickerScope = agentproto.EngineAntigravity
 
-	a.agentSelectProjectForPane(blk.ID, remoteProjID)
-	if pv.pickerUI.modelPickerScope != "" {
-		t.Fatalf("expected project switch to clear stale modelPickerScope, got %q", pv.pickerUI.modelPickerScope)
+	a.chatCtrl().AgentSelectProjectForPane(blk.ID, remoteProjID)
+	if pv.PickerUI.ModelPickerScope != "" {
+		t.Fatalf("expected project switch to clear stale modelPickerScope, got %q", pv.PickerUI.ModelPickerScope)
 	}
-	if preFavs := a.favoriteComposerModelRows(a.msg(), "dev-host", true, agentproto.EngineCodex); len(preFavs) != 0 {
+	if preFavs := a.chatCtrl().FavoriteComposerModelRows(a.msg(), "dev-host", true, agentproto.EngineCodex); len(preFavs) != 0 {
 		t.Fatalf("expected 0 favorites before dev-host catalogs load, got %+v", preFavs)
 	}
-	for _, ag := range a.availableComposerAgents(a.msg(), "dev-host") {
+	for _, ag := range a.chatCtrl().AvailableComposerAgents(a.msg(), "dev-host") {
 		if ag.ID == agentproto.EngineAntigravity {
 			t.Fatalf("unexpected uninstalled Antigravity on dev-host before status load")
 		}
 	}
 
 	// 2. Load dev-host status: Codex ready, Antigravity NOT installed, Claude installed but signed out.
-	a.applyCodexStatus("dev-host", agentproto.DaemonStatus{
+	a.chatCtrl().ApplyCodexStatus("dev-host", agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/srv/bin/codex-dev",
 		Models: []agentproto.ModelOption{
 			{Model: "dev-codex-model", DisplayName: "Dev Codex Model", IsDefault: true, SupportedEfforts: []string{"low", "high"}},
 		},
 	})
-	a.applyAntigravityStatus("dev-host", agentproto.AntigravityStatus{Installed: false})
+	a.chatCtrl().ApplyAntigravityStatus("dev-host", agentproto.AntigravityStatus{Installed: false})
 	a.settingsCtrl().ApplyClaudeStatus("dev-host", agentproto.ClaudeStatus{
 		Installed:  true,
 		BinaryPath: "/srv/bin/claude",
@@ -714,11 +715,11 @@ func TestRemoteMachineSwitchUpdatesModelPickerAgentsFavoritesAndEmptyStates(t *t
 	})
 
 	// Switching from local Mac (scope="antigravity") to @dev-host/proj-dev resets scope and hides Antigravity.
-	a.agentSelectProjectForPane(blk.ID, "proj-local")
-	pv.pickerUI.modelPickerOpen = true
-	pv.pickerUI.modelListOpen = true
-	pv.pickerUI.modelPickerScope = agentproto.EngineAntigravity
-	a.agentSelectProjectForPane(blk.ID, remoteProjID)
+	a.chatCtrl().AgentSelectProjectForPane(blk.ID, "proj-local")
+	pv.PickerUI.ModelPickerOpen = true
+	pv.PickerUI.ModelListOpen = true
+	pv.PickerUI.ModelPickerScope = agentproto.EngineAntigravity
+	a.chatCtrl().AgentSelectProjectForPane(blk.ID, remoteProjID)
 
 	tt := newTester(t, a)
 	tt.SetSize(1120, 760)

@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"encoding/json"
 	"fmt"
 	"kong/internal/agentproto"
@@ -18,8 +19,8 @@ func newComposerMemoryTestApp(t *testing.T, h *agentTestHarness) *app {
 	a.prefs.Interface.Language = "en"
 	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
-	a.agent.providerStat.DaemonLoaded = true
-	a.agent.providerStat.Daemon = agentproto.DaemonStatus{
+	a.chatCtrl().State.ProviderStat.DaemonLoaded = true
+	a.chatCtrl().State.ProviderStat.Daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/usr/local/bin/codex",
 		Models: []agentproto.ModelOption{
@@ -39,7 +40,7 @@ func TestComposerSelectionRestoresOnFirstRender(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	// prefs.Preferences from an older version can contain a project access mode.
 	legacy := fmt.Sprintf(`{"projects":{%q:{"model":"gpt-6.1-sol","effort":"high","sandbox":"read-only"}}}`, proj.ID)
@@ -71,12 +72,12 @@ func TestComposerSelectionSurvivesSessionRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(sessSnap)
+	a.chatCtrl().ApplyAgentIndex(sessSnap)
 
 	tt := newTester(t, a)
 	tt.Frame()
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-	pv := a.agent.ensurePaneView(blkID)
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
 
 	click := func(label string) {
 		t.Helper()
@@ -105,7 +106,7 @@ func TestComposerSelectionSurvivesSessionRoundTrip(t *testing.T) {
 	if !ok {
 		t.Fatal("missing effort slider")
 	}
-	tt.ClickAt(sliderInfo.Bounds.X+sliderInfo.Bounds.W-effortStopInset, sliderInfo.Bounds.Y+sliderInfo.Bounds.H/2)
+	tt.ClickAt(sliderInfo.Bounds.X+sliderInfo.Bounds.W-chat.EffortStopInset, sliderInfo.Bounds.Y+sliderInfo.Bounds.H/2)
 	tt.Advance(450 * time.Millisecond)
 	tt.Frame()
 	tt.Key(0, ui.KeyEscape)
@@ -114,8 +115,8 @@ func TestComposerSelectionSurvivesSessionRoundTrip(t *testing.T) {
 	click(a.msg().AgentSandboxFullAccess())
 	click(a.msg().AgentSandboxReadOnly())
 
-	if pv.pickerUI.modelOverride != "gpt-6.1-sol" || pv.pickerUI.effortOverride != "high" || pv.pickerUI.sandboxOverride != agentproto.RuntimeModeReadOnly {
-		t.Fatalf("selection not applied in draft: model=%q effort=%q sandbox=%q", pv.pickerUI.modelOverride, pv.pickerUI.effortOverride, pv.pickerUI.sandboxOverride)
+	if pv.PickerUI.ModelOverride != "gpt-6.1-sol" || pv.PickerUI.EffortOverride != "high" || pv.PickerUI.SandboxOverride != agentproto.RuntimeModeReadOnly {
+		t.Fatalf("selection not applied in draft: model=%q effort=%q sandbox=%q", pv.PickerUI.ModelOverride, pv.PickerUI.EffortOverride, pv.PickerUI.SandboxOverride)
 	}
 	if sel, ok := a.gwMgr().ComposerSelectionForProject(proj.ID); !ok || sel.Model != "gpt-6.1-sol" {
 		t.Fatalf("expected prefs to hold the selection, got %+v ok=%v", sel, ok)
@@ -132,8 +133,8 @@ func TestComposerSelectionSurvivesSessionRoundTrip(t *testing.T) {
 	if blk := a.wsCtrl().EnsureLayout().Blocks[blkID]; blk == nil || blk.SessionID != "" {
 		t.Fatalf("expected draft pane after New chat")
 	}
-	if pv.pickerUI.modelOverride != "gpt-6.1-sol" || pv.pickerUI.effortOverride != "high" || pv.pickerUI.sandboxOverride != "" {
-		t.Fatalf("selection lost after session round trip: model=%q effort=%q sandbox=%q", pv.pickerUI.modelOverride, pv.pickerUI.effortOverride, pv.pickerUI.sandboxOverride)
+	if pv.PickerUI.ModelOverride != "gpt-6.1-sol" || pv.PickerUI.EffortOverride != "high" || pv.PickerUI.SandboxOverride != "" {
+		t.Fatalf("selection lost after session round trip: model=%q effort=%q sandbox=%q", pv.PickerUI.ModelOverride, pv.PickerUI.EffortOverride, pv.PickerUI.SandboxOverride)
 	}
 	if _, ok := tt.AccessByRole(ui.RoleButton, "GPT-6.1-Sol · High"); !ok {
 		t.Fatalf("expected restored model label after round trip, texts=%v", tt.Texts())
@@ -160,7 +161,7 @@ func TestComposerSelectionInEmptySession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap3)
+	a.chatCtrl().ApplyAgentIndex(snap3)
 	a.prefs.Composer.Projects = map[string]prefs.ComposerProjectSelection{
 		proj.ID: {Model: "gpt-6.1-sol", Effort: "high"},
 	}
@@ -169,25 +170,25 @@ func TestComposerSelectionInEmptySession(t *testing.T) {
 	tt.Frame()
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	blk := a.wsCtrl().EnsureLayout().Blocks[blkID]
-	pv := a.agent.ensurePaneView(blkID)
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
 
 	// Open the untouched empty session, as the sidebar does.
-	a.switchBlockSession(blk, empty.ID)
+	a.chatCtrl().SwitchBlockSession(blk, empty.ID)
 	tt.Frame()
-	if pv.pickerUI.modelOverride != "gpt-6.1-sol" || pv.pickerUI.effortOverride != "high" || pv.pickerUI.sandboxOverride != "" {
-		t.Fatalf("empty session did not start from the remembered selection: model=%q effort=%q sandbox=%q", pv.pickerUI.modelOverride, pv.pickerUI.effortOverride, pv.pickerUI.sandboxOverride)
+	if pv.PickerUI.ModelOverride != "gpt-6.1-sol" || pv.PickerUI.EffortOverride != "high" || pv.PickerUI.SandboxOverride != "" {
+		t.Fatalf("empty session did not start from the remembered selection: model=%q effort=%q sandbox=%q", pv.PickerUI.ModelOverride, pv.PickerUI.EffortOverride, pv.PickerUI.SandboxOverride)
 	}
 	if _, ok := tt.AccessByRole(ui.RoleButton, "GPT-6.1-Sol · High"); !ok {
 		t.Fatalf("expected model label in empty session, texts=%v", tt.Texts())
 	}
 
 	// Switch to another session and back.
-	a.switchBlockSession(blk, other.ID)
+	a.chatCtrl().SwitchBlockSession(blk, other.ID)
 	tt.Frame()
-	a.switchBlockSession(blk, empty.ID)
+	a.chatCtrl().SwitchBlockSession(blk, empty.ID)
 	tt.Frame()
-	if pv.pickerUI.modelOverride != "gpt-6.1-sol" || pv.pickerUI.effortOverride != "high" || pv.pickerUI.sandboxOverride != "" {
-		t.Fatalf("empty session lost selection: model=%q effort=%q sandbox=%q", pv.pickerUI.modelOverride, pv.pickerUI.effortOverride, pv.pickerUI.sandboxOverride)
+	if pv.PickerUI.ModelOverride != "gpt-6.1-sol" || pv.PickerUI.EffortOverride != "high" || pv.PickerUI.SandboxOverride != "" {
+		t.Fatalf("empty session lost selection: model=%q effort=%q sandbox=%q", pv.PickerUI.ModelOverride, pv.PickerUI.EffortOverride, pv.PickerUI.SandboxOverride)
 	}
 	if _, ok := tt.AccessByRole(ui.RoleButton, "GPT-6.1-Sol · High"); !ok {
 		t.Fatalf("expected restored model label in empty session, texts=%v", tt.Texts())
@@ -210,15 +211,15 @@ func TestComposerSelectionRememberedFromSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
 	tt.Frame()
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	blk := a.wsCtrl().EnsureLayout().Blocks[blkID]
-	pv := a.agent.ensurePaneView(blkID)
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
 
-	a.switchBlockSession(blk, sess.ID)
+	a.chatCtrl().SwitchBlockSession(blk, sess.ID)
 	tt.Frame()
 	if _, ok := tt.AccessByRole(ui.RolePopUpButton, a.msg().AgentSandboxReadOnly()); !ok {
 		t.Fatalf("expected existing session to show its saved Read only mode: %v", tt.Texts())
@@ -226,18 +227,18 @@ func TestComposerSelectionRememberedFromSession(t *testing.T) {
 
 	// Change only the access mode; the session's own model and effort must be
 	// remembered together with it.
-	pv.pickerUI.sandboxOverride = agentproto.RuntimeModeFullAccess
-	a.agentRememberComposerSelection(blk, pv)
+	pv.PickerUI.SandboxOverride = agentproto.RuntimeModeFullAccess
+	a.chatCtrl().AgentRememberComposerSelection(blk, pv)
 	sel, ok := a.gwMgr().ComposerSelectionForProject(proj.ID)
 	if !ok || sel.Model != "gpt-5.4" || sel.Effort != "medium" {
 		t.Fatalf("expected session selection remembered, got %+v ok=%v", sel, ok)
 	}
 
 	// The next New Session starts from that selection.
-	a.agentCreateSession(proj.ID, "")
+	a.chatCtrl().AgentCreateSession(proj.ID, "")
 	tt.Frame()
-	if pv.pickerUI.modelOverride != "gpt-5.4" || pv.pickerUI.effortOverride != "medium" || pv.pickerUI.sandboxOverride != "" {
-		t.Fatalf("new session did not inherit the last selection: model=%q effort=%q sandbox=%q", pv.pickerUI.modelOverride, pv.pickerUI.effortOverride, pv.pickerUI.sandboxOverride)
+	if pv.PickerUI.ModelOverride != "gpt-5.4" || pv.PickerUI.EffortOverride != "medium" || pv.PickerUI.SandboxOverride != "" {
+		t.Fatalf("new session did not inherit the last selection: model=%q effort=%q sandbox=%q", pv.PickerUI.ModelOverride, pv.PickerUI.EffortOverride, pv.PickerUI.SandboxOverride)
 	}
 	if _, ok := tt.AccessByRole(ui.RoleButton, "GPT-5.4 · Medium"); !ok {
 		t.Fatalf("expected GPT-5.4 · Medium label, texts=%v", tt.Texts())
@@ -253,34 +254,34 @@ func TestComposerSelectionHealsWhenModelListLoads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	a.prefs.Composer.Projects = map[string]prefs.ComposerProjectSelection{
 		proj.ID: {Model: "auto/deepseek-v4.1-flash"},
 	}
 
 	// Startup sees a partial list that does not include the remembered model.
-	a.agent.providerStat.Daemon.Models = []agentproto.ModelOption{
+	a.chatCtrl().State.ProviderStat.Daemon.Models = []agentproto.ModelOption{
 		{Model: "gpt-5.4", DisplayName: "GPT-5.4", IsDefault: true, DefaultReasoningEffort: "low", SupportedEfforts: []string{"low", "medium", "high"}},
 	}
 	tt := newTester(t, a)
 	tt.Frame()
-	pv := a.agent.ensurePaneView(a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID)
-	if pv.pickerUI.modelOverride != "" {
-		t.Fatalf("expected the unknown model to be held back, got %q", pv.pickerUI.modelOverride)
+	pv := a.chatCtrl().State.EnsurePaneView(a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID)
+	if pv.PickerUI.ModelOverride != "" {
+		t.Fatalf("expected the unknown model to be held back, got %q", pv.PickerUI.ModelOverride)
 	}
 	if _, ok := tt.AccessByRole(ui.RolePopUpButton, a.msg().AgentSandboxFullAccess()); !ok {
 		t.Fatalf("expected Full access while the model list is incomplete: %v", tt.Texts())
 	}
 
 	// The full catalog arrives later.
-	a.agent.providerStat.Daemon.Models = append(a.agent.providerStat.Daemon.Models, agentproto.ModelOption{
+	a.chatCtrl().State.ProviderStat.Daemon.Models = append(a.chatCtrl().State.ProviderStat.Daemon.Models, agentproto.ModelOption{
 		Model: "auto/deepseek-v4.1-flash", DisplayName: "DeepSeek V4.1 Flash · routing group",
 		DefaultReasoningEffort: "low", SupportedEfforts: []string{"low", "medium", "high"},
 	})
 	a.invalidateAllWindows()
 	tt.Frame()
-	if pv.pickerUI.modelOverride != "auto/deepseek-v4.1-flash" || pv.pickerUI.sandboxOverride != "" {
-		t.Fatalf("expected the remembered selection to heal, model=%q sandbox=%q", pv.pickerUI.modelOverride, pv.pickerUI.sandboxOverride)
+	if pv.PickerUI.ModelOverride != "auto/deepseek-v4.1-flash" || pv.PickerUI.SandboxOverride != "" {
+		t.Fatalf("expected the remembered selection to heal, model=%q sandbox=%q", pv.PickerUI.ModelOverride, pv.PickerUI.SandboxOverride)
 	}
 }
 
@@ -297,7 +298,7 @@ func TestComposerSelectionRestoresAfterStaleSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	a.prefs.Composer.Projects = map[string]prefs.ComposerProjectSelection{
 		proj.ID: {Model: "gpt-6.1-sol", Effort: "high"},
 	}
@@ -306,20 +307,20 @@ func TestComposerSelectionRestoresAfterStaleSession(t *testing.T) {
 	tt.Frame()
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	blk := a.wsCtrl().EnsureLayout().Blocks[blkID]
-	pv := a.agent.ensurePaneView(blkID)
-	a.switchBlockSession(blk, sess.ID)
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
+	a.chatCtrl().SwitchBlockSession(blk, sess.ID)
 	tt.Frame()
 
 	// The session vanishes from the index without going through the normal
 	// unbind path.
-	a.applyAgentIndex(agentproto.IndexSnapshot{Projects: snap.Projects})
-	a.pruneStaleBlockSessions()
+	a.chatCtrl().ApplyAgentIndex(agentproto.IndexSnapshot{Projects: snap.Projects})
+	a.chatCtrl().PruneStaleBlockSessions()
 	tt.Frame()
 
 	if blk.SessionID != "" {
 		t.Fatalf("expected the pane to fall back to a draft")
 	}
-	if pv.pickerUI.modelOverride != "gpt-6.1-sol" || pv.pickerUI.effortOverride != "high" || pv.pickerUI.sandboxOverride != "" {
-		t.Fatalf("expected the remembered selection after the stale session, model=%q effort=%q sandbox=%q", pv.pickerUI.modelOverride, pv.pickerUI.effortOverride, pv.pickerUI.sandboxOverride)
+	if pv.PickerUI.ModelOverride != "gpt-6.1-sol" || pv.PickerUI.EffortOverride != "high" || pv.PickerUI.SandboxOverride != "" {
+		t.Fatalf("expected the remembered selection after the stale session, model=%q effort=%q sandbox=%q", pv.PickerUI.ModelOverride, pv.PickerUI.EffortOverride, pv.PickerUI.SandboxOverride)
 	}
 }

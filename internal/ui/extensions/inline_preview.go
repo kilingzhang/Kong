@@ -74,12 +74,7 @@ func (c *Controller) ResolvedInlineArtideckTitle(preview *ArtifactPreview) strin
 
 // IsInlineArtideckArtifact reports whether card should render as an inline WebView review card.
 func IsInlineArtideckArtifact(card *agentproto.ArtifactCardMeta) bool {
-	if card == nil || strings.TrimSpace(card.Slug) == "" {
-		return false
-	}
-	pluginID := strings.TrimSpace(card.PluginID)
-	kind := strings.ToLower(strings.TrimSpace(card.Kind))
-	return (pluginID == "" || agentproto.IsArtideckPluginID(pluginID)) && (kind == "document" || kind == "artboard")
+	return kit.IsInlineArtideckArtifact(card)
 }
 
 // InlineArtideckArtifactKey computes the cache and choice key for preview, honoring opaque ID aliases.

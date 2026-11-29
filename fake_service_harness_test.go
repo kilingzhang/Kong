@@ -87,7 +87,7 @@ func (h *fakeAgentServiceHarness) bindApp(t *testing.T, a *app) {
 	t.Helper()
 	a.setTestAgentService(h.svc)
 	if st, err := h.svc.ProviderStatus(context.Background(), agentproto.EngineFake, agentproto.ProviderStatusOptions{}); err == nil {
-		a.applyProviderStatusSnapshot(localServerID, st)
+		a.chatCtrl().ApplyProviderStatusSnapshot(localServerID, st)
 	}
 }
 
@@ -111,9 +111,9 @@ func (h *fakeAgentServiceHarness) pump(a *app, tt *testpreview.Tester) []agentpr
 	for {
 		select {
 		case snap := <-h.idxCh:
-			a.applyAgentIndex(snap)
+			a.chatCtrl().ApplyAgentIndex(snap)
 		case ev := <-h.evtCh:
-			a.applyAgentSessionEvent(ev)
+			a.chatCtrl().ApplyAgentSessionEvent(ev)
 			seen = append(seen, ev)
 		default:
 			tt.Frame()
@@ -135,9 +135,9 @@ func (h *fakeAgentServiceHarness) waitForEvent(t *testing.T, a *app, tt *testpre
 		}
 		select {
 		case snap := <-h.idxCh:
-			a.applyAgentIndex(snap)
+			a.chatCtrl().ApplyAgentIndex(snap)
 		case ev := <-h.evtCh:
-			a.applyAgentSessionEvent(ev)
+			a.chatCtrl().ApplyAgentSessionEvent(ev)
 			if ev.Type == evType {
 				h.pump(a, tt)
 				return

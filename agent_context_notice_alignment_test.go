@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"image/png"
 	"kong/internal/agentproto"
 	"math"
@@ -37,7 +38,7 @@ func TestAgentContextSystemLinesCenterInPane(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	sub, snap, _, err := h.svc.UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
 		ParentSessionID: parent.ID,
 		ParentThreadID:  parent.ActiveNativeThreadID(),
@@ -51,12 +52,12 @@ func TestAgentContextSystemLinesCenterInPane(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	for _, sessionID := range []string{side.ID, sub.ID} {
-		sv := a.agent.ensureSessionView(sessionID)
+		sv := a.chatCtrl().State.EnsureSessionView(sessionID)
 		sv.Hydration.Hydrated = true
-		sv.Items = []*agentRenderItem{{
+		sv.Items = []*chat.AgentRenderItem{{
 			ID: "context-user-" + sessionID, TurnID: "context-turn-" + sessionID,
 			Kind: "user", Text: "hello", Status: "completed", Completed: true,
 		}}

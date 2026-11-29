@@ -3,6 +3,7 @@ package orchestrator
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -69,16 +70,7 @@ type SwarmScreenshotEntry struct {
 }
 
 // SwarmBoardView tracks incrementally merged cursor-paged Swarm board state for one session.
-type SwarmBoardView struct {
-	SwarmID              string
-	LastSeq              int64
-	HasMore              bool
-	Plan                 *agentproto.SwarmPlan
-	Members              []agentproto.SwarmMemberStatus
-	Messages             []agentproto.SwarmBoardMessage
-	NeedsYouReason       string
-	WaitingOnCoordinator []string
-}
+type SwarmBoardView = agentchat.SwarmBoardView
 
 // SwarmBoardUIState stores UI scroll, slider, selection, and handle state for a Swarm Board pane.
 type SwarmBoardUIState struct {

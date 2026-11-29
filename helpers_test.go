@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
 )
@@ -9,7 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func agentBatch1StepIcon(item *agentRenderItem, p kit.Palette, tones agentTones, active, running, failed, declined bool) (kit.IconRef, ui.Color, bool) {
+func agentBatch1StepIcon(item *chat.AgentRenderItem, p kit.Palette, tones agentTones, active, running, failed, declined bool) (kit.IconRef, ui.Color, bool) {
 	col := tones.Tertiary
 	if failed {
 		col = p.Danger
@@ -20,13 +21,13 @@ func agentBatch1StepIcon(item *agentRenderItem, p kit.Palette, tones agentTones,
 	}
 	switch item.Kind {
 	case "review_entered", "review_exited":
-		return agentReviewIcon, col, true
+		return chat.AgentReviewIcon, col, true
 	case "image_gen":
 		return agentVisionIcon, col, true
 	case "hook_prompt", "hook":
-		return agentHookIcon, col, true
+		return chat.AgentHookIcon, col, true
 	case "sleep":
-		return agentSleepIcon, col, true
+		return chat.AgentSleepIcon, col, true
 	case "tool_output":
 		return kit.AgentMcpIcon, col, true
 	case "unknown_item":
@@ -37,7 +38,7 @@ func agentBatch1StepIcon(item *agentRenderItem, p kit.Palette, tones agentTones,
 }
 
 func (a *app) agentSubmitTurn(sessionID, blockID, prompt, model, effort, sandboxMode, serviceTier string, attachments []string, media []agentproto.MediaInput, skills []agentproto.SkillInput, mentions []agentproto.MentionInput) {
-	a.submitAgentTurn(agentTurnSubmitRequest{
+	a.chatCtrl().SubmitAgentTurn(chat.AgentTurnSubmitRequest{
 		SessionID: sessionID, BlockID: blockID, Prompt: prompt,
 		Model: model, Effort: effort, SandboxMode: sandboxMode, ServiceTier: serviceTier,
 		Attachments: attachments, Media: media, Skills: skills, Mentions: mentions,

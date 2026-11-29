@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"fmt"
 	"image"
 	"image/color"
@@ -104,8 +105,8 @@ func TestMarkdownInlineMediaAndPercentEncodedSplitAndBottomFade(t *testing.T) {
 	a.prefs.Interface.Scheme = 1 // Light theme matching reported screenshot
 	a.prefs.Interface.Material = 0
 	a.setTestAgentService(h.svc)
-	a.agent.providerStat.DaemonLoaded = true
-	a.agent.providerStat.Daemon = agentproto.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
+	a.chatCtrl().State.ProviderStat.DaemonLoaded = true
+	a.chatCtrl().State.ProviderStat.Daemon = agentproto.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
 
 	proj, _, err := h.svc.AddProject("Kong", h.repoDir)
 	if err != nil {
@@ -115,7 +116,7 @@ func TestMarkdownInlineMediaAndPercentEncodedSplitAndBottomFade(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	scratchDir := filepath.Join(t.TempDir(), "Application Support", "Kong", "scratch")
 	if err := os.MkdirAll(scratchDir, 0o755); err != nil {
@@ -134,7 +135,7 @@ func TestMarkdownInlineMediaAndPercentEncodedSplitAndBottomFade(t *testing.T) {
 	tt := newTester(t, a)
 	tt.SetDark(false)
 	tt.SetSize(1280, 820)
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	tt.Frame()
 
 	// Seed a multi-paragraph message so scrolling puts text behind the floating composer,
@@ -146,9 +147,9 @@ func TestMarkdownInlineMediaAndPercentEncodedSplitAndBottomFade(t *testing.T) {
 		videoPath, audioPath, pctVideoLink, filler,
 	)
 
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: sess.ID, TurnID: "t-media"})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "user_message", SessionID: sess.ID, TurnID: "t-media", ItemID: "u-media", Text: "确定已经改了吗 看起来没啥区别啊"})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: sess.ID, TurnID: "t-media"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "user_message", SessionID: sess.ID, TurnID: "t-media", ItemID: "u-media", Text: "确定已经改了吗 看起来没啥区别啊"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:       "item_completed",
 		SessionID:  sess.ID,
 		TurnID:     "t-media",
@@ -157,14 +158,14 @@ func TestMarkdownInlineMediaAndPercentEncodedSplitAndBottomFade(t *testing.T) {
 		DurationMs: 8000,
 		Text:       assistantBody,
 	})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_completed", SessionID: sess.ID, TurnID: "t-media", Status: "completed"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_completed", SessionID: sess.ID, TurnID: "t-media", Status: "completed"})
 	tt.Frame()
 
 	// Scroll up so the embedded media cards sit in the middle and text sits behind the floating composer.
 	chatID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-	pv := a.agent.ensurePaneView(chatID)
-	pv.creating.pinnedBottom = false
-	pv.scroll.Y = 40
+	pv := a.chatCtrl().State.EnsurePaneView(chatID)
+	pv.Creating.PinnedBottom = false
+	pv.Scroll.Y = 40
 	tt.Frame()
 	tt.Frame()
 
@@ -382,8 +383,8 @@ func TestMarkdownInlineImageAndVideoMaxBounds(t *testing.T) {
 	a.prefs.Interface.Scheme = 1
 	a.prefs.Interface.Material = 0
 	a.setTestAgentService(h.svc)
-	a.agent.providerStat.DaemonLoaded = true
-	a.agent.providerStat.Daemon = agentproto.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
+	a.chatCtrl().State.ProviderStat.DaemonLoaded = true
+	a.chatCtrl().State.ProviderStat.Daemon = agentproto.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
 
 	proj, _, err := h.svc.AddProject("Kong", h.repoDir)
 	if err != nil {
@@ -393,7 +394,7 @@ func TestMarkdownInlineImageAndVideoMaxBounds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	mediaDir := filepath.Join(t.TempDir(), "media")
 	if err := os.MkdirAll(mediaDir, 0o755); err != nil {
@@ -415,14 +416,14 @@ func TestMarkdownInlineImageAndVideoMaxBounds(t *testing.T) {
 	tt := newTester(t, a)
 	tt.SetDark(false)
 	tt.SetSize(1280, 840)
-	a.bindActivePaneToSession(sess.ID)
-	sv := a.agent.ensureSessionView(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
 
 	const portraitAlt = "iPhone 竖屏截图"
 	const landscapeAlt = "桌面宽屏截图"
 	const videoAlt = "移动端竖屏录屏"
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u-bounds", TurnID: "t-bounds", Kind: "user", Completed: true, Status: "completed", Text: "检查一下图片和视频预览"},
 		{
 			ID:        "a-bounds",
@@ -443,9 +444,9 @@ func TestMarkdownInlineImageAndVideoMaxBounds(t *testing.T) {
 	tt.Frame()
 
 	chatID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-	pv := a.agent.ensurePaneView(chatID)
-	pv.creating.pinnedBottom = false
-	pv.scroll.Y = 0
+	pv := a.chatCtrl().State.EnsurePaneView(chatID)
+	pv.Creating.PinnedBottom = false
+	pv.Scroll.Y = 0
 	tt.Frame()
 
 	pInfo, ok := tt.AccessByRole(ui.RoleImage, portraitAlt)
@@ -519,15 +520,15 @@ func TestMarkdownInlineImageAndVideoMaxBounds(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		pv.scroll.Y = 0
+		pv.Scroll.Y = 0
 		tt.Frame()
 		writeShot("md-media-bounds-top-light.png")
-		pv.scroll.Y = 380
+		pv.Scroll.Y = 380
 		tt.Frame()
 		writeShot("md-media-bounds-bottom-light.png")
 		a.prefs.Interface.Scheme = 2
 		tt.SetDark(true)
-		pv.scroll.Y = 0
+		pv.Scroll.Y = 0
 		tt.Frame()
 		writeShot("md-media-bounds-top-dark.png")
 	}

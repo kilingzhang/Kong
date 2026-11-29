@@ -54,15 +54,15 @@ func TestWorktreesSettingsPanelAndProjectInheritanceUI(t *testing.T) {
 		RootPath: "/tmp/kong",
 		Meta:     map[string]string{agentproto.ProjectMetaSystemKey: agentproto.SessionRoleCreation},
 	}
-	a.agent.index.Projects = []agentproto.Project{projA, projDup1, projDup2, projRemote, projCreation}
+	a.chatCtrl().State.Index.Projects = []agentproto.Project{projA, projDup1, projDup2, projRemote, projCreation}
 
 	def := agentproto.DefaultWorktreeSettings()
 	def.FastCheckout = true
-	a.agent.wtPrefsA.Settings = &def
+	a.chatCtrl().State.WtPrefsA.Settings = &def
 
 	var savedSettings []agentproto.WorktreeSettings
 	var cleanRanForProject string
-	a.agent.wtPrefsA.ActionHooks = &worktreeui.ActionHooks{
+	a.chatCtrl().State.WtPrefsA.ActionHooks = &worktreeui.ActionHooks{
 		OnSettingsSaved: func(next agentproto.WorktreeSettings) {
 			savedSettings = append(savedSettings, next)
 		},

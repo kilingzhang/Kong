@@ -80,8 +80,8 @@ func newFakeChatHarness(t *testing.T, caps fakeagent.Capabilities, models []fake
 		UpdatedAt: 1700000000,
 	}
 	h.registerGatewayHandlers()
-	a.applyAgentIndex(h.indexSnapshot())
-	a.applyProviderStatusSnapshot(localServerID, h.providerStatusSnapshot())
+	a.chatCtrl().ApplyAgentIndex(h.indexSnapshot())
+	a.chatCtrl().ApplyProviderStatusSnapshot(localServerID, h.providerStatusSnapshot())
 	return h
 }
 
@@ -93,8 +93,8 @@ func (h *fakeChatHarness) UpdateProvider(caps fakeagent.Capabilities, models []f
 	h.sdk.SetCapabilities(caps)
 	h.sdk.SetModels(models)
 	snap := h.providerStatusSnapshot()
-	h.app.applyProviderStatusSnapshot(localServerID, snap)
-	h.app.applyAgentIndex(h.indexSnapshot())
+	h.app.chatCtrl().ApplyProviderStatusSnapshot(localServerID, snap)
+	h.app.chatCtrl().ApplyAgentIndex(h.indexSnapshot())
 }
 
 func (h *fakeChatHarness) CreateSession(title string, cfg fakeagent.SessionConfig) agentproto.Session {
@@ -144,15 +144,15 @@ func (h *fakeChatHarness) CreateSession(title string, cfg fakeagent.SessionConfi
 		_ = sdkSess.Close()
 	})
 
-	h.app.applyAgentIndex(h.indexSnapshot())
+	h.app.chatCtrl().ApplyAgentIndex(h.indexSnapshot())
 	return meta
 }
 
 func (h *fakeChatHarness) BindSession(tt *testpreview.Tester, sessionID string) {
 	h.t.Helper()
-	h.app.bindActivePaneToSession(sessionID)
+	h.app.chatCtrl().BindActivePaneToSession(sessionID)
 	tt.Frame()
-	if sv := h.app.agent.sessions[sessionID]; sv != nil && !sv.Hydration.Hydrated {
+	if sv := h.app.chatCtrl().State.Sessions[sessionID]; sv != nil && !sv.Hydration.Hydrated {
 		select {
 		case <-h.attachCh:
 		case <-time.After(fakeChatTestTimeout):
@@ -168,7 +168,7 @@ func (h *fakeChatHarness) Pump(tt *testpreview.Tester) int {
 	for {
 		select {
 		case ev := <-h.evtCh:
-			h.app.applyAgentSessionEvent(ev)
+			h.app.chatCtrl().ApplyAgentSessionEvent(ev)
 			count++
 		default:
 			if count > 0 {
@@ -186,7 +186,7 @@ func (h *fakeChatHarness) WaitForEvent(tt *testpreview.Tester, evType string) ag
 	for {
 		select {
 		case ev := <-h.evtCh:
-			h.app.applyAgentSessionEvent(ev)
+			h.app.chatCtrl().ApplyAgentSessionEvent(ev)
 			tt.Frame()
 			if ev.Type == evType {
 				return ev

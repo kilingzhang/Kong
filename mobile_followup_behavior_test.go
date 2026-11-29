@@ -3,6 +3,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"kong/internal/client/prefs"
 	"path/filepath"
 	"testing"
@@ -41,21 +42,21 @@ func TestFollowUpBehaviorPreferenceAndKeyboardShortcuts(t *testing.T) {
 	}
 
 	// Desktop: Cmd/Super+Enter triggers alternate follow-up mode; plain Enter does not.
-	if !agentComposerAlternateSubmitKey(ui.TextKey{Key: ui.KeyEnter, Mods: ui.Cmd}, false) {
+	if !chat.AgentComposerAlternateSubmitKey(ui.TextKey{Key: ui.KeyEnter, Mods: ui.Cmd}, false) {
 		t.Fatal("expected Cmd+Enter to trigger alternate submit on desktop")
 	}
-	if agentComposerAlternateSubmitKey(ui.TextKey{Key: ui.KeyEnter, Mods: 0}, false) {
+	if chat.AgentComposerAlternateSubmitKey(ui.TextKey{Key: ui.KeyEnter, Mods: 0}, false) {
 		t.Fatal("expected plain Enter not to trigger alternate submit on desktop")
 	}
 
 	// Touch hardware keyboard: Cmd+Enter is primary submit, Cmd+Shift+Enter / Cmd+Alt+Enter trigger alternate.
-	if agentComposerAlternateSubmitKey(ui.TextKey{Key: ui.KeyEnter, Mods: ui.Cmd}, true) {
+	if chat.AgentComposerAlternateSubmitKey(ui.TextKey{Key: ui.KeyEnter, Mods: ui.Cmd}, true) {
 		t.Fatal("expected Cmd+Enter on touch to stay primary submit, not alternate")
 	}
-	if !agentComposerAlternateSubmitKey(ui.TextKey{Key: ui.KeyEnter, Mods: ui.Cmd | ui.Shift}, true) {
+	if !chat.AgentComposerAlternateSubmitKey(ui.TextKey{Key: ui.KeyEnter, Mods: ui.Cmd | ui.Shift}, true) {
 		t.Fatal("expected Cmd+Shift+Enter on touch to trigger alternate submit")
 	}
-	if !agentComposerAlternateSubmitKey(ui.TextKey{Key: ui.KeyEnter, Mods: ui.Cmd | ui.Alt}, true) {
+	if !chat.AgentComposerAlternateSubmitKey(ui.TextKey{Key: ui.KeyEnter, Mods: ui.Cmd | ui.Alt}, true) {
 		t.Fatal("expected Cmd+Alt+Enter on touch to trigger alternate submit")
 	}
 }
@@ -68,16 +69,16 @@ func TestMobileSendLongPressFollowUpChoiceAndSettings(t *testing.T) {
 	tx := a.msg()
 
 	// Mark the active session running and put a draft in the composer.
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Status = "running"
-	for i := range a.agent.index.Sessions {
-		if a.agent.index.Sessions[i].ID == sess.ID {
-			a.agent.index.Sessions[i].Status = "running"
+	for i := range a.chatCtrl().State.Index.Sessions {
+		if a.chatCtrl().State.Index.Sessions[i].ID == sess.ID {
+			a.chatCtrl().State.Index.Sessions[i].Status = "running"
 		}
 	}
-	pv := a.agent.ensurePaneView(blk.ID)
-	pv.draft = "Adjust the test assertion"
-	pv.compFocus.composerFocused = true
+	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
+	pv.Draft = "Adjust the test assertion"
+	pv.CompFocus.ComposerFocused = true
 
 	uiPrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: false}
 	tt := ui.NewTesterWith(a.view, 393, 852, ui.TesterOptions{Preferences: uiPrefs, Dark: true})
@@ -101,8 +102,8 @@ func TestMobileSendLongPressFollowUpChoiceAndSettings(t *testing.T) {
 	tt.FingerUp(cx, cy)
 	advanceAndFrame(tt, 24*time.Millisecond, 18)
 
-	if pv.draft != "Adjust the test assertion" {
-		t.Fatalf("long-press on send button must not submit immediately; draft=%q", pv.draft)
+	if pv.Draft != "Adjust the test assertion" {
+		t.Fatalf("long-press on send button must not submit immediately; draft=%q", pv.Draft)
 	}
 	if _, ok := tt.AccessByRole(ui.RoleDialog, tx.AgentFollowUpMenuTitle()); !ok {
 		t.Fatalf("expected follow-up choice bottom sheet %q, texts=%v", tx.AgentFollowUpMenuTitle(), tt.Texts())
@@ -122,13 +123,13 @@ func TestMobileSendLongPressFollowUpChoiceAndSettings(t *testing.T) {
 	if a.gwMgr().FollowUpBehavior() != prefs.FollowUpBehaviorQueue {
 		t.Fatalf("single-shot long-press override must not change global default, got %q", a.gwMgr().FollowUpBehavior())
 	}
-	if pv.draft != "" {
-		t.Fatalf("expected draft cleared after choosing Steer now, got %q", pv.draft)
+	if pv.Draft != "" {
+		t.Fatalf("expected draft cleared after choosing Steer now, got %q", pv.Draft)
 	}
 
 	// Switching the global preference in Workspace settings updates the send button to Steer.
 	a.prefs.Interface.FollowUpBehavior = prefs.FollowUpBehaviorSteer
-	pv.draft = "Now follow up with steer default"
+	pv.Draft = "Now follow up with steer default"
 	tt.Frame()
 	tt.Frame()
 	if _, ok := tt.AccessByRole(ui.RoleButton, tx.AgentSteerButton()); !ok {

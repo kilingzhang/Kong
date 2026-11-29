@@ -24,6 +24,14 @@ const (
 	ChatSlotPlaceholder = "__chat_slot__"
 )
 
+// ChatCanvasLane describes horizontal chat timeline/composer clearance around an inline card.
+type ChatCanvasLane struct {
+	Left       float32
+	Width      float32
+	InsetStart float32
+	InsetEnd   float32
+}
+
 // SplitNode represents a binary split tree inside a WindowLayer.
 // Internal nodes specify Direction ("horizontal" | "vertical") and Percent (15..85).
 // Leaf nodes specify BlockID.

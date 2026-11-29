@@ -84,7 +84,7 @@ func TestHistoryImportSettingsImportsSelectedProject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	m := locales.In("en")
 	tt := testpreview.NewTester(t, a.settingsView, 893, 572)
@@ -157,11 +157,11 @@ func TestHistoryImportSettingsImportsSelectedProject(t *testing.T) {
 		t.Fatalf("unexpected import result: completed=%v imported=%d",
 			a.settings.HistoryImport.Completed, a.settings.HistoryImport.Imported)
 	}
-	if !slices.ContainsFunc(a.agent.index.Sessions, func(s agentproto.Session) bool { return s.ActiveNativeThreadID() == "thr-pick-1" }) {
-		t.Fatalf("expected thr-pick-1 to be imported into sessions: %+v", a.agent.index.Sessions)
+	if !slices.ContainsFunc(a.chatCtrl().State.Index.Sessions, func(s agentproto.Session) bool { return s.ActiveNativeThreadID() == "thr-pick-1" }) {
+		t.Fatalf("expected thr-pick-1 to be imported into sessions: %+v", a.chatCtrl().State.Index.Sessions)
 	}
-	if slices.ContainsFunc(a.agent.index.Sessions, func(s agentproto.Session) bool { return s.ActiveNativeThreadID() == "thr-skip-2" }) {
-		t.Fatalf("expected unselected thr-skip-2 not to be imported: %+v", a.agent.index.Sessions)
+	if slices.ContainsFunc(a.chatCtrl().State.Index.Sessions, func(s agentproto.Session) bool { return s.ActiveNativeThreadID() == "thr-skip-2" }) {
+		t.Fatalf("expected unselected thr-skip-2 not to be imported: %+v", a.chatCtrl().State.Index.Sessions)
 	}
 	if len(a.settings.HistoryImport.Selected) != 0 {
 		t.Fatalf("expected imported session to be deselected, got %+v", a.settings.HistoryImport.Selected)
@@ -187,7 +187,7 @@ func TestHistoryImportSelectAllAndFilter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	a.settings.HistoryImport = settingsui.HistoryImportState{
 		Agent:           "codex",
 		ProjectID:       proj.ID,
@@ -243,7 +243,7 @@ func TestHistoryImportProjectOptionsSkipSystemProjects(t *testing.T) {
 		Meta: map[string]string{agentproto.ProjectMetaSystemKey: agentproto.SessionRoleCreation},
 	}
 	archivedAt := int64(1)
-	a.agent.index.Projects = []agentproto.Project{
+	a.chatCtrl().State.Index.Projects = []agentproto.Project{
 		{ID: "proj-a", Name: "Alpha"},
 		creation,
 		{ID: "proj-old", Name: "Old", ArchivedAt: &archivedAt},
@@ -267,7 +267,7 @@ func TestRenderHistoryImportSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	nowMs := time.Now().UnixMilli()
 	a.settings.HistoryImport = settingsui.HistoryImportState{
@@ -322,7 +322,7 @@ func TestProjectFilterPopoverHasNoHistorySyncRow(t *testing.T) {
 	m := locales.In("en")
 	click(t, env.tt, m.SidebarProjectFilter())
 	env.tt.Frame()
-	if !env.a.agent.sidebarSearch.ProjectFilterOpen {
+	if !env.a.chatCtrl().State.SidebarSearch.ProjectFilterOpen {
 		t.Fatal("expected the project filter popover to open")
 	}
 	if _, ok := findInPopup(env.tt, ui.RoleButton, "Sync Codex history"); ok {
@@ -360,16 +360,16 @@ func TestAgentAddProjectOmittedIndexBindsPaneImmediately(t *testing.T) {
 	})
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 
-	a.agentAddProject("DeepFace", `F:\DeepFace`, blkID)
+	a.chatCtrl().AgentAddProject("DeepFace", `F:\DeepFace`, blkID)
 
-	if _, ok := a.agentFindProject(newProj.ID); !ok {
+	if _, ok := a.chatCtrl().AgentFindProject(newProj.ID); !ok {
 		t.Fatalf("expected %q to be immediately findable before agent_index_delta arrives", newProj.ID)
 	}
-	if a.agent.sidebarSearch.SelectedProjectID != newProj.ID {
-		t.Fatalf("expected selectedProjectID=%q, got %q", newProj.ID, a.agent.sidebarSearch.SelectedProjectID)
+	if a.chatCtrl().State.SidebarSearch.SelectedProjectID != newProj.ID {
+		t.Fatalf("expected selectedProjectID=%q, got %q", newProj.ID, a.chatCtrl().State.SidebarSearch.SelectedProjectID)
 	}
-	if pv := a.agent.ensurePaneView(blkID); pv.targetProjectID != newProj.ID {
-		t.Fatalf("expected pane targetProjectID=%q, got %q", newProj.ID, pv.targetProjectID)
+	if pv := a.chatCtrl().State.EnsurePaneView(blkID); pv.TargetProjectID != newProj.ID {
+		t.Fatalf("expected pane targetProjectID=%q, got %q", newProj.ID, pv.TargetProjectID)
 	}
 	if a.gw.LocalAgentIndex.Revision != 5 {
 		t.Fatalf("expected localAgentIndex.Revision to remain 5 until delta arrives, got %d", a.gw.LocalAgentIndex.Revision)
@@ -382,11 +382,11 @@ func TestAgentAddProjectOmittedIndexBindsPaneImmediately(t *testing.T) {
 		ProjectsReplaced: true,
 		Projects:         []agentproto.Project{existingProj, newProj},
 	})
-	if !a.handleAgentServerEvent("agent_index_delta", deltaRaw) {
+	if !a.chatCtrl().HandleAgentServerEvent("agent_index_delta", deltaRaw) {
 		t.Fatal("expected delayed agent_index_delta to apply cleanly after omitted-index add")
 	}
-	if a.agent.index.Revision != 6 || len(a.agent.index.Projects) != 2 {
-		t.Fatalf("unexpected post-delta index: rev=%d projs=%d", a.agent.index.Revision, len(a.agent.index.Projects))
+	if a.chatCtrl().State.Index.Revision != 6 || len(a.chatCtrl().State.Index.Projects) != 2 {
+		t.Fatalf("unexpected post-delta index: rev=%d projs=%d", a.chatCtrl().State.Index.Revision, len(a.chatCtrl().State.Index.Projects))
 	}
 }
 

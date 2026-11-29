@@ -40,7 +40,7 @@ func TestServerUpdateCountsOnlyCurrentDeviceAndClearsStaleBootstrapActiveTurns(t
 			}),
 		},
 	}
-	svRemote := a.agent.ensureSessionView(remoteS1)
+	svRemote := a.chatCtrl().State.EnsureSessionView(remoteS1)
 	svRemote.Status = "running"
 	svRemote.ActiveTurnID = "turn-remote"
 
@@ -97,7 +97,7 @@ func TestServerUpdateCountsOnlyCurrentDeviceAndClearsStaleBootstrapActiveTurns(t
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !a.handleAgentServerEvent("agent_index_delta", deltaRaw) {
+	if !a.chatCtrl().HandleAgentServerEvent("agent_index_delta", deltaRaw) {
 		t.Fatal("expected agent_index_delta to be applied")
 	}
 
@@ -127,10 +127,10 @@ func TestServerUpdatePromptDoesNotShowZeroInterruptedSessionsWhenIdle(t *testing
 	a.shell().ServerUpdate.LocalDomain = "domain-new"
 	a.shell().ServerUpdate.UpdatePending = true
 	a.shell().ServerUpdate.UpdateManual = true
-	a.agent.indexLoaded = true
+	a.chatCtrl().State.IndexLoaded = true
 
 	// Only a remote session is active; local device is idle.
-	a.agent.index.Sessions = []agentproto.Session{
+	a.chatCtrl().State.Index.Sessions = []agentproto.Session{
 		{ID: qualifyServerEntityID("host:peer-remote", "sess-r1"), Status: "running"},
 	}
 

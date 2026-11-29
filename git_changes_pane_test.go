@@ -48,10 +48,10 @@ func setupGitChangesTestApp(t *testing.T, fileCount int) (*app, *UIBlock, *gitpa
 		Name:     "Kong",
 		RootPath: root,
 	}
-	a.applyAgentIndex(agentproto.IndexSnapshot{
+	a.chatCtrl().ApplyAgentIndex(agentproto.IndexSnapshot{
 		Projects: []agentproto.Project{proj},
 	})
-	a.agent.sidebarSearch.SelectedProjectID = proj.ID
+	a.chatCtrl().State.SidebarSearch.SelectedProjectID = proj.ID
 
 	wl := a.wsCtrl().EnsureLayout()
 	blk := &UIBlock{

@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -386,24 +387,24 @@ func TestScheduledTaskThreadDetailsTimelineQueueAndMCPAlignment(t *testing.T) {
 		{"delete_scheduled_task", tx.SchedTaskMcpDeleteDone()},
 		{"run_scheduled_task_now", tx.SchedTaskMcpRunDone()},
 	} {
-		got, ok := scheduledTaskMCPToolLabel(tx, tc.tool, false)
+		got, ok := chat.ScheduledTaskMCPToolLabel(tx, tc.tool, false)
 		if !ok || got != tc.want {
 			t.Fatalf("scheduledTaskMCPToolLabel(%q) = (%q, %v), want (%q, true)", tc.tool, got, ok, tc.want)
 		}
 	}
 
 	// 3. Populate timeline with a fresh-context scheduled prompt + MCP tool step + queued fresh-context turn.
-	if a.agent.sessions == nil {
-		a.agent.sessions = make(map[string]*agentSessionView)
+	if a.chatCtrl().State.Sessions == nil {
+		a.chatCtrl().State.Sessions = make(map[string]*chat.SessionView)
 	}
-	sv := a.agent.sessions[env.s1.ID]
+	sv := a.chatCtrl().State.Sessions[env.s1.ID]
 	if sv == nil {
-		sv = &agentSessionView{}
-		a.agent.sessions[env.s1.ID] = sv
+		sv = &chat.SessionView{}
+		a.chatCtrl().State.Sessions[env.s1.ID] = sv
 	}
 	sv.Hydration.Hydrated = true
 	sv.Status = "running"
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{
 			ID:        "u-sched-1",
 			UIKey:     "u-sched-1",
@@ -412,7 +413,7 @@ func TestScheduledTaskThreadDetailsTimelineQueueAndMCPAlignment(t *testing.T) {
 			Text:      "检查依赖漏洞并输出简洁报告\n第二行详细说明",
 			Status:    "completed",
 			Completed: true,
-			DetailMeta: agentRenderDetailMeta{
+			DetailMeta: chat.AgentRenderDetailMeta{
 				ScheduledTaskID:    boundTask.ID,
 				ScheduledTaskTitle: boundTask.Title,
 				FreshContext:       true,
@@ -484,8 +485,8 @@ func TestScheduledTaskThreadDetailsTimelineQueueAndMCPAlignment(t *testing.T) {
 	}
 
 	// 4. Verify Command Palette exposes "打开定时任务".
-	a.agent.paletteNav.PaletteOpen = true
-	a.agent.paletteNav.PalettePreferCommands = true
+	a.chatCtrl().State.PaletteNav.PaletteOpen = true
+	a.chatCtrl().State.PaletteNav.PalettePreferCommands = true
 	tt.Frame()
 	if !tt.HasText(tx.PaletteCmdScheduledTasks()) {
 		t.Fatalf("expected Command Palette entry %q", tx.PaletteCmdScheduledTasks())
@@ -530,7 +531,7 @@ func TestScheduledTasksModelSelectPopupScrollsWithinWindow(t *testing.T) {
 			DefaultReasoningEffort: "medium",
 		})
 	}
-	a.agent.providerStat.Daemon.Models = models
+	a.chatCtrl().State.ProviderStat.Daemon.Models = models
 	lastProjLabel := "project-27-long-name"
 
 	const winW, winH = 900, 580
@@ -622,7 +623,7 @@ func TestScheduledTasksModelSelectPopupScrollsWithinWindow(t *testing.T) {
 	if !ok {
 		t.Fatal("expected RoleSlider inside Effort popover")
 	}
-	highX := sliderInfo.Bounds.X + sliderInfo.Bounds.W - effortStopInset
+	highX := sliderInfo.Bounds.X + sliderInfo.Bounds.W - chat.EffortStopInset
 	tt.ClickAt(highX, sliderInfo.Bounds.Y+sliderInfo.Bounds.H/2)
 	tt.Advance(450 * time.Millisecond)
 	tt.Frame()

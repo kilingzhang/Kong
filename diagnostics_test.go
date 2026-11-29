@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/daemonctl"
@@ -294,7 +295,7 @@ func TestDiagnosticLoggingGateCollectionAndBundleExport(t *testing.T) {
 
 	// Seed a session containing sensitive user prompt/code/path that MUST NOT leak into bundle.
 	secretProjPath := filepath.Join(fakeHome, "SecretCustomerProject")
-	a.agent.index.Projects = []agentproto.Project{
+	a.chatCtrl().State.Index.Projects = []agentproto.Project{
 		{ID: "proj-1", Name: "SecretCustomerProject", RootPath: secretProjPath},
 	}
 	diagBugSess := agentproto.Session{
@@ -310,10 +311,10 @@ func TestDiagnosticLoggingGateCollectionAndBundleExport(t *testing.T) {
 		LastError: "failed reading " + secretProjPath + "/secret.env",
 	}
 	diagBugSess.SetActiveNativeThreadID("019a8888-1111-2222-3333-444455556666")
-	a.agent.index.Sessions = []agentproto.Session{diagBugSess}
-	sv := a.agent.ensureSessionView("sess-render-bug-1")
+	a.chatCtrl().State.Index.Sessions = []agentproto.Session{diagBugSess}
+	sv := a.chatCtrl().State.EnsureSessionView("sess-render-bug-1")
 	sv.Hydration.Hydrated = true
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "it-1", Kind: "user", Text: "TOP_SECRET_USER_PROMPT_999"},
 		{ID: "it-2", Kind: "command", Command: "cat secret.env", Output: "SECRET_TOKEN_XYZ_987"},
 		{ID: "it-3", Kind: "assistant", Text: "Here is your secret"},
@@ -487,7 +488,7 @@ func TestSessionContextMenuCopySessionIDAcrossAllSurfaces(t *testing.T) {
 	settledTs := nowMs - 1000
 	archivedTs := nowMs - 500
 
-	a.agent.index.Projects = []agentproto.Project{
+	a.chatCtrl().State.Index.Projects = []agentproto.Project{
 		{ID: "proj-alpha", Name: "alpha", RootPath: "/tmp/alpha"},
 	}
 	testThreadBindings := func(tid string) []agentproto.ProviderThreadBinding {
@@ -501,7 +502,7 @@ func TestSessionContextMenuCopySessionIDAcrossAllSurfaces(t *testing.T) {
 			NativeThreadID:     tid,
 		}}
 	}
-	a.agent.index.Sessions = []agentproto.Session{
+	a.chatCtrl().State.Index.Sessions = []agentproto.Session{
 		{
 			ID:              "sess-active-1",
 			ProjectID:       "proj-alpha",
@@ -543,7 +544,7 @@ func TestSessionContextMenuCopySessionIDAcrossAllSurfaces(t *testing.T) {
 			UpdatedAt:       nowMs - 2000,
 		},
 	}
-	a.agent.index.ArchivedSessions = []agentproto.Session{
+	a.chatCtrl().State.Index.ArchivedSessions = []agentproto.Session{
 		{
 			ID:              "sess-archived-5",
 			ProjectID:       "proj-alpha",
@@ -556,7 +557,7 @@ func TestSessionContextMenuCopySessionIDAcrossAllSurfaces(t *testing.T) {
 			UpdatedAt:       nowMs - 6000,
 		},
 	}
-	a.agent.sidebarShelves.SettledExpanded = true
+	a.chatCtrl().State.SidebarShelves.SettledExpanded = true
 
 	tt := testpreview.NewTester(t, a.view, 1280, 820)
 	tt.Advance(300 * time.Millisecond)
@@ -639,15 +640,15 @@ func TestSessionContextMenuCopySessionIDAcrossAllSurfaces(t *testing.T) {
 	}
 
 	// 6. Searching by pasted Session ID in sidebar search finds the session!
-	a.agent.searchQuery = "019a3333-aaaa"
+	a.chatCtrl().State.SearchQuery = "019a3333-aaaa"
 	tt.Frame()
-	matches := a.agentMatchingSessions(a.agent.searchQuery)
+	matches := a.chatCtrl().AgentMatchingSessions(a.chatCtrl().State.SearchQuery)
 	if len(matches) != 1 || matches[0].ID != "sess-recent-3" {
 		t.Fatalf("expected sidebar search by ThreadID to match sess-recent-3, got %+v", matches)
 	}
 
 	// 7. Quick Palette (Cmd+K) session row right-click also supports Copy Session ID.
-	a.agent.searchQuery = ""
+	a.chatCtrl().State.SearchQuery = ""
 	a.setLanguage("en")
 	a.sidebarUI().OpenQuickPalette(false)
 	tt.Advance(200 * time.Millisecond)
@@ -716,8 +717,8 @@ func TestDiagnosticsAndSessionCopyRenderArtifacts(t *testing.T) {
 	savePNG("developer-diagnostics-on-dark-zh", ttDev)
 
 	// Session context menu snapshot with Copy Session ID in zh-Hans.
-	a.agent.index.Projects = []agentproto.Project{{ID: "p1", Name: "Kong", RootPath: "/Users/example/Kong"}}
-	a.agent.index.Sessions = []agentproto.Session{{
+	a.chatCtrl().State.Index.Projects = []agentproto.Project{{ID: "p1", Name: "Kong", RootPath: "/Users/example/Kong"}}
+	a.chatCtrl().State.Index.Sessions = []agentproto.Session{{
 		ID:        "sess-demo-1",
 		ProjectID: "p1",
 		ProviderThreads: []agentproto.ProviderThreadBinding{{
@@ -744,13 +745,13 @@ func TestDiagnosticsAndSessionCopyRenderArtifacts(t *testing.T) {
 	a.prefs.Interface.Scheme = 1
 	a.prefs.Interface.HeaderBehavior = "Always show"
 	ttMain.SetDark(false)
-	a.bindActivePaneToSession("sess-demo-1")
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().BindActivePaneToSession("sess-demo-1")
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "turn_started",
 		SessionID: "sess-demo-1",
 		TurnID:    "turn-reconn-1",
 	})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "item_started",
 		SessionID: "sess-demo-1",
 		TurnID:    "turn-reconn-1",
@@ -758,14 +759,14 @@ func TestDiagnosticsAndSessionCopyRenderArtifacts(t *testing.T) {
 		Status:    "user",
 		Text:      "还能干啥",
 	})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "item_started",
 		SessionID: "sess-demo-1",
 		TurnID:    "turn-reconn-1",
 		ItemID:    "item-thought-1",
 		Status:    "thought",
 	})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "error",
 		SessionID: "sess-demo-1",
 		TurnID:    "turn-reconn-1",
@@ -776,7 +777,7 @@ func TestDiagnosticsAndSessionCopyRenderArtifacts(t *testing.T) {
 	savePNG("session-reconnecting-zh", ttMain)
 
 	rawErr := "unexpected status 502 Bad Gateway: , url: http://127.0.0.1:3425/backend-api/codex/responses, cf-ray: 99f77b7e5f391069-LAX, request id: 3f0c8bf0-bc98-4fb3-9651-67f003996cb3"
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "turn_completed",
 		SessionID: "sess-demo-1",
 		TurnID:    "turn-reconn-1",
@@ -806,10 +807,10 @@ func TestAgentReconnectNoticeAndActionableTurnError(t *testing.T) {
 	a.setDeveloperMode(true)
 
 	nowMs := time.Now().UnixMilli()
-	a.agent.index.Projects = []agentproto.Project{
+	a.chatCtrl().State.Index.Projects = []agentproto.Project{
 		{ID: "p-kong", Name: "Kong", RootPath: "/Users/example/Kong"},
 	}
-	a.agent.index.Sessions = []agentproto.Session{
+	a.chatCtrl().State.Index.Sessions = []agentproto.Session{
 		{
 			ID:        "sess-reconn-test",
 			ProjectID: "p-kong",
@@ -828,16 +829,16 @@ func TestAgentReconnectNoticeAndActionableTurnError(t *testing.T) {
 	}
 
 	tt := testpreview.NewTester(t, a.view, 1280, 820)
-	a.bindActivePaneToSession("sess-reconn-test")
+	a.chatCtrl().BindActivePaneToSession("sess-reconn-test")
 	tt.Frame()
 
 	// Seed an initial completed turn so the session is non-empty.
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "turn_started",
 		SessionID: "sess-reconn-test",
 		TurnID:    "turn-1",
 	})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "item_started",
 		SessionID: "sess-reconn-test",
 		TurnID:    "turn-1",
@@ -845,7 +846,7 @@ func TestAgentReconnectNoticeAndActionableTurnError(t *testing.T) {
 		Status:    "user",
 		Text:      "hello",
 	})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "item_completed",
 		SessionID: "sess-reconn-test",
 		TurnID:    "turn-1",
@@ -853,7 +854,7 @@ func TestAgentReconnectNoticeAndActionableTurnError(t *testing.T) {
 		Status:    "assistant",
 		Text:      "hi there",
 	})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "turn_completed",
 		SessionID: "sess-reconn-test",
 		TurnID:    "turn-1",
@@ -862,12 +863,12 @@ func TestAgentReconnectNoticeAndActionableTurnError(t *testing.T) {
 	tt.Frame()
 
 	// Start turn-2 and emit transient reconnect notification (WillRetry: true).
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "turn_started",
 		SessionID: "sess-reconn-test",
 		TurnID:    "turn-2",
 	})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "item_started",
 		SessionID: "sess-reconn-test",
 		TurnID:    "turn-2",
@@ -875,14 +876,14 @@ func TestAgentReconnectNoticeAndActionableTurnError(t *testing.T) {
 		Status:    "user",
 		Text:      "what else can you do",
 	})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "item_started",
 		SessionID: "sess-reconn-test",
 		TurnID:    "turn-2",
 		ItemID:    "th-2",
 		Status:    "thought",
 	})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "error",
 		SessionID: "sess-reconn-test",
 		TurnID:    "turn-2",
@@ -891,7 +892,7 @@ func TestAgentReconnectNoticeAndActionableTurnError(t *testing.T) {
 	})
 	tt.Frame()
 
-	sv := a.agent.ensureSessionView("sess-reconn-test")
+	sv := a.chatCtrl().State.EnsureSessionView("sess-reconn-test")
 	if sv.TurnError != "" {
 		t.Fatalf("expected transient WillRetry error NOT to populate sv.TurnError, got %q", sv.TurnError)
 	}
@@ -916,7 +917,7 @@ func TestAgentReconnectNoticeAndActionableTurnError(t *testing.T) {
 	}
 
 	// Streaming resumes -> reconnect notice auto-clears immediately; turn_completed(completed) leaves zero stale banner.
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "agent_delta",
 		SessionID: "sess-reconn-test",
 		TurnID:    "turn-2",
@@ -927,7 +928,7 @@ func TestAgentReconnectNoticeAndActionableTurnError(t *testing.T) {
 	if tt.HasText("连接中断，正在自动重连（3/5）…") || sv.Hydration.RetryNotice != "" {
 		t.Fatalf("expected reconnect banner cleared once streaming delta arrives, retryNotice=%q", sv.Hydration.RetryNotice)
 	}
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "turn_completed",
 		SessionID: "sess-reconn-test",
 		TurnID:    "turn-2",
@@ -941,12 +942,12 @@ func TestAgentReconnectNoticeAndActionableTurnError(t *testing.T) {
 	// Turn 3: Reconnect 5/5 exhausts retries and fails with local proxy 502 Bad Gateway.
 	a.motion = int(kit.MotionOff)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "turn_started",
 		SessionID: "sess-reconn-test",
 		TurnID:    "turn-3",
 	})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "error",
 		SessionID: "sess-reconn-test",
 		TurnID:    "turn-3",
@@ -959,7 +960,7 @@ func TestAgentReconnectNoticeAndActionableTurnError(t *testing.T) {
 	}
 
 	raw502 := "unexpected status 502 Bad Gateway: , url: http://127.0.0.1:3425/backend-api/codex/responses, cf-ray: 99f77b7e5f391069-LAX, request id: 3f0c8bf0-bc98-4fb3-9651-67f003996cb3"
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "turn_completed",
 		SessionID: "sess-reconn-test",
 		TurnID:    "turn-3",
@@ -1018,7 +1019,7 @@ func TestAgentReconnectNoticeAndActionableTurnError(t *testing.T) {
 	}
 
 	// Hydrating a session where Turn 1 failed earlier but Turn 2 succeeded must NOT resurrect Turn 1's error.
-	a.applyAgentHydrateResult(agentproto.HydrateResult{
+	a.chatCtrl().ApplyAgentHydrateResult(agentproto.HydrateResult{
 		Session: agentproto.Session{
 			ID:        "sess-reconn-test",
 			ProjectID: "p-kong",

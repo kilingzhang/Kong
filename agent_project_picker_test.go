@@ -104,7 +104,7 @@ func setupMultiHostProjectPickerTestApp(t *testing.T, lang string) (*app, *agent
 
 	activeID := qualifyServerEntityID("build-pc", "magic-deepface")
 	blk := a.wsCtrl().EnsureLayout().Blocks[a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID]
-	a.agentSelectProjectForPane(blk.ID, activeID)
+	a.chatCtrl().AgentSelectProjectForPane(blk.ID, activeID)
 	return a, svc
 }
 
@@ -233,7 +233,7 @@ func TestComposerProjectPickerMultiHostLayoutAndNoOverflow(t *testing.T) {
 		t.Fatal("expected popup to close after selecting project")
 	}
 	blk := a.wsCtrl().EnsureLayout().Blocks[a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID]
-	if proj, ok := a.agentPaneProject(blk); !ok || proj.ID != qualifyServerEntityID("build-pc", "magic-comfy") {
+	if proj, ok := a.chatCtrl().AgentPaneProject(blk); !ok || proj.ID != qualifyServerEntityID("build-pc", "magic-comfy") {
 		t.Fatalf("expected pane project switched to ComfyUI-aki, got ok=%v proj=%+v", ok, proj)
 	}
 
@@ -273,7 +273,7 @@ func TestComposerProjectPickerMultiHostLayoutAndNoOverflow(t *testing.T) {
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
 	tt.Frame()
-	if proj, ok := a.agentPaneProject(blk); !ok || proj.ID != qualifyServerEntityID("game", "game-dune") {
+	if proj, ok := a.chatCtrl().AgentPaneProject(blk); !ok || proj.ID != qualifyServerEntityID("game", "game-dune") {
 		t.Fatalf("expected Enter to pick dune, got ok=%v proj=%+v", ok, proj)
 	}
 
@@ -319,7 +319,7 @@ func TestComposerProjectPickerSingleHostAndPhoneSheet(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(svc)
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
 	tt.Frame()
@@ -347,7 +347,7 @@ func TestComposerProjectPickerSingleHostAndPhoneSheet(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 	blk := a.wsCtrl().EnsureLayout().Blocks[a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID]
-	if proj, ok := a.agentPaneProject(blk); !ok || proj.ID != p2.ID {
+	if proj, ok := a.chatCtrl().AgentPaneProject(blk); !ok || proj.ID != p2.ID {
 		t.Fatalf("expected project switched to %s, got %+v", p2.ID, proj)
 	}
 
@@ -362,7 +362,7 @@ func TestComposerProjectPickerSingleHostAndPhoneSheet(t *testing.T) {
 	ma.gw.Hosts = []kongproto.HostRecord{remote}
 	ma.gw.Nodes[remote.ID] = &meshNodeState{ServerConnState: serverConnState{Record: remote, Connected: true}}
 	ma.gw.Mu.Unlock()
-	ma.gwMgr().RecordLocalAgentIndex(ma.agent.index)
+	ma.gwMgr().RecordLocalAgentIndex(ma.chatCtrl().State.Index)
 	ma.gwMgr().RecordServerAgentIndex(remote.ID, agentproto.IndexSnapshot{
 		Projects: []agentproto.Project{{ID: "ml", Name: "VisionML", RootPath: "/srv/ml"}},
 	})
@@ -388,16 +388,16 @@ func TestComposerProjectPickerSingleHostAndPhoneSheet(t *testing.T) {
 	if !mtt.HasText(mtx.ProjectPickerAll()) || !mtt.HasText("VisionML") {
 		t.Fatalf("expected phone project sheet with machine pills and VisionML, texts=%v", mtt.Texts())
 	}
-	mpv := ma.agent.ensurePaneView(mblk.ID)
-	if mpv.composerH <= 56 {
-		t.Fatalf("expected phone composer to stay expanded while project sheet is open, got composerH=%.1f", mpv.composerH)
+	mpv := ma.chatCtrl().State.EnsurePaneView(mblk.ID)
+	if mpv.ComposerH <= 56 {
+		t.Fatalf("expected phone composer to stay expanded while project sheet is open, got composerH=%.1f", mpv.ComposerH)
 	}
 	if err := mtt.Click("VisionML"); err != nil {
 		t.Fatalf("click VisionML in phone sheet: %v", err)
 	}
 	mtt.Frame()
 	mtt.Frame()
-	if proj, ok := ma.agentPaneProject(mblk); !ok || proj.ID != qualifyServerEntityID(remote.ID, "ml") {
+	if proj, ok := ma.chatCtrl().AgentPaneProject(mblk); !ok || proj.ID != qualifyServerEntityID(remote.ID, "ml") {
 		t.Fatalf("expected phone sheet selection to switch to VisionML, got ok=%v proj=%+v", ok, proj)
 	}
 }

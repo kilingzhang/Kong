@@ -179,11 +179,11 @@ func (f *fakeMobileVoiceService) Close() error {
 func TestMobileVoiceDictationStateMachineRetryCancelAndInPlaceUI(t *testing.T) {
 	a, _, _, _, blk, _ := newMobileAdaptiveTestApp(t, false)
 	a.prefs.Interface.Language = "en"
-	pv := a.agent.ensurePaneView(blk.ID)
+	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
 	tx := a.msg()
 
 	// 1. Speech permission denied surfaces structured error with Open Settings action and leaves draft intact.
-	pv.draft = "Keep this"
+	pv.Draft = "Keep this"
 	deniedSvc := newReadyFakeMobileVoiceService("")
 	deniedSvc.speechAuth = false
 	deniedSvc.reqGrant = false
@@ -194,8 +194,8 @@ func TestMobileVoiceDictationStateMachineRetryCancelAndInPlaceUI(t *testing.T) {
 	if a.voice().DictationPhase(blk.ID) != voiceui.PhaseError || a.voice().Dictation.ErrorCode != voiceui.ErrSpeechDenied || a.voice().Dictation.ErrorAction != voiceui.ErrActionSettings {
 		t.Fatalf("expected structured speech-denied error, got phase=%q code=%q action=%q", a.voice().Dictation.Phase, a.voice().Dictation.ErrorCode, a.voice().Dictation.ErrorAction)
 	}
-	if pv.draft != "Keep this" {
-		t.Fatalf("expected draft untouched on permission denial, got %q", pv.draft)
+	if pv.Draft != "Keep this" {
+		t.Fatalf("expected draft untouched on permission denial, got %q", pv.Draft)
 	}
 	a.voice().DismissVoiceError(blk.ID)
 	if a.voice().DictationPhase(blk.ID) != voiceui.PhaseIdle {
@@ -203,10 +203,10 @@ func TestMobileVoiceDictationStateMachineRetryCancelAndInPlaceUI(t *testing.T) {
 	}
 
 	// 2. Full record -> finalize -> transcribe flow inserts at exact cursor position & updates live metering!
-	pv.draft = "Check  please"
-	pv.triggerUI.composerSelStart = 6
-	pv.triggerUI.composerSelEnd = 6
-	pv.triggerUI.composerSelTracked = true
+	pv.Draft = "Check  please"
+	pv.TriggerUI.ComposerSelStart = 6
+	pv.TriggerUI.ComposerSelEnd = 6
+	pv.TriggerUI.ComposerSelTracked = true
 	okSvc := newReadyFakeMobileVoiceService("mobile voice")
 	okSvc.prepLocale = "en-US"
 	a.voice().DictationServiceFactory = func() (mobilevoice.Service, error) {
@@ -225,16 +225,16 @@ func TestMobileVoiceDictationStateMachineRetryCancelAndInPlaceUI(t *testing.T) {
 	if a.voice().DictationPhase(blk.ID) != voiceui.PhaseIdle {
 		t.Fatalf("expected idle after completed transcription, got %q (err=%q)", a.voice().Dictation.Phase, a.voice().Dictation.ErrorCode)
 	}
-	if pv.draft != "Check mobile voice please" {
-		t.Fatalf("expected cursor-inserted transcript, got %q", pv.draft)
+	if pv.Draft != "Check mobile voice please" {
+		t.Fatalf("expected cursor-inserted transcript, got %q", pv.Draft)
 	}
 	if okSvc.stopCalls != 1 || okSvc.transcribeCalls != 1 || okSvc.closeCalls != 1 {
 		t.Fatalf("expected stop=1 transcribe=1 close=1, got stop=%d transcribe=%d close=%d", okSvc.stopCalls, okSvc.transcribeCalls, okSvc.closeCalls)
 	}
 
 	// 3. Failed transcription retains WAV file and Retry re-transcribes WITHOUT re-recording!
-	pv.draft = "Prefix:"
-	pv.triggerUI.composerSelTracked = false
+	pv.Draft = "Prefix:"
+	pv.TriggerUI.ComposerSelTracked = false
 	failThenOkSvc := newReadyFakeMobileVoiceService("recovered words")
 	failThenOkSvc.prepLocale = "en-US"
 	failThenOkSvc.transcribeErr = errors.New("temporary speech error")
@@ -260,8 +260,8 @@ func TestMobileVoiceDictationStateMachineRetryCancelAndInPlaceUI(t *testing.T) {
 	if a.voice().DictationPhase(blk.ID) != voiceui.PhaseIdle {
 		t.Fatalf("expected idle after successful retry transcription, got %q", a.voice().Dictation.Phase)
 	}
-	if pv.draft != "Prefix: recovered words" {
-		t.Fatalf("expected retried transcript appended cleanly, got %q", pv.draft)
+	if pv.Draft != "Prefix: recovered words" {
+		t.Fatalf("expected retried transcript appended cleanly, got %q", pv.Draft)
 	}
 	if failThenOkSvc.stopCalls != 1 {
 		t.Fatalf("expected retry to reuse retained WAV without re-recording (stopCalls=1), got %d", failThenOkSvc.stopCalls)
@@ -273,9 +273,9 @@ func TestMobileVoiceDictationStateMachineRetryCancelAndInPlaceUI(t *testing.T) {
 	// 4. Compact resting capsule flips IN-PLACE (zero composer height jump, no cramped
 	// 2-segment toggle, no Send button), and navigating to Session List docks the
 	// expandable right-edge floating voice pill above the footer bar!
-	pv.draft = ""
-	pv.triggerUI.pendingTextReplace = nil
-	pv.compFocus.composerFocused = false
+	pv.Draft = ""
+	pv.TriggerUI.PendingTextReplace = nil
+	pv.CompFocus.ComposerFocused = false
 	a.wsCtrl().NavA.PhoneOnSessionList = false
 	liveSvc := newReadyFakeMobileVoiceService("done")
 	a.voice().DictationServiceFactory = func() (mobilevoice.Service, error) {
@@ -408,10 +408,10 @@ func TestMobileVoiceDictationStateMachineRetryCancelAndInPlaceUI(t *testing.T) {
 	//    (c) Speech permission denied routes "Open Settings" to native OpenAppSettings()
 	//    (d) Final-30s recording cap warning countdown formatting
 	a.prefs.Interface.VoicePreferBuiltInMic = true
-	pv.draft = "Check AVAudioSession in Mobilevoice.swift"
-	pv.triggerUI.composerSelStart = 5
-	pv.triggerUI.composerSelEnd = 5
-	pv.triggerUI.composerSelTracked = true
+	pv.Draft = "Check AVAudioSession in Mobilevoice.swift"
+	pv.TriggerUI.ComposerSelStart = 5
+	pv.TriggerUI.ComposerSelEnd = 5
+	pv.TriggerUI.ComposerSelTracked = true
 	routeSvc := newReadyFakeMobileVoiceService("quickly")
 	routeSvc.prepLocale = "en-US"
 	a.voice().DictationServiceFactory = func() (mobilevoice.Service, error) {
@@ -426,11 +426,11 @@ func TestMobileVoiceDictationStateMachineRetryCancelAndInPlaceUI(t *testing.T) {
 	if a.voice().DictationPhase(blk.ID) != voiceui.PhaseIdle {
 		t.Fatalf("expected route-lost with captured audio to auto-transcribe to idle, got %q", a.voice().Dictation.Phase)
 	}
-	if pv.draft != "Check quickly AVAudioSession in Mobilevoice.swift" {
-		t.Fatalf("expected incremental mid-draft commit on route-lost preservation, got %q", pv.draft)
+	if pv.Draft != "Check quickly AVAudioSession in Mobilevoice.swift" {
+		t.Fatalf("expected incremental mid-draft commit on route-lost preservation, got %q", pv.Draft)
 	}
-	if pv.triggerUI.pendingTextReplace == nil || !pv.triggerUI.pendingTextReplace.HasPre || pv.triggerUI.pendingTextReplace.Start != 5 || pv.triggerUI.pendingTextReplace.End != 5 {
-		t.Fatalf("expected incremental pendingTextReplace preserving undo/caret, got %+v", pv.triggerUI.pendingTextReplace)
+	if pv.TriggerUI.PendingTextReplace == nil || !pv.TriggerUI.PendingTextReplace.HasPre || pv.TriggerUI.PendingTextReplace.Start != 5 || pv.TriggerUI.PendingTextReplace.End != 5 {
+		t.Fatalf("expected incremental pendingTextReplace preserving undo/caret, got %+v", pv.TriggerUI.PendingTextReplace)
 	}
 	hasSwiftTerm, hasAVTerm := false, false
 	for _, term := range routeSvc.lastContextualTerms {
@@ -489,10 +489,10 @@ func TestMobileVoiceAndFollowUpInteractiveVideo(t *testing.T) {
 	a.motion = int(kit.MotionSnappy)
 	a.wsCtrl().NavA.PhoneOnSessionList = false
 	tx := a.msg()
-	pv := a.agent.ensurePaneView(blk.ID)
-	pv.draft = ""
-	pv.triggerUI.pendingTextReplace = nil
-	pv.compFocus.composerFocused = false
+	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
+	pv.Draft = ""
+	pv.TriggerUI.PendingTextReplace = nil
+	pv.CompFocus.ComposerFocused = false
 
 	// Dynamic speech-like metering service with controllable transcribing gate.
 	var waveTick int
@@ -599,8 +599,8 @@ func TestMobileVoiceAndFollowUpInteractiveVideo(t *testing.T) {
 	svc.transcribeCh = nil
 	holdSmooth(36) // 1.2s watching capsule morph open with transcribed Chinese+English text!
 
-	if !strings.Contains(pv.draft, "Mobilevoice.swift") {
-		t.Fatalf("expected transcribed draft in composer, got %q", pv.draft)
+	if !strings.Contains(pv.Draft, "Mobilevoice.swift") {
+		t.Fatalf("expected transcribed draft in composer, got %q", pv.Draft)
 	}
 
 	// Scene 4: Second dictation -> simulate transcription failure -> inline error bar -> tap Retry (reuses WAV!) -> smart CJK append with zero stray space!
@@ -628,16 +628,16 @@ func TestMobileVoiceAndFollowUpInteractiveVideo(t *testing.T) {
 		t.Fatalf("missing Retry button in inline error banner, texts=%v", tt.Texts())
 	}
 	rec.tapAt(retryBtn.Bounds.X+retryBtn.Bounds.W/2, retryBtn.Bounds.Y+retryBtn.Bounds.H/2, 32)
-	if !strings.HasSuffix(pv.draft, "释放干净，并补上回归测试") {
-		t.Fatalf("expected clean CJK retry append with no stray space, got %q", pv.draft)
+	if !strings.HasSuffix(pv.Draft, "释放干净，并补上回归测试") {
+		t.Fatalf("expected clean CJK retry append with no stray space, got %q", pv.Draft)
 	}
 
 	// Scene 5: Session running -> Long-press Queue Send button -> Bottom Action Sheet -> pick "立即引导" (Steer now)!
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Status = "running"
-	for i := range a.agent.index.Sessions {
-		if a.agent.index.Sessions[i].ID == sess.ID {
-			a.agent.index.Sessions[i].Status = "running"
+	for i := range a.chatCtrl().State.Index.Sessions {
+		if a.chatCtrl().State.Index.Sessions[i].ID == sess.ID {
+			a.chatCtrl().State.Index.Sessions[i].Status = "running"
 		}
 	}
 	holdSmooth(24) // Show running [■] [排队] button cluster

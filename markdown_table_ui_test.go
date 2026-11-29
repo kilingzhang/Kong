@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"os"
 	"testing"
 
@@ -19,7 +20,7 @@ func TestMarkdownTableDisplayMobileAndDesktop(t *testing.T) {
 
 	// 1. Mobile portrait (iPhone 16 Pro: 393x852, @3x) Dark & Light.
 	a, _, _, _, blk, sv := newMobileAdaptiveTestApp(t, false)
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{
 			ID:        "tbl-1",
 			TurnID:    "t-tbl",
@@ -31,9 +32,9 @@ func TestMarkdownTableDisplayMobileAndDesktop(t *testing.T) {
 		},
 	}
 	sv.ContentSeq++
-	pv := a.agent.ensurePaneView(blk.ID)
-	pv.creating.pinnedBottom = false
-	pv.scroll.Y = 0
+	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
+	pv.Creating.PinnedBottom = false
+	pv.Scroll.Y = 0
 
 	coarsePrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
 	ttMobile := ui.NewTesterWith(a.view, 393, 852, ui.TesterOptions{Preferences: coarsePrefs, Dark: true})
@@ -42,10 +43,10 @@ func TestMarkdownTableDisplayMobileAndDesktop(t *testing.T) {
 	ttMobile.Frame()
 	ttMobile.Frame()
 
-	if pv.mdLayout.mdOptsDark == nil || pv.mdLayout.mdOptsDark.Theme == nil {
+	if pv.MdLayout.MdOptsDark == nil || pv.MdLayout.MdOptsDark.Theme == nil {
 		t.Fatal("expected dark markdown options to be initialized")
 	}
-	th := pv.mdLayout.mdOptsDark.Theme
+	th := pv.MdLayout.MdOptsDark.Theme
 	if th.TableMaxColumn < 12 || th.TableMaxColumn > 16 {
 		t.Fatalf("expected compact mobile TableMaxColumn in [12, 16], got %v", th.TableMaxColumn)
 	}
@@ -84,7 +85,7 @@ func TestMarkdownTableDisplayMobileAndDesktop(t *testing.T) {
 
 	// 2. Desktop (1080x760) Dark.
 	aDesk, _, _, _, blkDesk, svDesk := newMobileAdaptiveTestApp(t, true)
-	svDesk.Items = []*agentRenderItem{
+	svDesk.Items = []*chat.AgentRenderItem{
 		{
 			ID:        "tbl-desk-1",
 			TurnID:    "t-tbl",
@@ -96,20 +97,20 @@ func TestMarkdownTableDisplayMobileAndDesktop(t *testing.T) {
 		},
 	}
 	svDesk.ContentSeq++
-	pvDesk := aDesk.agent.ensurePaneView(blkDesk.ID)
-	pvDesk.creating.pinnedBottom = false
-	pvDesk.scroll.Y = 0
+	pvDesk := aDesk.chatCtrl().State.EnsurePaneView(blkDesk.ID)
+	pvDesk.Creating.PinnedBottom = false
+	pvDesk.Scroll.Y = 0
 
 	ttDesk := ui.NewTesterWith(aDesk.view, 1080, 760, ui.TesterOptions{Dark: true})
 	ttDesk.SetScale(2)
 	ttDesk.Frame()
 	ttDesk.Frame()
 
-	if pvDesk.mdLayout.mdOptsDark == nil || pvDesk.mdLayout.mdOptsDark.Theme == nil {
+	if pvDesk.MdLayout.MdOptsDark == nil || pvDesk.MdLayout.MdOptsDark.Theme == nil {
 		t.Fatal("expected desktop dark markdown options")
 	}
-	if pvDesk.mdLayout.mdOptsDark.Theme.TableCellPadding[0] < 0.65 {
-		t.Fatalf("expected desktop horizontal TableCellPadding >= 0.65, got %+v", pvDesk.mdLayout.mdOptsDark.Theme.TableCellPadding)
+	if pvDesk.MdLayout.MdOptsDark.Theme.TableCellPadding[0] < 0.65 {
+		t.Fatalf("expected desktop horizontal TableCellPadding >= 0.65, got %+v", pvDesk.MdLayout.MdOptsDark.Theme.TableCellPadding)
 	}
 	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
 		saveMobileRenderPNG(t, dir, "table_desktop_dark", ttDesk)

@@ -47,13 +47,13 @@ func TestQuickPaletteKeyboardScrollsIntoView(t *testing.T) {
 			UpdatedAt: ts,
 		}
 	}
-	a.applyAgentIndex(agentproto.IndexSnapshot{
+	a.chatCtrl().ApplyAgentIndex(agentproto.IndexSnapshot{
 		Projects: []agentproto.Project{proj},
 		Sessions: sessions,
 	})
 
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(sessions[0].ID)
+	a.chatCtrl().BindActivePaneToSession(sessions[0].ID)
 	tt.Frame()
 
 	tt.Key(ui.Super, ui.KeyK)
@@ -125,7 +125,7 @@ func TestSidebarSearchKeyboardScrollsIntoView(t *testing.T) {
 			UpdatedAt: ts,
 		}
 	}
-	a.applyAgentIndex(agentproto.IndexSnapshot{
+	a.chatCtrl().ApplyAgentIndex(agentproto.IndexSnapshot{
 		Projects: []agentproto.Project{proj},
 		Sessions: sessions,
 	})
@@ -143,8 +143,8 @@ func TestSidebarSearchKeyboardScrollsIntoView(t *testing.T) {
 	for i := 0; i < 20; i++ {
 		tt.Key(0, ui.KeyDown)
 		tt.Frame()
-		matches := a.agentMatchingSessions(a.agent.searchQuery)
-		idx := a.agent.sidebarSearch.SearchHighlightIdx
+		matches := a.chatCtrl().AgentMatchingSessions(a.chatCtrl().State.SearchQuery)
+		idx := a.chatCtrl().State.SidebarSearch.SearchHighlightIdx
 		if idx < 0 || idx >= len(matches) {
 			t.Fatalf("down %d: highlight %d of %d matches", i+1, idx, len(matches))
 		}
@@ -179,20 +179,20 @@ func TestProjectFilterKeyboardScrollsIntoView(t *testing.T) {
 			UpdatedAt: ts,
 		}
 	}
-	a.applyAgentIndex(agentproto.IndexSnapshot{Projects: projects})
+	a.chatCtrl().ApplyAgentIndex(agentproto.IndexSnapshot{Projects: projects})
 
 	tt := newTester(t, a)
 	tt.Frame()
 	click(t, tt, a.msg().SidebarProjectFilter())
 	tt.Frame()
-	if !a.agent.sidebarSearch.ProjectFilterOpen {
+	if !a.chatCtrl().State.SidebarSearch.ProjectFilterOpen {
 		t.Fatal("expected the project filter popup to open")
 	}
 	for i := 0; i < 14; i++ {
 		tt.Key(0, ui.KeyDown)
 		tt.Frame()
-		idx := a.agent.sidebarSearch.ProjectFilterHighlight
-		filtered := a.agentFilteredProjects(a.agent.sidebarSearch.ProjectFilterQuery)
+		idx := a.chatCtrl().State.SidebarSearch.ProjectFilterHighlight
+		filtered := a.chatCtrl().AgentFilteredProjects(a.chatCtrl().State.SidebarSearch.ProjectFilterQuery)
 		name := ""
 		switch {
 		case idx == 0:

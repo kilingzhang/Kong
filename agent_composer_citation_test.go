@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"kong/internal/agentproto"
 	"kong/internal/citation"
 	"testing"
@@ -23,34 +24,34 @@ func TestAgentComposerCitationKeyboardEditing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	tt.Frame()
 	click(t, tt, a.msg().AgentComposerPlaceholder())
 
-	pv := a.agent.ensurePaneView(a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID)
+	pv := a.chatCtrl().State.EnsurePaneView(a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID)
 	citation := citation.Serialize(citation.Citation{
 		Version: citation.Version, EnvironmentID: "local", ThreadID: sess.ID,
 		MessageID: "a1", Text: "原文", Start: 0, End: 2,
 	})
-	pv.triggerUI.pendingTextReplace = &agentPendingReplace{Text: "前置 " + citation}
+	pv.TriggerUI.PendingTextReplace = &chat.AgentPendingReplace{Text: "前置 " + citation}
 	tt.Frame()
 	tt.Frame()
 
 	tt.Key(0, ui.KeyLeft)
 	tt.Type("!")
-	if want := "前置 !" + citation; pv.draft != want {
-		t.Fatalf("Left then typing = %q, want %q", pv.draft, want)
+	if want := "前置 !" + citation; pv.Draft != want {
+		t.Fatalf("Left then typing = %q, want %q", pv.Draft, want)
 	}
 	tt.Key(0, ui.KeyRight)
 	tt.Key(0, ui.KeyBackspace)
-	if pv.draft != "前置 !" {
-		t.Fatalf("Right then Backspace = %q, want the whole citation removed", pv.draft)
+	if pv.Draft != "前置 !" {
+		t.Fatalf("Right then Backspace = %q, want the whole citation removed", pv.Draft)
 	}
 	tt.Key(ui.Cmd, ui.KeyZ)
-	if want := "前置 !" + citation; pv.draft != want {
-		t.Fatalf("undo = %q, want %q", pv.draft, want)
+	if want := "前置 !" + citation; pv.Draft != want {
+		t.Fatalf("undo = %q, want %q", pv.Draft, want)
 	}
 }
 
@@ -71,16 +72,16 @@ func TestAgentComposerCitationStaysInsideSideChatPane(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
-	a.bindActivePaneToSession(parent.ID)
+	a.chatCtrl().ApplyAgentIndex(snap)
+	a.chatCtrl().BindActivePaneToSession(parent.ID)
 	parentBlock := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	sideBlock := a.companion().OpenSideChatPane(side.ID, parentBlock)
 	if sideBlock == "" {
 		t.Fatal("side chat did not open")
 	}
-	pv := a.agent.ensurePaneView(sideBlock)
+	pv := a.chatCtrl().State.EnsurePaneView(sideBlock)
 	const quote = "QA parent reply"
-	pv.draft = "Look at " + citation.Serialize(citation.Citation{
+	pv.Draft = "Look at " + citation.Serialize(citation.Citation{
 		Version: citation.Version, EnvironmentID: "local", ThreadID: parent.ID,
 		MessageID: "a1", Text: quote, Start: 0, End: len(quote),
 	})

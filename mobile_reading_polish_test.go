@@ -3,6 +3,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"fmt"
 	"math"
 	"path/filepath"
@@ -42,7 +43,7 @@ func TestMobileStreamHapticsThrottlingAndPreferences(t *testing.T) {
 	a, _, _, sess, blk, sv := newMobileAdaptiveTestApp(t, false)
 	a.prefs.Interface.StreamHaptics = true
 	sv.Status = "running"
-	streamItem := &agentRenderItem{
+	streamItem := &chat.AgentRenderItem{
 		ID:        "a-stream",
 		TurnID:    "t-stream",
 		Kind:      "assistant",
@@ -54,7 +55,7 @@ func TestMobileStreamHapticsThrottlingAndPreferences(t *testing.T) {
 	sv.ContentSeq++
 
 	ticks := 0
-	a.agent.mediaModals.streamHaptics.testHook = func() { ticks++ }
+	a.chatCtrl().State.MediaModals.StreamHaptics.TestHook = func() { ticks++ }
 
 	uiPrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: false}
 	tt := ui.NewTesterWith(a.view, 393, 852, ui.TesterOptions{Preferences: uiPrefs, Dark: true})
@@ -114,7 +115,7 @@ func TestMobileDisclosureScrollAnchorPreservation(t *testing.T) {
 	sv.Items = nil
 	for i := 0; i < 10; i++ {
 		turnID := fmt.Sprintf("turn-%d", i)
-		sv.Items = append(sv.Items, &agentRenderItem{
+		sv.Items = append(sv.Items, &chat.AgentRenderItem{
 			ID:        fmt.Sprintf("u-%d", i),
 			TurnID:    turnID,
 			Kind:      "user",
@@ -123,7 +124,7 @@ func TestMobileDisclosureScrollAnchorPreservation(t *testing.T) {
 			Text:      fmt.Sprintf("Prompt %d: %s", i, strings.Repeat("review layout behavior ", 4)),
 		})
 		if i == 4 {
-			sv.Items = append(sv.Items, &agentRenderItem{
+			sv.Items = append(sv.Items, &chat.AgentRenderItem{
 				ID:             "thought-mid",
 				TurnID:         turnID,
 				Kind:           "thought",
@@ -134,7 +135,7 @@ func TestMobileDisclosureScrollAnchorPreservation(t *testing.T) {
 				ThoughtText:    strings.Repeat("Detailed reasoning line verifying scroll anchor stability.\n", 18),
 			})
 		}
-		sv.Items = append(sv.Items, &agentRenderItem{
+		sv.Items = append(sv.Items, &chat.AgentRenderItem{
 			ID:        fmt.Sprintf("a-%d", i),
 			TurnID:    turnID,
 			Kind:      "assistant",
@@ -144,7 +145,7 @@ func TestMobileDisclosureScrollAnchorPreservation(t *testing.T) {
 		})
 	}
 	sv.ContentSeq++
-	pv := a.agent.ensurePaneView(blk.ID)
+	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
 
 	uiPrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
 	tt := ui.NewTesterWith(a.view, 393, 852, ui.TesterOptions{Preferences: uiPrefs, Dark: true})
@@ -153,17 +154,17 @@ func TestMobileDisclosureScrollAnchorPreservation(t *testing.T) {
 	tt.Frame()
 
 	// Scroll up into historical turn 4 so the disclosure button is visible.
-	pv.creating.pinnedBottom = false
-	pv.scroll.Y = pv.scroll.MaxY * 0.42
+	pv.Creating.PinnedBottom = false
+	pv.Scroll.Y = pv.Scroll.MaxY * 0.42
 	tt.Frame()
 	tt.Frame()
 
 	// Locate the Thought disclosure button in turn 4.
-	thoughtLabel := a.msg().AgentThoughtFor(formatAgentWorkDuration(4000))
+	thoughtLabel := a.msg().AgentThoughtFor(chat.FormatAgentWorkDuration(4000))
 	btnBefore, ok := tt.AccessByRole(ui.RoleButton, thoughtLabel)
 	if !ok {
 		// Fall back to searching any worked-for disclosure button.
-		workedLabel := a.msg().AgentWorkedFor(formatAgentWorkDuration(4000))
+		workedLabel := a.msg().AgentWorkedFor(chat.FormatAgentWorkDuration(4000))
 		btnBefore, ok = tt.AccessByRole(ui.RoleButton, workedLabel)
 		if !ok {
 			t.Fatalf("expected historical disclosure button (%q or %q) in viewport", thoughtLabel, workedLabel)

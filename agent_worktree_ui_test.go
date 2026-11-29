@@ -34,12 +34,13 @@ func TestComposerWorktreeModeAndBasePickerUI(t *testing.T) {
 		Name:     "Kong",
 		RootPath: "/tmp/kong-repo",
 	}
-	a.agent.index.Projects = []agentproto.Project{proj}
+	a.chatCtrl().State.Index.Projects = []agentproto.Project{proj}
 	a.worktreeUI().RecordLastForProject(proj.ID, "/tmp/wt/kong/feat-prev", "feat/prev")
 
 	blk := &UIBlock{ID: "blk-wt-1", ProjectID: proj.ID}
-	pv := a.agent.ensurePaneView(blk.ID)
-	pv.wsGitA.Branches = []kongrpc.FSGitBranchItem{
+	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
+	td := a.paneTD(blk.ID, true)
+	td.wsGitA.Branches = []kongrpc.FSGitBranchItem{
 		{Name: "main", Current: true},
 		{Name: "develop"},
 		{Name: "origin/main", Remote: true},
@@ -51,14 +52,14 @@ func TestComposerWorktreeModeAndBasePickerUI(t *testing.T) {
 		tones := a.agentChatTones(theme, p)
 		surf := a.agentSurfaces(theme, p)
 		ui.Column(c).Fill().Background(p.Canvas).Padding(16).Gap(12).Children(func() {
-			a.worktreeUI().RenderComposerControls(c, worktreeui.ControlsArgs{Theme: theme, Palette: p, Tones: kit.AgentTones(tones), Surface: surf, Tx: tx, BlockID: blk.ID, SessionID: blk.SessionID, Picker: &pv.wtPicker, Project: proj, CurrentBranch: "main", MetaCtrlH: 26, AvailableWidth: 900})
+			a.worktreeUI().RenderComposerControls(c, worktreeui.ControlsArgs{Theme: theme, Palette: p, Tones: kit.AgentTones(tones), Surface: surf, Tx: tx, BlockID: blk.ID, SessionID: blk.SessionID, Picker: &pv.WtPicker, Project: proj, CurrentBranch: "main", MetaCtrlH: 26, AvailableWidth: 900})
 		})
 	}, 900, 340)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
 
 	// 1. Default mode is Current checkout ("local")
-	if pv.wtPicker.EffectiveStrategy(a.worktreeUI().ResolvedSettingsForProject(proj.ID)).Type != agentproto.WorkspaceStrategyLocal {
-		t.Fatalf("expected default strategy local, got %+v", pv.wtPicker.EffectiveStrategy(a.worktreeUI().ResolvedSettingsForProject(proj.ID)))
+	if pv.WtPicker.EffectiveStrategy(a.worktreeUI().ResolvedSettingsForProject(proj.ID)).Type != agentproto.WorkspaceStrategyLocal {
+		t.Fatalf("expected default strategy local, got %+v", pv.WtPicker.EffectiveStrategy(a.worktreeUI().ResolvedSettingsForProject(proj.ID)))
 	}
 	if !tt.HasText(tx.WtModeLocal()) {
 		t.Fatalf("expected default mode chip text %q", tx.WtModeLocal())
@@ -66,7 +67,7 @@ func TestComposerWorktreeModeAndBasePickerUI(t *testing.T) {
 
 	// 2. Open workspace mode menu and pick "New worktree"
 	clickButtonLabel(t, tt, tx.WtModeLocal())
-	if !pv.wtPicker.ModeMenuOpen {
+	if !pv.WtPicker.ModeMenuOpen {
 		t.Fatalf("expected wtModeMenuOpen after clicking mode chip")
 	}
 	if !tt.HasText(tx.WtModeNew()) {
@@ -76,8 +77,8 @@ func TestComposerWorktreeModeAndBasePickerUI(t *testing.T) {
 		t.Fatalf("expected previous worktree option %q in mode menu", tx.WtModePreviousFmt("feat/prev"))
 	}
 	clickButtonLabel(t, tt, tx.WtModeNew())
-	if pv.wtPicker.Mode != agentproto.WorkspaceStrategyWorktree {
-		t.Fatalf("expected wtMode=%q, got %q", agentproto.WorkspaceStrategyWorktree, pv.wtPicker.Mode)
+	if pv.WtPicker.Mode != agentproto.WorkspaceStrategyWorktree {
+		t.Fatalf("expected wtMode=%q, got %q", agentproto.WorkspaceStrategyWorktree, pv.WtPicker.Mode)
 	}
 
 	// 3. Base branch chip appears with "From main"; opening base picker shows "Start from remote"
@@ -85,14 +86,14 @@ func TestComposerWorktreeModeAndBasePickerUI(t *testing.T) {
 		t.Fatalf("expected base chip %q", tx.WtBaseFromFmt("main"))
 	}
 	clickButtonLabel(t, tt, tx.WtBaseFromFmt("main"))
-	if !pv.wtPicker.BaseMenuOpen {
+	if !pv.WtPicker.BaseMenuOpen {
 		t.Fatalf("expected wtBaseMenuOpen after clicking base chip")
 	}
 	clickButtonLabel(t, tt, tx.WtStartFromRemote())
-	if pv.wtPicker.StartFromRemote == nil || !*pv.wtPicker.StartFromRemote {
+	if pv.WtPicker.StartFromRemote == nil || !*pv.WtPicker.StartFromRemote {
 		t.Fatalf("expected wtStartFromRemote toggled to true")
 	}
-	pv.wtPicker.BaseMenuOpen = false
+	pv.WtPicker.BaseMenuOpen = false
 	tt.Frame()
 	if !tt.HasText(tx.WtBaseFromRemoteFmt("main")) {
 		t.Fatalf("expected remote base chip %q", tx.WtBaseFromRemoteFmt("main"))
@@ -101,21 +102,21 @@ func TestComposerWorktreeModeAndBasePickerUI(t *testing.T) {
 	// 4. Switch to Previous worktree option and verify strategy fields
 	clickButtonLabel(t, tt, tx.WtModeNew())
 	clickButtonLabel(t, tt, tx.WtModePreviousFmt("feat/prev"))
-	strat := pv.wtPicker.EffectiveStrategy(a.worktreeUI().ResolvedSettingsForProject(proj.ID))
+	strat := pv.WtPicker.EffectiveStrategy(a.worktreeUI().ResolvedSettingsForProject(proj.ID))
 	if strat.Type != agentproto.WorkspaceStrategyExistingWorktree || strat.WorktreePath != "/tmp/wt/kong/feat-prev" || strat.Branch != "feat/prev" {
 		t.Fatalf("unexpected existing worktree strategy: %+v", strat)
 	}
 
 	// 5. Narrow width collapses New worktree + Base into single summary chip
-	pv.wtPicker.Mode = agentproto.WorkspaceStrategyWorktree
-	pv.wtPicker.BaseBranch = "develop"
+	pv.WtPicker.Mode = agentproto.WorkspaceStrategyWorktree
+	pv.WtPicker.BaseBranch = "develop"
 	ttNarrow := ui.NewTester(func(c *ui.Context) {
 		theme := c.Theme()
 		p := a.previewPalette(theme.Dark)
 		tones := a.agentChatTones(theme, p)
 		surf := a.agentSurfaces(theme, p)
 		ui.Column(c).Fill().Background(p.Canvas).Padding(12).Children(func() {
-			a.worktreeUI().RenderComposerControls(c, worktreeui.ControlsArgs{Theme: theme, Palette: p, Tones: kit.AgentTones(tones), Surface: surf, Tx: tx, BlockID: blk.ID, SessionID: blk.SessionID, Picker: &pv.wtPicker, Project: proj, CurrentBranch: "main", MetaCtrlH: 26, AvailableWidth: 520})
+			a.worktreeUI().RenderComposerControls(c, worktreeui.ControlsArgs{Theme: theme, Palette: p, Tones: kit.AgentTones(tones), Surface: surf, Tx: tx, BlockID: blk.ID, SessionID: blk.SessionID, Picker: &pv.WtPicker, Project: proj, CurrentBranch: "main", MetaCtrlH: 26, AvailableWidth: 520})
 		})
 	}, 520, 120)
 	ttNarrow.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
@@ -136,7 +137,7 @@ func TestWorktreeSetupCardStatesAndActionsUI(t *testing.T) {
 		continueCalled    string
 		openTermCalled    string
 	)
-	a.agent.wtPrefsA.ActionHooks = &worktreeui.ActionHooks{
+	a.chatCtrl().State.WtPrefsA.ActionHooks = &worktreeui.ActionHooks{
 		OnCancel:       func(sid string) { cancelCalled = sid },
 		OnWorkLocally:  func(sid string) { workLocallyCalled = sid },
 		OnRetry:        func(sid string) { retryCalled = sid },
@@ -150,7 +151,7 @@ func TestWorktreeSetupCardStatesAndActionsUI(t *testing.T) {
 		Branch:    "feat/setup-ui",
 	}
 	blk := &UIBlock{ID: "blk-wt-card", SessionID: sess.ID, ProjectID: sess.ProjectID}
-	pv := a.agent.ensurePaneView(blk.ID)
+	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
 
 	pct64 := 64
 	runningSnap := &agentproto.WorktreeSetupSnapshot{
@@ -181,7 +182,7 @@ func TestWorktreeSetupCardStatesAndActionsUI(t *testing.T) {
 		tones := a.agentChatTones(theme, p)
 		surf := a.agentSurfaces(theme, p)
 		ui.Column(c).Fill().Background(p.Canvas).Padding(16).Children(func() {
-			a.worktreeUI().RenderSetupCard(c, worktreeui.SetupCardArgs{Theme: theme, Palette: p, Tones: kit.AgentTones(tones), Surface: surf, Tx: tx, BlockID: blk.ID, Picker: &pv.wtPicker, Session: sess, Snap: activeSnap})
+			a.worktreeUI().RenderSetupCard(c, worktreeui.SetupCardArgs{Theme: theme, Palette: p, Tones: kit.AgentTones(tones), Surface: surf, Tx: tx, BlockID: blk.ID, Picker: &pv.WtPicker, Session: sess, Snap: activeSnap})
 		})
 	}, 640, 420)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
@@ -253,13 +254,13 @@ func TestWorktreeSetupCardStatesAndActionsUI(t *testing.T) {
 			{ID: agentproto.WorktreeSetupStageAgent, Status: agentproto.WorktreeSetupStatusDone},
 		},
 	}
-	pv.wtPicker.SetupDetailsOpen = false
+	pv.WtPicker.SetupDetailsOpen = false
 	tt.Frame()
 	if !tt.HasText(tx.WtSetupActionDetails()) {
 		t.Fatalf("expected collapsed done bar with Details toggle")
 	}
 	clickButtonLabel(t, tt, tx.WtSetupActionDetails())
-	if !pv.wtPicker.SetupDetailsOpen || !tt.HasText(tx.WtSetupDetailBranch()) || !tt.HasText("/tmp/wt/demo/feat-setup-ui") {
+	if !pv.WtPicker.SetupDetailsOpen || !tt.HasText(tx.WtSetupDetailBranch()) || !tt.HasText("/tmp/wt/demo/feat-setup-ui") {
 		t.Fatalf("expected expanded metadata details (texts=%v)", tt.Texts())
 	}
 	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {

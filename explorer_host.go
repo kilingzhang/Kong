@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"context"
 	"path/filepath"
 	"slices"
@@ -122,7 +123,7 @@ func (h *explorerHost) EvictCodeLinkStatCache(serverID, absPath string) bool {
 }
 
 func (h *explorerHost) InvalidateCodeLinkCachesForServer(serverID string) {
-	h.a.invalidateAgentCodeLinkCachesForServer(serverID)
+	h.a.chatCtrl().InvalidateCodeLinkCachesForServer(serverID)
 }
 
 func (h *explorerHost) CacheRemoteAudioPath(key, localPath string) {
@@ -157,15 +158,15 @@ func (h *explorerHost) BlockWorkspaceServerID(blockID string) string {
 }
 
 func (h *explorerHost) SelectedProjectID() string {
-	return h.a.agent.sidebarSearch.SelectedProjectID
+	return h.a.chatCtrl().State.SidebarSearch.SelectedProjectID
 }
 
 func (h *explorerHost) FindProject(projectID string) (agentproto.Project, bool) {
-	return h.a.agentFindProject(projectID)
+	return h.a.chatCtrl().AgentFindProject(projectID)
 }
 
 func (h *explorerHost) FindSession(sessionID string) (agentproto.Session, bool) {
-	return h.a.agentFindSession(sessionID)
+	return h.a.chatCtrl().AgentFindSession(sessionID)
 }
 
 func (h *explorerHost) RightPanelOwningSubBlock(blockID string) string {
@@ -220,7 +221,7 @@ func (h *explorerHost) EnsureTiledFilePreviewBlock(sourceBlockID string) (blockI
 		if sourceBlk != nil && sourceBlk.Kind == blockKindExplorer {
 			if ownerChat := h.a.wsCtrl().OwningChatBlockInWindow(win, sourceBlk); ownerChat != nil && slices.Contains(tiledIDs, ownerChat.ID) {
 				newID = wl.SplitBlockWithPercent(ownerChat.ID, "horizontal", blockKindFilePreview, kit.GoldenSplitPct)
-			} else if chat := h.a.primaryChatBlockInWindow(win); chat != nil && slices.Contains(tiledIDs, chat.ID) {
+			} else if chat := h.a.chatCtrl().PrimaryChatBlockInWindow(win); chat != nil && slices.Contains(tiledIDs, chat.ID) {
 				newID = wl.SplitBlockWithPercent(chat.ID, "horizontal", blockKindFilePreview, kit.GoldenSplitPct)
 			} else {
 				newID = wl.SplitBlockSideWithPercent(anchorID, "left", blockKindFilePreview, 28)
@@ -248,7 +249,7 @@ func (h *explorerHost) EnsureTiledFilePreviewBlock(sourceBlockID string) (blockI
 	defSID := localServerID
 	if src := wl.Blocks[sourceBlockID]; src != nil {
 		defSID = h.a.blockWorkspaceServerID(src)
-	} else if chat := h.a.primaryChatBlockInWindow(win); chat != nil {
+	} else if chat := h.a.chatCtrl().PrimaryChatBlockInWindow(win); chat != nil {
 		defSID = h.a.blockWorkspaceServerID(chat)
 	}
 	return previewBlk.ID, defSID, true
@@ -346,7 +347,7 @@ func (h *explorerHost) bindExplorerProject(blk *UIBlock, sourceBlockID string, w
 				blk.ProjectID = anchor.ProjectID
 				blk.ServerID, _ = splitServerEntityID(anchor.ProjectID)
 			} else if anchor.Kind == blockKindAgentChat {
-				if proj, ok := h.a.agentPaneProject(anchor); ok {
+				if proj, ok := h.a.chatCtrl().AgentPaneProject(anchor); ok {
 					blk.ProjectID = proj.ID
 					blk.ServerID, _ = splitServerEntityID(proj.ID)
 				}
@@ -354,9 +355,9 @@ func (h *explorerHost) bindExplorerProject(blk *UIBlock, sourceBlockID string, w
 		}
 	}
 	if blk.ProjectID == "" && win != nil {
-		if chat := h.a.primaryChatBlockInWindow(win); chat != nil {
+		if chat := h.a.chatCtrl().PrimaryChatBlockInWindow(win); chat != nil {
 			blk.ServerID = kit.ServerIDForBlock(chat)
-			if proj, ok := h.a.agentPaneProject(chat); ok {
+			if proj, ok := h.a.chatCtrl().AgentPaneProject(chat); ok {
 				blk.ProjectID = proj.ID
 				blk.ServerID, _ = splitServerEntityID(proj.ID)
 			}
@@ -435,7 +436,7 @@ func (h *explorerHost) SetFilePreviewBlockMeta(blockID, serverID, filePath, turn
 }
 
 func (h *explorerHost) RecordWorkspaceNav() {
-	h.a.recordWorkspaceNav()
+	h.a.chatCtrl().RecordWorkspaceNav()
 }
 
 func (h *explorerHost) InvalidateAllWindows() {
@@ -504,7 +505,7 @@ func (h *explorerHost) StopAudioPlayback() {
 }
 
 func (h *explorerHost) ScheduleAudioPlaybackRefresh(c *ui.Context, disableMotion bool) {
-	h.a.agentScheduleAudioPlaybackRefresh(c, disableMotion)
+	h.a.chatCtrl().AgentScheduleAudioPlaybackRefresh(c, disableMotion)
 }
 
 func (h *explorerHost) NewMarkdownImageLoader(serverID, baseDir string, remoteFS bool) func(string) (ui.ImageSource, error) {
@@ -639,21 +640,21 @@ func (h *explorerHost) QueueToast(kind, title, body string) {
 }
 
 func (h *explorerHost) AttachPanelSelectable(c *ui.Context, blockID string, source kit.TextSelectionSource, el ui.Element) {
-	h.a.attachPanelSelectable(c, blockID, source, el)
+	h.a.chatCtrl().AttachPanelSelectable(c, blockID, source, el)
 }
 
 func (h *explorerHost) SyncPanelEditorSelection(c *ui.Context, blockID string, source kit.TextSelectionSource, ed *editor.State, edEl ui.Element) {
-	h.a.syncPanelEditorSelection(c, blockID, source, ed, edEl)
+	h.a.chatCtrl().SyncPanelEditorSelection(c, blockID, source, ed, edEl)
 }
 
 func (h *explorerHost) RenderPanelSelectionOverlay(c *ui.Context, wrap ui.Element, opts explorer.SelectionOverlayOpts) {
-	h.a.renderPanelSelectionOverlay(c, wrap, panelSelectionOverlayArgs{
-		t:          opts.Theme,
-		p:          opts.Palette,
-		tones:      agentTones(opts.Tones),
-		tx:         opts.Tx,
-		blk:        h.blockByID(opts.BlockID),
-		surfaceKey: opts.SurfaceKey,
+	h.a.chatCtrl().RenderPanelSelectionOverlay(c, wrap, chat.PanelSelectionOverlayArgs{
+		T:          opts.Theme,
+		P:          opts.Palette,
+		Tones:      agentTones(opts.Tones),
+		Tx:         opts.Tx,
+		Blk:        h.blockByID(opts.BlockID),
+		SurfaceKey: opts.SurfaceKey,
 	})
 }
 
@@ -685,18 +686,18 @@ func (h *companionHost) CallAgentRPC(ctx context.Context, serverID, method strin
 	return err
 }
 func (h *companionHost) RunAgentRPC(fn func()) { h.a.gwMgr().RunAgentRPC(fn) }
-func (h *companionHost) RunMain(fn func())     { h.a.agentRunMain(fn) }
+func (h *companionHost) RunMain(fn func())     { h.a.chatCtrl().AgentRunMain(fn) }
 func (h *companionHost) RuntimeReady() bool    { return h.a.winLifecycle.runtimeReady }
 
 func (h *companionHost) FindSession(sessionID string) (agentproto.Session, bool) {
-	return h.a.agentFindSession(sessionID)
+	return h.a.chatCtrl().AgentFindSession(sessionID)
 }
 func (h *companionHost) FindSessionAny(sessionID string) (agentproto.Session, bool) {
-	return h.a.agentFindSessionAny(sessionID)
+	return h.a.chatCtrl().AgentFindSessionAny(sessionID)
 }
-func (h *companionHost) AllSessions() []agentproto.Session { return h.a.agent.index.Sessions }
+func (h *companionHost) AllSessions() []agentproto.Session { return h.a.chatCtrl().State.Index.Sessions }
 func (h *companionHost) SessionViewSnapshot(sessionID string) companionui.SessionStatusSnapshot {
-	sv := h.a.agent.sessions[sessionID]
+	sv := h.a.chatCtrl().State.Sessions[sessionID]
 	if sv == nil {
 		return companionui.SessionStatusSnapshot{}
 	}
@@ -709,7 +710,7 @@ func (h *companionHost) SessionViewSnapshot(sessionID string) companionui.Sessio
 		PendingRequests:         sv.PendingRequests,
 	}
 }
-func (h *companionHost) DeleteSession(sessionID string) { h.a.agentDeleteSession(sessionID) }
+func (h *companionHost) DeleteSession(sessionID string) { h.a.chatCtrl().AgentDeleteSession(sessionID) }
 func (h *companionHost) RecordMutationAgentIndex(serverID string, snap *agentproto.IndexSnapshot) {
 	h.a.gwMgr().RecordMutationAgentIndex(serverID, snap)
 }
@@ -717,12 +718,12 @@ func (h *companionHost) ApplySideChatClose(serverID, sessionID string, snap *age
 	if !deleted {
 		return
 	}
-	h.a.agentCleanupSessionPastedImages(sessionID)
+	h.a.chatCtrl().AgentCleanupSessionPastedImages(sessionID)
 	h.a.closeTerminalsForSession(sessionID)
 	h.a.subsystems.extUI.CloseInlineArtideckSession(sessionID)
-	delete(h.a.agent.sessions, sessionID)
+	delete(h.a.chatCtrl().State.Sessions, sessionID)
 	h.a.gwMgr().RecordMutationAgentIndex(serverID, snap)
-	h.a.pruneStaleBlockSessions()
+	h.a.chatCtrl().PruneStaleBlockSessions()
 	h.a.invalidateAllWindows()
 }
 
@@ -810,13 +811,13 @@ func (h *companionHost) FocusWorkspaceBlock(windowID, blockID string) bool {
 }
 func (h *companionHost) SwitchBlockSession(blockID, sessionID string) {
 	if blk := h.a.wsCtrl().EnsureLayout().Blocks[blockID]; blk != nil {
-		h.a.switchBlockSession(blk, sessionID)
+		h.a.chatCtrl().SwitchBlockSession(blk, sessionID)
 	}
 }
 func (h *companionHost) ResetAndSwitchBlockSession(blockID, sessionID string) {
 	if blk := h.a.wsCtrl().EnsureLayout().Blocks[blockID]; blk != nil {
 		blk.SessionID = ""
-		h.a.switchBlockSession(blk, sessionID)
+		h.a.chatCtrl().SwitchBlockSession(blk, sessionID)
 	}
 }
 func (h *companionHost) SetBlockSideChatTabs(blockID string, tabs []string) {
@@ -843,16 +844,16 @@ func (h *companionHost) ToggleZoomBlock(blockID string) {
 	h.a.wsCtrl().EnsureLayout().ToggleZoom(blockID)
 }
 func (h *companionHost) BindActivePaneToSession(sessionID string) {
-	h.a.bindActivePaneToSession(sessionID)
+	h.a.chatCtrl().BindActivePaneToSession(sessionID)
 }
 func (h *companionHost) BindWorkspaceChat(rootID, preferredParentBlockID string) string {
-	if blk := h.a.bindWorkspaceChat(rootID, preferredParentBlockID); blk != nil {
+	if blk := h.a.chatCtrl().BindWorkspaceChat(rootID, preferredParentBlockID); blk != nil {
 		return blk.ID
 	}
 	return ""
 }
 func (h *companionHost) ChatBlockForSessionInWindow(windowID, rootID string) string {
-	if blk := h.a.chatBlockForSessionInWindow(findWorkspaceWindowByID(h.a.wsCtrl().EnsureLayout(), windowID), rootID); blk != nil {
+	if blk := h.a.chatCtrl().ChatBlockForSessionInWindow(findWorkspaceWindowByID(h.a.wsCtrl().EnsureLayout(), windowID), rootID); blk != nil {
 		return blk.ID
 	}
 	return ""
@@ -882,9 +883,9 @@ func (h *companionHost) ActivateRightPanelSideChat(winID, rpBlockID, surfID, sub
 	if win.ZoomedBlockID != "" && win.ZoomedBlockID != rpBlockID {
 		win.ZoomedBlockID = ""
 	}
-	h.a.agent.ensurePaneView(subBlockID).compFocus.composerHandle.Focus()
-	h.a.recordWorkspaceNav()
-	h.a.syncAgentAttachments()
+	h.a.chatCtrl().State.EnsurePaneView(subBlockID).CompFocus.ComposerHandle.Focus()
+	h.a.chatCtrl().RecordWorkspaceNav()
+	h.a.chatCtrl().SyncAgentAttachments()
 	h.a.invalidateAllWindows()
 	return true
 }
@@ -904,12 +905,12 @@ func (h *companionHost) RightPanelOwningSubBlock(subBlockID string) string {
 	return h.a.wsCtrl().RightPanelOwningSubBlock(subBlockID)
 }
 func (h *companionHost) FocusPaneComposer(blockID string) {
-	h.a.agent.ensurePaneView(blockID).compFocus.composerHandle.Focus()
+	h.a.chatCtrl().State.EnsurePaneView(blockID).CompFocus.ComposerHandle.Focus()
 }
-func (h *companionHost) RecordWorkspaceNav()   { h.a.recordWorkspaceNav() }
-func (h *companionHost) SyncAgentAttachments() { h.a.syncAgentAttachments() }
+func (h *companionHost) RecordWorkspaceNav()   { h.a.chatCtrl().RecordWorkspaceNav() }
+func (h *companionHost) SyncAgentAttachments() { h.a.chatCtrl().SyncAgentAttachments() }
 func (h *companionHost) SideChatDeleteConfirm() *companionui.SideChatDeleteConfirm {
-	return &h.a.agent.mediaModals.sideChatDeleteConfirm
+	return &h.a.chatCtrl().State.MediaModals.SideChatDeleteConfirm
 }
 
 var _ companionui.Host = (*companionHost)(nil)

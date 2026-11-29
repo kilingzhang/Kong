@@ -42,12 +42,7 @@ type CardPlacement struct {
 }
 
 // ChatCanvasLane describes horizontal chat timeline/composer clearance around an inline card.
-type ChatCanvasLane struct {
-	Left       float32
-	Width      float32
-	InsetStart float32
-	InsetEnd   float32
-}
+type ChatCanvasLane = kit.ChatCanvasLane
 
 // ResolveCardLayout determines whether the thread-details card fits inline beside the chat lane.
 func ResolveCardLayout(

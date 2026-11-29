@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"image/png"
 	"kong/internal/agentproto"
 	shellui "kong/internal/ui/shell"
@@ -63,15 +64,15 @@ func bindStaticSessionForPillTest(t *testing.T, a *app) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
-	sv := a.agent.ensureSessionView(sess.ID)
+	a.chatCtrl().ApplyAgentIndex(snap)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Text: "Ping"},
 		{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", Text: "Pong"},
 	}
 	sv.ContentSeq++
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 }
 
 func TestPillUpdateWorkflowGeometryAndMotion(t *testing.T) {
@@ -425,9 +426,9 @@ func TestPillStandaloneControlsWindowToastsAndNoticeBanners(t *testing.T) {
 	aAgent := newApp()
 	aAgent.prefs.Interface.Language = "en"
 	aAgent.setTestAgentService(h.svc)
-	aAgent.agent.providerStat.DaemonLoaded = true
-	aAgent.agent.providerStat.Daemon = agentproto.DaemonStatus{Running: true, CodexPath: ""}
-	aAgent.agent.providerStat.DaemonErr = "Connection to daemon timed out"
+	aAgent.chatCtrl().State.ProviderStat.DaemonLoaded = true
+	aAgent.chatCtrl().State.ProviderStat.Daemon = agentproto.DaemonStatus{Running: true, CodexPath: ""}
+	aAgent.chatCtrl().State.ProviderStat.DaemonErr = "Connection to daemon timed out"
 	proj, _, err := h.svc.AddProject("PillBannerRepo", h.repoDir)
 	if err != nil {
 		t.Fatal(err)
@@ -436,8 +437,8 @@ func TestPillStandaloneControlsWindowToastsAndNoticeBanners(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	aAgent.applyAgentIndex(snap)
-	aAgent.bindActivePaneToSession(sess.ID)
+	aAgent.chatCtrl().ApplyAgentIndex(snap)
+	aAgent.chatCtrl().BindActivePaneToSession(sess.ID)
 	ttBanner := newTester(t, aAgent)
 	ttBanner.SetSize(1020, 680)
 	ttBanner.SetDark(false)
@@ -630,15 +631,15 @@ func TestPillNewSessionButtonsLightDarkAndMotion(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.setTestAgentService(h.svc)
-	a.applyAgentIndex(snap)
-	sv := a.agent.ensureSessionView(sess.ID)
+	a.chatCtrl().ApplyAgentIndex(snap)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Text: "Ping"},
 		{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", Text: "Pong"},
 	}
 	sv.ContentSeq++
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	tt := newTester(t, a)
 	if os.Getenv("KONG_RENDER_DIR") != "" {
 		tt.SetSize(1020, 680)
@@ -772,7 +773,7 @@ func TestPillNewSessionButtonsLightDarkAndMotion(t *testing.T) {
 	}
 
 	// MotionOff and OS ReduceMotion must jump hover/press/release immediately with zero trailing frames.
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	for _, rmCase := range []struct {
 		name         string
 		motion       int
@@ -813,7 +814,7 @@ func TestPillNewSessionButtonsLightDarkAndMotion(t *testing.T) {
 		}
 		tt.Move(4, 4)
 		tt.Frame()
-		a.bindActivePaneToSession(sess.ID)
+		a.chatCtrl().BindActivePaneToSession(sess.ID)
 	}
 
 	// 3. Empty-pane New Session pill (empty-new-session-<blkID>): 32pt height, Y+H < 210, hover Starship Warp streaks,
@@ -822,11 +823,11 @@ func TestPillNewSessionButtonsLightDarkAndMotion(t *testing.T) {
 	aEmpty.prefs.Interface.Language = "en"
 	aEmpty.material = 0
 	aEmpty.setTestAgentService(h.svc)
-	aEmpty.applyAgentIndex(snap)
-	aEmpty.agent.sidebarSearch.SelectedProjectID = ""
+	aEmpty.chatCtrl().ApplyAgentIndex(snap)
+	aEmpty.chatCtrl().State.SidebarSearch.SelectedProjectID = ""
 	emptyBlk := &UIBlock{ID: "empty-blk", Kind: blockKindAgentChat}
 	aEmpty.wsCtrl().EnsureLayout().Blocks[emptyBlk.ID] = emptyBlk
-	emptyPV := aEmpty.agent.ensurePaneView(emptyBlk.ID)
+	emptyPV := aEmpty.chatCtrl().State.EnsurePaneView(emptyBlk.ID)
 
 	ttEmpty := testpreview.NewTester(t, func(c *ui.Context) {
 		th := c.Theme()
@@ -835,7 +836,7 @@ func TestPillNewSessionButtonsLightDarkAndMotion(t *testing.T) {
 		m := kit.Metrics(aEmpty.density == 1)
 		tx := aEmpty.tx(c)
 		ui.Column(c).Fill().Background(p.Pane).Children(func() {
-			aEmpty.renderAgentEmptyPane(c, agentEmptyPaneArgs{t: th, tones: tones, p: p, m: m, tx: tx, blk: emptyBlk, pv: emptyPV})
+			aEmpty.chatCtrl().RenderAgentEmptyPane(c, chat.AgentEmptyPaneArgs{T: th, Tones: tones, P: p, M: m, Tx: tx, Blk: emptyBlk, Pv: emptyPV})
 		})
 	}, 640, 320)
 	ttEmpty.SetDark(false)
@@ -890,7 +891,7 @@ func TestPillNewSessionButtonsLightDarkAndMotion(t *testing.T) {
 	savePillSnap(t, ttEmpty, "pill-new-session-empty-longpress-overdrive.png")
 	ttEmpty.Release(ex, ey)
 	ttEmpty.Frame()
-	if aEmpty.agent.sidebarSearch.SelectedProjectID != proj.ID || emptyPV.targetProjectID != proj.ID {
-		t.Fatalf("expected clicking empty-new-session pill to target project %s, got selected=%q pv=%q", proj.ID, aEmpty.agent.sidebarSearch.SelectedProjectID, emptyPV.targetProjectID)
+	if aEmpty.chatCtrl().State.SidebarSearch.SelectedProjectID != proj.ID || emptyPV.TargetProjectID != proj.ID {
+		t.Fatalf("expected clicking empty-new-session pill to target project %s, got selected=%q pv=%q", proj.ID, aEmpty.chatCtrl().State.SidebarSearch.SelectedProjectID, emptyPV.TargetProjectID)
 	}
 }

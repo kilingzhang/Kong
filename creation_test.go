@@ -30,15 +30,15 @@ import (
 )
 
 func appendTestCreationTurn(a *app, sessID, turnID, userText, assistantText string) {
-	sv := a.agent.ensureSessionView(sessID)
+	sv := a.chatCtrl().State.EnsureSessionView(sessID)
 	sv.Hydration.Hydrated = true
 	uID := turnID + "-u"
 	aID := turnID + "-a"
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: sessID, TurnID: turnID})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "item_started", SessionID: sessID, TurnID: turnID, ItemID: uID, Status: "user", Text: userText})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "item_started", SessionID: sessID, TurnID: turnID, ItemID: aID, Status: "assistant"})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "item_completed", SessionID: sessID, TurnID: turnID, ItemID: aID, Status: "assistant", DurationMs: 900, Text: assistantText})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_completed", SessionID: sessID, TurnID: turnID, Status: "completed"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: sessID, TurnID: turnID})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "item_started", SessionID: sessID, TurnID: turnID, ItemID: uID, Status: "user", Text: userText})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "item_started", SessionID: sessID, TurnID: turnID, ItemID: aID, Status: "assistant"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "item_completed", SessionID: sessID, TurnID: turnID, ItemID: aID, Status: "assistant", DurationMs: 900, Text: assistantText})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_completed", SessionID: sessID, TurnID: turnID, Status: "completed"})
 }
 
 func seedCreationIsolationFixtures(t *testing.T) (*app, *agentsvc.Service, agentproto.Project, agentproto.Session, agentproto.Project, agentproto.Session) {
@@ -77,7 +77,7 @@ func seedCreationIsolationFixtures(t *testing.T) (*app, *agentsvc.Service, agent
 	a.motion = int(kit.MotionOff)
 	a.server.Cfg = daemonctl.Config{StateDir: stateDir}
 	a.setTestAgentService(svc)
-	a.applyAgentIndex(idx)
+	a.chatCtrl().ApplyAgentIndex(idx)
 	return a, svc, regProj, regSess, sysProj, sysSess
 }
 
@@ -102,15 +102,15 @@ func TestCreationKongProjectSelectorAndMultiSession(t *testing.T) {
 		a.prefs.Interface.Language = "en"
 		a.motion = int(kit.MotionOff)
 		a.setTestAgentService(svc)
-		a.applyAgentIndex(idx)
+		a.chatCtrl().ApplyAgentIndex(idx)
 
-		if a.hasCreationProject() {
+		if a.chatCtrl().HasCreationProject() {
 			t.Fatal("expected hasCreationProject() == false before initialization")
 		}
-		if got := a.agentUserProjects(); len(got) != 1 || got[0].ID != regProj.ID {
+		if got := a.chatCtrl().AgentUserProjects(); len(got) != 1 || got[0].ID != regProj.ID {
 			t.Fatalf("expected codexUserProjects() == [%s], got %+v", regProj.ID, got)
 		}
-		filtered := a.agentFilteredProjects("")
+		filtered := a.chatCtrl().AgentFilteredProjects("")
 		foundVirtual := false
 		for _, p := range filtered {
 			if p.ID == creationui.VirtualProjectID && p.Name == agentproto.CreationProjectName && p.IsCreation() {
@@ -128,7 +128,7 @@ func TestCreationKongProjectSelectorAndMultiSession(t *testing.T) {
 		if !tt.HasText(a.msg().CreationSessionTitle()) {
 			t.Fatal("expected Creation Mode in sidebar Projects popover before first creation open")
 		}
-		a.agent.sidebarSearch.ProjectFilterOpen = false
+		a.chatCtrl().State.SidebarSearch.ProjectFilterOpen = false
 		tt.Frame()
 
 		// Open the bottom composer project selector popup and verify Creation Mode is listed.
@@ -155,13 +155,13 @@ func TestCreationKongProjectSelectorAndMultiSession(t *testing.T) {
 		t.Fatalf("expected KO monogram for %q, got %q", sysProj.Name, kit.ProjectMonogram(sysProj.Name))
 	}
 
-	userProjs := a.agentUserProjects()
+	userProjs := a.chatCtrl().AgentUserProjects()
 	if len(userProjs) != 2 || userProjs[0].ID != regProj.ID || userProjs[1].ID != sysProj.ID {
 		t.Fatalf("codexUserProjects() = %+v, want [%s, %s]", userProjs, regProj.ID, sysProj.ID)
 	}
 
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(regSess.ID)
+	a.chatCtrl().BindActivePaneToSession(regSess.ID)
 	tt.Frame()
 
 	// Both regular session and Kong creation session appear in the sidebar.
@@ -174,10 +174,10 @@ func TestCreationKongProjectSelectorAndMultiSession(t *testing.T) {
 
 	// Focusing the Kong session sets selectedProjectID to Kong, shows the
 	// [KO] Creation Mode header, and exposes interactive bottom project selector.
-	a.bindActivePaneToSession(sysSess.ID)
+	a.chatCtrl().BindActivePaneToSession(sysSess.ID)
 	tt.Frame()
-	if a.agent.sidebarSearch.SelectedProjectID != sysProj.ID {
-		t.Fatalf("selectedProjectID = %q, want %q", a.agent.sidebarSearch.SelectedProjectID, sysProj.ID)
+	if a.chatCtrl().State.SidebarSearch.SelectedProjectID != sysProj.ID {
+		t.Fatalf("selectedProjectID = %q, want %q", a.chatCtrl().State.SidebarSearch.SelectedProjectID, sysProj.ID)
 	}
 	if !tt.HasText("KO") || !tt.HasText("Creation Mode") || !tt.HasText("Open Creative Workshop") || !tt.HasText("Vanilla") {
 		t.Fatal("expected [KO] Creation Mode header, Open Creative Workshop CTA, and Vanilla status pill inside active creation session")
@@ -188,7 +188,7 @@ func TestCreationKongProjectSelectorAndMultiSession(t *testing.T) {
 	}
 
 	// Triggering New chat while inside Kong opens a new unbound draft pane under Kong with header customization controls.
-	a.triggerShortcutNewSession()
+	a.chatCtrl().TriggerShortcutNewSession()
 	tt.Frame()
 	if a.wsCtrl().EnsureLayout().Blocks[blkID].SessionID != "" {
 		t.Fatalf("expected unbound draft pane after New chat, got SessionID=%q", a.wsCtrl().EnsureLayout().Blocks[blkID].SessionID)
@@ -205,8 +205,8 @@ func TestCreationKongProjectSelectorAndMultiSession(t *testing.T) {
 	if !sess2.IsCreation() || sess2.ID == sysSess.ID {
 		t.Fatalf("expected distinct second IsCreation session, got %+v", sess2)
 	}
-	a.applyAgentIndex(idx2)
-	a.bindActivePaneToSession(sess2.ID)
+	a.chatCtrl().ApplyAgentIndex(idx2)
+	a.chatCtrl().BindActivePaneToSession(sess2.ID)
 	tt.Frame()
 	if !tt.HasText("Creation Mode") || !tt.HasText("Second Creation Mode Session") {
 		t.Fatal("expected multiple Kong sessions visible in sidebar for switching")
@@ -225,7 +225,7 @@ func TestCreationIdleProjectHiddenFromSidebar(t *testing.T) {
 	if _, err := svc.ArchiveSession(context.Background(), sysSess.ID); err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(svc.Index())
+	a.chatCtrl().ApplyAgentIndex(svc.Index())
 
 	host := kongproto.HostRecord{ID: "remote", Label: "Remote Mac"}
 	a.gw.Hosts = []kongproto.HostRecord{host}
@@ -233,7 +233,7 @@ func TestCreationIdleProjectHiddenFromSidebar(t *testing.T) {
 	a.server.Connected = true
 
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(regSess.ID)
+	a.chatCtrl().BindActivePaneToSession(regSess.ID)
 	tt.Frame()
 
 	if _, ok := tt.AccessByRole(ui.RoleButton, a.msg().CreationSessionTitle()); ok {
@@ -274,21 +274,21 @@ func TestCreationHeaderBreadcrumbModeThenSessionName(t *testing.T) {
 	a.motion = int(kit.MotionOff)
 	a.server.Cfg = daemonctl.Config{StateDir: stateDir}
 	a.setTestAgentService(svc)
-	a.applyAgentIndex(idx)
+	a.chatCtrl().ApplyAgentIndex(idx)
 	// Add a second project for the sidebar scope below.
 	otherProj, otherIdx, err := svc.AddProject("Other", t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(otherIdx)
+	a.chatCtrl().ApplyAgentIndex(otherIdx)
 
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(sysSess.ID)
+	a.chatCtrl().BindActivePaneToSession(sysSess.ID)
 	// Scope the sidebar to the other project after binding (binding reveals the
 	// session's project and clears any filter), so the Creation Mode session row
 	// whose project sublabel now reads "Creation Mode" too stays out of the label
 	// list and the header crumb is the first match.
-	a.agent.sidebarSearch.ProjectFilterIDs = map[string]bool{otherProj.ID: true}
+	a.chatCtrl().State.SidebarSearch.ProjectFilterIDs = map[string]bool{otherProj.ID: true}
 	tt.Frame()
 
 	headerCrumb := func(label string) ui.Rect {
@@ -341,11 +341,11 @@ func TestCreationHeaderBreadcrumbModeThenSessionName(t *testing.T) {
 
 	// A fresh draft under Creation Mode keeps the mode crumb and falls back to
 	// the untitled session placeholder until its first prompt names the session.
-	a.agentCreateSession(sysProj.ID, "")
+	a.chatCtrl().AgentCreateSession(sysProj.ID, "")
 	// Creating a session reveals its project and clears the filter; scope the
 	// sidebar back to the other project so the hidden session row keeps the
 	// header crumb the first "Creation Mode" label again.
-	a.agent.sidebarSearch.ProjectFilterIDs = map[string]bool{otherProj.ID: true}
+	a.chatCtrl().State.SidebarSearch.ProjectFilterIDs = map[string]bool{otherProj.ID: true}
 	tt.Frame()
 	if blk := a.wsCtrl().EnsureLayout().Blocks[a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID]; blk == nil || blk.SessionID != "" {
 		t.Fatalf("expected an unbound draft pane under Creation Mode")
@@ -361,7 +361,7 @@ func TestCreationHeaderBreadcrumbModeThenSessionName(t *testing.T) {
 func TestCreationSessionBannerStatesAndBilingualMigration(t *testing.T) {
 	a, _, _, _, _, sysSess := seedCreationIsolationFixtures(t)
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(sysSess.ID)
+	a.chatCtrl().BindActivePaneToSession(sysSess.ID)
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 
 	findRect := func(label string) ui.Rect {
@@ -421,7 +421,7 @@ func TestCreationSessionBannerStatesAndBilingualMigration(t *testing.T) {
 	// Dismiss popover with Escape.
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.agent.ensurePaneView(blkID).reqDeck.creationPopoverOpen || tt.HasText("Preparing build tools (downloading) · 45%") {
+	if a.chatCtrl().State.EnsurePaneView(blkID).ReqDeck.CreationPopoverOpen || tt.HasText("Preparing build tools (downloading) · 45%") {
 		t.Fatal("expected Escape to close creation header popover")
 	}
 
@@ -762,9 +762,9 @@ func TestCreationHotSwapContinuityAndServerLifecycle(t *testing.T) {
 	if blk := wl.Blocks[splitBlkID]; blk != nil {
 		blk.SessionID = "sess-self-1"
 	}
-	pv := a.agent.ensurePaneView(splitBlkID)
-	pv.draft = "keep my unsaved draft"
-	pv.pickerUI.modelOverride = "gpt-5"
+	pv := a.chatCtrl().State.EnsurePaneView(splitBlkID)
+	pv.Draft = "keep my unsaved draft"
+	pv.PickerUI.ModelOverride = "gpt-5"
 
 	var plans []creationui.SwitchPlan
 	a.creation.SlotSwitchHook = func(p creationui.SwitchPlan) error {
@@ -801,8 +801,8 @@ func TestCreationHotSwapContinuityAndServerLifecycle(t *testing.T) {
 	if restoredBlk == nil || restoredBlk.SessionID != "sess-self-1" {
 		t.Fatalf("expected restored block %s sessionID=sess-self-1, got %+v", splitBlkID, restoredBlk)
 	}
-	if b.agent.panes[splitBlkID] == nil || b.agent.panes[splitBlkID].draft != "keep my unsaved draft" || b.agent.panes[splitBlkID].pickerUI.modelOverride != "gpt-5" {
-		t.Fatalf("unsaved draft/model override not restored: %+v", b.agent.panes[splitBlkID])
+	if b.chatCtrl().State.Panes[splitBlkID] == nil || b.chatCtrl().State.Panes[splitBlkID].Draft != "keep my unsaved draft" || b.chatCtrl().State.Panes[splitBlkID].PickerUI.ModelOverride != "gpt-5" {
+		t.Fatalf("unsaved draft/model override not restored: %+v", b.chatCtrl().State.Panes[splitBlkID])
 	}
 	if b.settings.Nav.Selected != settingsui.CategoryIndex("advanced") || b.settings.Nav.Subpage != "creative_workshop" {
 		t.Fatalf("settings route not restored: selected=%d subpage=%q", b.settings.Nav.Selected, b.settings.Nav.Subpage)
@@ -823,7 +823,7 @@ func TestCreationHotSwapContinuityAndServerLifecycle(t *testing.T) {
 
 func TestCreationChatTrackScrollThreeInputPaths(t *testing.T) {
 	a, svc, _, _, _, sysSess := seedCreationIsolationFixtures(t)
-	a.applyAgentIndex(svc.Index())
+	a.chatCtrl().ApplyAgentIndex(svc.Index())
 	for i := 0; i < 16; i++ {
 		appendTestCreationTurn(
 			a,
@@ -835,7 +835,7 @@ func TestCreationChatTrackScrollThreeInputPaths(t *testing.T) {
 	}
 
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(sysSess.ID)
+	a.chatCtrl().BindActivePaneToSession(sysSess.ID)
 	a.creation.Status = kongproto.StatusSnapshot{
 		ActiveSlot:     kongproto.SlotFactory,
 		ToolchainReady: true,
@@ -846,20 +846,20 @@ func TestCreationChatTrackScrollThreeInputPaths(t *testing.T) {
 	tt.Frame()
 
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-	pv := a.agent.ensurePaneView(blkID)
-	if pv.scroll.MaxY <= 120 || !pv.creating.pinnedBottom {
-		t.Fatalf("expected overflowing pinned creation chat timeline, maxY=%.1f pinned=%v", pv.scroll.MaxY, pv.creating.pinnedBottom)
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
+	if pv.Scroll.MaxY <= 120 || !pv.Creating.PinnedBottom {
+		t.Fatalf("expected overflowing pinned creation chat timeline, maxY=%.1f pinned=%v", pv.Scroll.MaxY, pv.Creating.PinnedBottom)
 	}
 
 	// 1. Mouse wheel upward unpins, downward re-pins.
 	tt.Scroll(640, 320, 0, -240)
 	tt.Frame()
-	if pv.creating.pinnedBottom {
+	if pv.Creating.PinnedBottom {
 		t.Fatal("mouse wheel upward did not unpin Creation Mode chat TrackScroll")
 	}
 	tt.Scroll(640, 320, 0, 480)
 	tt.Frame()
-	if !pv.creating.pinnedBottom {
+	if !pv.Creating.PinnedBottom {
 		t.Fatal("mouse wheel back to bottom did not re-pin Creation Mode chat TrackScroll")
 	}
 
@@ -868,14 +868,14 @@ func TestCreationChatTrackScrollThreeInputPaths(t *testing.T) {
 		tt.Scroll(640, 320, 0, -12)
 		tt.Frame()
 	}
-	if pv.creating.pinnedBottom {
+	if pv.Creating.PinnedBottom {
 		t.Fatal("small-step trackpad swipe upward did not unpin Creation Mode chat TrackScroll")
 	}
 	for i := 0; i < 10; i++ {
 		tt.Scroll(640, 320, 0, 18)
 		tt.Frame()
 	}
-	if !pv.creating.pinnedBottom {
+	if !pv.Creating.PinnedBottom {
 		t.Fatal("small-step trackpad swipe back to bottom did not re-pin Creation Mode chat TrackScroll")
 	}
 
@@ -889,7 +889,7 @@ func TestCreationChatTrackScrollThreeInputPaths(t *testing.T) {
 	if scrollBox.W == 0 {
 		scrollBox = ui.Rect{X: 250, Y: 44, W: 850, H: 600}
 	}
-	thumbBar := ui.Scrollbar{Box: scrollBox, View: scrollBox.H, Content: scrollBox.H + pv.scroll.MaxY, Offset: pv.scroll.Y}
+	thumbBar := ui.Scrollbar{Box: scrollBox, View: scrollBox.H, Content: scrollBox.H + pv.Scroll.MaxY, Offset: pv.Scroll.Y}
 	start, span := thumbBar.Thumb()
 	thumbX := scrollBox.X + scrollBox.W - 4
 	thumbY := start + span/2
@@ -899,16 +899,16 @@ func TestCreationChatTrackScrollThreeInputPaths(t *testing.T) {
 	tt.Move(thumbX, scrollBox.Y+24)
 	tt.Release(thumbX, scrollBox.Y+24)
 	tt.Frame()
-	if pv.creating.pinnedBottom {
+	if pv.Creating.PinnedBottom {
 		t.Fatal("scrollbar thumb drag upward did not unpin Creation Mode chat TrackScroll")
 	}
-	thumbBar.Offset = pv.scroll.Y
+	thumbBar.Offset = pv.Scroll.Y
 	start, span = thumbBar.Thumb()
 	tt.Press(thumbX, start+span/2)
 	tt.Move(thumbX, scrollBox.Y+scrollBox.H-8)
 	tt.Release(thumbX, scrollBox.Y+scrollBox.H-8)
 	tt.Frame()
-	if !pv.creating.pinnedBottom {
+	if !pv.Creating.PinnedBottom {
 		t.Fatal("scrollbar thumb drag back to bottom did not re-pin Creation Mode chat TrackScroll")
 	}
 }
@@ -935,7 +935,7 @@ func TestCreationRenderArtifacts(t *testing.T) {
 	}
 
 	a, svc, _, _, _, sysSess := seedCreationIsolationFixtures(t)
-	a.applyAgentIndex(svc.Index())
+	a.chatCtrl().ApplyAgentIndex(svc.Index())
 	appendTestCreationTurn(
 		a,
 		sysSess.ID,
@@ -981,7 +981,7 @@ func TestCreationRenderArtifacts(t *testing.T) {
 
 	// 1. Main Creation Mode header controls EN Light (popover closed, clean active chat canvas).
 	ttMain := newTester(t, a)
-	a.bindActivePaneToSession(sysSess.ID)
+	a.chatCtrl().BindActivePaneToSession(sysSess.ID)
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	ttMain.Frame()
 	save(ttMain, "creation-01-banner-en-light")
@@ -996,10 +996,10 @@ func TestCreationRenderArtifacts(t *testing.T) {
 	a.creation.Status.NeedsAdaptationCount = 1
 	a.creation.Status.Features[0].Status = kongproto.FeatureStatusNeedsAdaptation
 	a.creation.BannerLogExpanded = true
-	a.agent.ensurePaneView(blkID).reqDeck.creationPopoverOpen = true
+	a.chatCtrl().State.EnsurePaneView(blkID).ReqDeck.CreationPopoverOpen = true
 	ttMain.Frame()
 	save(ttMain, "creation-02-banner-zh-dark")
-	a.agent.ensurePaneView(blkID).reqDeck.creationPopoverOpen = false
+	a.chatCtrl().State.EnsurePaneView(blkID).ReqDeck.CreationPopoverOpen = false
 
 	// 3. Settings -> Evolution Timeline EN Light with expanded diff.
 	a.setLanguage("en")
@@ -1060,10 +1060,10 @@ func TestCreationSidebarButtonErrorFeedbackAndOpenSession(t *testing.T) {
 		a.prefs.Interface.Language = "en"
 		a.motion = int(kit.MotionOff)
 		a.setTestAgentService(svc)
-		a.applyAgentIndex(idx)
+		a.chatCtrl().ApplyAgentIndex(idx)
 
 		tt := newTester(t, a)
-		a.bindActivePaneToSession(sess.ID)
+		a.chatCtrl().BindActivePaneToSession(sess.ID)
 		tt.Frame()
 
 		triggerCreationFromPalette(t, tt)
@@ -1220,7 +1220,7 @@ func TestCreationSidebarButtonErrorFeedbackAndOpenSession(t *testing.T) {
 func TestCreationOnDemandSourceStatesAndSnapshots(t *testing.T) {
 	a, _, _, _, _, sysSess := seedCreationIsolationFixtures(t)
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(sysSess.ID)
+	a.chatCtrl().BindActivePaneToSession(sysSess.ID)
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	a.creation.Loaded = true
 
@@ -1295,7 +1295,7 @@ func TestCreationOnDemandSourceStatesAndSnapshots(t *testing.T) {
 			}
 		}
 		a.setLanguage("en")
-		a.agent.ensurePaneView(blkID).reqDeck.creationPopoverOpen = false
+		a.chatCtrl().State.EnsurePaneView(blkID).ReqDeck.CreationPopoverOpen = false
 		a.creation.Status = kongproto.StatusSnapshot{
 			ActiveSlot:     kongproto.SlotFactory,
 			CoreBuildID:    "factory",
@@ -1318,7 +1318,7 @@ func TestCreationOnDemandSourceStatesAndSnapshots(t *testing.T) {
 		}
 		a.motion = int(kit.MotionOff)
 		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-		a.agent.ensurePaneView(blkID).reqDeck.creationPopoverOpen = true
+		a.chatCtrl().State.EnsurePaneView(blkID).ReqDeck.CreationPopoverOpen = true
 		writePNG("creation-06-ondemand-downloading-zh-reduced")
 	}
 }
@@ -1326,7 +1326,7 @@ func TestCreationOnDemandSourceStatesAndSnapshots(t *testing.T) {
 func TestCreationBuildProgressAndCopyLogsUI(t *testing.T) {
 	a, _, _, _, _, sysSess := seedCreationIsolationFixtures(t)
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(sysSess.ID)
+	a.chatCtrl().BindActivePaneToSession(sysSess.ID)
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	a.creation.Loaded = true
 	a.creation.Status = kongproto.StatusSnapshot{
@@ -1414,7 +1414,7 @@ func TestCreationBuildProgressAndCopyLogsUI(t *testing.T) {
 	a.creation.Status.BuildError = "gate 1 tests failed: exit status 1"
 	a.creation.Status.BuildLog = "FAIL\tkong/internal/termsvc\t5.416s"
 	a.creation.BannerLogExpanded = true
-	a.agent.ensurePaneView(blkID).reqDeck.creationPopoverOpen = true
+	a.chatCtrl().State.EnsurePaneView(blkID).ReqDeck.CreationPopoverOpen = true
 	tt.SetDark(true)
 	tt.Frame()
 	if !tt.HasText("生成失败") || !tt.HasText("gate 1 tests failed: exit status 1") || !tt.HasText("复制日志") {
@@ -1447,7 +1447,7 @@ func TestCreationApplyFailedPillShortIDAndHostSlotResolution(t *testing.T) {
 
 	a, _, _, _, _, sysSess := seedCreationIsolationFixtures(t)
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(sysSess.ID)
+	a.chatCtrl().BindActivePaneToSession(sysSess.ID)
 	a.creation.Loaded = true
 	a.creation.ApplyErr = `canary fell back to "factory" (reason: verify_failed_host_key)`
 	a.creation.Status = kongproto.StatusSnapshot{
@@ -1479,7 +1479,7 @@ func TestCreationApplyFailedPillShortIDAndHostSlotResolution(t *testing.T) {
 func TestCreationNamedVersionsHeaderPopoverAndTimelineUI(t *testing.T) {
 	a, _, _, _, _, sysSess := seedCreationIsolationFixtures(t)
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(sysSess.ID)
+	a.chatCtrl().BindActivePaneToSession(sysSess.ID)
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	a.creation.Loaded = true
 	a.creation.Status = kongproto.StatusSnapshot{
@@ -1580,7 +1580,7 @@ func TestCreationNamedVersionsHeaderPopoverAndTimelineUI(t *testing.T) {
 	tt.Frame()
 
 	// 4. Open Creative Workshop subpage ("创意工坊") and inspect Overview -> Workshop Items -> Collections + Vanilla card + items + diff + ReduceMotion.
-	a.agent.ensurePaneView(blkID).reqDeck.creationPopoverOpen = false
+	a.chatCtrl().State.EnsurePaneView(blkID).ReqDeck.CreationPopoverOpen = false
 	a.settings.Navigate(settingsui.CategoryIndex("advanced"))
 	a.settings.NavigateSubpage("creative_workshop")
 	a.creation.ExpandedVersionIDs["ver-1"] = true

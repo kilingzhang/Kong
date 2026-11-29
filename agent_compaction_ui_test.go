@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"kong/internal/agentproto"
 	"math"
 	"testing"
@@ -14,13 +15,13 @@ func TestAgentCompactionNoticeCenteredRunningAndCompleted(t *testing.T) {
 
 	sessID := "sess-compact-ui"
 	projID := "proj-compact-ui"
-	a.applyAgentIndex(agentproto.IndexSnapshot{
+	a.chatCtrl().ApplyAgentIndex(agentproto.IndexSnapshot{
 		Projects: []agentproto.Project{{ID: projID, Name: "demo", RootPath: t.TempDir()}},
 		Sessions: []agentproto.Session{{ID: sessID, ProjectID: projID, Title: "Compaction UI", Status: "running"}},
 		Revision: 1,
 	})
-	a.bindActivePaneToSession(sessID)
-	sv := a.agent.ensureSessionView(sessID)
+	a.chatCtrl().BindActivePaneToSession(sessID)
+	sv := a.chatCtrl().State.EnsureSessionView(sessID)
 	sv.Hydration.Hydrated = true
 	sv.ActiveTurnID = "turn-1"
 
@@ -31,7 +32,7 @@ func TestAgentCompactionNoticeCenteredRunningAndCompleted(t *testing.T) {
 
 	// 1. Pre-compaction context size arrives (242,300 tokens -> 242K).
 	win := int64(258400)
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "token_usage_updated",
 		SessionID: sessID,
 		TokenUsage: &agentproto.TokenUsageSnapshot{
@@ -41,7 +42,7 @@ func TestAgentCompactionNoticeCenteredRunningAndCompleted(t *testing.T) {
 			ModelContextWindow:  &win,
 		},
 	})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "item_started",
 		SessionID: sessID,
 		TurnID:    "turn-1",
@@ -49,7 +50,7 @@ func TestAgentCompactionNoticeCenteredRunningAndCompleted(t *testing.T) {
 		Status:    "user",
 		Text:      "继续深度看看全部页面",
 	})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "item_completed",
 		SessionID: sessID,
 		TurnID:    "turn-1",
@@ -67,7 +68,7 @@ func TestAgentCompactionNoticeCenteredRunningAndCompleted(t *testing.T) {
 	})
 
 	// 2. Context compaction starts: must show centered active notice, NOT past-tense "已压缩上下文".
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "item_started",
 		SessionID: sessID,
 		TurnID:    "turn-1",
@@ -81,7 +82,7 @@ func TestAgentCompactionNoticeCenteredRunningAndCompleted(t *testing.T) {
 	})
 
 	// Synthetic CompactStart acknowledgement (TurnID == "") must NOT prematurely complete turn-scoped item.
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "compacted",
 		SessionID: sessID,
 		TurnID:    "",
@@ -108,7 +109,7 @@ func TestAgentCompactionNoticeCenteredRunningAndCompleted(t *testing.T) {
 	}
 
 	// 3. Post-compaction token usage (42.7K) arrives right before item_completed (26s).
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "token_usage_updated",
 		SessionID: sessID,
 		TokenUsage: &agentproto.TokenUsageSnapshot{
@@ -118,7 +119,7 @@ func TestAgentCompactionNoticeCenteredRunningAndCompleted(t *testing.T) {
 			ModelContextWindow:  &win,
 		},
 	})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:       "item_completed",
 		SessionID:  sessID,
 		TurnID:     "turn-1",
@@ -162,7 +163,7 @@ func TestAgentCompactionNoticeCenteredRunningAndCompleted(t *testing.T) {
 }
 
 func TestGroupAgentTurnSegmentsPreservesCommentaryPromotionBeforeCompaction(t *testing.T) {
-	items := []*agentRenderItem{
+	items := []*chat.AgentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "verify pages"},
 		{ID: "th1", TurnID: "t1", Kind: "thought", Completed: true, Status: "completed", ThoughtText: "checking layout"},
 		{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "commentary", Completed: true, Status: "completed", Text: "All pages verified."},
@@ -173,13 +174,13 @@ func TestGroupAgentTurnSegmentsPreservesCommentaryPromotionBeforeCompaction(t *t
 			Completed:  true,
 			Status:     "completed",
 			DurationMs: 26000,
-			DetailMeta: agentRenderDetailMeta{
+			DetailMeta: chat.AgentRenderDetailMeta{
 				CompactedFromTokens: 240000,
 				CompactedToTokens:   40000,
 			},
 		},
 	}
-	segs := groupAgentTurnSegments(items, "")
+	segs := chat.GroupAgentTurnSegments(items, "")
 	if len(segs) != 3 {
 		t.Fatalf("len(segs) = %d, want 3 (user, reply, compaction)", len(segs))
 	}
@@ -199,13 +200,13 @@ func TestAgentCompactionFailedAndInterruptedNotices(t *testing.T) {
 
 	sessID := "sess-compact-abort-ui"
 	projID := "proj-compact-abort-ui"
-	a.applyAgentIndex(agentproto.IndexSnapshot{
+	a.chatCtrl().ApplyAgentIndex(agentproto.IndexSnapshot{
 		Projects: []agentproto.Project{{ID: projID, Name: "demo", RootPath: t.TempDir()}},
 		Sessions: []agentproto.Session{{ID: sessID, ProjectID: projID, Title: "Compaction Abort UI", Status: "running"}},
 		Revision: 1,
 	})
-	a.bindActivePaneToSession(sessID)
-	sv := a.agent.ensureSessionView(sessID)
+	a.chatCtrl().BindActivePaneToSession(sessID)
+	sv := a.chatCtrl().State.EnsureSessionView(sessID)
 	sv.Hydration.Hydrated = true
 
 	tt := newTester(t, a)
@@ -214,7 +215,7 @@ func TestAgentCompactionFailedAndInterruptedNotices(t *testing.T) {
 	tx := a.msg()
 
 	win := int64(258400)
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "token_usage_updated",
 		SessionID: sessID,
 		TokenUsage: &agentproto.TokenUsageSnapshot{
@@ -226,7 +227,7 @@ func TestAgentCompactionFailedAndInterruptedNotices(t *testing.T) {
 	})
 
 	// 1. Manual compaction enqueue event sets sv.IsCompacting() == true before item_started arrives.
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "compacted",
 		SessionID: sessID,
 		Status:    "running",
@@ -236,12 +237,12 @@ func TestAgentCompactionFailedAndInterruptedNotices(t *testing.T) {
 	}
 
 	// 2. Compaction turn starts and fails WITHOUT item_completed; turn_completed(failed) must settle as failed, not completed!
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "turn_started",
 		SessionID: sessID,
 		TurnID:    "turn-fail-1",
 	})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "item_started",
 		SessionID: sessID,
 		TurnID:    "turn-fail-1",
@@ -257,7 +258,7 @@ func TestAgentCompactionFailedAndInterruptedNotices(t *testing.T) {
 		t.Fatalf("expected inline running compaction item to take over from sv.Compacting flag (isCompacting=%v compacting=%v)", sv.IsCompacting(), sv.Compacting)
 	}
 
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "turn_completed",
 		SessionID: sessID,
 		TurnID:    "turn-fail-1",
@@ -269,12 +270,12 @@ func TestAgentCompactionFailedAndInterruptedNotices(t *testing.T) {
 	}
 
 	// 3. Interrupted compaction turn also renders stopped state cleanly.
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "turn_started",
 		SessionID: sessID,
 		TurnID:    "turn-stop-1",
 	})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "item_started",
 		SessionID: sessID,
 		TurnID:    "turn-stop-1",
@@ -287,7 +288,7 @@ func TestAgentCompactionFailedAndInterruptedNotices(t *testing.T) {
 			CompactedFromTokens: 242300,
 		},
 	})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "turn_completed",
 		SessionID: sessID,
 		TurnID:    "turn-stop-1",

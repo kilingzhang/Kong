@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"context"
 	"math"
 	"path/filepath"
@@ -103,12 +104,12 @@ func (a *app) isWireInspectorOpenForSession(sessionID string) bool {
 
 // isContextPopoverOpenForSession reports whether any chat pane hosting sessionID currently has the context popover open.
 func (a *app) isContextPopoverOpenForSession(sessionID string) bool {
-	if strings.TrimSpace(sessionID) == "" || a.layout == nil || a.agent.panes == nil {
+	if strings.TrimSpace(sessionID) == "" || a.layout == nil || a.chatCtrl().State.Panes == nil {
 		return false
 	}
 	for _, blk := range a.layout.Blocks {
 		if blk != nil && blk.Kind == blockKindAgentChat && blk.SessionID == sessionID {
-			if pv := a.agent.panes[blk.ID]; pv != nil && pv.reqDeck.contextPopoverOpen {
+			if pv := a.chatCtrl().State.Panes[blk.ID]; pv != nil && pv.ReqDeck.ContextPopoverOpen {
 				return true
 			}
 		}
@@ -142,7 +143,7 @@ func (h *wireInspectorHost) MonoFontFamily() string {
 }
 
 func (h *wireInspectorHost) SessionEngine(sessionID string) (string, bool) {
-	sess, ok := h.a.agentFindSession(sessionID)
+	sess, ok := h.a.chatCtrl().AgentFindSession(sessionID)
 	if !ok {
 		return "", false
 	}
@@ -205,7 +206,7 @@ func (h *wireInspectorHost) QueueToast(kind, title, detail string) {
 }
 
 func (h *wireInspectorHost) AttachSelectable(c *ui.Context, blockID string, src kit.TextSelectionSource, el ui.Element) {
-	h.a.attachPanelSelectable(c, blockID, src, el)
+	h.a.chatCtrl().AttachPanelSelectable(c, blockID, src, el)
 }
 
 func (h *wireInspectorHost) IsRightPanelSubBlock(blockID string) bool {
@@ -220,8 +221,8 @@ func (h *wireInspectorHost) RenderSelectionOverlay(c *ui.Context, root ui.Elemen
 	if blk == nil {
 		return
 	}
-	h.a.renderPanelSelectionOverlay(c, root, panelSelectionOverlayArgs{
-		t: t, p: p, tones: h.a.agentChatTones(t, p), tx: tx, blk: blk, surfaceKey: surfaceKey,
+	h.a.chatCtrl().RenderPanelSelectionOverlay(c, root, chat.PanelSelectionOverlayArgs{
+		T: t, P: p, Tones: h.a.agentChatTones(t, p), Tx: tx, Blk: blk, SurfaceKey: surfaceKey,
 	})
 }
 
@@ -298,15 +299,15 @@ func (h *gitPanelHost) NormalizeServerID(serverID string) string {
 }
 
 func (h *gitPanelHost) GitSummary(serverID, rootPath, baseRef string, force bool) (kongrpc.FSGitSummaryOutput, bool, string) {
-	return h.a.agentGitSummaryForServer(serverID, rootPath, baseRef, force)
+	return h.a.chatCtrl().AgentGitSummaryForServer(serverID, rootPath, baseRef, force)
 }
 
 func (h *gitPanelHost) FetchBranches(serverID, rootPath string, onDone func(kongrpc.FSGitBranchesOutput, error)) {
-	h.a.fetchGitBranchesForServer(serverID, rootPath, onDone)
+	h.a.chatCtrl().FetchGitBranchesForServer(serverID, rootPath, onDone)
 }
 
 func (h *gitPanelHost) FetchDiff(serverID string, in kongrpc.FSGitDiffInput, onDone func(kongrpc.FSGitDiffOutput, error)) {
-	h.a.fetchGitDiffForServer(serverID, in, onDone)
+	h.a.chatCtrl().FetchGitDiffForServer(serverID, in, onDone)
 }
 
 func (h *gitPanelHost) InvalidateAllWindows() {
@@ -384,7 +385,7 @@ func (h *gitPanelHost) IsRightPanelSubBlock(blockID string) bool {
 }
 
 func (h *gitPanelHost) AttachSelectable(c *ui.Context, blockID string, src kit.TextSelectionSource, el ui.Element) {
-	h.a.attachPanelSelectable(c, blockID, src, el)
+	h.a.chatCtrl().AttachPanelSelectable(c, blockID, src, el)
 }
 
 func (h *gitPanelHost) RenderSelectionOverlay(c *ui.Context, root ui.Element, args gitpanel.SelectionOverlayArgs) {
@@ -395,8 +396,8 @@ func (h *gitPanelHost) RenderSelectionOverlay(c *ui.Context, root ui.Element, ar
 	if blk == nil {
 		return
 	}
-	h.a.renderPanelSelectionOverlay(c, root, panelSelectionOverlayArgs{
-		t: args.Theme, p: args.Palette, tones: args.Tones, tx: args.Tx, blk: blk, surfaceKey: args.SurfaceKey,
+	h.a.chatCtrl().RenderPanelSelectionOverlay(c, root, chat.PanelSelectionOverlayArgs{
+		T: args.Theme, P: args.Palette, Tones: args.Tones, Tx: args.Tx, Blk: blk, SurfaceKey: args.SurfaceKey,
 	})
 }
 
@@ -410,7 +411,7 @@ func (h *gitPanelHost) RenderSummaryActionButton(c *ui.Context, p kit.Palette, s
 	if win := wl.WindowContainingBlock(blk.ID); win != nil {
 		ownerChat = h.a.wsCtrl().OwningChatBlockInWindow(win, blk)
 		if ownerChat == nil {
-			ownerChat = h.a.primaryChatBlockInWindow(win)
+			ownerChat = h.a.chatCtrl().PrimaryChatBlockInWindow(win)
 		}
 	}
 	if ownerChat == nil {
@@ -470,7 +471,7 @@ func (h *gitPanelHost) SendReviewCommentsToAgent(c *ui.Context, blockID, formatt
 	if win := wl.WindowContainingBlock(blk.ID); win != nil {
 		targetChat = h.a.wsCtrl().OwningChatBlockInWindow(win, blk)
 		if targetChat == nil {
-			targetChat = h.a.primaryChatBlockInWindow(win)
+			targetChat = h.a.chatCtrl().PrimaryChatBlockInWindow(win)
 		}
 	}
 	if targetChat == nil {
@@ -484,15 +485,15 @@ func (h *gitPanelHost) SendReviewCommentsToAgent(c *ui.Context, blockID, formatt
 	if targetChat == nil {
 		return false
 	}
-	pv := h.a.agent.ensurePaneView(targetChat.ID)
-	if strings.TrimSpace(pv.draft) == "" {
-		pv.draft = formattedText
+	pv := h.a.chatCtrl().State.EnsurePaneView(targetChat.ID)
+	if strings.TrimSpace(pv.Draft) == "" {
+		pv.Draft = formattedText
 	} else {
-		pv.draft = strings.TrimRight(pv.draft, "\n") + "\n\n" + formattedText
+		pv.Draft = strings.TrimRight(pv.Draft, "\n") + "\n\n" + formattedText
 	}
-	pv.triggerUI.pendingTextReplace = &agentPendingReplace{Start: 0, End: math.MaxInt, Text: pv.draft}
-	pv.compFocus.composerFocused = true
-	pv.compFocus.composerFocusBind = true
+	pv.TriggerUI.PendingTextReplace = &chat.AgentPendingReplace{Start: 0, End: math.MaxInt, Text: pv.Draft}
+	pv.CompFocus.ComposerFocused = true
+	pv.CompFocus.ComposerFocusBind = true
 	if win := wl.WindowContainingBlock(targetChat.ID); win != nil {
 		win.FocusedBlockID = targetChat.ID
 	}
@@ -529,26 +530,26 @@ type outboxHost struct {
 
 func (h *outboxHost) IsDesktopPlatform() bool { return h.a.wsCtrl().IsDesktopPlatform() }
 func (h *outboxHost) RuntimeReady() bool      { return h.a.winLifecycle.runtimeReady }
-func (h *outboxHost) AgentStateDir() string   { return h.a.agentStateDir() }
+func (h *outboxHost) AgentStateDir() string   { return h.a.chatCtrl().AgentStateDir() }
 func (h *outboxHost) HasControlBackendFor(serverID string) bool {
 	return h.a.gwMgr().HasControlBackendFor(serverID)
 }
 func (h *outboxHost) BumpSessionContentSeq(sessionID string) {
-	if sv := h.a.agent.sessions[sessionID]; sv != nil {
+	if sv := h.a.chatCtrl().State.Sessions[sessionID]; sv != nil {
 		sv.ContentSeq++
 	}
 }
 func (h *outboxHost) InvalidateAllWindows() { h.a.invalidateAllWindows() }
 func (h *outboxHost) RestoreDraftToBlock(blockID, prompt string, atts []string, media []agentproto.MediaInput, skills []agentproto.SkillInput, mentions []agentproto.MentionInput) {
-	if pv := h.a.agent.panes[blockID]; pv != nil {
-		restoreAgentFailedDraft(pv, prompt, atts, media, skills, mentions)
-		pv.compFocus.composerFocused = true
-		pv.compFocus.composerFocusBind = true
+	if pv := h.a.chatCtrl().State.Panes[blockID]; pv != nil {
+		chat.RestoreAgentFailedDraft(pv, prompt, atts, media, skills, mentions)
+		pv.CompFocus.ComposerFocused = true
+		pv.CompFocus.ComposerFocusBind = true
 	}
 }
 func (h *outboxHost) DispatchEntry(entry outboxui.Entry, onResult func(error)) {
 	dispatchOutbox := func(sendPrompt string) {
-		h.a.submitAgentTurn(agentTurnSubmitRequest{
+		h.a.chatCtrl().SubmitAgentTurn(chat.AgentTurnSubmitRequest{
 			SessionID:       entry.SessionID,
 			BlockID:         entry.BlockID,
 			Prompt:          sendPrompt,
@@ -607,10 +608,10 @@ func (h *outboxHost) TouchControlSize(c *ui.Context, minPx float32) float32 {
 }
 func (h *outboxHost) TouchHapticLight(c *ui.Context)     { h.a.wsCtrl().TouchHapticLight(c) }
 func (h *outboxHost) TouchHapticSelection(c *ui.Context) { h.a.wsCtrl().TouchHapticSelection(c) }
-func (h *outboxHost) IsAudioPath(path string) bool       { return agentIsAudioPath(path) }
-func (h *outboxHost) FileIcon(path string) kit.IconRef   { return agentComposerFileIcon(path) }
+func (h *outboxHost) IsAudioPath(path string) bool       { return chat.AgentIsAudioPath(path) }
+func (h *outboxHost) FileIcon(path string) kit.IconRef   { return chat.AgentComposerFileIcon(path) }
 func (h *outboxHost) OptimisticMediaLabel(trimmed string, media []agentproto.MediaInput, atts []string) string {
-	return agentOptimisticMediaLabel(trimmed, media, atts)
+	return chat.AgentOptimisticMediaLabel(trimmed, media, atts)
 }
 
 func (a *app) approvals() *approvalsui.Controller {
@@ -621,52 +622,6 @@ func (a *app) approvals() *approvalsui.Controller {
 		return approvalsui.New(nil)
 	}
 	return a.subsystems.approvals
-}
-
-func (a *app) approvalDeckArgs(args agentComposerDeckArgs) approvalsui.DeckRenderArgs {
-	var blockID, sessionID string
-	if args.blk != nil {
-		blockID = args.blk.ID
-		sessionID = args.blk.SessionID
-	}
-	var pending []agentproto.PendingRequest
-	if args.sv != nil {
-		pending = args.sv.PendingRequests
-	}
-	var draft approvalsui.DraftState
-	if args.pv != nil {
-		draft = args.pv.reqDeck.approvalDraft()
-	}
-	return approvalsui.DeckRenderArgs{
-		Theme:           args.t,
-		Palette:         args.p,
-		Tones:           args.tones,
-		Tx:              args.tx,
-		BlockID:         blockID,
-		SessionID:       sessionID,
-		PendingRequests: pending,
-		Draft:           draft,
-		DisableMotion:   args.disableMotion,
-	}
-}
-
-func resolveAgentPendingRequestItemFallback(sv *agentSessionView, req agentproto.PendingRequest) agentproto.PendingRequest {
-	if sv == nil || req.ItemID == "" {
-		return req
-	}
-	it := sv.ItemByID[req.ItemID]
-	if it == nil {
-		for i := len(sv.Items) - 1; i >= 0; i-- {
-			if sv.Items[i] != nil && sv.Items[i].ID == req.ItemID {
-				it = sv.Items[i]
-				break
-			}
-		}
-	}
-	if it == nil {
-		return req
-	}
-	return approvalsui.MergePendingRequestItemFallback(req, it.Changes, it.Command, it.Cwd)
 }
 
 type approvalsHost struct {
@@ -699,8 +654,8 @@ func (h *approvalsHost) ShieldReadIcon() kit.IconRef          { return agentShie
 func (h *approvalsHost) SquarePenIcon() kit.IconRef           { return agentSquarePenIcon }
 func (h *approvalsHost) ToolFileIcon(path string) kit.IconRef { return kit.ToolFileIcon(path) }
 func (h *approvalsHost) DeckState(blockID string, create bool) *approvalsui.DeckState {
-	if st := getAgentDeckUIState(h.a, blockID, create); st != nil {
-		return &st.deck
+	if st := chat.GetAgentDeckUIState(h.a.chatCtrl(), blockID, create); st != nil {
+		return &st.Deck
 	}
 	return nil
 }
@@ -720,47 +675,49 @@ func (h *approvalsHost) IsBlockFocused(blockID string) bool {
 	return false
 }
 func (h *approvalsHost) RequestInFlight(requestID string) bool {
-	return h.a != nil && h.a.agent.reqInFlight != nil && h.a.agent.reqInFlight[requestID]
+	return h.a != nil && h.a.chatCtrl().State.ReqInFlight != nil && h.a.chatCtrl().State.ReqInFlight[requestID]
 }
 func (h *approvalsHost) HasBlockingPopover(blockID string) bool {
 	if h.a == nil {
 		return false
 	}
-	if h.a.agent.paletteNav.PaletteOpen {
+	if h.a.chatCtrl().State.PaletteNav.PaletteOpen {
 		return true
 	}
-	pv := h.a.agent.panes[blockID]
-	return pv != nil && (pv.pickerUI.modelPickerOpen || pv.reqDeck.contextPopoverOpen || pv.reqDeck.creationPopoverOpen || pv.wsGitA.WorkspacePopoverOpen)
+	pv := h.a.chatCtrl().State.Panes[blockID]
+	td := h.a.paneTD(blockID, false)
+	return (pv != nil && (pv.PickerUI.ModelPickerOpen || pv.ReqDeck.ContextPopoverOpen || pv.ReqDeck.CreationPopoverOpen)) ||
+		(td != nil && td.wsGitA.WorkspacePopoverOpen)
 }
 func (h *approvalsHost) HasComposerDraftOrTrigger(blockID string) bool {
 	if h.a == nil {
 		return false
 	}
-	pv := h.a.agent.panes[blockID]
-	return pv != nil && (pv.triggerUI.composerTriggerKind != "" || strings.TrimSpace(pv.draft) != "")
+	pv := h.a.chatCtrl().State.Panes[blockID]
+	return pv != nil && (pv.TriggerUI.ComposerTriggerKind != "" || strings.TrimSpace(pv.Draft) != "")
 }
 func (h *approvalsHost) PaneProjectRoot(blockID string) string {
 	if h.a == nil || h.a.layout == nil {
 		return ""
 	}
-	proj, _ := h.a.agentPaneProject(h.a.layout.Blocks[blockID])
+	proj, _ := h.a.chatCtrl().AgentPaneProject(h.a.layout.Blocks[blockID])
 	return proj.RootPath
 }
 func (h *approvalsHost) ResolvePendingRequestFallback(sessionID string, req agentproto.PendingRequest) agentproto.PendingRequest {
 	if h.a == nil {
 		return req
 	}
-	return resolveAgentPendingRequestItemFallback(h.a.agent.sessions[sessionID], req)
+	return chat.ResolvePendingRequestItemFallback(h.a.chatCtrl().State.Sessions[sessionID], req)
 }
 func (h *approvalsHost) RespondRequest(sessionID, requestID string, decision agentproto.RequestDecision) {
-	h.a.agentRespondRequest(sessionID, requestID, decision)
+	h.a.chatCtrl().AgentRespondRequest(sessionID, requestID, decision)
 }
 func (h *approvalsHost) RecordAnsweredUserInput(sessionID string, req agentproto.PendingRequest, answers map[string][]string, now time.Time) {
 	if h.a == nil {
 		return
 	}
-	if sv := h.a.agent.sessions[sessionID]; sv != nil {
-		agentRecordAnsweredUserInput(sv, req, answers, now)
+	if sv := h.a.chatCtrl().State.Sessions[sessionID]; sv != nil {
+		chat.AgentRecordAnsweredUserInput(sv, req, answers, now)
 	}
 }
 func (h *approvalsHost) OpenSubagentPane(subagentSessionID, sourceBlockID string) {
@@ -773,7 +730,7 @@ func (h *approvalsHost) ActionBlockedToast(action, detail string) {
 	h.a.shell().ActionBlockedToast(action, detail)
 }
 func (h *approvalsHost) OpenExternalURL(rawURL string) {
-	h.a.agentOpenExternalURL(rawURL)
+	h.a.chatCtrl().AgentOpenExternalURL(rawURL)
 }
 func (h *approvalsHost) TrySideChatFromOther(tx locales.Messages, blockID, raw string, onDone func()) bool {
 	if h.a == nil || h.a.layout == nil {
@@ -793,7 +750,7 @@ func (h *approvalsHost) FocusComposer(c *ui.Context, blockID string) {
 	if h.a == nil {
 		return
 	}
-	if pv := h.a.agent.panes[blockID]; pv != nil {
-		pv.compFocus.composerHandle.Focus(c)
+	if pv := h.a.chatCtrl().State.Panes[blockID]; pv != nil {
+		pv.CompFocus.ComposerHandle.Focus(c)
 	}
 }

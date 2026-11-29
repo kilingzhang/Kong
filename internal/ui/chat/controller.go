@@ -1,0 +1,38 @@
+// Package chat owns the chat conversation runtime, timeline, composer,
+// stream event reduction, hydration, drafts, and pane state controllers.
+package chat
+
+import (
+	"kong/internal/client/gateway"
+	"kong/internal/client/prefs"
+)
+
+// Controller owns all chat UI, pane, session, draft, and stream state.
+type Controller struct {
+	Host             Host
+	gwMgr            *gateway.Manager
+	gw               *gateway.Runtime
+	prefs            *prefs.Preferences
+	State            FrontendState
+	PanelSelections  map[string]*PanelSelectionState
+	SelectionActions ChatSelectionActionRegistry
+}
+
+// New constructs a chat Controller wired to its platform/shell host and runtime.
+func New(host Host, gwMgr *gateway.Manager, gw *gateway.Runtime, prefs *prefs.Preferences) *Controller {
+	return &Controller{
+		Host:            host,
+		gwMgr:           gwMgr,
+		gw:              gw,
+		prefs:           prefs,
+		State:           NewFrontendState(),
+		PanelSelections: make(map[string]*PanelSelectionState),
+	}
+}
+
+// SetGatewayManager attaches the initialized gateway.Manager after bootstrap.
+func (a *Controller) SetGatewayManager(mgr *gateway.Manager) {
+	if a != nil {
+		a.gwMgr = mgr
+	}
+}

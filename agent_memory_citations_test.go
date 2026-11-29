@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
@@ -23,20 +24,20 @@ func TestAgentMemoryCitationRendersMarkdownExcerpt(t *testing.T) {
 		p := a.themePalette(theme.Dark, kit.Colors(theme.Dark))
 		surf := a.agentSurfaces(theme, p)
 		tones := a.agentChatTones(theme, p)
-		var card agentMemoryCitationCard
-		a.renderAgentMemoryFile(c.Key("markdown-citation"), agentMemoryFileArgs{
-			t: theme, p: p, surf: surf, tones: tones, tx: a.tx(c), serverID: localServerID, card: &card,
-			entry: agentproto.MemoryCitationEntryMeta{Path: "MEMORY.MD", LineStart: 1, LineEnd: 4},
-			source: agentproto.MemoryCitationSource{
+		var card chat.AgentMemoryCitationCard
+		a.chatCtrl().RenderAgentMemoryFile(c.Key("markdown-citation"), chat.AgentMemoryFileArgs{
+			T: theme, P: p, Surf: surf, Tones: tones, Tx: a.tx(c), ServerID: localServerID, Card: &card,
+			Entry: agentproto.MemoryCitationEntryMeta{Path: "MEMORY.MD", LineStart: 1, LineEnd: 4},
+			Source: agentproto.MemoryCitationSource{
 				Path:      filepath.Join(sourceDir, "MEMORY.MD"),
 				Excerpt:   "# Development\n\n- **Validate** on `remote`\n- [Checklist](https://example.com)\n- See `related.md`\n- Plain rollout_summaries/prior.md",
 				Truncated: true,
 			},
 		})
-		a.renderAgentMemoryFile(c.Key("plain-citation"), agentMemoryFileArgs{
-			t: theme, p: p, surf: surf, tones: tones, tx: a.tx(c), serverID: localServerID, card: &card,
-			entry:  agentproto.MemoryCitationEntryMeta{Path: "note.txt", LineStart: 1, LineEnd: 1},
-			source: agentproto.MemoryCitationSource{Path: "/memories/note.txt", Excerpt: "**literal text**"},
+		a.chatCtrl().RenderAgentMemoryFile(c.Key("plain-citation"), chat.AgentMemoryFileArgs{
+			T: theme, P: p, Surf: surf, Tones: tones, Tx: a.tx(c), ServerID: localServerID, Card: &card,
+			Entry:  agentproto.MemoryCitationEntryMeta{Path: "note.txt", LineStart: 1, LineEnd: 1},
+			Source: agentproto.MemoryCitationSource{Path: "/memories/note.txt", Excerpt: "**literal text**"},
 		})
 	}, 430, 340)
 	if _, ok := tt.AccessByRole(ui.RoleHeading, "Development"); !ok {

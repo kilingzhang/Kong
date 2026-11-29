@@ -702,7 +702,7 @@ func TestRemoteDeviceCodexSystemPathUpdateEndToEnd(t *testing.T) {
 			}
 		}
 	}
-	a.agent.binCodex.BinaryDispatchMain = enqueue
+	a.chatCtrl().State.BinCodex.BinaryDispatchMain = enqueue
 
 	remoteCli, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
 		Config:      daemonctl.Config{StateDir: t.TempDir()},
@@ -742,9 +742,9 @@ func TestRemoteDeviceCodexSystemPathUpdateEndToEnd(t *testing.T) {
 	remSt.ExtKongBins.ExtCLIs = map[string]agentproto.ProviderBinaryState{
 		agentproto.EngineClaude: {Driver: agentproto.EngineClaude, Phase: agentproto.BinaryPhaseIdle},
 	}
-	a.applyCodexStatus("dev-remote", agentproto.DaemonStatus{Models: []agentproto.ModelOption{{ID: "gpt-5", DisplayName: "GPT-5"}}})
+	a.chatCtrl().ApplyCodexStatus("dev-remote", agentproto.DaemonStatus{Models: []agentproto.ModelOption{{ID: "gpt-5", DisplayName: "GPT-5"}}})
 	a.settingsCtrl().ApplyClaudeStatus("dev-remote", agentproto.ClaudeStatus{})
-	a.applyAntigravityStatus("dev-remote", agentproto.AntigravityStatus{})
+	a.chatCtrl().ApplyAntigravityStatus("dev-remote", agentproto.AntigravityStatus{})
 
 	a.settingsCtrl().SelectSettingsTargetDevice("dev-remote")
 	a.settings.Navigate(settingsui.CategoryIndex("agents"))
@@ -1166,8 +1166,8 @@ func (a *app) invalidateRemoteDeviceSettingsCache(serverID string) {
 	if sid == localServerID {
 		return
 	}
-	if a.agent.binExtB.ExtBinariesServerLoaded != nil {
-		a.agent.binExtB.ExtBinariesServerLoaded[sid] = false
+	if a.chatCtrl().State.BinExtB.ExtBinariesServerLoaded != nil {
+		a.chatCtrl().State.BinExtB.ExtBinariesServerLoaded[sid] = false
 	}
 	if a.settingsCtrl().RemoteDevices != nil {
 		if st := a.settingsCtrl().RemoteDevices[sid]; st != nil {

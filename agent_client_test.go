@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 )
@@ -17,10 +18,10 @@ func (a *app) agentStartTurnWithOptions(sessionID, blockID, prompt, model, effor
 	var media []agentproto.MediaInput
 	var skills []agentproto.SkillInput
 	var mentions []agentproto.MentionInput
-	if pv := a.agent.panes[blockID]; pv != nil {
-		media = agentchat.CloneMedia(pv.media)
-		skills = agentchat.CloneSkills(pv.selectedSkills)
-		mentions = agentchat.PruneMentions(prompt, pv.mentions)
+	if pv := a.chatCtrl().State.Panes[blockID]; pv != nil {
+		media = agentchat.CloneMedia(pv.Media)
+		skills = agentchat.CloneSkills(pv.SelectedSkills)
+		mentions = agentchat.PruneMentions(prompt, pv.Mentions)
 	}
 	a.agentSubmitTurn(sessionID, blockID, prompt, model, effort, sandboxMode, serviceTier, attachments, media, skills, mentions)
 }
@@ -29,12 +30,12 @@ func (a *app) bindCreatedAgentSessionAndSubmitTurn(projectID, blockID, prompt, m
 	a.bindCreatedAgentSessionAndSubmitTurnWithAttach(projectID, blockID, prompt, model, effort, sandboxMode, serviceTier, atts, media, skills, mentions, sess, snap, false, 0, nil)
 }
 
-func (a *app) bindCreatedAgentSessionAndSubmitTurnWithAttach(projectID, blockID, prompt, model, effort, sandboxMode, serviceTier string, atts []string, media []agentproto.MediaInput, skills []agentproto.SkillInput, mentions []agentproto.MentionInput, sess agentproto.Session, snap agentproto.IndexSnapshot, alreadyAttached bool, lastSeq uint64, prebuiltOpt *agentRenderItem) {
-	a.bindCreatedAgentSession(agentTurnSubmitRequest{
+func (a *app) bindCreatedAgentSessionAndSubmitTurnWithAttach(projectID, blockID, prompt, model, effort, sandboxMode, serviceTier string, atts []string, media []agentproto.MediaInput, skills []agentproto.SkillInput, mentions []agentproto.MentionInput, sess agentproto.Session, snap agentproto.IndexSnapshot, alreadyAttached bool, lastSeq uint64, prebuiltOpt *chat.AgentRenderItem) {
+	a.chatCtrl().BindCreatedAgentSession(chat.AgentTurnSubmitRequest{
 		ProjectID: projectID, BlockID: blockID, Prompt: prompt,
 		Model: model, Effort: effort, SandboxMode: sandboxMode, ServiceTier: serviceTier,
 		Attachments: atts, Media: media, Skills: skills, Mentions: mentions,
-	}, agentCreatedSessionBind{
+	}, chat.AgentCreatedSessionBind{
 		Session: sess, Index: &snap, AlreadyAttached: alreadyAttached, LastSeq: lastSeq, PrebuiltOpt: prebuiltOpt,
 	})
 }

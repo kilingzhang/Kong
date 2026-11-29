@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"context"
 	"encoding/json"
 	"image/png"
@@ -30,14 +31,14 @@ func TestAgentIndexSettlesStaleRunningTurnHeader(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(sess.ID)
-	sv := a.agent.ensureSessionView(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Status = "running"
 	sv.ActiveTurnID = "turn-1"
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u1", TurnID: "turn-1", Kind: "user", Completed: true, Status: "completed", Text: "Run checks"},
 		{ID: "cmd-1", TurnID: "turn-1", Kind: "command", Status: "running", Command: "go test ./..."},
 	}
@@ -49,7 +50,7 @@ func TestAgentIndexSettlesStaleRunningTurnHeader(t *testing.T) {
 		t.Fatalf("expected running command header before reconciliation, texts=%v", tt.Texts())
 	}
 
-	a.applyAgentIndex(agentproto.IndexSnapshot{
+	a.chatCtrl().ApplyAgentIndex(agentproto.IndexSnapshot{
 		Projects: []agentproto.Project{{ID: proj.ID, Name: "stale-proj", RootPath: h.repoDir}},
 		Sessions: []agentproto.Session{{ID: sess.ID, ProjectID: proj.ID, Status: "interrupted"}},
 		Revision: snap.Revision + 1,
@@ -70,14 +71,14 @@ func TestAgentIndexSettlesStaleRunningTurnHeader(t *testing.T) {
 func TestServerStopDetailWarnsRunningSessions(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.agent.index.Sessions = []agentproto.Session{{ID: "sess-running", Status: "running"}}
+	a.chatCtrl().State.Index.Sessions = []agentproto.Session{{ID: "sess-running", Status: "running"}}
 
 	detail := a.gwMgr().ServerStopDetail()
 	if !strings.Contains(detail, "1 running session") {
 		t.Fatalf("stop detail missing running session warning: %q", detail)
 	}
 
-	a.agent.index.Sessions[0].Status = "idle"
+	a.chatCtrl().State.Index.Sessions[0].Status = "idle"
 	if got := a.gwMgr().ServerStopDetail(); got != a.msg().ServerStopDetail() {
 		t.Fatalf("idle-only stop detail = %q, want %q", got, a.msg().ServerStopDetail())
 	}
@@ -125,12 +126,12 @@ func TestAgentServerConnectionLostBanner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(sess.ID)
-	sv := a.agent.ensureSessionView(sess.ID)
-	sv.Items = []*agentRenderItem{
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u1", TurnID: "turn-1", Kind: "user", Completed: true, Status: "completed", Text: "Run the checks"},
 	}
 	sv.ItemByID["u1"] = sv.Items[0]
@@ -169,11 +170,11 @@ func TestAgentServerConnectionLostBanner(t *testing.T) {
 	}
 }
 
-func seedStaleRunningTurn(a *app, sessionID string) *agentSessionView {
-	sv := a.agent.ensureSessionView(sessionID)
+func seedStaleRunningTurn(a *app, sessionID string) *chat.SessionView {
+	sv := a.chatCtrl().State.EnsureSessionView(sessionID)
 	sv.Status = "running"
 	sv.ActiveTurnID = "turn-1"
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "cmd-1", TurnID: "turn-1", Kind: "command", Status: "running"},
 		{ID: "cmd-2", TurnID: "turn-1", Kind: "command", Status: "running"},
 		{ID: "msg-1", TurnID: "turn-1", Kind: "assistant", Status: "completed", Completed: true},
@@ -184,7 +185,7 @@ func seedStaleRunningTurn(a *app, sessionID string) *agentSessionView {
 	return sv
 }
 
-func assertStaleTurnSettled(t *testing.T, sv *agentSessionView, wantStatus string) {
+func assertStaleTurnSettled(t *testing.T, sv *chat.SessionView, wantStatus string) {
 	t.Helper()
 	if sv.ActiveTurnID != "" {
 		t.Fatalf("activeTurnID = %q, want cleared", sv.ActiveTurnID)
@@ -197,11 +198,11 @@ func assertStaleTurnSettled(t *testing.T, sv *agentSessionView, wantStatus strin
 	if got := sv.Items[0].Status; got != wantStatus {
 		t.Fatalf("item status = %q, want %q", got, wantStatus)
 	}
-	segs := groupAgentTurnSegments(sv.Items, sv.ActiveTurnID)
+	segs := chat.GroupAgentTurnSegments(sv.Items, sv.ActiveTurnID)
 	if len(segs) == 0 {
 		t.Fatal("expected at least one turn segment")
 	}
-	if sum := analyzeAgentTurnTrace(sv, segs[len(segs)-1]); sum.AnyTraceRunning {
+	if sum := chat.AnalyzeAgentTurnTrace(sv, segs[len(segs)-1]); sum.AnyTraceRunning {
 		t.Fatal("trace header still reports a running turn")
 	}
 }
@@ -210,7 +211,7 @@ func TestAgentIndexSettlesStaleRunningTurnItems(t *testing.T) {
 	a := newApp()
 	sv := seedStaleRunningTurn(a, "sess-stale")
 
-	a.applyAgentIndex(agentproto.IndexSnapshot{
+	a.chatCtrl().ApplyAgentIndex(agentproto.IndexSnapshot{
 		Sessions: []agentproto.Session{{ID: "sess-stale", Status: "interrupted"}},
 	})
 
@@ -224,7 +225,7 @@ func TestAgentAttachSettlesStaleRunningTurnItems(t *testing.T) {
 	a := newApp()
 	sv := seedStaleRunningTurn(a, "sess-stale")
 
-	changed := a.applyAgentAttachResult("sess-stale", agentproto.HydrateResult{
+	changed := a.chatCtrl().ApplyAgentAttachResult("sess-stale", agentproto.HydrateResult{
 		Session: agentproto.Session{ID: "sess-stale", Status: "interrupted"},
 	})
 	if !changed {
@@ -238,7 +239,7 @@ func TestAgentTurnStartedSettlesPreviousTurnItems(t *testing.T) {
 	a := newApp()
 	sv := seedStaleRunningTurn(a, "sess-stale")
 
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "turn_started",
 		SessionID: "sess-stale",
 		TurnID:    "turn-2",
@@ -261,7 +262,7 @@ func TestAgentHydrateClearsStaleActiveTurn(t *testing.T) {
 	a := newApp()
 	sv := seedStaleRunningTurn(a, "sess-stale")
 
-	a.applyAgentHydrateResult(agentproto.HydrateResult{
+	a.chatCtrl().ApplyAgentHydrateResult(agentproto.HydrateResult{
 		Session: agentproto.Session{ID: "sess-stale", Status: "interrupted"},
 	})
 
@@ -272,12 +273,12 @@ func TestAgentSupplementalHydratePreservesTranscript(t *testing.T) {
 	a := newApp()
 	const sid = "supplemental-review"
 	session := agentproto.Session{ID: sid, Status: "running"}
-	sv := a.agent.ensureSessionView(sid)
-	user := &agentRenderItem{ID: "user", TurnID: "first", Kind: "user", SentAtMs: 10, Completed: true}
-	answer := &agentRenderItem{ID: "answer", TurnID: "first", Kind: "assistant", Text: "cached", CompletedAtMs: 30, Completed: true}
-	stream := &agentRenderItem{ID: "stream", TurnID: "second", Kind: "assistant", Text: "streaming", StartedAtMs: 40}
-	sv.Items = []*agentRenderItem{user, answer, stream}
-	sv.rebuildItemIndexes()
+	sv := a.chatCtrl().State.EnsureSessionView(sid)
+	user := &chat.AgentRenderItem{ID: "user", TurnID: "first", Kind: "user", SentAtMs: 10, Completed: true}
+	answer := &chat.AgentRenderItem{ID: "answer", TurnID: "first", Kind: "assistant", Text: "cached", CompletedAtMs: 30, Completed: true}
+	stream := &chat.AgentRenderItem{ID: "stream", TurnID: "second", Kind: "assistant", Text: "streaming", StartedAtMs: 40}
+	sv.Items = []*chat.AgentRenderItem{user, answer, stream}
+	sv.RebuildItemIndexes()
 	sv.Truncated, sv.OlderPull.OldestLoadedTurnID, sv.LatestTurnID = true, "first", "second"
 	partial := agentproto.HydrateResult{
 		Session: session, ActiveTurnID: "second", LastSeq: 4,
@@ -287,26 +288,26 @@ func TestAgentSupplementalHydratePreservesTranscript(t *testing.T) {
 				ArtifactCard: &agentproto.ArtifactCardMeta{PluginID: "artideck", Kind: "document", Slug: "review", UpdatedAtMs: 20}},
 		}},
 	}
-	a.applyAgentHydrateResult(partial)
+	a.chatCtrl().ApplyAgentHydrateResult(partial)
 	card := sv.LookupRenderItem("first", "card")
 	if len(sv.Items) != 4 || card == nil || sv.Items[0] != user || sv.Items[1] != card || sv.Items[2] != answer || sv.Items[3] != stream {
 		t.Fatalf("supplemental card must be inserted between existing rows: %+v", sv.Items)
 	}
 	partial.SupplementalItems[0].Item.ArtifactCard.Status = "submitted"
 	partial.SupplementalItems[0].Item.ArtifactCard.UpdatedAtMs = 60
-	a.applyAgentHydrateResultWithMode(partial, true)
+	a.chatCtrl().ApplyAgentHydrateResultWithMode(partial, true)
 	partial.SupplementalItems[0].Item.ArtifactCard.Status = "ready"
 	partial.SupplementalItems[0].Item.ArtifactCard.UpdatedAtMs = 20
 	partial.LastSeq, partial.ActiveTurnID, partial.Session.Status = 3, "", "idle"
-	a.applyAgentHydrateResultWithMode(partial, true)
+	a.chatCtrl().ApplyAgentHydrateResultWithMode(partial, true)
 	if len(sv.Items) != 4 || sv.Items[1] != card || card.ArtifactCard.Status != "submitted" ||
 		stream.Text != "streaming" || stream.Completed || sv.ActiveTurnID != "second" || sv.LastSeq != 4 ||
 		!sv.Truncated || sv.OlderPull.OldestLoadedTurnID != "first" || sv.LatestTurnID != "second" {
 		t.Fatalf("refresh or delayed history replaced live or paging state: %+v", sv.Items)
 	}
 	cold := newApp()
-	cold.applyAgentHydrateResult(partial)
-	if rows := cold.agent.ensureSessionView(sid).Items; len(rows) != 1 || rows[0].ID != "card" || rows[0].TurnID != "first" {
+	cold.chatCtrl().ApplyAgentHydrateResult(partial)
+	if rows := cold.chatCtrl().State.EnsureSessionView(sid).Items; len(rows) != 1 || rows[0].ID != "card" || rows[0].TurnID != "first" {
 		t.Fatalf("cold client missing the review: %+v", rows)
 	}
 }
@@ -314,7 +315,7 @@ func TestAgentSupplementalHydratePreservesTranscript(t *testing.T) {
 func TestAgentHydrateSettlesPersistedRunningTurnWhenSessionInterrupted(t *testing.T) {
 	a := newApp()
 
-	a.applyAgentHydrateResult(agentproto.HydrateResult{
+	a.chatCtrl().ApplyAgentHydrateResult(agentproto.HydrateResult{
 		Session: agentproto.Session{ID: "sess-stale", Status: "interrupted"},
 		Turns: []agentproto.HydrateTurn{{
 			TurnID: "turn-1",
@@ -326,7 +327,7 @@ func TestAgentHydrateSettlesPersistedRunningTurnWhenSessionInterrupted(t *testin
 		}},
 	})
 
-	sv := a.agent.ensureSessionView("sess-stale")
+	sv := a.chatCtrl().State.EnsureSessionView("sess-stale")
 	assertStaleTurnSettled(t, sv, "interrupted")
 }
 
@@ -358,15 +359,15 @@ func TestAgentAttachBatchReplayFIFOOrderingWithStalledMainThread(t *testing.T) {
 	const sid = "sess-batch-fifo"
 	sess := agentproto.Session{ID: sid, ProjectID: "proj-1", Title: "FIFO Replay", Status: "idle"}
 	a.gwMgr().RecordLocalAgentIndex(agentproto.IndexSnapshot{Sessions: []agentproto.Session{sess}, Revision: 10})
-	sv := a.agent.ensureSessionView(sid)
+	sv := a.chatCtrl().State.EnsureSessionView(sid)
 	sv.Hydration.Hydrated = true
 	sv.LastSeq = 100
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u0", TurnID: "turn-0", Kind: "user", Text: "earlier", Completed: true, Status: "completed"},
 		{ID: "a0", TurnID: "turn-0", Kind: "assistant", Text: "earlier answer", Completed: true, Status: "completed"},
 	}
-	sv.rebuildItemIndexes()
-	a.agent.attached[sid] = true
+	sv.RebuildItemIndexes()
+	a.chatCtrl().State.Attached[sid] = true
 
 	gw := newFakeGateway(localServerID)
 	gw.onEvent = func(ev kongrpc.SequencedEvent) {
@@ -400,7 +401,7 @@ func TestAgentAttachBatchReplayFIFOOrderingWithStalledMainThread(t *testing.T) {
 	})
 	a.gwMgr().SetActiveGateway(gw, localServerID, "Local", "local", 0)
 
-	a.agentAttachSession(sid, false)
+	a.chatCtrl().AgentAttachSession(sid, false)
 	select {
 	case <-attachDone:
 	case <-time.After(2 * time.Second):
@@ -436,7 +437,7 @@ func TestAgentAttachBatchReplayFIFOOrderingWithStalledMainThread(t *testing.T) {
 	if sv.Status != "idle" || sv.ActiveTurnID != "" {
 		t.Fatalf("view remained active after completed replay: status=%q activeTurnID=%q", sv.Status, sv.ActiveTurnID)
 	}
-	gotSess, ok := a.agentFindSession(sid)
+	gotSess, ok := a.chatCtrl().AgentFindSession(sid)
 	if !ok || gotSess.Status != "idle" || gotSess.HasActiveWork() {
 		t.Fatalf("index session corrupted during batch replay: %+v", gotSess)
 	}
@@ -450,14 +451,14 @@ func TestAgentAttachReplayGapFallsBackToFullHydrate(t *testing.T) {
 	const sid = "sess-replay-gap"
 	sess := agentproto.Session{ID: sid, ProjectID: "proj-1", Title: "Gap Recovery", Status: "idle"}
 	a.gwMgr().RecordLocalAgentIndex(agentproto.IndexSnapshot{Sessions: []agentproto.Session{sess}, Revision: 2})
-	sv := a.agent.ensureSessionView(sid)
+	sv := a.chatCtrl().State.EnsureSessionView(sid)
 	sv.Hydration.Hydrated = true
 	sv.LastSeq = 100
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u0", TurnID: "turn-0", Kind: "user", Text: "first", Completed: true, Status: "completed"},
 	}
-	sv.rebuildItemIndexes()
-	a.agent.attached[sid] = true
+	sv.RebuildItemIndexes()
+	a.chatCtrl().State.Attached[sid] = true
 
 	var attachCalls atomic.Int32
 	hydratedDone := make(chan struct{})
@@ -505,7 +506,7 @@ func TestAgentAttachReplayGapFallsBackToFullHydrate(t *testing.T) {
 	})
 	a.gwMgr().SetActiveGateway(gw, localServerID, "Local", "local", 0)
 
-	a.agentAttachSession(sid, false)
+	a.chatCtrl().AgentAttachSession(sid, false)
 	select {
 	case <-hydratedDone:
 	case <-time.After(2 * time.Second):
@@ -550,8 +551,8 @@ func TestAgentSessionEventsBatchPreservesIndexAndAttachReconcilesStatus(t *testi
 	rawLocal, _ := json.Marshal([]agentproto.SessionEvent{
 		{Seq: 10, Type: "turn_started", SessionID: localID, TurnID: "t-hist"},
 	})
-	a.handleAgentServerEvent("agent_session_events_batch", rawLocal)
-	if s, ok := a.agentFindSession(localID); !ok || s.Status != "idle" || s.HasActiveWork() {
+	a.chatCtrl().HandleAgentServerEvent("agent_session_events_batch", rawLocal)
+	if s, ok := a.chatCtrl().AgentFindSession(localID); !ok || s.Status != "idle" || s.HasActiveWork() {
 		t.Fatalf("local batch replay corrupted index status: %+v", s)
 	}
 
@@ -559,17 +560,17 @@ func TestAgentSessionEventsBatchPreservesIndexAndAttachReconcilesStatus(t *testi
 		{Seq: 10, Type: "turn_started", SessionID: remoteRawID, TurnID: "t-hist"},
 	})
 	a.gwMgr().HandleMeshNodeEvent(remoteNode, kongrpc.SequencedEvent{Type: "agent_session_events_batch", Data: rawRemote})
-	if s, ok := a.agentFindSession(remoteID); !ok || s.Status != "idle" || s.HasActiveWork() {
+	if s, ok := a.chatCtrl().AgentFindSession(remoteID); !ok || s.Status != "idle" || s.HasActiveWork() {
 		t.Fatalf("remote batch replay corrupted index status: %+v", s)
 	}
 
 	// Disk-cache hydration with a stale running snapshot must NOT overwrite a newer idle index.
-	a.applyAgentHydrateResultWithOptions(agentproto.HydrateResult{
+	a.chatCtrl().ApplyAgentHydrateResultWithOptions(agentproto.HydrateResult{
 		Session:      agentproto.Session{ID: localID, Status: "running"},
 		ActiveTurnID: "t-stale-cache",
 		LastSeq:      10,
 	}, false, true)
-	if s, ok := a.agentFindSession(localID); !ok || s.Status != "idle" {
+	if s, ok := a.chatCtrl().AgentFindSession(localID); !ok || s.Status != "idle" {
 		t.Fatalf("disk cache hydrate clobbered live idle index: %+v", s)
 	}
 
@@ -582,13 +583,13 @@ func TestAgentSessionEventsBatchPreservesIndexAndAttachReconcilesStatus(t *testi
 		}},
 		Revision: 2,
 	})
-	if !a.applyAgentAttachResult(localID, agentproto.HydrateResult{
+	if !a.chatCtrl().ApplyAgentAttachResult(localID, agentproto.HydrateResult{
 		Session: agentproto.Session{ID: localID, Status: "idle"},
 		LastSeq: 20,
 	}) {
 		t.Fatal("expected applyAgentAttachResult to report change when reconciling stale running index")
 	}
-	if s, ok := a.agentFindSession(localID); !ok || s.Status != "idle" || s.HasActiveWork() || s.TurnStartedAt != nil {
+	if s, ok := a.chatCtrl().AgentFindSession(localID); !ok || s.Status != "idle" || s.HasActiveWork() || s.TurnStartedAt != nil {
 		t.Fatalf("live attach did not reconcile stale running index: %+v", s)
 	}
 	a.gw.Mu.RLock()
@@ -608,18 +609,18 @@ func TestStaleHydrateNeverRollsBackNewerLiveViewAndColdViewCatchesUp(t *testing.
 		Sessions: []agentproto.Session{{ID: sid, ProjectID: "p1", Status: "idle"}},
 		Revision: 3,
 	})
-	sv := a.agent.ensureSessionView(sid)
+	sv := a.chatCtrl().State.EnsureSessionView(sid)
 	sv.Hydration.Hydrated = true
 	sv.LastSeq = 20
 	sv.Status = "idle"
 	sv.ActiveTurnID = ""
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u1", TurnID: "turn-1", Kind: "user", Text: "hi", Completed: true, Status: "completed"},
 		{ID: "msg-live", TurnID: "turn-1", Kind: "assistant", Text: "Final live answer", Completed: true, Status: "completed"},
 	}
-	sv.rebuildItemIndexes()
+	sv.RebuildItemIndexes()
 
-	a.applyAgentHydrateResult(agentproto.HydrateResult{
+	a.chatCtrl().ApplyAgentHydrateResult(agentproto.HydrateResult{
 		Session:      agentproto.Session{ID: sid, ProjectID: "p1", Status: "running"},
 		ActiveTurnID: "turn-1",
 		LastSeq:      15,
@@ -653,8 +654,8 @@ func TestStaleHydrateNeverRollsBackNewerLiveViewAndColdViewCatchesUp(t *testing.
 		Sessions: []agentproto.Session{{ID: coldID, ProjectID: "p1", Status: "idle"}},
 		Revision: 4,
 	})
-	b.agent.attached[coldID] = true
-	csv := b.agent.ensureSessionView(coldID)
+	b.chatCtrl().State.Attached[coldID] = true
+	csv := b.chatCtrl().State.EnsureSessionView(coldID)
 	csv.Hydration.Hydrated = false
 	csv.LastSeq = 20
 	csv.Status = "idle"
@@ -682,7 +683,7 @@ func TestStaleHydrateNeverRollsBackNewerLiveViewAndColdViewCatchesUp(t *testing.
 	})
 	b.gwMgr().SetActiveGateway(gw, localServerID, "Local", "local", 0)
 
-	b.applyAgentHydrateResult(agentproto.HydrateResult{
+	b.chatCtrl().ApplyAgentHydrateResult(agentproto.HydrateResult{
 		Session:      agentproto.Session{ID: coldID, ProjectID: "p1", Status: "running"},
 		ActiveTurnID: "turn-1",
 		LastSeq:      15,
@@ -727,24 +728,24 @@ func TestSettledTurnNeverResurrectedByDelayedTurnStartRPC(t *testing.T) {
 		Sessions: []agentproto.Session{{ID: sid, ProjectID: "p1", Status: "running"}},
 		Revision: 1,
 	})
-	sv := a.agent.ensureSessionView(sid)
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Seq: 1, Type: "turn_started", SessionID: sid, TurnID: "turn-fast"})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Seq: 2, Type: "turn_completed", SessionID: sid, TurnID: "turn-fast", Status: "completed"})
+	sv := a.chatCtrl().State.EnsureSessionView(sid)
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Seq: 1, Type: "turn_started", SessionID: sid, TurnID: "turn-fast"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Seq: 2, Type: "turn_completed", SessionID: sid, TurnID: "turn-fast", Status: "completed"})
 
 	// Delayed agent.turn.start RPC response arrives after turn_completed.
-	a.finishSubmittedTurnOnMain(submittedTurnOutcome{
-		req:       agentTurnSubmitRequest{SessionID: sid},
-		sid:       localServerID,
-		sv:        sv,
-		gen:       a.gwMgr().ServerGenFor(localServerID),
-		outTurnID: "turn-fast",
+	a.chatCtrl().FinishSubmittedTurnOnMain(chat.SubmittedTurnOutcome{
+		Req:       chat.AgentTurnSubmitRequest{SessionID: sid},
+		Sid:       localServerID,
+		Sv:        sv,
+		Gen:       a.gwMgr().ServerGenFor(localServerID),
+		OutTurnID: "turn-fast",
 	})
 	if sv.ActiveTurnID != "" || sv.Status != "idle" {
 		t.Fatalf("delayed turn.start resurrected settled turn: active=%q status=%q", sv.ActiveTurnID, sv.Status)
 	}
 
 	// Same guard for atomic session create.
-	a.applyBoundAtomicTurnStart(sv, nil, agentTurnSubmitRequest{SessionID: sid, Prompt: "quick"}, "turn-fast")
+	a.chatCtrl().ApplyBoundAtomicTurnStart(sv, nil, chat.AgentTurnSubmitRequest{SessionID: sid, Prompt: "quick"}, "turn-fast")
 	if sv.ActiveTurnID != "" || sv.Status != "idle" {
 		t.Fatalf("delayed atomic create resurrected settled turn: active=%q status=%q", sv.ActiveTurnID, sv.Status)
 	}
@@ -759,11 +760,11 @@ func TestSetAgentSessionStatusUpdatesBackingHostIndex(t *testing.T) {
 		Revision: 5,
 	})
 
-	a.setAgentSessionStatus(sid, "idle", "")
+	a.chatCtrl().SetAgentSessionStatus(sid, "idle", "")
 	// Simulate another host updating its index and triggering a merged rebuild.
 	a.gwMgr().RebuildMergedAgentIndex()
 
-	got, ok := a.agentFindSession(sid)
+	got, ok := a.chatCtrl().AgentFindSession(sid)
 	if !ok || got.Status != "idle" || got.HasActiveWork() || got.TurnStartedAt != nil {
 		t.Fatalf("rebuildMergedAgentIndex resurrected stale running status: %+v", got)
 	}

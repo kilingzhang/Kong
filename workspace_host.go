@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"context"
 	"log"
 	"strings"
@@ -188,13 +189,13 @@ func (h *workspaceHost) SyncActionFullScreenSpaces() {
 }
 
 func (h *workspaceHost) OverlaysBlockingShortcuts() (paletteOpen, anyBlocking bool) {
-	paletteOpen = h.a.agent.paletteNav.PaletteOpen
-	anyBlocking = h.a.agent.paletteNav.PaletteOpen ||
+	paletteOpen = h.a.chatCtrl().State.PaletteNav.PaletteOpen
+	anyBlocking = h.a.chatCtrl().State.PaletteNav.PaletteOpen ||
 		h.a.shell().Screensaver.Open ||
 		h.a.shell().Onboarding.Open ||
 		h.a.usage.Open ||
 		h.a.settings.Window.InWindowOpen ||
-		h.a.agent.sidebarSearch.ProjectFilterOpen
+		h.a.chatCtrl().State.SidebarSearch.ProjectFilterOpen
 	return paletteOpen, anyBlocking
 }
 
@@ -203,8 +204,8 @@ func (h *workspaceHost) OverlaysBlockingNavigation() bool {
 		h.a.shell().Screensaver.Open ||
 		h.a.usage.Open ||
 		h.a.settings.Window.InWindowOpen ||
-		h.a.agent.paletteNav.PaletteOpen ||
-		h.a.agent.sidebarSearch.ProjectFilterOpen ||
+		h.a.chatCtrl().State.PaletteNav.PaletteOpen ||
+		h.a.chatCtrl().State.SidebarSearch.ProjectFilterOpen ||
 		h.a.media().HasOpenModal()
 }
 
@@ -228,7 +229,7 @@ func (h *workspaceHost) SetGestureTrackpadState(x float32, t time.Time, ignored 
 }
 
 func (h *workspaceHost) SidebarListScrollY() float32 {
-	return h.a.agent.sidebarShelves.SidebarListScroll.Y
+	return h.a.chatCtrl().State.SidebarShelves.SidebarListScroll.Y
 }
 
 func (h *workspaceHost) ScrollSidebarListToTop(disableMotion bool) {
@@ -236,12 +237,12 @@ func (h *workspaceHost) ScrollSidebarListToTop(disableMotion bool) {
 	if !disableMotion {
 		anim = h.a.agentScrollGlideAnim()
 	}
-	h.a.agent.sidebarShelves.SidebarListScroll.ScrollTo(0, 0, anim)
+	h.a.chatCtrl().State.SidebarShelves.SidebarListScroll.ScrollTo(0, 0, anim)
 }
 
-func (h *workspaceHost) RecordWorkspaceNav() { h.a.recordWorkspaceNav() }
+func (h *workspaceHost) RecordWorkspaceNav() { h.a.chatCtrl().RecordWorkspaceNav() }
 func (h *workspaceHost) CanNavigateHistory(dir int) bool {
-	return h.a.canNavigateHistory(dir)
+	return h.a.chatCtrl().CanNavigateHistory(dir)
 }
 func (h *workspaceHost) HandleContentHistoryGesture(c *ui.Context, ev ui.InputEvent) bool {
 	return h.a.handleContentHistoryGestureWithContext(c, ev)
@@ -255,8 +256,8 @@ func (h *workspaceHost) TrackLayoutGuide(label string, handle *ui.Handle) {
 func (h *workspaceHost) SidebarGuideHandle() *ui.Handle {
 	return &h.a.shell().LayoutGuides.Sidebar
 }
-func (h *workspaceHost) SelectedProjectID() string      { return h.a.agent.sidebarSearch.SelectedProjectID }
-func (h *workspaceHost) SetProjectFilterOpen(open bool) { h.a.agent.sidebarSearch.ProjectFilterOpen = open }
+func (h *workspaceHost) SelectedProjectID() string      { return h.a.chatCtrl().State.SidebarSearch.SelectedProjectID }
+func (h *workspaceHost) SetProjectFilterOpen(open bool) { h.a.chatCtrl().State.SidebarSearch.ProjectFilterOpen = open }
 func (h *workspaceHost) AnySessionRunning() bool        { return h.a.sidebarUI().AnySessionRunning() }
 
 func (h *workspaceHost) RenderSidebarBody(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, topPad float32) {
@@ -268,23 +269,23 @@ func (h *workspaceHost) OpenQuickPalette(preferCommands bool) {
 }
 
 func (h *workspaceHost) ProjectPickerVal(blockID string) (val string, clearVal func()) {
-	pv := h.a.agent.panes[blockID]
-	if pv == nil || pv.projectPickerVal == "" {
+	pv := h.a.chatCtrl().State.Panes[blockID]
+	if pv == nil || pv.ProjectPickerVal == "" {
 		return "", nil
 	}
-	val = pv.projectPickerVal
+	val = pv.ProjectPickerVal
 	clearVal = func() {
-		pv.projectPickerVal = ""
+		pv.ProjectPickerVal = ""
 	}
 	return val, clearVal
 }
 
 func (h *workspaceHost) RenderProjectPickerPopover(c *ui.Context, anchor ui.Element, opts workspace.ProjectPickerPopoverOpts) {
-	pv := h.a.agent.ensurePaneView(opts.BlockID)
+	pv := h.a.chatCtrl().State.EnsurePaneView(opts.BlockID)
 	h.a.sidebarUI().RenderProjectPickerPopover(c, opts.Theme, opts.Pal, opts.Tones, opts.Tx, anchor, sidebarui.ProjectPickerProps{
 		KeyID:         "hdr-proj-sheet-" + opts.BlockID,
 		SheetTitle:    opts.Tx.PaletteSectionProjects(),
-		Selected:      &pv.projectPickerVal,
+		Selected:      &pv.ProjectPickerVal,
 		Open:          opts.Open,
 		CurrentProjID: opts.CurrentProjID,
 		AttachFrom:    ui.AnchorBottomStart,
@@ -297,7 +298,7 @@ func (h *workspaceHost) OpenSettingsCategory(cat string) { h.a.settingsCtrl().Op
 func (h *workspaceHost) ShortcutDisplayFor(id string) string {
 	return h.a.shortcutDisplayFor(id)
 }
-func (h *workspaceHost) TriggerShortcutNewSession() { h.a.triggerShortcutNewSession() }
+func (h *workspaceHost) TriggerShortcutNewSession() { h.a.chatCtrl().TriggerShortcutNewSession() }
 func (h *workspaceHost) ShowActionBlockedToast(title, reason string) {
 	h.a.shell().ActionBlockedToast(title, reason)
 }
@@ -312,89 +313,96 @@ func (h *workspaceHost) CallServerNode(ctx context.Context, serverID, method str
 }
 
 func (h *workspaceHost) FindProject(id string) (agentproto.Project, bool) {
-	return h.a.agentFindProject(id)
+	return h.a.chatCtrl().AgentFindProject(id)
 }
 func (h *workspaceHost) FindSession(id string) (agentproto.Session, bool) {
-	return h.a.agentFindSession(id)
+	return h.a.chatCtrl().AgentFindSession(id)
 }
-func (h *workspaceHost) DefaultProject() (agentproto.Project, bool) { return h.a.agentDefaultProject() }
+func (h *workspaceHost) DefaultProject() (agentproto.Project, bool) { return h.a.chatCtrl().AgentDefaultProject() }
 func (h *workspaceHost) PaneProject(blk *kit.UIBlock) (agentproto.Project, bool) {
-	return h.a.agentPaneProject(blk)
+	return h.a.chatCtrl().AgentPaneProject(blk)
 }
 func (h *workspaceHost) PaneTargetProjectID(blockID string) string {
-	if pv := h.a.agent.panes[blockID]; pv != nil {
-		return pv.targetProjectID
+	if pv := h.a.chatCtrl().State.Panes[blockID]; pv != nil {
+		return pv.TargetProjectID
 	}
 	return ""
 }
 func (h *workspaceHost) BlockWorkspaceServerID(blk *kit.UIBlock) string {
 	return h.a.blockWorkspaceServerID(blk)
 }
-func (h *workspaceHost) HasChatPane(blockID string) bool { return h.a.agent.panes[blockID] != nil }
+func (h *workspaceHost) HasChatPane(blockID string) bool { return h.a.chatCtrl().State.Panes[blockID] != nil }
 
 func (h *workspaceHost) ChatPaneDraftState(blockID string) (draft string, attachments []string, media []agentproto.MediaInput, skills []agentproto.SkillInput, mentions []agentproto.MentionInput, model, effort, sandbox string, creating bool) {
-	pv := h.a.agent.panes[blockID]
+	pv := h.a.chatCtrl().State.Panes[blockID]
 	if pv == nil {
 		return "", nil, nil, nil, nil, "", "", "", false
 	}
-	return pv.draft, pv.attachments, pv.media,
-		pv.selectedSkills, pv.mentions,
-		pv.pickerUI.modelOverride, pv.pickerUI.effortOverride, pv.pickerUI.sandboxOverride,
-		pv.creating.creatingSession
+	return pv.Draft, pv.Attachments, pv.Media,
+		pv.SelectedSkills, pv.Mentions,
+		pv.PickerUI.ModelOverride, pv.PickerUI.EffortOverride, pv.PickerUI.SandboxOverride,
+		pv.Creating.CreatingSession
 }
 
 func (h *workspaceHost) RestoreChatPaneDraftState(blockID string, snap workspace.ClosedSideChatDraftSnapshot) {
-	pv := h.a.agent.ensurePaneView(blockID)
-	pv.draft = snap.Draft
-	pv.attachments = append([]string(nil), snap.Attachments...)
-	pv.media = append([]agentproto.MediaInput(nil), snap.Media...)
-	pv.selectedSkills = append([]agentproto.SkillInput(nil), snap.SelectedSkills...)
-	pv.mentions = append([]agentproto.MentionInput(nil), snap.Mentions...)
-	pv.pickerUI.modelOverride = snap.ModelOverride
-	pv.pickerUI.effortOverride = snap.EffortOverride
-	pv.pickerUI.sandboxOverride = snap.SandboxOverride
+	pv := h.a.chatCtrl().State.EnsurePaneView(blockID)
+	pv.Draft = snap.Draft
+	pv.Attachments = append([]string(nil), snap.Attachments...)
+	pv.Media = append([]agentproto.MediaInput(nil), snap.Media...)
+	pv.SelectedSkills = append([]agentproto.SkillInput(nil), snap.SelectedSkills...)
+	pv.Mentions = append([]agentproto.MentionInput(nil), snap.Mentions...)
+	pv.PickerUI.ModelOverride = snap.ModelOverride
+	pv.PickerUI.EffortOverride = snap.EffortOverride
+	pv.PickerUI.SandboxOverride = snap.SandboxOverride
 }
 
 func (h *workspaceHost) ChatPaneUIState(blockID string) (composerFocused, wsPopoverOpen, tdBlocking, rpOverlayBlocking bool, creationPopoverOpen *bool) {
-	pv := h.a.agent.panes[blockID]
-	if pv == nil {
+	pv := h.a.chatCtrl().State.Panes[blockID]
+	td := h.a.paneTD(blockID, false)
+	if pv == nil && td == nil {
 		return false, false, false, false, nil
 	}
-	composerFocused = pv.compFocus.composerFocused
-	wsPopoverOpen = pv.wsGitA.WorkspacePopoverOpen
-	tdBlocking = pv.compFocus.composerFocused || pv.tdLayout.CommitDialogOpen || pv.tdMenusB.ScriptModalOpen || pv.anyTDMenuOpen()
-	rpOverlayBlocking = pv.pickerUI.modelPickerOpen || pv.wsGitA.WorkspacePopoverOpen ||
-		pv.tdLayout.CommitDialogOpen || pv.tdMenusB.ScriptModalOpen ||
-		pv.anyTDMenuOpen() || pv.triggerUI.composerTriggerKind != ""
-	creationPopoverOpen = &pv.reqDeck.creationPopoverOpen
+	if pv != nil {
+		composerFocused = pv.CompFocus.ComposerFocused
+		creationPopoverOpen = &pv.ReqDeck.CreationPopoverOpen
+	}
+	if td != nil {
+		wsPopoverOpen = td.wsGitA.WorkspacePopoverOpen
+		tdBlocking = composerFocused || td.tdLayout.CommitDialogOpen || td.tdMenusB.ScriptModalOpen || td.anyTDMenuOpen()
+		rpOverlayBlocking = (pv != nil && (pv.PickerUI.ModelPickerOpen || pv.TriggerUI.ComposerTriggerKind != "")) ||
+			td.wsGitA.WorkspacePopoverOpen || td.tdLayout.CommitDialogOpen || td.tdMenusB.ScriptModalOpen || td.anyTDMenuOpen()
+		return
+	}
+	tdBlocking = composerFocused
+	rpOverlayBlocking = pv != nil && (pv.PickerUI.ModelPickerOpen || pv.TriggerUI.ComposerTriggerKind != "")
 	return
 }
 
 func (h *workspaceHost) SessionTurnDiffNonEmpty(sessionID string) bool {
-	if sv := h.a.agent.sessions[sessionID]; sv != nil {
+	if sv := h.a.chatCtrl().State.Sessions[sessionID]; sv != nil {
 		return strings.TrimSpace(sv.TurnDiff) != ""
 	}
 	return false
 }
 
 func (h *workspaceHost) ResolvePaneTurnOptions(blk *kit.UIBlock) (model, effort, sandbox string) {
-	var pv *agentPaneView
+	var pv *chat.PaneView
 	if blk != nil {
-		pv = h.a.agent.panes[blk.ID]
+		pv = h.a.chatCtrl().State.Panes[blk.ID]
 	}
-	model, effort, sandbox, _ = h.a.agentResolvePaneTurnOptions(blk, pv)
+	model, effort, sandbox, _ = h.a.chatCtrl().AgentResolvePaneTurnOptions(blk, pv)
 	return model, effort, sandbox
 }
 
 func (h *workspaceHost) FocusChatComposer(blockID string) {
-	h.a.agent.ensurePaneView(blockID).compFocus.composerHandle.Focus()
+	h.a.chatCtrl().State.EnsurePaneView(blockID).CompFocus.ComposerHandle.Focus()
 }
 func (h *workspaceHost) BlurChatInputs(c *ui.Context) {
-	for _, pv := range h.a.agent.panes {
+	for _, pv := range h.a.chatCtrl().State.Panes {
 		if pv != nil {
-			pv.compFocus.composerFocusBind = false
-			pv.compFocus.composerFocused = false
-			pv.compFocus.composerHandle.CancelFocus(c)
+			pv.CompFocus.ComposerFocusBind = false
+			pv.CompFocus.ComposerFocused = false
+			pv.CompFocus.ComposerHandle.CancelFocus(c)
 		}
 	}
 }
@@ -402,37 +410,37 @@ func (h *workspaceHost) ParkAndSavePaneDraft(blk *kit.UIBlock) {
 	if blk == nil {
 		return
 	}
-	pv := h.a.agent.panes[blk.ID]
+	pv := h.a.chatCtrl().State.Panes[blk.ID]
 	if pv == nil {
 		return
 	}
 	if blk.SessionID != "" {
-		applyAgentPaneDraftToSession(h.a.agent.ensureSessionView(blk.SessionID), pv)
+		chat.ApplyAgentPaneDraftToSession(h.a.chatCtrl().State.EnsureSessionView(blk.SessionID), pv)
 	}
-	h.a.savePersistedPaneDraft(blk, pv, "")
+	h.a.chatCtrl().SavePersistedPaneDraft(blk, pv, "")
 }
 func (h *workspaceHost) SwitchBlockSession(blk *kit.UIBlock, sessionID string) {
-	h.a.switchBlockSession(blk, sessionID)
+	h.a.chatCtrl().SwitchBlockSession(blk, sessionID)
 }
 func (h *workspaceHost) ChatBlockForSessionInWindow(win *kit.WorkspaceWindow, sessionID string) *kit.UIBlock {
-	return h.a.chatBlockForSessionInWindow(win, sessionID)
+	return h.a.chatCtrl().ChatBlockForSessionInWindow(win, sessionID)
 }
 func (h *workspaceHost) PrimaryChatBlockInWindow(win *kit.WorkspaceWindow) *kit.UIBlock {
-	return h.a.primaryChatBlockInWindow(win)
+	return h.a.chatCtrl().PrimaryChatBlockInWindow(win)
 }
-func (h *workspaceHost) MarkVisibleActiveSessionRead()            { h.a.markVisibleActiveSessionRead() }
-func (h *workspaceHost) SyncAgentAttachments()                    { h.a.syncAgentAttachments() }
+func (h *workspaceHost) MarkVisibleActiveSessionRead()            { h.a.chatCtrl().MarkVisibleActiveSessionRead() }
+func (h *workspaceHost) SyncAgentAttachments()                    { h.a.chatCtrl().SyncAgentAttachments() }
 func (h *workspaceHost) DeletePaneBlock(blockID string)           { h.a.deletePaneBlock(blockID) }
-func (h *workspaceHost) OpenProjectPicker(blockID string)         { h.a.agentOpenProjectPicker(blockID) }
+func (h *workspaceHost) OpenProjectPicker(blockID string)         { h.a.chatCtrl().AgentOpenProjectPicker(blockID) }
 func (h *workspaceHost) OpenRemoteProjectPicker(sid, id string)   { h.a.openRemoteProjectPicker(sid, id) }
-func (h *workspaceHost) SelectProjectForPane(blockID, pid string) { h.a.agentSelectProjectForPane(blockID, pid) }
-func (h *workspaceHost) ForceRefreshSession(sessionID string)     { h.a.agentForceRefreshSession(sessionID) }
+func (h *workspaceHost) SelectProjectForPane(blockID, pid string) { h.a.chatCtrl().AgentSelectProjectForPane(blockID, pid) }
+func (h *workspaceHost) ForceRefreshSession(sessionID string)     { h.a.chatCtrl().AgentForceRefreshSession(sessionID) }
 func (h *workspaceHost) OpenTurnDiffPreview(blockID, sessionID string, tx locales.Messages) {
-	h.a.agentOpenTurnDiffPreview(blockID, sessionID, tx)
+	h.a.chatCtrl().AgentOpenTurnDiffPreview(blockID, sessionID, tx)
 }
 func (h *workspaceHost) SessionHasSwarmBoard(sessionID string) bool {
-	if sv := h.a.agent.sessions[sessionID]; sv != nil {
-		return sv.swarmBoard != nil && len(sv.swarmBoard.Members) > 0
+	if sv := h.a.chatCtrl().State.Sessions[sessionID]; sv != nil {
+		return sv.SwarmBoard != nil && len(sv.SwarmBoard.Members) > 0
 	}
 	return false
 }
@@ -443,7 +451,7 @@ func (h *workspaceHost) CloseSwarmBoardBlock(blk *kit.UIBlock)       { h.a.close
 func (h *workspaceHost) CloseOrchestratorPaneBlock(blk *kit.UIBlock) { h.a.closeOrchestratorPaneBlock(blk) }
 
 func (h *workspaceHost) RenderAgentChatBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, blk *kit.UIBlock, fadeContent bool, paneW float32) {
-	h.a.renderAgentChatBlock(c, t, p, m, blk, fadeContent, paneW)
+	h.a.chatCtrl().RenderAgentChatBlock(c, t, p, m, blk, fadeContent, paneW)
 }
 func (h *workspaceHost) RenderSwarmBoardBlock(c *ui.Context, t *ui.Theme, p kit.Palette, blk *kit.UIBlock, fadeContent bool) {
 	h.a.orchestrator().RenderSwarmBoardBlock(c, h.a.swarmBoardArgs(c, t, p, blk, fadeContent))

@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"image/png"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
@@ -25,15 +26,15 @@ func TestApprovalTextRenderCommandAndMiddleOmissionUI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	tt := newTester(t, a)
 	tt.SetSize(1100, 760)
 	tt.SetDark(true)
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
-	sv.Items = []*agentRenderItem{{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Run build"}}
+	sv.Items = []*chat.AgentRenderItem{{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Run build"}}
 	sv.PendingRequests = []agentproto.PendingRequest{{
 		ID:        "req-cmd-hidden",
 		SessionID: sess.ID,

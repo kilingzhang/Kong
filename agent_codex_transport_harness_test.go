@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -169,9 +170,9 @@ func (h *agentTestHarness) pump(a *app, tt *testpreview.Tester) []agentproto.Ses
 	for {
 		select {
 		case snap := <-h.idxCh:
-			a.applyAgentIndex(snap)
+			a.chatCtrl().ApplyAgentIndex(snap)
 		case ev := <-h.evtCh:
-			a.applyAgentSessionEvent(ev)
+			a.chatCtrl().ApplyAgentSessionEvent(ev)
 			seen = append(seen, ev)
 		default:
 			tt.Frame()
@@ -192,9 +193,9 @@ func (h *agentTestHarness) waitForEvent(t *testing.T, a *app, tt *testpreview.Te
 		}
 		select {
 		case snap := <-h.idxCh:
-			a.applyAgentIndex(snap)
+			a.chatCtrl().ApplyAgentIndex(snap)
 		case ev := <-h.evtCh:
-			a.applyAgentSessionEvent(ev)
+			a.chatCtrl().ApplyAgentSessionEvent(ev)
 			if ev.Type == evType {
 				h.pump(a, tt)
 				return
@@ -308,7 +309,7 @@ func TestAgentNewSessionHeroLayoutGitBranchSandboxAndAutoCreate(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(detachedDir, ".git", "HEAD"), []byte("abcdef1234567890abcdef1234567890abcdef12\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if b, ok := resolveGitBranchFromDisk(detachedDir); !ok || b != "abcdef1" {
+	if b, ok := chat.ResolveGitBranchFromDisk(detachedDir); !ok || b != "abcdef1" {
 		t.Fatalf("detached HEAD parse got (%q, %v), want (\"abcdef1\", true)", b, ok)
 	}
 	wtGitTarget := filepath.Join(t.TempDir(), "worktrees", "wt1")
@@ -322,10 +323,10 @@ func TestAgentNewSessionHeroLayoutGitBranchSandboxAndAutoCreate(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(wtDir, ".git"), []byte("gitdir: "+wtGitTarget+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if b, ok := resolveGitBranchFromDisk(wtDir); !ok || b != "fix/worktree" {
+	if b, ok := chat.ResolveGitBranchFromDisk(wtDir); !ok || b != "fix/worktree" {
 		t.Fatalf("worktree .git parse got (%q, %v), want (\"fix/worktree\", true)", b, ok)
 	}
-	if b, ok := resolveGitBranchFromDisk(plainDir); ok || b != "" {
+	if b, ok := chat.ResolveGitBranchFromDisk(plainDir); ok || b != "" {
 		t.Fatalf("plain dir git check got (%q, %v), want (\"\", false)", b, ok)
 	}
 
@@ -349,7 +350,7 @@ func TestAgentNewSessionHeroLayoutGitBranchSandboxAndAutoCreate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	tt.Frame()
 
 	if tt.HasText("Agent Session") || !tt.HasText("KR") || !tt.HasText("Kong-Repo") || !tt.HasText("New Session") {
@@ -386,10 +387,10 @@ func TestAgentNewSessionHeroLayoutGitBranchSandboxAndAutoCreate(t *testing.T) {
 	if rightID == leftID {
 		rightID = splitLeafIDs[0]
 	}
-	a.agentSelectProjectForPane(rightID, projPlain.ID)
+	a.chatCtrl().AgentSelectProjectForPane(rightID, projPlain.ID)
 	tt.Frame()
-	leftProj, leftOK := a.agentPaneProject(a.wsCtrl().EnsureLayout().Blocks[leftID])
-	rightProj, rightOK := a.agentPaneProject(a.wsCtrl().EnsureLayout().Blocks[rightID])
+	leftProj, leftOK := a.chatCtrl().AgentPaneProject(a.wsCtrl().EnsureLayout().Blocks[leftID])
+	rightProj, rightOK := a.chatCtrl().AgentPaneProject(a.wsCtrl().EnsureLayout().Blocks[rightID])
 	if !leftOK || !rightOK || leftProj.ID != projGit.ID || rightProj.ID != projPlain.ID {
 		t.Fatalf("expected independent split projects (%s vs %s), got left=%+v(%v) right=%+v(%v)", projGit.ID, projPlain.ID, leftProj, leftOK, rightProj, rightOK)
 	}
@@ -433,13 +434,13 @@ func TestAgentNewSessionHeroLayoutGitBranchSandboxAndAutoCreate(t *testing.T) {
 
 	// Switch back to Kong-Repo via bottom-left project strip while preserving draft.
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-	pv := a.agent.ensurePaneView(blkID)
-	pv.draft = "keep my draft"
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
+	pv.Draft = "keep my draft"
 	tt.Frame()
 	tt.ClickAt(plainTrigger.Bounds.X+plainTrigger.Bounds.W/2, plainTrigger.Bounds.Y+plainTrigger.Bounds.H/2)
 	tt.Frame()
 	chooseOption("Kong-Repo")
-	if _, hasKR := tt.AccessByRole(ui.RolePopUpButton, "Kong-Repo"); !hasKR || pv.draft != "keep my draft" || !tt.HasText(a.msg().WtModeLocal()) {
+	if _, hasKR := tt.AccessByRole(ui.RolePopUpButton, "Kong-Repo"); !hasKR || pv.Draft != "keep my draft" || !tt.HasText(a.msg().WtModeLocal()) {
 		t.Fatal("expected project switch to preserve draft and restore Kong-Repo selector & git metadata")
 	}
 
@@ -448,7 +449,7 @@ func TestAgentNewSessionHeroLayoutGitBranchSandboxAndAutoCreate(t *testing.T) {
 		t.Fatal("expected Full access shown in sandbox trigger")
 	}
 
-	pv.draft = ""
+	pv.Draft = ""
 	tt.Frame()
 	inputBounds, ok := tt.Find(a.msg().AgentComposerPlaceholder())
 	if !ok {
@@ -499,8 +500,8 @@ func TestAgentNewSessionHeroLayoutGitBranchSandboxAndAutoCreate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
-	a.bindActivePaneToSession(emptySess.ID)
+	a.chatCtrl().ApplyAgentIndex(snap)
+	a.chatCtrl().BindActivePaneToSession(emptySess.ID)
 	a.material = 1
 	a.prefs.Interface.Material = 1
 	a.setLanguage("zh-Hans")
@@ -526,8 +527,8 @@ func TestAgentNewSessionHeroLayoutGitBranchSandboxAndAutoCreate(t *testing.T) {
 	click(t, tt, fullAccess)
 	tt.Frame()
 	chooseOption("只读访问")
-	pv = a.agent.ensurePaneView(blkID)
-	pv.draft = "检查边界"
+	pv = a.chatCtrl().State.EnsurePaneView(blkID)
+	pv.Draft = "检查边界"
 	tt.Frame()
 	click(t, tt, "发送")
 	select {
@@ -553,8 +554,8 @@ func TestAgentNewSessionHeroLayoutGitBranchSandboxAndAutoCreate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
-	a.pruneStaleBlockSessions()
+	a.chatCtrl().ApplyAgentIndex(snap)
+	a.chatCtrl().PruneStaleBlockSessions()
 	a.setLanguage("en")
 	tt.Frame()
 	if tt.HasText("Agent Session") || !tt.HasText("Open a Project") {
@@ -648,8 +649,8 @@ func TestAgentFastModeUnsupportedModelUIAndMidSessionReset(t *testing.T) {
 	a.prefs.Interface.FastMode = true
 	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
-	a.agent.providerStat.DaemonLoaded = true
-	a.agent.providerStat.Daemon = agentproto.DaemonStatus{
+	a.chatCtrl().State.ProviderStat.DaemonLoaded = true
+	a.chatCtrl().State.ProviderStat.Daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/opt/homebrew/bin/codex",
 		Models: []agentproto.ModelOption{
@@ -678,7 +679,7 @@ func TestAgentFastModeUnsupportedModelUIAndMidSessionReset(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = proj
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
 	tt.SetDark(true)
@@ -686,8 +687,8 @@ func TestAgentFastModeUnsupportedModelUIAndMidSessionReset(t *testing.T) {
 	tt.Frame()
 
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-	pv := a.agent.ensurePaneView(blkID)
-	a.agentSetPaneFastMode(pv, true)
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
+	a.chatCtrl().AgentSetPaneFastMode(pv, true)
 	tt.Frame()
 
 	saveSnap := func(name string) {
@@ -737,8 +738,8 @@ func TestAgentFastModeUnsupportedModelUIAndMidSessionReset(t *testing.T) {
 	sendPrompt("check off reset")
 
 	// Re-enable FastMode=true, then switch to DeepSeek V4.1 Flash (ServiceTiers: [] -> unsupported).
-	a.agentSetPaneFastMode(pv, true)
-	pv.pickerUI.modelOverride = "auto/deepseek-v4.1-flash"
+	a.chatCtrl().AgentSetPaneFastMode(pv, true)
+	pv.PickerUI.ModelOverride = "auto/deepseek-v4.1-flash"
 	tt.Frame()
 
 	meBtn2, ok := tt.AccessByRole(ui.RoleButton, "DeepSeek V4.1 Flash · Medium")
@@ -788,7 +789,7 @@ func TestAgentFastModeUnsupportedModelUIAndMidSessionReset(t *testing.T) {
 
 	// Switching back to GPT-6.2-Sol automatically restores active Fast mode.
 	a.setLanguage("en")
-	pv.pickerUI.modelOverride = "gpt-6.2-sol"
+	pv.PickerUI.ModelOverride = "gpt-6.2-sol"
 	tt.Frame()
 	sendPrompt("check supported fast")
 

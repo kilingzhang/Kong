@@ -59,13 +59,13 @@ func TestErrorAndFeedbackTextSelection(t *testing.T) {
 
 	// 2. Agent daemon error banner is selectable & copyable.
 	daemonErr := "daemon RPC disconnected: EOF on /tmp/kongd.sock"
-	a.agent.providerStat.DaemonErr = daemonErr
+	a.chatCtrl().State.ProviderStat.DaemonErr = daemonErr
 	tt.Frame()
 	tt.Frame()
 	if got := selectAndCopy(tt, daemonErr, true); got != daemonErr {
 		t.Fatalf("expected daemon error banner copy=%q, got %q", daemonErr, got)
 	}
-	a.agent.providerStat.DaemonErr = ""
+	a.chatCtrl().State.ProviderStat.DaemonErr = ""
 	tt.Frame()
 
 	// 3. Settings floating error banner is selectable & copyable.

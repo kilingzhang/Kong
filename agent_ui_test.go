@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"kong/internal/cosmos"
 	"kong/internal/kongproto"
 	sidebarui "kong/internal/ui/chat/sidebar"
@@ -50,7 +51,7 @@ func TestAgentMultiSessionSplitPaneIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
 	a.executeShortcut("pane.split.right")
@@ -68,21 +69,21 @@ func TestAgentMultiSessionSplitPaneIsolation(t *testing.T) {
 	click(t, tt, "Session B")
 
 	// Emit a message event belonging exclusively to Session A.
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		SessionID: sessA.ID,
 		TurnID:    "t1",
 		ItemID:    "msg-a1",
 		Type:      "item_started",
 		Status:    "assistant",
 	})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		SessionID: sessA.ID,
 		TurnID:    "t1",
 		ItemID:    "msg-a1",
 		Type:      "agent_delta",
 		Delta:     "Hello from Alpha only",
 	})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		SessionID:  sessA.ID,
 		TurnID:     "t1",
 		ItemID:     "msg-a1",
@@ -101,7 +102,7 @@ func TestAgentMultiSessionSplitPaneIsolation(t *testing.T) {
 	if rMsg.X+rMsg.W > rightPane.X {
 		t.Fatalf("Session A message spilled into right pane: msg=%+v rightPane=%+v", rMsg, rightPane)
 	}
-	if len(a.agent.ensureSessionView(sessB.ID).Items) != 0 {
+	if len(a.chatCtrl().State.EnsureSessionView(sessB.ID).Items) != 0 {
 		t.Fatal("Session B view unexpectedly received items from Session A")
 	}
 }
@@ -134,10 +135,10 @@ func TestAgentComposerShiftEnterSendStopAndEscInterrupt(t *testing.T) {
 		t.Fatal(err)
 	}
 	sess, snap := harness.createSession(t, proj.ID, "Composer Session", "", "")
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	tt.Frame()
 
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
@@ -156,7 +157,7 @@ func TestAgentComposerShiftEnterSendStopAndEscInterrupt(t *testing.T) {
 		t.Fatalf("Shift+Enter triggered turn start (%d)", turnStarts)
 	}
 	mu.Unlock()
-	if got := a.agent.ensurePaneView(blkID).draft; !strings.Contains(got, "line1\nline2") {
+	if got := a.chatCtrl().State.EnsurePaneView(blkID).Draft; !strings.Contains(got, "line1\nline2") {
 		t.Fatalf("expected newline in draft after Shift+Enter, got %q", got)
 	}
 
@@ -170,7 +171,7 @@ func TestAgentComposerShiftEnterSendStopAndEscInterrupt(t *testing.T) {
 		t.Fatalf("Enter did not start turn, turnStarts=%d", turnStarts)
 	}
 	mu.Unlock()
-	if got := a.agent.ensurePaneView(blkID).draft; got != "" {
+	if got := a.chatCtrl().State.EnsurePaneView(blkID).Draft; got != "" {
 		t.Fatalf("expected cleared draft after send, got %q", got)
 	}
 	if !tt.HasText("Stop") {
@@ -223,10 +224,10 @@ func TestAgentThoughtRailToggleMarkdownRevealCopyAndLiveLocaleSwitch(t *testing.
 		t.Fatal(err)
 	}
 	sess, snap := harness.createSession(t, proj.ID, "Feature Talk", "", "")
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	tt.Frame()
 
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
@@ -260,7 +261,7 @@ func TestAgentThoughtRailToggleMarkdownRevealCopyAndLiveLocaleSwitch(t *testing.
 	}
 
 	// Preserve non-empty composer draft and chat timeline across live EN -> ZH switch.
-	a.agent.ensurePaneView(blkID).draft = "follow-up"
+	a.chatCtrl().State.EnsurePaneView(blkID).Draft = "follow-up"
 	a.setLanguage("zh-Hans")
 	tt.Frame()
 
@@ -272,7 +273,7 @@ func TestAgentThoughtRailToggleMarkdownRevealCopyAndLiveLocaleSwitch(t *testing.
 	if !tt.HasText("复制") || tt.HasText("已复制") {
 		t.Fatal("expected Copied badge to revert to localized Copy automatically via idle timer")
 	}
-	if a.agent.ensurePaneView(blkID).draft != "follow-up" {
+	if a.chatCtrl().State.EnsurePaneView(blkID).Draft != "follow-up" {
 		t.Fatal("language switch discarded composer draft")
 	}
 }
@@ -295,14 +296,14 @@ func TestAgentSidebarCollapseContextMenuRenameAndArchive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	tt.Frame()
 
 	// Working starts collapsed and its rows remain visible during the close animation.
-	a.setAgentSessionStatus(sess2.ID, "running", "")
+	a.chatCtrl().SetAgentSessionStatus(sess2.ID, "running", "")
 	tt.Frame()
 	if !tt.HasText(a.msg().SidebarWorkingShelf()) || tt.HasText("Sibling Talk") {
 		t.Fatal("expected Working header with the running session hidden by default")
@@ -330,7 +331,7 @@ func TestAgentSidebarCollapseContextMenuRenameAndArchive(t *testing.T) {
 	if !tt.HasText("Sibling Talk") {
 		t.Fatal("expected expanding Working shelf to restore running session")
 	}
-	a.setAgentSessionStatus(sess2.ID, "idle", "")
+	a.chatCtrl().SetAgentSessionStatus(sess2.ID, "idle", "")
 	tt.Frame()
 
 	rightClickSidebarSession := func(name string) {
@@ -463,8 +464,8 @@ func TestAgentRunningSessionHidesSettleAndArchiveAffordances(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().ApplyAgentIndex(snap)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	tt := newTester(t, a)
 	tt.Frame()
 
@@ -503,7 +504,7 @@ func TestAgentRunningSessionHidesSettleAndArchiveAffordances(t *testing.T) {
 	// While the turn is running the session offers no settle or archive
 	// interaction: no menu items. Session rows never carry an inline Settle
 	// chip; both actions live in the context menu.
-	a.setAgentSessionStatus(sess.ID, "running", "")
+	a.chatCtrl().SetAgentSessionStatus(sess.ID, "running", "")
 	tt.Frame()
 	if info, ok := hoverThenFindSettle(); ok {
 		t.Fatalf("running session must not show an inline Settle button, got %+v", info)
@@ -522,7 +523,7 @@ func TestAgentRunningSessionHidesSettleAndArchiveAffordances(t *testing.T) {
 	tt.Frame()
 
 	// Once the turn stops, the same affordances return (hover shows inline Settle and context menu lists Unread + Settle + Archive).
-	a.setAgentSessionStatus(sess.ID, "idle", "")
+	a.chatCtrl().SetAgentSessionStatus(sess.ID, "idle", "")
 	tt.Frame()
 	if _, ok := hoverThenFindSettle(); !ok {
 		t.Fatalf("idle session should show an inline Settle button on hover")
@@ -552,22 +553,22 @@ func TestAgentSettleActiveSessionReturnsPaneToNewSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(sessActive.ID)
+	a.chatCtrl().BindActivePaneToSession(sessActive.ID)
 	tt.Frame()
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: sessActive.ID, TurnID: "t1"})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "item_started", SessionID: sessActive.ID, TurnID: "t1", ItemID: "u1", Status: "user", Text: "hello"})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "item_completed", SessionID: sessActive.ID, TurnID: "t1", ItemID: "a1", Status: "assistant", Text: "hi there"})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_completed", SessionID: sessActive.ID, TurnID: "t1", Status: "completed"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: sessActive.ID, TurnID: "t1"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "item_started", SessionID: sessActive.ID, TurnID: "t1", ItemID: "u1", Status: "user", Text: "hello"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "item_completed", SessionID: sessActive.ID, TurnID: "t1", ItemID: "a1", Status: "assistant", Text: "hi there"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_completed", SessionID: sessActive.ID, TurnID: "t1", Status: "completed"})
 	tt.Frame()
 	if tt.HasText(a.msg().AgentEmptySessionReady()) {
 		t.Fatal("expected bound session to show its timeline, not the New Session hero")
 	}
 
 	// Settling a session that is not on screen keeps the open pane untouched.
-	a.agentToggleSessionSettled(sessBack.ID)
+	a.chatCtrl().AgentToggleSessionSettled(sessBack.ID)
 	tt.Frame()
 	blk := a.wsCtrl().EnsureLayout().Blocks[a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID]
 	if blk == nil || blk.SessionID != sessActive.ID {
@@ -587,7 +588,7 @@ func TestAgentSettleActiveSessionReturnsPaneToNewSession(t *testing.T) {
 	}
 	tt.Frame()
 
-	if sess, ok := a.agentFindSession(sessActive.ID); !ok || sess.SettledAt == nil {
+	if sess, ok := a.chatCtrl().AgentFindSession(sessActive.ID); !ok || sess.SettledAt == nil {
 		t.Fatalf("expected active session settled, got %+v ok=%v", sess, ok)
 	}
 	if blk.SessionID != "" {
@@ -596,7 +597,7 @@ func TestAgentSettleActiveSessionReturnsPaneToNewSession(t *testing.T) {
 	if !tt.HasText(a.msg().AgentEmptySessionReady()) {
 		t.Fatalf("expected content area back on New Session hero after settling, texts=%v", tt.Texts())
 	}
-	if proj2, ok := a.agentPaneProject(blk); !ok || proj2.ID != proj.ID {
+	if proj2, ok := a.chatCtrl().AgentPaneProject(blk); !ok || proj2.ID != proj.ID {
 		t.Fatalf("expected New Session pane to keep project %s, got %+v", proj.ID, proj2)
 	}
 }
@@ -642,10 +643,10 @@ func TestAgentModelAndEffortPopupsAndScrollLockJumpToLatest(t *testing.T) {
 		t.Fatal(err)
 	}
 	sess, snap := harness.createSession(t, proj.ID, "Model & Scroll", "", "")
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	tt.Frame()
 
 	// Default model has DefaultReasoningEffort "low"; unified Model · Effort trigger sits in the bottom-right strip.
@@ -680,7 +681,7 @@ func TestAgentModelAndEffortPopupsAndScrollLockJumpToLatest(t *testing.T) {
 
 	// Click "high" stop (index 2 out of 6: low, medium, high, xhigh, max, ultra).
 	highFrac := float32(2) / float32(len(effortOpts)-1)
-	highX := sliderInfo.Bounds.X + effortStopInset + (sliderInfo.Bounds.W-2*effortStopInset)*highFrac
+	highX := sliderInfo.Bounds.X + chat.EffortStopInset + (sliderInfo.Bounds.W-2*chat.EffortStopInset)*highFrac
 	tt.ClickAt(highX, sliderInfo.Bounds.Y+sliderInfo.Bounds.H/2)
 	tt.Advance(450 * time.Millisecond)
 	tt.Frame()
@@ -724,15 +725,15 @@ func TestAgentModelAndEffortPopupsAndScrollLockJumpToLatest(t *testing.T) {
 
 	// Scroll up inside the chat timeline -> pinnedBottom unlocks -> floating Jump pill appears.
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-	pv := a.agent.ensurePaneView(blkID)
-	if pv.scroll.MaxY <= 40 {
-		t.Fatalf("expected timeline overflow MaxY > 40, got %.1f", pv.scroll.MaxY)
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
+	if pv.Scroll.MaxY <= 40 {
+		t.Fatalf("expected timeline overflow MaxY > 40, got %.1f", pv.Scroll.MaxY)
 	}
 	tt.Scroll(560, 260, 0, -200)
 	tt.Frame()
 	tt.Advance(250 * time.Millisecond)
 	tt.Frame()
-	if pv.creating.pinnedBottom {
+	if pv.Creating.PinnedBottom {
 		t.Fatal("expected upward scroll to disengage pinnedBottom")
 	}
 	if !hasJumpLatest(tt, a) {
@@ -743,7 +744,7 @@ func TestAgentModelAndEffortPopupsAndScrollLockJumpToLatest(t *testing.T) {
 	tt.Frame()
 	tt.Advance(500 * time.Millisecond)
 	tt.Frame()
-	if !pv.creating.pinnedBottom {
+	if !pv.Creating.PinnedBottom {
 		t.Fatal("clicking '↓ Jump to latest' did not re-pin bottom")
 	}
 }
@@ -753,8 +754,8 @@ func TestAgentStatusBannersAndNarrowGeometry(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.setTestAgentService(h.svc)
-	a.agent.providerStat.DaemonLoaded = true
-	a.agent.providerStat.Daemon = agentproto.DaemonStatus{Running: false, CodexPath: ""}
+	a.chatCtrl().State.ProviderStat.DaemonLoaded = true
+	a.chatCtrl().State.ProviderStat.Daemon = agentproto.DaemonStatus{Running: false, CodexPath: ""}
 
 	proj, _, err := h.svc.AddProject("banner-proj", h.repoDir)
 	if err != nil {
@@ -764,11 +765,11 @@ func TestAgentStatusBannersAndNarrowGeometry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(sess.ID)
-	sv := a.agent.ensureSessionView(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Truncated = true
 	sv.TurnError = "rate limit reached"
 	tt.Frame()
@@ -780,8 +781,8 @@ func TestAgentStatusBannersAndNarrowGeometry(t *testing.T) {
 	}
 
 	// Switch to auth required state + narrow 720x480 geometry + live ZH switch.
-	a.agent.providerStat.Daemon.CodexPath = "/opt/homebrew/bin/codex"
-	a.agent.providerStat.Daemon.Account = agentproto.AccountStatus{RequiresOpenaiAuth: true, SignedIn: false}
+	a.chatCtrl().State.ProviderStat.Daemon.CodexPath = "/opt/homebrew/bin/codex"
+	a.chatCtrl().State.ProviderStat.Daemon.Account = agentproto.AccountStatus{RequiresOpenaiAuth: true, SignedIn: false}
 	tt.SetSize(720, 480)
 	a.setLanguage("zh-Hans")
 	tt.Frame()
@@ -811,11 +812,11 @@ func TestAgentSessionHydrateLoadingRetryAndFailureBanner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	a.winLifecycle.runtimeReady = true
-	for i := range a.agent.index.Sessions {
-		if a.agent.index.Sessions[i].ID == sess.ID {
-			a.agent.index.Sessions[i].SetActiveNativeThreadID("thr-hydrate-states")
+	for i := range a.chatCtrl().State.Index.Sessions {
+		if a.chatCtrl().State.Index.Sessions[i].ID == sess.ID {
+			a.chatCtrl().State.Index.Sessions[i].SetActiveNativeThreadID("thr-hydrate-states")
 		}
 	}
 
@@ -837,8 +838,8 @@ func TestAgentSessionHydrateLoadingRetryAndFailureBanner(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	a.bindActivePaneToSession(sess.ID)
-	sv := a.agent.ensureSessionView(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = false
 	sv.Hydration.Hydrating = true
 	tt.Frame()
@@ -900,22 +901,22 @@ func TestAgentHydrateFailureRetriesThenSurfacesBanner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
-	sv := a.agent.ensureSessionView(sess.ID)
-	a.agent.attached[sess.ID] = true
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
+	a.chatCtrl().State.Attached[sess.ID] = true
 	timeoutErr := errors.New("context deadline exceeded")
 
-	a.agentAttachFailed(sess.ID, true, timeoutErr)
+	a.chatCtrl().AgentAttachFailed(sess.ID, true, timeoutErr)
 	if sv.Hydration.HydrateAttempt != 1 || sv.Hydration.HydrateError || sv.TurnError != "" {
 		t.Fatalf("first failure should schedule a retry: attempt=%d hydrateError=%v turnError=%q", sv.Hydration.HydrateAttempt, sv.Hydration.HydrateError, sv.TurnError)
 	}
-	a.agentAttachFailed(sess.ID, true, timeoutErr)
+	a.chatCtrl().AgentAttachFailed(sess.ID, true, timeoutErr)
 	if sv.Hydration.HydrateAttempt != 2 || sv.Hydration.HydrateError || sv.TurnError != "" {
 		t.Fatalf("second failure should still retry: attempt=%d hydrateError=%v turnError=%q", sv.Hydration.HydrateAttempt, sv.Hydration.HydrateError, sv.TurnError)
 	}
-	a.agentAttachFailed(sess.ID, true, timeoutErr)
-	if sv.Hydration.HydrateAttempt != agentAttachMaxAttempts || !sv.Hydration.HydrateError || sv.Hydration.Hydrating {
+	a.chatCtrl().AgentAttachFailed(sess.ID, true, timeoutErr)
+	if sv.Hydration.HydrateAttempt != chat.AgentAttachMaxAttempts || !sv.Hydration.HydrateError || sv.Hydration.Hydrating {
 		t.Fatalf("last failure should surface the banner: attempt=%d hydrateError=%v hydrating=%v", sv.Hydration.HydrateAttempt, sv.Hydration.HydrateError, sv.Hydration.Hydrating)
 	}
 	if sv.TurnError != timeoutErr.Error() {
@@ -937,26 +938,26 @@ func TestAgentHydratedReattachFailureRetriesThenSurfacesRetryableBanner(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
-	a.agent.attached[sess.ID] = true
+	a.chatCtrl().State.Attached[sess.ID] = true
 
 	// Transient timeout on an already-hydrated session should retry instead of
 	// immediately surfacing a bare "context deadline exceeded" turn error.
-	a.agentAttachFailed(sess.ID, false, context.DeadlineExceeded)
-	if sv.Hydration.HydrateAttempt != 1 || sv.Hydration.HydrateError || sv.TurnError != "" || sv.Hydration.Hydrating || !a.agent.attached[sess.ID] {
+	a.chatCtrl().AgentAttachFailed(sess.ID, false, context.DeadlineExceeded)
+	if sv.Hydration.HydrateAttempt != 1 || sv.Hydration.HydrateError || sv.TurnError != "" || sv.Hydration.Hydrating || !a.chatCtrl().State.Attached[sess.ID] {
 		t.Fatalf("first re-attach failure should retry quietly: attempt=%d hydrateError=%v turnError=%q hydrating=%v attached=%v",
-			sv.Hydration.HydrateAttempt, sv.Hydration.HydrateError, sv.TurnError, sv.Hydration.Hydrating, a.agent.attached[sess.ID])
+			sv.Hydration.HydrateAttempt, sv.Hydration.HydrateError, sv.TurnError, sv.Hydration.Hydrating, a.chatCtrl().State.Attached[sess.ID])
 	}
-	a.agentAttachFailed(sess.ID, false, context.DeadlineExceeded)
-	if sv.Hydration.HydrateAttempt != 2 || sv.Hydration.HydrateError || sv.TurnError != "" || !a.agent.attached[sess.ID] {
+	a.chatCtrl().AgentAttachFailed(sess.ID, false, context.DeadlineExceeded)
+	if sv.Hydration.HydrateAttempt != 2 || sv.Hydration.HydrateError || sv.TurnError != "" || !a.chatCtrl().State.Attached[sess.ID] {
 		t.Fatalf("second re-attach failure should still retry: attempt=%d hydrateError=%v turnError=%q attached=%v",
-			sv.Hydration.HydrateAttempt, sv.Hydration.HydrateError, sv.TurnError, a.agent.attached[sess.ID])
+			sv.Hydration.HydrateAttempt, sv.Hydration.HydrateError, sv.TurnError, a.chatCtrl().State.Attached[sess.ID])
 	}
-	a.agentAttachFailed(sess.ID, false, context.DeadlineExceeded)
-	if sv.Hydration.HydrateAttempt != agentAttachMaxAttempts || !sv.Hydration.HydrateError || sv.Hydration.Hydrating {
+	a.chatCtrl().AgentAttachFailed(sess.ID, false, context.DeadlineExceeded)
+	if sv.Hydration.HydrateAttempt != chat.AgentAttachMaxAttempts || !sv.Hydration.HydrateError || sv.Hydration.Hydrating {
 		t.Fatalf("final re-attach failure should show retryable banner: attempt=%d hydrateError=%v hydrating=%v",
 			sv.Hydration.HydrateAttempt, sv.Hydration.HydrateError, sv.Hydration.Hydrating)
 	}
@@ -968,20 +969,20 @@ func TestAgentHydratedReattachFailureRetriesThenSurfacesRetryableBanner(t *testi
 	sv.Hydration.HydrateAttempt = 0
 	sv.Hydration.HydrateError = false
 	sv.TurnError = ""
-	a.agentAttachFailed(sess.ID, false, kongproto.NewAPIError(kongproto.ErrCodeNotFound, 404, "session not found"))
-	if !sv.Hydration.HydrateError || sv.Hydration.HydrateAttempt != agentAttachMaxAttempts {
+	a.chatCtrl().AgentAttachFailed(sess.ID, false, kongproto.NewAPIError(kongproto.ErrCodeNotFound, 404, "session not found"))
+	if !sv.Hydration.HydrateError || sv.Hydration.HydrateAttempt != chat.AgentAttachMaxAttempts {
 		t.Fatalf("permanent 404 should fail fast: attempt=%d hydrateError=%v", sv.Hydration.HydrateAttempt, sv.Hydration.HydrateError)
 	}
 
 	// Offline remote host clears attachment without polluting turnError; reconnect re-attaches.
 	remoteSessID := qualifyServerEntityID("host:remote-offline", "sess-remote-1")
-	rsv := a.agent.ensureSessionView(remoteSessID)
+	rsv := a.chatCtrl().State.EnsureSessionView(remoteSessID)
 	rsv.Hydration.Hydrated = true
-	a.agent.attached[remoteSessID] = true
-	a.agentAttachFailed(remoteSessID, false, context.DeadlineExceeded)
-	if a.agent.attached[remoteSessID] || rsv.TurnError != "" || rsv.Hydration.HydrateError {
+	a.chatCtrl().State.Attached[remoteSessID] = true
+	a.chatCtrl().AgentAttachFailed(remoteSessID, false, context.DeadlineExceeded)
+	if a.chatCtrl().State.Attached[remoteSessID] || rsv.TurnError != "" || rsv.Hydration.HydrateError {
 		t.Fatalf("offline remote attach failure should defer to host banner: attached=%v turnError=%q hydrateError=%v",
-			a.agent.attached[remoteSessID], rsv.TurnError, rsv.Hydration.HydrateError)
+			a.chatCtrl().State.Attached[remoteSessID], rsv.TurnError, rsv.Hydration.HydrateError)
 	}
 }
 
@@ -1016,13 +1017,13 @@ func TestAgentTurnErrorBannerShowsRetryForFailedTurnAndRestoredDraft(t *testing.
 		t.Fatal(err)
 	}
 	sess, snap := h.createSession(t, proj.ID, "Turn Error Retry", "", "")
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-	sv := a.agent.ensureSessionView(sess.ID)
-	pv := a.agent.ensurePaneView(blkID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
 
 	// 1. Failed turn with empty composer -> Retry button resumes with Continue prompt.
 	sv.Hydration.Hydrated = true
@@ -1061,15 +1062,15 @@ func TestAgentTurnErrorBannerShowsRetryForFailedTurnAndRestoredDraft(t *testing.
 	sv.Status = "error"
 	sv.ActiveTurnID = ""
 	sv.TurnError = "context deadline exceeded"
-	a.setAgentSessionStatus(sess.ID, "error", sv.TurnError)
-	pv.draft = "retry my restored prompt"
+	a.chatCtrl().SetAgentSessionStatus(sess.ID, "error", sv.TurnError)
+	pv.Draft = "retry my restored prompt"
 	tt.Frame()
 	if _, ok := tt.Find("Retry"); !ok {
 		t.Fatal("expected Retry button when composer has restored draft")
 	}
 	click(t, tt, "Retry")
-	if pv.draft != "" || sv.TurnError != "" {
-		t.Fatalf("expected Retry to submit draft and clear error: draft=%q turnError=%q", pv.draft, sv.TurnError)
+	if pv.Draft != "" || sv.TurnError != "" {
+		t.Fatalf("expected Retry to submit draft and clear error: draft=%q turnError=%q", pv.Draft, sv.TurnError)
 	}
 	var p2 string
 	select {
@@ -1097,11 +1098,11 @@ func TestAgentSystemNoticesCenteredBetweenDividers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(sess.ID)
-	sv := a.agent.ensureSessionView(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Truncated = true
 	sv.Interrupted = true
 	sv.Hydration.RetryNotice = "Reconnecting..."
@@ -1207,8 +1208,8 @@ func TestAgentRenderArtifacts(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Scheme = 2
 	a.setTestAgentService(h.svc)
-	a.agent.providerStat.DaemonLoaded = true
-	a.agent.providerStat.Daemon = agentproto.DaemonStatus{
+	a.chatCtrl().State.ProviderStat.DaemonLoaded = true
+	a.chatCtrl().State.ProviderStat.Daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/usr/local/bin/codex",
 		Account:   agentproto.AccountStatus{SignedIn: true},
@@ -1239,8 +1240,8 @@ func TestAgentRenderArtifacts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
-	a.agent.cosmosSeedOverride = 42
+	a.chatCtrl().ApplyAgentIndex(snap)
+	a.chatCtrl().State.CosmosSeedOverride = 42
 	a.material = 0
 	a.prefs.Interface.Material = 0
 	a.prefs.Interface.Scheme = 1
@@ -1260,7 +1261,7 @@ func TestAgentRenderArtifacts(t *testing.T) {
 	a.setLanguage("zh-Hans")
 	tt.SetSize(720, 480)
 	save(tt, "02c-new-session-zh-classic-narrow")
-	a.agent.cosmosSeedOverride = 0
+	a.chatCtrl().State.CosmosSeedOverride = 0
 
 	a.setLanguage("en")
 	a.material = 0
@@ -1272,30 +1273,30 @@ func TestAgentRenderArtifacts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	a.prefs.Interface.Scheme = 2
 	tt.SetDark(true)
-	a.bindActivePaneToSession(sess.ID)
-	sv := a.agent.ensureSessionView(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-	pv := a.agent.ensurePaneView(blkID)
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
 
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: sess.ID, TurnID: "t1"})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "item_started", SessionID: sess.ID, TurnID: "t1", ItemID: "u1", Status: "user", Text: "Inspect main.go and explain how the smart scroll-lock works."})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "item_started", SessionID: sess.ID, TurnID: "t1", ItemID: "r1", Status: "thought"})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "reasoning_summary_delta", SessionID: sess.ID, TurnID: "t1", ItemID: "r1", Delta: "Reading codex_ui.go scroll bounds and TrackScroll interaction"})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "item_started", SessionID: sess.ID, TurnID: "t1", ItemID: "a1", Status: "assistant"})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "agent_delta", SessionID: sess.ID, TurnID: "t1", ItemID: "a1", Delta: "Smart Scroll-Lock checks whether the viewport is pinned near the bottom edge:\n\n- Stays pinned during streaming while scrolling follows `MaxY`."})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: sess.ID, TurnID: "t1"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "item_started", SessionID: sess.ID, TurnID: "t1", ItemID: "u1", Status: "user", Text: "Inspect main.go and explain how the smart scroll-lock works."})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "item_started", SessionID: sess.ID, TurnID: "t1", ItemID: "r1", Status: "thought"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "reasoning_summary_delta", SessionID: sess.ID, TurnID: "t1", ItemID: "r1", Delta: "Reading codex_ui.go scroll bounds and TrackScroll interaction"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "item_started", SessionID: sess.ID, TurnID: "t1", ItemID: "a1", Status: "assistant"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "agent_delta", SessionID: sess.ID, TurnID: "t1", ItemID: "a1", Delta: "Smart Scroll-Lock checks whether the viewport is pinned near the bottom edge:\n\n- Stays pinned during streaming while scrolling follows `MaxY`."})
 	tt.Frame()
 	tt.Advance(350 * time.Millisecond)
 	save(tt, "03-streaming-live-dark")
 
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "item_completed", SessionID: sess.ID, TurnID: "t1", ItemID: "r1", Status: "thought", DurationMs: 2400, ThoughtSummary: "Reading codex_ui.go scroll bounds", ThoughtText: "Checked renderCodexChatBlock and verified pinnedBottom threshold at 28pt with re-pin at 12pt."})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "item_completed", SessionID: sess.ID, TurnID: "t1", ItemID: "r1", Status: "thought", DurationMs: 2400, ThoughtSummary: "Reading codex_ui.go scroll bounds", ThoughtText: "Checked renderCodexChatBlock and verified pinnedBottom threshold at 28pt with re-pin at 12pt."})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type: "item_completed", SessionID: sess.ID, TurnID: "t1", ItemID: "a1", Status: "assistant", DurationMs: 3200,
 		Text: "Smart Scroll-Lock tracks `pv.scroll.MaxY - pv.scroll.Y` inside `renderCodexChatBlock`:\n\n```go\nif pv.pinnedBottom && distFromBottom > 28 {\n    pv.pinnedBottom = false\n}\n```\n\n1. When you scroll up more than `28pt`, auto-follow unlocks.\n2. Clicking **↓ Jump to latest** smoothly glides back to the end.",
 	})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_completed", SessionID: sess.ID, TurnID: "t1", Status: "completed"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_completed", SessionID: sess.ID, TurnID: "t1", Status: "completed"})
 	tt.Advance(600 * time.Millisecond)
 	tt.Frame()
 	click(t, tt, "Thought for 2s")
@@ -1317,30 +1318,30 @@ func TestAgentRenderArtifacts(t *testing.T) {
 	for i := 1; i <= 36; i++ {
 		fmt.Fprintf(&longBuf, "%d. Verification row covering Markdown list spacing and scroll bounds.\n", i)
 	}
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: sess.ID, TurnID: "t2"})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "item_started", SessionID: sess.ID, TurnID: "t2", ItemID: "u2", Status: "user", Text: "Show a long numbered checklist so I can test scroll lock."})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "item_started", SessionID: sess.ID, TurnID: "t2", ItemID: "a2", Status: "assistant"})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "item_completed", SessionID: sess.ID, TurnID: "t2", ItemID: "a2", Status: "assistant", DurationMs: 1800, Text: longBuf.String()})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_completed", SessionID: sess.ID, TurnID: "t2", Status: "completed"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: sess.ID, TurnID: "t2"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "item_started", SessionID: sess.ID, TurnID: "t2", ItemID: "u2", Status: "user", Text: "Show a long numbered checklist so I can test scroll lock."})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "item_started", SessionID: sess.ID, TurnID: "t2", ItemID: "a2", Status: "assistant"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "item_completed", SessionID: sess.ID, TurnID: "t2", ItemID: "a2", Status: "assistant", DurationMs: 1800, Text: longBuf.String()})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_completed", SessionID: sess.ID, TurnID: "t2", Status: "completed"})
 	tt.Advance(600 * time.Millisecond)
 	tt.Frame()
 	tt.Scroll(560, 260, 0, -240)
 	tt.Frame()
 	tt.Advance(250 * time.Millisecond)
 	save(tt, "06-scroll-jump-to-latest-dark")
-	pv.creating.pinnedBottom = true
+	pv.Creating.PinnedBottom = true
 
 	// Split panes in Light Classic + zh-Hans with second active session.
 	sess2, snap, err := h.svc.CreateSession(proj.ID, "多窗口分屏对话", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	a.executeShortcut("pane.split.right")
 	tt.Frame()
-	a.bindActivePaneToSession(sess2.ID)
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "item_started", SessionID: sess2.ID, TurnID: "t3", ItemID: "u3", Status: "user", Text: "右侧分屏独立会话测试"})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "item_completed", SessionID: sess2.ID, TurnID: "t3", ItemID: "a3", Status: "assistant", DurationMs: 1100, Text: "左右分屏各自持有独立的流式状态、滚动位置与输入草稿。"})
+	a.chatCtrl().BindActivePaneToSession(sess2.ID)
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "item_started", SessionID: sess2.ID, TurnID: "t3", ItemID: "u3", Status: "user", Text: "右侧分屏独立会话测试"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "item_completed", SessionID: sess2.ID, TurnID: "t3", ItemID: "a3", Status: "assistant", DurationMs: 1100, Text: "左右分屏各自持有独立的流式状态、滚动位置与输入草稿。"})
 	a.prefs.Interface.Scheme = 1
 	a.material = 1
 	tt.SetDark(false)
@@ -1364,17 +1365,17 @@ func TestAgentRenderArtifacts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
-	a.bindActivePaneToSession(sess3.ID)
+	a.chatCtrl().ApplyAgentIndex(snap)
+	a.chatCtrl().BindActivePaneToSession(sess3.ID)
 	a.prefs.Interface.Scheme = 2
 	a.material = 0
 	tt.SetDark(true)
 	a.setLanguage("en")
 	tt.SetSize(1100, 760)
 	tt.Move(16, 16)
-	sv3 := a.agent.ensureSessionView(sess3.ID)
+	sv3 := a.chatCtrl().State.EnsureSessionView(sess3.ID)
 	exitZero := int32(0)
-	sv3.Items = []*agentRenderItem{
+	sv3.Items = []*chat.AgentRenderItem{
 		{
 			ID: "u4", TurnID: "t4", Kind: "user", Completed: true, Status: "completed",
 			Text: "Inspect codex_ui.go trace grouping and wire up the unified micro-trace rail.",
@@ -1425,21 +1426,21 @@ func TestAgentRenderArtifacts(t *testing.T) {
 	longCmd := "go test -v -count=1 -run TestVeryLongCommandTruncationBehaviorAcrossNarrowAndWideSplitLayouts ./internal/codexsvc/... ./internal/kongd/... -- --verbose=true --timeout=30s --extra-flag=codex-m1-polish"
 	sv3.Disclosures.ExpandedThoughts["t4"] = false
 	sv3.Items = append(sv3.Items,
-		&agentRenderItem{
+		&chat.AgentRenderItem{
 			ID: "u5", TurnID: "t5", Kind: "user", Completed: true, Status: "completed",
 			Text: "Verify Markdown rendering inside trace rail and long command overflow clamping.",
 		},
-		&agentRenderItem{
+		&chat.AgentRenderItem{
 			ID: "c5", TurnID: "t5", Kind: "assistant", Phase: "commentary", Completed: true, Status: "completed", DurationMs: 900,
 			Text: "**Setting temporary cache**\n\n1. Inspect `trace-step-toggle` width bounds\n2. Verify `$ cmd` divider and clean Markdown",
 		},
-		&agentRenderItem{
+		&chat.AgentRenderItem{
 			ID: "cmd5", TurnID: "t5", Kind: "command", Completed: true, Status: "failed", DurationMs: 1800,
 			ExitCode: &exitTwo,
 			Command:  longCmd,
 			Output:   "--- FAIL: TestVeryLongCommandTruncationBehavior\n    overflow_test.go:42: clamped cleanly inside 700pt column",
 		},
-		&agentRenderItem{
+		&chat.AgentRenderItem{
 			ID: "a5", TurnID: "t5", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", DurationMs: 2700,
 			Text: "Markdown inside trace rails and long command headers now stay strictly inside the column.",
 		},
@@ -1488,8 +1489,8 @@ func TestAgentAnimationsMotionModesAndIdleTimers(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.motion = int(kit.MotionSnappy)
 	a.setTestAgentService(h.svc)
-	a.agent.providerStat.DaemonLoaded = true
-	a.agent.providerStat.Daemon = agentproto.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
+	a.chatCtrl().State.ProviderStat.DaemonLoaded = true
+	a.chatCtrl().State.ProviderStat.Daemon = agentproto.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
 
 	proj, _, err := h.svc.AddProject("anim-proj", h.repoDir)
 	if err != nil {
@@ -1499,19 +1500,19 @@ func TestAgentAnimationsMotionModesAndIdleTimers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	tt.Frame()
 
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-	pv := a.agent.ensurePaneView(blkID)
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
 
 	// 1. Live thinking spinner schedules idle frames while running and stops once completed.
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: sess.ID, TurnID: "tm1"})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "item_started", SessionID: sess.ID, TurnID: "tm1", ItemID: "u1", Status: "user", Text: "Check animations"})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "item_started", SessionID: sess.ID, TurnID: "tm1", ItemID: "r1", Status: "thought"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: sess.ID, TurnID: "tm1"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "item_started", SessionID: sess.ID, TurnID: "tm1", ItemID: "u1", Status: "user", Text: "Check animations"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "item_started", SessionID: sess.ID, TurnID: "tm1", ItemID: "r1", Status: "thought"})
 	tt.Frame()
 	if !tt.HasText("Working") {
 		t.Fatal("expected live working indicator")
@@ -1519,10 +1520,10 @@ func TestAgentAnimationsMotionModesAndIdleTimers(t *testing.T) {
 	tt.Advance(190 * time.Millisecond)
 	tt.Frame()
 
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "item_completed", SessionID: sess.ID, TurnID: "tm1", ItemID: "r1", Status: "thought", DurationMs: 2100, ThoughtSummary: "Plan", ThoughtText: "Verified disclosure animation steps across frames cleanly."})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "item_started", SessionID: sess.ID, TurnID: "tm1", ItemID: "a1", Status: "assistant"})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "item_completed", SessionID: sess.ID, TurnID: "tm1", ItemID: "a1", Status: "assistant", DurationMs: 1200, Text: "Reply body marker."})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_completed", SessionID: sess.ID, TurnID: "tm1", Status: "completed"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "item_completed", SessionID: sess.ID, TurnID: "tm1", ItemID: "r1", Status: "thought", DurationMs: 2100, ThoughtSummary: "Plan", ThoughtText: "Verified disclosure animation steps across frames cleanly."})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "item_started", SessionID: sess.ID, TurnID: "tm1", ItemID: "a1", Status: "assistant"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "item_completed", SessionID: sess.ID, TurnID: "tm1", ItemID: "a1", Status: "assistant", DurationMs: 1200, Text: "Reply body marker."})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_completed", SessionID: sess.ID, TurnID: "tm1", Status: "completed"})
 	tt.Advance(600 * time.Millisecond)
 	tt.Frame()
 
@@ -1595,10 +1596,10 @@ func TestAgentAnimationsMotionModesAndIdleTimers(t *testing.T) {
 	for i := 1; i <= 40; i++ {
 		fmt.Fprintf(&list, "%d. Animated scroll verification line item.\n", i)
 	}
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: sess.ID, TurnID: "tm2"})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "item_started", SessionID: sess.ID, TurnID: "tm2", ItemID: "a2", Status: "assistant"})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "item_completed", SessionID: sess.ID, TurnID: "tm2", ItemID: "a2", Status: "assistant", DurationMs: 900, Text: list.String()})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_completed", SessionID: sess.ID, TurnID: "tm2", Status: "completed"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: sess.ID, TurnID: "tm2"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "item_started", SessionID: sess.ID, TurnID: "tm2", ItemID: "a2", Status: "assistant"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "item_completed", SessionID: sess.ID, TurnID: "tm2", ItemID: "a2", Status: "assistant", DurationMs: 900, Text: list.String()})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_completed", SessionID: sess.ID, TurnID: "tm2", Status: "completed"})
 	tt.Advance(600 * time.Millisecond)
 	tt.Frame()
 
@@ -1608,13 +1609,13 @@ func TestAgentAnimationsMotionModesAndIdleTimers(t *testing.T) {
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
 	}
-	if pv.creating.pinnedBottom || pv.scroll.MaxY-pv.scroll.Y < 40 || !hasJumpLatest(tt, a) {
-		t.Fatalf("expected incremental Wheel to escape bottom lock and show Jump pill (pinned=%v dist=%.1f)", pv.creating.pinnedBottom, pv.scroll.MaxY-pv.scroll.Y)
+	if pv.Creating.PinnedBottom || pv.Scroll.MaxY-pv.Scroll.Y < 40 || !hasJumpLatest(tt, a) {
+		t.Fatalf("expected incremental Wheel to escape bottom lock and show Jump pill (pinned=%v dist=%.1f)", pv.Creating.PinnedBottom, pv.Scroll.MaxY-pv.Scroll.Y)
 	}
 	click(t, tt, a.msg().AgentJumpToLatest())
 	tt.Advance(600 * time.Millisecond)
 	tt.Frame()
-	if !pv.creating.pinnedBottom || pv.scroll.Scrolling() {
+	if !pv.Creating.PinnedBottom || pv.Scroll.Scrolling() {
 		t.Fatal("expected Wheel-unlocked Jump to latest glide to finish pinned at bottom")
 	}
 
@@ -1622,18 +1623,18 @@ func TestAgentAnimationsMotionModesAndIdleTimers(t *testing.T) {
 	tt.Frame()
 	tt.Advance(250 * time.Millisecond)
 	tt.Frame()
-	if pv.creating.pinnedBottom || !hasJumpLatest(tt, a) {
+	if pv.Creating.PinnedBottom || !hasJumpLatest(tt, a) {
 		t.Fatal("expected Jump to latest pill after scrolling up")
 	}
 	click(t, tt, a.msg().AgentJumpToLatest())
 	tt.Advance(50 * time.Millisecond)
 	tt.Frame()
-	if !pv.scroll.Scrolling() {
+	if !pv.Scroll.Scrolling() {
 		t.Fatal("expected smooth scroll glide to remain active mid-flight at 50ms")
 	}
 	tt.Advance(500 * time.Millisecond)
 	tt.Frame()
-	if !pv.creating.pinnedBottom || pv.scroll.Scrolling() {
+	if !pv.Creating.PinnedBottom || pv.Scroll.Scrolling() {
 		t.Fatal("expected smooth scroll glide to finish pinned at bottom")
 	}
 
@@ -1641,14 +1642,14 @@ func TestAgentAnimationsMotionModesAndIdleTimers(t *testing.T) {
 	tt.Scroll(560, 260, 0, -240)
 	tt.Frame()
 	click(t, tt, a.msg().AgentJumpToLatest())
-	if pv.scroll.Scrolling() || !pv.creating.pinnedBottom {
+	if pv.Scroll.Scrolling() || !pv.Creating.PinnedBottom {
 		t.Fatal("expected MotionOff Jump to latest to snap instantly without glide")
 	}
 
 	// 5. Animation Style: Off renders streaming Markdown deltas at once with no reveal delay.
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: sess.ID, TurnID: "tm3"})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "item_started", SessionID: sess.ID, TurnID: "tm3", ItemID: "a3", Status: "assistant"})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "agent_delta", SessionID: sess.ID, TurnID: "tm3", ItemID: "a3", Delta: "Immediate reveal line"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: sess.ID, TurnID: "tm3"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "item_started", SessionID: sess.ID, TurnID: "tm3", ItemID: "a3", Status: "assistant"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "agent_delta", SessionID: sess.ID, TurnID: "tm3", ItemID: "a3", Delta: "Immediate reveal line"})
 	tt.Frame()
 	if !tt.HasText("Immediate reveal line") {
 		t.Fatal("expected MotionOff stream delta to reveal immediately in 1 frame")
@@ -1661,8 +1662,8 @@ func TestAgentSidebarProjectSessionsCapsuleStyleAndNoTopDuplicate(t *testing.T) 
 	a.prefs.Interface.Language = "zh-Hans"
 	a.prefs.Interface.Scheme = 1
 	a.setTestAgentService(h.svc)
-	a.agent.providerStat.DaemonLoaded = true
-	a.agent.providerStat.Daemon = agentproto.DaemonStatus{
+	a.chatCtrl().State.ProviderStat.DaemonLoaded = true
+	a.chatCtrl().State.ProviderStat.Daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/usr/local/bin/codex",
 		Account:   agentproto.AccountStatus{SignedIn: true},
@@ -1697,11 +1698,11 @@ func TestAgentSidebarProjectSessionsCapsuleStyleAndNoTopDuplicate(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
 	tt.SetDark(false)
-	a.bindActivePaneToSession(s1.ID)
+	a.chatCtrl().BindActivePaneToSession(s1.ID)
 	tt.Frame()
 
 	sidebarW := kit.Metrics(false).SidebarWidth
@@ -1822,59 +1823,59 @@ func TestAgentSidebarProjectSessionsCapsuleStyleAndNoTopDuplicate(t *testing.T) 
 	for _, tabColor := range []string{"When active", "Always", "Never"} {
 		a.prefs.Interface.TabColor = tabColor
 		for _, status := range []string{"idle", "running", "error"} {
-			a.setAgentSessionStatus(s1.ID, status, "")
-			a.setAgentSessionStatus(s2.ID, status, "")
+			a.chatCtrl().SetAgentSessionStatus(s1.ID, status, "")
+			a.chatCtrl().SetAgentSessionStatus(s2.ID, status, "")
 			tt.Frame()
 		}
 	}
-	a.setAgentSessionStatus(s1.ID, "idle", "")
-	a.setAgentSessionStatus(s2.ID, "idle", "")
+	a.chatCtrl().SetAgentSessionStatus(s1.ID, "idle", "")
+	a.chatCtrl().SetAgentSessionStatus(s2.ID, "idle", "")
 	a.prefs.Interface.TabColor = "When active"
 	tt.Frame()
 
 	// 3. Per-session draft, modelOverride, effortOverride, and scroll isolation across clicks.
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-	pv := a.agent.ensurePaneView(blkID)
-	pv.draft = "draft-for-s1"
-	pv.pickerUI.modelOverride = "gpt-5.4"
-	pv.pickerUI.effortOverride = "high"
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
+	pv.Draft = "draft-for-s1"
+	pv.PickerUI.ModelOverride = "gpt-5.4"
+	pv.PickerUI.EffortOverride = "high"
 
 	var longBuf strings.Builder
 	for i := 1; i <= 40; i++ {
 		fmt.Fprintf(&longBuf, "%d. Long timeline entry for scroll isolation check.\n", i)
 	}
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: s1.ID, TurnID: "ts1"})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "item_completed", SessionID: s1.ID, TurnID: "ts1", ItemID: "as1", Status: "assistant", DurationMs: 500, Text: longBuf.String()})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_completed", SessionID: s1.ID, TurnID: "ts1", Status: "completed"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: s1.ID, TurnID: "ts1"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "item_completed", SessionID: s1.ID, TurnID: "ts1", ItemID: "as1", Status: "assistant", DurationMs: 500, Text: longBuf.String()})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_completed", SessionID: s1.ID, TurnID: "ts1", Status: "completed"})
 	tt.Advance(600 * time.Millisecond)
 	tt.Frame()
 	tt.Scroll(560, 260, 0, -180)
 	tt.Frame()
-	savedY := pv.scroll.Y
-	savedPinned := pv.creating.pinnedBottom
+	savedY := pv.Scroll.Y
+	savedPinned := pv.Creating.PinnedBottom
 	if savedPinned {
 		t.Fatal("expected s1 upward scroll to unpin bottom before switching")
 	}
 
 	click(t, tt, "跟进改动")
-	if pv.draft != "" || pv.pickerUI.modelOverride != "" || pv.pickerUI.effortOverride != "" {
-		t.Fatalf("switching to s2 leaked s1 composer state: draft=%q model=%q effort=%q", pv.draft, pv.pickerUI.modelOverride, pv.pickerUI.effortOverride)
+	if pv.Draft != "" || pv.PickerUI.ModelOverride != "" || pv.PickerUI.EffortOverride != "" {
+		t.Fatalf("switching to s2 leaked s1 composer state: draft=%q model=%q effort=%q", pv.Draft, pv.PickerUI.ModelOverride, pv.PickerUI.EffortOverride)
 	}
-	pv.draft = "draft-for-s2"
-	pv.pickerUI.modelOverride = "gpt-6.1-sol"
-	pv.pickerUI.effortOverride = "low"
+	pv.Draft = "draft-for-s2"
+	pv.PickerUI.ModelOverride = "gpt-6.1-sol"
+	pv.PickerUI.EffortOverride = "low"
 
 	click(t, tt, "理解下当前项目")
-	if pv.draft != "draft-for-s1" || pv.pickerUI.modelOverride != "gpt-5.4" || pv.pickerUI.effortOverride != "high" {
-		t.Fatalf("did not restore s1 composer state: draft=%q model=%q effort=%q", pv.draft, pv.pickerUI.modelOverride, pv.pickerUI.effortOverride)
+	if pv.Draft != "draft-for-s1" || pv.PickerUI.ModelOverride != "gpt-5.4" || pv.PickerUI.EffortOverride != "high" {
+		t.Fatalf("did not restore s1 composer state: draft=%q model=%q effort=%q", pv.Draft, pv.PickerUI.ModelOverride, pv.PickerUI.EffortOverride)
 	}
-	if pv.creating.pinnedBottom != savedPinned || pv.scroll.Y != savedY {
-		t.Fatalf("did not restore s1 scroll state: got (pinned=%v, y=%.1f), want (pinned=%v, y=%.1f)", pv.creating.pinnedBottom, pv.scroll.Y, savedPinned, savedY)
+	if pv.Creating.PinnedBottom != savedPinned || pv.Scroll.Y != savedY {
+		t.Fatalf("did not restore s1 scroll state: got (pinned=%v, y=%.1f), want (pinned=%v, y=%.1f)", pv.Creating.PinnedBottom, pv.Scroll.Y, savedPinned, savedY)
 	}
 
 	click(t, tt, "跟进改动")
-	if pv.draft != "draft-for-s2" || pv.pickerUI.modelOverride != "gpt-6.1-sol" || pv.pickerUI.effortOverride != "low" {
-		t.Fatalf("did not restore s2 composer state: draft=%q model=%q effort=%q", pv.draft, pv.pickerUI.modelOverride, pv.pickerUI.effortOverride)
+	if pv.Draft != "draft-for-s2" || pv.PickerUI.ModelOverride != "gpt-6.1-sol" || pv.PickerUI.EffortOverride != "low" {
+		t.Fatalf("did not restore s2 composer state: draft=%q model=%q effort=%q", pv.Draft, pv.PickerUI.ModelOverride, pv.PickerUI.EffortOverride)
 	}
 
 	// 4. Split-pane click-to-focus: bind left=s1, right=s2, then click s1 in sidebar -> focuses left without overwriting right.
@@ -1932,8 +1933,8 @@ func TestAgentSidebarProjectSessionsCapsuleStyleAndNoTopDuplicate(t *testing.T) 
 	tt.Frame()
 
 	// 5. Working shelf disclosure collapse/expand across Snappy, Natural, MotionOff, and ReduceMotion.
-	a.setAgentSessionStatus(s2.ID, "running", "")
-	a.agent.sidebarShelves.WorkingExpanded = true
+	a.chatCtrl().SetAgentSessionStatus(s2.ID, "running", "")
+	a.chatCtrl().State.SidebarShelves.WorkingExpanded = true
 	tt.Frame()
 	hasSidebarSession := func(name string) bool {
 		for _, info := range tt.AccessAll() {
@@ -2018,11 +2019,11 @@ func TestAgentTurnMicroTraceCommentaryToolsDiffAndLocaleSwitch(t *testing.T) {
 		t.Fatal(err)
 	}
 	sess, snap := h.createSession(t, proj.ID, "M1 Trace Session", "", "")
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
 	tt.SetSize(1160, 960)
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	tt.Frame()
 
 	// Submit user prompt via composer input just like real user interaction.
@@ -2285,7 +2286,7 @@ func TestAgentTurnMicroTraceCommentaryToolsDiffAndLocaleSwitch(t *testing.T) {
 }
 
 func TestAgentPolishEdgeCasesMarkdownOverflowContextMenuAndNarrowBar(t *testing.T) {
-	if got := firstSingleLine("  grep -rn \"*.go\" # comment\nnext"); got != "grep -rn \"*.go\" # comment" {
+	if got := chat.FirstSingleLine("  grep -rn \"*.go\" # comment\nnext"); got != "grep -rn \"*.go\" # comment" {
 		t.Fatalf("firstSingleLine altered literal tokens: got %q", got)
 	}
 
@@ -2305,8 +2306,8 @@ func TestAgentPolishEdgeCasesMarkdownOverflowContextMenuAndNarrowBar(t *testing.
 	a.prefs.Interface.Scheme = 2
 	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
-	a.agent.providerStat.DaemonLoaded = true
-	a.agent.providerStat.Daemon = agentproto.DaemonStatus{
+	a.chatCtrl().State.ProviderStat.DaemonLoaded = true
+	a.chatCtrl().State.ProviderStat.Daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/usr/local/bin/codex",
 		Account:   agentproto.AccountStatus{SignedIn: true},
@@ -2320,22 +2321,22 @@ func TestAgentPolishEdgeCasesMarkdownOverflowContextMenuAndNarrowBar(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().ApplyAgentIndex(snap)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 
 	tt := newTester(t, a)
 	tt.SetSize(1100, 760)
 	tt.Frame()
 
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-	pv := a.agent.ensurePaneView(blkID)
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
 
 	// 1. Live running Markdown commentary strips ** in collapsed subtitle and renders Markdown cleanly when expanded.
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: sess.ID, TurnID: "tp1"})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "item_started", SessionID: sess.ID, TurnID: "tp1", ItemID: "u1", Status: "user", Text: "Run a polish check."})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "item_started", SessionID: sess.ID, TurnID: "tp1", ItemID: "c1", Status: "assistant", Phase: "commentary"})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "item_completed", SessionID: sess.ID, TurnID: "tp1", ItemID: "c1", Status: "assistant", Phase: "commentary", Text: "**Bold step**\nDetails inside trace"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: sess.ID, TurnID: "tp1"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "item_started", SessionID: sess.ID, TurnID: "tp1", ItemID: "u1", Status: "user", Text: "Run a polish check."})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "item_started", SessionID: sess.ID, TurnID: "tp1", ItemID: "c1", Status: "assistant", Phase: "commentary"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "item_completed", SessionID: sess.ID, TurnID: "tp1", ItemID: "c1", Status: "assistant", Phase: "commentary", Text: "**Bold step**\nDetails inside trace"})
 	tt.Frame()
 
 	if !hasAccessContaining(tt, "Bold step") || tt.HasText("**Bold step**") {
@@ -2348,7 +2349,7 @@ func TestAgentPolishEdgeCasesMarkdownOverflowContextMenuAndNarrowBar(t *testing.
 	// 2. Settled turn with 240-char command (exit 2), Edited main.go at line 12, and bare duration suppression.
 	exitTwo := int32(2)
 	longCmd := "go test -run TestVeryLongName " + strings.Repeat("arg-", 52) + "tail"
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u1", TurnID: "tp1", Kind: "user", Completed: true, Status: "completed", Text: "Run a polish check."},
 		{ID: "r1", TurnID: "tp1", Kind: "thought", Completed: true, Status: "completed", DurationMs: 1900, ThoughtSummary: "**Bold step**", ThoughtText: "Details inside trace"},
 		{ID: "cmd-long", TurnID: "tp1", Kind: "command", Completed: true, Status: "failed", DurationMs: 500, ExitCode: &exitTwo, Command: longCmd, Output: "FAIL detail line 1\nFAIL detail line 2"},
@@ -2362,7 +2363,7 @@ func TestAgentPolishEdgeCasesMarkdownOverflowContextMenuAndNarrowBar(t *testing.
 		}}},
 		{ID: "a1", TurnID: "tp1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", DurationMs: 2400, Text: "Completed verification."},
 	}
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_completed", SessionID: sess.ID, TurnID: "tp1", Status: "completed"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_completed", SessionID: sess.ID, TurnID: "tp1", Status: "completed"})
 	sv.Disclosures.TurnDurationMs["tp1"] = 3000
 	sv.ActiveTurnID = ""
 	sv.ContentSeq++
@@ -2501,15 +2502,15 @@ func TestAgentPolishEdgeCasesMarkdownOverflowContextMenuAndNarrowBar(t *testing.
 		fmt.Fprintf(&longAnswer, "%d. Scrollable summary line for jump-pill centering verification.\n", i)
 	}
 	sv.Items = append(sv.Items,
-		&agentRenderItem{ID: "u2", TurnID: "tp2", Kind: "user", Completed: true, Status: "completed", Text: "Show scrollable output."},
-		&agentRenderItem{ID: "a2", TurnID: "tp2", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", DurationMs: 1100, Text: longAnswer.String()},
+		&chat.AgentRenderItem{ID: "u2", TurnID: "tp2", Kind: "user", Completed: true, Status: "completed", Text: "Show scrollable output."},
+		&chat.AgentRenderItem{ID: "a2", TurnID: "tp2", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", DurationMs: 1100, Text: longAnswer.String()},
 	)
 	sv.ContentSeq++
 	tt.Frame()
 
 	tt.Scroll(560, 260, 0, -240)
 	tt.Frame()
-	if pv.creating.pinnedBottom {
+	if pv.Creating.PinnedBottom {
 		t.Fatal("expected scrolling up to unpin timeline")
 	}
 	jpBtn, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentJumpToLatest())
@@ -2542,8 +2543,8 @@ func TestAgentDisclosuresExpandDownwardKeepingOriginFixed(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.motion = int(kit.MotionSnappy)
 	a.setTestAgentService(h.svc)
-	a.agent.providerStat.DaemonLoaded = true
-	a.agent.providerStat.Daemon = agentproto.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
+	a.chatCtrl().State.ProviderStat.DaemonLoaded = true
+	a.chatCtrl().State.ProviderStat.Daemon = agentproto.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
 
 	proj, _, err := h.svc.AddProject("proj-alpha", h.repoDir)
 	if err != nil {
@@ -2558,11 +2559,11 @@ func TestAgentDisclosuresExpandDownwardKeepingOriginFixed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(sess.ID)
-	sv := a.agent.ensureSessionView(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
 
 	var hist strings.Builder
@@ -2570,7 +2571,7 @@ func TestAgentDisclosuresExpandDownwardKeepingOriginFixed(t *testing.T) {
 	for i := 1; i <= 26; i++ {
 		fmt.Fprintf(&hist, "%d. Prior message line to create timeline overflow.\n", i)
 	}
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u0", TurnID: "td0", Kind: "user", Completed: true, Status: "completed", Text: "Show prior history."},
 		{ID: "a0", TurnID: "td0", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", DurationMs: 500, Text: hist.String()},
 		{ID: "u1", TurnID: "td1", Kind: "user", Completed: true, Status: "completed", Text: "Run checks and fix Add."},
@@ -2591,9 +2592,9 @@ func TestAgentDisclosuresExpandDownwardKeepingOriginFixed(t *testing.T) {
 	tt.Frame()
 
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-	pv := a.agent.ensurePaneView(blkID)
-	if !pv.creating.pinnedBottom || pv.scroll.MaxY <= 100 || pv.scroll.Y != pv.scroll.MaxY {
-		t.Fatalf("expected pinned overflowing timeline: pinned=%v y=%.1f maxY=%.1f", pv.creating.pinnedBottom, pv.scroll.Y, pv.scroll.MaxY)
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
+	if !pv.Creating.PinnedBottom || pv.Scroll.MaxY <= 100 || pv.Scroll.Y != pv.Scroll.MaxY {
+		t.Fatalf("expected pinned overflowing timeline: pinned=%v y=%.1f maxY=%.1f", pv.Creating.PinnedBottom, pv.Scroll.Y, pv.Scroll.MaxY)
 	}
 
 	traceBtn, ok := tt.AccessByRole(ui.RoleButton, "Edited 1 file · 3 steps")
@@ -2601,8 +2602,8 @@ func TestAgentDisclosuresExpandDownwardKeepingOriginFixed(t *testing.T) {
 		t.Fatal("missing Edited 1 file · 3 steps button")
 	}
 	hdrBefore := traceBtn.Bounds.Y
-	scrollBefore := pv.scroll.Y
-	maxYBefore := pv.scroll.MaxY
+	scrollBefore := pv.Scroll.Y
+	maxYBefore := pv.Scroll.MaxY
 
 	assertHeaderLockedFrames := func(label string, btnName string, origY float32, origScroll float32, frames int) {
 		t.Helper()
@@ -2614,10 +2615,10 @@ func TestAgentDisclosuresExpandDownwardKeepingOriginFixed(t *testing.T) {
 				t.Fatalf("%s frame %d: missing button %q", label, i, btnName)
 			}
 			if math.Abs(float64(nowBtn.Bounds.Y-origY)) > 0.5 {
-				t.Fatalf("%s frame %d: header shifted vertically from %.1f to %.1f (scrollY=%.1f want %.1f)", label, i, origY, nowBtn.Bounds.Y, pv.scroll.Y, origScroll)
+				t.Fatalf("%s frame %d: header shifted vertically from %.1f to %.1f (scrollY=%.1f want %.1f)", label, i, origY, nowBtn.Bounds.Y, pv.Scroll.Y, origScroll)
 			}
-			if origScroll >= 0 && math.Abs(float64(pv.scroll.Y-origScroll)) > 0.5 {
-				t.Fatalf("%s frame %d: scroll.Y moved from %.1f to %.1f", label, i, origScroll, pv.scroll.Y)
+			if origScroll >= 0 && math.Abs(float64(pv.Scroll.Y-origScroll)) > 0.5 {
+				t.Fatalf("%s frame %d: scroll.Y moved from %.1f to %.1f", label, i, origScroll, pv.Scroll.Y)
 			}
 		}
 	}
@@ -2625,14 +2626,14 @@ func TestAgentDisclosuresExpandDownwardKeepingOriginFixed(t *testing.T) {
 	// 1. Snappy trace expand & collapse keep clicked header fixed and grow strictly downward.
 	click(t, tt, "Edited 1 file · 3 steps")
 	assertHeaderLockedFrames("snappy-trace-expand", "Edited 1 file · 3 steps", hdrBefore, scrollBefore, 16)
-	if pv.creating.pinnedBottom || pv.scroll.MaxY <= maxYBefore+60 || !hasJumpLatest(tt, a) {
-		t.Fatalf("expected downward trace expand to grow MaxY without chasing bottom: pinned=%v maxY=%.1f->%.1f", pv.creating.pinnedBottom, maxYBefore, pv.scroll.MaxY)
+	if pv.Creating.PinnedBottom || pv.Scroll.MaxY <= maxYBefore+60 || !hasJumpLatest(tt, a) {
+		t.Fatalf("expected downward trace expand to grow MaxY without chasing bottom: pinned=%v maxY=%.1f->%.1f", pv.Creating.PinnedBottom, maxYBefore, pv.Scroll.MaxY)
 	}
 
 	click(t, tt, "Edited 1 file · 3 steps")
 	assertHeaderLockedFrames("snappy-trace-collapse", "Edited 1 file · 3 steps", hdrBefore, scrollBefore, 16)
-	if !pv.creating.pinnedBottom {
-		t.Fatalf("expected collapse back to original scroll position to re-engage pinnedBottom: dist=%.1f", pv.scroll.MaxY-pv.scroll.Y)
+	if !pv.Creating.PinnedBottom {
+		t.Fatalf("expected collapse back to original scroll position to re-engage pinnedBottom: dist=%.1f", pv.Scroll.MaxY-pv.Scroll.Y)
 	}
 
 	// 2. Nested tool step (Edited main.go) expands downward under pinnedBottom without shifting itself up.
@@ -2641,7 +2642,7 @@ func TestAgentDisclosuresExpandDownwardKeepingOriginFixed(t *testing.T) {
 	click(t, tt, a.msg().AgentJumpToLatest())
 	tt.Advance(400 * time.Millisecond)
 	tt.Frame()
-	if !pv.creating.pinnedBottom {
+	if !pv.Creating.PinnedBottom {
 		t.Fatal("expected Jump to latest to re-pin bottom with expanded trace")
 	}
 	editBtn, ok := tt.AccessByRole(ui.RoleButton, "Edited main.go")
@@ -2654,7 +2655,7 @@ func TestAgentDisclosuresExpandDownwardKeepingOriginFixed(t *testing.T) {
 	}
 	stepBeforeY := editBtn.Bounds.Y
 	belowInitY := cmdBelowBtn.Bounds.Y
-	stepScrollBefore := pv.scroll.Y
+	stepScrollBefore := pv.Scroll.Y
 
 	click(t, tt, "Edited main.go")
 	prevBelowY := belowInitY
@@ -2668,8 +2669,8 @@ func TestAgentDisclosuresExpandDownwardKeepingOriginFixed(t *testing.T) {
 		if math.Abs(float64(editNow.Bounds.Y-stepBeforeY)) > 0.5 {
 			t.Fatalf("step frame %d: Edited main.go header shifted from %.1f to %.1f", i, stepBeforeY, editNow.Bounds.Y)
 		}
-		if math.Abs(float64(pv.scroll.Y-stepScrollBefore)) > 0.5 {
-			t.Fatalf("step frame %d: scroll.Y shifted from %.1f to %.1f", i, stepScrollBefore, pv.scroll.Y)
+		if math.Abs(float64(pv.Scroll.Y-stepScrollBefore)) > 0.5 {
+			t.Fatalf("step frame %d: scroll.Y shifted from %.1f to %.1f", i, stepScrollBefore, pv.Scroll.Y)
 		}
 		belowNow, ok := tt.AccessByRole(ui.RoleButton, "Ran git status --short")
 		if ok {
@@ -2699,7 +2700,7 @@ func TestAgentDisclosuresExpandDownwardKeepingOriginFixed(t *testing.T) {
 	// 3. Natural spring, MotionOff, and ReduceMotion preserve exact header origin lock.
 	traceBtn, _ = tt.AccessByRole(ui.RoleButton, "Edited 1 file · 3 steps")
 	hdrBefore = traceBtn.Bounds.Y
-	scrollBefore = pv.scroll.Y
+	scrollBefore = pv.Scroll.Y
 
 	a.motion = int(kit.MotionNatural)
 	click(t, tt, "Edited 1 file · 3 steps")
@@ -2712,8 +2713,8 @@ func TestAgentDisclosuresExpandDownwardKeepingOriginFixed(t *testing.T) {
 	a.motion = int(kit.MotionOff)
 	click(t, tt, "Edited 1 file · 3 steps")
 	hdrImmediate, _ := tt.AccessByRole(ui.RoleButton, "Edited 1 file · 3 steps")
-	if math.Abs(float64(hdrImmediate.Bounds.Y-hdrBefore)) > 0.5 || pv.scroll.MaxY <= maxYBefore+60 || pv.creating.pinnedBottom {
-		t.Fatalf("MotionOff immediate expand failed: hdrY=%.1f want %.1f pinned=%v maxY=%.1f->%.1f", hdrImmediate.Bounds.Y, hdrBefore, pv.creating.pinnedBottom, maxYBefore, pv.scroll.MaxY)
+	if math.Abs(float64(hdrImmediate.Bounds.Y-hdrBefore)) > 0.5 || pv.Scroll.MaxY <= maxYBefore+60 || pv.Creating.PinnedBottom {
+		t.Fatalf("MotionOff immediate expand failed: hdrY=%.1f want %.1f pinned=%v maxY=%.1f->%.1f", hdrImmediate.Bounds.Y, hdrBefore, pv.Creating.PinnedBottom, maxYBefore, pv.Scroll.MaxY)
 	}
 	tt.Advance(2 * time.Millisecond)
 	tt.Frame()
@@ -2723,16 +2724,16 @@ func TestAgentDisclosuresExpandDownwardKeepingOriginFixed(t *testing.T) {
 	click(t, tt, "Edited 1 file · 3 steps")
 	tt.Advance(4 * time.Millisecond)
 	tt.Frame()
-	if hasJumpLatest(tt, a) || !pv.creating.pinnedBottom {
-		t.Fatalf("expected MotionOff collapse back to hide Jump pill and restore pinnedBottom (pinned=%v)", pv.creating.pinnedBottom)
+	if hasJumpLatest(tt, a) || !pv.Creating.PinnedBottom {
+		t.Fatalf("expected MotionOff collapse back to hide Jump pill and restore pinnedBottom (pinned=%v)", pv.Creating.PinnedBottom)
 	}
 
 	a.motion = int(kit.MotionSnappy)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	click(t, tt, "Edited 1 file · 3 steps")
 	hdrReduce, _ := tt.AccessByRole(ui.RoleButton, "Edited 1 file · 3 steps")
-	if math.Abs(float64(hdrReduce.Bounds.Y-hdrBefore)) > 0.5 || pv.creating.pinnedBottom {
-		t.Fatalf("ReduceMotion expand failed: hdrY=%.1f want %.1f pinned=%v", hdrReduce.Bounds.Y, hdrBefore, pv.creating.pinnedBottom)
+	if math.Abs(float64(hdrReduce.Bounds.Y-hdrBefore)) > 0.5 || pv.Creating.PinnedBottom {
+		t.Fatalf("ReduceMotion expand failed: hdrY=%.1f want %.1f pinned=%v", hdrReduce.Bounds.Y, hdrBefore, pv.Creating.PinnedBottom)
 	}
 	tt.Advance(2 * time.Millisecond)
 	tt.Frame()
@@ -2747,10 +2748,10 @@ func TestAgentDisclosuresExpandDownwardKeepingOriginFixed(t *testing.T) {
 	// 4. Live active streaming turn disclosure keeps its header fixed when expanded.
 	sv.ActiveTurnID = "td-live"
 	sv.Items = append(sv.Items,
-		&agentRenderItem{ID: "lr1", TurnID: "td-live", Kind: "thought", Completed: false, Status: "running", ThoughtSummary: "Inspecting live stream downward anchor"},
-		&agentRenderItem{ID: "lc1", TurnID: "td-live", Kind: "command", Completed: true, Status: "completed", DurationMs: 200, Command: "git diff --stat", Output: "main.go | 2 +-"},
-		&agentRenderItem{ID: "lc2", TurnID: "td-live", Kind: "command", Completed: true, Status: "completed", DurationMs: 150, Command: "git status --short", Output: " M main.go"},
-		&agentRenderItem{ID: "lc3", TurnID: "td-live", Kind: "command", Completed: false, Status: "running", Command: "go vet ."},
+		&chat.AgentRenderItem{ID: "lr1", TurnID: "td-live", Kind: "thought", Completed: false, Status: "running", ThoughtSummary: "Inspecting live stream downward anchor"},
+		&chat.AgentRenderItem{ID: "lc1", TurnID: "td-live", Kind: "command", Completed: true, Status: "completed", DurationMs: 200, Command: "git diff --stat", Output: "main.go | 2 +-"},
+		&chat.AgentRenderItem{ID: "lc2", TurnID: "td-live", Kind: "command", Completed: true, Status: "completed", DurationMs: 150, Command: "git status --short", Output: " M main.go"},
+		&chat.AgentRenderItem{ID: "lc3", TurnID: "td-live", Kind: "command", Completed: false, Status: "running", Command: "go vet ."},
 	)
 	sv.ContentSeq++
 	tt.Frame()
@@ -2783,8 +2784,8 @@ func TestAgentDisclosuresExpandDownwardKeepingOriginFixed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(runSnap)
-	a.setAgentSessionStatus(runSess.ID, "running", "")
+	a.chatCtrl().ApplyAgentIndex(runSnap)
+	a.chatCtrl().SetAgentSessionStatus(runSess.ID, "running", "")
 	tt.Frame()
 
 	workingY := func() float32 {
@@ -2965,7 +2966,7 @@ func writeToolCardsTestRepoFiles(t *testing.T, repoDir string) (mainPath, svcPat
 	return mainPath, svcPath, srvPath, imgPath
 }
 
-func buildToolCardsQAItems(repoDir string) []*agentRenderItem {
+func buildToolCardsQAItems(repoDir string) []*chat.AgentRenderItem {
 	mainPath := filepath.Join(repoDir, "main.go")
 	svcPath := filepath.Join(repoDir, "internal", "codexsvc", "service.go")
 	agentClientPath := filepath.Join(repoDir, "codex_client.go")
@@ -3135,7 +3136,7 @@ func buildToolCardsQAItems(repoDir string) []*agentRenderItem {
 
 	_, _, _, _ = agentClientPath, srvPath, clientDiff, serverDiff
 	exitTwo := int32(2)
-	return []*agentRenderItem{
+	return []*chat.AgentRenderItem{
 		{ID: "u0", TurnID: "tc0", Kind: "user", Completed: true, Status: "completed", Text: "Show prior history."},
 		{ID: "a0", TurnID: "tc0", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", DurationMs: 400, Text: hist.String()},
 		{ID: "u1", TurnID: "tc1", Kind: "user", Completed: true, Status: "completed", Text: "Understand this project."},
@@ -3214,8 +3215,8 @@ func TestAgentToolCardsSpecializedRenderingAndProgressiveMore(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.motion = int(kit.MotionSnappy)
 	a.setTestAgentService(h.svc)
-	a.agent.providerStat.DaemonLoaded = true
-	a.agent.providerStat.Daemon = agentproto.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
+	a.chatCtrl().State.ProviderStat.DaemonLoaded = true
+	a.chatCtrl().State.ProviderStat.Daemon = agentproto.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
 
 	proj, _, err := h.svc.AddProject("Kong-Tools", h.repoDir)
 	if err != nil {
@@ -3225,13 +3226,13 @@ func TestAgentToolCardsSpecializedRenderingAndProgressiveMore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	winW, winH := 1100, 760
 	tt := newTester(t, a)
 	tt.SetSize(winW, winH)
-	a.bindActivePaneToSession(sess.ID)
-	sv := a.agent.ensureSessionView(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
 	sv.Items = buildToolCardsQAItems(h.repoDir)
 	sv.Disclosures.TurnDurationMs["tc1"] = 2600
@@ -3239,9 +3240,9 @@ func TestAgentToolCardsSpecializedRenderingAndProgressiveMore(t *testing.T) {
 	tt.Frame()
 
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-	pv := a.agent.ensurePaneView(blkID)
-	if !pv.creating.pinnedBottom || pv.scroll.MaxY <= 100 {
-		t.Fatalf("expected overflowing pinned timeline: pinned=%v maxY=%.1f", pv.creating.pinnedBottom, pv.scroll.MaxY)
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
+	if !pv.Creating.PinnedBottom || pv.Scroll.MaxY <= 100 {
+		t.Fatalf("expected overflowing pinned timeline: pinned=%v maxY=%.1f", pv.Creating.PinnedBottom, pv.Scroll.MaxY)
 	}
 
 	revealBtn := func(label string) ui.AccessInfo {
@@ -3339,8 +3340,8 @@ func TestAgentToolCardsSpecializedRenderingAndProgressiveMore(t *testing.T) {
 		t.Fatal("missing search step header before More click")
 	}
 	hdrYBefore := srchHdrBefore.Bounds.Y
-	scrollYBefore := pv.scroll.Y
-	maxYCompact := pv.scroll.MaxY
+	scrollYBefore := pv.Scroll.Y
+	maxYCompact := pv.Scroll.MaxY
 	tt.ClickAt(moreBtn.Bounds.X+moreBtn.Bounds.W/2, moreBtn.Bounds.Y+moreBtn.Bounds.H/2)
 	sawIntermediateGrowth := false
 	for frame := 0; frame < 16; frame++ {
@@ -3353,22 +3354,22 @@ func TestAgentToolCardsSpecializedRenderingAndProgressiveMore(t *testing.T) {
 		if math.Abs(float64(srchNow.Bounds.Y-hdrYBefore)) > 0.5 {
 			t.Fatalf("frame %d: search step header shifted from %.1f to %.1f", frame, hdrYBefore, srchNow.Bounds.Y)
 		}
-		if math.Abs(float64(pv.scroll.Y-scrollYBefore)) > 0.5 {
-			t.Fatalf("frame %d: scroll.Y shifted from %.1f to %.1f", frame, scrollYBefore, pv.scroll.Y)
+		if math.Abs(float64(pv.Scroll.Y-scrollYBefore)) > 0.5 {
+			t.Fatalf("frame %d: scroll.Y shifted from %.1f to %.1f", frame, scrollYBefore, pv.Scroll.Y)
 		}
-		if pv.scroll.MaxY > maxYCompact+20 {
+		if pv.Scroll.MaxY > maxYCompact+20 {
 			sawIntermediateGrowth = true
 		}
 	}
-	if !sawIntermediateGrowth && sv.toolScrollState("srch1").MaxY <= 200 {
-		t.Fatalf("expected expanding More to grow the tool body from %.1f, got timeline=%.1f inner=%.1f", maxYCompact, pv.scroll.MaxY, sv.toolScrollState("srch1").MaxY)
+	if !sawIntermediateGrowth && sv.ToolScrollState("srch1").MaxY <= 200 {
+		t.Fatalf("expected expanding More to grow the tool body from %.1f, got timeline=%.1f inner=%.1f", maxYCompact, pv.Scroll.MaxY, sv.ToolScrollState("srch1").MaxY)
 	}
 	if !tt.HasText("cleanClose := false") || !tt.HasText("Show less") {
 		t.Fatalf("expected full Search view with middle match and Show less footer, texts=%v", tt.Texts())
 	}
 
 	// Verify the expanded Search card stays capped (~240pt viewport), pins sticky headers, and scrolls internally.
-	srchScroll := sv.toolScrollState("srch1")
+	srchScroll := sv.ToolScrollState("srch1")
 	if srchScroll.MaxY <= 200 || srchScroll.Y != 0 {
 		t.Fatalf("expected overflowing inner scroll at Y=0 MaxY>200, got %+v", *srchScroll)
 	}
@@ -3385,7 +3386,7 @@ func TestAgentToolCardsSpecializedRenderingAndProgressiveMore(t *testing.T) {
 	}
 
 	// Touchpad + wheel inside the Search scroll viewport move only srchScroll, keeping sticky header pinned and pv.scroll locked.
-	outerBeforeInner := pv.scroll.Y
+	outerBeforeInner := pv.Scroll.Y
 	cardMidX := lessBtn.Bounds.X + lessBtn.Bounds.W*0.5
 	cardMidY := lessBtn.Bounds.Y - 70
 	tt.Move(cardMidX, cardMidY)
@@ -3394,8 +3395,8 @@ func TestAgentToolCardsSpecializedRenderingAndProgressiveMore(t *testing.T) {
 	if srchScroll.Y < 80 {
 		t.Fatalf("expected touchpad scroll inside card to advance inner Y>=80, got %.1f (maxY=%.1f)", srchScroll.Y, srchScroll.MaxY)
 	}
-	if math.Abs(float64(pv.scroll.Y-outerBeforeInner)) > 0.5 {
-		t.Fatalf("expected outer scroll Y=%.1f unchanged during inner scroll, got %.1f", outerBeforeInner, pv.scroll.Y)
+	if math.Abs(float64(pv.Scroll.Y-outerBeforeInner)) > 0.5 {
+		t.Fatalf("expected outer scroll Y=%.1f unchanged during inner scroll, got %.1f", outerBeforeInner, pv.Scroll.Y)
 	}
 	jumpBtnMid, ok := tt.AccessByRole(ui.RoleButton, "Jump to file 1/4")
 	if !ok || jumpBtnMid.Bounds.Y > stickyTopY+1.0 || jumpBtnMid.Bounds.Y < srchHdrAfter.Bounds.Y-1.0 {
@@ -3408,8 +3409,8 @@ func TestAgentToolCardsSpecializedRenderingAndProgressiveMore(t *testing.T) {
 	if srchScroll.Y <= yAfterTouch {
 		t.Fatalf("expected mouse wheel inside card to scroll past %.1f, got %.1f", yAfterTouch, srchScroll.Y)
 	}
-	if math.Abs(float64(pv.scroll.Y-outerBeforeInner)) > 0.5 {
-		t.Fatalf("expected outer scroll Y=%.1f unchanged during inner wheel glide, got %.1f", outerBeforeInner, pv.scroll.Y)
+	if math.Abs(float64(pv.Scroll.Y-outerBeforeInner)) > 0.5 {
+		t.Fatalf("expected outer scroll Y=%.1f unchanged during inner wheel glide, got %.1f", outerBeforeInner, pv.Scroll.Y)
 	}
 
 	// Popover quick-jump with smooth animation glide (Snappy) to internal/kongd/server.go (4/4).
@@ -3441,8 +3442,8 @@ func TestAgentToolCardsSpecializedRenderingAndProgressiveMore(t *testing.T) {
 			t.Fatalf("expected preceding Jump to file 3/4 inside the card header band near Y=%.1f, ok=%v got=%+v", cardTop, ok3, jump3.Bounds)
 		}
 	}
-	if math.Abs(float64(pv.scroll.Y-outerBeforeInner)) > 0.5 {
-		t.Fatalf("expected outer scroll Y=%.1f unchanged during quick-jump glide, got %.1f", outerBeforeInner, pv.scroll.Y)
+	if math.Abs(float64(pv.Scroll.Y-outerBeforeInner)) > 0.5 {
+		t.Fatalf("expected outer scroll Y=%.1f unchanged during quick-jump glide, got %.1f", outerBeforeInner, pv.Scroll.Y)
 	}
 	srvMatchBtn, ok := tt.AccessByRole(ui.RoleButton, "internal/kongd/server.go:792")
 	if !ok {
@@ -3532,7 +3533,7 @@ func TestAgentToolCardsSpecializedRenderingAndProgressiveMore(t *testing.T) {
 	a.motion = int(kit.MotionNatural)
 	clickBtn("Show 39 more lines")
 	tt.Frame()
-	if !pv.scrollAnchor.disclosureAnimating {
+	if !pv.ScrollAnchor.DisclosureAnimating {
 		// Advance once if needed; Natural is multi-frame (>16ms settle).
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
@@ -3587,7 +3588,7 @@ func TestAgentToolCardsSpecializedRenderingAndProgressiveMore(t *testing.T) {
 	if !tt.HasText("file12.go") || !tt.HasText("Show less") {
 		t.Fatalf("expected full ListFiles items, texts=%v", tt.Texts())
 	}
-	lsScroll := sv.toolScrollState("ls1")
+	lsScroll := sv.ToolScrollState("ls1")
 	if lsScroll.MaxY <= 0 {
 		t.Fatalf("expected overflowing ListFiles scroll MaxY>0, got %+v", *lsScroll)
 	}
@@ -3723,7 +3724,7 @@ func TestAgentToolCardsSpecializedRenderingAndProgressiveMore(t *testing.T) {
 	tt.Frame()
 	fcJump1 := revealBtn("Jump to file 1/3")
 	fcStickyY := fcJump1.Bounds.Y
-	outerFcBefore := pv.scroll.Y
+	outerFcBefore := pv.Scroll.Y
 	tt.ClickAt(fcJump1.Bounds.X+fcJump1.Bounds.W/2, fcJump1.Bounds.Y+fcJump1.Bounds.H/2)
 	tt.Frame()
 	fcSrvOpt, ok := findPopupBtn("internal/kongd/server.go")
@@ -3735,9 +3736,9 @@ func TestAgentToolCardsSpecializedRenderingAndProgressiveMore(t *testing.T) {
 	tt.Frame()
 	fcJump3, ok := tt.AccessByRole(ui.RoleButton, "Jump to file 3/3")
 	fcJump2Dbg, ok2Dbg := tt.AccessByRole(ui.RoleButton, "Jump to file 2/3")
-	fcScDbg := sv.toolScrollState("fc_multi")
-	if math.Abs(float64(pv.scroll.Y-outerFcBefore)) > 0.5 {
-		t.Fatalf("expected outer scroll Y=%.1f unchanged during multi-file Diff jump, got %.1f (fcScroll=%+v j1=%+v j2=%v:%+v j3=%v:%+v)", outerFcBefore, pv.scroll.Y, *fcScDbg, fcJump1.Bounds, ok2Dbg, fcJump2Dbg.Bounds, ok, fcJump3.Bounds)
+	fcScDbg := sv.ToolScrollState("fc_multi")
+	if math.Abs(float64(pv.Scroll.Y-outerFcBefore)) > 0.5 {
+		t.Fatalf("expected outer scroll Y=%.1f unchanged during multi-file Diff jump, got %.1f (fcScroll=%+v j1=%+v j2=%v:%+v j3=%v:%+v)", outerFcBefore, pv.Scroll.Y, *fcScDbg, fcJump1.Bounds, ok2Dbg, fcJump2Dbg.Bounds, ok, fcJump3.Bounds)
 	}
 	if !ok || fcJump3.Bounds.Y < fcStickyY-1.5 || fcJump3.Bounds.Y > fcStickyY+80 {
 		t.Fatalf("expected multi-file Diff Jump to file 3/3 scrolled into viewport near Y=%.1f, ok=%v got=%+v (fcScroll=%+v j2=%v:%+v)", fcStickyY, ok, fcJump3.Bounds, *fcScDbg, ok2Dbg, fcJump2Dbg.Bounds)
@@ -3829,8 +3830,8 @@ func TestAgentToolCardsRenderArtifacts(t *testing.T) {
 	a.prefs.Interface.Scheme = 1
 	a.prefs.Interface.Material = 0
 	a.setTestAgentService(h.svc)
-	a.agent.providerStat.DaemonLoaded = true
-	a.agent.providerStat.Daemon = agentproto.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
+	a.chatCtrl().State.ProviderStat.DaemonLoaded = true
+	a.chatCtrl().State.ProviderStat.Daemon = agentproto.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
 
 	proj, _, err := h.svc.AddProject("Kong", h.repoDir)
 	if err != nil {
@@ -3840,14 +3841,14 @@ func TestAgentToolCardsRenderArtifacts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
 	tt.SetScale(2)
 	tt.SetDark(false)
 	tt.SetSize(1120, 760)
-	a.bindActivePaneToSession(sess.ID)
-	sv := a.agent.ensureSessionView(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
 	// Omit long prior history in artifact snapshots so tool cards sit cleanly centered in view.
 	sv.Items = buildToolCardsQAItems(h.repoDir)[2:]
@@ -3864,26 +3865,26 @@ func TestAgentToolCardsRenderArtifacts(t *testing.T) {
 	tt.Frame()
 	tt.Scroll(720, 320, 0, -240)
 	tt.Frame()
-	sv.toolScrollState("srch1").Y = 120
+	sv.ToolScrollState("srch1").Y = 120
 	tt.Frame()
 	save(tt, "tc-02-search-sticky-pinned-mid-zh-light-glass")
 
-	pushOffY := sv.getToolSectionOffset("srch1", 2) - 12
+	pushOffY := sv.GetToolSectionOffset("srch1", 2) - 12
 	if pushOffY < 0 {
 		pushOffY = 0
 	}
-	sv.toolScrollState("srch1").Y = pushOffY
+	sv.ToolScrollState("srch1").Y = pushOffY
 	tt.Frame()
 	save(tt, "tc-02b-search-sticky-pushoff-zh-light-glass")
 
-	sv.toolScrollState("srch1").Y = 120
+	sv.ToolScrollState("srch1").Y = 120
 	tt.Frame()
 	if popBtn, ok := tt.AccessByRole(ui.RoleButton, "跳转到文件 1/4"); ok {
 		tt.ClickAt(popBtn.Bounds.X+popBtn.Bounds.W/2, popBtn.Bounds.Y+popBtn.Bounds.H/2)
 		tt.Frame()
 	}
 	save(tt, "tc-02c-search-sticky-popover-zh-light-glass")
-	sv.closeToolNavsForItem("srch1")
+	sv.CloseToolNavsForItem("srch1")
 	tt.Frame()
 
 	// Dark Glass: multi-file Diff sticky header + navigation badge.
@@ -3898,7 +3899,7 @@ func TestAgentToolCardsRenderArtifacts(t *testing.T) {
 	tt.Frame()
 	tt.Scroll(720, 320, 0, 240)
 	tt.Frame()
-	sv.toolScrollState("fc_multi").Y = 90
+	sv.ToolScrollState("fc_multi").Y = 90
 	tt.Frame()
 	save(tt, "tc-03-multidiff-sticky-dark-glass")
 
@@ -3917,7 +3918,7 @@ func TestAgentToolCardsRenderArtifacts(t *testing.T) {
 	tt.Frame()
 	tt.Scroll(460, 220, 0, -480)
 	tt.Frame()
-	sv.toolScrollState("srch1").Y = 120
+	sv.ToolScrollState("srch1").Y = 120
 	tt.Frame()
 	save(tt, "tc-04-narrow-720x480-zh")
 
@@ -3942,11 +3943,11 @@ func TestAgentToolCardsRenderArtifacts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snapUser1)
-	a.bindActivePaneToSession(sessUser1.ID)
-	svUser1 := a.agent.ensureSessionView(sessUser1.ID)
+	a.chatCtrl().ApplyAgentIndex(snapUser1)
+	a.chatCtrl().BindActivePaneToSession(sessUser1.ID)
+	svUser1 := a.chatCtrl().State.EnsureSessionView(sessUser1.ID)
 	svUser1.Hydration.Hydrated = true
-	svUser1.Items = []*agentRenderItem{
+	svUser1.Items = []*chat.AgentRenderItem{
 		{ID: "u_prior", TurnID: "tu0", Kind: "user", Completed: true, Status: "completed", Text: "说说你的想法"},
 		{ID: "a_prior", TurnID: "tu0", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", DurationMs: 900, Text: "效率工具最常被忽略的，是能让人知道什么时候可以结束。"},
 		{ID: "u_bash", TurnID: "tu1", Kind: "user", Completed: true, Status: "completed", Text: "随便调用几个 bash 我看看"},
@@ -3981,11 +3982,11 @@ func TestAgentToolCardsRenderArtifacts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snapUser2)
-	a.bindActivePaneToSession(sessUser2.ID)
-	svUser2 := a.agent.ensureSessionView(sessUser2.ID)
+	a.chatCtrl().ApplyAgentIndex(snapUser2)
+	a.chatCtrl().BindActivePaneToSession(sessUser2.ID)
+	svUser2 := a.chatCtrl().State.EnsureSessionView(sessUser2.ID)
 	svUser2.Hydration.Hydrated = true
-	svUser2.Items = []*agentRenderItem{
+	svUser2.Items = []*chat.AgentRenderItem{
 		{ID: "u_ws", TurnID: "tw0", Kind: "user", Completed: true, Status: "completed", Text: "Show me today's news."},
 		{ID: "c_ws", TurnID: "tw0", Kind: "assistant", Phase: "commentary", Completed: true, Status: "completed", Text: "I'll check today's news and verify the report dates and event times."},
 		{
@@ -4015,7 +4016,7 @@ func TestAgentToolCardsRenderArtifacts(t *testing.T) {
 	tt.SetDark(false)
 	tt.SetSize(980, 620)
 	tt.Frame()
-	if st := svUser2.toolScrollState("ws_news"); st != nil {
+	if st := svUser2.ToolScrollState("ws_news"); st != nil {
 		st.Y = 36
 	}
 	tt.Frame()
@@ -4030,13 +4031,13 @@ func TestAgentToolCardsRenderArtifacts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snapShow)
-	a.bindActivePaneToSession(sessShow.ID)
-	svShow := a.agent.ensureSessionView(sessShow.ID)
+	a.chatCtrl().ApplyAgentIndex(snapShow)
+	a.chatCtrl().BindActivePaneToSession(sessShow.ID)
+	svShow := a.chatCtrl().State.EnsureSessionView(sessShow.ID)
 	svShow.Hydration.Hydrated = true
 	mainPath := filepath.Join(h.repoDir, "main.go")
 	exitFail := int32(1)
-	svShow.Items = []*agentRenderItem{
+	svShow.Items = []*chat.AgentRenderItem{
 		{ID: "th_all", TurnID: "ta1", Kind: "thought", Completed: true, Status: "completed", DurationMs: 2400, ThoughtText: "Reviewing every tool step icon and card chrome state."},
 		{ID: "sh_ok", TurnID: "ta1", Kind: "command", Completed: true, Status: "completed", DurationMs: 40, Command: "/bin/zsh -lc pwd", Output: "/Users/example/Kong", ApprovalOutcome: "accepted", HandlerAttribution: "user"},
 		{ID: "rd_ok", TurnID: "ta1", Kind: "command", Completed: true, Status: "completed", DurationMs: 50, Command: "sed -n '1,10p' main.go", Actions: []agentproto.CommandActionMeta{{Kind: "read", Path: mainPath, Name: "main.go"}}, Output: "1: package main\n2: import \"fmt\"\n3: func main() {\n4: \tfmt.Println(\"hello\")\n5: }"},
@@ -4055,7 +4056,7 @@ func TestAgentToolCardsRenderArtifacts(t *testing.T) {
 			Completed:  true,
 			Status:     "completed",
 			DurationMs: 26000,
-			DetailMeta: agentRenderDetailMeta{
+			DetailMeta: chat.AgentRenderDetailMeta{
 				CompactedFromTokens: 242300,
 				CompactedToTokens:   42700,
 			},
@@ -4127,11 +4128,11 @@ func TestAgentSidebarProjectIconScaleAndTreeAlignment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
 	tt.SetDark(false)
-	a.bindActivePaneToSession(s1.ID)
+	a.chatCtrl().BindActivePaneToSession(s1.ID)
 	tt.Move(600, 300)
 	tt.Frame()
 
@@ -4262,13 +4263,13 @@ func TestAgentSidebarProjectIconScaleAndTreeAlignment(t *testing.T) {
 	a.prefs.Interface.Layout = 1
 	a.sidebarWidth = kit.Metrics(false).SidebarWidth
 	tt.SetSize(1100, 760)
-	for _, sess := range a.agent.index.Sessions {
+	for _, sess := range a.chatCtrl().State.Index.Sessions {
 		if sess.Title == "New Thread" {
-			a.setAgentSessionStatus(sess.ID, "running", "")
+			a.chatCtrl().SetAgentSessionStatus(sess.ID, "running", "")
 			break
 		}
 	}
-	a.agent.sidebarShelves.WorkingExpanded = true
+	a.chatCtrl().State.SidebarShelves.WorkingExpanded = true
 	tt.Move(600, 300)
 	tt.Frame()
 
@@ -4319,18 +4320,18 @@ func TestAgentSidebarProjectIconScaleAndTreeAlignment(t *testing.T) {
 	}
 }
 
-func revealAgentTimelineControl(t *testing.T, tt *testpreview.Tester, pv *agentPaneView, label string, height float32) ui.Rect {
+func revealAgentTimelineControl(t *testing.T, tt *testpreview.Tester, pv *chat.PaneView, label string, height float32) ui.Rect {
 	t.Helper()
-	pv.creating.pinnedBottom = false
+	pv.Creating.PinnedBottom = false
 	for offset := float32(0); ; offset += 100 {
-		pv.scroll.Y = min(offset, pv.scroll.MaxY)
+		pv.Scroll.Y = min(offset, pv.Scroll.MaxY)
 		tt.Frame()
 		for _, info := range tt.AccessAll() {
 			if info.Name == label && info.Bounds.W > 0 && info.Bounds.H >= height-0.5 {
 				return info.Bounds
 			}
 		}
-		if offset >= pv.scroll.MaxY {
+		if offset >= pv.Scroll.MaxY {
 			t.Fatalf("could not reveal %q at its expected height %.1f in the timeline", label, height)
 		}
 	}
@@ -4353,7 +4354,7 @@ func TestWholeAppIconScaleAndOpticalBalance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := testpreview.NewTester(t, a.view, 1120, 740)
 	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
@@ -4439,7 +4440,7 @@ func TestWholeAppIconScaleAndOpticalBalance(t *testing.T) {
 
 	// Stage A: New Session + Pane/Preview Chrome across all 4 Theme/Material modes.
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-	a.agent.ensurePaneView(blkID).pickerUI.effortOverride = "medium"
+	a.chatCtrl().State.EnsurePaneView(blkID).PickerUI.EffortOverride = "medium"
 
 	modes := []struct {
 		name     string
@@ -4534,13 +4535,13 @@ func TestWholeAppIconScaleAndOpticalBalance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
-	a.bindActivePaneToSession(s1.ID)
-	a.agent.ensurePaneView(blkID).pickerUI.effortOverride = "medium"
+	a.chatCtrl().ApplyAgentIndex(snap)
+	a.chatCtrl().BindActivePaneToSession(s1.ID)
+	a.chatCtrl().State.EnsurePaneView(blkID).PickerUI.EffortOverride = "medium"
 
-	sv := a.agent.ensureSessionView(s1.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(s1.ID)
 	sv.Disclosures.ExpandedTools["fc1"] = true
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Text: "Audit all icon sizes"},
 		{ID: "r1", TurnID: "t1", Kind: "thought", Completed: true, Status: "completed", DurationMs: 2000, ThoughtSummary: "Inspecting layout metrics.", ThoughtText: "Inspecting layout metrics."},
 		{ID: "cmd1", TurnID: "t1", Kind: "command", Completed: true, Status: "completed", DurationMs: 300, Command: "go test ./...", Output: "ok kong"},
@@ -4601,10 +4602,10 @@ func TestWholeAppIconScaleAndOpticalBalance(t *testing.T) {
 	runningSnap := snap
 	runningSnap.Sessions = append([]agentproto.Session(nil), snap.Sessions...)
 	runningSnap.Sessions[0].Status = "running"
-	a.applyAgentIndex(runningSnap)
+	a.chatCtrl().ApplyAgentIndex(runningSnap)
 	tt.Frame()
 	assertExactAll(t, a.msg().AgentStop(), 30, 30)
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	tt.Frame()
 
 	// Live language switch to zh-Hans preserves calibrated dimensions.
@@ -4613,10 +4614,10 @@ func TestWholeAppIconScaleAndOpticalBalance(t *testing.T) {
 	verifyChatGeometry()
 
 	// Verify Stop button size in zh-Hans as well.
-	a.applyAgentIndex(runningSnap)
+	a.chatCtrl().ApplyAgentIndex(runningSnap)
 	tt.Frame()
 	assertExactAll(t, a.msg().AgentStop(), 30, 30)
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	tt.Frame()
 
 	// Compact 720x480 window geometry check.
@@ -4624,7 +4625,7 @@ func TestWholeAppIconScaleAndOpticalBalance(t *testing.T) {
 	tt.SetSize(720, 480)
 	tt.Frame()
 	verifyChatChrome()
-	pv := a.agent.ensurePaneView(blkID)
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
 	for _, control := range []struct {
 		label         string
 		width, height float32
@@ -4717,9 +4718,9 @@ func TestAgentNewSessionCosmosRandomnessInteractionsAndReducedMotion(t *testing.
 		a := newApp()
 		a.prefs.Interface.Language = "en"
 		a.motion = int(kit.MotionSnappy)
-		a.agent.cosmosSeedOverride = seedOverride
+		a.chatCtrl().State.CosmosSeedOverride = seedOverride
 		a.setTestAgentService(h.svc)
-		a.applyAgentIndex(snap)
+		a.chatCtrl().ApplyAgentIndex(snap)
 		tt := newTester(t, a)
 		tt.SetDark(true)
 		tt.SetSize(1024, 680)
@@ -4745,9 +4746,9 @@ func TestAgentNewSessionCosmosRandomnessInteractionsAndReducedMotion(t *testing.
 	}
 	tt1.Advance(6 * time.Second)
 	blkID1 := a1.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-	pv1 := a1.agent.ensurePaneView(blkID1)
-	if pv1.cosmos.Elapsed() <= 5.0 {
-		t.Fatalf("expected director elapsed to advance across multi-second run, got %.2fs", pv1.cosmos.Elapsed())
+	pv1 := a1.chatCtrl().State.EnsurePaneView(blkID1)
+	if pv1.Cosmos.Elapsed() <= 5.0 {
+		t.Fatalf("expected director elapsed to advance across multi-second run, got %.2fs", pv1.Cosmos.Elapsed())
 	}
 
 	// 3. Natural motion also animates cleanly.
@@ -4780,11 +4781,11 @@ func TestAgentNewSessionCosmosRandomnessInteractionsAndReducedMotion(t *testing.
 
 	aKey, ttTypedKey := makeApp(fixedSeed)
 	blkKey := aKey.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-	pvKey := aKey.agent.ensurePaneView(blkKey)
-	pvKey.draft = "design a quantum cosmos"
+	pvKey := aKey.chatCtrl().State.EnsurePaneView(blkKey)
+	pvKey.Draft = "design a quantum cosmos"
 	ttTypedKey.Frame()
 	ttTypedKey.Advance(140 * time.Millisecond)
-	if !pvKey.cosmos.PulseActive(0) && pvKey.cosmos.PulseHead() == 0 {
+	if !pvKey.Cosmos.PulseActive(0) && pvKey.Cosmos.PulseHead() == 0 {
 		t.Fatal("expected draft change to emit composer breathing pulse")
 	}
 	if pulseDiff := countCosmosRegionDiffPixels(baseKeyImg, ttTypedKey.Image(), 260, 120, 460, 250); pulseDiff <= 15 {
@@ -4843,11 +4844,11 @@ func TestAgentNewSessionCosmosRandomnessInteractionsAndReducedMotion(t *testing.
 
 	aClick, ttClick := makeApp(strikeSeed)
 	blkClick := aClick.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-	pvClick := aClick.agent.ensurePaneView(blkClick)
-	beforeHead := pvClick.cosmos.StrikeHead()
+	pvClick := aClick.chatCtrl().State.EnsurePaneView(blkClick)
+	beforeHead := pvClick.Cosmos.StrikeHead()
 	ttClick.ClickAt(380, 175)
-	if pvClick.cosmos.StrikeHead() <= beforeHead {
-		t.Fatalf("expected clicking open sky to summon a Starfury strike (head stayed %d)", pvClick.cosmos.StrikeHead())
+	if pvClick.Cosmos.StrikeHead() <= beforeHead {
+		t.Fatalf("expected clicking open sky to summon a Starfury strike (head stayed %d)", pvClick.Cosmos.StrikeHead())
 	}
 	ttClick.Advance(300 * time.Millisecond)
 	if flightDiff := countCosmosRegionDiffPixels(baseFlightImg, ttClick.Image(), 280, 44, 520, 210); flightDiff <= 35 {
@@ -4879,17 +4880,17 @@ func TestAgentNewSessionCosmosRandomnessInteractionsAndReducedMotion(t *testing.
 	saveCosmosSnap(ttClick, "starfury-burst-dark")
 
 	// Clicking inside central composer card must NOT summon an intrusive sky strike.
-	headBeforeComposer := pvClick.cosmos.StrikeHead()
+	headBeforeComposer := pvClick.Cosmos.StrikeHead()
 	ttClick.ClickAt(620, 355)
-	if pvClick.cosmos.StrikeHead() != headBeforeComposer {
-		t.Fatalf("expected click inside central composer to not summon Starfury strike (before=%d after=%d)", headBeforeComposer, pvClick.cosmos.StrikeHead())
+	if pvClick.Cosmos.StrikeHead() != headBeforeComposer {
+		t.Fatalf("expected click inside central composer to not summon Starfury strike (before=%d after=%d)", headBeforeComposer, pvClick.Cosmos.StrikeHead())
 	}
 
 	// Prompt submit pulse summons a 3-star Star Wrath celebratory volley.
-	headBeforeSubmit := pvClick.cosmos.StrikeHead()
-	pvClick.cosmos.TriggerSubmitPulse(ttClick.Now())
-	if pvClick.cosmos.StrikeHead() != headBeforeSubmit+3 {
-		t.Fatalf("expected triggerSubmitPulse to summon 3-star Star Wrath volley (got +%d)", pvClick.cosmos.StrikeHead()-headBeforeSubmit)
+	headBeforeSubmit := pvClick.Cosmos.StrikeHead()
+	pvClick.Cosmos.TriggerSubmitPulse(ttClick.Now())
+	if pvClick.Cosmos.StrikeHead() != headBeforeSubmit+3 {
+		t.Fatalf("expected triggerSubmitPulse to summon 3-star Star Wrath volley (got +%d)", pvClick.Cosmos.StrikeHead()-headBeforeSubmit)
 	}
 
 	// Render a crisp 3-star Star Wrath volley frame on Light theme for visual audit when KONG_RENDER_DIR is set.
@@ -4902,8 +4903,8 @@ func TestAgentNewSessionCosmosRandomnessInteractionsAndReducedMotion(t *testing.
 		ttLight.SetVibrancy(false)
 		ttLight.Frame()
 		blkL := aLight.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-		pvL := aLight.agent.ensurePaneView(blkL)
-		pvL.cosmos.TriggerSubmitPulse(ttLight.Now())
+		pvL := aLight.chatCtrl().State.EnsurePaneView(blkL)
+		pvL.Cosmos.TriggerSubmitPulse(ttLight.Now())
 		ttLight.Advance(360 * time.Millisecond)
 		saveCosmosSnap(ttLight, "starwrath-volley-light")
 	}
@@ -4952,11 +4953,11 @@ func TestAgentNewSessionSweepAcrossComposerFeel(t *testing.T) {
 		return diff
 	}
 
-	makeSweepApp := func(dark bool, mode kit.MotionMode) (*app, *testpreview.Tester, *agentPaneView) {
+	makeSweepApp := func(dark bool, mode kit.MotionMode) (*app, *testpreview.Tester, *chat.PaneView) {
 		t.Helper()
 		h := newAgentTestHarness(t, nil)
 		a := newApp()
-		a.agent.cosmosSeedOverride = 0x51a7f00d
+		a.chatCtrl().State.CosmosSeedOverride = 0x51a7f00d
 		a.prefs.Interface.Language = "en"
 		if dark {
 			a.prefs.Interface.Scheme = 2
@@ -4972,14 +4973,14 @@ func TestAgentNewSessionSweepAcrossComposerFeel(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		a.applyAgentIndex(snap)
+		a.chatCtrl().ApplyAgentIndex(snap)
 
 		tt := testpreview.NewTester(t, a.view, 1024, 680)
 		tt.SetDark(dark)
 		tt.SetVibrancy(false)
 		tt.Frame()
 		blk := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-		return a, tt, a.agent.ensurePaneView(blk)
+		return a, tt, a.chatCtrl().State.EnsurePaneView(blk)
 	}
 
 	for _, tc := range []struct {
@@ -5034,8 +5035,8 @@ func TestAgentNewSessionSweepAcrossComposerFeel(t *testing.T) {
 			if !sawPending {
 				t.Fatal("expected AnimationFrame pending while wake ripples are active")
 			}
-			if pv.cosmos.RippleHead() < 6 {
-				t.Fatalf("expected high-density unbroken wake trail (>=6 ripples), got %d", pv.cosmos.RippleHead())
+			if pv.Cosmos.RippleHead() < 6 {
+				t.Fatalf("expected high-density unbroken wake trail (>=6 ripples), got %d", pv.Cosmos.RippleHead())
 			}
 
 			tt.Advance(16 * time.Millisecond)
@@ -5101,7 +5102,7 @@ func TestAgentNewSessionSweepAcrossComposerFeel(t *testing.T) {
 			if tt.Focused(a.msg().AgentComposerPlaceholder()) {
 				t.Fatal("expected click outside composer card to blur input")
 			}
-			strikesBefore := pv.cosmos.StrikeHead()
+			strikesBefore := pv.Cosmos.StrikeHead()
 			blankX := (attachBtn.Bounds.X + attachBtn.Bounds.W + sendBtn.Bounds.X) * 0.5
 			blankY := attachBtn.Bounds.Y + attachBtn.Bounds.H*0.5
 			tt.ClickAt(blankX, blankY)
@@ -5113,11 +5114,11 @@ func TestAgentNewSessionSweepAcrossComposerFeel(t *testing.T) {
 			}
 			tt.Type("hello cosmos")
 			tt.Frame()
-			if pv.draft != "hello cosmos" {
-				t.Fatalf("expected typed draft after blank card click, got %q", pv.draft)
+			if pv.Draft != "hello cosmos" {
+				t.Fatalf("expected typed draft after blank card click, got %q", pv.Draft)
 			}
-			if pv.cosmos.StrikeHead() != strikesBefore {
-				t.Fatalf("expected blank composer-card click not to spawn cosmos strike (%d -> %d)", strikesBefore, pv.cosmos.StrikeHead())
+			if pv.Cosmos.StrikeHead() != strikesBefore {
+				t.Fatalf("expected blank composer-card click not to spawn cosmos strike (%d -> %d)", strikesBefore, pv.Cosmos.StrikeHead())
 			}
 		})
 	}
@@ -5151,8 +5152,8 @@ func TestAgentNewSessionSweepAcrossComposerFeel(t *testing.T) {
 			if tt.FramePending() {
 				t.Fatalf("reduce=%v: expected no pending AnimationFrame when motion disabled", useReduce)
 			}
-			if pv.cosmos.RippleHead() != 0 {
-				t.Fatalf("reduce=%v: expected 0 cosmos wake ripples when motion disabled, got %d", useReduce, pv.cosmos.RippleHead())
+			if pv.Cosmos.RippleHead() != 0 {
+				t.Fatalf("reduce=%v: expected 0 cosmos wake ripples when motion disabled, got %d", useReduce, pv.Cosmos.RippleHead())
 			}
 
 			blankX := (attachBtn.Bounds.X + attachBtn.Bounds.W + sendBtn.Bounds.X) * 0.5
@@ -5172,7 +5173,7 @@ func TestAgentSessionRunningTimerStaysAtRightEdge(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.motion = int(kit.MotionOff)
-	a.agent.sidebarShelves.WorkingExpanded = true
+	a.chatCtrl().State.SidebarShelves.WorkingExpanded = true
 	a.setTestAgentService(h.svc)
 	proj, _, err := h.svc.AddProject("Kong", h.repoDir)
 	if err != nil {
@@ -5186,7 +5187,7 @@ func TestAgentSessionRunningTimerStaysAtRightEdge(t *testing.T) {
 	sess.Status = "running"
 	sess.TurnStartedAt = &start
 	snap.Sessions = []agentproto.Session{sess}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	tt := newTester(t, a)
 	clock := kit.FormatSidebarDuration(a.msg(), 130*time.Minute)
 	measure := func() (ui.Rect, float32) {
@@ -5209,7 +5210,7 @@ func TestAgentSessionRunningTimerStaysAtRightEdge(t *testing.T) {
 	sess.PinnedAt = pinned.PinnedAt
 	sess.Lineage.ForkedFromID = "parent-session"
 	snap.Sessions = []agentproto.Session{sess}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	tt.Frame()
 	timer, inset := measure()
 	if math.Abs(float64(inset-baseline)) > 1 {
@@ -5243,8 +5244,8 @@ func TestAgentSessionRowHoverShowsInlineSettleAction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().ApplyAgentIndex(snap)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 
 	tt := newTester(t, a)
 	tt.Frame()
@@ -5308,8 +5309,8 @@ func TestAgentPixelEffortSliderGalaxyAndMotionOff(t *testing.T) {
 	a.prefs.Interface.Scheme = 1
 	a.motion = int(kit.MotionSnappy)
 	a.setTestAgentService(h.svc)
-	a.agent.providerStat.DaemonLoaded = true
-	a.agent.providerStat.Daemon = agentproto.DaemonStatus{
+	a.chatCtrl().State.ProviderStat.DaemonLoaded = true
+	a.chatCtrl().State.ProviderStat.Daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/opt/homebrew/bin/codex",
 		Models: []agentproto.ModelOption{
@@ -5333,7 +5334,7 @@ func TestAgentPixelEffortSliderGalaxyAndMotionOff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	_ = proj
 
 	tt := newTester(t, a)
@@ -5351,29 +5352,29 @@ func TestAgentPixelEffortSliderGalaxyAndMotionOff(t *testing.T) {
 	tt.Frame()
 
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-	pv := a.agent.ensurePaneView(blkID)
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
 	sInfo, ok := tt.AccessByRole(ui.RoleSlider, a.msg().AgentEffortGroupLabel())
 	if !ok {
 		t.Fatal("missing pixel effort RoleSlider")
 	}
 
 	stopX := func(pos float32) float32 {
-		return sInfo.Bounds.X + effortStopInset + (sInfo.Bounds.W-2*effortStopInset)*(pos/5.0)
+		return sInfo.Bounds.X + chat.EffortStopInset + (sInfo.Bounds.W-2*chat.EffortStopInset)*(pos/5.0)
 	}
 	cy := sInfo.Bounds.Y + sInfo.Bounds.H/2
 
 	// 1. Continuous pointer drag tracks 1:1 while held and eases cleanly on release.
 	tt.Press(stopX(2), cy)
 	tt.Move(stopX(3.35), cy)
-	if heldPos, _ := pv.effortSlider.thumb(tt.Now(), false); math.Abs(heldPos-3.35) > 0.15 || pv.effortSlider.level != 3 {
-		t.Fatalf("expected 1:1 held thumb near 3.35 level 3 ('high'), got pos=%.2f level=%d effort=%q", heldPos, pv.effortSlider.level, pv.pickerUI.effortOverride)
+	if heldPos, _ := pv.EffortSlider.Thumb(tt.Now(), false); math.Abs(heldPos-3.35) > 0.15 || pv.EffortSlider.Level != 3 {
+		t.Fatalf("expected 1:1 held thumb near 3.35 level 3 ('high'), got pos=%.2f level=%d effort=%q", heldPos, pv.EffortSlider.Level, pv.PickerUI.EffortOverride)
 	}
 	saveSnap(tt, "effort-slider-02-card-high-light")
 	tt.Release(stopX(3.35), cy)
-	tt.Advance(effortMoveDur + 40*time.Millisecond)
+	tt.Advance(chat.EffortMoveDur + 40*time.Millisecond)
 	tt.Frame()
-	if easedPos, moving := pv.effortSlider.thumb(tt.Now(), false); math.Abs(easedPos-3) > 0.01 || moving || pv.pickerUI.effortOverride != "high" {
-		t.Fatalf("expected eased settle at level 3 ('high'), got pos=%.2f moving=%v effort=%q", easedPos, moving, pv.pickerUI.effortOverride)
+	if easedPos, moving := pv.EffortSlider.Thumb(tt.Now(), false); math.Abs(easedPos-3) > 0.01 || moving || pv.PickerUI.EffortOverride != "high" {
+		t.Fatalf("expected eased settle at level 3 ('high'), got pos=%.2f moving=%v effort=%q", easedPos, moving, pv.PickerUI.EffortOverride)
 	}
 
 	// 2. Step to highest stop (End) -> activates Galaxy pixel burst & starfield in Dark mode.
@@ -5381,12 +5382,12 @@ func TestAgentPixelEffortSliderGalaxyAndMotionOff(t *testing.T) {
 	tt.SetDark(true)
 	tt.Frame()
 	tt.Key(0, ui.KeyEnd)
-	if pv.effortSlider.level != 5 || pv.pickerUI.effortOverride != "max" {
-		t.Fatalf("expected KeyEnd to reach top Galaxy stop 5 ('max'), got level=%d effort=%q", pv.effortSlider.level, pv.pickerUI.effortOverride)
+	if pv.EffortSlider.Level != 5 || pv.PickerUI.EffortOverride != "max" {
+		t.Fatalf("expected KeyEnd to reach top Galaxy stop 5 ('max'), got level=%d effort=%q", pv.EffortSlider.Level, pv.PickerUI.EffortOverride)
 	}
 	tt.Advance(190 * time.Millisecond)
 	tt.Frame()
-	if g := pv.effortSlider.galaxyLevel(tt.Now(), false); g < 0.9 {
+	if g := pv.EffortSlider.GalaxyLevel(tt.Now(), false); g < 0.9 {
 		t.Fatalf("expected active Galaxy level >= 0.9 at top stop, got %.2f", g)
 	}
 	saveSnap(tt, "effort-slider-03-galaxy-dark")
@@ -5408,8 +5409,8 @@ func TestAgentPixelEffortSliderGalaxyAndMotionOff(t *testing.T) {
 	}
 	tt.ClickAt(drillBtn.Bounds.X+drillBtn.Bounds.W/2, drillBtn.Bounds.Y+drillBtn.Bounds.H/2)
 	tt.Frame()
-	if !pv.pickerUI.modelListOpen || !tt.HasText("GPT-6.1-Sol") {
-		t.Fatalf("expected model list drill-down open with GPT-6.1-Sol, open=%v texts=%v", pv.pickerUI.modelListOpen, tt.Texts())
+	if !pv.PickerUI.ModelListOpen || !tt.HasText("GPT-6.1-Sol") {
+		t.Fatalf("expected model list drill-down open with GPT-6.1-Sol, open=%v texts=%v", pv.PickerUI.ModelListOpen, tt.Texts())
 	}
 	saveSnap(tt, "effort-slider-04-model-list-dark")
 
@@ -5418,13 +5419,13 @@ func TestAgentPixelEffortSliderGalaxyAndMotionOff(t *testing.T) {
 	}
 	tt.ClickAt(meBtn.Bounds.X+meBtn.Bounds.W/2, meBtn.Bounds.Y+meBtn.Bounds.H/2)
 	tt.Frame()
-	if pv.pickerUI.modelPickerOpen || pv.pickerUI.modelListOpen {
+	if pv.PickerUI.ModelPickerOpen || pv.PickerUI.ModelListOpen {
 		t.Fatal("expected trigger click to close the model picker")
 	}
 	tt.ClickAt(meBtn.Bounds.X+meBtn.Bounds.W/2, meBtn.Bounds.Y+meBtn.Bounds.H/2)
 	tt.Frame()
-	if !pv.pickerUI.modelPickerOpen || pv.pickerUI.modelListOpen {
-		t.Fatalf("expected reopening the picker to show the Effort slider view, open=%v listOpen=%v", pv.pickerUI.modelPickerOpen, pv.pickerUI.modelListOpen)
+	if !pv.PickerUI.ModelPickerOpen || pv.PickerUI.ModelListOpen {
+		t.Fatalf("expected reopening the picker to show the Effort slider view, open=%v listOpen=%v", pv.PickerUI.ModelPickerOpen, pv.PickerUI.ModelListOpen)
 	}
 
 	resetBtn, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentResetModelEffort())
@@ -5432,10 +5433,10 @@ func TestAgentPixelEffortSliderGalaxyAndMotionOff(t *testing.T) {
 		t.Fatal("missing Reset button in Effort slider view")
 	}
 	tt.ClickAt(resetBtn.Bounds.X+resetBtn.Bounds.W/2, resetBtn.Bounds.Y+resetBtn.Bounds.H/2)
-	tt.Advance(effortMoveDur)
+	tt.Advance(chat.EffortMoveDur)
 	tt.Frame()
-	if pv.pickerUI.modelOverride != "" || pv.pickerUI.effortOverride != "" || pv.effortSlider.level != 2 {
-		t.Fatalf("expected Reset to clear overrides and restore default stop 2, got model=%q effort=%q level=%d", pv.pickerUI.modelOverride, pv.pickerUI.effortOverride, pv.effortSlider.level)
+	if pv.PickerUI.ModelOverride != "" || pv.PickerUI.EffortOverride != "" || pv.EffortSlider.Level != 2 {
+		t.Fatalf("expected Reset to clear overrides and restore default stop 2, got model=%q effort=%q level=%d", pv.PickerUI.ModelOverride, pv.PickerUI.EffortOverride, pv.EffortSlider.Level)
 	}
 
 	// 4. Live zh-Hans localization switch & Animation Style: Off (zero shimmer/shake pixel diffs).
@@ -5477,7 +5478,7 @@ func TestAgentSessionAttachmentIsolationDraftPreservationAndInterruptedHydrate(t
 	}
 	s1, _ := h.createSession(t, proj.ID, "Session One", "", "")
 	s2, snap := h.createSession(t, proj.ID, "Session Two", "", "")
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
 	tt.SetSize(1100, 760)
@@ -5485,46 +5486,46 @@ func TestAgentSessionAttachmentIsolationDraftPreservationAndInterruptedHydrate(t
 	blk := a.wsCtrl().EnsureLayout().Blocks[win.FocusedBlockID]
 
 	// 1. Per-session attachment isolation across Session 1 -> Session 2 -> Draft -> Session 1.
-	a.switchBlockSession(blk, s1.ID)
-	pv := a.agent.ensurePaneView(blk.ID)
-	pv.attachments = []string{filepath.Join(h.repoDir, "note.txt")}
+	a.chatCtrl().SwitchBlockSession(blk, s1.ID)
+	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
+	pv.Attachments = []string{filepath.Join(h.repoDir, "note.txt")}
 	tt.Frame()
 	if !tt.HasText("note.txt") {
 		t.Fatalf("expected attachment chip note.txt in Session 1, texts=%v", tt.Texts())
 	}
 
-	a.switchBlockSession(blk, s2.ID)
+	a.chatCtrl().SwitchBlockSession(blk, s2.ID)
 	tt.Frame()
-	if len(pv.attachments) != 0 || tt.HasText("note.txt") {
-		t.Fatalf("expected switching to Session 2 to clear Session 1 attachments, got %v", pv.attachments)
+	if len(pv.Attachments) != 0 || tt.HasText("note.txt") {
+		t.Fatalf("expected switching to Session 2 to clear Session 1 attachments, got %v", pv.Attachments)
 	}
 
-	a.switchBlockSession(blk, s1.ID)
+	a.chatCtrl().SwitchBlockSession(blk, s1.ID)
 	tt.Frame()
-	if len(pv.attachments) != 1 || filepath.Base(pv.attachments[0]) != "note.txt" || !tt.HasText("note.txt") {
-		t.Fatalf("expected Session 1 attachment restored on switch back, got %v", pv.attachments)
+	if len(pv.Attachments) != 1 || filepath.Base(pv.Attachments[0]) != "note.txt" || !tt.HasText("note.txt") {
+		t.Fatalf("expected Session 1 attachment restored on switch back, got %v", pv.Attachments)
 	}
 
-	a.switchBlockSession(blk, "")
+	a.chatCtrl().SwitchBlockSession(blk, "")
 	tt.Frame()
-	if len(pv.attachments) != 0 || tt.HasText("note.txt") {
-		t.Fatalf("expected unbound draft pane to clear attachments, got %v", pv.attachments)
+	if len(pv.Attachments) != 0 || tt.HasText("note.txt") {
+		t.Fatalf("expected unbound draft pane to clear attachments, got %v", pv.Attachments)
 	}
 
 	// 2. Typing follow-up text during async creatingSession survives bindCreated.
 	createdSess, createdSnap := h.createSession(t, proj.ID, "Async Created", "", "")
-	pv.creating.creatingSession = true
-	pv.draft = "Queued follow up text"
+	pv.Creating.CreatingSession = true
+	pv.Draft = "Queued follow up text"
 	tt.Frame()
-	pv.creating.creatingSession = false
+	pv.Creating.CreatingSession = false
 	a.bindCreatedAgentSessionAndStartTurn(proj.ID, blk.ID, "Initial message", "", "", agentproto.RuntimeModeWorkspaceWrite, "", nil, createdSess, createdSnap)
 	tt.Frame()
-	if pv.draft != "Queued follow up text" {
-		t.Fatalf("expected follow-up draft typed during session creation to survive bind, got %q", pv.draft)
+	if pv.Draft != "Queued follow up text" {
+		t.Fatalf("expected follow-up draft typed during session creation to survive bind, got %q", pv.Draft)
 	}
 
 	// 3. Turn duration fallback in trace header + mid-stream Interrupted item + Hydrate restoration.
-	a.applyAgentHydrateResult(agentproto.HydrateResult{
+	a.chatCtrl().ApplyAgentHydrateResult(agentproto.HydrateResult{
 		Session: agentproto.Session{ID: s2.ID, ProjectID: proj.ID, Status: "interrupted"},
 		Turns: []agentproto.HydrateTurn{
 			{
@@ -5539,7 +5540,7 @@ func TestAgentSessionAttachmentIsolationDraftPreservationAndInterruptedHydrate(t
 			},
 		},
 	})
-	a.switchBlockSession(blk, s2.ID)
+	a.chatCtrl().SwitchBlockSession(blk, s2.ID)
 	tt.Frame()
 	if !tt.HasText("Thought for 4s") {
 		t.Fatalf("expected trace duration fallback to show 'Thought for 4s', texts=%v", tt.Texts())
@@ -5549,27 +5550,27 @@ func TestAgentSessionAttachmentIsolationDraftPreservationAndInterruptedHydrate(t
 	}
 
 	// Simulate streaming assistant item completed right before turn_completed(interrupted).
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "item_started",
 		SessionID: s1.ID,
 		TurnID:    "turn-stream-int",
 		ItemID:    "a-stream-int",
 		Item:      &agentproto.TurnItem{ID: "a-stream-int", Kind: "assistant", Phase: "final_answer", Text: "Working on"},
 	})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "item_completed",
 		SessionID: s1.ID,
 		TurnID:    "turn-stream-int",
 		ItemID:    "a-stream-int",
 		Text:      "Working on step 1...",
 	})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "turn_completed",
 		SessionID: s1.ID,
 		TurnID:    "turn-stream-int",
 		Status:    "interrupted",
 	})
-	a.switchBlockSession(blk, s1.ID)
+	a.chatCtrl().SwitchBlockSession(blk, s1.ID)
 	tt.Frame()
 	var intBadges int
 	for _, info := range tt.AccessAll() {
@@ -5590,8 +5591,8 @@ func TestAgentWebSearchAndToolCardMarkdownRendering(t *testing.T) {
 	a.prefs.Interface.Scheme = 1
 	a.prefs.Interface.Material = 0
 	a.setTestAgentService(h.svc)
-	a.agent.providerStat.DaemonLoaded = true
-	a.agent.providerStat.Daemon = agentproto.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
+	a.chatCtrl().State.ProviderStat.DaemonLoaded = true
+	a.chatCtrl().State.ProviderStat.Daemon = agentproto.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
 
 	proj, _, err := h.svc.AddProject("Kong", h.repoDir)
 	if err != nil {
@@ -5601,15 +5602,15 @@ func TestAgentWebSearchAndToolCardMarkdownRendering(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
 	tt.SetDark(false)
 	winW, winH := 1040, 740
 	tt.SetSize(winW, winH)
-	a.bindActivePaneToSession(sess.ID)
-	pv := a.agent.ensurePaneView(a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID)
-	sv := a.agent.ensureSessionView(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
+	pv := a.chatCtrl().State.EnsurePaneView(a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
 
 	wsOut := strings.Join([]string{
@@ -5636,7 +5637,7 @@ func TestAgentWebSearchAndToolCardMarkdownRendering(t *testing.T) {
 		"- Opened [Report](https://example.com/report)",
 	}, "\n")
 
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u-md", TurnID: "tm1", Kind: "user", Completed: true, Status: "completed", Text: "Let me check today's news"},
 		{ID: "th-md", TurnID: "tm1", Kind: "thought", Completed: true, Status: "completed", DurationMs: 2000, ThoughtText: "Searching recent headlines and formatting results."},
 		{
@@ -5699,7 +5700,7 @@ func TestAgentWebSearchAndToolCardMarkdownRendering(t *testing.T) {
 	moreBtn := findBtn("Show 5 more lines")
 	wsHdrBefore := findBtn("Searched web: Today's news November 16, 2026 headlines")
 	hdrYBefore := wsHdrBefore.Bounds.Y
-	outerScrollBefore := pv.scroll.Y
+	outerScrollBefore := pv.Scroll.Y
 
 	// Snappy animated expand keeps header anchored and smoothly reveals full Markdown content.
 	tt.ClickAt(moreBtn.Bounds.X+moreBtn.Bounds.W/2, moreBtn.Bounds.Y+moreBtn.Bounds.H/2)
@@ -5710,8 +5711,8 @@ func TestAgentWebSearchAndToolCardMarkdownRendering(t *testing.T) {
 		if math.Abs(float64(wsHdrNow.Bounds.Y-hdrYBefore)) > 1.5 {
 			t.Fatalf("frame %d: WebSearch step header shifted from %.1f to %.1f", frame, hdrYBefore, wsHdrNow.Bounds.Y)
 		}
-		if math.Abs(float64(pv.scroll.Y-outerScrollBefore)) > 0.5 {
-			t.Fatalf("frame %d: outer scroll shifted from %.1f to %.1f", frame, outerScrollBefore, pv.scroll.Y)
+		if math.Abs(float64(pv.Scroll.Y-outerScrollBefore)) > 0.5 {
+			t.Fatalf("frame %d: outer scroll shifted from %.1f to %.1f", frame, outerScrollBefore, pv.Scroll.Y)
 		}
 	}
 
@@ -5771,13 +5772,13 @@ func TestAgentWebSearchAndToolCardMarkdownRendering(t *testing.T) {
 	tt.Frame()
 
 	// 3-input inner scroll check on expanded WebSearch card: Wheel, touchpad Scroll, and scrollbar drag.
-	wsScroll := sv.toolScrollState("ws-md")
+	wsScroll := sv.ToolScrollState("ws-md")
 	if wsScroll.MaxY <= 20 {
 		t.Fatalf("expected expanded WebSearch Markdown card to overflow 240pt viewport (MaxY=%v)", wsScroll.MaxY)
 	}
 	innerMidX := lessBtn.Bounds.X + lessBtn.Bounds.W*0.45
 	innerMidY := lessBtn.Bounds.Y - 80
-	outerLockedY := pv.scroll.Y
+	outerLockedY := pv.Scroll.Y
 	tt.Move(innerMidX, innerMidY)
 	tt.Scroll(innerMidX, innerMidY, 0, 90)
 	tt.Frame()
@@ -5791,8 +5792,8 @@ func TestAgentWebSearchAndToolCardMarkdownRendering(t *testing.T) {
 	if wsScroll.Y <= yAfterTouch {
 		t.Fatalf("expected mouse Wheel to scroll WebSearch inner Y past %.1f, got %.1f", yAfterTouch, wsScroll.Y)
 	}
-	if math.Abs(float64(pv.scroll.Y-outerLockedY)) > 0.5 {
-		t.Fatalf("expected outer timeline scroll locked at %.1f during WebSearch inner scroll, got %.1f", outerLockedY, pv.scroll.Y)
+	if math.Abs(float64(pv.Scroll.Y-outerLockedY)) > 0.5 {
+		t.Fatalf("expected outer timeline scroll locked at %.1f during WebSearch inner scroll, got %.1f", outerLockedY, pv.Scroll.Y)
 	}
 	// Reset to top, then test scrollbar thumb drag down and back up.
 	wsScroll.Y = 0
@@ -5819,7 +5820,7 @@ func TestAgentWebSearchAndToolCardMarkdownRendering(t *testing.T) {
 	moreBtn = findBtn("Show 5 more lines")
 	tt.ClickAt(moreBtn.Bounds.X+moreBtn.Bounds.W/2, moreBtn.Bounds.Y+moreBtn.Bounds.H/2)
 	tt.Frame()
-	if !pv.scrollAnchor.disclosureAnimating {
+	if !pv.ScrollAnchor.DisclosureAnimating {
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
 	}
@@ -5930,8 +5931,8 @@ func TestAgentToolCardShellUnwrapDeduplicationAndFloatingActions(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.motion = int(kit.MotionSnappy)
 	a.setTestAgentService(h.svc)
-	a.agent.providerStat.DaemonLoaded = true
-	a.agent.providerStat.Daemon = agentproto.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
+	a.chatCtrl().State.ProviderStat.DaemonLoaded = true
+	a.chatCtrl().State.ProviderStat.Daemon = agentproto.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
 
 	proj, _, err := h.svc.AddProject("Kong-Dedup", h.repoDir)
 	if err != nil {
@@ -5941,13 +5942,13 @@ func TestAgentToolCardShellUnwrapDeduplicationAndFloatingActions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	winW, winH := 1120, 760
 	tt := newTester(t, a)
 	tt.SetSize(winW, winH)
-	a.bindActivePaneToSession(sess.ID)
-	sv := a.agent.ensureSessionView(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
 
 	longShellInner := "go test -count=1 ./internal/codexsvc/... -run TestUnwrapShellCommandWithLongArgumentsFlag --verbose=true"
@@ -5962,7 +5963,7 @@ func TestAgentToolCardShellUnwrapDeduplicationAndFloatingActions(t *testing.T) {
 		"+var extra = 3",
 	}, "\n")
 
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u_d1", TurnID: "td1", Kind: "user", Completed: true, Status: "completed", Text: "Run read-only shell checks and search news."},
 		{ID: "th_d1", TurnID: "td1", Kind: "thought", Completed: true, Status: "completed", DurationMs: 900, ThoughtText: "Running shell checks."},
 		{ID: "sh_pwd", TurnID: "td1", Kind: "command", Completed: true, Status: "completed", DurationMs: 30, Command: "/bin/zsh -lc pwd", Output: "/Users/example/Kong"},
@@ -6006,7 +6007,7 @@ func TestAgentToolCardShellUnwrapDeduplicationAndFloatingActions(t *testing.T) {
 	tt.Frame()
 
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-	pv := a.agent.ensurePaneView(blkID)
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
 
 	countExact := func(texts []string, target string) int {
 		n := 0
@@ -6187,7 +6188,7 @@ func TestAgentToolCardShellUnwrapDeduplicationAndFloatingActions(t *testing.T) {
 	wsLongBtn := scrollToBtn("已搜索网页：" + longWebQuery)
 	tt.ClickAt(wsLongBtn.Bounds.X+wsLongBtn.Bounds.W/2, wsLongBtn.Bounds.Y+wsLongBtn.Bounds.H/2)
 	tt.Frame()
-	if pv.scrollAnchor.disclosureAnimating {
+	if pv.ScrollAnchor.DisclosureAnimating {
 		t.Fatal("expected Animation Style: Off web_search expand to settle in 1 frame without animating")
 	}
 	moreLongWs := scrollToBtn("展开全部")
@@ -6212,18 +6213,18 @@ func TestAgentToolCardShellUnwrapDeduplicationAndFloatingActions(t *testing.T) {
 	tones := a.agentChatTones(darkTheme, pal)
 	iconCases := []struct {
 		name   string
-		item   *agentRenderItem
+		item   *chat.AgentRenderItem
 		want   string
 		active bool
 	}{
 		{
 			name: "command",
-			item: &agentRenderItem{Kind: "command", Completed: true, Status: "completed", Command: "pwd"},
+			item: &chat.AgentRenderItem{Kind: "command", Completed: true, Status: "completed", Command: "pwd"},
 			want: "terminal",
 		},
 		{
 			name: "read-code",
-			item: &agentRenderItem{
+			item: &chat.AgentRenderItem{
 				Kind: "command", Completed: true, Status: "completed", Command: "sed -n '1,10p' main.go",
 				Actions: []agentproto.CommandActionMeta{{Kind: "read", Name: "main.go", Path: filepath.Join(proj.RootPath, "main.go")}},
 			},
@@ -6231,7 +6232,7 @@ func TestAgentToolCardShellUnwrapDeduplicationAndFloatingActions(t *testing.T) {
 		},
 		{
 			name: "single-file-change",
-			item: &agentRenderItem{
+			item: &chat.AgentRenderItem{
 				Kind: "file_change", Completed: true, Status: "completed",
 				Changes: []agentproto.FileChangeMeta{{Path: filepath.Join(proj.RootPath, "main.go"), Kind: "update", Additions: 1}},
 			},
@@ -6240,7 +6241,7 @@ func TestAgentToolCardShellUnwrapDeduplicationAndFloatingActions(t *testing.T) {
 		},
 		{
 			name: "multi-file-change",
-			item: &agentRenderItem{
+			item: &chat.AgentRenderItem{
 				Kind: "file_change", Completed: true, Status: "completed",
 				Changes: []agentproto.FileChangeMeta{
 					{Path: filepath.Join(proj.RootPath, "main.go"), Kind: "update"},
@@ -6251,17 +6252,17 @@ func TestAgentToolCardShellUnwrapDeduplicationAndFloatingActions(t *testing.T) {
 		},
 		{
 			name: "web-search",
-			item: &agentRenderItem{Kind: "web_search", Completed: true, Status: "completed", Query: "go"},
+			item: &chat.AgentRenderItem{Kind: "web_search", Completed: true, Status: "completed", Query: "go"},
 			want: "globe",
 		},
 		{
 			name: "mcp-tool",
-			item: &agentRenderItem{Kind: "mcp_tool", Completed: true, Status: "completed", ToolName: "lookup"},
+			item: &chat.AgentRenderItem{Kind: "mcp_tool", Completed: true, Status: "completed", ToolName: "lookup"},
 			want: "puzzlepiece.extension",
 		},
 		{
 			name: "plan",
-			item: &agentRenderItem{Kind: "plan", Completed: true, Status: "completed", Text: "[x] 1. Verify icons"},
+			item: &chat.AgentRenderItem{Kind: "plan", Completed: true, Status: "completed", Text: "[x] 1. Verify icons"},
 			want: "checklist",
 		},
 	}
@@ -6293,8 +6294,8 @@ func TestAgentUserMetaStaysAboveTraceRow(t *testing.T) {
 	a.prefs.Interface.Scheme = 2
 	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
-	a.agent.providerStat.DaemonLoaded = true
-	a.agent.providerStat.Daemon = agentproto.DaemonStatus{
+	a.chatCtrl().State.ProviderStat.DaemonLoaded = true
+	a.chatCtrl().State.ProviderStat.Daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/usr/local/bin/codex",
 		Account:   agentproto.AccountStatus{SignedIn: true},
@@ -6308,20 +6309,20 @@ func TestAgentUserMetaStaysAboveTraceRow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().ApplyAgentIndex(snap)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 
 	tt := newTester(t, a)
 	tt.SetSize(1100, 760)
 	tt.Frame()
 
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
 	sv.Status = "running"
 	sv.ActiveTurnID = "tm1"
 	longCmd := "cd /Users/example/dev/codesandbox/web/src && mkdir -p /tmp/meta-row-probe && npm run build --if-present"
 	sentAt := time.Now().Add(-95 * time.Second)
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u1", TurnID: "tm1", Kind: "user", Completed: true, Status: "completed", Text: "Keep fixing the remaining input differences.", SentAtMs: sentAt.UnixMilli()},
 		{ID: "c1", TurnID: "tm1", Kind: "command", Completed: true, Status: "completed", DurationMs: 200, Command: "git diff --stat", Output: "main.go | 2 +-"},
 		{ID: "c2", TurnID: "tm1", Kind: "command", Completed: false, Status: "running", Command: longCmd},
@@ -6388,8 +6389,8 @@ func TestAgentUserMetaAlignsToBubbleBottomRight(t *testing.T) {
 	a.prefs.Interface.Scheme = 2
 	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
-	a.agent.providerStat.DaemonLoaded = true
-	a.agent.providerStat.Daemon = agentproto.DaemonStatus{
+	a.chatCtrl().State.ProviderStat.DaemonLoaded = true
+	a.chatCtrl().State.ProviderStat.Daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/usr/local/bin/codex",
 		Account:   agentproto.AccountStatus{SignedIn: true},
@@ -6403,19 +6404,19 @@ func TestAgentUserMetaAlignsToBubbleBottomRight(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().ApplyAgentIndex(snap)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 
 	tt := newTester(t, a)
 	tt.SetSize(1100, 760)
 	tt.Frame()
 
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
 	sv.Status = "running"
 	sv.ActiveTurnID = "tm2"
 	const userText = "Hi there"
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u1", TurnID: "tm2", Kind: "user", Completed: true, Status: "completed", Text: userText, SentAtMs: time.Now().Add(-42 * time.Second).UnixMilli()},
 		{ID: "c1", TurnID: "tm2", Kind: "command", Completed: false, Status: "running", Command: "sleep 30"},
 	}
@@ -6472,8 +6473,8 @@ func TestAgentJumpLatestPillHoverStaysOpaque(t *testing.T) {
 	a.material = 0
 	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
-	a.agent.providerStat.DaemonLoaded = true
-	a.agent.providerStat.Daemon = agentproto.DaemonStatus{
+	a.chatCtrl().State.ProviderStat.DaemonLoaded = true
+	a.chatCtrl().State.ProviderStat.Daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/usr/local/bin/codex",
 		Account:   agentproto.AccountStatus{SignedIn: true},
@@ -6487,15 +6488,15 @@ func TestAgentJumpLatestPillHoverStaysOpaque(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().ApplyAgentIndex(snap)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 
 	tt := newTester(t, a)
 	tt.SetSize(1100, 760)
 	tt.SetDark(false)
 	tt.Frame()
 
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
 	var body strings.Builder
 	body.WriteString("Scrollable verification body.\n\n")
@@ -6503,7 +6504,7 @@ func TestAgentJumpLatestPillHoverStaysOpaque(t *testing.T) {
 		body.WriteString(strings.Repeat("█", 60))
 		body.WriteString("\n")
 	}
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u1", TurnID: "tj1", Kind: "user", Completed: true, Status: "completed", Text: "Show long output."},
 		{ID: "a1", TurnID: "tj1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", DurationMs: 900, Text: body.String()},
 	}
@@ -6557,21 +6558,21 @@ func (a *app) agentSidebarShelfBuckets() (working, pinned, recents, settled []ag
 	return working, pinned, recents, settled, anyRunning
 }
 
-func (a *app) agentApplyModelOverride(tx locales.Messages, pv *agentPaneView, modelID string) {
+func (a *app) agentApplyModelOverride(tx locales.Messages, pv *chat.PaneView, modelID string) {
 	if pv == nil {
 		return
 	}
-	pv.pickerUI.modelOverride = modelID
-	if pv.pickerUI.effortOverride != "" {
+	pv.PickerUI.ModelOverride = modelID
+	if pv.PickerUI.EffortOverride != "" {
 		valid := false
 		for _, opt := range a.agentEffortSelectOptions(tx, modelID) {
-			if opt.Value == pv.pickerUI.effortOverride {
+			if opt.Value == pv.PickerUI.EffortOverride {
 				valid = true
 				break
 			}
 		}
 		if !valid {
-			pv.pickerUI.effortOverride = ""
+			pv.PickerUI.EffortOverride = ""
 		}
 	}
 }
@@ -6612,5 +6613,5 @@ func (a *app) agentEffortSelectOptions(tx locales.Messages, modelID string) []ki
 }
 
 func (a *app) agentModelOption(modelID string) (agentproto.ModelOption, bool) {
-	return agentproto.FindModelOption(a.agent.providerStat.Daemon.Models, modelID)
+	return agentproto.FindModelOption(a.chatCtrl().State.ProviderStat.Daemon.Models, modelID)
 }

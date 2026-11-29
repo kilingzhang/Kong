@@ -177,7 +177,7 @@ func (*app) isRemoteDesktopFullScreen() bool            { return false }
 func (*app) resizeRemoteDesktopWindowToAspect(int, int) {}
 
 func (a *app) bindPlatformAttachmentPicker(c *ui.Context, p kit.Palette, btn ui.Element, blockID string) {
-	a.bindMobileAttachmentPickerSheet(c, p, btn, blockID)
+	a.chatCtrl().BindMobileAttachmentPickerSheet(c, p, btn, blockID)
 }
 
 func (a *app) bindFeedbackAttachmentPicker(c *ui.Context, p kit.Palette, btn ui.Element) {
@@ -288,6 +288,6 @@ func (a *app) agentPickImages(blockID string, camera bool) {
 			})
 			return
 		}
-		a.agentRunOnMain(func() { a.agentAttachFiles(blockID, paths...) })
+		a.agentRunOnMain(func() { a.chatCtrl().AgentAttachFiles(blockID, paths...) })
 	}()
 }

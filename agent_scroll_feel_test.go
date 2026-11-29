@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"fmt"
 	"kong/internal/agentproto"
 	"kong/internal/client/prefs"
@@ -18,22 +19,22 @@ import (
 	"kong/internal/ui/kit"
 )
 
-func seedLongScrollSession(t *testing.T, a *app, sessID, repoDir string, turns int) (*agentSessionView, *agentPaneView) {
+func seedLongScrollSession(t *testing.T, a *app, sessID, repoDir string, turns int) (*chat.SessionView, *chat.PaneView) {
 	t.Helper()
 	// Create a real file so Markdown inline code-link resolution succeeds.
 	if err := os.WriteFile(filepath.Join(repoDir, "sample.go"), []byte("package demo\nfunc Run() {}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	wideLine := strings.Repeat("segment_alpha_beta_gamma_1234567890_", 8)
-	sv := a.agent.ensureSessionView(sessID)
+	sv := a.chatCtrl().State.EnsureSessionView(sessID)
 	sv.Hydration.Hydrated = true
 	sv.Status = "idle"
 	baseMs := time.Now().Add(-time.Hour).UnixMilli()
-	var items []*agentRenderItem
+	var items []*chat.AgentRenderItem
 	for i := range turns {
 		tid := fmt.Sprintf("turn-%02d", i)
 		sentAt := baseMs + int64(i)*15000
-		items = append(items, &agentRenderItem{
+		items = append(items, &chat.AgentRenderItem{
 			ID:        fmt.Sprintf("u-%02d", i),
 			TurnID:    tid,
 			Kind:      "user",
@@ -42,7 +43,7 @@ func seedLongScrollSession(t *testing.T, a *app, sessID, repoDir string, turns i
 			SentAtMs:  sentAt,
 			Text:      fmt.Sprintf("User prompt %02d asking about `sample.go` and timeline speed.", i),
 		})
-		items = append(items, &agentRenderItem{
+		items = append(items, &chat.AgentRenderItem{
 			ID:          fmt.Sprintf("th-%02d", i),
 			TurnID:      tid,
 			Kind:        "thought",
@@ -51,7 +52,7 @@ func seedLongScrollSession(t *testing.T, a *app, sessID, repoDir string, turns i
 			DurationMs:  900,
 			ThoughtText: fmt.Sprintf("Checked indexing step %02d for performance.", i),
 		})
-		items = append(items, &agentRenderItem{
+		items = append(items, &chat.AgentRenderItem{
 			ID:         fmt.Sprintf("cmd-%02d", i),
 			TurnID:     tid,
 			Kind:       "command",
@@ -65,7 +66,7 @@ func seedLongScrollSession(t *testing.T, a *app, sessID, repoDir string, turns i
 		if i%3 == 0 {
 			body += "\n\n```go\n// " + wideLine + "\nfunc f() {}\n```"
 		}
-		items = append(items, &agentRenderItem{
+		items = append(items, &chat.AgentRenderItem{
 			ID:        fmt.Sprintf("a-%02d", i),
 			TurnID:    tid,
 			Kind:      "assistant",
@@ -81,7 +82,7 @@ func seedLongScrollSession(t *testing.T, a *app, sessID, repoDir string, turns i
 	}
 	sv.ContentSeq++
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-	pv := a.agent.ensurePaneView(blkID)
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
 	return sv, pv
 }
 
@@ -123,22 +124,22 @@ func TestScrollFeelSessionTimelineBudgetAndWindowing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
 	tt.SetSize(1180, 780)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 
 	sv, pv := seedLongScrollSession(t, a, sess.ID, h.repoDir, 40)
 	tt.Frame()
 	tt.Frame()
 
-	if !pv.creating.pinnedBottom {
+	if !pv.Creating.PinnedBottom {
 		t.Fatal("expected long session initially pinned at bottom")
 	}
-	if pv.scroll.MaxY <= 1500 {
-		t.Fatalf("expected tall scrollable timeline, got MaxY=%v", pv.scroll.MaxY)
+	if pv.Scroll.MaxY <= 1500 {
+		t.Fatalf("expected tall scrollable timeline, got MaxY=%v", pv.Scroll.MaxY)
 	}
 	// Verify bottom visible turns remained mounted on followBottom frames (not accidentally collapsed by math.MaxFloat32).
 	if !tt.HasText("Turn 39 answer referencing sample.go and docs.") && !tt.HasText("Turn 39") {
@@ -146,19 +147,19 @@ func TestScrollFeelSessionTimelineBudgetAndWindowing(t *testing.T) {
 	}
 
 	// Unpin into middle of timeline, warm up, and measure steady-state frame allocations.
-	pv.creating.pinnedBottom = false
-	pv.scroll.Y = max(200, pv.scroll.MaxY-500)
+	pv.Creating.PinnedBottom = false
+	pv.Scroll.Y = max(200, pv.Scroll.MaxY-500)
 	tt.Frame()
 	tt.Frame()
 
 	allocs := testing.AllocsPerRun(15, func() {
-		pv.scroll.Y -= 8
-		if pv.scroll.Y < 100 {
-			pv.scroll.Y = max(200, pv.scroll.MaxY-400)
+		pv.Scroll.Y -= 8
+		if pv.Scroll.Y < 100 {
+			pv.Scroll.Y = max(200, pv.Scroll.MaxY-400)
 		}
 		tt.Frame()
 	})
-	t.Logf("steady-state 40-turn session scroll frame allocs=%.1f (turns=%d, cachedHeights=%d)", allocs, len(sv.Items)/4, len(pv.mdLayout.turnHeights))
+	t.Logf("steady-state 40-turn session scroll frame allocs=%.1f (turns=%d, cachedHeights=%d)", allocs, len(sv.Items)/4, len(pv.MdLayout.TurnHeights))
 	if allocs > 8000 {
 		t.Fatalf("expected steady-state scroll frame allocs <= 8000 (down from ~186000), got %.1f", allocs)
 	}
@@ -188,38 +189,38 @@ func TestScrollFeelThreeInputsAndReduceMotion(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			a.applyAgentIndex(snap)
+			a.chatCtrl().ApplyAgentIndex(snap)
 
 			tt := newTester(t, a)
 			tt.SetSize(1120, 760)
 			tt.SetPreferences(ui.Preferences{ReduceMotion: reduce, TextScale: 1})
-			a.bindActivePaneToSession(sess.ID)
+			a.chatCtrl().BindActivePaneToSession(sess.ID)
 			sv, pv := seedLongScrollSession(t, a, sess.ID, h.repoDir, 18)
 			tt.Frame()
 			tt.Frame()
 
-			vp := pv.mdLayout.chatViewportBounds
+			vp := pv.MdLayout.ChatViewportBounds
 			cx, cy := vp.X+vp.W*0.5, vp.Y+vp.H*0.45
 
 			// 1. Mouse wheel upward unpins cleanly and stays unpinned when new tokens arrive.
 			tt.Move(cx, cy)
 			tt.Wheel(cx, cy, 0, -140)
 			tt.Advance(220 * time.Millisecond)
-			if pv.creating.pinnedBottom {
-				t.Fatalf("%s: mouse wheel upward should unpin from bottom (Y=%v MaxY=%v)", motionName, pv.scroll.Y, pv.scroll.MaxY)
+			if pv.Creating.PinnedBottom {
+				t.Fatalf("%s: mouse wheel upward should unpin from bottom (Y=%v MaxY=%v)", motionName, pv.Scroll.Y, pv.Scroll.MaxY)
 			}
-			savedY := pv.scroll.Y
+			savedY := pv.Scroll.Y
 			sv.ContentSeq++
 			tt.Frame()
-			if math.Abs(float64(pv.scroll.Y-savedY)) > 1 {
-				t.Fatalf("%s: contentSeq update snapped scrolled-up wheel position from %v to %v", motionName, savedY, pv.scroll.Y)
+			if math.Abs(float64(pv.Scroll.Y-savedY)) > 1 {
+				t.Fatalf("%s: contentSeq update snapped scrolled-up wheel position from %v to %v", motionName, savedY, pv.Scroll.Y)
 			}
 
 			// Re-pin at bottom with wheel down.
 			tt.Wheel(cx, cy, 0, 400)
 			tt.Advance(250 * time.Millisecond)
-			if !pv.creating.pinnedBottom {
-				t.Fatalf("%s: wheel back to bottom should re-pin (Y=%v MaxY=%v)", motionName, pv.scroll.Y, pv.scroll.MaxY)
+			if !pv.Creating.PinnedBottom {
+				t.Fatalf("%s: wheel back to bottom should re-pin (Y=%v MaxY=%v)", motionName, pv.Scroll.Y, pv.Scroll.MaxY)
 			}
 
 			// 2. Small-step phased trackpad swipes upward unpin without snapping back.
@@ -230,16 +231,16 @@ func TestScrollFeelThreeInputsAndReduceMotion(t *testing.T) {
 			tt.ScrollPhase(cx, cy, 0, 0, ui.ScrollPhaseEnded, ui.ScrollPhaseNone)
 			tt.ScrollPhase(cx, cy, 0, 0, ui.ScrollPhaseNone, ui.ScrollPhaseEnded)
 			tt.Frame()
-			if pv.creating.pinnedBottom || pv.scroll.Y >= pv.scroll.MaxY-20 {
-				t.Fatalf("%s: phased trackpad swipe should unpin upward: Y=%v MaxY=%v pinned=%v", motionName, pv.scroll.Y, pv.scroll.MaxY, pv.creating.pinnedBottom)
+			if pv.Creating.PinnedBottom || pv.Scroll.Y >= pv.Scroll.MaxY-20 {
+				t.Fatalf("%s: phased trackpad swipe should unpin upward: Y=%v MaxY=%v pinned=%v", motionName, pv.Scroll.Y, pv.Scroll.MaxY, pv.Creating.PinnedBottom)
 			}
 			// Re-pin back to bottom with phased trackpad downward.
 			tt.ScrollPhase(cx, cy, 0, 200, ui.ScrollPhaseBegan, ui.ScrollPhaseNone)
 			tt.ScrollPhase(cx, cy, 0, 0, ui.ScrollPhaseEnded, ui.ScrollPhaseNone)
 			tt.ScrollPhase(cx, cy, 0, 0, ui.ScrollPhaseNone, ui.ScrollPhaseEnded)
 			tt.Frame()
-			if !pv.creating.pinnedBottom {
-				t.Fatalf("%s: phased trackpad down should re-pin (Y=%v MaxY=%v)", motionName, pv.scroll.Y, pv.scroll.MaxY)
+			if !pv.Creating.PinnedBottom {
+				t.Fatalf("%s: phased trackpad down should re-pin (Y=%v MaxY=%v)", motionName, pv.Scroll.Y, pv.Scroll.MaxY)
 			}
 
 			// 3. Scrollbar thumb drag upward unpins and keeps position.
@@ -257,8 +258,8 @@ func TestScrollFeelThreeInputsAndReduceMotion(t *testing.T) {
 			tt.Frame()
 			tt.Release(barX, thumbY-110)
 			tt.Frame()
-			if pv.creating.pinnedBottom || pv.scroll.Y >= pv.scroll.MaxY-50 {
-				t.Fatalf("%s: scrollbar thumb drag upward should unpin: Y=%v MaxY=%v pinned=%v", motionName, pv.scroll.Y, pv.scroll.MaxY, pv.creating.pinnedBottom)
+			if pv.Creating.PinnedBottom || pv.Scroll.Y >= pv.Scroll.MaxY-50 {
+				t.Fatalf("%s: scrollbar thumb drag upward should unpin: Y=%v MaxY=%v pinned=%v", motionName, pv.Scroll.Y, pv.Scroll.MaxY, pv.Creating.PinnedBottom)
 			}
 		})
 	}
@@ -284,14 +285,14 @@ func TestScrollFeelCodeBlockAxisAndHistoryDisambiguation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
 	tt.SetSize(1120, 760)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
-	a.bindActivePaneToSession(sess1.ID)
+	a.chatCtrl().BindActivePaneToSession(sess1.ID)
 	tt.Frame()
-	a.bindActivePaneToSession(sess2.ID)
+	a.chatCtrl().BindActivePaneToSession(sess2.ID)
 	sv, pv := seedLongScrollSession(t, a, sess2.ID, h.repoDir, 10)
 	// Place a wide horizontal code block inside the last turn so it's visible near bottom.
 	codeSnippet := `const wide = "` + strings.Repeat("wide_horizontal_scroll_segment_", 12) + `"`
@@ -309,22 +310,22 @@ func TestScrollFeelCodeBlockAxisAndHistoryDisambiguation(t *testing.T) {
 	cy := codeRect.Y + codeRect.H*0.5
 
 	// 1. Diagonal-vertical swipe over the wide code block must scroll the vertical timeline (not trigger horizontal code jitter or session back).
-	startY := pv.scroll.Y
+	startY := pv.Scroll.Y
 	tt.Move(cx, cy)
 	tt.ScrollPhase(cx, cy, -2, -32, ui.ScrollPhaseBegan, ui.ScrollPhaseNone)
 	tt.ScrollPhase(cx, cy, -1.5, -36, ui.ScrollPhaseChanged, ui.ScrollPhaseNone)
 	tt.ScrollPhase(cx, cy, 0, 0, ui.ScrollPhaseEnded, ui.ScrollPhaseNone)
 	tt.ScrollPhase(cx, cy, 0, 0, ui.ScrollPhaseNone, ui.ScrollPhaseEnded)
 	tt.Frame()
-	if pv.scroll.Y >= startY-30 {
-		t.Fatalf("expected diagonal vertical swipe over code block to scroll timeline up: startY=%v endY=%v", startY, pv.scroll.Y)
+	if pv.Scroll.Y >= startY-30 {
+		t.Fatalf("expected diagonal vertical swipe over code block to scroll timeline up: startY=%v endY=%v", startY, pv.Scroll.Y)
 	}
 	if cur := a.wsCtrl().EnsureLayout().Blocks[a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID].SessionID; cur != sess2.ID {
 		t.Fatalf("expected diagonal swipe not to navigate session away from %s, got %s", sess2.ID, cur)
 	}
 
 	// Scroll back down so code block sits under (cx, cy) again, then swipe strongly LEFT/RIGHT to scroll the code block horizontally.
-	pv.scroll.Y = startY
+	pv.Scroll.Y = startY
 	tt.Frame()
 	codeRect, ok = tt.Find(codeSnippet)
 	if !ok {
@@ -340,8 +341,8 @@ func TestScrollFeelCodeBlockAxisAndHistoryDisambiguation(t *testing.T) {
 	if cur := a.wsCtrl().EnsureLayout().Blocks[a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID].SessionID; cur != sess2.ID {
 		t.Fatalf("horizontal swipe over scrollable code block navigated away from %s to %s instead of scrolling code block", sess2.ID, cur)
 	}
-	if a.agent.paletteNav.swipeDir != 0 {
-		t.Fatalf("expected content history swipe inactive while scrolling wide code block, got swipeDir=%d", a.agent.paletteNav.swipeDir)
+	if a.chatCtrl().State.PaletteNav.SwipeDir != 0 {
+		t.Fatalf("expected content history swipe inactive while scrolling wide code block, got swipeDir=%d", a.chatCtrl().State.PaletteNav.SwipeDir)
 	}
 	if a.collapsed {
 		t.Fatal("horizontal swipe over scrollable code block collapsed the desktop sidebar")
@@ -382,14 +383,14 @@ func TestScrollFeelTraditionalDirectionGesturesAndTerminalMultiplier(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
 	tt.SetSize(1120, 760)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
-	a.bindActivePaneToSession(sess1.ID)
+	a.chatCtrl().BindActivePaneToSession(sess1.ID)
 	tt.Frame()
-	a.bindActivePaneToSession(sess2.ID)
+	a.chatCtrl().BindActivePaneToSession(sess2.ID)
 	tt.Frame()
 
 	// Under macOS Traditional Scrolling (Natural Scrolling OFF):
@@ -478,18 +479,18 @@ func TestScrollFeelSystemScrollbarPreferences(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
 	tt.SetSize(1120, 760)
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	_, pv := seedLongScrollSession(t, a, sess.ID, h.repoDir, 18)
 
 	// 1. AlwaysShowScrollbars renders scrollbar pixels in the right gutter without hover or scroll activity.
 	tt.SetPreferences(ui.Preferences{TextScale: 1, AlwaysShowScrollbars: false})
 	tt.Frame()
 	tt.Advance(2 * time.Second)
-	vp := pv.mdLayout.chatViewportBounds
+	vp := pv.MdLayout.ChatViewportBounds
 	if vp.W <= 0 || vp.H <= 0 {
 		t.Fatalf("invalid chat viewport bounds: %+v", vp)
 	}
@@ -522,16 +523,16 @@ func TestScrollFeelSystemScrollbarPreferences(t *testing.T) {
 	}
 
 	// 2. DisableScrollAnimation makes discrete mouse wheel settle immediately in 1 frame (no glide).
-	startY := pv.scroll.Y
+	startY := pv.Scroll.Y
 	cx, cy := vp.X+vp.W*0.5, vp.Y+vp.H*0.45
 	tt.Wheel(cx, cy, 0, -120)
-	immediateY := pv.scroll.Y
+	immediateY := pv.Scroll.Y
 	if immediateY >= startY-100 {
 		t.Fatalf("expected DisableScrollAnimation=true wheel to settle immediately (startY=%v immediateY=%v)", startY, immediateY)
 	}
 	tt.Advance(200 * time.Millisecond)
-	if math.Abs(float64(pv.scroll.Y-immediateY)) > 0.5 {
-		t.Fatalf("expected no residual wheel glide when DisableScrollAnimation=true (immediate=%v after=%v)", immediateY, pv.scroll.Y)
+	if math.Abs(float64(pv.Scroll.Y-immediateY)) > 0.5 {
+		t.Fatalf("expected no residual wheel glide when DisableScrollAnimation=true (immediate=%v after=%v)", immediateY, pv.Scroll.Y)
 	}
 
 	// 3. ScrollbarClickJumps jumps directly toward top of track when clicking near top.
@@ -541,8 +542,8 @@ func TestScrollFeelSystemScrollbarPreferences(t *testing.T) {
 	tt.Press(barX, topTrackY)
 	tt.Release(barX, topTrackY)
 	tt.Frame()
-	if pv.scroll.Y > pv.scroll.MaxY*0.2 {
-		t.Fatalf("expected ScrollbarClickJumps top track click to jump near top, got Y=%v MaxY=%v", pv.scroll.Y, pv.scroll.MaxY)
+	if pv.Scroll.Y > pv.Scroll.MaxY*0.2 {
+		t.Fatalf("expected ScrollbarClickJumps top track click to jump near top, got Y=%v MaxY=%v", pv.Scroll.Y, pv.Scroll.MaxY)
 	}
 }
 
@@ -566,14 +567,14 @@ func runScrollFeelBilingualStreamCheck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
 	tt.SetSize(402, 874)
 	tt.SetPreferences(ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: false, TextScale: 1})
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
 	sv.Status = "idle"
 	enBody := strings.Join([]string{
@@ -587,12 +588,12 @@ func runScrollFeelBilingualStreamCheck(t *testing.T) {
 		"8. Eighth point summarizes dirty checking so idle frames produce zero spurious redraws once reveal finishes cleanly.",
 		"ANCHOR_BOTTOM_LINE: Memory synchronization stays anchored after all paragraphs wrap.",
 	}, "\n\n")
-	asst := &agentRenderItem{
+	asst := &chat.AgentRenderItem{
 		ID: "a-bi-stream", UIKey: "a-bi-stream", TurnID: "t-bi-stream",
 		Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed",
 		Text: enBody,
 	}
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u-bi-stream", UIKey: "u-bi-stream", TurnID: "t-bi-stream", Kind: "user", Completed: true, Status: "completed", Text: "Explain translation layout stability across long mobile replies."},
 		asst,
 	}
@@ -601,13 +602,13 @@ func runScrollFeelBilingualStreamCheck(t *testing.T) {
 	}
 	sv.ContentSeq++
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-	pv := a.agent.ensurePaneView(blkID)
-	pv.creating.pinnedBottom = true
-	pv.scroll.Y = 1e9
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
+	pv.Creating.PinnedBottom = true
+	pv.Scroll.Y = 1e9
 	tt.Frame()
 	tt.Frame()
-	if !a.viewport.DockedComposer || pv.scroll.MaxY <= 60 {
-		t.Fatalf("expected mobile docked composer with overflowing content, docked=%v maxY=%.1f", a.viewport.DockedComposer, pv.scroll.MaxY)
+	if !a.viewport.DockedComposer || pv.Scroll.MaxY <= 60 {
+		t.Fatalf("expected mobile docked composer with overflowing content, docked=%v maxY=%.1f", a.viewport.DockedComposer, pv.Scroll.MaxY)
 	}
 
 	zhChunks := []string{
@@ -617,13 +618,13 @@ func runScrollFeelBilingualStreamCheck(t *testing.T) {
 		"\n\n4. 第四点追踪了布局阶段与绘制阶段的时序差异，避免文字渐显换行后视口先向下跳变一行再在下一帧突然回弹的闪烁问题。\n\n5. 第五条解释了英文原段落与中文双语引用条在列表中的逐块对齐规则。\n\n6. 第六条确认触摸拖拽和惯性滑动不会被自动贴底误伤。\n\n7. 第七条说明渐显结束后空闲帧完全静止。\n\n8. 第八点总结了脏检查策略，确保全部文字渐显完成后恢复静止。\n\n底部锚点段落：内存同步在所有段落换行后依然保持稳定对齐。",
 	}
 	nonSeqWrapGrows := 0
-	prevMaxY := pv.scroll.MaxY
+	prevMaxY := pv.Scroll.MaxY
 	var prevAnchorY float32
 	hasPrevAnchor := false
 	accum := ""
 	for cIdx, chunk := range zhChunks {
 		accum += chunk
-		a.translation().ApplyExtensionOverlayEvent(&sessionOverlayTarget{sv: sv, sessID: sess.ID}, agentproto.SessionEvent{
+		a.translation().ApplyExtensionOverlayEvent(chat.NewSessionOverlayTarget(sv, sess.ID), agentproto.SessionEvent{
 			SessionID: sess.ID, ItemID: asst.ID, Type: agentproto.SessionEventExtensionOverlay,
 			Overlay: &agentproto.TurnItemOverlay{
 				PluginID: translationui.PluginID, Kind: "assistant_translation",
@@ -636,13 +637,13 @@ func runScrollFeelBilingualStreamCheck(t *testing.T) {
 				tt.Advance(16 * time.Millisecond)
 			}
 			tt.Frame()
-			if dist := pv.scroll.MaxY - pv.scroll.Y; dist > 0.5 {
-				t.Fatalf("chunk %d frame %d: scroll lagged behind MaxY by %.2fpt (Y=%.2f MaxY=%.2f)", cIdx, f, dist, pv.scroll.Y, pv.scroll.MaxY)
+			if dist := pv.Scroll.MaxY - pv.Scroll.Y; dist > 0.5 {
+				t.Fatalf("chunk %d frame %d: scroll lagged behind MaxY by %.2fpt (Y=%.2f MaxY=%.2f)", cIdx, f, dist, pv.Scroll.Y, pv.Scroll.MaxY)
 			}
-			if !seqUpdated && pv.scroll.MaxY > prevMaxY+1 {
+			if !seqUpdated && pv.Scroll.MaxY > prevMaxY+1 {
 				nonSeqWrapGrows++
 			}
-			prevMaxY = pv.scroll.MaxY
+			prevMaxY = pv.Scroll.MaxY
 			if anchor, ok := findAccessContaining(tt, "ANCHOR_BOTTOM_LINE"); ok {
 				if hasPrevAnchor && anchor.Bounds.Y-prevAnchorY > 1.5 {
 					t.Fatalf("chunk %d frame %d: bottom anchor jumped down by %.2fpt (%.2f -> %.2f)", cIdx, f, anchor.Bounds.Y-prevAnchorY, prevAnchorY, anchor.Bounds.Y)
@@ -654,7 +655,7 @@ func runScrollFeelBilingualStreamCheck(t *testing.T) {
 	if nonSeqWrapGrows < 2 {
 		t.Fatalf("expected >= 2 non-contentSeq reveal height grows during bilingual stream, got %d", nonSeqWrapGrows)
 	}
-	a.translation().ApplyExtensionOverlayEvent(&sessionOverlayTarget{sv: sv, sessID: sess.ID}, agentproto.SessionEvent{
+	a.translation().ApplyExtensionOverlayEvent(chat.NewSessionOverlayTarget(sv, sess.ID), agentproto.SessionEvent{
 		SessionID: sess.ID, ItemID: asst.ID, Type: agentproto.SessionEventExtensionOverlay,
 		Overlay: &agentproto.TurnItemOverlay{
 			PluginID: translationui.PluginID, Kind: "assistant_translation",
@@ -665,11 +666,11 @@ func runScrollFeelBilingualStreamCheck(t *testing.T) {
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
 	}
-	if pv.scrollAnchor.streamRevealFrames != 0 {
-		t.Fatalf("expected streamRevealFrames=0 after reveal finishes, got %d", pv.scrollAnchor.streamRevealFrames)
+	if pv.ScrollAnchor.StreamRevealFrames != 0 {
+		t.Fatalf("expected streamRevealFrames=0 after reveal finishes, got %d", pv.ScrollAnchor.StreamRevealFrames)
 	}
-	if !pv.creating.pinnedBottom || pv.scrollAnchor.scrollMoving {
-		t.Fatalf("expected calm pinned idle state after stream settles (pinned=%v moving=%v)", pv.creating.pinnedBottom, pv.scrollAnchor.scrollMoving)
+	if !pv.Creating.PinnedBottom || pv.ScrollAnchor.ScrollMoving {
+		t.Fatalf("expected calm pinned idle state after stream settles (pinned=%v moving=%v)", pv.Creating.PinnedBottom, pv.ScrollAnchor.ScrollMoving)
 	}
 }
 
@@ -690,16 +691,16 @@ func runScrollFeelAssistantStreamCheck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
 	tt.SetSize(1120, 760)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: false, TextScale: 1})
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	sv, pv := seedLongScrollSession(t, a, sess.ID, h.repoDir, 10)
 	// Exceed desktop turnCol MinHeight(stageH) before streaming chunks so every wrapped line grows MaxY.
 	seedProse := strings.Repeat("Opening context exceeds the desktop active turn stage minimum height so subsequent streamed wraps grow MaxY immediately. ", 16)
-	live := &agentRenderItem{
+	live := &chat.AgentRenderItem{
 		ID: "a-live-stream", UIKey: "a-live-stream", TurnID: "turn-live",
 		Kind: "assistant", Phase: "final_answer", Completed: false, Status: "running",
 		Text: strings.Join([]string{seedProse, seedProse, seedProse}, "\n\n"),
@@ -707,15 +708,15 @@ func runScrollFeelAssistantStreamCheck(t *testing.T) {
 	sv.Status = "running"
 	sv.ActiveTurnID = "turn-live"
 	sv.Items = append(sv.Items,
-		&agentRenderItem{ID: "u-live", UIKey: "u-live", TurnID: "turn-live", Kind: "user", Completed: true, Status: "completed", Text: "Stream a multi-line reply"},
+		&chat.AgentRenderItem{ID: "u-live", UIKey: "u-live", TurnID: "turn-live", Kind: "user", Completed: true, Status: "completed", Text: "Stream a multi-line reply"},
 		live,
 	)
 	for _, it := range sv.Items[len(sv.Items)-2:] {
 		sv.IndexRenderItem(it)
 	}
 	sv.ContentSeq++
-	pv.creating.pinnedBottom = true
-	pv.scroll.Y = 1e9
+	pv.Creating.PinnedBottom = true
+	pv.Scroll.Y = 1e9
 	for range 30 {
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
@@ -726,7 +727,7 @@ func runScrollFeelAssistantStreamCheck(t *testing.T) {
 		"\n\nParagraph two continues adding explanatory text so we observe repeated layout height expansions during pure client reveal ticks while staying glued to the bottom edge. " + strings.Repeat("Extra explanatory prose wraps across several lines while staying pinned cleanly at the bottom. ", 6),
 	}
 	nonSeqWrapGrows := 0
-	prevMaxY := pv.scroll.MaxY
+	prevMaxY := pv.Scroll.MaxY
 	for cIdx, ch := range chunks {
 		live.Text += ch
 		sv.ContentSeq++
@@ -735,13 +736,13 @@ func runScrollFeelAssistantStreamCheck(t *testing.T) {
 				tt.Advance(16 * time.Millisecond)
 			}
 			tt.Frame()
-			if dist := pv.scroll.MaxY - pv.scroll.Y; dist > 0.5 {
-				t.Fatalf("assistant chunk %d frame %d: scroll lagged behind MaxY by %.2fpt (Y=%.2f MaxY=%.2f)", cIdx, f, dist, pv.scroll.Y, pv.scroll.MaxY)
+			if dist := pv.Scroll.MaxY - pv.Scroll.Y; dist > 0.5 {
+				t.Fatalf("assistant chunk %d frame %d: scroll lagged behind MaxY by %.2fpt (Y=%.2f MaxY=%.2f)", cIdx, f, dist, pv.Scroll.Y, pv.Scroll.MaxY)
 			}
-			if f > 0 && pv.scroll.MaxY > prevMaxY+1 {
+			if f > 0 && pv.Scroll.MaxY > prevMaxY+1 {
 				nonSeqWrapGrows++
 			}
-			prevMaxY = pv.scroll.MaxY
+			prevMaxY = pv.Scroll.MaxY
 		}
 	}
 	if nonSeqWrapGrows < 2 {
@@ -756,16 +757,16 @@ func runScrollFeelAssistantStreamCheck(t *testing.T) {
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
 	}
-	if pv.scrollAnchor.streamRevealFrames != 0 || pv.scrollAnchor.scrollMoving {
-		t.Fatalf("expected settled idle state after assistant stream (revealFrames=%d moving=%v)", pv.scrollAnchor.streamRevealFrames, pv.scrollAnchor.scrollMoving)
+	if pv.ScrollAnchor.StreamRevealFrames != 0 || pv.ScrollAnchor.ScrollMoving {
+		t.Fatalf("expected settled idle state after assistant stream (revealFrames=%d moving=%v)", pv.ScrollAnchor.StreamRevealFrames, pv.ScrollAnchor.ScrollMoving)
 	}
 }
 
-func pumpRevealBurstForUnpinTest(tt *testpreview.Tester, pv *agentPaneView, sv *agentSessionView, live *agentRenderItem, line string) {
+func pumpRevealBurstForUnpinTest(tt *testpreview.Tester, pv *chat.PaneView, sv *chat.SessionView, live *chat.AgentRenderItem, line string) {
 	live.Text += line
 	sv.ContentSeq++
 	tt.Frame()
-	if pv.scrollAnchor.streamRevealFrames == 0 {
+	if pv.ScrollAnchor.StreamRevealFrames == 0 {
 		// Ensure the first frame leaves buffered reveal work pending.
 		live.Text += "\n\nExtra buffered paragraph with many words to keep markdown reveal active across frames while testing input unpinning behavior."
 		sv.ContentSeq++
@@ -790,14 +791,14 @@ func runScrollFeelUnpinDuringActiveRevealCheck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
 	tt.SetSize(1120, 760)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: false, TextScale: 1})
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	sv, pv := seedLongScrollSession(t, a, sess.ID, h.repoDir, 16)
-	live := &agentRenderItem{
+	live := &chat.AgentRenderItem{
 		ID: "a-unpin-stream", UIKey: "a-unpin-stream", TurnID: "turn-unpin",
 		Kind: "assistant", Phase: "final_answer", Completed: false, Status: "running",
 		Text: "Starting active reveal.",
@@ -807,17 +808,17 @@ func runScrollFeelUnpinDuringActiveRevealCheck(t *testing.T) {
 	sv.Items = append(sv.Items, live)
 	sv.IndexRenderItem(live)
 	sv.ContentSeq++
-	pv.creating.pinnedBottom = true
-	pv.scroll.Y = 1e9
+	pv.Creating.PinnedBottom = true
+	pv.Scroll.Y = 1e9
 	tt.Frame()
 	tt.Frame()
 
-	vp := pv.mdLayout.chatViewportBounds
+	vp := pv.MdLayout.ChatViewportBounds
 	cx, cy := vp.X+vp.W*0.5, vp.Y+vp.H*0.45
 
 	// 1. Mouse wheel up during active reveal unpins and resists snap-back on reveal frames.
 	pumpRevealBurstForUnpinTest(tt, pv, sv, live, "\n\nStreaming wheel burst with enough extra tokens to wrap multiple lines during glide and keep streamRevealFrames non-zero.")
-	if pv.scrollAnchor.streamRevealFrames == 0 {
+	if pv.ScrollAnchor.StreamRevealFrames == 0 {
 		t.Fatal("expected active streamRevealFrames before wheel unpin")
 	}
 	tt.Move(cx, cy)
@@ -827,13 +828,13 @@ func runScrollFeelUnpinDuringActiveRevealCheck(t *testing.T) {
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
 	}
-	if pv.creating.pinnedBottom || pv.scroll.Y >= pv.scroll.MaxY-40 {
-		t.Fatalf("wheel up during reveal failed to stay unpinned: pinned=%v Y=%.1f MaxY=%.1f", pv.creating.pinnedBottom, pv.scroll.Y, pv.scroll.MaxY)
+	if pv.Creating.PinnedBottom || pv.Scroll.Y >= pv.Scroll.MaxY-40 {
+		t.Fatalf("wheel up during reveal failed to stay unpinned: pinned=%v Y=%.1f MaxY=%.1f", pv.Creating.PinnedBottom, pv.Scroll.Y, pv.Scroll.MaxY)
 	}
 	tt.Wheel(cx, cy, 0, 500)
 	tt.Advance(260 * time.Millisecond)
-	if !pv.creating.pinnedBottom {
-		t.Fatalf("wheel down did not re-pin (Y=%.1f MaxY=%.1f)", pv.scroll.Y, pv.scroll.MaxY)
+	if !pv.Creating.PinnedBottom {
+		t.Fatalf("wheel down did not re-pin (Y=%.1f MaxY=%.1f)", pv.Scroll.Y, pv.Scroll.MaxY)
 	}
 
 	// 2. Phased trackpad swipe up during active reveal unpins cleanly.
@@ -848,15 +849,15 @@ func runScrollFeelUnpinDuringActiveRevealCheck(t *testing.T) {
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
 	}
-	if pv.creating.pinnedBottom || pv.scroll.Y >= pv.scroll.MaxY-20 {
-		t.Fatalf("trackpad swipe up during reveal failed to stay unpinned: pinned=%v Y=%.1f MaxY=%.1f", pv.creating.pinnedBottom, pv.scroll.Y, pv.scroll.MaxY)
+	if pv.Creating.PinnedBottom || pv.Scroll.Y >= pv.Scroll.MaxY-20 {
+		t.Fatalf("trackpad swipe up during reveal failed to stay unpinned: pinned=%v Y=%.1f MaxY=%.1f", pv.Creating.PinnedBottom, pv.Scroll.Y, pv.Scroll.MaxY)
 	}
 	tt.ScrollPhase(cx, cy, 0, 260, ui.ScrollPhaseBegan, ui.ScrollPhaseNone)
 	tt.ScrollPhase(cx, cy, 0, 0, ui.ScrollPhaseEnded, ui.ScrollPhaseNone)
 	tt.ScrollPhase(cx, cy, 0, 0, ui.ScrollPhaseNone, ui.ScrollPhaseEnded)
 	tt.Frame()
-	if !pv.creating.pinnedBottom {
-		t.Fatalf("trackpad swipe down did not re-pin (Y=%.1f MaxY=%.1f)", pv.scroll.Y, pv.scroll.MaxY)
+	if !pv.Creating.PinnedBottom {
+		t.Fatalf("trackpad swipe down did not re-pin (Y=%.1f MaxY=%.1f)", pv.Scroll.Y, pv.Scroll.MaxY)
 	}
 
 	// 3. Scrollbar thumb drag up during active reveal unpins cleanly.
@@ -878,8 +879,8 @@ func runScrollFeelUnpinDuringActiveRevealCheck(t *testing.T) {
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
 	}
-	if pv.creating.pinnedBottom || pv.scroll.Y >= pv.scroll.MaxY-50 {
-		t.Fatalf("scrollbar drag up during reveal failed to stay unpinned: pinned=%v Y=%.1f MaxY=%.1f", pv.creating.pinnedBottom, pv.scroll.Y, pv.scroll.MaxY)
+	if pv.Creating.PinnedBottom || pv.Scroll.Y >= pv.Scroll.MaxY-50 {
+		t.Fatalf("scrollbar drag up during reveal failed to stay unpinned: pinned=%v Y=%.1f MaxY=%.1f", pv.Creating.PinnedBottom, pv.Scroll.Y, pv.Scroll.MaxY)
 	}
 }
 

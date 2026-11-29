@@ -20,23 +20,23 @@ func TestBranchPickerWorktreeBadgesReuseAndPRCheckoutUI(t *testing.T) {
 
 	proj := agentproto.Project{ID: "p1", Name: "Kong", RootPath: "/tmp/repo"}
 	sess := agentproto.Session{ID: "s1", ProjectID: "p1", Status: "running", Branch: "main"}
-	a.agent.index.Projects = []agentproto.Project{proj}
-	a.agent.index.Sessions = []agentproto.Session{sess}
+	a.chatCtrl().State.Index.Projects = []agentproto.Project{proj}
+	a.chatCtrl().State.Index.Sessions = []agentproto.Session{sess}
 
 	var (
 		prCheckoutRef string
 		reusedWTPath  string
 	)
-	a.agent.wtPrefsA.ActionHooks = &worktreeui.ActionHooks{
+	a.chatCtrl().State.WtPrefsA.ActionHooks = &worktreeui.ActionHooks{
 		OnCheckoutPR:    func(ref string) { prCheckoutRef = ref },
 		OnReuseWorktree: func(wtPath, branch string) { reusedWTPath = wtPath + "@" + branch },
 	}
 
 	blk := &UIBlock{ID: "blk-br", ProjectID: proj.ID, SessionID: sess.ID}
-	pv := a.agent.ensurePaneView(blk.ID)
-	pv.tdMenusA.BranchMenuOpen = true
-	pv.wsGitA.BranchesRoot = proj.RootPath
-	pv.wsGitA.Branches = []kongrpc.FSGitBranchItem{
+	td := a.paneTD(blk.ID, true)
+	td.tdMenusA.BranchMenuOpen = true
+	td.wsGitA.BranchesRoot = proj.RootPath
+	td.wsGitA.Branches = []kongrpc.FSGitBranchItem{
 		{Name: "main", Current: true, IsDefault: true, WorktreePath: "/tmp/repo"},
 		{Name: "feat/other-wt", WorktreePath: "/tmp/wt/kong/feat-other"},
 		{Name: "origin/release", Remote: true},
@@ -53,7 +53,7 @@ func TestBranchPickerWorktreeBadgesReuseAndPRCheckoutUI(t *testing.T) {
 			anchor := ui.Box(c.Key("anchor")).Size(140, 26)
 			a.threadDetails().RenderBranchPickerPopover(c, threaddetails.BranchPickerArgs{
 				Theme: theme, Palette: p, Tones: tones, Surface: surf, Tx: tx,
-				Block: tdBlockRef(blk), State: pv.tdState(), SID: localServerID, Root: proj.RootPath, Summary: sum,
+				Block: tdBlockRef(blk), State: td.tdState(), SID: localServerID, Root: proj.RootPath, Summary: sum,
 			}, anchor)
 		})
 	}, 420, 420)
@@ -77,7 +77,7 @@ func TestBranchPickerWorktreeBadgesReuseAndPRCheckoutUI(t *testing.T) {
 	}
 
 	// 3. Once session is idle, clicking worktree branch reuses that worktree.
-	a.agent.index.Sessions[0].Status = "idle"
+	a.chatCtrl().State.Index.Sessions[0].Status = "idle"
 	tt.Frame()
 	clickButtonLabel(t, tt, "feat/other-wt")
 	if reusedWTPath != "/tmp/wt/kong/feat-other@feat/other-wt" {
@@ -85,8 +85,8 @@ func TestBranchPickerWorktreeBadgesReuseAndPRCheckoutUI(t *testing.T) {
 	}
 
 	// 4. Typing a PR reference (#42 or GitHub URL) reveals "Checkout PR #42 in worktree" row.
-	pv.tdMenusA.BranchMenuOpen = true
-	pv.wsGitA.BranchQuery = "https://github.com/acme/kong/pull/42"
+	td.tdMenusA.BranchMenuOpen = true
+	td.wsGitA.BranchQuery = "https://github.com/acme/kong/pull/42"
 	tt.Frame()
 	prLabel := tx.WtBranchCheckoutPRFmt("42")
 	if !tt.HasText(prLabel) {
@@ -115,12 +115,12 @@ func TestOrphanWorktreeDeleteConfirmationUI(t *testing.T) {
 	proj := agentproto.Project{ID: "p1", Name: "Kong", RootPath: "/tmp/repo"}
 	sess1 := agentproto.Session{ID: "s1", ProjectID: "p1", WorktreePath: "/tmp/wt/kong/feat-a", Branch: "feat/a"}
 	sess2 := agentproto.Session{ID: "s2", ProjectID: "p1", WorktreePath: "/tmp/wt/kong/feat-a", Branch: "feat/a"}
-	a.agent.index.Projects = []agentproto.Project{proj}
-	a.agent.index.Sessions = []agentproto.Session{sess1, sess2}
+	a.chatCtrl().State.Index.Projects = []agentproto.Project{proj}
+	a.chatCtrl().State.Index.Sessions = []agentproto.Session{sess1, sess2}
 
 	var deletedSession string
 	var removedWorktree string
-	a.agent.wtPrefsA.ActionHooks = &worktreeui.ActionHooks{
+	a.chatCtrl().State.WtPrefsA.ActionHooks = &worktreeui.ActionHooks{
 		OnDeleteSession: func(sid string) { deletedSession = sid },
 		OnRemoveWorktree: func(wtPath string, force bool) {
 			if force {
@@ -131,7 +131,7 @@ func TestOrphanWorktreeDeleteConfirmationUI(t *testing.T) {
 
 	// 1. Shared worktree (2 occupants): skips confirmation modal and deletes session directly.
 	a.worktreeUI().RequestDeleteWithCheck(sess1.ID)
-	if a.agent.mediaModals.orphanWTConfirm.Open {
+	if a.chatCtrl().State.MediaModals.OrphanWTConfirm.Open {
 		t.Fatalf("expected shared worktree to skip orphan confirmation modal")
 	}
 	if deletedSession != sess1.ID {
@@ -139,13 +139,13 @@ func TestOrphanWorktreeDeleteConfirmationUI(t *testing.T) {
 	}
 
 	// 2. Last occupant + worktreeOnDelete=true: skips modal (backend auto-cleans).
-	a.agent.index.Sessions = []agentproto.Session{sess1}
+	a.chatCtrl().State.Index.Sessions = []agentproto.Session{sess1}
 	settings := agentproto.DefaultWorktreeSettings()
 	settings.Cleanup.WorktreeOnDelete = true
-	a.agent.wtPrefsA.Settings = &settings
+	a.chatCtrl().State.WtPrefsA.Settings = &settings
 	deletedSession = ""
 	a.worktreeUI().RequestDeleteWithCheck(sess1.ID)
-	if a.agent.mediaModals.orphanWTConfirm.Open {
+	if a.chatCtrl().State.MediaModals.OrphanWTConfirm.Open {
 		t.Fatalf("expected worktreeOnDelete=true to skip orphan confirmation modal")
 	}
 	if deletedSession != sess1.ID {
@@ -154,10 +154,10 @@ func TestOrphanWorktreeDeleteConfirmationUI(t *testing.T) {
 
 	// 3. Last occupant + worktreeOnDelete=false: opens destructive orphan confirmation modal!
 	settings.Cleanup.WorktreeOnDelete = false
-	a.agent.wtPrefsA.Settings = &settings
+	a.chatCtrl().State.WtPrefsA.Settings = &settings
 	deletedSession = ""
 	a.worktreeUI().RequestDeleteWithCheck(sess1.ID)
-	if !a.agent.mediaModals.orphanWTConfirm.Open {
+	if !a.chatCtrl().State.MediaModals.OrphanWTConfirm.Open {
 		t.Fatalf("expected orphan worktree confirmation modal to open")
 	}
 
@@ -179,7 +179,7 @@ func TestOrphanWorktreeDeleteConfirmationUI(t *testing.T) {
 	if deletedSession != sess1.ID || removedWorktree != sess1.WorktreePath {
 		t.Fatalf("expected session delete + force worktree remove, got sess=%q wt=%q", deletedSession, removedWorktree)
 	}
-	if a.agent.mediaModals.orphanWTConfirm.Open {
+	if a.chatCtrl().State.MediaModals.OrphanWTConfirm.Open {
 		t.Fatalf("expected modal closed after confirm")
 	}
 }

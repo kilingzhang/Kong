@@ -25,7 +25,7 @@ func TestAgentAutoContinueRestartedSessionsSendsLocalizedContinueOnce(t *testing
 	drainInitialAgentTurn(t, starts)
 
 	markInterrupted := func() agentproto.IndexSnapshot {
-		snap := a.agent.index
+		snap := a.chatCtrl().State.Index
 		for i := range snap.Sessions {
 			if snap.Sessions[i].ID == sess.ID {
 				snap.Sessions[i].Status = "interrupted"
@@ -36,11 +36,11 @@ func TestAgentAutoContinueRestartedSessionsSendsLocalizedContinueOnce(t *testing
 		return snap
 	}
 	marked := markInterrupted()
-	a.applyAgentIndex(marked)
+	a.chatCtrl().ApplyAgentIndex(marked)
 	if !a.prefs.Interface.AutoContinueRestartedSessions {
 		t.Fatal("expected AutoContinueRestartedSessions to default true")
 	}
-	a.agentAutoContinueRestartedSessions(localServerID)
+	a.chatCtrl().AgentAutoContinueRestartedSessions(localServerID)
 
 	var req agentsvc.MockJSONRPCRequest
 	select {
@@ -53,8 +53,8 @@ func TestAgentAutoContinueRestartedSessionsSendsLocalizedContinueOnce(t *testing
 	}
 
 	// A repeated index/connection event for the same restart must not send again.
-	a.applyAgentIndex(marked)
-	a.agentAutoContinueRestartedSessions(localServerID)
+	a.chatCtrl().ApplyAgentIndex(marked)
+	a.chatCtrl().AgentAutoContinueRestartedSessions(localServerID)
 	select {
 	case req := <-starts:
 		t.Fatalf("duplicate auto-continue request: %q", extractTurnInputText(req.Params))
@@ -71,7 +71,7 @@ func TestAgentAutoContinueRestartedSessionsHonorsSetting(t *testing.T) {
 		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
 	drainInitialAgentTurn(t, starts)
-	snap := a.agent.index
+	snap := a.chatCtrl().State.Index
 	for i := range snap.Sessions {
 		if snap.Sessions[i].ID == sess.ID {
 			snap.Sessions[i].Status = "interrupted"
@@ -79,9 +79,9 @@ func TestAgentAutoContinueRestartedSessionsHonorsSetting(t *testing.T) {
 			snap.Sessions[i].UpdatedAt = time.Now().UnixMilli()
 		}
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	a.prefs.Interface.AutoContinueRestartedSessions = false
-	a.agentAutoContinueRestartedSessions(localServerID)
+	a.chatCtrl().AgentAutoContinueRestartedSessions(localServerID)
 	select {
 	case req := <-starts:
 		t.Fatalf("auto-continue ran while disabled: %q", extractTurnInputText(req.Params))
@@ -96,7 +96,7 @@ func TestAgentRestartContinueCandidatesFiltersIneligibleSessions(t *testing.T) {
 	archivedAt := now
 	validLocal := agentproto.Session{ID: "sess-ok", Status: "interrupted", InterruptedByRestart: true, UpdatedAt: now}
 	validRemote := agentproto.Session{ID: "@gpu-box/sess-remote", Status: "interrupted", InterruptedByRestart: true, UpdatedAt: now}
-	a.agent.index.Sessions = []agentproto.Session{
+	a.chatCtrl().State.Index.Sessions = []agentproto.Session{
 		validLocal,
 		validRemote,
 		{ID: "sess-manual-stop", Status: "interrupted", UpdatedAt: now},
@@ -111,11 +111,11 @@ func TestAgentRestartContinueCandidatesFiltersIneligibleSessions(t *testing.T) {
 		{ID: "sess-stale", Status: "interrupted", InterruptedByRestart: true, UpdatedAt: startedAt.Add(-10 * time.Second).UnixMilli()},
 	}
 
-	local := a.agentRestartContinueCandidates(localServerID, startedAt)
+	local := a.chatCtrl().AgentRestartContinueCandidates(localServerID, startedAt)
 	if len(local) != 1 || local[0].ID != validLocal.ID {
 		t.Fatalf("local candidates = %+v, want only %s", local, validLocal.ID)
 	}
-	remote := a.agentRestartContinueCandidates("gpu-box", startedAt)
+	remote := a.chatCtrl().AgentRestartContinueCandidates("gpu-box", startedAt)
 	if len(remote) != 1 || remote[0].ID != validRemote.ID {
 		t.Fatalf("remote candidates = %+v, want only %s", remote, validRemote.ID)
 	}

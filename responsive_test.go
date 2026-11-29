@@ -3,6 +3,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"image/png"
 	"kong/internal/agentproto"
 	settingsui "kong/internal/ui/settings"
@@ -37,7 +38,7 @@ func TestCompactSidebarOverlay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snapshot)
+	a.chatCtrl().ApplyAgentIndex(snapshot)
 	tx := a.msg()
 
 	var workspace ui.Rect
@@ -123,17 +124,17 @@ func TestCoarsePointerComposerReturnsAndSubmits(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	blk := a.wsCtrl().EnsureLayout().Blocks[a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID]
-	pv := a.agent.ensurePaneView(blk.ID)
+	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
 	tx := a.msg()
 	var submissions []string
 	tt := ui.NewTesterWith(func(c *ui.Context) {
 		theme, palette, _ := a.applyTheme(c)
 		tones := a.agentChatTones(theme, palette)
-		a.renderAgentUnifiedComposer(c, agentUnifiedComposerArgs{
-			t: theme, p: palette, tones: tones, tx: tx, blk: blk, pv: pv, isDraft: true,
-			onSubmit: func(text string) {
+		a.chatCtrl().RenderAgentUnifiedComposer(c, chat.AgentUnifiedComposerArgs{
+			T: theme, P: palette, Tones: tones, Tx: tx, Blk: blk, Pv: pv, IsDraft: true,
+			OnSubmit: func(text string) {
 				submissions = append(submissions, text)
-				pv.draft = ""
+				pv.Draft = ""
 			},
 		})
 	}, 390, 350, ui.TesterOptions{
@@ -145,7 +146,7 @@ func TestCoarsePointerComposerReturnsAndSubmits(t *testing.T) {
 	tt.Type("first line")
 	tt.Key(0, ui.KeyEnter)
 	tt.Type("second line")
-	if got := pv.draft; got != "first line\nsecond line" || len(submissions) != 0 {
+	if got := pv.Draft; got != "first line\nsecond line" || len(submissions) != 0 {
 		t.Fatalf("plain Return should insert a newline, draft=%q, submissions=%q", got, submissions)
 	}
 	send, ok := tt.AccessByRole(ui.RoleButton, tx.AgentSend())
@@ -153,8 +154,8 @@ func TestCoarsePointerComposerReturnsAndSubmits(t *testing.T) {
 		t.Fatalf("expected a touch-sized send button, got %+v", send)
 	}
 	tt.Key(ui.Super, ui.KeyEnter)
-	if len(submissions) != 1 || submissions[0] != "first line\nsecond line" || pv.draft != "" {
-		t.Fatalf("Command+Return did not submit the full draft, draft=%q, submissions=%q", pv.draft, submissions)
+	if len(submissions) != 1 || submissions[0] != "first line\nsecond line" || pv.Draft != "" {
+		t.Fatalf("Command+Return did not submit the full draft, draft=%q, submissions=%q", pv.Draft, submissions)
 	}
 }
 
@@ -177,13 +178,13 @@ func TestTabletResponsiveSafeAreaGesturesAndTouchAffordances(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snapshot)
+	a.chatCtrl().ApplyAgentIndex(snapshot)
 	wl := a.wsCtrl().EnsureLayout()
 	blk := wl.Blocks[wl.ActiveWindow().FocusedBlockID]
-	a.switchBlockSession(blk, sess.ID)
-	sv := a.agent.ensureSessionView(sess.ID)
+	a.chatCtrl().SwitchBlockSession(blk, sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Run tests"},
 		{ID: "c1", TurnID: "t1", Kind: "command", Completed: true, Status: "completed", Command: "go test ./...", Output: "ok   orbitkit\nline 2\nline 3"},
 		{ID: "a1", TurnID: "t1", Kind: "assistant", Completed: true, Status: "completed", Text: "All tests passed."},
@@ -248,18 +249,18 @@ func TestTabletResponsiveSafeAreaGesturesAndTouchAffordances(t *testing.T) {
 	tt.Frame()
 
 	// 3. Touch drag on timeline dismisses focused composer keyboard.
-	pv := a.agent.ensurePaneView(blk.ID)
+	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
 	if err := tt.Click(tx.AgentComposerPlaceholder()); err != nil {
 		t.Fatal(err)
 	}
-	if !pv.compFocus.composerFocused {
+	if !pv.CompFocus.ComposerFocused {
 		t.Fatal("expected composer focused after tap")
 	}
 	tt.TouchDown(12, 400, 360)
 	tt.TouchMove(12, 402, 420)
 	tt.TouchUp(12, 402, 430)
 	tt.Frame()
-	if pv.compFocus.composerFocused {
+	if pv.CompFocus.ComposerFocused {
 		t.Fatal("expected vertical touch drag on timeline to blur composer")
 	}
 
@@ -356,8 +357,8 @@ func TestPhoneWorkspaceOptimizations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snapshot)
-	sv := a.agent.ensureSessionView(sess.ID)
+	a.chatCtrl().ApplyAgentIndex(snapshot)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	ctxWin := int64(128000)
 	sv.TokenUsage = &agentproto.TokenUsageSnapshot{
 		TotalTokens:           48200,
@@ -375,7 +376,7 @@ func TestPhoneWorkspaceOptimizations(t *testing.T) {
 	chatID := win.FocusedBlockID
 	wl.Blocks[chatID].ProjectID = proj.ID
 	wl.Blocks[chatID].SessionID = sess.ID
-	pv := a.agent.ensurePaneView(chatID)
+	pv := a.chatCtrl().State.EnsurePaneView(chatID)
 	tx := a.msg()
 
 	phonePrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
@@ -492,10 +493,10 @@ func TestPhoneWorkspaceOptimizations(t *testing.T) {
 	tt.Frame()
 
 	// 2. Bottom sheet presentation on <520pt blurs composer focus and anchors full-width at screen bottom.
-	pv.compFocus.composerFocused = true
-	pv.pickerUI.modelPickerOpen = true
+	pv.CompFocus.ComposerFocused = true
+	pv.PickerUI.ModelPickerOpen = true
 	tt.Frame()
-	if pv.compFocus.composerFocused {
+	if pv.CompFocus.ComposerFocused {
 		t.Fatal("expected opening phone model bottom sheet to clear composerFocused so keyboard dismisses")
 	}
 	sheetNode, ok := tt.AccessByRole(ui.RoleDialog, tx.AgentModelPickerLabel())
@@ -506,12 +507,12 @@ func TestPhoneWorkspaceOptimizations(t *testing.T) {
 		t.Fatalf("expected full-width bottom-anchored sheet (W=390, bottom=844), got %+v", sheetNode.Bounds)
 	}
 	savePhoneSnapshotPNG(t, snapDir, "iphone-bottom-sheet-model-390x844", tt)
-	pv.pickerUI.modelPickerOpen = false
+	pv.PickerUI.ModelPickerOpen = false
 
-	pv.compFocus.composerFocused = true
-	pv.reqDeck.contextPopoverOpen = true
+	pv.CompFocus.ComposerFocused = true
+	pv.ReqDeck.ContextPopoverOpen = true
 	tt.Frame()
-	if pv.compFocus.composerFocused {
+	if pv.CompFocus.ComposerFocused {
 		t.Fatal("expected opening phone context bottom sheet to clear composerFocused")
 	}
 	ctxSheet, ok := tt.AccessByRole(ui.RoleDialog, tx.AgentContextTitle())
@@ -519,7 +520,7 @@ func TestPhoneWorkspaceOptimizations(t *testing.T) {
 		t.Fatalf("expected full-width context bottom sheet, ok=%v bounds=%+v", ok, ctxSheet.Bounds)
 	}
 	savePhoneSnapshotPNG(t, snapDir, "iphone-bottom-sheet-context-390x844", tt)
-	pv.reqDeck.contextPopoverOpen = false
+	pv.ReqDeck.ContextPopoverOpen = false
 	tt.Frame()
 
 	// 3. Narrow-screen settingsRow wraps wide controls onto a second line without squishing labels.

@@ -28,7 +28,7 @@ const (
 func TestFilePreviewAdaptiveRichKindsHeadless(t *testing.T) {
 	_, a, proj, s1, _, _, _, imgPath, _ := setupFilePreviewAgentApp(t, "en")
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(s1.ID)
+	a.chatCtrl().BindActivePaneToSession(s1.ID)
 	tt.Frame()
 	chatID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 
@@ -169,7 +169,7 @@ func TestFilePreviewRichHeadlessSnapshots(t *testing.T) {
 
 	_, a, proj, s1, _, _, _, _, _ := setupFilePreviewAgentApp(t, "zh-Hans")
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(s1.ID)
+	a.chatCtrl().BindActivePaneToSession(s1.ID)
 	tt.Frame()
 	chatID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 
@@ -293,7 +293,7 @@ func (d *richTestVideoDecoder) Duration() time.Duration { return 12 * time.Secon
 func TestFilePreviewCSVDiffModesHeadless(t *testing.T) {
 	_, a, proj, s1, _, _, _, _, _ := setupFilePreviewAgentApp(t, "en")
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(s1.ID)
+	a.chatCtrl().BindActivePaneToSession(s1.ID)
 	tt.Frame()
 	chatID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 
@@ -335,7 +335,7 @@ func TestFilePreviewCSVDiffModesHeadless(t *testing.T) {
 func TestFilePreviewCSVReloadsOnFileChange(t *testing.T) {
 	_, a, proj, s1, _, _, _, _, _ := setupFilePreviewAgentApp(t, "en")
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(s1.ID)
+	a.chatCtrl().BindActivePaneToSession(s1.ID)
 	tt.Frame()
 	chatID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 

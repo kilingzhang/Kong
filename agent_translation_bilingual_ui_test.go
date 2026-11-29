@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"context"
 	"encoding/json"
 	"kong/internal/agentproto"
@@ -77,10 +78,10 @@ func TestTranslationBilingualInterleavedTimeline(t *testing.T) {
 	a.prefs.Translation.LearningEnabled = true
 	a.prefs.Translation.LearningExpanded = false
 
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Status = "idle"
 	sv.ActiveTurnID = ""
-	a.setAgentSessionStatus(sess.ID, "idle", "")
+	a.chatCtrl().SetAgentSessionStatus(sess.ID, "idle", "")
 
 	enReply := strings.TrimSpace(`
 **SampleApp has no team view. It has N individual task lists plus a few shared references.**
@@ -107,7 +108,7 @@ Why it reads like teamwork: the lead picks a task and everyone copies it.
 为什么它读起来像团队合作：负责人选择一个任务，每个人都复制它。
 `)
 
-	commItem := &agentRenderItem{
+	commItem := &chat.AgentRenderItem{
 		ID:        "comm-bi-1",
 		UIKey:     "comm-bi-1",
 		TurnID:    "t-bi-1",
@@ -124,7 +125,7 @@ Why it reads like teamwork: the lead picks a task and everyone copies it.
 			},
 		},
 	}
-	asstItem := &agentRenderItem{
+	asstItem := &chat.AgentRenderItem{
 		ID:        "asst-bi-1",
 		UIKey:     "asst-bi-1",
 		TurnID:    "t-bi-1",
@@ -150,7 +151,7 @@ Why it reads like teamwork: the lead picks a task and everyone copies it.
 			},
 		},
 	}
-	sv.Items = []*agentRenderItem{commItem, asstItem}
+	sv.Items = []*chat.AgentRenderItem{commItem, asstItem}
 	sv.IndexRenderItem(commItem)
 	sv.IndexRenderItem(asstItem)
 	sv.ContentSeq++
@@ -225,9 +226,9 @@ func TestSelectionToolbarSpeakActionAndTranslationPopup(t *testing.T) {
 		}
 	}
 
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Status = "idle"
-	item := &agentRenderItem{
+	item := &chat.AgentRenderItem{
 		ID:        "a-speak-1",
 		UIKey:     "a-speak-1",
 		TurnID:    "t-speak-1",
@@ -237,7 +238,7 @@ func TestSelectionToolbarSpeakActionAndTranslationPopup(t *testing.T) {
 		Status:    "completed",
 		Text:      "Short answer: yes, it is a fixed priority list, not a general problem solver.",
 	}
-	sv.Items = []*agentRenderItem{item}
+	sv.Items = []*chat.AgentRenderItem{item}
 	sv.IndexRenderItem(item)
 	sv.ContentSeq++
 	tt.Frame()
@@ -255,11 +256,11 @@ func TestSelectionToolbarSpeakActionAndTranslationPopup(t *testing.T) {
 	}
 
 	// Register a trailing plugin action (Order 30) to verify deterministic order: Cite < Translate < Speak < Custom.
-	a.registerChatSelectionAction(func(_ *app, _ locales.Messages, _ *UIBlock, _ *agentPaneView, sel chatSelectionContext) *chatSelectionAction {
+	a.chatCtrl().RegisterChatSelectionAction(func(_ *chat.Controller, _ locales.Messages, _ *UIBlock, _ *chat.PaneView, sel chat.ChatSelectionContext) *chat.ChatSelectionAction {
 		if strings.TrimSpace(sel.Text) == "" {
 			return nil
 		}
-		return &chatSelectionAction{ID: "custom-tail", Label: "More", Order: 30}
+		return &chat.ChatSelectionAction{ID: "custom-tail", Label: "More", Order: 30}
 	})
 
 	tt.Press(bounds.X+12, bounds.Y+bounds.H/2)
@@ -322,11 +323,11 @@ func TestSelectionToolbarSpeakActionAndTranslationPopup(t *testing.T) {
 	}
 
 	// Open selection translation popup and verify its speaker button pronounces English source.
-	pv := a.agent.ensurePaneView(blkID)
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
 	click(t, tt, tx.ChatTransActionTranslate())
 	tt.Frame()
 	deadline := time.After(3 * time.Second)
-	for pv.transUI.SelectionPopup != nil && pv.transUI.SelectionPopup.Loading {
+	for pv.TransUI.SelectionPopup != nil && pv.TransUI.SelectionPopup.Loading {
 		select {
 		case <-doneCh:
 		case <-deadline:

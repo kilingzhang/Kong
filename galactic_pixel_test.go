@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"encoding/json"
 	"image"
 	"image/png"
@@ -113,7 +114,7 @@ func TestPixelFrameworkDynamicThemePalette(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	gm, ok := a.findTheme("deep-signal")
 	if !ok {
@@ -212,13 +213,13 @@ func TestGalacticPixelCosmosSquareTilesAndMoonlet(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.motion = int(kit.MotionSnappy)
-	a.agent.cosmosSeedOverride = 42
+	a.chatCtrl().State.CosmosSeedOverride = 42
 	a.setTestAgentService(h.svc)
 	_, snap, err := h.svc.AddProject("Cosmos-Repo", h.repoDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
 	tt.SetDark(true)
@@ -289,19 +290,19 @@ func TestGalacticPixelSpritesMotionAndTurnGlint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
-	a.setAgentSessionStatus(sRun.ID, "running", "")
+	a.chatCtrl().ApplyAgentIndex(snap)
+	a.chatCtrl().SetAgentSessionStatus(sRun.ID, "running", "")
 
-	sv := a.agent.ensureSessionView(sRun.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sRun.ID)
 	sv.Hydration.Hydrated = true
 	sv.ActiveTurnID = "t1"
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Text: "Run build"},
 		{ID: "cmd1", TurnID: "t1", Kind: "command", Completed: false, Status: "running", Command: "go test ./..."},
 	}
 	sv.ContentSeq++
-	a.agent.sidebarShelves.WorkingExpanded = true
-	a.bindActivePaneToSession(sRun.ID)
+	a.chatCtrl().State.SidebarShelves.WorkingExpanded = true
+	a.chatCtrl().BindActivePaneToSession(sRun.ID)
 
 	tt := newTester(t, a)
 	tt.SetDark(true)
@@ -348,7 +349,7 @@ func TestGalacticPixelSpritesMotionAndTurnGlint(t *testing.T) {
 	sv.Items[1].DurationMs = 850
 	sv.Items[1].Actions = []agentproto.CommandActionMeta{{Kind: "read", Path: "pixel_sprites.go"}}
 	sv.ContentSeq++
-	a.setAgentSessionStatus(sRun.ID, "idle", "")
+	a.chatCtrl().SetAgentSessionStatus(sRun.ID, "idle", "")
 	tt.Frame()
 	if len(sv.Disclosures.TraceCompletedAt) != 0 {
 		t.Fatalf("expected zero turn glint under ReduceMotion, got %+v", sv.Disclosures.TraceCompletedAt)
@@ -358,8 +359,8 @@ func TestGalacticPixelSpritesMotionAndTurnGlint(t *testing.T) {
 	tt.SetPreferences(ui.Preferences{ReduceMotion: false})
 	sv.ActiveTurnID = "t2"
 	sv.Items = append(sv.Items,
-		&agentRenderItem{ID: "u2", TurnID: "t2", Kind: "user", Completed: true, Text: "Verify glint"},
-		&agentRenderItem{ID: "cmd2", TurnID: "t2", Kind: "command", Completed: false, Status: "running", Command: "go vet ."},
+		&chat.AgentRenderItem{ID: "u2", TurnID: "t2", Kind: "user", Completed: true, Text: "Verify glint"},
+		&chat.AgentRenderItem{ID: "cmd2", TurnID: "t2", Kind: "command", Completed: false, Status: "running", Command: "go vet ."},
 	)
 	sv.ContentSeq++
 	tt.Frame()
@@ -416,8 +417,8 @@ func TestGalacticPixelComposerSendSparksAndPopover(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.motion = int(kit.MotionSnappy)
 	a.setTestAgentService(h.svc)
-	a.agent.providerStat.DaemonLoaded = true
-	a.agent.providerStat.Daemon = agentproto.DaemonStatus{
+	a.chatCtrl().State.ProviderStat.DaemonLoaded = true
+	a.chatCtrl().State.ProviderStat.Daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/opt/homebrew/bin/codex",
 		Models: []agentproto.ModelOption{
@@ -433,16 +434,16 @@ func TestGalacticPixelComposerSendSparksAndPopover(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Text: "Hello Kong"},
 		{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", Text: "Ready."},
 	}
 	sv.ContentSeq++
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 
 	tt := newTester(t, a)
 	tt.SetDark(true)
@@ -450,11 +451,11 @@ func TestGalacticPixelComposerSendSparksAndPopover(t *testing.T) {
 	tt.Frame()
 
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-	pv := a.agent.ensurePaneView(blkID)
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
 
 	// Open Model·Effort popover and verify entrance state + instant ⌘K Quick Palette.
 	click(t, tt, "Default Model · Medium")
-	if pv.pickerUI.modelPickerOpenedAt.IsZero() {
+	if pv.PickerUI.ModelPickerOpenedAt.IsZero() {
 		t.Fatal("expected modelPickerOpenedAt stamped when opening Model·Effort popover")
 	}
 	pop0 := tt.Image()
@@ -478,10 +479,10 @@ func TestGalacticPixelComposerSendSparksAndPopover(t *testing.T) {
 	tt.Frame()
 
 	// Trigger composer Send spark burst (<200ms) and verify crisp square-pixel particles + clean settle.
-	pv.draft = "launch pixel spark"
+	pv.Draft = "launch pixel spark"
 	tt.Frame()
 	click(t, tt, a.msg().AgentSend())
-	if pv.lastSendAt.IsZero() {
+	if pv.LastSendAt.IsZero() {
 		t.Fatal("expected lastSendAt stamped on Send")
 	}
 	sendArea := image.Rect(700, 520, 1080, 740)
@@ -496,16 +497,16 @@ func TestGalacticPixelComposerSendSparksAndPopover(t *testing.T) {
 	}
 	tt.Advance(140 * time.Millisecond)
 	tt.Frame()
-	if !pv.lastSendAt.IsZero() {
-		t.Fatalf("expected composer Send spark burst to finish by 250ms, lastSendAt=%v", pv.lastSendAt)
+	if !pv.LastSendAt.IsZero() {
+		t.Fatalf("expected composer Send spark burst to finish by 250ms, lastSendAt=%v", pv.LastSendAt)
 	}
 
 	// Verify MotionOff skips Send spark burst completely.
 	a.motion = int(kit.MotionOff)
-	pv.draft = "static send"
+	pv.Draft = "static send"
 	tt.Frame()
 	click(t, tt, a.msg().AgentSend())
-	if !pv.lastSendAt.IsZero() {
+	if !pv.LastSendAt.IsZero() {
 		t.Fatal("expected MotionOff Send to skip lastSendAt timer")
 	}
 }
@@ -524,11 +525,11 @@ func TestGalacticPixelNotificationsAndInterfacePreviews(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
-	a.bindActivePaneToSession(sess.ID)
-	sv := a.agent.ensureSessionView(sess.ID)
+	a.chatCtrl().ApplyAgentIndex(snap)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Text: "Verify settled toast animation."},
 		{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", DurationMs: 200, Text: "Done."},
 	}
@@ -692,8 +693,8 @@ func TestGalacticPixelRenderSnapshots(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.setTestAgentService(h.svc)
-	a.agent.providerStat.DaemonLoaded = true
-	a.agent.providerStat.Daemon = agentproto.DaemonStatus{
+	a.chatCtrl().State.ProviderStat.DaemonLoaded = true
+	a.chatCtrl().State.ProviderStat.Daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/opt/homebrew/bin/codex",
 		Models: []agentproto.ModelOption{
@@ -713,8 +714,8 @@ func TestGalacticPixelRenderSnapshots(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
-	a.setAgentSessionStatus(sRun.ID, "running", "")
+	a.chatCtrl().ApplyAgentIndex(snap)
+	a.chatCtrl().SetAgentSessionStatus(sRun.ID, "running", "")
 
 	tt := newTester(t, a)
 	tt.SetDark(true)
@@ -729,10 +730,10 @@ func TestGalacticPixelRenderSnapshots(t *testing.T) {
 
 	a.prefs.Interface.Scheme = 2
 	tt.SetDark(true)
-	a.bindActivePaneToSession(sDone.ID)
-	sv := a.agent.ensureSessionView(sDone.ID)
+	a.chatCtrl().BindActivePaneToSession(sDone.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sDone.ID)
 	sv.Hydration.Hydrated = true
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Text: "Audit pixel surface contrast, orbital spinner, and toast sprite."},
 		{ID: "cmd1", TurnID: "t1", Kind: "command", Completed: true, Status: "completed", DurationMs: 420, Command: "go vet .", Actions: []agentproto.CommandActionMeta{{Kind: "read", Path: "pixel_sprites.go"}}},
 		{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", DurationMs: 900, Text: "Verified Obsidian Dusk `#10131E` and Starlight Mist `#F6F7FB` canvases with crisp square-pixel sprites."},
@@ -836,8 +837,8 @@ func TestDesignComplianceAlignmentAndEffortThemeCoupling(t *testing.T) {
 	ea.prefs.Interface.Language = "en"
 	ea.motion = int(kit.MotionOff)
 	ea.setTestAgentService(h.svc)
-	ea.agent.providerStat.DaemonLoaded = true
-	ea.agent.providerStat.Daemon = agentproto.DaemonStatus{
+	ea.chatCtrl().State.ProviderStat.DaemonLoaded = true
+	ea.chatCtrl().State.ProviderStat.Daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/opt/homebrew/bin/codex",
 		Models: []agentproto.ModelOption{
@@ -852,7 +853,7 @@ func TestDesignComplianceAlignmentAndEffortThemeCoupling(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ea.applyAgentIndex(snap)
+	ea.chatCtrl().ApplyAgentIndex(snap)
 	ett := newTester(t, ea)
 	ett.SetSize(920, 620)
 	ett.SetDark(true)
@@ -860,13 +861,13 @@ func TestDesignComplianceAlignmentAndEffortThemeCoupling(t *testing.T) {
 	ett.Frame()
 
 	// Select top effort stop directly and open Model·Effort popover.
-	blk := ea.primaryChatBlockInWindow(ea.wsCtrl().EnsureLayout().ActiveWindow())
+	blk := ea.chatCtrl().PrimaryChatBlockInWindow(ea.wsCtrl().EnsureLayout().ActiveWindow())
 	if blk == nil {
 		t.Fatal("missing primary chat block")
 	}
-	pv := ea.agent.ensurePaneView(blk.ID)
-	pv.pickerUI.effortOverride = "xhigh"
-	pv.pickerUI.modelPickerOpen = true
+	pv := ea.chatCtrl().State.EnsurePaneView(blk.ID)
+	pv.PickerUI.EffortOverride = "xhigh"
+	pv.PickerUI.ModelPickerOpen = true
 	ett.Frame()
 
 	sliderInfo, ok := ett.AccessByRole(ui.RoleSlider, ea.msg().AgentEffortGroupLabel())
@@ -1000,8 +1001,8 @@ func TestHD2DFullOpticalPixelAndOverdriveMode(t *testing.T) {
 	ca.prefs.Interface.Language = "en"
 	ca.motion = int(kit.MotionOverdrive)
 	ca.setTestAgentService(h.svc)
-	ca.agent.providerStat.DaemonLoaded = true
-	ca.agent.providerStat.Daemon = agentproto.DaemonStatus{
+	ca.chatCtrl().State.ProviderStat.DaemonLoaded = true
+	ca.chatCtrl().State.ProviderStat.Daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/opt/homebrew/bin/codex",
 		Models: []agentproto.ModelOption{
@@ -1016,21 +1017,21 @@ func TestHD2DFullOpticalPixelAndOverdriveMode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ca.applyAgentIndex(snap)
+	ca.chatCtrl().ApplyAgentIndex(snap)
 	ctt := newTester(t, ca)
 	ctt.SetSize(960, 640)
 	ctt.SetDark(true)
 	ctt.SetVibrancy(false)
 	ctt.Frame()
 
-	blk := ca.primaryChatBlockInWindow(ca.wsCtrl().EnsureLayout().ActiveWindow())
+	blk := ca.chatCtrl().PrimaryChatBlockInWindow(ca.wsCtrl().EnsureLayout().ActiveWindow())
 	if blk == nil {
 		t.Fatal("missing primary chat block")
 	}
-	pv := ca.agent.ensurePaneView(blk.ID)
-	sv := ca.agent.ensureSessionView(sess.ID)
+	pv := ca.chatCtrl().State.EnsurePaneView(blk.ID)
+	sv := ca.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Text: "Verify HD-2D optical pixel composer and token bar."},
 		{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", DurationMs: 420, Text: "Settled session ready for HD-2D verification."},
 	}
@@ -1058,7 +1059,7 @@ func TestHD2DFullOpticalPixelAndOverdriveMode(t *testing.T) {
 	compRect := image.Rect(max(0, int(inRect.X)-24), max(0, int(inRect.Y)-24), int(inRect.X+inRect.W)+64, int(inRect.Y+inRect.H)+64)
 
 	// Fire Send Shockwave Overdrive while unfocused & confirm it animates then cleanly settles to 0 pending frames.
-	pv.lastSendAt = ctt.Now()
+	pv.LastSendAt = ctt.Now()
 	ctt.Frame()
 	if !ctt.FramePending() {
 		t.Fatal("expected Overdrive Send shockwave to schedule animation frames while active")
@@ -1071,7 +1072,7 @@ func TestHD2DFullOpticalPixelAndOverdriveMode(t *testing.T) {
 	}
 	ctt.Advance(180 * time.Millisecond)
 	ctt.Frame()
-	if !pv.lastSendAt.IsZero() {
+	if !pv.LastSendAt.IsZero() {
 		t.Fatal("expected pv.lastSendAt to clear after 220ms shockwave settles")
 	}
 	if ctt.FramePending() {
@@ -1139,7 +1140,7 @@ func TestHD2DFullOpticalPixelAndOverdriveMode(t *testing.T) {
 		// Active Composer Focused + Context Popover Open + Copper Dusk theme.
 		ca.prefs.Themes.DarkID = "obsidian-dusk"
 		ctt.ClickAt(inRect.X+24, inRect.Y+10)
-		pv.reqDeck.contextPopoverOpen = true
+		pv.ReqDeck.ContextPopoverOpen = true
 		ctt.Frame()
 		ctt.Advance(300 * time.Millisecond)
 		savePNG(ctt, "hd2d-composer-context-obsidian.png")

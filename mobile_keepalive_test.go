@@ -491,7 +491,7 @@ func TestMobileFastResumeReattachesActiveSessionAndReplaysEvents(t *testing.T) {
 	a.wsCtrl().NavB.PlatformDesktopOverride = &isDesktop
 	a.winLifecycle.runtimeReady = true
 	a.shell().Dispatch.RunOnMainHook = enqueueMain
-	a.agent.binCodex.BinaryDispatchMain = enqueueMain
+	a.chatCtrl().State.BinCodex.BinaryDispatchMain = enqueueMain
 	a.mobileRuntime().KeepAlive.ProbeTimeout = 200 * time.Millisecond
 	fake := newFakeMobileKeepAliveService()
 	a.mobileRuntime().KeepAlive.Backend = fake
@@ -598,14 +598,14 @@ func TestMobileFastResumeReattachesActiveSessionAndReplaysEvents(t *testing.T) {
 			wl.Blocks[blk.ID] = blk
 		}
 		blk.SessionID = sid
-		a.reconcileAgentServerConnected(sessResp.Index, true, false)
+		a.chatCtrl().ReconcileAgentServerConnected(sessResp.Index, true, false)
 	})
 
 	waitMobileKeepAliveCondition(t, 5*time.Second, func() bool {
 		var ok bool
 		onMain(func() {
-			sv := a.agent.ensureSessionView(sid)
-			ok = sv.Hydration.Hydrated && !sv.Hydration.AttachInFlight && a.agent.attached[sid]
+			sv := a.chatCtrl().State.EnsureSessionView(sid)
+			ok = sv.Hydration.Hydrated && !sv.Hydration.AttachInFlight && a.chatCtrl().State.Attached[sid]
 		})
 		return ok
 	}, "initial session attach")
@@ -620,7 +620,7 @@ func TestMobileFastResumeReattachesActiveSessionAndReplaysEvents(t *testing.T) {
 	waitMobileKeepAliveCondition(t, 5*time.Second, func() bool {
 		var seq uint64
 		onMain(func() {
-			sv := a.agent.ensureSessionView(sid)
+			sv := a.chatCtrl().State.EnsureSessionView(sid)
 			seq = sv.LastSeq
 			origAttachOp = sv.Hydration.AttachOp
 		})
@@ -648,8 +648,8 @@ func TestMobileFastResumeReattachesActiveSessionAndReplaysEvents(t *testing.T) {
 		}
 		var ok bool
 		onMain(func() {
-			sv := a.agent.ensureSessionView(sid)
-			ok = sv.Hydration.AttachOp > origAttachOp && !sv.Hydration.AttachInFlight && a.agent.attached[sid]
+			sv := a.chatCtrl().State.EnsureSessionView(sid)
+			ok = sv.Hydration.AttachOp > origAttachOp && !sv.Hydration.AttachInFlight && a.chatCtrl().State.Attached[sid]
 		})
 		return ok
 	}, "fast resume re-attach on new controlConn")

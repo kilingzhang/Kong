@@ -385,11 +385,11 @@ func (a *app) setTestAgentService(svc *agentsvc.Service) *FakeGateway {
 	a.prefs = savedPrefs
 	a.profileSync().ApplyServerLive(prefs.PrefsToMeshProfile(a.prefs, kongproto.DefaultMeshProfile()))
 	a.motion = savedMotion
-	a.applyAgentIndex(svc.Index())
-	a.applyCodexStatus(localServerID, svc.Status(context.Background()))
+	a.chatCtrl().ApplyAgentIndex(svc.Index())
+	a.chatCtrl().ApplyCodexStatus(localServerID, svc.Status(context.Background()))
 	if snap, err := svc.ProviderStatus(context.Background(), agentproto.EngineAntigravity, agentproto.ProviderStatusOptions{Cached: true}); err == nil {
 		if agySt, ok := agentproto.DecodeProviderStatusDetail[agentproto.AntigravityStatus](snap); ok {
-			a.applyAntigravityStatus(localServerID, agySt)
+			a.chatCtrl().ApplyAntigravityStatus(localServerID, agySt)
 		}
 	}
 	if cBin, err := svc.ProviderBinaryStatus(context.Background(), agentproto.EngineCodex); err == nil {
@@ -400,7 +400,7 @@ func (a *app) setTestAgentService(svc *agentsvc.Service) *FakeGateway {
 	}
 	a.gwMgr().ApplyExternalCLIRuntimesMap(svc.ExternalCLIRuntimesStatus(context.Background()))
 	a.gwMgr().ApplyKongCLIState(svc.KongCLIStatus(context.Background()))
-	a.applyAgentArchivePolicy(svc.ArchivePolicy())
+	a.chatCtrl().ApplyAgentArchivePolicy(svc.ArchivePolicy())
 	return gw
 }
 

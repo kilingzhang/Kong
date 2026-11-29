@@ -18,7 +18,7 @@ func setupWorkspaceSplitChats(t *testing.T, env *sidebarTestEnv) (*WorkspaceWind
 	win := wl.ActiveWindow()
 	left := wl.Blocks[win.FocusedBlockID]
 	rightID := wl.SplitBlockSideWithPercent(left.ID, "right", blockKindAgentChat, 50)
-	a.bindActivePaneToSession(env.s2.ID)
+	a.chatCtrl().BindActivePaneToSession(env.s2.ID)
 	right := wl.Blocks[rightID]
 	if left.SessionID != env.s1.ID || right == nil || right.SessionID != env.s2.ID {
 		t.Fatal("setup failed to open A and B in two panes")
@@ -35,7 +35,7 @@ func openWorkspaceTestSideChat(t *testing.T, env *sidebarTestEnv, main *UIBlock)
 	if err != nil {
 		t.Fatal(err)
 	}
-	env.a.applyAgentIndex(snap)
+	env.a.chatCtrl().ApplyAgentIndex(snap)
 	sideID := env.a.companion().OpenSideChatPane(side.ID, main.ID)
 	if sideID == "" {
 		t.Fatal("setup failed to open side chat")
@@ -53,9 +53,9 @@ func TestWorkspaceClosingChatPaneKeepsCurrentDraft(t *testing.T) {
 	if err := os.WriteFile(attachment, []byte(draft), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	pane := a.agent.ensurePaneView(right.ID)
-	pane.draft = draft
-	pane.attachments = []string{attachment}
+	pane := a.chatCtrl().State.EnsurePaneView(right.ID)
+	pane.Draft = draft
+	pane.Attachments = []string{attachment}
 	if !a.closeFocusedPane() {
 		t.Fatal("close shortcut did not close the focused split")
 	}
@@ -65,9 +65,9 @@ func TestWorkspaceClosingChatPaneKeepsCurrentDraft(t *testing.T) {
 	if left.SessionID != env.s2.ID || win.FocusedBlockID != left.ID {
 		t.Fatal("could not reopen the same session")
 	}
-	reopened := a.agent.ensurePaneView(left.ID)
-	if reopened.draft != draft || !slices.Equal(reopened.attachments, []string{attachment}) {
-		t.Fatalf("reopening the same session lost draft or attachments: %q, %v", reopened.draft, reopened.attachments)
+	reopened := a.chatCtrl().State.EnsurePaneView(left.ID)
+	if reopened.Draft != draft || !slices.Equal(reopened.Attachments, []string{attachment}) {
+		t.Fatalf("reopening the same session lost draft or attachments: %q, %v", reopened.Draft, reopened.Attachments)
 	}
 }
 
@@ -82,7 +82,7 @@ func TestWorkspaceTerminalFocusSwitchesItsOwner(t *testing.T) {
 	if terminal.AgentSessionID != env.s2.ID || win.FocusedBlockID != termID {
 		t.Fatal("setup failed to focus B's bound terminal")
 	}
-	a.bindActivePaneToSession(env.s3.ID)
+	a.chatCtrl().BindActivePaneToSession(env.s3.ID)
 	if left.SessionID != env.s1.ID || right.SessionID != env.s3.ID {
 		t.Fatalf("selecting C while focused in B's terminal: left replaced by C=%t, right still B=%t",
 			left.SessionID == env.s3.ID, right.SessionID == env.s2.ID)
@@ -126,8 +126,8 @@ func TestWorkspaceHistoryRestoresSideChatUnderParent(t *testing.T) {
 	main := wl.Blocks[win.FocusedBlockID]
 	side, sideID := openWorkspaceTestSideChat(t, env, main)
 	wl.AddWindow(blockKindAgentChat)
-	a.bindActivePaneToSession(env.s3.ID)
-	if !(&shortcutsHost{a: a}).CycleWorkspaceTab(-1) || wl.ActiveWindow() != win || a.agent.paletteNav.navHistory[a.agent.paletteNav.navIndex].SessionID != side.ID {
+	a.chatCtrl().BindActivePaneToSession(env.s3.ID)
+	if !(&shortcutsHost{a: a}).CycleWorkspaceTab(-1) || wl.ActiveWindow() != win || a.chatCtrl().State.PaletteNav.NavHistory[a.chatCtrl().State.PaletteNav.NavIndex].SessionID != side.ID {
 		t.Fatal("setup failed to record side chat in workspace history")
 	}
 	tt.SetSize(1440, 860)
@@ -152,7 +152,7 @@ func TestWorkspaceSelectingMinimizedSessionRestoresExistingFloat(t *testing.T) {
 	win := wl.ActiveWindow()
 	main := wl.Blocks[win.FocusedBlockID]
 	floatID := wl.AddFloatingLayer(blockKindAgentChat)
-	a.bindActivePaneToSession(env.s2.ID)
+	a.chatCtrl().BindActivePaneToSession(env.s2.ID)
 	floatLayer := win.Layers[len(win.Layers)-1]
 	if wl.Blocks[floatID].SessionID != env.s2.ID || !wl.MinimizeFocusedFloating() {
 		t.Fatal("setup failed to minimize B's floating pane")
@@ -172,9 +172,9 @@ func TestWorkspaceClosingOnlyTiledPaneKeepsItsFloatingPane(t *testing.T) {
 	wl := a.wsCtrl().EnsureLayout()
 	win := wl.AddWindow(blockKindAgentChat)
 	tiledID := win.FocusedBlockID
-	a.bindActivePaneToSession(env.s2.ID)
+	a.chatCtrl().BindActivePaneToSession(env.s2.ID)
 	floatID := wl.AddFloatingLayer(blockKindAgentChat)
-	a.bindActivePaneToSession(env.s3.ID)
+	a.chatCtrl().BindActivePaneToSession(env.s3.ID)
 	if wl.Blocks[floatID].SessionID != env.s3.ID {
 		t.Fatal("setup failed to open C in the floating pane")
 	}
@@ -195,7 +195,7 @@ func TestWorkspaceClosingParentDoesNotStrandSideChat(t *testing.T) {
 	main := wl.Blocks[win.FocusedBlockID]
 	side, sideID := openWorkspaceTestSideChat(t, env, main)
 	const draft = "Unsent side question"
-	a.agent.ensurePaneView(sideID).draft = draft
+	a.chatCtrl().State.EnsurePaneView(sideID).Draft = draft
 	win.FocusedBlockID = main.ID
 	if !a.closeFocusedPane() {
 		t.Fatal("close shortcut did not close the parent")
@@ -204,12 +204,12 @@ func TestWorkspaceClosingParentDoesNotStrandSideChat(t *testing.T) {
 	if wl.Blocks[sideID] != nil {
 		t.Fatal("closing the parent left the side chat visible")
 	}
-	if _, ok := a.agentFindSession(side.ID); !ok {
+	if _, ok := a.chatCtrl().AgentFindSession(side.ID); !ok {
 		t.Fatal("closing the parent discarded its unused side chat")
 	}
-	a.bindActivePaneToSession(env.s1.ID)
+	a.chatCtrl().BindActivePaneToSession(env.s1.ID)
 	reopenedID := a.companion().OpenSideChatPane(side.ID, win.FocusedBlockID)
-	if reopenedID == "" || a.agent.ensurePaneView(reopenedID).draft != draft {
+	if reopenedID == "" || a.chatCtrl().State.EnsurePaneView(reopenedID).Draft != draft {
 		t.Fatal("reopening the parent and side chat lost the side draft")
 	}
 }
@@ -232,7 +232,7 @@ func TestWorkspaceClosingExistingOrphanSideChatReturnsToDraft(t *testing.T) {
 	if wl.Blocks[sideID] != nil {
 		t.Fatal("the orphaned side chat remained visible after closing")
 	}
-	if _, ok := a.agentFindSession(side.ID); !ok {
+	if _, ok := a.chatCtrl().AgentFindSession(side.ID); !ok {
 		t.Fatal("closing the orphaned pane discarded its unused side chat")
 	}
 	if blk := wl.Blocks[win.FocusedBlockID]; blk == nil || blk.Kind != blockKindAgentChat || blk.SessionID != "" {
@@ -278,7 +278,7 @@ func TestWorkspaceHistoryKeepsFileHost(t *testing.T) {
 	if preview.ServerID != localServerID {
 		t.Fatal("setup failed to open the same path on the local host")
 	}
-	if !a.navigateHistory(-1) {
+	if !a.chatCtrl().NavigateHistory(-1) {
 		t.Fatal("Back did not reach the file preview")
 	}
 	restored := wl.Blocks[win.FocusedBlockID]
@@ -289,7 +289,7 @@ func TestWorkspaceHistoryKeepsFileHost(t *testing.T) {
 	if !ok || snap.ServerID != host || snap.ProjectRoot != root || snap.TargetCol != target.Col {
 		t.Fatalf("Back lost preview context: host=%q, root=%q, column=%d (ok=%v)", snap.ServerID, snap.ProjectRoot, snap.TargetCol, ok)
 	}
-	if !a.navigateHistory(1) || wl.Blocks[win.FocusedBlockID].ServerID != localServerID {
+	if !a.chatCtrl().NavigateHistory(1) || wl.Blocks[win.FocusedBlockID].ServerID != localServerID {
 		t.Fatal("Forward did not reselect the local file preview")
 	}
 }

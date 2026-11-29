@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"encoding/json"
 	"kong/internal/agentproto"
 	"kong/internal/client/gateway"
@@ -69,9 +70,9 @@ func TestQualifyAgentResponseJSON_QualifiesSwarmSenderSessionID(t *testing.T) {
 
 func TestApplyAgentSwarmBoardDelta_ZeroLastSeqDoesNotAdvanceCursor(t *testing.T) {
 	a := &app{}
-	a.agent.sessions = make(map[string]*agentSessionView)
+	a.chatCtrl().State.Sessions = make(map[string]*chat.SessionView)
 
-	a.applyAgentSwarmBoardDelta("sess-1", agentproto.SwarmBoardDelta{
+	a.chatCtrl().ApplyAgentSwarmBoardDelta("sess-1", agentproto.SwarmBoardDelta{
 		SwarmID: "swarm-1",
 		LastSeq: 3,
 		Messages: []agentproto.SwarmBoardMessage{
@@ -80,22 +81,22 @@ func TestApplyAgentSwarmBoardDelta_ZeroLastSeqDoesNotAdvanceCursor(t *testing.T)
 		},
 	})
 	// Simulate an envelope-trimmed fallback notification (LastSeq=0, HasMore=true, Messages=nil).
-	a.applyAgentSwarmBoardDelta("sess-1", agentproto.SwarmBoardDelta{
+	a.chatCtrl().ApplyAgentSwarmBoardDelta("sess-1", agentproto.SwarmBoardDelta{
 		SwarmID: "swarm-1",
 		LastSeq: 0,
 		HasMore: true,
 	})
-	sv := a.agent.sessions["sess-1"]
-	if sv == nil || sv.swarmBoard == nil {
+	sv := a.chatCtrl().State.Sessions["sess-1"]
+	if sv == nil || sv.SwarmBoard == nil {
 		t.Fatal("expected swarmBoard view initialized")
 	}
-	if sv.swarmBoard.LastSeq != 3 {
-		t.Fatalf("expected LastSeq preserved at 3, got %d", sv.swarmBoard.LastSeq)
+	if sv.SwarmBoard.LastSeq != 3 {
+		t.Fatalf("expected LastSeq preserved at 3, got %d", sv.SwarmBoard.LastSeq)
 	}
-	if !sv.swarmBoard.HasMore {
+	if !sv.SwarmBoard.HasMore {
 		t.Fatal("expected HasMore=true propagated from trimmed delta")
 	}
-	if len(sv.swarmBoard.Messages) != 2 {
-		t.Fatalf("expected existing 2 messages retained, got %d", len(sv.swarmBoard.Messages))
+	if len(sv.SwarmBoard.Messages) != 2 {
+		t.Fatalf("expected existing 2 messages retained, got %d", len(sv.SwarmBoard.Messages))
 	}
 }

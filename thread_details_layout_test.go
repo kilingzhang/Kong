@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"fmt"
 	"kong/internal/agentproto"
 	"math"
@@ -147,11 +148,11 @@ func TestThreadDetailsFloatNeverOccludesComposerAndCollapsesPreviousSubagents(t 
 	a.motion = int(kit.MotionOff)
 	a.prefs.Interface.ThreadDetailsOpen = true
 	a.setTestAgentService(svc)
-	a.applyAgentIndex(snap)
-	a.agent.sidebarSearch.SelectedProjectID = proj.ID
+	a.chatCtrl().ApplyAgentIndex(snap)
+	a.chatCtrl().State.SidebarSearch.SelectedProjectID = proj.ID
 
-	sv := a.agent.ensureSessionView(parent.ID)
-	sv.Items = []*agentRenderItem{
+	sv := a.chatCtrl().State.EnsureSessionView(parent.ID)
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Text: "Deploy cluster update"},
 		{ID: "a1", TurnID: "t1", Kind: "assistant", Text: "Done deploying cluster update."},
 	}
@@ -160,7 +161,7 @@ func TestThreadDetailsFloatNeverOccludesComposerAndCollapsesPreviousSubagents(t 
 	//    Inline card opens AND shifts composer left so composer and card have >= 32px clearance!
 	tt := testpreview.NewTester(t, a.view, 1360, 840)
 	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
-	a.bindActivePaneToSession(parent.ID)
+	a.chatCtrl().BindActivePaneToSession(parent.ID)
 	tt.Frame()
 	tt.Frame()
 
@@ -299,11 +300,11 @@ func TestThreadDetailsMobilePhoneSheetAndIPadKeyboardAdaptation(t *testing.T) {
 	a.motion = int(kit.MotionOff)
 	a.prefs.Interface.ThreadDetailsOpen = true
 	a.setTestAgentService(svc)
-	a.applyAgentIndex(snap)
-	a.agent.sidebarSearch.SelectedProjectID = proj.ID
+	a.chatCtrl().ApplyAgentIndex(snap)
+	a.chatCtrl().State.SidebarSearch.SelectedProjectID = proj.ID
 
-	sv := a.agent.ensureSessionView(parent.ID)
-	sv.Items = []*agentRenderItem{
+	sv := a.chatCtrl().State.EnsureSessionView(parent.ID)
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "m-u1", TurnID: "m-t1", Kind: "user", Text: "Ship mobile build"},
 		{ID: "m-a1", TurnID: "m-t1", Kind: "assistant", Text: "Ready for verification."},
 	}
@@ -311,15 +312,15 @@ func TestThreadDetailsMobilePhoneSheetAndIPadKeyboardAdaptation(t *testing.T) {
 	phonePrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
 	tt := ui.NewTesterWith(a.view, 390, 844, ui.TesterOptions{Preferences: phonePrefs, Dark: false})
 	tt.SetInsets(59, 0, 34, 0)
-	a.bindActivePaneToSession(parent.ID)
+	a.chatCtrl().BindActivePaneToSession(parent.ID)
 	tt.Frame()
 	tt.Frame()
 
 	tx := a.msg()
 	wl := a.wsCtrl().EnsureLayout()
 	win := wl.ActiveWindow()
-	chatBlk := a.primaryChatBlockInWindow(win)
-	pv := a.agent.ensurePaneView(chatBlk.ID)
+	chatBlk := a.chatCtrl().PrimaryChatBlockInWindow(win)
+	_ = a.chatCtrl().State.EnsurePaneView(chatBlk.ID)
 
 	// 1. iPhone (390x844): inline card MUST NOT render even though ThreadDetailsOpen=true.
 	if !a.wsCtrl().NavA.PhoneWorkspace || !a.wsCtrl().NavA.CompactWorkspace {
@@ -333,7 +334,8 @@ func TestThreadDetailsMobilePhoneSheetAndIPadKeyboardAdaptation(t *testing.T) {
 	a.threadDetails().OpenWorkspacePopover(nil, chatBlk.ID, "")
 	tt.Frame()
 	tt.Frame()
-	if !pv.wsGitA.WorkspacePopoverOpen {
+	td := a.paneTD(chatBlk.ID, true)
+	if !td.wsGitA.WorkspacePopoverOpen {
 		t.Fatal("expected WorkspacePopoverOpen=true on iPhone")
 	}
 	if !tt.HasText("Mobile Verifier") || !tt.HasText(tx.TdLineagePreviousAgents()) {
@@ -384,13 +386,13 @@ func TestThreadDetailsMobilePhoneSheetAndIPadKeyboardAdaptation(t *testing.T) {
 	}
 	tt.ClickAt(commitBtn.Bounds.X+commitBtn.Bounds.W/2, commitBtn.Bounds.Y+commitBtn.Bounds.H/2)
 	tt.Frame()
-	if pv.wsGitA.WorkspacePopoverOpen {
+	if td.wsGitA.WorkspacePopoverOpen {
 		t.Fatal("expected opening Commit modal from mobile sheet to dismiss the sheet")
 	}
-	if !pv.tdLayout.CommitDialogOpen || !tt.HasText(tx.TdCommitDialogTitle()) {
+	if !td.tdLayout.CommitDialogOpen || !tt.HasText(tx.TdCommitDialogTitle()) {
 		t.Fatal("expected Commit modal to render on mobile compactWorkspace")
 	}
-	pv.tdLayout.CommitDialogOpen = false
+	td.tdLayout.CommitDialogOpen = false
 	tt.Frame()
 
 	// Tapping a subagent row inside the mobile sheet dismisses the sheet and opens the subagent pane.
@@ -402,7 +404,7 @@ func TestThreadDetailsMobilePhoneSheetAndIPadKeyboardAdaptation(t *testing.T) {
 	}
 	tt.ClickAt(subBtn.Bounds.X+subBtn.Bounds.W/2, subBtn.Bounds.Y+subBtn.Bounds.H/2)
 	tt.Frame()
-	if pv.wsGitA.WorkspacePopoverOpen {
+	if td.wsGitA.WorkspacePopoverOpen {
 		t.Fatal("expected tapping subagent row in mobile sheet to dismiss sheet")
 	}
 	compID := a.companion().FindCompanionSplitInWindow(win.ID, chatBlk.ID, parent.ID)

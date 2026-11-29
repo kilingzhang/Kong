@@ -29,7 +29,7 @@ func TestMobileSessionListSwipeActionsAndScrollMomentumGate(t *testing.T) {
 			snap.Sessions[i].Status = "running"
 		}
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	a.wsCtrl().NavA.PhoneOnSessionList = true
 
 	prefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: false}
@@ -88,19 +88,19 @@ func TestMobileSessionListSwipeActionsAndScrollMomentumGate(t *testing.T) {
 	tt.ClickAt(archiveBtn2.Bounds.X+archiveBtn2.Bounds.W/2, archiveBtn2.Bounds.Y+archiveBtn2.Bounds.H/2)
 	advanceAndFrame(tt, 24*time.Millisecond, 18)
 
-	if found2, ok := a.agentFindSession(sess2.ID); ok && found2.ArchivedAt == nil {
+	if found2, ok := a.chatCtrl().AgentFindSession(sess2.ID); ok && found2.ArchivedAt == nil {
 		t.Fatalf("expected sess2 archived after swipe archive tap, got archivedAt=%v", found2.ArchivedAt)
 	}
 
 	// 3. Running session swipe exposes Pin only (never Settle/Archive).
 	// Re-mark sessRun as running after svc refreshed the index during step 2,
 	// and expand the Working shelf where running threads are grouped.
-	for i := range a.agent.index.Sessions {
-		if a.agent.index.Sessions[i].ID == sessRun.ID {
-			a.agent.index.Sessions[i].Status = "running"
+	for i := range a.chatCtrl().State.Index.Sessions {
+		if a.chatCtrl().State.Index.Sessions[i].ID == sessRun.ID {
+			a.chatCtrl().State.Index.Sessions[i].Status = "running"
 		}
 	}
-	a.agent.sidebarShelves.WorkingExpanded = true
+	a.chatCtrl().State.SidebarShelves.WorkingExpanded = true
 	tt.Frame()
 	runRow, ok := tt.AccessByRole(ui.RoleButton, sessRun.Title)
 	if !ok {
@@ -171,7 +171,7 @@ func TestMobileSessionListSwipeActionsAndScrollMomentumGate(t *testing.T) {
 	tt.Advance(16 * time.Millisecond)
 	tt.FingerUp(x0-dist, y1)
 	advanceAndFrame(tt, 24*time.Millisecond, 18)
-	s1, ok := a.agentFindSession(sess1.ID)
+	s1, ok := a.chatCtrl().AgentFindSession(sess1.ID)
 	if !ok {
 		t.Fatalf("expected sess1 still present (settled, not archived) after full-swipe commit")
 	}
@@ -195,7 +195,7 @@ func TestMobileSessionListSwipeActionsAndScrollMomentumGate(t *testing.T) {
 		}
 		_, _, _ = svc.CreateSession(proj.ID, title, "", "")
 	}
-	a.applyAgentIndex(svc.Index())
+	a.chatCtrl().ApplyAgentIndex(svc.Index())
 	tt.Frame()
 	topRow, ok := tt.AccessByRole(ui.RoleButton, topExtraTitle)
 	if !ok {
@@ -262,7 +262,7 @@ func TestMobileSessionListSwipePhysicsWeightAndProportionalReveal(t *testing.T) 
 	a.motion = int(kit.MotionSnappy)
 	tx := a.msg()
 	if _, snap, err := svc.CreateSession(proj.ID, "Second weighted row", "", ""); err == nil {
-		a.applyAgentIndex(snap)
+		a.chatCtrl().ApplyAgentIndex(snap)
 	}
 	a.wsCtrl().NavA.PhoneOnSessionList = true
 

@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -149,7 +150,7 @@ func waitForPendingReqUI(t *testing.T, h *agentTestHarness, a *app, tt *testprev
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		h.pump(a, tt)
-		if sv := a.agent.sessions[sessID]; sv != nil && len(sv.PendingRequests) > 0 {
+		if sv := a.chatCtrl().State.Sessions[sessID]; sv != nil && len(sv.PendingRequests) > 0 {
 			tt.Advance(300 * time.Millisecond)
 			tt.Frame()
 			return sv.PendingRequests[0]
@@ -189,8 +190,8 @@ func newM2AppHarness(t *testing.T, custom func(h *agentTestHarness, tr *testMock
 	a.prefs.Interface.Material = 0
 	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
-	a.agent.providerStat.DaemonLoaded = true
-	a.agent.providerStat.Daemon = agentproto.DaemonStatus{
+	a.chatCtrl().State.ProviderStat.DaemonLoaded = true
+	a.chatCtrl().State.ProviderStat.Daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/usr/local/bin/codex",
 		Account:   agentproto.AccountStatus{SignedIn: true},
@@ -220,13 +221,13 @@ func newM2AppHarness(t *testing.T, custom func(h *agentTestHarness, tr *testMock
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	sess, snap, err := h.svc.CreateSession(proj.ID, "M2 Interactive Session", "gpt-5.4", "medium")
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().ApplyAgentIndex(snap)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	tt.Frame()
 
 	if _, _, err := h.svc.StartTurn(context.Background(), sess.ID, "bootstrap turn", "", ""); err != nil {
@@ -320,8 +321,8 @@ func TestAgentM2ApprovalsAndUserInputDeckAndAttribution(t *testing.T) {
 	if !tt.HasText(tx.AgentReqAllowOnce()) || !tt.HasText(tx.AgentReqAllowSession()) || !tt.HasText(tx.AgentReqDecline()) {
 		t.Fatalf("expected Allow once / Allow for session / Decline buttons in CommandExecution deck, texts=%v", tt.Texts())
 	}
-	if !a.agent.sidebarShelves.WorkingExpanded {
-		a.agent.sidebarShelves.WorkingExpanded = true
+	if !a.chatCtrl().State.SidebarShelves.WorkingExpanded {
+		a.chatCtrl().State.SidebarShelves.WorkingExpanded = true
 		tt.Frame()
 	}
 	if !tt.HasText(tx.AgentSidebarPendingBadge(1)) {
@@ -563,20 +564,20 @@ func TestAgentM2ApprovalsAndUserInputDeckAndAttribution(t *testing.T) {
 	}
 
 	// Guard: While composer pv.draft has text and focus, deck shortcut '1' must NOT toggle option 1!
-	pv := a.agent.ensurePaneView(blkID)
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
 	click(t, tt, tx.AgentComposerPlaceholder())
 	tt.Type("draft1")
 	tt.Frame()
-	if pv.draft != "draft1" {
-		t.Fatalf("expected composer draft 'draft1', got %q", pv.draft)
+	if pv.Draft != "draft1" {
+		t.Fatalf("expected composer draft 'draft1', got %q", pv.Draft)
 	}
-	if len(pv.reqDeck.reqDraftAnswers["q1"]) != 0 {
-		t.Fatalf("deck shortcut '1' leaked into option selection while typing in composer draft: %+v", pv.reqDeck.reqDraftAnswers)
+	if len(pv.ReqDeck.ReqDraftAnswers["q1"]) != 0 {
+		t.Fatalf("deck shortcut '1' leaked into option selection while typing in composer draft: %+v", pv.ReqDeck.ReqDraftAnswers)
 	}
 
 	// Clear composer draft & defocus text area by clicking the question card so c.FocusTakesText() is false
 	// (avoid pressing Esc inside focused empty running composer, which triggers M1 Esc turn-interrupt).
-	pv.draft = ""
+	pv.Draft = ""
 	tt.Frame()
 	if r, ok := tt.Find("Select environment"); ok {
 		tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
@@ -584,16 +585,16 @@ func TestAgentM2ApprovalsAndUserInputDeckAndAttribution(t *testing.T) {
 	}
 	tt.Key(0, ui.Key1)
 	tt.Frame()
-	if !slices.Contains(pv.reqDeck.reqDraftAnswers["q1"], "Staging") {
-		t.Fatalf("expected shortcut '1' to select option 'Staging' when composer unfocused & empty, got %+v", pv.reqDeck.reqDraftAnswers["q1"])
+	if !slices.Contains(pv.ReqDeck.ReqDraftAnswers["q1"], "Staging") {
+		t.Fatalf("expected shortcut '1' to select option 'Staging' when composer unfocused & empty, got %+v", pv.ReqDeck.ReqDraftAnswers["q1"])
 	}
-	if pv.reqDeck.reqQuestionIdx != 1 {
-		t.Fatalf("expected Reduce Motion to advance immediately to question 2, idx=%d", pv.reqDeck.reqQuestionIdx)
+	if pv.ReqDeck.ReqQuestionIdx != 1 {
+		t.Fatalf("expected Reduce Motion to advance immediately to question 2, idx=%d", pv.ReqDeck.ReqQuestionIdx)
 	}
 	click(t, tt, tx.AgentReqPrev())
 	tt.Frame()
-	if pv.reqDeck.reqQuestionIdx != 0 {
-		t.Fatalf("expected Back to return to question 1, idx=%d", pv.reqDeck.reqQuestionIdx)
+	if pv.ReqDeck.ReqQuestionIdx != 0 {
+		t.Fatalf("expected Back to return to question 1, idx=%d", pv.ReqDeck.ReqQuestionIdx)
 	}
 	// The write-in row is visible without an extra "Other…" tap.
 	otherInfo, hasOtherIn := tt.AccessByRole(ui.RoleTextField, tx.AgentOtherAnswer())
@@ -641,12 +642,12 @@ func TestAgentM2ApprovalsAndUserInputDeckAndAttribution(t *testing.T) {
 	}
 	click(t, tt, tx.AgentReqNext())
 	tt.Frame()
-	if !slices.Equal(pv.reqDeck.reqDraftAnswers["q2"], []string{secretVal}) && pv.reqDeck.reqOtherText["q2"] != secretVal {
-		t.Fatalf("expected secret input preserved across Back/Next, draft=%+v other=%+v", pv.reqDeck.reqDraftAnswers, pv.reqDeck.reqOtherText)
+	if !slices.Equal(pv.ReqDeck.ReqDraftAnswers["q2"], []string{secretVal}) && pv.ReqDeck.ReqOtherText["q2"] != secretVal {
+		t.Fatalf("expected secret input preserved across Back/Next, draft=%+v other=%+v", pv.ReqDeck.ReqDraftAnswers, pv.ReqDeck.ReqOtherText)
 	}
-	snapOtherSel := fmt.Sprintf("%v", pv.reqDeck.reqOtherSelected)
-	snapOtherTxt := fmt.Sprintf("%v", pv.reqDeck.reqOtherText)
-	snapDraft := fmt.Sprintf("%v", pv.reqDeck.reqDraftAnswers)
+	snapOtherSel := fmt.Sprintf("%v", pv.ReqDeck.ReqOtherSelected)
+	snapOtherTxt := fmt.Sprintf("%v", pv.ReqDeck.ReqOtherText)
+	snapDraft := fmt.Sprintf("%v", pv.ReqDeck.ReqDraftAnswers)
 	click(t, tt, tx.AgentReqSubmit())
 
 	resUI := <-uiCh
@@ -668,8 +669,8 @@ func TestAgentM2ApprovalsAndUserInputDeckAndAttribution(t *testing.T) {
 		t.Fatalf("unexpected ToolRequestUserInput answers: %+v (outcome=%q sel=%s other=%s draft=%s)", uiDec.Answers, evUIResolved.Outcome, snapOtherSel, snapOtherTxt, snapDraft)
 	}
 	// Inject settled secret tool card item and assert plaintext secret never appears in tool card summary!
-	sv := a.agent.sessions[sess.ID]
-	sv.Items = append(sv.Items, &agentRenderItem{
+	sv := a.chatCtrl().State.Sessions[sess.ID]
+	sv.Items = append(sv.Items, &chat.AgentRenderItem{
 		ID:                 "ui-item-secret",
 		TurnID:             "turn-m2-1",
 		Kind:               "user_input",
@@ -726,7 +727,7 @@ func TestAgentM2ApprovalsAndUserInputDeckAndAttribution(t *testing.T) {
 	})
 
 	// --- 1g. M3 Attribution: ForwardedToDispatcher deck pill & HandlerAttribution="dispatcher" tool badge ---
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "request_opened",
 		SessionID: sess.ID,
 		Request: &agentproto.PendingRequest{
@@ -746,7 +747,7 @@ func TestAgentM2ApprovalsAndUserInputDeckAndAttribution(t *testing.T) {
 		t.Fatalf("expected Forwarded to Dispatcher pill on deck, texts=%v", tt.Texts())
 	}
 	// Resolve via dispatcher attribution and assert "by Dispatcher" badge on settled tool card.
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "item_started",
 		SessionID: sess.ID,
 		TurnID:    "turn-m2-1",
@@ -759,7 +760,7 @@ func TestAgentM2ApprovalsAndUserInputDeckAndAttribution(t *testing.T) {
 			Status:  "inProgress",
 		},
 	})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "item_completed",
 		SessionID: sess.ID,
 		TurnID:    "turn-m2-1",
@@ -773,7 +774,7 @@ func TestAgentM2ApprovalsAndUserInputDeckAndAttribution(t *testing.T) {
 			Status:  "completed",
 		},
 	})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:               "request_resolved",
 		SessionID:          sess.ID,
 		RequestID:          "req-disp-1",
@@ -858,7 +859,7 @@ func TestAgentM2DeckDisclosureMotionOffAndReduceMotion(t *testing.T) {
 
 	// Open deck under MotionOff -> 0 transition frames, settled immediately with 0 pending frames.
 	a.motion = int(kit.MotionOff)
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "request_opened", SessionID: sess.ID, Request: &req})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "request_opened", SessionID: sess.ID, Request: &req})
 	tt.Frame()
 	hdrOpenOff, hasHdr := tt.Find(tx.AgentAskingQuestions(2))
 	if !hasHdr {
@@ -883,7 +884,7 @@ func TestAgentM2DeckDisclosureMotionOffAndReduceMotion(t *testing.T) {
 		t.Fatalf("expected question header on step 2")
 	}
 	// Also test ReduceMotion=true (with motionSnappy) -> immediate snap & zero pending frames once settled.
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "request_resolved", SessionID: sess.ID, RequestID: req.ID, Outcome: "cancelled"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "request_resolved", SessionID: sess.ID, RequestID: req.ID, Outcome: "cancelled"})
 	tt.Frame()
 	if tt.HasText(tx.AgentAskingQuestions(2)) {
 		t.Fatal("expected immediate close under motionOff in 0 transition frames")
@@ -892,7 +893,7 @@ func TestAgentM2DeckDisclosureMotionOffAndReduceMotion(t *testing.T) {
 	// Under Natural motion, verify open animates over >0 frames and then settles with 0 idle RequestFrame loops.
 	a.motion = int(kit.MotionNatural)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: false})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "request_opened", SessionID: sess.ID, Request: &req})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "request_opened", SessionID: sess.ID, Request: &req})
 	tt.Frame()
 	if _, ok := tt.Find(tx.AgentAskingQuestions(2)); !ok {
 		t.Fatal("expected request deck visible while animating open")
@@ -921,7 +922,7 @@ func TestAgentM2DeckDisclosureMotionOffAndReduceMotion(t *testing.T) {
 
 	// Confirm ReduceMotion snaps close in 0 transition frames & leaves zero idle RequestFrame loop.
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "request_resolved", SessionID: sess.ID, RequestID: req.ID, Outcome: "cancelled"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "request_resolved", SessionID: sess.ID, RequestID: req.ID, Outcome: "cancelled"})
 	tt.Frame()
 	if tt.HasText(tx.AgentAskingQuestions(2)) {
 		t.Fatal("expected ReduceMotion=true to close deck in 0 transition frames")
@@ -929,7 +930,7 @@ func TestAgentM2DeckDisclosureMotionOffAndReduceMotion(t *testing.T) {
 	tt.Advance(20 * time.Millisecond)
 	tt.Frame()
 	// Idle settled state (note turn running spinner may still animate; switch session idle to test zero idle frame loop!).
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_completed", SessionID: sess.ID, TurnID: "turn-m2-1", Status: "completed"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_completed", SessionID: sess.ID, TurnID: "turn-m2-1", Status: "completed"})
 	tt.Frame()
 	tt.Advance(400 * time.Millisecond)
 	tt.Frame()
@@ -964,15 +965,15 @@ func TestAgentM2MidTurnSteerTimelineAndTrackScroll(t *testing.T) {
 		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
 	tx := a.msg()
-	pv := a.agent.ensurePaneView(blkID)
-	svHist := a.agent.sessions[sess.ID]
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
+	svHist := a.chatCtrl().State.Sessions[sess.ID]
 
 	// Populate distinct prior Q&A turns before turn-m2-1 so timeline visibly overflows for 3-input TrackScroll.
-	var preHistory []*agentRenderItem
+	var preHistory []*chat.AgentRenderItem
 	for i := 1; i <= 8; i++ {
 		turnID := fmt.Sprintf("turn-pre-%d", i)
 		preHistory = append(preHistory,
-			&agentRenderItem{
+			&chat.AgentRenderItem{
 				ID:        fmt.Sprintf("hist-u-%d", i),
 				TurnID:    turnID,
 				Kind:      "user",
@@ -980,7 +981,7 @@ func TestAgentM2MidTurnSteerTimelineAndTrackScroll(t *testing.T) {
 				Status:    "completed",
 				Completed: true,
 			},
-			&agentRenderItem{
+			&chat.AgentRenderItem{
 				ID:        fmt.Sprintf("hist-ans-%d", i),
 				TurnID:    turnID,
 				Kind:      "assistant",
@@ -1075,8 +1076,8 @@ func TestAgentM2MidTurnSteerTimelineAndTrackScroll(t *testing.T) {
 	})
 	pumpWithAdvance(h, a, tt, 200*time.Millisecond)
 
-	sv := a.agent.sessions[sess.ID]
-	segs := groupAgentTurnSegments(sv.Items, sv.ActiveTurnID)
+	sv := a.chatCtrl().State.Sessions[sess.ID]
+	segs := chat.GroupAgentTurnSegments(sv.Items, sv.ActiveTurnID)
 	var preTraceIdx, steerUserIdx, postTraceIdx = -1, -1, -1
 	for i, seg := range segs {
 		if seg.UserItem != nil && seg.UserItem.Phase == "steer" {
@@ -1101,11 +1102,11 @@ func TestAgentM2MidTurnSteerTimelineAndTrackScroll(t *testing.T) {
 	}
 
 	// Verify 3-input TrackScroll regression while live streaming is pinned at bottom.
-	if pv.scroll.MaxY < 60 {
-		t.Fatalf("expected scrollable timeline MaxY >= 60 for 3-input test, got %.1f", pv.scroll.MaxY)
+	if pv.Scroll.MaxY < 60 {
+		t.Fatalf("expected scrollable timeline MaxY >= 60 for 3-input test, got %.1f", pv.Scroll.MaxY)
 	}
-	if !pv.creating.pinnedBottom || pv.scroll.Y < pv.scroll.MaxY-2 {
-		t.Fatalf("expected auto-follow pinned at bottom before user scroll inputs, pinned=%v Y=%.1f MaxY=%.1f", pv.creating.pinnedBottom, pv.scroll.Y, pv.scroll.MaxY)
+	if !pv.Creating.PinnedBottom || pv.Scroll.Y < pv.Scroll.MaxY-2 {
+		t.Fatalf("expected auto-follow pinned at bottom before user scroll inputs, pinned=%v Y=%.1f MaxY=%.1f", pv.Creating.PinnedBottom, pv.Scroll.Y, pv.Scroll.MaxY)
 	}
 
 	// Find timeline viewport coordinates using pane access bounds + composer input top Y.
@@ -1128,8 +1129,8 @@ func TestAgentM2MidTurnSteerTimelineAndTrackScroll(t *testing.T) {
 	tt.Frame()
 	tt.Advance(250 * time.Millisecond)
 	tt.Frame()
-	if pv.creating.pinnedBottom || pv.scroll.Y >= pv.scroll.MaxY-5 {
-		t.Fatalf("expected mouse wheel up to unpin cleanly, pinned=%v Y=%.1f MaxY=%.1f", pv.creating.pinnedBottom, pv.scroll.Y, pv.scroll.MaxY)
+	if pv.Creating.PinnedBottom || pv.Scroll.Y >= pv.Scroll.MaxY-5 {
+		t.Fatalf("expected mouse wheel up to unpin cleanly, pinned=%v Y=%.1f MaxY=%.1f", pv.Creating.PinnedBottom, pv.Scroll.Y, pv.Scroll.MaxY)
 	}
 	// Stream another delta while unpinned -> must NOT jump back to bottom.
 	h.tr.emitNotify(context.Background(), "item/reasoning/summaryTextDelta", map[string]any{
@@ -1140,15 +1141,15 @@ func TestAgentM2MidTurnSteerTimelineAndTrackScroll(t *testing.T) {
 		"delta":        " and continuing unpinned stream",
 	})
 	pumpWithAdvance(h, a, tt, 100*time.Millisecond)
-	if pv.creating.pinnedBottom {
+	if pv.Creating.PinnedBottom {
 		t.Fatal("streaming delta snapped unpinned user scroll back to bottom")
 	}
 	// Scroll back down to bottom with Wheel -> re-pins cleanly.
-	tt.Wheel(midX, midY, 0, pv.scroll.MaxY+400)
+	tt.Wheel(midX, midY, 0, pv.Scroll.MaxY+400)
 	tt.Advance(400 * time.Millisecond)
 	tt.Frame()
-	if !pv.creating.pinnedBottom {
-		t.Fatalf("expected scrolling back to bottom via wheel to re-pin, Y=%.1f MaxY=%.1f", pv.scroll.Y, pv.scroll.MaxY)
+	if !pv.Creating.PinnedBottom {
+		t.Fatalf("expected scrolling back to bottom via wheel to re-pin, Y=%.1f MaxY=%.1f", pv.Scroll.Y, pv.Scroll.MaxY)
 	}
 
 	// Input (b): Small-step trackpad swipes upward unpin without fighting back.
@@ -1158,14 +1159,14 @@ func TestAgentM2MidTurnSteerTimelineAndTrackScroll(t *testing.T) {
 	}
 	tt.Advance(150 * time.Millisecond)
 	tt.Frame()
-	if pv.creating.pinnedBottom || pv.scroll.Y >= pv.scroll.MaxY-5 {
-		t.Fatalf("expected small-step trackpad swipes up to unpin, pinned=%v Y=%.1f MaxY=%.1f", pv.creating.pinnedBottom, pv.scroll.Y, pv.scroll.MaxY)
+	if pv.Creating.PinnedBottom || pv.Scroll.Y >= pv.Scroll.MaxY-5 {
+		t.Fatalf("expected small-step trackpad swipes up to unpin, pinned=%v Y=%.1f MaxY=%.1f", pv.Creating.PinnedBottom, pv.Scroll.Y, pv.Scroll.MaxY)
 	}
 	// Scroll back to bottom with trackpad -> re-pins.
-	tt.Scroll(midX, midY, 0, pv.scroll.MaxY+400)
+	tt.Scroll(midX, midY, 0, pv.Scroll.MaxY+400)
 	tt.Frame()
-	if !pv.creating.pinnedBottom {
-		t.Fatalf("expected trackpad scroll to bottom to re-pin, Y=%.1f MaxY=%.1f", pv.scroll.Y, pv.scroll.MaxY)
+	if !pv.Creating.PinnedBottom {
+		t.Fatalf("expected trackpad scroll to bottom to re-pin, Y=%.1f MaxY=%.1f", pv.Scroll.Y, pv.Scroll.MaxY)
 	}
 
 	// Input (c): Scrollbar thumb drag upward. Hover timeline to reveal overlay bar, find composer top -> thumb bottom.
@@ -1183,8 +1184,8 @@ func TestAgentM2MidTurnSteerTimelineAndTrackScroll(t *testing.T) {
 	tt.Release(trackX, thumbStartY-120)
 	tt.Advance(100 * time.Millisecond)
 	tt.Frame()
-	if pv.creating.pinnedBottom || pv.scroll.Y >= pv.scroll.MaxY-5 {
-		t.Fatalf("expected scrollbar thumb drag up to unpin, pinned=%v Y=%.1f MaxY=%.1f (trackX=%.1f thumbY=%.1f)", pv.creating.pinnedBottom, pv.scroll.Y, pv.scroll.MaxY, trackX, thumbStartY)
+	if pv.Creating.PinnedBottom || pv.Scroll.Y >= pv.Scroll.MaxY-5 {
+		t.Fatalf("expected scrollbar thumb drag up to unpin, pinned=%v Y=%.1f MaxY=%.1f (trackX=%.1f thumbY=%.1f)", pv.Creating.PinnedBottom, pv.Scroll.Y, pv.Scroll.MaxY, trackX, thumbStartY)
 	}
 	// Drag scrollbar thumb back down to bottom -> re-pins cleanly.
 	tt.Move(trackX, thumbStartY-120)
@@ -1196,8 +1197,8 @@ func TestAgentM2MidTurnSteerTimelineAndTrackScroll(t *testing.T) {
 	tt.Release(trackX, inR.Y-18)
 	tt.Advance(100 * time.Millisecond)
 	tt.Frame()
-	if !pv.creating.pinnedBottom {
-		t.Fatalf("expected dragging scrollbar back to bottom to re-pin, Y=%.1f MaxY=%.1f", pv.scroll.Y, pv.scroll.MaxY)
+	if !pv.Creating.PinnedBottom {
+		t.Fatalf("expected dragging scrollbar back to bottom to re-pin, Y=%.1f MaxY=%.1f", pv.Scroll.Y, pv.Scroll.MaxY)
 	}
 }
 
@@ -1342,7 +1343,7 @@ func TestAgentM2SmartComposerPasteDropContextRingPolishAndNarrowI18n(t *testing.
 	_ = os.WriteFile(filepath.Join(h.repoDir, "codex_ui.go"), []byte("package main\n"), 0o644)
 
 	tx := a.msg()
-	pv := a.agent.ensurePaneView(blkID)
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
 
 	// --- 4a. Trigger Popup Esc FIRST closes popup WITHOUT interrupting running turn ---
 	click(t, tt, tx.AgentComposerPlaceholder())
@@ -1378,7 +1379,7 @@ func TestAgentM2SmartComposerPasteDropContextRingPolishAndNarrowI18n(t *testing.
 	h.waitForEvent(t, a, tt, "turn_completed")
 
 	// Clear & test @ file trigger selection via Down + Enter -> ReplaceText + MentionInput.
-	pv.draft = ""
+	pv.Draft = ""
 	tt.Frame()
 	click(t, tt, tx.AgentComposerPlaceholder())
 	tt.Type("Inspect @cod")
@@ -1393,8 +1394,8 @@ func TestAgentM2SmartComposerPasteDropContextRingPolishAndNarrowI18n(t *testing.
 	if tt.HasText(tx.AgentMentionHeader()) {
 		t.Fatal("expected @ trigger popup to close after Enter selection")
 	}
-	if !strings.Contains(pv.draft, "@codex_ui.go ") || len(pv.mentions) != 1 || pv.mentions[0].Name != "codex_ui.go" {
-		t.Fatalf("expected ReplaceText to '@codex_ui.go ' & populated MentionInput, draft=%q mentions=%+v", pv.draft, pv.mentions)
+	if !strings.Contains(pv.Draft, "@codex_ui.go ") || len(pv.Mentions) != 1 || pv.Mentions[0].Name != "codex_ui.go" {
+		t.Fatalf("expected ReplaceText to '@codex_ui.go ' & populated MentionInput, draft=%q mentions=%+v", pv.Draft, pv.Mentions)
 	}
 
 	// --- 4b. $ skill trigger -> adds removable $skill chip & strips $rev token ---
@@ -1405,8 +1406,8 @@ func TestAgentM2SmartComposerPasteDropContextRingPolishAndNarrowI18n(t *testing.
 	}
 	click(t, tt, "review")
 	tt.Frame()
-	if len(pv.selectedSkills) != 1 || pv.selectedSkills[0].Name != "review" || strings.Contains(pv.draft, "$rev") {
-		t.Fatalf("expected $review skill chip added & $rev stripped from draft, skills=%+v draft=%q", pv.selectedSkills, pv.draft)
+	if len(pv.SelectedSkills) != 1 || pv.SelectedSkills[0].Name != "review" || strings.Contains(pv.Draft, "$rev") {
+		t.Fatalf("expected $review skill chip added & $rev stripped from draft, skills=%+v draft=%q", pv.SelectedSkills, pv.Draft)
 	}
 	if !tt.HasText("$review") {
 		t.Fatalf("expected $review pill chip rendered in composer, texts=%v", tt.Texts())
@@ -1416,8 +1417,8 @@ func TestAgentM2SmartComposerPasteDropContextRingPolishAndNarrowI18n(t *testing.
 	if info, ok := tt.AccessByRole(ui.RoleButton, tx.AgentRemoveChip()); ok {
 		tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
 		tt.Frame()
-		if len(pv.selectedSkills) != 0 {
-			t.Fatalf("expected skill chip removed on click, still=%+v", pv.selectedSkills)
+		if len(pv.SelectedSkills) != 0 {
+			t.Fatalf("expected skill chip removed on click, still=%+v", pv.SelectedSkills)
 		}
 		// Re-select skill so send payload & render verification also cover selected skill.
 		tt.Type("$rev")
@@ -1428,8 +1429,8 @@ func TestAgentM2SmartComposerPasteDropContextRingPolishAndNarrowI18n(t *testing.
 
 	// --- 4c. Slash commands: /fast, /compact, /model, /clear ---
 	runSlash := func(cmd, expectRow string) {
-		pv.draft = ""
-		pv.triggerUI.composerTriggerKind = ""
+		pv.Draft = ""
+		pv.TriggerUI.ComposerTriggerKind = ""
 		tt.Frame()
 		click(t, tt, tx.AgentComposerPlaceholder())
 		tt.Type(cmd)
@@ -1439,30 +1440,30 @@ func TestAgentM2SmartComposerPasteDropContextRingPolishAndNarrowI18n(t *testing.
 		}
 		tt.Key(0, ui.KeyEnter)
 		tt.Frame()
-		if pv.draft != "" {
-			t.Fatalf("expected slash command %q to clear draft cleanly, got %q", cmd, pv.draft)
+		if pv.Draft != "" {
+			t.Fatalf("expected slash command %q to clear draft cleanly, got %q", cmd, pv.Draft)
 		}
 	}
-	fastBefore := a.agentPaneFastMode(pv)
+	fastBefore := a.chatCtrl().AgentPaneFastMode(pv)
 	runSlash("/fast", "/fast")
-	if a.agentPaneFastMode(pv) == fastBefore {
+	if a.chatCtrl().AgentPaneFastMode(pv) == fastBefore {
 		t.Fatal("expected /fast slash command to toggle FastMode")
 	}
 	runSlash("/model", "/model")
-	if !pv.pickerUI.modelPickerOpen {
+	if !pv.PickerUI.ModelPickerOpen {
 		t.Fatal("expected /model slash command to open model picker")
 	}
-	pv.pickerUI.modelPickerOpen = false
+	pv.PickerUI.ModelPickerOpen = false
 	tt.Frame()
 
 	// Verify /effort cycles through supported efforts cleanly while keeping composer focus.
 	expectedEfforts := []string{"high", "low", "medium"}
 	for _, want := range expectedEfforts {
 		runSlash("/eff", "/effort")
-		if pv.pickerUI.effortOverride != want {
-			t.Fatalf("expected /effort cycle to set %q, got %q", want, pv.pickerUI.effortOverride)
+		if pv.PickerUI.EffortOverride != want {
+			t.Fatalf("expected /effort cycle to set %q, got %q", want, pv.PickerUI.EffortOverride)
 		}
-		if pv.pickerUI.modelPickerOpen {
+		if pv.PickerUI.ModelPickerOpen {
 			t.Fatal("expected /effort cycle to keep model picker closed")
 		}
 		wantLbl := kit.AgentEffortLabel(a.tx(nil), want)
@@ -1471,7 +1472,7 @@ func TestAgentM2SmartComposerPasteDropContextRingPolishAndNarrowI18n(t *testing.
 		}
 	}
 	// Reset override back to default and confirm zh-Hans localization of /effort popup description.
-	pv.pickerUI.effortOverride = ""
+	pv.PickerUI.EffortOverride = ""
 	a.setLanguage("zh-Hans")
 	tt.Frame()
 	click(t, tt, a.msg().AgentComposerPlaceholder())
@@ -1480,8 +1481,8 @@ func TestAgentM2SmartComposerPasteDropContextRingPolishAndNarrowI18n(t *testing.
 	if !tt.HasText("/effort") || !tt.HasText(a.msg().AgentSlashEffortDesc()+" · "+kit.AgentEffortLabel(a.msg(), "medium")) {
 		t.Fatalf("expected zh-Hans /effort popup title & description, texts=%v", tt.Texts())
 	}
-	pv.draft = ""
-	pv.triggerUI.composerTriggerKind = ""
+	pv.Draft = ""
+	pv.TriggerUI.ComposerTriggerKind = ""
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
 	a.setLanguage("en")
@@ -1499,7 +1500,7 @@ func TestAgentM2SmartComposerPasteDropContextRingPolishAndNarrowI18n(t *testing.
 	} {
 		win := ratio.ctxWin
 		total := ratio.last * 3
-		a.applyAgentSessionEvent(agentproto.SessionEvent{
+		a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 			Type:      "token_usage_updated",
 			SessionID: sess.ID,
 			TokenUsage: &agentproto.TokenUsageSnapshot{
@@ -1524,7 +1525,7 @@ func TestAgentM2SmartComposerPasteDropContextRingPolishAndNarrowI18n(t *testing.
 
 	// Regression: cumulative TotalTokens > ModelContextWindow must show actual Last occupancy (15%, not 100%).
 	win475k := int64(475000)
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "token_usage_updated",
 		SessionID: sess.ID,
 		TokenUsage: &agentproto.TokenUsageSnapshot{
@@ -1548,12 +1549,12 @@ func TestAgentM2SmartComposerPasteDropContextRingPolishAndNarrowI18n(t *testing.
 	}
 
 	// Click context ring button (match RoleButton containing CodexContextTitle) with motion enabled to verify sweep & hover physics.
-	sv := a.agent.sessions[sess.ID]
+	sv := a.chatCtrl().State.Sessions[sess.ID]
 	savedMotion := a.motion
-	savedItems := append([]*agentRenderItem(nil), sv.Items...)
+	savedItems := append([]*chat.AgentRenderItem(nil), sv.Items...)
 	if len(sv.Items) == 0 {
 		// Replace empty-session cosmos canvas (which ticks After(33ms) continuously) so FramePending accurately measures context card settle.
-		sv.Items = append(sv.Items, &agentRenderItem{
+		sv.Items = append(sv.Items, &chat.AgentRenderItem{
 			ID: "ctx-sweep-user-1", TurnID: "turn-sweep", Kind: "user",
 			Text: "Context sweep verification", Status: "completed", Completed: true,
 		})
@@ -1667,7 +1668,7 @@ func TestAgentM2SmartComposerPasteDropContextRingPolishAndNarrowI18n(t *testing.
 	tt.Frame()
 
 	// Animation Style: Off / ReduceMotion opens and highlights hover in 0 transition frames.
-	pv.reqDeck.contextPopoverOpen = false
+	pv.ReqDeck.ContextPopoverOpen = false
 	tt.Frame()
 	a.motion = int(kit.MotionOff)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
@@ -1694,7 +1695,7 @@ func TestAgentM2SmartComposerPasteDropContextRingPolishAndNarrowI18n(t *testing.
 	tt.SetPreferences(ui.Preferences{})
 
 	// Post-compaction zero-last scenario must show 0%, 475K tokens free, cumulative Cache hit 75%, keep the last measured 38.5 tokens/s, and never 100%.
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "token_usage_updated",
 		SessionID: sess.ID,
 		TokenUsage: &agentproto.TokenUsageSnapshot{
@@ -1719,7 +1720,7 @@ func TestAgentM2SmartComposerPasteDropContextRingPolishAndNarrowI18n(t *testing.
 	}
 
 	// A fresh measurement replaces the retained rate.
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "token_usage_updated",
 		SessionID: sess.ID,
 		TokenUsage: &agentproto.TokenUsageSnapshot{
@@ -1745,7 +1746,7 @@ func TestAgentM2SmartComposerPasteDropContextRingPolishAndNarrowI18n(t *testing.
 	}
 
 	// Switching SpeedModel without a new measurement clears stale speed, while keeping same/empty SpeedModel retains it.
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "token_usage_updated",
 		SessionID: sess.ID,
 		TokenUsage: &agentproto.TokenUsageSnapshot{
@@ -1771,7 +1772,7 @@ func TestAgentM2SmartComposerPasteDropContextRingPolishAndNarrowI18n(t *testing.
 	// Un-broken-down ACP usage_update (only LastTurnTotalTokens + ModelContextWindow, no LastInputTokens)
 	// must show occupancy and "—" for breakdown rows instead of fabricating 100% uncached / 0% cache hit.
 	win1M := int64(1048576)
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "token_usage_updated",
 		SessionID: sess.ID,
 		TokenUsage: &agentproto.TokenUsageSnapshot{
@@ -1792,7 +1793,7 @@ func TestAgentM2SmartComposerPasteDropContextRingPolishAndNarrowI18n(t *testing.
 	}
 
 	// Restore 15% state so popover Compact button remains visible and clickable.
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "token_usage_updated",
 		SessionID: sess.ID,
 		TokenUsage: &agentproto.TokenUsageSnapshot{
@@ -1826,17 +1827,17 @@ func TestAgentM2SmartComposerPasteDropContextRingPolishAndNarrowI18n(t *testing.
 	if cc < 2 {
 		t.Fatalf("expected >=2 thread/compact/start RPC calls (popover + /compact), got %d", cc)
 	}
-	pv.attachments = append(pv.attachments, filepath.Join(h.repoDir, "codex_ui.go"))
+	pv.Attachments = append(pv.Attachments, filepath.Join(h.repoDir, "codex_ui.go"))
 	runSlash("/clear", "/clear")
-	if pv.draft != "" || len(pv.attachments) != 0 || len(pv.selectedSkills) != 0 || len(pv.mentions) != 0 {
-		t.Fatalf("expected /clear to wipe draft/attachments/skills/mentions, got draft=%q atts=%+v skills=%+v mentions=%+v", pv.draft, pv.attachments, pv.selectedSkills, pv.mentions)
+	if pv.Draft != "" || len(pv.Attachments) != 0 || len(pv.SelectedSkills) != 0 || len(pv.Mentions) != 0 {
+		t.Fatalf("expected /clear to wipe draft/attachments/skills/mentions, got draft=%q atts=%+v skills=%+v mentions=%+v", pv.Draft, pv.Attachments, pv.SelectedSkills, pv.Mentions)
 	}
 	runSlash("/new", "/new")
 	if b := a.wsCtrl().EnsureLayout().Blocks[blkID]; b != nil && b.SessionID != "" {
 		t.Fatalf("expected /new to open a fresh unbound draft pane, still bound to %q", b.SessionID)
 	}
 	// Re-bind back to active session to verify paste, drop, send, M1 polish, narrow bounds, and i18n.
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	tt.Frame()
 
 	// --- 4d. Paste (transfer.PNG + transfer.FileList) & DropFiles onto composer-card ---
@@ -1845,10 +1846,10 @@ func TestAgentM2SmartComposerPasteDropContextRingPolishAndNarrowI18n(t *testing.
 	click(t, tt, tx.AgentComposerPlaceholder())
 	tt.Command("paste")
 	tt.Frame()
-	if len(pv.attachments) != 1 {
-		t.Fatalf("expected pasted PNG to attach 1 file, got %+v", pv.attachments)
+	if len(pv.Attachments) != 1 {
+		t.Fatalf("expected pasted PNG to attach 1 file, got %+v", pv.Attachments)
 	}
-	pastedPNGPath := pv.attachments[0]
+	pastedPNGPath := pv.Attachments[0]
 	if _, err := os.Stat(pastedPNGPath); err != nil {
 		t.Fatalf("expected codexSavePastedImage to write PNG on disk at %s: %v", pastedPNGPath, err)
 	}
@@ -1865,8 +1866,8 @@ func TestAgentM2SmartComposerPasteDropContextRingPolishAndNarrowI18n(t *testing.
 	tt.SetClipboardData(dropData)
 	tt.Command("paste")
 	tt.Frame()
-	if len(pv.attachments) != 2 {
-		t.Fatalf("expected transfer.FileList paste to add 2nd attachment, got %+v", pv.attachments)
+	if len(pv.Attachments) != 2 {
+		t.Fatalf("expected transfer.FileList paste to add 2nd attachment, got %+v", pv.Attachments)
 	}
 	inRect, ok := tt.Find(tx.AgentComposerPlaceholder())
 	if !ok {
@@ -1876,8 +1877,8 @@ func TestAgentM2SmartComposerPasteDropContextRingPolishAndNarrowI18n(t *testing.
 		t.Fatal("expected DropFiles onto composer-card to be accepted")
 	}
 	tt.Frame()
-	if len(pv.attachments) != 3 {
-		t.Fatalf("expected DropFiles to attach 3rd file, got %+v", pv.attachments)
+	if len(pv.Attachments) != 3 {
+		t.Fatalf("expected DropFiles to attach 3rd file, got %+v", pv.Attachments)
 	}
 
 	// Send prompt with attachments + mention + skill and verify user bubble thumbnail & file chips render!
@@ -1900,19 +1901,19 @@ func TestAgentM2SmartComposerPasteDropContextRingPolishAndNarrowI18n(t *testing.
 
 	// --- 4e. M1 Polish: inline session rename .AutoFocus() + active-session daemonErr banner ---
 	// Open Working and use the same row source as its context menu.
-	a.agent.sidebarShelves.WorkingExpanded = true
-	a.agent.sidebarSearch.RenamingSessionID = sess.ID
-	a.agent.sidebarSearch.RenamingSessionSource = "work-sess-"
-	a.agent.sidebarSearch.RenameDraft = sess.Title
+	a.chatCtrl().State.SidebarShelves.WorkingExpanded = true
+	a.chatCtrl().State.SidebarSearch.RenamingSessionID = sess.ID
+	a.chatCtrl().State.SidebarSearch.RenamingSessionSource = "work-sess-"
+	a.chatCtrl().State.SidebarSearch.RenameDraft = sess.Title
 	tt.Frame()
 	if !tt.Focused(tx.AgentRenamePlaceholder()) {
 		if active, _ := tt.TextInputActive(); !active {
 			t.Fatalf("expected inline session rename TextInput AutoFocus active, texts=%v", tt.Texts())
 		}
 	}
-	a.agent.sidebarSearch.RenamingSessionID = ""
-	a.agent.sidebarSearch.RenamingSessionSource = ""
-	a.agent.providerStat.DaemonErr = "IPC socket disconnected"
+	a.chatCtrl().State.SidebarSearch.RenamingSessionID = ""
+	a.chatCtrl().State.SidebarSearch.RenamingSessionSource = ""
+	a.chatCtrl().State.ProviderStat.DaemonErr = "IPC socket disconnected"
 	tt.Frame()
 	if !tt.HasText("IPC socket disconnected") || !tt.HasText(tx.AgentDaemonErrorRetry()) {
 		t.Fatalf("expected active-session daemonErr banner with Reconnect button, texts=%v", tt.Texts())
@@ -1928,7 +1929,7 @@ func TestAgentM2SmartComposerPasteDropContextRingPolishAndNarrowI18n(t *testing.
 	if inNarrow, hasIn := tt.Find(tx.AgentComposerPlaceholder()); !hasIn || inNarrow.W <= 0 || !rectContains(winRect, inNarrow, 2) {
 		t.Fatalf("expected valid unclipped composer inside 720x480 narrow split, got has=%v rect=%+v", hasIn, inNarrow)
 	}
-	pv.reqDeck.contextPopoverOpen = true
+	pv.ReqDeck.ContextPopoverOpen = true
 	tt.Advance(320 * time.Millisecond)
 	tt.Frame()
 	if popInfo, ok := tt.AccessByRole(ui.RolePopup, tx.AgentContextTitle()); !ok || popInfo.Bounds.W <= 0 || !rectContains(winRect, popInfo.Bounds, 2) {
@@ -1937,7 +1938,7 @@ func TestAgentM2SmartComposerPasteDropContextRingPolishAndNarrowI18n(t *testing.
 	if compactRect, ok := tt.Find(tx.AgentCompactAction()); !ok || compactRect.W <= 0 || !rectContains(winRect, compactRect, 2) {
 		t.Fatalf("expected context popover Compact button unclipped inside 720x480 narrow split, ok=%v rect=%+v", ok, compactRect)
 	}
-	pv.reqDeck.contextPopoverOpen = false
+	pv.ReqDeck.ContextPopoverOpen = false
 	tt.Frame()
 	// Close preview pane and open pending deck + context popover for live i18n check.
 	for id, blk := range a.wsCtrl().EnsureLayout().Blocks {
@@ -1946,7 +1947,7 @@ func TestAgentM2SmartComposerPasteDropContextRingPolishAndNarrowI18n(t *testing.
 		}
 	}
 	tt.SetSize(1024, 680)
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "request_opened",
 		SessionID: sess.ID,
 		Request: &agentproto.PendingRequest{
@@ -1974,7 +1975,7 @@ func TestAgentM2SmartComposerPasteDropContextRingPolishAndNarrowI18n(t *testing.
 	tt.Frame()
 
 	// Archive session -> must clean up pasted PNG directory from disk!
-	a.agentArchiveSession(sess.ID)
+	a.chatCtrl().AgentArchiveSession(sess.ID)
 	tt.Frame()
 	if _, err := os.Stat(pastedPNGPath); !os.IsNotExist(err) {
 		t.Fatalf("expected codexArchiveSession to delete pasted image %s, stat err=%v", pastedPNGPath, err)
@@ -2035,12 +2036,12 @@ func TestAgentM2RenderArtifacts(t *testing.T) {
 		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
 	tt.SetSize(1160, 760)
-	pv := a.agent.ensurePaneView(blkID)
-	sv := a.agent.sessions[sess.ID]
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
+	sv := a.chatCtrl().State.Sessions[sess.ID]
 
 	// Build timeline containing settled tool outcome + Steered user capsule + active trace.
 	sv.Items = append(sv.Items,
-		&agentRenderItem{
+		&chat.AgentRenderItem{
 			ID:                 "cmd-done-1",
 			TurnID:             "turn-m2-1",
 			Kind:               "command",
@@ -2051,7 +2052,7 @@ func TestAgentM2RenderArtifacts(t *testing.T) {
 			ApprovalOutcome:    "acceptedForSession",
 			HandlerAttribution: "dispatcher",
 		},
-		&agentRenderItem{
+		&chat.AgentRenderItem{
 			ID:        "steer-u-1",
 			TurnID:    "turn-m2-1",
 			Kind:      "user",
@@ -2060,7 +2061,7 @@ func TestAgentM2RenderArtifacts(t *testing.T) {
 			Status:    "completed",
 			Completed: true,
 		},
-		&agentRenderItem{
+		&chat.AgentRenderItem{
 			ID:          "reason-live-1",
 			TurnID:      "turn-m2-1",
 			Kind:        "reasoning",
@@ -2070,7 +2071,7 @@ func TestAgentM2RenderArtifacts(t *testing.T) {
 	)
 	sv.ContentSeq++
 	winCtx := int64(200000)
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "token_usage_updated",
 		SessionID: sess.ID,
 		TokenUsage: &agentproto.TokenUsageSnapshot{
@@ -2101,7 +2102,7 @@ func TestAgentM2RenderArtifacts(t *testing.T) {
 	}
 
 	// Scene 1: Approval & Question card deck + Steered timeline.
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "request_opened",
 		SessionID: sess.ID,
 		Request: &agentproto.PendingRequest{
@@ -2161,13 +2162,13 @@ func TestAgentM2RenderArtifacts(t *testing.T) {
 		tt.SetDark(cfg.dark)
 		save(tt, "m2-01-approval-deck-steered-"+cfg.suffix)
 	}
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "request_resolved", SessionID: sess.ID, RequestID: "render-q-1", Outcome: "cancelled"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "request_resolved", SessionID: sess.ID, RequestID: "render-q-1", Outcome: "cancelled"})
 	tt.Advance(300 * time.Millisecond)
 
 	// Scene 2: Smart @ / $ popup + pasted image thumbnail chips.
-	pv.draft = ""
-	pv.attachments = nil
-	pv.selectedSkills = nil
+	pv.Draft = ""
+	pv.Attachments = nil
+	pv.SelectedSkills = nil
 	pngBytes := makeM2TestPNG(36, 36, color.RGBA{R: 56, G: 189, B: 248, A: 255})
 	tt.SetClipboardData(transfer.New(transfer.NewItem(transfer.Bytes(transfer.PNG, pngBytes))))
 	a.setLanguage("en")
@@ -2175,7 +2176,7 @@ func TestAgentM2RenderArtifacts(t *testing.T) {
 	click(t, tt, a.msg().AgentComposerPlaceholder())
 	tt.Command("paste")
 	tt.Frame()
-	pv.selectedSkills = []agentproto.SkillInput{{Name: "audit", Path: filepath.Join(h.repoDir, "SKILL.md")}}
+	pv.SelectedSkills = []agentproto.SkillInput{{Name: "audit", Path: filepath.Join(h.repoDir, "SKILL.md")}}
 	tt.Type("Inspect @cod")
 	tt.Frame()
 	for _, cfg := range configs {
@@ -2186,13 +2187,13 @@ func TestAgentM2RenderArtifacts(t *testing.T) {
 		tt.SetDark(cfg.dark)
 		save(tt, "m2-02-smart-popup-chips-"+cfg.suffix)
 	}
-	pv.draft = ""
-	pv.triggerUI.composerTriggerKind = ""
+	pv.Draft = ""
+	pv.TriggerUI.ComposerTriggerKind = ""
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
 
 	// Scene 3: Context ring popover Open + Sidebar pending badge (keep 1 pending request for badge).
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "request_opened",
 		SessionID: sess.ID,
 		Request: &agentproto.PendingRequest{
@@ -2212,17 +2213,17 @@ func TestAgentM2RenderArtifacts(t *testing.T) {
 		a.prefs.Interface.Material = cfg.material
 		a.setLanguage(cfg.lang)
 		tt.SetDark(cfg.dark)
-		pv.reqDeck.contextPopoverOpen = true
+		pv.ReqDeck.ContextPopoverOpen = true
 		tt.Frame()
 		tt.Advance(320 * time.Millisecond)
 		save(tt, "m2-03-context-popover-pending-"+cfg.suffix)
-		pv.reqDeck.contextPopoverOpen = false
+		pv.ReqDeck.ContextPopoverOpen = false
 		tt.Frame()
 	}
 
 	// Scene 3b: Rich 64% multi-segment Context Window V2 card with hovered Cached slice (lift + halo + gliding pill + telemetry).
 	win475k := int64(475000)
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "token_usage_updated",
 		SessionID: sess.ID,
 		TokenUsage: &agentproto.TokenUsageSnapshot{
@@ -2246,7 +2247,7 @@ func TestAgentM2RenderArtifacts(t *testing.T) {
 		a.prefs.Interface.Material = cfg.material
 		a.setLanguage(cfg.lang)
 		tt.SetDark(cfg.dark)
-		pv.reqDeck.contextPopoverOpen = true
+		pv.ReqDeck.ContextPopoverOpen = true
 		tt.Frame()
 		tt.Advance(320 * time.Millisecond)
 		tt.Frame()
@@ -2257,16 +2258,16 @@ func TestAgentM2RenderArtifacts(t *testing.T) {
 		}
 		save(tt, "m2-03b-context-v2-64pct-hover-"+cfg.suffix)
 		tt.Move(4, 4)
-		pv.reqDeck.contextPopoverOpen = false
+		pv.ReqDeck.ContextPopoverOpen = false
 		tt.Frame()
 	}
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "request_resolved", SessionID: sess.ID, RequestID: "render-badge-1", Outcome: "cancelled"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "request_resolved", SessionID: sess.ID, RequestID: "render-badge-1", Outcome: "cancelled"})
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
 
 	// Scene 4: /effort slash popup.
 	a.setLanguage("en")
-	pv.draft = ""
+	pv.Draft = ""
 	tt.Frame()
 	click(t, tt, a.msg().AgentComposerPlaceholder())
 	tt.Type("/eff")
@@ -2279,13 +2280,13 @@ func TestAgentM2RenderArtifacts(t *testing.T) {
 		tt.SetDark(cfg.dark)
 		save(tt, "m2-04-slash-effort-popup-"+cfg.suffix)
 	}
-	pv.draft = ""
-	pv.triggerUI.composerTriggerKind = ""
+	pv.Draft = ""
+	pv.TriggerUI.ComposerTriggerKind = ""
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
 
 	// Scene 5: Command approval with ProposedExecpolicyAmendment + Suggested rule + Always allow rule.
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "request_opened",
 		SessionID: sess.ID,
 		Request: &agentproto.PendingRequest{
@@ -2312,13 +2313,13 @@ func TestAgentM2RenderArtifacts(t *testing.T) {
 		tt.SetDark(cfg.dark)
 		save(tt, "m2-05-cmd-rule-amendment-"+cfg.suffix)
 	}
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "request_resolved", SessionID: sess.ID, RequestID: "render-rule-1", Outcome: "cancelled"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "request_resolved", SessionID: sess.ID, RequestID: "render-rule-1", Outcome: "cancelled"})
 	tt.Advance(300 * time.Millisecond)
 
 	// Scene 6: MCP Dynamic Form Elicitation card.
 	minPort := 1.0
 	maxPort := 65535.0
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "request_opened",
 		SessionID: sess.ID,
 		Request: &agentproto.PendingRequest{
@@ -2387,7 +2388,7 @@ func TestAgentM2OptionalTailItems(t *testing.T) {
 	h, a, tt, _, sess, _ := newM2AppHarness(t, nil)
 	tx := a.msg()
 	tt.SetSize(1180, 760)
-	sv := a.agent.sessions[sess.ID]
+	sv := a.chatCtrl().State.Sessions[sess.ID]
 
 	type rpcResp struct {
 		resp agentsvc.MockJSONRPCResponse
@@ -2445,7 +2446,7 @@ func TestAgentM2OptionalTailItems(t *testing.T) {
 		sv.Disclosures.ExpandedTools = make(map[string]bool)
 	}
 	sv.Disclosures.ExpandedTools["cmd-rule-ui-1"] = true
-	sv.Items = append(sv.Items, &agentRenderItem{
+	sv.Items = append(sv.Items, &chat.AgentRenderItem{
 		ID:                 "cmd-rule-ui-1",
 		TurnID:             "turn-m2-1",
 		Kind:               "command",
@@ -2904,7 +2905,7 @@ func TestAgentM2OptionalTailItems(t *testing.T) {
 	if tt.HasText("Enter provider secret token") {
 		t.Fatal("expected settled openaiForm deck to snap closed in 0 transition frames under motionOff")
 	}
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_completed", SessionID: sess.ID, TurnID: "turn-m2-1", Status: "completed"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_completed", SessionID: sess.ID, TurnID: "turn-m2-1", Status: "completed"})
 	tt.Frame()
 	tt.Advance(400 * time.Millisecond)
 	tt.Frame()

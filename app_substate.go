@@ -6,6 +6,7 @@ import (
 	"kong/internal/client/cloudmesh"
 	"kong/internal/client/gateway"
 	mobileclient "kong/internal/client/mobile"
+	chat "kong/internal/ui/chat"
 	approvalsui "kong/internal/ui/chat/approvals"
 	companionui "kong/internal/ui/chat/companion"
 	"kong/internal/ui/chat/gitpanel"
@@ -55,20 +56,98 @@ type appAuxScrollState struct {
 	serverScroll       ui.ScrollState
 }
 
+type paneTDState struct {
+	wsGitA   threaddetails.BranchState
+	wsGitB   threaddetails.CommitState
+	tdMenusA threaddetails.MenusAState
+	tdMenusB threaddetails.MenusBState
+	tdLayout threaddetails.LayoutState
+}
+
+func (s *paneTDState) tdState() threaddetails.PaneState {
+	if s == nil {
+		return threaddetails.PaneState{}
+	}
+	return threaddetails.PaneState{
+		Branch: &s.wsGitA,
+		Commit: &s.wsGitB,
+		MenusA: &s.tdMenusA,
+		MenusB: &s.tdMenusB,
+		Layout: &s.tdLayout,
+	}
+}
+
+func (s *paneTDState) closeAllTDMenus()    { s.tdState().CloseAllMenus() }
+func (s *paneTDState) anyTDMenuOpen() bool { return s.tdState().AnyMenuOpen() }
+
+func (a *app) resetTDTransientState(blockID string) {
+	if td := a.paneTD(blockID, false); td != nil {
+		td.wsGitA.WorkspacePopoverOpen = false
+		td.wsGitA.WorkspacePopoverView = ""
+		td.wsGitB.GitErr = ""
+		td.wsGitA.BranchesErr = ""
+		td.wsGitA.ScriptErr = ""
+	}
+}
+
+func (a *app) paneTD(blockID string, create bool) *paneTDState {
+	if a == nil || blockID == "" {
+		return nil
+	}
+	if a.paneMaps.paneTD == nil {
+		if !create {
+			return nil
+		}
+		a.paneMaps.paneTD = make(map[string]*paneTDState)
+	}
+	st := a.paneMaps.paneTD[blockID]
+	if st == nil && create {
+		st = &paneTDState{}
+		a.paneMaps.paneTD[blockID] = st
+	}
+	return st
+}
+
+func (a *app) ensureOrchestratorPaneUIState(sessionID string) *orchestratorui.PaneUIState {
+	if a.paneMaps.orchPaneUI == nil {
+		a.paneMaps.orchPaneUI = make(map[string]*orchestratorui.PaneUIState)
+	}
+	st := a.paneMaps.orchPaneUI[sessionID]
+	if st == nil {
+		st = &orchestratorui.PaneUIState{}
+		a.paneMaps.orchPaneUI[sessionID] = st
+	}
+	return st
+}
+
+func (a *app) ensureSwarmBoardUIState(sessionID string) *orchestratorui.SwarmBoardUIState {
+	if a.paneMaps.swarmBoardUI == nil {
+		a.paneMaps.swarmBoardUI = make(map[string]*orchestratorui.SwarmBoardUIState)
+	}
+	st := a.paneMaps.swarmBoardUI[sessionID]
+	if st == nil {
+		st = orchestratorui.NewSwarmBoardUIState()
+		a.paneMaps.swarmBoardUI[sessionID] = st
+	}
+	return st
+}
+
 type appWorkspacePaneMaps struct {
 	explorerCtrl        *explorer.Controller
 	remoteMediaCacheDir string
-	panelSelections     map[string]*panelSelectionState
+	paneTD              map[string]*paneTDState
+	orchPaneUI          map[string]*orchestratorui.PaneUIState
+	swarmBoardUI        map[string]*orchestratorui.SwarmBoardUIState
 	terminalCwdMu       sync.Mutex
 }
 
 type appFeatureSubsystems struct {
-	themes           settingsui.ThemeCache
-	shortcuts        *shortcutsui.Controller
-	extUI            *extensionsui.Controller
-	extDispatchMain  func(func())
-	selectionActions chatSelectionActionRegistry
-	simDevices       *simdevices.Controller
+	chat            *chat.Controller
+	themes          settingsui.ThemeCache
+	shortcuts       *shortcutsui.Controller
+	extUI           *extensionsui.Controller
+	extDispatchMain func(func())
+	simDevices      *simdevices.Controller
 	translation      *translationui.Controller
 	voice            *voiceui.Controller
 	devices          *devicesui.Controller

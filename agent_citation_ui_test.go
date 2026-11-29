@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"kong/internal/ui/workspace"
 	"kong/internal/citation"
 	"os"
@@ -16,12 +17,12 @@ func TestAssistantCitationStandalone(t *testing.T) {
 	marker := citation.Serialize(assistantCitationTestValue())
 	standalone := "Before\n" + marker + "\nAfter"
 	matches := citation.Collect(standalone)
-	if len(matches) != 1 || !assistantCitationStandalone(standalone, matches[0]) {
+	if len(matches) != 1 || !chat.AssistantCitationStandalone(standalone, matches[0]) {
 		t.Fatalf("standalone citation not recognized: %#v", matches)
 	}
 	inline := "Before " + marker + " after"
 	matches = citation.Collect(inline)
-	if len(matches) != 1 || assistantCitationStandalone(inline, matches[0]) {
+	if len(matches) != 1 || chat.AssistantCitationStandalone(inline, matches[0]) {
 		t.Fatalf("inline citation recognized as standalone: %#v", matches)
 	}
 }
@@ -30,7 +31,7 @@ func TestAssistantCitationByteRangeToRune(t *testing.T) {
 	text := "日本語" + citation.Serialize(assistantCitationTestValue())
 	start := len("日本語")
 	end := len(text)
-	runeStart, runeEnd := assistantCitationByteRangeToRune(text, start, end)
+	runeStart, runeEnd := chat.AssistantCitationByteRangeToRune(text, start, end)
 	if runeStart != 3 || runeEnd != citation.RuneLen(text) {
 		t.Fatalf("rune range: %d..%d", runeStart, runeEnd)
 	}
@@ -39,11 +40,11 @@ func TestAssistantCitationByteRangeToRune(t *testing.T) {
 func TestAssistantCitationCardSpans(t *testing.T) {
 	p := kit.Colors(false)
 	tones := agentTones{Secondary: p.Muted}
-	whole := assistantCitationCardSpans(citation.Citation{Text: "全体\nの回答"}, p, tones)
+	whole := chat.AssistantCitationCardSpans(citation.Citation{Text: "全体\nの回答"}, p, tones)
 	if len(whole) != 1 || whole[0].Text != "全体 の回答" || whole[0].Background != (ui.Color{}) {
 		t.Fatalf("whole response preview: %#v", whole)
 	}
-	partial := assistantCitationCardSpans(citation.Citation{Prefix: "前文", Text: "引用", Suffix: "，后文"}, p, tones)
+	partial := chat.AssistantCitationCardSpans(citation.Citation{Prefix: "前文", Text: "引用", Suffix: "，后文"}, p, tones)
 	if len(partial) != 3 || partial[0].Text != "…前文" || partial[1].Text != "引用" || partial[2].Text != "，后文…" {
 		t.Fatalf("excerpt and context spans: %#v", partial)
 	}
@@ -53,7 +54,7 @@ func TestAssistantCitationCardSpans(t *testing.T) {
 }
 
 func TestFormatPanelSelectionCitation(t *testing.T) {
-	got := formatPanelSelectionCitation(chatSelectionContext{
+	got := chat.FormatPanelSelectionCitation(chat.ChatSelectionContext{
 		Text: "return nil",
 		Source: kit.TextSelectionSource{
 			Kind:      "file",
@@ -67,7 +68,7 @@ func TestFormatPanelSelectionCitation(t *testing.T) {
 		t.Fatalf("formatPanelSelectionCitation(file) = %q, want %q", got, want)
 	}
 
-	prGot := formatPanelSelectionCitation(chatSelectionContext{
+	prGot := chat.FormatPanelSelectionCitation(chat.ChatSelectionContext{
 		Text:   "Fix race condition\nin cache loader",
 		Source: kit.TextSelectionSource{Kind: "pr"},
 	}, "/repo")
@@ -144,17 +145,17 @@ func TestRightPanelSelectionToolbarCiteAndTranslate(t *testing.T) {
 	tt.Click(tx.AgentCiteSelection())
 	tt.Frame()
 
-	pv := a.agent.ensurePaneView(chatBlk.ID)
-	if !strings.Contains(pv.draft, "demo.go:3") || !strings.Contains(pv.draft, "func hello() string") {
-		t.Fatalf("expected cited code with file:line in owner chat draft, got %q", pv.draft)
+	pv := a.chatCtrl().State.EnsurePaneView(chatBlk.ID)
+	if !strings.Contains(pv.Draft, "demo.go:3") || !strings.Contains(pv.Draft, "func hello() string") {
+		t.Fatalf("expected cited code with file:line in owner chat draft, got %q", pv.Draft)
 	}
-	if st := a.paneMaps.panelSelections[rpBlk.ID]; st != nil && st.text != "" {
+	if st := a.chatCtrl().PanelSelections[rpBlk.ID]; st != nil && st.Text != "" {
 		t.Fatalf("expected editor selection cleared after citing, got %+v", st)
 	}
 
 	// Re-select and switch active surface key; selection state should clear cleanly.
 	selectLine3()
-	if st := a.paneMaps.panelSelections[rpBlk.ID]; st == nil || !strings.Contains(st.text, "func hello() string") {
+	if st := a.chatCtrl().PanelSelections[rpBlk.ID]; st == nil || !strings.Contains(st.Text, "func hello() string") {
 		t.Fatalf("expected active panel selection after re-select, got %+v", st)
 	}
 	rp.Surfaces = append(rp.Surfaces, &rightPanelSurface{
@@ -164,8 +165,8 @@ func TestRightPanelSelectionToolbarCiteAndTranslate(t *testing.T) {
 	})
 	rp.ActiveSurfaceID = "surf-pr"
 	tt.Frame()
-	if st := a.paneMaps.panelSelections[rpBlk.ID]; st != nil && st.text != "" {
-		t.Fatalf("expected panel selection cleared after switching right-panel tab, got %q", st.text)
+	if st := a.chatCtrl().PanelSelections[rpBlk.ID]; st != nil && st.Text != "" {
+		t.Fatalf("expected panel selection cleared after switching right-panel tab, got %q", st.Text)
 	}
 }
 

@@ -47,8 +47,8 @@ func TestSidebarTimeUnitsRenderLatinInChinese(t *testing.T) {
 			snap.Sessions[i].UpdatedAt = now - age.Milliseconds()
 		}
 	}
-	env.a.applyAgentIndex(snap)
-	env.a.agent.sidebarShelves.OlderExpanded = true
+	env.a.chatCtrl().ApplyAgentIndex(snap)
+	env.a.chatCtrl().State.SidebarShelves.OlderExpanded = true
 	env.tt.Frame()
 	for _, want := range []string{"5m", "7h", "3d"} {
 		if !env.tt.HasText(want) {

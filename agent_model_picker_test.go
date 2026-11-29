@@ -19,7 +19,7 @@ func TestAgentModelPickerStarStaysClearOfScrollbar(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
-	a.agent.providerStat.DaemonLoaded = true
+	a.chatCtrl().State.ProviderStat.DaemonLoaded = true
 	models := make([]agentproto.ModelOption, 0, 12)
 	for i := 1; i <= 12; i++ {
 		models = append(models, agentproto.ModelOption{
@@ -30,7 +30,7 @@ func TestAgentModelPickerStarStaysClearOfScrollbar(t *testing.T) {
 			SupportedEfforts:       []string{"low", "medium", "high"},
 		})
 	}
-	a.agent.providerStat.Daemon = agentproto.DaemonStatus{
+	a.chatCtrl().State.ProviderStat.Daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/usr/local/bin/codex",
 		Models:    models,
@@ -39,7 +39,7 @@ func TestAgentModelPickerStarStaysClearOfScrollbar(t *testing.T) {
 	if _, snap, err := h.svc.AddProject("Model Picker", h.repoDir); err != nil {
 		t.Fatal(err)
 	} else {
-		a.applyAgentIndex(snap)
+		a.chatCtrl().ApplyAgentIndex(snap)
 	}
 
 	tt := newTester(t, a)
@@ -189,8 +189,8 @@ func TestMobileModelPickerNoKeyboardTrapAndSearchMode(t *testing.T) {
 			SupportedEfforts:       []string{"low", "medium", "high", "xhigh"},
 		})
 	}
-	a.agent.providerStat.Daemon.Models = codexModels
-	a.applyAntigravityStatus(localServerID, agentproto.AntigravityStatus{
+	a.chatCtrl().State.ProviderStat.Daemon.Models = codexModels
+	a.chatCtrl().ApplyAntigravityStatus(localServerID, agentproto.AntigravityStatus{
 		Installed: true,
 		Account:   agentproto.AccountStatus{SignedIn: true, AccountLabel: "dev@example.com"},
 		Models: []agentproto.ModelOption{
@@ -203,10 +203,10 @@ func TestMobileModelPickerNoKeyboardTrapAndSearchMode(t *testing.T) {
 		},
 	})
 
-	pv := a.agent.ensurePaneView(blk.ID)
-	pv.pickerUI.engineOverride = agentproto.EngineAntigravity
-	pv.pickerUI.modelOverride = "gemini-4-neon"
-	pv.pickerUI.effortOverride = "high"
+	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
+	pv.PickerUI.EngineOverride = agentproto.EngineAntigravity
+	pv.PickerUI.ModelOverride = "gemini-4-neon"
+	pv.PickerUI.EffortOverride = "high"
 
 	prefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
 	var lastFocusTakesText bool
@@ -220,14 +220,14 @@ func TestMobileModelPickerNoKeyboardTrapAndSearchMode(t *testing.T) {
 	tt.Frame()
 
 	// 1. Focus composer (soft keyboard open), then open the model picker.
-	pv.compFocus.composerFocused = true
+	pv.CompFocus.ComposerFocused = true
 	tt.Frame()
 	tt.Frame()
 	if !lastFocusTakesText {
 		t.Fatal("expected composer to take text focus before opening model picker")
 	}
 
-	pv.pickerUI.modelPickerOpen = true
+	pv.PickerUI.ModelPickerOpen = true
 	tt.Frame()
 	tt.Frame()
 	if lastFocusTakesText {
@@ -282,7 +282,7 @@ func TestMobileModelPickerNoKeyboardTrapAndSearchMode(t *testing.T) {
 	saveMobileRenderPNG(t, dir, "mobile-model-picker-02-search-ime", tt)
 
 	// Tap Cancel -> clears query, blurs search input, restores Effort section & stays unfocused.
-	pv.pickerUI.modelPickerQuery = "carbon"
+	pv.PickerUI.ModelPickerQuery = "carbon"
 	tt.Frame()
 	cancelBtn, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentRenameCancel())
 	if !ok {
@@ -292,8 +292,8 @@ func TestMobileModelPickerNoKeyboardTrapAndSearchMode(t *testing.T) {
 	tt.SetInsets(59, 0, 34, 0)
 	tt.Frame()
 	tt.Frame()
-	if lastFocusTakesText || pv.pickerUI.modelPickerQuery != "" {
-		t.Fatalf("expected Cancel to clear query and blur search (focus=%v query=%q)", lastFocusTakesText, pv.pickerUI.modelPickerQuery)
+	if lastFocusTakesText || pv.PickerUI.ModelPickerQuery != "" {
+		t.Fatalf("expected Cancel to clear query and blur search (focus=%v query=%q)", lastFocusTakesText, pv.PickerUI.ModelPickerQuery)
 	}
 	if !tt.HasText(a.msg().AgentEffortFaster()) {
 		t.Fatal("expected Effort section restored after exiting search mode")
@@ -306,13 +306,13 @@ func TestMobileModelPickerNoKeyboardTrapAndSearchMode(t *testing.T) {
 	}
 	tt.ClickAt(opt.Bounds.X+opt.Bounds.W/2, opt.Bounds.Y+opt.Bounds.H/2)
 	tt.Frame()
-	selectedModel, _, _, _ := a.agentResolvePaneTurnOptions(blk, pv)
-	if selectedModel != "gemini-4-carbon" || pv.pickerUI.modelPickerOpen {
-		t.Fatalf("expected tapping mobile model row to select model and close sheet, model=%q open=%v", selectedModel, pv.pickerUI.modelPickerOpen)
+	selectedModel, _, _, _ := a.chatCtrl().AgentResolvePaneTurnOptions(blk, pv)
+	if selectedModel != "gemini-4-carbon" || pv.PickerUI.ModelPickerOpen {
+		t.Fatalf("expected tapping mobile model row to select model and close sheet, model=%q open=%v", selectedModel, pv.PickerUI.ModelPickerOpen)
 	}
 
 	// 5. Reopen and verify Done button closes cleanly.
-	pv.pickerUI.modelPickerOpen = true
+	pv.PickerUI.ModelPickerOpen = true
 	tt.Frame()
 	tt.Frame()
 	doneBtn, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentImageEditorDone())
@@ -321,7 +321,7 @@ func TestMobileModelPickerNoKeyboardTrapAndSearchMode(t *testing.T) {
 	}
 	tt.ClickAt(doneBtn.Bounds.X+doneBtn.Bounds.W/2, doneBtn.Bounds.Y+doneBtn.Bounds.H/2)
 	tt.Frame()
-	if pv.pickerUI.modelPickerOpen {
+	if pv.PickerUI.ModelPickerOpen {
 		t.Fatal("expected Done button to close mobile model picker sheet")
 	}
 }

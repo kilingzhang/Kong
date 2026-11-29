@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"kong/internal/agentproto"
 	"math"
 	"testing"
@@ -21,7 +22,7 @@ func TestSidebarHoverCardAppearsForAnySession(t *testing.T) {
 			snap.Sessions[i].Branch = "main"
 		}
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	tt.Frame()
 
 	for _, sess := range []agentproto.Session{env.s2, env.s3} {
@@ -92,8 +93,8 @@ func TestSidebarHoverCardAppearsForAnySession(t *testing.T) {
 		}
 	}
 
-	sv := a.agent.ensureSessionView(env.s2.ID)
-	sv.Items = append(sv.Items, &agentRenderItem{ID: "first-message", Kind: "user", Text: "FIRST MESSAGE SHOULD NOT BE INLINE"})
+	sv := a.chatCtrl().State.EnsureSessionView(env.s2.ID)
+	sv.Items = append(sv.Items, &chat.AgentRenderItem{ID: "first-message", Kind: "user", Text: "FIRST MESSAGE SHOULD NOT BE INLINE"})
 	row, ok := findSidebarButton(tt, env.s2.Title)
 	if !ok {
 		t.Fatalf("missing session row %q", env.s2.Title)
@@ -123,7 +124,7 @@ func TestSidebarHoverCardWidthAdaptsToContent(t *testing.T) {
 			snap.Sessions[i].Title = title
 			snap.Sessions[i].UserSelection.Model = model
 		}
-		a.applyAgentIndex(snap)
+		a.chatCtrl().ApplyAgentIndex(snap)
 		tt.Frame()
 	}
 	hoverWidth := func(title, snapshot string) float32 {
@@ -167,8 +168,8 @@ func TestSidebarHoverCardWidthAdaptsToContent(t *testing.T) {
 func TestSidebarHoverCardCoversRunningSessions(t *testing.T) {
 	env := setupSidebarTestWorkspace(t, "en")
 	a, tt := env.a, env.tt
-	a.agent.sidebarShelves.WorkingExpanded = true
-	a.setAgentSessionStatus(env.s2.ID, "running", "")
+	a.chatCtrl().State.SidebarShelves.WorkingExpanded = true
+	a.chatCtrl().SetAgentSessionStatus(env.s2.ID, "running", "")
 	tt.Frame()
 
 	row, ok := findSidebarButton(tt, env.s2.Title)
@@ -192,7 +193,7 @@ func TestSidebarHoverCardCoversRunningSessions(t *testing.T) {
 func TestSidebarHoverActionStaysInsideCardAndSettles(t *testing.T) {
 	env := setupSidebarTestWorkspace(t, "en")
 	a, tt := env.a, env.tt
-	a.bindActivePaneToSession(env.s3.ID)
+	a.chatCtrl().BindActivePaneToSession(env.s3.ID)
 	tt.Frame()
 
 	row, ok := findSidebarButton(tt, env.s1.Title)
@@ -218,7 +219,7 @@ func TestSidebarHoverActionStaysInsideCardAndSettles(t *testing.T) {
 
 	tt.ClickAt(action.Bounds.X+action.Bounds.W/2, action.Bounds.Y+action.Bounds.H/2)
 	tt.Frame()
-	sess, ok := a.agentFindSession(env.s1.ID)
+	sess, ok := a.chatCtrl().AgentFindSession(env.s1.ID)
 	if !ok || sess.SettledAt == nil {
 		t.Fatalf("clicking Settle should settle the session, got %+v", sess)
 	}

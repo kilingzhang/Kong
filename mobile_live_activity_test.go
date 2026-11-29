@@ -80,7 +80,7 @@ func TestMobileLiveActivityPriorityDirtyCheckAndSessionDeepLink(t *testing.T) {
 			snap.Sessions[i].Status = "running"
 		}
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	fake.mu.Lock()
 	if len(fake.updates) != 1 {
@@ -101,7 +101,7 @@ func TestMobileLiveActivityPriorityDirtyCheckAndSessionDeepLink(t *testing.T) {
 	fake.mu.Unlock()
 
 	// 3. Approval needed on sess2 preempts running sess1 (highest priority).
-	sv2 := a.agent.ensureSessionView(sess2.ID)
+	sv2 := a.chatCtrl().State.EnsureSessionView(sess2.ID)
 	sv2.PendingRequests = []agentproto.PendingRequest{{ID: "req-1", Kind: "command_approval"}}
 	a.mobileRuntime().SyncLiveActivity()
 
@@ -129,7 +129,7 @@ func TestMobileLiveActivityPriorityDirtyCheckAndSessionDeepLink(t *testing.T) {
 	for i := range snap.Sessions {
 		snap.Sessions[i].Status = "idle"
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	fake.mu.Lock()
 	if len(fake.updates) != 3 || fake.updates[2].Phase != "completed" {
 		t.Fatalf("expected completed transition after work finished, got %+v", fake.updates)
@@ -145,13 +145,13 @@ func TestMobileLiveActivityPriorityDirtyCheckAndSessionDeepLink(t *testing.T) {
 	fake.mu.Unlock()
 
 	// 4b. Direct SSE status transition via setAgentSessionStatus pushes immediately without waiting for index refresh.
-	a.setAgentSessionStatus(sess1.ID, "running", "")
+	a.chatCtrl().SetAgentSessionStatus(sess1.ID, "running", "")
 	fake.mu.Lock()
 	if len(fake.updates) != 4 || fake.updates[3].Phase != "running" || fake.updates[3].SessionID != sess1.ID {
 		t.Fatalf("expected setAgentSessionStatus to push Live Activity immediately, got %+v", fake.updates)
 	}
 	fake.mu.Unlock()
-	a.setAgentSessionStatus(sess1.ID, "idle", "")
+	a.chatCtrl().SetAgentSessionStatus(sess1.ID, "idle", "")
 
 	// 5. Deep link routing: kong://session/<sess2.ID> exits session list and opens sess2.
 	a.wsCtrl().NavA.PhoneOnSessionList = true
@@ -173,7 +173,7 @@ func TestMobileLiveActivityPriorityDirtyCheckAndSessionDeepLink(t *testing.T) {
 	if blk.SessionID == sess3.ID {
 		t.Fatal("expected unknown session deep link queued until index arrives")
 	}
-	a.applyAgentIndex(snap3)
+	a.chatCtrl().ApplyAgentIndex(snap3)
 	if a.wsCtrl().NavA.PhoneOnSessionList || blk.SessionID != sess3.ID {
 		t.Fatalf("expected queued cold-start deep link to open %q on index load, got session=%q onList=%v", sess3.ID, blk.SessionID, a.wsCtrl().NavA.PhoneOnSessionList)
 	}
@@ -184,7 +184,7 @@ func TestMobileLiveActivityPriorityDirtyCheckAndSessionDeepLink(t *testing.T) {
 		regLog  []kongrpc.LiveActivityRegisterInput
 		unregCt int
 	)
-	a.agent.stateDir = t.TempDir()
+	a.chatCtrl().State.StateDir = t.TempDir()
 	a.gw.Mu.Lock()
 	if a.gw.Nodes == nil {
 		a.gw.Nodes = make(map[string]*meshNodeState)
@@ -259,7 +259,7 @@ func TestMobileLiveActivityPriorityDirtyCheckAndSessionDeepLink(t *testing.T) {
 	regMu.Unlock()
 
 	// 8. Foreground refresh forces an ActivityKit snapshot sync even when visible state matches lastSnap.
-	a.setAgentSessionStatus(sess1.ID, "running", "")
+	a.chatCtrl().SetAgentSessionStatus(sess1.ID, "running", "")
 	fake.mu.Lock()
 	updatesBeforeForeground := len(fake.updates)
 	fake.mu.Unlock()
@@ -273,13 +273,13 @@ func TestMobileLiveActivityPriorityDirtyCheckAndSessionDeepLink(t *testing.T) {
 
 	// 9. Both server-qualified escaped and unqualified remote session deep links resolve to @host/sess ID.
 	remoteID := "@host:mac-b/sess-remote-42"
-	a.agent.index.Sessions = append(a.agent.index.Sessions, agentproto.Session{
+	a.chatCtrl().State.Index.Sessions = append(a.chatCtrl().State.Index.Sessions, agentproto.Session{
 		ID:        remoteID,
 		ProjectID: proj.ID,
 		Title:     "Remote Task",
 		Status:    "running",
 	})
-	a.agent.statCaches.sessionIdxByID = nil
+	a.chatCtrl().State.StatCaches.SessionIdxByID = nil
 	a.wsCtrl().NavA.PhoneOnSessionList = true
 	a.handleOpenURL("kong://session/@host:mac-b%2Fsess-remote-42")
 	if a.wsCtrl().NavA.PhoneOnSessionList || blk.SessionID != remoteID {
@@ -295,7 +295,7 @@ func TestMobileLiveActivityPriorityDirtyCheckAndSessionDeepLink(t *testing.T) {
 
 func TestMobileLiveActivityRegistersIngressGatewayAndPeers(t *testing.T) {
 	a, _, _, _, _, _ := newMobileAdaptiveTestApp(t, false)
-	a.agent.stateDir = t.TempDir()
+	a.chatCtrl().State.StateDir = t.TempDir()
 	a.server.Connected = true
 	a.server.Status.HostID = "host-mac-ingress"
 	a.server.Status.HostLabel = "Mac Studio"
@@ -443,7 +443,7 @@ func TestMobileLiveActivityFailedSessionClearsOnReadAndSettle(t *testing.T) {
 			snap.Sessions[i].SettledAt = &settledAt
 		}
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	fake.mu.Lock()
 	if len(fake.updates) != 1 {
@@ -462,7 +462,7 @@ func TestMobileLiveActivityFailedSessionClearsOnReadAndSettle(t *testing.T) {
 			snap.Sessions[i].HasUnread = false
 		}
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	fake.mu.Lock()
 	if len(fake.updates) != 1 {
 		t.Fatalf("expected read-only failed session to stay excluded, got %d updates", len(fake.updates))
@@ -496,7 +496,7 @@ func TestMobileLiveActivityFailedSessionClearsOnReadAndSettle(t *testing.T) {
 		t.Fatalf("expected unread remote failed session to surface as failed, got %+v", last)
 	}
 
-	a.agentMarkSessionRead(remoteSessID)
+	a.chatCtrl().AgentMarkSessionRead(remoteSessID)
 	fake.mu.Lock()
 	updatesAfterRead := len(fake.updates)
 	endsAfterRead := fake.ends
@@ -507,7 +507,7 @@ func TestMobileLiveActivityFailedSessionClearsOnReadAndSettle(t *testing.T) {
 	}
 	// Concurrent rebuild from another host must not resurrect HasUnread on remoteSessID.
 	a.gwMgr().RebuildMergedAgentIndex()
-	if got, ok := a.agentFindSession(remoteSessID); !ok || got.HasUnread {
+	if got, ok := a.chatCtrl().AgentFindSession(remoteSessID); !ok || got.HasUnread {
 		t.Fatalf("expected HasUnread=false preserved across rebuildMergedAgentIndex, got ok=%v sess=%+v", ok, got)
 	}
 	fake.mu.Lock()
@@ -550,14 +550,14 @@ func TestMobileLiveActivityFailedSessionClearsOnReadAndSettle(t *testing.T) {
 	fake.mu.Unlock()
 
 	failSettle = true
-	a.agentSetSessionSettled(sess2.ID, true)
-	if got, ok := a.agentFindSession(sess2.ID); !ok || !got.HasUnread || got.SettledAt != nil {
+	a.chatCtrl().AgentSetSessionSettled(sess2.ID, true)
+	if got, ok := a.chatCtrl().AgentFindSession(sess2.ID); !ok || !got.HasUnread || got.SettledAt != nil {
 		t.Fatalf("expected failed settle RPC to roll back HasUnread and SettledAt, got ok=%v sess=%+v", ok, got)
 	}
 
 	failSettle = false
-	a.agentSetSessionSettled(sess2.ID, true)
-	if got, ok := a.agentFindSession(sess2.ID); !ok || got.HasUnread || got.SettledAt == nil {
+	a.chatCtrl().AgentSetSessionSettled(sess2.ID, true)
+	if got, ok := a.chatCtrl().AgentFindSession(sess2.ID); !ok || got.HasUnread || got.SettledAt == nil {
 		t.Fatalf("expected settle RPC to clear HasUnread and set SettledAt, got ok=%v sess=%+v", ok, got)
 	}
 	fake.mu.Lock()

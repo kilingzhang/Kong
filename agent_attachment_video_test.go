@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"bytes"
 	"encoding/binary"
 	"image"
@@ -23,11 +24,11 @@ import (
 
 func TestAgentAttachmentFileFiltersIncludeVideos(t *testing.T) {
 	tx := locales.In("en")
-	filters := agentAttachmentOpenFilters(tx, true)
+	filters := chat.AgentAttachmentOpenFilters(tx, true)
 	if len(filters) < 5 {
 		t.Fatalf("expected at least 5 desktop attachment filters, got %d", len(filters))
 	}
-	if mobileFilters := agentAttachmentOpenFilters(tx, false); mobileFilters != nil {
+	if mobileFilters := chat.AgentAttachmentOpenFilters(tx, false); mobileFilters != nil {
 		t.Fatalf("expected nil attachment filters on mobile so iOS/Android document pickers allow any file, got %+v", mobileFilters)
 	}
 
@@ -66,27 +67,27 @@ func TestAgentAttachmentFileFiltersIncludeVideos(t *testing.T) {
 
 func TestAgentAttachVideoFilesFromPhotoLibrary(t *testing.T) {
 	a := &app{}
-	a.agent.panes = make(map[string]*agentPaneView)
+	a.chatCtrl().State.Panes = make(map[string]*chat.PaneView)
 	dir := t.TempDir()
 	movPath := filepath.Join(dir, "0-IMG_1234.MOV")
 	mp4Path := filepath.Join(dir, "1-screen-recording.mp4")
 
-	a.agentAttachFiles("blk-1", movPath, mp4Path)
-	pv := a.agent.panes["blk-1"]
+	a.chatCtrl().AgentAttachFiles("blk-1", movPath, mp4Path)
+	pv := a.chatCtrl().State.Panes["blk-1"]
 	if pv == nil {
 		t.Fatal("expected pane view to be created")
 	}
-	if len(pv.media) != 2 {
-		t.Fatalf("expected 2 attached video media items, got %d: %+v", len(pv.media), pv.media)
+	if len(pv.Media) != 2 {
+		t.Fatalf("expected 2 attached video media items, got %d: %+v", len(pv.Media), pv.Media)
 	}
-	if pv.media[0].Kind != agentproto.MediaKindFile || pv.media[0].Path != movPath {
-		t.Fatalf("media[0] = %+v, want MediaKindFile path %q", pv.media[0], movPath)
+	if pv.Media[0].Kind != agentproto.MediaKindFile || pv.Media[0].Path != movPath {
+		t.Fatalf("media[0] = %+v, want MediaKindFile path %q", pv.Media[0], movPath)
 	}
-	if pv.media[1].Kind != agentproto.MediaKindFile || pv.media[1].Path != mp4Path {
-		t.Fatalf("media[1] = %+v, want MediaKindFile path %q", pv.media[1], mp4Path)
+	if pv.Media[1].Kind != agentproto.MediaKindFile || pv.Media[1].Path != mp4Path {
+		t.Fatalf("media[1] = %+v, want MediaKindFile path %q", pv.Media[1], mp4Path)
 	}
-	if !slices.Equal(pv.attachments, []string{movPath, mp4Path}) {
-		t.Fatalf("attachments = %v, want [%q %q]", pv.attachments, movPath, mp4Path)
+	if !slices.Equal(pv.Attachments, []string{movPath, mp4Path}) {
+		t.Fatalf("attachments = %v, want [%q %q]", pv.Attachments, movPath, mp4Path)
 	}
 }
 
@@ -168,8 +169,8 @@ func TestMobilePlusSheetShowsPhotosCameraAndFiles(t *testing.T) {
 	tt.Frame()
 
 	// 2. Focus composer to expose expanded toolbar -> Quick insert (/) button opens ONLY @ / $ / / (no attachment duplicates).
-	pv := a.agent.ensurePaneView(blk.ID)
-	pv.compFocus.composerFocused = true
+	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
+	pv.CompFocus.ComposerFocused = true
 	tt.Frame()
 	tt.Frame()
 
@@ -205,7 +206,7 @@ func TestRemoteVideoPreviewDownloadsAndCachesLocally(t *testing.T) {
 	_, a, proj, s1, _, _, _, _, _ := setupFilePreviewAgentApp(t, "en")
 	a.paneMaps.remoteMediaCacheDir = t.TempDir()
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(s1.ID)
+	a.chatCtrl().BindActivePaneToSession(s1.ID)
 	tt.Frame()
 	chatID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 
@@ -343,7 +344,7 @@ func TestRemoteRichMediaPreviewsAudioPDFHTMLPlistImage(t *testing.T) {
 	_, a, proj, s1, _, _, _, _, _ := setupFilePreviewAgentApp(t, "en")
 	a.paneMaps.remoteMediaCacheDir = t.TempDir()
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(s1.ID)
+	a.chatCtrl().BindActivePaneToSession(s1.ID)
 	tt.Frame()
 	chatID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 

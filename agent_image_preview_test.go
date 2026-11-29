@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"bytes"
 	"encoding/base64"
 	"image"
@@ -93,8 +94,8 @@ func TestAgentUserImageAttachmentClickPreview(t *testing.T) {
 	pngBytes := makeM2TestPNG(640, 420, color.RGBA{R: 96, G: 168, B: 232, A: 255})
 	dataURL := "data:image/png;base64," + base64.StdEncoding.EncodeToString(pngBytes)
 
-	sv := a.agent.ensureSessionView(sess.ID)
-	sv.Items = append(sv.Items, &agentRenderItem{
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
+	sv.Items = append(sv.Items, &chat.AgentRenderItem{
 		ID:     "u-img-preview",
 		TurnID: "turn-img-preview",
 		Kind:   "user",
@@ -201,8 +202,8 @@ func TestAgentUserLocalImageClickOpensPreview(t *testing.T) {
 	if err := os.WriteFile(imgPath, makeM2TestPNG(360, 240, color.RGBA{R: 90, G: 200, B: 140, A: 255}), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	sv := a.agent.ensureSessionView(sess.ID)
-	sv.Items = append(sv.Items, &agentRenderItem{
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
+	sv.Items = append(sv.Items, &chat.AgentRenderItem{
 		ID:     "u-img-path",
 		TurnID: "turn-img-path",
 		Kind:   "user",
@@ -254,8 +255,8 @@ func TestAgentViewedImageThumbnailUsesRestoredMedia(t *testing.T) {
 	if err := os.WriteFile(restored, makeM2TestPNG(960, 540, color.RGBA{R: 67, G: 125, B: 212, A: 255}), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	sv := a.agent.ensureSessionView(sess.ID)
-	sv.Items = append(sv.Items, &agentRenderItem{
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
+	sv.Items = append(sv.Items, &chat.AgentRenderItem{
 		ID: "viewed-screenshot", TurnID: "turn-m2-1", Kind: "image_view",
 		Query: name, Status: "completed", Completed: true,
 		Media: []agentproto.MediaInput{{Kind: agentproto.MediaKindLocalImage, Name: name, Path: restored}},
@@ -291,8 +292,8 @@ func TestAgentComposerAttachmentsClickPreview(t *testing.T) {
 
 	pngBytes := makeM2TestPNG(320, 200, color.RGBA{R: 210, G: 140, B: 70, A: 255})
 	dataURL := "data:image/png;base64," + base64.StdEncoding.EncodeToString(pngBytes)
-	pv := a.agent.ensurePaneView(blkID)
-	pv.media = []agentproto.MediaInput{
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
+	pv.Media = []agentproto.MediaInput{
 		{Kind: agentproto.MediaKindImage, URL: dataURL, Name: "pasted.png"},
 	}
 	tt.Frame()
@@ -317,7 +318,7 @@ func TestAgentComposerAttachmentsClickPreview(t *testing.T) {
 	if err := os.WriteFile(imgPath, makeM2TestPNG(200, 120, color.RGBA{R: 120, G: 120, B: 220, A: 255}), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	pv.media = []agentproto.MediaInput{
+	pv.Media = []agentproto.MediaInput{
 		{Kind: agentproto.MediaKindLocalImage, Path: imgPath, Name: "draft.png"},
 	}
 	tt.Frame()
@@ -335,7 +336,7 @@ func TestAgentComposerAttachmentsClickPreview(t *testing.T) {
 	if err := os.WriteFile(wavPath, makeM2TestWAV(600), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	pv.media = []agentproto.MediaInput{
+	pv.Media = []agentproto.MediaInput{
 		{Kind: agentproto.MediaKindLocalAudio, Path: wavPath, Name: "voice.wav"},
 	}
 	tt.Frame()
@@ -360,7 +361,7 @@ func TestAgentComposerAttachmentsClickPreview(t *testing.T) {
 	if err := os.WriteFile(docPath, []byte("# Notes\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	pv.media = []agentproto.MediaInput{
+	pv.Media = []agentproto.MediaInput{
 		{Kind: agentproto.MediaKindFile, Path: docPath, Name: "notes.md"},
 	}
 	tt.Frame()

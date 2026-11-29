@@ -3,6 +3,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"fmt"
 	"kong/internal/agentproto"
 	"math"
@@ -31,15 +32,15 @@ func TestAgentDisclosureExpandDoesNotFlashOffscreenTurnsOrJumpBelow(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
 	tt.SetSize(1024, 900)
 	tt.SetDark(false)
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
 	sv.Status = "running"
 	sv.ActiveTurnID = "turn-live"
@@ -47,7 +48,7 @@ func TestAgentDisclosureExpandDoesNotFlashOffscreenTurnsOrJumpBelow(t *testing.T
 	// Populate >8 completed historical turns containing wide Markdown tables so
 	// offscreen virtualization activates and cold-remounting them would trigger
 	// TableFillWidth height drift if disclosure toggles wiped turnHeights.
-	var items []*agentRenderItem
+	var items []*chat.AgentRenderItem
 	tableMD := strings.Join([]string{
 		"| Component | Scope | Policy | Notes |",
 		"| --- | --- | --- | --- |",
@@ -58,7 +59,7 @@ func TestAgentDisclosureExpandDoesNotFlashOffscreenTurnsOrJumpBelow(t *testing.T
 	for i := 0; i < 10; i++ {
 		tid := fmt.Sprintf("turn-hist-%02d", i)
 		items = append(items,
-			&agentRenderItem{
+			&chat.AgentRenderItem{
 				ID:        fmt.Sprintf("u-%02d", i),
 				TurnID:    tid,
 				Kind:      "user",
@@ -66,7 +67,7 @@ func TestAgentDisclosureExpandDoesNotFlashOffscreenTurnsOrJumpBelow(t *testing.T
 				Status:    "completed",
 				Text:      fmt.Sprintf("Historical prompt %02d reviewing architecture and verification details.", i),
 			},
-			&agentRenderItem{
+			&chat.AgentRenderItem{
 				ID:        fmt.Sprintf("a-%02d", i),
 				TurnID:    tid,
 				Kind:      "assistant",
@@ -81,7 +82,7 @@ func TestAgentDisclosureExpandDoesNotFlashOffscreenTurnsOrJumpBelow(t *testing.T
 	// "Worked for ... · 2 updates") and an active tool step right below.
 	startMs := tt.Now().Add(-2 * time.Minute).UnixMilli()
 	items = append(items,
-		&agentRenderItem{
+		&chat.AgentRenderItem{
 			ID:        "u-live",
 			TurnID:    "turn-live",
 			Kind:      "user",
@@ -90,7 +91,7 @@ func TestAgentDisclosureExpandDoesNotFlashOffscreenTurnsOrJumpBelow(t *testing.T
 			SentAtMs:  startMs,
 			Text:      "Go ahead and implement this plan now.",
 		},
-		&agentRenderItem{
+		&chat.AgentRenderItem{
 			ID:        "c-live-1",
 			TurnID:    "turn-live",
 			Kind:      "commentary",
@@ -99,7 +100,7 @@ func TestAgentDisclosureExpandDoesNotFlashOffscreenTurnsOrJumpBelow(t *testing.T
 			SentAtMs:  startMs + 1000,
 			Text:      "First folded update: wired per-session quota hooks and verified marker isolation across background processes and tool shells.",
 		},
-		&agentRenderItem{
+		&chat.AgentRenderItem{
 			ID:        "c-live-2",
 			TurnID:    "turn-live",
 			Kind:      "commentary",
@@ -108,7 +109,7 @@ func TestAgentDisclosureExpandDoesNotFlashOffscreenTurnsOrJumpBelow(t *testing.T
 			SentAtMs:  startMs + 2000,
 			Text:      "Second folded update: confirmed CPU time conversion on Apple Silicon and cross-checked memory pressure recovery paths.",
 		},
-		&agentRenderItem{
+		&chat.AgentRenderItem{
 			ID:        "c-live-3",
 			TurnID:    "turn-live",
 			Kind:      "commentary",
@@ -117,7 +118,7 @@ func TestAgentDisclosureExpandDoesNotFlashOffscreenTurnsOrJumpBelow(t *testing.T
 			SentAtMs:  startMs + 3000,
 			Text:      "Latest visible inline update shown right beneath the folded updates row.",
 		},
-		&agentRenderItem{
+		&chat.AgentRenderItem{
 			ID:        "cmd-live",
 			TurnID:    "turn-live",
 			Kind:      "command",
@@ -133,15 +134,15 @@ func TestAgentDisclosureExpandDoesNotFlashOffscreenTurnsOrJumpBelow(t *testing.T
 	sv.Items = items
 	sv.ContentSeq++
 
-	pv := a.agent.ensurePaneView(blkID)
-	pv.creating.pinnedBottom = true
-	pv.scroll.Y = 1e9
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
+	pv.Creating.PinnedBottom = true
+	pv.Scroll.Y = 1e9
 	for i := 0; i < 6; i++ {
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
 	}
 
-	turnHeightsBefore := len(pv.mdLayout.turnHeights)
+	turnHeightsBefore := len(pv.MdLayout.TurnHeights)
 	if turnHeightsBefore < 8 {
 		t.Fatalf("expected turnHeights cache populated for long transcript, got %d", turnHeightsBefore)
 	}
@@ -168,12 +169,12 @@ func TestAgentDisclosureExpandDoesNotFlashOffscreenTurnsOrJumpBelow(t *testing.T
 		}
 		tt.Frame()
 
-		if len(pv.mdLayout.turnHeights) < turnHeightsBefore {
-			t.Fatalf("frame %d: disclosure click wiped turnHeights (%d -> %d)", frame, turnHeightsBefore, len(pv.mdLayout.turnHeights))
+		if len(pv.MdLayout.TurnHeights) < turnHeightsBefore {
+			t.Fatalf("frame %d: disclosure click wiped turnHeights (%d -> %d)", frame, turnHeightsBefore, len(pv.MdLayout.TurnHeights))
 		}
 		curBtn, ok := findAccessContaining(tt, "2 updates")
 		if !ok {
-			t.Fatalf("frame %d: updates disclosure row vanished from viewport (scrollY=%.1f maxY=%.1f)", frame, pv.scroll.Y, pv.scroll.MaxY)
+			t.Fatalf("frame %d: updates disclosure row vanished from viewport (scrollY=%.1f maxY=%.1f)", frame, pv.Scroll.Y, pv.Scroll.MaxY)
 		}
 		if math.Abs(float64(curBtn.Bounds.Y-headerYBefore)) > 2.0 {
 			t.Fatalf("frame %d: viewport flashed/shifted above disclosure header (before=%.1f now=%.1f)", frame, headerYBefore, curBtn.Bounds.Y)
@@ -213,20 +214,20 @@ func TestAgentToolCardShowMoreDoesNotFlashOnFirstFrame(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
 	tt.SetSize(1024, 900)
 	tt.SetDark(false)
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
 	var outLines []string
 	for i := 1; i <= 40; i++ {
 		outLines = append(outLines, fmt.Sprintf("agent_ui.go:%d: matching line %02d for tool card expand animation check", i*10, i))
 	}
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{
 			ID:        "u1",
 			TurnID:    "t1",
@@ -352,17 +353,17 @@ func TestAgentQueueDeckCollapseDoesNotFlashFullHeightOnFinalFrame(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
 	tt.SetSize(1024, 820)
 	tt.SetDark(false)
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
 	sv.Status = "running"
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Run task"},
 	}
 	sv.Sched.QueuedTurns = []agentproto.QueuedTurn{
@@ -428,7 +429,7 @@ func TestSidebarBottomDrawersDoNotJumpFromTopToBottomOnFirstFrame(t *testing.T) 
 			snap.Sessions[i].SettledAt = &nowMs
 		}
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
 	tt.SetSize(1200, 840)
@@ -471,22 +472,22 @@ func TestAgentMinimalWorkGroupDebouncesSubSecondTailThinking(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
 	tt.SetSize(1024, 760)
 	tt.SetDark(false)
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	tx := a.msg()
 
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
 	sv.Status = "running"
 	sv.ActiveTurnID = "t-tail"
 
 	exitOne := int32(1)
 	nowMs := tt.Now().UnixMilli()
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u1", TurnID: "t-tail", Kind: "user", Completed: true, Status: "completed", SentAtMs: nowMs - 5000, Text: "Inspect files"},
 		{
 			ID: "cmd1", TurnID: "t-tail", Kind: "command", Completed: true, Status: "completed", DurationMs: 500,
@@ -500,7 +501,7 @@ func TestAgentMinimalWorkGroupDebouncesSubSecondTailThinking(t *testing.T) {
 	}
 	sv.ContentSeq++
 
-	wantSummary := agentToolGroupSummary(tx, h.repoDir, sv.Items[1:3])
+	wantSummary := chat.AgentToolGroupSummary(tx, h.repoDir, sv.Items[1:3])
 	wantExitBadge := tx.AgentToolExitCode("1")
 
 	tt.Frame()
@@ -567,13 +568,13 @@ func TestAgentSubagentRowsHugContentAndTooltipDoesNotStealSiblingHover(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
-	sv := a.agent.ensureSessionView(parent.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(parent.ID)
 	sv.Hydration.Hydrated = true
 	sv.Status = "running"
 	sv.ActiveTurnID = "turn-1"
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u1", TurnID: "turn-1", Kind: "user", Completed: true, Status: "completed", Text: "Run two schema workers"},
 		{ID: "cmd1", TurnID: "turn-1", Kind: "command", Completed: true, Status: "completed", Command: "echo prep", StartedAtMs: nowMs - 9500, CompletedAtMs: nowMs - 9100},
 		{
@@ -600,7 +601,7 @@ func TestAgentSubagentRowsHugContentAndTooltipDoesNotStealSiblingHover(t *testin
 	tt := newTester(t, a)
 	tt.SetSize(1024, 760)
 	tt.SetDark(false)
-	a.bindActivePaneToSession(parent.ID)
+	a.chatCtrl().BindActivePaneToSession(parent.ID)
 	tt.Frame()
 	tt.Frame()
 
@@ -660,23 +661,23 @@ func TestAgentPinnedStreamContentSeqDoesNotPulseScrollMoving(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
 	sv.Status = "running"
 	sv.ActiveTurnID = "t-live"
-	var items []*agentRenderItem
+	var items []*chat.AgentRenderItem
 	for i := range 18 {
 		tid := fmt.Sprintf("t-hist-%02d", i)
 		items = append(items,
-			&agentRenderItem{ID: fmt.Sprintf("u-%02d", i), TurnID: tid, Kind: "user", Completed: true, Status: "completed", Text: fmt.Sprintf("Prompt %02d for tall transcript.", i)},
-			&agentRenderItem{ID: fmt.Sprintf("a-%02d", i), TurnID: tid, Kind: "assistant", Completed: true, Status: "completed", Text: fmt.Sprintf("Answer %02d with enough text to ensure scroll MaxY grows past viewport height.", i)},
+			&chat.AgentRenderItem{ID: fmt.Sprintf("u-%02d", i), TurnID: tid, Kind: "user", Completed: true, Status: "completed", Text: fmt.Sprintf("Prompt %02d for tall transcript.", i)},
+			&chat.AgentRenderItem{ID: fmt.Sprintf("a-%02d", i), TurnID: tid, Kind: "assistant", Completed: true, Status: "completed", Text: fmt.Sprintf("Answer %02d with enough text to ensure scroll MaxY grows past viewport height.", i)},
 		)
 	}
 	items = append(items,
-		&agentRenderItem{ID: "u-live", TurnID: "t-live", Kind: "user", Completed: true, Status: "completed", Text: "Live prompt"},
-		&agentRenderItem{ID: "cmd-live", TurnID: "t-live", Kind: "command", Completed: false, Status: "running", Command: "echo running"},
+		&chat.AgentRenderItem{ID: "u-live", TurnID: "t-live", Kind: "user", Completed: true, Status: "completed", Text: "Live prompt"},
+		&chat.AgentRenderItem{ID: "cmd-live", TurnID: "t-live", Kind: "command", Completed: false, Status: "running", Command: "echo running"},
 	)
 	sv.Items = items
 	for _, it := range sv.Items {
@@ -686,25 +687,25 @@ func TestAgentPinnedStreamContentSeqDoesNotPulseScrollMoving(t *testing.T) {
 
 	tt := newTester(t, a)
 	tt.SetSize(960, 640)
-	a.bindActivePaneToSession(sess.ID)
-	pv := a.agent.ensurePaneView(a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID)
-	pv.creating.pinnedBottom = true
-	pv.scroll.Y = 1e9
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
+	pv := a.chatCtrl().State.EnsurePaneView(a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID)
+	pv.Creating.PinnedBottom = true
+	pv.Scroll.Y = 1e9
 	tt.Frame()
 	tt.Frame()
-	if pv.scroll.MaxY < 200 {
-		t.Fatalf("expected scrollable transcript, got MaxY=%.1f", pv.scroll.MaxY)
+	if pv.Scroll.MaxY < 200 {
+		t.Fatalf("expected scrollable transcript, got MaxY=%.1f", pv.Scroll.MaxY)
 	}
 
 	for step := range 3 {
 		sv.ContentSeq++
 		tt.Frame()
-		if pv.scrollAnchor.scrollMoving {
+		if pv.ScrollAnchor.ScrollMoving {
 			t.Fatalf("step %d: unchanged-height contentSeq update pulsed scrollMoving (scrollY=%.1f lastRendered=%.1f maxY=%.1f)",
-				step, pv.scroll.Y, pv.scrollAnchor.lastRenderedScrollY, pv.scroll.MaxY)
+				step, pv.Scroll.Y, pv.ScrollAnchor.LastRenderedScrollY, pv.Scroll.MaxY)
 		}
-		if pv.scrollAnchor.lastRenderedScrollY > pv.scroll.MaxY+1 {
-			t.Fatalf("step %d: lastRenderedScrollY leaked unclamped sentinel %.1f > maxY %.1f", step, pv.scrollAnchor.lastRenderedScrollY, pv.scroll.MaxY)
+		if pv.ScrollAnchor.LastRenderedScrollY > pv.Scroll.MaxY+1 {
+			t.Fatalf("step %d: lastRenderedScrollY leaked unclamped sentinel %.1f > maxY %.1f", step, pv.ScrollAnchor.LastRenderedScrollY, pv.Scroll.MaxY)
 		}
 	}
 }
@@ -725,19 +726,19 @@ func TestAgentPostCompactionTimerDoesNotTickSettledSegment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
 	tt.SetSize(1024, 820)
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
 	sv.Status = "running"
 	sv.ActiveTurnID = "t-cmp"
 
 	t0 := tt.Now()
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u1", TurnID: "t-cmp", Kind: "user", Completed: true, Status: "completed", SentAtMs: t0.Add(-90 * time.Second).UnixMilli(), Text: "Long multi-stage turn"},
 		{ID: "th0", TurnID: "t-cmp", Kind: "thought", Completed: true, Status: "completed", DurationMs: 5000, ThoughtSummary: "Before compaction thinking"},
 		{ID: "cmd0", TurnID: "t-cmp", Kind: "command", Completed: true, Status: "completed", DurationMs: 10000, Command: "echo pre-compact"},
@@ -766,7 +767,7 @@ func TestAgentPostCompactionTimerDoesNotTickSettledSegment(t *testing.T) {
 	if !tt.HasText(a.msg().AgentWorkedForUpdates("30s", 1)) {
 		t.Fatalf("expected live post-compaction updates label %q after 5s, texts=%v", a.msg().AgentWorkedForUpdates("30s", 1), tt.Texts())
 	}
-	if gotTurnMs := agentSingleTurnWorkedMs(sv, "t-cmp"); gotTurnMs < 29_000 {
+	if gotTurnMs := chat.AgentSingleTurnWorkedMs(sv, "t-cmp"); gotTurnMs < 29_000 {
 		t.Fatalf("expected post-compaction live turn clock under turn key >= 29s, got %dms", gotTurnMs)
 	}
 }

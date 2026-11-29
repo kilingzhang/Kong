@@ -79,7 +79,7 @@ func TestFilePreviewBreadcrumbOpensFolderInExplorer(t *testing.T) {
 	docsDir := filepath.Join(proj.RootPath, "docs")
 	contextTestWrite(t, filepath.Join(docsDir, "guide.md"), "# Guide\n")
 	tt := newWideTester(t, a)
-	a.bindActivePaneToSession(s1.ID)
+	a.chatCtrl().BindActivePaneToSession(s1.ID)
 	tt.Frame()
 	chatID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 
@@ -108,7 +108,7 @@ func TestFilePreviewBreadcrumbExpandsCollapsedPath(t *testing.T) {
 	deepDir := filepath.Join(proj.RootPath, "a", "b", "c", "d")
 	contextTestWrite(t, filepath.Join(deepDir, "note.md"), "# Note\n")
 	tt := newWideTester(t, a)
-	a.bindActivePaneToSession(s1.ID)
+	a.chatCtrl().BindActivePaneToSession(s1.ID)
 	tt.Frame()
 	chatID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 
@@ -158,9 +158,9 @@ func TestChatHeaderBreadcrumbsNavigate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(otherSnap)
+	a.chatCtrl().ApplyAgentIndex(otherSnap)
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(s1.ID)
+	a.chatCtrl().BindActivePaneToSession(s1.ID)
 	tt.Frame()
 
 	sessCrumb, ok := headerAccess(tt, s1.Title)
@@ -169,13 +169,13 @@ func TestChatHeaderBreadcrumbsNavigate(t *testing.T) {
 	}
 	tt.ClickAt(sessCrumb.Bounds.X+sessCrumb.Bounds.W/2, sessCrumb.Bounds.Y+sessCrumb.Bounds.H/2)
 	tt.Frame()
-	if !a.agent.paletteNav.PaletteOpen {
+	if !a.chatCtrl().State.PaletteNav.PaletteOpen {
 		t.Fatal("session breadcrumb did not open the quick switcher")
 	}
 	saveBreadcrumbSnapshot(t, tt, "header-session-switcher")
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.agent.paletteNav.PaletteOpen {
+	if a.chatCtrl().State.PaletteNav.PaletteOpen {
 		t.Fatal("quick switcher did not close")
 	}
 
@@ -196,7 +196,7 @@ func TestChatHeaderBreadcrumbsNavigate(t *testing.T) {
 	if chatBlk == nil || chatBlk.Kind != blockKindAgentChat {
 		t.Fatalf("focused block = %+v", chatBlk)
 	}
-	if paneProj, ok := a.agentPaneProject(chatBlk); !ok || paneProj.ID != other.ID {
+	if paneProj, ok := a.chatCtrl().AgentPaneProject(chatBlk); !ok || paneProj.ID != other.ID {
 		t.Fatalf("pane project = %+v, want %s", paneProj, other.ID)
 	}
 }

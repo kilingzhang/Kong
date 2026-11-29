@@ -1,0 +1,741 @@
+package chat
+
+import (
+	"kong/internal/ui/kit"
+	"fmt"
+	"kong/internal/agentproto"
+	"kong/internal/client/agentchat"
+	"strings"
+	"time"
+)
+
+func (a *Controller) ApplyAgentSessionEvent(ev agentproto.SessionEvent) {
+	if ev.SessionID == "" {
+		return
+	}
+	sv := a.State.EnsureSessionView(ev.SessionID)
+	if ev.Seq > 0 {
+		if ev.Seq <= sv.LastSeq {
+			return
+		}
+		sv.LastSeq = ev.Seq
+		sv.Hydration.DiskCacheOnly = false
+	}
+	sv.CacheDirty = true
+	evStepKind := ev.Status
+	if (evStepKind == "" || evStepKind == "completed" || evStepKind == "running") && ev.Item != nil && ev.Item.Kind != "" {
+		evStepKind = ev.Item.Kind
+	}
+	if agentModelStepKind(evStepKind) && (ev.Type == "item_started" || ev.Type == "item_completed") {
+		a.recordAgentRunningToolsDiag(sv, ev)
+		MarkAgentBackgroundRunningTools(sv, ev.TurnID)
+	} else if ev.Type == "turn_plan_updated" || ev.Type == "agent_delta" || ev.Type == "reasoning_text_delta" || ev.Type == "reasoning_summary_delta" {
+		MarkAgentBackgroundRunningTools(sv, ev.TurnID)
+	}
+	if a.applyAgentImmediateControlEvent(sv, ev) {
+		return
+	}
+	if ev.Type != "error" && ev.Type != "thread_name_updated" {
+		clearAgentSessionRetry(sv)
+	}
+	itemKind := a.normalizeAgentEventUserItem(sv, &ev)
+
+	switch ev.Type {
+	case "turn_started":
+		a.applyAgentTurnStartedEvent(sv, ev)
+	case "item_started":
+		a.applyAgentItemStartedEvent(sv, ev, itemKind)
+	case "item_completed":
+		a.applyAgentItemCompletedEvent(sv, ev, itemKind)
+	case "turn_completed":
+		a.applyAgentTurnCompletedEvent(sv, ev)
+	case "thread_name_updated":
+		if ev.Title != "" {
+			a.mutateAgentIndexSession(ev.SessionID, func(s *agentproto.Session) bool {
+				if s.Title == ev.Title {
+					return false
+				}
+				s.Title = ev.Title
+				return true
+			})
+		}
+	case "error":
+		a.applyAgentErrorEvent(sv, ev)
+	default:
+		a.applyAgentStreamDeltaEvent(sv, ev)
+	}
+	a.Host.WireInspector().MaybeScheduleRefresh(ev.SessionID, ev.Type)
+}
+
+// applyAgentReplayedEvents applies historical session events (from
+// agent_session_events_batch or inline attach replay) without mutating the
+// authoritative sidebar index or firing live turn notifications.
+func (a *Controller) ApplyAgentReplayedEvents(events []agentproto.SessionEvent) (replayedAny, needRedraw bool) {
+	if len(events) == 0 {
+		return false, false
+	}
+	a.State.ReplayingEvents++
+	defer func() {
+		a.State.ReplayingEvents--
+	}()
+	for _, sev := range events {
+		a.ApplyAgentSessionEvent(sev)
+		replayedAny = true
+		if a.AgentSessionEventRequiresRedraw(sev) {
+			needRedraw = true
+		}
+	}
+	return replayedAny, needRedraw
+}
+
+func (a *Controller) applyAgentImmediateControlEvent(sv *SessionView, ev agentproto.SessionEvent) bool {
+	switch ev.Type {
+	case "queue_updated", "queued_turn_dispatched", "queued_turn_failed":
+		a.applyAgentQueueSessionEvent(sv, ev)
+		return true
+	case "request_opened":
+		a.applyAgentRequestOpened(sv, ev)
+		a.Host.MobileRuntime().SyncLiveActivity()
+		return true
+	case "request_resolved":
+		a.applyAgentRequestResolved(sv, ev)
+		a.Host.MobileRuntime().SyncLiveActivity()
+		return true
+	case "token_usage_updated":
+		a.applyAgentTokenUsageUpdated(sv, ev)
+		return true
+	case "compacted":
+		a.applyAgentCompacted(sv, ev)
+		return true
+	case "turn_diff_updated":
+		sv.TurnDiff = ev.Text
+		a.Host.SyncTurnDiffPreviewPanes(ev.SessionID, ev.Text)
+		return true
+	case "thread_reverted":
+		sv.TurnDiff = ""
+		a.Host.SyncTurnDiffPreviewPanes(ev.SessionID, "")
+		sv.PromptSuggestion = nil
+		if sv.RewindInFlight > 0 {
+			return true
+		}
+		a.AgentRehydrateSessionWithReset(ev.SessionID, true)
+		return true
+	case "session_history_refreshed":
+		sv.PromptSuggestion = nil
+		if !sv.Hydration.Hydrated && !a.Host.Companion().IsSessionBoundInWorkspace(ev.SessionID) {
+			return true
+		}
+		a.AgentRehydrateSessionWithReset(ev.SessionID, true)
+		return true
+	case "thread_goal_updated":
+		sv.Goal = agentchat.CloneThreadGoal(ev.Goal)
+		return true
+	case "thread_goal_cleared":
+		sv.Goal = nil
+		return true
+	case "scheduler_event":
+		a.ApplyAgentSchedulerEvent(sv, ev)
+		return true
+	case agentproto.SessionEventArtifactNotified, agentproto.SessionEventExtensionEvent:
+		a.applyAgentExtensionTimelineEvent(sv, ev)
+		return true
+	case agentproto.SessionEventExtensionOverlay:
+		a.Host.Translation().ApplyExtensionOverlayEvent(NewSessionOverlayTarget(sv, ev.SessionID), ev)
+		return true
+	case "swarm_board_delta":
+		if ev.SwarmDelta != nil {
+			a.ApplyAgentSwarmBoardDelta(ev.SessionID, *ev.SwarmDelta)
+		}
+		return true
+	case "warning_dismissed":
+		key := strings.TrimSpace(ev.WarningKey)
+		if key == "" {
+			key = agentproto.SessionWarningKey(ev.Text)
+		}
+		if key == "" {
+			return true
+		}
+		kept := make([]string, 0, len(sv.Warnings))
+		for _, existing := range sv.Warnings {
+			if agentproto.SessionWarningKey(existing) != key {
+				kept = append(kept, existing)
+			}
+		}
+		sv.Warnings = kept
+		return true
+	case "mcp_auth_required":
+		a.RecordClaudeMCPAuthRequired(ev.SessionID, ev.Text)
+		return true
+	case "warning", "guardian_warning":
+		if msg := strings.TrimSpace(ev.Text); msg != "" {
+			key := agentproto.SessionWarningKey(msg)
+			dup := false
+			for _, existing := range sv.Warnings {
+				if agentproto.SessionWarningKey(existing) == key {
+					dup = true
+					break
+				}
+			}
+			if !dup {
+				sv.Warnings = append(sv.Warnings, msg)
+			}
+		}
+		return true
+	case "model_rerouted":
+		if msg := strings.TrimSpace(ev.Text); msg != "" {
+			sv.ModelReroute = msg
+		}
+		return true
+	case "prompt_suggestion":
+		if a.gwMgr.PromptSuggestionsEnabledForSession(ev.SessionID) {
+			txt := strings.TrimSpace(ev.Text)
+			tid := strings.TrimSpace(ev.TurnID)
+			sess, hasSess := a.AgentFindSession(ev.SessionID)
+			if txt != "" && tid != "" && sv.ActiveTurnID == "" && sv.Status != "running" && !(hasSess && sess.HasActiveWork()) && !sv.Interrupted && sv.Status != "error" && (sv.LatestTurnID == "" || sv.LatestTurnID == tid) {
+				sv.PromptSuggestion = &agentproto.PromptSuggestion{TurnID: tid, Text: txt}
+				if sv.LatestTurnID == "" {
+					sv.LatestTurnID = tid
+				}
+			}
+		}
+		return true
+	case "guardian_review":
+		return true
+	case "thread_name_updated":
+		return false
+	default:
+		sv.ContentSeq++
+		return false
+	}
+
+}
+
+func (a *Controller) normalizeAgentEventUserItem(sv *SessionView, ev *agentproto.SessionEvent) string {
+	if ev.Type != "item_started" && ev.Type != "item_completed" {
+		return ""
+	}
+	itemKind := agentResolveEventItemKind(sv, *ev)
+	if itemKind != "user" {
+		return itemKind
+	}
+	sess, _ := a.AgentFindSession(ev.SessionID)
+	text := ev.Text
+	if text == "" && ev.Item != nil {
+		text = ev.Item.Text
+	}
+	ev.Text = AgentUserMessageText(text, sess)
+	if ev.Item != nil && ev.Item.Text != "" {
+		itemText := ev.Text
+		if ev.Item.Text != text {
+			itemText = AgentUserMessageText(ev.Item.Text, sess)
+		}
+		if itemText != ev.Item.Text {
+			item := *ev.Item
+			item.Text = itemText
+			ev.Item = &item
+		}
+	}
+	return itemKind
+}
+
+func (a *Controller) findOrCreateAgentRenderItem(sv *SessionView, itemID, turnID, kind string) *AgentRenderItem {
+	if itemID != "" {
+		if existing := sv.LookupRenderItem(turnID, itemID); existing != nil {
+			if turnID != "" && existing.TurnID == "" {
+				existing.TurnID = turnID
+				sv.IndexRenderItem(existing)
+			}
+			applyPendingItemApproval(sv, existing)
+			return existing
+		}
+	}
+	if kind == "compaction" && len(sv.Items) > 0 {
+		if last := sv.Items[len(sv.Items)-1]; last != nil && last.Kind == "compaction" && (last.TurnID == turnID || last.TurnID == "" || turnID == "") {
+			if itemID != "" && last.ID != itemID {
+				sv.UnindexRenderItemID(last.TurnID, last.ID)
+				last.ID = itemID
+			}
+			if turnID != "" && last.TurnID == "" {
+				last.TurnID = turnID
+			}
+			sv.IndexRenderItem(last)
+			return last
+		}
+	}
+	nowMs := time.Now().UnixMilli()
+	ri := &AgentRenderItem{
+		ID:     itemID,
+		TurnID: turnID,
+		Kind:   kind,
+		Status: "running",
+	}
+	if kind == "user" {
+		ri.SentAtMs = nowMs
+	} else {
+		ri.StartedAtMs = nowMs
+	}
+	if ri.ID == "" {
+		a.State.LocalOptimistic++
+		ri.ID = fmt.Sprintf("evt-item-%d", a.State.LocalOptimistic)
+	}
+	applyPendingItemApproval(sv, ri)
+	sv.Items = append(sv.Items, ri)
+	sv.IndexRenderItem(ri)
+	return ri
+}
+
+func (a *Controller) applyAgentTurnStartedEvent(sv *SessionView, ev agentproto.SessionEvent) {
+	sv.ActiveTurnID = ev.TurnID
+	if ev.TurnID != "" {
+		sv.LatestTurnID = ev.TurnID
+		if sv.Disclosures.TurnStartedAtMs == nil {
+			sv.Disclosures.TurnStartedAtMs = make(map[string]int64)
+		}
+		if sv.Disclosures.TurnStartedAtMs[ev.TurnID] <= 0 {
+			sv.Disclosures.TurnStartedAtMs[ev.TurnID] = time.Now().UnixMilli()
+		}
+	}
+	sv.PromptSuggestion = nil
+	sv.ClearTurnError()
+	sv.Interrupted = false
+	shouldNotifyWorking := a.State.ReplayingEvents == 0 && !sv.WorkingNotified
+	sv.Status = "running"
+	if a.State.ReplayingEvents == 0 {
+		a.SetAgentSessionStatus(ev.SessionID, "running", "")
+	}
+	if shouldNotifyWorking && a.Host.NotifyAgentTurnStarted(ev.SessionID, a.Host.Msg().NotifStatusWorking()) {
+		sv.WorkingNotified = true
+	}
+	for _, it := range sv.Items {
+		if it.Optimistic && it.TurnID == "" && it.Phase != "steer" {
+			it.TurnID = ev.TurnID
+			sv.IndexRenderItem(it)
+			break
+		}
+	}
+	// A new turn proves any earlier turn is over. Items from that turn
+	// that never received item_completed (server restart mid-turn) must
+	// not keep spinning behind the new turn.
+	for _, it := range sv.Items {
+		if it == nil || it.Completed || it.TurnID == "" || ev.TurnID == "" || it.TurnID == ev.TurnID {
+			continue
+		}
+		// A background command or active subagent outlives its origin turn;
+		// starting a wakeup continuation or follow-up turn must not mark it interrupted.
+		if AgentItemBackgroundRunning(it) {
+			continue
+		}
+		it.Completed = true
+		if it.Status == "" || it.Status == "running" {
+			it.Status = "interrupted"
+		}
+	}
+
+}
+
+func (a *Controller) applyAgentItemStartedEvent(sv *SessionView, ev agentproto.SessionEvent, itemKind string) {
+	kind := itemKind
+	if kind == "user" {
+		if !a.ApplyAgentUserEventItem(sv, ev) {
+			ri := a.findOrCreateAgentRenderItem(sv, ev.ItemID, ev.TurnID, "user")
+			if ev.Phase != "" {
+				ri.Phase = ev.Phase
+			}
+			if ev.Text != "" {
+				ri.Text = ev.Text
+			}
+			copyTurnItemMeta(ri, ev.Item)
+			if ri.SentAtMs <= 0 {
+				if sess, ok := a.AgentFindSession(ev.SessionID); ok && sess.TurnStartedAt != nil && *sess.TurnStartedAt > 0 && (ev.TurnID == "" || sv.ActiveTurnID == "" || ev.TurnID == sv.ActiveTurnID) {
+					ri.SentAtMs = *sess.TurnStartedAt
+				} else {
+					ri.SentAtMs = time.Now().UnixMilli()
+				}
+			}
+			ri.Status = "completed"
+			ri.Completed = true
+		}
+		return
+	}
+	ri := a.findOrCreateAgentRenderItem(sv, ev.ItemID, ev.TurnID, kind)
+	ri.Kind = kind
+	if ev.Phase != "" {
+		ri.Phase = ev.Phase
+	}
+	if agentShouldPreferIncomingText(ri.Text, ev.Text) {
+		ri.Text = ev.Text
+	}
+	copyTurnItemMeta(ri, ev.Item)
+	wasCompleted := ri.Completed
+	if ri.Kind == "subagent" && ev.Item != nil && ev.Item.Status != "" {
+		ri.Status = ev.Item.Status
+		ri.Completed = agentproto.IsSubagentSettledStatus(ri.Status)
+	} else if ri.Kind == agentproto.TurnItemKindNotification {
+		if ev.Item != nil && ev.Item.Status != "" && ev.Item.Status != "running" {
+			ri.Status = ev.Item.Status
+		} else {
+			ri.Status = agentproto.SubagentStatusCompleted
+		}
+		ri.Completed = true
+		if ri.StartedAtMs <= 0 {
+			ri.StartedAtMs = time.Now().UnixMilli()
+		}
+	} else {
+		ri.Status = "running"
+		ri.Completed = false
+	}
+	if ri.Kind == "compaction" {
+		sv.Compacting = false
+		noteAgentClientCompactionStarted(sv, ri)
+	}
+	if wasCompleted && ri.Kind != "subagent" && ri.Kind != agentproto.TurnItemKindNotification {
+		// Item events arriving out of order would leave a row spinning with
+		// no further completion coming, so record the inversion itself.
+		a.recordAgentItemRestartedDiag(sv, ev, ri)
+	}
+
+}
+
+func (a *Controller) applyAgentStreamDeltaEvent(sv *SessionView, ev agentproto.SessionEvent) {
+	switch ev.Type {
+	case "subagent_updated":
+		targetID := ev.ItemID
+		if ev.Item != nil && ev.Item.ID != "" {
+			targetID = ev.Item.ID
+		}
+		ri := a.findOrCreateAgentRenderItem(sv, targetID, ev.TurnID, "subagent")
+		ri.Kind = "subagent"
+		if ev.Item != nil && ev.Item.Text != "" {
+			ri.Text = ev.Item.Text
+		} else if ev.Text != "" {
+			ri.Text = ev.Text
+		}
+		copyTurnItemMeta(ri, ev.Item)
+		nextStatus := kit.FirstNonEmptyString(ev.Status, ri.Status)
+		if ev.Item != nil && ev.Item.Status != "" {
+			nextStatus = ev.Item.Status
+		}
+		if nextStatus != "" {
+			ri.Status = nextStatus
+		}
+		ri.Completed = agentproto.IsSubagentSettledStatus(ri.Status)
+
+	case "reasoning_summary_part":
+		ri := a.findOrCreateAgentRenderItem(sv, ev.ItemID, ev.TurnID, "thought")
+		if ev.SummaryIndex > 0 && ri.ThoughtSummary != "" && !strings.HasSuffix(ri.ThoughtSummary, "\n\n") {
+			ri.ThoughtSummary += "\n\n"
+		}
+
+	case "reasoning_summary_delta":
+		ri := a.findOrCreateAgentRenderItem(sv, ev.ItemID, ev.TurnID, "thought")
+		ri.ThoughtSummary += ev.Delta
+
+	case "reasoning_text_delta":
+		ri := a.findOrCreateAgentRenderItem(sv, ev.ItemID, ev.TurnID, "thought")
+		ri.ThoughtText += ev.Delta
+
+	case "agent_delta":
+		kind := "assistant"
+		if ev.Status == "commentary" {
+			kind = "commentary"
+		}
+		ri := a.findOrCreateAgentRenderItem(sv, ev.ItemID, ev.TurnID, kind)
+		if ev.Status == "commentary" {
+			ri.Kind = "commentary"
+		}
+		if ev.Phase != "" {
+			ri.Phase = ev.Phase
+		}
+		ri.Text += ev.Delta
+
+	case "command_output_delta":
+		ri := a.findOrCreateAgentRenderItem(sv, ev.ItemID, ev.TurnID, "command")
+		ri.Output = appendBoundedOutput(ri.Output, ev.Delta)
+
+	case "file_change_delta":
+		ri := a.findOrCreateAgentRenderItem(sv, ev.ItemID, ev.TurnID, "file_change")
+		ri.Output = appendBoundedOutput(ri.Output, ev.Delta)
+
+	case "file_change_updated":
+		ri := a.findOrCreateAgentRenderItem(sv, ev.ItemID, ev.TurnID, "file_change")
+		copyTurnItemMeta(ri, ev.Item)
+		a.Host.SyncFilePreviewAfterFileChange(ev.SessionID, ri.Changes, false)
+
+	case "plan_delta":
+		ri := a.findOrCreateAgentRenderItem(sv, ev.ItemID, ev.TurnID, "plan")
+		if ri.Source == "" {
+			ri.Source = "proposed"
+		}
+		ri.Text += ev.Delta
+
+	case "turn_plan_updated":
+		ri := a.findOrCreateAgentRenderItem(sv, ev.ItemID, ev.TurnID, "plan")
+		if ri.Source == "" {
+			ri.Source = "checklist"
+		}
+		copyTurnItemMeta(ri, ev.Item)
+		if ev.Text != "" {
+			ri.Text = ev.Text
+		}
+		planStatus := ""
+		if ev.Item != nil && ev.Item.Status != "" {
+			planStatus = ev.Item.Status
+		} else if ev.Status != "" {
+			planStatus = ev.Status
+		}
+		if ri.Source == "proposed" && (planStatus == "running" || planStatus == "inProgress" || planStatus == "pending") {
+			ri.Completed = false
+			ri.Status = "running"
+		} else {
+			ri.Completed = true
+			ri.Status = "completed"
+		}
+
+	case "mcp_progress":
+		ri := a.findOrCreateAgentRenderItem(sv, ev.ItemID, ev.TurnID, "mcp_tool")
+		if ev.Text != "" {
+			ri.Text = ev.Text
+		}
+
+	}
+}
+
+func (a *Controller) applyAgentItemCompletedEvent(sv *SessionView, ev agentproto.SessionEvent, itemKind string) {
+	kind := itemKind
+	if kind == "user" {
+		applied := a.ApplyAgentUserEventItem(sv, ev)
+		if ev.Phase == "steer" {
+			a.recordAgentSteerDiag(sv, ev)
+		}
+		if applied {
+			return
+		}
+	}
+	ri := a.findOrCreateAgentRenderItem(sv, ev.ItemID, ev.TurnID, kind)
+	ri.Kind = kind
+	thoughtWasRunning := ri.Kind == "thought" && (!ri.Completed || ri.Status == "running")
+	a.recordAgentToolSettledDiag(sv, ev, ri)
+	if ev.Phase != "" {
+		ri.Phase = ev.Phase
+	}
+	ri.Completed = true
+	ri.Background = false
+	if ev.DurationMs > 0 {
+		ri.DurationMs = ev.DurationMs
+	}
+	if agentShouldPreferIncomingText(ri.ThoughtSummary, ev.ThoughtSummary) {
+		ri.ThoughtSummary = ev.ThoughtSummary
+	}
+	if agentShouldPreferIncomingText(ri.ThoughtText, ev.ThoughtText) {
+		ri.ThoughtText = ev.ThoughtText
+	}
+	if agentShouldPreferIncomingText(ri.Text, ev.Text) {
+		ri.Text = ev.Text
+	}
+	if ev.Item != nil {
+		copyTurnItemMeta(ri, ev.Item)
+		if ev.Item.Status != "" && ev.Item.Status != "running" {
+			ri.Status = ev.Item.Status
+		} else {
+			ri.Status = "completed"
+		}
+	} else if ri.Kind != agentproto.TurnItemKindNotification || ri.Status == "" || ri.Status == "running" {
+		ri.Status = "completed"
+	}
+	if ri.Kind == "compaction" {
+		sv.Compacting = false
+		noteAgentClientCompactionCompleted(sv, ri)
+	}
+	if ri.Kind == "file_change" {
+		a.Host.SyncFilePreviewAfterFileChange(ev.SessionID, ri.Changes, true)
+		if a.isSessionDisplayedInAnyPane(ev.SessionID) {
+			ownerSID, _ := kit.SplitServerEntityID(ev.SessionID)
+			a.Host.ToolCards().InvalidateThumbFreshnessForPaths(ownerSID, ri.Changes)
+		}
+	}
+	if ri.Kind == "assistant" {
+		a.recordAgentAnswerItemDiag(sv, ev, ri)
+	}
+	if ri.Kind == "thought" {
+		a.recordAgentThoughtCompletedDiag(sv, ev, ri, thoughtWasRunning)
+	} else if a.isSessionDisplayedInAnyPane(ev.SessionID) {
+		ownerSID, _ := kit.SplitServerEntityID(ev.SessionID)
+		a.Host.ToolCards().InvalidateThumbFreshnessForServer(ownerSID)
+	}
+	a.settleOvertakenAgentThoughts(sv, ev)
+
+}
+
+func (a *Controller) applyAgentTurnCompletedEvent(sv *SessionView, ev agentproto.SessionEvent) {
+	if a.isSessionDisplayedInAnyPane(ev.SessionID) {
+		ownerSID, _ := kit.SplitServerEntityID(ev.SessionID)
+		a.Host.ToolCards().InvalidateThumbFreshnessForServer(ownerSID)
+	}
+	a.recordAgentTurnEndLeftoversDiag(sv, ev)
+	if ev.Status == "completed" {
+		if sess, ok := a.AgentFindSession(ev.SessionID); ok && sess.IsSideChat() {
+			sv.SideChatCompletedTurnID = ev.TurnID
+		}
+	}
+	sv.Compacting = false
+	if ev.TurnID != "" && ev.DurationMs > 0 {
+		sv.Disclosures.TurnDurationMs[ev.TurnID] = ev.DurationMs
+	}
+	if ev.TurnID != "" {
+		completedAtMs := ev.CompletedAtMs
+		if completedAtMs <= 0 {
+			completedAtMs = time.Now().UnixMilli()
+		}
+		sv.Disclosures.TurnCompletedAtMs[ev.TurnID] = completedAtMs
+		sv.LatestTurnID = ev.TurnID
+	}
+	if ev.TurnID == "" || sv.ActiveTurnID == ev.TurnID {
+		sv.ActiveTurnID = ""
+	}
+	sv.Interrupted = false
+	nextSessStatus := "idle"
+	switch ev.Status {
+	case "interrupted":
+		sv.Interrupted = !ev.WillContinue
+		nextSessStatus = "interrupted"
+	case "failed":
+		nextSessStatus = "error"
+	}
+	if ev.Status != "completed" {
+		sv.PromptSuggestion = nil
+	}
+	lastErr := ev.Error
+	if ev.Error != "" {
+		sv.SetTurnError(ev.Error, ev.ResetAt, ev.VerificationURL)
+		a.Host.RecordDiag("session", "turn_error", map[string]any{
+			"session_id": ev.SessionID,
+			"turn_id":    ev.TurnID,
+			"status":     ev.Status,
+			"error":      ev.Error,
+			"reset_at":   ev.ResetAt,
+		})
+	} else if ev.Status != "failed" {
+		sv.ClearTurnError()
+	} else {
+		lastErr = sv.TurnError
+	}
+	if a.State.ReplayingEvents == 0 && (ev.BackgroundTaskCount > 0 || ev.BackgroundWakeupPending || !ev.WillContinue) {
+		a.setAgentSessionBackgroundState(ev.SessionID, ev.BackgroundTaskCount, ev.BackgroundWakeupPending)
+	}
+	a.gwMgr.ScheduleClientCacheSaveSession(ev.SessionID)
+	if ev.WillContinue || (nextSessStatus == "idle" && (ev.BackgroundTaskCount > 0 || ev.BackgroundWakeupPending)) {
+		sv.Status = "running"
+		if a.State.ReplayingEvents == 0 {
+			a.SetAgentSessionStatus(ev.SessionID, "running", "")
+		}
+	} else {
+		sv.Status = nextSessStatus
+		if a.State.ReplayingEvents == 0 {
+			a.SetAgentSessionStatus(ev.SessionID, nextSessStatus, lastErr)
+		}
+	}
+	a.reconcileAgentTurnCompletedItems(sv, ev)
+	var lastTurnAssistant *AgentRenderItem
+	for _, it := range sv.Items {
+		if ev.TurnID == "" || it.TurnID == "" || it.TurnID == ev.TurnID {
+			// A background command outlives a normally completed turn; keep
+			// it running until the engine reports the process exit. An
+			// interrupted or failed turn settles its leftovers instead.
+			if ev.Status == "completed" && AgentItemBackgroundRunning(it) {
+				continue
+			}
+			if !it.Completed {
+				it.Completed = true
+				if it.Status == "" || it.Status == "running" {
+					if ev.Status == "interrupted" {
+						it.Status = "interrupted"
+					} else if ev.Status == "failed" && it.Kind == "compaction" {
+						it.Status = "failed"
+					} else {
+						it.Status = "completed"
+					}
+				}
+				if it.Kind == "compaction" {
+					noteAgentClientCompactionCompleted(sv, it)
+				}
+			}
+			if it.Kind == "assistant" && it.Phase != "commentary" {
+				lastTurnAssistant = it
+			}
+		}
+	}
+	if ev.Status == "interrupted" && lastTurnAssistant != nil {
+		lastTurnAssistant.Status = "interrupted"
+		lastTurnAssistant.Completed = true
+	}
+	if ev.TurnID != "" {
+		if sv.TurnStatus == nil {
+			sv.TurnStatus = make(map[string]string)
+		}
+		if ev.Status != "" {
+			sv.TurnStatus[ev.TurnID] = ev.Status
+		} else {
+			sv.TurnStatus[ev.TurnID] = "completed"
+		}
+	}
+	a.recordAgentTurnCompletedDiag(sv, ev)
+	if a.State.ReplayingEvents == 0 {
+		a.refreshGitStateAfterTurn(ev.SessionID)
+	}
+
+}
+
+func (sv *SessionView) isTurnSettled(turnID string) bool {
+	if sv == nil || turnID == "" {
+		return false
+	}
+	if sv.Disclosures.TurnCompletedAtMs != nil && sv.Disclosures.TurnCompletedAtMs[turnID] > 0 {
+		return true
+	}
+	if sv.TurnStatus != nil {
+		switch sv.TurnStatus[turnID] {
+		case "completed", "interrupted", "failed":
+			return true
+		}
+	}
+	return false
+}
+
+func (a *Controller) applyAgentErrorEvent(sv *SessionView, ev agentproto.SessionEvent) {
+	if ev.Error != "" {
+		attempt, maxAttempts, _, isReconnect := agentchat.ParseReconnectProgress(ev.Error)
+		if ev.RetryAttempt > 0 {
+			attempt = ev.RetryAttempt
+		}
+		if ev.RetryMaxAttempts > 0 {
+			maxAttempts = ev.RetryMaxAttempts
+		}
+		if ev.WillRetry || (isReconnect && (sv.Status == "running" || sv.ActiveTurnID != "")) {
+			sv.Hydration.RetryNotice = ev.Error
+			sv.Hydration.RetryAttempt = attempt
+			sv.Hydration.RetryMax = maxAttempts
+			sv.Hydration.RetryDelayMs = ev.RetryDelayMs
+			a.Host.RecordDiag("session", "reconnecting", map[string]any{
+				"session_id": ev.SessionID,
+				"turn_id":    ev.TurnID,
+				"attempt":    attempt,
+				"max":        maxAttempts,
+				"delay_ms":   ev.RetryDelayMs,
+				"will_retry": ev.WillRetry,
+				"detail":     ev.Error,
+			})
+		} else {
+			clearAgentSessionRetry(sv)
+			if sv.ActiveTurnID == "" {
+				sv.Compacting = false
+			}
+			sv.SetTurnError(ev.Error, ev.ResetAt, ev.VerificationURL)
+			a.Host.RecordDiag("session", "error", map[string]any{
+				"session_id": ev.SessionID,
+				"turn_id":    ev.TurnID,
+				"error":      ev.Error,
+				"reset_at":   ev.ResetAt,
+			})
+		}
+	}
+}

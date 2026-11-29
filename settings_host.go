@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"context"
 	"strings"
 	"time"
@@ -48,7 +49,7 @@ func (a *app) renderInWindowSettings(c *ui.Context, p kit.Palette) {
 
 type settingsHost struct {
 	a                  *app
-	modelEffortSliders map[string]*agentEffortSliderState
+	modelEffortSliders map[string]*chat.AgentEffortSliderState
 }
 
 func (h *settingsHost) GWMgr() *gateway.Manager { return h.a.gwMgr() }
@@ -57,12 +58,12 @@ func (h *settingsHost) ProviderRuntime() settingsui.ProviderRuntime {
 	return settingsui.ProviderRuntime{
 		GW:              &a.gw,
 		Server:          &a.server,
-		ProviderStat:    &a.agent.providerStat,
-		Claude:          &a.agent.claude,
-		CodexBin:        &a.agent.binCodex,
-		AgyBinary:       &a.agent.agyBinary,
-		AgyBin:          &a.agent.binExtA,
-		ExtBin:          &a.agent.binExtB,
+		ProviderStat:    &a.chatCtrl().State.ProviderStat,
+		Claude:          &a.chatCtrl().State.Claude,
+		CodexBin:        &a.chatCtrl().State.BinCodex,
+		AgyBinary:       &a.chatCtrl().State.AgyBinary,
+		AgyBin:          &a.chatCtrl().State.BinExtA,
+		ExtBin:          &a.chatCtrl().State.BinExtB,
 		SidebarWidth:    &a.sidebarWidth,
 		PersistSettings: a.persistSettings,
 		RuntimeReady:    a.winLifecycle.runtimeReady,
@@ -145,9 +146,9 @@ func (h *settingsHost) InvalidateSettingsWindow() {
 }
 func (h *settingsHost) PostHubUIUpdate(fn func())     { h.a.postHubUIUpdate(fn) }
 func (h *settingsHost) RefreshMain()                  { h.a.refreshMain() }
-func (h *settingsHost) MarkVisibleActiveSessionRead() { h.a.markVisibleActiveSessionRead() }
+func (h *settingsHost) MarkVisibleActiveSessionRead() { h.a.chatCtrl().MarkVisibleActiveSessionRead() }
 func (h *settingsHost) BindActivePaneToSession(id string) {
-	h.a.bindActivePaneToSession(id)
+	h.a.chatCtrl().BindActivePaneToSession(id)
 }
 func (h *settingsHost) BackOffset() *ui.Point { return &h.a.auxScrolls.settingsBackOffset }
 func (h *settingsHost) OpenSettings()         { h.a.openSettings() }
@@ -297,7 +298,7 @@ func (h *settingsHost) ReloadExtensionPreviews(serverID, pluginID string) {
 	h.a.subsystems.extUI.ReloadPreviews(serverID, pluginID)
 }
 func (h *settingsHost) InvalidateAgentSkillsForServer(serverID string) {
-	h.a.invalidateAgentSkillsForServer(serverID)
+	h.a.chatCtrl().InvalidateAgentSkillsForServer(serverID)
 }
 
 func (h *settingsHost) RenderCreationSettings(c *ui.Context, p kit.Palette, card ui.Color) {
@@ -378,11 +379,11 @@ func (h *settingsHost) ContentWidthDisplay(tx locales.Messages) string {
 func (h *settingsHost) HasCustomTypography() bool       { return h.a.hasCustomTypography() }
 func (h *settingsHost) ResetTypography()                { h.a.resetTypography() }
 func (h *settingsHost) SyncRelaySelectionIfNeeded()     { h.a.cloudMesh().SyncRelaySelectionIfNeeded() }
-func (h *settingsHost) SyncAgentExperimentalSettings()  { h.a.syncAgentExperimentalSettings() }
-func (h *settingsHost) SyncAgentArchivePolicySettings() { h.a.syncAgentArchivePolicySettings() }
-func (h *settingsHost) RefreshAgentArchivePolicyAsync() { h.a.refreshAgentArchivePolicyAsync() }
+func (h *settingsHost) SyncAgentExperimentalSettings()  { h.a.chatCtrl().SyncAgentExperimentalSettings() }
+func (h *settingsHost) SyncAgentArchivePolicySettings() { h.a.chatCtrl().SyncAgentArchivePolicySettings() }
+func (h *settingsHost) RefreshAgentArchivePolicyAsync() { h.a.chatCtrl().RefreshAgentArchivePolicyAsync() }
 func (h *settingsHost) RefreshAgentExperimentalStatusAsync() {
-	h.a.refreshAgentExperimentalStatusAsync()
+	h.a.chatCtrl().RefreshAgentExperimentalStatusAsync()
 }
 func (h *settingsHost) EnsureNodeConfigLoadedAsync(serverID string, force bool) {
 	h.a.profileSync().EnsureNodeConfigLoadedAsync(serverID, force)
@@ -392,25 +393,25 @@ func (h *settingsHost) PushNodeConfigAsync(serverID string, nc kongproto.NodeCon
 }
 
 func (h *settingsHost) CodexStatusForServer(serverID string) (agentproto.DaemonStatus, bool) {
-	return h.a.codexStatusForServer(serverID)
+	return h.a.chatCtrl().CodexStatusForServer(serverID)
 }
 func (h *settingsHost) CodexLoadingForServer(serverID string) bool {
-	return h.a.codexLoadingForServer(serverID)
+	return h.a.chatCtrl().CodexLoadingForServer(serverID)
 }
 func (h *settingsHost) RefreshCodexStatusForServerAsync(serverID string) {
-	h.a.refreshCodexStatusForServerAsync(serverID)
+	h.a.chatCtrl().RefreshCodexStatusForServerAsync(serverID)
 }
 func (h *settingsHost) AntigravityStatusForServer(serverID string) (agentproto.AntigravityStatus, bool) {
-	return h.a.antigravityStatusForServer(serverID)
+	return h.a.chatCtrl().AntigravityStatusForServer(serverID)
 }
 func (h *settingsHost) AntigravityLoadingForServer(serverID string) bool {
-	return h.a.antigravityLoadingForServer(serverID)
+	return h.a.chatCtrl().AntigravityLoadingForServer(serverID)
 }
 func (h *settingsHost) ApplyAntigravityStatus(serverID string, st agentproto.AntigravityStatus) {
-	h.a.applyAntigravityStatus(serverID, st)
+	h.a.chatCtrl().ApplyAntigravityStatus(serverID, st)
 }
 func (h *settingsHost) RefreshAntigravityStatusForServerAsync(serverID string) {
-	h.a.refreshAntigravityStatusForServerAsync(serverID)
+	h.a.chatCtrl().RefreshAntigravityStatusForServerAsync(serverID)
 }
 
 // Terminal
@@ -526,55 +527,55 @@ func (h *settingsHost) AgentChatTones(t *ui.Theme, p kit.Palette) (ui.Color, ui.
 func (h *settingsHost) RenderModelEffortPopover(c *ui.Context, anchor ui.Element, opts settingsui.ModelEffortPopoverOpts) {
 	a := h.a
 	if h.modelEffortSliders == nil {
-		h.modelEffortSliders = make(map[string]*agentEffortSliderState)
+		h.modelEffortSliders = make(map[string]*chat.AgentEffortSliderState)
 	}
 	slider := h.modelEffortSliders[opts.KeyID]
 	if slider == nil {
-		slider = &agentEffortSliderState{}
+		slider = &chat.AgentEffortSliderState{}
 		h.modelEffortSliders[opts.KeyID] = slider
 	}
 	t := c.Theme()
 	p := a.themePalette(t.Dark, kit.Colors(t.Dark))
 	tones := a.agentChatTones(t, p)
 	tx := a.tx(c)
-	a.renderModelEffortPopoverCore(c, t, p, tones, tx, anchor, modelEffortPickerProps{
-		keyID:              opts.KeyID,
-		attachFrom:         opts.AttachFrom,
-		attachTo:           opts.AttachTo,
-		serverID:           opts.ServerID,
-		engine:             opts.Engine,
-		canSwitchEngine:    opts.CanSwitchEngine,
-		model:              opts.Model,
-		shownEffort:        opts.ShownEffort,
-		fastMode:           opts.FastMode,
-		contextWindow:      opts.ContextWindow,
-		alwaysThinking:     opts.AlwaysThinking,
-		ultracode:          opts.Ultracode,
-		providerInstanceID: opts.ProviderInstanceID,
-		hasOverride:        opts.HasOverride,
-		state: modelEffortPickerState{
-			open:           opts.State.Open,
-			listOpen:       opts.State.ListOpen,
-			query:          opts.State.Query,
-			scope:          opts.State.Scope,
-			favOnly:        opts.State.FavOnly,
-			expanded:       opts.State.Expanded,
-			openedAt:       opts.State.OpenedAt,
-			stageChangedAt: opts.State.StageChangedAt,
-			effortSlider:   slider,
+	a.chatCtrl().RenderModelEffortPopoverCore(c, t, p, tones, tx, anchor, chat.ModelEffortPickerProps{
+		KeyID:              opts.KeyID,
+		AttachFrom:         opts.AttachFrom,
+		AttachTo:           opts.AttachTo,
+		ServerID:           opts.ServerID,
+		Engine:             opts.Engine,
+		CanSwitchEngine:    opts.CanSwitchEngine,
+		Model:              opts.Model,
+		ShownEffort:        opts.ShownEffort,
+		FastMode:           opts.FastMode,
+		ContextWindow:      opts.ContextWindow,
+		AlwaysThinking:     opts.AlwaysThinking,
+		Ultracode:          opts.Ultracode,
+		ProviderInstanceID: opts.ProviderInstanceID,
+		HasOverride:        opts.HasOverride,
+		State: chat.ModelEffortPickerState{
+			Open:           opts.State.Open,
+			ListOpen:       opts.State.ListOpen,
+			Query:          opts.State.Query,
+			Scope:          opts.State.Scope,
+			FavOnly:        opts.State.FavOnly,
+			Expanded:       opts.State.Expanded,
+			OpenedAt:       opts.State.OpenedAt,
+			StageChangedAt: opts.State.StageChangedAt,
+			EffortSlider:   slider,
 		},
-		effortOptionsFn:          opts.EffortOptionsFn,
-		recEffortFn:              opts.RecEffortFn,
-		supportsFastFn:           opts.SupportsFastFn,
-		modelDisplayFn:           opts.ModelDisplayFn,
-		onSelectModel:            opts.OnSelectModel,
-		onSelectEffort:           opts.OnSelectEffort,
-		onToggleFast:             opts.OnToggleFast,
-		onToggleContextWindow:    opts.OnToggleContextWindow,
-		onToggleAlwaysThinking:   opts.OnToggleAlwaysThinking,
-		onToggleUltracode:        opts.OnToggleUltracode,
-		onSelectProviderInstance: opts.OnSelectProviderInstance,
-		onReset:                  opts.OnReset,
+		EffortOptionsFn:          opts.EffortOptionsFn,
+		RecEffortFn:              opts.RecEffortFn,
+		SupportsFastFn:           opts.SupportsFastFn,
+		ModelDisplayFn:           opts.ModelDisplayFn,
+		OnSelectModel:            opts.OnSelectModel,
+		OnSelectEffort:           opts.OnSelectEffort,
+		OnToggleFast:             opts.OnToggleFast,
+		OnToggleContextWindow:    opts.OnToggleContextWindow,
+		OnToggleAlwaysThinking:   opts.OnToggleAlwaysThinking,
+		OnToggleUltracode:        opts.OnToggleUltracode,
+		OnSelectProviderInstance: opts.OnSelectProviderInstance,
+		OnReset:                  opts.OnReset,
 	})
 }
 func (h *settingsHost) RenderSandboxSelect(c *ui.Context, key string, opts settingsui.SandboxSelectOpts) ui.Element {
@@ -583,7 +584,7 @@ func (h *settingsHost) RenderSandboxSelect(c *ui.Context, key string, opts setti
 	p := a.themePalette(t.Dark, kit.Colors(t.Dark))
 	tones := a.agentChatTones(t, p)
 	tx := a.tx(c)
-	return a.agentSandboxSelect(c.Key(key), t, p, tones, tx, agentSandboxSelectProps{
+	return a.chatCtrl().AgentSandboxSelect(c.Key(key), t, p, tones, tx, chat.AgentSandboxSelectProps{
 		ServerID:  opts.ServerID,
 		Engine:    opts.Engine,
 		Cwd:       opts.Cwd,
@@ -599,9 +600,9 @@ func (h *settingsHost) EnsureScheduledTaskModelCatalogsAsync(serverID string) {
 
 func (h *settingsHost) ExecutionProfilesRaw(serverID string) ([]agentproto.ExecutionProfile, bool) {
 	sid := normalizeServerID(serverID)
-	localEmpty := len(h.a.agent.profiles) == 0 && len(h.a.agent.index.Profiles) == 0
+	localEmpty := len(h.a.chatCtrl().State.Profiles) == 0 && len(h.a.chatCtrl().State.Index.Profiles) == 0
 	if sid == localServerID {
-		return h.a.agentProfiles(), localEmpty
+		return h.a.chatCtrl().AgentProfiles(), localEmpty
 	}
 	if r := h.a.settingsCtrl().RemoteDeviceSettings(sid); r != nil && len(r.Profiles) > 0 {
 		return r.Profiles, localEmpty
@@ -612,10 +613,10 @@ func (h *settingsHost) ExecutionProfilesRaw(serverID string) ([]agentproto.Execu
 	return nil, localEmpty
 }
 func (h *settingsHost) ListProfilesAsync(serverID string, onDone func([]agentproto.ExecutionProfile, error)) {
-	h.a.agentListProfiles(serverID, onDone)
+	h.a.chatCtrl().AgentListProfiles(serverID, onDone)
 }
 func (h *settingsHost) UpsertProfileAsync(serverID string, prof agentproto.ExecutionProfile, onDone func(agentproto.ExecutionProfile, error)) {
-	h.a.agentUpsertProfile(serverID, prof, onDone)
+	h.a.chatCtrl().AgentUpsertProfile(serverID, prof, onDone)
 }
 
 // Scheduled Tasks
@@ -716,14 +717,14 @@ func (h *settingsHost) EnsureArchivedSessionsLoadedAsync(serverID string) {
 	h.a.gwMgr().EnsureArchivedSessionsLoadedAsync(serverID)
 }
 func (h *settingsHost) ArchivedSessionsIndex() (uint64, []agentproto.Session, int) {
-	idx := &h.a.agent.index
+	idx := &h.a.chatCtrl().State.Index
 	return idx.Revision, idx.ArchivedSessions, len(idx.Projects)
 }
 func (h *settingsHost) FindProject(projectID string) (agentproto.Project, bool) {
-	return h.a.agentFindProject(projectID)
+	return h.a.chatCtrl().AgentFindProject(projectID)
 }
 func (h *settingsHost) FindSessionAny(sessionID string) (agentproto.Session, bool) {
-	return h.a.agentFindSessionAny(sessionID)
+	return h.a.chatCtrl().AgentFindSessionAny(sessionID)
 }
 func (h *settingsHost) ProjectDisplayName(tx locales.Messages, proj agentproto.Project) string {
 	return kit.ProjectDisplayName(tx, proj)
@@ -751,9 +752,9 @@ func (h *settingsHost) RenderProjectMonogram(c *ui.Context, opts settingsui.Proj
 		Dark: opts.Dark, P: opts.Palette, Name: opts.Name, Size: opts.Size, Radius: opts.Radius, FontSize: opts.FontSize,
 	})
 }
-func (h *settingsHost) UnarchiveSessions(ids []string) { h.a.agentUnarchiveSessions(ids) }
+func (h *settingsHost) UnarchiveSessions(ids []string) { h.a.chatCtrl().AgentUnarchiveSessions(ids) }
 func (h *settingsHost) OpenArchivedSession(sessionID string, afterDone func()) {
-	h.a.agentUnarchiveSessionWithDone(sessionID, afterDone)
+	h.a.chatCtrl().AgentUnarchiveSessionWithDone(sessionID, afterDone)
 }
 func (h *settingsHost) SessionNeedsOrphanWorktreeConfirm(sessionID string) bool {
 	return h.a.worktreeUI().SessionNeedsOrphanConfirm(sessionID)
@@ -761,7 +762,7 @@ func (h *settingsHost) SessionNeedsOrphanWorktreeConfirm(sessionID string) bool 
 func (h *settingsHost) RequestDeleteSessionWithWorktreeCheck(sessionID string) {
 	h.a.worktreeUI().RequestDeleteWithCheck(sessionID)
 }
-func (h *settingsHost) DeleteSessions(ids []string) { h.a.agentDeleteSessions(ids) }
+func (h *settingsHost) DeleteSessions(ids []string) { h.a.chatCtrl().AgentDeleteSessions(ids) }
 
 func (h *settingsHost) HasControlBackendFor(serverID string) bool {
 	return h.a.gwMgr().HasControlBackendFor(serverID)
@@ -772,12 +773,12 @@ func (h *settingsHost) ServerGenFor(serverID string) uint64 {
 func (h *settingsHost) ProjectsOnServer(serverID string) []agentproto.Project {
 	return h.a.scheduledTasks().ProjectsOnServer(serverID)
 }
-func (h *settingsHost) SelectedProjectID() string { return h.a.agent.sidebarSearch.SelectedProjectID }
+func (h *settingsHost) SelectedProjectID() string { return h.a.chatCtrl().State.SidebarSearch.SelectedProjectID }
 func (h *settingsHost) ProviderListExternalThreads(agent, projectID string, onLoaded func([]agentproto.ExternalThreadCandidate, error)) {
 	agentchat.ListExternalThreads(h.a.externalThreadsHost(), agent, projectID, onLoaded)
 }
 func (h *settingsHost) IsSyncExternalThreadsActive(projectID string) bool {
-	return h.a.agentPendingOpActive(nil, agentPendingOpKey(agentPendingSync, projectID))
+	return h.a.chatCtrl().AgentPendingOpActive(nil, chat.AgentPendingOpKey(chat.AgentPendingSync, projectID))
 }
 func (h *settingsHost) ProviderSyncExternalThreads(agent, projectID string, threadIDs []string, onDone func(int, error)) {
 	agentchat.SyncExternalThreads(h.a.externalThreadsHost(), agent, projectID, threadIDs, onDone)
@@ -790,11 +791,11 @@ func (h *settingsHost) CallResourceProtection(ctx context.Context, host, method 
 	return err
 }
 func (h *settingsHost) AllSessionsIndex() ([]agentproto.Session, []agentproto.Session) {
-	return h.a.agent.index.Sessions, h.a.agent.index.ArchivedSessions
+	return h.a.chatCtrl().State.Index.Sessions, h.a.chatCtrl().State.Index.ArchivedSessions
 }
 
 func (h *settingsHost) MonoFontFamily() string                  { return h.a.monoFontFamily() }
-func (h *settingsHost) AgentUserProjects() []agentproto.Project { return h.a.agentUserProjects() }
+func (h *settingsHost) AgentUserProjects() []agentproto.Project { return h.a.chatCtrl().AgentUserProjects() }
 func (h *settingsHost) ResolvedWorktreeSettingsForProject(projectID string) agentproto.ResolvedWorktreeSettings {
 	return h.a.worktreeUI().ResolvedSettingsForProject(projectID)
 }
@@ -808,7 +809,7 @@ func (h *settingsHost) FetchWorktreeSettingsForServer(serverID string) {
 	h.a.worktreeUI().FetchSettingsForServer(serverID, nil)
 }
 func (h *settingsHost) HasWorktreeSettingsSaveHook() bool {
-	hooks := h.a.agent.wtPrefsA.ActionHooks
+	hooks := h.a.chatCtrl().State.WtPrefsA.ActionHooks
 	return hooks != nil && hooks.OnSettingsSaved != nil
 }
 func (h *settingsHost) RunWorktreeCleanupNow(serverID, projectID string, onReport func(agentproto.WorktreeCleanupReport)) {
@@ -818,8 +819,8 @@ func (h *settingsHost) RunWorktreeCleanupNow(serverID, projectID string, onRepor
 		target = localServerID
 	}
 	_, rawPID := splitServerEntityID(strings.TrimSpace(projectID))
-	if a.agent.wtPrefsA.ActionHooks != nil && a.agent.wtPrefsA.ActionHooks.OnRunCleanupNow != nil {
-		rep := a.agent.wtPrefsA.ActionHooks.OnRunCleanupNow(rawPID)
+	if a.chatCtrl().State.WtPrefsA.ActionHooks != nil && a.chatCtrl().State.WtPrefsA.ActionHooks.OnRunCleanupNow != nil {
+		rep := a.chatCtrl().State.WtPrefsA.ActionHooks.OnRunCleanupNow(rawPID)
 		if onReport != nil {
 			onReport(rep)
 		}

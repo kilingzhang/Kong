@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -101,7 +102,7 @@ func TestAgentQueueSendWhileRunningSteerEditRemoveAndAutoDrain(t *testing.T) {
 		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
 	tx := a.msg()
-	pv := a.agent.ensurePaneView(blkID)
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
 
 	mu.Lock()
 	if len(turnStarts) != 1 || turnStarts[0] != "bootstrap turn" {
@@ -117,8 +118,8 @@ func TestAgentQueueSendWhileRunningSteerEditRemoveAndAutoDrain(t *testing.T) {
 	tt.Key(0, ui.KeyEnter)
 	pumpWithAdvance(h, a, tt, 100*time.Millisecond)
 
-	if pv.draft != "" {
-		t.Fatalf("expected composer draft cleared after queueing, got %q", pv.draft)
+	if pv.Draft != "" {
+		t.Fatalf("expected composer draft cleared after queueing, got %q", pv.Draft)
 	}
 	if !tt.HasText(tx.AgentQueueDeckTitle(1)) || !tt.HasText("Queued message alpha") {
 		t.Fatalf("expected queue deck with 1 item, texts=%v", tt.Texts())
@@ -158,8 +159,8 @@ func TestAgentQueueSendWhileRunningSteerEditRemoveAndAutoDrain(t *testing.T) {
 	// 3. Edit #1 back into composer, refine text, and re-queue (now becomes #2 behind beta).
 	clickButtonAtRowIndex(t, tt, tx.AgentQueueEditTooltip(), 0)
 	pumpWithAdvance(h, a, tt, 100*time.Millisecond)
-	if pv.draft != "Queued message alpha" {
-		t.Fatalf("expected Edit to restore queued prompt into composer draft, got %q", pv.draft)
+	if pv.Draft != "Queued message alpha" {
+		t.Fatalf("expected Edit to restore queued prompt into composer draft, got %q", pv.Draft)
 	}
 	if !tt.HasText(tx.AgentQueueDeckTitle(1)) {
 		t.Fatalf("expected 1 item remaining in queue while editing, texts=%v", tt.Texts())
@@ -198,7 +199,7 @@ func TestAgentQueueSendWhileRunningSteerEditRemoveAndAutoDrain(t *testing.T) {
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		pumpWithAdvance(h, a, tt, 30*time.Millisecond)
-		if sv := a.agent.sessions[sess.ID]; sv != nil && sv.Status != "running" {
+		if sv := a.chatCtrl().State.Sessions[sess.ID]; sv != nil && sv.Status != "running" {
 			t.Fatalf("expected session status to remain running across queued turn drain, got %q", sv.Status)
 		}
 		if cur, _, ok := h.svc.FindSession(sess.ID); ok && cur.Status != "running" {
@@ -220,7 +221,7 @@ func TestAgentQueueSendWhileRunningSteerEditRemoveAndAutoDrain(t *testing.T) {
 	if len(gotStarts) != 2 || gotStarts[1] != "Queued message beta" {
 		t.Fatalf("expected Turn 2 auto-drained with 'Queued message beta', got %v", gotStarts)
 	}
-	if sv := a.agent.sessions[sess.ID]; sv != nil && len(sv.Sched.QueuedTurns) != 0 {
+	if sv := a.chatCtrl().State.Sessions[sess.ID]; sv != nil && len(sv.Sched.QueuedTurns) != 0 {
 		t.Fatalf("expected session queue empty after auto-drain, got %+v", sv.Sched.QueuedTurns)
 	}
 	if !tt.HasText("Queued message beta") {
@@ -236,8 +237,8 @@ func TestAgentQueueRendersCitationCards(t *testing.T) {
 		Version: citpkg.Version, EnvironmentID: localServerID, ThreadID: sess.ID,
 		MessageID: "quoted-message", Text: quote, Comment: &comment, End: len(quote),
 	}
-	sv := a.agent.ensureSessionView(sess.ID)
-	source := &agentRenderItem{
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
+	source := &chat.AgentRenderItem{
 		ID: citation.MessageID, TurnID: "turn-m2-1", Kind: "assistant",
 		Phase: "final_answer", Status: "completed", Completed: true, Text: quote,
 	}
@@ -247,7 +248,7 @@ func TestAgentQueueRendersCitationCards(t *testing.T) {
 	link := citpkg.Serialize(citation)
 	mixed := "Compare this " + link + " with the other approach."
 	for _, prompt := range []string{link, mixed} {
-		a.agentEnqueueTurn(agentTurnEnqueueReq{blockID: blockID, sessionID: sess.ID, prompt: prompt})
+		a.chatCtrl().AgentEnqueueTurn(chat.AgentTurnEnqueueReq{BlockID: blockID, SessionID: sess.ID, Prompt: prompt})
 		h.pump(a, tt)
 	}
 
@@ -264,26 +265,26 @@ func TestAgentQueueRendersCitationCards(t *testing.T) {
 	saveSnapshot(t, tt, "codex-queue-citations")
 	card := cards[0]
 	tt.ClickAt(card.X+card.W/2, card.Y+card.H/2)
-	pv := a.agent.panes[blockID]
-	if pv.citations.citationHighlight.MessageID != citation.MessageID {
-		t.Fatalf("queued citation did not reveal its source: %q", pv.citations.citationHighlight.MessageID)
+	pv := a.chatCtrl().State.Panes[blockID]
+	if pv.Citations.CitationHighlight.MessageID != citation.MessageID {
+		t.Fatalf("queued citation did not reveal its source: %q", pv.Citations.CitationHighlight.MessageID)
 	}
 
 	// Drag from the citation itself. The same gesture must not follow its link.
-	pv.citations.citationHighlight = citpkg.Citation{}
+	pv.Citations.CitationHighlight = citpkg.Citation{}
 	tt.Press(card.X+card.W/2, card.Y+card.H/2)
 	tt.Move(cards[1].X+card.W/2, cards[1].Y+cards[1].H/2)
 	tt.Release(cards[1].X+card.W/2, cards[1].Y+cards[1].H/2)
 	h.pump(a, tt)
 	queued := h.svc.QueuedTurns(sess.ID)
-	if len(queued) != 2 || queued[0].Prompt != mixed || queued[1].Prompt != link || pv.citations.citationHighlight.MessageID != "" {
+	if len(queued) != 2 || queued[0].Prompt != mixed || queued[1].Prompt != link || pv.Citations.CitationHighlight.MessageID != "" {
 		t.Fatalf("dragging a citation should reorder the original prompts without following the link: %v", queued)
 	}
 
 	clickButtonAtRowIndex(t, tt, a.msg().AgentQueueEditTooltip(), 0)
 	h.pump(a, tt)
-	if pv.draft != mixed {
-		t.Fatalf("edit did not restore the original mixed prompt: %q", pv.draft)
+	if pv.Draft != mixed {
+		t.Fatalf("edit did not restore the original mixed prompt: %q", pv.Draft)
 	}
 }
 
@@ -303,14 +304,14 @@ func TestAgentQueueRendersRichMessageContent(t *testing.T) {
 		}
 	}
 	const prompt = "Review @queue-notes.txt\nKeep the second line."
-	a.agentEnqueueTurn(agentTurnEnqueueReq{
-		blockID: blockID, sessionID: sess.ID, prompt: prompt, attachments: []string{filePath},
-		media: []agentproto.MediaInput{
+	a.chatCtrl().AgentEnqueueTurn(chat.AgentTurnEnqueueReq{
+		BlockID: blockID, SessionID: sess.ID, Prompt: prompt, Attachments: []string{filePath},
+		Media: []agentproto.MediaInput{
 			{Kind: agentproto.MediaKindLocalImage, Path: imagePath, Detail: agentproto.ImageDetailHigh},
 			{Kind: agentproto.MediaKindLocalAudio, Path: audioPath, DurationMs: 2300},
 		},
-		skills:   []agentproto.SkillInput{{Name: "review", Path: filepath.Join(h.repoDir, "SKILL.md")}},
-		mentions: []agentproto.MentionInput{{Name: "queue-notes.txt", Path: filePath}},
+		Skills:   []agentproto.SkillInput{{Name: "review", Path: filepath.Join(h.repoDir, "SKILL.md")}},
+		Mentions: []agentproto.MentionInput{{Name: "queue-notes.txt", Path: filePath}},
 	})
 	h.pump(a, tt)
 
@@ -323,7 +324,7 @@ func TestAgentQueueRendersRichMessageContent(t *testing.T) {
 	if control, ok := tt.AccessByRole(ui.RoleButton, "queue-notes.txt"); ok {
 		t.Fatalf("queued file mention rendered a duplicate attachment chip: %+v", control)
 	}
-	for _, label := range []string{prompt, "$review", "0:02", agentImageDetailShortLabel(tx, agentproto.ImageDetailHigh)} {
+	for _, label := range []string{prompt, "$review", "0:02", chat.AgentImageDetailShortLabel(tx, agentproto.ImageDetailHigh)} {
 		if !tt.HasText(label) {
 			t.Fatalf("expected queued content %q, texts=%v", label, tt.Texts())
 		}
@@ -336,7 +337,7 @@ func TestAgentQueueRendersRichMessageContent(t *testing.T) {
 	tt.Key(0, ui.KeyEscape)
 
 	const last = "The final item stays reachable"
-	a.agentEnqueueTurn(agentTurnEnqueueReq{blockID: blockID, sessionID: sess.ID, prompt: last})
+	a.chatCtrl().AgentEnqueueTurn(chat.AgentTurnEnqueueReq{BlockID: blockID, SessionID: sess.ID, Prompt: last})
 	h.pump(a, tt)
 	tt.SetSize(800, 580)
 	imageTile, _ := tt.AccessByRole(ui.RoleButton, "queue-image.png")
@@ -510,7 +511,7 @@ func TestAgentQueuePausesOnInterruptAndResumesWithSendNow(t *testing.T) {
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		pumpWithAdvance(h, a, tt, 30*time.Millisecond)
-		if sv := a.agent.sessions[sess.ID]; sv != nil && sv.Status != "running" {
+		if sv := a.chatCtrl().State.Sessions[sess.ID]; sv != nil && sv.Status != "running" {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -556,7 +557,7 @@ func TestAgentQueuePausesOnInterruptAndResumesWithSendNow(t *testing.T) {
 	if len(gotStarts) != 2 || gotStarts[1] != "Hold this until I confirm" {
 		t.Fatalf("expected Send now to start Turn 2 with queued prompt, got %v", gotStarts)
 	}
-	if sv := a.agent.sessions[sess.ID]; sv != nil && len(sv.Sched.QueuedTurns) != 0 {
+	if sv := a.chatCtrl().State.Sessions[sess.ID]; sv != nil && len(sv.Sched.QueuedTurns) != 0 {
 		t.Fatalf("expected queue cleared after Send now, got %+v", sv.Sched.QueuedTurns)
 	}
 }
@@ -618,7 +619,7 @@ func TestAgentComposerContinueAfterInterruptAndQueue(t *testing.T) {
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		pumpWithAdvance(h, a, tt, 30*time.Millisecond)
-		if sv := a.agent.sessions[sess.ID]; sv != nil && sv.Status != "running" {
+		if sv := a.chatCtrl().State.Sessions[sess.ID]; sv != nil && sv.Status != "running" {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -735,7 +736,7 @@ func TestAgentComposerContinueAfterInterruptAndQueue(t *testing.T) {
 	deadline = time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		pumpWithAdvance(h, a, tt, 30*time.Millisecond)
-		if sv := a.agent.sessions[sess.ID]; sv != nil && sv.Status == "idle" {
+		if sv := a.chatCtrl().State.Sessions[sess.ID]; sv != nil && sv.Status == "idle" {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -763,7 +764,7 @@ func TestAgentComposerContinueAfterFailedTurn(t *testing.T) {
 	h.tr.emitNotify(context.Background(), "turn/completed", map[string]any{
 		"threadId": "thr-m2",
 		"turn": map[string]any{
-			"id":     a.agent.sessions[sess.ID].ActiveTurnID,
+			"id":     a.chatCtrl().State.Sessions[sess.ID].ActiveTurnID,
 			"status": "failed",
 			"items":  []any{},
 			"error":  map[string]any{"message": failure},
@@ -787,7 +788,7 @@ func TestAgentComposerContinueAfterFailedTurn(t *testing.T) {
 	if prompt := extractTurnInputText(req.Params); prompt != tx.AgentContinuePrompt() || resumed.ThreadID != "thr-m2" {
 		t.Fatalf("expected continuation on the same thread, got prompt=%q thread=%q", prompt, resumed.ThreadID)
 	}
-	if a.agent.ensurePaneView(blkID).draft != "" || tt.HasText(failure) {
+	if a.chatCtrl().State.EnsurePaneView(blkID).Draft != "" || tt.HasText(failure) {
 		t.Fatalf("expected an empty draft and a cleared error after resuming, texts=%v", tt.Texts())
 	}
 	if button, ok := tt.AccessByRole(ui.RoleButton, tx.AgentStop()); !ok || button.Disabled {
@@ -838,7 +839,7 @@ func TestAgentComposerContinueErrorPreservesEmptyDraft(t *testing.T) {
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		pumpWithAdvance(h, a, tt, 30*time.Millisecond)
-		if sv := a.agent.sessions[sess.ID]; sv != nil && sv.Status != "running" {
+		if sv := a.chatCtrl().State.Sessions[sess.ID]; sv != nil && sv.Status != "running" {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -850,14 +851,14 @@ func TestAgentComposerContinueErrorPreservesEmptyDraft(t *testing.T) {
 	deadline = time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		pumpWithAdvance(h, a, tt, 30*time.Millisecond)
-		if sv := a.agent.sessions[sess.ID]; sv != nil && sv.Status == "error" {
+		if sv := a.chatCtrl().State.Sessions[sess.ID]; sv != nil && sv.Status == "error" {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	pumpWithAdvance(h, a, tt, 100*time.Millisecond)
 
-	if gotDraft := a.agent.ensurePaneView(blkID).draft; gotDraft != "" {
+	if gotDraft := a.chatCtrl().State.EnsurePaneView(blkID).Draft; gotDraft != "" {
 		t.Fatalf("expected failed Continue not to pollute empty composer draft, got %q", gotDraft)
 	}
 	if !tt.HasText(tx.AgentContinue()) {
@@ -902,7 +903,7 @@ func TestAgentQueueCmdEnterSteersWithoutSplittingPane(t *testing.T) {
 		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
 	tx := a.msg()
-	pv := a.agent.ensurePaneView(blkID)
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
 	initialBlocks := len(a.wsCtrl().EnsureLayout().Blocks)
 
 	if got := shortcutsui.Key(a.prefs.Shortcuts, "pane.split.auto"); got != "" {
@@ -948,8 +949,8 @@ func TestAgentQueueCmdEnterSteersWithoutSplittingPane(t *testing.T) {
 	if len(a.wsCtrl().EnsureLayout().Blocks) != initialBlocks {
 		t.Fatalf("Cmd+Enter with draft must not split the pane: blocks=%d want=%d", len(a.wsCtrl().EnsureLayout().Blocks), initialBlocks)
 	}
-	if pv.draft != "" {
-		t.Fatalf("expected composer draft cleared after direct Cmd+Enter steer, got %q", pv.draft)
+	if pv.Draft != "" {
+		t.Fatalf("expected composer draft cleared after direct Cmd+Enter steer, got %q", pv.Draft)
 	}
 	mu.Lock()
 	gotSteers = append([]string(nil), steerCalls...)
@@ -1131,12 +1132,12 @@ func TestAgentQueueAndDirectCrossEngineSteer(t *testing.T) {
 	h.svc.RegisterDriver(claudeDrv)
 
 	tx := a.msg()
-	pv := a.agent.ensurePaneView(blkID)
-	sv := a.agent.ensureSessionView(sess.ID)
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 
 	// 1. Switch composer engine to Claude while Codex turn is running, queue via Enter, then click Steer.
-	pv.pickerUI.engineOverride = agentproto.EngineClaude
-	pv.pickerUI.modelOverride = "claude-opus-4-6"
+	pv.PickerUI.EngineOverride = agentproto.EngineClaude
+	pv.PickerUI.ModelOverride = "claude-opus-4-6"
 	click(t, tt, tx.AgentComposerPlaceholder())
 	tt.Type("Switch to Claude via queued steer")
 	tt.Frame()
@@ -1172,8 +1173,8 @@ func TestAgentQueueAndDirectCrossEngineSteer(t *testing.T) {
 	}
 
 	// 2. While Claude turn is running, switch composer back to Codex and press Cmd+Enter for direct cross-engine steer.
-	pv.pickerUI.engineOverride = agentproto.EngineCodex
-	pv.pickerUI.modelOverride = "gpt-5.4"
+	pv.PickerUI.EngineOverride = agentproto.EngineCodex
+	pv.PickerUI.ModelOverride = "gpt-5.4"
 	click(t, tt, tx.AgentComposerPlaceholder())
 	tt.Type("Direct steer back to Codex")
 	tt.Frame()
@@ -1192,8 +1193,8 @@ func TestAgentQueueAndDirectCrossEngineSteer(t *testing.T) {
 	if len(gotCodexStarts) < 2 || !strings.Contains(gotCodexStarts[len(gotCodexStarts)-1], "Direct steer back to Codex") {
 		t.Fatalf("expected Codex restarted directly on Cmd+Enter cross-engine steer, starts=%+v", gotCodexStarts)
 	}
-	if pv.draft != "" {
-		t.Fatalf("expected composer draft cleared after direct cross-engine steer, got %q", pv.draft)
+	if pv.Draft != "" {
+		t.Fatalf("expected composer draft cleared after direct cross-engine steer, got %q", pv.Draft)
 	}
 	if sv.TurnError != "" {
 		t.Fatalf("expected no turn error after direct cross-engine steer, got %q", sv.TurnError)

@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"context"
 	"encoding/json"
 	"errors"
@@ -29,18 +30,18 @@ func TestAgentOlderTurnsPrependAndControlState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(sess.ID)
-	sv := a.agent.ensureSessionView(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
 	sv.Truncated = true
 	sv.OlderPull.OldestLoadedTurnID = "turn-new"
-	sv.Items = []*agentRenderItem{{
+	sv.Items = []*chat.AgentRenderItem{{
 		ID: "u-new", TurnID: "turn-new", Kind: "user", Text: "newest prompt",
 	}}
-	sv.rebuildItemIndexes()
+	sv.RebuildItemIndexes()
 	tt.Frame()
 
 	if !tt.HasText("Load earlier turns") {
@@ -54,7 +55,7 @@ func TestAgentOlderTurnsPrependAndControlState(t *testing.T) {
 	}
 	sv.OlderPull.OlderBusy = false
 
-	a.applyAgentOlderTurns(sess.ID, agentproto.OlderTurnsResult{
+	a.chatCtrl().ApplyAgentOlderTurns(sess.ID, agentproto.OlderTurnsResult{
 		Turns: []agentproto.HydrateTurn{{
 			TurnID:        "turn-old",
 			Status:        "completed",
@@ -90,13 +91,13 @@ func TestAgentOlderTurnsPrependAndControlState(t *testing.T) {
 }
 
 func TestAgentErrIsMethodNotFound(t *testing.T) {
-	if !agentErrIsMethodNotFound(&kongproto.APIError{Code: kongproto.ErrCodeMethodNotFound, Status: 404, Message: "unknown method"}) {
+	if !chat.AgentErrIsMethodNotFound(&kongproto.APIError{Code: kongproto.ErrCodeMethodNotFound, Status: 404, Message: "unknown method"}) {
 		t.Fatal("expected the structured method_not_found error to be detected")
 	}
-	if agentErrIsMethodNotFound(&kongproto.APIError{Code: kongproto.ErrCodeTimeout, Status: 504}) {
+	if chat.AgentErrIsMethodNotFound(&kongproto.APIError{Code: kongproto.ErrCodeTimeout, Status: 504}) {
 		t.Fatal("a timeout must stay a normal error")
 	}
-	if agentErrIsMethodNotFound(errors.New("unknown method")) {
+	if chat.AgentErrIsMethodNotFound(errors.New("unknown method")) {
 		t.Fatal("an unstructured error must not be mistaken for method_not_found")
 	}
 }
@@ -115,18 +116,18 @@ func TestAgentOlderTurnsUnsupportedServerShowsHintAndRecovers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(sess.ID)
-	sv := a.agent.ensureSessionView(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
 	sv.Truncated = true
 	sv.OlderPull.OldestLoadedTurnID = "turn-new"
-	sv.Items = []*agentRenderItem{{
+	sv.Items = []*chat.AgentRenderItem{{
 		ID: "u-new", TurnID: "turn-new", Kind: "user", Text: "newest prompt",
 	}}
-	sv.rebuildItemIndexes()
+	sv.RebuildItemIndexes()
 	// Simulate a server build that predates codex.session.older_turns.
 	a.server.Gen = 3
 	sv.OlderPull.OlderUnsupportedGen = 3
@@ -146,19 +147,19 @@ func TestAgentOlderTurnsUnsupportedServerShowsHintAndRecovers(t *testing.T) {
 	if !tt.HasText("The Kong server needs to update before earlier turns can load.") {
 		t.Fatalf("expected a server-update hint instead of a raw 404, texts=%v toasts=%v", tt.Texts(), pendingToastTexts(a))
 	}
-	if !a.agentOlderUnsupported(sess.ID, sv) {
+	if !a.chatCtrl().AgentOlderUnsupported(sess.ID, sv) {
 		t.Fatal("expected the current server generation to be marked unsupported")
 	}
 
 	// A server restart bumps the generation, which clears the stale state so
 	// the control and the scroll trigger work again without a new session.
 	a.server.Gen = 4
-	if a.agentOlderUnsupported(sess.ID, sv) {
+	if a.chatCtrl().AgentOlderUnsupported(sess.ID, sv) {
 		t.Fatal("older-turn support should recover after the server reconnects")
 	}
 }
 
-func agentItemIDsForTest(items []*agentRenderItem) []string {
+func agentItemIDsForTest(items []*chat.AgentRenderItem) []string {
 	out := make([]string, 0, len(items))
 	for _, item := range items {
 		if item != nil {
@@ -241,25 +242,25 @@ func TestAgentPullFallbackAutoRecoversProseToolStepsAndOmittedSteps(t *testing.T
 		t.Fatal("expected synced thr-ui-pull session")
 	}
 	sess := snap.Sessions[0]
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	tt.Frame()
 
 	// Seed an already-loaded full older turn to verify contiguous preservation across re-hydrate.
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
 	sv.Truncated = false
 	sv.OlderPull.OldestLoadedTurnID = "turn-prev"
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u-prev", TurnID: "turn-prev", Kind: "user", Text: "Check the repository status first.", Completed: true, Status: "completed"},
 		{ID: "a-prev", TurnID: "turn-prev", Kind: "assistant", Text: "Remove the root instruction file, then move signing configuration to environment variables.", Completed: true, Status: "completed"},
 	}
-	sv.rebuildItemIndexes()
+	sv.RebuildItemIndexes()
 
 	hasEarlier := true
-	a.applyAgentHydrateResult(agentproto.HydrateResult{
+	a.chatCtrl().ApplyAgentHydrateResult(agentproto.HydrateResult{
 		Session:         sess,
 		Truncated:       true,
 		HasEarlierTurns: &hasEarlier,
@@ -401,29 +402,29 @@ func TestAgentOlderTurnsPreservesTruncatedWhenActiveBoundaryNotPersistedYet(t *t
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(sess.ID)
-	sv := a.agent.ensureSessionView(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
 	sv.Truncated = true
 	sv.ActiveTurnID = "turn-live"
 	sv.OlderPull.OldestLoadedTurnID = "turn-live"
-	sv.Items = []*agentRenderItem{{
+	sv.Items = []*chat.AgentRenderItem{{
 		ID: "cmd-live", TurnID: "turn-live", Kind: "command", Command: "echo running", Status: "running",
 	}}
-	sv.rebuildItemIndexes()
+	sv.RebuildItemIndexes()
 	tt.Frame()
 
 	// Simulate an older server returning empty turns before turn-live is flushed to disk.
-	a.applyAgentOlderTurns(sess.ID, agentproto.OlderTurnsResult{Turns: nil, HasMore: false})
+	a.chatCtrl().ApplyAgentOlderTurns(sess.ID, agentproto.OlderTurnsResult{Turns: nil, HasMore: false})
 	tt.Frame()
 
 	if !sv.Truncated {
 		t.Fatal("expected sv.Truncated preserved while oldestLoadedTurnID is still the active turn")
 	}
-	if !sv.olderAutoDeferred() {
+	if !sv.OlderAutoDeferred() {
 		t.Fatal("expected automatic scroll-top retry deferred while the same turn remains active")
 	}
 	if !tt.HasText("Load earlier turns") {
@@ -432,7 +433,7 @@ func TestAgentOlderTurnsPreservesTruncatedWhenActiveBoundaryNotPersistedYet(t *t
 
 	// Once the active turn completes, olderAutoDeferred clears automatically.
 	sv.ActiveTurnID = ""
-	if sv.olderAutoDeferred() {
+	if sv.OlderAutoDeferred() {
 		t.Fatal("expected olderAutoDeferred to clear once activeTurnID ends")
 	}
 }

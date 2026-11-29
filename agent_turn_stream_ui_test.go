@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"bytes"
 	"context"
 	"image"
@@ -39,19 +40,19 @@ func TestAgentMultiAnswerAndPostAnswerDeliverablesNeverSwallowFinalAnswer(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
 	sv.Status = "idle"
 	sv.ActiveTurnID = ""
 	sv.Disclosures.TurnDurationMs = map[string]int64{"turn-ma": 14_000}
 	sv.Disclosures.TurnCompletedAtMs = map[string]int64{"turn-ma": time.Now().UnixMilli()}
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u-ma", TurnID: "turn-ma", Kind: "user", Completed: true, Status: "completed", SentAtMs: time.Now().Add(-14 * time.Second).UnixMilli(), Text: "Run two milestones and update plan"},
 		{ID: "th-1", TurnID: "turn-ma", Kind: "thought", Completed: true, Status: "completed", ThoughtSummary: "Checking milestone 1"},
 		{ID: "cmd-1", TurnID: "turn-ma", Kind: "command", Completed: true, Status: "completed", Command: "go test ./internal/...", DurationMs: 6_000},
@@ -74,7 +75,7 @@ func TestAgentMultiAnswerAndPostAnswerDeliverablesNeverSwallowFinalAnswer(t *tes
 	sv.ContentSeq++
 	tt.Frame()
 
-	segs := groupAgentTurnSegments(sv.Items, "")
+	segs := chat.GroupAgentTurnSegments(sv.Items, "")
 	if len(segs) != 4 {
 		t.Fatalf("len(segs) = %d, want 4 (user, ans-1, ans-2, post-answer tail)", len(segs))
 	}
@@ -165,14 +166,14 @@ func TestAgentContinuationWakeupAndHandoffTurnsMergeIntoSingleDisplayTurn(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 
 	base := time.Date(2026, 11, 21, 23, 52, 0, 0, time.Local)
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
 	sv.Status = "idle"
 	sv.ActiveTurnID = ""
@@ -188,10 +189,10 @@ func TestAgentContinuationWakeupAndHandoffTurnsMergeIntoSingleDisplayTurn(t *tes
 		"turn-3": base.Add(230 * time.Second).UnixMilli(),
 		"turn-4": base.Add(300 * time.Second).UnixMilli(),
 	}
-	sv.OlderPull.TurnOmitted = map[string]*agentTurnOmittedState{
+	sv.OlderPull.TurnOmitted = map[string]*chat.AgentTurnOmittedState{
 		"turn-2": {Count: 3},
 	}
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u1", TurnID: "turn-1", Kind: "user", Completed: true, Status: "completed", SentAtMs: base.UnixMilli(), Text: "Filter all session warnings in UI"},
 		{ID: "cmd-1", TurnID: "turn-1", Kind: "command", Completed: true, Status: "completed", Command: "go vet .", DurationMs: 99_000},
 		{ID: "ans-1", TurnID: "turn-1", Kind: "assistant", Completed: true, Status: "completed", Text: "Running background tests now."},
@@ -212,7 +213,7 @@ func TestAgentContinuationWakeupAndHandoffTurnsMergeIntoSingleDisplayTurn(t *tes
 	sv.ContentSeq++
 	tt.Frame()
 
-	turns := groupAgentDisplayTurns(groupAgentTurnSegments(sv.Items, ""))
+	turns := chat.GroupAgentDisplayTurns(chat.GroupAgentTurnSegments(sv.Items, ""))
 	if len(turns) != 2 {
 		t.Fatalf("len(displayTurns) = %d, want 2 (merged turn-1..3 + turn-4)", len(turns))
 	}
@@ -258,20 +259,20 @@ func TestAgentContinuationWakeupAndHandoffTurnsMergeIntoSingleDisplayTurn(t *tes
 	}
 
 	// Rollback confirm from u1 must count real user turns (2: u1 + u2), not raw backend TurnIDs (4).
-	_, chatBlk := a.ensureChatTargetInActiveWindow()
+	_, chatBlk := a.chatCtrl().EnsureChatTargetInActiveWindow()
 	if chatBlk == nil {
 		t.Fatal("missing active chat block")
 	}
-	a.agentOpenRollbackConfirm(chatBlk.ID, sv, sv.Items[0])
-	if !a.agent.mediaModals.rollbackConfirm.open || a.agent.mediaModals.rollbackConfirm.turnCount != 2 {
+	a.chatCtrl().AgentOpenRollbackConfirm(chatBlk.ID, sv, sv.Items[0])
+	if !a.chatCtrl().State.MediaModals.RollbackConfirm.Open || a.chatCtrl().State.MediaModals.RollbackConfirm.TurnCount != 2 {
 		t.Fatalf("expected rollback confirm turnCount=2 for 2 real user turns (turn-1..3 + turn-4), got open=%v turnCount=%d",
-			a.agent.mediaModals.rollbackConfirm.open, a.agent.mediaModals.rollbackConfirm.turnCount)
+			a.chatCtrl().State.MediaModals.RollbackConfirm.Open, a.chatCtrl().State.MediaModals.RollbackConfirm.TurnCount)
 	}
-	a.agent.mediaModals.rollbackConfirm.open = false
+	a.chatCtrl().State.MediaModals.RollbackConfirm.Open = false
 
 	// While a trailing continuation wakeup is still active after an earlier answer,
 	// that earlier answer must not prematurely show "Ended …" above the live spinner.
-	liveTurns := groupAgentDisplayTurns(groupAgentTurnSegments([]*agentRenderItem{
+	liveTurns := chat.GroupAgentDisplayTurns(chat.GroupAgentTurnSegments([]*chat.AgentRenderItem{
 		sv.Items[0],
 		sv.Items[1],
 		sv.Items[2],
@@ -280,13 +281,13 @@ func TestAgentContinuationWakeupAndHandoffTurnsMergeIntoSingleDisplayTurn(t *tes
 	if len(liveTurns) != 1 {
 		t.Fatalf("expected active continuation to stay in 1 displayTurn, got %d", len(liveTurns))
 	}
-	if key := agentTerminalAnswerKey(liveTurns[0]); key != "" {
+	if key := chat.AgentTerminalAnswerKey(liveTurns[0]); key != "" {
 		t.Fatalf("expected no terminal answer footer while trailing continuation is running, got %q", key)
 	}
 
 	// Mid-turn steer sharing TurnID stays inside the turn; a steer that fell back
 	// to starting its own TurnID begins a separate visual turn.
-	steerTurns := groupAgentDisplayTurns(groupAgentTurnSegments([]*agentRenderItem{
+	steerTurns := chat.GroupAgentDisplayTurns(chat.GroupAgentTurnSegments([]*chat.AgentRenderItem{
 		{ID: "su1", TurnID: "t1", Kind: "user", Completed: true, Text: "Start"},
 		{ID: "su2", TurnID: "t1", Kind: "user", Phase: "steer", Completed: true, Text: "Mid-turn steer"},
 		{ID: "sa1", TurnID: "t1", Kind: "assistant", Completed: true, Text: "Turn 1 done"},
@@ -317,17 +318,17 @@ func TestAgentSingleCommentarySettledTurnPromotesToAnswerWithCopyFooter(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
 	sv.Status = "idle"
 	sv.ActiveTurnID = ""
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u-sc", TurnID: "turn-sc", Kind: "user", Completed: true, Status: "completed", Text: "Quick status check"},
 		{ID: "cm-sc", TurnID: "turn-sc", Kind: "commentary", Phase: "commentary", Completed: true, Status: "completed", Text: "Everything is clean and up to date."},
 	}
@@ -363,35 +364,35 @@ func TestAgentEmptyFinalAnswerItemStartedKeepsTraceLiveUntilFirstDelta(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
 
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		SessionID: sess.ID,
 		TurnID:    "turn-live",
 		Type:      "turn_started",
 	})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		SessionID: sess.ID,
 		TurnID:    "turn-live",
 		ItemID:    "u-live",
 		Type:      "item_completed",
 		Item:      &agentproto.TurnItem{ID: "u-live", Kind: "user", Status: "completed", Text: "Inspect trace"},
 	})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		SessionID: sess.ID,
 		TurnID:    "turn-live",
 		ItemID:    "cmd-1",
 		Type:      "item_completed",
 		Item:      &agentproto.TurnItem{ID: "cmd-1", Kind: "command", Status: "completed", Command: "ls -la", DurationMs: 2_000},
 	})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		SessionID: sess.ID,
 		TurnID:    "turn-live",
 		ItemID:    "cmd-2",
@@ -400,7 +401,7 @@ func TestAgentEmptyFinalAnswerItemStartedKeepsTraceLiveUntilFirstDelta(t *testin
 	})
 	// Empty item_started(final_answer) arrives before the first token delta:
 	// trace must stay in live mode rather than collapsing into "Worked for 4s" early.
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		SessionID: sess.ID,
 		TurnID:    "turn-live",
 		ItemID:    "ans-live",
@@ -417,7 +418,7 @@ func TestAgentEmptyFinalAnswerItemStartedKeepsTraceLiveUntilFirstDelta(t *testin
 
 	// First token arrives: while prose streams, trace shows past-tense summary ("Ran 2 commands");
 	// once answer completes, trace settles cleanly into "Worked for 4s".
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		SessionID: sess.ID,
 		TurnID:    "turn-live",
 		ItemID:    "ans-live",
@@ -434,7 +435,7 @@ func TestAgentEmptyFinalAnswerItemStartedKeepsTraceLiveUntilFirstDelta(t *testin
 		t.Fatalf("expected streamed answer text; texts=%v", tt.Texts())
 	}
 
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		SessionID: sess.ID,
 		TurnID:    "turn-live",
 		ItemID:    "ans-live",
@@ -464,43 +465,43 @@ func TestAgentCrossTurnDuplicateItemIDsSeqDedupAndTruncatedOverwriteGuard(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
 
 	// Turn 1 uses ItemID "msg_0".
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Seq: 1, SessionID: sess.ID, TurnID: "turn-1", Type: "turn_started"})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Seq: 1, SessionID: sess.ID, TurnID: "turn-1", Type: "turn_started"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Seq: 2, SessionID: sess.ID, TurnID: "turn-1", ItemID: "msg_0", Type: "item_started", Status: "assistant", Phase: "final_answer",
 		Item: &agentproto.TurnItem{ID: "msg_0", Kind: "assistant", Phase: "final_answer", Status: "running"},
 	})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Seq: 3, SessionID: sess.ID, TurnID: "turn-1", ItemID: "msg_0", Type: "agent_delta", Phase: "final_answer", Delta: "Turn one answer.",
 	})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Seq: 4, SessionID: sess.ID, TurnID: "turn-1", ItemID: "msg_0", Type: "item_completed", Status: "assistant", Phase: "final_answer",
 		Item: &agentproto.TurnItem{ID: "msg_0", Kind: "assistant", Phase: "final_answer", Status: "completed", Text: "Turn one answer."},
 	})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Seq: 5, SessionID: sess.ID, TurnID: "turn-1", Type: "turn_completed", Status: "completed"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Seq: 5, SessionID: sess.ID, TurnID: "turn-1", Type: "turn_completed", Status: "completed"})
 
 	// Turn 2 ALSO reuses ItemID "msg_0" (OpenAI-compatible / DeepSeek adapter behavior).
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Seq: 6, SessionID: sess.ID, TurnID: "turn-2", Type: "turn_started"})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Seq: 6, SessionID: sess.ID, TurnID: "turn-2", Type: "turn_started"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Seq: 7, SessionID: sess.ID, TurnID: "turn-2", ItemID: "msg_0", Type: "item_started", Status: "assistant", Phase: "final_answer",
 		Item: &agentproto.TurnItem{ID: "msg_0", Kind: "assistant", Phase: "final_answer", Status: "running"},
 	})
 	fullStreamed := "Turn two full streamed prose: " + strings.Repeat("A", 1024)
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Seq: 8, SessionID: sess.ID, TurnID: "turn-2", ItemID: "msg_0", Type: "agent_delta", Phase: "final_answer", Delta: fullStreamed,
 	})
 	// Duplicate replay of Seq 8 must be ignored.
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Seq: 8, SessionID: sess.ID, TurnID: "turn-2", ItemID: "msg_0", Type: "agent_delta", Phase: "final_answer", Delta: fullStreamed,
 	})
 	// Server sends truncated item_completed payload: client must keep full streamed prose.
 	truncatedServerText := fullStreamed[:120] + "\n… [truncated]\n" + fullStreamed[len(fullStreamed)-80:]
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Seq: 9, SessionID: sess.ID, TurnID: "turn-2", ItemID: "msg_0", Type: "item_completed", Status: "assistant", Phase: "final_answer",
 		Item: &agentproto.TurnItem{ID: "msg_0", Kind: "assistant", Phase: "final_answer", Status: "completed", Text: truncatedServerText},
 	})
@@ -536,15 +537,15 @@ func TestCodexDeliverablesProtocolMappingsAndAnsweredInputsAnchorCleanly(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
 	tt.SetSize(1100, 900)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 
 	// Hydrate two turns plus persisted AnsweredInputs (one scoped to turn-1, one unscoped "").
-	a.applyAgentHydrateResult(agentproto.HydrateResult{
+	a.chatCtrl().ApplyAgentHydrateResult(agentproto.HydrateResult{
 		Session: sess,
 		LastSeq: 20,
 		Turns: []agentproto.HydrateTurn{
@@ -649,13 +650,13 @@ func TestCodexDeliverablesProtocolMappingsAndAnsweredInputsAnchorCleanly(t *test
 
 	// Also unit-check localized step labels for open_page, find_in_page, and hook items.
 	tx := a.msg()
-	if got := agentToolStepLabel(tx, h.repoDir, &agentRenderItem{Kind: "web_search", Source: "open_page", Query: "https://go.dev", Completed: true}); got != "Opened page: https://go.dev" {
+	if got := chat.AgentToolStepLabel(tx, h.repoDir, &chat.AgentRenderItem{Kind: "web_search", Source: "open_page", Query: "https://go.dev", Completed: true}); got != "Opened page: https://go.dev" {
 		t.Fatalf("open_page label = %q", got)
 	}
-	if got := agentToolStepLabel(tx, h.repoDir, &agentRenderItem{Kind: "web_search", Source: "find_in_page", Query: "SyncMap", Completed: true}); got != "Searched page: SyncMap" {
+	if got := chat.AgentToolStepLabel(tx, h.repoDir, &chat.AgentRenderItem{Kind: "web_search", Source: "find_in_page", Query: "SyncMap", Completed: true}); got != "Searched page: SyncMap" {
 		t.Fatalf("find_in_page label = %q", got)
 	}
-	if got := agentToolStepLabel(tx, h.repoDir, &agentRenderItem{Kind: "hook", ToolName: "pre-commit", Completed: true}); got != "Ran hook: pre-commit" {
+	if got := chat.AgentToolStepLabel(tx, h.repoDir, &chat.AgentRenderItem{Kind: "hook", ToolName: "pre-commit", Completed: true}); got != "Ran hook: pre-commit" {
 		t.Fatalf("hook label = %q", got)
 	}
 
@@ -679,18 +680,18 @@ func TestAgentRollbackCrossTurnDuplicateItemIDAndMentionsRestore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-	a.bindActivePaneToSession(sess.ID)
-	_, chatBlk := a.ensureChatTargetInActiveWindow()
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
+	_, chatBlk := a.chatCtrl().EnsureChatTargetInActiveWindow()
 	if chatBlk == nil {
 		t.Fatal("missing active chat block")
 	}
 
 	// Both turns reuse ID "msg_0" on their user item, matching real OpenAI Responses item IDs.
-	a.applyAgentHydrateResult(agentproto.HydrateResult{
+	a.chatCtrl().ApplyAgentHydrateResult(agentproto.HydrateResult{
 		Session: sess,
 		LastSeq: 12,
 		Turns: []agentproto.HydrateTurn{
@@ -741,36 +742,36 @@ func TestAgentRollbackCrossTurnDuplicateItemIDAndMentionsRestore(t *testing.T) {
 	})
 	tt.Frame()
 
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	turn2User := sv.LookupRenderItem("turn-2", "msg_0")
 	if turn2User == nil || turn2User.TurnID != "turn-2" {
 		t.Fatalf("expected turn-2 msg_0 item, got %+v", turn2User)
 	}
 	// Detach pointer identity so codexOpenRollbackConfirm exercises ID + TurnID matching.
 	detachedCopy := *turn2User
-	a.agentOpenRollbackConfirm(chatBlk.ID, sv, &detachedCopy)
+	a.chatCtrl().AgentOpenRollbackConfirm(chatBlk.ID, sv, &detachedCopy)
 
-	st := &a.agent.mediaModals.rollbackConfirm
-	if !st.open {
+	st := &a.chatCtrl().State.MediaModals.RollbackConfirm
+	if !st.Open {
 		t.Fatal("expected rollback confirm dialog to open")
 	}
-	if st.turnCount != 1 {
-		t.Fatalf("rollback turnCount = %d, want 1 (must not match turn-1 msg_0)", st.turnCount)
+	if st.TurnCount != 1 {
+		t.Fatalf("rollback turnCount = %d, want 1 (must not match turn-1 msg_0)", st.TurnCount)
 	}
-	if len(st.files) != 1 || st.files[0].Path != "turn2_only.go" {
-		t.Fatalf("rollback files = %+v, want only turn2_only.go", st.files)
+	if len(st.Files) != 1 || st.Files[0].Path != "turn2_only.go" {
+		t.Fatalf("rollback files = %+v, want only turn2_only.go", st.Files)
 	}
 
-	a.agentRestoreDraft(sess.ID, &st.restore)
-	pv := a.agent.ensurePaneView(chatBlk.ID)
-	if pv.draft != "Second turn checking @server_hub.go" {
-		t.Fatalf("restored draft = %q", pv.draft)
+	a.chatCtrl().AgentRestoreDraft(sess.ID, &st.Restore)
+	pv := a.chatCtrl().State.EnsurePaneView(chatBlk.ID)
+	if pv.Draft != "Second turn checking @server_hub.go" {
+		t.Fatalf("restored draft = %q", pv.Draft)
 	}
-	if len(pv.mentions) != 1 || pv.mentions[0].Name != "server_hub.go" || pv.mentions[0].Path != "server_hub.go" {
-		t.Fatalf("restored mentions = %+v, want server_hub.go mention", pv.mentions)
+	if len(pv.Mentions) != 1 || pv.Mentions[0].Name != "server_hub.go" || pv.Mentions[0].Path != "server_hub.go" {
+		t.Fatalf("restored mentions = %+v, want server_hub.go mention", pv.Mentions)
 	}
-	if len(pv.selectedSkills) != 1 || pv.selectedSkills[0].Name != "mygo-maintenance" {
-		t.Fatalf("restored selectedSkills = %+v, want mygo-maintenance", pv.selectedSkills)
+	if len(pv.SelectedSkills) != 1 || pv.SelectedSkills[0].Name != "mygo-maintenance" {
+		t.Fatalf("restored selectedSkills = %+v, want mygo-maintenance", pv.SelectedSkills)
 	}
 }
 
@@ -779,11 +780,11 @@ func TestAgentReconnectPreservesLastSeqWithinSameServerEpochAndResetsOnRestart(t
 	localSID := "sess-local-epoch"
 	remoteSID := "@gpu-box/sess-remote-epoch"
 
-	localSV := a.agent.ensureSessionView(localSID)
+	localSV := a.chatCtrl().State.EnsureSessionView(localSID)
 	localSV.Hydration.Hydrated = true
 	localSV.LastSeq = 42
 
-	remoteSV := a.agent.ensureSessionView(remoteSID)
+	remoteSV := a.chatCtrl().State.EnsureSessionView(remoteSID)
 	remoteSV.Hydration.Hydrated = true
 	remoteSV.LastSeq = 77
 
@@ -798,41 +799,41 @@ func TestAgentReconnectPreservesLastSeqWithinSameServerEpochAndResetsOnRestart(t
 	}
 
 	// Local disconnect + same-epoch reconnect preserves lastSeq and clears needsHydrate for ring replay.
-	a.onAgentServerDisconnected()
+	a.chatCtrl().OnAgentServerDisconnected()
 	if localSV.LastSeq != 42 || !localSV.Hydration.NeedsHydrate {
 		t.Fatalf("after disconnect: lastSeq=%d needsHydrate=%v, want 42 and true", localSV.LastSeq, localSV.Hydration.NeedsHydrate)
 	}
-	a.onAgentServerConnected(agentproto.IndexSnapshot{}, true)
+	a.chatCtrl().OnAgentServerConnected(agentproto.IndexSnapshot{}, true)
 	if localSV.LastSeq != 42 || localSV.Hydration.NeedsHydrate {
 		t.Fatalf("after same-epoch reconnect: lastSeq=%d needsHydrate=%v, want 42 and false", localSV.LastSeq, localSV.Hydration.NeedsHydrate)
 	}
 
 	// Local server restart (sameEpoch == false) resets lastSeq and forces full hydrate.
-	a.onAgentServerDisconnected()
-	a.onAgentServerConnected(agentproto.IndexSnapshot{}, false)
+	a.chatCtrl().OnAgentServerDisconnected()
+	a.chatCtrl().OnAgentServerConnected(agentproto.IndexSnapshot{}, false)
 	if localSV.LastSeq != 0 || !localSV.Hydration.NeedsHydrate {
 		t.Fatalf("after restarted server reconnect: lastSeq=%d needsHydrate=%v, want 0 and true", localSV.LastSeq, localSV.Hydration.NeedsHydrate)
 	}
 
 	// Local idle historical session (lastSeq == 0) ALSO stays needsHydrate=false on same-epoch reconnect and pane switch.
 	idleLocalSID := "sess-local-idle-zero"
-	idleLocalSV := a.agent.ensureSessionView(idleLocalSID)
+	idleLocalSV := a.chatCtrl().State.EnsureSessionView(idleLocalSID)
 	idleLocalSV.Hydration.Hydrated = true
 	idleLocalSV.LastSeq = 0
-	a.onAgentServerDisconnected()
-	a.onAgentServerConnected(agentproto.IndexSnapshot{}, true)
+	a.chatCtrl().OnAgentServerDisconnected()
+	a.chatCtrl().OnAgentServerConnected(agentproto.IndexSnapshot{}, true)
 	if idleLocalSV.Hydration.NeedsHydrate {
 		t.Fatal("expected hydrated historical session (lastSeq==0) to skip full re-hydrate on same-epoch reconnect")
 	}
-	a.agent.attached[idleLocalSID] = true
-	a.syncAgentAttachments() // detaches idleLocalSID because no pane desires it
+	a.chatCtrl().State.Attached[idleLocalSID] = true
+	a.chatCtrl().SyncAgentAttachments() // detaches idleLocalSID because no pane desires it
 	if idleLocalSV.Hydration.NeedsHydrate {
 		t.Fatal("expected detaching hydrated historical session (lastSeq==0) on pane switch NOT to force needsHydrate")
 	}
 
 	// Remote disconnect + same-epoch reconnect preserves remote lastSeq and clears needsHydrate (even when lastSeq == 0).
 	idleRemoteSID := "@gpu-box/sess-remote-idle-zero"
-	idleRemoteSV := a.agent.ensureSessionView(idleRemoteSID)
+	idleRemoteSV := a.chatCtrl().State.EnsureSessionView(idleRemoteSID)
 	idleRemoteSV.Hydration.Hydrated = true
 	idleRemoteSV.LastSeq = 0
 	a.gwMgr().OnRemoteHostAgentDisconnected("gpu-box")
@@ -856,10 +857,10 @@ func TestAgentReconnectPreservesLastSeqWithinSameServerEpochAndResetsOnRestart(t
 	// while preserving remote lastSeq for incremental replay.
 	remoteSV.LastSeq = 91
 	remoteSV.Hydration.NeedsHydrate = false
-	a.agent.attached[remoteSID] = true
+	a.chatCtrl().State.Attached[remoteSID] = true
 	prevRemoteOp := remoteSV.Hydration.AttachOp
-	a.onAgentServerConnected(agentproto.IndexSnapshot{}, true)
-	if a.agent.attached[remoteSID] {
+	a.chatCtrl().OnAgentServerConnected(agentproto.IndexSnapshot{}, true)
+	if a.chatCtrl().State.Attached[remoteSID] {
 		t.Fatal("expected ingress reconnect to clear stale remote session attachment")
 	}
 	if remoteSV.Hydration.AttachOp <= prevRemoteOp {
@@ -938,10 +939,10 @@ func TestAgentNewSessionSubmitRendersOptimisticTimelineOnFrameZero(t *testing.T)
 	a.server.Connected = true
 	a.server.Gen = 1
 	a.gwMgr().ApplyServerState(boot.State)
-	a.applyAgentIndex(projResp.Index)
-	a.agent.sidebarSearch.SelectedProjectID = projResp.Project.ID
-	a.agent.providerStat.DaemonLoaded = true
-	a.agent.providerStat.Daemon = agentproto.DaemonStatus{Running: true, CodexPath: "/usr/bin/true"}
+	a.chatCtrl().ApplyAgentIndex(projResp.Index)
+	a.chatCtrl().State.SidebarSearch.SelectedProjectID = projResp.Project.ID
+	a.chatCtrl().State.ProviderStat.DaemonLoaded = true
+	a.chatCtrl().State.ProviderStat.Daemon = agentproto.DaemonStatus{Running: true, CodexPath: "/usr/bin/true"}
 
 	tt := newTester(t, a)
 	var blk *UIBlock
@@ -955,28 +956,28 @@ func TestAgentNewSessionSubmitRendersOptimisticTimelineOnFrameZero(t *testing.T)
 		t.Fatal("missing chat block")
 	}
 	blk.SessionID = ""
-	pv := a.agent.ensurePaneView(blk.ID)
-	pv.targetProjectID = projResp.Project.ID
+	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
+	pv.TargetProjectID = projResp.Project.ID
 	tt.Frame()
 
 	// Pause server-side session creation briefly by holding server connection busy? Even simpler:
 	// inspect the exact Frame 0 render state immediately after codexSubmitPrompt while creatingSession is true!
 	_ = createRelease
 	_ = createStarted
-	pv.draft = "Ship zero-frame New Session UX"
+	pv.Draft = "Ship zero-frame New Session UX"
 
 	// Temporarily point server.gen so the background goroutine does not mutate pv before Frame 0 assertion,
 	// then restore and verify full handoff via bindCreatedCodexSessionAndStartTurnM2WithAttach.
-	a.createAndSubmitAgentTurn(agentTurnSubmitRequest{
+	a.chatCtrl().CreateAndSubmitAgentTurn(chat.AgentTurnSubmitRequest{
 		ProjectID:   projResp.Project.ID,
 		BlockID:     blk.ID,
 		Prompt:      "Ship zero-frame New Session UX",
 		SandboxMode: agentproto.RuntimeModeWorkspaceWrite,
 	})
-	if !pv.creating.creatingSession || pv.creating.creatingSessionView == nil || pv.creating.creatingOptItem == nil {
-		t.Fatalf("expected optimistic creatingSessionView on submit, got creating=%v view=%v opt=%v", pv.creating.creatingSession, pv.creating.creatingSessionView, pv.creating.creatingOptItem)
+	if !pv.Creating.CreatingSession || pv.Creating.CreatingSessionView == nil || pv.Creating.CreatingOptItem == nil {
+		t.Fatalf("expected optimistic creatingSessionView on submit, got creating=%v view=%v opt=%v", pv.Creating.CreatingSession, pv.Creating.CreatingSessionView, pv.Creating.CreatingOptItem)
 	}
-	optKey := pv.creating.creatingOptItem.UIKey
+	optKey := pv.Creating.CreatingOptItem.UIKey
 	// Park the async RPC callback by bumping server.gen so Frame 0 is deterministic with zero races.
 	a.server.Gen++
 
@@ -1002,10 +1003,10 @@ func TestAgentNewSessionSubmitRendersOptimisticTimelineOnFrameZero(t *testing.T)
 	}, &createdOut); err != nil {
 		t.Fatalf("agent.session.create: %v", err)
 	}
-	handed := pv.creating.creatingOptItem
-	pv.creating.creatingSession = false
-	pv.creating.creatingOptItem = nil
-	pv.creating.creatingSessionView = nil
+	handed := pv.Creating.CreatingOptItem
+	pv.Creating.CreatingSession = false
+	pv.Creating.CreatingOptItem = nil
+	pv.Creating.CreatingSessionView = nil
 	// Park turn.start callback as well so we inspect synchronous handoff state cleanly.
 	a.bindCreatedAgentSessionAndSubmitTurnWithAttach(
 		projResp.Project.ID, blk.ID, "Ship zero-frame New Session UX", "", "", agentproto.RuntimeModeWorkspaceWrite, "",
@@ -1013,10 +1014,10 @@ func TestAgentNewSessionSubmitRendersOptimisticTimelineOnFrameZero(t *testing.T)
 	)
 	a.server.Gen++
 
-	sv := a.agent.ensureSessionView(createdOut.Session.ID)
-	if !a.agent.attached[createdOut.Session.ID] || sv.Hydration.AttachInFlight {
+	sv := a.chatCtrl().State.EnsureSessionView(createdOut.Session.ID)
+	if !a.chatCtrl().State.Attached[createdOut.Session.ID] || sv.Hydration.AttachInFlight {
 		t.Fatalf("expected atomic create(attach=true) to mark session attached without firing codexAttachSession, attached=%v attachInFlight=%v",
-			a.agent.attached[createdOut.Session.ID], sv.Hydration.AttachInFlight)
+			a.chatCtrl().State.Attached[createdOut.Session.ID], sv.Hydration.AttachInFlight)
 	}
 	if len(sv.Items) != 1 || sv.Items[0].UIKey != optKey {
 		t.Fatalf("expected exact same optimistic user item (%q) handed off to created session, got items=%+v", optKey, sv.Items)
@@ -1089,7 +1090,7 @@ func TestAgentRemoteAttachmentDeduplicationExperimentalSyncAndImageThumb(t *test
 	// 1. Toggling PromptSuggestions only writes the local server; connected
 	// remote hosts keep their own device-local experimental settings.
 	a.prefs.Developer.PromptSuggestions = true
-	a.syncAgentExperimentalSettings()
+	a.chatCtrl().SyncAgentExperimentalSettings()
 	time.Sleep(200 * time.Millisecond)
 	var remoteExp agentproto.ExperimentalState
 	if _, err := remoteClient.Call(ctx, "agent.experimental.status", nil, &remoteExp); err != nil {
@@ -1111,7 +1112,7 @@ func TestAgentRemoteAttachmentDeduplicationExperimentalSyncAndImageThumb(t *test
 	if err := os.WriteFile(localImg, pngBuf.Bytes(), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	normMedia, normAtts := agentNormalizeMediaAndAttachments(nil, []string{localImg})
+	normMedia, normAtts := chat.AgentNormalizeMediaAndAttachments(nil, []string{localImg})
 	stagedAtts, stagedMedia, err := a.gwMgr().StageRemoteTurnAttachments(ctx, "gpu-box", normAtts, normMedia)
 	if err != nil {
 		t.Fatalf("stageRemoteTurnAttachments: %v", err)
@@ -1155,20 +1156,20 @@ func TestAgentTracePolishPinnedShortThreadAndPostWorkWorking(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
 	tt.SetSize(936, 798)
 	tt.SetDark(false)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-	pv := a.agent.ensurePaneView(blkID)
-	sv := a.agent.ensureSessionView(sess.ID)
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
 
 	// Turn 1: short completed turn with 2 commands.
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u-1", TurnID: "t-1", Kind: "user", Completed: true, Status: "completed", Text: "Check repo"},
 		{ID: "c-1", TurnID: "t-1", Kind: "command", Completed: true, Status: "completed", Command: "git status --short", Output: "M agent_ui.go", DurationMs: 1200},
 		{ID: "c-2", TurnID: "t-1", Kind: "command", Completed: true, Status: "completed", Command: "git log -n 2 --oneline", Output: "abc1234 head", DurationMs: 1400},
@@ -1179,8 +1180,8 @@ func TestAgentTracePolishPinnedShortThreadAndPostWorkWorking(t *testing.T) {
 	tt.Frame()
 
 	// Single turn must not create an artificial scrollbar.
-	if pv.scroll.MaxY > 1 {
-		t.Fatalf("expected single short turn to fit without artificial scroll, maxY=%.1f", pv.scroll.MaxY)
+	if pv.Scroll.MaxY > 1 {
+		t.Fatalf("expected single short turn to fit without artificial scroll, maxY=%.1f", pv.Scroll.MaxY)
 	}
 
 	// Clicking Worked for on a short thread (MaxY <= 1) must not strand pinnedBottom=false.
@@ -1188,8 +1189,8 @@ func TestAgentTracePolishPinnedShortThreadAndPostWorkWorking(t *testing.T) {
 	tt.Advance(20 * time.Millisecond)
 	tt.Frame()
 	tt.Frame()
-	if !pv.creating.pinnedBottom {
-		t.Fatalf("expected pinnedBottom to stay true when thread fits in viewport (MaxY=%.1f)", pv.scroll.MaxY)
+	if !pv.Creating.PinnedBottom {
+		t.Fatalf("expected pinnedBottom to stay true when thread fits in viewport (MaxY=%.1f)", pv.Scroll.MaxY)
 	}
 
 	// Turn 2 starts: all 2 commands finished while turn still running ->
@@ -1197,9 +1198,9 @@ func TestAgentTracePolishPinnedShortThreadAndPostWorkWorking(t *testing.T) {
 	sv.Status = "running"
 	sv.ActiveTurnID = "t-2"
 	sv.Items = append(sv.Items,
-		&agentRenderItem{ID: "u-2", TurnID: "t-2", Kind: "user", Completed: true, Status: "completed", Text: "Run two more"},
-		&agentRenderItem{ID: "c-3", TurnID: "t-2", Kind: "command", Completed: true, Status: "completed", Command: "pwd", Output: "/tmp", DurationMs: 1000},
-		&agentRenderItem{ID: "c-4", TurnID: "t-2", Kind: "command", Completed: true, Status: "completed", Command: "ls", Output: "a.go", DurationMs: 1000},
+		&chat.AgentRenderItem{ID: "u-2", TurnID: "t-2", Kind: "user", Completed: true, Status: "completed", Text: "Run two more"},
+		&chat.AgentRenderItem{ID: "c-3", TurnID: "t-2", Kind: "command", Completed: true, Status: "completed", Command: "pwd", Output: "/tmp", DurationMs: 1000},
+		&chat.AgentRenderItem{ID: "c-4", TurnID: "t-2", Kind: "command", Completed: true, Status: "completed", Command: "ls", Output: "a.go", DurationMs: 1000},
 	)
 	sv.ContentSeq++
 	tt.Frame()
@@ -1209,11 +1210,11 @@ func TestAgentTracePolishPinnedShortThreadAndPostWorkWorking(t *testing.T) {
 		t.Fatalf("collapsed completed tool group between steps must not bounce a trailing Working row; texts=%v", tt.Texts())
 	}
 	// Latest turn on 2+ turn conversation creates viewport stage height for natural downward growth.
-	if pv.scroll.MaxY <= 1 {
-		t.Fatalf("expected Turn 2+ viewport stage anchoring to create scrollable headroom, maxY=%.1f", pv.scroll.MaxY)
+	if pv.Scroll.MaxY <= 1 {
+		t.Fatalf("expected Turn 2+ viewport stage anchoring to create scrollable headroom, maxY=%.1f", pv.Scroll.MaxY)
 	}
-	if !pv.creating.pinnedBottom || pv.scroll.Y < pv.scroll.MaxY-2 {
-		t.Fatalf("expected Turn 2 auto-followed to bottom stage, pinned=%v y=%.1f maxY=%.1f", pv.creating.pinnedBottom, pv.scroll.Y, pv.scroll.MaxY)
+	if !pv.Creating.PinnedBottom || pv.Scroll.Y < pv.Scroll.MaxY-2 {
+		t.Fatalf("expected Turn 2 auto-followed to bottom stage, pinned=%v y=%.1f maxY=%.1f", pv.Creating.PinnedBottom, pv.Scroll.Y, pv.Scroll.MaxY)
 	}
 
 	// Expand Turn 2's completed tool group while still running: trailing Working now appears.
@@ -1245,7 +1246,7 @@ func TestBindCreatedSessionWithAtomicInitialTurnAvoidsDuplicateSendAndDuplicateU
 		Projects: []agentproto.Project{proj},
 		Sessions: []agentproto.Session{sess},
 	}
-	a.applyAgentIndex(agentproto.IndexSnapshot{Projects: []agentproto.Project{proj}})
+	a.chatCtrl().ApplyAgentIndex(agentproto.IndexSnapshot{Projects: []agentproto.Project{proj}})
 
 	var blk *UIBlock
 	for _, cand := range a.wsCtrl().EnsureLayout().Blocks {
@@ -1261,12 +1262,12 @@ func TestBindCreatedSessionWithAtomicInitialTurnAvoidsDuplicateSendAndDuplicateU
 
 	// Case 1: Live events have not arrived yet -> handed optimistic item is placed
 	// into sv with startedTurnID and no duplicate turn.start RPC is needed.
-	opt := a.newOptimisticAgentUserItem("Atomic prompt", "Atomic prompt", nil, nil, nil, nil)
-	a.bindCreatedAgentSession(
-		agentTurnSubmitRequest{ProjectID: proj.ID, BlockID: blk.ID, Prompt: "Atomic prompt", SandboxMode: agentproto.RuntimeModeFullAccess},
-		agentCreatedSessionBind{Session: sess, Index: &snap, AlreadyAttached: true, PrebuiltOpt: opt, TurnStarted: true, StartedTurnID: "turn-atomic-1"},
+	opt := a.chatCtrl().NewOptimisticAgentUserItem("Atomic prompt", "Atomic prompt", nil, nil, nil, nil)
+	a.chatCtrl().BindCreatedAgentSession(
+		chat.AgentTurnSubmitRequest{ProjectID: proj.ID, BlockID: blk.ID, Prompt: "Atomic prompt", SandboxMode: agentproto.RuntimeModeFullAccess},
+		chat.AgentCreatedSessionBind{Session: sess, Index: &snap, AlreadyAttached: true, PrebuiltOpt: opt, TurnStarted: true, StartedTurnID: "turn-atomic-1"},
 	)
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	if blk.SessionID != sess.ID {
 		t.Fatalf("expected block bound to %q, got %q", sess.ID, blk.SessionID)
 	}
@@ -1282,8 +1283,8 @@ func TestBindCreatedSessionWithAtomicInitialTurnAvoidsDuplicateSendAndDuplicateU
 	sess2 := agentproto.Session{ID: "sess-atomic-2", ProjectID: proj.ID, Title: "Atomic Live", Status: "running"}
 	snap2 := agentproto.IndexSnapshot{Projects: []agentproto.Project{proj}, Sessions: []agentproto.Session{sess, sess2}}
 	blk.SessionID = ""
-	sv2 := a.agent.ensureSessionView(sess2.ID)
-	sv2.Items = append(sv2.Items, &agentRenderItem{
+	sv2 := a.chatCtrl().State.EnsureSessionView(sess2.ID)
+	sv2.Items = append(sv2.Items, &chat.AgentRenderItem{
 		ID:        "srv-user-1",
 		TurnID:    "turn-atomic-2",
 		Kind:      "user",
@@ -1291,10 +1292,10 @@ func TestBindCreatedSessionWithAtomicInitialTurnAvoidsDuplicateSendAndDuplicateU
 		Status:    "completed",
 		Completed: true,
 	})
-	opt2 := a.newOptimisticAgentUserItem("Atomic prompt 2", "Atomic prompt 2", nil, nil, nil, nil)
-	a.bindCreatedAgentSession(
-		agentTurnSubmitRequest{ProjectID: proj.ID, BlockID: blk.ID, Prompt: "Atomic prompt 2", SandboxMode: agentproto.RuntimeModeFullAccess},
-		agentCreatedSessionBind{Session: sess2, Index: &snap2, AlreadyAttached: true, PrebuiltOpt: opt2, TurnStarted: true, StartedTurnID: "turn-atomic-2"},
+	opt2 := a.chatCtrl().NewOptimisticAgentUserItem("Atomic prompt 2", "Atomic prompt 2", nil, nil, nil, nil)
+	a.chatCtrl().BindCreatedAgentSession(
+		chat.AgentTurnSubmitRequest{ProjectID: proj.ID, BlockID: blk.ID, Prompt: "Atomic prompt 2", SandboxMode: agentproto.RuntimeModeFullAccess},
+		chat.AgentCreatedSessionBind{Session: sess2, Index: &snap2, AlreadyAttached: true, PrebuiltOpt: opt2, TurnStarted: true, StartedTurnID: "turn-atomic-2"},
 	)
 	if len(sv2.Items) != 1 || sv2.Items[0].ID != "srv-user-1" {
 		t.Fatalf("expected existing server user item preserved without duplicate optimistic row, got %+v", sv2.Items)
@@ -1316,17 +1317,17 @@ func TestAnsweredUserInputTimelineChronologicalPlacement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
 	tt.SetSize(1100, 900)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	tx := a.msg()
 
 	// 1. Multi-step interleaving + Claude AskUserQuestion deduplication:
 	//    cmd1 -> raw AskUserQuestion mcp_tool (deduped) + answered_input -> cmd2 -> final answer.
-	a.applyAgentHydrateResult(agentproto.HydrateResult{
+	a.chatCtrl().ApplyAgentHydrateResult(agentproto.HydrateResult{
 		Session: sess,
 		LastSeq: 10,
 		Turns: []agentproto.HydrateTurn{{
@@ -1381,11 +1382,11 @@ func TestAnsweredUserInputTimelineChronologicalPlacement(t *testing.T) {
 
 	// 2. MinimalStream mode: live running turn keeps answered card inline above live working tool.
 	a.prefs.Developer.MinimalStream = true
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.ActiveTurnID = "turn-min-live"
 	sv.Status = "running"
 	sv.Disclosures.AnsweredUserInputs = nil
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u-min", TurnID: "turn-min-live", Kind: "user", Completed: true, Status: "completed", Text: "Run minimal flow"},
 		{ID: "th-min", TurnID: "turn-min-live", Kind: "thought", Completed: true, Status: "completed", ThoughtText: "Thinking before question."},
 		{
@@ -1403,7 +1404,7 @@ func TestAnsweredUserInputTimelineChronologicalPlacement(t *testing.T) {
 		},
 		{ID: "cmd-live", TurnID: "turn-min-live", Kind: "command", Completed: false, Status: "running", Command: "go test ./...", StartedAtMs: tt.Now().UnixMilli()},
 	}
-	sv.rebuildItemIndexes()
+	sv.RebuildItemIndexes()
 	sv.ContentSeq++
 	tt.Frame()
 
@@ -1421,11 +1422,11 @@ func TestAnsweredUserInputTimelineChronologicalPlacement(t *testing.T) {
 	sv.Status = "idle"
 	sv.Items[3].Completed = true
 	sv.Items[3].Status = "completed"
-	sv.Items = append(sv.Items, &agentRenderItem{
+	sv.Items = append(sv.Items, &chat.AgentRenderItem{
 		ID: "ans-min", TurnID: "turn-min-live", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed",
 		Text: "Minimal turn settled.",
 	})
-	sv.rebuildItemIndexes()
+	sv.RebuildItemIndexes()
 	sv.ContentSeq++
 	tt.Frame()
 

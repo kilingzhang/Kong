@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"image/png"
 	"kong/internal/citation"
 	"os"
@@ -38,17 +39,17 @@ func testAgentCitationToolbarInsertsLink(t *testing.T, language string, dark boo
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	tt := newTester(t, a)
 	tt.SetDark(dark)
 	if os.Getenv("KONG_RENDER_DIR") != "" {
 		tt.SetScale(2)
 	}
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	tt.Frame()
 
-	sv := a.agent.ensureSessionView(sess.ID)
-	sv.Items = []*agentRenderItem{
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Explain this."},
 		{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed",
 			Text: "Alpha beta gamma delta epsilon zeta eta theta."},
@@ -79,18 +80,18 @@ func testAgentCitationToolbarInsertsLink(t *testing.T, language string, dark boo
 	tt.Frame()
 
 	blockID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-	pv := a.agent.panes[blockID]
-	sel := citationSelectionFor(pv)
+	pv := a.chatCtrl().State.Panes[blockID]
+	sel := chat.CitationSelectionFor(pv)
 	if sel == nil {
 		t.Fatal("selection did not produce a citation")
 	}
-	if sel.citation.MessageID != "a1" {
-		t.Fatalf("citation source: %#v", sel.citation)
+	if sel.Citation.MessageID != "a1" {
+		t.Fatalf("citation source: %#v", sel.Citation)
 	}
-	if sel.citation.Start <= 0 || string([]rune(sv.Items[1].Text)[sel.citation.Start:sel.citation.End]) != sel.citation.Text {
-		t.Fatalf("selected range does not match source: %#v", sel.citation)
+	if sel.Citation.Start <= 0 || string([]rune(sv.Items[1].Text)[sel.Citation.Start:sel.Citation.End]) != sel.Citation.Text {
+		t.Fatalf("selected range does not match source: %#v", sel.Citation)
 	}
-	wantLabel := citation.Label(sel.citation)
+	wantLabel := citation.Label(sel.Citation)
 	if _, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentCiteSelection()); !ok {
 		t.Fatal("Cite button did not appear")
 	}
@@ -98,10 +99,10 @@ func testAgentCitationToolbarInsertsLink(t *testing.T, language string, dark boo
 	click(t, tt, a.msg().AgentCiteSelection())
 	tt.Frame()
 	tt.Frame()
-	if !strings.Contains(pv.draft, "[Assistant quote](kong-citation://v1/") {
-		t.Fatalf("composer draft has no citation link: %q", pv.draft)
+	if !strings.Contains(pv.Draft, "[Assistant quote](kong-citation://v1/") {
+		t.Fatalf("composer draft has no citation link: %q", pv.Draft)
 	}
-	if citationSelectionFor(pv) != nil || len(tt.SelectedTexts(pv.mdLayout.chatColID)) != 0 {
+	if chat.CitationSelectionFor(pv) != nil || len(tt.SelectedTexts(pv.MdLayout.ChatColID)) != 0 {
 		t.Fatal("citation selection remained after inserting it")
 	}
 	if _, ok := tt.AccessByRole(ui.RolePopup, a.msg().AgentCitationComment()); !ok {
@@ -116,7 +117,7 @@ func testAgentCitationToolbarInsertsLink(t *testing.T, language string, dark boo
 	if !hasAccessContaining(tt, wantLabel) {
 		t.Fatalf("composer citation chip %q did not render", wantLabel)
 	}
-	if len(pv.citations.composerCitationRects) == 0 {
+	if len(pv.Citations.ComposerCitationRects) == 0 {
 		t.Fatal("inline citation chip did not render")
 	}
 	// composerCitationRects are input-local; click the accessible link itself
@@ -127,8 +128,8 @@ func testAgentCitationToolbarInsertsLink(t *testing.T, language string, dark boo
 	}
 	tt.ClickAt(link.Bounds.X+min(link.Bounds.W/2, 40), link.Bounds.Y+link.Bounds.H/2)
 	tt.Frame()
-	if pv.citations.citationHighlight.MessageID != "a1" {
-		t.Fatalf("inline citation chip did not reveal its source: %#v", pv.citations.citationHighlight)
+	if pv.Citations.CitationHighlight.MessageID != "a1" {
+		t.Fatalf("inline citation chip did not reveal its source: %#v", pv.Citations.CitationHighlight)
 	}
 	tt.Advance(325 * time.Millisecond)
 	saveCitationSnapshot(t, tt, "inline-"+snapshot)
@@ -168,13 +169,13 @@ func TestAgentCitationCommentEditing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	tt.Frame()
 
-	sv := a.agent.ensureSessionView(sess.ID)
-	sv.Items = []*agentRenderItem{
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Explain this."},
 		{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed",
 			Text: "Alpha beta gamma delta epsilon zeta eta theta."},
@@ -211,29 +212,29 @@ func TestAgentCitationCommentEditing(t *testing.T) {
 	tt.Frame()
 
 	blockID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-	pv := a.agent.panes[blockID]
-	if pv == nil || !strings.Contains(pv.draft, "comment=Looks+good") {
-		t.Fatalf("comment was not saved into the citation: %q", pv.draft)
+	pv := a.chatCtrl().State.Panes[blockID]
+	if pv == nil || !strings.Contains(pv.Draft, "comment=Looks+good") {
+		t.Fatalf("comment was not saved into the citation: %q", pv.Draft)
 	}
 	click(t, tt, a.msg().AgentCitationEditComment())
 	tt.Type(" revised")
 	tt.Key(0, ui.KeyEscape)
-	if pv.citations.citationComment != nil || !strings.Contains(pv.draft, "comment=Looks+good") || strings.Contains(pv.draft, "revised") {
-		t.Fatalf("Escape did not discard the edit: %q", pv.draft)
+	if pv.Citations.CitationComment != nil || !strings.Contains(pv.Draft, "comment=Looks+good") || strings.Contains(pv.Draft, "revised") {
+		t.Fatalf("Escape did not discard the edit: %q", pv.Draft)
 	}
-	before := pv.draft
+	before := pv.Draft
 	tt.Press(bounds.X+9, bounds.Y+bounds.H/2)
 	tt.Move(bounds.X+bounds.W*0.68, bounds.Y+bounds.H/2)
 	tt.Release(bounds.X+bounds.W*0.68, bounds.Y+bounds.H/2)
 	click(t, tt, a.msg().AgentCiteSelection())
 	tt.Key(0, ui.KeyEscape)
-	if pv.citations.citationComment != nil || pv.draft != before {
-		t.Fatalf("Escape did not remove the new cite: %q, wanted %q", pv.draft, before)
+	if pv.Citations.CitationComment != nil || pv.Draft != before {
+		t.Fatalf("Escape did not remove the new cite: %q, wanted %q", pv.Draft, before)
 	}
 	click(t, tt, a.msg().AgentCitationEditComment())
 	blocks := len(a.wsCtrl().EnsureLayout().Blocks)
 	tt.Key(ui.Cmd, ui.KeyEnter)
-	if len(a.wsCtrl().EnsureLayout().Blocks) != blocks || pv.citations.citationComment != nil {
+	if len(a.wsCtrl().EnsureLayout().Blocks) != blocks || pv.Citations.CitationComment != nil {
 		t.Fatal("Cmd+Enter in the comment editor must send without splitting the pane")
 	}
 }
@@ -260,7 +261,7 @@ func TestAgentCitationCommentMobileSheet(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			a.applyAgentIndex(snap)
+			a.chatCtrl().ApplyAgentIndex(snap)
 			tt := newTester(t, a)
 			tt.SetSize(390, 844)
 			tt.SetDark(tc.dark)
@@ -268,11 +269,11 @@ func TestAgentCitationCommentMobileSheet(t *testing.T) {
 			if os.Getenv("KONG_RENDER_DIR") != "" {
 				tt.SetScale(2)
 			}
-			a.bindActivePaneToSession(sess.ID)
+			a.chatCtrl().BindActivePaneToSession(sess.ID)
 			tt.Frame()
 
-			sv := a.agent.ensureSessionView(sess.ID)
-			sv.Items = []*agentRenderItem{
+			sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
+			sv.Items = []*chat.AgentRenderItem{
 				{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Explain this."},
 				{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed",
 					Text: "Alpha beta gamma delta epsilon zeta eta theta."},
@@ -281,7 +282,7 @@ func TestAgentCitationCommentMobileSheet(t *testing.T) {
 			tt.Frame()
 
 			blockID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-			pv := a.agent.panes[blockID]
+			pv := a.chatCtrl().State.Panes[blockID]
 			cit := citation.Citation{
 				Version:       citation.Version,
 				EnvironmentID: localServerID,
@@ -291,8 +292,8 @@ func TestAgentCitationCommentMobileSheet(t *testing.T) {
 				Start:         0,
 				End:           30,
 			}
-			pv.draft = citation.Serialize(cit) + " "
-			pv.openNewAgentCitationComment(cit, 0, 0, citation.RuneLen(pv.draft), ui.Rect{X: 24, Y: 200, W: 180, H: 24}, "")
+			pv.Draft = citation.Serialize(cit) + " "
+			pv.OpenNewAgentCitationComment(cit, 0, 0, citation.RuneLen(pv.Draft), ui.Rect{X: 24, Y: 200, W: 180, H: 24}, "")
 			tt.Frame()
 			tt.Frame()
 
@@ -317,8 +318,8 @@ func TestAgentCitationCommentMobileSheet(t *testing.T) {
 			tt.Frame()
 			click(t, tt, tx.AgentCitationSave())
 			tt.Frame()
-			if pv.citations.citationComment != nil || !strings.Contains(pv.draft, "Needs+clarification") {
-				t.Fatalf("mobile sheet did not save comment: %q", pv.draft)
+			if pv.Citations.CitationComment != nil || !strings.Contains(pv.Draft, "Needs+clarification") {
+				t.Fatalf("mobile sheet did not save comment: %q", pv.Draft)
 			}
 		})
 	}
@@ -326,10 +327,10 @@ func TestAgentCitationCommentMobileSheet(t *testing.T) {
 
 // registerChatSelectionAction registers a plugin or feature action provider into
 // the floating chat text-selection tool card.
-func (a *app) registerChatSelectionAction(provider chatSelectionActionProvider) {
+func (a *app) registerChatSelectionAction(provider chat.ChatSelectionActionProvider) {
 	if a == nil || provider == nil {
 		return
 	}
-	a.ensureDefaultChatSelectionActions()
-	a.subsystems.selectionActions.providers = append(a.subsystems.selectionActions.providers, provider)
+	a.chatCtrl().EnsureDefaultChatSelectionActions()
+	a.chatCtrl().SelectionActions.Providers = append(a.chatCtrl().SelectionActions.Providers, provider)
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"kong/internal/agentproto"
 	"kong/internal/client/prefs"
 	"path/filepath"
@@ -34,15 +35,15 @@ func TestSessionResourceDiagnosticHistoryUI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	tt := newTester(t, a)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 
 	const legacyPrompt = "Kong paused the previous work at 2026-11-24T09:00:00Z because this session exceeded its resource limit: CPU 180.0% (limit 75.0%; 100% = one logical core). The original conversation has been reopened for diagnosis only. Do not repeat the interrupted command, make changes, or resume ordinary work. Inspect existing history and evidence to identify the resource use, what operations and side effects already happened, and a corrected next step. If evidence is incomplete or any side effect is uncertain, request human review. Explain your findings, then end with exactly one verdict line:\n" + testResourceSafeVerdict + "\n" + testResourceReviewVerdict
 	const findings = "执行已停止，没有写入文件。"
 	const rawAnswer = findings + "\n\n" + testResourceSafeVerdict
-	a.applyAgentHydrateResultWithOptions(agentproto.HydrateResult{Session: sess, Turns: []agentproto.HydrateTurn{
+	a.chatCtrl().ApplyAgentHydrateResultWithOptions(agentproto.HydrateResult{Session: sess, Turns: []agentproto.HydrateTurn{
 		{TurnID: "original", Status: "interrupted", Items: []agentproto.TurnItem{
 			{ID: "human", Kind: "user", Text: "检查这个会话的资源用量", Status: "completed"},
 			{ID: testResourceDiagnosticID + "-pending", Kind: "scheduler_event", Status: "completed",
@@ -66,7 +67,7 @@ func TestSessionResourceDiagnosticHistoryUI(t *testing.T) {
 			t.Fatalf("visible internal text %q in %q", internal, visible)
 		}
 	}
-	sv := a.agent.sessions[sess.ID]
+	sv := a.chatCtrl().State.Sessions[sess.ID]
 	raw := sv.LookupRenderItem("diagnosis", "diagnostic-answer")
 	if raw.Text != rawAnswer {
 		t.Fatalf("hydrated history was modified: %+v", raw)
@@ -79,30 +80,29 @@ func TestSessionResourceDiagnosticItemTextForTranslationStripsOnlyLinkedVerdict(
 	const enBody = enFindings + "\n" + testResourceSafeVerdict
 	const zhFindings = "执行已停止，没有写入文件。"
 	const zhBody = zhFindings + "\n" + testResourceSafeVerdict
-	a := &app{agent: newAgentFrontendState(), prefs: prefs.Default()}
+	a := &app{prefs: prefs.Default()}
 	a.prefs.Translation.Enabled = true
 	a.prefs.Translation.DefaultEnabled = true
-	a.agent.index.Sessions = []agentproto.Session{{ID: sessionID, ResourceProtection: &agentproto.ResourceProtection{
+	a.chatCtrl().State.Index.Sessions = []agentproto.Session{{ID: sessionID, ResourceProtection: &agentproto.ResourceProtection{
 		ID: testResourceDiagnosticID, DiagnosticTurnID: "diagnosis",
 	}}}
-	sv := a.agent.ensureSessionView(sessionID)
-	diagnosticEN := &agentRenderItem{ID: "diag-en", TurnID: "diagnosis", Kind: "assistant", Text: enBody, Completed: true}
-	ordinary := &agentRenderItem{ID: "ordinary", TurnID: "human-turn", Kind: "assistant", Text: enBody, Completed: true}
-	sv.Items = []*agentRenderItem{diagnosticEN, ordinary}
+	sv := a.chatCtrl().State.EnsureSessionView(sessionID)
+	diagnosticEN := &chat.AgentRenderItem{ID: "diag-en", TurnID: "diagnosis", Kind: "assistant", Text: enBody, Completed: true}
+	ordinary := &chat.AgentRenderItem{ID: "ordinary", TurnID: "human-turn", Kind: "assistant", Text: enBody, Completed: true}
+	sv.Items = []*chat.AgentRenderItem{diagnosticEN, ordinary}
 
 	// Linked English diagnostic answer strips the machine verdict line before translation.
-	if got := a.itemTextForTranslation(sessionID, sv, diagnosticEN); got != enFindings {
+	if got := a.chatCtrl().ItemTextForTranslation(sessionID, sv, diagnosticEN); got != enFindings {
 		t.Fatalf("itemTextForTranslation(diagnosticEN) = %q, want %q", got, enFindings)
 	}
 	// Ordinary reply quoting the same verdict line stays untouched.
-	if got := a.itemTextForTranslation(sessionID, sv, ordinary); got != enBody {
+	if got := a.chatCtrl().ItemTextForTranslation(sessionID, sv, ordinary); got != enBody {
 		t.Fatalf("itemTextForTranslation(ordinary) = %q, want %q", got, enBody)
 	}
 
 	// Linked Chinese diagnostic answer strips the verdict line and naturally needs no en->zh translation.
-	diagnosticZH := &agentRenderItem{ID: "diag-zh", TurnID: "diagnosis", Kind: "assistant", Text: zhBody, Completed: true}
-	sv.Items = []*agentRenderItem{diagnosticZH}
-	a.observeCompletedTurnItemForTranslation(sessionID, agentproto.EngineCodex, sv, diagnosticZH)
+	diagnosticZH := &chat.AgentRenderItem{ID: "diag-zh", TurnID: "diagnosis", Kind: "assistant", Text: zhBody, Completed: true}
+	sv.Items = []*chat.AgentRenderItem{diagnosticZH}
 	if len(a.translation().InFlightItems) != 0 || len(diagnosticZH.ExtensionOverlays) != 0 || diagnosticZH.Text != zhBody {
 		t.Fatal("Chinese diagnostic reply should not trigger en->zh translation or mutate stored text")
 	}
@@ -112,13 +112,13 @@ func TestSessionResourceDiagnosticLiveProjection(t *testing.T) {
 	const sessionID = "resource-diagnosis-stream"
 	const prompt = "KONG_RESOURCE_DIAGNOSTIC_REQUEST " + testResourceDiagnosticID + "\nDiagnose only.\n" + testResourceSafeVerdict + "\n" + testResourceReviewVerdict
 	const findings = "无法确认是否写入，需要人工复核。"
-	a := &app{agent: newAgentFrontendState()}
-	a.applyAgentSessionEvent(agentproto.SessionEvent{SessionID: sessionID, TurnID: "diagnosis", Type: "item_completed", ItemID: "request", Text: prompt,
+	a := &app{prefs: prefs.Default()}
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{SessionID: sessionID, TurnID: "diagnosis", Type: "item_completed", ItemID: "request", Text: prompt,
 		Item: &agentproto.TurnItem{Kind: "user", Text: prompt}})
-	sv := a.agent.sessions[sessionID]
+	sv := a.chatCtrl().State.Sessions[sessionID]
 	assertAnswer := func(want string) {
 		t.Helper()
-		for _, turn := range sv.cachedDisplayTurnsFor("diagnosis", nil) {
+		for _, turn := range sv.CachedDisplayTurnsFor("diagnosis", nil) {
 			for _, seg := range turn {
 				if seg.AnswerItem != nil && seg.AnswerItem.ID == "answer" {
 					if seg.AnswerItem.Text != want {
@@ -131,28 +131,28 @@ func TestSessionResourceDiagnosticLiveProjection(t *testing.T) {
 		t.Fatal("diagnostic answer missing from display turns")
 	}
 	for _, delta := range []string{findings + "\nKONG_RES", "OURCE_DIAGNOSIS " + testResourceDiagnosticID, " needs_review"} {
-		a.applyAgentSessionEvent(agentproto.SessionEvent{SessionID: sessionID, TurnID: "diagnosis", ItemID: "answer", Type: "agent_delta", Phase: "final_answer", Delta: delta})
+		a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{SessionID: sessionID, TurnID: "diagnosis", ItemID: "answer", Type: "agent_delta", Phase: "final_answer", Delta: delta})
 		assertAnswer(findings)
 	}
 	const rawAnswer = findings + "\n" + testResourceReviewVerdict
-	a.applyAgentSessionEvent(agentproto.SessionEvent{SessionID: sessionID, TurnID: "diagnosis", ItemID: "answer", Type: "item_completed", Phase: "final_answer", Text: rawAnswer,
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{SessionID: sessionID, TurnID: "diagnosis", ItemID: "answer", Type: "item_completed", Phase: "final_answer", Text: rawAnswer,
 		Item: &agentproto.TurnItem{Kind: "assistant", Status: "completed"}})
 	assertAnswer(findings)
 	if got := sv.LookupRenderItem("diagnosis", "answer").Text; got != rawAnswer {
 		t.Fatalf("streamed history was modified: %q", got)
 	}
-	if got := sv.LookupRenderItem("diagnosis", "request").Text; got != prompt || !isInternalSchedulerHandoffPrompt(got) {
+	if got := sv.LookupRenderItem("diagnosis", "request").Text; got != prompt || !chat.IsInternalSchedulerHandoffPrompt(got) {
 		t.Fatalf("prompt lost from history or visible as a human message: %q", got)
 	}
 }
 
 func TestSessionResourceDiagnosticPreservesUnrelatedText(t *testing.T) {
 	const lookalike = "KONG_RESOURCE_DIAGNOSTIC_REQUEST " + testResourceDiagnosticID + "\nWhat is this marker?"
-	if isInternalSchedulerHandoffPrompt(lookalike) {
+	if chat.IsInternalSchedulerHandoffPrompt(lookalike) {
 		t.Fatal("a human question about the marker was hidden")
 	}
 	const findings = "请人工复核。"
-	card := &agentRenderItem{ID: testResourceDiagnosticID + "-paused", Kind: "scheduler_event", TurnID: "diagnosis",
+	card := &chat.AgentRenderItem{ID: testResourceDiagnosticID + "-paused", Kind: "scheduler_event", TurnID: "diagnosis",
 		SchedulerEvent: &agentproto.SchedulerEventMeta{Module: "resource_protection", EventKind: "resource_paused", TargetTurnID: "diagnosis",
 			ResourceUsage: &resourcediag.Exceedance{TurnID: "original"}}}
 	for _, tc := range []struct{ name, text, want string }{
@@ -164,10 +164,10 @@ func TestSessionResourceDiagnosticPreservesUnrelatedText(t *testing.T) {
 		{"duplicate verdict", findings + "\n" + testResourceSafeVerdict + "\n" + testResourceReviewVerdict, findings + "\n" + testResourceSafeVerdict},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			unrelated := &agentRenderItem{Kind: "assistant", TurnID: "ordinary", Text: testResourceReviewVerdict, Completed: true}
-			earlier := &agentRenderItem{Kind: "assistant", TurnID: "diagnosis", Text: testResourceReviewVerdict, Completed: true}
-			final := &agentRenderItem{Kind: "assistant", TurnID: "diagnosis", Text: tc.text, Completed: true}
-			visible := projectResourceDiagnosticAnswers([]*agentRenderItem{unrelated, earlier, final, card}, agentResourceDiagnosis{})
+			unrelated := &chat.AgentRenderItem{Kind: "assistant", TurnID: "ordinary", Text: testResourceReviewVerdict, Completed: true}
+			earlier := &chat.AgentRenderItem{Kind: "assistant", TurnID: "diagnosis", Text: testResourceReviewVerdict, Completed: true}
+			final := &chat.AgentRenderItem{Kind: "assistant", TurnID: "diagnosis", Text: tc.text, Completed: true}
+			visible := chat.ProjectResourceDiagnosticAnswers([]*chat.AgentRenderItem{unrelated, earlier, final, card}, chat.AgentResourceDiagnosis{})
 			want := tc.want
 			if want == "" {
 				want = tc.text

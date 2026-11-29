@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"fmt"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
@@ -22,14 +23,14 @@ func TestInlineArtideckPreviewDisclosureAndRetry(t *testing.T) {
 	blk := wl.Blocks[wl.ActiveWindow().FocusedBlockID]
 	blk.SessionID = "review-session"
 	root := t.TempDir()
-	history := &agentRenderItem{ID: "old", ArtifactCard: &agentproto.ArtifactCardMeta{
+	history := &chat.AgentRenderItem{ID: "old", ArtifactCard: &agentproto.ArtifactCardMeta{
 		PluginID: "artideck", Kind: "artboard", Slug: "old", Title: "Previous review", ProjectRoot: root,
 	}}
-	latest := &agentRenderItem{ID: "current", ArtifactCard: &agentproto.ArtifactCardMeta{
+	latest := &chat.AgentRenderItem{ID: "current", ArtifactCard: &agentproto.ArtifactCardMeta{
 		PluginID: "artideck", Kind: "document", Slug: "current", Title: "Current review", ProjectRoot: root,
 	}}
-	sv := a.agent.ensureSessionView(blk.SessionID)
-	sv.ArtideckReviewItems = map[string]*agentRenderItem{"artboard/old": history, "document/current": latest}
+	sv := a.chatCtrl().State.EnsureSessionView(blk.SessionID)
+	sv.ArtideckReviewItems = map[string]*chat.AgentRenderItem{"artboard/old": history, "document/current": latest}
 	renderSession := true
 	autoOpen := true
 	tt := ui.NewTester(func(c *ui.Context) {
@@ -178,28 +179,28 @@ func TestInlineArtideckPreviewAdaptiveHeightAndResize(t *testing.T) {
 	blk := wl.Blocks[wl.ActiveWindow().FocusedBlockID]
 	blk.SessionID = "adaptive-height-session"
 
-	pv := a.agent.ensurePaneView(blk.ID)
+	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
 	card := agentproto.ArtifactCardMeta{PluginID: "artideck", Kind: "document", Slug: "spec", Title: "Spec", ProjectRoot: t.TempDir()}
 	preview := a.subsystems.extUI.ArtifactPreviewFor(blk.ID, localServerID, card)
 	page := a.subsystems.extUI.EnsureInlineArtideckPreview(preview, a.subsystems.extUI.InlineArtideckArtifactKey(preview))
 
 	var gotTall, gotLaptop, gotSplit, gotMobile, gotCustom, gotErr float32
 	tt := ui.NewTester(func(c *ui.Context) {
-		pv.composerH = 140
-		pv.mdLayout.chatViewportBounds = ui.Rect{W: 900, H: 1160}
+		pv.ComposerH = 140
+		pv.MdLayout.ChatViewportBounds = ui.Rect{W: 900, H: 1160}
 		gotTall, _, _ = a.subsystems.extUI.InlineArtideckPreviewHeight(c, blk.ID, page, 44, false)
 
-		pv.mdLayout.chatViewportBounds = ui.Rect{W: 900, H: 736}
+		pv.MdLayout.ChatViewportBounds = ui.Rect{W: 900, H: 736}
 		gotLaptop, _, _ = a.subsystems.extUI.InlineArtideckPreviewHeight(c, blk.ID, page, 44, false)
 
-		pv.composerH = 0
-		pv.mdLayout.chatViewportBounds = ui.Rect{W: 900, H: 360}
+		pv.ComposerH = 0
+		pv.MdLayout.ChatViewportBounds = ui.Rect{W: 900, H: 360}
 		gotSplit, _, _ = a.subsystems.extUI.InlineArtideckPreviewHeight(c, blk.ID, page, 44, false)
 
-		pv.mdLayout.chatViewportBounds = ui.Rect{W: 390, H: 600}
+		pv.MdLayout.ChatViewportBounds = ui.Rect{W: 390, H: 600}
 		gotMobile, _, _ = a.subsystems.extUI.InlineArtideckPreviewHeight(c, blk.ID, page, 48, true)
 
-		pv.mdLayout.chatViewportBounds = ui.Rect{W: 900, H: 1000}
+		pv.MdLayout.ChatViewportBounds = ui.Rect{W: 900, H: 1000}
 		page.CustomHeight = 840
 		gotCustom, _, _ = a.subsystems.extUI.InlineArtideckPreviewHeight(c, blk.ID, page, 44, false)
 
@@ -259,8 +260,8 @@ func TestInlineArtideckRevealFromPinnedBottomStaysAtCard(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.motion = int(kit.MotionOff)
 
-	sv := a.agent.ensureSessionView(sessID)
-	artItem := &agentRenderItem{
+	sv := a.chatCtrl().State.EnsureSessionView(sessID)
+	artItem := &chat.AgentRenderItem{
 		ID:        "art-doc-1",
 		UIKey:     "art-doc-1",
 		TurnID:    "t-0",
@@ -278,18 +279,18 @@ func TestInlineArtideckRevealFromPinnedBottomStaysAtCard(t *testing.T) {
 			Feedback:    &agentproto.ArtifactFeedbackReceipt{EventID: "ev-1", SubmittedAtMs: 1000, Summary: "submitted"},
 		},
 	}
-	items := []*agentRenderItem{
+	items := []*chat.AgentRenderItem{
 		{ID: "u-0", UIKey: "u-0", TurnID: "t-0", Kind: "user", Text: "Draft the design doc.", Completed: true},
 		{ID: "a-0", UIKey: "a-0", TurnID: "t-0", Kind: "assistant", Text: "Created review document.", Completed: true},
 		artItem,
 	}
 	for i := 1; i <= 5; i++ {
 		items = append(items,
-			&agentRenderItem{
+			&chat.AgentRenderItem{
 				ID: fmt.Sprintf("u-%d", i), UIKey: fmt.Sprintf("u-%d", i), TurnID: fmt.Sprintf("t-%d", i),
 				Kind: "user", Text: fmt.Sprintf("Follow-up question %d with enough text to scroll past the inline Artideck card.", i), Completed: true,
 			},
-			&agentRenderItem{
+			&chat.AgentRenderItem{
 				ID: fmt.Sprintf("a-%d", i), UIKey: fmt.Sprintf("a-%d", i), TurnID: fmt.Sprintf("t-%d", i),
 				Kind: "assistant", Text: fmt.Sprintf("Detailed response %d with multiple sentences explaining architecture, trade-offs, and http://localhost:27320/document/SdS69ImT5fQoRBwZzVboX for review.", i), Completed: true,
 			},
@@ -297,8 +298,8 @@ func TestInlineArtideckRevealFromPinnedBottomStaysAtCard(t *testing.T) {
 	}
 	// Active thinking turn at the bottom, matching the live streaming state.
 	items = append(items,
-		&agentRenderItem{ID: "u-live", UIKey: "u-live", TurnID: "t-live", Kind: "user", Text: "Apply feedback.", Completed: true},
-		&agentRenderItem{ID: "th-live", UIKey: "th-live", TurnID: "t-live", Kind: "thought", Text: "Working on updates...", Status: "running"},
+		&chat.AgentRenderItem{ID: "u-live", UIKey: "u-live", TurnID: "t-live", Kind: "user", Text: "Apply feedback.", Completed: true},
+		&chat.AgentRenderItem{ID: "th-live", UIKey: "th-live", TurnID: "t-live", Kind: "thought", Text: "Working on updates...", Status: "running"},
 	)
 	for _, it := range items {
 		sv.IndexRenderItem(it)
@@ -308,14 +309,14 @@ func TestInlineArtideckRevealFromPinnedBottomStaysAtCard(t *testing.T) {
 	sv.ActiveTurnID = "t-live"
 	sv.ContentSeq++
 
-	pv := a.agent.ensurePaneView(blkID)
-	pv.creating.pinnedBottom = true
-	pv.scroll.Y = 1e9
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
+	pv.Creating.PinnedBottom = true
+	pv.Scroll.Y = 1e9
 	tt.Frame()
 	tt.Frame()
 
-	if !pv.creating.pinnedBottom || pv.scroll.MaxY < 200 || pv.scroll.MaxY-pv.scroll.Y > 2 {
-		t.Fatalf("expected timeline pinned at bottom before link click: pinned=%v Y=%.1f MaxY=%.1f", pv.creating.pinnedBottom, pv.scroll.Y, pv.scroll.MaxY)
+	if !pv.Creating.PinnedBottom || pv.Scroll.MaxY < 200 || pv.Scroll.MaxY-pv.Scroll.Y > 2 {
+		t.Fatalf("expected timeline pinned at bottom before link click: pinned=%v Y=%.1f MaxY=%.1f", pv.Creating.PinnedBottom, pv.Scroll.Y, pv.Scroll.MaxY)
 	}
 
 	if !a.subsystems.extUI.OpenArtifactLink(blkID, "", "http://localhost:27320/document/SdS69ImT5fQoRBwZzVboX") {
@@ -325,17 +326,17 @@ func TestInlineArtideckRevealFromPinnedBottomStaysAtCard(t *testing.T) {
 	// Frame 1 executes ScrollIntoView; Frame 2 & 3 simulate subsequent frames and
 	// live streaming updates that previously snapped the viewport back to bottom.
 	tt.Frame()
-	frame1Y := pv.scroll.Y
+	frame1Y := pv.Scroll.Y
 	tt.Frame()
 	sv.ContentSeq++
 	tt.Frame()
 	tt.Frame()
 
-	if pv.creating.pinnedBottom {
-		t.Fatalf("expected pinnedBottom=false after revealing inline Artideck card (frame1Y=%.1f finalY=%.1f MaxY=%.1f)", frame1Y, pv.scroll.Y, pv.scroll.MaxY)
+	if pv.Creating.PinnedBottom {
+		t.Fatalf("expected pinnedBottom=false after revealing inline Artideck card (frame1Y=%.1f finalY=%.1f MaxY=%.1f)", frame1Y, pv.Scroll.Y, pv.Scroll.MaxY)
 	}
-	if pv.scroll.MaxY-pv.scroll.Y < 100 {
-		t.Fatalf("expected viewport to stay scrolled up at inline Artideck card instead of snapping back to bottom: frame1Y=%.1f finalY=%.1f MaxY=%.1f", frame1Y, pv.scroll.Y, pv.scroll.MaxY)
+	if pv.Scroll.MaxY-pv.Scroll.Y < 100 {
+		t.Fatalf("expected viewport to stay scrolled up at inline Artideck card instead of snapping back to bottom: frame1Y=%.1f finalY=%.1f MaxY=%.1f", frame1Y, pv.Scroll.Y, pv.Scroll.MaxY)
 	}
 }
 
@@ -346,24 +347,24 @@ func TestInlineArtideckRevealFromOffscreenCollapsedTurn(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.motion = int(kit.MotionOff)
 
-	sv := a.agent.ensureSessionView(sessID)
-	var items []*agentRenderItem
+	sv := a.chatCtrl().State.EnsureSessionView(sessID)
+	var items []*chat.AgentRenderItem
 	// Add 14 turns (> collapseMinTurns=8) with the Artideck card in turn 2 so turn 2
 	// is eligible for offscreen virtualization while scrolled to the bottom.
 	for i := 0; i < 14; i++ {
 		tid := fmt.Sprintf("t-%d", i)
 		items = append(items,
-			&agentRenderItem{
+			&chat.AgentRenderItem{
 				ID: fmt.Sprintf("u-%d", i), UIKey: fmt.Sprintf("u-%d", i), TurnID: tid,
 				Kind: "user", Text: fmt.Sprintf("Turn %d user prompt with context to ensure vertical overflow.", i), Completed: true,
 			},
-			&agentRenderItem{
+			&chat.AgentRenderItem{
 				ID: fmt.Sprintf("a-%d", i), UIKey: fmt.Sprintf("a-%d", i), TurnID: tid,
 				Kind: "assistant", Text: fmt.Sprintf("Turn %d assistant reply with several lines of explanation so each turn has substantial height in the chat timeline.", i), Completed: true,
 			},
 		)
 		if i == 2 {
-			items = append(items, &agentRenderItem{
+			items = append(items, &chat.AgentRenderItem{
 				ID:        "art-doc-offscreen",
 				UIKey:     "art-doc-offscreen",
 				TurnID:    tid,
@@ -389,15 +390,15 @@ func TestInlineArtideckRevealFromOffscreenCollapsedTurn(t *testing.T) {
 	sv.Items = items
 	sv.ContentSeq++
 
-	pv := a.agent.ensurePaneView(blkID)
-	pv.creating.pinnedBottom = true
-	pv.scroll.Y = 1e9
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
+	pv.Creating.PinnedBottom = true
+	pv.Scroll.Y = 1e9
 	// Render enough frames to populate turnHeights and collapse offscreen turns.
 	for i := 0; i < 4; i++ {
 		tt.Frame()
 	}
-	if !pv.creating.pinnedBottom || pv.scroll.MaxY < 500 || pv.scroll.MaxY-pv.scroll.Y > 2 {
-		t.Fatalf("expected overflowing timeline pinned at bottom: pinned=%v Y=%.1f MaxY=%.1f", pv.creating.pinnedBottom, pv.scroll.Y, pv.scroll.MaxY)
+	if !pv.Creating.PinnedBottom || pv.Scroll.MaxY < 500 || pv.Scroll.MaxY-pv.Scroll.Y > 2 {
+		t.Fatalf("expected overflowing timeline pinned at bottom: pinned=%v Y=%.1f MaxY=%.1f", pv.Creating.PinnedBottom, pv.Scroll.Y, pv.Scroll.MaxY)
 	}
 
 	if !a.subsystems.extUI.OpenArtifactLink(blkID, "", "http://localhost:27320/document/OffscreenDoc123") {
@@ -407,11 +408,11 @@ func TestInlineArtideckRevealFromOffscreenCollapsedTurn(t *testing.T) {
 	for i := 0; i < 4; i++ {
 		tt.Frame()
 	}
-	if pv.creating.pinnedBottom {
-		t.Fatalf("expected pinnedBottom=false after revealing offscreen inline Artideck card: Y=%.1f MaxY=%.1f", pv.scroll.Y, pv.scroll.MaxY)
+	if pv.Creating.PinnedBottom {
+		t.Fatalf("expected pinnedBottom=false after revealing offscreen inline Artideck card: Y=%.1f MaxY=%.1f", pv.Scroll.Y, pv.Scroll.MaxY)
 	}
-	if pv.scroll.MaxY-pv.scroll.Y < 300 {
-		t.Fatalf("expected viewport to scroll up to offscreen Artideck card and stay there: Y=%.1f MaxY=%.1f", pv.scroll.Y, pv.scroll.MaxY)
+	if pv.Scroll.MaxY-pv.Scroll.Y < 300 {
+		t.Fatalf("expected viewport to scroll up to offscreen Artideck card and stay there: Y=%.1f MaxY=%.1f", pv.Scroll.Y, pv.Scroll.MaxY)
 	}
 }
 

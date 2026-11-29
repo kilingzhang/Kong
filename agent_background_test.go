@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"context"
 	"encoding/json"
 	"image/png"
@@ -22,9 +23,9 @@ import (
 )
 
 func TestAgentMarkBackgroundRunningTools(t *testing.T) {
-	sv := &agentSessionView{
+	sv := &chat.SessionView{
 		SessionCore: agentchat.SessionCore{
-			Items: []*agentRenderItem{
+			Items: []*chat.AgentRenderItem{
 				{ID: "cmd-1", Kind: "command", TurnID: "t1", Status: "running"},
 				{ID: "cmd-done", Kind: "command", TurnID: "t1", Status: "completed", Completed: true},
 				{ID: "cmd-other", Kind: "command", TurnID: "t2", Status: "running"},
@@ -32,7 +33,7 @@ func TestAgentMarkBackgroundRunningTools(t *testing.T) {
 			},
 		},
 	}
-	if !markAgentBackgroundRunningTools(sv, "t1") {
+	if !chat.MarkAgentBackgroundRunningTools(sv, "t1") {
 		t.Fatal("expected running command of the turn to be marked")
 	}
 	if !sv.Items[0].Background {
@@ -45,9 +46,9 @@ func TestAgentMarkBackgroundRunningTools(t *testing.T) {
 		t.Fatal("command from another turn must not be marked background")
 	}
 
-	sv2 := &agentSessionView{
+	sv2 := &chat.SessionView{
 		SessionCore: agentchat.SessionCore{
-			Items: []*agentRenderItem{
+			Items: []*chat.AgentRenderItem{
 				{ID: "a", Kind: "command", TurnID: "t1", Status: "running"},
 				{ID: "th", Kind: "thought", TurnID: "t1"},
 				{ID: "b", Kind: "command", TurnID: "t1", Status: "running"},
@@ -56,7 +57,7 @@ func TestAgentMarkBackgroundRunningTools(t *testing.T) {
 			},
 		},
 	}
-	recomputeAgentBackgroundRunningTools(sv2)
+	chat.RecomputeAgentBackgroundRunningTools(sv2)
 	if !sv2.Items[0].Background {
 		t.Fatal("command followed by a model step must be background")
 	}
@@ -72,7 +73,7 @@ func TestAgentBackgroundRunningCommandRow(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.agent.sidebarShelves.WorkingExpanded = true
+	a.chatCtrl().State.SidebarShelves.WorkingExpanded = true
 	a.setTestAgentService(h.svc)
 	proj, _, err := h.svc.AddProject("background-row", h.repoDir)
 	if err != nil {
@@ -82,16 +83,16 @@ func TestAgentBackgroundRunningCommandRow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	tt.Frame()
 
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
 	sv.Status = "running"
 	sv.ActiveTurnID = "t1"
-	sv.Items = []*agentRenderItem{{
+	sv.Items = []*chat.AgentRenderItem{{
 		ID: "cmd-bg", TurnID: "t1", Kind: "command", Command: "rg needles /tmp",
 		Status: "running", Background: true,
 	}}
@@ -131,18 +132,18 @@ func TestAgentBackgroundRunningCommandRow(t *testing.T) {
 
 func TestAgentTurnEndKeepsBackgroundCommandRunning(t *testing.T) {
 	a := newApp()
-	sv := a.agent.ensureSessionView("sess-bg-turn-end")
+	sv := a.chatCtrl().State.EnsureSessionView("sess-bg-turn-end")
 	sv.Status = "running"
 	sv.ActiveTurnID = "t1"
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "cmd-bg", TurnID: "t1", Kind: "command", Status: "running", Background: true},
 		{ID: "cmd-fg", TurnID: "t1", Kind: "command", Status: "running"},
 	}
-	sv.ItemByID = map[string]*agentRenderItem{
+	sv.ItemByID = map[string]*chat.AgentRenderItem{
 		"cmd-bg": sv.Items[0],
 		"cmd-fg": sv.Items[1],
 	}
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:       "turn_completed",
 		SessionID:  "sess-bg-turn-end",
 		TurnID:     "t1",
@@ -157,14 +158,14 @@ func TestAgentTurnEndKeepsBackgroundCommandRunning(t *testing.T) {
 	}
 
 	// An interrupted turn settles its leftovers, including background rows.
-	sv2 := a.agent.ensureSessionView("sess-bg-interrupted")
+	sv2 := a.chatCtrl().State.EnsureSessionView("sess-bg-interrupted")
 	sv2.Status = "running"
 	sv2.ActiveTurnID = "t2"
-	sv2.Items = []*agentRenderItem{
+	sv2.Items = []*chat.AgentRenderItem{
 		{ID: "cmd-bg", TurnID: "t2", Kind: "command", Status: "running", Background: true},
 	}
-	sv2.ItemByID = map[string]*agentRenderItem{"cmd-bg": sv2.Items[0]}
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	sv2.ItemByID = map[string]*chat.AgentRenderItem{"cmd-bg": sv2.Items[0]}
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "turn_completed",
 		SessionID: "sess-bg-interrupted",
 		TurnID:    "t2",
@@ -179,7 +180,7 @@ func TestAgentSettledTraceKeepsBackgroundRowVisible(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.agent.sidebarShelves.WorkingExpanded = true
+	a.chatCtrl().State.SidebarShelves.WorkingExpanded = true
 	a.setTestAgentService(h.svc)
 	proj, _, err := h.svc.AddProject("background-summary", h.repoDir)
 	if err != nil {
@@ -189,21 +190,21 @@ func TestAgentSettledTraceKeepsBackgroundRowVisible(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	tt.Frame()
 
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
 	sv.Status = "idle"
 	sv.ActiveTurnID = ""
 	sv.Disclosures.TurnDurationMs = map[string]int64{"t1": 4000}
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "th", TurnID: "t1", Kind: "thought", ThoughtSummary: "thinking", Status: "completed", Completed: true},
 		{ID: "cmd-bg", TurnID: "t1", Kind: "command", Command: "rg needles /tmp", Status: "running", Background: true},
 	}
-	sv.ItemByID = map[string]*agentRenderItem{"th": sv.Items[0], "cmd-bg": sv.Items[1]}
+	sv.ItemByID = map[string]*chat.AgentRenderItem{"th": sv.Items[0], "cmd-bg": sv.Items[1]}
 	a.invalidateAllWindows()
 	tt.Frame()
 
@@ -243,14 +244,14 @@ func TestAgentSettledTraceKeepsBackgroundRowVisible(t *testing.T) {
 
 func TestAgentContinuationTurnPreservesEarlierBackgroundCommand(t *testing.T) {
 	a := newApp()
-	sv := a.agent.ensureSessionView("sess-bg-continuation")
+	sv := a.chatCtrl().State.EnsureSessionView("sess-bg-continuation")
 	sv.Status = "idle"
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "cmd-bg-1", TurnID: "t1", Kind: "command", Command: "xcodebuild", Status: "running", Background: true},
 		{ID: "cmd-bg-2", TurnID: "t1", Kind: "command", Command: "go test ./...", Status: "running", Background: true},
 		{ID: "ans-1", TurnID: "t1", Kind: "assistant", Text: "Waiting on background builds.", Status: "completed", Completed: true},
 	}
-	sv.ItemByID = map[string]*agentRenderItem{
+	sv.ItemByID = map[string]*chat.AgentRenderItem{
 		"cmd-bg-1": sv.Items[0],
 		"cmd-bg-2": sv.Items[1],
 		"ans-1":    sv.Items[2],
@@ -258,7 +259,7 @@ func TestAgentContinuationTurnPreservesEarlierBackgroundCommand(t *testing.T) {
 
 	// Background task #1 completes on its original turn, then an out-of-turn wakeup starts Turn 2
 	// while background task #2 is still running.
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "item_completed",
 		SessionID: "sess-bg-continuation",
 		TurnID:    "t1",
@@ -272,7 +273,7 @@ func TestAgentContinuationTurnPreservesEarlierBackgroundCommand(t *testing.T) {
 			Output:  "BUILD SUCCEEDED",
 		},
 	})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "turn_started",
 		SessionID: "sess-bg-continuation",
 		TurnID:    "t2-wakeup",
@@ -287,7 +288,7 @@ func TestAgentContinuationTurnPreservesEarlierBackgroundCommand(t *testing.T) {
 	}
 
 	// Background task #2 later finishes while Turn 2 is active and updates in place on t1.
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "item_completed",
 		SessionID: "sess-bg-continuation",
 		TurnID:    "t1",
@@ -310,7 +311,7 @@ func TestAgentBackgroundTaskSidebarAndComposerBanner(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.agent.sidebarShelves.WorkingExpanded = true
+	a.chatCtrl().State.SidebarShelves.WorkingExpanded = true
 	a.setTestAgentService(h.svc)
 	proj, _, err := h.svc.AddProject("bg-banner-repo", h.repoDir)
 	if err != nil {
@@ -331,17 +332,17 @@ func TestAgentBackgroundTaskSidebarAndComposerBanner(t *testing.T) {
 		}
 	}
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(sess.ID)
-	a.applyAgentIndex(snap)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	// A turn_completed -> setAgentSessionStatus("idle") while BackgroundTaskCount > 0 must preserve TurnStartedAt.
-	a.setAgentSessionStatus(sess.ID, "idle", "")
-	if cur, ok := a.agentFindSession(sess.ID); !ok || cur.TurnStartedAt == nil || *cur.TurnStartedAt != bgStartMs {
+	a.chatCtrl().SetAgentSessionStatus(sess.ID, "idle", "")
+	if cur, ok := a.chatCtrl().AgentFindSession(sess.ID); !ok || cur.TurnStartedAt == nil || *cur.TurnStartedAt != bgStartMs {
 		t.Fatalf("expected TurnStartedAt=%d preserved while BackgroundTaskCount=1, got %+v", bgStartMs, cur.TurnStartedAt)
 	}
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
 	sv.Status = "idle"
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u-1", TurnID: "t1", Kind: "user", Text: "publish release", Status: "completed", Completed: true},
 		{ID: "cmd-bg", TurnID: "t1", Kind: "command", Command: "./script/publish-release.sh --publish", Status: "running", Background: true},
 		{ID: "ans-1", TurnID: "t1", Kind: "assistant", Text: "Publishing in background.", Status: "completed", Completed: true},
@@ -387,7 +388,7 @@ func TestAgentBackgroundTaskSidebarAndComposerBanner(t *testing.T) {
 			snap.Sessions[i].BackgroundTaskStalledSinceMs = stalledSinceMs
 		}
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	a.invalidateAllWindows()
 	tt.Frame()
 	if !tt.HasText("1 background task · No output for 10m") {
@@ -421,9 +422,9 @@ func TestAgentBackgroundTaskSidebarAndComposerBanner(t *testing.T) {
 			snap.Sessions[i].TurnStartedAt = &bgStartMs
 		}
 	}
-	a.applyAgentIndex(snap)
-	a.setAgentSessionStatus(sess.ID, "idle", "")
-	if cur, ok := a.agentFindSession(sess.ID); !ok || cur.TurnStartedAt == nil || *cur.TurnStartedAt != bgStartMs || cur.HasUnread {
+	a.chatCtrl().ApplyAgentIndex(snap)
+	a.chatCtrl().SetAgentSessionStatus(sess.ID, "idle", "")
+	if cur, ok := a.chatCtrl().AgentFindSession(sess.ID); !ok || cur.TurnStartedAt == nil || *cur.TurnStartedAt != bgStartMs || cur.HasUnread {
 		t.Fatalf("expected TurnStartedAt preserved and HasUnread=false during BackgroundWakeupPending, got %+v", cur)
 	}
 	a.invalidateAllWindows()
@@ -457,7 +458,7 @@ func TestAgentBackgroundTaskSidebarAndComposerBanner(t *testing.T) {
 	a.gwMgr().RecordLocalAgentIndex(snap)
 	a.shell().NotifyAgentTurnStarted(sess.ID, a.msg().NotifStatusWorking())
 	actID := shellui.AgentWorkingActivityID(sess.ID)
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:                    "turn_completed",
 		SessionID:               sess.ID,
 		TurnID:                  "t-bg-race",
@@ -467,15 +468,15 @@ func TestAgentBackgroundTaskSidebarAndComposerBanner(t *testing.T) {
 		BackgroundTaskCount:     1,
 		BackgroundWakeupPending: false,
 	})
-	if sv := a.agent.sessions[sess.ID]; sv == nil || sv.Disclosures.TurnCompletedAtMs["t-bg-race"] != bgStartMs+133_000 {
+	if sv := a.chatCtrl().State.Sessions[sess.ID]; sv == nil || sv.Disclosures.TurnCompletedAtMs["t-bg-race"] != bgStartMs+133_000 {
 		t.Fatalf("expected turn_completed to preserve server CompletedAtMs=%d, got %v", bgStartMs+133_000, sv.Disclosures.TurnCompletedAtMs["t-bg-race"])
 	}
-	if cur, ok := a.agentFindSession(sess.ID); !ok || cur.Status != "running" || !cur.HasActiveWork() || cur.BackgroundTaskCount != 1 || cur.HasUnread || cur.TurnStartedAt == nil {
+	if cur, ok := a.chatCtrl().AgentFindSession(sess.ID); !ok || cur.Status != "running" || !cur.HasActiveWork() || cur.BackgroundTaskCount != 1 || cur.HasUnread || cur.TurnStartedAt == nil {
 		t.Fatalf("expected turn_completed with BackgroundTaskCount=1 to keep running without flicker, got %+v", cur)
 	}
 	// Simulating another host's agent_index_changed rebuild must not wipe BackgroundTaskCount.
 	a.gwMgr().RebuildMergedAgentIndex()
-	if cur, ok := a.agentFindSession(sess.ID); !ok || cur.Status != "running" || cur.BackgroundTaskCount != 1 {
+	if cur, ok := a.chatCtrl().AgentFindSession(sess.ID); !ok || cur.Status != "running" || cur.BackgroundTaskCount != 1 {
 		t.Fatalf("expected rebuildMergedAgentIndex to preserve BackgroundTaskCount=1 & Status=running, got %+v", cur)
 	}
 	a.shell().Notices.Mu.Lock()
@@ -485,13 +486,13 @@ func TestAgentBackgroundTaskSidebarAndComposerBanner(t *testing.T) {
 		t.Fatal("expected working activity to remain active while BackgroundTaskCount=1")
 	}
 	a.prefs.Developer.PromptSuggestions = true
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "prompt_suggestion",
 		SessionID: sess.ID,
 		TurnID:    "t-bg-race",
 		Text:      "Run follow-up?",
 	})
-	if sv := a.agent.sessions[sess.ID]; sv != nil && sv.PromptSuggestion != nil {
+	if sv := a.chatCtrl().State.Sessions[sess.ID]; sv != nil && sv.PromptSuggestion != nil {
 		t.Fatalf("expected prompt_suggestion suppressed while BackgroundTaskCount=1, got %+v", sv.PromptSuggestion)
 	}
 
@@ -505,7 +506,7 @@ func TestAgentBackgroundTaskSidebarAndComposerBanner(t *testing.T) {
 			snap.Sessions[i].TurnStartedAt = nil
 		}
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	a.shell().Notices.Mu.Lock()
 	_, actStillPresent := a.shell().Notices.Events[actID]
 	a.shell().Notices.Mu.Unlock()
@@ -555,7 +556,7 @@ func TestAgentBackgroundStopButtonGatingAndTwoStepConfirm(t *testing.T) {
 	spy := &stopTaskSpyService{}
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.agent.sidebarShelves.WorkingExpanded = true
+	a.chatCtrl().State.SidebarShelves.WorkingExpanded = true
 	gw := a.setTestAgentService(h.svc)
 	spy.attach(gw)
 	proj, _, err := h.svc.AddProject("bg-stop-gating", h.repoDir)
@@ -579,19 +580,19 @@ func TestAgentBackgroundStopButtonGatingAndTwoStepConfirm(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
 	tx := a.msg()
 
 	// 1. Codex session must NOT render the Claude-only Stop button on background commands.
-	a.bindActivePaneToSession(codexSess.ID)
+	a.chatCtrl().BindActivePaneToSession(codexSess.ID)
 	tt.Frame()
-	codexSV := a.agent.ensureSessionView(codexSess.ID)
+	codexSV := a.chatCtrl().State.EnsureSessionView(codexSess.ID)
 	codexSV.Hydration.Hydrated = true
 	codexSV.Status = "running"
 	codexSV.ActiveTurnID = "t-codex"
-	codexSV.Items = []*agentRenderItem{{
+	codexSV.Items = []*chat.AgentRenderItem{{
 		ID: "cmd-bg-codex", TurnID: "t-codex", Kind: "command",
 		Command: "sleep 30", Status: "running", Background: true,
 	}}
@@ -604,13 +605,13 @@ func TestAgentBackgroundStopButtonGatingAndTwoStepConfirm(t *testing.T) {
 	}
 
 	// 2. Claude session renders Stop and requires inline two-step confirmation.
-	a.bindActivePaneToSession(claudeSess.ID)
+	a.chatCtrl().BindActivePaneToSession(claudeSess.ID)
 	tt.Frame()
-	claudeSV := a.agent.ensureSessionView(claudeSess.ID)
+	claudeSV := a.chatCtrl().State.EnsureSessionView(claudeSess.ID)
 	claudeSV.Hydration.Hydrated = true
 	claudeSV.Status = "running"
 	claudeSV.ActiveTurnID = "t-claude"
-	claudeSV.Items = []*agentRenderItem{{
+	claudeSV.Items = []*chat.AgentRenderItem{{
 		ID: "cmd-bg-claude", TurnID: "t-claude", Kind: "command",
 		Command: "npm run dev", Status: "running", Background: true,
 	}}
@@ -705,7 +706,7 @@ func TestAgentSubagentRowStopTwoStepConfirm(t *testing.T) {
 	spy := &stopTaskSpyService{}
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.agent.sidebarShelves.WorkingExpanded = true
+	a.chatCtrl().State.SidebarShelves.WorkingExpanded = true
 	gw := a.setTestAgentService(h.svc)
 	spy.attach(gw)
 	proj, _, err := h.svc.AddProject("subagent-stop-confirm", h.repoDir)
@@ -720,18 +721,18 @@ func TestAgentSubagentRowStopTwoStepConfirm(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
 	tx := a.msg()
-	a.bindActivePaneToSession(claudeSess.ID)
+	a.chatCtrl().BindActivePaneToSession(claudeSess.ID)
 	tt.Frame()
 
-	sv := a.agent.ensureSessionView(claudeSess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(claudeSess.ID)
 	sv.Hydration.Hydrated = true
 	sv.Status = "running"
 	sv.ActiveTurnID = "t-sub"
-	sv.Items = []*agentRenderItem{{
+	sv.Items = []*chat.AgentRenderItem{{
 		ID: "subagent:task-sub-1", TurnID: "t-sub", Kind: "subagent",
 		Status: agentproto.SubagentStatusRunning,
 		Subagents: []agentproto.SubagentStateMeta{{
@@ -779,22 +780,22 @@ func TestMobileFastAttachClearsStaleActiveTurnForBackgroundTasksBanner(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := ui.NewTesterWith(a.view, 390, 844, ui.TesterOptions{
 		Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true},
 		Dark:        true,
 	})
 	tt.SetInsets(47, 0, 34, 0)
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	tt.Frame()
 
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
 	sv.LastSeq = 10
 	sv.Status = "running"
 	sv.ActiveTurnID = "t-stale"
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u-1", TurnID: "t-stale", Kind: "user", Text: "run research", Status: "completed", Completed: true},
 		{ID: "cmd-bg", TurnID: "t-stale", Kind: "command", Command: "research", Status: "running", Background: true},
 		{ID: "ans-1", TurnID: "t-stale", Kind: "assistant", Text: "Waiting for research.", Status: "completed", Completed: true},
@@ -803,7 +804,7 @@ func TestMobileFastAttachClearsStaleActiveTurnForBackgroundTasksBanner(t *testin
 	// Simulate fast reconnect/resume attach (hydrate: false, after_seq replay):
 	// server projects Status="running" because BackgroundTaskCount=1 while ActiveTurnID="".
 	bgStartMs := time.Now().Add(-2 * time.Minute).UnixMilli()
-	if !a.applyAgentAttachResult(sess.ID, agentproto.HydrateResult{
+	if !a.chatCtrl().ApplyAgentAttachResult(sess.ID, agentproto.HydrateResult{
 		Session: agentproto.Session{
 			ID:                  sess.ID,
 			ProjectID:           proj.ID,
@@ -865,15 +866,15 @@ func TestSameRevisionNonEmptyAgentIndexDeltaAndBackingSync(t *testing.T) {
 			BackgroundTaskStalledSinceMs: 12345,
 		}},
 	})
-	if !a.handleAgentServerEvent("agent_index_delta", localDeltaRaw) {
+	if !a.chatCtrl().HandleAgentServerEvent("agent_index_delta", localDeltaRaw) {
 		t.Fatal("expected non-empty same-revision local agent_index_delta to apply")
 	}
-	if cur, ok := a.agentFindSession("s-loc"); !ok || cur.BackgroundTaskCount != 2 || cur.BackgroundTaskStalledSinceMs != 12345 {
+	if cur, ok := a.chatCtrl().AgentFindSession("s-loc"); !ok || cur.BackgroundTaskCount != 2 || cur.BackgroundTaskStalledSinceMs != 12345 {
 		t.Fatalf("expected local BackgroundTaskCount=2 and stalled=12345, got %+v", cur)
 	}
 	// Empty same-revision delta remains a no-op.
 	emptyDeltaRaw, _ := json.Marshal(agentproto.IndexDelta{BaseRevision: 5, Revision: 5})
-	if a.handleAgentServerEvent("agent_index_delta", emptyDeltaRaw) {
+	if a.chatCtrl().HandleAgentServerEvent("agent_index_delta", emptyDeltaRaw) {
 		t.Fatal("expected empty same-revision local agent_index_delta to be ignored")
 	}
 
@@ -900,7 +901,7 @@ func TestSameRevisionNonEmptyAgentIndexDeltaAndBackingSync(t *testing.T) {
 	a.gwMgr().RebuildMergedAgentIndex()
 
 	qRemID := qualifyServerEntityID(sid, "s-rem")
-	svRem := a.agent.ensureSessionView(qRemID)
+	svRem := a.chatCtrl().State.EnsureSessionView(qRemID)
 	svRem.Goal = &agentproto.GoalState{Objective: "Ship release", Status: "active"}
 
 	remoteDeltaRaw, _ := json.Marshal(agentproto.IndexDelta{
@@ -916,7 +917,7 @@ func TestSameRevisionNonEmptyAgentIndexDeltaAndBackingSync(t *testing.T) {
 		}},
 	})
 	a.gwMgr().HandleMeshNodeEvent(sid, kongrpc.SequencedEvent{Seq: 1, Type: "agent_index_delta", Data: remoteDeltaRaw})
-	if cur, ok := a.agentFindSession(qRemID); !ok || cur.BackgroundTaskCount != 1 || cur.BackgroundTaskStalledSinceMs != 999 {
+	if cur, ok := a.chatCtrl().AgentFindSession(qRemID); !ok || cur.BackgroundTaskCount != 1 || cur.BackgroundTaskStalledSinceMs != 999 {
 		t.Fatalf("expected remote same-revision delta to update BackgroundTaskCount=1, got %+v", cur)
 	}
 	if svRem.Goal != nil {
@@ -924,16 +925,16 @@ func TestSameRevisionNonEmptyAgentIndexDeltaAndBackingSync(t *testing.T) {
 	}
 
 	// Local mutations (PendingCount + thread_name_updated) must survive rebuildMergedAgentIndex.
-	if !a.setAgentSessionPendingCounts(qRemID, 2, 1) {
+	if !a.chatCtrl().SetAgentSessionPendingCounts(qRemID, 2, 1) {
 		t.Fatal("expected setAgentSessionPendingCounts to report change")
 	}
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "thread_name_updated",
 		SessionID: qRemID,
 		Title:     "Renamed Live",
 	})
 	a.gwMgr().RebuildMergedAgentIndex()
-	if cur, ok := a.agentFindSession(qRemID); !ok || cur.PendingCount != 2 || cur.PendingApprovalCount != 1 || cur.Title != "Renamed Live" {
+	if cur, ok := a.chatCtrl().AgentFindSession(qRemID); !ok || cur.PendingCount != 2 || cur.PendingApprovalCount != 1 || cur.Title != "Renamed Live" {
 		t.Fatalf("expected PendingCount/Title preserved across rebuildMergedAgentIndex, got %+v", cur)
 	}
 }
@@ -942,7 +943,7 @@ func TestAgentBackgroundTaskBannerStopInterruptsSettledBackgroundTask(t *testing
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.agent.sidebarShelves.WorkingExpanded = true
+	a.chatCtrl().State.SidebarShelves.WorkingExpanded = true
 	gw := a.setTestAgentService(h.svc)
 	proj, _, err := h.svc.AddProject("bg-banner-stop", h.repoDir)
 	if err != nil {
@@ -965,7 +966,7 @@ func TestAgentBackgroundTaskBannerStopInterruptsSettledBackgroundTask(t *testing
 			}
 		}
 		a.gwMgr().RecordLocalAgentIndex(snap)
-		a.applyAgentIndex(snap)
+		a.chatCtrl().ApplyAgentIndex(snap)
 		a.invalidateAllWindows()
 	}
 
@@ -986,12 +987,12 @@ func TestAgentBackgroundTaskBannerStopInterruptsSettledBackgroundTask(t *testing
 	})
 
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	setBg(1)
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
 	sv.Status = "idle"
-	sv.Items = []*agentRenderItem{{
+	sv.Items = []*chat.AgentRenderItem{{
 		ID: "u-1", TurnID: "t1", Kind: "user", Text: "check", Status: "completed", Completed: true,
 	}}
 	tt.Frame()
@@ -1025,9 +1026,9 @@ func TestAgentBackgroundTaskBannerStopInterruptsSettledBackgroundTask(t *testing
 	}}
 	a.gwMgr().RebuildMergedAgentIndex()
 	qRem := qualifyServerEntityID(remSID, "s-win")
-	remSV := a.agent.ensureSessionView(qRem)
+	remSV := a.chatCtrl().State.EnsureSessionView(qRem)
 	remSV.LatestTurnID = "t-ps"
-	remSV.Items = []*agentRenderItem{
+	remSV.Items = []*chat.AgentRenderItem{
 		{
 			ID: "toolu_done_fg", TurnID: "t-ps", Kind: "command",
 			Completed: true, Status: "completed", Output: "ok",
@@ -1051,7 +1052,7 @@ func TestAgentBackgroundTaskBannerStopInterruptsSettledBackgroundTask(t *testing
 		stoppedTasks = append(stoppedTasks, in.TaskID)
 		return map[string]any{"ok": true}, nil
 	})
-	a.agentInterruptTurn(qRem)
+	a.chatCtrl().AgentInterruptTurn(qRem)
 	if len(stoppedTasks) != 2 || stoppedTasks[0] != "bg_ps_9" || stoppedTasks[1] != "toolu_ps" {
 		t.Fatalf("expected provider.task.stop fallback [bg_ps_9 toolu_ps], got %+v", stoppedTasks)
 	}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"context"
 	"encoding/json"
 	"errors"
@@ -62,12 +63,12 @@ func TestRemoteGitBranchSidebarNoStormAndBackoff(t *testing.T) {
 	proj := agentproto.Project{ID: qualifyServerEntityID(host.ID, "proj-1"), RootPath: "/repo"}
 
 	// 1. Sidebar cached lookup must NOT fire remote fs.git_info RPCs.
-	if br, ok := app.agentCachedGitBranchForProject(proj); br != "" || ok || gitCalls.Load() != 0 {
+	if br, ok := app.chatCtrl().AgentCachedGitBranchForProject(proj); br != "" || ok || gitCalls.Load() != 0 {
 		t.Fatalf("sidebar cached lookup should not trigger remote RPC: branch=%q ok=%v calls=%d", br, ok, gitCalls.Load())
 	}
 
 	// 2. Active pane branch lookup sends branch_only=true and caches for 60s.
-	br, isRepo := app.agentGitBranchForProject(proj)
+	br, isRepo := app.chatCtrl().AgentGitBranchForProject(proj)
 	if !isRepo || br != "main" {
 		t.Fatalf("agentGitBranchForProject = (%q, %v), want (main, true)", br, isRepo)
 	}
@@ -76,27 +77,27 @@ func TestRemoteGitBranchSidebarNoStormAndBackoff(t *testing.T) {
 	}
 
 	// 3. Sidebar now sees the cached branch without extra RPCs.
-	if br, ok := app.agentCachedGitBranchForProject(proj); !ok || br != "main" || gitCalls.Load() != 1 {
+	if br, ok := app.chatCtrl().AgentCachedGitBranchForProject(proj); !ok || br != "main" || gitCalls.Load() != 1 {
 		t.Fatalf("cached sidebar lookup = (%q, %v) calls=%d, want (main, true, 1)", br, ok, gitCalls.Load())
 	}
 
 	// 4. On transient failure after TTL expiry, keep previous branch and back off.
 	failGit.Store(true)
 	cacheKey := qualifyServerEntityID(host.ID, "/repo")
-	app.agent.statCaches.gitBranchCache[cacheKey].nextCheckAt = time.Now().Add(-time.Second)
-	br, isRepo = app.agentGitBranchForProject(proj)
+	app.chatCtrl().State.StatCaches.GitBranchCache[cacheKey].NextCheckAt = time.Now().Add(-time.Second)
+	br, isRepo = app.chatCtrl().AgentGitBranchForProject(proj)
 	if !isRepo || br != "main" {
 		t.Fatalf("transient error must preserve cached branch, got (%q, %v)", br, isRepo)
 	}
 	if gitCalls.Load() != 2 {
 		t.Fatalf("expected 1 retry call, got %d", gitCalls.Load())
 	}
-	entry := app.agent.statCaches.gitBranchCache[cacheKey]
-	if entry.failCount != 1 || time.Until(entry.nextCheckAt) < 20*time.Second {
-		t.Fatalf("expected exponential backoff >= 20s after failure, got failCount=%d nextIn=%v", entry.failCount, time.Until(entry.nextCheckAt))
+	entry := app.chatCtrl().State.StatCaches.GitBranchCache[cacheKey]
+	if entry.FailCount != 1 || time.Until(entry.NextCheckAt) < 20*time.Second {
+		t.Fatalf("expected exponential backoff >= 20s after failure, got failCount=%d nextIn=%v", entry.FailCount, time.Until(entry.NextCheckAt))
 	}
 	// Immediate re-call during backoff must not fire another RPC.
-	_, _ = app.agentGitBranchForProject(proj)
+	_, _ = app.chatCtrl().AgentGitBranchForProject(proj)
 	if gitCalls.Load() != 2 {
 		t.Fatalf("expected backoff to suppress immediate retry, got calls=%d", gitCalls.Load())
 	}
@@ -126,24 +127,24 @@ func TestRemoteGitSummaryBackoffPreservesLastKnownSummary(t *testing.T) {
 	})
 	defer app.gwMgr().ShutdownRemoteHub()
 
-	sum, _, errMsg := app.agentGitSummaryForServer(host.ID, "/repo", "HEAD", false)
+	sum, _, errMsg := app.chatCtrl().AgentGitSummaryForServer(host.ID, "/repo", "HEAD", false)
 	if errMsg != "" || !sum.IsRepo || sum.Branch != "develop" || summaryCalls.Load() != 1 {
 		t.Fatalf("initial summary = (%+v, %q) calls=%d", sum, errMsg, summaryCalls.Load())
 	}
 
 	// Expire TTL and inject transient error: previous summary stays intact and backoff engages.
 	failSummary.Store(true)
-	key := gitSummaryCacheKey(host.ID, "/repo", "HEAD")
-	app.agent.statCaches.gitSummaryCache[key].nextCheckAt = time.Now().Add(-time.Second)
-	sum, _, errMsg = app.agentGitSummaryForServer(host.ID, "/repo", "HEAD", false)
+	key := chat.GitSummaryCacheKey(host.ID, "/repo", "HEAD")
+	app.chatCtrl().State.StatCaches.GitSummaryCache[key].NextCheckAt = time.Now().Add(-time.Second)
+	sum, _, errMsg = app.chatCtrl().AgentGitSummaryForServer(host.ID, "/repo", "HEAD", false)
 	if !sum.IsRepo || sum.Branch != "develop" || errMsg == "" || summaryCalls.Load() != 2 {
 		t.Fatalf("failed summary refresh = (%+v, %q) calls=%d", sum, errMsg, summaryCalls.Load())
 	}
-	entry := app.agent.statCaches.gitSummaryCache[key]
-	if entry.failCount != 1 || time.Until(entry.nextCheckAt) < 20*time.Second {
-		t.Fatalf("expected exponential backoff >= 20s, got failCount=%d nextIn=%v", entry.failCount, time.Until(entry.nextCheckAt))
+	entry := app.chatCtrl().State.StatCaches.GitSummaryCache[key]
+	if entry.FailCount != 1 || time.Until(entry.NextCheckAt) < 20*time.Second {
+		t.Fatalf("expected exponential backoff >= 20s, got failCount=%d nextIn=%v", entry.FailCount, time.Until(entry.NextCheckAt))
 	}
-	_, _, _ = app.agentGitSummaryForServer(host.ID, "/repo", "HEAD", false)
+	_, _, _ = app.chatCtrl().AgentGitSummaryForServer(host.ID, "/repo", "HEAD", false)
 	if summaryCalls.Load() != 2 {
 		t.Fatalf("expected backoff to suppress immediate retry, got calls=%d", summaryCalls.Load())
 	}
@@ -196,14 +197,14 @@ func TestServerHubEntityQualificationAndMergedIndex(t *testing.T) {
 		Sessions: []agentproto.Session{{ID: "s-local", ProjectID: "p-local", Title: "Local Thread Updated"}},
 	})
 
-	if len(a.agent.index.Projects) != 3 {
-		t.Fatalf("expected 3 merged projects, got %d: %+v", len(a.agent.index.Projects), a.agent.index.Projects)
+	if len(a.chatCtrl().State.Index.Projects) != 3 {
+		t.Fatalf("expected 3 merged projects, got %d: %+v", len(a.chatCtrl().State.Index.Projects), a.chatCtrl().State.Index.Projects)
 	}
-	if len(a.agent.index.Sessions) != 3 {
-		t.Fatalf("expected 3 merged sessions, got %d", len(a.agent.index.Sessions))
+	if len(a.chatCtrl().State.Index.Sessions) != 3 {
+		t.Fatalf("expected 3 merged sessions, got %d", len(a.chatCtrl().State.Index.Sessions))
 	}
-	if len(a.agent.index.ArchivedSessions) != 1 || a.agent.index.ArchivedSessions[0].ID != "@gpu-box/s-gpu-arch" {
-		t.Fatalf("expected qualified archived session from gpu-box, got %+v", a.agent.index.ArchivedSessions)
+	if len(a.chatCtrl().State.Index.ArchivedSessions) != 1 || a.chatCtrl().State.Index.ArchivedSessions[0].ID != "@gpu-box/s-gpu-arch" {
+		t.Fatalf("expected qualified archived session from gpu-box, got %+v", a.chatCtrl().State.Index.ArchivedSessions)
 	}
 
 	// Verify routeCodexRPC unwraps qualified IDs and qualifyCodexRawPayload re-qualifies responses.
@@ -243,7 +244,7 @@ func TestMultiHostSidebarShowsInlineMachineLabels(t *testing.T) {
 	// A local-only sidebar needs no machine label.
 	tt := ui.NewTester(a.view, 1180, 760)
 	if !tt.HasText("Fix local layout") {
-		t.Fatalf("expected local session in single-host sidebar; index=%+v texts=%v", a.agent.index, tt.Texts())
+		t.Fatalf("expected local session in single-host sidebar; index=%+v texts=%v", a.chatCtrl().State.Index, tt.Texts())
 	}
 	if tt.HasText("Local") {
 		t.Fatal("local-only sidebar should omit the Local badge")
@@ -377,7 +378,7 @@ func TestMultiHostSidebarShowsInlineMachineLabels(t *testing.T) {
 	save("sidebar-machine-labels-zh-classic.png")
 	a.material = 0
 
-	a.agent.searchQuery = "Train"
+	a.chatCtrl().State.SearchQuery = "Train"
 	tt.Frame()
 	assertBadge("Train transformer", "remote-ml", "GPU Box")
 }
@@ -601,12 +602,12 @@ func TestMultiHostPinnedSessionsAboveRecents(t *testing.T) {
 	}
 	remoteSessionID := qualifyServerEntityID(host.ID, "remote-pin")
 	for _, id := range []string{env.s2.ID, remoteSessionID} {
-		if canUp, canDown := a.agentPinnedSessionMoveBounds(id); canUp || canDown {
+		if canUp, canDown := a.chatCtrl().AgentPinnedSessionMoveBounds(id); canUp || canDown {
 			t.Fatalf("only pinned session on %q's host should have no move targets", id)
 		}
 	}
 	for _, status := range []string{"running", "error", "idle"} {
-		a.setAgentSessionStatus(env.s2.ID, status, "")
+		a.chatCtrl().SetAgentSessionStatus(env.s2.ID, status, "")
 		tt.Frame()
 		assertPinned(env.s2.Title)
 		if _, _, _, _, running := a.agentSidebarShelfBuckets(); running != (status == "running") {
@@ -680,7 +681,7 @@ func TestSettledSessionShowsPlainMachineLabel(t *testing.T) {
 			CreatedAt: remoteSettled2Updated,
 		}},
 	})
-	a.agent.sidebarShelves.SettledExpanded = true
+	a.chatCtrl().State.SidebarShelves.SettledExpanded = true
 	tt.Frame()
 
 	row, ok := findSidebarButton(tt, "Remote Settled")
@@ -962,7 +963,7 @@ func TestRemoteFolderPickerAndAttachmentStaging(t *testing.T) {
 		t.Fatalf("confirm Open Folder: %v", err)
 	}
 	waitUntil(t, 3*time.Second, func() bool {
-		for _, p := range a.agent.index.Projects {
+		for _, p := range a.chatCtrl().State.Index.Projects {
 			if strings.HasPrefix(p.ID, "@"+gpuSID+"/") && p.RootPath == canonicalNewDir {
 				return true
 			}
@@ -1161,13 +1162,13 @@ func TestRemoteSessionSplitTerminalOpensSinglePane(t *testing.T) {
 	})
 
 	tt := ui.NewTester(a.view, 1280, 800)
-	a.bindActivePaneToSession("@host:remote-mac/s-07")
+	a.chatCtrl().BindActivePaneToSession("@host:remote-mac/s-07")
 	tt.Frame()
 
 	// Click "分屏打开终端" once on the remote chat pane.
 	wl := a.wsCtrl().EnsureLayout()
 	win := wl.ActiveWindow()
-	if !a.wsCtrl().ToggleWorkspaceTerminalSplit(a.primaryChatBlockInWindow(win).ID) {
+	if !a.wsCtrl().ToggleWorkspaceTerminalSplit(a.chatCtrl().PrimaryChatBlockInWindow(win).ID) {
 		t.Fatal("failed to open terminal split")
 	}
 	tt.Frame()
@@ -1408,7 +1409,7 @@ func TestLocalHostDisconnectRecoveryAndLocalizedHostError(t *testing.T) {
 	a.shell().QueueErrorToast(hostNotConnectedError{ServerID: localServerID})
 	tt := ui.NewTester(a.view, 1180, 760)
 	if !tt.HasText("客户端与服务端日志位置确认") {
-		t.Fatalf("expected cached local session while disconnected; index=%+v texts=%v", a.agent.index, tt.Texts())
+		t.Fatalf("expected cached local session while disconnected; index=%+v texts=%v", a.chatCtrl().State.Index, tt.Texts())
 	}
 	if !tt.HasText("Kong 服务未连接") {
 		t.Fatal("expected localized Kong 服务未连接 error toast")
@@ -1601,12 +1602,12 @@ func TestRemoteMutationOmittedIndexPreservesPeerSessions(t *testing.T) {
 	// sibling sessions on the peer must remain intact in the merged sidebar index.
 	qSess1 := qualifyServerEntityID(sid, "sess-1")
 	qSess2 := qualifyServerEntityID(sid, "sess-2")
-	a.agentSetSessionSettled(qSess1, true)
+	a.chatCtrl().AgentSetSessionSettled(qSess1, true)
 	if fg.CallCount("agent.session.settle") != 1 {
 		t.Fatalf("expected 1 agent.session.settle RPC, got %d", fg.CallCount("agent.session.settle"))
 	}
 	assertPeerIntact("post-settle omitted index")
-	if _, ok := a.agentFindSession(qSess2); !ok {
+	if _, ok := a.chatCtrl().AgentFindSession(qSess2); !ok {
 		t.Fatalf("expected sibling session %q to remain visible after remote settle omitted index", qSess2)
 	}
 

@@ -3,6 +3,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"kong/internal/ui/workspace"
 	"fmt"
 	"kong/internal/agentproto"
@@ -19,7 +20,7 @@ import (
 	"kong/internal/ui/kit"
 )
 
-func seed16ProLongContentApp(t *testing.T) (*app, agentproto.Project, agentproto.Session, *UIBlock, *agentSessionView) {
+func seed16ProLongContentApp(t *testing.T) (*app, agentproto.Project, agentproto.Session, *UIBlock, *chat.SessionView) {
 	t.Helper()
 	a, svc, proj, sess, blk, sv := newMobileAdaptiveTestApp(t, false)
 	a.prefs.Interface.Language = "en"
@@ -31,10 +32,10 @@ func seed16ProLongContentApp(t *testing.T) (*app, agentproto.Project, agentproto
 	for i := 1; i <= 28; i++ {
 		title := fmt.Sprintf("Session #%02d — Long List & Scroll Audit", i)
 		if _, snap, err := svc.CreateSession(proj.ID, title, "", ""); err == nil {
-			a.applyAgentIndex(snap)
+			a.chatCtrl().ApplyAgentIndex(snap)
 		}
 	}
-	a.switchBlockSession(blk, sess.ID)
+	a.chatCtrl().SwitchBlockSession(blk, sess.ID)
 
 	// Seed 45 files in proj.RootPath so Explorer is a genuinely long scrollable tree.
 	for i := 1; i <= 45; i++ {
@@ -51,7 +52,7 @@ func seed16ProLongContentApp(t *testing.T) (*app, agentproto.Project, agentproto
 
 	// Seed a 16-turn long conversation with wide code blocks, wide tables, and command outputs.
 	now := time.Now()
-	var items []*agentRenderItem
+	var items []*chat.AgentRenderItem
 	for i := 0; i < 16; i++ {
 		tid := fmt.Sprintf("long-t%d", i)
 		uText := fmt.Sprintf("Turn %02d: Inspect portrait 393×852 scroll physics, diagonal thumb drag tolerance, wide code horizontal pan, and bottom safe-area inset behavior.", i+1)
@@ -64,13 +65,13 @@ func seed16ProLongContentApp(t *testing.T) (*app, agentproto.Project, agentproto
 			aText += "- Verified vertical scroll momentum and deceleration curve.\n- Checked nested disclosure cards and touch targets.\n- Confirmed bottom padding keeps final lines clear of the Home Indicator."
 		}
 		items = append(items,
-			&agentRenderItem{
+			&chat.AgentRenderItem{
 				ID: fmt.Sprintf("long-u%d", i), TurnID: tid, Kind: "user",
 				Completed: true, Status: "completed",
 				SentAtMs: now.Add(-time.Duration(35-i*2) * time.Minute).UnixMilli(),
 				Text:     uText,
 			},
-			&agentRenderItem{
+			&chat.AgentRenderItem{
 				ID: fmt.Sprintf("long-a%d", i), TurnID: tid, Kind: "assistant",
 				Phase: "final_answer", Completed: true, Status: "completed",
 				Text: aText,
@@ -80,8 +81,8 @@ func seed16ProLongContentApp(t *testing.T) (*app, agentproto.Project, agentproto
 	sv.Items = items
 	sv.LatestTurnID = "long-t15"
 	sv.ContentSeq++
-	pv := a.agent.ensurePaneView(blk.ID)
-	pv.creating.pinnedBottom = true
+	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
+	pv.Creating.PinnedBottom = true
 	return a, proj, sess, blk, sv
 }
 
@@ -103,14 +104,14 @@ func TestRecord16ProScrollAndDragVideos(t *testing.T) {
 		rec.setInsets(59, 0, 34, 0)
 		rec.hold(14)
 
-		pv := a.agent.ensurePaneView(blk.ID)
-		t.Logf("[01] Initial long chat: scrollY=%.1f maxY=%.1f", pv.scroll.Y, pv.scroll.MaxY)
+		pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
+		t.Logf("[01] Initial long chat: scrollY=%.1f maxY=%.1f", pv.Scroll.Y, pv.Scroll.MaxY)
 
 		// 1. Multi-swipe fast scroll UP through the 16-turn long chat.
 		rec.drag(196, 260, 196, 650, 10, 8)
 		rec.drag(196, 240, 196, 660, 10, 8)
 		rec.drag(196, 240, 196, 660, 10, 12)
-		t.Logf("[01] After 3 swipes UP: scrollY=%.1f maxY=%.1f pinned=%v", pv.scroll.Y, pv.scroll.MaxY, pv.creating.pinnedBottom)
+		t.Logf("[01] After 3 swipes UP: scrollY=%.1f maxY=%.1f pinned=%v", pv.Scroll.Y, pv.Scroll.MaxY, pv.Creating.PinnedBottom)
 
 		// 2. Horizontal drag right in the MIDDLE of chat content (x=140 -> x=320, e.g. panning a wide table/code block):
 		//    MUST NOT accidentally pop back to Session List!
@@ -126,11 +127,11 @@ func TestRecord16ProScrollAndDragVideos(t *testing.T) {
 		rec.drag(190, 620, 160, 240, 12, 8)
 		rec.drag(190, 620, 162, 220, 12, 14)
 		t.Logf("[01] After 3 diagonal vertical swipes in 28-session list: onSessionList=%v listScrollY=%.1f maxY=%.1f",
-			a.wsCtrl().NavA.PhoneOnSessionList, a.agent.sidebarShelves.SidebarListScroll.Y, a.agent.sidebarShelves.SidebarListScroll.MaxY)
+			a.wsCtrl().NavA.PhoneOnSessionList, a.chatCtrl().State.SidebarShelves.SidebarListScroll.Y, a.chatCtrl().State.SidebarShelves.SidebarListScroll.MaxY)
 
 		// 4b. Tap "Kong" brand header to smoothly scroll 28-session list back to top!
 		rec.tapAccess("Kong", 18)
-		t.Logf("[01] After tapping Kong brand header to scroll-to-top: listScrollY=%.1f", a.agent.sidebarShelves.SidebarListScroll.Y)
+		t.Logf("[01] After tapping Kong brand header to scroll-to-top: listScrollY=%.1f", a.chatCtrl().State.SidebarShelves.SidebarListScroll.Y)
 
 		// 5. Tap session card at top of list to push back into Thread cleanly.
 		if a.wsCtrl().NavA.PhoneOnSessionList {
@@ -142,7 +143,7 @@ func TestRecord16ProScrollAndDragVideos(t *testing.T) {
 		}
 		t.Logf("[01] After tapping session card to return to Thread: onSessionList=%v", a.wsCtrl().NavA.PhoneOnSessionList)
 		if blk.SessionID != sess.ID {
-			a.switchBlockSession(blk, sess.ID)
+			a.chatCtrl().SwitchBlockSession(blk, sess.ID)
 			rec.hold(8)
 		}
 
@@ -169,12 +170,12 @@ func TestRecord16ProScrollAndDragVideos(t *testing.T) {
 		// Scroll down the palette list (drag finger up: y=660 -> y=340).
 		rec.drag(196, 660, 196, 340, 12, 8)
 		rec.drag(196, 660, 196, 340, 12, 10)
-		t.Logf("[02] Quick Palette after scrolling down 2x: open=%v", a.agent.paletteNav.PaletteOpen)
+		t.Logf("[02] Quick Palette after scrolling down 2x: open=%v", a.chatCtrl().State.PaletteNav.PaletteOpen)
 		// Scroll BACK UP mid-list (drag finger down: y=440 -> y=680) -> MUST scroll list up, NOT dismiss sheet!
 		rec.drag(196, 440, 196, 680, 12, 12)
-		t.Logf("[02] Quick Palette after scrolling BACK UP mid-list: open=%v", a.agent.paletteNav.PaletteOpen)
+		t.Logf("[02] Quick Palette after scrolling BACK UP mid-list: open=%v", a.chatCtrl().State.PaletteNav.PaletteOpen)
 		// Now drag down from top grabber/header to dismiss sheet cleanly.
-		if a.agent.paletteNav.PaletteOpen {
+		if a.chatCtrl().State.PaletteNav.PaletteOpen {
 			if pal, ok := tt.Access(tx.PaletteTitle()); ok {
 				rec.drag(196, pal.Bounds.Y+16, 196, pal.Bounds.Y+200, 12, 12)
 			} else {
@@ -182,50 +183,51 @@ func TestRecord16ProScrollAndDragVideos(t *testing.T) {
 				rec.hold(8)
 			}
 		}
-		t.Logf("[02] Quick Palette after grabber dismiss: open=%v", a.agent.paletteNav.PaletteOpen)
+		t.Logf("[02] Quick Palette after grabber dismiss: open=%v", a.chatCtrl().State.PaletteNav.PaletteOpen)
 
 		// 2. Model & Effort Sheet: seed 16 models so it overflows well on 393x852!
-		a.agent.providerStat.Daemon.Models = nil
+		a.chatCtrl().State.ProviderStat.Daemon.Models = nil
 		for i := 1; i <= 16; i++ {
-			a.agent.providerStat.Daemon.Models = append(a.agent.providerStat.Daemon.Models, agentproto.ModelOption{
+			a.chatCtrl().State.ProviderStat.Daemon.Models = append(a.chatCtrl().State.ProviderStat.Daemon.Models, agentproto.ModelOption{
 				ID:               fmt.Sprintf("gpt-5.%d-codex", i),
 				Model:            fmt.Sprintf("gpt-5.%d-codex", i),
 				DisplayName:      fmt.Sprintf("GPT-5.%d Codex", i),
 				SupportedEfforts: []string{"low", "medium", "high"},
 			})
 		}
-		pv := a.agent.ensurePaneView(blk.ID)
-		pv.pickerUI.modelPickerOpen = true
+		pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
+		pv.PickerUI.ModelPickerOpen = true
 		rec.hold(14)
 		// Scroll down through models inside the scrollable model list (y=720 -> y=490),
 		// then scroll BACK UP inside the model list (y=540 -> y=760) — must stay open!
 		rec.drag(196, 720, 196, 490, 12, 10)
 		rec.drag(196, 720, 196, 490, 12, 10)
-		t.Logf("[02] Model Picker after scrolling down 2x: open=%v", pv.pickerUI.modelPickerOpen)
+		t.Logf("[02] Model Picker after scrolling down 2x: open=%v", pv.PickerUI.ModelPickerOpen)
 		rec.drag(196, 540, 196, 760, 12, 12)
-		t.Logf("[02] Model Picker after scrolling BACK UP mid-list: open=%v", pv.pickerUI.modelPickerOpen)
+		t.Logf("[02] Model Picker after scrolling BACK UP mid-list: open=%v", pv.PickerUI.ModelPickerOpen)
 		// Dismiss via top grabber.
-		if pv.pickerUI.modelPickerOpen {
+		if pv.PickerUI.ModelPickerOpen {
 			if grab, ok := tt.AccessByRole(ui.RoleButton, tx.AgentModelPickerLabel()); ok {
 				rec.drag(196, grab.Bounds.Y+10, 196, grab.Bounds.Y+210, 12, 12)
 			} else {
-				pv.pickerUI.modelPickerOpen = false
+				pv.PickerUI.ModelPickerOpen = false
 				rec.hold(8)
 			}
 		}
-		t.Logf("[02] Model Picker after grabber dismiss: open=%v", pv.pickerUI.modelPickerOpen)
+		t.Logf("[02] Model Picker after grabber dismiss: open=%v", pv.PickerUI.ModelPickerOpen)
 
 		// 3. Thread Details sheet scroll down & back up + dismiss.
 		a.threadDetails().OpenWorkspacePopover(nil, blk.ID, "")
 		rec.hold(14)
 		rec.drag(196, 660, 196, 360, 12, 10)
 		rec.drag(196, 440, 196, 660, 12, 10)
-		t.Logf("[02] Thread Details after scroll down + back up: open=%v", pv.wsGitA.WorkspacePopoverOpen)
-		if pv.wsGitA.WorkspacePopoverOpen {
+		td := a.paneTD(blk.ID, true)
+		t.Logf("[02] Thread Details after scroll down + back up: open=%v", td.wsGitA.WorkspacePopoverOpen)
+		if td.wsGitA.WorkspacePopoverOpen {
 			if grab, ok := tt.AccessByRole(ui.RoleButton, tx.NavWorkspace()); ok {
 				rec.drag(196, grab.Bounds.Y+10, 196, grab.Bounds.Y+210, 12, 12)
 			} else {
-				pv.wsGitA.WorkspacePopoverOpen = false
+				td.wsGitA.WorkspacePopoverOpen = false
 				rec.hold(8)
 			}
 		}

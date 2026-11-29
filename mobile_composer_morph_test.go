@@ -22,9 +22,9 @@ func TestMobileComposerCompactMorphAndFloatingGlassCluster(t *testing.T) {
 	tx := a.msg()
 
 	seedLongScrollSession(t, a, sess.ID, t.TempDir(), 16)
-	a.switchBlockSession(blk, sess.ID)
-	pv := a.agent.ensurePaneView(blk.ID)
-	pv.creating.pinnedBottom = true
+	a.chatCtrl().SwitchBlockSession(blk, sess.ID)
+	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
+	pv.Creating.PinnedBottom = true
 
 	dir := os.Getenv("KONG_RENDER_DIR")
 	prefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: false}
@@ -47,7 +47,7 @@ func TestMobileComposerCompactMorphAndFloatingGlassCluster(t *testing.T) {
 	if attachRest.Bounds.Y-sendRest.Bounds.Y > 2 || sendRest.Bounds.Y-attachRest.Bounds.Y > 2 {
 		t.Fatalf("expected attach and Send inline on single resting row: attach=%+v send=%+v", attachRest.Bounds, sendRest.Bounds)
 	}
-	restingH := pv.composerH
+	restingH := pv.ComposerH
 	saveMobileRenderPNG(t, dir, "01-light-resting-idle", tt)
 
 	// 2. Focusing / typing morphs smoothly over 220ms into the expanded multi-row composer
@@ -56,11 +56,11 @@ func TestMobileComposerCompactMorphAndFloatingGlassCluster(t *testing.T) {
 		t.Fatalf("focus compact composer: %v", err)
 	}
 	advanceAndFrame(tt, 24*time.Millisecond, 14)
-	if !pv.compFocus.composerFocused {
+	if !pv.CompFocus.ComposerFocused {
 		t.Fatal("expected composer to keep focus across compact -> expanded morph")
 	}
-	if pv.composerH <= restingH+12 {
-		t.Fatalf("expected expanded composer taller than compact resting capsule (rest=%.1f expanded=%.1f)", restingH, pv.composerH)
+	if pv.ComposerH <= restingH+12 {
+		t.Fatalf("expected expanded composer taller than compact resting capsule (rest=%.1f expanded=%.1f)", restingH, pv.ComposerH)
 	}
 	if _, ok := tt.AccessByRole(ui.RoleButton, tx.AgentAttachFiles()); !ok {
 		t.Fatal("expected expanded toolbar Attach button visible after focus morph")
@@ -73,23 +73,23 @@ func TestMobileComposerCompactMorphAndFloatingGlassCluster(t *testing.T) {
 	// Blur by tapping chat canvas -> morphs smoothly back to compact resting capsule.
 	tt.ClickAt(200, 140)
 	advanceAndFrame(tt, 24*time.Millisecond, 14)
-	if pv.compFocus.composerFocused {
+	if pv.CompFocus.ComposerFocused {
 		t.Fatal("expected tapping chat canvas to blur composer")
 	}
-	if pv.composerH >= restingH+10 {
-		t.Fatalf("expected composer to collapse back to compact resting height (rest=%.1f afterBlur=%.1f)", restingH, pv.composerH)
+	if pv.ComposerH >= restingH+10 {
+		t.Fatalf("expected composer to collapse back to compact resting height (rest=%.1f afterBlur=%.1f)", restingH, pv.ComposerH)
 	}
 
 	// 3. While streaming and pinned at bottom (no queued turns / subagents / pending ops),
 	// the composer shows the single Stop button and no redundant floating "Streaming | Stop"
 	// pill overlaps the bottom of the transcript.
 	sv.Status = "running"
-	for i := range a.agent.index.Sessions {
-		if a.agent.index.Sessions[i].ID == sess.ID {
-			a.agent.index.Sessions[i].Status = "running"
+	for i := range a.chatCtrl().State.Index.Sessions {
+		if a.chatCtrl().State.Index.Sessions[i].ID == sess.ID {
+			a.chatCtrl().State.Index.Sessions[i].Status = "running"
 		}
 	}
-	pv.creating.pinnedBottom = true
+	pv.Creating.PinnedBottom = true
 	advanceAndFrame(tt, 24*time.Millisecond, 12)
 	if _, ok := tt.AccessByRole(ui.RoleButton, tx.AgentStop()); !ok {
 		t.Fatal("expected Stop button inside mobile composer while streaming")
@@ -101,8 +101,8 @@ func TestMobileComposerCompactMorphAndFloatingGlassCluster(t *testing.T) {
 
 	// 4. Scroll up while streaming -> single unified live-streaming Jump-to-Latest pill
 	// appears cleanly with rounded glass + shadow and re-pins to bottom on tap.
-	pv.creating.pinnedBottom = false
-	pv.scroll.Y = 0
+	pv.Creating.PinnedBottom = false
+	pv.Scroll.Y = 0
 	advanceAndFrame(tt, 24*time.Millisecond, 12)
 
 	jumpBtn, ok := tt.AccessByRole(ui.RoleButton, tx.AgentJumpToLatest())
@@ -117,7 +117,7 @@ func TestMobileComposerCompactMorphAndFloatingGlassCluster(t *testing.T) {
 	// Clicking Jump-to-Latest re-pins to bottom smoothly.
 	tt.ClickAt(jumpBtn.Bounds.X+jumpBtn.Bounds.W/2, jumpBtn.Bounds.Y+jumpBtn.Bounds.H/2)
 	advanceAndFrame(tt, 24*time.Millisecond, 14)
-	if !pv.creating.pinnedBottom {
+	if !pv.Creating.PinnedBottom {
 		t.Fatal("expected tapping Jump-to-Latest pill to re-pin bottom")
 	}
 
@@ -134,13 +134,13 @@ func TestMobileComposerCompactMorphAndFloatingGlassCluster(t *testing.T) {
 	// 6. Active subagent count + scrolled-up Jump-to-Latest renders two distinct
 	// rounded glass capsules in both Light and Dark themes.
 	sv.Sched.QueuedTurns = nil
-	a.agent.index.Sessions = append(a.agent.index.Sessions, agentproto.Session{
+	a.chatCtrl().State.Index.Sessions = append(a.chatCtrl().State.Index.Sessions, agentproto.Session{
 		ID:      "sub-1",
 		Status:  "running",
 		Lineage: agentproto.SessionLineage{ParentSessionID: sess.ID, Kind: agentproto.LineageKindSubagent},
 	})
-	pv.creating.pinnedBottom = false
-	pv.scroll.Y = 0
+	pv.Creating.PinnedBottom = false
+	pv.Scroll.Y = 0
 	advanceAndFrame(tt, 24*time.Millisecond, 12)
 	saveMobileRenderPNG(t, dir, "06-light-subagent-scrolled-up", tt)
 

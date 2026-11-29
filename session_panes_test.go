@@ -65,11 +65,11 @@ func TestSplitPanesFollowSessionSwitch(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.AutoBalance = false
 	a.setTestAgentService(svc)
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
 	tt.SetSize(1280, 800)
-	a.bindActivePaneToSession(sessA.ID)
+	a.chatCtrl().BindActivePaneToSession(sessA.ID)
 	tt.Frame()
 
 	wl := a.wsCtrl().EnsureLayout()
@@ -99,7 +99,7 @@ func TestSplitPanesFollowSessionSwitch(t *testing.T) {
 
 	// Switching the tab to another session parks every auxiliary pane with
 	// the session that opened them.
-	a.bindActivePaneToSession(sessB.ID)
+	a.chatCtrl().BindActivePaneToSession(sessB.ID)
 	tt.Frame()
 
 	if blk := wl.Blocks[chatID]; blk == nil || blk.SessionID != sessB.ID {
@@ -139,7 +139,7 @@ func TestSplitPanesFollowSessionSwitch(t *testing.T) {
 	}
 
 	// Switching back restores the same previews and split ratio.
-	a.bindActivePaneToSession(sessA.ID)
+	a.chatCtrl().BindActivePaneToSession(sessA.ID)
 	tt.Frame()
 
 	if blk := wl.Blocks[chatID]; blk == nil || blk.SessionID != sessA.ID {
@@ -194,7 +194,7 @@ func TestArbitraryFutureBlockKindFollowsOwningSessionAutomatically(t *testing.T)
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.AutoBalance = false
 	a.setTestAgentService(svc)
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	wl := a.wsCtrl().EnsureLayout()
 	win := wl.ActiveWindow()
@@ -220,7 +220,7 @@ func TestArbitraryFutureBlockKindFollowsOwningSessionAutomatically(t *testing.T)
 
 	// Switch while focus is inside the unknown future pane itself.
 	win.FocusedBlockID = futureID
-	a.bindActivePaneToSession(sessB.ID)
+	a.chatCtrl().BindActivePaneToSession(sessB.ID)
 
 	if wl.Blocks[leftID].SessionID != sessPeer.ID {
 		t.Fatalf("unrelated peer pane changed to %q", wl.Blocks[leftID].SessionID)
@@ -240,7 +240,7 @@ func TestArbitraryFutureBlockKindFollowsOwningSessionAutomatically(t *testing.T)
 	}
 
 	// Switch right pane back to sessA -> future pane restores with its 62% split intact.
-	a.bindActivePaneToSession(sessA.ID)
+	a.chatCtrl().BindActivePaneToSession(sessA.ID)
 	if wl.Blocks[futureID] != futureBlk {
 		t.Fatalf("expected future pane restored under %q, got %+v", sessA.ID, wl.Blocks[futureID])
 	}
@@ -276,7 +276,7 @@ func TestMultiChatPreviewExplorerAndDraftPromotionFollowOwner(t *testing.T) {
 	}
 
 	a.wsCtrl().PromoteDraftPanesToSession(draftBlk, sessA.ID)
-	a.switchBlockSession(draftBlk, sessA.ID)
+	a.chatCtrl().SwitchBlockSession(draftBlk, sessA.ID)
 	if previewA.OwnerSessionID != sessA.ID || previewA.OwnerChatBlockID != "" {
 		t.Fatalf("expected promoted FilePreview owner=%q, got %+v", sessA.ID, previewA)
 	}
@@ -305,7 +305,7 @@ func TestMultiChatPreviewExplorerAndDraftPromotionFollowOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.bindWorkspaceSession(otherSess.ID, chatB)
+	a.chatCtrl().BindWorkspaceSession(otherSess.ID, chatB)
 	if wl.Blocks[previewA.ID] == nil || wl.Blocks[explorerA.ID] == nil {
 		t.Fatal("switching sessB away unexpectedly parked sessA's auxiliary panes")
 	}

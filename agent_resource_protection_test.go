@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"context"
 	"encoding/json"
 	"kong/internal/agentproto"
@@ -24,16 +25,16 @@ import (
 func TestSessionResourceComposerAndTimeline(t *testing.T) {
 	a := &app{}
 	s := agentproto.Session{ID: "A", Status: "interrupted", InterruptedByRestart: true, ResourceProtection: &agentproto.ResourceProtection{Phase: agentproto.ResourceProtectionDiagnosing}}
-	a.agent.index.Sessions = []agentproto.Session{s}
+	a.chatCtrl().State.Index.Sessions = []agentproto.Session{s}
 	blk := &UIBlock{SessionID: s.ID}
-	if can, _, _ := a.agentSessionResumeState(blk, nil); can {
+	if can, _, _ := a.chatCtrl().AgentSessionResumeState(blk, nil); can {
 		t.Fatal("continue enabled during diagnosis")
 	}
-	if agentSessionCanAutoContinueAfterRestart(s, time.Time{}) {
+	if chat.AgentSessionCanAutoContinueAfterRestart(s, time.Time{}) {
 		t.Fatal("restart would dispatch a normal continuation")
 	}
-	a.agent.index.Sessions[0].ResourceProtection.Phase = agentproto.ResourceProtectionPaused
-	if can, repeat, queue := a.agentSessionResumeState(blk, nil); !can || repeat || queue {
+	a.chatCtrl().State.Index.Sessions[0].ResourceProtection.Phase = agentproto.ResourceProtectionPaused
+	if can, repeat, queue := a.chatCtrl().AgentSessionResumeState(blk, nil); !can || repeat || queue {
 		t.Fatalf("manual release path = %t/%t/%t", can, repeat, queue)
 	}
 	meta := agentproto.SchedulerEventMeta{Module: "resource_protection", EventKind: "resource_paused", ResourceUsage: &resourcediag.Exceedance{CPUExceeded: true, CPUPercent: 110.5, MemoryExceeded: true, MemoryBytes: 8 << 20, Limits: resourcediag.Limits{CPUPercent: 75, MemoryBytes: 5 << 20}}}
@@ -87,20 +88,20 @@ func TestResourceProtectionContinueTargetsSessionOwnerWithoutReplay(t *testing.T
 		ID: qualifyServerEntityID(host, rawID), Status: "interrupted", InterruptedByRestart: true,
 		ResourceProtection: &agentproto.ResourceProtection{Phase: agentproto.ResourceProtectionPaused},
 	}
-	a.agent.index.Sessions = []agentproto.Session{sess}
+	a.chatCtrl().State.Index.Sessions = []agentproto.Session{sess}
 	layout := a.wsCtrl().EnsureLayout()
 	blk := layout.Blocks[layout.ActiveWindow().FocusedBlockID]
 	blk.SessionID = sess.ID
-	pv := a.agent.ensurePaneView(blk.ID)
-	pv.draft = "unsent draft"
-	sv := a.agent.ensureSessionView(sess.ID)
+	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
+	pv.Draft = "unsent draft"
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Interrupted = true
 	sv.Sched.QueuedTurns = []agentproto.QueuedTurn{{ID: "held", Prompt: "held follow-up"}}
 
 	tt := testpreview.NewTester(t, func(c *ui.Context) {
 		theme, palette, _ := a.applyTheme(c)
 		width, _ := c.Size()
-		a.renderAgentComposer(c, agentComposerPaneArgs{t: theme, p: palette, tones: a.agentChatTones(theme, palette), tx: a.tx(c), blk: blk, pv: pv, sess: sess, paneW: width})
+		a.chatCtrl().RenderAgentComposer(c, chat.AgentComposerPaneArgs{T: theme, P: palette, Tones: a.agentChatTones(theme, palette), Tx: a.tx(c), Blk: blk, Pv: pv, Sess: sess, PaneW: width})
 	}, 960, 430)
 	label := a.msg().AgentContinue()
 	if button, ok := tt.AccessByRole(ui.RoleButton, label); !ok || button.Disabled {
@@ -121,8 +122,8 @@ func TestResourceProtectionContinueTargetsSessionOwnerWithoutReplay(t *testing.T
 		t.Fatalf("Continue emitted an extra RPC: %+v", extra)
 	case <-time.After(150 * time.Millisecond):
 	}
-	if pv.draft != "unsent draft" || len(sv.Sched.QueuedTurns) != 1 || sv.Sched.QueuedTurns[0].ID != "held" || a.agent.localOptimistic != 0 {
-		t.Fatalf("Continue changed the draft, held queue, or optimistic turn state: draft=%q queue=%+v optimistic=%d", pv.draft, sv.Sched.QueuedTurns, a.agent.localOptimistic)
+	if pv.Draft != "unsent draft" || len(sv.Sched.QueuedTurns) != 1 || sv.Sched.QueuedTurns[0].ID != "held" || a.chatCtrl().State.LocalOptimistic != 0 {
+		t.Fatalf("Continue changed the draft, held queue, or optimistic turn state: draft=%q queue=%+v optimistic=%d", pv.Draft, sv.Sched.QueuedTurns, a.chatCtrl().State.LocalOptimistic)
 	}
 	t.Logf("clicked Continue: %s received %s for raw session %q; local host received no resume and neither host received a turn RPC; draft and held queue unchanged", want.host, want.method, want.sessionID)
 }

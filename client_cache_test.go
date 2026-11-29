@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"kong/internal/agentproto"
 	"path/filepath"
 	"reflect"
@@ -87,8 +88,8 @@ func TestClientCacheColdStartAndKnownTurnFingerprints(t *testing.T) {
 	a.gwMgr().InitClientCacheAt(dbPath)
 	defer a.gwMgr().CloseClientCache()
 
-	if !a.agent.indexLoaded || a.gw.LocalAgentIndex.Revision != 12 {
-		t.Fatalf("expected local cached index rev=12, got loaded=%v rev=%d", a.agent.indexLoaded, a.gw.LocalAgentIndex.Revision)
+	if !a.chatCtrl().State.IndexLoaded || a.gw.LocalAgentIndex.Revision != 12 {
+		t.Fatalf("expected local cached index rev=12, got loaded=%v rev=%d", a.chatCtrl().State.IndexLoaded, a.gw.LocalAgentIndex.Revision)
 	}
 	if a.server.Status.InstanceID != "local-inst-1" {
 		t.Fatalf("expected cached local instance ID, got %q", a.server.Status.InstanceID)
@@ -102,7 +103,7 @@ func TestClientCacheColdStartAndKnownTurnFingerprints(t *testing.T) {
 	if !a.gwMgr().HydrateSessionFromClientCache("s1") {
 		t.Fatal("expected hydrateSessionFromClientCache(s1) to succeed")
 	}
-	sv := a.agent.ensureSessionView("s1")
+	sv := a.chatCtrl().State.EnsureSessionView("s1")
 	if !sv.Hydration.Hydrated || sv.Hydration.NeedsHydrate || sv.LastSeq != 88 {
 		t.Fatalf("expected hydrated=true needsHydrate=false lastSeq=88, got %v %v %d",
 			sv.Hydration.Hydrated, sv.Hydration.NeedsHydrate, sv.LastSeq)
@@ -110,7 +111,7 @@ func TestClientCacheColdStartAndKnownTurnFingerprints(t *testing.T) {
 
 	// 4. Verify known_turns preserves raw server item count (5 despite compaction merge),
 	//    keeps completed status despite DetailTruncated=true, and preserves OmittedItems=3.
-	known := buildKnownTurnFingerprints(sv)
+	known := chat.BuildKnownTurnFingerprints(sv)
 	if len(known) != 2 {
 		t.Fatalf("expected 2 known turns, got %+v", known)
 	}
@@ -225,11 +226,11 @@ func TestClientCacheDiscardsTransientTranslationOverlayAndRepairsTurn(t *testing
 	if !a.gwMgr().HydrateSessionFromClientCache("s1") {
 		t.Fatal("expected hydrateSessionFromClientCache(s1) to succeed")
 	}
-	sv := a.agent.ensureSessionView("s1")
+	sv := a.chatCtrl().State.EnsureSessionView("s1")
 
 	// The in-flight progress marker cannot survive a restart, so it must be gone
 	// from the restored view while the settled ready overlay stays intact.
-	var liveItem, doneItem *agentRenderItem
+	var liveItem, doneItem *chat.AgentRenderItem
 	for _, it := range sv.Items {
 		switch it.ID {
 		case "a1":
@@ -258,7 +259,7 @@ func TestClientCacheDiscardsTransientTranslationOverlayAndRepairsTurn(t *testing
 	if sv.Hydration.RepairTurns["turn-done"] {
 		t.Fatalf("expected unaffected turn-done left alone, got %+v", sv.Hydration.RepairTurns)
 	}
-	known := buildKnownTurnFingerprints(sv)
+	known := chat.BuildKnownTurnFingerprints(sv)
 	for _, fp := range known {
 		if fp.TurnID == "turn-live" {
 			t.Fatalf("repair turn must be excluded from known_turns, got %+v", known)
@@ -269,7 +270,7 @@ func TestClientCacheDiscardsTransientTranslationOverlayAndRepairsTurn(t *testing
 	}
 
 	// A real server hydrate clears the repair mark once the turn comes back.
-	a.applyAgentHydrateResultWithOptions(agentproto.HydrateResult{
+	a.chatCtrl().ApplyAgentHydrateResultWithOptions(agentproto.HydrateResult{
 		Session: agentproto.Session{ID: "s1", ProjectID: "p1", Title: "Cached", Status: "idle"},
 		Turns:   []agentproto.HydrateTurn{{TurnID: "turn-live", Status: "completed", Items: []agentproto.TurnItem{{ID: "a1", Kind: "assistant", Text: "Build succeeded.", Status: "completed"}}}},
 	}, false, false)
@@ -314,11 +315,11 @@ func TestClientCacheHydrateAlignsStaleRunningSnapshotWithLiveIdleIndex(t *testin
 	if !a.gwMgr().HydrateSessionFromClientCache("s-cached-running") {
 		t.Fatal("expected hydrateSessionFromClientCache to succeed")
 	}
-	sv := a.agent.ensureSessionView("s-cached-running")
+	sv := a.chatCtrl().State.EnsureSessionView("s-cached-running")
 	if sv.Status != "idle" || sv.ActiveTurnID != "" {
 		t.Fatalf("disk cache flashed stale running state despite live idle index: status=%q active=%q", sv.Status, sv.ActiveTurnID)
 	}
-	if sess, ok := a.agentFindSession("s-cached-running"); !ok || sess.Status != "idle" || sess.HasActiveWork() {
+	if sess, ok := a.chatCtrl().AgentFindSession("s-cached-running"); !ok || sess.Status != "idle" || sess.HasActiveWork() {
 		t.Fatalf("live idle index mutated by disk cache: %+v", sess)
 	}
 }
@@ -356,7 +357,7 @@ func TestClientCacheCrossEpochResetsLastSeq(t *testing.T) {
 	if !a.gwMgr().HydrateSessionFromClientCache("s-cross-epoch") {
 		t.Fatal("expected hydrateSessionFromClientCache to succeed")
 	}
-	sv := a.agent.ensureSessionView("s-cross-epoch")
+	sv := a.chatCtrl().State.EnsureSessionView("s-cross-epoch")
 	if sv.LastSeq != 0 {
 		t.Fatalf("expected cross-epoch cache load to reset lastSeq to 0, got %d", sv.LastSeq)
 	}
@@ -364,7 +365,7 @@ func TestClientCacheCrossEpochResetsLastSeq(t *testing.T) {
 		t.Fatalf("expected needsHydrate=true diskCacheOnly=true, got %v %v", sv.Hydration.NeedsHydrate, sv.Hydration.DiskCacheOnly)
 	}
 
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "turn_started",
 		SessionID: "s-cross-epoch",
 		TurnID:    "turn-new",
@@ -412,13 +413,13 @@ func TestClientCacheDiskOnlyAcceptsLowerSeqAuthoritativeHydrate(t *testing.T) {
 	if !a.gwMgr().HydrateSessionFromClientCache("s-disk-overwrite") {
 		t.Fatal("expected hydrateSessionFromClientCache to succeed")
 	}
-	sv := a.agent.ensureSessionView("s-disk-overwrite")
+	sv := a.chatCtrl().State.EnsureSessionView("s-disk-overwrite")
 	if sv.LastSeq != 2500 || !sv.Hydration.DiskCacheOnly {
 		t.Fatalf("expected initial disk load with lastSeq=2500 diskCacheOnly=true, got %d %v", sv.LastSeq, sv.Hydration.DiskCacheOnly)
 	}
 
 	// Authoritative server hydrate from a reset epoch carries lower LastSeq=50 and must overwrite disk cache.
-	a.applyAgentHydrateResultWithOptions(agentproto.HydrateResult{
+	a.chatCtrl().ApplyAgentHydrateResultWithOptions(agentproto.HydrateResult{
 		Session: agentproto.Session{ID: "s-disk-overwrite", ProjectID: "p1", Title: "Disk Only", Status: "idle"},
 		LastSeq: 50,
 		Turns: []agentproto.HydrateTurn{{
@@ -442,14 +443,14 @@ func TestClientCacheDiskOnlyAcceptsLowerSeqAuthoritativeHydrate(t *testing.T) {
 	}
 
 	// Once a live event advances lastSeq past 50, stale in-flight hydrates must be rejected again.
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "turn_started",
 		SessionID: "s-disk-overwrite",
 		TurnID:    "turn-live",
 		Seq:       60,
 		Status:    "running",
 	})
-	a.applyAgentHydrateResultWithOptions(agentproto.HydrateResult{
+	a.chatCtrl().ApplyAgentHydrateResultWithOptions(agentproto.HydrateResult{
 		Session: agentproto.Session{ID: "s-disk-overwrite", ProjectID: "p1", Title: "Disk Only", Status: "idle"},
 		LastSeq: 55,
 		Turns: []agentproto.HydrateTurn{{
@@ -483,14 +484,14 @@ func TestClientCachePreservesMetadataAndKnownTurnsActiveOrOverlay(t *testing.T) 
 	})
 	a.server.Status.InstanceID = "inst-meta"
 
-	sv := a.agent.ensureSessionView("s-meta")
+	sv := a.chatCtrl().State.EnsureSessionView("s-meta")
 	sv.Hydration.Hydrated = true
 	sv.LastSeq = 77
 	sv.TurnDiff = "diff --git a/main.go b/main.go\n"
 	sv.Goal = &agentproto.GoalState{Objective: "Verify full metadata cache", Status: "active"}
 	sv.Warnings = []string{"Warning A"}
 	sv.ModelReroute = "claude-opus -> claude-sonnet"
-	sv.Disclosures.AnsweredUserInputs = map[string]agentAnsweredUserInput{
+	sv.Disclosures.AnsweredUserInputs = map[string]chat.AgentAnsweredUserInput{
 		"req-1": {
 			TurnID:    "t-settled",
 			At:        time.UnixMilli(5000),
@@ -500,7 +501,7 @@ func TestClientCachePreservesMetadataAndKnownTurnsActiveOrOverlay(t *testing.T) 
 	}
 	sv.TurnStatus["t-settled"] = "completed"
 	sv.TurnStatus["t-bg"] = "completed"
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{
 			ID: "a-settled", TurnID: "t-settled", Kind: "assistant", Text: "Done", Status: "completed", Completed: true,
 			ExtensionOverlays: map[string]*agentproto.TurnItemOverlay{
@@ -514,7 +515,7 @@ func TestClientCachePreservesMetadataAndKnownTurnsActiveOrOverlay(t *testing.T) 
 
 	// 1. Fingerprints must mark t-bg as inProgress even though turnStatus["t-bg"] == "completed",
 	//    and carry OverlayVersion=420 for t-settled.
-	fps := buildKnownTurnFingerprints(sv)
+	fps := chat.BuildKnownTurnFingerprints(sv)
 	if len(fps) != 2 {
 		t.Fatalf("expected 2 fingerprints, got %+v", fps)
 	}
@@ -528,7 +529,7 @@ func TestClientCachePreservesMetadataAndKnownTurnsActiveOrOverlay(t *testing.T) 
 	// Once the background command finishes, t-bg reverts to completed.
 	sv.Items[1].Completed = true
 	sv.Items[1].Status = "completed"
-	fpsDone := buildKnownTurnFingerprints(sv)
+	fpsDone := chat.BuildKnownTurnFingerprints(sv)
 	if fpsDone[1].Status != "completed" {
 		t.Fatalf("expected finished background command turn to report completed, got %+v", fpsDone[1])
 	}
@@ -550,7 +551,7 @@ func TestClientCachePreservesMetadataAndKnownTurnsActiveOrOverlay(t *testing.T) 
 	if !a2.gwMgr().HydrateSessionFromClientCache("s-meta") {
 		t.Fatal("expected cold-start hydrateSessionFromClientCache(s-meta) to succeed")
 	}
-	sv2 := a2.agent.ensureSessionView("s-meta")
+	sv2 := a2.chatCtrl().State.EnsureSessionView("s-meta")
 	if sv2.TurnDiff != sv.TurnDiff {
 		t.Fatalf("turnDiff = %q, want %q", sv2.TurnDiff, sv.TurnDiff)
 	}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -191,8 +192,8 @@ func TestThemeSurfacesUnifiedComposerModelEffortPopover(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
-	a.agent.providerStat.DaemonLoaded = true
-	a.agent.providerStat.Daemon = agentproto.DaemonStatus{
+	a.chatCtrl().State.ProviderStat.DaemonLoaded = true
+	a.chatCtrl().State.ProviderStat.Daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/opt/homebrew/bin/codex",
 		Models: []agentproto.ModelOption{
@@ -206,7 +207,7 @@ func TestThemeSurfacesUnifiedComposerModelEffortPopover(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
 	tt.SetDark(true)
@@ -266,7 +267,7 @@ func TestThemeSurfacesUnifiedComposerModelEffortPopover(t *testing.T) {
 	tt.Key(0, ui.KeyEscape)
 	tt.Advance(220 * time.Millisecond)
 	tt.Frame()
-	if a.agent.ensurePaneView(a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID).pickerUI.modelPickerOpen {
+	if a.chatCtrl().State.EnsurePaneView(a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID).PickerUI.ModelPickerOpen {
 		t.Fatal("expected Escape to close Model·Effort popover")
 	}
 	draftME, ok = tt.AccessByRole(ui.RoleButton, "Default Model · Low")
@@ -280,20 +281,20 @@ func TestThemeSurfacesUnifiedComposerModelEffortPopover(t *testing.T) {
 		t.Fatal("expected Stage 1 RoleSlider upon reopening Model·Effort popover")
 	}
 	// Step slider from Low (0) to High (2 of 2: low=0, medium=1, high=2).
-	highX := sliderInfo.Bounds.X + sliderInfo.Bounds.W - effortStopInset
+	highX := sliderInfo.Bounds.X + sliderInfo.Bounds.W - chat.EffortStopInset
 	tt.ClickAt(highX, sliderInfo.Bounds.Y+sliderInfo.Bounds.H/2)
 	tt.Advance(450 * time.Millisecond)
 	tt.Frame()
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-	if !a.agent.ensurePaneView(blkID).pickerUI.modelPickerOpen {
+	if !a.chatCtrl().State.EnsurePaneView(blkID).PickerUI.ModelPickerOpen {
 		t.Fatal("expected interacting with Effort slider to keep Model·Effort popover open")
 	}
 	// Select 3rd item (GPT-6.1-Sol, after Default Model=⌘1 and GPT-5.4=⌘2) with ⌘3 -> closes popover.
 	tt.Key(ui.Super, ui.Key3)
 	tt.Frame()
-	pv := a.agent.ensurePaneView(blkID)
-	if pv.pickerUI.modelPickerOpen || pv.pickerUI.modelOverride != "gpt-6.1-sol" || pv.pickerUI.effortOverride != "high" {
-		t.Fatalf("unexpected state after Effort slider + ⌘3: open=%v model=%q effort=%q", pv.pickerUI.modelPickerOpen, pv.pickerUI.modelOverride, pv.pickerUI.effortOverride)
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
+	if pv.PickerUI.ModelPickerOpen || pv.PickerUI.ModelOverride != "gpt-6.1-sol" || pv.PickerUI.EffortOverride != "high" {
+		t.Fatalf("unexpected state after Effort slider + ⌘3: open=%v model=%q effort=%q", pv.PickerUI.ModelPickerOpen, pv.PickerUI.ModelOverride, pv.PickerUI.EffortOverride)
 	}
 
 	// Switch to an Active Chat session and verify unified composer/strip matches Draft geometry & dispatches model+effort.
@@ -301,11 +302,11 @@ func TestThemeSurfacesUnifiedComposerModelEffortPopover(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap2)
-	a.bindActivePaneToSession(sess.ID)
-	sv := a.agent.ensureSessionView(sess.ID)
+	a.chatCtrl().ApplyAgentIndex(snap2)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Text: "Hello Warm Clay"},
 		{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", DurationMs: 420, Text: "Ready."},
 	}
@@ -372,11 +373,11 @@ func TestThemeSurfacesSettleReopenWorkingTimerAndDrawer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
 	tt.SetDark(true)
-	a.bindActivePaneToSession(sSettle.ID)
+	a.chatCtrl().BindActivePaneToSession(sSettle.ID)
 	tt.Frame()
 
 	// Settling a pinned active session from its context menu clears Pin (mutual exclusion),
@@ -413,7 +414,7 @@ func TestThemeSurfacesSettleReopenWorkingTimerAndDrawer(t *testing.T) {
 	if !ok {
 		t.Fatal("missing Settled drawer header button")
 	}
-	for _, s := range a.agent.index.Sessions {
+	for _, s := range a.chatCtrl().State.Index.Sessions {
 		if s.ID == sSettle.ID {
 			if s.SettledAt == nil || s.PinnedAt != nil {
 				t.Fatalf("expected sSettle settled & unpinned, got %+v", s)
@@ -441,7 +442,7 @@ func TestThemeSurfacesSettleReopenWorkingTimerAndDrawer(t *testing.T) {
 	}
 	click(t, tt, "Completed Refactor")
 	tt.Frame()
-	if active := a.activeSidebarSessionID(a.wsCtrl().EnsureLayout()); active != sSettle.ID {
+	if active := a.chatCtrl().ActiveSidebarSessionID(a.wsCtrl().EnsureLayout()); active != sSettle.ID {
 		t.Fatalf("clicking the settled row opened %q, want %q", active, sSettle.ID)
 	}
 	click(t, tt, a.msg().AgentReopenSession())
@@ -460,19 +461,19 @@ func TestThemeSurfacesSettleReopenWorkingTimerAndDrawer(t *testing.T) {
 	tt.Frame()
 	chooseSidebarSessionMenu("Completed Refactor", a.msg().AgentSettleSession())
 	startMs := tt.Now().UnixMilli()
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: sSettle.ID, TurnID: "tr-auto"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: sSettle.ID, TurnID: "tr-auto"})
 	tt.Frame()
-	for _, s := range a.agent.index.Sessions {
+	for _, s := range a.chatCtrl().State.Index.Sessions {
 		if s.ID == sSettle.ID && s.SettledAt != nil {
 			t.Fatal("expected new turn_started to auto-reopen settled session")
 		}
 	}
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_completed", SessionID: sSettle.ID, TurnID: "tr-auto", Status: "completed"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_completed", SessionID: sSettle.ID, TurnID: "tr-auto", Status: "completed"})
 	tt.Frame()
 
 	// Running session moves to Working shelf without a "Working" badge text on row and ticks live tnum timer.
-	runSnap := a.agent.index
-	runSnap.Sessions = append([]agentproto.Session(nil), a.agent.index.Sessions...)
+	runSnap := a.chatCtrl().State.Index
+	runSnap.Sessions = append([]agentproto.Session(nil), a.chatCtrl().State.Index.Sessions...)
 	for i := range runSnap.Sessions {
 		if runSnap.Sessions[i].ID == sWork.ID {
 			runSnap.Sessions[i].Status = "running"
@@ -480,7 +481,7 @@ func TestThemeSurfacesSettleReopenWorkingTimerAndDrawer(t *testing.T) {
 			runSnap.Sessions[i].TurnStartedAt = &ts
 		}
 	}
-	a.applyAgentIndex(runSnap)
+	a.chatCtrl().ApplyAgentIndex(runSnap)
 	tt.Frame()
 
 	if !tt.HasText(a.msg().SidebarWorkingShelf()) {
@@ -540,18 +541,18 @@ func TestThemeSurfacesQuickPaletteNavigationAndShortcuts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
 	tt.SetDark(true)
-	a.bindActivePaneToSession(s1.ID)
+	a.chatCtrl().BindActivePaneToSession(s1.ID)
 	tt.Frame()
 
 	// Verify ⌘⌥P pins active session cleanly without conflicting with ⇧⌘P command palette.
 	tt.Key(ui.Super|ui.Alt, ui.KeyP)
 	tt.Frame()
 	isPinned := false
-	for _, s := range a.agent.index.Sessions {
+	for _, s := range a.chatCtrl().State.Index.Sessions {
 		if s.ID == s1.ID && s.PinnedAt != nil {
 			isPinned = true
 		}
@@ -563,7 +564,7 @@ func TestThemeSurfacesQuickPaletteNavigationAndShortcuts(t *testing.T) {
 	// Verify ⌘K opens unified Quick Switcher (Sessions + Projects + Commands).
 	tt.Key(ui.Super, ui.KeyK)
 	tt.Frame()
-	if !a.agent.paletteNav.PaletteOpen || a.agent.paletteNav.PalettePreferCommands {
+	if !a.chatCtrl().State.PaletteNav.PaletteOpen || a.chatCtrl().State.PaletteNav.PalettePreferCommands {
 		t.Fatal("expected ⌘K to open Quick Switcher with sessions prioritized")
 	}
 	if !tt.HasText(a.msg().PaletteSectionSessions()) || !tt.HasText(a.msg().PaletteSectionProjects()) || !tt.HasText(a.msg().PaletteSectionCommands()) {
@@ -592,14 +593,14 @@ func TestThemeSurfacesQuickPaletteNavigationAndShortcuts(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.agent.paletteNav.PaletteOpen {
+	if a.chatCtrl().State.PaletteNav.PaletteOpen {
 		t.Fatal("expected Escape to close Quick Palette")
 	}
 
 	// Verify ⇧⌘P opens palette prioritizing Commands first.
 	tt.Key(ui.Super|ui.Shift, ui.KeyP)
 	tt.Frame()
-	if !a.agent.paletteNav.PaletteOpen || !a.agent.paletteNav.PalettePreferCommands {
+	if !a.chatCtrl().State.PaletteNav.PaletteOpen || !a.chatCtrl().State.PaletteNav.PalettePreferCommands {
 		t.Fatal("expected ⇧⌘P to open palette with palettePreferCommands=true")
 	}
 	tt.Key(0, ui.KeyEscape)
@@ -612,7 +613,7 @@ func TestThemeSurfacesQuickPaletteNavigationAndShortcuts(t *testing.T) {
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if a.agent.paletteNav.PaletteOpen {
+	if a.chatCtrl().State.PaletteNav.PaletteOpen {
 		t.Fatal("expected Enter on palette item to close palette")
 	}
 	if blk := a.wsCtrl().EnsureLayout().Blocks[a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID]; blk == nil || blk.SessionID != s2.ID {
@@ -663,8 +664,8 @@ func TestThemeSurfacesRedesignRenderSnapshots(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.setTestAgentService(h.svc)
-	a.agent.providerStat.DaemonLoaded = true
-	a.agent.providerStat.Daemon = agentproto.DaemonStatus{
+	a.chatCtrl().State.ProviderStat.DaemonLoaded = true
+	a.chatCtrl().State.ProviderStat.Daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/opt/homebrew/bin/codex",
 		Models: []agentproto.ModelOption{
@@ -692,9 +693,9 @@ func TestThemeSurfacesRedesignRenderSnapshots(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
-	a.agentSetSessionSettled(sSettled.ID, true)
-	a.setAgentSessionStatus(sRun.ID, "running", "")
+	a.chatCtrl().ApplyAgentIndex(snap)
+	a.chatCtrl().AgentSetSessionSettled(sSettled.ID, true)
+	a.chatCtrl().SetAgentSessionStatus(sRun.ID, "running", "")
 
 	tt := newTester(t, a)
 	tt.SetDark(true)
@@ -720,10 +721,10 @@ func TestThemeSurfacesRedesignRenderSnapshots(t *testing.T) {
 	}
 
 	// Active chat reading surface in Warm Clay Light Classic + >_ Read 1, edited 1 + Settled drawer expanded.
-	a.bindActivePaneToSession(sDone.ID)
-	sv := a.agent.ensureSessionView(sDone.ID)
+	a.chatCtrl().BindActivePaneToSession(sDone.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sDone.ID)
 	sv.Hydration.Hydrated = true
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Text: "Review the Warm Clay typography scale, Classic surface contrast, and Settle drawer spacing."},
 		{ID: "th1", TurnID: "t1", Kind: "thought", Completed: true, Status: "completed", DurationMs: 1800, ThoughtSummary: "Checked line height, user bubble width cap, and muted trace opacity.", ThoughtText: "Checked line height, user bubble width cap, and muted trace opacity."},
 		{ID: "cmd1", TurnID: "t1", Kind: "command", Completed: true, Status: "completed", DurationMs: 320, Command: "sed -n '1,40p' design_tokens.go", Actions: []agentproto.CommandActionMeta{{Kind: "read", Path: "design_tokens.go"}}},
@@ -852,8 +853,8 @@ func TestThemeSurfacesModelPickerFavoritesFastAttachmentsAndTrace(t *testing.T) 
 	a.prefs.Interface.Language = "en"
 	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
-	a.agent.providerStat.DaemonLoaded = true
-	a.agent.providerStat.Daemon = agentproto.DaemonStatus{
+	a.chatCtrl().State.ProviderStat.DaemonLoaded = true
+	a.chatCtrl().State.ProviderStat.Daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/opt/homebrew/bin/codex",
 		Models: []agentproto.ModelOption{
@@ -869,7 +870,7 @@ func TestThemeSurfacesModelPickerFavoritesFastAttachmentsAndTrace(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
 	tt.SetDark(true)
@@ -931,9 +932,9 @@ func TestThemeSurfacesModelPickerFavoritesFastAttachmentsAndTrace(t *testing.T) 
 	click(t, tt, a.msg().AgentSandboxFullAccess())
 	click(t, tt, a.msg().AgentSandboxReadOnly())
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-	pv := a.agent.ensurePaneView(blkID)
-	if !a.prefs.Interface.FastMode || pv.pickerUI.sandboxOverride != agentproto.RuntimeModeReadOnly {
-		t.Fatalf("expected FastMode=true and sandboxOverride=read-only, got fast=%v sandbox=%q", a.prefs.Interface.FastMode, pv.pickerUI.sandboxOverride)
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
+	if !a.prefs.Interface.FastMode || pv.PickerUI.SandboxOverride != agentproto.RuntimeModeReadOnly {
+		t.Fatalf("expected FastMode=true and sandboxOverride=read-only, got fast=%v sandbox=%q", a.prefs.Interface.FastMode, pv.PickerUI.SandboxOverride)
 	}
 
 	// Stage attachments, remove one chip, and submit turn -> verify serviceTier=="fast" and localImage+mention inputs.
@@ -941,7 +942,7 @@ func TestThemeSurfacesModelPickerFavoritesFastAttachmentsAndTrace(t *testing.T) 
 	goPath := filepath.Join(h.repoDir, "main.go")
 	_ = os.WriteFile(imgPath, []byte("png"), 0o644)
 	_ = os.WriteFile(goPath, []byte("package main\n"), 0o644)
-	a.agentAttachFiles(blkID, imgPath, goPath)
+	a.chatCtrl().AgentAttachFiles(blkID, imgPath, goPath)
 	tt.Frame()
 	if !tt.HasText("wireframe.png") || !tt.HasText("main.go") {
 		t.Fatalf("expected attached filename chips rendered inside composer, texts=%v", tt.Texts())
@@ -950,7 +951,7 @@ func TestThemeSurfacesModelPickerFavoritesFastAttachmentsAndTrace(t *testing.T) 
 	if tt.HasText("main.go") {
 		t.Fatal("expected removing main.go chip to remove it from composer")
 	}
-	a.agentAttachFiles(blkID, goPath)
+	a.chatCtrl().AgentAttachFiles(blkID, goPath)
 	tt.Frame()
 
 	inputBounds, ok := tt.Find(a.msg().AgentComposerPlaceholder())
@@ -997,7 +998,7 @@ func TestThemeSurfacesModelPickerFavoritesFastAttachmentsAndTrace(t *testing.T) 
 	}
 	tt.Key(ui.Super, ui.Key1)
 	tt.Frame()
-	if a.agent.paletteNav.PaletteOpen {
+	if a.chatCtrl().State.PaletteNav.PaletteOpen {
 		t.Fatal("expected ⌘1 in Quick Switcher to execute first entry and close palette")
 	}
 	_ = proj

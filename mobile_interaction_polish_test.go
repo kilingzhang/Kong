@@ -3,6 +3,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"kong/internal/ui/workspace"
 	"fmt"
 	"kong/internal/agentproto"
@@ -63,7 +64,7 @@ func TestMobileBottomSheetSpringLifecycleAndNativePickers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap2)
+	a.chatCtrl().ApplyAgentIndex(snap2)
 
 	// 1. Verify spring entrance & smooth slide-down exit on phonePopoverOrSheet with ReduceMotion=false.
 	animPrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: false}
@@ -74,8 +75,8 @@ func TestMobileBottomSheetSpringLifecycleAndNativePickers(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 
-	pv := a.agent.ensurePaneView(blk.ID)
-	pv.pickerUI.modelPickerOpen = true
+	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
+	pv.PickerUI.ModelPickerOpen = true
 	// Frame 1: sheet is born at closedY, schedules animation frame.
 	tt.Frame()
 	tt.Advance(32 * time.Millisecond)
@@ -103,7 +104,7 @@ func TestMobileBottomSheetSpringLifecycleAndNativePickers(t *testing.T) {
 	tt.Frame()
 	tt.FingerUp(196, 120)
 	tt.Frame()
-	if pv.pickerUI.modelPickerOpen {
+	if pv.PickerUI.ModelPickerOpen {
 		t.Fatal("expected backdrop tap to set modelPickerOpen=false")
 	}
 	tt.Advance(48 * time.Millisecond)
@@ -121,20 +122,20 @@ func TestMobileBottomSheetSpringLifecycleAndNativePickers(t *testing.T) {
 	// 2. Verify ReduceMotion=true settles immediately without mid-flight lag.
 	tt.SetPreferences(ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true})
 	tt.Frame()
-	pv.pickerUI.modelPickerOpen = true
+	pv.PickerUI.ModelPickerOpen = true
 	tt.Frame()
 	rmNode, ok := tt.AccessByRole(ui.RoleDialog, tx.AgentModelPickerLabel())
 	if !ok || rmNode.Bounds.Y > settledNode.Bounds.Y+4 {
 		t.Fatalf("expected ReduceMotion bottom sheet to snap open immediately, ok=%v y=%.1f want<=%.1f", ok, rmNode.Bounds.Y, settledNode.Bounds.Y+4)
 	}
-	pv.pickerUI.modelPickerOpen = false
+	pv.PickerUI.ModelPickerOpen = false
 	tt.Frame()
 	if _, still := tt.AccessByRole(ui.RoleDialog, tx.AgentModelPickerLabel()); still {
 		t.Fatal("expected ReduceMotion bottom sheet to close immediately on 1 frame")
 	}
 
 	// 3. Composer Quick Insert (/) bottom sheet on phone (48pt rows, exposed when expanded).
-	pv.compFocus.composerFocused = true
+	pv.CompFocus.ComposerFocused = true
 	tt.Frame()
 	if err := tt.Click(tx.AgentComposerActionsLabel()); err != nil {
 		t.Fatalf("click composer quick-insert: %v", err)
@@ -153,10 +154,10 @@ func TestMobileBottomSheetSpringLifecycleAndNativePickers(t *testing.T) {
 		t.Fatalf("click mention in quick-insert sheet: %v", err)
 	}
 	tt.Frame()
-	if pv.draft != "@" {
-		t.Fatalf("expected tapping @ in [+] sheet to insert '@', got draft=%q", pv.draft)
+	if pv.Draft != "@" {
+		t.Fatalf("expected tapping @ in [+] sheet to insert '@', got draft=%q", pv.Draft)
 	}
-	pv.draft = ""
+	pv.Draft = ""
 	tt.Frame()
 
 	// 4. Sandbox picker mobile bottom sheet (preserves RolePopUpButton + >=44pt rows).
@@ -176,13 +177,13 @@ func TestMobileBottomSheetSpringLifecycleAndNativePickers(t *testing.T) {
 		t.Fatalf("click Read-Only in Sandbox sheet: %v", err)
 	}
 	tt.Frame()
-	if pv.pickerUI.sandboxOverride != "read-only" {
-		t.Fatalf("expected Sandbox bottom sheet selection to switch mode to read-only, got %q", pv.pickerUI.sandboxOverride)
+	if pv.PickerUI.SandboxOverride != "read-only" {
+		t.Fatalf("expected Sandbox bottom sheet selection to switch mode to read-only, got %q", pv.PickerUI.SandboxOverride)
 	}
 
 	// 5. Bottom Project picker mobile bottom sheet (preserves RolePopUpButton + >=44pt rows).
 	// Re-focus composer to expand the bottom context strip after Sandbox sheet dismissed & blurred.
-	pv.compFocus.composerFocused = true
+	pv.CompFocus.ComposerFocused = true
 	tt.Frame()
 	projTrig, ok := tt.AccessByRole(ui.RolePopUpButton, kit.ProjectDisplayName(tx, proj))
 	if !ok {
@@ -210,7 +211,7 @@ func TestMobileBottomSheetSpringLifecycleAndNativePickers(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 	saveMobileRenderPNG(t, dir, "05-sidebar-project-filter-sheet", tt)
-	a.agent.sidebarSearch.ProjectFilterOpen = false
+	a.chatCtrl().State.SidebarSearch.ProjectFilterOpen = false
 	a.wsCtrl().NavA.PhoneOnSessionList = false
 	tt.Frame()
 
@@ -686,7 +687,7 @@ func TestMobileStandaloneSessionListAndThreeLevelStack(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			a.applyAgentIndex(snap)
+			a.chatCtrl().ApplyAgentIndex(snap)
 
 			// Fresh mobile app MUST default to standalone Session List root page!
 			if !a.wsCtrl().NavA.PhoneOnSessionList {
@@ -815,21 +816,21 @@ func TestRecordMobileFullFlowShowcaseVideo(t *testing.T) {
 	proj2Dir := t.TempDir()
 	_, snapP2, err := svc.AddProject("KongMobileLab", proj2Dir)
 	if err == nil {
-		a.applyAgentIndex(snapP2)
+		a.chatCtrl().ApplyAgentIndex(snapP2)
 	}
 	_, snapS2, err := svc.CreateSession(proj.ID, "移动端手势与弹簧面板精调", "", "")
 	if err == nil {
-		a.applyAgentIndex(snapS2)
+		a.chatCtrl().ApplyAgentIndex(snapS2)
 	}
 	_, snapS3, err := svc.CreateSession(proj.ID, "iOS 视差转场与触觉反馈", "", "")
 	if err == nil {
-		a.applyAgentIndex(snapS3)
+		a.chatCtrl().ApplyAgentIndex(snapS3)
 	}
 	_, snapS4, err := svc.CreateSession(proj.ID, "独立会话列表与三层导航栈", "", "")
 	if err == nil {
-		a.applyAgentIndex(snapS4)
+		a.chatCtrl().ApplyAgentIndex(snapS4)
 	}
-	a.switchBlockSession(blk, sess.ID)
+	a.chatCtrl().SwitchBlockSession(blk, sess.ID)
 
 	// Seed realistic project files for Explorer, File Preview, and Git Changes.
 	sampleFile := filepath.Join(proj.RootPath, "gestures_mobile.go")
@@ -854,7 +855,7 @@ func mobileSheetSpring() ui.Animation {
 	_ = os.WriteFile(filepath.Join(subDir, "sheet.go"), []byte("package mobile\n\nconst CornerRadius = 20\n"), 0o644)
 
 	now := time.Now()
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{
 			ID: "u0", TurnID: "t0", Kind: "user", Completed: true, Status: "completed",
 			SentAtMs: now.Add(-5 * time.Minute).UnixMilli(),
@@ -885,8 +886,8 @@ func mobileSheetSpring() ui.Animation {
 	}
 	sv.LatestTurnID = "t1"
 	sv.ContentSeq++
-	pv := a.agent.ensurePaneView(blk.ID)
-	pv.draft = ""
+	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
+	pv.Draft = ""
 
 	tx := a.msg()
 	prefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: false}
@@ -966,7 +967,7 @@ func mobileSheetSpring() ui.Animation {
 
 	// Focus composer & raise soft keyboard -> [+] actions sheet -> sandbox sheet -> project sheet -> model & reasoning effort sheet
 	rec.tapAny60(tx.AgentComposerPlaceholder(), 8)
-	pv.compFocus.composerFocused = true
+	pv.CompFocus.ComposerFocused = true
 	rec.animateIME60(336, 16)
 
 	// [+] action bottom sheet (48pt cards)
@@ -986,11 +987,11 @@ func mobileSheetSpring() ui.Animation {
 	}
 
 	// Dismiss keyboard to show model & reasoning effort sheet full-screen
-	pv.compFocus.composerFocused = false
+	pv.CompFocus.ComposerFocused = false
 	rec.animateIME60(34, 16)
 
 	// Model & effort bottom sheet: spring entrance -> drag effort slider -> pull up to full height -> swipe down to dismiss
-	pv.pickerUI.modelPickerOpen = true
+	pv.PickerUI.ModelPickerOpen = true
 	rec.hold60(32)
 	if grab, ok := tt.AccessByRole(ui.RoleButton, tx.AgentModelPickerLabel()); ok {
 		sliderY := grab.Bounds.Y + 115
@@ -1000,7 +1001,7 @@ func mobileSheetSpring() ui.Animation {
 	if grab, ok := tt.AccessByRole(ui.RoleButton, tx.AgentModelPickerLabel()); ok {
 		rec.drag60(196, grab.Bounds.Y+10, 196, grab.Bounds.Y+240, 20, 24)
 	} else {
-		pv.pickerUI.modelPickerOpen = false
+		pv.PickerUI.ModelPickerOpen = false
 		rec.hold60(20)
 	}
 
@@ -1010,7 +1011,7 @@ func mobileSheetSpring() ui.Animation {
 	if grab, ok := tt.AccessByRole(ui.RoleButton, tx.WorkspaceMenuTooltip()); ok {
 		rec.drag60(196, grab.Bounds.Y+10, 196, grab.Bounds.Y+240, 20, 22)
 	} else {
-		pv.wsGitA.WorkspacePopoverOpen = false
+		a.paneTD(blk.ID, true).wsGitA.WorkspacePopoverOpen = false
 		rec.hold60(22)
 	}
 
@@ -1020,7 +1021,7 @@ func mobileSheetSpring() ui.Animation {
 	if pal, ok := tt.Access(tx.PaletteTitle()); ok {
 		rec.drag60(196, pal.Bounds.Y+16, 196, pal.Bounds.Y+240, 20, 22)
 	} else {
-		a.agent.paletteNav.PaletteOpen = false
+		a.chatCtrl().State.PaletteNav.PaletteOpen = false
 		rec.hold60(18)
 	}
 
@@ -1137,9 +1138,9 @@ func mobileSheetSpring() ui.Animation {
 	rec.setDark(false)
 	rec.hold60(38)
 	rec.tapAny60("Adaptive Layout Thread", 36)
-	pv.pickerUI.modelPickerOpen = true
+	pv.PickerUI.ModelPickerOpen = true
 	rec.hold60(34)
-	pv.pickerUI.modelPickerOpen = false
+	pv.PickerUI.ModelPickerOpen = false
 	rec.hold60(28)
 }
 
@@ -1152,7 +1153,7 @@ func TestMobileGH9CitationPillCentered(t *testing.T) {
 	a, _, _, _, blk, sv := newMobileAdaptiveTestApp(t, false)
 	a.prefs.Interface.Language = "zh-Hans"
 	a.prefs.Interface.Scheme = 1
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "排查内存占用问题"},
 		{
 			ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed",
@@ -1169,8 +1170,8 @@ func TestMobileGH9CitationPillCentered(t *testing.T) {
 	tt.Frame()
 
 	selectAssistantTextForCitation(t, tt, "我在 dev-remote")
-	pv := a.agent.ensurePaneView(blk.ID)
-	if citationSelectionFor(pv) == nil {
+	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
+	if chat.CitationSelectionFor(pv) == nil {
 		t.Fatal("expected citation selection to be active")
 	}
 	citeBtn, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentCiteSelection())
@@ -1198,7 +1199,7 @@ func TestMobileGH10PromptSuggestionLayoutAndPills(t *testing.T) {
 	a.prefs.Interface.Language = "zh-Hans"
 	a.prefs.Interface.Scheme = 1
 	a.prefs.Developer.PromptSuggestions = true
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "给一个不改 codex 源码的方案"},
 		{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", Text: "只改 Kong 和自维护的 Go SDK，按 session 监控已确认归属的工具进程。"},
 	}
@@ -1217,8 +1218,8 @@ func TestMobileGH10PromptSuggestionLayoutAndPills(t *testing.T) {
 	tt.Frame()
 
 	// Focus composer and open soft keyboard (402x874 with 336pt bottom inset).
-	pv := a.agent.ensurePaneView(blk.ID)
-	pv.compFocus.composerFocused = true
+	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
+	pv.CompFocus.ComposerFocused = true
 	tt.SetInsets(62, 0, 336, 0)
 	tt.Frame()
 	tt.Frame()
@@ -1284,8 +1285,8 @@ func TestMobileGH11AttachSheetStaysOpenWithoutFlicker(t *testing.T) {
 	tt.Frame()
 
 	// Expand composer as happens when user taps input to reveal toolbar row.
-	pv := a.agent.ensurePaneView(blk.ID)
-	pv.compFocus.composerFocused = true
+	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
+	pv.CompFocus.ComposerFocused = true
 	for range 20 {
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
@@ -1302,7 +1303,7 @@ func TestMobileGH11AttachSheetStaysOpenWithoutFlicker(t *testing.T) {
 
 	// Simulate keyboard blur / multiple animation frames (previously caused composer
 	// to collapse into compactCapsuleInline and unmount/strobe the sheet after ~140ms).
-	pv.compFocus.composerFocused = false
+	pv.CompFocus.ComposerFocused = false
 	for i := range 25 {
 		tt.Advance(20 * time.Millisecond)
 		tt.Frame()
@@ -1322,7 +1323,7 @@ func TestMobileCompactPromptSuggestionAndVoiceBarNoClip(t *testing.T) {
 			a.setLanguage(lang)
 			a.prefs.Interface.Scheme = 1
 			a.prefs.Developer.PromptSuggestions = true
-			sv.Items = []*agentRenderItem{
+			sv.Items = []*chat.AgentRenderItem{
 				{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Next step"},
 				{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", Text: "Ready."},
 			}
@@ -1337,8 +1338,8 @@ func TestMobileCompactPromptSuggestionAndVoiceBarNoClip(t *testing.T) {
 			tt := ui.NewTesterWith(a.view, 375, 812, ui.TesterOptions{Preferences: prefs, Dark: false})
 			tt.SetScale(3)
 			tt.SetInsets(47, 0, 300, 0)
-			pv := a.agent.ensurePaneView(blk.ID)
-			pv.compFocus.composerFocused = true
+			pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
+			pv.CompFocus.ComposerFocused = true
 			tt.Frame()
 			tt.Frame()
 
@@ -1425,7 +1426,7 @@ func TestMobileMemoryCitationCardAndFooterStyle(t *testing.T) {
 	a.setLanguage("en")
 	a.prefs.Interface.Scheme = 1
 	sv.Disclosures.TurnCompletedAtMs = map[string]int64{"t1": time.Now().UnixMilli()}
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Check memory sources"},
 		{
 			ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed",
@@ -1439,7 +1440,7 @@ func TestMobileMemoryCitationCardAndFooterStyle(t *testing.T) {
 	sv.IndexRenderItem(sv.Items[0])
 	sv.IndexRenderItem(sv.Items[1])
 	sv.ContentSeq++
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 
 	prefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
 	tt := ui.NewTesterWith(a.view, 402, 874, ui.TesterOptions{Preferences: prefs, Dark: false})

@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"context"
 	"math"
 	"os"
@@ -36,7 +37,7 @@ func (h *creationHost) BootFallbackReason() string {
 }
 func (h *creationHost) UpgradedFromSlot() string { return h.a.subsystems.launchOpts.UpgradedFromSlot }
 func (h *creationHost) CoreBuildID() string      { return CoreBuildID }
-func (h *creationHost) StateDir() string         { return h.a.agentStateDir() }
+func (h *creationHost) StateDir() string         { return h.a.chatCtrl().AgentStateDir() }
 func (h *creationHost) ServerGen() uint64        { return h.a.server.Gen }
 func (h *creationHost) ServerConnected() bool    { return h.a.server.Connected }
 func (h *creationHost) GatewayAvailable() bool   { return h.a.gateway() != nil }
@@ -67,19 +68,19 @@ func (h *creationHost) RecordLocalMutationAgentIndex(idx *agentproto.IndexSnapsh
 
 func (h *creationHost) SwitchToWorkspaceSession(sessionID, draft string) {
 	h.a.section = sectionWorkspace
-	h.a.bindActivePaneToSession(sessionID)
+	h.a.chatCtrl().BindActivePaneToSession(sessionID)
 	if draft != "" {
 		if wl := h.a.wsCtrl().EnsureLayout(); wl != nil {
 			if win := wl.ActiveWindow(); win != nil && win.FocusedBlockID != "" {
-				pv := h.a.agent.ensurePaneView(win.FocusedBlockID)
-				pv.draft = draft
+				pv := h.a.chatCtrl().State.EnsurePaneView(win.FocusedBlockID)
+				pv.Draft = draft
 			}
 		}
 	}
 }
 
 func (h *creationHost) FirstCreationSessionTitle() string {
-	for _, sess := range h.a.agent.index.Sessions {
+	for _, sess := range h.a.chatCtrl().State.Index.Sessions {
 		if sess.IsCreation() {
 			return sess.Title
 		}
@@ -123,21 +124,21 @@ func (h *creationHost) OpenCreationPopoverOnFocusedPane() {
 	if blk == nil || blk.Kind != blockKindAgentChat {
 		return
 	}
-	proj, _ := h.a.agentPaneProject(blk)
-	sess, hasSess := h.a.agentFindSession(blk.SessionID)
+	proj, _ := h.a.chatCtrl().AgentPaneProject(blk)
+	sess, hasSess := h.a.chatCtrl().AgentFindSession(blk.SessionID)
 	if !proj.IsCreation() && !(hasSess && sess.IsCreation()) {
 		return
 	}
-	if pv := h.a.agent.ensurePaneView(blk.ID); pv != nil {
-		pv.reqDeck.creationPopoverOpen = true
+	if pv := h.a.chatCtrl().State.EnsurePaneView(blk.ID); pv != nil {
+		pv.ReqDeck.CreationPopoverOpen = true
 	}
 }
 
 func (h *creationHost) CloseCreationPopoverOnFocusedPane() {
 	if wl := h.a.wsCtrl().EnsureLayout(); wl != nil {
 		if win := wl.ActiveWindow(); win != nil && win.FocusedBlockID != "" {
-			if pv := h.a.agent.panes[win.FocusedBlockID]; pv != nil {
-				pv.reqDeck.creationPopoverOpen = false
+			if pv := h.a.chatCtrl().State.Panes[win.FocusedBlockID]; pv != nil {
+				pv.ReqDeck.CreationPopoverOpen = false
 			}
 		}
 	}
@@ -201,7 +202,7 @@ func (h *creationHost) ScaledCardMonoFont(base float32) float32 {
 }
 
 func (h *creationHost) RenderNoticeBanner(c *ui.Context, p kit.Palette, status, msg string) {
-	h.a.renderAgentNoticeBanner(c, p, status, msg)
+	h.a.chatCtrl().RenderAgentNoticeBanner(c, p, status, msg)
 }
 
 func (h *creationHost) StyleTrayFieldSurface(c *ui.Context, el ui.Element, dark bool, p kit.Palette) {
@@ -263,14 +264,14 @@ func (a *app) saveCreationUISnapshot(path string) error {
 	if strings.TrimSpace(path) == "" {
 		return nil
 	}
-	a.flushComposerDraftsNow()
+	a.chatCtrl().FlushComposerDraftsNow()
 	wl := a.wsCtrl().EnsureLayout()
 	drafts := make(map[string]uiContinuityPaneDraft)
-	for blockID, pv := range a.agent.panes {
+	for blockID, pv := range a.chatCtrl().State.Panes {
 		if pv == nil {
 			continue
 		}
-		if pv.draft == "" && pv.pickerUI.modelOverride == "" && pv.pickerUI.effortOverride == "" && pv.pickerUI.sandboxOverride == "" && pv.targetProjectID == "" {
+		if pv.Draft == "" && pv.PickerUI.ModelOverride == "" && pv.PickerUI.EffortOverride == "" && pv.PickerUI.SandboxOverride == "" && pv.TargetProjectID == "" {
 			continue
 		}
 		var sessID string
@@ -279,11 +280,11 @@ func (a *app) saveCreationUISnapshot(path string) error {
 		}
 		drafts[blockID] = uiContinuityPaneDraft{
 			SessionID:       sessID,
-			Draft:           pv.draft,
-			ModelOverride:   pv.pickerUI.modelOverride,
-			EffortOverride:  pv.pickerUI.effortOverride,
-			SandboxOverride: pv.pickerUI.sandboxOverride,
-			TargetProjectID: pv.targetProjectID,
+			Draft:           pv.Draft,
+			ModelOverride:   pv.PickerUI.ModelOverride,
+			EffortOverride:  pv.PickerUI.EffortOverride,
+			SandboxOverride: pv.PickerUI.SandboxOverride,
+			TargetProjectID: pv.TargetProjectID,
 		}
 	}
 	snap := uiContinuitySnapshot{
@@ -295,7 +296,7 @@ func (a *app) saveCreationUISnapshot(path string) error {
 		Windows:          wl.Windows,
 		Blocks:           wl.Blocks,
 		PaneDrafts:       drafts,
-		SelectedProject:  a.agent.sidebarSearch.SelectedProjectID,
+		SelectedProject:  a.chatCtrl().State.SidebarSearch.SelectedProjectID,
 		SettingsOpen:     a.winLifecycle.settingsWin != nil && !a.winLifecycle.settingsWin.IsDestroyed(),
 		SettingsSelected: a.settings.Nav.Selected,
 		SettingsSubpage:  a.settings.Nav.Subpage,
@@ -321,7 +322,7 @@ func (a *app) restoreCreationUISnapshot(path string) {
 	}
 	a.collapsed = snap.Collapsed
 	if snap.SelectedProject != "" {
-		a.agent.sidebarSearch.SelectedProjectID = snap.SelectedProject
+		a.chatCtrl().State.SidebarSearch.SelectedProjectID = snap.SelectedProject
 	}
 	if len(snap.Windows) > 0 && len(snap.Blocks) > 0 {
 		maxSuffix := 0
@@ -361,7 +362,7 @@ func (a *app) restoreCreationUISnapshot(path string) {
 				a.explorer().DestroyExplorerPane(blockID)
 				a.gitPanel().DestroyPane(blockID)
 				a.wsCtrl().DestroyRightPanelPane(blockID)
-				delete(a.agent.panes, blockID)
+				delete(a.chatCtrl().State.Panes, blockID)
 			},
 		}
 		if a.layout.ActiveWindow() == nil && len(a.layout.Windows) > 0 {
@@ -369,25 +370,25 @@ func (a *app) restoreCreationUISnapshot(path string) {
 		}
 	}
 	for blockID, d := range snap.PaneDrafts {
-		pv := a.agent.ensurePaneView(blockID)
-		pv.scrollAnchor.lastSessionID = d.SessionID
-		pv.draft = d.Draft
-		pv.pickerUI.modelOverride = d.ModelOverride
-		pv.pickerUI.effortOverride = d.EffortOverride
-		pv.pickerUI.sandboxOverride = d.SandboxOverride
-		pv.targetProjectID = d.TargetProjectID
+		pv := a.chatCtrl().State.EnsurePaneView(blockID)
+		pv.ScrollAnchor.LastSessionID = d.SessionID
+		pv.Draft = d.Draft
+		pv.PickerUI.ModelOverride = d.ModelOverride
+		pv.PickerUI.EffortOverride = d.EffortOverride
+		pv.PickerUI.SandboxOverride = d.SandboxOverride
+		pv.TargetProjectID = d.TargetProjectID
 		if d.SessionID == "" {
-			pv.composerSelProject = d.TargetProjectID
-			if pv.composerSelProject == "" {
+			pv.ComposerSelProject = d.TargetProjectID
+			if pv.ComposerSelProject == "" {
 				if blk := a.wsCtrl().EnsureLayout().Blocks[blockID]; blk != nil {
-					if proj, ok := a.agentPaneProject(blk); ok {
-						pv.composerSelProject = proj.ID
+					if proj, ok := a.chatCtrl().AgentPaneProject(blk); ok {
+						pv.ComposerSelProject = proj.ID
 					}
 				}
 			}
 		}
 		if blk := a.wsCtrl().EnsureLayout().Blocks[blockID]; blk != nil {
-			a.restoreComposerDraftMissingFieldsForPane(blk, pv)
+			a.chatCtrl().RestoreComposerDraftMissingFieldsForPane(blk, pv)
 		}
 	}
 	if snap.SettingsSelected >= 0 && snap.SettingsSelected < len(settingsui.Categories) {
@@ -415,14 +416,14 @@ func (h *externalThreadsHost) RunOnMain(fn func())    { h.a.agentRunOnMain(fn) }
 func (h *externalThreadsHost) InterruptedErr() string { return h.a.msg().HistoryImportInterrupted() }
 func (h *externalThreadsHost) BusyErr() string        { return h.a.msg().HistoryImportBusy() }
 func (h *externalThreadsHost) BeginPendingSync(projectID string, timeout time.Duration) (string, bool) {
-	opKey := agentPendingOpKey(agentPendingSync, projectID)
-	if opKey != "" && !h.a.beginAgentPendingOp(opKey, timeout, "") {
+	opKey := chat.AgentPendingOpKey(chat.AgentPendingSync, projectID)
+	if opKey != "" && !h.a.chatCtrl().BeginAgentPendingOp(opKey, timeout, "") {
 		return "", false
 	}
 	return opKey, true
 }
 func (h *externalThreadsHost) FinishPendingOp(opKey string) {
-	h.a.finishAgentPendingOp(opKey)
+	h.a.chatCtrl().FinishAgentPendingOp(opKey)
 }
 func (h *externalThreadsHost) RecordMutationAgentIndex(sid string, idx *agentproto.IndexSnapshot) {
 	h.a.gwMgr().RecordMutationAgentIndex(sid, idx)
@@ -480,13 +481,13 @@ func (h *scheduledTasksHost) OpenScheduledTasksSettingsUI(sid string, editTask *
 	}
 	h.a.invalidateAllWindows()
 }
-func (h *scheduledTasksHost) IndexSnapshot() agentproto.IndexSnapshot { return h.a.agent.index }
+func (h *scheduledTasksHost) IndexSnapshot() agentproto.IndexSnapshot { return h.a.chatCtrl().State.Index }
 func (h *scheduledTasksHost) EnsureModelCatalogsAsync(sid string) {
-	if cxSt, ok := h.a.codexStatusForServer(sid); !ok || len(cxSt.Models) == 0 {
-		h.a.refreshCodexStatusForServerAsync(sid)
+	if cxSt, ok := h.a.chatCtrl().CodexStatusForServer(sid); !ok || len(cxSt.Models) == 0 {
+		h.a.chatCtrl().RefreshCodexStatusForServerAsync(sid)
 	}
-	if agySt, ok := h.a.antigravityStatusForServer(sid); !ok || !agySt.Account.SignedIn || len(agySt.Models) == 0 {
-		h.a.refreshAntigravityStatusForServerAsync(sid)
+	if agySt, ok := h.a.chatCtrl().AntigravityStatusForServer(sid); !ok || !agySt.Account.SignedIn || len(agySt.Models) == 0 {
+		h.a.chatCtrl().RefreshAntigravityStatusForServerAsync(sid)
 	}
 	if clSt, ok := h.a.settingsCtrl().ClaudeStatusForServer(sid); !ok || !clSt.Probed || len(clSt.Models) == 0 {
 		h.a.settingsCtrl().RefreshClaudeStatusForServerAsync(sid, false)
@@ -497,10 +498,10 @@ func (h *scheduledTasksHost) EnsureModelCatalogsAsync(sid string) {
 }
 
 func (a *app) scheduledTasks() *agentchat.ScheduledTasksController {
-	if a.agent.scheduledTasks == nil {
-		a.agent.scheduledTasks = agentchat.NewScheduledTasksController(&scheduledTasksHost{a: a})
+	if a.chatCtrl().State.ScheduledTasks == nil {
+		a.chatCtrl().State.ScheduledTasks = agentchat.NewScheduledTasksController(&scheduledTasksHost{a: a})
 	}
-	return a.agent.scheduledTasks
+	return a.chatCtrl().State.ScheduledTasks
 }
 
 func (a *app) orchestratorPaneArgs(c *ui.Context, t *ui.Theme, p kit.Palette, blk *UIBlock) orchestratorui.PaneBlockArgs {
@@ -509,29 +510,29 @@ func (a *app) orchestratorPaneArgs(c *ui.Context, t *ui.Theme, p kit.Palette, bl
 	if sessID == "" {
 		sessID = blk.SessionID
 	}
-	var sv *agentSessionView
+	var sv *chat.SessionView
 	var sess agentproto.Session
 	var orc *agentproto.OrchestratorState
-	var st *orchestratorPaneUIState
+	var st *orchestratorui.PaneUIState
 	var hasItems bool
 	var softGate string
 	var events []agentproto.SchedulerEventMeta
 	var renderPlan func()
 	if sessID != "" {
-		sv = a.agent.ensureSessionView(sessID)
-		sess, _ = a.agentFindSession(sessID)
-		orc = a.effectiveSessionOrchestrator(sv, sess)
+		sv = a.chatCtrl().State.EnsureSessionView(sessID)
+		sess, _ = a.chatCtrl().AgentFindSession(sessID)
+		orc = a.chatCtrl().EffectiveSessionOrchestrator(sv, sess)
 		st = a.ensureOrchestratorPaneUIState(sessID)
 		hasItems = len(sv.Items) > 0 || len(sv.Sched.SchedulerEvents) > 0
 		softGate = sv.Sched.OrchestratorSoftGateNotice
 		events = sv.Sched.SchedulerEvents
 		if orc != nil && orc.Enabled && strings.TrimSpace(orc.ActivePlan) != "" {
-			pv := a.agent.ensurePaneView(blk.ID)
+			pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
 			projectRoot := ""
-			if proj, ok := a.agentFindProject(sess.ProjectID); ok {
+			if proj, ok := a.chatCtrl().AgentFindProject(sess.ProjectID); ok {
 				projectRoot = proj.RootPath
 			}
-			mdOpts := a.agentMarkdownOptions(c, t, pv, blk.ID, projectRoot, tx, agentMarkdownChatStyle)
+			mdOpts := a.chatCtrl().AgentMarkdownOptions(c, t, pv, blk.ID, projectRoot, tx, chat.AgentMarkdownChatStyle)
 			planText := strings.TrimSpace(orc.ActivePlan)
 			renderPlan = func() {
 				workbench.RenderMarkdown(c, planText, mdOpts, false)
@@ -554,12 +555,12 @@ func (a *app) swarmBoardArgs(c *ui.Context, t *ui.Theme, p kit.Palette, blk *UIB
 	if sessID == "" {
 		sessID = blk.SessionID
 	}
-	sv := a.agent.ensureSessionView(sessID)
+	sv := a.chatCtrl().State.EnsureSessionView(sessID)
 	st := a.ensureSwarmBoardUIState(sessID)
 	return orchestratorui.SwarmBoardBlockArgs{
 		Theme: t, Palette: p, Tones: a.agentChatTones(t, p), Tx: a.tx(c), BlockID: blk.ID, SessionID: sessID,
 		ContentSeq: sv.ContentSeq, FadeContent: fadeContent, DisableMotion: a.agentMotionDisabled(c),
-		MotionMode: kit.MotionMode(a.motion), Board: sv.swarmBoard, State: st,
+		MotionMode: kit.MotionMode(a.motion), Board: sv.SwarmBoard, State: st,
 	}
 }
 
@@ -723,8 +724,8 @@ func (a *app) closeSwarmBoardBlock(blk *UIBlock) {
 		return
 	}
 	if sessID := kit.FirstNonEmptyString(blk.OwnerSessionID, blk.SessionID); sessID != "" {
-		if sv := a.agent.sessions[sessID]; sv != nil && sv.swarmBoard != nil {
-			a.ensureSwarmBoardUIState(sessID).DismissedSwarmID = sv.swarmBoard.SwarmID
+		if sv := a.chatCtrl().State.Sessions[sessID]; sv != nil && sv.SwarmBoard != nil {
+			a.ensureSwarmBoardUIState(sessID).DismissedSwarmID = sv.SwarmBoard.SwarmID
 		}
 	}
 }
@@ -744,48 +745,21 @@ func toCompanionBlockRef(blk *UIBlock) companionui.BlockRef {
 	}
 }
 
-func toCompanionRenderItem(it *agentRenderItem) *companionui.RenderItem {
-	if it == nil {
-		return nil
-	}
-	return &companionui.RenderItem{
-		ItemKey:       agentchat.ItemKey(it),
-		ID:            it.ID,
-		TurnID:        it.TurnID,
-		Source:        it.Source,
-		Text:          it.Text,
-		Status:        it.Status,
-		StartedAtMs:   it.StartedAtMs,
-		CompletedAtMs: it.CompletedAtMs,
-		SentAtMs:      it.SentAtMs,
-		DurationMs:    it.DurationMs,
-		Subagents:     it.Subagents,
-	}
-}
-
-func toCompanionRenderItems(items []*agentRenderItem) []*companionui.RenderItem {
-	out := make([]*companionui.RenderItem, len(items))
-	for i, it := range items {
-		out[i] = toCompanionRenderItem(it)
-	}
-	return out
-}
-
 func (h *companionHost) BeginPendingSideChatOp(parentSessionID string) (string, bool) {
-	key := agentPendingOpKey(agentPendingSideChat, parentSessionID)
-	return key, h.a.beginAgentPendingOp(key, companionui.SideChatOpTimeout, "")
+	key := chat.AgentPendingOpKey(chat.AgentPendingSideChat, parentSessionID)
+	return key, h.a.chatCtrl().BeginAgentPendingOp(key, companionui.SideChatOpTimeout, "")
 }
-func (h *companionHost) FinishPendingOp(opKey string) { h.a.finishAgentPendingOp(opKey) }
+func (h *companionHost) FinishPendingOp(opKey string) { h.a.chatCtrl().FinishAgentPendingOp(opKey) }
 func (h *companionHost) PanePickerOverrides(blockID string) (model, effort, sandbox string) {
-	if pv := h.a.agent.panes[blockID]; pv != nil {
-		return pv.pickerUI.modelOverride, pv.pickerUI.effortOverride, pv.pickerUI.sandboxOverride
+	if pv := h.a.chatCtrl().State.Panes[blockID]; pv != nil {
+		return pv.PickerUI.ModelOverride, pv.PickerUI.EffortOverride, pv.PickerUI.SandboxOverride
 	}
 	return "", "", ""
 }
 func (h *companionHost) ResolvePaneTurnOptions(blockID string) (model, effort, sandbox, serviceTier string) {
 	blk := h.a.wsCtrl().EnsureLayout().Blocks[blockID]
-	pv := h.a.agent.ensurePaneView(blockID)
-	return h.a.agentResolvePaneTurnOptions(blk, pv)
+	pv := h.a.chatCtrl().State.EnsurePaneView(blockID)
+	return h.a.chatCtrl().AgentResolvePaneTurnOptions(blk, pv)
 }
 func (h *companionHost) PrepareComposerSideChatStart(parentBlockID, prompt string, fromComposer bool) (companionui.ComposerSideChatPayload, bool) {
 	out := companionui.ComposerSideChatPayload{Prompt: prompt}
@@ -793,64 +767,64 @@ func (h *companionHost) PrepareComposerSideChatStart(parentBlockID, prompt strin
 		return out, false
 	}
 	blk := h.a.wsCtrl().EnsureLayout().Blocks[parentBlockID]
-	pv := h.a.agent.ensurePaneView(parentBlockID)
-	out.Attachments = agentchat.CloneStrings(pv.attachments)
-	out.Media = agentchat.CloneMedia(pv.media)
-	out.Skills = h.a.agentResolveSubmissionSkills(blk, pv, prompt, pv.selectedSkills)
-	out.OrigMentions = agentchat.CloneMentions(pv.mentions)
+	pv := h.a.chatCtrl().State.EnsurePaneView(parentBlockID)
+	out.Attachments = agentchat.CloneStrings(pv.Attachments)
+	out.Media = agentchat.CloneMedia(pv.Media)
+	out.Skills = h.a.chatCtrl().AgentResolveSubmissionSkills(blk, pv, prompt, pv.SelectedSkills)
+	out.OrigMentions = agentchat.CloneMentions(pv.Mentions)
 	merged := out.OrigMentions
-	if proj, ok := h.a.agentPaneProject(blk); ok {
-		merged = agentMergeTypedFileMentions(prompt, proj.RootPath, merged)
+	if proj, ok := h.a.chatCtrl().AgentPaneProject(blk); ok {
+		merged = chat.AgentMergeTypedFileMentions(prompt, proj.RootPath, merged)
 	}
 	out.Mentions = agentchat.PruneMentions(prompt, merged)
 	if strings.TrimSpace(prompt) == "" && len(out.Media) == 0 && len(out.Attachments) == 0 && len(out.Skills) > 0 {
-		out.Prompt = agentPrepareSubmitText(pv, "")
+		out.Prompt = chat.AgentPrepareSubmitText(pv, "")
 	}
 	return out, true
 }
 func (h *companionHost) RestoreComposerSideChatDraft(parentBlockID, rawCommand string) {
 	wl := h.a.wsCtrl().EnsureLayout()
-	pv := h.a.agent.panes[parentBlockID]
+	pv := h.a.chatCtrl().State.Panes[parentBlockID]
 	blk := wl.Blocks[parentBlockID]
-	if blk == nil || pv == nil || strings.TrimSpace(rawCommand) == "" || pv.draft != "" {
+	if blk == nil || pv == nil || strings.TrimSpace(rawCommand) == "" || pv.Draft != "" {
 		return
 	}
-	pv.draft = rawCommand
-	pv.triggerUI.pendingTextReplace = &agentPendingReplace{Start: 0, End: math.MaxInt, Text: rawCommand}
-	h.a.syncComposerDraftForPane(blk, pv)
-	h.a.flushComposerDraftsNow()
+	pv.Draft = rawCommand
+	pv.TriggerUI.PendingTextReplace = &chat.AgentPendingReplace{Start: 0, End: math.MaxInt, Text: rawCommand}
+	h.a.chatCtrl().SyncComposerDraftForPane(blk, pv)
+	h.a.chatCtrl().FlushComposerDraftsNow()
 }
 func (h *companionHost) ConsumeComposerSideChatDraft(parentBlockID, rawCommand string, sent companionui.ComposerSideChatPayload) {
 	wl := h.a.wsCtrl().EnsureLayout()
-	pv := h.a.agent.panes[parentBlockID]
+	pv := h.a.chatCtrl().State.Panes[parentBlockID]
 	blk := wl.Blocks[parentBlockID]
-	if blk == nil || pv == nil || pv.draft != rawCommand {
+	if blk == nil || pv == nil || pv.Draft != rawCommand {
 		return
 	}
-	pv.draft = ""
-	pv.triggerUI.pendingTextReplace = &agentPendingReplace{Start: 0, End: math.MaxInt, Text: ""}
-	if len(sent.Attachments) > 0 && slices.Equal(pv.attachments, sent.Attachments) {
-		pv.attachments = nil
+	pv.Draft = ""
+	pv.TriggerUI.PendingTextReplace = &chat.AgentPendingReplace{Start: 0, End: math.MaxInt, Text: ""}
+	if len(sent.Attachments) > 0 && slices.Equal(pv.Attachments, sent.Attachments) {
+		pv.Attachments = nil
 	}
-	if len(sent.Media) > 0 && slices.Equal(pv.media, sent.Media) {
-		pv.media = nil
+	if len(sent.Media) > 0 && slices.Equal(pv.Media, sent.Media) {
+		pv.Media = nil
 	}
-	if len(sent.Skills) > 0 && slices.Equal(pv.selectedSkills, sent.Skills) {
-		pv.selectedSkills = nil
+	if len(sent.Skills) > 0 && slices.Equal(pv.SelectedSkills, sent.Skills) {
+		pv.SelectedSkills = nil
 	}
-	if len(sent.OrigMentions) > 0 && slices.Equal(pv.mentions, sent.OrigMentions) {
-		pv.mentions = nil
+	if len(sent.OrigMentions) > 0 && slices.Equal(pv.Mentions, sent.OrigMentions) {
+		pv.Mentions = nil
 	}
-	pv.resetComposerTransientState()
-	h.a.syncComposerDraftForPane(blk, pv)
-	h.a.flushComposerDraftsNow()
+	pv.ResetComposerTransientState()
+	h.a.chatCtrl().SyncComposerDraftForPane(blk, pv)
+	h.a.chatCtrl().FlushComposerDraftsNow()
 }
 func (h *companionHost) SubmitAgentTurn(opts companionui.SubmitTurnOpts) {
-	var optItem *agentRenderItem
-	if ri, ok := opts.PrebuiltOpt.(*agentRenderItem); ok {
+	var optItem *chat.AgentRenderItem
+	if ri, ok := opts.PrebuiltOpt.(*chat.AgentRenderItem); ok {
 		optItem = ri
 	}
-	h.a.submitAgentTurn(agentTurnSubmitRequest{
+	h.a.chatCtrl().SubmitAgentTurn(chat.AgentTurnSubmitRequest{
 		SessionID: opts.SessionID, BlockID: opts.BlockID, Prompt: opts.Prompt,
 		Model: opts.Model, Effort: opts.Effort, SandboxMode: opts.SandboxMode, ServiceTier: opts.ServiceTier,
 		Attachments: opts.Attachments, Media: opts.Media, Skills: opts.Skills, Mentions: opts.Mentions,
@@ -858,50 +832,50 @@ func (h *companionHost) SubmitAgentTurn(opts companionui.SubmitTurnOpts) {
 	})
 }
 func (h *companionHost) PrepareDraftSideChatStart(opts companionui.DraftStartOpts) companionui.DraftStartPrepared {
-	pv := h.a.agent.ensurePaneView(opts.BlockID)
-	if pv.creating.creatingSession {
+	pv := h.a.chatCtrl().State.EnsurePaneView(opts.BlockID)
+	if pv.Creating.CreatingSession {
 		return companionui.DraftStartPrepared{}
 	}
-	cleanMedia, cleanAtts := agentNormalizeMediaAndAttachments(opts.Media, opts.Attachments)
+	cleanMedia, cleanAtts := chat.AgentNormalizeMediaAndAttachments(opts.Media, opts.Attachments)
 	cleanSkills := agentchat.CleanSkills(opts.Skills)
 	cleanMentions := agentchat.PruneMentions(opts.Prompt, opts.Mentions)
-	optItem := h.a.newOptimisticAgentUserItem(opts.Prompt, strings.TrimSpace(opts.Prompt), cleanAtts, cleanMedia, cleanSkills, cleanMentions)
-	pv.creating.creatingSession = true
-	pv.creating.creatingProjectID = opts.ProjectID
-	pv.creating.creatingModel = opts.Model
-	pv.creating.creatingEffort = opts.Effort
-	pv.creating.creatingSandbox = opts.SandboxMode
-	pv.creating.creatingSessionView = &agentSessionView{
+	optItem := h.a.chatCtrl().NewOptimisticAgentUserItem(opts.Prompt, strings.TrimSpace(opts.Prompt), cleanAtts, cleanMedia, cleanSkills, cleanMentions)
+	pv.Creating.CreatingSession = true
+	pv.Creating.CreatingProjectID = opts.ProjectID
+	pv.Creating.CreatingModel = opts.Model
+	pv.Creating.CreatingEffort = opts.Effort
+	pv.Creating.CreatingSandbox = opts.SandboxMode
+	pv.Creating.CreatingSessionView = &chat.SessionView{
 		SessionCore: agentchat.SessionCore{
 			Status:    "running",
-			Items:     []*agentRenderItem{optItem},
-			Hydration: agentSessionHydrateState{Hydrated: true},
+			Items:     []*chat.AgentRenderItem{optItem},
+			Hydration: chat.AgentSessionHydrateState{Hydrated: true},
 		},
 	}
-	pv.creating.creatingSessionView.IndexRenderItem(optItem)
-	pv.creating.pinnedBottom = true
-	pv.scrollAnchor.holdScrollFrames = 0
-	pv.scroll.Y = math.MaxFloat32
+	pv.Creating.CreatingSessionView.IndexRenderItem(optItem)
+	pv.Creating.PinnedBottom = true
+	pv.ScrollAnchor.HoldScrollFrames = 0
+	pv.Scroll.Y = math.MaxFloat32
 	return companionui.DraftStartPrepared{
 		Started: true, Attachments: cleanAtts, Media: cleanMedia, Skills: cleanSkills, Mentions: cleanMentions, OptItemHandle: optItem,
 	}
 }
 func (h *companionHost) RestoreDraftSideChatFailed(opts companionui.RestoreDraftOpts) {
-	pv := h.a.agent.ensurePaneView(opts.BlockID)
-	pv.creating.creatingSession = false
-	pv.creating.creatingSessionView = nil
-	cleanMedia, cleanAtts := agentNormalizeMediaAndAttachments(opts.Media, opts.Attachments)
-	restoreAgentFailedDraft(pv, opts.SentPrompt, cleanAtts, cleanMedia, agentchat.CleanSkills(opts.Skills), agentchat.PruneMentions(opts.SentPrompt, opts.Mentions))
+	pv := h.a.chatCtrl().State.EnsurePaneView(opts.BlockID)
+	pv.Creating.CreatingSession = false
+	pv.Creating.CreatingSessionView = nil
+	cleanMedia, cleanAtts := chat.AgentNormalizeMediaAndAttachments(opts.Media, opts.Attachments)
+	chat.RestoreAgentFailedDraft(pv, opts.SentPrompt, cleanAtts, cleanMedia, agentchat.CleanSkills(opts.Skills), agentchat.PruneMentions(opts.SentPrompt, opts.Mentions))
 }
 func (h *companionHost) BindCreatedDraftSideChat(blockID, sessionID, sessionTitle string) bool {
-	pv := h.a.agent.ensurePaneView(blockID)
-	pv.creating.creatingSession = false
-	pv.creating.creatingSessionView = nil
+	pv := h.a.chatCtrl().State.EnsurePaneView(blockID)
+	pv.Creating.CreatingSession = false
+	pv.Creating.CreatingSessionView = nil
 	liveBlk := h.a.wsCtrl().FindBlockIncludingHidden(blockID)
 	if liveBlk == nil {
 		return false
 	}
-	sv := h.a.agent.ensureSessionView(sessionID)
+	sv := h.a.chatCtrl().State.EnsureSessionView(sessionID)
 	sv.Hydration.Hydrated = true
 	sv.Hydration.NeedsHydrate = false
 	if liveBlk.SessionID == "" {
@@ -916,8 +890,8 @@ func (h *companionHost) BindCreatedDraftSideChat(blockID, sessionID, sessionTitl
 				}
 			}
 		}
-		h.a.syncAgentAttachments()
-		h.a.recordWorkspaceNav()
+		h.a.chatCtrl().SyncAgentAttachments()
+		h.a.chatCtrl().RecordWorkspaceNav()
 	}
 	return true
 }

@@ -1,9 +1,9 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"context"
 	"fmt"
-	"kong/internal/client/agentchat"
 	"strings"
 	"time"
 
@@ -126,39 +126,39 @@ func (h *extHost) RightPanelOwningSubBlock(blockID string) (string, bool) {
 }
 func (h *extHost) ChatViewportInfo(blockID string) (availH float32, dockedComposer bool, composerH float32) {
 	dockedComposer = h.a.viewport.DockedComposer
-	pv := h.a.agent.panes[blockID]
+	pv := h.a.chatCtrl().State.Panes[blockID]
 	if pv == nil {
 		return 0, dockedComposer, 0
 	}
-	if pv.mdLayout.chatViewportBounds.H > 0 {
-		availH = pv.mdLayout.chatViewportBounds.H
-	} else if pv.scrollAnchor.lastViewportH > 0 {
-		availH = pv.scrollAnchor.lastViewportH
+	if pv.MdLayout.ChatViewportBounds.H > 0 {
+		availH = pv.MdLayout.ChatViewportBounds.H
+	} else if pv.ScrollAnchor.LastViewportH > 0 {
+		availH = pv.ScrollAnchor.LastViewportH
 	}
-	return availH, dockedComposer, pv.composerH
+	return availH, dockedComposer, pv.ComposerH
 }
 func (h *extHost) UnpinChatBottom(blockID string) {
-	if pv := h.a.agent.panes[blockID]; pv != nil {
-		pv.creating.pinnedBottom = false
+	if pv := h.a.chatCtrl().State.Panes[blockID]; pv != nil {
+		pv.Creating.PinnedBottom = false
 	}
 }
 
 func (h *extHost) SessionLatestArtideckCard(sessionID string) *agentproto.ArtifactCardMeta {
-	if sv := h.a.agent.sessions[sessionID]; sv != nil && sv.LatestArtideckReview != nil {
+	if sv := h.a.chatCtrl().State.Sessions[sessionID]; sv != nil && sv.LatestArtideckReview != nil {
 		return sv.LatestArtideckReview.ArtifactCard
 	}
 	return nil
 }
 func (h *extHost) SessionHasArtideckReviews(sessionID string) bool {
-	sv := h.a.agent.sessions[sessionID]
+	sv := h.a.chatCtrl().State.Sessions[sessionID]
 	return sv != nil && len(sv.ArtideckReviewItems) > 0
 }
 func (h *extHost) SessionArtideckReviewCard(sessionID, kind, slug string) *agentproto.ArtifactCardMeta {
-	sv := h.a.agent.sessions[sessionID]
+	sv := h.a.chatCtrl().State.Sessions[sessionID]
 	if sv == nil {
 		return nil
 	}
-	if item := sv.artideckReviewItem(kind, slug); item != nil {
+	if item := sv.ArtideckReviewItem(kind, slug); item != nil {
 		return item.ArtifactCard
 	}
 	return nil
@@ -266,7 +266,7 @@ func (h *extHost) CloseExtServerPlugin(serverID, pluginID string) {
 }
 func (h *extHost) CloseExtOrigin(origin string) { h.a.nodeBridge.CloseExtOrigin(origin) }
 func (h *extHost) InvalidateAgentSkillsForServer(serverID string) {
-	h.a.invalidateAgentSkillsForServer(serverID)
+	h.a.chatCtrl().InvalidateAgentSkillsForServer(serverID)
 }
 func (h *extHost) SetServerPlugins(plugins []kongproto.PluginInfo) {
 	h.a.server.Plugins = plugins
@@ -323,27 +323,17 @@ func (a *app) translation() *translationui.Controller {
 	return a.subsystems.translation
 }
 
-func translationItemSnapshot(it *agentRenderItem) translationui.ItemSnapshot {
-	if it == nil {
-		return translationui.ItemSnapshot{}
-	}
-	return translationui.ItemSnapshot{
-		Key: agentchat.ItemKey(it), ID: it.ID, Kind: it.Kind, Status: it.Status,
-		Text: it.Text, Completed: it.Completed, ExtensionOverlays: it.ExtensionOverlays,
-	}
-}
-
 func (a *app) recordComposerTranslationSendFailure(blockID, prompt string, steerNow bool, errMsg string) {
 	if a == nil || blockID == "" {
 		return
 	}
-	pv := a.agent.ensurePaneView(blockID)
-	pv.transUI.Err = strings.TrimSpace(errMsg)
-	pv.transUI.FailedDraft = prompt
-	pv.transUI.FailedSteer = steerNow
+	pv := a.chatCtrl().State.EnsurePaneView(blockID)
+	pv.TransUI.Err = strings.TrimSpace(errMsg)
+	pv.TransUI.FailedDraft = prompt
+	pv.TransUI.FailedSteer = steerNow
 }
 
-func (a *app) recordFollowUpSendError(sv *agentSessionView, blockID, prompt string, steerNow bool, err error) {
+func (a *app) recordFollowUpSendError(sv *chat.SessionView, blockID, prompt string, steerNow bool, err error) {
 	if msg, isTransErr := translationui.SendErrorMessage(err); isTransErr {
 		if sv != nil {
 			sv.ClearTurnError()
@@ -358,12 +348,7 @@ func (a *app) recordFollowUpSendError(sv *agentSessionView, blockID, prompt stri
 	}
 }
 
-// Compat no-op stubs retained while concurrent dirty agent_client_turn_reconcile.go still references them.
-func (a *app) bindRealUserItemOverlay(string, *agentRenderItem) {}
-func (a *app) observeCompletedTurnItemForTranslation(string, string, *agentSessionView, *agentRenderItem) {
-}
-
-func (a *app) selectionTranslationTargetNode(blk *UIBlock, pv *agentPaneView, sessionID string) string {
+func (a *app) selectionTranslationTargetNode(blk *UIBlock, pv *chat.PaneView, sessionID string) string {
 	if a == nil {
 		return ""
 	}
@@ -381,7 +366,7 @@ func (a *app) selectionTranslationTargetNode(blk *UIBlock, pv *agentPaneView, se
 		return sid
 	}
 	if blk == nil && pv != nil {
-		for blockID, pane := range a.agent.panes {
+		for blockID, pane := range a.chatCtrl().State.Panes {
 			if pane == pv {
 				blk = a.wsCtrl().EnsureLayout().Blocks[blockID]
 				break
@@ -404,99 +389,6 @@ func (a *app) selectionTranslationTargetNode(blk *UIBlock, pv *agentPaneView, se
 	}
 	return ""
 }
-
-func builtInTranslateSelectionAction(a *app, tx locales.Messages, _ *UIBlock, _ *agentPaneView, sel chatSelectionContext) *chatSelectionAction {
-	if a == nil || !a.prefs.Translation.Enabled || strings.TrimSpace(sel.Text) == "" {
-		return nil
-	}
-	label := tx.ChatTransActionTranslate()
-	return &chatSelectionAction{
-		ID:       "translate",
-		PluginID: translationui.PluginID,
-		Label:    label,
-		Tooltip:  label,
-		Icon:     &kit.GlobeIcon,
-		Accent:   false,
-		Order:    20,
-		OnInvoke: func(c *ui.Context, blk *UIBlock, pv *agentPaneView, sel chatSelectionContext) {
-			anchor := sel.Bounds
-			if pv != nil {
-				chatCol := c.Resolve(pv.mdLayout.chatColHandle)
-				if (anchor.W <= 0 || anchor.H <= 0) && chatCol.Valid() {
-					if b, ok := chatCol.SelectionBounds(); ok {
-						anchor = b
-					}
-				}
-				a.clearCitationSelectionFor(pv)
-				if chatCol.Valid() {
-					chatCol.ClearSelection()
-				}
-				targetNodeID := a.selectionTranslationTargetNode(blk, pv, sel.SessionID)
-				a.translation().StartPaneSelection(targetNodeID, &pv.transUI, sel.Text, anchor)
-				c.Invalidate()
-				return
-			}
-			if sel.Clear != nil {
-				sel.Clear()
-			}
-			targetBlk := blk
-			if targetBlk == nil {
-				targetBlk = sel.OwnerChat
-			}
-			if targetBlk == nil && sel.BlockID != "" {
-				targetBlk = a.wsCtrl().EnsureLayout().Blocks[sel.BlockID]
-			}
-			targetNodeID := a.selectionTranslationTargetNode(targetBlk, nil, sel.SessionID)
-			if st := a.ensurePanelSelection(sel.BlockID); st != nil {
-				if st.transPopup != nil {
-					st.transPopup.CancelStream()
-				}
-				st.transReqSeq++
-				a.translation().RunSelection(
-					targetNodeID, sel.Text, anchor, st.transReqSeq,
-					func(pop *translationui.SelectionPopup) { st.transPopup = pop },
-					func() *translationui.SelectionPopup { return st.transPopup },
-				)
-			}
-			c.Invalidate()
-		},
-	}
-}
-
-type sessionOverlayTarget struct {
-	sv     *agentSessionView
-	sessID string
-}
-
-func (t *sessionOverlayTarget) SessionID() string { return t.sessID }
-func (t *sessionOverlayTarget) FindByID(itemID string) (*map[string]*agentproto.TurnItemOverlay, bool) {
-	if target := t.sv.LookupRenderItem("", itemID); target != nil {
-		return &target.ExtensionOverlays, true
-	}
-	for _, it := range t.sv.Items {
-		if it != nil && it.ID == itemID {
-			return &it.ExtensionOverlays, true
-		}
-	}
-	return nil, false
-}
-func (t *sessionOverlayTarget) FindAndNormalizeUser(want, rawWant, orig, rawOrig string) (*map[string]*agentproto.TurnItemOverlay, bool) {
-	for i := len(t.sv.Items) - 1; i >= 0; i-- {
-		it := t.sv.Items[i]
-		if it == nil || it.Kind != "user" {
-			continue
-		}
-		cur := strings.TrimSpace(it.Text)
-		if cur == want || cur == rawWant || (orig != "" && cur == orig) || (rawOrig != "" && cur == rawOrig) {
-			if want != "" && cur != want {
-				it.Text = want
-			}
-			return &it.ExtensionOverlays, true
-		}
-	}
-	return nil, false
-}
-func (t *sessionOverlayTarget) BumpContentSeq() { t.sv.ContentSeq++ }
 
 type translationHost struct {
 	a *app
@@ -562,23 +454,23 @@ func (h *translationHost) BindAdaptiveSheetGesture(c *ui.Context, backdrop, pane
 }
 func (h *translationHost) TouchHapticLight(c *ui.Context) { h.a.wsCtrl().TouchHapticLight(c) }
 func (h *translationHost) IsSubagentOrSwarmSession(sessionID string) bool {
-	sess, ok := h.a.agentFindSession(sessionID)
+	sess, ok := h.a.chatCtrl().AgentFindSession(sessionID)
 	return ok && (sess.IsProviderNativeSubagent() || sess.IsSwarmChild())
 }
 func (h *translationHost) ItemTextForTranslation(sessionID, itemID string) string {
-	sv := h.a.agent.sessions[sessionID]
+	sv := h.a.chatCtrl().State.Sessions[sessionID]
 	if sv == nil {
 		return ""
 	}
 	for _, it := range sv.Items {
 		if it != nil && it.ID == itemID {
-			return h.a.itemTextForTranslation(sessionID, sv, it)
+			return h.a.chatCtrl().ItemTextForTranslation(sessionID, sv, it)
 		}
 	}
 	return ""
 }
 func (h *translationHost) ApplyDirectItemOverlay(sessionID, itemID string, ov *agentproto.TurnItemOverlay) {
-	sv := h.a.agent.sessions[sessionID]
+	sv := h.a.chatCtrl().State.Sessions[sessionID]
 	if sv == nil || ov == nil {
 		return
 	}
@@ -595,7 +487,7 @@ func (h *translationHost) ApplyDirectItemOverlay(sessionID, itemID string, ov *a
 	}
 }
 func (h *translationHost) DeleteDirectItemOverlay(sessionID, itemID string) {
-	sv := h.a.agent.sessions[sessionID]
+	sv := h.a.chatCtrl().State.Sessions[sessionID]
 	if sv == nil {
 		return
 	}
@@ -613,14 +505,14 @@ func (h *translationHost) DeleteDirectItemOverlay(sessionID, itemID string) {
 	}
 }
 func (h *translationHost) UserOriginalPromptInSession(sessionID, sent string) string {
-	sv := h.a.agent.sessions[sessionID]
+	sv := h.a.chatCtrl().State.Sessions[sessionID]
 	if sv == nil {
 		return ""
 	}
 	for i := len(sv.Items) - 1; i >= 0; i-- {
 		it := sv.Items[i]
 		if it != nil && it.Kind == "user" && strings.TrimSpace(it.Text) == sent {
-			if orig := translationui.UserOriginalPromptForItem(translationItemSnapshot(it)); orig != "" {
+			if orig := translationui.UserOriginalPromptForItem(chat.TranslationItemSnapshot(it)); orig != "" {
 				return orig
 			}
 		}
@@ -633,45 +525,45 @@ func (h *translationHost) ScheduleClientCacheSaveSession(sessionID string) {
 func (h *translationHost) FormatError(err error) string { return h.a.gwMgr().FormatAppError(err) }
 func (h *translationHost) SubmitOrSteer(blockID, prompt string, steerNow, skipTranslation bool) {
 	if skipTranslation {
-		h.a.agentSubmitOrSteerSkipTranslation(blockID, prompt, steerNow)
+		h.a.chatCtrl().AgentSubmitOrSteerSkipTranslation(blockID, prompt, steerNow)
 		return
 	}
-	h.a.agentSubmitOrSteerMode(blockID, prompt, steerNow)
+	h.a.chatCtrl().AgentSubmitOrSteerMode(blockID, prompt, steerNow)
 }
 func (h *translationHost) PromptReferenceSpans(text string) []translationui.TextSpan {
-	refs := collectAgentPromptReferences(text)
+	refs := chat.CollectAgentPromptReferences(text)
 	if len(refs) == 0 {
 		return nil
 	}
 	out := make([]translationui.TextSpan, len(refs))
 	for i, r := range refs {
-		out[i] = translationui.TextSpan{Start: r.start, End: r.end}
+		out[i] = translationui.TextSpan{Start: r.Start, End: r.End}
 	}
 	return out
 }
 func (h *translationHost) RegisterBilingualCitationElement(c *ui.Context, p kit.Palette, blockID, itemID string, mdEl ui.Element) {
-	pv := h.a.agent.panes[blockID]
+	pv := h.a.chatCtrl().State.Panes[blockID]
 	if pv == nil || !mdEl.Valid() {
 		return
 	}
-	if pv.citations.citationMessageIDs == nil {
-		pv.citations.citationMessageIDs = make(map[uint64]string)
+	if pv.Citations.CitationMessageIDs == nil {
+		pv.Citations.CitationMessageIDs = make(map[uint64]string)
 	}
-	pv.citations.citationMessageIDs[mdEl.ID()] = itemID
-	if pv.citations.citationMessageElementIDs == nil {
-		pv.citations.citationMessageElementIDs = make(map[string][]uint64)
+	pv.Citations.CitationMessageIDs[mdEl.ID()] = itemID
+	if pv.Citations.CitationMessageElementIDs == nil {
+		pv.Citations.CitationMessageElementIDs = make(map[string][]uint64)
 	}
-	pv.citations.citationMessageElementIDs[itemID] = append(pv.citations.citationMessageElementIDs[itemID], mdEl.ID())
-	h.a.renderAgentCitationHighlight(c, p, pv, itemID, mdEl.ID(), mdEl)
+	pv.Citations.CitationMessageElementIDs[itemID] = append(pv.Citations.CitationMessageElementIDs[itemID], mdEl.ID())
+	h.a.chatCtrl().RenderAgentCitationHighlight(c, p, pv, itemID, mdEl.ID(), mdEl)
 }
 func (h *translationHost) NoteStreamReveal(blockID string, el ui.Element) {
-	noteChatStreamReveal(h.a.agent.panes[blockID], el)
+	chat.NoteChatStreamReveal(h.a.chatCtrl().State.Panes[blockID], el)
 }
 func (h *translationHost) TurnFooterActionSize(c *ui.Context) (float32, float32) {
-	return turnFooterActionSize(c)
+	return chat.TurnFooterActionSize(c)
 }
 func (h *translationHost) StyleTurnGhostAction(c *ui.Context, btn ui.Element, p kit.Palette, activeAccent, disableMotion bool) ui.Element {
-	return styleTurnGhostAction(c, btn, p, activeAccent, disableMotion)
+	return chat.StyleTurnGhostAction(c, btn, p, activeAccent, disableMotion)
 }
 func (h *translationHost) IsTextSpeakable(text string) bool { return voiceui.HasSpeakableText(text) }
 func (h *translationHost) IsSpeakingText(text string) bool  { return h.a.voice().IsSpeakingText(text) }
@@ -687,17 +579,6 @@ func (a *app) orchestrator() *orchestratorui.Controller {
 		return orchestratorui.New(nil)
 	}
 	return a.subsystems.orchestrator
-}
-
-func isInternalSchedulerHandoffPrompt(text string) bool {
-	trimmed := strings.TrimSpace(text)
-	if trimmed == "" {
-		return false
-	}
-	if _, ok := extensionsui.ParseExtensionEventMessage(trimmed); ok {
-		return false
-	}
-	return resourceDiagnosticPromptIncident(trimmed) != "" || orchestratorui.IsSchedulerHandoffPromptPrefix(trimmed)
 }
 
 type orchestratorHost struct {
@@ -739,72 +620,72 @@ func (h *orchestratorHost) EnsureOrchestratorSplitOpen(chatBlockID, sessionID st
 	return h.a.ensureOrchestratorSplitOpen(chatBlockID, sessionID)
 }
 func (h *orchestratorHost) TriggerOrchestratorEnable(sessionID, plannerSlot, executorSlot string) {
-	h.a.triggerOrchestratorEnable(sessionID, h.a.agent.ensureSessionView(sessionID), plannerSlot, executorSlot)
+	h.a.chatCtrl().TriggerOrchestratorEnable(sessionID, h.a.chatCtrl().State.EnsureSessionView(sessionID), plannerSlot, executorSlot)
 }
 func (h *orchestratorHost) TriggerOrchestratorDisable(sessionID string) {
-	h.a.triggerOrchestratorDisable(sessionID, h.a.agent.ensureSessionView(sessionID))
+	h.a.chatCtrl().TriggerOrchestratorDisable(sessionID, h.a.chatCtrl().State.EnsureSessionView(sessionID))
 }
 func (h *orchestratorHost) TriggerOrchestratorForceReview(sessionID string) {
-	h.a.triggerOrchestratorForceReview(sessionID, h.a.agent.ensureSessionView(sessionID))
+	h.a.chatCtrl().TriggerOrchestratorForceReview(sessionID, h.a.chatCtrl().State.EnsureSessionView(sessionID))
 }
 func (h *orchestratorHost) SessionOrchestratorEnabled(sessionID string) bool {
-	sv := h.a.agent.ensureSessionView(sessionID)
-	sess, _ := h.a.agentFindSession(sessionID)
-	orc := h.a.effectiveSessionOrchestrator(sv, sess)
+	sv := h.a.chatCtrl().State.EnsureSessionView(sessionID)
+	sess, _ := h.a.chatCtrl().AgentFindSession(sessionID)
+	orc := h.a.chatCtrl().EffectiveSessionOrchestrator(sv, sess)
 	return orc != nil && orc.Enabled
 }
 func (h *orchestratorHost) SetDraftPendingOrchestration(blockID, orchID string) {
-	pv := h.a.agent.ensurePaneView(blockID)
+	pv := h.a.chatCtrl().State.EnsurePaneView(blockID)
 	if after, ok := strings.CutPrefix(orchID, "toggle:"); ok {
-		if pv.pendingOrchestrationID != "" {
-			pv.pendingOrchestrationID = ""
+		if pv.PendingOrchestrationID != "" {
+			pv.PendingOrchestrationID = ""
 		} else {
-			pv.pendingOrchestrationID = after
+			pv.PendingOrchestrationID = after
 		}
 	} else {
-		pv.pendingOrchestrationID = orchID
+		pv.PendingOrchestrationID = orchID
 	}
 	h.a.invalidateAllWindows()
 }
 func (h *orchestratorHost) OpenOrchestrationPicker(blockID string) {
-	pv := h.a.agent.ensurePaneView(blockID)
-	pv.pickerUI.modelPickerOpen = true
-	pv.pickerUI.modelListOpen = true
-	pv.pickerUI.modelPickerScope = composerScopeOrchestration
+	pv := h.a.chatCtrl().State.EnsurePaneView(blockID)
+	pv.PickerUI.ModelPickerOpen = true
+	pv.PickerUI.ModelListOpen = true
+	pv.PickerUI.ModelPickerScope = chat.ComposerScopeOrchestration
 	h.a.invalidateAllWindows()
 }
 func (h *orchestratorHost) EnsureSwarmBoardSplitOpen(chatBlockID, sessionID string) string {
 	return h.a.ensureSwarmBoardSplitOpen(chatBlockID, sessionID)
 }
 func (h *orchestratorHost) TriggerSwarmSetMode(sessionID, mode string) {
-	h.a.triggerSwarmSetMode(sessionID, mode)
+	h.a.chatCtrl().TriggerSwarmSetMode(sessionID, mode)
 }
-func (h *orchestratorHost) TriggerSwarmStop(sessionID string) { h.a.triggerSwarmStop(sessionID) }
+func (h *orchestratorHost) TriggerSwarmStop(sessionID string) { h.a.chatCtrl().TriggerSwarmStop(sessionID) }
 func (h *orchestratorHost) TriggerSwarmPost(sessionID, text string) {
-	h.a.triggerSwarmPost(sessionID, text)
+	h.a.chatCtrl().TriggerSwarmPost(sessionID, text)
 }
 func (h *orchestratorHost) TriggerSwarmMemberKill(sessionID, name string) {
-	h.a.triggerSwarmMemberKill(sessionID, name)
+	h.a.chatCtrl().TriggerSwarmMemberKill(sessionID, name)
 }
 func (h *orchestratorHost) TriggerSwarmMemberModel(sessionID, name, profileID string) {
-	h.a.triggerSwarmMemberModel(sessionID, name, profileID)
+	h.a.chatCtrl().TriggerSwarmMemberModel(sessionID, name, profileID)
 }
 func (h *orchestratorHost) SwarmBoardJumpToSeq(sessionID string, seq int64) {
-	h.a.swarmBoardJumpToSeq(sessionID, seq)
+	h.a.chatCtrl().SwarmBoardJumpToSeq(sessionID, seq)
 }
 func (h *orchestratorHost) RequestSwarmBoardDeltaOnce(sessionID, swarmID string, afterSeq int64) {
-	h.a.requestSwarmBoardDeltaOnce(sessionID, swarmID, afterSeq)
+	h.a.chatCtrl().RequestSwarmBoardDeltaOnce(sessionID, swarmID, afterSeq)
 }
 func (h *orchestratorHost) StartSwarm(blockID, sessionID, goal, mode string) {
-	if h.a.hasAttachedServerForSession(sessionID) {
-		h.a.agentSwarmStart(sessionID, goal, mode, func(_ AgentSwarmStartResult, err error) {
+	if h.a.chatCtrl().HasAttachedServerForSession(sessionID) {
+		h.a.chatCtrl().AgentSwarmStart(sessionID, goal, mode, func(_ chat.AgentSwarmStartResult, err error) {
 			if err == nil {
 				h.a.ensureSwarmBoardSplitOpen(blockID, sessionID)
 			}
 		})
 		return
 	}
-	h.a.applyAgentSwarmBoardDelta(sessionID, agentproto.SwarmBoardDelta{
+	h.a.chatCtrl().ApplyAgentSwarmBoardDelta(sessionID, agentproto.SwarmBoardDelta{
 		SwarmID: "swarm-" + sessionID,
 		Plan:    &agentproto.SwarmPlan{Goal: goal, Mode: mode},
 	})

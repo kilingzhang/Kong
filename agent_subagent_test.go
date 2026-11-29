@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"fmt"
 	"kong/internal/agentproto"
 	"math"
@@ -99,12 +100,12 @@ func seedSubagentUIApp(t *testing.T, motion int, language string) (*agentTestHar
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
-	sv := a.agent.ensureSessionView(parent.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(parent.ID)
 	sv.Hydration.Hydrated = true
 	sv.Status = "idle"
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u1", TurnID: "turn-1", Kind: "user", Completed: true, Status: "completed", SentAtMs: now - 15000, Text: "Review shared markup entry and check layout."},
 		{
 			ID: "subagent:th-alpha", TurnID: "turn-1", Kind: "subagent", Completed: true, Status: agentproto.SubagentStatusCompleted,
@@ -151,10 +152,10 @@ func seedSubagentUIApp(t *testing.T, motion int, language string) (*agentTestHar
 	}
 	sv.ContentSeq++
 
-	subAlphaView := a.agent.ensureSessionView(subAlpha.ID)
+	subAlphaView := a.chatCtrl().State.EnsureSessionView(subAlpha.ID)
 	subAlphaView.Hydration.Hydrated = true
 	subAlphaView.Status = "idle"
-	subAlphaView.Items = []*agentRenderItem{
+	subAlphaView.Items = []*chat.AgentRenderItem{
 		{ID: "sa-u1", TurnID: "t-sa", Kind: "user", Completed: true, Status: "completed", Text: "Inspect shared markup entry points"},
 		{ID: "sa-cmd1", TurnID: "t-sa", Kind: "command", Completed: true, Status: "completed", DurationMs: 450, Command: "grep -rn renderCodexChat .", Output: "codex_ui.go:2280"},
 		{ID: "sa-a1", TurnID: "t-sa", Kind: "assistant", Completed: true, Status: "completed", Text: "Audited markdown entry points and updated card styling in codex_ui.go."},
@@ -180,7 +181,7 @@ func TestAgentSubagentFilteringCompanionSplitAndApprovalBadge(t *testing.T) {
 			t.Fatalf("hidden child session leaked into sidebar bucket: %+v", s)
 		}
 	}
-	matches := a.agentMatchingSessions("shared")
+	matches := a.chatCtrl().AgentMatchingSessions("shared")
 	for _, s := range matches {
 		if s.IsHiddenChild() {
 			t.Fatalf("hidden child session leaked into search/palette matches: %+v", s)
@@ -199,14 +200,14 @@ func TestAgentSubagentFilteringCompanionSplitAndApprovalBadge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	if gotRoot := a.companion().RootCompanionParentID(grandChild.ID); gotRoot != parent.ID {
 		t.Fatalf("expected root companion parent %q, got %q", parent.ID, gotRoot)
 	}
 
 	tt := testpreview.NewTester(t, a.view, 1440, 820)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
-	a.bindActivePaneToSession(parent.ID)
+	a.chatCtrl().BindActivePaneToSession(parent.ID)
 	tt.Frame()
 	tt.Frame()
 
@@ -266,7 +267,7 @@ func TestAgentSubagentFilteringCompanionSplitAndApprovalBadge(t *testing.T) {
 
 	// Closing a subagent tab removes it from SideChatTabs without triggering sideChatDeleteConfirm.
 	a.companion().CloseCompanionTab(compBlk.ID, grandChild.ID)
-	if a.agent.mediaModals.sideChatDeleteConfirm.Open {
+	if a.chatCtrl().State.MediaModals.SideChatDeleteConfirm.Open {
 		t.Fatal("closing a subagent tab must never open side-chat delete confirmation")
 	}
 	if compBlk.SessionID != subAlpha.ID || len(compBlk.SideChatTabs) != 1 {
@@ -274,7 +275,7 @@ func TestAgentSubagentFilteringCompanionSplitAndApprovalBadge(t *testing.T) {
 	}
 
 	// Bubbled pending approval attribution badge renders on parent and opens target subagent on click.
-	psv := a.agent.ensureSessionView(parent.ID)
+	psv := a.chatCtrl().State.EnsureSessionView(parent.ID)
 	psv.PendingRequests = []agentproto.PendingRequest{{
 		ID:                "req-sub-1",
 		Kind:              agentproto.PendingRequestCommandExecution,
@@ -322,8 +323,8 @@ func TestAgentSubagentCompanionScrollAndZeroIdleTimers(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			a.applyAgentIndex(snap)
-			psv := a.agent.ensureSessionView(parent.ID)
+			a.chatCtrl().ApplyAgentIndex(snap)
+			psv := a.chatCtrl().State.EnsureSessionView(parent.ID)
 			for _, it := range psv.Items {
 				if it.ID == "subagent:th-beta" {
 					it.Status = agentproto.SubagentStatusCompleted
@@ -333,14 +334,14 @@ func TestAgentSubagentCompanionScrollAndZeroIdleTimers(t *testing.T) {
 			psv.ContentSeq++
 
 			// Seed long child subagent transcript to exercise TrackScroll 3 inputs.
-			ssv := a.agent.ensureSessionView(subAlpha.ID)
+			ssv := a.chatCtrl().State.EnsureSessionView(subAlpha.ID)
 			baseMs := time.Now().Add(-time.Minute).UnixMilli()
-			var longItems []*agentRenderItem
+			var longItems []*chat.AgentRenderItem
 			for i := range 22 {
 				tid := fmt.Sprintf("sa-turn-%02d", i)
 				longItems = append(longItems,
-					&agentRenderItem{ID: fmt.Sprintf("sau-%02d", i), TurnID: tid, Kind: "command", Completed: true, Status: "completed", DurationMs: 200, Command: fmt.Sprintf("grep -n step_%02d codex_ui.go", i), Output: strings.Repeat("match line\n", 10)},
-					&agentRenderItem{ID: fmt.Sprintf("saa-%02d", i), TurnID: tid, Kind: "assistant", Completed: true, Status: "completed", SentAtMs: baseMs + int64(i)*1000, Text: fmt.Sprintf("Step %02d analysis complete across companion view.", i)},
+					&chat.AgentRenderItem{ID: fmt.Sprintf("sau-%02d", i), TurnID: tid, Kind: "command", Completed: true, Status: "completed", DurationMs: 200, Command: fmt.Sprintf("grep -n step_%02d codex_ui.go", i), Output: strings.Repeat("match line\n", 10)},
+					&chat.AgentRenderItem{ID: fmt.Sprintf("saa-%02d", i), TurnID: tid, Kind: "assistant", Completed: true, Status: "completed", SentAtMs: baseMs + int64(i)*1000, Text: fmt.Sprintf("Step %02d analysis complete across companion view.", i)},
 				)
 			}
 			ssv.Items = longItems
@@ -351,7 +352,7 @@ func TestAgentSubagentCompanionScrollAndZeroIdleTimers(t *testing.T) {
 
 			tt := testpreview.NewTester(t, a.view, 1380, 780)
 			tt.SetPreferences(ui.Preferences{ReduceMotion: reduce, TextScale: 1})
-			a.bindActivePaneToSession(parent.ID)
+			a.chatCtrl().BindActivePaneToSession(parent.ID)
 			tt.Frame()
 			parentBlockID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 			compID := a.companion().OpenSubagentPane(subAlpha.ID, parentBlockID)
@@ -367,29 +368,29 @@ func TestAgentSubagentCompanionScrollAndZeroIdleTimers(t *testing.T) {
 				t.Fatalf("%s: expected 0 pending timers/frames when all subagents are settled", motionName)
 			}
 
-			pv := a.agent.ensurePaneView(compID)
-			if !pv.creating.pinnedBottom || pv.scroll.MaxY < 600 {
-				t.Fatalf("%s: expected tall pinned subagent pane, pinned=%v maxY=%v", motionName, pv.creating.pinnedBottom, pv.scroll.MaxY)
+			pv := a.chatCtrl().State.EnsurePaneView(compID)
+			if !pv.Creating.PinnedBottom || pv.Scroll.MaxY < 600 {
+				t.Fatalf("%s: expected tall pinned subagent pane, pinned=%v maxY=%v", motionName, pv.Creating.PinnedBottom, pv.Scroll.MaxY)
 			}
-			vp := pv.mdLayout.chatViewportBounds
+			vp := pv.MdLayout.ChatViewportBounds
 			cx, cy := vp.X+vp.W*0.5, vp.Y+vp.H*0.45
 
 			// 1. Mouse wheel up unpins cleanly, wheel down re-pins.
 			tt.Move(cx, cy)
 			tt.Wheel(cx, cy, 0, -140)
 			tt.Advance(220 * time.Millisecond)
-			if pv.creating.pinnedBottom {
+			if pv.Creating.PinnedBottom {
 				t.Fatalf("%s: wheel up did not unpin subagent pane", motionName)
 			}
-			savedY := pv.scroll.Y
+			savedY := pv.Scroll.Y
 			ssv.ContentSeq++
 			tt.Frame()
-			if math.Abs(float64(pv.scroll.Y-savedY)) > 1 {
-				t.Fatalf("%s: unpinned subagent pane snapped from %v to %v", motionName, savedY, pv.scroll.Y)
+			if math.Abs(float64(pv.Scroll.Y-savedY)) > 1 {
+				t.Fatalf("%s: unpinned subagent pane snapped from %v to %v", motionName, savedY, pv.Scroll.Y)
 			}
 			tt.Wheel(cx, cy, 0, 500)
 			tt.Advance(250 * time.Millisecond)
-			if !pv.creating.pinnedBottom {
+			if !pv.Creating.PinnedBottom {
 				t.Fatalf("%s: wheel down did not re-pin subagent pane", motionName)
 			}
 
@@ -401,14 +402,14 @@ func TestAgentSubagentCompanionScrollAndZeroIdleTimers(t *testing.T) {
 			tt.ScrollPhase(cx, cy, 0, 0, ui.ScrollPhaseEnded, ui.ScrollPhaseNone)
 			tt.ScrollPhase(cx, cy, 0, 0, ui.ScrollPhaseNone, ui.ScrollPhaseEnded)
 			tt.Frame()
-			if pv.creating.pinnedBottom {
+			if pv.Creating.PinnedBottom {
 				t.Fatalf("%s: trackpad swipe up did not unpin subagent pane", motionName)
 			}
 			tt.ScrollPhase(cx, cy, 0, 260, ui.ScrollPhaseBegan, ui.ScrollPhaseNone)
 			tt.ScrollPhase(cx, cy, 0, 0, ui.ScrollPhaseEnded, ui.ScrollPhaseNone)
 			tt.ScrollPhase(cx, cy, 0, 0, ui.ScrollPhaseNone, ui.ScrollPhaseEnded)
 			tt.Frame()
-			if !pv.creating.pinnedBottom {
+			if !pv.Creating.PinnedBottom {
 				t.Fatalf("%s: trackpad swipe down did not re-pin subagent pane", motionName)
 			}
 
@@ -423,8 +424,8 @@ func TestAgentSubagentCompanionScrollAndZeroIdleTimers(t *testing.T) {
 			tt.Frame()
 			tt.Release(barX, thumbY-110)
 			tt.Frame()
-			if pv.creating.pinnedBottom || pv.scroll.Y >= pv.scroll.MaxY-40 {
-				t.Fatalf("%s: scrollbar drag up did not unpin subagent pane: Y=%v MaxY=%v", motionName, pv.scroll.Y, pv.scroll.MaxY)
+			if pv.Creating.PinnedBottom || pv.Scroll.Y >= pv.Scroll.MaxY-40 {
+				t.Fatalf("%s: scrollbar drag up did not unpin subagent pane: Y=%v MaxY=%v", motionName, pv.Scroll.Y, pv.Scroll.MaxY)
 			}
 		})
 	}
@@ -435,7 +436,7 @@ func TestRenderAgentSubagentSnapshots(t *testing.T) {
 	_, a, _, parent, subAlpha, _, _, sideChat := seedSubagentUIApp(t, int(kit.MotionOff), "en")
 	tt := testpreview.NewTester(t, a.view, 1440, 820)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
-	a.bindActivePaneToSession(parent.ID)
+	a.chatCtrl().BindActivePaneToSession(parent.ID)
 	tt.Frame()
 	tt.Frame()
 
@@ -507,9 +508,9 @@ func TestSubagentCompanionPaneFollowsParentSessionSwitch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
-	a.bindActivePaneToSession(parentA.ID)
+	a.chatCtrl().BindActivePaneToSession(parentA.ID)
 	tt.Frame()
 	wl := a.wsCtrl().EnsureLayout()
 	win := wl.ActiveWindow()
@@ -537,13 +538,13 @@ func TestSubagentCompanionPaneFollowsParentSessionSwitch(t *testing.T) {
 	if split == nil || split.Direction != "horizontal" || split.First.BlockID != parentBlock.ID || split.Second.BlockID != compBlockID || split.Percent != 62 {
 		t.Fatalf("expected 62:38 right companion split, got %+v", split)
 	}
-	compPane := a.agent.ensurePaneView(compBlockID)
-	compPane.creating.pinnedBottom = false
-	compPane.scroll.Y = 42
+	compPane := a.chatCtrl().State.EnsurePaneView(compBlockID)
+	compPane.Creating.PinnedBottom = false
+	compPane.Scroll.Y = 42
 
 	// Switch to Session Beta even while focus is inside the right companion pane.
 	win.FocusedBlockID = compBlockID
-	a.bindActivePaneToSession(parentB.ID)
+	a.chatCtrl().BindActivePaneToSession(parentB.ID)
 	tt.Frame()
 
 	key := kit.SessionPaneOwnerKey(parentA.ID, "", "")
@@ -559,14 +560,14 @@ func TestSubagentCompanionPaneFollowsParentSessionSwitch(t *testing.T) {
 	}
 
 	// Switching to a draft (New chat) must keep Session Beta clean and keep parentA's split parked.
-	a.switchChatBlockToDraft(parentBlock, proj.ID)
+	a.chatCtrl().SwitchChatBlockToDraft(parentBlock, proj.ID)
 	tt.Frame()
 	if parentBlock.SessionID != "" || wl.Blocks[compBlockID] != nil || a.wsCtrl().SessionLayouts[key] == nil {
 		t.Fatalf("switching to draft lost or leaked parked companion split: session=%q compLive=%v parked=%v", parentBlock.SessionID, wl.Blocks[compBlockID] != nil, a.wsCtrl().SessionLayouts[key] != nil)
 	}
 
 	// Switching back to parentA restores the exact 62:38 right companion split and SideChatTabs.
-	a.bindActivePaneToSession(parentA.ID)
+	a.chatCtrl().BindActivePaneToSession(parentA.ID)
 	tt.Frame()
 	restored := wl.Blocks[compBlockID]
 	if parentBlock.SessionID != parentA.ID || restored == nil || restored.SessionID != grandChild.ID || len(restored.SideChatTabs) != 2 {
@@ -579,17 +580,17 @@ func TestSubagentCompanionPaneFollowsParentSessionSwitch(t *testing.T) {
 	}
 
 	// Switching away and removing companion sessions from index prunes parked companion layout.
-	a.bindActivePaneToSession(parentB.ID)
+	a.chatCtrl().BindActivePaneToSession(parentB.ID)
 	tt.Frame()
-	a.applyAgentIndex(agentproto.IndexSnapshot{
+	a.chatCtrl().ApplyAgentIndex(agentproto.IndexSnapshot{
 		Projects: []agentproto.Project{proj},
 		Sessions: []agentproto.Session{parentA, parentB, peer, subBeta, subGamma},
 	})
-	a.pruneStaleBlockSessions()
+	a.chatCtrl().PruneStaleBlockSessions()
 	if a.wsCtrl().SessionLayouts[key] != nil {
 		t.Fatalf("removing parked subagent and side chat left sessionLayouts entry intact: %+v", a.wsCtrl().SessionLayouts[key])
 	}
-	a.bindActivePaneToSession(parentA.ID)
+	a.chatCtrl().BindActivePaneToSession(parentA.ID)
 	tt.Frame()
 	if wl.Blocks[compBlockID] != nil {
 		t.Fatal("switching back restored deleted companion pane")
@@ -655,11 +656,11 @@ func TestCompanionPaneHeaderAlignmentAndTruncation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			a.applyAgentIndex(snap)
+			a.chatCtrl().ApplyAgentIndex(snap)
 
-			psv := a.agent.ensureSessionView(parent.ID)
+			psv := a.chatCtrl().State.EnsureSessionView(parent.ID)
 			psv.Hydration.Hydrated = true
-			psv.Items = []*agentRenderItem{
+			psv.Items = []*chat.AgentRenderItem{
 				{ID: "u1", TurnID: "turn-1", Kind: "user", Completed: true, Status: "completed", Text: "随便派个子代理我看看"},
 				{
 					ID: "subagent:th-probe", TurnID: "turn-1", Kind: "subagent", Completed: true, Status: agentproto.SubagentStatusCompleted,
@@ -676,9 +677,9 @@ func TestCompanionPaneHeaderAlignmentAndTruncation(t *testing.T) {
 			}
 			psv.ContentSeq++
 
-			ssv := a.agent.ensureSessionView(subProbe.ID)
+			ssv := a.chatCtrl().State.EnsureSessionView(subProbe.ID)
 			ssv.Hydration.Hydrated = true
-			ssv.Items = []*agentRenderItem{
+			ssv.Items = []*chat.AgentRenderItem{
 				{ID: "sa-a1", TurnID: "t-sa", Kind: "assistant", Completed: true, Status: "completed", Text: "go vet ./... exited with 0"},
 			}
 			for _, it := range ssv.Items {
@@ -691,7 +692,7 @@ func TestCompanionPaneHeaderAlignmentAndTruncation(t *testing.T) {
 			tt.SetVibrancy(cfg.material == 0)
 			tt.SetPreferences(ui.Preferences{NoHover: true, ReduceMotion: true, TextScale: 1})
 			tt.SetTitleBar(ui.TitleBar{Height: 38, Left: 74, Bottom: 38})
-			a.bindActivePaneToSession(parent.ID)
+			a.chatCtrl().BindActivePaneToSession(parent.ID)
 			tt.Frame()
 
 			wl := a.wsCtrl().EnsureLayout()
@@ -911,16 +912,16 @@ func TestSubagentV2InputRenderedInCompanionPaneAndTooltip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := testpreview.NewTester(t, a.view, 1360, 840)
-	a.bindActivePaneToSession(parent.ID)
+	a.chatCtrl().BindActivePaneToSession(parent.ID)
 	tt.Frame()
 
 	// Verify active subagent row shows its prompt preview before progress/result arrives.
-	psv := a.agent.ensureSessionView(parent.ID)
+	psv := a.chatCtrl().State.EnsureSessionView(parent.ID)
 	psv.Hydration.Hydrated = true
-	psv.Items = []*agentRenderItem{{
+	psv.Items = []*chat.AgentRenderItem{{
 		ID: "subagent:th-active-ui", TurnID: "turn-p-1", Kind: "subagent", Status: agentproto.SubagentStatusRunning,
 		Subagents: []agentproto.SubagentStateMeta{{
 			SubagentID: "codex:th-active-ui", SessionID: subActive.ID, ThreadID: "th-active-ui",
@@ -946,7 +947,7 @@ func TestSubagentV2InputRenderedInCompanionPaneAndTooltip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("HydrateSession V2 subagent: %v", err)
 	}
-	a.applyAgentHydrateResult(hyd)
+	a.chatCtrl().ApplyAgentHydrateResult(hyd)
 	tt.Frame()
 	tt.Frame()
 
@@ -972,13 +973,13 @@ func TestSubagentV2InputRenderedInCompanionPaneAndTooltip(t *testing.T) {
 	}
 
 	// Verify out-of-order live followup turn item insertion puts user input above commentary/assistant.
-	ssv := a.agent.ensureSessionView(subProbe.ID)
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	ssv := a.chatCtrl().State.EnsureSessionView(subProbe.ID)
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type: "item_completed", SessionID: subProbe.ID, ThreadID: subProbe.ActiveNativeThreadID(), TurnID: "turn-child-2",
 		ItemID: "msg-live-2", Status: "completed",
 		Item: &agentproto.TurnItem{ID: "msg-live-2", Kind: "assistant", Text: "Followup done."},
 	})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type: "item_completed", SessionID: subProbe.ID, ThreadID: subProbe.ActiveNativeThreadID(), TurnID: "turn-child-2",
 		ItemID: "amsg-live-2", Status: "completed", Text: "Check tests too.",
 		Item: &agentproto.TurnItem{ID: "amsg-live-2", Kind: "user", Text: "Check tests too.", StartedAtMs: now},
@@ -1040,16 +1041,16 @@ func TestAgentTimelineTraceAndSubagentCardSpacing(t *testing.T) {
 			},
 		},
 	)
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := testpreview.NewTester(t, a.view, 1360, 840)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	tt.Frame()
 
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u-1", TurnID: "turn-1", Kind: "user", Text: "Run workers", StartedAtMs: now - 12000},
 		{ID: "cmd-1", TurnID: "turn-1", Kind: "command", Command: "echo step1", Status: "completed", Completed: true, StartedAtMs: now - 11000, CompletedAtMs: now - 10000},
 		{
@@ -1137,7 +1138,7 @@ func TestAgentTimelineTraceAndSubagentCardSpacing(t *testing.T) {
 	sv.Items[3].Status = "completed"
 	sv.Items[3].Completed = true
 	sv.Items[3].CompletedAtMs = now - 4000
-	sv.Items = append(sv.Items, &agentRenderItem{
+	sv.Items = append(sv.Items, &chat.AgentRenderItem{
 		ID: "a-1", TurnID: "turn-1", Kind: "assistant", Phase: "final_answer",
 		Text: "Done auditing workers.", Completed: true, StartedAtMs: now - 3000, CompletedAtMs: now - 2000,
 	})

@@ -3,6 +3,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"image/png"
 	"kong/internal/agentproto"
 	"os"
@@ -35,25 +36,25 @@ func TestResponsiveRenderArtifact(t *testing.T) {
 		proj := agentproto.Project{ID: "orbitkit", Name: "OrbitKit", RootPath: t.TempDir()}
 		sess := agentproto.Session{ID: "orbit-thread", ProjectID: proj.ID, Title: "Scheduler retries", Status: "idle"}
 		sess.SetActiveNativeThreadID("preview-thread")
-		a.applyAgentIndex(agentproto.IndexSnapshot{Projects: []agentproto.Project{proj}, Sessions: []agentproto.Session{
+		a.chatCtrl().ApplyAgentIndex(agentproto.IndexSnapshot{Projects: []agentproto.Project{proj}, Sessions: []agentproto.Session{
 			sess,
 			{ID: "orbit-followup", ProjectID: proj.ID, Title: "Worker health checks", Status: "idle"},
 			{ID: "orbit-docs", ProjectID: proj.ID, Title: "Document the event stream", Status: "idle"},
 		}})
 		workspace := a.wsCtrl().EnsureLayout()
 		block := workspace.Blocks[workspace.ActiveWindow().FocusedBlockID]
-		a.switchBlockSession(block, sess.ID)
-		sv := a.agent.ensureSessionView(sess.ID)
+		a.chatCtrl().SwitchBlockSession(block, sess.ID)
+		sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 		sv.Hydration.Hydrated = true
 		now := time.Now()
-		sv.Items = []*agentRenderItem{
+		sv.Items = []*chat.AgentRenderItem{
 			{ID: "user-1", TurnID: "turn-1", Kind: "user", Text: "Can you make scheduler retries easier to debug?", Completed: true, SentAtMs: now.Add(-time.Minute).UnixMilli()},
 			{ID: "thought-1", TurnID: "turn-1", Kind: "thought", ThoughtSummary: "Inspecting the retry workflow", ThoughtText: "Check the retry deadline, worker status and log context.", Completed: true},
 			{ID: "command-1", TurnID: "turn-1", Kind: "command", Command: "go test ./scheduler -run TestRetryDeadline", Output: "ok   orbitkit/scheduler", DurationMs: 915, Status: "completed", Completed: true},
 			{ID: "reply-1", TurnID: "turn-1", Kind: "assistant", Status: "completed", Completed: true, Text: "Retries now report their attempt number and the next scheduled time. The worker keeps the original job ID in every log entry.\n\n- Transient failures include the retry delay.\n- Permanent failures record the final attempt.\n\nThe scheduler tests passed."},
 		}
 		sv.ContentSeq++
-		a.agent.ensurePaneView(block.ID).draft = "Add a test for the last retry attempt."
+		a.chatCtrl().State.EnsurePaneView(block.ID).Draft = "Add a test for the last retry attempt."
 		prefs := ui.Preferences{ReduceMotion: true}
 		if size.coarse {
 			prefs.Pointer, prefs.NoHover = ui.PointerCoarse, true

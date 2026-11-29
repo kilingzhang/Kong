@@ -637,10 +637,10 @@ func TestSettingsDisclosureHoverBoundsAndToolsAlignment(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "zh-Hans"
 	a.prefs.Interface.Scheme = 1
-	a.agent.kongCLILoaded = true
-	a.agent.kongCLI.Supported = true
-	a.agent.kongCLI.InstalledPath = "/Users/dev/.local/bin/kong"
-	a.agent.kongCLI.OnPath = true
+	a.chatCtrl().State.KongCLILoaded = true
+	a.chatCtrl().State.KongCLI.Supported = true
+	a.chatCtrl().State.KongCLI.InstalledPath = "/Users/dev/.local/bin/kong"
+	a.chatCtrl().State.KongCLI.OnPath = true
 	tx := locales.In("zh-Hans")
 
 	tt := testpreview.NewTester(t, a.settingsView, 1180, 620)

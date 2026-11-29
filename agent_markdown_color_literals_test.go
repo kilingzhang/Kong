@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"os"
 	"strings"
 	"testing"
@@ -32,7 +33,7 @@ func TestAgentMarkdownColorLiterals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	md := "要不要顺手把侧栏所有引擎的品牌色补齐？`codex` 你更偏好哪种颜色：\n\n" +
 		"1. **OpenAI 翡翠绿**（`#10a37f` — 和 Antigravity 蓝、Claude 橙区分度最高）\n" +
@@ -44,9 +45,9 @@ func TestAgentMarkdownColorLiterals(t *testing.T) {
 		"```mermaid\nflowchart LR\n  User[用户输入] --> Kong[Kong Markdown]\n  Kong --> Color[色卡与语义渲染]\n```\n"
 
 	now := time.Now()
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "a-1", TurnID: "t-1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", Text: md},
 	}
 	sv.Disclosures.TurnCompletedAtMs["t-1"] = now.UnixMilli()
@@ -55,21 +56,21 @@ func TestAgentMarkdownColorLiterals(t *testing.T) {
 	tt := ui.NewTesterWith(a.view, 900, 760, ui.TesterOptions{Dark: true, Preferences: ui.Preferences{ReduceMotion: true}})
 	tt.SetScale(2)
 	tt.SetVibrancy(false)
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	tt.Frame()
-	pv := a.agent.ensurePaneView(a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID)
-	pv.creating.pinnedBottom = false
-	pv.scroll.Y = 0
+	pv := a.chatCtrl().State.EnsurePaneView(a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID)
+	pv.Creating.PinnedBottom = false
+	pv.Scroll.Y = 0
 	tt.Frame()
 	tt.Frame()
 
-	if pv.mdLayout.mdOptsDark == nil || !pv.mdLayout.mdOptsDark.ColorLiterals || !pv.mdLayout.mdOptsDark.RichTokens {
+	if pv.MdLayout.MdOptsDark == nil || !pv.MdLayout.MdOptsDark.ColorLiterals || !pv.MdLayout.MdOptsDark.RichTokens {
 		t.Fatal("expected dark markdown options to enable ColorLiterals and RichTokens")
 	}
-	if pv.mdLayout.mdOptsDark.OnTokenClick == nil || pv.mdLayout.mdOptsDark.TokenPreview == nil || pv.mdLayout.mdOptsDark.TokenMenu == nil {
+	if pv.MdLayout.MdOptsDark.OnTokenClick == nil || pv.MdLayout.MdOptsDark.TokenPreview == nil || pv.MdLayout.MdOptsDark.TokenMenu == nil {
 		t.Fatal("expected interactive token callbacks wired on dark markdown options")
 	}
-	if pv.mdLayout.mdOptsDark.Code == nil || pv.mdLayout.mdOptsDark.Code["mermaid"] == nil {
+	if pv.MdLayout.MdOptsDark.Code == nil || pv.MdLayout.MdOptsDark.Code["mermaid"] == nil {
 		t.Fatal("expected mermaid code block renderer wired in chat markdown options")
 	}
 
@@ -95,7 +96,7 @@ func TestAgentMarkdownColorLiterals(t *testing.T) {
 		tt.SetDark(false)
 		tt.Frame()
 		tt.Frame()
-		if pv.mdLayout.mdOptsLight == nil || !pv.mdLayout.mdOptsLight.ColorLiterals || !pv.mdLayout.mdOptsLight.RichTokens {
+		if pv.MdLayout.MdOptsLight == nil || !pv.MdLayout.MdOptsLight.ColorLiterals || !pv.MdLayout.MdOptsLight.RichTokens {
 			t.Fatal("expected light markdown options to enable ColorLiterals and RichTokens")
 		}
 		writeRender(t, dir, "markdown_rich_tokens_light.png", tt)

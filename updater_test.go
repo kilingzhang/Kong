@@ -333,10 +333,10 @@ func TestUpdaterStateMachineAndIdleRelaunch(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		a.applyAgentIndex(snap)
+		a.chatCtrl().ApplyAgentIndex(snap)
 
 		// Mark session running via real event path.
-		a.applyAgentSessionEvent(agentproto.SessionEvent{
+		a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 			SessionID: sess.ID,
 			Type:      "turn_started",
 			TurnID:    "turn-1",
@@ -364,7 +364,7 @@ func TestUpdaterStateMachineAndIdleRelaunch(t *testing.T) {
 		}
 
 		// Completing the active turn triggers maybeApplyUpdateWhenIdle() automatically.
-		a.applyAgentSessionEvent(agentproto.SessionEvent{
+		a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 			SessionID: sess.ID,
 			Type:      "turn_completed",
 			TurnID:    "turn-1",

@@ -1,13 +1,14 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/ui/kit"
 )
 
 // codexToolStepIcon picks the semantic step icon and calm tone shown beside the
 // disclosure chevron in the trace rail.
-func agentToolStepIcon(item *agentRenderItem, p kit.Palette, tones agentTones, active, running, failed, declined bool) (kit.IconRef, ui.Color) {
+func agentToolStepIcon(item *chat.AgentRenderItem, p kit.Palette, tones agentTones, active, running, failed, declined bool) (kit.IconRef, ui.Color) {
 	var ic kit.IconRef
 	switch item.Kind {
 	case "command":

@@ -3,6 +3,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"context"
 	"kong/internal/client/prefs"
 	"slices"
@@ -95,7 +96,7 @@ func TestFakeSDKPureUIChronologicalThoughtAndSingleToolInterleaving(t *testing.T
 	tt.Frame()
 
 	tx := h.app.msg()
-	workedLabel := tx.AgentWorkedFor(formatAgentWorkDuration(5000))
+	workedLabel := tx.AgentWorkedFor(chat.FormatAgentWorkDuration(5000))
 	if !tt.HasText(workedLabel) {
 		t.Fatalf("expected collapsed turn summary %q before expanding work trace, texts=%v", workedLabel, tt.Texts())
 	}
@@ -104,9 +105,9 @@ func TestFakeSDKPureUIChronologicalThoughtAndSingleToolInterleaving(t *testing.T
 	tt.Frame()
 
 	rUser, okUser := tt.Find("Check timeline order")
-	rTh1, okTh1 := tt.Find(tx.AgentThoughtFor(formatAgentWorkDuration(2000)))
+	rTh1, okTh1 := tt.Find(tx.AgentThoughtFor(chat.FormatAgentWorkDuration(2000)))
 	rCmd, okCmd := tt.Find("Ran go test ./ui")
-	rTh2, okTh2 := tt.Find(tx.AgentThoughtFor(formatAgentWorkDuration(3000)))
+	rTh2, okTh2 := tt.Find(tx.AgentThoughtFor(chat.FormatAgentWorkDuration(3000)))
 	rAsst, okAsst := tt.Find("Implemented chronological timeline cleanly.")
 	if !okUser || !okTh1 || !okCmd || !okTh2 || !okAsst {
 		t.Fatalf("missing expected chronological items in UI (user=%v th1=%v cmd=%v th2=%v asst=%v), texts=%v",
@@ -127,7 +128,7 @@ func TestFakeSDKPureUIChronologicalThoughtAndSingleToolInterleaving(t *testing.T
 	}
 
 	// Expanding Thought 1 leaves Thought 2 collapsed.
-	click(t, tt, tx.AgentThoughtFor(formatAgentWorkDuration(2000)))
+	click(t, tt, tx.AgentThoughtFor(chat.FormatAgentWorkDuration(2000)))
 	tt.Advance(250 * time.Millisecond)
 	tt.Frame()
 	joinedAfter1 := joinedTexts(tt.Texts())
@@ -136,7 +137,7 @@ func TestFakeSDKPureUIChronologicalThoughtAndSingleToolInterleaving(t *testing.T
 	}
 
 	// Expanding Thought 2 reveals Thought 2 while Thought 1 stays open.
-	click(t, tt, tx.AgentThoughtFor(formatAgentWorkDuration(3000)))
+	click(t, tt, tx.AgentThoughtFor(chat.FormatAgentWorkDuration(3000)))
 	tt.Advance(250 * time.Millisecond)
 	tt.Frame()
 	joinedAfter2 := joinedTexts(tt.Texts())
@@ -145,7 +146,7 @@ func TestFakeSDKPureUIChronologicalThoughtAndSingleToolInterleaving(t *testing.T
 	}
 
 	// Collapsing Thought 1 leaves Thought 2 expanded.
-	click(t, tt, tx.AgentThoughtFor(formatAgentWorkDuration(2000)))
+	click(t, tt, tx.AgentThoughtFor(chat.FormatAgentWorkDuration(2000)))
 	tt.Advance(250 * time.Millisecond)
 	tt.Frame()
 	joinedAfterCollapse1 := joinedTexts(tt.Texts())
@@ -344,7 +345,7 @@ func TestFakeSDKTimelineThoughtQuestionAnswerOrder(t *testing.T) {
 	tt.Advance(400 * time.Millisecond)
 	tt.Frame()
 
-	thoughtNode, okTh := tt.Find(tx.AgentThoughtFor(formatAgentWorkDuration(1000)))
+	thoughtNode, okTh := tt.Find(tx.AgentThoughtFor(chat.FormatAgentWorkDuration(1000)))
 	cardNode, okCard := tt.Find("Choose preset to test:")
 	ansNode, okAns := tt.Find("Capability result applied.")
 	if !okTh || !okCard || !okAns {
@@ -380,11 +381,11 @@ func TestFakeSDKPureUICapabilityDrivenControls(t *testing.T) {
 	tx := h.app.msg()
 
 	// Seed one running background task so stop-task button gating reacts to capabilities.
-	sv := h.app.agent.ensureSessionView(sess.ID)
+	sv := h.app.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
 	sv.Status = "running"
 	sv.ActiveTurnID = "t-bg"
-	sv.Items = []*agentRenderItem{{
+	sv.Items = []*chat.AgentRenderItem{{
 		ID: "cmd-bg-1", TurnID: "t-bg", Kind: "command",
 		Command: "sleep 30", Status: "running", Background: true,
 	}}
@@ -399,15 +400,15 @@ func TestFakeSDKPureUICapabilityDrivenControls(t *testing.T) {
 	}
 
 	blkID := h.app.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-	pv := h.app.agent.ensurePaneView(blkID)
-	pv.pickerUI.modelPickerOpen = true
+	pv := h.app.chatCtrl().State.EnsurePaneView(blkID)
+	pv.PickerUI.ModelPickerOpen = true
 	tt.Frame()
 	for _, want := range []string{tx.ClaudeOption1MContext(), tx.ClaudeOptionThinking(), tx.ClaudeOptionUltracode(), tx.AgentFastMode()} {
 		if !tt.HasText(want) {
 			t.Fatalf("expected capability toggle %q on EngineFake with full capabilities, texts=%v", want, tt.Texts())
 		}
 	}
-	pv.pickerUI.modelPickerOpen = false
+	pv.PickerUI.ModelPickerOpen = false
 	tt.Frame()
 
 	rIn, _ := tt.Find(tx.AgentComposerPlaceholder())
@@ -449,9 +450,9 @@ func TestFakeSDKPureUICapabilityDrivenControls(t *testing.T) {
 		}
 	}
 
-	pv.draft = ""
-	pv.triggerUI.composerTriggerKind = ""
-	pv.pickerUI.modelPickerOpen = true
+	pv.Draft = ""
+	pv.TriggerUI.ComposerTriggerKind = ""
+	pv.PickerUI.ModelPickerOpen = true
 	tt.Frame()
 	for _, forbidden := range []string{tx.ClaudeOption1MContext(), tx.ClaudeOptionThinking(), tx.ClaudeOptionUltracode(), tx.AgentFastMode()} {
 		if tt.HasText(forbidden) {
@@ -512,7 +513,7 @@ func TestFakeSDKAgentServiceIntegrationSteerAndInterrupt(t *testing.T) {
 	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(svc)
 	if st, err := svc.ProviderStatus(context.Background(), agentproto.EngineFake, agentproto.ProviderStatusOptions{}); err == nil {
-		a.applyProviderStatusSnapshot(localServerID, st)
+		a.chatCtrl().ApplyProviderStatusSnapshot(localServerID, st)
 	}
 
 	proj, _, err := svc.AddProject("fake-svc-proj", t.TempDir())
@@ -528,11 +529,11 @@ func TestFakeSDKAgentServiceIntegrationSteerAndInterrupt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
 	tt.SetSize(1100, 780)
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	tt.Frame()
 
 	waitSvcEvent := func(wantType string) {
@@ -542,7 +543,7 @@ func TestFakeSDKAgentServiceIntegrationSteerAndInterrupt(t *testing.T) {
 		for {
 			select {
 			case ev := <-evCh:
-				a.applyAgentSessionEvent(ev)
+				a.chatCtrl().ApplyAgentSessionEvent(ev)
 				tt.Frame()
 				if ev.Type == wantType {
 					return

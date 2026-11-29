@@ -1,0 +1,317 @@
+package chat
+
+import (
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
+	"kong/internal/agentproto"
+	"kong/internal/citation"
+	"kong/internal/client/agentchat"
+	approvalsui "kong/internal/ui/chat/approvals"
+	worktreeui "kong/internal/ui/chat/worktree"
+	"kong/internal/ui/kit"
+	"kong/locales"
+	"slices"
+	"strings"
+	"time"
+)
+
+type paneScrollAnchorState struct {
+	LastMaxY                 float32
+	LastViewportH            float32
+	LastSessionID            string
+	LastContentSeq           uint64
+	LastDisclosureSeq        uint64
+	prependAnchor            bool
+	prependAnchorY           float32
+	prependAnchorMaxY        float32
+	HoldScrollFrames         int
+	DisclosureAnimating      bool
+	disclosureAnchorKey      string
+	disclosureAnchorTargetY  float32
+	disclosureAnchorCurrentY float32
+	disclosureAnchorObserved bool
+	disclosureAnchorFrames   int
+	LastRenderedScrollY      float32
+	ScrollMoving             bool
+	StreamRevealFrames       uint8
+}
+
+type paneCreatingSessionState struct {
+	CreatingSession     bool
+	CreatingProjectID   string
+	CreatingModel       string
+	CreatingEffort      string
+	CreatingSandbox     string
+	CreatingOptItem     *AgentRenderItem
+	CreatingSessionView *SessionView
+	pendingChipLabel    string
+	pendingChipError    bool
+	streamingActive     bool
+	PinnedBottom        bool
+}
+
+type paneComposerFocusState struct {
+	ComposerHandle     ui.Handle
+	ComposerFocusBind  bool
+	ComposerFocused    bool
+	ComposerExpanded   bool
+	touchFocusTracked  bool
+	touchFocusAnchorY  float32
+	composerPtrOver    bool
+	composerPtrX       float32
+	composerPtrY       float32
+	composerPtrMovedAt time.Time
+	composerPtrSettled bool
+}
+
+type PaneModelPickerState struct {
+	ModelPickerOpen           bool
+	ModelPickerOpenedAt       time.Time
+	ModelPickerQuery          string
+	modelPickerFavOnly        bool
+	ModelPickerScope          string
+	modelPickerStageChangedAt time.Time
+	modelPickerExpanded       bool
+	ModelListOpen             bool
+	FastMode                  bool
+	fastModeInited            bool
+	EngineOverride            string
+	ModelOverride             string
+	EffortOverride            string
+	SandboxOverride           string
+	ContextWindowOverride     string
+}
+
+type paneTriggerSearchState struct {
+	MicDenied            bool
+	MicDeniedMsg         string
+	ComposerTriggerKind  string // "", "@", "$", "/"
+	composerTriggerStart int
+	composerTriggerEnd   int
+	composerTriggerQuery string
+	composerTriggerIdx   int
+	composerTriggerShown string
+	fileHits             []agentproto.FuzzyFileHit
+	fileSearchLoading    bool
+	fileSearchSeq        uint64
+	PendingTextReplace   *AgentPendingReplace
+	ComposerSelStart     int
+	ComposerSelEnd       int
+	ComposerSelTracked   bool
+}
+
+type PaneReqDeckInputState struct {
+	ReqQuestionIdx      int
+	ReqActiveID         string
+	reqScopeSession     bool
+	ReqDraftAnswers     map[string][]string
+	ReqOtherSelected    map[string]bool
+	ReqOtherText        map[string]string
+	ReqMultiSelect      map[string]bool
+	reqSubmitting       bool
+	ContextPopoverOpen  bool
+	CreationPopoverOpen bool
+	ReviewPopoverOpen   bool
+	ReviewError         string
+	reviewOpenedAt      time.Time
+	reviewTargetKind    string
+	reviewBranch        string
+	reviewCommitSHA     string
+	reviewInstructions  string
+}
+
+func (d *PaneReqDeckInputState) ApprovalDraft() approvalsui.DraftState {
+	if d == nil {
+		return approvalsui.DraftState{}
+	}
+	return approvalsui.DraftState{
+		QuestionIdx:   &d.ReqQuestionIdx,
+		ActiveID:      &d.ReqActiveID,
+		ScopeSession:  &d.reqScopeSession,
+		DraftAnswers:  &d.ReqDraftAnswers,
+		OtherSelected: &d.ReqOtherSelected,
+		OtherText:     &d.ReqOtherText,
+		MultiSelect:   &d.ReqMultiSelect,
+		Submitting:    &d.reqSubmitting,
+	}
+}
+
+type agentDeckUIState struct {
+	Deck             approvalsui.DeckState
+	LastGroupBounds  ui.Rect
+	dockedCardBounds ui.Rect
+	BurstAt          time.Time
+}
+
+func GetAgentDeckUIState(a *Controller, blockID string, create bool) *agentDeckUIState {
+	if a == nil {
+		return nil
+	}
+	if a.State.approvalDecks == nil {
+		if !create {
+			return nil
+		}
+		a.State.approvalDecks = make(map[string]*agentDeckUIState)
+	}
+	st := a.State.approvalDecks[blockID]
+	if st == nil && create {
+		if a.Host.WorkspaceLayout() != nil {
+			for existingID := range a.State.approvalDecks {
+				if a.Host.WorkspaceLayout().Blocks[existingID] == nil {
+					delete(a.State.approvalDecks, existingID)
+				}
+			}
+		}
+		st = &agentDeckUIState{}
+		st.Deck.Init(&st.LastGroupBounds, &st.dockedCardBounds, &st.BurstAt)
+		a.State.approvalDecks[blockID] = st
+	}
+	return st
+}
+
+func markAnsweredInputItemSeen(seen map[string]bool, it *AgentRenderItem) {
+	if seen == nil || it == nil {
+		return
+	}
+	if it.AnsweredInput != nil && it.AnsweredInput.ID != "" {
+		seen[it.AnsweredInput.ID] = true
+	}
+	if trimmed := strings.TrimPrefix(it.ID, "answered-input:"); trimmed != "" && trimmed != it.ID {
+		seen[trimmed] = true
+	}
+}
+
+func AgentRecordAnsweredUserInput(sv *SessionView, req agentproto.PendingRequest, answers map[string][]string, now time.Time) {
+	if sv == nil {
+		return
+	}
+	turnID := kit.FirstNonEmptyString(req.TurnID, sv.ActiveTurnID)
+	qsCopy, masked := approvalsui.MaskAnsweredUserInput(req.Questions, answers)
+	if sv.Disclosures.AnsweredUserInputs == nil {
+		sv.Disclosures.AnsweredUserInputs = make(map[string]AgentAnsweredUserInput)
+	}
+	sv.Disclosures.AnsweredUserInputs[req.ID] = AgentAnsweredUserInput{
+		Questions: qsCopy,
+		Answers:   masked,
+		At:        now,
+		TurnID:    turnID,
+		ItemID:    req.ItemID,
+	}
+	if len(sv.Disclosures.AnsweredUserInputs) > 64 {
+		oldestID := ""
+		var oldest time.Time
+		for id, rec := range sv.Disclosures.AnsweredUserInputs {
+			if oldestID == "" || rec.At.Before(oldest) {
+				oldestID = id
+				oldest = rec.At
+			}
+		}
+		delete(sv.Disclosures.AnsweredUserInputs, oldestID)
+	}
+	if turnID != "" && len(qsCopy) > 0 {
+		if itemID := agentproto.AnsweredInputTurnItemID(req.ID); itemID != "" {
+			atMs := now.UnixMilli()
+			if now.IsZero() || atMs <= 0 {
+				atMs = time.Now().UnixMilli()
+			}
+			startedAtMs := atMs
+			if req.CreatedAt > 0 {
+				startedAtMs = req.CreatedAt
+			}
+			recCopy := agentproto.AnsweredInputRecord{
+				ID:        req.ID,
+				TurnID:    turnID,
+				ItemID:    req.ItemID,
+				AtMs:      atMs,
+				Questions: qsCopy,
+				Answers:   masked,
+			}
+			if existing := sv.LookupRenderItem(turnID, itemID); existing != nil {
+				existing.Kind = agentproto.TurnItemKindAnsweredInput
+				existing.Status = "completed"
+				existing.Completed = true
+				existing.CompletedAtMs = atMs
+				existing.AnsweredInput = agentchat.CloneAnsweredInputRecord(&recCopy)
+			} else {
+				ri := &AgentRenderItem{
+					ID:            itemID,
+					TurnID:        turnID,
+					Kind:          agentproto.TurnItemKindAnsweredInput,
+					Status:        "completed",
+					StartedAtMs:   startedAtMs,
+					CompletedAtMs: atMs,
+					Completed:     true,
+					AnsweredInput: agentchat.CloneAnsweredInputRecord(&recCopy),
+				}
+				insIdx := len(sv.Items)
+				if req.ItemID != "" {
+					for i, it := range sv.Items {
+						if it != nil && it.ID == req.ItemID && (it.TurnID == "" || it.TurnID == turnID) {
+							insIdx = i + 1
+							break
+						}
+					}
+				}
+				sv.Items = slices.Insert(sv.Items, insIdx, ri)
+				sv.IndexRenderItem(ri)
+			}
+		}
+	}
+	sv.ContentSeq++
+}
+
+type paneWorktreePickerState = worktreeui.PickerState
+
+type paneMarkdownLayoutCache struct {
+	MdOptsLight           *markdown.Options
+	MdOptsDark            *markdown.Options
+	traceMdOptsLight      *markdown.Options
+	traceMdOptsDark       *markdown.Options
+	cardMdOptsLight       *markdown.Options
+	cardMdOptsDark        *markdown.Options
+	mdOptsKeyLight        AgentMdOptsKey
+	mdOptsKeyDark         AgentMdOptsKey
+	traceMdOptsKeyLight   AgentMdOptsKey
+	traceMdOptsKeyDark    AgentMdOptsKey
+	cardMdOptsKeyLight    AgentMdOptsKey
+	cardMdOptsKeyDark     AgentMdOptsKey
+	mdFrameServices       ui.Services
+	mdFrameTx             locales.Messages
+	codeLinkCacheRoot     string
+	codeLinkCacheRemoteFS bool
+	CodeLinkCacheServerID string
+	CodeLinkCache         map[string]AgentCodeLinkCacheEntry
+	itemBounds            map[string]ui.Rect
+	ChatViewportBounds    ui.Rect
+	ChatColHandle         ui.Handle
+	ChatColID             uint64
+	HasChatSelection      bool
+	chatSelectionText     string
+	TurnHeights           map[string]float32
+	turnHeightSegCounts   map[string]int
+	turnHeightsW          float32
+	turnHeightsFontSize   float32
+	turnHeightsLineHeight float32
+	turnHeightsDiscSeq    uint64
+	turnHeightsToggleSig  int
+	turnHeightsTouch      bool
+	seenTurnKeys          map[string]int
+	seenTraceKeys         map[string]int
+	seenAnswered          map[string]bool
+}
+
+type paneCitationState struct {
+	CitationMessageIDs        map[uint64]string
+	CitationMessageElementIDs map[string][]uint64
+	citationSelection         *agentCitationSelection
+	citationPendingReveal     *citation.Citation
+	citationPendingRevealAlt  *citation.Citation
+	CitationHighlight         citation.Citation
+	CitationHighlightAlt      *citation.Citation
+	citationHighlightUntil    time.Time
+	CitationComment           *agentCitationCommentState
+	citationCommentHandle     ui.Handle
+	ComposerCitationRects     []ui.Rect
+	draftRestoredKey          string
+	LastSyncedDraft           agentchat.DraftSnapshot
+}

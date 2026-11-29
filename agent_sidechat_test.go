@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"context"
 	"encoding/json"
 	"errors"
@@ -58,17 +59,17 @@ func TestSidebarHidesSideChats(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	parent, snap, err := h.svc.CreateSession(proj.ID, "Parent", "gpt-5.4", "medium")
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	side, snap, err := h.svc.CreateSideChat(agentproto.CreateSideChatOptions{ParentSessionID: parent.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	working, pinned, recents, settled, _ := a.agentSidebarShelfBuckets()
 	for _, list := range [][]agentproto.Session{working, pinned, recents, settled} {
@@ -78,7 +79,7 @@ func TestSidebarHidesSideChats(t *testing.T) {
 			}
 		}
 	}
-	for _, sess := range a.agentMatchingSessions("side") {
+	for _, sess := range a.chatCtrl().AgentMatchingSessions("side") {
 		if sess.ID == side.ID {
 			t.Fatalf("side chat appeared in sidebar search")
 		}
@@ -94,17 +95,17 @@ func TestSideChatPaneRendersToolbar(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	parent, snap, err := h.svc.CreateSession(proj.ID, "Parent thread", "gpt-5.4", "medium")
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	side, snap, err := h.svc.CreateSideChat(agentproto.CreateSideChatOptions{ParentSessionID: parent.ID, Title: "Why is it slow?"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	wl := a.wsCtrl().EnsureLayout()
 	win := wl.ActiveWindow()
@@ -151,7 +152,7 @@ func TestSideChatPaneRendersToolbar(t *testing.T) {
 			snap.Sessions[i].EnsureSideChatState().CompletedTurnID = "completed-side-turn"
 		}
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	tt.Frame()
 	if action, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentSideChatBringBack()); !ok || action.Disabled {
 		t.Fatal("bring back should be available while the main thread is running")
@@ -231,10 +232,10 @@ func TestSideChatForkButtonCreatesStandaloneSession(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
-	a.bindActivePaneToSession(side.ID)
-	sideView := a.agent.ensureSessionView(side.ID)
+	a.chatCtrl().BindActivePaneToSession(side.ID)
+	sideView := a.chatCtrl().State.EnsureSessionView(side.ID)
 	sideView.Hydration.Hydrated = true
-	sideView.Items = []*agentRenderItem{
+	sideView.Items = []*chat.AgentRenderItem{
 		{ID: "side-question", TurnID: turnID, Kind: "user", Text: "Side question", Completed: true},
 		{ID: "side-answer", TurnID: turnID, Kind: "assistant", Text: "Side answer", Completed: true, Status: "completed"},
 	}
@@ -246,7 +247,7 @@ func TestSideChatForkButtonCreatesStandaloneSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	tt.Frame()
 	fork := requireButtonByAccessOrText(t, tt, a.msg().AgentTurnForkAction())
 	tt.ClickAt(fork.X+fork.W/2, fork.Y+fork.H/2)
@@ -256,7 +257,7 @@ func TestSideChatForkButtonCreatesStandaloneSession(t *testing.T) {
 	if active == nil {
 		t.Fatal("fork did not open a session")
 	}
-	forked, ok := a.agentFindSession(active.SessionID)
+	forked, ok := a.chatCtrl().AgentFindSession(active.SessionID)
 	if !ok || forked.IsSideChat() || forked.Lineage.ForkedFromID != side.ID || forked.ActiveNativeThreadID() != forkThread {
 		t.Fatalf("active session is not the standalone fork: %+v", forked)
 	}
@@ -279,16 +280,16 @@ func TestParentChatListsSideChats(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	parent, snap, err := h.svc.CreateSession(proj.ID, "Parent thread", "gpt-5.4", "medium")
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	if _, snap, err = h.svc.CreateSideChat(agentproto.CreateSideChatOptions{ParentSessionID: parent.ID, Title: "Why is it slow?"}); err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	wl := a.wsCtrl().EnsureLayout()
 	win := wl.ActiveWindow()
@@ -296,8 +297,8 @@ func TestParentChatListsSideChats(t *testing.T) {
 	parentBlock.SessionID = parent.ID
 	// A real parent has at least one message; the row belongs to that surface,
 	// not to the empty new-session pane.
-	sv := a.agent.ensureSessionView(parent.ID)
-	sv.Items = append(sv.Items, &agentRenderItem{ID: "parent-user", TurnID: "parent-turn", Kind: "user", Text: "hello"})
+	sv := a.chatCtrl().State.EnsureSessionView(parent.ID)
+	sv.Items = append(sv.Items, &chat.AgentRenderItem{ID: "parent-user", TurnID: "parent-turn", Kind: "user", Text: "hello"})
 	a.prefs.Interface.ThreadDetailsOpen = true
 
 	tt := testpreview.NewTester(t, a.view, 1360, 740)
@@ -319,8 +320,8 @@ func TestParentChatListsSideChats(t *testing.T) {
 
 func TestSlashBtwIsOnlySideChatSuggestion(t *testing.T) {
 	_, a, tt, _, parent, blockID := newM2AppHarness(t, nil)
-	pv := a.agent.ensurePaneView(blockID)
-	items := a.buildAgentComposerPopupItems(agentComposerTriggerArgs{pv: pv, tx: a.msg(), trig: agentComposerTrigger{kind: "/", query: "side"}})
+	pv := a.chatCtrl().State.EnsurePaneView(blockID)
+	items := a.chatCtrl().BuildAgentComposerPopupItems(chat.AgentComposerTriggerArgs{Pv: pv, Tx: a.msg(), Trig: chat.AgentComposerTrigger{Kind: "/", Query: "side"}})
 	if len(items) != 0 {
 		t.Fatalf("/side matched a command in an empty draft: %v", items)
 	}
@@ -333,8 +334,8 @@ func TestSlashBtwIsOnlySideChatSuggestion(t *testing.T) {
 
 	tt.Type("side")
 	tt.Frame()
-	if pv.draft != "/side" || pv.triggerUI.composerTriggerKind != "" {
-		t.Fatalf("/side should stay plain text, draft=%q trigger=%q", pv.draft, pv.triggerUI.composerTriggerKind)
+	if pv.Draft != "/side" || pv.TriggerUI.ComposerTriggerKind != "" {
+		t.Fatalf("/side should stay plain text, draft=%q trigger=%q", pv.Draft, pv.TriggerUI.ComposerTriggerKind)
 	}
 
 	tt.Key(ui.Super, ui.KeyA)
@@ -345,8 +346,8 @@ func TestSlashBtwIsOnlySideChatSuggestion(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyTab)
 	tt.Frame()
-	if pv.draft != "/btw " {
-		t.Fatalf("completing /btw changed the draft to %q", pv.draft)
+	if pv.Draft != "/btw " {
+		t.Fatalf("completing /btw changed the draft to %q", pv.Draft)
 	}
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
@@ -381,7 +382,7 @@ func TestSlashBtwCreatesSideChatPane(t *testing.T) {
 func testSlashBtwStart(t *testing.T, reject bool) {
 	t.Helper()
 	const command = "/btw why is it slow?"
-	var parentPane *agentPaneView
+	var parentPane *chat.PaneView
 	var draftAtTurnStart string
 	var h *agentTestHarness
 	h = newAgentTestHarness(t, func(_ *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
@@ -400,7 +401,7 @@ func testSlashBtwStart(t *testing.T, reject bool) {
 			})
 			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "turn/start":
-			draftAtTurnStart = parentPane.draft
+			draftAtTurnStart = parentPane.Draft
 			if reject {
 				return agentsvc.MockJSONRPCResponse{}, errors.New("first side chat turn rejected")
 			}
@@ -416,30 +417,30 @@ func testSlashBtwStart(t *testing.T, reject bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	parent, snap, err := h.svc.CreateSession(proj.ID, "Parent thread", "gpt-5.4", "medium")
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	wl := a.wsCtrl().EnsureLayout()
 	win := wl.ActiveWindow()
 	parentBlock := wl.Blocks[win.FocusedBlockID]
 	parentBlock.SessionID = parent.ID
-	a.agent.ensureSessionView(parent.ID).Items = []*agentRenderItem{
+	a.chatCtrl().State.EnsureSessionView(parent.ID).Items = []*chat.AgentRenderItem{
 		{ID: "parent-message", TurnID: "parent-turn", Kind: "user", Text: "Look at this project"},
 	}
-	parentPane = a.agent.ensurePaneView(parentBlock.ID)
-	parentPane.draft = command
+	parentPane = a.chatCtrl().State.EnsurePaneView(parentBlock.ID)
+	parentPane.Draft = command
 
-	a.agentSubmitOrSteer(parentBlock.ID, command)
+	a.chatCtrl().AgentSubmitOrSteer(parentBlock.ID, command)
 	if draftAtTurnStart != command {
 		t.Fatalf("draft while the first side chat turn awaited acceptance = %q, want %q", draftAtTurnStart, command)
 	}
 	if reject {
-		if parentPane.draft != command {
-			t.Fatalf("rejected side chat turn changed parent draft to %q", parentPane.draft)
+		if parentPane.Draft != command {
+			t.Fatalf("rejected side chat turn changed parent draft to %q", parentPane.Draft)
 		}
 		if chats := a.companion().SideChatsFor(parent.ID); len(chats) != 0 {
 			t.Fatalf("rejected side chat turn left unused sessions: %+v", chats)
@@ -451,7 +452,7 @@ func testSlashBtwStart(t *testing.T, reject bool) {
 	}
 
 	var side agentproto.Session
-	for _, sess := range a.agent.index.Sessions {
+	for _, sess := range a.chatCtrl().State.Index.Sessions {
 		if sess.IsSideChat() {
 			side = sess
 			break
@@ -463,8 +464,8 @@ func testSlashBtwStart(t *testing.T, reject bool) {
 	if side.Lineage.ParentSessionID != parent.ID {
 		t.Fatalf("side chat linked to %q, want %q", side.Lineage.ParentSessionID, parent.ID)
 	}
-	if parentPane.draft != "" {
-		t.Fatalf("parent draft was not cleared: %q", parentPane.draft)
+	if parentPane.Draft != "" {
+		t.Fatalf("parent draft was not cleared: %q", parentPane.Draft)
 	}
 	if a.companion().SideChatBlockFor(side.ID) == "" {
 		t.Fatalf("side chat pane was not opened")
@@ -480,26 +481,26 @@ func TestThreadDetailsSideChatAddButtonCreatesChat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	parent, snap, err := h.svc.CreateSession(proj.ID, "Parent thread", "gpt-5.4", "medium")
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	if _, snap, err = h.svc.CreateSideChat(agentproto.CreateSideChatOptions{ParentSessionID: parent.ID, Title: "Why is it slow?"}); err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	wl := a.wsCtrl().EnsureLayout()
 	win := wl.ActiveWindow()
 	parentBlock := wl.Blocks[win.FocusedBlockID]
 	parentBlock.SessionID = parent.ID
-	sv := a.agent.ensureSessionView(parent.ID)
-	sv.Items = append(sv.Items, &agentRenderItem{ID: "parent-user", TurnID: "parent-turn", Kind: "user", Text: "hello"})
-	pv := a.agent.ensurePaneView(parentBlock.ID)
-	pv.draft = "A draft for the main thread"
-	pv.attachments = []string{"parent-notes.md"}
+	sv := a.chatCtrl().State.EnsureSessionView(parent.ID)
+	sv.Items = append(sv.Items, &chat.AgentRenderItem{ID: "parent-user", TurnID: "parent-turn", Kind: "user", Text: "hello"})
+	pv := a.chatCtrl().State.EnsurePaneView(parentBlock.ID)
+	pv.Draft = "A draft for the main thread"
+	pv.Attachments = []string{"parent-notes.md"}
 	a.prefs.Interface.ThreadDetailsOpen = true
 
 	tt := testpreview.NewTester(t, a.view, 1360, 740)
@@ -511,7 +512,7 @@ func TestThreadDetailsSideChatAddButtonCreatesChat(t *testing.T) {
 	tt.Frame()
 
 	count := 0
-	for _, sess := range a.agent.index.Sessions {
+	for _, sess := range a.chatCtrl().State.Index.Sessions {
 		if sess.IsSideChat() && sess.Lineage.ParentSessionID == parent.ID {
 			count++
 		}
@@ -519,8 +520,8 @@ func TestThreadDetailsSideChatAddButtonCreatesChat(t *testing.T) {
 	if count != 1 {
 		t.Fatalf("opening an empty side chat should not create a real session yet, got %d side chats", count)
 	}
-	if pv.draft != "A draft for the main thread" || !slices.Equal(pv.attachments, []string{"parent-notes.md"}) {
-		t.Fatalf("opening a side chat changed the parent's composer: draft %q, attachments %v", pv.draft, pv.attachments)
+	if pv.Draft != "A draft for the main thread" || !slices.Equal(pv.Attachments, []string{"parent-notes.md"}) {
+		t.Fatalf("opening a side chat changed the parent's composer: draft %q, attachments %v", pv.Draft, pv.Attachments)
 	}
 	rpBlk := a.wsCtrl().FindOwnedRightPanelBlock(win, parentBlock)
 	if rpBlk == nil {
@@ -528,18 +529,18 @@ func TestThreadDetailsSideChatAddButtonCreatesChat(t *testing.T) {
 	}
 	rp := a.wsCtrl().EnsureRightPanelPane(rpBlk.ID)
 	var sideBlk *UIBlock
-	var sidePane *agentPaneView
+	var sidePane *chat.PaneView
 	for _, surf := range rp.Surfaces {
 		if surf.Kind != rpKindSideChat || surf.SubBlockID == "" {
 			continue
 		}
 		if blk := wl.Blocks[surf.SubBlockID]; kit.IsDraftSideChatBlock(blk) && blk.OwnerSessionID == parent.ID {
 			sideBlk = blk
-			sidePane = a.agent.ensurePaneView(surf.SubBlockID)
+			sidePane = a.chatCtrl().State.EnsurePaneView(surf.SubBlockID)
 			break
 		}
 	}
-	if sideBlk == nil || sidePane == nil || sidePane.draft != "" || len(sidePane.attachments) != 0 {
+	if sideBlk == nil || sidePane == nil || sidePane.Draft != "" || len(sidePane.Attachments) != 0 {
 		t.Fatalf("new draft side chat did not get its own empty composer: blk=%+v pane=%+v", sideBlk, sidePane)
 	}
 }
@@ -553,17 +554,17 @@ func TestSideChatClosePanePreservesUnused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	parent, snap, err := h.svc.CreateSession(proj.ID, "Parent thread", "gpt-5.4", "medium")
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	side, snap, err := h.svc.CreateSideChat(agentproto.CreateSideChatOptions{ParentSessionID: parent.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	wl := a.wsCtrl().EnsureLayout()
 	win := wl.ActiveWindow()
@@ -582,7 +583,7 @@ func TestSideChatClosePanePreservesUnused(t *testing.T) {
 	}
 	tt.Frame()
 
-	if _, ok := a.agentFindSession(side.ID); !ok {
+	if _, ok := a.chatCtrl().AgentFindSession(side.ID); !ok {
 		t.Fatal("closing the pane discarded the unused side chat")
 	}
 	if a.companion().SideChatBlockFor(side.ID) != "" {
@@ -599,26 +600,26 @@ func TestParentShowsPendingMergeBackNotice(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	parent, snap, err := h.svc.CreateSession(proj.ID, "Parent thread", "gpt-5.4", "medium")
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	wl := a.wsCtrl().EnsureLayout()
 	win := wl.ActiveWindow()
 	parentBlock := wl.Blocks[win.FocusedBlockID]
 	parentBlock.SessionID = parent.ID
-	sv := a.agent.ensureSessionView(parent.ID)
-	sv.Items = append(sv.Items, &agentRenderItem{ID: "parent-user", TurnID: "parent-turn", Kind: "user", Text: "hello"})
-	index := a.agent.index
+	sv := a.chatCtrl().State.EnsureSessionView(parent.ID)
+	sv.Items = append(sv.Items, &chat.AgentRenderItem{ID: "parent-user", TurnID: "parent-turn", Kind: "user", Text: "hello"})
+	index := a.chatCtrl().State.Index
 	for i := range index.Sessions {
 		if index.Sessions[i].ID == parent.ID {
 			index.Sessions[i].EnsureSideChatState().MergeBackPending = true
 		}
 	}
-	a.applyAgentIndex(index)
+	a.chatCtrl().ApplyAgentIndex(index)
 
 	tt := testpreview.NewTester(t, a.view, 1120, 740)
 	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
@@ -638,17 +639,17 @@ func TestSideChatToolbarFitsNarrowWindow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	parent, snap, err := h.svc.CreateSession(proj.ID, "Parent thread", "gpt-5.4", "medium")
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	side, snap, err := h.svc.CreateSideChat(agentproto.CreateSideChatOptions{ParentSessionID: parent.ID, Title: "Why is it slow?"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	wl := a.wsCtrl().EnsureLayout()
 	win := wl.ActiveWindow()
@@ -700,7 +701,7 @@ func TestRemoteSideChatParentIDRoundTrip(t *testing.T) {
 	if response.Session.ID != sideID || response.Session.Lineage.ParentSessionID != parentID {
 		t.Fatalf("remote create response lost the parent link: %+v", response.Session)
 	}
-	a.applyAgentIndex(response.Index)
+	a.chatCtrl().ApplyAgentIndex(response.Index)
 	assertListed := func() {
 		t.Helper()
 		chats := a.companion().SideChatsFor(parentID)
@@ -711,7 +712,7 @@ func TestRemoteSideChatParentIDRoundTrip(t *testing.T) {
 	assertListed()
 
 	// Broadcasts arrive as Go structs; verify the link survives that path too.
-	a.applyAgentIndex(gateway.QualifyAgentIndex(host, agentproto.IndexSnapshot{
+	a.chatCtrl().ApplyAgentIndex(gateway.QualifyAgentIndex(host, agentproto.IndexSnapshot{
 		Sessions: []agentproto.Session{{ID: "parent"}, {ID: "side", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindSideChatFleeting, ParentSessionID: "parent"}}},
 	}))
 	assertListed()
@@ -723,7 +724,7 @@ func TestArchivedSideChatIsHidden(t *testing.T) {
 	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.motion = int(kit.MotionOff)
 	archivedAt := int64(42)
-	a.applyAgentIndex(agentproto.IndexSnapshot{
+	a.chatCtrl().ApplyAgentIndex(agentproto.IndexSnapshot{
 		Projects: []agentproto.Project{{ID: "project", Name: "Project", RootPath: t.TempDir()}},
 		Sessions: []agentproto.Session{
 			{
@@ -834,15 +835,15 @@ func TestSideChatComposerCommandForwardsContextAndCitations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	wl := a.wsCtrl().EnsureLayout()
 	blk := wl.Blocks[wl.ActiveWindow().FocusedBlockID]
 	blk.SessionID = parent.ID
-	a.agent.ensureSessionView(parent.ID).Items = []*agentRenderItem{
+	a.chatCtrl().State.EnsureSessionView(parent.ID).Items = []*chat.AgentRenderItem{
 		{ID: "message", TurnID: "parent-turn", Kind: "user", Text: "Review the project"},
 	}
 
-	pv := a.agent.ensurePaneView(blk.ID)
+	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
 	tracePath := filepath.Join(h.repoDir, "trace.txt")
 	skill := agentproto.SkillInput{Name: "debug", Path: filepath.Join(h.repoDir, "skills", "debug", "SKILL.md")}
 	mention := agentproto.MentionInput{Name: "main.go", Path: filepath.Join(h.repoDir, "main.go")}
@@ -851,13 +852,13 @@ func TestSideChatComposerCommandForwardsContextAndCitations(t *testing.T) {
 
 	// When turn/start fails, keep the parent composer draft and attached context intact.
 	rejectNext = true
-	pv.draft = commandWithContext
-	pv.attachments = []string{tracePath}
-	pv.selectedSkills = []agentproto.SkillInput{skill}
-	pv.mentions = []agentproto.MentionInput{mention}
-	a.agentSubmitOrSteer(blk.ID, commandWithContext)
-	if pv.draft != commandWithContext || !slices.Equal(pv.attachments, []string{tracePath}) || !slices.Equal(pv.selectedSkills, []agentproto.SkillInput{skill}) || !slices.Equal(pv.mentions, []agentproto.MentionInput{mention}) {
-		t.Fatalf("failed side chat command altered parent composer state: draft=%q atts=%v skills=%v mentions=%v", pv.draft, pv.attachments, pv.selectedSkills, pv.mentions)
+	pv.Draft = commandWithContext
+	pv.Attachments = []string{tracePath}
+	pv.SelectedSkills = []agentproto.SkillInput{skill}
+	pv.Mentions = []agentproto.MentionInput{mention}
+	a.chatCtrl().AgentSubmitOrSteer(blk.ID, commandWithContext)
+	if pv.Draft != commandWithContext || !slices.Equal(pv.Attachments, []string{tracePath}) || !slices.Equal(pv.SelectedSkills, []agentproto.SkillInput{skill}) || !slices.Equal(pv.Mentions, []agentproto.MentionInput{mention}) {
+		t.Fatalf("failed side chat command altered parent composer state: draft=%q atts=%v skills=%v mentions=%v", pv.Draft, pv.Attachments, pv.SelectedSkills, pv.Mentions)
 	}
 	if chats := a.companion().SideChatsFor(parent.ID); len(chats) != 0 {
 		t.Fatalf("failed side chat command left unused side chats: %+v", chats)
@@ -865,14 +866,14 @@ func TestSideChatComposerCommandForwardsContextAndCitations(t *testing.T) {
 
 	// When accepted, forward attachments, skills, mentions, and expanded citations, then clear parent composer.
 	rejectNext = false
-	a.agentSubmitOrSteer(blk.ID, commandWithContext)
-	a.applyAgentIndex(h.svc.Index())
+	a.chatCtrl().AgentSubmitOrSteer(blk.ID, commandWithContext)
+	a.chatCtrl().ApplyAgentIndex(h.svc.Index())
 	chats := a.companion().SideChatsFor(parent.ID)
 	if len(chats) != 1 {
 		t.Fatalf("expected 1 side chat, got %d", len(chats))
 	}
-	if pv.draft != "" || len(pv.attachments) != 0 || len(pv.media) != 0 || len(pv.selectedSkills) != 0 || len(pv.mentions) != 0 {
-		t.Fatalf("accepted side chat command did not clear parent composer: draft=%q atts=%v media=%v skills=%v mentions=%v", pv.draft, pv.attachments, pv.media, pv.selectedSkills, pv.mentions)
+	if pv.Draft != "" || len(pv.Attachments) != 0 || len(pv.Media) != 0 || len(pv.SelectedSkills) != 0 || len(pv.Mentions) != 0 {
+		t.Fatalf("accepted side chat command did not clear parent composer: draft=%q atts=%v media=%v skills=%v mentions=%v", pv.Draft, pv.Attachments, pv.Media, pv.SelectedSkills, pv.Mentions)
 	}
 	if len(turnRequests) != 1 {
 		t.Fatalf("expected 1 turn/start request, got %d", len(turnRequests))
@@ -894,7 +895,7 @@ func TestSideChatComposerCommandForwardsContextAndCitations(t *testing.T) {
 	if !strings.Contains(gotText, "<"+citation.ProviderTag+">") || !strings.Contains(gotText, "[assistant-quote-1]") {
 		t.Fatalf("side chat turn prompt missing expanded assistant citation: %q", gotText)
 	}
-	if restored := agentUserMessageText(gotText, chats[0]); restored != wantPrompt {
+	if restored := chat.AgentUserMessageText(gotText, chats[0]); restored != wantPrompt {
 		t.Fatalf("side chat turn prompt round-trip = %q, want %q", restored, wantPrompt)
 	}
 	if gotSkill.Name != skill.Name || gotSkill.Path != skill.Path {
@@ -905,14 +906,14 @@ func TestSideChatComposerCommandForwardsContextAndCitations(t *testing.T) {
 	}
 
 	// Bare /btw with only an attachment still starts the first side chat turn instead of opening empty.
-	pv.draft = "/btw"
-	pv.attachments = []string{tracePath}
-	a.agentSubmitOrSteer(blk.ID, "/btw")
+	pv.Draft = "/btw"
+	pv.Attachments = []string{tracePath}
+	a.chatCtrl().AgentSubmitOrSteer(blk.ID, "/btw")
 	if len(turnRequests) != 2 {
 		t.Fatalf("bare /btw with attachment did not start first turn (turnRequests=%d)", len(turnRequests))
 	}
-	if pv.draft != "" || len(pv.attachments) != 0 {
-		t.Fatalf("bare /btw with attachment did not clear parent composer: draft=%q atts=%v", pv.draft, pv.attachments)
+	if pv.Draft != "" || len(pv.Attachments) != 0 {
+		t.Fatalf("bare /btw with attachment did not clear parent composer: draft=%q atts=%v", pv.Draft, pv.Attachments)
 	}
 }
 
@@ -923,19 +924,19 @@ func TestSideChatMergeBackUserEventReconcilesOptimisticItem(t *testing.T) {
 	const wireText = prefix + "\n\nUser message:\n" + prompt
 	a := newApp()
 	parent := agentproto.Session{ID: "parent", SideChat: &agentproto.SideChatState{MergeBackPending: true, MergeBackDigest: digest}}
-	a.applyAgentIndex(agentproto.IndexSnapshot{Sessions: []agentproto.Session{parent}})
-	sv := a.agent.ensureSessionView(parent.ID)
-	optimistic := a.newOptimisticAgentUserItem(prompt, prompt, nil, nil, nil, nil)
+	a.chatCtrl().ApplyAgentIndex(agentproto.IndexSnapshot{Sessions: []agentproto.Session{parent}})
+	sv := a.chatCtrl().State.EnsureSessionView(parent.ID)
+	optimistic := a.chatCtrl().NewOptimisticAgentUserItem(prompt, prompt, nil, nil, nil, nil)
 	sv.Items = append(sv.Items, optimistic)
 	sv.IndexRenderItem(optimistic)
-	a.applyAgentSessionEvent(agentproto.SessionEvent{SessionID: parent.ID, Type: "turn_started", TurnID: "turn"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{SessionID: parent.ID, Type: "turn_started", TurnID: "turn"})
 
 	item := &agentproto.TurnItem{ID: "wire-user", Kind: "user", Text: wireText}
 	event := agentproto.SessionEvent{
 		SessionID: parent.ID, Type: "item_started", TurnID: "turn",
 		ItemID: item.ID, Text: wireText, Item: item,
 	}
-	a.applyAgentSessionEvent(event)
+	a.chatCtrl().ApplyAgentSessionEvent(event)
 	if len(sv.Items) != 1 || sv.Items[0] != optimistic || optimistic.ID != item.ID || optimistic.Text != prompt {
 		t.Fatalf("live event did not reconcile the optimistic item: snapshot %+v, timeline length %d", optimistic, len(sv.Items))
 	}
@@ -943,9 +944,9 @@ func TestSideChatMergeBackUserEventReconcilesOptimisticItem(t *testing.T) {
 	parent.SideChat.MergeBackPending = false
 	parent.SideChat.MergeBackDigest = ""
 	parent.SideChat.MergeBackPrefixes = []string{prefix}
-	a.applyAgentIndex(agentproto.IndexSnapshot{Sessions: []agentproto.Session{parent}})
+	a.chatCtrl().ApplyAgentIndex(agentproto.IndexSnapshot{Sessions: []agentproto.Session{parent}})
 	event.Type = "item_completed"
-	a.applyAgentSessionEvent(event)
+	a.chatCtrl().ApplyAgentSessionEvent(event)
 	if len(sv.Items) != 1 || optimistic.Optimistic || !optimistic.Completed || optimistic.Text != prompt {
 		t.Fatalf("completion duplicated the user bubble or exposed merge-back context: snapshot %+v, timeline length %d", optimistic, len(sv.Items))
 	}
@@ -971,7 +972,7 @@ func TestSideChatDeleteRequiresConfirmation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	wl := a.wsCtrl().EnsureLayout()
 	parentPane := wl.Blocks[wl.ActiveWindow().FocusedBlockID]
 	parentPane.SessionID = parent.ID
@@ -989,17 +990,17 @@ func TestSideChatDeleteRequiresConfirmation(t *testing.T) {
 	if !tt.HasText(tx.AgentSideChatDeleteConfirmTitle(side.Title)) {
 		t.Fatal("deletion did not display a confirmation naming the side chat")
 	}
-	if _, ok := a.agentFindSession(side.ID); !ok {
+	if _, ok := a.chatCtrl().AgentFindSession(side.ID); !ok {
 		t.Fatal("side chat was deleted before confirmation")
 	}
 	click(tx.AgentRollbackCancelAction())
-	if a.agent.mediaModals.sideChatDeleteConfirm.Open || wl.Blocks[sidePane] == nil {
+	if a.chatCtrl().State.MediaModals.SideChatDeleteConfirm.Open || wl.Blocks[sidePane] == nil {
 		t.Fatal("cancel did not dismiss the dialog and keep the side chat pane")
 	}
 
 	click(tx.AgentSideChatDelete())
 	click(tx.AgentSideChatDeleteConfirmAction())
-	if _, ok := a.agentFindSession(side.ID); ok || wl.Blocks[sidePane] != nil {
+	if _, ok := a.chatCtrl().AgentFindSession(side.ID); ok || wl.Blocks[sidePane] != nil {
 		t.Fatal("confirmed deletion did not remove the side chat and its pane")
 	}
 	if wl.Blocks[parentPane.ID] != parentPane || parentPane.SessionID != parent.ID {
@@ -1010,7 +1011,7 @@ func TestSideChatDeleteRequiresConfirmation(t *testing.T) {
 func TestSideChatWaitingBannerOpensMatchingPane(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.applyAgentIndex(agentproto.IndexSnapshot{
+	a.chatCtrl().ApplyAgentIndex(agentproto.IndexSnapshot{
 		Projects: []agentproto.Project{{ID: "project", Name: "Project", RootPath: t.TempDir()}},
 		Sessions: []agentproto.Session{
 			{
@@ -1029,20 +1030,20 @@ func TestSideChatWaitingBannerOpensMatchingPane(t *testing.T) {
 			{ID: "approval", ProjectID: "project", Title: "Second child", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindSideChatFleeting, ParentSessionID: "parent"}, CreatedAt: 2},
 		},
 	})
-	question := a.agent.ensureSessionView("question")
+	question := a.chatCtrl().State.EnsureSessionView("question")
 	question.PendingRequests = []agentproto.PendingRequest{{
 		ID: "question-request", SessionID: "question", Kind: agentproto.PendingRequestUserInput,
 		Questions: []agentproto.PendingQuestion{{ID: "question", Question: "Which cache should I use?"}},
 	}}
-	approval := a.agent.ensureSessionView("approval")
+	approval := a.chatCtrl().State.EnsureSessionView("approval")
 	approval.PendingRequests = []agentproto.PendingRequest{{
 		ID: "approval-request", SessionID: "approval", Kind: agentproto.PendingRequestCommandExecution, Command: "go test",
 	}}
 	wl := a.wsCtrl().EnsureLayout()
 	parentBlock := wl.Blocks[wl.ActiveWindow().FocusedBlockID]
 	parentBlock.SessionID = "parent"
-	parent := a.agent.ensureSessionView("parent")
-	parent.Items = []*agentRenderItem{{ID: "parent-message", TurnID: "parent-turn", Kind: "user", Text: "Review the project"}}
+	parent := a.chatCtrl().State.EnsureSessionView("parent")
+	parent.Items = []*chat.AgentRenderItem{{ID: "parent-message", TurnID: "parent-turn", Kind: "user", Text: "Review the project"}}
 	tt := newTester(t, a)
 	tx := a.msg()
 	if !tt.HasText(tx.AgentSideChatsWaitingMixed(2)) || tt.HasText(tx.AgentSideChatOpenApproval()) {
@@ -1102,14 +1103,14 @@ func TestSideChatPaneTargetsParentWindowAndReusesExistingPane(t *testing.T) {
 		t.Fatal("opening the side chat changed the unrelated window")
 	}
 
-	sideView := a.agent.ensurePaneView(sidePane)
-	sideView.draft = "An unfinished side question"
+	sideView := a.chatCtrl().State.EnsurePaneView(sidePane)
+	sideView.Draft = "An unfinished side question"
 	blockCount := len(wl.Blocks)
 	wl.ActiveWindowID = otherWindow.ID
 	if reopened := a.companion().OpenSideChatPane("side", otherID); reopened != sidePane || len(wl.Blocks) != blockCount || wl.ActiveWindow() != parentWindow {
 		t.Fatalf("reopening did not focus the existing side chat pane: reopened %q, window %q", reopened, wl.ActiveWindowID)
 	}
-	if sideView.draft != "An unfinished side question" {
+	if sideView.Draft != "An unfinished side question" {
 		t.Fatal("refocusing the side chat changed its composer draft")
 	}
 }
@@ -1120,8 +1121,8 @@ func TestSideChatPaneFollowsParentSessionSwitch(t *testing.T) {
 	side := agentproto.Session{ID: "side", Title: "Side", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindSideChatFleeting, ParentSessionID: parent.ID}}
 	other := agentproto.Session{ID: "other", Title: "Other"}
 	peer := agentproto.Session{ID: "peer", Title: "Independent chat"}
-	a.applyAgentIndex(agentproto.IndexSnapshot{Sessions: []agentproto.Session{parent, side, other, peer}})
-	a.bindActivePaneToSession(parent.ID)
+	a.chatCtrl().ApplyAgentIndex(agentproto.IndexSnapshot{Sessions: []agentproto.Session{parent, side, other, peer}})
+	a.chatCtrl().BindActivePaneToSession(parent.ID)
 	wl := a.wsCtrl().EnsureLayout()
 	win := wl.ActiveWindow()
 	parentBlock := wl.Blocks[win.FocusedBlockID]
@@ -1138,31 +1139,31 @@ func TestSideChatPaneFollowsParentSessionSwitch(t *testing.T) {
 	if rpBlk == nil {
 		t.Fatal("side chat did not open inside Right Panel")
 	}
-	sidePane := a.agent.ensurePaneView(sideBlockID)
-	sidePane.draft = "Side draft to keep"
+	sidePane := a.chatCtrl().State.EnsurePaneView(sideBlockID)
+	sidePane.Draft = "Side draft to keep"
 	split := kit.FindSplitParent(win.Layers[0].Layout, parentBlock.ID)
 	if split == nil {
 		t.Fatal("missing parent split")
 	}
 	splitPercent := split.Percent
-	a.bindActivePaneToSession(other.ID)
+	a.chatCtrl().BindActivePaneToSession(other.ID)
 
 	key := kit.SessionPaneOwnerKey(parent.ID, "", "")
 	parked := a.wsCtrl().SessionLayouts[key]
 	if parentBlock.SessionID != other.ID || wl.Blocks[rpBlk.ID] != nil || wl.Blocks[sideBlockID] != nil || parked == nil || parked.Blocks[rpBlk.ID] == nil || parked.Blocks[sideBlockID] == nil {
 		t.Fatalf("switching away from parent did not park the Right Panel side chat: live blocks %v, parked layout %+v", kit.LeafBlockIDsInWindow(win), parked)
 	}
-	if _, ok := a.agentFindSession(side.ID); !ok {
+	if _, ok := a.chatCtrl().AgentFindSession(side.ID); !ok {
 		t.Fatal("switching away deleted the unused side chat")
 	}
 	if wl.Blocks[peerBlockID].SessionID != peer.ID {
 		t.Fatal("switching from the focused side chat changed an unrelated chat pane")
 	}
 
-	a.bindActivePaneToSession(parent.ID)
+	a.chatCtrl().BindActivePaneToSession(parent.ID)
 	restored := wl.Blocks[sideBlockID]
 	if parentBlock.SessionID != parent.ID || wl.Blocks[rpBlk.ID] == nil || restored == nil || restored.SessionID != side.ID ||
-		a.agent.panes[sideBlockID] != sidePane || sidePane.draft != "Side draft to keep" {
+		a.chatCtrl().State.Panes[sideBlockID] != sidePane || sidePane.Draft != "Side draft to keep" {
 		t.Fatal("switching back did not restore the same side chat and composer draft")
 	}
 	restoredSplit := kit.FindSplitParent(win.Layers[0].Layout, parentBlock.ID)
@@ -1170,13 +1171,13 @@ func TestSideChatPaneFollowsParentSessionSwitch(t *testing.T) {
 		t.Fatalf("side chat Right Panel split was not restored: %+v", restoredSplit)
 	}
 
-	a.bindActivePaneToSession(other.ID)
-	a.applyAgentIndex(agentproto.IndexSnapshot{Sessions: []agentproto.Session{parent, other, peer}})
-	a.pruneStaleBlockSessions()
-	if a.wsCtrl().SessionLayouts[key] != nil || a.agent.panes[sideBlockID] != nil {
+	a.chatCtrl().BindActivePaneToSession(other.ID)
+	a.chatCtrl().ApplyAgentIndex(agentproto.IndexSnapshot{Sessions: []agentproto.Session{parent, other, peer}})
+	a.chatCtrl().PruneStaleBlockSessions()
+	if a.wsCtrl().SessionLayouts[key] != nil || a.chatCtrl().State.Panes[sideBlockID] != nil {
 		t.Fatal("removing a parked side chat from the index left its pane allocated")
 	}
-	a.bindActivePaneToSession(parent.ID)
+	a.chatCtrl().BindActivePaneToSession(parent.ID)
 	if wl.Blocks[sideBlockID] != nil {
 		t.Fatal("switching back restored a deleted side chat pane")
 	}
@@ -1233,13 +1234,13 @@ func TestDraftSideChatDoesNotCreateSessionUntilFirstMessage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	wl := a.wsCtrl().EnsureLayout()
 	win := wl.ActiveWindow()
 	parentBlock := wl.Blocks[win.FocusedBlockID]
 	parentBlock.SessionID = parent.ID
-	a.agent.ensureSessionView(parent.ID).Items = []*agentRenderItem{
+	a.chatCtrl().State.EnsureSessionView(parent.ID).Items = []*chat.AgentRenderItem{
 		{ID: "parent-u1", TurnID: "t1", Kind: "user", Text: "Main message"},
 	}
 
@@ -1281,10 +1282,10 @@ func TestDraftSideChatDoesNotCreateSessionUntilFirstMessage(t *testing.T) {
 
 	// 2. Typing a draft survives hiding/reopening the Right Panel and switching sessions,
 	//    without touching the project's unbound New Session draft or creating a real session.
-	subPV := a.agent.ensurePaneView(subBlk.ID)
-	subPV.draft = "Unsent fleeting question"
-	a.syncComposerDraftForPane(subBlk, subPV)
-	if _, leaked := a.agent.composerDrafts.Entries[agentchat.UnboundDraftKey(proj.ID)]; leaked {
+	subPV := a.chatCtrl().State.EnsurePaneView(subBlk.ID)
+	subPV.Draft = "Unsent fleeting question"
+	a.chatCtrl().SyncComposerDraftForPane(subBlk, subPV)
+	if _, leaked := a.chatCtrl().State.ComposerDrafts.Entries[agentchat.UnboundDraftKey(proj.ID)]; leaked {
 		t.Fatal("draft fleeting side chat leaked into the project's unbound New Session draft")
 	}
 
@@ -1297,17 +1298,17 @@ func TestDraftSideChatDoesNotCreateSessionUntilFirstMessage(t *testing.T) {
 	tt.Frame()
 	rpBlk = a.wsCtrl().FindOwnedRightPanelBlock(win, parentBlock)
 	subBlk = a.wsCtrl().ActiveRightPanelSideChatBlock(rpBlk)
-	if !kit.IsDraftSideChatBlock(subBlk) || a.agent.ensurePaneView(subBlk.ID).draft != "Unsent fleeting question" {
+	if !kit.IsDraftSideChatBlock(subBlk) || a.chatCtrl().State.EnsurePaneView(subBlk.ID).Draft != "Unsent fleeting question" {
 		t.Fatalf("hide/reopen did not preserve draft fleeting side chat: blk=%+v", subBlk)
 	}
 
-	a.bindActivePaneToSession(other.ID)
+	a.chatCtrl().BindActivePaneToSession(other.ID)
 	tt.Frame()
-	a.bindActivePaneToSession(parent.ID)
+	a.chatCtrl().BindActivePaneToSession(parent.ID)
 	tt.Frame()
 	rpBlk = a.wsCtrl().FindOwnedRightPanelBlock(win, parentBlock)
 	subBlk = a.wsCtrl().ActiveRightPanelSideChatBlock(rpBlk)
-	if !kit.IsDraftSideChatBlock(subBlk) || a.agent.ensurePaneView(subBlk.ID).draft != "Unsent fleeting question" {
+	if !kit.IsDraftSideChatBlock(subBlk) || a.chatCtrl().State.EnsurePaneView(subBlk.ID).Draft != "Unsent fleeting question" {
 		t.Fatalf("session switch round-trip did not preserve draft fleeting side chat: blk=%+v", subBlk)
 	}
 
@@ -1330,10 +1331,10 @@ func TestDraftSideChatDoesNotCreateSessionUntilFirstMessage(t *testing.T) {
 	tt.Frame()
 	rpBlk = a.wsCtrl().FindOwnedRightPanelBlock(win, parentBlock)
 	subBlk = a.wsCtrl().ActiveRightPanelSideChatBlock(rpBlk)
-	subPV = a.agent.ensurePaneView(subBlk.ID)
+	subPV = a.chatCtrl().State.EnsurePaneView(subBlk.ID)
 
 	rejectNext = true
-	a.agentSubmitOrSteer(subBlk.ID, "Why is this slow?")
+	a.chatCtrl().AgentSubmitOrSteer(subBlk.ID, "Why is this slow?")
 	tt.Frame()
 	if !kit.IsDraftSideChatBlock(subBlk) {
 		t.Fatalf("rejected first turn should leave side chat in draft state, got sessionID=%q", subBlk.SessionID)
@@ -1341,13 +1342,13 @@ func TestDraftSideChatDoesNotCreateSessionUntilFirstMessage(t *testing.T) {
 	if len(a.companion().SideChatsFor(parent.ID)) != 0 {
 		t.Fatalf("rejected first turn left unused real side chat sessions: %+v", a.companion().SideChatsFor(parent.ID))
 	}
-	if subPV.draft != "Why is this slow?" {
-		t.Fatalf("rejected first turn did not restore draft, got %q", subPV.draft)
+	if subPV.Draft != "Why is this slow?" {
+		t.Fatalf("rejected first turn did not restore draft, got %q", subPV.Draft)
 	}
 
 	// 5. Submitting a message creates the real fleeting side chat session, binds it to the tab, and starts the turn.
 	rejectNext = false
-	a.agentSubmitOrSteer(subBlk.ID, "Why is this slow?")
+	a.chatCtrl().AgentSubmitOrSteer(subBlk.ID, "Why is this slow?")
 	tt.Frame()
 	chats := a.companion().SideChatsFor(parent.ID)
 	if len(chats) != 1 {
@@ -1380,13 +1381,13 @@ func TestDraftSideChatReuseEscDismissAndReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	wl := a.wsCtrl().EnsureLayout()
 	win := wl.ActiveWindow()
 	parentBlock := wl.Blocks[win.FocusedBlockID]
 	parentBlock.SessionID = parent.ID
-	a.agent.ensureSessionView(parent.ID).Items = []*agentRenderItem{
+	a.chatCtrl().State.EnsureSessionView(parent.ID).Items = []*chat.AgentRenderItem{
 		{ID: "parent-u1", TurnID: "t1", Kind: "user", Text: "Main message"},
 	}
 
@@ -1410,7 +1411,7 @@ func TestDraftSideChatReuseEscDismissAndReopen(t *testing.T) {
 
 	// 2. Typing into the draft allows opening a second blank draft tab beside it.
 	firstSub := a.wsCtrl().ActiveRightPanelSideChatBlock(rpBlk)
-	a.agent.ensurePaneView(firstSub.ID).draft = "Keep this thought"
+	a.chatCtrl().State.EnsurePaneView(firstSub.ID).Draft = "Keep this thought"
 	tt.Frame()
 	blankSurfID := a.wsCtrl().OpenRightPanelSurface(parentBlock.ID, rpKindSideChat, "")
 	tt.Frame()
@@ -1432,7 +1433,7 @@ func TestDraftSideChatReuseEscDismissAndReopen(t *testing.T) {
 	// 4. Pressing Esc inside the non-empty draft side chat must NOT close it.
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if len(rp.Surfaces) != 1 || a.agent.ensurePaneView(firstSub.ID).draft != "Keep this thought" {
+	if len(rp.Surfaces) != 1 || a.chatCtrl().State.EnsurePaneView(firstSub.ID).Draft != "Keep this thought" {
 		t.Fatal("Esc must not close a draft side chat that contains unsent text")
 	}
 
@@ -1450,8 +1451,8 @@ func TestDraftSideChatReuseEscDismissAndReopen(t *testing.T) {
 		t.Fatal("expected Cmd+Shift+T to reopen closed non-empty draft side chat")
 	}
 	reopenedSub := a.wsCtrl().ActiveRightPanelSideChatBlock(reopenedRP)
-	if !kit.IsDraftSideChatBlock(reopenedSub) || a.agent.ensurePaneView(reopenedSub.ID).draft != "Keep this thought" {
-		t.Fatalf("expected reopened draft side chat to preserve unsent text, got sub=%+v draft=%q", reopenedSub, a.agent.ensurePaneView(reopenedSub.ID).draft)
+	if !kit.IsDraftSideChatBlock(reopenedSub) || a.chatCtrl().State.EnsurePaneView(reopenedSub.ID).Draft != "Keep this thought" {
+		t.Fatalf("expected reopened draft side chat to preserve unsent text, got sub=%+v draft=%q", reopenedSub, a.chatCtrl().State.EnsurePaneView(reopenedSub.ID).Draft)
 	}
 	if len(a.companion().SideChatsFor(parent.ID)) != 0 {
 		t.Fatal("reopening draft side chat must not create a real backend session")

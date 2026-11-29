@@ -87,7 +87,7 @@ func TestMobileSessionLongPressOpensUnifiedBottomActionSheet(t *testing.T) {
 	if _, stillOpen := tt.AccessByRole(ui.RoleDialog, sess.Title); stillOpen {
 		t.Fatal("expected bottom action sheet to dismiss after choosing Mark as Unread")
 	}
-	if updated, ok := a.agentFindSession(sess.ID); !ok || !updated.HasUnread {
+	if updated, ok := a.chatCtrl().AgentFindSession(sess.ID); !ok || !updated.HasUnread {
 		t.Fatalf("expected session %q to be unread after tapping %q, got %+v", sess.ID, tx.AgentMarkSessionUnread(), updated)
 	}
 
@@ -107,7 +107,7 @@ func TestMobileSessionLongPressOpensUnifiedBottomActionSheet(t *testing.T) {
 	}
 	tt.ClickAt(readBtn.Bounds.X+readBtn.Bounds.W/2, readBtn.Bounds.Y+readBtn.Bounds.H/2)
 	advanceAndFrame(tt, 24*time.Millisecond, 24)
-	if updated, ok := a.agentFindSession(sess.ID); !ok || updated.HasUnread {
+	if updated, ok := a.chatCtrl().AgentFindSession(sess.ID); !ok || updated.HasUnread {
 		t.Fatalf("expected session %q unread cleared after tapping %q, got %+v", sess.ID, tx.AgentMarkSessionRead(), updated)
 	}
 
@@ -133,7 +133,7 @@ func TestMobileSessionLongPressOpensUnifiedBottomActionSheet(t *testing.T) {
 	if _, stillOpen := tt.AccessByRole(ui.RoleDialog, sess.Title); stillOpen {
 		t.Fatal("expected bottom action sheet to dismiss after choosing an action")
 	}
-	updated, ok := a.agentFindSession(sess.ID)
+	updated, ok := a.chatCtrl().AgentFindSession(sess.ID)
 	if !ok || updated.PinnedAt == nil {
 		t.Fatalf("expected session %q to be pinned after tapping %q", sess.ID, tx.AgentPinSession())
 	}
@@ -203,8 +203,7 @@ func TestMobileUnifiedBottomSheetsAcrossShortcutsAndThreadDialogs(t *testing.T) 
 	// 2. Thread Details commit dialog anchors to the bottom as an adaptive sheet on phone.
 	wl := a.wsCtrl().EnsureLayout()
 	blk := wl.Blocks[wl.ActiveWindow().FocusedBlockID]
-	pv := a.agent.ensurePaneView(blk.ID)
-	pv.tdLayout.CommitDialogOpen = true
+	a.paneTD(blk.ID, true).tdLayout.CommitDialogOpen = true
 	a.wsCtrl().NavA.PhoneOnSessionList = false
 	ttCommit := ui.NewTesterWith(a.view, 393, 852, ui.TesterOptions{Preferences: prefs, Dark: true})
 	ttCommit.SetInsets(59, 0, 34, 0)

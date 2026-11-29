@@ -9,6 +9,7 @@ import (
 	"kong/internal/client/prefs"
 	_ "kong/internal/fdlimit"
 	"kong/internal/nodebridge"
+	chat "kong/internal/ui/chat"
 	"kong/internal/ui/chat/gitpanel"
 	mediaui "kong/internal/ui/chat/media"
 	"kong/internal/ui/chat/wireinspector"
@@ -105,7 +106,6 @@ type app struct {
 	sidebarWidth        float32
 	auxScrolls          appAuxScrollState
 	ws                  *workspace.Controller
-	agent               agentFrontendState
 	term                *terminalui.Controller
 	paneMaps            appWorkspacePaneMaps
 	creation            *creationui.Controller
@@ -121,10 +121,6 @@ func newApp() *app {
 		layout:       kit.NewWorkspaceLayout(),
 		sidebarWidth: kit.Metrics(false).SidebarWidth,
 		gw:           gateway.NewRuntime(),
-		agent:        newAgentFrontendState(),
-		paneMaps: appWorkspacePaneMaps{
-			panelSelections: make(map[string]*panelSelectionState),
-		},
 	}
 	a.ws = workspace.New(&workspaceHost{a: a})
 	a.ws.NavA.PhoneOnSessionList = true
@@ -153,11 +149,11 @@ func (a *app) deletePaneBlock(blockID string) {
 	}
 	if wl := a.wsCtrl().EnsureLayout(); wl != nil {
 		if blk := wl.Blocks[blockID]; blk != nil && blk.Kind == blockKindAgentChat {
-			if pv := a.agent.panes[blockID]; pv != nil {
+			if pv := a.chatCtrl().State.Panes[blockID]; pv != nil {
 				if blk.SessionID != "" {
-					applyAgentPaneDraftToSession(a.agent.ensureSessionView(blk.SessionID), pv)
+					chat.ApplyAgentPaneDraftToSession(a.chatCtrl().State.EnsureSessionView(blk.SessionID), pv)
 				}
-				a.savePersistedPaneDraft(blk, pv, "")
+				a.chatCtrl().SavePersistedPaneDraft(blk, pv, "")
 			}
 		}
 	}
@@ -165,10 +161,11 @@ func (a *app) deletePaneBlock(blockID string) {
 	a.explorer().DestroyExplorerPane(blockID)
 	a.gitPanel().DestroyPane(blockID)
 	a.wsCtrl().DestroyRightPanelPane(blockID)
-	a.destroyPanelSelection(blockID)
+	a.chatCtrl().DestroyPanelSelection(blockID)
 	a.wsCtrl().DestroyHiddenRightPanelsForDraftBlock(blockID)
 	a.wsCtrl().DestroyClosedRightPanelTabsForDraftBlock(blockID)
-	delete(a.agent.panes, blockID)
+	delete(a.chatCtrl().State.Panes, blockID)
+	delete(a.paneMaps.paneTD, blockID)
 	a.term.DeleteBlock(blockID)
 }
 
@@ -221,7 +218,7 @@ func (a *app) setLanguage(tag string) {
 		mygo.App.SetLocale(tag)
 	}
 	if a.prefs.Developer.FakeAgentSandbox {
-		a.refreshFakeProviderStatusForServerAsync(localServerID)
+		a.chatCtrl().RefreshFakeProviderStatusForServerAsync(localServerID)
 	}
 	a.refreshLocalizedChrome()
 }
@@ -526,9 +523,9 @@ func (a *app) bindMainShellNavigation(c *ui.Context, shell ui.Element, windowW f
 		a.wsCtrl().NavB.CompactDrawerOpenOffset = ui.Point{}
 	}
 	if !a.shell().Screensaver.Open {
-		c.OnWindowShortcut(0, ui.KeyBack, func() { a.navigateHistory(-1) })
-		c.OnWindowShortcut(0, ui.KeyForward, func() { a.navigateHistory(1) })
-		if !a.shell().Onboarding.Open && !a.usage.Open && !a.settings.Window.InWindowOpen && !a.agent.paletteNav.PaletteOpen {
+		c.OnWindowShortcut(0, ui.KeyBack, func() { a.chatCtrl().NavigateHistory(-1) })
+		c.OnWindowShortcut(0, ui.KeyForward, func() { a.chatCtrl().NavigateHistory(1) })
+		if !a.shell().Onboarding.Open && !a.usage.Open && !a.settings.Window.InWindowOpen && !a.chatCtrl().State.PaletteNav.PaletteOpen {
 			c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyT, func() {
 				if win := a.wsCtrl().EnsureLayout().ActiveWindow(); win != nil {
 					a.wsCtrl().ReopenLastClosedRightPanelTab(win.FocusedBlockID)
@@ -718,7 +715,7 @@ func (a *app) view(c *ui.Context) {
 	}
 	a.usage.RenderOverlay(c, t, p, m)
 	a.sidebarUI().RenderQuickPaletteOverlay(c, t, p, m)
-	a.agentRollbackOverlay(c, t, p)
+	a.chatCtrl().AgentRollbackOverlay(c, t, p)
 	a.companion().RenderSideChatDeleteOverlay(c, t, p)
 	a.worktreeUI().RenderOrphanDeleteModal(c, t, p, kit.AgentTones(a.agentChatTones(t, p)), a.agentSurfaces(t, p), a.tx(c))
 	a.media().RenderVideoPreviewOverlay(c, t, p)

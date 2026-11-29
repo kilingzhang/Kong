@@ -3,6 +3,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"fmt"
 	"kong/internal/agentproto"
 	"kong/internal/ui/chat/gitpanel"
@@ -17,7 +18,7 @@ import (
 	"kong/internal/kongrpc"
 )
 
-func seedDesktopFPSApp(tb testing.TB, numSessions, numTurns, material int) (*app, agentproto.Project, agentproto.Session, *UIBlock, *agentSessionView) {
+func seedDesktopFPSApp(tb testing.TB, numSessions, numTurns, material int) (*app, agentproto.Project, agentproto.Session, *UIBlock, *chat.SessionView) {
 	tb.Helper()
 	a, proj, sess, blk, sv := seedMobileFPSApp(tb, numSessions, numTurns, material)
 	d := true
@@ -51,14 +52,14 @@ func newDesktopFPSTester(a *app) *ui.Tester {
 func BenchmarkDesktopChatScroll40TurnsGlass(b *testing.B) {
 	a, _, _, blk, _ := seedDesktopFPSApp(b, 120, 40, 0)
 	tt := newDesktopFPSTester(a)
-	pv := a.agent.ensurePaneView(blk.ID)
-	pv.creating.pinnedBottom = false
-	maxY := pv.scroll.MaxY
+	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
+	pv.Creating.PinnedBottom = false
+	maxY := pv.Scroll.MaxY
 	if maxY < 400 {
 		b.Fatalf("expected scrollable desktop 40-turn chat, got maxY=%.1f", maxY)
 	}
 	// Pre-scroll away from bottom and let the Jump-to-Latest pill entrance settle.
-	pv.scroll.Y = maxY * 0.5
+	pv.Scroll.Y = maxY * 0.5
 	for range 8 {
 		tt.Advance(50 * time.Millisecond)
 		tt.Frame()
@@ -66,7 +67,7 @@ func BenchmarkDesktopChatScroll40TurnsGlass(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		pv.scroll.Y = float32((i*67)%int(maxY-40)) + 20
+		pv.Scroll.Y = float32((i*67)%int(maxY-40)) + 20
 		tt.Advance(8 * time.Millisecond)
 		tt.Frame()
 	}
@@ -75,13 +76,13 @@ func BenchmarkDesktopChatScroll40TurnsGlass(b *testing.B) {
 func BenchmarkDesktopChatScroll40TurnsClassic(b *testing.B) {
 	a, _, _, blk, _ := seedDesktopFPSApp(b, 120, 40, 1)
 	tt := newDesktopFPSTester(a)
-	pv := a.agent.ensurePaneView(blk.ID)
-	pv.creating.pinnedBottom = false
-	maxY := pv.scroll.MaxY
+	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
+	pv.Creating.PinnedBottom = false
+	maxY := pv.Scroll.MaxY
 	if maxY < 400 {
 		b.Fatalf("expected scrollable desktop 40-turn chat (classic), got maxY=%.1f", maxY)
 	}
-	pv.scroll.Y = maxY * 0.5
+	pv.Scroll.Y = maxY * 0.5
 	for range 8 {
 		tt.Advance(50 * time.Millisecond)
 		tt.Frame()
@@ -89,7 +90,7 @@ func BenchmarkDesktopChatScroll40TurnsClassic(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		pv.scroll.Y = float32((i*67)%int(maxY-40)) + 20
+		pv.Scroll.Y = float32((i*67)%int(maxY-40)) + 20
 		tt.Advance(8 * time.Millisecond)
 		tt.Frame()
 	}
@@ -98,14 +99,14 @@ func BenchmarkDesktopChatScroll40TurnsClassic(b *testing.B) {
 func BenchmarkDesktopSidebarScroll120Glass(b *testing.B) {
 	a, _, _, _, _ := seedDesktopFPSApp(b, 120, 20, 0)
 	tt := newDesktopFPSTester(a)
-	maxY := a.agent.sidebarShelves.SidebarListScroll.MaxY
+	maxY := a.chatCtrl().State.SidebarShelves.SidebarListScroll.MaxY
 	if maxY < 200 {
 		b.Fatalf("expected scrollable desktop sidebar, got maxY=%.1f", maxY)
 	}
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		a.agent.sidebarShelves.SidebarListScroll.Y = float32((i*41)%int(maxY-40)) + 20
+		a.chatCtrl().State.SidebarShelves.SidebarListScroll.Y = float32((i*41)%int(maxY-40)) + 20
 		tt.Advance(8 * time.Millisecond)
 		tt.Frame()
 	}
@@ -214,7 +215,7 @@ func BenchmarkDesktopSettingsArchive150Scroll(b *testing.B) {
 			ArchivedAt: &at,
 		})
 	}
-	a.agent.index.ArchivedSessions = archived
+	a.chatCtrl().State.Index.ArchivedSessions = archived
 	a.gwMgr().MarkArchivedSessionsStale(localServerID, true)
 	a.settings.Navigate(settingsui.CategoryIndex("sessions"))
 	a.settings.NavigateSubpage("archive")
@@ -280,15 +281,15 @@ func TestDesktopIdleZeroPendingFramesAndSingleFrameScroll(t *testing.T) {
 		t.Fatalf("expected idle desktop to settle in 1 view with FramePending=false, got views=%d pending=%v", views, tt.FramePending())
 	}
 
-	pv := a.agent.ensurePaneView(blk.ID)
-	pv.creating.pinnedBottom = false
-	pv.scroll.Y = pv.scroll.MaxY * 0.5
+	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
+	pv.Creating.PinnedBottom = false
+	pv.Scroll.Y = pv.Scroll.MaxY * 0.5
 	for range 10 {
 		tt.Advance(50 * time.Millisecond)
 		tt.Frame()
 	}
 	views = 0
-	pv.scroll.Y = pv.scroll.MaxY * 0.4
+	pv.Scroll.Y = pv.Scroll.MaxY * 0.4
 	tt.Advance(8 * time.Millisecond)
 	tt.Frame()
 	if views > 2 || tt.FramePending() {
@@ -298,14 +299,14 @@ func TestDesktopIdleZeroPendingFramesAndSingleFrameScroll(t *testing.T) {
 		t.Fatalf("expected 40 cached turn minimap labels on sv, got %d", len(sv.TurnCache.CachedTurnLabels))
 	}
 	// Verify desktop lookup maps match linear scans accurately.
-	for _, s := range a.agent.index.Sessions {
-		got, ok := a.agentFindSession(s.ID)
+	for _, s := range a.chatCtrl().State.Index.Sessions {
+		got, ok := a.chatCtrl().AgentFindSession(s.ID)
 		if !ok || got.ID != s.ID {
 			t.Fatalf("agentFindSession(%q) failed: ok=%v got=%q", s.ID, ok, got.ID)
 		}
 	}
-	for _, pr := range a.agent.index.Projects {
-		got, ok := a.agentFindProject(pr.ID)
+	for _, pr := range a.chatCtrl().State.Index.Projects {
+		got, ok := a.chatCtrl().AgentFindProject(pr.ID)
 		if !ok || got.ID != pr.ID {
 			t.Fatalf("agentFindProject(%q) failed: ok=%v got=%q", pr.ID, ok, got.ID)
 		}
@@ -326,7 +327,7 @@ func TestDesktopArchiveSettingsVirtualScrollAndCache(t *testing.T) {
 			ArchivedAt: &at,
 		})
 	}
-	a.agent.index.ArchivedSessions = archived
+	a.chatCtrl().State.Index.ArchivedSessions = archived
 	a.gwMgr().MarkArchivedSessionsStale(localServerID, true)
 	a.settings.Navigate(settingsui.CategoryIndex("sessions"))
 	a.settings.NavigateSubpage("archive")

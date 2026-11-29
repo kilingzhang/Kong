@@ -330,7 +330,7 @@ func TestScreensaverFluidInteractionAndExit(t *testing.T) {
 	if !a.shell().Screensaver.Open {
 		t.Fatal("Cmd+K unexpectedly exited screensaver")
 	}
-	if a.agent.paletteNav.PaletteOpen {
+	if a.chatCtrl().State.PaletteNav.PaletteOpen {
 		t.Fatal("key leaked through and opened Quick Switcher")
 	}
 	tt.Type("hello")
@@ -345,7 +345,7 @@ func TestScreensaverFluidInteractionAndExit(t *testing.T) {
 	if a.shell().Screensaver.Open {
 		t.Fatal("Esc did not exit screensaver")
 	}
-	if a.agent.paletteNav.PaletteOpen {
+	if a.chatCtrl().State.PaletteNav.PaletteOpen {
 		t.Fatal("Esc leaked through and opened Quick Switcher")
 	}
 }
@@ -448,7 +448,7 @@ func TestScreensaverHUDPluralizationPureAndMotionOff(t *testing.T) {
 		}
 
 		// Count both regular and Creation Mode running sessions in screensaver HUD.
-		a.agent.index.Sessions = []agentproto.Session{
+		a.chatCtrl().State.Index.Sessions = []agentproto.Session{
 			{ID: "sess-1", Status: "running"},
 		}
 		tt.Frame()
@@ -456,7 +456,7 @@ func TestScreensaverHUDPluralizationPureAndMotionOff(t *testing.T) {
 			t.Fatalf("%s 1-session HUD text missing: %v", lang.code, tt.Texts())
 		}
 
-		a.agent.index.Sessions = append(a.agent.index.Sessions, agentproto.Session{ID: "self-1", Status: "running", Lineage: agentproto.SessionLineage{Role: agentproto.SessionRoleCreation}})
+		a.chatCtrl().State.Index.Sessions = append(a.chatCtrl().State.Index.Sessions, agentproto.Session{ID: "self-1", Status: "running", Lineage: agentproto.SessionLineage{Role: agentproto.SessionRoleCreation}})
 		tt.Frame()
 		if !tt.HasText(lang.two) {
 			t.Fatalf("%s 2-session HUD text missing (including creation): %v", lang.code, tt.Texts())
@@ -468,7 +468,7 @@ func TestScreensaverHUDPluralizationPureAndMotionOff(t *testing.T) {
 	aPure.shell().Onboarding.SeedOverride = 42
 	aPure.shell().Screensaver.ClockOverride = "23:45"
 	aPure.prefs.Interface.ScreensaverShowHUD = false
-	aPure.agent.index.Sessions = []agentproto.Session{{ID: "s1", Status: "running"}}
+	aPure.chatCtrl().State.Index.Sessions = []agentproto.Session{{ID: "s1", Status: "running"}}
 	aPure.shell().StartScreensaver()
 	ttPure := newTester(t, aPure)
 	ttPure.SetSize(1120, 720)
@@ -543,7 +543,7 @@ func TestScreensaverRenderArtifacts(t *testing.T) {
 
 	aDark := newEmptyFluidTestApp("en", 1, true, kit.MotionSnappy)
 	aDark.shell().Screensaver.ClockOverride = "23:45"
-	aDark.agent.index.Sessions = []agentproto.Session{
+	aDark.chatCtrl().State.Index.Sessions = []agentproto.Session{
 		{ID: "s1", Status: "running"},
 		{ID: "s2", Status: "running"},
 		{ID: "self", Status: "running", Lineage: agentproto.SessionLineage{Role: agentproto.SessionRoleCreation}},
@@ -564,7 +564,7 @@ func TestScreensaverRenderArtifacts(t *testing.T) {
 
 	aApproval := newEmptyFluidTestApp("en", 1, true, kit.MotionSnappy)
 	aApproval.shell().Screensaver.ClockOverride = "23:48"
-	aApproval.agent.index.Sessions = []agentproto.Session{
+	aApproval.chatCtrl().State.Index.Sessions = []agentproto.Session{
 		{ID: "s1", Status: "running", PendingCount: 2},
 	}
 	save("screensaver-en-approval", aApproval, false, true, false)
@@ -613,13 +613,13 @@ func TestScreensaverRenderArtifacts(t *testing.T) {
 	aCompleted := newEmptyFluidTestApp("zh-Hans", 1, false, kit.MotionSnappy)
 	aCompleted.shell().Onboarding.SeedOverride = 42
 	aCompleted.shell().Screensaver.ClockOverride = "09:42"
-	aCompleted.agent.index.Sessions = []agentproto.Session{{ID: "s1", Status: "running"}}
+	aCompleted.chatCtrl().State.Index.Sessions = []agentproto.Session{{ID: "s1", Status: "running"}}
 	aCompleted.shell().StartScreensaver()
 	ttDone := newTester(t, aCompleted)
 	ttDone.SetSize(1120, 720)
 	ttDone.SetDark(false)
 	ttDone.Frame()
-	aCompleted.agent.index.Sessions[0].Status = "idle"
+	aCompleted.chatCtrl().State.Index.Sessions[0].Status = "idle"
 	ttDone.Frame()
 	ttDone.Advance(140 * time.Millisecond)
 	ttDone.Frame()
@@ -796,12 +796,12 @@ func TestScreensaverApprovalCompletionAndDynamicMenus(t *testing.T) {
 	a := newEmptyFluidTestApp("en", 1, true, kit.MotionSnappy)
 	a.shell().Onboarding.SeedOverride = 42
 	a.shell().Screensaver.ClockOverride = "23:45"
-	a.agent.index.Projects = []agentproto.Project{{ID: "p1", Name: "Kong", RootPath: "/tmp/kong"}}
-	a.agent.index.Sessions = []agentproto.Session{
+	a.chatCtrl().State.Index.Projects = []agentproto.Project{{ID: "p1", Name: "Kong", RootPath: "/tmp/kong"}}
+	a.chatCtrl().State.Index.Sessions = []agentproto.Session{
 		{ID: "sess-idle", ProjectID: "p1", Title: "Idle", Status: "idle"},
 		{ID: "sess-need-approval", ProjectID: "p1", Title: "Needs Approval", Status: "running", PendingCount: 2},
 	}
-	a.bindActivePaneToSession("sess-idle")
+	a.chatCtrl().BindActivePaneToSession("sess-idle")
 
 	a.shell().StartScreensaver()
 	tt := newTester(t, a)
@@ -857,14 +857,14 @@ func TestScreensaverApprovalCompletionAndDynamicMenus(t *testing.T) {
 	}
 
 	// Completion ripple: running count transitions from 1 -> 0 while screensaver is open.
-	a.agent.index.Sessions = []agentproto.Session{
+	a.chatCtrl().State.Index.Sessions = []agentproto.Session{
 		{ID: "sess-work", ProjectID: "p1", Title: "Working", Status: "running"},
 	}
 	tt.Advance(260 * time.Millisecond)
 	tt.Frame()
 	a.shell().StartScreensaver()
 	tt.Frame()
-	a.agent.index.Sessions[0].Status = "idle"
+	a.chatCtrl().State.Index.Sessions[0].Status = "idle"
 	tt.Frame()
 	if !tt.HasText("All sessions completed") {
 		t.Fatalf("expected completion HUD label in en, got: %v", tt.Texts())

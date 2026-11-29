@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"context"
 	"encoding/json"
 	"errors"
@@ -100,8 +101,8 @@ func TestStatelessClientTranslationDelegatesAllExecutionToServerGateway(t *testi
 	}
 
 	// 3. Server-broadcast session_overlay_updated updates rendered session items cleanly.
-	sv := a.agent.ensureSessionView("sess-1")
-	sv.Items = []*agentRenderItem{{ID: "item-1", Kind: "assistant", Text: "Build succeeded."}}
+	sv := a.chatCtrl().State.EnsureSessionView("sess-1")
+	sv.Items = []*chat.AgentRenderItem{{ID: "item-1", Kind: "assistant", Text: "Build succeeded."}}
 	rawEv, _ := json.Marshal(kongrpc.SessionOverlayUpdatedEvent{
 		SessionID: "sess-1",
 		ItemID:    "item-1",
@@ -152,8 +153,8 @@ func TestTranslationQueuedRetranslateAndOptimisticUserBubbleAlignment(t *testing
 	a.prefs.Translation.DefaultEnabled = true
 	a.prefs.Translation.ReadingMode = prefs.TranslationModeBilingual
 
-	sv := a.agent.ensureSessionView("sess-align-1")
-	sv.Items = []*agentRenderItem{
+	sv := a.chatCtrl().State.EnsureSessionView("sess-align-1")
+	sv.Items = []*chat.AgentRenderItem{
 		{
 			ID:         "optimistic-user-1",
 			UIKey:      "optimistic-user-1",
@@ -199,7 +200,7 @@ func TestTranslationQueuedRetranslateAndOptimisticUserBubbleAlignment(t *testing
 	// 2. Server-echoed English user item (shorter byte length than Chinese!) with hydrated user_translation
 	// overlay merges into the single optimistic user bubble without duplicating, keeping Chinese primary
 	// display text and English sent text.
-	applied := a.applyAgentUserEventItem(sv, agentproto.SessionEvent{
+	applied := a.chatCtrl().ApplyAgentUserEventItem(sv, agentproto.SessionEvent{
 		SessionID: "sess-align-1",
 		TurnID:    "turn-1",
 		ItemID:    "user-real-1",
@@ -234,7 +235,7 @@ func TestTranslationQueuedRetranslateAndOptimisticUserBubbleAlignment(t *testing
 	if userItem.Text != "Fix nil ptr" {
 		t.Fatalf("expected item.Text updated to shorter English sent text, got %q", userItem.Text)
 	}
-	if gotDisp := a.translation().UserBubbleDisplayText(translationItemSnapshot(userItem)); gotDisp != "帮我修一下这里的空指针问题" {
+	if gotDisp := a.translation().UserBubbleDisplayText(chat.TranslationItemSnapshot(userItem)); gotDisp != "帮我修一下这里的空指针问题" {
 		t.Fatalf("expected bilingual primary bubble text to show original Chinese, got %q", gotDisp)
 	}
 	if gotOrig := a.translation().UserOriginalPromptForSent("sess-align-1", "", "Fix nil ptr"); gotOrig != "帮我修一下这里的空指针问题" {
@@ -242,8 +243,8 @@ func TestTranslationQueuedRetranslateAndOptimisticUserBubbleAlignment(t *testing
 	}
 
 	// 3. Also verify itemless session_overlay_updated (ItemID == "") updates an optimistic Chinese user bubble directly.
-	sv2 := a.agent.ensureSessionView("sess-align-2")
-	sv2.Items = []*agentRenderItem{{
+	sv2 := a.chatCtrl().State.EnsureSessionView("sess-align-2")
+	sv2.Items = []*chat.AgentRenderItem{{
 		ID:         "optimistic-user-2",
 		Kind:       "user",
 		Text:       "在吗",
@@ -263,15 +264,15 @@ func TestTranslationQueuedRetranslateAndOptimisticUserBubbleAlignment(t *testing
 		},
 	})
 	a.gwMgr().HandleServerOverlayUpdatedEvent("", rawUserOv)
-	if sv2.Items[0].Text != "Are you there?" || a.translation().UserBubbleDisplayText(translationItemSnapshot(sv2.Items[0])) != "在吗" {
+	if sv2.Items[0].Text != "Are you there?" || a.translation().UserBubbleDisplayText(chat.TranslationItemSnapshot(sv2.Items[0])) != "在吗" {
 		t.Fatalf("expected itemless user_translation overlay to align optimistic bubble, got text=%q disp=%q",
-			sv2.Items[0].Text, a.translation().UserBubbleDisplayText(translationItemSnapshot(sv2.Items[0])))
+			sv2.Items[0].Text, a.translation().UserBubbleDisplayText(chat.TranslationItemSnapshot(sv2.Items[0])))
 	}
 
 	// 4. Even if an early user event arrives for the same TurnID BEFORE ExtensionOverlays is attached,
 	// applyAgentUserEventItem must still merge into the single optimistic user bubble (never duplicating).
-	sv3 := a.agent.ensureSessionView("sess-align-3")
-	sv3.Items = []*agentRenderItem{{
+	sv3 := a.chatCtrl().State.EnsureSessionView("sess-align-3")
+	sv3.Items = []*chat.AgentRenderItem{{
 		ID:         "optimistic-user-3",
 		UIKey:      "optimistic-user-3",
 		TurnID:     "turn-3",
@@ -281,7 +282,7 @@ func TestTranslationQueuedRetranslateAndOptimisticUserBubbleAlignment(t *testing
 		Completed:  true,
 		Optimistic: true,
 	}}
-	if !a.applyAgentUserEventItem(sv3, agentproto.SessionEvent{
+	if !a.chatCtrl().ApplyAgentUserEventItem(sv3, agentproto.SessionEvent{
 		SessionID: "sess-align-3",
 		TurnID:    "turn-3",
 		ItemID:    "user-real-3",
@@ -293,7 +294,7 @@ func TestTranslationQueuedRetranslateAndOptimisticUserBubbleAlignment(t *testing
 	if len(sv3.Items) != 1 || sv3.Items[0].ID != "user-real-3" {
 		t.Fatalf("expected exactly 1 merged user bubble, got %d items (%+v)", len(sv3.Items), sv3.Items)
 	}
-	if got := a.translation().UserBubbleDisplayText(translationItemSnapshot(sv3.Items[0])); got != "有现成的官方接口吗 文档啥的 " {
+	if got := a.translation().UserBubbleDisplayText(chat.TranslationItemSnapshot(sv3.Items[0])); got != "有现成的官方接口吗 文档啥的 " {
 		t.Fatalf("expected original Chinese text preserved without flash, got %q", got)
 	}
 }
@@ -344,17 +345,17 @@ func TestSelectionTranslationRoutesToSessionOwnerAndFallsBackToIngress(t *testin
 	wl := a.wsCtrl().EnsureLayout()
 	blk := wl.CreateBlock(blockKindAgentChat)
 	blk.SessionID = qualifyServerEntityID("host:dev", "sess-remote-1")
-	pv := a.agent.ensurePaneView(blk.ID)
+	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
 
 	// 1. Primary path: routes directly to session owner "host:dev".
-	a.translation().StartPaneSelection(a.selectionTranslationTargetNode(nil, pv, ""), &pv.transUI, "architecture", ui.Rect{X: 10, Y: 10, W: 80, H: 20})
+	a.translation().StartPaneSelection(a.selectionTranslationTargetNode(nil, pv, ""), &pv.TransUI, "architecture", ui.Rect{X: 10, Y: 10, W: 80, H: 20})
 	select {
 	case <-doneCh:
 	case <-time.After(3 * time.Second):
 		t.Fatal("timed out waiting for remote-owned selection translation")
 	}
-	if pv.transUI.SelectionPopup == nil || pv.transUI.SelectionPopup.ErrText != "" || pv.transUI.SelectionPopup.Translation != "架构（来自 dev）" {
-		t.Fatalf("expected translation from host:dev, got %+v", pv.transUI.SelectionPopup)
+	if pv.TransUI.SelectionPopup == nil || pv.TransUI.SelectionPopup.ErrText != "" || pv.TransUI.SelectionPopup.Translation != "架构（来自 dev）" {
+		t.Fatalf("expected translation from host:dev, got %+v", pv.TransUI.SelectionPopup)
 	}
 	mu.Lock()
 	if len(calledOn) != 1 || calledOn[0] != "host:dev" {
@@ -365,14 +366,14 @@ func TestSelectionTranslationRoutesToSessionOwnerAndFallsBackToIngress(t *testin
 	mu.Unlock()
 
 	// 2. Fallback path: if remote owner has no translation backend, automatically falls back to ingress node "".
-	a.translation().StartPaneSelection(a.selectionTranslationTargetNode(nil, pv, ""), &pv.transUI, "architecture", ui.Rect{X: 10, Y: 10, W: 80, H: 20})
+	a.translation().StartPaneSelection(a.selectionTranslationTargetNode(nil, pv, ""), &pv.TransUI, "architecture", ui.Rect{X: 10, Y: 10, W: 80, H: 20})
 	select {
 	case <-doneCh:
 	case <-time.After(3 * time.Second):
 		t.Fatal("timed out waiting for ingress fallback selection translation")
 	}
-	if pv.transUI.SelectionPopup == nil || pv.transUI.SelectionPopup.ErrText != "" || pv.transUI.SelectionPopup.Translation != "架构（来自入口回退）" {
-		t.Fatalf("expected fallback translation from ingress node, got %+v", pv.transUI.SelectionPopup)
+	if pv.TransUI.SelectionPopup == nil || pv.TransUI.SelectionPopup.ErrText != "" || pv.TransUI.SelectionPopup.Translation != "架构（来自入口回退）" {
+		t.Fatalf("expected fallback translation from ingress node, got %+v", pv.TransUI.SelectionPopup)
 	}
 	mu.Lock()
 	if len(calledOn) != 2 || calledOn[0] != "host:dev" || calledOn[1] != "" {
@@ -399,8 +400,8 @@ func TestTranslationOverlayOrderingAndStop(t *testing.T) {
 	})
 	a.setTestGateway(gw)
 
-	sv := a.agent.ensureSessionView("sess-1")
-	sv.Items = []*agentRenderItem{{ID: "item-1", Kind: "assistant", Text: "Build succeeded.", Completed: true, Status: "completed"}}
+	sv := a.chatCtrl().State.EnsureSessionView("sess-1")
+	sv.Items = []*chat.AgentRenderItem{{ID: "item-1", Kind: "assistant", Text: "Build succeeded.", Completed: true, Status: "completed"}}
 	item := sv.Items[0]
 
 	ev := func(status, translated string, ts int64) agentproto.SessionEvent {
@@ -419,7 +420,7 @@ func TestTranslationOverlayOrderingAndStop(t *testing.T) {
 	}
 
 	// 1. A translating marker appears, then an OLDER ready frame must not apply.
-	ovTarget := &sessionOverlayTarget{sv: sv, sessID: "sess-1"}
+	ovTarget := chat.NewSessionOverlayTarget(sv, "sess-1")
 	a.translation().ApplyExtensionOverlayEvent(ovTarget, ev("translating", "", 1000))
 	if ov := item.ExtensionOverlays[translationui.PluginID]; ov == nil || ov.Status != "translating" {
 		t.Fatalf("expected translating overlay, got %+v", ov)
@@ -502,15 +503,15 @@ func TestHoverTranslateActionUsesCacheAndAppliesImmediateResult(t *testing.T) {
 	a.prefs.Translation.Enabled = true
 	a.prefs.Translation.DefaultEnabled = true
 
-	sv := a.agent.ensureSessionView("sess-hover-cache")
-	item := &agentRenderItem{
+	sv := a.chatCtrl().State.EnsureSessionView("sess-hover-cache")
+	item := &chat.AgentRenderItem{
 		ID:        "asst-hover-1",
 		Kind:      "assistant",
 		Text:      "Cached English message.",
 		Status:    "completed",
 		Completed: true,
 	}
-	sv.Items = []*agentRenderItem{item}
+	sv.Items = []*chat.AgentRenderItem{item}
 	sv.IndexRenderItem(item)
 
 	// Simulate the hover Translate action (force=false) and verify it applies the cached overlay immediately.

@@ -37,8 +37,8 @@ func TestMobileLiquidGlassMaterialAndFallbacks(t *testing.T) {
 	}
 
 	// Open mobile bottom sheet with Liquid Glass active and verify clean render.
-	pv := a.agent.ensurePaneView(blk.ID)
-	pv.pickerUI.modelPickerOpen = true
+	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
+	pv.PickerUI.ModelPickerOpen = true
 	tt.Frame()
 	tt.Frame()
 	if _, ok := tt.AccessByRole(ui.RoleDialog, a.msg().AgentModelPickerLabel()); !ok {
@@ -68,7 +68,7 @@ func TestMobileLiquidGlassMaterialAndFallbacks(t *testing.T) {
 	}
 
 	// Re-enable Glass and exercise iPad overlay drawer + Slide-Over Inspector.
-	pv.pickerUI.modelPickerOpen = false
+	pv.PickerUI.ModelPickerOpen = false
 	a.material = 0
 	sampleFile := filepath.Join(proj.RootPath, "glass_check.go")
 	if err := os.WriteFile(sampleFile, []byte("package main\nfunc glassOK() {}\n"), 0o644); err != nil {

@@ -235,7 +235,7 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 			}
 		}
 	}
-	a.agent.binCodex.BinaryDispatchMain = enqueue
+	a.chatCtrl().State.BinCodex.BinaryDispatchMain = enqueue
 
 	svc, err := agentsvc.New(agentsvc.Options{
 		StateDir:       stateDir,
@@ -276,7 +276,7 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 			}
 			time.Sleep(15 * time.Millisecond)
 		}
-		t.Fatalf("timed out waiting for UI condition (agyBinary=%+v, texts=%v)", a.agent.agyBinary, tt.Texts())
+		t.Fatalf("timed out waiting for UI condition (agyBinary=%+v, texts=%v)", a.chatCtrl().State.AgyBinary, tt.Texts())
 	}
 
 	// 1. Navigate to Agents and verify unified Agents & Accounts card with both rows uninstalled + Orchestration & Updates.
@@ -377,7 +377,7 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 	}
 	click(t, tt, "Uninstall Runtime")
 	pumpUntil(5*time.Second, func() bool {
-		return !a.agent.binCodex.Binary.Installed && !a.settings.CLIRuntimes.CodexConfirmOpen
+		return !a.chatCtrl().State.BinCodex.Binary.Installed && !a.settings.CLIRuntimes.CodexConfirmOpen
 	})
 
 	// Return to Agents main page before testing Antigravity install -> manage subpage.
@@ -395,7 +395,7 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 		t.Fatal("timed out waiting for stalled Antigravity download to start")
 	}
 	pumpUntil(5*time.Second, func() bool {
-		return a.agent.agyBinary.Phase == agentproto.BinaryPhaseDownloading && tt.HasText("Cancel")
+		return a.chatCtrl().State.AgyBinary.Phase == agentproto.BinaryPhaseDownloading && tt.HasText("Cancel")
 	})
 	click(t, tt, "Cancel Antigravity Operation")
 	pumpUntil(5*time.Second, func() bool {
@@ -407,7 +407,7 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 	mu.Unlock()
 	click(t, tt, "Retry Antigravity Install")
 	pumpUntil(5*time.Second, func() bool {
-		return tt.HasText("v1.5.10 · Ready") && a.agent.agyBinary.CanRemoveManaged
+		return tt.HasText("v1.5.10 · Ready") && a.chatCtrl().State.AgyBinary.CanRemoveManaged
 	})
 
 	a.settings.NavigateSubpage("agent_antigravity")
@@ -433,7 +433,7 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 	}
 	click(t, tt, "Uninstall Runtime")
 	pumpUntil(5*time.Second, func() bool {
-		return !a.agent.agyBinary.Installed && !a.settings.CLIRuntimes.AgyConfirmOpen
+		return !a.chatCtrl().State.AgyBinary.Installed && !a.settings.CLIRuntimes.AgyConfirmOpen
 	})
 
 	// 6. Exercise system $PATH agy single-copy takeover + atomic in-place update (zero managed copy).
@@ -469,7 +469,7 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 	})
 	click(t, tt, "Update Antigravity to 1.5.12")
 	pumpUntil(5*time.Second, func() bool {
-		return tt.HasText("v1.5.12 · Ready") && a.agent.agyBinary.Source == agentproto.BinarySourceSystem
+		return tt.HasText("v1.5.12 · Ready") && a.chatCtrl().State.AgyBinary.Source == agentproto.BinarySourceSystem
 	})
 	if _, err := os.Stat(filepath.Join(stateDir, "tools", "antigravity")); !os.IsNotExist(err) {
 		t.Fatalf("expected zero managed duplicate copy after in-place system PATH update, got err=%v", err)
@@ -604,10 +604,10 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 	if _, snap, err := svc.AddProject("demo", t.TempDir()); err != nil {
 		t.Fatal(err)
 	} else {
-		a.applyAgentIndex(snap)
+		a.chatCtrl().ApplyAgentIndex(snap)
 	}
-	a.agent.providerStat.DaemonLoaded = true
-	a.agent.providerStat.Daemon = agentproto.DaemonStatus{Running: false, CodexPath: ""}
+	a.chatCtrl().State.ProviderStat.DaemonLoaded = true
+	a.chatCtrl().State.ProviderStat.Daemon = agentproto.DaemonStatus{Running: false, CodexPath: ""}
 	chatTT := newTester(t, a)
 	chatTT.Frame()
 	if !chatTT.HasText("Codex CLI not found in PATH") || !chatTT.HasText("Install Codex") {
@@ -616,7 +616,7 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 	click(t, chatTT, "Install Codex")
 	pumpUntil(5*time.Second, func() bool {
 		chatTT.Frame()
-		return a.agent.binCodex.Binary.Installed && a.agent.binCodex.Binary.InstalledVersion == "0.170.0"
+		return a.chatCtrl().State.BinCodex.Binary.Installed && a.chatCtrl().State.BinCodex.Binary.InstalledVersion == "0.170.0"
 	})
 }
 
@@ -871,7 +871,7 @@ func TestKongCLIAndExternalCLIRuntimesUISettings(t *testing.T) {
 
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.agent.binCodex.BinaryDispatchMain = enqueue
+	a.chatCtrl().State.BinCodex.BinaryDispatchMain = enqueue
 
 	svc, err := agentsvc.New(agentsvc.Options{
 		StateDir:                 t.TempDir(),
@@ -909,7 +909,7 @@ func TestKongCLIAndExternalCLIRuntimesUISettings(t *testing.T) {
 			}
 			time.Sleep(15 * time.Millisecond)
 		}
-		t.Fatalf("timed out waiting for UI condition (agyBinary=%+v, texts=%v)", a.agent.agyBinary, tt.Texts())
+		t.Fatalf("timed out waiting for UI condition (agyBinary=%+v, texts=%v)", a.chatCtrl().State.AgyBinary, tt.Texts())
 	}
 	assertVerticalOrder := func(labels ...string) {
 		t.Helper()
@@ -1242,14 +1242,14 @@ func (a *app) clearExternalEngineModelsCacheForServer(serverID string) {
 	sid := normalizeServerID(serverID)
 	prefix := sid + "::"
 	a.gwMgr().EnsureExtCLIMaps()
-	for k := range a.agent.binExtB.ExtModelsLoaded {
+	for k := range a.chatCtrl().State.BinExtB.ExtModelsLoaded {
 		if strings.HasPrefix(k, prefix) {
-			delete(a.agent.binExtB.ExtModelsLoaded, k)
+			delete(a.chatCtrl().State.BinExtB.ExtModelsLoaded, k)
 		}
 	}
-	for k := range a.agent.binExtB.ExtModelsFailedAt {
+	for k := range a.chatCtrl().State.BinExtB.ExtModelsFailedAt {
 		if strings.HasPrefix(k, prefix) {
-			delete(a.agent.binExtB.ExtModelsFailedAt, k)
+			delete(a.chatCtrl().State.BinExtB.ExtModelsFailedAt, k)
 		}
 	}
 }

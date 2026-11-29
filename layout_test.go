@@ -646,7 +646,7 @@ func TestSplitFloatingLayerCloseControls(t *testing.T) {
 
 	// Split again into 2 floating leaves, then click the top close-float button to close the whole floating layer.
 	a.sidebarUI().ToggleQuickPalette(true)
-	a.agent.paletteNav.PaletteQuery = m.PaletteCmdSplitRight()
+	a.chatCtrl().State.PaletteNav.PaletteQuery = m.PaletteCmdSplitRight()
 	tt.Frame()
 	click(t, tt, m.PaletteCmdSplitRight())
 	tt.Frame()

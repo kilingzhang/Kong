@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"archive/tar"
 	"bufio"
 	"bytes"
@@ -564,7 +565,7 @@ func TestExtensionPluginsSettingsLifecycleAndBilingualUI(t *testing.T) {
 		}
 	}
 	a.subsystems.extDispatchMain = enqueue
-	a.agent.binCodex.BinaryDispatchMain = enqueue
+	a.chatCtrl().State.BinCodex.BinaryDispatchMain = enqueue
 
 	// Tall viewport so Extension Plugins + Advanced plugin diagnostics are visible without clipping.
 	tt := testpreview.NewTester(t, a.settingsView, 980, 1680)
@@ -855,12 +856,12 @@ func TestAgentExtensionTimelineCardsAndRightPanelPreview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
 	tt.SetSize(1240, 780)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	tt.Frame()
 
 	chatBlockID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
@@ -896,10 +897,10 @@ func TestAgentExtensionTimelineCardsAndRightPanelPreview(t *testing.T) {
 		Artifact:   artMeta,
 	}
 
-	sv := a.agent.ensureSessionView(sessID)
+	sv := a.chatCtrl().State.EnsureSessionView(sessID)
 	sv.Hydration.Hydrated = true
 	sv.Status = "idle"
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{
 			ID:        "u-1",
 			TurnID:    "turn-1",
@@ -1097,19 +1098,19 @@ func TestArtideckLegacyMarkdownOpensOnOwningServer(t *testing.T) {
 			proj.ID = qualifyServerEntityID(serverID, proj.ID)
 			sess.ID, sess.ProjectID = qualifyServerEntityID(serverID, sess.ID), proj.ID
 			sess.MessageCount = 1
-			a.applyAgentIndex(agentproto.IndexSnapshot{Projects: []agentproto.Project{proj}, Sessions: []agentproto.Session{sess}})
+			a.chatCtrl().ApplyAgentIndex(agentproto.IndexSnapshot{Projects: []agentproto.Project{proj}, Sessions: []agentproto.Session{sess}})
 			tt := newTester(t, a)
 			if desktop {
 				tt.SetSize(1240, 780)
 			} else {
 				tt.SetSize(390, 844)
 			}
-			a.bindActivePaneToSession(sess.ID)
+			a.chatCtrl().BindActivePaneToSession(sess.ID)
 			a.wsCtrl().EnterPhoneThreadView()
-			sv := a.agent.ensureSessionView(sess.ID)
+			sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 			sv.Hydration.Hydrated, sv.Status = true, "idle"
 			const legacyURL = "http://localhost:27320/document/SdS69ImT5fQoRBwZzVboX"
-			sv.Items = []*agentRenderItem{
+			sv.Items = []*chat.AgentRenderItem{
 				{ID: "u", TurnID: "turn", Kind: "user", Text: "Open this review", Completed: true},
 				{ID: "a", TurnID: "turn", Kind: "assistant", Text: legacyURL, Completed: true},
 			}
@@ -1207,16 +1208,16 @@ func TestExtensionsChangedInvalidatesClientSkillsCache(t *testing.T) {
 	localProjID := "proj-local"
 	remoteProjID := qualifyServerEntityID(remoteServer, "proj-remote")
 
-	a.agent.statCaches.skillsByProject[localProjID] = []agentproto.SkillMeta{
+	a.chatCtrl().State.StatCaches.SkillsByProject[localProjID] = []agentproto.SkillMeta{
 		{Name: "artifacts", Enabled: true},
 		{Name: "brainstorming", Enabled: true},
 	}
-	a.agent.statCaches.skillsLoading[localProjID] = true
-	a.agent.statCaches.skillsByProject[remoteProjID] = []agentproto.SkillMeta{
+	a.chatCtrl().State.StatCaches.SkillsLoading[localProjID] = true
+	a.chatCtrl().State.StatCaches.SkillsByProject[remoteProjID] = []agentproto.SkillMeta{
 		{Name: "artifacts", Enabled: true},
 		{Name: "brainstorming", Enabled: true},
 	}
-	a.agent.statCaches.skillsLoading[remoteProjID] = true
+	a.chatCtrl().State.StatCaches.SkillsLoading[remoteProjID] = true
 
 	// Local extensions_changed clears only local project skill caches and bumps local generation.
 	snapBytes, err := json.Marshal(kongrpc.PluginCatalogOutput{
@@ -1234,29 +1235,29 @@ func TestExtensionsChangedInvalidatesClientSkillsCache(t *testing.T) {
 	}
 	a.subsystems.extUI.HandleExtensionsChangedEvent(snapBytes)
 
-	if _, ok := a.agent.statCaches.skillsByProject[localProjID]; ok {
+	if _, ok := a.chatCtrl().State.StatCaches.SkillsByProject[localProjID]; ok {
 		t.Fatal("expected local skillsByProject entry to be invalidated on local extensions_changed")
 	}
-	if a.agent.statCaches.skillsLoading[localProjID] {
+	if a.chatCtrl().State.StatCaches.SkillsLoading[localProjID] {
 		t.Fatal("expected local skillsLoading flag to be cleared on local extensions_changed")
 	}
-	if a.agent.statCaches.skillsCacheGen[localServerID] != 1 {
-		t.Fatalf("expected local skillsCacheGen=1, got %d", a.agent.statCaches.skillsCacheGen[localServerID])
+	if a.chatCtrl().State.StatCaches.SkillsCacheGen[localServerID] != 1 {
+		t.Fatalf("expected local skillsCacheGen=1, got %d", a.chatCtrl().State.StatCaches.SkillsCacheGen[localServerID])
 	}
-	if _, ok := a.agent.statCaches.skillsByProject[remoteProjID]; !ok {
+	if _, ok := a.chatCtrl().State.StatCaches.SkillsByProject[remoteProjID]; !ok {
 		t.Fatal("expected remote skillsByProject entry to remain intact on local extensions_changed")
 	}
 
 	// Remote invalidation clears only that remote host's skill caches.
-	a.invalidateAgentSkillsForServer(remoteServer)
-	if _, ok := a.agent.statCaches.skillsByProject[remoteProjID]; ok {
+	a.chatCtrl().InvalidateAgentSkillsForServer(remoteServer)
+	if _, ok := a.chatCtrl().State.StatCaches.SkillsByProject[remoteProjID]; ok {
 		t.Fatal("expected remote skillsByProject entry to be invalidated")
 	}
-	if a.agent.statCaches.skillsLoading[remoteProjID] {
+	if a.chatCtrl().State.StatCaches.SkillsLoading[remoteProjID] {
 		t.Fatal("expected remote skillsLoading flag to be cleared")
 	}
-	if a.agent.statCaches.skillsCacheGen[remoteServer] != 1 {
-		t.Fatalf("expected remote skillsCacheGen=1, got %d", a.agent.statCaches.skillsCacheGen[remoteServer])
+	if a.chatCtrl().State.StatCaches.SkillsCacheGen[remoteServer] != 1 {
+		t.Fatalf("expected remote skillsCacheGen=1, got %d", a.chatCtrl().State.StatCaches.SkillsCacheGen[remoteServer])
 	}
 }
 
@@ -1268,7 +1269,7 @@ func TestWorkflowModeSwitchAppliesImmediatelyInUIAndInvalidatesSkills(t *testing
 	a := newApp()
 	a.prefs.Interface.Language = "zh-Hans"
 	a.server.Client = cli
-	a.agent.statCaches.skillsByProject["proj-local"] = []agentproto.SkillMeta{
+	a.chatCtrl().State.StatCaches.SkillsByProject["proj-local"] = []agentproto.SkillMeta{
 		{Name: "artifacts", Enabled: true},
 		{Name: "brainstorming", Enabled: true},
 	}
@@ -1312,7 +1313,7 @@ func TestWorkflowModeSwitchAppliesImmediatelyInUIAndInvalidatesSkills(t *testing
 	if a.subsystems.extUI.CatalogSnapshot().BusyID != "" {
 		t.Fatalf("workflow mode switch should not replace header toggle with busy spinner; busyID=%q", a.subsystems.extUI.CatalogSnapshot().BusyID)
 	}
-	if _, stillCached := a.agent.statCaches.skillsByProject["proj-local"]; stillCached {
+	if _, stillCached := a.chatCtrl().State.StatCaches.SkillsByProject["proj-local"]; stillCached {
 		t.Fatal("expected client skills cache to invalidate immediately upon switching workflow mode")
 	}
 

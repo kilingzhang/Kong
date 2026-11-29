@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"context"
 	"image/png"
 	"kong/internal/client/prefs"
@@ -49,8 +50,8 @@ func newSandboxIntegrationHarness(t *testing.T, lang string) *sandboxIntegration
 				if a != nil {
 					a.gwMgr().RecordLocalAgentIndex(snap)
 					a.gwMgr().SyncLocalServerActiveTurnsFromIndex()
-					a.pruneStaleBlockSessions()
-					a.syncAgentAttachments()
+					a.chatCtrl().PruneStaleBlockSessions()
+					a.chatCtrl().SyncAgentAttachments()
 					a.invalidateAllWindows()
 				}
 			})
@@ -58,8 +59,8 @@ func newSandboxIntegrationHarness(t *testing.T, lang string) *sandboxIntegration
 		OnSessionEvent: func(ev agentproto.SessionEvent) {
 			post(func() {
 				if a != nil {
-					a.applyAgentSessionEvent(ev)
-					if a.agentSessionEventRequiresRedraw(ev) {
+					a.chatCtrl().ApplyAgentSessionEvent(ev)
+					if a.chatCtrl().AgentSessionEventRequiresRedraw(ev) {
 						a.invalidateAllWindows()
 					}
 				}
@@ -68,14 +69,14 @@ func newSandboxIntegrationHarness(t *testing.T, lang string) *sandboxIntegration
 		OnTitleEvent: func(tev agentproto.TitleEvent) {
 			post(func() {
 				if a != nil {
-					a.handleAgentTitleEvent(tev)
+					a.chatCtrl().HandleAgentTitleEvent(tev)
 					a.invalidateAllWindows()
 				}
 			})
 		},
 		OnProviderStatusChanged: func(snap agentproto.ProviderStatusSnapshot) {
 			post(func() {
-				if a != nil && a.applyProviderStatusSnapshot(localServerID, snap) {
+				if a != nil && a.chatCtrl().ApplyProviderStatusSnapshot(localServerID, snap) {
 					a.invalidateAllWindows()
 				}
 			})
@@ -155,7 +156,7 @@ func (h *sandboxIntegrationHarness) pumpUntilIdle(tt *testpreview.Tester, sessID
 	h.t.Helper()
 	sawActive := false
 	h.pumpUntil(tt, "idle turn completion", func() bool {
-		sv := h.app.agent.sessions[sessID]
+		sv := h.app.chatCtrl().State.Sessions[sessID]
 		if sv != nil && (sv.Status == "running" || sv.ActiveTurnID != "") {
 			sawActive = true
 		}
@@ -174,14 +175,14 @@ func (h *sandboxIntegrationHarness) createFakeSession(title string) string {
 	if err != nil {
 		h.t.Fatalf("CreateSessionWithOptions: %v", err)
 	}
-	h.app.applyAgentIndex(snap)
+	h.app.chatCtrl().ApplyAgentIndex(snap)
 	return sess.ID
 }
 
 func (h *sandboxIntegrationHarness) enableSandboxAndRefresh(tt *testpreview.Tester) {
 	h.t.Helper()
 	h.app.prefs.Developer.FakeAgentSandbox = true
-	h.app.refreshFakeProviderStatusForServerAsync(localServerID)
+	h.app.chatCtrl().RefreshFakeProviderStatusForServerAsync(localServerID)
 	h.pumpUntil(tt, "Fake provider catalog populated", func() bool {
 		return len(h.app.settingsCtrl().ModelsForEngine(localServerID, agentproto.EngineFake)) >= 2
 	})
@@ -222,7 +223,7 @@ func sendSandboxPrompt(t *testing.T, wsTester *testpreview.Tester, placeholder, 
 	}
 }
 
-func hasComposerAgent(agents []composerAgentSpec, id string) bool {
+func hasComposerAgent(agents []chat.ComposerAgentSpec, id string) bool {
 	for _, ag := range agents {
 		if ag.ID == id {
 			return true
@@ -274,7 +275,7 @@ func selectFakeAgentInComposer(t *testing.T, a *app, wsTester *testpreview.Teste
 func assertSandboxSettingsEntry(t *testing.T, h *sandboxIntegrationHarness, stTester, wsTester *testpreview.Tester) {
 	t.Helper()
 	a := h.app
-	if hasComposerAgent(a.availableComposerAgents(a.msg(), localServerID), agentproto.EngineFake) {
+	if hasComposerAgent(a.chatCtrl().AvailableComposerAgents(a.msg(), localServerID), agentproto.EngineFake) {
 		t.Fatal("expected EngineFake hidden from composer agents when FakeAgentSandbox is false")
 	}
 
@@ -302,7 +303,7 @@ func assertSandboxSettingsEntry(t *testing.T, h *sandboxIntegrationHarness, stTe
 	stTester.Frame()
 	toggleSandboxSwitchInSettings(t, h, stTester, true)
 	h.pumpUntil(stTester, "Fake Agent catalog ready", func() bool {
-		return hasComposerAgent(a.availableComposerAgents(a.msg(), localServerID), agentproto.EngineFake) &&
+		return hasComposerAgent(a.chatCtrl().AvailableComposerAgents(a.msg(), localServerID), agentproto.EngineFake) &&
 			len(a.settingsCtrl().ModelsForEngine(localServerID, agentproto.EngineFake)) >= 2
 	})
 	wsTester.Frame()
@@ -313,7 +314,7 @@ func assertSandboxCapsAndApprovals(t *testing.T, h *sandboxIntegrationHarness, w
 	a := h.app
 	sendSandboxPrompt(t, wsTester, a.msg().AgentComposerPlaceholder(), "Next")
 	h.pumpUntil(wsTester, "AskUserQuestion card", func() bool {
-		sv := a.agent.sessions[qSessID]
+		sv := a.chatCtrl().State.Sessions[qSessID]
 		return sv != nil && len(sv.PendingRequests) > 0
 	})
 	wsTester.Advance(250 * time.Millisecond)
@@ -333,7 +334,7 @@ func assertSandboxCapsAndApprovals(t *testing.T, h *sandboxIntegrationHarness, w
 	click(t, wsTester, a.msg().AgentSubmit())
 
 	h.pumpUntil(wsTester, "Basic capability update", func() bool {
-		sv := a.agent.sessions[qSessID]
+		sv := a.chatCtrl().State.Sessions[qSessID]
 		return sv != nil && sv.Status != "running" && sv.ActiveTurnID == "" &&
 			!a.settingsCtrl().ProviderCapabilitiesForServer(localServerID, agentproto.EngineFake).SupportsPromptUltrathink
 	})
@@ -341,13 +342,13 @@ func assertSandboxCapsAndApprovals(t *testing.T, h *sandboxIntegrationHarness, w
 	wsTester.Frame()
 
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-	pv := a.agent.ensurePaneView(blkID)
-	pv.pickerUI.modelPickerOpen = true
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
+	pv.PickerUI.ModelPickerOpen = true
 	wsTester.Frame()
 	if wsTester.HasText(a.msg().ClaudeOption1MContext()) || wsTester.HasText(a.msg().AgentFastMode()) {
 		t.Fatalf("expected 1M/Fast composer pills hidden under Basic capabilities, texts=%v", wsTester.Texts())
 	}
-	pv.pickerUI.modelPickerOpen = false
+	pv.PickerUI.ModelPickerOpen = false
 	wsTester.Frame()
 
 	rIn, ok := wsTester.Find(a.msg().AgentComposerPlaceholder())
@@ -361,13 +362,13 @@ func assertSandboxCapsAndApprovals(t *testing.T, h *sandboxIntegrationHarness, w
 		t.Fatalf("expected /compact hidden and /demo-all present in Basic mode, texts=%v", wsTester.Texts())
 	}
 	wsTester.Key(0, ui.KeyEscape)
-	pv.clearDraftAll()
+	pv.ClearDraftAll()
 	wsTester.Frame()
 
 	// Restore full capabilities via plain chat.
 	sendSandboxPrompt(t, wsTester, a.msg().AgentComposerPlaceholder(), "Switch to full capabilities")
 	h.pumpUntil(wsTester, "Full capability restore", func() bool {
-		sv := a.agent.sessions[qSessID]
+		sv := a.chatCtrl().State.Sessions[qSessID]
 		return sv != nil && sv.Status != "running" && sv.ActiveTurnID == "" &&
 			a.settingsCtrl().ProviderCapabilitiesForServer(localServerID, agentproto.EngineFake).SupportsManualCompact
 	})
@@ -381,19 +382,19 @@ func assertSandboxCapsAndApprovals(t *testing.T, h *sandboxIntegrationHarness, w
 		t.Fatalf("expected /compact restored in / popup under Full capabilities, texts=%v", wsTester.Texts())
 	}
 	wsTester.Key(0, ui.KeyEscape)
-	pv.clearDraftAll()
+	pv.ClearDraftAll()
 	wsTester.Frame()
 
 	// Approvals must pause even in full-access runtime mode (BypassOverride).
 	sendSandboxPrompt(t, wsTester, a.msg().AgentComposerPlaceholder(), "Let's test approvals")
 	h.pumpUntil(wsTester, "command approval request", func() bool {
-		sv := a.agent.sessions[qSessID]
+		sv := a.chatCtrl().State.Sessions[qSessID]
 		return sv != nil && len(sv.PendingRequests) > 0 && wsTester.HasText(a.msg().AgentReqAllowOnce())
 	})
 	click(t, wsTester, a.msg().AgentReqAllowOnce())
 
 	h.pumpUntil(wsTester, "file diff approval request", func() bool {
-		sv := a.agent.sessions[qSessID]
+		sv := a.chatCtrl().State.Sessions[qSessID]
 		return sv != nil && len(sv.PendingRequests) > 0 && wsTester.HasText("src/theme.go") && wsTester.HasText(a.msg().AgentReqAllowOnce())
 	})
 	click(t, wsTester, a.msg().AgentReqAllowOnce())
@@ -420,8 +421,8 @@ func assertSandboxBGStopAndReset(t *testing.T, h *sandboxIntegrationHarness, stT
 	}
 	waitBGActive := func() {
 		h.pumpUntil(wsTester, "active background command", func() bool {
-			sv := a.agent.sessions[qSessID]
-			sess, ok := a.agentFindSession(qSessID)
+			sv := a.chatCtrl().State.Sessions[qSessID]
+			sess, ok := a.chatCtrl().AgentFindSession(qSessID)
 			return ok && sv != nil && sv.ActiveTurnID == "" && sess.BackgroundTaskCount == 1 && len(collectStopButtons()) >= 2
 		})
 		wsTester.Advance(250 * time.Millisecond)
@@ -429,7 +430,7 @@ func assertSandboxBGStopAndReset(t *testing.T, h *sandboxIntegrationHarness, stT
 	}
 	waitBGStopped := func() {
 		h.pumpUntil(wsTester, "background command stopped", func() bool {
-			sess, ok := a.agentFindSession(qSessID)
+			sess, ok := a.chatCtrl().AgentFindSession(qSessID)
 			return ok && sess.BackgroundTaskCount == 0 && !sess.HasActiveWork()
 		})
 		wsTester.Advance(250 * time.Millisecond)
@@ -503,20 +504,20 @@ func assertSandboxBGStopAndReset(t *testing.T, h *sandboxIntegrationHarness, stT
 	stTester.Frame()
 
 	// Re-stage draft EngineFake override, then turn OFF sandbox mode and verify cleanup.
-	_, draftBlk := a.ensureChatTargetInActiveWindow()
+	_, draftBlk := a.chatCtrl().EnsureChatTargetInActiveWindow()
 	if draftBlk == nil {
 		t.Fatal("expected active chat block to test draft engineOverride cleanup")
 	}
-	a.switchChatBlockToDraft(draftBlk, h.projID)
-	pv := a.agent.ensurePaneView(draftBlk.ID)
-	pv.pickerUI.engineOverride = agentproto.EngineFake
-	pv.pickerUI.modelOverride = "fake-pro"
+	a.chatCtrl().SwitchChatBlockToDraft(draftBlk, h.projID)
+	pv := a.chatCtrl().State.EnsurePaneView(draftBlk.ID)
+	pv.PickerUI.EngineOverride = agentproto.EngineFake
+	pv.PickerUI.ModelOverride = "fake-pro"
 	toggleSandboxSwitchInSettings(t, h, stTester, false)
-	if hasComposerAgent(a.availableComposerAgents(a.msg(), localServerID), agentproto.EngineFake) {
+	if hasComposerAgent(a.chatCtrl().AvailableComposerAgents(a.msg(), localServerID), agentproto.EngineFake) {
 		t.Fatal("expected EngineFake removed from availableComposerAgents after switch OFF")
 	}
-	if pv.pickerUI.engineOverride != "" {
-		t.Fatalf("expected draft engineOverride cleared when disabling FakeAgentSandbox, got %q", pv.pickerUI.engineOverride)
+	if pv.PickerUI.EngineOverride != "" {
+		t.Fatalf("expected draft engineOverride cleared when disabling FakeAgentSandbox, got %q", pv.PickerUI.EngineOverride)
 	}
 	a.prefs.Developer.FakeAgentSandbox = true
 	mp := prefs.PrefsToMeshProfile(a.prefs, kongproto.DefaultMeshProfile())
@@ -549,7 +550,7 @@ func TestDeveloperToolsFakeAgentSandboxToggleAndMultiTurnWalkthrough(t *testing.
 	sendSandboxPrompt(t, wsTester, a.msg().AgentComposerPlaceholder(), "Hello, start walkthrough")
 	var qSessID string
 	h.pumpUntil(wsTester, "created Fake Agent session Turn 1 idle", func() bool {
-		for _, s := range a.agent.index.Sessions {
+		for _, s := range a.chatCtrl().State.Index.Sessions {
 			if !s.IsSubagent() && s.EffectiveEngine() == agentproto.EngineFake {
 				qSessID = s.ID
 			}
@@ -557,13 +558,13 @@ func TestDeveloperToolsFakeAgentSandboxToggleAndMultiTurnWalkthrough(t *testing.
 		if qSessID == "" {
 			return false
 		}
-		sv := a.agent.sessions[qSessID]
+		sv := a.chatCtrl().State.Sessions[qSessID]
 		return sv != nil && sv.Status != "running" && sv.ActiveTurnID == "" && len(sv.Items) > 1
 	})
 	wsTester.Advance(400 * time.Millisecond)
 	wsTester.Frame()
 
-	sess, ok := a.agentFindSession(qSessID)
+	sess, ok := a.chatCtrl().AgentFindSession(qSessID)
 	if !ok || sess.ProjectID != h.projID {
 		t.Fatalf("expected created Fake Agent session in %q, got %+v (ok=%v)", h.projID, sess, ok)
 	}
@@ -577,7 +578,7 @@ func TestDeveloperToolsFakeAgentSandboxToggleAndMultiTurnWalkthrough(t *testing.
 	// Switch language to zh-Hans -> slash catalog updates cleanly for /de -> /demo-slow.
 	a.setLanguage("zh-Hans")
 	h.pumpUntil(wsTester, "Chinese Fake slash commands", func() bool {
-		for _, cmd := range a.agent.providerStat.Catalog.SlashCommands(localServerID, agentproto.EngineFake) {
+		for _, cmd := range a.chatCtrl().State.ProviderStat.Catalog.SlashCommands(localServerID, agentproto.EngineFake) {
 			if strings.TrimPrefix(cmd.Name, "/") == "demo-bg" && strings.Contains(cmd.Description, "启动带实时日志流的常驻后台任务") {
 				return true
 			}
@@ -598,9 +599,9 @@ func TestDeveloperToolsFakeAgentSandboxToggleAndMultiTurnWalkthrough(t *testing.
 	}
 	saveSandboxSnapshot(t, wsTester, "sandbox-chat-slash-demo-popup-zh.png")
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-	pv := a.agent.ensurePaneView(blkID)
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
 	wsTester.Key(0, ui.KeyEscape)
-	pv.clearDraftAll()
+	pv.ClearDraftAll()
 	wsTester.Frame()
 
 	sendSandboxPrompt(t, wsTester, a.msg().AgentComposerPlaceholder(), "/demo-slow")
@@ -639,8 +640,8 @@ func assertAutoRuntimeModeLimits(t *testing.T, h *sandboxIntegrationHarness, wsT
 
 	sendSandboxPrompt(t, wsTester, a.msg().AgentComposerPlaceholder(), "/demo-caps-basic")
 	h.pumpUntil(wsTester, "ProfileBasic catalog update", func() bool {
-		sv := a.agent.sessions[qSessID]
-		opts, _ := a.sandboxModesAndLimitsFor(a.msg(), localServerID, agentproto.EngineFake, h.wsDir, "")
+		sv := a.chatCtrl().State.Sessions[qSessID]
+		opts, _ := a.chatCtrl().SandboxModesAndLimitsFor(a.msg(), localServerID, agentproto.EngineFake, h.wsDir, "")
 		return sv != nil && sv.Status != "running" && sv.ActiveTurnID == "" && !hasAuto(opts)
 	})
 	click(t, wsTester, a.msg().AgentSandboxFullAccess())
@@ -653,8 +654,8 @@ func assertAutoRuntimeModeLimits(t *testing.T, h *sandboxIntegrationHarness, wsT
 
 	sendSandboxPrompt(t, wsTester, a.msg().AgentComposerPlaceholder(), "/demo-caps-full")
 	h.pumpUntil(wsTester, "ProfileFull catalog restore", func() bool {
-		sv := a.agent.sessions[qSessID]
-		opts, _ := a.sandboxModesAndLimitsFor(a.msg(), localServerID, agentproto.EngineFake, h.wsDir, "")
+		sv := a.chatCtrl().State.Sessions[qSessID]
+		opts, _ := a.chatCtrl().SandboxModesAndLimitsFor(a.msg(), localServerID, agentproto.EngineFake, h.wsDir, "")
 		return sv != nil && sv.Status != "running" && sv.ActiveTurnID == "" && hasAuto(opts)
 	})
 	click(t, wsTester, a.msg().AgentSandboxFullAccess())
@@ -673,7 +674,7 @@ func assertMCPFormAndMediaCitations(t *testing.T, h *sandboxIntegrationHarness, 
 	// /demo-mcp opens dynamic 4-field mcpElicitation form first, then mounts linear OAuth banner after submit.
 	sendSandboxPrompt(t, wsTester, a.msg().AgentComposerPlaceholder(), "/demo-mcp")
 	h.pumpUntil(wsTester, "linear mcpElicitation form", func() bool {
-		sv := a.agent.sessions[qSessID]
+		sv := a.chatCtrl().State.Sessions[qSessID]
 		return sv != nil && len(sv.PendingRequests) > 0 && wsTester.HasText("目标团队")
 	})
 	wsTester.Advance(250 * time.Millisecond)
@@ -709,8 +710,8 @@ func assertMCPFormAndMediaCitations(t *testing.T, h *sandboxIntegrationHarness, 
 
 	click(t, wsTester, a.msg().ClaudeBannerMCPAuthSignIn())
 	h.pumpUntil(wsTester, "MCP OAuth auth_url populated", func() bool {
-		for _, p := range a.claudeMCPAuthPromptsForSession(qSessID) {
-			if p.serverName == "linear" && p.authURL != "" {
+		for _, p := range a.chatCtrl().ClaudeMCPAuthPromptsForSession(qSessID) {
+			if p.ServerName == "linear" && p.AuthURL != "" {
 				return true
 			}
 		}
@@ -757,7 +758,7 @@ func assertMCPFormAndMediaCitations(t *testing.T, h *sandboxIntegrationHarness, 
 		wsTester.Advance(250 * time.Millisecond)
 		wsTester.Frame()
 		if blk := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID; blk != "" {
-			a.agent.ensurePaneView(blk).scroll.Y = 1e9
+			a.chatCtrl().State.EnsurePaneView(blk).Scroll.Y = 1e9
 		}
 		wsTester.Frame()
 	}
@@ -788,7 +789,7 @@ func TestDeveloperToolsFakeAgentSandboxRichCardsAndPortIntegration(t *testing.T)
 	h.enableSandboxAndRefresh(wsTester)
 
 	qSessID := h.createFakeSession("Rich Cards Session")
-	a.bindActivePaneToSession(qSessID)
+	a.chatCtrl().BindActivePaneToSession(qSessID)
 	wsTester.Advance(200 * time.Millisecond)
 	wsTester.Frame()
 
@@ -806,7 +807,7 @@ func TestDeveloperToolsFakeAgentSandboxRichCardsAndPortIntegration(t *testing.T)
 	wsTester.Advance(250 * time.Millisecond)
 	wsTester.Frame()
 	if blk := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID; blk != "" {
-		a.agent.ensurePaneView(blk).scroll.Y = 1e9
+		a.chatCtrl().State.EnsurePaneView(blk).Scroll.Y = 1e9
 	}
 	wsTester.Advance(200 * time.Millisecond)
 	wsTester.Frame()
@@ -858,11 +859,11 @@ func TestDeveloperToolsFakeAgentSandboxRichCardsAndPortIntegration(t *testing.T)
 	saveSandboxSnapshot(t, wsTester, "sandbox-chat-subagent-companion-zh.png")
 
 	// Switch focus back to parent session and run /demo-alerts -> error verification URL + 82% limits.
-	a.bindActivePaneToSession(qSessID)
+	a.chatCtrl().BindActivePaneToSession(qSessID)
 	wsTester.Frame()
 	sendSandboxPrompt(t, wsTester, a.msg().AgentComposerPlaceholder(), "/demo-alerts")
 	h.pumpUntil(wsTester, "failed turn with Google verification button and 82% limit", func() bool {
-		sv := a.agent.sessions[qSessID]
+		sv := a.chatCtrl().State.Sessions[qSessID]
 		return sv != nil && sv.Status == "error" && wsTester.HasText(a.msg().AgentVerifyGoogleAccount()) && wsTester.HasText("82%")
 	})
 }
@@ -877,22 +878,22 @@ func TestDeveloperToolsFakeAgentSandboxBackgroundFallbackAndLiveSteer(t *testing
 	h.enableSandboxAndRefresh(wsTester)
 
 	qSessID := h.createFakeSession("Steer And Background Session")
-	a.bindActivePaneToSession(qSessID)
+	a.chatCtrl().BindActivePaneToSession(qSessID)
 	wsTester.Advance(200 * time.Millisecond)
 	wsTester.Frame()
 
 	// 1. /demo-bg leaves a background task active after turn completes; /demo-all must run as normal turn.
 	sendSandboxPrompt(t, wsTester, a.msg().AgentComposerPlaceholder(), "/demo-bg")
 	h.pumpUntil(wsTester, "background task active after /demo-bg", func() bool {
-		sv := a.agent.sessions[qSessID]
-		sess, ok := a.agentFindSession(qSessID)
+		sv := a.chatCtrl().State.Sessions[qSessID]
+		sess, ok := a.chatCtrl().AgentFindSession(qSessID)
 		return ok && sv != nil && sv.ActiveTurnID == "" && sess.BackgroundTaskCount == 1 &&
 			wsTester.HasText(a.msg().AgentBackgroundTasksRunning(1))
 	})
 
 	sendSandboxPrompt(t, wsTester, a.msg().AgentComposerPlaceholder(), "/demo-all")
 	h.pumpUntil(wsTester, "/demo-all completion while background running", func() bool {
-		sv := a.agent.sessions[qSessID]
+		sv := a.chatCtrl().State.Sessions[qSessID]
 		return sv != nil && sv.ActiveTurnID == "" && strings.Contains(strings.Join(wsTester.Texts(), " "), "时间线与富文本总览")
 	})
 	wsTester.Advance(250 * time.Millisecond)
@@ -920,7 +921,7 @@ func TestDeveloperToolsFakeAgentSandboxBackgroundFallbackAndLiveSteer(t *testing
 	}
 	wsTester.ClickAt(bannerStop.X+bannerStop.W/2, bannerStop.Y+bannerStop.H/2)
 	h.pumpUntil(wsTester, "background task cleared via banner Stop", func() bool {
-		sess, ok := a.agentFindSession(qSessID)
+		sess, ok := a.chatCtrl().AgentFindSession(qSessID)
 		return ok && sess.BackgroundTaskCount == 0 && !sess.HasActiveWork()
 	})
 
@@ -937,7 +938,7 @@ func TestDeveloperToolsFakeAgentSandboxBackgroundFallbackAndLiveSteer(t *testing
 
 	sendSandboxPrompt(t, wsTester, a.msg().AgentComposerPlaceholder(), "/demo-slow")
 	h.pumpUntil(wsTester, "/demo-slow active stream before steer", func() bool {
-		sv := a.agent.sessions[qSessID]
+		sv := a.chatCtrl().State.Sessions[qSessID]
 		return sv != nil && sv.ActiveTurnID != "" &&
 			strings.Contains(strings.Join(wsTester.Texts(), " "), "流式排版与滚动跟随巡检")
 	})
@@ -956,7 +957,7 @@ func TestDeveloperToolsFakeAgentSandboxBackgroundFallbackAndLiveSteer(t *testing
 			t.Fatalf("expected settled pre-steer output and steered /demo-plan %q, texts=%v", want, wsTester.Texts())
 		}
 	}
-	if sv := a.agent.sessions[qSessID]; sv != nil {
+	if sv := a.chatCtrl().State.Sessions[qSessID]; sv != nil {
 		for _, it := range sv.Items {
 			if it.Status == "running" {
 				t.Fatalf("expected all timeline items settled after steered turn completion, found running item %+v", *it)

@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"fmt"
 	"image/color"
 	"math"
@@ -34,26 +35,26 @@ func TestAgentTimelineAntigravityParityAndStateMachine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
 	tt.SetSize(1240, 780)
 	tt.SetDark(false)
 	tt.SetVibrancy(false)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	tt.Frame()
 
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-	pv := a.agent.ensurePaneView(blkID)
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
 
 	// 1. Empty running turn renders pure flush-left "Working".
 	t0 := tt.Now()
 	sv.Status = "running"
 	sv.ActiveTurnID = "t1"
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", SentAtMs: t0.UnixMilli(), Text: "Check git status and recent commits"},
 	}
 	sv.ContentSeq++
@@ -63,7 +64,7 @@ func TestAgentTimelineAntigravityParityAndStateMachine(t *testing.T) {
 	}
 
 	// 2. Fresh running thought (<1s) shows bare "Thinking", then transitions to "Thinking for 2s".
-	sv.Items = append(sv.Items, &agentRenderItem{
+	sv.Items = append(sv.Items, &chat.AgentRenderItem{
 		ID: "th1", TurnID: "t1", Kind: "thought", Completed: false, Status: "running",
 		SentAtMs: tt.Now().UnixMilli(), ThoughtSummary: "Planning git inspection",
 	})
@@ -108,12 +109,12 @@ func TestAgentTimelineAntigravityParityAndStateMachine(t *testing.T) {
 		"7103bc9 perf(orchestrator): drop duplicate in-thread handoffs",
 	}, "\n")
 	sv.Items = append(sv.Items,
-		&agentRenderItem{
+		&chat.AgentRenderItem{
 			ID: "cmd1", TurnID: "t1", Kind: "command", Completed: true, Status: "completed",
 			SentAtMs: t0.Add(2200 * time.Millisecond).UnixMilli(), DurationMs: 1500,
 			Command: "git status --short", Cwd: h.repoDir, Output: gitStatusOut,
 		},
-		&agentRenderItem{
+		&chat.AgentRenderItem{
 			ID: "cmd2", TurnID: "t1", Kind: "command", Completed: false, Status: "running",
 			SentAtMs: t0.Add(3700 * time.Millisecond).UnixMilli(),
 			Command:  "git log --max-count=5 --oneline", Cwd: h.repoDir,
@@ -189,7 +190,7 @@ func TestAgentTimelineAntigravityParityAndStateMachine(t *testing.T) {
 	sv.Status = "idle"
 	sv.ActiveTurnID = ""
 	sv.Disclosures.TurnDurationMs["t1"] = 5000 // Backend reported shorter duration than live 8s clock
-	sv.Items = append(sv.Items, &agentRenderItem{
+	sv.Items = append(sv.Items, &chat.AgentRenderItem{
 		ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer",
 		Completed: true, Status: "completed",
 		Text: "Checked the repository status and recent commits:\n\n1. **Working tree**: 16 modified/untracked files across timeline and locales.\n2. **Recent commits**: latest commit is `32227f6` on `main`.",
@@ -221,11 +222,11 @@ func TestAgentTimelineAntigravityParityAndStateMachine(t *testing.T) {
 
 	// 7. Add a second turn so left-edge turn minimap dots appear and jump smoothly to turn 1.
 	sv.Items = append(sv.Items,
-		&agentRenderItem{
+		&chat.AgentRenderItem{
 			ID: "u2", TurnID: "t2", Kind: "user", Completed: true, Status: "completed",
 			SentAtMs: tt.Now().UnixMilli(), Text: "Summarize the diff cleanly",
 		},
-		&agentRenderItem{
+		&chat.AgentRenderItem{
 			ID: "a2", TurnID: "t2", Kind: "assistant", Phase: "final_answer",
 			Completed: true, Status: "completed",
 			Text: "All timeline disclosure rows now use inline-hug geometry, stepped indentation without vertical rails, direct-scrollable shell cards, and a left-edge turn minimap.",
@@ -239,8 +240,8 @@ func TestAgentTimelineAntigravityParityAndStateMachine(t *testing.T) {
 	if !okDot {
 		t.Fatalf("expected left-edge minimap dot for turn 1, access=%v", tt.AccessAll())
 	}
-	if dot1.Bounds.X < pv.mdLayout.chatViewportBounds.X || dot1.Bounds.X > pv.mdLayout.chatViewportBounds.X+36 {
-		t.Fatalf("expected minimap dot near chat pane left edge [%.1f..%.1f], got X=%.1f", pv.mdLayout.chatViewportBounds.X, pv.mdLayout.chatViewportBounds.X+36, dot1.Bounds.X)
+	if dot1.Bounds.X < pv.MdLayout.ChatViewportBounds.X || dot1.Bounds.X > pv.MdLayout.ChatViewportBounds.X+36 {
+		t.Fatalf("expected minimap dot near chat pane left edge [%.1f..%.1f], got X=%.1f", pv.MdLayout.ChatViewportBounds.X, pv.MdLayout.ChatViewportBounds.X+36, dot1.Bounds.X)
 	}
 	if dir := strings.TrimSpace(os.Getenv("KONG_RENDER_DIR")); dir != "" {
 		writeRender(t, dir, "timeline-parity-settled-light.png", tt)
@@ -255,7 +256,7 @@ func TestAgentTimelineAntigravityParityAndStateMachine(t *testing.T) {
 
 	tt.ClickAt(dot1.Bounds.X+dot1.Bounds.W/2, dot1.Bounds.Y+dot1.Bounds.H/2)
 	tt.Frame()
-	if pv.creating.pinnedBottom {
+	if pv.Creating.PinnedBottom {
 		t.Fatal("expected clicking turn 1 minimap dot to unpin bottom")
 	}
 	if tt.FramePending() {
@@ -448,18 +449,18 @@ func TestRecordTimelineAntigravityDemoVideo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
 	tt.SetDark(false)
 	tt.SetVibrancy(false)
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	tt.Frame()
 
 	rec := startDesktopTimelineVideo(t, tt.Tester, outPath, 1240, 760, 2)
 	defer rec.close()
 
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
 
 	findBtnContaining := func(substr string) (ui.AccessInfo, bool) {
@@ -507,13 +508,13 @@ func TestRecordTimelineAntigravityDemoVideo(t *testing.T) {
 	t0 := tt.Now()
 	sv.Status = "running"
 	sv.ActiveTurnID = "t1"
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", SentAtMs: t0.UnixMilli(), Text: "随便说点啥 做点啥"},
 	}
 	sv.ContentSeq++
 	rec.step(36) // 1.2s shimmer "Working"
 
-	sv.Items = append(sv.Items, &agentRenderItem{
+	sv.Items = append(sv.Items, &chat.AgentRenderItem{
 		ID: "th1", TurnID: "t1", Kind: "thought", Completed: false, Status: "running",
 		SentAtMs: tt.Now().UnixMilli(), ThoughtSummary: "Checking repository status and recent commits",
 	})
@@ -525,12 +526,12 @@ func TestRecordTimelineAntigravityDemoVideo(t *testing.T) {
 	sv.Items[1].Status = "completed"
 	sv.Items[1].DurationMs = 2100
 	sv.Items = append(sv.Items,
-		&agentRenderItem{
+		&chat.AgentRenderItem{
 			ID: "cmd1", TurnID: "t1", Kind: "command", Completed: true, Status: "completed",
 			SentAtMs: t0.Add(2200 * time.Millisecond).UnixMilli(), DurationMs: 1200,
 			Command: "git status --short", Cwd: demoCwd, Output: gitStatusOut,
 		},
-		&agentRenderItem{
+		&chat.AgentRenderItem{
 			ID: "cmd2", TurnID: "t1", Kind: "command", Completed: false, Status: "running",
 			SentAtMs: t0.Add(3400 * time.Millisecond).UnixMilli(),
 			Command:  "git log --max-count=5 --oneline", Cwd: demoCwd,
@@ -551,7 +552,7 @@ func TestRecordTimelineAntigravityDemoVideo(t *testing.T) {
 	sv.ContentSeq++
 	rec.step(18) // clean past-tense "Ran 2 commands" + quiet "Working"
 
-	ans1 := &agentRenderItem{
+	ans1 := &chat.AgentRenderItem{
 		ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer",
 		Completed: false, Status: "running",
 		Text: "",
@@ -606,7 +607,7 @@ func TestRecordTimelineAntigravityDemoVideo(t *testing.T) {
 	t1 := tt.Now()
 	sv.Status = "running"
 	sv.ActiveTurnID = "t2"
-	sv.Items = append(sv.Items, &agentRenderItem{
+	sv.Items = append(sv.Items, &chat.AgentRenderItem{
 		ID: "u2", TurnID: "t2", Kind: "user", Completed: true, Status: "completed",
 		SentAtMs: t1.UnixMilli(), Text: "随便调用一些 bash",
 	})
@@ -614,18 +615,18 @@ func TestRecordTimelineAntigravityDemoVideo(t *testing.T) {
 	rec.step(24)
 
 	sv.Items = append(sv.Items,
-		&agentRenderItem{
+		&chat.AgentRenderItem{
 			ID: "cmd3", TurnID: "t2", Kind: "command", Completed: true, Status: "completed",
 			SentAtMs: t1.Add(800 * time.Millisecond).UnixMilli(), DurationMs: 900,
 			Command: "git ls-files '*.go' | wc -l", Cwd: demoCwd, Output: "     762",
 		},
-		&agentRenderItem{
+		&chat.AgentRenderItem{
 			ID: "cmd4", TurnID: "t2", Kind: "command", Completed: true, Status: "completed",
 			SentAtMs: t1.Add(1700 * time.Millisecond).UnixMilli(), DurationMs: 800,
 			Command: "ls -lh locales", Cwd: demoCwd,
 			Output: "total 3104\n-rw-r--r--  1 dev  staff   1.1M Nov 22 01:35 catalog_gen.go\n-rw-r--r--  1 dev  staff   203K Nov 22 01:25 en.json\n-rw-r--r--  1 dev  staff   176K Nov 22 01:25 zh-Hans.json",
 		},
-		&agentRenderItem{
+		&chat.AgentRenderItem{
 			ID: "cmd5", TurnID: "t2", Kind: "command", Completed: false, Status: "running",
 			SentAtMs: t1.Add(2500 * time.Millisecond).UnixMilli(),
 			Command:  "git rev-parse --abbrev-ref HEAD", Cwd: demoCwd,
@@ -651,7 +652,7 @@ func TestRecordTimelineAntigravityDemoVideo(t *testing.T) {
 	if locBtn, ok := findBtnContaining("Ran ls -lh locales"); ok {
 		rec.click(locBtn.Bounds.X+locBtn.Bounds.W*0.5, locBtn.Bounds.Y+locBtn.Bounds.H*0.5)
 	}
-	ans2 := &agentRenderItem{
+	ans2 := &chat.AgentRenderItem{
 		ID: "a2", TurnID: "t2", Kind: "assistant", Phase: "final_answer",
 		Completed: false, Status: "running",
 	}

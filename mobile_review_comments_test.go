@@ -126,9 +126,9 @@ func TestMobileInlineDiffReviewAnnotationsAndComposerInjection(t *testing.T) {
 	tt.ClickAt(sendBtn.Bounds.X+sendBtn.Bounds.W/2, sendBtn.Bounds.Y+sendBtn.Bounds.H/2)
 	tt.Frame()
 
-	pv := a.agent.ensurePaneView(chatBlk.ID)
-	if !strings.Contains(pv.draft, "mobile_app.go:11-12") || !strings.Contains(pv.draft, "Guard nil error before calling verifyState") {
-		t.Fatalf("expected structured review comment injected into chat composer draft, got:\n%s", pv.draft)
+	pv := a.chatCtrl().State.EnsurePaneView(chatBlk.ID)
+	if !strings.Contains(pv.Draft, "mobile_app.go:11-12") || !strings.Contains(pv.Draft, "Guard nil error before calling verifyState") {
+		t.Fatalf("expected structured review comment injected into chat composer draft, got:\n%s", pv.Draft)
 	}
 	if len(a.gitPanel().ReviewCommentsForScope(gitpanel.ReviewScopeKey(localServerID, proj.RootPath))) != 0 {
 		t.Fatal("expected pending diff review comments cleared after sending to composer")

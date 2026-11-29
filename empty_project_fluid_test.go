@@ -236,8 +236,8 @@ func TestEmptyProjectFluidAnimationAndMotionModes(t *testing.T) {
 				t.Fatal("missing Content Pane")
 			}
 			blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-			pv := a.agent.ensurePaneView(blkID)
-			startFlow := pv.emptyFluid.FlowTime
+			pv := a.chatCtrl().State.EnsurePaneView(blkID)
+			startFlow := pv.EmptyFluid.FlowTime
 
 			fluidRect := image.Rect(int(pane.X+30), int(pane.Y+50), int(pane.X+pane.W-30), int(pane.Y+pane.H-30))
 			img0 := tt.Image()
@@ -249,7 +249,7 @@ func TestEmptyProjectFluidAnimationAndMotionModes(t *testing.T) {
 			if diff <= 100 {
 				t.Fatalf("mode=%d expected fluid to evolve over 240ms, diff=%d", mode, diff)
 			}
-			return diff, pv.emptyFluid.FlowTime - startFlow
+			return diff, pv.EmptyFluid.FlowTime - startFlow
 		}
 
 		_, snappyDelta := runMode(kit.MotionSnappy)
@@ -283,11 +283,11 @@ func TestEmptyProjectFluidAnimationAndMotionModes(t *testing.T) {
 			t.Fatal("missing Content Pane")
 		}
 		blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-		pv := a.agent.ensurePaneView(blkID)
+		pv := a.chatCtrl().State.EnsurePaneView(blkID)
 
 		skyX := pane.X + pane.W*0.30
 		skyY := pane.Y + pane.H*0.28
-		prevHead := pv.emptyFluid.WaveHead
+		prevHead := pv.EmptyFluid.WaveHead
 
 		tt.Press(skyX, skyY)
 		tt.Release(skyX, skyY)
@@ -297,10 +297,10 @@ func TestEmptyProjectFluidAnimationAndMotionModes(t *testing.T) {
 		ttRef.Advance(90 * time.Millisecond)
 		ttRef.Frame()
 
-		if pv.emptyFluid.WaveHead != prevHead+1 {
-			t.Fatalf("expected sky pointer press to increment waveHead from %d to %d, got %d", prevHead, prevHead+1, pv.emptyFluid.WaveHead)
+		if pv.EmptyFluid.WaveHead != prevHead+1 {
+			t.Fatalf("expected sky pointer press to increment waveHead from %d to %d, got %d", prevHead, prevHead+1, pv.EmptyFluid.WaveHead)
 		}
-		if !pv.emptyFluid.Waves[prevHead%len(pv.emptyFluid.Waves)].Active {
+		if !pv.EmptyFluid.Waves[prevHead%len(pv.EmptyFluid.Waves)].Active {
 			t.Fatal("expected emitted wave to be active")
 		}
 		waveRect := image.Rect(int(skyX-120), int(skyY-120), int(skyX+120), int(skyY+120))
@@ -347,10 +347,10 @@ func TestEmptyProjectFluidAnimationAndMotionModes(t *testing.T) {
 		if len(ids) != 2 {
 			t.Fatalf("expected 2 split blocks, got %d", len(ids))
 		}
-		leftPV := a.agent.ensurePaneView(ids[0])
-		rightPV := a.agent.ensurePaneView(ids[1])
-		if leftPV == rightPV || !leftPV.emptyFluid.Initialized || !rightPV.emptyFluid.Initialized {
-			t.Fatalf("expected independent initialized emptyFluid per split pane: left=%v right=%v", leftPV.emptyFluid.Initialized, rightPV.emptyFluid.Initialized)
+		leftPV := a.chatCtrl().State.EnsurePaneView(ids[0])
+		rightPV := a.chatCtrl().State.EnsurePaneView(ids[1])
+		if leftPV == rightPV || !leftPV.EmptyFluid.Initialized || !rightPV.EmptyFluid.Initialized {
+			t.Fatalf("expected independent initialized emptyFluid per split pane: left=%v right=%v", leftPV.EmptyFluid.Initialized, rightPV.EmptyFluid.Initialized)
 		}
 
 		_, rightPane := splitPaneBounds(t, tt, a.msg().ContentPaneLabel())
@@ -362,19 +362,19 @@ func TestEmptyProjectFluidAnimationAndMotionModes(t *testing.T) {
 		tt.Advance(80 * time.Millisecond)
 		tt.Frame()
 
-		if rightPV.emptyFluid.WaveHead == 0 || leftPV.emptyFluid.WaveHead != 0 {
-			t.Fatalf("expected wave only in clicked right pane: leftHead=%d rightHead=%d", leftPV.emptyFluid.WaveHead, rightPV.emptyFluid.WaveHead)
+		if rightPV.EmptyFluid.WaveHead == 0 || leftPV.EmptyFluid.WaveHead != 0 {
+			t.Fatalf("expected wave only in clicked right pane: leftHead=%d rightHead=%d", leftPV.EmptyFluid.WaveHead, rightPV.EmptyFluid.WaveHead)
 		}
-		if !rightPV.emptyFluid.Waves[0].Active || leftPV.emptyFluid.Waves[0].Active {
-			t.Fatalf("expected active wave isolated to right pane: leftActive=%v rightActive=%v", leftPV.emptyFluid.Waves[0].Active, rightPV.emptyFluid.Waves[0].Active)
+		if !rightPV.EmptyFluid.Waves[0].Active || leftPV.EmptyFluid.Waves[0].Active {
+			t.Fatalf("expected active wave isolated to right pane: leftActive=%v rightActive=%v", leftPV.EmptyFluid.Waves[0].Active, rightPV.EmptyFluid.Waves[0].Active)
 		}
 
 		// Advancing again updates each pane's own lastTick independently.
-		prevLeftTick := leftPV.emptyFluid.LastTick
-		prevRightTick := rightPV.emptyFluid.LastTick
+		prevLeftTick := leftPV.EmptyFluid.LastTick
+		prevRightTick := rightPV.EmptyFluid.LastTick
 		tt.Advance(80 * time.Millisecond)
 		tt.Frame()
-		if !leftPV.emptyFluid.LastTick.After(prevLeftTick) || !rightPV.emptyFluid.LastTick.After(prevRightTick) {
+		if !leftPV.EmptyFluid.LastTick.After(prevLeftTick) || !rightPV.EmptyFluid.LastTick.After(prevRightTick) {
 			t.Fatalf("expected independent lastTick updates in both split panes")
 		}
 	})
@@ -390,8 +390,8 @@ func TestEmptyProjectFluidAnimationAndMotionModes(t *testing.T) {
 		tt.Frame()
 
 		blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-		pv := a.agent.ensurePaneView(blkID)
-		ftRunning := pv.emptyFluid.FlowTime
+		pv := a.chatCtrl().State.EnsurePaneView(blkID)
+		ftRunning := pv.EmptyFluid.FlowTime
 		if ftRunning <= 4.2 {
 			t.Fatalf("expected active emptyFluid flowTime to advance, got %v", ftRunning)
 		}
@@ -399,15 +399,15 @@ func TestEmptyProjectFluidAnimationAndMotionModes(t *testing.T) {
 		tt.SetWindowHidden(true)
 		tt.Advance(500 * time.Millisecond)
 		tt.Frame()
-		if pv.emptyFluid.FlowTime != ftRunning {
-			t.Fatalf("expected hidden window to freeze emptyFluid flowTime at %v, got %v", ftRunning, pv.emptyFluid.FlowTime)
+		if pv.EmptyFluid.FlowTime != ftRunning {
+			t.Fatalf("expected hidden window to freeze emptyFluid flowTime at %v, got %v", ftRunning, pv.EmptyFluid.FlowTime)
 		}
 
 		tt.SetWindowHidden(false)
 		tt.Advance(120 * time.Millisecond)
 		tt.Frame()
-		if pv.emptyFluid.FlowTime <= ftRunning {
-			t.Fatalf("expected restored window to resume emptyFluid flowTime after %v, got %v", ftRunning, pv.emptyFluid.FlowTime)
+		if pv.EmptyFluid.FlowTime <= ftRunning {
+			t.Fatalf("expected restored window to resume emptyFluid flowTime after %v, got %v", ftRunning, pv.EmptyFluid.FlowTime)
 		}
 	})
 }
@@ -427,7 +427,7 @@ func TestEmptyProjectFluidOffAndReduceMotion(t *testing.T) {
 		t.Fatal("missing Content Pane")
 	}
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-	pv := a.agent.ensurePaneView(blkID)
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
 
 	off0 := tt.Image()
 	tt.Advance(500 * time.Millisecond)
@@ -443,8 +443,8 @@ func TestEmptyProjectFluidOffAndReduceMotion(t *testing.T) {
 	tt.Release(skyX, skyY)
 	tt.Advance(120 * time.Millisecond)
 	tt.Frame()
-	if pv.emptyFluid.WaveHead != 0 {
-		t.Fatalf("expected zero waves emitted on click under motionOff, got waveHead=%d", pv.emptyFluid.WaveHead)
+	if pv.EmptyFluid.WaveHead != 0 {
+		t.Fatalf("expected zero waves emitted on click under motionOff, got waveHead=%d", pv.EmptyFluid.WaveHead)
 	}
 	if diff := imageDiffCount(off1, tt.Image()); diff != 0 {
 		t.Fatalf("expected zero pixel diff after sky click under motionOff, got %d", diff)
@@ -468,8 +468,8 @@ func TestEmptyProjectFluidOffAndReduceMotion(t *testing.T) {
 	tt.Release(skyX, skyY)
 	tt.Advance(120 * time.Millisecond)
 	tt.Frame()
-	if pv.emptyFluid.WaveHead != 0 {
-		t.Fatalf("expected zero waves emitted on click under ReduceMotion, got waveHead=%d", pv.emptyFluid.WaveHead)
+	if pv.EmptyFluid.WaveHead != 0 {
+		t.Fatalf("expected zero waves emitted on click under ReduceMotion, got waveHead=%d", pv.EmptyFluid.WaveHead)
 	}
 	if diff := imageDiffCount(rm1, tt.Image()); diff != 0 {
 		t.Fatalf("expected zero pixel diff after sky click under ReduceMotion, got %d", diff)
@@ -493,7 +493,7 @@ func TestEmptyProjectFluidTransitionsToNewSessionCosmos(t *testing.T) {
 	}
 
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-	a.agentAddProject("Cosmos-Repo", h.repoDir, blkID)
+	a.chatCtrl().AgentAddProject("Cosmos-Repo", h.repoDir, blkID)
 	tt.Frame()
 
 	if tt.HasText(m.AgentEmptyNoProjectTitle()) {
@@ -534,8 +534,8 @@ func TestEmptyProjectDropFolderAddsProject(t *testing.T) {
 		if tt.HasText(m.AgentEmptyNoProjectTitle()) {
 			t.Fatalf("expected empty-project heading %q to clear after folder drop", m.AgentEmptyNoProjectTitle())
 		}
-		if len(a.agent.index.Projects) != 1 || a.agent.index.Projects[0].Name != filepath.Base(h.repoDir) {
-			t.Fatalf("expected dropped folder %q to be added as project, got %+v", filepath.Base(h.repoDir), a.agent.index.Projects)
+		if len(a.chatCtrl().State.Index.Projects) != 1 || a.chatCtrl().State.Index.Projects[0].Name != filepath.Base(h.repoDir) {
+			t.Fatalf("expected dropped folder %q to be added as project, got %+v", filepath.Base(h.repoDir), a.chatCtrl().State.Index.Projects)
 		}
 		if !tt.HasText(m.AgentEmptySessionReady()) {
 			t.Fatalf("expected dropped folder to transition pane to %q", m.AgentEmptySessionReady())
@@ -578,8 +578,8 @@ func TestEmptyProjectDropFolderAddsProject(t *testing.T) {
 		if resolved, err := filepath.EvalSymlinks(dropDir); err == nil {
 			wantDir = resolved
 		}
-		if len(a.agent.index.Projects) != 1 || a.agent.index.Projects[0].Name != "Dropped-Parent-Repo" || a.agent.index.Projects[0].RootPath != wantDir {
-			t.Fatalf("expected parent dir %q to be added once, got %+v", wantDir, a.agent.index.Projects)
+		if len(a.chatCtrl().State.Index.Projects) != 1 || a.chatCtrl().State.Index.Projects[0].Name != "Dropped-Parent-Repo" || a.chatCtrl().State.Index.Projects[0].RootPath != wantDir {
+			t.Fatalf("expected parent dir %q to be added once, got %+v", wantDir, a.chatCtrl().State.Index.Projects)
 		}
 		if !tt.HasText(m.AgentEmptySessionReady()) {
 			t.Fatalf("expected dropped file's parent dir to transition pane to %q", m.AgentEmptySessionReady())

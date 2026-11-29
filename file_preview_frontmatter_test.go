@@ -16,7 +16,7 @@ import (
 func TestFilePreviewSkillCardHeadless(t *testing.T) {
 	_, a, proj, s1, _, _, _, _, _ := setupFilePreviewAgentApp(t, "en")
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(s1.ID)
+	a.chatCtrl().BindActivePaneToSession(s1.ID)
 	tt.Frame()
 	chatID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 
@@ -78,7 +78,7 @@ func TestFilePreviewSkillCardHeadless(t *testing.T) {
 func TestFilePreviewSkillCardReferencedFileUpdatesPaneTitle(t *testing.T) {
 	_, a, proj, s1, _, _, _, _, _ := setupFilePreviewAgentApp(t, "en")
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(s1.ID)
+	a.chatCtrl().BindActivePaneToSession(s1.ID)
 	tt.Frame()
 	chatID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 
@@ -153,7 +153,7 @@ func TestFilePreviewSkillHeadlessSnapshots(t *testing.T) {
 	_, a, proj, s1, _, _, _, _, _ := setupFilePreviewAgentApp(t, "zh-Hans")
 	tt := testpreview.NewTester(t, a.view, 1280, 820)
 	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
-	a.bindActivePaneToSession(s1.ID)
+	a.chatCtrl().BindActivePaneToSession(s1.ID)
 	tt.Frame()
 	chatID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 

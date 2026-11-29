@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"image/png"
 	"kong/internal/agentproto"
 	"os"
@@ -80,12 +81,12 @@ func TestAgentWorkflowTimelineRowOpenableVsStaticAndStop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
-	sv := a.agent.ensureSessionView(parent.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(parent.ID)
 	sv.Hydration.Hydrated = true
 	sv.Status = "running"
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Run workflow check"},
 		{
 			ID: "subagent:wf-row-1", TurnID: "t1", Kind: "subagent", Status: agentproto.SubagentStatusRunning,
@@ -115,7 +116,7 @@ func TestAgentWorkflowTimelineRowOpenableVsStaticAndStop(t *testing.T) {
 
 	tt := testpreview.NewTester(t, a.view, 1280, 760)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
-	a.bindActivePaneToSession(parent.ID)
+	a.chatCtrl().BindActivePaneToSession(parent.ID)
 	tt.Frame()
 	tt.Frame()
 
@@ -226,28 +227,28 @@ func TestAgentWorkflowCoordinatorOpeningBlockAndNestedNavigation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			a.applyAgentIndex(snap)
+			a.chatCtrl().ApplyAgentIndex(snap)
 
-			coordView := a.agent.ensureSessionView(coord.ID)
+			coordView := a.chatCtrl().State.EnsureSessionView(coord.ID)
 			coordView.Hydration.Hydrated = true
 			coordView.Status = "running"
-			coordView.Items = []*agentRenderItem{{
+			coordView.Items = []*chat.AgentRenderItem{{
 				ID: "wf-script-1", TurnID: "sub-turn-1", Kind: "user", Source: "workflow_script",
 				Status: "completed", Text: "const r = await spawn('CodeScanner');\nreturn r;",
 			}}
 			coordView.IndexRenderItem(coordView.Items[0])
 
-			memberView := a.agent.ensureSessionView(member1.ID)
+			memberView := a.chatCtrl().State.EnsureSessionView(member1.ID)
 			memberView.Hydration.Hydrated = true
 			memberView.Status = "idle"
-			memberView.Items = []*agentRenderItem{
+			memberView.Items = []*chat.AgentRenderItem{
 				{ID: "m-u", TurnID: "t-m", Kind: "user", Text: "Scan diff hunks", Status: "completed"},
 				{ID: "m-a", TurnID: "t-m", Kind: "assistant", Text: "Found zero blockers.", Status: "completed"},
 			}
 
 			tt := testpreview.NewTester(t, a.view, 1440, 820)
 			tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
-			a.bindActivePaneToSession(root.ID)
+			a.chatCtrl().BindActivePaneToSession(root.ID)
 			parentBlockID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 			compID := a.companion().OpenSubagentPane(coord.ID, parentBlockID)
 			if compID == "" {
@@ -368,17 +369,17 @@ func TestAgentWorkflowThreadDetailsLineageAndSnapshots(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
-	sv := a.agent.ensureSessionView(root.ID)
-	sv.Items = []*agentRenderItem{
+	sv := a.chatCtrl().State.EnsureSessionView(root.ID)
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Text: "Check DB schema"},
 		{ID: "a1", TurnID: "t1", Kind: "assistant", Text: "Running workflow checks."},
 	}
 
 	tt := testpreview.NewTester(t, a.view, 1360, 840)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
-	a.bindActivePaneToSession(root.ID)
+	a.chatCtrl().BindActivePaneToSession(root.ID)
 	tt.Frame()
 	tt.Frame()
 

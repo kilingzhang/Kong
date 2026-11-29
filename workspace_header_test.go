@@ -144,11 +144,11 @@ func TestResidentThreadDetailsPanelAndRightPanelSurfaces(t *testing.T) {
 	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(svc)
 	attachTestTerminalKongd(t, a)
-	a.applyAgentIndex(snap)
-	a.agent.sidebarSearch.SelectedProjectID = proj1.ID
+	a.chatCtrl().ApplyAgentIndex(snap)
+	a.chatCtrl().State.SidebarSearch.SelectedProjectID = proj1.ID
 
 	ctxWin := int64(128000)
-	sv1 := a.agent.ensureSessionView(sess1.ID)
+	sv1 := a.chatCtrl().State.EnsureSessionView(sess1.ID)
 	sv1.TokenUsage = &agentproto.TokenUsageSnapshot{
 		TotalTokens:         48200,
 		LastTurnTotalTokens: 48200,
@@ -164,7 +164,7 @@ func TestResidentThreadDetailsPanelAndRightPanelSurfaces(t *testing.T) {
 	tt := newTester(t, a)
 	tt.SetSize(1360, 840)
 	tt.SetDark(false)
-	a.bindActivePaneToSession(sess1.ID)
+	a.chatCtrl().BindActivePaneToSession(sess1.ID)
 	tt.Frame()
 
 	tx := a.msg()
@@ -229,9 +229,9 @@ func TestResidentThreadDetailsPanelAndRightPanelSurfaces(t *testing.T) {
 			Status:    agentproto.SubagentStatusRunning,
 		},
 	}
-	subSnap := a.agent.index
+	subSnap := a.chatCtrl().State.Index
 	subSnap.Sessions = append(append([]agentproto.Session(nil), subSnap.Sessions...), subSess)
-	a.applyAgentIndex(subSnap)
+	a.chatCtrl().ApplyAgentIndex(subSnap)
 	tt.Frame()
 	if tt.HasText(tx.AgentSubagentRowLabel()) {
 		t.Fatal("did not expect redundant bottom subagent/sidechat chip row above composer")
@@ -241,7 +241,7 @@ func TestResidentThreadDetailsPanelAndRightPanelSurfaces(t *testing.T) {
 	}
 	click(t, tt, "RemoteHost Native")
 	tt.Frame()
-	compID := a.companion().FindCompanionSplitInWindow(win.ID, a.primaryChatBlockInWindow(win).ID, sess1.ID)
+	compID := a.companion().FindCompanionSplitInWindow(win.ID, a.chatCtrl().PrimaryChatBlockInWindow(win).ID, sess1.ID)
 	if compBlk := a.wsCtrl().EnsureLayout().Blocks[compID]; compBlk == nil || compBlk.SessionID != subSess.ID {
 		t.Fatalf("expected clicking subagent row in ThreadDetailsPanel to open subagent companion pane, got %+v", compBlk)
 	}
@@ -280,12 +280,12 @@ func TestResidentThreadDetailsPanelAndRightPanelSurfaces(t *testing.T) {
 	click(t, tt, tx.ServerRelaySave())
 	tt.Frame()
 
-	if pGot, ok := a.agentFindProject(proj1.ID); !ok || len(pGot.Scripts) != 1 || pGot.Scripts[0].Icon != "test" {
+	if pGot, ok := a.chatCtrl().AgentFindProject(proj1.ID); !ok || len(pGot.Scripts) != 1 || pGot.Scripts[0].Icon != "test" {
 		t.Fatalf("expected persisted script with icon=test, got %+v", pGot.Scripts)
 	}
 	// Run primary script ("Print Token") in bottom terminal drawer!
 	click(t, tt, "Print Token")
-	termBlk := a.wsCtrl().FindOwnedTerminalBlock(win, a.primaryChatBlockInWindow(win))
+	termBlk := a.wsCtrl().FindOwnedTerminalBlock(win, a.chatCtrl().PrimaryChatBlockInWindow(win))
 	if termBlk == nil {
 		t.Fatal("expected bottom terminal split to open after running project script")
 	}
@@ -315,7 +315,7 @@ func TestResidentThreadDetailsPanelAndRightPanelSurfaces(t *testing.T) {
 		t.Fatalf("expected branch feat/ui-v2, got %q", cur)
 	}
 	// Switch back to main so we can test Default branch badge & Commit on new branch in CommitDialog!
-	_, _, _ = a.agentGitSummaryForServer(localServerID, repoDir, "HEAD", true)
+	_, _, _ = a.chatCtrl().AgentGitSummaryForServer(localServerID, repoDir, "HEAD", true)
 	tt.Frame()
 	var featBranchBtn ui.AccessInfo
 	for _, info := range tt.AccessAll() {
@@ -385,7 +385,7 @@ func TestResidentThreadDetailsPanelAndRightPanelSurfaces(t *testing.T) {
 	// 8. Click #2 ([|] Toggle right panel) -> opens #3 Right Panel with "Open a surface"!
 	click(t, tt, tx.WorkspaceToggleChangesTooltip())
 	tt.Frame()
-	rpBlk := a.wsCtrl().FindOwnedRightPanelBlock(win, a.primaryChatBlockInWindow(win))
+	rpBlk := a.wsCtrl().FindOwnedRightPanelBlock(win, a.chatCtrl().PrimaryChatBlockInWindow(win))
 	if rpBlk == nil {
 		t.Fatal("expected Right Panel (blockKindRightPanel) to open")
 	}
@@ -432,14 +432,14 @@ func TestResidentThreadDetailsPanelAndRightPanelSurfaces(t *testing.T) {
 	if a.isWireInspectorOpenForSession(sess1.ID) {
 		t.Fatal("expected isWireInspectorOpenForSession=false after closing Wire Inspector tab in Right Panel")
 	}
-	if a.wsCtrl().FindOwnedRightPanelBlock(win, a.primaryChatBlockInWindow(win)) != nil {
+	if a.wsCtrl().FindOwnedRightPanelBlock(win, a.chatCtrl().PrimaryChatBlockInWindow(win)) != nil {
 		t.Fatal("expected Right Panel to close automatically after closing its last tab")
 	}
 
 	// Reopen Right Panel via [|] to test launcher -> Files -> file tab flow.
 	click(t, tt, tx.WorkspaceToggleChangesTooltip())
 	tt.Frame()
-	rpBlk = a.wsCtrl().FindOwnedRightPanelBlock(win, a.primaryChatBlockInWindow(win))
+	rpBlk = a.wsCtrl().FindOwnedRightPanelBlock(win, a.chatCtrl().PrimaryChatBlockInWindow(win))
 	if rpBlk == nil {
 		t.Fatal("expected Right Panel to reopen via toggle button")
 	}
@@ -469,7 +469,7 @@ func TestResidentThreadDetailsPanelAndRightPanelSurfaces(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(repoDir, "main.go"), []byte(edited2.String()), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	a.invalidateGitStateForRepo(localServerID, repoDir)
+	a.chatCtrl().InvalidateGitStateForRepo(localServerID, repoDir)
 
 	click(t, tt, tx.RpAddSurfaceTooltip())
 	tt.Frame()
@@ -553,10 +553,10 @@ func TestResidentThreadDetailsPanelAndRightPanelSurfaces(t *testing.T) {
 	// at wide width (1920px), chat pane stays >= 980px so BOTH resident #1 and #3 fit cleanly.
 	a.wsCtrl().CloseAllRightPanelSurfaces(rpBlk.ID, rp)
 	tt.Frame()
-	if a.wsCtrl().FindOwnedRightPanelBlock(win, a.primaryChatBlockInWindow(win)) != nil {
+	if a.wsCtrl().FindOwnedRightPanelBlock(win, a.chatCtrl().PrimaryChatBlockInWindow(win)) != nil {
 		t.Fatal("expected closeAllRightPanelSurfaces to auto-close Right Panel")
 	}
-	a.wsCtrl().ToggleWorkspaceRightPanel(a.primaryChatBlockInWindow(win).ID)
+	a.wsCtrl().ToggleWorkspaceRightPanel(a.chatCtrl().PrimaryChatBlockInWindow(win).ID)
 	a.prefs.Interface.ThreadDetailsOpen = true
 	a.prefs.Interface.Scheme = 2
 	a.material = 0
@@ -576,16 +576,16 @@ func TestResidentThreadDetailsPanelAndRightPanelSurfaces(t *testing.T) {
 	tt.Frame()
 
 	// 13. Session switch parks and restores RightPanel + its surfaces!
-	a.wsCtrl().OpenRightPanelSurface(a.primaryChatBlockInWindow(win).ID, rpKindBrowser, "http://localhost:3000")
+	a.wsCtrl().OpenRightPanelSurface(a.chatCtrl().PrimaryChatBlockInWindow(win).ID, rpKindBrowser, "http://localhost:3000")
 	tt.Frame()
-	a.bindActivePaneToSession(sess2.ID)
+	a.chatCtrl().BindActivePaneToSession(sess2.ID)
 	tt.Frame()
-	if a.wsCtrl().FindOwnedRightPanelBlock(win, a.primaryChatBlockInWindow(win)) != nil {
+	if a.wsCtrl().FindOwnedRightPanelBlock(win, a.chatCtrl().PrimaryChatBlockInWindow(win)) != nil {
 		t.Fatal("expected Session One's RightPanel to park when switching to Session Two")
 	}
-	a.bindActivePaneToSession(sess1.ID)
+	a.chatCtrl().BindActivePaneToSession(sess1.ID)
 	tt.Frame()
-	restoredRP := a.wsCtrl().FindOwnedRightPanelBlock(win, a.primaryChatBlockInWindow(win))
+	restoredRP := a.wsCtrl().FindOwnedRightPanelBlock(win, a.chatCtrl().PrimaryChatBlockInWindow(win))
 	if restoredRP == nil || len(a.wsCtrl().RightPanels[restoredRP.ID].Surfaces) != 1 {
 		t.Fatal("expected Session One's RightPanel and Browser tab to restore on switch back")
 	}
@@ -593,7 +593,7 @@ func TestResidentThreadDetailsPanelAndRightPanelSurfaces(t *testing.T) {
 	// Close RightPanel via [|] on RightPanel top bar.
 	click(t, tt, a.msg().WorkspaceToggleChangesTooltip())
 	tt.Frame()
-	if a.wsCtrl().FindOwnedRightPanelBlock(win, a.primaryChatBlockInWindow(win)) != nil {
+	if a.wsCtrl().FindOwnedRightPanelBlock(win, a.chatCtrl().PrimaryChatBlockInWindow(win)) != nil {
 		t.Fatal("expected clicking [|] on RightPanel top bar to close RightPanel")
 	}
 }
@@ -819,19 +819,19 @@ func TestAgentChatHeaderForceRefresh(t *testing.T) {
 	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
-	a.applyAgentIndex(snap)
-	a.agent.sidebarSearch.SelectedProjectID = proj.ID
+	a.chatCtrl().ApplyAgentIndex(snap)
+	a.chatCtrl().State.SidebarSearch.SelectedProjectID = proj.ID
 
 	tt := newTester(t, a)
 	tt.SetSize(1280, 820)
 	tt.SetDark(false)
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	tt.Frame()
 
 	tx := a.msg()
 	wl := a.wsCtrl().EnsureLayout()
 	win := wl.ActiveWindow()
-	chatBlk := a.primaryChatBlockInWindow(win)
+	chatBlk := a.chatCtrl().PrimaryChatBlockInWindow(win)
 	if chatBlk == nil {
 		t.Fatal("expected primary chat block")
 	}
@@ -855,18 +855,18 @@ func TestAgentChatHeaderForceRefresh(t *testing.T) {
 	}
 
 	// 2. Simulate stale/diverged local text (longer than server text) + cached pane turn heights.
-	sv := a.agent.ensureSessionView(sess.ID)
-	pv := a.agent.ensurePaneView(chatBlk.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
+	pv := a.chatCtrl().State.EnsurePaneView(chatBlk.ID)
 	for _, it := range sv.Items {
 		if it.Kind == "assistant" {
 			it.Text = "STALE_LOCAL_LONGER_TEXT_THAT_MUST_BE_REPLACED_BY_FORCE_REFRESH"
 		}
 	}
 	sv.ContentSeq++
-	if pv.mdLayout.turnHeights == nil {
-		pv.mdLayout.turnHeights = make(map[string]float32)
+	if pv.MdLayout.TurnHeights == nil {
+		pv.MdLayout.TurnHeights = make(map[string]float32)
 	}
-	pv.mdLayout.turnHeights["stale-key"] = 123
+	pv.MdLayout.TurnHeights["stale-key"] = 123
 	tt.Frame()
 	if !tt.HasText("STALE_LOCAL_LONGER_TEXT_THAT_MUST_BE_REPLACED_BY_FORCE_REFRESH") {
 		t.Fatal("expected stale text to be rendered before clicking force refresh")
@@ -892,7 +892,7 @@ func TestAgentChatHeaderForceRefresh(t *testing.T) {
 	if sv.RenderEpoch != epochBefore+1 {
 		t.Fatalf("expected renderEpoch to advance on force refresh, before=%d after=%d", epochBefore, sv.RenderEpoch)
 	}
-	if _, stillCached := pv.mdLayout.turnHeights["stale-key"]; stillCached {
+	if _, stillCached := pv.MdLayout.TurnHeights["stale-key"]; stillCached {
 		t.Fatal("expected force refresh to clear stale cached turnHeights")
 	}
 	if tt.HasText("STALE_LOCAL_LONGER_TEXT_THAT_MUST_BE_REPLACED_BY_FORCE_REFRESH") {
@@ -938,7 +938,7 @@ func TestRightPanelClosesAutomaticallyWhenLastTabClosed(t *testing.T) {
 	tx := a.msg()
 	wl := a.wsCtrl().EnsureLayout()
 	win := wl.ActiveWindow()
-	chatBlk := a.primaryChatBlockInWindow(win)
+	chatBlk := a.chatCtrl().PrimaryChatBlockInWindow(win)
 	if chatBlk == nil {
 		t.Fatal("expected primary chat block")
 	}
@@ -1028,17 +1028,17 @@ func TestRightPanelHidePreservesTabsOnReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
 	tt.SetSize(1280, 800)
-	a.bindActivePaneToSession(sess1.ID)
+	a.chatCtrl().BindActivePaneToSession(sess1.ID)
 	tt.Frame()
 
 	tx := a.msg()
 	wl := a.wsCtrl().EnsureLayout()
 	win := wl.ActiveWindow()
-	chatBlk := a.primaryChatBlockInWindow(win)
+	chatBlk := a.chatCtrl().PrimaryChatBlockInWindow(win)
 	if chatBlk == nil {
 		t.Fatal("expected primary chat block")
 	}
@@ -1098,19 +1098,19 @@ func TestRightPanelHidePreservesTabsOnReopen(t *testing.T) {
 	// 4. Hiding on Session One, switching to Session Two and back keeps Right Panel hidden until toggled open.
 	click(t, tt, tx.WorkspaceToggleChangesTooltip())
 	tt.Frame()
-	a.bindActivePaneToSession(sess2.ID)
+	a.chatCtrl().BindActivePaneToSession(sess2.ID)
 	tt.Frame()
-	if a.wsCtrl().FindOwnedRightPanelBlock(win, a.primaryChatBlockInWindow(win)) != nil {
+	if a.wsCtrl().FindOwnedRightPanelBlock(win, a.chatCtrl().PrimaryChatBlockInWindow(win)) != nil {
 		t.Fatal("expected Session Two not to show Session One's hidden Right Panel")
 	}
-	a.bindActivePaneToSession(sess1.ID)
+	a.chatCtrl().BindActivePaneToSession(sess1.ID)
 	tt.Frame()
-	if a.wsCtrl().FindOwnedRightPanelBlock(win, a.primaryChatBlockInWindow(win)) != nil {
+	if a.wsCtrl().FindOwnedRightPanelBlock(win, a.chatCtrl().PrimaryChatBlockInWindow(win)) != nil {
 		t.Fatal("expected Session One's Right Panel to remain hidden after switching back")
 	}
 	click(t, tt, tx.WorkspaceToggleChangesTooltip())
 	tt.Frame()
-	reopened = a.wsCtrl().FindOwnedRightPanelBlock(win, a.primaryChatBlockInWindow(win))
+	reopened = a.wsCtrl().FindOwnedRightPanelBlock(win, a.chatCtrl().PrimaryChatBlockInWindow(win))
 	if reopened == nil || reopened.ID != rpID || len(a.wsCtrl().RightPanels[rpID].Surfaces) != 3 {
 		t.Fatalf("expected toggling Right Panel open after session round-trip to restore all 3 tabs, got blk=%+v rp=%+v", reopened, a.wsCtrl().RightPanels[rpID])
 	}
@@ -1122,7 +1122,7 @@ func TestRightPanelHidePreservesTabsOnReopen(t *testing.T) {
 		}
 		tt.Frame()
 	}
-	if a.wsCtrl().FindOwnedRightPanelBlock(win, a.primaryChatBlockInWindow(win)) != nil {
+	if a.wsCtrl().FindOwnedRightPanelBlock(win, a.chatCtrl().PrimaryChatBlockInWindow(win)) != nil {
 		t.Fatal("expected Right Panel closed after closing all tabs")
 	}
 	if len(a.wsCtrl().HiddenRightPanels) != 0 {
@@ -1150,7 +1150,7 @@ func TestRightPanelUXPolishInteractions(t *testing.T) {
 	tx := a.msg()
 	wl := a.wsCtrl().EnsureLayout()
 	win := wl.ActiveWindow()
-	chatBlk := a.primaryChatBlockInWindow(win)
+	chatBlk := a.chatCtrl().PrimaryChatBlockInWindow(win)
 	if chatBlk == nil {
 		t.Fatal("expected primary chat block")
 	}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"image/color"
 	"kong/internal/agentproto"
 	"net/http"
@@ -41,7 +42,7 @@ func TestAgentToolFileResultPreviews(t *testing.T) {
 			if err := os.WriteFile(path, data, 0o600); err != nil {
 				t.Fatal(err)
 			}
-			item := &agentRenderItem{ID: "media-result", TurnID: "turn-m2-1", Kind: tc.kind, Completed: true, Status: "completed"}
+			item := &chat.AgentRenderItem{ID: "media-result", TurnID: "turn-m2-1", Kind: tc.kind, Completed: true, Status: "completed"}
 			if tc.video {
 				item.ToolName = "render_video"
 				item.Media = []agentproto.MediaInput{{Kind: agentproto.MediaKindFile, Path: path, Name: tc.name}}
@@ -49,7 +50,7 @@ func TestAgentToolFileResultPreviews(t *testing.T) {
 				item.Command = "render-screenshot"
 				item.Output = path
 			}
-			sv := a.agent.ensureSessionView(session.ID)
+			sv := a.chatCtrl().State.EnsureSessionView(session.ID)
 			sv.Items = append(sv.Items, item)
 			sv.ContentSeq++
 			tt.Frame()
@@ -60,7 +61,7 @@ func TestAgentToolFileResultPreviews(t *testing.T) {
 			if _, ok := tt.AccessByRole(ui.RoleButton, label); ok {
 				t.Fatal("media preview appeared in a collapsed tool result")
 			}
-			click(t, tt, agentToolStepLabel(a.msg(), project.RootPath, item))
+			click(t, tt, chat.AgentToolStepLabel(a.msg(), project.RootPath, item))
 			tt.Frame()
 
 			saveMMRenderSnapshot(t, tt, "tool_media_"+tc.kind+".png")
@@ -102,8 +103,8 @@ func TestAgentViewedImageThumbnailSurvivesOriginalCleanup(t *testing.T) {
 	if err := os.WriteFile(path, makeM2TestPNG(300, 200, color.RGBA{R: 125, G: 80, B: 190, A: 255}), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	sv := a.agent.ensureSessionView(session.ID)
-	sv.Items = append(sv.Items, &agentRenderItem{
+	sv := a.chatCtrl().State.EnsureSessionView(session.ID)
+	sv.Items = append(sv.Items, &chat.AgentRenderItem{
 		ID: "viewed-image", TurnID: "turn-m2-1", Kind: "image_view", Query: path, Status: "completed", Completed: true,
 	})
 	sv.ContentSeq++
@@ -144,15 +145,15 @@ func TestAgentToolAudioFileResultOpensPlayer(t *testing.T) {
 	if err := os.WriteFile(path, makeM2TestWAV(600), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	item := &agentRenderItem{
+	item := &chat.AgentRenderItem{
 		ID: "audio-result", TurnID: "turn-m2-1", Kind: "mcp_tool", ToolName: "render_audio",
 		Output: "file://" + strings.ReplaceAll(path, " ", "%20"), Status: "completed", Completed: true,
 	}
-	sv := a.agent.ensureSessionView(session.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(session.ID)
 	sv.Items = append(sv.Items, item)
 	sv.ContentSeq++
 	tt.Frame()
-	click(t, tt, agentToolStepLabel(a.msg(), project.RootPath, item))
+	click(t, tt, chat.AgentToolStepLabel(a.msg(), project.RootPath, item))
 	click(t, tt, a.msg().AgentAudioPlay()+": "+name)
 	if fp := waitForFilePreviewPath(t, a, tt, path); fp.KindName != "audio" {
 		t.Fatalf("expected an audio preview, got %+v", fp)

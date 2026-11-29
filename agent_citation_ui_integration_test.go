@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"image/png"
 	"kong/internal/agentproto"
 	citpkg "kong/internal/citation"
@@ -27,9 +28,9 @@ func TestAgentCitationCardRevealsSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	tt.Frame()
 
 	citation := citpkg.Citation{
@@ -41,8 +42,8 @@ func TestAgentCitationCardRevealsSource(t *testing.T) {
 		Start:         0,
 		End:           citpkg.RuneLen("quoted answer from the earlier reply"),
 	}
-	sv := a.agent.ensureSessionView(sess.ID)
-	sv.Items = []*agentRenderItem{
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Explain this."},
 		{ID: "a0", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed",
 			Text: "quoted answer from the earlier reply"},
@@ -63,11 +64,11 @@ func TestAgentCitationCardRevealsSource(t *testing.T) {
 	tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
 	tt.Frame()
 	blockID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-	pv := a.agent.panes[blockID]
-	if pv == nil || pv.citations.citationHighlight.MessageID != "a0" {
+	pv := a.chatCtrl().State.Panes[blockID]
+	if pv == nil || pv.Citations.CitationHighlight.MessageID != "a0" {
 		t.Fatalf("citation did not reveal its source: %#v", pv)
 	}
-	if parts := tt.SelectedTexts(pv.mdLayout.chatColID); len(parts) != 0 {
+	if parts := tt.SelectedTexts(pv.MdLayout.ChatColID); len(parts) != 0 {
 		t.Fatalf("revealing a citation changed text selection: %#v", parts)
 	}
 	if dir := strings.TrimSpace(os.Getenv("KONG_RENDER_DIR")); dir != "" {
@@ -101,7 +102,7 @@ func TestAgentHydrationRestoresCitationLinks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	citation := citpkg.Citation{
 		Version:       citpkg.Version,
@@ -116,11 +117,11 @@ func TestAgentHydrationRestoresCitationLinks(t *testing.T) {
 	original := "Compare " + link + " with this."
 	expanded := citpkg.ExpandForProvider(original)
 
-	sv := a.agent.ensureSessionView(sess.ID)
-	sv.Items = []*agentRenderItem{{
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
+	sv.Items = []*chat.AgentRenderItem{{
 		ID: "u1", Kind: "user", Text: original, Completed: true, Status: "completed", Optimistic: true,
 	}}
-	a.applyAgentHydrateResult(agentproto.HydrateResult{
+	a.chatCtrl().ApplyAgentHydrateResult(agentproto.HydrateResult{
 		Session: sess,
 		Turns: []agentproto.HydrateTurn{{
 			TurnID: "t1",
@@ -162,8 +163,8 @@ func TestAgentCitationEchoReconcilesSentMessage(t *testing.T) {
 			prompt := citpkg.Serialize(citation)
 			wire := citpkg.ExpandForProvider(prompt)
 
-			sv := a.agent.ensureSessionView(sessionID)
-			pending := a.newOptimisticAgentUserItem(prompt, prompt, nil, nil, nil, nil)
+			sv := a.chatCtrl().State.EnsureSessionView(sessionID)
+			pending := a.chatCtrl().NewOptimisticAgentUserItem(prompt, prompt, nil, nil, nil, nil)
 			pending.TurnID, pending.Phase = turnID, delivery.phase
 			sv.Items = append(sv.Items, pending)
 			sv.IndexRenderItem(pending)
@@ -182,14 +183,14 @@ func TestAgentCitationEchoReconcilesSentMessage(t *testing.T) {
 				if event == "item_completed" {
 					text = ""
 				}
-				a.applyAgentSessionEvent(agentproto.SessionEvent{
+				a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 					Type: event, SessionID: sessionID, TurnID: turnID, ItemID: item.ID, Phase: item.Phase, Item: &item,
 					Text: text,
 				})
 				checkEcho(event)
 			}
 			items := []agentproto.TurnItem{item}
-			a.applyAgentSessionEvent(agentproto.SessionEvent{
+			a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 				Type: "turn_completed", SessionID: sessionID, TurnID: turnID, Status: "completed", TurnItems: items,
 			})
 			checkEcho("turn_completed")
@@ -213,9 +214,9 @@ func TestAgentSentCitationCard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	tt.Frame()
 
 	const prefix = "Context before "
@@ -234,8 +235,8 @@ func TestAgentSentCitationCard(t *testing.T) {
 		Prefix:        prefix,
 		Suffix:        suffix,
 	}
-	sv := a.agent.ensureSessionView(sess.ID)
-	sv.Items = []*agentRenderItem{
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "First question"},
 		{ID: "source", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", Text: prefix + quote + suffix},
 		{ID: "u2", TurnID: "t2", Kind: "user", Completed: true, Status: "completed", Text: "Follow-up " + citpkg.Serialize(citation) + " Additional request"},
@@ -254,16 +255,16 @@ func TestAgentSentCitationCard(t *testing.T) {
 		t.Fatalf("sent citation reading order: before %v, card %v, comment %v, after %v", before.Bounds, card.Bounds, commentText.Bounds, after.Bounds)
 	}
 	blockID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-	pv := a.agent.panes[blockID]
+	pv := a.chatCtrl().State.Panes[blockID]
 	tt.ClickAt(commentText.Bounds.X+3, commentText.Bounds.Y+commentText.Bounds.H/2)
 	tt.Frame()
-	if pv.citations.citationHighlight.MessageID != "" {
+	if pv.Citations.CitationHighlight.MessageID != "" {
 		t.Fatal("clicking the comment followed the citation")
 	}
 	tt.ClickAt(card.Bounds.X+card.Bounds.W/2, card.Bounds.Y+card.Bounds.H/2)
 	tt.Frame()
-	if pv.citations.citationHighlight.MessageID != citation.MessageID {
-		t.Fatalf("sent citation did not reveal the source: %q", pv.citations.citationHighlight.MessageID)
+	if pv.Citations.CitationHighlight.MessageID != citation.MessageID {
+		t.Fatalf("sent citation did not reveal the source: %q", pv.Citations.CitationHighlight.MessageID)
 	}
 	tt.Advance(325 * time.Millisecond)
 	saveCitationSnapshot(t, tt, "sent-en")
@@ -282,10 +283,10 @@ func TestAgentHydrateRestoresProviderCitationPrompt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	tt := newTester(t, a)
 	tt.SetSize(1100, 780)
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	tt.Frame()
 
 	citation := assistantCitationTestValue()
@@ -295,12 +296,12 @@ func TestAgentHydrateRestoresProviderCitationPrompt(t *testing.T) {
 	wire := citpkg.ExpandForProvider(prompt)
 
 	const turnID = "turn-1"
-	sv := a.agent.ensureSessionView(sess.ID)
-	item := &agentRenderItem{ID: "user-1", TurnID: turnID, Kind: "user", Text: wire, Status: "completed", Completed: true}
-	sv.Items = []*agentRenderItem{item}
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
+	item := &chat.AgentRenderItem{ID: "user-1", TurnID: turnID, Kind: "user", Text: wire, Status: "completed", Completed: true}
+	sv.Items = []*chat.AgentRenderItem{item}
 	sv.IndexRenderItem(item)
 
-	a.applyAgentHydrateResult(agentproto.HydrateResult{
+	a.chatCtrl().ApplyAgentHydrateResult(agentproto.HydrateResult{
 		Session: sess,
 		Turns: []agentproto.HydrateTurn{{
 			TurnID: turnID, Status: "running",
@@ -327,8 +328,8 @@ func TestAgentQueuedDispatchRestoresProviderCitationPrompt(t *testing.T) {
 
 	a := newApp()
 	const sessionID = "citation-queue"
-	sv := a.agent.ensureSessionView(sessionID)
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	sv := a.chatCtrl().State.EnsureSessionView(sessionID)
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "queued_turn_dispatched",
 		SessionID: sessionID,
 		ItemID:    "queued-1",

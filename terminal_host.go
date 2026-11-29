@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"context"
 	"kong/internal/client/gateway"
 	"os"
@@ -67,7 +68,7 @@ func (h *terminalHost) ShortcutBinding(actionID string) (ui.Modifiers, ui.Key, b
 
 func (h *terminalHost) RunOnMain(fn func())   { h.a.agentRunOnMain(fn) }
 func (h *terminalHost) InvalidateAllWindows() { h.a.invalidateAllWindows() }
-func (h *terminalHost) RecordWorkspaceNav()   { h.a.recordWorkspaceNav() }
+func (h *terminalHost) RecordWorkspaceNav()   { h.a.chatCtrl().RecordWorkspaceNav() }
 func (h *terminalHost) HandleActivity(ev terminalui.ActivityEvent) {
 	h.a.shell().HandleActivity(shellui.ActivityEvent{
 		ID:          ev.ID,
@@ -335,8 +336,8 @@ func (a *app) activeTerminalContext(anchorBlk *UIBlock) (cwd, projectID string) 
 	targetSID := localServerID
 	if anchorBlk != nil {
 		targetSID = kit.ServerIDForBlock(anchorBlk)
-	} else if a.agent.sidebarSearch.SelectedProjectID != "" {
-		targetSID, _ = splitServerEntityID(a.agent.sidebarSearch.SelectedProjectID)
+	} else if a.chatCtrl().State.SidebarSearch.SelectedProjectID != "" {
+		targetSID, _ = splitServerEntityID(a.chatCtrl().State.SidebarSearch.SelectedProjectID)
 	}
 	validDir := func(sid, dir string) bool {
 		return a.isValidDirForServer(sid, dir)
@@ -349,12 +350,12 @@ func (a *app) activeTerminalContext(anchorBlk *UIBlock) (cwd, projectID string) 
 				return dir, anchorBlk.ProjectID
 			}
 			if anchorBlk.ProjectID != "" {
-				if proj, ok := a.agentFindProject(anchorBlk.ProjectID); ok && validDir(targetSID, proj.RootPath) {
+				if proj, ok := a.chatCtrl().AgentFindProject(anchorBlk.ProjectID); ok && validDir(targetSID, proj.RootPath) {
 					return proj.RootPath, proj.ID
 				}
 			}
 		case blockKindAgentChat:
-			if proj, ok := a.agentPaneProject(anchorBlk); ok {
+			if proj, ok := a.chatCtrl().AgentPaneProject(anchorBlk); ok {
 				pSID, _ := splitServerEntityID(proj.ID)
 				if validDir(pSID, proj.RootPath) {
 					return proj.RootPath, proj.ID
@@ -364,8 +365,8 @@ func (a *app) activeTerminalContext(anchorBlk *UIBlock) (cwd, projectID string) 
 			pid := anchorBlk.ProjectID
 			if pid == "" && a.layout != nil {
 				if win := a.layout.WindowContainingBlock(anchorBlk.ID); win != nil {
-					if chatBlk := a.primaryChatBlockInWindow(win); chatBlk != nil {
-						if proj, ok := a.agentPaneProject(chatBlk); ok {
+					if chatBlk := a.chatCtrl().PrimaryChatBlockInWindow(win); chatBlk != nil {
+						if proj, ok := a.chatCtrl().AgentPaneProject(chatBlk); ok {
 							pid = proj.ID
 						}
 					}
@@ -383,7 +384,7 @@ func (a *app) activeTerminalContext(anchorBlk *UIBlock) (cwd, projectID string) 
 			}
 			if pid != "" {
 				pSID, _ := splitServerEntityID(pid)
-				if proj, ok := a.agentFindProject(pid); ok && validDir(pSID, proj.RootPath) {
+				if proj, ok := a.chatCtrl().AgentFindProject(pid); ok && validDir(pSID, proj.RootPath) {
 					return proj.RootPath, proj.ID
 				}
 			}
@@ -392,16 +393,16 @@ func (a *app) activeTerminalContext(anchorBlk *UIBlock) (cwd, projectID string) 
 			return "", anchorBlk.ProjectID
 		}
 	}
-	if a.agent.sidebarSearch.SelectedProjectID != "" {
-		pSID, _ := splitServerEntityID(a.agent.sidebarSearch.SelectedProjectID)
-		if proj, ok := a.agentFindProject(a.agent.sidebarSearch.SelectedProjectID); ok && validDir(pSID, proj.RootPath) {
+	if a.chatCtrl().State.SidebarSearch.SelectedProjectID != "" {
+		pSID, _ := splitServerEntityID(a.chatCtrl().State.SidebarSearch.SelectedProjectID)
+		if proj, ok := a.chatCtrl().AgentFindProject(a.chatCtrl().State.SidebarSearch.SelectedProjectID); ok && validDir(pSID, proj.RootPath) {
 			return proj.RootPath, proj.ID
 		}
 	}
 	if !a.gwMgr().CanOpenInLocalHostShell(targetSID) {
 		return "", ""
 	}
-	for _, proj := range a.agentUserProjects() {
+	for _, proj := range a.chatCtrl().AgentUserProjects() {
 		pSID, _ := splitServerEntityID(proj.ID)
 		if pSID == localServerID && isExistingDir(proj.RootPath) {
 			return proj.RootPath, proj.ID
@@ -504,7 +505,7 @@ func (a *app) openNewTerminalInWorkspace(mode, direction string) string {
 			}
 			a.term.MarkPendingFocus(blk.ID, false)
 		}
-		a.recordWorkspaceNav()
+		a.chatCtrl().RecordWorkspaceNav()
 		a.invalidateAllWindows()
 	}
 	return newID
@@ -592,7 +593,7 @@ func (a *app) focusTerminalBySessionID(terminalID string) {
 		agentSessionID = a.term.SessionAgentID(terminalID)
 	}
 	if agentSessionID != "" {
-		a.bindActivePaneToSession(agentSessionID)
+		a.chatCtrl().BindActivePaneToSession(agentSessionID)
 		_ = focusInWindows()
 		return
 	}
@@ -601,7 +602,7 @@ func (a *app) focusTerminalBySessionID(terminalID string) {
 			if win := a.layout.WindowContainingBlock(draftChatID); win != nil {
 				a.layout.ActiveWindowID = win.ID
 			}
-			a.switchChatBlockToDraft(chatBlk, draftProjID)
+			a.chatCtrl().SwitchChatBlockToDraft(chatBlk, draftProjID)
 			_ = focusInWindows()
 		}
 	}
@@ -647,7 +648,7 @@ func (a *app) reconcileServerSessionTerminals(list []kongproto.SessionInfo) {
 		if len(a.matchingTerminalBlockIDs(info.ID)) > 0 {
 			continue
 		}
-		if _, ok := a.agentFindSession(info.AgentSessionID); !ok {
+		if _, ok := a.chatCtrl().AgentFindSession(info.AgentSessionID); !ok {
 			continue
 		}
 		var liveWin *WorkspaceWindow
@@ -744,15 +745,15 @@ func (a *app) activeAppTheme(dark bool) (prefs.AppTheme, bool) {
 
 func (h *companionHost) ResolveChatLaneInsets(c *ui.Context, blockID string, paneW, sidePad, colMaxW float32) (float32, float32) {
 	blk := h.a.wsCtrl().EnsureLayout().Blocks[blockID]
-	lane := h.a.threadDetails().ResolveChatLane(c, tdBlockRef(blk), h.a.agent.panes[blockID].tdState(), paneW, sidePad, colMaxW)
+	lane := h.a.threadDetails().ResolveChatLane(c, tdBlockRef(blk), h.a.paneTD(blockID, false).tdState(), paneW, sidePad, colMaxW)
 	return lane.InsetStart, lane.InsetEnd
 }
 func (h *companionHost) ChatColumnMaxWidth(paneW float32) float32 {
 	return h.a.agentChatColumnMaxWidth(paneW)
 }
-func (h *companionHost) InterruptTurn(sessionID string) { h.a.agentInterruptTurn(sessionID) }
+func (h *companionHost) InterruptTurn(sessionID string) { h.a.chatCtrl().AgentInterruptTurn(sessionID) }
 func (h *companionHost) StopClaudeTaskForSession(blockID, taskID string) {
-	h.a.stopClaudeTaskForSession(blockID, taskID)
+	h.a.chatCtrl().StopClaudeTaskForSession(blockID, taskID)
 }
 func (h *companionHost) BlockWorkspaceServerID(blockID string) string {
 	return h.a.blockWorkspaceServerIDByID(blockID)
@@ -761,13 +762,13 @@ func (h *companionHost) SupportsStopTask(serverID, engine string) bool {
 	return h.a.settingsCtrl().ProviderCapabilitiesForServer(serverID, engine).SupportsStopTask
 }
 func (h *companionHost) ExpandedScriptOpen(sessionID, key string) bool {
-	if sv := h.a.agent.sessions[sessionID]; sv != nil {
+	if sv := h.a.chatCtrl().State.Sessions[sessionID]; sv != nil {
 		return sv.Disclosures.ExpandedUserMsgs[key]
 	}
 	return false
 }
 func (h *companionHost) ToggleExpandedScript(sessionID, key string) {
-	if sv := h.a.agent.sessions[sessionID]; sv != nil {
+	if sv := h.a.chatCtrl().State.Sessions[sessionID]; sv != nil {
 		if sv.Disclosures.ExpandedUserMsgs == nil {
 			sv.Disclosures.ExpandedUserMsgs = make(map[string]bool)
 		}
@@ -775,67 +776,67 @@ func (h *companionHost) ToggleExpandedScript(sessionID, key string) {
 	}
 }
 func (h *companionHost) TDWorkflowExpanded(blockID, subID string, defaultOpen bool) bool {
-	if pv := h.a.agent.panes[blockID]; pv != nil && pv.tdLayout.WorkflowExpanded != nil {
-		if v, ok := pv.tdLayout.WorkflowExpanded[subID]; ok {
+	if td := h.a.paneTD(blockID, false); td != nil && td.tdLayout.WorkflowExpanded != nil {
+		if v, ok := td.tdLayout.WorkflowExpanded[subID]; ok {
 			return v
 		}
 	}
 	return defaultOpen
 }
 func (h *companionHost) ToggleTDWorkflowExpanded(blockID, subID string, next bool) {
-	if pv := h.a.agent.panes[blockID]; pv != nil {
-		if pv.tdLayout.WorkflowExpanded == nil {
-			pv.tdLayout.WorkflowExpanded = make(map[string]bool)
+	if td := h.a.paneTD(blockID, true); td != nil {
+		if td.tdLayout.WorkflowExpanded == nil {
+			td.tdLayout.WorkflowExpanded = make(map[string]bool)
 		}
-		pv.tdLayout.WorkflowExpanded[subID] = next
+		td.tdLayout.WorkflowExpanded[subID] = next
 	}
 }
 func (h *companionHost) TDWorkflowPhaseOpen(blockID, phaseKey string) bool {
-	if pv := h.a.agent.panes[blockID]; pv != nil && pv.tdLayout.WorkflowPhaseOpen != nil {
-		if v, ok := pv.tdLayout.WorkflowPhaseOpen[phaseKey]; ok {
+	if td := h.a.paneTD(blockID, false); td != nil && td.tdLayout.WorkflowPhaseOpen != nil {
+		if v, ok := td.tdLayout.WorkflowPhaseOpen[phaseKey]; ok {
 			return v
 		}
 	}
 	return true
 }
 func (h *companionHost) ToggleTDWorkflowPhaseOpen(blockID, phaseKey string, next bool) {
-	if pv := h.a.agent.panes[blockID]; pv != nil {
-		if pv.tdLayout.WorkflowPhaseOpen == nil {
-			pv.tdLayout.WorkflowPhaseOpen = make(map[string]bool)
+	if td := h.a.paneTD(blockID, true); td != nil {
+		if td.tdLayout.WorkflowPhaseOpen == nil {
+			td.tdLayout.WorkflowPhaseOpen = make(map[string]bool)
 		}
-		pv.tdLayout.WorkflowPhaseOpen[phaseKey] = next
+		td.tdLayout.WorkflowPhaseOpen[phaseKey] = next
 	}
 }
 func (h *companionHost) DismissTDTransient(blockID string) {
-	if pv := h.a.agent.panes[blockID]; pv != nil {
-		pv.tdState().DismissTransient()
+	if td := h.a.paneTD(blockID, false); td != nil {
+		td.tdState().DismissTransient()
 	}
 }
 
 func (h *companionHost) ToggleSubagentGroupExpanded(sessionID string, sessionView any, groupKey string, forceOpen bool) (bool, func()) {
-	sv, _ := sessionView.(*agentSessionView)
+	sv, _ := sessionView.(*chat.SessionView)
 	if sv == nil && sessionID != "" {
-		sv = h.a.agent.sessions[sessionID]
+		sv = h.a.chatCtrl().State.Sessions[sessionID]
 	}
-	gs := sv.timelineGroupState(groupKey)
-	expanded := agentResolveGroupExpanded(gs, forceOpen)
+	gs := sv.TimelineGroupState(groupKey)
+	expanded := chat.AgentResolveGroupExpanded(gs, forceOpen)
 	flip := func() {
 		if !expanded {
-			gs.override = 1
+			gs.Override = 1
 		} else {
-			gs.override = -1
+			gs.Override = -1
 		}
 	}
 	return expanded, flip
 }
 func (h *companionHost) RenderTimelineLoader(c *ui.Context, sessionID string, fontSize float32, dark bool, p kit.Palette, disableMotion bool) {
-	renderAgentTimelineLoader(c, sessionID, fontSize, dark, p, disableMotion)
+	chat.RenderAgentTimelineLoader(c, sessionID, fontSize, dark, p, disableMotion)
 }
 func (h *companionHost) RenderStopTaskButton(c *ui.Context, opts companionui.StopTaskButtonOpts) {
-	h.a.renderAgentStopTaskButton(c, agentStopTaskButtonOpts{
-		p: opts.Palette, tones: opts.Tones, tx: opts.Tx,
-		keyPrefix: opts.KeyPrefix, confirmKey: opts.ConfirmKey, hint: opts.Hint,
-		padX: opts.PadX, disableMotion: opts.DisableMotion, onConfirm: opts.OnConfirm,
+	h.a.chatCtrl().RenderAgentStopTaskButton(c, chat.AgentStopTaskButtonOpts{
+		P: opts.Palette, Tones: opts.Tones, Tx: opts.Tx,
+		KeyPrefix: opts.KeyPrefix, ConfirmKey: opts.ConfirmKey, Hint: opts.Hint,
+		PadX: opts.PadX, DisableMotion: opts.DisableMotion, OnConfirm: opts.OnConfirm,
 	})
 }
 func (h *companionHost) RenderTraceChevron(c *ui.Context, rotDeg float32, col ui.Color) {
@@ -847,10 +848,10 @@ func (h *companionHost) TraceLabelColor(dark bool, p kit.Palette, active bool) u
 func (h *companionHost) TraceMetaColor(dark bool, p kit.Palette, active bool) ui.Color {
 	return kit.AgentTraceMetaColor(dark, p, active)
 }
-func (h *companionHost) TraceStatusGutter(c *ui.Context) ui.Element { return agentTraceStatusGutter(c) }
-func (h *companionHost) FormatWorkDuration(ms int64) string         { return formatAgentWorkDuration(ms) }
+func (h *companionHost) TraceStatusGutter(c *ui.Context) ui.Element { return chat.AgentTraceStatusGutter(c) }
+func (h *companionHost) FormatWorkDuration(ms int64) string         { return chat.FormatAgentWorkDuration(ms) }
 func (h *companionHost) FormatSentTime(ms int64, now time.Time) string {
-	return formatAgentSentTime(ms, now)
+	return chat.FormatAgentSentTime(ms, now)
 }
 func (h *companionHost) ScaledDocFont(base float32) float32 { return h.a.scaledDocFont(base) }
 func (h *companionHost) MonoFontFamily() string             { return h.a.monoFontFamily() }
@@ -867,8 +868,8 @@ func (h *companionHost) AgentProgress(el ui.Element, key string, active bool, c 
 	return h.a.agentProgress(el, key, active, c)
 }
 func (h *companionHost) SetDisclosureAnimating(blockID string) {
-	if pv := h.a.agent.panes[blockID]; pv != nil {
-		pv.scrollAnchor.disclosureAnimating = true
+	if pv := h.a.chatCtrl().State.Panes[blockID]; pv != nil {
+		pv.ScrollAnchor.DisclosureAnimating = true
 	}
 }
 func (h *companionHost) MotionDisabled(c *ui.Context) bool  { return h.a.agentMotionDisabled(c) }

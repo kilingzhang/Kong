@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"image/png"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
@@ -24,8 +25,8 @@ func newSkillPreviewHarness(t *testing.T) (*app, *testpreview.Tester, string) {
 	a.prefs.Interface.Language = "en"
 	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
-	a.agent.providerStat.DaemonLoaded = true
-	a.agent.providerStat.Daemon = agentproto.DaemonStatus{
+	a.chatCtrl().State.ProviderStat.DaemonLoaded = true
+	a.chatCtrl().State.ProviderStat.Daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/usr/local/bin/codex",
 		Models: []agentproto.ModelOption{
@@ -44,13 +45,13 @@ func newSkillPreviewHarness(t *testing.T) (*app, *testpreview.Tester, string) {
 	if err := os.WriteFile(skillPath, []byte("# Review\n\nReview the current changes and report correctness issues.\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	a.agent.statCaches.skillsByProject[proj.ID] = []agentproto.SkillMeta{{
+	a.chatCtrl().State.StatCaches.SkillsByProject[proj.ID] = []agentproto.SkillMeta{{
 		Name:        "review",
 		Description: "Review the current changes and report correctness issues before they ship.",
 		Path:        skillPath,
 		Enabled:     true,
 	}}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	tt := newTester(t, a)
 	tt.Frame()
 	return a, tt, skillPath
@@ -126,7 +127,7 @@ func TestArtideckExtensionSkillPopupAndInlineTokenRecognition(t *testing.T) {
 	if tokens[0].Name != "artifacts" || tokens[1].Name != "interface-craft" || tokens[2].Name != "artifacts" {
 		t.Fatalf("unexpected resolved token names: %+v", tokens)
 	}
-	merged := agentMergeTypedSkills("$artideck 帮我做个架构图", artifactsOnlySkills, nil)
+	merged := chat.AgentMergeTypedSkills("$artideck 帮我做个架构图", artifactsOnlySkills, nil)
 	if len(merged) != 1 || merged[0].Name != "artifacts" || merged[0].Path != "/tmp/extensions/artideck/current/skills/artifacts/SKILL.md" {
 		t.Fatalf("expected agentMergeTypedSkills to attach artifacts skill for $artideck, got %+v", merged)
 	}
@@ -135,9 +136,9 @@ func TestArtideckExtensionSkillPopupAndInlineTokenRecognition(t *testing.T) {
 	a, tt, _ := newSkillPreviewHarness(t)
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 	blk := a.wsCtrl().EnsureLayout().Blocks[blkID]
-	proj, _ := a.agentPaneProject(blk)
-	a.agent.statCaches.skillsByProject[proj.ID] = artifactsOnlySkills
-	pv := a.agent.ensurePaneView(blkID)
+	proj, _ := a.chatCtrl().AgentPaneProject(blk)
+	a.chatCtrl().State.StatCaches.SkillsByProject[proj.ID] = artifactsOnlySkills
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
 
 	click(t, tt, a.msg().AgentComposerPlaceholder())
 	tt.Type("$artideck")
@@ -147,24 +148,24 @@ func TestArtideckExtensionSkillPopupAndInlineTokenRecognition(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if len(pv.selectedSkills) != 1 || pv.selectedSkills[0].Name != "artifacts" {
-		t.Fatalf("expected Enter on $artideck to select primary Artideck skill 'artifacts', got %+v", pv.selectedSkills)
+	if len(pv.SelectedSkills) != 1 || pv.SelectedSkills[0].Name != "artifacts" {
+		t.Fatalf("expected Enter on $artideck to select primary Artideck skill 'artifacts', got %+v", pv.SelectedSkills)
 	}
 }
 
 func TestComposerSkillTokenHoverCardAndInstructions(t *testing.T) {
 	a, tt, skillPath := newSkillPreviewHarness(t)
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-	pv := a.agent.ensurePaneView(blkID)
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
 
 	caret, ok := focusDraftWithSkill(t, a, tt)
 	if !ok {
 		t.Fatal("expected the caret after the $review token")
 	}
-	if pv.draft != "$review" {
-		t.Fatalf("expected the token to stay in the draft, got %q", pv.draft)
+	if pv.Draft != "$review" {
+		t.Fatalf("expected the token to stay in the draft, got %q", pv.Draft)
 	}
-	if pv.skillCard.open {
+	if pv.SkillCard.Open {
 		t.Fatal("expected no skill card before the pointer rests on the token")
 	}
 
@@ -173,10 +174,10 @@ func TestComposerSkillTokenHoverCardAndInstructions(t *testing.T) {
 	tt.Frame()
 	tt.Move(caret.X-4, caret.Y+caret.H/2)
 	tt.Frame()
-	tt.Advance(agentSkillCardDelay + 60*time.Millisecond)
+	tt.Advance(chat.AgentSkillCardDelay + 60*time.Millisecond)
 	tt.Frame()
-	if !pv.skillCard.open {
-		t.Fatalf("expected hovering $review to open its card, hover=%q", pv.skillCard.hoverKey)
+	if !pv.SkillCard.Open {
+		t.Fatalf("expected hovering $review to open its card, hover=%q", pv.SkillCard.HoverKey)
 	}
 	if !tt.HasText("Review the current changes and report correctness issues before they ship.") {
 		t.Fatalf("expected the skill description in the card, texts=%v", tt.Texts())
@@ -189,18 +190,18 @@ func TestComposerSkillTokenHoverCardAndInstructions(t *testing.T) {
 	// Moving away closes the card, as a hover card does.
 	tt.Move(10, 10)
 	tt.Frame()
-	tt.Advance(agentSkillCardCloseDelay + 60*time.Millisecond)
+	tt.Advance(chat.AgentSkillCardCloseDelay + 60*time.Millisecond)
 	tt.Frame()
-	if pv.skillCard.open {
+	if pv.SkillCard.Open {
 		t.Fatal("expected the card to close after the pointer leaves the token")
 	}
 
 	// Hover again and open the skill's instructions from the card action.
 	tt.Move(caret.X-4, caret.Y+caret.H/2)
 	tt.Frame()
-	tt.Advance(agentSkillCardDelay + 60*time.Millisecond)
+	tt.Advance(chat.AgentSkillCardDelay + 60*time.Millisecond)
 	tt.Frame()
-	if !pv.skillCard.open {
+	if !pv.SkillCard.Open {
 		t.Fatal("expected the card to reopen on hover")
 	}
 	viewLabel := a.msg().AgentSkillPreviewViewInstructions()
@@ -210,7 +211,7 @@ func TestComposerSkillTokenHoverCardAndInstructions(t *testing.T) {
 	}
 	tt.ClickAt(viewRect.X+viewRect.W/2, viewRect.Y+viewRect.H/2)
 	tt.Frame()
-	if pv.skillCard.open {
+	if pv.SkillCard.Open {
 		t.Fatal("expected the card to close after View instructions")
 	}
 	previewBlk := findTiledBlockByKind(a.wsCtrl().EnsureLayout(), a.wsCtrl().EnsureLayout().ActiveWindow(), blockKindFilePreview)
@@ -225,10 +226,10 @@ func TestComposerSkillTokenHoverCardAndInstructions(t *testing.T) {
 func TestComposerSkillTokenHoverOnLaterLine(t *testing.T) {
 	a, tt, _ := newSkillPreviewHarness(t)
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-	pv := a.agent.ensurePaneView(blkID)
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
 
 	click(t, tt, a.msg().AgentComposerPlaceholder())
-	pv.draft = "First line\nUse $review"
+	pv.Draft = "First line\nUse $review"
 	tt.Frame()
 	tt.Key(0, ui.KeyEnd)
 	tt.Key(0, ui.KeyDown)
@@ -244,10 +245,10 @@ func TestComposerSkillTokenHoverOnLaterLine(t *testing.T) {
 	}
 	tt.Move(caret.X-4, caret.Y+caret.H/2)
 	tt.Frame()
-	tt.Advance(agentSkillCardDelay + 60*time.Millisecond)
+	tt.Advance(chat.AgentSkillCardDelay + 60*time.Millisecond)
 	tt.Frame()
-	if !pv.skillCard.open || pv.skillCard.start != len([]rune("First line\nUse ")) {
-		t.Fatalf("expected the card on the second-line token, card=%+v", pv.skillCard)
+	if !pv.SkillCard.Open || pv.SkillCard.Start != len([]rune("First line\nUse ")) {
+		t.Fatalf("expected the card on the second-line token, card=%+v", pv.SkillCard)
 	}
 	saveSkillCardSnapshot(t, tt, "codex_skill_card_hover_second_line")
 }
@@ -255,7 +256,7 @@ func TestComposerSkillTokenHoverOnLaterLine(t *testing.T) {
 func TestComposerSkillTokenClickPinsCard(t *testing.T) {
 	a, tt, _ := newSkillPreviewHarness(t)
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-	pv := a.agent.ensurePaneView(blkID)
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
 
 	caret, ok := focusDraftWithSkill(t, a, tt)
 	if !ok {
@@ -263,22 +264,22 @@ func TestComposerSkillTokenClickPinsCard(t *testing.T) {
 	}
 	tt.ClickAt(caret.X-30, caret.Y+caret.H/2)
 	tt.Frame()
-	if !pv.skillCard.open || !pv.skillCard.pinned {
-		t.Fatalf("expected clicking $review to pin its card, open=%v pinned=%v", pv.skillCard.open, pv.skillCard.pinned)
+	if !pv.SkillCard.Open || !pv.SkillCard.Pinned {
+		t.Fatalf("expected clicking $review to pin its card, open=%v pinned=%v", pv.SkillCard.Open, pv.SkillCard.Pinned)
 	}
 	if !tt.HasText(a.msg().AgentSkillPreviewViewInstructions()) {
 		t.Fatalf("expected the card action after clicking the token, texts=%v", tt.Texts())
 	}
-	if pv.triggerUI.composerTriggerKind != "" {
-		t.Fatalf("expected no $ trigger from the click that pins the card, kind=%q", pv.triggerUI.composerTriggerKind)
+	if pv.TriggerUI.ComposerTriggerKind != "" {
+		t.Fatalf("expected no $ trigger from the click that pins the card, kind=%q", pv.TriggerUI.ComposerTriggerKind)
 	}
 
 	// A pinned card survives the pointer leaving it.
 	tt.Move(10, 10)
 	tt.Frame()
-	tt.Advance(agentSkillCardCloseDelay + 60*time.Millisecond)
+	tt.Advance(chat.AgentSkillCardCloseDelay + 60*time.Millisecond)
 	tt.Frame()
-	if !pv.skillCard.open || !pv.skillCard.pinned {
+	if !pv.SkillCard.Open || !pv.SkillCard.Pinned {
 		t.Fatal("expected the pinned card to stay open after the pointer leaves")
 	}
 
@@ -286,7 +287,7 @@ func TestComposerSkillTokenClickPinsCard(t *testing.T) {
 	tt.Advance(800 * time.Millisecond)
 	tt.ClickAt(caret.X-4, caret.Y+caret.H/2)
 	tt.Frame()
-	if pv.skillCard.open {
+	if pv.SkillCard.Open {
 		t.Fatal("expected a second click on the token to close the pinned card")
 	}
 
@@ -294,23 +295,23 @@ func TestComposerSkillTokenClickPinsCard(t *testing.T) {
 	tt.Advance(800 * time.Millisecond)
 	tt.ClickAt(caret.X-4, caret.Y+caret.H/2)
 	tt.Frame()
-	if !pv.skillCard.open || !pv.skillCard.pinned {
+	if !pv.SkillCard.Open || !pv.SkillCard.Pinned {
 		t.Fatal("expected clicking the token to pin the card again")
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if pv.skillCard.open {
+	if pv.SkillCard.Open {
 		t.Fatal("expected Escape to close the pinned card")
 	}
-	if pv.draft != "$review" {
-		t.Fatalf("expected Escape to leave the draft alone, got %q", pv.draft)
+	if pv.Draft != "$review" {
+		t.Fatalf("expected Escape to leave the draft alone, got %q", pv.Draft)
 	}
 }
 
 func TestComposerSkillTokenCardLocalized(t *testing.T) {
 	a, tt, _ := newSkillPreviewHarness(t)
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-	pv := a.agent.ensurePaneView(blkID)
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
 
 	caret, ok := focusDraftWithSkill(t, a, tt)
 	if !ok {
@@ -319,9 +320,9 @@ func TestComposerSkillTokenCardLocalized(t *testing.T) {
 	a.prefs.Interface.Language = "zh-Hans"
 	tt.Move(caret.X-4, caret.Y+caret.H/2)
 	tt.Frame()
-	tt.Advance(agentSkillCardDelay + 60*time.Millisecond)
+	tt.Advance(chat.AgentSkillCardDelay + 60*time.Millisecond)
 	tt.Frame()
-	if !pv.skillCard.open {
+	if !pv.SkillCard.Open {
 		t.Fatal("expected the card to open in Chinese")
 	}
 	if !tt.HasText("查看说明") {
@@ -335,7 +336,7 @@ func TestComposerSkillTokenCardLocalized(t *testing.T) {
 	tt.Frame()
 	tt.Move(caret.X-4, caret.Y+caret.H/2)
 	tt.Frame()
-	tt.Advance(agentSkillCardDelay + 60*time.Millisecond)
+	tt.Advance(chat.AgentSkillCardDelay + 60*time.Millisecond)
 	tt.Frame()
 	saveSkillCardSnapshot(t, tt, "codex_skill_card_hover_dark")
 }

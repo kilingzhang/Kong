@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"context"
 	"kong/internal/agentproto"
 	"kong/internal/client/prefs"
@@ -35,11 +36,11 @@ func TestClaudeComposerPickerFastModeSelectionAndBanners(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
-	a.applyAntigravityStatus(localServerID, agentproto.AntigravityStatus{Installed: false})
+	a.chatCtrl().ApplyAntigravityStatus(localServerID, agentproto.AntigravityStatus{Installed: false})
 	a.settingsCtrl().ApplyAntigravityBinaryState(agentproto.ProviderBinaryState{Driver: agentproto.EngineAntigravity, Installed: false})
 
-	a.agent.providerStat.DaemonLoaded = true
-	a.agent.providerStat.Daemon = agentproto.DaemonStatus{
+	a.chatCtrl().State.ProviderStat.DaemonLoaded = true
+	a.chatCtrl().State.ProviderStat.Daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/usr/local/bin/codex",
 		Account:   agentproto.AccountStatus{SignedIn: true},
@@ -90,7 +91,7 @@ func TestClaudeComposerPickerFastModeSelectionAndBanners(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
 	tt.SetSize(1120, 760)
@@ -177,17 +178,17 @@ func TestClaudeComposerPickerFastModeSelectionAndBanners(t *testing.T) {
 	}
 
 	// Close popover and verify Composer banners for missing binary, signed out, and waiting auth.
-	var pv *agentPaneView
+	var pv *chat.PaneView
 	for _, blk := range a.layout.Blocks {
 		if blk != nil && blk.Kind == blockKindAgentChat {
-			pv = a.agent.panes[blk.ID]
+			pv = a.chatCtrl().State.Panes[blk.ID]
 			break
 		}
 	}
 	if pv == nil {
 		t.Fatal("missing chat pane view")
 	}
-	pv.pickerUI.modelPickerOpen = false
+	pv.PickerUI.ModelPickerOpen = false
 
 	// State A: Missing binary banner.
 	a.settingsCtrl().ApplyClaudeStatus(localServerID, agentproto.ClaudeStatus{
@@ -255,14 +256,14 @@ func TestClaudeComposerPickerFastModeSelectionAndBanners(t *testing.T) {
 			snap2.Sessions[i].UpdatedAt = time.Now().Add(-2 * time.Hour).UnixMilli()
 		}
 	}
-	a.applyAgentIndex(snap2)
+	a.chatCtrl().ApplyAgentIndex(snap2)
 	for _, blk := range a.layout.Blocks {
 		if blk != nil && blk.Kind == blockKindAgentChat {
 			blk.SessionID = sess.ID
 			break
 		}
 	}
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.TokenUsage = &agentproto.TokenUsageSnapshot{LastInputTokens: 245_000}
 	tt.Frame()
 	if !tt.HasText(tx.ClaudeBannerCompactAction()) || !tt.HasText(tx.ClaudeBannerKeepAction()) {
@@ -271,13 +272,13 @@ func TestClaudeComposerPickerFastModeSelectionAndBanners(t *testing.T) {
 	maybeWriteRenderSnapshot(t, "claude-banner-stale-compact-dark.png", tt)
 
 	// State E: External MCP server OAuth banner (concurrent servers keyed by session+server, plus Reconnect).
-	a.recordClaudeMCPAuthRequired(sess.ID, "linear")
-	a.recordClaudeMCPAuthRequired(sess.ID, "notion")
+	a.chatCtrl().RecordClaudeMCPAuthRequired(sess.ID, "linear")
+	a.chatCtrl().RecordClaudeMCPAuthRequired(sess.ID, "notion")
 	tt.Frame()
 	if !tt.HasText(tx.ClaudeBannerMCPAuthFmt("linear")) || !tt.HasText(tx.ClaudeBannerMCPAuthFmt("notion")) || !tt.HasText(tx.ClaudeBannerMCPAuthSignIn()) || !tt.HasText(tx.ClaudeBannerMCPReconnectAction()) {
 		t.Fatalf("expected concurrent Claude external MCP sign-in + reconnect banners, texts=%v", tt.Texts())
 	}
-	a.agent.claudePrompts.mcpAuthPrompts[claudeMCPAuthPromptKey(sess.ID, "linear")].authURL = "https://linear.app/oauth/authorize"
+	a.chatCtrl().State.ClaudePrompts.McpAuthPrompts[chat.ClaudeMCPAuthPromptKey(sess.ID, "linear")].AuthURL = "https://linear.app/oauth/authorize"
 	tt.Frame()
 	if !tt.HasText(tx.ClaudeBannerMCPAuthFinish()) {
 		t.Fatalf("expected Claude external MCP callback finish banner, texts=%v", tt.Texts())
@@ -325,8 +326,8 @@ func TestClaudeIntegrationsSettingsCard(t *testing.T) {
 		a.motion = int(kit.MotionOff)
 		a.prefs.Interface.Language = lang
 		a.setTestAgentService(h.svc)
-		a.agent.binCodex.BinaryLoaded = true
-		a.agent.providerStat.AntigravityLoaded = true
+		a.chatCtrl().State.BinCodex.BinaryLoaded = true
+		a.chatCtrl().State.ProviderStat.AntigravityLoaded = true
 		for i, cat := range settingsui.Categories {
 			if cat.ID == "agents" {
 				a.settings.Navigate(i)
@@ -549,14 +550,14 @@ func TestClaudeExecutionProfilesPopoverExtras(t *testing.T) {
 	clickBtn("Work")
 
 	var planner *agentproto.ExecutionProfile
-	for i := range a.agent.profiles {
-		if a.agent.profiles[i].ID == agentproto.ProfileSlotPlanner {
-			planner = &a.agent.profiles[i]
+	for i := range a.chatCtrl().State.Profiles {
+		if a.chatCtrl().State.Profiles[i].ID == agentproto.ProfileSlotPlanner {
+			planner = &a.chatCtrl().State.Profiles[i]
 			break
 		}
 	}
 	if planner == nil {
-		t.Fatalf("expected planner profile to be persisted, profiles=%+v", a.agent.profiles)
+		t.Fatalf("expected planner profile to be persisted, profiles=%+v", a.chatCtrl().State.Profiles)
 	}
 	if planner.ContextWindow != "1m" {
 		t.Fatalf("expected ContextWindow=1m, got %q", planner.ContextWindow)
@@ -621,33 +622,33 @@ func TestClaudeProjectMemoryAndSessionDraftOverrides(t *testing.T) {
 		t.Fatalf("reloaded prefs.ComposerProjectSelection mismatch: ok=%v sel=%+v", ok, sel)
 	}
 
-	pv := &agentPaneView{}
-	b.applyComposerSelectionFromProject(pv, "proj-claude")
-	if pv.pickerUI.contextWindowOverride != "1m" || pv.alwaysThinkingOverride == nil || *pv.alwaysThinkingOverride ||
-		pv.ultracodeOverride == nil || !*pv.ultracodeOverride || pv.providerInstanceOverride != "claude:work" {
+	pv := &chat.PaneView{}
+	b.chatCtrl().ApplyComposerSelectionFromProject(pv, "proj-claude")
+	if pv.PickerUI.ContextWindowOverride != "1m" || pv.AlwaysThinkingOverride == nil || *pv.AlwaysThinkingOverride ||
+		pv.UltracodeOverride == nil || !*pv.UltracodeOverride || pv.ProviderInstanceOverride != "claude:work" {
 		t.Fatalf("applyComposerSelectionFromProject did not restore Claude extras: ctx=%q think=%v ultra=%v inst=%q",
-			pv.pickerUI.contextWindowOverride, pv.alwaysThinkingOverride, pv.ultracodeOverride, pv.providerInstanceOverride)
+			pv.PickerUI.ContextWindowOverride, pv.AlwaysThinkingOverride, pv.UltracodeOverride, pv.ProviderInstanceOverride)
 	}
 
 	// Verify agentSessionView saved* + agentchat.PersistedDraft round-trip.
-	pv.draft = "hello claude"
-	sv := &agentSessionView{}
-	applyAgentPaneDraftToSession(sv, pv)
+	pv.Draft = "hello claude"
+	sv := &chat.SessionView{}
+	chat.ApplyAgentPaneDraftToSession(sv, pv)
 	if sv.SavedPane.SavedContextWindowOverride != "1m" || sv.SavedPane.SavedAlwaysThinkingOverride == nil || *sv.SavedPane.SavedAlwaysThinkingOverride ||
 		sv.SavedPane.SavedUltracodeOverride == nil || !*sv.SavedPane.SavedUltracodeOverride || sv.SavedPane.SavedProviderInstanceOverride != "claude:work" {
 		t.Fatalf("applyAgentPaneDraftToSession did not save Claude extras")
 	}
 
-	pd, ok := buildPersistedComposerDraftFromSessionView("sess-c1", sv, 12345)
+	pd, ok := chat.BuildPersistedComposerDraftFromSessionView("sess-c1", sv, 12345)
 	if !ok || pd.ContextWindowOverride != "1m" || pd.AlwaysThinkingOverride == nil || *pd.AlwaysThinkingOverride ||
 		pd.UltracodeOverride == nil || !*pd.UltracodeOverride || pd.ProviderInstanceOverride != "claude:work" {
 		t.Fatalf("buildPersistedComposerDraftFromSessionView mismatch: ok=%v pd=%+v", ok, pd)
 	}
 
-	pv2 := &agentPaneView{}
-	applyPersistedDraftToPane(pd, pv2)
-	if pv2.pickerUI.contextWindowOverride != "1m" || pv2.alwaysThinkingOverride == nil || *pv2.alwaysThinkingOverride ||
-		pv2.ultracodeOverride == nil || !*pv2.ultracodeOverride || pv2.providerInstanceOverride != "claude:work" {
+	pv2 := &chat.PaneView{}
+	chat.ApplyPersistedDraftToPane(pd, pv2)
+	if pv2.PickerUI.ContextWindowOverride != "1m" || pv2.AlwaysThinkingOverride == nil || *pv2.AlwaysThinkingOverride ||
+		pv2.UltracodeOverride == nil || !*pv2.UltracodeOverride || pv2.ProviderInstanceOverride != "claude:work" {
 		t.Fatalf("applyPersistedDraftToPane did not restore Claude extras")
 	}
 }
@@ -677,34 +678,34 @@ func TestClaudePoolCooldownBannerAndSubagentStopButton(t *testing.T) {
 	}
 
 	blk := &UIBlock{ID: "blk-claude-cd", Kind: blockKindAgentChat}
-	pv := &agentPaneView{
-		pickerUI: paneModelPickerState{
-			engineOverride: agentproto.EngineClaude,
-			modelOverride:  "claude-opus-4-6",
+	pv := &chat.PaneView{
+		PickerUI: chat.PaneModelPickerState{
+			EngineOverride: agentproto.EngineClaude,
+			ModelOverride:  "claude-opus-4-6",
 		},
 	}
-	sv := &agentSessionView{}
+	sv := &chat.SessionView{}
 
 	// 1. Pool cooldown banner renders for claude-opus-4-6.
 	tt := ui.NewTester(func(c *ui.Context) {
 		p := kit.Colors(c.Theme().Dark)
 		tones := a.agentChatTones(c.Theme(), p)
 		tx := a.tx(c)
-		a.renderAgentClaudePoolCooldownBanner(c, tones, p, tx, blk, pv, sv)
+		a.chatCtrl().RenderAgentClaudePoolCooldownBanner(c, tones, p, tx, blk, pv, sv)
 	}, 720, 200)
 	tt.Frame()
 	if !strings.Contains(strings.Join(tt.Texts(), "\n"), "All Claude accounts are cooling down") {
 		t.Fatalf("expected pool cooldown text for exhausted claude-opus-4-6, got %v", tt.Texts())
 	}
 	// Switch to Sonnet -> seven_day_opus does NOT limit Sonnet, so banner disappears.
-	pv.pickerUI.modelOverride = "claude-sonnet-4-6"
+	pv.PickerUI.ModelOverride = "claude-sonnet-4-6"
 	tt.Frame()
 	if strings.Contains(strings.Join(tt.Texts(), "\n"), "All Claude accounts are cooling down") {
 		t.Fatalf("expected no pool cooldown banner for non-limited claude-sonnet-4-6, got %v", tt.Texts())
 	}
 
 	// 2. Running Claude subagent row exposes Stop button; completed row does not.
-	activeItem := &agentRenderItem{
+	activeItem := &chat.AgentRenderItem{
 		ID:     "toolu_sub_9",
 		Kind:   "subagent",
 		Status: agentproto.SubagentStatusRunning,
@@ -714,7 +715,7 @@ func TestClaudePoolCooldownBannerAndSubagentStopButton(t *testing.T) {
 			Status:     agentproto.SubagentStatusRunning,
 		}},
 	}
-	doneItem := &agentRenderItem{
+	doneItem := &chat.AgentRenderItem{
 		ID:     "toolu_sub_done",
 		Kind:   "subagent",
 		Status: agentproto.SubagentStatusCompleted,
@@ -728,7 +729,7 @@ func TestClaudePoolCooldownBannerAndSubagentStopButton(t *testing.T) {
 		p := kit.Colors(c.Theme().Dark)
 		tones := a.agentChatTones(c.Theme(), p)
 		tx := a.tx(c)
-		a.companion().RenderSubagentRow(c, companionui.SubagentRowArgs{Theme: c.Theme(), Palette: p, Tones: kit.AgentTones(tones), Tx: tx, BlockID: blk.ID, Item: toCompanionRenderItem(activeItem)})
+		a.companion().RenderSubagentRow(c, companionui.SubagentRowArgs{Theme: c.Theme(), Palette: p, Tones: kit.AgentTones(tones), Tx: tx, BlockID: blk.ID, Item: chat.ToCompanionRenderItem(activeItem)})
 	}, 720, 200)
 	ttSubActive.Frame()
 	if _, ok := ttSubActive.AccessByRole(ui.RoleButton, "Stop"); !ok {
@@ -739,7 +740,7 @@ func TestClaudePoolCooldownBannerAndSubagentStopButton(t *testing.T) {
 		p := kit.Colors(c.Theme().Dark)
 		tones := a.agentChatTones(c.Theme(), p)
 		tx := a.tx(c)
-		a.companion().RenderSubagentRow(c, companionui.SubagentRowArgs{Theme: c.Theme(), Palette: p, Tones: kit.AgentTones(tones), Tx: tx, BlockID: blk.ID, Item: toCompanionRenderItem(doneItem)})
+		a.companion().RenderSubagentRow(c, companionui.SubagentRowArgs{Theme: c.Theme(), Palette: p, Tones: kit.AgentTones(tones), Tx: tx, BlockID: blk.ID, Item: chat.ToCompanionRenderItem(doneItem)})
 	}, 720, 200)
 	ttSubDone.Frame()
 	if _, ok := ttSubDone.AccessByRole(ui.RoleButton, "Stop"); ok {

@@ -18,7 +18,7 @@ import (
 func TestAgentWarningDismissClearsServiceState(t *testing.T) {
 	h, a, tt, _, sess, _ := newM2AppHarness(t, nil)
 	const warning = "Combined user instructions use 35287 bytes, above the 32768-byte `project_doc_max_bytes` setting. The total includes global and thread instructions. The limit applies only to project files."
-	if live, ok := a.agentFindSession(sess.ID); ok {
+	if live, ok := a.chatCtrl().AgentFindSession(sess.ID); ok {
 		sess = live
 	}
 	if sess.ActiveNativeThreadID() == "" {
@@ -39,7 +39,7 @@ func TestAgentWarningDismissClearsServiceState(t *testing.T) {
 	tt.ClickAt(dismiss.X+dismiss.W/2, dismiss.Y+dismiss.H/2)
 	tt.Frame()
 
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	if len(sv.Warnings) != 0 {
 		t.Fatalf("dismiss should clear the rendered warning, got %v", sv.Warnings)
 	}
@@ -66,10 +66,10 @@ func TestAgentWarningDismissedEventClearsOtherSessionView(t *testing.T) {
 	_, a, _, _, _, _ := newM2AppHarness(t, nil)
 	const warning = "Combined user instructions use 35287 bytes, above the 32768-byte `project_doc_max_bytes` setting. The total includes global and thread instructions. The limit applies only to project files."
 	const otherSession = "sess-other-window"
-	sv := a.agent.ensureSessionView(otherSession)
+	sv := a.chatCtrl().State.EnsureSessionView(otherSession)
 	sv.Warnings = []string{warning}
 
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:       "warning_dismissed",
 		SessionID:  otherSession,
 		WarningKey: agentproto.SessionWarningKey(warning),
@@ -81,7 +81,7 @@ func TestAgentWarningDismissedEventClearsOtherSessionView(t *testing.T) {
 
 func TestHideSessionWarningsFiltersAllWarningsInDisplayLayer(t *testing.T) {
 	_, a, tt, _, sess, _ := newM2AppHarness(t, nil)
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	const (
 		modelMismatch   = "This session was recorded with model `gpt-6.2-astra` but is resuming with `auto/deepseek-v4.1-flash`. Consider switching back to `gpt-6.2-astra` as it may affect Codex performance."
 		serviceTier     = "Configured service tier `priority` is not advertised as supported for model `auto/deepseek-v4.1-flash` and will be omitted from requests."

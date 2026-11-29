@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
@@ -16,9 +17,9 @@ import (
 func TestSettleAgentOvertakenThoughtsCompletesEarlierThinking(t *testing.T) {
 	now := time.Now()
 	start := now.Add(-17 * time.Minute).UnixMilli()
-	sv := &agentSessionView{
+	sv := &chat.SessionView{
 		SessionCore: agentchat.SessionCore{
-			Items: []*agentRenderItem{
+			Items: []*chat.AgentRenderItem{
 				{ID: "u1", TurnID: "turn-1", Kind: "user", Completed: true, Status: "completed", SentAtMs: start - 1000},
 				{ID: "th1", TurnID: "turn-1", Kind: "thought", Status: "running", SentAtMs: start, ThoughtText: "measuring"},
 				{ID: "cmd-1", TurnID: "turn-1", Kind: "command", Completed: true, Status: "completed", SentAtMs: start + 3000},
@@ -27,7 +28,7 @@ func TestSettleAgentOvertakenThoughtsCompletesEarlierThinking(t *testing.T) {
 		},
 	}
 
-	settled := settleAgentOvertakenThoughts(sv, now)
+	settled := chat.SettleAgentOvertakenThoughts(sv, now)
 	if len(settled) != 1 || settled[0].ItemID != "th1" {
 		t.Fatalf("settled = %+v, want only th1", settled)
 	}
@@ -51,16 +52,16 @@ func TestSettleAgentOvertakenThoughtsCompletesEarlierThinking(t *testing.T) {
 // trailing user item must not settle the live thought.
 func TestSettleAgentOvertakenThoughtsIgnoresTrailingSteer(t *testing.T) {
 	now := time.Now()
-	sv := &agentSessionView{
+	sv := &chat.SessionView{
 		SessionCore: agentchat.SessionCore{
-			Items: []*agentRenderItem{
+			Items: []*chat.AgentRenderItem{
 				{ID: "th1", TurnID: "turn-1", Kind: "thought", Status: "running", SentAtMs: now.UnixMilli() - 5000},
 				{ID: "u-steer", TurnID: "turn-1", Kind: "user", Phase: "steer", Completed: true, Status: "completed"},
 			},
 		},
 	}
 
-	if settled := settleAgentOvertakenThoughts(sv, now); len(settled) != 0 {
+	if settled := chat.SettleAgentOvertakenThoughts(sv, now); len(settled) != 0 {
 		t.Fatalf("settled = %+v, want none for a trailing steer", settled)
 	}
 	if sv.Items[0].Completed {
@@ -72,16 +73,16 @@ func TestSettleAgentOvertakenThoughtsIgnoresTrailingSteer(t *testing.T) {
 // over, so the live row must survive until that step completes.
 func TestAgentItemStartDoesNotSettleLiveThought(t *testing.T) {
 	now := time.Now()
-	sv := &agentSessionView{
+	sv := &chat.SessionView{
 		SessionCore: agentchat.SessionCore{
-			Items: []*agentRenderItem{
+			Items: []*chat.AgentRenderItem{
 				{ID: "th1", TurnID: "turn-1", Kind: "thought", Status: "running", SentAtMs: now.UnixMilli() - 5000},
 				{ID: "cmd-1", TurnID: "turn-1", Kind: "command", Status: "running", SentAtMs: now.UnixMilli() - 1000},
 			},
 		},
 	}
 
-	if settled := settleAgentOvertakenThoughts(sv, now); len(settled) != 0 {
+	if settled := chat.SettleAgentOvertakenThoughts(sv, now); len(settled) != 0 {
 		t.Fatalf("settled = %+v, want none while the newer step is still running", settled)
 	}
 	if sv.Items[0].Completed {
@@ -95,27 +96,27 @@ func TestAgentItemCompleteSettlesOvertakenThought(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	logPath := enableAgentDiagForTest(t, a)
-	sv := a.agent.ensureSessionView("sess-overtaken")
+	sv := a.chatCtrl().State.EnsureSessionView("sess-overtaken")
 
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type: "turn_started", SessionID: "sess-overtaken", ThreadID: "thr-overtaken", TurnID: "turn-1",
 	})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type: "item_started", SessionID: "sess-overtaken", ThreadID: "thr-overtaken",
 		TurnID: "turn-1", ItemID: "th1", Status: "thought",
 	})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type: "reasoning_text_delta", SessionID: "sess-overtaken", ThreadID: "thr-overtaken",
 		TurnID: "turn-1", ItemID: "th1", Delta: "measuring the toolbar",
 	})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type: "item_started", SessionID: "sess-overtaken", ThreadID: "thr-overtaken",
 		TurnID: "turn-1", ItemID: "cmd-1", Status: "command",
 	})
 	if th := sv.ItemByID["th1"]; th == nil || th.Completed {
 		t.Fatalf("thought settled too early, item=%+v", th)
 	}
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type: "item_completed", SessionID: "sess-overtaken", ThreadID: "thr-overtaken",
 		TurnID: "turn-1", ItemID: "cmd-1", Status: "command", DurationMs: 800,
 	})
@@ -149,20 +150,20 @@ func TestAgentThoughtCompletionRecordsArrival(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	logPath := enableAgentDiagForTest(t, a)
-	a.agent.ensureSessionView("sess-thought-log")
+	a.chatCtrl().State.EnsureSessionView("sess-thought-log")
 
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type: "turn_started", SessionID: "sess-thought-log", ThreadID: "thr-log", TurnID: "turn-1",
 	})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type: "item_started", SessionID: "sess-thought-log", ThreadID: "thr-log",
 		TurnID: "turn-1", ItemID: "th1", Status: "thought",
 	})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type: "reasoning_text_delta", SessionID: "sess-thought-log", ThreadID: "thr-log",
 		TurnID: "turn-1", ItemID: "th1", Delta: "reasoning",
 	})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type: "item_completed", SessionID: "sess-thought-log", ThreadID: "thr-log",
 		TurnID: "turn-1", ItemID: "th1", Status: "thought", DurationMs: 1200,
 	})
@@ -183,14 +184,14 @@ func TestAgentThoughtCompletionRecordsArrival(t *testing.T) {
 // Even without the state repair, rendering must never leave a live thinking
 // block in the middle of the timeline.
 func TestTimelineThinkingGroupNotRunningBeforeLaterGroup(t *testing.T) {
-	groups := buildAgentTimelineGroups([]*agentRenderItem{
+	groups := chat.BuildAgentTimelineGroups([]*chat.AgentRenderItem{
 		{ID: "th1", Kind: "thought", ThoughtText: "done but lost its completion", Status: "running"},
 		{ID: "a1", Kind: "assistant", Text: "final answer", Status: "completed", Completed: true},
 	})
 	if len(groups) != 2 {
 		t.Fatalf("groups = %d, want 2", len(groups))
 	}
-	if groups[0].Kind != agentTimelineThinking {
+	if groups[0].Kind != chat.AgentTimelineThinking {
 		t.Fatalf("first group kind = %v, want thinking", groups[0].Kind)
 	}
 	if groups[0].Running {
@@ -201,11 +202,11 @@ func TestTimelineThinkingGroupNotRunningBeforeLaterGroup(t *testing.T) {
 // A later group that is itself still streaming does not prove the thought is
 // over, so the thinking block stays live.
 func TestTimelineThinkingGroupStaysLiveBeforeUnfinishedGroup(t *testing.T) {
-	groups := buildAgentTimelineGroups([]*agentRenderItem{
+	groups := chat.BuildAgentTimelineGroups([]*chat.AgentRenderItem{
 		{ID: "th1", Kind: "thought", ThoughtText: "still thinking", Status: "running"},
 		{ID: "a1", Kind: "assistant", Text: "streaming answer", Status: "running"},
 	})
-	if len(groups) != 2 || groups[0].Kind != agentTimelineThinking {
+	if len(groups) != 2 || groups[0].Kind != chat.AgentTimelineThinking {
 		t.Fatalf("groups = %+v, want thinking then text", groups)
 	}
 	if !groups[0].Running {
@@ -216,12 +217,12 @@ func TestTimelineThinkingGroupStaysLiveBeforeUnfinishedGroup(t *testing.T) {
 // A work span that mixes thoughts and tools is only live while one of its tools
 // is running; an unterminated thought inside it must not keep the span live.
 func TestTimelineMixedSpanNotRunningForOvertakenThought(t *testing.T) {
-	groups := buildAgentTimelineGroups([]*agentRenderItem{
+	groups := chat.BuildAgentTimelineGroups([]*chat.AgentRenderItem{
 		{ID: "th1", Kind: "thought", ThoughtText: "stale", Status: "running"},
 		{ID: "cmd-1", Kind: "command", Command: "rg toolbar", Completed: true, Status: "completed"},
 		{ID: "a1", Kind: "assistant", Text: "done", Completed: true, Status: "completed"},
 	})
-	if len(groups) != 2 || groups[0].Kind != agentTimelineTools {
+	if len(groups) != 2 || groups[0].Kind != chat.AgentTimelineTools {
 		t.Fatalf("groups = %+v, want a tools span then text", groups)
 	}
 	if groups[0].Running {
@@ -245,22 +246,22 @@ func TestAgentChatRendersOvertakenThoughtAsSettled(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	tt := newTester(t, a)
 	tt.SetSize(1100, 780)
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 
 	now := tt.Now()
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
 	sv.Status = "running"
 	sv.ActiveTurnID = "t1"
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Text: "check the toolbar", Completed: true, Status: "completed", SentAtMs: now.Add(-time.Minute).UnixMilli()},
 		{ID: "th1", TurnID: "t1", Kind: "thought", ThoughtText: "Measuring the toolbar buttons.", Status: "running", SentAtMs: now.Add(-30 * time.Second).UnixMilli()},
 		{ID: "c1", TurnID: "t1", Kind: "commentary", Text: "Checking the overflow rule now.", Completed: true, Status: "completed"},
 	}
-	sv.ItemByID = make(map[string]*agentRenderItem, len(sv.Items))
+	sv.ItemByID = make(map[string]*chat.AgentRenderItem, len(sv.Items))
 	for _, it := range sv.Items {
 		sv.ItemByID[it.ID] = it
 	}

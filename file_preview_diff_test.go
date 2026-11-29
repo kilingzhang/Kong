@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"bytes"
 	"fmt"
 	"image"
@@ -33,7 +34,7 @@ func hasTextFragment(tt *testpreview.Tester, sub string) bool {
 func TestFilePreviewPendingAddFileDiffApprovalLifecycleAndModes(t *testing.T) {
 	_, a, proj, s1, _, _, readme, _, _ := setupFilePreviewAgentApp(t, "zh-Hans")
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(s1.ID)
+	a.chatCtrl().BindActivePaneToSession(s1.ID)
 	tt.Frame()
 
 	latePath := filepath.Join(proj.RootPath, "late-night.txt")
@@ -49,9 +50,9 @@ func TestFilePreviewPendingAddFileDiffApprovalLifecycleAndModes(t *testing.T) {
 	}
 	diffText := "@@ -0,0 +1,4 @@\n+" + strings.Join(rawLines, "\n+")
 
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: s1.ID, TurnID: "t-add"})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "user_message", SessionID: s1.ID, TurnID: "t-add", ItemID: "u-add", Text: "写到文件里"})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: s1.ID, TurnID: "t-add"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "user_message", SessionID: s1.ID, TurnID: "t-add", ItemID: "u-add", Text: "写到文件里"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "item_started",
 		SessionID: s1.ID,
 		TurnID:    "t-add",
@@ -67,7 +68,7 @@ func TestFilePreviewPendingAddFileDiffApprovalLifecycleAndModes(t *testing.T) {
 			}},
 		},
 	})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "request_opened",
 		SessionID: s1.ID,
 		Request: &agentproto.PendingRequest{
@@ -151,8 +152,8 @@ func TestFilePreviewPendingAddFileDiffApprovalLifecycleAndModes(t *testing.T) {
 	if err := os.WriteFile(latePath, []byte(diskBody), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "request_resolved", SessionID: s1.ID, RequestID: "req-add-1"})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "request_resolved", SessionID: s1.ID, RequestID: "req-add-1"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "item_completed",
 		SessionID: s1.ID,
 		TurnID:    "t-add",
@@ -297,9 +298,9 @@ func TestFilePreviewDeletedMovedLegacyRawAndApprovalMerge(t *testing.T) {
 	}
 
 	// Verify approval fallback merges missing Diff from matching session turn item.
-	sv := &agentSessionView{
+	sv := &chat.SessionView{
 		SessionCore: agentchat.SessionCore{
-			ItemByID: map[string]*agentRenderItem{
+			ItemByID: map[string]*chat.AgentRenderItem{
 				"item-merge": {
 					ID:   "item-merge",
 					Kind: "file_change",
@@ -312,7 +313,7 @@ func TestFilePreviewDeletedMovedLegacyRawAndApprovalMerge(t *testing.T) {
 			},
 		},
 	}
-	mergedReq := resolveAgentPendingRequestItemFallback(sv, agentproto.PendingRequest{
+	mergedReq := chat.ResolvePendingRequestItemFallback(sv, agentproto.PendingRequest{
 		Kind:   agentproto.PendingRequestFileChange,
 		ItemID: "item-merge",
 		Changes: []agentproto.FileChangeMeta{{
@@ -326,7 +327,7 @@ func TestFilePreviewDeletedMovedLegacyRawAndApprovalMerge(t *testing.T) {
 
 	_, a, proj, s1, _, _, _, _, _ := setupFilePreviewAgentApp(t, "zh-Hans")
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(s1.ID)
+	a.chatCtrl().BindActivePaneToSession(s1.ID)
 	tt.Frame()
 
 	// Legacy un-normalized delete item (file absent on disk, Additions/Deletions = 0, raw body).
@@ -334,9 +335,9 @@ func TestFilePreviewDeletedMovedLegacyRawAndApprovalMerge(t *testing.T) {
 	if kit.FileExistsOnDisk(deletedPath) {
 		t.Fatalf("expected %s not to exist", deletedPath)
 	}
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: s1.ID, TurnID: "t-del"})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "user_message", SessionID: s1.ID, TurnID: "t-del", ItemID: "u-del", Text: "删掉旧文件"})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: s1.ID, TurnID: "t-del"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "user_message", SessionID: s1.ID, TurnID: "t-del", ItemID: "u-del", Text: "删掉旧文件"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "item_completed",
 		SessionID: s1.ID,
 		TurnID:    "t-del",
@@ -353,12 +354,12 @@ func TestFilePreviewDeletedMovedLegacyRawAndApprovalMerge(t *testing.T) {
 			}},
 		},
 	})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_completed", SessionID: s1.ID, TurnID: "t-del", Status: "completed"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_completed", SessionID: s1.ID, TurnID: "t-del", Status: "completed"})
 	tt.Frame()
 
 	// Expand trace group + step if collapsed and click removed-old.go in the diff card.
-	svDel := a.agent.ensureSessionView(s1.ID)
-	stepLabel := agentToolStepLabel(a.msg(), proj.RootPath, svDel.ItemByID["fc-del-1"])
+	svDel := a.chatCtrl().State.EnsureSessionView(s1.ID)
+	stepLabel := chat.AgentToolStepLabel(a.msg(), proj.RootPath, svDel.ItemByID["fc-del-1"])
 	if _, ok := tt.AccessByRole(ui.RoleButton, "removed-old.go"); !ok {
 		for _, info := range tt.AccessAll() {
 			if info.Role == ui.RoleButton && (strings.Contains(info.Name, "1 步") || strings.Contains(info.Name, "1 step")) {
@@ -418,7 +419,7 @@ func TestFilePreviewDeletedMovedLegacyRawAndApprovalMerge(t *testing.T) {
 func TestFilePreviewDiffTrackScrollWheelSwipeAndScrollbarDrag(t *testing.T) {
 	_, a, proj, s1, _, _, _, _, _ := setupFilePreviewAgentApp(t, "en")
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(s1.ID)
+	a.chatCtrl().BindActivePaneToSession(s1.ID)
 	tt.Frame()
 
 	var bodyLines []string
@@ -530,14 +531,14 @@ func TestFilePreviewDiffTrackScrollWheelSwipeAndScrollbarDrag(t *testing.T) {
 func TestTurnDiffPreviewLocalizesTitleAndFollowsUpdates(t *testing.T) {
 	_, a, _, s1, _, _, _, _, _ := setupFilePreviewAgentApp(t, "en")
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(s1.ID)
+	a.chatCtrl().BindActivePaneToSession(s1.ID)
 	tt.Frame()
 	chatID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 
 	diff1 := "@@ -0,0 +1,1 @@\n+first revision line\n"
 	diff2 := "@@ -0,0 +1,2 @@\n+first revision line\n+second revision line\n"
-	a.agent.ensureSessionView(s1.ID).TurnDiff = diff1
-	a.agentOpenTurnDiffPreview(chatID, s1.ID, a.msg())
+	a.chatCtrl().State.EnsureSessionView(s1.ID).TurnDiff = diff1
+	a.chatCtrl().AgentOpenTurnDiffPreview(chatID, s1.ID, a.msg())
 	tt.Frame()
 	blk := findTiledBlockByKind(a.wsCtrl().EnsureLayout(), a.wsCtrl().EnsureLayout().ActiveWindow(), blockKindFilePreview)
 	if blk == nil {
@@ -559,7 +560,7 @@ func TestTurnDiffPreviewLocalizesTitleAndFollowsUpdates(t *testing.T) {
 	if _, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentCopyPath()); ok {
 		t.Fatal("turn diff pane should not offer Copy Path for a virtual file")
 	}
-	navEntry, ok := a.currentWorkspaceNavEntry()
+	navEntry, ok := a.chatCtrl().CurrentWorkspaceNavEntry()
 	if !ok || navEntry.TurnDiffSessionID != s1.ID {
 		t.Fatalf("turn diff nav entry = %+v, want session %q", navEntry, s1.ID)
 	}
@@ -574,7 +575,7 @@ func TestTurnDiffPreviewLocalizesTitleAndFollowsUpdates(t *testing.T) {
 		t.Fatalf("floated turn diff preview state = %+v ok=%v", floatSnap, ok)
 	}
 
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_diff_updated", SessionID: s1.ID, Text: diff2})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_diff_updated", SessionID: s1.ID, Text: diff2})
 	tt.Frame()
 	for name, paneID := range map[string]string{"tiled": blk.ID, "floating": floatID} {
 		s, ok := a.explorer().PreviewSnapshot(paneID)
@@ -587,7 +588,7 @@ func TestTurnDiffPreviewLocalizesTitleAndFollowsUpdates(t *testing.T) {
 	}
 
 	diff3 := "@@ -0,0 +1,1 @@\n+hydrated revision line\n"
-	a.applyAgentHydrateResult(agentproto.HydrateResult{
+	a.chatCtrl().ApplyAgentHydrateResult(agentproto.HydrateResult{
 		Session:  agentproto.Session{ID: s1.ID},
 		TurnDiff: diff3,
 	})
@@ -596,7 +597,7 @@ func TestTurnDiffPreviewLocalizesTitleAndFollowsUpdates(t *testing.T) {
 		t.Fatalf("hydrated diff content missing, texts=%v", tt.Texts())
 	}
 
-	a.applyNavEntry(navEntry)
+	a.chatCtrl().ApplyNavEntry(navEntry)
 	tt.Frame()
 	snap, _ = a.explorer().PreviewSnapshot(blk.ID)
 	if snap.TurnDiffSessionID != s1.ID || !hasTextFragment(tt, "hydrated revision line") {
@@ -624,7 +625,7 @@ func TestTurnDiffPreviewLocalizesTitleAndFollowsUpdates(t *testing.T) {
 		}
 	}
 
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_diff_updated", SessionID: s1.ID, Text: ""})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_diff_updated", SessionID: s1.ID, Text: ""})
 	tt.Frame()
 	if !hasTextFragment(tt, a.msg().FilePreviewEmptyDiffBody()) {
 		t.Fatalf("empty turn diff should show the empty diff card, texts=%v", tt.Texts())
@@ -637,7 +638,7 @@ func TestTurnDiffPreviewLocalizesTitleAndFollowsUpdates(t *testing.T) {
 func TestFilePreviewFloatFromHeaderKeepsCurrentContent(t *testing.T) {
 	_, a, proj, s1, _, _, readme, _, _ := setupFilePreviewAgentApp(t, "en")
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(s1.ID)
+	a.chatCtrl().BindActivePaneToSession(s1.ID)
 	tt.Frame()
 	chatID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 
@@ -783,7 +784,7 @@ func TestFilePreviewFloatFromHeaderKeepsCurrentContent(t *testing.T) {
 func TestFloatPaneShortcutCopiesPreviewWhenOnlyTiledPane(t *testing.T) {
 	_, a, proj, s1, _, _, _, _, _ := setupFilePreviewAgentApp(t, "en")
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(s1.ID)
+	a.chatCtrl().BindActivePaneToSession(s1.ID)
 	tt.Frame()
 	chatID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 
@@ -872,12 +873,12 @@ func TestFilePreviewDiffHeadlessSnapshots(t *testing.T) {
 	_, a, proj, s1, _, svcGo, _, _, _ := setupFilePreviewAgentApp(t, "zh-Hans")
 	tt := testpreview.NewTester(t, a.view, 1280, 820)
 	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
-	a.bindActivePaneToSession(s1.ID)
+	a.chatCtrl().BindActivePaneToSession(s1.ID)
 	tt.Frame()
 
 	diffText := "@@ -0,0 +1,5 @@\n+深夜改完最后一行代码，手还停在键盘上。\n+程序已经跑通了，你却又点开一个文件。\n+那里有个变量名不太顺眼，还有一段逻辑似乎能再短一点。\n+这时窗外传来第一辆公交车的声音。\n+你终于合上电脑。那个变量名，明天应该也还在。"
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: s1.ID, TurnID: "t-snap-diff"})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: s1.ID, TurnID: "t-snap-diff"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "item_completed",
 		SessionID: s1.ID,
 		TurnID:    "t-snap-diff",
@@ -891,7 +892,7 @@ func TestFilePreviewDiffHeadlessSnapshots(t *testing.T) {
 			Text:   "写到文件里",
 		},
 	})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "request_opened",
 		SessionID: s1.ID,
 		Request: &agentproto.PendingRequest{
@@ -948,7 +949,7 @@ func TestFilePreviewDiffHeadlessSnapshots(t *testing.T) {
 	if err := os.WriteFile(latePath, []byte("深夜改完最后一行代码，手还停在键盘上。\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "item_completed",
 		SessionID: s1.ID,
 		TurnID:    "t-snap-diff",
@@ -995,12 +996,12 @@ func TestAttachedComposerTrayMicroPreviewAndSparkSettle(t *testing.T) {
 	_, a, proj, s1, _, _, _, _, _ := setupFilePreviewAgentApp(t, "zh-Hans")
 	a.motion = int(kit.MotionNatural)
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(s1.ID)
+	a.chatCtrl().BindActivePaneToSession(s1.ID)
 	tt.Frame()
 
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: s1.ID, TurnID: "t-tray"})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: s1.ID, TurnID: "t-tray"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "item_completed",
 		SessionID: s1.ID,
 		TurnID:    "t-tray",
@@ -1030,7 +1031,7 @@ func TestAttachedComposerTrayMicroPreviewAndSparkSettle(t *testing.T) {
 	}
 	diffText := "@@ -0,0 +1,5 @@\n+" + strings.Join(rawLines, "\n+")
 
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "request_opened",
 		SessionID: s1.ID,
 		Request: &agentproto.PendingRequest{
@@ -1083,8 +1084,8 @@ func TestAttachedComposerTrayMicroPreviewAndSparkSettle(t *testing.T) {
 
 	// 3. Clicking Allow Once triggers 200ms spark burst, then resolves & settles with zero idle redraws.
 	click(t, tt, a.msg().AgentReqAllowOnce())
-	st := getAgentDeckUIState(a, blkID, false)
-	if st == nil || st.burstAt.IsZero() {
+	st := chat.GetAgentDeckUIState(a.chatCtrl(), blkID, false)
+	if st == nil || st.BurstAt.IsZero() {
 		t.Fatalf("expected approval spark burst to trigger on primary accept click")
 	}
 	tt.Advance(40 * time.Millisecond)
@@ -1093,13 +1094,13 @@ func TestAttachedComposerTrayMicroPreviewAndSparkSettle(t *testing.T) {
 		t.Fatalf("expected active animation frame while spark burst is in progress")
 	}
 
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "request_resolved", SessionID: s1.ID, RequestID: "req-tray-1", Outcome: "accepted"})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_completed", SessionID: s1.ID, TurnID: "t-tray", Status: "completed"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "request_resolved", SessionID: s1.ID, RequestID: "req-tray-1", Outcome: "accepted"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_completed", SessionID: s1.ID, TurnID: "t-tray", Status: "completed"})
 	tt.Frame()
 	tt.Advance(450 * time.Millisecond)
 	tt.Frame()
 	tt.Frame()
-	if !st.burstAt.IsZero() {
+	if !st.BurstAt.IsZero() {
 		t.Fatalf("expected spark burst state to clear after 200ms window")
 	}
 	if tt.FramePending() {
@@ -1120,8 +1121,8 @@ func TestApprovalTrayVisualAuditMatrix(t *testing.T) {
 	a.motion = int(kit.MotionOff)
 
 	// Pre-create one chat turn item so idle render has clean bubble layout without background cosmos animation.
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: s1.ID, TurnID: "t-audit"})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: s1.ID, TurnID: "t-audit"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "item_completed",
 		SessionID: s1.ID,
 		TurnID:    "t-audit",
@@ -1135,7 +1136,7 @@ func TestApprovalTrayVisualAuditMatrix(t *testing.T) {
 			Text:   "请帮我修改配置并提交发布前检查",
 		},
 	})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "item_completed",
 		SessionID: s1.ID,
 		TurnID:    "t-audit",
@@ -1180,7 +1181,7 @@ func TestApprovalTrayVisualAuditMatrix(t *testing.T) {
 	}
 
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-	a.bindActivePaneToSession(s1.ID)
+	a.chatCtrl().BindActivePaneToSession(s1.ID)
 
 	tt := testpreview.NewTester(t, a.view, 1280, 820)
 	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
@@ -1196,7 +1197,7 @@ func TestApprovalTrayVisualAuditMatrix(t *testing.T) {
 	reqCases := []struct {
 		name string
 		req  agentproto.PendingRequest
-		prep func(pv *agentPaneView)
+		prep func(pv *chat.PaneView)
 	}{
 		{
 			name: "01_filechange_add",
@@ -1288,9 +1289,9 @@ func TestApprovalTrayVisualAuditMatrix(t *testing.T) {
 					},
 				},
 			},
-			prep: func(pv *agentPaneView) {
-				pv.reqDeck.reqOtherSelected = map[string]bool{"deploy_mode": true}
-				pv.reqDeck.reqOtherText = map[string]string{"deploy_mode": "同时保留 Stage 2 对比截图路径"}
+			prep: func(pv *chat.PaneView) {
+				pv.ReqDeck.ReqOtherSelected = map[string]bool{"deploy_mode": true}
+				pv.ReqDeck.ReqOtherText = map[string]string{"deploy_mode": "同时保留 Stage 2 对比截图路径"}
 			},
 		},
 		{
@@ -1317,9 +1318,9 @@ func TestApprovalTrayVisualAuditMatrix(t *testing.T) {
 					},
 				},
 			},
-			prep: func(pv *agentPaneView) {
-				pv.reqDeck.reqDraftAnswers = map[string][]string{"deploy_mode": {"先跑 VM 无头验证再构建签名包"}}
-				pv.reqDeck.reqOtherSelected = map[string]bool{}
+			prep: func(pv *chat.PaneView) {
+				pv.ReqDeck.ReqDraftAnswers = map[string][]string{"deploy_mode": {"先跑 VM 无头验证再构建签名包"}}
+				pv.ReqDeck.ReqOtherSelected = map[string]bool{}
 			},
 		},
 		{
@@ -1394,26 +1395,26 @@ func TestApprovalTrayVisualAuditMatrix(t *testing.T) {
 
 		for idx, rc := range reqCases {
 			reqCopy := rc.req
-			a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "request_opened", SessionID: s1.ID, Request: &reqCopy})
+			a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "request_opened", SessionID: s1.ID, Request: &reqCopy})
 			tt.Advance(250 * time.Millisecond)
 			tt.Frame()
-			if pv := a.agent.ensurePaneView(blkID); pv != nil && rc.prep != nil {
+			if pv := a.chatCtrl().State.EnsurePaneView(blkID); pv != nil && rc.prep != nil {
 				rc.prep(pv)
 			}
 			tt.Frame()
 			tt.Frame()
 
-			st := getAgentDeckUIState(a, blkID, false)
+			st := chat.GetAgentDeckUIState(a.chatCtrl(), blkID, false)
 			var groupRect ui.Rect
 			if st != nil {
-				groupRect = st.lastGroupBounds
+				groupRect = st.LastGroupBounds
 			}
 			cropAndSave(th.tag+"_"+rc.name, tt, 1280, groupRect, 20, 20, 20)
 			if idx == 0 {
 				cropAndSave(th.tag+"_07_sidebar_badge", tt, 1280, ui.Rect{X: 0, Y: 70, W: 280, H: 220}, 0, 0, 0)
 			}
 
-			a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "request_resolved", SessionID: s1.ID, RequestID: reqCopy.ID, Outcome: "accepted"})
+			a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "request_resolved", SessionID: s1.ID, RequestID: reqCopy.ID, Outcome: "accepted"})
 			tt.Advance(250 * time.Millisecond)
 			tt.Frame()
 		}
@@ -1451,21 +1452,21 @@ func TestApprovalTrayVisualAuditMatrix(t *testing.T) {
 						continue
 					}
 					reqCopy := rc.req
-					a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "request_opened", SessionID: s1.ID, Request: &reqCopy})
+					a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "request_opened", SessionID: s1.ID, Request: &reqCopy})
 					ttNarrow.Advance(250 * time.Millisecond)
 					ttNarrow.Frame()
-					if pv := a.agent.ensurePaneView(blkID); pv != nil && rc.prep != nil {
+					if pv := a.chatCtrl().State.EnsurePaneView(blkID); pv != nil && rc.prep != nil {
 						rc.prep(pv)
 					}
 					ttNarrow.Frame()
 					ttNarrow.Frame()
-					st := getAgentDeckUIState(a, blkID, false)
+					st := chat.GetAgentDeckUIState(a.chatCtrl(), blkID, false)
 					var groupRect ui.Rect
 					if st != nil {
-						groupRect = st.lastGroupBounds
+						groupRect = st.LastGroupBounds
 					}
 					cropAndSave(ns.prefix+"_"+th.tag+"_"+rc.name, ttNarrow, ns.width, groupRect, 12, 16, 16)
-					a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "request_resolved", SessionID: s1.ID, RequestID: reqCopy.ID, Outcome: "accepted"})
+					a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "request_resolved", SessionID: s1.ID, RequestID: reqCopy.ID, Outcome: "accepted"})
 					ttNarrow.Advance(250 * time.Millisecond)
 					ttNarrow.Frame()
 				}

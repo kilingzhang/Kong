@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -92,7 +93,7 @@ func (h *mediaHost) VoiceOwnerKey(blockID string) string {
 }
 
 func (h *mediaHost) SavePastedBytes(ownerKey, prefix, ext string, data []byte) (string, error) {
-	return h.a.agentSavePastedBytes(ownerKey, prefix, ext, data)
+	return h.a.chatCtrl().AgentSavePastedBytes(ownerKey, prefix, ext, data)
 }
 
 func (h *mediaHost) ReplaceComposerImage(target mediaui.EditTarget, savedPath string, pngBytes []byte, previewBmp *ui.Bitmap, outW, outH int) {
@@ -131,7 +132,7 @@ func (h *mediaHost) OpenFilePreviewInSplit(blockID, baseDir, path string) {
 }
 
 func (a *app) readImageEditorSourceBytes(serverID string, m agentproto.MediaInput) ([]byte, string, error) {
-	src := agentMediaItemSource(m)
+	src := chat.AgentMediaItemSource(m)
 	if src == "" {
 		return nil, "", errors.New("empty image source")
 	}
@@ -171,18 +172,18 @@ func (a *app) agentReplaceMediaImage(
 	if a == nil || target.BlockID == "" || savedPath == "" {
 		return
 	}
-	pv := a.agent.panes[target.BlockID]
+	pv := a.chatCtrl().State.Panes[target.BlockID]
 	if pv == nil {
 		return
 	}
-	pv.media, pv.attachments = agentNormalizeMediaAndAttachments(pv.media, pv.attachments)
+	pv.Media, pv.Attachments = chat.AgentNormalizeMediaAndAttachments(pv.Media, pv.Attachments)
 
 	idx := target.MediaIdx
-	if idx < 0 || idx >= len(pv.media) || agentMediaItemSource(pv.media[idx]) != agentMediaItemSource(target.Media) {
+	if idx < 0 || idx >= len(pv.Media) || chat.AgentMediaItemSource(pv.Media[idx]) != chat.AgentMediaItemSource(target.Media) {
 		idx = -1
-		wantSrc := agentMediaItemSource(target.Media)
-		for i, item := range pv.media {
-			if agentMediaItemSource(item) == wantSrc {
+		wantSrc := chat.AgentMediaItemSource(target.Media)
+		for i, item := range pv.Media {
+			if chat.AgentMediaItemSource(item) == wantSrc {
 				idx = i
 				break
 			}
@@ -192,7 +193,7 @@ func (a *app) agentReplaceMediaImage(
 		return
 	}
 
-	prev := pv.media[idx]
+	prev := pv.Media[idx]
 	displayName := strings.TrimSpace(prev.Name)
 	if displayName == "" && prev.Path != "" {
 		displayName = filepath.Base(prev.Path)
@@ -200,18 +201,18 @@ func (a *app) agentReplaceMediaImage(
 	if displayName == "" {
 		displayName = filepath.Base(savedPath)
 	}
-	if a.agent.mediaModals.imageEditorOriginals == nil {
-		a.agent.mediaModals.imageEditorOriginals = make(map[string]agentproto.MediaInput)
+	if a.chatCtrl().State.MediaModals.ImageEditorOriginals == nil {
+		a.chatCtrl().State.MediaModals.ImageEditorOriginals = make(map[string]agentproto.MediaInput)
 	}
 	orig := prev
 	if prev.Path != "" {
-		if rootOrig, ok := a.agent.mediaModals.imageEditorOriginals[prev.Path]; ok {
+		if rootOrig, ok := a.chatCtrl().State.MediaModals.ImageEditorOriginals[prev.Path]; ok {
 			orig = rootOrig
 		}
 	}
-	a.agent.mediaModals.imageEditorOriginals[savedPath] = orig
+	a.chatCtrl().State.MediaModals.ImageEditorOriginals[savedPath] = orig
 
-	pv.media[idx] = agentproto.MediaInput{
+	pv.Media[idx] = agentproto.MediaInput{
 		Kind:     agentproto.MediaKindLocalImage,
 		Path:     savedPath,
 		Name:     displayName,
@@ -219,9 +220,9 @@ func (a *app) agentReplaceMediaImage(
 		Detail:   prev.Detail,
 	}
 
-	nextAtts := make([]string, 0, len(pv.attachments)+1)
-	seen := make(map[string]struct{}, len(pv.attachments)+1)
-	for _, pth := range pv.attachments {
+	nextAtts := make([]string, 0, len(pv.Attachments)+1)
+	seen := make(map[string]struct{}, len(pv.Attachments)+1)
+	for _, pth := range pv.Attachments {
 		if prev.Path != "" && pth == prev.Path {
 			continue
 		}
@@ -233,11 +234,11 @@ func (a *app) agentReplaceMediaImage(
 	if _, dup := seen[savedPath]; !dup {
 		nextAtts = append(nextAtts, savedPath)
 	}
-	pv.attachments = nextAtts
+	pv.Attachments = nextAtts
 
 	if previewBmp != nil {
 		now := time.Now()
-		entry := &agentThumbEntry{
+		entry := &chat.AgentThumbEntry{
 			Loaded:      true,
 			OK:          true,
 			Src:         previewBmp,
@@ -254,14 +255,14 @@ func (a *app) agentReplaceMediaImage(
 		a.toolCards().SeedThumb([]string{cacheKey, savedPath}, entry)
 	}
 
-	a.syncAgentAttachments()
+	a.chatCtrl().SyncAgentAttachments()
 	a.invalidateAllWindows()
 }
 
 // openImagePreviewFromThumb opens the workspace lightbox immediately with the
 // cached image and, if thumb is a downscaled remote preview, progressively
 // upgrades to the full-resolution original in the background.
-func (a *app) openImagePreviewFromThumb(label string, thumb *agentThumbEntry, editTarget *mediaui.EditTarget) {
+func (a *app) openImagePreviewFromThumb(label string, thumb *chat.AgentThumbEntry, editTarget *mediaui.EditTarget) {
 	if thumb == nil || !thumb.OK || thumb.Src == nil {
 		return
 	}
@@ -350,13 +351,13 @@ func (a *app) openImagePreviewFromThumb(label string, thumb *agentThumbEntry, ed
 
 // agentPreviewMedia opens the preview that fits an attachment.
 func (a *app) agentPreviewMedia(blockID, projectRoot string, m agentproto.MediaInput, label string) {
-	a.agentPreviewMediaAt(a.agentMessageLocation(blockID, projectRoot), m, label)
+	a.agentPreviewMediaAt(a.chatCtrl().AgentMessageLocation(blockID, projectRoot), m, label)
 }
 
-func (a *app) agentPreviewMediaAt(location agentUserMessageLocation, m agentproto.MediaInput, label string) {
+func (a *app) agentPreviewMediaAt(location chat.UserMessageLocation, m agentproto.MediaInput, label string) {
 	switch m.Kind {
 	case agentproto.MediaKindLocalImage, agentproto.MediaKindImage:
-		if thumb := a.toolCards().LoadImageThumbForServer(location.serverID, agentMediaItemSource(m)); thumb != nil && thumb.OK && thumb.Src != nil {
+		if thumb := a.toolCards().LoadImageThumbForServer(location.ServerID, chat.AgentMediaItemSource(m)); thumb != nil && thumb.OK && thumb.Src != nil {
 			a.media().OpenImagePreview(mediaui.ImagePreviewOpenOpts{
 				Label:   label,
 				Src:     thumb.Src,
@@ -368,25 +369,25 @@ func (a *app) agentPreviewMediaAt(location agentUserMessageLocation, m agentprot
 			return
 		}
 	case agentproto.MediaKindLocalAudio, agentproto.MediaKindAudio:
-		if m.Path == "" && !agentMediaIsHTTPURL(m.URL) {
-			if src := agentMediaItemSource(m); strings.HasPrefix(strings.ToLower(src), "data:audio/") {
+		if m.Path == "" && !chat.AgentMediaIsHTTPURL(m.URL) {
+			if src := chat.AgentMediaItemSource(m); strings.HasPrefix(strings.ToLower(src), "data:audio/") {
 				a.voice().ToggleAudioPlayback(src)
 				return
 			}
 		}
 	}
-	a.agentOpenMediaSource(location, m)
+	a.chatCtrl().AgentOpenMediaSource(location, m)
 }
 
 func (a *app) agentPreviewComposerMedia(blockID, projectRoot string, mediaIdx int, m agentproto.MediaInput, label string) {
-	location := a.agentMessageLocation(blockID, projectRoot)
+	location := a.chatCtrl().AgentMessageLocation(blockID, projectRoot)
 	switch m.Kind {
 	case agentproto.MediaKindLocalImage, agentproto.MediaKindImage:
-		if thumb := a.toolCards().LoadImageThumbForServer(location.serverID, agentMediaItemSource(m)); thumb != nil && thumb.OK && thumb.Src != nil {
+		if thumb := a.toolCards().LoadImageThumbForServer(location.ServerID, chat.AgentMediaItemSource(m)); thumb != nil && thumb.OK && thumb.Src != nil {
 			target := &mediaui.EditTarget{
 				BlockID:  blockID,
 				MediaIdx: mediaIdx,
-				ServerID: location.serverID,
+				ServerID: location.ServerID,
 				Media:    m,
 			}
 			a.media().OpenImagePreview(mediaui.ImagePreviewOpenOpts{
@@ -477,7 +478,7 @@ type voiceHost struct {
 func (h *voiceHost) RuntimeReady() bool      { return h.a != nil && h.a.winLifecycle.runtimeReady }
 func (h *voiceHost) RunOnMain(fn func())     { h.a.agentRunOnMain(fn) }
 func (h *voiceHost) InvalidateAllWindows()   { h.a.invalidateAllWindows() }
-func (h *voiceHost) StateDir() string        { return h.a.agentStateDir() }
+func (h *voiceHost) StateDir() string        { return h.a.chatCtrl().AgentStateDir() }
 func (h *voiceHost) Window() *mygo.Window    { return h.a.win }
 func (h *voiceHost) IsDesktopPlatform() bool { return h.a.wsCtrl().IsDesktopPlatform() }
 func (h *voiceHost) GlassMaterial() bool     { return h.a.material == 0 }
@@ -524,17 +525,17 @@ func (h *voiceHost) VoiceDraftOwnerKey(blockID string) string {
 	return blockID + ":draft"
 }
 func (h *voiceHost) VoiceDraftSnapshot(blockID string) voiceui.DraftSnapshot {
-	pv := h.a.agent.ensurePaneView(blockID)
-	nRunes := utf8.RuneCountInString(pv.draft)
+	pv := h.a.chatCtrl().State.EnsurePaneView(blockID)
+	nRunes := utf8.RuneCountInString(pv.Draft)
 	selStart, selEnd := nRunes, nRunes
-	if pv.triggerUI.composerSelTracked {
-		selStart = max(0, min(pv.triggerUI.composerSelStart, nRunes))
-		selEnd = max(selStart, min(pv.triggerUI.composerSelEnd, nRunes))
+	if pv.TriggerUI.ComposerSelTracked {
+		selStart = max(0, min(pv.TriggerUI.ComposerSelStart, nRunes))
+		selEnd = max(selStart, min(pv.TriggerUI.ComposerSelEnd, nRunes))
 	}
 	return voiceui.DraftSnapshot{
 		BlockID:  blockID,
 		OwnerKey: h.VoiceDraftOwnerKey(blockID),
-		Text:     pv.draft,
+		Text:     pv.Draft,
 		SelStart: selStart,
 		SelEnd:   selEnd,
 	}
@@ -597,42 +598,42 @@ func (h *voiceHost) CollectContextualTerms(blockID string) []string {
 		}
 	}
 	if blk := h.a.wsCtrl().EnsureLayout().Blocks[blockID]; blk != nil {
-		if proj, ok := h.a.agentPaneProject(blk); ok {
+		if proj, ok := h.a.chatCtrl().AgentPaneProject(blk); ok {
 			add(proj.Name)
 			if proj.RootPath != "" {
 				add(filepath.Base(proj.RootPath))
 			}
-			if branch, isRepo := h.a.agentGitBranchForProject(proj); isRepo {
+			if branch, isRepo := h.a.chatCtrl().AgentGitBranchForProject(proj); isRepo {
 				add(branch)
 			}
 		}
 		if blk.SessionID != "" {
-			if sess, ok := h.a.agentFindSession(blk.SessionID); ok {
+			if sess, ok := h.a.chatCtrl().AgentFindSession(blk.SessionID); ok {
 				extractCodeTokens(sess.Title)
 			}
 		}
 	}
-	if pv := h.a.agent.panes[blockID]; pv != nil {
-		for _, m := range pv.mentions {
+	if pv := h.a.chatCtrl().State.Panes[blockID]; pv != nil {
+		for _, m := range pv.Mentions {
 			add(m.Name)
 			if m.Path != "" {
 				add(filepath.Base(m.Path))
 			}
 		}
-		for _, att := range pv.attachments {
+		for _, att := range pv.Attachments {
 			add(filepath.Base(att))
 		}
-		for _, sk := range pv.selectedSkills {
+		for _, sk := range pv.SelectedSkills {
 			add(sk.Name)
 		}
-		extractCodeTokens(pv.draft)
+		extractCodeTokens(pv.Draft)
 	}
 	return out
 }
 func (h *voiceHost) ApplyTranscribedDraft(commit voiceui.DraftCommit) {
-	pv := h.a.agent.ensurePaneView(commit.BlockID)
-	pv.draft = commit.Result.Text
-	pv.triggerUI.pendingTextReplace = &agentPendingReplace{
+	pv := h.a.chatCtrl().State.EnsurePaneView(commit.BlockID)
+	pv.Draft = commit.Result.Text
+	pv.TriggerUI.PendingTextReplace = &chat.AgentPendingReplace{
 		Start:    commit.Result.StartRune,
 		End:      commit.Result.EndRune,
 		Text:     commit.Result.Insertion,
@@ -640,12 +641,12 @@ func (h *voiceHost) ApplyTranscribedDraft(commit voiceui.DraftCommit) {
 		PreText:  commit.PreText,
 		PostText: commit.Result.Text,
 	}
-	pv.triggerUI.composerSelStart = commit.Result.CursorRune
-	pv.triggerUI.composerSelEnd = commit.Result.CursorRune
-	pv.triggerUI.composerSelTracked = true
+	pv.TriggerUI.ComposerSelStart = commit.Result.CursorRune
+	pv.TriggerUI.ComposerSelEnd = commit.Result.CursorRune
+	pv.TriggerUI.ComposerSelTracked = true
 }
 func (h *voiceHost) AttachRecordedAudio(blockID, path string, durMs int64) {
-	h.a.agentAttachMedia(blockID, agentproto.MediaInput{
+	h.a.chatCtrl().AgentAttachMedia(blockID, agentproto.MediaInput{
 		Kind:       agentproto.MediaKindLocalAudio,
 		Path:       path,
 		Name:       filepath.Base(path),
@@ -655,31 +656,31 @@ func (h *voiceHost) AttachRecordedAudio(blockID, path string, durMs int64) {
 }
 func (h *voiceHost) ClearMicDenied(blockID string) {
 	if blockID == "" {
-		for _, pv := range h.a.agent.panes {
+		for _, pv := range h.a.chatCtrl().State.Panes {
 			if pv != nil {
-				pv.triggerUI.micDenied = false
-				pv.triggerUI.micDeniedMsg = ""
+				pv.TriggerUI.MicDenied = false
+				pv.TriggerUI.MicDeniedMsg = ""
 			}
 		}
 		return
 	}
-	pv := h.a.agent.ensurePaneView(blockID)
-	pv.triggerUI.micDenied = false
-	pv.triggerUI.micDeniedMsg = ""
+	pv := h.a.chatCtrl().State.EnsurePaneView(blockID)
+	pv.TriggerUI.MicDenied = false
+	pv.TriggerUI.MicDeniedMsg = ""
 }
 func (h *voiceHost) SetMicDenied(blockID string, denied bool, errMsg string) {
-	pv := h.a.agent.ensurePaneView(blockID)
+	pv := h.a.chatCtrl().State.EnsurePaneView(blockID)
 	if denied {
-		pv.triggerUI.micDenied = true
+		pv.TriggerUI.MicDenied = true
 	}
-	pv.triggerUI.micDeniedMsg = errMsg
+	pv.TriggerUI.MicDeniedMsg = errMsg
 }
 func (h *voiceHost) VoiceThreadTitle(tx locales.Messages, blockID string) string {
 	if h.a == nil || blockID == "" {
 		return tx.MobileVoiceReturnToThread()
 	}
 	if blk := h.a.wsCtrl().EnsureLayout().Blocks[blockID]; blk != nil && blk.SessionID != "" {
-		if sess, ok := h.a.agentFindSession(blk.SessionID); ok {
+		if sess, ok := h.a.chatCtrl().AgentFindSession(blk.SessionID); ok {
 			if title := strings.TrimSpace(sess.Title); title != "" {
 				return title
 			}
@@ -691,7 +692,7 @@ func (h *voiceHost) IsComposerBlockVisibleOnScreen(voiceBlockID string) bool {
 	if h.a == nil || voiceBlockID == "" {
 		return false
 	}
-	if h.a.settings.Window.InWindowOpen || h.a.usage.Open || h.a.shell().Onboarding.Open || h.a.shell().Screensaver.Open || h.a.agent.paletteNav.PaletteOpen {
+	if h.a.settings.Window.InWindowOpen || h.a.usage.Open || h.a.shell().Onboarding.Open || h.a.shell().Screensaver.Open || h.a.chatCtrl().State.PaletteNav.PaletteOpen {
 		return false
 	}
 	win := h.a.wsCtrl().EnsureLayout().ActiveWindow()
@@ -712,7 +713,7 @@ func (h *voiceHost) NavigateToVoiceBlock(voiceBlockID string) {
 	}
 	h.a.settings.Window.InWindowOpen = false
 	h.a.usage.Open = false
-	h.a.agent.paletteNav.PaletteOpen = false
+	h.a.chatCtrl().State.PaletteNav.PaletteOpen = false
 	h.a.wsCtrl().NavA.CompactSidebarOpen = false
 	h.a.wsCtrl().EnterPhoneThreadView()
 	if h.a.wsCtrl().CanPopCompactPane() {
@@ -722,52 +723,18 @@ func (h *voiceHost) NavigateToVoiceBlock(voiceBlockID string) {
 		w.FocusedBlockID = voiceBlockID
 	}
 	h.a.voice().Dictation.FloatingExpanded = false
-	h.a.markVisibleActiveSessionRead()
+	h.a.chatCtrl().MarkVisibleActiveSessionRead()
 	h.a.invalidateAllWindows()
 }
 
 var _ voiceui.Host = (*voiceHost)(nil)
-
-// builtInSpeakSelectionAction registers the on-device "Speak" / "Stop" action
-// into Kong's floating text-selection toolbar without clearing the selection.
-func builtInSpeakSelectionAction(a *app, tx locales.Messages, _ *UIBlock, _ *agentPaneView, sel chatSelectionContext) *chatSelectionAction {
-	if a == nil || !voiceui.HasSpeakableText(sel.Text) {
-		return nil
-	}
-	if a.voice().IsSpeakingText(sel.Text) {
-		lbl := tx.ChatSelectionStopSpeaking()
-		return &chatSelectionAction{
-			ID:      "speak",
-			Label:   lbl,
-			Tooltip: tx.ChatSelectionStopSpeakingTip(),
-			Icon:    &kit.SpeakerMutedIcon,
-			Accent:  true,
-			Order:   25,
-			OnInvoke: func(c *ui.Context, _ *UIBlock, _ *agentPaneView, _ chatSelectionContext) {
-				a.voice().StopSpeech(c)
-			},
-		}
-	}
-	lbl := tx.ChatSelectionSpeak()
-	return &chatSelectionAction{
-		ID:      "speak",
-		Label:   lbl,
-		Tooltip: lbl,
-		Icon:    &kit.SpeakerLoudIcon,
-		Accent:  false,
-		Order:   25,
-		OnInvoke: func(c *ui.Context, _ *UIBlock, _ *agentPaneView, selCtx chatSelectionContext) {
-			a.voice().ToggleSpeakText(c, selCtx.Text, "")
-		},
-	}
-}
 
 func (a *app) fakeAgentSessionIDs() []string {
 	if a == nil {
 		return nil
 	}
 	var ids []string
-	for _, s := range a.agent.index.Sessions {
+	for _, s := range a.chatCtrl().State.Index.Sessions {
 		if s.IsSubagent() {
 			continue
 		}
@@ -797,25 +764,25 @@ func (a *app) clearFakeEngineComposerOverrides() {
 		if blk == nil || blk.Kind != blockKindAgentChat {
 			continue
 		}
-		pv := a.agent.ensurePaneView(blk.ID)
-		if agentproto.NormalizeEngine(pv.pickerUI.engineOverride) != agentproto.EngineFake {
+		pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
+		if agentproto.NormalizeEngine(pv.PickerUI.EngineOverride) != agentproto.EngineFake {
 			continue
 		}
 		if blk.SessionID != "" {
-			if sess, ok := a.agentFindSession(blk.SessionID); ok && sess.EffectiveEngine() == agentproto.EngineFake {
+			if sess, ok := a.chatCtrl().AgentFindSession(blk.SessionID); ok && sess.EffectiveEngine() == agentproto.EngineFake {
 				continue
 			}
 		}
-		pv.pickerUI.engineOverride = ""
-		pv.pickerUI.modelOverride = ""
-		pv.pickerUI.effortOverride = ""
-		pv.composerSelApplied = paneComposerProjectSelection(pv)
+		pv.PickerUI.EngineOverride = ""
+		pv.PickerUI.ModelOverride = ""
+		pv.PickerUI.EffortOverride = ""
+		pv.ComposerSelApplied = chat.PaneComposerProjectSelection(pv)
 	}
 }
 
 func (a *app) resetFakeAgentSessions() {
 	ids := a.fakeAgentSessionIDs()
 	if len(ids) > 0 {
-		a.agentDeleteSessions(ids)
+		a.chatCtrl().AgentDeleteSessions(ids)
 	}
 }

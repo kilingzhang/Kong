@@ -31,7 +31,7 @@ func TestSideChatComposerKeepsControlsOnOneRow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	gitDir := filepath.Join(h.repoDir, ".git")
 	if err := os.Mkdir(gitDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -47,12 +47,12 @@ func TestSideChatComposerKeepsControlsOnOneRow(t *testing.T) {
 		t.Fatal("could not open side chat panel")
 	}
 	const model = "DeepSeek V4.1 Flash 1017 · CodeMaker"
-	pv := a.agent.ensurePaneView(sideBlockID)
-	pv.pickerUI.modelOverride = model
-	pv.pickerUI.effortOverride = "xhigh"
-	pv.pickerUI.sandboxOverride = agentproto.RuntimeModeFullAccess
+	pv := a.chatCtrl().State.EnsurePaneView(sideBlockID)
+	pv.PickerUI.ModelOverride = model
+	pv.PickerUI.EffortOverride = "xhigh"
+	pv.PickerUI.SandboxOverride = agentproto.RuntimeModeFullAccess
 	ctxWindow := int64(100000)
-	sv := a.agent.ensureSessionView(side.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(side.ID)
 	sv.TokenUsage = &agentproto.TokenUsageSnapshot{
 		TotalTokens: 4000, LastTurnTotalTokens: 4000, ModelContextWindow: &ctxWindow,
 	}
@@ -105,7 +105,7 @@ func TestSideChatComposerKeepsControlsOnOneRow(t *testing.T) {
 					if name == tx.AgentSandboxFullAccess() && !tt.HasText(tx.AgentSandboxReadOnly()) {
 						t.Fatal("compact permission picker did not show its options")
 					}
-					if name != tx.AgentSandboxFullAccess() && !pv.reqDeck.contextPopoverOpen {
+					if name != tx.AgentSandboxFullAccess() && !pv.ReqDeck.ContextPopoverOpen {
 						t.Fatal("context usage button did not open its popover")
 					}
 					tt.Key(0, ui.KeyEscape)

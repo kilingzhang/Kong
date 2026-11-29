@@ -202,7 +202,7 @@ func (h *remoteDesktopHost) DeferInvalidate() bool {
 }
 func (h *remoteDesktopHost) InvalidateAllWindows()           { h.a.invalidateAllWindows() }
 func (h *remoteDesktopHost) BlurFocusedInputs(c *ui.Context) { h.a.wsCtrl().BlurFocusedInputs(c) }
-func (h *remoteDesktopHost) MarkVisibleActiveSessionRead()   { h.a.markVisibleActiveSessionRead() }
+func (h *remoteDesktopHost) MarkVisibleActiveSessionRead()   { h.a.chatCtrl().MarkVisibleActiveSessionRead() }
 func (h *remoteDesktopHost) OpenSettingsCategory(id string)  { h.a.settingsCtrl().OpenSettingsCategory(id) }
 func (h *remoteDesktopHost) CloseInWindowSettings() {
 	if h.a.settings.Window.InWindowOpen {
@@ -256,7 +256,7 @@ func (h *remoteDesktopHost) WorkspaceAnchorBlockID() string {
 	if win.FocusedBlockID != "" && h.a.layout.Blocks[win.FocusedBlockID] != nil {
 		return win.FocusedBlockID
 	}
-	if chat := h.a.primaryChatBlockInWindow(win); chat != nil {
+	if chat := h.a.chatCtrl().PrimaryChatBlockInWindow(win); chat != nil {
 		return chat.ID
 	}
 	return ""
@@ -354,7 +354,7 @@ func (h *remoteDesktopHost) IsEmbeddedTabFocused(rpID string) bool {
 	if h.a == nil || h.a.layout == nil || rpID == "" {
 		return false
 	}
-	if h.a.agent.paletteNav.PaletteOpen || h.a.settings.Window.InWindowOpen {
+	if h.a.chatCtrl().State.PaletteNav.PaletteOpen || h.a.settings.Window.InWindowOpen {
 		return false
 	}
 	win := h.a.layout.WindowContainingBlock(rpID)
@@ -458,10 +458,10 @@ func (h *shortcutsHost) OpenShortcutsSettings() {
 }
 func (h *shortcutsHost) OpenUpdateSettings()             { h.a.shell().OpenUpdateSettings() }
 func (h *shortcutsHost) ToggleSidebar()                  { h.a.wsCtrl().ToggleSidebar() }
-func (h *shortcutsHost) FocusSidebarSearch() bool        { return h.a.focusSidebarSearch() }
-func (h *shortcutsHost) NavigateHistory(delta int) bool  { return h.a.navigateHistory(delta) }
-func (h *shortcutsHost) TriggerNewSession()              { h.a.triggerShortcutNewSession() }
-func (h *shortcutsHost) ToggleActiveOrSelectedPin() bool { return h.a.toggleActiveOrSelectedPin() }
+func (h *shortcutsHost) FocusSidebarSearch() bool        { return h.a.chatCtrl().FocusSidebarSearch() }
+func (h *shortcutsHost) NavigateHistory(delta int) bool  { return h.a.chatCtrl().NavigateHistory(delta) }
+func (h *shortcutsHost) TriggerNewSession()              { h.a.chatCtrl().TriggerShortcutNewSession() }
+func (h *shortcutsHost) ToggleActiveOrSelectedPin() bool { return h.a.chatCtrl().ToggleActiveOrSelectedPin() }
 func (h *shortcutsHost) ToggleQuickPalette(cmd bool)     { h.a.sidebarUI().ToggleQuickPalette(cmd) }
 func (h *shortcutsHost) ToggleScreensaver()              { h.a.shell().ToggleScreensaver() }
 func (h *shortcutsHost) ToggleLayoutGuides()             { h.a.shell().ToggleLayoutGuides() }
@@ -547,7 +547,7 @@ func (h *shortcutsHost) TabNew() bool {
 		a.openNewTerminalInWorkspace("tab", "")
 	} else {
 		a.wsCtrl().EnsureLayout().AddWindow(blockKindAgentChat)
-		a.recordWorkspaceNav()
+		a.chatCtrl().RecordWorkspaceNav()
 	}
 	return true
 }
@@ -559,8 +559,8 @@ func (h *shortcutsHost) TabClose() bool {
 	}
 	if win := wl.ActiveWindow(); win != nil {
 		wl.CloseWindow(win.ID)
-		h.a.syncAgentAttachments()
-		h.a.recordWorkspaceNav()
+		h.a.chatCtrl().SyncAgentAttachments()
+		h.a.chatCtrl().RecordWorkspaceNav()
 	}
 	return true
 }
@@ -580,8 +580,8 @@ func (h *shortcutsHost) TabCloseOthers() bool {
 	for _, wid := range closeIDs {
 		wl.CloseWindow(wid)
 	}
-	h.a.syncAgentAttachments()
-	h.a.recordWorkspaceNav()
+	h.a.chatCtrl().SyncAgentAttachments()
+	h.a.chatCtrl().RecordWorkspaceNav()
 	return true
 }
 
@@ -599,7 +599,7 @@ func (h *shortcutsHost) CycleWorkspaceTab(delta int) bool {
 	if blk := wl.Blocks[wl.Windows[next].FocusedBlockID]; blk != nil && blk.Kind == blockKindTerminal {
 		h.a.term.MarkPendingFocus(blk.ID, true)
 	}
-	h.a.recordWorkspaceNav()
+	h.a.chatCtrl().RecordWorkspaceNav()
 	return true
 }
 
@@ -630,7 +630,7 @@ func (h *shortcutsHost) SplitPane(side string) bool {
 		a.initTerminalBlockDefaults(wl.Blocks[newID], anchor)
 		a.term.MarkPendingFocus(newID, false)
 	}
-	a.recordWorkspaceNav()
+	a.chatCtrl().RecordWorkspaceNav()
 	return true
 }
 
@@ -665,7 +665,7 @@ func (h *shortcutsHost) FloatFocusedPane() bool {
 		a.initTerminalBlockDefaults(blk, anchor)
 		a.term.MarkPendingFocus(blk.ID, true)
 	}
-	a.recordWorkspaceNav()
+	a.chatCtrl().RecordWorkspaceNav()
 	return true
 }
 
@@ -683,7 +683,7 @@ func (h *shortcutsHost) NewFloatingPane() {
 		a.openNewTerminalInWorkspace("float", "")
 	} else {
 		wl.AddFloatingLayer(kind)
-		a.recordWorkspaceNav()
+		a.chatCtrl().RecordWorkspaceNav()
 	}
 }
 
@@ -727,7 +727,7 @@ func (h *shortcutsHost) CloseOtherPanes() bool {
 	if blk := wl.Blocks[win.FocusedBlockID]; blk != nil {
 		childSessID := ""
 		if blk.Kind == blockKindAgentChat {
-			if sess, ok := a.agentFindSession(blk.SessionID); ok && sess.IsHiddenChild() {
+			if sess, ok := a.chatCtrl().AgentFindSession(blk.SessionID); ok && sess.IsHiddenChild() {
 				childSessID = sess.ID
 			}
 		} else if blk.Kind == blockKindRightPanel {
@@ -737,7 +737,7 @@ func (h *shortcutsHost) CloseOtherPanes() bool {
 		}
 		if childSessID != "" {
 			rootID := a.companion().RootCompanionParentID(childSessID)
-			if parent := a.chatBlockForSessionInWindow(win, rootID); parent != nil {
+			if parent := a.chatCtrl().ChatBlockForSessionInWindow(win, rootID); parent != nil {
 				keepParentID = parent.ID
 			}
 		}
@@ -788,8 +788,8 @@ func (a *app) closeFocusedPane() bool {
 			}
 			if wl.CloseBlock(rpBlk.ID) {
 				win.FocusedBlockID = blk.ID
-				a.syncAgentAttachments()
-				a.recordWorkspaceNav()
+				a.chatCtrl().SyncAgentAttachments()
+				a.chatCtrl().RecordWorkspaceNav()
 				a.invalidateAllWindows()
 				return true
 			}
@@ -797,7 +797,7 @@ func (a *app) closeFocusedPane() bool {
 	}
 	isSideChat := blk != nil && (len(blk.SideChatTabs) > 0 || (blk.Kind == blockKindRightPanel && a.wsCtrl().RightPanelHasSideChat(blk.ID)))
 	if blk != nil && !isSideChat {
-		if sess, ok := a.agentFindSession(blk.SessionID); ok {
+		if sess, ok := a.chatCtrl().AgentFindSession(blk.SessionID); ok {
 			isSideChat = sess.IsHiddenChild()
 		}
 	}
@@ -808,9 +808,9 @@ func (a *app) closeFocusedPane() bool {
 	} else if !wl.CloseBlock(win.FocusedBlockID) {
 		return false
 	} else {
-		a.syncAgentAttachments()
+		a.chatCtrl().SyncAgentAttachments()
 	}
-	a.recordWorkspaceNav()
+	a.chatCtrl().RecordWorkspaceNav()
 	a.invalidateAllWindows()
 	return true
 }

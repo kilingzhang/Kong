@@ -84,13 +84,13 @@ func TestNarrowSplitPaneActionsStayInsidePane(t *testing.T) {
 			a.motion = int(kit.MotionOff)
 			proj := agentproto.Project{ID: "proj-1", Name: "demo", RootPath: t.TempDir()}
 			sess := agentproto.Session{ID: "sess-1", ProjectID: proj.ID, Title: "Narrow Pane Session", Status: "idle"}
-			a.applyAgentIndex(agentproto.IndexSnapshot{
+			a.chatCtrl().ApplyAgentIndex(agentproto.IndexSnapshot{
 				Projects: []agentproto.Project{proj},
 				Sessions: []agentproto.Session{sess},
 			})
 
 			a.wsCtrl().EnsureLayout().SplitBlock("", "horizontal", blockKindAgentChat)
-			a.bindActivePaneToSession(sess.ID)
+			a.chatCtrl().BindActivePaneToSession(sess.ID)
 			tt := newTester(t, a)
 			tt.SetSize(900, 600)
 			tt.Frame()

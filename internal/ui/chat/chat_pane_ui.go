@@ -1,0 +1,142 @@
+package chat
+
+import (
+	"context"
+	"github.com/egoist/mygo/ui"
+	"kong/internal/agentproto"
+	"kong/internal/client/agentchat"
+	companionui "kong/internal/ui/chat/companion"
+	translationui "kong/internal/ui/chat/translation"
+	"kong/internal/ui/kit"
+	"math"
+	"strings"
+)
+
+func (a *Controller) RenderAgentChatBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, blk *kit.UIBlock, fadeContent bool, paneW float32) {
+	tx := a.Host.Tx(c)
+	tones := a.Host.AgentChatTones(t, p)
+	pv := a.State.EnsurePaneView(blk.ID)
+	a.AgentScheduleAudioPlaybackRefresh(c, a.Host.AgentMotionDisabled(c))
+
+	root := ui.Column(c.Key("chat-root-" + blk.ID)).Grow(1).MinHeight(0).MinWidth(0)
+	root.Draw(func(_ *ui.Painter, r ui.Rect) {
+		a.Host.SetTDChatPaneBounds(blk.ID, r)
+	})
+
+	root.Children(func() {
+		if fadeContent {
+			_, _, inact, _ := kit.MainSurfaces(a.Host.Material(), a.Host.IsDesktopPlatform(), a.prefs.Interface.GlassPanes, a.prefs.Interface.Tint, t, p)
+			defer kit.RenderInactivePaneFadeScrim(c, t.Dark, p, inact, a.prefs.Interface.Tint)
+		}
+		defer a.Host.RenderTDResidentOverlay(c, TDResidentOverlayOpts{Theme: t, Palette: p, Tx: tx, Block: blk, PaneW: paneW})
+		a.Host.ReconcilePaneProjectPicker(blk)
+		rc := &chatPaneRenderCtx{
+			T: t, P: p, M: m, Tx: tx, Tones: tones,
+			Blk: blk, Pv: pv, PaneW: paneW,
+		}
+		sess, sv, ok := a.resolveChatPaneSessionOrEmpty(c, rc)
+		if !ok {
+			return
+		}
+		if sv == nil {
+			sv = a.State.EnsureSessionView(sess.ID)
+		}
+		a.ensurePaneComposerDraftRestored(blk, pv, "")
+		if sess.IsHiddenChild() {
+			a.Host.Companion().RenderCompanionTabStrip(c, companionui.CompanionTabStripArgs{
+				Theme: t, Palette: p, Tones: kit.AgentTones(tones), Tx: tx, BlockID: blk.ID, Session: sess,
+			})
+		}
+		if sess.ID != "" && !sv.Hydration.Hydrated && !sv.Hydration.AttachInFlight && a.gwMgr.IsInlineTestGateway() {
+			ownerSID, _ := kit.SplitServerEntityID(sess.ID)
+			if hyd, _, err := a.chatPort().AttachSession(context.Background(), ownerSID, agentchat.AttachRequest{
+				SessionID: sess.ID,
+				Hydrate:   true,
+			}); err == nil {
+				a.ApplyAgentHydrateResult(hyd)
+			}
+		}
+		proj, _ := a.AgentFindProject(sess.ProjectID)
+		hasMobileOutbox := len(a.Host.Outbox().EntriesForSession(sess.ID)) > 0
+		if !sess.IsHiddenChild() && strings.TrimSpace(sess.ActiveNativeThreadID()) == "" && len(sv.Items) == 0 && len(sv.Sched.QueuedTurns) == 0 && !hasMobileOutbox && sess.MessageCount == 0 && sv.TurnError == "" && sv.Hydration.RetryNotice == "" && !sv.Truncated && sess.Status != "running" && a.Host.WorktreeUI().SetupSnapshot(sess.ID) == nil {
+			pv.ScrollAnchor.LastSessionID = sess.ID
+			pv.ScrollAnchor.LastContentSeq = sv.ContentSeq
+			a.renderAgentNewSessionPane(c, agentNewSessionPaneArgs{T: t, P: p, Tones: tones, M: m, Tx: tx, Blk: blk, Pv: pv, Proj: proj, Sess: sess, hasSession: true, PaneW: paneW})
+			return
+		}
+
+		colMaxW := a.Host.AgentChatColumnMaxWidth(paneW)
+		a.resetTurnHeightCacheIfMetricsChanged(c, pv, colMaxW)
+		sidePad := float32(16)
+		lane := a.Host.ResolveTDChatLane(c, blk, paneW, sidePad, colMaxW)
+		rc.Sv = sv
+		rc.Sess = sess
+		rc.Proj = proj
+		rc.lane = lane
+		rc.ColMaxW = colMaxW
+		rc.sidePad = sidePad
+		rc.flags = chatPaneRenderFlags{hasMobileOutbox: hasMobileOutbox}
+		a.syncChatPaneScrollLock(c, rc)
+		a.renderChatPaneTopStrips(c, rc)
+		a.renderChatPaneTimelineViewport(c, rc)
+
+		a.RenderAgentComposer(c, AgentComposerPaneArgs{T: t, P: p, Tones: tones, Tx: tx, Blk: blk, Pv: pv, Sess: sess, PaneW: paneW})
+		if pv != nil && !a.Host.Viewport().DockedComposer {
+			orbH := pv.ComposerH
+			if orbH <= 0 {
+				orbH = 112
+			}
+			a.Host.Translation().RenderSideOrb(c, translationui.SideOrbOpts{
+				T: t, P: p, Secondary: tones.Secondary, Tertiary: tones.Tertiary, CardBorder: tones.CardBorder,
+				Tx: tx, BlockID: blk.ID, SessionID: blk.SessionID, EffEngine: a.effectivePaneEngine(blk, pv),
+				Pane: &pv.TransUI, BottomOffset: max(float32(158), orbH+14),
+			})
+		}
+	})
+}
+
+func (a *Controller) resetTurnHeightCacheIfMetricsChanged(c *ui.Context, pv *PaneView, colMaxW float32) {
+	fontSz, lineHt, touchMode := a.Host.ContentFontSize(), a.Host.ProseLineHeight(), kit.UsesTouchControls(c)
+	if !a.Host.IsDesktopPlatform() {
+		touchMode = true
+	}
+	if math.Abs(float64(colMaxW-pv.MdLayout.turnHeightsW)) > 0.5 ||
+		pv.MdLayout.turnHeightsFontSize != fontSz ||
+		pv.MdLayout.turnHeightsLineHeight != lineHt ||
+		pv.MdLayout.turnHeightsTouch != touchMode {
+		clear(pv.MdLayout.TurnHeights)
+		clear(pv.MdLayout.turnHeightSegCounts)
+		pv.MdLayout.turnHeightsW = colMaxW
+		pv.MdLayout.turnHeightsFontSize = fontSz
+		pv.MdLayout.turnHeightsLineHeight = lineHt
+		pv.MdLayout.turnHeightsTouch = touchMode
+	}
+}
+
+func AgentDisplayTurnPreviewLabel(turn []AgentTurnSegment) string {
+	for _, seg := range turn {
+		if seg.UserItem != nil && !IsInternalSchedulerHandoffPrompt(seg.UserItem.Text) {
+			line := FirstSingleLine(seg.UserItem.Text)
+			if fb, ok := kit.ParseExtensionEventMessage(seg.UserItem.Text); ok {
+				line = FirstSingleLine(fb.Summary)
+				if line == "" {
+					p := strings.TrimSpace(fb.Plugin)
+					if p == "" || agentproto.IsArtideckPluginID(p) {
+						line = "Artideck"
+					} else {
+						line = p
+					}
+				}
+			}
+			if line == "" {
+				continue
+			}
+			runes := []rune(line)
+			if len(runes) > 42 {
+				return string(runes[:42]) + "…"
+			}
+			return line
+		}
+	}
+	return ""
+}

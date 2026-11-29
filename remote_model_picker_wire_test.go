@@ -524,11 +524,11 @@ func TestRealTwoServerRemoteModelPickerAndFavoritesIsolation(t *testing.T) {
 	// Wait for local catalogs before switching so local Favorites are populated too.
 	waitLocalDeadline := time.Now().Add(4 * time.Second)
 	for time.Now().Before(waitLocalDeadline) {
-		cxSt, cxOK := a.codexStatusForServer(localServerID)
+		cxSt, cxOK := a.chatCtrl().CodexStatusForServer(localServerID)
 		clSt, clOK := a.settingsCtrl().ClaudeStatusForServer(localServerID)
-		agySt, agyOK := a.antigravityStatusForServer(localServerID)
+		agySt, agyOK := a.chatCtrl().AntigravityStatusForServer(localServerID)
 		if cxOK && clOK && agyOK && len(cxSt.Models) > 0 && clSt.Probed && agySt.Installed &&
-			!a.codexLoadingForServer(localServerID) && !a.settingsCtrl().ClaudeLoadingForServer(localServerID) && !a.antigravityLoadingForServer(localServerID) {
+			!a.chatCtrl().CodexLoadingForServer(localServerID) && !a.settingsCtrl().ClaudeLoadingForServer(localServerID) && !a.chatCtrl().AntigravityLoadingForServer(localServerID) {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -538,19 +538,19 @@ func TestRealTwoServerRemoteModelPickerAndFavoritesIsolation(t *testing.T) {
 	remoteProjID := qualifyServerEntityID(magicNodeID, addedMagic.Project.ID)
 	wl := a.wsCtrl().EnsureLayout()
 	blk := wl.Blocks[wl.ActiveWindow().FocusedBlockID]
-	a.agentSelectProjectForPane(blk.ID, remoteProjID)
+	a.chatCtrl().AgentSelectProjectForPane(blk.ID, remoteProjID)
 
 	// Wait until remote RPCs (provider.status, provider.refresh, provider.binary.list, config.node.get) finish cleanly.
 	waitRemoteDeadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(waitRemoteDeadline) {
-		cxSt, cxOK := a.codexStatusForServer(magicNodeID)
+		cxSt, cxOK := a.chatCtrl().CodexStatusForServer(magicNodeID)
 		clSt, clOK := a.settingsCtrl().ClaudeStatusForServer(magicNodeID)
-		_, agyOK := a.antigravityStatusForServer(magicNodeID)
+		_, agyOK := a.chatCtrl().AntigravityStatusForServer(magicNodeID)
 		a.gwMgr().EnsureExtCLIMaps()
-		extDone := a.agent.binExtB.ExtBinariesServerLoaded[magicNodeID] && !a.agent.binExtB.ExtBinariesServerLoading[magicNodeID]
+		extDone := a.chatCtrl().State.BinExtB.ExtBinariesServerLoaded[magicNodeID] && !a.chatCtrl().State.BinExtB.ExtBinariesServerLoading[magicNodeID]
 		_, ncOK := a.gwMgr().NodeConfigFor(magicNodeID)
 		if cxOK && clOK && agyOK && len(cxSt.Models) == 2 && clSt.Probed && extDone && ncOK &&
-			!a.codexLoadingForServer(magicNodeID) && !a.settingsCtrl().ClaudeLoadingForServer(magicNodeID) && !a.antigravityLoadingForServer(magicNodeID) {
+			!a.chatCtrl().CodexLoadingForServer(magicNodeID) && !a.settingsCtrl().ClaudeLoadingForServer(magicNodeID) && !a.chatCtrl().AntigravityLoadingForServer(magicNodeID) {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -667,10 +667,10 @@ func TestRealTwoServerRemoteModelPickerAndFavoritesIsolation(t *testing.T) {
 	}
 
 	// F. Switch project back to LocalApp -> sees Antigravity + strictly local favorites (zero build-pc leakage).
-	pv := a.agent.ensurePaneView(blk.ID)
-	pv.pickerUI.modelPickerOpen = false
-	pv.pickerUI.modelListOpen = false
-	a.agentSelectProjectForPane(blk.ID, addedLocal.Project.ID)
+	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
+	pv.PickerUI.ModelPickerOpen = false
+	pv.PickerUI.ModelListOpen = false
+	a.chatCtrl().AgentSelectProjectForPane(blk.ID, addedLocal.Project.ID)
 	openWireModelPickerSplit(t, tt, a)
 	if !tt.HasText(a.msg().ComposerEngineAntigravity()) {
 		t.Fatalf("expected Antigravity visible when switched back to LocalApp, texts=%v", tt.Texts())

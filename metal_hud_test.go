@@ -167,7 +167,7 @@ func TestMetalHUDLabsSwitchAppliesLiveWithoutRestart(t *testing.T) {
 
 	gw := newFakeGateway("host:metal-hud")
 	a := newApp()
-	a.agent.stateDir = t.TempDir()
+	a.chatCtrl().State.StateDir = t.TempDir()
 	a.setTestGateway(gw)
 	a.persistSettings = true
 	a.prefs.Interface.Language = "en"
@@ -332,12 +332,12 @@ func TestMetalHUDClearsRightPanelSideChatActions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	parent, snap, err := h.svc.CreateSession(proj.ID, "主会话", "gpt-5.4", "medium")
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	side, snap, err := h.svc.CreateSideChat(agentproto.CreateSideChatOptions{ParentSessionID: parent.ID, Title: "侧聊"})
 	if err != nil {
 		t.Fatal(err)
@@ -347,7 +347,7 @@ func TestMetalHUDClearsRightPanelSideChatActions(t *testing.T) {
 			snap.Sessions[i].EnsureSideChatState().CompletedTurnID = "done-1"
 		}
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	wl := a.wsCtrl().EnsureLayout()
 	parentBlock := wl.Blocks[wl.ActiveWindow().FocusedBlockID]
@@ -382,7 +382,7 @@ func TestMetalHUDClearsRightPanelSideChatActions(t *testing.T) {
 
 func TestMetalHUDSlotSwitchNeverEnablesSystemHUD(t *testing.T) {
 	a := newApp()
-	a.agent.stateDir = t.TempDir()
+	a.chatCtrl().State.StateDir = t.TempDir()
 	a.prefs.Developer.MetalHUD = true
 
 	var plan *creationui.SwitchPlan

@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"kong/internal/agentproto"
 	companionui "kong/internal/ui/chat/companion"
 	"os"
@@ -16,13 +17,13 @@ func TestAgentTimelineStatusGutter(t *testing.T) {
 	a := newApp()
 	a.motion = int(kit.MotionOff)
 	tx := locales.In("zh-Hans")
-	sv := &agentSessionView{}
+	sv := &chat.SessionView{}
 	exitCode := int32(1)
-	ok := &agentRenderItem{ID: "ok", Kind: "command", Command: "echo ok", Status: "completed", Completed: true}
-	failed := &agentRenderItem{ID: "failed", Kind: "command", Command: "echo failed", Status: "failed", Completed: true, ExitCode: &exitCode}
-	background := &agentRenderItem{ID: "bg", Kind: "command", Command: "echo background", Status: "running", Background: true}
-	liveTool := &agentRenderItem{ID: "live-cmd", Kind: "command", Command: "echo live", Status: "running", Completed: false}
-	workers := []*agentRenderItem{
+	ok := &chat.AgentRenderItem{ID: "ok", Kind: "command", Command: "echo ok", Status: "completed", Completed: true}
+	failed := &chat.AgentRenderItem{ID: "failed", Kind: "command", Command: "echo failed", Status: "failed", Completed: true, ExitCode: &exitCode}
+	background := &chat.AgentRenderItem{ID: "bg", Kind: "command", Command: "echo background", Status: "running", Background: true}
+	liveTool := &chat.AgentRenderItem{ID: "live-cmd", Kind: "command", Command: "echo live", Status: "running", Completed: false}
+	workers := []*chat.AgentRenderItem{
 		{ID: "done", Kind: "subagent", Subagents: []agentproto.SubagentStateMeta{{Title: "已完成的子代理", Status: agentproto.SubagentStatusCompleted}}},
 		{ID: "error", Kind: "subagent", Subagents: []agentproto.SubagentStateMeta{{Title: "失败的子代理", Status: agentproto.SubagentStatusFailed}}},
 		{ID: "live", Kind: "subagent", Subagents: []agentproto.SubagentStateMeta{{Title: "运行中的子代理", Status: agentproto.SubagentStatusRunning}}},
@@ -33,13 +34,13 @@ func TestAgentTimelineStatusGutter(t *testing.T) {
 		p := a.previewPalette(theme.Dark)
 		tones := a.agentChatTones(theme, p)
 		ui.Column(c).Fill().Background(p.Canvas).Padding(12, 16, 12, textX).Children(func() {
-			for _, item := range []*agentRenderItem{ok, failed, background, liveTool} {
-				a.renderAgentTraceToolStep(c, agentTraceToolStepArgs{t: theme, p: p, tones: tones, tx: tx, sv: sv, item: item})
+			for _, item := range []*chat.AgentRenderItem{ok, failed, background, liveTool} {
+				a.chatCtrl().RenderAgentTraceToolStep(c, chat.AgentTraceToolStepArgs{T: theme, P: p, Tones: tones, Tx: tx, Sv: sv, Item: item})
 			}
-			a.renderAgentTimelineGroup(c, agentTimelineTraceCtx{t: theme, p: p, tones: tones, tx: tx, sv: sv, traceKey: "test"}, agentTimelineGroup{
-				Kind: agentTimelineTools, Key: "tools", Items: []*agentRenderItem{ok, failed},
+			a.chatCtrl().RenderAgentTimelineGroup(c, chat.AgentTimelineTraceCtx{T: theme, P: p, Tones: tones, Tx: tx, Sv: sv, TraceKey: "test"}, chat.AgentTimelineGroup{
+				Kind: chat.AgentTimelineTools, Key: "tools", Items: []*chat.AgentRenderItem{ok, failed},
 			}, false, false, 0)
-			a.companion().RenderSubagentGroup(c, companionui.SubagentGroupArgs{Theme: theme, Palette: p, Tones: kit.AgentTones(tones), Tx: tx, SessionView: sv, TraceKey: "test", GroupKey: "workers", Items: toCompanionRenderItems(workers), ForceOpen: true})
+			a.companion().RenderSubagentGroup(c, companionui.SubagentGroupArgs{Theme: theme, Palette: p, Tones: kit.AgentTones(tones), Tx: tx, SessionView: sv, TraceKey: "test", GroupKey: "workers", Items: chat.ToCompanionRenderItems(workers), ForceOpen: true})
 		})
 	}, 520, 300)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
@@ -54,11 +55,11 @@ func TestAgentTimelineStatusGutter(t *testing.T) {
 		startX        int
 		wantIndicator bool
 	}{
-		{agentToolStepLabel(tx, "", ok), textX, false},
-		{agentToolStepLabel(tx, "", failed), textX, true},
-		{agentToolStepLabel(tx, "", background), textX, true},
-		{agentToolStepLabel(tx, "", liveTool), textX, false},
-		{agentToolGroupSummary(tx, "", []*agentRenderItem{ok, failed}), textX, true},
+		{chat.AgentToolStepLabel(tx, "", ok), textX, false},
+		{chat.AgentToolStepLabel(tx, "", failed), textX, true},
+		{chat.AgentToolStepLabel(tx, "", background), textX, true},
+		{chat.AgentToolStepLabel(tx, "", liveTool), textX, false},
+		{chat.AgentToolGroupSummary(tx, "", []*chat.AgentRenderItem{ok, failed}), textX, true},
 		{tx.AgentSubagentsCount("3"), textX, false},
 		{"已完成的子代理", textX + 16, false},
 		{"失败的子代理", textX + 16, true},
@@ -94,7 +95,7 @@ func TestAgentTimelineStatusGutter(t *testing.T) {
 
 	// Active subagent group's inline loader and label text must align horizontally
 	// with an active tool step row (both start their loader at textX and text at the same X).
-	liveToolBounds, okTool := tt.Find(agentToolStepLabel(tx, "", liveTool))
+	liveToolBounds, okTool := tt.Find(chat.AgentToolStepLabel(tx, "", liveTool))
 	subGrpBounds, okSubGrp := tt.Find(tx.AgentSubagentsCount("3"))
 	if !okTool || !okSubGrp {
 		t.Fatalf("missing active alignment bounds: okTool=%v okSubGrp=%v", okTool, okSubGrp)

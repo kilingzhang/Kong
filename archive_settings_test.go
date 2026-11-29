@@ -40,10 +40,10 @@ func setupArchiveSettingsTestApp(t *testing.T) (*app, *agentsvc.Service, agentpr
 	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
-	a.agent.providerStat.DaemonLoaded = true
-	a.applyAgentIndex(h.svc.Index())
-	a.agentArchiveSession(sessionA.ID)
-	a.agentArchiveSession(sessionB.ID)
+	a.chatCtrl().State.ProviderStat.DaemonLoaded = true
+	a.chatCtrl().ApplyAgentIndex(h.svc.Index())
+	a.chatCtrl().AgentArchiveSession(sessionA.ID)
+	a.chatCtrl().AgentArchiveSession(sessionB.ID)
 	return a, h.svc, projA, projB, sessionA, sessionB
 }
 
@@ -61,7 +61,7 @@ func TestArchiveSettingsMovesThreadsOutOfSidebarAndSupportsSearchAndBatch(t *tes
 	a, _, projA, _, sessionA, sessionB := setupArchiveSettingsTestApp(t)
 	tx := a.msg()
 	archivedAt := time.Now().Add(-30 * time.Minute).UnixMilli()
-	a.agent.index.ArchivedSessions = append(a.agent.index.ArchivedSessions, agentproto.Session{
+	a.chatCtrl().State.Index.ArchivedSessions = append(a.chatCtrl().State.Index.ArchivedSessions, agentproto.Session{
 		ID:        "archived-side-chat",
 		ProjectID: projA.ID,
 		Title:     "Hidden side chat",
@@ -113,15 +113,15 @@ func TestArchiveSettingsMovesThreadsOutOfSidebarAndSupportsSearchAndBatch(t *tes
 		t.Fatalf("select all selected %d threads, want 2", len(a.settings.ArchiveFilter.Selected))
 	}
 	clickAccessLabel(t, settings, ui.RoleButton, tx.ArchiveRestoreSelected(2))
-	if _, ok := a.agentFindSession(sessionA.ID); !ok {
+	if _, ok := a.chatCtrl().AgentFindSession(sessionA.ID); !ok {
 		t.Fatal("batch restore did not restore the first archived thread")
 	}
-	if _, ok := a.agentFindSession(sessionB.ID); !ok {
+	if _, ok := a.chatCtrl().AgentFindSession(sessionB.ID); !ok {
 		t.Fatal("batch restore did not restore the second archived thread")
 	}
 
-	a.agentArchiveSession(sessionA.ID)
-	a.agentArchiveSession(sessionB.ID)
+	a.chatCtrl().AgentArchiveSession(sessionA.ID)
+	a.chatCtrl().AgentArchiveSession(sessionB.ID)
 	settings.Frame()
 	clickAccessLabel(t, settings, ui.RoleCheckBox, tx.ArchiveSelectAll())
 	clickAccessLabel(t, settings, ui.RoleButton, tx.ArchiveDeleteSelected(2))
@@ -129,10 +129,10 @@ func TestArchiveSettingsMovesThreadsOutOfSidebarAndSupportsSearchAndBatch(t *tes
 		t.Fatal("batch delete did not ask for confirmation")
 	}
 	clickAccessLabel(t, settings, ui.RoleButton, tx.ArchiveDeleteConfirmAction())
-	if _, ok := a.agentFindSessionAny(sessionA.ID); ok {
+	if _, ok := a.chatCtrl().AgentFindSessionAny(sessionA.ID); ok {
 		t.Fatal("batch delete kept the first archived thread")
 	}
-	if _, ok := a.agentFindSessionAny(sessionB.ID); ok {
+	if _, ok := a.chatCtrl().AgentFindSessionAny(sessionB.ID); ok {
 		t.Fatal("batch delete kept the second archived thread")
 	}
 	if a.settings.ArchiveFilter.DeleteOpen {
@@ -148,7 +148,7 @@ func TestArchiveSettingsOpenRestoresAndBindsThread(t *testing.T) {
 	a.settings.NavigateSubpage("archive")
 	settings.Frame()
 	clickAccessLabel(t, settings, ui.RoleButton, tx.ArchiveOpenThread("Release checklist"))
-	if _, ok := a.agentFindSession(sessionA.ID); !ok {
+	if _, ok := a.chatCtrl().AgentFindSession(sessionA.ID); !ok {
 		t.Fatal("Open did not restore the archived thread")
 	}
 	wl := a.wsCtrl().EnsureLayout()
@@ -213,7 +213,7 @@ func TestArchiveSettingsAutoArchiveSettledSelectorAndSweep(t *testing.T) {
 	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(svc)
-	a.agent.providerStat.DaemonLoaded = true
+	a.chatCtrl().State.ProviderStat.DaemonLoaded = true
 
 	if a.prefs.Archive.AutoArchiveSettledAfter != agentproto.AutoArchiveSettled30d {
 		t.Fatalf("expected client to pull service policy 30d, got %q", a.prefs.Archive.AutoArchiveSettledAfter)
@@ -239,7 +239,7 @@ func TestArchiveSettingsAutoArchiveSettledSelectorAndSweep(t *testing.T) {
 	if svc.ArchivePolicy().SettledAfter != agentproto.AutoArchiveSettled3d {
 		t.Fatalf("service policy after selecting 3d = %q, want 3d", svc.ArchivePolicy().SettledAfter)
 	}
-	if _, ok := a.agentFindSession(sess.ID); ok {
+	if _, ok := a.chatCtrl().AgentFindSession(sess.ID); ok {
 		t.Fatal("expected 5d-old settled session to move out of active sessions after switching to 3d")
 	}
 	a.settings.NavigateSubpage("archive")

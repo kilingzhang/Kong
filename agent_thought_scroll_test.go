@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"fmt"
 	"kong/internal/agentproto"
 	"os"
@@ -27,37 +28,37 @@ func TestAgentThoughtBodyFollowsStreamingBottom(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	tt := newTester(t, a)
 	tt.SetSize(1100, 780)
 	tt.SetDark(true)
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 
 	lines := make([]string, 60)
 	for i := range lines {
 		lines[i] = fmt.Sprintf("Thought line %02d with enough words to wrap and overflow the 200pt body.", i)
 	}
-	item := &agentRenderItem{
+	item := &chat.AgentRenderItem{
 		ID: "th1", TurnID: "t1", Kind: "thought", Completed: false, Status: "running",
 		SentAtMs:    tt.Now().Add(-time.Second).UnixMilli(),
 		ThoughtText: strings.Join(lines, "\n\n"),
 	}
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
-	sv.Items = []*agentRenderItem{item}
+	sv.Items = []*chat.AgentRenderItem{item}
 	sv.ContentSeq++
 	tt.Frame()
 
 	// By default, running thoughts stay a compact single-line header row rather
 	// than auto-opening a 200pt drawer.
-	var gs *agentTimelineGroupState
-	for k, v := range sv.timelineGroups {
+	var gs *chat.AgentTimelineGroupState
+	for k, v := range sv.TimelineGroups {
 		if strings.Contains(k, ":think:") {
 			gs = v
 		}
 	}
-	if gs != nil && gs.scroll != nil {
-		t.Fatalf("expected live thought body collapsed by default until clicked, got scroll=%+v", gs.scroll)
+	if gs != nil && gs.Scroll != nil {
+		t.Fatalf("expected live thought body collapsed by default until clicked, got scroll=%+v", gs.Scroll)
 	}
 	if !tt.HasText("Thinking for 1s") {
 		t.Fatalf("expected compact live thought header while collapsed, texts=%v", tt.Texts())
@@ -73,20 +74,20 @@ func TestAgentThoughtBodyFollowsStreamingBottom(t *testing.T) {
 	tt.Frame()
 
 	gs = nil
-	for k, v := range sv.timelineGroups {
+	for k, v := range sv.TimelineGroups {
 		if strings.Contains(k, ":think:") {
 			gs = v
 		}
 	}
-	if gs == nil || gs.scroll == nil {
-		t.Fatalf("expected a thought scroll state after clicking to expand, groups=%v", sv.timelineGroups)
+	if gs == nil || gs.Scroll == nil {
+		t.Fatalf("expected a thought scroll state after clicking to expand, groups=%v", sv.TimelineGroups)
 	}
-	if gs.scroll.MaxY <= 0 {
-		t.Fatalf("expected the thought body to overflow, maxY=%.1f", gs.scroll.MaxY)
+	if gs.Scroll.MaxY <= 0 {
+		t.Fatalf("expected the thought body to overflow, maxY=%.1f", gs.Scroll.MaxY)
 	}
-	if !gs.pinnedBottom || gs.scroll.MaxY-gs.scroll.Y > 1 {
+	if !gs.PinnedBottom || gs.Scroll.MaxY-gs.Scroll.Y > 1 {
 		t.Fatalf("expected the live thought body pinned to the bottom, pinned=%v y=%.1f max=%.1f",
-			gs.pinnedBottom, gs.scroll.Y, gs.scroll.MaxY)
+			gs.PinnedBottom, gs.Scroll.Y, gs.Scroll.MaxY)
 	}
 
 	info, ok := findAccessContaining(tt, "Thought line 59")
@@ -98,19 +99,19 @@ func TestAgentThoughtBodyFollowsStreamingBottom(t *testing.T) {
 	tt.Wheel(x, y, 0, -120)
 	tt.Advance(400 * time.Millisecond)
 	tt.Frame()
-	if gs.pinnedBottom {
+	if gs.PinnedBottom {
 		t.Fatal("wheel up should unpin the thought body")
 	}
-	if gs.scroll.Y >= gs.scroll.MaxY {
+	if gs.Scroll.Y >= gs.Scroll.MaxY {
 		t.Fatal("wheel up should move the thought body away from the bottom")
 	}
 
-	tt.Wheel(x, y, 0, gs.scroll.MaxY+400)
+	tt.Wheel(x, y, 0, gs.Scroll.MaxY+400)
 	tt.Advance(400 * time.Millisecond)
 	tt.Frame()
-	if !gs.pinnedBottom || gs.scroll.MaxY-gs.scroll.Y > 1 {
+	if !gs.PinnedBottom || gs.Scroll.MaxY-gs.Scroll.Y > 1 {
 		t.Fatalf("wheel back to bottom should re-pin, pinned=%v y=%.1f max=%.1f",
-			gs.pinnedBottom, gs.scroll.Y, gs.scroll.MaxY)
+			gs.PinnedBottom, gs.Scroll.Y, gs.Scroll.MaxY)
 	}
 
 	item.ThoughtText += "\n\nNewest thought line that arrived after the wheel settled."
@@ -118,9 +119,9 @@ func TestAgentThoughtBodyFollowsStreamingBottom(t *testing.T) {
 	tt.Frame()
 	tt.Advance(160 * time.Millisecond)
 	tt.Frame()
-	if !gs.pinnedBottom || gs.scroll.MaxY-gs.scroll.Y > 1 {
+	if !gs.PinnedBottom || gs.Scroll.MaxY-gs.Scroll.Y > 1 {
 		t.Fatalf("new thought text should stay pinned, pinned=%v y=%.1f max=%.1f",
-			gs.pinnedBottom, gs.scroll.Y, gs.scroll.MaxY)
+			gs.PinnedBottom, gs.Scroll.Y, gs.Scroll.MaxY)
 	}
 	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
 		writeRender(t, dir, "ag-thought-follow.png", tt)
@@ -141,15 +142,15 @@ func TestAgentStreamingStabilityNoAccordionYoYoOrScrollUnpin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	tt := newTester(t, a)
 	tt.SetSize(960, 560)
 	tt.SetDark(true)
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-	pv := a.agent.ensurePaneView(blkID)
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
 
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
 	sv.Status = "running"
 	sv.ActiveTurnID = "t-live"
@@ -158,33 +159,33 @@ func TestAgentStreamingStabilityNoAccordionYoYoOrScrollUnpin(t *testing.T) {
 	for i := 0; i < 6; i++ {
 		tid := fmt.Sprintf("t-prev-%d", i)
 		sv.Items = append(sv.Items,
-			&agentRenderItem{ID: fmt.Sprintf("u-%d", i), TurnID: tid, Kind: "user", Completed: true, Status: "completed", Text: fmt.Sprintf("Previous question %d about architecture.", i)},
-			&agentRenderItem{ID: fmt.Sprintf("a-%d", i), TurnID: tid, Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", Text: "Detailed multi-sentence answer explaining how layout and scroll clamping cooperate cleanly across frames without visual jitter."},
+			&chat.AgentRenderItem{ID: fmt.Sprintf("u-%d", i), TurnID: tid, Kind: "user", Completed: true, Status: "completed", Text: fmt.Sprintf("Previous question %d about architecture.", i)},
+			&chat.AgentRenderItem{ID: fmt.Sprintf("a-%d", i), TurnID: tid, Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", Text: "Detailed multi-sentence answer explaining how layout and scroll clamping cooperate cleanly across frames without visual jitter."},
 		)
 	}
 	sv.Items = append(sv.Items,
-		&agentRenderItem{ID: "u-live", TurnID: "t-live", Kind: "user", Completed: true, Status: "completed", Text: "Audit codex_ui.go and fix the streaming jump."},
+		&chat.AgentRenderItem{ID: "u-live", TurnID: "t-live", Kind: "user", Completed: true, Status: "completed", Text: "Audit codex_ui.go and fix the streaming jump."},
 	)
 	sv.ContentSeq++
 	tt.Frame()
 
 	assertPinnedAndClamped := func(stage string) {
 		t.Helper()
-		if !pv.creating.pinnedBottom {
-			t.Fatalf("%s: expected pinnedBottom=true, got false (Y=%.1f MaxY=%.1f hold=%d)", stage, pv.scroll.Y, pv.scroll.MaxY, pv.scrollAnchor.holdScrollFrames)
+		if !pv.Creating.PinnedBottom {
+			t.Fatalf("%s: expected pinnedBottom=true, got false (Y=%.1f MaxY=%.1f hold=%d)", stage, pv.Scroll.Y, pv.Scroll.MaxY, pv.ScrollAnchor.HoldScrollFrames)
 		}
-		if pv.scroll.MaxY <= 0 {
-			t.Fatalf("%s: expected overflowing timeline MaxY > 0, got %.1f", stage, pv.scroll.MaxY)
+		if pv.Scroll.MaxY <= 0 {
+			t.Fatalf("%s: expected overflowing timeline MaxY > 0, got %.1f", stage, pv.Scroll.MaxY)
 		}
-		if pv.scroll.Y > pv.scroll.MaxY+1 || pv.scroll.MaxY-pv.scroll.Y > 1 {
-			t.Fatalf("%s: expected scroll Y clamped at MaxY, got Y=%.1f MaxY=%.1f", stage, pv.scroll.Y, pv.scroll.MaxY)
+		if pv.Scroll.Y > pv.Scroll.MaxY+1 || pv.Scroll.MaxY-pv.Scroll.Y > 1 {
+			t.Fatalf("%s: expected scroll Y clamped at MaxY, got Y=%.1f MaxY=%.1f", stage, pv.Scroll.Y, pv.Scroll.MaxY)
 		}
 	}
 	assertPinnedAndClamped("seeded")
 
 	// 1. Long running thought arrives: stays 1-row collapsed, no 200pt drawer spike.
-	maxYBeforeThought := pv.scroll.MaxY
-	th := &agentRenderItem{
+	maxYBeforeThought := pv.Scroll.MaxY
+	th := &chat.AgentRenderItem{
 		ID: "th-live", TurnID: "t-live", Kind: "thought", Completed: false, Status: "running",
 		SentAtMs:    tt.Now().Add(-2 * time.Second).UnixMilli(),
 		ThoughtText: strings.Repeat("Analyzing layout bounds and scroll pinning invariants across frames.\n\n", 15),
@@ -193,7 +194,7 @@ func TestAgentStreamingStabilityNoAccordionYoYoOrScrollUnpin(t *testing.T) {
 	sv.ContentSeq++
 	tt.Frame()
 	assertPinnedAndClamped("thought-running")
-	if delta := pv.scroll.MaxY - maxYBeforeThought; delta > 60 {
+	if delta := pv.Scroll.MaxY - maxYBeforeThought; delta > 60 {
 		t.Fatalf("expected collapsed live thought row (<60pt growth), got +%.1fpt", delta)
 	}
 
@@ -202,7 +203,7 @@ func TestAgentStreamingStabilityNoAccordionYoYoOrScrollUnpin(t *testing.T) {
 	th.Status = "completed"
 	th.DurationMs = 2000
 	for i := 1; i <= 3; i++ {
-		sv.Items = append(sv.Items, &agentRenderItem{
+		sv.Items = append(sv.Items, &chat.AgentRenderItem{
 			ID: fmt.Sprintf("cmd-%d", i), TurnID: "t-live", Kind: "command",
 			Command:   fmt.Sprintf("/bin/zsh -lc 'cat file%d.go'", i),
 			Completed: i < 3, Status: map[bool]string{true: "completed", false: "running"}[i < 3],
@@ -219,7 +220,7 @@ func TestAgentStreamingStabilityNoAccordionYoYoOrScrollUnpin(t *testing.T) {
 	sv.Items[len(sv.Items)-1].Status = "completed"
 
 	// 3. Final answer streams across multiple line-wrapping chunks + intermediate word-reveal frames.
-	ans := &agentRenderItem{
+	ans := &chat.AgentRenderItem{
 		ID: "a-live", TurnID: "t-live", Kind: "assistant", Phase: "final_answer",
 		Completed: false, Status: "running",
 	}
@@ -244,7 +245,7 @@ func TestAgentStreamingStabilityNoAccordionYoYoOrScrollUnpin(t *testing.T) {
 	// 4. Stream completes and reveals footer: constant 22pt footer slot causes 0pt jump!
 	tt.Advance(600 * time.Millisecond)
 	tt.Frame()
-	maxYBeforeComplete := pv.scroll.MaxY
+	maxYBeforeComplete := pv.Scroll.MaxY
 	ans.Completed = true
 	ans.Status = "completed"
 	sv.Status = "idle"
@@ -254,7 +255,7 @@ func TestAgentStreamingStabilityNoAccordionYoYoOrScrollUnpin(t *testing.T) {
 	tt.Advance(400 * time.Millisecond)
 	tt.Frame()
 	assertPinnedAndClamped("completed")
-	if diff := pv.scroll.MaxY - maxYBeforeComplete; diff < -1 || diff > 1 {
+	if diff := pv.Scroll.MaxY - maxYBeforeComplete; diff < -1 || diff > 1 {
 		t.Fatalf("expected 0pt footer pop-in jump on stream completion, got MaxY delta %.2fpt", diff)
 	}
 }
@@ -273,20 +274,20 @@ func TestAgentInterleavedThoughtToolWorkBlockAggregation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
 	tt.SetSize(980, 860)
 	tt.SetDark(false)
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 
 	clientPath := filepath.Join(h.repoDir, "codesandbox/web/src/api/client.ts")
 	exitOne := int32(1)
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
 	sv.Status = "running"
 	sv.ActiveTurnID = "t-audit"
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u-audit", TurnID: "t-audit", Kind: "user", Completed: true, Status: "completed", Text: "继续深度看看全部页面"},
 		{ID: "th-0", TurnID: "t-audit", Kind: "thought", Completed: true, Status: "completed", DurationMs: 3000, ThoughtText: "规划路由列表与数据入口巡检顺序。"},
 		{ID: "cm-1", TurnID: "t-audit", Kind: "assistant", Phase: "commentary", Completed: true, Status: "completed", Text: "开始全页面深度巡检。先枚举全部路由和当前可用的数据入口，再逐页看真实渲染，边看边修。"},
@@ -357,15 +358,15 @@ func TestAgentInterleavedThoughtToolWorkBlockAggregation(t *testing.T) {
 	}
 
 	// Verify group structure: 7 clean timeline groups instead of 24+ alternating rows.
-	groups := buildAgentTimelineGroups(sv.Items[1:])
-	wantKinds := []agentTimelineGroupKind{
-		agentTimelineThinking,
-		agentTimelineText,
-		agentTimelineTools,
-		agentTimelineText,
-		agentTimelineTools,
-		agentTimelineText,
-		agentTimelineTools,
+	groups := chat.BuildAgentTimelineGroups(sv.Items[1:])
+	wantKinds := []chat.AgentTimelineGroupKind{
+		chat.AgentTimelineThinking,
+		chat.AgentTimelineText,
+		chat.AgentTimelineTools,
+		chat.AgentTimelineText,
+		chat.AgentTimelineTools,
+		chat.AgentTimelineText,
+		chat.AgentTimelineTools,
 	}
 	if len(groups) != len(wantKinds) {
 		t.Fatalf("buildCodexTimelineGroups len = %d, want %d", len(groups), len(wantKinds))
@@ -377,7 +378,7 @@ func TestAgentInterleavedThoughtToolWorkBlockAggregation(t *testing.T) {
 	}
 
 	// Verify duplicate reads of client.ts count as 1 explored file, ignoring thoughts.
-	r1, c1, e1 := agentToolGroupCounts(groups[2].Items)
+	r1, c1, e1 := chat.AgentToolGroupCounts(groups[2].Items)
 	if r1 != 1 || c1 != 3 || e1 != 0 {
 		t.Fatalf("Phase 1 counts = (reads=%d, cmds=%d, edits=%d), want (1, 3, 0)", r1, c1, e1)
 	}
@@ -419,7 +420,7 @@ func TestAgentInterleavedThoughtToolWorkBlockAggregation(t *testing.T) {
 	// When cmd-live-2 finishes and a new micro-thought starts, the SAME live row morphs to thinking without adding a new group.
 	sv.Items[len(sv.Items)-1].Completed = true
 	sv.Items[len(sv.Items)-1].Status = "completed"
-	sv.Items = append(sv.Items, &agentRenderItem{
+	sv.Items = append(sv.Items, &chat.AgentRenderItem{
 		ID: "th-10", TurnID: "t-audit", Kind: "thought", Completed: false, Status: "running",
 		SentAtMs:       tt.Now().Add(-2 * time.Second).UnixMilli(),
 		ThoughtSummary: "核对运维页表格溢出",
@@ -503,7 +504,7 @@ func TestAgentIsRichCommentary(t *testing.T) {
 		},
 	}
 	for _, tc := range cases {
-		if got := agentIsRichCommentary(tc.text); got != tc.want {
+		if got := chat.AgentIsRichCommentary(tc.text); got != tc.want {
 			t.Fatalf("%s: codexIsRichCommentary() = %v, want %v", tc.name, got, tc.want)
 		}
 	}
@@ -527,15 +528,15 @@ func TestAgentMinimalStreamingMode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	tt := newTester(t, a)
 	tt.SetSize(960, 760)
 	tt.SetDark(false)
 	tt.SetVibrancy(false)
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	tt.Frame()
 
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
 	sv.Status = "running"
 	sv.ActiveTurnID = "t-min"
@@ -548,7 +549,7 @@ func TestAgentMinimalStreamingMode(t *testing.T) {
 	note3 := "顶层页看完，开始看设置、接入和运维页。同步抓图并记录溢出与错误。"
 
 	// Stage 1: First short note + completed thought/read/failed command + running command.
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u-1", TurnID: "t-min", Kind: "user", Text: "继续深度看看全部页面", Completed: true, Status: "completed"},
 		{ID: "th-1", TurnID: "t-min", Kind: "thought", Completed: true, Status: "completed", DurationMs: 3000, ThoughtSummary: "规划巡检顺序"},
 		{ID: "cm-1", TurnID: "t-min", Kind: "assistant", Phase: "commentary", Text: note1, Completed: true, Status: "completed"},
@@ -600,19 +601,19 @@ func TestAgentMinimalStreamingMode(t *testing.T) {
 	sv.Items[len(sv.Items)-1].Status = "completed"
 	sv.Items[len(sv.Items)-1].DurationMs = 10000
 	sv.Items = append(sv.Items,
-		&agentRenderItem{ID: "cm-2", TurnID: "t-min", Kind: "assistant", Phase: "commentary", Text: note2, Completed: true, Status: "completed"},
-		&agentRenderItem{
+		&chat.AgentRenderItem{ID: "cm-2", TurnID: "t-min", Kind: "assistant", Phase: "commentary", Text: note2, Completed: true, Status: "completed"},
+		&chat.AgentRenderItem{
 			ID: "img-1", TurnID: "t-min", Kind: "image_view", Query: "/tmp/audit-spaces.png",
 			Completed: true, Status: "completed", DurationMs: 4000,
 		},
-		&agentRenderItem{ID: "cm-rich", TurnID: "t-min", Kind: "assistant", Phase: "commentary", Text: richTable, Completed: true, Status: "completed"},
-		&agentRenderItem{
+		&chat.AgentRenderItem{ID: "cm-rich", TurnID: "t-min", Kind: "assistant", Phase: "commentary", Text: richTable, Completed: true, Status: "completed"},
+		&chat.AgentRenderItem{
 			ID: "img-2", TurnID: "t-min", Kind: "image_view", Query: "/tmp/audit-cowork.png",
 			Completed: true, Status: "completed", DurationMs: 5000,
 		},
-		&agentRenderItem{ID: "cm-3", TurnID: "t-min", Kind: "assistant", Phase: "commentary", Text: note3, Completed: true, Status: "completed"},
-		&agentRenderItem{ID: "th-3", TurnID: "t-min", Kind: "thought", Completed: true, Status: "completed", DurationMs: 15000, ThoughtSummary: "准备检查设置与运维页"},
-		&agentRenderItem{
+		&chat.AgentRenderItem{ID: "cm-3", TurnID: "t-min", Kind: "assistant", Phase: "commentary", Text: note3, Completed: true, Status: "completed"},
+		&chat.AgentRenderItem{ID: "th-3", TurnID: "t-min", Kind: "thought", Completed: true, Status: "completed", DurationMs: 15000, ThoughtSummary: "准备检查设置与运维页"},
+		&chat.AgentRenderItem{
 			ID: "cmd-live-final", TurnID: "t-min", Kind: "command", Completed: false, Status: "running",
 			Command: "/bin/zsh -lc \"keel-browser nodejs <<'JS'\nconsole.log(1)\nJS\"",
 		},
@@ -680,7 +681,7 @@ func TestAgentMinimalStreamingMode(t *testing.T) {
 	sv.Items[len(sv.Items)-1].Completed = true
 	sv.Items[len(sv.Items)-1].Status = "completed"
 	sv.Items[len(sv.Items)-1].DurationMs = 3000
-	sv.Items = append(sv.Items, &agentRenderItem{
+	sv.Items = append(sv.Items, &chat.AgentRenderItem{
 		ID: "ans-1", TurnID: "t-min", Kind: "assistant", Phase: "final_answer",
 		Text: "全页面深度巡检已完成，阶段汇总详见上方表格。", Completed: true, Status: "completed",
 	})

@@ -3,6 +3,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"context"
 	"encoding/json"
 	"image/png"
@@ -49,7 +50,7 @@ func TestProviderAlignmentSandbox4ModeAndLimits(t *testing.T) {
 
 	var limitCalls atomic.Int32
 	callbacks := make(chan func(), 16)
-	a.agent.binCodex.BinaryDispatchMain = func(fn func()) { callbacks <- fn }
+	a.chatCtrl().State.BinCodex.BinaryDispatchMain = func(fn func()) { callbacks <- fn }
 
 	gw := newFakeGateway("")
 	gw.Handle("provider.runtime_mode_limits", func(_ context.Context, _ string, _ json.RawMessage) (any, error) {
@@ -74,22 +75,22 @@ func TestProviderAlignmentSandbox4ModeAndLimits(t *testing.T) {
 	a.setTestGateway(gw)
 
 	// Antigravity omits Auto unless advertised in SupportedRuntimeModes; Codex shows 3 modes.
-	a.agent.providerStat.AntigravityLoaded = true
-	a.agent.providerStat.Antigravity = agentproto.AntigravityStatus{Installed: true}
-	agyOpts, _ := a.sandboxModesAndLimitsFor(a.msg(), localServerID, agentproto.EngineAntigravity, "/tmp/agy", agentproto.RuntimeModeFullAccess)
+	a.chatCtrl().State.ProviderStat.AntigravityLoaded = true
+	a.chatCtrl().State.ProviderStat.Antigravity = agentproto.AntigravityStatus{Installed: true}
+	agyOpts, _ := a.chatCtrl().SandboxModesAndLimitsFor(a.msg(), localServerID, agentproto.EngineAntigravity, "/tmp/agy", agentproto.RuntimeModeFullAccess)
 	for _, opt := range agyOpts {
 		if opt.Value == agentproto.RuntimeModeAuto {
 			t.Fatalf("expected Antigravity without SupportedRuntimeModes to omit auto, got %+v", agyOpts)
 		}
 	}
-	a.agent.providerStat.Antigravity.SupportedRuntimeModes = []string{
+	a.chatCtrl().State.ProviderStat.Antigravity.SupportedRuntimeModes = []string{
 		agentproto.RuntimeModeFullAccess, agentproto.RuntimeModeAuto, agentproto.RuntimeModeWorkspaceWrite, agentproto.RuntimeModeReadOnly,
 	}
-	agyOpts, _ = a.sandboxModesAndLimitsFor(a.msg(), localServerID, agentproto.EngineAntigravity, "/tmp/agy", agentproto.RuntimeModeFullAccess)
+	agyOpts, _ = a.chatCtrl().SandboxModesAndLimitsFor(a.msg(), localServerID, agentproto.EngineAntigravity, "/tmp/agy", agentproto.RuntimeModeFullAccess)
 	if len(agyOpts) != 4 || agyOpts[1].Value != agentproto.RuntimeModeAuto {
 		t.Fatalf("expected Antigravity with SupportedRuntimeModes to show 4 modes with auto, got %+v", agyOpts)
 	}
-	codexOpts, _ := a.sandboxModesAndLimitsFor(a.msg(), localServerID, agentproto.EngineCodex, "/tmp/codex", agentproto.RuntimeModeFullAccess)
+	codexOpts, _ := a.chatCtrl().SandboxModesAndLimitsFor(a.msg(), localServerID, agentproto.EngineCodex, "/tmp/codex", agentproto.RuntimeModeFullAccess)
 	if len(codexOpts) != 3 {
 		t.Fatalf("expected Codex to show 3 modes, got %+v", codexOpts)
 	}
@@ -100,7 +101,7 @@ func TestProviderAlignmentSandbox4ModeAndLimits(t *testing.T) {
 		tones := a.agentChatTones(c.Theme(), p)
 		tx := a.tx(c)
 		ui.Row(c).Padding(16).Children(func() {
-			a.agentSandboxSelect(c.Key("test-sandbox-sel"), c.Theme(), p, tones, tx, agentSandboxSelectProps{
+			a.chatCtrl().AgentSandboxSelect(c.Key("test-sandbox-sel"), c.Theme(), p, tones, tx, chat.AgentSandboxSelectProps{
 				ServerID:  localServerID,
 				Engine:    agentproto.EngineClaude,
 				Cwd:       "/tmp/proj-auto-limit",
@@ -139,7 +140,7 @@ func TestProviderAlignmentSandbox4ModeAndLimits(t *testing.T) {
 	}
 
 	// agentCycleSandboxMode skips disabled auto mode and advances to workspace-write / read-only.
-	nextMode := a.agentCycleSandboxMode(a.msg(), localServerID, agentproto.EngineClaude, "/tmp/proj-auto-limit", agentproto.RuntimeModeFullAccess)
+	nextMode := a.chatCtrl().AgentCycleSandboxMode(a.msg(), localServerID, agentproto.EngineClaude, "/tmp/proj-auto-limit", agentproto.RuntimeModeFullAccess)
 	if nextMode != agentproto.RuntimeModeWorkspaceWrite {
 		t.Fatalf("agentCycleSandboxMode skipped past restricted auto = %q, want %q", nextMode, agentproto.RuntimeModeWorkspaceWrite)
 	}
@@ -159,15 +160,15 @@ func TestProviderAlignmentOptionalQuestionDeselectAndSkip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	tt := newTester(t, a)
 	tt.SetSize(1100, 760)
 	tt.SetDark(true)
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
-	sv.Items = []*agentRenderItem{{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Ask optional"}}
+	sv.Items = []*chat.AgentRenderItem{{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Ask optional"}}
 	req := agentproto.PendingRequest{
 		ID:        "req-opt-q",
 		SessionID: sess.ID,
@@ -203,33 +204,33 @@ func TestProviderAlignmentOptionalQuestionDeselectAndSkip(t *testing.T) {
 	tt.Frame()
 
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-	pv := a.agent.ensurePaneView(blkID)
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
 	if !tt.HasText(a.msg().AgentReqOptionalBadge()) {
 		t.Fatalf("expected Optional badge for optional question, texts=%v", tt.Texts())
 	}
 
 	// With motionOff, selecting an option normally auto-advances; select via state and tap again to test toggle-off!
-	pv.reqDeck.reqDraftAnswers["q_opt"] = []string{"canary"}
+	pv.ReqDeck.ReqDraftAnswers["q_opt"] = []string{"canary"}
 	tt.Frame()
 	click(t, tt, "canary")
 	tt.Frame()
-	if pv.reqDeck.reqQuestionIdx != 0 {
-		t.Fatalf("deselecting an already-selected optional option should stay on question 0, idx=%d", pv.reqDeck.reqQuestionIdx)
+	if pv.ReqDeck.ReqQuestionIdx != 0 {
+		t.Fatalf("deselecting an already-selected optional option should stay on question 0, idx=%d", pv.ReqDeck.ReqQuestionIdx)
 	}
-	if len(pv.reqDeck.reqDraftAnswers["q_opt"]) != 0 {
-		t.Fatalf("expected optional answer cleared on deselect, got %v", pv.reqDeck.reqDraftAnswers["q_opt"])
+	if len(pv.ReqDeck.ReqDraftAnswers["q_opt"]) != 0 {
+		t.Fatalf("expected optional answer cleared on deselect, got %v", pv.ReqDeck.ReqDraftAnswers["q_opt"])
 	}
 
 	// Continue should stay enabled even when nothing is selected on an optional question.
 	click(t, tt, a.msg().AgentContinue())
 	tt.Frame()
-	if pv.reqDeck.reqQuestionIdx != 1 {
-		t.Fatalf("expected Continue on blank optional question to advance to idx 1, idx=%d", pv.reqDeck.reqQuestionIdx)
+	if pv.ReqDeck.ReqQuestionIdx != 1 {
+		t.Fatalf("expected Continue on blank optional question to advance to idx 1, idx=%d", pv.ReqDeck.ReqQuestionIdx)
 	}
 
 	// buildAgentUserInputAnswers omits unanswered optional keys while keeping unanswered required keys.
-	pv.reqDeck.reqDraftAnswers["q_req"] = []string{"fast"}
-	answers := approvalsui.BuildUserInputAnswers(req, pv.reqDeck.approvalDraft())
+	pv.ReqDeck.ReqDraftAnswers["q_req"] = []string{"fast"}
+	answers := approvalsui.BuildUserInputAnswers(req, pv.ReqDeck.ApprovalDraft())
 	if _, exists := answers["q_opt"]; exists {
 		t.Fatalf("expected unanswered optional key q_opt omitted from answers map, got %+v", answers)
 	}
@@ -252,13 +253,13 @@ func TestProviderAlignmentTurnErrorGoogleVerificationURL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	tt := newTester(t, a)
 	tt.SetSize(1100, 740)
 	tt.SetDark(true)
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
 	sv.SetTurnError("Verify your Google account to continue.", "", "https://accounts.google.com/signin/continue?sarp=1")
 	tt.Frame()
@@ -289,8 +290,8 @@ func TestProviderAlignmentAntigravityLeftoverCredsAndManualCompact(t *testing.T)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.motion = int(kit.MotionOff)
-	a.agent.providerStat.AntigravityLoaded = true
-	a.agent.providerStat.Antigravity = agentproto.AntigravityStatus{
+	a.chatCtrl().State.ProviderStat.AntigravityLoaded = true
+	a.chatCtrl().State.ProviderStat.Antigravity = agentproto.AntigravityStatus{
 		Installed: true,
 		Account:   agentproto.AccountStatus{SignedIn: true, AccountLabel: "Google AI"},
 		AuthConfig: agentproto.AntigravityAuthConfig{
@@ -305,7 +306,7 @@ func TestProviderAlignmentAntigravityLeftoverCredsAndManualCompact(t *testing.T)
 	if a.settingsCtrl().SupportsManualCompactionForServer(localServerID, agentproto.EngineAntigravity) {
 		t.Fatal("expected manual compaction disabled for Antigravity before /compact is advertised")
 	}
-	a.agent.providerStat.Antigravity.SlashCommands = []string{"plan", "/compact"}
+	a.chatCtrl().State.ProviderStat.Antigravity.SlashCommands = []string{"plan", "/compact"}
 	if !a.settingsCtrl().SupportsManualCompactionForServer(localServerID, agentproto.EngineAntigravity) {
 		t.Fatal("expected manual compaction enabled for Antigravity when /compact is advertised")
 	}
@@ -336,16 +337,16 @@ func TestProviderAlignmentAntigravityLeftoverCredsAndManualCompact(t *testing.T)
 }
 
 func TestProviderAlignmentClaudeUltrathinkAccentAndEffortLock(t *testing.T) {
-	if got := readPromptUltrathink("ultrathink refactor auth"); got != "prefix" {
+	if got := chat.ReadPromptUltrathink("ultrathink refactor auth"); got != "prefix" {
 		t.Fatalf("prefix prompt readPromptUltrathink = %q, want prefix", got)
 	}
-	if got := readPromptUltrathink("  \nultrathink: check this"); got != "prefix" {
+	if got := chat.ReadPromptUltrathink("  \nultrathink: check this"); got != "prefix" {
 		t.Fatalf("leading-ws prefix readPromptUltrathink = %q, want prefix", got)
 	}
-	if got := readPromptUltrathink("please ultrathink about this"); got != "body" {
+	if got := chat.ReadPromptUltrathink("please ultrathink about this"); got != "body" {
 		t.Fatalf("body prompt readPromptUltrathink = %q, want body", got)
 	}
-	if got := readPromptUltrathink("ultrathinker"); got != "none" {
+	if got := chat.ReadPromptUltrathink("ultrathinker"); got != "none" {
 		t.Fatalf("substring word readPromptUltrathink = %q, want none", got)
 	}
 
@@ -378,23 +379,23 @@ func TestProviderAlignmentClaudeUltrathinkAccentAndEffortLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
 	tt.SetSize(1100, 740)
 	tt.SetDark(true)
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-	pv := a.agent.ensurePaneView(blkID)
-	pv.pickerUI.engineOverride = agentproto.EngineClaude
-	pv.pickerUI.modelOverride = "claude-opus-4-6"
-	pv.pickerUI.effortOverride = "high"
-	pv.draft = "please ultrathink through edge cases"
-	pv.pickerUI.modelPickerOpen = true
-	pv.pickerUI.modelPickerOpenedAt = time.Now()
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
+	pv.PickerUI.EngineOverride = agentproto.EngineClaude
+	pv.PickerUI.ModelOverride = "claude-opus-4-6"
+	pv.PickerUI.EffortOverride = "high"
+	pv.Draft = "please ultrathink through edge cases"
+	pv.PickerUI.ModelPickerOpen = true
+	pv.PickerUI.ModelPickerOpenedAt = time.Now()
 	tt.Frame()
 
 	if !tt.HasText(a.msg().ClaudeEffortLockedByUltrathink()) {
@@ -405,10 +406,10 @@ func TestProviderAlignmentClaudeUltrathinkAccentAndEffortLock(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected RoleSlider in effort popover")
 	}
-	tt.ClickAt(sliderInfo.Bounds.X+effortStopInset, sliderInfo.Bounds.Y+sliderInfo.Bounds.H/2)
+	tt.ClickAt(sliderInfo.Bounds.X+chat.EffortStopInset, sliderInfo.Bounds.Y+sliderInfo.Bounds.H/2)
 	tt.Frame()
-	if pv.pickerUI.effortOverride != "high" {
-		t.Fatalf("expected locked slider not to change effortOverride, got %q", pv.pickerUI.effortOverride)
+	if pv.PickerUI.EffortOverride != "high" {
+		t.Fatalf("expected locked slider not to change effortOverride, got %q", pv.PickerUI.EffortOverride)
 	}
 
 	writeAlignmentRenderPNG(t, tt, "composer-ultrathink-dark")

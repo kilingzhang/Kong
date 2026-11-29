@@ -28,7 +28,7 @@ func TestSidebarMachineFilter(t *testing.T) {
 	host := kongproto.HostRecord{ID: "dev-remote", Label: "Build Mac"}
 	a.gw.Hosts = []kongproto.HostRecord{host, {ID: "offline", Label: "Studio Mac"}}
 	a.gw.Nodes[host.ID] = &meshNodeState{ServerConnState: serverConnState{Record: host, Connected: true}}
-	a.gwMgr().RecordLocalAgentIndex(a.agent.index)
+	a.gwMgr().RecordLocalAgentIndex(a.chatCtrl().State.Index)
 	marker := int64(1)
 	a.gwMgr().RecordServerAgentIndex(host.ID, agentproto.IndexSnapshot{
 		Projects: []agentproto.Project{
@@ -76,12 +76,12 @@ func TestSidebarMachineFilter(t *testing.T) {
 	}
 	save("machine-filter-choices.png")
 	clickPopup(host.Label)
-	if !a.agent.sidebarSearch.ProjectFilterOpen || !a.agent.sidebarSearch.MachineFilterPicking || len(a.agent.sidebarSearch.MachineFilterIDs) != 1 || !a.agent.sidebarSearch.MachineFilterIDs[host.ID] {
-		t.Fatalf("selecting a machine should keep the machine picker open for multi-select: open=%v picking=%v ids=%+v", a.agent.sidebarSearch.ProjectFilterOpen, a.agent.sidebarSearch.MachineFilterPicking, a.agent.sidebarSearch.MachineFilterIDs)
+	if !a.chatCtrl().State.SidebarSearch.ProjectFilterOpen || !a.chatCtrl().State.SidebarSearch.MachineFilterPicking || len(a.chatCtrl().State.SidebarSearch.MachineFilterIDs) != 1 || !a.chatCtrl().State.SidebarSearch.MachineFilterIDs[host.ID] {
+		t.Fatalf("selecting a machine should keep the machine picker open for multi-select: open=%v picking=%v ids=%+v", a.chatCtrl().State.SidebarSearch.ProjectFilterOpen, a.chatCtrl().State.SidebarSearch.MachineFilterPicking, a.chatCtrl().State.SidebarSearch.MachineFilterIDs)
 	}
 	save("machine-filter-choices-selected.png")
 	clickPopup(m.NavBack())
-	if !a.agent.sidebarSearch.ProjectFilterOpen || a.agent.sidebarSearch.MachineFilterPicking || len(a.agent.sidebarSearch.MachineFilterIDs) != 1 || !a.agent.sidebarSearch.MachineFilterIDs[host.ID] {
+	if !a.chatCtrl().State.SidebarSearch.ProjectFilterOpen || a.chatCtrl().State.SidebarSearch.MachineFilterPicking || len(a.chatCtrl().State.SidebarSearch.MachineFilterIDs) != 1 || !a.chatCtrl().State.SidebarSearch.MachineFilterIDs[host.ID] {
 		t.Fatal("returning from machine picker should show the selected machine's projects in the open filter")
 	}
 	if _, ok := findInPopup(tt, ui.RoleButton, env.proj1.Name); !ok {
@@ -99,8 +99,8 @@ func TestSidebarMachineFilter(t *testing.T) {
 
 	clickPopup(env.proj1.Name)
 	remoteProjectID := qualifyServerEntityID(host.ID, env.proj1.ID)
-	if !a.agent.sidebarSearch.ProjectFilterOpen || !a.agent.sidebarSearch.MachineFilterIDs[host.ID] || !a.agent.sidebarSearch.ProjectFilterIDs[remoteProjectID] {
-		t.Fatalf("machine and project should both be selected while popover stays open: open=%v machines=%v projects=%v", a.agent.sidebarSearch.ProjectFilterOpen, a.agent.sidebarSearch.MachineFilterIDs, a.agent.sidebarSearch.ProjectFilterIDs)
+	if !a.chatCtrl().State.SidebarSearch.ProjectFilterOpen || !a.chatCtrl().State.SidebarSearch.MachineFilterIDs[host.ID] || !a.chatCtrl().State.SidebarSearch.ProjectFilterIDs[remoteProjectID] {
+		t.Fatalf("machine and project should both be selected while popover stays open: open=%v machines=%v projects=%v", a.chatCtrl().State.SidebarSearch.ProjectFilterOpen, a.chatCtrl().State.SidebarSearch.MachineFilterIDs, a.chatCtrl().State.SidebarSearch.ProjectFilterIDs)
 	}
 	save("machine-filter-projects-checked.png")
 	tt.Key(0, ui.KeyEscape)
@@ -109,7 +109,7 @@ func TestSidebarMachineFilter(t *testing.T) {
 	if len(working) != 1 || len(pinned) != 1 || len(recents) != 0 || len(settled) != 1 {
 		t.Fatalf("combined scope leaked across shelves: working=%d pinned=%d recent=%d settled=%d", len(working), len(pinned), len(recents), len(settled))
 	}
-	if proj, ok := a.agentPreferredNewSessionProject(); !ok || proj.ID != remoteProjectID {
+	if proj, ok := a.chatCtrl().AgentPreferredNewSessionProject(); !ok || proj.ID != remoteProjectID {
 		t.Fatalf("new chat should target the scoped project, got %q", proj.ID)
 	}
 
@@ -139,7 +139,7 @@ func TestSidebarMachineFilter(t *testing.T) {
 	}
 	save("machine-filter-scope-chip.png")
 	click(t, tt, combined)
-	if len(a.agent.sidebarSearch.MachineFilterIDs) != 0 || len(a.agent.sidebarSearch.ProjectFilterIDs) != 0 || !tt.HasText("Remote Recent") {
+	if len(a.chatCtrl().State.SidebarSearch.MachineFilterIDs) != 0 || len(a.chatCtrl().State.SidebarSearch.ProjectFilterIDs) != 0 || !tt.HasText("Remote Recent") {
 		t.Fatal("clearing the scope chip should restore all machines and projects")
 	}
 	if _, ok := tt.Find(host.Label); !ok {
@@ -160,8 +160,8 @@ func TestSidebarMachineFilter(t *testing.T) {
 	clickPopup(m.SidebarMachineScope(m.SidebarAllMachines()))
 	clickPopup(m.HostLocalLabel())
 	clickPopup(host.Label)
-	if len(a.agent.sidebarSearch.MachineFilterIDs) != 2 || !a.agent.sidebarSearch.MachineFilterIDs[localServerID] || !a.agent.sidebarSearch.MachineFilterIDs[host.ID] {
-		t.Fatalf("expected both local and remote machines selected, got %+v", a.agent.sidebarSearch.MachineFilterIDs)
+	if len(a.chatCtrl().State.SidebarSearch.MachineFilterIDs) != 2 || !a.chatCtrl().State.SidebarSearch.MachineFilterIDs[localServerID] || !a.chatCtrl().State.SidebarSearch.MachineFilterIDs[host.ID] {
+		t.Fatalf("expected both local and remote machines selected, got %+v", a.chatCtrl().State.SidebarSearch.MachineFilterIDs)
 	}
 	clickPopup(m.NavBack())
 	if _, ok := findInPopup(tt, ui.RoleButton, m.SidebarMachineScope(m.SidebarFilterMachineCount(2))); !ok {
@@ -171,8 +171,8 @@ func TestSidebarMachineFilter(t *testing.T) {
 	remoteProjLabel := host.Label + " · " + env.proj1.Name
 	clickPopup(localProjLabel)
 	clickPopup(remoteProjLabel)
-	if len(a.agent.sidebarSearch.ProjectFilterIDs) != 2 || !a.agent.sidebarSearch.ProjectFilterIDs[env.proj1.ID] || !a.agent.sidebarSearch.ProjectFilterIDs[remoteProjectID] {
-		t.Fatalf("expected both local and remote projects selected, got %+v", a.agent.sidebarSearch.ProjectFilterIDs)
+	if len(a.chatCtrl().State.SidebarSearch.ProjectFilterIDs) != 2 || !a.chatCtrl().State.SidebarSearch.ProjectFilterIDs[env.proj1.ID] || !a.chatCtrl().State.SidebarSearch.ProjectFilterIDs[remoteProjectID] {
+		t.Fatalf("expected both local and remote projects selected, got %+v", a.chatCtrl().State.SidebarSearch.ProjectFilterIDs)
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
@@ -184,15 +184,15 @@ func TestSidebarMachineFilter(t *testing.T) {
 	click(t, tt, m.SidebarProjectFilterMulti("2")+" · "+m.SidebarFilterMachineCount(2))
 	clickPopup(m.SidebarMachineScope(m.SidebarFilterMachineCount(2)))
 	clickPopup(m.HostLocalLabel())
-	if len(a.agent.sidebarSearch.MachineFilterIDs) != 1 || !a.agent.sidebarSearch.MachineFilterIDs[host.ID] {
-		t.Fatalf("expected unchecking local to leave only remote host selected, got %+v", a.agent.sidebarSearch.MachineFilterIDs)
+	if len(a.chatCtrl().State.SidebarSearch.MachineFilterIDs) != 1 || !a.chatCtrl().State.SidebarSearch.MachineFilterIDs[host.ID] {
+		t.Fatalf("expected unchecking local to leave only remote host selected, got %+v", a.chatCtrl().State.SidebarSearch.MachineFilterIDs)
 	}
-	if len(a.agent.sidebarSearch.ProjectFilterIDs) != 1 || !a.agent.sidebarSearch.ProjectFilterIDs[remoteProjectID] {
-		t.Fatalf("expected local project pruned when local machine unchecked, got %+v", a.agent.sidebarSearch.ProjectFilterIDs)
+	if len(a.chatCtrl().State.SidebarSearch.ProjectFilterIDs) != 1 || !a.chatCtrl().State.SidebarSearch.ProjectFilterIDs[remoteProjectID] {
+		t.Fatalf("expected local project pruned when local machine unchecked, got %+v", a.chatCtrl().State.SidebarSearch.ProjectFilterIDs)
 	}
 	clickPopup(m.NavBack())
 	clickPopup(m.SidebarAllProjects())
-	if len(a.agent.sidebarSearch.ProjectFilterIDs) != 0 || len(a.agent.sidebarSearch.MachineFilterIDs) != 1 || !a.agent.sidebarSearch.MachineFilterIDs[host.ID] || !tt.HasText("Remote Recent") {
+	if len(a.chatCtrl().State.SidebarSearch.ProjectFilterIDs) != 0 || len(a.chatCtrl().State.SidebarSearch.MachineFilterIDs) != 1 || !a.chatCtrl().State.SidebarSearch.MachineFilterIDs[host.ID] || !tt.HasText("Remote Recent") {
 		t.Fatal("All Projects should restore all projects within the chosen machine")
 	}
 	if _, visible := findSidebarButton(tt, env.s1.Title); visible {
@@ -202,11 +202,11 @@ func TestSidebarMachineFilter(t *testing.T) {
 	click(t, tt, m.SidebarSearchLabel())
 	tt.Type(env.s1.Title)
 	tt.Frame()
-	if !tt.HasText(m.SidebarSearchEmpty()) || len(a.agentMatchingSessions(env.s1.Title)) != 0 {
+	if !tt.HasText(m.SidebarSearchEmpty()) || len(a.chatCtrl().AgentMatchingSessions(env.s1.Title)) != 0 {
 		t.Fatal("sidebar search leaked a local result into remote scope")
 	}
 	click(t, tt, m.SidebarClearFilters())
-	if len(a.agent.sidebarSearch.MachineFilterIDs) != 0 || len(a.agentMatchingSessions(env.s1.Title)) != 1 {
+	if len(a.chatCtrl().State.SidebarSearch.MachineFilterIDs) != 0 || len(a.chatCtrl().AgentMatchingSessions(env.s1.Title)) != 1 {
 		t.Fatal("clearing filters should restore cross-machine search results")
 	}
 	tt.Key(0, ui.KeyEscape)
@@ -217,22 +217,22 @@ func TestSidebarMachineFilter(t *testing.T) {
 	clickPopup(m.HostLocalLabel())
 	clickPopup(m.NavBack())
 	_, localVisible := findSidebarButton(tt, env.s1.Title)
-	if len(a.agent.sidebarSearch.MachineFilterIDs) != 1 || !a.agent.sidebarSearch.MachineFilterIDs[localServerID] || tt.HasText("Remote Recent") || !localVisible {
+	if len(a.chatCtrl().State.SidebarSearch.MachineFilterIDs) != 1 || !a.chatCtrl().State.SidebarSearch.MachineFilterIDs[localServerID] || tt.HasText("Remote Recent") || !localVisible {
 		t.Fatal("local filter should show only local sessions")
 	}
 	clickPopup(m.SidebarMachineScope(m.HostLocalLabel()))
 	clickPopup(m.NavBack())
-	if a.agent.sidebarSearch.MachineFilterPicking || !a.agent.sidebarSearch.ProjectFilterOpen || !a.agent.sidebarSearch.MachineFilterIDs[localServerID] {
+	if a.chatCtrl().State.SidebarSearch.MachineFilterPicking || !a.chatCtrl().State.SidebarSearch.ProjectFilterOpen || !a.chatCtrl().State.SidebarSearch.MachineFilterIDs[localServerID] {
 		t.Fatal("Back should return to the current project selection")
 	}
 	clickPopup(m.SidebarMachineScope(m.HostLocalLabel()))
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.agent.sidebarSearch.ProjectFilterOpen {
+	if a.chatCtrl().State.SidebarSearch.ProjectFilterOpen {
 		t.Fatal("Escape should dismiss the machine picker")
 	}
 	a.gwMgr().ApplyHostsListOutput(kongproto.HostsListOutput{})
-	if len(a.agent.sidebarSearch.MachineFilterIDs) != 0 {
+	if len(a.chatCtrl().State.SidebarSearch.MachineFilterIDs) != 0 {
 		t.Fatal("removing all remote machines should restore an unfiltered sidebar")
 	}
 }
@@ -259,7 +259,7 @@ func TestSidebarHostLabelStripsKongPrefix(t *testing.T) {
 	host := kongproto.HostRecord{ID: "dev-kong-host", Label: "kong-lab-pc-01"}
 	a.gw.Hosts = []kongproto.HostRecord{host}
 	a.gw.Nodes[host.ID] = &meshNodeState{ServerConnState: serverConnState{Record: host, Connected: true}}
-	a.gwMgr().RecordLocalAgentIndex(a.agent.index)
+	a.gwMgr().RecordLocalAgentIndex(a.chatCtrl().State.Index)
 	a.gwMgr().RecordServerAgentIndex(host.ID, agentproto.IndexSnapshot{
 		Projects: []agentproto.Project{
 			{ID: "portal", Name: "mini-app-shell", RootPath: "/srv/mini-app-shell"},
@@ -294,7 +294,7 @@ func TestSidebarHidesConfirmedOfflineRemoteDeviceSessions(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	env := setupSidebarTestWorkspace(t, "en")
 	a, tt := env.a, env.tt
-	a.gwMgr().RecordLocalAgentIndex(a.agent.index)
+	a.gwMgr().RecordLocalAgentIndex(a.chatCtrl().State.Index)
 
 	nowMs := time.Now().UnixMilli()
 	marker := nowMs
@@ -359,7 +359,7 @@ func TestSidebarHidesConfirmedOfflineRemoteDeviceSessions(t *testing.T) {
 		if tt.HasText(hidden) {
 			t.Fatalf("expected confirmed-offline session %q hidden from sidebar, texts=%v", hidden, tt.Texts())
 		}
-		if matches := a.agentMatchingSessions(hidden); len(matches) != 0 {
+		if matches := a.chatCtrl().AgentMatchingSessions(hidden); len(matches) != 0 {
 			t.Fatalf("expected confirmed-offline session %q excluded from sidebar search, got %+v", hidden, matches)
 		}
 	}
@@ -367,7 +367,7 @@ func TestSidebarHidesConfirmedOfflineRemoteDeviceSessions(t *testing.T) {
 		if !tt.HasText(visible) {
 			t.Fatalf("expected non-offline session %q visible in sidebar, texts=%v", visible, tt.Texts())
 		}
-		if matches := a.agentMatchingSessions(visible); len(matches) == 0 {
+		if matches := a.chatCtrl().AgentMatchingSessions(visible); len(matches) == 0 {
 			t.Fatalf("expected non-offline session %q in sidebar search", visible)
 		}
 	}
@@ -397,7 +397,7 @@ func TestSidebarHidesConfirmedOfflineRemoteDeviceSessions(t *testing.T) {
 	}
 
 	// Already-open sessions on confirmed-offline devices must remain resolvable via agentFindSession.
-	if _, ok := a.agentFindSession(qualifyServerEntityID("build-pc", "s-offline")); !ok {
+	if _, ok := a.chatCtrl().AgentFindSession(qualifyServerEntityID("build-pc", "s-offline")); !ok {
 		t.Fatal("expected offline device session to remain resolvable for already-open panes")
 	}
 

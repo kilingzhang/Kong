@@ -739,7 +739,7 @@ func (a *app) moveHostEndpoint(rec kongproto.HostRecord, idx, delta int) {
 func (a *app) openRemoteProjectPicker(serverID, bindBlockID string) {
 	sid := normalizeServerID(serverID)
 	if sid == localServerID {
-		a.agentOpenProjectPicker(bindBlockID)
+		a.chatCtrl().AgentOpenProjectPicker(bindBlockID)
 		return
 	}
 	a.subsystems.devices.OpenRemoteFolderPicker(sid, func(chosenSID, chosenPath string) {

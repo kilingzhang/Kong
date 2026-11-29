@@ -207,7 +207,7 @@ func TestUsageModalWorkflowsAndSnapshots(t *testing.T) {
 		u, _, err := localSvc.UpdateSettings(patch)
 		return u, err
 	})
-	a.agent.providerStat.DaemonLoaded = true
+	a.chatCtrl().State.ProviderStat.DaemonLoaded = true
 
 	tt := newTester(t, a)
 	tt.SetSize(1180, 780)
@@ -725,7 +725,7 @@ func TestUsageAllProvidersCursorHubsAndRedeemDialog(t *testing.T) {
 
 	h := newAgentTestHarness(t, nil)
 	a.setTestAgentService(h.svc)
-	a.agent.providerStat.DaemonLoaded = true
+	a.chatCtrl().State.ProviderStat.DaemonLoaded = true
 	gw := newFakeGateway("host:usage-test")
 	gw.Handle("usage.summary", func(ctx context.Context, _ string, params json.RawMessage) (any, error) {
 		var in kongproto.SummaryInput

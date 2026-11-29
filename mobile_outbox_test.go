@@ -13,19 +13,19 @@ import (
 func TestMobileOfflineOutboxPersistenceOptimisticUIAndReconnectDrain(t *testing.T) {
 	stateDir := t.TempDir()
 	a, _, _, sess, blk, _ := newMobileAdaptiveTestApp(t, false)
-	a.agent.stateDir = stateDir
+	a.chatCtrl().State.StateDir = stateDir
 	a.setTestGateway(nil) // force disconnected state so offline outbox is exercised
 	a.server.Connected = false
 	a.server.Client = nil
 
 	// 1. Submitting while disconnected queues durably into outbox instead of losing the prompt,
 	// including when cached session status is still "running" and with attachments.
-	pvInit := a.agent.ensurePaneView(blk.ID)
-	pvInit.attachments = []string{"/tmp/demo/plan.go"}
-	a.agentSubmitPrompt(blk.ID, "Offline queued prompt 1", false)
-	sv := a.agent.ensureSessionView(sess.ID)
+	pvInit := a.chatCtrl().State.EnsurePaneView(blk.ID)
+	pvInit.Attachments = []string{"/tmp/demo/plan.go"}
+	a.chatCtrl().AgentSubmitPrompt(blk.ID, "Offline queued prompt 1", false)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Status = "running"
-	a.agentSubmitOrSteerMode(blk.ID, "Offline queued prompt 2", false)
+	a.chatCtrl().AgentSubmitOrSteerMode(blk.ID, "Offline queued prompt 2", false)
 
 	entries := a.outbox().EntriesForSession(sess.ID)
 	if len(entries) != 2 {
@@ -60,9 +60,9 @@ func TestMobileOfflineOutboxPersistenceOptimisticUIAndReconnectDrain(t *testing.
 	if !a.outbox().EditEntry(entries[1].ID, blk.ID) {
 		t.Fatal("expected editMobileOutboxEntry to succeed")
 	}
-	pv := a.agent.ensurePaneView(blk.ID)
-	if pv.draft != "Offline queued prompt 2" {
-		t.Fatalf("expected edited outbox prompt restored to draft, got %q", pv.draft)
+	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
+	if pv.Draft != "Offline queued prompt 2" {
+		t.Fatalf("expected edited outbox prompt restored to draft, got %q", pv.Draft)
 	}
 	if got := len(a.outbox().EntriesForSession(sess.ID)); got != 1 {
 		t.Fatalf("expected 1 outbox entry left after editing entry 2, got %d", got)
@@ -70,7 +70,7 @@ func TestMobileOfflineOutboxPersistenceOptimisticUIAndReconnectDrain(t *testing.
 
 	// 4. Simulate cold app restart sharing the same StateDir -> entry 1 reloads intact.
 	a2, _, _, _, _, _ := newMobileAdaptiveTestApp(t, false)
-	a2.agent.stateDir = stateDir
+	a2.chatCtrl().State.StateDir = stateDir
 	reloaded := a2.outbox().EntriesForSession(sess.ID)
 	if len(reloaded) != 1 || reloaded[0].Prompt != "Offline queued prompt 1" {
 		t.Fatalf("expected outbox entry persisted across restart, got %+v", reloaded)
@@ -106,7 +106,7 @@ func TestMobileOfflineOutboxPersistenceOptimisticUIAndReconnectDrain(t *testing.
 func TestMobileOutboxRendersOnFreshEmptySessionWithoutHeroFallback(t *testing.T) {
 	stateDir := t.TempDir()
 	a, _, _, sess, blk, _ := newMobileAdaptiveTestApp(t, false)
-	a.agent.stateDir = stateDir
+	a.chatCtrl().State.StateDir = stateDir
 	a.setTestGateway(nil)
 	a.server.Connected = false
 	a.server.Client = nil
@@ -114,23 +114,23 @@ func TestMobileOutboxRendersOnFreshEmptySessionWithoutHeroFallback(t *testing.T)
 	// Simulate a brand-new titled session whose first turn has not reached a
 	// provider thread yet (0 threads, 0 server items, status=idle) and fell into
 	// the mobile offline outbox.
-	for i := range a.agent.index.Sessions {
-		if a.agent.index.Sessions[i].ID == sess.ID {
-			a.agent.index.Sessions[i].Title = "我希望输入的图片支持编辑功能"
-			a.agent.index.Sessions[i].ProviderThreads = nil
-			a.agent.index.Sessions[i].ActiveThreadRef = ""
-			a.agent.index.Sessions[i].MessageCount = 0
-			a.agent.index.Sessions[i].Status = "idle"
+	for i := range a.chatCtrl().State.Index.Sessions {
+		if a.chatCtrl().State.Index.Sessions[i].ID == sess.ID {
+			a.chatCtrl().State.Index.Sessions[i].Title = "我希望输入的图片支持编辑功能"
+			a.chatCtrl().State.Index.Sessions[i].ProviderThreads = nil
+			a.chatCtrl().State.Index.Sessions[i].ActiveThreadRef = ""
+			a.chatCtrl().State.Index.Sessions[i].MessageCount = 0
+			a.chatCtrl().State.Index.Sessions[i].Status = "idle"
 		}
 	}
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Items = nil
 	sv.Status = "idle"
 	sv.TurnError = ""
 	sv.Hydration.RetryNotice = ""
 	sv.Truncated = false
 
-	a.agentSubmitPrompt(blk.ID, "我希望输入的图片支持编辑功能", false)
+	a.chatCtrl().AgentSubmitPrompt(blk.ID, "我希望输入的图片支持编辑功能", false)
 	if got := len(a.outbox().EntriesForSession(sess.ID)); got != 1 {
 		t.Fatalf("expected 1 outbox entry on empty session, got %d", got)
 	}

@@ -104,10 +104,10 @@ func TestSidebarDrawerHeaderAlignmentAndSymmetry(t *testing.T) {
 			a.motion = int(kit.MotionOff)
 			a.prefs.Interface.Motion = int(kit.MotionOff)
 			a.setTestAgentService(h.svc)
-			a.agent.providerStat.DaemonLoaded = true
-			a.applyAgentIndex(h.svc.Index())
+			a.chatCtrl().State.ProviderStat.DaemonLoaded = true
+			a.chatCtrl().ApplyAgentIndex(h.svc.Index())
 
-			a.agentToggleSessionSettled(sSettled.ID)
+			a.chatCtrl().AgentToggleSessionSettled(sSettled.ID)
 
 			tt := newTester(t, a)
 			tt.SetSize(1100, 760)

@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"kong/internal/agentproto"
 	"testing"
 
@@ -30,18 +31,18 @@ func TestThreadDetailsSideChatListSwitchesAndReopensWithDrafts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	wl := a.wsCtrl().EnsureLayout()
 	parentBlock := wl.Blocks[wl.ActiveWindow().FocusedBlockID]
 	parentBlock.SessionID = parent.ID
-	a.agent.ensureSessionView(parent.ID).Items = []*agentRenderItem{{Kind: "user", Text: "Start here"}}
+	a.chatCtrl().State.EnsureSessionView(parent.ID).Items = []*chat.AgentRenderItem{{Kind: "user", Text: "Start here"}}
 	a.prefs.Interface.ThreadDetailsOpen = true
 
 	// Wide enough that chat pane stays >= 980px (inline ThreadDetails) even with Right Panel open.
 	tt := testpreview.NewTester(t, a.view, 1920, 790)
 	tt.Frame()
 
-	activeSideChat := func(t *testing.T) (*UIBlock, *rightPanelSurface, *agentPaneView) {
+	activeSideChat := func(t *testing.T) (*UIBlock, *rightPanelSurface, *chat.PaneView) {
 		t.Helper()
 		rpBlk := a.wsCtrl().FindOwnedRightPanelBlock(wl.ActiveWindow(), parentBlock)
 		if rpBlk == nil {
@@ -62,7 +63,7 @@ func TestThreadDetailsSideChatListSwitchesAndReopensWithDrafts(t *testing.T) {
 		if sub == nil {
 			t.Fatal("missing side chat sub block")
 		}
-		return sub, surf, a.agent.ensurePaneView(sub.ID)
+		return sub, surf, a.chatCtrl().State.EnsurePaneView(sub.ID)
 	}
 
 	if _, ok := tt.AccessByRole(ui.RoleButton, first.Title); !ok {
@@ -78,7 +79,7 @@ func TestThreadDetailsSideChatListSwitchesAndReopensWithDrafts(t *testing.T) {
 	if firstBlk.SessionID != first.ID {
 		t.Fatalf("first row opened %q, want %q", firstBlk.SessionID, first.ID)
 	}
-	firstPV.draft = "First draft"
+	firstPV.Draft = "First draft"
 
 	click(t, tt, second.Title)
 	tt.Frame()
@@ -89,17 +90,17 @@ func TestThreadDetailsSideChatListSwitchesAndReopensWithDrafts(t *testing.T) {
 	if secondSurf.ID == firstSurf.ID {
 		t.Fatal("second side chat reused the first side chat surface")
 	}
-	if secondPV.draft != "" {
-		t.Fatalf("first draft leaked into second side chat: %q", secondPV.draft)
+	if secondPV.Draft != "" {
+		t.Fatalf("first draft leaked into second side chat: %q", secondPV.Draft)
 	}
-	secondPV.draft = "Second draft"
+	secondPV.Draft = "Second draft"
 
 	click(t, tt, first.Title)
 	tt.Frame()
 	againBlk, againSurf, againPV := activeSideChat(t)
-	if againBlk.ID != firstBlk.ID || againSurf.ID != firstSurf.ID || againPV.draft != "First draft" {
+	if againBlk.ID != firstBlk.ID || againSurf.ID != firstSurf.ID || againPV.Draft != "First draft" {
 		t.Fatalf("first side chat did not restore its surface/draft: blk=%q surf=%q draft=%q",
-			againBlk.ID, againSurf.ID, againPV.draft)
+			againBlk.ID, againSurf.ID, againPV.Draft)
 	}
 
 	// Closing the right panel keeps the side chat session and its draft for
@@ -112,8 +113,8 @@ func TestThreadDetailsSideChatListSwitchesAndReopensWithDrafts(t *testing.T) {
 	click(t, tt, first.Title)
 	tt.Frame()
 	reopenedBlk, _, reopenedPV := activeSideChat(t)
-	if reopenedBlk.SessionID != first.ID || reopenedPV.draft != "First draft" {
+	if reopenedBlk.SessionID != first.ID || reopenedPV.Draft != "First draft" {
 		t.Fatalf("reopening first side chat lost its draft: session=%q draft=%q",
-			reopenedBlk.SessionID, reopenedPV.draft)
+			reopenedBlk.SessionID, reopenedPV.Draft)
 	}
 }

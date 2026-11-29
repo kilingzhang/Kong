@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -29,13 +30,13 @@ func TestAgentSettledTurnRendersAnswerBeforeTrailingCompactionOrEmptyThought(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
 	sv.Status = "idle"
 	sv.ActiveTurnID = ""
@@ -43,7 +44,7 @@ func TestAgentSettledTurnRendersAnswerBeforeTrailingCompactionOrEmptyThought(t *
 		"turn-1": 191_000,
 		"turn-2": 12_000,
 	}
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u1", TurnID: "turn-1", Kind: "user", Completed: true, Status: "completed", Text: "Align spacing"},
 		{ID: "th1", TurnID: "turn-1", Kind: "thought", Completed: true, Status: "completed", ThoughtSummary: "Checking layout spacing"},
 		{ID: "cmd1", TurnID: "turn-1", Kind: "command", Completed: true, Status: "completed", Command: "go test ./...", DurationMs: 191_000},
@@ -95,13 +96,13 @@ func TestAgentSettledTurnPromotesTrailingCommentaryWhenFinalAnswerPhaseOmitted(t
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
 	sv.Disclosures.TurnDurationMs = map[string]int64{
 		"turn-std": 5_000,
@@ -112,7 +113,7 @@ func TestAgentSettledTurnPromotesTrailingCommentaryWhenFinalAnswerPhaseOmitted(t
 	// remains part of the active trace rather than a settled final answer.
 	sv.Status = "running"
 	sv.ActiveTurnID = "turn-ds"
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		// Earlier standard turn that DOES emit final_answer: interim commentary must stay collapsed.
 		{ID: "u-std", TurnID: "turn-std", Kind: "user", Completed: true, Status: "completed", Text: "检查上一轮"},
 		{ID: "th-std", TurnID: "turn-std", Kind: "thought", Completed: true, Status: "completed", ThoughtSummary: "分析中"},
@@ -132,7 +133,7 @@ func TestAgentSettledTurnPromotesTrailingCommentaryWhenFinalAnswerPhaseOmitted(t
 	sv.ContentSeq++
 	tt.Frame()
 
-	activeSegs := groupAgentTurnSegments(sv.Items, sv.ActiveTurnID)
+	activeSegs := chat.GroupAgentTurnSegments(sv.Items, sv.ActiveTurnID)
 	for _, seg := range activeSegs {
 		if seg.TurnID == "turn-ds" && seg.AnswerItem != nil {
 			t.Fatalf("did not expect commentary promotion while turn-ds is still active")
@@ -181,18 +182,18 @@ func TestAgentTurnCompletedBackfillsMissedFinalAnswerItem(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		SessionID: sess.ID,
 		TurnID:    "turn-bf",
 		Type:      "turn_started",
 	})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		SessionID: sess.ID,
 		TurnID:    "turn-bf",
 		ItemID:    "u-bf",
@@ -204,7 +205,7 @@ func TestAgentTurnCompletedBackfillsMissedFinalAnswerItem(t *testing.T) {
 			Text:   "Fix missing output",
 		},
 	})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		SessionID: sess.ID,
 		TurnID:    "turn-bf",
 		ItemID:    "cmd-bf",
@@ -219,7 +220,7 @@ func TestAgentTurnCompletedBackfillsMissedFinalAnswerItem(t *testing.T) {
 	})
 	// Simulate missed item_started / agent_delta / item_completed for ans-bf,
 	// with turn_completed carrying the authoritative TurnItems snapshot.
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		SessionID:  sess.ID,
 		TurnID:     "turn-bf",
 		Type:       "turn_completed",
@@ -240,7 +241,7 @@ func TestAgentTurnCompletedBackfillsMissedFinalAnswerItem(t *testing.T) {
 	if !tt.HasText("Recovered final answer from turn_completed.") {
 		t.Fatalf("expected backfilled final answer text; texts=%v", tt.Texts())
 	}
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	if len(sv.Items) != 4 || sv.Items[1].ID != "th-bf" || sv.Items[2].ID != "cmd-bf" || sv.Items[3].ID != "ans-bf" {
 		t.Fatalf("unexpected chronological item order after backfill: %+v", sv.Items)
 	}
@@ -345,11 +346,11 @@ func TestAgentDetachedSessionRehydratesCompletedTurnOnReselect(t *testing.T) {
 	if sessA.ID == "" || sessB.ID == "" {
 		t.Fatalf("expected synced sessions thr-a and thr-b, got %+v", snap.Sessions)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-	a.bindActivePaneToSession(sessA.ID)
+	a.chatCtrl().BindActivePaneToSession(sessA.ID)
 	tt.Frame()
 	if !tt.HasText("First turn answer.") {
 		t.Fatalf("expected Session A initial hydrate answer; texts=%v", tt.Texts())
@@ -357,12 +358,12 @@ func TestAgentDetachedSessionRehydratesCompletedTurnOnReselect(t *testing.T) {
 
 	// Simulate switching away from Session A when connected-style attachment tracking marks needsHydrate,
 	// or disconnect/reconnect while Session A finishes Turn 2 in the background.
-	a.bindActivePaneToSession(sessB.ID)
-	a.onAgentServerDisconnected()
+	a.chatCtrl().BindActivePaneToSession(sessB.ID)
+	a.chatCtrl().OnAgentServerDisconnected()
 	turn2Completed = true
 
 	// Reselect Session A: localSvc / attach path must re-hydrate because sv.needsHydrate is true.
-	a.bindActivePaneToSession(sessA.ID)
+	a.chatCtrl().BindActivePaneToSession(sessA.ID)
 	tt.Frame()
 	if !tt.HasText("Background completed answer after re-attach.") {
 		t.Fatalf("expected Session A to re-hydrate Turn 2 answer after reselection; texts=%v", tt.Texts())

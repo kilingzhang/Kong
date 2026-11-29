@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"image"
 	"image/png"
 	"kong/internal/agentproto"
@@ -27,16 +28,16 @@ func TestRenderAntigravityAskCard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
 	tt.SetSize(1100, 780)
 	tt.SetDark(true)
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Configure the deploy target."},
 	}
 	sv.PendingRequests = []agentproto.PendingRequest{{
@@ -70,8 +71,8 @@ func TestRenderAntigravityAskCard(t *testing.T) {
 	writeRender(t, dir, "ag-ask-card-single.png", tt)
 
 	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-	pv := a.agent.ensurePaneView(blkID)
-	pv.reqDeck.reqQuestionIdx = 1
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
+	pv.ReqDeck.ReqQuestionIdx = 1
 	sv.ContentSeq++
 	tt.Frame()
 	tt.Advance(260 * time.Millisecond)
@@ -79,7 +80,7 @@ func TestRenderAntigravityAskCard(t *testing.T) {
 	writeRender(t, dir, "ag-ask-card-secret.png", tt)
 
 	sv.PendingRequests = nil
-	sv.Disclosures.AnsweredUserInputs = map[string]agentAnsweredUserInput{"req-ask-preview": {
+	sv.Disclosures.AnsweredUserInputs = map[string]chat.AgentAnsweredUserInput{"req-ask-preview": {
 		Questions: []agentproto.PendingQuestion{
 			{ID: "q1", Question: "Select environment"},
 			{ID: "q2", Question: "Provide signing secret", IsSecret: true},
@@ -98,11 +99,11 @@ func TestRenderAntigravityAskCard(t *testing.T) {
 	writeRender(t, dir, "ag-ask-card-answered.png", tt)
 
 	sv.Items = append(sv.Items,
-		&agentRenderItem{
+		&chat.AgentRenderItem{
 			ID: "th-ask-timeline", TurnID: "t1", Kind: "thought", Completed: true, Status: "completed",
 			DurationMs: 1200, ThoughtText: "Preparing deployment targets.",
 		},
-		&agentRenderItem{
+		&chat.AgentRenderItem{
 			ID: "ans-ask-timeline", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed",
 			Text: "Deployment target updated to **Staging** with your secret stored.",
 		},
@@ -133,13 +134,13 @@ func TestRenderAntigravityAskCard(t *testing.T) {
 			},
 		}},
 	}}
-	pv.reqDeck.reqActiveID = "req-ask-multi"
-	pv.reqDeck.reqDraftAnswers = nil
-	pv.reqDeck.reqOtherSelected = nil
-	pv.reqDeck.reqOtherText = nil
-	pv.reqDeck.reqQuestionIdx = 0
-	pv.reqDeck.reqMultiSelect = nil
-	pv.reqDeck.reqDraftAnswers = map[string][]string{"q1": {"Staging", "Canary"}}
+	pv.ReqDeck.ReqActiveID = "req-ask-multi"
+	pv.ReqDeck.ReqDraftAnswers = nil
+	pv.ReqDeck.ReqOtherSelected = nil
+	pv.ReqDeck.ReqOtherText = nil
+	pv.ReqDeck.ReqQuestionIdx = 0
+	pv.ReqDeck.ReqMultiSelect = nil
+	pv.ReqDeck.ReqDraftAnswers = map[string][]string{"q1": {"Staging", "Canary"}}
 	sv.ContentSeq++
 	tt.Frame()
 	tt.Advance(260 * time.Millisecond)
@@ -147,7 +148,7 @@ func TestRenderAntigravityAskCard(t *testing.T) {
 	writeRender(t, dir, "ag-ask-card-multi.png", tt)
 
 	sv.PendingRequests = nil
-	sv.Items = append(sv.Items, &agentRenderItem{
+	sv.Items = append(sv.Items, &chat.AgentRenderItem{
 		ID: "u2", TurnID: "t2", Kind: "user", Completed: true, Status: "completed",
 		Text: "Deploy the new build to staging first, verify the migration report, check the latency budget, compare the error rate against the previous release, then promote to production only after the canary window closes without regressions.\n\nSecond paragraph with the rollback plan and the owner list.\n\nThird paragraph with the exact verification commands and the expected output.\n\nFourth paragraph with the monitoring dashboard links.\n\nFifth paragraph with the release note draft.\n\nSixth paragraph that should stay behind the fold until expanded.",
 	})
@@ -183,15 +184,15 @@ func TestRenderAgentLabelMotion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	tt := newTester(t, a)
 	tt.SetSize(1100, 780)
 	tt.SetDark(true)
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Check the deploy."},
 		{
 			ID: "th1", TurnID: "t1", Kind: "thought", Completed: false, Status: "running",

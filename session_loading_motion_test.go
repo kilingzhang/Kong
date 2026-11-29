@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"image"
 	"image/png"
 	"kong/internal/agentproto"
@@ -39,19 +40,19 @@ func TestSessionTimelineLoadingLibraryAndThinkingGlow(t *testing.T) {
 	sessID := sampleIDs[pixelart.LoaderMatrixRipple]
 	blk := &UIBlock{ID: "blk-trace-loader", Kind: blockKindAgentChat, SessionID: sessID}
 	a.wsCtrl().EnsureLayout().Blocks[blk.ID] = blk
-	sv := &agentSessionView{SessionCore: agentchat.SessionCore{Status: "running"}}
-	pv := a.agent.ensurePaneView(blk.ID)
-	runningSeg := agentTurnSegment{
+	sv := &chat.SessionView{SessionCore: agentchat.SessionCore{Status: "running"}}
+	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
+	runningSeg := chat.AgentTurnSegment{
 		TurnID:   "turn-1",
 		IsActive: true,
-		TraceItems: []*agentRenderItem{
+		TraceItems: []*chat.AgentRenderItem{
 			{ID: "th-1", TurnID: "turn-1", Kind: "thought", Text: "Inspecting layout tokens", Completed: false, Status: "running"},
 		},
 	}
-	settledSeg := agentTurnSegment{
+	settledSeg := chat.AgentTurnSegment{
 		TurnID:   "turn-1",
 		IsActive: false,
-		TraceItems: []*agentRenderItem{
+		TraceItems: []*chat.AgentRenderItem{
 			{ID: "th-1", TurnID: "turn-1", Kind: "thought", Text: "Inspecting layout tokens", Completed: true, Status: "completed", DurationMs: 2400},
 		},
 	}
@@ -65,15 +66,15 @@ func TestSessionTimelineLoadingLibraryAndThinkingGlow(t *testing.T) {
 		tones := a.agentChatTones(tTheme, p)
 		tx := a.tx(c)
 		seg := settledSeg
-		sum := agentTurnTraceSummary{Show: true, TraceDurMs: 2400}
+		sum := chat.AgentTurnTraceSummary{Show: true, TraceDurMs: 2400}
 		if running {
 			seg = runningSeg
-			sum = agentTurnTraceSummary{Show: true, AnyTraceRunning: true}
+			sum = chat.AgentTurnTraceSummary{Show: true, AnyTraceRunning: true}
 		}
 		ui.Box(c).Fill().Background(p.Canvas).Padding(16).Children(func() {
-			a.renderAgentTurnTrace(c, agentTimelineTraceCtx{
-				t: tTheme, p: p, tones: tones, tx: tx, pv: pv, blockID: blk.ID,
-				sv: sv, traceKey: "turn-1",
+			a.chatCtrl().RenderAgentTurnTrace(c, chat.AgentTimelineTraceCtx{
+				T: tTheme, P: p, Tones: tones, Tx: tx, Pv: pv, BlockID: blk.ID,
+				Sv: sv, TraceKey: "turn-1",
 			}, sessID, seg, sum)
 		})
 	}, 420, 120)
@@ -155,7 +156,7 @@ func TestSessionTimelineLoadingLibraryAndThinkingGlow(t *testing.T) {
 						for _, k := range wantKinds[:half] {
 							sid := sampleIDs[k]
 							ui.Row(c.Key("demo-row-" + k.String())).Gap(4).AlignItems(ui.Center).Children(func() {
-								renderAgentTimelineLoader(c, sid, 13.5, sh.dark, p, false)
+								chat.RenderAgentTimelineLoader(c, sid, 13.5, sh.dark, p, false)
 								labelmotion.RenderMorphLabel(c, "demo-lbl-"+k.String(), "Thinking", 13.5, lblCol,
 									kit.AgentShimmerStyle(sh.dark, p, lblCol, true, false))
 								ui.Text(c, " · "+k.String()).FontSize(10).TextColor(p.Text.Alpha(0.42))
@@ -166,7 +167,7 @@ func TestSessionTimelineLoadingLibraryAndThinkingGlow(t *testing.T) {
 						for _, k := range wantKinds[half:] {
 							sid := sampleIDs[k]
 							ui.Row(c.Key("demo-row-" + k.String())).Gap(4).AlignItems(ui.Center).Children(func() {
-								renderAgentTimelineLoader(c, sid, 13.5, sh.dark, p, false)
+								chat.RenderAgentTimelineLoader(c, sid, 13.5, sh.dark, p, false)
 								labelmotion.RenderMorphLabel(c, "demo-lbl-"+k.String(), "Thinking", 13.5, lblCol,
 									kit.AgentShimmerStyle(sh.dark, p, lblCol, true, false))
 								ui.Text(c, " · "+k.String()).FontSize(10).TextColor(p.Text.Alpha(0.42))
@@ -174,7 +175,7 @@ func TestSessionTimelineLoadingLibraryAndThinkingGlow(t *testing.T) {
 						}
 						// Chinese label row to verify CJK glow & alignment.
 						ui.Row(c.Key("demo-row-zh")).Gap(4).AlignItems(ui.Center).Children(func() {
-							renderAgentTimelineLoader(c, sampleIDs[pixelart.LoaderMatrixGlider], 13.5, sh.dark, p, false)
+							chat.RenderAgentTimelineLoader(c, sampleIDs[pixelart.LoaderMatrixGlider], 13.5, sh.dark, p, false)
 							labelmotion.RenderMorphLabel(c, "demo-lbl-zh", "正在思考 4 秒", 13.5, lblCol,
 								kit.AgentShimmerStyle(sh.dark, p, lblCol, true, false))
 						})

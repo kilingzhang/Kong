@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"context"
 	"encoding/json"
 	"image/png"
@@ -54,8 +55,8 @@ func TestPromptSuggestionExperimentalSettings(t *testing.T) {
 	a.material = 1
 	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
-	a.agent.binCodex.BinaryLoaded = true
-	a.agent.binCodex.Binary = agentproto.ProviderBinaryState{
+	a.chatCtrl().State.BinCodex.BinaryLoaded = true
+	a.chatCtrl().State.BinCodex.Binary = agentproto.ProviderBinaryState{
 		Driver:           agentproto.EngineCodex,
 		Installed:        true,
 		InstalledVersion: "0.164.0",
@@ -162,7 +163,7 @@ func TestPromptSuggestionComposerInteractionsAndMotionOff(t *testing.T) {
 		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
 	})
 	a := newApp()
-	a.agent.cosmosSeedOverride = 0x51a7f00d
+	a.chatCtrl().State.CosmosSeedOverride = 0x51a7f00d
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Scheme = 1
 	a.prefs.Interface.Material = 1
@@ -179,7 +180,7 @@ func TestPromptSuggestionComposerInteractionsAndMotionOff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(h.svc.Index())
+	a.chatCtrl().ApplyAgentIndex(h.svc.Index())
 
 	tt := testpreview.NewTester(t, a.view, 1024, 680)
 	tt.SetDark(false)
@@ -191,17 +192,17 @@ func TestPromptSuggestionComposerInteractionsAndMotionOff(t *testing.T) {
 	if blk == nil {
 		t.Fatal("missing focused chat block")
 	}
-	a.switchBlockSession(blk, sess.ID)
+	a.chatCtrl().SwitchBlockSession(blk, sess.ID)
 	tt.Frame()
 
 	// Helper to simulate completed turns and prompt suggestions arriving from daemon.
 	emitCompletedTurn := func(turnID, assistantText, suggestionText string) {
-		a.applyAgentSessionEvent(agentproto.SessionEvent{
+		a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 			Type:      "turn_started",
 			SessionID: sess.ID,
 			TurnID:    turnID,
 		})
-		a.applyAgentSessionEvent(agentproto.SessionEvent{
+		a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 			Type:      "item_completed",
 			SessionID: sess.ID,
 			TurnID:    turnID,
@@ -209,14 +210,14 @@ func TestPromptSuggestionComposerInteractionsAndMotionOff(t *testing.T) {
 			Status:    "assistant",
 			Text:      assistantText,
 		})
-		a.applyAgentSessionEvent(agentproto.SessionEvent{
+		a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 			Type:      "turn_completed",
 			SessionID: sess.ID,
 			TurnID:    turnID,
 			Status:    "completed",
 		})
 		if suggestionText != "" {
-			a.applyAgentSessionEvent(agentproto.SessionEvent{
+			a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 				Type:      "prompt_suggestion",
 				SessionID: sess.ID,
 				TurnID:    turnID,
@@ -267,11 +268,11 @@ func TestPromptSuggestionComposerInteractionsAndMotionOff(t *testing.T) {
 	if _, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentPromptSuggestionAcceptAction()); ok {
 		t.Fatal("expected Escape to dismiss prompt suggestion for the turn")
 	}
-	pv := a.agent.ensurePaneView(blk.ID)
+	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
 	tt.Key(0, ui.KeyTab)
 	tt.Frame()
-	if pv.draft != "" {
-		t.Fatalf("expected Tab after Escape dismiss not to fill draft, got %q", pv.draft)
+	if pv.Draft != "" {
+		t.Fatalf("expected Tab after Escape dismiss not to fill draft, got %q", pv.Draft)
 	}
 
 	// 4. Next turn suggestion: pressing Tab accepts into draft, enables Send, and typing hides badge.
@@ -282,8 +283,8 @@ func TestPromptSuggestionComposerInteractionsAndMotionOff(t *testing.T) {
 	click(t, tt, a.msg().AgentComposerPlaceholder())
 	tt.Key(0, ui.KeyTab)
 	tt.Frame()
-	if pv.draft != "Verify git diff --stat" {
-		t.Fatalf("expected Tab to fill draft with suggestion, got %q", pv.draft)
+	if pv.Draft != "Verify git diff --stat" {
+		t.Fatalf("expected Tab to fill draft with suggestion, got %q", pv.Draft)
 	}
 	if _, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentPromptSuggestionAcceptAction()); ok {
 		t.Fatal("expected accept-suggestion button hidden after Tab acceptance")
@@ -294,18 +295,18 @@ func TestPromptSuggestionComposerInteractionsAndMotionOff(t *testing.T) {
 	}
 
 	// 5. Clicking ⇥ Tab pill directly also populates draft, and typing replaces empty state cleanly.
-	pv.draft = ""
-	pv.triggerUI.pendingTextReplace = &agentPendingReplace{Start: 0, End: 100000, Text: ""}
+	pv.Draft = ""
+	pv.TriggerUI.PendingTextReplace = &chat.AgentPendingReplace{Start: 0, End: 100000, Text: ""}
 	tt.Frame()
 	emitCompletedTurn("turn-4", "Step 4 done.", "Format and run vet")
 	click(t, tt, a.msg().AgentPromptSuggestionAcceptAction())
 	tt.Frame()
-	if pv.draft != "Format and run vet" {
-		t.Fatalf("expected clicking Tab pill to fill draft, got %q", pv.draft)
+	if pv.Draft != "Format and run vet" {
+		t.Fatalf("expected clicking Tab pill to fill draft, got %q", pv.Draft)
 	}
 	// Reset and confirm typing immediately hides suggestion.
-	pv.draft = ""
-	pv.triggerUI.pendingTextReplace = &agentPendingReplace{Start: 0, End: 100000, Text: ""}
+	pv.Draft = ""
+	pv.TriggerUI.PendingTextReplace = &chat.AgentPendingReplace{Start: 0, End: 100000, Text: ""}
 	tt.Frame()
 	emitCompletedTurn("turn-5", "Step 5 done.", "Check logs")
 	click(t, tt, a.msg().AgentComposerPlaceholder())
@@ -325,13 +326,13 @@ func TestPromptSuggestionComposerInteractionsAndMotionOff(t *testing.T) {
 	// Accept with Tab and press Enter to submit/clear.
 	tt.Key(0, ui.KeyTab)
 	tt.Frame()
-	if pv.draft != "Check logs" {
-		t.Fatalf("expected Tab to fill turn-5 suggestion, got %q", pv.draft)
+	if pv.Draft != "Check logs" {
+		t.Fatalf("expected Tab to fill turn-5 suggestion, got %q", pv.Draft)
 	}
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if pv.draft != "" {
-		t.Fatalf("expected Enter to clear accepted suggestion draft upon submit, got %q", pv.draft)
+	if pv.Draft != "" {
+		t.Fatalf("expected Enter to clear accepted suggestion draft upon submit, got %q", pv.Draft)
 	}
 	mu.Lock()
 	gotStarts := turnStarts
@@ -457,12 +458,12 @@ func promptSuggestionTestLocalServer(t *testing.T) (context.Context, *kongrpc.Cl
 func withSynchronousExperimentalApply(t *testing.T) chan struct{} {
 	t.Helper()
 	done := make(chan struct{}, 1)
-	prev := agentExperimentalRunOnMain
-	agentExperimentalRunOnMain = func(fn func()) {
+	prev := chat.AgentExperimentalRunOnMain
+	chat.AgentExperimentalRunOnMain = func(fn func()) {
 		fn()
 		done <- struct{}{}
 	}
-	t.Cleanup(func() { agentExperimentalRunOnMain = prev })
+	t.Cleanup(func() { chat.AgentExperimentalRunOnMain = prev })
 	return done
 }
 
@@ -479,7 +480,7 @@ func TestPromptSuggestionConnectPullsServerState(t *testing.T) {
 	a.server.Connected = true
 	done := withSynchronousExperimentalApply(t)
 
-	a.refreshAgentExperimentalStatusAsync()
+	a.chatCtrl().RefreshAgentExperimentalStatusAsync()
 	select {
 	case <-done:
 	case <-time.After(3 * time.Second):
@@ -502,18 +503,18 @@ func TestPromptSuggestionConnectDoesNotPushLocalPreferences(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	_, cl := promptSuggestionTestLocalServer(t)
 
-	prevFetch := agentExperimentalStatusFetch
-	agentExperimentalStatusFetch = func(context.Context, *kongrpc.Client) (agentproto.ExperimentalState, error) {
+	prevFetch := chat.AgentExperimentalStatusFetch
+	chat.AgentExperimentalStatusFetch = func(context.Context, *kongrpc.Client) (agentproto.ExperimentalState, error) {
 		return agentproto.ExperimentalState{}, context.DeadlineExceeded
 	}
-	t.Cleanup(func() { agentExperimentalStatusFetch = prevFetch })
+	t.Cleanup(func() { chat.AgentExperimentalStatusFetch = prevFetch })
 
 	a := newApp()
 	a.prefs.Developer.PromptSuggestions = true
 	a.server.Client = cl
 	a.server.Connected = true
 
-	a.onAgentServerConnected(agentproto.IndexSnapshot{}, false)
+	a.chatCtrl().OnAgentServerConnected(agentproto.IndexSnapshot{}, false)
 	time.Sleep(250 * time.Millisecond)
 
 	var st agentproto.ExperimentalState
@@ -539,16 +540,16 @@ func TestPromptSuggestionStaleStatusPullDoesNotRevertToggle(t *testing.T) {
 
 	release := make(chan struct{})
 	fetchStarted := make(chan struct{})
-	prevFetch := agentExperimentalStatusFetch
-	agentExperimentalStatusFetch = func(ctx context.Context, client *kongrpc.Client) (agentproto.ExperimentalState, error) {
+	prevFetch := chat.AgentExperimentalStatusFetch
+	chat.AgentExperimentalStatusFetch = func(ctx context.Context, client *kongrpc.Client) (agentproto.ExperimentalState, error) {
 		close(fetchStarted)
 		<-release
 		return agentproto.ExperimentalState{Config: agentproto.ExperimentalConfig{PromptSuggestions: false}}, nil
 	}
-	t.Cleanup(func() { agentExperimentalStatusFetch = prevFetch })
+	t.Cleanup(func() { chat.AgentExperimentalStatusFetch = prevFetch })
 	done := withSynchronousExperimentalApply(t)
 
-	a.refreshAgentExperimentalStatusAsync()
+	a.chatCtrl().RefreshAgentExperimentalStatusAsync()
 	select {
 	case <-fetchStarted:
 	case <-time.After(3 * time.Second):
@@ -556,7 +557,7 @@ func TestPromptSuggestionStaleStatusPullDoesNotRevertToggle(t *testing.T) {
 	}
 
 	a.prefs.Developer.PromptSuggestions = true
-	a.syncAgentExperimentalSettings()
+	a.chatCtrl().SyncAgentExperimentalSettings()
 	close(release)
 	select {
 	case <-done:
@@ -594,7 +595,7 @@ func TestPromptSuggestionPreservedAcrossSessionSwitchAndAttach(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(h.svc.Index())
+	a.chatCtrl().ApplyAgentIndex(h.svc.Index())
 
 	tt := testpreview.NewTester(t, a.view, 1024, 680)
 	tt.SetDark(false)
@@ -608,18 +609,18 @@ func TestPromptSuggestionPreservedAcrossSessionSwitchAndAttach(t *testing.T) {
 	}
 
 	// Start in Session A, begin turn-1, then switch to Session B without waiting.
-	a.switchBlockSession(blk, sessA.ID)
+	a.chatCtrl().SwitchBlockSession(blk, sessA.ID)
 	tt.Frame()
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "turn_started",
 		SessionID: sessA.ID,
 		TurnID:    "turn-a-1",
 	})
-	a.switchBlockSession(blk, sessB.ID)
+	a.chatCtrl().SwitchBlockSession(blk, sessB.ID)
 	tt.Frame()
 
 	// Session A finishes in background and emits prompt_suggestion.
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "item_completed",
 		SessionID: sessA.ID,
 		TurnID:    "turn-a-1",
@@ -627,13 +628,13 @@ func TestPromptSuggestionPreservedAcrossSessionSwitchAndAttach(t *testing.T) {
 		Status:    "assistant",
 		Text:      "Done in background.",
 	})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "turn_completed",
 		SessionID: sessA.ID,
 		TurnID:    "turn-a-1",
 		Status:    "completed",
 	})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "prompt_suggestion",
 		SessionID: sessA.ID,
 		TurnID:    "turn-a-1",
@@ -642,7 +643,7 @@ func TestPromptSuggestionPreservedAcrossSessionSwitchAndAttach(t *testing.T) {
 
 	// Simulate disk-cache restore (or a hydrate missing PromptSuggestion for the same turn)
 	// followed by lightweight attach/replay before switching back to Session A.
-	a.applyAgentHydrateResultWithOptions(agentproto.HydrateResult{
+	a.chatCtrl().ApplyAgentHydrateResultWithOptions(agentproto.HydrateResult{
 		Session: agentproto.Session{ID: sessA.ID, ProjectID: proj.ID, Status: "idle"},
 		Turns: []agentproto.HydrateTurn{{
 			TurnID: "turn-a-1",
@@ -655,7 +656,7 @@ func TestPromptSuggestionPreservedAcrossSessionSwitchAndAttach(t *testing.T) {
 			}},
 		}},
 	}, false, true)
-	a.applyAgentAttachResult(sessA.ID, agentproto.HydrateResult{
+	a.chatCtrl().ApplyAgentAttachResult(sessA.ID, agentproto.HydrateResult{
 		Session:  agentproto.Session{ID: sessA.ID, ProjectID: proj.ID, Status: "idle"},
 		Replayed: true,
 		PromptSuggestion: &agentproto.PromptSuggestion{
@@ -665,7 +666,7 @@ func TestPromptSuggestionPreservedAcrossSessionSwitchAndAttach(t *testing.T) {
 	})
 
 	// Switch back to Session A and verify the suggestion pill & Tab fill work.
-	a.switchBlockSession(blk, sessA.ID)
+	a.chatCtrl().SwitchBlockSession(blk, sessA.ID)
 	tt.Frame()
 	if _, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentPromptSuggestionAcceptAction()); !ok {
 		t.Fatal("expected prompt suggestion accept pill visible after switching back to Session A")
@@ -673,7 +674,7 @@ func TestPromptSuggestionPreservedAcrossSessionSwitchAndAttach(t *testing.T) {
 	click(t, tt, a.msg().AgentComposerPlaceholder())
 	tt.Key(0, ui.KeyTab)
 	tt.Frame()
-	if pv := a.agent.ensurePaneView(blk.ID); pv.draft != "Run go vet ./..." {
-		t.Fatalf("expected Tab after switching back to fill suggestion draft, got %q", pv.draft)
+	if pv := a.chatCtrl().State.EnsurePaneView(blk.ID); pv.Draft != "Run go vet ./..." {
+		t.Fatalf("expected Tab after switching back to fill suggestion draft, got %q", pv.Draft)
 	}
 }

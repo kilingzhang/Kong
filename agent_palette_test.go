@@ -25,8 +25,8 @@ func TestQuickPaletteHidesSettledAndArchivedSessions(t *testing.T) {
 		Sessions:         []agentproto.Session{open, settled},
 		ArchivedSessions: []agentproto.Session{archived},
 	}
-	a.applyAgentIndex(snapshot)
-	a.agent.sidebarSearch.ProjectFilterIDs[project.ID] = true
+	a.chatCtrl().ApplyAgentIndex(snapshot)
+	a.chatCtrl().State.SidebarSearch.ProjectFilterIDs[project.ID] = true
 	for _, sess := range []agentproto.Session{settled, archived} {
 		id := sess.ID + "-terminal"
 		a.wsCtrl().SessionLayouts[kit.SessionPaneOwnerKey(sess.ID, "", "")] = &sessionPaneLayout{
@@ -70,7 +70,7 @@ func TestQuickPaletteHidesSettledAndArchivedSessions(t *testing.T) {
 	archived.ArchivedAt = nil
 	snapshot.Sessions = []agentproto.Session{open, settled, archived}
 	snapshot.ArchivedSessions = nil
-	a.applyAgentIndex(snapshot)
+	a.chatCtrl().ApplyAgentIndex(snapshot)
 	for _, sess := range []agentproto.Session{settled, archived} {
 		search(sess.Title)
 		assertOption(sess.Title, true)

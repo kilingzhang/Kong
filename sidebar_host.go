@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"context"
 	"sync"
 	"time"
@@ -17,7 +18,7 @@ import (
 
 func (a *app) sidebarUI() *sidebarui.Controller {
 	if a.subsystems.sidebar == nil {
-		a.subsystems.sidebar = sidebarui.New(&sidebarHost{a: a}, &a.agent.sidebarSearch, &a.agent.sidebarShelves, &a.agent.paletteNav.PaletteState, &a.agent.searchQuery)
+		a.subsystems.sidebar = sidebarui.New(&sidebarHost{a: a}, &a.chatCtrl().State.SidebarSearch, &a.chatCtrl().State.SidebarShelves, &a.chatCtrl().State.PaletteNav.PaletteState, &a.chatCtrl().State.SearchQuery)
 	}
 	return a.subsystems.sidebar
 }
@@ -54,54 +55,54 @@ func (h *sidebarHost) SetPreferencesScheme(scheme int) { h.a.prefs.Interface.Sch
 func (h *sidebarHost) PreferencesLayout() int          { return h.a.prefs.Interface.Layout }
 func (h *sidebarHost) PreferencesChanged()             { h.a.preferencesChanged() }
 
-func (h *sidebarHost) IndexRevision() uint64               { return h.a.agent.index.Revision }
-func (h *sidebarHost) IndexProjects() []agentproto.Project { return h.a.agent.index.Projects }
-func (h *sidebarHost) IndexSessions() []agentproto.Session { return h.a.agent.index.Sessions }
+func (h *sidebarHost) IndexRevision() uint64               { return h.a.chatCtrl().State.Index.Revision }
+func (h *sidebarHost) IndexProjects() []agentproto.Project { return h.a.chatCtrl().State.Index.Projects }
+func (h *sidebarHost) IndexSessions() []agentproto.Session { return h.a.chatCtrl().State.Index.Sessions }
 func (h *sidebarHost) IndexArchivedSessions() []agentproto.Session {
-	return h.a.agent.index.ArchivedSessions
+	return h.a.chatCtrl().State.Index.ArchivedSessions
 }
 func (h *sidebarHost) ConfirmedOfflineRemoteHostsHash() uint64 {
 	return h.a.gwMgr().ConfirmedOfflineRemoteHostsHash()
 }
 func (h *sidebarHost) FindProject(id string) (agentproto.Project, bool) {
-	return h.a.agentFindProject(id)
+	return h.a.chatCtrl().AgentFindProject(id)
 }
 func (h *sidebarHost) FindSession(id string) (agentproto.Session, bool) {
-	return h.a.agentFindSession(id)
+	return h.a.chatCtrl().AgentFindSession(id)
 }
-func (h *sidebarHost) UserProjects() []agentproto.Project { return h.a.agentUserProjects() }
-func (h *sidebarHost) HasCreationProject() bool           { return h.a.hasCreationProject() }
+func (h *sidebarHost) UserProjects() []agentproto.Project { return h.a.chatCtrl().AgentUserProjects() }
+func (h *sidebarHost) HasCreationProject() bool           { return h.a.chatCtrl().HasCreationProject() }
 func (h *sidebarHost) FilteredProjects(q string) []agentproto.Project {
-	return h.a.agentFilteredProjects(q)
+	return h.a.chatCtrl().AgentFilteredProjects(q)
 }
 func (h *sidebarHost) ScopedFilterProjects() []agentproto.Project {
-	return h.a.agentScopedFilterProjects()
+	return h.a.chatCtrl().AgentScopedFilterProjects()
 }
 func (h *sidebarHost) MatchingSessions(q string) []agentproto.Session {
-	return h.a.agentMatchingSessions(q)
+	return h.a.chatCtrl().AgentMatchingSessions(q)
 }
 func (h *sidebarHost) SessionMatchesQuery(sess agentproto.Session, proj agentproto.Project, q string) bool {
-	return h.a.agentSessionMatchesQuery(sess, proj, q)
+	return h.a.chatCtrl().AgentSessionMatchesQuery(sess, proj, q)
 }
-func (h *sidebarHost) IsMachineInScope(sid string) bool { return h.a.agentIsMachineInScope(sid) }
+func (h *sidebarHost) IsMachineInScope(sid string) bool { return h.a.chatCtrl().AgentIsMachineInScope(sid) }
 func (h *sidebarHost) IsSessionInScope(sess agentproto.Session) bool {
-	return h.a.agentIsSessionInScope(sess)
+	return h.a.chatCtrl().AgentIsSessionInScope(sess)
 }
-func (h *sidebarHost) SingleMachineFilterID() string     { return h.a.agentSingleMachineFilterID() }
-func (h *sidebarHost) ClearMachineFilter()               { h.a.agentClearMachineFilter() }
-func (h *sidebarHost) ToggleMachineFilter(sid string)    { h.a.agentToggleMachineFilter(sid) }
-func (h *sidebarHost) ClearProjectFilter()               { h.a.agentClearProjectFilter() }
-func (h *sidebarHost) ToggleProjectFilter(pid string)    { h.a.agentToggleProjectFilter(pid) }
-func (h *sidebarHost) SetSingleProjectFilter(pid string) { h.a.agentSetSingleProjectFilter(pid) }
-func (h *sidebarHost) ClearSidebarFilters()              { h.a.agentClearSidebarFilters() }
+func (h *sidebarHost) SingleMachineFilterID() string     { return h.a.chatCtrl().AgentSingleMachineFilterID() }
+func (h *sidebarHost) ClearMachineFilter()               { h.a.chatCtrl().AgentClearMachineFilter() }
+func (h *sidebarHost) ToggleMachineFilter(sid string)    { h.a.chatCtrl().AgentToggleMachineFilter(sid) }
+func (h *sidebarHost) ClearProjectFilter()               { h.a.chatCtrl().AgentClearProjectFilter() }
+func (h *sidebarHost) ToggleProjectFilter(pid string)    { h.a.chatCtrl().AgentToggleProjectFilter(pid) }
+func (h *sidebarHost) SetSingleProjectFilter(pid string) { h.a.chatCtrl().AgentSetSingleProjectFilter(pid) }
+func (h *sidebarHost) ClearSidebarFilters()              { h.a.chatCtrl().AgentClearSidebarFilters() }
 func (h *sidebarHost) PinnedSessionMoveBounds(id string) (bool, bool) {
-	return h.a.agentPinnedSessionMoveBounds(id)
+	return h.a.chatCtrl().AgentPinnedSessionMoveBounds(id)
 }
 func (h *sidebarHost) CachedGitBranchForProject(p agentproto.Project) (string, bool) {
-	return h.a.agentCachedGitBranchForProject(p)
+	return h.a.chatCtrl().AgentCachedGitBranchForProject(p)
 }
 func (h *sidebarHost) SyncPending(c *ui.Context, projectID string) bool {
-	return h.a.agentPendingOpActive(c, agentPendingOpKey(agentPendingSync, projectID))
+	return h.a.chatCtrl().AgentPendingOpActive(c, chat.AgentPendingOpKey(chat.AgentPendingSync, projectID))
 }
 func (h *sidebarHost) WorktreeSidebarLabel(sess agentproto.Session) string {
 	return worktreeui.SidebarSessionLabel(sess)
@@ -109,29 +110,29 @@ func (h *sidebarHost) WorktreeSidebarLabel(sess agentproto.Session) string {
 func (h *sidebarHost) EngineDisplayLabel(tx locales.Messages, engine string) string {
 	return h.a.settingsCtrl().EngineDisplayLabel(tx, engine)
 }
-func (h *sidebarHost) SessionTitleText(title string) string { return agentSessionTitleText(title) }
+func (h *sidebarHost) SessionTitleText(title string) string { return chat.AgentSessionTitleText(title) }
 func (h *sidebarHost) TitleRegenBlockedReason(tx locales.Messages, sess agentproto.Session, turnRunning bool) string {
-	return agentTitleRegenBlockedReason(tx, sess, turnRunning)
+	return chat.AgentTitleRegenBlockedReason(tx, sess, turnRunning)
 }
 func (h *sidebarHost) IsUntouchedEmptySession(s agentproto.Session) bool {
-	return isUntouchedEmptySession(s)
+	return chat.IsUntouchedEmptySession(s)
 }
 func (h *sidebarHost) SessionCopyID(s agentproto.Session) string { return agentSessionCopyID(s) }
 func (h *sidebarHost) FormatTurnStallText(tx locales.Messages, now time.Time, stall *agentproto.SessionStallState) string {
-	return formatAgentTurnStallText(tx, now, stall)
+	return chat.FormatAgentTurnStallText(tx, now, stall)
 }
 func (h *sidebarHost) BuildSessionReference(sess agentproto.Session, projectName string) any {
-	return h.a.buildAgentSessionReference(sess, projectName)
+	return h.a.chatCtrl().BuildAgentSessionReference(sess, projectName)
 }
 func (h *sidebarHost) SessionViewInfo(sessionID string) sidebarui.SessionViewInfo {
-	sv := h.a.agent.sessions[sessionID]
+	sv := h.a.chatCtrl().State.Sessions[sessionID]
 	if sv == nil {
 		return sidebarui.SessionViewInfo{}
 	}
 	return sidebarui.SessionViewInfo{
 		PendingRequests: len(sv.PendingRequests),
 		Goal:            sv.Goal,
-		HasSwarmBoard:   sv.swarmBoard != nil,
+		HasSwarmBoard:   sv.SwarmBoard != nil,
 	}
 }
 
@@ -167,7 +168,7 @@ func (h *sidebarHost) RemoteHosts() []sidebarui.RemoteHostInfo {
 }
 
 func (h *sidebarHost) ActiveSidebarSessionID() string {
-	return h.a.activeSidebarSessionID(h.a.wsCtrl().EnsureLayout())
+	return h.a.chatCtrl().ActiveSidebarSessionID(h.a.wsCtrl().EnsureLayout())
 }
 
 func (h *sidebarHost) PaletteWorkspaceState() sidebarui.PaletteWorkspaceState {
@@ -182,11 +183,11 @@ func (h *sidebarHost) PaletteWorkspaceState() sidebarui.PaletteWorkspaceState {
 		ws.ActiveBlockID = win.FocusedBlockID
 		if blk := wl.Blocks[ws.ActiveBlockID]; blk != nil {
 			if blk.Kind == blockKindAgentChat && blk.SessionID != "" {
-				ws.ActiveSession, ws.HasActiveSession = h.a.agentFindSession(blk.SessionID)
+				ws.ActiveSession, ws.HasActiveSession = h.a.chatCtrl().AgentFindSession(blk.SessionID)
 			} else if blk.AgentSessionID != "" {
-				ws.ActiveSession, ws.HasActiveSession = h.a.agentFindSession(blk.AgentSessionID)
-			} else if chatBlk := h.a.primaryChatBlockInWindow(win); chatBlk != nil && chatBlk.SessionID != "" {
-				ws.ActiveSession, ws.HasActiveSession = h.a.agentFindSession(chatBlk.SessionID)
+				ws.ActiveSession, ws.HasActiveSession = h.a.chatCtrl().AgentFindSession(blk.AgentSessionID)
+			} else if chatBlk := h.a.chatCtrl().PrimaryChatBlockInWindow(win); chatBlk != nil && chatBlk.SessionID != "" {
+				ws.ActiveSession, ws.HasActiveSession = h.a.chatCtrl().AgentFindSession(chatBlk.SessionID)
 			}
 		}
 		if ws.ActiveBlockID != "" {
@@ -269,7 +270,7 @@ func (h *sidebarHost) SplitFocusedBlock(blockID, direction string) {
 		if win := wl.ActiveWindow(); win != nil {
 			win.FocusedBlockID = newID
 		}
-		h.a.recordWorkspaceNav()
+		h.a.chatCtrl().RecordWorkspaceNav()
 	}
 }
 func (h *sidebarHost) SwapWithNextBlock(blockID string) { h.a.wsCtrl().EnsureLayout().SwapWithNext(blockID) }
@@ -293,7 +294,7 @@ func (h *sidebarHost) FocusTerminalBlock(te sidebarui.TerminalEntry) {
 			}
 			w.FocusedBlockID = te.BlockID
 			h.a.term.MarkPendingFocus(te.BlockID, true)
-			h.a.recordWorkspaceNav()
+			h.a.chatCtrl().RecordWorkspaceNav()
 			return
 		}
 	}
@@ -302,7 +303,7 @@ func (h *sidebarHost) FocusTerminalBlock(te sidebarui.TerminalEntry) {
 		return
 	}
 	if te.AgentSessionID != "" {
-		h.a.bindActivePaneToSession(te.AgentSessionID)
+		h.a.chatCtrl().BindActivePaneToSession(te.AgentSessionID)
 	} else if te.StashKey != "" {
 		if rest, ok := cutPrefix(te.StashKey, "draft:"); ok {
 			if parts := splitN2(rest, ":"); len(parts) == 2 {
@@ -314,7 +315,7 @@ func (h *sidebarHost) FocusTerminalBlock(te sidebarui.TerminalEntry) {
 					if cw := wl.WindowContainingBlock(cid); cw != nil {
 						wl.ActiveWindowID = cw.ID
 					}
-					h.a.switchChatBlockToDraft(chatBlk, parts[1])
+					h.a.chatCtrl().SwitchChatBlockToDraft(chatBlk, parts[1])
 				}
 			}
 		}
@@ -334,7 +335,7 @@ func (h *sidebarHost) FocusTerminalBlock(te sidebarui.TerminalEntry) {
 		w.FocusedBlockID = te.BlockID
 		h.a.term.MarkPendingFocus(te.BlockID, true)
 	}
-	h.a.recordWorkspaceNav()
+	h.a.chatCtrl().RecordWorkspaceNav()
 }
 func cutPrefix(s, p string) (string, bool) {
 	if len(s) >= len(p) && s[:len(p)] == p {
@@ -359,34 +360,34 @@ func (h *sidebarHost) OpenExplorerPath(rootPath string) {
 	h.a.explorer().OpenExplorerInWorkspace("", rootPath)
 }
 func (h *sidebarHost) CreateSession(projectID, blockID string) {
-	h.a.agentCreateSession(projectID, blockID)
+	h.a.chatCtrl().AgentCreateSession(projectID, blockID)
 }
 func (h *sidebarHost) SelectProjectForPane(blockID, pid string) {
-	h.a.agentSelectProjectForPane(blockID, pid)
+	h.a.chatCtrl().AgentSelectProjectForPane(blockID, pid)
 }
-func (h *sidebarHost) OpenProjectPicker(blockID string)        { h.a.agentOpenProjectPicker(blockID) }
+func (h *sidebarHost) OpenProjectPicker(blockID string)        { h.a.chatCtrl().AgentOpenProjectPicker(blockID) }
 func (h *sidebarHost) OpenRemoteProjectPicker(sid, bid string) { h.a.openRemoteProjectPicker(sid, bid) }
-func (h *sidebarHost) RemoveProject(projectID string)          { h.a.agentRemoveProject(projectID) }
-func (h *sidebarHost) ToggleProjectPin(projectID string)       { h.a.agentToggleProjectPin(projectID) }
+func (h *sidebarHost) RemoveProject(projectID string)          { h.a.chatCtrl().AgentRemoveProject(projectID) }
+func (h *sidebarHost) ToggleProjectPin(projectID string)       { h.a.chatCtrl().AgentToggleProjectPin(projectID) }
 func (h *sidebarHost) SetRememberedNewSessionProjectID(p string) {
 	h.a.gwMgr().SetRememberedNewSessionProjectID(p)
 }
-func (h *sidebarHost) BindActivePaneToSession(sid string) { h.a.bindActivePaneToSession(sid) }
+func (h *sidebarHost) BindActivePaneToSession(sid string) { h.a.chatCtrl().BindActivePaneToSession(sid) }
 func (h *sidebarHost) EnterPhoneThreadView()              { h.a.wsCtrl().EnterPhoneThreadView() }
-func (h *sidebarHost) RenameSession(sid, title string)    { h.a.agentRenameSession(sid, title) }
-func (h *sidebarHost) RegenerateSessionTitle(sid string)  { h.a.agentRegenerateSessionTitle(sid) }
-func (h *sidebarHost) ForkSession(sid, targetBlk string)  { h.a.agentForkSession(sid, targetBlk) }
+func (h *sidebarHost) RenameSession(sid, title string)    { h.a.chatCtrl().AgentRenameSession(sid, title) }
+func (h *sidebarHost) RegenerateSessionTitle(sid string)  { h.a.chatCtrl().AgentRegenerateSessionTitle(sid) }
+func (h *sidebarHost) ForkSession(sid, targetBlk string)  { h.a.chatCtrl().AgentForkSession(sid, targetBlk) }
 func (h *sidebarHost) RequestArchiveWithCheck(sid string) {
 	h.a.worktreeUI().RequestArchiveWithCheck(sid)
 }
-func (h *sidebarHost) MovePinnedSession(sid string, d int)  { h.a.agentMovePinnedSession(sid, d) }
-func (h *sidebarHost) SetSessionPinned(sid string, p bool)  { h.a.agentSetSessionPinned(sid, p) }
-func (h *sidebarHost) ToggleSessionPin(sid string)          { h.a.agentToggleSessionPin(sid) }
-func (h *sidebarHost) SetSessionSettled(sid string, s bool) { h.a.agentSetSessionSettled(sid, s) }
-func (h *sidebarHost) ToggleSessionSettled(sid string)      { h.a.agentToggleSessionSettled(sid) }
-func (h *sidebarHost) SetSessionUnread(sid string, u bool)  { h.a.agentSetSessionUnread(sid, u) }
-func (h *sidebarHost) ToggleSessionUnread(sid string)       { h.a.agentToggleSessionUnread(sid) }
-func (h *sidebarHost) TriggerShortcutNewSession()           { h.a.triggerShortcutNewSession() }
+func (h *sidebarHost) MovePinnedSession(sid string, d int)  { h.a.chatCtrl().AgentMovePinnedSession(sid, d) }
+func (h *sidebarHost) SetSessionPinned(sid string, p bool)  { h.a.chatCtrl().AgentSetSessionPinned(sid, p) }
+func (h *sidebarHost) ToggleSessionPin(sid string)          { h.a.chatCtrl().AgentToggleSessionPin(sid) }
+func (h *sidebarHost) SetSessionSettled(sid string, s bool) { h.a.chatCtrl().AgentSetSessionSettled(sid, s) }
+func (h *sidebarHost) ToggleSessionSettled(sid string)      { h.a.chatCtrl().AgentToggleSessionSettled(sid) }
+func (h *sidebarHost) SetSessionUnread(sid string, u bool)  { h.a.chatCtrl().AgentSetSessionUnread(sid, u) }
+func (h *sidebarHost) ToggleSessionUnread(sid string)       { h.a.chatCtrl().AgentToggleSessionUnread(sid) }
+func (h *sidebarHost) TriggerShortcutNewSession()           { h.a.chatCtrl().TriggerShortcutNewSession() }
 func (h *sidebarHost) TriggerSidebarPullRefresh()           { h.a.triggerSidebarPullRefresh() }
 func (h *sidebarHost) CanOpenInLocalHostShell(sid string) bool {
 	return h.a.gwMgr().CanOpenInLocalHostShell(sid)
@@ -458,9 +459,9 @@ func (a *app) triggerSidebarPullRefresh() {
 	if a == nil {
 		return
 	}
-	a.agent.sidebarShelves.SidebarRefreshSeq++
+	a.chatCtrl().State.SidebarShelves.SidebarRefreshSeq++
 	a.gwMgr().RefreshServerStatus()
-	a.refreshCodexStatusAsync()
+	a.chatCtrl().RefreshCodexStatusAsync()
 	if a.winLifecycle.runtimeReady {
 		a.cloudMesh().TriggerSync()
 	}
@@ -483,7 +484,7 @@ func (a *app) triggerSidebarPullRefresh() {
 	a.gw.Mu.RUnlock()
 
 	if len(targets) == 0 {
-		a.agent.sidebarShelves.SidebarRefresh.Refreshing = false
+		a.chatCtrl().State.SidebarShelves.SidebarRefresh.Refreshing = false
 		a.invalidateAllWindows()
 		return
 	}
@@ -523,13 +524,13 @@ func (a *app) triggerSidebarPullRefresh() {
 			}
 			wg.Wait()
 		}
-		a.agentRunMain(func() {
+		a.chatCtrl().AgentRunMain(func() {
 			for _, res := range results {
 				if a.gwMgr().ServerGenFor(res.sid) == res.gen {
 					a.gwMgr().RecordServerAgentIndex(res.sid, res.snap)
 				}
 			}
-			a.agent.sidebarShelves.SidebarRefresh.Refreshing = false
+			a.chatCtrl().State.SidebarShelves.SidebarRefresh.Refreshing = false
 			a.invalidateAllWindows()
 		})
 	})

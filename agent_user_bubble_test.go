@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"kong/internal/ui/kit"
 	"testing"
 	"time"
@@ -20,15 +21,15 @@ func TestAgentUserBubbleClampMeasuresAndClickExpands(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	tt := newTester(t, a)
 	tt.SetSize(1100, 780)
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 
 	long := "Deploy the new build to staging first, verify the migration report, check the latency budget, compare the error rate against the previous release, then promote to production only after the canary window closes without regressions.\n\nSecond paragraph with the rollback plan.\n\nThird paragraph with the verification commands.\n\nFourth paragraph with the monitoring links.\n\nFifth paragraph with the release note draft.\n\nSixth paragraph that should stay behind the fold."
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u-long", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: long},
 	}
 	sv.ContentSeq++
@@ -62,7 +63,7 @@ func TestAgentUserBubbleClampMeasuresAndClickExpands(t *testing.T) {
 	}
 
 	// A short message is never clamped and adds no toggle.
-	sv.Items = append(sv.Items, &agentRenderItem{
+	sv.Items = append(sv.Items, &chat.AgentRenderItem{
 		ID: "u-short", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Short follow-up.",
 	})
 	sv.ContentSeq++

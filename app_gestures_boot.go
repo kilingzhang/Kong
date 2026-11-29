@@ -92,11 +92,11 @@ func (a *app) handleSidebarGestureWithContext(c *ui.Context, ev ui.InputEvent) b
 }
 
 func (a *app) resetContentHistorySwipe() {
-	a.agent.paletteNav.swipeDir = 0
-	a.agent.paletteNav.swipeDist = 0
-	a.agent.paletteNav.swipeY = 0
-	a.agent.paletteNav.swipeLocked = false
-	a.agent.paletteNav.swipeIgnored = false
+	a.chatCtrl().State.PaletteNav.SwipeDir = 0
+	a.chatCtrl().State.PaletteNav.SwipeDist = 0
+	a.chatCtrl().State.PaletteNav.SwipeY = 0
+	a.chatCtrl().State.PaletteNav.SwipeLocked = false
+	a.chatCtrl().State.PaletteNav.SwipeIgnored = false
 }
 
 func (a *app) handleContentHistoryGestureWithContext(c *ui.Context, ev ui.InputEvent) bool {
@@ -118,7 +118,7 @@ func (a *app) handleContentHistoryGestureWithContext(c *ui.Context, ev ui.InputE
 	}
 	if ev.Phase == ui.ScrollPhaseEnded || ev.Phase == ui.ScrollPhaseCanceled {
 		defer a.resetContentHistorySwipe()
-		if a.agent.paletteNav.swipeLocked && a.agent.paletteNav.swipeDir != 0 {
+		if a.chatCtrl().State.PaletteNav.SwipeLocked && a.chatCtrl().State.PaletteNav.SwipeDir != 0 {
 			return true
 		}
 		return false
@@ -130,64 +130,64 @@ func (a *app) handleContentHistoryGestureWithContext(c *ui.Context, ev ui.InputE
 	if now.IsZero() {
 		now = time.Now()
 	}
-	if now.Sub(a.agent.paletteNav.swipeTime) > 300*time.Millisecond {
+	if now.Sub(a.chatCtrl().State.PaletteNav.SwipeTime) > 300*time.Millisecond {
 		a.resetContentHistorySwipe()
 	}
 	swipeDX := workspace.TrackpadSwipeDX(ev)
 	// Preserve the left-edge trackpad swipe to reopen a collapsed left sidebar.
-	if a.collapsed && f.Layout == 1 && f.Gesture != "Off" && ev.X < 48 && swipeDX < 0 && !a.agent.paletteNav.swipeLocked {
+	if a.collapsed && f.Layout == 1 && f.Gesture != "Off" && ev.X < 48 && swipeDX < 0 && !a.chatCtrl().State.PaletteNav.SwipeLocked {
 		return false
 	}
-	if a.agent.paletteNav.swipeIgnored {
-		a.agent.paletteNav.swipeTime = now
+	if a.chatCtrl().State.PaletteNav.SwipeIgnored {
+		a.chatCtrl().State.PaletteNav.SwipeTime = now
 		return false
 	}
-	if !a.agent.paletteNav.swipeLocked && ev.DX != 0 && c != nil && c.CanScrollUnderPointer(ev.DX, 0) {
+	if !a.chatCtrl().State.PaletteNav.SwipeLocked && ev.DX != 0 && c != nil && c.CanScrollUnderPointer(ev.DX, 0) {
 		a.resetContentHistorySwipe()
-		a.agent.paletteNav.swipeIgnored = true
-		a.agent.paletteNav.swipeTime = now
+		a.chatCtrl().State.PaletteNav.SwipeIgnored = true
+		a.chatCtrl().State.PaletteNav.SwipeTime = now
 		return false
 	}
-	if !a.agent.paletteNav.swipeLocked {
-		a.agent.paletteNav.swipeDist += swipeDX
-		a.agent.paletteNav.swipeY += ev.DY
-		a.agent.paletteNav.swipeTime = now
-		absX := math.Abs(float64(a.agent.paletteNav.swipeDist))
-		absY := math.Abs(float64(a.agent.paletteNav.swipeY))
+	if !a.chatCtrl().State.PaletteNav.SwipeLocked {
+		a.chatCtrl().State.PaletteNav.SwipeDist += swipeDX
+		a.chatCtrl().State.PaletteNav.SwipeY += ev.DY
+		a.chatCtrl().State.PaletteNav.SwipeTime = now
+		absX := math.Abs(float64(a.chatCtrl().State.PaletteNav.SwipeDist))
+		absY := math.Abs(float64(a.chatCtrl().State.PaletteNav.SwipeY))
 		if absX < 12 && absY < 12 {
 			return false
 		}
-		a.agent.paletteNav.swipeLocked = true
+		a.chatCtrl().State.PaletteNav.SwipeLocked = true
 		if absX <= absY*2.0 || absX <= 0 {
-			a.agent.paletteNav.swipeIgnored = true
+			a.chatCtrl().State.PaletteNav.SwipeIgnored = true
 			return false
 		}
 		dir := 1
-		if a.agent.paletteNav.swipeDist < 0 {
+		if a.chatCtrl().State.PaletteNav.SwipeDist < 0 {
 			dir = -1
 		}
-		if !a.canNavigateHistory(dir) {
-			a.agent.paletteNav.swipeIgnored = true
-			a.agent.paletteNav.swipeDir = 0
-			a.agent.paletteNav.swipeDist = 0
+		if !a.chatCtrl().CanNavigateHistory(dir) {
+			a.chatCtrl().State.PaletteNav.SwipeIgnored = true
+			a.chatCtrl().State.PaletteNav.SwipeDir = 0
+			a.chatCtrl().State.PaletteNav.SwipeDist = 0
 			return false
 		}
-		a.agent.paletteNav.swipeDir = dir
+		a.chatCtrl().State.PaletteNav.SwipeDir = dir
 	} else {
-		a.agent.paletteNav.swipeDist += swipeDX
-		a.agent.paletteNav.swipeTime = now
+		a.chatCtrl().State.PaletteNav.SwipeDist += swipeDX
+		a.chatCtrl().State.PaletteNav.SwipeTime = now
 	}
 	const triggerDist = 80
-	if a.agent.paletteNav.swipeDir < 0 {
-		if a.agent.paletteNav.swipeDist <= -triggerDist {
-			a.navigateHistory(-1)
+	if a.chatCtrl().State.PaletteNav.SwipeDir < 0 {
+		if a.chatCtrl().State.PaletteNav.SwipeDist <= -triggerDist {
+			a.chatCtrl().NavigateHistory(-1)
 			a.resetContentHistorySwipe()
 		}
 		return true
 	}
-	if a.agent.paletteNav.swipeDir > 0 {
-		if a.agent.paletteNav.swipeDist >= triggerDist {
-			a.navigateHistory(1)
+	if a.chatCtrl().State.PaletteNav.SwipeDir > 0 {
+		if a.chatCtrl().State.PaletteNav.SwipeDist >= triggerDist {
+			a.chatCtrl().NavigateHistory(1)
 			a.resetContentHistorySwipe()
 		}
 		return true
@@ -196,20 +196,20 @@ func (a *app) handleContentHistoryGestureWithContext(c *ui.Context, ev ui.InputE
 }
 
 func (a *app) historySwipeOverlay(c *ui.Context, p kit.Palette) {
-	if a.agent.paletteNav.swipeDir == 0 || a.agent.paletteNav.swipeDist == 0 || time.Since(a.agent.paletteNav.swipeTime) > 280*time.Millisecond {
+	if a.chatCtrl().State.PaletteNav.SwipeDir == 0 || a.chatCtrl().State.PaletteNav.SwipeDist == 0 || time.Since(a.chatCtrl().State.PaletteNav.SwipeTime) > 280*time.Millisecond {
 		return
 	}
-	if !a.canNavigateHistory(a.agent.paletteNav.swipeDir) {
+	if !a.chatCtrl().CanNavigateHistory(a.chatCtrl().State.PaletteNav.SwipeDir) {
 		return
 	}
-	prog := min(float32(1), float32(math.Abs(float64(a.agent.paletteNav.swipeDist))/80))
+	prog := min(float32(1), float32(math.Abs(float64(a.chatCtrl().State.PaletteNav.SwipeDist))/80))
 	if prog < 0.12 {
 		return
 	}
 	const size = float32(34)
 	strip := ui.Row(c.Key("nav-swipe-overlay")).Absolute().Top(0).Bottom(0).AlignItems(ui.Center).IgnoreInput(true)
 	icon := navForwardIcon
-	if a.agent.paletteNav.swipeDir < 0 {
+	if a.chatCtrl().State.PaletteNav.SwipeDir < 0 {
 		icon = kit.NavBackIcon
 		strip.Left(10 + 12*prog)
 	} else {
@@ -361,7 +361,7 @@ func (a *app) shouldAllowQuit(e *mygo.QuitEvent) bool {
 
 func (a *app) configureLifecycle() {
 	mygo.App.OnWindowAllClosed(func() {
-		a.flushComposerDraftsNow()
+		a.chatCtrl().FlushComposerDraftsNow()
 		if !a.allowQuit {
 			a.backgrounded = a.shell().AppIcon.Tray != nil
 			a.shell().UpdateDockVisibility()
@@ -373,7 +373,7 @@ func (a *app) configureLifecycle() {
 		}
 	})
 	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
-		a.flushComposerDraftsNow()
+		a.chatCtrl().FlushComposerDraftsNow()
 		if a.shouldAllowQuit(e) {
 			return
 		}
@@ -386,7 +386,7 @@ func (a *app) configureLifecycle() {
 		a.allowQuit = false
 	})
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
-		a.flushComposerDraftsNow()
+		a.chatCtrl().FlushComposerDraftsNow()
 		a.voice().CloseSpeechRuntime()
 		a.shell().StopUpdaterRuntime()
 		a.cloudMesh().StopRuntime()
@@ -410,7 +410,7 @@ func runMain(args []string, baseOpts LaunchOptions) int {
 		mygo.App.SetPath(mygo.PathUserData, opts.CanaryUserDataDir)
 	}
 	a := newApp()
-	defer a.flushComposerDraftsNow()
+	defer a.chatCtrl().FlushComposerDraftsNow()
 	defer a.shell().CloseDiagnostics()
 	defer a.term.Shutdown()
 	defer a.mobileRuntime().StopLiveActivityRuntime()

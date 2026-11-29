@@ -74,24 +74,24 @@ func TestNavigationPreservesState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(s1.ID)
+	a.chatCtrl().BindActivePaneToSession(s1.ID)
 	tt.Frame()
 	win1Block := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-	a.agent.ensurePaneView(win1Block).draft = "draft-one"
+	a.chatCtrl().State.EnsurePaneView(win1Block).Draft = "draft-one"
 
 	click(t, tt, "Session Two")
 	if a.wsCtrl().EnsureLayout().Blocks[win1Block].SessionID != s2.ID {
 		t.Fatal("failed to bind Session Two")
 	}
-	if got := a.agent.ensurePaneView(win1Block).draft; got != "" {
+	if got := a.chatCtrl().State.EnsurePaneView(win1Block).Draft; got != "" {
 		t.Fatalf("switching to Session Two leaked Session One draft: %q", got)
 	}
 
 	click(t, tt, "Session One")
-	if a.wsCtrl().EnsureLayout().Blocks[win1Block].SessionID != s1.ID || a.agent.ensurePaneView(win1Block).draft != "draft-one" {
+	if a.wsCtrl().EnsureLayout().Blocks[win1Block].SessionID != s1.ID || a.chatCtrl().State.EnsurePaneView(win1Block).Draft != "draft-one" {
 		t.Fatal("navigation discarded Session One draft state")
 	}
 	click(t, tt, "Session Two")
@@ -327,8 +327,8 @@ func TestRenderArtifacts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
-	a.bindActivePaneToSession(s1.ID)
+	a.chatCtrl().ApplyAgentIndex(snap)
+	a.chatCtrl().BindActivePaneToSession(s1.ID)
 	save("project-sessions")
 	a.material = 1
 	save("classic")
@@ -501,11 +501,11 @@ func TestSidebarToggleAlignmentAndMotion(t *testing.T) {
 		a.material = 1
 		proj := agentproto.Project{ID: "proj-1", Name: "Kong", RootPath: t.TempDir()}
 		sess := agentproto.Session{ID: "sess-1", ProjectID: proj.ID, Title: "New Session", Status: "idle"}
-		a.applyAgentIndex(agentproto.IndexSnapshot{
+		a.chatCtrl().ApplyAgentIndex(agentproto.IndexSnapshot{
 			Projects: []agentproto.Project{proj},
 			Sessions: []agentproto.Session{sess},
 		})
-		a.bindActivePaneToSession(sess.ID)
+		a.chatCtrl().BindActivePaneToSession(sess.ID)
 		return a
 	}
 

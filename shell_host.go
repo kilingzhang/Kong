@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"context"
 	"kong/internal/client/gateway"
 	"log"
@@ -41,7 +42,7 @@ func (a *app) pixelFluidEnv(c *ui.Context, disableMotion bool) kit.PixelFluidEnv
 		safeTop = a.viewport.SafeTop
 	}
 	return kit.PixelFluidEnv{
-		SeedOverride:  a.agent.cosmosSeedOverride,
+		SeedOverride:  a.chatCtrl().State.CosmosSeedOverride,
 		Motion:        kit.MotionMode(a.motion),
 		Desktop:       a.wsCtrl().IsDesktopPlatform(),
 		GlassMaterial: a.material == 0,
@@ -120,9 +121,9 @@ func (h *shellHost) SetLanguage(lang string)       { h.a.setLanguage(lang) }
 func (h *shellHost) RefreshMain()                  { h.a.refreshMain() }
 func (h *shellHost) OpenMainWindow()               { h.a.wsCtrl().OpenMainWindow() }
 func (h *shellHost) CloseQuickPalette()            { h.a.sidebarUI().CloseQuickPalette() }
-func (h *shellHost) MarkVisibleActiveSessionRead() { h.a.markVisibleActiveSessionRead() }
+func (h *shellHost) MarkVisibleActiveSessionRead() { h.a.chatCtrl().MarkVisibleActiveSessionRead() }
 func (h *shellHost) BindActivePaneToSession(sessionID string) {
-	h.a.bindActivePaneToSession(sessionID)
+	h.a.chatCtrl().BindActivePaneToSession(sessionID)
 }
 
 func (h *shellHost) InvalidateSettingsWindow() {
@@ -204,7 +205,7 @@ func (h *shellHost) PushLocalOnboardingCompletedAsync() {
 }
 
 func (h *shellHost) ReadyEnvStatus() shellui.ReadyEnvSnapshot {
-	ps := &h.a.agent.providerStat
+	ps := &h.a.chatCtrl().State.ProviderStat
 	snap := shellui.ReadyEnvSnapshot{
 		DaemonLoaded:    ps.DaemonLoaded,
 		AgyLoaded:       ps.AntigravityLoaded,
@@ -231,13 +232,13 @@ func (h *shellHost) ReadyEnvStatus() shellui.ReadyEnvSnapshot {
 }
 
 func (h *shellHost) ReadyProject(tx locales.Messages) shellui.ReadyProjectSnapshot {
-	count := len(h.a.agent.index.Projects)
+	count := len(h.a.chatCtrl().State.Index.Projects)
 	if count == 0 {
 		return shellui.ReadyProjectSnapshot{}
 	}
-	proj, ok := h.a.agentFindProject(h.a.agent.sidebarSearch.SelectedProjectID)
+	proj, ok := h.a.chatCtrl().AgentFindProject(h.a.chatCtrl().State.SidebarSearch.SelectedProjectID)
 	if !ok {
-		proj = h.a.agent.index.Projects[0]
+		proj = h.a.chatCtrl().State.Index.Projects[0]
 	}
 	return shellui.ReadyProjectSnapshot{
 		Count:    count,
@@ -268,13 +269,13 @@ func (h *shellHost) PairRemoteHostFromClipboard(text string) {
 }
 func (h *shellHost) OpenAddRemoteHostModal() { h.a.subsystems.devices.OpenAddRemoteHostModal() }
 func (h *shellHost) OpenProjectPicker(targetBlockID string) {
-	h.a.agentOpenProjectPicker(targetBlockID)
+	h.a.chatCtrl().AgentOpenProjectPicker(targetBlockID)
 }
 
 func (h *shellHost) primaryOnboardingBlockID() string {
 	if wl := h.a.wsCtrl().EnsureLayout(); wl != nil {
 		if win := wl.ActiveWindow(); win != nil {
-			if blk := h.a.primaryChatBlockInWindow(win); blk != nil {
+			if blk := h.a.chatCtrl().PrimaryChatBlockInWindow(win); blk != nil {
 				return blk.ID
 			}
 		}
@@ -283,11 +284,11 @@ func (h *shellHost) primaryOnboardingBlockID() string {
 }
 
 func (h *shellHost) AddProjectFromDir(dirPath string) {
-	h.a.agentAddProject(filepath.Base(dirPath), dirPath, h.primaryOnboardingBlockID())
+	h.a.chatCtrl().AgentAddProject(filepath.Base(dirPath), dirPath, h.primaryOnboardingBlockID())
 }
 
 func (h *shellHost) OpenProjectPickerWithDone(onDone func()) {
-	h.a.agentOpenProjectPickerWithDone(h.primaryOnboardingBlockID(), onDone)
+	h.a.chatCtrl().AgentOpenProjectPickerWithDone(h.primaryOnboardingBlockID(), onDone)
 }
 
 func (h *shellHost) ShortcutDisplayFor(id string) string {
@@ -301,12 +302,12 @@ func (h *shellHost) ShortcutBindingFor(id string) (ui.Modifiers, ui.Key, bool) {
 func (h *shellHost) ScreensaverSessionSummary() shellui.ScreensaverSummary {
 	var runningCount, pendingTotal int
 	var firstPendingID, fallbackPendingID string
-	for _, sess := range h.a.agent.index.Sessions {
+	for _, sess := range h.a.chatCtrl().State.Index.Sessions {
 		if sess.HasActiveWork() {
 			runningCount++
 		}
 		pc := sess.PendingCount
-		if sv := h.a.agent.sessions[sess.ID]; sv != nil && len(sv.PendingRequests) > pc {
+		if sv := h.a.chatCtrl().State.Sessions[sess.ID]; sv != nil && len(sv.PendingRequests) > pc {
 			pc = len(sv.PendingRequests)
 		}
 		if pc > 0 {
@@ -365,19 +366,19 @@ func (h *shellHost) CurrentLocale() string      { return h.a.currentLocale() }
 func (h *shellHost) ShortcutMenuAccelerator(id string) string {
 	return h.a.shortcuts().MenuAccelerator(id)
 }
-func (h *shellHost) FlushComposerDraftsNow() { h.a.flushComposerDraftsNow() }
+func (h *shellHost) FlushComposerDraftsNow() { h.a.chatCtrl().FlushComposerDraftsNow() }
 func (h *shellHost) OnPowerResumeCLICheck()  { h.a.settingsCtrl().AutoCheckCLIRuntimesAsync() }
 func (h *shellHost) UIFontFamily() string    { return h.a.uiFontFamily() }
 func (h *shellHost) MonoFontFamily() string  { return h.a.monoFontFamily() }
 
 func (h *shellHost) SessionNotifyTarget(sessionID string) (string, bool) {
-	sess, ok := h.a.agentFindSession(sessionID)
+	sess, ok := h.a.chatCtrl().AgentFindSession(sessionID)
 	if !ok || sess.IsHiddenChild() {
 		return "", false
 	}
 	body := strings.TrimSpace(sess.Title)
 	if body == "" {
-		if project, ok := h.a.agentFindProject(sess.ProjectID); ok {
+		if project, ok := h.a.chatCtrl().AgentFindProject(sess.ProjectID); ok {
 			body = strings.TrimSpace(project.Name)
 		}
 	}
@@ -398,7 +399,7 @@ func (h *shellHost) FeedbackEndpointDefaults() (string, string) {
 
 func (h *shellHost) ActiveProjectRedactions() []shellui.ProjectRedaction {
 	var projects []shellui.ProjectRedaction
-	for _, p := range h.a.agent.index.Projects {
+	for _, p := range h.a.chatCtrl().State.Index.Projects {
 		if strings.TrimSpace(p.RootPath) != "" {
 			projects = append(projects, shellui.ProjectRedaction{ID: p.ID, RootPath: p.RootPath})
 		}
@@ -485,7 +486,7 @@ func (h *shellHost) ServerUpdateSnapshot() shellui.ServerUpdateSnapshot {
 		ActiveTurns:   s.Status.ActiveTurns,
 		ScreenViewers: s.Status.ScreenViewers,
 		ControlLeases: s.Status.ControlLeases,
-		IndexLoaded:   h.a.agent.indexLoaded,
+		IndexLoaded:   h.a.chatCtrl().State.IndexLoaded,
 		ServerDomain:  s.Status.ServerDomain,
 	}
 }
@@ -527,7 +528,7 @@ func (h *shellHost) FakeAgentSessionIDs() []string     { return h.a.fakeAgentSes
 func (h *shellHost) ResetFakeAgentSessions()           { h.a.resetFakeAgentSessions() }
 func (h *shellHost) ClearFakeEngineComposerOverrides() { h.a.clearFakeEngineComposerOverrides() }
 func (h *shellHost) RefreshFakeProviderStatusAsync() {
-	h.a.refreshFakeProviderStatusForServerAsync(localServerID)
+	h.a.chatCtrl().RefreshFakeProviderStatusForServerAsync(localServerID)
 }
 func (h *shellHost) FakeAgentSandboxFlag() *bool {
 	return &h.a.prefs.Developer.FakeAgentSandbox
@@ -626,7 +627,7 @@ func (a *app) hasActiveAgentTurn() bool {
 	if a.gwMgr().LocalServerActiveTurns() > 0 {
 		return true
 	}
-	for id, sv := range a.agent.sessions {
+	for id, sv := range a.chatCtrl().State.Sessions {
 		if sid, _ := splitServerEntityID(id); sid != localServerID {
 			continue
 		}
@@ -669,7 +670,7 @@ func (h *mobileRuntimeHost) IsDesktopPlatform() bool { return h.a.wsCtrl().IsDes
 func (h *mobileRuntimeHost) RuntimeReady() bool      { return h.a.winLifecycle.runtimeReady }
 func (h *mobileRuntimeHost) AllowQuit() bool         { return h.a.allowQuit }
 func (h *mobileRuntimeHost) ServerGen() uint64       { return h.a.server.Gen }
-func (h *mobileRuntimeHost) AgentStateDir() string   { return h.a.agentStateDir() }
+func (h *mobileRuntimeHost) AgentStateDir() string   { return h.a.chatCtrl().AgentStateDir() }
 func (h *mobileRuntimeHost) CurrentLocale() string   { return h.a.currentLocale() }
 func (h *mobileRuntimeHost) Msg() locales.Messages   { return h.a.msg() }
 func (h *mobileRuntimeHost) BackgroundKeepAliveEnabled() bool {
@@ -681,7 +682,7 @@ func (h *mobileRuntimeHost) RecordDiag(category, event string, fields map[string
 func (h *mobileRuntimeHost) RunUI(fn func())       { h.a.gwMgr().RunHubUIUpdate(fn) }
 func (h *mobileRuntimeHost) InvalidateAllWindows() { h.a.invalidateAllWindows() }
 func (h *mobileRuntimeHost) MarkVisibleActiveSessionRead() {
-	h.a.markVisibleActiveSessionRead()
+	h.a.chatCtrl().MarkVisibleActiveSessionRead()
 }
 func (h *mobileRuntimeHost) OnMobileCaptureEvent(event string, at time.Time) {
 	h.a.shell().OnMobileCaptureEvent(event, at)
@@ -763,13 +764,13 @@ func (h *mobileRuntimeHost) LiveActivityMeshSnapshot() mobileclient.MeshSnapshot
 }
 
 func (h *mobileRuntimeHost) LiveActivitySessionsSnapshot() []mobileclient.SessionActivityInfo {
-	sessions := h.a.agent.index.Sessions
+	sessions := h.a.chatCtrl().State.Index.Sessions
 	out := make([]mobileclient.SessionActivityInfo, 0, len(sessions))
 	for _, sess := range sessions {
 		if sess.ArchivedAt != nil || sess.IsHiddenChild() {
 			continue
 		}
-		sv := h.a.agent.sessions[sess.ID]
+		sv := h.a.chatCtrl().State.Sessions[sess.ID]
 		pendingApprovals, pendingInputs := 0, 0
 		if sv != nil && len(sv.PendingRequests) > 0 {
 			for _, req := range sv.PendingRequests {
@@ -791,12 +792,12 @@ func (h *mobileRuntimeHost) LiveActivitySessionsSnapshot() []mobileclient.Sessio
 			turnStartedAtMs = *sess.TurnStartedAt
 		}
 		projName := ""
-		if proj, ok := h.a.agentFindProject(sess.ProjectID); ok {
+		if proj, ok := h.a.chatCtrl().AgentFindProject(sess.ProjectID); ok {
 			projName = proj.Name
 		}
 		out = append(out, mobileclient.SessionActivityInfo{
 			ID:                sess.ID,
-			Title:             agentSessionTitleText(sess.Title),
+			Title:             chat.AgentSessionTitleText(sess.Title),
 			ProjectName:       projName,
 			Status:            effStatus,
 			HasActiveWork:     sess.HasActiveWork(),
@@ -815,12 +816,12 @@ func (h *mobileRuntimeHost) ResolveSessionID(rawID string) (string, bool) {
 	if rawID == "" {
 		return "", false
 	}
-	if _, exists := h.a.agentFindSession(rawID); exists {
+	if _, exists := h.a.chatCtrl().AgentFindSession(rawID); exists {
 		return rawID, true
 	}
 	if !strings.HasPrefix(rawID, "@") {
 		suffix := "/" + rawID
-		for _, s := range h.a.agent.index.Sessions {
+		for _, s := range h.a.chatCtrl().State.Index.Sessions {
 			if strings.HasSuffix(s.ID, suffix) {
 				return s.ID, true
 			}
@@ -831,6 +832,6 @@ func (h *mobileRuntimeHost) ResolveSessionID(rawID string) (string, bool) {
 
 func (h *mobileRuntimeHost) OpenSessionDeepLink(resolved string) {
 	h.a.wsCtrl().EnterPhoneThreadView()
-	h.a.bindActivePaneToSession(resolved)
+	h.a.chatCtrl().BindActivePaneToSession(resolved)
 	h.a.invalidateAllWindows()
 }

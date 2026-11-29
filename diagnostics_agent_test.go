@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
@@ -51,17 +52,17 @@ func TestAgentViewDiagnosticsRecordShrinkAndMissingAnswer(t *testing.T) {
 	// Seed a richer in-memory view, then apply a sparse backend hydration: the
 	// view shrinks and that must be recorded so a vanishing transcript can be
 	// explained from the bundle.
-	sv := a.agent.ensureSessionView("sess-diag")
-	sv.Items = []*agentRenderItem{
+	sv := a.chatCtrl().State.EnsureSessionView("sess-diag")
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u1", TurnID: "turn-1", Kind: "user", Text: "hi"},
 		{ID: "t1", TurnID: "turn-1", Kind: "thought", ThoughtSummary: "thinking"},
 		{ID: "c1", TurnID: "turn-1", Kind: "command", Command: "ls"},
 	}
-	sv.ItemByID = map[string]*agentRenderItem{"u1": sv.Items[0], "t1": sv.Items[1], "c1": sv.Items[2]}
+	sv.ItemByID = map[string]*chat.AgentRenderItem{"u1": sv.Items[0], "t1": sv.Items[1], "c1": sv.Items[2]}
 
 	diagSess := agentproto.Session{ID: "sess-diag", Status: "idle"}
 	diagSess.SetActiveNativeThreadID("thr-diag")
-	a.applyAgentHydrateResult(agentproto.HydrateResult{
+	a.chatCtrl().ApplyAgentHydrateResult(agentproto.HydrateResult{
 		Session: diagSess,
 		Turns: []agentproto.HydrateTurn{{
 			TurnID: "turn-1",
@@ -72,7 +73,7 @@ func TestAgentViewDiagnosticsRecordShrinkAndMissingAnswer(t *testing.T) {
 
 	// A completed turn with items but no final answer is the exact signature of
 	// the "Worked for Ns and nothing rendered" report.
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:       "turn_completed",
 		SessionID:  "sess-diag",
 		ThreadID:   "thr-diag",
@@ -103,15 +104,15 @@ func TestAgentViewDiagnosticsSkipAnswerMissingWhenAnswerArrives(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	logPath := enableAgentDiagForTest(t, a)
 
-	sv := a.agent.ensureSessionView("sess-ok")
-	sv.Items = []*agentRenderItem{
+	sv := a.chatCtrl().State.EnsureSessionView("sess-ok")
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u1", TurnID: "turn-1", Kind: "user", Text: "hi"},
 		{ID: "t1", TurnID: "turn-1", Kind: "thought", ThoughtSummary: "thinking"},
 		{ID: "a1", TurnID: "turn-1", Kind: "assistant", Text: "done", Status: "completed", Completed: true},
 	}
-	sv.ItemByID = map[string]*agentRenderItem{"u1": sv.Items[0], "t1": sv.Items[1], "a1": sv.Items[2]}
+	sv.ItemByID = map[string]*chat.AgentRenderItem{"u1": sv.Items[0], "t1": sv.Items[1], "a1": sv.Items[2]}
 
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:       "turn_completed",
 		SessionID:  "sess-ok",
 		ThreadID:   "thr-ok",
@@ -134,18 +135,18 @@ func TestAgentTraceRenderDiagDedupesByDecision(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	logPath := enableAgentDiagForTest(t, a)
 
-	sv := a.agent.ensureSessionView("sess-render")
-	sv.Items = []*agentRenderItem{
+	sv := a.chatCtrl().State.EnsureSessionView("sess-render")
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u1", TurnID: "turn-1", Kind: "user", Text: "hi"},
 		{ID: "c1", TurnID: "turn-1", Kind: "command", Command: "ls", Completed: true, Status: "completed"},
 	}
-	seg := agentTurnSegment{TurnID: "turn-1", TraceItems: sv.Items[1:]}
-	groups := buildAgentTimelineGroups(seg.TraceItems)
-	sum := analyzeAgentTurnTrace(sv, seg)
+	seg := chat.AgentTurnSegment{TurnID: "turn-1", TraceItems: sv.Items[1:]}
+	groups := chat.BuildAgentTimelineGroups(seg.TraceItems)
+	sum := chat.AnalyzeAgentTurnTrace(sv, seg)
 
 	// Rendering is called every frame; identical decisions must log once.
 	for range 5 {
-		a.recordAgentTraceRenderDiag(agentTraceDiagArgs{sessionID: "sess-render", sv: sv, traceKey: "turn-1", seg: seg, groups: groups, sum: sum})
+		a.chatCtrl().RecordAgentTraceRenderDiag(chat.AgentTraceDiagArgs{SessionID: "sess-render", Sv: sv, TraceKey: "turn-1", Seg: seg, Groups: groups, Sum: sum})
 	}
 	first := strings.Count(readAgentDiagLog(t, logPath), `"event":"turn_trace"`)
 	if first != 1 {
@@ -153,8 +154,8 @@ func TestAgentTraceRenderDiagDedupesByDecision(t *testing.T) {
 	}
 
 	// A changed decision (the answer arrives) writes one more entry.
-	seg.AnswerItem = &agentRenderItem{ID: "a1", TurnID: "turn-1", Kind: "assistant", Text: "done", Status: "completed", Completed: true}
-	a.recordAgentTraceRenderDiag(agentTraceDiagArgs{sessionID: "sess-render", sv: sv, traceKey: "turn-1", seg: seg, groups: groups, sum: sum})
+	seg.AnswerItem = &chat.AgentRenderItem{ID: "a1", TurnID: "turn-1", Kind: "assistant", Text: "done", Status: "completed", Completed: true}
+	a.chatCtrl().RecordAgentTraceRenderDiag(chat.AgentTraceDiagArgs{SessionID: "sess-render", Sv: sv, TraceKey: "turn-1", Seg: seg, Groups: groups, Sum: sum})
 	second := strings.Count(readAgentDiagLog(t, logPath), `"event":"turn_trace"`)
 	if second != 2 {
 		t.Fatalf("expected a second turn_trace entry after the decision changed, got %d", second)
@@ -162,9 +163,9 @@ func TestAgentTraceRenderDiagDedupesByDecision(t *testing.T) {
 
 	// Items added to a later turn must NOT invalidate an earlier settled turn's
 	// trace signature or re-log turn_trace on every streaming update.
-	sv.Items = append(sv.Items, &agentRenderItem{ID: "u2", TurnID: "turn-2", Kind: "user", Text: "next"})
-	sv.Items = append(sv.Items, &agentRenderItem{ID: "c2", TurnID: "turn-2", Kind: "command", Command: "pwd"})
-	a.recordAgentTraceRenderDiag(agentTraceDiagArgs{sessionID: "sess-render", sv: sv, traceKey: "turn-1", seg: seg, groups: groups, sum: sum})
+	sv.Items = append(sv.Items, &chat.AgentRenderItem{ID: "u2", TurnID: "turn-2", Kind: "user", Text: "next"})
+	sv.Items = append(sv.Items, &chat.AgentRenderItem{ID: "c2", TurnID: "turn-2", Kind: "command", Command: "pwd"})
+	a.chatCtrl().RecordAgentTraceRenderDiag(chat.AgentTraceDiagArgs{SessionID: "sess-render", Sv: sv, TraceKey: "turn-1", Seg: seg, Groups: groups, Sum: sum})
 	third := strings.Count(readAgentDiagLog(t, logPath), `"event":"turn_trace"`)
 	if third != 2 {
 		t.Fatalf("expected unchanged earlier turn not to re-log when later turns grow sv.Items, got %d", third)
@@ -177,12 +178,12 @@ func TestAgentRunningToolDiagnostics(t *testing.T) {
 	logPath := enableAgentDiagForTest(t, a)
 
 	sessID := "sess-tool-diag"
-	sv := a.agent.ensureSessionView(sessID)
+	sv := a.chatCtrl().State.EnsureSessionView(sessID)
 	sv.Status = "running"
 	sv.ActiveTurnID = "t1"
 
 	started := func(itemID, kind, command string) {
-		a.applyAgentSessionEvent(agentproto.SessionEvent{
+		a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 			Type:      "item_started",
 			SessionID: sessID,
 			TurnID:    "t1",
@@ -206,7 +207,7 @@ func TestAgentRunningToolDiagnostics(t *testing.T) {
 
 	// The completion arrives later: the log records how long the row had been
 	// reported, which separates a delayed event from a long background run.
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "item_completed",
 		SessionID: sessID,
 		TurnID:    "t1",
@@ -224,7 +225,7 @@ func TestAgentRunningToolDiagnostics(t *testing.T) {
 	// A row that never completes is recorded at turn end before the settle pass.
 	started("cmd-2", "command", "find /")
 	started("th-2", "thought", "")
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "item_completed",
 		SessionID: sessID,
 		TurnID:    "t1",
@@ -234,7 +235,7 @@ func TestAgentRunningToolDiagnostics(t *testing.T) {
 		Text:      "check the other directory too",
 		Item:      &agentproto.TurnItem{ID: "u-steer", Kind: "user", Phase: "steer", Text: "check the other directory too", Status: "completed"},
 	})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:       "turn_completed",
 		SessionID:  sessID,
 		TurnID:     "t1",
@@ -252,7 +253,7 @@ func TestAgentRunningToolDiagnostics(t *testing.T) {
 func TestSettledBackgroundCommandDoesNotRemainGhostRunning(t *testing.T) {
 	a := newApp()
 	sessID := "sess-bg-ghost"
-	a.agent.index = agentproto.IndexSnapshot{
+	a.chatCtrl().State.Index = agentproto.IndexSnapshot{
 		Sessions: []agentproto.Session{
 			{
 				ID:                  sessID,
@@ -262,12 +263,12 @@ func TestSettledBackgroundCommandDoesNotRemainGhostRunning(t *testing.T) {
 			},
 		},
 	}
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "turn_started",
 		SessionID: sessID,
 		TurnID:    "t1",
 	})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "item_started",
 		SessionID: sessID,
 		TurnID:    "t1",
@@ -276,7 +277,7 @@ func TestSettledBackgroundCommandDoesNotRemainGhostRunning(t *testing.T) {
 		Item:      &agentproto.TurnItem{ID: "cmd-bg-1", Kind: "command", Command: "keel-browser", Status: "running"},
 	})
 	// Later model step marks cmd-bg-1 as background-running.
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "item_started",
 		SessionID: sessID,
 		TurnID:    "t1",
@@ -284,17 +285,17 @@ func TestSettledBackgroundCommandDoesNotRemainGhostRunning(t *testing.T) {
 		Status:    "thought",
 		Item:      &agentproto.TurnItem{ID: "th-1", Kind: "thought", Status: "running"},
 	})
-	sv := a.agent.sessions[sessID]
+	sv := a.chatCtrl().State.Sessions[sessID]
 	if sv == nil {
 		t.Fatal("expected session view")
 	}
 	it := sv.LookupRenderItem("t1", "cmd-bg-1")
-	if it == nil || !agentItemBackgroundRunning(it) {
+	if it == nil || !chat.AgentItemBackgroundRunning(it) {
 		t.Fatalf("expected cmd-bg-1 to be background-running before turn_completed, got %+v", it)
 	}
 
 	// turn_completed carries authoritative TurnItems with cmd-bg-1 already settled to "interrupted".
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "turn_completed",
 		SessionID: sessID,
 		TurnID:    "t1",
@@ -304,14 +305,14 @@ func TestSettledBackgroundCommandDoesNotRemainGhostRunning(t *testing.T) {
 			{ID: "th-1", Kind: "thought", Status: "completed"},
 		},
 	})
-	if !it.Completed || it.Status != "interrupted" || it.Background || agentItemBackgroundRunning(it) {
+	if !it.Completed || it.Status != "interrupted" || it.Background || chat.AgentItemBackgroundRunning(it) {
 		t.Fatalf("expected cmd-bg-1 settled cleanly on turn_completed TurnItems, got completed=%v status=%q bg=%v bgRunning=%v",
-			it.Completed, it.Status, it.Background, agentItemBackgroundRunning(it))
+			it.Completed, it.Status, it.Background, chat.AgentItemBackgroundRunning(it))
 	}
 
 	// Also verify finalizeAgentStaleTurnItemsForSession clears orphaned background commands
 	// when an Antigravity session is idle with BackgroundTaskCount == 0.
-	orphan := &agentRenderItem{
+	orphan := &chat.AgentRenderItem{
 		ID:         "cmd-bg-orphan",
 		TurnID:     "t0",
 		Kind:       "command",
@@ -321,7 +322,7 @@ func TestSettledBackgroundCommandDoesNotRemainGhostRunning(t *testing.T) {
 	}
 	sv.Items = append(sv.Items, orphan)
 	sv.IndexRenderItem(orphan)
-	if !finalizeAgentStaleTurnItemsForSession(sv, agentproto.Session{
+	if !chat.FinalizeAgentStaleTurnItemsForSession(sv, agentproto.Session{
 		ID:                  sessID,
 		UserSelection:       agentproto.ExecutionProfile{Driver: agentproto.DriverACP, ProviderInstanceID: "acp:antigravity"},
 		Status:              "idle",
@@ -329,7 +330,7 @@ func TestSettledBackgroundCommandDoesNotRemainGhostRunning(t *testing.T) {
 	}) {
 		t.Fatal("expected finalizeAgentStaleTurnItemsForSession to settle orphaned background command")
 	}
-	if !orphan.Completed || orphan.Background || agentItemBackgroundRunning(orphan) {
+	if !orphan.Completed || orphan.Background || chat.AgentItemBackgroundRunning(orphan) {
 		t.Fatalf("expected orphaned background command settled, got %+v", orphan)
 	}
 }

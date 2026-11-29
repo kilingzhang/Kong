@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
@@ -108,8 +109,8 @@ func TestAgentAssistantMarkdownImagesWithSpaces(t *testing.T) {
 	a.prefs.Interface.Scheme = 1
 	a.prefs.Interface.Material = 0
 	a.setTestAgentService(h.svc)
-	a.agent.providerStat.DaemonLoaded = true
-	a.agent.providerStat.Daemon = agentproto.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
+	a.chatCtrl().State.ProviderStat.DaemonLoaded = true
+	a.chatCtrl().State.ProviderStat.Daemon = agentproto.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
 
 	proj, _, err := h.svc.AddProject("Kong", h.repoDir)
 	if err != nil {
@@ -119,7 +120,7 @@ func TestAgentAssistantMarkdownImagesWithSpaces(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	imgDir := filepath.Join(t.TempDir(), "Application Support", "Kong", "scratch", "goal-render")
 	if err := os.MkdirAll(imgDir, 0o755); err != nil {
@@ -137,13 +138,13 @@ func TestAgentAssistantMarkdownImagesWithSpaces(t *testing.T) {
 	tt := newTester(t, a)
 	tt.SetDark(false)
 	tt.SetSize(960, 720)
-	a.bindActivePaneToSession(sess.ID)
-	sv := a.agent.ensureSessionView(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
 
 	alt1 := "浅色合并态（默认折叠摘要）"
 	alt2 := "深色合并态"
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u-img", TurnID: "t-img", Kind: "user", Completed: true, Status: "completed", Text: "预览下效果"},
 		{
 			ID:        "a-img",
@@ -232,8 +233,8 @@ func TestMarkdownImageCacheInvalidatesOnSamePathContentHashChange(t *testing.T) 
 	a.prefs.Interface.Scheme = 1
 	a.prefs.Interface.Material = 0
 	a.setTestAgentService(h.svc)
-	a.agent.providerStat.DaemonLoaded = true
-	a.agent.providerStat.Daemon = agentproto.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
+	a.chatCtrl().State.ProviderStat.DaemonLoaded = true
+	a.chatCtrl().State.ProviderStat.Daemon = agentproto.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
 
 	proj, _, err := h.svc.AddProject("Kong", h.repoDir)
 	if err != nil {
@@ -243,7 +244,7 @@ func TestMarkdownImageCacheInvalidatesOnSamePathContentHashChange(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	imgDir := filepath.Join(t.TempDir(), "Application Support", "Kong", "scratch")
 	if err := os.MkdirAll(imgDir, 0o755); err != nil {
@@ -263,12 +264,12 @@ func TestMarkdownImageCacheInvalidatesOnSamePathContentHashChange(t *testing.T) 
 	tt := newTester(t, a)
 	tt.SetDark(false)
 	tt.SetSize(960, 720)
-	a.bindActivePaneToSession(sess.ID)
-	sv := a.agent.ensureSessionView(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
 
 	alt := "同名截图"
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u-same-1", TurnID: "t-same-1", Kind: "user", Completed: true, Status: "completed", Text: "看下第一版"},
 		{
 			ID:        "a-same-1",
@@ -480,10 +481,10 @@ func TestRemoteMarkdownImagesAcrossHostSwitchAndReconnect(t *testing.T) {
 	tt.SetSize(960, 720)
 
 	// Render host-a first so pv.mdOptsLight / mdOptsKeyLight are cached for (blockID, sharedProjectRoot, remoteFS=true).
-	a.bindActivePaneToSession(qSessA)
-	svA := a.agent.ensureSessionView(qSessA)
+	a.chatCtrl().BindActivePaneToSession(qSessA)
+	svA := a.chatCtrl().State.EnsureSessionView(qSessA)
 	svA.Hydration.Hydrated = true
-	svA.Items = []*agentRenderItem{
+	svA.Items = []*chat.AgentRenderItem{
 		{ID: "u-a", TurnID: "t-a", Kind: "user", Completed: true, Status: "completed", Text: "hi"},
 		{ID: "a-a", TurnID: "t-a", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", Text: "Host A reply"},
 	}
@@ -493,11 +494,11 @@ func TestRemoteMarkdownImagesAcrossHostSwitchAndReconnect(t *testing.T) {
 	// Switch the exact same pane to host-b with the identical projectRoot and remoteFS=true.
 	// Previously, agentMdOptsKey omitted serverID so opts.Block stayed bound to host-a and
 	// host-b's Markdown images fell back to placeholder pills.
-	a.bindActivePaneToSession(qSessB)
-	svB := a.agent.ensureSessionView(qSessB)
+	a.chatCtrl().BindActivePaneToSession(qSessB)
+	svB := a.chatCtrl().State.EnsureSessionView(qSessB)
 	svB.Hydration.Hydrated = true
 	alt := "Desktop App Library"
-	svB.Items = []*agentRenderItem{
+	svB.Items = []*chat.AgentRenderItem{
 		{ID: "u-b", TurnID: "t-b", Kind: "user", Completed: true, Status: "completed", Text: "看快照"},
 		{
 			ID:        "a-b",
@@ -540,7 +541,7 @@ func TestRemoteMarkdownImagesAcrossHostSwitchAndReconnect(t *testing.T) {
 	}
 	stableCheckedAt := time.Now()
 	entry.CheckedAt = stableCheckedAt
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "turn_completed",
 		SessionID: qSessA,
 		TurnID:    "t-bg",
@@ -550,7 +551,7 @@ func TestRemoteMarkdownImagesAcrossHostSwitchAndReconnect(t *testing.T) {
 		t.Fatal("background turn_completed from an undisplayed session must not clear displayed remote image freshness")
 	}
 	// A turn_completed on the displayed session itself DOES invalidate freshness for its server.
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "turn_completed",
 		SessionID: qSessB,
 		TurnID:    "t-b",

@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -133,18 +134,18 @@ func TestMarkdownShellCodeBlockRunOpensAndReusesTerminalWithoutEnter(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
 	tt.SetSize(1280, 800)
 	tt.SetScale(2)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
 	sv.Status = "idle"
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{
 			ID: "u-1", TurnID: "turn-1", Kind: "user", Completed: true, Status: "completed",
 			Text: "Check my App Store Connect session",
@@ -248,7 +249,7 @@ func TestMarkdownShellCodeBlockRunOpensAndReusesTerminalWithoutEnter(t *testing.
 	a.prefs.Interface.Scheme = 2
 	tt.SetLocale("zh-Hans")
 	tt.SetDark(true)
-	sv.Items = append(sv.Items, &agentRenderItem{
+	sv.Items = append(sv.Items, &chat.AgentRenderItem{
 		ID: "a-2", TurnID: "turn-2", Kind: "assistant", Completed: true, Status: "completed",
 		Text: "下一步命令：\n\n```zsh\n# 验证第二步复用分屏\nprintf 'STAGE_TWO_%s\\n' REUSED\n```",
 	})
@@ -303,17 +304,17 @@ func TestMarkdownShellCodeBlockRunRestartsExitedTerminalPane(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
 	tt.SetSize(1280, 800)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 
-	sv := a.agent.ensureSessionView(sess.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
 	sv.Status = "idle"
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{
 			ID: "a-exit", TurnID: "turn-exit", Kind: "assistant", Completed: true, Status: "completed",
 			Text: "```bash\nprintf 'AFTER_RESTART_%s\\n' OK\n```",

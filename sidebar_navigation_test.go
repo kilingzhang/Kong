@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -76,19 +77,19 @@ func setupSidebarTestWorkspace(t *testing.T, lang string) *sidebarTestEnv {
 	a.prefs.Interface.Language = lang
 	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(svc)
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	// Hydrate message items on s2 to verify message content matching in sidebar search.
-	sv2 := a.agent.ensureSessionView(s2.ID)
+	sv2 := a.chatCtrl().State.EnsureSessionView(s2.ID)
 	sv2.Hydration.Hydrated = true
-	sv2.Items = append(sv2.Items, &agentRenderItem{
+	sv2.Items = append(sv2.Items, &chat.AgentRenderItem{
 		ID:   "msg-hydrated-1",
 		Kind: "assistant",
 		Text: "Fractional LexRankOrdering key persists cleanly.",
 	})
 
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(s1.ID)
+	a.chatCtrl().BindActivePaneToSession(s1.ID)
 	tt.Frame()
 
 	return &sidebarTestEnv{
@@ -155,8 +156,8 @@ func TestSidebarSearchKeyboardAndFilterScope(t *testing.T) {
 	// 2. Typing filters by session title AND hydrated message content; clear × resets query while keeping focus.
 	tt.Type("LexRankOrdering")
 	tt.Frame()
-	if a.agent.searchQuery != "LexRankOrdering" {
-		t.Fatalf("expected searchQuery typed via focus shortcut, got %q", a.agent.searchQuery)
+	if a.chatCtrl().State.SearchQuery != "LexRankOrdering" {
+		t.Fatalf("expected searchQuery typed via focus shortcut, got %q", a.chatCtrl().State.SearchQuery)
 	}
 	if !tt.HasText("Refactor Pin Storage") || tt.HasText("Update Navigation Spec") {
 		t.Fatalf("expected hydrated message search match for s2 only, texts=%v", tt.Texts())
@@ -165,20 +166,20 @@ func TestSidebarSearchKeyboardAndFilterScope(t *testing.T) {
 	// Clear button resets query and keeps focus for immediate follow-up typing.
 	click(t, tt, m.SidebarSearchClear())
 	tt.Frame()
-	if a.agent.searchQuery != "" || !tt.HasText("Update Navigation Spec") {
-		t.Fatalf("expected search clear to restore full list, query=%q", a.agent.searchQuery)
+	if a.chatCtrl().State.SearchQuery != "" || !tt.HasText("Update Navigation Spec") {
+		t.Fatalf("expected search clear to restore full list, query=%q", a.chatCtrl().State.SearchQuery)
 	}
 	tt.Type("a")
 	tt.Frame()
-	if a.agent.searchQuery != "a" {
-		t.Fatalf("expected search input to retain focus after clicking clear, query=%q", a.agent.searchQuery)
+	if a.chatCtrl().State.SearchQuery != "a" {
+		t.Fatalf("expected search input to retain focus after clicking clear, query=%q", a.chatCtrl().State.SearchQuery)
 	}
 
 	// Escape clears non-empty query.
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.agent.searchQuery != "" {
-		t.Fatalf("expected Escape to clear non-empty query, got %q", a.agent.searchQuery)
+	if a.chatCtrl().State.SearchQuery != "" {
+		t.Fatalf("expected Escape to clear non-empty query, got %q", a.chatCtrl().State.SearchQuery)
 	}
 
 	// 3. ArrowDown / ArrowUp / Enter keyboard navigation in search results.
@@ -193,17 +194,17 @@ func TestSidebarSearchKeyboardAndFilterScope(t *testing.T) {
 	tt.Frame()
 	tt.Type("Alpha") // matches both Alpha Repo sessions (s1, s2)
 	tt.Frame()
-	matches := a.agentMatchingSessions(a.agent.searchQuery)
+	matches := a.chatCtrl().AgentMatchingSessions(a.chatCtrl().State.SearchQuery)
 	if len(matches) != 2 {
 		t.Fatalf("expected 2 matches for 'Alpha', got %d", len(matches))
 	}
-	if a.agent.sidebarSearch.SearchHighlightIdx != 0 {
-		t.Fatalf("expected initial searchHighlightIdx=0, got %d", a.agent.sidebarSearch.SearchHighlightIdx)
+	if a.chatCtrl().State.SidebarSearch.SearchHighlightIdx != 0 {
+		t.Fatalf("expected initial searchHighlightIdx=0, got %d", a.chatCtrl().State.SidebarSearch.SearchHighlightIdx)
 	}
 	tt.Key(0, ui.KeyDown)
 	tt.Frame()
-	if a.agent.sidebarSearch.SearchHighlightIdx != 1 {
-		t.Fatalf("expected searchHighlightIdx=1 after ArrowDown, got %d", a.agent.sidebarSearch.SearchHighlightIdx)
+	if a.chatCtrl().State.SidebarSearch.SearchHighlightIdx != 1 {
+		t.Fatalf("expected searchHighlightIdx=1 after ArrowDown, got %d", a.chatCtrl().State.SidebarSearch.SearchHighlightIdx)
 	}
 	expectedTarget := matches[1].ID
 	tt.Key(0, ui.KeyEnter)
@@ -217,7 +218,7 @@ func TestSidebarSearchKeyboardAndFilterScope(t *testing.T) {
 	// 4. Project Filter popover: search inside popover, single-project filter + monogram, empty-search widen button.
 	click(t, tt, m.SidebarProjectFilter())
 	tt.Frame()
-	if !a.agent.sidebarSearch.ProjectFilterOpen {
+	if !a.chatCtrl().State.SidebarSearch.ProjectFilterOpen {
 		t.Fatal("expected Project Filter popover open")
 	}
 	popSearch, ok := findInPopup(tt, ui.RoleTextField, m.SidebarProjectSearchPlaceholder())
@@ -238,16 +239,16 @@ func TestSidebarSearchKeyboardAndFilterScope(t *testing.T) {
 	betaBtn, _ := findInPopup(tt, ui.RoleButton, "Beta Docs")
 	tt.ClickAt(betaBtn.X+betaBtn.W/2, betaBtn.Y+betaBtn.H/2)
 	tt.Frame()
-	if !a.agent.sidebarSearch.ProjectFilterOpen {
+	if !a.chatCtrl().State.SidebarSearch.ProjectFilterOpen {
 		t.Fatal("clicking a project in filter popover should keep popover open for multi-select")
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.agent.sidebarSearch.ProjectFilterOpen {
+	if a.chatCtrl().State.SidebarSearch.ProjectFilterOpen {
 		t.Fatal("Escape should close filter popover")
 	}
-	if len(a.agent.sidebarSearch.ProjectFilterIDs) != 1 || !a.agent.sidebarSearch.ProjectFilterIDs[env.proj2.ID] {
-		t.Fatalf("expected filter scoped to proj2, got %+v", a.agent.sidebarSearch.ProjectFilterIDs)
+	if len(a.chatCtrl().State.SidebarSearch.ProjectFilterIDs) != 1 || !a.chatCtrl().State.SidebarSearch.ProjectFilterIDs[env.proj2.ID] {
+		t.Fatalf("expected filter scoped to proj2, got %+v", a.chatCtrl().State.SidebarSearch.ProjectFilterIDs)
 	}
 	if _, ok := tt.Find(m.SidebarProjectFilterActive("Beta Docs")); !ok {
 		t.Fatalf("expected active filter button tooltip/label for Beta Docs")
@@ -273,7 +274,7 @@ func TestSidebarSearchKeyboardAndFilterScope(t *testing.T) {
 	}
 	click(t, tt, m.SidebarShowAllProjects())
 	tt.Frame()
-	if len(a.agent.sidebarSearch.ProjectFilterIDs) != 0 || !tt.HasText("Refactor Pin Storage") {
+	if len(a.chatCtrl().State.SidebarSearch.ProjectFilterIDs) != 0 || !tt.HasText("Refactor Pin Storage") {
 		t.Fatal("clicking Show All Projects should clear filter and immediately reveal matching sessions")
 	}
 	tt.Key(0, ui.KeyEscape)
@@ -288,14 +289,14 @@ func TestSidebarSearchKeyboardAndFilterScope(t *testing.T) {
 	}
 	tt.ClickAt(alphaPop.X+alphaPop.W/2, alphaPop.Y+alphaPop.H/2)
 	tt.Frame()
-	if !a.agent.sidebarSearch.ProjectFilterOpen {
+	if !a.chatCtrl().State.SidebarSearch.ProjectFilterOpen {
 		t.Fatal("clicking project row should keep filter popover open for multi-select")
 	}
 	betaPop, _ := findInPopup(tt, ui.RoleButton, "Beta Docs")
 	tt.ClickAt(betaPop.X+betaPop.W/2, betaPop.Y+betaPop.H/2)
 	tt.Frame()
-	if len(a.agent.sidebarSearch.ProjectFilterIDs) != 2 {
-		t.Fatalf("expected 2 selected projects in multi-filter, got %d", len(a.agent.sidebarSearch.ProjectFilterIDs))
+	if len(a.chatCtrl().State.SidebarSearch.ProjectFilterIDs) != 2 {
+		t.Fatalf("expected 2 selected projects in multi-filter, got %d", len(a.chatCtrl().State.SidebarSearch.ProjectFilterIDs))
 	}
 	if _, ok := tt.Find(m.SidebarProjectFilterMulti("2")); !ok {
 		t.Fatal("expected multi-project filter button label count=2")
@@ -303,8 +304,8 @@ func TestSidebarSearchKeyboardAndFilterScope(t *testing.T) {
 	// Clicking an already-selected project toggles it off without closing the popover.
 	tt.ClickAt(alphaPop.X+alphaPop.W/2, alphaPop.Y+alphaPop.H/2)
 	tt.Frame()
-	if !a.agent.sidebarSearch.ProjectFilterOpen || len(a.agent.sidebarSearch.ProjectFilterIDs) != 1 || !a.agent.sidebarSearch.ProjectFilterIDs[env.proj2.ID] {
-		t.Fatalf("expected toggling Alpha Repo off to leave only Beta Docs selected, open=%v ids=%+v", a.agent.sidebarSearch.ProjectFilterOpen, a.agent.sidebarSearch.ProjectFilterIDs)
+	if !a.chatCtrl().State.SidebarSearch.ProjectFilterOpen || len(a.chatCtrl().State.SidebarSearch.ProjectFilterIDs) != 1 || !a.chatCtrl().State.SidebarSearch.ProjectFilterIDs[env.proj2.ID] {
+		t.Fatalf("expected toggling Alpha Repo off to leave only Beta Docs selected, open=%v ids=%+v", a.chatCtrl().State.SidebarSearch.ProjectFilterOpen, a.chatCtrl().State.SidebarSearch.ProjectFilterIDs)
 	}
 	allBtn, ok := findInPopup(tt, ui.RoleButton, m.SidebarAllProjects())
 	if !ok {
@@ -312,23 +313,23 @@ func TestSidebarSearchKeyboardAndFilterScope(t *testing.T) {
 	}
 	tt.ClickAt(allBtn.X+allBtn.W/2, allBtn.Y+allBtn.H/2)
 	tt.Frame()
-	if len(a.agent.sidebarSearch.ProjectFilterIDs) != 0 || a.agent.sidebarSearch.ProjectFilterOpen {
-		t.Fatalf("All Projects should clear filter and close popover, filter=%+v open=%v", a.agent.sidebarSearch.ProjectFilterIDs, a.agent.sidebarSearch.ProjectFilterOpen)
+	if len(a.chatCtrl().State.SidebarSearch.ProjectFilterIDs) != 0 || a.chatCtrl().State.SidebarSearch.ProjectFilterOpen {
+		t.Fatalf("All Projects should clear filter and close popover, filter=%+v open=%v", a.chatCtrl().State.SidebarSearch.ProjectFilterIDs, a.chatCtrl().State.SidebarSearch.ProjectFilterOpen)
 	}
 
 	// 6. Auto-widen scope when history Back navigates to an out-of-scope project session.
-	a.bindActivePaneToSession(env.s1.ID) // Alpha Repo
+	a.chatCtrl().BindActivePaneToSession(env.s1.ID) // Alpha Repo
 	tt.Frame()
-	a.bindActivePaneToSession(env.s3.ID) // Beta Docs
+	a.chatCtrl().BindActivePaneToSession(env.s3.ID) // Beta Docs
 	tt.Frame()
-	a.agentSetSingleProjectFilter(env.proj2.ID) // Hide Alpha Repo
+	a.chatCtrl().AgentSetSingleProjectFilter(env.proj2.ID) // Hide Alpha Repo
 	tt.Frame()
 	if tt.HasText("Fix Sidebar Search") {
 		t.Fatal("expected Alpha Repo session filtered out before history back")
 	}
 	tt.Key(ui.Super, ui.KeyBracketLeft)
 	tt.Frame()
-	if len(a.agent.sidebarSearch.ProjectFilterIDs) != 0 || !tt.HasText("Fix Sidebar Search") {
+	if len(a.chatCtrl().State.SidebarSearch.ProjectFilterIDs) != 0 || !tt.HasText("Fix Sidebar Search") {
 		t.Fatal("navigating back to an out-of-scope session must widen/clear project filter so the destination is visible")
 	}
 }
@@ -418,7 +419,7 @@ func TestSidebarHeaderProjectRowAlignment(t *testing.T) {
 
 	// 3. Single-project scope keeps 28x28 bounds and centers the monogram inside the filter button.
 	filterBtn := findHeaderEl(ui.RoleButton, a.msg().SidebarProjectFilter())
-	a.agentSetSingleProjectFilter(env.proj1.ID)
+	a.chatCtrl().AgentSetSingleProjectFilter(env.proj1.ID)
 	tt.Frame()
 	scopedBtn := findHeaderEl(ui.RoleButton, a.msg().SidebarProjectFilterActive(env.proj1.Name))
 	if math.Abs(float64(scopedBtn.X-filterBtn.X)) > 0.5 || math.Abs(float64(scopedBtn.W-filterBtn.W)) > 0.5 || math.Abs(float64(scopedBtn.H-filterBtn.H)) > 0.5 {
@@ -438,7 +439,7 @@ func TestSidebarHeaderProjectRowAlignment(t *testing.T) {
 	}
 
 	// 4. Multi-project scope keeps 28x28 bounds and displays stacked monograms for both selected projects.
-	a.agentToggleProjectFilter(env.proj2.ID)
+	a.chatCtrl().AgentToggleProjectFilter(env.proj2.ID)
 	tt.Frame()
 	multiBtn := findHeaderEl(ui.RoleButton, a.msg().SidebarProjectFilterMulti("2"))
 	if math.Abs(float64(multiBtn.W-28)) > 0.5 || math.Abs(float64(multiBtn.H-28)) > 0.5 {
@@ -500,12 +501,12 @@ func TestSidebarShelfAndDrawerRowsShareHeight(t *testing.T) {
 	a, tt := env.a, env.tt
 
 	// A background running session renders the collapsible working shelf header.
-	for i := range a.agent.index.Sessions {
-		if a.agent.index.Sessions[i].ID == env.s2.ID {
-			a.agent.index.Sessions[i].Status = "running"
+	for i := range a.chatCtrl().State.Index.Sessions {
+		if a.chatCtrl().State.Index.Sessions[i].ID == env.s2.ID {
+			a.chatCtrl().State.Index.Sessions[i].Status = "running"
 		}
 	}
-	a.agent.sidebarShelves.SettledExpanded = true
+	a.chatCtrl().State.SidebarShelves.SettledExpanded = true
 	tt.Frame()
 
 	findSidebar := func(role ui.Role, name string) ui.Rect {
@@ -560,14 +561,14 @@ func TestSidebarHeaderNewSessionAndPickerPopover(t *testing.T) {
 
 	// 1. Multiple projects -> plain click on New chat immediately opens right-hand New Session screen without a picker popover or backend session.
 	hdrNew := findHeaderNewBtn()
-	beforeCount := len(a.agent.index.Sessions)
+	beforeCount := len(a.chatCtrl().State.Index.Sessions)
 	tt.ClickAt(hdrNew.X+hdrNew.W/2, hdrNew.Y+hdrNew.H/2)
 	tt.Frame()
 	if tt.HasText(m.SidebarNewSessionPickerTitle()) {
 		t.Fatal("did not expect sidebar New Session picker popover on clicking New chat")
 	}
-	if len(a.agent.index.Sessions) != beforeCount {
-		t.Fatalf("expected 0 sessions created before sending a message, got %d->%d", beforeCount, len(a.agent.index.Sessions))
+	if len(a.chatCtrl().State.Index.Sessions) != beforeCount {
+		t.Fatalf("expected 0 sessions created before sending a message, got %d->%d", beforeCount, len(a.chatCtrl().State.Index.Sessions))
 	}
 	if !tt.HasText(m.AgentEmptySessionReady()) {
 		t.Fatalf("expected right-hand New Session hero %q to appear immediately", m.AgentEmptySessionReady())
@@ -576,7 +577,7 @@ func TestSidebarHeaderNewSessionAndPickerPopover(t *testing.T) {
 	if blk == nil || blk.SessionID != "" {
 		t.Fatalf("expected unbound draft pane after clicking New chat, got blk=%+v", blk)
 	}
-	if proj, ok := a.agentPaneProject(blk); !ok || proj.ID != env.proj1.ID {
+	if proj, ok := a.chatCtrl().AgentPaneProject(blk); !ok || proj.ID != env.proj1.ID {
 		t.Fatalf("expected draft New Session targeting active project Alpha Repo (%s), got %+v", env.proj1.ID, proj)
 	}
 	for _, info := range tt.AccessAll() {
@@ -596,35 +597,35 @@ func TestSidebarHeaderNewSessionAndPickerPopover(t *testing.T) {
 	tt.ClickAt(projTrigger.Bounds.X+projTrigger.Bounds.W/2, projTrigger.Bounds.Y+projTrigger.Bounds.H/2)
 	tt.Frame()
 	chooseOption("Beta Docs")
-	if len(a.agent.index.Sessions) != beforeCount {
-		t.Fatalf("switching inline project on New Session should not create a session: %d->%d", beforeCount, len(a.agent.index.Sessions))
+	if len(a.chatCtrl().State.Index.Sessions) != beforeCount {
+		t.Fatalf("switching inline project on New Session should not create a session: %d->%d", beforeCount, len(a.chatCtrl().State.Index.Sessions))
 	}
-	if proj, ok := a.agentPaneProject(blk); !ok || proj.ID != env.proj2.ID {
+	if proj, ok := a.chatCtrl().AgentPaneProject(blk); !ok || proj.ID != env.proj2.ID {
 		t.Fatalf("expected inline project switch to update draft to Beta Docs (%s), got %+v", env.proj2.ID, proj)
 	}
 
 	// 3. Single-project scope -> plain click opens draft directly in that scoped project without creating a session.
-	a.bindActivePaneToSession(env.s1.ID)
-	a.agentSetSingleProjectFilter(env.proj2.ID)
+	a.chatCtrl().BindActivePaneToSession(env.s1.ID)
+	a.chatCtrl().AgentSetSingleProjectFilter(env.proj2.ID)
 	tt.Frame()
-	beforeCount = len(a.agent.index.Sessions)
+	beforeCount = len(a.chatCtrl().State.Index.Sessions)
 	tt.ClickAt(hdrNew.X+hdrNew.W/2, hdrNew.Y+hdrNew.H/2)
 	tt.Frame()
-	if tt.HasText(m.SidebarNewSessionPickerTitle()) || len(a.agent.index.Sessions) != beforeCount {
+	if tt.HasText(m.SidebarNewSessionPickerTitle()) || len(a.chatCtrl().State.Index.Sessions) != beforeCount {
 		t.Fatal("single filtered project should open right-hand draft directly without picker or creating a session")
 	}
 	blk = a.wsCtrl().EnsureLayout().Blocks[a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID]
 	if blk.SessionID != "" {
 		t.Fatalf("expected unbound draft pane for single filtered project, got SessionID=%q", blk.SessionID)
 	}
-	if proj, ok := a.agentPaneProject(blk); !ok || proj.ID != env.proj2.ID {
+	if proj, ok := a.chatCtrl().AgentPaneProject(blk); !ok || proj.ID != env.proj2.ID {
 		t.Fatalf("expected draft targeting filtered project %s, got %+v", env.proj2.ID, proj)
 	}
 
 	// 4. File preview pane recovery: split file preview keeps preview and turns chat pane into New Session;
 	// single-pane file preview replaces itself with a New Session chat pane.
-	a.agentClearProjectFilter()
-	a.bindActivePaneToSession(env.s1.ID)
+	a.chatCtrl().AgentClearProjectFilter()
+	a.chatCtrl().BindActivePaneToSession(env.s1.ID)
 	tt.Frame()
 	sampleFile := filepath.Join(env.proj1.RootPath, "README.md")
 	if err := os.WriteFile(sampleFile, []byte("# Alpha Repo\n"), 0o644); err != nil {
@@ -664,12 +665,12 @@ func TestSidebarHeaderNewSessionAndPickerPopover(t *testing.T) {
 	}
 
 	// 5. session.new shortcut (⇧⌘N) opens draft across multiple projects without creating a session.
-	a.bindActivePaneToSession(env.s3.ID) // Beta Docs active
+	a.chatCtrl().BindActivePaneToSession(env.s3.ID) // Beta Docs active
 	tt.Frame()
-	beforeCount = len(a.agent.index.Sessions)
+	beforeCount = len(a.chatCtrl().State.Index.Sessions)
 	tt.Key(ui.Super|ui.Shift, ui.KeyN)
 	tt.Frame()
-	if len(a.agent.index.Sessions) != beforeCount {
+	if len(a.chatCtrl().State.Index.Sessions) != beforeCount {
 		t.Fatal("⇧⌘N session.new shortcut should not create a session before sending")
 	}
 	blk = a.wsCtrl().EnsureLayout().Blocks[a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID]
@@ -680,8 +681,8 @@ func TestSidebarHeaderNewSessionAndPickerPopover(t *testing.T) {
 	// 6. Submitting first message creates real session with derived title and preserves ⌘[ Back history.
 	prevMotion := a.motion
 	a.motion = int(kit.MotionOff)
-	pv := a.agent.ensurePaneView(blk.ID)
-	pv.draft = "Build lazy draft session flow"
+	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
+	pv.Draft = "Build lazy draft session flow"
 	tt.Frame()
 	if sendBtn, ok := tt.AccessByRole(ui.RoleButton, m.AgentSend()); !ok {
 		t.Fatalf("missing Send button on draft New Session composer")
@@ -691,16 +692,16 @@ func TestSidebarHeaderNewSessionAndPickerPopover(t *testing.T) {
 	createDeadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(createDeadline) {
 		tt.Frame()
-		if len(a.agent.index.Sessions) == beforeCount+1 && blk.SessionID != "" {
+		if len(a.chatCtrl().State.Index.Sessions) == beforeCount+1 && blk.SessionID != "" {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
 	a.motion = prevMotion
-	if len(a.agent.index.Sessions) != beforeCount+1 {
-		t.Fatalf("expected session created on first message send, got %d->%d", beforeCount, len(a.agent.index.Sessions))
+	if len(a.chatCtrl().State.Index.Sessions) != beforeCount+1 {
+		t.Fatalf("expected session created on first message send, got %d->%d", beforeCount, len(a.chatCtrl().State.Index.Sessions))
 	}
-	created, ok := a.agentFindSession(blk.SessionID)
+	created, ok := a.chatCtrl().AgentFindSession(blk.SessionID)
 	if !ok || created.ProjectID != env.proj2.ID || created.Title != "Build lazy draft session flow" {
 		t.Fatalf("expected created session bound to Beta Docs with prompt-derived title, got ok=%v sess=%+v", ok, created)
 	}
@@ -724,7 +725,7 @@ func TestSidebarHeaderNewSessionAndPickerPopover(t *testing.T) {
 		a.setLanguage(cfg.lang)
 		a.motion = cfg.motion
 		tt.SetPreferences(ui.Preferences{ReduceMotion: cfg.reduce})
-		a.bindActivePaneToSession(env.s1.ID)
+		a.chatCtrl().BindActivePaneToSession(env.s1.ID)
 		tt.Frame()
 		cm := a.msg()
 		btn := findHeaderNewBtn()
@@ -744,7 +745,7 @@ func TestSidebarHeaderNewSessionAndPickerPopover(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	tt.Frame()
 	working, pinned, recents, settled, _ := a.agentSidebarShelfBuckets()
 	for _, list := range [][]agentproto.Session{working, pinned, recents, settled} {
@@ -754,7 +755,7 @@ func TestSidebarHeaderNewSessionAndPickerPopover(t *testing.T) {
 			}
 		}
 	}
-	if matches := a.agentMatchingSessions(m.AgentUntitledSession()); len(matches) != 0 {
+	if matches := a.chatCtrl().AgentMatchingSessions(m.AgentUntitledSession()); len(matches) != 0 {
 		t.Fatalf("expected untouched empty sessions excluded from search matches, got %+v", matches)
 	}
 }
@@ -779,7 +780,7 @@ func TestPinningSessionsProjectsAndPersistence(t *testing.T) {
 
 	// Move pointer into the active chat pane so hoveredSessionID clears, then test ⌥⌘P on active session s1.
 	tt.Move(650, 320)
-	a.bindActivePaneToSession(env.s1.ID)
+	a.chatCtrl().BindActivePaneToSession(env.s1.ID)
 	tt.Frame()
 	tt.Key(ui.Super|ui.Alt, ui.KeyP) // session.pin shortcut toggles active session pin
 	tt.Frame()
@@ -792,7 +793,7 @@ func TestPinningSessionsProjectsAndPersistence(t *testing.T) {
 	}
 
 	// 2. Reorder pinned sessions via Move Down on the top pinned row; verify Move Up is disabled on first item.
-	pinned := a.agentPinnedSessions(localServerID)
+	pinned := a.chatCtrl().AgentPinnedSessions(localServerID)
 	if len(pinned) != 2 {
 		t.Fatalf("expected 2 pinned sessions, got %d", len(pinned))
 	}
@@ -818,7 +819,7 @@ func TestPinningSessionsProjectsAndPersistence(t *testing.T) {
 		t.Fatalf("ChooseMenuItem Move Down failed: %v", err)
 	}
 	tt.Frame()
-	pinnedAfterMove := a.agentPinnedSessions(localServerID)
+	pinnedAfterMove := a.chatCtrl().AgentPinnedSessions(localServerID)
 	if pinnedAfterMove[0].Title != secondTitle || pinnedAfterMove[1].Title != firstTitle {
 		t.Fatalf("Move Down did not swap pinned order: got [%s, %s]", pinnedAfterMove[0].Title, pinnedAfterMove[1].Title)
 	}
@@ -851,15 +852,15 @@ func TestPinningSessionsProjectsAndPersistence(t *testing.T) {
 	}
 	tt.ClickAt(unpinBtns[0].Bounds.X+unpinBtns[0].Bounds.W/2, unpinBtns[0].Bounds.Y+unpinBtns[0].Bounds.H/2)
 	tt.Frame()
-	if got := len(a.agentPinnedSessions(localServerID)); got != 1 {
+	if got := len(a.chatCtrl().AgentPinnedSessions(localServerID)); got != 1 {
 		t.Fatalf("expected 1 pinned session remaining after 1-click unpin, got %d", got)
 	}
 
 	// 5. Archiving remaining pinned session clears its pin and hides Pinned shelf.
-	remaining := a.agentPinnedSessions(localServerID)[0]
-	a.agentArchiveSession(remaining.ID)
+	remaining := a.chatCtrl().AgentPinnedSessions(localServerID)[0]
+	a.chatCtrl().AgentArchiveSession(remaining.ID)
 	tt.Frame()
-	if len(a.agentPinnedSessions(localServerID)) != 0 || tt.HasText(m.SidebarPinnedShelf()) {
+	if len(a.chatCtrl().AgentPinnedSessions(localServerID)) != 0 || tt.HasText(m.SidebarPinnedShelf()) {
 		t.Fatal("archiving last pinned session should remove Pinned shelf")
 	}
 
@@ -886,24 +887,24 @@ func TestPinningSessionsProjectsAndPersistence(t *testing.T) {
 	// Inline project unpin button unpins Beta Docs cleanly, then close popover.
 	click(t, tt, m.AgentUnpinProject())
 	tt.Frame()
-	if proj, _ := a.agentFindProject(env.proj2.ID); proj.PinnedAt != nil {
+	if proj, _ := a.chatCtrl().AgentFindProject(env.proj2.ID); proj.PinnedAt != nil {
 		t.Fatal("expected clicking inline Unpin Project button to clear project pin")
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
 
 	// 7. Working shelf appears with live session and collapses cleanly; persistence across Store reload.
-	a.setAgentSessionStatus(env.s3.ID, "running", "")
+	a.chatCtrl().SetAgentSessionStatus(env.s3.ID, "running", "")
 	tt.Frame()
 	if !tt.HasText(m.SidebarWorkingShelf()) {
 		t.Fatalf("expected Working shelf header when session is running, texts=%v", tt.Texts())
 	}
-	a.setAgentSessionStatus(env.s3.ID, "idle", "")
+	a.chatCtrl().SetAgentSessionStatus(env.s3.ID, "idle", "")
 	tt.Frame()
 
 	// Pin both project & session again and reopen store from disk to verify persistence.
-	a.agentSetProjectPinned(env.proj2.ID, true)
-	a.agentSetSessionPinned(env.s3.ID, true)
+	a.chatCtrl().AgentSetProjectPinned(env.proj2.ID, true)
+	a.chatCtrl().AgentSetSessionPinned(env.s3.ID, true)
 	reloaded, err := agentsvc.NewStore(filepath.Join(env.dir, "state", "agent_store.json"))
 	if err != nil {
 		t.Fatalf("NewStore reload failed: %v", err)
@@ -927,7 +928,7 @@ func TestPinnedSidebarRenameKeepsRowHeight(t *testing.T) {
 	env := setupSidebarTestWorkspace(t, "en")
 	a, tt := env.a, env.tt
 	m := a.msg()
-	a.agentSetSessionPinned(env.s1.ID, true)
+	a.chatCtrl().AgentSetSessionPinned(env.s1.ID, true)
 	tt.Frame()
 
 	recents, ok := tt.Find(m.SidebarRecentsShelf())
@@ -1040,18 +1041,18 @@ func TestSidebarShelvesScrollTogetherInCompactWindow(t *testing.T) {
 		agentproto.Session{ID: "waiting", ProjectID: env.proj1.ID, Title: "Waiting for input", Status: "running", PendingCount: 1},
 		agentproto.Session{ID: "settled", ProjectID: env.proj1.ID, Title: "Settled result", SettledAt: &now},
 	)
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	working, pinned, _, _, _ := a.agentSidebarShelfBuckets()
 	if len(working) != 9 || len(pinned) != 8 {
 		t.Fatalf("expected unpinned running sessions in Working and running pins in Pinned, working=%d pinned=%d", len(working), len(pinned))
 	}
-	a.agent.sidebarShelves.WorkingExpanded = true
-	a.agent.sidebarShelves.SettledExpanded = true
+	a.chatCtrl().State.SidebarShelves.WorkingExpanded = true
+	a.chatCtrl().State.SidebarShelves.SettledExpanded = true
 	tt.SetSize(640, 556)
 	a.wsCtrl().NavA.CompactSidebarOpen = true
 	tt.Frame()
 
-	scroll := &a.agent.sidebarShelves.SidebarListScroll
+	scroll := &a.chatCtrl().State.SidebarShelves.SidebarListScroll
 	if scroll.MaxY <= 12 || scroll.Y != 0 {
 		t.Fatalf("expected the long list to start above its bottom, scroll=%+v", scroll)
 	}
@@ -1095,9 +1096,9 @@ func TestWorkspaceNavigationBackForwardSwipeAndModes(t *testing.T) {
 	m := a.msg()
 
 	// Reset history to initial single entry anchored at s1.
-	a.agent.paletteNav.navHistory = nil
-	a.agent.paletteNav.navIndex = -1
-	a.recordWorkspaceNav()
+	a.chatCtrl().State.PaletteNav.NavHistory = nil
+	a.chatCtrl().State.PaletteNav.NavIndex = -1
+	a.chatCtrl().RecordWorkspaceNav()
 	tt.Frame()
 
 	// 1. Minimalist titlebar omits NavBack and NavForward buttons.
@@ -1152,8 +1153,8 @@ func TestWorkspaceNavigationBackForwardSwipeAndModes(t *testing.T) {
 	// Trackpad horizontal swipe mid-gesture indicator + completion on content pane.
 	tt.Scroll(650, 320, 45, 0)
 	tt.Frame()
-	if a.agent.paletteNav.swipeDir != 1 {
-		t.Fatalf("expected swipeDir=+1 during mid-forward swipe, got %d", a.agent.paletteNav.swipeDir)
+	if a.chatCtrl().State.PaletteNav.SwipeDir != 1 {
+		t.Fatalf("expected swipeDir=+1 during mid-forward swipe, got %d", a.chatCtrl().State.PaletteNav.SwipeDir)
 	}
 	tt.Scroll(650, 320, 45, 0) // exceeds +80 -> Forward -> File Preview
 	tt.Frame()
@@ -1174,12 +1175,12 @@ func TestWorkspaceNavigationBackForwardSwipeAndModes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	tt.Frame()
 	click(t, tt, "Branched Thread")
 	tt.Frame()
-	if a.agent.paletteNav.navIndex != len(a.agent.paletteNav.navHistory)-1 {
-		t.Fatalf("expected forward history truncated after branching: idx=%d len=%d", a.agent.paletteNav.navIndex, len(a.agent.paletteNav.navHistory))
+	if a.chatCtrl().State.PaletteNav.NavIndex != len(a.chatCtrl().State.PaletteNav.NavHistory)-1 {
+		t.Fatalf("expected forward history truncated after branching: idx=%d len=%d", a.chatCtrl().State.PaletteNav.NavIndex, len(a.chatCtrl().State.PaletteNav.NavHistory))
 	}
 
 	// 6. Navigate back to s1 with ⌘[ and KeyForward restores s4.
@@ -1192,9 +1193,9 @@ func TestWorkspaceNavigationBackForwardSwipeAndModes(t *testing.T) {
 	}
 
 	// 7. Archiving s2 prunes it from navHistory cleanly.
-	a.agentArchiveSession(env.s2.ID)
+	a.chatCtrl().AgentArchiveSession(env.s2.ID)
 	tt.Frame()
-	for _, e := range a.agent.paletteNav.navHistory {
+	for _, e := range a.chatCtrl().State.PaletteNav.NavHistory {
 		if e.SessionID == env.s2.ID {
 			t.Fatalf("archived session %s still in navHistory", env.s2.ID)
 		}
@@ -1370,7 +1371,7 @@ func TestProjectFilterPopoverRedesignPolishAndInvariants(t *testing.T) {
 	if _, okUnpin := findInPopup(tt, ui.RoleButton, m.AgentUnpinProject()); !okUnpin {
 		t.Fatal("expected pinned project to retain Unpin button at rest")
 	}
-	a.agentSetProjectPinned(env.proj1.ID, false)
+	a.chatCtrl().AgentSetProjectPinned(env.proj1.ID, false)
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
 
@@ -1386,15 +1387,15 @@ func TestProjectFilterPopoverRedesignPolishAndInvariants(t *testing.T) {
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if !a.agent.sidebarSearch.ProjectFilterOpen {
+	if !a.chatCtrl().State.SidebarSearch.ProjectFilterOpen {
 		t.Fatal("expected Enter on matching filtered project to keep popover open for multi-select")
 	}
-	if len(a.agent.sidebarSearch.ProjectFilterIDs) != 1 || !a.agent.sidebarSearch.ProjectFilterIDs[env.proj2.ID] {
-		t.Fatalf("expected typing 'Beta' + Enter to select Beta Docs (%s), got %+v", env.proj2.ID, a.agent.sidebarSearch.ProjectFilterIDs)
+	if len(a.chatCtrl().State.SidebarSearch.ProjectFilterIDs) != 1 || !a.chatCtrl().State.SidebarSearch.ProjectFilterIDs[env.proj2.ID] {
+		t.Fatalf("expected typing 'Beta' + Enter to select Beta Docs (%s), got %+v", env.proj2.ID, a.chatCtrl().State.SidebarSearch.ProjectFilterIDs)
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.agent.sidebarSearch.ProjectFilterOpen {
+	if a.chatCtrl().State.SidebarSearch.ProjectFilterOpen {
 		t.Fatal("expected Escape to close project filter popover")
 	}
 
@@ -1405,8 +1406,8 @@ func TestProjectFilterPopoverRedesignPolishAndInvariants(t *testing.T) {
 	tt.Key(0, ui.KeyDown) // idx 1: Alpha Repo
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if !a.agent.sidebarSearch.ProjectFilterOpen || len(a.agent.sidebarSearch.ProjectFilterIDs) != 2 || !a.agent.sidebarSearch.ProjectFilterIDs[env.proj1.ID] || !a.agent.sidebarSearch.ProjectFilterIDs[env.proj2.ID] {
-		t.Fatalf("expected ArrowDown x2 + Enter to add Alpha Repo alongside Beta Docs, open=%v ids=%+v", a.agent.sidebarSearch.ProjectFilterOpen, a.agent.sidebarSearch.ProjectFilterIDs)
+	if !a.chatCtrl().State.SidebarSearch.ProjectFilterOpen || len(a.chatCtrl().State.SidebarSearch.ProjectFilterIDs) != 2 || !a.chatCtrl().State.SidebarSearch.ProjectFilterIDs[env.proj1.ID] || !a.chatCtrl().State.SidebarSearch.ProjectFilterIDs[env.proj2.ID] {
+		t.Fatalf("expected ArrowDown x2 + Enter to add Alpha Repo alongside Beta Docs, open=%v ids=%+v", a.chatCtrl().State.SidebarSearch.ProjectFilterOpen, a.chatCtrl().State.SidebarSearch.ProjectFilterIDs)
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
@@ -1421,7 +1422,7 @@ func TestProjectFilterPopoverRedesignPolishAndInvariants(t *testing.T) {
 		{"zh-Hans", int(kit.MotionOff), false},
 		{"en", int(kit.MotionNatural), true},
 	} {
-		a.agentClearProjectFilter()
+		a.chatCtrl().AgentClearProjectFilter()
 		a.setLanguage(tc.lang)
 		a.motion = tc.motion
 		tt.SetPreferences(ui.Preferences{ReduceMotion: tc.reduce})
@@ -1429,7 +1430,7 @@ func TestProjectFilterPopoverRedesignPolishAndInvariants(t *testing.T) {
 		cm := a.msg()
 		click(t, tt, cm.SidebarProjectFilter())
 		tt.Frame()
-		if !a.agent.sidebarSearch.ProjectFilterOpen {
+		if !a.chatCtrl().State.SidebarSearch.ProjectFilterOpen {
 			t.Fatalf("tc=%+v expected 1-frame immediate popover open", tc)
 		}
 		if _, ok := findInPopup(tt, ui.RoleButton, "Beta Docs"); !ok {
@@ -1437,7 +1438,7 @@ func TestProjectFilterPopoverRedesignPolishAndInvariants(t *testing.T) {
 		}
 		tt.Key(0, ui.KeyEscape)
 		tt.Frame()
-		if a.agent.sidebarSearch.ProjectFilterOpen {
+		if a.chatCtrl().State.SidebarSearch.ProjectFilterOpen {
 			t.Fatalf("tc=%+v expected Escape to close popover immediately", tc)
 		}
 	}
@@ -1463,8 +1464,8 @@ func TestSidebarMovesUnpinnedRunningSessionsToWorking(t *testing.T) {
 			sess.Status, sess.HasUnread = "idle", true
 		}
 	}
-	a.bindActivePaneToSession("")
-	a.applyAgentIndex(snap)
+	a.chatCtrl().BindActivePaneToSession("")
+	a.chatCtrl().ApplyAgentIndex(snap)
 	tt.Frame()
 
 	row := func(title string) ui.Rect {
@@ -1485,8 +1486,8 @@ func TestSidebarMovesUnpinnedRunningSessionsToWorking(t *testing.T) {
 
 	pinned := row("Pinned session")
 	click(t, tt, env.s1.Title)
-	a.setAgentSessionStatus(env.s1.ID, "running", "")
-	a.setAgentSessionStatus("pinned-running", "running", "")
+	a.chatCtrl().SetAgentSessionStatus(env.s1.ID, "running", "")
+	a.chatCtrl().SetAgentSessionStatus("pinned-running", "running", "")
 	tt.Frame()
 	if got := row("Pinned session"); got != pinned {
 		t.Fatalf("pinned row moved when its turn started: %v -> %v", pinned, got)
@@ -1506,12 +1507,12 @@ func TestSidebarMovesUnpinnedRunningSessionsToWorking(t *testing.T) {
 			t.Fatalf("running session %q should appear under Working: %v", title, got)
 		}
 	}
-	if a.activeSidebarSessionID(nil) != env.s1.ID {
+	if a.chatCtrl().ActiveSidebarSessionID(nil) != env.s1.ID {
 		t.Fatal("moving the row to Working should preserve the selected session")
 	}
 
-	a.setAgentSessionStatus(env.s1.ID, "idle", "")
-	a.setAgentSessionStatus("pinned-running", "idle", "")
+	a.chatCtrl().SetAgentSessionStatus(env.s1.ID, "idle", "")
+	a.chatCtrl().SetAgentSessionStatus("pinned-running", "idle", "")
 	tt.Frame()
 	header = row(a.msg().SidebarWorkingShelf())
 	if row("Pinned session") != pinned || row(env.s1.Title).Y >= header.Y {
@@ -1522,7 +1523,7 @@ func TestSidebarMovesUnpinnedRunningSessionsToWorking(t *testing.T) {
 func TestSidebarSessionStatusColorsAcrossThemes(t *testing.T) {
 	env := setupSidebarTestWorkspace(t, "en")
 	a, tt := env.a, env.tt
-	a.agent.sidebarShelves.WorkingExpanded = true
+	a.chatCtrl().State.SidebarShelves.WorkingExpanded = true
 	s4, snap, err := env.svc.CreateSession(env.proj2.ID, "Completed Unread Session", "", "")
 	if err != nil {
 		t.Fatal(err)
@@ -1531,19 +1532,19 @@ func TestSidebarSessionStatusColorsAcrossThemes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
-	a.bindActivePaneToSession(env.s1.ID)
+	a.chatCtrl().ApplyAgentIndex(snap)
+	a.chatCtrl().BindActivePaneToSession(env.s1.ID)
 
-	a.setAgentSessionStatus(env.s1.ID, "running", "")
-	a.setAgentSessionStatus(env.s2.ID, "running", "")
-	a.setAgentSessionStatus(env.s3.ID, "error", "test failure")
-	a.setAgentSessionStatus(s4.ID, "running", "")
-	a.setAgentSessionStatus(s4.ID, "idle", "")
-	a.setAgentSessionStatus(s5.ID, "running", "")
-	a.setAgentSessionStatus(s5.ID, "interrupted", "")
+	a.chatCtrl().SetAgentSessionStatus(env.s1.ID, "running", "")
+	a.chatCtrl().SetAgentSessionStatus(env.s2.ID, "running", "")
+	a.chatCtrl().SetAgentSessionStatus(env.s3.ID, "error", "test failure")
+	a.chatCtrl().SetAgentSessionStatus(s4.ID, "running", "")
+	a.chatCtrl().SetAgentSessionStatus(s4.ID, "idle", "")
+	a.chatCtrl().SetAgentSessionStatus(s5.ID, "running", "")
+	a.chatCtrl().SetAgentSessionStatus(s5.ID, "interrupted", "")
 	goalStartMs := tt.Now().Add(-45 * time.Second).UnixMilli()
-	for i := range a.agent.index.Sessions {
-		sess := &a.agent.index.Sessions[i]
+	for i := range a.chatCtrl().State.Index.Sessions {
+		sess := &a.chatCtrl().State.Index.Sessions[i]
 		switch sess.ID {
 		case env.s1.ID:
 			sess.Schedulers.Goal = &agentproto.GoalState{Status: "active"}
@@ -1720,7 +1721,7 @@ func TestSidebarSessionStatusColorsAcrossThemes(t *testing.T) {
 	}
 	tt.ClickAt(failedRow.Bounds.X+failedRow.Bounds.W/2, failedRow.Bounds.Y+failedRow.Bounds.H/2)
 	tt.Frame()
-	if cur, ok := a.agentFindSession(env.s3.ID); !ok || cur.HasUnread {
+	if cur, ok := a.chatCtrl().AgentFindSession(env.s3.ID); !ok || cur.HasUnread {
 		t.Fatalf("expected clicking failed session to mark it read, got %+v", cur)
 	}
 	// Switch to s4 (also marks s4 read) so s3 is inactive again; s3 must stay dot-free once read.
@@ -1761,28 +1762,28 @@ func TestSidebarNavigationRenderSnapshots(t *testing.T) {
 
 	env := setupSidebarTestWorkspace(t, "en")
 	a, tt := env.a, env.tt
-	a.agentSetProjectPinned(env.proj2.ID, true)
-	a.agentSetSessionPinned(env.s1.ID, true)
-	a.setAgentSessionStatus(env.s2.ID, "running", "")
-	a.agent.collapsedProjects[env.proj1.ID] = true
-	a.bindActivePaneToSession(env.s3.ID)
+	a.chatCtrl().AgentSetProjectPinned(env.proj2.ID, true)
+	a.chatCtrl().AgentSetSessionPinned(env.s1.ID, true)
+	a.chatCtrl().SetAgentSessionStatus(env.s2.ID, "running", "")
+	a.chatCtrl().State.CollapsedProjects[env.proj1.ID] = true
+	a.chatCtrl().BindActivePaneToSession(env.s3.ID)
 	tt.Frame()
 	save(tt, "01-expanded-pinned-light-glass-en.png")
 	settled, _, err := env.svc.CreateSession(env.proj2.ID, "Completed review", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(env.svc.Index())
-	a.agentSetSessionSettled(settled.ID, true)
-	a.setAgentSessionStatus(env.s2.ID, "running", "")
-	a.agent.sidebarShelves.WorkingExpanded = true
-	a.agent.sidebarShelves.SettledExpanded = true
+	a.chatCtrl().ApplyAgentIndex(env.svc.Index())
+	a.chatCtrl().AgentSetSessionSettled(settled.ID, true)
+	a.chatCtrl().SetAgentSessionStatus(env.s2.ID, "running", "")
+	a.chatCtrl().State.SidebarShelves.WorkingExpanded = true
+	a.chatCtrl().State.SidebarShelves.SettledExpanded = true
 	save(tt, "01a-shared-scroll-compact-settled.png")
-	a.agent.sidebarShelves.WorkingExpanded = false
-	a.agent.sidebarShelves.SettledExpanded = false
-	a.agent.sidebarSearch.RenamingSessionID = env.s1.ID
-	a.agent.sidebarSearch.RenamingSessionSource = "pin-sess-"
-	a.agent.sidebarSearch.RenameDraft = env.s1.Title
+	a.chatCtrl().State.SidebarShelves.WorkingExpanded = false
+	a.chatCtrl().State.SidebarShelves.SettledExpanded = false
+	a.chatCtrl().State.SidebarSearch.RenamingSessionID = env.s1.ID
+	a.chatCtrl().State.SidebarSearch.RenamingSessionSource = "pin-sess-"
+	a.chatCtrl().State.SidebarSearch.RenameDraft = env.s1.Title
 	save(tt, "01b-pinned-rename-light-glass-en.png")
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
@@ -1791,7 +1792,7 @@ func TestSidebarNavigationRenderSnapshots(t *testing.T) {
 	a.setLanguage("zh-Hans")
 	a.prefs.Interface.Scheme = 2
 	tt.SetDark(true)
-	a.agentSetSingleProjectFilter(env.proj1.ID)
+	a.chatCtrl().AgentSetSingleProjectFilter(env.proj1.ID)
 	tt.Frame()
 	click(t, tt, a.msg().SidebarProjectFilterActive(env.proj1.Name))
 	tt.Advance(200 * time.Millisecond)
@@ -1812,14 +1813,14 @@ func TestSidebarNavigationRenderSnapshots(t *testing.T) {
 	save(tt, "02b-filter-popover-light-lavender-en.png")
 	tt.Key(0, ui.KeyEscape)
 	a.prefs.Themes.LightID = "warm-clay-light"
-	a.agentClearProjectFilter()
+	a.chatCtrl().AgentClearProjectFilter()
 
 	// Clicking New chat opens the right-hand New Session screen directly in en Light Classic.
 	a.setLanguage("en")
 	a.prefs.Interface.Scheme = 1
 	a.material = 1
 	tt.SetDark(false)
-	a.bindActivePaneToSession(env.s3.ID)
+	a.chatCtrl().BindActivePaneToSession(env.s3.ID)
 	tt.Frame()
 	for _, info := range tt.AccessAll() {
 		if info.Role == ui.RoleButton && info.Name == a.msg().SidebarNewChat() && info.Bounds.Y < 240 && info.Bounds.X < 300 {
@@ -1902,7 +1903,7 @@ func TestSidebarOlderThan24hDrawerBetweenWorkingAndSettled(t *testing.T) {
 			s.SettledAt = &nowMs
 		}
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	tt.Frame()
 
 	// Collapsed by default: "两天前的会话" is hidden inside the >24h drawer,
@@ -1945,7 +1946,7 @@ func TestSidebarOlderThan24hDrawerBetweenWorkingAndSettled(t *testing.T) {
 	}
 	tt.ClickAt(olderBtn.X+olderBtn.W/2, olderBtn.Y+olderBtn.H/2)
 	tt.Frame()
-	if got := a.activeSidebarSessionID(a.wsCtrl().EnsureLayout()); got != olderSession.ID {
+	if got := a.chatCtrl().ActiveSidebarSessionID(a.wsCtrl().EnsureLayout()); got != olderSession.ID {
 		t.Fatalf("expected clicking >24h session to activate %q, got %q", olderSession.ID, got)
 	}
 }
@@ -1971,7 +1972,7 @@ func TestSidebarForkIconTrailingAfterTitle(t *testing.T) {
 			s.Lineage.ForkedFromID = env.s1.ID
 		}
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	tt.Frame()
 
 	plainTitle, okPlain := tt.Find(env.s1.Title)
@@ -2012,8 +2013,8 @@ func TestSidebarPinAndForkIconsRightAligned(t *testing.T) {
 			s.Lineage.ForkedFromID = pinnedSess.ID
 		}
 	}
-	a.applyAgentIndex(snap)
-	a.bindActivePaneToSession(forkSess.ID)
+	a.chatCtrl().ApplyAgentIndex(snap)
+	a.chatCtrl().BindActivePaneToSession(forkSess.ID)
 	tt.Frame()
 	saveSnapshot(t, tt, "sidebar-pin-fork-aligned")
 
@@ -2175,8 +2176,8 @@ func TestSidebarUnreadToggleAndLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
-	a.bindActivePaneToSession(s1.ID)
+	a.chatCtrl().ApplyAgentIndex(snap)
+	a.chatCtrl().BindActivePaneToSession(s1.ID)
 	tt.Frame()
 
 	rowRect := func(title string) ui.Rect {
@@ -2227,7 +2228,7 @@ func TestSidebarUnreadToggleAndLifecycle(t *testing.T) {
 	}
 	pumpWithAdvance(h, a, tt, 30*time.Millisecond)
 
-	cur2, ok := a.agentFindSession(s2.ID)
+	cur2, ok := a.chatCtrl().AgentFindSession(s2.ID)
 	if !ok || !cur2.HasUnread {
 		t.Fatalf("expected s2 unread, got ok=%v sess=%+v", ok, cur2)
 	}
@@ -2272,7 +2273,7 @@ func TestSidebarUnreadToggleAndLifecycle(t *testing.T) {
 		t.Fatalf("choose Mark as Read on s2: %v", err)
 	}
 	pumpWithAdvance(h, a, tt, 30*time.Millisecond)
-	if cur, ok := a.agentFindSession(s2.ID); !ok || cur.HasUnread {
+	if cur, ok := a.chatCtrl().AgentFindSession(s2.ID); !ok || cur.HasUnread {
 		t.Fatalf("expected s2 unread cleared after Mark as Read, got %+v", cur)
 	}
 	assertRowNoColor("s2 read clears green", titleLine(rowRect(s2.Title)), kit.SidebarSessionStatusColors(false).Completed)
@@ -2285,7 +2286,7 @@ func TestSidebarUnreadToggleAndLifecycle(t *testing.T) {
 		t.Fatalf("choose Mark as Unread on interrupted session: %v", err)
 	}
 	pumpWithAdvance(h, a, tt, 30*time.Millisecond)
-	if curInt, ok := a.agentFindSession(interruptedSess.ID); !ok || !curInt.HasUnread {
+	if curInt, ok := a.chatCtrl().AgentFindSession(interruptedSess.ID); !ok || !curInt.HasUnread {
 		t.Fatalf("expected interrupted session unread, got %+v", curInt)
 	}
 	assertRowHasColor("interrupted unread green", titleLine(rowRect(interruptedSess.Title)), kit.SidebarSessionStatusColors(false).Completed)
@@ -2306,21 +2307,21 @@ func TestSidebarUnreadToggleAndLifecycle(t *testing.T) {
 		t.Fatalf("choose Mark as Unread on active s1: %v", err)
 	}
 	pumpWithAdvance(h, a, tt, 30*time.Millisecond)
-	if a.activeSidebarSessionID(nil) != s1.ID {
-		t.Fatalf("marking active session unread must keep pane bound to %q, got %q", s1.ID, a.activeSidebarSessionID(nil))
+	if a.chatCtrl().ActiveSidebarSessionID(nil) != s1.ID {
+		t.Fatalf("marking active session unread must keep pane bound to %q, got %q", s1.ID, a.chatCtrl().ActiveSidebarSessionID(nil))
 	}
 	assertRowHasColor("active unread s1 green", titleLine(rowRect(s1.Title)), kit.SidebarSessionStatusColors(false).Completed)
 	// Trigger index sync -> markVisibleActiveSessionRead must preserve unread while s1 remains marked unread.
-	a.applyAgentIndex(h.svc.Index())
+	a.chatCtrl().ApplyAgentIndex(h.svc.Index())
 	tt.Frame()
-	if cur, ok := a.agentFindSession(s1.ID); !ok || !cur.HasUnread {
+	if cur, ok := a.chatCtrl().AgentFindSession(s1.ID); !ok || !cur.HasUnread {
 		t.Fatalf("expected applyAgentIndex not to auto-clear unread on active s1, got %+v", cur)
 	}
 	// Clicking the active row explicitly clears unread.
 	s1Rect = rowRect(s1.Title)
 	tt.ClickAt(s1Rect.X+s1Rect.W/2, s1Rect.Y+s1Rect.H/2)
 	pumpWithAdvance(h, a, tt, 30*time.Millisecond)
-	if cur, ok := a.agentFindSession(s1.ID); !ok || cur.HasUnread {
+	if cur, ok := a.chatCtrl().AgentFindSession(s1.ID); !ok || cur.HasUnread {
 		t.Fatalf("expected clicking active row to clear unread, got %+v", cur)
 	}
 	// Mark active s1 unread again, switch away to s3 -> s1 remains unread until clicked again.
@@ -2334,27 +2335,27 @@ func TestSidebarUnreadToggleAndLifecycle(t *testing.T) {
 	s3Click := rowRect(s3.Title)
 	tt.ClickAt(s3Click.X+s3Click.W/2, s3Click.Y+s3Click.H/2)
 	pumpWithAdvance(h, a, tt, 30*time.Millisecond)
-	if cur, ok := a.agentFindSession(s1.ID); !ok || !cur.HasUnread {
+	if cur, ok := a.chatCtrl().AgentFindSession(s1.ID); !ok || !cur.HasUnread {
 		t.Fatalf("expected s1 to stay unread after switching to s3, got %+v", cur)
 	}
 	s1Reclick := rowRect(s1.Title)
 	tt.ClickAt(s1Reclick.X+s1Reclick.W/2, s1Reclick.Y+s1Reclick.H/2)
 	pumpWithAdvance(h, a, tt, 30*time.Millisecond)
-	if cur, ok := a.agentFindSession(s1.ID); !ok || cur.HasUnread {
+	if cur, ok := a.chatCtrl().AgentFindSession(s1.ID); !ok || cur.HasUnread {
 		t.Fatalf("expected clicking s1 to clear unread, got %+v", cur)
 	}
 	// While the window is minimized, finishing a turn on the active session must preserve HasUnread until restored.
 	a.winLifecycle.windowMinimized = true
-	a.setAgentSessionStatus(s1.ID, "running", "")
-	a.setAgentSessionStatus(s1.ID, "idle", "")
-	a.markVisibleActiveSessionRead()
-	if cur, ok := a.agentFindSession(s1.ID); !ok || !cur.HasUnread {
+	a.chatCtrl().SetAgentSessionStatus(s1.ID, "running", "")
+	a.chatCtrl().SetAgentSessionStatus(s1.ID, "idle", "")
+	a.chatCtrl().MarkVisibleActiveSessionRead()
+	if cur, ok := a.chatCtrl().AgentFindSession(s1.ID); !ok || !cur.HasUnread {
 		t.Fatalf("expected minimized window not to auto-clear unread on active s1, got %+v", cur)
 	}
 	a.winLifecycle.windowMinimized = false
-	a.markVisibleActiveSessionRead()
+	a.chatCtrl().MarkVisibleActiveSessionRead()
 	pumpWithAdvance(h, a, tt, 30*time.Millisecond)
-	if cur, ok := a.agentFindSession(s1.ID); !ok || cur.HasUnread {
+	if cur, ok := a.chatCtrl().AgentFindSession(s1.ID); !ok || cur.HasUnread {
 		t.Fatalf("expected restoring window to clear unread on active s1, got %+v", cur)
 	}
 
@@ -2399,9 +2400,9 @@ func TestSidebarUnreadToggleAndLifecycle(t *testing.T) {
 	aOld.prefs.Interface.Language = "zh-Hans"
 	aOld.motion = int(kit.MotionOff)
 	aOld.setTestAgentService(svcOld)
-	aOld.applyAgentIndex(snapOld)
+	aOld.chatCtrl().ApplyAgentIndex(snapOld)
 	ttOld := newTester(t, aOld)
-	aOld.bindActivePaneToSession(recentOld.ID)
+	aOld.chatCtrl().BindActivePaneToSession(recentOld.ID)
 	ttOld.Frame()
 	mOld := aOld.msg()
 
@@ -2429,7 +2430,7 @@ func TestSidebarUnreadToggleAndLifecycle(t *testing.T) {
 	if !ok || surfacedRect.H == 0 {
 		t.Fatalf("expected unread >24h session surfaced in Recents, texts=%v", ttOld.Texts())
 	}
-	if gotOld, ok := aOld.agentFindSession(oldSess.ID); !ok || gotOld.UpdatedAt != oldUpdatedAt || !gotOld.HasUnread {
+	if gotOld, ok := aOld.chatCtrl().AgentFindSession(oldSess.ID); !ok || gotOld.UpdatedAt != oldUpdatedAt || !gotOld.HasUnread {
 		t.Fatalf("expected UpdatedAt preserved (%d) and HasUnread=true, got %+v", oldUpdatedAt, gotOld)
 	}
 	// Mark as Read returns oldSess back into collapsed Older drawer.
@@ -2456,7 +2457,7 @@ func TestSidebarUnreadToggleAndLifecycle(t *testing.T) {
 		t.Fatalf("choose Mark as Unread on settled session: %v", err)
 	}
 	ttOld.Frame()
-	if gotSettled, ok := aOld.agentFindSession(settledOld.ID); !ok || gotSettled.SettledAt != nil || !gotSettled.HasUnread {
+	if gotSettled, ok := aOld.chatCtrl().AgentFindSession(settledOld.ID); !ok || gotSettled.SettledAt != nil || !gotSettled.HasUnread {
 		t.Fatalf("expected marking settled session unread to reopen it with HasUnread=true, got %+v", gotSettled)
 	}
 	if btn, ok := findSidebarButton(ttOld, settledOld.Title); !ok || btn.H == 0 {
@@ -2484,11 +2485,11 @@ func TestSidebarAutoReadVisibilityGuards(t *testing.T) {
 		if err != nil {
 			t.Fatalf("SetSessionUnread(%s, true): %v", id, err)
 		}
-		a.applyAgentIndex(snap)
+		a.chatCtrl().ApplyAgentIndex(snap)
 	}
 	assertUnread := func(label, id string, want bool) {
 		t.Helper()
-		cur, ok := a.agentFindSession(id)
+		cur, ok := a.chatCtrl().AgentFindSession(id)
 		if !ok || cur.HasUnread != want {
 			t.Fatalf("%s: expected client %s HasUnread=%v, got ok=%v sess=%+v", label, id, want, ok, cur)
 		}
@@ -2499,9 +2500,9 @@ func TestSidebarAutoReadVisibilityGuards(t *testing.T) {
 	}
 	assertLocalUnreadAfterTurn := func(label, id string, want bool) {
 		t.Helper()
-		a.setAgentSessionStatus(id, "running", "")
-		a.setAgentSessionStatus(id, "idle", "")
-		if cur, ok := a.agentFindSession(id); !ok || cur.HasUnread != want {
+		a.chatCtrl().SetAgentSessionStatus(id, "running", "")
+		a.chatCtrl().SetAgentSessionStatus(id, "idle", "")
+		if cur, ok := a.chatCtrl().AgentFindSession(id); !ok || cur.HasUnread != want {
 			t.Fatalf("%s: expected local %s HasUnread=%v after turn, got ok=%v sess=%+v", label, id, want, ok, cur)
 		}
 	}
@@ -2528,12 +2529,12 @@ func TestSidebarAutoReadVisibilityGuards(t *testing.T) {
 	markUnreadFromServer(s1.ID)
 	assertUnread("phone session list index", s1.ID, true)
 	a.wsCtrl().EnterPhoneThreadView()
-	a.bindActivePaneToSession(s2.ID)
+	a.chatCtrl().BindActivePaneToSession(s2.ID)
 	tt.Frame()
 	assertUnread("opening s2 preserves s1 unread", s1.ID, true)
 	a.wsCtrl().ReturnToPhoneSessionList(nil)
 	a.wsCtrl().EnterPhoneThreadView()
-	a.bindActivePaneToSession(s1.ID)
+	a.chatCtrl().BindActivePaneToSession(s1.ID)
 	tt.Frame()
 	assertUnread("opening s1 clears unread", s1.ID, false)
 
@@ -2549,7 +2550,7 @@ func TestSidebarAutoReadVisibilityGuards(t *testing.T) {
 	markUnreadFromServer(s1.ID)
 	assertUnread("in-window settings", s1.ID, true)
 	a.settings.Window.InWindowOpen = false
-	a.markVisibleActiveSessionRead()
+	a.chatCtrl().MarkVisibleActiveSessionRead()
 	assertUnread("closing settings clears unread", s1.ID, false)
 
 	a.usage.OpenModal()
@@ -2583,6 +2584,6 @@ func TestSidebarAutoReadVisibilityGuards(t *testing.T) {
 	markUnreadFromServer(s1.ID)
 	assertUnread("desktop unfocused index", s1.ID, true)
 	a.winLifecycle.windowUnfocused = false
-	a.markVisibleActiveSessionRead()
+	a.chatCtrl().MarkVisibleActiveSessionRead()
 	assertUnread("desktop refocused clears unread", s1.ID, false)
 }

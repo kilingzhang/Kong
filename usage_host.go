@@ -43,7 +43,7 @@ func (h *usageHost) Msg() locales.Messages                     { return h.a.msg(
 func (h *usageHost) FormatAppError(_ locales.Messages, err error) string {
 	return h.a.gwMgr().FormatAppError(err)
 }
-func (h *usageHost) PaletteOpen() bool                { return h.a.agent.paletteNav.PaletteOpen }
+func (h *usageHost) PaletteOpen() bool                { return h.a.chatCtrl().State.PaletteNav.PaletteOpen }
 func (h *usageHost) DismissOffset() *ui.Point         { return &h.a.auxScrolls.usageDismissOffset }
 func (h *usageHost) RefreshControl() *ui.RefreshState { return &h.a.auxScrolls.usageRefresh }
 func (h *usageHost) CloseCompactSidebar()             { h.a.wsCtrl().NavA.CompactSidebarOpen = false }
@@ -54,7 +54,7 @@ func (h *usageHost) ShowMainWindow() {
 	}
 }
 func (h *usageHost) InvalidateAllWindows()         { h.a.invalidateAllWindows() }
-func (h *usageHost) MarkVisibleActiveSessionRead() { h.a.markVisibleActiveSessionRead() }
+func (h *usageHost) MarkVisibleActiveSessionRead() { h.a.chatCtrl().MarkVisibleActiveSessionRead() }
 
 func (h *usageHost) ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, maxW float32) (bool, float32) {
 	return h.a.wsCtrl().ConfigureAdaptiveDialog(c, backdrop, panel, maxW)

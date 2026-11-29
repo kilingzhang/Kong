@@ -3,6 +3,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"image/png"
 	"kong/internal/ui/kit"
 	"os"
@@ -16,7 +17,7 @@ import (
 
 func TestMobileContentTouchSelection(t *testing.T) {
 	a, _, proj, _, blk, sv := newMobileAdaptiveTestApp(t, false)
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Summarize the mobile selection flow."},
 		{
 			ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed",
@@ -56,8 +57,8 @@ func TestMobileContentTouchSelection(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 
-	pv := a.agent.ensurePaneView(blk.ID)
-	if !pv.mdLayout.hasChatSelection {
+	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
+	if !pv.MdLayout.HasChatSelection {
 		t.Fatal("expected pv.hasChatSelection=true after mobile long-press hold-drag")
 	}
 	tt.Key(ui.Cmd, ui.KeyC)
@@ -211,7 +212,7 @@ func TestRecordMobileContentSelectionDemo(t *testing.T) {
 
 	a, _, proj, _, blk, sv := newMobileAdaptiveTestApp(t, false)
 	a.prefs.Interface.Language = "zh-Hans"
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "帮我检查移动端内容区的滑动选区体验。"},
 		{
 			ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed",

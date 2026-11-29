@@ -45,12 +45,12 @@ func TestAgentSessionSetupBannersSitAboveComposer(t *testing.T) {
 		}
 	}
 
-	a.agent.providerStat.Daemon = agentproto.DaemonStatus{Running: true, CodexPath: ""}
+	a.chatCtrl().State.ProviderStat.Daemon = agentproto.DaemonStatus{Running: true, CodexPath: ""}
 	tt.Frame()
 	requireNearComposer(tx.CodexStatusMissingBinary())
 	savePNG("banner-01-missing-binary")
 
-	a.agent.providerStat.Daemon = agentproto.DaemonStatus{
+	a.chatCtrl().State.ProviderStat.Daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/usr/local/bin/codex",
 		Account:   agentproto.AccountStatus{RequiresOpenaiAuth: true, SignedIn: false},
@@ -58,12 +58,12 @@ func TestAgentSessionSetupBannersSitAboveComposer(t *testing.T) {
 	tt.Frame()
 	requireNearComposer(tx.CodexStatusAuthRequired())
 
-	a.agent.providerStat.Daemon = agentproto.DaemonStatus{
+	a.chatCtrl().State.ProviderStat.Daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/usr/local/bin/codex",
 		Account:   agentproto.AccountStatus{SignedIn: true},
 	}
-	a.agent.providerStat.DaemonErr = "IPC socket disconnected"
+	a.chatCtrl().State.ProviderStat.DaemonErr = "IPC socket disconnected"
 	tt.Frame()
 	requireNearComposer("IPC socket disconnected")
 	savePNG("banner-02-daemon-error")

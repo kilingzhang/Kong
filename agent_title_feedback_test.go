@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"kong/internal/agentproto"
 	"strings"
 	"testing"
@@ -40,21 +41,21 @@ func TestRegenerateTitleClickShowsProgressThenError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	// Regenerate Title needs a thread before it reaches the service, so give
 	// the client one; the service still has none and reports the failure the
 	// user must see.
-	for i := range a.agent.index.Sessions {
-		if a.agent.index.Sessions[i].ID == sess.ID {
-			a.agent.index.Sessions[i].SetActiveNativeThreadID("thr-feedback")
+	for i := range a.chatCtrl().State.Index.Sessions {
+		if a.chatCtrl().State.Index.Sessions[i].ID == sess.ID {
+			a.chatCtrl().State.Index.Sessions[i].SetActiveNativeThreadID("thr-feedback")
 		}
 	}
 
 	a.shell().Toasts.Pending = nil
 	a.shell().Toasts.Closes = nil
-	a.agentRegenerateSessionTitle(sess.ID)
+	a.chatCtrl().AgentRegenerateSessionTitle(sess.ID)
 
-	if !hasToastID(a.shell().Toasts.Closes, agentTitleRegenToastID) {
+	if !hasToastID(a.shell().Toasts.Closes, chat.AgentTitleRegenToastID) {
 		t.Fatalf("expected the progress toast to be closed on failure, closes=%v", a.shell().Toasts.Closes)
 	}
 	found := false
@@ -84,13 +85,13 @@ func TestTitleEventsReportOutcomes(t *testing.T) {
 
 	a.shell().Toasts.Pending = nil
 	a.shell().Toasts.Closes = nil
-	a.handleAgentTitleEvent(agentproto.TitleEvent{
+	a.chatCtrl().HandleAgentTitleEvent(agentproto.TitleEvent{
 		Kind:      agentproto.TitleEventSingle,
 		Status:    agentproto.TitleStatusFailed,
 		SessionID: "sess-1",
 		Error:     "sample failed",
 	})
-	if !hasToastID(a.shell().Toasts.Closes, agentTitleRegenToastID) {
+	if !hasToastID(a.shell().Toasts.Closes, chat.AgentTitleRegenToastID) {
 		t.Fatalf("expected the progress toast to close, closes=%v", a.shell().Toasts.Closes)
 	}
 	if texts := pendingToastTexts(a); len(texts) != 1 || !strings.Contains(texts[0], "sample failed") {
@@ -119,7 +120,7 @@ func TestTitleRegenBlockedReasonOrderAndToast(t *testing.T) {
 		sess := agentproto.Session{ID: "sess-1"}
 		sess.SetActiveNativeThreadID("thr-1")
 		tc.mutate(&sess)
-		if got := agentTitleRegenBlockedReason(tx, sess, tc.turnActive); got != tc.want {
+		if got := chat.AgentTitleRegenBlockedReason(tx, sess, tc.turnActive); got != tc.want {
 			t.Fatalf("%s: blocked reason = %q, want %q", tc.name, got, tc.want)
 		}
 	}

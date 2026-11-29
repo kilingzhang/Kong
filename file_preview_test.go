@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"kong/internal/agentproto"
 	"kong/internal/client/gateway"
 	"kong/internal/daemonctl"
@@ -122,8 +123,8 @@ func setupFilePreviewAgentApp(t *testing.T, lang string) (*agentTestHarness, *ap
 	a.material = 0
 	a.motion = int(kit.MotionOff) // deterministic 1-frame settle unless explicitly testing motion
 	a.setTestAgentService(h.svc)
-	a.agent.providerStat.DaemonLoaded = true
-	a.agent.providerStat.Daemon = agentproto.DaemonStatus{
+	a.chatCtrl().State.ProviderStat.DaemonLoaded = true
+	a.chatCtrl().State.ProviderStat.Daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/usr/local/bin/codex",
 		Account:   agentproto.AccountStatus{SignedIn: true},
@@ -151,7 +152,7 @@ func setupFilePreviewAgentApp(t *testing.T, lang string) (*agentTestHarness, *ap
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 	return h, a, proj, s1, s2, svcGo, readme, imgPath, binPath
 }
 
@@ -294,16 +295,16 @@ func TestAgentFileLinkOpensRightSplitJumpsToLineAndReusesPane(t *testing.T) {
 	h, a, _, s1, s2, svcGo, readme, _, _ := setupFilePreviewAgentApp(t, "en")
 
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(s1.ID)
+	a.chatCtrl().BindActivePaneToSession(s1.ID)
 	tt.Frame()
 
 	assistantBody := fmt.Sprintf(
 		"Key findings in project:\n\n1. History turns need tool conversion. See [service.go:1090](%s:1090).\n\n2. Startup hydration fallback. See [service.go:349](%s:349).\n\n3. Approval policy inline: `internal/codexsvc/service.go:660` and [README.md](%s).\n",
 		svcGo, svcGo, readme,
 	)
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: s1.ID, TurnID: "t-fp"})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "user_message", SessionID: s1.ID, TurnID: "t-fp", ItemID: "u-fp", Text: "理解下当前项目"})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: s1.ID, TurnID: "t-fp"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "user_message", SessionID: s1.ID, TurnID: "t-fp", ItemID: "u-fp", Text: "理解下当前项目"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:       "item_completed",
 		SessionID:  s1.ID,
 		TurnID:     "t-fp",
@@ -312,7 +313,7 @@ func TestAgentFileLinkOpensRightSplitJumpsToLineAndReusesPane(t *testing.T) {
 		DurationMs: 1200,
 		Text:       assistantBody,
 	})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_completed", SessionID: s1.ID, TurnID: "t-fp", Status: "completed"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_completed", SessionID: s1.ID, TurnID: "t-fp", Status: "completed"})
 	tt.Frame()
 
 	// 1. Click service.go:1090 -> opens right split preview and centers line 1090.
@@ -417,7 +418,7 @@ func TestAgentFileLinkOpensRightSplitJumpsToLineAndReusesPane(t *testing.T) {
 func TestFilePreviewMarkdownModesFindWrapCopyTimerAndFallbacks(t *testing.T) {
 	_, a, proj, s1, _, svcGo, readme, imgPath, binPath := setupFilePreviewAgentApp(t, "en")
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(s1.ID)
+	a.chatCtrl().BindActivePaneToSession(s1.ID)
 	tt.Frame()
 
 	chatID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
@@ -597,7 +598,7 @@ func TestFilePreviewImageClickOpensOverlay(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(sess.ID)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
 	tt.Frame()
 	wl := a.wsCtrl().EnsureLayout()
 	win := wl.ActiveWindow()
@@ -681,7 +682,7 @@ func TestFilePreviewImageClickOpensOverlay(t *testing.T) {
 func TestFilePreviewMarkdownLinkUpdatesPaneTitle(t *testing.T) {
 	_, a, proj, s1, _, _, _, _, _ := setupFilePreviewAgentApp(t, "en")
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(s1.ID)
+	a.chatCtrl().BindActivePaneToSession(s1.ID)
 	tt.Frame()
 	chatID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 
@@ -730,7 +731,7 @@ func TestFilePreviewMarkdownLinkUpdatesPaneTitle(t *testing.T) {
 func TestFilePreviewDefaultsToRenderedAndWrap(t *testing.T) {
 	_, a, proj, s1, _, _, _, _, _ := setupFilePreviewAgentApp(t, "en")
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(s1.ID)
+	a.chatCtrl().BindActivePaneToSession(s1.ID)
 	tt.Frame()
 	chatID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
 
@@ -783,7 +784,7 @@ func TestFilePreviewDefaultsToRenderedAndWrap(t *testing.T) {
 func TestFilePreviewLocalizationMotionOffAndGlassClassicSurfaces(t *testing.T) {
 	_, a, proj, s1, _, svcGo, _, _, _ := setupFilePreviewAgentApp(t, "en")
 	tt := newTester(t, a)
-	a.bindActivePaneToSession(s1.ID)
+	a.chatCtrl().BindActivePaneToSession(s1.ID)
 	tt.Frame()
 
 	chatID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
@@ -876,16 +877,16 @@ func TestFilePreviewHeadlessSnapshots(t *testing.T) {
 	_, a, proj, s1, _, svcGo, readme, _, _ := setupFilePreviewAgentApp(t, "zh-Hans")
 	tt := testpreview.NewTester(t, a.view, 1280, 820)
 	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
-	a.bindActivePaneToSession(s1.ID)
+	a.chatCtrl().BindActivePaneToSession(s1.ID)
 	tt.Frame()
 
 	assistantBody := fmt.Sprintf(
 		"我再沿着会话执行和恢复链路看一层，重点判断哪些能力最影响日常使用。\n\n1. **恢复历史完整还原工作过程**\n\n当前恢复路径只保留了基础条目，建议补全工具轨迹。见 [service.go:1090](%s:1090)。\n\n2. **恢复失败与空历史区分**\n\n`HydrateSession` 会在启动失败时返回已有元数据。见 [service.go:349](%s:349) 或 `%s:660`。\n\n3. **项目文档**\n\n参见 [README.md](%s)。\n",
 		svcGo, svcGo, "internal/agentsvc/service.go", readme,
 	)
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: s1.ID, TurnID: "t-snap"})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "user_message", SessionID: s1.ID, TurnID: "t-snap", ItemID: "u-snap", Text: "理解下当前项目"})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_started", SessionID: s1.ID, TurnID: "t-snap"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "user_message", SessionID: s1.ID, TurnID: "t-snap", ItemID: "u-snap", Text: "理解下当前项目"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
 		Type:       "item_completed",
 		SessionID:  s1.ID,
 		TurnID:     "t-snap",
@@ -894,7 +895,7 @@ func TestFilePreviewHeadlessSnapshots(t *testing.T) {
 		DurationMs: 1400,
 		Text:       assistantBody,
 	})
-	a.applyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_completed", SessionID: s1.ID, TurnID: "t-snap", Status: "completed"})
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{Type: "turn_completed", SessionID: s1.ID, TurnID: "t-snap", Status: "completed"})
 	tt.Frame()
 
 	clickFileLink(t, tt, "service.go:1090")
@@ -1000,20 +1001,20 @@ func TestRemoteAgentInlineCodeFileLinkOpensRightSplit(t *testing.T) {
 
 	// Render host-a first with the identical projectRoot while disconnected,
 	// then switch the same pane to gpu-box and verify codeLinkCache isolates by serverID.
-	a.bindActivePaneToSession(qSessA)
-	svA := a.agent.ensureSessionView(qSessA)
+	a.chatCtrl().BindActivePaneToSession(qSessA)
+	svA := a.chatCtrl().State.EnsureSessionView(qSessA)
 	svA.Hydration.Hydrated = true
-	svA.Items = []*agentRenderItem{
+	svA.Items = []*chat.AgentRenderItem{
 		{ID: "u-a", TurnID: "t-a", Kind: "user", Completed: true, Status: "completed", Text: "hi"},
 		{ID: "a-a", TurnID: "t-a", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", Text: "See `" + docRel + ":1`"},
 	}
 	svA.ContentSeq++
 	tt.Frame()
 
-	a.bindActivePaneToSession(qSessB)
-	svB := a.agent.ensureSessionView(qSessB)
+	a.chatCtrl().BindActivePaneToSession(qSessB)
+	svB := a.chatCtrl().State.EnsureSessionView(qSessB)
 	svB.Hydration.Hydrated = true
-	svB.Items = []*agentRenderItem{
+	svB.Items = []*chat.AgentRenderItem{
 		{ID: "u-b", TurnID: "t-b", Kind: "user", Completed: true, Status: "completed", Text: "出一份文档"},
 		{
 			ID:        "a-b",

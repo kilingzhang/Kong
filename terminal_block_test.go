@@ -218,8 +218,8 @@ func TestTerminalLiveCommandOutputSplitFloatZoomCloseAndAutoBalance(t *testing.T
 	a.prefs.Interface.AutoBalance = true
 
 	dir := t.TempDir()
-	a.agent.index.Projects = []agentproto.Project{{ID: "proj-1", Name: "SampleProj", RootPath: dir}}
-	a.agent.sidebarSearch.SelectedProjectID = "proj-1"
+	a.chatCtrl().State.Index.Projects = []agentproto.Project{{ID: "proj-1", Name: "SampleProj", RootPath: dir}}
+	a.chatCtrl().State.SidebarSearch.SelectedProjectID = "proj-1"
 
 	tt := newTester(t, a)
 	tt.SetSize(1280, 800)
@@ -746,16 +746,16 @@ func TestTerminalFollowsAgentSessionSwitchAndRestoresSplitAndFloatLayout(t *test
 	a.prefs.Interface.AutoBalance = false
 	a.setTestAgentService(svc)
 	attachTestTerminalKongd(t, a)
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
 	tt.SetSize(1280, 800)
-	a.bindActivePaneToSession(sessA.ID)
+	a.chatCtrl().BindActivePaneToSession(sessA.ID)
 	tt.Frame()
 
 	wl := a.wsCtrl().EnsureLayout()
 	win := wl.ActiveWindow()
-	chatBlkID := a.primaryChatBlockInWindow(win).ID
+	chatBlkID := a.chatCtrl().PrimaryChatBlockInWindow(win).ID
 
 	// Open horizontal split terminal in sessA -> inherits dirA and binds AgentSessionID == sessA.ID.
 	if !a.wsCtrl().ToggleWorkspaceTerminalSplit(chatBlkID) {
@@ -918,16 +918,16 @@ func TestTerminalDraftPromotionSettleAndArchiveLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(initSnap)
+	a.chatCtrl().ApplyAgentIndex(initSnap)
 
 	tt := newTester(t, a)
 	tt.SetSize(1280, 780)
-	a.agentCreateSession(proj.ID, "")
+	a.chatCtrl().AgentCreateSession(proj.ID, "")
 	tt.Frame()
 
 	wl := a.wsCtrl().EnsureLayout()
 	win := wl.ActiveWindow()
-	chatBlk := a.primaryChatBlockInWindow(win)
+	chatBlk := a.chatCtrl().PrimaryChatBlockInWindow(win)
 	if chatBlk == nil || chatBlk.SessionID != "" {
 		t.Fatalf("expected unbound draft chat block, got %+v", chatBlk)
 	}
@@ -966,7 +966,7 @@ func TestTerminalDraftPromotionSettleAndArchiveLifecycle(t *testing.T) {
 	}
 
 	// Opening another fresh draft opens clean with 0 terminals while promoted terminal keeps running.
-	a.agentCreateSession(proj.ID, "")
+	a.chatCtrl().AgentCreateSession(proj.ID, "")
 	tt.Frame()
 	var draftIDs []string
 	kit.CollectLeafBlockIDs(win.Layers[0].Layout, &draftIDs)
@@ -976,9 +976,9 @@ func TestTerminalDraftPromotionSettleAndArchiveLifecycle(t *testing.T) {
 
 	// Switch back to promoted session and settle it -> the pane returns to New Session,
 	// its terminal parks with the session's workspace while the PTY keeps running.
-	a.bindActivePaneToSession(createdSess.ID)
+	a.chatCtrl().BindActivePaneToSession(createdSess.ID)
 	tt.Frame()
-	a.agentSetSessionSettled(createdSess.ID, true)
+	a.chatCtrl().AgentSetSessionSettled(createdSess.ID, true)
 	tt.Frame()
 	if wl.Blocks[termID] != nil {
 		t.Fatal("expected settled session terminal parked out of the New Session pane")
@@ -991,7 +991,7 @@ func TestTerminalDraftPromotionSettleAndArchiveLifecycle(t *testing.T) {
 	}
 
 	// Archive promoted session -> bound terminal UI & backend PTY are closed cleanly.
-	a.agentArchiveSession(createdSess.ID)
+	a.chatCtrl().AgentArchiveSession(createdSess.ID)
 	tt.Frame()
 	if wl.Blocks[termID] != nil || a.wsCtrl().SessionLayouts["sess:"+createdSess.ID] != nil {
 		t.Fatal("expected archived session terminal removed from window and sessionLayouts")
@@ -1036,16 +1036,16 @@ func TestTerminalParkedBellJumpQuickPaletteAndDaemonReconnect(t *testing.T) {
 	a.prefs.Notifications.Terminal = true
 	a.setTestAgentService(svc)
 	attachTestTerminalKongd(t, a)
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
 	tt.SetSize(1280, 780)
-	a.bindActivePaneToSession(sessA.ID)
+	a.chatCtrl().BindActivePaneToSession(sessA.ID)
 	tt.Frame()
 
 	// Create terminal in sessA then park it by switching to sessB.
 	win := a.wsCtrl().EnsureLayout().ActiveWindow()
-	if !a.wsCtrl().ToggleWorkspaceTerminalSplit(a.primaryChatBlockInWindow(win).ID) {
+	if !a.wsCtrl().ToggleWorkspaceTerminalSplit(a.chatCtrl().PrimaryChatBlockInWindow(win).ID) {
 		t.Fatal("failed to open terminal split")
 	}
 	tt.Frame()
@@ -1056,7 +1056,7 @@ func TestTerminalParkedBellJumpQuickPaletteAndDaemonReconnect(t *testing.T) {
 	waitTerminalContains(t, tt, a.term.View(termBlkID), "PARKED_OK")
 	termID := wl.Blocks[termBlkID].TerminalID
 
-	a.bindActivePaneToSession(sessB.ID)
+	a.chatCtrl().BindActivePaneToSession(sessB.ID)
 	tt.Frame()
 
 	// Simulate bell event on parked terminal and click Quick Palette entry -> restores sessA & focuses terminal.
@@ -1097,7 +1097,7 @@ func TestTerminalParkedBellJumpQuickPaletteAndDaemonReconnect(t *testing.T) {
 	if stB == nil || len(stB.Blocks) != 1 {
 		t.Fatalf("expected onTerminalServerConnected to queue reconn-term-b in sessB stash, got %+v", stB)
 	}
-	a.bindActivePaneToSession(sessB.ID)
+	a.chatCtrl().BindActivePaneToSession(sessB.ID)
 	tt.Frame()
 	var reconnBlkID string
 	for _, id := range kit.LeafBlockIDsInWindow(win) {

@@ -340,16 +340,16 @@ func TestOnboardingStepFlowLiveControlsAndI18n(t *testing.T) {
 	}
 
 	// Project folder state and compact layout check in both languages.
-	a.agent.providerStat.DaemonLoaded = true
-	a.agent.providerStat.Daemon.CodexPath = "/usr/local/bin/codex"
-	a.agent.providerStat.Daemon.Account.SignedIn = true
+	a.chatCtrl().State.ProviderStat.DaemonLoaded = true
+	a.chatCtrl().State.ProviderStat.Daemon.CodexPath = "/usr/local/bin/codex"
+	a.chatCtrl().State.ProviderStat.Daemon.Account.SignedIn = true
 	a.server.Connected = true
-	a.agent.index.Projects = []agentproto.Project{{
+	a.chatCtrl().State.Index.Projects = []agentproto.Project{{
 		ID:       "proj-demo",
 		Name:     "DemoProject",
 		RootPath: "/Users/example/DemoProject",
 	}}
-	a.agent.sidebarSearch.SelectedProjectID = "proj-demo"
+	a.chatCtrl().State.SidebarSearch.SelectedProjectID = "proj-demo"
 	tt.SetSize(720, 480)
 	tt.Frame()
 	if !tt.HasText("DemoProject") || !tt.HasText("Add Folder…") || !tt.HasText("Codex CLI ready") {
@@ -551,8 +551,8 @@ func TestOnboardingDirectOpenFolderAndStart(t *testing.T) {
 	a.shell().Onboarding.PickDirOverride = func() (string, bool) { return "", false }
 	click(t, tt, "Open Folder & Start…")
 	tt.Frame()
-	if !a.shell().Onboarding.Open || len(a.agent.index.Projects) != 0 {
-		t.Fatalf("canceled picker should leave onboarding open with 0 projects: open=%v projects=%d", a.shell().Onboarding.Open, len(a.agent.index.Projects))
+	if !a.shell().Onboarding.Open || len(a.chatCtrl().State.Index.Projects) != 0 {
+		t.Fatalf("canceled picker should leave onboarding open with 0 projects: open=%v projects=%d", a.shell().Onboarding.Open, len(a.chatCtrl().State.Index.Projects))
 	}
 
 	// Picking a real folder links the project, binds pane, and completes onboarding.
@@ -571,8 +571,8 @@ func TestOnboardingDirectOpenFolderAndStart(t *testing.T) {
 	if !a.prefs.Interface.OnboardingCompleted {
 		t.Fatal("expected OnboardingCompleted to persist after direct folder selection")
 	}
-	if len(a.agent.index.Projects) != 1 || a.agent.index.Projects[0].RootPath != wantRoot {
-		t.Fatalf("expected chosen project %q to be linked, got %+v", wantRoot, a.agent.index.Projects)
+	if len(a.chatCtrl().State.Index.Projects) != 1 || a.chatCtrl().State.Index.Projects[0].RootPath != wantRoot {
+		t.Fatalf("expected chosen project %q to be linked, got %+v", wantRoot, a.chatCtrl().State.Index.Projects)
 	}
 
 	// Reopening once a project is already linked omits Open Folder & Start….
@@ -635,16 +635,16 @@ func TestOnboardingRenderArtifacts(t *testing.T) {
 	tt.Advance(280 * time.Millisecond)
 	save("onboarding-step2-appearance-dark")
 
-	a.agent.providerStat.DaemonLoaded = true
-	a.agent.providerStat.Daemon.CodexPath = "/usr/local/bin/codex"
-	a.agent.providerStat.Daemon.Account.SignedIn = true
+	a.chatCtrl().State.ProviderStat.DaemonLoaded = true
+	a.chatCtrl().State.ProviderStat.Daemon.CodexPath = "/usr/local/bin/codex"
+	a.chatCtrl().State.ProviderStat.Daemon.Account.SignedIn = true
 	a.server.Connected = true
-	a.agent.index.Projects = []agentproto.Project{{
+	a.chatCtrl().State.Index.Projects = []agentproto.Project{{
 		ID:       "proj-kong",
 		Name:     "Kong",
 		RootPath: "/Users/example/Kong",
 	}}
-	a.agent.sidebarSearch.SelectedProjectID = "proj-kong"
+	a.chatCtrl().State.SidebarSearch.SelectedProjectID = "proj-kong"
 	a.shell().SetOnboardingStep(shellui.OnboardStepReady, time.Time{})
 	tt.Frame()
 	tt.Advance(280 * time.Millisecond)

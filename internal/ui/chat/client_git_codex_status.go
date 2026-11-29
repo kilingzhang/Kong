@@ -1,0 +1,659 @@
+package chat
+
+import (
+	"kong/internal/client/gateway"
+	"kong/internal/pathfmt"
+	"kong/internal/ui/kit"
+	"context"
+	"github.com/egoist/mygo"
+	"io"
+	"kong/internal/agentproto"
+	"kong/internal/client/agentchat"
+	"kong/internal/kongrpc"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+func (a *Controller) AgentPaneProject(blk *kit.UIBlock) (agentproto.Project, bool) {
+	if blk != nil && blk.Kind != kit.BlockKindAgentChat {
+		return agentproto.Project{}, false
+	}
+	if blk != nil && blk.SessionID != "" {
+		if sess, ok := a.AgentFindSession(blk.SessionID); ok {
+			if proj, ok := a.AgentFindProject(sess.ProjectID); ok {
+				return proj, true
+			}
+		}
+	}
+	if kit.IsDraftSideChatBlock(blk) {
+		if parent, ok := a.AgentFindSession(blk.OwnerSessionID); ok {
+			if proj, ok := a.AgentFindProject(parent.ProjectID); ok {
+				return proj, true
+			}
+		}
+	}
+	if blk != nil {
+		if pv := a.State.Panes[blk.ID]; pv != nil && pv.TargetProjectID != "" {
+			if proj, ok := a.AgentFindProject(pv.TargetProjectID); ok {
+				return proj, true
+			}
+		}
+	}
+	if a.State.SidebarSearch.SelectedProjectID != "" {
+		if proj, ok := a.AgentFindProject(a.State.SidebarSearch.SelectedProjectID); ok {
+			return proj, true
+		}
+	}
+	return a.AgentDefaultProject()
+}
+
+func (a *Controller) pinOtherUnboundPaneProjects(exceptBlockID string) {
+	wl := a.Host.EnsureLayout()
+	for id, blk := range wl.Blocks {
+		if id == exceptBlockID || blk == nil || blk.Kind != kit.BlockKindAgentChat || blk.SessionID != "" {
+			continue
+		}
+		pv := a.State.EnsurePaneView(id)
+		if pv.TargetProjectID == "" {
+			if cur, ok := a.AgentPaneProject(blk); ok {
+				pv.TargetProjectID = cur.ID
+			}
+		}
+	}
+}
+
+func (a *Controller) AgentSelectProjectForPane(blockID, projectID string) {
+	if projectID == "" {
+		return
+	}
+	if _, ok := a.AgentFindProject(projectID); !ok {
+		return
+	}
+	var prevProjID string
+	if blockID != "" {
+		if blk := a.Host.EnsureLayout().Blocks[blockID]; blk != nil && blk.Kind == kit.BlockKindAgentChat {
+			if cur, ok := a.AgentPaneProject(blk); ok {
+				prevProjID = cur.ID
+			}
+		}
+	}
+	projSID, _ := kit.SplitServerEntityID(projectID)
+	a.EnsureModelCatalogsForServerAsync(projSID)
+	a.gw.Mu.Lock()
+	// Switch the sidebar's active project cleanly.
+	a.gw.Mu.Unlock()
+	a.pinOtherUnboundPaneProjects(blockID)
+	a.State.SidebarSearch.SelectedProjectID = projectID
+	a.State.SidebarSearch.SelectedProjectAuto = false
+	a.gwMgr.SetRememberedNewSessionProjectID(projectID)
+	delete(a.State.CollapsedProjects, projectID)
+	if blockID != "" {
+		pv := a.State.EnsurePaneView(blockID)
+		if prevProjID != projectID {
+			pv.PickerUI.ModelPickerScope = ""
+			pv.PickerUI.modelPickerFavOnly = false
+			pv.PickerUI.modelPickerExpanded = false
+			pv.PickerUI.ModelPickerQuery = ""
+		}
+		blk := a.Host.EnsureLayout().Blocks[blockID]
+		needDraftSwitch := false
+		if blk != nil && blk.Kind == kit.BlockKindAgentChat {
+			if blk.SessionID != "" {
+				if sess, ok := a.AgentFindSession(blk.SessionID); !ok || sess.ProjectID != projectID {
+					needDraftSwitch = true
+				}
+			} else if pv.TargetProjectID != "" && pv.TargetProjectID != projectID {
+				needDraftSwitch = true
+			} else {
+				blk.ServerID = projSID
+			}
+		}
+		if needDraftSwitch {
+			wasDraft := blk.SessionID == ""
+			oldProjID := ""
+			if wasDraft {
+				oldProjID = a.agentDraftProjectIDForPane(blk, pv, "")
+			}
+			hasCarried := agentPaneHasPersistableDraft(pv)
+			draft := pv.Draft
+			draftSandbox := ""
+			if wasDraft {
+				draftSandbox = pv.PickerUI.SandboxOverride
+			}
+			atts := agentchat.CloneStrings(pv.Attachments)
+			media := agentchat.CloneMedia(pv.Media)
+			skills := agentchat.CloneSkills(pv.SelectedSkills)
+			mentions := agentchat.CloneMentions(pv.Mentions)
+			reqActiveID := pv.ReqDeck.ReqActiveID
+			reqQuestionIdx := pv.ReqDeck.ReqQuestionIdx
+			reqScopeSession := pv.ReqDeck.reqScopeSession
+			reqDraftAnswers := agentchat.CloneStringSliceMap(pv.ReqDeck.ReqDraftAnswers)
+			reqOtherSelected := agentchat.CloneBoolMap(pv.ReqDeck.ReqOtherSelected)
+			reqOtherText := agentchat.CloneStringMap(pv.ReqDeck.ReqOtherText)
+			reqMultiSelect := agentchat.CloneBoolMap(pv.ReqDeck.ReqMultiSelect)
+			a.SwitchChatBlockToDraft(blk, projectID)
+			if hasCarried {
+				pv.Draft = draft
+				pv.PickerUI.SandboxOverride = draftSandbox
+				pv.Attachments = atts
+				pv.Media = media
+				pv.SelectedSkills = skills
+				pv.Mentions = mentions
+				pv.ReqDeck.ReqActiveID = reqActiveID
+				pv.ReqDeck.ReqQuestionIdx = reqQuestionIdx
+				pv.ReqDeck.reqScopeSession = reqScopeSession
+				pv.ReqDeck.ReqDraftAnswers = reqDraftAnswers
+				pv.ReqDeck.ReqOtherSelected = reqOtherSelected
+				pv.ReqDeck.ReqOtherText = reqOtherText
+				pv.ReqDeck.ReqMultiSelect = reqMultiSelect
+				if wasDraft && oldProjID != projectID {
+					a.clearPersistedComposerDraftByKey(agentchat.UnboundDraftKey(oldProjID))
+				}
+				a.SavePersistedPaneDraft(blk, pv, projectID)
+			} else if draftSandbox != "" {
+				pv.PickerUI.SandboxOverride = draftSandbox
+			}
+			a.SyncAgentAttachments()
+		}
+		pv.TargetProjectID = projectID
+	}
+	a.Host.InvalidateAllWindows()
+	a.RecordWorkspaceNav()
+}
+
+func (a *Controller) AgentGitBranchForProject(proj agentproto.Project) (string, bool) {
+	sid, _ := kit.SplitServerEntityID(proj.ID)
+	return a.agentGitBranchForServer(sid, proj.RootPath)
+}
+
+// agentCachedGitBranchForProject resolves local branches directly from .git/HEAD
+// without spawning subprocesses, and returns only the cached branch for remote
+// projects so sidebar lists never trigger background fs.git_info storms.
+func (a *Controller) AgentCachedGitBranchForProject(proj agentproto.Project) (string, bool) {
+	sid, _ := kit.SplitServerEntityID(proj.ID)
+	cleanRoot := strings.TrimSpace(proj.RootPath)
+	if cleanRoot == "" {
+		return "", false
+	}
+	normSID := pathfmt.NormalizeServerID(sid)
+	if !a.gwMgr.UsesGatewayFS(normSID) {
+		return a.agentGitBranchForServer(normSID, cleanRoot)
+	}
+	if a.State.StatCaches.GitBranchCache == nil {
+		return "", false
+	}
+	if entry := a.State.StatCaches.GitBranchCache[kit.QualifyServerEntityID(normSID, cleanRoot)]; entry != nil {
+		return entry.Branch, entry.IsRepo
+	}
+	return "", false
+}
+
+func (a *Controller) agentGitBranchForServer(serverID, rootPath string) (string, bool) {
+	cleanRoot := strings.TrimSpace(rootPath)
+	if cleanRoot == "" {
+		return "", false
+	}
+	sid := pathfmt.NormalizeServerID(serverID)
+	remoteFS := a.gwMgr.UsesGatewayFS(sid)
+	cacheKey := kit.QualifyServerEntityID(sid, cleanRoot)
+	if a.State.StatCaches.GitBranchCache == nil {
+		a.State.StatCaches.GitBranchCache = make(map[string]*AgentGitBranchEntry)
+	}
+	entry := a.State.StatCaches.GitBranchCache[cacheKey]
+	now := time.Now()
+	if entry != nil {
+		if !entry.NextCheckAt.IsZero() && now.Before(entry.NextCheckAt) {
+			return entry.Branch, entry.IsRepo
+		}
+		ttl := 5 * time.Second
+		if remoteFS {
+			ttl = 60 * time.Second
+		}
+		if entry.NextCheckAt.IsZero() && !entry.CheckedAt.IsZero() && now.Sub(entry.CheckedAt) < ttl {
+			return entry.Branch, entry.IsRepo
+		}
+	}
+	if !a.Host.RuntimeReady() && !remoteFS {
+		branch, isRepo := ResolveGitBranchFromDisk(cleanRoot)
+		a.State.StatCaches.GitBranchCache[cacheKey] = &AgentGitBranchEntry{
+			Branch:      branch,
+			IsRepo:      isRepo,
+			CheckedAt:   now,
+			NextCheckAt: now.Add(5 * time.Second),
+		}
+		return branch, isRepo
+	}
+	if remoteFS && !a.gwMgr.HasControlBackendFor(sid) {
+		if entry != nil {
+			return entry.Branch, entry.IsRepo
+		}
+		return "", false
+	}
+	if entry == nil {
+		entry = &AgentGitBranchEntry{}
+		a.State.StatCaches.GitBranchCache[cacheKey] = entry
+	}
+	if !entry.loading {
+		entry.loading = true
+		gen := a.gwMgr.ServerGenFor(sid)
+		run := func(target, key string) {
+			var branch string
+			var isRepo bool
+			var fetchErr error
+			if remoteFS || a.gwMgr.HasControlBackendFor(sid) {
+				if a.gwMgr.HasControlBackendFor(sid) {
+					ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+					var info kongrpc.FSGitInfoOutput
+					_, err := a.gwMgr.CallServerNode(ctx, sid, "fs.git_info", kongrpc.FSGitInfoInput{Path: target, BranchOnly: true}, &info)
+					cancel()
+					if err == nil {
+						branch = info.Branch
+						isRepo = info.IsRepo
+					} else {
+						fetchErr = err
+					}
+				} else {
+					fetchErr = gateway.HostNotConnectedError{ServerID: sid}
+				}
+			} else {
+				branch, isRepo = ResolveGitBranchFromDisk(target)
+			}
+			finish := func() {
+				if a.State.StatCaches.GitBranchCache == nil {
+					a.State.StatCaches.GitBranchCache = make(map[string]*AgentGitBranchEntry)
+				}
+				if remoteFS && a.gwMgr.ServerGenFor(sid) != gen {
+					if cur := a.State.StatCaches.GitBranchCache[key]; cur != nil {
+						cur.loading = false
+					}
+					return
+				}
+				doneAt := time.Now()
+				prev := a.State.StatCaches.GitBranchCache[key]
+				if remoteFS && fetchErr != nil {
+					fails := 1
+					prevBranch := ""
+					prevRepo := false
+					if prev != nil {
+						fails = prev.FailCount + 1
+						prevBranch = prev.Branch
+						prevRepo = prev.IsRepo
+					}
+					backoff := 30 * time.Second
+					for i := 1; i < fails && backoff < 5*time.Minute; i++ {
+						backoff *= 2
+					}
+					if backoff > 5*time.Minute {
+						backoff = 5 * time.Minute
+					}
+					// Preserve previously known branch on transient remote error/timeout
+					// and back off instead of hammering the remote host every 5 seconds.
+					a.State.StatCaches.GitBranchCache[key] = &AgentGitBranchEntry{
+						Branch:      prevBranch,
+						IsRepo:      prevRepo,
+						CheckedAt:   doneAt,
+						NextCheckAt: doneAt.Add(backoff),
+						FailCount:   fails,
+						loading:     false,
+					}
+					return
+				}
+				hadResult := prev != nil && !prev.CheckedAt.IsZero()
+				changed := (hadResult && (prev.Branch != branch || prev.IsRepo != isRepo)) || (!hadResult && isRepo)
+				nextTTL := 5 * time.Second
+				if remoteFS {
+					nextTTL = 60 * time.Second
+				}
+				a.State.StatCaches.GitBranchCache[key] = &AgentGitBranchEntry{
+					Branch:      branch,
+					IsRepo:      isRepo,
+					CheckedAt:   doneAt,
+					NextCheckAt: doneAt.Add(nextTTL),
+					FailCount:   0,
+					loading:     false,
+				}
+				if changed {
+					a.Host.InvalidateAllWindows()
+				}
+			}
+			if a.Host.RuntimeReady() {
+				mygo.RunOnMain(finish)
+			} else {
+				finish()
+			}
+		}
+		if a.Host.RuntimeReady() {
+			go run(cleanRoot, cacheKey)
+		} else {
+			run(cleanRoot, cacheKey)
+			if updated := a.State.StatCaches.GitBranchCache[cacheKey]; updated != nil {
+				entry = updated
+			}
+		}
+	}
+	return entry.Branch, entry.IsRepo
+}
+
+func ResolveGitBranchFromDisk(rootPath string) (string, bool) {
+	dir := filepath.Clean(rootPath)
+	for range 12 {
+		dotGit := filepath.Join(dir, ".git")
+		info, err := os.Stat(dotGit)
+		if err == nil {
+			gitDir := dotGit
+			if !info.IsDir() {
+				raw, readErr := readSmallFileHead(dotGit, 4096)
+				if readErr != nil {
+					return "", false
+				}
+				line := strings.TrimSpace(raw)
+				const prefix = "gitdir:"
+				if !strings.HasPrefix(strings.ToLower(line), prefix) {
+					return "", false
+				}
+				target := strings.TrimSpace(line[len(prefix):])
+				if target == "" {
+					return "", false
+				}
+				if !filepath.IsAbs(target) {
+					target = filepath.Clean(filepath.Join(dir, target))
+				}
+				gitDir = target
+			}
+			headRaw, headErr := readSmallFileHead(filepath.Join(gitDir, "HEAD"), 4096)
+			if headErr != nil {
+				return "", false
+			}
+			headLine := strings.TrimSpace(headRaw)
+			if strings.HasPrefix(headLine, "ref:") {
+				ref := strings.TrimSpace(strings.TrimPrefix(headLine, "ref:"))
+				if strings.HasPrefix(ref, "refs/heads/") {
+					return strings.TrimPrefix(ref, "refs/heads/"), true
+				}
+				if ref != "" {
+					return path.Base(ref), true
+				}
+				return "", false
+			}
+			if len(headLine) >= 7 {
+				return headLine[:7], true
+			}
+			return "", false
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	return "", false
+}
+
+func readSmallFileHead(p string, limit int64) (string, error) {
+	f, err := os.Open(p)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	buf, err := io.ReadAll(io.LimitReader(f, limit))
+	if err != nil {
+		return "", err
+	}
+	return string(buf), nil
+}
+
+func (a *Controller) ChatBlockForSessionInWindow(win *kit.WorkspaceWindow, sessionID string) *kit.UIBlock {
+	if sessionID == "" {
+		return nil
+	}
+	wl := a.Host.EnsureLayout()
+	for _, id := range kit.LeafBlockIDsInWindow(win) {
+		if blk := wl.Blocks[id]; blk != nil && blk.Kind == kit.BlockKindAgentChat && blk.SessionID == sessionID {
+			return blk
+		}
+	}
+	return nil
+}
+
+func (a *Controller) focusedWorkspaceChat(win *kit.WorkspaceWindow) *kit.UIBlock {
+	if win == nil {
+		return nil
+	}
+	return a.Host.OwningChatBlockInWindow(win, a.Host.EnsureLayout().Blocks[win.FocusedBlockID])
+}
+
+func (a *Controller) isSideChatBlock(blk *kit.UIBlock) bool {
+	return a.Host.IsCompanionBlock(blk)
+}
+
+func (a *Controller) EnsureChatTargetInActiveWindow() (*kit.WorkspaceWindow, *kit.UIBlock) {
+	wl := a.Host.EnsureLayout()
+	win := wl.ActiveWindow()
+	if win == nil {
+		return nil, nil
+	}
+	if chat := a.focusedWorkspaceChat(win); chat != nil {
+		if wl.FocusWorkspaceBlock(win, chat.ID) {
+			return win, chat
+		}
+	}
+	var blk *kit.UIBlock
+	var sideChatFallback *kit.UIBlock
+	var fallback *kit.UIBlock
+	for _, pass := range []bool{true, false} {
+		for _, l := range win.Layers {
+			if pass && l.Minimized {
+				continue
+			}
+			var ids []string
+			kit.CollectLeafBlockIDs(l.Layout, &ids)
+			for _, id := range ids {
+				b := wl.Blocks[id]
+				if b == nil {
+					continue
+				}
+				if b.Kind == kit.BlockKindAgentChat {
+					if a.isSideChatBlock(b) {
+						if sideChatFallback == nil {
+							sideChatFallback = b
+						}
+						continue
+					}
+					blk = b
+					break
+				}
+				if b.Kind == kit.BlockKindFilePreview && fallback == nil {
+					fallback = b
+				}
+			}
+			if blk != nil {
+				break
+			}
+		}
+		if blk != nil {
+			break
+		}
+	}
+	if blk == nil && sideChatFallback != nil {
+		if b := wl.Blocks[win.FocusedBlockID]; b != nil && b.Kind == kit.BlockKindAgentChat {
+			blk = b
+		} else {
+			blk = sideChatFallback
+		}
+	}
+	if blk == nil && fallback != nil {
+		blk = fallback
+		blk.Kind = kit.BlockKindAgentChat
+		blk.FilePath = ""
+		a.Host.DestroyFilePreviewPane(blk.ID)
+	}
+	if blk == nil {
+		for _, w := range wl.Windows {
+			if w == win {
+				continue
+			}
+			if chat := a.PrimaryChatBlockInWindow(w); chat != nil {
+				wl.ActiveWindowID = w.ID
+				win = w
+				blk = chat
+				break
+			}
+		}
+	}
+	if blk == nil {
+		orphanSessID := ""
+		for _, id := range kit.LeafBlockIDsInWindow(win) {
+			if b := wl.Blocks[id]; b != nil && b.Kind == kit.BlockKindTerminal && b.AgentSessionID != "" {
+				orphanSessID = b.AgentSessionID
+				break
+			}
+		}
+		if orphanSessID != "" {
+			blk = wl.CreateBlock(kit.BlockKindAgentChat)
+			blk.SessionID = orphanSessID
+			var tiledLayer *kit.WindowLayer
+			for _, l := range win.Layers {
+				if l.Kind == kit.LayerKindTiled {
+					tiledLayer = l
+					break
+				}
+			}
+			if tiledLayer == nil {
+				win.Layers = append([]*kit.WindowLayer{{
+					ID:     wl.AllocID("layer"),
+					Kind:   kit.LayerKindTiled,
+					Bounds: [4]float32{0, 0, 1, 1},
+					Layout: &kit.SplitNode{ID: wl.AllocID("leaf"), BlockID: blk.ID},
+				}}, win.Layers...)
+			} else if tiledLayer.Layout == nil {
+				tiledLayer.Layout = &kit.SplitNode{ID: wl.AllocID("leaf"), BlockID: blk.ID}
+			} else {
+				tiledLayer.Layout = &kit.SplitNode{
+					ID:        wl.AllocID("split"),
+					Direction: "horizontal",
+					Percent:   50,
+					First:     &kit.SplitNode{ID: wl.AllocID("leaf"), BlockID: blk.ID},
+					Second:    tiledLayer.Layout,
+				}
+			}
+		} else {
+			win = wl.AddWindow(kit.BlockKindAgentChat)
+			blk = wl.Blocks[win.FocusedBlockID]
+		}
+	}
+	if blk != nil {
+		wl.FocusWorkspaceBlock(win, blk.ID)
+	}
+	return win, blk
+}
+
+func (a *Controller) workspaceChatTarget(preferredBlockID string) (*kit.WorkspaceWindow, *kit.UIBlock) {
+	wl := a.Host.EnsureLayout()
+	win := wl.ActiveWindow()
+	if blk := wl.Blocks[preferredBlockID]; blk != nil && blk.Kind == kit.BlockKindAgentChat &&
+		!a.isSideChatBlock(blk) && wl.FocusWorkspaceBlock(win, blk.ID) {
+		return win, blk
+	}
+	return a.EnsureChatTargetInActiveWindow()
+}
+
+func (a *Controller) BindActivePaneToSession(sessionID string) {
+	a.BindWorkspaceSession(sessionID, "")
+}
+
+func (a *Controller) BindWorkspaceSession(sessionID, preferredBlockID string) {
+	if sess, ok := a.AgentFindSession(sessionID); ok && sess.IsHiddenChild() {
+		rootID := a.Host.Companion().RootCompanionParentID(sess.ID)
+		parent, found := a.AgentFindSession(rootID)
+		if !found || parent.IsHiddenChild() || parent.ArchivedAt != nil {
+			return
+		}
+		if blk := a.BindWorkspaceChat(parent.ID, preferredBlockID); blk != nil {
+			if sess.IsSubagent() {
+				a.Host.Companion().OpenSubagentPane(sessionID, blk.ID)
+			} else {
+				a.Host.Companion().OpenSideChatPane(sessionID, blk.ID)
+			}
+		} else {
+			return
+		}
+	} else if a.BindWorkspaceChat(sessionID, preferredBlockID) == nil {
+		return
+	}
+	a.Host.EnterPhoneThreadView()
+	a.RecordWorkspaceNav()
+	a.SyncAgentAttachments()
+	a.Host.InvalidateAllWindows()
+}
+
+func (a *Controller) BindWorkspaceChat(sessionID, preferredBlockID string) *kit.UIBlock {
+	wl := a.Host.EnsureLayout()
+	activeWin := wl.ActiveWindow()
+	if activeWin == nil {
+		return nil
+	}
+	windows := make([]*kit.WorkspaceWindow, 0, len(wl.Windows))
+	windows = append(windows, activeWin)
+	for _, w := range wl.Windows {
+		if w != activeWin {
+			windows = append(windows, w)
+		}
+	}
+	var win, minimizedWin *kit.WorkspaceWindow
+	var blk, minimizedBlock *kit.UIBlock
+findVisible:
+	for _, w := range windows {
+		for _, l := range w.Layers {
+			var ids []string
+			kit.CollectLeafBlockIDs(l.Layout, &ids)
+			for _, bid := range ids {
+				if b := wl.Blocks[bid]; b != nil && b.Kind == kit.BlockKindAgentChat && b.SessionID == sessionID {
+					if l.Minimized {
+						if minimizedBlock == nil {
+							minimizedWin, minimizedBlock = w, b
+						}
+						continue
+					}
+					win, blk = w, b
+					break findVisible
+				}
+			}
+		}
+	}
+	if blk == nil {
+		win, blk = minimizedWin, minimizedBlock
+	}
+	switched := blk == nil
+	if switched {
+		_, blk = a.workspaceChatTarget(preferredBlockID)
+		if blk == nil {
+			return nil
+		}
+		a.SwitchBlockSession(blk, sessionID)
+	} else {
+		wl.FocusWorkspaceBlock(win, blk.ID)
+	}
+	if a.State.SidebarShelves.KeepActiveUnreadSessionID != "" && a.State.SidebarShelves.KeepActiveUnreadSessionID != sessionID {
+		a.State.SidebarShelves.KeepActiveUnreadSessionID = ""
+	}
+	if sess, ok := a.AgentFindSession(sessionID); ok {
+		if switched {
+			a.Host.RecordDiag("session", "selected", map[string]any{
+				"session_id": sess.ID,
+				"thread_id":  sess.ActiveNativeThreadID(),
+				"block_id":   blk.ID,
+				"status":     sess.Status,
+			})
+		}
+		if sess.HasUnread {
+			a.AgentMarkSessionRead(sessionID)
+		}
+		a.agentEnsureProjectRevealed(sess.ProjectID)
+		a.State.SidebarSearch.SelectedProjectID = sess.ProjectID
+		a.State.SidebarSearch.SelectedProjectAuto = false
+	}
+	return blk
+}

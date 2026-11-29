@@ -1,0 +1,225 @@
+package chat
+
+import (
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+
+	"kong/internal/agentproto"
+	"kong/internal/client/agentchat"
+	"kong/internal/client/gateway"
+	mobileclient "kong/internal/client/mobile"
+	approvalsui "kong/internal/ui/chat/approvals"
+	companionui "kong/internal/ui/chat/companion"
+	"kong/internal/ui/chat/gitpanel"
+	markdownui "kong/internal/ui/chat/markdown"
+	mediaui "kong/internal/ui/chat/media"
+	outboxui "kong/internal/ui/chat/outbox"
+	sidebarui "kong/internal/ui/chat/sidebar"
+	toolcards "kong/internal/ui/chat/toolcards"
+	translationui "kong/internal/ui/chat/translation"
+	voiceui "kong/internal/ui/chat/voice"
+	"kong/internal/ui/chat/wireinspector"
+	worktreeui "kong/internal/ui/chat/worktree"
+	"kong/internal/kongproto"
+	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
+	"kong/locales"
+)
+
+// Host bridges internal/ui/chat to the root shell, peer UI subsystems, and platform APIs.
+type Host interface {
+	SubsystemHost
+	WorkspaceHost
+	SettingsHost
+	FeatureHost
+
+	Material() int
+	Motion() int
+	Density() int
+	SidebarCollapsed() bool
+	Viewport() kit.ViewportProfile
+	IsBackgrounded() bool
+	WindowMinimized() bool
+	WindowUnfocused() bool
+	RuntimeReady() bool
+	MainWindow() *mygo.Window
+
+	ServerConnected() bool
+	ServerGen() uint64
+	ServerStateDir() string
+	ServerHostID() string
+	ServerStartedAt() time.Time
+
+	CurrentLocale() string
+	EffectiveLocale(c *ui.Context) string
+	Msg() locales.Messages
+	Tx(c *ui.Context) locales.Messages
+
+	InvalidateAllWindows()
+	PreferencesChanged()
+	AgentRunOnMain(fn func())
+	PostHubUIUpdate(fn func())
+
+	CanApplyAgentRPCResult(sid, sessionID string, sv *SessionView, gen uint64, err error) bool
+	BlockWorkspaceServerID(blk *kit.UIBlock) string
+	BlockWorkspaceServerIDByID(blockID string) string
+	ShortcutDisplayFor(id string) string
+	CloseTerminalsForSession(sessionID string)
+
+	ThemePalette(dark bool, p kit.Palette) kit.Palette
+	MainSurfaces(t *ui.Theme, p kit.Palette) (sidebar, active, inactive, selected ui.Color)
+	AgentCardColors(t *ui.Theme, p kit.Palette, tones kit.AgentTones) kit.CardPalette
+	AgentChatTones(t *ui.Theme, p kit.Palette) kit.AgentTones
+	AgentSurfaces(t *ui.Theme, p kit.Palette) kit.AgentSurfaceSpec
+	AgentMotionDisabled(c *ui.Context) bool
+	AgentProgress(el ui.Element, key string, open bool, c *ui.Context) float32
+	AgentScrollGlideAnim() ui.Animation
+	HD2DEnergyScale(c *ui.Context) float32
+	IsOverdriveMotion(c *ui.Context) bool
+	UIFontFamily() string
+	MonoFontFamily() string
+	ContentFontSize() float32
+	ProseLineHeight() float32
+	AgentChatColumnMaxWidth(paneW float32) float32
+	AgentNewSessionMaxWidth(paneW float32) float32
+	AgentUserBubbleMaxWidth(paneW float32) float32
+	ScaledDocFont(base float32) float32
+	ScaledCardMonoFont(base float32) float32
+	PixelFluidEnv(c *ui.Context, disableMotion bool) kit.PixelFluidEnv
+	IsMainSurfaceHidden(c *ui.Context) bool
+
+	OpenMobileQRScanner()
+	AgentPickImages(blockID string, camera bool)
+	BindPlatformAttachmentPicker(c *ui.Context, p kit.Palette, btn ui.Element, blockID string)
+	VoiceHostOwnerKey(blockID string) string
+	PreviewMedia(blockID, projectRoot string, m agentproto.MediaInput, label string)
+	PreviewMediaAt(location UserMessageLocation, m agentproto.MediaInput, label string)
+	PreviewComposerMedia(blockID, projectRoot string, mediaIdx int, m agentproto.MediaInput, label string)
+	NewMarkdownImageLoader(serverID string, localClient *kongrpc.Client, baseDir string, remoteFS bool) func(string) (ui.ImageSource, error)
+}
+
+// SubsystemHost provides access to child chat/* and client-layer controllers.
+type SubsystemHost interface {
+	Approvals() *approvalsui.Controller
+	Companion() *companionui.Controller
+	GitPanel() *gitpanel.Controller
+	Markdown() *markdownui.Controller
+	Media() *mediaui.Controller
+	Outbox() *outboxui.Controller
+	SidebarUI() *sidebarui.Controller
+	ToolCards() *toolcards.Controller
+	Translation() *translationui.Controller
+	Voice() *voiceui.Controller
+	WireInspector() *wireinspector.Controller
+	WorktreeUI() *worktreeui.Controller
+	MobileRuntime() *mobileclient.Controller
+	ProfileSync() *gateway.ProfileSync
+	ScheduledTasks() *agentchat.ScheduledTasksController
+	Gateway() gateway.Client
+	ActiveKongdClient() *kongrpc.Client
+}
+
+// WorkspaceHost bridges chat panes and sidechats to internal/ui/workspace.
+type WorkspaceHost interface {
+	EnsureLayout() *kit.WorkspaceLayout
+	WorkspaceLayout() *kit.WorkspaceLayout
+	IsDesktopPlatform() bool
+	UseTouchUI(c *ui.Context) bool
+	UsesPhoneSessionRoot() bool
+	CompactWorkspace() bool
+	CompactSidebarOpen() bool
+	SetCompactSidebarOpen(open bool)
+	PhoneOnSessionList() bool
+	SetPhoneOnSessionList(on bool)
+	EnterPhoneThreadView()
+	ToggleSidebar()
+	UpdateViewportProfile(c *ui.Context) kit.ViewportProfile
+	TouchControlSize(c *ui.Context, standard float32) float32
+	TouchHapticLight(c *ui.Context)
+	TouchHapticMedium(c *ui.Context)
+	TouchHapticSelection(c *ui.Context)
+	TouchHapticSuccess(c *ui.Context)
+	TouchHapticWarning(c *ui.Context)
+	BlurFocusedInputs(c *ui.Context)
+
+	AttachAdaptiveContextMenu(c *ui.Context, p kit.Palette, el ui.Element, key, title string, items []kit.ActionSheetItem)
+	AttachAdaptiveContextMenuLazy(c *ui.Context, p kit.Palette, el ui.Element, key, title string, buildItems func() []kit.ActionSheetItem)
+	AttachAdaptiveMenuButton(c *ui.Context, p kit.Palette, btn ui.Element, key, title string, items []kit.ActionSheetItem)
+	ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, maxDesktopW float32) (bool, float32)
+	StyleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, opts kit.AdaptiveDialogPanelOpts)
+	BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, opts kit.AdaptiveSheetGestureOpts) bool
+
+	AgentBlockEffectiveServerAndRoot(blk *kit.UIBlock) (serverID, rootPath string, proj agentproto.Project, hasProj bool)
+	ChatBlockOwnerKey(blk *kit.UIBlock, overrideSessionID, overrideDraftProjID string) string
+	IsCompanionBlock(blk *kit.UIBlock) bool
+	IsUntouchedDraftSideChat(subBlk *kit.UIBlock) bool
+	OwningChatBlockInWindow(win *kit.WorkspaceWindow, blk *kit.UIBlock) *kit.UIBlock
+	ActiveRightPanelSideChatBlock(rpBlk *kit.UIBlock) *kit.UIBlock
+	RightPanelOwningSubBlock(subBlockID string) string
+	CloseRightPanelSubBlock(subBlockID string) bool
+	FindParkedOrHiddenBlock(blockID, sessionOwnerKey string) *kit.UIBlock
+	PromoteDraftPanesToSession(chatBlk *kit.UIBlock, newSessionID string)
+	StashSessionPanesForChatBlock(win *kit.WorkspaceWindow, chatBlk *kit.UIBlock, chatSessionID, ownerKey string)
+	RestoreSessionPanesForChatBlock(win *kit.WorkspaceWindow, chatBlk *kit.UIBlock, ownerKey string)
+	SessionLayouts() map[string]*kit.SessionPaneLayout
+	PruneParkedSideChatPanes(ownerKey string, stash *kit.SessionPaneLayout)
+	PruneStaleRightPanelSideChats()
+	ReconcilePaneProjectPicker(blk *kit.UIBlock)
+}
+
+// SettingsHost bridges chat model/provider pickers to internal/ui/settings and usage.
+type SettingsHost interface {
+	ClaudePromptCacheTTL(st agentproto.ClaudeStatus) time.Duration
+	FormatClaudeCompactTokenCount(n int64) string
+	ClearRemoteAntigravityCallbackURL(serverID string)
+	SetRemoteExecutionProfiles(serverID string, profiles []agentproto.ExecutionProfile)
+	RemoteInstalledExtensions(serverID string) []kongrpc.ExtensionStatusInfo
+	HasRemoteDeviceSettings(serverID string) bool
+	InvalidateArchiveCache()
+	ExecutionProfilesList() []agentproto.ExecutionProfile
+	UsageLimitSnapshot(serverID string) (kongproto.LimitsSnapshot, bool)
+
+	OpenSettingsCategory(catID string)
+	OpenDeviceSettingsForHost(serverID, categoryID string)
+	ProviderCapabilitiesForServer(serverID, engine string) agentproto.ProviderCapabilities
+	EngineDisplayLabel(tx locales.Messages, engine string) string
+	EngineInstalledStatusForServer(serverID, engine string) (installed bool, known bool)
+	FakeAgentSandboxEnabledForServer(serverID string) bool
+	SupportedRuntimeModesForServer(serverID, engine string) []string
+	SupportsManualCompactionForServer(serverID, engine string) bool
+	SupportsNativeReviewForServer(serverID, engine string) bool
+
+	ModelsForEngine(serverID, engine string) []agentproto.ModelOption
+	ModelCatalogLoadingForEngine(serverID, engine string) bool
+	ModelCatalogLoadedForEngine(serverID, engine string) bool
+	ModelOptionForEngine(serverID, engine, modelID string) (agentproto.ModelOption, bool)
+	ModelDisplayLabelForEngine(tx locales.Messages, serverID, engine, modelID string) string
+	ModelSelectOptionsForEngine(tx locales.Messages, serverID, engine string) []kit.SelectOption
+	ModelModalitiesForEngine(serverID, engine, modelID string) []string
+	ModelSupportsFastForEngine(serverID, engine, modelID string) bool
+	DefaultEffortForEngineModel(serverID, engine, modelID string) string
+	EffortSelectOptionsForEngine(tx locales.Messages, serverID, engine, modelID string) []kit.SelectOption
+
+	ClaudeStatusForServer(serverID string) (agentproto.ClaudeStatus, bool)
+	ApplyClaudeStatus(serverID string, st agentproto.ClaudeStatus)
+	ClaudeSlashCommandsForServer(serverID string) []string
+	ClaudeSendBlockReason(tx locales.Messages, serverID, engine, modelID string) string
+	RefreshClaudeStatusAsync()
+	RefreshClaudeStatusForServerAsync(serverID string, force bool)
+	RunClaudeRPCForServer(serverID, method string, payload any, timeout time.Duration)
+
+	AntigravitySlashCommandsForServer(serverID string) []string
+	AntigravitySendBlockReason(tx locales.Messages, serverID, engine, modelID string) string
+	RunAntigravityAuthRPCForServer(serverID, method string, payload any, timeout time.Duration)
+	ApplyAntigravityBinaryState(st agentproto.ProviderBinaryState)
+	CurrentAntigravityBinaryState() agentproto.ProviderBinaryState
+
+	ApplyCodexBinaryState(st agentproto.ProviderBinaryState)
+	CurrentCodexBinaryState() agentproto.ProviderBinaryState
+	InstallCodexBinaryAsync(reinstall bool)
+	CancelCodexBinaryInstallAsync()
+	RunOnCodexBinaryMain(fn func())
+	RefreshIntegrationsRuntimesAsync()
+}

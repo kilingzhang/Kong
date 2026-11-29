@@ -55,7 +55,7 @@ func TestSettingsResourceProtectionSavesOnlySelectedSession(t *testing.T) {
 	a.settings.Scope.TargetServerID = host.ID
 	remote := a.settingsCtrl().RemoteDeviceSettings(host.ID)
 	remote.SrvConn.StatusLoaded, remote.SrvConn.PairedLoaded, remote.SrvConn.RemoteHostLoaded = true, true, true
-	a.agent.index.Sessions = []agentproto.Session{
+	a.chatCtrl().State.Index.Sessions = []agentproto.Session{
 		{ID: qualifyServerEntityID(host.ID, "raw-a"), Title: "Session A"},
 		{ID: qualifyServerEntityID(host.ID, "raw-b"), Title: "Session B"},
 		{ID: "raw-a", Title: "Other Host Session"},

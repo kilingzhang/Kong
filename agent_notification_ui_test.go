@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"image/png"
 	"kong/internal/agentproto"
 	"os"
@@ -89,12 +90,12 @@ func TestAgentSubagentNotificationTimelineAndClick(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.applyAgentIndex(snap)
+	a.chatCtrl().ApplyAgentIndex(snap)
 
-	sv := a.agent.ensureSessionView(parent.ID)
+	sv := a.chatCtrl().State.EnsureSessionView(parent.ID)
 	sv.Hydration.Hydrated = true
 	sv.Status = "idle"
-	sv.Items = []*agentRenderItem{
+	sv.Items = []*chat.AgentRenderItem{
 		{
 			ID: "u1", TurnID: "turn-1", Kind: "user", Completed: true, Status: "completed",
 			SentAtMs: now - 180000,
@@ -148,10 +149,10 @@ func TestAgentSubagentNotificationTimelineAndClick(t *testing.T) {
 	}
 	sv.ContentSeq++
 
-	subPopoView := a.agent.ensureSessionView(subPopo.ID)
+	subPopoView := a.chatCtrl().State.EnsureSessionView(subPopo.ID)
 	subPopoView.Hydration.Hydrated = true
 	subPopoView.Status = "idle"
-	subPopoView.Items = []*agentRenderItem{
+	subPopoView.Items = []*chat.AgentRenderItem{
 		{ID: "sp-u1", TurnID: "t-sp", Kind: "user", Completed: true, Status: "completed", Text: "确认迁移完成后示例应用是否还能补齐离线期间的通知记录。"},
 		{ID: "sp-a1", TurnID: "t-sp", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", Text: "结论 不能。迁移全部完成后，当前示例应用无法补齐离线中断、程序重启、保存失败期间的通知。"},
 	}
@@ -161,25 +162,25 @@ func TestAgentSubagentNotificationTimelineAndClick(t *testing.T) {
 	subPopoView.ContentSeq++
 
 	// Notification turns must not count as real user turns in turn metadata or rollback preview.
-	if agentTurnHasRealUser(sv, "turn-wake-1") || agentTurnHasRealUser(sv, "turn-wake-2") {
+	if chat.AgentTurnHasRealUser(sv, "turn-wake-1") || chat.AgentTurnHasRealUser(sv, "turn-wake-2") {
 		t.Fatal("notification wake turns must not be treated as real user turns")
 	}
-	if !agentTurnHasRealUser(sv, "turn-1") {
+	if !chat.AgentTurnHasRealUser(sv, "turn-1") {
 		t.Fatal("expected turn-1 to count as a real user turn")
 	}
 	parentBlkID := ""
 	tt := testpreview.NewTester(t, a.view, 1360, 860)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
-	a.bindActivePaneToSession(parent.ID)
+	a.chatCtrl().BindActivePaneToSession(parent.ID)
 	tt.Frame()
 	tt.Frame()
 
 	parentBlkID = a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
-	a.agentOpenRollbackConfirm(parentBlkID, sv, sv.Items[0])
-	if got := a.agent.mediaModals.rollbackConfirm.turnCount; got != 1 {
+	a.chatCtrl().AgentOpenRollbackConfirm(parentBlkID, sv, sv.Items[0])
+	if got := a.chatCtrl().State.MediaModals.RollbackConfirm.TurnCount; got != 1 {
 		t.Fatalf("expected rollback turnCount=1 ignoring notification wakes, got %d", got)
 	}
-	a.agent.mediaModals.rollbackConfirm.open = false
+	a.chatCtrl().State.MediaModals.RollbackConfirm.Open = false
 	tt.Frame()
 
 	renderDir := os.Getenv("KONG_RENDER_DIR")

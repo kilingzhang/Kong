@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"kong/internal/agentproto"
 	"kong/internal/client/prefs"
 	"testing"
@@ -108,18 +109,18 @@ func TestRemoteTerminalSettingsUsesTargetTerminalConfig(t *testing.T) {
 func TestDraftSlashCommandsFilterSessionOnlyAndDeduplicateOrc(t *testing.T) {
 	a := newApp()
 	draftBlk := &UIBlock{ID: "blk-draft", Kind: blockKindAgentChat, SessionID: ""}
-	items := a.buildAgentComposerPopupItems(agentComposerTriggerArgs{blk: draftBlk, pv: &agentPaneView{}, hasProj: true, effModel: "o3", shownEffort: "high", tx: a.msg(), trig: agentComposerTrigger{
-		kind: "/",
+	items := a.chatCtrl().BuildAgentComposerPopupItems(chat.AgentComposerTriggerArgs{Blk: draftBlk, Pv: &chat.PaneView{}, HasProj: true, EffModel: "o3", ShownEffort: "high", Tx: a.msg(), Trig: chat.AgentComposerTrigger{
+		Kind: "/",
 	}})
 	for _, it := range items {
-		switch it.slashID {
-		case agentSlashCompact, agentSlashReview, agentSlashFork, agentSlashRollback, agentSlashOrc:
-			t.Fatalf("unexpected slash command %q shown on unsent draft pane", it.slashID)
+		switch it.SlashID {
+		case chat.AgentSlashCompact, chat.AgentSlashReview, chat.AgentSlashFork, chat.AgentSlashRollback, chat.AgentSlashOrc:
+			t.Fatalf("unexpected slash command %q shown on unsent draft pane", it.SlashID)
 		}
 	}
 	foundOrch := false
 	for _, it := range items {
-		if it.slashID == agentSlashOrchestrator {
+		if it.SlashID == chat.AgentSlashOrchestrator {
 			foundOrch = true
 			break
 		}
@@ -131,7 +132,7 @@ func TestDraftSlashCommandsFilterSessionOnlyAndDeduplicateOrc(t *testing.T) {
 
 func TestGitChangesErrorCardDoesNotFireRefreshDuringRender(t *testing.T) {
 	a := newApp()
-	a.agent.index.Projects = []agentproto.Project{{ID: "proj-1", Name: "Repo", RootPath: "/tmp/repo"}}
+	a.chatCtrl().State.Index.Projects = []agentproto.Project{{ID: "proj-1", Name: "Repo", RootPath: "/tmp/repo"}}
 	wl := a.wsCtrl().EnsureLayout()
 	win := wl.ActiveWindow()
 	blk := wl.Blocks[win.FocusedBlockID]

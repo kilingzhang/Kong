@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
 	"strings"
@@ -24,10 +25,10 @@ func TestWireInspectorSplitPaneAndSnapshots(t *testing.T) {
 	_ = h
 
 	threadID := "01a1f806-1283-77f1-8712-7e62886c82b0"
-	a.agent.index.Sessions = append([]agentproto.Session(nil), a.agent.index.Sessions...)
-	for i := range a.agent.index.Sessions {
-		if a.agent.index.Sessions[i].ID == sess.ID {
-			a.agent.index.Sessions[i].BindProviderThread(agentproto.DriverCodex, "codex:default", "local", threadID, 0)
+	a.chatCtrl().State.Index.Sessions = append([]agentproto.Session(nil), a.chatCtrl().State.Index.Sessions...)
+	for i := range a.chatCtrl().State.Index.Sessions {
+		if a.chatCtrl().State.Index.Sessions[i].ID == sess.ID {
+			a.chatCtrl().State.Index.Sessions[i].BindProviderThread(agentproto.DriverCodex, "codex:default", "local", threadID, 0)
 		}
 	}
 
@@ -372,8 +373,8 @@ func TestAgentContextPopoverModelFilterAndCost(t *testing.T) {
 
 	tt.SetSize(720, 680)
 	win258k := int64(258400)
-	sv := a.agent.ensureSessionView(sess.ID)
-	sv.Items = append(sv.Items, &agentRenderItem{
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
+	sv.Items = append(sv.Items, &chat.AgentRenderItem{
 		ID: "ctx-model-user-1", TurnID: "turn-1", Kind: "user",
 		Text: "排查 P2P 发现与多线路组网", Status: "completed", Completed: true,
 	})
@@ -421,8 +422,8 @@ func TestAgentContextPopoverModelFilterAndCost(t *testing.T) {
 		},
 	}
 
-	pv := a.agent.ensurePaneView(blkID)
-	pv.reqDeck.contextPopoverOpen = true
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
+	pv.ReqDeck.ContextPopoverOpen = true
 
 	// --- LIGHT MODE (zh-Hans) ---
 	a.prefs.Interface.Scheme = 1
@@ -545,15 +546,15 @@ func TestAgentContextPopoverModelFilterAndCost(t *testing.T) {
 	a.prefs.Interface.Scheme = 2
 	tt.SetDark(true)
 	a.prefs.Interface.Language = "en"
-	for i := range a.agent.index.Sessions {
-		if a.agent.index.Sessions[i].ID == sess.ID {
-			a.agent.index.Sessions[i].UserSelection = agentproto.ExecutionProfile{
+	for i := range a.chatCtrl().State.Index.Sessions {
+		if a.chatCtrl().State.Index.Sessions[i].ID == sess.ID {
+			a.chatCtrl().State.Index.Sessions[i].UserSelection = agentproto.ExecutionProfile{
 				Driver:             agentproto.DriverACP,
 				ProviderInstanceID: "acp:antigravity",
 			}
 		}
 	}
-	a.applyAgentIndex(a.agent.index)
+	a.chatCtrl().ApplyAgentIndex(a.chatCtrl().State.Index)
 	astraRect, ok = tt.Find("gpt-6.2-astra")
 	if !ok {
 		t.Fatalf("expected gpt-6.2-astra chip to toggle back to All")
@@ -577,10 +578,10 @@ func TestWireInspectorStrategyComparisonSnapshots(t *testing.T) {
 	a.motion = int(kit.MotionOff)
 
 	threadID := "01a1fa52-4120-7c10-9100-abcdef123456"
-	a.agent.index.Sessions = append([]agentproto.Session(nil), a.agent.index.Sessions...)
-	for i := range a.agent.index.Sessions {
-		if a.agent.index.Sessions[i].ID == sess.ID {
-			a.agent.index.Sessions[i].BindProviderThread(agentproto.DriverCodex, "codex:default", "local", threadID, 0)
+	a.chatCtrl().State.Index.Sessions = append([]agentproto.Session(nil), a.chatCtrl().State.Index.Sessions...)
+	for i := range a.chatCtrl().State.Index.Sessions {
+		if a.chatCtrl().State.Index.Sessions[i].ID == sess.ID {
+			a.chatCtrl().State.Index.Sessions[i].BindProviderThread(agentproto.DriverCodex, "codex:default", "local", threadID, 0)
 		}
 	}
 
@@ -759,8 +760,8 @@ func (a *app) toggleWireInspectorSplit(chatBlockID, sessionID string) {
 		if existing := a.findWireInspectorBlockInWindow(win, sessionID); existing != nil {
 			a.closeWireInspectorBlock(existing)
 			wl.CloseBlock(existing.ID)
-			a.syncAgentAttachments()
-			a.recordWorkspaceNav()
+			a.chatCtrl().SyncAgentAttachments()
+			a.chatCtrl().RecordWorkspaceNav()
 			a.invalidateAllWindows()
 			return
 		}

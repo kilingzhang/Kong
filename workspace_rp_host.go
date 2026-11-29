@@ -1,6 +1,7 @@
 package main
 
 import (
+	chat "kong/internal/ui/chat"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -50,7 +51,7 @@ func (h *workspaceHost) DraftSideChatPreviewSession(blockID string) (agentproto.
 	return h.a.companion().DraftSideChatPreviewSession(blockID)
 }
 func (h *workspaceHost) RenderSideChatHeader(c *ui.Context, opts workspace.SideChatHeaderOpts) {
-	h.a.companion().RenderSideChatHeader(c, companionui.HeaderArgs{
+	hdrArgs := companionui.HeaderArgs{
 		Palette:          opts.Pal,
 		Tones:            h.a.agentChatTones(opts.Theme, opts.Pal),
 		Tx:               opts.Tx,
@@ -60,7 +61,12 @@ func (h *workspaceHost) RenderSideChatHeader(c *ui.Context, opts workspace.SideC
 		HeaderActionTone: opts.ActionTone,
 		ShowUnzoom:       opts.ShowUnzoom,
 		ShowClose:        opts.ShowClose,
-	})
+	}
+	if opts.Sess.IsSubagent() {
+		h.a.companion().RenderSubagentHeader(c, hdrArgs)
+		return
+	}
+	h.a.companion().RenderSideChatHeader(c, hdrArgs)
 }
 func (h *workspaceHost) FormatSubagentSessionTitle(sess agentproto.Session) string {
 	return companionui.FormatSubagentSessionTitle(sess)
@@ -93,17 +99,17 @@ func (h *workspaceHost) GitPanelSoftWrap(blockID string) bool {
 	return false
 }
 func (h *workspaceHost) GitSummary(sid, root, baseRef string, force bool) (kongrpc.FSGitSummaryOutput, bool, string) {
-	return h.a.agentGitSummaryForServer(sid, root, baseRef, force)
+	return h.a.chatCtrl().AgentGitSummaryForServer(sid, root, baseRef, force)
 }
 
-func (h *workspaceHost) DestroyPanelSelection(blockID string) { h.a.destroyPanelSelection(blockID) }
+func (h *workspaceHost) DestroyPanelSelection(blockID string) { h.a.chatCtrl().DestroyPanelSelection(blockID) }
 func (h *workspaceHost) AttachPanelSelectable(c *ui.Context, rpID string, source kit.TextSelectionSource, col ui.Element) {
-	h.a.attachPanelSelectable(c, rpID, source, col)
+	h.a.chatCtrl().AttachPanelSelectable(c, rpID, source, col)
 }
 func (h *workspaceHost) RenderPanelSelectionOverlay(c *ui.Context, host ui.Element, opts workspace.PanelSelectionOverlayOpts) {
-	h.a.renderPanelSelectionOverlay(c, host, panelSelectionOverlayArgs{
-		t: opts.Theme, p: opts.Pal, tones: opts.Tones, tx: opts.Tx,
-		blk: opts.Blk, ownerChat: opts.OwnerChat, surfaceKey: opts.SurfaceKey,
+	h.a.chatCtrl().RenderPanelSelectionOverlay(c, host, chat.PanelSelectionOverlayArgs{
+		T: opts.Theme, P: opts.Pal, Tones: opts.Tones, Tx: opts.Tx,
+		Blk: opts.Blk, OwnerChat: opts.OwnerChat, SurfaceKey: opts.SurfaceKey,
 	})
 }
 
