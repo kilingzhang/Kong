@@ -29,7 +29,7 @@ func (ctl *Controller) buildFeedbackPayload() FeedbackReportPayload {
 		Platform:    ctl.feedbackPlatformName(),
 		AppVersion:  ctl.AppVersion(),
 		CoreBuildID: ctl.host.CoreBuildID(),
-		OSVersion:   ctl.host.OSVersion(),
+		OSVersion:   ctl.diagOSVersion(),
 		Arch:        runtime.GOARCH,
 		Locale:      ctl.host.CurrentLocale(),
 	}
@@ -39,7 +39,7 @@ func (ctl *Controller) buildFeedbackPayload() FeedbackReportPayload {
 		p.CrashTrace = f.Capture.PendingCrash.Trace
 	}
 	if f.IncludeDiagnostics {
-		p.DiagnosticsSummary = ctl.host.BuildFeedbackDiagnosticsText()
+		p.DiagnosticsSummary = ctl.buildFeedbackDiagnosticsText()
 	}
 	return p
 }
@@ -76,7 +76,7 @@ func uploadFeedbackAttachment(ctx context.Context, args feedbackUploadArgs) (Fee
 			if err != nil {
 				return FeedbackUploadedAttachment{}, err
 			}
-			redacted := []byte(redact.Secrets(redactDiagnosticPaths(string(raw), home, projects)))
+			redacted := []byte(redact.Secrets(RedactDiagnosticPaths(string(raw), home, projects)))
 			bodyReader = bytes.NewReader(redacted)
 			contentLength = int64(len(redacted))
 		} else {
@@ -152,7 +152,7 @@ func (ctl *Controller) formatFeedbackClipboardText() string {
 	if len(ctl.Feedback.Attachments) > 0 {
 		var names []string
 		for _, att := range ctl.Feedback.Attachments {
-			names = append(names, fmt.Sprintf("%s (%s)", att.Name, formatByteSize(att.SizeBytes)))
+			names = append(names, fmt.Sprintf("%s (%s)", att.Name, formatDiagnosticSize(att.SizeBytes)))
 		}
 		fmt.Fprintf(&b, "Attachments: %s\n", strings.Join(names, ", "))
 	}
@@ -236,7 +236,7 @@ func (ctl *Controller) submitFeedbackReportAsync() {
 
 	payload := ctl.buildFeedbackPayload()
 	attachmentsSnap := slices.Clone(f.Attachments)
-	crashCtx := ctl.host.DiagnosticsCrashContext()
+	crashCtx := ctl.crashEnvContext()
 	token := ctl.feedbackAuthToken()
 	client := f.HTTPClient
 	var crashKey string

@@ -255,7 +255,7 @@ func (h *devicesHost) SwitchIngressGatewayAsync(id string) { h.a.switchIngressGa
 func (h *devicesHost) FindAlternativeOnlineMobileGateway() (gateway.BootstrapGateway, bool) {
 	return h.a.findAlternativeOnlineMobileGateway()
 }
-func (h *devicesHost) SyncTrayMenu() { h.a.syncTrayMenu() }
+func (h *devicesHost) SyncTrayMenu() { h.a.shell().SyncTrayMenu() }
 
 func (h *devicesHost) MeshNodesSnapshot() []kongrpc.MeshNodeSummary { return h.a.meshNodesSnapshot() }
 func (h *devicesHost) RemoteHostsSnapshot() []kongproto.HostRecord  { return h.a.remoteHostsSnapshot() }

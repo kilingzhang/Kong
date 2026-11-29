@@ -132,7 +132,7 @@ func TestScreensaverEntryPointsAndPreferences(t *testing.T) {
 		t.Fatal("applicationMenu screensaver second Click did not toggle screensaver off")
 	}
 
-	trayItem := findMenuItemByID(a.trayMenu().Items(), "tray-screensaver")
+	trayItem := findMenuItemByID(a.shell().TrayMenu().Items(), "tray-screensaver")
 	if trayItem == nil || trayItem.Label != "ScreenSaver" {
 		t.Fatalf("unexpected en tray screensaver item: %+v", trayItem)
 	}
@@ -149,12 +149,12 @@ func TestScreensaverEntryPointsAndPreferences(t *testing.T) {
 	if item := findMenuItemByID(aZh.applicationMenu().Items(), "screensaver"); item == nil || item.Label != "屏幕保护" {
 		t.Fatalf("unexpected zh-Hans app menu item: %+v", item)
 	}
-	if item := findMenuItemByID(aZh.trayMenu().Items(), "tray-screensaver"); item == nil || item.Label != "屏幕保护" || item.Accelerator != "Ctrl+CmdOrCtrl+S" {
+	if item := findMenuItemByID(aZh.shell().TrayMenu().Items(), "tray-screensaver"); item == nil || item.Label != "屏幕保护" || item.Accelerator != "Ctrl+CmdOrCtrl+S" {
 		t.Fatalf("unexpected zh-Hans tray menu item: %+v", item)
 	}
 
 	// Custom macOS tray flyout panel (en & zh-Hans) exposes ScreenSaver / 屏幕保护, click & shortcut.
-	trayEnTT := testpreview.NewTester(t, a.trayPanelView, trayPanelWidth, trayPanelRootHeight)
+	trayEnTT := testpreview.NewTester(t, a.shell().TrayPanelView, shellui.TrayPanelWidth, shellui.TrayPanelRootHeight)
 	if !trayEnTT.HasText("ScreenSaver") || !trayEnTT.HasText("⌃⌘S") {
 		t.Fatalf("missing ScreenSaver entry or shortcut in en trayPanelView: %v", trayEnTT.Texts())
 	}
@@ -170,7 +170,7 @@ func TestScreensaverEntryPointsAndPreferences(t *testing.T) {
 	}
 	a.shell().StopScreensaver(time.Time{})
 
-	trayZhTT := testpreview.NewTester(t, aZh.trayPanelView, trayPanelWidth, trayPanelRootHeight)
+	trayZhTT := testpreview.NewTester(t, aZh.shell().TrayPanelView, shellui.TrayPanelWidth, shellui.TrayPanelRootHeight)
 	if !trayZhTT.HasText("屏幕保护") || !trayZhTT.HasText("⌃⌘S") {
 		t.Fatalf("missing 屏幕保护 entry or shortcut in zh-Hans trayPanelView: %v", trayZhTT.Texts())
 	}
@@ -812,10 +812,10 @@ func TestScreensaverApprovalCompletionAndDynamicMenus(t *testing.T) {
 	}
 
 	// App & tray menus reflect active screensaver state dynamically in en & zh-Hans.
-	if item := findMenuItemByID(a.trayMenu().Items(), "tray-screensaver"); item == nil || !item.Checked || item.Label != "Exit ScreenSaver" {
+	if item := findMenuItemByID(a.shell().TrayMenu().Items(), "tray-screensaver"); item == nil || !item.Checked || item.Label != "Exit ScreenSaver" {
 		t.Fatalf("expected active en trayMenu item checked with Exit ScreenSaver, got: %+v", item)
 	}
-	trayEnTT := testpreview.NewTester(t, a.trayPanelView, trayPanelWidth, trayPanelRootHeight)
+	trayEnTT := testpreview.NewTester(t, a.shell().TrayPanelView, shellui.TrayPanelWidth, shellui.TrayPanelRootHeight)
 	if !trayEnTT.HasText("Exit ScreenSaver") {
 		t.Fatalf("expected Exit ScreenSaver in active trayPanelView: %v", trayEnTT.Texts())
 	}
@@ -825,10 +825,10 @@ func TestScreensaverApprovalCompletionAndDynamicMenus(t *testing.T) {
 	if !tt.HasText("2 项操作待确认 · 点击前往") {
 		t.Fatalf("expected zh-Hans pending approval status on HUD, got: %v", tt.Texts())
 	}
-	if item := findMenuItemByID(a.trayMenu().Items(), "tray-screensaver"); item == nil || !item.Checked || item.Label != "退出屏幕保护" {
+	if item := findMenuItemByID(a.shell().TrayMenu().Items(), "tray-screensaver"); item == nil || !item.Checked || item.Label != "退出屏幕保护" {
 		t.Fatalf("expected active zh-Hans trayMenu item checked with 退出屏幕保护, got: %+v", item)
 	}
-	trayZhTT := testpreview.NewTester(t, a.trayPanelView, trayPanelWidth, trayPanelRootHeight)
+	trayZhTT := testpreview.NewTester(t, a.shell().TrayPanelView, shellui.TrayPanelWidth, shellui.TrayPanelRootHeight)
 	if !trayZhTT.HasText("退出屏幕保护") {
 		t.Fatalf("expected 退出屏幕保护 in active zh-Hans trayPanelView: %v", trayZhTT.Texts())
 	}

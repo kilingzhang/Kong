@@ -516,7 +516,7 @@ func (a *app) agentAttachSession(sessionID string, hydrate bool) {
 					// One or more batched replay frames did not reach the view before
 					// the attach response. Never advance view.lastSeq across a gap;
 					// rehydrate so missing items and turn completion recover cleanly.
-					a.recordDiag("session", "replay_gap_rehydrate", map[string]any{
+					a.shell().RecordDiag("session", "replay_gap_rehydrate", map[string]any{
 						"session_id":      sessionID,
 						"view_last_seq":   view.lastSeq,
 						"server_last_seq": res.LastSeq,
@@ -585,7 +585,7 @@ func (a *app) agentAttachFailed(sessionID string, hydrate bool, err error) {
 		sv.hydration.hydrateError = true
 		sv.setTurnError(a.formatAppError(err), "", "")
 		sv.contentSeq++
-		a.recordDiag("session", "hydrate_failed", map[string]any{
+		a.shell().RecordDiag("session", "hydrate_failed", map[string]any{
 			"session_id": sessionID,
 			"attempts":   sv.hydration.hydrateAttempt,
 			"hydrated":   sv.hydration.hydrated,

@@ -73,7 +73,7 @@ In both light and dark modes, the main workspace always keeps three levels: **th
 
 ## 3. Default Cosmic Pixel Framework
 
-Related implementation: [pixel_sprites.go](internal/ui/kit/pixel_sprites.go), [cosmos.go](internal/ui/kit/cosmos.go), [onboarding.go](internal/ui/shell/onboarding.go), [screensaver.go](internal/ui/shell/screensaver.go), [tray.go](tray.go), [script/build-kong-icons.py](script/build-kong-icons.py)
+Related implementation: [pixel_sprites.go](internal/ui/kit/pixel_sprites.go), [cosmos.go](internal/ui/kit/cosmos.go), [onboarding.go](internal/ui/shell/onboarding.go), [screensaver.go](internal/ui/shell/screensaver.go), [app_icons.go](app_icons.go), [tray_menu.go](internal/ui/shell/tray_menu.go), [tray_panel.go](internal/ui/shell/tray_panel.go), [script/build-kong-icons.py](script/build-kong-icons.py)
 
 Every pixel element is built from grid-aligned, right-angled square blocks around one brand motif: **"an eclipse-notched star ring + an escaping satellite at the upper right + diagonal trail sparks"**.
 

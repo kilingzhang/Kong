@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -70,15 +71,6 @@ type ProjectRedaction struct {
 	RootPath string
 }
 
-// CrashEnvContext supplies filesystem locations and workspace projects inspected
-// for pending crash logs without pulling root diagnostics state into shell.
-type CrashEnvContext struct {
-	StateDir string
-	CrashDir string
-	Home     string
-	Projects []ProjectRedaction
-}
-
 // AdaptiveDialogPanelOpts configures responsive dialog vs bottom-sheet styling.
 type AdaptiveDialogPanelOpts struct {
 	Sheet         bool
@@ -127,9 +119,146 @@ type MarkdownToneColors struct {
 	CardBorder ui.Color
 }
 
+// TrayServerSnapshot summarizes local/remote server connection status and endpoints
+// displayed in the native tray menu, custom tray panel, and debug summaries.
+type TrayServerSnapshot struct {
+	Connected      bool
+	Running        bool
+	CanPairServer  bool
+	UpdatePending  bool
+	Transition     string // "", "connecting", "busy", "stopping"
+	IsLocalUnix    bool
+	Version        string
+	APIRevision    int
+	StartedAt      time.Time
+	SocketPath     string
+	Endpoint       string
+	NetworkAddress string
+	StateDir       string
+	LastError      string
+}
+
+// LaunchEnvSnapshot exposes active slot and fallback metadata without importing launch slot internals.
+type LaunchEnvSnapshot struct {
+	Slot               string
+	BootFallbackReason string
+}
+
+// RenderEnvSnapshot captures root window presentation flags for render diagnostics.
+type RenderEnvSnapshot struct {
+	AppliedVibrancy string
+	FullScreen      bool
+	WindowMinimized bool
+}
+
+// DiagnosticAppSnapshot captures sanitized workspace, server, and session state for diagnostic bundles.
+type DiagnosticAppSnapshot struct {
+	CapturedAt    time.Time
+	AppVersion    string
+	CoreBuildID   string
+	Slot          string
+	Fallback      string
+	UpgradedFrom  string
+	StateDir      string
+	ServerLogPath string
+	CrashDir      string
+	ProjectRoots  []ProjectRedaction
+	Prefs         prefs.Preferences
+	Appearance    map[string]any
+	Server        map[string]any
+	Workspace     []DiagnosticWindowSummary
+	Sessions      []DiagnosticSessionSummary
+}
+
+// DiagnosticWindowSummary describes one workspace window inside a diagnostic bundle.
+type DiagnosticWindowSummary struct {
+	ID             string                   `json:"id"`
+	Active         bool                     `json:"active"`
+	FocusedBlockID string                   `json:"focused_block_id,omitempty"`
+	ZoomedBlockID  string                   `json:"zoomed_block_id,omitempty"`
+	Layers         []DiagnosticLayerSummary `json:"layers"`
+}
+
+// DiagnosticLayerSummary describes one workspace layer inside a diagnostic bundle.
+type DiagnosticLayerSummary struct {
+	ID        string                  `json:"id"`
+	Kind      string                  `json:"kind"`
+	Minimized bool                    `json:"minimized,omitempty"`
+	Bounds    [4]float32              `json:"bounds,omitempty"`
+	Panes     []DiagnosticPaneSummary `json:"panes"`
+}
+
+// DiagnosticPaneSummary describes one workspace pane inside a diagnostic bundle.
+type DiagnosticPaneSummary struct {
+	BlockID        string  `json:"block_id"`
+	Kind           string  `json:"kind"`
+	SessionID      string  `json:"session_id,omitempty"`
+	ThreadID       string  `json:"thread_id,omitempty"`
+	AgentSessionID string  `json:"agent_session_id,omitempty"`
+	ProjectID      string  `json:"project_id,omitempty"`
+	HasFilePreview bool    `json:"has_file_preview,omitempty"`
+	TerminalID     string  `json:"terminal_id,omitempty"`
+	Width          float32 `json:"width,omitempty"`
+	Height         float32 `json:"height,omitempty"`
+	ScrollY        float32 `json:"scroll_y,omitempty"`
+	ScrollMaxY     float32 `json:"scroll_max_y,omitempty"`
+	Scrolling      bool    `json:"scrolling,omitempty"`
+	PinnedBottom   bool    `json:"pinned_bottom,omitempty"`
+}
+
+// DiagnosticTurnSummary describes per-turn metrics inside a diagnostic bundle.
+type DiagnosticTurnSummary struct {
+	TurnID         string         `json:"turn_id"`
+	Status         string         `json:"status,omitempty"`
+	Items          int            `json:"items"`
+	ItemKindCounts map[string]int `json:"item_kind_counts,omitempty"`
+	HasAnswer      bool           `json:"has_answer"`
+	AnswerLen      int            `json:"answer_len,omitempty"`
+	EmptyAnswers   int            `json:"empty_answers,omitempty"`
+	LastItemKind   string         `json:"last_item_kind,omitempty"`
+	DurationMs     int64          `json:"duration_ms,omitempty"`
+}
+
+// DiagnosticSessionSummary describes one coding session inside a diagnostic bundle.
+type DiagnosticSessionSummary struct {
+	SessionID       string                  `json:"session_id"`
+	ThreadID        string                  `json:"thread_id,omitempty"`
+	CopyID          string                  `json:"copy_id"`
+	ProjectID       string                  `json:"project_id"`
+	Engine          string                  `json:"engine,omitempty"`
+	Role            string                  `json:"role,omitempty"`
+	Model           string                  `json:"model,omitempty"`
+	ReasoningEffort string                  `json:"reasoning_effort,omitempty"`
+	SandboxMode     string                  `json:"sandbox_mode,omitempty"`
+	Status          string                  `json:"status"`
+	CreatedAt       int64                   `json:"created_at"`
+	UpdatedAt       int64                   `json:"updated_at"`
+	Pinned          bool                    `json:"pinned,omitempty"`
+	Settled         bool                    `json:"settled,omitempty"`
+	Archived        bool                    `json:"archived,omitempty"`
+	Hydrated        bool                    `json:"hydrated,omitempty"`
+	Truncated       bool                    `json:"truncated,omitempty"`
+	Interrupted     bool                    `json:"interrupted,omitempty"`
+	ItemCount       int                     `json:"item_count,omitempty"`
+	ItemKindCounts  map[string]int          `json:"item_kind_counts,omitempty"`
+	LastItemKind    string                  `json:"last_item_kind,omitempty"`
+	LastItemStatus  string                  `json:"last_item_status,omitempty"`
+	PendingRequests int                     `json:"pending_requests,omitempty"`
+	WarningCount    int                     `json:"warning_count,omitempty"`
+	RetryNotice     string                  `json:"retry_notice,omitempty"`
+	LastError       string                  `json:"last_error,omitempty"`
+	TurnCount       int                     `json:"turn_count,omitempty"`
+	AnswerCount     int                     `json:"answer_count,omitempty"`
+	EmptyAnswer     int                     `json:"empty_answer_count,omitempty"`
+	ActiveTurnID    string                  `json:"active_turn_id,omitempty"`
+	LatestTurnID    string                  `json:"latest_turn_id,omitempty"`
+	ItemTail        string                  `json:"item_tail,omitempty"`
+	Turns           []DiagnosticTurnSummary `json:"turns,omitempty"`
+}
+
 // Host supplies application services needed by onboarding, screensaver,
-// layout guides, Metal HUD, notifications, toasts, feedback, and updates
-// without cross-feature imports.
+// layout guides, Metal HUD, notifications, toasts, feedback, updates, tray,
+// and diagnostics without cross-feature imports.
 type Host interface {
 	Prefs() *prefs.Preferences
 	Messages(c *ui.Context) locales.Messages
@@ -213,15 +342,13 @@ type Host interface {
 
 	SessionNotifyTarget(sessionID string) (title string, ok bool)
 	NotificationPositionLabel(tx locales.Messages, pos int) string
-	FormatAndRecordErrorToast(err error) string
+	FormatAppError(err error) string
 
 	DefaultAppVersion() string
 	CoreBuildID() string
-	OSVersion() string
 	CurrentLocale() string
 	FeedbackEndpointDefaults() (defaultURL, defaultToken string)
-	DiagnosticsCrashContext() CrashEnvContext
-	BuildFeedbackDiagnosticsText() string
+	ActiveProjectRedactions() []ProjectRedaction
 	ExportMobileCapture(ctx context.Context, kind string) (string, error)
 	OpenFeedbackImagePreview(req FeedbackPreviewRequest)
 	OpenFeedbackEditor(attID string)
@@ -234,11 +361,35 @@ type Host interface {
 	OnPowerResumeCLICheck()
 	IsGeneralUpdateSettingsVisible() bool
 	NavigateToUpdateSettings()
-	SyncTrayMenu()
 	HasActiveLocalAgentTurn() bool
 	FlushComposerDraftsNow()
 	ConfigureMarkdownRichTokens(req MarkdownRichTokensRequest)
 	UpdaterMarkdownTones(t *ui.Theme, p kit.Palette) MarkdownToneColors
 	UIFontFamily() string
 	MonoFontFamily() string
+
+	TrayServerSnapshot() TrayServerSnapshot
+	LaunchEnv() LaunchEnvSnapshot
+	RenderEnv() RenderEnvSnapshot
+	DeferTraySync() bool
+	SyncTrayNativeMenu(menu *mygo.Menu)
+	CurrentAppIconDockData() []byte
+	ShowDevicesSettings()
+	CreateServerPairing()
+	ConnectServerAsync()
+	ConfirmStopServer()
+	ConfirmRestartServer()
+	ShowServerUpdatePrompt()
+	OpenUsageFromTray()
+	OpenSettingsFromTray()
+	QuitFromTray()
+
+	ClientDataDirFallback() string
+	SyncUIDispatchEvidence(enabled bool)
+	ApplyTheme(c *ui.Context) (*ui.Theme, kit.Palette, kit.UIMetrics)
+	EffectiveSettingsTargetIsLocal() bool
+	RenderDeveloperSandboxSection(c *ui.Context, p kit.Palette, card ui.Color)
+	CaptureDiagnosticAppSnapshot() DiagnosticAppSnapshot
+	SetDiagnosticsExportError(err error)
+	ClearDiagnosticsExportError()
 }

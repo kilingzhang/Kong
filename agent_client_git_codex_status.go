@@ -638,7 +638,7 @@ findVisible:
 	}
 	if sess, ok := a.agentFindSession(sessionID); ok {
 		if switched {
-			a.recordDiag("session", "selected", map[string]any{
+			a.shell().RecordDiag("session", "selected", map[string]any{
 				"session_id": sess.ID,
 				"thread_id":  sess.ActiveNativeThreadID(),
 				"block_id":   blk.ID,

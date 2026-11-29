@@ -197,7 +197,7 @@ func (ctl *Controller) CheckPendingCrashOnStartup() {
 		return
 	}
 	ctl.Feedback.Capture.StartupChecked = true
-	crashCtx := ctl.host.DiagnosticsCrashContext()
+	crashCtx := ctl.crashEnvContext()
 	if crashCtx.StateDir == "" {
 		return
 	}

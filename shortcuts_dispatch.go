@@ -28,7 +28,8 @@ func (a *app) executeClientControlShortcut(id string) (bool, bool) {
 	case "client.settings":
 		a.openSettings()
 	case "client.diagnostics":
-		a.openLogsSettings()
+		a.settings.Navigate(settingsui.CategoryIndex("advanced"))
+		a.openSettings()
 	case "client.shortcuts.edit":
 		a.settings.Navigate(settingsui.CategoryIndex("general"))
 		a.settings.NavigateSubpage("shortcuts")
@@ -514,11 +515,11 @@ func (a *app) shortcutCacheForContext(s *shortcutState, svcs ui.Services) *short
 			switch id {
 			case "client.version.copy":
 				entry.fn = func() {
-					ctxCache.svcs.WriteClipboard(a.versionClipboardText(a.msg().ServerNotStarted()))
+					ctxCache.svcs.WriteClipboard(a.shell().VersionClipboardText(a.msg().ServerNotStarted()))
 				}
 			case "client.debug.copy":
 				entry.fn = func() {
-					ctxCache.svcs.WriteClipboard(a.debugSummaryClipboardText())
+					ctxCache.svcs.WriteClipboard(a.shell().DebugSummaryClipboardText())
 				}
 			case "client.config.copy_path":
 				entry.fn = func() {

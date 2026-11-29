@@ -17,8 +17,6 @@ import (
 	"kong/internal/redact"
 )
 
-const maxCrashReportAge = 7 * 24 * time.Hour
-
 type DetectCrashOpts struct {
 	StateDir          string
 	CrashDir          string
@@ -94,7 +92,7 @@ func detectPendingCrashReport(opts DetectCrashOpts) *PendingCrashReport {
 		mtime  time.Time
 		key    string
 	}
-	cutoff := opts.Now.Add(-maxCrashReportAge)
+	cutoff := opts.Now.Add(-maxDiagCrashAge)
 	var candidates []cand
 
 	if strings.TrimSpace(opts.StateDir) != "" {
@@ -169,7 +167,7 @@ func detectPendingCrashReport(opts DetectCrashOpts) *PendingCrashReport {
 					if ipsCrashOlderThan(parsed.appVersion, curVer) {
 						continue
 					}
-					redacted := redact.Secrets(redactDiagnosticPaths(parsed.summary, opts.Home, opts.Projects))
+					redacted := redact.Secrets(RedactDiagnosticPaths(parsed.summary, opts.Home, opts.Projects))
 					redacted = truncateUTF8Bytes(strings.TrimSpace(redacted), maxFeedbackCrashTraceBytes)
 					sig := parsed.signature
 					if sig == "" {
@@ -190,7 +188,7 @@ func detectPendingCrashReport(opts DetectCrashOpts) *PendingCrashReport {
 		if err != nil || len(bytes.TrimSpace(raw)) == 0 {
 			continue
 		}
-		redacted := redact.Secrets(redactDiagnosticPaths(string(raw), opts.Home, opts.Projects))
+		redacted := redact.Secrets(RedactDiagnosticPaths(string(raw), opts.Home, opts.Projects))
 		return &PendingCrashReport{
 			Key:       c.key,
 			Source:    c.source,
@@ -622,50 +620,4 @@ func readRegularHeadNoFollow(path string, maxBytes int64) ([]byte, error) {
 	}
 	defer f.Close()
 	return io.ReadAll(io.LimitReader(f, maxBytes))
-}
-
-func readRegularTailNoFollow(path string, maxBytes int64) ([]byte, error) {
-	if maxBytes <= 0 {
-		return nil, nil
-	}
-	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() {
-		return nil, os.ErrNotExist
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	size := info.Size()
-	if size > maxBytes {
-		if _, err := f.Seek(size-maxBytes, io.SeekStart); err != nil {
-			return nil, err
-		}
-	}
-	return io.ReadAll(io.LimitReader(f, maxBytes))
-}
-
-func redactDiagnosticPaths(s, home string, projects []ProjectRedaction) string {
-	out := s
-	for _, p := range projects {
-		if p.RootPath != "" {
-			out = strings.ReplaceAll(out, p.RootPath, "<project:"+p.ID+">")
-		}
-	}
-	if home != "" {
-		out = strings.ReplaceAll(out, home, "~")
-	}
-	return out
-}
-
-func formatByteSize(bytes int64) string {
-	switch {
-	case bytes >= 1<<20:
-		return fmt.Sprintf("%.1f MiB", float64(bytes)/(1<<20))
-	case bytes >= 1<<10:
-		return fmt.Sprintf("%.1f KiB", float64(bytes)/(1<<10))
-	default:
-		return fmt.Sprintf("%d B", bytes)
-	}
 }

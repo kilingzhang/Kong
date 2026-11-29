@@ -232,13 +232,13 @@ func (h *settingsHost) RenderCreationWorkshopSubpage(c *ui.Context, p kit.Palett
 	h.a.creation.RenderWorkshopSubpage(c, p, card)
 }
 func (h *settingsHost) RenderSystemDebugAdvancedSection(c *ui.Context, p kit.Palette, card ui.Color) {
-	h.a.systemDebugAdvancedSection(c, p, card)
+	h.a.shell().SystemDebugAdvancedSection(c, p, card)
 }
 func (h *settingsHost) RenderPendingCrashBanner(c *ui.Context, p kit.Palette) {
 	h.a.shell().RenderPendingCrashBanner(c, p)
 }
 func (h *settingsHost) RenderLogsSummaryRows(c *ui.Context, p kit.Palette) {
-	h.a.logsSummaryRows(c, p)
+	h.a.shell().LogsSummaryRows(c, p)
 }
 func (h *settingsHost) RenderUpdatesSubpage(c *ui.Context, p kit.Palette, card ui.Color) {
 	h.a.shell().UpdatesSubpageSettings(c, p, card)

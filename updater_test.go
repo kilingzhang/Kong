@@ -440,7 +440,7 @@ func TestUpdaterShortcutsMenusAndTray(t *testing.T) {
 	if checkMenuItem == nil || checkMenuItem.Label != "Check for Updates…" {
 		t.Fatalf("unexpected app menu update item: %#v", checkMenuItem)
 	}
-	trayMenu := a.trayMenu()
+	trayMenu := a.shell().TrayMenu()
 	trayUpdateItem := trayMenu.ItemByID("tray-check-updates")
 	if trayUpdateItem == nil || trayUpdateItem.Label != "Check for Updates…" {
 		t.Fatalf("unexpected tray menu update item: %#v", trayUpdateItem)
@@ -458,7 +458,7 @@ func TestUpdaterShortcutsMenusAndTray(t *testing.T) {
 	if checkMenuItem.Label != "Restart to Update…" {
 		t.Fatalf("app menu label when ready = %q, want Restart to Update…", checkMenuItem.Label)
 	}
-	if got := a.trayMenu().ItemByID("tray-check-updates").Label; got != "Restart to Update…" {
+	if got := a.shell().TrayMenu().ItemByID("tray-check-updates").Label; got != "Restart to Update…" {
 		t.Fatalf("tray menu label when ready = %q, want Restart to Update…", got)
 	}
 
@@ -471,7 +471,7 @@ func TestUpdaterShortcutsMenusAndTray(t *testing.T) {
 	// Tray panel renders localized restart action and invokes relaunch when clicked.
 	a.prefs.Interface.Language = "en"
 	a.shell().UpdatePreferencesChanged()
-	panelTester := testpreview.NewTester(t, a.trayPanelView, trayPanelWidth, trayPanelRootHeight)
+	panelTester := testpreview.NewTester(t, a.shell().TrayPanelView, shellui.TrayPanelWidth, shellui.TrayPanelRootHeight)
 	if _, ok := panelTester.AccessByRole(ui.RoleButton, "Restart to Update…"); !ok {
 		t.Fatalf("tray panel missing Restart to Update… button: %v", panelTester.Texts())
 	}

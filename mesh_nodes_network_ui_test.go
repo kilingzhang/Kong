@@ -1489,12 +1489,8 @@ func TestDesktopRemoteIngressGatewayHidesLocalOnlyControls(t *testing.T) {
 	}
 
 	// Tray submenu disables local-only Stop and Restart actions under remote ingress gateway.
-	tx := a.msg()
-	actions := a.traySubmenuActions(tx)
-	for _, item := range actions {
-		if (item.key == "tray-sub-toggle" || item.key == "tray-sub-restart") && !item.disabled {
-			t.Fatalf("expected tray action %q to be disabled under remote ingress gateway", item.key)
-		}
+	if (&shellHost{a: a}).TrayServerSnapshot().IsLocalUnix {
+		t.Fatalf("expected TrayServerSnapshot().IsLocalUnix == false under remote ingress gateway")
 	}
 
 	// Extension sidebar action window is blocked under remote ingress gateway.

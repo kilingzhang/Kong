@@ -407,7 +407,7 @@ func (ctl *Controller) renderFeedbackFormScrollBody(c *ui.Context, p kit.Palette
 							ui.Text(c, tx.FeedbackIncludeCrashTrace()).FontSize(12.5).FontWeight(500).TextColor(p.Text)
 							ui.Text(c, tx.FeedbackIncludeCrashTraceFmt(
 								f.Capture.PendingCrash.Source,
-								formatByteSize(f.Capture.PendingCrash.SizeBytes),
+								formatDiagnosticSize(f.Capture.PendingCrash.SizeBytes),
 							)).FontSize(11).TextColor(p.Muted)
 						})
 						kit.SettingsSwitchKeyed(c.Key("feedback-include-crash"), &f.IncludeCrashTrace).
@@ -538,7 +538,7 @@ func (ctl *Controller) renderFeedbackFileChips(c *ui.Context, p kit.Palette, chi
 				ic.StandardView(c, p.Muted)
 				ui.Text(c, att.Name).FontSize(11.5).FontWeight(500).TextColor(p.Text).
 					MaxWidth(156).SingleLine().Ellipsis("…")
-				ui.Text(c, formatByteSize(att.SizeBytes)).FontSize(10.5).TextColor(p.Muted).Shrink(0)
+				ui.Text(c, formatDiagnosticSize(att.SizeBytes)).FontSize(10.5).TextColor(p.Muted).Shrink(0)
 				rmBtn := ui.ButtonBase(c.Key("feedback-att-rm-"+att.ID)).
 					Size(rmSize, rmSize).Radius(rmSize / 2).Center().Shrink(0).
 					Label(tx.FeedbackRemoveAttachmentLabelFmt(att.Name)).
@@ -574,7 +574,7 @@ func (ctl *Controller) renderFeedbackAttachmentThumbs(c *ui.Context, p kit.Palet
 			removeIdx := idx
 			attID := att.ID
 			attName := att.Name
-			tip := fmt.Sprintf("%s (%s)", attName, formatByteSize(att.SizeBytes))
+			tip := fmt.Sprintf("%s (%s)", attName, formatDiagnosticSize(att.SizeBytes))
 			ui.Box(c.Key("feedback-att-img-"+attID)).
 				Size(thumbSize, thumbSize).Radius(9).Clip().Shrink(0).
 				Background(chipBg).Border(1, t.Text.Alpha(.14)).Children(func() {

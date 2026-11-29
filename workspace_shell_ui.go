@@ -1,10 +1,12 @@
 package main
 
 import (
+	"log"
+	"math"
+
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/ui/kit"
-	"log"
 )
 
 func (a *app) renderDesktopWorkspace(c *ui.Context, bar ui.TitleBar, shell ui.Element, args desktopWorkspaceArgs) {
@@ -613,4 +615,50 @@ func trackpadSwipeDX(ev ui.InputEvent) float32 {
 		return -ev.DX
 	}
 	return ev.DX
+}
+
+func (a *app) toggleSidebar() {
+	if a.usesPhoneSessionRoot() {
+		a.compactNavA.phoneOnSessionList = !a.compactNavA.phoneOnSessionList
+		a.compactNavB.phoneRootPopOffset = ui.Point{}
+		if !a.compactNavA.phoneOnSessionList {
+			a.markVisibleActiveSessionRead()
+		}
+		a.refreshMain()
+		return
+	}
+	if a.compactNavA.compactWorkspace {
+		a.compactNavA.compactSidebarOpen = !a.compactNavA.compactSidebarOpen
+		if !a.compactNavA.compactSidebarOpen {
+			a.markVisibleActiveSessionRead()
+		}
+		a.refreshMain()
+		return
+	}
+	if a.win != nil && !a.prefs.Interface.PreserveWidth && a.prefs.Interface.Layout != 0 && !a.win.IsFullScreen() {
+		w, h := a.win.Size()
+		next := a.sidebarWindowWidth(w)
+		if next != w {
+			a.win.SetSize(next, h)
+		}
+	} else {
+		a.sidebarDrag.sidebarWindowResize = 0
+	}
+	a.collapsed = !a.collapsed
+	a.refreshMain()
+}
+
+// sidebarWindowWidth preserves the actual size change across a collapse/expand
+// pair, keeping automatic resizing in the docked layout.
+func (a *app) sidebarWindowWidth(width int) int {
+	if a.collapsed {
+		width += a.sidebarDrag.sidebarWindowResize
+		a.sidebarDrag.sidebarWindowResize = 0
+		return width
+	}
+	zoom := a.resolvedUIZoom()
+	scaledSidebar := int(math.Round(float64(a.effectiveSidebarWidth(float32(width)) * zoom)))
+	dockedFloor := max(mainWindowAutoResizeFloor, int(math.Ceil(float64(kit.CompactWorkspaceWidth*zoom))))
+	a.sidebarDrag.sidebarWindowResize = min(scaledSidebar, max(0, width-dockedFloor))
+	return width - a.sidebarDrag.sidebarWindowResize
 }

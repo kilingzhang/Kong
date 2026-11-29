@@ -228,7 +228,7 @@ func (a *app) loadPreferences() error {
 	a.motion = p.Interface.Motion
 	a.sidebarWidth = p.Interface.SidebarWidth
 	a.persistSettings = true
-	a.syncDiagnosticsCollection()
+	a.shell().SyncDiagnosticsCollection()
 	return nil
 }
 
@@ -273,7 +273,7 @@ func (a *app) preferencesChanged() {
 	}
 	a.term.ApplySettingsLive()
 	a.syncMobileKeepAlive()
-	a.syncDiagnosticsCollection()
+	a.shell().SyncDiagnosticsCollection()
 	a.shell().SyncMetalHUDWindows()
 	if a.persistSettings {
 		a.pushMeshProfileToGatewayAsync()

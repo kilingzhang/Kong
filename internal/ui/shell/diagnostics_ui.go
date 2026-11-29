@@ -1,4 +1,4 @@
-package main
+package shell
 
 import (
 	"path/filepath"
@@ -6,18 +6,17 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/ui/kit"
-	shellui "kong/internal/ui/shell"
 )
 
-// logsSummaryRows renders compact local logs and pending crash rows inside
+// LogsSummaryRows renders compact local logs and pending crash rows inside
 // the System & Creation main Logs & System card.
-func (a *app) logsSummaryRows(c *ui.Context, p kit.Palette) {
-	tx := a.tx(c)
+func (ctl *Controller) LogsSummaryRows(c *ui.Context, p kit.Palette) {
+	tx := ctl.host.Messages(c)
 	now := c.Now()
-	usageBytes, usageFiles := diagnosticsUsage(a.diagnosticsStateDir())
-	logsCleared := !a.diag.logsClearedUntil.IsZero() && now.Before(a.diag.logsClearedUntil)
+	usageBytes, usageFiles := diagnosticsUsage(ctl.DiagnosticsStateDir())
+	logsCleared := !ctl.Diag.logsClearedUntil.IsZero() && now.Before(ctl.Diag.logsClearedUntil)
 	if logsCleared {
-		c.After(a.diag.logsClearedUntil.Sub(now))
+		c.After(ctl.Diag.logsClearedUntil.Sub(now))
 	}
 	clearLabel := tx.LogsClearAction()
 	if logsCleared {
@@ -26,34 +25,34 @@ func (a *app) logsSummaryRows(c *ui.Context, p kit.Palette) {
 	kit.SettingsRow(c, p, tx.LogsStorageTitle(), tx.LogsUsageFmt(formatDiagnosticSize(usageBytes), usageFiles), func() {
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 			kit.SettingsButton(c, "logs-reveal-folder", p, tx.LogsRevealAction()).
-				OnClick(func() { a.revealDiagnosticsFolder() })
+				OnClick(func() { ctl.revealDiagnosticsFolder() })
 			kit.SettingsButton(c, "logs-clear", p, clearLabel).
-				OnClick(func() { a.clearDiagnosticLogs() })
+				OnClick(func() { ctl.clearDiagnosticLogs() })
 		})
 	})
-	if a.shell().Feedback.Capture.PendingCrash != nil {
+	if ctl.Feedback.Capture.PendingCrash != nil {
 		kit.SettingsRule(c, p)
 		kit.SettingsRow(c, p, tx.FeedbackSettingsTitle(), tx.FeedbackSettingsCrashReadyDesc(), func() {
 			kit.SettingsPrimaryButton(c, "logs-report-crash", p, tx.FeedbackSettingsReportCrashAction()).
 				OnClick(func() {
-					a.shell().OpenFeedbackDialog(true, true)
+					ctl.OpenFeedbackDialog(true, true)
 				})
 		})
 	}
 }
 
-// systemDebugAdvancedSection renders low-frequency diagnostics & developer
+// SystemDebugAdvancedSection renders low-frequency diagnostics & developer
 // inspection tools inside System & Creation -> Advanced.
-func (a *app) systemDebugAdvancedSection(c *ui.Context, p kit.Palette, card ui.Color) {
-	tx := a.tx(c)
-	target := a.effectiveSettingsTarget()
-	prefs := &a.prefs
-	isLocal := target == localServerID
-	hudLayoutSeg := &a.shell().MetalHUD.LayoutSeg
-	onChange := a.preferencesChanged
+func (ctl *Controller) SystemDebugAdvancedSection(c *ui.Context, p kit.Palette, card ui.Color) {
+	tx := ctl.host.Messages(c)
+	isLocal := ctl.host.EffectiveSettingsTargetIsLocal()
+	prefs := ctl.host.Prefs()
+	hudLayoutSeg := &ctl.MetalHUD.LayoutSeg
+	onChange := ctl.host.PreferencesChanged
+	motion := *ctl.host.MotionPtr()
 
 	if isLocal {
-		a.renderDeveloperSandboxSection(c, p, card)
+		ctl.host.RenderDeveloperSandboxSection(c, p, card)
 	}
 	kit.SettingsHeading(c, p, tx.SystemDebugAdvancedHeading(), !isLocal)
 	kit.SettingsCard(c, card, func() {
@@ -62,8 +61,8 @@ func (a *app) systemDebugAdvancedSection(c *ui.Context, p kit.Palette, card ui.C
 				Label(tx.DeveloperModeTitle()).
 				OnChange(func() {
 					onChange()
-					if target == localServerID {
-						a.syncDiagnosticsCollection()
+					if ctl.host.EffectiveSettingsTargetIsLocal() {
+						ctl.SyncDiagnosticsCollection()
 					}
 				})
 		})
@@ -71,38 +70,38 @@ func (a *app) systemDebugAdvancedSection(c *ui.Context, p kit.Palette, card ui.C
 			kit.SettingsRule(c, p)
 			bundleDesc := tx.DeveloperBundleDisabledDesc()
 			switch {
-			case a.diag.exporting:
+			case ctl.Diag.exporting:
 				bundleDesc = tx.DeveloperBundleExportingDesc()
-			case a.prefs.Developer.Enabled && a.diag.lastExportPath != "":
-				bundleDesc = tx.DeveloperBundleSavedFmt(filepath.Base(a.diag.lastExportPath))
-			case a.prefs.Developer.Enabled:
+			case prefs.Developer.Enabled && ctl.Diag.LastExportPath != "":
+				bundleDesc = tx.DeveloperBundleSavedFmt(filepath.Base(ctl.Diag.LastExportPath))
+			case prefs.Developer.Enabled:
 				bundleDesc = tx.DeveloperBundleReadyDesc()
 			}
 			exportLabel := tx.DeveloperExportBundleAction()
-			if a.diag.exporting {
+			if ctl.Diag.exporting {
 				exportLabel = tx.DeveloperExportingAction()
 			}
 			kit.SettingsRow(c, p, tx.DeveloperBundleTitle(), bundleDesc, func() {
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					if a.prefs.Developer.Enabled && !a.diag.exporting && a.diag.lastExportPath != "" {
+					if prefs.Developer.Enabled && !ctl.Diag.exporting && ctl.Diag.LastExportPath != "" {
 						kit.SettingsButton(c, "logs-reveal-bundle", p, tx.FilePreviewRevealInFinder()).
 							OnClick(func() {
-								a.revealLastDiagnosticBundle()
+								ctl.revealLastDiagnosticBundle()
 							})
 					}
 					kit.SettingsButton(c, "logs-export-bundle", p, exportLabel).
-						Disabled(!a.prefs.Developer.Enabled || a.diag.exporting).
+						Disabled(!prefs.Developer.Enabled || ctl.Diag.exporting).
 						OnClick(func() {
-							a.exportDiagnosticsInteractive()
+							ctl.exportDiagnosticsInteractive()
 						})
 				})
 			})
 			kit.SettingsRule(c, p)
 			services := c.Services()
 			now := c.Now()
-			debugCopied := !a.diag.debugCopiedUntil.IsZero() && now.Before(a.diag.debugCopiedUntil)
+			debugCopied := !ctl.Diag.debugCopiedUntil.IsZero() && now.Before(ctl.Diag.debugCopiedUntil)
 			if debugCopied {
-				c.After(a.diag.debugCopiedUntil.Sub(now))
+				c.After(ctl.Diag.debugCopiedUntil.Sub(now))
 			}
 			copyLabel := tx.ShortcutActionClientDebugCopy()
 			if debugCopied {
@@ -111,8 +110,8 @@ func (a *app) systemDebugAdvancedSection(c *ui.Context, p kit.Palette, card ui.C
 			kit.SettingsRow(c, p, tx.DeveloperDebugSummaryTitle(), tx.DeveloperDebugSummaryDesc(), func() {
 				kit.SettingsButton(c, "logs-copy-debug", p, copyLabel).
 					OnClick(func() {
-						services.WriteClipboard(a.debugSummaryClipboardText())
-						a.diag.debugCopiedUntil = now.Add(1400 * time.Millisecond)
+						services.WriteClipboard(ctl.DebugSummaryClipboardText())
+						ctl.Diag.debugCopiedUntil = now.Add(1400 * time.Millisecond)
 					})
 			})
 		}
@@ -122,24 +121,24 @@ func (a *app) systemDebugAdvancedSection(c *ui.Context, p kit.Palette, card ui.C
 				Label(tx.LayoutGuidesTitle()).
 				OnChange(onChange)
 		})
-		if shellui.MetalHUDSupported() && kit.PlatformDesktop {
+		if MetalHUDSupported() && kit.PlatformDesktop {
 			kit.SettingsRule(c, p)
 			kit.SettingsRow(c, p, tx.MetalHudTitle(), tx.MetalHudDesc(), func() {
 				kit.SettingsSwitchKeyed(c.Key("labs-metal-hud"), &prefs.Developer.MetalHUD).
 					Label(tx.MetalHudTitle()).
 					OnChange(func() {
-						a.shell().MetalHUDSettingChanged()
+						ctl.MetalHUDSettingChanged()
 					})
 			})
 			if prefs.Developer.MetalHUD {
 				kit.SettingsRule(c, p)
 				kit.SettingsRow(c, p, tx.MetalHudLayoutTitle(), "", func() {
-					*hudLayoutSeg = shellui.MetalHUDLayoutSegment(prefs.Developer.MetalHUDLayout)
-					kit.SettingsSegmented(c, "labs-hud-layout", kit.MotionMode(a.motion), hudLayoutSeg, tx.MetalHudLayoutFPS(), tx.MetalHudLayoutFull()).
+					*hudLayoutSeg = MetalHUDLayoutSegment(prefs.Developer.MetalHUDLayout)
+					kit.SettingsSegmented(c, "labs-hud-layout", kit.MotionMode(motion), hudLayoutSeg, tx.MetalHudLayoutFPS(), tx.MetalHudLayoutFull()).
 						Label(tx.MetalHudLayoutTitle()).
 						MinWidth(176).
 						OnChange(func() {
-							prefs.Developer.MetalHUDLayout = shellui.MetalHUDLayoutFromSegment(*hudLayoutSeg)
+							prefs.Developer.MetalHUDLayout = MetalHUDLayoutFromSegment(*hudLayoutSeg)
 							onChange()
 						})
 				})

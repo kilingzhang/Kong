@@ -1,4 +1,4 @@
-package main
+package shell
 
 import (
 	"archive/zip"
@@ -6,14 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/egoist/mygo"
 	"io"
-	"kong/internal/agentproto"
-	"kong/internal/client/prefs"
-	"kong/internal/daemonctl"
-	"kong/internal/redact"
-	"kong/internal/resourcediag"
-	"kong/internal/workshopslot"
 	"net/url"
 	"os"
 	"os/exec"
@@ -22,276 +15,27 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/egoist/mygo"
+	"kong/internal/daemonctl"
+	"kong/internal/redact"
+	"kong/internal/resourcediag"
+	"kong/internal/workshopslot"
 )
-
-func (a *app) captureDiagWindowsSummary() ([]diagWindowSummary, map[string]*agentPaneView) {
-	paneBySession := make(map[string]*agentPaneView)
-	var winSummaries []diagWindowSummary
-	wl := a.layout
-	if wl == nil {
-		return winSummaries, paneBySession
-	}
-	for _, w := range wl.Windows {
-		ws := diagWindowSummary{
-			ID:             w.ID,
-			Active:         w.ID == wl.ActiveWindowID,
-			FocusedBlockID: w.FocusedBlockID,
-			ZoomedBlockID:  w.ZoomedBlockID,
-		}
-		for _, l := range w.Layers {
-			ls := diagLayerSummary{
-				ID:        l.ID,
-				Kind:      l.Kind,
-				Minimized: l.Minimized,
-				Bounds:    l.Bounds,
-			}
-			var leafIDs []string
-			collectLeafBlockIDs(l.Layout, &leafIDs)
-			for _, bid := range leafIDs {
-				blk := wl.Blocks[bid]
-				if blk == nil {
-					continue
-				}
-				var threadID string
-				if blk.SessionID != "" {
-					if sess, ok := a.agentFindSession(blk.SessionID); ok {
-						threadID = sess.ActiveNativeThreadID()
-					}
-				}
-				ps := diagPaneSummary{
-					BlockID:        blk.ID,
-					Kind:           blk.Kind,
-					SessionID:      blk.SessionID,
-					ThreadID:       threadID,
-					AgentSessionID: blk.AgentSessionID,
-					ProjectID:      blk.ProjectID,
-					HasFilePreview: blk.FilePath != "",
-					TerminalID:     blk.TerminalID,
-					Width:          blk.lastBounds.W,
-					Height:         blk.lastBounds.H,
-				}
-				if pv := a.agent.panes[blk.ID]; pv != nil {
-					ps.ScrollY = pv.scroll.Y
-					ps.ScrollMaxY = pv.scroll.MaxY
-					ps.Scrolling = pv.scroll.Scrolling()
-					ps.PinnedBottom = pv.creating.pinnedBottom
-					if blk.SessionID != "" {
-						paneBySession[blk.SessionID] = pv
-					}
-				}
-				ls.Panes = append(ls.Panes, ps)
-			}
-			ws.Layers = append(ws.Layers, ls)
-		}
-		winSummaries = append(winSummaries, ws)
-	}
-	return winSummaries, paneBySession
-}
-
-func (a *app) appendDiagSessionSummary(list *[]diagSessionSummary, s agentproto.Session, archived bool, home string, projRoots []diagProjectRedaction) {
-	sum := diagSessionSummary{
-		SessionID:       s.ID,
-		ThreadID:        s.ActiveNativeThreadID(),
-		CopyID:          agentSessionCopyID(s),
-		ProjectID:       s.ProjectID,
-		Engine:          s.EffectiveEngine(),
-		Role:            s.Lineage.Role,
-		Model:           s.UserSelection.Model,
-		ReasoningEffort: s.UserSelection.Effort,
-		SandboxMode:     s.RuntimeMode,
-		Status:          s.Status,
-		CreatedAt:       s.CreatedAt,
-		UpdatedAt:       s.UpdatedAt,
-		Pinned:          s.PinnedAt != nil,
-		Settled:         s.SettledAt != nil,
-		Archived:        archived || s.ArchivedAt != nil,
-		LastError:       redactDiagnosticPaths(s.LastError, home, projRoots),
-	}
-	if sv := a.agent.sessions[s.ID]; sv != nil {
-		sum.Hydrated = sv.hydration.hydrated
-		sum.Truncated = sv.truncated
-		sum.Interrupted = sv.interrupted
-		sum.ItemCount = len(sv.items)
-		sum.PendingRequests = len(sv.pendingRequests)
-		sum.WarningCount = len(sv.warnings)
-		if sum.LastError == "" && sv.turnError != "" {
-			sum.LastError = redactDiagnosticPaths(sv.turnError, home, projRoots)
-		}
-		if sv.hydration.retryNotice != "" {
-			sum.RetryNotice = redactDiagnosticPaths(sv.hydration.retryNotice, home, projRoots)
-		}
-		if len(sv.items) > 0 {
-			sum.ItemKindCounts = diagAgentItemKinds(sv.items)
-			if last := sv.items[len(sv.items)-1]; last != nil {
-				sum.LastItemKind = last.Kind
-				sum.LastItemStatus = last.Status
-			}
-			sum.ActiveTurnID = sv.activeTurnID
-			sum.LatestTurnID = sv.latestTurnID
-			turnIDs := diagAgentTurnIDs(sv.items)
-			sum.TurnCount = len(turnIDs)
-			for _, it := range sv.items {
-				if it == nil || it.Kind != "assistant" || it.Phase == "commentary" {
-					continue
-				}
-				sum.AnswerCount++
-				if strings.TrimSpace(it.Text) == "" {
-					sum.EmptyAnswer++
-				}
-			}
-			tailStart := max(0, len(sv.items)-12)
-			tail := make([]string, 0, len(sv.items)-tailStart)
-			for _, it := range sv.items[tailStart:] {
-				if it != nil {
-					tail = append(tail, fmt.Sprintf("%s/%s", it.Kind, it.Status))
-				}
-			}
-			sum.ItemTail = strings.Join(tail, " ")
-			if len(turnIDs) > 8 {
-				turnIDs = turnIDs[len(turnIDs)-8:]
-			}
-			for _, id := range turnIDs {
-				count, kinds, hasAnswer, answerLen, emptyAnswers, lastKind, _ := diagAgentTurnStats(sv.items, id)
-				ts := diagTurnSummary{
-					TurnID:         id,
-					Items:          count,
-					ItemKindCounts: kinds,
-					HasAnswer:      hasAnswer,
-					EmptyAnswers:   emptyAnswers,
-					LastItemKind:   lastKind,
-					DurationMs:     sv.disclosures.turnDurationMs[id],
-				}
-				if hasAnswer {
-					ts.AnswerLen = answerLen
-				}
-				sum.Turns = append(sum.Turns, ts)
-			}
-		}
-	}
-	*list = append(*list, sum)
-}
-
-func (a *app) captureDiagnosticSnapshot() diagnosticAppSnapshot {
-	home, _ := os.UserHomeDir()
-	cfg, _ := daemonctl.ResolveConfig(daemonctl.Config{StateDir: a.server.cfg.StateDir})
-	stateDir := cfg.StateDir
-	if stateDir == "" {
-		stateDir = a.diagnosticsStateDir()
-	}
-	slot := a.subsystems.launchOpts.Slot
-	if slot == "" {
-		slot = "factory"
-	}
-	matName := "glass"
-	if a.material == 1 {
-		matName = "classic"
-	}
-
-	var projRoots []diagProjectRedaction
-	for _, p := range a.agent.index.Projects {
-		if rp := strings.TrimSpace(p.RootPath); rp != "" {
-			projRoots = append(projRoots, diagProjectRedaction{ID: p.ID, RootPath: filepath.Clean(rp)})
-		}
-	}
-	slices.SortFunc(projRoots, func(a, b diagProjectRedaction) int {
-		return len(b.RootPath) - len(a.RootPath)
-	})
-
-	prefsCopy := a.prefs
-	prefsCopy.Terminal.CustomShell = redactDiagnosticPaths(prefsCopy.Terminal.CustomShell, home, projRoots)
-	prefsCopy.Integrations.CodexBinaryPath = redactDiagnosticPaths(prefsCopy.Integrations.CodexBinaryPath, home, projRoots)
-	prefsCopy.Server.ClientLabel = redactDiagnosticPaths(prefsCopy.Server.ClientLabel, home, projRoots)
-	if prefsCopy.Composer.LastProjectID != "" {
-		prefsCopy.Composer.LastProjectID = redactUserPaths(prefsCopy.Composer.LastProjectID, home)
-	}
-	if len(prefsCopy.Composer.Projects) > 0 {
-		cleanMap := make(map[string]prefs.ComposerProjectSelection, len(prefsCopy.Composer.Projects))
-		for k, v := range prefsCopy.Composer.Projects {
-			cleanMap[redactUserPaths(k, home)] = v
-		}
-		prefsCopy.Composer.Projects = cleanMap
-	}
-	if len(prefsCopy.Themes.Custom) > 0 {
-		prefsCopy.Themes.Custom = slices.Clone(prefsCopy.Themes.Custom)
-	}
-
-	winSummaries, _ := a.captureDiagWindowsSummary()
-	var sessSummaries []diagSessionSummary
-	for _, s := range a.agent.index.Sessions {
-		a.appendDiagSessionSummary(&sessSummaries, s, false, home, projRoots)
-	}
-	for _, s := range a.agent.index.ArchivedSessions {
-		a.appendDiagSessionSummary(&sessSummaries, s, true, home, projRoots)
-	}
-
-	crashDir := a.diag.crashDir
-	if crashDir == "" && home != "" {
-		crashDir = filepath.Join(home, "Library", "Logs", "DiagnosticReports")
-	}
-
-	return diagnosticAppSnapshot{
-		CapturedAt:    time.Now().UTC(),
-		AppVersion:    a.shell().AppVersion(),
-		CoreBuildID:   CoreBuildID,
-		Slot:          slot,
-		Fallback:      a.subsystems.launchOpts.BootFallbackReason,
-		UpgradedFrom:  a.subsystems.launchOpts.UpgradedFromSlot,
-		StateDir:      stateDir,
-		ServerLogPath: cfg.LogPath(),
-		CrashDir:      crashDir,
-		ProjectRoots:  projRoots,
-		Prefs:         prefsCopy,
-		Appearance: map[string]any{
-			"material":         matName,
-			"scheme":           a.prefs.Interface.Scheme,
-			"applied_vibrancy": string(a.winLifecycle.appliedVibrancy),
-			"tint":             a.prefs.Interface.Tint,
-			"glass_panes":      a.prefs.Interface.GlassPanes,
-			"light_theme_id":   a.prefs.Themes.LightID,
-			"dark_theme_id":    a.prefs.Themes.DarkID,
-			"density":          a.density,
-			"motion":           a.motion,
-			"ui_scale":         a.prefs.Interface.UIScale,
-			"font_family":      a.prefs.Interface.FontFamily,
-			"mono_font_family": a.prefs.Interface.MonoFontFamily,
-			"font_size":        a.prefs.Interface.FontSize,
-			"line_height":      a.prefs.Interface.LineHeight,
-			"content_width":    a.prefs.Interface.ContentMaxWidth,
-			"sidebar_width":    a.sidebarWidth,
-			"collapsed":        a.collapsed,
-			"fullscreen":       a.winLifecycle.fullScreen,
-			"minimized":        a.winLifecycle.windowMinimized,
-		},
-		Server: map[string]any{
-			"connected":    a.server.connected,
-			"connecting":   a.server.connecting,
-			"running":      a.server.status.Running,
-			"version":      a.server.status.Version,
-			"api_revision": a.server.status.APIRevision,
-			"pid":          a.server.status.PID,
-			"adopted":      a.server.connLife.adopted,
-			"resumed":      a.server.connLife.resumed,
-			"endpoint":     redactUserPaths(cfg.Endpoint, home),
-			"last_error":   redactUserPaths(a.server.lastErr, home),
-		},
-		Workspace: winSummaries,
-		Sessions:  sessSummaries,
-	}
-}
 
 func defaultDiagnosticZipName(now time.Time) string {
 	return "kong-diagnostics-" + now.Local().Format("20060102-150405") + ".zip"
 }
 
-func (a *app) exportDiagnosticsInteractive() {
-	if !a.prefs.Developer.Enabled || a.diag.exporting {
+func (ctl *Controller) exportDiagnosticsInteractive() {
+	if !ctl.host.Prefs().Developer.Enabled || ctl.Diag.exporting {
 		return
 	}
-	a.syncDiagnosticsCollection()
-	a.recordDiag("diagnostics", "export_requested", nil)
+	ctl.SyncDiagnosticsCollection()
+	ctl.RecordDiag("diagnostics", "export_requested", nil)
 
-	snap := a.captureDiagnosticSnapshot()
-	m := a.msg()
+	snap := ctl.host.CaptureDiagnosticAppSnapshot()
+	m := ctl.host.Messages(nil)
 	defaultName := defaultDiagnosticZipName(time.Now())
 	defaultDir, _ := os.UserHomeDir()
 	if defaultDir != "" {
@@ -305,9 +49,9 @@ func (a *app) exportDiagnosticsInteractive() {
 		defaultPath = filepath.Join(defaultDir, defaultName)
 	}
 
-	parentWin := a.winLifecycle.settingsWin
+	parentWin := ctl.host.SettingsWindow()
 	if parentWin == nil || parentWin.IsDestroyed() {
-		parentWin = a.win
+		parentWin = ctl.host.MainWindow()
 	}
 	opts := mygo.SaveDialogOptions{
 		Parent:            parentWin,
@@ -320,40 +64,40 @@ func (a *app) exportDiagnosticsInteractive() {
 		},
 	}
 
-	saveFn := a.diag.saveDialog
-	if saveFn == nil && a.winLifecycle.runtimeReady {
+	saveFn := ctl.Diag.SaveDialog
+	if saveFn == nil && ctl.host.RuntimeReady() {
 		saveFn = mygo.Dialog.Save
 	}
 	if saveFn == nil {
 		return
 	}
 
-	a.diag.exporting = true
-	a.clearSettingsError(errExportDiagnostics)
-	a.invalidateAllWindows()
+	ctl.Diag.exporting = true
+	ctl.host.ClearDiagnosticsExportError()
+	ctl.host.InvalidateAllWindows()
 
 	finishOnMain := func(dst string, err error) {
 		apply := func() {
-			a.diag.exporting = false
+			ctl.Diag.exporting = false
 			if err != nil {
-				a.setSettingsError(errExportDiagnostics, err)
-				a.recordDiag("diagnostics", "export_failed", map[string]any{"error": err.Error()})
+				ctl.host.SetDiagnosticsExportError(err)
+				ctl.RecordDiag("diagnostics", "export_failed", map[string]any{"error": err.Error()})
 			} else if dst != "" {
-				a.diag.lastExportPath = dst
-				a.clearSettingsError(errExportDiagnostics)
-				a.recordDiag("diagnostics", "export_completed", map[string]any{"file": filepath.Base(dst)})
+				ctl.Diag.LastExportPath = dst
+				ctl.host.ClearDiagnosticsExportError()
+				ctl.RecordDiag("diagnostics", "export_completed", map[string]any{"file": filepath.Base(dst)})
 			}
-			a.invalidateAllWindows()
+			ctl.host.InvalidateAllWindows()
 		}
-		if a.winLifecycle.runtimeReady {
-			mygo.RunOnMain(apply)
+		if ctl.host.RuntimeReady() {
+			ctl.host.RunOnMain(apply)
 		} else {
 			apply()
 		}
 	}
 
 	// Custom test hook runs synchronously when runtime loop is not active so unit tests remain deterministic.
-	if !a.winLifecycle.runtimeReady {
+	if !ctl.host.RuntimeReady() {
 		dst, err := saveFn(opts)
 		if err != nil || strings.TrimSpace(dst) == "" {
 			finishOnMain("", err)
@@ -362,7 +106,7 @@ func (a *app) exportDiagnosticsInteractive() {
 		if !strings.HasSuffix(strings.ToLower(dst), ".zip") {
 			dst += ".zip"
 		}
-		wErr := a.writeDiagnosticBundleZip(dst, snap)
+		wErr := ctl.writeDiagnosticBundleZip(dst, snap)
 		finishOnMain(dst, wErr)
 		return
 	}
@@ -376,7 +120,7 @@ func (a *app) exportDiagnosticsInteractive() {
 		if !strings.HasSuffix(strings.ToLower(dst), ".zip") {
 			dst += ".zip"
 		}
-		wErr := a.writeDiagnosticBundleZip(dst, snap)
+		wErr := ctl.writeDiagnosticBundleZip(dst, snap)
 		finishOnMain(dst, wErr)
 	}()
 }
@@ -386,21 +130,21 @@ func (a *app) exportDiagnosticsInteractive() {
 // the tree is cleared and reopened afterwards; the running server's log is
 // truncated in place because launchd still writes to that path for the current
 // server process.
-func (a *app) clearDiagnosticLogs() int {
-	stateDir := strings.TrimSpace(a.diagnosticsStateDir())
+func (ctl *Controller) clearDiagnosticLogs() int {
+	stateDir := strings.TrimSpace(ctl.DiagnosticsStateDir())
 	if stateDir == "" {
 		return 0
 	}
 	removed := 0
 
-	a.diag.mu.Lock()
-	if a.diag.logFile != nil {
-		_ = a.diag.logFile.Close()
-		a.diag.logFile = nil
+	ctl.Diag.mu.Lock()
+	if ctl.Diag.LogFile != nil {
+		_ = ctl.Diag.LogFile.Close()
+		ctl.Diag.LogFile = nil
 	}
-	a.diag.written = 0
-	a.diag.lastRenderSig = ""
-	a.diag.mu.Unlock()
+	ctl.Diag.written = 0
+	ctl.Diag.lastRenderSig = ""
+	ctl.Diag.mu.Unlock()
 
 	removed += removeDiagnosticFiles(filepath.Join(stateDir, "diagnostics"))
 	removed += resourcediag.Clear(stateDir)
@@ -434,12 +178,12 @@ func (a *app) clearDiagnosticLogs() int {
 		}
 	}
 
-	if a.prefs.Developer.Enabled {
-		a.syncDiagnosticsCollection()
-		a.recordDiag("diagnostics", "logs_cleared", map[string]any{"files_removed": removed})
+	if ctl.host.Prefs().Developer.Enabled {
+		ctl.SyncDiagnosticsCollection()
+		ctl.RecordDiag("diagnostics", "logs_cleared", map[string]any{"files_removed": removed})
 	}
-	a.diag.logsClearedUntil = time.Now().Add(1400 * time.Millisecond)
-	a.invalidateAllWindows()
+	ctl.Diag.logsClearedUntil = time.Now().Add(1400 * time.Millisecond)
+	ctl.host.InvalidateAllWindows()
 	return removed
 }
 
@@ -493,54 +237,54 @@ func formatDiagnosticSize(bytes int64) string {
 	return fmt.Sprintf("%.1f %cB", float64(bytes)/float64(div), "KMGTPE"[exp])
 }
 
-func (a *app) revealDiagnosticsFolder() {
-	stateDir := a.diagnosticsStateDir()
+func (ctl *Controller) revealDiagnosticsFolder() {
+	stateDir := ctl.DiagnosticsStateDir()
 	if stateDir == "" {
 		return
 	}
 	dir := filepath.Join(stateDir, "diagnostics")
-	if a.diag.revealInPlace != nil {
-		a.diag.revealInPlace(dir)
+	if ctl.Diag.RevealInPlace != nil {
+		ctl.Diag.RevealInPlace(dir)
 		return
 	}
-	if a.winLifecycle.runtimeReady {
+	if ctl.host.RuntimeReady() {
 		go mygo.Shell.ShowItemInFolder(dir)
 	}
 }
 
-func (a *app) revealLastDiagnosticBundle() {
-	path := strings.TrimSpace(a.diag.lastExportPath)
+func (ctl *Controller) revealLastDiagnosticBundle() {
+	path := strings.TrimSpace(ctl.Diag.LastExportPath)
 	if path == "" {
 		return
 	}
-	if a.diag.revealInPlace != nil {
-		a.diag.revealInPlace(path)
+	if ctl.Diag.RevealInPlace != nil {
+		ctl.Diag.RevealInPlace(path)
 		return
 	}
-	if a.winLifecycle.runtimeReady {
+	if ctl.host.RuntimeReady() {
 		go mygo.Shell.ShowItemInFolder(path)
 	}
 }
 
-func (a *app) writeDiagnosticBundleZip(dstPath string, snap diagnosticAppSnapshot) error {
+func (ctl *Controller) writeDiagnosticBundleZip(dstPath string, snap DiagnosticAppSnapshot) error {
 	if strings.TrimSpace(dstPath) == "" {
 		return errors.New("empty destination path")
 	}
 	home, _ := os.UserHomeDir()
 
-	a.diag.mu.Lock()
-	osVer := a.diag.osVersion
-	csInfo := a.diag.codeSign
-	probed := a.diag.hostProbed
-	a.diag.mu.Unlock()
+	ctl.Diag.mu.Lock()
+	osVer := ctl.Diag.OSVersion
+	csInfo := ctl.Diag.codeSign
+	probed := ctl.Diag.HostProbed
+	ctl.Diag.mu.Unlock()
 	if !probed || osVer == "" {
 		osVer = probeMacOSVersion()
 		csInfo = probeBundleCodeSign()
-		a.diag.mu.Lock()
-		a.diag.osVersion = osVer
-		a.diag.codeSign = csInfo
-		a.diag.hostProbed = true
-		a.diag.mu.Unlock()
+		ctl.Diag.mu.Lock()
+		ctl.Diag.OSVersion = osVer
+		ctl.Diag.codeSign = csInfo
+		ctl.Diag.HostProbed = true
+		ctl.Diag.mu.Unlock()
 	}
 
 	exePath, _ := os.Executable()
@@ -553,7 +297,7 @@ func (a *app) writeDiagnosticBundleZip(dstPath string, snap diagnosticAppSnapsho
 		"boot_fallback_reason":   snap.Fallback,
 		"upgraded_from_slot":     snap.UpgradedFrom,
 		"developer_mode_enabled": snap.Prefs.Developer.Enabled,
-		"executable":             redactUserPaths(exePath, home),
+		"executable":             RedactUserPaths(exePath, home),
 		"runtime": map[string]any{
 			"go_version": runtime.Version(),
 			"goos":       runtime.GOOS,
@@ -576,7 +320,7 @@ func (a *app) writeDiagnosticBundleZip(dstPath string, snap diagnosticAppSnapsho
 		if err != nil {
 			return err
 		}
-		redacted := []byte(redactDiagnosticPaths(string(raw), home, snap.ProjectRoots) + "\n")
+		redacted := []byte(RedactDiagnosticPaths(string(raw), home, snap.ProjectRoots) + "\n")
 		return writeZipBytes(zw, name, redacted, now)
 	}
 
@@ -658,19 +402,19 @@ func writeZipBytes(zw *zip.Writer, name string, content []byte, modTime time.Tim
 	return err
 }
 
-func addRedactedFileIfPresent(zw *zip.Writer, srcPath, zipName string, maxTailBytes int64, home string, projects []diagProjectRedaction, now time.Time) {
+func addRedactedFileIfPresent(zw *zip.Writer, srcPath, zipName string, maxTailBytes int64, home string, projects []ProjectRedaction, now time.Time) {
 	data, err := readRegularTailNoFollow(srcPath, maxTailBytes)
 	if err != nil || len(data) == 0 {
 		return
 	}
-	redacted := []byte(redactDiagnosticPaths(string(data), home, projects))
+	redacted := []byte(RedactDiagnosticPaths(string(data), home, projects))
 	_ = writeZipBytes(zw, zipName, redacted, now)
 }
 
 // addDiagnosticLogsToZip includes active and uncompressed rotated client/build
 // logs. Compressed archives stay on disk; the active log carries the recent
 // troubleshooting trail.
-func addDiagnosticLogsToZip(zw *zip.Writer, stateDir, home string, projects []diagProjectRedaction, now time.Time) {
+func addDiagnosticLogsToZip(zw *zip.Writer, stateDir, home string, projects []ProjectRedaction, now time.Time) {
 	root := filepath.Join(stateDir, "diagnostics")
 	_ = filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
 		if walkErr != nil || entry.IsDir() {
@@ -687,12 +431,15 @@ func addDiagnosticLogsToZip(zw *zip.Writer, stateDir, home string, projects []di
 		if err != nil {
 			return nil
 		}
-		addRedactedFileIfPresent(zw, path, "logs/"+filepath.ToSlash(rel), maxDiagClientLogBytes, home, projects, now)
+		addRedactedFileIfPresent(zw, path, "logs/"+filepath.ToSlash(rel), MaxDiagClientLogBytes, home, projects, now)
 		return nil
 	})
 }
 
 func readRegularTailNoFollow(path string, maxBytes int64) ([]byte, error) {
+	if maxBytes <= 0 {
+		return nil, nil
+	}
 	lst, err := os.Lstat(path)
 	if err != nil || !lst.Mode().IsRegular() {
 		return nil, os.ErrNotExist
@@ -715,7 +462,7 @@ func readRegularTailNoFollow(path string, maxBytes int64) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(f, maxBytes))
 }
 
-func addRecentCrashReports(zw *zip.Writer, crashDir, home string, projects []diagProjectRedaction, now time.Time) {
+func addRecentCrashReports(zw *zip.Writer, crashDir, home string, projects []ProjectRedaction, now time.Time) {
 	entries, err := os.ReadDir(crashDir)
 	if err != nil {
 		return
@@ -760,7 +507,7 @@ func addRecentCrashReports(zw *zip.Writer, crashDir, home string, projects []dia
 	}
 }
 
-func redactDiagnosticPaths(s, home string, projects []diagProjectRedaction) string {
+func RedactDiagnosticPaths(s, home string, projects []ProjectRedaction) string {
 	if s == "" {
 		return s
 	}
@@ -776,10 +523,10 @@ func redactDiagnosticPaths(s, home string, projects []diagProjectRedaction) stri
 			out = strings.ReplaceAll(out, escaped, placeholder)
 		}
 	}
-	return redactUserPaths(out, home)
+	return RedactUserPaths(out, home)
 }
 
-func redactUserPaths(s, home string) string {
+func RedactUserPaths(s, home string) string {
 	return redact.UserPathsForHome(s, home)
 }
 

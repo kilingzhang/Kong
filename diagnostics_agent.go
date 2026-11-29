@@ -2,9 +2,16 @@ package main
 
 import (
 	"fmt"
-	"kong/internal/agentproto"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"time"
+
+	"kong/internal/agentproto"
+	"kong/internal/client/prefs"
+	"kong/internal/daemonctl"
+	shellui "kong/internal/ui/shell"
 )
 
 // Codex view diagnostics.
@@ -19,7 +26,7 @@ import (
 // Helpers below return immediately when logging is off so rendering and event
 // handling keep their zero-overhead steady state.
 func (a *app) agentDiagEnabled() bool {
-	return a != nil && a.diag.enabled.Load()
+	return a != nil && a.shell().DiagEnabled()
 }
 
 // diagCodexItemKinds counts render items by kind.
@@ -147,9 +154,9 @@ func (a *app) recordAgentHydrateDiag(res agentproto.HydrateResult, sv *agentSess
 	fields["backend_item_kinds"] = backendKinds
 	shrink := beforeItems > 0 && len(sv.items) < beforeItems
 	fields["shrink"] = shrink
-	a.recordDiag("session", "view_hydrated", fields)
+	a.shell().RecordDiag("session", "view_hydrated", fields)
 	if shrink {
-		a.recordDiag("session", "view_shrank", fields)
+		a.shell().RecordDiag("session", "view_shrank", fields)
 	}
 }
 
@@ -182,9 +189,9 @@ func (a *app) recordAgentTurnCompletedDiag(sv *agentSessionView, ev agentproto.S
 	if errText := strings.TrimSpace(ev.Error); errText != "" {
 		fields["turn_error_length"] = len(errText)
 	}
-	a.recordDiag("session", "turn_completed", fields)
+	a.shell().RecordDiag("session", "turn_completed", fields)
 	if ev.Status == "completed" && count > 0 && !hasAnswer {
-		a.recordDiag("session", "turn_answer_missing", fields)
+		a.shell().RecordDiag("session", "turn_answer_missing", fields)
 	}
 }
 
@@ -206,7 +213,7 @@ func (a *app) recordAgentAnswerItemDiag(sv *agentSessionView, ev agentproto.Sess
 		"text_len":   len(strings.TrimSpace(ri.Text)),
 		"view_items": len(sv.items),
 	}
-	a.recordDiag("session", "answer_item", fields)
+	a.shell().RecordDiag("session", "answer_item", fields)
 }
 
 func diagAgentGroupKindName(kind agentTimelineGroupKind) string {
@@ -281,7 +288,7 @@ func (a *app) recordAgentTraceRenderDiag(args agentTraceDiagArgs) {
 		fields["answer_len"] = answerLen
 		fields["answer_status"] = answerStatus
 	}
-	a.recordDiag("render", "turn_trace", fields)
+	a.shell().RecordDiag("render", "turn_trace", fields)
 }
 
 // recordCodexTurnSkippedDiag records a turn segment the renderer dropped
@@ -303,7 +310,7 @@ func (a *app) recordAgentTurnSkippedDiag(sessionID string, sv *agentSessionView,
 		"view_items":  len(sv.items),
 		"status":      sv.status,
 	}
-	a.recordDiag("render", "turn_skipped", fields)
+	a.shell().RecordDiag("render", "turn_skipped", fields)
 }
 
 // diagCodexRunningToolKind reports tool items that can stay in running state
@@ -369,7 +376,7 @@ func (a *app) recordAgentRunningToolsDiag(sv *agentSessionView, ev agentproto.Se
 		sv.diagStaleTools[id] = now
 		entry["first_report"] = true
 	}
-	a.recordDiag("session", "tools_running_on_model_step", map[string]any{
+	a.shell().RecordDiag("session", "tools_running_on_model_step", map[string]any{
 		"session_id":    ev.SessionID,
 		"thread_id":     ev.ThreadID,
 		"turn_id":       ev.TurnID,
@@ -402,7 +409,7 @@ func (a *app) recordAgentThoughtCompletedDiag(sv *agentSessionView, ev agentprot
 	if !a.agentDiagEnabled() || ri == nil {
 		return
 	}
-	a.recordDiag("session", "thought_completed", map[string]any{
+	a.shell().RecordDiag("session", "thought_completed", map[string]any{
 		"session_id":  ev.SessionID,
 		"thread_id":   ev.ThreadID,
 		"turn_id":     ev.TurnID,
@@ -421,7 +428,7 @@ func (a *app) recordAgentItemRestartedDiag(sv *agentSessionView, ev agentproto.S
 	if !a.agentDiagEnabled() || ri == nil {
 		return
 	}
-	a.recordDiag("session", "item_restarted_after_complete", map[string]any{
+	a.shell().RecordDiag("session", "item_restarted_after_complete", map[string]any{
 		"session_id": ev.SessionID,
 		"thread_id":  ev.ThreadID,
 		"turn_id":    ev.TurnID,
@@ -451,7 +458,7 @@ func (a *app) recordAgentOvertakenThoughtsDiag(sessionID, threadID string, settl
 			"duration_ms": s.DurationMs,
 		})
 	}
-	a.recordDiag("session", "overtaken_thought_settled", map[string]any{
+	a.shell().RecordDiag("session", "overtaken_thought_settled", map[string]any{
 		"session_id": sessionID,
 		"thread_id":  threadID,
 		"count":      len(settled),
@@ -467,7 +474,7 @@ func (a *app) recordAgentSteerDiag(sv *agentSessionView, ev agentproto.SessionEv
 	if !a.agentDiagEnabled() || sv == nil {
 		return
 	}
-	a.recordDiag("session", "steer_applied", map[string]any{
+	a.shell().RecordDiag("session", "steer_applied", map[string]any{
 		"session_id":    ev.SessionID,
 		"thread_id":     ev.ThreadID,
 		"turn_id":       ev.TurnID,
@@ -490,7 +497,7 @@ func (a *app) recordAgentToolSettledDiag(sv *agentSessionView, ev agentproto.Ses
 		return
 	}
 	delete(sv.diagStaleTools, ri.ID)
-	a.recordDiag("session", "tool_completed_after_model_step", map[string]any{
+	a.shell().RecordDiag("session", "tool_completed_after_model_step", map[string]any{
 		"session_id":      ev.SessionID,
 		"thread_id":       ev.ThreadID,
 		"turn_id":         ev.TurnID,
@@ -531,7 +538,7 @@ func (a *app) recordAgentTurnEndLeftoversDiag(sv *agentSessionView, ev agentprot
 			delete(sv.diagStaleTools, id)
 		}
 	}
-	a.recordDiag("session", "tools_unsettled_at_turn_end", map[string]any{
+	a.shell().RecordDiag("session", "tools_unsettled_at_turn_end", map[string]any{
 		"session_id":  ev.SessionID,
 		"thread_id":   ev.ThreadID,
 		"turn_id":     ev.TurnID,
@@ -539,4 +546,269 @@ func (a *app) recordAgentTurnEndLeftoversDiag(sv *agentSessionView, ev agentprot
 		"leftovers":   entries,
 		"view_items":  len(sv.items),
 	})
+}
+
+// agentSessionCopyID returns the canonical Session ID copied from session context menus.
+// When an upstream native thread ID is assigned, it matches `codex resume <id>`;
+// before the first turn starts, it falls back to Kong's local session ID.
+func agentSessionCopyID(sess agentproto.Session) string {
+	if tid := strings.TrimSpace(sess.ActiveNativeThreadID()); tid != "" {
+		return tid
+	}
+	return strings.TrimSpace(sess.ID)
+}
+
+func (a *app) captureDiagWindowsSummary() ([]shellui.DiagnosticWindowSummary, map[string]*agentPaneView) {
+	paneBySession := make(map[string]*agentPaneView)
+	var winSummaries []shellui.DiagnosticWindowSummary
+	wl := a.layout
+	if wl == nil {
+		return winSummaries, paneBySession
+	}
+	for _, w := range wl.Windows {
+		ws := shellui.DiagnosticWindowSummary{
+			ID:             w.ID,
+			Active:         w.ID == wl.ActiveWindowID,
+			FocusedBlockID: w.FocusedBlockID,
+			ZoomedBlockID:  w.ZoomedBlockID,
+		}
+		for _, l := range w.Layers {
+			ls := shellui.DiagnosticLayerSummary{
+				ID:        l.ID,
+				Kind:      l.Kind,
+				Minimized: l.Minimized,
+				Bounds:    l.Bounds,
+			}
+			var leafIDs []string
+			collectLeafBlockIDs(l.Layout, &leafIDs)
+			for _, bid := range leafIDs {
+				blk := wl.Blocks[bid]
+				if blk == nil {
+					continue
+				}
+				var threadID string
+				if blk.SessionID != "" {
+					if sess, ok := a.agentFindSession(blk.SessionID); ok {
+						threadID = sess.ActiveNativeThreadID()
+					}
+				}
+				ps := shellui.DiagnosticPaneSummary{
+					BlockID:        blk.ID,
+					Kind:           blk.Kind,
+					SessionID:      blk.SessionID,
+					ThreadID:       threadID,
+					AgentSessionID: blk.AgentSessionID,
+					ProjectID:      blk.ProjectID,
+					HasFilePreview: blk.FilePath != "",
+					TerminalID:     blk.TerminalID,
+					Width:          blk.lastBounds.W,
+					Height:         blk.lastBounds.H,
+				}
+				if pv := a.agent.panes[blk.ID]; pv != nil {
+					ps.ScrollY = pv.scroll.Y
+					ps.ScrollMaxY = pv.scroll.MaxY
+					ps.Scrolling = pv.scroll.Scrolling()
+					ps.PinnedBottom = pv.creating.pinnedBottom
+					if blk.SessionID != "" {
+						paneBySession[blk.SessionID] = pv
+					}
+				}
+				ls.Panes = append(ls.Panes, ps)
+			}
+			ws.Layers = append(ws.Layers, ls)
+		}
+		winSummaries = append(winSummaries, ws)
+	}
+	return winSummaries, paneBySession
+}
+
+func (a *app) appendDiagSessionSummary(list *[]shellui.DiagnosticSessionSummary, s agentproto.Session, archived bool, home string, projRoots []shellui.ProjectRedaction) {
+	sum := shellui.DiagnosticSessionSummary{
+		SessionID:       s.ID,
+		ThreadID:        s.ActiveNativeThreadID(),
+		CopyID:          agentSessionCopyID(s),
+		ProjectID:       s.ProjectID,
+		Engine:          s.EffectiveEngine(),
+		Role:            s.Lineage.Role,
+		Model:           s.UserSelection.Model,
+		ReasoningEffort: s.UserSelection.Effort,
+		SandboxMode:     s.RuntimeMode,
+		Status:          s.Status,
+		CreatedAt:       s.CreatedAt,
+		UpdatedAt:       s.UpdatedAt,
+		Pinned:          s.PinnedAt != nil,
+		Settled:         s.SettledAt != nil,
+		Archived:        archived || s.ArchivedAt != nil,
+		LastError:       shellui.RedactDiagnosticPaths(s.LastError, home, projRoots),
+	}
+	if sv := a.agent.sessions[s.ID]; sv != nil {
+		sum.Hydrated = sv.hydration.hydrated
+		sum.Truncated = sv.truncated
+		sum.Interrupted = sv.interrupted
+		sum.ItemCount = len(sv.items)
+		sum.PendingRequests = len(sv.pendingRequests)
+		sum.WarningCount = len(sv.warnings)
+		if sum.LastError == "" && sv.turnError != "" {
+			sum.LastError = shellui.RedactDiagnosticPaths(sv.turnError, home, projRoots)
+		}
+		if sv.hydration.retryNotice != "" {
+			sum.RetryNotice = shellui.RedactDiagnosticPaths(sv.hydration.retryNotice, home, projRoots)
+		}
+		if len(sv.items) > 0 {
+			sum.ItemKindCounts = diagAgentItemKinds(sv.items)
+			if last := sv.items[len(sv.items)-1]; last != nil {
+				sum.LastItemKind = last.Kind
+				sum.LastItemStatus = last.Status
+			}
+			sum.ActiveTurnID = sv.activeTurnID
+			sum.LatestTurnID = sv.latestTurnID
+			turnIDs := diagAgentTurnIDs(sv.items)
+			sum.TurnCount = len(turnIDs)
+			for _, it := range sv.items {
+				if it == nil || it.Kind != "assistant" || it.Phase == "commentary" {
+					continue
+				}
+				sum.AnswerCount++
+				if strings.TrimSpace(it.Text) == "" {
+					sum.EmptyAnswer++
+				}
+			}
+			tailStart := max(0, len(sv.items)-12)
+			tail := make([]string, 0, len(sv.items)-tailStart)
+			for _, it := range sv.items[tailStart:] {
+				if it != nil {
+					tail = append(tail, fmt.Sprintf("%s/%s", it.Kind, it.Status))
+				}
+			}
+			sum.ItemTail = strings.Join(tail, " ")
+			if len(turnIDs) > 8 {
+				turnIDs = turnIDs[len(turnIDs)-8:]
+			}
+			for _, id := range turnIDs {
+				count, kinds, hasAnswer, answerLen, emptyAnswers, lastKind, _ := diagAgentTurnStats(sv.items, id)
+				ts := shellui.DiagnosticTurnSummary{
+					TurnID:         id,
+					Items:          count,
+					ItemKindCounts: kinds,
+					HasAnswer:      hasAnswer,
+					EmptyAnswers:   emptyAnswers,
+					LastItemKind:   lastKind,
+					DurationMs:     sv.disclosures.turnDurationMs[id],
+				}
+				if hasAnswer {
+					ts.AnswerLen = answerLen
+				}
+				sum.Turns = append(sum.Turns, ts)
+			}
+		}
+	}
+	*list = append(*list, sum)
+}
+
+func (a *app) captureDiagnosticSnapshot() shellui.DiagnosticAppSnapshot {
+	home, _ := os.UserHomeDir()
+	cfg, _ := daemonctl.ResolveConfig(daemonctl.Config{StateDir: a.server.cfg.StateDir})
+	stateDir := cfg.StateDir
+	if stateDir == "" {
+		stateDir = a.shell().DiagnosticsStateDir()
+	}
+	slot := a.subsystems.launchOpts.Slot
+	if slot == "" {
+		slot = "factory"
+	}
+	matName := "glass"
+	if a.material == 1 {
+		matName = "classic"
+	}
+
+	var projRoots []shellui.ProjectRedaction
+	for _, p := range a.agent.index.Projects {
+		if rp := strings.TrimSpace(p.RootPath); rp != "" {
+			projRoots = append(projRoots, shellui.ProjectRedaction{ID: p.ID, RootPath: filepath.Clean(rp)})
+		}
+	}
+	slices.SortFunc(projRoots, func(a, b shellui.ProjectRedaction) int {
+		return len(b.RootPath) - len(a.RootPath)
+	})
+
+	prefsCopy := a.prefs
+	prefsCopy.Terminal.CustomShell = shellui.RedactDiagnosticPaths(prefsCopy.Terminal.CustomShell, home, projRoots)
+	prefsCopy.Integrations.CodexBinaryPath = shellui.RedactDiagnosticPaths(prefsCopy.Integrations.CodexBinaryPath, home, projRoots)
+	prefsCopy.Server.ClientLabel = shellui.RedactDiagnosticPaths(prefsCopy.Server.ClientLabel, home, projRoots)
+	if prefsCopy.Composer.LastProjectID != "" {
+		prefsCopy.Composer.LastProjectID = shellui.RedactUserPaths(prefsCopy.Composer.LastProjectID, home)
+	}
+	if len(prefsCopy.Composer.Projects) > 0 {
+		cleanMap := make(map[string]prefs.ComposerProjectSelection, len(prefsCopy.Composer.Projects))
+		for k, v := range prefsCopy.Composer.Projects {
+			cleanMap[shellui.RedactUserPaths(k, home)] = v
+		}
+		prefsCopy.Composer.Projects = cleanMap
+	}
+	if len(prefsCopy.Themes.Custom) > 0 {
+		prefsCopy.Themes.Custom = slices.Clone(prefsCopy.Themes.Custom)
+	}
+
+	winSummaries, _ := a.captureDiagWindowsSummary()
+	var sessSummaries []shellui.DiagnosticSessionSummary
+	for _, s := range a.agent.index.Sessions {
+		a.appendDiagSessionSummary(&sessSummaries, s, false, home, projRoots)
+	}
+	for _, s := range a.agent.index.ArchivedSessions {
+		a.appendDiagSessionSummary(&sessSummaries, s, true, home, projRoots)
+	}
+
+	crashDir := a.shell().Diag.CrashDir
+	if crashDir == "" && home != "" {
+		crashDir = filepath.Join(home, "Library", "Logs", "DiagnosticReports")
+	}
+
+	return shellui.DiagnosticAppSnapshot{
+		CapturedAt:    time.Now().UTC(),
+		AppVersion:    a.shell().AppVersion(),
+		CoreBuildID:   CoreBuildID,
+		Slot:          slot,
+		Fallback:      a.subsystems.launchOpts.BootFallbackReason,
+		UpgradedFrom:  a.subsystems.launchOpts.UpgradedFromSlot,
+		StateDir:      stateDir,
+		ServerLogPath: cfg.LogPath(),
+		CrashDir:      crashDir,
+		ProjectRoots:  projRoots,
+		Prefs:         prefsCopy,
+		Appearance: map[string]any{
+			"material":         matName,
+			"scheme":           a.prefs.Interface.Scheme,
+			"applied_vibrancy": string(a.winLifecycle.appliedVibrancy),
+			"tint":             a.prefs.Interface.Tint,
+			"glass_panes":      a.prefs.Interface.GlassPanes,
+			"light_theme_id":   a.prefs.Themes.LightID,
+			"dark_theme_id":    a.prefs.Themes.DarkID,
+			"density":          a.density,
+			"motion":           a.motion,
+			"ui_scale":         a.prefs.Interface.UIScale,
+			"font_family":      a.prefs.Interface.FontFamily,
+			"mono_font_family": a.prefs.Interface.MonoFontFamily,
+			"font_size":        a.prefs.Interface.FontSize,
+			"line_height":      a.prefs.Interface.LineHeight,
+			"content_width":    a.prefs.Interface.ContentMaxWidth,
+			"sidebar_width":    a.sidebarWidth,
+			"collapsed":        a.collapsed,
+			"fullscreen":       a.winLifecycle.fullScreen,
+			"minimized":        a.winLifecycle.windowMinimized,
+		},
+		Server: map[string]any{
+			"connected":    a.server.connected,
+			"connecting":   a.server.connecting,
+			"running":      a.server.status.Running,
+			"version":      a.server.status.Version,
+			"api_revision": a.server.status.APIRevision,
+			"pid":          a.server.status.PID,
+			"adopted":      a.server.connLife.adopted,
+			"resumed":      a.server.connLife.resumed,
+			"endpoint":     shellui.RedactUserPaths(cfg.Endpoint, home),
+			"last_error":   shellui.RedactUserPaths(a.server.lastErr, home),
+		},
+		Workspace: winSummaries,
+		Sessions:  sessSummaries,
+	}
 }

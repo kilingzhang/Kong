@@ -203,7 +203,7 @@ func (a *app) withUIUpdateBatch(fn func()) {
 			a.invalidateAllWindows()
 		}
 		if needTray {
-			a.syncTrayMenu()
+			a.shell().SyncTrayMenu()
 		}
 	}()
 	fn()
@@ -217,7 +217,7 @@ func (a *app) recoverAfterUIUpdateDrop(dropped uint64) {
 	if a == nil || (!a.server.connected && len(a.agent.attached) == 0) {
 		return
 	}
-	a.recordDiag("session", "ui_dispatch_drop_recover", map[string]any{
+	a.shell().RecordDiag("session", "ui_dispatch_drop_recover", map[string]any{
 		"dropped":  dropped,
 		"attached": len(a.agent.attached),
 	})

@@ -609,7 +609,7 @@ func (a *app) applyAgentTurnCompletedEvent(sv *agentSessionView, ev agentproto.S
 	lastErr := ev.Error
 	if ev.Error != "" {
 		sv.setTurnError(ev.Error, ev.ResetAt, ev.VerificationURL)
-		a.recordDiag("session", "turn_error", map[string]any{
+		a.shell().RecordDiag("session", "turn_error", map[string]any{
 			"session_id": ev.SessionID,
 			"turn_id":    ev.TurnID,
 			"status":     ev.Status,
@@ -717,7 +717,7 @@ func (a *app) applyAgentErrorEvent(sv *agentSessionView, ev agentproto.SessionEv
 			sv.hydration.retryAttempt = attempt
 			sv.hydration.retryMax = maxAttempts
 			sv.hydration.retryDelayMs = ev.RetryDelayMs
-			a.recordDiag("session", "reconnecting", map[string]any{
+			a.shell().RecordDiag("session", "reconnecting", map[string]any{
 				"session_id": ev.SessionID,
 				"turn_id":    ev.TurnID,
 				"attempt":    attempt,
@@ -732,7 +732,7 @@ func (a *app) applyAgentErrorEvent(sv *agentSessionView, ev agentproto.SessionEv
 				sv.compacting = false
 			}
 			sv.setTurnError(ev.Error, ev.ResetAt, ev.VerificationURL)
-			a.recordDiag("session", "error", map[string]any{
+			a.shell().RecordDiag("session", "error", map[string]any{
 				"session_id": ev.SessionID,
 				"turn_id":    ev.TurnID,
 				"error":      ev.Error,

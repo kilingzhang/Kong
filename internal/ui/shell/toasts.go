@@ -30,7 +30,10 @@ func (ctl *Controller) QueueErrorToast(err error) {
 	if err == nil {
 		return
 	}
-	if msg := ctl.host.FormatAndRecordErrorToast(err); msg != "" {
+	if msg := ctl.host.FormatAppError(err); msg != "" {
+		if ctl.DiagEnabled() {
+			ctl.RecordDiag("ui", "error_toast", DiagnosticErrorFields(err))
+		}
 		ctl.QueueToast("error", ctl.host.Messages(nil).NotifStatusError(), msg)
 	}
 }

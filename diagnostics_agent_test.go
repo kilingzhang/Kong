@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
@@ -9,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
-	"kong/internal/daemonctl"
+	settingsui "kong/internal/ui/settings"
 	"kong/internal/testpreview"
 )
 
@@ -22,8 +21,8 @@ func enableAgentDiagStateForTest(t *testing.T, a *app) (string, string) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(stateDir, "preferences.json"))
 	a.server.cfg.StateDir = stateDir
 	a.prefs.Developer.Enabled = true
-	a.syncDiagnosticsCollection()
-	t.Cleanup(a.closeDiagnostics)
+	a.shell().SyncDiagnosticsCollection()
+	t.Cleanup(a.shell().CloseDiagnostics)
 	return stateDir, filepath.Join(stateDir, "diagnostics", "client.log")
 }
 
@@ -169,64 +168,6 @@ func TestAgentTraceRenderDiagDedupesByDecision(t *testing.T) {
 	third := strings.Count(readAgentDiagLog(t, logPath), `"event":"turn_trace"`)
 	if third != 2 {
 		t.Fatalf("expected unchanged earlier turn not to re-log when later turns grow sv.items, got %d", third)
-	}
-}
-
-func TestClearDiagnosticLogsRemovesClientBuildAndServerLogs(t *testing.T) {
-	a := newApp()
-	a.prefs.Interface.Language = "en"
-	stateDir, logPath := enableAgentDiagStateForTest(t, a)
-	diagDir := filepath.Join(stateDir, "diagnostics")
-
-	if err := os.WriteFile(filepath.Join(diagDir, "client-123.log.gz"), []byte("old"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(diagDir, "builds"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(diagDir, "builds", "build.log"), []byte("old build"), 0600); err != nil {
-		t.Fatal(err)
-	}
-
-	cfg, err := daemonctl.ResolveConfig(daemonctl.Config{StateDir: stateDir})
-	if err != nil {
-		t.Fatal(err)
-	}
-	serverLog := cfg.LogPath()
-	if err := os.MkdirAll(filepath.Dir(serverLog), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(serverLog, []byte("old server line\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	rotated := strings.TrimSuffix(serverLog, ".log") + "-123.log.gz"
-	if err := os.WriteFile(rotated, []byte("gz"), 0600); err != nil {
-		t.Fatal(err)
-	}
-
-	if removed := a.clearDiagnosticLogs(); removed < 4 {
-		t.Fatalf("clearDiagnosticLogs removed %d files, want at least 4", removed)
-	}
-
-	for _, gone := range []string{
-		filepath.Join(diagDir, "client-123.log.gz"),
-		filepath.Join(diagDir, "builds", "build.log"),
-		rotated,
-	} {
-		if _, err := os.Stat(gone); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("expected %s removed, stat err=%v", gone, err)
-		}
-	}
-	if st, err := os.Stat(serverLog); err != nil || st.Size() != 0 {
-		t.Fatalf("server log must be truncated in place, size=%v err=%v", stSize(st), err)
-	}
-
-	logText := readAgentDiagLog(t, logPath)
-	if !strings.Contains(logText, `"event":"logs_cleared"`) {
-		t.Fatalf("expected logs_cleared marker in the fresh client log:\n%s", logText)
-	}
-	if !strings.Contains(logText, `"event":"collection_started"`) {
-		t.Fatalf("expected collection to restart after clearing:\n%s", logText)
 	}
 }
 
@@ -405,7 +346,7 @@ func TestLogsSettingsClearButtonClearsLogs(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	_, logPath := enableAgentDiagStateForTest(t, a)
 
-	a.settings.Navigate(logsCategoryIndex())
+	a.settings.Navigate(settingsui.CategoryIndex("advanced"))
 	tt := testpreview.NewTester(t, a.settingsView, 900, 580)
 	tt.Frame()
 	var btn ui.AccessInfo

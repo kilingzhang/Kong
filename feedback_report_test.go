@@ -147,7 +147,7 @@ func TestDesktopAlwaysVisibleSidebarAndTrayFeedbackEntry(t *testing.T) {
 	a.shell().Feedback.Capture.PendingCrash = nil // No anomaly/crash present
 
 	// Tray menu always exposes Send Feedback on macOS.
-	if item := a.trayMenu().ItemByID("tray-send-feedback"); item == nil || item.Label != "反馈问题…" {
+	if item := a.shell().TrayMenu().ItemByID("tray-send-feedback"); item == nil || item.Label != "反馈问题…" {
 		t.Fatalf("expected persistent tray-send-feedback item, got %+v", item)
 	}
 

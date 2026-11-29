@@ -263,7 +263,7 @@ func (a *app) applyConnectedGateway(gw gateway.Client, boot kongrpc.BootstrapOut
 		a.syncLiveActivityTokensToAllServers()
 	}
 	a.invalidateAllWindows()
-	a.syncTrayMenu()
+	a.shell().SyncTrayMenu()
 }
 
 // applyFastResumedGateway reconciles client state after an in-place

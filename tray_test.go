@@ -14,7 +14,7 @@ import (
 func TestTrayMenuEntries(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	m := a.trayMenu()
+	m := a.shell().TrayMenu()
 	for _, id := range []string{"tray-open", "tray-settings", "tray-quit"} {
 		item := m.ItemByID(id)
 		if item == nil || item.Click == nil {
@@ -52,14 +52,14 @@ func TestTrayMenuEntries(t *testing.T) {
 	}
 	a.server.connected = true
 	a.server.status = kongproto.ServerStatus{Running: true, APIRevision: 2}
-	m = a.trayMenu()
+	m = a.shell().TrayMenu()
 	stop := m.ItemByID("tray-server-stop")
 	if stop == nil || stop.Label != "Stop Server…" || strings.Contains(stop.Label, "……") {
 		t.Fatalf("unexpected en stop label: %#v", stop)
 	}
 
 	a.prefs.Interface.Language = "zh-Hans"
-	m = a.trayMenu()
+	m = a.shell().TrayMenu()
 	restart = m.ItemByID("tray-server-restart")
 	if restart == nil || restart.Label != "重启服务器…" || strings.Contains(restart.Label, "？") {
 		t.Fatalf("unexpected zh-Hans restart label: %#v", restart)
@@ -69,7 +69,7 @@ func TestTrayMenuEntries(t *testing.T) {
 		t.Fatalf("unexpected zh-Hans stop label: %#v", stop)
 	}
 	a.server.status = kongproto.ServerStatus{APIRevision: 2}
-	if got := a.versionClipboardText("Not started"); !strings.Contains(got, "Kong Server Not started") {
+	if got := a.shell().VersionClipboardText("Not started"); !strings.Contains(got, "Kong Server Not started") {
 		t.Fatalf("missing Not started fallback in clipboard text: %q", got)
 	}
 }
@@ -171,11 +171,11 @@ func TestParseLaunchOptionsAndVersionClipboardText(t *testing.T) {
 	prev := CoreBuildID
 	t.Cleanup(func() { CoreBuildID = prev })
 	CoreBuildID = "factory"
-	if got := a.versionClipboardText("Not started"); strings.Contains(got, "Core Build") {
+	if got := a.shell().VersionClipboardText("Not started"); strings.Contains(got, "Core Build") {
 		t.Fatalf("factory build unexpectedly included Core Build suffix: %q", got)
 	}
 	CoreBuildID = "creation-abc123"
-	if got := a.versionClipboardText("Not started"); !strings.Contains(got, "Core Build creation-abc123") {
+	if got := a.shell().VersionClipboardText("Not started"); !strings.Contains(got, "Core Build creation-abc123") {
 		t.Fatalf("custom core build missing Core Build suffix: %q", got)
 	}
 }

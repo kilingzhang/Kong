@@ -267,7 +267,7 @@ func (a *app) stopMobileKeepAliveRuntime() {
 func (a *app) handleMobileKeepAliveStatus(st mobilekeepalive.Status) {
 	switch st.LastEvent {
 	case "user_screenshot", "screen_recording_started", "screen_recording_stopped":
-		a.recordDiag("mobile", "capture_event", map[string]any{"event": st.LastEvent})
+		a.shell().RecordDiag("mobile", "capture_event", map[string]any{"event": st.LastEvent})
 		a.runHubUIUpdate(func() {
 			a.shell().OnMobileCaptureEvent(st.LastEvent, time.Now())
 		})
@@ -281,7 +281,7 @@ func (a *app) handleMobileKeepAliveStatus(st mobilekeepalive.Status) {
 	a.subsystems.mobileKeepAlive.mu.Unlock()
 
 	if prev.LastEvent != st.LastEvent || prev.AudioKeepAliveActive != st.AudioKeepAliveActive || prev.LastError != st.LastError {
-		a.recordDiag("mobile", "keepalive_event", map[string]any{
+		a.shell().RecordDiag("mobile", "keepalive_event", map[string]any{
 			"event":        st.LastEvent,
 			"in_bg":        st.InBackground,
 			"audio_active": st.AudioKeepAliveActive,
@@ -314,7 +314,7 @@ func (a *app) onMobilePowerSuspend() {
 	a.subsystems.mobileKeepAlive.inBackground = true
 	a.subsystems.mobileKeepAlive.mu.Unlock()
 	a.syncMobileKeepAlive()
-	a.recordDiag("mobile", "background_entered", map[string]any{
+	a.shell().RecordDiag("mobile", "background_entered", map[string]any{
 		"keepalive_enabled":  a.prefs.Network.BackgroundKeepAlive,
 		"active_connections": a.activeRemoteHostConnectionCount(),
 	})
@@ -339,7 +339,7 @@ func (a *app) onMobileNetworkChanged(st mygo.NetworkStatus) {
 	if a == nil || a.allowQuit {
 		return
 	}
-	a.recordDiag("mobile", "network_changed", map[string]any{
+	a.shell().RecordDiag("mobile", "network_changed", map[string]any{
 		"online":  st.Online,
 		"metered": st.Metered,
 	})
@@ -491,7 +491,7 @@ func (a *app) verifyAndRecoverRemoteHosts(reason string) {
 		if err == nil {
 			return
 		}
-		a.recordDiag("server", "zombie_detected", map[string]any{
+		a.shell().RecordDiag("server", "zombie_detected", map[string]any{
 			"server_id": localServerID,
 			"reason":    reason,
 			"error":     truncateDiagError(err.Error(), 180),

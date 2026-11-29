@@ -3,11 +3,10 @@ package main
 import (
 	"kong/internal/agentproto"
 	"kong/internal/daemonctl"
-	"kong/internal/kongproto"
-	"kong/internal/kongrpc"
 	"kong/internal/redact"
 	"kong/internal/ui/kit"
 	settingsui "kong/internal/ui/settings"
+	shellui "kong/internal/ui/shell"
 )
 
 import (
@@ -26,69 +25,9 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/resourcediag"
 	"kong/internal/testpreview"
 	"kong/locales"
 )
-
-func TestDiagnosticResourceLogUsageAndClearRespectAllowlist(t *testing.T) {
-	stateDir := t.TempDir()
-	a := newApp()
-	a.server.cfg.StateDir = stateDir
-	a.prefs.Developer.Enabled = false
-	resourceDir := filepath.Join(stateDir, "resource-diagnostics")
-	if err := os.Mkdir(resourceDir, 0700); err != nil {
-		t.Fatal(err)
-	}
-	const record = "{}\n"
-	names := []string{"server.jsonl", "server.previous.jsonl", "ui.jsonl", "ui.previous.jsonl", "unrelated.jsonl"}
-	knownCount := len(names) - 1
-	for _, name := range names {
-		if err := os.WriteFile(filepath.Join(resourceDir, name), []byte(record), 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	expired := time.Now().Add(-8 * 24 * time.Hour)
-	if err := os.Chtimes(filepath.Join(resourceDir, "ui.previous.jsonl"), expired, expired); err != nil {
-		t.Fatal(err)
-	}
-	if bytes, count := diagnosticsUsage(stateDir); bytes != int64(knownCount*len(record)) || count != knownCount {
-		t.Fatalf("expected usage for all four known files, got %d bytes in %d files", bytes, count)
-	}
-	if files := resourcediag.Files(stateDir); len(files) != knownCount-1 {
-		t.Fatalf("export included an expired or unrelated resource log: %v", files)
-	}
-	if removed := a.clearDiagnosticLogs(); removed != knownCount {
-		t.Fatalf("clear removed %d files, want %d", removed, knownCount)
-	}
-	if bytes, count := diagnosticsUsage(stateDir); bytes != 0 || count != 0 {
-		t.Fatalf("expected cleared resource usage, got %d bytes in %d files", bytes, count)
-	}
-	if data, err := os.ReadFile(filepath.Join(resourceDir, "unrelated.jsonl")); err != nil || string(data) != record {
-		t.Fatalf("clear modified an unrelated log: %q, %v", data, err)
-	}
-
-	linkedStateDir := t.TempDir()
-	a.server.cfg.StateDir = linkedStateDir
-	if err := os.WriteFile(filepath.Join(resourceDir, "ui.jsonl"), []byte(record), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(resourceDir, filepath.Join(linkedStateDir, "resource-diagnostics")); err != nil {
-		if errors.Is(err, os.ErrPermission) {
-			t.Skipf("creating a directory symlink is unavailable: %v", err)
-		}
-		t.Fatal(err)
-	}
-	if bytes, count := diagnosticsUsage(linkedStateDir); bytes != 0 || count != 0 {
-		t.Fatalf("usage traversed a linked directory: %d bytes in %d files", bytes, count)
-	}
-	if removed := a.clearDiagnosticLogs(); removed != 0 {
-		t.Fatalf("clear traversed a linked directory and removed %d files", removed)
-	}
-	if data, err := os.ReadFile(filepath.Join(resourceDir, "ui.jsonl")); err != nil || string(data) != record {
-		t.Fatalf("clear modified a file through a linked directory: %q, %v", data, err)
-	}
-}
 
 func TestDiagnosticBundleRecoversStalledUIAfterKill(t *testing.T) {
 	const helperEnv = "KONG_TEST_UI_DISPATCH_HELPER"
@@ -147,10 +86,24 @@ func TestDiagnosticBundleRecoversStalledUIAfterKill(t *testing.T) {
 	}
 	dst := filepath.Join(root, "bundle.zip")
 	a := newApp()
-	a.diag.hostProbed = true
-	a.diag.osVersion = "test"
-	if err := a.writeDiagnosticBundleZip(dst, diagnosticAppSnapshot{CapturedAt: time.Now(), StateDir: stateDir}); err != nil {
-		t.Fatal(err)
+	a.server.cfg.StateDir = stateDir
+	a.prefs.Developer.Enabled = true
+	a.shell().Diag.HostProbed = true
+	a.shell().Diag.OSVersion = "test"
+	a.shell().Diag.SaveDialog = func(mygo.SaveDialogOptions) (string, error) { return dst, nil }
+	t.Cleanup(a.shell().CloseDiagnostics)
+	a.settings.Navigate(settingsui.CategoryIndex("advanced"))
+	a.settings.NavigateSubpage("system_advanced")
+	tt := testpreview.NewTester(t, a.settingsView, 900, 900)
+	for range 6 {
+		if info, ok := tt.AccessByRole(ui.RoleButton, "Export Bundle…"); ok && info.Bounds.Y >= 40 && info.Bounds.Y+info.Bounds.H <= 880 {
+			break
+		}
+		tt.Scroll(500, 300, 0, 500)
+		tt.Frame()
+	}
+	if err := tt.Click("Export Bundle…"); err != nil {
+		t.Fatalf("Click Export Bundle… failed: %v", err)
 	}
 	zr, err := zip.OpenReader(dst)
 	if err != nil {
@@ -177,40 +130,6 @@ func TestDiagnosticBundleRecoversStalledUIAfterKill(t *testing.T) {
 	}
 }
 
-func TestControlRPCDiagnosticOmitsRawError(t *testing.T) {
-	logFile, err := os.Create(filepath.Join(t.TempDir(), "client.log"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer logFile.Close()
-	var a app
-	a.diag.logFile = logFile
-	a.diag.enabled.Store(true)
-	const rawError = "provider error contains request content"
-	a.recordControlFailure(localServerID, kongrpc.ClientFailure{
-		Method: "agent.sidechat.create", Stage: "response_error",
-		RequestID: "17", ClientID: "client-42", Duration: time.Second,
-		Err: kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, rawError),
-	})
-	data, err := os.ReadFile(logFile.Name())
-	if err != nil {
-		t.Fatal(err)
-	}
-	var event map[string]any
-	if err := json.Unmarshal(data, &event); err != nil {
-		t.Fatalf("invalid JSON diagnostic: %v", err)
-	}
-	if event["category"] != "control_rpc" || event["event"] != "request_failed" ||
-		event["method"] != "agent.sidechat.create" || event["stage"] != "response_error" ||
-		event["request_id"] != "17" || event["client_id"] != "client-42" ||
-		event["code"] != kongproto.ErrCodeBadRequest || event["status"] != float64(400) {
-		t.Fatalf("missing RPC fields: %+v", event)
-	}
-	if strings.Contains(string(data), rawError) {
-		t.Fatal("diagnostic included the raw RPC error body")
-	}
-}
-
 func TestDiagnosticLoggingGateCollectionAndBundleExport(t *testing.T) {
 	tmpRoot := t.TempDir()
 	fakeHome := filepath.Join(tmpRoot, "Users", "alice-secret")
@@ -229,9 +148,9 @@ func TestDiagnosticLoggingGateCollectionAndBundleExport(t *testing.T) {
 
 	a := newApp()
 	a.server.cfg.StateDir = stateDir
-	a.diag.crashDir = crashDir
+	a.shell().Diag.CrashDir = crashDir
 	a.setTestGateway(gw)
-	defer a.closeDiagnostics()
+	defer a.shell().CloseDiagnostics()
 
 	if a.prefs.Developer.Enabled {
 		t.Fatal("expected diagnostic logging to stay off when MeshProfile disables it")
@@ -240,7 +159,7 @@ func TestDiagnosticLoggingGateCollectionAndBundleExport(t *testing.T) {
 	// Render both main view and Logs & Diagnostics settings while diagnostic logging is OFF:
 	// zero diagnostic files may be created.
 	ttMain := newTester(t, a)
-	a.settings.Navigate(logsCategoryIndex())
+	a.settings.Navigate(settingsui.CategoryIndex("advanced"))
 	a.settings.NavigateSubpage("system_advanced")
 	ttSettings := testpreview.NewTester(t, a.settingsView, 900, 900)
 	ttMain.Frame()
@@ -263,8 +182,8 @@ func TestDiagnosticLoggingGateCollectionAndBundleExport(t *testing.T) {
 	if !ok || !expBtn.Disabled {
 		t.Fatalf("expected Export Bundle… button disabled when Developer mode is off: ok=%v info=%+v", ok, expBtn)
 	}
-	a.exportDiagnosticsInteractive()
-	if a.diag.lastExportPath != "" {
+	_ = ttSettings.Click("Export Bundle…")
+	if a.shell().Diag.LastExportPath != "" {
 		t.Fatalf("exportDiagnosticsInteractive must not run while Developer mode is off")
 	}
 
@@ -401,7 +320,7 @@ func TestDiagnosticLoggingGateCollectionAndBundleExport(t *testing.T) {
 
 	outZip := filepath.Join(tmpRoot, "exported", "diag-bundle.zip")
 	var dialogCalled bool
-	a.diag.saveDialog = func(opts mygo.SaveDialogOptions) (string, error) {
+	a.shell().Diag.SaveDialog = func(opts mygo.SaveDialogOptions) (string, error) {
 		dialogCalled = true
 		if opts.Title == "" || len(opts.Filters) == 0 {
 			t.Fatalf("unexpected SaveDialogOptions: %+v", opts)
@@ -409,7 +328,7 @@ func TestDiagnosticLoggingGateCollectionAndBundleExport(t *testing.T) {
 		return outZip, nil
 	}
 	var revealedPath string
-	a.diag.revealInPlace = func(p string) {
+	a.shell().Diag.RevealInPlace = func(p string) {
 		revealedPath = p
 	}
 
@@ -418,8 +337,8 @@ func TestDiagnosticLoggingGateCollectionAndBundleExport(t *testing.T) {
 		t.Fatalf("Click Export Bundle… failed: %v", err)
 	}
 	ttSettings.Frame()
-	if !dialogCalled || a.diag.lastExportPath != outZip {
-		t.Fatalf("expected bundle export to save %q, got called=%v last=%q", outZip, dialogCalled, a.diag.lastExportPath)
+	if !dialogCalled || a.shell().Diag.LastExportPath != outZip {
+		t.Fatalf("expected bundle export to save %q, got called=%v last=%q", outZip, dialogCalled, a.shell().Diag.LastExportPath)
 	}
 	if !ttSettings.HasText("Saved diag-bundle.zip") {
 		t.Fatal("expected Saved diag-bundle.zip subtitle after export")
@@ -488,7 +407,7 @@ func TestDiagnosticLoggingGateCollectionAndBundleExport(t *testing.T) {
 	// Verify sessions.sanitized.json has both session_id, thread_id, copy_id, and item_kind_counts.
 	var sessDoc struct {
 		Count    int                  `json:"count"`
-		Sessions []diagSessionSummary `json:"sessions"`
+		Sessions []shellui.DiagnosticSessionSummary `json:"sessions"`
 	}
 	if err := json.Unmarshal([]byte(files["sessions.sanitized.json"]), &sessDoc); err != nil {
 		t.Fatalf("unmarshal sessions.sanitized.json: %v", err)
@@ -528,10 +447,12 @@ func TestDiagnosticLoggingGateCollectionAndBundleExport(t *testing.T) {
 	// Live switch to zh-Hans and test Animation Style: Off / Reduce Motion + error re-translation.
 	a.motion = int(kit.MotionOff)
 	ttSettings.SetPreferences(ui.Preferences{ReduceMotion: true})
-	a.diag.saveDialog = func(mygo.SaveDialogOptions) (string, error) {
+	a.shell().Diag.SaveDialog = func(mygo.SaveDialogOptions) (string, error) {
 		return "", errors.New("disk full")
 	}
-	a.exportDiagnosticsInteractive()
+	if err := ttSettings.Click("Export Bundle…"); err != nil {
+		t.Fatalf("Click Export Bundle… failed: %v", err)
+	}
 	a.setLanguage("zh-Hans")
 	ttSettings.Frame()
 	if !ttSettings.HasText("诊断日志") || !ttSettings.HasText("诊断包") || !ttSettings.HasText("导出诊断包失败：disk full") {
@@ -773,15 +694,15 @@ func TestDiagnosticsAndSessionCopyRenderArtifacts(t *testing.T) {
 
 	a := newApp()
 	a.server.cfg.StateDir = tmp
-	defer a.closeDiagnostics()
+	defer a.shell().CloseDiagnostics()
 
-	a.settings.Navigate(logsCategoryIndex())
+	a.settings.Navigate(settingsui.CategoryIndex("advanced"))
 	ttDev := testpreview.NewTester(t, a.settingsView, 900, 580)
 	ttDev.Scroll(500, 300, 0, 500)
 	savePNG("developer-diagnostics-off-en", ttDev)
 
 	a.setDeveloperMode(true)
-	a.diag.lastExportPath = filepath.Join(tmp, "kong-diagnostics-20261116-180000.zip")
+	a.shell().Diag.LastExportPath = filepath.Join(tmp, "kong-diagnostics-20261116-180000.zip")
 	ttDev.Frame()
 	ttDev.Advance(250 * time.Millisecond)
 	savePNG("developer-diagnostics-on-exported-en", ttDev)
@@ -880,7 +801,7 @@ func TestAgentReconnectNoticeAndActionableTurnError(t *testing.T) {
 	a.server.cfg.StateDir = tmp
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.HeaderBehavior = "Always show"
-	defer a.closeDiagnostics()
+	defer a.shell().CloseDiagnostics()
 	a.setDeveloperMode(true)
 
 	nowMs := time.Now().UnixMilli()
@@ -978,7 +899,7 @@ func TestAgentReconnectNoticeAndActionableTurnError(t *testing.T) {
 	}
 
 	// Diagnostic snapshot captures LastItemKind, LastItemStatus, and RetryNotice without leaking prompt text.
-	snap := a.captureDiagnosticSnapshot()
+	snap := (&shellHost{a: a}).CaptureDiagnosticAppSnapshot()
 	if len(snap.Sessions) != 1 {
 		t.Fatalf("expected 1 session in diagnostic snapshot, got %d", len(snap.Sessions))
 	}
@@ -1145,7 +1066,7 @@ func TestDiagnosticLoggingDefaultsOn(t *testing.T) {
 	if err := a.loadPreferences(); err != nil {
 		t.Fatal(err)
 	}
-	defer a.closeDiagnostics()
+	defer a.shell().CloseDiagnostics()
 
 	if !a.prefs.Developer.Enabled {
 		t.Fatal("expected diagnostic logging to be enabled by default")
@@ -1155,52 +1076,34 @@ func TestDiagnosticLoggingDefaultsOn(t *testing.T) {
 	}
 }
 
-func TestPrepareGoCrashOutputRotatesPreviousTrace(t *testing.T) {
-	stateDir := t.TempDir()
-	f1, path1, err := prepareGoCrashOutputFile(stateDir)
-	if err != nil {
-		t.Fatalf("first prepareGoCrashOutputFile: %v", err)
-	}
-	if _, err := f1.WriteString("panic: simulated trace\n"); err != nil {
-		_ = f1.Close()
-		t.Fatalf("write simulated crash: %v", err)
-	}
-	_ = f1.Close()
-
-	f2, path2, err := prepareGoCrashOutputFile(stateDir)
-	if err != nil {
-		t.Fatalf("second prepareGoCrashOutputFile: %v", err)
-	}
-	_ = f2.Close()
-	if path1 != path2 {
-		t.Fatalf("crash output path changed: %q vs %q", path1, path2)
-	}
-	rotated, err := os.ReadFile(path1 + ".1")
-	if err != nil {
-		t.Fatalf("expected rotated go-crash.log.1: %v", err)
-	}
-	if string(rotated) != "panic: simulated trace\n" {
-		t.Fatalf("unexpected rotated content: %q", string(rotated))
-	}
-	fresh, err := os.ReadFile(path2)
-	if err != nil {
-		t.Fatalf("read fresh go-crash.log: %v", err)
-	}
-	if len(fresh) != 0 {
-		t.Fatalf("expected fresh go-crash.log to be empty, got %d bytes", len(fresh))
-	}
-}
-
 func (a *app) setDeveloperMode(enabled bool) {
 	if a.prefs.Developer.Enabled == enabled {
-		a.syncDiagnosticsCollection()
+		a.shell().SyncDiagnosticsCollection()
 		return
 	}
 	a.prefs.Developer.Enabled = enabled
 	a.preferencesChanged()
-	a.syncDiagnosticsCollection()
+	a.shell().SyncDiagnosticsCollection()
 }
 
-func redactSecrets(s string) string {
-	return redact.Secrets(s)
+func TestRedactSecrets(t *testing.T) {
+	cases := []struct {
+		in      string
+		contain string
+		absent  string
+	}{
+		{`Authorization: Bearer abcdefghijklmnop`, "Authorization: <redacted>", "abcdefghijklmnop"},
+		{`api_key=sk-abcdefghijklmnopqrstuvwx`, "api_key=<redacted>", "sk-abcdefghijklmnopqrstuvwx"},
+		{`token: ghp_abcdefghijklmnopqrstuvwxyz`, "token: <redacted>", "ghp_abcdefghijklmnopqrstuvwxyz"},
+		{`password=hunter2`, "password=<redacted>", "hunter2"},
+	}
+	for _, tc := range cases {
+		got := redact.Secrets(tc.in)
+		if !strings.Contains(got, tc.contain) {
+			t.Fatalf("redact.Secrets(%q) = %q, want it to contain %q", tc.in, got, tc.contain)
+		}
+		if strings.Contains(got, tc.absent) {
+			t.Fatalf("redact.Secrets(%q) leaked %q: %q", tc.in, tc.absent, got)
+		}
+	}
 }

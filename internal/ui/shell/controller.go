@@ -19,6 +19,8 @@ type Controller struct {
 	Toasts       ToastQueue
 	Feedback     FeedbackReportState
 	Updater      UpdaterState
+	TrayPanel    TrayPanelState
+	Diag         DiagnosticsRuntime
 }
 
 // New constructs a Controller bound to host.

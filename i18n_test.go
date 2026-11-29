@@ -159,7 +159,7 @@ func TestLanguageSwitchUpdatesAllSurfacesAndPreservesCanonicalPrefs(t *testing.T
 		t.Fatal("Main view did not immediately update to Chinese")
 	}
 
-	if item := a.trayMenu().ItemByID("tray-open"); item == nil || item.Label != "打开 Kong" {
+	if item := a.shell().TrayMenu().ItemByID("tray-open"); item == nil || item.Label != "打开 Kong" {
 		t.Fatalf("tray menu did not localize to Chinese: %+v", item)
 	}
 	if item := a.applicationMenu().ItemByID("settings"); item == nil || item.Label != "设置…" {
@@ -188,7 +188,7 @@ func TestLanguageSwitchUpdatesAllSurfacesAndPreservesCanonicalPrefs(t *testing.T
 	if slices.Contains(ttMain.Texts(), "Agent Session") || !ttMain.HasText("Open a Project") {
 		t.Fatal("explicit English selection did not override system zh-Hans locale")
 	}
-	if item := a.trayMenu().ItemByID("tray-open"); item == nil || item.Label != "Open Kong" {
+	if item := a.shell().TrayMenu().ItemByID("tray-open"); item == nil || item.Label != "Open Kong" {
 		t.Fatalf("tray menu did not localize to English: %+v", item)
 	}
 

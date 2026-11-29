@@ -1,10 +1,8 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"log"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -12,7 +10,6 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/client/prefs"
 	"kong/internal/kongproto"
-	"kong/internal/redact"
 	mediaui "kong/internal/ui/chat/media"
 	"kong/internal/ui/kit"
 	settingsui "kong/internal/ui/settings"
@@ -28,8 +25,6 @@ var (
 	DefaultFeedbackURL   = "https://kong-feedback-worker.kylecianchi.workers.dev"
 	DefaultFeedbackToken = ""
 )
-
-const maxFeedbackClientLogBytes = 16 << 10
 
 func (a *app) isMainSurfaceHidden(c *ui.Context) bool {
 	return a.backgrounded || a.winLifecycle.windowMinimized || c.WindowHidden()
@@ -133,7 +128,7 @@ func (h *shellHost) SyncScreensaverMenus(open bool) {
 			native.item.SetChecked(open)
 		}
 	}
-	h.a.syncTrayMenu()
+	h.a.shell().SyncTrayMenu()
 }
 
 func (h *shellHost) LanguageSelectOptions(tx locales.Messages) []kit.SelectOption {
@@ -346,10 +341,9 @@ func (h *shellHost) InvalidateAllWindows()             { h.a.invalidateAllWindow
 func (h *shellHost) RunOnMain(fn func())               { h.a.agentRunOnMain(fn) }
 func (h *shellHost) RunHubUIUpdate(fn func())          { h.a.runHubUIUpdate(fn) }
 func (h *shellHost) PaperclipIcon() kit.IconRef        { return agentPaperclipIcon }
-func (h *shellHost) DefaultAppVersion() string         { return kongproto.Version }
-func (h *shellHost) CoreBuildID() string               { return CoreBuildID }
-func (h *shellHost) CurrentLocale() string             { return h.a.currentLocale() }
-func (h *shellHost) SyncTrayMenu()                     { h.a.syncTrayMenu() }
+func (h *shellHost) DefaultAppVersion() string { return kongproto.Version }
+func (h *shellHost) CoreBuildID() string       { return CoreBuildID }
+func (h *shellHost) CurrentLocale() string     { return h.a.currentLocale() }
 func (h *shellHost) ShortcutMenuAccelerator(id string) string {
 	return h.a.shortcutMenuAccelerator(id)
 }
@@ -376,70 +370,135 @@ func (h *shellHost) NotificationPositionLabel(tx locales.Messages, pos int) stri
 	return settingsui.NotificationPositionLabel(tx, pos)
 }
 
-func (h *shellHost) FormatAndRecordErrorToast(err error) string {
-	msg := h.a.formatAppError(err)
-	if msg != "" && h.a.diag.enabled.Load() {
-		h.a.recordDiag("ui", "error_toast", diagnosticErrorFields(err))
-	}
-	return msg
-}
-
-func (h *shellHost) OSVersion() string {
-	h.a.diag.mu.Lock()
-	osVer := h.a.diag.osVersion
-	h.a.diag.mu.Unlock()
-	if osVer == "" && kit.PlatformDesktop {
-		osVer = probeMacOSVersion()
-	}
-	return osVer
+func (h *shellHost) FormatAppError(err error) string {
+	return h.a.formatAppError(err)
 }
 
 func (h *shellHost) FeedbackEndpointDefaults() (string, string) {
 	return DefaultFeedbackURL, DefaultFeedbackToken
 }
 
-func (h *shellHost) DiagnosticsCrashContext() shellui.CrashEnvContext {
-	a := h.a
-	home, _ := os.UserHomeDir()
-	crashDir := a.diag.crashDir
-	if crashDir == "" && kit.PlatformDesktop && home != "" {
-		crashDir = filepath.Join(home, "Library", "Logs", "DiagnosticReports")
-	}
+func (h *shellHost) ActiveProjectRedactions() []shellui.ProjectRedaction {
 	var projects []shellui.ProjectRedaction
-	for _, p := range a.agent.index.Projects {
+	for _, p := range h.a.agent.index.Projects {
 		if strings.TrimSpace(p.RootPath) != "" {
 			projects = append(projects, shellui.ProjectRedaction{ID: p.ID, RootPath: p.RootPath})
 		}
 	}
-	return shellui.CrashEnvContext{
-		StateDir: a.diagnosticsStateDir(),
-		CrashDir: crashDir,
-		Home:     home,
-		Projects: projects,
+	return projects
+}
+
+func (a *app) canPairServer() bool {
+	if a == nil || !a.server.connected || !a.server.status.Running || a.server.connecting || a.server.ops.busy || a.server.ops.stopping {
+		return false
+	}
+	n := a.server.status.Network
+	return len(n.LANAddresses) > 0 || len(n.TailscaleAddresses) > 0 || len(n.P2PAddresses) > 0 || strings.TrimSpace(n.Address) != ""
+}
+
+func (a *app) showDevicesSettings() {
+	a.settings.Navigate(0)
+	a.server.scroll.ScrollTo(0, 0, ui.Animation{})
+	a.backgrounded = false
+	a.updateDockVisibility()
+	a.openSettings()
+	a.subsystems.devices.DiscoverRemoteHostsAsync()
+}
+
+func (h *shellHost) TrayServerSnapshot() shellui.TrayServerSnapshot {
+	a := h.a
+	transition := ""
+	switch {
+	case a.server.ops.stopping:
+		transition = "stopping"
+	case a.server.connecting:
+		transition = "connecting"
+	case a.server.ops.busy:
+		transition = "busy"
+	}
+	return shellui.TrayServerSnapshot{
+		Connected:      a.server.connected,
+		Running:        a.server.status.Running,
+		CanPairServer:  a.canPairServer(),
+		UpdatePending:  a.server.domainUpd.updatePending,
+		Transition:     transition,
+		IsLocalUnix:    a.canOpenInLocalHostShell(localServerID),
+		Version:        a.server.status.Version,
+		APIRevision:    a.server.status.APIRevision,
+		StartedAt:      a.server.status.StartedAt,
+		SocketPath:     a.server.status.SocketPath,
+		Endpoint:       a.server.status.Endpoint,
+		NetworkAddress: a.server.status.Network.Address,
+		StateDir:       a.server.cfg.StateDir,
+		LastError:      a.server.lastErr,
 	}
 }
 
-func (h *shellHost) BuildFeedbackDiagnosticsText() string {
-	a := h.a
-	home, _ := os.UserHomeDir()
-	var projects []diagProjectRedaction
-	for _, p := range a.agent.index.Projects {
-		if strings.TrimSpace(p.RootPath) != "" {
-			projects = append(projects, diagProjectRedaction{ID: p.ID, RootPath: p.RootPath})
-		}
+func (h *shellHost) LaunchEnv() shellui.LaunchEnvSnapshot {
+	return shellui.LaunchEnvSnapshot{
+		Slot:               h.a.subsystems.launchOpts.Slot,
+		BootFallbackReason: h.a.subsystems.launchOpts.BootFallbackReason,
 	}
-	var parts []string
-	if summary := strings.TrimSpace(a.debugSummaryClipboardText()); summary != "" {
-		parts = append(parts, summary)
+}
+
+func (h *shellHost) RenderEnv() shellui.RenderEnvSnapshot {
+	return shellui.RenderEnvSnapshot{
+		AppliedVibrancy: string(h.a.winLifecycle.appliedVibrancy),
+		FullScreen:      h.a.winLifecycle.fullScreen,
+		WindowMinimized: h.a.winLifecycle.windowMinimized,
 	}
-	if stateDir := a.diagnosticsStateDir(); stateDir != "" {
-		clientLog := filepath.Join(stateDir, "diagnostics", "client.log")
-		if raw, err := readRegularTailNoFollow(clientLog, maxFeedbackClientLogBytes); err == nil && len(bytes.TrimSpace(raw)) > 0 {
-			parts = append(parts, "--- recent client.log ---\n"+strings.TrimSpace(string(raw)))
-		}
+}
+
+func (h *shellHost) DeferTraySync() bool            { return h.a.subsystems.uiDispatch.deferTraySync() }
+func (h *shellHost) SyncTrayNativeMenu(m *mygo.Menu) {
+	if h.a.subsystems.tray != nil {
+		h.a.subsystems.tray.SetMenu(m)
 	}
-	joined := strings.Join(parts, "\n\n")
-	return strings.TrimSpace(redact.Secrets(redactDiagnosticPaths(joined, home, projects)))
+}
+func (h *shellHost) CurrentAppIconDockData() []byte { return h.a.currentAppIconDockData() }
+func (h *shellHost) ShowDevicesSettings()           { h.a.showDevicesSettings() }
+func (h *shellHost) CreateServerPairing()           { h.a.subsystems.devices.CreateServerPairing() }
+func (h *shellHost) ConnectServerAsync()            { h.a.connectServerAsync() }
+func (h *shellHost) ConfirmStopServer()             { h.a.confirmStopServer() }
+func (h *shellHost) ConfirmRestartServer()          { h.a.confirmRestartServer() }
+func (h *shellHost) ShowServerUpdatePrompt()        { h.a.showServerUpdatePrompt() }
+func (h *shellHost) OpenUsageFromTray() {
+	h.a.backgrounded = false
+	h.a.updateDockVisibility()
+	h.a.openMainWindow()
+	h.a.usage.OpenModal()
+}
+func (h *shellHost) OpenSettingsFromTray() {
+	h.a.backgrounded = false
+	h.a.updateDockVisibility()
+	h.a.openSettings()
+}
+func (h *shellHost) QuitFromTray()                 { h.a.quitFromTray() }
+func (h *shellHost) ClientDataDirFallback() string { return clientDataDir() }
+func (h *shellHost) SyncUIDispatchEvidence(enabled bool) {
+	if enabled {
+		h.a.syncUIDispatchEvidence()
+		return
+	}
+	h.a.subsystems.uiDispatch.setEvidenceStateDir("")
+}
+func (h *shellHost) ApplyTheme(c *ui.Context) (*ui.Theme, kit.Palette, kit.UIMetrics) {
+	return h.a.applyTheme(c)
+}
+func (h *shellHost) EffectiveSettingsTargetIsLocal() bool {
+	return h.a.effectiveSettingsTarget() == localServerID
+}
+func (h *shellHost) RenderDeveloperSandboxSection(c *ui.Context, p kit.Palette, card ui.Color) {
+	h.a.renderDeveloperSandboxSection(c, p, card)
+}
+func (h *shellHost) CaptureDiagnosticAppSnapshot() shellui.DiagnosticAppSnapshot {
+	return h.a.captureDiagnosticSnapshot()
+}
+func (h *shellHost) SetDiagnosticsExportError(err error) {
+	h.a.setSettingsError(errExportDiagnostics, err)
+}
+func (h *shellHost) ClearDiagnosticsExportError() {
+	h.a.clearSettingsError(errExportDiagnostics)
 }
 
 func (h *shellHost) ExportMobileCapture(ctx context.Context, kind string) (string, error) {

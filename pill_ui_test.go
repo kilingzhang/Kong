@@ -497,8 +497,8 @@ func TestPillStandaloneControlsWindowToastsAndNoticeBanners(t *testing.T) {
 	// 5. Tray panel copied capsule pill.
 	aTray := newApp()
 	aTray.prefs.Interface.Language = "en"
-	aTray.subsystems.trayPanel.copied.copiedVersionsUntil = time.Now().Add(2 * time.Second)
-	ttTray := ui.NewTester(aTray.trayPanelView, trayPanelWidth, trayPanelRootHeight)
+	aTray.shell().TrayPanel.Copied.CopiedVersionsUntil = time.Now().Add(2 * time.Second)
+	ttTray := ui.NewTester(aTray.shell().TrayPanelView, shellui.TrayPanelWidth, shellui.TrayPanelRootHeight)
 	ttTray.Frame()
 	if !ttTray.HasText(aTray.msg().ServerCopied()) {
 		t.Fatalf("expected tray panel copied capsule pill %q, texts=%v", aTray.msg().ServerCopied(), ttTray.Texts())

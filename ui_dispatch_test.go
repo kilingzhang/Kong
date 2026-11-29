@@ -240,8 +240,8 @@ func TestUIDispatchDiagnosticsFollowCollectionPreference(t *testing.T) {
 	a.winLifecycle.runtimeReady = true
 	stateDir := t.TempDir()
 	a.server.cfg.StateDir = stateDir
-	a.diag.hostProbed = true
-	t.Cleanup(a.closeDiagnostics)
+	a.shell().Diag.HostProbed = true
+	t.Cleanup(a.shell().CloseDiagnostics)
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	t.Cleanup(func() { close(release) })
@@ -264,7 +264,7 @@ func TestUIDispatchDiagnosticsFollowCollectionPreference(t *testing.T) {
 	}
 
 	a.prefs.Developer.Enabled = false
-	a.syncDiagnosticsCollection()
+	a.shell().SyncDiagnosticsCollection()
 	a.postHubUIUpdate(func() {})
 	select {
 	case <-entered:
@@ -274,7 +274,7 @@ func TestUIDispatchDiagnosticsFollowCollectionPreference(t *testing.T) {
 	checkAlarm(false)
 
 	a.prefs.Developer.Enabled = true
-	a.syncDiagnosticsCollection()
+	a.shell().SyncDiagnosticsCollection()
 	a.subsystems.uiDispatch.mu.Lock()
 	// Keep this test's alarm pending until the preference is turned off.
 	a.subsystems.uiDispatch.evidence.lastReport = time.Now()
@@ -283,12 +283,12 @@ func TestUIDispatchDiagnosticsFollowCollectionPreference(t *testing.T) {
 	checkAlarm(true)
 
 	a.prefs.Developer.Enabled = false
-	a.syncDiagnosticsCollection()
+	a.shell().SyncDiagnosticsCollection()
 	checkAlarm(false)
 
 	a.subsystems.launchOpts.Canary = true
 	a.prefs.Developer.Enabled = true
-	a.syncDiagnosticsCollection()
+	a.shell().SyncDiagnosticsCollection()
 	a.postHubUIUpdate(func() {})
 	checkAlarm(false)
 	if _, err := os.Stat(filepath.Join(stateDir, "resource-diagnostics")); !os.IsNotExist(err) {

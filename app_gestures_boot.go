@@ -337,6 +337,69 @@ func (a *app) writeCanaryReportAndQuit() {
 	mygo.App.Quit()
 }
 
+func (a *app) closeAllWindows() {
+	for _, w := range mygo.Windows() {
+		w.Close()
+	}
+}
+
+func (a *app) quitFromTray() {
+	a.allowQuit = true
+	mygo.App.Quit()
+}
+
+func (a *app) shouldAllowQuit(e *mygo.QuitEvent) bool {
+	if (e != nil && e.SessionEnding) || a.isTestAutoQuit() {
+		a.allowQuit = true
+		return true
+	}
+	// With no tray recovery/quit surface, retain normal Cmd+Q semantics.
+	return a.allowQuit || a.winLifecycle.runtimeReady && a.subsystems.tray == nil
+}
+
+func (a *app) configureLifecycle() {
+	mygo.App.OnWindowAllClosed(func() {
+		a.flushComposerDraftsNow()
+		if !a.allowQuit {
+			a.backgrounded = a.subsystems.tray != nil
+			a.updateDockVisibility()
+		}
+	})
+	mygo.App.OnActivate(func(hasVisibleWindows bool) {
+		if !hasVisibleWindows && !a.allowQuit && a.winLifecycle.runtimeReady {
+			a.openMainWindow()
+		}
+	})
+	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
+		a.flushComposerDraftsNow()
+		if a.shouldAllowQuit(e) {
+			return
+		}
+		e.PreventDefault()
+		a.backgrounded = true
+		a.closeAllWindows()
+		a.updateDockVisibility()
+	})
+	mygo.App.OnQuitCanceled(func() {
+		a.allowQuit = false
+	})
+	mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
+		a.flushComposerDraftsNow()
+		a.closeSpeechRuntime()
+		a.shell().StopUpdaterRuntime()
+		a.stopAppleCloudRuntime()
+		a.shutdownRemoteHub()
+		a.closeClientCache()
+		a.stopIsolatedServerIfIdle()
+		a.disconnectServerClient()
+		if a.subsystems.tray != nil {
+			a.shell().CloseTrayPanel()
+			a.subsystems.tray.Destroy()
+			a.subsystems.tray = nil
+		}
+	})
+}
+
 func runMain(args []string, baseOpts LaunchOptions) int {
 	opts := parseLaunchOptions(args, baseOpts)
 	if opts.Canary && opts.CanaryUserDataDir == "" {
@@ -350,7 +413,7 @@ func runMain(args []string, baseOpts LaunchOptions) int {
 	}
 	a := newApp()
 	defer a.flushComposerDraftsNow()
-	defer a.closeDiagnostics()
+	defer a.shell().CloseDiagnostics()
 	defer a.term.Shutdown()
 	defer a.stopMobileLiveActivityRuntime()
 	defer a.stopMobileKeepAliveRuntime()
@@ -362,7 +425,7 @@ func runMain(args []string, baseOpts LaunchOptions) int {
 		a.setSettingsError(errLoadPreferences, err)
 	}
 	if !opts.Canary {
-		a.installGoCrashOutput()
+		a.shell().InstallGoCrashOutput()
 	}
 	a.subsystems.devices.ApplyPersonalIrohRelaysToClient()
 	if opts.Canary {

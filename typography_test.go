@@ -359,7 +359,7 @@ func TestTypographyPropagatesAcrossWindowsMarkdownComposerAndFilePreview(t *test
 	// Verify Tray panel does not inherit main window zoom.
 	var trayZoom float32
 	trayTT := testpreview.NewTester(t, func(c *ui.Context) {
-		a.trayPanelView(c)
+		a.shell().TrayPanelView(c)
 		trayZoom = c.Zoom()
 	}, 360, 460)
 	trayTT.Frame()

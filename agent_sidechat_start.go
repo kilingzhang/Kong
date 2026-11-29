@@ -5,6 +5,7 @@ import (
 	"errors"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
+	shellui "kong/internal/ui/shell"
 	"math"
 	"slices"
 	"strings"
@@ -65,17 +66,17 @@ func (a *app) dispatchAgentSideChatStart(in agentSideChatStartInput) {
 	}
 	sid, _ := splitServerEntityID(parent.ID)
 	recordOpenFailure := func(stage, sessionID string, err error) {
-		if !a.diag.enabled.Load() {
+		if !a.shell().DiagEnabled() {
 			return
 		}
-		fields := diagnosticErrorFields(err)
+		fields := shellui.DiagnosticErrorFields(err)
 		fields["stage"] = stage
 		fields["server_id"] = sid
 		fields["parent_session_id"] = parent.ID
 		if sessionID != "" {
 			fields["session_id"] = sessionID
 		}
-		a.recordDiag("agent", "sidechat.open_failed", fields)
+		a.shell().RecordDiag("agent", "sidechat.open_failed", fields)
 	}
 	startFinished := func(sess agentproto.Session, err error) {
 		a.finishAgentPendingOp(key)

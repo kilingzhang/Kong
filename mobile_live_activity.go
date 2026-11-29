@@ -67,7 +67,7 @@ func (a *app) ensureMobileLiveActivityBackend() liveactivity.Service {
 		}
 		if err != nil {
 			if !errors.Is(err, errors.ErrUnsupported) {
-				a.recordDiag("mobile", "live_activity_init_error", map[string]any{"error": err.Error()})
+				a.shell().RecordDiag("mobile", "live_activity_init_error", map[string]any{"error": err.Error()})
 			}
 			return
 		}
@@ -202,7 +202,7 @@ func (a *app) handleMobileLiveActivityPushTokenEvent(ev liveactivity.PushTokenEv
 	cb := a.subsystems.mobileLiveActivity.onPushToken
 	a.subsystems.mobileLiveActivity.mu.Unlock()
 
-	a.recordDiag("mobile", "live_activity_push_token", map[string]any{
+	a.shell().RecordDiag("mobile", "live_activity_push_token", map[string]any{
 		"kind":        ev.Kind,
 		"activity_id": ev.ActivityID,
 		"environment": ev.Environment,
@@ -512,7 +512,7 @@ func (a *app) syncLiveActivityTokensToServer(serverID string) {
 			}
 			a.subsystems.mobileLiveActivity.mu.Unlock()
 			if !isUnsupported {
-				a.recordDiag("mobile", "live_activity_register_error", map[string]any{
+				a.shell().RecordDiag("mobile", "live_activity_register_error", map[string]any{
 					"server_id": sid,
 					"error":     truncateDiagError(err.Error(), 160),
 				})

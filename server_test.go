@@ -22,14 +22,14 @@ import (
 
 func TestTrayMenuReflectsServerConnectionState(t *testing.T) {
 	a := newApp()
-	m := a.trayMenu()
+	m := a.shell().TrayMenu()
 	if item := m.ItemByID("tray-server-start"); item == nil || item.Click == nil {
 		t.Fatal("missing tray-server-start item when disconnected")
 	}
 
 	a.server.connected = true
 	a.server.status = kongproto.ServerStatus{Running: true, PID: 4242, InstanceID: "abcdef123456"}
-	m = a.trayMenu()
+	m = a.shell().TrayMenu()
 	if item := m.ItemByID("tray-server-stop"); item == nil || item.Click == nil {
 		t.Fatal("missing tray-server-stop item when connected")
 	}

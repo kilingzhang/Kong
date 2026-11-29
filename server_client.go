@@ -162,7 +162,7 @@ func (a *app) connectServerAsync() {
 		a.triggerMobileAutoConnectIfNeeded()
 		return
 	}
-	a.recordDiag("server", "connect_requested", map[string]any{
+	a.shell().RecordDiag("server", "connect_requested", map[string]any{
 		"was_connected":  a.server.connected,
 		"lost":           a.server.connLife.lost,
 		"stop_requested": a.server.connLife.stopRequested,
@@ -196,7 +196,7 @@ func (a *app) connectServerAsync() {
 	label, remoteControl := a.prefs.Server.ClientLabel, a.prefs.Server.RemoteControl
 	a.applyDesktopServerPolicy(&cfg)
 	a.invalidateAllWindows()
-	a.syncTrayMenu()
+	a.shell().SyncTrayMenu()
 
 	a.gw.mu.RLock()
 	knownRev := a.gw.localAgentIndex.Revision
@@ -227,7 +227,7 @@ func (a *app) connectServerAsync() {
 			ClientKind: "app",
 			Actions:    []string{"open_settings", "open_main_window", "toggle_sidebar"},
 			OnFailure: func(f kongrpc.ClientFailure) {
-				a.recordControlFailure(localServerID, f)
+				a.shell().RecordControlFailure(localServerID, f)
 			},
 			OnPerform: func(ctx context.Context, action string, args json.RawMessage) (any, error) {
 				return a.handleClientPerformRequest(ctx, action, args)
@@ -250,9 +250,9 @@ func (a *app) connectServerAsync() {
 					if dErr != nil && !a.server.connLife.stopRequested {
 						a.server.lastErr = dErr.Error()
 					}
-					a.recordDiag("server", "disconnected", map[string]any{"server_id": localServerID})
+					a.shell().RecordDiag("server", "disconnected", map[string]any{"server_id": localServerID})
 					a.invalidateAllWindows()
-					a.syncTrayMenu()
+					a.shell().SyncTrayMenu()
 					if !a.server.connLife.stopRequested && !a.allowQuit {
 						a.superviseLocalServer()
 						go a.reconnectLoop(gen)
@@ -273,7 +273,7 @@ func (a *app) connectServerAsync() {
 				a.server.connected = false
 				a.server.lastErr = err.Error()
 				a.finishLocalConnectWait(nil)
-				a.recordDiag("server", "connect_failed", map[string]any{"server_id": localServerID})
+				a.shell().RecordDiag("server", "connect_failed", map[string]any{"server_id": localServerID})
 				time.AfterFunc(3*time.Second, func() {
 					mygo.RunOnMain(func() {
 						if a.server.gen == gen && !a.server.connLife.stopRequested && !a.allowQuit {
@@ -283,7 +283,7 @@ func (a *app) connectServerAsync() {
 				})
 				a.superviseLocalServer()
 				a.invalidateAllWindows()
-				a.syncTrayMenu()
+				a.shell().SyncTrayMenu()
 				return
 			}
 			_, adopted, resumed, _ := client.Info()
@@ -300,7 +300,7 @@ func (a *app) connectServerAsync() {
 			a.acceptServerStatus(boot.ServerStatus)
 			a.server.lastErr = ""
 			a.finishLocalConnectWait(client)
-			a.recordDiag("server", "connected", map[string]any{
+			a.shell().RecordDiag("server", "connected", map[string]any{
 				"server_id":    localServerID,
 				"client_id":    boot.ClientID,
 				"instance_id":  boot.ServerStatus.InstanceID,
@@ -323,14 +323,14 @@ func (a *app) connectServerAsync() {
 			if resolved, resolveErr := daemonctl.ResolveConfig(daemonctl.Config{StateDir: a.server.cfg.StateDir}); resolveErr == nil {
 				go func(stateDir string) {
 					if metaErr := prefs.DefaultConfigMetaRegistry.WriteSnapshot(stateDir); metaErr != nil {
-						a.recordDiag("config", "metadata_snapshot_failed", map[string]any{"error": metaErr.Error()})
+						a.shell().RecordDiag("config", "metadata_snapshot_failed", map[string]any{"error": metaErr.Error()})
 					}
 				}(resolved.StateDir)
 			}
 			a.pollServerStatus(gen)
 			a.flushServerEdits()
 			a.invalidateAllWindows()
-			a.syncTrayMenu()
+			a.shell().SyncTrayMenu()
 		})
 	}()
 }
@@ -445,7 +445,7 @@ func (a *app) handleGatewaySequencedEvent(gen uint64, ev kongrpc.SequencedEvent)
 			a.invalidateAllWindows()
 		}
 		if ev.Type != "agent_session_event" && ev.Type != "agent_session_events_batch" && ev.Type != "terminal_event" {
-			a.syncTrayMenu()
+			a.shell().SyncTrayMenu()
 		}
 	})
 }
@@ -507,7 +507,7 @@ func (a *app) handleGatewayStoppingEvent(gen uint64, data json.RawMessage) {
 		a.scheduleExternalServerRestartProbes(gen)
 	}
 	a.invalidateAllWindows()
-	a.syncTrayMenu()
+	a.shell().SyncTrayMenu()
 }
 
 func (a *app) handleGatewayPresenceEvent(data json.RawMessage) {

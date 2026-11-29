@@ -29,15 +29,19 @@ type fakeHost struct {
 	language      string
 	dismissed     bool
 	hasStore      bool
-	envStatus     ReadyEnvSnapshot
-	proj          ReadyProjectSnapshot
-	mobileReady   MobileReadySnapshot
-	summary       ScreensaverSummary
-	crashCtx      CrashEnvContext
-	uiFont        string
-	monoFont      string
-	shortcuts     map[string]string
-	bindings      map[string]struct {
+	envStatus         ReadyEnvSnapshot
+	proj              ReadyProjectSnapshot
+	mobileReady       MobileReadySnapshot
+	summary           ScreensaverSummary
+	serverSnap        TrayServerSnapshot
+	launchEnv         LaunchEnvSnapshot
+	renderEnv         RenderEnvSnapshot
+	projectRedactions []ProjectRedaction
+	localTarget       bool
+	uiFont            string
+	monoFont          string
+	shortcuts         map[string]string
+	bindings          map[string]struct {
 		mods ui.Modifiers
 		key  ui.Key
 	}
@@ -47,11 +51,12 @@ type fakeHost struct {
 
 func newFakeHost() *fakeHost {
 	return &fakeHost{
-		prefs:    prefs.Default(),
-		desktop:  true,
-		material: 1,
-		motion:   int(kit.MotionOff),
-		language: "en",
+		prefs:       prefs.Default(),
+		desktop:     true,
+		localTarget: true,
+		material:    1,
+		motion:      int(kit.MotionOff),
+		language:    "en",
 	}
 }
 
@@ -120,6 +125,7 @@ func (f *fakeHost) OpenProjectPicker(string)                      {}
 func (f *fakeHost) AddProjectFromDir(string)                      {}
 func (f *fakeHost) OpenProjectPickerWithDone(func())              {}
 func (f *fakeHost) ShortcutDisplayFor(id string) string           { return f.shortcuts[id] }
+func (f *fakeHost) ShortcutMenuAccelerator(id string) string      { return f.shortcuts[id] }
 func (f *fakeHost) ShortcutBindingFor(id string) (ui.Modifiers, ui.Key, bool) {
 	b, ok := f.bindings[id]
 	return b.mods, b.key, ok
@@ -142,7 +148,7 @@ func (f *fakeHost) SessionNotifyTarget(string) (string, bool) { return "", false
 func (f *fakeHost) NotificationPositionLabel(tx locales.Messages, pos int) string {
 	return ""
 }
-func (f *fakeHost) FormatAndRecordErrorToast(err error) string {
+func (f *fakeHost) FormatAppError(err error) string {
 	if err == nil {
 		return ""
 	}
@@ -150,11 +156,9 @@ func (f *fakeHost) FormatAndRecordErrorToast(err error) string {
 }
 func (f *fakeHost) DefaultAppVersion() string                        { return "0.0.0-test" }
 func (f *fakeHost) CoreBuildID() string                              { return "test-core" }
-func (f *fakeHost) OSVersion() string                                { return "macOS-test" }
 func (f *fakeHost) CurrentLocale() string                            { return f.language }
 func (f *fakeHost) FeedbackEndpointDefaults() (string, string)       { return "", "" }
-func (f *fakeHost) DiagnosticsCrashContext() CrashEnvContext         { return f.crashCtx }
-func (f *fakeHost) BuildFeedbackDiagnosticsText() string             { return "" }
+func (f *fakeHost) ActiveProjectRedactions() []ProjectRedaction      { return f.projectRedactions }
 func (f *fakeHost) ExportMobileCapture(context.Context, string) (string, error) {
 	return "", nil
 }
@@ -172,14 +176,46 @@ func (f *fakeHost) BindFeedbackAttachmentPicker(*ui.Context, kit.Palette, ui.Ele
 func (f *fakeHost) OnPowerResumeCLICheck()                                            {}
 func (f *fakeHost) IsGeneralUpdateSettingsVisible() bool                              { return false }
 func (f *fakeHost) NavigateToUpdateSettings()                                         {}
-func (f *fakeHost) SyncTrayMenu()                                                     {}
-func (f *fakeHost) ShortcutMenuAccelerator(id string) string                          { return f.shortcuts[id] }
 func (f *fakeHost) HasActiveLocalAgentTurn() bool                                     { return f.activeTurn }
 func (f *fakeHost) FlushComposerDraftsNow()                                           {}
 func (f *fakeHost) ConfigureMarkdownRichTokens(MarkdownRichTokensRequest)             {}
 func (f *fakeHost) UpdaterMarkdownTones(_ *ui.Theme, p kit.Palette) MarkdownToneColors {
 	return MarkdownToneColors{Secondary: p.Muted, CardBg: p.Hover, CardBorder: p.Border}
 }
+func (f *fakeHost) TrayServerSnapshot() TrayServerSnapshot { return f.serverSnap }
+func (f *fakeHost) LaunchEnv() LaunchEnvSnapshot           { return f.launchEnv }
+func (f *fakeHost) RenderEnv() RenderEnvSnapshot           { return f.renderEnv }
+func (f *fakeHost) DeferTraySync() bool                    { return false }
+func (f *fakeHost) SyncTrayNativeMenu(*mygo.Menu)          {}
+func (f *fakeHost) CurrentAppIconDockData() []byte         { return nil }
+func (f *fakeHost) ShowDevicesSettings()                   {}
+func (f *fakeHost) CreateServerPairing()                   {}
+func (f *fakeHost) ConnectServerAsync()                    {}
+func (f *fakeHost) ConfirmStopServer()                     {}
+func (f *fakeHost) ConfirmRestartServer()                  {}
+func (f *fakeHost) ShowServerUpdatePrompt()                {}
+func (f *fakeHost) OpenUsageFromTray()                     {}
+func (f *fakeHost) OpenSettingsFromTray()                  {}
+func (f *fakeHost) QuitFromTray()                          {}
+func (f *fakeHost) ClientDataDirFallback() string          { return "" }
+func (f *fakeHost) SyncUIDispatchEvidence(bool)            {}
+func (f *fakeHost) ApplyTheme(c *ui.Context) (*ui.Theme, kit.Palette, kit.UIMetrics) {
+	dark := c.Theme().Dark
+	if f.prefs.Interface.Scheme == 1 {
+		dark = false
+	} else if f.prefs.Interface.Scheme == 2 {
+		dark = true
+	}
+	t := *c.Theme()
+	t.Dark = dark
+	c.SetTheme(&t)
+	return &t, kit.Colors(dark), kit.Metrics(false)
+}
+func (f *fakeHost) EffectiveSettingsTargetIsLocal() bool                  { return f.localTarget }
+func (f *fakeHost) RenderDeveloperSandboxSection(*ui.Context, kit.Palette, ui.Color) {}
+func (f *fakeHost) CaptureDiagnosticAppSnapshot() DiagnosticAppSnapshot   { return DiagnosticAppSnapshot{} }
+func (f *fakeHost) SetDiagnosticsExportError(error)                       {}
+func (f *fakeHost) ClearDiagnosticsExportError()                          {}
 func (f *fakeHost) UIFontFamily() string {
 	if f.uiFont != "" {
 		return f.uiFont

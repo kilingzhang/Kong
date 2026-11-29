@@ -1,35 +1,35 @@
-package main
+package shell
 
 import (
-	"github.com/egoist/mygo/ui"
-	"kong/locales"
 	"math"
 	"time"
 
+	"github.com/egoist/mygo/ui"
 	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
+	"kong/locales"
 )
 
-func (a *app) trayServerSubmenuView(c *ui.Context) {
-	t, p, _ := a.applyTheme(c)
-	tx := a.tx(c)
+func (ctl *Controller) trayServerSubmenuView(c *ui.Context) {
+	t, p, _ := ctl.host.ApplyTheme(c)
+	tx := ctl.host.Messages(c)
 	now := c.Now()
-	_, localCopied, addressCopied := a.tickTrayTimers(c, now)
+	_, localCopied, addressCopied := ctl.tickTrayTimers(c, now)
 
 	x, y, over := c.Root().PointerPosition()
-	moved := over && (!a.subsystems.trayPanel.subPointerOver || x != a.subsystems.trayPanel.subPointerX || y != a.subsystems.trayPanel.subPointerY)
-	exited := !over && a.subsystems.trayPanel.subPointerOver
-	a.subsystems.trayPanel.subPointerX, a.subsystems.trayPanel.subPointerY, a.subsystems.trayPanel.subPointerOver = x, y, over
+	moved := over && (!ctl.TrayPanel.subPointerOver || x != ctl.TrayPanel.subPointerX || y != ctl.TrayPanel.subPointerY)
+	exited := !over && ctl.TrayPanel.subPointerOver
+	ctl.TrayPanel.subPointerX, ctl.TrayPanel.subPointerY, ctl.TrayPanel.subPointerOver = x, y, over
 	if over {
-		a.subsystems.trayPanel.subCloseAt = time.Time{}
+		ctl.TrayPanel.subCloseAt = time.Time{}
 	}
 	if moved {
-		a.subsystems.trayPanel.keyboard = false
-		a.subsystems.trayPanel.subKeyboard = false
-		a.subsystems.trayPanel.subOpen = true
+		ctl.TrayPanel.Keyboard = false
+		ctl.TrayPanel.SubKeyboard = false
+		ctl.TrayPanel.SubOpen = true
 	}
-	if exited && a.subsystems.trayPanel.subOpen && !a.subsystems.trayPanel.subKeyboard && !(a.subsystems.trayPanel.pointerOver && a.subsystems.trayPanel.pointerY < trayServerDividerY) {
-		a.armSubmenuCloseGrace(now)
+	if exited && ctl.TrayPanel.SubOpen && !ctl.TrayPanel.SubKeyboard && !(ctl.TrayPanel.pointerOver && ctl.TrayPanel.pointerY < trayServerDividerY) {
+		ctl.armSubmenuCloseGrace(now)
 	}
 
 	c.Root().Radius(trayPanelCornerRadius).Clip()
@@ -39,18 +39,18 @@ func (a *app) trayServerSubmenuView(c *ui.Context) {
 		c.Root().Background(p.Canvas)
 	}
 
-	instant := a.motion == int(kit.MotionOff)
+	instant := *ctl.host.MotionPtr() == int(kit.MotionOff)
 	reduced := c.Preferences().ReduceMotion
 	noSpatial := instant || reduced
 
-	enterTr := a.traySubmenuEnterTransition(noSpatial)
+	enterTr := ctl.traySubmenuEnterTransition(noSpatial)
 
-	items := a.traySubmenuItems(c, t, p, tx, localCopied, addressCopied)
-	if a.subsystems.trayPanel.subSelected < 0 || a.subsystems.trayPanel.subSelected >= len(items) || items[a.subsystems.trayPanel.subSelected].disabled {
-		a.subsystems.trayPanel.subSelected = a.firstEnabledSubmenuIndex()
+	items := ctl.traySubmenuItems(c, t, p, tx, localCopied, addressCopied)
+	if ctl.TrayPanel.SubSelected < 0 || ctl.TrayPanel.SubSelected >= len(items) || items[ctl.TrayPanel.SubSelected].disabled {
+		ctl.TrayPanel.SubSelected = ctl.firstEnabledSubmenuIndex()
 	}
 
-	a.bindTraySubmenuShortcuts(c, tx)
+	ctl.bindTraySubmenuShortcuts(c, tx)
 
 	subCol := ui.Column(c.Key("tray-submenu-col")).FillWidth().Padding(trayPanelPadding).Gap(0).Transition(enterTr)
 	st := ui.Local(subCol, "sel", func() traySelectionState {
@@ -89,9 +89,9 @@ func (a *app) trayServerSubmenuView(c *ui.Context) {
 				it := item
 				idx := i
 				b.OnClick(func() {
-					a.subsystems.trayPanel.keyboard = false
-					a.subsystems.trayPanel.subKeyboard = false
-					a.subsystems.trayPanel.subSelected = idx
+					ctl.TrayPanel.Keyboard = false
+					ctl.TrayPanel.SubKeyboard = false
+					ctl.TrayPanel.SubSelected = idx
 					it.activate(c.Services())
 				})
 				if b.Hovered() {
@@ -109,19 +109,19 @@ func (a *app) trayServerSubmenuView(c *ui.Context) {
 		}
 
 		activeIdx := -1
-		if a.subsystems.trayPanel.subKeyboard {
-			if idx := a.subsystems.trayPanel.subSelected; idx >= 0 && idx < len(items) && !items[idx].disabled {
+		if ctl.TrayPanel.SubKeyboard {
+			if idx := ctl.TrayPanel.SubSelected; idx >= 0 && idx < len(items) && !items[idx].disabled {
 				activeIdx = idx
 			}
 		} else if hoveredIdx >= 0 {
 			activeIdx = hoveredIdx
-			a.subsystems.trayPanel.subSelected = hoveredIdx
+			ctl.TrayPanel.SubSelected = hoveredIdx
 		}
 
 		canGlide := func(from, to int) bool {
 			return traySameSection(items, from, to)
 		}
-		selPos, selAlpha = a.stepTraySelectionAnim(subCol, st, activeIdx, canGlide, instant, reduced, noSpatial)
+		selPos, selAlpha = ctl.stepTraySelectionAnim(subCol, st, activeIdx, canGlide, instant, reduced, noSpatial)
 
 		for i, item := range items {
 			pressAmt[i] = applyTrayRowPress(btns[i], pressed[i], item.disabled, noSpatial)
@@ -155,15 +155,16 @@ func (a *app) trayServerSubmenuView(c *ui.Context) {
 	})
 }
 
-func (a *app) traySubmenuEnterTransition(noSpatial bool) ui.ElementTransition {
+func (ctl *Controller) traySubmenuEnterTransition(noSpatial bool) ui.ElementTransition {
 	enterTr := ui.ElementTransition{}
+	motion := *ctl.host.MotionPtr()
 	switch {
 	case noSpatial:
 		enterTr.Duration = -1
-	case a.motion == int(kit.MotionNatural):
+	case motion == int(kit.MotionNatural):
 		enterTr.Animation = &ui.Animation{Spring: ui.SpringOptions{Duration: 170 * time.Millisecond, Bounce: 0}}
 		enterTr.Enter = &ui.Motion{X: -6, Scale: 0.98, Opacity: 0}
-	case a.motion == int(kit.MotionOverdrive):
+	case motion == int(kit.MotionOverdrive):
 		enterTr.Animation = &ui.Animation{Spring: ui.SpringOptions{Duration: 135 * time.Millisecond, Bounce: 0.14}}
 		enterTr.Enter = &ui.Motion{X: -6, Scale: 0.98, Opacity: 0}
 	default:
@@ -174,34 +175,34 @@ func (a *app) traySubmenuEnterTransition(noSpatial bool) ui.ElementTransition {
 	return enterTr
 }
 
-func (a *app) bindTraySubmenuShortcuts(c *ui.Context, tx locales.Messages) {
+func (ctl *Controller) bindTraySubmenuShortcuts(c *ui.Context, tx locales.Messages) {
 	c.OnShortcut(0, ui.KeyDown, func() {
-		a.subsystems.trayPanel.subOpen = true
-		a.subsystems.trayPanel.subKeyboard = true
-		a.trayMoveSelection(1)
+		ctl.TrayPanel.SubOpen = true
+		ctl.TrayPanel.SubKeyboard = true
+		ctl.trayMoveSelection(1)
 	})
 	c.OnShortcut(0, ui.KeyUp, func() {
-		a.subsystems.trayPanel.subOpen = true
-		a.subsystems.trayPanel.subKeyboard = true
-		a.trayMoveSelection(-1)
+		ctl.TrayPanel.SubOpen = true
+		ctl.TrayPanel.SubKeyboard = true
+		ctl.trayMoveSelection(-1)
 	})
 	c.OnShortcut(0, ui.KeyLeft, func() {
-		a.subsystems.trayPanel.keyboard = true
-		a.subsystems.trayPanel.selected = 0
-		a.closeTraySubmenu()
+		ctl.TrayPanel.Keyboard = true
+		ctl.TrayPanel.Selected = 0
+		ctl.closeTraySubmenu()
 	})
 	c.OnShortcut(0, ui.KeyBackspace, func() {
-		a.subsystems.trayPanel.keyboard = true
-		a.subsystems.trayPanel.selected = 0
-		a.closeTraySubmenu()
+		ctl.TrayPanel.Keyboard = true
+		ctl.TrayPanel.Selected = 0
+		ctl.closeTraySubmenu()
 	})
 	c.OnShortcut(0, ui.KeyEscape, func() {
-		a.subsystems.trayPanel.selected = 0
-		a.closeTraySubmenu()
+		ctl.TrayPanel.Selected = 0
+		ctl.closeTraySubmenu()
 	})
 	activateSub := func() {
-		subActions := a.traySubmenuActions(tx)
-		idx := a.subsystems.trayPanel.subSelected
+		subActions := ctl.traySubmenuActions(tx)
+		idx := ctl.TrayPanel.SubSelected
 		if idx >= 0 && idx < len(subActions) && !subActions[idx].disabled {
 			subActions[idx].activate(c.Services())
 		}
@@ -210,19 +211,20 @@ func (a *app) bindTraySubmenuShortcuts(c *ui.Context, tx locales.Messages) {
 	c.OnShortcut(0, ui.KeySpace, activateSub)
 }
 
-func (a *app) traySubmenuActions(tx locales.Messages) []trayMenuItemSpec {
-	busy := a.server.connecting || a.server.ops.busy || a.server.ops.stopping
-	running := a.server.connected && a.server.status.Running
-	isLocalUnix := a.canOpenInLocalHostShell(localServerID)
-	localEndpoint := a.serverLocalEndpoint()
-	address := a.server.status.Network.Address
+func (ctl *Controller) traySubmenuActions(tx locales.Messages) []trayMenuItemSpec {
+	snap := ctl.host.TrayServerSnapshot()
+	busy := snap.Transition != ""
+	running := snap.Connected && snap.Running
+	isLocalUnix := snap.IsLocalUnix
+	localEndpoint := serverLocalEndpointFrom(snap)
+	address := snap.NetworkAddress
 
 	toggleLabel := tx.ServerStart()
-	toggleAction := a.connectServerAsync
+	toggleAction := ctl.host.ConnectServerAsync
 	toggleDisabled := busy || !isLocalUnix
 	if running {
 		toggleLabel = tx.ServerStop()
-		toggleAction = a.confirmStopServer
+		toggleAction = ctl.host.ConfirmStopServer
 		toggleDisabled = busy || !isLocalUnix
 	}
 
@@ -236,9 +238,9 @@ func (a *app) traySubmenuActions(tx locales.Messages) []trayMenuItemSpec {
 				if localEndpoint == "" {
 					return
 				}
-				a.writeTrayClipboard(services, localEndpoint)
-				a.subsystems.trayPanel.copied.copyLocalPending = true
-				a.refreshTrayPanel()
+				ctl.writeTrayClipboard(services, localEndpoint)
+				ctl.TrayPanel.Copied.CopyLocalPending = true
+				ctl.refreshTrayPanel()
 			},
 		},
 		{
@@ -250,21 +252,21 @@ func (a *app) traySubmenuActions(tx locales.Messages) []trayMenuItemSpec {
 				if address == "" {
 					return
 				}
-				a.writeTrayClipboard(services, address)
-				a.subsystems.trayPanel.copied.copyAddressPending = true
-				a.refreshTrayPanel()
+				ctl.writeTrayClipboard(services, address)
+				ctl.TrayPanel.Copied.CopyAddressPending = true
+				ctl.refreshTrayPanel()
 			},
 		},
 		{
 			key:          "tray-sub-pair",
 			label:        tx.ServerPair() + "…",
 			height:       trayActionRowHeight,
-			disabled:     !a.canPairServer(),
+			disabled:     !snap.CanPairServer,
 			dividerAfter: 4,
 			activate: func(ui.Services) {
-				a.closeTrayPanel()
-				a.showDevicesSettings()
-				a.subsystems.devices.CreateServerPairing()
+				ctl.CloseTrayPanel()
+				ctl.host.ShowDevicesSettings()
+				ctl.host.CreateServerPairing()
 			},
 		},
 		{
@@ -277,7 +279,7 @@ func (a *app) traySubmenuActions(tx locales.Messages) []trayMenuItemSpec {
 				// connecting state and a failure reason. Stopping needs the
 				// confirmation dialog, which opens in Settings.
 				if running {
-					a.closeTrayPanel()
+					ctl.CloseTrayPanel()
 				}
 				toggleAction()
 			},
@@ -288,8 +290,8 @@ func (a *app) traySubmenuActions(tx locales.Messages) []trayMenuItemSpec {
 			height:   trayActionRowHeight,
 			disabled: !running || busy || !isLocalUnix,
 			activate: func(ui.Services) {
-				a.closeTrayPanel()
-				a.confirmRestartServer()
+				ctl.CloseTrayPanel()
+				ctl.host.ConfirmRestartServer()
 			},
 		},
 		{
@@ -301,7 +303,7 @@ func (a *app) traySubmenuActions(tx locales.Messages) []trayMenuItemSpec {
 			activate: func(ui.Services) {
 				// Keep the panel open: its hero row reports connecting and any
 				// failure, instead of closing the only visible surface.
-				a.connectServerAsync()
+				ctl.host.ConnectServerAsync()
 			},
 		},
 		{
@@ -309,25 +311,26 @@ func (a *app) traySubmenuActions(tx locales.Messages) []trayMenuItemSpec {
 			label:  tx.CatDevices() + "…",
 			height: trayActionRowHeight,
 			activate: func(ui.Services) {
-				a.closeTrayPanel()
-				a.showDevicesSettings()
+				ctl.CloseTrayPanel()
+				ctl.host.ShowDevicesSettings()
 			},
 		},
 	}
 }
 
-func (a *app) traySubmenuItems(c *ui.Context, _ *ui.Theme, p kit.Palette, tx locales.Messages, localCopied, addressCopied bool) []trayMenuItemSpec {
-	busy := a.server.connecting || a.server.ops.busy || a.server.ops.stopping
-	running := a.server.connected && a.server.status.Running
-	localEndpoint := a.serverLocalEndpoint()
-	address := a.server.status.Network.Address
+func (ctl *Controller) traySubmenuItems(c *ui.Context, _ *ui.Theme, p kit.Palette, tx locales.Messages, localCopied, addressCopied bool) []trayMenuItemSpec {
+	snap := ctl.host.TrayServerSnapshot()
+	busy := snap.Transition != ""
+	running := snap.Connected && snap.Running
+	localEndpoint := serverLocalEndpointFrom(snap)
+	address := snap.NetworkAddress
 
 	toggleLabel := tx.ServerStart()
 	if running {
 		toggleLabel = tx.ServerStop()
 	}
 
-	items := a.traySubmenuActions(tx)
+	items := ctl.traySubmenuActions(tx)
 	items[0].render = func(b ui.Element, _ bool, _, _ float32, fg, muted, badgeFg, badgeBg ui.Color) {
 		trayEndpointRow(c, b, trayEndpointRowOpts{
 			label: tx.ServerLocalEndpoint(), value: pathfmt.ShortenHome(localEndpoint),
@@ -364,9 +367,9 @@ func (a *app) traySubmenuItems(c *ui.Context, _ *ui.Theme, p kit.Palette, tx loc
 	return items
 }
 
-func (a *app) stepTraySelectionAnim(col ui.Element, st *traySelectionState, activeIdx int, canGlide func(from, to int) bool, instant, reduced, noSpatial bool) (selPos, selAlpha float32) {
+func (ctl *Controller) stepTraySelectionAnim(col ui.Element, st *traySelectionState, activeIdx int, canGlide func(from, to int) bool, instant, reduced, noSpatial bool) (selPos, selAlpha float32) {
 	glideAnim := ui.Animation{Duration: 90 * time.Millisecond, Ease: kit.MotionEaseOut}
-	switch kit.MotionMode(a.motion) {
+	switch kit.MotionMode(*ctl.host.MotionPtr()) {
 	case kit.MotionNatural:
 		glideAnim = ui.Animation{Spring: ui.SpringOptions{Duration: 135 * time.Millisecond, Bounce: 0}}
 	case kit.MotionOverdrive:
@@ -543,24 +546,24 @@ func trayEndpointRow(c *ui.Context, b ui.Element, o trayEndpointRowOpts) {
 	})
 }
 
-func (a *app) trayStatusDot(c *ui.Context, dot, halo ui.Color, busy bool, now time.Time) {
-	disableMotion := a.motion == int(kit.MotionOff) || c.Preferences().ReduceMotion
+func (ctl *Controller) trayStatusDot(c *ui.Context, dot, halo ui.Color, busy bool) {
+	disableMotion := *ctl.host.MotionPtr() == int(kit.MotionOff) || c.Preferences().ReduceMotion
 	ui.Box(c).Size(10, 10).Center().Children(func() {
 		kit.RenderPixelStateDot(c, 8, dot, halo, busy, disableMotion)
 	})
 }
 
-func (a *app) trayStatusDotColors(p kit.Palette, selBg ui.Color) (base, hi ui.Color) {
+func trayStatusDotColors(snap TrayServerSnapshot, p kit.Palette, selBg ui.Color) (base, hi ui.Color) {
 	darkSel := relativeLuminance(selBg) < 0.35
 	white := ui.Hex("#ffffff")
 	black := ui.Hex("#000000")
 	switch {
-	case a.server.connecting || a.server.ops.stopping || a.server.ops.busy:
+	case snap.Transition != "":
 		if darkSel {
 			return p.Warning, p.Warning.Mix(white, 0.30)
 		}
 		return p.Warning, p.Warning.Mix(black, 0.25)
-	case a.server.connected:
+	case snap.Connected:
 		if darkSel {
 			return p.Success, p.Success.Mix(white, 0.30)
 		}
@@ -573,23 +576,23 @@ func (a *app) trayStatusDotColors(p kit.Palette, selBg ui.Color) (base, hi ui.Co
 	}
 }
 
-func (a *app) trayPanelServerStatusFor(tx locales.Messages) string {
+func trayPanelServerStatusFor(snap TrayServerSnapshot, tx locales.Messages) string {
 	switch {
-	case a.server.ops.stopping:
+	case snap.Transition == "stopping":
 		return tx.ServerStopping()
-	case a.server.connecting || a.server.ops.busy:
+	case snap.Transition != "":
 		return tx.SidebarConnecting()
-	case a.server.connected:
+	case snap.Connected:
 		return tx.ServerRunning()
 	default:
 		return tx.ServerStopped()
 	}
 }
 
-func (a *app) trayPanelServerStatusText(tx locales.Messages, now time.Time) string {
-	status := a.trayPanelServerStatusFor(tx)
-	if a.server.connected && !a.server.ops.stopping && !a.server.connecting && !a.server.ops.busy && !a.server.status.StartedAt.IsZero() && now.After(a.server.status.StartedAt) {
-		return status + " · " + kit.FormatUptimeAt(a.server.status.StartedAt, now)
+func trayPanelServerStatusText(snap TrayServerSnapshot, tx locales.Messages, now time.Time) string {
+	status := trayPanelServerStatusFor(snap, tx)
+	if snap.Connected && snap.Transition == "" && !snap.StartedAt.IsZero() && now.After(snap.StartedAt) {
+		return status + " · " + kit.FormatUptimeAt(snap.StartedAt, now)
 	}
 	return status
 }

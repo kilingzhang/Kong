@@ -59,7 +59,7 @@ func (ctl *Controller) updateChannelChanged() {
 
 func (ctl *Controller) refreshUpdaterChrome() {
 	ctl.syncUpdateMenuItemLabel()
-	ctl.host.SyncTrayMenu()
+	ctl.SyncTrayMenu()
 	ctl.host.InvalidateAllWindows()
 }
 

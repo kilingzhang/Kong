@@ -34,7 +34,7 @@ func (a *app) reconnectLoop(gen uint64) {
 		a.server.connecting = true
 		a.beginLocalConnectWait()
 		a.invalidateAllWindows()
-		a.syncTrayMenu()
+		a.shell().SyncTrayMenu()
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 			defer cancel()
@@ -64,7 +64,7 @@ func (a *app) reconnectLoop(gen uint64) {
 				a.acceptServerStatus(boot.ServerStatus)
 				a.server.lastErr = ""
 				a.finishLocalConnectWait(client)
-				a.recordDiag("server", "reconnected", map[string]any{
+				a.shell().RecordDiag("server", "reconnected", map[string]any{
 					"server_id":   localServerID,
 					"client_id":   boot.ClientID,
 					"instance_id": boot.ServerStatus.InstanceID,
@@ -83,7 +83,7 @@ func (a *app) reconnectLoop(gen uint64) {
 				a.pollServerStatus(gen)
 				a.flushServerEdits()
 				a.invalidateAllWindows()
-				a.syncTrayMenu()
+				a.shell().SyncTrayMenu()
 			})
 		}()
 	})
@@ -127,7 +127,7 @@ func (a *app) stopServerAsyncWithForce(force bool) {
 		stopReason = kongproto.StopReasonRestarting
 	}
 	a.invalidateAllWindows()
-	a.syncTrayMenu()
+	a.shell().SyncTrayMenu()
 
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -151,7 +151,7 @@ func (a *app) stopServerAsyncWithForce(force bool) {
 					a.server.lastErr = ""
 					a.connectServerAsync()
 					a.invalidateAllWindows()
-					a.syncTrayMenu()
+					a.shell().SyncTrayMenu()
 					return
 				}
 			}
@@ -173,7 +173,7 @@ func (a *app) stopServerAsyncWithForce(force bool) {
 				}
 			}
 			a.invalidateAllWindows()
-			a.syncTrayMenu()
+			a.shell().SyncTrayMenu()
 		})
 	}()
 }
@@ -345,7 +345,7 @@ func (a *app) refreshServerStatus() {
 			}
 			if a.server.lastErr != prevErr || a.server.lastErrScope != prevErrScope || !reflect.DeepEqual(a.server.status, prevStatus) {
 				a.invalidateAllWindows()
-				a.syncTrayMenu()
+				a.shell().SyncTrayMenu()
 			}
 		})
 	}()
@@ -362,7 +362,7 @@ func (a *app) recoverUnreachableServer(gen uint64) {
 	if a.server.gen != gen || a.server.connLife.stopRequested || a.server.ops.stopping || a.allowQuit {
 		return
 	}
-	a.recordDiag("server", "unreachable", map[string]any{"failures": a.server.connLife.pollFailures, "error": a.server.lastErr})
+	a.shell().RecordDiag("server", "unreachable", map[string]any{"failures": a.server.connLife.pollFailures, "error": a.server.lastErr})
 	a.server.connLife.pollFailures = 0
 	a.server.connected = false
 	a.server.connLife.lost = true
@@ -424,7 +424,7 @@ func (a *app) runServerOperation(work func(context.Context, *kongrpc.Client) err
 	a.server.lastErr = ""
 	gen := a.server.gen
 	a.invalidateAllWindows()
-	a.syncTrayMenu()
+	a.shell().SyncTrayMenu()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
@@ -439,9 +439,9 @@ func (a *app) runServerOperation(work func(context.Context, *kongrpc.Client) err
 			}
 			a.flushServerEdits()
 			a.refreshServerStatus()
-			a.syncTrayMenu()
+			a.shell().SyncTrayMenu()
 			a.invalidateAllWindows()
-			a.syncTrayMenu()
+			a.shell().SyncTrayMenu()
 		})
 	}()
 }

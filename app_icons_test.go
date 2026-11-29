@@ -1,6 +1,7 @@
 package main
 
 import (
+	shellui "kong/internal/ui/shell"
 	"fmt"
 	"kong/internal/client/prefs"
 	settingsui "kong/internal/ui/settings"
@@ -276,7 +277,7 @@ func TestAppIconSettingsAndTrayHeadlessSnapshots(t *testing.T) {
 			a.prefs.Interface.Scheme = 1
 		}
 		a.winLifecycle.systemDark = tc.dark
-		tt := testpreview.NewTester(t, a.trayPanelView, trayPanelWidth, trayPanelHeight)
+		tt := testpreview.NewTester(t, a.shell().TrayPanelView, shellui.TrayPanelWidth, shellui.TrayPanelRootHeight)
 		tt.SetDark(tc.dark)
 		tt.Frame()
 		var buf bytes.Buffer

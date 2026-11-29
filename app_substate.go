@@ -110,7 +110,6 @@ type appFeatureSubsystems struct {
 	qrScanner          mobileQRScannerState
 	pendingOpenURL     string
 	tray               *mygo.Tray
-	trayPanel          trayPanelState
 	shell              *shellui.Controller
 	launchOpts         LaunchOptions
 }

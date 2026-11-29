@@ -1,4 +1,4 @@
-package main
+package shell
 
 import (
 	"context"
@@ -14,8 +14,8 @@ import (
 	"kong/internal/kongrpc"
 )
 
-func (a *app) recordControlFailure(serverID string, f kongrpc.ClientFailure) {
-	if !a.diag.enabled.Load() || errors.Is(f.Err, context.Canceled) {
+func (ctl *Controller) RecordControlFailure(serverID string, f kongrpc.ClientFailure) {
+	if !ctl.Diag.enabled.Load() || errors.Is(f.Err, context.Canceled) {
 		return
 	}
 	fields := map[string]any{"server_id": serverID, "stage": f.Stage}
@@ -33,13 +33,13 @@ func (a *app) recordControlFailure(serverID string, f kongrpc.ClientFailure) {
 	if f.Duration > 0 {
 		fields["duration_ms"] = f.Duration.Milliseconds()
 	}
-	for k, v := range diagnosticErrorFields(f.Err) {
+	for k, v := range DiagnosticErrorFields(f.Err) {
 		fields[k] = v
 	}
-	a.recordDiag("control_rpc", event, fields)
+	ctl.RecordDiag("control_rpc", event, fields)
 }
 
-func diagnosticErrorFields(err error) map[string]any {
+func DiagnosticErrorFields(err error) map[string]any {
 	// Error text can include a proxy response, file content, or an RPC
 	// payload echoed by a provider. Record its structured classification.
 	fields := make(map[string]any)

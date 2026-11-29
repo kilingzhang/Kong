@@ -6,6 +6,7 @@ import (
 
 	"kong/internal/resourcediag"
 	"kong/internal/ui/kit"
+	shellui "kong/internal/ui/shell"
 )
 
 const (
@@ -44,7 +45,7 @@ type uiDispatchRecord struct {
 func (a *app) syncUIDispatchEvidence() {
 	stateDir := ""
 	if kit.PlatformDesktop && a.winLifecycle.runtimeReady && a.prefs.Developer.Enabled && !a.subsystems.launchOpts.Canary {
-		if dir := a.server.cfg.StateDir; dir != "" && !isProductionStateDirForTestProcess(dir) {
+		if dir := a.server.cfg.StateDir; dir != "" && !shellui.IsProductionStateDirForTestProcess(dir) {
 			stateDir = dir
 		}
 	}

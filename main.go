@@ -108,7 +108,6 @@ type app struct {
 	paneMaps            appWorkspacePaneMaps
 	creation            *creationui.Controller
 	usage               *usageui.Controller
-	diag                diagnosticsRuntime
 }
 
 func newApp() *app {
@@ -302,7 +301,7 @@ func (a *app) refreshLocalizedChrome() {
 	if a.winLifecycle.runtimeReady {
 		if kit.PlatformDesktop {
 			mygo.App.SetMenu(a.applicationMenu())
-			a.syncTrayMenu()
+			a.shell().SyncTrayMenu()
 			a.shell().SyncUpdateActivityPill()
 		}
 		if a.win != nil && !a.win.IsDestroyed() {
@@ -630,7 +629,7 @@ func (a *app) view(c *ui.Context) {
 	a.shell().SyncMetalPerfMonitor(c)
 	a.shell().BeginLayoutGuides()
 	t, p, m := a.applyTheme(c)
-	a.observeRenderDiagnostics(c, t.Dark)
+	a.shell().ObserveRenderDiagnostics(c, t.Dark)
 	desktopPlatform := a.isDesktopPlatform()
 	vp := a.updateViewportProfile(c)
 	if a.winLifecycle.fullScreen || !desktopPlatform || vp.SafeTop > 0 || vp.SafeRight > 0 || vp.HWBottom > 0 || vp.SafeLeft > 0 {
