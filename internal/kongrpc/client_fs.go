@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"kong/internal/kongproto"
 	"net/http"
 	"net/url"
 	"os"
@@ -180,7 +181,7 @@ func (c *Client) DownloadNodeImagePreview(ctx context.Context, nodeID, remotePat
 	}
 	if resp.StatusCode == http.StatusNotFound && supported {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-		return ImagePreviewMeta{}, false, NewAPIError(ErrCodeNotFound, 404, "file not found")
+		return ImagePreviewMeta{}, false, kongproto.NewAPIError(kongproto.ErrCodeNotFound, 404, "file not found")
 	}
 	if resp.StatusCode != http.StatusOK {
 		rawErr, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
@@ -278,7 +279,7 @@ func (c *Client) DownloadNodeFileStream(ctx context.Context, nodeID, remotePath 
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-		return 0, NewAPIError(ErrCodeNotFound, 404, "file not found")
+		return 0, kongproto.NewAPIError(kongproto.ErrCodeNotFound, 404, "file not found")
 	}
 	if resp.StatusCode != http.StatusOK {
 		rawErr, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))

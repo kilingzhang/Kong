@@ -9,7 +9,7 @@ import (
 	"context"
 	"sync"
 
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
 )
 
 // Options configures the server UI.
@@ -71,7 +71,7 @@ type Indicator struct {
 	mu      sync.Mutex
 	opts    Options
 	shown   bool
-	summary kongrpc.RemoteHostIndicatorSummary
+	summary kongproto.RemoteHostIndicatorSummary
 }
 
 // NewIndicator builds the on-demand sharing indicator.
@@ -79,14 +79,14 @@ func NewIndicator(opts Options) *Indicator {
 	return &Indicator{opts: opts}
 }
 
-func (i *Indicator) Show(ctx context.Context, summary kongrpc.RemoteHostIndicatorSummary) error {
+func (i *Indicator) Show(ctx context.Context, summary kongproto.RemoteHostIndicatorSummary) error {
 	if err := WaitReady(ctx); err != nil {
-		return kongrpc.RemoteHostAPIError(kongrpc.ErrCodeIndicatorUnavailable, "The sharing indicator is not available.")
+		return kongproto.RemoteHostAPIError(kongproto.ErrCodeIndicatorUnavailable, "The sharing indicator is not available.")
 	}
 	return i.show(ctx, summary)
 }
 
-func (i *Indicator) Update(summary kongrpc.RemoteHostIndicatorSummary) {
+func (i *Indicator) Update(summary kongproto.RemoteHostIndicatorSummary) {
 	i.mu.Lock()
 	i.summary = summary
 	shown := i.shown
@@ -100,7 +100,7 @@ func (i *Indicator) Hide() {
 	i.mu.Lock()
 	shown := i.shown
 	i.shown = false
-	i.summary = kongrpc.RemoteHostIndicatorSummary{}
+	i.summary = kongproto.RemoteHostIndicatorSummary{}
 	i.mu.Unlock()
 	if shown {
 		i.hide()

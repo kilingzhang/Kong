@@ -11,7 +11,7 @@ import (
 	"strings"
 
 	"kong/internal/agentsvc"
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
 )
 
 const (
@@ -19,9 +19,9 @@ const (
 	webhookOutcomeHdr   = "X-Kong-Hook-Outcome"
 )
 
-func (s *Server) dispatchScheduledTaskMethod(ctx context.Context, method string, payload json.RawMessage) (json.RawMessage, *kongrpc.APIError) {
+func (s *Server) dispatchScheduledTaskMethod(ctx context.Context, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
 	if s.agent == nil {
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, "agent service unavailable")
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, "agent service unavailable")
 	}
 	switch method {
 	case "agent.scheduled_tasks.list":
@@ -30,7 +30,7 @@ func (s *Server) dispatchScheduledTaskMethod(ctx context.Context, method string,
 	case "agent.scheduled_tasks.upsert":
 		var in agentsvc.ScheduledTaskUpsertInput
 		if err := json.Unmarshal(payload, &in); err != nil {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 		}
 		task, err := s.agent.UpsertScheduledTask(ctx, in)
 		if err != nil {
@@ -41,7 +41,7 @@ func (s *Server) dispatchScheduledTaskMethod(ctx context.Context, method string,
 	case "agent.scheduled_tasks.set_enabled":
 		var in agentsvc.ScheduledTaskSetEnabledInput
 		if err := json.Unmarshal(payload, &in); err != nil {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 		}
 		task, err := s.agent.SetScheduledTaskEnabled(in)
 		if err != nil {
@@ -52,7 +52,7 @@ func (s *Server) dispatchScheduledTaskMethod(ctx context.Context, method string,
 	case "agent.scheduled_tasks.delete":
 		var in agentsvc.ScheduledTaskDeleteInput
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ID) == "" {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "id is required")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "id is required")
 		}
 		if err := s.agent.DeleteScheduledTask(in.ID); err != nil {
 			return nil, mapAgentError(err)
@@ -62,7 +62,7 @@ func (s *Server) dispatchScheduledTaskMethod(ctx context.Context, method string,
 	case "agent.scheduled_tasks.run_now":
 		var in agentsvc.ScheduledTaskRunNowInput
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ID) == "" {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "id is required")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "id is required")
 		}
 		res, err := s.agent.RunScheduledTaskNow(ctx, in.ID)
 		if err != nil {
@@ -73,7 +73,7 @@ func (s *Server) dispatchScheduledTaskMethod(ctx context.Context, method string,
 	case "agent.scheduled_tasks.rotate_webhook_token":
 		var in agentsvc.ScheduledTaskRotateWebhookTokenInput
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ID) == "" {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "id is required")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "id is required")
 		}
 		task, err := s.agent.RotateScheduledTaskWebhookToken(in.ID)
 		if err != nil {
@@ -84,7 +84,7 @@ func (s *Server) dispatchScheduledTaskMethod(ctx context.Context, method string,
 	case "agent.scheduled_tasks.webhook_deliveries.list":
 		var in agentsvc.ScheduledTaskListWebhookDeliveriesInput
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ID) == "" {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "id is required")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "id is required")
 		}
 		res, err := s.agent.ListScheduledTaskWebhookDeliveries(in.ID)
 		if err != nil {
@@ -95,7 +95,7 @@ func (s *Server) dispatchScheduledTaskMethod(ctx context.Context, method string,
 	case "agent.scheduled_tasks.webhook_deliveries.get":
 		var in agentsvc.ScheduledTaskGetWebhookDeliveryInput
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ID) == "" || strings.TrimSpace(in.DeliveryID) == "" {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "id and delivery_id are required")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "id and delivery_id are required")
 		}
 		res, err := s.agent.GetScheduledTaskWebhookDelivery(in.ID, in.DeliveryID)
 		if err != nil {
@@ -106,7 +106,7 @@ func (s *Server) dispatchScheduledTaskMethod(ctx context.Context, method string,
 	case "agent.scheduled_tasks.webhook_deliveries.delete":
 		var in agentsvc.ScheduledTaskDeleteWebhookDeliveriesInput
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ID) == "" {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "id is required")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "id is required")
 		}
 		hasTargets := in.All || strings.TrimSpace(in.DeliveryID) != ""
 		if !hasTargets {
@@ -118,7 +118,7 @@ func (s *Server) dispatchScheduledTaskMethod(ctx context.Context, method string,
 			}
 		}
 		if !hasTargets {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "delivery_id, delivery_ids, or all is required")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "delivery_id, delivery_ids, or all is required")
 		}
 		res, err := s.agent.DeleteScheduledTaskWebhookDeliveries(in)
 		if err != nil {
@@ -127,13 +127,13 @@ func (s *Server) dispatchScheduledTaskMethod(ctx context.Context, method string,
 		return marshalResp(res)
 
 	default:
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeMethodNotFound, 404, "unknown scheduled task method")
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeMethodNotFound, 404, "unknown scheduled task method")
 	}
 }
 
 func (s *Server) scheduledTaskWebhookBaseURL() string {
 	s.mu.Lock()
-	listeners := append([]kongrpc.ListenerInfo(nil), s.listeners...)
+	listeners := append([]kongproto.ListenerInfo(nil), s.listeners...)
 	s.mu.Unlock()
 	for _, ln := range listeners {
 		ep := strings.TrimSpace(ln.Endpoint)

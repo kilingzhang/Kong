@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"kong/internal/agentsvc"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 )
 
@@ -180,7 +181,7 @@ func TestTurnExtraContextAndOverlayPutRPC(t *testing.T) {
 	if !ok {
 		t.Fatal("expected plugin.overlay.put to be registered")
 	}
-	res, apiErr := entry.handler(context.Background(), kongrpc.Principal{Transport: "internal"}, payload)
+	res, apiErr := entry.handler(context.Background(), kongproto.Principal{Transport: "internal"}, payload)
 	if apiErr != nil {
 		t.Fatalf("plugin.overlay.put failed: %v", apiErr)
 	}

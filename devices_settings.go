@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/transport/p2p"
 	"kong/locales"
@@ -25,13 +26,13 @@ type deviceNodeView struct {
 	connecting      bool
 	stopping        bool
 	disabled        bool
-	status          kongrpc.ServerStatus
-	draft           *kongrpc.ServerSettings
+	status          kongproto.ServerStatus
+	draft           *kongproto.ServerSettings
 	lastErr         string
 	lastErrScope    string
 	clearErr        func()
 	pairView        deviceNodePairView
-	onApplySettings func(next kongrpc.ServerSettings)
+	onApplySettings func(next kongproto.ServerSettings)
 	onMarkDirty     func()
 	tsView          deviceNodeTailscaleView
 }
@@ -39,9 +40,9 @@ type deviceNodeView struct {
 type deviceNodePairView struct {
 	canPair          bool
 	onPair           func()
-	pairedClients    []kongrpc.PairedClientSummary
+	pairedClients    []kongproto.PairedClientSummary
 	selfPairedID     string
-	onRevokePaired   func(dev kongrpc.PairedClientSummary, devLbl string)
+	onRevokePaired   func(dev kongproto.PairedClientSummary, devLbl string)
 	onSetDevicePerms func(devID string, view, ctrl bool)
 }
 
@@ -101,7 +102,7 @@ func (a *app) buildIngressDeviceNodeView(c *ui.Context, tx locales.Messages) dev
 		serverTitle = remoteLabel + " · Kong Server"
 	}
 	a.gw.mu.RLock()
-	paired := append([]kongrpc.PairedClientSummary(nil), a.gw.pairedClients...)
+	paired := append([]kongproto.PairedClientSummary(nil), a.gw.pairedClients...)
 	a.gw.mu.RUnlock()
 	selfPairedID := ""
 	if s.status.You != nil {
@@ -126,7 +127,7 @@ func (a *app) buildIngressDeviceNodeView(c *ui.Context, tx locales.Messages) dev
 		lastErr:      s.lastErr,
 		lastErrScope: s.lastErrScope,
 		clearErr:     func() { s.lastErr = ""; a.invalidateAllWindows() },
-		onApplySettings: func(next kongrpc.ServerSettings) {
+		onApplySettings: func(next kongproto.ServerSettings) {
 			s.prefsSync.draft = next
 			a.applyServerSettings()
 		},
@@ -136,7 +137,7 @@ func (a *app) buildIngressDeviceNodeView(c *ui.Context, tx locales.Messages) dev
 			onPair:        a.createServerPairing,
 			pairedClients: paired,
 			selfPairedID:  selfPairedID,
-			onRevokePaired: func(dev kongrpc.PairedClientSummary, devLbl string) {
+			onRevokePaired: func(dev kongproto.PairedClientSummary, devLbl string) {
 				apply := func() {
 					a.server.lastErrScope = serverErrScopeServer
 					a.runServerOperation(func(ctx context.Context, client *kongrpc.Client) error {
@@ -222,7 +223,7 @@ func (a *app) buildRemoteDeviceNodeView(tx locales.Messages, sid string) deviceN
 		lastErr:      st.lastErr,
 		lastErrScope: st.formState.lastErrScope,
 		clearErr:     func() { st.lastErr = ""; a.invalidateAllWindows() },
-		onApplySettings: func(next kongrpc.ServerSettings) {
+		onApplySettings: func(next kongproto.ServerSettings) {
 			a.applyRemoteServerSettings(sid, next, false)
 		},
 		onMarkDirty: func() { st.formState.settingsDirty = true },
@@ -231,7 +232,7 @@ func (a *app) buildRemoteDeviceNodeView(tx locales.Messages, sid string) deviceN
 			onPair:        func() { a.remoteServerCreatePairing(sid) },
 			pairedClients: st.srvConn.pairedClients,
 			selfPairedID:  selfPairedID,
-			onRevokePaired: func(dev kongrpc.PairedClientSummary, devLbl string) {
+			onRevokePaired: func(dev kongproto.PairedClientSummary, devLbl string) {
 				if dev.IsSharedICloud() {
 					a.confirmResetSharedICloud(tx, devLbl, func() {
 						a.remoteServerRevokePairedClient(sid, dev.ID, true)
@@ -309,7 +310,7 @@ func (a *app) renderDevicesNodeHeaderRow(c *ui.Context, p uiPalette, tx locales.
 					b.Children(func() { infoIcon.standardView(c, p.Muted) })
 					infoRows := [][2]string{
 						{text("RunningVersion"), s.status.Version},
-						{text("AfterRestart"), kongrpc.Version},
+						{text("AfterRestart"), kongproto.Version},
 						{text("APIRevision"), fmt.Sprint(s.status.APIRevision)},
 					}
 					popoverH := float32(81)
@@ -421,7 +422,7 @@ func (a *app) renderDevicesPrimaryNodeCard(c *ui.Context, p uiPalette, card ui.C
 		}
 		if m.isLocalUnix {
 			s := &a.server
-			available := m.connected && ((s.status.Version != "" && s.status.Version != kongrpc.Version) || s.status.APIRevision < kongrpc.APIRevision)
+			available := m.connected && ((s.status.Version != "" && s.status.Version != kongproto.Version) || s.status.APIRevision < kongproto.APIRevision)
 			if s.domainUpd.updatePending {
 				settingsRule(c, p)
 				settingsRow(c, p, text("UpdatePending"), text("UpdatePendingDetail"), func() {
@@ -586,7 +587,7 @@ func (a *app) resolvePeerLabelByHostID(hostID string) string {
 	return ""
 }
 
-func (a *app) pairedClientDisplayLabel(tx locales.Messages, device kongrpc.PairedClientSummary) string {
+func (a *app) pairedClientDisplayLabel(tx locales.Messages, device kongproto.PairedClientSummary) string {
 	if device.IsSharedICloud() {
 		return tx.RemoteHostICloudDevices()
 	}
@@ -603,7 +604,7 @@ func (a *app) pairedClientDisplayLabel(tx locales.Messages, device kongrpc.Paire
 	return device.ID
 }
 
-func pairedClientSubtitle(tx locales.Messages, device kongrpc.PairedClientSummary) string {
+func pairedClientSubtitle(tx locales.Messages, device kongproto.PairedClientSummary) string {
 	source := tx.DevicesPairedSourceManual()
 	switch {
 	case device.IsSharedICloud():

@@ -7,7 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"kong/internal/daemonctl"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/pathfmt"
 	"net"
 	"net/http"
 	"os"
@@ -20,14 +23,14 @@ import (
 	"time"
 )
 
-func (s *Server) listPluginsLocked() []kongrpc.PluginInfo {
-	var out []kongrpc.PluginInfo
+func (s *Server) listPluginsLocked() []kongproto.PluginInfo {
+	var out []kongproto.PluginInfo
 	if len(s.goMethods) > 0 {
 		methods := make(map[string]string, len(s.goMethods))
 		for k, v := range s.goMethods {
 			methods[k] = v.description
 		}
-		out = append(out, kongrpc.PluginInfo{
+		out = append(out, kongproto.PluginInfo{
 			Name:        "go.host",
 			Runtime:     "go",
 			Description: "Native Go methods registered on the server",
@@ -57,13 +60,13 @@ func (s *Server) validateSocketOwnership() error {
 	if dir == "." || dir == "" {
 		return nil // embedded runs without a state dir cannot be checked
 	}
-	if kongrpc.SameStateDir(filepath.Dir(sock), dir) {
+	if pathfmt.SameStateDir(filepath.Dir(sock), dir) {
 		return nil
 	}
-	if kongrpc.DiscoverySocketMatchesStateDir(sock, dir) && (strings.HasPrefix(filepath.Base(sock), "kong-") || strings.HasPrefix(filepath.Base(sock), "k-")) {
+	if daemonctl.DiscoverySocketMatchesStateDir(sock, dir) && (strings.HasPrefix(filepath.Base(sock), "kong-") || strings.HasPrefix(filepath.Base(sock), "k-")) {
 		return nil
 	}
-	return fmt.Errorf("refusing to listen on %s: %w (state dir %q)", sock, kongrpc.ErrForeignServer, dir)
+	return fmt.Errorf("refusing to listen on %s: %w (state dir %q)", sock, daemonctl.ErrForeignServer, dir)
 }
 
 type serverBoundListener struct {
@@ -91,15 +94,15 @@ func (s *Server) Run(ctx context.Context) error {
 		return err
 	}
 
-	rec := kongrpc.RuntimeRecord{
+	rec := kongproto.RuntimeRecord{
 		Endpoint:   s.cfg.Endpoint,
 		PID:        os.Getpid(),
 		InstanceID: s.instanceID,
-		Version:    kongrpc.Version,
+		Version:    kongproto.Version,
 		StartedAt:  s.startedAt.Format(time.RFC3339),
 	}
 	if recBytes, err := json.Marshal(rec); err == nil {
-		_ = kongrpc.WriteFileAtomic(s.cfg.RuntimePath(), append(recBytes, '\n'), 0600)
+		_ = pathfmt.WriteFileAtomic(s.cfg.RuntimePath(), append(recBytes, '\n'), 0600)
 	}
 
 	defer s.transports.direct.Close()
@@ -209,7 +212,7 @@ func (s *Server) bindServerListeners(ctx context.Context, wrappedMux http.Handle
 	}
 	if _, err := os.Lstat(s.cfg.SocketPath); err == nil {
 		probeCtx, cancel := context.WithTimeout(ctx, 400*time.Millisecond)
-		_, probeErr := kongrpc.ProbeStatus(probeCtx, s.cfg.SocketPath)
+		_, probeErr := daemonctl.ProbeStatus(probeCtx, s.cfg.SocketPath)
 		cancel()
 		if probeErr == nil {
 			return nil, fmt.Errorf("server already running at %s", s.cfg.SocketPath)
@@ -240,11 +243,11 @@ func (s *Server) bindServerListeners(ctx context.Context, wrappedMux http.Handle
 	}
 
 	s.mu.Lock()
-	s.listeners = []kongrpc.ListenerInfo{{
+	s.listeners = []kongproto.ListenerInfo{{
 		Endpoint:  s.cfg.Endpoint,
 		Addresses: []string{s.cfg.SocketPath},
 		Transport: "unix",
-		Admission: kongrpc.AdmissionPeerCredentials,
+		Admission: kongproto.AdmissionPeerCredentials,
 		Primary:   true,
 	}}
 	for _, rawExtra := range s.cfg.ExtraListeners {
@@ -270,15 +273,15 @@ func (s *Server) bindServerListeners(ctx context.Context, wrappedMux http.Handle
 				ln:          uLn,
 				connKind:    "unix",
 				cleanupPath: sockPath,
-				handler: s.remoteServeHandler(func(r *http.Request) (kongrpc.Principal, error) {
+				handler: s.remoteServeHandler(func(r *http.Request) (kongproto.Principal, error) {
 					return AuthorizeTailnetServeUnix(r.Context(), s, r, principalFromContext(r.Context()))
 				}),
 			})
-			s.listeners = append(s.listeners, kongrpc.ListenerInfo{
+			s.listeners = append(s.listeners, kongproto.ListenerInfo{
 				Endpoint:  "tailnet-serve://unix" + sockPath,
 				Addresses: []string{sockPath},
 				Transport: "tailnet-serve",
-				Admission: kongrpc.AdmissionTailscale,
+				Admission: kongproto.AdmissionTailscale,
 			})
 
 		case strings.HasPrefix(extra, "tailnet://"):
@@ -292,15 +295,15 @@ func (s *Server) bindServerListeners(ctx context.Context, wrappedMux http.Handle
 			bound = append(bound, serverBoundListener{
 				ln:       tLn,
 				connKind: "tcp",
-				handler: s.remoteServeHandler(func(r *http.Request) (kongrpc.Principal, error) {
+				handler: s.remoteServeHandler(func(r *http.Request) (kongproto.Principal, error) {
 					return AuthorizeHostTailscaledTCP(r.Context(), s, r.RemoteAddr)
 				}),
 			})
-			s.listeners = append(s.listeners, kongrpc.ListenerInfo{
+			s.listeners = append(s.listeners, kongproto.ListenerInfo{
 				Endpoint:  "tailnet://" + tLn.Addr().String(),
 				Addresses: []string{tLn.Addr().String()},
 				Transport: "tailnet",
-				Admission: kongrpc.AdmissionTailscale,
+				Admission: kongproto.AdmissionTailscale,
 			})
 
 		default:
@@ -318,9 +321,9 @@ func (s *Server) bindServerListeners(ctx context.Context, wrappedMux http.Handle
 			})
 			adm := "none"
 			if s.cfg.AllowAnonymous {
-				adm = kongrpc.AdmissionAnonymous
+				adm = kongproto.AdmissionAnonymous
 			}
-			s.listeners = append(s.listeners, kongrpc.ListenerInfo{
+			s.listeners = append(s.listeners, kongproto.ListenerInfo{
 				Endpoint:  "tcp://" + tLn.Addr().String(),
 				Addresses: []string{tLn.Addr().String()},
 				Transport: "tcp",
@@ -426,9 +429,9 @@ func (s *Server) withBearerUpgrade(next http.Handler) http.Handler {
 						if disp == "" {
 							disp = "paired:" + cred.ID[:8]
 						}
-						p = kongrpc.Principal{
-							Kind:           kongrpc.PrincipalKindExternal,
-							Admission:      kongrpc.AdmissionPairedBearer,
+						p = kongproto.Principal{
+							Kind:           kongproto.PrincipalKindExternal,
+							Admission:      kongproto.AdmissionPairedBearer,
 							Transport:      p.Transport,
 							Path:           p.Path,
 							Display:        disp,
@@ -513,19 +516,19 @@ func (s *Server) closeAllConnections() {
 		cc.flushOutgoing(flushCtx)
 	}
 	for _, cc := range conns {
-		_ = cc.ws.CloseWithStatus(kongrpc.WSCloseGoingAway, "server shutting down")
+		_ = cc.ws.CloseWithStatus(kongproto.WSCloseGoingAway, "server shutting down")
 	}
 }
 
 func (s *Server) cleanupRuntimeFiles() {
-	if rec, err := kongrpc.ReadRuntimeRecord(s.cfg.RuntimePath()); err == nil && rec.InstanceID == s.instanceID {
+	if rec, err := daemonctl.ReadRuntimeRecord(s.cfg.RuntimePath()); err == nil && rec.InstanceID == s.instanceID {
 		_ = os.Remove(s.cfg.RuntimePath())
 		_ = os.Remove(s.cfg.SocketPath)
 	}
 }
 
 func (s *Server) signalReady() {
-	readyPath := strings.TrimSpace(os.Getenv(kongrpc.EnvReadyPath))
+	readyPath := strings.TrimSpace(os.Getenv(kongproto.EnvReadyPath))
 	if readyPath == "" {
 		return
 	}
@@ -535,12 +538,12 @@ func (s *Server) signalReady() {
 	}
 }
 
-func (s *Server) checkAdmission(p kongrpc.Principal) bool {
+func (s *Server) checkAdmission(p kongproto.Principal) bool {
 	if isPrincipalLocal(p) {
 		return true
 	}
 	if isPrincipalExternal(p) {
-		if p.Admission == kongrpc.AdmissionTailscale && p.PairedClientID == "" {
+		if p.Admission == kongproto.AdmissionTailscale && p.PairedClientID == "" {
 			s.mu.Lock()
 			serverTagged := len(s.network.Tags) > 0 || strings.TrimSpace(s.settings.AdvertiseTags) != ""
 			restrict := s.settings.RestrictAccount
@@ -560,14 +563,14 @@ func (s *Server) checkAdmission(p kongrpc.Principal) bool {
 	return s.cfg.AllowAnonymous
 }
 
-func (s *Server) samePrincipalIdentity(a, b kongrpc.Principal) bool {
+func (s *Server) samePrincipalIdentity(a, b kongproto.Principal) bool {
 	if a.Kind == "" || a.Kind != b.Kind {
 		return false
 	}
 	switch a.Kind {
-	case "peer", kongrpc.PrincipalKindLocal:
+	case "peer", kongproto.PrincipalKindLocal:
 		return a.UID != nil && b.UID != nil && *a.UID == *b.UID && a.Transport == b.Transport
-	case kongrpc.PrincipalKindExternal, "paired_bearer", "tailscale_owner", "tailscale_identified":
+	case kongproto.PrincipalKindExternal, "paired_bearer", "tailscale_owner", "tailscale_identified":
 		if a.PairedClientID != "" || b.PairedClientID != "" {
 			return a.PairedClientID != "" && a.PairedClientID == b.PairedClientID
 		}

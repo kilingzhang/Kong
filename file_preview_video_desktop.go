@@ -12,10 +12,10 @@ import (
 
 type mobileVideoPreviewState struct{}
 
-func (*filePreviewPane) hasPlatformVideoPlayer() bool              { return false }
-func (*filePreviewPane) ensurePlatformVideoPlayer(*app) bool       { return false }
-func (*filePreviewPane) closePlatformVideoPlayer()                 {}
-func (*filePreviewPane) pausePlatformVideoPlayer()                 {}
+func (*filePreviewPane) hasPlatformVideoPlayer() bool        { return false }
+func (*filePreviewPane) ensurePlatformVideoPlayer(*app) bool { return false }
+func (*filePreviewPane) closePlatformVideoPlayer()           {}
+func (*filePreviewPane) pausePlatformVideoPlayer()           {}
 func (*filePreviewPane) platformVideoFooterMetrics() (int, int, time.Duration) {
 	return 0, 0, 0
 }

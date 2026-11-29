@@ -6,8 +6,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"kong/internal/daemonctl"
 	"kong/internal/kongdb"
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
 	"log"
 	"os"
 	"runtime"
@@ -38,10 +39,10 @@ const (
 type remoteHostSession struct {
 	id         string
 	owner      remoteHostSubject
-	target     kongrpc.RemoteHostTarget
-	mode       kongrpc.RemoteHostCaptureMode
-	codec      kongrpc.RemoteHostCodec
-	opts       kongrpc.RemoteHostCaptureOptions
+	target     kongproto.RemoteHostTarget
+	mode       kongproto.RemoteHostCaptureMode
+	codec      kongproto.RemoteHostCodec
+	opts       kongproto.RemoteHostCaptureOptions
 	encoderKey string
 	width      int
 	height     int
@@ -59,7 +60,7 @@ type remoteHostSession struct {
 // remoteHostEncoder is a shared native capture/encode resource.
 type remoteHostEncoder struct {
 	key            string
-	opts           kongrpc.RemoteHostCaptureOptions
+	opts           kongproto.RemoteHostCaptureOptions
 	refs           int
 	avcc           []byte
 	width          int
@@ -77,7 +78,7 @@ type remoteHostBitrateSetter interface {
 }
 
 type remoteHostClipboardBackend interface {
-	GetClipboard(ctx context.Context, lastChangeCount int64) (kongrpc.RemoteHostClipboardSnapshot, error)
+	GetClipboard(ctx context.Context, lastChangeCount int64) (kongproto.RemoteHostClipboardSnapshot, error)
 	SetClipboard(ctx context.Context, text string) error
 }
 
@@ -90,24 +91,24 @@ type remoteHostCursorBackend interface {
 }
 
 type remoteHostCursorStateBackend interface {
-	CursorState(ctx context.Context, displayID uint32) (kongrpc.RemoteHostCursorState, error)
+	CursorState(ctx context.Context, displayID uint32) (kongproto.RemoteHostCursorState, error)
 }
 
 type remoteHostDisplayModeBackend interface {
-	DisplayModes(ctx context.Context, displayID uint32) ([]kongrpc.RemoteHostDisplayMode, error)
+	DisplayModes(ctx context.Context, displayID uint32) ([]kongproto.RemoteHostDisplayMode, error)
 	SetDisplayMode(ctx context.Context, displayID uint32, width, height int, hidpi bool) error
 	RestoreDisplayModes(ctx context.Context) error
 }
 
 type remoteHostVirtualDisplayBackend interface {
-	EnsureVirtualDisplay(ctx context.Context, width, height int, hidpi bool) (kongrpc.RemoteHostDisplay, error)
+	EnsureVirtualDisplay(ctx context.Context, width, height int, hidpi bool) (kongproto.RemoteHostDisplay, error)
 	DestroyVirtualDisplay(ctx context.Context) error
 }
 
 type remoteHostAppWorkspaceBackend interface {
-	Apps(ctx context.Context) ([]kongrpc.RemoteHostApp, error)
+	Apps(ctx context.Context) ([]kongproto.RemoteHostApp, error)
 	OpenApp(ctx context.Context, bundleID, path string) error
-	FocusWindow(ctx context.Context, pid int, windowID, displayID uint32, fit bool) (kongrpc.RemoteHostWindowPlacement, error)
+	FocusWindow(ctx context.Context, pid int, windowID, displayID uint32, fit bool) (kongproto.RemoteHostWindowPlacement, error)
 	WindowAction(ctx context.Context, pid int, windowID uint32, action string) error
 	RestoreWindows(ctx context.Context) error
 }
@@ -160,7 +161,7 @@ func NewRemoteHostManager(opts RemoteHostManagerOptions) (*RemoteHostManager, er
 		tickets:      newHostStreamTicketStore(),
 		deviceLookup: opts.DeviceLookup,
 		trustPerm: remoteHostTrustPermState{
-			permFlowing: make(map[kongrpc.RemoteHostPermission]bool),
+			permFlowing: make(map[kongproto.RemoteHostPermission]bool),
 		},
 	}
 	m.audit = newRemoteHostAuditLog(opts.StateDir, env.Clock)
@@ -218,12 +219,12 @@ func (m *RemoteHostManager) trustedHelper() bool {
 // requireTrustedHelper rejects a desktop capability call when the running
 // helper is not the signed Kong Server bundle. remotehost.status stays available
 // so the caller can read the reported reason.
-func (m *RemoteHostManager) requireTrustedHelper() *kongrpc.APIError {
+func (m *RemoteHostManager) requireTrustedHelper() *kongproto.APIError {
 	if m == nil || m.env.Backend == nil {
-		return kongrpc.RemoteHostAPIError(kongrpc.ErrCodeRemoteHostUnsupported, remoteHostTrustMessage)
+		return kongproto.RemoteHostAPIError(kongproto.ErrCodeRemoteHostUnsupported, remoteHostTrustMessage)
 	}
 	if !m.runtimeTrust().trusted {
-		return kongrpc.RemoteHostAPIError(kongrpc.ErrCodeRemoteHostUnsupported, remoteHostTrustMessage)
+		return kongproto.RemoteHostAPIError(kongproto.ErrCodeRemoteHostUnsupported, remoteHostTrustMessage)
 	}
 	return nil
 }
@@ -266,10 +267,10 @@ func (m *RemoteHostManager) runtimeTrust() remoteHostRuntimeTrust {
 	if strings.TrimSpace(info.CDHash) != "" {
 		verdict.mode = "adhoc"
 	}
-	if info.BundleID == kongrpc.ServerBundleID && strings.TrimSpace(info.TeamID) != "" {
+	if info.BundleID == kongproto.ServerBundleID && strings.TrimSpace(info.TeamID) != "" {
 		trusted := true
 		if runtime.GOOS == "darwin" && info.ProcessID == selfPID {
-			trusted = info.HardenedTrusted && strings.TrimSpace(info.TeamID) == kongrpc.ExpectedKongTeamID()
+			trusted = info.HardenedTrusted && strings.TrimSpace(info.TeamID) == daemonctl.ExpectedKongTeamID()
 		}
 		if trusted {
 			verdict = remoteHostRuntimeTrust{trusted: true, mode: "developer_id"}
@@ -292,7 +293,7 @@ func (m *RemoteHostManager) runtimeTrust() remoteHostRuntimeTrust {
 const remoteHostConfigKey = "remotehost"
 
 func (m *RemoteHostManager) loadSettings() {
-	m.settings = kongrpc.RemoteHostSettings{
+	m.settings = kongproto.RemoteHostSettings{
 		AllowLocalScreenView: true,
 		MaxSessionMinutes:    remoteHostDefaultMinute,
 		AuditRetentionDays:   remoteHostDefaultKeepDay,
@@ -302,7 +303,7 @@ func (m *RemoteHostManager) loadSettings() {
 		return
 	}
 	defer func() { _ = db.Close() }()
-	var loaded kongrpc.RemoteHostSettings
+	var loaded kongproto.RemoteHostSettings
 	if _, ok, gErr := db.GetConfigJSON(remoteHostConfigKey, &loaded); gErr == nil && ok {
 		if loaded.MaxSessionMinutes <= 0 {
 			loaded.MaxSessionMinutes = remoteHostDefaultMinute
@@ -325,9 +326,9 @@ func (m *RemoteHostManager) saveSettingsLocked() error {
 }
 
 // deviceCredential resolves the current desktop credential for a device.
-func (m *RemoteHostManager) deviceCredential(deviceID string) (kongrpc.PairedClientSummary, bool) {
+func (m *RemoteHostManager) deviceCredential(deviceID string) (kongproto.PairedClientSummary, bool) {
 	if m.deviceLookup == nil {
-		return kongrpc.PairedClientSummary{}, false
+		return kongproto.PairedClientSummary{}, false
 	}
 	return m.deviceLookup(deviceID)
 }
@@ -375,13 +376,13 @@ func (m *RemoteHostManager) ApplyDeviceChange(deviceID string, screenView, deskt
 }
 
 // Subject classifies one admission-checked principal.
-func (m *RemoteHostManager) Subject(p kongrpc.Principal) remoteHostSubject {
+func (m *RemoteHostManager) Subject(p kongproto.Principal) remoteHostSubject {
 	return m.authz.Subject(p, m.now())
 }
 
 // Status reports passive host state for one subject.
-func (m *RemoteHostManager) Status(subj remoteHostSubject) kongrpc.RemoteHostStatus {
-	st := kongrpc.RemoteHostStatus{Platform: "darwin", ServerUI: m.serverUI}
+func (m *RemoteHostManager) Status(subj remoteHostSubject) kongproto.RemoteHostStatus {
+	st := kongproto.RemoteHostStatus{Platform: "darwin", ServerUI: m.serverUI}
 	if m.env.Backend != nil {
 		trust := m.runtimeTrust()
 		st.Available = trust.trusted
@@ -408,11 +409,11 @@ func (m *RemoteHostManager) Status(subj remoteHostSubject) kongrpc.RemoteHostSta
 		}
 	}
 	if m.env.Permissions != nil {
-		st.ScreenRecording = m.permissionState(kongrpc.RemoteHostPermissionScreenRecording)
-		st.Accessibility = m.permissionState(kongrpc.RemoteHostPermissionAccessibility)
+		st.ScreenRecording = m.permissionState(kongproto.RemoteHostPermissionScreenRecording)
+		st.Accessibility = m.permissionState(kongproto.RemoteHostPermissionAccessibility)
 	}
-	st.ScreenCaptureReady = st.ScreenRecording == kongrpc.RemoteHostPermissionGranted
-	st.AccessibilityReady = st.Accessibility == kongrpc.RemoteHostPermissionGranted
+	st.ScreenCaptureReady = st.ScreenRecording == kongproto.RemoteHostPermissionGranted
+	st.AccessibilityReady = st.Accessibility == kongproto.RemoteHostPermissionGranted
 	st.SecureInput = m.env.IsSecureInput()
 	st.ScreenLocked = m.env.IsScreenLocked()
 	st.GuideAvailable = subj.kind == remoteHostSubjectLocalUI && m.serverUI
@@ -450,20 +451,20 @@ func (m *RemoteHostManager) Status(subj remoteHostSubject) kongrpc.RemoteHostSta
 	return st
 }
 
-func (m *RemoteHostManager) permissionState(p kongrpc.RemoteHostPermission) kongrpc.RemoteHostPermissionState {
+func (m *RemoteHostManager) permissionState(p kongproto.RemoteHostPermission) kongproto.RemoteHostPermissionState {
 	if m.env.Permissions == nil {
-		return kongrpc.RemoteHostPermissionUnsupported
+		return kongproto.RemoteHostPermissionUnsupported
 	}
 	state, err := m.env.Permissions.Check(p)
 	if err != nil {
-		return kongrpc.RemoteHostPermissionUnknown
+		return kongproto.RemoteHostPermissionUnknown
 	}
 	return state
 }
 
 // PermissionState reports the passive permission state without asking macOS
 // or opening any system surface.
-func (m *RemoteHostManager) PermissionState(p kongrpc.RemoteHostPermission) kongrpc.RemoteHostPermissionState {
+func (m *RemoteHostManager) PermissionState(p kongproto.RemoteHostPermission) kongproto.RemoteHostPermissionState {
 	return m.permissionState(p)
 }
 
@@ -471,7 +472,7 @@ func (m *RemoteHostManager) PermissionState(p kongrpc.RemoteHostPermission) kong
 // the local confirmation, the system prompt, the passive recheck and the drag
 // card, so a second click observes the running flow instead of stacking a
 // second prompt or card.
-func (m *RemoteHostManager) BeginPermissionFlow(p kongrpc.RemoteHostPermission) bool {
+func (m *RemoteHostManager) BeginPermissionFlow(p kongproto.RemoteHostPermission) bool {
 	m.trustPerm.permFlowMu.Lock()
 	defer m.trustPerm.permFlowMu.Unlock()
 	if m.trustPerm.permFlowing[p] {
@@ -482,7 +483,7 @@ func (m *RemoteHostManager) BeginPermissionFlow(p kongrpc.RemoteHostPermission) 
 }
 
 // EndPermissionFlow releases the reservation taken by BeginPermissionFlow.
-func (m *RemoteHostManager) EndPermissionFlow(p kongrpc.RemoteHostPermission) {
+func (m *RemoteHostManager) EndPermissionFlow(p kongproto.RemoteHostPermission) {
 	m.trustPerm.permFlowMu.Lock()
 	delete(m.trustPerm.permFlowing, p)
 	m.trustPerm.permFlowMu.Unlock()
@@ -491,13 +492,13 @@ func (m *RemoteHostManager) EndPermissionFlow(p kongrpc.RemoteHostPermission) {
 // AuthorizePermission is the local authorize flow for direct callers. It
 // claims the flow itself; the RPC path confirms locally first and calls
 // AuthorizePermissionConfirmed, so the claim can cover the confirmation too.
-func (m *RemoteHostManager) AuthorizePermission(_ context.Context, subj remoteHostSubject, p kongrpc.RemoteHostPermission) (kongrpc.RemoteHostPermissionState, error) {
+func (m *RemoteHostManager) AuthorizePermission(_ context.Context, subj remoteHostSubject, p kongproto.RemoteHostPermission) (kongproto.RemoteHostPermissionState, error) {
 	return m.authorizePermission(subj, p, false)
 }
 
 // AuthorizePermissionConfirmed continues a flow the caller has already
 // claimed with BeginPermissionFlow after the local confirmation.
-func (m *RemoteHostManager) AuthorizePermissionConfirmed(_ context.Context, subj remoteHostSubject, p kongrpc.RemoteHostPermission) (kongrpc.RemoteHostPermissionState, error) {
+func (m *RemoteHostManager) AuthorizePermissionConfirmed(_ context.Context, subj remoteHostSubject, p kongproto.RemoteHostPermission) (kongproto.RemoteHostPermissionState, error) {
 	return m.authorizePermission(subj, p, true)
 }
 
@@ -505,7 +506,7 @@ func (m *RemoteHostManager) AuthorizePermissionConfirmed(_ context.Context, subj
 // its system prompt at most once per code identity, so the first attempt asks
 // in the background and then rechecks passively; the drag card appears only
 // while the permission is still missing.
-func (m *RemoteHostManager) authorizePermission(subj remoteHostSubject, p kongrpc.RemoteHostPermission, claimed bool) (kongrpc.RemoteHostPermissionState, error) {
+func (m *RemoteHostManager) authorizePermission(subj remoteHostSubject, p kongproto.RemoteHostPermission, claimed bool) (kongproto.RemoteHostPermissionState, error) {
 	release := func() {
 		if claimed {
 			m.EndPermissionFlow(p)
@@ -513,18 +514,18 @@ func (m *RemoteHostManager) authorizePermission(subj remoteHostSubject, p kongrp
 	}
 	if err := m.authz.Authorize(subj, remoteHostActionAdmin); err != nil {
 		release()
-		return kongrpc.RemoteHostPermissionUnknown, err
+		return kongproto.RemoteHostPermissionUnknown, err
 	}
 	if apiErr := m.requireTrustedHelper(); apiErr != nil {
 		release()
-		return kongrpc.RemoteHostPermissionUnknown, apiErr
+		return kongproto.RemoteHostPermissionUnknown, apiErr
 	}
 	if m.env.Permissions == nil {
 		release()
-		return kongrpc.RemoteHostPermissionUnsupported, nil
+		return kongproto.RemoteHostPermissionUnsupported, nil
 	}
 	state := m.permissionState(p)
-	if state == kongrpc.RemoteHostPermissionGranted {
+	if state == kongproto.RemoteHostPermissionGranted {
 		release()
 		return state, nil
 	}
@@ -541,7 +542,7 @@ func (m *RemoteHostManager) authorizePermission(subj remoteHostSubject, p kongrp
 // passively before handing over to the guide. permissionflow.Request waits for
 // the user, so it owns a background goroutine and the flow reservation until
 // the request and any card have finished.
-func (m *RemoteHostManager) startPermissionRequest(p kongrpc.RemoteHostPermission) {
+func (m *RemoteHostManager) startPermissionRequest(p kongproto.RemoteHostPermission) {
 	identity := m.identityLabel()
 	requested := m.promptedIdentity(identity, p)
 	go func() {
@@ -557,7 +558,7 @@ func (m *RemoteHostManager) startPermissionRequest(p kongrpc.RemoteHostPermissio
 			}
 			m.RecordPrompt(identity, p)
 		}
-		if m.permissionState(p) == kongrpc.RemoteHostPermissionGranted {
+		if m.permissionState(p) == kongproto.RemoteHostPermissionGranted {
 			return
 		}
 		if !m.serverUI || m.env.Permissions == nil {
@@ -570,17 +571,17 @@ func (m *RemoteHostManager) startPermissionRequest(p kongrpc.RemoteHostPermissio
 }
 
 // GuidePermission is the drag-card flow for direct callers.
-func (m *RemoteHostManager) GuidePermission(ctx context.Context, subj remoteHostSubject, p kongrpc.RemoteHostPermission) (kongrpc.RemoteHostPermissionState, error) {
+func (m *RemoteHostManager) GuidePermission(ctx context.Context, subj remoteHostSubject, p kongproto.RemoteHostPermission) (kongproto.RemoteHostPermissionState, error) {
 	return m.guidePermission(ctx, subj, p, false)
 }
 
 // GuidePermissionConfirmed continues a flow the caller already claimed.
-func (m *RemoteHostManager) GuidePermissionConfirmed(ctx context.Context, subj remoteHostSubject, p kongrpc.RemoteHostPermission) (kongrpc.RemoteHostPermissionState, error) {
+func (m *RemoteHostManager) GuidePermissionConfirmed(ctx context.Context, subj remoteHostSubject, p kongproto.RemoteHostPermission) (kongproto.RemoteHostPermissionState, error) {
 	return m.guidePermission(ctx, subj, p, true)
 }
 
 // guidePermission opens the drag card for a permission that is still missing.
-func (m *RemoteHostManager) guidePermission(_ context.Context, subj remoteHostSubject, p kongrpc.RemoteHostPermission, claimed bool) (kongrpc.RemoteHostPermissionState, error) {
+func (m *RemoteHostManager) guidePermission(_ context.Context, subj remoteHostSubject, p kongproto.RemoteHostPermission, claimed bool) (kongproto.RemoteHostPermissionState, error) {
 	release := func() {
 		if claimed {
 			m.EndPermissionFlow(p)
@@ -588,19 +589,19 @@ func (m *RemoteHostManager) guidePermission(_ context.Context, subj remoteHostSu
 	}
 	if err := m.authz.Authorize(subj, remoteHostActionAdmin); err != nil {
 		release()
-		return kongrpc.RemoteHostPermissionUnknown, err
+		return kongproto.RemoteHostPermissionUnknown, err
 	}
 	if apiErr := m.requireTrustedHelper(); apiErr != nil {
 		release()
-		return kongrpc.RemoteHostPermissionUnknown, apiErr
+		return kongproto.RemoteHostPermissionUnknown, apiErr
 	}
 	if !m.serverUI {
 		release()
-		return kongrpc.RemoteHostPermissionUnknown, kongrpc.RemoteHostAPIError(kongrpc.ErrCodePermissionNeedsRestart, "Kong Server must run with --ui to guide permissions.")
+		return kongproto.RemoteHostPermissionUnknown, kongproto.RemoteHostAPIError(kongproto.ErrCodePermissionNeedsRestart, "Kong Server must run with --ui to guide permissions.")
 	}
 	if m.env.Permissions == nil {
 		release()
-		return kongrpc.RemoteHostPermissionUnsupported, nil
+		return kongproto.RemoteHostPermissionUnsupported, nil
 	}
 	if !claimed {
 		if !m.BeginPermissionFlow(p) {
@@ -614,32 +615,32 @@ func (m *RemoteHostManager) guidePermission(_ context.Context, subj remoteHostSu
 // OpenSettingsOrGuide opens the privacy pane for an already granted
 // permission and the drag card otherwise, so both local entries land on the
 // same surface.
-func (m *RemoteHostManager) OpenSettingsOrGuide(ctx context.Context, subj remoteHostSubject, p kongrpc.RemoteHostPermission) (kongrpc.RemoteHostPermissionState, error) {
+func (m *RemoteHostManager) OpenSettingsOrGuide(ctx context.Context, subj remoteHostSubject, p kongproto.RemoteHostPermission) (kongproto.RemoteHostPermissionState, error) {
 	return m.openSettingsOrGuide(ctx, subj, p, false)
 }
 
 // OpenSettingsOrGuideConfirmed continues a flow the caller already claimed.
-func (m *RemoteHostManager) OpenSettingsOrGuideConfirmed(ctx context.Context, subj remoteHostSubject, p kongrpc.RemoteHostPermission) (kongrpc.RemoteHostPermissionState, error) {
+func (m *RemoteHostManager) OpenSettingsOrGuideConfirmed(ctx context.Context, subj remoteHostSubject, p kongproto.RemoteHostPermission) (kongproto.RemoteHostPermissionState, error) {
 	return m.openSettingsOrGuide(ctx, subj, p, true)
 }
 
-func (m *RemoteHostManager) openSettingsOrGuide(ctx context.Context, subj remoteHostSubject, p kongrpc.RemoteHostPermission, claimed bool) (kongrpc.RemoteHostPermissionState, error) {
-	if m.permissionState(p) != kongrpc.RemoteHostPermissionGranted {
+func (m *RemoteHostManager) openSettingsOrGuide(ctx context.Context, subj remoteHostSubject, p kongproto.RemoteHostPermission, claimed bool) (kongproto.RemoteHostPermissionState, error) {
+	if m.permissionState(p) != kongproto.RemoteHostPermissionGranted {
 		return m.guidePermission(ctx, subj, p, claimed)
 	}
 	if claimed {
 		m.EndPermissionFlow(p)
 	}
 	if err := m.OpenPermissionSettings(subj, p); err != nil {
-		return kongrpc.RemoteHostPermissionUnknown, err
+		return kongproto.RemoteHostPermissionUnknown, err
 	}
-	return kongrpc.RemoteHostPermissionGranted, nil
+	return kongproto.RemoteHostPermissionGranted, nil
 }
 
 // startPermissionGuide shows the drag card off the RPC goroutine and keeps
 // the flow claimed until the user closes it. permissionflow.Guide waits for
 // the user, and a closed card is never reopened automatically.
-func (m *RemoteHostManager) startPermissionGuide(p kongrpc.RemoteHostPermission) {
+func (m *RemoteHostManager) startPermissionGuide(p kongproto.RemoteHostPermission) {
 	go func() {
 		defer m.EndPermissionFlow(p)
 		guideCtx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
@@ -650,7 +651,7 @@ func (m *RemoteHostManager) startPermissionGuide(p kongrpc.RemoteHostPermission)
 
 // promptedIdentity reports whether this signed identity was already asked for
 // one permission. It selects between the one system prompt and the guide card.
-func (m *RemoteHostManager) promptedIdentity(identity string, p kongrpc.RemoteHostPermission) bool {
+func (m *RemoteHostManager) promptedIdentity(identity string, p kongproto.RemoteHostPermission) bool {
 	identity = strings.TrimSpace(identity)
 	if identity == "" {
 		return false
@@ -658,14 +659,14 @@ func (m *RemoteHostManager) promptedIdentity(identity string, p kongrpc.RemoteHo
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	info := m.settings.PromptedIdentities[identity]
-	if p == kongrpc.RemoteHostPermissionScreenRecording {
+	if p == kongproto.RemoteHostPermissionScreenRecording {
 		return info.ScreenRecording
 	}
 	return info.Accessibility
 }
 
 // OpenPermissionSettings opens the relevant pane of System Settings.
-func (m *RemoteHostManager) OpenPermissionSettings(subj remoteHostSubject, p kongrpc.RemoteHostPermission) error {
+func (m *RemoteHostManager) OpenPermissionSettings(subj remoteHostSubject, p kongproto.RemoteHostPermission) error {
 	if err := m.authz.Authorize(subj, remoteHostActionAdmin); err != nil {
 		return err
 	}
@@ -673,13 +674,13 @@ func (m *RemoteHostManager) OpenPermissionSettings(subj remoteHostSubject, p kon
 		return apiErr
 	}
 	if m.env.Permissions == nil {
-		return kongrpc.RemoteHostAPIError(kongrpc.ErrCodeRemoteHostUnsupported, "Permissions are not available on this platform.")
+		return kongproto.RemoteHostAPIError(kongproto.ErrCodeRemoteHostUnsupported, "Permissions are not available on this platform.")
 	}
 	return m.env.Permissions.OpenSettings(p)
 }
 
 // Displays enumerates shareable displays after view authorization.
-func (m *RemoteHostManager) Displays(ctx context.Context, subj remoteHostSubject) ([]kongrpc.RemoteHostDisplay, error) {
+func (m *RemoteHostManager) Displays(ctx context.Context, subj remoteHostSubject) ([]kongproto.RemoteHostDisplay, error) {
 	if err := m.authz.Authorize(subj, remoteHostActionEnumerate); err != nil {
 		return nil, err
 	}
@@ -689,14 +690,14 @@ func (m *RemoteHostManager) Displays(ctx context.Context, subj remoteHostSubject
 	if err := m.requireViewPolicy(subj); err != nil {
 		return nil, err
 	}
-	if st := m.permissionState(kongrpc.RemoteHostPermissionScreenRecording); st != kongrpc.RemoteHostPermissionGranted {
-		return nil, kongrpc.RemoteHostAPIError(kongrpc.ErrCodePermissionRequired, "Screen recording is not granted to Kong Server.")
+	if st := m.permissionState(kongproto.RemoteHostPermissionScreenRecording); st != kongproto.RemoteHostPermissionGranted {
+		return nil, kongproto.RemoteHostAPIError(kongproto.ErrCodePermissionRequired, "Screen recording is not granted to Kong Server.")
 	}
 	return m.env.Backend.Displays(ctx)
 }
 
 // Windows enumerates shareable windows, excluding Kong's own windows.
-func (m *RemoteHostManager) Windows(ctx context.Context, subj remoteHostSubject) ([]kongrpc.RemoteHostWindow, error) {
+func (m *RemoteHostManager) Windows(ctx context.Context, subj remoteHostSubject) ([]kongproto.RemoteHostWindow, error) {
 	if err := m.authz.Authorize(subj, remoteHostActionEnumerate); err != nil {
 		return nil, err
 	}
@@ -706,8 +707,8 @@ func (m *RemoteHostManager) Windows(ctx context.Context, subj remoteHostSubject)
 	if err := m.requireViewPolicy(subj); err != nil {
 		return nil, err
 	}
-	if st := m.permissionState(kongrpc.RemoteHostPermissionScreenRecording); st != kongrpc.RemoteHostPermissionGranted {
-		return nil, kongrpc.RemoteHostAPIError(kongrpc.ErrCodePermissionRequired, "Screen recording is not granted to Kong Server.")
+	if st := m.permissionState(kongproto.RemoteHostPermissionScreenRecording); st != kongproto.RemoteHostPermissionGranted {
+		return nil, kongproto.RemoteHostAPIError(kongproto.ErrCodePermissionRequired, "Screen recording is not granted to Kong Server.")
 	}
 	all, err := m.env.Backend.Windows(ctx)
 	if err != nil {
@@ -725,7 +726,7 @@ func (m *RemoteHostManager) Windows(ctx context.Context, subj remoteHostSubject)
 
 func (m *RemoteHostManager) requireViewPolicy(subj remoteHostSubject) error {
 	if subj.isLocal() && !m.settings.AllowLocalScreenView {
-		return kongrpc.RemoteHostAPIError(kongrpc.ErrCodeRemoteDisabled, "Local screen viewing is turned off in Kong Server.")
+		return kongproto.RemoteHostAPIError(kongproto.ErrCodeRemoteDisabled, "Local screen viewing is turned off in Kong Server.")
 	}
 	return nil
 }

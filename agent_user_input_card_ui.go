@@ -822,7 +822,7 @@ func (a *app) renderAgentUserInputCard(c *ui.Context, args agentUserInputCardArg
 }
 
 func (a *app) renderAgentAnsweredInputCard(c *ui.Context, p uiPalette, tones agentTones, tx locales.Messages, id string, rec agentAnsweredUserInput) {
-	ui.Column(c.Key("answered-input-" + id)).FillWidth().MinWidth(0).Padding(2, 0, 2, 0).Children(func() {
+	ui.Column(c.Key("answered-input-"+id)).FillWidth().MinWidth(0).Padding(2, 0, 2, 0).Children(func() {
 		card := ui.Column(c).FillWidth().MinWidth(0).Radius(12).
 			Border(0.75, tones.CardBorder).Background(tones.CardBg).Clip()
 		card.Children(func() {

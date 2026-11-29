@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"os"
 	"path/filepath"
@@ -134,9 +135,9 @@ func isKongdNotFoundErr(err error) bool {
 	if err == nil {
 		return false
 	}
-	var apiErr *kongrpc.APIError
+	var apiErr *kongproto.APIError
 	if errors.As(err, &apiErr) {
-		return apiErr.Status == 404 || apiErr.Code == kongrpc.ErrCodeNotFound
+		return apiErr.Status == 404 || apiErr.Code == kongproto.ErrCodeNotFound
 	}
 	return false
 }

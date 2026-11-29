@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/daemonctl"
+	"kong/internal/kongproto"
 )
 
 func TestArtideckUpdatePairSelection(t *testing.T) {
@@ -124,7 +126,7 @@ func TestArtideckUpdateDefersForLiveView(t *testing.T) {
 	const initialVersion = "1.105.2"
 	const nextVersion = "1.105.4"
 	nextRelease, sourceDownloads := startMockArtideckUpdateRegistry(t, initialVersion, nextVersion)
-	m, err := NewExtensionManager(ExtensionManagerOptions{Config: kongrpc.Config{StateDir: t.TempDir()}})
+	m, err := NewExtensionManager(ExtensionManagerOptions{Config: daemonctl.Config{StateDir: t.TempDir()}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +134,7 @@ func TestArtideckUpdateDefersForLiveView(t *testing.T) {
 	if _, err := m.Install(ctx, kongrpc.PluginInstallInput{ID: "artideck", AutoGrant: true}); err != nil {
 		t.Fatal(err)
 	}
-	ticket, err := m.IssueViewTicket(kongrpc.PluginIssueViewTicketInput{PluginID: "artideck"}, kongrpc.Principal{})
+	ticket, err := m.IssueViewTicket(kongrpc.PluginIssueViewTicketInput{PluginID: "artideck"}, kongproto.Principal{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,15 +187,16 @@ func startArtideckUpdateTestServer(t *testing.T) (*Server, *kongrpc.Client, stri
 		}
 		ps.CompleteTurn(turnID, "completed", "done", "")
 	})
-	cfg := isolatedResourceConfig(t)
-	cfg.DisableMCPHTTP = true
-	cfg.AllowAnonymous = true
-	cfg.AgentDrivers = map[string]agentsvc.ProviderDriver{
+	deps := isolatedResourceDeps(t)
+	deps.AgentDrivers = map[string]agentsvc.ProviderDriver{
 		agentsvc.DriverCodex: drv,
 	}
-	srv, _, stateDir := startPhase1TestServer(t, cfg)
+	srv, _, stateDir := startPhase1TestServer(t, daemonctl.Config{
+		DisableMCPHTTP: true,
+		AllowAnonymous: true,
+	}, WithServerDeps(deps))
 	cli, err := kongrpc.ConnectControl(t.Context(), kongrpc.ClientOptions{
-		Config:   kongrpc.Config{StateDir: stateDir, SocketPath: srv.cfg.SocketPath},
+		Config:   daemonctl.Config{StateDir: stateDir, SocketPath: srv.cfg.SocketPath},
 		Endpoint: srv.cfg.Endpoint,
 	})
 	if err != nil {
@@ -420,13 +423,13 @@ func TestArtideckForceRestartUpdateKillsStuckRuntimeAndRevokesTickets(t *testing
 
 	// Simulate a stuck managed Artideck Hub process whose graceful stop command fails.
 	stuckCmd := exec.Command("sleep", "60")
-	kongrpc.SetExtProcessGroup(stuckCmd)
+	daemonctl.SetExtProcessGroup(stuckCmd)
 	if err := stuckCmd.Start(); err != nil {
 		t.Fatalf("start dummy hub process: %v", err)
 	}
 	stuckPID := stuckCmd.Process.Pid
 	go func() { _ = stuckCmd.Wait() }()
-	t.Cleanup(func() { kongrpc.KillExtProcessGroup(stuckPID) })
+	t.Cleanup(func() { daemonctl.KillExtProcessGroup(stuckPID) })
 
 	serverDir := filepath.Join(srv.extMgr.pluginDataDir("artideck"), "server")
 	if err := os.MkdirAll(serverDir, 0700); err != nil {
@@ -447,7 +450,7 @@ func TestArtideckForceRestartUpdateKillsStuckRuntimeAndRevokesTickets(t *testing
 
 	ticket, err := srv.extMgr.IssueViewTicket(kongrpc.PluginIssueViewTicketInput{
 		PluginID: "artideck", ProjectRoot: projDir, SessionID: sess.ID, RouteKind: "hub",
-	}, kongrpc.Principal{})
+	}, kongproto.Principal{})
 	if err != nil {
 		t.Fatal(err)
 	}

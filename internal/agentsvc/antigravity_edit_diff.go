@@ -99,7 +99,7 @@ func sanitizeAntigravityValue(v any, budget *agyPayloadBudget, depth int) (any, 
 			if k == "blob" && strings.HasPrefix(strings.ToLower(mimeStr), "image/") {
 				continue
 			}
-			if (k == "formatted_output" || k == "formattedOutput") {
+			if k == "formatted_output" || k == "formattedOutput" {
 				if es, ok := entry.(string); ok && (es == combA || es == combB) {
 					continue
 				}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/locales"
 	"math"
@@ -308,7 +309,7 @@ func (a *app) remoteDesktopEnsureAppModeVirtualDisplayAsync(gen uint64) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		var out struct {
-			Display kongrpc.RemoteHostDisplay `json:"display"`
+			Display kongproto.RemoteHostDisplay `json:"display"`
 		}
 		_, err := client.Call(ctx, "remotehost.display.virtual.ensure", map[string]any{
 			"width": w, "height": h, "hidpi": true,
@@ -342,7 +343,7 @@ func (a *app) remoteDesktopEnsureAppModeVirtualDisplayAsync(gen uint64) {
 				cur.displays = append(cur.displays, out.Display)
 			}
 			if cur.target.Kind != "display" || cur.target.DisplayID != out.Display.ID || cur.stream == nil {
-				a.startRemoteDesktopTarget(kongrpc.RemoteHostTarget{Kind: "display", DisplayID: out.Display.ID}, false)
+				a.startRemoteDesktopTarget(kongproto.RemoteHostTarget{Kind: "display", DisplayID: out.Display.ID}, false)
 			}
 		})
 	}()
@@ -495,7 +496,7 @@ func (a *app) remoteDesktopVerifyPlacedWindow(gen uint64, client *kongrpc.Client
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	var winOut struct {
-		Windows []kongrpc.RemoteHostWindow `json:"windows"`
+		Windows []kongproto.RemoteHostWindow `json:"windows"`
 	}
 	if _, err := client.Call(ctx, "remotehost.windows", map[string]any{"on_screen_only": false}, &winOut); err != nil {
 		return
@@ -581,7 +582,7 @@ func (a *app) remoteDesktopVerifyPlacedWindow(gen uint64, client *kongrpc.Client
 	})
 }
 
-func rdWindowsEqual(a, b []kongrpc.RemoteHostWindow) bool {
+func rdWindowsEqual(a, b []kongproto.RemoteHostWindow) bool {
 	if len(a) != len(b) {
 		return false
 	}
@@ -593,7 +594,7 @@ func rdWindowsEqual(a, b []kongrpc.RemoteHostWindow) bool {
 	return true
 }
 
-func rdAppsEqual(a, b []kongrpc.RemoteHostApp) bool {
+func rdAppsEqual(a, b []kongproto.RemoteHostApp) bool {
 	if len(a) != len(b) {
 		return false
 	}
@@ -648,10 +649,10 @@ func (a *app) remoteDesktopRefreshAppLibrary() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
 		var winOut struct {
-			Windows []kongrpc.RemoteHostWindow `json:"windows"`
+			Windows []kongproto.RemoteHostWindow `json:"windows"`
 		}
 		var appOut struct {
-			Apps []kongrpc.RemoteHostApp `json:"apps"`
+			Apps []kongproto.RemoteHostApp `json:"apps"`
 		}
 		var winErr, appErr error
 		var wg sync.WaitGroup

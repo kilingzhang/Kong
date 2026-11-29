@@ -16,7 +16,8 @@ import (
 	"golang.org/x/sys/unix"
 
 	"kong/internal/agentsvc"
-	"kong/internal/kongrpc"
+	"kong/internal/daemonctl"
+	"kong/internal/kongproto"
 	"kong/internal/resourcediag"
 	"kong/internal/termsvc"
 )
@@ -57,26 +58,29 @@ func TestSessionResourcePolicyOverridesPersist(t *testing.T) {
 }
 
 func TestSessionResourceRPCRegistrationAndAdmission(t *testing.T) {
-	srv, _, _ := startPhase1TestServer(t, isolatedResourceConfig(t))
+	srv, _, _ := startPhase1TestServer(t, daemonctl.Config{}, WithServerDeps(isolatedResourceDeps(t)))
 	for _, name := range []string{"resource.protection.set", "resource.protection.get", "resource.protection.resume"} {
 		m, ok := srv.goMethods[name]
 		if !ok {
 			t.Fatalf("method %s missing", name)
 		}
-		if _, e := m.handler(context.Background(), kongrpc.Principal{Admission: kongrpc.AdmissionAnonymous}, nil); e == nil || e.Status != 403 {
+		if _, e := m.handler(context.Background(), kongproto.Principal{Admission: kongproto.AdmissionAnonymous}, nil); e == nil || e.Status != 403 {
 			t.Fatalf("%s accepted anonymous: %v", name, e)
 		}
 	}
 }
 
-func isolatedResourceConfig(t *testing.T) kongrpc.Config {
+func isolatedResourceDeps(t *testing.T) ServerDeps {
 	t.Helper()
 	t.Setenv("PATH", "/bin:/usr/bin")
-	return kongrpc.Config{CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
-		return nil, "", fmt.Errorf("no test provider")
-	}, ClaudeProbe: func(context.Context, string, string, []string) (agentsvc.ClaudeCapabilitiesProbe, error) {
-		return agentsvc.ClaudeCapabilitiesProbe{}, fmt.Errorf("no test provider")
-	}}
+	return ServerDeps{
+		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
+			return nil, "", fmt.Errorf("no test provider")
+		},
+		ClaudeProbe: func(context.Context, string, string, []string) (agentsvc.ClaudeCapabilitiesProbe, error) {
+			return agentsvc.ClaudeCapabilitiesProbe{}, fmt.Errorf("no test provider")
+		},
+	}
 }
 
 func TestSessionResourceProtectionStopsOnlyOwnedTerminal(t *testing.T) {
@@ -90,7 +94,7 @@ func TestSessionResourceProtectionStopsOnlyOwnedTerminal(t *testing.T) {
 
 func testSessionIsolation(t *testing.T, budget resourceBudget, command []string) {
 	t.Helper()
-	srv, _, _ := startPhase1TestServer(t, isolatedResourceConfig(t))
+	srv, _, _ := startPhase1TestServer(t, daemonctl.Config{}, WithServerDeps(isolatedResourceDeps(t)))
 	ctx := t.Context()
 	dir := t.TempDir()
 	proj, _, err := srv.agent.AddProject("terminal resources", dir)
@@ -105,7 +109,7 @@ func testSessionIsolation(t *testing.T, budget resourceBudget, command []string)
 	if err != nil {
 		t.Fatal(err)
 	}
-	owner := kongrpc.Principal{Transport: "internal"}
+	owner := kongproto.Principal{Transport: "internal"}
 	var edit resourcePolicyEdit
 	edit.SessionID = a.ID
 	edit.Limits = &budget
@@ -182,9 +186,7 @@ func TestSessionResourceKernelHelper(t *testing.T) {
 }
 
 func TestSessionResourceToolLimitsAtTerminalLaunch(t *testing.T) {
-	cfg := isolatedResourceConfig(t)
-	cfg.StateDir = t.TempDir()
-	srv, err := NewServer(cfg, nil)
+	srv, err := NewServer(daemonctl.Config{StateDir: t.TempDir()}, nil, WithServerDeps(isolatedResourceDeps(t)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -284,7 +286,7 @@ func TestSessionResourceToolLimitsAtTerminalLaunch(t *testing.T) {
 	}
 	stop()
 
-	log, err := os.ReadFile(filepath.Join(cfg.StateDir, "resource-diagnostics", "protection.jsonl"))
+	log, err := os.ReadFile(filepath.Join(srv.cfg.StateDir, "resource-diagnostics", "protection.jsonl"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -338,7 +340,7 @@ func TestSessionResourceToolLimitsAtTerminalLaunch(t *testing.T) {
 }
 
 func TestSessionResourceSettingsDisableLiveHook(t *testing.T) {
-	srv, _, _ := startPhase1TestServer(t, isolatedResourceConfig(t))
+	srv, _, _ := startPhase1TestServer(t, daemonctl.Config{}, WithServerDeps(isolatedResourceDeps(t)))
 	m := srv.protection.markers
 	dir, err := m.AntigravityAliasDir()
 	if err != nil {
@@ -347,7 +349,7 @@ func TestSessionResourceSettingsDisableLiveHook(t *testing.T) {
 	guard := filepath.Join(dir, "enabled")
 	invoke := func(body string) {
 		t.Helper()
-		_, e := srv.goMethods["resource.protection.set"].handler(t.Context(), kongrpc.Principal{Transport: "internal"}, json.RawMessage(body))
+		_, e := srv.goMethods["resource.protection.set"].handler(t.Context(), kongproto.Principal{Transport: "internal"}, json.RawMessage(body))
 		if e != nil {
 			t.Fatal(e)
 		}

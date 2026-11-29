@@ -2,15 +2,17 @@
 
 package kongd
 
-import "kong/internal/kongrpc"
+import (
+	"kong/internal/kongproto"
+)
 
 // remoteHostBackendFor builds the native backend. A nil factory means this build
 // has no ScreenCaptureKit/AX implementation and remoteHost reports unsupported.
-func remoteHostBackendFor(cfg kongrpc.Config) kongrpc.RemoteHostBackend {
-	if cfg.RemoteHostFactory == nil {
+func remoteHostBackendFor(deps ServerDeps) kongproto.RemoteHostBackend {
+	if deps.RemoteHostFactory == nil {
 		return remoteHostUnsupportedBackend{}
 	}
-	backend, err := cfg.RemoteHostFactory()
+	backend, err := deps.RemoteHostFactory()
 	if err != nil || backend == nil {
 		return remoteHostUnsupportedBackend{}
 	}

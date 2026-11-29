@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"kong/internal/daemonctl"
 	"kong/internal/kongrpc"
 	"net/http"
 	"net/http/httptest"
@@ -86,7 +87,7 @@ func TestArtideckAtomicUpgradeAndIntegrityFailureRecovery(t *testing.T) {
 	t.Setenv("KONG_ARTIDECK_UPSTREAM_API_URL", registry.URL)
 	t.Setenv("KONG_ARTIDECK_NPM_REGISTRY_URL", registry.URL)
 	t.Setenv("KONG_ARTIDECK_BUNDLE_URL", "")
-	manager, err := NewExtensionManager(ExtensionManagerOptions{Config: kongrpc.Config{StateDir: t.TempDir()}})
+	manager, err := NewExtensionManager(ExtensionManagerOptions{Config: daemonctl.Config{StateDir: t.TempDir()}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +205,7 @@ func TestArtideckReusedNativeHookVersion(t *testing.T) {
 	} {
 		t.Run(bad.name, func(t *testing.T) {
 			hookBody.Store([]byte(bad.script))
-			manager, err := NewExtensionManager(ExtensionManagerOptions{Config: kongrpc.Config{StateDir: t.TempDir()}})
+			manager, err := NewExtensionManager(ExtensionManagerOptions{Config: daemonctl.Config{StateDir: t.TempDir()}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -216,7 +217,7 @@ func TestArtideckReusedNativeHookVersion(t *testing.T) {
 	}
 
 	hookBody.Store([]byte("#!/bin/sh\nprintf 'ryugi-hook 1.108.2\\n'\n"))
-	manager, err := NewExtensionManager(ExtensionManagerOptions{Config: kongrpc.Config{StateDir: t.TempDir()}})
+	manager, err := NewExtensionManager(ExtensionManagerOptions{Config: daemonctl.Config{StateDir: t.TempDir()}})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/testpreview"
 )
@@ -38,14 +39,14 @@ func TestSettingsResourceProtectionSavesOnlySelectedSession(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Motion = int(motionOff)
 	a.motion = int(motionOff)
-	host := kongrpc.HostRecord{ID: "test-host", Label: "Execution Mac"}
-	a.gw.hosts = []kongrpc.HostRecord{host}
+	host := kongproto.HostRecord{ID: "test-host", Label: "Execution Mac"}
+	a.gw.hosts = []kongproto.HostRecord{host}
 	a.gw.nodes[host.ID] = &meshNodeState{
 		Summary: kongrpc.MeshNodeSummary{
 			ID:           host.ID,
 			Label:        host.Label,
 			Online:       true,
-			Capabilities: &kongrpc.NodeCapabilities{OS: "darwin", SupportsResourceProtection: true},
+			Capabilities: &kongproto.NodeCapabilities{OS: "darwin", SupportsResourceProtection: true},
 		},
 		serverConnState: serverConnState{record: host, client: client, connected: true, gen: 1},
 	}

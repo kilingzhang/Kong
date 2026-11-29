@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/agentsvc"
 	"kong/internal/client/previewfs"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"net/url"
 	"os"
@@ -502,7 +503,7 @@ func isValidRemoteStatPath(p string) bool {
 }
 
 func isTerminalBadStatError(err error) bool {
-	var apiErr *kongrpc.APIError
+	var apiErr *kongproto.APIError
 	if !errors.As(err, &apiErr) || apiErr == nil {
 		return false
 	}

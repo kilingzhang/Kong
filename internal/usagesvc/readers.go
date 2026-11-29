@@ -514,7 +514,6 @@ type agentRawLine struct {
 	Payload   *agentRawPayload `json:"payload"`
 }
 
-
 type claudeRawCacheSplit struct {
 	Ephemeral1h json.RawMessage `json:"ephemeral_1h_input_tokens"`
 }

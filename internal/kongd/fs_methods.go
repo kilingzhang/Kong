@@ -21,6 +21,8 @@ import (
 	"unicode/utf8"
 
 	"kong/internal/agentsvc"
+	"kong/internal/daemonctl"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 )
 
@@ -140,7 +142,7 @@ func runBoundedGit(ctx context.Context, dir string, args ...string) ([]byte, boo
 	fullArgs = append(fullArgs, "--no-optional-locks", "-C", dir)
 	fullArgs = append(fullArgs, args...)
 	cmd := exec.CommandContext(runCtx, gitBin, fullArgs...)
-	kongrpc.HideCmdWindow(cmd)
+	daemonctl.HideCmdWindow(cmd)
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
 
 	stdout, err := cmd.StdoutPipe()
@@ -231,31 +233,31 @@ func (s *Server) registerFSMethods() {
 	s.RegisterMethod("fs.mkdir", "Create a directory (and missing parents) on the remote workspace filesystem.", true, s.handleFSMkdir)
 }
 
-func (s *Server) handleFSList(_ context.Context, _ kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
+func (s *Server) handleFSList(_ context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 	var in kongrpc.FSListInput
 	if len(payload) > 0 {
 		if err := json.Unmarshal(payload, &in); err != nil {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "invalid fs.list payload")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "invalid fs.list payload")
 		}
 	}
 	dirPath, home, err := resolveFSPath(in.Path)
 	if err != nil {
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 	}
 	st, err := os.Stat(dirPath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeNotFound, 404, fmt.Sprintf("directory does not exist: %s", dirPath))
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeNotFound, 404, fmt.Sprintf("directory does not exist: %s", dirPath))
 		}
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 	}
 	if !st.IsDir() {
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, fmt.Sprintf("not a directory: %s", dirPath))
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, fmt.Sprintf("not a directory: %s", dirPath))
 	}
 
 	dirEntries, err := os.ReadDir(dirPath)
 	if err != nil {
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 	}
 
 	entries := make([]kongrpc.FSEntry, 0, min(len(dirEntries), maxFSListEntries))
@@ -322,14 +324,14 @@ func (s *Server) handleFSList(_ context.Context, _ kongrpc.Principal, payload js
 	}, nil
 }
 
-func (s *Server) handleFSStat(_ context.Context, _ kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
+func (s *Server) handleFSStat(_ context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 	var in kongrpc.FSStatInput
 	if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.Path) == "" {
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "path is required")
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "path is required")
 	}
 	targetPath, _, err := resolveFSPath(in.Path)
 	if err != nil {
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 	}
 
 	lst, err := os.Lstat(targetPath)
@@ -342,7 +344,7 @@ func (s *Server) handleFSStat(_ context.Context, _ kongrpc.Principal, payload js
 				Kind:   "missing",
 			}, nil
 		}
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 	}
 
 	out := kongrpc.FSStatOutput{
@@ -390,28 +392,28 @@ func (s *Server) handleFSStat(_ context.Context, _ kongrpc.Principal, payload js
 	return out, nil
 }
 
-func (s *Server) handleFSRead(_ context.Context, _ kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
+func (s *Server) handleFSRead(_ context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 	var in kongrpc.FSReadInput
 	if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.Path) == "" {
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "path is required")
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "path is required")
 	}
 	if in.Offset < 0 {
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "offset must be >= 0")
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "offset must be >= 0")
 	}
 	targetPath, _, err := resolveFSPath(in.Path)
 	if err != nil {
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 	}
 
 	st, err := os.Stat(targetPath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeNotFound, 404, fmt.Sprintf("file does not exist: %s", targetPath))
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeNotFound, 404, fmt.Sprintf("file does not exist: %s", targetPath))
 		}
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 	}
 	if st.IsDir() {
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "cannot fs.read a directory")
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "cannot fs.read a directory")
 	}
 
 	limit := in.Limit
@@ -424,7 +426,7 @@ func (s *Server) handleFSRead(_ context.Context, _ kongrpc.Principal, payload js
 
 	f, err := os.Open(targetPath)
 	if err != nil {
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 	}
 	defer f.Close()
 
@@ -445,13 +447,13 @@ func (s *Server) handleFSRead(_ context.Context, _ kongrpc.Principal, payload js
 		}, nil
 	}
 	if _, err := f.Seek(in.Offset, io.SeekStart); err != nil {
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 	}
 
 	buf := make([]byte, limit+1)
 	n, readErr := io.ReadFull(f, buf)
 	if readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF) {
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, readErr.Error())
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, readErr.Error())
 	}
 	truncated := n > limit
 	if truncated {
@@ -483,14 +485,14 @@ func (s *Server) handleFSRead(_ context.Context, _ kongrpc.Principal, payload js
 	}, nil
 }
 
-func (s *Server) handleFSGitCheckout(ctx context.Context, _ kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
+func (s *Server) handleFSGitCheckout(ctx context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 	var in kongrpc.FSGitCheckoutInput
 	if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.Path) == "" {
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "path is required")
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "path is required")
 	}
 	targetPath, _, err := resolveFSPath(in.Path)
 	if err != nil {
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 	}
 	if apiErr := s.assertCheckoutIdle(ctx, targetPath); apiErr != nil {
 		return nil, apiErr
@@ -498,7 +500,7 @@ func (s *Server) handleFSGitCheckout(ctx context.Context, _ kongrpc.Principal, p
 	in.Path = targetPath
 	out, err := GitCheckout(ctx, in)
 	if err != nil {
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 	}
 	if s.agent != nil {
 		agentsvc.NewWorktreeBranchSync(s.agent).SyncWorktree(targetPath)

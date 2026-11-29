@@ -3,6 +3,7 @@ package kongrpc
 import (
 	"context"
 	"errors"
+	"kong/internal/kongproto"
 	"maps"
 	"net/http"
 	"strings"
@@ -16,7 +17,7 @@ type ClientBootstrapOptions struct {
 	OmitMutationIndex  bool
 	KnownIndexRevision uint64
 	KnownInstanceID    string
-	KnownPeerRevisions map[string]PeerIndexCursor
+	KnownPeerRevisions map[string]kongproto.PeerIndexCursor
 }
 
 // RecordAgentIndexRevision updates the client's cached AgentIndex revision so
@@ -43,11 +44,11 @@ func (c *Client) RecordPeerAgentIndexRevision(nodeID, instanceID string, rev uin
 	}
 	c.mu.Lock()
 	if c.lastPeerRevs == nil {
-		c.lastPeerRevs = make(map[string]PeerIndexCursor)
+		c.lastPeerRevs = make(map[string]kongproto.PeerIndexCursor)
 	}
 	prev := c.lastPeerRevs[id]
 	if prev.InstanceID != inst || rev > prev.Revision {
-		c.lastPeerRevs[id] = PeerIndexCursor{InstanceID: inst, Revision: rev}
+		c.lastPeerRevs[id] = kongproto.PeerIndexCursor{InstanceID: inst, Revision: rev}
 	}
 	c.mu.Unlock()
 }
@@ -65,7 +66,7 @@ func (c *Client) Bootstrap(ctx context.Context) (BootstrapOutput, uint64, error)
 		knownInst = strings.TrimSpace(c.opts.Bootstrap.KnownInstanceID)
 		knownRev = c.opts.Bootstrap.KnownIndexRevision
 	}
-	var knownPeers map[string]PeerIndexCursor
+	var knownPeers map[string]kongproto.PeerIndexCursor
 	if len(c.lastPeerRevs) > 0 {
 		knownPeers = maps.Clone(c.lastPeerRevs)
 	} else if len(c.opts.Bootstrap.KnownPeerRevisions) > 0 {
@@ -84,8 +85,8 @@ func (c *Client) Bootstrap(ctx context.Context) (BootstrapOutput, uint64, error)
 	}
 	seq, err := c.Call(ctx, "server.bootstrap", in, &out)
 	if err != nil && !lite {
-		var apiErr *APIError
-		if errors.As(err, &apiErr) && (apiErr.Code == ErrCodeTooLarge || apiErr.Status == http.StatusRequestEntityTooLarge) {
+		var apiErr *kongproto.APIError
+		if errors.As(err, &apiErr) && (apiErr.Code == kongproto.ErrCodeTooLarge || apiErr.Status == http.StatusRequestEntityTooLarge) {
 			var liteOut BootstrapOutput
 			liteSeq, liteErr := c.Call(ctx, "server.bootstrap", &BootstrapInput{
 				WantDataTickets:    wantTickets,
@@ -122,7 +123,7 @@ func (c *Client) Bootstrap(ctx context.Context) (BootstrapOutput, uint64, error)
 	}
 	if len(out.MeshNodes) > 0 {
 		if c.lastPeerRevs == nil {
-			c.lastPeerRevs = make(map[string]PeerIndexCursor, len(out.MeshNodes))
+			c.lastPeerRevs = make(map[string]kongproto.PeerIndexCursor, len(out.MeshNodes))
 		}
 		for _, node := range out.MeshNodes {
 			if node.IsIngress {
@@ -141,10 +142,10 @@ func (c *Client) Bootstrap(ctx context.Context) (BootstrapOutput, uint64, error)
 			case len(node.AgentIndexDeltas) > 0:
 				rev := node.AgentIndexDeltas[len(node.AgentIndexDeltas)-1].Revision
 				if rev > 0 {
-					c.lastPeerRevs[id] = PeerIndexCursor{InstanceID: inst, Revision: rev}
+					c.lastPeerRevs[id] = kongproto.PeerIndexCursor{InstanceID: inst, Revision: rev}
 				}
 			case node.AgentIndex.Revision > 0:
-				c.lastPeerRevs[id] = PeerIndexCursor{InstanceID: inst, Revision: node.AgentIndex.Revision}
+				c.lastPeerRevs[id] = kongproto.PeerIndexCursor{InstanceID: inst, Revision: node.AgentIndex.Revision}
 			}
 		}
 	}

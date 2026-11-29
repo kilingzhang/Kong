@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/testpreview"
 )
@@ -29,28 +30,28 @@ func seedTwoMachineSettingsApp(t *testing.T) (*app, *remoteDeviceSettingsState) 
 	a.prefs.Translation.BaseURL = "https://local-translate.example/v1"
 	a.prefs.Translation.Model = "local-translate-model"
 	a.gw.mu.Lock()
-	a.gw.nodeConfigs[localServerID] = kongrpc.NodeConfig{
+	a.gw.nodeConfigs[localServerID] = kongproto.NodeConfig{
 		Version: 2,
-		Integrations: kongrpc.NodeIntegrationsConfig{
+		Integrations: kongproto.NodeIntegrationsConfig{
 			FavoriteModels: []string{
 				"codex:local-codex-model",
 				"claude:local-claude-model",
 			},
 		},
-		Translation: kongrpc.NodeTranslationServiceConfig{
+		Translation: kongproto.NodeTranslationServiceConfig{
 			Enabled: true,
 			BaseURL: "https://local-translate.example/v1",
 			Model:   "local-translate-model",
 		},
 	}
-	a.gw.nodeConfigs["dev-host"] = kongrpc.NodeConfig{
+	a.gw.nodeConfigs["dev-host"] = kongproto.NodeConfig{
 		Version: 2,
-		Integrations: kongrpc.NodeIntegrationsConfig{
+		Integrations: kongproto.NodeIntegrationsConfig{
 			FavoriteModels: []string{
 				"claude:dev-claude-model",
 			},
 		},
-		Translation: kongrpc.NodeTranslationServiceConfig{
+		Translation: kongproto.NodeTranslationServiceConfig{
 			Enabled: true,
 			BaseURL: "https://dev-translate.example/v1",
 			Model:   "dev-translate-model",
@@ -59,10 +60,10 @@ func seedTwoMachineSettingsApp(t *testing.T) (*app, *remoteDeviceSettingsState) 
 	a.gw.mu.Unlock()
 
 	a.server.connected = true
-	a.server.status = kongrpc.ServerStatus{
+	a.server.status = kongproto.ServerStatus{
 		Running:     true,
 		Version:     "0.1.0-local",
-		APIRevision: kongrpc.APIRevision,
+		APIRevision: kongproto.APIRevision,
 	}
 
 	a.agent.providerStat.daemonLoaded = true
@@ -125,14 +126,14 @@ func seedTwoMachineSettingsApp(t *testing.T) (*app, *remoteDeviceSettingsState) 
 
 	// Remote "dev" host
 	a.gw.mu.Lock()
-	a.gw.hosts = []kongrpc.HostRecord{
+	a.gw.hosts = []kongproto.HostRecord{
 		{ID: "dev-host", Label: "dev", Endpoints: []string{"https://10.0.0.2:8421"}},
 	}
 	a.gw.nodes["dev-host"] = &meshNodeState{serverConnState: serverConnState{
 		record:        a.gw.hosts[0],
 		connected:     true,
 		transportKind: "lan",
-		status: kongrpc.ServerStatus{
+		status: kongproto.ServerStatus{
 			Running: true,
 			Version: "0.9.9-dev",
 		},
@@ -180,7 +181,7 @@ func seedTwoMachineSettingsApp(t *testing.T) (*app, *remoteDeviceSettingsState) 
 	devSt := a.remoteDeviceSettings("dev-host")
 	devSt.srvConn.statusLoaded = true
 	devSt.formState.draftReady = true
-	devSt.status = kongrpc.ServerStatus{Running: true, Version: "0.9.9-dev"}
+	devSt.status = kongproto.ServerStatus{Running: true, Version: "0.9.9-dev"}
 	devSt.codexAgyBins.codexBinaryLoaded = true
 	devSt.codexAgyBins.codexBinary = agentsvc.ProviderBinaryState{
 		Driver:           agentsvc.EngineCodex,
@@ -421,7 +422,7 @@ func TestSettingsAllTabsCrossMachineEchoIsolation(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Scheme = 2 // Local is Dark
 	a.prefs.Interface.ShellTheme = "Use theme"
-	a.server.prefsSync.draft.IrohRelays = []kongrpc.CustomIrohRelay{
+	a.server.prefsSync.draft.IrohRelays = []kongproto.CustomIrohRelay{
 		{ID: "r-local", Name: "Local Relay", URL: "https://local-relay.example", Enabled: true},
 	}
 	localCustom := newImportedTheme("Local Custom Dark")
@@ -429,7 +430,7 @@ func TestSettingsAllTabsCrossMachineEchoIsolation(t *testing.T) {
 	localCustom.Appearance = "dark"
 	a.prefs.Themes.Custom = []AppTheme{localCustom}
 
-	devSt.formState.draft.IrohRelays = []kongrpc.CustomIrohRelay{
+	devSt.formState.draft.IrohRelays = []kongproto.CustomIrohRelay{
 		{ID: "r-dev", Name: "Dev Relay", URL: "https://dev-relay.example", Enabled: true},
 	}
 	// 1. Navigate to a node-scoped category (Devices) and verify settingsError is scoped per device.
@@ -482,9 +483,9 @@ func TestSettingsAllTabsCrossMachineEchoIsolation(t *testing.T) {
 	a.subsystems.translation.draftsInitialized = false
 	a.ensureTranslationSettingsDrafts("dev-host", &a.prefs)
 	a.gw.mu.Lock()
-	a.gw.nodeConfigs["dev-host"] = kongrpc.NodeConfig{
+	a.gw.nodeConfigs["dev-host"] = kongproto.NodeConfig{
 		Version: 2,
-		Translation: kongrpc.NodeTranslationServiceConfig{
+		Translation: kongproto.NodeTranslationServiceConfig{
 			Enabled: true,
 			BaseURL: "https://dev-async.example/v1",
 			Model:   "dev-async-model",

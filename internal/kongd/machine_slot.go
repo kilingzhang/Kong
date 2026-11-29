@@ -6,7 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"kong/internal/kongrpc"
+	"kong/internal/transport/meshconn"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,7 +22,7 @@ var (
 )
 
 func cachedLocalHardwareID() string {
-	if kongrpc.IsTestBinary() {
+	if meshconn.IsTestBinary() {
 		return ""
 	}
 	localHardwareIDOnce.Do(func() {

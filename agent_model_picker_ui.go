@@ -753,126 +753,126 @@ func (a *app) renderModelEffortPopoverCore(
 			*searchFocused = false
 			a.blurFocusedInputs(c)
 		}}, func(panel ui.Element, sheet bool) {
-			if !*st.open {
-				*searchFocused = false
-			}
-			c.OnWindowShortcut(0, ui.KeyEscape, func() {
-				*st.open = false
-				*st.listOpen = false
-				*st.query = ""
-				*searchFocused = false
-			})
-
-			effEngine, effModel, shownEffort := props.engine, props.model, props.shownEffort
-			canSwitchEngine, popSID := props.canSwitchEngine, props.serverID
-			agents := a.availableComposerAgents(tx, popSID)
-			if effEngine != "" {
-				hasEff := false
-				for _, ag := range agents {
-					if ag.ID == effEngine {
-						hasEff = true
-						break
-					}
-				}
-				if !hasEff {
-					allowUnlisted := !canSwitchEngine || strings.HasPrefix(props.keyID, "profile-") || props.keyID == "sched-task"
-					if !allowUnlisted {
-						inst, known := a.engineInstalledStatusForServer(popSID, effEngine)
-						allowUnlisted = inst || (!known && !isSecondaryOptionalCLIDriver(effEngine))
-					}
-					if allowUnlisted {
-						agents = append(agents, composerAgentSpec{
-							ID: effEngine, Label: a.engineDisplayLabel(tx, effEngine),
-							Icon: engineBrandIcon(effEngine), Installed: true,
-						})
-					}
-				}
-			}
-			extraByID := make(map[string]composerAgentSpec, len(props.extraAgents))
-			for _, ex := range props.extraAgents {
-				dup := false
-				for _, ag := range agents {
-					if ag.ID == ex.ID {
-						dup = true
-						break
-					}
-				}
-				if !dup {
-					agents = append(agents, ex)
-				}
-				extraByID[ex.ID] = ex
-			}
-			activeAgentLabel := a.engineDisplayLabel(tx, effEngine)
-			if ex, ok := extraByID[effEngine]; ok && ex.Label != "" {
-				activeAgentLabel = ex.Label
-			}
-			hasOrchestrations := len(props.orchestrations) > 0
-			favRows := a.favoriteComposerModelRows(tx, popSID, canSwitchEngine, effEngine)
-			if hasOrchestrations {
-				for _, orow := range props.orchestrations {
-					if a.isFavoriteEngineModelForServer(popSID, composerScopeOrchestration, orow.Value) {
-						orow.ShowAgent = true
-						orow.LockedOther = false
-						favRows = append(favRows, orow)
-					}
-				}
-			}
-			if props.agentModelsFn != nil && len(props.extraAgents) > 0 {
-				for _, ex := range props.extraAgents {
-					for _, row := range props.agentModelsFn(ex.ID) {
-						if a.isFavoriteEngineModelForServer(popSID, row.Engine, row.Value) {
-							row.ShowAgent = true
-							row.LockedOther = !canSwitchEngine && row.Engine != effEngine
-							favRows = append(favRows, row)
-						}
-					}
-				}
-			}
-			usableFavCount := 0
-			for _, fr := range favRows {
-				if !fr.LockedOther {
-					usableFavCount++
-				}
-			}
-			setScope := func(nextScope string, viaPointer bool) {
-				a.ensureModelCatalogForScopeAsync(popSID, nextScope)
-				if *st.scope == nextScope {
-					return
-				}
-				*st.scope = nextScope
-				*st.favOnly = nextScope == composerScopeFavorites
-				*st.expanded = false
-				if viaPointer && !disableMotion {
-					*st.stageChangedAt = c.Now()
-				} else {
-					*st.stageChangedAt = time.Time{}
-				}
-			}
-
-			fc := &modelEffortFrameCtx{
-				t: t, p: p, tones: tones, surf: surf, tx: tx,
-				props: props, st: st,
-				attachFrom: attachFrom, attachTo: attachTo, keyID: keyID, popSID: popSID,
-				effEngine: effEngine, effModel: effModel, shownEffort: shownEffort,
-				activeAgentLabel: activeAgentLabel, sheet: sheet,
-				canSwitchEngine: canSwitchEngine, hasOrchestrations: hasOrchestrations,
-				disableMotion: disableMotion, usableFavCount: usableFavCount,
-				agents: agents, extraByID: extraByID, favRows: favRows,
-				searchFocused: searchFocused, setScope: setScope,
-			}
-			a.resolveModelEffortCandidates(c, fc)
-			a.bindModelEffortShortcuts(c, fc)
-
-			if sheet {
-				a.renderModelEffortMobileSheet(c, fc, anchor, panel)
-				return
-			}
-			if !*st.listOpen && props.activeOrchestrationID == "" {
-				a.renderModelEffortSection(c, fc, anchor, panel, true)
-				return
-			}
-			a.renderModelPickerDesktopSplit(c, fc, anchor, panel)
+		if !*st.open {
+			*searchFocused = false
+		}
+		c.OnWindowShortcut(0, ui.KeyEscape, func() {
+			*st.open = false
+			*st.listOpen = false
+			*st.query = ""
+			*searchFocused = false
 		})
+
+		effEngine, effModel, shownEffort := props.engine, props.model, props.shownEffort
+		canSwitchEngine, popSID := props.canSwitchEngine, props.serverID
+		agents := a.availableComposerAgents(tx, popSID)
+		if effEngine != "" {
+			hasEff := false
+			for _, ag := range agents {
+				if ag.ID == effEngine {
+					hasEff = true
+					break
+				}
+			}
+			if !hasEff {
+				allowUnlisted := !canSwitchEngine || strings.HasPrefix(props.keyID, "profile-") || props.keyID == "sched-task"
+				if !allowUnlisted {
+					inst, known := a.engineInstalledStatusForServer(popSID, effEngine)
+					allowUnlisted = inst || (!known && !isSecondaryOptionalCLIDriver(effEngine))
+				}
+				if allowUnlisted {
+					agents = append(agents, composerAgentSpec{
+						ID: effEngine, Label: a.engineDisplayLabel(tx, effEngine),
+						Icon: engineBrandIcon(effEngine), Installed: true,
+					})
+				}
+			}
+		}
+		extraByID := make(map[string]composerAgentSpec, len(props.extraAgents))
+		for _, ex := range props.extraAgents {
+			dup := false
+			for _, ag := range agents {
+				if ag.ID == ex.ID {
+					dup = true
+					break
+				}
+			}
+			if !dup {
+				agents = append(agents, ex)
+			}
+			extraByID[ex.ID] = ex
+		}
+		activeAgentLabel := a.engineDisplayLabel(tx, effEngine)
+		if ex, ok := extraByID[effEngine]; ok && ex.Label != "" {
+			activeAgentLabel = ex.Label
+		}
+		hasOrchestrations := len(props.orchestrations) > 0
+		favRows := a.favoriteComposerModelRows(tx, popSID, canSwitchEngine, effEngine)
+		if hasOrchestrations {
+			for _, orow := range props.orchestrations {
+				if a.isFavoriteEngineModelForServer(popSID, composerScopeOrchestration, orow.Value) {
+					orow.ShowAgent = true
+					orow.LockedOther = false
+					favRows = append(favRows, orow)
+				}
+			}
+		}
+		if props.agentModelsFn != nil && len(props.extraAgents) > 0 {
+			for _, ex := range props.extraAgents {
+				for _, row := range props.agentModelsFn(ex.ID) {
+					if a.isFavoriteEngineModelForServer(popSID, row.Engine, row.Value) {
+						row.ShowAgent = true
+						row.LockedOther = !canSwitchEngine && row.Engine != effEngine
+						favRows = append(favRows, row)
+					}
+				}
+			}
+		}
+		usableFavCount := 0
+		for _, fr := range favRows {
+			if !fr.LockedOther {
+				usableFavCount++
+			}
+		}
+		setScope := func(nextScope string, viaPointer bool) {
+			a.ensureModelCatalogForScopeAsync(popSID, nextScope)
+			if *st.scope == nextScope {
+				return
+			}
+			*st.scope = nextScope
+			*st.favOnly = nextScope == composerScopeFavorites
+			*st.expanded = false
+			if viaPointer && !disableMotion {
+				*st.stageChangedAt = c.Now()
+			} else {
+				*st.stageChangedAt = time.Time{}
+			}
+		}
+
+		fc := &modelEffortFrameCtx{
+			t: t, p: p, tones: tones, surf: surf, tx: tx,
+			props: props, st: st,
+			attachFrom: attachFrom, attachTo: attachTo, keyID: keyID, popSID: popSID,
+			effEngine: effEngine, effModel: effModel, shownEffort: shownEffort,
+			activeAgentLabel: activeAgentLabel, sheet: sheet,
+			canSwitchEngine: canSwitchEngine, hasOrchestrations: hasOrchestrations,
+			disableMotion: disableMotion, usableFavCount: usableFavCount,
+			agents: agents, extraByID: extraByID, favRows: favRows,
+			searchFocused: searchFocused, setScope: setScope,
+		}
+		a.resolveModelEffortCandidates(c, fc)
+		a.bindModelEffortShortcuts(c, fc)
+
+		if sheet {
+			a.renderModelEffortMobileSheet(c, fc, anchor, panel)
+			return
+		}
+		if !*st.listOpen && props.activeOrchestrationID == "" {
+			a.renderModelEffortSection(c, fc, anchor, panel, true)
+			return
+		}
+		a.renderModelPickerDesktopSplit(c, fc, anchor, panel)
+	})
 }
 
 func agentEffortLabel(tx locales.Messages, effort string) string {

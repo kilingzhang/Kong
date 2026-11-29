@@ -17,7 +17,10 @@ import (
 	"kong/internal/transport/relay"
 
 	"github.com/egoist/mygo/native"
+	"kong/internal/daemonctl"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/transport/meshconn"
 )
 
 func TestKongServerOverKongRelayEndToEndPinnedTLS(t *testing.T) {
@@ -33,7 +36,7 @@ func TestKongServerOverKongRelayEndToEndPinnedTLS(t *testing.T) {
 
 	// 2. Start a Kong server with NO LAN/P2P port exposed at all; enable RelayURL via settings!
 	dir := t.TempDir()
-	srv, err := NewServer(kongrpc.Config{StateDir: dir}, nil)
+	srv, err := NewServer(daemonctl.Config{StateDir: dir}, nil)
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
 	}
@@ -50,7 +53,7 @@ func TestKongServerOverKongRelayEndToEndPinnedTLS(t *testing.T) {
 	var localCli *kongrpc.Client
 	var boot kongrpc.BootstrapOutput
 	for i := 0; i < 40; i++ {
-		localCli, boot, err = kongrpc.Connect(ctx, kongrpc.ClientOptions{Config: kongrpc.Config{StateDir: dir}})
+		localCli, boot, err = kongrpc.Connect(ctx, kongrpc.ClientOptions{Config: daemonctl.Config{StateDir: dir}})
 		if err == nil {
 			break
 		}
@@ -79,7 +82,7 @@ func TestKongServerOverKongRelayEndToEndPinnedTLS(t *testing.T) {
 	// Wait for host to register on relay.
 	registered := false
 	for i := 0; i < 40; i++ {
-		var st kongrpc.ServerStatus
+		var st kongproto.ServerStatus
 		if _, sErr := localCli.Call(ctx, "server.status", nil, &st); sErr == nil && st.Network.RelayState == "connected" {
 			registered = true
 			break
@@ -95,11 +98,11 @@ func TestKongServerOverKongRelayEndToEndPinnedTLS(t *testing.T) {
 
 	// 3. Remote client connects through relay:// + P2PDial using DialKongRelayTLS with pinned SPKI!
 	rCli, rBoot, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
-		Endpoint:       kongrpc.FormatRelayEndpoint(hostID),
+		Endpoint:       kongproto.FormatRelayEndpoint(hostID),
 		TLSFingerprint: fp,
 		BearerToken:    tok,
-		P2PDial: func(dCtx context.Context) (kongrpc.P2PDialResult, error) {
-			return kongrpc.P2PDialResult{
+		P2PDial: func(dCtx context.Context) (meshconn.P2PDialResult, error) {
+			return meshconn.P2PDialResult{
 				PathKind: "relay",
 				RawDial: func(sCtx context.Context) (net.Conn, error) {
 					return kongrpc.DialKongRelayTLS(sCtx, relayCfg, hostID, fp)
@@ -121,11 +124,11 @@ func TestKongServerOverKongRelayEndToEndPinnedTLS(t *testing.T) {
 	// 4. Forged TLS fingerprint MUST be rejected even over a valid relay token!
 	wrongFP := "sha256:" + strings.Repeat("f", 64)
 	if badCli, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
-		Endpoint:       kongrpc.FormatRelayEndpoint(hostID),
+		Endpoint:       kongproto.FormatRelayEndpoint(hostID),
 		TLSFingerprint: wrongFP,
 		BearerToken:    tok,
-		P2PDial: func(dCtx context.Context) (kongrpc.P2PDialResult, error) {
-			return kongrpc.P2PDialResult{
+		P2PDial: func(dCtx context.Context) (meshconn.P2PDialResult, error) {
+			return meshconn.P2PDialResult{
 				PathKind: "relay",
 				RawDial: func(sCtx context.Context) (net.Conn, error) {
 					return kongrpc.DialKongRelayTLS(sCtx, relayCfg, hostID, wrongFP)
@@ -142,7 +145,7 @@ func TestKongServerOverKongRelayEndToEndPinnedTLS(t *testing.T) {
 	if _, err := localCli.UpdateSettings(ctx, settings); err != nil {
 		t.Fatalf("clear RelayURL: %v", err)
 	}
-	var st kongrpc.ServerStatus
+	var st kongproto.ServerStatus
 	if _, err := localCli.Call(ctx, "server.status", nil, &st); err != nil || st.Network.RelayState != "disabled" {
 		t.Fatalf("expected disabled relay state after clearing URL, got %q (err=%v)", st.Network.RelayState, err)
 	}
@@ -159,7 +162,7 @@ func TestRelayRejects6DigitPINButAllowsFullPairingToken(t *testing.T) {
 	}
 
 	dir := t.TempDir()
-	srv, err := NewServer(kongrpc.Config{
+	srv, err := NewServer(daemonctl.Config{
 		StateDir:         dir,
 		DirectListenAddr: "127.0.0.1:0",
 	}, nil)
@@ -179,7 +182,7 @@ func TestRelayRejects6DigitPINButAllowsFullPairingToken(t *testing.T) {
 	var localCli *kongrpc.Client
 	var boot kongrpc.BootstrapOutput
 	for i := 0; i < 40; i++ {
-		localCli, boot, err = kongrpc.Connect(ctx, kongrpc.ClientOptions{Config: kongrpc.Config{StateDir: dir}})
+		localCli, boot, err = kongrpc.Connect(ctx, kongrpc.ClientOptions{Config: daemonctl.Config{StateDir: dir}})
 		if err == nil {
 			break
 		}
@@ -196,7 +199,7 @@ func TestRelayRejects6DigitPINButAllowsFullPairingToken(t *testing.T) {
 		t.Fatalf("UpdateSettings: %v", err)
 	}
 	for i := 0; i < 40; i++ {
-		var st kongrpc.ServerStatus
+		var st kongproto.ServerStatus
 		if _, sErr := localCli.Call(ctx, "server.status", nil, &st); sErr == nil && st.Network.RelayState == "connected" {
 			break
 		}
@@ -254,7 +257,7 @@ func TestIrohP2PEndToEndServerAndClientMultiplexedAndFullRoutePairing(t *testing
 
 	// Note: NO DirectListenAddr (no LAN!) — proves Iroh P2P alone supports CreatePairing & full-route QR exchange!
 	dir := t.TempDir()
-	srv, err := NewServer(kongrpc.Config{
+	srv, err := NewServer(daemonctl.Config{
 		StateDir:                dir,
 		IrohP2PEnabled:          true,
 		IrohDisableDefaultRelay: true,
@@ -277,7 +280,7 @@ func TestIrohP2PEndToEndServerAndClientMultiplexedAndFullRoutePairing(t *testing
 	var localCli *kongrpc.Client
 	var boot kongrpc.BootstrapOutput
 	for i := 0; i < 40; i++ {
-		localCli, boot, err = kongrpc.Connect(ctx, kongrpc.ClientOptions{Config: kongrpc.Config{StateDir: dir}})
+		localCli, boot, err = kongrpc.Connect(ctx, kongrpc.ClientOptions{Config: daemonctl.Config{StateDir: dir}})
 		if err == nil {
 			break
 		}
@@ -289,10 +292,10 @@ func TestIrohP2PEndToEndServerAndClientMultiplexedAndFullRoutePairing(t *testing
 	defer localCli.Close(context.Background())
 
 	irohID := boot.ServerStatus.Network.IrohEndpointID
-	if !kongrpc.IsIrohEndpointID(irohID) {
+	if !kongproto.IsIrohEndpointID(irohID) {
 		t.Fatalf("expected 64-hex IrohEndpointID in server status, got %q", irohID)
 	}
-	wantEP := kongrpc.FormatIrohP2PEndpoint(irohID)
+	wantEP := kongproto.FormatIrohP2PEndpoint(irohID)
 	if len(boot.ServerStatus.Network.P2PAddresses) == 0 || boot.ServerStatus.Network.P2PAddresses[0] != wantEP {
 		t.Fatalf("expected P2PAddresses=[%q], got %v", wantEP, boot.ServerStatus.Network.P2PAddresses)
 	}
@@ -326,8 +329,8 @@ func TestIrohP2PEndToEndServerAndClientMultiplexedAndFullRoutePairing(t *testing
 	// 2. Redeem pairing bundle directly over Iroh P2P using HTTPClientForOptions!
 	pairHC, pairBase, err := kongrpc.HTTPClientForOptions(kongrpc.ClientOptions{
 		Endpoint: wantEP,
-		P2PDial: func(dCtx context.Context) (kongrpc.P2PDialResult, error) {
-			return kongrpc.DialIrohP2P(dCtx, cliEP, kongrpc.IrohDialOptions{
+		P2PDial: func(dCtx context.Context) (meshconn.P2PDialResult, error) {
+			return meshconn.DialIrohP2P(dCtx, cliEP, meshconn.IrohDialOptions{
 				EndpointID:  irohID,
 				DirectAddrs: directAddrs,
 			})
@@ -356,7 +359,7 @@ func TestIrohP2PEndToEndServerAndClientMultiplexedAndFullRoutePairing(t *testing
 	if err != nil {
 		t.Fatalf("POST /api/pair/exchange token over Iroh: %v", err)
 	}
-	var ex kongrpc.PairExchangeResult
+	var ex kongproto.PairExchangeResult
 	if err := json.NewDecoder(tokResp.Body).Decode(&ex); err != nil {
 		tokResp.Body.Close()
 		t.Fatalf("decode PairExchangeResult: %v", err)
@@ -382,8 +385,8 @@ func TestIrohP2PEndToEndServerAndClientMultiplexedAndFullRoutePairing(t *testing
 	remoteCli, remoteBoot, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
 		Endpoint:    wantEP,
 		BearerToken: ex.Token,
-		P2PDial: func(dCtx context.Context) (kongrpc.P2PDialResult, error) {
-			return kongrpc.DialIrohP2P(dCtx, cliEP, kongrpc.IrohDialOptions{
+		P2PDial: func(dCtx context.Context) (meshconn.P2PDialResult, error) {
+			return meshconn.DialIrohP2P(dCtx, cliEP, meshconn.IrohDialOptions{
 				EndpointID:  irohID,
 				DirectAddrs: directAddrs,
 			})
@@ -420,8 +423,8 @@ func TestIrohP2PEndToEndServerAndClientMultiplexedAndFullRoutePairing(t *testing
 	if badCli, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
 		Endpoint:    wantEP,
 		BearerToken: "wrong-token",
-		P2PDial: func(dCtx context.Context) (kongrpc.P2PDialResult, error) {
-			return kongrpc.DialIrohP2P(dCtx, cliEP, kongrpc.IrohDialOptions{
+		P2PDial: func(dCtx context.Context) (meshconn.P2PDialResult, error) {
+			return meshconn.DialIrohP2P(dCtx, cliEP, meshconn.IrohDialOptions{
 				EndpointID:  irohID,
 				DirectAddrs: directAddrs,
 			})
@@ -450,8 +453,8 @@ func TestIrohMultiRelayValidationAndPairingHintRoundTrip(t *testing.T) {
 
 	// PairingBundle must carry and preserve IrohRelayURL hint through encode/parse.
 	token := strings.Repeat("a", 64)
-	ep := kongrpc.FormatIrohP2PEndpoint(strings.Repeat("b", 64))
-	code, err := kongrpc.EncodePairingCode(kongrpc.PairingBundle{
+	ep := kongproto.FormatIrohP2PEndpoint(strings.Repeat("b", 64))
+	code, err := kongrpc.EncodePairingCode(kongproto.PairingBundle{
 		HostID:       "hostid:test",
 		Label:        "Domestic Mac",
 		Endpoints:    []string{ep},
@@ -593,4 +596,3 @@ func localTestIrohDirectAddrs(addrs []string) []string {
 	}
 	return out
 }
-

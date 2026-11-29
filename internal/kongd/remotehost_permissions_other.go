@@ -2,14 +2,16 @@
 
 package kongd
 
-import "kong/internal/kongrpc"
+import (
+	"kong/internal/kongproto"
+)
 
 // remoteHostDefaultPermissions reports every host permission as unsupported.
-func remoteHostDefaultPermissions() kongrpc.RemoteHostPermissionChecker {
+func remoteHostDefaultPermissions() kongproto.RemoteHostPermissionChecker {
 	return remoteHostUnsupportedPermissions{}
 }
 
 // remoteHostDefaultIndicator has no UI on platforms without a sharing indicator.
-func remoteHostDefaultIndicator(serverUI bool) kongrpc.RemoteHostIndicator {
+func remoteHostDefaultIndicator(serverUI bool) kongproto.RemoteHostIndicator {
 	return remoteHostNoopIndicator{}
 }

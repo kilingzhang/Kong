@@ -20,6 +20,8 @@ import (
 
 	"kong/internal/agentsvc"
 	"kong/internal/citation"
+	"kong/internal/daemonctl"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 )
 
@@ -97,13 +99,13 @@ func TestServerTranslationPipelineOfflineClientAndMeshBorrow(t *testing.T) {
 	magpieA := newFakeTranslationGateway(t, "magpie-qwen-fast")
 
 	// Start Mac Node A (has local translation gateway) and Linux Node B (NO local translation gateway).
-	srvA, _, dirA := startPhase1TestServer(t, kongrpc.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
-	srvB, _, dirB := startPhase1TestServer(t, kongrpc.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
+	srvA, _, dirA := startPhase1TestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
+	srvB, _, dirB := startPhase1TestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
 
 	tcpA := findTCPListenerEndpoint(t, srvA)
 	connectLocal := func(dir string) *kongrpc.Client {
 		cli, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
-			Config: kongrpc.Config{
+			Config: daemonctl.Config{
 				StateDir:   dir,
 				SocketPath: filepath.Join(dir, "s.sock"),
 				Endpoint:   "unix://" + filepath.Join(dir, "s.sock"),
@@ -123,14 +125,14 @@ func TestServerTranslationPipelineOfflineClientAndMeshBorrow(t *testing.T) {
 	mp.Translation.Enabled = true
 	mp.Translation.DefaultEnabled = true
 	mp.Translation.LearningEnabled = true
-	if _, err := cliA.Call(ctx, "config.mesh.set", kongrpc.MeshProfileSetInput{Profile: mp}, nil); err != nil {
+	if _, err := cliA.Call(ctx, "config.mesh.set", kongproto.MeshProfileSetInput{Profile: mp}, nil); err != nil {
 		t.Fatalf("enable mesh translation on A: %v", err)
 	}
 	ncA := srvA.RedactedNodeConfig()
 	ncA.Translation.Enabled = true
 	ncA.Translation.BaseURL = magpieA.URL + "/v1"
 	ncA.Translation.AllowMeshBorrow = true
-	if _, err := cliA.Call(ctx, "config.node.set", kongrpc.NodeConfigSetInput{Config: ncA}, nil); err != nil {
+	if _, err := cliA.Call(ctx, "config.node.set", kongproto.NodeConfigSetInput{Config: ncA}, nil); err != nil {
 		t.Fatalf("configure local Magpie on A: %v", err)
 	}
 
@@ -152,8 +154,8 @@ func TestServerTranslationPipelineOfflineClientAndMeshBorrow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("mint token on A: %v", err)
 	}
-	if _, err := cliB.CallRaw(ctx, "hosts.put", kongrpc.HostsPutInput{
-		Host: kongrpc.HostRecord{
+	if _, err := cliB.CallRaw(ctx, "hosts.put", kongproto.HostsPutInput{
+		Host: kongproto.HostRecord{
 			ID:        "host:mac-a",
 			Label:     "Mac A",
 			Endpoints: []string{tcpA},
@@ -325,15 +327,16 @@ func TestSessionCreateInitialTurnTranslatesAndHydratesLiveUserEvent(t *testing.T
 	}
 
 	stateDir := t.TempDir()
-	resolved, err := kongrpc.ResolveConfig(kongrpc.Config{
-		StateDir:              stateDir,
-		SocketPath:            filepath.Join(stateDir, "trans.sock"),
-		CodexTransportFactory: mockFactory,
+	resolved, err := daemonctl.ResolveConfig(daemonctl.Config{
+		StateDir:   stateDir,
+		SocketPath: filepath.Join(stateDir, "trans.sock"),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv, err := NewServer(resolved, log.New(io.Discard, "", 0))
+	srv, err := NewServer(resolved, log.New(io.Discard, "", 0), WithServerDeps(ServerDeps{
+		CodexTransportFactory: mockFactory,
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -386,13 +389,13 @@ func TestSessionCreateInitialTurnTranslatesAndHydratesLiveUserEvent(t *testing.T
 	mp := srv.MeshProfileSnapshot()
 	mp.Translation.Enabled = true
 	mp.Translation.DefaultEnabled = true
-	if _, err := cli.Call(ctx, "config.mesh.set", kongrpc.MeshProfileSetInput{Profile: mp}, nil); err != nil {
+	if _, err := cli.Call(ctx, "config.mesh.set", kongproto.MeshProfileSetInput{Profile: mp}, nil); err != nil {
 		t.Fatalf("config.mesh.set: %v", err)
 	}
 	nc := srv.RedactedNodeConfig()
 	nc.Translation.Enabled = true
 	nc.Translation.BaseURL = magpie.URL + "/v1"
-	if _, err := cli.Call(ctx, "config.node.set", kongrpc.NodeConfigSetInput{Config: nc}, nil); err != nil {
+	if _, err := cli.Call(ctx, "config.node.set", kongproto.NodeConfigSetInput{Config: nc}, nil); err != nil {
 		t.Fatalf("config.node.set: %v", err)
 	}
 
@@ -474,9 +477,9 @@ func TestBeforeTurnSendTranslatesCitationCommentsAndPreservesQuoteAnchors(t *tes
 	defer cancel()
 
 	magpie := newFakeTranslationGateway(t, "magpie-qwen-fast")
-	srv, _, dir := startPhase1TestServer(t, kongrpc.Config{})
+	srv, _, dir := startPhase1TestServer(t, daemonctl.Config{})
 	cli, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
-		Config: kongrpc.Config{
+		Config: daemonctl.Config{
 			StateDir:   dir,
 			SocketPath: filepath.Join(dir, "s.sock"),
 			Endpoint:   "unix://" + filepath.Join(dir, "s.sock"),
@@ -490,13 +493,13 @@ func TestBeforeTurnSendTranslatesCitationCommentsAndPreservesQuoteAnchors(t *tes
 	mp := srv.MeshProfileSnapshot()
 	mp.Translation.Enabled = true
 	mp.Translation.DefaultEnabled = true
-	if _, err := cli.Call(ctx, "config.mesh.set", kongrpc.MeshProfileSetInput{Profile: mp}, nil); err != nil {
+	if _, err := cli.Call(ctx, "config.mesh.set", kongproto.MeshProfileSetInput{Profile: mp}, nil); err != nil {
 		t.Fatalf("config.mesh.set: %v", err)
 	}
 	nc := srv.RedactedNodeConfig()
 	nc.Translation.Enabled = true
 	nc.Translation.BaseURL = magpie.URL + "/v1"
-	if _, err := cli.Call(ctx, "config.node.set", kongrpc.NodeConfigSetInput{Config: nc}, nil); err != nil {
+	if _, err := cli.Call(ctx, "config.node.set", kongproto.NodeConfigSetInput{Config: nc}, nil); err != nil {
 		t.Fatalf("config.node.set: %v", err)
 	}
 
@@ -571,7 +574,7 @@ func TestBeforeTurnSendTranslatesCitationCommentsAndPreservesQuoteAnchors(t *tes
 	mpRemote.Translation.DefaultEnabled = false
 	mpRemote.Translation.AgentOverrides = map[string]bool{"codex": false}
 	mpRemote.Translation.SessionOverrides = map[string]bool{"@" + srv.hostID + "/sess-remote-cit": true}
-	if _, err := cli.Call(ctx, "config.mesh.set", kongrpc.MeshProfileSetInput{Profile: mpRemote}, nil); err != nil {
+	if _, err := cli.Call(ctx, "config.mesh.set", kongproto.MeshProfileSetInput{Profile: mpRemote}, nil); err != nil {
 		t.Fatalf("config.mesh.set remote session override: %v", err)
 	}
 	if !srv.translator.enabledFor("sess-remote-cit", "codex") {
@@ -580,7 +583,7 @@ func TestBeforeTurnSendTranslatesCitationCommentsAndPreservesQuoteAnchors(t *tes
 }
 
 func TestMergeMeshProfilesPreservesConfiguredTranslationAgainstUnconfiguredPeer(t *testing.T) {
-	local := kongrpc.DefaultMeshProfile()
+	local := kongproto.DefaultMeshProfile()
 	local.Revision = 12
 	local.Translation.Enabled = true
 	local.Translation.DefaultEnabled = false
@@ -589,7 +592,7 @@ func TestMergeMeshProfilesPreservesConfiguredTranslationAgainstUnconfiguredPeer(
 	local.Translation.SessionOverrides = map[string]bool{"sess-177a0de1b7e511e5": true}
 
 	// Peer has higher revision from unrelated window/theme edits, but never touched Translation.
-	incoming := kongrpc.DefaultMeshProfile()
+	incoming := kongproto.DefaultMeshProfile()
 	incoming.Revision = 240
 	incoming.Interface.FontSize = 16
 
@@ -619,13 +622,13 @@ func TestPluginTranslationTranslateLocalAndMeshBorrow(t *testing.T) {
 	defer cancel()
 
 	magpieA := newFakeTranslationGateway(t, "magpie-qwen-fast")
-	srvA, _, dirA := startPhase1TestServer(t, kongrpc.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
-	srvB, _, dirB := startPhase1TestServer(t, kongrpc.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
+	srvA, _, dirA := startPhase1TestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
+	srvB, _, dirB := startPhase1TestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
 	tcpA := findTCPListenerEndpoint(t, srvA)
 
 	connectLocal := func(dir string) *kongrpc.Client {
 		cli, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
-			Config: kongrpc.Config{
+			Config: daemonctl.Config{
 				StateDir:   dir,
 				SocketPath: filepath.Join(dir, "s.sock"),
 				Endpoint:   "unix://" + filepath.Join(dir, "s.sock"),
@@ -646,7 +649,7 @@ func TestPluginTranslationTranslateLocalAndMeshBorrow(t *testing.T) {
 	ncA.Translation.Enabled = false
 	ncA.Translation.BaseURL = magpieA.URL + "/v1"
 	ncA.Translation.AllowMeshBorrow = false
-	if _, err := cliA.Call(ctx, "config.node.set", kongrpc.NodeConfigSetInput{Config: ncA}, nil); err != nil {
+	if _, err := cliA.Call(ctx, "config.node.set", kongproto.NodeConfigSetInput{Config: ncA}, nil); err != nil {
 		t.Fatalf("config.node.set A: %v", err)
 	}
 	var testOut kongrpc.TranslationTestOutput
@@ -690,15 +693,15 @@ func TestPluginTranslationTranslateLocalAndMeshBorrow(t *testing.T) {
 	//    Node B's plugin.translation.translate must automatically borrow from Node A.
 	ncA = srvA.RedactedNodeConfig()
 	ncA.Translation.AllowMeshBorrow = true
-	if _, err := cliA.Call(ctx, "config.node.set", kongrpc.NodeConfigSetInput{Config: ncA}, nil); err != nil {
+	if _, err := cliA.Call(ctx, "config.node.set", kongproto.NodeConfigSetInput{Config: ncA}, nil); err != nil {
 		t.Fatalf("enable AllowMeshBorrow on A: %v", err)
 	}
 	tokAforB, _, err := cliA.MintPairedClient(ctx, "Node B")
 	if err != nil {
 		t.Fatalf("mint token on A: %v", err)
 	}
-	if _, err := cliB.CallRaw(ctx, "hosts.put", kongrpc.HostsPutInput{
-		Host: kongrpc.HostRecord{
+	if _, err := cliB.CallRaw(ctx, "hosts.put", kongproto.HostsPutInput{
+		Host: kongproto.HostRecord{
 			ID:        "host:mac-a",
 			Label:     "Mac A",
 			Endpoints: []string{tcpA},
@@ -835,7 +838,7 @@ func newCountingTranslationGateway(t *testing.T, modelID string) *countingTransl
 	return cg
 }
 
-func startTestServerAtDir(t *testing.T, dir string, extra kongrpc.Config) (*Server, func()) {
+func startTestServerAtDir(t *testing.T, dir string, extra daemonctl.Config) (*Server, func()) {
 	t.Helper()
 	cfg := extra
 	cfg.StateDir = dir
@@ -883,11 +886,11 @@ func TestTranslationCacheReuseAcrossPathsRestartAndMeshBorrow(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dirA) })
 
-	srvA, stopA := startTestServerAtDir(t, dirA, kongrpc.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
+	srvA, stopA := startTestServerAtDir(t, dirA, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
 	tcpA := findTCPListenerEndpoint(t, srvA)
 	connectDir := func(dir string) *kongrpc.Client {
 		cli, cErr := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
-			Config: kongrpc.Config{
+			Config: daemonctl.Config{
 				StateDir:   dir,
 				SocketPath: filepath.Join(dir, "s.sock"),
 				Endpoint:   "unix://" + filepath.Join(dir, "s.sock"),
@@ -904,14 +907,14 @@ func TestTranslationCacheReuseAcrossPathsRestartAndMeshBorrow(t *testing.T) {
 	mp.Translation.Enabled = true
 	mp.Translation.DefaultEnabled = true
 	mp.Translation.LearningEnabled = true
-	if _, err := cliA.Call(ctx, "config.mesh.set", kongrpc.MeshProfileSetInput{Profile: mp}, nil); err != nil {
+	if _, err := cliA.Call(ctx, "config.mesh.set", kongproto.MeshProfileSetInput{Profile: mp}, nil); err != nil {
 		t.Fatalf("config.mesh.set: %v", err)
 	}
 	ncA := srvA.RedactedNodeConfig()
 	ncA.Translation.Enabled = true
 	ncA.Translation.BaseURL = gw.server.URL + "/v1"
 	ncA.Translation.AllowMeshBorrow = true
-	if _, err := cliA.Call(ctx, "config.node.set", kongrpc.NodeConfigSetInput{Config: ncA}, nil); err != nil {
+	if _, err := cliA.Call(ctx, "config.node.set", kongproto.NodeConfigSetInput{Config: ncA}, nil); err != nil {
 		t.Fatalf("config.node.set: %v", err)
 	}
 
@@ -1085,15 +1088,15 @@ func TestTranslationCacheReuseAcrossPathsRestartAndMeshBorrow(t *testing.T) {
 	}
 
 	// 5. Mesh borrow caches locally on Node B so B works even after Node A stops.
-	_, _, dirB := startPhase1TestServer(t, kongrpc.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
+	_, _, dirB := startPhase1TestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
 	cliB := connectDir(dirB)
 	t.Cleanup(func() { cliB.Close(context.Background()) })
 	tokAforB, _, err := cliA.MintPairedClient(ctx, "Node B")
 	if err != nil {
 		t.Fatalf("mint token on A: %v", err)
 	}
-	if _, err := cliB.CallRaw(ctx, "hosts.put", kongrpc.HostsPutInput{
-		Host: kongrpc.HostRecord{
+	if _, err := cliB.CallRaw(ctx, "hosts.put", kongproto.HostsPutInput{
+		Host: kongproto.HostRecord{
 			ID:        "host:mac-cache-a",
 			Label:     "Mac A",
 			Endpoints: []string{tcpA},
@@ -1136,7 +1139,7 @@ func TestTranslationCacheReuseAcrossPathsRestartAndMeshBorrow(t *testing.T) {
 
 	// 6. Restart Node A on the same StateDir with fake gateway closed -> SQLite cache survives restart,
 	//    and cache.stats / cache.clear work as expected.
-	srvA2, stopA2 := startTestServerAtDir(t, dirA, kongrpc.Config{})
+	srvA2, stopA2 := startTestServerAtDir(t, dirA, daemonctl.Config{})
 	defer stopA2()
 	cliA2 := connectDir(dirA)
 	defer cliA2.Close(context.Background())
@@ -1289,15 +1292,16 @@ func TestServerTranslationFailClosedQuotaPersistenceAndAttachOverlaySync(t *test
 	}
 
 	stateDir := t.TempDir()
-	resolved, err := kongrpc.ResolveConfig(kongrpc.Config{
-		StateDir:              stateDir,
-		SocketPath:            filepath.Join(stateDir, "s.sock"),
-		CodexTransportFactory: mockFactory,
+	resolved, err := daemonctl.ResolveConfig(daemonctl.Config{
+		StateDir:   stateDir,
+		SocketPath: filepath.Join(stateDir, "s.sock"),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv, err := NewServer(resolved, log.New(io.Discard, "", 0))
+	srv, err := NewServer(resolved, log.New(io.Discard, "", 0), WithServerDeps(ServerDeps{
+		CodexTransportFactory: mockFactory,
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1324,13 +1328,13 @@ func TestServerTranslationFailClosedQuotaPersistenceAndAttachOverlaySync(t *test
 	mp := srv.MeshProfileSnapshot()
 	mp.Translation.Enabled = true
 	mp.Translation.DefaultEnabled = true
-	if _, err := cli.Call(ctx, "config.mesh.set", kongrpc.MeshProfileSetInput{Profile: mp}, nil); err != nil {
+	if _, err := cli.Call(ctx, "config.mesh.set", kongproto.MeshProfileSetInput{Profile: mp}, nil); err != nil {
 		t.Fatalf("config.mesh.set: %v", err)
 	}
 	nc := srv.RedactedNodeConfig()
 	nc.Translation.Enabled = true
 	nc.Translation.BaseURL = quotaGW.URL + "/v1"
-	if _, err := cli.Call(ctx, "config.node.set", kongrpc.NodeConfigSetInput{Config: nc}, nil); err != nil {
+	if _, err := cli.Call(ctx, "config.node.set", kongproto.NodeConfigSetInput{Config: nc}, nil); err != nil {
 		t.Fatalf("config.node.set: %v", err)
 	}
 
@@ -1354,16 +1358,16 @@ func TestServerTranslationFailClosedQuotaPersistenceAndAttachOverlaySync(t *test
 		"session_id": sessID,
 		"prompt":     rawPrompt,
 	}, nil)
-	var apiErr *kongrpc.APIError
-	if !errors.As(startErr, &apiErr) || apiErr.Code != kongrpc.ErrCodeTranslationFailed || !strings.Contains(apiErr.Message, "429") {
+	var apiErr *kongproto.APIError
+	if !errors.As(startErr, &apiErr) || apiErr.Code != kongproto.ErrCodeTranslationFailed || !strings.Contains(apiErr.Message, "429") {
 		t.Fatalf("expected ErrCodeTranslationFailed with HTTP 429 detail from agent.turn.start, got %v", startErr)
 	}
 	_, enqueueErr := cli.Call(ctx, "agent.turn.enqueue", map[string]any{
 		"session_id": sessID,
 		"prompt":     rawPrompt,
 	}, nil)
-	var enqAPI *kongrpc.APIError
-	if !errors.As(enqueueErr, &enqAPI) || enqAPI.Code != kongrpc.ErrCodeTranslationFailed {
+	var enqAPI *kongproto.APIError
+	if !errors.As(enqueueErr, &enqAPI) || enqAPI.Code != kongproto.ErrCodeTranslationFailed {
 		t.Fatalf("expected ErrCodeTranslationFailed from agent.turn.enqueue, got %v", enqueueErr)
 	}
 	mu.Lock()
@@ -1594,15 +1598,16 @@ func TestQueuedTurnsDeferTranslationUntilDispatchOrSteer(t *testing.T) {
 	}
 
 	stateDir := t.TempDir()
-	resolved, err := kongrpc.ResolveConfig(kongrpc.Config{
-		StateDir:              stateDir,
-		SocketPath:            filepath.Join(stateDir, "s.sock"),
-		CodexTransportFactory: mockFactory,
+	resolved, err := daemonctl.ResolveConfig(daemonctl.Config{
+		StateDir:   stateDir,
+		SocketPath: filepath.Join(stateDir, "s.sock"),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv, err := NewServer(resolved, log.New(io.Discard, "", 0))
+	srv, err := NewServer(resolved, log.New(io.Discard, "", 0), WithServerDeps(ServerDeps{
+		CodexTransportFactory: mockFactory,
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1629,13 +1634,13 @@ func TestQueuedTurnsDeferTranslationUntilDispatchOrSteer(t *testing.T) {
 	mp := srv.MeshProfileSnapshot()
 	mp.Translation.Enabled = true
 	mp.Translation.DefaultEnabled = true
-	if _, err := cli.Call(ctx, "config.mesh.set", kongrpc.MeshProfileSetInput{Profile: mp}, nil); err != nil {
+	if _, err := cli.Call(ctx, "config.mesh.set", kongproto.MeshProfileSetInput{Profile: mp}, nil); err != nil {
 		t.Fatalf("config.mesh.set: %v", err)
 	}
 	nc := srv.RedactedNodeConfig()
 	nc.Translation.Enabled = true
 	nc.Translation.BaseURL = transGW.URL + "/v1"
-	if _, err := cli.Call(ctx, "config.node.set", kongrpc.NodeConfigSetInput{Config: nc}, nil); err != nil {
+	if _, err := cli.Call(ctx, "config.node.set", kongproto.NodeConfigSetInput{Config: nc}, nil); err != nil {
 		t.Fatalf("config.node.set: %v", err)
 	}
 
@@ -1766,8 +1771,8 @@ func TestQueuedTurnsDeferTranslationUntilDispatchOrSteer(t *testing.T) {
 		"session_id": sessID,
 		"queue_id":   enq3.Queued.ID,
 	}, nil)
-	var apiErr *kongrpc.APIError
-	if !errors.As(steerErr, &apiErr) || apiErr.Code != kongrpc.ErrCodeTranslationFailed {
+	var apiErr *kongproto.APIError
+	if !errors.As(steerErr, &apiErr) || apiErr.Code != kongproto.ErrCodeTranslationFailed {
 		t.Fatalf("expected ErrCodeTranslationFailed when steering #3 with failing translator, got %v", steerErr)
 	}
 	if q := srv.agent.QueuedTurns(sessID); len(q) != 1 || q[0].Prompt != qPrompt3 {

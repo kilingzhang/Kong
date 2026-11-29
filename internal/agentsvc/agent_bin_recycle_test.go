@@ -316,4 +316,3 @@ printf '%%s\n' '#!/bin/sh' \
 		t.Fatalf("unexpected state after turn completion auto-recycle: %+v", settledAfterTurn)
 	}
 }
-

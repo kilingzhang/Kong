@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"kong/internal/daemonctl"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"net"
 	"net/http"
@@ -17,7 +19,7 @@ import (
 	"testing"
 )
 
-func issueSidebarTicketForTest(t *testing.T, srv *Server, principal kongrpc.Principal, in kongrpc.PluginIssueViewTicketInput) (kongrpc.PluginIssueViewTicketOutput, *kongrpc.APIError) {
+func issueSidebarTicketForTest(t *testing.T, srv *Server, principal kongproto.Principal, in kongrpc.PluginIssueViewTicketInput) (kongrpc.PluginIssueViewTicketOutput, *kongproto.APIError) {
 	t.Helper()
 	request, err := json.Marshal(in)
 	if err != nil {
@@ -35,7 +37,7 @@ func issueSidebarTicketForTest(t *testing.T, srv *Server, principal kongrpc.Prin
 }
 
 func TestExtensionSidebarActionUsesOwnUnixService(t *testing.T) {
-	srv, err := NewServer(kongrpc.Config{StateDir: t.TempDir(), DisableMCPHTTP: true, AllowAnonymous: true}, nil)
+	srv, err := NewServer(daemonctl.Config{StateDir: t.TempDir(), DisableMCPHTTP: true, AllowAnonymous: true}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +79,7 @@ func TestExtensionSidebarActionUsesOwnUnixService(t *testing.T) {
 	t.Cleanup(func() { _ = backend.Close() })
 
 	request := kongrpc.PluginIssueViewTicketInput{PluginID: pluginID, SidebarActionID: "home"}
-	owner := kongrpc.Principal{Kind: "internal", Transport: "internal"}
+	owner := kongproto.Principal{Kind: "internal", Transport: "internal"}
 	ticket, apiErr := issueSidebarTicketForTest(t, srv, owner, request)
 	if apiErr != nil || ticket.TargetPath != home+"library/" || ticket.ProjectRoot != "" || ticket.Ticket == "" {
 		t.Fatalf("unexpected homepage ticket: %+v, %v", ticket, apiErr)
@@ -104,10 +106,10 @@ func TestExtensionSidebarActionUsesOwnUnixService(t *testing.T) {
 	if got := get(ticket.TargetPath, artifact.Ticket); got.Code != http.StatusNotFound {
 		t.Fatalf("unregistered view ticket reached the standalone service: HTTP %d", got.Code)
 	}
-	if _, err := issueSidebarTicketForTest(t, srv, kongrpc.Principal{Kind: "anonymous"}, request); err == nil || err.Status != http.StatusForbidden {
+	if _, err := issueSidebarTicketForTest(t, srv, kongproto.Principal{Kind: "anonymous"}, request); err == nil || err.Status != http.StatusForbidden {
 		t.Fatalf("anonymous sidebar ticket was admitted: %v", err)
 	}
-	if _, err := issueSidebarTicketForTest(t, srv, kongrpc.Principal{Kind: "paired", Transport: "p2p", Admission: kongrpc.AdmissionPairedBearer}, request); err == nil || err.Status != http.StatusForbidden {
+	if _, err := issueSidebarTicketForTest(t, srv, kongproto.Principal{Kind: "paired", Transport: "p2p", Admission: kongproto.AdmissionPairedBearer}, request); err == nil || err.Status != http.StatusForbidden {
 		t.Fatalf("remote sidebar ticket was admitted: %v", err)
 	}
 	request.Subpath = "override"
@@ -117,7 +119,7 @@ func TestExtensionSidebarActionUsesOwnUnixService(t *testing.T) {
 }
 
 func TestArtideckSidebarActionStartsManagedHubWithoutProject(t *testing.T) {
-	srv, err := NewServer(kongrpc.Config{StateDir: t.TempDir(), DisableMCPHTTP: true}, nil)
+	srv, err := NewServer(daemonctl.Config{StateDir: t.TempDir(), DisableMCPHTTP: true}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,7 +214,7 @@ fs.writeFileSync(path.join(process.env.RYUGI_SERVER_HOME, 'projects.json'), JSON
 				t.Fatal(err)
 			}
 		}
-		ticket, apiErr := issueSidebarTicketForTest(t, srv, kongrpc.Principal{Kind: "internal", Transport: "internal"}, kongrpc.PluginIssueViewTicketInput{
+		ticket, apiErr := issueSidebarTicketForTest(t, srv, kongproto.Principal{Kind: "internal", Transport: "internal"}, kongrpc.PluginIssueViewTicketInput{
 			PluginID: "artideck", SidebarActionID: "home",
 		})
 		if apiErr != nil || ticket.ProjectRoot != "" || ticket.TargetPath != "/ext/artideck/hub/" || ticket.Ticket == "" {

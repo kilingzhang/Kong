@@ -68,7 +68,7 @@ var (
 type persistedAgyProbe = binmgr.ProbeRecord
 
 type persistedAntigravityBinaryConfig struct {
-	Config              ProviderBinaryConfig            `json:"config"`
+	Config              ProviderBinaryConfig         `json:"config"`
 	CachedLatestVersion string                       `json:"cached_latest_version,omitempty"`
 	CachedAsset         *AntigravityReleaseAsset     `json:"cached_asset,omitempty"`
 	LastCheckedAt       int64                        `json:"last_checked_at,omitempty"`

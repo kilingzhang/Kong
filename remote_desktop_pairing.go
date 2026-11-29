@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/locales"
 )
@@ -32,7 +33,7 @@ func (a *app) pairRemoteDesktopPIN() {
 	}
 	if endpoint == "" {
 		for _, ep := range st.endpoints {
-			if kongrpc.EndpointCarriesEncryption(ep) {
+			if kongproto.EndpointCarriesEncryption(ep) {
 				endpoint = strings.TrimSpace(ep)
 				break
 			}
@@ -44,7 +45,7 @@ func (a *app) pairRemoteDesktopPIN() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		pairedRec, err := kongrpc.ExchangePairingPIN(ctx, endpoint, fingerprint, pin, a.remoteClientLabel())
-		var rec kongrpc.HostRecord
+		var rec kongproto.HostRecord
 		if err == nil {
 			rec = a.remoteHostRecord(recordID)
 			rec.Token = pairedRec.Token
@@ -98,7 +99,7 @@ func (a *app) pairRemoteDesktopCode() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		pairedRec, err := kongrpc.ExchangePairingBundle(ctx, bundle, a.remoteClientLabel())
-		var rec kongrpc.HostRecord
+		var rec kongproto.HostRecord
 		if err == nil {
 			rec = a.remoteHostRecord(recordID)
 			rec.Token = pairedRec.Token
@@ -128,7 +129,7 @@ func (a *app) pairRemoteDesktopCode() {
 	}()
 }
 
-func (a *app) remoteHostRecord(hostID string) kongrpc.HostRecord {
+func (a *app) remoteHostRecord(hostID string) kongproto.HostRecord {
 	want := strings.TrimSpace(hostID)
 	if ingress, ok := a.mobileIngressRemoteDesktopHost(); ok {
 		if (want != "" && strings.EqualFold(strings.TrimSpace(ingress.HostID), want)) ||
@@ -141,7 +142,7 @@ func (a *app) remoteHostRecord(hostID string) kongrpc.HostRecord {
 			return a.enrichRemoteDesktopHostRecord(rec)
 		}
 	}
-	return a.enrichRemoteDesktopHostRecord(kongrpc.HostRecord{HostID: hostID, ID: hostID})
+	return a.enrichRemoteDesktopHostRecord(kongproto.HostRecord{HostID: hostID, ID: hostID})
 }
 
 func (a *app) renderRDPairingStage(c *ui.Context, ch rdChromePalette, tx locales.Messages, closePanel func()) {

@@ -2,7 +2,8 @@ package kongd
 
 import (
 	"context"
-	"kong/internal/kongrpc"
+	"kong/internal/daemonctl"
+	"kong/internal/kongproto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,7 +16,7 @@ func TestStartRefusesTestBinaryOnProductionStateDir(t *testing.T) {
 		t.Skip(err)
 	}
 	prod := filepath.Join(base, "Kong")
-	_, err = kongrpc.Start(context.Background(), kongrpc.Config{
+	_, err = daemonctl.Start(context.Background(), daemonctl.Config{
 		StateDir:   prod,
 		Executable: filepath.Join(t.TempDir(), "kong.test"),
 		DetachMode: "setsid",
@@ -25,18 +26,16 @@ func TestStartRefusesTestBinaryOnProductionStateDir(t *testing.T) {
 	}
 }
 
-
-
 func TestStatusMatchesExpectedHostID(t *testing.T) {
 	dir := t.TempDir()
 	wantID, err := loadOrCreateHostID(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := kongrpc.ExistingHostIDLookup(dir); got != wantID {
+	if got := daemonctl.ExistingHostIDLookup(dir); got != wantID {
 		t.Fatalf("existingHostID: got %q, want %q", got, wantID)
 	}
-	if wantID == "" || wantID != (kongrpc.ServerStatus{HostID: wantID}).HostID {
+	if wantID == "" || wantID != (kongproto.ServerStatus{HostID: wantID}).HostID {
 		t.Fatal("expected matching HostID to be accepted")
 	}
 	if wantID == "hostid:00000000000000000000000000000000" {

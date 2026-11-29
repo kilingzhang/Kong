@@ -1,15 +1,14 @@
 package agentsvc_test
 
 import (
-	"kong/internal/agentsvc"
-	"kong/internal/agentsvc/codex"
 	"context"
 	"encoding/json"
+	"kong/internal/agentsvc"
+	"kong/internal/agentsvc/codex"
 	"os"
 	"path/filepath"
 	"sync"
 	"testing"
-
 )
 
 type threadShellEnvCapture struct {

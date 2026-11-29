@@ -4,13 +4,13 @@ package kongd
 
 import (
 	"fmt"
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
 	"sort"
 	"strings"
 )
 
-func builtinMethodDocs() []kongrpc.MethodDoc {
-	return []kongrpc.MethodDoc{
+func builtinMethodDocs() []kongproto.MethodDoc {
+	return []kongproto.MethodDoc{
 		{Name: "server.status", Description: "Report server PID, instance_id, listeners, config generation, and caller identity."},
 		{Name: "server.bootstrap", Description: "Fetch initial server status, agent index, extensions, and mesh state in one call."},
 		{Name: "server.stop", Description: "Stop the server cleanly (supports if_idle: true)."},
@@ -103,11 +103,11 @@ func builtinMethodDocs() []kongrpc.MethodDoc {
 	}
 }
 
-func (s *Server) allMethodDocs() []kongrpc.MethodDoc {
+func (s *Server) allMethodDocs() []kongproto.MethodDoc {
 	docs := builtinMethodDocs()
 	s.mu.Lock()
 	for name, entry := range s.goMethods {
-		docs = append(docs, kongrpc.MethodDoc{
+		docs = append(docs, kongproto.MethodDoc{
 			Name:        name,
 			Description: entry.description,
 			Ordered:     entry.ordered,
@@ -118,7 +118,7 @@ func (s *Server) allMethodDocs() []kongrpc.MethodDoc {
 
 	for _, p := range plugins {
 		for mName, desc := range p.Methods {
-			docs = append(docs, kongrpc.MethodDoc{
+			docs = append(docs, kongproto.MethodDoc{
 				Name:        p.Name + "." + mName,
 				Description: desc,
 			})
@@ -133,9 +133,9 @@ func (s *Server) buildHelpObject() map[string]any {
 	plugins := s.listPluginsLocked()
 	s.mu.Unlock()
 	return map[string]any{
-		"protocol":            kongrpc.ControlProtocol,
-		"api_min_revision":    kongrpc.MinAPIRevision,
-		"api_server_revision": kongrpc.CurrentAPIRevision,
+		"protocol":            kongproto.ControlProtocol,
+		"api_min_revision":    kongproto.MinAPIRevision,
+		"api_server_revision": kongproto.CurrentAPIRevision,
 		"methods":             s.allMethodDocs(),
 		"plugins":             plugins,
 	}
@@ -144,7 +144,7 @@ func (s *Server) buildHelpObject() map[string]any {
 func (s *Server) renderLLMsTxt() string {
 	var b strings.Builder
 	b.WriteString("# Kong Server API Reference\n\n")
-	fmt.Fprintf(&b, "- Control WebSocket: `GET /api/control` (subprotocol `%s`, API revisions `%d..%d`)\n", kongrpc.ControlProtocol, kongrpc.MinAPIRevision, kongrpc.CurrentAPIRevision)
+	fmt.Fprintf(&b, "- Control WebSocket: `GET /api/control` (subprotocol `%s`, API revisions `%d..%d`)\n", kongproto.ControlProtocol, kongproto.MinAPIRevision, kongproto.CurrentAPIRevision)
 	b.WriteString("- Extension Runtime: Built-in Go + Process-Level Extension Bundles\n\n")
 
 	b.WriteString("## Control Methods\n\n")

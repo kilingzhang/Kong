@@ -5,15 +5,16 @@ package kongd
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"strings"
 	"time"
 )
 
 func (s *Server) registerPeerMethods() {
-	s.RegisterMethod("mesh.nodes.list", "Return all nodes visible across the interconnected server mesh along with live or cached session indexes.", false, func(_ context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
+	s.RegisterMethod("mesh.nodes.list", "Return all nodes visible across the interconnected server mesh along with live or cached session indexes.", false, func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(p) {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "Listing mesh nodes requires an authenticated owner or paired device.")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Listing mesh nodes requires an authenticated owner or paired device.")
 		}
 		var in kongrpc.MeshNodesListInput
 		if len(payload) > 0 && string(payload) != "null" {
@@ -25,17 +26,17 @@ func (s *Server) registerPeerMethods() {
 		}, nil
 	})
 
-	s.RegisterMethod("mesh.profile.sync", "Reconcile a MeshProfile update received from a mesh peer.", true, func(_ context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
+	s.RegisterMethod("mesh.profile.sync", "Reconcile a MeshProfile update received from a mesh peer.", true, func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(p) {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "Synchronizing mesh profile requires an authenticated owner or paired device.")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Synchronizing mesh profile requires an authenticated owner or paired device.")
 		}
 		var in kongrpc.MeshProfileSyncInput
 		if err := json.Unmarshal(payload, &in); err != nil {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 		}
 		merged, changed, err := s.MergeIncomingMeshProfile(in.Profile)
 		if err != nil {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, err.Error())
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, err.Error())
 		}
 		if changed && !in.Forwarded && s.transports.peerHub != nil {
 			s.transports.peerHub.BroadcastMeshProfile(merged)
@@ -43,9 +44,9 @@ func (s *Server) registerPeerMethods() {
 		return kongrpc.MeshProfileSyncOutput{Profile: merged, Changed: changed}, nil
 	})
 
-	s.RegisterMethod("mesh.peers.reconcile", "Reconcile server-to-server mesh peer connections immediately.", true, func(ctx context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
+	s.RegisterMethod("mesh.peers.reconcile", "Reconcile server-to-server mesh peer connections immediately.", true, func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(p) {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "Reconciling mesh peers requires an authenticated owner or paired device.")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Reconciling mesh peers requires an authenticated owner or paired device.")
 		}
 		var in kongrpc.MeshPeersReconcileInput
 		if len(payload) > 0 && string(payload) != "null" {

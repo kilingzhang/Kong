@@ -1,17 +1,16 @@
 package agentsvc_test
 
 import (
-	"kong/internal/agentsvc"
-	"kong/internal/agentsvc/codex"
 	"context"
 	"encoding/json"
+	"kong/internal/agentsvc"
+	"kong/internal/agentsvc/codex"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
-
 )
 
 // newTitleEventHarness builds a service whose app-server answers title samples

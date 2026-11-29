@@ -7,7 +7,7 @@ import (
 	"kong/internal/agentsvc"
 	"kong/internal/client/hostsys"
 	"kong/internal/creation"
-	"kong/internal/kongrpc"
+	"kong/internal/daemonctl"
 	"os"
 	"strconv"
 	"strings"
@@ -478,7 +478,7 @@ func (a *app) switchCreationSlotWithVersion(targetSlot, buildID, versionID, reas
 		ctx, cancel := context.WithTimeout(context.Background(), 2500*time.Millisecond)
 		// Switching builds is an explicit user action that restarts the
 		// server into the new slot, so the interruption is already confirmed.
-		_ = kongrpc.Stop(ctx, a.server.cfg, kongrpc.StopOptions{Force: true})
+		_ = daemonctl.Stop(ctx, a.server.cfg, daemonctl.StopOptions{Force: true})
 		cancel()
 		serverStopped = true
 	}

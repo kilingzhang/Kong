@@ -3,7 +3,8 @@ package main
 import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
+	"kong/internal/transport/meshconn"
 	"kong/locales"
 	"slices"
 	"time"
@@ -27,7 +28,7 @@ type remoteHostRoutesCtx struct {
 	t             *ui.Theme
 	p             uiPalette
 	tx            locales.Messages
-	hostRec       kongrpc.HostRecord
+	hostRec       kongproto.HostRecord
 	segmentColor  ui.Color
 	activeRowWash ui.Color
 	routeDivider  ui.Color
@@ -38,12 +39,12 @@ type remoteHostRoutesCtx struct {
 	disableMotion bool
 }
 
-func (a *app) mergeRemoteHostRouteList(hostRec kongrpc.HostRecord, conn serverConnState) ([]endpointRouteState, []kongrpc.ChannelStatus) {
+func (a *app) mergeRemoteHostRouteList(hostRec kongproto.HostRecord, conn serverConnState) ([]endpointRouteState, []meshconn.ChannelStatus) {
 	routeList := slices.Clone(conn.routes)
 	if len(routeList) != len(hostRec.Endpoints) {
 		routeList = buildInitialRouteStates(hostRec.Endpoints, a.server.status.Network)
 	}
-	chByKey := make(map[string]kongrpc.ChannelStatus, len(conn.channelStatuses))
+	chByKey := make(map[string]meshconn.ChannelStatus, len(conn.channelStatuses))
 	for _, cs := range conn.channelStatuses {
 		key := normalizeRouteChannelKey(cs.Channel)
 		if key != "" {
@@ -71,7 +72,7 @@ func (a *app) mergeRemoteHostRouteList(hostRec kongrpc.HostRecord, conn serverCo
 			}
 		}
 	}
-	var extraChannels []kongrpc.ChannelStatus
+	var extraChannels []meshconn.ChannelStatus
 	for _, cs := range conn.channelStatuses {
 		key := normalizeRouteChannelKey(cs.Channel)
 		if key == "" || coveredChannels[key] {
@@ -295,7 +296,7 @@ func (a *app) renderRemoteRouteEndpointRow(c *ui.Context, rc *remoteHostRoutesCt
 		dotColor = p.Danger
 	case route.Active:
 		dotColor = p.Success
-	case route.SkippedReason == kongrpc.SkipLANPathCooldown || route.SkippedReason == kongrpc.SkipMissingRelaySecret:
+	case route.SkippedReason == meshconn.SkipLANPathCooldown || route.SkippedReason == meshconn.SkipMissingRelaySecret:
 		dotColor = p.Warning
 	}
 	renderRouteDot := func() {
@@ -350,7 +351,7 @@ func (a *app) renderRemoteRouteEndpointRow(c *ui.Context, rc *remoteHostRoutesCt
 				FontSize(11).FontFeatures("tnum").TextColor(p.Muted).SingleLine()
 		case route.SkippedReason != "":
 			skipCol := p.Muted.Alpha(.78)
-			if route.SkippedReason == kongrpc.SkipLANPathCooldown || route.SkippedReason == kongrpc.SkipMissingRelaySecret {
+			if route.SkippedReason == meshconn.SkipLANPathCooldown || route.SkippedReason == meshconn.SkipMissingRelaySecret {
 				skipCol = p.Warning
 			}
 			skipTxt := ui.Text(c, remoteChannelSkipReasonText(tx, route.SkippedReason)).
@@ -438,7 +439,7 @@ func (a *app) renderRemoteRouteEndpointRow(c *ui.Context, rc *remoteHostRoutesCt
 	}
 }
 
-func (a *app) renderRemoteExtraChannelRow(c *ui.Context, rc *remoteHostRoutesCtx, ch kongrpc.ChannelStatus) {
+func (a *app) renderRemoteExtraChannelRow(c *ui.Context, rc *remoteHostRoutesCtx, ch meshconn.ChannelStatus) {
 	t, p, tx, hostRec, activeRowWash, desktop := rc.t, rc.p, rc.tx, rc.hostRec, rc.activeRowWash, rc.desktop
 	dotCol := p.Muted.Alpha(.38)
 	statusTxt := tx.RemoteRouteStandby()
@@ -459,7 +460,7 @@ func (a *app) renderRemoteExtraChannelRow(c *ui.Context, rc *remoteHostRoutesCtx
 	case ch.SkippedReason != "":
 		statusTxt = remoteChannelSkipReasonText(tx, ch.SkippedReason)
 		statusCol = p.Muted.Alpha(.78)
-		if ch.SkippedReason == kongrpc.SkipLANPathCooldown || ch.SkippedReason == kongrpc.SkipMissingRelaySecret {
+		if ch.SkippedReason == meshconn.SkipLANPathCooldown || ch.SkippedReason == meshconn.SkipMissingRelaySecret {
 			dotCol = p.Warning
 			statusCol = p.Warning
 		}

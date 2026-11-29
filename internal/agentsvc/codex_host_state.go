@@ -44,9 +44,9 @@ type codexHostState struct {
 }
 
 type codexMCPState struct {
-	mu                sync.Mutex
-	sharedBySession   map[sharedMCPThreadKey]sharedMCPAttachment
-	tokenBySession    map[string]sharedMCPToken
+	mu              sync.Mutex
+	sharedBySession map[sharedMCPThreadKey]sharedMCPAttachment
+	tokenBySession  map[string]sharedMCPToken
 }
 
 func newCodexHostState(opts Options, configuredVer string) codexHostState {

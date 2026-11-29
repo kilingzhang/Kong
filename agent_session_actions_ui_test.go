@@ -21,6 +21,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
+	"kong/internal/daemonctl"
 	"kong/internal/kongd"
 	"kong/internal/kongrpc"
 	"kong/internal/testpreview"
@@ -1313,16 +1314,17 @@ func TestAgentRemoteRollbackNeverFlashesNewSessionPane(t *testing.T) {
 		}
 	}
 
-	resolved, err := kongrpc.ResolveConfig(kongrpc.Config{
+	resolved, err := daemonctl.ResolveConfig(daemonctl.Config{
 		StateDir: filepath.Join(tmp, "state"),
-		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
-			return tr, mockCodexBin, nil
-		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv, err := kongd.NewServer(resolved, log.New(io.Discard, "", 0))
+	srv, err := kongd.NewServer(resolved, log.New(io.Discard, "", 0), kongd.WithServerDeps(kongd.ServerDeps{
+		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
+			return tr, mockCodexBin, nil
+		},
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}

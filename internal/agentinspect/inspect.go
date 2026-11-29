@@ -15,7 +15,7 @@ import (
 	"strings"
 
 	"kong/internal/creation"
-	"kong/internal/kongrpc"
+	"kong/internal/daemonctl"
 )
 
 var ErrUsage = errors.New("invalid inspect usage")
@@ -65,13 +65,13 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "  kong inspect logs [--state-dir DIR] [--source client|server|build|all] [--list|--tail N|--id ID]")
 }
 
-func resolveStateDir(explicit string) (kongrpc.Config, error) {
-	cfg, err := kongrpc.ResolveConfig(kongrpc.Config{StateDir: explicit})
+func resolveStateDir(explicit string) (daemonctl.Config, error) {
+	cfg, err := daemonctl.ResolveConfig(daemonctl.Config{StateDir: explicit})
 	if err != nil {
-		return kongrpc.Config{}, err
+		return daemonctl.Config{}, err
 	}
 	if strings.TrimSpace(cfg.StateDir) == "" {
-		return kongrpc.Config{}, errors.New("state directory unavailable")
+		return daemonctl.Config{}, errors.New("state directory unavailable")
 	}
 	return cfg, nil
 }

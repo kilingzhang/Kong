@@ -581,4 +581,3 @@ func TestSubagentIdleParentWake(t *testing.T) {
 		t.Fatalf("expected stripped summary text without raw prompt wrapper, got %q", startNotif.Item.Text)
 	}
 }
-

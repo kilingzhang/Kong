@@ -3,7 +3,7 @@
 package kongd
 
 import (
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
 	"strings"
 	"sync"
 	"time"
@@ -16,7 +16,7 @@ const (
 
 type dataTicketEntry struct {
 	terminalID string
-	principal  kongrpc.Principal
+	principal  kongproto.Principal
 	expiresAt  time.Time
 }
 
@@ -31,7 +31,7 @@ func newDataTicketStore() *dataTicketStore {
 	}
 }
 
-func (ts *dataTicketStore) issue(terminalID string, p kongrpc.Principal) string {
+func (ts *dataTicketStore) issue(terminalID string, p kongproto.Principal) string {
 	terminalID = strings.TrimSpace(terminalID)
 	if terminalID == "" {
 		return ""
@@ -66,11 +66,11 @@ func (ts *dataTicketStore) issue(terminalID string, p kongrpc.Principal) string 
 	return tok
 }
 
-func (ts *dataTicketStore) consume(tok, terminalID string) (kongrpc.Principal, bool) {
+func (ts *dataTicketStore) consume(tok, terminalID string) (kongproto.Principal, bool) {
 	tok = strings.TrimSpace(tok)
 	terminalID = strings.TrimSpace(terminalID)
 	if tok == "" || terminalID == "" {
-		return kongrpc.Principal{}, false
+		return kongproto.Principal{}, false
 	}
 	now := time.Now()
 	ts.mu.Lock()
@@ -80,7 +80,7 @@ func (ts *dataTicketStore) consume(tok, terminalID string) (kongrpc.Principal, b
 	}
 	ts.mu.Unlock()
 	if !ok || entry.terminalID != terminalID || !now.Before(entry.expiresAt) {
-		return kongrpc.Principal{}, false
+		return kongproto.Principal{}, false
 	}
 	return entry.principal, true
 }

@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"kong/internal/daemonctl"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"os"
 	"os/exec"
@@ -31,7 +33,7 @@ func (m *ExtensionManager) stopExtensionProcessesMode(ctx context.Context, id st
 		if fileExists(stopBin) {
 			sCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 			cmd := exec.CommandContext(sCtx, stopBin, mf.Service.StopCommand[1:]...)
-			kongrpc.HideCmdWindow(cmd)
+			daemonctl.HideCmdWindow(cmd)
 			cmd.Env = m.isolatedExtensionEnv(id, curBundle, nodeBin, "", "", "timeline_card_only")
 			stopErr := cmd.Run()
 			cancel()
@@ -90,7 +92,7 @@ func (m *ExtensionManager) stopExtensionProcessesMode(ctx context.Context, id st
 	for pid := range pidSet {
 		if isPIDAlive(pid) {
 			livePIDs = append(livePIDs, pid)
-			kongrpc.SignalExtProcessGroup(pid)
+			daemonctl.SignalExtProcessGroup(pid)
 		}
 	}
 	if len(livePIDs) > 0 {
@@ -111,7 +113,7 @@ func (m *ExtensionManager) stopExtensionProcessesMode(ctx context.Context, id st
 		killedAny := false
 		for _, pid := range livePIDs {
 			if isPIDAlive(pid) {
-				kongrpc.KillExtProcessGroup(pid)
+				daemonctl.KillExtProcessGroup(pid)
 				killedAny = true
 			}
 		}
@@ -169,7 +171,7 @@ func isPIDAlive(pid int) bool {
 	if pid <= 1 {
 		return false
 	}
-	return kongrpc.ProcessAlive(pid)
+	return daemonctl.ProcessAlive(pid)
 }
 
 func (m *ExtensionManager) isolatedExtensionEnv(id, bundleDir, nodeBin, sessionID, projectRoot, openMode string) []string {
@@ -303,7 +305,7 @@ func (m *ExtensionManager) extensionLogPath(id string) string {
 func (m *ExtensionManager) appendExtensionLog(id, line string) {
 	logPath := m.extensionLogPath(id)
 	_ = os.MkdirAll(filepath.Dir(logPath), 0700)
-	kongrpc.RotateServerLogWithLimits(logPath, maxExtLogFileBytes, maxExtLogFiles, maxExtLogFileBytes*maxExtLogFiles)
+	daemonctl.RotateServerLogWithLimits(logPath, maxExtLogFileBytes, maxExtLogFiles, maxExtLogFileBytes*maxExtLogFiles)
 	f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
 	if err != nil {
 		return
@@ -313,7 +315,7 @@ func (m *ExtensionManager) appendExtensionLog(id, line string) {
 }
 
 // IssueViewTicket mints a plugin-scoped view ticket (never sharing kongd's main control cookie).
-func (m *ExtensionManager) IssueViewTicket(in kongrpc.PluginIssueViewTicketInput, p kongrpc.Principal) (kongrpc.PluginIssueViewTicketOutput, error) {
+func (m *ExtensionManager) IssueViewTicket(in kongrpc.PluginIssueViewTicketInput, p kongproto.Principal) (kongrpc.PluginIssueViewTicketOutput, error) {
 	if in.SidebarActionID != "" {
 		return kongrpc.PluginIssueViewTicketOutput{}, errors.New("sidebar actions require a registered action ticket")
 	}
@@ -330,7 +332,7 @@ func (m *ExtensionManager) IssueViewTicket(in kongrpc.PluginIssueViewTicketInput
 }
 
 // issueViewTicket requires m.mu to be held while the active extension is checked and the ticket is stored.
-func (m *ExtensionManager) issueViewTicket(id string, in kongrpc.PluginIssueViewTicketInput, p kongrpc.Principal) kongrpc.PluginIssueViewTicketOutput {
+func (m *ExtensionManager) issueViewTicket(id string, in kongrpc.PluginIssueViewTicketInput, p kongproto.Principal) kongrpc.PluginIssueViewTicketOutput {
 	tok := randomHex(24)
 	exp := time.Now().Add(extViewTicketTTL)
 	projectRoot := strings.TrimSpace(in.ProjectRoot)

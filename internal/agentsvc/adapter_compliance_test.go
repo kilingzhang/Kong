@@ -158,10 +158,12 @@ func TestAdapterCompliance(t *testing.T) {
 		{
 			name:              agentsvc.DriverACP,
 			wantSessionDriver: agentsvc.DriverACP,
-			drv:               acp.NewDriver(acp.Options{Service: svc, Backends: map[string]acp.BackendConfig{acp.BackendPi: {ExecutablePath: filepath.Join(tmp, "missing-pi")}}, ModelCatalogProvider: func(_ context.Context, _ string) ([]agentsvc.ModelOption, error) { return []agentsvc.ModelOption{{ID: "pi-1", Model: "pi-1"}}, nil }}),
-			instanceID:        "acp:pi",
-			wantModels:        true,
-			wantModelSwitch:   true,
+			drv: acp.NewDriver(acp.Options{Service: svc, Backends: map[string]acp.BackendConfig{acp.BackendPi: {ExecutablePath: filepath.Join(tmp, "missing-pi")}}, ModelCatalogProvider: func(_ context.Context, _ string) ([]agentsvc.ModelOption, error) {
+				return []agentsvc.ModelOption{{ID: "pi-1", Model: "pi-1"}}, nil
+			}}),
+			instanceID:      "acp:pi",
+			wantModels:      true,
+			wantModelSwitch: true,
 		},
 		{
 			name:              agentsvc.DriverAntigravity,
@@ -216,12 +218,12 @@ func TestAdapterCompliance(t *testing.T) {
 }
 
 type complianceEventRecorder struct {
-	mu           sync.Mutex
-	events       []agentsvc.SessionEvent
-	steps        []agentsvc.StepEvent
-	thoughtCh    chan struct{}
-	thoughtOnce  sync.Once
-	turnDoneCh   chan agentsvc.SessionEvent
+	mu          sync.Mutex
+	events      []agentsvc.SessionEvent
+	steps       []agentsvc.StepEvent
+	thoughtCh   chan struct{}
+	thoughtOnce sync.Once
+	turnDoneCh  chan agentsvc.SessionEvent
 }
 
 func newComplianceRecorder() *complianceEventRecorder {

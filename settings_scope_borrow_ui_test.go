@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/testpreview"
 )
@@ -27,17 +28,17 @@ func TestGroup6SettingsTwoTierScopeTranslationBorrowAndIngressStrip(t *testing.T
 
 	fg := newFakeGateway("host:mac-a")
 	fg.SetBootstrap(kongrpc.BootstrapOutput{
-		ServerStatus: kongrpc.ServerStatus{
+		ServerStatus: kongproto.ServerStatus{
 			Running: true,
 			HostID:  "host:mac-a",
-			Version: kongrpc.Version,
+			Version: kongproto.Version,
 		},
 		MeshNodes: []kongrpc.MeshNodeSummary{
 			{ID: "host:mac-a", Label: "Mac A", Online: true, IsIngress: true},
 			{ID: "mac-studio", Label: "Mac Studio", Online: true, ActiveRoute: "lan", RTTMs: 12},
 		},
 	})
-	studioNC := kongrpc.DefaultNodeConfig(kongrpc.ServerSettings{})
+	studioNC := kongproto.DefaultNodeConfig(kongproto.ServerSettings{})
 	studioNC.Translation.BaseURL = "http://127.0.0.1:3425/v1"
 	studioNC.Translation.AllowMeshBorrow = false
 
@@ -47,7 +48,7 @@ func TestGroup6SettingsTwoTierScopeTranslationBorrowAndIngressStrip(t *testing.T
 		return studioNC, nil
 	})
 	fg.HandleNode("mac-studio", "config.node.set", func(_ context.Context, nodeID string, params json.RawMessage) (any, error) {
-		var in kongrpc.NodeConfigSetInput
+		var in kongproto.NodeConfigSetInput
 		if err := json.Unmarshal(params, &in); err != nil {
 			return nil, err
 		}

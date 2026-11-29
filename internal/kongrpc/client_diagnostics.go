@@ -3,6 +3,7 @@ package kongrpc
 import (
 	"time"
 
+	"kong/internal/kongproto"
 	"kong/internal/redact"
 )
 
@@ -45,8 +46,8 @@ func ControlDiagnosticIdentifier(value string) string {
 // arbitrary values from remote servers or extensions.
 func ControlDiagnosticErrorCode(code string) string {
 	switch code {
-	case ErrCodeBadRequest, ErrCodeNotFound, ErrCodeMethodNotFound, ErrCodeConflict, ErrCodeNotSupported,
-		ErrCodeRefused, ErrCodeClientUnavailable, ErrCodeTooLarge, ErrCodeRevisionTooLow, ErrCodeTimeout, ErrCodeInternal:
+	case kongproto.ErrCodeBadRequest, kongproto.ErrCodeNotFound, kongproto.ErrCodeMethodNotFound, kongproto.ErrCodeConflict, kongproto.ErrCodeNotSupported,
+		kongproto.ErrCodeRefused, kongproto.ErrCodeClientUnavailable, kongproto.ErrCodeTooLarge, kongproto.ErrCodeRevisionTooLow, kongproto.ErrCodeTimeout, kongproto.ErrCodeInternal:
 		return code
 	default:
 		return "unknown"

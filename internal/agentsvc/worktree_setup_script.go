@@ -35,15 +35,15 @@ type SetupScriptPTY interface {
 
 // WorktreeSetupScriptInput configures running a project's worktree setup script inside a bound PTY.
 type WorktreeSetupScriptInput struct {
-	SessionID         string
-	ProjectRoot       string
-	WorktreePath      string
-	TaskFolderRoot    string
-	Branch            string
-	BaseRef           string
-	TrackedRepos      []string
-	Script            ProjectScript
-	OnOutputLine      func(line string)
+	SessionID      string
+	ProjectRoot    string
+	WorktreePath   string
+	TaskFolderRoot string
+	Branch         string
+	BaseRef        string
+	TrackedRepos   []string
+	Script         ProjectScript
+	OnOutputLine   func(line string)
 }
 
 // WorktreeSetupScriptCompletion reports the final exit status of a setup script.

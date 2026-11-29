@@ -395,7 +395,6 @@ type cosmosBladeStrikeParams struct {
 	interactive bool
 }
 
-
 type cosmosGridMaskSpec struct {
 	box        ui.Rect
 	cell       float32

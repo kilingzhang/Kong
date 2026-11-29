@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-
 	"kong/internal/agentsvc"
 )
 

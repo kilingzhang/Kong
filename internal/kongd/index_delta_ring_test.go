@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/daemonctl"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 )
 
@@ -72,9 +74,9 @@ func TestBootstrapDeltaCatchUpAndPeerHubDiskCache(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	srvA, _, dirA := startPhase1TestServer(t, kongrpc.Config{})
+	srvA, _, dirA := startPhase1TestServer(t, daemonctl.Config{})
 	cliA, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
-		Config: kongrpc.Config{
+		Config: daemonctl.Config{
 			StateDir:   dirA,
 			SocketPath: filepath.Join(dirA, "s.sock"),
 			Endpoint:   "unix://" + filepath.Join(dirA, "s.sock"),
@@ -151,7 +153,7 @@ func TestBootstrapDeltaCatchUpAndPeerHubDiskCache(t *testing.T) {
 
 	// Verify peerHub disk cache round-trip in kong.db survives a fresh peerEntry load.
 	peer := &peerEntry{
-		record: kongrpc.HostRecord{ID: "peer-cached-1", HostID: "host-peer-1", Label: "Peer Cached"},
+		record: kongproto.HostRecord{ID: "peer-cached-1", HostID: "host-peer-1", Label: "Peer Cached"},
 		hostID: "host-peer-1",
 		label:  "Peer Cached",
 		idx: peerIndexSyncState{
@@ -162,7 +164,7 @@ func TestBootstrapDeltaCatchUpAndPeerHubDiskCache(t *testing.T) {
 	}
 	srvA.transports.peerHub.flushPeerIndexCache(peer)
 
-	reloaded := &peerEntry{record: kongrpc.HostRecord{ID: "peer-cached-1"}}
+	reloaded := &peerEntry{record: kongproto.HostRecord{ID: "peer-cached-1"}}
 	srvA.transports.peerHub.loadPeerIndexCache(reloaded)
 	if !reloaded.idx.hasIndex || reloaded.idx.lastInstanceID != "peer-inst-9" || reloaded.idx.agentIndex.Revision != applied.Revision {
 		t.Fatalf("expected peerHub disk cache restored, got hasIndex=%v inst=%q rev=%d (want %d)",
@@ -177,9 +179,9 @@ func TestFastAttachMetadataAndSameRevisionDefensiveDelta(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	srvA, _, dirA := startPhase1TestServer(t, kongrpc.Config{})
+	srvA, _, dirA := startPhase1TestServer(t, daemonctl.Config{})
 	cliA, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
-		Config: kongrpc.Config{
+		Config: daemonctl.Config{
 			StateDir:   dirA,
 			SocketPath: filepath.Join(dirA, "s.sock"),
 			Endpoint:   "unix://" + filepath.Join(dirA, "s.sock"),

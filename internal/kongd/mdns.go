@@ -12,7 +12,8 @@ import (
 
 	"golang.org/x/net/dns/dnsmessage"
 	"golang.org/x/net/ipv4"
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
+	"kong/internal/transport/meshconn"
 )
 
 const (
@@ -157,14 +158,14 @@ func buildMDNSResponseWithTTL(adv MDNSAdvertisement, ips []net.IP, ttl uint32) (
 	if lbl := strings.TrimSpace(adv.Label); lbl != "" {
 		txts = append(txts, "lbl="+truncateUTF8Bytes(lbl, 120))
 	}
-	if fp, ok := kongrpc.NormalizeTLSFingerprint(adv.TLSFingerprint); ok {
+	if fp, ok := kongproto.NormalizeTLSFingerprint(adv.TLSFingerprint); ok {
 		txts = append(txts, "fp="+fp)
 	}
-	if iid := strings.ToLower(strings.TrimSpace(adv.IrohEndpointID)); kongrpc.IsIrohEndpointID(iid) {
+	if iid := strings.ToLower(strings.TrimSpace(adv.IrohEndpointID)); kongproto.IsIrohEndpointID(iid) {
 		txts = append(txts, "iid="+iid)
 	}
 	if len(adv.IrohDirectAddrs) > 0 {
-		uniqueAddrs := kongrpc.UniqueTrimmedStrings(adv.IrohDirectAddrs)
+		uniqueAddrs := kongproto.UniqueTrimmedStrings(adv.IrohDirectAddrs)
 		if joined := packMDNSDirectAddrs(uniqueAddrs, 220); joined != "" {
 			txts = append(txts, "ida="+joined)
 		}
@@ -255,7 +256,7 @@ func mdnsMulticastInterfaces() []net.Interface {
 		if ifi.Flags&net.FlagUp == 0 ||
 			ifi.Flags&net.FlagMulticast == 0 ||
 			ifi.Flags&(net.FlagLoopback|net.FlagPointToPoint) != 0 ||
-			kongrpc.IsVirtualOrNonLANInterface(ifi.Name) ||
+			kongproto.IsVirtualOrNonLANInterface(ifi.Name) ||
 			!interfaceHasIPv4(ifi) {
 			continue
 		}
@@ -266,10 +267,10 @@ func mdnsMulticastInterfaces() []net.Interface {
 
 // DiscoverLANHosts sends a single on-demand _kong._tcp.local. mDNS query and collects replies until ctx ends.
 // When customAddr is empty inside a Go test binary, it returns nil without hitting the real LAN.
-func DiscoverLANHosts(ctx context.Context, customAddr string) ([]kongrpc.DiscoveredHost, error) {
+func DiscoverLANHosts(ctx context.Context, customAddr string) ([]kongproto.DiscoveredHost, error) {
 	target := strings.TrimSpace(customAddr)
 	if target == "" {
-		if kongrpc.IsTestBinary() {
+		if meshconn.IsTestBinary() {
 			return nil, nil
 		}
 		target = mdnsMulticastAddr
@@ -383,8 +384,8 @@ func aggregateDiscoveredLANHosts(
 	txts map[string]map[string]string,
 	aMap map[string][]string,
 	srcIPByInstance map[string]string,
-) []kongrpc.DiscoveredHost {
-	byKey := make(map[string]*kongrpc.DiscoveredHost)
+) []kongproto.DiscoveredHost {
+	byKey := make(map[string]*kongproto.DiscoveredHost)
 	for inst := range ptrs {
 		kv := txts[inst]
 		srv := srvs[inst]
@@ -410,16 +411,16 @@ func aggregateDiscoveredLANHosts(
 			lbl = strings.TrimSuffix(inst, "."+mdnsServiceName)
 			lbl = strings.TrimSuffix(lbl, ".")
 		}
-		fp, _ := kongrpc.NormalizeTLSFingerprint(kv["fp"])
+		fp, _ := kongproto.NormalizeTLSFingerprint(kv["fp"])
 		iid := strings.ToLower(strings.TrimSpace(kv["iid"]))
-		if !kongrpc.IsIrohEndpointID(iid) {
+		if !kongproto.IsIrohEndpointID(iid) {
 			iid = ""
 		}
 		var ida []string
 		if rawIDA := strings.TrimSpace(kv["ida"]); rawIDA != "" {
 			for _, part := range strings.Split(rawIDA, ",") {
 				if addr := strings.TrimSpace(part); addr != "" {
-					ida = kongrpc.AppendUniqueString(ida, addr)
+					ida = kongproto.AppendUniqueString(ida, addr)
 				}
 			}
 		}
@@ -430,7 +431,7 @@ func aggregateDiscoveredLANHosts(
 		}
 		rec, exists := byKey[key]
 		if !exists {
-			rec = &kongrpc.DiscoveredHost{
+			rec = &kongproto.DiscoveredHost{
 				HostID:          hid,
 				Label:           lbl,
 				TLSFingerprint:  fp,
@@ -451,19 +452,19 @@ func aggregateDiscoveredLANHosts(
 				rec.IrohEndpointID = iid
 			}
 			for _, addr := range ida {
-				rec.IrohDirectAddrs = kongrpc.AppendUniqueString(rec.IrohDirectAddrs, addr)
+				rec.IrohDirectAddrs = kongproto.AppendUniqueString(rec.IrohDirectAddrs, addr)
 			}
 		}
 		for _, ip := range ips {
 			ep := "https://" + net.JoinHostPort(ip, strconv.Itoa(port))
-			rec.Endpoints = kongrpc.AppendUniqueString(rec.Endpoints, ep)
+			rec.Endpoints = kongproto.AppendUniqueString(rec.Endpoints, ep)
 		}
 		if iid != "" {
-			rec.Endpoints = kongrpc.AppendUniqueString(rec.Endpoints, kongrpc.FormatIrohP2PEndpoint(iid))
+			rec.Endpoints = kongproto.AppendUniqueString(rec.Endpoints, kongproto.FormatIrohP2PEndpoint(iid))
 		}
 	}
 
-	out := make([]kongrpc.DiscoveredHost, 0, len(byKey))
+	out := make([]kongproto.DiscoveredHost, 0, len(byKey))
 	for _, rec := range byKey {
 		sort.Strings(rec.Endpoints)
 		out = append(out, *rec)
@@ -553,7 +554,7 @@ func parseMDNSResponsePacket(
 					return
 				}
 				ip := net.IPv4(a.A[0], a.A[1], a.A[2], a.A[3]).String()
-				aMap[name] = kongrpc.AppendUniqueString(aMap[name], ip)
+				aMap[name] = kongproto.AppendUniqueString(aMap[name], ip)
 			default:
 				if err := p.SkipAnswer(); err != nil {
 					return

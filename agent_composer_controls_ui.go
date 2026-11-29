@@ -169,44 +169,44 @@ func (a *app) renderComposerTouchPlusButton(c *ui.Context, fc *composerRenderCtx
 		})
 		phonePopoverOrSheet(c, plusBtn, phonePopoverSheetOpts{key: "composer-plus-sheet-" + blk.ID, open: plusOpen, title: tx.AgentComposerActionsLabel(),
 			sheetBg: surf.PopoverBg, borderCol: surf.PopoverBorder}, func(_ ui.Element, _ bool) {
-				type plusSheetAction struct {
-					key   string
-					badge string
-					label string
-					run   func()
-				}
-				acts := []plusSheetAction{
-					{key: "mention", badge: "@", label: tx.AgentComposerMentionFile(), run: func() { insertTrigger("@") }},
-					{key: "skill", badge: "$", label: tx.AgentComposerUseSkill(), run: func() { insertTrigger("$") }},
-					{key: "slash", badge: "/", label: tx.AgentComposerSlashCommand(), run: func() { insertTrigger("/") }},
-				}
-				ui.Column(c).FillWidth().Gap(4).Padding(4, 0, 8, 0).Children(func() {
-					for _, act := range acts {
-						item := act
-						row := ui.ButtonBase(c.Key("composer-plus-act-"+blk.ID+"-"+item.key)).
-							FillWidth().Height(48).Padding(0, 14).Radius(12).Gap(12).
-							AlignItems(ui.Center).Justify(ui.Start).
-							Background(p.SurfaceSubtle).Border(0.5, p.Border).
-							Label(item.label)
-						if row.Pressed() {
-							row.Background(p.Pressed)
-						}
-						applyTouchPressScale(c, row, 0.97, fc.disableMotion)
-						row.Children(func() {
-							ui.Box(c).Size(28, 28).Radius(8).Center().Shrink(0).
-								Background(p.Accent.Alpha(0.12)).Children(func() {
-								ui.Text(c, item.badge).Font(a.monoFontFamily()).FontSize(13).FontWeight(700).TextColor(p.Accent).SingleLine()
-							})
-							ui.Text(c, item.label).FontSize(14).FontWeight(500).TextColor(p.Text).SingleLine().Grow(1).MinWidth(0)
-						})
-						row.OnClick(func() {
-							a.touchHapticSelection(c)
-							*plusOpen = false
-							item.run()
-						})
+			type plusSheetAction struct {
+				key   string
+				badge string
+				label string
+				run   func()
+			}
+			acts := []plusSheetAction{
+				{key: "mention", badge: "@", label: tx.AgentComposerMentionFile(), run: func() { insertTrigger("@") }},
+				{key: "skill", badge: "$", label: tx.AgentComposerUseSkill(), run: func() { insertTrigger("$") }},
+				{key: "slash", badge: "/", label: tx.AgentComposerSlashCommand(), run: func() { insertTrigger("/") }},
+			}
+			ui.Column(c).FillWidth().Gap(4).Padding(4, 0, 8, 0).Children(func() {
+				for _, act := range acts {
+					item := act
+					row := ui.ButtonBase(c.Key("composer-plus-act-"+blk.ID+"-"+item.key)).
+						FillWidth().Height(48).Padding(0, 14).Radius(12).Gap(12).
+						AlignItems(ui.Center).Justify(ui.Start).
+						Background(p.SurfaceSubtle).Border(0.5, p.Border).
+						Label(item.label)
+					if row.Pressed() {
+						row.Background(p.Pressed)
 					}
-				})
+					applyTouchPressScale(c, row, 0.97, fc.disableMotion)
+					row.Children(func() {
+						ui.Box(c).Size(28, 28).Radius(8).Center().Shrink(0).
+							Background(p.Accent.Alpha(0.12)).Children(func() {
+							ui.Text(c, item.badge).Font(a.monoFontFamily()).FontSize(13).FontWeight(700).TextColor(p.Accent).SingleLine()
+						})
+						ui.Text(c, item.label).FontSize(14).FontWeight(500).TextColor(p.Text).SingleLine().Grow(1).MinWidth(0)
+					})
+					row.OnClick(func() {
+						a.touchHapticSelection(c)
+						*plusOpen = false
+						item.run()
+					})
+				}
 			})
+		})
 	} else {
 		plusBtn.Menu(func(menu *ui.Menu) {
 			if !a.isDesktopPlatform() {

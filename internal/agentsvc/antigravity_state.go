@@ -77,19 +77,19 @@ type antigravityAuthState struct {
 }
 
 type antigravityClientRuntime struct {
-	spawnMu              sync.Mutex
-	mu                   sync.Mutex
-	closing              bool
-	client               *agyACPClient
-	restrictedClient     *agyACPClient
-	skipPermsUnsupported bool
-	loadedSessions       map[string]agyLoadedSessionMeta
-	wakeupFlushPending   int
-	activeTurns          map[string]*agyActiveTurnState
-	detachedTools        map[string]map[string]*agyDetachedToolRef
-	loadingSessions      map[string]int
-	finishing            map[string]chan struct{}
-	sessionApprovals     map[string]agySessionApprovalMemory
+	spawnMu               sync.Mutex
+	mu                    sync.Mutex
+	closing               bool
+	client                *agyACPClient
+	restrictedClient      *agyACPClient
+	skipPermsUnsupported  bool
+	loadedSessions        map[string]agyLoadedSessionMeta
+	wakeupFlushPending    int
+	activeTurns           map[string]*agyActiveTurnState
+	detachedTools         map[string]map[string]*agyDetachedToolRef
+	loadingSessions       map[string]int
+	finishing             map[string]chan struct{}
+	sessionApprovals      map[string]agySessionApprovalMemory
 	cachedModels          []ModelOption
 	slashCommands         []string
 	supportedRuntimeModes map[string][]string

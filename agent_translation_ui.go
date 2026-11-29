@@ -4,6 +4,7 @@ import (
 	"context"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/translate"
 	"kong/locales"
@@ -162,7 +163,7 @@ func (a *app) renderTranslationSummaryRow(c *ui.Context, p uiPalette) {
 // and AllowMeshBorrow bind directly to the selected mesh node's NodeConfig.
 type translationSettingsCardState struct {
 	target        string
-	nodeTrans     kongrpc.NodeTranslationServiceConfig
+	nodeTrans     kongproto.NodeTranslationServiceConfig
 	hasKey        bool
 	keyErr        string
 	models        []string
@@ -257,7 +258,7 @@ func (a *app) renderTranslationSettingsMainCard(c *ui.Context, p uiPalette, _ ui
 					a.subsystems.translation.testProbe.models = nil
 					a.subsystems.translation.testProbe.modelsErr = ""
 					a.subsystems.translation.mu.Unlock()
-					a.commitNodeTranslationConfig(target, func(nt *kongrpc.NodeTranslationServiceConfig) {
+					a.commitNodeTranslationConfig(target, func(nt *kongproto.NodeTranslationServiceConfig) {
 						nt.BaseURL = next
 						nt.Enabled = true
 					})
@@ -276,7 +277,7 @@ func (a *app) renderTranslationSettingsMainCard(c *ui.Context, p uiPalette, _ ui
 			borrowVal := nodeTrans.AllowMeshBorrow
 			sw := settingsSwitchKeyed(c.Key("ext-trans-allow-borrow-sw"), &borrowVal).Label(tx.ExtTransAllowMeshBorrowLabel())
 			sw.OnChange(func() {
-				a.commitNodeTranslationConfig(target, func(nt *kongrpc.NodeTranslationServiceConfig) {
+				a.commitNodeTranslationConfig(target, func(nt *kongproto.NodeTranslationServiceConfig) {
 					nt.AllowMeshBorrow = borrowVal
 				})
 				a.invalidateAllWindows()
@@ -332,7 +333,7 @@ func (a *app) renderTranslationSettingsModelRow(c *ui.Context, p uiPalette, tx l
 				sel.OnChange(func() {
 					chosen := strings.TrimSpace(selVal)
 					a.subsystems.translation.modelDraft = chosen
-					a.commitNodeTranslationConfig(st.target, func(nt *kongrpc.NodeTranslationServiceConfig) {
+					a.commitNodeTranslationConfig(st.target, func(nt *kongproto.NodeTranslationServiceConfig) {
 						nt.Model = chosen
 						nt.Enabled = true
 					})

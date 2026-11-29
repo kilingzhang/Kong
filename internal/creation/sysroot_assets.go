@@ -127,13 +127,13 @@ const (
 
 var (
 	allowedTopLevelDirs = map[string]struct{}{
-		".agents":   {},
-		"cmd":       {},
-		"internal":  {},
-		"locales":   {},
-		"resources": {},
-		"script":    {},
-		"vendor":    {},
+		".agents":     {},
+		"cmd":         {},
+		"internal":    {},
+		"locales":     {},
+		"resources":   {},
+		"script":      {},
+		"vendor":      {},
 		"pkg":         {},
 		"plugins":     {},
 		"third_party": {},

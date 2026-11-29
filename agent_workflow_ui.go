@@ -533,8 +533,8 @@ func (a *app) renderTDWorkflowLineageRow(c *ui.Context, tc *tdCardRenderCtx, sub
 		}
 	}
 
-	ui.Column(c.Key("td-wf-col-"+blk.ID+"-"+sub.ID)).FillWidth().MinWidth(0).Gap(2).Children(func() {
-		ui.Row(c.Key("td-wf-row-"+blk.ID+"-"+sub.ID)).FillWidth().MinWidth(0).Gap(2).AlignItems(ui.Center).Children(func() {
+	ui.Column(c.Key("td-wf-col-" + blk.ID + "-" + sub.ID)).FillWidth().MinWidth(0).Gap(2).Children(func() {
+		ui.Row(c.Key("td-wf-row-" + blk.ID + "-" + sub.ID)).FillWidth().MinWidth(0).Gap(2).AlignItems(ui.Center).Children(func() {
 			expBtn := ui.ButtonBase(c.Key("td-wf-toggle-"+blk.ID+"-"+sub.ID)).Size(22, 22).Radius(6).Center().Shrink(0).
 				Label(tx.AgentWorkflowExpandHint()).Tooltip(tx.AgentWorkflowExpandHint())
 			if expBtn.Hovered() {
@@ -557,7 +557,7 @@ func (a *app) renderTDWorkflowLineageRow(c *ui.Context, tc *tdCardRenderCtx, sub
 				c.Services().Invalidate()
 			})
 
-			openBtn := ui.ButtonBase(c.Key("td-wf-open-"+blk.ID+"-"+sub.ID)).
+			openBtn := ui.ButtonBase(c.Key("td-wf-open-" + blk.ID + "-" + sub.ID)).
 				Grow(1).MinWidth(0).Label(subTitle).
 				Tooltip(tx.AgentWorkflowOpenHint() + " · " + agentSubagentStatusLabel(tx, subStatus))
 			a.styleThreadDetailsRow(c, openBtn, p, surf, false, false)

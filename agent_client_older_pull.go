@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"kong/internal/agentsvc"
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -182,8 +182,8 @@ func agentHydrateHasEarlierTurns(res agentsvc.HydrateResult) bool {
 // method_not_found response, which a newer app sees while the running server
 // predates the method it is calling.
 func agentErrIsMethodNotFound(err error) bool {
-	var apiErr *kongrpc.APIError
-	return errors.As(err, &apiErr) && apiErr.Code == kongrpc.ErrCodeMethodNotFound
+	var apiErr *kongproto.APIError
+	return errors.As(err, &apiErr) && apiErr.Code == kongproto.ErrCodeMethodNotFound
 }
 
 // codexOlderUnsupported reports whether the server that owns sessionID answered

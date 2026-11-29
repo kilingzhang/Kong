@@ -624,15 +624,15 @@ func (a *app) renderAgentMcpElicitationHeader(c *ui.Context, rc agentReqRenderCt
 	reason := strings.TrimSpace(req.Reason)
 	rawURL := strings.TrimSpace(req.ElicitationURL)
 
-	ui.Column(c.Key("req-mcp-hdr-block-"+req.ID)).FillWidth().Gap(5).MinWidth(0).Children(func() {
-		ui.Row(c.Key("req-mcp-hdr-"+req.ID)).FillWidth().MinHeight(24).Gap(8).AlignItems(ui.Center).Wrap().MinWidth(0).Children(func() {
-			ui.Row(c.Key("req-mcp-title-"+req.ID)).Gap(7).AlignItems(ui.Center).Grow(1).Shrink(1).MinWidth(120).Children(func() {
+	ui.Column(c.Key("req-mcp-hdr-block-" + req.ID)).FillWidth().Gap(5).MinWidth(0).Children(func() {
+		ui.Row(c.Key("req-mcp-hdr-" + req.ID)).FillWidth().MinHeight(24).Gap(8).AlignItems(ui.Center).Wrap().MinWidth(0).Children(func() {
+			ui.Row(c.Key("req-mcp-title-" + req.ID)).Gap(7).AlignItems(ui.Center).Grow(1).Shrink(1).MinWidth(120).Children(func() {
 				agentMcpIcon.standardView(c, p.Accent).Shrink(0)
 				ui.Text(c, tx.AgentReqMcpTitle()).FontSize(14).FontWeight(600).TextColor(p.Text).
 					SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 			})
 			if hasSubagent || serverName != "" || req.ForwardedToDispatcher || queueLen > 1 {
-				ui.Row(c.Key("req-mcp-badges-"+req.ID)).Gap(6).AlignItems(ui.Center).Wrap().Shrink(0).Children(func() {
+				ui.Row(c.Key("req-mcp-badges-" + req.ID)).Gap(6).AlignItems(ui.Center).Wrap().Shrink(0).Children(func() {
 					if hasSubagent {
 						subTitle := firstNonEmptyString(strings.TrimSpace(req.SubagentTitle), tx.AgentSubagentLabel())
 						badgeText := tx.AgentSubagentAttributionBadge(subTitle)

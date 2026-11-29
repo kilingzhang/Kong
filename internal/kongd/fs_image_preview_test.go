@@ -9,6 +9,7 @@ import (
 	"image/color"
 	"image/png"
 	"io"
+	"kong/internal/daemonctl"
 	"kong/internal/kongrpc"
 	"net/http"
 	"net/http/httptest"
@@ -54,7 +55,7 @@ func TestFSImagePreviewAndRangeDownload(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(stateDir) })
 
-	cfg, err := kongrpc.ResolveConfig(kongrpc.Config{StateDir: stateDir})
+	cfg, err := daemonctl.ResolveConfig(daemonctl.Config{StateDir: stateDir})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +74,7 @@ func TestFSImagePreviewAndRangeDownload(t *testing.T) {
 
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		if st, pErr := kongrpc.ProbeStatus(ctx, cfg.SocketPath); pErr == nil && st.Running {
+		if st, pErr := daemonctl.ProbeStatus(ctx, cfg.SocketPath); pErr == nil && st.Running {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)

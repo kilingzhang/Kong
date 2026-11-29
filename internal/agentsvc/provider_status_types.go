@@ -26,14 +26,14 @@ type ProviderSlashCommand struct {
 // ProviderStatusSnapshot is the unified wire representation for any provider's readiness,
 // capabilities, models, and engine-specific detail payload across desktop, mobile, and remote clients.
 type ProviderStatusSnapshot struct {
-	Driver          string                          `json:"driver"`
-	InstanceID      string                          `json:"instance_id,omitempty"`
-	Running         bool                            `json:"running"`
-	Installed       bool                            `json:"installed"`
-	Authenticated   bool                            `json:"authenticated"`
-	Ready           bool                            `json:"ready"`
-	Version         string                          `json:"version,omitempty"`
-	BinaryPath      string                          `json:"binary_path,omitempty"`
+	Driver                string                          `json:"driver"`
+	InstanceID            string                          `json:"instance_id,omitempty"`
+	Running               bool                            `json:"running"`
+	Installed             bool                            `json:"installed"`
+	Authenticated         bool                            `json:"authenticated"`
+	Ready                 bool                            `json:"ready"`
+	Version               string                          `json:"version,omitempty"`
+	BinaryPath            string                          `json:"binary_path,omitempty"`
 	HasCapabilities       bool                            `json:"has_capabilities,omitempty"`
 	Capabilities          agentproto.ProviderCapabilities `json:"capabilities,omitempty"`
 	Models                []ModelOption                   `json:"models,omitempty"`

@@ -10,7 +10,7 @@ import (
 	"io"
 	"kong/internal/agentsvc"
 	"kong/internal/creation"
-	"kong/internal/kongrpc"
+	"kong/internal/daemonctl"
 	"kong/internal/redact"
 	"kong/internal/resourcediag"
 	"net/url"
@@ -172,7 +172,7 @@ func (a *app) appendDiagSessionSummary(list *[]diagSessionSummary, s agentsvc.Se
 
 func (a *app) captureDiagnosticSnapshot() diagnosticAppSnapshot {
 	home, _ := os.UserHomeDir()
-	cfg, _ := kongrpc.ResolveConfig(kongrpc.Config{StateDir: a.server.cfg.StateDir})
+	cfg, _ := daemonctl.ResolveConfig(daemonctl.Config{StateDir: a.server.cfg.StateDir})
 	stateDir := cfg.StateDir
 	if stateDir == "" {
 		stateDir = a.diagnosticsStateDir()
@@ -404,7 +404,7 @@ func (a *app) clearDiagnosticLogs() int {
 	removed += removeDiagnosticFiles(filepath.Join(stateDir, "diagnostics"))
 	removed += resourcediag.Clear(stateDir)
 
-	if cfg, err := kongrpc.ResolveConfig(kongrpc.Config{StateDir: stateDir}); err == nil {
+	if cfg, err := daemonctl.ResolveConfig(daemonctl.Config{StateDir: stateDir}); err == nil {
 		active := cfg.LogPath()
 		if st, statErr := os.Stat(active); statErr == nil && !st.IsDir() {
 			// Truncate instead of unlinking: the running server's stdout still

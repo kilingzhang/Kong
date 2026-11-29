@@ -3,6 +3,8 @@
 // shared across Kong desktop clients, mobile clients, CLI tools, and kongd.
 package kongproto
 
+import ()
+
 const (
 	ControlProtocol         = "kong.control.v1"
 	TerminalDataSubprotocol = "kong.terminal.v1"
@@ -91,4 +93,30 @@ const (
 	WSCloseInternalError   uint16 = 1011
 	WSCloseTryAgainLater   uint16 = 1013
 	WSCloseBlockClosed     uint16 = 4000
+)
+
+// Process environment variables, version, bundle identifiers, and shared wire defaults.
+const (
+	EnvStateDir      = "KONG_STATE_DIR"
+	EnvSocketPath    = "KONG_SERVER_SOCK"
+	EnvServer        = "KONG_SERVER"
+	EnvReadyPath     = "KONG_SERVER_READY_PATH"
+	EnvServerAppPath = "KONG_SERVER_APP_PATH"
+	EnvDetachMode    = "KONG_DETACH_MODE"
+	EnvServerBin     = "KONG_SERVER_BIN"
+
+	Version           = "0.2.41"
+	ServerBundleID    = "app.kong.server"
+	ServerDevBundleID = "app.kong.server.dev"
+
+	IrohDgramMagic      = byte('K')
+	IrohDgramKindRTP    = byte(1)
+	IrohDgramKindRTCP   = byte(2)
+	IrohDgramKindInput  = byte(3)
+	IrohDgramKindFEC    = byte(4)
+	IrohDgramKindAudio  = byte(5)
+	IrohDgramHeaderSize = 6
+
+	DefaultAutoArchiveSettledAfter = "3d"
+	DefaultTranslateBaseURL        = "http://127.0.0.1:3425/v1"
 )

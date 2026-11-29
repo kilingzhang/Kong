@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/locales"
 	"time"
@@ -17,7 +18,7 @@ type rdWindowActionMeta struct {
 	wasOnScreen  bool
 	tx           locales.Messages
 	client       *kongrpc.Client
-	prevActive   *kongrpc.RemoteHostWindow
+	prevActive   *kongproto.RemoteHostWindow
 	prevZoom     int
 	prevZoomable bool
 	prevWidth    int
@@ -106,7 +107,7 @@ func (a *app) watchRDWindowCloseDialog(m rdWindowActionMeta) {
 		time.Sleep(250 * time.Millisecond)
 		pCtx, pCancel := context.WithTimeout(context.Background(), 3*time.Second)
 		var winOut struct {
-			Windows []kongrpc.RemoteHostWindow `json:"windows"`
+			Windows []kongproto.RemoteHostWindow `json:"windows"`
 		}
 		_, wErr := m.client.Call(pCtx, "remotehost.windows", map[string]any{"on_screen_only": false}, &winOut)
 		pCancel()
@@ -117,7 +118,7 @@ func (a *app) watchRDWindowCloseDialog(m rdWindowActionMeta) {
 			continue
 		}
 		stillOpen := false
-		var askingWin *kongrpc.RemoteHostWindow
+		var askingWin *kongproto.RemoteHostWindow
 		for i := range winOut.Windows {
 			w := winOut.Windows[i]
 			if w.ID == m.windowID && (!m.wasOnScreen || w.IsOnScreen) {
@@ -185,11 +186,11 @@ func (a *app) watchRDAppQuitDialog(m rdWindowActionMeta) {
 		time.Sleep(300 * time.Millisecond)
 		pCtx, pCancel := context.WithTimeout(context.Background(), 3*time.Second)
 		var appOut struct {
-			Apps []kongrpc.RemoteHostApp `json:"apps"`
+			Apps []kongproto.RemoteHostApp `json:"apps"`
 		}
 		_, aErr := m.client.Call(pCtx, "remotehost.apps", map[string]any{}, &appOut)
 		var winOut struct {
-			Windows []kongrpc.RemoteHostWindow `json:"windows"`
+			Windows []kongproto.RemoteHostWindow `json:"windows"`
 		}
 		_, wErr := m.client.Call(pCtx, "remotehost.windows", map[string]any{"on_screen_only": false}, &winOut)
 		pCancel()
@@ -221,7 +222,7 @@ func (a *app) watchRDAppQuitDialog(m rdWindowActionMeta) {
 			})
 			return
 		}
-		var askingWin *kongrpc.RemoteHostWindow
+		var askingWin *kongproto.RemoteHostWindow
 		if wErr == nil {
 			for i := range winOut.Windows {
 				if winOut.Windows[i].PID == m.pid && winOut.Windows[i].Asking {
@@ -275,7 +276,7 @@ func (a *app) watchRDAppQuitDialog(m rdWindowActionMeta) {
 		time.Sleep(1 * time.Second)
 		pCtx, pCancel := context.WithTimeout(context.Background(), 3*time.Second)
 		var appOut struct {
-			Apps []kongrpc.RemoteHostApp `json:"apps"`
+			Apps []kongproto.RemoteHostApp `json:"apps"`
 		}
 		_, aErr := m.client.Call(pCtx, "remotehost.apps", map[string]any{}, &appOut)
 		pCancel()

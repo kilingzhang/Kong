@@ -17,12 +17,14 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/daemonctl"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 )
 
 func TestArtideckInProcessWatchHubDispatchesAndUnsubscribesWithoutProcesses(t *testing.T) {
 	ctx := t.Context()
-	srv, err := NewServer(kongrpc.Config{StateDir: t.TempDir(), DisableMCPHTTP: true}, nil)
+	srv, err := NewServer(daemonctl.Config{StateDir: t.TempDir(), DisableMCPHTTP: true}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +171,7 @@ func TestArtideckInProcessWatchHubDispatchesAndUnsubscribesWithoutProcesses(t *t
 
 	// Settling sessA immediately sends {"t":"unsubscribe"} and tears down the monitor.
 	settleReq, _ := json.Marshal(map[string]any{"session_id": sessA.ID, "settled": true})
-	if _, apiErr := srv.dispatchMethod(ctx, nil, kongrpc.Principal{Kind: "internal", Transport: "internal"}, "agent.session.settle", settleReq); apiErr != nil {
+	if _, apiErr := srv.dispatchMethod(ctx, nil, kongproto.Principal{Kind: "internal", Transport: "internal"}, "agent.session.settle", settleReq); apiErr != nil {
 		t.Fatalf("agent.session.settle: %v", apiErr)
 	}
 	waitForCondition(t, 2*time.Second, "hub socket unsubscribe on session settle", func() bool {
@@ -181,7 +183,7 @@ func TestArtideckInProcessWatchHubDispatchesAndUnsubscribesWithoutProcesses(t *t
 
 func TestArtideckSelectionContextSessionIsolationDedupAndHTTPFlush(t *testing.T) {
 	ctx := t.Context()
-	srv, err := NewServer(kongrpc.Config{StateDir: t.TempDir(), DisableMCPHTTP: true}, nil)
+	srv, err := NewServer(daemonctl.Config{StateDir: t.TempDir(), DisableMCPHTTP: true}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -283,7 +285,7 @@ func TestArtideckSelectionContextSessionIsolationDedupAndHTTPFlush(t *testing.T)
 
 func TestArtideckNotifyArtifactProviderThreadResolutionAndAutoSubscribe(t *testing.T) {
 	ctx := t.Context()
-	srv, err := NewServer(kongrpc.Config{StateDir: t.TempDir(), DisableMCPHTTP: true}, nil)
+	srv, err := NewServer(daemonctl.Config{StateDir: t.TempDir(), DisableMCPHTTP: true}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -391,7 +393,7 @@ func TestArtideckNotifyArtifactProviderThreadResolutionAndAutoSubscribe(t *testi
 
 func TestArtideckFetchReviewSummaryOverHTTPAndProjectOpenMode(t *testing.T) {
 	ctx := t.Context()
-	srv, err := NewServer(kongrpc.Config{StateDir: t.TempDir(), DisableMCPHTTP: true}, nil)
+	srv, err := NewServer(daemonctl.Config{StateDir: t.TempDir(), DisableMCPHTTP: true}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

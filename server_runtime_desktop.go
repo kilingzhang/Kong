@@ -11,7 +11,9 @@ import (
 
 	"github.com/egoist/mygo"
 
-	"kong/internal/kongrpc"
+	"kong/internal/daemonctl"
+	"kong/internal/kongproto"
+	"kong/internal/pathfmt"
 	"kong/internal/transport/sshtunnel"
 )
 
@@ -24,7 +26,7 @@ func (a *app) startServerRuntime() {
 }
 
 func (a *app) isTestManagedServer(stateDir string) bool {
-	return creationWithE2E || strings.TrimSpace(os.Getenv("MYGO_AUTOMATION")) != "" || kongrpc.IsIsolatedStateDir(stateDir)
+	return creationWithE2E || strings.TrimSpace(os.Getenv("MYGO_AUTOMATION")) != "" || pathfmt.IsIsolatedStateDir(stateDir)
 }
 
 func (*app) triggerMobileAutoConnectIfNeeded() {}
@@ -36,10 +38,10 @@ func (a *app) isTestAutoQuit() bool {
 	if a == nil {
 		return false
 	}
-	return strings.TrimSpace(a.server.cfg.StateDir) != "" && kongrpc.IsIsolatedStateDir(a.server.cfg.StateDir)
+	return strings.TrimSpace(a.server.cfg.StateDir) != "" && pathfmt.IsIsolatedStateDir(a.server.cfg.StateDir)
 }
 
-func (a *app) applyDesktopServerPolicy(cfg *kongrpc.Config) {
+func (a *app) applyDesktopServerPolicy(cfg *daemonctl.Config) {
 	if cfg == nil {
 		return
 	}
@@ -60,7 +62,7 @@ func (a *app) ensureLocalServerConfig() {
 	if strings.TrimSpace(a.server.cfg.StateDir) != "" {
 		return
 	}
-	cfg, err := kongrpc.ResolveLocalServerConfig("")
+	cfg, err := daemonctl.ResolveLocalServerConfig("")
 	if err != nil {
 		return
 	}
@@ -81,12 +83,12 @@ func (a *app) stopIsolatedServerIfIdle() {
 		_, _, _ = gw.CallNodeRaw(ctx, "", "server.stop", map[string]any{"if_idle": true, "force": true})
 		return
 	}
-	if a.gateway() == nil && strings.TrimSpace(a.server.cfg.StateDir) != "" && kongrpc.IsIsolatedStateDir(a.server.cfg.StateDir) {
+	if a.gateway() == nil && strings.TrimSpace(a.server.cfg.StateDir) != "" && pathfmt.IsIsolatedStateDir(a.server.cfg.StateDir) {
 		probeCtx, probeCancel := context.WithTimeout(ctx, 300*time.Millisecond)
-		st, err := kongrpc.ProbeStatus(probeCtx, a.server.cfg.SocketPath)
+		st, err := daemonctl.ProbeStatus(probeCtx, a.server.cfg.SocketPath)
 		probeCancel()
 		if err == nil && st.Running && st.ExitEmpty {
-			_ = kongrpc.Stop(ctx, a.server.cfg, kongrpc.StopOptions{IfIdle: true, Force: true})
+			_ = daemonctl.Stop(ctx, a.server.cfg, daemonctl.StopOptions{IfIdle: true, Force: true})
 		}
 	}
 }
@@ -132,7 +134,7 @@ func (a *app) installRemoteServerOverSSH(serverID string, onDone func(error)) {
 		defer cancel()
 		_, err := sshtunnel.Install(ctx, sshtunnel.InstallOptions{
 			Endpoint:       sshEndpoint,
-			Version:        kongrpc.Version,
+			Version:        kongproto.Version,
 			SSHAgent:       rec.SSHAgent,
 			AskpassHandler: a.subsystems.sshPrompts.HandlerForHost(sid, rec.Label),
 		})
@@ -157,7 +159,7 @@ func (a *app) installRemoteServerOverSSH(serverID string, onDone func(error)) {
 	}()
 }
 
-func (*app) startOrUpdateMobileHostConnector(bool)                                        {}
-func (*app) notifyMobileSessionLost(error)                                                {}
-func (*app) notifyMobileIngressPresence(kongrpc.NodePresenceState, string, string, int64) {}
-func (*app) updateMobileConnectorFromBootstrapStore()                                     {}
+func (*app) startOrUpdateMobileHostConnector(bool)                                          {}
+func (*app) notifyMobileSessionLost(error)                                                  {}
+func (*app) notifyMobileIngressPresence(kongproto.NodePresenceState, string, string, int64) {}
+func (*app) updateMobileConnectorFromBootstrapStore()                                       {}

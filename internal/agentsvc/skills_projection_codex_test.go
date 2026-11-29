@@ -230,5 +230,3 @@ func (d *stubClaudeSkillDriver) ListSkills(_ context.Context, cwd string) ([]age
 }
 
 func (d *stubClaudeSkillDriver) Close() error { return nil }
-
-

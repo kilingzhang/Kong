@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
 )
 
 // TestFilePreviewRemoteSkillCardHeadless guards the visible symptom: a
@@ -23,12 +23,12 @@ func TestFilePreviewRemoteSkillCardHeadless(t *testing.T) {
 	chatID := a.ensureLayout().activeWindow().FocusedBlockID
 
 	a.server.connected = true
-	a.server.status = kongrpc.ServerStatus{Running: true, HostID: "local-preview-host"}
-	rec := kongrpc.HostRecord{ID: "gpu-box", Label: "GPU Box", Endpoints: []string{"unix://" + host.socket}}
+	a.server.status = kongproto.ServerStatus{Running: true, HostID: "local-preview-host"}
+	rec := kongproto.HostRecord{ID: "gpu-box", Label: "GPU Box", Endpoints: []string{"unix://" + host.socket}}
 	remoteStatus := host.status
 	remoteStatus.HostID = "remote-preview-host"
 	a.gw.mu.Lock()
-	a.gw.hosts = []kongrpc.HostRecord{rec}
+	a.gw.hosts = []kongproto.HostRecord{rec}
 	a.gw.nodes["gpu-box"] = &meshNodeState{serverConnState: serverConnState{
 		record:        rec,
 		client:        host.client,

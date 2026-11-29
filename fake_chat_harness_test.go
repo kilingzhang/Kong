@@ -394,15 +394,15 @@ func (h *fakeChatHarness) handleSetSelectionRPC(_ context.Context, _ string, raw
 
 func (h *fakeChatHarness) handleTurnStartRPC(ctx context.Context, _ string, raw json.RawMessage) (any, error) {
 	var in struct {
-		SessionID       string   `json:"session_id"`
-		Prompt          string   `json:"prompt"`
-		Model           string   `json:"model"`
-		ReasoningEffort string   `json:"reasoning_effort"`
-		RuntimeMode     string   `json:"runtime_mode"`
-		ServiceTier     string   `json:"service_tier"`
-		ContextWindow   string   `json:"context_window"`
-		AlwaysThinking  *bool    `json:"always_thinking"`
-		Ultracode       bool     `json:"ultracode"`
+		SessionID       string `json:"session_id"`
+		Prompt          string `json:"prompt"`
+		Model           string `json:"model"`
+		ReasoningEffort string `json:"reasoning_effort"`
+		RuntimeMode     string `json:"runtime_mode"`
+		ServiceTier     string `json:"service_tier"`
+		ContextWindow   string `json:"context_window"`
+		AlwaysThinking  *bool  `json:"always_thinking"`
+		Ultracode       bool   `json:"ultracode"`
 		Skills          []struct {
 			Name string `json:"name"`
 		} `json:"skills"`

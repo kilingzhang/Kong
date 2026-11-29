@@ -19,6 +19,8 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/daemonctl"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/transport/relay"
 )
@@ -85,14 +87,14 @@ func TestKongdLiveActivityPusherEndToEndViaAPNSRelay(t *testing.T) {
 	relayHTTP := httptest.NewServer(relaySrv.Handler())
 	defer relayHTTP.Close()
 
-	resolved, err := kongrpc.ResolveConfig(kongrpc.Config{StateDir: t.TempDir()})
+	resolved, err := daemonctl.ResolveConfig(daemonctl.Config{StateDir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
 	srv := &Server{
 		cfg:    resolved,
 		logger: log.New(io.Discard, "", 0),
-		settings: kongrpc.ServerSettings{
+		settings: kongproto.ServerSettings{
 			APNSRelayURL:   relayHTTP.URL,
 			APNSRelayToken: "e2e-relay-tok",
 		},
@@ -285,14 +287,14 @@ func TestKongdLiveActivityPriorityRetryMultiHostAndRequestOpened(t *testing.T) {
 	relayHTTP := httptest.NewServer(relaySrv.Handler())
 	defer relayHTTP.Close()
 
-	resolved, err := kongrpc.ResolveConfig(kongrpc.Config{StateDir: t.TempDir()})
+	resolved, err := daemonctl.ResolveConfig(daemonctl.Config{StateDir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
 	srv := &Server{
 		cfg:    resolved,
 		logger: log.New(io.Discard, "", 0),
-		settings: kongrpc.ServerSettings{
+		settings: kongproto.ServerSettings{
 			APNSRelayURL: relayHTTP.URL,
 		},
 	}
@@ -489,14 +491,14 @@ func TestKongdLiveActivityFailedSessionClearsOnReadAndSettle(t *testing.T) {
 	relayHTTP := httptest.NewServer(relaySrv.Handler())
 	defer relayHTTP.Close()
 
-	resolved, err := kongrpc.ResolveConfig(kongrpc.Config{StateDir: t.TempDir()})
+	resolved, err := daemonctl.ResolveConfig(daemonctl.Config{StateDir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
 	srv := &Server{
 		cfg:    resolved,
 		logger: log.New(io.Discard, "", 0),
-		settings: kongrpc.ServerSettings{
+		settings: kongproto.ServerSettings{
 			APNSRelayURL: relayHTTP.URL,
 		},
 	}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"kong/internal/agentsvc"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"strings"
 	"time"
@@ -481,7 +482,7 @@ func (a *app) releaseExtensionViewOrigin(rawURL string) {
 }
 
 func (a *app) openAgentArtideckArtifactLink(blockID, serverID, dest string) bool {
-	kind, slug, ok := kongrpc.ParseArtideckArtifactURL(dest)
+	kind, slug, ok := kongproto.ParseArtideckArtifactURL(dest)
 	if !ok {
 		return false
 	}

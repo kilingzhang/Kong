@@ -29,12 +29,12 @@ func loadReplayTranscript(t *testing.T, scenario string) *replay.Transcript {
 }
 
 type recordedDriverRun struct {
-	mu           sync.Mutex
-	events       []agentsvc.SessionEvent
-	steps        []agentsvc.StepEvent
-	approvals    []agentsvc.ApprovalRequest
-	turnDoneCh   chan agentsvc.SessionEvent
-	turnStartCh  chan agentsvc.SessionEvent
+	mu          sync.Mutex
+	events      []agentsvc.SessionEvent
+	steps       []agentsvc.StepEvent
+	approvals   []agentsvc.ApprovalRequest
+	turnDoneCh  chan agentsvc.SessionEvent
+	turnStartCh chan agentsvc.SessionEvent
 }
 
 func newRecordedDriverRun() *recordedDriverRun {

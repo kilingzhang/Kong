@@ -400,11 +400,13 @@ type crossEngineSteerMockSession struct {
 func (s *crossEngineSteerMockSession) Driver() string             { return s.drv.name }
 func (s *crossEngineSteerMockSession) ProviderInstanceID() string { return s.cfg.ProviderInstanceID }
 func (s *crossEngineSteerMockSession) ServerID() string           { return s.cfg.ServerID }
-func (s *crossEngineSteerMockSession) NativeThreadID() string     { return "thr-" + s.drv.name + "-" + s.cfg.SessionID }
-func (s *crossEngineSteerMockSession) Cwd() string                { return s.cfg.Cwd }
-func (s *crossEngineSteerMockSession) RuntimeMode() string        { return s.cfg.RuntimeMode }
-func (s *crossEngineSteerMockSession) CurrentModel() string       { return s.cfg.Profile.Model }
-func (s *crossEngineSteerMockSession) CurrentEffort() string      { return s.cfg.Profile.Effort }
+func (s *crossEngineSteerMockSession) NativeThreadID() string {
+	return "thr-" + s.drv.name + "-" + s.cfg.SessionID
+}
+func (s *crossEngineSteerMockSession) Cwd() string           { return s.cfg.Cwd }
+func (s *crossEngineSteerMockSession) RuntimeMode() string   { return s.cfg.RuntimeMode }
+func (s *crossEngineSteerMockSession) CurrentModel() string  { return s.cfg.Profile.Model }
+func (s *crossEngineSteerMockSession) CurrentEffort() string { return s.cfg.Profile.Effort }
 func (s *crossEngineSteerMockSession) Alive() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()

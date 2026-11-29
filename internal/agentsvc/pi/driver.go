@@ -461,20 +461,20 @@ type Session struct {
 
 	itemSeq atomic.Int64
 
-	mu              sync.Mutex
-	alive           bool
-	idleTimer       *time.Timer
-	nativeThreadID  string
-	model           string
-	effort          string
-	activeTurnID    string
-	activeTurnDone  chan struct{}
-	activeAborted   bool
-	activeTurnErr   string
-	openStreamKind  string
-	openStreamID    string
-	openStreamText  strings.Builder
-	openStreamStart int64
+	mu                    sync.Mutex
+	alive                 bool
+	idleTimer             *time.Timer
+	nativeThreadID        string
+	model                 string
+	effort                string
+	activeTurnID          string
+	activeTurnDone        chan struct{}
+	activeAborted         bool
+	activeTurnErr         string
+	openStreamKind        string
+	openStreamID          string
+	openStreamText        strings.Builder
+	openStreamStart       int64
 	inFlightTools         map[string]inFlightPiTool
 	cumUsage              agentsvc.TokenUsageSnapshot
 	turnStepUsageRecorded bool

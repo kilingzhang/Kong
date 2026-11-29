@@ -299,10 +299,10 @@ func TestAntigravityManagedLifecyclePrunesOldVersionsAndHonorsLeases(t *testing.
 	badMultiArc, badMultiSHA := buildMockAntigravityTarGz(t, "antigravity", buildMockAntigravityScript("1.5.12"), "unexpected.txt")
 
 	var (
-		mu      sync.Mutex
-		curVer  = "1.5.10"
-		curArc  = arc10
-		curSHA  = sha10
+		mu     sync.Mutex
+		curVer = "1.5.10"
+		curArc = arc10
+		curSHA = sha10
 	)
 	var srv *httptest.Server
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

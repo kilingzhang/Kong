@@ -10,6 +10,7 @@ import (
 	"os"
 	"syscall"
 
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 )
 
@@ -42,7 +43,7 @@ func diagnosticErrorFields(err error) map[string]any {
 	// Error text can include a proxy response, file content, or an RPC
 	// payload echoed by a provider. Record its structured classification.
 	fields := make(map[string]any)
-	var apiErr *kongrpc.APIError
+	var apiErr *kongproto.APIError
 	var closeErr *kongrpc.WSCloseError
 	var statusErr interface{ HTTPStatus() int }
 	var netErr net.Error

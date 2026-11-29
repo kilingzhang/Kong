@@ -119,12 +119,12 @@ func NewGateway(opts Options) (*Gateway, error) {
 		worktreeEligible: opts.WorktreeEligible,
 		deviceEligible:   opts.DeviceEligible,
 		tools:            make(map[string]*registeredTool),
-		sessions:       make(map[string]*agentsvc.Session),
-		gates:          make(map[string]*toolGateState),
-		subscribers:    make(map[string]map[*notificationSub]struct{}),
-		listenAddr:     listenAddr,
-		disableHTTP:    opts.DisableHTTP,
-		lazyHTTP:       opts.LazyHTTP,
+		sessions:         make(map[string]*agentsvc.Session),
+		gates:            make(map[string]*toolGateState),
+		subscribers:      make(map[string]map[*notificationSub]struct{}),
+		listenAddr:       listenAddr,
+		disableHTTP:      opts.DisableHTTP,
+		lazyHTTP:         opts.LazyHTTP,
 	}
 
 	for _, decl := range BuiltInToolDecls() {

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"math"
 	"strings"
@@ -10,7 +11,7 @@ import (
 )
 
 type rdFocusWindowPlan struct {
-	win            kongrpc.RemoteHostWindow
+	win            kongproto.RemoteHostWindow
 	client         *kongrpc.Client
 	gen            uint64
 	opGen          uint64
@@ -50,7 +51,7 @@ func (a *app) remoteDesktopEnsureFocusVirtualDisplay(
 
 	if needEnsure {
 		var vdOut struct {
-			Display kongrpc.RemoteHostDisplay `json:"display"`
+			Display kongproto.RemoteHostDisplay `json:"display"`
 		}
 		_, vdErr := plan.client.Call(ctx, "remotehost.display.virtual.ensure", map[string]any{
 			"width": wantW, "height": wantH, "hidpi": true,
@@ -97,7 +98,7 @@ func (a *app) remoteDesktopEnsureFocusVirtualDisplay(
 				cur.displays = append(cur.displays, vdOut.Display)
 			}
 			if cur.target.Kind != "display" || cur.target.DisplayID != vdID || cur.stream == nil {
-				a.startRemoteDesktopTarget(kongrpc.RemoteHostTarget{Kind: "display", DisplayID: vdID}, false)
+				a.startRemoteDesktopTarget(kongproto.RemoteHostTarget{Kind: "display", DisplayID: vdID}, false)
 			} else if cur.stream != nil {
 				stream := cur.stream
 				go func() {
@@ -116,7 +117,7 @@ func (a *app) remoteDesktopEnsureFocusVirtualDisplay(
 				return
 			}
 			if cur.target.Kind != "display" || cur.target.DisplayID != vdID || cur.stream == nil {
-				a.startRemoteDesktopTarget(kongrpc.RemoteHostTarget{Kind: "display", DisplayID: vdID}, false)
+				a.startRemoteDesktopTarget(kongproto.RemoteHostTarget{Kind: "display", DisplayID: vdID}, false)
 			}
 		})
 	}
@@ -128,8 +129,8 @@ func (a *app) remoteDesktopEnsureFocusVirtualDisplay(
 
 func (a *app) remoteDesktopStepFocusMinWidth(
 	ctx context.Context, plan rdFocusWindowPlan, vdID uint32, curW, curH int,
-	placement kongrpc.RemoteHostWindowPlacement, isCurrent func() bool,
-) (int, kongrpc.RemoteHostWindowPlacement, bool) {
+	placement kongproto.RemoteHostWindowPlacement, isCurrent func() bool,
+) (int, kongproto.RemoteHostWindowPlacement, bool) {
 	tx := a.msg()
 	finalW := curW
 	if !placement.MinWidthExceeded || placement.ActualWidth <= 0 || curW <= 0 || curH <= 0 {
@@ -154,7 +155,7 @@ func (a *app) remoteDesktopStepFocusMinWidth(
 		}
 	})
 	var stepOut struct {
-		Display kongrpc.RemoteHostDisplay `json:"display"`
+		Display kongproto.RemoteHostDisplay `json:"display"`
 	}
 	if _, stepErr := plan.client.Call(ctx, "remotehost.display.virtual.ensure", map[string]any{
 		"width": targetW, "height": targetH, "hidpi": true,
@@ -175,7 +176,7 @@ func (a *app) remoteDesktopStepFocusMinWidth(
 				}
 			}
 			if vdID != oldVD {
-				a.startRemoteDesktopTarget(kongrpc.RemoteHostTarget{Kind: "display", DisplayID: vdID}, false)
+				a.startRemoteDesktopTarget(kongproto.RemoteHostTarget{Kind: "display", DisplayID: vdID}, false)
 			} else if cur.stream != nil {
 				stream := cur.stream
 				go func() {
@@ -189,7 +190,7 @@ func (a *app) remoteDesktopStepFocusMinWidth(
 			return 0, placement, false
 		}
 		var refitOut struct {
-			Placement kongrpc.RemoteHostWindowPlacement `json:"placement"`
+			Placement kongproto.RemoteHostWindowPlacement `json:"placement"`
 		}
 		if _, rErr := plan.client.Call(ctx, "remotehost.window.focus", map[string]any{
 			"pid": plan.win.PID, "window_id": plan.win.ID, "display_id": vdID, "fit": true,
@@ -200,7 +201,7 @@ func (a *app) remoteDesktopStepFocusMinWidth(
 	return finalW, placement, true
 }
 
-func (a *app) remoteDesktopFocusAppWindow(win kongrpc.RemoteHostWindow) {
+func (a *app) remoteDesktopFocusAppWindow(win kongproto.RemoteHostWindow) {
 	st := a.remoteDesktopState()
 	st.appLib.appConfirmKind = ""
 	st.appLib.appConfirmKey = ""
@@ -274,7 +275,7 @@ func (a *app) remoteDesktopFocusAppWindow(win kongrpc.RemoteHostWindow) {
 		}
 
 		var out struct {
-			Placement kongrpc.RemoteHostWindowPlacement `json:"placement"`
+			Placement kongproto.RemoteHostWindowPlacement `json:"placement"`
 		}
 		_, err := plan.client.Call(ctx, "remotehost.window.focus", map[string]any{
 			"pid": win.PID, "window_id": win.ID, "display_id": vdID, "fit": true,
@@ -330,7 +331,7 @@ func (a *app) remoteDesktopFocusAppWindow(win kongrpc.RemoteHostWindow) {
 // if already running with a standard window, immediately pulls its frontmost window;
 // otherwise launches/reopens the app, polls every 150ms (up to 30s cold start / 10s
 // already running) for a newly shown window, and fits it onto the mobile virtual display.
-func (a *app) remoteDesktopOpenRemoteApp(appEntry kongrpc.RemoteHostApp) {
+func (a *app) remoteDesktopOpenRemoteApp(appEntry kongproto.RemoteHostApp) {
 	st := a.remoteDesktopState()
 	st.appLib.appConfirmKind = ""
 	st.appLib.appConfirmKey = ""
@@ -373,7 +374,7 @@ func (a *app) remoteDesktopOpenRemoteApp(appEntry kongrpc.RemoteHostApp) {
 		{
 			bCtx, bCancel := context.WithTimeout(context.Background(), 4*time.Second)
 			var pre struct {
-				Windows []kongrpc.RemoteHostWindow `json:"windows"`
+				Windows []kongproto.RemoteHostWindow `json:"windows"`
 			}
 			if _, err := client.Call(bCtx, "remotehost.windows", map[string]any{"on_screen_only": false}, &pre); err == nil {
 				for _, w := range pre.Windows {
@@ -417,14 +418,14 @@ func (a *app) remoteDesktopOpenRemoteApp(appEntry kongrpc.RemoteHostApp) {
 			}
 			pCtx, pCancel := context.WithTimeout(context.Background(), 4*time.Second)
 			var winOut struct {
-				Windows []kongrpc.RemoteHostWindow `json:"windows"`
+				Windows []kongproto.RemoteHostWindow `json:"windows"`
 			}
 			_, wErr := client.Call(pCtx, "remotehost.windows", map[string]any{"on_screen_only": false}, &winOut)
 			pCancel()
 			if wErr != nil {
 				continue
 			}
-			var matched *kongrpc.RemoteHostWindow
+			var matched *kongproto.RemoteHostWindow
 			for i := range winOut.Windows {
 				w := winOut.Windows[i]
 				if w.Width < 80 || w.Height < 60 || w.Minimized {
@@ -490,7 +491,7 @@ func (a *app) remoteDesktopNewAppWindow(grp rdRunningAppGroup) {
 		{
 			bCtx, bCancel := context.WithTimeout(context.Background(), 4*time.Second)
 			var pre struct {
-				Windows []kongrpc.RemoteHostWindow `json:"windows"`
+				Windows []kongproto.RemoteHostWindow `json:"windows"`
 			}
 			if _, err := client.Call(bCtx, "remotehost.windows", map[string]any{"on_screen_only": false}, &pre); err == nil {
 				for _, w := range pre.Windows {
@@ -538,7 +539,7 @@ func (a *app) remoteDesktopNewAppWindow(grp rdRunningAppGroup) {
 			}
 			pCtx, pCancel := context.WithTimeout(context.Background(), 4*time.Second)
 			var winOut struct {
-				Windows []kongrpc.RemoteHostWindow `json:"windows"`
+				Windows []kongproto.RemoteHostWindow `json:"windows"`
 			}
 			_, wErr := client.Call(pCtx, "remotehost.windows", map[string]any{"on_screen_only": false}, &winOut)
 			pCancel()
@@ -579,7 +580,7 @@ func remoteDesktopForgetWindow(st *remoteDesktopState, windowID uint32) {
 		return
 	}
 	st.appLib.appForgetGen++
-	filtered := make([]kongrpc.RemoteHostWindow, 0, len(st.windows))
+	filtered := make([]kongproto.RemoteHostWindow, 0, len(st.windows))
 	for _, w := range st.windows {
 		if w.ID != windowID {
 			filtered = append(filtered, w)
@@ -598,7 +599,7 @@ func remoteDesktopForgetApp(st *remoteDesktopState, pid int) {
 		return
 	}
 	st.appLib.appForgetGen++
-	filtered := make([]kongrpc.RemoteHostWindow, 0, len(st.windows))
+	filtered := make([]kongproto.RemoteHostWindow, 0, len(st.windows))
 	for _, w := range st.windows {
 		if w.PID != pid {
 			filtered = append(filtered, w)

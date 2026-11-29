@@ -57,24 +57,24 @@ type claudeTurnExecState struct {
 }
 
 type claudeStreamDecodeState struct {
-	itemSeq              int64
-	textStream           agentsvc.TextStreamState
-	curMessageID         string
-	lastThinkingMsgID    string
-	lastThinkingCount    int
-	lastThinkingText     string
-	lastThinkingPromoted bool
+	itemSeq                int64
+	textStream             agentsvc.TextStreamState
+	curMessageID           string
+	lastThinkingMsgID      string
+	lastThinkingCount      int
+	lastThinkingText       string
+	lastThinkingPromoted   bool
 	streamThinkingCount    int
 	deferredThinkingText   string
 	streamPromotedThinking string
 	seenAssistantUUIDs     map[string]struct{}
-	emittedMessageUUIDs  map[string]struct{}
-	streamBlocks         map[int]*claudeStreamBlockState
-	streamedThinking     bool
-	streamedText         bool
-	emittedAssistantText bool
-	compactionItemID     string
-	lastMsgUUID          string
+	emittedMessageUUIDs    map[string]struct{}
+	streamBlocks           map[int]*claudeStreamBlockState
+	streamedThinking       bool
+	streamedText           bool
+	emittedAssistantText   bool
+	compactionItemID       string
+	lastMsgUUID            string
 }
 
 type claudeTaskTrackerState struct {

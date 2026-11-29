@@ -161,11 +161,11 @@ func TestFakeSDKPureUIBlockingApprovalAndUserQuestionFlow(t *testing.T) {
 	h := newFakeChatHarness(t, fakeagent.DefaultCapabilities(), testFakeModelsFull())
 
 	var (
-		mu       sync.Mutex
-		cmdDec   fakeagent.InteractionDecision
-		askDec   fakeagent.InteractionDecision
-		cmdErr   error
-		askErr   error
+		mu     sync.Mutex
+		cmdDec fakeagent.InteractionDecision
+		askDec fakeagent.InteractionDecision
+		cmdErr error
+		askErr error
 	)
 	h.sdk.EnqueueTurn(func(ctx context.Context, ctrl *fakeagent.TurnController) {
 		ctrl.EmitCommand(fakeagent.CommandEvent{

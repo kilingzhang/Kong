@@ -1,9 +1,9 @@
 package main
 
 import (
-	"kong/internal/client/agentchat"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
+	"kong/internal/client/agentchat"
 	"kong/internal/usagesvc"
 	"kong/locales"
 	"net/url"

@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-
 	"kong/internal/agentsvc"
 	"kong/internal/agentsvc/codex"
 	"kong/internal/agentsvc/ctrlmcp"
@@ -23,9 +22,9 @@ import (
 )
 
 type fakeCodexTransport struct {
-	mu           sync.Mutex
-	notify       agentsvc.MockJSONRPCNotificationHandler
-	onSend       func(ctx context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error)
+	mu     sync.Mutex
+	notify agentsvc.MockJSONRPCNotificationHandler
+	onSend func(ctx context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error)
 }
 
 func (f *fakeCodexTransport) Send(ctx context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
@@ -35,14 +34,16 @@ func (f *fakeCodexTransport) Send(ctx context.Context, req agentsvc.MockJSONRPCR
 	return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
 }
 
-func (f *fakeCodexTransport) Notify(_ context.Context, _ agentsvc.MockJSONRPCNotification) error { return nil }
+func (f *fakeCodexTransport) Notify(_ context.Context, _ agentsvc.MockJSONRPCNotification) error {
+	return nil
+}
 func (f *fakeCodexTransport) OnNotify(h agentsvc.MockJSONRPCNotificationHandler) {
 	f.mu.Lock()
 	f.notify = h
 	f.mu.Unlock()
 }
 func (f *fakeCodexTransport) OnRequest(_ agentsvc.MockJSONRPCRequestHandler) {}
-func (f *fakeCodexTransport) Close() error                        { return nil }
+func (f *fakeCodexTransport) Close() error                                   { return nil }
 
 func (f *fakeCodexTransport) emitNotify(ctx context.Context, method string, params any) {
 	f.mu.Lock()

@@ -66,20 +66,20 @@ type pendingRequestStore struct {
 }
 
 type schedCoordinatorState struct {
-	schedMu              sync.Mutex
-	turnTrackBySess      map[string]*activeTurnTracking
-	turnEpochBySess      map[string]uint64
-	turnActiveBySess     map[string]bool
+	schedMu                sync.Mutex
+	turnTrackBySess        map[string]*activeTurnTracking
+	turnEpochBySess        map[string]uint64
+	turnActiveBySess       map[string]bool
 	cycleStartedAtBySess   map[string]int64
 	heldCompletionBySess   map[string]heldTurnCompletion
 	deferredBgUnreadBySess map[string]string
 	crossEngineSteerBySess map[string]*crossEngineSteerHandoff
 	schedLoopCount         map[string]int
-	schedCtx             context.Context
-	schedCancel          context.CancelFunc
-	schedWG              sync.WaitGroup
-	schedEventsMu        sync.Mutex
-	schedEventsBySess    map[string][]persistedSchedulerEvent
+	schedCtx               context.Context
+	schedCancel            context.CancelFunc
+	schedWG                sync.WaitGroup
+	schedEventsMu          sync.Mutex
+	schedEventsBySess      map[string][]persistedSchedulerEvent
 }
 
 type tokenTelemetryState struct {

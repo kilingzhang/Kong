@@ -1,12 +1,12 @@
 package agentsvc_test
 
 import (
-	"kong/internal/agentsvc"
-	"kong/internal/agentsvc/codex"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"kong/internal/agentsvc"
+	"kong/internal/agentsvc/codex"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,7 +14,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
 )
 
 func newSideChatTestService(t *testing.T) (*agentsvc.Service, agentsvc.Project, agentsvc.Session) {
@@ -664,7 +663,11 @@ func TestForkedSideChatHydrateAndMergeBackUseOnlyOwnTurns(t *testing.T) {
 			thread["historyMode"] = "paginated"
 			result = map[string]any{"thread": thread}
 		case "thread/turns/list":
-			var params struct{ ThreadID string `json:"threadId"`; Cursor *string `json:"cursor"`; Limit *uint32 `json:"limit"` }
+			var params struct {
+				ThreadID string  `json:"threadId"`
+				Cursor   *string `json:"cursor"`
+				Limit    *uint32 `json:"limit"`
+			}
 			if err := json.Unmarshal(req.Params, &params); err != nil {
 				return agentsvc.MockJSONRPCResponse{}, err
 			}

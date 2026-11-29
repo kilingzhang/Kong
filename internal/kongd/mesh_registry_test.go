@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"kong/internal/applecloud"
+	"kong/internal/daemonctl"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 )
 
@@ -152,7 +154,7 @@ func TestMeshRegistryAutoMeshTwoServersAccountSwitchAndSignOut(t *testing.T) {
 	defer cancel()
 
 	// Spin up Server A and Server B sharing the same Apple ID CloudKit zone.
-	srvA, err := NewServer(kongrpc.Config{
+	srvA, err := NewServer(daemonctl.Config{
 		StateDir:         t.TempDir(),
 		DirectListenAddr: "127.0.0.1:0",
 	}, nil)
@@ -164,7 +166,7 @@ func TestMeshRegistryAutoMeshTwoServersAccountSwitchAndSignOut(t *testing.T) {
 	srvA.settings.Hostname = "mac-studio"
 	srvA.mu.Unlock()
 
-	srvB, err := NewServer(kongrpc.Config{
+	srvB, err := NewServer(daemonctl.Config{
 		StateDir:         t.TempDir(),
 		DirectListenAddr: "127.0.0.1:0",
 	}, nil)
@@ -199,7 +201,7 @@ func TestMeshRegistryAutoMeshTwoServersAccountSwitchAndSignOut(t *testing.T) {
 	defer cliB.Close(ctx)
 
 	// Add a static SSH host on A to verify sign-out only purges source='icloud' peers.
-	if _, err := cliA.PutHost(ctx, kongrpc.HostRecord{
+	if _, err := cliA.PutHost(ctx, kongproto.HostRecord{
 		Label:     "linux-dev",
 		Endpoints: []string{"ssh://dev@10.0.0.99:22"},
 		Disabled:  true,
@@ -317,7 +319,7 @@ func TestMeshRegistryAutoMeshTwoServersAccountSwitchAndSignOut(t *testing.T) {
 }
 
 type hostRecordEnvelopeForTest struct {
-	Card *kongrpc.NodeCard `json:"card"`
+	Card *kongproto.NodeCard `json:"card"`
 }
 
 func TestShouldDisableRealAppleCloudIsolationGuards(t *testing.T) {
@@ -333,22 +335,22 @@ func TestShouldDisableRealAppleCloudIsolationGuards(t *testing.T) {
 }
 
 func TestIsSupersededSelfNodeCard(t *testing.T) {
-	selfCard := kongrpc.NodeCard{
+	selfCard := kongproto.NodeCard{
 		HostID:      "hostid:d3a49483b041a1963293253f83f9bd99",
 		Label:       "kong-lab-pc-01",
 		Platform:    "macos",
 		TLSFP:       "sha256:0045f10b4c31854849de4f5b8108038fc7660b17cff82e46562291c628b2b79a",
 		MachineSlot: "slot:11112222333344445555666677778888",
-		Capabilities: kongrpc.NodeCapabilities{
+		Capabilities: kongproto.NodeCapabilities{
 			OS:       "darwin",
 			Hostname: "LAB-PC-01.local",
 		},
-		Channels: kongrpc.NodeChannelManifest{
-			LAN: kongrpc.LANChannelInfo{
+		Channels: kongproto.NodeChannelManifest{
+			LAN: kongproto.LANChannelInfo{
 				Enabled:   true,
 				Endpoints: []string{"https://10.0.0.231:8421"},
 			},
-			P2P: kongrpc.P2PChannelInfo{
+			P2P: kongproto.P2PChannelInfo{
 				Enabled:    true,
 				EndpointID: "cfdcf1fc15325baa6835637335fee7321a4e178227e50e557e5b147211b9576c",
 			},
@@ -357,34 +359,34 @@ func TestIsSupersededSelfNodeCard(t *testing.T) {
 	}
 
 	// Exact same HostID must never be flagged as a superseded duplicate.
-	if kongrpc.IsSupersededSelfNodeCard(selfCard, selfCard, 1000) {
+	if kongproto.IsSupersededSelfNodeCard(selfCard, selfCard, 1000) {
 		t.Fatal("exact self HostID must not be flagged as superseded")
 	}
 
 	// Legacy stale self record (no MachineSlot): same non-loopback LAN endpoint + same hostname + older timestamp.
-	staleLegacy := kongrpc.NodeCard{
+	staleLegacy := kongproto.NodeCard{
 		HostID:   "hostid:0bd1e200e3f765593b7aaeae1df41dee",
 		Label:    "kong-lab-pc-01",
 		Platform: "macos",
 		TLSFP:    "sha256:9266db42543f2506d84649206ea2e729994a683782cfd125502550fa64893555",
-		Capabilities: kongrpc.NodeCapabilities{
+		Capabilities: kongproto.NodeCapabilities{
 			OS:       "darwin",
 			Hostname: "LAB-PC-01.local",
 		},
-		Channels: kongrpc.NodeChannelManifest{
-			LAN: kongrpc.LANChannelInfo{
+		Channels: kongproto.NodeChannelManifest{
+			LAN: kongproto.LANChannelInfo{
 				Enabled:   true,
 				Endpoints: []string{"https://10.0.0.231:8421"},
 			},
 		},
 		UpdatedAtMs: 1500,
 	}
-	if !kongrpc.IsSupersededSelfNodeCard(selfCard, staleLegacy, 1500) {
+	if !kongproto.IsSupersededSelfNodeCard(selfCard, staleLegacy, 1500) {
 		t.Fatal("expected legacy stale self record with matching LAN endpoint and hostname to be detected")
 	}
 
 	// Stale self record on a different network / no LAN, matched by MachineSlot.
-	staleSlot := kongrpc.NodeCard{
+	staleSlot := kongproto.NodeCard{
 		HostID:      "hostid:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 		Label:       "renamed-host",
 		Platform:    "macos",
@@ -392,10 +394,10 @@ func TestIsSupersededSelfNodeCard(t *testing.T) {
 		MachineSlot: "slot:11112222333344445555666677778888",
 		UpdatedAtMs: 1500,
 	}
-	if !kongrpc.IsSupersededSelfNodeCard(selfCard, staleSlot, 1500) {
+	if !kongproto.IsSupersededSelfNodeCard(selfCard, staleSlot, 1500) {
 		t.Fatal("expected older record with matching MachineSlot to be detected")
 	}
-	if kongrpc.IsSupersededSelfNodeCard(selfCard, staleSlot, 2500) {
+	if kongproto.IsSupersededSelfNodeCard(selfCard, staleSlot, 2500) {
 		t.Fatal("newer record with matching MachineSlot must not be treated as superseded")
 	}
 
@@ -404,7 +406,7 @@ func TestIsSupersededSelfNodeCard(t *testing.T) {
 	sameTLS.Channels.LAN.Endpoints = nil
 	sameTLS.TLSFP = selfCard.TLSFP
 	sameTLS.UpdatedAtMs = 3000
-	if !kongrpc.IsSupersededSelfNodeCard(selfCard, sameTLS, 3000) {
+	if !kongproto.IsSupersededSelfNodeCard(selfCard, sameTLS, 3000) {
 		t.Fatal("expected matching TLSFP to be detected as superseded self")
 	}
 
@@ -412,7 +414,7 @@ func TestIsSupersededSelfNodeCard(t *testing.T) {
 	otherMacSameIP := staleLegacy
 	otherMacSameIP.Label = "kong-mac-mini"
 	otherMacSameIP.Capabilities.Hostname = "mac-mini.local"
-	if kongrpc.IsSupersededSelfNodeCard(selfCard, otherMacSameIP, 1500) {
+	if kongproto.IsSupersededSelfNodeCard(selfCard, otherMacSameIP, 1500) {
 		t.Fatal("different hostname on same RFC1918 IP must not be treated as superseded self")
 	}
 
@@ -421,7 +423,7 @@ func TestIsSupersededSelfNodeCard(t *testing.T) {
 	loopbackSelf.Channels.LAN.Endpoints = []string{"https://127.0.0.1:8421"}
 	loopbackPeer := staleLegacy
 	loopbackPeer.Channels.LAN.Endpoints = []string{"https://127.0.0.1:8421"}
-	if kongrpc.IsSupersededSelfNodeCard(loopbackSelf, loopbackPeer, 1500) {
+	if kongproto.IsSupersededSelfNodeCard(loopbackSelf, loopbackPeer, 1500) {
 		t.Fatal("loopback endpoints must not match as superseded self")
 	}
 }
@@ -442,7 +444,7 @@ func TestMeshRegistryPrunesSupersededSelfRecordAndRespectsRemoveOptOut(t *testin
 		staleSelfID   = "hostid:0bd1e200e3f765593b7aaeae1df41dee"
 		offlinePeerID = "hostid:deadbeef000011112222333344445555"
 	)
-	staleSelfCard := kongrpc.NodeCard{
+	staleSelfCard := kongproto.NodeCard{
 		HostID:      staleSelfID,
 		Label:       "kong-lab-pc-01",
 		Platform:    "macos",
@@ -458,14 +460,14 @@ func TestMeshRegistryPrunesSupersededSelfRecordAndRespectsRemoveOptOut(t *testin
 		UpdatedAtMs:  staleSelfCard.UpdatedAtMs,
 	})
 
-	offlinePeerCard := kongrpc.NodeCard{
+	offlinePeerCard := kongproto.NodeCard{
 		HostID:      offlinePeerID,
 		Label:       "retired-mac",
 		Platform:    "macos",
 		TLSFP:       "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 		MachineSlot: "slot:99998888777766665555444433332222",
-		Channels: kongrpc.NodeChannelManifest{
-			LAN: kongrpc.LANChannelInfo{
+		Channels: kongproto.NodeChannelManifest{
+			LAN: kongproto.LANChannelInfo{
 				Enabled:   true,
 				Endpoints: []string{"https://127.0.0.1:1"},
 			},
@@ -480,7 +482,7 @@ func TestMeshRegistryPrunesSupersededSelfRecordAndRespectsRemoveOptOut(t *testin
 		UpdatedAtMs:  offlinePeerCard.UpdatedAtMs,
 	})
 
-	srvA, err := NewServer(kongrpc.Config{
+	srvA, err := NewServer(daemonctl.Config{
 		StateDir:         t.TempDir(),
 		DirectListenAddr: "127.0.0.1:0",
 		MachineSlot:      slotA,
@@ -493,7 +495,7 @@ func TestMeshRegistryPrunesSupersededSelfRecordAndRespectsRemoveOptOut(t *testin
 	srvA.settings.Hostname = "kong-lab-pc-01"
 	srvA.mu.Unlock()
 
-	srvB, err := NewServer(kongrpc.Config{
+	srvB, err := NewServer(daemonctl.Config{
 		StateDir:         t.TempDir(),
 		DirectListenAddr: "127.0.0.1:0",
 		MachineSlot:      slotB,
@@ -555,7 +557,7 @@ func TestMeshRegistryPrunesSupersededSelfRecordAndRespectsRemoveOptOut(t *testin
 	if err != nil {
 		t.Fatalf("ListHosts A: %v", err)
 	}
-	var recB, recOffline *kongrpc.HostRecord
+	var recB, recOffline *kongproto.HostRecord
 	for i := range hostsA.Hosts {
 		h := &hostsA.Hosts[i]
 		if h.HostID == staleSelfID {
@@ -603,7 +605,7 @@ func TestMeshRegistryPrunesSupersededSelfRecordAndRespectsRemoveOptOut(t *testin
 	}
 
 	// Re-adding srvB via hosts.put clears opt-out so iCloud sync restores it cleanly.
-	if _, err := cliA.PutHost(ctx, kongrpc.HostRecord{
+	if _, err := cliA.PutHost(ctx, kongproto.HostRecord{
 		HostID:          srvB.hostID,
 		Label:           recB.Label,
 		Endpoints:       recB.Endpoints,

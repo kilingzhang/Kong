@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/daemonctl"
 	"kong/internal/kongrpc"
 )
 
@@ -411,7 +412,7 @@ func (m *ExtensionManager) runSelectionHookCommand(
 	argv = append(argv, projRoot, sessionDir)
 
 	cmd := exec.CommandContext(hCtx, argv[0], argv[1:]...)
-	kongrpc.HideCmdWindow(cmd)
+	daemonctl.HideCmdWindow(cmd)
 	cmd.Dir = sessionDir
 	openMode := rec.EffectiveSetting(in.ProjectID, "open_mode", "timeline_card_only")
 	cmd.Env = m.isolatedExtensionEnv(pluginID, bundleDir, nodeBin, in.SessionID, projRoot, openMode)

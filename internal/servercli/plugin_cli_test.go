@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/daemonctl"
 	"kong/internal/kongd"
 	"kong/internal/kongrpc"
 )
@@ -147,7 +148,7 @@ func TestPluginCLIPackInstallDoctorDeliverEventAndUninstall(t *testing.T) {
 	}
 	defer os.RemoveAll(stateDir)
 
-	srv, err := kongd.NewServer(kongrpc.Config{
+	srv, err := kongd.NewServer(daemonctl.Config{
 		StateDir:       stateDir,
 		DisableMCPHTTP: true,
 	}, nil)
@@ -168,7 +169,7 @@ func TestPluginCLIPackInstallDoctorDeliverEventAndUninstall(t *testing.T) {
 
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		c, cErr := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{Config: kongrpc.Config{StateDir: stateDir}})
+		c, cErr := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{Config: daemonctl.Config{StateDir: stateDir}})
 		if cErr == nil {
 			c.Close(ctx)
 			break

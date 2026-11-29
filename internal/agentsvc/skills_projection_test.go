@@ -15,11 +15,11 @@ import (
 )
 
 type stubProjectionExtBridge struct {
-	mu           sync.Mutex
-	active       bool
-	skillSpecs   []ExtensionSkillDirSpec
-	claudeViews  []string
-	skillViews   []string
+	mu          sync.Mutex
+	active      bool
+	skillSpecs  []ExtensionSkillDirSpec
+	claudeViews []string
+	skillViews  []string
 }
 
 func (b *stubProjectionExtBridge) HasActiveExtensions() bool {
@@ -45,9 +45,9 @@ func (b *stubProjectionExtBridge) SkillViewDirs(string, string) []string {
 func (b *stubProjectionExtBridge) RunBeforeTurnStart(context.Context, ExtensionBeforeTurnInput) ([]ExtensionContextBlock, error) {
 	return nil, nil
 }
-func (b *stubProjectionExtBridge) NotifyStepObserved(ExtensionStepInput)       {}
+func (b *stubProjectionExtBridge) NotifyStepObserved(ExtensionStepInput)        {}
 func (b *stubProjectionExtBridge) NotifyApprovalRequest(ExtensionApprovalInput) {}
-func (b *stubProjectionExtBridge) NotifyTurnSettled(ExtensionSettledInput)     {}
+func (b *stubProjectionExtBridge) NotifyTurnSettled(ExtensionSettledInput)      {}
 func (b *stubProjectionExtBridge) EnsureSessionMonitors(string, string, string) {}
 
 func writeSkillMD(t *testing.T, root, folder, name, desc string) string {
@@ -287,4 +287,3 @@ done
 		t.Fatalf("expected artideck:artifacts in probed SlashCommands, got %v", probe.SlashCommands)
 	}
 }
-

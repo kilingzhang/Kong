@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"kong/internal/kongproto"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -11,7 +12,7 @@ import (
 	"testing"
 )
 
-func upgradeWebSocket(w http.ResponseWriter, r *http.Request, allowedSubprotocols []string, principal Principal) (*WSConn, error) {
+func upgradeWebSocket(w http.ResponseWriter, r *http.Request, allowedSubprotocols []string, principal kongproto.Principal) (*WSConn, error) {
 	return UpgradeWebSocketWithOptions(w, r, WsUpgradeOptions{
 		AllowedSubprotocols: allowedSubprotocols,
 		Principal:           principal,
@@ -25,7 +26,7 @@ func dialWebSocket(ctx context.Context, dialFn func(ctx context.Context) (net.Co
 func TestWSPooledInflateDeflateRoundTripAndMaxBytes(t *testing.T) {
 	srvConnCh := make(chan *WSConn, 1)
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ws, err := upgradeWebSocket(w, r, nil, Principal{Kind: "internal"})
+		ws, err := upgradeWebSocket(w, r, nil, kongproto.Principal{Kind: "internal"})
 		if err != nil {
 			t.Errorf("upgradeWebSocket: %v", err)
 			return

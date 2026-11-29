@@ -124,7 +124,6 @@ func (a *app) renderJSONLPreviewView(c *ui.Context, p uiPalette, tx locales.Mess
 	})
 }
 
-
 func jsonlRoleLabel(tx locales.Messages, kind string) string {
 	switch kind {
 	case "user":
@@ -141,4 +140,3 @@ func jsonlRoleLabel(tx locales.Messages, kind string) string {
 		return tx.FilePreviewJSONLRoleEvent()
 	}
 }
-

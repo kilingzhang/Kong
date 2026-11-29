@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"io"
 	"kong/internal/agentsvc"
+	"kong/internal/daemonctl"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"net"
 	"net/http"
@@ -42,13 +44,13 @@ func extensionSidebarActions(rec kongrpc.ExtensionRecord, manifest *kongrpc.Exte
 	return nil
 }
 
-func (m *ExtensionManager) issueSidebarViewTicket(ctx context.Context, in kongrpc.PluginIssueViewTicketInput, principal kongrpc.Principal) (kongrpc.PluginIssueViewTicketOutput, *kongrpc.APIError) {
+func (m *ExtensionManager) issueSidebarViewTicket(ctx context.Context, in kongrpc.PluginIssueViewTicketInput, principal kongproto.Principal) (kongrpc.PluginIssueViewTicketOutput, *kongproto.APIError) {
 	var empty kongrpc.PluginIssueViewTicketOutput
 	if !sameUserManagement(principal) && principal.Transport != "internal" {
-		return empty, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "Extension homepages require a local Kong session.")
+		return empty, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Extension homepages require a local Kong session.")
 	}
 	if in.ProjectRoot != "" || in.SessionID != "" || in.RouteKind != "" || in.Subpath != "" {
-		return empty, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "A sidebar action cannot override the declared page or workspace.")
+		return empty, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "A sidebar action cannot override the declared page or workspace.")
 	}
 	id := agentsvc.CanonicalArtideckPluginID(in.PluginID)
 	if id == "artideck" {
@@ -57,21 +59,21 @@ func (m *ExtensionManager) issueSidebarViewTicket(ctx context.Context, in kongrp
 		release := m.acquirePluginUseRLock(id)
 		defer release()
 	}
-	resolve := func() (kongrpc.ExtensionSidebarAction, kongrpc.ExtensionRecord, *kongrpc.APIError) {
+	resolve := func() (kongrpc.ExtensionSidebarAction, kongrpc.ExtensionRecord, *kongproto.APIError) {
 		rec := m.index.Items[id]
 		manifest := m.manifests[id]
 		if !rec.Enabled || !slices.Contains(rec.GrantedPermissions, kongrpc.ExtPermServiceLocalHTTP) {
-			return kongrpc.ExtensionSidebarAction{}, rec, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "The extension is inactive or has not been granted local HTTP access.")
+			return kongrpc.ExtensionSidebarAction{}, rec, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "The extension is inactive or has not been granted local HTTP access.")
 		}
 		for _, action := range extensionSidebarActions(rec, manifest) {
 			if action.ID == in.SidebarActionID {
 				if id != "artideck" && !hasExtensionSocketRoute(manifest, id, action.RouteKind) {
-					return kongrpc.ExtensionSidebarAction{}, rec, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "The extension has no local service for this sidebar action.")
+					return kongrpc.ExtensionSidebarAction{}, rec, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "The extension has no local service for this sidebar action.")
 				}
 				return action, rec, nil
 			}
 		}
-		return kongrpc.ExtensionSidebarAction{}, rec, kongrpc.NewAPIError(kongrpc.ErrCodeNotFound, 404, "The extension has not registered this sidebar action.")
+		return kongrpc.ExtensionSidebarAction{}, rec, kongproto.NewAPIError(kongproto.ErrCodeNotFound, 404, "The extension has not registered this sidebar action.")
 	}
 	if id == "artideck" {
 		m.mu.RLock()
@@ -81,7 +83,7 @@ func (m *ExtensionManager) issueSidebarViewTicket(ctx context.Context, in kongrp
 			return empty, apiErr
 		}
 		if err := m.prepareArtideckSidebarHome(ctx, rec); err != nil {
-			return empty, kongrpc.NewAPIError(kongrpc.ErrCodeClientUnavailable, 503, err.Error())
+			return empty, kongproto.NewAPIError(kongproto.ErrCodeClientUnavailable, 503, err.Error())
 		}
 	}
 	m.mu.RLock()
@@ -124,7 +126,7 @@ func (m *ExtensionManager) prepareArtideckSidebarHome(ctx context.Context, rec k
 		return errors.New("the Artideck launcher requires permission to access the npm registry")
 	}
 	cmd := exec.CommandContext(ctx, node, filepath.Join(appDir, "ryugi.cjs"), "start", "--background", "--no-open", "--host", "127.0.0.1")
-	kongrpc.HideCmdWindow(cmd)
+	daemonctl.HideCmdWindow(cmd)
 	cmd.Dir = bootstrap
 	cmd.Env = slices.DeleteFunc(m.isolatedExtensionEnv("artideck", bundle, node, "", bootstrap, "timeline_card_only"), func(entry string) bool {
 		return strings.HasPrefix(entry, "KONG_SESSION_ID=")

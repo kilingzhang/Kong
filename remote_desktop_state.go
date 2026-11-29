@@ -3,7 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"image"
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
 	"kong/internal/remoteview"
 	"sync/atomic"
 	"time"
@@ -45,7 +45,7 @@ type rdLeaseInputState struct {
 	lastAutoRecoverAt    time.Time
 	autoRecoverAttempts  int
 	lastSessionID        string
-	pendingInputs        [][]kongrpc.RemoteHostInputEvent
+	pendingInputs        [][]kongproto.RemoteHostInputEvent
 	pendingInputAt       time.Time
 	pendingClipboardSync bool
 	pressActive          bool
@@ -146,12 +146,12 @@ type rdAppLibraryState struct {
 	viewMode          string // "" (auto: PC/iPad->desktop, phone->app), "desktop", "app"
 	appModeHome       bool   // true when showing App Library home in App Mode
 	appModeUsed       bool   // true once any window was fitted in App Mode
-	remoteApps        []kongrpc.RemoteHostApp
+	remoteApps        []kongproto.RemoteHostApp
 	appsLoading       bool
 	appSearch         string
 	appTab            string // "running" | "all"
 	appSelectedKey    string
-	activeAppWindow   *kongrpc.RemoteHostWindow
+	activeAppWindow   *kongproto.RemoteHostWindow
 	appConfirmKind    string // "" | "close" | "quit"
 	appConfirmKey     string // window ID or app key awaiting 2-tap confirm
 	appIconCache      map[string]*ui.Bitmap

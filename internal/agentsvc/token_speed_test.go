@@ -198,10 +198,10 @@ func TestTokenSpeedTrackerAndDriverRouting(t *testing.T) {
 		evRemote := svc.applyDriverTokenUsageUpdate(clSess, SessionEvent{
 			Type: "token_usage_updated",
 			TokenUsage: &TokenUsageSnapshot{
-				TotalTokens:     2000,
+				TotalTokens:      2000,
 				LastOutputTokens: 100,
-				TokensPerSecond: 188.8,
-				SpeedModel:      "remote-model",
+				TokensPerSecond:  188.8,
+				SpeedModel:       "remote-model",
 			},
 		})
 		if evRemote.TokenUsage.TokensPerSecond != 188.8 || evRemote.TokenUsage.SpeedModel != "remote-model" {

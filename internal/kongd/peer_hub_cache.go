@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 )
 
@@ -84,8 +85,8 @@ func (p *peerEntry) applyBootstrapIndexLocked(boot kongrpc.BootstrapOutput) (nee
 // populateSummaryAgentIndexLocked fills summary's AgentIndex (or compact deltas /
 // AgentIndexUnchanged) according to the requesting client's KnownPeerRevisions.
 // Caller must hold p.mu.
-func (p *peerEntry) populateSummaryAgentIndexLocked(summary *kongrpc.MeshNodeSummary, knownPeers map[string]kongrpc.PeerIndexCursor, omitArchived bool) {
-	var cursor kongrpc.PeerIndexCursor
+func (p *peerEntry) populateSummaryAgentIndexLocked(summary *kongrpc.MeshNodeSummary, knownPeers map[string]kongproto.PeerIndexCursor, omitArchived bool) {
+	var cursor kongproto.PeerIndexCursor
 	if len(knownPeers) > 0 {
 		if c, ok := knownPeers[p.record.ID]; ok {
 			cursor = c

@@ -473,8 +473,8 @@ func main() {
 	_ = claude.ID
 }
 `,
-				"internal/kongdb/db.go":          "package kongdb\n\nconst Version = 1\n",
-				"internal/agentsvc/claude/d.go":  "package claude\n\nconst ID = 1\n",
+				"internal/kongdb/db.go":         "package kongdb\n\nconst Version = 1\n",
+				"internal/agentsvc/claude/d.go": "package claude\n\nconst ID = 1\n",
 			},
 			want: "L4 UI 入口（main）",
 		},
@@ -516,7 +516,7 @@ func TestStage03TestFileAndLoopSubprocessChecks(t *testing.T) {
 	t.Run("same-package internal test layering blocked while external test allowed", func(t *testing.T) {
 		tmp := t.TempDir()
 		writeFiles(t, tmp, map[string]string{
-			"go.mod": "module kong\n\ngo 1.24\n",
+			"go.mod":                        "module kong\n\ngo 1.24\n",
 			"internal/client/gateway/gw.go": "package gateway\n\nconst Ok = 1\n",
 			"internal/kongd/srv.go":         "package kongd\n\nconst Server = 1\n",
 			"internal/client/gateway/bad_test.go": `package gateway

@@ -55,7 +55,7 @@ func (a *app) themesSingleStripSection(c *ui.Context, p uiPalette, card ui.Color
 		appearance = "dark"
 	}
 	settingsBleedCard(c, card, func() {
-		ui.ScrollHorizontal(c.Key("themes-" + appearance)).FillWidth().Height(120).ScrollbarAxes(false, false).Children(func() {
+		ui.ScrollHorizontal(c.Key("themes-"+appearance)).FillWidth().Height(120).ScrollbarAxes(false, false).Children(func() {
 			ui.Row(c).Gap(10).Padding(10, 16, 10, 16).Children(func() {
 				for _, theme := range a.sortedThemesForAppearance(showDark) {
 					a.themeTile(c, theme, p)

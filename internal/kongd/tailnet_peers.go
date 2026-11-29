@@ -7,7 +7,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"errors"
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
 	"net"
 	"net/http"
 	"sort"
@@ -21,8 +21,8 @@ import (
 	"time"
 )
 
-func networkStatus(st *ipnstate.Status) kongrpc.NetworkStatus {
-	n := kongrpc.NetworkStatus{
+func networkStatus(st *ipnstate.Status) kongproto.NetworkStatus {
+	n := kongproto.NetworkStatus{
 		State:    strings.ToLower(st.BackendState),
 		SignedIn: st.HaveNodeKey,
 		AuthURL:  st.AuthURL,
@@ -67,7 +67,7 @@ func (t *tailnetService) monitor(ctx context.Context, node *tsnet.Server, lc *lo
 			return
 		}
 		if err != nil {
-			t.publish(kongrpc.NetworkStatus{State: "error", Error: err.Error()})
+			t.publish(kongproto.NetworkStatus{State: "error", Error: err.Error()})
 			wait = 3 * time.Second
 		} else {
 			// Never wait for a lifecycle lock while shutdown waits for this monitor.
@@ -122,7 +122,7 @@ func (t *tailnetService) monitor(ctx context.Context, node *tsnet.Server, lc *lo
 }
 
 // reconcileLocked advertises an address only while its TLS listener exists.
-func (t *tailnetService) reconcileLocked(st *ipnstate.Status, node *tsnet.Server, lc *local.Client) kongrpc.NetworkStatus {
+func (t *tailnetService) reconcileLocked(st *ipnstate.Status, node *tsnet.Server, lc *local.Client) kongproto.NetworkStatus {
 	n := networkStatus(st)
 	n.ActiveTailscaleMode = "tsnet"
 	if !t.settings.Serve || st.BackendState != "Running" {
@@ -192,7 +192,7 @@ func (t *tailnetService) RefreshAddresses() error {
 
 type tailnetProbeHit struct {
 	url    string
-	status kongrpc.ServerStatus
+	status kongproto.ServerStatus
 }
 
 func probeTailnetPeerURLs(ctx context.Context, hc *http.Client, urls []string, selfHostID string) (tailnetProbeHit, bool) {
@@ -218,7 +218,7 @@ func probeTailnetPeerURLs(ctx context.Context, hc *http.Client, urls []string, s
 			if doErr != nil {
 				return
 			}
-			var remoteSt kongrpc.ServerStatus
+			var remoteSt kongproto.ServerStatus
 			decErr := json.NewDecoder(resp.Body).Decode(&remoteSt)
 			_ = resp.Body.Close()
 			if resp.StatusCode != 200 || decErr != nil || !remoteSt.Running || remoteSt.HostID == "" {
@@ -274,7 +274,7 @@ func probeTailnetPeerURLs(ctx context.Context, hc *http.Client, urls []string, s
 	}
 }
 
-func (t *tailnetService) DiscoverPeers(ctx context.Context) ([]kongrpc.DiscoveredHost, error) {
+func (t *tailnetService) DiscoverPeers(ctx context.Context) ([]kongproto.DiscoveredHost, error) {
 	t.mu.Lock()
 	lc := t.client
 	hc := t.probeHTTPClient
@@ -306,20 +306,20 @@ func (t *tailnetService) DiscoverPeers(ctx context.Context) ([]kongrpc.Discovere
 		for _, ip := range peer.TailscaleIPs {
 			if ip.IsValid() && ip.Is4() {
 				for _, port := range ports {
-					urls = kongrpc.AppendUniqueString(urls, "https://"+net.JoinHostPort(ip.String(), strconv.Itoa(port)))
+					urls = kongproto.AppendUniqueString(urls, "https://"+net.JoinHostPort(ip.String(), strconv.Itoa(port)))
 				}
 			}
 		}
 		for _, ip := range peer.TailscaleIPs {
 			if ip.IsValid() && ip.Is6() {
 				for _, port := range ports {
-					urls = kongrpc.AppendUniqueString(urls, "https://"+net.JoinHostPort(ip.String(), strconv.Itoa(port)))
+					urls = kongproto.AppendUniqueString(urls, "https://"+net.JoinHostPort(ip.String(), strconv.Itoa(port)))
 				}
 			}
 		}
 		dnsName := strings.TrimSuffix(peer.DNSName, ".")
 		if dnsName != "" && len(customPorts) == 0 {
-			urls = kongrpc.AppendUniqueString(urls, "https://"+dnsName)
+			urls = kongproto.AppendUniqueString(urls, "https://"+dnsName)
 		}
 		if len(urls) == 0 {
 			continue
@@ -361,7 +361,7 @@ func (t *tailnetService) DiscoverPeers(ctx context.Context) ([]kongrpc.Discovere
 	if t.owner != nil {
 		selfHostID = t.owner.hostID
 	}
-	results := make([]*kongrpc.DiscoveredHost, len(targets))
+	results := make([]*kongproto.DiscoveredHost, len(targets))
 	sem := make(chan struct{}, 8)
 	var wg sync.WaitGroup
 	for i, tgt := range targets {
@@ -388,15 +388,15 @@ func (t *tailnetService) DiscoverPeers(ctx context.Context) ([]kongrpc.Discovere
 			}
 			eps := make([]string, 0, len(remoteSt.Network.TailscaleAddresses)+1)
 			if verified := strings.TrimRight(strings.TrimSpace(hit.url), "/"); verified != "" {
-				eps = kongrpc.AppendUniqueString(eps, verified)
+				eps = kongproto.AppendUniqueString(eps, verified)
 			}
 			for _, a := range remoteSt.Network.TailscaleAddresses {
 				if trimmed := strings.TrimRight(strings.TrimSpace(a), "/"); trimmed != "" {
-					eps = kongrpc.AppendUniqueString(eps, trimmed)
+					eps = kongproto.AppendUniqueString(eps, trimmed)
 				}
 			}
-			fp, _ := kongrpc.NormalizeTLSFingerprint(remoteSt.Network.TLSFingerprint)
-			results[idx] = &kongrpc.DiscoveredHost{
+			fp, _ := kongproto.NormalizeTLSFingerprint(remoteSt.Network.TLSFingerprint)
+			results[idx] = &kongproto.DiscoveredHost{
 				HostID:          remoteSt.HostID,
 				Label:           lbl,
 				Endpoints:       eps,
@@ -408,7 +408,7 @@ func (t *tailnetService) DiscoverPeers(ctx context.Context) ([]kongrpc.Discovere
 	}
 	wg.Wait()
 
-	out := make([]kongrpc.DiscoveredHost, 0, len(results))
+	out := make([]kongproto.DiscoveredHost, 0, len(results))
 	for _, r := range results {
 		if r != nil {
 			out = append(out, *r)
@@ -465,7 +465,7 @@ func (t *tailnetService) Logout(ctx context.Context) error {
 	t.stopLocked()
 	t.peerSnapKey = ""
 	owner := t.owner
-	t.publish(kongrpc.NetworkStatus{State: "signed-out"})
+	t.publish(kongproto.NetworkStatus{State: "signed-out"})
 	t.mu.Unlock()
 	if owner != nil {
 		owner.resetTailscaleOptOuts()
@@ -486,28 +486,28 @@ func (t *tailnetService) Rename(ctx context.Context, hostname string) error {
 
 func (t *tailnetService) Close() { t.mu.Lock(); defer t.mu.Unlock(); t.closed = true; t.stopLocked() }
 
-func (t *tailnetService) Authorize(ctx context.Context, remote string) (kongrpc.Principal, error) {
+func (t *tailnetService) Authorize(ctx context.Context, remote string) (kongproto.Principal, error) {
 	t.mu.Lock()
 	lc := t.client
 	t.mu.Unlock()
 	if lc == nil {
-		return kongrpc.Principal{}, errors.New("Tailnet is unavailable.")
+		return kongproto.Principal{}, errors.New("Tailnet is unavailable.")
 	}
 	restrict, allowMembers := t.effectiveAccessSettings()
 	who, err := lc.WhoIs(ctx, remote)
 	if err != nil {
-		return kongrpc.Principal{}, errors.New("Cannot verify tailnet identity.")
+		return kongproto.Principal{}, errors.New("Cannot verify tailnet identity.")
 	}
 	st, err := lc.StatusWithoutPeers(ctx)
 	if err != nil || st == nil || st.Self == nil {
 		if restrict {
-			return kongrpc.Principal{}, errors.New("Cannot verify server identity.")
+			return kongproto.Principal{}, errors.New("Cannot verify server identity.")
 		}
 	}
 	return classifyTailscaleCaller(who, st, remote, "tsnet", "tailscale", restrict, allowMembers)
 }
 
-func classifyTailscaleCaller(who *apitype.WhoIsResponse, st *ipnstate.Status, remote, transport, pathName string, restrict, allowMembers bool) (kongrpc.Principal, error) {
+func classifyTailscaleCaller(who *apitype.WhoIsResponse, st *ipnstate.Status, remote, transport, pathName string, restrict, allowMembers bool) (kongproto.Principal, error) {
 	var loginName, nodeName string
 	var userID int64
 	if who != nil && who.UserProfile != nil {
@@ -537,9 +537,9 @@ func classifyTailscaleCaller(who *apitype.WhoIsResponse, st *ipnstate.Status, re
 
 	serverTagged := st != nil && st.Self != nil && st.Self.Tags != nil && st.Self.Tags.Len() > 0
 	if !serverTagged && st != nil && st.Self != nil && authorizeAccount(who, st) == nil {
-		return kongrpc.Principal{
-			Kind:          kongrpc.PrincipalKindExternal,
-			Admission:     kongrpc.AdmissionTailscale,
+		return kongproto.Principal{
+			Kind:          kongproto.PrincipalKindExternal,
+			Admission:     kongproto.AdmissionTailscale,
 			Transport:     transport,
 			Path:          pathName,
 			Display:       display,
@@ -551,13 +551,13 @@ func classifyTailscaleCaller(who *apitype.WhoIsResponse, st *ipnstate.Status, re
 	}
 
 	if restrict && !serverTagged {
-		return kongrpc.Principal{}, authorizeAccount(who, st)
+		return kongproto.Principal{}, authorizeAccount(who, st)
 	}
 
 	if allowMembers && who != nil && who.Node != nil {
-		return kongrpc.Principal{
-			Kind:          kongrpc.PrincipalKindExternal,
-			Admission:     kongrpc.AdmissionTailscale,
+		return kongproto.Principal{
+			Kind:          kongproto.PrincipalKindExternal,
+			Admission:     kongproto.AdmissionTailscale,
 			Transport:     transport,
 			Path:          pathName,
 			Display:       display,
@@ -568,9 +568,9 @@ func classifyTailscaleCaller(who *apitype.WhoIsResponse, st *ipnstate.Status, re
 		}, nil
 	}
 
-	return kongrpc.Principal{
+	return kongproto.Principal{
 		Kind:          "anonymous",
-		Admission:     kongrpc.AdmissionAnonymous,
+		Admission:     kongproto.AdmissionAnonymous,
 		Transport:     transport,
 		Path:          pathName,
 		Display:       display,

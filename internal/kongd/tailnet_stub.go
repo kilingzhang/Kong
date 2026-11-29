@@ -5,7 +5,7 @@ package kongd
 import (
 	"context"
 	"errors"
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
 	"net/http"
 )
 
@@ -14,7 +14,7 @@ type tailnetStub struct{}
 func newTailnetService(*Server) tailnetBackend { return &tailnetStub{} }
 func tailscaleSupportedOnBuild() bool          { return false }
 
-func (*tailnetStub) Apply(context.Context, kongrpc.ServerSettings) error { return nil }
+func (*tailnetStub) Apply(context.Context, kongproto.ServerSettings) error { return nil }
 func (*tailnetStub) Login(context.Context) (string, error) {
 	return "", errors.New("tailnet service is only available in kong")
 }
@@ -23,16 +23,18 @@ func (*tailnetStub) Rename(context.Context, string) error {
 	return errors.New("tailnet service is only available in kong")
 }
 func (*tailnetStub) Close() {}
-func (*tailnetStub) Authorize(context.Context, string) (kongrpc.Principal, error) {
-	return kongrpc.Principal{}, errors.New("tailnet service is only available in kong")
+func (*tailnetStub) Authorize(context.Context, string) (kongproto.Principal, error) {
+	return kongproto.Principal{}, errors.New("tailnet service is only available in kong")
 }
-func (*tailnetStub) DiscoverPeers(context.Context) ([]kongrpc.DiscoveredHost, error) { return nil, nil }
-func (*tailnetStub) RefreshAddresses() error                                         { return nil }
+func (*tailnetStub) DiscoverPeers(context.Context) ([]kongproto.DiscoveredHost, error) {
+	return nil, nil
+}
+func (*tailnetStub) RefreshAddresses() error { return nil }
 
-func AuthorizeHostTailscaledTCP(context.Context, *Server, string) (kongrpc.Principal, error) {
-	return kongrpc.Principal{}, errors.New("tailnet service is only available in kong")
+func AuthorizeHostTailscaledTCP(context.Context, *Server, string) (kongproto.Principal, error) {
+	return kongproto.Principal{}, errors.New("tailnet service is only available in kong")
 }
 
-func AuthorizeTailnetServeUnix(context.Context, *Server, *http.Request, kongrpc.Principal) (kongrpc.Principal, error) {
-	return kongrpc.Principal{}, errors.New("tailnet service is only available in kong")
+func AuthorizeTailnetServeUnix(context.Context, *Server, *http.Request, kongproto.Principal) (kongproto.Principal, error) {
+	return kongproto.Principal{}, errors.New("tailnet service is only available in kong")
 }

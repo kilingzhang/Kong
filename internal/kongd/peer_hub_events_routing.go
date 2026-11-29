@@ -8,8 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"kong/internal/agentsvc"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/termsvc"
+	"kong/internal/transport/meshconn"
 	"net"
 	"net/http"
 	"os"
@@ -107,7 +109,7 @@ func (h *peerHub) handlePeerEvent(p *peerEntry, ev kongrpc.SequencedEvent) {
 			p.mu.Unlock()
 		}
 	case "node_config_changed":
-		var nc kongrpc.NodeConfig
+		var nc kongproto.NodeConfig
 		if json.Unmarshal(ev.Data, &nc) == nil {
 			p.mu.Lock()
 			p.nodeConfig = &nc
@@ -125,7 +127,7 @@ func (h *peerHub) handlePeerEvent(p *peerEntry, ev kongrpc.SequencedEvent) {
 	case "mesh_nodes_changed":
 		return
 	case "mesh_profile_changed":
-		var mp kongrpc.MeshProfile
+		var mp kongproto.MeshProfile
 		if json.Unmarshal(ev.Data, &mp) == nil {
 			_, _, _ = h.server.MergeIncomingMeshProfile(mp)
 		}
@@ -205,7 +207,7 @@ func (h *peerHub) handlePeerEvent(p *peerEntry, ev kongrpc.SequencedEvent) {
 
 func (h *peerHub) handlePeerPresenceEvent(p *peerEntry, ev kongrpc.SequencedEvent) {
 	var (
-		state       kongrpc.NodePresenceState
+		state       kongproto.NodePresenceState
 		reason      string
 		epoch       string
 		changedMs   int64
@@ -213,14 +215,14 @@ func (h *peerHub) handlePeerPresenceEvent(p *peerEntry, ev kongrpc.SequencedEven
 	)
 	switch ev.Type {
 	case "server_stopping":
-		var stopEv kongrpc.ServerStoppingEvent
+		var stopEv kongproto.ServerStoppingEvent
 		_ = json.Unmarshal(ev.Data, &stopEv)
-		state = kongrpc.NormalizeNodePresenceState(stopEv.State)
+		state = kongproto.NormalizeNodePresenceState(stopEv.State)
 		if state == "" {
-			if strings.EqualFold(strings.TrimSpace(stopEv.Reason), kongrpc.StopReasonRestarting) {
-				state = kongrpc.NodePresenceRestarting
+			if strings.EqualFold(strings.TrimSpace(stopEv.Reason), kongproto.StopReasonRestarting) {
+				state = kongproto.NodePresenceRestarting
 			} else {
-				state = kongrpc.NodePresenceStopped
+				state = kongproto.NodePresenceStopped
 			}
 		}
 		reason = stopEv.Reason
@@ -228,9 +230,9 @@ func (h *peerHub) handlePeerPresenceEvent(p *peerEntry, ev kongrpc.SequencedEven
 		changedMs = stopEv.ChangedAtMs
 		shouldApply = true
 	case "server_presence_changed":
-		var presEv kongrpc.ServerPresenceEvent
+		var presEv kongproto.ServerPresenceEvent
 		if json.Unmarshal(ev.Data, &presEv) == nil {
-			state = kongrpc.NormalizeNodePresenceState(presEv.State)
+			state = kongproto.NormalizeNodePresenceState(presEv.State)
 			reason = presEv.Reason
 			epoch = presEv.Epoch
 			changedMs = presEv.ChangedAtMs
@@ -248,9 +250,9 @@ func (h *peerHub) handlePeerPresenceEvent(p *peerEntry, ev kongrpc.SequencedEven
 		state:      state,
 		reason:     strings.TrimSpace(reason),
 		lastSeenMs: changedMs,
-		dormant:    kongrpc.IsDormantPresenceState(state),
+		dormant:    kongproto.IsDormantPresenceState(state),
 	}
-	if state == kongrpc.NodePresenceStopped || state == kongrpc.NodePresenceSleeping {
+	if state == kongproto.NodePresenceStopped || state == kongproto.NodePresenceSleeping {
 		p.lastError = ""
 	}
 	conn := p.connector
@@ -262,14 +264,14 @@ func (h *peerHub) handlePeerPresenceEvent(p *peerEntry, ev kongrpc.SequencedEven
 }
 
 func (h *peerHub) handlePeerNodeCardEvent(p *peerEntry, raw json.RawMessage) {
-	var card kongrpc.NodeCard
+	var card kongproto.NodeCard
 	if json.Unmarshal(raw, &card) != nil || card.HostID == "" {
 		return
 	}
 	card = card.Normalized()
 	caps := card.Capabilities
-	var conn *kongrpc.HostConnector[*peerConnectedSession]
-	var updatedRec kongrpc.HostRecord
+	var conn *meshconn.HostConnector[*peerConnectedSession]
+	var updatedRec kongproto.HostRecord
 	p.mu.Lock()
 	p.caps.capabilities = &caps
 	cardCopy := card
@@ -308,7 +310,7 @@ func (h *peerHub) resyncPeerAgentIndex(p *peerEntry, cli *kongrpc.Client) {
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
 	var snap agentsvc.IndexSnapshot
-	if _, err := cli.Call(ctx, "agent.index.list", kongrpc.AgentIndexListInput{OmitArchived: true}, &snap); err != nil {
+	if _, err := cli.Call(ctx, "agent.index.list", kongproto.AgentIndexListInput{OmitArchived: true}, &snap); err != nil {
 		return
 	}
 	p.mu.Lock()
@@ -466,19 +468,19 @@ func isPrincipalLocalOnlyMethod(method string) bool {
 
 // RouteRequest forwards a single-hop cross-node RPC to a direct peer with
 // strict Forwarded loop rejection and PrincipalLocal method blocking.
-func (h *peerHub) RouteRequest(ctx context.Context, cc *controlConn, req kongrpc.RequestMessage) (json.RawMessage, *kongrpc.APIError) {
+func (h *peerHub) RouteRequest(ctx context.Context, cc *controlConn, req kongproto.RequestMessage) (json.RawMessage, *kongproto.APIError) {
 	if h == nil || h.server == nil {
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, "peer hub unavailable")
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, "peer hub unavailable")
 	}
 	if req.Forwarded {
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "forwarded mesh request cannot be forwarded again")
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "forwarded mesh request cannot be forwarded again")
 	}
 	if isPrincipalLocalOnlyMethod(req.Method) {
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, fmt.Sprintf("method %q requires a direct local unix connection", req.Method))
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, fmt.Sprintf("method %q requires a direct local unix connection", req.Method))
 	}
 	peer := h.resolveDirectPeer(req.NodeID)
 	if peer == nil {
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeNotFound, 404, fmt.Sprintf("mesh node %q not found", req.NodeID))
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeNotFound, 404, fmt.Sprintf("mesh node %q not found", req.NodeID))
 	}
 	peer.mu.RLock()
 	cli := peer.client
@@ -486,7 +488,7 @@ func (h *peerHub) RouteRequest(ctx context.Context, cc *controlConn, req kongrpc
 	targetCanonicalID := peer.record.ID
 	peer.mu.RUnlock()
 	if !online || cli == nil {
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeClientUnavailable, 503, fmt.Sprintf("mesh node %q is offline", req.NodeID))
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeClientUnavailable, 503, fmt.Sprintf("mesh node %q is offline", req.NodeID))
 	}
 
 	switch req.Method {
@@ -508,14 +510,14 @@ func (h *peerHub) RouteRequest(ctx context.Context, cc *controlConn, req kongrpc
 		}
 	}
 
-	omitIndex := cc != nil && cc.supportsFeature(kongrpc.FeatureAgentIndexDelta) && cc.supportsFeature(kongrpc.FeatureOmitMutationIndex)
+	omitIndex := cc != nil && cc.supportsFeature(kongproto.FeatureAgentIndexDelta) && cc.supportsFeature(kongproto.FeatureOmitMutationIndex)
 	raw, _, err := cli.CallNodeForwardedWithOmitIndex(ctx, "", req.Method, req.Payload, omitIndex)
 	if err != nil {
-		var apiErr *kongrpc.APIError
+		var apiErr *kongproto.APIError
 		if errors.As(err, &apiErr) {
 			return nil, apiErr
 		}
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeClientUnavailable, 502, err.Error())
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeClientUnavailable, 502, err.Error())
 	}
 	if req.Method == "agent.session.create" && cc != nil {
 		var created struct {
@@ -533,7 +535,7 @@ func (h *peerHub) RouteRequest(ctx context.Context, cc *controlConn, req kongrpc
 // effectivePrincipalForRequest enforces the two-tier cross-hop privilege boundary:
 // any forwarded request executes strictly as PrincipalExternal, never inheriting
 // local same-UID peer_credentials on the target host (even over SSH unix forwarding).
-func effectivePrincipalForRequest(connPrincipal kongrpc.Principal, req kongrpc.RequestMessage) kongrpc.Principal {
+func effectivePrincipalForRequest(connPrincipal kongproto.Principal, req kongproto.RequestMessage) kongproto.Principal {
 	if !req.Forwarded {
 		return connPrincipal
 	}
@@ -541,9 +543,9 @@ func effectivePrincipalForRequest(connPrincipal kongrpc.Principal, req kongrpc.R
 	if pairedID == "" {
 		pairedID = "mesh:forwarded"
 	}
-	return kongrpc.Principal{
-		Kind:           kongrpc.PrincipalKindExternal,
-		Admission:      kongrpc.AdmissionPairedBearer,
+	return kongproto.Principal{
+		Kind:           kongproto.PrincipalKindExternal,
+		Admission:      kongproto.AdmissionPairedBearer,
 		Transport:      "mesh_forward",
 		Path:           "mesh_forward",
 		Display:        connPrincipal.Display,
@@ -668,11 +670,11 @@ func (h *peerHub) MeshNodes(includeSelfLocalFlag bool) []kongrpc.MeshNodeSummary
 // duplicating the ingress server's own heavy AgentIndex/Terminals/Drafts/Extensions
 // (which BootstrapOutput already carries at top level) and honoring KnownPeerRevisions
 // so unchanged or slightly-behind peers send 0 bytes or compact deltas.
-func (h *peerHub) MeshNodesForBootstrap(includeSelfLocalFlag bool, knownPeers map[string]kongrpc.PeerIndexCursor, omitArchived bool) []kongrpc.MeshNodeSummary {
+func (h *peerHub) MeshNodesForBootstrap(includeSelfLocalFlag bool, knownPeers map[string]kongproto.PeerIndexCursor, omitArchived bool) []kongrpc.MeshNodeSummary {
 	return h.meshNodesSnapshot(includeSelfLocalFlag, true, false, knownPeers, omitArchived)
 }
 
-func (h *peerHub) meshNodesSnapshot(includeSelfLocalFlag, includeHeavyData, includeSelfHeavy bool, knownPeers map[string]kongrpc.PeerIndexCursor, omitArchived bool) []kongrpc.MeshNodeSummary {
+func (h *peerHub) meshNodesSnapshot(includeSelfLocalFlag, includeHeavyData, includeSelfHeavy bool, knownPeers map[string]kongproto.PeerIndexCursor, omitArchived bool) []kongrpc.MeshNodeSummary {
 	if h == nil || h.server == nil {
 		return nil
 	}
@@ -757,7 +759,7 @@ func (h *peerHub) meshNodesSnapshot(includeSelfLocalFlag, includeHeavyData, incl
 		if label == "" {
 			label = strings.TrimSpace(p.record.Label)
 		}
-		var cardPtr *kongrpc.NodeCard
+		var cardPtr *kongproto.NodeCard
 		if p.caps.card != nil {
 			cp := *p.caps.card
 			cardPtr = &cp
@@ -813,7 +815,7 @@ func (h *peerHub) pruneSelfHostRecords(ids []string) {
 	if h == nil || h.server == nil || h.server.transports.hosts == nil || len(ids) == 0 {
 		return
 	}
-	var lastList kongrpc.HostsListOutput
+	var lastList kongproto.HostsListOutput
 	anyChanged := false
 	for _, id := range ids {
 		removed, listOut, changed, err := h.server.transports.hosts.remove(id, "", true)
@@ -827,7 +829,7 @@ func (h *peerHub) pruneSelfHostRecords(ids []string) {
 	}
 }
 
-func nodeCardEqualIgnoringHeartbeat(a, b *kongrpc.NodeCard) bool {
+func nodeCardEqualIgnoringHeartbeat(a, b *kongproto.NodeCard) bool {
 	if a == nil && b == nil {
 		return true
 	}
@@ -846,7 +848,7 @@ func nodeCardEqualIgnoringHeartbeat(a, b *kongrpc.NodeCard) bool {
 	return string(ra) == string(rb)
 }
 
-func cardHeartbeatAtMs(c *kongrpc.NodeCard) int64 {
+func cardHeartbeatAtMs(c *kongproto.NodeCard) int64 {
 	if c == nil {
 		return 0
 	}

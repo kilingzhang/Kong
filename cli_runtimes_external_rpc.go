@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
 	"kong/internal/pathfmt"
 )
 
@@ -420,7 +420,7 @@ func apiErrorMessage(err error) string {
 	if err == nil {
 		return ""
 	}
-	var apiErr *kongrpc.APIError
+	var apiErr *kongproto.APIError
 	if errors.As(err, &apiErr) && strings.TrimSpace(apiErr.Message) != "" {
 		return strings.TrimSpace(apiErr.Message)
 	}

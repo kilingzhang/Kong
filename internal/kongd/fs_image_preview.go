@@ -18,8 +18,8 @@ import (
 	"strings"
 	"sync"
 
-	xdraw "golang.org/x/image/draw"
 	_ "golang.org/x/image/bmp"
+	xdraw "golang.org/x/image/draw"
 	_ "golang.org/x/image/tiff"
 	_ "golang.org/x/image/webp"
 )

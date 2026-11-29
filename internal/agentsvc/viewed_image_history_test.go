@@ -1,19 +1,18 @@
 package agentsvc_test
 
 import (
-	"kong/internal/agentsvc"
-	"kong/internal/agentsvc/codex"
 	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"image"
 	"image/png"
+	"kong/internal/agentsvc"
+	"kong/internal/agentsvc/codex"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-
 )
 
 func TestViewedImageHistoryRecoversMissingOriginal(t *testing.T) {

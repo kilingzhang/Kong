@@ -8,12 +8,12 @@ import (
 	"strings"
 
 	"kong/internal/agentsvc"
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
 )
 
-func (s *Server) dispatchProviderMethod(ctx context.Context, _ *controlConn, method string, payload json.RawMessage) (json.RawMessage, *kongrpc.APIError) {
+func (s *Server) dispatchProviderMethod(ctx context.Context, _ *controlConn, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
 	if s.agent == nil {
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, "runtime service unavailable")
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, "runtime service unavailable")
 	}
 	switch {
 	case strings.HasPrefix(method, "provider.binary."):
@@ -31,7 +31,7 @@ func (s *Server) dispatchProviderMethod(ctx context.Context, _ *controlConn, met
 	}
 }
 
-func (s *Server) dispatchProviderStatusMethod(ctx context.Context, method string, payload json.RawMessage) (json.RawMessage, *kongrpc.APIError) {
+func (s *Server) dispatchProviderStatusMethod(ctx context.Context, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
 	switch method {
 	case "provider.status":
 		var in struct {
@@ -41,7 +41,7 @@ func (s *Server) dispatchProviderStatusMethod(ctx context.Context, method string
 		}
 		if len(payload) > 0 {
 			if err := json.Unmarshal(payload, &in); err != nil {
-				return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+				return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 			}
 		}
 		st, err := s.agent.ProviderStatus(ctx, in.Driver, agentsvc.ProviderStatusOptions{
@@ -62,7 +62,7 @@ func (s *Server) dispatchProviderStatusMethod(ctx context.Context, method string
 		}
 		if len(payload) > 0 {
 			if err := json.Unmarshal(payload, &in); err != nil {
-				return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+				return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 			}
 		}
 		st, err := s.agent.ProviderRefreshStatus(ctx, in.Driver, agentsvc.ProviderStatusOptions{
@@ -85,7 +85,7 @@ func (s *Server) dispatchProviderStatusMethod(ctx context.Context, method string
 		}
 		if len(payload) > 0 {
 			if err := json.Unmarshal(payload, &in); err != nil {
-				return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+				return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 			}
 		}
 		rawCfg := in.Config
@@ -106,7 +106,7 @@ func (s *Server) dispatchProviderStatusMethod(ctx context.Context, method string
 		}
 		if len(payload) > 0 {
 			if err := json.Unmarshal(payload, &in); err != nil {
-				return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+				return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 			}
 		}
 		models, err := s.agent.ProviderModels(ctx, in.Driver, in.InstanceID, in.Refresh)
@@ -129,7 +129,7 @@ func (s *Server) dispatchProviderStatusMethod(ctx context.Context, method string
 		}
 		if len(payload) > 0 {
 			if err := json.Unmarshal(payload, &in); err != nil {
-				return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+				return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 			}
 		}
 		resp, err := s.agent.ProviderRuntimeModeLimits(ctx, in.Driver, in.InstanceID, in.Cwd)
@@ -139,11 +139,11 @@ func (s *Server) dispatchProviderStatusMethod(ctx context.Context, method string
 		return marshalResp(resp)
 
 	default:
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeMethodNotFound, 404, "unknown provider method: "+method)
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeMethodNotFound, 404, "unknown provider method: "+method)
 	}
 }
 
-func (s *Server) dispatchProviderBinaryMethod(ctx context.Context, method string, payload json.RawMessage) (json.RawMessage, *kongrpc.APIError) {
+func (s *Server) dispatchProviderBinaryMethod(ctx context.Context, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
 	switch method {
 	case "provider.binary.list":
 		return marshalResp(s.agent.ProviderBinaryList(ctx))
@@ -154,7 +154,7 @@ func (s *Server) dispatchProviderBinaryMethod(ctx context.Context, method string
 		}
 		if len(payload) > 0 {
 			if err := json.Unmarshal(payload, &in); err != nil {
-				return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+				return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 			}
 		}
 		st, err := s.agent.ProviderBinaryStatus(ctx, in.Driver)
@@ -172,7 +172,7 @@ func (s *Server) dispatchProviderBinaryMethod(ctx context.Context, method string
 		}
 		if len(payload) > 0 {
 			if err := json.Unmarshal(payload, &in); err != nil {
-				return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+				return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 			}
 		}
 		res, err := s.agent.ProviderBinaryConfigure(ctx, in.Driver, in.Config, in.UpdatePolicy, in.CheckIntervalHours)
@@ -187,7 +187,7 @@ func (s *Server) dispatchProviderBinaryMethod(ctx context.Context, method string
 		}
 		if len(payload) > 0 {
 			if err := json.Unmarshal(payload, &in); err != nil {
-				return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+				return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 			}
 		}
 		st, err := s.agent.ProviderBinaryCheckUpdates(ctx, in.Driver)
@@ -203,7 +203,7 @@ func (s *Server) dispatchProviderBinaryMethod(ctx context.Context, method string
 		}
 		if len(payload) > 0 {
 			if err := json.Unmarshal(payload, &in); err != nil {
-				return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+				return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 			}
 		}
 		res, err := s.agent.ProviderBinaryAutoCheck(ctx, in.Driver, in.Force)
@@ -219,7 +219,7 @@ func (s *Server) dispatchProviderBinaryMethod(ctx context.Context, method string
 		}
 		if len(payload) > 0 {
 			if err := json.Unmarshal(payload, &in); err != nil {
-				return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+				return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 			}
 		}
 		st, err := s.agent.ProviderBinaryInstall(ctx, in.Driver, in.ProviderInstallOptions)
@@ -234,7 +234,7 @@ func (s *Server) dispatchProviderBinaryMethod(ctx context.Context, method string
 		}
 		if len(payload) > 0 {
 			if err := json.Unmarshal(payload, &in); err != nil {
-				return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+				return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 			}
 		}
 		st, err := s.agent.ProviderBinaryUpdate(ctx, in.Driver)
@@ -250,7 +250,7 @@ func (s *Server) dispatchProviderBinaryMethod(ctx context.Context, method string
 		}
 		if len(payload) > 0 {
 			if err := json.Unmarshal(payload, &in); err != nil {
-				return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+				return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 			}
 		}
 		st, err := s.agent.ProviderBinaryCancel(ctx, in.Driver, in.OperationID)
@@ -265,7 +265,7 @@ func (s *Server) dispatchProviderBinaryMethod(ctx context.Context, method string
 		}
 		if len(payload) > 0 {
 			if err := json.Unmarshal(payload, &in); err != nil {
-				return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+				return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 			}
 		}
 		st, err := s.agent.ProviderBinaryUninstall(ctx, in.Driver)
@@ -275,11 +275,11 @@ func (s *Server) dispatchProviderBinaryMethod(ctx context.Context, method string
 		return marshalResp(st)
 
 	default:
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeMethodNotFound, 404, "unknown provider binary method: "+method)
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeMethodNotFound, 404, "unknown provider binary method: "+method)
 	}
 }
 
-func (s *Server) dispatchProviderAuthMethod(ctx context.Context, method string, payload json.RawMessage) (json.RawMessage, *kongrpc.APIError) {
+func (s *Server) dispatchProviderAuthMethod(ctx context.Context, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
 	switch method {
 	case "provider.auth.configure":
 		var in struct {
@@ -288,7 +288,7 @@ func (s *Server) dispatchProviderAuthMethod(ctx context.Context, method string, 
 		}
 		if len(payload) > 0 {
 			if err := json.Unmarshal(payload, &in); err != nil {
-				return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+				return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 			}
 		}
 		rawCfg := in.Config
@@ -308,7 +308,7 @@ func (s *Server) dispatchProviderAuthMethod(ctx context.Context, method string, 
 		}
 		if len(payload) > 0 {
 			if err := json.Unmarshal(payload, &in); err != nil {
-				return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+				return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 			}
 		}
 		st, err := s.agent.ProviderAuthLogin(ctx, in.Driver, in.InstanceID)
@@ -324,7 +324,7 @@ func (s *Server) dispatchProviderAuthMethod(ctx context.Context, method string, 
 		}
 		if len(payload) > 0 {
 			if err := json.Unmarshal(payload, &in); err != nil {
-				return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+				return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 			}
 		}
 		st, err := s.agent.ProviderAuthCallback(ctx, in.Driver, in.CallbackURL)
@@ -339,7 +339,7 @@ func (s *Server) dispatchProviderAuthMethod(ctx context.Context, method string, 
 		}
 		if len(payload) > 0 {
 			if err := json.Unmarshal(payload, &in); err != nil {
-				return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+				return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 			}
 		}
 		st, err := s.agent.ProviderAuthCancel(ctx, in.Driver)
@@ -355,7 +355,7 @@ func (s *Server) dispatchProviderAuthMethod(ctx context.Context, method string, 
 		}
 		if len(payload) > 0 {
 			if err := json.Unmarshal(payload, &in); err != nil {
-				return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+				return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 			}
 		}
 		st, err := s.agent.ProviderAuthLogout(ctx, in.Driver, in.InstanceID)
@@ -365,11 +365,11 @@ func (s *Server) dispatchProviderAuthMethod(ctx context.Context, method string, 
 		return marshalResp(st)
 
 	default:
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeMethodNotFound, 404, "unknown provider auth method: "+method)
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeMethodNotFound, 404, "unknown provider auth method: "+method)
 	}
 }
 
-func (s *Server) dispatchProviderExternalAndInstanceMethod(ctx context.Context, method string, payload json.RawMessage) (json.RawMessage, *kongrpc.APIError) {
+func (s *Server) dispatchProviderExternalAndInstanceMethod(ctx context.Context, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
 	switch method {
 	case "provider.external_sessions.list":
 		var in struct {
@@ -379,7 +379,7 @@ func (s *Server) dispatchProviderExternalAndInstanceMethod(ctx context.Context, 
 		}
 		if len(payload) > 0 {
 			if err := json.Unmarshal(payload, &in); err != nil {
-				return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+				return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 			}
 		}
 		threads, err := s.agent.ProviderExternalSessionsList(ctx, in.Driver, in.ProjectID, in.IncludeArchived)
@@ -397,7 +397,7 @@ func (s *Server) dispatchProviderExternalAndInstanceMethod(ctx context.Context, 
 		}
 		if len(payload) > 0 {
 			if err := json.Unmarshal(payload, &in); err != nil {
-				return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+				return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 			}
 		}
 		imported, snap, err := s.agent.ProviderExternalSessionsSync(ctx, in.Driver, in.ProjectID, in.IncludeArchived, in.ThreadIDs)
@@ -416,7 +416,7 @@ func (s *Server) dispatchProviderExternalAndInstanceMethod(ctx context.Context, 
 		}
 		if len(payload) > 0 {
 			if err := json.Unmarshal(payload, &in); err != nil {
-				return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+				return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 			}
 		}
 		rawInst := in.Instance
@@ -436,7 +436,7 @@ func (s *Server) dispatchProviderExternalAndInstanceMethod(ctx context.Context, 
 		}
 		if len(payload) > 0 {
 			if err := json.Unmarshal(payload, &in); err != nil {
-				return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+				return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 			}
 		}
 		st, err := s.agent.ProviderInstancesRemove(ctx, in.Driver, in.ID)
@@ -452,7 +452,7 @@ func (s *Server) dispatchProviderExternalAndInstanceMethod(ctx context.Context, 
 		}
 		if len(payload) > 0 {
 			if err := json.Unmarshal(payload, &in); err != nil {
-				return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+				return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 			}
 		}
 		st, err := s.agent.ProviderInstancesSelect(ctx, in.Driver, in.ID)
@@ -462,11 +462,11 @@ func (s *Server) dispatchProviderExternalAndInstanceMethod(ctx context.Context, 
 		return marshalResp(st)
 
 	default:
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeMethodNotFound, 404, "unknown provider method: "+method)
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeMethodNotFound, 404, "unknown provider method: "+method)
 	}
 }
 
-func (s *Server) dispatchProviderSessionControlMethod(ctx context.Context, method string, payload json.RawMessage) (json.RawMessage, *kongrpc.APIError) {
+func (s *Server) dispatchProviderSessionControlMethod(ctx context.Context, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
 	switch method {
 	case "provider.mcp.reconnect":
 		var in struct {
@@ -476,7 +476,7 @@ func (s *Server) dispatchProviderSessionControlMethod(ctx context.Context, metho
 		}
 		if len(payload) > 0 {
 			if err := json.Unmarshal(payload, &in); err != nil {
-				return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+				return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 			}
 		}
 		if err := s.agent.ProviderMCPReconnect(ctx, in.Driver, in.SessionID, in.ServerName); err != nil {
@@ -492,7 +492,7 @@ func (s *Server) dispatchProviderSessionControlMethod(ctx context.Context, metho
 		}
 		if len(payload) > 0 {
 			if err := json.Unmarshal(payload, &in); err != nil {
-				return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+				return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 			}
 		}
 		authURL, err := s.agent.ProviderMCPAuthenticate(ctx, in.Driver, in.SessionID, in.ServerName)
@@ -510,7 +510,7 @@ func (s *Server) dispatchProviderSessionControlMethod(ctx context.Context, metho
 		}
 		if len(payload) > 0 {
 			if err := json.Unmarshal(payload, &in); err != nil {
-				return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+				return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 			}
 		}
 		if err := s.agent.ProviderMCPOAuthCallback(ctx, in.Driver, in.SessionID, in.ServerName, in.CallbackURL); err != nil {
@@ -526,7 +526,7 @@ func (s *Server) dispatchProviderSessionControlMethod(ctx context.Context, metho
 		}
 		if len(payload) > 0 {
 			if err := json.Unmarshal(payload, &in); err != nil {
-				return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+				return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 			}
 		}
 		if err := s.agent.ProviderTaskStop(ctx, in.Driver, in.SessionID, in.TaskID); err != nil {
@@ -535,6 +535,6 @@ func (s *Server) dispatchProviderSessionControlMethod(ctx context.Context, metho
 		return marshalResp(map[string]any{"ok": true})
 
 	default:
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeMethodNotFound, 404, "unknown provider method: "+method)
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeMethodNotFound, 404, "unknown provider method: "+method)
 	}
 }

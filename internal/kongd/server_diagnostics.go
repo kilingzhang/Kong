@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"log"
 	"net"
@@ -78,7 +79,7 @@ func logServerDiagnostic(logger *log.Logger, category, event string, fields map[
 func (s *Server) logRequestFailure(cc *controlConn, req controlRequest, stage, reason, code string, status int) {
 	// Routine file-existence probes via fs.read returning 404 not_found are
 	// expected control-flow misses rather than RPC transport failures.
-	if req.Method == "fs.read" && code == kongrpc.ErrCodeNotFound && status == 404 {
+	if req.Method == "fs.read" && code == kongproto.ErrCodeNotFound && status == 404 {
 		return
 	}
 	fields := map[string]any{
@@ -101,7 +102,7 @@ func (s *Server) logRequestFailure(cc *controlConn, req controlRequest, stage, r
 	s.logDiagnostic("control_rpc", "request_failed", fields)
 }
 
-func (s *Server) logControlHandshakeFailure(p kongrpc.Principal, stage, reason string, status int, closeCode uint16) {
+func (s *Server) logControlHandshakeFailure(p kongproto.Principal, stage, reason string, status int, closeCode uint16) {
 	fields := controlConnectionFields(p, stage, reason, closeCode)
 	if status != 0 {
 		fields["status"] = status
@@ -121,7 +122,7 @@ func (cc *controlConn) logConnectionFailure(stage, reason string, closeCode uint
 func (cc *controlConn) logConnectionFailureOnce(stage, reason string, closeCode uint16) {
 	cc.mu.Lock()
 	pending := len(cc.inflight)
-	quietDisconnect := stage == "read" && pending == 0 && cc.backlogBytes == 0 && (reason == "peer_disconnected" || closeCode == kongrpc.WSCloseGoingAway)
+	quietDisconnect := stage == "read" && pending == 0 && cc.backlogBytes == 0 && (reason == "peer_disconnected" || closeCode == kongproto.WSCloseGoingAway)
 	if cc.closed || cc.failureReported || quietDisconnect {
 		cc.mu.Unlock()
 		return
@@ -146,7 +147,7 @@ func (cc *controlConn) diagnosticClientID() string {
 	return ""
 }
 
-func controlConnectionFields(p kongrpc.Principal, stage, reason string, closeCode uint16) map[string]any {
+func controlConnectionFields(p kongproto.Principal, stage, reason string, closeCode uint16) map[string]any {
 	fields := map[string]any{
 		"stage":     stage,
 		"reason":    reason,
@@ -166,7 +167,7 @@ func controlTransportFailure(err error) (reason string, closeCode uint16) {
 	case errors.As(err, &closeErr):
 		return "websocket_closed", closeErr.Code
 	case errors.Is(err, kongrpc.ErrWSFrameTooLarge):
-		return "frame_too_large", kongrpc.WSCloseMessageTooBig
+		return "frame_too_large", kongproto.WSCloseMessageTooBig
 	case errors.As(err, &netErr) && netErr.Timeout():
 		return "timeout", 0
 	case errors.Is(err, io.EOF), errors.Is(err, syscall.ECONNRESET), errors.Is(err, syscall.EPIPE):

@@ -5,7 +5,7 @@ package kongd
 import (
 	"context"
 	"encoding/json"
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
 	"time"
 )
 
@@ -18,10 +18,10 @@ func (s *Server) ShutdownWithReason(reason string) {
 	s.mu.Lock()
 	if !s.lifecycle.stopping {
 		s.lifecycle.stopReason = clean
-		if clean == kongrpc.StopReasonRestarting {
-			s.lifecycle.presenceState = kongrpc.NodePresenceRestarting
+		if clean == kongproto.StopReasonRestarting {
+			s.lifecycle.presenceState = kongproto.NodePresenceRestarting
 		} else {
-			s.lifecycle.presenceState = kongrpc.NodePresenceStopped
+			s.lifecycle.presenceState = kongproto.NodePresenceStopped
 		}
 		s.lifecycle.presenceChangedMs = time.Now().UnixMilli()
 	}
@@ -31,18 +31,18 @@ func (s *Server) ShutdownWithReason(reason string) {
 
 func normalizeStopReason(reason string) string {
 	switch reason {
-	case kongrpc.StopReasonRestarting, kongrpc.StopReasonShutdown, kongrpc.StopReasonStopping:
+	case kongproto.StopReasonRestarting, kongproto.StopReasonShutdown, kongproto.StopReasonStopping:
 		return reason
 	default:
-		return kongrpc.StopReasonStopping
+		return kongproto.StopReasonStopping
 	}
 }
 
 func (s *Server) setDefaultStopPresenceLocked() {
-	if s.lifecycle.presenceState == "" || s.lifecycle.presenceState == kongrpc.NodePresenceOnline || s.lifecycle.presenceState == kongrpc.NodePresenceSleeping {
-		s.lifecycle.presenceState = kongrpc.NodePresenceStopped
+	if s.lifecycle.presenceState == "" || s.lifecycle.presenceState == kongproto.NodePresenceOnline || s.lifecycle.presenceState == kongproto.NodePresenceSleeping {
+		s.lifecycle.presenceState = kongproto.NodePresenceStopped
 		if s.lifecycle.stopReason == "" {
-			s.lifecycle.stopReason = kongrpc.StopReasonStopping
+			s.lifecycle.stopReason = kongproto.StopReasonStopping
 		}
 		s.lifecycle.presenceChangedMs = time.Now().UnixMilli()
 	}
@@ -51,18 +51,18 @@ func (s *Server) setDefaultStopPresenceLocked() {
 func (s *Server) stoppingEventPayloadLocked() json.RawMessage {
 	reason := normalizeStopReason(s.lifecycle.stopReason)
 	state := s.lifecycle.presenceState
-	if state == "" || state == kongrpc.NodePresenceOnline {
-		if reason == kongrpc.StopReasonRestarting {
-			state = kongrpc.NodePresenceRestarting
+	if state == "" || state == kongproto.NodePresenceOnline {
+		if reason == kongproto.StopReasonRestarting {
+			state = kongproto.NodePresenceRestarting
 		} else {
-			state = kongrpc.NodePresenceStopped
+			state = kongproto.NodePresenceStopped
 		}
 	}
 	changedMs := s.lifecycle.presenceChangedMs
 	if changedMs == 0 {
 		changedMs = time.Now().UnixMilli()
 	}
-	raw, err := json.Marshal(kongrpc.ServerStoppingEvent{
+	raw, err := json.Marshal(kongproto.ServerStoppingEvent{
 		Reason:      reason,
 		State:       state,
 		Epoch:       s.instanceID,
@@ -81,7 +81,7 @@ func (s *Server) SetPowerSleeping(sleeping bool) {
 		return
 	}
 	nowMs := time.Now().UnixMilli()
-	var ev kongrpc.ServerPresenceEvent
+	var ev kongproto.ServerPresenceEvent
 	var conns []*controlConn
 
 	s.mu.Lock()
@@ -90,14 +90,14 @@ func (s *Server) SetPowerSleeping(sleeping bool) {
 		return
 	}
 	if sleeping {
-		s.lifecycle.presenceState = kongrpc.NodePresenceSleeping
+		s.lifecycle.presenceState = kongproto.NodePresenceSleeping
 		s.lifecycle.stopReason = "sleep"
 	} else {
-		s.lifecycle.presenceState = kongrpc.NodePresenceOnline
+		s.lifecycle.presenceState = kongproto.NodePresenceOnline
 		s.lifecycle.stopReason = ""
 	}
 	s.lifecycle.presenceChangedMs = nowMs
-	ev = kongrpc.ServerPresenceEvent{
+	ev = kongproto.ServerPresenceEvent{
 		State:       s.lifecycle.presenceState,
 		Reason:      s.lifecycle.stopReason,
 		Epoch:       s.instanceID,

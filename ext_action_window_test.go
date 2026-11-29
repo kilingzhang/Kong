@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 )
 
@@ -36,7 +37,7 @@ func TestExtensionActionWindowLifecycle(t *testing.T) {
 	action := kongrpc.ExtensionSidebarAction{ID: "dashboard", Label: "Project tools", RouteKind: "hub", Subpath: "overview"}
 	const plugin = "project-tools"
 	want := kongrpc.PluginIssueViewTicketInput{PluginID: plugin, SidebarActionID: action.ID}
-	srv.RegisterMethod("plugin.view_ticket", "Issue test action ticket", false, func(_ context.Context, _ kongrpc.Principal, raw json.RawMessage) (any, *kongrpc.APIError) {
+	srv.RegisterMethod("plugin.view_ticket", "Issue test action ticket", false, func(_ context.Context, _ kongproto.Principal, raw json.RawMessage) (any, *kongproto.APIError) {
 		var request kongrpc.PluginIssueViewTicketInput
 		if err := json.Unmarshal(raw, &request); err != nil {
 			t.Error(err)

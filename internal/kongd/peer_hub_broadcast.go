@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/termsvc"
 )
@@ -74,15 +75,15 @@ func (h *peerHub) scheduleMeshNodesChanged() {
 // stripRedundantIndexForDeltaConn removes the redundant full "index" snapshot from
 // mutation RPC responses when the caller explicitly opted into FeatureOmitMutationIndex
 // (or forwarded the opt-in across a mesh hop) alongside FeatureAgentIndexDelta.
-func stripRedundantIndexForDeltaConn(cc *controlConn, req kongrpc.RequestMessage, raw json.RawMessage) json.RawMessage {
-	if cc == nil || !cc.supportsFeature(kongrpc.FeatureAgentIndexDelta) || len(raw) < 64 {
+func stripRedundantIndexForDeltaConn(cc *controlConn, req kongproto.RequestMessage, raw json.RawMessage) json.RawMessage {
+	if cc == nil || !cc.supportsFeature(kongproto.FeatureAgentIndexDelta) || len(raw) < 64 {
 		return raw
 	}
 	if req.Forwarded {
 		if !req.OmitIndex {
 			return raw
 		}
-	} else if !cc.supportsFeature(kongrpc.FeatureOmitMutationIndex) {
+	} else if !cc.supportsFeature(kongproto.FeatureOmitMutationIndex) {
 		return raw
 	}
 	if req.Method == "agent.index.list" || req.Method == "server.bootstrap" {

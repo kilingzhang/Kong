@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/daemonctl"
 	"kong/internal/kongrpc"
 )
 
@@ -140,16 +141,17 @@ func TestBatch1AgentRPCMethodsEndToEnd(t *testing.T) {
 		}
 	}
 
-	resolved, err := kongrpc.ResolveConfig(kongrpc.Config{
+	resolved, err := daemonctl.ResolveConfig(daemonctl.Config{
 		StateDir: stateDir,
-		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
-			return tr, "/opt/homebrew/bin/codex", nil
-		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv, err := NewServer(resolved, log.New(io.Discard, "", 0))
+	srv, err := NewServer(resolved, log.New(io.Discard, "", 0), WithServerDeps(ServerDeps{
+		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
+			return tr, "/opt/homebrew/bin/codex", nil
+		},
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}

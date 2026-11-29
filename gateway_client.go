@@ -1,10 +1,10 @@
 package main
 
 import (
-	"kong/internal/client/agentchat"
 	"context"
 	"encoding/json"
 	"errors"
+	"kong/internal/client/agentchat"
 	"sort"
 	"strings"
 	"sync"
@@ -12,6 +12,7 @@ import (
 
 	"kong/internal/agentsvc"
 	"kong/internal/client/gateway"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/locales"
 )
@@ -20,7 +21,7 @@ import (
 // in the mesh (including its PeerHub summary, NodeConfig, and UI runtime state).
 type meshNodeState struct {
 	Summary    kongrpc.MeshNodeSummary
-	NodeConfig *kongrpc.NodeConfig
+	NodeConfig *kongproto.NodeConfig
 	inMesh     bool
 	serverConnState
 }
@@ -38,21 +39,21 @@ type gatewayRuntime struct {
 	switchMenuOpen     bool
 	switching          bool
 	switchErr          string
-	meshProfile        kongrpc.MeshProfile
-	serverMeshProfile  kongrpc.MeshProfile
+	meshProfile        kongproto.MeshProfile
+	serverMeshProfile  kongproto.MeshProfile
 	meshProfileLoaded  bool
 	meshProfilePushing bool
 	meshProfilePending bool
-	nodeConfigs        map[string]kongrpc.NodeConfig
+	nodeConfigs        map[string]kongproto.NodeConfig
 	nodes              map[string]*meshNodeState
-	hosts              []kongrpc.HostRecord
+	hosts              []kongproto.HostRecord
 	hostsHash          string
 	hostsDiags         []string
 	hostsSyncState     uint8 // 0=idle, 1=in-flight, 2=in-flight+pending
 	localAgentIndex    agentsvc.IndexSnapshot
 	archivedLoaded     map[string]bool
 	archivedLoading    map[string]bool
-	pairedClients      []kongrpc.PairedClientSummary
+	pairedClients      []kongproto.PairedClientSummary
 	bootstrapStore     *gateway.BootstrapGatewayStore
 	mobileConnector    any
 	connectorGatewayID string
@@ -61,7 +62,7 @@ type gatewayRuntime struct {
 
 func newGatewayRuntime() gatewayRuntime {
 	return gatewayRuntime{
-		nodeConfigs: make(map[string]kongrpc.NodeConfig),
+		nodeConfigs: make(map[string]kongproto.NodeConfig),
 		nodes:       make(map[string]*meshNodeState),
 	}
 }
@@ -115,7 +116,7 @@ func (a *app) setActiveGateway(gw gateway.Client, gatewayID, label, route string
 	if nextID != "" && a.gw.activeGatewayID != "" && nextID != a.gw.activeGatewayID {
 		a.gw.meshProfileLoaded = false
 		a.gw.meshProfilePending = false
-		a.gw.serverMeshProfile = kongrpc.MeshProfile{}
+		a.gw.serverMeshProfile = kongproto.MeshProfile{}
 	}
 	a.gw.client = gw
 	a.gw.activeGatewayID = nextID
@@ -248,7 +249,7 @@ func (a *app) applyConnectedGateway(gw gateway.Client, boot kongrpc.BootstrapOut
 	a.onAgentServerConnected(a.resolveBootstrapAgentIndex(boot), sameEpoch)
 	a.onTerminalServerConnected(boot.Terminals)
 	if len(boot.Hosts) > 0 {
-		a.applyHostsListOutput(kongrpc.HostsListOutput{Hosts: boot.Hosts})
+		a.applyHostsListOutput(kongproto.HostsListOutput{Hosts: boot.Hosts})
 	} else if len(boot.MeshNodes) == 0 {
 		a.syncRemoteHostsFromLocalServer()
 	}
@@ -288,7 +289,7 @@ func (a *app) applyFastResumedGateway(cli *kongrpc.Client, boot kongrpc.Bootstra
 	a.reconcileAgentServerConnected(a.resolveBootstrapAgentIndex(boot), sameEpoch, !sameEpoch)
 	a.onTerminalServerConnected(boot.Terminals)
 	if len(boot.Hosts) > 0 {
-		a.applyHostsListOutput(kongrpc.HostsListOutput{Hosts: boot.Hosts})
+		a.applyHostsListOutput(kongproto.HostsListOutput{Hosts: boot.Hosts})
 	} else if len(boot.MeshNodes) == 0 {
 		a.syncRemoteHostsFromLocalServer()
 	}
@@ -311,7 +312,7 @@ func (a *app) refreshIngressPairedClientsAsync() {
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 		defer cancel()
 		var out struct {
-			Clients []kongrpc.PairedClientSummary `json:"clients"`
+			Clients []kongproto.PairedClientSummary `json:"clients"`
 		}
 		if _, err := a.callServerNode(ctx, localServerID, "management.pairing.list", nil, &out); err != nil {
 			return
@@ -321,7 +322,7 @@ func (a *app) refreshIngressPairedClientsAsync() {
 				return
 			}
 			a.gw.mu.Lock()
-			a.gw.pairedClients = append([]kongrpc.PairedClientSummary(nil), out.Clients...)
+			a.gw.pairedClients = append([]kongproto.PairedClientSummary(nil), out.Clients...)
 			a.gw.mu.Unlock()
 			a.invalidateAllWindows()
 		})
@@ -537,8 +538,8 @@ func (a *app) ingressGatewayCandidates(tx locales.Messages) []ingressGatewayOpti
 	return opts
 }
 
-func (a *app) lookupBootstrapGatewayForSwitch(targetID string) (gateway.BootstrapGateway, kongrpc.HostRecord, bool) {
-	var hostRec kongrpc.HostRecord
+func (a *app) lookupBootstrapGatewayForSwitch(targetID string) (gateway.BootstrapGateway, kongproto.HostRecord, bool) {
+	var hostRec kongproto.HostRecord
 	hasHost := false
 	for _, h := range a.remoteHostsSnapshot() {
 		if h.ID == targetID || (h.HostID != "" && strings.EqualFold(h.HostID, targetID)) {
@@ -591,7 +592,7 @@ func (a *app) lookupBootstrapGatewayForSwitch(targetID string) (gateway.Bootstra
 			IrohDirectAddrs: append([]string(nil), meshNode.IrohDirectAddrs...),
 		}, hostRec, true
 	}
-	return gateway.BootstrapGateway{}, kongrpc.HostRecord{}, false
+	return gateway.BootstrapGateway{}, kongproto.HostRecord{}, false
 }
 
 // switchIngressGatewayAsync pins mobile's fixed selected ingress gateway to targetID
@@ -704,9 +705,9 @@ func (a *app) meshNodesSnapshot() []kongrpc.MeshNodeSummary {
 }
 
 // nodeConfigFor returns the cached NodeConfig for nodeID (or defaults if not yet fetched).
-func (a *app) nodeConfigFor(nodeID string) (kongrpc.NodeConfig, bool) {
+func (a *app) nodeConfigFor(nodeID string) (kongproto.NodeConfig, bool) {
 	if a == nil {
-		return kongrpc.DefaultNodeConfig(kongrpc.ServerSettings{}), false
+		return kongproto.DefaultNodeConfig(kongproto.ServerSettings{}), false
 	}
 	key := a.targetNodeID(nodeID)
 	if key == "" {
@@ -721,12 +722,12 @@ func (a *app) nodeConfigFor(nodeID string) (kongrpc.NodeConfig, bool) {
 	nc, ok := a.gw.nodeConfigs[key]
 	a.gw.mu.RUnlock()
 	if !ok {
-		return kongrpc.DefaultNodeConfig(kongrpc.ServerSettings{}), false
+		return kongproto.DefaultNodeConfig(kongproto.ServerSettings{}), false
 	}
 	return nc, true
 }
 
-func (a *app) storeNodeConfig(nodeID string, nc kongrpc.NodeConfig) {
+func (a *app) storeNodeConfig(nodeID string, nc kongproto.NodeConfig) {
 	if a == nil {
 		return
 	}
@@ -746,7 +747,7 @@ func (a *app) storeNodeConfig(nodeID string, nc kongrpc.NodeConfig) {
 	kongrpc.NormalizeNodeConfig(&nc)
 	a.gw.mu.Lock()
 	if a.gw.nodeConfigs == nil {
-		a.gw.nodeConfigs = make(map[string]kongrpc.NodeConfig)
+		a.gw.nodeConfigs = make(map[string]kongproto.NodeConfig)
 	}
 	a.gw.nodeConfigs[key] = nc
 	if st := a.gw.nodes[key]; st != nil {

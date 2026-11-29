@@ -8,7 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/client/gateway"
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
 	"kong/locales"
 )
 
@@ -41,13 +41,13 @@ func formatPresenceLastSeen(tx locales.Messages, now time.Time, lastSeenMs int64
 	return tx.RemoteLastSeenAtFmt(stamp)
 }
 
-func remotePresenceShortStatusLabel(tx locales.Messages, state kongrpc.NodePresenceState) string {
+func remotePresenceShortStatusLabel(tx locales.Messages, state kongproto.NodePresenceState) string {
 	switch state {
-	case kongrpc.NodePresenceStopped:
+	case kongproto.NodePresenceStopped:
 		return tx.RemoteStatusStopped()
-	case kongrpc.NodePresenceSleeping:
+	case kongproto.NodePresenceSleeping:
 		return tx.RemoteStatusSleeping()
-	case kongrpc.NodePresenceRestarting:
+	case kongproto.NodePresenceRestarting:
 		return tx.RemoteStatusRestarting()
 	default:
 		return tx.RemoteStatusOffline()
@@ -56,7 +56,7 @@ func remotePresenceShortStatusLabel(tx locales.Messages, state kongrpc.NodePrese
 
 func remoteOfflineStatusLabel(tx locales.Messages, now time.Time, pres hostPresenceView) string {
 	base := remotePresenceShortStatusLabel(tx, pres.state)
-	if seen := formatPresenceLastSeen(tx, now, pres.lastSeenMs); seen != "" && pres.state != kongrpc.NodePresenceRestarting {
+	if seen := formatPresenceLastSeen(tx, now, pres.lastSeenMs); seen != "" && pres.state != kongproto.NodePresenceRestarting {
 		return base + " · " + seen
 	}
 	return base
@@ -95,7 +95,7 @@ func (a *app) findAlternativeOnlineMobileGateway() (gateway.BootstrapGateway, bo
 			continue
 		}
 		effState, _, _ := h.Card.EffectivePresence(now)
-		if effState != kongrpc.NodePresenceOnline {
+		if effState != kongproto.NodePresenceOnline {
 			continue
 		}
 		cardCopy := h.Card
@@ -119,7 +119,7 @@ func (a *app) findAlternativeOnlineMobileGateway() (gateway.BootstrapGateway, bo
 				continue
 			}
 			effState, _, _ := g.Card.EffectivePresence(now)
-			if effState == kongrpc.NodePresenceOnline {
+			if effState == kongproto.NodePresenceOnline {
 				candidates = append(candidates, g)
 			}
 		}
@@ -179,22 +179,22 @@ func (a *app) renderChatPaneHostOfflineStrip(c *ui.Context, rc *chatPaneRenderCt
 	case authFailed:
 		dotColor = p.Danger
 		bannerText = tx.ChatHostOfflineBannerFmt(hostLabel)
-	case pres.state == kongrpc.NodePresenceRestarting || connecting:
+	case pres.state == kongproto.NodePresenceRestarting || connecting:
 		dotColor = p.Warning
 		pulsing = true
-		if pres.state == kongrpc.NodePresenceRestarting {
+		if pres.state == kongproto.NodePresenceRestarting {
 			bannerText = tx.ChatHostRestartingBannerFmt(hostLabel)
 		} else {
 			bannerText = fmt.Sprintf("%s · %s", hostLabel, tx.SidebarConnecting())
 		}
-	case pres.state == kongrpc.NodePresenceStopped:
+	case pres.state == kongproto.NodePresenceStopped:
 		bannerText = tx.ChatHostStoppedBannerFmt(hostLabel)
-	case pres.state == kongrpc.NodePresenceSleeping:
+	case pres.state == kongproto.NodePresenceSleeping:
 		bannerText = tx.ChatHostSleepingBannerFmt(hostLabel)
 	default:
 		bannerText = tx.ChatHostOfflineBannerFmt(hostLabel)
 	}
-	if seen := formatPresenceLastSeen(tx, time.Now(), pres.lastSeenMs); seen != "" && pres.state != kongrpc.NodePresenceRestarting && !connecting {
+	if seen := formatPresenceLastSeen(tx, time.Now(), pres.lastSeenMs); seen != "" && pres.state != kongproto.NodePresenceRestarting && !connecting {
 		bannerText += " · " + seen
 	}
 
@@ -205,7 +205,7 @@ func (a *app) renderChatPaneHostOfflineStrip(c *ui.Context, rc *chatPaneRenderCt
 	}
 
 	key := "chat-host-offline-strip-" + rc.blk.ID
-	hasActions := hasAlt || (!connecting && pres.state != kongrpc.NodePresenceRestarting)
+	hasActions := hasAlt || (!connecting && pres.state != kongproto.NodePresenceRestarting)
 	renderActions := func() {
 		if hasAlt {
 			switchLabel := tx.MobileSwitchOnlineGatewayFmt(displayHostLabel(altGW.Label))
@@ -216,7 +216,7 @@ func (a *app) renderChatPaneHostOfflineStrip(c *ui.Context, rc *chatPaneRenderCt
 					a.switchIngressGatewayAsync(altGW.ID)
 				})
 		}
-		if !connecting && pres.state != kongrpc.NodePresenceRestarting {
+		if !connecting && pres.state != kongproto.NodePresenceRestarting {
 			settingsButton(c, key+"-check", p, tx.RemoteCheckOnline()).
 				MinHeight(a.touchControlSize(c, 26)).
 				OnClick(func() {

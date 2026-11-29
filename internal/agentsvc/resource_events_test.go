@@ -3,14 +3,13 @@
 package agentsvc_test
 
 import (
-	"kong/internal/agentsvc"
-	"kong/internal/agentsvc/codex"
 	"context"
 	"errors"
+	"kong/internal/agentsvc"
+	"kong/internal/agentsvc/codex"
 	"slices"
 	"testing"
 	"time"
-
 
 	"kong/internal/resourcediag"
 )

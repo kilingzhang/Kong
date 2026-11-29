@@ -230,4 +230,3 @@ func jsonlTime(v any) string {
 	}
 	return ""
 }
-

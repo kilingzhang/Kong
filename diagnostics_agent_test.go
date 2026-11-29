@@ -9,7 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
-	"kong/internal/kongrpc"
+	"kong/internal/daemonctl"
 	"kong/internal/testpreview"
 )
 
@@ -188,7 +188,7 @@ func TestClearDiagnosticLogsRemovesClientBuildAndServerLogs(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cfg, err := kongrpc.ResolveConfig(kongrpc.Config{StateDir: stateDir})
+	cfg, err := daemonctl.ResolveConfig(daemonctl.Config{StateDir: stateDir})
 	if err != nil {
 		t.Fatal(err)
 	}

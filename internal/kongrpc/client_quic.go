@@ -9,42 +9,15 @@ import (
 	"sync"
 
 	"kong/internal/irohp2p"
+	"kong/internal/kongproto"
+	"kong/internal/transport/meshconn"
 	"kong/internal/transport/relay"
 )
-
-const (
-	// QUIC send-stream priorities on multiplexed Iroh P2P connections (higher sends first).
-	// Control RPCs and interactive terminal/desktop streams preempt bulk file/media transfers.
-	IrohStreamPriorityControl     = 100
-	IrohStreamPriorityInteractive = 80
-	irohStreamPriorityBulk        = 0
-)
-
-func setIrohStreamPriority(conn net.Conn, priority int) {
-	if conn == nil || priority == irohStreamPriorityBulk {
-		return
-	}
-	if p, ok := conn.(interface{ SetPriority(int) error }); ok {
-		_ = p.SetPriority(priority)
-	}
-}
-
-// P2PDialResult holds an established multiplexed Iroh connection or a stream
-// dialer (e.g. end-to-end TLS over kong-relay) returned by ClientOptions.P2PDial.
-type P2PDialResult struct {
-	IrohConn      irohp2p.Conn
-	IrohLocalID   string
-	IrohRemoteID  string
-	Bidirectional bool
-	RawDial       func(ctx context.Context) (net.Conn, error)
-	PathKind      string // "p2p" or "relay"
-	CloseFn       func()
-}
 
 type clientP2PState struct {
 	p2pDialMu         sync.Mutex
 	irohConn          irohp2p.Conn
-	irohHub           *IrohDatagramHub
+	irohHub           *meshconn.IrohDatagramHub
 	irohLocalID       string
 	irohRemoteID      string
 	irohBidirectional bool
@@ -55,14 +28,14 @@ type clientP2PState struct {
 
 // irohDatagramHub returns the shared QUIC datagram multiplexer bound to this
 // client's active Iroh connection, or nil when not connected over Iroh.
-func (c *Client) irohDatagramHub() *IrohDatagramHub {
+func (c *Client) irohDatagramHub() *meshconn.IrohDatagramHub {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.irohConn == nil {
 		return nil
 	}
 	if c.irohHub == nil {
-		c.irohHub = NewIrohDatagramHub(c.irohConn)
+		c.irohHub = meshconn.NewIrohDatagramHub(c.irohConn)
 	}
 	return c.irohHub
 }
@@ -101,7 +74,7 @@ func (c *Client) dialP2PEndpoint(ctx context.Context) (net.Conn, error) {
 	relayHint := c.opts.IrohRelayURL
 	relaySecret := c.opts.RelayURL
 	pinnedFP := c.opts.TLSFingerprint
-	directHints := FilterDialableIrohDirectAddrs(c.opts.IrohDirectAddrs)
+	directHints := kongproto.FilterDialableIrohDirectAddrs(c.opts.IrohDirectAddrs)
 	c.mu.Unlock()
 
 	if ic != nil {
@@ -141,22 +114,22 @@ func (c *Client) dialP2PEndpoint(ctx context.Context) (net.Conn, error) {
 		c.mu.Unlock()
 	}
 	if p2pDial == nil {
-		if irohID, _, ok := ParseP2PTarget(ep); ok && irohID != "" {
-			p2pDial = func(dCtx context.Context) (P2PDialResult, error) {
-				return DialIrohP2P(dCtx, nil, IrohDialOptions{
+		if irohID, _, ok := kongproto.ParseP2PTarget(ep); ok && irohID != "" {
+			p2pDial = func(dCtx context.Context) (meshconn.P2PDialResult, error) {
+				return meshconn.DialIrohP2P(dCtx, nil, meshconn.IrohDialOptions{
 					EndpointID:  irohID,
 					RelayURL:    strings.TrimSpace(relayHint),
 					DirectAddrs: directHints,
 				})
 			}
-		} else if targetHostID, ok := ParseRelayEndpoint(ep); ok && targetHostID != "" && strings.TrimSpace(relaySecret) != "" {
+		} else if targetHostID, ok := kongproto.ParseRelayEndpoint(ep); ok && targetHostID != "" && strings.TrimSpace(relaySecret) != "" {
 			cfg, rErr := relay.ParseURL(strings.TrimSpace(relaySecret))
 			if rErr != nil {
 				c.p2pDialMu.Unlock()
 				return nil, rErr
 			}
-			p2pDial = func(dCtx context.Context) (P2PDialResult, error) {
-				return P2PDialResult{
+			p2pDial = func(dCtx context.Context) (meshconn.P2PDialResult, error) {
+				return meshconn.P2PDialResult{
 					PathKind: "relay",
 					RawDial: func(sCtx context.Context) (net.Conn, error) {
 						return DialKongRelayTLS(sCtx, cfg, targetHostID, pinnedFP)
@@ -185,7 +158,7 @@ func (c *Client) dialP2PEndpoint(ctx context.Context) (net.Conn, error) {
 		pathKind = "p2p"
 	}
 
-	var oldHub *IrohDatagramHub
+	var oldHub *meshconn.IrohDatagramHub
 	var oldConn irohp2p.Conn
 	var oldClose func()
 	c.mu.Lock()
@@ -269,7 +242,7 @@ func DialKongRelayTLS(ctx context.Context, cfg relay.Config, targetHostID, pinne
 	if err != nil {
 		return nil, err
 	}
-	tlsCfg := TlsConfigForEndpoint(nil, pinnedFP, "kong.local")
+	tlsCfg := meshconn.TlsConfigForEndpoint(nil, pinnedFP, "kong.local")
 	tlsConn := tls.Client(raw, tlsCfg)
 	if err := tlsConn.HandshakeContext(ctx); err != nil {
 		_ = raw.Close()

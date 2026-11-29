@@ -3,18 +3,17 @@
 package agentsvc_test
 
 import (
-	"kong/internal/agentsvc"
-	"kong/internal/agentsvc/codex"
 	"bytes"
 	"context"
 	"encoding/json"
+	"kong/internal/agentsvc"
+	"kong/internal/agentsvc/codex"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
-
 )
 
 func TestCodexListAndSelectiveImportExternalThreads(t *testing.T) {

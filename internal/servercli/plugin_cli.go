@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/daemonctl"
 	"kong/internal/kongd"
 	"kong/internal/kongrpc"
 )
@@ -176,7 +177,7 @@ func callControlWithTargetLong(stateDir, serverSel, method string, payload json.
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	if opts.AutoStart {
-		if _, err := kongrpc.Start(ctx, opts.Config); err != nil {
+		if _, err := daemonctl.Start(ctx, opts.Config); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 1
 		}

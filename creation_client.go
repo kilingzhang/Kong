@@ -10,7 +10,7 @@ import (
 	"io"
 	"kong/internal/agentsvc"
 	"kong/internal/creation"
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -167,7 +167,7 @@ func currentCreationBundleMeta(a *app) creationBundleMeta {
 	meta := creationBundleMeta{
 		ActiveSlot:    strings.TrimSpace(os.Getenv("KONG_ACTIVE_SLOT")),
 		CoreBuildID:   strings.TrimSpace(CoreBuildID),
-		BundleVersion: kongrpc.Version,
+		BundleVersion: kongproto.Version,
 		BundleID:      "app.kong",
 		WithE2E:       creationWithE2E,
 	}

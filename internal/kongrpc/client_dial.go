@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"kong/internal/kongproto"
+	"kong/internal/transport/meshconn"
 	"net"
 	"net/http"
 	"runtime"
@@ -31,8 +33,8 @@ func (c *Client) dialAndHandshake(ctx context.Context, reconnectToken string) (e
 		}()
 	}
 	ws, err := DialWebSocketWithOptions(ctx, func(dCtx context.Context) (net.Conn, error) {
-		return c.dialTransportWithPriority(dCtx, IrohStreamPriorityControl)
-	}, "/api/control", c.buildWSDialOptions(ControlProtocol))
+		return c.dialTransportWithPriority(dCtx, meshconn.IrohStreamPriorityControl)
+	}, "/api/control", c.buildWSDialOptions(kongproto.ControlProtocol))
 	if err != nil {
 		return err
 	}
@@ -41,7 +43,7 @@ func (c *Client) dialAndHandshake(ctx context.Context, reconnectToken string) (e
 	if kind == "" {
 		kind = "app"
 	}
-	rev := CurrentAPIRevision
+	rev := kongproto.CurrentAPIRevision
 	if opts.APIRevision != nil {
 		rev = *opts.APIRevision
 	}
@@ -50,30 +52,30 @@ func (c *Client) dialAndHandshake(ctx context.Context, reconnectToken string) (e
 	c.mu.Unlock()
 	var helloFeatures []string
 	if !opts.DisableChunkedMessages {
-		helloFeatures = append(helloFeatures, FeatureChunkedMessages)
+		helloFeatures = append(helloFeatures, kongproto.FeatureChunkedMessages)
 	}
 	if opts.AgentIndexDelta {
-		helloFeatures = append(helloFeatures, FeatureAgentIndexDelta)
+		helloFeatures = append(helloFeatures, kongproto.FeatureAgentIndexDelta)
 	}
 	if opts.Bootstrap.OmitMutationIndex {
-		helloFeatures = append(helloFeatures, FeatureOmitMutationIndex)
+		helloFeatures = append(helloFeatures, kongproto.FeatureOmitMutationIndex)
 	}
 	if irohBidi && kind == "mesh_peer" {
-		helloFeatures = append(helloFeatures, FeatureP2PBidirectional)
+		helloFeatures = append(helloFeatures, kongproto.FeatureP2PBidirectional)
 	}
-	hello := HelloMessage{
+	hello := kongproto.HelloMessage{
 		Type:           "hello",
-		Protocol:       ControlProtocol,
+		Protocol:       kongproto.ControlProtocol,
 		APIRevision:    &rev,
 		APIMinRevision: opts.APIMinRevision,
 		ReconnectToken: reconnectToken,
 		Features:       helloFeatures,
-		ClientInfo: &ClientSelfInfo{
+		ClientInfo: &kongproto.ClientSelfInfo{
 			RemoteControl: opts.RemoteControl,
 			Kind:          kind,
 			Platform:      mapGOOS(runtime.GOOS),
 			Name:          "Kong",
-			Version:       Version,
+			Version:       kongproto.Version,
 			Label:         opts.ClientLabel,
 			Actions:       opts.Actions,
 		},
@@ -105,7 +107,7 @@ func (c *Client) dialAndHandshake(ctx context.Context, reconnectToken string) (e
 		return errors.New("unexpected binary welcome frame")
 	}
 
-	var welcome WelcomeMessage
+	var welcome kongproto.WelcomeMessage
 	if err := json.Unmarshal(rawWelcome, &welcome); err != nil || welcome.Type != "welcome" || welcome.Client == nil {
 		_ = ws.ForceClose()
 		return errors.New("invalid server welcome")
@@ -254,7 +256,7 @@ func (c *Client) readLoop(ws *WSConn) {
 			c.observeFailure(ClientFailure{Stage: stage, ClientID: clientID, Err: err})
 		}
 	}
-	var reassembler ChunkReassembler
+	var reassembler kongproto.ChunkReassembler
 	dispatchMessage := func(msgBytes []byte) {
 		var peek struct {
 			Type string `json:"type"`
@@ -266,7 +268,7 @@ func (c *Client) readLoop(ws *WSConn) {
 
 		switch peek.Type {
 		case "response":
-			var resp ResponseMessage
+			var resp kongproto.ResponseMessage
 			if err := json.Unmarshal(msgBytes, &resp); err != nil {
 				reportInvalidFrame("response_frame_decode", err)
 				return
@@ -282,7 +284,7 @@ func (c *Client) readLoop(ws *WSConn) {
 			}
 
 		case "event":
-			var ev EventMessage
+			var ev kongproto.EventMessage
 			if err := json.Unmarshal(msgBytes, &ev); err != nil {
 				reportInvalidFrame("event_frame_decode", err)
 				return
@@ -307,7 +309,7 @@ func (c *Client) readLoop(ws *WSConn) {
 			continue
 		}
 		if peek.Type == "chunk" {
-			var chunk ChunkMessage
+			var chunk kongproto.ChunkMessage
 			if err := json.Unmarshal(raw, &chunk); err != nil {
 				reportInvalidFrame("chunk_frame_decode", err)
 				continue
@@ -345,7 +347,7 @@ func (c *Client) readLoop(ws *WSConn) {
 
 	if !isClosed && wasConnected {
 		var closeErr *WSCloseError
-		if !errors.As(exitErr, &closeErr) || closeErr.Code != WSCloseNormal {
+		if !errors.As(exitErr, &closeErr) || closeErr.Code != kongproto.WSCloseNormal {
 			c.observeFailure(ClientFailure{Stage: "read", ClientID: clientID, Err: exitErr})
 		}
 		if onDisc != nil {
@@ -354,7 +356,7 @@ func (c *Client) readLoop(ws *WSConn) {
 	}
 }
 
-func (c *Client) handleIncomingEvent(ev EventMessage) {
+func (c *Client) handleIncomingEvent(ev kongproto.EventMessage) {
 	c.mu.Lock()
 	c.lastEventSeq = ev.Seq
 	onEv := c.opts.OnEvent
@@ -362,20 +364,20 @@ func (c *Client) handleIncomingEvent(ev EventMessage) {
 	c.mu.Unlock()
 
 	if ev.Payload.Type == "client_perform_requested" {
-		var req ClientPerformEvent
+		var req kongproto.ClientPerformEvent
 		if json.Unmarshal(ev.Payload.Payload, &req) == nil && req.RequestID != "" {
 			go func() {
 				ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 				defer cancel()
 				if onPerf == nil {
-					_, _ = c.CallRaw(ctx, "client.reply", ClientReplyInput{
+					_, _ = c.CallRaw(ctx, "client.reply", kongproto.ClientReplyInput{
 						RequestID: req.RequestID,
 						Error:     "client does not support action " + req.Action,
 					})
 					return
 				}
 				res, err := onPerf(ctx, req.Action, req.Args)
-				reply := ClientReplyInput{RequestID: req.RequestID}
+				reply := kongproto.ClientReplyInput{RequestID: req.RequestID}
 				if err != nil {
 					reply.Error = err.Error()
 				} else if res != nil {
@@ -388,7 +390,7 @@ func (c *Client) handleIncomingEvent(ev EventMessage) {
 	}
 
 	if ev.Payload.Type == "state_changed" {
-		var snap StateSnapshot
+		var snap kongproto.StateSnapshot
 		if json.Unmarshal(ev.Payload.Payload, &snap) == nil {
 			c.mu.Lock()
 			if snap.Revision >= c.state.Revision {
@@ -469,7 +471,7 @@ func (c *Client) callRawWithSeq(ctx context.Context, nodeID string, forwarded, o
 	}
 
 	stage = "request_encode"
-	reqBytes, err := json.Marshal(RequestMessage{
+	reqBytes, err := json.Marshal(kongproto.RequestMessage{
 		Type:      "request",
 		ID:        reqID,
 		Method:    method,
@@ -482,7 +484,7 @@ func (c *Client) callRawWithSeq(ctx context.Context, nodeID string, forwarded, o
 		return nil, 0, err
 	}
 
-	ch := make(chan ResponseMessage, 1)
+	ch := make(chan kongproto.ResponseMessage, 1)
 	c.mu.Lock()
 	ws := c.ws
 	clientID = c.clientID
@@ -496,8 +498,8 @@ func (c *Client) callRawWithSeq(ctx context.Context, nodeID string, forwarded, o
 
 	stage = "write"
 	writeReq := func() error {
-		if len(reqBytes) > MaxMessageBytes && !c.opts.DisableChunkedMessages && c.SupportsFeature(FeatureChunkedMessages) && len(reqBytes) <= MaxChunkedMessageBytes {
-			frames, cErr := EncodeChunkedFrames("req-"+reqID, reqBytes)
+		if len(reqBytes) > kongproto.MaxMessageBytes && !c.opts.DisableChunkedMessages && c.SupportsFeature(kongproto.FeatureChunkedMessages) && len(reqBytes) <= kongproto.MaxChunkedMessageBytes {
+			frames, cErr := kongproto.EncodeChunkedFrames("req-"+reqID, reqBytes)
 			if cErr != nil {
 				return cErr
 			}
@@ -610,7 +612,7 @@ func (c *Client) Close(_ context.Context) {
 		}
 	}
 	if ws != nil {
-		_ = ws.CloseWithStatus(WSCloseNormal, "")
+		_ = ws.CloseWithStatus(kongproto.WSCloseNormal, "")
 	}
 	c.closeSSH()
 	c.closeP2P()
@@ -636,7 +638,7 @@ func (c *Client) Endpoint() string {
 	return c.endpoint
 }
 
-func (c *Client) Info() (clientID string, adopted, resumed bool, st ServerStatus) {
+func (c *Client) Info() (clientID string, adopted, resumed bool, st kongproto.ServerStatus) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.clientID, c.adopted, c.resumed, c.status

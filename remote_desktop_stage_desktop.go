@@ -3,7 +3,7 @@ package main
 import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
 	"kong/locales"
 	"strconv"
 	"strings"
@@ -470,7 +470,7 @@ func (a *app) renderDesktopTargetPopover(c *ui.Context, ch rdChromePalette, tx l
 							selected := st.target.Kind == "display" && st.target.DisplayID == disp.ID
 							a.rdTargetRow(c, rdTargetRowOpts{key: "remote-desktop-display-" + itoa(uint64(disp.ID)), ch: ch, title: name, subtitle: sub, selected: selected, disabled: st.busy, onClick: func() {
 								st.menusA.targetMenuOpen = false
-								a.startRemoteDesktopTarget(kongrpc.RemoteHostTarget{Kind: "display", DisplayID: disp.ID}, false)
+								a.startRemoteDesktopTarget(kongproto.RemoteHostTarget{Kind: "display", DisplayID: disp.ID}, false)
 							}})
 						}
 					}
@@ -535,7 +535,7 @@ func (a *app) renderDesktopTargetPopover(c *ui.Context, ch rdChromePalette, tx l
 								canBring: canBring, brought: brought, onThisDisplay: spot == rdSpotOnThisDisplay,
 								onViewOnly: func() {
 									st.menusA.targetMenuOpen = false
-									a.startRemoteDesktopTarget(kongrpc.RemoteHostTarget{Kind: "window", WindowID: win.ID, PID: win.PID}, false)
+									a.startRemoteDesktopTarget(kongproto.RemoteHostTarget{Kind: "window", WindowID: win.ID, PID: win.PID}, false)
 								},
 								onBringOrPutBack: func() {
 									st.menusA.targetMenuOpen = false

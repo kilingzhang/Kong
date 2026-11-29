@@ -143,4 +143,3 @@ func notebookPreviewString(raw json.RawMessage) string {
 	}
 	return ""
 }
-

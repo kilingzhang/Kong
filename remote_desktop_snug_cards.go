@@ -3,7 +3,7 @@ package main
 import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
 	"kong/locales"
 	"strings"
 	"time"
@@ -183,7 +183,7 @@ type rdSnugLibraryArgs struct {
 	padLeft  float32
 }
 
-func (a *app) renderSnugSidebarAllAppsList(c *ui.Context, args rdSnugLibraryArgs, groups []rdRunningAppGroup, allApps []kongrpc.RemoteHostApp) {
+func (a *app) renderSnugSidebarAllAppsList(c *ui.Context, args rdSnugLibraryArgs, groups []rdRunningAppGroup, allApps []kongproto.RemoteHostApp) {
 	sp, tx, st := args.sp, args.tx, args.st
 	if len(allApps) == 0 {
 		msg := tx.RemoteDesktopAppEmptyAll()
@@ -332,7 +332,7 @@ func (a *app) renderSnugSidebarRunningList(c *ui.Context, args rdSnugLibraryArgs
 	})
 }
 
-func (a *app) renderSnugLandscapeSidebar(c *ui.Context, args rdSnugLibraryArgs, activeTab string, groups []rdRunningAppGroup, allApps []kongrpc.RemoteHostApp) {
+func (a *app) renderSnugLandscapeSidebar(c *ui.Context, args rdSnugLibraryArgs, activeTab string, groups []rdRunningAppGroup, allApps []kongproto.RemoteHostApp) {
 	sp, tx, st := args.sp, args.tx, args.st
 	sidebarW := min(float32(300), max(float32(236), args.viewW*0.34))
 	ui.Column(c.Key("rd-snug-sidebar")).Width(sidebarW).FillHeight().Shrink(0).
@@ -506,7 +506,7 @@ func (a *app) renderSnugConfirmButtons(c *ui.Context, args rdSnugConfirmArgs) {
 
 // renderSnugAppCard renders one Snug TouchAppCard styled with Kong's SurfaceRaised
 // card, 13pt radius (DESIGN.md Fibonacci ladder), hairline borders, and theme Accent.
-func (a *app) renderSnugPlacedWindowControls(c *ui.Context, sp rdAppModePalette, tx locales.Messages, st *remoteDesktopState, w kongrpc.RemoteHostWindow) {
+func (a *app) renderSnugPlacedWindowControls(c *ui.Context, sp rdAppModePalette, tx locales.Messages, st *remoteDesktopState, w kongproto.RemoteHostWindow) {
 	zoomable := st.appStage.activeAppZoomable || rdIsZoomableApp(w.BundleID)
 	ui.Row(c.Key("rd-snug-placed-controls")).FillWidth().Padding(0, 13, 10, 13).Gap(8).AlignItems(ui.Center).Children(func() {
 		if zoomable {
@@ -563,7 +563,7 @@ func (a *app) renderSnugPlacedWindowControls(c *ui.Context, sp rdAppModePalette,
 	})
 }
 
-func (a *app) renderSnugAppWindowRow(c *ui.Context, sp rdAppModePalette, tx locales.Messages, st *remoteDesktopState, w kongrpc.RemoteHostWindow, idx int, isQuitting bool) {
+func (a *app) renderSnugAppWindowRow(c *ui.Context, sp rdAppModePalette, tx locales.Messages, st *remoteDesktopState, w kongproto.RemoteHostWindow, idx int, isQuitting bool) {
 	winKey := fmt.Sprintf("%d", w.ID)
 	isOnScreen := st.appLib.activeAppWindow != nil && st.appLib.activeAppWindow.ID == w.ID
 	confirmingClose := st.appLib.appConfirmKind == "close" && st.appLib.appConfirmKey == winKey
@@ -698,7 +698,7 @@ func (a *app) renderSnugAppCard(c *ui.Context, sp rdAppModePalette, tx locales.M
 				if len(grp.windows) > 0 {
 					a.remoteDesktopFocusAppWindow(grp.windows[0])
 				} else {
-					a.remoteDesktopOpenRemoteApp(kongrpc.RemoteHostApp{
+					a.remoteDesktopOpenRemoteApp(kongproto.RemoteHostApp{
 						Name:     grp.appName,
 						BundleID: grp.bundleID,
 						Path:     grp.path,

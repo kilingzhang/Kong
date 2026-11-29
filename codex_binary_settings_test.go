@@ -1,7 +1,7 @@
 package main
 
 import (
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
 	"strings"
 )
 
@@ -1174,7 +1174,7 @@ func TestKongCLIAndExternalCLIRuntimesUISettings(t *testing.T) {
 }
 
 func TestKongCLIErrorLocalizationAndAPIErrorStripping(t *testing.T) {
-	if got := apiErrorMessage(kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "Custom detail")); got != "Custom detail" {
+	if got := apiErrorMessage(kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "Custom detail")); got != "Custom detail" {
 		t.Fatalf("expected apiErrorMessage to strip code/status prefix, got %q", got)
 	}
 

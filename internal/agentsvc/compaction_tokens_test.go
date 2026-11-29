@@ -1,17 +1,16 @@
 package agentsvc_test
 
 import (
-	"kong/internal/agentsvc"
-	"kong/internal/agentsvc/codex"
 	"context"
 	"encoding/json"
+	"kong/internal/agentsvc"
+	"kong/internal/agentsvc/codex"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
-
 )
 
 func TestCompactionTokensLiveBeforeCompleted(t *testing.T) {
@@ -341,7 +340,10 @@ func TestCompactionRestoresInjectedDeveloperItemsAfterTurnCompleted(t *testing.T
 	)
 	m2BaseTransportHandlers(repoDir, tr, func(_ context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
 		if req.Method == "thread/inject_items" {
-			var p struct{ ThreadID string `json:"threadId"`; Items []json.RawMessage `json:"items"` }
+			var p struct {
+				ThreadID string            `json:"threadId"`
+				Items    []json.RawMessage `json:"items"`
+			}
 			_ = json.Unmarshal(req.Params, &p)
 			injMu.Lock()
 			injectedCalls = append(injectedCalls, p.Items)

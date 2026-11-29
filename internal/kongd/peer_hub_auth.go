@@ -5,7 +5,9 @@ package kongd
 import (
 	"context"
 	"fmt"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/transport/meshconn"
 	"net"
 	"strings"
 	"time"
@@ -24,17 +26,17 @@ func (h *peerHub) dialPeerSession(ctx context.Context, p *peerEntry, channel, en
 	}
 	p.mu.Unlock()
 	var tailnetDial func(ctx context.Context, network, addr string) (net.Conn, error)
-	if channel == kongrpc.ChannelTailscale && h.server != nil {
+	if channel == meshconn.ChannelTailscale && h.server != nil {
 		tailnetDial = h.server.embeddedTailnetDialFunc()
 	}
-	directAddrs := kongrpc.FilterDialableIrohDirectAddrs(curRec.IrohDirectAddrs)
-	var p2pDial func(ctx context.Context) (kongrpc.P2PDialResult, error)
-	if channel == kongrpc.ChannelP2P && h.server != nil && h.server.transports.p2p != nil {
-		if irohID, _, ok := kongrpc.ParseP2PTarget(endpoint); ok && irohID != "" {
+	directAddrs := kongproto.FilterDialableIrohDirectAddrs(curRec.IrohDirectAddrs)
+	var p2pDial func(ctx context.Context) (meshconn.P2PDialResult, error)
+	if channel == meshconn.ChannelP2P && h.server != nil && h.server.transports.p2p != nil {
+		if irohID, _, ok := kongproto.ParseP2PTarget(endpoint); ok && irohID != "" {
 			relayHint := strings.TrimSpace(curRec.IrohRelayURL)
 			p2pSvc := h.server.transports.p2p
-			p2pDial = func(dCtx context.Context) (kongrpc.P2PDialResult, error) {
-				return p2pSvc.DialPeer(dCtx, kongrpc.IrohDialOptions{
+			p2pDial = func(dCtx context.Context) (meshconn.P2PDialResult, error) {
+				return p2pSvc.DialPeer(dCtx, meshconn.IrohDialOptions{
 					EndpointID:  irohID,
 					RelayURL:    relayHint,
 					DirectAddrs: directAddrs,
@@ -154,7 +156,7 @@ func (h *peerHub) RetryPeer(target string) {
 	h.broadcastMeshNodesChanged()
 }
 
-func (h *peerHub) refreshPeerAuth(ctx context.Context, p *peerEntry) (kongrpc.HostDialInput, bool) {
+func (h *peerHub) refreshPeerAuth(ctx context.Context, p *peerEntry) (meshconn.HostDialInput, bool) {
 	p.mu.RLock()
 	wantID := p.record.ID
 	dialedTok := p.lastDialedToken
@@ -174,12 +176,12 @@ func (h *peerHub) refreshPeerAuth(ctx context.Context, p *peerEntry) (kongrpc.Ho
 		return dialInputFromHostRecord(curRec), true
 	}
 	if h.server.meshSync.meshRegistrar == nil {
-		return kongrpc.HostDialInput{}, false
+		return meshconn.HostDialInput{}, false
 	}
 	_ = h.server.meshSync.meshRegistrar.syncNow(ctx)
 	out, err := h.server.transports.hosts.list(true)
 	if err != nil {
-		return kongrpc.HostDialInput{}, false
+		return meshconn.HostDialInput{}, false
 	}
 	for _, updated := range out.Hosts {
 		if updated.ID == wantID && (updated.Token != dialedTok || updated.TLSFingerprint != dialedFP) {
@@ -193,7 +195,7 @@ func (h *peerHub) refreshPeerAuth(ctx context.Context, p *peerEntry) (kongrpc.Ho
 			return dialInputFromHostRecord(updated), true
 		}
 	}
-	return kongrpc.HostDialInput{}, false
+	return meshconn.HostDialInput{}, false
 }
 
 func (h *peerHub) handlePeerAuthFailed(p *peerEntry, authErr string) {
@@ -231,11 +233,11 @@ func (h *peerHub) NotifyPeerP2PReady(remoteEndpointID string) {
 		return
 	}
 	wantID := strings.ToLower(strings.TrimSpace(remoteEndpointID))
-	if !kongrpc.IsIrohEndpointID(wantID) {
+	if !kongproto.IsIrohEndpointID(wantID) {
 		return
 	}
 	h.mu.RLock()
-	var wake []*kongrpc.HostConnector[*peerConnectedSession]
+	var wake []*meshconn.HostConnector[*peerConnectedSession]
 	for _, p := range h.peers {
 		p.mu.RLock()
 		match := false
@@ -244,7 +246,7 @@ func (h *peerHub) NotifyPeerP2PReady(remoteEndpointID string) {
 		}
 		if !match {
 			for _, ep := range p.record.Endpoints {
-				if id, _, ok := kongrpc.ParseP2PTarget(ep); ok && strings.EqualFold(id, wantID) {
+				if id, _, ok := kongproto.ParseP2PTarget(ep); ok && strings.EqualFold(id, wantID) {
 					match = true
 					break
 				}
@@ -273,7 +275,7 @@ func (h *peerHub) ProbePeerOnce(target string) {
 		return
 	}
 	h.mu.RLock()
-	var conns []*kongrpc.HostConnector[*peerConnectedSession]
+	var conns []*meshconn.HostConnector[*peerConnectedSession]
 	for _, p := range h.peers {
 		p.mu.RLock()
 		isMatch := p.record.ID == cleanTarget ||
@@ -303,7 +305,7 @@ func (h *peerHub) NotifyPeerInboundConnected(peerHostID string) {
 		return
 	}
 	h.mu.RLock()
-	var wake []*kongrpc.HostConnector[*peerConnectedSession]
+	var wake []*meshconn.HostConnector[*peerConnectedSession]
 	for _, p := range h.peers {
 		p.mu.RLock()
 		match := strings.EqualFold(strings.TrimSpace(p.hostID), wantID) ||
@@ -337,7 +339,7 @@ func (h *peerHub) NotifyTailscalePeerOnline(dnsName string, ips []string) {
 		return
 	}
 	h.mu.RLock()
-	var wake []*kongrpc.HostConnector[*peerConnectedSession]
+	var wake []*meshconn.HostConnector[*peerConnectedSession]
 	for _, p := range h.peers {
 		p.mu.RLock()
 		match := false

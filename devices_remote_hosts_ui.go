@@ -3,7 +3,7 @@ package main
 import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
 	"kong/locales"
 	"strings"
 	"time"
@@ -20,7 +20,7 @@ type remoteHostRowStatusMeta struct {
 func (a *app) resolveRemoteHostRowStatus(
 	tx locales.Messages,
 	p uiPalette,
-	hostRec kongrpc.HostRecord,
+	hostRec kongproto.HostRecord,
 	conn serverConnState,
 ) remoteHostRowStatusMeta {
 	dotColor := remotePresenceMutedDotColor(p)
@@ -37,7 +37,7 @@ func (a *app) resolveRemoteHostRowStatus(
 		dotColor = p.Warning
 		pulsing = true
 		statusLabel = tx.RemoteStatusInstalling()
-	case conn.presence.state == kongrpc.NodePresenceRestarting:
+	case conn.presence.state == kongproto.NodePresenceRestarting:
 		dotColor = p.Warning
 		pulsing = true
 		statusLabel = tx.RemoteStatusRestarting()
@@ -216,7 +216,7 @@ func (a *app) renderRemoteHostRow(
 	p uiPalette,
 	card ui.Color,
 	trackColor ui.Color,
-	hostRec kongrpc.HostRecord,
+	hostRec kongproto.HostRecord,
 ) {
 	t := c.Theme()
 	tx := a.tx(c)

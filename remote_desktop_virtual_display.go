@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/locales"
 	"os"
@@ -181,15 +182,15 @@ func (a *app) remoteDesktopToggleVirtualDisplay() {
 		st.avDisplay.virtualDisplayH = 0
 		st.avDisplay.virtualBaseW = 0
 		st.avDisplay.virtualBaseH = 0
-		var fallback kongrpc.RemoteHostTarget
-		filtered := make([]kongrpc.RemoteHostDisplay, 0, len(st.displays))
+		var fallback kongproto.RemoteHostTarget
+		filtered := make([]kongproto.RemoteHostDisplay, 0, len(st.displays))
 		for _, d := range st.displays {
 			if d.ID == oldID {
 				continue
 			}
 			filtered = append(filtered, d)
 			if fallback.Kind == "" || d.IsMain {
-				fallback = kongrpc.RemoteHostTarget{Kind: "display", DisplayID: d.ID}
+				fallback = kongproto.RemoteHostTarget{Kind: "display", DisplayID: d.ID}
 			}
 		}
 		st.displays = filtered
@@ -211,7 +212,7 @@ func (a *app) remoteDesktopToggleVirtualDisplay() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
 		var out struct {
-			Display kongrpc.RemoteHostDisplay `json:"display"`
+			Display kongproto.RemoteHostDisplay `json:"display"`
 		}
 		if _, err := client.Call(ctx, "remotehost.display.virtual.ensure", map[string]any{
 			"width": w, "height": h, "hidpi": true,
@@ -242,7 +243,7 @@ func (a *app) remoteDesktopToggleVirtualDisplay() {
 				cur.displays = append(cur.displays, out.Display)
 			}
 			a.remoteDesktopShowToast(a.msg().RemoteDesktopToastVirtualDisplayOn())
-			a.startRemoteDesktopTarget(kongrpc.RemoteHostTarget{Kind: "display", DisplayID: out.Display.ID}, false)
+			a.startRemoteDesktopTarget(kongproto.RemoteHostTarget{Kind: "display", DisplayID: out.Display.ID}, false)
 		})
 	}()
 }
@@ -258,7 +259,7 @@ func (a *app) remoteDesktopResizeVirtualDisplay(gen, resizeGen uint64, w, h int)
 			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 			defer cancel()
 			var out struct {
-				Display kongrpc.RemoteHostDisplay `json:"display"`
+				Display kongproto.RemoteHostDisplay `json:"display"`
 			}
 			if _, err := client.Call(ctx, "remotehost.display.virtual.ensure", map[string]any{
 				"width": w, "height": h, "hidpi": true,
@@ -289,7 +290,7 @@ func (a *app) remoteDesktopResizeVirtualDisplay(gen, resizeGen uint64, w, h int)
 					}()
 					return
 				}
-				a.startRemoteDesktopTarget(kongrpc.RemoteHostTarget{Kind: "display", DisplayID: out.Display.ID}, false)
+				a.startRemoteDesktopTarget(kongproto.RemoteHostTarget{Kind: "display", DisplayID: out.Display.ID}, false)
 			})
 		}()
 	})
@@ -299,7 +300,7 @@ func (a *app) remoteDesktopFetchDisplayModes(gen uint64, client *kongrpc.Client,
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancel()
 	var out struct {
-		Modes []kongrpc.RemoteHostDisplayMode `json:"modes"`
+		Modes []kongproto.RemoteHostDisplayMode `json:"modes"`
 	}
 	if _, err := client.Call(ctx, "remotehost.display.modes", map[string]any{"display_id": displayID}, &out); err != nil {
 		return
@@ -407,7 +408,7 @@ func (a *app) remoteDesktopSendRightClickAtCursor() {
 	}
 	st.leaseInput.lastClickAt = time.Now()
 	mods := remoteDesktopEventModifiers(st, 0)
-	a.sendRemoteDesktopInput([]kongrpc.RemoteHostInputEvent{
+	a.sendRemoteDesktopInput([]kongproto.RemoteHostInputEvent{
 		{Kind: "mouse_down", DisplayID: st.target.DisplayID, X: st.cursorClip.cursorNX, Y: st.cursorClip.cursorNY, Button: "right", Clicks: 1, Modifiers: mods},
 		{Kind: "mouse_up", DisplayID: st.target.DisplayID, X: st.cursorClip.cursorNX, Y: st.cursorClip.cursorNY, Button: "right", Clicks: 1, Modifiers: mods},
 	})
@@ -433,7 +434,7 @@ func (a *app) remoteDesktopSendKeyTap(key string, extraMods ...string) {
 	if key == "v" && seen["cmd"] && !st.cursorClip.clipboardSyncDisabled {
 		a.remoteDesktopSyncClipboardToHost()
 	}
-	a.sendRemoteDesktopInput([]kongrpc.RemoteHostInputEvent{
+	a.sendRemoteDesktopInput([]kongproto.RemoteHostInputEvent{
 		{Kind: "key_down", DisplayID: st.target.DisplayID, Key: key, Modifiers: mods},
 		{Kind: "key_up", DisplayID: st.target.DisplayID, Key: key, Modifiers: mods},
 	})
@@ -465,7 +466,7 @@ func (a *app) remoteDesktopDispatchVirtualText(text string) {
 			return
 		}
 	}
-	a.sendRemoteDesktopInput([]kongrpc.RemoteHostInputEvent{{
+	a.sendRemoteDesktopInput([]kongproto.RemoteHostInputEvent{{
 		Kind:      "text",
 		DisplayID: st.target.DisplayID,
 		Text:      text,
@@ -667,7 +668,7 @@ func (a *app) remoteDesktopUseMobileStage(c *ui.Context) bool {
 	return !a.isDesktopPlatform()
 }
 
-func remoteDesktopWindowLabel(w kongrpc.RemoteHostWindow, fallback string) string {
+func remoteDesktopWindowLabel(w kongproto.RemoteHostWindow, fallback string) string {
 	appName := strings.TrimSpace(w.AppName)
 	title := strings.TrimSpace(w.Title)
 	switch {

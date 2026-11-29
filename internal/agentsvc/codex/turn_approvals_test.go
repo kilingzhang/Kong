@@ -19,9 +19,9 @@ import (
 
 	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 
-	"kong/internal/agentsvc"
 	"golang.org/x/image/bmp"
 	"golang.org/x/image/tiff"
+	"kong/internal/agentsvc"
 )
 
 func waitForPendingReq(t *testing.T, svc *agentsvc.Service, sessionID string) agentsvc.PendingRequest {

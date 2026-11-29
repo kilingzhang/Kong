@@ -134,7 +134,6 @@ type MosaicGrid struct {
 	Colors   []ui.Color
 }
 
-
 var Palette = []ui.Color{
 	ui.RGB(255, 59, 48),  // Red (default)
 	ui.RGB(255, 204, 0),  // Yellow
@@ -205,7 +204,6 @@ func StepRadius(sizeIdx int, refDim float32) float32 {
 	return max(floorVal, refDim*frac)
 }
 
-
 func TextInkForFill(bg ui.Color) ui.Color {
 	// Perceived luminance (0..255) for crisp white/dark contrast on filled badges & callouts.
 	lum := 0.299*float32(bg.R) + 0.587*float32(bg.G) + 0.114*float32(bg.B)
@@ -217,7 +215,6 @@ func TextInkForFill(bg ui.Color) ui.Color {
 
 const imageEditorMaxUndo = 50
 const imageEditorMaxSide = 4096
-
 
 func RotateNormPointCW(pt [2]float32) [2]float32 {
 	return [2]float32{1 - pt[1], pt[0]}
@@ -232,11 +229,9 @@ func RotateNormRectCW(r NormRect) NormRect {
 	}
 }
 
-
 func IsSelectableAnnotationKind(k Tool) bool {
 	return k == ToolText || k == ToolStep || k == ToolCallout
 }
-
 
 func Clamp01(v float32) float32 {
 	if v < 0 {
@@ -609,7 +604,6 @@ func sampleBrushPolyline(points [][2]float32, imgRect ui.Rect) [][2]float32 {
 	out = append(out, last)
 	return out
 }
-
 
 // ScenePaintSpec describes the scene geometry, layers, and selection for PaintScene.
 type ScenePaintSpec struct {

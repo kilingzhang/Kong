@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/remoteview"
 	"sync/atomic"
@@ -287,7 +288,7 @@ sendJob:
 func (a *app) applyRDSlowPathFrame(
 	h rdReadLoopHandle,
 	out remoteDesktopFrame,
-	codec kongrpc.RemoteHostCodec,
+	codec kongproto.RemoteHostCodec,
 	keyframeMisses *atomic.Int32,
 	svcConfigured *bool,
 ) {
@@ -313,7 +314,7 @@ func (a *app) applyRDSlowPathFrame(
 	if res.configured && res.decoded {
 		*svcConfigured = true
 		keyframeMisses.Store(0)
-	} else if !res.decoded && codec != kongrpc.RemoteHostCodecJPEG {
+	} else if !res.decoded && codec != kongproto.RemoteHostCodecJPEG {
 		if keyframeMisses.Add(1) >= 2 {
 			go func() { _ = h.stream.RequestKeyframeReliable() }()
 		}

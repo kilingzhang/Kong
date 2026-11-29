@@ -1,16 +1,15 @@
 package agentsvc_test
 
 import (
-	"kong/internal/agentsvc"
-	"kong/internal/agentsvc/codex"
 	"context"
 	"encoding/json"
+	"kong/internal/agentsvc"
+	"kong/internal/agentsvc/codex"
 	"os"
 	"path/filepath"
 	"sync"
 	"testing"
 	"time"
-
 )
 
 type promptSuggestionTestEnv struct {

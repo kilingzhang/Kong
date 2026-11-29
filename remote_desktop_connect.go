@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/remoteview"
 	"runtime"
@@ -11,7 +12,7 @@ import (
 	"time"
 )
 
-func (a *app) startRemoteDesktopHostSession(rec kongrpc.HostRecord, inSettings bool, embeddedRPBlockID, embeddedSurfID string, openWindow bool) {
+func (a *app) startRemoteDesktopHostSession(rec kongproto.HostRecord, inSettings bool, embeddedRPBlockID, embeddedSurfID string, openWindow bool) {
 	rec = a.enrichRemoteDesktopHostRecord(rec)
 	st := a.remoteDesktopState()
 	if embeddedRPBlockID == "" && st.connMeta.embeddedRPBlockID != "" && st.connMeta.embeddedSurfaceID != "" {
@@ -243,7 +244,7 @@ func (a *app) closeRemoteDesktopWith(notifyHost, invalidate bool) {
 	}()
 }
 
-func (a *app) remoteDesktopConnectAsync(gen uint64, primaryEndpoint string, rec kongrpc.HostRecord, stateDir string) {
+func (a *app) remoteDesktopConnectAsync(gen uint64, primaryEndpoint string, rec kongproto.HostRecord, stateDir string) {
 	rec = a.enrichRemoteDesktopHostRecord(rec)
 	if primaryEndpoint == "" {
 		primaryEndpoint = a.desktopEndpointFor(rec)
@@ -291,7 +292,7 @@ func (a *app) remoteDesktopConnectAsync(gen uint64, primaryEndpoint string, rec 
 		})
 		return
 	}
-	if !client.SupportsFeature(kongrpc.FeatureRemoteHostV1) {
+	if !client.SupportsFeature(kongproto.FeatureRemoteHostV1) {
 		client.Close(context.Background())
 		a.remoteDesktopApply(gen, func(st *remoteDesktopState) {
 			st.phase = remoteDesktopUnsupported
@@ -310,16 +311,16 @@ func (a *app) remoteDesktopConnectAsync(gen uint64, primaryEndpoint string, rec 
 		return
 	}
 	var windows struct {
-		Windows []kongrpc.RemoteHostWindow `json:"windows"`
+		Windows []kongproto.RemoteHostWindow `json:"windows"`
 	}
-	var defaultTarget kongrpc.RemoteHostTarget
+	var defaultTarget kongproto.RemoteHostTarget
 	if len(displays) > 0 {
-		defaultTarget = kongrpc.RemoteHostTarget{Kind: "display", DisplayID: displays[0].ID}
+		defaultTarget = kongproto.RemoteHostTarget{Kind: "display", DisplayID: displays[0].ID}
 	} else {
 		_, _ = client.Call(ctx, "remotehost.windows", map[string]any{"on_screen_only": false}, &windows)
 		if len(windows.Windows) > 0 {
 			win := windows.Windows[0]
-			defaultTarget = kongrpc.RemoteHostTarget{Kind: "window", WindowID: win.ID, PID: win.PID}
+			defaultTarget = kongproto.RemoteHostTarget{Kind: "window", WindowID: win.ID, PID: win.PID}
 		}
 	}
 	a.remoteDesktopApplyConnectedHostState(gen, client, status, displays, windows.Windows, defaultTarget)
@@ -350,20 +351,20 @@ func remoteDesktopEffectiveMaxFPS(fps int) int {
 	}
 }
 
-func remoteDesktopCaptureOptionsForQuality(client *kongrpc.Client, target kongrpc.RemoteHostTarget, quality string, maxFPS int, preferJPEG bool) kongrpc.RemoteHostCaptureOptions {
-	opts := kongrpc.RemoteHostCaptureOptions{Target: target}
+func remoteDesktopCaptureOptionsForQuality(client *kongrpc.Client, target kongproto.RemoteHostTarget, quality string, maxFPS int, preferJPEG bool) kongproto.RemoteHostCaptureOptions {
+	opts := kongproto.RemoteHostCaptureOptions{Target: target}
 	if preferJPEG {
-		opts.Mode = kongrpc.RemoteHostCaptureSnapshot
-		opts.Codec = kongrpc.RemoteHostCodecJPEG
+		opts.Mode = kongproto.RemoteHostCaptureSnapshot
+		opts.Codec = kongproto.RemoteHostCodecJPEG
 		opts.Preset = "snapshot"
 		return opts
 	}
-	opts.Mode = kongrpc.RemoteHostCaptureLive
-	useHEVC := client != nil && client.SupportsFeature(kongrpc.FeatureRemoteHostHEVCV1)
+	opts.Mode = kongproto.RemoteHostCaptureLive
+	useHEVC := client != nil && client.SupportsFeature(kongproto.FeatureRemoteHostHEVCV1)
 	if useHEVC {
-		opts.Codec = kongrpc.RemoteHostCodecHEVC
+		opts.Codec = kongproto.RemoteHostCodecHEVC
 	} else {
-		opts.Codec = kongrpc.RemoteHostCodecH264
+		opts.Codec = kongproto.RemoteHostCodecH264
 	}
 	effFPS := remoteDesktopEffectiveMaxFPS(maxFPS)
 	relayTransport := client != nil && client.ResolvedTransport() == "relay"
@@ -396,7 +397,7 @@ func remoteDesktopCaptureOptionsForQuality(client *kongrpc.Client, target kongrp
 
 // startRemoteDesktopTarget stops the previous capture before starting the new
 // one, so switching displays or quality never leaves an orphan stream running.
-func (a *app) startRemoteDesktopTarget(target kongrpc.RemoteHostTarget, snapshot bool) {
+func (a *app) startRemoteDesktopTarget(target kongproto.RemoteHostTarget, snapshot bool) {
 	st := a.remoteDesktopState()
 	if !st.open || st.client == nil {
 		return
@@ -443,7 +444,7 @@ func (a *app) startRemoteDesktopTarget(target kongrpc.RemoteHostTarget, snapshot
 	a.invalidateRemoteDesktopWindow()
 
 	opts := remoteDesktopCaptureOptionsForQuality(client, target, quality, effFPS, preferJPEG)
-	if opts.Mode == kongrpc.RemoteHostCaptureLive && target.Kind == "display" {
+	if opts.Mode == kongproto.RemoteHostCaptureLive && target.Kind == "display" {
 		// Suppress baked-in cursor in live display video so macOS uses native
 		// 120Hz NSCursor / CursorOverlayLayer and iOS uses CursorOverlayLayer +
 		// PointerLoupeView with zero double-cursors.
@@ -476,7 +477,7 @@ func (a *app) startRemoteDesktopTarget(target kongrpc.RemoteHostTarget, snapshot
 			}
 			_, _ = client.Call(ctx, "remotehost.capture.stop", map[string]any{"session_id": oldSession}, nil)
 		}
-		var res kongrpc.RemoteHostStartResult
+		var res kongproto.RemoteHostStartResult
 		if _, err := client.Call(ctx, "remotehost.capture.start", opts, &res); err != nil {
 			a.handleRemoteDesktopStartFailure(gen, client, snapshot, err)
 			return
@@ -506,12 +507,12 @@ type remoteHostStreamAttachParams struct {
 	client         *kongrpc.Client
 	stream         *kongrpc.RemoteHostStream
 	sessionID      string
-	codec          kongrpc.RemoteHostCodec
+	codec          kongproto.RemoteHostCodec
 	streamFPS      int
 	snapshot       bool
 	audioSvcPtr    *atomic.Pointer[remoteview.Service]
 	telemetryFlags *atomic.Uint32
-	target         kongrpc.RemoteHostTarget
+	target         kongproto.RemoteHostTarget
 }
 
 func (a *app) handleRemoteDesktopStartFailure(gen uint64, client *kongrpc.Client, snapshot bool, err error) {
@@ -552,7 +553,7 @@ func (a *app) attachRemoteHostStream(p remoteHostStreamAttachParams) {
 			}
 		})
 	})
-	stream.OnCursorState(func(cs kongrpc.RemoteHostCursorState) {
+	stream.OnCursorState(func(cs kongproto.RemoteHostCursorState) {
 		a.postHubUIUpdate(func() {
 			st := a.remoteDesktopState()
 			if !st.open || st.gen != gen || st.stream != stream {
@@ -683,12 +684,12 @@ func (st *remoteDesktopState) localLeaseClear() {
 }
 
 func remoteDesktopErrorIsTerminal(err error) bool {
-	var apiErr *kongrpc.APIError
+	var apiErr *kongproto.APIError
 	if errors.As(err, &apiErr) {
 		switch apiErr.Code {
-		case kongrpc.ErrCodePermissionRequired, kongrpc.ErrCodePermissionDenied,
-			kongrpc.ErrCodePermissionNeedsRestart, kongrpc.ErrCodeRemoteDisabled,
-			kongrpc.ErrCodeDesktopIdentityRequired, kongrpc.ErrCodeRemoteHostUnsupported:
+		case kongproto.ErrCodePermissionRequired, kongproto.ErrCodePermissionDenied,
+			kongproto.ErrCodePermissionNeedsRestart, kongproto.ErrCodeRemoteDisabled,
+			kongproto.ErrCodeDesktopIdentityRequired, kongproto.ErrCodeRemoteHostUnsupported:
 			return true
 		}
 	}
@@ -721,15 +722,15 @@ func (a *app) remoteDesktopAutoRecoverAsync(gen uint64, client *kongrpc.Client, 
 	}
 	time.Sleep(delay)
 	pCtx, pCancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
-	var probe kongrpc.RemoteHostStatus
+	var probe kongproto.RemoteHostStatus
 	_, pErr := client.Call(pCtx, "remotehost.status", map[string]any{}, &probe)
 	pCancel()
 
 	var (
 		prevSessionID  string
-		prevCodec      kongrpc.RemoteHostCodec
+		prevCodec      kongproto.RemoteHostCodec
 		prevFPS        int
-		target         kongrpc.RemoteHostTarget
+		target         kongproto.RemoteHostTarget
 		audioSvcPtr    *atomic.Pointer[remoteview.Service]
 		telemetryFlags *atomic.Uint32
 		canReattach    bool

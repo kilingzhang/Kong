@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/agentsvc"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/locales"
 	"strings"
@@ -728,7 +729,7 @@ func (a *app) syncAgentArchivePolicySettings() {
 		var out agentsvc.ArchivePolicyConfig
 		if _, err := a.callServerNode(ctx, localServerID, "agent.archive_policy.configure", cfg, &out); err == nil {
 			var idx agentsvc.IndexSnapshot
-			if _, idxErr := a.callServerNode(ctx, localServerID, "agent.index.list", kongrpc.AgentIndexListInput{OmitArchived: true}, &idx); idxErr == nil {
+			if _, idxErr := a.callServerNode(ctx, localServerID, "agent.index.list", kongproto.AgentIndexListInput{OmitArchived: true}, &idx); idxErr == nil {
 				a.agentRunMain(func() {
 					a.recordLocalAgentIndex(idx)
 					a.pruneStaleBlockSessions()

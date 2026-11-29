@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/daemonctl"
 	"kong/internal/kongrpc"
 	"kong/internal/resourcediag"
 )
@@ -268,7 +269,7 @@ func (m *ExtensionManager) dialArtideckHubSocket(ctx context.Context) (net.Conn,
 }
 
 func isSafeLocalSocketDir(dir string) bool {
-	return kongrpc.CheckSafeUnixSocketDir(dir)
+	return daemonctl.CheckSafeUnixSocketDir(dir)
 }
 
 func (m *ExtensionManager) runArtideckWatchSession(ctx context.Context, ws *artideckWatchSession) {
@@ -760,7 +761,7 @@ func (m *ExtensionManager) reapLegacyArtideckWatchWorkers() {
 				}
 				if json.Unmarshal(raw, &st) == nil && st.PID > 1 && st.PID != selfPID && st.PID != parentPID && isPIDAlive(st.PID) {
 					if isLikelyArtideckWatcherProcess(st.PID) {
-						kongrpc.KillExtProcessGroup(st.PID)
+						daemonctl.KillExtProcessGroup(st.PID)
 					}
 				}
 			}
@@ -785,7 +786,7 @@ func (m *ExtensionManager) reapSingleLegacyWatchWorker(sessionID string) {
 			selfPID, parentPID := os.Getpid(), os.Getppid()
 			if json.Unmarshal(raw, &st) == nil && st.PID > 1 && st.PID != selfPID && st.PID != parentPID && isPIDAlive(st.PID) {
 				if isLikelyArtideckWatcherProcess(st.PID) {
-					kongrpc.KillExtProcessGroup(st.PID)
+					daemonctl.KillExtProcessGroup(st.PID)
 				}
 			}
 			_ = os.Remove(p)

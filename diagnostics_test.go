@@ -1,6 +1,8 @@
 package main
 
 import (
+	"kong/internal/daemonctl"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/redact"
 )
@@ -186,7 +188,7 @@ func TestControlRPCDiagnosticOmitsRawError(t *testing.T) {
 	a.recordControlFailure(localServerID, kongrpc.ClientFailure{
 		Method: "agent.sidechat.create", Stage: "response_error",
 		RequestID: "17", ClientID: "client-42", Duration: time.Second,
-		Err: kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, rawError),
+		Err: kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, rawError),
 	})
 	data, err := os.ReadFile(logFile.Name())
 	if err != nil {
@@ -199,7 +201,7 @@ func TestControlRPCDiagnosticOmitsRawError(t *testing.T) {
 	if event["category"] != "control_rpc" || event["event"] != "request_failed" ||
 		event["method"] != "agent.sidechat.create" || event["stage"] != "response_error" ||
 		event["request_id"] != "17" || event["client_id"] != "client-42" ||
-		event["code"] != kongrpc.ErrCodeBadRequest || event["status"] != float64(400) {
+		event["code"] != kongproto.ErrCodeBadRequest || event["status"] != float64(400) {
 		t.Fatalf("missing RPC fields: %+v", event)
 	}
 	if strings.Contains(string(data), rawError) {
@@ -339,7 +341,7 @@ func TestDiagnosticLoggingGateCollectionAndBundleExport(t *testing.T) {
 
 	// Seed realistic state files, server log, crash reports, and sensitive session data to verify redaction.
 	a.prefs.Terminal.CustomShell = filepath.Join(fakeHome, "bin", "zsh")
-	cfg, _ := kongrpc.ResolveConfig(kongrpc.Config{StateDir: stateDir})
+	cfg, _ := daemonctl.ResolveConfig(daemonctl.Config{StateDir: stateDir})
 	if err := os.MkdirAll(filepath.Dir(cfg.LogPath()), 0700); err != nil {
 		t.Fatal(err)
 	}

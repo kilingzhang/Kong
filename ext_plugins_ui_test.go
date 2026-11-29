@@ -30,7 +30,9 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
+	"kong/internal/daemonctl"
 	"kong/internal/kongd"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/testpreview"
 )
@@ -215,7 +217,7 @@ func startIsolatedTestKongd(t *testing.T) (srv *kongd.Server, cli *kongrpc.Clien
 		t.Fatal(err)
 	}
 
-	srv, err = kongd.NewServer(kongrpc.Config{
+	srv, err = kongd.NewServer(daemonctl.Config{
 		StateDir:       stateDir,
 		DisableMCPHTTP: true,
 	}, nil)
@@ -233,7 +235,7 @@ func startIsolatedTestKongd(t *testing.T) (srv *kongd.Server, cli *kongrpc.Clien
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		c, cErr := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
-			Config: kongrpc.Config{StateDir: stateDir},
+			Config: daemonctl.Config{StateDir: stateDir},
 		})
 		if cErr == nil {
 			cli = c
@@ -735,15 +737,15 @@ func TestArtideckSettingsShowRuntimeAndUpdateStatus(t *testing.T) {
 	a.subsystems.extUI.dispatchMain = func(fn func()) { completed <- fn }
 	updated, _ := a.installedExtensionByID("artideck")
 	updated.UpdateState = "updated"
-	srv.RegisterMethod("plugin.check_update", "Check for an update", true, func(_ context.Context, _ kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
+	srv.RegisterMethod("plugin.check_update", "Check for an update", true, func(_ context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		var in kongrpc.PluginCheckUpdateInput
 		if err := json.Unmarshal(payload, &in); err != nil {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, http.StatusBadRequest, err.Error())
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, http.StatusBadRequest, err.Error())
 		}
 		called <- in
 		return updated, nil
 	})
-	srv.RegisterMethod("plugin.catalog", "Read extension status", false, func(context.Context, kongrpc.Principal, json.RawMessage) (any, *kongrpc.APIError) {
+	srv.RegisterMethod("plugin.catalog", "Read extension status", false, func(context.Context, kongproto.Principal, json.RawMessage) (any, *kongproto.APIError) {
 		return kongrpc.PluginCatalogOutput{Extensions: []kongrpc.ExtensionStatusInfo{updated}}, nil
 	})
 	click(t, tt, "Check for Updates")
@@ -789,10 +791,10 @@ func TestArtideckSettingsShowRuntimeAndUpdateStatus(t *testing.T) {
 	// When an update changes Artideck's runtime version while a preview tab is open,
 	// applyExtensionsSnapshot must automatically reload the preview with a fresh ticket.
 	reloadedTickets := make(chan kongrpc.PluginIssueViewTicketInput, 1)
-	srv.RegisterMethod("plugin.view_ticket", "Issue refreshed ticket", false, func(_ context.Context, _ kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
+	srv.RegisterMethod("plugin.view_ticket", "Issue refreshed ticket", false, func(_ context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		var in kongrpc.PluginIssueViewTicketInput
 		if err := json.Unmarshal(payload, &in); err != nil {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, http.StatusBadRequest, err.Error())
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, http.StatusBadRequest, err.Error())
 		}
 		reloadedTickets <- in
 		return kongrpc.PluginIssueViewTicketOutput{Ticket: "fresh-ticket", ProjectRoot: in.ProjectRoot}, nil
@@ -1058,14 +1060,14 @@ func TestArtideckLegacyMarkdownOpensOnOwningServer(t *testing.T) {
 	}, &sessionResult); err != nil {
 		t.Fatal(err)
 	}
-	srv.RegisterMethod("plugin.view_ticket", "Test artifact preview", false, func(_ context.Context, _ kongrpc.Principal, raw json.RawMessage) (any, *kongrpc.APIError) {
+	srv.RegisterMethod("plugin.view_ticket", "Test artifact preview", false, func(_ context.Context, _ kongproto.Principal, raw json.RawMessage) (any, *kongproto.APIError) {
 		var in kongrpc.PluginIssueViewTicketInput
 		if err := json.Unmarshal(raw, &in); err != nil {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, http.StatusBadRequest, err.Error())
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, http.StatusBadRequest, err.Error())
 		}
 		requests <- in
 		if rejectTicket.Load() {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeClientUnavailable, http.StatusServiceUnavailable, "Test ticket temporarily unavailable")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeClientUnavailable, http.StatusServiceUnavailable, "Test ticket temporarily unavailable")
 		}
 		return kongrpc.PluginIssueViewTicketOutput{Ticket: "preview-ticket", ProjectRoot: projectRoot}, nil
 	})
@@ -1275,16 +1277,16 @@ func TestWorkflowModeSwitchAppliesImmediatelyInUIAndInvalidatesSkills(t *testing
 	configured := make(chan kongrpc.PluginConfigureInput, 2)
 	completed := make(chan func(), 2)
 	a.subsystems.extUI.dispatchMain = func(fn func()) { completed <- fn }
-	srv.RegisterMethod("plugin.configure", "Configure plugin", true, func(_ context.Context, _ kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
+	srv.RegisterMethod("plugin.configure", "Configure plugin", true, func(_ context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		var in kongrpc.PluginConfigureInput
 		if err := json.Unmarshal(payload, &in); err != nil {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, http.StatusBadRequest, err.Error())
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, http.StatusBadRequest, err.Error())
 		}
 		configured <- in
 		ext.Record.Settings["skills_profile"] = in.Settings["skills_profile"]
 		return ext, nil
 	})
-	srv.RegisterMethod("plugin.catalog", "Read extension catalog", false, func(context.Context, kongrpc.Principal, json.RawMessage) (any, *kongrpc.APIError) {
+	srv.RegisterMethod("plugin.catalog", "Read extension catalog", false, func(context.Context, kongproto.Principal, json.RawMessage) (any, *kongproto.APIError) {
 		return kongrpc.PluginCatalogOutput{Extensions: []kongrpc.ExtensionStatusInfo{ext}}, nil
 	})
 

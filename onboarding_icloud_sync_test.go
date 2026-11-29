@@ -12,7 +12,8 @@ import (
 
 	"kong/internal/applecloud"
 	"kong/internal/client/gateway"
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
+	"kong/internal/transport/meshconn"
 )
 
 type memBootstrapSecrets struct {
@@ -76,13 +77,13 @@ func TestMobileICloudSingleTableNodeCardSyncAndZeroQR(t *testing.T) {
 	store := gateway.NewBootstrapGatewayStore(filepath.Join(dir, gateway.BootstrapGatewaysFileName), secrets)
 
 	validFP := "sha256:" + strings.Repeat("ab", 32)
-	cardBytes, _ := json.Marshal(kongrpc.NodeCard{
-		Version: kongrpc.NodeCardVersion,
+	cardBytes, _ := json.Marshal(kongproto.NodeCard{
+		Version: kongproto.NodeCardVersion,
 		HostID:  "hostid:mac-studio-01",
 		Label:   "Mac Studio",
 		TLSFP:   validFP,
-		Channels: kongrpc.NodeChannelManifest{
-			LAN: kongrpc.LANChannelInfo{Enabled: true, Endpoints: []string{"https://127.0.0.1:8421"}},
+		Channels: kongproto.NodeChannelManifest{
+			LAN: kongproto.LANChannelInfo{Enabled: true, Endpoints: []string{"https://127.0.0.1:8421"}},
 		},
 	})
 	backend := &fakeMobileICloudBackend{
@@ -119,8 +120,8 @@ func TestMobileICloudSingleTableNodeCardSyncAndZeroQR(t *testing.T) {
 		context.Background(),
 		sel,
 		store,
-		func(context.Context) kongrpc.LocalNetSnapshot {
-			return kongrpc.LocalNetSnapshot{HasAnyNetwork: true, HasLAN: true, PathSignature: "sig:home"}
+		func(context.Context) meshconn.LocalNetSnapshot {
+			return meshconn.LocalNetSnapshot{HasAnyNetwork: true, HasLAN: true, PathSignature: "sig:home"}
 		},
 		func(_ context.Context, gw gateway.BootstrapGateway, _, _ string) (gateway.Client, error) {
 			dialedToken = gw.Token
@@ -143,7 +144,7 @@ func TestMobileICloudSingleTableNodeCardSyncAndZeroQR(t *testing.T) {
 		t.Fatalf("iCloud bearer token leaked to bootstrap_gateways.json")
 	}
 
-	mp := kongrpc.DefaultMeshProfile()
+	mp := kongproto.DefaultMeshProfile()
 	mp.Interface.OnboardingCompleted = true
 	a.applyServerMeshProfileLive(mp)
 	if !a.subsystems.onboarding.open {

@@ -8,8 +8,10 @@ import (
 	"errors"
 	"github.com/egoist/mygo/ui"
 	"image/jpeg"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/remoteview"
+	"kong/internal/transport/remotertp"
 	"runtime"
 	"sync/atomic"
 	"time"
@@ -39,7 +41,7 @@ func (a *app) remoteDesktopReadLoop(gen uint64, client *kongrpc.Client, stream *
 
 	var lastCodec, lastAVCC string
 	var lastW, lastH int
-	var cfg kongrpc.RemoteHostStreamConfigMessage
+	var cfg remotertp.RemoteHostStreamConfigMessage
 	var lastConfigGen uint64
 	var svcConfigured, readerDropWaitIDR bool
 	for {
@@ -56,7 +58,7 @@ func (a *app) remoteDesktopReadLoop(gen uint64, client *kongrpc.Client, stream *
 		out := remoteDesktopFrame{
 			codec: frame.Codec, data: frame.Data, keyframe: frame.Keyframe, pts: frame.PTSMicros,
 		}
-		if frame.Codec == kongrpc.RemoteHostCodecJPEG {
+		if frame.Codec == kongproto.RemoteHostCodecJPEG {
 			if img, derr := jpeg.Decode(bytes.NewReader(frame.Data)); derr == nil {
 				out.bitmap = ui.NewBitmap(img)
 				b := img.Bounds()
@@ -70,7 +72,7 @@ func (a *app) remoteDesktopReadLoop(gen uint64, client *kongrpc.Client, stream *
 				lastCodec, lastW, lastH, lastAVCC = cfg.Codec, cfg.Width, cfg.Height, cfg.AVCC
 			}
 		}
-		if frame.Codec != kongrpc.RemoteHostCodecJPEG && !out.configure && svcConfigured && activeSvcPtr != nil {
+		if frame.Codec != kongproto.RemoteHostCodecJPEG && !out.configure && svcConfigured && activeSvcPtr != nil {
 			if p := activeSvcPtr.Load(); p != nil && *p != nil {
 				enqueueRDFastPathDecode(*p, decodeQ, stream, out, &readerDropWaitIDR)
 				continue
@@ -126,7 +128,7 @@ func (a *app) ensureRemoteDesktopVideoService(st *remoteDesktopState) error {
 }
 
 func (a *app) applyRemoteDesktopFrame(st *remoteDesktopState, client *kongrpc.Client, stream *kongrpc.RemoteHostStream, frame remoteDesktopFrame) (configuredOK bool, decodedOK bool) {
-	if frame.codec == kongrpc.RemoteHostCodecJPEG {
+	if frame.codec == kongproto.RemoteHostCodecJPEG {
 		if frame.bitmap != nil {
 			st.decoder.jpeg = frame.bitmap
 			st.decoder.frameW, st.decoder.frameH = frame.bitmapW, frame.bitmapH
@@ -220,7 +222,7 @@ func (a *app) remoteDesktopCanAutoAcquire(st *remoteDesktopState) bool {
 		st.client != nil
 }
 
-func (a *app) remoteDesktopQueuePendingInput(st *remoteDesktopState, events []kongrpc.RemoteHostInputEvent) bool {
+func (a *app) remoteDesktopQueuePendingInput(st *remoteDesktopState, events []kongproto.RemoteHostInputEvent) bool {
 	if !a.remoteDesktopCanAutoAcquire(st) {
 		return false
 	}
@@ -229,7 +231,7 @@ func (a *app) remoteDesktopQueuePendingInput(st *remoteDesktopState, events []ko
 		st.leaseInput.pendingInputs = st.leaseInput.pendingInputs[:0]
 	}
 	if len(events) > 0 {
-		cp := append([]kongrpc.RemoteHostInputEvent(nil), events...)
+		cp := append([]kongproto.RemoteHostInputEvent(nil), events...)
 		// Coalesce consecutive pure mouse_move updates while re-acquiring lease.
 		if len(cp) == 1 && cp[0].Kind == "mouse_move" && len(st.leaseInput.pendingInputs) > 0 {
 			last := st.leaseInput.pendingInputs[len(st.leaseInput.pendingInputs)-1]
@@ -323,7 +325,7 @@ func (a *app) handleRemoteDesktopViewportAction(st *remoteDesktopState, gen uint
 				st.avDisplay.virtualResizeGen++
 				resizeGen := st.avDisplay.virtualResizeGen
 				refitAfter := a.remoteDesktopIsAppMode(st) && baseChanged && !st.appLib.appModeHome && st.appLib.activeAppWindow != nil
-				var refitWin kongrpc.RemoteHostWindow
+				var refitWin kongproto.RemoteHostWindow
 				if refitAfter {
 					refitWin = *st.appLib.activeAppWindow
 				}
@@ -483,7 +485,7 @@ func (a *app) handleRemoteDesktopPointerOrKeyAction(st *remoteDesktopState, act 
 		if act.Kind == "mouse_down" {
 			st.leaseInput.lastClickAt = time.Now()
 		}
-		ev := []kongrpc.RemoteHostInputEvent{{
+		ev := []kongproto.RemoteHostInputEvent{{
 			Kind:        act.Kind,
 			DisplayID:   st.target.DisplayID,
 			X:           act.X,
@@ -508,7 +510,7 @@ func (a *app) handleRemoteDesktopPointerOrKeyAction(st *remoteDesktopState, act 
 		if st.target.Kind != "display" {
 			return
 		}
-		ev := []kongrpc.RemoteHostInputEvent{{
+		ev := []kongproto.RemoteHostInputEvent{{
 			Kind:       act.Kind,
 			DisplayID:  st.target.DisplayID,
 			Key:        act.Key,
@@ -529,7 +531,7 @@ func (a *app) handleRemoteDesktopPointerOrKeyAction(st *remoteDesktopState, act 
 			return
 		}
 		if st.leaseID == "" {
-			a.remoteDesktopQueuePendingInput(st, []kongrpc.RemoteHostInputEvent{{
+			a.remoteDesktopQueuePendingInput(st, []kongproto.RemoteHostInputEvent{{
 				Kind:      "text",
 				DisplayID: st.target.DisplayID,
 				Text:      act.Text,
@@ -588,13 +590,13 @@ func (a *app) remoteDesktopAcquireControl() {
 			if err != nil {
 				st.leaseInput.pendingInputs = nil
 				st.leaseInput.pendingClipboardSync = false
-				if apiErr, ok := err.(*kongrpc.APIError); ok {
+				if apiErr, ok := err.(*kongproto.APIError); ok {
 					switch apiErr.Code {
-					case kongrpc.ErrCodeControlLeaseConflict:
+					case kongproto.ErrCodeControlLeaseConflict:
 						st.detail = "control_lease_conflict"
-					case kongrpc.ErrCodePermissionRequired, kongrpc.ErrCodePermissionDenied:
+					case kongproto.ErrCodePermissionRequired, kongproto.ErrCodePermissionDenied:
 						st.detail = "accessibility_required"
-					case kongrpc.ErrCodePermissionNeedsRestart:
+					case kongproto.ErrCodePermissionNeedsRestart:
 						st.detail = "needs_restart"
 					default:
 						st.detail = apiErr.Message

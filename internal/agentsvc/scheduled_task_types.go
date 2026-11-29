@@ -100,7 +100,7 @@ type ScheduledTaskWebhookSignature struct {
 // ScheduledTaskWebhookSignatureInput extends signature settings with an optional write-only secret.
 type ScheduledTaskWebhookSignatureInput struct {
 	Header   string `json:"header"`
-	Encoding string `json:"encoding"`         // "hex" | "base64"
+	Encoding string `json:"encoding"` // "hex" | "base64"
 	Prefix   string `json:"prefix"`
 	Secret   string `json:"secret,omitempty"` // empty keeps existing secret on update
 }

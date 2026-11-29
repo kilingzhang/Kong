@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"kong/internal/agentsvc"
+	"kong/internal/daemonctl"
 	"kong/internal/kongrpc"
 	"os"
 	"os/exec"
@@ -352,7 +353,7 @@ func gitActionCreatePR(ctx context.Context, action, root string, in kongrpc.FSGi
 	ghCtx, cancel := context.WithTimeout(ctx, gitActionTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ghCtx, ghBin, ghArgs...)
-	kongrpc.HideCmdWindow(cmd)
+	daemonctl.HideCmdWindow(cmd)
 	cmd.Dir = root
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
 	var outB, errB bytes.Buffer
@@ -366,7 +367,7 @@ func gitActionCreatePR(ctx context.Context, action, root string, in kongrpc.FSGi
 		// If a PR already exists for this branch, surface its URL if readable.
 		if strings.Contains(strings.ToLower(errMsg), "already exists") {
 			viewCmd := exec.CommandContext(ghCtx, ghBin, "pr", "view", "--json", "url", "-q", ".url")
-			kongrpc.HideCmdWindow(viewCmd)
+			daemonctl.HideCmdWindow(viewCmd)
 			viewCmd.Dir = root
 			viewCmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
 			if viewOut, vErr := viewCmd.Output(); vErr == nil {
@@ -789,7 +790,7 @@ func GitPullRequests(ctx context.Context, workspacePath string) (kongrpc.FSGitPu
 		"--state", "all",
 		"--json", "number,title,state,isDraft,url,headRefName,baseRefName,author,updatedAt,additions,deletions,body",
 	)
-	kongrpc.HideCmdWindow(cmd)
+	daemonctl.HideCmdWindow(cmd)
 	cmd.Dir = root
 	cmd.Env = append(os.Environ(), "GH_PROMPT_DISABLED=1", "GIT_TERMINAL_PROMPT=0")
 	var stdout bytes.Buffer

@@ -5,7 +5,7 @@ package kongd
 import (
 	"bufio"
 	"encoding/json"
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
 	"os"
 	"path/filepath"
 	"sync"
@@ -49,7 +49,7 @@ func (a *remoteHostAuditLog) setRetentionDays(days int) {
 }
 
 // Write appends rec as one JSON line, rotating and pruning as needed.
-func (a *remoteHostAuditLog) Write(rec kongrpc.RemoteHostAuditRecord) {
+func (a *remoteHostAuditLog) Write(rec kongproto.RemoteHostAuditRecord) {
 	if a == nil {
 		return
 	}
@@ -120,7 +120,7 @@ func (a *remoteHostAuditLog) pruneLocked() {
 }
 
 // Read returns up to limit recent records, newest first.
-func (a *remoteHostAuditLog) Read(limit int) ([]kongrpc.RemoteHostAuditRecord, error) {
+func (a *remoteHostAuditLog) Read(limit int) ([]kongproto.RemoteHostAuditRecord, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	f, err := os.Open(a.path)
@@ -131,11 +131,11 @@ func (a *remoteHostAuditLog) Read(limit int) ([]kongrpc.RemoteHostAuditRecord, e
 		return nil, err
 	}
 	defer f.Close()
-	var out []kongrpc.RemoteHostAuditRecord
+	var out []kongproto.RemoteHostAuditRecord
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 0, 64<<10), 1<<20)
 	for sc.Scan() {
-		var rec kongrpc.RemoteHostAuditRecord
+		var rec kongproto.RemoteHostAuditRecord
 		if json.Unmarshal(sc.Bytes(), &rec) != nil {
 			continue
 		}

@@ -5,7 +5,7 @@ package kongd
 import (
 	"context"
 	"kong/internal/agentsvc"
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
 	"net/http"
 	"sync"
 	"time"
@@ -53,8 +53,8 @@ type configDocStore struct {
 	nodeSecretsLoaded     bool
 	nodeSecrets           nodeSecretsFile
 	workspaceLayoutLoaded bool
-	workspaceLayout       kongrpc.WorkspaceLayoutDocument
-	onMeshProfileUpdated  func(kongrpc.MeshProfile)
+	workspaceLayout       kongproto.WorkspaceLayoutDocument
+	onMeshProfileUpdated  func(kongproto.MeshProfile)
 }
 
 type agentSubscriptionState struct {
@@ -78,7 +78,7 @@ type serverLifecycleState struct {
 	listenStartedAt        time.Time
 	exitEmptyOverrides     exitEmptyTiming
 	stopReason             string
-	presenceState          kongrpc.NodePresenceState
+	presenceState          kongproto.NodePresenceState
 	presenceChangedMs      int64
 	artideckUpdateRequests chan struct{}
 	artideckIdleSignals    chan struct{}

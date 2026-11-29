@@ -136,27 +136,27 @@ type ClaudeSettingsEffortSource struct {
 
 // ClaudeCapabilitiesProbe holds the decoded result of a zero-token local Claude CLI initialize probe.
 type ClaudeCapabilitiesProbe struct {
-	Version              string
-	Email                string
-	WorkspaceID          string
-	SubscriptionType     string
-	TokenSource          string
-	APIKeySource         string
-	APIProvider          string
-	CustomEndpoint       string
-	FastModeState        string
-	Models               []ModelOption
-	ModelRoutes          map[string]string
-	SlashCommands        []string
-	SlashCommandDetails  []ClaudeSlashCommand
-	EffortCaps           map[string]string
-	EffortCapSources     []ClaudeSettingsEffortSource
-	GlobalMaxEffort      string
-	ScopedLimitName      string
-	UnavailableReason    string
-	UsageLimits          *usagesvc.ProviderAccountLimits
-	ProbeCwd             string
-	SettingsFingerprint  string
+	Version             string
+	Email               string
+	WorkspaceID         string
+	SubscriptionType    string
+	TokenSource         string
+	APIKeySource        string
+	APIProvider         string
+	CustomEndpoint      string
+	FastModeState       string
+	Models              []ModelOption
+	ModelRoutes         map[string]string
+	SlashCommands       []string
+	SlashCommandDetails []ClaudeSlashCommand
+	EffortCaps          map[string]string
+	EffortCapSources    []ClaudeSettingsEffortSource
+	GlobalMaxEffort     string
+	ScopedLimitName     string
+	UnavailableReason   string
+	UsageLimits         *usagesvc.ProviderAccountLimits
+	ProbeCwd            string
+	SettingsFingerprint string
 }
 
 // ClaudeProbeFunc overrides the live Claude CLI probe in deterministic unit/UI tests.

@@ -352,7 +352,7 @@ func (s *Service) completeAntigravityTurn(ts *agyActiveTurnState, promptRes agyP
 			sessionID: ts.sessionID, turnID: ts.turnID, turnStatus: turnStatus,
 			terminalStatus: sessionStatus, errMsg: errMsg,
 			suppressUnread: turnStatus == "interrupted" || willDrainQueue || hasBgWork || sess.IsHiddenChild(),
-			skipUnread: !persistTurn, markSideChat: persistTurn && turnStatus == "completed",
+			skipUnread:     !persistTurn, markSideChat: persistTurn && turnStatus == "completed",
 		}, willDrainQueue, schedHandlesPostTurn)
 		if persistTurn && hasBgWork && !holdRunning && !s.hasBackgroundWorkForSession(ts.sessionID, time.Now()) {
 			s.flushDeferredBackgroundUnread(ts.sessionID)

@@ -16,6 +16,7 @@ import (
 
 	"kong/internal/agentsvc"
 	"kong/internal/creation"
+	"kong/internal/daemonctl"
 	"kong/internal/kongrpc"
 )
 
@@ -67,16 +68,17 @@ func TestCreationMethodsOpenToggleExportAndUpgradeMigration(t *testing.T) {
 
 	tr := &stubCodexTransport{}
 
-	cfg, err := kongrpc.ResolveConfig(kongrpc.Config{
+	cfg, err := daemonctl.ResolveConfig(daemonctl.Config{
 		StateDir: stateDir,
-		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
-			return tr, "/usr/local/bin/codex", nil
-		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv, err := NewServer(cfg, log.New(io.Discard, "", 0))
+	srv, err := NewServer(cfg, log.New(io.Discard, "", 0), WithServerDeps(ServerDeps{
+		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
+			return tr, "/usr/local/bin/codex", nil
+		},
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,7 +252,7 @@ func TestCreationBundleInfoReanchorsMovedBundleAndOpenSessionBootstrapsDirectly(
 		t.Fatal(err)
 	}
 
-	cfg, err := kongrpc.ResolveConfig(kongrpc.Config{StateDir: stateDir})
+	cfg, err := daemonctl.ResolveConfig(daemonctl.Config{StateDir: stateDir})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -375,7 +377,7 @@ func TestCreationOnDemandSourceDownloadAndNonBlockingOpen(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	cfg, err := kongrpc.ResolveConfig(kongrpc.Config{StateDir: stateDir})
+	cfg, err := daemonctl.ResolveConfig(daemonctl.Config{StateDir: stateDir})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -505,16 +507,17 @@ func TestCreationVersionSaveRenameCheckoutStageAndDeleteRPCs(t *testing.T) {
 	}
 
 	tr := &stubCodexTransport{}
-	cfg, err := kongrpc.ResolveConfig(kongrpc.Config{
+	cfg, err := daemonctl.ResolveConfig(daemonctl.Config{
 		StateDir: stateDir,
-		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
-			return tr, "/usr/local/bin/codex", nil
-		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv, err := NewServer(cfg, log.New(io.Discard, "", 0))
+	srv, err := NewServer(cfg, log.New(io.Discard, "", 0), WithServerDeps(ServerDeps{
+		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
+			return tr, "/usr/local/bin/codex", nil
+		},
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -688,7 +691,7 @@ func TestCreationStatusRefreshesWorktreeDirtyViaFastCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cfg, err := kongrpc.ResolveConfig(kongrpc.Config{StateDir: stateDir})
+	cfg, err := daemonctl.ResolveConfig(daemonctl.Config{StateDir: stateDir})
 	if err != nil {
 		t.Fatal(err)
 	}

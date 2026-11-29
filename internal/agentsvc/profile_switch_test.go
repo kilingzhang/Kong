@@ -158,7 +158,7 @@ func TestProviderSwitchServiceFourStatesAndHandoffCaps(t *testing.T) {
 	}
 
 	// Verify UTF-8 safe byte caps: UnifiedDiff <= 64 KiB and RecentCommands[].StderrTail <= 8 KiB.
-	multiByteDiff := strings.Repeat("修改行-αβγ\n", 10000)  // > 100 KiB multi-byte UTF-8
+	multiByteDiff := strings.Repeat("修改行-αβγ\n", 10000) // > 100 KiB multi-byte UTF-8
 	multiByteTail := strings.Repeat("错误输出-δεζ\n", 2000) // > 24 KiB multi-byte UTF-8
 	bundle := BuildHandoffBundle(
 		"plan_to_exec",

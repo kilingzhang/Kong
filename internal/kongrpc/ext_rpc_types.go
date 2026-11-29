@@ -1,6 +1,9 @@
 package kongrpc
 
-import "kong/internal/agentsvc"
+import (
+	"kong/internal/agentsvc"
+	"kong/internal/kongproto"
+)
 
 // ExtensionStatusInfo combines persisted record, manifest metadata, and live process status for UI/CLI.
 type ExtensionStatusInfo struct {
@@ -21,7 +24,7 @@ type ExtensionStatusInfo struct {
 type PluginCatalogOutput struct {
 	Extensions []ExtensionStatusInfo  `json:"extensions"`
 	Catalog    []OfficialCatalogEntry `json:"catalog"`
-	Plugins    []PluginInfo           `json:"plugins,omitempty"`
+	Plugins    []kongproto.PluginInfo `json:"plugins,omitempty"`
 }
 
 type PluginCheckUpdateInput struct {

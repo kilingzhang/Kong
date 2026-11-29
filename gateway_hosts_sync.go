@@ -7,16 +7,17 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 )
 
-func (a *app) currentKnownPeerRevisions() map[string]kongrpc.PeerIndexCursor {
+func (a *app) currentKnownPeerRevisions() map[string]kongproto.PeerIndexCursor {
 	if a == nil {
 		return nil
 	}
 	a.gw.mu.RLock()
 	defer a.gw.mu.RUnlock()
-	var out map[string]kongrpc.PeerIndexCursor
+	var out map[string]kongproto.PeerIndexCursor
 	for id, st := range a.gw.nodes {
 		if st == nil || st.Summary.IsIngress {
 			continue
@@ -27,9 +28,9 @@ func (a *app) currentKnownPeerRevisions() map[string]kongrpc.PeerIndexCursor {
 			continue
 		}
 		if out == nil {
-			out = make(map[string]kongrpc.PeerIndexCursor)
+			out = make(map[string]kongproto.PeerIndexCursor)
 		}
-		out[id] = kongrpc.PeerIndexCursor{InstanceID: inst, Revision: rev}
+		out[id] = kongproto.PeerIndexCursor{InstanceID: inst, Revision: rev}
 	}
 	return out
 }
@@ -59,7 +60,7 @@ func (a *app) syncRemoteHostsFromLocalServer() {
 		}()
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 		defer cancel()
-		var out kongrpc.HostsListOutput
+		var out kongproto.HostsListOutput
 		if _, err := a.callServerNode(ctx, localServerID, "hosts.list", nil, &out); err == nil {
 			a.postHubUIUpdate(func() {
 				a.applyHostsListOutput(out)
@@ -136,7 +137,7 @@ func (a *app) applyMeshNodesSnapshotWithOptions(nodes []kongrpc.MeshNodeSummary,
 			kongrpc.NormalizeNodeConfig(&cp)
 			st.NodeConfig = &cp
 			if a.gw.nodeConfigs == nil {
-				a.gw.nodeConfigs = make(map[string]kongrpc.NodeConfig)
+				a.gw.nodeConfigs = make(map[string]kongproto.NodeConfig)
 			}
 			a.gw.nodeConfigs[id] = cp
 		}
@@ -296,13 +297,13 @@ func isMeshNodeConfirmedOffline(id string, st *meshNodeState) bool {
 	if st.connected || st.connecting || st.installing {
 		return false
 	}
-	if st.presence.state == kongrpc.NodePresenceRestarting {
+	if st.presence.state == kongproto.NodePresenceRestarting {
 		return false
 	}
 	if st.record.Disabled || st.authFailed || st.record.AuthFailed {
 		return true
 	}
-	return st.presence.dormant || kongrpc.IsDormantPresenceState(st.presence.state)
+	return st.presence.dormant || kongproto.IsDormantPresenceState(st.presence.state)
 }
 
 func (a *app) isRemoteHostConfirmedOffline(serverID string) bool {

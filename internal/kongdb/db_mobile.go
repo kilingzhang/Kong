@@ -9,10 +9,10 @@ func OpenStateDir(_ string) (*DB, error) { return nil, ErrUnsupported }
 func OpenExistingStateDir(_ string) (*DB, bool, error) {
 	return nil, false, ErrUnsupported
 }
-func Open(_ string) (*DB, error) { return nil, ErrUnsupported }
-func (db *DB) Path() string                 { return "" }
-func (db *DB) Clone() *DB                   { return nil }
-func (db *DB) Close() error                 { return nil }
+func Open(_ string) (*DB, error)           { return nil, ErrUnsupported }
+func (db *DB) Path() string                { return "" }
+func (db *DB) Clone() *DB                  { return nil }
+func (db *DB) Close() error                { return nil }
 func (db *DB) SetFailWritesForTest(_ bool) {}
 
 func (db *DB) GetConfig(_ string) (ConfigRow, bool, error) {
@@ -32,33 +32,35 @@ func (db *DB) DeleteConfig(_ string) error { return ErrUnsupported }
 func (db *DB) GetNodeIdentity() (NodeIdentity, bool, error) {
 	return NodeIdentity{}, false, ErrUnsupported
 }
-func (db *DB) UpsertNodeIdentity(_ NodeIdentity) error         { return ErrUnsupported }
-func (db *DB) UpdateICloudBinding(_, _ string, _ int64) error  { return ErrUnsupported }
-func (db *DB) ListPeerNodes() ([]PeerNodeRow, error)           { return nil, ErrUnsupported }
-func (db *DB) GetPeerNode(_ string) (PeerNodeRow, bool, error) { return PeerNodeRow{}, false, ErrUnsupported }
+func (db *DB) UpsertNodeIdentity(_ NodeIdentity) error        { return ErrUnsupported }
+func (db *DB) UpdateICloudBinding(_, _ string, _ int64) error { return ErrUnsupported }
+func (db *DB) ListPeerNodes() ([]PeerNodeRow, error)          { return nil, ErrUnsupported }
+func (db *DB) GetPeerNode(_ string) (PeerNodeRow, bool, error) {
+	return PeerNodeRow{}, false, ErrUnsupported
+}
 func (db *DB) GetPeerNodeByHostID(_ string) (PeerNodeRow, bool, error) {
 	return PeerNodeRow{}, false, ErrUnsupported
 }
-func (db *DB) UpsertPeerNode(_ PeerNodeRow) error                         { return ErrUnsupported }
-func (db *DB) ReplacePeerNodes(_ []PeerNodeRow) error                     { return ErrUnsupported }
-func (db *DB) DeletePeerNode(_ string) (bool, error)                      { return false, ErrUnsupported }
-func (db *DB) DeletePeerNodesBySource(_ string) (int64, error)            { return 0, ErrUnsupported }
+func (db *DB) UpsertPeerNode(_ PeerNodeRow) error              { return ErrUnsupported }
+func (db *DB) ReplacePeerNodes(_ []PeerNodeRow) error          { return ErrUnsupported }
+func (db *DB) DeletePeerNode(_ string) (bool, error)           { return false, ErrUnsupported }
+func (db *DB) DeletePeerNodesBySource(_ string) (int64, error) { return 0, ErrUnsupported }
 func (db *DB) SetPeerNodeAuthFailure(_ string, _ bool, _ string, _ int64) error {
 	return ErrUnsupported
 }
-func (db *DB) ListPairedDevices() ([]PairedDeviceRow, error)       { return nil, ErrUnsupported }
-func (db *DB) UpsertPairedDevice(_ PairedDeviceRow) error          { return ErrUnsupported }
-func (db *DB) ReplacePairedDevices(_ []PairedDeviceRow) error      { return ErrUnsupported }
-func (db *DB) DeletePairedDevice(_ string) (bool, error)           { return false, ErrUnsupported }
-func (db *DB) DeletePairedDevicesByKind(_ string) (int64, error)   { return 0, ErrUnsupported }
-func (db *DB) LoadAgentStore() (AgentStoreState, error)            { return AgentStoreState{}, ErrUnsupported }
-func (db *DB) SaveAgentStore(_ AgentStoreState) error              { return ErrUnsupported }
-func (db *DB) ListDrafts() ([]DraftRow, error)                     { return nil, ErrUnsupported }
-func (db *DB) PutDraft(_ DraftRow) error                           { return ErrUnsupported }
-func (db *DB) DeleteDraft(_ string) error                          { return ErrUnsupported }
-func (db *DB) ReplaceDrafts(_ []DraftRow) error                    { return ErrUnsupported }
-func (db *DB) ListAllTurnOverlays() ([]TurnOverlayRow, error)      { return nil, ErrUnsupported }
-func (db *DB) PutTurnOverlay(_, _, _ string, _ int64) error        { return ErrUnsupported }
+func (db *DB) ListPairedDevices() ([]PairedDeviceRow, error)     { return nil, ErrUnsupported }
+func (db *DB) UpsertPairedDevice(_ PairedDeviceRow) error        { return ErrUnsupported }
+func (db *DB) ReplacePairedDevices(_ []PairedDeviceRow) error    { return ErrUnsupported }
+func (db *DB) DeletePairedDevice(_ string) (bool, error)         { return false, ErrUnsupported }
+func (db *DB) DeletePairedDevicesByKind(_ string) (int64, error) { return 0, ErrUnsupported }
+func (db *DB) LoadAgentStore() (AgentStoreState, error)          { return AgentStoreState{}, ErrUnsupported }
+func (db *DB) SaveAgentStore(_ AgentStoreState) error            { return ErrUnsupported }
+func (db *DB) ListDrafts() ([]DraftRow, error)                   { return nil, ErrUnsupported }
+func (db *DB) PutDraft(_ DraftRow) error                         { return ErrUnsupported }
+func (db *DB) DeleteDraft(_ string) error                        { return ErrUnsupported }
+func (db *DB) ReplaceDrafts(_ []DraftRow) error                  { return ErrUnsupported }
+func (db *DB) ListAllTurnOverlays() ([]TurnOverlayRow, error)    { return nil, ErrUnsupported }
+func (db *DB) PutTurnOverlay(_, _, _ string, _ int64) error      { return ErrUnsupported }
 func (db *DB) GetEngineSessionState(_, _ string) (string, int64, bool, error) {
 	return "", 0, false, ErrUnsupported
 }

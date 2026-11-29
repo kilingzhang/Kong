@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui/markdown"
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
 	"math"
 	"os"
 	"strings"
@@ -142,7 +142,7 @@ func (a *app) appVersion() string {
 	if v := strings.TrimSpace(mygo.App.Version()); v != "" && v != "0.0.0" {
 		return v
 	}
-	return kongrpc.Version
+	return kongproto.Version
 }
 
 // startUpdaterRuntime syncs the update channel preference, arms the single-shot

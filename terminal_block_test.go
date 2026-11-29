@@ -20,6 +20,8 @@ import (
 	"kong/internal/testpreview"
 
 	"kong/internal/client/gateway"
+	"kong/internal/daemonctl"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 )
 
@@ -39,7 +41,7 @@ func startIsolatedTestKongdWithShell(t *testing.T, extraListeners []string, onEv
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := kongrpc.Config{
+	cfg := daemonctl.Config{
 		StateDir:       stateDir,
 		DisableMCPHTTP: true,
 		ExtraListeners: extraListeners,
@@ -62,7 +64,7 @@ func startIsolatedTestKongdWithShell(t *testing.T, extraListeners []string, onEv
 	deadline := time.Now().Add(6 * time.Second)
 	for time.Now().Before(deadline) {
 		c, b, cErr := kongrpc.Connect(runCtx, kongrpc.ClientOptions{
-			Config:          kongrpc.Config{StateDir: stateDir},
+			Config:          daemonctl.Config{StateDir: stateDir},
 			ClientLabel:     "test-terminal",
 			WantDataTickets: true,
 			AutoStart:       false,
@@ -119,7 +121,7 @@ func attachTestTerminalKongd(t *testing.T, a *app) (*kongd.Server, *kongrpc.Clie
 
 // peerTestKongdNodes pairs remoteCli into localCli's PeerHub over loopback TCP
 // and waits until localCli's mesh.nodes.list reports peerID online.
-func peerTestKongdNodes(t *testing.T, localCli, remoteCli *kongrpc.Client, peerID, label string) (kongrpc.HostRecord, kongrpc.ServerStatus) {
+func peerTestKongdNodes(t *testing.T, localCli, remoteCli *kongrpc.Client, peerID, label string) (kongproto.HostRecord, kongproto.ServerStatus) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -141,7 +143,7 @@ func peerTestKongdNodes(t *testing.T, localCli, remoteCli *kongrpc.Client, peerI
 	if tcpEP == "" {
 		t.Fatalf("remote kongd %q missing tcp listener", peerID)
 	}
-	putOut, err := localCli.PutHost(ctx, kongrpc.HostRecord{
+	putOut, err := localCli.PutHost(ctx, kongproto.HostRecord{
 		ID:        peerID,
 		HostID:    st.HostID,
 		Label:     label,
@@ -164,7 +166,7 @@ func peerTestKongdNodes(t *testing.T, localCli, remoteCli *kongrpc.Client, peerI
 		time.Sleep(30 * time.Millisecond)
 	}
 	t.Fatalf("timed out waiting for peer %q to come online in PeerHub", putOut.Host.ID)
-	return kongrpc.HostRecord{}, kongrpc.ServerStatus{}
+	return kongproto.HostRecord{}, kongproto.ServerStatus{}
 }
 
 func waitTerminalContains(t *testing.T, tt *testpreview.Tester, v *terminalBlockView, needle string) {

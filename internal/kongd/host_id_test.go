@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"kong/internal/kongdb"
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
 )
 
 func loadOrCreateHostID(stateDir string) (string, error) {
@@ -64,7 +64,7 @@ func TestLocalHostIDAndLookupHostRecordByHostID(t *testing.T) {
 	}
 
 	remoteHID := "hostid:0123456789abcdef0123456789abcdef"
-	if _, err := PutHostRecordInStateDir(stateDir, kongrpc.HostRecord{
+	if _, err := PutHostRecordInStateDir(stateDir, kongproto.HostRecord{
 		ID:        "host:peer-x",
 		Label:     "Peer X",
 		HostID:    remoteHID,

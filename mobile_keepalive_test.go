@@ -21,6 +21,7 @@ import (
 	"kong/internal/testpreview"
 
 	"kong/internal/client/gateway"
+	"kong/internal/daemonctl"
 	"kong/internal/kongrpc"
 )
 
@@ -305,7 +306,7 @@ func TestMobileResumeDetectsZombieAndFastResumesWithToken(t *testing.T) {
 	tcpAddr := tmpLn.Addr().String()
 	_ = tmpLn.Close()
 
-	srv, err := kongd.NewServer(kongrpc.Config{
+	srv, err := kongd.NewServer(daemonctl.Config{
 		StateDir:       stateDir,
 		SocketPath:     sockPath,
 		Endpoint:       "unix://" + sockPath,
@@ -350,7 +351,7 @@ func TestMobileResumeDetectsZombieAndFastResumesWithToken(t *testing.T) {
 	})
 
 	cli, boot, err := kongrpc.Connect(context.Background(), kongrpc.ClientOptions{
-		Config: kongrpc.Config{
+		Config: daemonctl.Config{
 			StateDir: stateDir,
 			Endpoint: "ws://" + proxy.Addr(),
 		},
@@ -413,7 +414,7 @@ func TestMobileFastResumeReattachesActiveSessionAndReplaysEvents(t *testing.T) {
 	tcpAddr := tmpLn.Addr().String()
 	_ = tmpLn.Close()
 
-	srv, err := kongd.NewServer(kongrpc.Config{
+	srv, err := kongd.NewServer(daemonctl.Config{
 		StateDir:       stateDir,
 		SocketPath:     sockPath,
 		Endpoint:       "unix://" + sockPath,
@@ -537,7 +538,7 @@ func TestMobileFastResumeReattachesActiveSessionAndReplaysEvents(t *testing.T) {
 
 	const initialGen uint64 = 1
 	cli, boot, err := kongrpc.Connect(context.Background(), kongrpc.ClientOptions{
-		Config: kongrpc.Config{
+		Config: daemonctl.Config{
 			StateDir: stateDir,
 			Endpoint: "ws://" + proxy.Addr(),
 		},

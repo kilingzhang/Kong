@@ -7,7 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/client/hostsys"
 	"kong/internal/creation"
-	"kong/internal/kongrpc"
+	"kong/internal/daemonctl"
 	"log"
 	"math"
 	"os"
@@ -303,7 +303,7 @@ func (a *app) clearCreationBootSentinel() {
 	if a.subsystems.launchOpts.Canary {
 		return
 	}
-	cfg, err := kongrpc.ResolveConfig(kongrpc.Config{StateDir: a.server.cfg.StateDir})
+	cfg, err := daemonctl.ResolveConfig(daemonctl.Config{StateDir: a.server.cfg.StateDir})
 	if err != nil || cfg.StateDir == "" {
 		return
 	}

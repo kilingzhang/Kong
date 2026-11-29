@@ -22,9 +22,9 @@ const (
 )
 
 var (
-	datedSpecRe   = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}-.*\.md$`)
-	specStatusRe  = regexp.MustCompile(`(?im)^(?:- \*\*Status\*\*|Status|- \*\*状态\*\*|状态)\s*[:：]\s*(.+)$`)
-	specDraftRe   = regexp.MustCompile(`(?i)^\s*(?:Draft|In Progress|草稿|进行中)\b`)
+	datedSpecRe  = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}-.*\.md$`)
+	specStatusRe = regexp.MustCompile(`(?im)^(?:- \*\*Status\*\*|Status|- \*\*状态\*\*|状态)\s*[:：]\s*(.+)$`)
+	specDraftRe  = regexp.MustCompile(`(?i)^\s*(?:Draft|In Progress|草稿|进行中)\b`)
 )
 
 // RPCCandidate identifies a kongd control method literal with zero non-kongd Go references.

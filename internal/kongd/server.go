@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"kong/internal/agentsvc"
+	"kong/internal/daemonctl"
 	"kong/internal/devicesvc"
 	_ "kong/internal/fdlimit"
 	"kong/internal/kongdb"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/resourcediag"
 	"kong/internal/termsvc"
@@ -81,15 +83,15 @@ type ctxKeyPrincipal struct{}
 
 type shutdownAfterResponseKey struct{}
 
-func principalFromContext(ctx context.Context) kongrpc.Principal {
-	if p, ok := ctx.Value(ctxKeyPrincipal{}).(kongrpc.Principal); ok {
+func principalFromContext(ctx context.Context) kongproto.Principal {
+	if p, ok := ctx.Value(ctxKeyPrincipal{}).(kongproto.Principal); ok {
 		return p
 	}
-	return kongrpc.Principal{Kind: "anonymous", Transport: "unknown", Display: "anonymous"}
+	return kongproto.Principal{Kind: "anonymous", Transport: "unknown", Display: "anonymous"}
 }
 
 // MethodHandler handles a custom Go RPC method registered on Server.
-type MethodHandler func(ctx context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError)
+type MethodHandler func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError)
 
 type goMethodEntry struct {
 	description string
@@ -101,8 +103,8 @@ type clientState struct {
 	RemoteControl  bool
 	ID             string
 	ReconnectToken string
-	Principal      kongrpc.Principal
-	Info           *kongrpc.ClientSelfInfo
+	Principal      kongproto.Principal
+	Info           *kongproto.ClientSelfInfo
 	ActiveConn     *controlConn
 	DisconnectedAt time.Time
 }
@@ -113,14 +115,14 @@ type orderedWork struct {
 }
 
 type controlRequest struct {
-	kongrpc.RequestMessage
+	kongproto.RequestMessage
 	admittedAt time.Time
 }
 
 type controlConn struct {
 	ws        *kongrpc.WSConn
 	rev       int
-	principal kongrpc.Principal
+	principal kongproto.Principal
 	client    *clientState
 	logger    *log.Logger
 	features  map[string]bool
@@ -137,7 +139,7 @@ type controlConn struct {
 	doneCh          chan struct{}
 }
 
-func newControlConn(ws *kongrpc.WSConn, rev int, p kongrpc.Principal, cl *clientState, features ...string) *controlConn {
+func newControlConn(ws *kongrpc.WSConn, rev int, p kongproto.Principal, cl *clientState, features ...string) *controlConn {
 	var featMap map[string]bool
 	if len(features) > 0 {
 		featMap = make(map[string]bool, len(features))
@@ -173,7 +175,7 @@ func (cc *controlConn) enqueueFramesLocked(frames [][]byte) (string, bool) {
 	// chunks exceed MaxEventBacklog, while still enforcing MaxEventBacklog when
 	// frames are already piling up on a stalled consumer.
 	allowSingleOversized := len(frames) > 1 && cc.backlogBytes == 0
-	if !allowSingleOversized && cc.backlogBytes+totalBytes > kongrpc.MaxEventBacklog {
+	if !allowSingleOversized && cc.backlogBytes+totalBytes > kongproto.MaxEventBacklog {
 		return "outbound_backlog_bytes", false
 	}
 	if len(cc.outCh)+len(frames) > cap(cc.outCh) {
@@ -203,10 +205,10 @@ func (cc *controlConn) enqueueNodeEvent(nodeID, evType string, rawPayload json.R
 		return
 	}
 	cc.seq++
-	msg := kongrpc.EventMessage{
+	msg := kongproto.EventMessage{
 		Type: "event",
 		Seq:  cc.seq,
-		Payload: kongrpc.ControlEvent{
+		Payload: kongproto.ControlEvent{
 			Type:    evType,
 			NodeID:  nodeID,
 			Payload: rawPayload,
@@ -218,17 +220,17 @@ func (cc *controlConn) enqueueNodeEvent(nodeID, evType string, rawPayload json.R
 		return
 	}
 	var frames [][]byte
-	if len(encoded) > kongrpc.MaxMessageBytes {
-		if cc.supportsFeature(kongrpc.FeatureChunkedMessages) && len(encoded) <= kongrpc.MaxChunkedMessageBytes {
+	if len(encoded) > kongproto.MaxMessageBytes {
+		if cc.supportsFeature(kongproto.FeatureChunkedMessages) && len(encoded) <= kongproto.MaxChunkedMessageBytes {
 			cc.chunkSeq++
 			chunkID := fmt.Sprintf("ev-%d", cc.chunkSeq)
-			chunked, cErr := kongrpc.EncodeChunkedFrames(chunkID, encoded)
+			chunked, cErr := kongproto.EncodeChunkedFrames(chunkID, encoded)
 			if cErr != nil {
 				cc.closed = true
 				pending := len(cc.inflight)
 				cc.mu.Unlock()
-				cc.logConnectionFailure("event_enqueue", "event_too_large", kongrpc.WSCloseMessageTooBig, pending)
-				_ = cc.ws.CloseWithStatus(kongrpc.WSCloseMessageTooBig, "event exceeds message limit")
+				cc.logConnectionFailure("event_enqueue", "event_too_large", kongproto.WSCloseMessageTooBig, pending)
+				_ = cc.ws.CloseWithStatus(kongproto.WSCloseMessageTooBig, "event exceeds message limit")
 				return
 			}
 			frames = chunked
@@ -236,8 +238,8 @@ func (cc *controlConn) enqueueNodeEvent(nodeID, evType string, rawPayload json.R
 			cc.closed = true
 			pending := len(cc.inflight)
 			cc.mu.Unlock()
-			cc.logConnectionFailure("event_enqueue", "event_too_large", kongrpc.WSCloseMessageTooBig, pending)
-			_ = cc.ws.CloseWithStatus(kongrpc.WSCloseMessageTooBig, "event exceeds message limit")
+			cc.logConnectionFailure("event_enqueue", "event_too_large", kongproto.WSCloseMessageTooBig, pending)
+			_ = cc.ws.CloseWithStatus(kongproto.WSCloseMessageTooBig, "event exceeds message limit")
 			return
 		}
 	} else {
@@ -247,38 +249,38 @@ func (cc *controlConn) enqueueNodeEvent(nodeID, evType string, rawPayload json.R
 		cc.closed = true
 		pending := len(cc.inflight)
 		cc.mu.Unlock()
-		cc.logConnectionFailure("event_enqueue", reason, kongrpc.WSClosePolicyViolation, pending)
-		_ = cc.ws.CloseWithStatus(kongrpc.WSClosePolicyViolation, "event backlog exceeded")
+		cc.logConnectionFailure("event_enqueue", reason, kongproto.WSClosePolicyViolation, pending)
+		_ = cc.ws.CloseWithStatus(kongproto.WSClosePolicyViolation, "event backlog exceeded")
 		return
 	}
 	cc.mu.Unlock()
 }
 
-func (s *Server) sendResponse(cc *controlConn, req controlRequest, resp kongrpc.ResponseMessage) {
+func (s *Server) sendResponse(cc *controlConn, req controlRequest, resp kongproto.ResponseMessage) {
 	encoded, err := json.Marshal(resp)
 	if err != nil {
-		s.logRequestFailure(cc, req, "response_encode", "invalid_response", kongrpc.ErrCodeInternal, http.StatusInternalServerError)
+		s.logRequestFailure(cc, req, "response_encode", "invalid_response", kongproto.ErrCodeInternal, http.StatusInternalServerError)
 		return
 	}
 	var frames [][]byte
-	if len(encoded) > kongrpc.MaxMessageBytes {
-		if cc.supportsFeature(kongrpc.FeatureChunkedMessages) && len(encoded) <= kongrpc.MaxChunkedMessageBytes {
+	if len(encoded) > kongproto.MaxMessageBytes {
+		if cc.supportsFeature(kongproto.FeatureChunkedMessages) && len(encoded) <= kongproto.MaxChunkedMessageBytes {
 			cc.mu.Lock()
 			cc.chunkSeq++
 			chunkID := fmt.Sprintf("resp-%d", cc.chunkSeq)
 			cc.mu.Unlock()
-			chunked, cErr := kongrpc.EncodeChunkedFrames(chunkID, encoded)
+			chunked, cErr := kongproto.EncodeChunkedFrames(chunkID, encoded)
 			if cErr == nil {
 				frames = chunked
 			}
 		}
 		if frames == nil {
-			s.logRequestFailure(cc, req, "response_encode", "response_too_large", kongrpc.ErrCodeTooLarge, http.StatusRequestEntityTooLarge)
-			resp = kongrpc.ResponseMessage{
+			s.logRequestFailure(cc, req, "response_encode", "response_too_large", kongproto.ErrCodeTooLarge, http.StatusRequestEntityTooLarge)
+			resp = kongproto.ResponseMessage{
 				Type:  "response",
 				ID:    resp.ID,
 				Seq:   resp.Seq,
-				Error: kongrpc.NewAPIError(kongrpc.ErrCodeTooLarge, 413, "response exceeds max_message_bytes"),
+				Error: kongproto.NewAPIError(kongproto.ErrCodeTooLarge, 413, "response exceeds max_message_bytes"),
 			}
 			encoded, _ = json.Marshal(resp)
 			frames = [][]byte{encoded}
@@ -294,8 +296,8 @@ func (s *Server) sendResponse(cc *controlConn, req controlRequest, resp kongrpc.
 	if reason, ok := cc.enqueueFramesLocked(frames); !ok {
 		cc.closed = true
 		cc.mu.Unlock()
-		s.logRequestFailure(cc, req, "response_enqueue", reason, kongrpc.ErrCodeClientUnavailable, 0)
-		_ = cc.ws.CloseWithStatus(kongrpc.WSClosePolicyViolation, "event backlog exceeded")
+		s.logRequestFailure(cc, req, "response_enqueue", reason, kongproto.ErrCodeClientUnavailable, 0)
+		_ = cc.ws.CloseWithStatus(kongproto.WSClosePolicyViolation, "event backlog exceeded")
 		return
 	}
 	cc.mu.Unlock()
@@ -306,16 +308,16 @@ type Server struct {
 	resources       *resourcediag.Recorder
 	protection      *hostResourceProtection
 	managementMu    sync.Mutex
-	settings        kongrpc.ServerSettings
-	network         kongrpc.NetworkStatus
+	settings        kongproto.ServerSettings
+	network         kongproto.NetworkStatus
 	transports      networkTransportRuntime
 	remoteHost      *RemoteHostManager
 	extMgr          *ExtensionManager
 	overlays        *OverlayStore
 	translator      *translatePlugin
 	db              *kongdb.DB
-	commandResults  map[string]kongrpc.CommandResult
-	cfg             kongrpc.Config
+	commandResults  map[string]kongproto.CommandResult
+	cfg             daemonctl.Config
 	hostID          string
 	machineSlot     string
 	instanceID      string
@@ -329,7 +331,7 @@ type Server struct {
 	configGen       uint64
 	goMethods       map[string]goMethodEntry
 	modules         []ServerModule
-	listeners       []kongrpc.ListenerInfo
+	listeners       []kongproto.ListenerInfo
 	clients         map[string]*clientState
 	tokens          map[string]string // reconnectToken -> clientID
 	pendingPerforms map[string]pendingPerformEntry
@@ -340,14 +342,44 @@ type Server struct {
 	terms           *termsvc.Service
 	devices         *devicesvc.Service
 	docs            configDocStore
-	meshProfile     kongrpc.MeshProfile
-	nodeConfig      kongrpc.NodeConfig
+	meshProfile     kongproto.MeshProfile
+	nodeConfig      kongproto.NodeConfig
 	creation        creationRuntime
 	lifecycle       serverLifecycleState
+	deps            ServerDeps
 }
 
-func NewServer(cfg kongrpc.Config, logger *log.Logger) (*Server, error) {
-	resolved, err := kongrpc.ResolveConfig(cfg)
+// ServerDeps supplies server-only provider factories and native remote-host
+// callbacks so daemon configuration stays decoupled from server domain types.
+type ServerDeps struct {
+	CodexTransportFactory  agentsvc.CodexMockTransportFactory
+	AntigravityConnFactory agentsvc.AntigravityConnFactory
+	ClaudeProbe            agentsvc.ClaudeProbeFunc
+	AgentDrivers           map[string]agentsvc.ProviderDriver
+	WorktreeManager        agentsvc.WorktreeManager
+	RemoteHostFactory      func() (kongproto.RemoteHostBackend, error)
+	RemoteHostEnv          *kongproto.RemoteHostEnvironment
+	LocalUIVerifier        kongproto.RemoteHostLocalUIVerifier
+}
+
+// ServerOption configures optional dependencies passed to NewServer.
+type ServerOption func(*ServerDeps)
+
+// WithServerDeps installs server-side runtime factories and overrides.
+func WithServerDeps(deps ServerDeps) ServerOption {
+	return func(d *ServerDeps) {
+		*d = deps
+	}
+}
+
+func NewServer(cfg daemonctl.Config, logger *log.Logger, opts ...ServerOption) (*Server, error) {
+	var deps ServerDeps
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&deps)
+		}
+	}
+	resolved, err := daemonctl.ResolveConfig(cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -395,6 +427,7 @@ func NewServer(cfg kongrpc.Config, logger *log.Logger) (*Server, error) {
 		lifecycle: serverLifecycleState{
 			shutdownCh: make(chan struct{}),
 		},
+		deps: deps,
 	}
 	if err := s.loadServerSettings(); err != nil {
 		_ = db.Close()
@@ -428,8 +461,8 @@ func NewServer(cfg kongrpc.Config, logger *log.Logger) (*Server, error) {
 
 	schedRuntime, err := AttachSchedulingRuntime(agentSvc, SchedulingRuntimeOptions{
 		KongExecutable: exePath,
-		Drivers:        resolved.AgentDrivers,
-		Worktrees:      resolved.WorktreeManager,
+		Drivers:        deps.AgentDrivers,
+		Worktrees:      deps.WorktreeManager,
 		DisableMCPHTTP: resolved.DisableMCPHTTP,
 		RemoteDialer:   s.dialRemoteAgentHost,
 	})

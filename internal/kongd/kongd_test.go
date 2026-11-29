@@ -6,6 +6,8 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"kong/internal/daemonctl"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"log"
 	"os"
@@ -32,8 +34,8 @@ func TestMain(m *testing.M) {
 		fs.Var(&extra, "extra-listen", "")
 		_ = fs.Parse(os.Args[3:])
 
-		sockPath, _ := kongrpc.ParseUnixEndpoint(*listen)
-		srv, err := NewServer(kongrpc.Config{
+		sockPath, _ := kongproto.ParseUnixEndpoint(*listen)
+		srv, err := NewServer(daemonctl.Config{
 			StateDir:       *stateDir,
 			SocketPath:     sockPath,
 			Endpoint:       *listen,
@@ -64,13 +66,13 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-func startTestDaemon(t *testing.T, stateDir string) kongrpc.Config {
+func startTestDaemon(t *testing.T, stateDir string) daemonctl.Config {
 	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	resolved, err := kongrpc.ResolveConfig(kongrpc.Config{
+	resolved, err := daemonctl.ResolveConfig(daemonctl.Config{
 		StateDir:   stateDir,
 		Executable: exe,
 		DetachMode: "setsid",
@@ -81,7 +83,7 @@ func startTestDaemon(t *testing.T, stateDir string) kongrpc.Config {
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 		defer cancel()
-		_ = kongrpc.Stop(ctx, resolved, kongrpc.StopOptions{})
+		_ = daemonctl.Stop(ctx, resolved, daemonctl.StopOptions{})
 	})
 	return resolved
 }
@@ -109,7 +111,7 @@ func TestDaemonAdoptionAndSharedStateSync(t *testing.T) {
 
 	// 2. Client 1 closes cleanly (1000). Daemon stays alive; Start() adopts it.
 	c1.Close(ctx)
-	startRes, err := kongrpc.Start(ctx, resolved)
+	startRes, err := daemonctl.Start(ctx, resolved)
 	if err != nil || !startRes.Adopted || startRes.Started {
 		t.Fatalf("expected idempotent adoption, got %+v err=%v", startRes, err)
 	}
@@ -184,7 +186,7 @@ func TestReconnectTokenCausalSeqAndReverseRPC(t *testing.T) {
 	var perfRes struct {
 		Collapsed bool `json:"collapsed"`
 	}
-	seq, err := c2.Call(ctx, "client.perform", kongrpc.ClientPerformInput{
+	seq, err := c2.Call(ctx, "client.perform", kongproto.ClientPerformInput{
 		ClientID: boot1.ClientID,
 		Action:   "toggle_sidebar",
 		Args:     json.RawMessage(`{"source":"cli"}`),
@@ -196,14 +198,14 @@ func TestReconnectTokenCausalSeqAndReverseRPC(t *testing.T) {
 		t.Fatalf("unexpected reverse RPC result: %+v (seq=%d)", perfRes, seq)
 	}
 
-	if err := kongrpc.Stop(ctx, resolved, kongrpc.StopOptions{IfIdle: true}); err == nil {
+	if err := daemonctl.Stop(ctx, resolved, daemonctl.StopOptions{IfIdle: true}); err == nil {
 		t.Fatal("expected Stop(if_idle=true) to refuse while clients are connected")
 	}
 }
 
 func TestGoMethodRegistry(t *testing.T) {
 	stateDir := t.TempDir()
-	cfg, err := kongrpc.ResolveConfig(kongrpc.Config{StateDir: stateDir})
+	cfg, err := daemonctl.ResolveConfig(daemonctl.Config{StateDir: stateDir})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,7 +213,7 @@ func TestGoMethodRegistry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv.RegisterMethod("go.echo", "Native Go demo RPC method", false, func(_ context.Context, _ kongrpc.Principal, raw json.RawMessage) (any, *kongrpc.APIError) {
+	srv.RegisterMethod("go.echo", "Native Go demo RPC method", false, func(_ context.Context, _ kongproto.Principal, raw json.RawMessage) (any, *kongproto.APIError) {
 		var in map[string]any
 		_ = json.Unmarshal(raw, &in)
 		return map[string]any{"echo": in, "runtime": "go"}, nil
@@ -224,7 +226,7 @@ func TestGoMethodRegistry(t *testing.T) {
 
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		if st, pErr := kongrpc.ProbeStatus(srvCtx, cfg.SocketPath); pErr == nil && st.Running {
+		if st, pErr := daemonctl.ProbeStatus(srvCtx, cfg.SocketPath); pErr == nil && st.Running {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)
@@ -266,7 +268,7 @@ func TestGoMethodRegistry(t *testing.T) {
 
 func TestDetachedChildSurvivesSpawningClientProcessExit(t *testing.T) {
 	if os.Getenv("KONG_TEST_SPAWN_HELPER") == "1" {
-		cfg := kongrpc.Config{
+		cfg := daemonctl.Config{
 			StateDir:   os.Getenv("KONG_STATE_DIR"),
 			Executable: os.Args[0],
 			DetachMode: "setsid",
@@ -329,11 +331,11 @@ func TestBidirectionalCompatTranslator(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer cNew.Close(ctx)
-	if cNew.NegotiatedRevision() != kongrpc.CurrentAPIRevision {
-		t.Fatalf("expected negotiated revision %d, got %d", kongrpc.CurrentAPIRevision, cNew.NegotiatedRevision())
+	if cNew.NegotiatedRevision() != kongproto.CurrentAPIRevision {
+		t.Fatalf("expected negotiated revision %d, got %d", kongproto.CurrentAPIRevision, cNew.NegotiatedRevision())
 	}
-	if !cNew.SupportsFeature(kongrpc.FeatureMeshRouting) {
-		t.Fatalf("expected server welcome to advertise %q", kongrpc.FeatureMeshRouting)
+	if !cNew.SupportsFeature(kongproto.FeatureMeshRouting) {
+		t.Fatalf("expected server welcome to advertise %q", kongproto.FeatureMeshRouting)
 	}
 	rawStatus, err := cNew.CallRaw(ctx, "server.status", nil)
 	if err != nil || !strings.Contains(string(rawStatus), `"listeners"`) {
@@ -372,7 +374,7 @@ func TestControlConnEventStreamDoesNotLeakBacklogBytes(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(stateDir) })
 
-	resolved, err := kongrpc.ResolveConfig(kongrpc.Config{StateDir: stateDir})
+	resolved, err := daemonctl.ResolveConfig(daemonctl.Config{StateDir: stateDir})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -392,7 +394,7 @@ func TestControlConnEventStreamDoesNotLeakBacklogBytes(t *testing.T) {
 
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		if st, err := kongrpc.ProbeStatus(context.Background(), resolved.SocketPath); err == nil && st.Running {
+		if st, err := daemonctl.ProbeStatus(context.Background(), resolved.SocketPath); err == nil && st.Running {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)
@@ -440,7 +442,7 @@ func TestControlConnEventStreamDoesNotLeakBacklogBytes(t *testing.T) {
 		t.Fatalf("expected 128 events, got %d", received)
 	}
 
-	var status kongrpc.ServerStatus
+	var status kongproto.ServerStatus
 	if _, err := c.Call(ctx, "server.status", nil, &status); err != nil {
 		t.Fatalf("expected connection healthy after >12 MiB stream, got %v", err)
 	}
@@ -474,10 +476,10 @@ func TestControlConnEventStreamDoesNotLeakBacklogBytes(t *testing.T) {
 	}
 }
 
-func startInProcessExitEmptyServer(t *testing.T, overrides exitEmptyTiming) (kongrpc.Config, <-chan error) {
+func startInProcessExitEmptyServer(t *testing.T, overrides exitEmptyTiming) (daemonctl.Config, <-chan error) {
 	t.Helper()
 	t.Setenv(EnvRemoteHostLockDir, t.TempDir())
-	cfg, err := kongrpc.ResolveConfig(kongrpc.Config{
+	cfg, err := daemonctl.ResolveConfig(daemonctl.Config{
 		StateDir:  t.TempDir(),
 		ExitEmpty: true,
 	})
@@ -496,13 +498,13 @@ func startInProcessExitEmptyServer(t *testing.T, overrides exitEmptyTiming) (kon
 
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		if st, err := kongrpc.ProbeStatus(ctx, cfg.SocketPath); err == nil && st.Running {
+		if st, err := daemonctl.ProbeStatus(ctx, cfg.SocketPath); err == nil && st.Running {
 			return cfg, done
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
 	t.Fatalf("timed out waiting for in-process ExitEmpty server")
-	return kongrpc.Config{}, nil
+	return daemonctl.Config{}, nil
 }
 
 func TestServerExitEmptyLifecycle(t *testing.T) {

@@ -6,7 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"kong/internal/daemonctl"
 	"kong/internal/irohp2p"
+	"kong/internal/kongproto"
+	"kong/internal/transport/meshconn"
 	"kong/internal/transport/sshaskpass"
 	"net"
 	"net/http"
@@ -58,7 +61,7 @@ type ClientOptions struct {
 	Bootstrap ClientBootstrapOptions
 	// DisableChunkedMessages disables advertising FeatureChunkedMessages (used in tests).
 	DisableChunkedMessages bool
-	Config                 Config
+	Config                 daemonctl.Config
 	Endpoint               string // unix://, tcp://, ws://, wss://, http://, https://, ssh://
 	HostLabel              string
 	SSHAgent               string
@@ -73,7 +76,7 @@ type ClientOptions struct {
 	TLSConfig              *tls.Config
 	CustomDial             func(ctx context.Context) (net.Conn, error)
 	TailnetDial            func(ctx context.Context, network, addr string) (net.Conn, error)
-	P2PDial                func(ctx context.Context) (P2PDialResult, error)
+	P2PDial                func(ctx context.Context) (meshconn.P2PDialResult, error)
 	ClientLabel            string
 	ClientKind             string // "app", "cli", "agent"
 	Actions                []string
@@ -116,11 +119,11 @@ type Client struct {
 	resumed        bool
 	negotiatedRev  int
 	lastEventSeq   uint64
-	status         ServerStatus
-	state          StateSnapshot
+	status         kongproto.ServerStatus
+	state          kongproto.StateSnapshot
 	lastInstanceID string
 	lastIndexRev   uint64
-	lastPeerRevs   map[string]PeerIndexCursor
+	lastPeerRevs   map[string]kongproto.PeerIndexCursor
 	dataTickets    map[string]cachedDataTicket
 	connected      bool
 	closed         bool
@@ -128,7 +131,7 @@ type Client struct {
 	handshakeRTTMs atomic.Int64
 	liveRTTMs      atomic.Int64
 	mediaHTTP      *http.Client
-	pending        map[string]chan ResponseMessage
+	pending        map[string]chan kongproto.ResponseMessage
 	features       []string
 }
 
@@ -184,7 +187,7 @@ func ConnectControl(ctx context.Context, opts ClientOptions) (*Client, error) {
 		opts:        opts,
 		adopted:     adopted,
 		dataTickets: make(map[string]cachedDataTicket),
-		pending:     make(map[string]chan ResponseMessage),
+		pending:     make(map[string]chan kongproto.ResponseMessage),
 	}
 	if err := c.dialAndHandshake(ctx, ""); err != nil {
 		c.Close(ctx)
@@ -261,7 +264,7 @@ func (c *Client) dialTransport(ctx context.Context) (net.Conn, error) {
 	dialer := &net.Dialer{Timeout: 8 * time.Second, KeepAlive: 15 * time.Second}
 	switch {
 	case strings.HasPrefix(ep, "unix://"):
-		sock, err := ParseUnixEndpoint(ep)
+		sock, err := kongproto.ParseUnixEndpoint(ep)
 		if err != nil {
 			return nil, err
 		}
@@ -291,7 +294,7 @@ func (c *Client) dialTransport(ctx context.Context) (net.Conn, error) {
 		if _, _, sErr := net.SplitHostPort(addr); sErr != nil {
 			addr = net.JoinHostPort(addr, "443")
 		}
-		cfg := TlsConfigForEndpoint(tlsCfg, tlsFP, u.Hostname())
+		cfg := meshconn.TlsConfigForEndpoint(tlsCfg, tlsFP, u.Hostname())
 		if tailnetDial != nil {
 			rawConn, dErr := tailnetDial(ctx, "tcp", addr)
 			if dErr != nil {
@@ -325,7 +328,7 @@ func (c *Client) dialTransportWithPriority(ctx context.Context, priority int) (n
 	if err != nil {
 		return nil, err
 	}
-	setIrohStreamPriority(conn, priority)
+	meshconn.SetIrohStreamPriority(conn, priority)
 	return conn, nil
 }
 
@@ -402,7 +405,7 @@ func HTTPClientForOptions(opts ClientOptions, timeout time.Duration) (*http.Clie
 			},
 		}, "http://localhost", nil
 	case strings.HasPrefix(ep, "unix://"):
-		sock, err := ParseUnixEndpoint(ep)
+		sock, err := kongproto.ParseUnixEndpoint(ep)
 		if err != nil {
 			return nil, "", err
 		}
@@ -426,7 +429,7 @@ func HTTPClientForOptions(opts ClientOptions, timeout time.Duration) (*http.Clie
 		}
 		return &http.Client{
 			Timeout:   timeout,
-			Transport: &http.Transport{TLSClientConfig: TlsConfigForEndpoint(opts.TLSConfig, opts.TLSFingerprint, hostName)},
+			Transport: &http.Transport{TLSClientConfig: meshconn.TlsConfigForEndpoint(opts.TLSConfig, opts.TLSFingerprint, hostName)},
 		}, "https://" + strings.TrimPrefix(ep, "wss://"), nil
 	case strings.HasPrefix(ep, "http://"):
 		return &http.Client{Timeout: timeout}, strings.TrimRight(ep, "/"), nil
@@ -438,10 +441,10 @@ func HTTPClientForOptions(opts ClientOptions, timeout time.Duration) (*http.Clie
 		}
 		return &http.Client{
 			Timeout:   timeout,
-			Transport: &http.Transport{TLSClientConfig: TlsConfigForEndpoint(opts.TLSConfig, opts.TLSFingerprint, hostName)},
+			Transport: &http.Transport{TLSClientConfig: meshconn.TlsConfigForEndpoint(opts.TLSConfig, opts.TLSFingerprint, hostName)},
 		}, strings.TrimRight(ep, "/"), nil
 	case strings.HasPrefix(ep, "p2p://"):
-		irohID, _, ok := ParseP2PTarget(ep)
+		irohID, _, ok := kongproto.ParseP2PTarget(ep)
 		if !ok || irohID == "" {
 			return nil, "", fmt.Errorf("invalid Iroh P2P endpoint %q", ep)
 		}
@@ -452,16 +455,16 @@ func HTTPClientForOptions(opts ClientOptions, timeout time.Duration) (*http.Clie
 				DisableKeepAlives: true,
 				DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 					var (
-						res P2PDialResult
+						res meshconn.P2PDialResult
 						err error
 					)
 					if p2pDial != nil {
 						res, err = p2pDial(ctx)
 					} else {
-						res, err = DialIrohP2P(ctx, nil, IrohDialOptions{
+						res, err = meshconn.DialIrohP2P(ctx, nil, meshconn.IrohDialOptions{
 							EndpointID:  irohID,
 							RelayURL:    strings.TrimSpace(opts.IrohRelayURL),
-							DirectAddrs: FilterDialableIrohDirectAddrs(opts.IrohDirectAddrs),
+							DirectAddrs: kongproto.FilterDialableIrohDirectAddrs(opts.IrohDirectAddrs),
 						})
 					}
 					if err != nil {

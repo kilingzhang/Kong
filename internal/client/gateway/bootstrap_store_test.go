@@ -11,7 +11,9 @@ import (
 	"time"
 
 	"kong/internal/client/gateway"
+	"kong/internal/daemonctl"
 	"kong/internal/kongd"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 )
 
@@ -97,7 +99,7 @@ func TestMobileIngressFixedSelectionNeverAutoJumpsToAnotherHostOnOffline(t *test
 
 	startNode := func() (*kongd.Server, *kongrpc.Client, string, func()) {
 		dir := t.TempDir()
-		srv, err := kongd.NewServer(kongrpc.Config{
+		srv, err := kongd.NewServer(daemonctl.Config{
 			StateDir:       dir,
 			ExtraListeners: []string{"tcp://127.0.0.1:0"},
 		}, log.New(io.Discard, "", 0))
@@ -121,7 +123,7 @@ func TestMobileIngressFixedSelectionNeverAutoJumpsToAnotherHostOnOffline(t *test
 		deadline := time.Now().Add(5 * time.Second)
 		for time.Now().Before(deadline) {
 			c, cErr := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
-				Config: kongrpc.Config{StateDir: dir},
+				Config: daemonctl.Config{StateDir: dir},
 			})
 			if cErr == nil {
 				cli = c
@@ -134,7 +136,7 @@ func TestMobileIngressFixedSelectionNeverAutoJumpsToAnotherHostOnOffline(t *test
 		}
 		t.Cleanup(func() { cli.Close(context.Background()) })
 
-		var st kongrpc.ServerStatus
+		var st kongproto.ServerStatus
 		if _, err := cli.Call(ctx, "server.status", struct{}{}, &st); err != nil {
 			t.Fatalf("server.status: %v", err)
 		}

@@ -22,69 +22,69 @@ func (a *app) renderAgentProjectFilterPopover(c *ui.Context, args agentProjectFi
 
 	phonePopoverOrSheet(c, triggerAnchor, phonePopoverSheetOpts{key: "sidebar-project-filter-sheet", open: &a.agent.sidebarSearch.projectFilterOpen, title: tx.SidebarProjectFilter(),
 		sheetBg: surf.PopoverBg, borderCol: surf.PopoverBorder}, func(panel ui.Element, sheet bool) {
-			a.styleDesktopProjectFilterPanel(c, t, surf, tx, panel, layoutAnchor, sheet)
-			if !a.agent.sidebarSearch.projectFilterOpen && !sheet {
+		a.styleDesktopProjectFilterPanel(c, t, surf, tx, panel, layoutAnchor, sheet)
+		if !a.agent.sidebarSearch.projectFilterOpen && !sheet {
+			return
+		}
+		c.OnWindowShortcut(0, ui.KeyEscape, func() { a.agent.sidebarSearch.projectFilterOpen = false })
+		if a.hasRemoteHosts() {
+			if a.agent.sidebarSearch.machineFilterPicking {
+				a.renderSidebarMachineChoices(c, t, p, tones, m, tx)
 				return
 			}
-			c.OnWindowShortcut(0, ui.KeyEscape, func() { a.agent.sidebarSearch.projectFilterOpen = false })
-			if a.hasRemoteHosts() {
-				if a.agent.sidebarSearch.machineFilterPicking {
-					a.renderSidebarMachineChoices(c, t, p, tones, m, tx)
-					return
-				}
-				a.renderSidebarMachineScope(c, t, p, tones, m, tx)
+			a.renderSidebarMachineScope(c, t, p, tones, m, tx)
+		}
+		projectsInScope := func(query string) []agentsvc.Project {
+			return slices.DeleteFunc(a.agentFilteredProjects(query), func(proj agentsvc.Project) bool {
+				sid, _ := splitServerEntityID(proj.ID)
+				return !a.agentIsMachineInScope(sid)
+			})
+		}
+		filtered := projectsInScope(a.agent.sidebarSearch.projectFilterQuery)
+		var folderActions []projectFilterFolderAction
+		if a.agentIsMachineInScope(localServerID) {
+			folderActions = append(folderActions, projectFilterFolderAction{localServerID, tx.AgentAddProject()})
+		}
+		for _, rec := range a.remoteHostsSnapshot() {
+			if rec.Disabled || !a.agentIsMachineInScope(rec.ID) {
+				continue
 			}
-			projectsInScope := func(query string) []agentsvc.Project {
-				return slices.DeleteFunc(a.agentFilteredProjects(query), func(proj agentsvc.Project) bool {
-					sid, _ := splitServerEntityID(proj.ID)
-					return !a.agentIsMachineInScope(sid)
-				})
+			if conn, ok := a.remoteConnSnapshot(rec.ID); ok && conn.connected {
+				folderActions = append(folderActions, projectFilterFolderAction{rec.ID, tx.RemoteOpenFolderOnHost(a.serverLabel(rec.ID))})
 			}
-			filtered := projectsInScope(a.agent.sidebarSearch.projectFilterQuery)
-			var folderActions []projectFilterFolderAction
-			if a.agentIsMachineInScope(localServerID) {
-				folderActions = append(folderActions, projectFilterFolderAction{localServerID, tx.AgentAddProject()})
+		}
+		openFolder := func(serverID string) {
+			a.agent.sidebarSearch.projectFilterOpen = false
+			a.openRemoteProjectPicker(serverID, "")
+		}
+		totalActions := 1 + len(filtered) + len(folderActions)
+		if a.agent.sidebarSearch.projectFilterHighlight >= totalActions {
+			a.agent.sidebarSearch.projectFilterHighlight = totalActions - 1
+		}
+		runHighlightAction := func(curFiltered []agentsvc.Project, idx int) bool {
+			total := 1 + len(curFiltered) + len(folderActions)
+			if idx < 0 || idx >= total {
+				return false
 			}
-			for _, rec := range a.remoteHostsSnapshot() {
-				if rec.Disabled || !a.agentIsMachineInScope(rec.ID) {
-					continue
-				}
-				if conn, ok := a.remoteConnSnapshot(rec.ID); ok && conn.connected {
-					folderActions = append(folderActions, projectFilterFolderAction{rec.ID, tx.RemoteOpenFolderOnHost(a.serverLabel(rec.ID))})
-				}
-			}
-			openFolder := func(serverID string) {
-				a.agent.sidebarSearch.projectFilterOpen = false
-				a.openRemoteProjectPicker(serverID, "")
-			}
-			totalActions := 1 + len(filtered) + len(folderActions)
-			if a.agent.sidebarSearch.projectFilterHighlight >= totalActions {
-				a.agent.sidebarSearch.projectFilterHighlight = totalActions - 1
-			}
-			runHighlightAction := func(curFiltered []agentsvc.Project, idx int) bool {
-				total := 1 + len(curFiltered) + len(folderActions)
-				if idx < 0 || idx >= total {
-					return false
-				}
-				if idx == 0 {
-					a.agentToggleProjectFilter("")
-					return true
-				}
-				if idx <= len(curFiltered) {
-					a.agentToggleProjectFilter(curFiltered[idx-1].ID)
-					return true
-				}
-				openFolder(folderActions[idx-1-len(curFiltered)].serverID)
+			if idx == 0 {
+				a.agentToggleProjectFilter("")
 				return true
 			}
-			fc := projectFilterPopoverCtx{
-				t: t, p: p, tones: tones, surf: surf, m: m, tx: tx,
-				filtered: filtered, folderActions: folderActions,
-				openFolder: openFolder, sheet: sheet, disableMotion: disableMotion,
+			if idx <= len(curFiltered) {
+				a.agentToggleProjectFilter(curFiltered[idx-1].ID)
+				return true
 			}
-			a.renderProjectFilterSearchInputRow(c, fc, projectsInScope, runHighlightAction)
-			a.renderProjectFilterScrollList(c, fc)
-		})
+			openFolder(folderActions[idx-1-len(curFiltered)].serverID)
+			return true
+		}
+		fc := projectFilterPopoverCtx{
+			t: t, p: p, tones: tones, surf: surf, m: m, tx: tx,
+			filtered: filtered, folderActions: folderActions,
+			openFolder: openFolder, sheet: sheet, disableMotion: disableMotion,
+		}
+		a.renderProjectFilterSearchInputRow(c, fc, projectsInScope, runHighlightAction)
+		a.renderProjectFilterScrollList(c, fc)
+	})
 }
 
 func (a *app) renderAgentSidebarSearchResults(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, tx locales.Messages, activeSessionID string) {

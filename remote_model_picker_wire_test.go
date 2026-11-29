@@ -22,6 +22,8 @@ import (
 	"kong/internal/testpreview"
 
 	"kong/internal/client/gateway"
+	"kong/internal/daemonctl"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 )
 
@@ -164,7 +166,7 @@ func startWireModelPickerTestServer(
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 
-	seedDeviceSettings(t, dir, kongrpc.ServerSettings{
+	seedDeviceSettings(t, dir, kongproto.ServerSettings{
 		LANEnabled:       false,
 		P2PEnabled:       false,
 		TailscaleEnabled: false,
@@ -174,14 +176,15 @@ func startWireModelPickerTestServer(
 		ControlURL:       "https://controlplane.tailscale.com",
 	})
 	sockPath := filepath.Join(dir, "s.sock")
-	srv, err := kongd.NewServer(kongrpc.Config{
+	srv, err := kongd.NewServer(daemonctl.Config{
 		StateDir:       dir,
 		SocketPath:     sockPath,
 		Endpoint:       "unix://" + sockPath,
 		ExtraListeners: []string{"tcp://127.0.0.1:0"},
 		DisableMCPHTTP: true,
-		AgentDrivers:   drivers,
-	}, log.New(io.Discard, "", 0))
+	}, log.New(io.Discard, "", 0), kongd.WithServerDeps(kongd.ServerDeps{
+		AgentDrivers: drivers,
+	}))
 	if err != nil {
 		t.Fatalf("NewServer(%s): %v", hostname, err)
 	}
@@ -194,7 +197,7 @@ func startWireModelPickerTestServer(
 	var cli *kongrpc.Client
 	for range 80 {
 		c, cErr := kongrpc.ConnectControl(connectCtx, kongrpc.ClientOptions{
-			Config: kongrpc.Config{
+			Config: daemonctl.Config{
 				StateDir:   dir,
 				SocketPath: sockPath,
 				Endpoint:   "unix://" + sockPath,
@@ -218,7 +221,7 @@ func startWireModelPickerTestServer(
 		<-doneSrv
 	})
 
-	var st kongrpc.ServerStatus
+	var st kongproto.ServerStatus
 	if _, err := cli.Call(connectCtx, "server.status", nil, &st); err != nil {
 		t.Fatalf("server.status(%s): %v", hostname, err)
 	}
@@ -405,13 +408,13 @@ func TestRealTwoServerRemoteModelPickerAndFavoritesIsolation(t *testing.T) {
 	localNC := srvLocal.RedactedNodeConfig()
 	localNC.OnboardingCompleted = true
 	localNC.Integrations.FavoriteModels = slices.Clone(localFavs)
-	if _, err := cliLocal.Call(ctx, "config.node.set", kongrpc.NodeConfigSetInput{Config: localNC}, nil); err != nil {
+	if _, err := cliLocal.Call(ctx, "config.node.set", kongproto.NodeConfigSetInput{Config: localNC}, nil); err != nil {
 		t.Fatalf("local config.node.set: %v", err)
 	}
 	magicNC := srvMagic.RedactedNodeConfig()
 	magicNC.OnboardingCompleted = true
 	magicNC.Integrations.FavoriteModels = slices.Clone(magicInitFavs)
-	if _, err := cliMagic.Call(ctx, "config.node.set", kongrpc.NodeConfigSetInput{Config: magicNC}, nil); err != nil {
+	if _, err := cliMagic.Call(ctx, "config.node.set", kongproto.NodeConfigSetInput{Config: magicNC}, nil); err != nil {
 		t.Fatalf("magic config.node.set: %v", err)
 	}
 
@@ -439,8 +442,8 @@ func TestRealTwoServerRemoteModelPickerAndFavoritesIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("MintPairedClient: %v", err)
 	}
-	if _, err := cliLocal.CallRaw(ctx, "hosts.put", kongrpc.HostsPutInput{
-		Host: kongrpc.HostRecord{
+	if _, err := cliLocal.CallRaw(ctx, "hosts.put", kongproto.HostsPutInput{
+		Host: kongproto.HostRecord{
 			ID:        magicNodeID,
 			Label:     "build-pc",
 			Endpoints: []string{tcpMagic},
@@ -477,7 +480,7 @@ func TestRealTwoServerRemoteModelPickerAndFavoritesIsolation(t *testing.T) {
 	// Verify MeshProfile sync does NOT cross-contaminate NodeConfig.Integrations.FavoriteModels.
 	mp := srvLocal.MeshProfileSnapshot()
 	mp.Interface.FontSize = 15
-	if _, err := cliLocal.Call(ctx, "config.mesh.set", kongrpc.MeshProfileSetInput{Profile: mp}, nil); err != nil {
+	if _, err := cliLocal.Call(ctx, "config.mesh.set", kongproto.MeshProfileSetInput{Profile: mp}, nil); err != nil {
 		t.Fatalf("config.mesh.set: %v", err)
 	}
 	if got := srvMagic.RedactedNodeConfig().Integrations.FavoriteModels; !slices.Equal(got, magicInitFavs) {
@@ -493,7 +496,7 @@ func TestRealTwoServerRemoteModelPickerAndFavoritesIsolation(t *testing.T) {
 	a.server.gen = 1
 	uiSock := filepath.Join(dirLocal, "s.sock")
 	uiCli, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
-		Config: kongrpc.Config{
+		Config: daemonctl.Config{
 			StateDir:   dirLocal,
 			SocketPath: uiSock,
 			Endpoint:   "unix://" + uiSock,

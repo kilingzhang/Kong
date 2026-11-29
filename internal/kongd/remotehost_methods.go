@@ -7,7 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -60,14 +60,14 @@ func (s *Server) registerRemoteHostMethods() {
 	register("remotehost.audit.list", false, s.remoteHostAuditList)
 }
 
-func (s *Server) remoteHostSubjectOf(p kongrpc.Principal) remoteHostSubject {
+func (s *Server) remoteHostSubjectOf(p kongproto.Principal) remoteHostSubject {
 	if s.remoteHost == nil {
 		return remoteHostSubject{kind: remoteHostSubjectUnverified, key: "unverified"}
 	}
 	return s.remoteHost.Subject(p)
 }
 
-func (s *Server) remoteHostStatus(ctx context.Context, p kongrpc.Principal, _ json.RawMessage) (any, *kongrpc.APIError) {
+func (s *Server) remoteHostStatus(ctx context.Context, p kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
 	subj := s.remoteHostSubjectOf(p)
 	if err := s.remoteHost.authz.Authorize(subj, remoteHostActionStatus); err != nil {
 		return nil, err
@@ -79,32 +79,32 @@ type remoteHostPermissionInput struct {
 	Permission string `json:"permission"`
 }
 
-func (in remoteHostPermissionInput) parse() (kongrpc.RemoteHostPermission, *kongrpc.APIError) {
+func (in remoteHostPermissionInput) parse() (kongproto.RemoteHostPermission, *kongproto.APIError) {
 	switch strings.ToLower(strings.TrimSpace(in.Permission)) {
 	case "screen_recording", "screen-recording", "screenrecording":
-		return kongrpc.RemoteHostPermissionScreenRecording, nil
+		return kongproto.RemoteHostPermissionScreenRecording, nil
 	case "accessibility":
-		return kongrpc.RemoteHostPermissionAccessibility, nil
+		return kongproto.RemoteHostPermissionAccessibility, nil
 	default:
-		return "", kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "permission must be screen_recording or accessibility")
+		return "", kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "permission must be screen_recording or accessibility")
 	}
 }
 
 type remoteHostPermissionResult struct {
-	Permission     kongrpc.RemoteHostPermission      `json:"permission"`
-	State          kongrpc.RemoteHostPermissionState `json:"state"`
-	GuideAvailable bool                              `json:"guide_available"`
+	Permission     kongproto.RemoteHostPermission      `json:"permission"`
+	State          kongproto.RemoteHostPermissionState `json:"state"`
+	GuideAvailable bool                                `json:"guide_available"`
 }
 
-func (s *Server) remoteHostRequest(ctx context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
+func (s *Server) remoteHostRequest(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 	return s.remoteHostPermissionAction(ctx, p, payload, "request")
 }
 
-func (s *Server) remoteHostGuide(ctx context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
+func (s *Server) remoteHostGuide(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 	return s.remoteHostPermissionAction(ctx, p, payload, "guide")
 }
 
-func (s *Server) remoteHostOpenSettings(ctx context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
+func (s *Server) remoteHostOpenSettings(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 	return s.remoteHostPermissionAction(ctx, p, payload, "settings")
 }
 
@@ -112,10 +112,10 @@ func (s *Server) remoteHostOpenSettings(ctx context.Context, p kongrpc.Principal
 // permission's flow is reserved before the local confirmation, so two entries
 // or a double click can only ask the user once and can only open one system
 // prompt or one drag card.
-func (s *Server) remoteHostPermissionAction(ctx context.Context, p kongrpc.Principal, payload json.RawMessage, action string) (any, *kongrpc.APIError) {
+func (s *Server) remoteHostPermissionAction(ctx context.Context, p kongproto.Principal, payload json.RawMessage, action string) (any, *kongproto.APIError) {
 	var in remoteHostPermissionInput
 	if err := json.Unmarshal(payload, &in); err != nil {
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 	}
 	perm, apiErr := in.parse()
 	if apiErr != nil {
@@ -123,7 +123,7 @@ func (s *Server) remoteHostPermissionAction(ctx context.Context, p kongrpc.Princ
 	}
 	subj := s.remoteHostSubjectOf(p)
 	if subj.kind != remoteHostSubjectLocalUI {
-		return nil, kongrpc.RemoteHostAPIError(kongrpc.ErrCodeLocalActionRequired, "Authorize this on the Mac running Kong Server.")
+		return nil, kongproto.RemoteHostAPIError(kongproto.ErrCodeLocalActionRequired, "Authorize this on the Mac running Kong Server.")
 	}
 	if !s.remoteHost.BeginPermissionFlow(perm) {
 		// Another entry already owns this permission's prompt or card. Report
@@ -136,10 +136,10 @@ func (s *Server) remoteHostPermissionAction(ctx context.Context, p kongrpc.Princ
 	}
 	if !s.remoteHost.confirmLocal(subj, title, message) {
 		s.remoteHost.EndPermissionFlow(perm)
-		return nil, kongrpc.RemoteHostAPIError(kongrpc.ErrCodeLocalActionRequired, "The Mac user did not confirm this action.")
+		return nil, kongproto.RemoteHostAPIError(kongproto.ErrCodeLocalActionRequired, "The Mac user did not confirm this action.")
 	}
 	var (
-		state kongrpc.RemoteHostPermissionState
+		state kongproto.RemoteHostPermissionState
 		err   error
 	)
 	switch action {
@@ -156,7 +156,7 @@ func (s *Server) remoteHostPermissionAction(ctx context.Context, p kongrpc.Princ
 	return s.remoteHostPermissionResult(perm, state, action == "settings"), nil
 }
 
-func (s *Server) remoteHostPermissionResult(perm kongrpc.RemoteHostPermission, state kongrpc.RemoteHostPermissionState, ok bool) map[string]any {
+func (s *Server) remoteHostPermissionResult(perm kongproto.RemoteHostPermission, state kongproto.RemoteHostPermissionState, ok bool) map[string]any {
 	out := map[string]any{
 		"permission":      perm,
 		"state":           state,
@@ -164,24 +164,24 @@ func (s *Server) remoteHostPermissionResult(perm kongrpc.RemoteHostPermission, s
 	}
 	// remotehost.open_settings used to answer with a bare ok, so keep that field
 	// for callers that only check success.
-	if ok || state == kongrpc.RemoteHostPermissionGranted {
+	if ok || state == kongproto.RemoteHostPermissionGranted {
 		out["ok"] = true
 	}
 	return out
 }
 
-func (s *Server) remoteHostDisplays(ctx context.Context, p kongrpc.Principal, _ json.RawMessage) (any, *kongrpc.APIError) {
+func (s *Server) remoteHostDisplays(ctx context.Context, p kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
 	displays, err := s.remoteHost.Displays(ctx, s.remoteHostSubjectOf(p))
 	if err != nil {
 		return nil, asAPIError(err)
 	}
 	if displays == nil {
-		displays = []kongrpc.RemoteHostDisplay{}
+		displays = []kongproto.RemoteHostDisplay{}
 	}
 	return map[string]any{"displays": displays}, nil
 }
 
-func (s *Server) remoteHostDisplayModes(ctx context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
+func (s *Server) remoteHostDisplayModes(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 	var in struct {
 		DisplayID uint32 `json:"display_id"`
 	}
@@ -193,12 +193,12 @@ func (s *Server) remoteHostDisplayModes(ctx context.Context, p kongrpc.Principal
 		return nil, asAPIError(err)
 	}
 	if modes == nil {
-		modes = []kongrpc.RemoteHostDisplayMode{}
+		modes = []kongproto.RemoteHostDisplayMode{}
 	}
 	return map[string]any{"modes": modes}, nil
 }
 
-func (s *Server) remoteHostDisplaySetMode(ctx context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
+func (s *Server) remoteHostDisplaySetMode(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 	var in struct {
 		DisplayID uint32 `json:"display_id"`
 		Width     int    `json:"width"`
@@ -206,10 +206,10 @@ func (s *Server) remoteHostDisplaySetMode(ctx context.Context, p kongrpc.Princip
 		HiDPI     bool   `json:"hidpi"`
 	}
 	if err := json.Unmarshal(payload, &in); err != nil {
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 	}
 	if in.Width < 800 || in.Height < 600 {
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "width and height must be at least 800x600")
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "width and height must be at least 800x600")
 	}
 	if err := s.remoteHost.SetDisplayMode(ctx, s.remoteHostSubjectOf(p), in.DisplayID, in.Width, in.Height, in.HiDPI); err != nil {
 		return nil, asAPIError(err)
@@ -217,24 +217,24 @@ func (s *Server) remoteHostDisplaySetMode(ctx context.Context, p kongrpc.Princip
 	return map[string]any{"ok": true}, nil
 }
 
-func (s *Server) remoteHostDisplayRestoreModes(ctx context.Context, p kongrpc.Principal, _ json.RawMessage) (any, *kongrpc.APIError) {
+func (s *Server) remoteHostDisplayRestoreModes(ctx context.Context, p kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
 	if err := s.remoteHost.RestoreDisplayModes(ctx, s.remoteHostSubjectOf(p)); err != nil {
 		return nil, asAPIError(err)
 	}
 	return map[string]any{"ok": true}, nil
 }
 
-func (s *Server) remoteHostVirtualDisplayEnsure(ctx context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
+func (s *Server) remoteHostVirtualDisplayEnsure(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 	var in struct {
 		Width  int  `json:"width"`
 		Height int  `json:"height"`
 		HiDPI  bool `json:"hidpi"`
 	}
 	if err := json.Unmarshal(payload, &in); err != nil {
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 	}
 	if in.Width < 480 || in.Height < 480 || in.Width > 3840 || in.Height > 3840 {
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "width and height must be between 480 and 3840")
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "width and height must be between 480 and 3840")
 	}
 	disp, err := s.remoteHost.EnsureVirtualDisplay(ctx, s.remoteHostSubjectOf(p), in.Width, in.Height, in.HiDPI)
 	if err != nil {
@@ -243,14 +243,14 @@ func (s *Server) remoteHostVirtualDisplayEnsure(ctx context.Context, p kongrpc.P
 	return map[string]any{"display": disp}, nil
 }
 
-func (s *Server) remoteHostVirtualDisplayDestroy(ctx context.Context, p kongrpc.Principal, _ json.RawMessage) (any, *kongrpc.APIError) {
+func (s *Server) remoteHostVirtualDisplayDestroy(ctx context.Context, p kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
 	if err := s.remoteHost.DestroyVirtualDisplay(ctx, s.remoteHostSubjectOf(p)); err != nil {
 		return nil, asAPIError(err)
 	}
 	return map[string]any{"ok": true}, nil
 }
 
-func (s *Server) remoteHostApps(ctx context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
+func (s *Server) remoteHostApps(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 	var in struct {
 		IncludeIcons *bool `json:"include_icons"`
 	}
@@ -262,7 +262,7 @@ func (s *Server) remoteHostApps(ctx context.Context, p kongrpc.Principal, payloa
 		return nil, asAPIError(err)
 	}
 	if in.IncludeIcons != nil && !*in.IncludeIcons && len(apps) > 0 {
-		stripped := make([]kongrpc.RemoteHostApp, len(apps))
+		stripped := make([]kongproto.RemoteHostApp, len(apps))
 		copy(stripped, apps)
 		for i := range stripped {
 			stripped[i].IconPNG = nil
@@ -272,16 +272,16 @@ func (s *Server) remoteHostApps(ctx context.Context, p kongrpc.Principal, payloa
 	return map[string]any{"apps": apps}, nil
 }
 
-func (s *Server) remoteHostAppOpen(ctx context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
+func (s *Server) remoteHostAppOpen(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 	var in struct {
 		BundleID string `json:"bundle_id"`
 		Path     string `json:"path"`
 	}
 	if err := json.Unmarshal(payload, &in); err != nil {
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 	}
 	if strings.TrimSpace(in.BundleID) == "" && strings.TrimSpace(in.Path) == "" {
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "bundle_id or path is required")
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "bundle_id or path is required")
 	}
 	if err := s.remoteHost.OpenApp(ctx, s.remoteHostSubjectOf(p), strings.TrimSpace(in.BundleID), strings.TrimSpace(in.Path)); err != nil {
 		return nil, asAPIError(err)
@@ -289,7 +289,7 @@ func (s *Server) remoteHostAppOpen(ctx context.Context, p kongrpc.Principal, pay
 	return map[string]any{"ok": true}, nil
 }
 
-func (s *Server) remoteHostWindowFocus(ctx context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
+func (s *Server) remoteHostWindowFocus(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 	var in struct {
 		PID       int    `json:"pid"`
 		WindowID  uint32 `json:"window_id"`
@@ -297,10 +297,10 @@ func (s *Server) remoteHostWindowFocus(ctx context.Context, p kongrpc.Principal,
 		Fit       bool   `json:"fit"`
 	}
 	if err := json.Unmarshal(payload, &in); err != nil {
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 	}
 	if in.PID <= 0 {
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "pid is required")
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "pid is required")
 	}
 	placed, err := s.remoteHost.FocusWindow(ctx, s.remoteHostSubjectOf(p), in.PID, in.WindowID, in.DisplayID, in.Fit)
 	if err != nil {
@@ -309,19 +309,19 @@ func (s *Server) remoteHostWindowFocus(ctx context.Context, p kongrpc.Principal,
 	return map[string]any{"placement": placed}, nil
 }
 
-func (s *Server) remoteHostWindowAction(ctx context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
+func (s *Server) remoteHostWindowAction(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 	var in struct {
 		PID      int    `json:"pid"`
 		WindowID uint32 `json:"window_id"`
 		Action   string `json:"action"`
 	}
 	if err := json.Unmarshal(payload, &in); err != nil {
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 	}
 	action := strings.TrimSpace(in.Action)
 	isGlobalAction := strings.HasPrefix(action, "set_default_zoom:")
 	if (!isGlobalAction && in.PID <= 0) || action == "" {
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "pid and action are required")
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "pid and action are required")
 	}
 	if err := s.remoteHost.WindowAction(ctx, s.remoteHostSubjectOf(p), in.PID, in.WindowID, action); err != nil {
 		return nil, asAPIError(err)
@@ -329,15 +329,15 @@ func (s *Server) remoteHostWindowAction(ctx context.Context, p kongrpc.Principal
 	return map[string]any{"ok": true}, nil
 }
 
-func (s *Server) remoteHostWindowSnapshot(ctx context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
+func (s *Server) remoteHostWindowSnapshot(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 	var in struct {
 		WindowID uint32 `json:"window_id"`
 	}
 	if err := json.Unmarshal(payload, &in); err != nil {
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 	}
 	if in.WindowID == 0 {
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "window_id is required")
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "window_id is required")
 	}
 	png, err := s.remoteHost.WindowSnapshot(ctx, s.remoteHostSubjectOf(p), in.WindowID)
 	if err != nil {
@@ -346,7 +346,7 @@ func (s *Server) remoteHostWindowSnapshot(ctx context.Context, p kongrpc.Princip
 	return map[string]any{"png": png}, nil
 }
 
-func (s *Server) remoteHostWindowRestore(ctx context.Context, p kongrpc.Principal, _ json.RawMessage) (any, *kongrpc.APIError) {
+func (s *Server) remoteHostWindowRestore(ctx context.Context, p kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
 	if err := s.remoteHost.RestoreWindows(ctx, s.remoteHostSubjectOf(p)); err != nil {
 		return nil, asAPIError(err)
 	}
@@ -356,7 +356,7 @@ func (s *Server) remoteHostWindowRestore(ctx context.Context, p kongrpc.Principa
 // remoteHostFileSaveDesktop moves a previously uploaded attachment from
 // <StateDir>/uploads/ into the host user's ~/Desktop/ folder under an active
 // remote control lease.
-func (s *Server) remoteHostFileSaveDesktop(_ context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
+func (s *Server) remoteHostFileSaveDesktop(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 	var in struct {
 		SessionID  string `json:"session_id"`
 		LeaseID    string `json:"lease_id"`
@@ -364,7 +364,7 @@ func (s *Server) remoteHostFileSaveDesktop(_ context.Context, p kongrpc.Principa
 		Filename   string `json:"filename"`
 	}
 	if err := json.Unmarshal(payload, &in); err != nil {
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 	}
 	if err := s.remoteHost.ValidateControlLease(s.remoteHostSubjectOf(p), in.SessionID, in.LeaseID); err != nil {
 		return nil, asAPIError(err)
@@ -373,11 +373,11 @@ func (s *Server) remoteHostFileSaveDesktop(_ context.Context, p kongrpc.Principa
 	srcPath := filepath.Clean(strings.TrimSpace(in.UploadPath))
 	rel, err := filepath.Rel(uploadsDir, srcPath)
 	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) || filepath.IsAbs(rel) {
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "upload_path must reside inside uploads directory")
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "upload_path must reside inside uploads directory")
 	}
 	info, err := os.Lstat(srcPath)
 	if err != nil || !info.Mode().IsRegular() {
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "uploaded file not found")
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "uploaded file not found")
 	}
 	name := filepath.Base(strings.TrimSpace(in.Filename))
 	if name == "" || name == "." || name == ".." || name == string(os.PathSeparator) {
@@ -385,11 +385,11 @@ func (s *Server) remoteHostFileSaveDesktop(_ context.Context, p kongrpc.Principa
 	}
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, "home directory unavailable")
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, "home directory unavailable")
 	}
 	desktopDir := filepath.Join(home, "Desktop")
 	if err := os.MkdirAll(desktopDir, 0o755); err != nil {
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, err.Error())
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, err.Error())
 	}
 	ext := filepath.Ext(name)
 	stem := strings.TrimSuffix(name, ext)
@@ -404,12 +404,12 @@ func (s *Server) remoteHostFileSaveDesktop(_ context.Context, p kongrpc.Principa
 		// Cross-device fallback: stream copy then remove source.
 		inF, openErr := os.Open(srcPath)
 		if openErr != nil {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, openErr.Error())
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, openErr.Error())
 		}
 		outF, createErr := os.OpenFile(dstPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 		if createErr != nil {
 			_ = inF.Close()
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, createErr.Error())
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, createErr.Error())
 		}
 		_, copyErr := io.Copy(outF, inF)
 		_ = inF.Close()
@@ -417,16 +417,16 @@ func (s *Server) remoteHostFileSaveDesktop(_ context.Context, p kongrpc.Principa
 		if copyErr != nil || closeErr != nil {
 			_ = os.Remove(dstPath)
 			if copyErr != nil {
-				return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, copyErr.Error())
+				return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, copyErr.Error())
 			}
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, closeErr.Error())
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, closeErr.Error())
 		}
 		_ = os.Remove(srcPath)
 	}
 	return map[string]any{"path": dstPath, "name": filepath.Base(dstPath)}, nil
 }
 
-func (s *Server) remoteHostWindows(ctx context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
+func (s *Server) remoteHostWindows(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 	var in struct {
 		DisplayID    uint32 `json:"display_id"`
 		OnScreenOnly bool   `json:"on_screen_only"`
@@ -438,7 +438,7 @@ func (s *Server) remoteHostWindows(ctx context.Context, p kongrpc.Principal, pay
 	if err != nil {
 		return nil, asAPIError(err)
 	}
-	out := make([]kongrpc.RemoteHostWindow, 0, len(windows))
+	out := make([]kongproto.RemoteHostWindow, 0, len(windows))
 	for _, w := range windows {
 		if in.OnScreenOnly && !w.IsOnScreen {
 			continue
@@ -448,10 +448,10 @@ func (s *Server) remoteHostWindows(ctx context.Context, p kongrpc.Principal, pay
 	return map[string]any{"windows": out}, nil
 }
 
-func (s *Server) remoteHostCaptureStart(ctx context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
-	var in kongrpc.RemoteHostCaptureOptions
+func (s *Server) remoteHostCaptureStart(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	var in kongproto.RemoteHostCaptureOptions
 	if err := json.Unmarshal(payload, &in); err != nil {
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 	}
 	res, err := s.remoteHost.StartCapture(ctx, s.remoteHostSubjectOf(p), in)
 	if err != nil {
@@ -460,12 +460,12 @@ func (s *Server) remoteHostCaptureStart(ctx context.Context, p kongrpc.Principal
 	return res, nil
 }
 
-func (s *Server) remoteHostCaptureStop(_ context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
+func (s *Server) remoteHostCaptureStop(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 	var in struct {
 		SessionID string `json:"session_id"`
 	}
 	if err := json.Unmarshal(payload, &in); err != nil {
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 	}
 	if err := s.remoteHost.StopCapture(s.remoteHostSubjectOf(p), in.SessionID); err != nil {
 		return nil, asAPIError(err)
@@ -473,23 +473,23 @@ func (s *Server) remoteHostCaptureStop(_ context.Context, p kongrpc.Principal, p
 	return map[string]bool{"ok": true}, nil
 }
 
-func (s *Server) remoteHostCaptureList(_ context.Context, p kongrpc.Principal, _ json.RawMessage) (any, *kongrpc.APIError) {
+func (s *Server) remoteHostCaptureList(_ context.Context, p kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
 	sessions, err := s.remoteHost.CaptureList(s.remoteHostSubjectOf(p))
 	if err != nil {
 		return nil, asAPIError(err)
 	}
 	if sessions == nil {
-		sessions = []kongrpc.RemoteHostSessionSummary{}
+		sessions = []kongproto.RemoteHostSessionSummary{}
 	}
 	return map[string]any{"sessions": sessions}, nil
 }
 
-func (s *Server) remoteHostTicket(_ context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
+func (s *Server) remoteHostTicket(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 	var in struct {
 		SessionID string `json:"session_id"`
 	}
 	if err := json.Unmarshal(payload, &in); err != nil {
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 	}
 	tok, ttl, err := s.remoteHost.IssueTicket(s.remoteHostSubjectOf(p), in.SessionID)
 	if err != nil {
@@ -498,13 +498,13 @@ func (s *Server) remoteHostTicket(_ context.Context, p kongrpc.Principal, payloa
 	return map[string]any{"ticket": tok, "ttl_sec": ttl}, nil
 }
 
-func (s *Server) remoteHostControlAcquire(ctx context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
+func (s *Server) remoteHostControlAcquire(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 	var in struct {
 		SessionID string `json:"session_id"`
 		Mode      string `json:"mode"`
 	}
 	if err := json.Unmarshal(payload, &in); err != nil {
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 	}
 	id, ttl, err := s.remoteHost.ControlAcquire(ctx, s.remoteHostSubjectOf(p), in.SessionID)
 	if err != nil {
@@ -513,13 +513,13 @@ func (s *Server) remoteHostControlAcquire(ctx context.Context, p kongrpc.Princip
 	return map[string]any{"lease_id": id, "expires_in_sec": ttl}, nil
 }
 
-func (s *Server) remoteHostControlRelease(_ context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
+func (s *Server) remoteHostControlRelease(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 	var in struct {
 		SessionID string `json:"session_id"`
 		LeaseID   string `json:"lease_id"`
 	}
 	if err := json.Unmarshal(payload, &in); err != nil {
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 	}
 	if err := s.remoteHost.ControlRelease(s.remoteHostSubjectOf(p), in.SessionID, in.LeaseID); err != nil {
 		return nil, asAPIError(err)
@@ -527,14 +527,14 @@ func (s *Server) remoteHostControlRelease(_ context.Context, p kongrpc.Principal
 	return map[string]bool{"ok": true}, nil
 }
 
-func (s *Server) remoteHostInputSend(ctx context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
+func (s *Server) remoteHostInputSend(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 	var in struct {
-		SessionID string                         `json:"session_id"`
-		LeaseID   string                         `json:"lease_id"`
-		Events    []kongrpc.RemoteHostInputEvent `json:"events"`
+		SessionID string                           `json:"session_id"`
+		LeaseID   string                           `json:"lease_id"`
+		Events    []kongproto.RemoteHostInputEvent `json:"events"`
 	}
 	if err := json.Unmarshal(payload, &in); err != nil {
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 	}
 	if err := s.remoteHost.SendInput(ctx, s.remoteHostSubjectOf(p), in.SessionID, in.LeaseID, in.Events); err != nil {
 		return nil, asAPIError(err)
@@ -542,7 +542,7 @@ func (s *Server) remoteHostInputSend(ctx context.Context, p kongrpc.Principal, p
 	return map[string]bool{"ok": true}, nil
 }
 
-func (s *Server) remoteHostSettingsGet(_ context.Context, p kongrpc.Principal, _ json.RawMessage) (any, *kongrpc.APIError) {
+func (s *Server) remoteHostSettingsGet(_ context.Context, p kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
 	subj := s.remoteHostSubjectOf(p)
 	if err := s.remoteHost.authz.Authorize(subj, remoteHostActionStatus); err != nil {
 		return nil, err
@@ -550,10 +550,10 @@ func (s *Server) remoteHostSettingsGet(_ context.Context, p kongrpc.Principal, _
 	return s.remoteHost.Settings(), nil
 }
 
-func (s *Server) remoteHostSettingsSet(_ context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
-	var in kongrpc.RemoteHostSettings
+func (s *Server) remoteHostSettingsSet(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	var in kongproto.RemoteHostSettings
 	if err := json.Unmarshal(payload, &in); err != nil {
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 	}
 	if err := s.remoteHost.SetSettings(s.remoteHostSubjectOf(p), in); err != nil {
 		return nil, asAPIError(err)
@@ -561,7 +561,7 @@ func (s *Server) remoteHostSettingsSet(_ context.Context, p kongrpc.Principal, p
 	return s.remoteHost.Settings(), nil
 }
 
-func (s *Server) remoteHostDeviceSetPermissions(_ context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
+func (s *Server) remoteHostDeviceSetPermissions(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 	var in struct {
 		ClientID           string `json:"client_id"`
 		DesktopDeviceID    string `json:"desktop_device_id"`
@@ -569,7 +569,7 @@ func (s *Server) remoteHostDeviceSetPermissions(_ context.Context, p kongrpc.Pri
 		HostDesktopControl bool   `json:"host_desktop_control"`
 	}
 	if err := json.Unmarshal(payload, &in); err != nil {
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 	}
 	id := strings.TrimSpace(in.ClientID)
 	if id == "" {
@@ -578,41 +578,41 @@ func (s *Server) remoteHostDeviceSetPermissions(_ context.Context, p kongrpc.Pri
 	return s.setDesktopDevicePermissions(p, id, in.HostScreenView, in.HostDesktopControl)
 }
 
-func (s *Server) setDesktopDevicePermissions(p kongrpc.Principal, deviceID string, screenView, desktopControl bool) (kongrpc.PairedClientSummary, *kongrpc.APIError) {
+func (s *Server) setDesktopDevicePermissions(p kongproto.Principal, deviceID string, screenView, desktopControl bool) (kongproto.PairedClientSummary, *kongproto.APIError) {
 	if s.remoteHost == nil {
-		return kongrpc.PairedClientSummary{}, kongrpc.RemoteHostAPIError(kongrpc.ErrCodeRemoteHostUnsupported, "Host desktop capabilities are not available on this server.")
+		return kongproto.PairedClientSummary{}, kongproto.RemoteHostAPIError(kongproto.ErrCodeRemoteHostUnsupported, "Host desktop capabilities are not available on this server.")
 	}
 	subj := s.remoteHostSubjectOf(p)
 	if subj.kind != remoteHostSubjectLocalUI && !canManageDevice(p) {
-		return kongrpc.PairedClientSummary{}, kongrpc.RemoteHostAPIError(kongrpc.ErrCodeLocalActionRequired, "Change device permissions from this Mac or an interconnected device.")
+		return kongproto.PairedClientSummary{}, kongproto.RemoteHostAPIError(kongproto.ErrCodeLocalActionRequired, "Change device permissions from this Mac or an interconnected device.")
 	}
 	cred, ok := s.remoteHost.deviceCredential(deviceID)
 	if !ok {
-		return kongrpc.PairedClientSummary{}, kongrpc.RemoteHostAPIError(kongrpc.ErrCodeTargetNotFound, "Paired device not found.")
+		return kongproto.PairedClientSummary{}, kongproto.RemoteHostAPIError(kongproto.ErrCodeTargetNotFound, "Paired device not found.")
 	}
 	summary, found, err := s.transports.pairing.setDesktopPermissions(cred.ID, screenView, desktopControl)
 	if err != nil {
-		return kongrpc.PairedClientSummary{}, asAPIError(err)
+		return kongproto.PairedClientSummary{}, asAPIError(err)
 	}
 	if !found {
-		return kongrpc.PairedClientSummary{}, kongrpc.RemoteHostAPIError(kongrpc.ErrCodeTargetNotFound, "Paired device not found.")
+		return kongproto.PairedClientSummary{}, kongproto.RemoteHostAPIError(kongproto.ErrCodeTargetNotFound, "Paired device not found.")
 	}
 	s.applyDesktopPermissionChange(summary)
 	return summary, nil
 }
 
-func (s *Server) remoteHostStopAll(_ context.Context, p kongrpc.Principal, _ json.RawMessage) (any, *kongrpc.APIError) {
+func (s *Server) remoteHostStopAll(_ context.Context, p kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
 	if err := s.remoteHost.StopAll(s.remoteHostSubjectOf(p)); err != nil {
 		return nil, asAPIError(err)
 	}
 	return map[string]bool{"ok": true}, nil
 }
 
-func (s *Server) remoteHostUnlockConfigure(ctx context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
-	var in kongrpc.RemoteHostUnlockConfig
+func (s *Server) remoteHostUnlockConfigure(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	var in kongproto.RemoteHostUnlockConfig
 	if len(payload) > 0 {
 		if err := json.Unmarshal(payload, &in); err != nil {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 		}
 	}
 	status, err := s.remoteHost.ConfigureUnlock(ctx, s.remoteHostSubjectOf(p), in)
@@ -622,11 +622,11 @@ func (s *Server) remoteHostUnlockConfigure(ctx context.Context, p kongrpc.Princi
 	return status, nil
 }
 
-func (s *Server) remoteHostUnlock(ctx context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
-	var in kongrpc.RemoteHostUnlockRequest
+func (s *Server) remoteHostUnlock(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	var in kongproto.RemoteHostUnlockRequest
 	if len(payload) > 0 {
 		if err := json.Unmarshal(payload, &in); err != nil {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 		}
 	}
 	res, err := s.remoteHost.TryAutoUnlockWithRequest(ctx, s.remoteHostSubjectOf(p), in)
@@ -639,14 +639,14 @@ func (s *Server) remoteHostUnlock(ctx context.Context, p kongrpc.Principal, payl
 	return res, nil
 }
 
-func (s *Server) remoteHostLock(ctx context.Context, p kongrpc.Principal, _ json.RawMessage) (any, *kongrpc.APIError) {
+func (s *Server) remoteHostLock(ctx context.Context, p kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
 	if err := s.remoteHost.LockScreen(ctx, s.remoteHostSubjectOf(p)); err != nil {
 		return nil, asAPIError(err)
 	}
 	return map[string]bool{"ok": true}, nil
 }
 
-func (s *Server) remoteHostPreLoginInstall(ctx context.Context, p kongrpc.Principal, _ json.RawMessage) (any, *kongrpc.APIError) {
+func (s *Server) remoteHostPreLoginInstall(ctx context.Context, p kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
 	status, err := s.remoteHost.InstallPreLoginAgent(ctx, s.remoteHostSubjectOf(p))
 	if err != nil {
 		return nil, asAPIError(err)
@@ -654,7 +654,7 @@ func (s *Server) remoteHostPreLoginInstall(ctx context.Context, p kongrpc.Princi
 	return status, nil
 }
 
-func (s *Server) remoteHostPreLoginUninstall(ctx context.Context, p kongrpc.Principal, _ json.RawMessage) (any, *kongrpc.APIError) {
+func (s *Server) remoteHostPreLoginUninstall(ctx context.Context, p kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
 	status, err := s.remoteHost.UninstallPreLoginAgent(ctx, s.remoteHostSubjectOf(p))
 	if err != nil {
 		return nil, asAPIError(err)
@@ -662,14 +662,14 @@ func (s *Server) remoteHostPreLoginUninstall(ctx context.Context, p kongrpc.Prin
 	return status, nil
 }
 
-func (s *Server) remoteHostScreenSharingOpen(_ context.Context, p kongrpc.Principal, _ json.RawMessage) (any, *kongrpc.APIError) {
+func (s *Server) remoteHostScreenSharingOpen(_ context.Context, p kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
 	if err := s.remoteHost.OpenScreenSharingSettings(s.remoteHostSubjectOf(p)); err != nil {
 		return nil, asAPIError(err)
 	}
 	return map[string]bool{"ok": true}, nil
 }
 
-func (s *Server) remoteHostAuditList(_ context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
+func (s *Server) remoteHostAuditList(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 	var in struct {
 		Limit int `json:"limit"`
 	}
@@ -681,14 +681,14 @@ func (s *Server) remoteHostAuditList(_ context.Context, p kongrpc.Principal, pay
 		return nil, asAPIError(err)
 	}
 	if recs == nil {
-		recs = []kongrpc.RemoteHostAuditRecord{}
+		recs = []kongproto.RemoteHostAuditRecord{}
 	}
 	return map[string]any{"records": recs}, nil
 }
 
 // applyDesktopPermissionChange is the single enforcement path after an
 // authorization change, whether it came from HTTP or RPC.
-func (s *Server) applyDesktopPermissionChange(summary kongrpc.PairedClientSummary) {
+func (s *Server) applyDesktopPermissionChange(summary kongproto.PairedClientSummary) {
 	if s.remoteHost == nil {
 		return
 	}
@@ -740,12 +740,12 @@ func (m *RemoteHostManager) identityLabel() string {
 	return m.serverBundleIdentity()
 }
 
-func asAPIError(err error) *kongrpc.APIError {
+func asAPIError(err error) *kongproto.APIError {
 	if err == nil {
 		return nil
 	}
-	if apiErr, ok := err.(*kongrpc.APIError); ok {
+	if apiErr, ok := err.(*kongproto.APIError); ok {
 		return apiErr
 	}
-	return kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, err.Error())
+	return kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, err.Error())
 }

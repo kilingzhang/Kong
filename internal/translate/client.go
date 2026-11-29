@@ -11,11 +11,13 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"kong/internal/kongproto"
 )
 
 const (
 	// DefaultBaseURL matches local Magpie's OpenAI-compatible gateway endpoint.
-	DefaultBaseURL = "http://127.0.0.1:3425/v1"
+	DefaultBaseURL = kongproto.DefaultTranslateBaseURL
 
 	translateTimeout   = 45 * time.Second
 	analyzeTimeout     = 90 * time.Second

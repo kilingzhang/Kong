@@ -841,13 +841,13 @@ func (s *Service) evaluateAntigravityDetachedLogStall(in agyDetachedLogStallInpu
 	if stallTimeout > 0 && silentFor >= stallTimeout {
 		reason := formatDetachedStallTimeoutReason(buildSessionStallState(stallKind, lastOutputAt, now, lastOutputAt.Add(stallTimeout), cmdTitle, act, actOK), stallTimeout)
 		s.emitSchedulerEvent(st.sessionID, newID("stall"), SchedulerEventMeta{
-			Module:      "turn_stall",
-			EventKind:   "stall_timeout",
+			Module:       "turn_stall",
+			EventKind:    "stall_timeout",
 			TargetTurnID: st.turnID,
-			ReasonCode:  stallKind,
-			Title:       "Auto-stopped stalled background task",
-			Detail:      reason,
-			CreatedAtMs: now.UnixMilli(),
+			ReasonCode:   stallKind,
+			Title:        "Auto-stopped stalled background task",
+			Detail:       reason,
+			CreatedAtMs:  now.UnixMilli(),
 		})
 		s.timeoutAntigravityDetachedTool(st.ref, reason)
 		return false, wantInterval

@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 )
 
@@ -571,7 +572,7 @@ func TestPhoneWorkspaceOptimizations(t *testing.T) {
 	a.settings.inWindowOpen = false
 
 	// 4. Deep link kong://pair?b=... queuing & clipboard pairing validation.
-	deepLink, err := kongrpc.EncodePairingCode(kongrpc.PairingBundle{
+	deepLink, err := kongrpc.EncodePairingCode(kongproto.PairingBundle{
 		Version:   2,
 		Label:     "Mac Studio",
 		Endpoints: []string{"https://mac-studio.tail.ts.net:9480"},

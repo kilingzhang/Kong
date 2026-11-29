@@ -4,7 +4,7 @@ import (
 	"image"
 	"math"
 	"sync"
-	
+
 	"github.com/egoist/mygo/ui"
 )
 

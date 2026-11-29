@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"kong/internal/daemonctl"
 	"kong/internal/kongrpc"
 	"net/http"
 	"os"
@@ -16,14 +17,14 @@ import (
 )
 
 func TestUploadAttachmentFileStreamsMultipleChunks(t *testing.T) {
-	_, _, dir := startPhase1TestServer(t, kongrpc.Config{})
+	_, _, dir := startPhase1TestServer(t, daemonctl.Config{})
 	sock := filepath.Join(dir, "s.sock")
 	ep := "unix://" + sock
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	cli, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
-		Config:      kongrpc.Config{StateDir: dir, SocketPath: sock, Endpoint: ep},
+		Config:      daemonctl.Config{StateDir: dir, SocketPath: sock, Endpoint: ep},
 		Endpoint:    ep,
 		ClientLabel: "upload-stream-test",
 		ClientKind:  "cli",
@@ -71,14 +72,14 @@ func TestUploadAttachmentFileStreamsMultipleChunks(t *testing.T) {
 }
 
 func TestDownloadFileStreamOverClientTransport(t *testing.T) {
-	_, _, dir := startPhase1TestServer(t, kongrpc.Config{})
+	_, _, dir := startPhase1TestServer(t, daemonctl.Config{})
 	sock := filepath.Join(dir, "s.sock")
 	ep := "unix://" + sock
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	cli, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
-		Config:      kongrpc.Config{StateDir: dir, SocketPath: sock, Endpoint: ep},
+		Config:      daemonctl.Config{StateDir: dir, SocketPath: sock, Endpoint: ep},
 		Endpoint:    ep,
 		ClientLabel: "download-stream-test",
 		ClientKind:  "cli",
@@ -111,14 +112,14 @@ func TestDownloadFileStreamOverClientTransport(t *testing.T) {
 }
 
 func TestFSStatTreatsNotDirAndNameTooLongAsMissing(t *testing.T) {
-	_, _, dir := startPhase1TestServer(t, kongrpc.Config{})
+	_, _, dir := startPhase1TestServer(t, daemonctl.Config{})
 	sock := filepath.Join(dir, "s.sock")
 	ep := "unix://" + sock
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	cli, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
-		Config:      kongrpc.Config{StateDir: dir, SocketPath: sock, Endpoint: ep},
+		Config:      daemonctl.Config{StateDir: dir, SocketPath: sock, Endpoint: ep},
 		Endpoint:    ep,
 		ClientLabel: "fs-stat-missing-test",
 		ClientKind:  "cli",
@@ -171,14 +172,14 @@ func (r *failingAfterNReader) Read(p []byte) (int, error) {
 }
 
 func TestResumableUploadRetainsPartOnDisconnectAndNoFallbackOnError(t *testing.T) {
-	_, _, dir := startPhase1TestServer(t, kongrpc.Config{})
+	_, _, dir := startPhase1TestServer(t, daemonctl.Config{})
 	sock := filepath.Join(dir, "s.sock")
 	ep := "unix://" + sock
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	cli, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
-		Config:      kongrpc.Config{StateDir: dir, SocketPath: sock, Endpoint: ep},
+		Config:      daemonctl.Config{StateDir: dir, SocketPath: sock, Endpoint: ep},
 		Endpoint:    ep,
 		ClientLabel: "resume-retention-test",
 		ClientKind:  "cli",

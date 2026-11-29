@@ -9,7 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
+	"kong/internal/transport/meshconn"
 	"net"
 	"net/http"
 	"net/url"
@@ -20,12 +21,12 @@ import (
 	"time"
 )
 
-func defaultServerSettings() kongrpc.ServerSettings {
+func defaultServerSettings() kongproto.ServerSettings {
 	host, _ := os.Hostname()
 	return defaultServerSettingsForHostname(host)
 }
 
-func defaultServerSettingsForHostname(rawHost string) kongrpc.ServerSettings {
+func defaultServerSettingsForHostname(rawHost string) kongproto.ServerSettings {
 	host := strings.ToLower(strings.Split(rawHost, ".")[0])
 	host = strings.Map(func(r rune) rune {
 		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' {
@@ -44,7 +45,7 @@ func defaultServerSettingsForHostname(rawHost string) kongrpc.ServerSettings {
 	if hostname == "" || hostname == "kong" {
 		hostname = "kong-mac"
 	}
-	return kongrpc.ServerSettings{
+	return kongproto.ServerSettings{
 		LANEnabled:       true,
 		P2PEnabled:       true,
 		TailscaleEnabled: true,
@@ -56,7 +57,7 @@ func defaultServerSettingsForHostname(rawHost string) kongrpc.ServerSettings {
 	}
 }
 
-func validateServerSettings(v kongrpc.ServerSettings) error {
+func validateServerSettings(v kongproto.ServerSettings) error {
 	if v.DirectPort < 0 || v.DirectPort > 65535 {
 		return errors.New("direct_port must be between 0 and 65535")
 	}
@@ -111,11 +112,11 @@ func validateServerSettings(v kongrpc.ServerSettings) error {
 		}
 	}
 	if len(v.IrohRelays) > 0 {
-		if _, _, err := kongrpc.NormalizeCustomIrohRelays(v.IrohRelays, ""); err != nil {
+		if _, _, err := meshconn.NormalizeCustomIrohRelays(v.IrohRelays, ""); err != nil {
 			return err
 		}
 	} else if v.IrohRelayURL != "" {
-		if _, err := kongrpc.ParseLegacyIrohRelayCSV(v.IrohRelayURL); err != nil {
+		if _, err := meshconn.ParseLegacyIrohRelayCSV(v.IrohRelayURL); err != nil {
 			return errors.New("iroh_relay_url must contain valid https:// or http:// URLs")
 		}
 	}
@@ -167,7 +168,7 @@ func (s *Server) loadServerSettings() error {
 	if s.db == nil {
 		return nil
 	}
-	var nc kongrpc.NodeConfig
+	var nc kongproto.NodeConfig
 	_, ok, err := s.db.GetConfigJSON(nodeConfigKey, &nc)
 	if err != nil {
 		return fmt.Errorf("read node config: %w", err)
@@ -177,7 +178,7 @@ func (s *Server) loadServerSettings() error {
 		if err := validateServerSettings(nc.Network); err != nil {
 			return err
 		}
-		if relays, csv, err := kongrpc.NormalizeCustomIrohRelays(nc.Network.IrohRelays, nc.Network.IrohRelayURL); err == nil {
+		if relays, csv, err := meshconn.NormalizeCustomIrohRelays(nc.Network.IrohRelays, nc.Network.IrohRelayURL); err == nil {
 			nc.Network.IrohRelays = relays
 			nc.Network.IrohRelayURL = csv
 		}
@@ -186,10 +187,10 @@ func (s *Server) loadServerSettings() error {
 	return nil
 }
 
-func (s *Server) clientInfosLocked() []kongrpc.ClientInfo {
-	out := make([]kongrpc.ClientInfo, 0, len(s.clients))
+func (s *Server) clientInfosLocked() []kongproto.ClientInfo {
+	out := make([]kongproto.ClientInfo, 0, len(s.clients))
 	for _, c := range s.clients {
-		out = append(out, kongrpc.ClientInfo{ID: c.ID, Label: clientLabel(c), Connected: c.ActiveConn != nil, RemoteControl: c.RemoteControl})
+		out = append(out, kongproto.ClientInfo{ID: c.ID, Label: clientLabel(c), Connected: c.ActiveConn != nil, RemoteControl: c.RemoteControl})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
@@ -215,7 +216,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", 405)
 		return
 	}
-	var v kongrpc.ServerSettings
+	var v kongproto.ServerSettings
 	if !decodeManagement(w, r, &v) {
 		return
 	}
@@ -235,7 +236,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return
 	}
-	if relays, csv, err := kongrpc.NormalizeCustomIrohRelays(v.IrohRelays, v.IrohRelayURL); err == nil {
+	if relays, csv, err := meshconn.NormalizeCustomIrohRelays(v.IrohRelays, v.IrohRelayURL); err == nil {
 		v.IrohRelays = relays
 		v.IrohRelayURL = csv
 	}
@@ -296,7 +297,7 @@ func (s *Server) handleClientPreferences(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "method not allowed", 405)
 		return
 	}
-	var v kongrpc.ClientPreferences
+	var v kongproto.ClientPreferences
 	if !decodeManagement(w, r, &v) {
 		return
 	}
@@ -313,7 +314,7 @@ func (s *Server) handleClientPreferences(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if c.Info == nil {
-		c.Info = &kongrpc.ClientSelfInfo{}
+		c.Info = &kongproto.ClientSelfInfo{}
 	}
 	info := *c.Info
 	info.Label = v.Label
@@ -338,7 +339,7 @@ func (s *Server) handleClientCommand(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", 405)
 		return
 	}
-	var cmd kongrpc.ClientCommand
+	var cmd kongproto.ClientCommand
 	if !decodeManagement(w, r, &cmd) {
 		return
 	}
@@ -367,7 +368,7 @@ func (s *Server) handleClientCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cmd.ID = randomHex(16)
-	result := kongrpc.CommandResult{ID: cmd.ID, TargetID: c.ID, State: "pending", CreatedAt: time.Now(), Requester: requestPrincipal(r)}
+	result := kongproto.CommandResult{ID: cmd.ID, TargetID: c.ID, State: "pending", CreatedAt: time.Now(), Requester: requestPrincipal(r)}
 	s.commandResults[cmd.ID] = result
 	raw, _ := json.Marshal(cmd)
 	c.ActiveConn.enqueueEvent("remote_command", raw)
@@ -449,7 +450,7 @@ func (s *Server) reconcileDirectAndAddresses() {
 	s.mu.Lock()
 	wantLAN := s.settings.LANEnabled
 	wantP2P := s.settings.P2PEnabled
-	irohRelayURL := kongrpc.EffectiveIrohRelayDialCSV(s.settings.IrohRelays, s.settings.IrohRelayURL)
+	irohRelayURL := meshconn.EffectiveIrohRelayDialCSV(s.settings.IrohRelays, s.settings.IrohRelayURL)
 	irohDisableDiscovery := s.settings.IrohDisablePublicDiscovery
 	irohDisableDefaultRelays := s.settings.IrohDisableDefaultRelays
 	relayURL := strings.TrimSpace(s.settings.RelayURL)
@@ -469,14 +470,14 @@ func (s *Server) reconcileDirectAndAddresses() {
 		if pErr := s.transports.p2p.Reconcile(wantP2P, irohRelayURL, irohDisableDiscovery, irohDisableDefaultRelays); pErr != nil {
 			s.logger.Printf("reconcile P2P Iroh listener: %v", pErr)
 		}
-		if wantP2P && strings.TrimSpace(s.transports.p2p.IrohInfo().EndpointID) != "" && !kongrpc.IsTestBinary() && s.transports.p2p.LastProbe().ProbedAt.IsZero() {
+		if wantP2P && strings.TrimSpace(s.transports.p2p.IrohInfo().EndpointID) != "" && !meshconn.IsTestBinary() && s.transports.p2p.LastProbe().ProbedAt.IsZero() {
 			kickInitialProbe = true
 		}
 	}
 
-	var saveSettings *kongrpc.ServerSettings
+	var saveSettings *kongproto.ServerSettings
 	s.mu.Lock()
-	if port > 0 && s.settings.DirectPort == 0 && explicitAddr == "" && !kongrpc.IsTestBinary() {
+	if port > 0 && s.settings.DirectPort == 0 && explicitAddr == "" && !meshconn.IsTestBinary() {
 		s.settings.DirectPort = port
 		cp := s.settings
 		saveSettings = &cp
@@ -502,20 +503,20 @@ func (s *Server) reconcileDirectAndAddresses() {
 			info := s.transports.p2p.IrohInfo()
 			irohID = strings.TrimSpace(info.EndpointID)
 			activeRelay = strings.TrimSpace(info.RelayURL)
-			directAddrs = kongrpc.UniqueTrimmedStrings(info.DirectAddrs)
+			directAddrs = kongproto.UniqueTrimmedStrings(info.DirectAddrs)
 			relayConnected = info.RelayConnected
 			relayErr = strings.TrimSpace(info.RelayError)
 		}
-		pubAddrs, fakeIPTUN := kongrpc.ClassifyIrohDirectAddrs(directAddrs)
+		pubAddrs, fakeIPTUN := kongproto.ClassifyIrohDirectAddrs(directAddrs)
 		next.IrohEndpointID = irohID
 		next.IrohRelayURL = activeRelay
-		next.IrohDirectAddrs = kongrpc.FilterPublishableIrohDirectAddrs(directAddrs)
+		next.IrohDirectAddrs = kongproto.FilterPublishableIrohDirectAddrs(directAddrs)
 		next.IrohHasPublicAddr = len(pubAddrs) > 0
 		next.IrohFakeIPTUN = fakeIPTUN
 		next.IrohRelayConnected = relayConnected
 		next.IrohRelayError = relayErr
 		if irohID != "" {
-			if ep := kongrpc.FormatIrohP2PEndpoint(irohID); ep != "" {
+			if ep := kongproto.FormatIrohP2PEndpoint(irohID); ep != "" {
 				next.P2PAddresses = []string{ep}
 			}
 		} else {
@@ -544,7 +545,7 @@ func (s *Server) reconcileDirectAndAddresses() {
 		registrar.wakeNow()
 	}
 
-	wantMDNS := wantLAN && port > 0 && (!kongrpc.IsTestBinary() || strings.TrimSpace(s.cfg.MDNSListenAddr) != "")
+	wantMDNS := wantLAN && port > 0 && (!meshconn.IsTestBinary() || strings.TrimSpace(s.cfg.MDNSListenAddr) != "")
 	if !wantMDNS {
 		if mdnsCur != nil {
 			s.closeMDNS()
@@ -606,7 +607,7 @@ func (s *Server) onOSNetworkChanged() {
 	if s == nil {
 		return
 	}
-	kongrpc.NotifyIrohClientNetworkChanged()
+	meshconn.NotifyIrohClientNetworkChanged()
 	if s.transports.p2p != nil {
 		s.transports.p2p.NotifyNetworkChanged()
 	}
@@ -623,7 +624,7 @@ func (s *Server) onOSNetworkChanged() {
 	s.wakeTailscaleAutoMesh()
 }
 
-func primaryRemoteAddress(n kongrpc.NetworkStatus) string {
+func primaryRemoteAddress(n kongproto.NetworkStatus) string {
 	for _, a := range n.TailscaleAddresses {
 		if strings.TrimSpace(a) != "" {
 			return a
@@ -651,7 +652,7 @@ func (s *Server) setNetworkError(err error) {
 	s.mu.Unlock()
 }
 
-func (s *Server) statusForRequestLocked(r *http.Request) kongrpc.ServerStatus {
+func (s *Server) statusForRequestLocked(r *http.Request) kongproto.ServerStatus {
 	st := s.statusLocked(nil)
 	if requestPrincipal(r) != "" {
 		st.PID = 0
@@ -682,18 +683,18 @@ func clientLabel(c *clientState) string {
 	}
 	return ""
 }
-func sameUserManagement(p kongrpc.Principal) bool {
-	return (p.Kind == "peer" || p.Kind == kongrpc.PrincipalKindLocal) && p.Transport == "unix" && p.UID != nil && *p.UID == os.Getuid()
+func sameUserManagement(p kongproto.Principal) bool {
+	return (p.Kind == "peer" || p.Kind == kongproto.PrincipalKindLocal) && p.Transport == "unix" && p.UID != nil && *p.UID == os.Getuid()
 }
 
-func isPrincipalLocal(p kongrpc.Principal) bool {
+func isPrincipalLocal(p kongproto.Principal) bool {
 	return sameUserManagement(p) || p.Transport == "internal"
 }
 
-func isPrincipalExternal(p kongrpc.Principal) bool {
+func isPrincipalExternal(p kongproto.Principal) bool {
 	switch p.Kind {
-	case kongrpc.PrincipalKindExternal:
-		return p.PairedClientID != "" || p.Admission == kongrpc.AdmissionTailscale
+	case kongproto.PrincipalKindExternal:
+		return p.PairedClientID != "" || p.Admission == kongproto.AdmissionTailscale
 	case "paired_bearer":
 		return p.PairedClientID != ""
 	case "tailscale_owner", "tailscale_identified":
@@ -704,11 +705,11 @@ func isPrincipalExternal(p kongrpc.Principal) bool {
 }
 
 // canManageDevice reports whether p is an authenticated PrincipalLocal or PrincipalExternal caller.
-func canManageDevice(p kongrpc.Principal) bool {
+func canManageDevice(p kongproto.Principal) bool {
 	return isPrincipalLocal(p) || isPrincipalExternal(p)
 }
 
-func (s *Server) networkForCallerLocked(p *kongrpc.Principal) kongrpc.NetworkStatus {
+func (s *Server) networkForCallerLocked(p *kongproto.Principal) kongproto.NetworkStatus {
 	n := s.network
 	if p == nil || !canManageDevice(*p) {
 		n.AuthURL = ""
@@ -749,21 +750,21 @@ func (w *managementResponse) Write(b []byte) (int, error) {
 	}
 	return w.body.Write(b)
 }
-func (s *Server) dispatchManagement(ctx context.Context, cc *controlConn, p kongrpc.Principal, method string, payload json.RawMessage) (json.RawMessage, *kongrpc.APIError) {
+func (s *Server) dispatchManagement(ctx context.Context, cc *controlConn, p kongproto.Principal, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
 	if cc == nil || cc.client == nil {
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "Management requires an active control session.")
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Management requires an active control session.")
 	}
 	localOnly := method == "management.pairing.mint" ||
 		method == "management.client.preferences" ||
 		method == "management.command.ack"
 	if localOnly {
 		if !sameUserManagement(p) {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "Management requires a same-user Unix peer.")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Management requires a same-user Unix peer.")
 		}
 	} else if !canManageDevice(p) {
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "Device management requires a local owner or paired device.")
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Device management requires a local owner or paired device.")
 	}
 	var handler http.HandlerFunc
 	verb := "POST"
@@ -803,14 +804,14 @@ func (s *Server) dispatchManagement(ctx context.Context, cc *controlConn, p kong
 	case "management.icloud.sync":
 		handler = s.handleICloudSync
 	default:
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeMethodNotFound, 404, "Unknown management method.")
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeMethodNotFound, 404, "Unknown management method.")
 	}
 	if method == "management.client.preferences" || method == "management.command.ack" {
 		var in struct {
 			ClientID string `json:"client_id"`
 		}
 		if json.Unmarshal(payload, &in) != nil || in.ClientID != cc.client.ID {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "Cannot manage another client.")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Cannot manage another client.")
 		}
 	}
 	r, _ := http.NewRequestWithContext(context.WithValue(ctx, ctxKeyPrincipal{}, p), verb, "http://localhost/", bytes.NewReader(payload))
@@ -824,7 +825,7 @@ func (s *Server) dispatchManagement(ctx context.Context, cc *controlConn, p kong
 		if out.Error == "" {
 			out.Error = strings.TrimSpace(w.body.String())
 		}
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, w.code, out.Error)
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, w.code, out.Error)
 	}
 	if w.body.Len() == 0 {
 		return json.RawMessage(`{"ok":true}`), nil

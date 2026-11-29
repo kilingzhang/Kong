@@ -638,15 +638,15 @@ func drawCosmosPointerWakes(pt *ui.Painter, box ui.Rect, cell float32, ramp cosm
 			box: box, cell: cell, bounds: bounds, ramp: ramp, alphaScale: fade,
 			attnFn: cosmosWakeAttenuation,
 			sampleFn: func(gx, gy float32) (float32, float32) {
-			d := float32(math.Hypot(float64(gx-rp.x), float64(gy-rp.y)))
-			thickness := float32(9.0 * (1 - 0.3*prog))
-			delta := float32(math.Abs(float64(d - rCur)))
-			if delta > thickness {
-				return 0, rp.hue
-			}
-			val := (1 - delta/thickness) * (1 - prog*0.35)
-			return Clamp(val, 0, 1), rp.hue
-		}})
+				d := float32(math.Hypot(float64(gx-rp.x), float64(gy-rp.y)))
+				thickness := float32(9.0 * (1 - 0.3*prog))
+				delta := float32(math.Abs(float64(d - rCur)))
+				if delta > thickness {
+					return 0, rp.hue
+				}
+				val := (1 - delta/thickness) * (1 - prog*0.35)
+				return Clamp(val, 0, 1), rp.hue
+			}})
 	}
 }
 

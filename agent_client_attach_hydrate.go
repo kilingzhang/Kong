@@ -6,7 +6,7 @@ import (
 	"github.com/egoist/mygo"
 	"kong/internal/agentsvc"
 	"kong/internal/client/agentchat"
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
 	"strings"
 	"time"
 )
@@ -548,7 +548,7 @@ func (a *app) agentAttachSession(sessionID string, hydrate bool) {
 }
 
 func isPermanentAgentAttachError(err error) bool {
-	var apiErr *kongrpc.APIError
+	var apiErr *kongproto.APIError
 	if errors.As(err, &apiErr) {
 		return apiErr.Status == 400 || apiErr.Status == 404
 	}

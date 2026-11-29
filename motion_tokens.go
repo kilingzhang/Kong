@@ -269,7 +269,7 @@ func applyAttachedPopoverMotion(c *ui.Context, panel ui.Element) {
 	p := panel.AnimateTo("attached-pop-enter", 1, anim)
 	if p < 0.999 {
 		sc := 0.97 + 0.03*p
-		panel.Opacity(0.01 + 0.99*p).Scale(sc, sc)
+		panel.Opacity(0.01+0.99*p).Scale(sc, sc)
 	}
 }
 

@@ -17,13 +17,13 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
 	"kong/internal/remotehost"
 )
 
-func loadRealMacAppsForTest(t *testing.T) map[string]kongrpc.RemoteHostApp {
+func loadRealMacAppsForTest(t *testing.T) map[string]kongproto.RemoteHostApp {
 	t.Helper()
-	out := map[string]kongrpc.RemoteHostApp{}
+	out := map[string]kongproto.RemoteHostApp{}
 	if runtime.GOOS != "darwin" {
 		return out
 	}
@@ -41,7 +41,7 @@ func loadRealMacAppsForTest(t *testing.T) map[string]kongrpc.RemoteHostApp {
 	}
 	iconCount := 0
 	for _, ap := range apps {
-		item := kongrpc.RemoteHostApp(ap)
+		item := kongproto.RemoteHostApp(ap)
 		if len(item.IconPNG) > 0 {
 			if _, err := png.Decode(bytes.NewReader(item.IconPNG)); err != nil {
 				t.Fatalf("invalid IconPNG for %s: %v", item.Name, err)
@@ -77,7 +77,7 @@ func loadRealMacAppsForTest(t *testing.T) map[string]kongrpc.RemoteHostApp {
 	return out
 }
 
-func testHostAppWithRealIcon(realApps map[string]kongrpc.RemoteHostApp, fallback kongrpc.RemoteHostApp) kongrpc.RemoteHostApp {
+func testHostAppWithRealIcon(realApps map[string]kongproto.RemoteHostApp, fallback kongproto.RemoteHostApp) kongproto.RemoteHostApp {
 	if hit, ok := realApps[strings.ToLower(fallback.BundleID)]; ok && len(hit.IconPNG) > 0 {
 		fallback.IconPNG = hit.IconPNG
 		if fallback.SearchKey == "" {
@@ -105,9 +105,9 @@ func TestRemoteDesktopViewModeDefaultsByDeviceClass(t *testing.T) {
 		st.open = true
 		st.phase = remoteDesktopStreaming
 		st.label = "studio-mac"
-		st.displays = []kongrpc.RemoteHostDisplay{{ID: 1, Width: 1920, Height: 1080, IsMain: true, Name: "Main"}}
-		st.target = kongrpc.RemoteHostTarget{Kind: "display", DisplayID: 1}
-		st.windows = []kongrpc.RemoteHostWindow{
+		st.displays = []kongproto.RemoteHostDisplay{{ID: 1, Width: 1920, Height: 1080, IsMain: true, Name: "Main"}}
+		st.target = kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}
+		st.windows = []kongproto.RemoteHostWindow{
 			{ID: 10, PID: 101, AppName: "Terminal", BundleID: "com.apple.Terminal", Title: "zsh", Width: 900, Height: 600, IsOnScreen: true},
 		}
 
@@ -146,16 +146,16 @@ func TestRemoteDesktopViewModeDefaultsByDeviceClass(t *testing.T) {
 		st.open = true
 		st.phase = remoteDesktopStreaming
 		st.label = "studio-mac"
-		st.displays = []kongrpc.RemoteHostDisplay{{ID: 1, Width: 1920, Height: 1080, IsMain: true, Name: "Main"}}
-		st.target = kongrpc.RemoteHostTarget{Kind: "display", DisplayID: 1}
-		st.windows = []kongrpc.RemoteHostWindow{
+		st.displays = []kongproto.RemoteHostDisplay{{ID: 1, Width: 1920, Height: 1080, IsMain: true, Name: "Main"}}
+		st.target = kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}
+		st.windows = []kongproto.RemoteHostWindow{
 			{ID: 10, PID: 101, AppName: "Safari", BundleID: "com.apple.Safari", Title: "GitHub — zephyr4123/snug", Width: 1400, Height: 900, IsOnScreen: true},
 			{ID: 11, PID: 102, AppName: "Terminal", BundleID: "com.apple.Terminal", Title: "zsh — kong", Width: 960, Height: 640, IsOnScreen: true},
 		}
-		st.appLib.remoteApps = []kongrpc.RemoteHostApp{
-			testHostAppWithRealIcon(realApps, kongrpc.RemoteHostApp{Name: "Safari", BundleID: "com.apple.Safari", Running: true, PID: 101}),
-			testHostAppWithRealIcon(realApps, kongrpc.RemoteHostApp{Name: "Terminal", BundleID: "com.apple.Terminal", Running: true, PID: 102}),
-			testHostAppWithRealIcon(realApps, kongrpc.RemoteHostApp{Name: "备忘录", BundleID: "com.apple.Notes", SearchKey: "beiwanglu bwl", Running: false}),
+		st.appLib.remoteApps = []kongproto.RemoteHostApp{
+			testHostAppWithRealIcon(realApps, kongproto.RemoteHostApp{Name: "Safari", BundleID: "com.apple.Safari", Running: true, PID: 101}),
+			testHostAppWithRealIcon(realApps, kongproto.RemoteHostApp{Name: "Terminal", BundleID: "com.apple.Terminal", Running: true, PID: 102}),
+			testHostAppWithRealIcon(realApps, kongproto.RemoteHostApp{Name: "备忘录", BundleID: "com.apple.Notes", SearchKey: "beiwanglu bwl", Running: false}),
 		}
 
 		tt := ui.NewTester(func(c *ui.Context) {
@@ -190,22 +190,22 @@ func TestRemoteDesktopViewModeDefaultsByDeviceClass(t *testing.T) {
 		st.phase = remoteDesktopStreaming
 		st.leaseID = "lease-1"
 		st.label = "117-mac"
-		st.displays = []kongrpc.RemoteHostDisplay{{ID: 1, Width: 1920, Height: 1080, IsMain: true, Name: "Main"}}
-		st.target = kongrpc.RemoteHostTarget{Kind: "display", DisplayID: 1}
-		st.windows = []kongrpc.RemoteHostWindow{
+		st.displays = []kongproto.RemoteHostDisplay{{ID: 1, Width: 1920, Height: 1080, IsMain: true, Name: "Main"}}
+		st.target = kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}
+		st.windows = []kongproto.RemoteHostWindow{
 			{ID: 11, PID: 202, AppName: "Safari", BundleID: "com.apple.Safari", Title: "GitHub — zephyr4123/snug", Width: 1200, Height: 800, IsOnScreen: true},
 			{ID: 12, PID: 203, AppName: "Terminal", BundleID: "com.apple.Terminal", Title: "claude — kong", Width: 1000, Height: 700, IsOnScreen: true},
 			{ID: 13, PID: 204, AppName: "备忘录", BundleID: "com.apple.Notes", Title: "项目清单", Width: 880, Height: 620, IsOnScreen: true},
 		}
-		st.appLib.remoteApps = []kongrpc.RemoteHostApp{
-			testHostAppWithRealIcon(realApps, kongrpc.RemoteHostApp{Name: "Safari", BundleID: "com.apple.Safari", Running: true, PID: 202}),
-			testHostAppWithRealIcon(realApps, kongrpc.RemoteHostApp{Name: "Terminal", BundleID: "com.apple.Terminal", Running: true, PID: 203}),
-			testHostAppWithRealIcon(realApps, kongrpc.RemoteHostApp{Name: "备忘录", BundleID: "com.apple.Notes", SearchKey: "beiwanglu bwl", Running: true, PID: 204}),
-			testHostAppWithRealIcon(realApps, kongrpc.RemoteHostApp{Name: "Finder", BundleID: "com.apple.finder", Running: true, PID: 205}),
-			testHostAppWithRealIcon(realApps, kongrpc.RemoteHostApp{Name: "Calendar", BundleID: "com.apple.iCal", Running: false}),
-			testHostAppWithRealIcon(realApps, kongrpc.RemoteHostApp{Name: "Mail", BundleID: "com.apple.mail", Running: false}),
-			testHostAppWithRealIcon(realApps, kongrpc.RemoteHostApp{Name: "Preview", BundleID: "com.apple.Preview", Running: false}),
-			testHostAppWithRealIcon(realApps, kongrpc.RemoteHostApp{Name: "System Settings", BundleID: "com.apple.systempreferences", Running: false}),
+		st.appLib.remoteApps = []kongproto.RemoteHostApp{
+			testHostAppWithRealIcon(realApps, kongproto.RemoteHostApp{Name: "Safari", BundleID: "com.apple.Safari", Running: true, PID: 202}),
+			testHostAppWithRealIcon(realApps, kongproto.RemoteHostApp{Name: "Terminal", BundleID: "com.apple.Terminal", Running: true, PID: 203}),
+			testHostAppWithRealIcon(realApps, kongproto.RemoteHostApp{Name: "备忘录", BundleID: "com.apple.Notes", SearchKey: "beiwanglu bwl", Running: true, PID: 204}),
+			testHostAppWithRealIcon(realApps, kongproto.RemoteHostApp{Name: "Finder", BundleID: "com.apple.finder", Running: true, PID: 205}),
+			testHostAppWithRealIcon(realApps, kongproto.RemoteHostApp{Name: "Calendar", BundleID: "com.apple.iCal", Running: false}),
+			testHostAppWithRealIcon(realApps, kongproto.RemoteHostApp{Name: "Mail", BundleID: "com.apple.mail", Running: false}),
+			testHostAppWithRealIcon(realApps, kongproto.RemoteHostApp{Name: "Preview", BundleID: "com.apple.Preview", Running: false}),
+			testHostAppWithRealIcon(realApps, kongproto.RemoteHostApp{Name: "System Settings", BundleID: "com.apple.systempreferences", Running: false}),
 		}
 
 		darkMode := true
@@ -297,7 +297,7 @@ func TestRemoteDesktopViewModeDefaultsByDeviceClass(t *testing.T) {
 func TestRemoteDesktopSnugAlignment(t *testing.T) {
 	t.Run("MRU order, order lock (keepingOrder), zero-window running apps, and optimistic forget", func(t *testing.T) {
 		st := &remoteDesktopState{
-			windows: []kongrpc.RemoteHostWindow{
+			windows: []kongproto.RemoteHostWindow{
 				{ID: 30, PID: 3, AppName: "Terminal", BundleID: "com.apple.Terminal", Title: "zsh", Width: 900, Height: 600, IsOnScreen: true},
 				{ID: 10, PID: 1, AppName: "Kong", BundleID: "app.kong", Title: "Kong Workspace", Width: 1200, Height: 800, IsOnScreen: true},
 				{ID: 20, PID: 2, AppName: "Safari", BundleID: "com.apple.Safari", Title: "Snug", Width: 1100, Height: 750, IsOnScreen: true},
@@ -305,7 +305,7 @@ func TestRemoteDesktopSnugAlignment(t *testing.T) {
 			},
 			appLib: rdAppLibraryState{
 				appModeHome: true,
-				remoteApps: []kongrpc.RemoteHostApp{
+				remoteApps: []kongproto.RemoteHostApp{
 					{Name: "Terminal", BundleID: "com.apple.Terminal", Running: true, PID: 3},
 					{Name: "Kong", BundleID: "app.kong", Running: true, PID: 1},
 					{Name: "Safari", BundleID: "com.apple.Safari", Running: true, PID: 2},
@@ -333,13 +333,13 @@ func TestRemoteDesktopSnugAlignment(t *testing.T) {
 
 		// Subsequent live refresh with reordered windows + one closed + one newly opened app:
 		// existing items keep their exact locked visual positions, closed disappears, new appends.
-		st.windows = []kongrpc.RemoteHostWindow{
+		st.windows = []kongproto.RemoteHostWindow{
 			{ID: 20, PID: 2, AppName: "Safari", BundleID: "com.apple.Safari", Title: "Snug Updated", Width: 1100, Height: 750, IsOnScreen: true},
 			{ID: 11, PID: 1, AppName: "Kong", BundleID: "app.kong", Title: "Kong Settings", Width: 800, Height: 600, IsOnScreen: true},
 			{ID: 10, PID: 1, AppName: "Kong", BundleID: "app.kong", Title: "Kong Workspace", Width: 1200, Height: 800, IsOnScreen: true},
 			{ID: 40, PID: 5, AppName: "Finder", BundleID: "com.apple.finder", Title: "Downloads", Width: 900, Height: 600, IsOnScreen: true},
 		}
-		st.appLib.remoteApps = []kongrpc.RemoteHostApp{
+		st.appLib.remoteApps = []kongproto.RemoteHostApp{
 			{Name: "Safari", BundleID: "com.apple.Safari", Running: true, PID: 2},
 			{Name: "Kong", BundleID: "app.kong", Running: true, PID: 1},
 			{Name: "Notes", BundleID: "com.apple.Notes", Running: true, PID: 4},
@@ -390,7 +390,7 @@ func TestRemoteDesktopSnugAlignment(t *testing.T) {
 	})
 
 	t.Run("Search scoring ranks prefix matches before substring matches and strips spaces", func(t *testing.T) {
-		apps := []kongrpc.RemoteHostApp{
+		apps := []kongproto.RemoteHostApp{
 			{Name: "Visual Studio Code", BundleID: "com.microsoft.VSCode", SearchKey: "visual studio code vscode"},
 			{Name: "Xcode", BundleID: "com.apple.dt.Xcode", SearchKey: "xcode"},
 			{Name: "CodeRunner", BundleID: "com.krill.CodeRunner", SearchKey: "coderunner"},
@@ -434,11 +434,11 @@ func TestRemoteDesktopSnugAlignment(t *testing.T) {
 		st.appLib.viewMode = rdViewModeApp
 		st.appLib.appModeHome = true
 		st.appLib.appTab = "running"
-		st.windows = []kongrpc.RemoteHostWindow{
+		st.windows = []kongproto.RemoteHostWindow{
 			{ID: 101, PID: 11, AppName: "Safari", BundleID: "com.apple.Safari", Title: "Release Notes", Width: 1100, Height: 700, Minimized: true},
 			{ID: 102, PID: 12, AppName: "Notes", BundleID: "com.apple.Notes", Title: "Project Roadmap", Width: 900, Height: 600, IsOnScreen: true},
 		}
-		st.appLib.remoteApps = []kongrpc.RemoteHostApp{
+		st.appLib.remoteApps = []kongproto.RemoteHostApp{
 			{Name: "Safari", BundleID: "com.apple.Safari", Running: true, PID: 11},
 			{Name: "Notes", BundleID: "com.apple.Notes", Running: true, PID: 12},
 		}
@@ -516,10 +516,10 @@ func TestRemoteDesktopSnugAlignment(t *testing.T) {
 		st.appLib.viewMode = rdViewModeApp
 		st.appLib.appModeHome = true
 		st.appLib.appTab = "running"
-		safari := kongrpc.RemoteHostWindow{ID: 201, PID: 21, AppName: "Safari", BundleID: "com.apple.Safari", Title: "Docs", Width: 1100, Height: 700, IsOnScreen: true}
-		term := kongrpc.RemoteHostWindow{ID: 202, PID: 22, AppName: "Terminal", BundleID: "com.apple.Terminal", Title: "zsh", Width: 900, Height: 600, IsOnScreen: true}
-		st.windows = []kongrpc.RemoteHostWindow{safari, term}
-		st.appLib.remoteApps = []kongrpc.RemoteHostApp{
+		safari := kongproto.RemoteHostWindow{ID: 201, PID: 21, AppName: "Safari", BundleID: "com.apple.Safari", Title: "Docs", Width: 1100, Height: 700, IsOnScreen: true}
+		term := kongproto.RemoteHostWindow{ID: 202, PID: 22, AppName: "Terminal", BundleID: "com.apple.Terminal", Title: "zsh", Width: 900, Height: 600, IsOnScreen: true}
+		st.windows = []kongproto.RemoteHostWindow{safari, term}
+		st.appLib.remoteApps = []kongproto.RemoteHostApp{
 			{Name: "Safari", BundleID: "com.apple.Safari", Running: true, PID: 21},
 			{Name: "Terminal", BundleID: "com.apple.Terminal", Running: true, PID: 22},
 		}
@@ -590,7 +590,7 @@ func TestRemoteDesktopSnugAlignment(t *testing.T) {
 			// Verify Snug regular-app-only window filtering: no macOS system daemons,
 			// Notification Center widgets, WindowManager wallpapers, or input switchers.
 			for _, w := range wins {
-				if rdIsSystemDaemonWindow(kongrpc.RemoteHostWindow(w)) {
+				if rdIsSystemDaemonWindow(kongproto.RemoteHostWindow(w)) {
 					t.Fatalf("remotehost.Windows leaked non-app system daemon window: %+v", w)
 				}
 			}
@@ -605,11 +605,11 @@ func TestRemoteDesktopSnugAlignment(t *testing.T) {
 	})
 
 	t.Run("Non-regular system daemons, widgets, and menu-bar accessory apps are excluded from Running list and search", func(t *testing.T) {
-		apps := []kongrpc.RemoteHostApp{
+		apps := []kongproto.RemoteHostApp{
 			{Name: "Safari", BundleID: "com.apple.Safari", Running: true, PID: 101},
 			{Name: "Kong", BundleID: "app.kong", Running: true, PID: 102},
 		}
-		wins := []kongrpc.RemoteHostWindow{
+		wins := []kongproto.RemoteHostWindow{
 			{ID: 1, PID: 101, AppName: "Safari", BundleID: "com.apple.Safari", Title: "Snug", Width: 1200, Height: 800, IsOnScreen: true},
 			{ID: 2, PID: 201, AppName: "Notification Center", BundleID: "com.apple.notificationcenterui", Title: "Month", Width: 180, Height: 180, IsOnScreen: true},
 			{ID: 3, PID: 202, AppName: "Tinycast Beta", BundleID: "com.tinycast.beta", Title: "Tinycast Beta", Width: 500, Height: 500, IsOnScreen: true},
@@ -684,7 +684,7 @@ func TestRemoteDesktopSnugAlignment(t *testing.T) {
 	t.Run("Active window first, A-Z Pinyin grouping, and unified search including non-installed running apps", func(t *testing.T) {
 		grp := rdRunningAppGroup{
 			key: "com.apple.safari",
-			windows: []kongrpc.RemoteHostWindow{
+			windows: []kongproto.RemoteHostWindow{
 				{ID: 1, Title: "First"},
 				{ID: 2, Title: "Active Placed"},
 				{ID: 3, Title: "Third"},
@@ -695,7 +695,7 @@ func TestRemoteDesktopSnugAlignment(t *testing.T) {
 			t.Fatalf("expected active window 2 first, got [%d, %d, %d]", reordered.windows[0].ID, reordered.windows[1].ID, reordered.windows[2].ID)
 		}
 
-		apps := []kongrpc.RemoteHostApp{
+		apps := []kongproto.RemoteHostApp{
 			{Name: "1Password", BundleID: "com.1password", SearchKey: "1password"},
 			{Name: "终端", BundleID: "com.apple.Terminal", SearchKey: "zhongduan 终端 terminal z d"},
 			{Name: "备忘录", BundleID: "com.apple.Notes", SearchKey: "beiwanglu 备忘录 notes bwl"},
@@ -714,7 +714,7 @@ func TestRemoteDesktopSnugAlignment(t *testing.T) {
 		}
 
 		// Unified search finds a running dev build not present in installed apps + matching window titles.
-		wins := []kongrpc.RemoteHostWindow{
+		wins := []kongproto.RemoteHostWindow{
 			{ID: 99, PID: 999, AppName: "MyDevBuild", BundleID: "dev.local.tool", Title: "Inspector Window", Width: 900, Height: 600, IsOnScreen: true},
 		}
 		res := rdSearchAppsAndWindows("mydev", apps, wins)
@@ -739,10 +739,10 @@ func TestRemoteDesktopSnugAlignment(t *testing.T) {
 		st.appLib.appModeHome = false
 		st.appLib.appModeUsed = true
 		st.appLib.appsLoaded = true
-		win := kongrpc.RemoteHostWindow{ID: 301, PID: 31, AppName: "VS Code", BundleID: "com.microsoft.VSCode", Title: "main.go", Width: 900, Height: 600, IsOnScreen: true}
+		win := kongproto.RemoteHostWindow{ID: 301, PID: 31, AppName: "VS Code", BundleID: "com.microsoft.VSCode", Title: "main.go", Width: 900, Height: 600, IsOnScreen: true}
 		st.appLib.activeAppWindow = &win
-		st.windows = []kongrpc.RemoteHostWindow{win}
-		st.appLib.remoteApps = []kongrpc.RemoteHostApp{
+		st.windows = []kongproto.RemoteHostWindow{win}
+		st.appLib.remoteApps = []kongproto.RemoteHostApp{
 			{Name: "VS Code", BundleID: "com.microsoft.VSCode", Running: true, PID: 31, SearchKey: "vscode"},
 			{Name: "Safari", BundleID: "com.apple.Safari", Running: false, SearchKey: "safari"},
 		}
@@ -803,27 +803,27 @@ func TestRemoteDesktopSnugAlignment(t *testing.T) {
 	})
 
 	t.Run("Desktop Mode WindowSpot classification, Bring/Put Back controls, and Home Bar swipe-up", func(t *testing.T) {
-		displays := []kongrpc.RemoteHostDisplay{
+		displays := []kongproto.RemoteHostDisplay{
 			{ID: 1, Name: "Built-in", X: 0, Y: 0, Width: 1440, Height: 900, IsMain: true},
 			{ID: 2, Name: "Studio Display", X: 1440, Y: 0, Width: 2560, Height: 1440},
 		}
 		// On current display
-		if spot, _ := rdWindowSpot(kongrpc.RemoteHostWindow{X: 100, Y: 100, Width: 800, Height: 600, IsOnScreen: true}, displays, 1); spot != rdSpotOnThisDisplay {
+		if spot, _ := rdWindowSpot(kongproto.RemoteHostWindow{X: 100, Y: 100, Width: 800, Height: 600, IsOnScreen: true}, displays, 1); spot != rdSpotOnThisDisplay {
 			t.Fatalf("expected rdSpotOnThisDisplay, got %v", spot)
 		}
 		// On another display
-		if spot, name := rdWindowSpot(kongrpc.RemoteHostWindow{X: 1600, Y: 100, Width: 900, Height: 700, IsOnScreen: true}, displays, 1); spot != rdSpotOtherDisplay || name != "Studio Display" {
+		if spot, name := rdWindowSpot(kongproto.RemoteHostWindow{X: 1600, Y: 100, Width: 900, Height: 700, IsOnScreen: true}, displays, 1); spot != rdSpotOtherDisplay || name != "Studio Display" {
 			t.Fatalf("expected rdSpotOtherDisplay on Studio Display, got %v %q", spot, name)
 		}
 		// Full screen space on display 1 (off-screen, exact display bounds)
-		if spot, _ := rdWindowSpot(kongrpc.RemoteHostWindow{X: 0, Y: 0, Width: 1440, Height: 900, IsOnScreen: false}, displays, 1); spot != rdSpotFullScreen {
+		if spot, _ := rdWindowSpot(kongproto.RemoteHostWindow{X: 0, Y: 0, Width: 1440, Height: 900, IsOnScreen: false}, displays, 1); spot != rdSpotFullScreen {
 			t.Fatalf("expected rdSpotFullScreen, got %v", spot)
 		}
 		// Minimized or hidden on another Space
-		if spot, _ := rdWindowSpot(kongrpc.RemoteHostWindow{X: 100, Y: 100, Width: 800, Height: 600, IsOnScreen: false}, displays, 1); spot != rdSpotHidden {
+		if spot, _ := rdWindowSpot(kongproto.RemoteHostWindow{X: 100, Y: 100, Width: 800, Height: 600, IsOnScreen: false}, displays, 1); spot != rdSpotHidden {
 			t.Fatalf("expected rdSpotHidden for off-screen non-fullscreen window, got %v", spot)
 		}
-		if spot, _ := rdWindowSpot(kongrpc.RemoteHostWindow{X: 100, Y: 100, Width: 800, Height: 600, IsOnScreen: true, Minimized: true}, displays, 1); spot != rdSpotHidden {
+		if spot, _ := rdWindowSpot(kongproto.RemoteHostWindow{X: 100, Y: 100, Width: 800, Height: 600, IsOnScreen: true, Minimized: true}, displays, 1); spot != rdSpotHidden {
 			t.Fatalf("expected rdSpotHidden for minimized window, got %v", spot)
 		}
 
@@ -838,9 +838,9 @@ func TestRemoteDesktopSnugAlignment(t *testing.T) {
 		st.status.AccessibilityReady = true
 		st.status.RemoteDesktopControl = true
 		st.displays = displays
-		st.target = kongrpc.RemoteHostTarget{Kind: "display", DisplayID: 1}
+		st.target = kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}
 		st.menusA.targetMenuOpen = true
-		st.windows = []kongrpc.RemoteHostWindow{
+		st.windows = []kongproto.RemoteHostWindow{
 			{ID: 701, PID: 71, AppName: "Safari", BundleID: "com.apple.Safari", Title: "Docs", X: 1600, Y: 120, Width: 1000, Height: 700, IsOnScreen: true},
 		}
 		tt := ui.NewTester(func(c *ui.Context) {
@@ -865,7 +865,7 @@ func TestRemoteDesktopSnugAlignment(t *testing.T) {
 		st.appLib.viewMode = rdViewModeApp
 		st.appLib.appModeHome = false
 		st.menusA.targetMenuOpen = false
-		win := kongrpc.RemoteHostWindow{ID: 701, PID: 71, AppName: "Safari", BundleID: "com.apple.Safari", Title: "Docs", Width: 900, Height: 600, IsOnScreen: true}
+		win := kongproto.RemoteHostWindow{ID: 701, PID: 71, AppName: "Safari", BundleID: "com.apple.Safari", Title: "Docs", Width: 900, Height: 600, IsOnScreen: true}
 		st.appLib.activeAppWindow = &win
 		ttMob := ui.NewTester(func(c *ui.Context) {
 			a.updateViewportProfile(c)

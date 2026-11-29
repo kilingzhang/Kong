@@ -228,4 +228,3 @@ func TestArtideckFeedbackWakeRetriesAfterFailedWakeAndRestart(t *testing.T) {
 		t.Fatalf("want one accepted notice, got %+v", records)
 	}
 }
-

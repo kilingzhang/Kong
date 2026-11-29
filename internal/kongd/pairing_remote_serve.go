@@ -5,6 +5,7 @@ package kongd
 import (
 	"context"
 	"errors"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"net/http"
 	"strings"
@@ -13,10 +14,10 @@ import (
 
 // setDesktopPermissions updates one paired device's remote-host permissions and
 // returns the new summary. Turning view off also clears control.
-func (p *pairingService) setDesktopPermissions(deviceID string, screenView, desktopControl bool) (kongrpc.PairedClientSummary, bool, error) {
+func (p *pairingService) setDesktopPermissions(deviceID string, screenView, desktopControl bool) (kongproto.PairedClientSummary, bool, error) {
 	deviceID = strings.TrimSpace(deviceID)
 	if deviceID == "" {
-		return kongrpc.PairedClientSummary{}, false, errors.New("client_id is required")
+		return kongproto.PairedClientSummary{}, false, errors.New("client_id is required")
 	}
 	if desktopControl && !screenView {
 		screenView = true
@@ -27,10 +28,10 @@ func (p *pairingService) setDesktopPermissions(deviceID string, screenView, desk
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.loadErr != nil {
-		return kongrpc.PairedClientSummary{}, false, p.loadErr
+		return kongproto.PairedClientSummary{}, false, p.loadErr
 	}
 	targetHash := ""
-	var updated kongrpc.PairedClientSummary
+	var updated kongproto.PairedClientSummary
 	for h, c := range p.credentials {
 		if c.ID == deviceID || (c.DesktopDeviceID != "" && c.DesktopDeviceID == deviceID) {
 			targetHash = h
@@ -46,10 +47,10 @@ func (p *pairingService) setDesktopPermissions(deviceID string, screenView, desk
 		}
 	}
 	if targetHash == "" {
-		return kongrpc.PairedClientSummary{}, false, nil
+		return kongproto.PairedClientSummary{}, false, nil
 	}
 	if err := p.persistCredentialsLocked(nil); err != nil {
-		return kongrpc.PairedClientSummary{}, false, err
+		return kongproto.PairedClientSummary{}, false, err
 	}
 	return updated, true, nil
 }
@@ -134,34 +135,34 @@ func (s *Server) registerManagementRoutes(m *http.ServeMux) {
 	m.HandleFunc("/api/icloud/sync", s.localManagement(s.handleICloudSync))
 }
 
-func (s *Server) currentHostCardLocked() kongrpc.HostCard {
+func (s *Server) currentHostCardLocked() kongproto.HostCard {
 	var endpoints []string
 	for _, a := range s.network.LANAddresses {
 		if a = strings.TrimSpace(a); a != "" {
-			endpoints = kongrpc.AppendUniqueString(endpoints, a)
+			endpoints = kongproto.AppendUniqueString(endpoints, a)
 		}
 	}
 	for _, a := range s.network.TailscaleAddresses {
 		if a = strings.TrimSpace(a); a != "" {
-			endpoints = kongrpc.AppendUniqueString(endpoints, a)
+			endpoints = kongproto.AppendUniqueString(endpoints, a)
 		}
 	}
 	for _, a := range s.network.P2PAddresses {
 		if a = strings.TrimSpace(a); a != "" {
-			endpoints = kongrpc.AppendUniqueString(endpoints, a)
+			endpoints = kongproto.AppendUniqueString(endpoints, a)
 		}
 	}
 	if a := strings.TrimSpace(s.network.Address); a != "" {
-		endpoints = kongrpc.AppendUniqueString(endpoints, a)
+		endpoints = kongproto.AppendUniqueString(endpoints, a)
 	}
-	endpoints = kongrpc.SortEndpointsByPreference(endpoints)
-	return kongrpc.HostCard{
+	endpoints = kongproto.SortEndpointsByPreference(endpoints)
+	return kongproto.HostCard{
 		HostID:          s.hostID,
 		Label:           s.currentHostLabelLocked(),
 		Endpoints:       endpoints,
 		TLSFingerprint:  s.network.TLSFingerprint,
 		IrohRelayURL:    strings.TrimSpace(s.network.IrohRelayURL),
-		IrohDirectAddrs: kongrpc.FilterPublishableIrohDirectAddrs(s.network.IrohDirectAddrs),
+		IrohDirectAddrs: kongproto.FilterPublishableIrohDirectAddrs(s.network.IrohDirectAddrs),
 	}
 }
 
@@ -209,9 +210,9 @@ func (s *Server) handlePairedClients(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		var tok string
-		var summary kongrpc.PairedClientSummary
+		var summary kongproto.PairedClientSummary
 		var err error
-		if strings.EqualFold(strings.TrimSpace(req.Purpose), kongrpc.PairingPurposeICloud) {
+		if strings.EqualFold(strings.TrimSpace(req.Purpose), kongproto.PairingPurposeICloud) {
 			var changed bool
 			tok, summary, changed, err = s.ensureICloudMeshCredential(
 				r.Context(),
@@ -315,7 +316,7 @@ func (s *Server) disconnectPairedClient(pairedID string) {
 	}
 	s.mu.Unlock()
 	for _, cc := range toClose {
-		_ = cc.ws.CloseWithStatus(kongrpc.WSClosePolicyViolation, "paired client revoked")
+		_ = cc.ws.CloseWithStatus(kongproto.WSClosePolicyViolation, "paired client revoked")
 	}
 }
 
@@ -441,7 +442,7 @@ func (s *Server) handlePairExchange(w http.ResponseWriter, r *http.Request) {
 		secret = strings.TrimSpace(req.PIN)
 		usedPIN = true
 	}
-	if baseP, ok := r.Context().Value(ctxKeyPrincipal{}).(kongrpc.Principal); ok {
+	if baseP, ok := r.Context().Value(ctxKeyPrincipal{}).(kongproto.Principal); ok {
 		if baseP.Transport == "p2p" || baseP.Transport == "relay" {
 			// Disallow short 6-digit PIN redemption over public P2P/relay transports
 			// (whether passed in "pin" or smuggled in "token").
@@ -465,7 +466,7 @@ func (s *Server) handlePairExchange(w http.ResponseWriter, r *http.Request) {
 	s.broadcastAllLocked("pairing_changed", map[string]any{"paired_client": summary})
 	s.mu.Unlock()
 	setPairedSessionCookie(w, r, token)
-	writeJSON(w, 200, kongrpc.PairExchangeResult{
+	writeJSON(w, 200, kongproto.PairExchangeResult{
 		Card:        nodeCard,
 		AccessToken: token,
 		RelaySecret: relaySecret,
@@ -475,12 +476,12 @@ func (s *Server) handlePairExchange(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) remoteHandler() http.Handler {
-	return s.remoteServeHandler(func(r *http.Request) (kongrpc.Principal, error) {
+	return s.remoteServeHandler(func(r *http.Request) (kongproto.Principal, error) {
 		return s.transports.tailnet.Authorize(r.Context(), r.RemoteAddr)
 	})
 }
 
-func (s *Server) remoteServeHandler(authFn func(r *http.Request) (kongrpc.Principal, error)) http.Handler {
+func (s *Server) remoteServeHandler(authFn func(r *http.Request) (kongproto.Principal, error)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -521,13 +522,13 @@ func (s *Server) remoteServeHandler(authFn func(r *http.Request) (kongrpc.Princi
 							pathName = baseP.Path
 						}
 					}
-					if authErr == nil && p.Admission == kongrpc.AdmissionTailscale {
-						p.Kind = kongrpc.PrincipalKindExternal
+					if authErr == nil && p.Admission == kongproto.AdmissionTailscale {
+						p.Kind = kongproto.PrincipalKindExternal
 						p.PairedClientID = cred.ID
 					} else {
-						p = kongrpc.Principal{
-							Kind:           kongrpc.PrincipalKindExternal,
-							Admission:      kongrpc.AdmissionPairedBearer,
+						p = kongproto.Principal{
+							Kind:           kongproto.PrincipalKindExternal,
+							Admission:      kongproto.AdmissionPairedBearer,
 							Transport:      transport,
 							Path:           pathName,
 							Display:        disp,

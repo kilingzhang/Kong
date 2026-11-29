@@ -21,7 +21,9 @@ import (
 	"github.com/skip2/go-qrcode"
 
 	"kong/internal/applecloud"
+	"kong/internal/daemonctl"
 	"kong/internal/kongd"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/testpreview"
 	"kong/internal/transport/p2p"
@@ -59,18 +61,18 @@ func TestMobileRemoteDevicePageMarksCurrentNodeInMyDevices(t *testing.T) {
 	a.prefs.Interface.Motion = int(motionOff)
 	a.motion = int(motionOff)
 	a.server.connected = true
-	a.server.status = kongrpc.ServerStatus{Running: true, Version: kongrpc.Version, HostID: "hostid:phone"}
+	a.server.status = kongproto.ServerStatus{Running: true, Version: kongproto.Version, HostID: "hostid:phone"}
 
-	dev := kongrpc.HostRecord{
+	dev := kongproto.HostRecord{
 		ID: "host:dev", HostID: "hostid:dev", Label: "dev",
 		Endpoints: []string{"p2p://dev"}, Source: "icloud", RegistryManaged: true,
 	}
-	devRemote := kongrpc.HostRecord{
+	devRemote := kongproto.HostRecord{
 		ID: "host:dev-remote", HostID: "hostid:dev-remote", Label: "dev-remote",
 		Endpoints: []string{"https://192.168.32.28:8421"}, Source: "icloud", RegistryManaged: true,
 	}
 	a.gw.mu.Lock()
-	a.gw.hosts = []kongrpc.HostRecord{dev, devRemote}
+	a.gw.hosts = []kongproto.HostRecord{dev, devRemote}
 	a.gw.mu.Unlock()
 
 	view := func(c *ui.Context) {
@@ -109,7 +111,7 @@ func TestMobileRemoteDevicePageMarksCurrentNodeInMyDevices(t *testing.T) {
 	if label, got := currentRowLabel(); got != 1 || label != "dev" {
 		t.Fatalf("expected exactly one Current node badge on the dev row, got label=%q count=%d in %v", label, got, tt.Texts())
 	}
-	if !a.isCurrentSettingsDevice(kongrpc.HostRecord{HostID: dev.HostID}) {
+	if !a.isCurrentSettingsDevice(kongproto.HostRecord{HostID: dev.HostID}) {
 		t.Fatal("expected the current node to match by host ID as well as record ID")
 	}
 	if a.isCurrentSettingsDevice(devRemote) {
@@ -160,11 +162,11 @@ func TestDevicesNetworkUnifiedPageLocalesICloudAndMobile(t *testing.T) {
 	a.prefs.Interface.Motion = int(motionOff)
 	a.motion = int(motionOff)
 	a.server.connected = true
-	a.server.status = kongrpc.ServerStatus{
+	a.server.status = kongproto.ServerStatus{
 		Running:     true,
-		Version:     kongrpc.Version,
-		APIRevision: kongrpc.APIRevision,
-		Settings: kongrpc.ServerSettings{
+		Version:     kongproto.Version,
+		APIRevision: kongproto.APIRevision,
+		Settings: kongproto.ServerSettings{
 			LANEnabled:       true,
 			TailscaleEnabled: true,
 			TailscaleMode:    "auto",
@@ -172,7 +174,7 @@ func TestDevicesNetworkUnifiedPageLocalesICloudAndMobile(t *testing.T) {
 			Serve:            true,
 			RestrictAccount:  true,
 		},
-		Network: kongrpc.NetworkStatus{
+		Network: kongproto.NetworkStatus{
 			SignedIn:            true,
 			ActiveTailscaleMode: "tailscaled",
 			LoginName:           "owner@example.com",
@@ -307,7 +309,7 @@ func TestDevicesNetworkDiscoveryPINModalAndRoutesDisclosure(t *testing.T) {
 	a.motion = int(motionOff)
 	a.server.connected = true
 	a.subsystems.remoteHostsUI.disc.discoverDone = true
-	a.subsystems.remoteHostsUI.disc.discovered = []kongrpc.DiscoveredHost{
+	a.subsystems.remoteHostsUI.disc.discovered = []kongproto.DiscoveredHost{
 		{
 			HostID:          "host-ts-1",
 			Label:           "Workstation TS",
@@ -325,7 +327,7 @@ func TestDevicesNetworkDiscoveryPINModalAndRoutesDisclosure(t *testing.T) {
 		},
 	}
 
-	rec := kongrpc.HostRecord{
+	rec := kongproto.HostRecord{
 		ID:                  "h-icloud-1",
 		HostID:              "host-icloud-1",
 		Label:               "Studio Mac",
@@ -335,7 +337,7 @@ func TestDevicesNetworkDiscoveryPINModalAndRoutesDisclosure(t *testing.T) {
 		TransportSelections: []string{"lan", "tailscale"},
 	}
 	a.gw.mu.Lock()
-	a.gw.hosts = []kongrpc.HostRecord{rec}
+	a.gw.hosts = []kongproto.HostRecord{rec}
 	a.gw.nodes[rec.ID] = &meshNodeState{serverConnState: serverConnState{
 		record:         rec,
 		connected:      true,
@@ -419,7 +421,7 @@ func TestDevicesNetworkDiscoveryPINModalAndRoutesDisclosure(t *testing.T) {
 	a.subsystems.remoteHostsUI.pinCloud.pinModalOpen = false
 	a.prefs.Interface.Language = "en"
 	if code, err := qrcode.New("kong://pair?b=snapshot", qrcode.Medium); err == nil {
-		a.server.pairModal.pairing = kongrpc.PairingInfo{
+		a.server.pairModal.pairing = kongproto.PairingInfo{
 			Code:      "kong://pair?b=snapshot",
 			PIN:       "482913",
 			ExpiresAt: time.Now().Add(4*time.Minute + 35*time.Second),
@@ -441,7 +443,7 @@ func TestDevicesNetworkTrackScrollThreeInputs(t *testing.T) {
 	a.motion = int(motionOff)
 	a.server.connected = true
 	a.subsystems.remoteHostsUI.disc.routesExpanded = map[string]bool{"h-scroll-1": true}
-	a.gw.hosts = []kongrpc.HostRecord{
+	a.gw.hosts = []kongproto.HostRecord{
 		{ID: "h-scroll-1", HostID: "hs1", Label: "Alpha", Endpoints: []string{"https://alpha.ts.net", "https://192.168.1.2:8421"}, Source: "icloud"},
 		{ID: "h-scroll-2", HostID: "hs2", Label: "Beta", Endpoints: []string{"https://beta.ts.net"}, Source: "lan"},
 	}
@@ -509,7 +511,7 @@ func TestDevicesNetworkOfflineHostKeepsManualRetryCTA(t *testing.T) {
 	a.motion = int(motionOff)
 	a.server.connected = true
 
-	rec := kongrpc.HostRecord{
+	rec := kongproto.HostRecord{
 		ID:        "h-offline-1",
 		HostID:    "host-offline-1",
 		Label:     "kong-game",
@@ -518,7 +520,7 @@ func TestDevicesNetworkOfflineHostKeepsManualRetryCTA(t *testing.T) {
 		Source:    "icloud",
 	}
 	a.gw.mu.Lock()
-	a.gw.hosts = []kongrpc.HostRecord{rec}
+	a.gw.hosts = []kongproto.HostRecord{rec}
 	a.gw.nodes[rec.ID] = &meshNodeState{serverConnState: serverConnState{
 		record:     rec,
 		connected:  false,
@@ -558,17 +560,17 @@ func TestDevicesNetworkP2PAndRelayViews(t *testing.T) {
 	a.motion = int(motionOff)
 	a.server.connected = true
 	a.server.prefsSync.draftReady = true
-	a.server.prefsSync.draft = kongrpc.ServerSettings{
+	a.server.prefsSync.draft = kongproto.ServerSettings{
 		LANEnabled:    true,
 		P2PEnabled:    true,
 		RelayURL:      "kong-relay://tok@relay.example.com:8443",
 		TailscaleMode: "off",
 	}
-	a.server.status = kongrpc.ServerStatus{
+	a.server.status = kongproto.ServerStatus{
 		HostID:    "hostid:localmac",
 		HostLabel: "MacBook Pro",
 		Settings:  a.server.prefsSync.draft,
-		Network: kongrpc.NetworkStatus{
+		Network: kongproto.NetworkStatus{
 			LANAddresses:       []string{"https://192.168.1.20:8421"},
 			P2PEnabled:         true,
 			IrohEndpointID:     strings.Repeat("ab", 32),
@@ -579,21 +581,21 @@ func TestDevicesNetworkP2PAndRelayViews(t *testing.T) {
 		},
 	}
 
-	recP2P := kongrpc.HostRecord{
+	recP2P := kongproto.HostRecord{
 		ID:        "host:home-mac",
 		HostID:    "hostid:homemac",
 		Label:     "Home Studio",
 		Endpoints: []string{"https://192.168.1.50:8421", "p2p://" + strings.Repeat("cd", 32)},
 		Source:    "icloud",
 	}
-	recP2PRelay := kongrpc.HostRecord{
+	recP2PRelay := kongproto.HostRecord{
 		ID:        "host:travel-mac",
 		HostID:    "hostid:travelmac",
 		Label:     "Travel Air",
 		Endpoints: []string{"p2p://" + strings.Repeat("ef", 32)},
 		Source:    "icloud",
 	}
-	recRelay := kongrpc.HostRecord{
+	recRelay := kongproto.HostRecord{
 		ID:        "host:office-mac",
 		HostID:    "hostid:officemac",
 		Label:     "Office Mini",
@@ -601,7 +603,7 @@ func TestDevicesNetworkP2PAndRelayViews(t *testing.T) {
 		Source:    "icloud",
 	}
 	a.gw.mu.Lock()
-	a.gw.hosts = []kongrpc.HostRecord{recP2P, recP2PRelay, recRelay}
+	a.gw.hosts = []kongproto.HostRecord{recP2P, recP2PRelay, recRelay}
 	a.gw.nodes[recP2P.ID] = &meshNodeState{serverConnState: serverConnState{
 		record:         recP2P,
 		connected:      true,
@@ -687,16 +689,16 @@ func TestDevicesNetworkP2PDiagnosticsUI(t *testing.T) {
 	a.motion = int(motionOff)
 	a.server.connected = true
 	a.server.prefsSync.draftReady = true
-	a.server.prefsSync.draft = kongrpc.ServerSettings{
+	a.server.prefsSync.draft = kongproto.ServerSettings{
 		LANEnabled:    true,
 		P2PEnabled:    true,
 		TailscaleMode: "off",
 	}
-	a.server.status = kongrpc.ServerStatus{
+	a.server.status = kongproto.ServerStatus{
 		HostID:    "hostid:localmac",
 		HostLabel: "MacBook Pro",
 		Settings:  a.server.prefsSync.draft,
-		Network: kongrpc.NetworkStatus{
+		Network: kongproto.NetworkStatus{
 			LANAddresses:       []string{"https://192.168.1.20:8421"},
 			P2PEnabled:         true,
 			IrohEndpointID:     strings.Repeat("ab", 32),
@@ -755,15 +757,15 @@ func TestP2PDiagnosticsModalShowsVerdictRelaysAndRemotePeers(t *testing.T) {
 	a.server.connected = true
 	a.server.prefsSync.draftReady = true
 	a.server.p2pDiag.p2pDiagOpen = true
-	a.server.prefsSync.draft = kongrpc.ServerSettings{
+	a.server.prefsSync.draft = kongproto.ServerSettings{
 		LANEnabled: true,
 		P2PEnabled: true,
 	}
-	a.server.status = kongrpc.ServerStatus{
+	a.server.status = kongproto.ServerStatus{
 		HostID:    "hostid:localmac",
 		HostLabel: "kong-dev",
 		Settings:  a.server.prefsSync.draft,
-		Network: kongrpc.NetworkStatus{
+		Network: kongproto.NetworkStatus{
 			P2PEnabled:         true,
 			IrohEndpointID:     strings.Repeat("ab", 32),
 			IrohRelayURL:       "https://usw1-1.relay.n0.iroh.link./",
@@ -788,7 +790,7 @@ func TestP2PDiagnosticsModalShowsVerdictRelaysAndRemotePeers(t *testing.T) {
 		},
 	}
 
-	rec117 := kongrpc.HostRecord{
+	rec117 := kongproto.HostRecord{
 		ID:              "host:x1177",
 		HostID:          "hostid:x1177",
 		Label:           "kong-lab-pc-01",
@@ -798,7 +800,7 @@ func TestP2PDiagnosticsModalShowsVerdictRelaysAndRemotePeers(t *testing.T) {
 		Source:          "icloud",
 	}
 	a.gw.mu.Lock()
-	a.gw.hosts = []kongrpc.HostRecord{rec117}
+	a.gw.hosts = []kongproto.HostRecord{rec117}
 	a.gw.nodes[rec117.ID] = &meshNodeState{serverConnState: serverConnState{
 		record:               rec117,
 		connected:            true,
@@ -867,7 +869,7 @@ func TestDevicesNetworkWaitingKeychainHint(t *testing.T) {
 	a.motion = int(motionOff)
 	a.server.connected = true
 
-	rec := kongrpc.HostRecord{
+	rec := kongproto.HostRecord{
 		ID:        "h-kc-wait",
 		HostID:    "host-kc-wait",
 		Label:     "Mac Mini",
@@ -876,7 +878,7 @@ func TestDevicesNetworkWaitingKeychainHint(t *testing.T) {
 		Source:    "icloud",
 	}
 	a.gw.mu.Lock()
-	a.gw.hosts = []kongrpc.HostRecord{rec}
+	a.gw.hosts = []kongproto.HostRecord{rec}
 	a.gw.nodes[rec.ID] = &meshNodeState{serverConnState: serverConnState{
 		record:    rec,
 		connected: false,
@@ -909,7 +911,7 @@ func TestDevicesNetworkRegistryNoRouteStatus(t *testing.T) {
 	a.motion = int(motionOff)
 	a.server.connected = true
 
-	rec := kongrpc.HostRecord{
+	rec := kongproto.HostRecord{
 		ID:                  "host:no-route",
 		HostID:              "hostid:no-route",
 		Label:               "无线路设备",
@@ -918,7 +920,7 @@ func TestDevicesNetworkRegistryNoRouteStatus(t *testing.T) {
 		TransportSelections: []string{"tailscale"},
 	}
 	a.gw.mu.Lock()
-	a.gw.hosts = []kongrpc.HostRecord{rec}
+	a.gw.hosts = []kongproto.HostRecord{rec}
 	a.gw.nodes[rec.ID] = &meshNodeState{serverConnState: serverConnState{
 		record: rec,
 	}}
@@ -936,7 +938,7 @@ func TestDevicesNetworkRegistryNoRouteStatus(t *testing.T) {
 }
 
 func TestCloudImportEditorKeepsRevokedSelectedTransport(t *testing.T) {
-	target := kongrpc.DiscoveredHost{
+	target := kongproto.DiscoveredHost{
 		Endpoints: []string{
 			"https://10.0.0.8:8421",
 			"https://100.64.0.8:8421",
@@ -960,7 +962,7 @@ func TestDevicesNetworkDiscoveryShowsSourceAndEveryRegisteredMethod(t *testing.T
 	a.motion = int(motionOff)
 	a.server.connected = true
 	a.subsystems.remoteHostsUI.disc.discoverDone = true
-	a.subsystems.remoteHostsUI.disc.discovered = []kongrpc.DiscoveredHost{
+	a.subsystems.remoteHostsUI.disc.discovered = []kongproto.DiscoveredHost{
 		{
 			HostID:    "hostid:remote-a",
 			Label:     "kong-dev-remote",
@@ -1035,14 +1037,14 @@ func TestDevicesNetworkDiscoveryMergesLANIntoCloudIdentity(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	t.Setenv("KONG_STATE_DIR", t.TempDir())
 
-	lan := []kongrpc.DiscoveredHost{{
+	lan := []kongproto.DiscoveredHost{{
 		HostID:          "hostid:remote-a",
 		Label:           "kong-dev-remote",
 		Endpoints:       []string{"https://192.168.32.28:8421"},
 		Source:          "lan",
 		RequiresPairing: true,
 	}}
-	cloud := []kongrpc.DiscoveredHost{{
+	cloud := []kongproto.DiscoveredHost{{
 		HostID:    "hostid:remote-a",
 		Label:     "kong-dev-remote",
 		Endpoints: []string{"https://dev-remote.ts.example.net", "p2p://remote-a", "relay://remote-a"},
@@ -1052,7 +1054,7 @@ func TestDevicesNetworkDiscoveryMergesLANIntoCloudIdentity(t *testing.T) {
 		RelayURL:  "kong-relay://relay-secret@relay.example:8443",
 	}}
 
-	merged := kongrpc.MergeDiscoveredHosts("", nil, lan, cloud)
+	merged := kongproto.MergeDiscoveredHosts("", nil, lan, cloud)
 	if len(merged) != 1 {
 		t.Fatalf("merged discovery = %+v, want one host", merged)
 	}
@@ -1092,7 +1094,7 @@ func TestDevicesSettingsPairedClientsShowDeviceNames(t *testing.T) {
 	a.motion = int(motionOff)
 	a.server.connected = true
 	a.gw.mu.Lock()
-	a.gw.pairedClients = []kongrpc.PairedClientSummary{
+	a.gw.pairedClients = []kongproto.PairedClientSummary{
 		{
 			ID:                 "pc-1",
 			Label:              "MacBook Pro",
@@ -1142,7 +1144,7 @@ func TestCloudMethodEditorPersistsEnablingLastTransport(t *testing.T) {
 	t.Setenv("KONG_SERVER_SOCK", "")
 	t.Setenv("KONG_SERVER", "")
 
-	srvCfg := kongrpc.Config{
+	srvCfg := daemonctl.Config{
 		StateDir:         dir,
 		SocketPath:       sockPath,
 		DirectListenAddr: "127.0.0.1:0",
@@ -1185,7 +1187,7 @@ func TestCloudMethodEditorPersistsEnablingLastTransport(t *testing.T) {
 		tsEP  = "https://dev.tail123.ts.net"
 		p2pEP = "p2p://dev-peer"
 	)
-	putOut, err := cli.PutHost(ctx, kongrpc.HostRecord{
+	putOut, err := cli.PutHost(ctx, kongproto.HostRecord{
 		HostID:              "hostid:dev-peer",
 		Label:               "dev",
 		Endpoints:           []string{lanEP, tsEP},
@@ -1198,7 +1200,7 @@ func TestCloudMethodEditorPersistsEnablingLastTransport(t *testing.T) {
 	}
 
 	a := newApp()
-	a.server.cfg = kongrpc.Config{StateDir: dir}
+	a.server.cfg = daemonctl.Config{StateDir: dir}
 	a.server.client = cli
 	a.server.connected = true
 	a.subsystems.cloudMesh.mu.Lock()
@@ -1208,7 +1210,7 @@ func TestCloudMethodEditorPersistsEnablingLastTransport(t *testing.T) {
 		Endpoints: []string{lanEP, tsEP, p2pEP},
 	}}
 	a.subsystems.cloudMesh.mu.Unlock()
-	a.applyHostsListOutput(kongrpc.HostsListOutput{Hosts: putOut.Hosts, Hash: putOut.Hash})
+	a.applyHostsListOutput(kongproto.HostsListOutput{Hosts: putOut.Hosts, Hash: putOut.Hash})
 	defer a.shutdownRemoteHub()
 
 	a.openCloudMethodEditor(putOut.Host)
@@ -1256,32 +1258,32 @@ func TestCloudMethodEditorPersistsEnablingLastTransport(t *testing.T) {
 }
 
 type stubDiscoveryRemoteHostStore struct {
-	discoverFn func(context.Context) (kongrpc.HostsDiscoverOutput, error)
-	hosts      []kongrpc.HostRecord
+	discoverFn func(context.Context) (kongproto.HostsDiscoverOutput, error)
+	hosts      []kongproto.HostRecord
 }
 
-func (s *stubDiscoveryRemoteHostStore) ListHosts(context.Context) (kongrpc.HostsListOutput, error) {
-	return kongrpc.HostsListOutput{Hosts: slices.Clone(s.hosts), Hash: "h1"}, nil
+func (s *stubDiscoveryRemoteHostStore) ListHosts(context.Context) (kongproto.HostsListOutput, error) {
+	return kongproto.HostsListOutput{Hosts: slices.Clone(s.hosts), Hash: "h1"}, nil
 }
 
-func (s *stubDiscoveryRemoteHostStore) PutHost(_ context.Context, host kongrpc.HostRecord) (kongrpc.HostsPutOutput, error) {
+func (s *stubDiscoveryRemoteHostStore) PutHost(_ context.Context, host kongproto.HostRecord) (kongproto.HostsPutOutput, error) {
 	s.hosts = append(s.hosts, host)
-	return kongrpc.HostsPutOutput{Host: host, Hosts: slices.Clone(s.hosts), Hash: "h2", Changed: true}, nil
+	return kongproto.HostsPutOutput{Host: host, Hosts: slices.Clone(s.hosts), Hash: "h2", Changed: true}, nil
 }
 
-func (s *stubDiscoveryRemoteHostStore) PairHost(context.Context, kongrpc.HostsPairInput) (kongrpc.HostsPutOutput, error) {
-	return kongrpc.HostsPutOutput{}, nil
+func (s *stubDiscoveryRemoteHostStore) PairHost(context.Context, kongproto.HostsPairInput) (kongproto.HostsPutOutput, error) {
+	return kongproto.HostsPutOutput{}, nil
 }
 
-func (s *stubDiscoveryRemoteHostStore) RemoveHost(context.Context, string, string) (kongrpc.HostsRemoveOutput, error) {
-	return kongrpc.HostsRemoveOutput{}, nil
+func (s *stubDiscoveryRemoteHostStore) RemoveHost(context.Context, string, string) (kongproto.HostsRemoveOutput, error) {
+	return kongproto.HostsRemoveOutput{}, nil
 }
 
-func (s *stubDiscoveryRemoteHostStore) DiscoverHosts(ctx context.Context) (kongrpc.HostsDiscoverOutput, error) {
+func (s *stubDiscoveryRemoteHostStore) DiscoverHosts(ctx context.Context) (kongproto.HostsDiscoverOutput, error) {
 	if s.discoverFn != nil {
 		return s.discoverFn(ctx)
 	}
-	return kongrpc.HostsDiscoverOutput{}, nil
+	return kongproto.HostsDiscoverOutput{}, nil
 }
 
 type slowDiscoveryCloudBackend struct {
@@ -1333,13 +1335,13 @@ func TestDiscoverRemoteHostsSlowCloudKitDoesNotSurfaceDeadlineExceeded(t *testin
 	t.Cleanup(func() { discoverCloudGraceTimeout = prevGrace })
 
 	gate := make(chan struct{})
-	cardBytes, _ := json.Marshal(kongrpc.NodeCard{
-		Version: kongrpc.NodeCardVersion,
+	cardBytes, _ := json.Marshal(kongproto.NodeCard{
+		Version: kongproto.NodeCardVersion,
 		HostID:  "hostid:cloud-peer",
 		Label:   "Cloud Mac",
 		TLSFP:   "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-		Channels: kongrpc.NodeChannelManifest{
-			LAN: kongrpc.LANChannelInfo{Enabled: true, Endpoints: []string{"https://10.0.0.55:8421"}},
+		Channels: kongproto.NodeChannelManifest{
+			LAN: kongproto.LANChannelInfo{Enabled: true, Endpoints: []string{"https://10.0.0.55:8421"}},
 		},
 	})
 	cloudBackend := &slowDiscoveryCloudBackend{
@@ -1356,8 +1358,8 @@ func TestDiscoverRemoteHostsSlowCloudKitDoesNotSurfaceDeadlineExceeded(t *testin
 	a.server.connected = true
 	a.subsystems.cloudMesh.backend = cloudBackend
 	store := &stubDiscoveryRemoteHostStore{
-		discoverFn: func(context.Context) (kongrpc.HostsDiscoverOutput, error) {
-			return kongrpc.HostsDiscoverOutput{Hosts: []kongrpc.DiscoveredHost{}}, nil
+		discoverFn: func(context.Context) (kongproto.HostsDiscoverOutput, error) {
+			return kongproto.HostsDiscoverOutput{Hosts: []kongproto.DiscoveredHost{}}, nil
 		},
 	}
 
@@ -1413,9 +1415,9 @@ func TestDiscoverRemoteHostsLocalTimeoutRendersLocalizedMessage(t *testing.T) {
 	a.server.connected = true
 	a.subsystems.cloudMesh.backend = &slowDiscoveryCloudBackend{}
 	store := &stubDiscoveryRemoteHostStore{
-		discoverFn: func(ctx context.Context) (kongrpc.HostsDiscoverOutput, error) {
+		discoverFn: func(ctx context.Context) (kongproto.HostsDiscoverOutput, error) {
 			<-ctx.Done()
-			return kongrpc.HostsDiscoverOutput{}, ctx.Err()
+			return kongproto.HostsDiscoverOutput{}, ctx.Err()
 		},
 	}
 
@@ -1455,7 +1457,7 @@ func TestDevicesNetworkRoutesDisclosurePolishAndInteractions(t *testing.T) {
 	a.server.connected = true
 
 	p2pFullEP := "p2p://cfdcf1fc15325baa6835637335fee7321a4e178227e50e557e5b147211b957ab"
-	recDevRemote := kongrpc.HostRecord{
+	recDevRemote := kongproto.HostRecord{
 		ID:              "h-dev-remote",
 		HostID:          "host-dev-remote",
 		Label:           "dev-remote",
@@ -1463,7 +1465,7 @@ func TestDevicesNetworkRoutesDisclosurePolishAndInteractions(t *testing.T) {
 		Source:          "icloud",
 		RegistryManaged: true,
 	}
-	recP2P := kongrpc.HostRecord{
+	recP2P := kongproto.HostRecord{
 		ID:              "h-p2p-1",
 		HostID:          "host-p2p-1",
 		Label:           "lab-pc-01",
@@ -1471,7 +1473,7 @@ func TestDevicesNetworkRoutesDisclosurePolishAndInteractions(t *testing.T) {
 		Source:          "icloud",
 		RegistryManaged: true,
 	}
-	recMulti := kongrpc.HostRecord{
+	recMulti := kongproto.HostRecord{
 		ID:        "h-multi-1",
 		HostID:    "host-multi-1",
 		Label:     "Studio Mac",
@@ -1480,7 +1482,7 @@ func TestDevicesNetworkRoutesDisclosurePolishAndInteractions(t *testing.T) {
 	}
 
 	a.gw.mu.Lock()
-	a.gw.hosts = []kongrpc.HostRecord{recDevRemote, recP2P, recMulti}
+	a.gw.hosts = []kongproto.HostRecord{recDevRemote, recP2P, recMulti}
 	a.gw.nodes[recDevRemote.ID] = &meshNodeState{serverConnState: serverConnState{
 		record:         recDevRemote,
 		connected:      true,
@@ -1657,7 +1659,7 @@ func TestDesktopRemoteIngressGatewayHidesLocalOnlyControls(t *testing.T) {
 	gw := newFakeGateway("host:dev")
 	a.setActiveGateway(gw, "gw:dev", "dev", "tailscale", 24)
 	a.server.connected = true
-	a.server.status = kongrpc.ServerStatus{
+	a.server.status = kongproto.ServerStatus{
 		Running:   true,
 		HostID:    "host:dev",
 		HostLabel: "dev",
@@ -1682,7 +1684,7 @@ func TestDesktopRemoteIngressGatewayHidesLocalOnlyControls(t *testing.T) {
 
 	// Non-empty host list also hides Import ~/.ssh/config.
 	a.gw.mu.Lock()
-	a.gw.hosts = []kongrpc.HostRecord{{ID: "h1", Label: "dev-remote", Endpoints: []string{"https://kong-dev-remote.ts.example"}}}
+	a.gw.hosts = []kongproto.HostRecord{{ID: "h1", Label: "dev-remote", Endpoints: []string{"https://kong-dev-remote.ts.example"}}}
 	a.gw.mu.Unlock()
 	tt.Frame()
 	if _, ok := tt.AccessByRole(ui.RoleButton, "Import ~/.ssh/config"); ok {
@@ -1729,15 +1731,15 @@ func TestDevicesSettingsPairedClientsSharedICloudAndPeerFallback(t *testing.T) {
 	a.motion = int(motionOff)
 	a.setActiveGateway(newFakeGateway("host:dev"), "gw:dev", "dev", "tailscale", 24)
 	a.server.connected = true
-	a.server.status.You = &kongrpc.Principal{PairedClientID: "shared-1"}
+	a.server.status.You = &kongproto.Principal{PairedClientID: "shared-1"}
 
 	a.gw.mu.Lock()
-	a.gw.hosts = []kongrpc.HostRecord{{
+	a.gw.hosts = []kongproto.HostRecord{{
 		ID:     "host:peer-294",
 		HostID: "hostid:294ce8dcb5ea37356201ba9b13882535",
 		Label:  "kong-dev-remote",
 	}}
-	a.gw.pairedClients = []kongrpc.PairedClientSummary{
+	a.gw.pairedClients = []kongproto.PairedClientSummary{
 		{
 			ID:                 "shared-1",
 			Label:              "kongd-peer:hostid:294ce8dcb5ea37356201ba9b13882535",

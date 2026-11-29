@@ -87,7 +87,6 @@ func TestTrimHydrateResultForKnownTurns(t *testing.T) {
 	})
 }
 
-
 func TestSessionDiskHistoryCacheValidatesMtimeAndSize(t *testing.T) {
 	dir := t.TempDir()
 	db, err := kongdb.OpenStateDir(dir)

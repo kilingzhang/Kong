@@ -46,7 +46,9 @@ func LoadSQLite(ctx context.Context, path string, configureCmd func(*exec.Cmd)) 
 	}
 	run := func(script string) ([]byte, error) {
 		cmd := exec.CommandContext(ctx, sqliteBin, "-readonly", "-bail", path)
-		if configureCmd != nil { configureCmd(cmd) }
+		if configureCmd != nil {
+			configureCmd(cmd)
+		}
 		cmd.Stdin = strings.NewReader(".mode json\n" + script + "\n")
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr
@@ -167,4 +169,3 @@ func SQLiteDisplay(s string) string {
 	s = strings.ReplaceAll(s, "\n", `\n`)
 	return strings.ReplaceAll(s, "\t", `\t`)
 }
-

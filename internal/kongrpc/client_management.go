@@ -3,6 +3,7 @@ package kongrpc
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/kongproto"
 )
 
 func (c *Client) management(ctx context.Context, method string, body, out any) error {
@@ -16,10 +17,10 @@ func (c *Client) management(ctx context.Context, method string, body, out any) e
 	return nil
 }
 
-func (c *Client) rememberStatus(st ServerStatus) { c.mu.Lock(); c.status = st; c.mu.Unlock() }
+func (c *Client) rememberStatus(st kongproto.ServerStatus) { c.mu.Lock(); c.status = st; c.mu.Unlock() }
 
-func (c *Client) GetStatus(ctx context.Context) (ServerStatus, error) {
-	var st ServerStatus
+func (c *Client) GetStatus(ctx context.Context) (kongproto.ServerStatus, error) {
+	var st kongproto.ServerStatus
 	err := c.management(ctx, "status", nil, &st)
 	if err == nil {
 		c.rememberStatus(st)
@@ -27,8 +28,8 @@ func (c *Client) GetStatus(ctx context.Context) (ServerStatus, error) {
 	return st, err
 }
 
-func (c *Client) ServerStatus(ctx context.Context) (ServerStatus, error) {
-	var st ServerStatus
+func (c *Client) ServerStatus(ctx context.Context) (kongproto.ServerStatus, error) {
+	var st kongproto.ServerStatus
 	_, err := c.Call(ctx, "server.status", nil, &st)
 	if err == nil {
 		c.rememberStatus(st)
@@ -36,8 +37,8 @@ func (c *Client) ServerStatus(ctx context.Context) (ServerStatus, error) {
 	return st, err
 }
 
-func (c *Client) UpdateSettings(ctx context.Context, v ServerSettings) (ServerStatus, error) {
-	var st ServerStatus
+func (c *Client) UpdateSettings(ctx context.Context, v kongproto.ServerSettings) (kongproto.ServerStatus, error) {
+	var st kongproto.ServerStatus
 	err := c.management(ctx, "settings.update", v, &st)
 	if err == nil {
 		c.rememberStatus(st)
@@ -57,8 +58,8 @@ func (c *Client) Logout(ctx context.Context) error {
 	return c.management(ctx, "network.logout", nil, nil)
 }
 
-func (c *Client) CreatePairing(ctx context.Context) (PairingInfo, error) {
-	var out PairingInfo
+func (c *Client) CreatePairing(ctx context.Context) (kongproto.PairingInfo, error) {
+	var out kongproto.PairingInfo
 	err := c.management(ctx, "pairing.create", nil, &out)
 	return out, err
 }
@@ -67,38 +68,38 @@ func (c *Client) CancelPairing(ctx context.Context) error {
 	return c.management(ctx, "pairing.cancel", nil, nil)
 }
 
-func (c *Client) ListPairedClients(ctx context.Context) ([]PairedClientSummary, error) {
+func (c *Client) ListPairedClients(ctx context.Context) ([]kongproto.PairedClientSummary, error) {
 	var out struct {
-		Clients []PairedClientSummary `json:"clients"`
+		Clients []kongproto.PairedClientSummary `json:"clients"`
 	}
 	err := c.management(ctx, "pairing.list", nil, &out)
 	return out.Clients, err
 }
 
-func (c *Client) RevokePairedClient(ctx context.Context, id string) ([]PairedClientSummary, error) {
+func (c *Client) RevokePairedClient(ctx context.Context, id string) ([]kongproto.PairedClientSummary, error) {
 	var out struct {
-		Revoked bool                  `json:"revoked"`
-		Clients []PairedClientSummary `json:"clients"`
+		Revoked bool                            `json:"revoked"`
+		Clients []kongproto.PairedClientSummary `json:"clients"`
 	}
 	err := c.management(ctx, "pairing.revoke", map[string]string{"id": id}, &out)
 	return out.Clients, err
 }
 
-func (c *Client) MintPairedClient(ctx context.Context, label string) (string, PairedClientSummary, error) {
+func (c *Client) MintPairedClient(ctx context.Context, label string) (string, kongproto.PairedClientSummary, error) {
 	var out struct {
-		Token  string              `json:"token"`
-		Client PairedClientSummary `json:"client"`
+		Token  string                        `json:"token"`
+		Client kongproto.PairedClientSummary `json:"client"`
 	}
 	err := c.management(ctx, "pairing.mint", map[string]string{"label": label}, &out)
 	return out.Token, out.Client, err
 }
 
-func (c *Client) UpdateClientPreferences(ctx context.Context, label string, remoteControl bool) (ServerStatus, error) {
+func (c *Client) UpdateClientPreferences(ctx context.Context, label string, remoteControl bool) (kongproto.ServerStatus, error) {
 	c.mu.Lock()
 	id := c.clientID
 	c.mu.Unlock()
-	var st ServerStatus
-	err := c.management(ctx, "client.preferences", ClientPreferences{ClientID: id, Label: label, RemoteControl: remoteControl}, &st)
+	var st kongproto.ServerStatus
+	err := c.management(ctx, "client.preferences", kongproto.ClientPreferences{ClientID: id, Label: label, RemoteControl: remoteControl}, &st)
 	if err == nil {
 		c.mu.Lock()
 		c.opts.RemoteControl = remoteControl
@@ -120,35 +121,35 @@ func (c *Client) AckCommand(ctx context.Context, id string, commandErr error) er
 	return c.management(ctx, "command.ack", map[string]string{"id": id, "client_id": clientID, "error": message}, nil)
 }
 
-func (c *Client) ListHosts(ctx context.Context) (HostsListOutput, error) {
-	var out HostsListOutput
+func (c *Client) ListHosts(ctx context.Context) (kongproto.HostsListOutput, error) {
+	var out kongproto.HostsListOutput
 	_, err := c.Call(ctx, "hosts.list", nil, &out)
 	return out, err
 }
 
-func (c *Client) PutHost(ctx context.Context, host HostRecord) (HostsPutOutput, error) {
-	var out HostsPutOutput
-	_, err := c.Call(ctx, "hosts.put", HostsPutInput{Host: host}, &out)
+func (c *Client) PutHost(ctx context.Context, host kongproto.HostRecord) (kongproto.HostsPutOutput, error) {
+	var out kongproto.HostsPutOutput
+	_, err := c.Call(ctx, "hosts.put", kongproto.HostsPutInput{Host: host}, &out)
 	return out, err
 }
 
-func (c *Client) RemoveHost(ctx context.Context, id, label string) (HostsRemoveOutput, error) {
-	var out HostsRemoveOutput
-	_, err := c.Call(ctx, "hosts.remove", HostsRemoveInput{ID: id, Label: label}, &out)
+func (c *Client) RemoveHost(ctx context.Context, id, label string) (kongproto.HostsRemoveOutput, error) {
+	var out kongproto.HostsRemoveOutput
+	_, err := c.Call(ctx, "hosts.remove", kongproto.HostsRemoveInput{ID: id, Label: label}, &out)
 	return out, err
 }
 
-func (c *Client) PairHost(ctx context.Context, in HostsPairInput) (HostsPutOutput, error) {
-	var out HostsPutOutput
+func (c *Client) PairHost(ctx context.Context, in kongproto.HostsPairInput) (kongproto.HostsPutOutput, error) {
+	var out kongproto.HostsPutOutput
 	_, err := c.Call(ctx, "hosts.pair", in, &out)
 	return out, err
 }
 
-func (c *Client) DiscoverHosts(ctx context.Context) (HostsDiscoverOutput, error) {
-	var out HostsDiscoverOutput
+func (c *Client) DiscoverHosts(ctx context.Context) (kongproto.HostsDiscoverOutput, error) {
+	var out kongproto.HostsDiscoverOutput
 	_, err := c.Call(ctx, "hosts.discover", nil, &out)
 	if out.Hosts == nil {
-		out.Hosts = []DiscoveredHost{}
+		out.Hosts = []kongproto.DiscoveredHost{}
 	}
 	return out, err
 }

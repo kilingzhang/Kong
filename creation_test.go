@@ -18,6 +18,8 @@ import (
 	"kong/internal/testpreview"
 	"kong/locales"
 
+	"kong/internal/daemonctl"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/pathfmt"
 )
@@ -68,7 +70,7 @@ func seedCreationIsolationFixtures(t *testing.T) (*app, *agentsvc.Service, agent
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.motion = int(motionOff)
-	a.server.cfg = kongrpc.Config{StateDir: stateDir}
+	a.server.cfg = daemonctl.Config{StateDir: stateDir}
 	a.setTestAgentService(svc)
 	a.applyAgentIndex(idx)
 	return a, svc, regProj, regSess, sysProj, sysSess
@@ -220,8 +222,8 @@ func TestCreationIdleProjectHiddenFromSidebar(t *testing.T) {
 	}
 	a.applyAgentIndex(svc.Index())
 
-	host := kongrpc.HostRecord{ID: "remote", Label: "Remote Mac"}
-	a.gw.hosts = []kongrpc.HostRecord{host}
+	host := kongproto.HostRecord{ID: "remote", Label: "Remote Mac"}
+	a.gw.hosts = []kongproto.HostRecord{host}
 	a.gw.nodes[host.ID] = &meshNodeState{serverConnState: serverConnState{record: host, connected: true, transportKind: "ssh"}}
 	a.server.connected = true
 
@@ -265,7 +267,7 @@ func TestCreationHeaderBreadcrumbModeThenSessionName(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.motion = int(motionOff)
-	a.server.cfg = kongrpc.Config{StateDir: stateDir}
+	a.server.cfg = daemonctl.Config{StateDir: stateDir}
 	a.setTestAgentService(svc)
 	a.applyAgentIndex(idx)
 	// Add a second project for the sidebar scope below.
@@ -553,10 +555,10 @@ func TestCreationSessionBannerStatesAndBilingualMigration(t *testing.T) {
 	}
 }
 
-func startCreationTestDaemon(t *testing.T, stateDir string) (kongrpc.Config, *kongrpc.Client, <-chan string) {
+func startCreationTestDaemon(t *testing.T, stateDir string) (daemonctl.Config, *kongrpc.Client, <-chan string) {
 	t.Helper()
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "Kong", "preferences.json"))
-	cfg, err := kongrpc.ResolveConfig(kongrpc.Config{StateDir: stateDir})
+	cfg, err := daemonctl.ResolveConfig(daemonctl.Config{StateDir: stateDir})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -570,7 +572,7 @@ func startCreationTestDaemon(t *testing.T, stateDir string) (kongrpc.Config, *ko
 
 	deadline := time.Now().Add(4 * time.Second)
 	for time.Now().Before(deadline) {
-		if st, err := kongrpc.ProbeStatus(ctx, cfg.SocketPath); err == nil && st.Running {
+		if st, err := daemonctl.ProbeStatus(ctx, cfg.SocketPath); err == nil && st.Running {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)
@@ -746,7 +748,7 @@ func TestCreationHotSwapContinuityAndServerLifecycle(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "Kong", "preferences.json"))
 
 	a := newApp()
-	a.server.cfg = kongrpc.Config{StateDir: stateDir}
+	a.server.cfg = daemonctl.Config{StateDir: stateDir}
 	a.settings.navigate(creationCategoryIndex())
 	a.settings.navigateSubpage("creative_workshop")
 	wl := a.ensureLayout()

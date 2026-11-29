@@ -178,7 +178,7 @@ func (a *app) applyComposerSelectionFromProject(pv *agentPaneView, projectID str
 	var ultracode *bool
 	if engine != "" && engine != agentsvc.EngineCodex {
 		engineModels := a.modelsForEngine(sid, engine)
-			if len(engineModels) == 0 {
+		if len(engineModels) == 0 {
 			// Preserve remembered selection before catalog loads or while signed out,
 			// matching Codex behavior and T3 Code provider model preservation.
 			model = strings.TrimSpace(sel.Model)

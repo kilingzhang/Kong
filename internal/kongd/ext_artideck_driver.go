@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/daemonctl"
 	"kong/internal/kongrpc"
 )
 
@@ -230,7 +231,7 @@ func (d *artideckExtensionDriver) maybeStartCloudProject(projRoot, bundleDir str
 		defer cancel()
 		nodeBin, _, _ := d.mgr.ProbeNodeRuntime(ctx)
 		cmd := exec.CommandContext(ctx, hookBin, "start", cleanRoot)
-		kongrpc.HideCmdWindow(cmd)
+		daemonctl.HideCmdWindow(cmd)
 		cmd.Dir = cleanRoot
 		openMode := rec.EffectiveSetting("", "open_mode", "timeline_card_only")
 		env := d.mgr.isolatedExtensionEnv("artideck", bundleDir, nodeBin, sessionID, cleanRoot, openMode)
@@ -608,7 +609,7 @@ func (m *ExtensionManager) prepareArtideckPreview(ctx context.Context, session a
 		}
 		launcher := filepath.Join(appDir, "ryugi.cjs")
 		cmd := exec.CommandContext(ctx, node, launcher, "start", "--background", "--no-open")
-		kongrpc.HideCmdWindow(cmd)
+		daemonctl.HideCmdWindow(cmd)
 		cmd.Dir = projectRoot
 		cmd.Env = m.isolatedExtensionEnv("artideck", bundleDir, node, session.ID, projectRoot, "timeline_card_only")
 		if err := cmd.Run(); err != nil {

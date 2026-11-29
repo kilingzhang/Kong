@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"kong/internal/agentsvc"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/transport/p2p"
 	"kong/locales"
@@ -24,10 +25,10 @@ type settingsDeviceTarget struct {
 type remoteDeviceSettingsState struct {
 	serverID        string
 	srvConn         remoteDevServerConnState
-	status          kongrpc.ServerStatus
+	status          kongproto.ServerStatus
 	formState       remoteDevFormState
 	lastErr         string
-	remoteHost      kongrpc.RemoteHostStatus
+	remoteHost      kongproto.RemoteHostStatus
 	extCatalogState remoteDevExtensionsState
 	p2pProbing      bool
 	p2pProbe        p2p.ProbeResult
@@ -40,10 +41,10 @@ type remoteDeviceSettingsState struct {
 }
 
 type remoteDevFormState struct {
-	draft            kongrpc.ServerSettings
+	draft            kongproto.ServerSettings
 	draftReady       bool
 	settingsDirty    bool
-	settingsInFlight *kongrpc.ServerSettings
+	settingsInFlight *kongproto.ServerSettings
 	busy             bool
 	signingIn        bool
 	signingOut       bool
@@ -56,7 +57,7 @@ type remoteDevServerConnState struct {
 	statusLoading     bool
 	pairedLoaded      bool
 	pairedLoading     bool
-	pairedClients     []kongrpc.PairedClientSummary
+	pairedClients     []kongproto.PairedClientSummary
 	remoteHostLoaded  bool
 	remoteHostLoading bool
 	remoteHostErr     string
@@ -360,7 +361,7 @@ func (a *app) effectiveSettingsTarget() string {
 // isCurrentSettingsDevice reports whether rec is the remote device whose
 // settings page is open, so the device list can label that row instead of
 // presenting the same device as a separately discovered one.
-func (a *app) isCurrentSettingsDevice(rec kongrpc.HostRecord) bool {
+func (a *app) isCurrentSettingsDevice(rec kongproto.HostRecord) bool {
 	if a == nil {
 		return false
 	}
@@ -557,10 +558,10 @@ func (a *app) refreshRemoteDeviceStatusAsync(serverID string, force bool) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
-		var status kongrpc.ServerStatus
+		var status kongproto.ServerStatus
 		_, err := a.callServerNode(ctx, serverID, "management.status", nil, &status)
 		if err != nil {
-			var pub kongrpc.ServerStatus
+			var pub kongproto.ServerStatus
 			if _, pErr := a.callServerNode(ctx, serverID, "server.status", nil, &pub); pErr == nil {
 				status = pub
 				err = nil
@@ -583,7 +584,7 @@ func (a *app) refreshRemoteDeviceStatusAsync(serverID string, force bool) {
 	}()
 }
 
-func (a *app) acceptRemoteDeviceStatus(serverID string, status kongrpc.ServerStatus) {
+func (a *app) acceptRemoteDeviceStatus(serverID string, status kongproto.ServerStatus) {
 	st := a.remoteDeviceSettings(serverID)
 	if st == nil {
 		return
@@ -619,7 +620,7 @@ func (a *app) refreshRemoteDevicePairedClientsAsync(serverID string, force bool)
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
 		var out struct {
-			Clients []kongrpc.PairedClientSummary `json:"clients"`
+			Clients []kongproto.PairedClientSummary `json:"clients"`
 		}
 		_, err := a.callServerNode(ctx, serverID, "management.pairing.list", nil, &out)
 		a.runServerMain(func() {
@@ -650,7 +651,7 @@ func (a *app) refreshRemoteDeviceHostStatusAsync(serverID string, force bool) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 		defer cancel()
-		var status kongrpc.RemoteHostStatus
+		var status kongproto.RemoteHostStatus
 		_, err := a.callServerNode(ctx, serverID, "remotehost.status", map[string]any{}, &status)
 		a.runServerMain(func() {
 			if a.serverGenFor(serverID) != gen {

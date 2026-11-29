@@ -16,6 +16,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"kong/internal/agentsvc"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/liveactivity"
 	"kong/locales"
@@ -499,7 +500,7 @@ func (a *app) syncLiveActivityTokensToServer(serverID string) {
 		defer cancel()
 		_, err := a.callServerNode(ctx, sid, "liveactivity.register", in, nil)
 		if err != nil {
-			isUnsupported := strings.Contains(err.Error(), kongrpc.ErrCodeMethodNotFound) || strings.Contains(err.Error(), "(404)")
+			isUnsupported := strings.Contains(err.Error(), kongproto.ErrCodeMethodNotFound) || strings.Contains(err.Error(), "(404)")
 			a.subsystems.mobileLiveActivity.mu.Lock()
 			if isUnsupported && cl != nil {
 				if a.subsystems.mobileLiveActivity.unsupportedClients == nil {

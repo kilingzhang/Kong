@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"kong/internal/agentsvc"
+	"kong/internal/daemonctl"
 	"kong/internal/kongrpc"
 	"net/http"
 	"os"
@@ -103,7 +104,7 @@ func (m *ExtensionManager) prewarmArtideckArtifacts(ctx context.Context, bundleD
 	pCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(pCtx, nodeBin, launcher, "--version", "--format", "json")
-	kongrpc.HideCmdWindow(cmd)
+	daemonctl.HideCmdWindow(cmd)
 	cmd.Env = m.isolatedExtensionEnv("artideck", bundleDir, nodeBin, "", "", "timeline_card_only")
 	out, err := cmd.CombinedOutput()
 	if err != nil {

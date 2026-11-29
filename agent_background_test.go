@@ -13,6 +13,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
+	"kong/internal/daemonctl"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 )
 
@@ -831,7 +833,7 @@ func TestMobileFastAttachClearsStaleActiveTurnForBackgroundTasksBanner(t *testin
 
 func TestSameRevisionNonEmptyAgentIndexDeltaAndBackingSync(t *testing.T) {
 	a := newApp()
-	a.server.cfg = kongrpc.Config{StateDir: t.TempDir()}
+	a.server.cfg = daemonctl.Config{StateDir: t.TempDir()}
 	defer a.shutdownRemoteHub()
 
 	// 1. Local same-revision non-empty delta (older server compat) must apply.
@@ -867,7 +869,7 @@ func TestSameRevisionNonEmptyAgentIndexDeltaAndBackingSync(t *testing.T) {
 	// 2. Remote mesh same-revision non-empty delta + backing host sync + goal clearing.
 	const sid = "host:remote-bg"
 	a.gw.nodes[sid] = &meshNodeState{serverConnState: serverConnState{
-		record:    kongrpc.HostRecord{ID: sid, Label: "Remote"},
+		record:    kongproto.HostRecord{ID: sid, Label: "Remote"},
 		connected: true,
 		gen:       1,
 		agentIndex: qualifyAgentIndex(sid, agentsvc.IndexSnapshot{
@@ -998,7 +1000,7 @@ func TestAgentBackgroundTaskBannerStopInterruptsSettledBackgroundTask(t *testing
 	// on a remote Claude session, agentInterruptTurn falls back to provider.task.stop.
 	const remSID = "host:win-legacy"
 	a.gw.nodes[remSID] = &meshNodeState{serverConnState: serverConnState{
-		record:    kongrpc.HostRecord{ID: remSID, Label: "Win"},
+		record:    kongproto.HostRecord{ID: remSID, Label: "Win"},
 		connected: true,
 		gen:       1,
 		agentIndex: qualifyAgentIndex(remSID, agentsvc.IndexSnapshot{

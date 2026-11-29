@@ -17,13 +17,15 @@ import (
 	"github.com/egoist/mygo/plugins/terminal"
 
 	"kong/internal/agentsvc"
+	"kong/internal/daemonctl"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/termsvc"
 )
 
-func startInProcessServer(t *testing.T, extraTCP bool, allowAnon bool) (*Server, kongrpc.Config, context.CancelFunc, <-chan error, <-chan struct{}) {
+func startInProcessServer(t *testing.T, extraTCP bool, allowAnon bool) (*Server, daemonctl.Config, context.CancelFunc, <-chan error, <-chan struct{}) {
 	t.Helper()
-	cfg := kongrpc.Config{
+	cfg := daemonctl.Config{
 		StateDir:       t.TempDir(),
 		AllowAnonymous: allowAnon,
 	}
@@ -36,7 +38,7 @@ func startInProcessServer(t *testing.T, extraTCP bool, allowAnon bool) (*Server,
 		_ = ln.Close()
 		cfg.ExtraListeners = []string{"tcp://" + addr}
 	}
-	resolved, err := kongrpc.ResolveConfig(cfg)
+	resolved, err := daemonctl.ResolveConfig(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +57,7 @@ func startInProcessServer(t *testing.T, extraTCP bool, allowAnon bool) (*Server,
 	deadline := time.Now().Add(4 * time.Second)
 	for time.Now().Before(deadline) {
 		pCtx, pCancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-		st, pErr := kongrpc.ProbeStatus(pCtx, resolved.SocketPath)
+		st, pErr := daemonctl.ProbeStatus(pCtx, resolved.SocketPath)
 		pCancel()
 		if pErr == nil && st.Running {
 			t.Cleanup(func() {
@@ -71,7 +73,7 @@ func startInProcessServer(t *testing.T, extraTCP bool, allowAnon bool) (*Server,
 	}
 	cancel()
 	t.Fatal("in-process server did not become ready")
-	return nil, kongrpc.Config{}, nil, nil, nil
+	return nil, daemonctl.Config{}, nil, nil, nil
 }
 
 func waitCond(t *testing.T, timeout time.Duration, desc string, fn func() bool) {
@@ -285,7 +287,7 @@ func TestTerminalRPCsStreamBootstrapAndCloseCode(t *testing.T) {
 	}
 
 	// Open a raw second stream and verify closing terminal sends WSCloseBlockClosed (4000).
-	wsRaw, err := kongrpc.DialWebSocketWithOptions(ctx, c1.DialRaw, "/api/data?terminal_id="+created.ID, kongrpc.WsDialOptions{Host: "localhost", Subprotocol: kongrpc.TerminalDataSubprotocol})
+	wsRaw, err := kongrpc.DialWebSocketWithOptions(ctx, c1.DialRaw, "/api/data?terminal_id="+created.ID, kongrpc.WsDialOptions{Host: "localhost", Subprotocol: kongproto.TerminalDataSubprotocol})
 	if err != nil {
 		t.Fatalf("dial raw data WS: %v", err)
 	}
@@ -311,7 +313,7 @@ func TestTerminalRPCsStreamBootstrapAndCloseCode(t *testing.T) {
 	select {
 	case rErr := <-readErrCh:
 		var wsErr *kongrpc.WSCloseError
-		if !errors.As(rErr, &wsErr) || wsErr.Code != kongrpc.WSCloseBlockClosed {
+		if !errors.As(rErr, &wsErr) || wsErr.Code != kongproto.WSCloseBlockClosed {
 			t.Fatalf("expected WSCloseBlockClosed (4000), got %v", rErr)
 		}
 	case <-time.After(4 * time.Second):
@@ -331,7 +333,7 @@ func TestDataWSAdmissionAndTeardown(t *testing.T) {
 
 	// Anonymous TCP principal must be rejected with 403 on /api/data just like /api/control.
 	req := httptest.NewRequest(http.MethodGet, "/api/data?terminal_id=t1", nil)
-	req = req.WithContext(context.WithValue(req.Context(), ctxKeyPrincipal{}, kongrpc.Principal{
+	req = req.WithContext(context.WithValue(req.Context(), ctxKeyPrincipal{}, kongproto.Principal{
 		Kind:      "anonymous",
 		Transport: "tcp",
 		Display:   "127.0.0.1:1234",
@@ -390,7 +392,7 @@ func TestDialMissingTerminalReturnsBlockClosed(t *testing.T) {
 	buf := make([]byte, 64)
 	_, rErr := stream.Read(buf)
 	var wsErr *kongrpc.WSCloseError
-	if !errors.As(rErr, &wsErr) || wsErr.Code != kongrpc.WSCloseBlockClosed {
+	if !errors.As(rErr, &wsErr) || wsErr.Code != kongproto.WSCloseBlockClosed {
 		t.Fatalf("expected WSCloseBlockClosed (4000) for missing terminal, got %v", rErr)
 	}
 }

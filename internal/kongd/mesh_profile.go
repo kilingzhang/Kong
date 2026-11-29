@@ -13,7 +13,9 @@ import (
 	"github.com/egoist/mygo/i18n"
 
 	"kong/internal/agentsvc"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/transport/meshconn"
 )
 
 const (
@@ -30,17 +32,17 @@ func canonicalCompactJSON(raw json.RawMessage) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-func (s *Server) loadMeshProfileLocked() kongrpc.MeshProfile {
+func (s *Server) loadMeshProfileLocked() kongproto.MeshProfile {
 	if s.docs.meshProfileLoaded {
 		return s.meshProfile
 	}
 	s.docs.meshProfileLoaded = true
-	p := kongrpc.DefaultMeshProfile()
+	p := kongproto.DefaultMeshProfile()
 	if s.db != nil {
 		if _, ok, err := s.db.GetConfigJSON(meshProfileConfigKey, &p); err == nil && ok {
 			kongrpc.NormalizeMeshProfile(&p)
 		} else {
-			p = kongrpc.DefaultMeshProfile()
+			p = kongproto.DefaultMeshProfile()
 		}
 	}
 	// One-time adoption: seed MeshProfile.Network from existing node-local
@@ -52,12 +54,12 @@ func (s *Server) loadMeshProfileLocked() kongrpc.MeshProfile {
 		if len(netSrc.IrohRelays) == 0 && strings.TrimSpace(netSrc.IrohRelayURL) == "" && !netSrc.IrohDisableDefaultRelays {
 			netSrc = s.currentNetworkSettingsSnapshot()
 		}
-		if relays, _, err := kongrpc.NormalizeCustomIrohRelays(netSrc.IrohRelays, netSrc.IrohRelayURL); err == nil && (len(relays) > 0 || netSrc.IrohDisableDefaultRelays) {
+		if relays, _, err := meshconn.NormalizeCustomIrohRelays(netSrc.IrohRelays, netSrc.IrohRelayURL); err == nil && (len(relays) > 0 || netSrc.IrohDisableDefaultRelays) {
 			ts := nc.UpdatedAtUnixMs / 1000
 			if ts <= 0 {
 				ts = time.Now().Unix()
 			}
-			p.Network = kongrpc.MeshNetworkConfig{
+			p.Network = kongproto.MeshNetworkConfig{
 				IrohRelays:               relays,
 				IrohDisableDefaultRelays: netSrc.IrohDisableDefaultRelays,
 				IrohRelaysUpdatedAtUnix:  ts,
@@ -78,7 +80,7 @@ func (s *Server) loadMeshProfileLocked() kongrpc.MeshProfile {
 	return s.meshProfile
 }
 
-func (s *Server) saveMeshProfileLocked(p kongrpc.MeshProfile) error {
+func (s *Server) saveMeshProfileLocked(p kongproto.MeshProfile) error {
 	kongrpc.NormalizeMeshProfile(&p)
 	if s.db != nil {
 		rev := p.Revision
@@ -95,13 +97,13 @@ func (s *Server) saveMeshProfileLocked(p kongrpc.MeshProfile) error {
 }
 
 // MeshProfileSnapshot returns a copy of this node's current MeshProfile.
-func (s *Server) MeshProfileSnapshot() kongrpc.MeshProfile {
+func (s *Server) MeshProfileSnapshot() kongproto.MeshProfile {
 	s.docs.configMu.Lock()
 	defer s.docs.configMu.Unlock()
 	return s.loadMeshProfileLocked()
 }
 
-func meshProfileContentEqual(a, b kongrpc.MeshProfile) bool {
+func meshProfileContentEqual(a, b kongproto.MeshProfile) bool {
 	a.Revision, b.Revision = 0, 0
 	a.UpdatedAtUnixMs, b.UpdatedAtUnixMs = 0, 0
 	a.OriginHostID, b.OriginHostID = "", ""
@@ -110,7 +112,7 @@ func meshProfileContentEqual(a, b kongrpc.MeshProfile) bool {
 	return errA == nil && errB == nil && bytes.Equal(ab, bb)
 }
 
-func (s *Server) applyMeshProfileSideEffects(p kongrpc.MeshProfile) {
+func (s *Server) applyMeshProfileSideEffects(p kongproto.MeshProfile) {
 	if s.agent != nil {
 		s.agent.SetPromptSuggestionsEnabled(p.Developer.PromptSuggestions)
 		s.agent.ConfigureArchivePolicy(context.Background(), agentsvc.ArchivePolicyConfig{
@@ -122,8 +124,8 @@ func (s *Server) applyMeshProfileSideEffects(p kongrpc.MeshProfile) {
 	}
 }
 
-func (s *Server) applyMeshNetworkRelays(netCfg kongrpc.MeshNetworkConfig) {
-	wantRelays, wantCSV, err := kongrpc.NormalizeCustomIrohRelays(netCfg.IrohRelays, "")
+func (s *Server) applyMeshNetworkRelays(netCfg kongproto.MeshNetworkConfig) {
+	wantRelays, wantCSV, err := meshconn.NormalizeCustomIrohRelays(netCfg.IrohRelays, "")
 	if err != nil {
 		return
 	}
@@ -160,7 +162,7 @@ func (s *Server) applyMeshNetworkRelays(netCfg kongrpc.MeshNetworkConfig) {
 	s.mu.Unlock()
 }
 
-func slicesEqualRelays(a, b []kongrpc.CustomIrohRelay) bool {
+func slicesEqualRelays(a, b []kongproto.CustomIrohRelay) bool {
 	if len(a) != len(b) {
 		return false
 	}
@@ -172,8 +174,8 @@ func slicesEqualRelays(a, b []kongrpc.CustomIrohRelay) bool {
 	return true
 }
 
-func (s *Server) syncNetworkRelaysToMeshProfile(relays []kongrpc.CustomIrohRelay, disableDefaultRelays bool) {
-	norm, _, err := kongrpc.NormalizeCustomIrohRelays(relays, "")
+func (s *Server) syncNetworkRelaysToMeshProfile(relays []kongproto.CustomIrohRelay, disableDefaultRelays bool) {
+	norm, _, err := meshconn.NormalizeCustomIrohRelays(relays, "")
 	if err != nil {
 		return
 	}
@@ -188,7 +190,7 @@ func (s *Server) syncNetworkRelaysToMeshProfile(relays []kongrpc.CustomIrohRelay
 		nowUnix = cur.Network.IrohRelaysUpdatedAtUnix + 1
 	}
 	next := cur
-	next.Network = kongrpc.MeshNetworkConfig{
+	next.Network = kongproto.MeshNetworkConfig{
 		IrohRelays:               norm,
 		IrohDisableDefaultRelays: disableDefaultRelays,
 		IrohRelaysUpdatedAtUnix:  nowUnix,
@@ -212,7 +214,7 @@ func (s *Server) syncNetworkRelaysToMeshProfile(relays []kongrpc.CustomIrohRelay
 
 // MergeIncomingMeshProfile reconciles a replicated MeshProfile received from a
 // mesh peer, persisting and broadcasting only when the profile actually changes.
-func (s *Server) MergeIncomingMeshProfile(incoming kongrpc.MeshProfile) (kongrpc.MeshProfile, bool, error) {
+func (s *Server) MergeIncomingMeshProfile(incoming kongproto.MeshProfile) (kongproto.MeshProfile, bool, error) {
 	s.docs.configMu.Lock()
 	cur := s.loadMeshProfileLocked()
 	merged, changed := kongrpc.MergeMeshProfiles(cur, incoming)
@@ -253,14 +255,14 @@ func (s *Server) currentLocale() string {
 	return i18n.Locale()
 }
 
-func (s *Server) loadWorkspaceLayoutLocked() kongrpc.WorkspaceLayoutDocument {
+func (s *Server) loadWorkspaceLayoutLocked() kongproto.WorkspaceLayoutDocument {
 	if s.docs.workspaceLayoutLoaded {
 		return s.docs.workspaceLayout
 	}
 	s.docs.workspaceLayoutLoaded = true
-	doc := kongrpc.WorkspaceLayoutDocument{Version: 1}
+	doc := kongproto.WorkspaceLayoutDocument{Version: 1}
 	if s.db != nil {
-		var parsed kongrpc.WorkspaceLayoutDocument
+		var parsed kongproto.WorkspaceLayoutDocument
 		if _, ok, err := s.db.GetConfigJSON(workspaceLayoutConfigKey, &parsed); err == nil && ok {
 			if parsed.Version == 0 {
 				parsed.Version = 1
@@ -272,27 +274,27 @@ func (s *Server) loadWorkspaceLayoutLocked() kongrpc.WorkspaceLayoutDocument {
 	return s.docs.workspaceLayout
 }
 
-func (s *Server) WorkspaceLayoutSnapshot() kongrpc.WorkspaceLayoutDocument {
+func (s *Server) WorkspaceLayoutSnapshot() kongproto.WorkspaceLayoutDocument {
 	s.docs.configMu.Lock()
 	defer s.docs.configMu.Unlock()
 	return s.loadWorkspaceLayoutLocked()
 }
 
 func (s *Server) registerConfigMethods() {
-	s.RegisterMethod("config.mesh.get", "Read the mesh-wide personal MeshProfile document.", false, func(_ context.Context, p kongrpc.Principal, _ json.RawMessage) (any, *kongrpc.APIError) {
+	s.RegisterMethod("config.mesh.get", "Read the mesh-wide personal MeshProfile document.", false, func(_ context.Context, p kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(p) {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "Reading mesh profile requires an authenticated owner or paired device.")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Reading mesh profile requires an authenticated owner or paired device.")
 		}
 		return s.MeshProfileSnapshot(), nil
 	})
 
-	s.RegisterMethod("config.mesh.set", "Update the mesh-wide personal MeshProfile and replicate changes across mesh peers.", true, func(_ context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
+	s.RegisterMethod("config.mesh.set", "Update the mesh-wide personal MeshProfile and replicate changes across mesh peers.", true, func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(p) {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "Updating mesh profile requires an authenticated owner or paired device.")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Updating mesh profile requires an authenticated owner or paired device.")
 		}
-		var in kongrpc.MeshProfileSetInput
+		var in kongproto.MeshProfileSetInput
 		if err := json.Unmarshal(payload, &in); err != nil {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 		}
 		s.docs.configMu.Lock()
 		cur := s.loadMeshProfileLocked()
@@ -306,7 +308,7 @@ func (s *Server) registerConfigMethods() {
 		next.OriginHostID = s.hostID
 		if err := s.saveMeshProfileLocked(next); err != nil {
 			s.docs.configMu.Unlock()
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, err.Error())
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, err.Error())
 		}
 		s.docs.configMu.Unlock()
 
@@ -320,20 +322,20 @@ func (s *Server) registerConfigMethods() {
 		return next, nil
 	})
 
-	s.RegisterMethod("config.node.get", "Read this node's machine-local NodeConfig (secrets redacted).", false, func(_ context.Context, p kongrpc.Principal, _ json.RawMessage) (any, *kongrpc.APIError) {
+	s.RegisterMethod("config.node.get", "Read this node's machine-local NodeConfig (secrets redacted).", false, func(_ context.Context, p kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(p) {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "Reading node config requires an authenticated owner or paired device.")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Reading node config requires an authenticated owner or paired device.")
 		}
 		return s.RedactedNodeConfig(), nil
 	})
 
-	s.RegisterMethod("config.node.set", "Update this node's machine-local NodeConfig.", true, func(ctx context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
+	s.RegisterMethod("config.node.set", "Update this node's machine-local NodeConfig.", true, func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(p) {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "Updating node config requires an authenticated owner or paired device.")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Updating node config requires an authenticated owner or paired device.")
 		}
-		var in kongrpc.NodeConfigSetInput
+		var in kongproto.NodeConfigSetInput
 		if err := json.Unmarshal(payload, &in); err != nil {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 		}
 		updated, apiErr := s.updateNodeConfig(ctx, in.Config)
 		if apiErr != nil {
@@ -342,27 +344,27 @@ func (s *Server) registerConfigMethods() {
 		return updated, nil
 	})
 
-	s.RegisterMethod("workspace.layout.get", "Read the persisted server-side workspace layout snapshot.", false, func(_ context.Context, p kongrpc.Principal, _ json.RawMessage) (any, *kongrpc.APIError) {
+	s.RegisterMethod("workspace.layout.get", "Read the persisted server-side workspace layout snapshot.", false, func(_ context.Context, p kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(p) {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "Reading workspace layout requires an authenticated owner or paired device.")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Reading workspace layout requires an authenticated owner or paired device.")
 		}
 		return s.WorkspaceLayoutSnapshot(), nil
 	})
 
-	s.RegisterMethod("workspace.layout.put", "Persist the server-side workspace layout snapshot and notify connected clients.", true, func(_ context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
+	s.RegisterMethod("workspace.layout.put", "Persist the server-side workspace layout snapshot and notify connected clients.", true, func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(p) {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "Updating workspace layout requires an authenticated owner or paired device.")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Updating workspace layout requires an authenticated owner or paired device.")
 		}
-		var in kongrpc.WorkspaceLayoutPutInput
+		var in kongproto.WorkspaceLayoutPutInput
 		if err := json.Unmarshal(payload, &in); err != nil {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 		}
 		if len(in.Layout) > maxWorkspaceLayoutBytes {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "workspace layout exceeds 512 KiB limit")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "workspace layout exceeds 512 KiB limit")
 		}
 		compact, err := canonicalCompactJSON(in.Layout)
 		if err != nil {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "workspace layout must be a valid JSON object")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "workspace layout must be a valid JSON object")
 		}
 
 		s.docs.configMu.Lock()
@@ -372,7 +374,7 @@ func (s *Server) registerConfigMethods() {
 			s.docs.configMu.Unlock()
 			return cur, nil
 		}
-		next := kongrpc.WorkspaceLayoutDocument{
+		next := kongproto.WorkspaceLayoutDocument{
 			Version:         1,
 			Revision:        cur.Revision + 1,
 			UpdatedAtUnixMs: time.Now().UnixMilli(),
@@ -381,7 +383,7 @@ func (s *Server) registerConfigMethods() {
 		if s.db != nil {
 			if err := s.db.PutConfigJSON(workspaceLayoutConfigKey, int64(next.Revision), s.hostID, next.UpdatedAtUnixMs, next); err != nil {
 				s.docs.configMu.Unlock()
-				return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, err.Error())
+				return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, err.Error())
 			}
 		}
 		s.docs.workspaceLayout = next

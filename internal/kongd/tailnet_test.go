@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tailcfg"
 	"tailscale.com/tsnet"
@@ -83,7 +83,7 @@ func TestTailnetRunningServeTransitionsAndTLSRequirements(t *testing.T) {
 	if n.Address != "" || n.Error != "listener unavailable" {
 		t.Fatal("listener failure hidden", n)
 	}
-	if err := service.Apply(context.Background(), kongrpc.ServerSettings{}); err != nil {
+	if err := service.Apply(context.Background(), kongproto.ServerSettings{}); err != nil {
 		t.Fatal(err)
 	}
 	if s.network.State != "disabled" || s.network.Address != "" {
@@ -204,7 +204,7 @@ func TestTaggedServerTailnetMemberAdmissionAndNodePrincipalIsolation(t *testing.
 	if err != nil {
 		t.Fatalf("classifyTailscaleCaller on tagged server with AllowTailnetMembers=true failed: %v", err)
 	}
-	if pA.Kind != kongrpc.PrincipalKindExternal || pA.Admission != kongrpc.AdmissionTailscale {
+	if pA.Kind != kongproto.PrincipalKindExternal || pA.Admission != kongproto.AdmissionTailscale {
 		t.Fatalf("unexpected principal %+v", pA)
 	}
 	if !s.checkAdmission(pA) {
@@ -306,7 +306,7 @@ func TestPublishNormalizesDefaultRestrictAccountOnTaggedHostTailscaled(t *testin
 	s.mu.Unlock()
 
 	svc := newTailnetService(s)
-	svc.publish(kongrpc.NetworkStatus{
+	svc.publish(kongproto.NetworkStatus{
 		State:               "connected",
 		ActiveTailscaleMode: "tailscaled",
 		SignedIn:            true,
@@ -326,7 +326,7 @@ func TestPublishNormalizesDefaultRestrictAccountOnTaggedHostTailscaled(t *testin
 	s.settings.RestrictAccount = false
 	s.settings.AllowTailnetMembers = false
 	s.mu.Unlock()
-	svc.publish(kongrpc.NetworkStatus{
+	svc.publish(kongproto.NetworkStatus{
 		State:               "connected",
 		ActiveTailscaleMode: "tailscaled",
 		SignedIn:            true,
@@ -352,7 +352,7 @@ func TestProbeTailnetPeerURLsStaggersPastHungPrimaryURL(t *testing.T) {
 	defer hungSrv.Close()
 
 	fastSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(kongrpc.ServerStatus{
+		_ = json.NewEncoder(w).Encode(kongproto.ServerStatus{
 			Running:   true,
 			HostID:    "hostid:dev-magic",
 			HostLabel: "kong-build-pc",

@@ -16,7 +16,9 @@ import (
 	"testing"
 	"time"
 
+	"kong/internal/daemonctl"
 	"kong/internal/kongd"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/nodebridge"
 )
@@ -47,7 +49,7 @@ func TestParseLocalhostURL(t *testing.T) {
 func startBridgeTestKongd(t *testing.T) (*kongd.Server, *kongrpc.Client, string) {
 	t.Helper()
 	dir := t.TempDir()
-	cfg, err := kongrpc.ResolveConfig(kongrpc.Config{
+	cfg, err := daemonctl.ResolveConfig(daemonctl.Config{
 		StateDir:       dir,
 		ExtraListeners: []string{"tcp://127.0.0.1:0"},
 	})
@@ -87,7 +89,7 @@ func startBridgeTestKongd(t *testing.T) (*kongd.Server, *kongrpc.Client, string)
 	}
 	t.Cleanup(func() { cli.Close(context.Background()) })
 
-	var st kongrpc.ServerStatus
+	var st kongproto.ServerStatus
 	if _, err := cli.Call(context.Background(), "server.status", struct{}{}, &st); err != nil {
 		t.Fatalf("server.status: %v", err)
 	}
@@ -115,8 +117,8 @@ func TestNodeBridgeEndToEndLoopbackWSAndMediaCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("mint token on B: %v", err)
 	}
-	if _, err := cliA.CallRaw(ctx, "hosts.put", kongrpc.HostsPutInput{
-		Host: kongrpc.HostRecord{
+	if _, err := cliA.CallRaw(ctx, "hosts.put", kongproto.HostsPutInput{
+		Host: kongproto.HostRecord{
 			ID:        "host:target-b",
 			Label:     "Target B",
 			Endpoints: []string{tcpB},

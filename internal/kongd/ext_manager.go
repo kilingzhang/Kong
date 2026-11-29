@@ -12,6 +12,8 @@ import (
 	"fmt"
 	"io"
 	"kong/internal/agentsvc"
+	"kong/internal/daemonctl"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"log"
 	"net/http"
@@ -43,13 +45,13 @@ type extViewTicketEntry struct {
 	pluginID      string
 	projectRoot   string
 	sidebarAction bool
-	principal     kongrpc.Principal
+	principal     kongproto.Principal
 	expiresAt     time.Time
 }
 
 // ExtensionManagerOptions configures ExtensionManager for a kongd instance.
 type ExtensionManagerOptions struct {
-	Config          kongrpc.Config
+	Config          daemonctl.Config
 	Logger          *log.Logger
 	TrustPolicy     *kongrpc.ExtensionTrustPolicy
 	HTTPClient      *http.Client
@@ -63,7 +65,7 @@ type ExtensionManagerOptions struct {
 // rollback, <StateDir>/bin shim generation, Claude skill-only view projection,
 // isolated environment wiring, process-group cleanup, and /ext/* view tickets.
 type ExtensionManager struct {
-	cfg                      kongrpc.Config
+	cfg                      daemonctl.Config
 	logger                   *log.Logger
 	trustPolicy              kongrpc.ExtensionTrustPolicy
 	httpClient               *http.Client
@@ -548,7 +550,7 @@ func (m *ExtensionManager) probeNodeRuntimeUncached(ctx context.Context) (binPat
 		pCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		//archlint:allow ARCH-SUBPROC bounded probe across candidate node paths stopping on first match
 		cmd := exec.CommandContext(pCtx, cand, "--version")
-		kongrpc.HideCmdWindow(cmd)
+		daemonctl.HideCmdWindow(cmd)
 		out, cErr := cmd.Output()
 		cancel()
 		if cErr != nil {
@@ -587,17 +589,17 @@ func (m *ExtensionManager) CatalogSnapshot(ctx context.Context) kongrpc.PluginCa
 }
 
 // ListAsPluginInfos projects installed bundle extensions into PluginInfo entries for BootstrapOutput / plugin.list.
-func (m *ExtensionManager) ListAsPluginInfos() []kongrpc.PluginInfo {
+func (m *ExtensionManager) ListAsPluginInfos() []kongproto.PluginInfo {
 	if m == nil {
 		return nil
 	}
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
-	out := make([]kongrpc.PluginInfo, 0, len(m.index.Items))
+	out := make([]kongproto.PluginInfo, 0, len(m.index.Items))
 	for id, rec := range m.index.Items {
 		en := rec.Enabled
-		out = append(out, kongrpc.PluginInfo{
+		out = append(out, kongproto.PluginInfo{
 			ID:             id,
 			Name:           rec.Name,
 			Runtime:        "bundle",

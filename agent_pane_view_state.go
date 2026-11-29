@@ -1,10 +1,10 @@
 package main
 
 import (
-	"kong/internal/client/agentchat"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/agentsvc"
+	"kong/internal/client/agentchat"
 	"kong/internal/kongrpc"
 	"kong/locales"
 	"time"

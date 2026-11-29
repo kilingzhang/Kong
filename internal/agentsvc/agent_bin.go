@@ -123,9 +123,9 @@ type cachedBinaryProbe struct {
 
 type persistedBinaryConfig struct {
 	Config              ProviderBinaryConfig  `json:"config"`
-	CachedLatestVersion string             `json:"cached_latest_version,omitempty"`
+	CachedLatestVersion string                `json:"cached_latest_version,omitempty"`
 	CachedAsset         *ProviderReleaseAsset `json:"cached_asset,omitempty"`
-	LastCheckedAt       int64              `json:"last_checked_at,omitempty"`
+	LastCheckedAt       int64                 `json:"last_checked_at,omitempty"`
 }
 
 type managedActiveRecord struct {

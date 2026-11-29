@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/daemonctl"
 	"kong/internal/kongrpc"
 )
 
@@ -25,12 +26,12 @@ func TestScheduledTaskRPCAndWebhookHTTP(t *testing.T) {
 
 	stateDir := t.TempDir()
 	repoDir := t.TempDir()
-	cfg := kongrpc.Config{
+	cfg := daemonctl.Config{
 		StateDir:       stateDir,
 		SocketPath:     filepath.Join(stateDir, "kong.sock"),
 		DisableMCPHTTP: true,
 	}
-	resolved, err := kongrpc.ResolveConfig(cfg)
+	resolved, err := daemonctl.ResolveConfig(cfg)
 	if err != nil {
 		t.Fatalf("ResolveConfig: %v", err)
 	}

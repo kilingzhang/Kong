@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
+	"kong/internal/daemonctl"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 )
 
@@ -25,7 +27,7 @@ func TestPeerPresenceGracefulStopSleepRestartAndInboundWake(t *testing.T) {
 	dirB := t.TempDir()
 
 	startB := func() (*Server, context.CancelFunc, <-chan error) {
-		srvB, err := NewServer(kongrpc.Config{
+		srvB, err := NewServer(daemonctl.Config{
 			StateDir:         dirB,
 			DirectListenAddr: "127.0.0.1:0",
 			ExtraListeners:   []string{"tcp://127.0.0.1:0"},
@@ -43,7 +45,7 @@ func TestPeerPresenceGracefulStopSleepRestartAndInboundWake(t *testing.T) {
 		go func() { doneB <- srvB.Run(bCtx) }()
 		deadline := time.Now().Add(5 * time.Second)
 		for time.Now().Before(deadline) {
-			if st, sErr := kongrpc.Status(ctx, srvB.cfg); sErr == nil && st.Running {
+			if st, sErr := daemonctl.Status(ctx, srvB.cfg); sErr == nil && st.Running {
 				return srvB, stopB, doneB
 			}
 			time.Sleep(15 * time.Millisecond)
@@ -52,7 +54,7 @@ func TestPeerPresenceGracefulStopSleepRestartAndInboundWake(t *testing.T) {
 		return nil, nil, nil
 	}
 
-	srvA, err := NewServer(kongrpc.Config{
+	srvA, err := NewServer(daemonctl.Config{
 		StateDir:         dirA,
 		DirectListenAddr: "127.0.0.1:0",
 		ExtraListeners:   []string{"tcp://127.0.0.1:0"},
@@ -83,14 +85,14 @@ func TestPeerPresenceGracefulStopSleepRestartAndInboundWake(t *testing.T) {
 
 	aDeadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(aDeadline) {
-		if st, sErr := kongrpc.Status(ctx, srvA.cfg); sErr == nil && st.Running {
+		if st, sErr := daemonctl.Status(ctx, srvA.cfg); sErr == nil && st.Running {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
 
 	cliA, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
-		Config: kongrpc.Config{
+		Config: daemonctl.Config{
 			StateDir:   dirA,
 			SocketPath: srvA.cfg.SocketPath,
 			Endpoint:   "unix://" + srvA.cfg.SocketPath,
@@ -105,7 +107,7 @@ func TestPeerPresenceGracefulStopSleepRestartAndInboundWake(t *testing.T) {
 		t.Fatalf("add project B: %v", err)
 	}
 
-	waitSummary := func(wantOnline bool, wantState kongrpc.NodePresenceState, wantDormant bool) kongrpc.MeshNodeSummary {
+	waitSummary := func(wantOnline bool, wantState kongproto.NodePresenceState, wantDormant bool) kongrpc.MeshNodeSummary {
 		t.Helper()
 		deadline := time.Now().Add(6 * time.Second)
 		for time.Now().Before(deadline) {
@@ -129,20 +131,20 @@ func TestPeerPresenceGracefulStopSleepRestartAndInboundWake(t *testing.T) {
 	}
 
 	// 1. Both servers auto-mesh over iCloud and report online presence.
-	waitSummary(true, kongrpc.NodePresenceOnline, false)
+	waitSummary(true, kongproto.NodePresenceOnline, false)
 
 	// 2. Host sleep marks peer B sleeping + dormant immediately with zero probes, then wake restores online.
 	srvB.SetPowerSleeping(true)
-	waitSummary(false, kongrpc.NodePresenceSleeping, true)
+	waitSummary(false, kongproto.NodePresenceSleeping, true)
 	srvB.SetPowerSleeping(false)
-	waitSummary(true, kongrpc.NodePresenceOnline, false)
+	waitSummary(true, kongproto.NodePresenceOnline, false)
 
 	// 3. Clean Shutdown publishes stopped NodeCard to CloudKit and stops A from probing, preserving cached projects.
 	srvB.Shutdown()
 	<-doneB
 	stopB = nil
 
-	stoppedSummary := waitSummary(false, kongrpc.NodePresenceStopped, true)
+	stoppedSummary := waitSummary(false, kongproto.NodePresenceStopped, true)
 	if stoppedSummary.LastError != "" {
 		t.Fatalf("expected clean stopped host to clear scary LastError, got %q", stoppedSummary.LastError)
 	}
@@ -158,15 +160,15 @@ func TestPeerPresenceGracefulStopSleepRestartAndInboundWake(t *testing.T) {
 
 	// 4. Restarting B from disk wakes dormant A via CloudKit new epoch + inbound reverse connection!
 	srvB, stopB, doneB = startB()
-	waitSummary(true, kongrpc.NodePresenceOnline, false)
+	waitSummary(true, kongproto.NodePresenceOnline, false)
 
 	// 5. ShutdownWithReason(StopReasonRestarting) transitions A to restarting (non-dormant) until B recovers.
-	srvB.ShutdownWithReason(kongrpc.StopReasonRestarting)
+	srvB.ShutdownWithReason(kongproto.StopReasonRestarting)
 	<-doneB
 	stopB = nil
-	waitSummary(false, kongrpc.NodePresenceRestarting, false)
+	waitSummary(false, kongproto.NodePresenceRestarting, false)
 	srvB, stopB, doneB = startB()
-	waitSummary(true, kongrpc.NodePresenceOnline, false)
+	waitSummary(true, kongproto.NodePresenceOnline, false)
 }
 
 func TestMDNSGoodbyeSetsZeroTTL(t *testing.T) {

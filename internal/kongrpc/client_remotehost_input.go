@@ -2,6 +2,8 @@ package kongrpc
 
 import (
 	"encoding/json"
+	"kong/internal/kongproto"
+	"kong/internal/transport/remotertp"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -11,14 +13,14 @@ type RemoteHostInputSender struct {
 	inputMu          sync.Mutex
 	inputWake        chan struct{}
 	inputQueue       []RemoteHostInputBatch
-	pendingMove      *RemoteHostInputEvent
+	pendingMove      *kongproto.RemoteHostInputEvent
 	pendingMoveLease string
 	inputSeq         atomic.Uint32
 }
 
 type RemoteHostInputBatch struct {
 	leaseID       string
-	events        []RemoteHostInputEvent
+	events        []kongproto.RemoteHostInputEvent
 	clipboardText *string
 	clipboardPNG  []byte
 }
@@ -27,7 +29,7 @@ type RemoteHostInputBatch struct {
 // input sender without ever blocking the UI thread with FFI/network I/O.
 // Pure mouse_move events coalesce to the newest coordinate and flush via
 // zero-HOL 25-byte QUIC datagrams on Iroh (or reliable WS fallback otherwise).
-func (s *RemoteHostStream) SendInputAsync(leaseID string, events []RemoteHostInputEvent) {
+func (s *RemoteHostStream) SendInputAsync(leaseID string, events []kongproto.RemoteHostInputEvent) {
 	if s == nil || leaseID == "" || len(events) == 0 {
 		return
 	}
@@ -40,11 +42,11 @@ func (s *RemoteHostStream) SendInputAsync(leaseID string, events []RemoteHostInp
 		s.wakeInputLoop()
 		return
 	}
-	batchEvents := append([]RemoteHostInputEvent(nil), events...)
+	batchEvents := append([]kongproto.RemoteHostInputEvent(nil), events...)
 	s.inputSender.inputMu.Lock()
 	if s.inputSender.pendingMove != nil && s.inputSender.pendingMoveLease == leaseID {
 		// Flush latest coalesced pointer position immediately ahead of clicks/scrolls.
-		batchEvents = append([]RemoteHostInputEvent{*s.inputSender.pendingMove}, batchEvents...)
+		batchEvents = append([]kongproto.RemoteHostInputEvent{*s.inputSender.pendingMove}, batchEvents...)
 		s.inputSender.pendingMove = nil
 	}
 	candidate := RemoteHostInputBatch{leaseID: leaseID, events: batchEvents}
@@ -88,7 +90,7 @@ func findReplaceableInputBatchIndex(q []RemoteHostInputBatch) int {
 	return -1
 }
 
-func (s *RemoteHostStream) coalesceTrailingScrollLocked(leaseID string, incoming []RemoteHostInputEvent) bool {
+func (s *RemoteHostStream) coalesceTrailingScrollLocked(leaseID string, incoming []kongproto.RemoteHostInputEvent) bool {
 	if len(incoming) != 1 || len(s.inputSender.inputQueue) == 0 {
 		return false
 	}
@@ -193,7 +195,7 @@ func (s *RemoteHostStream) inputLoop() {
 			} else if s.inputSender.pendingMove != nil {
 				batch = RemoteHostInputBatch{
 					leaseID: s.inputSender.pendingMoveLease,
-					events:  []RemoteHostInputEvent{*s.inputSender.pendingMove},
+					events:  []kongproto.RemoteHostInputEvent{*s.inputSender.pendingMove},
 				}
 				s.inputSender.pendingMove = nil
 				hasBatch = true
@@ -222,8 +224,8 @@ func (s *RemoteHostStream) inputLoop() {
 				s.mu.Unlock()
 				if hub != nil && rtpRecv != nil && tag != 0 {
 					ev := batch.events[0]
-					pkt := EncodeFastMouseMoveDatagram(seq, ev.DisplayID, ev.X, ev.Y, ev.Modifiers)
-					if hub.Send(tag, IrohDgramKindInput, pkt) == nil {
+					pkt := remotertp.EncodeFastMouseMoveDatagram(seq, ev.DisplayID, ev.X, ev.Y, ev.Modifiers)
+					if hub.Send(tag, kongproto.IrohDgramKindInput, pkt) == nil {
 						continue
 					}
 				}
@@ -241,7 +243,7 @@ func (s *RemoteHostStream) inputLoop() {
 	}
 }
 
-func remoteHostEventsHavePointerPosition(events []RemoteHostInputEvent) bool {
+func remoteHostEventsHavePointerPosition(events []kongproto.RemoteHostInputEvent) bool {
 	for i := range events {
 		switch events[i].Kind {
 		case "mouse_move", "mouse_down", "mouse_up":
@@ -253,7 +255,7 @@ func remoteHostEventsHavePointerPosition(events []RemoteHostInputEvent) bool {
 
 // SendInput forwards one control batch over this media connection's isolated
 // reliable control stream.
-func (s *RemoteHostStream) SendInput(leaseID string, events []RemoteHostInputEvent) error {
+func (s *RemoteHostStream) SendInput(leaseID string, events []kongproto.RemoteHostInputEvent) error {
 	var seq uint32
 	if s != nil && remoteHostEventsHavePointerPosition(events) {
 		seq = s.inputSender.inputSeq.Add(1)
@@ -261,7 +263,7 @@ func (s *RemoteHostStream) SendInput(leaseID string, events []RemoteHostInputEve
 	return s.sendInputWithSeq(leaseID, events, seq)
 }
 
-func (s *RemoteHostStream) sendInputWithSeq(leaseID string, events []RemoteHostInputEvent, seq uint32) error {
+func (s *RemoteHostStream) sendInputWithSeq(leaseID string, events []kongproto.RemoteHostInputEvent, seq uint32) error {
 	if s == nil || s.ws == nil {
 		return ErrRemoteHostStreamEnded
 	}

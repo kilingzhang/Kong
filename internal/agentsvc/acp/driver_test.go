@@ -18,12 +18,12 @@ import (
 )
 
 type fakeACPServer struct {
-	mu               sync.Mutex
-	spawns           []SpawnSpec
-	requests         []recordedACPReq
-	failFork         bool
-	disableForkCap   bool
-	allowModels      bool
+	mu             sync.Mutex
+	spawns         []SpawnSpec
+	requests       []recordedACPReq
+	failFork       bool
+	disableForkCap bool
+	allowModels    bool
 }
 
 type recordedACPReq struct {

@@ -5,13 +5,14 @@ package kongd
 import (
 	"strings"
 
+	"kong/internal/daemonctl"
 	"kong/internal/kongdb"
-	"kong/internal/kongrpc"
+	"kong/internal/transport/meshconn"
 )
 
 func init() {
-	kongrpc.ServerDomainIDFunc = ServerDomainID
-	kongrpc.ExistingHostIDLookup = func(stateDir string) string {
+	daemonctl.ServerDomainIDFunc = ServerDomainID
+	daemonctl.ExistingHostIDLookup = func(stateDir string) string {
 		if db, exists, err := kongdb.OpenExistingStateDir(stateDir); err == nil && exists {
 			defer db.Close()
 			if row, ok, gErr := db.GetNodeIdentity(); gErr == nil && ok {
@@ -23,7 +24,7 @@ func init() {
 		}
 		return ""
 	}
-	kongrpc.ClientIrohSecretDBLookup = func(dir string) (string, bool) {
+	meshconn.ClientIrohSecretDBLookup = func(dir string) (string, bool) {
 		if db, exists, err := kongdb.OpenExistingStateDir(dir); err == nil && exists {
 			defer db.Close()
 			if row, ok, gErr := db.GetNodeIdentity(); gErr == nil && ok {

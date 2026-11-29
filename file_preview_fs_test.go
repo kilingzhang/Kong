@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"kong/internal/client/previewfs"
+	"kong/internal/daemonctl"
 	"kong/internal/kongd"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 )
 
@@ -141,13 +143,13 @@ func TestSkillPreviewScansThePreviewFileSystem(t *testing.T) {
 // through it the way a remote host is served.
 type previewTestHost struct {
 	client *kongrpc.Client
-	status kongrpc.ServerStatus
+	status kongproto.ServerStatus
 	socket string
 }
 
 func startPreviewTestHost(t *testing.T) previewTestHost {
 	t.Helper()
-	cfg, err := kongrpc.ResolveConfig(kongrpc.Config{StateDir: t.TempDir()})
+	cfg, err := daemonctl.ResolveConfig(daemonctl.Config{StateDir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +167,7 @@ func startPreviewTestHost(t *testing.T) previewTestHost {
 
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		if st, pErr := kongrpc.ProbeStatus(ctx, cfg.SocketPath); pErr == nil && st.Running {
+		if st, pErr := daemonctl.ProbeStatus(ctx, cfg.SocketPath); pErr == nil && st.Running {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)

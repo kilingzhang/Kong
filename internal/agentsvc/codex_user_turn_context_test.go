@@ -1,17 +1,16 @@
 package agentsvc_test
 
 import (
-	"kong/internal/agentsvc"
-	"kong/internal/agentsvc/codex"
 	"context"
 	"encoding/json"
 	"fmt"
+	"kong/internal/agentsvc"
+	"kong/internal/agentsvc/codex"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
-
 )
 
 type stubCodexExtBridge struct {
@@ -35,10 +34,10 @@ func (b *stubCodexExtBridge) RunBeforeTurnStart(context.Context, agentsvc.Extens
 	defer b.mu.Unlock()
 	return append([]agentsvc.ExtensionContextBlock(nil), b.blocks...), nil
 }
-func (b *stubCodexExtBridge) NotifyStepObserved(agentsvc.ExtensionStepInput)         {}
-func (b *stubCodexExtBridge) NotifyApprovalRequest(agentsvc.ExtensionApprovalInput)  {}
-func (b *stubCodexExtBridge) NotifyTurnSettled(agentsvc.ExtensionSettledInput)       {}
-func (b *stubCodexExtBridge) EnsureSessionMonitors(string, string, string) {}
+func (b *stubCodexExtBridge) NotifyStepObserved(agentsvc.ExtensionStepInput)        {}
+func (b *stubCodexExtBridge) NotifyApprovalRequest(agentsvc.ExtensionApprovalInput) {}
+func (b *stubCodexExtBridge) NotifyTurnSettled(agentsvc.ExtensionSettledInput)      {}
+func (b *stubCodexExtBridge) EnsureSessionMonitors(string, string, string)          {}
 
 func TestCodexExtensionBlocksAndExtraContextStayOutOfDeveloperInstructions(t *testing.T) {
 	stateDir := t.TempDir()
@@ -48,13 +47,13 @@ func TestCodexExtensionBlocksAndExtraContextStayOutOfDeveloperInstructions(t *te
 	}
 
 	var (
-		mu              sync.Mutex
-		threadStarts    int
-		threadResumes   int
-		threadUnsubs    int
-		devInstrSeen    []string
-		turnInputTexts  []string
-		turnSeq         int
+		mu             sync.Mutex
+		threadStarts   int
+		threadResumes  int
+		threadUnsubs   int
+		devInstrSeen   []string
+		turnInputTexts []string
+		turnSeq        int
 	)
 	tr := &codexMockTransport{}
 	tr.onSend = func(ctx context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {

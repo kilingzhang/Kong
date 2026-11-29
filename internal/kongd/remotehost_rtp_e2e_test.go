@@ -5,12 +5,15 @@ package kongd
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"iter"
+	"kong/internal/daemonctl"
 	"kong/internal/irohp2p"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/transport/meshconn"
 	"log"
-	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -38,22 +41,23 @@ func TestRemoteHostStreamEndToEndOverIrohQUICDatagrams(t *testing.T) {
 
 	backend := &fakeVideoRemoteHostBackend{
 		fakeRemoteHostBackend: fakeRemoteHostBackend{
-			displays: []kongrpc.RemoteHostDisplay{{ID: 1, Width: 1920, Height: 1080, Scale: 2, IsMain: true}},
+			displays: []kongproto.RemoteHostDisplay{{ID: 1, Width: 1920, Height: 1080, Scale: 2, IsMain: true}},
 		},
-		frames: []kongrpc.RemoteHostFrame{
-			{Data: frame1, Codec: kongrpc.RemoteHostCodecHEVC, Keyframe: true, Width: 1920, Height: 1080, PTSMicros: 1_000_000, AVCC: fakeHVCC},
-			{Data: frame2, Codec: kongrpc.RemoteHostCodecHEVC, Keyframe: true, Width: 1920, Height: 1080, PTSMicros: 1_033_333},
+		frames: []kongproto.RemoteHostFrame{
+			{Data: frame1, Codec: kongproto.RemoteHostCodecHEVC, Keyframe: true, Width: 1920, Height: 1080, PTSMicros: 1_000_000, AVCC: fakeHVCC},
+			{Data: frame2, Codec: kongproto.RemoteHostCodecHEVC, Keyframe: true, Width: 1920, Height: 1080, PTSMicros: 1_033_333},
 		},
 		bitrates: make(chan int, 8),
 	}
 
-	srv, err := NewServer(kongrpc.Config{
+	srv, err := NewServer(daemonctl.Config{
 		StateDir:                stateDir,
 		ServerUI:                true,
 		IrohP2PEnabled:          true,
 		IrohDisableDefaultRelay: true,
 		IrohDisableDiscovery:    true,
-		RemoteHostEnv: &kongrpc.RemoteHostEnvironment{
+	}, log.New(io.Discard, "", 0), WithServerDeps(ServerDeps{
+		RemoteHostEnv: &kongproto.RemoteHostEnvironment{
 			Clock:        time.Now,
 			ScreenLocked: func() bool { return false },
 			SecureInput:  func() bool { return false },
@@ -62,7 +66,7 @@ func TestRemoteHostStreamEndToEndOverIrohQUICDatagrams(t *testing.T) {
 			Backend:      backend,
 			Permissions:  fakePermissionChecker{granted: true},
 		},
-	}, log.New(io.Discard, "", 0))
+	}))
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
 	}
@@ -80,7 +84,7 @@ func TestRemoteHostStreamEndToEndOverIrohQUICDatagrams(t *testing.T) {
 	var localCli *kongrpc.Client
 	var boot kongrpc.BootstrapOutput
 	for i := 0; i < 40; i++ {
-		localCli, boot, err = kongrpc.Connect(ctx, kongrpc.ClientOptions{Config: kongrpc.Config{StateDir: stateDir}})
+		localCli, boot, err = kongrpc.Connect(ctx, kongrpc.ClientOptions{Config: daemonctl.Config{StateDir: stateDir}})
 		if err == nil {
 			break
 		}
@@ -112,7 +116,7 @@ func TestRemoteHostStreamEndToEndOverIrohQUICDatagrams(t *testing.T) {
 	}
 
 	// Mint a paired device credential with view + control permissions.
-	endpoint := kongrpc.FormatIrohP2PEndpoint(irohInfo.EndpointID)
+	endpoint := kongproto.FormatIrohP2PEndpoint(irohInfo.EndpointID)
 	tok, summary, err := srv.transports.pairing.mint("Test-iPad")
 	if err != nil {
 		t.Fatalf("mint: %v", err)
@@ -134,11 +138,11 @@ func TestRemoteHostStreamEndToEndOverIrohQUICDatagrams(t *testing.T) {
 	}
 
 	client, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
-		Config:      kongrpc.Config{StateDir: t.TempDir()},
+		Config:      daemonctl.Config{StateDir: t.TempDir()},
 		Endpoint:    endpoint,
 		BearerToken: tok,
-		P2PDial: func(dCtx context.Context) (kongrpc.P2PDialResult, error) {
-			return kongrpc.DialIrohP2P(dCtx, cliEP, kongrpc.IrohDialOptions{
+		P2PDial: func(dCtx context.Context) (meshconn.P2PDialResult, error) {
+			return meshconn.DialIrohP2P(dCtx, cliEP, meshconn.IrohDialOptions{
 				EndpointID:  irohInfo.EndpointID,
 				DirectAddrs: localTestIrohDirectAddrs(irohInfo.DirectAddrs),
 			})
@@ -149,15 +153,15 @@ func TestRemoteHostStreamEndToEndOverIrohQUICDatagrams(t *testing.T) {
 	}
 	defer client.Close(context.Background())
 
-	if !client.SupportsFeature(kongrpc.FeatureRemoteHostHEVCV1) || !client.SupportsFeature(kongrpc.FeatureRemoteHostIrohRTPV1) {
+	if !client.SupportsFeature(kongproto.FeatureRemoteHostHEVCV1) || !client.SupportsFeature(kongproto.FeatureRemoteHostIrohRTPV1) {
 		t.Fatalf("expected server to advertise HEVC and Iroh RTP features")
 	}
 
-	var startRes kongrpc.RemoteHostStartResult
-	if _, err := client.Call(ctx, "remotehost.capture.start", kongrpc.RemoteHostCaptureOptions{
-		Target: kongrpc.RemoteHostTarget{Kind: "display", DisplayID: 1},
-		Mode:   kongrpc.RemoteHostCaptureLive,
-		Codec:  kongrpc.RemoteHostCodecHEVC,
+	var startRes kongproto.RemoteHostStartResult
+	if _, err := client.Call(ctx, "remotehost.capture.start", kongproto.RemoteHostCaptureOptions{
+		Target: kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1},
+		Mode:   kongproto.RemoteHostCaptureLive,
+		Codec:  kongproto.RemoteHostCodecHEVC,
 	}, &startRes); err != nil {
 		t.Fatalf("remoteHost.capture.start: %v", err)
 	}
@@ -185,7 +189,7 @@ func TestRemoteHostStreamEndToEndOverIrohQUICDatagrams(t *testing.T) {
 	if !bytes.Equal(got1.Data, frame1) || !bytes.Equal(got2.Data, frame2) {
 		t.Fatalf("received HEVC frame payload mismatch")
 	}
-	if got1.Codec != kongrpc.RemoteHostCodecHEVC || !got1.Keyframe {
+	if got1.Codec != kongproto.RemoteHostCodecHEVC || !got1.Keyframe {
 		t.Fatalf("unexpected frame1 metadata: codec=%s keyframe=%v", got1.Codec, got1.Keyframe)
 	}
 
@@ -217,7 +221,7 @@ func TestRemoteHostStreamEndToEndOverIrohQUICDatagrams(t *testing.T) {
 	if _, err := client.Call(ctx, "remotehost.control.acquire", map[string]any{"session_id": startRes.SessionID}, &leaseRes); err != nil {
 		t.Fatalf("remoteHost.control.acquire: %v", err)
 	}
-	if err := stream.SendInput(leaseRes.LeaseID, []kongrpc.RemoteHostInputEvent{{Kind: "mouse_down", DisplayID: 1, X: 0.5, Y: 0.5, Button: "left", Clicks: 2}}); err != nil {
+	if err := stream.SendInput(leaseRes.LeaseID, []kongproto.RemoteHostInputEvent{{Kind: "mouse_down", DisplayID: 1, X: 0.5, Y: 0.5, Button: "left", Clicks: 2}}); err != nil {
 		t.Fatalf("SendInput: %v", err)
 	}
 	waitDeadline = time.Now().Add(2 * time.Second)
@@ -304,7 +308,6 @@ func TestRemoteHostStreamEndToEndOverIrohQUICDatagrams(t *testing.T) {
 	}
 }
 
-
 func makeHEVCIDRFrame(payloadLen int) []byte {
 	out := make([]byte, 0, payloadLen+16)
 	nal := make([]byte, payloadLen)
@@ -323,24 +326,23 @@ func makeHEVCIDRFrame(payloadLen int) []byte {
 	return out
 }
 
-
 func TestRemoteHostViewerSendFrameOverflowRequestsKeyframeAndReleasesQBytes(t *testing.T) {
 	env := newRemoteHostTestEnv(t, true)
 	env.addDevice("dev-overflow", "Viewer", true, false)
 	subj := env.desktop(env.mgr, "dev-overflow")
-	res, err := env.mgr.StartCapture(context.Background(), subj, kongrpc.RemoteHostCaptureOptions{
-		Target: kongrpc.RemoteHostTarget{Kind: "display", DisplayID: 1},
-		Mode:   kongrpc.RemoteHostCaptureLive,
-		Codec:  kongrpc.RemoteHostCodecH264,
+	res, err := env.mgr.StartCapture(context.Background(), subj, kongproto.RemoteHostCaptureOptions{
+		Target: kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1},
+		Mode:   kongproto.RemoteHostCaptureLive,
+		Codec:  kongproto.RemoteHostCodecH264,
 	})
 	if err != nil {
 		t.Fatalf("StartCapture: %v", err)
 	}
 
 	viewer := newRemoteHostViewer(env.mgr, res.SessionID, subj, nil)
-	viewer.SendFrame(kongrpc.RemoteHostFrame{Codec: kongrpc.RemoteHostCodecH264, Keyframe: true, PTSMicros: 1, Data: make([]byte, 100)})
+	viewer.SendFrame(kongproto.RemoteHostFrame{Codec: kongproto.RemoteHostCodecH264, Keyframe: true, PTSMicros: 1, Data: make([]byte, 100)})
 	for i := 0; i < cap(viewer.q)-1; i++ {
-		viewer.SendFrame(kongrpc.RemoteHostFrame{Codec: kongrpc.RemoteHostCodecH264, Keyframe: false, PTSMicros: int64(i + 2), Data: make([]byte, 100)})
+		viewer.SendFrame(kongproto.RemoteHostFrame{Codec: kongproto.RemoteHostCodecH264, Keyframe: false, PTSMicros: int64(i + 2), Data: make([]byte, 100)})
 	}
 	if len(viewer.q) != cap(viewer.q) {
 		t.Fatalf("expected viewer queue full (%d), got %d", cap(viewer.q), len(viewer.q))
@@ -350,7 +352,7 @@ func TestRemoteHostViewerSendFrameOverflowRequestsKeyframeAndReleasesQBytes(t *t
 	// arm waitIDR, and ask backend for a fresh keyframe.
 	wantLen := cap(viewer.q) - 1
 	wantBytes := int64(wantLen * 100)
-	viewer.SendFrame(kongrpc.RemoteHostFrame{Codec: kongrpc.RemoteHostCodecH264, Keyframe: false, PTSMicros: 99, Data: make([]byte, 100)})
+	viewer.SendFrame(kongproto.RemoteHostFrame{Codec: kongproto.RemoteHostCodecH264, Keyframe: false, PTSMicros: 99, Data: make([]byte, 100)})
 	viewer.mu.Lock()
 	gotBytes := viewer.qBytes
 	waitIDR := viewer.waitIDR
@@ -365,7 +367,7 @@ func TestRemoteHostViewerSendFrameOverflowRequestsKeyframeAndReleasesQBytes(t *t
 	viewer.waitIDR = false
 	viewer.lastKeyframeReq = time.Time{}
 	viewer.mu.Unlock()
-	viewer.SendFrame(kongrpc.RemoteHostFrame{Codec: kongrpc.RemoteHostCodecH264, Keyframe: false, PTSMicros: 100, Data: make([]byte, remoteHostStreamQueueBytes+1)})
+	viewer.SendFrame(kongproto.RemoteHostFrame{Codec: kongproto.RemoteHostCodecH264, Keyframe: false, PTSMicros: 100, Data: make([]byte, remoteHostStreamQueueBytes+1)})
 	viewer.mu.Lock()
 	gotBytes = viewer.qBytes
 	waitIDR = viewer.waitIDR
@@ -392,7 +394,7 @@ func TestRemoteHostViewerSendFrameOverflowRequestsKeyframeAndReleasesQBytes(t *t
 	}
 
 	// Fresh IDR clears waitIDR and accounts qBytes accurately.
-	viewer.SendFrame(kongrpc.RemoteHostFrame{Codec: kongrpc.RemoteHostCodecH264, Keyframe: true, PTSMicros: 100, Data: make([]byte, 64)})
+	viewer.SendFrame(kongproto.RemoteHostFrame{Codec: kongproto.RemoteHostCodecH264, Keyframe: true, PTSMicros: 100, Data: make([]byte, 64)})
 	viewer.mu.Lock()
 	gotBytes = viewer.qBytes
 	waitIDR = viewer.waitIDR
@@ -404,7 +406,7 @@ func TestRemoteHostViewerSendFrameOverflowRequestsKeyframeAndReleasesQBytes(t *t
 
 type fakeVideoRemoteHostBackend struct {
 	fakeRemoteHostBackend
-	frames      []kongrpc.RemoteHostFrame
+	frames      []kongproto.RemoteHostFrame
 	bitrates    chan int
 	clipMu      sync.Mutex
 	clipCount   int64
@@ -412,13 +414,13 @@ type fakeVideoRemoteHostBackend struct {
 	cursorShape string
 }
 
-func (f *fakeVideoRemoteHostBackend) GetClipboard(_ context.Context, lastChangeCount int64) (kongrpc.RemoteHostClipboardSnapshot, error) {
+func (f *fakeVideoRemoteHostBackend) GetClipboard(_ context.Context, lastChangeCount int64) (kongproto.RemoteHostClipboardSnapshot, error) {
 	f.clipMu.Lock()
 	defer f.clipMu.Unlock()
 	if lastChangeCount >= 0 && f.clipCount == lastChangeCount {
-		return kongrpc.RemoteHostClipboardSnapshot{ChangeCount: f.clipCount, Changed: false}, nil
+		return kongproto.RemoteHostClipboardSnapshot{ChangeCount: f.clipCount, Changed: false}, nil
 	}
-	return kongrpc.RemoteHostClipboardSnapshot{ChangeCount: f.clipCount, Changed: true, Text: f.clipText}, nil
+	return kongproto.RemoteHostClipboardSnapshot{ChangeCount: f.clipCount, Changed: true, Text: f.clipText}, nil
 }
 
 func (f *fakeVideoRemoteHostBackend) SetClipboard(_ context.Context, text string) error {
@@ -438,8 +440,8 @@ func (f *fakeVideoRemoteHostBackend) CursorShape(_ context.Context) (string, err
 	return f.cursorShape, nil
 }
 
-func (f *fakeVideoRemoteHostBackend) Capture(ctx context.Context, _ string, opts kongrpc.RemoteHostCaptureOptions) iter.Seq2[kongrpc.RemoteHostFrame, error] {
-	return func(yield func(kongrpc.RemoteHostFrame, error) bool) {
+func (f *fakeVideoRemoteHostBackend) Capture(ctx context.Context, _ string, opts kongproto.RemoteHostCaptureOptions) iter.Seq2[kongproto.RemoteHostFrame, error] {
+	return func(yield func(kongproto.RemoteHostFrame, error) bool) {
 		for _, fr := range f.frames {
 			cp := fr
 			if cp.Codec == "" {
@@ -463,7 +465,3 @@ func (f *fakeVideoRemoteHostBackend) SetBitrate(_ context.Context, _ string, bps
 	}
 	return nil
 }
-
-
-
-

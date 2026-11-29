@@ -55,7 +55,7 @@ func runReplayTranscript(t *testing.T, path string) {
 		case "fork":
 			spec := transport.LaunchSpec{
 				ExecutablePath: "claude-replay",
-				Args:   []string{"--fork-session", "--resume", step.Fork.SourceSessionID},
+				Args:           []string{"--fork-session", "--resume", step.Fork.SourceSessionID},
 			}
 			forkedID, fErr := ForkSessionWithSpec(ctx, spec, SpecSessionOptions{
 				StartTimeout:   5 * time.Second,
@@ -85,7 +85,7 @@ func runReplayTranscript(t *testing.T, path string) {
 
 			spec := transport.LaunchSpec{
 				ExecutablePath: "claude-replay",
-				Args:   []string{"--output-format", "stream-json"},
+				Args:           []string{"--output-format", "stream-json"},
 			}
 			permMode := replay.SegmentPermissionMode(seg, tr.Metadata)
 			if permMode != "" {

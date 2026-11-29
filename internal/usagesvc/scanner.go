@@ -64,21 +64,21 @@ type CodexRedeemFunc func(ctx context.Context, requestID string) (string, error)
 
 // Options configures a usagesvc.Service.
 type Options struct {
-	StateDir                string
-	HostID                  string
-	HomeDir                 string
-	Env                     map[string]string
-	HTTPClient              *http.Client
-	AllowNetworkFetch       bool
-	ServiceTierResolver     ServiceTierResolver
-	LimitsProvider          LimitsProvider
-	CodexRedeemFunc         CodexRedeemFunc
-	ClaudeBinaryPath        string
-	ClaudeBinaryResolver    func(ctx context.Context) string
-	ClaudeConfigDirs        func() []string
-	GrokBinaryPath          string
-	GrokBinaryResolver      func(ctx context.Context) string
-	Now                     func() time.Time
+	StateDir             string
+	HostID               string
+	HomeDir              string
+	Env                  map[string]string
+	HTTPClient           *http.Client
+	AllowNetworkFetch    bool
+	ServiceTierResolver  ServiceTierResolver
+	LimitsProvider       LimitsProvider
+	CodexRedeemFunc      CodexRedeemFunc
+	ClaudeBinaryPath     string
+	ClaudeBinaryResolver func(ctx context.Context) string
+	ClaudeConfigDirs     func() []string
+	GrokBinaryPath       string
+	GrokBinaryResolver   func(ctx context.Context) string
+	Now                  func() time.Time
 }
 
 type inflightScan struct {

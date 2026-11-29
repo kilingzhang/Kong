@@ -34,8 +34,8 @@ type TurnPlan struct {
 	AppendContext       []string          // injected hidden context blocks (delivered via developerInstructions on Codex, user turn on Claude/ACP)
 	UserTurnContext     []string          // single-turn hidden context delivered in user turn input across all providers (keeps Codex developerInstructions stable for prompt caching)
 	PromptPrefix        string
-	AllowedTools        []string          // optional soft-gate narrowing (e.g. ["orc_enter_plan_mode"])
-	IsSchedulerTurn     bool              // true for automatic scheduler continuations; false for user-initiated turns
+	AllowedTools        []string // optional soft-gate narrowing (e.g. ["orc_enter_plan_mode"])
+	IsSchedulerTurn     bool     // true for automatic scheduler continuations; false for user-initiated turns
 	AbortReason         string
 	AbortAsPaused       bool
 }
@@ -186,17 +186,17 @@ type HookChain interface {
 
 // SpawnChildSessionOptions configures creating a child Swarm worker session from SchedulerHost.
 type SpawnChildSessionOptions struct {
-	ParentSessionID    string
-	ForkFromSessionID  string
-	Title              string
-	SwarmID            string
-	MemberName         string
-	Role               string // "worker" | "verifier"
-	Archetype          string // "research" | "scoped_edit" | "complex_module" | "verify"
-	Mode               string // "adaptive" | "strict"
-	Profile            ExecutionProfile
-	WorktreeLeaseID    string
-	InitialSchedulers  SessionSchedulers
+	ParentSessionID   string
+	ForkFromSessionID string
+	Title             string
+	SwarmID           string
+	MemberName        string
+	Role              string // "worker" | "verifier"
+	Archetype         string // "research" | "scoped_edit" | "complex_module" | "verify"
+	Mode              string // "adaptive" | "strict"
+	Profile           ExecutionProfile
+	WorktreeLeaseID   string
+	InitialSchedulers SessionSchedulers
 }
 
 // SlashCommandResult describes the outcome of an injected all-engine slash command handler

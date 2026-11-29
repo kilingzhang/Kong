@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/daemonctl"
 	"kong/internal/kongrpc"
 )
 
@@ -74,7 +75,7 @@ func TestCLIRuntimeAndKongCLIManagementRPC(t *testing.T) {
 	defer os.RemoveAll(stateDir)
 	sockPath := filepath.Join(stateDir, "s.sock")
 
-	srv, err := NewServer(kongrpc.Config{
+	srv, err := NewServer(daemonctl.Config{
 		StateDir:       stateDir,
 		SocketPath:     sockPath,
 		Endpoint:       "unix://" + sockPath,
@@ -105,7 +106,7 @@ func TestCLIRuntimeAndKongCLIManagementRPC(t *testing.T) {
 	var kongEvents int
 	var extEvents int
 	cl, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
-		Config: kongrpc.Config{
+		Config: daemonctl.Config{
 			StateDir:   stateDir,
 			SocketPath: sockPath,
 			Endpoint:   "unix://" + sockPath,

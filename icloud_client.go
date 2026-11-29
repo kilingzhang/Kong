@@ -18,7 +18,9 @@ import (
 	"kong/internal/irohp2p"
 
 	"kong/internal/client/gateway"
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
+	"kong/internal/pathfmt"
+	"kong/internal/transport/meshconn"
 )
 
 type cloudPeerDiscoveryBackend interface {
@@ -41,7 +43,7 @@ type cloudRegistryHost struct {
 	IrohDirectAddrs []string
 	Token           string
 	RelayURL        string
-	Card            kongrpc.NodeCard
+	Card            kongproto.NodeCard
 }
 
 type appleCloudState struct {
@@ -86,11 +88,11 @@ func shouldDisableRealAppleCloudFor(testBinary, e2eBuild, desktop bool, stateDir
 	if !desktop {
 		return false
 	}
-	if kongrpc.IsIsolatedStateDir(stateDir) {
+	if pathfmt.IsIsolatedStateDir(stateDir) {
 		return true
 	}
 	if pref := strings.TrimSpace(os.Getenv("KONG_PREFERENCES_PATH")); pref != "" &&
-		kongrpc.IsIsolatedStateDir(filepath.Dir(pref)) {
+		pathfmt.IsIsolatedStateDir(filepath.Dir(pref)) {
 		return true
 	}
 	return false
@@ -173,7 +175,7 @@ func (a *app) fetchICloudPeerHosts(ctx context.Context) []applecloud.CloudNodeEn
 	}
 
 	localHID := ""
-	var localSelfCard *kongrpc.NodeCard
+	var localSelfCard *kongproto.NodeCard
 	if a.isDesktopPlatform() {
 		localHID = strings.TrimSpace(a.server.status.HostID)
 		if a.server.status.NodeCard != nil {
@@ -192,7 +194,7 @@ func (a *app) fetchICloudPeerHosts(ctx context.Context) []applecloud.CloudNodeEn
 	reg := make([]cloudRegistryHost, 0, len(entries))
 	validEntries := make([]applecloud.CloudNodeEntry, 0, len(entries))
 	for _, entry := range entries {
-		var card kongrpc.NodeCard
+		var card kongproto.NodeCard
 		if err := json.Unmarshal([]byte(entry.NodeCardJSON), &card); err != nil {
 			continue
 		}
@@ -203,11 +205,11 @@ func (a *app) fetchICloudPeerHosts(ctx context.Context) []applecloud.CloudNodeEn
 		if card.HostID == "" || card.TLSFP == "" {
 			continue
 		}
-		if localSelfCard != nil && kongrpc.IsSupersededSelfNodeCard(*localSelfCard, card, entry.UpdatedAtMs) {
+		if localSelfCard != nil && kongproto.IsSupersededSelfNodeCard(*localSelfCard, card, entry.UpdatedAtMs) {
 			continue
 		}
-		if card.Channels.P2P.Enabled && kongrpc.IsIrohEndpointID(card.Channels.P2P.EndpointID) && len(card.Channels.P2P.DirectAddrs) > 0 {
-			kongrpc.AddSharedIrohPeerAddr(irohp2p.PeerAddr{
+		if card.Channels.P2P.Enabled && kongproto.IsIrohEndpointID(card.Channels.P2P.EndpointID) && len(card.Channels.P2P.DirectAddrs) > 0 {
+			meshconn.AddSharedIrohPeerAddr(irohp2p.PeerAddr{
 				EndpointID:  card.Channels.P2P.EndpointID,
 				RelayURL:    card.Channels.P2P.RelayURL,
 				DirectAddrs: slices.Clone(card.Channels.P2P.DirectAddrs),
@@ -441,11 +443,11 @@ func (a *app) cloudRegistrySnapshot() []cloudRegistryHost {
 	return slices.Clone(a.subsystems.cloudMesh.registry)
 }
 
-func (a *app) cloudRegistryDiscoveredHosts() []kongrpc.DiscoveredHost {
+func (a *app) cloudRegistryDiscoveredHosts() []kongproto.DiscoveredHost {
 	reg := a.cloudRegistrySnapshot()
-	out := make([]kongrpc.DiscoveredHost, 0, len(reg))
+	out := make([]kongproto.DiscoveredHost, 0, len(reg))
 	for _, h := range reg {
-		out = append(out, kongrpc.DiscoveredHost{
+		out = append(out, kongproto.DiscoveredHost{
 			Label:          h.Label,
 			HostID:         h.HostID,
 			Endpoints:      append([]string(nil), h.Endpoints...),
@@ -470,7 +472,7 @@ func normalizeCloudEndpoints(endpoints []string) []string {
 			out = append(out, clean)
 		}
 	}
-	return kongrpc.SortEndpointsByPreference(out)
+	return kongproto.SortEndpointsByPreference(out)
 }
 
 func (a *app) effectiveRelayURL() string {

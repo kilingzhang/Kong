@@ -9,21 +9,23 @@ import (
 	"testing"
 	"time"
 
+	"kong/internal/daemonctl"
 	"kong/internal/kongd"
 	"kong/internal/kongdb"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 )
 
 // seedDeviceSettings writes a daemon node_config into kong.db before startup so
 // the test never depends on the default Tailscale auto-connect path (or the network).
-func seedDeviceSettings(t *testing.T, dir string, settings kongrpc.ServerSettings) {
+func seedDeviceSettings(t *testing.T, dir string, settings kongproto.ServerSettings) {
 	t.Helper()
 	db, err := kongdb.OpenStateDir(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
-	nc := kongrpc.DefaultNodeConfig(settings)
+	nc := kongproto.DefaultNodeConfig(settings)
 	if err := db.PutConfigJSON("node_config", 1, "", time.Now().UnixMilli(), nc); err != nil {
 		t.Fatal(err)
 	}
@@ -31,7 +33,7 @@ func seedDeviceSettings(t *testing.T, dir string, settings kongrpc.ServerSetting
 
 func startDeviceSettingsServer(t *testing.T, dir string) (*kongrpc.Client, func()) {
 	t.Helper()
-	srv, err := kongd.NewServer(kongrpc.Config{StateDir: dir}, log.New(io.Discard, "", 0))
+	srv, err := kongd.NewServer(daemonctl.Config{StateDir: dir}, log.New(io.Discard, "", 0))
 	if err != nil {
 		t.Fatalf("NewServer(%s): %v", dir, err)
 	}
@@ -43,7 +45,7 @@ func startDeviceSettingsServer(t *testing.T, dir string) (*kongrpc.Client, func(
 	defer connectCancel()
 	var cli *kongrpc.Client
 	for i := 0; i < 60; i++ {
-		c, _, cErr := kongrpc.Connect(connectCtx, kongrpc.ClientOptions{Config: kongrpc.Config{StateDir: dir}})
+		c, _, cErr := kongrpc.Connect(connectCtx, kongrpc.ClientOptions{Config: daemonctl.Config{StateDir: dir}})
 		if cErr == nil {
 			cli = c
 			break
@@ -74,7 +76,7 @@ func TestServerSettingsAreIndependentPerDevice(t *testing.T) {
 	root := t.TempDir()
 	dirA := filepath.Join(root, "device-a")
 	dirB := filepath.Join(root, "device-b")
-	seedDeviceSettings(t, dirA, kongrpc.ServerSettings{
+	seedDeviceSettings(t, dirA, kongproto.ServerSettings{
 		LANEnabled:       true,
 		P2PEnabled:       true,
 		TailscaleEnabled: false,
@@ -85,7 +87,7 @@ func TestServerSettingsAreIndependentPerDevice(t *testing.T) {
 		RelayURL:         "kong-relay://a@relay-a.example:8443",
 		ControlURL:       "https://controlplane.tailscale.com",
 	})
-	seedDeviceSettings(t, dirB, kongrpc.ServerSettings{
+	seedDeviceSettings(t, dirB, kongproto.ServerSettings{
 		LANEnabled:       false,
 		P2PEnabled:       true,
 		TailscaleEnabled: false,

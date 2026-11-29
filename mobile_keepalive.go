@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	"kong/internal/kongrpc"
 	"kong/internal/mobilekeepalive"
+	"kong/internal/transport/meshconn"
 )
 
 type mobileKeepAliveBackend interface {
@@ -446,7 +446,7 @@ func (a *app) onMobileConnectionWake(reason string) {
 
 	a.verifyAndRecoverRemoteHosts(reason)
 	if reason == "network_changed" || reason == "power_resume" {
-		kongrpc.NotifyIrohClientNetworkChanged()
+		meshconn.NotifyIrohClientNetworkChanged()
 		a.notifyNetworkPathChanged()
 	}
 	a.drainMobileOutboxForAllConnected()

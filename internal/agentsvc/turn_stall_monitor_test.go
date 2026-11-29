@@ -27,8 +27,8 @@ func (d *stallTestDriver) OpenSession(_ context.Context, cfg ProviderSessionConf
 	return &stallTestSession{cfg: cfg, drv: d}, nil
 }
 func (d *stallTestDriver) ListModels(context.Context, string) ([]ModelOption, error) { return nil, nil }
-func (d *stallTestDriver) ListSkills(context.Context, string) ([]SkillMeta, error)  { return nil, nil }
-func (d *stallTestDriver) Close() error                                             { return nil }
+func (d *stallTestDriver) ListSkills(context.Context, string) ([]SkillMeta, error)   { return nil, nil }
+func (d *stallTestDriver) Close() error                                              { return nil }
 
 type stallTestSession struct {
 	cfg     ProviderSessionConfig

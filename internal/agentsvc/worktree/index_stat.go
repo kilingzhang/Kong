@@ -47,17 +47,17 @@ type ParsedIndex struct {
 }
 
 const (
-	indexEntryFixedBytes   = 62
-	indexSHA1Bytes         = 20
-	indexModeTypeMask      = 0o170000
-	indexModeRegular       = 0o100000
-	indexModeSymlink       = 0o120000
-	indexModeGitlink       = 0o160000
-	indexFlagAssumeValid   = 0x8000
-	indexFlagExtended      = 0x4000
-	indexFlagStage         = 0x3000
-	indexFlagNameLength    = 0x0fff
-	indexExtSkipWorktree   = 0x4000
+	indexEntryFixedBytes = 62
+	indexSHA1Bytes       = 20
+	indexModeTypeMask    = 0o170000
+	indexModeRegular     = 0o100000
+	indexModeSymlink     = 0o120000
+	indexModeGitlink     = 0o160000
+	indexFlagAssumeValid = 0x8000
+	indexFlagExtended    = 0x4000
+	indexFlagStage       = 0x3000
+	indexFlagNameLength  = 0x0fff
+	indexExtSkipWorktree = 0x4000
 )
 
 var unsafeIndexExtensions = map[string]bool{

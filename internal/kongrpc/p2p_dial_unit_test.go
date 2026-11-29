@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"kong/internal/irohp2p"
+	"kong/internal/transport/meshconn"
 	"net"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 )
-
 
 type fakeAcceptIrohConn struct {
 	accepted atomic.Bool
@@ -69,16 +69,16 @@ func TestClientDialP2PEndpointSerializesConcurrentDials(t *testing.T) {
 
 	cli := &Client{
 		opts: ClientOptions{
-			P2PDial: func(dCtx context.Context) (P2PDialResult, error) {
+			P2PDial: func(dCtx context.Context) (meshconn.P2PDialResult, error) {
 				if dialCalls.Add(1) == 1 {
 					close(firstStarted)
 					select {
 					case <-releaseFirst:
 					case <-dCtx.Done():
-						return P2PDialResult{}, dCtx.Err()
+						return meshconn.P2PDialResult{}, dCtx.Err()
 					}
 				}
-				return P2PDialResult{
+				return meshconn.P2PDialResult{
 					IrohConn:     fakeConn,
 					IrohLocalID:  "loc-peer",
 					IrohRemoteID: "rem-peer",
@@ -131,4 +131,3 @@ func TestClientDialP2PEndpointSerializesConcurrentDials(t *testing.T) {
 		t.Fatal("expected shared IrohConn not to be closed by concurrent waiter")
 	}
 }
-

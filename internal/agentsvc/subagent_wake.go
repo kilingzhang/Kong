@@ -167,11 +167,11 @@ func (s *Service) matchLegacySubagentChild(sessionID, turnID, title, preview str
 	}
 	pClean := CleanSubagentResultPreview(preview, 200)
 	var (
-		bestChild   Session
-		hasBest     bool
-		bestScore   int
-		bestDistMs  int64 = math.MaxInt64
-		bestCompMs  int64
+		bestChild  Session
+		hasBest    bool
+		bestScore  int
+		bestDistMs int64 = math.MaxInt64
+		bestCompMs int64
 	)
 	for _, child := range s.store.ChildSessions(sessionID) {
 		if !child.IsSubagent() {

@@ -12,7 +12,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"kong/internal/kongrpc"
+	"kong/internal/daemonctl"
+	"kong/internal/kongproto"
 	"tailscale.com/client/tailscale/apitype"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tailcfg"
@@ -84,7 +85,7 @@ func startMockTailscaledUnix(t *testing.T, ownerID tailcfg.UserID, ownerLogin st
 
 func TestPairingCookieFlowWithoutEmbeddedWebUI(t *testing.T) {
 	// The embedded Web Workbench is gone: the root path must not serve UI.
-	srv, _, dir := startPhase1TestServer(t, kongrpc.Config{
+	srv, _, dir := startPhase1TestServer(t, daemonctl.Config{
 		ExtraListeners: []string{"tcp://127.0.0.1:0"},
 	})
 	tcpEp := findTCPListenerEndpoint(t, srv)
@@ -102,7 +103,7 @@ func TestPairingCookieFlowWithoutEmbeddedWebUI(t *testing.T) {
 	srv.mu.Lock()
 	srv.network.Address = "https://kong.tail.example"
 	srv.mu.Unlock()
-	pairInfo, err := srv.transports.pairing.create(kongrpc.HostCard{Label: "Host", Endpoints: []string{"https://kong.tail.example"}})
+	pairInfo, err := srv.transports.pairing.create(kongproto.HostCard{Label: "Host", Endpoints: []string{"https://kong.tail.example"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +189,7 @@ func TestHostTailscaledListenersRejectHeaderSpoofAndEnforceServeUnix(t *testing.
 	defer os.RemoveAll(serveUnixDir)
 	serveSock := filepath.Join(serveUnixDir, "serve.sock")
 
-	srv, _, dir := startPhase1TestServer(t, kongrpc.Config{
+	srv, _, dir := startPhase1TestServer(t, daemonctl.Config{
 		TailscaledSocket: tsdSock,
 		ExtraListeners: []string{
 			"tailnet://127.0.0.1:0",

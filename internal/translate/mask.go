@@ -36,11 +36,11 @@ type byteSpan struct {
 }
 
 var (
-	reURL          = regexp.MustCompile(`https?://[^\s<>"'\)\]]+`)
-	reAtMention    = regexp.MustCompile(`(?:^|[\s(\[（【])(@[A-Za-z0-9._/~:-]+(?:/[A-Za-z0-9._:~-]+)*)`)
-	reDollarRef    = regexp.MustCompile(`(?:^|[\s(\[（【])(\$[A-Za-z_][A-Za-z0-9_.-]*)`)
-	reAbsRelPath        = regexp.MustCompile(`(?:^|[\s(\[（【])((?:~/|\./|\.\./|/)[A-Za-z0-9._@%+-]+(?:/[A-Za-z0-9._@%+-]+)*(?::\d+(?:-\d+)?)?)`)
-	reRepoFilePath      = regexp.MustCompile(`(?:^|[\s(\[（【])([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+\.[A-Za-z0-9]{1,10}(?::\d+(?:-\d+)?)?)`)
+	reURL                = regexp.MustCompile(`https?://[^\s<>"'\)\]]+`)
+	reAtMention          = regexp.MustCompile(`(?:^|[\s(\[（【])(@[A-Za-z0-9._/~:-]+(?:/[A-Za-z0-9._:~-]+)*)`)
+	reDollarRef          = regexp.MustCompile(`(?:^|[\s(\[（【])(\$[A-Za-z_][A-Za-z0-9_.-]*)`)
+	reAbsRelPath         = regexp.MustCompile(`(?:^|[\s(\[（【])((?:~/|\./|\.\./|/)[A-Za-z0-9._@%+-]+(?:/[A-Za-z0-9._@%+-]+)*(?::\d+(?:-\d+)?)?)`)
+	reRepoFilePath       = regexp.MustCompile(`(?:^|[\s(\[（【])([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+\.[A-Za-z0-9]{1,10}(?::\d+(?:-\d+)?)?)`)
 	reQuotedLit          = regexp.MustCompile(`"[^"\n]{1,200}"|「[^」\n]{1,200}」|『[^』\n]{1,200}』|“[^”\n]{1,200}”`)
 	reAssistantQuoteLink = regexp.MustCompile(`\[Assistant quote\]\(kong-citation://[^\s)]+\)`)
 	reAssistantQuoteRef  = regexp.MustCompile(`\[assistant-quote-\d+\]`)

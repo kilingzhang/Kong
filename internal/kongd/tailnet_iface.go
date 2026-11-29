@@ -2,16 +2,18 @@
 
 package kongd
 
-import "context"
-import "kong/internal/kongrpc"
+import (
+	"context"
+	"kong/internal/kongproto"
+)
 
 type tailnetBackend interface {
-	Apply(context.Context, kongrpc.ServerSettings) error
+	Apply(context.Context, kongproto.ServerSettings) error
 	Login(context.Context) (string, error)
 	Logout(context.Context) error
 	Rename(context.Context, string) error
 	Close()
-	Authorize(context.Context, string) (kongrpc.Principal, error)
-	DiscoverPeers(context.Context) ([]kongrpc.DiscoveredHost, error)
+	Authorize(context.Context, string) (kongproto.Principal, error)
+	DiscoverPeers(context.Context) ([]kongproto.DiscoveredHost, error)
 	RefreshAddresses() error
 }

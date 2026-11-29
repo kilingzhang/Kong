@@ -369,7 +369,6 @@ func buildMermaidSVG(c *ui.Context, code string, theme mermaidThemeKey) *Mermaid
 	}
 }
 
-
 func mermaidDiagramTypeLabel(t pele.DiagramType) string {
 	switch t {
 	case "flowchart":

@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"kong/internal/client/gateway"
+	"kong/internal/daemonctl"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 )
 
@@ -28,14 +30,14 @@ type serverRuntime struct {
 	pairModal    srvPairingModalState
 	p2pDiag      srvP2PDiagState
 	tsSignIn     srvTailscaleSignInState
-	state        kongrpc.StateSnapshot
-	plugins      []kongrpc.PluginInfo
-	cfg          kongrpc.Config
+	state        kongproto.StateSnapshot
+	plugins      []kongproto.PluginInfo
+	cfg          daemonctl.Config
 	client       *kongrpc.Client
 	connecting   bool
 	connected    bool
 	connLife     srvConnLifecycleState
-	status       kongrpc.ServerStatus
+	status       kongproto.ServerStatus
 	clientID     string
 	lastErr      string
 	lastErrScope string
@@ -145,7 +147,7 @@ func (a *app) scheduleExternalServerRestartProbes(gen uint64) {
 				cfg := a.server.cfg
 				go func() {
 					pCtx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-					st, err := kongrpc.Status(pCtx, cfg)
+					st, err := daemonctl.Status(pCtx, cfg)
 					cancel()
 					if err != nil || !st.Running {
 						return
@@ -320,12 +322,12 @@ func (a *app) connectServerAsync() {
 			a.onAgentServerConnected(a.resolveBootstrapAgentIndex(boot), sameEpoch)
 			a.onTerminalServerConnected(boot.Terminals)
 			if len(boot.Hosts) > 0 {
-				a.applyHostsListOutput(kongrpc.HostsListOutput{Hosts: boot.Hosts})
+				a.applyHostsListOutput(kongproto.HostsListOutput{Hosts: boot.Hosts})
 			} else if len(boot.MeshNodes) == 0 {
 				a.syncRemoteHostsFromLocalServer()
 			}
 			a.refreshCreationStatus()
-			if resolved, resolveErr := kongrpc.ResolveConfig(kongrpc.Config{StateDir: a.server.cfg.StateDir}); resolveErr == nil {
+			if resolved, resolveErr := daemonctl.ResolveConfig(daemonctl.Config{StateDir: a.server.cfg.StateDir}); resolveErr == nil {
 				go func(stateDir string) {
 					if metaErr := defaultConfigMetaRegistry.WriteSnapshot(stateDir); metaErr != nil {
 						a.recordDiag("config", "metadata_snapshot_failed", map[string]any{"error": metaErr.Error()})
@@ -353,7 +355,7 @@ func (a *app) handleGatewaySequencedEvent(gen uint64, ev kongrpc.SequencedEvent)
 			return
 		}
 		if ev.Type == "remote_command" {
-			var cmd kongrpc.ClientCommand
+			var cmd kongproto.ClientCommand
 			if json.Unmarshal(ev.Data, &cmd) == nil {
 				a.handleServerCommand(cmd)
 			}
@@ -386,12 +388,12 @@ func (a *app) handleGatewaySequencedEvent(gen uint64, ev kongrpc.SequencedEvent)
 		case "device_state_changed":
 			a.handleDeviceStateChangedEvent(localServerID, ev.Data)
 		case "mesh_profile_changed":
-			var mp kongrpc.MeshProfile
+			var mp kongproto.MeshProfile
 			if json.Unmarshal(ev.Data, &mp) == nil {
 				a.applyServerMeshProfileLive(mp)
 			}
 		case "node_config_changed":
-			var nc kongrpc.NodeConfig
+			var nc kongproto.NodeConfig
 			if json.Unmarshal(ev.Data, &nc) == nil {
 				a.storeNodeConfig(ev.NodeID, nc)
 				if a.eventServerID(ev.NodeID) == localServerID {
@@ -411,7 +413,7 @@ func (a *app) handleGatewaySequencedEvent(gen uint64, ev kongrpc.SequencedEvent)
 		case "session_overlay_updated":
 			a.handleServerOverlayUpdatedEvent(ev.NodeID, ev.Data)
 		case "hosts_changed":
-			var out kongrpc.HostsListOutput
+			var out kongproto.HostsListOutput
 			if len(ev.Data) > 0 && json.Unmarshal(ev.Data, &out) == nil && (out.Hash != "" || len(out.Hosts) > 0) {
 				a.applyHostsListOutput(out)
 			} else {
@@ -420,7 +422,7 @@ func (a *app) handleGatewaySequencedEvent(gen uint64, ev kongrpc.SequencedEvent)
 		case "pairing_changed", "paired_client_changed":
 			a.refreshIngressPairedClientsAsync()
 			var pEv struct {
-				PairedClient kongrpc.PairedClientSummary `json:"paired_client"`
+				PairedClient kongproto.PairedClientSummary `json:"paired_client"`
 			}
 			if json.Unmarshal(ev.Data, &pEv) == nil && pEv.PairedClient.ID != "" &&
 				a.server.pairModal.pairOpen &&
@@ -458,15 +460,15 @@ func (a *app) handleGatewaySequencedEvent(gen uint64, ev kongrpc.SequencedEvent)
 }
 
 func (a *app) handleGatewayStoppingEvent(gen uint64, data json.RawMessage) {
-	var stopEv kongrpc.ServerStoppingEvent
+	var stopEv kongproto.ServerStoppingEvent
 	_ = json.Unmarshal(data, &stopEv)
 	if !a.isDesktopPlatform() {
 		state := stopEv.State
 		if state == "" {
-			if strings.EqualFold(strings.TrimSpace(stopEv.Reason), kongrpc.StopReasonRestarting) {
-				state = kongrpc.NodePresenceRestarting
+			if strings.EqualFold(strings.TrimSpace(stopEv.Reason), kongproto.StopReasonRestarting) {
+				state = kongproto.NodePresenceRestarting
 			} else {
-				state = kongrpc.NodePresenceStopped
+				state = kongproto.NodePresenceStopped
 			}
 		}
 		changedMs := stopEv.ChangedAtMs
@@ -478,14 +480,14 @@ func (a *app) handleGatewayStoppingEvent(gen uint64, data json.RawMessage) {
 			state:      state,
 			reason:     strings.TrimSpace(stopEv.Reason),
 			lastSeenMs: changedMs,
-			dormant:    kongrpc.IsDormantPresenceState(state),
+			dormant:    kongproto.IsDormantPresenceState(state),
 		}
 		a.gw.switchErr = ""
 		a.gw.mu.Unlock()
 		a.server.statusSeq++
 		a.server.pollSeq++
 		a.server.connected = false
-		a.server.connecting = state == kongrpc.NodePresenceRestarting
+		a.server.connecting = state == kongproto.NodePresenceRestarting
 		a.server.connLife.lost = false
 		a.server.lastErr = ""
 		a.server.status.Running = false
@@ -521,7 +523,7 @@ func (a *app) handleGatewayPresenceEvent(data json.RawMessage) {
 	if a.isDesktopPlatform() {
 		return
 	}
-	var presEv kongrpc.ServerPresenceEvent
+	var presEv kongproto.ServerPresenceEvent
 	if json.Unmarshal(data, &presEv) != nil || presEv.State == "" {
 		return
 	}
@@ -534,7 +536,7 @@ func (a *app) handleGatewayPresenceEvent(data json.RawMessage) {
 		state:      presEv.State,
 		reason:     strings.TrimSpace(presEv.Reason),
 		lastSeenMs: changedMs,
-		dormant:    kongrpc.IsDormantPresenceState(presEv.State),
+		dormant:    kongproto.IsDormantPresenceState(presEv.State),
 	}
 	a.gw.switchErr = ""
 	a.gw.mu.Unlock()
@@ -542,7 +544,7 @@ func (a *app) handleGatewayPresenceEvent(data json.RawMessage) {
 	a.invalidateAllWindows()
 }
 
-func sameKongdProcessEpoch(prev, next kongrpc.ServerStatus) bool {
+func sameKongdProcessEpoch(prev, next kongproto.ServerStatus) bool {
 	if prev.InstanceID != "" || next.InstanceID != "" {
 		return prev.InstanceID != "" && prev.InstanceID == next.InstanceID
 	}

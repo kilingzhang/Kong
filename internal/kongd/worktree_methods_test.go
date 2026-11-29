@@ -15,17 +15,18 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/daemonctl"
 	"kong/internal/kongrpc"
 )
 
-func startWorktreeTestServer(t *testing.T) (*Server, kongrpc.Config) {
+func startWorktreeTestServer(t *testing.T) (*Server, daemonctl.Config) {
 	t.Helper()
 	stateDir, err := os.MkdirTemp("/tmp", "kwt-")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(stateDir) })
-	resolved, err := kongrpc.ResolveConfig(kongrpc.Config{
+	resolved, err := daemonctl.ResolveConfig(daemonctl.Config{
 		StateDir:       stateDir,
 		AllowAnonymous: true,
 	})
@@ -46,7 +47,7 @@ func startWorktreeTestServer(t *testing.T) (*Server, kongrpc.Config) {
 	deadline := time.Now().Add(4 * time.Second)
 	for time.Now().Before(deadline) {
 		pCtx, pCancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-		st, pErr := kongrpc.ProbeStatus(pCtx, resolved.SocketPath)
+		st, pErr := daemonctl.ProbeStatus(pCtx, resolved.SocketPath)
 		pCancel()
 		if pErr == nil && st.Running {
 			t.Cleanup(func() {
@@ -68,7 +69,7 @@ func startWorktreeTestServer(t *testing.T) (*Server, kongrpc.Config) {
 	}
 	cancel()
 	t.Fatal("worktree test server did not become ready")
-	return nil, kongrpc.Config{}
+	return nil, daemonctl.Config{}
 }
 
 func initTestGitRepo(t *testing.T) string {

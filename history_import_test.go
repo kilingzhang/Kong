@@ -12,6 +12,8 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
 	"kong/internal/clientcache"
+	"kong/internal/daemonctl"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/testpreview"
 	"kong/locales"
@@ -337,7 +339,7 @@ func (a *app) historyImportRun() {
 
 func TestAgentAddProjectOmittedIndexBindsPaneImmediately(t *testing.T) {
 	a := newApp()
-	a.server.cfg = kongrpc.Config{StateDir: t.TempDir()}
+	a.server.cfg = daemonctl.Config{StateDir: t.TempDir()}
 	defer a.shutdownRemoteHub()
 
 	fg := newFakeGateway("host:local")
@@ -387,7 +389,7 @@ func TestAgentAddProjectOmittedIndexBindsPaneImmediately(t *testing.T) {
 
 func TestMeshNodeEventAgentIndexDeltaPersistsClientCache(t *testing.T) {
 	a := newApp()
-	a.server.cfg = kongrpc.Config{StateDir: t.TempDir()}
+	a.server.cfg = daemonctl.Config{StateDir: t.TempDir()}
 	defer a.shutdownRemoteHub()
 
 	dbPath := filepath.Join(t.TempDir(), clientcache.FileName)
@@ -399,7 +401,7 @@ func TestMeshNodeEventAgentIndexDeltaPersistsClientCache(t *testing.T) {
 		Summary: kongrpc.MeshNodeSummary{ID: sid, InstanceID: "magic-inst-1", Online: true},
 		inMesh:  true,
 		serverConnState: serverConnState{
-			record:     kongrpc.HostRecord{ID: sid, Label: "kong-build-pc"},
+			record:     kongproto.HostRecord{ID: sid, Label: "kong-build-pc"},
 			connected:  true,
 			gen:        1,
 			agentIndex: qualifyAgentIndex(sid, agentsvc.IndexSnapshot{Revision: 10, Projects: []agentsvc.Project{{ID: "proj-1", Name: "07", RootPath: `C:\Users\dev`}}}),

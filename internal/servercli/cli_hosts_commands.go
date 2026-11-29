@@ -8,7 +8,9 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"kong/internal/daemonctl"
 	"kong/internal/kongd"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/remotehost"
 	"kong/internal/resourcediag"
@@ -35,9 +37,9 @@ func stopServerCommand(args []string) int {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	cfg := kongrpc.Config{StateDir: *stateDir}
+	cfg := daemonctl.Config{StateDir: *stateDir}
 	if !*force {
-		if st, err := kongrpc.Status(ctx, cfg); err == nil && st.ActiveTurns > 0 {
+		if st, err := daemonctl.Status(ctx, cfg); err == nil && st.ActiveTurns > 0 {
 			// A deliberate stop must never cut live sessions silently: ask
 			// once more, and in scripts require the explicit flag.
 			interactive := false
@@ -60,7 +62,7 @@ func stopServerCommand(args []string) int {
 		}
 	}
 
-	if err := kongrpc.Stop(ctx, cfg, kongrpc.StopOptions{IfIdle: *ifIdle, Force: *force}); err != nil {
+	if err := daemonctl.Stop(ctx, cfg, daemonctl.StopOptions{IfIdle: *ifIdle, Force: *force}); err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
 			fmt.Fprintln(os.Stderr, "stop timed out")
 			return 1
@@ -192,7 +194,7 @@ func hostsAddCommand(target cliTarget, args []string) int {
 		return 1
 	}
 	defer c.Close(ctx)
-	out, err := c.PutHost(ctx, kongrpc.HostRecord{
+	out, err := c.PutHost(ctx, kongproto.HostRecord{
 		ID:        *id,
 		Label:     *label,
 		Endpoints: endpoints,
@@ -289,14 +291,14 @@ func hostsCheckCommand(target cliTarget, args []string) int {
 		return 2
 	}
 
-	resolvedLocal, err := kongrpc.ResolveConfig(kongrpc.Config{StateDir: *stateDir, StageBin: true})
+	resolvedLocal, err := daemonctl.ResolveConfig(daemonctl.Config{StateDir: *stateDir, StageBin: true})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "resolve config: %v\n", err)
 		return 1
 	}
 	records, _ := kongd.LoadEffectiveHostRecords(resolvedLocal.StateDir, true)
 
-	var targets []kongrpc.HostRecord
+	var targets []kongproto.HostRecord
 	if fs.NArg() > 0 {
 		sel := strings.TrimSpace(fs.Arg(0))
 		matched := false
@@ -309,7 +311,7 @@ func hostsCheckCommand(target cliTarget, args []string) int {
 			}
 		}
 		if !matched {
-			targets = append(targets, kongrpc.HostRecord{Label: sel, Endpoints: []string{sel}})
+			targets = append(targets, kongproto.HostRecord{Label: sel, Endpoints: []string{sel}})
 		}
 	} else if target.serverSelector != "" {
 		endpoint, token, sshAgent, rErr := kongd.ResolveHostSelector(resolvedLocal.StateDir, target.serverSelector)
@@ -320,7 +322,7 @@ func hostsCheckCommand(target cliTarget, args []string) int {
 		if endpoint == "" {
 			endpoint = target.serverSelector
 		}
-		targets = append(targets, kongrpc.HostRecord{Label: target.serverSelector, Endpoints: []string{endpoint}, Token: token, SSHAgent: sshAgent})
+		targets = append(targets, kongproto.HostRecord{Label: target.serverSelector, Endpoints: []string{endpoint}, Token: token, SSHAgent: sshAgent})
 	} else {
 		targets = records
 	}
@@ -346,7 +348,7 @@ func hostsCheckCommand(target cliTarget, args []string) int {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		c, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
-			Config:         kongrpc.Config{StateDir: resolvedLocal.StateDir},
+			Config:         daemonctl.Config{StateDir: resolvedLocal.StateDir},
 			Endpoint:       ep,
 			HostLabel:      h.Label,
 			SSHAgent:       h.SSHAgent,
@@ -445,7 +447,7 @@ func dispatchAPIGroup(target cliTarget, args []string) int {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
 		if opts.AutoStart {
-			if _, err := kongrpc.Start(ctx, opts.Config); err != nil {
+			if _, err := daemonctl.Start(ctx, opts.Config); err != nil {
 				fmt.Fprintln(os.Stderr, err)
 				return 1
 			}
@@ -627,7 +629,7 @@ func dispatchInternalGroup(args []string) int {
 func installServerCommand(args []string) int {
 	fs := flag.NewFlagSet("server install", flag.ContinueOnError)
 	tarball := fs.String("tarball", "", "path to offline kong-server-<ver>-<os>-<arch>.tar.gz bundle")
-	version := fs.String("version", kongrpc.Version, "Kong server release version")
+	version := fs.String("version", kongproto.Version, "Kong server release version")
 	releaseBase := fs.String("release-base-url", "", "override release download base URL")
 	label := fs.String("label", "", "host label to register in local hosts store")
 	sshAgent := fs.String("ssh-agent", "", "SSH agent socket path")
@@ -671,7 +673,7 @@ func installServerCommand(args []string) int {
 		localOpts, rErr := resolveClientOptions(*stateDir, "local")
 		if rErr == nil {
 			if c, cErr := kongrpc.ConnectControl(ctx, localOpts); cErr == nil {
-				_, _ = c.PutHost(ctx, kongrpc.HostRecord{
+				_, _ = c.PutHost(ctx, kongproto.HostRecord{
 					Label:     hostLabel,
 					Endpoints: []string{endpoint},
 					HostID:    res.HostID,

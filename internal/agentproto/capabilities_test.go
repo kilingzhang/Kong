@@ -4,15 +4,15 @@ import "testing"
 
 func TestNormalizeEngine(t *testing.T) {
 	cases := map[string]string{
-		"":               EngineCodex,
-		"codex":          EngineCodex,
-		"agy":            EngineAntigravity,
+		"":                EngineCodex,
+		"codex":           EngineCodex,
+		"agy":             EngineAntigravity,
 		"acp:antigravity": EngineAntigravity,
-		"claude:default": EngineClaude,
-		"acp:pi":         EnginePi,
-		"cursor-agent":   EngineCursor,
-		"fake":           EngineFake,
-		"fake:default":   EngineFake,
+		"claude:default":  EngineClaude,
+		"acp:pi":          EnginePi,
+		"cursor-agent":    EngineCursor,
+		"fake":            EngineFake,
+		"fake:default":    EngineFake,
 	}
 	for raw, want := range cases {
 		if got := NormalizeEngine(raw); got != want {

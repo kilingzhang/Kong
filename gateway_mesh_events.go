@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"kong/internal/agentsvc"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/termsvc"
 	"kong/internal/usagesvc"
@@ -162,7 +163,7 @@ func (a *app) handleMeshNodeEvent(serverID string, ev kongrpc.SequencedEvent) {
 	case "session_overlay_updated":
 		a.handleServerOverlayUpdatedEvent(sid, ev.Data)
 	case "node_config_changed":
-		var nc kongrpc.NodeConfig
+		var nc kongproto.NodeConfig
 		if json.Unmarshal(ev.Data, &nc) == nil {
 			a.storeNodeConfig(sid, nc)
 		}

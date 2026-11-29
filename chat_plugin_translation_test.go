@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 )
 
@@ -48,8 +49,8 @@ func TestStatelessClientTranslationDelegatesAllExecutionToServerGateway(t *testi
 	var savedAPIKey string
 	gw.Handle("config.node.set", func(_ context.Context, _ string, params json.RawMessage) (any, error) {
 		var req struct {
-			Config kongrpc.NodeConfig `json:"config"`
-			APIKey string             `json:"translation_api_key"`
+			Config kongproto.NodeConfig `json:"config"`
+			APIKey string               `json:"translation_api_key"`
 		}
 		_ = json.Unmarshal(params, &req)
 		savedAPIKey = req.APIKey

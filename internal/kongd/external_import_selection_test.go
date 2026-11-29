@@ -12,7 +12,7 @@ import (
 	"testing"
 
 	"kong/internal/agentsvc"
-	"kong/internal/kongrpc"
+	"kong/internal/daemonctl"
 )
 
 func TestExternalImportListAndSelectiveSyncRPC(t *testing.T) {
@@ -42,7 +42,7 @@ func TestExternalImportListAndSelectiveSyncRPC(t *testing.T) {
 		}
 	}
 
-	resolved, err := kongrpc.ResolveConfig(kongrpc.Config{StateDir: stateDir})
+	resolved, err := daemonctl.ResolveConfig(daemonctl.Config{StateDir: stateDir})
 	if err != nil {
 		t.Fatalf("ResolveConfig: %v", err)
 	}

@@ -16,6 +16,7 @@ import (
 	"kong/internal/agentsvc/sched/goal"
 	"kong/internal/agentsvc/sched/orchestrator"
 	"kong/internal/agentsvc/sched/swarm"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/usagesvc"
 )
@@ -26,9 +27,9 @@ import (
 type InMemoryAgentDispatcher struct {
 	srv         *Server
 	mu          sync.Mutex
-	meshProfile kongrpc.MeshProfile
-	nodeConfig  kongrpc.NodeConfig
-	wsLayout    kongrpc.WorkspaceLayoutDocument
+	meshProfile kongproto.MeshProfile
+	nodeConfig  kongproto.NodeConfig
+	wsLayout    kongproto.WorkspaceLayoutDocument
 }
 
 // NewInMemoryAgentDispatcher creates a lightweight in-memory RPC dispatcher over svc.
@@ -69,8 +70,8 @@ func NewInMemoryAgentDispatcher(svc *agentsvc.Service) *InMemoryAgentDispatcher 
 	srv.registerResourceProtectionMethods()
 	return &InMemoryAgentDispatcher{
 		srv:         srv,
-		meshProfile: kongrpc.DefaultMeshProfile(),
-		nodeConfig:  kongrpc.DefaultNodeConfig(kongrpc.ServerSettings{}),
+		meshProfile: kongproto.DefaultMeshProfile(),
+		nodeConfig:  kongproto.DefaultNodeConfig(kongproto.ServerSettings{}),
 	}
 }
 
@@ -88,18 +89,18 @@ func (d *InMemoryAgentDispatcher) AttachFakeClient(client any) *fake.Driver {
 // Dispatch executes one Kong Server RPC method against the wrapped *agentsvc.Service.
 func (d *InMemoryAgentDispatcher) Dispatch(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, error) {
 	if d == nil || d.srv == nil || d.srv.agent == nil {
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, "agent service unavailable")
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, "agent service unavailable")
 	}
-	owner := kongrpc.Principal{
+	owner := kongproto.Principal{
 		Kind:      "peer",
-		Admission: kongrpc.AdmissionPeerCredentials,
+		Admission: kongproto.AdmissionPeerCredentials,
 		Transport: "internal",
 		Display:   "in-memory-test",
 	}
 	cc := &controlConn{principal: owner}
 	var (
 		raw    json.RawMessage
-		apiErr *kongrpc.APIError
+		apiErr *kongproto.APIError
 	)
 	switch {
 	case method == "config.mesh.get":
@@ -108,9 +109,9 @@ func (d *InMemoryAgentDispatcher) Dispatch(ctx context.Context, method string, p
 		d.mu.Unlock()
 		raw, apiErr = marshalResp(mp)
 	case method == "config.mesh.set":
-		var in kongrpc.MeshProfileSetInput
+		var in kongproto.MeshProfileSetInput
 		if err := json.Unmarshal(params, &in); err != nil {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 		}
 		d.mu.Lock()
 		next := kongrpc.ReconcileClientMeshProfileSet(d.meshProfile, in.Base, in.Profile)
@@ -125,9 +126,9 @@ func (d *InMemoryAgentDispatcher) Dispatch(ctx context.Context, method string, p
 		d.mu.Unlock()
 		raw, apiErr = marshalResp(nc)
 	case method == "config.node.set":
-		var in kongrpc.NodeConfigSetInput
+		var in kongproto.NodeConfigSetInput
 		if err := json.Unmarshal(params, &in); err != nil {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 		}
 		next := in.Config
 		kongrpc.NormalizeNodeConfig(&next)
@@ -142,9 +143,9 @@ func (d *InMemoryAgentDispatcher) Dispatch(ctx context.Context, method string, p
 		d.mu.Unlock()
 		raw, apiErr = marshalResp(wl)
 	case method == "workspace.layout.put":
-		var in kongrpc.WorkspaceLayoutDocument
+		var in kongproto.WorkspaceLayoutDocument
 		if err := json.Unmarshal(params, &in); err != nil {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 		}
 		d.mu.Lock()
 		in.Revision = d.wsLayout.Revision + 1
@@ -160,7 +161,7 @@ func (d *InMemoryAgentDispatcher) Dispatch(ctx context.Context, method string, p
 	case method == "draft.get":
 		var in DraftGetInput
 		if err := json.Unmarshal(params, &in); err != nil {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 		}
 		if dr, ok := d.srv.agent.GetDraft(strings.TrimSpace(in.Key)); ok {
 			raw, apiErr = marshalResp(DraftGetOutput{Found: true, Draft: &dr})
@@ -170,21 +171,21 @@ func (d *InMemoryAgentDispatcher) Dispatch(ctx context.Context, method string, p
 	case method == "draft.put":
 		var in DraftPutInput
 		if err := json.Unmarshal(params, &in); err != nil {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 		}
 		saved, changed, err := d.srv.agent.PutDraft(in.Draft)
 		if err != nil {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 		}
 		raw, apiErr = marshalResp(DraftPutOutput{Saved: true, Changed: changed, Draft: saved})
 	case method == "draft.delete":
 		var in DraftDeleteInput
 		if err := json.Unmarshal(params, &in); err != nil {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 		}
 		deleted, err := d.srv.agent.DeleteDraft(strings.TrimSpace(in.Key))
 		if err != nil {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, err.Error())
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, err.Error())
 		}
 		raw, apiErr = marshalResp(DraftDeleteOutput{Deleted: deleted, Key: strings.TrimSpace(in.Key)})
 	case method == "usage.limits":

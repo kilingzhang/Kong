@@ -11,8 +11,10 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/termsvc"
+	"kong/internal/transport/meshconn"
 )
 
 const localServerID = "local"
@@ -101,7 +103,7 @@ func tailnetDomainSuffix(dnsName string) string {
 	return suffix
 }
 
-func isTailscalePrincipal(you *kongrpc.Principal) bool {
+func isTailscalePrincipal(you *kongproto.Principal) bool {
 	if you == nil {
 		return false
 	}
@@ -113,7 +115,7 @@ func isTailscalePrincipal(you *kongrpc.Principal) bool {
 	case "tailscale", "tailnet", "tailnet-serve":
 		return true
 	}
-	if strings.EqualFold(strings.TrimSpace(you.Admission), kongrpc.AdmissionTailscale) {
+	if strings.EqualFold(strings.TrimSpace(you.Admission), kongproto.AdmissionTailscale) {
 		return true
 	}
 	switch strings.ToLower(strings.TrimSpace(you.Kind)) {
@@ -124,10 +126,10 @@ func isTailscalePrincipal(you *kongrpc.Principal) bool {
 }
 
 func classifyEndpointTransport(ep string) string {
-	return kongrpc.TransportForEndpoint(ep)
+	return kongproto.TransportForEndpoint(ep)
 }
 
-func classifyEndpointTransportWithNetwork(ep string, localNet kongrpc.NetworkStatus) string {
+func classifyEndpointTransportWithNetwork(ep string, localNet kongproto.NetworkStatus) string {
 	base := classifyEndpointTransport(ep)
 	if base != "https" {
 		return base
@@ -147,7 +149,7 @@ func classifyEndpointTransportWithNetwork(ep string, localNet kongrpc.NetworkSta
 	return base
 }
 
-func classifyConnectedTransport(ep string, status kongrpc.ServerStatus) string {
+func classifyConnectedTransport(ep string, status kongproto.ServerStatus) string {
 	if status.You != nil {
 		switch status.You.Transport {
 		case "relay":
@@ -175,7 +177,7 @@ func classifyConnectedTransport(ep string, status kongrpc.ServerStatus) string {
 	return base
 }
 
-func (a *app) hostTransportKind(rec kongrpc.HostRecord, conn serverConnState) string {
+func (a *app) hostTransportKind(rec kongproto.HostRecord, conn serverConnState) string {
 	if conn.connected {
 		if conn.transportKind == "relay" || conn.transportKind == "p2p" || conn.transportKind == "ssh" || conn.transportKind == "tailscale" || conn.transportKind == "lan" {
 			return conn.transportKind
@@ -255,11 +257,11 @@ func dialableEndpoints(endpoints []string) []string {
 	return out
 }
 
-func dialableEndpointsForHost(rec kongrpc.HostRecord) []string {
+func dialableEndpointsForHost(rec kongproto.HostRecord) []string {
 	return dialableEndpoints(rec.Endpoints)
 }
 
-func buildInitialRouteStates(endpoints []string, localNet kongrpc.NetworkStatus) []endpointRouteState {
+func buildInitialRouteStates(endpoints []string, localNet kongproto.NetworkStatus) []endpointRouteState {
 	routes := make([]endpointRouteState, 0, len(endpoints))
 	for _, ep := range endpoints {
 		trimmed := strings.TrimSpace(ep)
@@ -287,7 +289,7 @@ type endpointRouteState struct {
 }
 
 type hostPresenceView struct {
-	state      kongrpc.NodePresenceState
+	state      kongproto.NodePresenceState
 	reason     string
 	lastSeenMs int64
 	dormant    bool
@@ -297,14 +299,14 @@ type hostPresenceView struct {
 // by the single active ingress Kong Server's PeerHub. The client never opens
 // direct 1-to-N connections to peer nodes.
 type serverConnState struct {
-	record               kongrpc.HostRecord
+	record               kongproto.HostRecord
 	client               *kongrpc.Client // unused in single-gateway mode (retained nil except in unit tests)
 	connecting           bool
 	connected            bool
 	installing           bool
 	authFailed           bool
 	authErr              string
-	channelStatuses      []kongrpc.ChannelStatus
+	channelStatuses      []meshconn.ChannelStatus
 	activeEndpoint       string
 	routes               []endpointRouteState
 	transportKind        string
@@ -312,7 +314,7 @@ type serverConnState struct {
 	rttMs                int64
 	pinging              bool
 	pingErr              string
-	status               kongrpc.ServerStatus
+	status               kongproto.ServerStatus
 	agentIndex           agentsvc.IndexSnapshot
 	providers            meshNodeProviderSnapshots
 	terminals            []termsvc.SessionInfo
@@ -340,14 +342,14 @@ type meshNodeProviderSnapshots struct {
 }
 
 type remoteHostStore interface {
-	PutHost(context.Context, kongrpc.HostRecord) (kongrpc.HostsPutOutput, error)
-	ListHosts(context.Context) (kongrpc.HostsListOutput, error)
-	RemoveHost(context.Context, string, string) (kongrpc.HostsRemoveOutput, error)
-	PairHost(context.Context, kongrpc.HostsPairInput) (kongrpc.HostsPutOutput, error)
-	DiscoverHosts(context.Context) (kongrpc.HostsDiscoverOutput, error)
+	PutHost(context.Context, kongproto.HostRecord) (kongproto.HostsPutOutput, error)
+	ListHosts(context.Context) (kongproto.HostsListOutput, error)
+	RemoveHost(context.Context, string, string) (kongproto.HostsRemoveOutput, error)
+	PairHost(context.Context, kongproto.HostsPairInput) (kongproto.HostsPutOutput, error)
+	DiscoverHosts(context.Context) (kongproto.HostsDiscoverOutput, error)
 }
 
-func (a *app) remoteHostsSnapshot() []kongrpc.HostRecord {
+func (a *app) remoteHostsSnapshot() []kongproto.HostRecord {
 	ingressHostID := strings.TrimSpace(a.server.status.HostID)
 	if gw := a.gateway(); gw != nil && ingressHostID == "" {
 		ingressHostID = strings.TrimSpace(gw.HostID())
@@ -361,7 +363,7 @@ func (a *app) remoteHostsSnapshot() []kongrpc.HostRecord {
 	}
 
 	a.gw.mu.RLock()
-	out := make([]kongrpc.HostRecord, 0, len(a.gw.hosts)+len(a.gw.nodes))
+	out := make([]kongproto.HostRecord, 0, len(a.gw.hosts)+len(a.gw.nodes))
 	seen := make(map[string]bool, len(a.gw.hosts)+len(a.gw.nodes))
 	for _, h := range a.gw.hosts {
 		if isSelfHost(h.ID, h.HostID) {
@@ -380,7 +382,7 @@ func (a *app) remoteHostsSnapshot() []kongrpc.HostRecord {
 			continue
 		}
 		seen[id] = true
-		out = append(out, kongrpc.HostRecord{
+		out = append(out, kongproto.HostRecord{
 			ID:     id,
 			HostID: st.Summary.HostID,
 			Label:  st.Summary.Label,
@@ -398,7 +400,7 @@ func (a *app) remoteConnSnapshot(serverID string) (serverConnState, bool) {
 	sid := normalizeServerID(serverID)
 	if sid == localServerID {
 		return serverConnState{
-			record: kongrpc.HostRecord{
+			record: kongproto.HostRecord{
 				ID:    localServerID,
 				Label: "Local",
 			},
@@ -531,9 +533,9 @@ func (a *app) isSameLocalHost(serverID string) bool {
 	return false
 }
 
-func (a *app) targetNodeCapabilities(serverID string) kongrpc.NodeCapabilities {
+func (a *app) targetNodeCapabilities(serverID string) kongproto.NodeCapabilities {
 	if a == nil {
-		return kongrpc.NodeCapabilities{}
+		return kongproto.NodeCapabilities{}
 	}
 	sid := normalizeServerID(serverID)
 	a.gw.mu.RLock()
@@ -557,7 +559,7 @@ func (a *app) targetNodeCapabilities(serverID string) kongrpc.NodeCapabilities {
 			return *a.server.status.Capabilities
 		}
 		if a.isDesktopPlatform() {
-			return kongrpc.NodeCapabilities{
+			return kongproto.NodeCapabilities{
 				OS:                         runtime.GOOS,
 				Arch:                       runtime.GOARCH,
 				SupportsSSHOutbound:        true,
@@ -568,7 +570,7 @@ func (a *app) targetNodeCapabilities(serverID string) kongrpc.NodeCapabilities {
 				SupportsCreationMode:       true,
 			}
 		}
-		return kongrpc.NodeCapabilities{}
+		return kongproto.NodeCapabilities{}
 	}
 
 	if conn, ok := a.remoteConnSnapshot(sid); ok && conn.status.Capabilities != nil {
@@ -579,7 +581,7 @@ func (a *app) targetNodeCapabilities(serverID string) kongrpc.NodeCapabilities {
 			return rec.Card.Capabilities
 		}
 	}
-	return kongrpc.NodeCapabilities{}
+	return kongproto.NodeCapabilities{}
 }
 
 func (a *app) targetSupportsSSHOutbound(serverID string) bool {
@@ -671,12 +673,12 @@ func (a *app) runHubUIUpdate(fn func()) {
 	a.postHubUIUpdate(fn)
 }
 
-func (a *app) applyHostsListOutput(out kongrpc.HostsListOutput) {
+func (a *app) applyHostsListOutput(out kongproto.HostsListOutput) {
 	a.gw.mu.Lock()
 	// Preserve cached secrets (Token, RelayURL) when an incoming hosts_changed
 	// broadcast redacts them so direct Remote Desktop dials keep working.
-	prevByID := make(map[string]kongrpc.HostRecord, len(a.gw.hosts))
-	prevByHostID := make(map[string]kongrpc.HostRecord, len(a.gw.hosts))
+	prevByID := make(map[string]kongproto.HostRecord, len(a.gw.hosts))
+	prevByHostID := make(map[string]kongproto.HostRecord, len(a.gw.hosts))
 	for _, prev := range a.gw.hosts {
 		if id := strings.ToLower(strings.TrimSpace(prev.ID)); id != "" {
 			prevByID[id] = prev
@@ -787,7 +789,7 @@ func (a *app) wakeIdleRemoteHostConnect(serverID string) {
 		a.gw.mu.Unlock()
 		return
 	}
-	if st.presence.state == kongrpc.NodePresenceStopped || st.presence.state == kongrpc.NodePresenceSleeping {
+	if st.presence.state == kongproto.NodePresenceStopped || st.presence.state == kongproto.NodePresenceSleeping {
 		a.gw.mu.Unlock()
 		return
 	}
@@ -853,7 +855,7 @@ func (a *app) pingRemoteHost(serverID string) {
 		start := time.Now()
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 		defer cancel()
-		var stResp kongrpc.ServerStatus
+		var stResp kongproto.ServerStatus
 		_, err := a.callServerNode(ctx, sid, "server.status", nil, &stResp)
 		rtt := time.Since(start).Milliseconds()
 		a.postHubUIUpdate(func() {

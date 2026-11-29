@@ -12,33 +12,34 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/termsvc"
 )
 
 type pendingPerformEntry struct {
 	target *controlConn
-	ch     chan kongrpc.ClientReplyInput
+	ch     chan kongproto.ClientReplyInput
 }
 
 // stopBlockedLocked reports why server.stop must be refused unless the caller
 // already confirmed the interruption. The remoteHost check is re-read here, after
 // the caller's first probe, so a share that started in between still wins.
-func (s *Server) stopBlockedLocked(force bool) *kongrpc.APIError {
+func (s *Server) stopBlockedLocked(force bool) *kongproto.APIError {
 	if force {
 		return nil
 	}
 	if turns := s.activeTurnCountLocked(); turns > 0 {
-		return kongrpc.NewAPIError(kongrpc.ErrCodeConflict, 409, fmt.Sprintf("server has %d active turn(s); stopping requires confirmation (force)", turns))
+		return kongproto.NewAPIError(kongproto.ErrCodeConflict, 409, fmt.Sprintf("server has %d active turn(s); stopping requires confirmation (force)", turns))
 	}
 	if streams, leases := s.remoteHost.Busy(); streams > 0 || leases > 0 {
-		return kongrpc.NewAPIError(kongrpc.ErrCodeConflict, 409, fmt.Sprintf("server is sharing the desktop (%d screen session(s), %d control lease(s)); stopping requires confirmation (force)", streams, leases))
+		return kongproto.NewAPIError(kongproto.ErrCodeConflict, 409, fmt.Sprintf("server is sharing the desktop (%d screen session(s), %d control lease(s)); stopping requires confirmation (force)", streams, leases))
 	}
 	return nil
 }
 
-func (s *Server) statusLocked(caller *kongrpc.Principal) kongrpc.ServerStatus {
-	var youCopy *kongrpc.Principal
+func (s *Server) statusLocked(caller *kongproto.Principal) kongproto.ServerStatus {
+	var youCopy *kongproto.Principal
 	if caller != nil {
 		cp := *caller
 		youCopy = &cp
@@ -46,8 +47,8 @@ func (s *Server) statusLocked(caller *kongrpc.Principal) kongrpc.ServerStatus {
 	viewers, leases := s.remoteHost.Busy()
 	card := s.currentNodeCardLocked()
 	caps := card.Capabilities
-	return kongrpc.ServerStatus{
-		APIRevision:     kongrpc.CurrentAPIRevision,
+	return kongproto.ServerStatus{
+		APIRevision:     kongproto.CurrentAPIRevision,
 		HostID:          s.hostID,
 		HostLabel:       s.currentHostLabelLocked(),
 		Settings:        s.settings,
@@ -56,7 +57,7 @@ func (s *Server) statusLocked(caller *kongrpc.Principal) kongrpc.ServerStatus {
 		Running:         true,
 		PID:             os.Getpid(),
 		InstanceID:      s.instanceID,
-		Version:         kongrpc.Version,
+		Version:         kongproto.Version,
 		ResponsiblePath: s.responsiblePath,
 		Endpoint:        s.cfg.Endpoint,
 		SocketPath:      s.cfg.SocketPath,
@@ -65,7 +66,7 @@ func (s *Server) statusLocked(caller *kongrpc.Principal) kongrpc.ServerStatus {
 		UptimeSec:       int64(time.Since(s.startedAt).Seconds()),
 		ExitEmpty:       s.cfg.ExitEmpty,
 		ClientCount:     len(s.clients),
-		Config: kongrpc.ConfigSummary{
+		Config: kongproto.ConfigSummary{
 			Generation:  s.configGen,
 			PluginCount: len(s.listPluginsLocked()),
 		},
@@ -88,8 +89,8 @@ func (s *Server) activeTurnCountLocked() int {
 	return s.agent.ActiveTurnCount()
 }
 
-func (s *Server) clientSummaryLocked(cl *clientState) kongrpc.ClientSummary {
-	return kongrpc.ClientSummary{
+func (s *Server) clientSummaryLocked(cl *clientState) kongproto.ClientSummary {
+	return kongproto.ClientSummary{
 		ClientID:  cl.ID,
 		Connected: cl.ActiveConn != nil,
 		Info:      cl.Info,
@@ -181,7 +182,7 @@ func (s *Server) broadcastAgentIndexLocked(wireSnap agentsvc.IndexSnapshot) {
 		if cc == nil {
 			continue
 		}
-		if hasDelta && cc.supportsFeature(kongrpc.FeatureAgentIndexDelta) {
+		if hasDelta && cc.supportsFeature(kongproto.FeatureAgentIndexDelta) {
 			if rawDelta == nil {
 				rawDelta, _ = json.Marshal(delta)
 			}
@@ -195,7 +196,7 @@ func (s *Server) broadcastAgentIndexLocked(wireSnap agentsvc.IndexSnapshot) {
 	}
 }
 
-func marshalResp(v any) (json.RawMessage, *kongrpc.APIError) {
+func marshalResp(v any) (json.RawMessage, *kongproto.APIError) {
 	switch tv := v.(type) {
 	case agentsvc.IndexSnapshot:
 		v = agentsvc.ProjectIndexForWire(tv)
@@ -257,12 +258,12 @@ func marshalResp(v any) (json.RawMessage, *kongrpc.APIError) {
 	}
 	b, err := json.Marshal(v)
 	if err != nil {
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, err.Error())
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, err.Error())
 	}
 	return json.RawMessage(b), nil
 }
 
-func (s *Server) handleServerBootstrap(ctx context.Context, cc *controlConn, p kongrpc.Principal, payload json.RawMessage) (json.RawMessage, *kongrpc.APIError) {
+func (s *Server) handleServerBootstrap(ctx context.Context, cc *controlConn, p kongproto.Principal, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
 	var in kongrpc.BootstrapInput
 	if len(payload) > 0 {
 		_ = json.Unmarshal(payload, &in)
@@ -282,7 +283,7 @@ func (s *Server) handleServerBootstrap(ctx context.Context, cc *controlConn, p k
 			}
 		}
 	}
-	var hosts []kongrpc.HostRecord
+	var hosts []kongproto.HostRecord
 	var extSnap kongrpc.PluginCatalogOutput
 	if !in.Lite {
 		if !isMeshPeer && s.transports.hosts != nil {
@@ -318,9 +319,9 @@ func (s *Server) handleServerBootstrap(ctx context.Context, cc *controlConn, p k
 		agentIndex.ArchivedSessions = nil
 	}
 	var drafts map[string]agentsvc.ComposerDraft
-	var meshProf *kongrpc.MeshProfile
-	var nodeCfg *kongrpc.NodeConfig
-	var wsLayout *kongrpc.WorkspaceLayoutDocument
+	var meshProf *kongproto.MeshProfile
+	var nodeCfg *kongproto.NodeConfig
+	var wsLayout *kongproto.WorkspaceLayoutDocument
 	var meshNodes []kongrpc.MeshNodeSummary
 	if !in.Lite {
 		nc := s.RedactedNodeConfig()
@@ -369,7 +370,7 @@ func (s *Server) handleServerBootstrap(ctx context.Context, cc *controlConn, p k
 	return marshalResp(out)
 }
 
-func (s *Server) dispatchMethod(ctx context.Context, cc *controlConn, p kongrpc.Principal, method string, payload json.RawMessage) (json.RawMessage, *kongrpc.APIError) {
+func (s *Server) dispatchMethod(ctx context.Context, cc *controlConn, p kongproto.Principal, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
 	if strings.HasPrefix(method, "management.") {
 		return s.dispatchManagement(ctx, cc, p, method, payload)
 	}
@@ -386,7 +387,7 @@ func (s *Server) dispatchMethod(ctx context.Context, cc *controlConn, p kongrpc.
 
 	case "server.stop":
 		if !sameUserManagement(p) && p.Transport != "internal" {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "server.stop requires a same-user Unix peer.")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "server.stop requires a same-user Unix peer.")
 		}
 		var in struct {
 			IfIdle bool `json:"if_idle"`
@@ -401,7 +402,7 @@ func (s *Server) dispatchMethod(ctx context.Context, cc *controlConn, p kongrpc.
 		}
 		reason := strings.ToLower(strings.TrimSpace(in.Reason))
 		if reason == "" {
-			reason = kongrpc.StopReasonStopping
+			reason = kongproto.StopReasonStopping
 		}
 		s.mu.Lock()
 		if apiErr := s.stopBlockedLocked(in.Force); apiErr != nil {
@@ -424,14 +425,14 @@ func (s *Server) dispatchMethod(ctx context.Context, cc *controlConn, p kongrpc.
 			}
 			if active > 0 {
 				s.mu.Unlock()
-				return nil, kongrpc.NewAPIError(kongrpc.ErrCodeConflict, 409, fmt.Sprintf("server is busy (%d other active clients)", active))
+				return nil, kongproto.NewAPIError(kongproto.ErrCodeConflict, 409, fmt.Sprintf("server is busy (%d other active clients)", active))
 			}
 		}
 		s.lifecycle.stopReason = reason
-		if reason == kongrpc.StopReasonRestarting {
-			s.lifecycle.presenceState = kongrpc.NodePresenceRestarting
+		if reason == kongproto.StopReasonRestarting {
+			s.lifecycle.presenceState = kongproto.NodePresenceRestarting
 		} else {
-			s.lifecycle.presenceState = kongrpc.NodePresenceStopped
+			s.lifecycle.presenceState = kongproto.NodePresenceStopped
 		}
 		s.lifecycle.presenceChangedMs = time.Now().UnixMilli()
 		s.mu.Unlock()
@@ -492,13 +493,13 @@ func (s *Server) dispatchMethod(ctx context.Context, cc *controlConn, p kongrpc.
 		return marshalResp(res)
 	}
 
-	return nil, kongrpc.NewAPIError(kongrpc.ErrCodeMethodNotFound, 404, fmt.Sprintf("unknown method %q", method))
+	return nil, kongproto.NewAPIError(kongproto.ErrCodeMethodNotFound, 404, fmt.Sprintf("unknown method %q", method))
 }
 
-func (s *Server) handleClientPerform(ctx context.Context, cc *controlConn, p kongrpc.Principal, payload json.RawMessage) (json.RawMessage, *kongrpc.APIError) {
-	var in kongrpc.ClientPerformInput
+func (s *Server) handleClientPerform(ctx context.Context, cc *controlConn, p kongproto.Principal, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
+	var in kongproto.ClientPerformInput
 	if err := json.Unmarshal(payload, &in); err != nil || in.Action == "" {
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "action is required")
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "action is required")
 	}
 
 	s.mu.Lock()
@@ -534,31 +535,31 @@ func (s *Server) handleClientPerform(ctx context.Context, cc *controlConn, p kon
 	}
 	if target == nil {
 		s.mu.Unlock()
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeNotFound, 404, "target client not found")
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeNotFound, 404, "target client not found")
 	}
 	if target.ActiveConn == nil {
 		s.mu.Unlock()
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeClientUnavailable, 409, "target client is disconnected")
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeClientUnavailable, 409, "target client is disconnected")
 	}
 	isSelfCall := cc != nil && cc.client == target
 	if !isSelfCall && !sameUserManagement(p) && p.Transport != "internal" && !target.RemoteControl {
 		s.mu.Unlock()
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "Remote Control is disabled in the target client.")
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Remote Control is disabled in the target client.")
 	}
 
 	reqID := "perform:" + randomHex(12)
-	replyCh := make(chan kongrpc.ClientReplyInput, 1)
+	replyCh := make(chan kongproto.ClientReplyInput, 1)
 	targetConn := target.ActiveConn
 	s.pendingPerforms[reqID] = pendingPerformEntry{
 		target: targetConn,
 		ch:     replyCh,
 	}
 
-	var requester kongrpc.ClientSummary
+	var requester kongproto.ClientSummary
 	if cc != nil && cc.client != nil {
 		requester = s.clientSummaryLocked(cc.client)
 	} else {
-		requester = kongrpc.ClientSummary{ClientID: "server", Connected: true, Principal: p}
+		requester = kongproto.ClientSummary{ClientID: "server", Connected: true, Principal: p}
 	}
 	s.mu.Unlock()
 
@@ -568,7 +569,7 @@ func (s *Server) handleClientPerform(ctx context.Context, cc *controlConn, p kon
 		s.mu.Unlock()
 	}()
 
-	evBytes, _ := json.Marshal(kongrpc.ClientPerformEvent{
+	evBytes, _ := json.Marshal(kongproto.ClientPerformEvent{
 		RequestID: reqID,
 		Action:    in.Action,
 		Args:      in.Args,
@@ -582,30 +583,30 @@ func (s *Server) handleClientPerform(ctx context.Context, cc *controlConn, p kon
 	select {
 	case reply := <-replyCh:
 		if reply.Error != "" {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, reply.Error)
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, reply.Error)
 		}
 		if len(reply.Result) == 0 {
 			return json.RawMessage(`{"ok":true}`), nil
 		}
 		return reply.Result, nil
 	case <-waitCtx.Done():
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeTimeout, 504, "timed out waiting for client.reply")
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeTimeout, 504, "timed out waiting for client.reply")
 	}
 }
 
-func (s *Server) handleClientReply(cc *controlConn, payload json.RawMessage) (json.RawMessage, *kongrpc.APIError) {
-	var in kongrpc.ClientReplyInput
+func (s *Server) handleClientReply(cc *controlConn, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
+	var in kongproto.ClientReplyInput
 	if err := json.Unmarshal(payload, &in); err != nil || in.RequestID == "" {
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "request_id is required")
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "request_id is required")
 	}
 	s.mu.Lock()
 	entry, ok := s.pendingPerforms[in.RequestID]
 	s.mu.Unlock()
 	if !ok {
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeNotFound, 404, "no pending perform request with that id")
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeNotFound, 404, "no pending perform request with that id")
 	}
 	if entry.target == nil || cc == nil || entry.target != cc {
-		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "cannot reply to another client's perform request")
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "cannot reply to another client's perform request")
 	}
 	select {
 	case entry.ch <- in:

@@ -130,22 +130,22 @@ func (c CategoryCost) Sum() float64 {
 
 // UsageBucket summarizes usage for one (day, hourStart?, provider, model) cell.
 type UsageBucket struct {
-	Day             string        `json:"day"`
-	HourStart       string        `json:"hourStart,omitempty"`
-	Provider        ProviderKind  `json:"provider"`
-	Model           string        `json:"model"`
-	Totals          TokenTotals   `json:"totals"`
-	CostUSD         float64       `json:"costUsd"`
-	CacheSavingsUSD float64       `json:"cacheSavingsUsd"`
-	CategoryCostUSD *CategoryCost `json:"categoryCostUsd,omitempty"`
-	FastCostUSD     float64       `json:"fastCostUsd,omitempty"`
-	UltrafastCostUSD float64      `json:"ultrafastCostUsd,omitempty"`
-	SpeedPremiumUSD float64       `json:"speedPremiumUsd,omitempty"`
-	CostSource      CostSource    `json:"costSource"`
-	Records         int           `json:"records"`
-	UnpricedRecords int           `json:"unpricedRecords"`
-	UnpricedTokens  int64         `json:"unpricedTokens,omitempty"`
-	Sessions        int           `json:"sessions"`
+	Day              string        `json:"day"`
+	HourStart        string        `json:"hourStart,omitempty"`
+	Provider         ProviderKind  `json:"provider"`
+	Model            string        `json:"model"`
+	Totals           TokenTotals   `json:"totals"`
+	CostUSD          float64       `json:"costUsd"`
+	CacheSavingsUSD  float64       `json:"cacheSavingsUsd"`
+	CategoryCostUSD  *CategoryCost `json:"categoryCostUsd,omitempty"`
+	FastCostUSD      float64       `json:"fastCostUsd,omitempty"`
+	UltrafastCostUSD float64       `json:"ultrafastCostUsd,omitempty"`
+	SpeedPremiumUSD  float64       `json:"speedPremiumUsd,omitempty"`
+	CostSource       CostSource    `json:"costSource"`
+	Records          int           `json:"records"`
+	UnpricedRecords  int           `json:"unpricedRecords"`
+	UnpricedTokens   int64         `json:"unpricedTokens,omitempty"`
+	Sessions         int           `json:"sessions"`
 }
 
 // SourceFingerprint uniquely identifies one physical transcript store to deduplicate shared disks.

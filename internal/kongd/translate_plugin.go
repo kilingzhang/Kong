@@ -13,6 +13,7 @@ import (
 
 	"kong/internal/agentsvc"
 	"kong/internal/citation"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/translate"
 )
@@ -700,7 +701,7 @@ func (tp *translatePlugin) flightCanceled(flight *translationFlight) bool {
 func (tp *translatePlugin) analyzeAssistantLocal(
 	ctx context.Context,
 	sessionID, itemID, srcText string,
-	mp kongrpc.MeshTranslationPrefs,
+	mp kongproto.MeshTranslationPrefs,
 	force bool,
 	flight *translationFlight,
 ) (agentsvc.TurnItemOverlay, string, string, error) {

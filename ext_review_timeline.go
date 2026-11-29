@@ -7,7 +7,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown/parser"
 
 	"kong/internal/agentsvc"
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
 	"kong/locales"
 )
 
@@ -33,7 +33,7 @@ func (item *agentRenderItem) legacyReviewCards() []*agentRenderItem {
 			if span.Kind != parser.Link || span.Pending {
 				continue
 			}
-			kind, slug, ok := kongrpc.ParseArtideckArtifactURL(span.Dest)
+			kind, slug, ok := kongproto.ParseArtideckArtifactURL(span.Dest)
 			if !ok || (kind != "document" && kind != "artboard") {
 				continue
 			}

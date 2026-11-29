@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 )
 
@@ -12,11 +13,11 @@ func TestFakeGatewayPureInMemoryRPCAndMeshNodesZeroProcesses(t *testing.T) {
 	a := newApp()
 	gw := newFakeGateway("host:mac-a")
 
-	mp := kongrpc.DefaultMeshProfile()
+	mp := kongproto.DefaultMeshProfile()
 	mp.Interface.Language = "zh-Hans"
 	mp.Themes.DarkID = "nord-pure-ui"
 	gw.SetBootstrap(kongrpc.BootstrapOutput{
-		ServerStatus: kongrpc.ServerStatus{Running: true, HostID: "host:mac-a"},
+		ServerStatus: kongproto.ServerStatus{Running: true, HostID: "host:mac-a"},
 		MeshProfile:  &mp,
 		MeshNodes: []kongrpc.MeshNodeSummary{
 			{ID: "host:mac-a", Label: "Mac A", Online: true, IsIngress: true},

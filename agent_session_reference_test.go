@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 )
 
@@ -156,7 +157,7 @@ func TestAgentSessionReferenceCanonicalHostIDAndCrossHostResolve(t *testing.T) {
 			inMesh: true,
 		},
 	}
-	a.gw.hosts = []kongrpc.HostRecord{
+	a.gw.hosts = []kongproto.HostRecord{
 		{
 			ID:     "host:user-c",
 			HostID: userCHostID,

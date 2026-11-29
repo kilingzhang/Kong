@@ -15,7 +15,9 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
+	"kong/internal/daemonctl"
 	"kong/internal/kongd"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 )
 
@@ -783,8 +785,8 @@ func TestAgentReconnectPreservesLastSeqWithinSameServerEpochAndResetsOnRestart(t
 	remoteSV.lastSeq = 77
 
 	started := time.Date(2026, 11, 17, 10, 0, 0, 0, time.UTC)
-	epoch1 := kongrpc.ServerStatus{InstanceID: "inst-1", PID: 1001, StartedAt: started}
-	epoch2 := kongrpc.ServerStatus{InstanceID: "inst-2", PID: 2002, StartedAt: started.Add(time.Minute)}
+	epoch1 := kongproto.ServerStatus{InstanceID: "inst-1", PID: 1001, StartedAt: started}
+	epoch2 := kongproto.ServerStatus{InstanceID: "inst-2", PID: 2002, StartedAt: started.Add(time.Minute)}
 	if !sameKongdProcessEpoch(epoch1, epoch1) {
 		t.Fatal("expected identical InstanceID to match epoch")
 	}
@@ -873,7 +875,7 @@ func TestAgentNewSessionSubmitRendersOptimisticTimelineOnFrameZero(t *testing.T)
 	createRelease := make(chan struct{})
 	createStarted := make(chan struct{}, 1)
 
-	cfg, err := kongrpc.ResolveConfig(kongrpc.Config{StateDir: localState})
+	cfg, err := daemonctl.ResolveConfig(daemonctl.Config{StateDir: localState})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -900,7 +902,7 @@ func TestAgentNewSessionSubmitRendersOptimisticTimelineOnFrameZero(t *testing.T)
 
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		if st, pErr := kongrpc.ProbeStatus(ctx, cfg.SocketPath); pErr == nil && st.Running {
+		if st, pErr := daemonctl.ProbeStatus(ctx, cfg.SocketPath); pErr == nil && st.Running {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -1028,7 +1030,7 @@ func TestAgentRemoteAttachmentDeduplicationExperimentalSyncAndImageThumb(t *test
 	remoteState := t.TempDir()
 	t.Setenv("KONG_STATE_DIR", localState)
 
-	cfg, err := kongrpc.ResolveConfig(kongrpc.Config{StateDir: remoteState})
+	cfg, err := daemonctl.ResolveConfig(daemonctl.Config{StateDir: remoteState})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1047,7 +1049,7 @@ func TestAgentRemoteAttachmentDeduplicationExperimentalSyncAndImageThumb(t *test
 
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		if st, pErr := kongrpc.ProbeStatus(ctx, cfg.SocketPath); pErr == nil && st.Running {
+		if st, pErr := daemonctl.ProbeStatus(ctx, cfg.SocketPath); pErr == nil && st.Running {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)
@@ -1066,12 +1068,12 @@ func TestAgentRemoteAttachmentDeduplicationExperimentalSyncAndImageThumb(t *test
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.server.connected = true
-	a.server.status = kongrpc.ServerStatus{Running: true, HostID: "local-mac-host"}
-	rec := kongrpc.HostRecord{ID: "gpu-box", Label: "GPU Box", Endpoints: []string{"unix://" + cfg.SocketPath}}
+	a.server.status = kongproto.ServerStatus{Running: true, HostID: "local-mac-host"}
+	rec := kongproto.HostRecord{ID: "gpu-box", Label: "GPU Box", Endpoints: []string{"unix://" + cfg.SocketPath}}
 	remoteStatus := boot.ServerStatus
 	remoteStatus.HostID = "remote-linux-host"
 	a.gw.mu.Lock()
-	a.gw.hosts = []kongrpc.HostRecord{rec}
+	a.gw.hosts = []kongproto.HostRecord{rec}
 	a.gw.nodes["gpu-box"] = &meshNodeState{serverConnState: serverConnState{
 		record:        rec,
 		client:        remoteClient,

@@ -471,4 +471,3 @@ func ConfigVisibleNodes(nodes []ConfigNode, expanded map[string]bool) []ConfigVi
 	walk(nodes, "", 0)
 	return rows
 }
-

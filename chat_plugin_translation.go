@@ -10,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 )
 
@@ -97,8 +98,8 @@ func translationSendErrorMessage(err error) (string, bool) {
 	if err == nil {
 		return "", false
 	}
-	var apiErr *kongrpc.APIError
-	if errors.As(err, &apiErr) && apiErr != nil && apiErr.Code == kongrpc.ErrCodeTranslationFailed {
+	var apiErr *kongproto.APIError
+	if errors.As(err, &apiErr) && apiErr != nil && apiErr.Code == kongproto.ErrCodeTranslationFailed {
 		if msg := strings.TrimSpace(apiErr.Message); msg != "" {
 			return msg, true
 		}
@@ -321,7 +322,7 @@ func (a *app) inheritTranslationSessionOverride(parentSessionID, childSessionID 
 // commitNodeTranslationConfig mutates and persists target node's local
 // translation backend settings (BaseURL, Model, AllowMeshBorrow) via config.node.set
 // without leaking machine-local endpoints into MeshProfile or other nodes.
-func (a *app) commitNodeTranslationConfig(target string, mutate func(*kongrpc.NodeTranslationServiceConfig)) {
+func (a *app) commitNodeTranslationConfig(target string, mutate func(*kongproto.NodeTranslationServiceConfig)) {
 	if a == nil || mutate == nil {
 		return
 	}
@@ -349,7 +350,7 @@ func (a *app) loadTranslationAPIKeyAsync() {
 		a.subsystems.translation.mu.Unlock()
 		return
 	}
-	a.fetchNodeConfigAsync(target, func(nc kongrpc.NodeConfig, err error) {
+	a.fetchNodeConfigAsync(target, func(nc kongproto.NodeConfig, err error) {
 		a.subsystems.translation.mu.Lock()
 		if err == nil {
 			a.subsystems.translation.hasAPIKey = nc.Translation.HasAPIKey
@@ -386,7 +387,7 @@ func (a *app) saveTranslationAPIKeyAsync(raw string) {
 		keyPtr = &val
 		nc.Translation.Enabled = true
 	}
-	a.pushNodeConfigToGatewayAsync(target, nc, keyPtr, clearKey, func(out kongrpc.NodeConfig, err error) {
+	a.pushNodeConfigToGatewayAsync(target, nc, keyPtr, clearKey, func(out kongproto.NodeConfig, err error) {
 		a.subsystems.translation.mu.Lock()
 		if err != nil {
 			a.subsystems.translation.apiKeyErr = err.Error()

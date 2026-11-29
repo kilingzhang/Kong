@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
 	"kong/locales"
 	"math"
 	"runtime"
@@ -306,13 +306,13 @@ const (
 // rdWindowSpot implements Snug WindowSpot.init(frame:shown:displays:): classifies
 // where a window lives relative to the currently streamed display using its center
 // point in global display coordinates.
-func rdWindowSpot(w kongrpc.RemoteHostWindow, displays []kongrpc.RemoteHostDisplay, currentDisplayID uint32) (rdWindowSpotKind, string) {
+func rdWindowSpot(w kongproto.RemoteHostWindow, displays []kongproto.RemoteHostDisplay, currentDisplayID uint32) (rdWindowSpotKind, string) {
 	if w.Minimized || w.Width <= 0 || w.Height <= 0 {
 		return rdSpotHidden, ""
 	}
 	cx := w.X + float64(w.Width)*0.5
 	cy := w.Y + float64(w.Height)*0.5
-	var host *kongrpc.RemoteHostDisplay
+	var host *kongproto.RemoteHostDisplay
 	for i := range displays {
 		d := &displays[i]
 		if d.Width <= 0 || d.Height <= 0 {
@@ -425,7 +425,7 @@ func (a *app) rdDesktopWindowRow(c *ui.Context, o rdDesktopWindowRowOpts) {
 // remoteDesktopBringDesktopWindow implements Snug Desk.bring: centers a window
 // from another display/Space onto the currently streamed Desktop Mode display
 // without resizing or zooming, recording it for one-tap Put Back or disconnect restore.
-func (a *app) remoteDesktopBringDesktopWindow(win kongrpc.RemoteHostWindow, displayID uint32) {
+func (a *app) remoteDesktopBringDesktopWindow(win kongproto.RemoteHostWindow, displayID uint32) {
 	st := a.remoteDesktopState()
 	if st.appStage.desktopBroughtWinIDs == nil {
 		st.appStage.desktopBroughtWinIDs = map[uint32]bool{}
@@ -456,7 +456,7 @@ func (a *app) remoteDesktopBringDesktopWindow(win kongrpc.RemoteHostWindow, disp
 			return
 		}
 		var winOut struct {
-			Windows []kongrpc.RemoteHostWindow `json:"windows"`
+			Windows []kongproto.RemoteHostWindow `json:"windows"`
 		}
 		rCtx, rCancel := context.WithTimeout(context.Background(), 4*time.Second)
 		if _, wErr := client.Call(rCtx, "remotehost.windows", map[string]any{"on_screen_only": false}, &winOut); wErr == nil {
@@ -470,7 +470,7 @@ func (a *app) remoteDesktopBringDesktopWindow(win kongrpc.RemoteHostWindow, disp
 
 // remoteDesktopPutBackDesktopWindow implements Snug Desk.putBackBrought: returns
 // a previously brought Desktop Mode window to its original display/position.
-func (a *app) remoteDesktopPutBackDesktopWindow(win kongrpc.RemoteHostWindow) {
+func (a *app) remoteDesktopPutBackDesktopWindow(win kongproto.RemoteHostWindow) {
 	st := a.remoteDesktopState()
 	delete(st.appStage.desktopBroughtWinIDs, win.ID)
 	a.invalidateAllWindows()
@@ -500,7 +500,7 @@ func (a *app) remoteDesktopPutBackDesktopWindow(win kongrpc.RemoteHostWindow) {
 			a.remoteDesktopShowToast(a.msg().RemoteDesktopAppToastRestored())
 		})
 		var winOut struct {
-			Windows []kongrpc.RemoteHostWindow `json:"windows"`
+			Windows []kongproto.RemoteHostWindow `json:"windows"`
 		}
 		rCtx, rCancel := context.WithTimeout(context.Background(), 4*time.Second)
 		if _, wErr := client.Call(rCtx, "remotehost.windows", map[string]any{"on_screen_only": false}, &winOut); wErr == nil {

@@ -7,18 +7,21 @@ import (
 	"strings"
 	"testing"
 
+	"kong/internal/daemonctl"
 	"kong/internal/kongd"
 	"kong/internal/kongdb"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/transport/meshconn"
 )
 
 func TestConfigureP2PClientOptionsWiresIrohEndpointAndCredentials(t *testing.T) {
 	stateDir := t.TempDir()
 	hostID := "hostid:0123456789abcdef0123456789abcdef"
 	irohID := strings.Repeat("a1", 32)
-	irohEP := kongrpc.FormatIrohP2PEndpoint(irohID)
+	irohEP := kongproto.FormatIrohP2PEndpoint(irohID)
 	fingerprint := "sha256:" + strings.Repeat("ab", 32)
-	if _, err := kongd.PutHostRecordInStateDir(stateDir, kongrpc.HostRecord{
+	if _, err := kongd.PutHostRecordInStateDir(stateDir, kongproto.HostRecord{
 		ID:             "host:peer",
 		Label:          "peer",
 		HostID:         hostID,
@@ -29,17 +32,17 @@ func TestConfigureP2PClientOptionsWiresIrohEndpointAndCredentials(t *testing.T) 
 		t.Fatal(err)
 	}
 
-	var gotOpts kongrpc.IrohDialOptions
+	var gotOpts meshconn.IrohDialOptions
 	deps := p2pClientDependencies{
-		dial: func(_ context.Context, opts kongrpc.IrohDialOptions) (kongrpc.P2PDialResult, error) {
+		dial: func(_ context.Context, opts meshconn.IrohDialOptions) (meshconn.P2PDialResult, error) {
 			gotOpts = opts
-			return kongrpc.P2PDialResult{PathKind: "p2p"}, nil
+			return meshconn.P2PDialResult{PathKind: "p2p"}, nil
 		},
 	}
 
 	opts, err := configureP2PClientOptions(kongrpc.ClientOptions{
 		Endpoint: irohEP,
-	}, kongrpc.Config{StateDir: stateDir}, "peer", deps)
+	}, daemonctl.Config{StateDir: stateDir}, "peer", deps)
 	if err != nil {
 		t.Fatalf("configure P2P options: %v", err)
 	}
@@ -68,9 +71,9 @@ func TestResolveClientOptionsAttachesP2PDialerForSavedIrohSelection(t *testing.T
 	stateDir := t.TempDir()
 	hostID := "hostid:0123456789abcdef0123456789abcdef"
 	irohID := strings.Repeat("b2", 32)
-	irohEP := kongrpc.FormatIrohP2PEndpoint(irohID)
+	irohEP := kongproto.FormatIrohP2PEndpoint(irohID)
 	fingerprint := "sha256:" + strings.Repeat("ab", 32)
-	if _, err := kongd.PutHostRecordInStateDir(stateDir, kongrpc.HostRecord{
+	if _, err := kongd.PutHostRecordInStateDir(stateDir, kongproto.HostRecord{
 		ID:                  "host:peer",
 		Label:               "peer",
 		HostID:              hostID,
@@ -98,10 +101,10 @@ func TestResolveClientOptionsAttachesP2PDialerForSavedIrohSelection(t *testing.T
 }
 
 func TestConfigureP2PClientOptionsRejectsLegacyNonIrohEndpoint(t *testing.T) {
-	legacyEP := kongrpc.FormatP2PEndpoint("hostid:0123456789abcdef0123456789abcdef")
+	legacyEP := kongproto.FormatP2PEndpoint("hostid:0123456789abcdef0123456789abcdef")
 	_, err := configureP2PClientOptions(kongrpc.ClientOptions{
 		Endpoint: legacyEP,
-	}, kongrpc.Config{StateDir: t.TempDir()}, "peer", p2pClientDependencies{})
+	}, daemonctl.Config{StateDir: t.TempDir()}, "peer", p2pClientDependencies{})
 	if err == nil || !strings.Contains(err.Error(), "not an Iroh endpoint ID") {
 		t.Fatalf("error = %v, want non-Iroh rejection", err)
 	}
@@ -111,11 +114,11 @@ func TestResolveClientCandidatesOrdersPreferredTransportsAndWiresP2P(t *testing.
 	stateDir := t.TempDir()
 	hostID := "hostid:0123456789abcdef0123456789abcdef"
 	irohID := strings.Repeat("c3", 32)
-	irohEP := kongrpc.FormatIrohP2PEndpoint(irohID)
+	irohEP := kongproto.FormatIrohP2PEndpoint(irohID)
 	lanEP := "https://192.168.1.99:8421"
 	tsEP := "https://peer.tail123.ts.net"
 	fingerprint := "sha256:" + strings.Repeat("ab", 32)
-	if _, err := kongd.PutHostRecordInStateDir(stateDir, kongrpc.HostRecord{
+	if _, err := kongd.PutHostRecordInStateDir(stateDir, kongproto.HostRecord{
 		ID:             "host:peer",
 		Label:          "peer",
 		HostID:         hostID,
@@ -157,7 +160,7 @@ func TestResolveClientCandidatesMatchesRemoteAndLocalHostID(t *testing.T) {
 
 	remoteHostID := "hostid:0123456789abcdef0123456789abcdef"
 	lanEP := "https://192.168.1.99:8421"
-	if _, err := kongd.PutHostRecordInStateDir(stateDir, kongrpc.HostRecord{
+	if _, err := kongd.PutHostRecordInStateDir(stateDir, kongproto.HostRecord{
 		ID:        "host:peer",
 		Label:     "peer",
 		HostID:    remoteHostID,
@@ -166,7 +169,7 @@ func TestResolveClientCandidatesMatchesRemoteAndLocalHostID(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	resolvedLocal, err := kongrpc.ResolveConfig(kongrpc.Config{StateDir: stateDir, StageBin: true})
+	resolvedLocal, err := daemonctl.ResolveConfig(daemonctl.Config{StateDir: stateDir, StageBin: true})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -14,6 +14,7 @@ import (
 
 	"kong/internal/agentsvc"
 	"kong/internal/kongd"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 )
 
@@ -48,8 +49,8 @@ func newFakeGateway(hostID string) *FakeGateway {
 	if strings.TrimSpace(hostID) == "" {
 		hostID = "host:fake-gateway"
 	}
-	mp := kongrpc.DefaultMeshProfile()
-	nc := kongrpc.DefaultNodeConfig(kongrpc.ServerSettings{})
+	mp := kongproto.DefaultMeshProfile()
+	nc := kongproto.DefaultNodeConfig(kongproto.ServerSettings{})
 	return &FakeGateway{
 		hostID:      hostID,
 		endpoint:    "fake://" + hostID,
@@ -57,7 +58,7 @@ func newFakeGateway(hostID string) *FakeGateway {
 		handlers:    make(map[string]FakeGatewayHandler),
 		nodeHandler: make(map[string]map[string]FakeGatewayHandler),
 		bootstrap: kongrpc.BootstrapOutput{
-			ServerStatus: kongrpc.ServerStatus{
+			ServerStatus: kongproto.ServerStatus{
 				Running: true,
 				HostID:  hostID,
 			},
@@ -196,17 +197,17 @@ func (f *FakeGateway) CallNodeRaw(ctx context.Context, nodeID, method string, pa
 		switch method {
 		case "config.mesh.get":
 			f.mu.Lock()
-			var mp kongrpc.MeshProfile
+			var mp kongproto.MeshProfile
 			if f.bootstrap.MeshProfile != nil {
 				mp = *f.bootstrap.MeshProfile
 			} else {
-				mp = kongrpc.DefaultMeshProfile()
+				mp = kongproto.DefaultMeshProfile()
 			}
 			f.mu.Unlock()
 			b, _ := json.Marshal(mp)
 			return json.RawMessage(b), seq, nil
 		case "config.mesh.set":
-			var in kongrpc.MeshProfileSetInput
+			var in kongproto.MeshProfileSetInput
 			if err := json.Unmarshal(rawParams, &in); err != nil {
 				return nil, seq, err
 			}
@@ -225,7 +226,7 @@ func (f *FakeGateway) CallNodeRaw(ctx context.Context, nodeID, method string, pa
 			return json.RawMessage(b), seq, nil
 		case "config.node.get":
 			f.mu.Lock()
-			nc := kongrpc.DefaultNodeConfig(kongrpc.ServerSettings{})
+			nc := kongproto.DefaultNodeConfig(kongproto.ServerSettings{})
 			isRemote := nodeID != "" && !strings.EqualFold(nodeID, localServerID) && !strings.EqualFold(nodeID, "self") && !strings.EqualFold(nodeID, f.hostID)
 			if isRemote {
 				for _, mn := range f.bootstrap.MeshNodes {
@@ -243,7 +244,7 @@ func (f *FakeGateway) CallNodeRaw(ctx context.Context, nodeID, method string, pa
 			b, _ := json.Marshal(nc)
 			return json.RawMessage(b), seq, nil
 		case "config.node.set":
-			var in kongrpc.NodeConfigSetInput
+			var in kongproto.NodeConfigSetInput
 			if err := json.Unmarshal(rawParams, &in); err != nil {
 				return nil, seq, err
 			}
@@ -374,7 +375,7 @@ func (a *app) setTestAgentService(svc *agentsvc.Service) *FakeGateway {
 	a.prefs = savedPrefs
 	a.motion = savedMotion
 	a.gw.mu.Lock()
-	a.gw.meshProfile = prefsToMeshProfile(a.prefs, kongrpc.DefaultMeshProfile())
+	a.gw.meshProfile = prefsToMeshProfile(a.prefs, kongproto.DefaultMeshProfile())
 	a.gw.meshProfileLoaded = true
 	a.gw.mu.Unlock()
 	a.applyAgentIndex(svc.Index())

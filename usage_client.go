@@ -10,7 +10,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
 	"kong/internal/usagesvc"
 	"kong/locales"
 )
@@ -120,11 +120,11 @@ func isUsageMethodNotFound(err error) bool {
 	if err == nil {
 		return false
 	}
-	var apiErr *kongrpc.APIError
-	if errors.As(err, &apiErr) && apiErr != nil && apiErr.Code == kongrpc.ErrCodeMethodNotFound {
+	var apiErr *kongproto.APIError
+	if errors.As(err, &apiErr) && apiErr != nil && apiErr.Code == kongproto.ErrCodeMethodNotFound {
 		return true
 	}
-	return strings.Contains(strings.ToLower(err.Error()), kongrpc.ErrCodeMethodNotFound)
+	return strings.Contains(strings.ToLower(err.Error()), kongproto.ErrCodeMethodNotFound)
 }
 
 func (a *app) callUsageRPC(ctx context.Context, hostID, method string, params, out any) error {

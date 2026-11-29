@@ -100,7 +100,7 @@ func (a *app) renderTDBranchPickerHeader(
 		})
 	}
 	if lists.qTrim != "" {
-		if prNum, ok := kongrpc.ParsePRReference(lists.qTrim); ok {
+		if prNum, ok := pathfmt.ParsePRReference(lists.qTrim); ok {
 			prLbl := tx.WtBranchCheckoutPRFmt(strconv.Itoa(prNum))
 			prBtn := ui.ButtonBase(c.Key("ws-branch-pr-"+blk.ID)).
 				FillWidth().Height(30).Padding(0, 8).Radius(7).Gap(8).AlignItems(ui.Center).

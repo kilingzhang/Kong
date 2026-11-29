@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/locales"
 	"slices"
@@ -575,29 +576,29 @@ func (a *app) renderRemoteNodeSharedDesktopSubpage(c *ui.Context, p uiPalette, c
 
 	settingsHeading(c, p, tx.SettingsRemoteSharingHeading(devLabel), true)
 	settingsCard(c, card, func() {
-		permRow := func(perm string, state kongrpc.RemoteHostPermissionState) {
+		permRow := func(perm string, state kongproto.RemoteHostPermissionState) {
 			title := rhText("ScreenRecording")
-			if perm == string(kongrpc.RemoteHostPermissionAccessibility) {
+			if perm == string(kongproto.RemoteHostPermissionAccessibility) {
 				title = rhText("Accessibility")
 			}
 			detail := rhText("NotGranted")
 			switch state {
-			case kongrpc.RemoteHostPermissionGranted:
+			case kongproto.RemoteHostPermissionGranted:
 				detail = rhText("Granted")
-			case kongrpc.RemoteHostPermissionDenied:
+			case kongproto.RemoteHostPermissionDenied:
 				detail = rhText("Denied")
-			case kongrpc.RemoteHostPermissionUnsupported:
+			case kongproto.RemoteHostPermissionUnsupported:
 				detail = rhText("Unsupported")
 			}
 			settingsRow(c, p, title, detail, func() {
-				if state != kongrpc.RemoteHostPermissionGranted {
+				if state != kongproto.RemoteHostPermissionGranted {
 					ui.Text(c, tx.SettingsTargetLocalMacOnly(devLabel)).FontSize(11.5).TextColor(p.Muted)
 				}
 			})
 		}
-		permRow(string(kongrpc.RemoteHostPermissionScreenRecording), st.remoteHost.ScreenRecording)
+		permRow(string(kongproto.RemoteHostPermissionScreenRecording), st.remoteHost.ScreenRecording)
 		settingsRule(c, p)
-		permRow(string(kongrpc.RemoteHostPermissionAccessibility), st.remoteHost.Accessibility)
+		permRow(string(kongproto.RemoteHostPermissionAccessibility), st.remoteHost.Accessibility)
 		settingsRule(c, p)
 		shareDetail := rhText("NotSharing")
 		if st.remoteHost.ActiveSessions > 0 {
@@ -616,7 +617,7 @@ func (a *app) renderRemoteNodeSharedDesktopSubpage(c *ui.Context, p uiPalette, c
 				Disabled(disabled || st.extCatalogState.remoteHostBusy).
 				OnChange(func() {
 					v := keepAwake
-					a.remoteServerConfigureUnlock(serverID, kongrpc.RemoteHostUnlockConfig{KeepAwake: &v})
+					a.remoteServerConfigureUnlock(serverID, kongproto.RemoteHostUnlockConfig{KeepAwake: &v})
 				})
 		})
 		settingsRule(c, p)
@@ -635,7 +636,7 @@ func (a *app) renderRemoteNodeSharedDesktopSubpage(c *ui.Context, p uiPalette, c
 				Disabled(disabled || st.extCatalogState.remoteHostBusy || !st.remoteHost.AutoUnlockPasswordSet).
 				OnChange(func() {
 					v := autoUnlock
-					a.remoteServerConfigureUnlock(serverID, kongrpc.RemoteHostUnlockConfig{AutoUnlockEnabled: &v})
+					a.remoteServerConfigureUnlock(serverID, kongproto.RemoteHostUnlockConfig{AutoUnlockEnabled: &v})
 				})
 		})
 		settingsRule(c, p)
@@ -646,7 +647,7 @@ func (a *app) renderRemoteNodeSharedDesktopSubpage(c *ui.Context, p uiPalette, c
 				Disabled(disabled || st.extCatalogState.remoteHostBusy).
 				OnChange(func() {
 					v := autoLock
-					a.remoteServerConfigureUnlock(serverID, kongrpc.RemoteHostUnlockConfig{AutoLockOnDisconnect: &v})
+					a.remoteServerConfigureUnlock(serverID, kongproto.RemoteHostUnlockConfig{AutoLockOnDisconnect: &v})
 				})
 		})
 		if st.srvConn.remoteHostErr != "" {

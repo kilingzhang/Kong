@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"net"
 	"net/http"
@@ -104,19 +105,19 @@ func (s *Server) isOwnListeningPort(port int) bool {
 }
 
 func (s *Server) registerNodeProxyMethods() {
-	s.RegisterMethod("workspace.loopback_ticket", "Issue a short-lived capability ticket to proxy HTTP/WebSocket traffic to one loopback TCP port on this host.", false, func(_ context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
+	s.RegisterMethod("workspace.loopback_ticket", "Issue a short-lived capability ticket to proxy HTTP/WebSocket traffic to one loopback TCP port on this host.", false, func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(p) {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "Issuing a loopback preview ticket requires an authenticated owner or paired device.")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Issuing a loopback preview ticket requires an authenticated owner or paired device.")
 		}
 		var in kongrpc.LoopbackTicketInput
 		if err := json.Unmarshal(payload, &in); err != nil || in.Port < 1 || in.Port > 65535 {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "port must be between 1 and 65535")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "port must be between 1 and 65535")
 		}
 		if s.isOwnListeningPort(in.Port) {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "refusing to bridge kong server control port")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "refusing to bridge kong server control port")
 		}
 		if s.transports.loopbackTickets == nil {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, "loopback ticket store unavailable")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, "loopback ticket store unavailable")
 		}
 		return s.transports.loopbackTickets.issue(in.Port), nil
 	})

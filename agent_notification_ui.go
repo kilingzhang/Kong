@@ -45,7 +45,7 @@ func (a *app) renderAgentNotificationRow(
 	tsMs := firstPositiveInt64(it.CompletedAtMs, it.StartedAtMs, it.SentAtMs)
 	timeLabel := formatAgentSentTime(tsMs, c.Now())
 	key := firstNonEmptyString(agentItemKey(it), "notif")
-	row := ui.Row(c.Key("generic-notif-" + key)).FillWidth().MinWidth(0).
+	row := ui.Row(c.Key("generic-notif-"+key)).FillWidth().MinWidth(0).
 		Radius(8).Padding(6, 10).Gap(8).AlignItems(ui.Center).
 		Background(tones.CardBg.Alpha(0.45)).Border(0.5, tones.CardBorder)
 	row.Children(func() {

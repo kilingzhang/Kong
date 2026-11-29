@@ -7,7 +7,7 @@ import (
 	"encoding/json"
 	"kong/internal/agentsvc"
 	"kong/internal/creation"
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
 	"math"
 	"os"
 	"path/filepath"
@@ -121,7 +121,7 @@ func (s *Server) loadBundleInfoLocked() creationBundleInfo {
 		}
 	}
 	if b.BundleVersion == "" {
-		b.BundleVersion = kongrpc.Version
+		b.BundleVersion = kongproto.Version
 	}
 	if b.BundleID == "" {
 		b.BundleID = "app.kong"
@@ -246,7 +246,7 @@ func (s *Server) ensureCreationSourceSync(ctx context.Context, force bool, onPro
 	b, _ := s.updateCreationBundleInfo(creationBundleInfo{})
 	ver := b.BundleVersion
 	if ver == "" {
-		ver = kongrpc.Version
+		ver = kongproto.Version
 	}
 	if _, _, err := creation.EnsureSourceBaseline(ctx, creation.SourceBootstrapOptions{
 		StateDir:           s.cfg.StateDir,

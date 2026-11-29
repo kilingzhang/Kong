@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"kong/internal/kongproto"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -43,9 +44,9 @@ func TestPairingBundleEncodeParseAndMultiEndpointExchange(t *testing.T) {
 		if in.Label != "Kong Mobile" {
 			t.Errorf("label = %q", in.Label)
 		}
-		_ = json.NewEncoder(w).Encode(PairExchangeResult{
+		_ = json.NewEncoder(w).Encode(kongproto.PairExchangeResult{
 			Token: credential,
-			Host: HostCard{
+			Host: kongproto.HostCard{
 				HostID:         "host-studio-1",
 				Label:          "Studio Mac",
 				Endpoints:      []string{"https://192.168.1.10:8421", "https://studio.tail.ts.net"},
@@ -55,7 +56,7 @@ func TestPairingBundleEncodeParseAndMultiEndpointExchange(t *testing.T) {
 	}))
 	defer live.Close()
 
-	bundle := PairingBundle{
+	bundle := kongproto.PairingBundle{
 		Version:   2,
 		HostID:    "host-studio-1",
 		Label:     "Studio Mac",
@@ -122,26 +123,26 @@ func TestParsePairingCodeAndValidateRemoteEndpointRejections(t *testing.T) {
 	}
 	nonce := strings.Repeat("a", 64)
 	for _, endpoint := range []string{"", "unix:///path", "ssh://host", "https://host/#pair=" + nonce} {
-		if err := ValidateRemoteEndpoint(endpoint); !errors.Is(err, ErrInvalidRemoteEndpoint) {
+		if err := kongproto.ValidateRemoteEndpoint(endpoint); !errors.Is(err, kongproto.ErrInvalidRemoteEndpoint) {
 			t.Errorf("direct endpoint %s error = %v", endpoint, err)
 		}
 	}
 	for _, endpoint := range []string{"https://host", "wss://host", "http://host", "ws://host", "tcp://host:8080"} {
-		if err := ValidateRemoteEndpoint(endpoint); err != nil {
+		if err := kongproto.ValidateRemoteEndpoint(endpoint); err != nil {
 			t.Errorf("direct endpoint %s error = %v", endpoint, err)
 		}
 	}
 }
 
 func TestApplyHostsPairMetadataPinsIdentityAndFiltersEndpoints(t *testing.T) {
-	rec, err := applyHostsPairMetadata(HostRecord{
+	rec, err := applyHostsPairMetadata(kongproto.HostRecord{
 		HostID: "hostid:target",
 		Endpoints: []string{
 			"https://192.168.1.10:8421",
 			"https://target.tail.ts.net",
 			"p2p://target",
 		},
-	}, HostsPairInput{
+	}, kongproto.HostsPairInput{
 		HostID:              "hostid:target",
 		Source:              "lan",
 		TransportSelections: []string{"lan"},
@@ -156,7 +157,7 @@ func TestApplyHostsPairMetadataPinsIdentityAndFiltersEndpoints(t *testing.T) {
 		t.Fatalf("paired metadata = %+v", rec)
 	}
 
-	if _, err := applyHostsPairMetadata(HostRecord{HostID: "hostid:other"}, HostsPairInput{
+	if _, err := applyHostsPairMetadata(kongproto.HostRecord{HostID: "hostid:other"}, kongproto.HostsPairInput{
 		HostID: "hostid:target",
 	}); err == nil {
 		t.Fatal("expected mismatched paired host identity to be rejected")
@@ -169,9 +170,9 @@ func TestExchangePairingBundleEarlyWinSkipsSlowEndpoint(t *testing.T) {
 	fp := "sha256:" + strings.Repeat("1", 64)
 
 	fast := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(PairExchangeResult{
+		_ = json.NewEncoder(w).Encode(kongproto.PairExchangeResult{
 			Token: credential,
-			Host: HostCard{
+			Host: kongproto.HostCard{
 				HostID:         "host-early",
 				Label:          "Fast Host",
 				Endpoints:      []string{"https://192.168.1.50:8421"},
@@ -189,7 +190,7 @@ func TestExchangePairingBundleEarlyWinSkipsSlowEndpoint(t *testing.T) {
 	defer slow.Close()
 
 	start := time.Now()
-	rec, err := exchangePairingBundleWithClient(context.Background(), PairingBundle{
+	rec, err := exchangePairingBundleWithClient(context.Background(), kongproto.PairingBundle{
 		Version:   2,
 		HostID:    "host-early",
 		Label:     "Fast Host",

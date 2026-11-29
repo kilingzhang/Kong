@@ -178,11 +178,11 @@ func runStore(args []string) error {
 			counts[eng+"_sessions"] = n
 		}
 		return writeJSON(map[string]any{
-			"v":        2,
-			"engine":   "sqlite",
-			"store":    kongdb.FileName,
-			"revision": disk.Revision,
-			"counts":   counts,
+			"v":              2,
+			"engine":         "sqlite",
+			"store":          kongdb.FileName,
+			"revision":       disk.Revision,
+			"counts":         counts,
 			"project_fields": []string{"id", "name", "root_path", "created_at", "updated_at", "archived_at", "meta"},
 			"session_fields": []string{"id", "project_id", "thread_id", "title", "model", "reasoning_effort", "sandbox_mode", "engine", "status", "created_at", "updated_at", "archived_at"},
 			"note":           "Read-only SQLite metadata. Message bodies are not stored here and are never returned.",
@@ -218,7 +218,7 @@ func writeProjectRows(disk *storeDisk, limit int, includeArchived bool) error {
 			"created_at": project.CreatedAt,
 			"updated_at": project.UpdatedAt,
 			"archived":   project.ArchivedAt != nil,
-			"creation":  project.Meta["system"] == "creation",
+			"creation":   project.Meta["system"] == "creation",
 		}
 		if project.Meta != nil {
 			meta := make(map[string]string, len(project.Meta))

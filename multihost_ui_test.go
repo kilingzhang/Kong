@@ -23,6 +23,8 @@ import (
 	"kong/internal/transport/sshconfig"
 
 	"kong/internal/client/gateway"
+	"kong/internal/daemonctl"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 )
 
@@ -35,8 +37,8 @@ func TestRemoteGitBranchSidebarNoStormAndBackoff(t *testing.T) {
 	var failGit atomic.Bool
 
 	app := newApp()
-	app.server.cfg = kongrpc.Config{StateDir: t.TempDir()}
-	host := kongrpc.HostRecord{ID: "test-remote-git", Label: "Test Remote"}
+	app.server.cfg = daemonctl.Config{StateDir: t.TempDir()}
+	host := kongproto.HostRecord{ID: "test-remote-git", Label: "Test Remote"}
 	fg := newFakeGateway("ingress")
 	fg.HandleNode(host.ID, "fs.git_info", func(_ context.Context, _ string, params json.RawMessage) (any, error) {
 		gitCalls.Add(1)
@@ -106,8 +108,8 @@ func TestRemoteGitSummaryBackoffPreservesLastKnownSummary(t *testing.T) {
 	var failSummary atomic.Bool
 
 	app := newApp()
-	app.server.cfg = kongrpc.Config{StateDir: t.TempDir()}
-	host := kongrpc.HostRecord{ID: "test-remote-summary", Label: "Test Remote"}
+	app.server.cfg = daemonctl.Config{StateDir: t.TempDir()}
+	host := kongproto.HostRecord{ID: "test-remote-summary", Label: "Test Remote"}
 	fg := newFakeGateway("ingress")
 	fg.HandleNode(host.ID, "fs.git_summary", func(_ context.Context, _ string, _ json.RawMessage) (any, error) {
 		summaryCalls.Add(1)
@@ -165,7 +167,7 @@ func TestServerHubEntityQualificationAndMergedIndex(t *testing.T) {
 	}
 
 	a := newApp()
-	a.gw.hosts = []kongrpc.HostRecord{
+	a.gw.hosts = []kongproto.HostRecord{
 		{ID: "gpu-box", Label: "GPU Box", Endpoints: []string{"ssh://dev@gpu-box"}},
 		{ID: "ts-node", Label: "TS Node", Endpoints: []string{"https://ts-node.tail.ts.net"}},
 	}
@@ -247,7 +249,7 @@ func TestMultiHostSidebarShowsInlineMachineLabels(t *testing.T) {
 
 	// Enable multi-host mode with SSH (connected), Tailscale (needs install), and TCP (offline).
 	a.gw.mu.Lock()
-	a.gw.hosts = []kongrpc.HostRecord{
+	a.gw.hosts = []kongproto.HostRecord{
 		{ID: "gpu-box", Label: "GPU Box", Endpoints: []string{"ssh://dev@gpu-box"}},
 		{ID: "ts-node", Label: "Tailnet Mac", Endpoints: []string{"https://mac.tail.ts.net"}},
 		{ID: "edge-vm", Label: "Edge VM", Endpoints: []string{"tcp://10.0.0.8:9800"}},
@@ -403,9 +405,9 @@ func TestSidebarMetaRowOpticalAlignment(t *testing.T) {
 			},
 		}},
 	})
-	remote := kongrpc.HostRecord{ID: "gih", Label: "kong-lab-pc-01", Endpoints: []string{"ssh://dev@gih"}}
+	remote := kongproto.HostRecord{ID: "gih", Label: "kong-lab-pc-01", Endpoints: []string{"ssh://dev@gih"}}
 	a.gw.mu.Lock()
-	a.gw.hosts = []kongrpc.HostRecord{remote}
+	a.gw.hosts = []kongproto.HostRecord{remote}
 	a.gw.nodes[remote.ID] = &meshNodeState{serverConnState: serverConnState{record: remote, connected: true, transportKind: "ssh"}}
 	a.gw.mu.Unlock()
 	a.recordServerAgentIndex(remote.ID, agentsvc.IndexSnapshot{
@@ -546,8 +548,8 @@ func TestMultiHostPinnedSessionsAboveRecents(t *testing.T) {
 	a, tt := env.a, env.tt
 	tx := a.msg()
 
-	host := kongrpc.HostRecord{ID: "remote", Label: "Remote Mac"}
-	a.gw.hosts = []kongrpc.HostRecord{host}
+	host := kongproto.HostRecord{ID: "remote", Label: "Remote Mac"}
+	a.gw.hosts = []kongproto.HostRecord{host}
 	a.gw.nodes[host.ID] = &meshNodeState{serverConnState: serverConnState{record: host, connected: true, transportKind: "ssh"}}
 	a.recordLocalAgentIndex(env.svc.Index())
 	now := time.Now().UnixMilli()
@@ -638,9 +640,9 @@ func TestSettledSessionShowsPlainMachineLabel(t *testing.T) {
 	remoteSettledUpdated := now.Add(-12 * time.Hour).UnixMilli()
 	remoteSettled2Updated := now.Add(-5 * time.Minute).UnixMilli()
 
-	host := kongrpc.HostRecord{ID: "remote", Label: "Remote Mac"}
-	host2 := kongrpc.HostRecord{ID: "gpu", Label: "GPU Box"}
-	a.gw.hosts = []kongrpc.HostRecord{host, host2}
+	host := kongproto.HostRecord{ID: "remote", Label: "Remote Mac"}
+	host2 := kongproto.HostRecord{ID: "gpu", Label: "GPU Box"}
+	a.gw.hosts = []kongproto.HostRecord{host, host2}
 	a.gw.nodes[host.ID] = &meshNodeState{serverConnState: serverConnState{record: host, connected: true, transportKind: "ssh"}}
 	a.gw.nodes[host2.ID] = &meshNodeState{serverConnState: serverConnState{record: host2, connected: true, transportKind: "ssh"}}
 	localIdx := env.svc.Index()
@@ -839,7 +841,7 @@ func TestRemoteHostsSettingsEditorAndSSHImport(t *testing.T) {
 	a.subsystems.remoteHostsUI.editorOpen = false
 
 	// Verify ~/.ssh/config import modal with deduplication.
-	a.gw.hosts = []kongrpc.HostRecord{
+	a.gw.hosts = []kongproto.HostRecord{
 		{ID: "already", Label: "prod-1", Endpoints: []string{"ssh://prod-1"}},
 	}
 	a.subsystems.remoteHostsUI.sshImport.importOpen = true
@@ -883,7 +885,7 @@ func TestRemoteFolderPickerAndAttachmentStaging(t *testing.T) {
 	a.setActiveGateway(gateway.WrapKongdClient(localClient), localServerID, "Local", "local", 0)
 
 	a.gw.mu.Lock()
-	a.gw.hosts = []kongrpc.HostRecord{rec}
+	a.gw.hosts = []kongproto.HostRecord{rec}
 	a.gw.nodes[gpuSID] = &meshNodeState{
 		Summary: kongrpc.MeshNodeSummary{ID: rec.ID, HostID: remoteStatus.HostID, Label: "GPU Box", Online: true},
 		serverConnState: serverConnState{
@@ -1140,7 +1142,7 @@ func TestRemoteSessionSplitTerminalOpensSinglePane(t *testing.T) {
 	a.setActiveGateway(gateway.WrapKongdClient(localClient), localServerID, "Local", "local", 0)
 
 	a.gw.mu.Lock()
-	a.gw.hosts = []kongrpc.HostRecord{rec}
+	a.gw.hosts = []kongproto.HostRecord{rec}
 	a.gw.nodes[remoteSID] = &meshNodeState{
 		Summary: kongrpc.MeshNodeSummary{ID: rec.ID, HostID: remoteStatus.HostID, Label: "remote-mac", Online: true},
 		serverConnState: serverConnState{
@@ -1265,29 +1267,29 @@ func TestTailscaleCustomDomainTransportBadge(t *testing.T) {
 	if got := classifyEndpointTransport("https://api.example.com"); got != "https" {
 		t.Fatalf("ordinary https endpoint = %q, want https", got)
 	}
-	if got := classifyEndpointTransportWithNetwork("https://office-mac-remote.ts.example.net", kongrpc.NetworkStatus{
+	if got := classifyEndpointTransportWithNetwork("https://office-mac-remote.ts.example.net", kongproto.NetworkStatus{
 		DNSName: "office-mac.ts.example.net",
 	}); got != "tailscale" {
 		t.Fatalf("headscale peer sharing local MagicDNS suffix = %q, want tailscale", got)
 	}
-	if got := classifyEndpointTransportWithNetwork("https://api.example.com", kongrpc.NetworkStatus{
+	if got := classifyEndpointTransportWithNetwork("https://api.example.com", kongproto.NetworkStatus{
 		DNSName: "office-mac.ts.example.net",
 	}); got != "https" {
 		t.Fatalf("non-tailnet https endpoint should stay https, got %q", got)
 	}
-	if got := classifyConnectedTransport("https://office-mac-remote.ts.example.net", kongrpc.ServerStatus{
-		You: &kongrpc.Principal{Kind: "tailscale_owner", Transport: "tsnet", Path: "tailscale"},
+	if got := classifyConnectedTransport("https://office-mac-remote.ts.example.net", kongproto.ServerStatus{
+		You: &kongproto.Principal{Kind: "tailscale_owner", Transport: "tsnet", Path: "tailscale"},
 	}); got != "tailscale" {
 		t.Fatalf("connected tsnet principal = %q, want tailscale", got)
 	}
-	if got := classifyConnectedTransport("https://office-mac-remote.ts.example.net", kongrpc.ServerStatus{
-		Network: kongrpc.NetworkStatus{DNSName: "office-mac-remote.ts.example.net"},
+	if got := classifyConnectedTransport("https://office-mac-remote.ts.example.net", kongproto.ServerStatus{
+		Network: kongproto.NetworkStatus{DNSName: "office-mac-remote.ts.example.net"},
 	}); got != "tailscale" {
 		t.Fatalf("connected matching Network.DNSName = %q, want tailscale", got)
 	}
-	if got := classifyConnectedTransport("https://api.example.com", kongrpc.ServerStatus{
-		You:     &kongrpc.Principal{Kind: "paired_bearer", Transport: "tcp", Path: "tcp"},
-		Network: kongrpc.NetworkStatus{DNSName: "other.ts.example.net"},
+	if got := classifyConnectedTransport("https://api.example.com", kongproto.ServerStatus{
+		You:     &kongproto.Principal{Kind: "paired_bearer", Transport: "tcp", Path: "tcp"},
+		Network: kongproto.NetworkStatus{DNSName: "other.ts.example.net"},
 	}); got != "https" {
 		t.Fatalf("connected non-tailscale https = %q, want https", got)
 	}
@@ -1298,31 +1300,31 @@ func TestTailscaleCustomDomainTransportBadge(t *testing.T) {
 	a.prefs.Interface.Motion = int(motionOff)
 	a.motion = int(motionOff)
 	a.server.connected = true
-	a.server.status = kongrpc.ServerStatus{
+	a.server.status = kongproto.ServerStatus{
 		Running: true,
-		Network: kongrpc.NetworkStatus{
+		Network: kongproto.NetworkStatus{
 			SignedIn: true,
 			DNSName:  "office-mac.ts.example.net",
 		},
 	}
 
-	devRemoteRec := kongrpc.HostRecord{
+	devRemoteRec := kongproto.HostRecord{
 		ID:        "host:office-mac",
 		Label:     "office-mac",
 		Endpoints: []string{"https://office-mac-remote.ts.example.net"},
 	}
 	a.gw.mu.Lock()
-	a.gw.hosts = []kongrpc.HostRecord{devRemoteRec}
+	a.gw.hosts = []kongproto.HostRecord{devRemoteRec}
 	a.gw.nodes[devRemoteRec.ID] = &meshNodeState{serverConnState: serverConnState{
 		record:         devRemoteRec,
 		connected:      true,
 		activeEndpoint: "https://office-mac-remote.ts.example.net",
 		// Simulate stale pre-connect classification to ensure hostTransportKind still resolves Tailscale.
 		transportKind: "https",
-		status: kongrpc.ServerStatus{
+		status: kongproto.ServerStatus{
 			Running: true,
-			You:     &kongrpc.Principal{Kind: "tailscale_owner", Transport: "tsnet", Path: "tailscale"},
-			Network: kongrpc.NetworkStatus{DNSName: "office-mac-remote.ts.example.net"},
+			You:     &kongproto.Principal{Kind: "tailscale_owner", Transport: "tsnet", Path: "tailscale"},
+			Network: kongproto.NetworkStatus{DNSName: "office-mac-remote.ts.example.net"},
 		},
 	}}
 	a.gw.mu.Unlock()
@@ -1370,13 +1372,13 @@ func TestLocalHostDisconnectRecoveryAndLocalizedHostError(t *testing.T) {
 	a.server.connected = false
 	a.server.connLife.stopRequested = true
 
-	remoteRec := kongrpc.HostRecord{
+	remoteRec := kongproto.HostRecord{
 		ID:        "host:office-mac",
 		Label:     "office-mac",
 		Endpoints: []string{"https://office-mac-remote.ts.example.net"},
 	}
 	a.gw.mu.Lock()
-	a.gw.hosts = []kongrpc.HostRecord{remoteRec}
+	a.gw.hosts = []kongproto.HostRecord{remoteRec}
 	a.gw.nodes[remoteRec.ID] = &meshNodeState{serverConnState: serverConnState{
 		record:        remoteRec,
 		connected:     true,
@@ -1418,7 +1420,7 @@ func TestLocalHostDisconnectRecoveryAndLocalizedHostError(t *testing.T) {
 	}
 
 	// 3. Verify callCodexRPC awaits an in-flight local reconnect so archiving succeeds once connected.
-	cfg, err := kongrpc.ResolveConfig(kongrpc.Config{StateDir: localState})
+	cfg, err := daemonctl.ResolveConfig(daemonctl.Config{StateDir: localState})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1435,7 +1437,7 @@ func TestLocalHostDisconnectRecoveryAndLocalizedHostError(t *testing.T) {
 		<-done
 	}()
 	waitUntil(t, 3*time.Second, func() bool {
-		st, pErr := kongrpc.ProbeStatus(ctx, cfg.SocketPath)
+		st, pErr := daemonctl.ProbeStatus(ctx, cfg.SocketPath)
 		return pErr == nil && st.Running
 	})
 
@@ -1500,7 +1502,7 @@ func TestLocalHostDisconnectRecoveryAndLocalizedHostError(t *testing.T) {
 
 func TestRemoteHostAgentIndexDeltaEvent(t *testing.T) {
 	a := newApp()
-	a.server.cfg = kongrpc.Config{StateDir: t.TempDir()}
+	a.server.cfg = daemonctl.Config{StateDir: t.TempDir()}
 	defer a.shutdownRemoteHub()
 
 	sid := "host:delta-remote"
@@ -1512,7 +1514,7 @@ func TestRemoteHostAgentIndexDeltaEvent(t *testing.T) {
 		},
 	})
 	a.gw.nodes[sid] = &meshNodeState{serverConnState: serverConnState{
-		record:     kongrpc.HostRecord{ID: sid, Label: "Remote Delta"},
+		record:     kongproto.HostRecord{ID: sid, Label: "Remote Delta"},
 		connected:  true,
 		gen:        3,
 		agentIndex: baseSnap,
@@ -1547,7 +1549,7 @@ func TestRemoteHostAgentIndexDeltaEvent(t *testing.T) {
 
 func TestRemoteMutationOmittedIndexPreservesPeerSessions(t *testing.T) {
 	a := newApp()
-	a.server.cfg = kongrpc.Config{StateDir: t.TempDir()}
+	a.server.cfg = daemonctl.Config{StateDir: t.TempDir()}
 	defer a.shutdownRemoteHub()
 
 	const sid = "host:peer-dev"
@@ -1557,7 +1559,7 @@ func TestRemoteMutationOmittedIndexPreservesPeerSessions(t *testing.T) {
 	})
 	a.setTestGateway(fg)
 	a.gw.nodes[sid] = &meshNodeState{serverConnState: serverConnState{
-		record:    kongrpc.HostRecord{ID: sid, Label: "Dev"},
+		record:    kongproto.HostRecord{ID: sid, Label: "Dev"},
 		connected: true,
 		gen:       1,
 	}}

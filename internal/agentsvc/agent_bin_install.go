@@ -491,10 +491,10 @@ type githubReleaseJSON struct {
 }
 
 type customReleaseFeedJSON struct {
-	Version    string                       `json:"version"`
-	Prerelease bool                         `json:"prerelease"`
+	Version    string                          `json:"version"`
+	Prerelease bool                            `json:"prerelease"`
 	Assets     map[string]ProviderReleaseAsset `json:"assets"`
-	Releases   []customReleaseFeedJSON      `json:"releases,omitempty"`
+	Releases   []customReleaseFeedJSON         `json:"releases,omitempty"`
 }
 
 func (s *Service) fetchLatestCodexRelease(ctx context.Context, channel string) (*ProviderReleaseAsset, error) {

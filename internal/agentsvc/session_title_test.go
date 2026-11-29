@@ -1,17 +1,16 @@
 package agentsvc_test
 
 import (
-	"kong/internal/agentsvc"
-	"kong/internal/agentsvc/codex"
 	"context"
 	"encoding/json"
+	"kong/internal/agentsvc"
+	"kong/internal/agentsvc/codex"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
-
 )
 
 type threadSampleParams struct {
@@ -94,7 +93,10 @@ func TestAutoSessionTitleGeneration(t *testing.T) {
 			})
 			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, true, nil
 		case "thread/name/set":
-			var p struct{ ThreadID string `json:"threadId"`; Name string `json:"name"` }
+			var p struct {
+				ThreadID string `json:"threadId"`
+				Name     string `json:"name"`
+			}
 			_ = json.Unmarshal(req.Params, &p)
 			mu.Lock()
 			upstreamSet = append(upstreamSet, p.Name)
@@ -259,7 +261,10 @@ func TestForkSessionGeneratesTitleAfterFirstMessage(t *testing.T) {
 			})
 			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, true, nil
 		case "thread/name/set":
-			var p struct{ ThreadID string `json:"threadId"`; Name string `json:"name"` }
+			var p struct {
+				ThreadID string `json:"threadId"`
+				Name     string `json:"name"`
+			}
 			_ = json.Unmarshal(req.Params, &p)
 			mu.Lock()
 			nameSets = append(nameSets, p.Name)

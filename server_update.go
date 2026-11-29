@@ -10,7 +10,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/client/hostsys"
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
 )
 
 // appServerDomain returns the server source domain embedded in this app
@@ -54,7 +54,7 @@ func bundleServerDomain(plistPath string) string {
 // noteServerUpdateStatus reconciles this app's server build with the running
 // server and drives the graceful update policy: an idle server restarts on its
 // own, a busy one asks first, and a UI-only update leaves it untouched.
-func (a *app) noteServerUpdateStatus(st kongrpc.ServerStatus) {
+func (a *app) noteServerUpdateStatus(st kongproto.ServerStatus) {
 	s := &a.server
 	local := strings.TrimSpace(a.appServerDomain())
 	running := strings.TrimSpace(st.ServerDomain)

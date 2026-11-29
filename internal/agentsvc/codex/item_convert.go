@@ -441,14 +441,14 @@ func convertExtraThreadItem(raw protocol.ThreadItem) (agentsvc.TurnItem, bool) {
 	switch it := raw.(type) {
 	case *protocol.EnteredReviewModeThreadItem:
 		return agentsvc.TurnItem{
-			ID:          it.ID,
-			Kind:        "review_entered",
-			Source:      "entered",
-			Text:        it.Review,
-			StartedAtMs: derefInt64Ptr(it.StartedAtMs),
+			ID:            it.ID,
+			Kind:          "review_entered",
+			Source:        "entered",
+			Text:          it.Review,
+			StartedAtMs:   derefInt64Ptr(it.StartedAtMs),
 			CompletedAtMs: derefInt64Ptr(it.CompletedAtMs),
-			DurationMs:  durationFromMsPtrs(it.StartedAtMs, it.CompletedAtMs),
-			Status:      "completed",
+			DurationMs:    durationFromMsPtrs(it.StartedAtMs, it.CompletedAtMs),
+			Status:        "completed",
 		}, true
 	case *protocol.ExitedReviewModeThreadItem:
 		return agentsvc.TurnItem{

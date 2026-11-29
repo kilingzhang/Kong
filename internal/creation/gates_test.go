@@ -471,13 +471,13 @@ func TestPlanGate1TestsIncrementalSelection(t *testing.T) {
 	t.Parallel()
 	repo := t.TempDir()
 	writeTestRepoTree(t, repo, map[string]string{
-		"go.mod":                         "module kong\n\ngo 1.24\n",
-		"creation_ui.go":                "package main\n",
-		"creation_test.go":              "package main\nimport \"testing\"\nfunc TestCreationAlpha(t *testing.T) {}\nfunc TestCreationBeta(t *testing.T) {}\n",
-		"other_test.go":                  "package main\nimport \"testing\"\nfunc TestOtherSlow(t *testing.T) {}\n",
+		"go.mod":                          "module kong\n\ngo 1.24\n",
+		"creation_ui.go":                  "package main\n",
+		"creation_test.go":                "package main\nimport \"testing\"\nfunc TestCreationAlpha(t *testing.T) {}\nfunc TestCreationBeta(t *testing.T) {}\n",
+		"other_test.go":                   "package main\nimport \"testing\"\nfunc TestOtherSlow(t *testing.T) {}\n",
 		"internal/creation/gates.go":      "package creation\n",
 		"internal/creation/gates_test.go": "package creation\nimport \"testing\"\nfunc TestGateUnit(t *testing.T) {}\n",
-		"internal/termsvc/service.go":    "package termsvc\n",
+		"internal/termsvc/service.go":     "package termsvc\n",
 	})
 
 	// 0 modified files -> skip full-repo test suite (static vet/i18n already covered).

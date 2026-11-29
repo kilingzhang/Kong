@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/daemonctl"
 	"kong/internal/kongrpc"
 )
 
@@ -87,7 +88,7 @@ func TestArtideckArtifactsProfileUpgradeCompactionBootstrapAndLifecycleEvents(t 
 		t.Fatal(err)
 	}
 
-	srv, err := NewServer(kongrpc.Config{StateDir: stateDir, DisableMCPHTTP: true}, nil)
+	srv, err := NewServer(daemonctl.Config{StateDir: stateDir, DisableMCPHTTP: true}, nil)
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
 	}
@@ -327,7 +328,7 @@ func TestArtideckReconcileMigratesLegacyRyugiInstall(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	srv, err := NewServer(kongrpc.Config{StateDir: stateDir, DisableMCPHTTP: true}, nil)
+	srv, err := NewServer(daemonctl.Config{StateDir: stateDir, DisableMCPHTTP: true}, nil)
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
 	}

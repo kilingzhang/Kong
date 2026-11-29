@@ -4,12 +4,13 @@ package kongd
 
 import (
 	"context"
+	"errors"
 	"io"
-	"kong/internal/kongrpc"
+	"kong/internal/daemonctl"
+	"kong/internal/kongproto"
 	"log"
 	"os"
 	"path/filepath"
-	"errors"
 	"runtime"
 	"strings"
 	"syscall"
@@ -19,7 +20,7 @@ import (
 
 func TestServerStopRefusesWhileDesktopShared(t *testing.T) {
 	env := newRemoteHostTestEnv(t, true)
-	srv, err := NewServer(kongrpc.Config{StateDir: t.TempDir()}, nil)
+	srv, err := NewServer(daemonctl.Config{StateDir: t.TempDir()}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,11 +28,11 @@ func TestServerStopRefusesWhileDesktopShared(t *testing.T) {
 	srv.remoteHost = env.mgr
 
 	subj := env.localUI(env.mgr)
-	res := mustStart(t, env.mgr, subj, kongrpc.RemoteHostCaptureOptions{Target: kongrpc.RemoteHostTarget{Kind: "display", DisplayID: 1}})
+	res := mustStart(t, env.mgr, subj, kongproto.RemoteHostCaptureOptions{Target: kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}})
 	if err := env.mgr.AttachViewer(newViewer(env.mgr, res.SessionID, subj)); err != nil {
 		t.Fatal(err)
 	}
-	if apiErr := srv.stopBlockedLocked(false); apiErr == nil || apiErr.Code != kongrpc.ErrCodeConflict {
+	if apiErr := srv.stopBlockedLocked(false); apiErr == nil || apiErr.Code != kongproto.ErrCodeConflict {
 		t.Fatalf("stop guard = %+v, want conflict", apiErr)
 	}
 	if apiErr := srv.stopBlockedLocked(true); apiErr != nil {
@@ -49,7 +50,7 @@ func TestServerRunCleansSocketOnImmediateSIGTERM(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	sockPath := filepath.Join(dir, "s.sock")
-	srv, err := NewServer(kongrpc.Config{
+	srv, err := NewServer(daemonctl.Config{
 		StateDir:   dir,
 		SocketPath: sockPath,
 		Endpoint:   "unix://" + sockPath,
@@ -68,7 +69,7 @@ func TestServerRunCleansSocketOnImmediateSIGTERM(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		pCtx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-		st, pErr := kongrpc.ProbeStatus(pCtx, sockPath)
+		st, pErr := daemonctl.ProbeStatus(pCtx, sockPath)
 		cancel()
 		if pErr == nil && st.Running {
 			break
@@ -101,7 +102,7 @@ func TestServerRunCleansSocketOnImmediateSIGTERM(t *testing.T) {
 
 func TestServerRefusesCorruptPersistentState(t *testing.T) {
 	t.Parallel()
-	cfg, err := kongrpc.ResolveConfig(kongrpc.Config{StateDir: t.TempDir()})
+	cfg, err := daemonctl.ResolveConfig(daemonctl.Config{StateDir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}

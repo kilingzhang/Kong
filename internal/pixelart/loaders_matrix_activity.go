@@ -365,7 +365,7 @@ func matrixLaunchLevels(nowMs int64) (levels [7][7]float32, bloomX, bloomY, bloo
 		if p < 0.58 {
 			peakP := 0.20 + dc*0.08
 			dp := (p - peakP) / 0.14
-			blast = float32((0.40 - 0.08*dc) * math.Exp(-(dp*dp)))
+			blast = float32((0.40 - 0.08*dc) * math.Exp(-(dp * dp)))
 		}
 		levels[6][col] = clamp01(base + blast)
 	}

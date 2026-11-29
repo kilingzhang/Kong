@@ -165,18 +165,18 @@ func (e *ExtensionEventMeta) Clone() *ExtensionEventMeta {
 // ExtensionInboxItem persists a pending external review/comment event in a session's inbox
 // so events arriving while a Swarm or standard turn is busy are never dropped.
 type ExtensionInboxItem struct {
-	ID           string            `json:"id"`
-	EventID      string            `json:"event_id"`
-	PluginID     string            `json:"plugin_id"`
-	SessionID    string            `json:"session_id"`
-	ProjectRoot  string            `json:"project_root,omitempty"`
-	ArtifactSlug string            `json:"artifact_slug,omitempty"`
-	EventType    string            `json:"event_type"`
-	Title        string            `json:"title"`
-	WakeMessage  string            `json:"wake_message"`
-	DeliveryMode string            `json:"delivery_mode,omitempty"` // "queue" | "steer" | "notify_only"
-	ReceiptToken string            `json:"receipt_token,omitempty"`
-	Artifact     *ArtifactCardMeta `json:"artifact,omitempty"`
+	ID               string            `json:"id"`
+	EventID          string            `json:"event_id"`
+	PluginID         string            `json:"plugin_id"`
+	SessionID        string            `json:"session_id"`
+	ProjectRoot      string            `json:"project_root,omitempty"`
+	ArtifactSlug     string            `json:"artifact_slug,omitempty"`
+	EventType        string            `json:"event_type"`
+	Title            string            `json:"title"`
+	WakeMessage      string            `json:"wake_message"`
+	DeliveryMode     string            `json:"delivery_mode,omitempty"` // "queue" | "steer" | "notify_only"
+	ReceiptToken     string            `json:"receipt_token,omitempty"`
+	Artifact         *ArtifactCardMeta `json:"artifact,omitempty"`
 	RawPayload       json.RawMessage   `json:"raw_payload,omitempty"`
 	CreatedAtMs      int64             `json:"created_at_ms"`
 	ConsumedAtMs     *int64            `json:"consumed_at_ms,omitempty"`
@@ -206,8 +206,8 @@ type DeliverExtensionEventInput struct {
 	Body             string            `json:"body,omitempty"`
 	DisplaySummary   string            `json:"display_summary,omitempty"`
 	DeliveryMode     string            `json:"delivery_mode,omitempty"` // "wake_or_queue" | "steer_if_busy" | "notify_only"
-	ReceiptToken string            `json:"receipt_token,omitempty"`
-	ArtifactRef  *ArtifactCardMeta `json:"artifact_ref,omitempty"`
+	ReceiptToken     string            `json:"receipt_token,omitempty"`
+	ArtifactRef      *ArtifactCardMeta `json:"artifact_ref,omitempty"`
 }
 
 // NormalizedSessionID returns the target session ID across Protocol v1 and Kong fields.

@@ -17,7 +17,9 @@ import (
 	"sync"
 	"time"
 
+	"kong/internal/daemonctl"
 	"kong/internal/kongd"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/termsvc"
 )
@@ -91,7 +93,7 @@ func updatePushCommand(target cliTarget, args []string) int {
 		return 2
 	}
 
-	resolvedLocal, err := kongrpc.ResolveConfig(kongrpc.Config{StateDir: strings.TrimSpace(*stateDir)})
+	resolvedLocal, err := daemonctl.ResolveConfig(daemonctl.Config{StateDir: strings.TrimSpace(*stateDir)})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "update push: resolve local config: %v\n", err)
 		return 1
@@ -507,7 +509,7 @@ func pushBundleToMeshHost(opts meshPushTargetOptions) meshHostPushResult {
 	return finish(res)
 }
 
-func looksLikeMacOSHost(st kongrpc.ServerStatus) bool {
+func looksLikeMacOSHost(st kongproto.ServerStatus) bool {
 	if strings.Contains(st.ResponsiblePath, ".app/") {
 		return true
 	}

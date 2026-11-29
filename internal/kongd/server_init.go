@@ -5,8 +5,10 @@ package kongd
 import (
 	"context"
 	"kong/internal/agentsvc"
+	"kong/internal/daemonctl"
 	"kong/internal/devicesvc"
 	"kong/internal/kongdb"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/resourcediag"
 	"kong/internal/termsvc"
@@ -19,7 +21,7 @@ import (
 
 func (s *Server) buildAgentServiceOptions(
 	db *kongdb.DB,
-	resolved kongrpc.Config,
+	resolved daemonctl.Config,
 	exePath string,
 	recordResource func(resourcediag.Event),
 ) agentsvc.Options {
@@ -40,10 +42,10 @@ func (s *Server) buildAgentServiceOptions(
 		StateDir:                resolved.StateDir,
 		ServerSocketPath:        resolved.SocketPath,
 		ServerEndpoint:          resolved.Endpoint,
-		Version:                 kongrpc.Version,
-		CodexTransportFactory:   resolved.CodexTransportFactory,
-		AntigravityConnFactory:  resolved.AntigravityConnFactory,
-		ClaudeProbeFunc:         resolved.ClaudeProbe,
+		Version:                 kongproto.Version,
+		CodexTransportFactory:   s.deps.CodexTransportFactory,
+		AntigravityConnFactory:  s.deps.AntigravityConnFactory,
+		ClaudeProbeFunc:         s.deps.ClaudeProbe,
 		OnIndexChanged: func(snap agentsvc.IndexSnapshot) {
 			wireSnap := agentsvc.ProjectIndexForWire(snap)
 			s.mu.Lock()
@@ -163,7 +165,7 @@ func (s *Server) buildAgentServiceOptions(
 }
 
 func (s *Server) initUsageAndTerminalServices(
-	resolved kongrpc.Config,
+	resolved daemonctl.Config,
 	hostID string,
 	recordResource func(resourcediag.Event),
 ) error {
@@ -171,7 +173,7 @@ func (s *Server) initUsageAndTerminalServices(
 	usageSvc, err := usagesvc.New(usagesvc.Options{
 		StateDir:             resolved.StateDir,
 		HostID:               hostID,
-		AllowNetworkFetch:    resolved.CodexTransportFactory == nil,
+		AllowNetworkFetch:    s.deps.CodexTransportFactory == nil,
 		ClaudeBinaryResolver: agentSvc.ResolveClaudeBinaryPath,
 		ClaudeConfigDirs:     agentSvc.ClaudeConfigDirs,
 		GrokBinaryResolver: func(ctx context.Context) string {
@@ -217,7 +219,7 @@ func (s *Server) initUsageAndTerminalServices(
 	return nil
 }
 
-func (s *Server) registerCoreModulesAndDevices(db *kongdb.DB, resolved kongrpc.Config, logger *log.Logger) {
+func (s *Server) registerCoreModulesAndDevices(db *kongdb.DB, resolved daemonctl.Config, logger *log.Logger) {
 	agentSvc := s.agent
 	for _, mod := range []ServerModule{
 		newFuncServerModule("resource_protection", func(srv *Server) error { srv.registerResourceProtectionMethods(); return nil }, nil),
@@ -257,12 +259,12 @@ func (s *Server) registerCoreModulesAndDevices(db *kongdb.DB, resolved kongrpc.C
 			}
 			sentPrompt, transformed, tErr := s.translator.BeforeTurnSend(ctx, sessionID, engine, prompt, skipTranslation)
 			if tErr != nil {
-				return prompt, false, kongrpc.NewAPIError(kongrpc.ErrCodeTranslationFailed, 502, tErr.Error())
+				return prompt, false, kongproto.NewAPIError(kongproto.ErrCodeTranslationFailed, 502, tErr.Error())
 			}
 			return sentPrompt, transformed, nil
 		})
 	}
-	s.docs.onMeshProfileUpdated = func(p kongrpc.MeshProfile) {
+	s.docs.onMeshProfileUpdated = func(p kongproto.MeshProfile) {
 		if s.transports.peerHub != nil {
 			s.transports.peerHub.BroadcastMeshProfile(p)
 		}
@@ -315,7 +317,7 @@ func (s *Server) registerCoreModulesAndDevices(db *kongdb.DB, resolved kongrpc.C
 	}
 }
 
-func (s *Server) initNetworkAndExtensions(resolved kongrpc.Config, logger *log.Logger) error {
+func (s *Server) initNetworkAndExtensions(resolved daemonctl.Config, logger *log.Logger) error {
 	agentSvc := s.agent
 	s.network.State = "disabled"
 	directSvc, tlsFP, err := newDirectListenerService(s)
@@ -328,15 +330,16 @@ func (s *Server) initNetworkAndExtensions(resolved kongrpc.Config, logger *log.L
 	s.network.TLSFingerprint = tlsFP
 	s.transports.tailnet = newTailnetService(s)
 	s.transports.pairing = newPairingService(s.cfg.StateDir)
-	remoteHostEnv := kongrpc.RemoteHostEnvironment{}
-	if resolved.RemoteHostEnv != nil {
-		remoteHostEnv = *resolved.RemoteHostEnv
+	remoteHostEnv := kongproto.RemoteHostEnvironment{}
+	if s.deps.RemoteHostEnv != nil {
+		remoteHostEnv = *s.deps.RemoteHostEnv
 	}
 	if remoteHostEnv.Backend == nil {
-		remoteHostEnv.Backend = remoteHostBackendFor(resolved)
+		remoteHostEnv.Backend = remoteHostBackendFor(s.deps)
 	}
-	if resolved.LocalUIVerifier == nil {
-		resolved.LocalUIVerifier = newRemoteHostLocalUIVerifier(remoteHostEnv.Backend)
+	localUIVerifier := s.deps.LocalUIVerifier
+	if localUIVerifier == nil {
+		localUIVerifier = newRemoteHostLocalUIVerifier(remoteHostEnv.Backend)
 	}
 	if remoteHostEnv.Permissions == nil {
 		remoteHostEnv.Permissions = remoteHostDefaultPermissions()
@@ -350,7 +353,7 @@ func (s *Server) initNetworkAndExtensions(resolved kongrpc.Config, logger *log.L
 		ServerUI:        resolved.ServerUI,
 		Env:             remoteHostEnv,
 		Logger:          logger,
-		LocalUIVerifier: resolved.LocalUIVerifier,
+		LocalUIVerifier: localUIVerifier,
 		DeviceLookup:    s.transports.pairing.pairedCredentialByID,
 	})
 	if err != nil {
@@ -394,6 +397,6 @@ func (s *Server) initNetworkAndExtensions(resolved kongrpc.Config, logger *log.L
 	s.lifecycle.artideckUpdateContext, s.lifecycle.artideckUpdateCancel = context.WithCancel(context.Background())
 	agentSvc.SetExtensionBridge(extMgr)
 	s.registerExtensionMethods()
-	s.commandResults = make(map[string]kongrpc.CommandResult)
+	s.commandResults = make(map[string]kongproto.CommandResult)
 	return nil
 }

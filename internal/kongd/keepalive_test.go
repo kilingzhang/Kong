@@ -5,6 +5,8 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"io"
+	"kong/internal/daemonctl"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"log"
 	"net"
@@ -15,10 +17,8 @@ import (
 	"time"
 )
 
-
-
 func TestMobileClientReconnectGracePeriod(t *testing.T) {
-	srv, err := NewServer(kongrpc.Config{
+	srv, err := NewServer(daemonctl.Config{
 		StateDir:       t.TempDir(),
 		SocketPath:     t.TempDir() + "/kong.sock",
 		Endpoint:       "unix://" + t.TempDir() + "/kong.sock",
@@ -33,7 +33,7 @@ func TestMobileClientReconnectGracePeriod(t *testing.T) {
 	srv.clients["ios-1"] = &clientState{
 		ID:             "ios-1",
 		ReconnectToken: "tok-ios",
-		Info:           &kongrpc.ClientSelfInfo{Platform: "ios"},
+		Info:           &kongproto.ClientSelfInfo{Platform: "ios"},
 		DisconnectedAt: now.Add(-2 * time.Minute),
 	}
 	srv.tokens["tok-ios"] = "ios-1"
@@ -41,7 +41,7 @@ func TestMobileClientReconnectGracePeriod(t *testing.T) {
 	srv.clients["mac-1"] = &clientState{
 		ID:             "mac-1",
 		ReconnectToken: "tok-mac",
-		Info:           &kongrpc.ClientSelfInfo{Platform: "macos"},
+		Info:           &kongproto.ClientSelfInfo{Platform: "macos"},
 		DisconnectedAt: now.Add(-2 * time.Minute),
 	}
 	srv.tokens["tok-mac"] = "mac-1"
@@ -146,7 +146,7 @@ func TestClientPingAndKeepAliveDetectsSilentDrop(t *testing.T) {
 	tcpAddr := ln.Addr().String()
 	_ = ln.Close()
 
-	srv, err := NewServer(kongrpc.Config{
+	srv, err := NewServer(daemonctl.Config{
 		StateDir:       stateDir,
 		SocketPath:     sockPath,
 		Endpoint:       "unix://" + sockPath,
@@ -268,8 +268,8 @@ func TestWSLargeFragmentedMessageAllowsInterleavedPingPong(t *testing.T) {
 	// while control frames (Ping/Pong) remain small and must interleave between
 	// 64 KiB data fragments without waiting for the entire message to finish.
 	paced := &pacingConn{Conn: a, delay: 60 * time.Millisecond}
-	sender := kongrpc.NewWSConn(paced, nil, false, "", true, kongrpc.MaxMessageBytes, kongrpc.Principal{})
-	receiver := kongrpc.NewWSConn(b, nil, true, "", true, kongrpc.MaxMessageBytes, kongrpc.Principal{})
+	sender := kongrpc.NewWSConn(paced, nil, false, "", true, kongproto.MaxMessageBytes, kongproto.Principal{})
+	receiver := kongrpc.NewWSConn(b, nil, true, "", true, kongproto.MaxMessageBytes, kongproto.Principal{})
 
 	// Random base64 text is incompressible, forcing deflate output > 256 KiB (5+ 64 KiB fragments).
 	raw := make([]byte, 240*1024)
@@ -371,7 +371,7 @@ func TestClientWriteErrorForceClosesZombieSocket(t *testing.T) {
 	tcpAddr := ln.Addr().String()
 	_ = ln.Close()
 
-	srv, err := NewServer(kongrpc.Config{
+	srv, err := NewServer(daemonctl.Config{
 		StateDir:       stateDir,
 		SocketPath:     sockPath,
 		Endpoint:       "unix://" + sockPath,
@@ -458,8 +458,8 @@ func TestWSReadMessageFailsOnBrokenPongWrite(t *testing.T) {
 	wrappedB := &failWriteConn{Conn: b}
 	wrappedB.failWrites.Store(true)
 
-	sender := kongrpc.NewWSConn(a, nil, false, "", false, kongrpc.MaxMessageBytes, kongrpc.Principal{})
-	receiver := kongrpc.NewWSConn(wrappedB, nil, true, "", false, kongrpc.MaxMessageBytes, kongrpc.Principal{})
+	sender := kongrpc.NewWSConn(a, nil, false, "", false, kongproto.MaxMessageBytes, kongproto.Principal{})
+	receiver := kongrpc.NewWSConn(wrappedB, nil, true, "", false, kongproto.MaxMessageBytes, kongproto.Principal{})
 
 	readErrCh := make(chan error, 1)
 	go func() {
@@ -505,7 +505,7 @@ func TestExtensionManagerProbeNodeRuntimeCachesResult(t *testing.T) {
 	dir := t.TempDir()
 	var pathCalls atomic.Int32
 	mgr, err := NewExtensionManager(ExtensionManagerOptions{
-		Config: kongrpc.Config{StateDir: dir},
+		Config: daemonctl.Config{StateDir: dir},
 		MergedPathFunc: func() string {
 			pathCalls.Add(1)
 			return ""
@@ -540,7 +540,7 @@ func TestServerBootstrapLiteSkipsHeavyDesktopFields(t *testing.T) {
 	_ = ln.Close()
 
 	sockPath := dir + "/kong.sock"
-	srv, err := NewServer(kongrpc.Config{
+	srv, err := NewServer(daemonctl.Config{
 		StateDir:       dir,
 		SocketPath:     sockPath,
 		Endpoint:       "unix://" + sockPath,
@@ -611,11 +611,11 @@ func TestServerBootstrapLiteSkipsHeavyDesktopFields(t *testing.T) {
 }
 
 func TestRemoteKeepalivePongWaitAndPingPongRTT(t *testing.T) {
-	if got := (&controlConn{principal: kongrpc.Principal{Transport: "unix"}}).keepalivePongWait(); got != keepalivePongWait {
+	if got := (&controlConn{principal: kongproto.Principal{Transport: "unix"}}).keepalivePongWait(); got != keepalivePongWait {
 		t.Fatalf("unix keepalivePongWait = %v, want %v", got, keepalivePongWait)
 	}
 	for _, tr := range []string{"p2p", "tailnet", "tailnet-serve", "relay"} {
-		if got := (&controlConn{principal: kongrpc.Principal{Transport: tr}}).keepalivePongWait(); got != keepalivePongWaitRemote {
+		if got := (&controlConn{principal: kongproto.Principal{Transport: tr}}).keepalivePongWait(); got != keepalivePongWaitRemote {
 			t.Fatalf("%s keepalivePongWait = %v, want %v", tr, got, keepalivePongWaitRemote)
 		}
 	}
@@ -629,7 +629,7 @@ func TestRemoteKeepalivePongWaitAndPingPongRTT(t *testing.T) {
 
 	dir := t.TempDir()
 	sock := dir + "/kong.sock"
-	srv, err := NewServer(kongrpc.Config{
+	srv, err := NewServer(daemonctl.Config{
 		StateDir:       dir,
 		SocketPath:     sock,
 		Endpoint:       "unix://" + sock,

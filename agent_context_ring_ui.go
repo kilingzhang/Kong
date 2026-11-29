@@ -194,46 +194,46 @@ func (a *app) renderAgentContextRingControl(c *ui.Context, args agentContextRing
 
 	phonePopoverOrSheet(c, ctxBtn, phonePopoverSheetOpts{key: "context-ring-sheet-" + blk.ID, open: &pv.reqDeck.contextPopoverOpen, title: tx.AgentContextTitle(),
 		sheetBg: cardBg, borderCol: cardBorder, onOpenSheet: func() { pv.compFocus.composerFocused = false }}, func(panel ui.Element, sheet bool) {
-			c.OnWindowShortcut(0, ui.KeyEscape, func() {
-				pv.reqDeck.contextPopoverOpen = false
-			})
-			now := c.Now()
-			snapNow := disableMotion || c.Instant()
-			if !sheet {
-				styleAgentContextPopoverPanel(t, panel, ctxBtn, cardBg, cardBorder, tx.AgentContextTitle())
-			}
-
-			hasBreakdown := agentContextHasBreakdown(tu)
-			cats := agentContextCategories(t.Dark, p, tx, tu, used)
-			targetSegs := computeAgentContextSegments(cats, used, frac)
-
-			animSt := advanceAgentContextSweep(loc, targetSegs, used, frac, now, snapNow)
-			detectedHover, needHoverFrame := resolveAndSmoothContextHover(c, panel, loc, ctxHoverInput{
-				cats: cats, used: used, now: now, hasBreakdown: hasBreakdown, snapNow: snapNow,
-			})
-			if animSt.needFrame || needHoverFrame {
-				c.AnimationFrame()
-			}
-			a.renderAgentContextPopoverMainBody(c, args, loc, &ctxPopoverBodyState{
-				cats:          cats,
-				used:          used,
-				limit:         limit,
-				ringCol:       ringCol,
-				detectedHover: detectedHover,
-				sweepProgress: animSt.sweepProgress,
-				hasBreakdown:  hasBreakdown,
-				snapNow:       snapNow,
-				sheet:         sheet,
-			})
-			renderAgentContextTelemetryStrip(c, args, tu, sheet)
-			ui.Box(c).FillWidth().Height(1).Background(tones.CardBorder)
-			if supportsWireInspector(effEngine) && blk.SessionID != "" {
-				if sv.schedUI.wireInspectorUI == nil || (!sv.schedUI.wireInspectorUI.loadedOnce && !sv.schedUI.wireInspectorUI.loading) {
-					a.fetchCodexWireTrace(blk.SessionID, false)
-				}
-			}
-			a.renderAgentContextFooter(c, agentContextFooterArgs{t: t, p: p, tones: tones, surf: surf, tx: tx, blk: blk, pv: pv, sv: sv, loc: loc, tu: tu, used: used, cardBg: cardBg, effEngine: effEngine, sheet: sheet, disableMotion: disableMotion})
+		c.OnWindowShortcut(0, ui.KeyEscape, func() {
+			pv.reqDeck.contextPopoverOpen = false
 		})
+		now := c.Now()
+		snapNow := disableMotion || c.Instant()
+		if !sheet {
+			styleAgentContextPopoverPanel(t, panel, ctxBtn, cardBg, cardBorder, tx.AgentContextTitle())
+		}
+
+		hasBreakdown := agentContextHasBreakdown(tu)
+		cats := agentContextCategories(t.Dark, p, tx, tu, used)
+		targetSegs := computeAgentContextSegments(cats, used, frac)
+
+		animSt := advanceAgentContextSweep(loc, targetSegs, used, frac, now, snapNow)
+		detectedHover, needHoverFrame := resolveAndSmoothContextHover(c, panel, loc, ctxHoverInput{
+			cats: cats, used: used, now: now, hasBreakdown: hasBreakdown, snapNow: snapNow,
+		})
+		if animSt.needFrame || needHoverFrame {
+			c.AnimationFrame()
+		}
+		a.renderAgentContextPopoverMainBody(c, args, loc, &ctxPopoverBodyState{
+			cats:          cats,
+			used:          used,
+			limit:         limit,
+			ringCol:       ringCol,
+			detectedHover: detectedHover,
+			sweepProgress: animSt.sweepProgress,
+			hasBreakdown:  hasBreakdown,
+			snapNow:       snapNow,
+			sheet:         sheet,
+		})
+		renderAgentContextTelemetryStrip(c, args, tu, sheet)
+		ui.Box(c).FillWidth().Height(1).Background(tones.CardBorder)
+		if supportsWireInspector(effEngine) && blk.SessionID != "" {
+			if sv.schedUI.wireInspectorUI == nil || (!sv.schedUI.wireInspectorUI.loadedOnce && !sv.schedUI.wireInspectorUI.loading) {
+				a.fetchCodexWireTrace(blk.SessionID, false)
+			}
+		}
+		a.renderAgentContextFooter(c, agentContextFooterArgs{t: t, p: p, tones: tones, surf: surf, tx: tx, blk: blk, pv: pv, sv: sv, loc: loc, tu: tu, used: used, cardBg: cardBg, effEngine: effEngine, sheet: sheet, disableMotion: disableMotion})
+	})
 }
 
 func formatAgentContextCachePct(rate float64) string {

@@ -5,7 +5,7 @@ package kongd
 import (
 	"context"
 	"errors"
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
 	"sort"
 	"strings"
 	"time"
@@ -386,8 +386,8 @@ func (s *Server) resetTailscaleOptOuts() {
 	s.persistTailscaleOptOutsLocked()
 }
 
-func (s *Server) maybeWakeTailscaleAutoMeshForInboundPeer(p kongrpc.Principal, info *kongrpc.ClientSelfInfo) {
-	if s == nil || info == nil || p.Admission != kongrpc.AdmissionTailscale {
+func (s *Server) maybeWakeTailscaleAutoMeshForInboundPeer(p kongproto.Principal, info *kongproto.ClientSelfInfo) {
+	if s == nil || info == nil || p.Admission != kongproto.AdmissionTailscale {
 		return
 	}
 	if !strings.EqualFold(strings.TrimSpace(info.Kind), "mesh_peer") {

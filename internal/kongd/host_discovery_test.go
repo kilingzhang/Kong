@@ -8,16 +8,16 @@ import (
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
 )
 
 func TestHostDiscoveryAllowsSlowTailscaleProbe(t *testing.T) {
 	s := managementServer(t)
 	fake := s.transports.tailnet.(*fakeTailnet)
-	fake.discoverPeers = func(ctx context.Context) ([]kongrpc.DiscoveredHost, error) {
+	fake.discoverPeers = func(ctx context.Context) ([]kongproto.DiscoveredHost, error) {
 		select {
 		case <-time.After(time.Second):
-			return []kongrpc.DiscoveredHost{{
+			return []kongproto.DiscoveredHost{{
 				HostID:    "hostid:slow-tailscale",
 				Label:     "kong-dev-remote",
 				Endpoints: []string{"https://kong-dev-remote.ts.example"},
@@ -31,11 +31,11 @@ func TestHostDiscoveryAllowsSlowTailscaleProbe(t *testing.T) {
 	s.mu.Lock()
 	discover := s.goMethods["hosts.discover"].handler
 	s.mu.Unlock()
-	out, apiErr := discover(context.Background(), kongrpc.Principal{Kind: "internal", Transport: "internal"}, nil)
+	out, apiErr := discover(context.Background(), kongproto.Principal{Kind: "internal", Transport: "internal"}, nil)
 	if apiErr != nil {
 		t.Fatalf("hosts.discover: %v", apiErr)
 	}
-	result := out.(kongrpc.HostsDiscoverOutput)
+	result := out.(kongproto.HostsDiscoverOutput)
 	if len(result.Hosts) != 1 || result.Hosts[0].HostID != "hostid:slow-tailscale" {
 		t.Fatalf("slow Tailscale result was lost: %+v", result.Hosts)
 	}
@@ -44,7 +44,7 @@ func TestHostDiscoveryAllowsSlowTailscaleProbe(t *testing.T) {
 func TestHostDiscoveryTailscaleFailureDoesNotCancelLAN(t *testing.T) {
 	s := managementServer(t)
 	fake := s.transports.tailnet.(*fakeTailnet)
-	fake.discoverPeers = func(context.Context) ([]kongrpc.DiscoveredHost, error) {
+	fake.discoverPeers = func(context.Context) ([]kongproto.DiscoveredHost, error) {
 		return nil, context.DeadlineExceeded
 	}
 	responder, err := newMDNSResponder("127.0.0.1:0")
@@ -63,11 +63,11 @@ func TestHostDiscoveryTailscaleFailureDoesNotCancelLAN(t *testing.T) {
 	s.mu.Lock()
 	discover := s.goMethods["hosts.discover"].handler
 	s.mu.Unlock()
-	out, apiErr := discover(context.Background(), kongrpc.Principal{Kind: "internal", Transport: "internal"}, nil)
+	out, apiErr := discover(context.Background(), kongproto.Principal{Kind: "internal", Transport: "internal"}, nil)
 	if apiErr != nil {
 		t.Fatalf("hosts.discover: %v", apiErr)
 	}
-	result := out.(kongrpc.HostsDiscoverOutput)
+	result := out.(kongproto.HostsDiscoverOutput)
 	if len(result.Hosts) != 1 || result.Hosts[0].HostID != "hostid:lan-only" || result.Hosts[0].Source != "lan" {
 		t.Fatalf("Tailscale failure hid the LAN result: %+v", result.Hosts)
 	}
@@ -81,20 +81,20 @@ func TestHostDiscoveryPrincipalAuthorization(t *testing.T) {
 
 	for _, tc := range []struct {
 		name      string
-		principal kongrpc.Principal
+		principal kongproto.Principal
 		wantErr   bool
 	}{
 		{
 			name:      "external_paired_bearer",
-			principal: kongrpc.Principal{Kind: kongrpc.PrincipalKindExternal, Admission: kongrpc.AdmissionPairedBearer, Transport: "lan", PairedClientID: "c1"},
+			principal: kongproto.Principal{Kind: kongproto.PrincipalKindExternal, Admission: kongproto.AdmissionPairedBearer, Transport: "lan", PairedClientID: "c1"},
 		},
 		{
 			name:      "external_tailscale",
-			principal: kongrpc.Principal{Kind: kongrpc.PrincipalKindExternal, Admission: kongrpc.AdmissionTailscale, Transport: "tsnet"},
+			principal: kongproto.Principal{Kind: kongproto.PrincipalKindExternal, Admission: kongproto.AdmissionTailscale, Transport: "tsnet"},
 		},
 		{
 			name:      "anonymous",
-			principal: kongrpc.Principal{Kind: "anonymous", Admission: kongrpc.AdmissionAnonymous, Transport: "tcp"},
+			principal: kongproto.Principal{Kind: "anonymous", Admission: kongproto.AdmissionAnonymous, Transport: "tcp"},
 			wantErr:   true,
 		},
 	} {

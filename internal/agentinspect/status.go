@@ -10,8 +10,9 @@ import (
 	"time"
 
 	"kong/internal/creation"
+	"kong/internal/daemonctl"
 	"kong/internal/kongdb"
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
 	"kong/internal/redact"
 )
 
@@ -61,7 +62,7 @@ func runStatus(ctx context.Context, args []string) error {
 	}
 
 	probeCtx, cancel := context.WithTimeout(ctx, 900*time.Millisecond)
-	serverStatus, probeErr := kongrpc.ProbeStatus(probeCtx, cfg.SocketPath)
+	serverStatus, probeErr := daemonctl.ProbeStatus(probeCtx, cfg.SocketPath)
 	cancel()
 
 	active, _ := creation.ReadActiveSlotState(cfg.StateDir)
@@ -179,7 +180,7 @@ func runStatus(ctx context.Context, args []string) error {
 	out := map[string]any{
 		"v":            1,
 		"generated_at": time.Now().UTC().Format(time.RFC3339),
-		"app_version":  kongrpc.Version,
+		"app_version":  kongproto.Version,
 		"state_dir":    redact.Line(cfg.StateDir),
 		"server":       serverSummary,
 		"antigravity":  agyAuthSummary,

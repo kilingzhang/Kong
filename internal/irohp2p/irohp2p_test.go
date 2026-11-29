@@ -331,13 +331,13 @@ func (s *countingBiStream) Write(data []byte, timeoutMs int64) (int, error) {
 	return len(data), nil
 }
 
-func (s *countingBiStream) WakeRead()                  { s.wakeReads++ }
-func (s *countingBiStream) WakeWrite()                 { s.wakeWrites++ }
-func (s *countingBiStream) SetPriority(int) error      { return nil }
-func (s *countingBiStream) Reset(uint32) error         { return nil }
-func (s *countingBiStream) StopSending(uint32) error   { return nil }
-func (s *countingBiStream) CloseWrite() error          { return nil }
-func (s *countingBiStream) Close() error               { return nil }
+func (s *countingBiStream) WakeRead()                { s.wakeReads++ }
+func (s *countingBiStream) WakeWrite()               { s.wakeWrites++ }
+func (s *countingBiStream) SetPriority(int) error    { return nil }
+func (s *countingBiStream) Reset(uint32) error       { return nil }
+func (s *countingBiStream) StopSending(uint32) error { return nil }
+func (s *countingBiStream) CloseWrite() error        { return nil }
+func (s *countingBiStream) Close() error             { return nil }
 
 func TestStreamConnSetDeadlineSkipsSpuriousWakeWhenIdle(t *testing.T) {
 	mock := &countingBiStream{}

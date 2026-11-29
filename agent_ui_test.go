@@ -1,7 +1,7 @@
 package main
 
 import (
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
 	"kong/locales"
 )
 
@@ -965,7 +965,7 @@ func TestAgentHydratedReattachFailureRetriesThenSurfacesRetryableBanner(t *testi
 	sv.hydration.hydrateAttempt = 0
 	sv.hydration.hydrateError = false
 	sv.turnError = ""
-	a.agentAttachFailed(sess.ID, false, kongrpc.NewAPIError(kongrpc.ErrCodeNotFound, 404, "session not found"))
+	a.agentAttachFailed(sess.ID, false, kongproto.NewAPIError(kongproto.ErrCodeNotFound, 404, "session not found"))
 	if !sv.hydration.hydrateError || sv.hydration.hydrateAttempt != agentAttachMaxAttempts {
 		t.Fatalf("permanent 404 should fail fast: attempt=%d hydrateError=%v", sv.hydration.hydrateAttempt, sv.hydration.hydrateError)
 	}

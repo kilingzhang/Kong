@@ -823,11 +823,11 @@ func TestAntigravityTokenDiscoveryStrictT3CodeIsolation(t *testing.T) {
 		HostID:   "hostid:strict-agy",
 		HomeDir:  homeDir,
 		Env: map[string]string{
-			"CODEX_HOME":                   filepath.Join(homeDir, "none-codex"),
-			"CLAUDE_USAGE_LIMITS_DISABLE":  "1",
-			"GROK_LIMITS_DISABLE":          "1",
-			"OPENCODE_LIMITS_DISABLE":      "1",
-			"CURSOR_USAGE_DISABLE":         "1",
+			"CODEX_HOME":                  filepath.Join(homeDir, "none-codex"),
+			"CLAUDE_USAGE_LIMITS_DISABLE": "1",
+			"GROK_LIMITS_DISABLE":         "1",
+			"OPENCODE_LIMITS_DISABLE":     "1",
+			"CURSOR_USAGE_DISABLE":        "1",
 		},
 	})
 	if err != nil {

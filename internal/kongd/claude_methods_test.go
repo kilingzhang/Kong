@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
-	"kong/internal/kongrpc"
+	"kong/internal/daemonctl"
 )
 
 func TestClaudeRPCEndpointsAndStatusBroadcast(t *testing.T) {
@@ -42,8 +42,13 @@ func TestClaudeRPCEndpointsAndStatusBroadcast(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	resolved, err := kongrpc.ResolveConfig(kongrpc.Config{
+	resolved, err := daemonctl.ResolveConfig(daemonctl.Config{
 		StateDir: stateDir,
+	})
+	if err != nil {
+		t.Fatalf("ResolveConfig: %v", err)
+	}
+	srv, err := NewServer(resolved, log.New(io.Discard, "", 0), WithServerDeps(ServerDeps{
 		ClaudeProbe: func(_ context.Context, binPath, cfgDir string, _ []string) (agentsvc.ClaudeCapabilitiesProbe, error) {
 			return agentsvc.ClaudeCapabilitiesProbe{
 				Version:          "2.1.329",
@@ -63,11 +68,7 @@ func TestClaudeRPCEndpointsAndStatusBroadcast(t *testing.T) {
 				},
 			}, nil
 		},
-	})
-	if err != nil {
-		t.Fatalf("ResolveConfig: %v", err)
-	}
-	srv, err := NewServer(resolved, log.New(io.Discard, "", 0))
+	}))
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
 	}

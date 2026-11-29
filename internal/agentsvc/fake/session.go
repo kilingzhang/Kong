@@ -35,7 +35,7 @@ func (s *Session) Cwd() string                { return s.sdkSess.Cwd() }
 func (s *Session) RuntimeMode() string        { return s.sdkSess.RuntimeMode() }
 func (s *Session) CurrentModel() string       { return s.sdkSess.Model() }
 func (s *Session) CurrentEffort() string      { return s.sdkSess.Effort() }
-func (s *Session) Alive() bool { return s.sdkSess != nil && s.sdkSess.Alive() }
+func (s *Session) Alive() bool                { return s.sdkSess != nil && s.sdkSess.Alive() }
 
 // RunningBackgroundTaskCount returns the active background command count managed by fakeagent.
 func (s *Session) RunningBackgroundTaskCount() int {

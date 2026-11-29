@@ -316,60 +316,60 @@ func (a *app) renderAgentSandboxPhoneButton(
 	})
 	phonePopoverOrSheet(c, b, phonePopoverSheetOpts{key: fmt.Sprintf("sandbox-sheet-%p", props.Selected), open: sheetOpen, title: shownLabel,
 		sheetBg: surf.PopoverBg, borderCol: surf.PopoverBorder, onOpenSheet: func() { a.blurFocusedInputs(c) }}, func(panel ui.Element, _ bool) {
-			a.ensureRuntimeModeLimitsAsync(props.ServerID, props.Engine, props.Cwd)
-			ui.Column(c).FillWidth().Gap(4).Padding(4, 0, 8, 0).Children(func() {
-				for _, opt := range options {
-					itemOpt := opt
-					isActive := itemOpt.Value == eff
-					lim, isDisabled := disabledMap[itemOpt.Value]
-					reason := strings.TrimSpace(lim.Reason)
-					row := ui.ButtonBase(c.Key("sandbox-opt-"+itemOpt.Value)).
-						FillWidth().MinHeight(46).Padding(6, 14).Radius(10).Gap(10).
-						AlignItems(ui.Center).Justify(ui.Start).Label(itemOpt.Label).AccessSelected(isActive).Disabled(isDisabled)
-					if isDisabled {
-						row.Opacity(0.5)
-					} else if row.Pressed() {
-						row.Background(p.Pressed)
-					} else if isActive {
-						row.Background(surf.RowSelected)
-					}
-					if !isDisabled {
-						applyTouchPressScale(c, row, 0.98, disableMotion)
-					}
-					rowIconCol := tones.Secondary
-					if itemOpt.Value == agentsvc.RuntimeModeFullAccess {
-						rowIconCol = p.Warning
-					} else if isActive {
-						rowIconCol = p.Accent
-					}
-					row.Children(func() {
-						agentSandboxIcon(itemOpt.Value).standardView(c, rowIconCol).Shrink(0)
-						ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
-							ui.Text(c, itemOpt.Label).FontSize(14).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0)
-							if isDisabled && reason != "" {
-								ui.Text(c, tx.AgentSandboxModeRestricted(reason)).FontSize(11.5).TextColor(tones.Tertiary).
-									SingleLine().Ellipsis("…").MinWidth(0)
-							}
-						})
-						if isActive {
-							checkIcon.standardView(c, p.Accent).Shrink(0)
+		a.ensureRuntimeModeLimitsAsync(props.ServerID, props.Engine, props.Cwd)
+		ui.Column(c).FillWidth().Gap(4).Padding(4, 0, 8, 0).Children(func() {
+			for _, opt := range options {
+				itemOpt := opt
+				isActive := itemOpt.Value == eff
+				lim, isDisabled := disabledMap[itemOpt.Value]
+				reason := strings.TrimSpace(lim.Reason)
+				row := ui.ButtonBase(c.Key("sandbox-opt-"+itemOpt.Value)).
+					FillWidth().MinHeight(46).Padding(6, 14).Radius(10).Gap(10).
+					AlignItems(ui.Center).Justify(ui.Start).Label(itemOpt.Label).AccessSelected(isActive).Disabled(isDisabled)
+				if isDisabled {
+					row.Opacity(0.5)
+				} else if row.Pressed() {
+					row.Background(p.Pressed)
+				} else if isActive {
+					row.Background(surf.RowSelected)
+				}
+				if !isDisabled {
+					applyTouchPressScale(c, row, 0.98, disableMotion)
+				}
+				rowIconCol := tones.Secondary
+				if itemOpt.Value == agentsvc.RuntimeModeFullAccess {
+					rowIconCol = p.Warning
+				} else if isActive {
+					rowIconCol = p.Accent
+				}
+				row.Children(func() {
+					agentSandboxIcon(itemOpt.Value).standardView(c, rowIconCol).Shrink(0)
+					ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
+						ui.Text(c, itemOpt.Label).FontSize(14).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0)
+						if isDisabled && reason != "" {
+							ui.Text(c, tx.AgentSandboxModeRestricted(reason)).FontSize(11.5).TextColor(tones.Tertiary).
+								SingleLine().Ellipsis("…").MinWidth(0)
 						}
 					})
-					if !isDisabled {
-						row.OnClick(func() {
-							a.touchHapticSelection(c)
-							if props.Selected != nil {
-								*props.Selected = itemOpt.Value
-							}
-							if props.OnSelect != nil {
-								props.OnSelect(itemOpt.Value)
-							}
-							*sheetOpen = false
-							c.Invalidate()
-						})
+					if isActive {
+						checkIcon.standardView(c, p.Accent).Shrink(0)
 					}
+				})
+				if !isDisabled {
+					row.OnClick(func() {
+						a.touchHapticSelection(c)
+						if props.Selected != nil {
+							*props.Selected = itemOpt.Value
+						}
+						if props.OnSelect != nil {
+							props.OnSelect(itemOpt.Value)
+						}
+						*sheetOpen = false
+						c.Invalidate()
+					})
 				}
-			})
+			}
 		})
+	})
 	return b
 }

@@ -11,20 +11,21 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
+	"kong/internal/transport/meshconn"
 	"kong/internal/transport/p2p"
 )
 
-func (a *app) personalIrohRelaysSnapshot() ([]kongrpc.CustomIrohRelay, bool) {
+func (a *app) personalIrohRelaysSnapshot() ([]kongproto.CustomIrohRelay, bool) {
 	if len(a.prefs.Network.IrohRelays) > 0 || a.prefs.Network.IrohRelaysUpdatedAtUnix > 0 {
-		return append([]kongrpc.CustomIrohRelay(nil), a.prefs.Network.IrohRelays...), a.prefs.Network.IrohDisableDefaultRelays
+		return append([]kongproto.CustomIrohRelay(nil), a.prefs.Network.IrohRelays...), a.prefs.Network.IrohDisableDefaultRelays
 	}
-	tryDraft := func(draft kongrpc.ServerSettings) ([]kongrpc.CustomIrohRelay, bool, bool) {
+	tryDraft := func(draft kongproto.ServerSettings) ([]kongproto.CustomIrohRelay, bool, bool) {
 		if len(draft.IrohRelays) > 0 {
-			return append([]kongrpc.CustomIrohRelay(nil), draft.IrohRelays...), draft.IrohDisableDefaultRelays, true
+			return append([]kongproto.CustomIrohRelay(nil), draft.IrohRelays...), draft.IrohDisableDefaultRelays, true
 		}
 		if strings.TrimSpace(draft.IrohRelayURL) != "" {
-			if parsed, err := kongrpc.ParseLegacyIrohRelayCSV(draft.IrohRelayURL); err == nil && len(parsed) > 0 {
+			if parsed, err := meshconn.ParseLegacyIrohRelayCSV(draft.IrohRelayURL); err == nil && len(parsed) > 0 {
 				return parsed, draft.IrohDisableDefaultRelays, true
 			}
 		}
@@ -45,19 +46,19 @@ func (a *app) personalIrohRelaysSnapshot() ([]kongrpc.CustomIrohRelay, bool) {
 
 func (a *app) formatIrohRelayDisplay(rawURL string) string {
 	relays, _ := a.personalIrohRelaysSnapshot()
-	return kongrpc.FormatIrohRelayLabel(rawURL, relays)
+	return meshconn.FormatIrohRelayLabel(rawURL, relays)
 }
 
 func (a *app) applyPersonalIrohRelaysToClient() {
 	relays, disableDef := a.personalIrohRelaysSnapshot()
-	effCSV := kongrpc.EffectiveIrohRelayDialCSV(relays, a.server.prefsSync.draft.IrohRelayURL)
-	kongrpc.SetSharedIrohClientOptions(effCSV, a.server.prefsSync.draft.IrohDisablePublicDiscovery, disableDef)
+	effCSV := meshconn.EffectiveIrohRelayDialCSV(relays, a.server.prefsSync.draft.IrohRelayURL)
+	meshconn.SetSharedIrohClientOptions(effCSV, a.server.prefsSync.draft.IrohDisablePublicDiscovery, disableDef)
 }
 
 // adoptServerIrohRelaysIfPrefsEmpty performs a one-time migration from an
 // existing desktop kongd settings.json when preferences.json has never stored
 // personal Iroh relays yet.
-func (a *app) adoptServerIrohRelaysIfPrefsEmpty(st kongrpc.ServerSettings) {
+func (a *app) adoptServerIrohRelaysIfPrefsEmpty(st kongproto.ServerSettings) {
 	if a.gateway() != nil {
 		a.gw.mu.RLock()
 		loaded := a.gw.meshProfileLoaded
@@ -69,7 +70,7 @@ func (a *app) adoptServerIrohRelaysIfPrefsEmpty(st kongrpc.ServerSettings) {
 	if a.prefs.Network.IrohRelaysUpdatedAtUnix > 0 || len(a.prefs.Network.IrohRelays) > 0 || a.prefs.Network.IrohDisableDefaultRelays {
 		return
 	}
-	relays, _, err := kongrpc.NormalizeCustomIrohRelays(st.IrohRelays, st.IrohRelayURL)
+	relays, _, err := meshconn.NormalizeCustomIrohRelays(st.IrohRelays, st.IrohRelayURL)
 	if err != nil || (len(relays) == 0 && !st.IrohDisableDefaultRelays) {
 		return
 	}
@@ -87,8 +88,8 @@ func (a *app) syncPersonalIrohRelaysToServer() {
 	if a.prefs.Network.IrohRelaysUpdatedAtUnix == 0 && len(a.prefs.Network.IrohRelays) == 0 && !a.prefs.Network.IrohDisableDefaultRelays {
 		return
 	}
-	wantRelays := append([]kongrpc.CustomIrohRelay(nil), a.prefs.Network.IrohRelays...)
-	wantCSV := kongrpc.EffectiveIrohRelayCSV(wantRelays, "")
+	wantRelays := append([]kongproto.CustomIrohRelay(nil), a.prefs.Network.IrohRelays...)
+	wantCSV := meshconn.EffectiveIrohRelayCSV(wantRelays, "")
 	wantDisableDef := a.prefs.Network.IrohDisableDefaultRelays
 
 	if !slices.Equal(a.server.prefsSync.draft.IrohRelays, wantRelays) ||
@@ -111,8 +112,8 @@ func (a *app) syncPersonalIrohRelaysToServer() {
 	a.applyServerSettings()
 }
 
-func (a *app) commitPersonalIrohRelays(relays []kongrpc.CustomIrohRelay, disableDefaultRelays bool) error {
-	norm, csv, err := kongrpc.NormalizeCustomIrohRelays(relays, "")
+func (a *app) commitPersonalIrohRelays(relays []kongproto.CustomIrohRelay, disableDefaultRelays bool) error {
+	norm, csv, err := meshconn.NormalizeCustomIrohRelays(relays, "")
 	if err != nil {
 		return err
 	}
@@ -125,7 +126,7 @@ func (a *app) commitPersonalIrohRelays(relays []kongrpc.CustomIrohRelay, disable
 	a.prefs.Network.IrohRelaysUpdatedAtUnix = nowUnix
 	a.preferencesChanged()
 
-	a.server.prefsSync.draft.IrohRelays = append([]kongrpc.CustomIrohRelay(nil), norm...)
+	a.server.prefsSync.draft.IrohRelays = append([]kongproto.CustomIrohRelay(nil), norm...)
 	a.server.prefsSync.draft.IrohRelayURL = csv
 	a.server.prefsSync.draft.IrohDisableDefaultRelays = disableDefaultRelays
 	a.applyPersonalIrohRelaysToClient()
@@ -147,7 +148,7 @@ func (a *app) openAddPersonalIrohRelay() {
 	a.invalidateAllWindows()
 }
 
-func (a *app) openEditPersonalIrohRelay(r kongrpc.CustomIrohRelay) {
+func (a *app) openEditPersonalIrohRelay(r kongproto.CustomIrohRelay) {
 	s := &a.server
 	s.p2pDiag.p2pRelayEditorOpen = true
 	s.p2pDiag.p2pRelayEditID = r.ID
@@ -175,7 +176,7 @@ func (a *app) closePersonalIrohRelayEditor() {
 
 func (a *app) savePersonalIrohRelayDraft() {
 	s := &a.server
-	normURL, err := kongrpc.ValidateIrohRelayURL(s.p2pDiag.p2pRelayDraftURL)
+	normURL, err := meshconn.ValidateIrohRelayURL(s.p2pDiag.p2pRelayDraftURL)
 	if err != nil {
 		s.p2pDiag.p2pRelayDraftErr = err.Error()
 		a.invalidateAllWindows()
@@ -196,7 +197,7 @@ func (a *app) savePersonalIrohRelayDraft() {
 			}
 		}
 		if !updated {
-			relays = append(relays, kongrpc.CustomIrohRelay{
+			relays = append(relays, kongproto.CustomIrohRelay{
 				Name:    name,
 				URL:     normURL,
 				Token:   token,
@@ -204,7 +205,7 @@ func (a *app) savePersonalIrohRelayDraft() {
 			})
 		}
 	} else {
-		relays = append(relays, kongrpc.CustomIrohRelay{
+		relays = append(relays, kongproto.CustomIrohRelay{
 			Name:    name,
 			URL:     normURL,
 			Token:   token,
@@ -237,7 +238,7 @@ func (a *app) togglePersonalIrohRelay(id string, enabled bool) {
 
 func (a *app) deletePersonalIrohRelay(id string) {
 	relays, disableDef := a.personalIrohRelaysSnapshot()
-	next := make([]kongrpc.CustomIrohRelay, 0, len(relays))
+	next := make([]kongproto.CustomIrohRelay, 0, len(relays))
 	for _, r := range relays {
 		if r.ID != id {
 			next = append(next, r)
@@ -271,7 +272,7 @@ func (a *app) testPersonalIrohRelayDraftAsync() {
 	if s.p2pDiag.p2pRelayTesting {
 		return
 	}
-	normURL, err := kongrpc.ValidateIrohRelayURL(s.p2pDiag.p2pRelayDraftURL)
+	normURL, err := meshconn.ValidateIrohRelayURL(s.p2pDiag.p2pRelayDraftURL)
 	if err != nil {
 		s.p2pDiag.p2pRelayDraftErr = err.Error()
 		s.p2pDiag.p2pRelayTestResult = nil
@@ -285,7 +286,7 @@ func (a *app) testPersonalIrohRelayDraftAsync() {
 	a.invalidateAllWindows()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-		res := kongrpc.ProbeSingleIrohRelayWithToken(ctx, normURL, token)
+		res := meshconn.ProbeSingleIrohRelayWithToken(ctx, normURL, token)
 		cancel()
 		apply := func() {
 			s.p2pDiag.p2pRelayTesting = false
@@ -302,26 +303,26 @@ func (a *app) testPersonalIrohRelayDraftAsync() {
 }
 
 func (a *app) relayProbeForURL(rawURL string) (p2p.RelayProbeResult, bool) {
-	targetHost := kongrpc.FormatIrohRelayHost(rawURL)
+	targetHost := meshconn.FormatIrohRelayHost(rawURL)
 	if targetHost == "" {
 		return p2p.RelayProbeResult{}, false
 	}
 	for _, pr := range a.server.p2pDiag.p2pProbe.RelayProbes {
-		if strings.EqualFold(kongrpc.FormatIrohRelayHost(pr.URL), targetHost) {
+		if strings.EqualFold(meshconn.FormatIrohRelayHost(pr.URL), targetHost) {
 			return pr, true
 		}
 	}
 	return p2p.RelayProbeResult{}, false
 }
 
-func (a *app) renderPersonalIrohRelayRow(c *ui.Context, p uiPalette, keyPrefix, activeHost string, relay kongrpc.CustomIrohRelay, disabled, showSep bool) {
+func (a *app) renderPersonalIrohRelayRow(c *ui.Context, p uiPalette, keyPrefix, activeHost string, relay kongproto.CustomIrohRelay, disabled, showSep bool) {
 	tx := a.tx(c)
 	t := c.Theme()
 	r := relay
 	if showSep {
 		ui.Box(c).FillWidth().Height(1).Background(t.Text.Alpha(.07))
 	}
-	host := kongrpc.FormatIrohRelayHost(r.URL)
+	host := meshconn.FormatIrohRelayHost(r.URL)
 	title := strings.TrimSpace(r.Name)
 	if title == "" {
 		title = host
@@ -472,7 +473,7 @@ func (a *app) renderPersonalIrohRelaysSection(c *ui.Context, p uiPalette, keyPre
 	_, _, _, _, _, trackColor, _, _ := settingsSurfacesFor(t)
 	relays, disableDef := a.personalIrohRelaysSnapshot()
 	probe := a.effectiveP2PProbeSnapshot()
-	activeHost := strings.ToLower(kongrpc.FormatIrohRelayHost(probe.IrohRelayURL))
+	activeHost := strings.ToLower(meshconn.FormatIrohRelayHost(probe.IrohRelayURL))
 	services := c.Services()
 
 	a.subsystems.cloudMesh.mu.Lock()
@@ -492,7 +493,7 @@ func (a *app) renderPersonalIrohRelaysSection(c *ui.Context, p uiPalette, keyPre
 					copyLbl = tx.ServerCopied()
 				}
 				settingsButton(c, keyPrefix+"-relay-copy-all", p, copyLbl).Height(26).OnClick(func() {
-					csv := kongrpc.EffectiveIrohRelayCSV(relays, "")
+					csv := meshconn.EffectiveIrohRelayCSV(relays, "")
 					if csv == "" {
 						var all []string
 						for _, r := range relays {

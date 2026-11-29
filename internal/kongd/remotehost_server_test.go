@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"kong/internal/daemonctl"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"log"
 	"net/http"
@@ -28,14 +30,15 @@ func (denyConfirmer) ConfirmLocalAction(context.Context, string, string) (bool, 
 func TestRemoteHostPermissionConfirmCancelRunsNothing(t *testing.T) {
 	stateDir := remoteHostTempDir(t)
 	sock := filepath.Join(stateDir, "s.sock")
-	perms := &scriptedPermissions{state: kongrpc.RemoteHostPermissionDenied}
-	srv, err := NewServer(kongrpc.Config{
-		StateDir:        stateDir,
-		SocketPath:      sock,
-		Endpoint:        "unix://" + sock,
-		ServerUI:        true,
+	perms := &scriptedPermissions{state: kongproto.RemoteHostPermissionDenied}
+	srv, err := NewServer(daemonctl.Config{
+		StateDir:   stateDir,
+		SocketPath: sock,
+		Endpoint:   "unix://" + sock,
+		ServerUI:   true,
+	}, log.New(io.Discard, "", 0), WithServerDeps(ServerDeps{
 		LocalUIVerifier: fakeLocalUIVerifier{},
-		RemoteHostEnv: &kongrpc.RemoteHostEnvironment{
+		RemoteHostEnv: &kongproto.RemoteHostEnvironment{
 			Clock:        newFakeClock().Now,
 			ScreenLocked: func() bool { return false },
 			SecureInput:  func() bool { return false },
@@ -44,31 +47,31 @@ func TestRemoteHostPermissionConfirmCancelRunsNothing(t *testing.T) {
 			Permissions:  perms,
 			Confirmer:    denyConfirmer{},
 		},
-	}, log.New(io.Discard, "", 0))
+	}))
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
 	}
 	defer srv.Shutdown()
 
 	uid, pid := 501, 4242
-	principal := kongrpc.Principal{
-		Kind: "peer", Admission: kongrpc.AdmissionPeerCredentials, Transport: "unix",
+	principal := kongproto.Principal{
+		Kind: "peer", Admission: kongproto.AdmissionPeerCredentials, Transport: "unix",
 		Path: "unix", UID: &uid, PID: &pid,
 	}
 	if kind := srv.remoteHost.Subject(principal).kind; kind != remoteHostSubjectLocalUI {
 		t.Fatalf("subject kind = %q, want local UI", kind)
 	}
 	_, apiErr := srv.remoteHostPermissionAction(context.Background(), principal, json.RawMessage(`{"permission":"screen_recording"}`), "request")
-	if apiErr == nil || apiErr.Code != kongrpc.ErrCodeLocalActionRequired {
+	if apiErr == nil || apiErr.Code != kongproto.ErrCodeLocalActionRequired {
 		t.Fatalf("cancelled confirmation error = %+v, want local_action_required", apiErr)
 	}
 	if req, guide, opened := perms.counts(); req != 0 || guide != 0 || opened != 0 {
 		t.Fatalf("requests=%d guides=%d opened=%d, want all zero after cancel", req, guide, opened)
 	}
-	if !srv.remoteHost.BeginPermissionFlow(kongrpc.RemoteHostPermissionScreenRecording) {
+	if !srv.remoteHost.BeginPermissionFlow(kongproto.RemoteHostPermissionScreenRecording) {
 		t.Fatal("a cancelled confirmation left the permission flow claimed")
 	}
-	srv.remoteHost.EndPermissionFlow(kongrpc.RemoteHostPermissionScreenRecording)
+	srv.remoteHost.EndPermissionFlow(kongproto.RemoteHostPermissionScreenRecording)
 }
 
 type gateConfirmer struct {
@@ -106,15 +109,16 @@ func (c *gateConfirmer) count() int {
 func TestRemoteHostPermissionTwoEntriesConfirmOnce(t *testing.T) {
 	stateDir := remoteHostTempDir(t)
 	sock := filepath.Join(stateDir, "s.sock")
-	perms := &scriptedPermissions{state: kongrpc.RemoteHostPermissionDenied, requestGrants: true}
+	perms := &scriptedPermissions{state: kongproto.RemoteHostPermissionDenied, requestGrants: true}
 	confirmer := &gateConfirmer{started: make(chan struct{}, 2), gate: make(chan struct{})}
-	srv, err := NewServer(kongrpc.Config{
-		StateDir:        stateDir,
-		SocketPath:      sock,
-		Endpoint:        "unix://" + sock,
-		ServerUI:        true,
+	srv, err := NewServer(daemonctl.Config{
+		StateDir:   stateDir,
+		SocketPath: sock,
+		Endpoint:   "unix://" + sock,
+		ServerUI:   true,
+	}, log.New(io.Discard, "", 0), WithServerDeps(ServerDeps{
 		LocalUIVerifier: fakeLocalUIVerifier{},
-		RemoteHostEnv: &kongrpc.RemoteHostEnvironment{
+		RemoteHostEnv: &kongproto.RemoteHostEnvironment{
 			Clock:        newFakeClock().Now,
 			ScreenLocked: func() bool { return false },
 			SecureInput:  func() bool { return false },
@@ -123,15 +127,15 @@ func TestRemoteHostPermissionTwoEntriesConfirmOnce(t *testing.T) {
 			Permissions:  perms,
 			Confirmer:    confirmer,
 		},
-	}, log.New(io.Discard, "", 0))
+	}))
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
 	}
 	defer srv.Shutdown()
 
 	uid, pid := 501, 4242
-	principal := kongrpc.Principal{
-		Kind: "peer", Admission: kongrpc.AdmissionPeerCredentials, Transport: "unix",
+	principal := kongproto.Principal{
+		Kind: "peer", Admission: kongproto.AdmissionPeerCredentials, Transport: "unix",
 		Path: "unix", UID: &uid, PID: &pid,
 	}
 	payload := json.RawMessage(`{"permission":"screen_recording"}`)
@@ -171,21 +175,22 @@ func TestRemoteHostRPCAndStreamOverLocalSocket(t *testing.T) {
 	sock := filepath.Join(stateDir, "s.sock")
 	clock := newFakeClock()
 	indicator := &fakeIndicator{}
-	srv, err := NewServer(kongrpc.Config{
+	srv, err := NewServer(daemonctl.Config{
 		StateDir:   stateDir,
 		SocketPath: sock,
 		Endpoint:   "unix://" + sock,
-		RemoteHostEnv: &kongrpc.RemoteHostEnvironment{
+	}, log.New(io.Discard, "", 0), WithServerDeps(ServerDeps{
+		RemoteHostEnv: &kongproto.RemoteHostEnvironment{
 			Clock:        clock.Now,
 			ScreenLocked: func() bool { return false },
 			SecureInput:  func() bool { return false },
 			Indicator:    indicator,
 			Backend: &fakeRemoteHostBackend{
-				displays: []kongrpc.RemoteHostDisplay{{ID: 1, Width: 100, Height: 50, IsMain: true}},
+				displays: []kongproto.RemoteHostDisplay{{ID: 1, Width: 100, Height: 50, IsMain: true}},
 			},
 			Permissions: fakePermissionChecker{granted: true},
 		},
-	}, log.New(io.Discard, "", 0))
+	}))
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
 	}
@@ -196,7 +201,7 @@ func TestRemoteHostRPCAndStreamOverLocalSocket(t *testing.T) {
 	defer srv.Shutdown()
 
 	cli, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
-		Config:   kongrpc.Config{StateDir: stateDir},
+		Config:   daemonctl.Config{StateDir: stateDir},
 		Endpoint: "unix://" + sock,
 	})
 	if err != nil {
@@ -204,11 +209,11 @@ func TestRemoteHostRPCAndStreamOverLocalSocket(t *testing.T) {
 	}
 	defer cli.Close(ctx)
 
-	var st kongrpc.RemoteHostStatus
+	var st kongproto.RemoteHostStatus
 	if _, err := cli.Call(ctx, "remotehost.status", map[string]any{}, &st); err != nil {
 		t.Fatalf("remotehost.status: %v", err)
 	}
-	if !st.Available || st.ScreenRecording != kongrpc.RemoteHostPermissionGranted {
+	if !st.Available || st.ScreenRecording != kongproto.RemoteHostPermissionGranted {
 		t.Fatalf("unexpected status: %+v", st)
 	}
 	// An ordinary same-UID CLI has no proven host identity: summary only.
@@ -230,7 +235,7 @@ func TestRemoteHostRPCAndStreamOverLocalSocket(t *testing.T) {
 func TestRemoteHostMethodsRegistered(t *testing.T) {
 	stateDir := remoteHostTempDir(t)
 	sock := filepath.Join(stateDir, "s.sock")
-	srv, err := NewServer(kongrpc.Config{StateDir: stateDir, SocketPath: sock, Endpoint: "unix://" + sock}, log.New(io.Discard, "", 0))
+	srv, err := NewServer(daemonctl.Config{StateDir: stateDir, SocketPath: sock, Endpoint: "unix://" + sock}, log.New(io.Discard, "", 0))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -259,19 +264,19 @@ func featureSet(features []string) map[string]bool {
 func TestWelcomeFeaturesWithoutNativeBackend(t *testing.T) {
 	stateDir := remoteHostTempDir(t)
 	sock := filepath.Join(stateDir, "s.sock")
-	srv, err := NewServer(kongrpc.Config{StateDir: stateDir, SocketPath: sock, Endpoint: "unix://" + sock}, log.New(io.Discard, "", 0))
+	srv, err := NewServer(daemonctl.Config{StateDir: stateDir, SocketPath: sock, Endpoint: "unix://" + sock}, log.New(io.Discard, "", 0))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer srv.Shutdown()
 
 	got := featureSet(srv.welcomeFeatures())
-	for _, want := range []string{kongrpc.FeatureRemoteHostV1, kongrpc.FeatureRemoteHostPermissionsV1} {
+	for _, want := range []string{kongproto.FeatureRemoteHostV1, kongproto.FeatureRemoteHostPermissionsV1} {
 		if !got[want] {
 			t.Fatalf("welcome features missing %s: %v", want, srv.welcomeFeatures())
 		}
 	}
-	for _, unwanted := range []string{kongrpc.FeatureRemoteHostStreamV1, kongrpc.FeatureRemoteHostInputV1} {
+	for _, unwanted := range []string{kongproto.FeatureRemoteHostStreamV1, kongproto.FeatureRemoteHostInputV1} {
 		if got[unwanted] {
 			t.Fatalf("welcome features must not advertise %s without a native backend", unwanted)
 		}
@@ -286,24 +291,25 @@ func TestWelcomeFeaturesWithoutNativeBackend(t *testing.T) {
 func TestWelcomeFeaturesAdvertiseFullSetWithNativeBackend(t *testing.T) {
 	stateDir := remoteHostTempDir(t)
 	sock := filepath.Join(stateDir, "s.sock")
-	srv, err := NewServer(kongrpc.Config{
+	srv, err := NewServer(daemonctl.Config{
 		StateDir:   stateDir,
 		SocketPath: sock,
 		Endpoint:   "unix://" + sock,
-		RemoteHostEnv: &kongrpc.RemoteHostEnvironment{
+	}, log.New(io.Discard, "", 0), WithServerDeps(ServerDeps{
+		RemoteHostEnv: &kongproto.RemoteHostEnvironment{
 			Clock:       newFakeClock().Now,
 			Indicator:   &fakeIndicator{},
 			Backend:     &fakeRemoteHostBackend{},
 			Permissions: fakePermissionChecker{granted: true},
 		},
-	}, log.New(io.Discard, "", 0))
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer srv.Shutdown()
 
 	got := featureSet(srv.welcomeFeatures())
-	for _, want := range kongrpc.RemoteHostFeatures() {
+	for _, want := range kongproto.RemoteHostFeatures() {
 		if !got[want] {
 			t.Fatalf("welcome features missing %s: %v", want, srv.welcomeFeatures())
 		}

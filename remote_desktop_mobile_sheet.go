@@ -3,7 +3,7 @@ package main
 import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
 	"kong/locales"
 	"runtime"
 	"strconv"
@@ -182,7 +182,7 @@ func (a *app) renderRDMobileDisplaysAndWindowsSection(c *ui.Context, ch rdChrome
 				selected := st.target.Kind == "display" && st.target.DisplayID == disp.ID
 				a.rdTargetRow(c, rdTargetRowOpts{key: "remote-desktop-display-" + itoa(uint64(disp.ID)), ch: ch, title: name, subtitle: sub, selected: selected, disabled: st.busy, onClick: func() {
 					st.menusA.mobileSheetOpen = false
-					a.startRemoteDesktopTarget(kongrpc.RemoteHostTarget{Kind: "display", DisplayID: disp.ID}, false)
+					a.startRemoteDesktopTarget(kongproto.RemoteHostTarget{Kind: "display", DisplayID: disp.ID}, false)
 				}})
 			}
 			if len(st.windows) > 0 {
@@ -208,7 +208,7 @@ func (a *app) renderRDMobileDisplaysAndWindowsSection(c *ui.Context, ch rdChrome
 						canBring: canBring, brought: brought, onThisDisplay: spot == rdSpotOnThisDisplay,
 						onViewOnly: func() {
 							st.menusA.mobileSheetOpen = false
-							a.startRemoteDesktopTarget(kongrpc.RemoteHostTarget{Kind: "window", WindowID: win.ID, PID: win.PID}, false)
+							a.startRemoteDesktopTarget(kongproto.RemoteHostTarget{Kind: "window", WindowID: win.ID, PID: win.PID}, false)
 						},
 						onBringOrPutBack: func() {
 							st.menusA.mobileSheetOpen = false
@@ -330,7 +330,7 @@ func (a *app) renderRDMobileHostSecuritySection(c *ui.Context, ch rdChromePalett
 						offBtn.OnClick(func() {
 							playTouchHapticSelection(c)
 							off := false
-							a.remoteDesktopToggleHostSecurity(kongrpc.RemoteHostUnlockConfig{AutoUnlockEnabled: &off})
+							a.remoteDesktopToggleHostSecurity(kongproto.RemoteHostUnlockConfig{AutoUnlockEnabled: &off})
 						})
 					}
 				})
@@ -343,7 +343,7 @@ func (a *app) renderRDMobileHostSecuritySection(c *ui.Context, ch rdChromePalett
 						Disabled(st.unlockUI.unlockBusy).
 						OnChange(func() {
 							v := autoLock
-							a.remoteDesktopToggleHostSecurity(kongrpc.RemoteHostUnlockConfig{AutoLockOnDisconnect: &v})
+							a.remoteDesktopToggleHostSecurity(kongproto.RemoteHostUnlockConfig{AutoLockOnDisconnect: &v})
 						})
 				})
 				ui.Box(c).FillWidth().Height(0.5).Background(ch.pillBorder)
@@ -355,7 +355,7 @@ func (a *app) renderRDMobileHostSecuritySection(c *ui.Context, ch rdChromePalett
 						Disabled(st.unlockUI.unlockBusy).
 						OnChange(func() {
 							v := keepAwake
-							a.remoteDesktopToggleHostSecurity(kongrpc.RemoteHostUnlockConfig{KeepAwake: &v})
+							a.remoteDesktopToggleHostSecurity(kongproto.RemoteHostUnlockConfig{KeepAwake: &v})
 						})
 				})
 			})

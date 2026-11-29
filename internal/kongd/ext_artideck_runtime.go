@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"kong/internal/daemonctl"
 	"kong/internal/kongrpc"
 	"net"
 	"net/http"
@@ -369,7 +370,7 @@ func (m *ExtensionManager) verifyArtideckPair(ctx context.Context, bundleDir, no
 	}
 	if hook := filepath.Join(bundleDir, artideckNativeHookPath); fileExists(hook) {
 		cmd := exec.CommandContext(probeCtx, hook, "--version")
-		kongrpc.HideCmdWindow(cmd)
+		daemonctl.HideCmdWindow(cmd)
 		cmd.Dir, cmd.Env = tempRoot, env
 		out, err := cmd.Output()
 		if err != nil || !validArtideckNativeHookVersionOutput(string(out)) {
@@ -380,7 +381,7 @@ func (m *ExtensionManager) verifyArtideckPair(ctx context.Context, bundleDir, no
 	launcher := filepath.Join(bundleDir, "skills", "artifacts", "app", "ryugi.cjs")
 	run := func(commandCtx context.Context, command string, args ...string) (json.RawMessage, error) {
 		cmd := exec.CommandContext(commandCtx, nodeBin, append([]string{launcher}, append(args, "--format", "json")...)...)
-		kongrpc.HideCmdWindow(cmd)
+		daemonctl.HideCmdWindow(cmd)
 		cmd.Dir = tempRoot
 		cmd.Env = env
 		raw, err := cmd.Output()

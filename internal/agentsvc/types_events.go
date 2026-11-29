@@ -379,44 +379,44 @@ const (
 //
 //archlint:allow ARCH-STATE flat JSON-RPC binary status wire payload
 type ProviderBinaryState struct {
-	Driver                string            `json:"driver"` // "codex"
+	Driver                string               `json:"driver"` // "codex"
 	Config                ProviderBinaryConfig `json:"config"`
-	Installed             bool              `json:"installed"`
-	ExecutablePath        string            `json:"executable_path,omitempty"`
-	RealExecutablePath    string            `json:"real_executable_path,omitempty"`
-	Source                string            `json:"source,omitempty"`
-	InstalledVersion      string            `json:"installed_version,omitempty"`
-	AuthStatus            string            `json:"auth_status,omitempty"` // "", "authenticated", "unauthenticated"
-	ManagedInstalled      bool              `json:"managed_installed"`
-	ManagedVersion        string            `json:"managed_version,omitempty"`
-	ManagedExecutablePath string            `json:"managed_executable_path,omitempty"`
-	Compatibility         string            `json:"compatibility,omitempty"` // "supported", "legacy", "unavailable"
-	ProtocolMode          string            `json:"protocol_mode,omitempty"` // "v2", "legacy"
-	LatestVersion         string            `json:"latest_version,omitempty"`
-	UpdateAvailable       bool              `json:"update_available"`
-	UpdateCommand         string            `json:"update_command,omitempty"`
-	CanInstallManaged     bool              `json:"can_install_managed"`
-	CanUpdate             bool              `json:"can_update"`
-	CanRemoveManaged      bool              `json:"can_remove_managed"`
-	CanRemove             bool              `json:"can_remove,omitempty"`
-	RemoveCommand         string            `json:"remove_command,omitempty"`
-	RemoveBin             string            `json:"-"`
-	RemoveArgs            []string          `json:"-"`
-	RemoveEnv             []string          `json:"-"`
-	RemovePaths           []string          `json:"-"`
-	ActiveSessionCount    int               `json:"active_session_count"`
-	DaemonRunning         bool              `json:"daemon_running"`
-	DaemonBinaryPath      string            `json:"daemon_binary_path,omitempty"`
-	RestartRequired       bool              `json:"restart_required"`
-	Phase                 string            `json:"phase"`
-	OperationID           string            `json:"operation_id,omitempty"`
-	TargetVersion         string            `json:"target_version,omitempty"`
-	DownloadedBytes       int64             `json:"downloaded_bytes"`
-	TotalBytes            int64             `json:"total_bytes"`
-	ProgressLine          string            `json:"progress_line,omitempty"`
-	ErrorKind             string            `json:"error_kind,omitempty"`
-	ErrorDetail           string            `json:"error_detail,omitempty"`
-	LastCheckedAt         int64             `json:"last_checked_at,omitempty"`
+	Installed             bool                 `json:"installed"`
+	ExecutablePath        string               `json:"executable_path,omitempty"`
+	RealExecutablePath    string               `json:"real_executable_path,omitempty"`
+	Source                string               `json:"source,omitempty"`
+	InstalledVersion      string               `json:"installed_version,omitempty"`
+	AuthStatus            string               `json:"auth_status,omitempty"` // "", "authenticated", "unauthenticated"
+	ManagedInstalled      bool                 `json:"managed_installed"`
+	ManagedVersion        string               `json:"managed_version,omitempty"`
+	ManagedExecutablePath string               `json:"managed_executable_path,omitempty"`
+	Compatibility         string               `json:"compatibility,omitempty"` // "supported", "legacy", "unavailable"
+	ProtocolMode          string               `json:"protocol_mode,omitempty"` // "v2", "legacy"
+	LatestVersion         string               `json:"latest_version,omitempty"`
+	UpdateAvailable       bool                 `json:"update_available"`
+	UpdateCommand         string               `json:"update_command,omitempty"`
+	CanInstallManaged     bool                 `json:"can_install_managed"`
+	CanUpdate             bool                 `json:"can_update"`
+	CanRemoveManaged      bool                 `json:"can_remove_managed"`
+	CanRemove             bool                 `json:"can_remove,omitempty"`
+	RemoveCommand         string               `json:"remove_command,omitempty"`
+	RemoveBin             string               `json:"-"`
+	RemoveArgs            []string             `json:"-"`
+	RemoveEnv             []string             `json:"-"`
+	RemovePaths           []string             `json:"-"`
+	ActiveSessionCount    int                  `json:"active_session_count"`
+	DaemonRunning         bool                 `json:"daemon_running"`
+	DaemonBinaryPath      string               `json:"daemon_binary_path,omitempty"`
+	RestartRequired       bool                 `json:"restart_required"`
+	Phase                 string               `json:"phase"`
+	OperationID           string               `json:"operation_id,omitempty"`
+	TargetVersion         string               `json:"target_version,omitempty"`
+	DownloadedBytes       int64                `json:"downloaded_bytes"`
+	TotalBytes            int64                `json:"total_bytes"`
+	ProgressLine          string               `json:"progress_line,omitempty"`
+	ErrorKind             string               `json:"error_kind,omitempty"`
+	ErrorDetail           string               `json:"error_detail,omitempty"`
+	LastCheckedAt         int64                `json:"last_checked_at,omitempty"`
 }
 
 // KongCLIPathSetup describes the shell startup configuration file where Kong's CLI folder can be added to PATH.

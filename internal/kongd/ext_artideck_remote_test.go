@@ -17,11 +17,12 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/daemonctl"
 )
 
 func TestArtideckPreviewOverAuthenticatedRemoteGateway(t *testing.T) {
 	t.Setenv("CLAUDE_USAGE_LIMITS_DISABLE", "1")
-	srv, _, stateDir := startPhase1TestServer(t, kongrpc.Config{
+	srv, _, stateDir := startPhase1TestServer(t, daemonctl.Config{
 		DisableMCPHTTP:   true,
 		DirectListenAddr: "127.0.0.1:0",
 	})
@@ -108,7 +109,7 @@ func TestArtideckPreviewOverAuthenticatedRemoteGateway(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	cli, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
-		Config: kongrpc.Config{StateDir: stateDir}, Endpoint: lanEP, TLSFingerprint: fp, BearerToken: token,
+		Config: daemonctl.Config{StateDir: stateDir}, Endpoint: lanEP, TLSFingerprint: fp, BearerToken: token,
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -8,7 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"io"
 	"kong/internal/agentsvc"
-	"kong/internal/kongrpc"
+	"kong/internal/daemonctl"
 	"log"
 	"os"
 	"path/filepath"
@@ -184,7 +184,7 @@ func isProductionStateDirForTestProcess(stateDir string) bool {
 }
 
 func (a *app) diagnosticsStateDir() string {
-	cfg, err := kongrpc.ResolveConfig(kongrpc.Config{StateDir: a.server.cfg.StateDir})
+	cfg, err := daemonctl.ResolveConfig(daemonctl.Config{StateDir: a.server.cfg.StateDir})
 	if err == nil && strings.TrimSpace(cfg.StateDir) != "" {
 		if isProductionStateDirForTestProcess(cfg.StateDir) {
 			return ""

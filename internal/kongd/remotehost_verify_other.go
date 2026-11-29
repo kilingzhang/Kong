@@ -2,9 +2,11 @@
 
 package kongd
 
-import "kong/internal/kongrpc"
+import (
+	"kong/internal/kongproto"
+)
 
-func newRemoteHostLocalUIVerifier(kongrpc.RemoteHostBackend) kongrpc.RemoteHostLocalUIVerifier {
+func newRemoteHostLocalUIVerifier(kongproto.RemoteHostBackend) kongproto.RemoteHostLocalUIVerifier {
 	return remoteHostDenyAllLocalUI{}
 }
 

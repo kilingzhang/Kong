@@ -2,6 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 )
 
@@ -804,7 +805,7 @@ func TestTranslationUIComposerSubmitPreservesDraftOnFailClosed(t *testing.T) {
 	var startSkipFlags []bool
 	if fg, ok := a.gateway().(*FakeGateway); ok {
 		failTrans := func(_ context.Context, _ string, _ json.RawMessage) (any, error) {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeTranslationFailed, 502, "HTTP 429: usage limit reached")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeTranslationFailed, 502, "HTTP 429: usage limit reached")
 		}
 		fg.Handle("agent.turn.enqueue", failTrans)
 		fg.Handle("agent.turn.start", func(_ context.Context, _ string, raw json.RawMessage) (any, error) {
@@ -814,7 +815,7 @@ func TestTranslationUIComposerSubmitPreservesDraftOnFailClosed(t *testing.T) {
 			_ = json.Unmarshal(raw, &in)
 			startSkipFlags = append(startSkipFlags, in.SkipTranslation)
 			if !in.SkipTranslation {
-				return nil, kongrpc.NewAPIError(kongrpc.ErrCodeTranslationFailed, 502, "HTTP 429: usage limit reached")
+				return nil, kongproto.NewAPIError(kongproto.ErrCodeTranslationFailed, 502, "HTTP 429: usage limit reached")
 			}
 			return map[string]any{
 				"session": sess,

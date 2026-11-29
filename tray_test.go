@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo"
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
 )
 
 func TestTrayMenuEntries(t *testing.T) {
@@ -51,7 +51,7 @@ func TestTrayMenuEntries(t *testing.T) {
 		t.Fatalf("unexpected en restart label: %#v", restart)
 	}
 	a.server.connected = true
-	a.server.status = kongrpc.ServerStatus{Running: true, APIRevision: 2}
+	a.server.status = kongproto.ServerStatus{Running: true, APIRevision: 2}
 	m = a.trayMenu()
 	stop := m.ItemByID("tray-server-stop")
 	if stop == nil || stop.Label != "Stop Server…" || strings.Contains(stop.Label, "……") {
@@ -68,7 +68,7 @@ func TestTrayMenuEntries(t *testing.T) {
 	if stop == nil || stop.Label != "停止服务器…" || strings.Contains(stop.Label, "……") {
 		t.Fatalf("unexpected zh-Hans stop label: %#v", stop)
 	}
-	a.server.status = kongrpc.ServerStatus{APIRevision: 2}
+	a.server.status = kongproto.ServerStatus{APIRevision: 2}
 	if got := a.versionClipboardText("Not started"); !strings.Contains(got, "Kong Server Not started") {
 		t.Fatalf("missing Not started fallback in clipboard text: %q", got)
 	}

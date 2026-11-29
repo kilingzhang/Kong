@@ -41,20 +41,6 @@ const (
 	wsOpPong         = 0xA
 )
 
-// WebSocket status codes re-exported from kongproto.
-const (
-	WSCloseNormal          = kongproto.WSCloseNormal
-	WSCloseGoingAway       = kongproto.WSCloseGoingAway
-	WSCloseProtocolError   = kongproto.WSCloseProtocolError
-	WSCloseUnsupportedData = kongproto.WSCloseUnsupportedData
-	WSCloseInvalidUTF8     = kongproto.WSCloseInvalidUTF8
-	WSClosePolicyViolation = kongproto.WSClosePolicyViolation
-	WSCloseMessageTooBig   = kongproto.WSCloseMessageTooBig
-	WSCloseInternalError   = kongproto.WSCloseInternalError
-	WSCloseTryAgainLater   = kongproto.WSCloseTryAgainLater
-	WSCloseBlockClosed     = kongproto.WSCloseBlockClosed
-)
-
 type WSCloseError struct {
 	Code   uint16
 	Reason string
@@ -102,7 +88,7 @@ var flateReaderPool = sync.Pool{
 type WsUpgradeOptions struct {
 	AllowedSubprotocols []string
 	AllowedOrigins      []string
-	Principal           Principal
+	Principal           kongproto.Principal
 	DisableCompression  bool
 }
 
@@ -121,7 +107,7 @@ type WSConn struct {
 	subprotocol string
 	compress    bool
 	maxBytes    int
-	principal   Principal
+	principal   kongproto.Principal
 
 	msgWriteGate  chan struct{}
 	writeGate     chan struct{}
@@ -134,12 +120,12 @@ type WSConn struct {
 	writing       atomic.Int32
 }
 
-func NewWSConn(conn net.Conn, br *bufio.Reader, isClient bool, subprotocol string, compress bool, maxBytes int, principal Principal) *WSConn {
+func NewWSConn(conn net.Conn, br *bufio.Reader, isClient bool, subprotocol string, compress bool, maxBytes int, principal kongproto.Principal) *WSConn {
 	if br == nil {
 		br = bufio.NewReaderSize(conn, 32*1024)
 	}
 	if maxBytes <= 0 {
-		maxBytes = MaxMessageBytes
+		maxBytes = kongproto.MaxMessageBytes
 	}
 	now := time.Now().UnixNano()
 	ws := &WSConn{
@@ -335,7 +321,7 @@ func UpgradeWebSocketWithOptions(w http.ResponseWriter, r *http.Request, opts Ws
 	}
 
 	_ = conn.SetDeadline(time.Time{})
-	return NewWSConn(conn, rw.Reader, false, selected, useCompress, MaxMessageBytes, opts.Principal), nil
+	return NewWSConn(conn, rw.Reader, false, selected, useCompress, kongproto.MaxMessageBytes, opts.Principal), nil
 }
 
 func DialWebSocketWithOptions(ctx context.Context, dialFn func(ctx context.Context) (net.Conn, error), reqPath string, opts WsDialOptions) (*WSConn, error) {
@@ -409,7 +395,7 @@ func DialWebSocketWithOptions(ctx context.Context, dialFn func(ctx context.Conte
 	_ = conn.SetDeadline(time.Time{})
 	negotiated := strings.TrimSpace(httpResp.Header.Get("Sec-WebSocket-Protocol"))
 	compressed := !opts.DisableCompression && negotiatePermessageDeflate(httpResp.Header.Values("Sec-WebSocket-Extensions"))
-	return NewWSConn(conn, br, true, negotiated, compressed, MaxMessageBytes, Principal{}), nil
+	return NewWSConn(conn, br, true, negotiated, compressed, kongproto.MaxMessageBytes, kongproto.Principal{}), nil
 }
 
 func headerContainsToken(h http.Header, key, token string) bool {
@@ -426,7 +412,7 @@ func headerContainsToken(h http.Header, key, token string) bool {
 // Helper avoiding any nil map panic.
 func (c *WSConn) Subprotocol() string               { return c.subprotocol }
 func (c *WSConn) Compressed() bool                  { return c.compress }
-func (c *WSConn) Principal() Principal              { return c.principal }
+func (c *WSConn) Principal() kongproto.Principal    { return c.principal }
 func (c *WSConn) SetReadDeadline(t time.Time) error { return c.conn.SetReadDeadline(t) }
 
 // ReadMessage reads the next complete Text or Binary message, automatically
@@ -455,7 +441,7 @@ func (c *WSConn) ReadMessage() (opcode byte, payload []byte, err error) {
 			}
 			continue
 		case wsOpClose:
-			code := WSCloseNormal
+			code := kongproto.WSCloseNormal
 			reason := ""
 			if len(frameData) >= 2 {
 				code = binary.BigEndian.Uint16(frameData[:2])
@@ -465,7 +451,7 @@ func (c *WSConn) ReadMessage() (opcode byte, payload []byte, err error) {
 			return wsOpClose, nil, &WSCloseError{Code: code, Reason: reason}
 		case WsOpText, wsOpBinary:
 			if msgOp != 0 {
-				_ = c.CloseWithStatus(WSCloseProtocolError, "protocol error")
+				_ = c.CloseWithStatus(kongproto.WSCloseProtocolError, "protocol error")
 				return 0, nil, errors.New("unexpected data opcode during fragmented message")
 			}
 			msgOp = op
@@ -476,11 +462,11 @@ func (c *WSConn) ReadMessage() (opcode byte, payload []byte, err error) {
 			buf = append(buf[:0], frameData...)
 		case wsOpContinuation:
 			if msgOp == 0 || rsv1 {
-				_ = c.CloseWithStatus(WSCloseProtocolError, "protocol error")
+				_ = c.CloseWithStatus(kongproto.WSCloseProtocolError, "protocol error")
 				return 0, nil, errors.New("unexpected continuation frame")
 			}
 			if len(buf)+len(frameData) > c.maxBytes {
-				_ = c.CloseWithStatus(WSCloseMessageTooBig, fmt.Sprintf("read limited at %d", c.maxBytes))
+				_ = c.CloseWithStatus(kongproto.WSCloseMessageTooBig, fmt.Sprintf("read limited at %d", c.maxBytes))
 				return 0, nil, ErrWSFrameTooLarge
 			}
 			buf = append(buf, frameData...)
@@ -488,7 +474,7 @@ func (c *WSConn) ReadMessage() (opcode byte, payload []byte, err error) {
 				return c.finishReadMessage(msgOp, msgCompressed, buf)
 			}
 		default:
-			_ = c.CloseWithStatus(WSCloseProtocolError, "protocol error")
+			_ = c.CloseWithStatus(kongproto.WSCloseProtocolError, "protocol error")
 			return 0, nil, errors.New("unsupported websocket opcode")
 		}
 	}
@@ -499,17 +485,17 @@ func (c *WSConn) finishReadMessage(msgOp byte, compressed bool, data []byte) (by
 		out, err := c.inflatePayload(data)
 		if err != nil {
 			if errors.Is(err, ErrWSFrameTooLarge) {
-				_ = c.CloseWithStatus(WSCloseMessageTooBig, fmt.Sprintf("read limited at %d", c.maxBytes))
+				_ = c.CloseWithStatus(kongproto.WSCloseMessageTooBig, fmt.Sprintf("read limited at %d", c.maxBytes))
 				return 0, nil, ErrWSFrameTooLarge
 			}
-			_ = c.CloseWithStatus(WSCloseProtocolError, "invalid deflate payload")
+			_ = c.CloseWithStatus(kongproto.WSCloseProtocolError, "invalid deflate payload")
 			return 0, nil, err
 		}
 		data = out
 	}
 	if msgOp == WsOpText && !utf8.Valid(data) {
-		_ = c.CloseWithStatus(WSCloseInvalidUTF8, "protocol error")
-		return 0, nil, &WSCloseError{Code: WSCloseInvalidUTF8, Reason: "protocol error"}
+		_ = c.CloseWithStatus(kongproto.WSCloseInvalidUTF8, "protocol error")
+		return 0, nil, &WSCloseError{Code: kongproto.WSCloseInvalidUTF8, Reason: "protocol error"}
 	}
 	return msgOp, data, nil
 }
@@ -581,12 +567,12 @@ func (c *WSConn) readFrame() (fin bool, rsv1 bool, op byte, payload []byte, err 
 	rsv23 := hdr[0] & 0x30
 	op = hdr[0] & 0x0F
 	if rsv23 != 0 || (rsv1 && (!c.compress || op >= 0x8)) {
-		_ = c.CloseWithStatus(WSCloseProtocolError, "protocol error")
+		_ = c.CloseWithStatus(kongproto.WSCloseProtocolError, "protocol error")
 		return false, false, 0, nil, errors.New("reserved websocket bits set")
 	}
 	masked := hdr[1]&0x80 != 0
 	if !c.isClient && !masked {
-		_ = c.CloseWithStatus(WSCloseProtocolError, "protocol error")
+		_ = c.CloseWithStatus(kongproto.WSCloseProtocolError, "protocol error")
 		return false, false, 0, nil, errors.New("unmasked client frame")
 	}
 
@@ -607,11 +593,11 @@ func (c *WSConn) readFrame() (fin bool, rsv1 bool, op byte, payload []byte, err 
 	}
 
 	if op >= 0x8 && (!fin || length > 125) {
-		_ = c.CloseWithStatus(WSCloseProtocolError, "protocol error")
+		_ = c.CloseWithStatus(kongproto.WSCloseProtocolError, "protocol error")
 		return false, false, 0, nil, errors.New("invalid control frame")
 	}
 	if length > uint64(c.maxBytes) {
-		_ = c.CloseWithStatus(WSCloseMessageTooBig, fmt.Sprintf("read limited at %d", c.maxBytes))
+		_ = c.CloseWithStatus(kongproto.WSCloseMessageTooBig, fmt.Sprintf("read limited at %d", c.maxBytes))
 		return false, false, 0, nil, ErrWSFrameTooLarge
 	}
 

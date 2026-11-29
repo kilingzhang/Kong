@@ -492,104 +492,104 @@ func (a *app) renderRightPanelAddSurfaceControl(c *ui.Context, rc *rightPanelRen
 	if rp.addMenuOpen || isPhoneWorkspace(c) {
 		phonePopoverOrSheet(c, addBtn, phonePopoverSheetOpts{key: "rp-add-pop-" + blk.ID, open: &rp.addMenuOpen, title: tx.RpOpenASurface(),
 			sheetBg: surf.PopoverBg, borderCol: surf.PopoverBorder}, func(panel ui.Element, sheet bool) {
-				renderMenuRows := func() {
-					if sheet {
-						ui.Box(c).FillWidth().Padding(2, 4, 8, 4).Children(func() {
-							ui.Text(c, tx.RpOpenASurface()).FontSize(15).FontWeight(600).TextColor(p.Text).SingleLine()
-						})
-					}
-					rowH, rowRadius, rowPadX := float32(30), float32(8), float32(10)
-					if sheet {
-						rowH, rowRadius, rowPadX = 48, 12, 14
-					} else if touch {
-						rowH = 44
-					}
-					hasAnyAvailable := false
-					for _, opt := range options {
-						if opt.available {
-							hasAnyAvailable = true
-							break
-						}
-					}
-					availRank := 0
-					for _, opt := range options {
-						if sheet && hasAnyAvailable && !opt.available {
-							continue
-						}
-						item := opt
-						myRank := -1
-						if item.available {
-							myRank = availRank
-							availRank++
-						}
-						isAddHighlighted := item.available && rp.addMenuHighlightIdx == myRank
-						row := ui.ButtonBase(c.Key("rp-add-opt-"+blk.ID+"-"+item.kind)).
-							FillWidth().Height(rowH).Padding(0, rowPadX).Radius(rowRadius).Gap(12).AlignItems(ui.Center).
-							Label(item.label).Disabled(!item.available)
-						if sheet {
-							row.Background(p.SurfaceSubtle).Border(0.5, p.Border)
-						}
-						if !item.available && item.disabledReason != "" {
-							row.Tooltip(item.disabledReason)
-						} else if !touch {
-							tip := item.label
-							if item.tooltip != "" {
-								tip = item.tooltip
-							}
-							row.Tooltip(tip + " (" + item.shortcut + ")")
-						}
-						if item.available {
-							if row.Pressed() {
-								row.Background(p.Pressed)
-							} else if row.Hovered() || isAddHighlighted {
-								row.Background(surf.RowHover)
-							}
-							if sheet {
-								applyTouchPressScale(c, row, 0.98, a.agentMotionDisabled(c))
-							}
-						}
-						fg := p.Text
-						icTone := tones.Secondary
-						if !item.available {
-							fg = tones.Tertiary.Alpha(0.55)
-							icTone = tones.Tertiary.Alpha(0.45)
-						}
-						row.Children(func() {
-							if sheet {
-								ui.Box(c).Size(28, 28).Radius(8).Center().Shrink(0).
-									Background(p.Accent.Alpha(0.11)).Children(func() {
-									item.icon.standardView(c, p.Accent)
-								})
-								ui.Text(c, item.label).FontSize(14).FontWeight(500).TextColor(fg).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-							} else {
-								item.icon.standardView(c, icTone).Shrink(0)
-								ui.Text(c, item.label).FontSize(13).FontWeight(500).TextColor(fg).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-							}
-							if !touch && !sheet {
-								renderRightPanelKbdBadge(c, surf, tones, item.shortcut, item.available)
-							}
-						})
-						row.OnClick(func() {
-							if !item.available {
-								return
-							}
-							a.touchHapticSelection(c)
-							rp.addMenuOpen = false
-							rp.addMenuHighlightIdx = -1
-							item.run()
-						})
-					}
-				}
+			renderMenuRows := func() {
 				if sheet {
-					ui.Scroll(c.Key("rp-add-sheet-scroll-" + blk.ID)).FillWidth().Grow(1).MinHeight(0).Children(func() {
-						ui.Column(c).FillWidth().Gap(6).Padding(0, 0, 10, 0).Children(renderMenuRows)
+					ui.Box(c).FillWidth().Padding(2, 4, 8, 4).Children(func() {
+						ui.Text(c, tx.RpOpenASurface()).FontSize(15).FontWeight(600).TextColor(p.Text).SingleLine()
 					})
-					return
 				}
-				panel.Margin(4, 0, 0, 0).Width(232).Padding(5).Gap(2).Radius(11).
-					Background(surf.PopoverBg).Border(1, surf.PopoverBorder).
-					Shadow(0, 10, 28, 0, ui.RGBA(0, 0, 0, 0.24)).Children(renderMenuRows)
-			})
+				rowH, rowRadius, rowPadX := float32(30), float32(8), float32(10)
+				if sheet {
+					rowH, rowRadius, rowPadX = 48, 12, 14
+				} else if touch {
+					rowH = 44
+				}
+				hasAnyAvailable := false
+				for _, opt := range options {
+					if opt.available {
+						hasAnyAvailable = true
+						break
+					}
+				}
+				availRank := 0
+				for _, opt := range options {
+					if sheet && hasAnyAvailable && !opt.available {
+						continue
+					}
+					item := opt
+					myRank := -1
+					if item.available {
+						myRank = availRank
+						availRank++
+					}
+					isAddHighlighted := item.available && rp.addMenuHighlightIdx == myRank
+					row := ui.ButtonBase(c.Key("rp-add-opt-"+blk.ID+"-"+item.kind)).
+						FillWidth().Height(rowH).Padding(0, rowPadX).Radius(rowRadius).Gap(12).AlignItems(ui.Center).
+						Label(item.label).Disabled(!item.available)
+					if sheet {
+						row.Background(p.SurfaceSubtle).Border(0.5, p.Border)
+					}
+					if !item.available && item.disabledReason != "" {
+						row.Tooltip(item.disabledReason)
+					} else if !touch {
+						tip := item.label
+						if item.tooltip != "" {
+							tip = item.tooltip
+						}
+						row.Tooltip(tip + " (" + item.shortcut + ")")
+					}
+					if item.available {
+						if row.Pressed() {
+							row.Background(p.Pressed)
+						} else if row.Hovered() || isAddHighlighted {
+							row.Background(surf.RowHover)
+						}
+						if sheet {
+							applyTouchPressScale(c, row, 0.98, a.agentMotionDisabled(c))
+						}
+					}
+					fg := p.Text
+					icTone := tones.Secondary
+					if !item.available {
+						fg = tones.Tertiary.Alpha(0.55)
+						icTone = tones.Tertiary.Alpha(0.45)
+					}
+					row.Children(func() {
+						if sheet {
+							ui.Box(c).Size(28, 28).Radius(8).Center().Shrink(0).
+								Background(p.Accent.Alpha(0.11)).Children(func() {
+								item.icon.standardView(c, p.Accent)
+							})
+							ui.Text(c, item.label).FontSize(14).FontWeight(500).TextColor(fg).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+						} else {
+							item.icon.standardView(c, icTone).Shrink(0)
+							ui.Text(c, item.label).FontSize(13).FontWeight(500).TextColor(fg).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+						}
+						if !touch && !sheet {
+							renderRightPanelKbdBadge(c, surf, tones, item.shortcut, item.available)
+						}
+					})
+					row.OnClick(func() {
+						if !item.available {
+							return
+						}
+						a.touchHapticSelection(c)
+						rp.addMenuOpen = false
+						rp.addMenuHighlightIdx = -1
+						item.run()
+					})
+				}
+			}
+			if sheet {
+				ui.Scroll(c.Key("rp-add-sheet-scroll-" + blk.ID)).FillWidth().Grow(1).MinHeight(0).Children(func() {
+					ui.Column(c).FillWidth().Gap(6).Padding(0, 0, 10, 0).Children(renderMenuRows)
+				})
+				return
+			}
+			panel.Margin(4, 0, 0, 0).Width(232).Padding(5).Gap(2).Radius(11).
+				Background(surf.PopoverBg).Border(1, surf.PopoverBorder).
+				Shadow(0, 10, 28, 0, ui.RGBA(0, 0, 0, 0.24)).Children(renderMenuRows)
+		})
 	}
 }
 

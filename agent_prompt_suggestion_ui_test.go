@@ -15,6 +15,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
+	"kong/internal/daemonctl"
 	"kong/internal/kongd"
 	"kong/internal/kongrpc"
 	"kong/internal/testpreview"
@@ -417,7 +418,7 @@ func TestMinimalStreamExperimentalSettings(t *testing.T) {
 func promptSuggestionTestLocalServer(t *testing.T) (context.Context, *kongrpc.Client) {
 	t.Helper()
 	stateDir := t.TempDir()
-	cfg, err := kongrpc.ResolveConfig(kongrpc.Config{StateDir: stateDir, SocketPath: filepath.Join(stateDir, "local.sock")})
+	cfg, err := daemonctl.ResolveConfig(daemonctl.Config{StateDir: stateDir, SocketPath: filepath.Join(stateDir, "local.sock")})
 	if err != nil {
 		t.Fatal(err)
 	}

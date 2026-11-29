@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/daemonctl"
 	"kong/internal/kongrpc"
 )
 
@@ -162,7 +163,7 @@ func TestExtensionBundleFullLifecycleHooksMonitorProxyAndZeroResidueUninstall(t 
 	}
 	defer os.RemoveAll(stateDir)
 
-	srv, err := NewServer(kongrpc.Config{
+	srv, err := NewServer(daemonctl.Config{
 		StateDir:       stateDir,
 		DisableMCPHTTP: true,
 	}, nil)
@@ -185,7 +186,7 @@ func TestExtensionBundleFullLifecycleHooksMonitorProxyAndZeroResidueUninstall(t 
 	var cl *kongrpc.Client
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		c, cErr := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{Config: kongrpc.Config{StateDir: stateDir}})
+		c, cErr := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{Config: daemonctl.Config{StateDir: stateDir}})
 		if cErr == nil {
 			cl = c
 			break
@@ -480,7 +481,7 @@ func TestExtensionBundleFullLifecycleHooksMonitorProxyAndZeroResidueUninstall(t 
 	} else {
 		sleepCmd = exec.Command("sleep", "60")
 	}
-	kongrpc.SetExtProcessGroup(sleepCmd)
+	daemonctl.SetExtProcessGroup(sleepCmd)
 	if err := sleepCmd.Start(); err != nil {
 		t.Fatalf("start dummy watcher: %v", err)
 	}
@@ -502,7 +503,7 @@ func TestExtensionBundleFullLifecycleHooksMonitorProxyAndZeroResidueUninstall(t 
 		t.Fatalf("unexpected uninstall output: %+v", uninstOut)
 	}
 	if isPIDAlive(watcherPID) {
-		kongrpc.KillExtProcessGroup(watcherPID)
+		daemonctl.KillExtProcessGroup(watcherPID)
 		t.Fatalf("expected watcher PID %d to be terminated on uninstall", watcherPID)
 	}
 	if fileExists(artideckShim) || fileExists(filepath.Join(stateDir, "bin", "adeck")) || fileExists(filepath.Join(stateDir, "bin", "ryugi")) {

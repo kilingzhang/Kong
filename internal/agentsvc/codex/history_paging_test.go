@@ -153,4 +153,3 @@ func TestHydratePaginatedTurnsPagesNewestFirstWithoutFullView(t *testing.T) {
 		t.Fatalf("expected one items page per hydrated turn, got %d for %d turns", got, len(turns))
 	}
 }
-

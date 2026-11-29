@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"kong/internal/applecloud"
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
 	"kong/internal/testpreview"
 	"kong/internal/transport/p2p"
 )
@@ -20,7 +20,7 @@ func TestPersonalIrohRelaysLifecycle(t *testing.T) {
 
 	a := newApp()
 	a.server.prefsSync.draftReady = true
-	a.server.prefsSync.draft = kongrpc.ServerSettings{LANEnabled: true, P2PEnabled: true}
+	a.server.prefsSync.draft = kongproto.ServerSettings{LANEnabled: true, P2PEnabled: true}
 
 	// Add two named personal relays via editor workflow.
 	a.openAddPersonalIrohRelay()
@@ -65,24 +65,24 @@ func TestPersonalIrohRelaysSettingsAndDiagnosticsUI(t *testing.T) {
 	a.server.connected = true
 	a.server.prefsSync.draftReady = true
 	a.subsystems.cloudMesh.status = applecloud.AccountStatus{State: "available"}
-	relays := []kongrpc.CustomIrohRelay{
+	relays := []kongproto.CustomIrohRelay{
 		{ID: "rel-sz", Name: "示例中继 · 甲地", URL: "https://203.0.113.10:7842/", Enabled: true},
 		{ID: "rel-tx", Name: "示例中继 · 乙地", URL: "https://198.51.100.20:7842/", Enabled: true},
 	}
 	a.prefs.Network.IrohRelays = relays
 	a.prefs.Network.IrohRelaysUpdatedAtUnix = 1795400000
-	a.server.prefsSync.draft = kongrpc.ServerSettings{
+	a.server.prefsSync.draft = kongproto.ServerSettings{
 		LANEnabled:    true,
 		P2PEnabled:    true,
 		IrohRelays:    relays,
 		IrohRelayURL:  "https://203.0.113.10:7842/, https://198.51.100.20:7842/",
 		TailscaleMode: "off",
 	}
-	a.server.status = kongrpc.ServerStatus{
+	a.server.status = kongproto.ServerStatus{
 		HostID:    "hostid:localmac",
 		HostLabel: "MacBook Pro",
 		Settings:  a.server.prefsSync.draft,
-		Network: kongrpc.NetworkStatus{
+		Network: kongproto.NetworkStatus{
 			LANAddresses:       []string{"https://192.168.1.20:8421"},
 			P2PEnabled:         true,
 			IrohEndpointID:     strings.Repeat("ab", 32),
@@ -172,21 +172,21 @@ func TestMobileReceivesAndSyncsPersonalIrohRelaysViaMeshProfile(t *testing.T) {
 	mobile := false
 	a.compactNavB.platformDesktopOverride = &mobile
 	gw := newFakeGateway("host:mac-dev")
-	var pushedRelays []kongrpc.CustomIrohRelay
+	var pushedRelays []kongproto.CustomIrohRelay
 	gw.Handle("config.mesh.set", func(_ context.Context, _ string, params json.RawMessage) (any, error) {
-		var in kongrpc.MeshProfileSetInput
+		var in kongproto.MeshProfileSetInput
 		_ = json.Unmarshal(params, &in)
-		pushedRelays = append([]kongrpc.CustomIrohRelay(nil), in.Profile.Network.IrohRelays...)
+		pushedRelays = append([]kongproto.CustomIrohRelay(nil), in.Profile.Network.IrohRelays...)
 		in.Profile.Revision++
 		return in.Profile, nil
 	})
 	a.setTestGateway(gw)
 
 	// 1. Mobile receives MeshProfile pushed by ingress gateway -> personalIrohRelaysSnapshot returns synced relays.
-	mp := kongrpc.DefaultMeshProfile()
+	mp := kongproto.DefaultMeshProfile()
 	mp.Revision = 3
-	mp.Network = kongrpc.MeshNetworkConfig{
-		IrohRelays: []kongrpc.CustomIrohRelay{
+	mp.Network = kongproto.MeshNetworkConfig{
+		IrohRelays: []kongproto.CustomIrohRelay{
 			{ID: "r-sz", Name: "示例中继 · 甲地", URL: "https://203.0.113.10:7842/", Enabled: true},
 			{ID: "r-gz", Name: "示例中继 · 乙地", URL: "https://198.51.100.20:7842/", Enabled: true},
 		},

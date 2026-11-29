@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"io"
 	"kong/internal/agentsvc"
+	"kong/internal/daemonctl"
 	"kong/internal/kongrpc"
+	"kong/internal/pathfmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -73,7 +75,7 @@ func runGitWithTimeout(ctx context.Context, timeout time.Duration, dir, stdinTex
 	fullArgs = append(fullArgs, "--no-optional-locks", "-C", dir)
 	fullArgs = append(fullArgs, args...)
 	cmd := exec.CommandContext(runCtx, gitBin, fullArgs...)
-	kongrpc.HideCmdWindow(cmd)
+	daemonctl.HideCmdWindow(cmd)
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
 	if stdinText != "" {
 		cmd.Stdin = strings.NewReader(stdinText)
@@ -616,7 +618,7 @@ func GitCheckoutPR(ctx context.Context, in kongrpc.FSGitCheckoutPRInput, wtMgr a
 	if !ok {
 		return kongrpc.FSGitCheckoutPROutput{}, errors.New("not a git repository")
 	}
-	prNum, ok := kongrpc.ParsePRReference(in.PRRef)
+	prNum, ok := pathfmt.ParsePRReference(in.PRRef)
 	if !ok {
 		return kongrpc.FSGitCheckoutPROutput{}, fmt.Errorf("invalid pull request reference %q", in.PRRef)
 	}

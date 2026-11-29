@@ -3,13 +3,13 @@
 package kongd
 
 import (
-	"kong/internal/kongrpc"
 	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"io"
+	"kong/internal/kongrpc"
 	"net"
 	"net/http"
 	"net/http/httputil"

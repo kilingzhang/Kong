@@ -3,6 +3,8 @@ package kongd
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/daemonctl"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"net/http"
 	"strings"
@@ -11,7 +13,7 @@ import (
 )
 
 func TestNodeCardExchangeBroadcastAndTwoTierPermissions(t *testing.T) {
-	srv, _, _ := startPhase1TestServer(t, kongrpc.Config{
+	srv, _, _ := startPhase1TestServer(t, daemonctl.Config{
 		DirectListenAddr: "127.0.0.1:0",
 		ExtraListeners:   []string{"tcp://127.0.0.1:0"},
 	})
@@ -23,11 +25,11 @@ func TestNodeCardExchangeBroadcastAndTwoTierPermissions(t *testing.T) {
 	}
 	defer localCli.Close(ctx)
 
-	var st kongrpc.ServerStatus
+	var st kongproto.ServerStatus
 	if _, err := localCli.Call(ctx, "management.status", nil, &st); err != nil {
 		t.Fatalf("management.status: %v", err)
 	}
-	if st.NodeCard == nil || st.NodeCard.Version != kongrpc.NodeCardVersion || st.NodeCard.HostID == "" {
+	if st.NodeCard == nil || st.NodeCard.Version != kongproto.NodeCardVersion || st.NodeCard.HostID == "" {
 		t.Fatalf("expected ServerStatus.NodeCard, got %+v", st.NodeCard)
 	}
 	if !st.NodeCard.Capabilities.SupportsSSHOutbound || !st.NodeCard.Channels.LAN.Enabled || len(st.NodeCard.Channels.LAN.Endpoints) == 0 {
@@ -35,7 +37,7 @@ func TestNodeCardExchangeBroadcastAndTwoTierPermissions(t *testing.T) {
 	}
 
 	// Create pairing invitation and verify NodeCard is embedded in PairingBundle and returned from /api/pair/exchange.
-	var pairInfo kongrpc.PairingInfo
+	var pairInfo kongproto.PairingInfo
 	if _, err := localCli.Call(ctx, "management.pairing.create", nil, &pairInfo); err != nil {
 		t.Fatalf("management.pairing.create: %v", err)
 	}
@@ -56,10 +58,10 @@ func TestNodeCardExchangeBroadcastAndTwoTierPermissions(t *testing.T) {
 	}
 
 	// Connect over LAN TLS as PrincipalExternal and listen for node_card_changed.
-	nodeCardEvents := make(chan kongrpc.NodeCard, 4)
+	nodeCardEvents := make(chan kongproto.NodeCard, 4)
 	lanEP := st.NodeCard.Channels.LAN.Endpoints[0]
 	extCli, extBoot, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
-		Config:         kongrpc.Config{StateDir: t.TempDir()},
+		Config:         daemonctl.Config{StateDir: t.TempDir()},
 		Endpoint:       lanEP,
 		TLSFingerprint: st.NodeCard.TLSFP,
 		BearerToken:    pairedRec.Token,
@@ -67,7 +69,7 @@ func TestNodeCardExchangeBroadcastAndTwoTierPermissions(t *testing.T) {
 		ClientKind:     "ios",
 		OnEvent: func(ev kongrpc.SequencedEvent) {
 			if ev.Type == "node_card_changed" {
-				var nc kongrpc.NodeCard
+				var nc kongproto.NodeCard
 				if json.Unmarshal(ev.Data, &nc) == nil {
 					select {
 					case nodeCardEvents <- nc:
@@ -82,7 +84,7 @@ func TestNodeCardExchangeBroadcastAndTwoTierPermissions(t *testing.T) {
 	}
 	defer extCli.Close(ctx)
 
-	if extBoot.ServerStatus.You == nil || extBoot.ServerStatus.You.Kind != kongrpc.PrincipalKindExternal {
+	if extBoot.ServerStatus.You == nil || extBoot.ServerStatus.You.Kind != kongproto.PrincipalKindExternal {
 		t.Fatalf("expected PrincipalKindExternal on LAN TLS, got %+v", extBoot.ServerStatus.You)
 	}
 	// PrincipalExternal cannot call server.stop or writable creation.* (403 Refused).
@@ -96,7 +98,7 @@ func TestNodeCardExchangeBroadcastAndTwoTierPermissions(t *testing.T) {
 	// PrincipalExternal CAN update server settings (e.g., toggle P2PEnabled=false), which emits node_card_changed with monotonic UpdatedAtMs!
 	nextSettings := st.Settings
 	nextSettings.P2PEnabled = false
-	var updatedSt kongrpc.ServerStatus
+	var updatedSt kongproto.ServerStatus
 	if _, err := extCli.Call(ctx, "management.settings.update", nextSettings, &updatedSt); err != nil {
 		t.Fatalf("PrincipalExternal management.settings.update failed: %v", err)
 	}
@@ -125,24 +127,24 @@ func TestNodeCardExchangeBroadcastAndTwoTierPermissions(t *testing.T) {
 }
 
 func TestNodeCardRebucketsHeadscaleCustomTailscaleDomain(t *testing.T) {
-	rec := kongrpc.HostRecord{
+	rec := kongproto.HostRecord{
 		ID:        "host:dev-remote",
 		HostID:    "hostid:dev-remote",
 		Label:     "kong-dev-remote",
 		Endpoints: []string{"https://kong-dev-remote.ts.example.net"},
-		Card: &kongrpc.NodeCard{
-			Version: kongrpc.NodeCardVersion,
+		Card: &kongproto.NodeCard{
+			Version: kongproto.NodeCardVersion,
 			HostID:  "hostid:dev-remote",
 			Label:   "kong-dev-remote",
-			Channels: kongrpc.NodeChannelManifest{
-				LAN: kongrpc.LANChannelInfo{
+			Channels: kongproto.NodeChannelManifest{
+				LAN: kongproto.LANChannelInfo{
 					Enabled:   true,
 					Endpoints: []string{"https://kong-dev-remote.ts.example.net"},
 				},
 			},
 		},
 	}
-	card := kongrpc.NodeCardFromHostRecord(rec)
+	card := kongproto.NodeCardFromHostRecord(rec)
 	if card.Channels.LAN.Enabled || len(card.Channels.LAN.Endpoints) != 0 {
 		t.Fatalf("expected Headscale domain removed from LAN channel, got %+v", card.Channels.LAN)
 	}

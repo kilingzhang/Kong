@@ -151,7 +151,7 @@ func TestSessionTimelineLoadingLibraryAndThinkingGlow(t *testing.T) {
 					ui.Column(c.Key("demo-col-l")).Gap(8).Children(func() {
 						for _, k := range wantKinds[:half] {
 							sid := sampleIDs[k]
-							ui.Row(c.Key("demo-row-"+k.String())).Gap(4).AlignItems(ui.Center).Children(func() {
+							ui.Row(c.Key("demo-row-" + k.String())).Gap(4).AlignItems(ui.Center).Children(func() {
 								renderAgentTimelineLoader(c, sid, 13.5, sh.dark, p, false)
 								renderAgentMorphLabel(c, "demo-lbl-"+k.String(), "Thinking", 13.5, lblCol,
 									agentShimmerStyle(sh.dark, p, lblCol, true, false))
@@ -162,7 +162,7 @@ func TestSessionTimelineLoadingLibraryAndThinkingGlow(t *testing.T) {
 					ui.Column(c.Key("demo-col-r")).Gap(8).Children(func() {
 						for _, k := range wantKinds[half:] {
 							sid := sampleIDs[k]
-							ui.Row(c.Key("demo-row-"+k.String())).Gap(4).AlignItems(ui.Center).Children(func() {
+							ui.Row(c.Key("demo-row-" + k.String())).Gap(4).AlignItems(ui.Center).Children(func() {
 								renderAgentTimelineLoader(c, sid, 13.5, sh.dark, p, false)
 								renderAgentMorphLabel(c, "demo-lbl-"+k.String(), "Thinking", 13.5, lblCol,
 									agentShimmerStyle(sh.dark, p, lblCol, true, false))

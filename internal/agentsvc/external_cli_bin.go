@@ -39,8 +39,8 @@ type extCLIRuntimeEntry struct {
 
 type persistedExtCLIRuntime struct {
 	Config              ProviderBinaryConfig `json:"config"`
-	CachedLatestVersion string            `json:"cached_latest_version,omitempty"`
-	LastCheckedAt       int64             `json:"last_checked_at,omitempty"`
+	CachedLatestVersion string               `json:"cached_latest_version,omitempty"`
+	LastCheckedAt       int64                `json:"last_checked_at,omitempty"`
 }
 
 type persistedExternalCLIsDoc struct {

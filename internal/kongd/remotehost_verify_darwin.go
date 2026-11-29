@@ -4,7 +4,8 @@ package kongd
 
 import (
 	"context"
-	"kong/internal/kongrpc"
+	"kong/internal/daemonctl"
+	"kong/internal/kongproto"
 	"sync"
 	"time"
 )
@@ -27,7 +28,7 @@ type remoteHostPIDVerdict struct {
 	expires time.Time
 }
 
-func newRemoteHostLocalUIVerifier(backend kongrpc.RemoteHostBackend) kongrpc.RemoteHostLocalUIVerifier {
+func newRemoteHostLocalUIVerifier(backend kongproto.RemoteHostBackend) kongproto.RemoteHostLocalUIVerifier {
 	pv, _ := backend.(remoteHostPeerVerifier)
 	return &remoteHostSignedLocalUI{
 		cache:    make(map[int]remoteHostPIDVerdict),
@@ -47,11 +48,11 @@ func (v *remoteHostSignedLocalUI) VerifyLocalUI(pid int) bool {
 	}
 	v.mu.Unlock()
 
-	teamID := kongrpc.ExpectedKongTeamID()
+	teamID := daemonctl.ExpectedKongTeamID()
 	ok := false
 	if teamID != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		res, err := v.verifier.VerifyPeerProcess(ctx, pid, kongrpc.KongAppBundleID, teamID)
+		res, err := v.verifier.VerifyPeerProcess(ctx, pid, daemonctl.KongAppBundleID, teamID)
 		cancel()
 		ok = err == nil && res
 	}

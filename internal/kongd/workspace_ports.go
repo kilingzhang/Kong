@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"os"
 	"os/exec"
@@ -20,13 +21,13 @@ import (
 )
 
 func (s *Server) registerWorkspacePortMethods() {
-	s.RegisterMethod("workspace.ports.list", "Inspect listening TCP ports whose working directory belongs to a workspace root (on demand).", false, func(ctx context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
+	s.RegisterMethod("workspace.ports.list", "Inspect listening TCP ports whose working directory belongs to a workspace root (on demand).", false, func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(p) {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "Listing workspace ports requires an authenticated owner or paired device.")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Listing workspace ports requires an authenticated owner or paired device.")
 		}
 		var in kongrpc.WorkspacePortsListInput
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.RootPath) == "" {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "root_path is required")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "root_path is required")
 		}
 		ports := discoverWorkspaceListeningPorts(ctx, filepath.Clean(strings.TrimSpace(in.RootPath)))
 		if ports == nil {
@@ -35,13 +36,13 @@ func (s *Server) registerWorkspacePortMethods() {
 		return kongrpc.WorkspacePortsListOutput{Ports: ports}, nil
 	})
 
-	s.RegisterMethod("workspace.ports.stop", "Gracefully terminate a listening dev-server PID verified to belong to root_path.", true, func(ctx context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
+	s.RegisterMethod("workspace.ports.stop", "Gracefully terminate a listening dev-server PID verified to belong to root_path.", true, func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(p) {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "Stopping workspace processes requires an authenticated owner or paired device.")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Stopping workspace processes requires an authenticated owner or paired device.")
 		}
 		var in kongrpc.WorkspacePortStopInput
 		if err := json.Unmarshal(payload, &in); err != nil || in.PID <= 1 || strings.TrimSpace(in.RootPath) == "" {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "pid and root_path are required")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "pid and root_path are required")
 		}
 		// Verify PID actually belongs to root_path before signaling.
 		ports := discoverWorkspaceListeningPorts(ctx, filepath.Clean(strings.TrimSpace(in.RootPath)))
@@ -53,11 +54,11 @@ func (s *Server) registerWorkspacePortMethods() {
 			}
 		}
 		if !owned {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeNotFound, 404, "pid is not a listening process inside root_path")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeNotFound, 404, "pid is not a listening process inside root_path")
 		}
 		proc, err := os.FindProcess(in.PID)
 		if err != nil || proc == nil {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeNotFound, 404, "process not found")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeNotFound, 404, "process not found")
 		}
 		if runtime.GOOS == "windows" {
 			_ = proc.Kill()

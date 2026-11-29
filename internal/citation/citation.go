@@ -51,7 +51,7 @@ type Match struct {
 }
 
 type ProviderEntry struct {
-	ID       string            `json:"id"`
+	ID       string   `json:"id"`
 	Citation Citation `json:"citation"`
 }
 

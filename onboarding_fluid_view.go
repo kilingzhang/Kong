@@ -346,7 +346,7 @@ func (a *app) drawPixelFluidCanvas(pt *ui.Painter, box ui.Rect, dark bool, p uiP
 		advU: float32(flowT * 0.017), advV: float32(flowT * 0.008), stepShift: stepShift,
 		sanctuaryCX: box.W * 0.50, sanctuaryCY: box.H * spec.sanctuaryCYRatio,
 		cols: cols, rows: rows, dark: dark, useSanctuary: spec.sanctuaryFloor < 1,
-		featherEdges: spec.edgeFeatherMax > spec.edgeFeatherMin,
+		featherEdges:  spec.edgeFeatherMax > spec.edgeFeatherMin,
 		pointerActive: !disableMotion && st.pointerOver, disableMotion: disableMotion,
 		spec: spec, p: p, cDeep: cDeep, cMid: cMid, cWarm: cWarm, cCore: cCore,
 		cRose: cRose, cAmber: cAmber, primary: primary, cSecondary: cSecondary, cTertiary: cTertiary, now: now,

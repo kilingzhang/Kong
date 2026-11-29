@@ -15,11 +15,14 @@ import (
 	"kong/internal/transport/relay"
 
 	"kong/internal/client/gateway"
+	"kong/internal/daemonctl"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/transport/meshconn"
 )
 
 func TestPlanRemoteDesktopEndpointsUsesPreDialFilterAndEncryptionPolicy(t *testing.T) {
-	rec := kongrpc.HostRecord{
+	rec := kongproto.HostRecord{
 		ID:       "host:mac-studio",
 		Label:    "Mac Studio",
 		Token:    "tok-secret",
@@ -35,7 +38,7 @@ func TestPlanRemoteDesktopEndpointsUsesPreDialFilterAndEncryptionPolicy(t *testi
 	}
 
 	// Mobile on cellular (no LAN, no Tailscale, SSH disabled): only P2P + Relay survive Pre-Dial Filter.
-	cellular := kongrpc.LocalNetSnapshot{HasAnyNetwork: true, HasLAN: false, TailscaleReady: false}
+	cellular := meshconn.LocalNetSnapshot{HasAnyNetwork: true, HasLAN: false, TailscaleReady: false}
 	mobileRoutes := planRemoteDesktopEndpoints(rec, "", cellular, false)
 	wantMobile := []string{
 		"p2p://0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
@@ -46,7 +49,7 @@ func TestPlanRemoteDesktopEndpointsUsesPreDialFilterAndEncryptionPolicy(t *testi
 	}
 
 	// Desktop on LAN with Tailscale + explicit primary P2P preference: primary first, no http://, SSH allowed.
-	lanAndTS := kongrpc.LocalNetSnapshot{HasAnyNetwork: true, HasLAN: true, TailscaleReady: true}
+	lanAndTS := meshconn.LocalNetSnapshot{HasAnyNetwork: true, HasLAN: true, TailscaleReady: true}
 	desktopRoutes := planRemoteDesktopEndpoints(rec, wantMobile[0], lanAndTS, true)
 	if len(desktopRoutes) < 4 || desktopRoutes[0] != wantMobile[0] {
 		t.Fatalf("expected primary P2P first on desktop, got %v", desktopRoutes)
@@ -62,14 +65,14 @@ func TestPlanRemoteDesktopEndpointsUsesPreDialFilterAndEncryptionPolicy(t *testi
 
 	// dialRemoteDesktopControl fails fast with typed sentinel errors when unencrypted or unpaired.
 	_, err := dialRemoteDesktopControl(context.Background(), remoteDesktopDialOptions{
-		Record:   kongrpc.HostRecord{Endpoints: []string{"http://192.168.1.50:48800"}, Token: "tok"},
+		Record:   kongproto.HostRecord{Endpoints: []string{"http://192.168.1.50:48800"}, Token: "tok"},
 		LocalNet: lanAndTS,
 	})
 	if !errors.Is(err, errRemoteDesktopNoEncryptedRoute) {
 		t.Fatalf("expected errRemoteDesktopNoEncryptedRoute, got %v", err)
 	}
 	_, err = dialRemoteDesktopControl(context.Background(), remoteDesktopDialOptions{
-		Record:   kongrpc.HostRecord{Endpoints: []string{"https://192.168.1.50:48800"}},
+		Record:   kongproto.HostRecord{Endpoints: []string{"https://192.168.1.50:48800"}},
 		LocalNet: lanAndTS,
 	})
 	if !errors.Is(err, errRemoteDesktopNeedsPairing) {
@@ -138,7 +141,7 @@ func TestEnrichRemoteDesktopHostRecordMergesBootstrapStoreCloudRegistryAndPreser
 	a.gw.mu.Lock()
 	a.gw.bootstrapStore = store
 	// Simulate redacted hosts.list entry received by iOS from the ingress gateway.
-	a.gw.hosts = []kongrpc.HostRecord{
+	a.gw.hosts = []kongproto.HostRecord{
 		{
 			ID:        "peer-id-1",
 			HostID:    "host-peer-mac",
@@ -196,8 +199,8 @@ func TestEnrichRemoteDesktopHostRecordMergesBootstrapStoreCloudRegistryAndPreser
 
 	// Desktop hosts_changed broadcasts carry redacted tokens; applyHostsListOutput must preserve existing cached secrets.
 	desktopApp := newApp()
-	desktopApp.applyHostsListOutput(kongrpc.HostsListOutput{
-		Hosts: []kongrpc.HostRecord{{
+	desktopApp.applyHostsListOutput(kongproto.HostsListOutput{
+		Hosts: []kongproto.HostRecord{{
 			ID:        "h-desk",
 			HostID:    "host-desk-peer",
 			Label:     "Desk Peer",
@@ -207,8 +210,8 @@ func TestEnrichRemoteDesktopHostRecordMergesBootstrapStoreCloudRegistryAndPreser
 		}},
 		Hash: "h1",
 	})
-	desktopApp.applyHostsListOutput(kongrpc.HostsListOutput{
-		Hosts: []kongrpc.HostRecord{{
+	desktopApp.applyHostsListOutput(kongproto.HostsListOutput{
+		Hosts: []kongproto.HostRecord{{
 			ID:        "h-desk",
 			HostID:    "host-desk-peer",
 			Label:     "Desk Peer",
@@ -235,7 +238,7 @@ func TestDialRemoteDesktopControlStaggeredParallelRace(t *testing.T) {
 	}
 
 	dir := t.TempDir()
-	srv, err := kongd.NewServer(kongrpc.Config{StateDir: dir}, nil)
+	srv, err := kongd.NewServer(daemonctl.Config{StateDir: dir}, nil)
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
 	}
@@ -252,7 +255,7 @@ func TestDialRemoteDesktopControlStaggeredParallelRace(t *testing.T) {
 	var localCli *kongrpc.Client
 	var boot kongrpc.BootstrapOutput
 	for i := 0; i < 40; i++ {
-		localCli, boot, err = kongrpc.Connect(ctx, kongrpc.ClientOptions{Config: kongrpc.Config{StateDir: dir}})
+		localCli, boot, err = kongrpc.Connect(ctx, kongrpc.ClientOptions{Config: daemonctl.Config{StateDir: dir}})
 		if err == nil {
 			break
 		}
@@ -273,7 +276,7 @@ func TestDialRemoteDesktopControlStaggeredParallelRace(t *testing.T) {
 		t.Fatalf("UpdateSettings(RelayURL): %v", err)
 	}
 	for i := 0; i < 40; i++ {
-		var st kongrpc.ServerStatus
+		var st kongproto.ServerStatus
 		if _, sErr := localCli.Call(ctx, "server.status", nil, &st); sErr == nil && st.Network.RelayState == "connected" {
 			break
 		}
@@ -283,11 +286,11 @@ func TestDialRemoteDesktopControlStaggeredParallelRace(t *testing.T) {
 	fp := boot.ServerStatus.Network.TLSFingerprint
 	hostID := boot.ServerStatus.HostID
 	hungP2P := "p2p://" + strings.Repeat("a", 64)
-	relayEP := kongrpc.FormatRelayEndpoint(hostID)
+	relayEP := kongproto.FormatRelayEndpoint(hostID)
 
 	var hungCancelled atomic.Bool
 	start := time.Now()
-	rec := kongrpc.HostRecord{
+	rec := kongproto.HostRecord{
 		ID:             hostID,
 		HostID:         hostID,
 		Label:          "Race Host",
@@ -300,18 +303,18 @@ func TestDialRemoteDesktopControlStaggeredParallelRace(t *testing.T) {
 		Record:          rec,
 		PrimaryEndpoint: hungP2P,
 		StateDir:        dir,
-		LocalNet:        kongrpc.LocalNetSnapshot{HasAnyNetwork: true},
+		LocalNet:        meshconn.LocalNetSnapshot{HasAnyNetwork: true},
 		ClientLabel:     "race-test",
-		P2PDialFor: func(_ kongrpc.HostRecord, ep string) func(context.Context) (kongrpc.P2PDialResult, error) {
+		P2PDialFor: func(_ kongproto.HostRecord, ep string) func(context.Context) (meshconn.P2PDialResult, error) {
 			if ep == hungP2P {
-				return func(dCtx context.Context) (kongrpc.P2PDialResult, error) {
+				return func(dCtx context.Context) (meshconn.P2PDialResult, error) {
 					<-dCtx.Done()
 					hungCancelled.Store(true)
-					return kongrpc.P2PDialResult{}, dCtx.Err()
+					return meshconn.P2PDialResult{}, dCtx.Err()
 				}
 			}
-			return func(_ context.Context) (kongrpc.P2PDialResult, error) {
-				return kongrpc.P2PDialResult{
+			return func(_ context.Context) (meshconn.P2PDialResult, error) {
+				return meshconn.P2PDialResult{
 					PathKind: "relay",
 					RawDial: func(sCtx context.Context) (net.Conn, error) {
 						return kongrpc.DialKongRelayTLS(sCtx, relayCfg, hostID, fp)

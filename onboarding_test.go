@@ -14,6 +14,7 @@ import (
 	"kong/locales"
 
 	"kong/internal/client/gateway"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 )
 
@@ -149,7 +150,7 @@ func TestOnboardingFirstLaunchAndPersistence(t *testing.T) {
 		t.Fatal("completed onboarding should not auto-open on subsequent launch")
 	}
 
-	remoteMP := kongrpc.DefaultMeshProfile()
+	remoteMP := kongproto.DefaultMeshProfile()
 	remoteMP.Revision = 999
 	remoteMP.OriginHostID = "host:remote-peer"
 	remoteMP.Interface.SidebarWidth = 312

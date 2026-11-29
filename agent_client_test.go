@@ -1,8 +1,8 @@
 package main
 
 import (
-	"kong/internal/client/agentchat"
 	"kong/internal/agentsvc"
+	"kong/internal/client/agentchat"
 )
 
 func (a *app) agentStartTurn(sessionID, blockID, prompt, model, effort string) {

@@ -72,14 +72,14 @@ type AntigravityAuthState struct {
 
 // AntigravityStatus summarizes Antigravity ACP health, auth state, account status, and models.
 type AntigravityStatus struct {
-	Running       bool                  `json:"running"`
-	Installed     bool                  `json:"installed"`
-	BinaryPath    string                `json:"binary_path,omitempty"`
-	ServerVersion string                `json:"server_version,omitempty"`
-	Error         string                `json:"error,omitempty"`
-	AuthConfig    AntigravityAuthConfig `json:"auth_config"`
-	AuthState     AntigravityAuthState  `json:"auth_state"`
-	Account       AccountStatus         `json:"account"`
+	Running               bool                  `json:"running"`
+	Installed             bool                  `json:"installed"`
+	BinaryPath            string                `json:"binary_path,omitempty"`
+	ServerVersion         string                `json:"server_version,omitempty"`
+	Error                 string                `json:"error,omitempty"`
+	AuthConfig            AntigravityAuthConfig `json:"auth_config"`
+	AuthState             AntigravityAuthState  `json:"auth_state"`
+	Account               AccountStatus         `json:"account"`
 	Models                []ModelOption         `json:"models,omitempty"`
 	SlashCommands         []string              `json:"slash_commands,omitempty"`
 	SupportedRuntimeModes []string              `json:"supported_runtime_modes,omitempty"`

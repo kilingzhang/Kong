@@ -93,7 +93,7 @@ func TestAcquireMaintainsGoModRelativeSymlinksAndPersists(t *testing.T) {
 
 	repoDir := filepath.Join(parentDir, "Kong")
 	headSHA := initTempGitRepo(t, repoDir, map[string]string{
-		"go.mod": "module kong\n\ngo 1.27.3\n\nreplace github.com/egoist/mygo => ../mygo\nreplace example.com/missing => ../does-not-exist\n",
+		"go.mod":  "module kong\n\ngo 1.27.3\n\nreplace github.com/egoist/mygo => ../mygo\nreplace example.com/missing => ../does-not-exist\n",
 		"main.go": "package main\nfunc main() {}\n",
 	})
 

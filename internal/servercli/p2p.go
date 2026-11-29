@@ -10,8 +10,11 @@ import (
 	"strings"
 	"sync"
 
+	"kong/internal/daemonctl"
 	"kong/internal/kongd"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/transport/meshconn"
 	"kong/internal/transport/relay"
 )
 
@@ -54,14 +57,14 @@ func ensureBundledIrohLib() {
 }
 
 type p2pClientDependencies struct {
-	dial func(ctx context.Context, opts kongrpc.IrohDialOptions) (kongrpc.P2PDialResult, error)
+	dial func(ctx context.Context, opts meshconn.IrohDialOptions) (meshconn.P2PDialResult, error)
 }
 
 func defaultP2PClientDependencies() p2pClientDependencies {
 	return p2pClientDependencies{
-		dial: func(ctx context.Context, opts kongrpc.IrohDialOptions) (kongrpc.P2PDialResult, error) {
+		dial: func(ctx context.Context, opts meshconn.IrohDialOptions) (meshconn.P2PDialResult, error) {
 			ensureBundledIrohLib()
-			return kongrpc.DialIrohP2P(ctx, nil, opts)
+			return meshconn.DialIrohP2P(ctx, nil, opts)
 		},
 	}
 }
@@ -70,11 +73,11 @@ func defaultP2PClientDependencies() p2pClientDependencies {
 // routes and the self-hosted Kong Relay TLS dialer for `relay://<host-id>` routes.
 func configureP2PClientOptions(
 	opts kongrpc.ClientOptions,
-	localCfg kongrpc.Config,
+	localCfg daemonctl.Config,
 	selector string,
 	deps p2pClientDependencies,
 ) (kongrpc.ClientOptions, error) {
-	if irohID, _, isP2P := kongrpc.ParseP2PTarget(opts.Endpoint); isP2P {
+	if irohID, _, isP2P := kongproto.ParseP2PTarget(opts.Endpoint); isP2P {
 		if irohID == "" {
 			return kongrpc.ClientOptions{}, fmt.Errorf("P2P endpoint %q is not an Iroh endpoint ID; update Kong on the target host", opts.Endpoint)
 		}
@@ -84,7 +87,7 @@ func configureP2PClientOptions(
 			if strings.TrimSpace(opts.BearerToken) == "" {
 				opts.BearerToken = strings.TrimSpace(rec.Token)
 			}
-			if fp, ok := kongrpc.NormalizeTLSFingerprint(rec.TLSFingerprint); ok && fp != "" {
+			if fp, ok := kongproto.NormalizeTLSFingerprint(rec.TLSFingerprint); ok && fp != "" {
 				opts.TLSFingerprint = fp
 			}
 			if r := strings.TrimSpace(rec.IrohRelayURL); r != "" {
@@ -100,8 +103,8 @@ func configureP2PClientOptions(
 		if dialFn == nil {
 			dialFn = defaultP2PClientDependencies().dial
 		}
-		opts.P2PDial = func(ctx context.Context) (kongrpc.P2PDialResult, error) {
-			return dialFn(ctx, kongrpc.IrohDialOptions{
+		opts.P2PDial = func(ctx context.Context) (meshconn.P2PDialResult, error) {
+			return dialFn(ctx, meshconn.IrohDialOptions{
 				EndpointID:  irohID,
 				RelayURL:    irohRelayHint,
 				DirectAddrs: irohDirectAddrs,
@@ -110,7 +113,7 @@ func configureP2PClientOptions(
 		return opts, nil
 	}
 
-	if relayHostID, isRelay := kongrpc.ParseRelayEndpoint(opts.Endpoint); isRelay {
+	if relayHostID, isRelay := kongproto.ParseRelayEndpoint(opts.Endpoint); isRelay {
 		rec, found, err := kongd.LookupHostRecord(localCfg.StateDir, selector)
 		if err != nil || !found {
 			return kongrpc.ClientOptions{}, fmt.Errorf("relay endpoint %q requires a saved host record with relay credentials", opts.Endpoint)
@@ -118,7 +121,7 @@ func configureP2PClientOptions(
 		if strings.TrimSpace(opts.BearerToken) == "" {
 			opts.BearerToken = strings.TrimSpace(rec.Token)
 		}
-		if fp, ok := kongrpc.NormalizeTLSFingerprint(rec.TLSFingerprint); ok && fp != "" {
+		if fp, ok := kongproto.NormalizeTLSFingerprint(rec.TLSFingerprint); ok && fp != "" {
 			opts.TLSFingerprint = fp
 		}
 		if strings.TrimSpace(rec.RelayURL) == "" {
@@ -133,14 +136,14 @@ func configureP2PClientOptions(
 			targetHID = strings.TrimSpace(rec.HostID)
 		}
 		pinnedFP := opts.TLSFingerprint
-		opts.P2PDial = func(ctx context.Context) (kongrpc.P2PDialResult, error) {
+		opts.P2PDial = func(ctx context.Context) (meshconn.P2PDialResult, error) {
 			firstConn, dErr := kongrpc.DialKongRelayTLS(ctx, cfg, targetHID, pinnedFP)
 			if dErr != nil {
-				return kongrpc.P2PDialResult{}, dErr
+				return meshconn.P2PDialResult{}, dErr
 			}
 			var mu sync.Mutex
 			cached := firstConn
-			return kongrpc.P2PDialResult{
+			return meshconn.P2PDialResult{
 				PathKind: "relay",
 				RawDial: func(sCtx context.Context) (net.Conn, error) {
 					mu.Lock()

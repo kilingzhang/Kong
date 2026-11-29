@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"os"
 	"path/filepath"
@@ -50,7 +51,7 @@ func (m *ExtensionManager) extensionEventDeliveryCommand(pluginID string) []stri
 
 func (m *ExtensionManager) extensionLocalServer() string {
 	if m.cfg.SocketPath != "" {
-		return kongrpc.UnixEndpoint(m.cfg.SocketPath)
+		return kongproto.UnixEndpoint(m.cfg.SocketPath)
 	}
 	return "local"
 }

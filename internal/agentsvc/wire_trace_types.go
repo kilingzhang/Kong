@@ -3,16 +3,16 @@ package agentsvc
 // CodexWireTraceSnapshot captures the structured low-level Codex rollout + RPC wire stream
 // for one session along with per-model token, cache hit-rate, USD cost rollups, and per-turn summaries.
 type CodexWireTraceSnapshot struct {
-	SessionID       string                 `json:"session_id"`
-	ThreadID        string                 `json:"thread_id,omitempty"`
-	RolloutPath     string                 `json:"rollout_path,omitempty"`
-	FileOffset      int64                  `json:"file_offset"`
-	FileSize        int64                  `json:"file_size"`
-	RPCSeq          uint64                 `json:"rpc_seq,omitempty"`
-	Reset           bool                   `json:"reset,omitempty"`
-	Unchanged       bool                   `json:"unchanged,omitempty"`
-	ContextWindow   int64                  `json:"context_window,omitempty"`
-	CurrentTokens   int64                  `json:"current_tokens,omitempty"`
+	SessionID            string                         `json:"session_id"`
+	ThreadID             string                         `json:"thread_id,omitempty"`
+	RolloutPath          string                         `json:"rollout_path,omitempty"`
+	FileOffset           int64                          `json:"file_offset"`
+	FileSize             int64                          `json:"file_size"`
+	RPCSeq               uint64                         `json:"rpc_seq,omitempty"`
+	Reset                bool                           `json:"reset,omitempty"`
+	Unchanged            bool                           `json:"unchanged,omitempty"`
+	ContextWindow        int64                          `json:"context_window,omitempty"`
+	CurrentTokens        int64                          `json:"current_tokens,omitempty"`
 	CompactionCount      int                            `json:"compaction_count"`
 	TotalCostUSD         float64                        `json:"total_cost_usd"`
 	TotalCacheSaved      float64                        `json:"total_cache_saved_usd"`

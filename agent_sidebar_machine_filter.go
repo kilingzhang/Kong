@@ -3,7 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
 	"kong/locales"
 )
 
@@ -150,7 +150,7 @@ func (a *app) renderSidebarMachineChoices(c *ui.Context, t *ui.Theme, p uiPalett
 				a.gw.mu.RUnlock()
 				if a.server.connecting {
 					status = tx.SidebarConnecting()
-				} else if !a.server.connected && ingressState == kongrpc.NodePresenceRestarting {
+				} else if !a.server.connected && ingressState == kongproto.NodePresenceRestarting {
 					status = tx.RemoteStatusRestarting()
 				} else if !a.server.connected {
 					status = remotePresenceShortStatusLabel(tx, ingressState)
@@ -163,7 +163,7 @@ func (a *app) renderSidebarMachineChoices(c *ui.Context, t *ui.Theme, p uiPalett
 				switch {
 				case rec.Disabled:
 					status = tx.RemoteStatusDisabled()
-				case !conn.connected && conn.presence.state == kongrpc.NodePresenceRestarting:
+				case !conn.connected && conn.presence.state == kongproto.NodePresenceRestarting:
 					status = tx.RemoteStatusRestarting()
 				case conn.connecting:
 					status = tx.SidebarConnecting()

@@ -24,6 +24,8 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/daemonctl"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/termsvc"
 )
@@ -132,16 +134,17 @@ func TestAgentSideChatRPCsAndSessionDeleteCascade(t *testing.T) {
 		body, err := json.Marshal(result)
 		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: body}, err
 	}}
-	resolved, err := kongrpc.ResolveConfig(kongrpc.Config{
+	resolved, err := daemonctl.ResolveConfig(daemonctl.Config{
 		StateDir: t.TempDir(),
-		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
-			return transport, "/opt/homebrew/bin/codex", nil
-		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	server, err := NewServer(resolved, log.New(io.Discard, "", 0))
+	server, err := NewServer(resolved, log.New(io.Discard, "", 0), WithServerDeps(ServerDeps{
+		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
+			return transport, "/opt/homebrew/bin/codex", nil
+		},
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +159,7 @@ func TestAgentSideChatRPCsAndSessionDeleteCascade(t *testing.T) {
 		t.Fatal(err)
 	}
 	peer := &controlConn{outCh: make(chan []byte, 16)}
-	call := func(method, key, id string, out any) *kongrpc.APIError {
+	call := func(method, key, id string, out any) *kongproto.APIError {
 		t.Helper()
 		payload, err := json.Marshal(map[string]string{key: id})
 		if err != nil {
@@ -189,11 +192,11 @@ func TestAgentSideChatRPCsAndSessionDeleteCascade(t *testing.T) {
 		}
 		return side
 	}
-	if apiErr := call("agent.sidechat.create", "parent_session_id", "missing", nil); apiErr == nil || apiErr.Code != kongrpc.ErrCodeNotFound {
+	if apiErr := call("agent.sidechat.create", "parent_session_id", "missing", nil); apiErr == nil || apiErr.Code != kongproto.ErrCodeNotFound {
 		t.Fatalf("create with missing parent returned %v", apiErr)
 	}
 	side := createSide()
-	if apiErr := call("agent.sidechat.merge_back", "session_id", side.ID, nil); apiErr == nil || apiErr.Code != kongrpc.ErrCodeBadRequest {
+	if apiErr := call("agent.sidechat.merge_back", "session_id", side.ID, nil); apiErr == nil || apiErr.Code != kongproto.ErrCodeBadRequest {
 		t.Fatalf("merge-back of unstarted side chat returned %v", apiErr)
 	}
 
@@ -411,16 +414,17 @@ func TestAgentWebSocketSubscriptionIsolationAndLifecycle(t *testing.T) {
 		}
 	}
 
-	resolved, err := kongrpc.ResolveConfig(kongrpc.Config{
+	resolved, err := daemonctl.ResolveConfig(daemonctl.Config{
 		StateDir: stateDir,
-		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
-			return tr, "/opt/homebrew/bin/codex", nil
-		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv, err := NewServer(resolved, log.New(io.Discard, "", 0))
+	srv, err := NewServer(resolved, log.New(io.Discard, "", 0), WithServerDeps(ServerDeps{
+		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
+			return tr, "/opt/homebrew/bin/codex", nil
+		},
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -869,16 +873,17 @@ func TestAgentM2WebSocketRPCs(t *testing.T) {
 		}
 	}
 
-	resolved, err := kongrpc.ResolveConfig(kongrpc.Config{
+	resolved, err := daemonctl.ResolveConfig(daemonctl.Config{
 		StateDir: stateDir,
-		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
-			return tr, "/opt/homebrew/bin/codex", nil
-		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv, err := NewServer(resolved, log.New(io.Discard, "", 0))
+	srv, err := NewServer(resolved, log.New(io.Discard, "", 0), WithServerDeps(ServerDeps{
+		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
+			return tr, "/opt/homebrew/bin/codex", nil
+		},
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1252,16 +1257,17 @@ func TestAgentM2MultimodalWebSocketRPCs(t *testing.T) {
 		}
 	}
 
-	resolved, err := kongrpc.ResolveConfig(kongrpc.Config{
+	resolved, err := daemonctl.ResolveConfig(daemonctl.Config{
 		StateDir: stateDir,
-		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
-			return tr, "/opt/homebrew/bin/codex", nil
-		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv, err := NewServer(resolved, log.New(io.Discard, "", 0))
+	srv, err := NewServer(resolved, log.New(io.Discard, "", 0), WithServerDeps(ServerDeps{
+		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
+			return tr, "/opt/homebrew/bin/codex", nil
+		},
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1492,8 +1498,8 @@ func TestCodexBinaryRPCsAndEvents(t *testing.T) {
 
 	stateDir := t.TempDir()
 	sockPath := filepath.Join(stateDir, "srv.sock")
-	cfg := kongrpc.Config{StateDir: stateDir, SocketPath: sockPath}
-	resolved, err := kongrpc.ResolveConfig(cfg)
+	cfg := daemonctl.Config{StateDir: stateDir, SocketPath: sockPath}
+	resolved, err := daemonctl.ResolveConfig(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1677,15 +1683,16 @@ func TestAgentExperimentalPromptSuggestionsRPC(t *testing.T) {
 	}
 
 	stateDir := t.TempDir()
-	resolved, err := kongrpc.ResolveConfig(kongrpc.Config{
-		StateDir:              stateDir,
-		SocketPath:            filepath.Join(stateDir, "exp.sock"),
-		CodexTransportFactory: mockFactory,
+	resolved, err := daemonctl.ResolveConfig(daemonctl.Config{
+		StateDir:   stateDir,
+		SocketPath: filepath.Join(stateDir, "exp.sock"),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	server, err := NewServer(resolved, log.New(io.Discard, "", 0))
+	server, err := NewServer(resolved, log.New(io.Discard, "", 0), WithServerDeps(ServerDeps{
+		CodexTransportFactory: mockFactory,
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1836,7 +1843,7 @@ func TestAgentExperimentalConfigureRequiresLocalPeer(t *testing.T) {
 	defer cancel()
 
 	stateDir := t.TempDir()
-	resolved, err := kongrpc.ResolveConfig(kongrpc.Config{StateDir: stateDir, SocketPath: filepath.Join(stateDir, "exp-guard.sock")})
+	resolved, err := daemonctl.ResolveConfig(daemonctl.Config{StateDir: stateDir, SocketPath: filepath.Join(stateDir, "exp-guard.sock")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1883,10 +1890,10 @@ func TestAgentExperimentalConfigureRequiresLocalPeer(t *testing.T) {
 	defer cl.Close(ctx)
 
 	uid := os.Getuid()
-	local := &controlConn{principal: kongrpc.Principal{Kind: "peer", Transport: "unix", UID: &uid}}
-	untrusted := &controlConn{principal: kongrpc.Principal{Kind: "anonymous", Transport: "tcp"}}
-	paired := &controlConn{principal: kongrpc.Principal{Kind: kongrpc.PrincipalKindExternal, Admission: kongrpc.AdmissionPairedBearer, PairedClientID: "paired-test-client", Transport: "tsnet"}}
-	configure := func(cc *controlConn, enabled bool) (agentsvc.ExperimentalState, *kongrpc.APIError) {
+	local := &controlConn{principal: kongproto.Principal{Kind: "peer", Transport: "unix", UID: &uid}}
+	untrusted := &controlConn{principal: kongproto.Principal{Kind: "anonymous", Transport: "tcp"}}
+	paired := &controlConn{principal: kongproto.Principal{Kind: kongproto.PrincipalKindExternal, Admission: kongproto.AdmissionPairedBearer, PairedClientID: "paired-test-client", Transport: "tsnet"}}
+	configure := func(cc *controlConn, enabled bool) (agentsvc.ExperimentalState, *kongproto.APIError) {
 		t.Helper()
 		payload, err := json.Marshal(agentsvc.ExperimentalConfig{PromptSuggestions: enabled})
 		if err != nil {
@@ -1908,7 +1915,7 @@ func TestAgentExperimentalConfigureRequiresLocalPeer(t *testing.T) {
 		return events
 	}
 
-	if _, apiErr := configure(untrusted, true); apiErr == nil || apiErr.Code != kongrpc.ErrCodeRefused || apiErr.Status != 403 {
+	if _, apiErr := configure(untrusted, true); apiErr == nil || apiErr.Code != kongproto.ErrCodeRefused || apiErr.Status != 403 {
 		t.Fatalf("expected untrusted configure to be refused with 403, got %+v", apiErr)
 	}
 	if server.agent.ExperimentalStatus().Config.PromptSuggestions {
@@ -1969,17 +1976,18 @@ func TestAgentArchivePolicyRPCBroadcastAndImmediateSweep(t *testing.T) {
 
 	stateDir := t.TempDir()
 	repoDir := t.TempDir()
-	resolved, err := kongrpc.ResolveConfig(kongrpc.Config{
+	resolved, err := daemonctl.ResolveConfig(daemonctl.Config{
 		StateDir:   stateDir,
 		SocketPath: filepath.Join(stateDir, "archive-policy.sock"),
-		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
-			return nil, "", fmt.Errorf("unused")
-		},
 	})
 	if err != nil {
 		t.Fatalf("ResolveConfig: %v", err)
 	}
-	server, err := NewServer(resolved, log.New(io.Discard, "", 0))
+	server, err := NewServer(resolved, log.New(io.Discard, "", 0), WithServerDeps(ServerDeps{
+		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
+			return nil, "", fmt.Errorf("unused")
+		},
+	}))
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
 	}
@@ -2174,15 +2182,16 @@ func TestAgentSessionCreateAttachAndBatchedAfterSeqZeroReplay(t *testing.T) {
 	}
 
 	stateDir := t.TempDir()
-	resolved, err := kongrpc.ResolveConfig(kongrpc.Config{
-		StateDir:              stateDir,
-		SocketPath:            filepath.Join(stateDir, "fast.sock"),
-		CodexTransportFactory: mockFactory,
+	resolved, err := daemonctl.ResolveConfig(daemonctl.Config{
+		StateDir:   stateDir,
+		SocketPath: filepath.Join(stateDir, "fast.sock"),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	server, err := NewServer(resolved, log.New(io.Discard, "", 0))
+	server, err := NewServer(resolved, log.New(io.Discard, "", 0), WithServerDeps(ServerDeps{
+		CodexTransportFactory: mockFactory,
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2410,15 +2419,16 @@ func TestAgentSessionCreateWithInitialTurnAtomicAndRollback(t *testing.T) {
 	}
 
 	stateDir := t.TempDir()
-	resolved, err := kongrpc.ResolveConfig(kongrpc.Config{
-		StateDir:              stateDir,
-		SocketPath:            filepath.Join(stateDir, "atomic.sock"),
-		CodexTransportFactory: mockFactory,
+	resolved, err := daemonctl.ResolveConfig(daemonctl.Config{
+		StateDir:   stateDir,
+		SocketPath: filepath.Join(stateDir, "atomic.sock"),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	server, err := NewServer(resolved, log.New(io.Discard, "", 0))
+	server, err := NewServer(resolved, log.New(io.Discard, "", 0), WithServerDeps(ServerDeps{
+		CodexTransportFactory: mockFactory,
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2620,15 +2630,16 @@ func TestAgentSessionRefreshRPC(t *testing.T) {
 	}
 
 	stateDir := t.TempDir()
-	resolved, err := kongrpc.ResolveConfig(kongrpc.Config{
-		StateDir:              stateDir,
-		SocketPath:            filepath.Join(stateDir, "refresh.sock"),
-		CodexTransportFactory: mockFactory,
+	resolved, err := daemonctl.ResolveConfig(daemonctl.Config{
+		StateDir:   stateDir,
+		SocketPath: filepath.Join(stateDir, "refresh.sock"),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	server, err := NewServer(resolved, log.New(io.Discard, "", 0))
+	server, err := NewServer(resolved, log.New(io.Discard, "", 0), WithServerDeps(ServerDeps{
+		CodexTransportFactory: mockFactory,
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2659,7 +2670,7 @@ func TestAgentSessionRefreshRPC(t *testing.T) {
 	defer cl.Close(ctx)
 
 	// 1. Validation: missing session_id -> 400; unknown session_id -> 404.
-	var apiErr *kongrpc.APIError
+	var apiErr *kongproto.APIError
 	if _, err := cl.Call(ctx, "agent.session.refresh", map[string]any{}, nil); !errors.As(err, &apiErr) || apiErr.Status != 400 {
 		t.Fatalf("expected 400 for empty session_id, got %v", err)
 	}
@@ -2718,10 +2729,10 @@ func TestAgentTurnExtendStallRPC(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	srv, _, dir := startPhase1TestServer(t, isolatedResourceConfig(t))
+	srv, _, dir := startPhase1TestServer(t, daemonctl.Config{}, WithServerDeps(isolatedResourceDeps(t)))
 	sock := filepath.Join(dir, "s.sock")
 	cl, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
-		Config: kongrpc.Config{
+		Config: daemonctl.Config{
 			StateDir:   dir,
 			SocketPath: sock,
 			Endpoint:   "unix://" + sock,
@@ -2734,7 +2745,7 @@ func TestAgentTurnExtendStallRPC(t *testing.T) {
 	}
 	defer cl.Close(ctx)
 
-	var apiErr *kongrpc.APIError
+	var apiErr *kongproto.APIError
 	if _, err := cl.Call(ctx, "agent.turn.extend_stall", map[string]any{}, nil); !errors.As(err, &apiErr) || apiErr.Status != 400 {
 		t.Fatalf("expected 400 for empty session_id, got %v", err)
 	}

@@ -30,6 +30,7 @@ const (
 
 // ProviderCapabilities declares runtime behaviors supported by a provider driver
 // so UI views and session orchestration query capabilities instead of engine names.
+//
 //archlint:allow ARCH-STATE flat JSON-RPC provider capability wire schema
 type ProviderCapabilities struct {
 	SupportsNonDestructiveSteer   bool `json:"supports_non_destructive_steer,omitempty"`
@@ -106,18 +107,18 @@ func DefaultCapabilitiesForEngine(engine string) ProviderCapabilities {
 		}
 	case EngineFake:
 		return ProviderCapabilities{
-			SupportsNonDestructiveSteer:   true,
-			SupportsInSessionModelSwitch:  true,
-			SupportsDynamicMCP:            true,
-			SupportsNativeFork:            true,
-			SupportsManualCompact:         true,
-			SupportsNativeReview:          true,
-			SupportsTurnRollback:          true,
-			SupportsBackgroundTasks:       true,
-			SupportsStopTask:              true,
-			SupportsRuntimeModeLimits:     true,
-			SupportsFastMode:              true,
-			SupportsPromptUltrathink:      true,
+			SupportsNonDestructiveSteer:  true,
+			SupportsInSessionModelSwitch: true,
+			SupportsDynamicMCP:           true,
+			SupportsNativeFork:           true,
+			SupportsManualCompact:        true,
+			SupportsNativeReview:         true,
+			SupportsTurnRollback:         true,
+			SupportsBackgroundTasks:      true,
+			SupportsStopTask:             true,
+			SupportsRuntimeModeLimits:    true,
+			SupportsFastMode:             true,
+			SupportsPromptUltrathink:     true,
 		}
 	case EngineOpenCode, EngineGrok, EngineKimi, EngineCursor:
 		return ProviderCapabilities{

@@ -1,16 +1,15 @@
 package agentsvc_test
 
 import (
-	"kong/internal/agentsvc"
-	"kong/internal/agentsvc/codex"
 	"context"
 	"encoding/json"
+	"kong/internal/agentsvc"
+	"kong/internal/agentsvc/codex"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
-
 )
 
 func TestCreationRolePersistenceAndDeveloperInstructions(t *testing.T) {
@@ -167,4 +166,3 @@ func TestCreationRolePersistenceAndDeveloperInstructions(t *testing.T) {
 		t.Fatalf("reloaded second creation session lost: ok=%v sess=%+v", ok2, rSess2)
 	}
 }
-

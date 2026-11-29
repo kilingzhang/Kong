@@ -25,7 +25,7 @@ type ThoughtChunkUpdate struct {
 	Text   string
 }
 
-func (ThoughtChunkUpdate) acpSessionUpdate()  {}
+func (ThoughtChunkUpdate) acpSessionUpdate()    {}
 func (u ThoughtChunkUpdate) SessionID() string  { return u.SessID }
 func (u ThoughtChunkUpdate) UpdateKind() string { return "agent_thought_chunk" }
 
@@ -35,7 +35,7 @@ type MessageChunkUpdate struct {
 	Text   string
 }
 
-func (MessageChunkUpdate) acpSessionUpdate()  {}
+func (MessageChunkUpdate) acpSessionUpdate()    {}
 func (u MessageChunkUpdate) SessionID() string  { return u.SessID }
 func (u MessageChunkUpdate) UpdateKind() string { return "agent_message_chunk" }
 
@@ -45,7 +45,7 @@ type UserMessageChunkUpdate struct {
 	Text   string
 }
 
-func (UserMessageChunkUpdate) acpSessionUpdate()  {}
+func (UserMessageChunkUpdate) acpSessionUpdate()    {}
 func (u UserMessageChunkUpdate) SessionID() string  { return u.SessID }
 func (u UserMessageChunkUpdate) UpdateKind() string { return "user_message_chunk" }
 
@@ -215,7 +215,7 @@ type UsageUpdate struct {
 	ThoughtTokens     int64
 }
 
-func (UsageUpdate) acpSessionUpdate()  {}
+func (UsageUpdate) acpSessionUpdate()    {}
 func (u UsageUpdate) SessionID() string  { return u.SessID }
 func (u UsageUpdate) UpdateKind() string { return "usage_update" }
 
@@ -225,7 +225,7 @@ type ConfigOptionUpdate struct {
 	ConfigOptions []ConfigOption
 }
 
-func (ConfigOptionUpdate) acpSessionUpdate()  {}
+func (ConfigOptionUpdate) acpSessionUpdate()    {}
 func (u ConfigOptionUpdate) SessionID() string  { return u.SessID }
 func (u ConfigOptionUpdate) UpdateKind() string { return "config_option_update" }
 
@@ -235,7 +235,7 @@ type CurrentModeUpdate struct {
 	ModeID string
 }
 
-func (CurrentModeUpdate) acpSessionUpdate()  {}
+func (CurrentModeUpdate) acpSessionUpdate()    {}
 func (u CurrentModeUpdate) SessionID() string  { return u.SessID }
 func (u CurrentModeUpdate) UpdateKind() string { return "current_mode_update" }
 
@@ -245,7 +245,7 @@ type AvailableCommandsUpdate struct {
 	Commands []string
 }
 
-func (AvailableCommandsUpdate) acpSessionUpdate()  {}
+func (AvailableCommandsUpdate) acpSessionUpdate()    {}
 func (u AvailableCommandsUpdate) SessionID() string  { return u.SessID }
 func (u AvailableCommandsUpdate) UpdateKind() string { return "available_commands_update" }
 
@@ -262,7 +262,7 @@ type PlanUpdate struct {
 	Entries []PlanEntry
 }
 
-func (PlanUpdate) acpSessionUpdate()  {}
+func (PlanUpdate) acpSessionUpdate()    {}
 func (u PlanUpdate) SessionID() string  { return u.SessID }
 func (u PlanUpdate) UpdateKind() string { return "plan" }
 
@@ -296,7 +296,7 @@ type UnknownSessionUpdate struct {
 	Raw    json.RawMessage
 }
 
-func (UnknownSessionUpdate) acpSessionUpdate()  {}
+func (UnknownSessionUpdate) acpSessionUpdate()    {}
 func (u UnknownSessionUpdate) SessionID() string  { return u.SessID }
 func (u UnknownSessionUpdate) UpdateKind() string { return u.Kind }
 

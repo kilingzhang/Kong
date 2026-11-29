@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"kong/internal/kongdb"
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
 	"kong/internal/transport/relay"
 	"net/url"
 	"slices"
@@ -62,10 +62,10 @@ func validateEndpointScheme(ep string) error {
 				return fmt.Errorf("endpoint %q is missing target address", ep)
 			}
 			if prefix == "p2p://" || prefix == "relay://" {
-				if _, ok := kongrpc.ParseP2PEndpoint(ep); !ok && prefix == "p2p://" {
+				if _, ok := kongproto.ParseP2PEndpoint(ep); !ok && prefix == "p2p://" {
 					return fmt.Errorf("invalid P2P endpoint %q", ep)
 				}
-				if _, ok := kongrpc.ParseRelayEndpoint(ep); !ok && prefix == "relay://" {
+				if _, ok := kongproto.ParseRelayEndpoint(ep); !ok && prefix == "relay://" {
 					return fmt.Errorf("invalid relay endpoint %q", ep)
 				}
 				return nil
@@ -82,7 +82,7 @@ func validateEndpointScheme(ep string) error {
 	return fmt.Errorf("unsupported endpoint scheme in %q (expected unix://, tcp://, ws://, wss://, http://, https://, p2p://, relay://, or ssh://)", ep)
 }
 
-func normalizeHostRecord(in kongrpc.HostRecord, defaultSource string) (kongrpc.HostRecord, error) {
+func normalizeHostRecord(in kongproto.HostRecord, defaultSource string) (kongproto.HostRecord, error) {
 	out := in
 	out.ID = strings.TrimSpace(out.ID)
 	if strings.EqualFold(out.ID, "local") {
@@ -132,7 +132,7 @@ func normalizeHostRecord(in kongrpc.HostRecord, defaultSource string) (kongrpc.H
 	out.Endpoints = cleanEndpoints
 	out.HostID = strings.TrimSpace(out.HostID)
 	if fp := strings.TrimSpace(out.TLSFingerprint); fp != "" {
-		normFP, ok := kongrpc.NormalizeTLSFingerprint(fp)
+		normFP, ok := kongproto.NormalizeTLSFingerprint(fp)
 		if !ok {
 			return out, errors.New("invalid tls_fingerprint")
 		}
@@ -145,7 +145,7 @@ func normalizeHostRecord(in kongrpc.HostRecord, defaultSource string) (kongrpc.H
 	out.Token = strings.TrimSpace(out.Token)
 	out.RelayURL = strings.TrimSpace(out.RelayURL)
 	out.IrohRelayURL = strings.TrimSpace(out.IrohRelayURL)
-	out.IrohDirectAddrs = kongrpc.UniqueTrimmedStrings(out.IrohDirectAddrs)
+	out.IrohDirectAddrs = kongproto.UniqueTrimmedStrings(out.IrohDirectAddrs)
 	out.RegistryAccount = strings.TrimSpace(out.RegistryAccount)
 	out.RegistryCredentialVersion = strings.TrimSpace(out.RegistryCredentialVersion)
 	if out.RegistryCredentialIssuedAtUnix < 0 {
@@ -157,7 +157,7 @@ func normalizeHostRecord(in kongrpc.HostRecord, defaultSource string) (kongrpc.H
 			return out, errors.New("relay_url must be a valid kong-relay:// URL")
 		}
 	}
-	out.TransportSelections = kongrpc.NormalizeTransportSelections(out.TransportSelections)
+	out.TransportSelections = kongproto.NormalizeTransportSelections(out.TransportSelections)
 	if out.Source == "" {
 		out.Source = defaultSource
 	}
@@ -167,7 +167,7 @@ func normalizeHostRecord(in kongrpc.HostRecord, defaultSource string) (kongrpc.H
 	return out, nil
 }
 
-func peerSourceForHostRecord(r kongrpc.HostRecord) string {
+func peerSourceForHostRecord(r kongproto.HostRecord) string {
 	src := strings.ToLower(strings.TrimSpace(r.Source))
 	if src == "icloud" || (src == "" && r.RegistryManaged) {
 		return "icloud"
@@ -180,7 +180,7 @@ func peerSourceForHostRecord(r kongrpc.HostRecord) string {
 	return "paired"
 }
 
-func sshEndpointFromRecord(r kongrpc.HostRecord) string {
+func sshEndpointFromRecord(r kongproto.HostRecord) string {
 	for _, ep := range r.Endpoints {
 		if clean := strings.TrimSpace(ep); strings.HasPrefix(clean, "ssh://") {
 			return clean
@@ -189,7 +189,7 @@ func sshEndpointFromRecord(r kongrpc.HostRecord) string {
 	return ""
 }
 
-func (hs *hostStore) loadRecordsLocked() ([]kongrpc.HostRecord, error) {
+func (hs *hostStore) loadRecordsLocked() ([]kongproto.HostRecord, error) {
 	db, cleanup, err := hs.openDBLocked()
 	if err != nil {
 		return nil, err
@@ -203,9 +203,9 @@ func (hs *hostStore) loadRecordsLocked() ([]kongrpc.HostRecord, error) {
 	if err != nil {
 		return nil, err
 	}
-	records := make([]kongrpc.HostRecord, 0, len(rows))
+	records := make([]kongproto.HostRecord, 0, len(rows))
 	for _, row := range rows {
-		var r kongrpc.HostRecord
+		var r kongproto.HostRecord
 		if strings.TrimSpace(row.NodeCardJSON) != "" && row.NodeCardJSON != "{}" {
 			_ = json.Unmarshal([]byte(row.NodeCardJSON), &r)
 		}
@@ -230,7 +230,7 @@ func (hs *hostStore) loadRecordsLocked() ([]kongrpc.HostRecord, error) {
 		r.AuthFailed = row.AuthFailed
 		r.AuthError = row.AuthError
 		if r.Card == nil && row.Source != "ssh" {
-			nc := kongrpc.NodeCardFromHostRecord(r)
+			nc := kongproto.NodeCardFromHostRecord(r)
 			r.Card = &nc
 		}
 		if r.Source == "" {
@@ -253,12 +253,12 @@ func (hs *hostStore) loadRecordsLocked() ([]kongrpc.HostRecord, error) {
 	return records, nil
 }
 
-func peerNodeRowFromHostRecord(r kongrpc.HostRecord, nowMs int64) (kongdb.PeerNodeRow, error) {
+func peerNodeRowFromHostRecord(r kongproto.HostRecord, nowMs int64) (kongdb.PeerNodeRow, error) {
 	publicCopy := r
 	publicCopy.Token = ""
 	publicCopy.RelayURL = ""
 	if peerSourceForHostRecord(r) != "ssh" {
-		nc := kongrpc.NodeCardFromHostRecord(r)
+		nc := kongproto.NodeCardFromHostRecord(r)
 		publicCopy.Card = &nc
 	}
 	cardBytes, err := json.Marshal(publicCopy)
@@ -287,7 +287,7 @@ func peerNodeRowFromHostRecord(r kongrpc.HostRecord, nowMs int64) (kongdb.PeerNo
 	}, nil
 }
 
-func (hs *hostStore) saveRecordsLocked(records []kongrpc.HostRecord) error {
+func (hs *hostStore) saveRecordsLocked(records []kongproto.HostRecord) error {
 	db, cleanup, err := hs.openDBLocked()
 	if err != nil {
 		return err
@@ -309,7 +309,7 @@ func (hs *hostStore) saveRecordsLocked(records []kongrpc.HostRecord) error {
 	return db.ReplacePeerNodes(rows)
 }
 
-func (hs *hostStore) upsertRecordLocked(r kongrpc.HostRecord) error {
+func (hs *hostStore) upsertRecordLocked(r kongproto.HostRecord) error {
 	db, cleanup, err := hs.openDBLocked()
 	if err != nil {
 		return err
@@ -359,11 +359,11 @@ func (hs *hostStore) setAuthFailureRowsLocked(ids []string, authFailed bool, aut
 	return nil
 }
 
-func computeHostsHash(records []kongrpc.HostRecord) string {
+func computeHostsHash(records []kongproto.HostRecord) string {
 	// UpdatedAt and routine online HeartbeatAtMs refresh on periodic ticks.
 	// Excluding them keeps the public hash stable so clients get hosts_changed
 	// only when visible coordinates or presence state actually change.
-	canonical := make([]kongrpc.HostRecord, len(records))
+	canonical := make([]kongproto.HostRecord, len(records))
 	for i, r := range records {
 		r.UpdatedAt = ""
 		if r.Card != nil {
@@ -379,8 +379,8 @@ func computeHostsHash(records []kongrpc.HostRecord) string {
 	return hex.EncodeToString(h.Sum(nil))[:24]
 }
 
-func redactHostsForCaller(records []kongrpc.HostRecord, includeSecrets bool) []kongrpc.HostRecord {
-	out := make([]kongrpc.HostRecord, len(records))
+func redactHostsForCaller(records []kongproto.HostRecord, includeSecrets bool) []kongproto.HostRecord {
+	out := make([]kongproto.HostRecord, len(records))
 	for i, r := range records {
 		r.Endpoints = slices.Clone(r.Endpoints)
 		if !includeSecrets {
@@ -392,30 +392,30 @@ func redactHostsForCaller(records []kongrpc.HostRecord, includeSecrets bool) []k
 	return out
 }
 
-func (hs *hostStore) list(includeSecrets bool) (kongrpc.HostsListOutput, error) {
+func (hs *hostStore) list(includeSecrets bool) (kongproto.HostsListOutput, error) {
 	hs.mu.Lock()
 	defer hs.mu.Unlock()
 	records, err := hs.loadRecordsLocked()
 	if err != nil {
-		return kongrpc.HostsListOutput{}, err
+		return kongproto.HostsListOutput{}, err
 	}
 	hash := computeHostsHash(redactHostsForCaller(records, false))
-	return kongrpc.HostsListOutput{
+	return kongproto.HostsListOutput{
 		Hosts: redactHostsForCaller(records, includeSecrets),
 		Hash:  hash,
 	}, nil
 }
 
-func (hs *hostStore) setAuthFailure(id string, authFailed bool, authErr string) (kongrpc.HostsListOutput, bool, error) {
+func (hs *hostStore) setAuthFailure(id string, authFailed bool, authErr string) (kongproto.HostsListOutput, bool, error) {
 	return hs.setAuthFailureForToken(id, "", authFailed, authErr)
 }
 
-func (hs *hostStore) setAuthFailureForToken(id, expectedToken string, authFailed bool, authErr string) (kongrpc.HostsListOutput, bool, error) {
+func (hs *hostStore) setAuthFailureForToken(id, expectedToken string, authFailed bool, authErr string) (kongproto.HostsListOutput, bool, error) {
 	hs.mu.Lock()
 	defer hs.mu.Unlock()
 	records, err := hs.loadRecordsLocked()
 	if err != nil {
-		return kongrpc.HostsListOutput{}, false, err
+		return kongproto.HostsListOutput{}, false, err
 	}
 	changed := false
 	now := time.Now().UTC()
@@ -436,29 +436,29 @@ func (hs *hostStore) setAuthFailureForToken(id, expectedToken string, authFailed
 	}
 	if changed {
 		if err := hs.setAuthFailureRowsLocked(updatedIDs, authFailed, authErr, now.UnixMilli()); err != nil {
-			return kongrpc.HostsListOutput{}, false, err
+			return kongproto.HostsListOutput{}, false, err
 		}
 	}
 	pub := redactHostsForCaller(records, false)
 	hash := computeHostsHash(pub)
 	hs.lastHash = hash
-	return kongrpc.HostsListOutput{Hosts: pub, Hash: hash}, changed, nil
+	return kongproto.HostsListOutput{Hosts: pub, Hash: hash}, changed, nil
 }
 
-func (hs *hostStore) put(in kongrpc.HostRecord, includeSecrets bool) (kongrpc.HostRecord, kongrpc.HostsListOutput, bool, error) {
+func (hs *hostStore) put(in kongproto.HostRecord, includeSecrets bool) (kongproto.HostRecord, kongproto.HostsListOutput, bool, error) {
 	hs.mu.Lock()
 	defer hs.mu.Unlock()
 
 	existingRecords, err := hs.loadRecordsLocked()
 	if err != nil {
-		return kongrpc.HostRecord{}, kongrpc.HostsListOutput{}, false, err
+		return kongproto.HostRecord{}, kongproto.HostsListOutput{}, false, err
 	}
 
 	trimmedID := strings.TrimSpace(in.ID)
 	trimmedHostID := strings.TrimSpace(in.HostID)
 	trimmedLabel := strings.ToLower(strings.TrimSpace(in.Label))
 
-	mergeMatchedRecord := func(ex kongrpc.HostRecord, mergeEndpoints bool) {
+	mergeMatchedRecord := func(ex kongproto.HostRecord, mergeEndpoints bool) {
 		in.ID = ex.ID
 		if in.HostID == "" && ex.HostID != "" {
 			in.HostID = ex.HostID
@@ -471,13 +471,13 @@ func (hs *hostStore) put(in kongrpc.HostRecord, includeSecrets bool) (kongrpc.Ho
 		}
 		incomingFP := ""
 		if fp := strings.TrimSpace(in.TLSFingerprint); fp != "" {
-			if normalized, ok := kongrpc.NormalizeTLSFingerprint(fp); ok {
+			if normalized, ok := kongproto.NormalizeTLSFingerprint(fp); ok {
 				incomingFP = normalized
 			}
 		}
 		existingFP := ""
 		if fp := strings.TrimSpace(ex.TLSFingerprint); fp != "" {
-			if normalized, ok := kongrpc.NormalizeTLSFingerprint(fp); ok {
+			if normalized, ok := kongproto.NormalizeTLSFingerprint(fp); ok {
 				existingFP = normalized
 			}
 		}
@@ -520,7 +520,7 @@ func (hs *hostStore) put(in kongrpc.HostRecord, includeSecrets bool) (kongrpc.Ho
 			var combined []string
 			for _, ep := range in.Endpoints {
 				if ep = strings.TrimSpace(ep); ep != "" {
-					combined = kongrpc.AppendUniqueString(combined, ep)
+					combined = kongproto.AppendUniqueString(combined, ep)
 				}
 			}
 			for _, ep := range ex.Endpoints {
@@ -528,7 +528,7 @@ func (hs *hostStore) put(in kongrpc.HostRecord, includeSecrets bool) (kongrpc.Ho
 					break
 				}
 				if ep = strings.TrimSpace(ep); ep != "" {
-					combined = kongrpc.AppendUniqueString(combined, ep)
+					combined = kongproto.AppendUniqueString(combined, ep)
 				}
 			}
 			in.Endpoints = combined
@@ -572,12 +572,12 @@ func (hs *hostStore) put(in kongrpc.HostRecord, includeSecrets bool) (kongrpc.Ho
 	in.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 	norm, err := normalizeHostRecord(in, "user")
 	if err != nil {
-		return kongrpc.HostRecord{}, kongrpc.HostsListOutput{}, false, err
+		return kongproto.HostRecord{}, kongproto.HostsListOutput{}, false, err
 	}
 
 	for _, ex := range existingRecords {
 		if strings.EqualFold(ex.Label, norm.Label) && ex.ID != norm.ID {
-			return kongrpc.HostRecord{}, kongrpc.HostsListOutput{}, false, fmt.Errorf("a host with label %q already exists", norm.Label)
+			return kongproto.HostRecord{}, kongproto.HostsListOutput{}, false, fmt.Errorf("a host with label %q already exists", norm.Label)
 		}
 	}
 
@@ -601,7 +601,7 @@ func (hs *hostStore) put(in kongrpc.HostRecord, includeSecrets bool) (kongrpc.Ho
 		return existingRecords[i].ID < existingRecords[j].ID
 	})
 	if err := hs.upsertRecordLocked(norm); err != nil {
-		return kongrpc.HostRecord{}, kongrpc.HostsListOutput{}, false, err
+		return kongproto.HostRecord{}, kongproto.HostsListOutput{}, false, err
 	}
 
 	publicHash := computeHostsHash(redactHostsForCaller(existingRecords, false))
@@ -613,7 +613,7 @@ func (hs *hostStore) put(in kongrpc.HostRecord, includeSecrets bool) (kongrpc.Ho
 		retHost.Token = ""
 		retHost.RelayURL = ""
 	}
-	return retHost, kongrpc.HostsListOutput{
+	return retHost, kongproto.HostsListOutput{
 		Hosts: redactHostsForCaller(existingRecords, includeSecrets),
 		Hash:  publicHash,
 	}, changed, nil

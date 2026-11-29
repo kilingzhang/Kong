@@ -11,8 +11,10 @@ import (
 	"strings"
 	"time"
 
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/pathfmt"
+	"kong/internal/transport/meshconn"
 )
 
 // serverErrorRow keeps a failure inside the card whose control caused it, next
@@ -161,10 +163,10 @@ func (a *app) renderActiveIngressGatewaySection(c *ui.Context, p uiPalette, card
 		} else {
 			detail = routeLabel
 		}
-	case ingressPres.state == kongrpc.NodePresenceRestarting || a.server.connecting:
+	case ingressPres.state == kongproto.NodePresenceRestarting || a.server.connecting:
 		dotColor = p.Warning
 		pulsing = true
-		if ingressPres.state == kongrpc.NodePresenceRestarting {
+		if ingressPres.state == kongproto.NodePresenceRestarting {
 			detail = tx.RemoteStatusRestarting()
 		} else {
 			detail = tx.SidebarConnecting()
@@ -207,7 +209,7 @@ func (a *app) renderActiveIngressGatewaySection(c *ui.Context, p uiPalette, card
 							a.switchIngressGatewayAsync(altOnline.ID)
 						})
 				}
-				if !a.server.connecting && ingressPres.state != kongrpc.NodePresenceRestarting {
+				if !a.server.connecting && ingressPres.state != kongproto.NodePresenceRestarting {
 					settingsButton(c, "ingress-gateway-retry", p, tx.RemoteRetry()).
 						OnClick(func() {
 							a.touchHapticSelection(c)
@@ -347,7 +349,7 @@ func (a *app) mobileDeviceStatusSection(c *ui.Context, p uiPalette, card ui.Colo
 		// Cross-Network P2P (Iroh) readiness
 		settingsRule(c, p)
 		p2pDetail := tx.ServerP2PDeviceReady()
-		if info, active := kongrpc.SharedIrohClientStatus(); active && info.RelayURL != "" {
+		if info, active := meshconn.SharedIrohClientStatus(); active && info.RelayURL != "" {
 			p2pDetail = tx.ServerP2PRelayFmt(a.formatIrohRelayDisplay(info.RelayURL))
 		}
 		settingsRow(c, p, tx.ServerP2PDirect(), p2pDetail, func() {

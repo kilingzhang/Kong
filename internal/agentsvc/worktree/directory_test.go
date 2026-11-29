@@ -49,7 +49,7 @@ func TestResolveAndValidateManagedWorktreePath(t *testing.T) {
 	}
 
 	settings := agentsvc.WorktreeSettings{
-		WorktreesDirectory:         customDir,
+		WorktreesDirectory:           customDir,
 		PreviousWorktreesDirectories: []string{prevDir},
 	}
 

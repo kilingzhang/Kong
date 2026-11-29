@@ -2,7 +2,9 @@ package kongrpc
 
 import (
 	"kong/internal/agentsvc"
+	"kong/internal/kongproto"
 	"kong/internal/termsvc"
+	"kong/internal/transport/meshconn"
 )
 
 // MeshNodeSummary describes one node visible in the mesh (either the ingress
@@ -26,20 +28,20 @@ type MeshNodeSummary struct {
 	RTTMs                int                               `json:"rtt_ms,omitempty"`
 	DisconnectCount      int                               `json:"disconnect_count,omitempty"`
 	LastDisconnectReason string                            `json:"last_disconnect_reason,omitempty"`
-	PresenceState        NodePresenceState                 `json:"presence_state,omitempty"`
+	PresenceState        kongproto.NodePresenceState       `json:"presence_state,omitempty"`
 	PresenceReason       string                            `json:"presence_reason,omitempty"`
 	LastSeenAtMs         int64                             `json:"last_seen_at_ms,omitempty"`
 	Dormant              bool                              `json:"dormant,omitempty"`
 	AuthFailed           bool                              `json:"auth_failed,omitempty"`
 	AuthError            string                            `json:"auth_error,omitempty"`
 	LastError            string                            `json:"last_error,omitempty"`
-	ChannelStatuses      []ChannelStatus                   `json:"channel_statuses,omitempty"`
+	ChannelStatuses      []meshconn.ChannelStatus          `json:"channel_statuses,omitempty"`
 	Endpoints            []string                          `json:"endpoints,omitempty"`
 	TLSFingerprint       string                            `json:"tls_fingerprint,omitempty"`
 	IrohRelayURL         string                            `json:"iroh_relay_url,omitempty"`
 	IrohDirectAddrs      []string                          `json:"iroh_direct_addrs,omitempty"`
-	Capabilities         *NodeCapabilities                 `json:"capabilities,omitempty"`
-	NodeCard             *NodeCard                         `json:"node_card,omitempty"`
+	Capabilities         *kongproto.NodeCapabilities       `json:"capabilities,omitempty"`
+	NodeCard             *kongproto.NodeCard               `json:"node_card,omitempty"`
 	TranslateReady       bool                              `json:"translate_ready,omitempty"`
 	AllowMeshBorrow      bool                              `json:"allow_mesh_borrow,omitempty"`
 	AgentIndex           agentsvc.IndexSnapshot            `json:"agent_index"`
@@ -47,7 +49,7 @@ type MeshNodeSummary struct {
 	AgentIndexDeltas     []agentsvc.IndexDelta             `json:"agent_index_deltas,omitempty"`
 	Terminals            []termsvc.SessionInfo             `json:"terminals,omitempty"`
 	Drafts               map[string]agentsvc.ComposerDraft `json:"drafts,omitempty"`
-	NodeConfig           *NodeConfig                       `json:"node_config,omitempty"`
+	NodeConfig           *kongproto.NodeConfig             `json:"node_config,omitempty"`
 	Extensions           []ExtensionStatusInfo             `json:"extensions,omitempty"`
 }
 
@@ -65,13 +67,13 @@ type MeshNodesListOutput struct {
 
 // MeshProfileSyncInput / Output synchronize MeshProfile between mesh peers.
 type MeshProfileSyncInput struct {
-	Profile   MeshProfile `json:"profile"`
-	Forwarded bool        `json:"forwarded,omitempty"`
+	Profile   kongproto.MeshProfile `json:"profile"`
+	Forwarded bool                  `json:"forwarded,omitempty"`
 }
 
 type MeshProfileSyncOutput struct {
-	Profile MeshProfile `json:"profile"`
-	Changed bool        `json:"changed"`
+	Profile kongproto.MeshProfile `json:"profile"`
+	Changed bool                  `json:"changed"`
 }
 
 // MeshPeersReconcileInput optionally targets one peer (or all disconnected peers)

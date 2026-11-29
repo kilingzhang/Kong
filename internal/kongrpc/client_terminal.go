@@ -9,7 +9,9 @@ import (
 	"runtime"
 	"strings"
 
+	"kong/internal/kongproto"
 	"kong/internal/termsvc"
+	"kong/internal/transport/meshconn"
 )
 
 // DialTerminalStream opens a binary `kong.terminal.v1` WebSocket stream for
@@ -35,15 +37,15 @@ func (c *Client) DialNodeTerminalStream(ctx context.Context, nodeID, terminalID 
 	} else {
 		path = "/api/mesh/node/" + url.PathEscape(nodeID) + path
 	}
-	dialOpts := c.buildWSDialOptions(TerminalDataSubprotocol)
+	dialOpts := c.buildWSDialOptions(kongproto.TerminalDataSubprotocol)
 	ws, err := DialWebSocketWithOptions(ctx, func(dCtx context.Context) (net.Conn, error) {
-		return c.dialTransportWithPriority(dCtx, IrohStreamPriorityInteractive)
+		return c.dialTransportWithPriority(dCtx, meshconn.IrohStreamPriorityInteractive)
 	}, path, dialOpts)
 	if err != nil {
 		return nil, err
 	}
-	if ws.Subprotocol() != TerminalDataSubprotocol {
-		_ = ws.CloseWithStatus(WSCloseProtocolError, "unexpected subprotocol")
+	if ws.Subprotocol() != kongproto.TerminalDataSubprotocol {
+		_ = ws.CloseWithStatus(kongproto.WSCloseProtocolError, "unexpected subprotocol")
 		return nil, fmt.Errorf("unexpected subprotocol %q", ws.Subprotocol())
 	}
 	return termsvc.NewClientStreamConn(&WsFrameRWC{WS: ws, ServerSide: false}, onMeta), nil
@@ -60,7 +62,7 @@ func (w *WsFrameRWC) ReadFrame() ([]byte, error) {
 		return nil, err
 	}
 	if op != wsOpBinary {
-		_ = w.WS.CloseWithStatus(WSCloseUnsupportedData, "binary frame required")
+		_ = w.WS.CloseWithStatus(kongproto.WSCloseUnsupportedData, "binary frame required")
 		return nil, errors.New("unexpected non-binary websocket frame")
 	}
 	return payload, nil
@@ -72,11 +74,11 @@ func (w *WsFrameRWC) WriteFrame(data []byte) error {
 
 func (w *WsFrameRWC) Close() error {
 	if w.ServerSide {
-		return w.WS.CloseWithStatus(WSCloseBlockClosed, "terminal closed")
+		return w.WS.CloseWithStatus(kongproto.WSCloseBlockClosed, "terminal closed")
 	}
 	if runtime.GOOS == "ios" || runtime.GOOS == "android" {
 		// Detaching a pane must cancel a stalled stream write immediately.
 		return w.WS.ForceClose()
 	}
-	return w.WS.CloseWithStatus(WSCloseNormal, "")
+	return w.WS.CloseWithStatus(kongproto.WSCloseNormal, "")
 }

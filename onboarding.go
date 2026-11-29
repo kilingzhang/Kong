@@ -2,7 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
 	"math"
 	"os"
 	"runtime"
@@ -358,7 +358,7 @@ func (a *app) setOnboardingStep(next int, now time.Time) {
 	a.refreshMain()
 }
 
-func (a *app) applyLocalNodeOnboarding(nc kongrpc.NodeConfig) {
+func (a *app) applyLocalNodeOnboarding(nc kongproto.NodeConfig) {
 	if a == nil || !a.isDesktopPlatform() {
 		return
 	}

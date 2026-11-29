@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"kong/internal/daemonctl"
 	"kong/internal/kongdb"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"log"
 	"net/http"
@@ -20,12 +22,12 @@ import (
 
 type fakeTailnet struct {
 	denied         bool
-	ownerPrincipal *kongrpc.Principal
-	applied        kongrpc.ServerSettings
-	discoverPeers  func(context.Context) ([]kongrpc.DiscoveredHost, error)
+	ownerPrincipal *kongproto.Principal
+	applied        kongproto.ServerSettings
+	discoverPeers  func(context.Context) ([]kongproto.DiscoveredHost, error)
 }
 
-func (f *fakeTailnet) Apply(_ context.Context, v kongrpc.ServerSettings) error {
+func (f *fakeTailnet) Apply(_ context.Context, v kongproto.ServerSettings) error {
 	f.applied = v
 	return nil
 }
@@ -33,25 +35,25 @@ func (*fakeTailnet) Login(context.Context) (string, error)    { return "https://
 func (*fakeTailnet) Logout(context.Context) error             { return nil }
 func (*fakeTailnet) Rename(_ context.Context, _ string) error { return nil }
 func (*fakeTailnet) Close()                                   {}
-func (f *fakeTailnet) DiscoverPeers(ctx context.Context) ([]kongrpc.DiscoveredHost, error) {
+func (f *fakeTailnet) DiscoverPeers(ctx context.Context) ([]kongproto.DiscoveredHost, error) {
 	if f.discoverPeers != nil {
 		return f.discoverPeers(ctx)
 	}
 	return nil, nil
 }
 func (*fakeTailnet) RefreshAddresses() error { return nil }
-func (f *fakeTailnet) Authorize(context.Context, string) (kongrpc.Principal, error) {
+func (f *fakeTailnet) Authorize(context.Context, string) (kongproto.Principal, error) {
 	if f.denied {
-		return kongrpc.Principal{}, errors.New("denied")
+		return kongproto.Principal{}, errors.New("denied")
 	}
 	if f.ownerPrincipal != nil {
 		return *f.ownerPrincipal, nil
 	}
-	return kongrpc.Principal{Kind: "anonymous", Admission: kongrpc.AdmissionAnonymous, Transport: "tsnet", Path: "tailscale"}, nil
+	return kongproto.Principal{Kind: "anonymous", Admission: kongproto.AdmissionAnonymous, Transport: "tsnet", Path: "tailscale"}, nil
 }
 func managementServer(t *testing.T) *Server {
 	t.Helper()
-	s, e := NewServer(kongrpc.Config{StateDir: t.TempDir()}, log.New(io.Discard, "", 0))
+	s, e := NewServer(daemonctl.Config{StateDir: t.TempDir()}, log.New(io.Discard, "", 0))
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -64,7 +66,7 @@ func requestJSON(t *testing.T, h http.Handler, method, path, principal string, b
 	r := httptest.NewRequest(method, path, bytes.NewReader(b))
 	if principal == "" {
 		uid := os.Getuid()
-		r = r.WithContext(context.WithValue(r.Context(), ctxKeyPrincipal{}, kongrpc.Principal{Kind: "peer", Transport: "unix", UID: &uid}))
+		r = r.WithContext(context.WithValue(r.Context(), ctxKeyPrincipal{}, kongproto.Principal{Kind: "peer", Transport: "unix", UID: &uid}))
 	}
 	if principal != "" {
 		r = r.WithContext(context.WithValue(r.Context(), principalKey{}, principal))
@@ -76,7 +78,7 @@ func requestJSON(t *testing.T, h http.Handler, method, path, principal string, b
 func TestPairingSingleUseExpirationPersistence(t *testing.T) {
 	dir := t.TempDir()
 	p := newPairingService(dir)
-	card := kongrpc.HostCard{Label: "Kong", Endpoints: []string{"https://kong.tail.example"}}
+	card := kongproto.HostCard{Label: "Kong", Endpoints: []string{"https://kong.tail.example"}}
 	info, e := p.create(card)
 	if e != nil {
 		t.Fatal(e)
@@ -119,7 +121,7 @@ func TestPairingFailsClosedOnCorruptStore(t *testing.T) {
 	dir := t.TempDir()
 	_ = os.WriteFile(filepath.Join(dir, "kong.db"), []byte("not-a-valid-sqlite-header-at-all"), 0600)
 	p := newPairingService(dir)
-	if _, err := p.create(kongrpc.HostCard{Label: "Kong", Endpoints: []string{"https://server.example"}}); err == nil {
+	if _, err := p.create(kongproto.HostCard{Label: "Kong", Endpoints: []string{"https://server.example"}}); err == nil {
 		t.Fatal("corrupt store accepted")
 	}
 }
@@ -127,10 +129,10 @@ func TestPairingFailsClosedOnCorruptStore(t *testing.T) {
 func TestClientOwnershipAndRemoteRedaction(t *testing.T) {
 	s := managementServer(t)
 	uid := os.Getuid()
-	s.clients["desktop"] = &clientState{ID: "desktop", Principal: kongrpc.Principal{Kind: "peer", Transport: "unix", UID: &uid}, Info: &kongrpc.ClientSelfInfo{Label: "Desktop"}}
-	s.network = kongrpc.NetworkStatus{AuthURL: "https://secret.example", Address: "https://remote.example"}
-	s.listeners = []kongrpc.ListenerInfo{{Endpoint: "unix:///secret/socket"}}
-	w := requestJSON(t, http.HandlerFunc(s.handleClientPreferences), "PUT", "/api/client/preferences", "alice", kongrpc.ClientPreferences{ClientID: "desktop", RemoteControl: true})
+	s.clients["desktop"] = &clientState{ID: "desktop", Principal: kongproto.Principal{Kind: "peer", Transport: "unix", UID: &uid}, Info: &kongproto.ClientSelfInfo{Label: "Desktop"}}
+	s.network = kongproto.NetworkStatus{AuthURL: "https://secret.example", Address: "https://remote.example"}
+	s.listeners = []kongproto.ListenerInfo{{Endpoint: "unix:///secret/socket"}}
+	w := requestJSON(t, http.HandlerFunc(s.handleClientPreferences), "PUT", "/api/client/preferences", "alice", kongproto.ClientPreferences{ClientID: "desktop", RemoteControl: true})
 	if w.Code != 404 {
 		t.Fatal("paired identity changed local client", w.Code)
 	}
@@ -146,11 +148,11 @@ func TestClientOwnershipAndRemoteRedaction(t *testing.T) {
 func TestCommandPermissionAcknowledgementAndOwnership(t *testing.T) {
 	s := managementServer(t)
 	uid := os.Getuid()
-	cl := &clientState{ID: "target", Principal: kongrpc.Principal{Kind: "peer", Transport: "unix", UID: &uid}}
-	cc := newControlConn(nil, kongrpc.CurrentAPIRevision, cl.Principal, cl)
+	cl := &clientState{ID: "target", Principal: kongproto.Principal{Kind: "peer", Transport: "unix", UID: &uid}}
+	cc := newControlConn(nil, kongproto.CurrentAPIRevision, cl.Principal, cl)
 	cl.ActiveConn = cc
 	s.clients[cl.ID] = cl
-	cmd := kongrpc.ClientCommand{TargetID: cl.ID, Action: "app.show"}
+	cmd := kongproto.ClientCommand{TargetID: cl.ID, Action: "app.show"}
 	h := http.HandlerFunc(s.handleClientCommand)
 	if w := requestJSON(t, h, "POST", "/api/clients/command", "alice", cmd); w.Code != 403 {
 		t.Fatal(w.Code)
@@ -160,11 +162,11 @@ func TestCommandPermissionAcknowledgementAndOwnership(t *testing.T) {
 	if w.Code != 202 {
 		t.Fatal(w.Code, w.Body.String())
 	}
-	var result kongrpc.CommandResult
+	var result kongproto.CommandResult
 	_ = json.Unmarshal(w.Body.Bytes(), &result)
-	var ev kongrpc.EventMessage
+	var ev kongproto.EventMessage
 	_ = json.Unmarshal(<-cc.outCh, &ev)
-	var delivered kongrpc.ClientCommand
+	var delivered kongproto.ClientCommand
 	_ = json.Unmarshal(ev.Payload.Payload, &delivered)
 	if ev.Seq != 1 || ev.Payload.Type != "remote_command" || delivered.ID != result.ID {
 		t.Fatal("command not delivered on sequenced control channel", ev)
@@ -225,7 +227,7 @@ func TestRemoteRoutesDenyUnpairedAndPrivilegedAccess(t *testing.T) {
 			t.Fatal(path, w.Code)
 		}
 	}
-	pair, _ := s.transports.pairing.create(kongrpc.HostCard{Label: "Remote", Endpoints: []string{"https://remote.example"}})
+	pair, _ := s.transports.pairing.create(kongproto.HostCard{Label: "Remote", Endpoints: []string{"https://remote.example"}})
 	token, _ := s.transports.pairing.exchange(pair.Bundle.Token, "browser")
 	for _, path := range []string{"/api/bootstrap", "/api/events", "/api/call", "/api/settings", "/api/pairing", "/api/network/login", "/api/client/preferences"} {
 		r := httptest.NewRequest("POST", path, nil)
@@ -252,7 +254,7 @@ func TestManagementHTTPRequiresSameUserUnixPeer(t *testing.T) {
 	s := managementServer(t)
 	mux := http.NewServeMux()
 	s.registerManagementRoutes(mux)
-	for _, p := range []kongrpc.Principal{{Kind: "anonymous", Transport: "tcp"}, {Kind: "peer", Transport: "tcp"}, {Kind: "peer", Transport: "unix"}} {
+	for _, p := range []kongproto.Principal{{Kind: "anonymous", Transport: "tcp"}, {Kind: "peer", Transport: "tcp"}, {Kind: "peer", Transport: "unix"}} {
 		r := httptest.NewRequest("POST", "/api/network/login", nil)
 		r = r.WithContext(context.WithValue(r.Context(), ctxKeyPrincipal{}, p))
 		w := httptest.NewRecorder()
@@ -263,7 +265,7 @@ func TestManagementHTTPRequiresSameUserUnixPeer(t *testing.T) {
 	}
 	uid := os.Getuid() + 1
 	r := httptest.NewRequest("POST", "/api/network/login", nil)
-	r = r.WithContext(context.WithValue(r.Context(), ctxKeyPrincipal{}, kongrpc.Principal{Kind: "peer", Transport: "unix", UID: &uid}))
+	r = r.WithContext(context.WithValue(r.Context(), ctxKeyPrincipal{}, kongproto.Principal{Kind: "peer", Transport: "unix", UID: &uid}))
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, r)
 	if w.Code != 403 {
@@ -287,7 +289,7 @@ func runningManagementServer(t *testing.T) *Server {
 	ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
 	defer stop()
 	for {
-		if _, err := kongrpc.ProbeStatus(ctx, s.cfg.SocketPath); err == nil {
+		if _, err := daemonctl.ProbeStatus(ctx, s.cfg.SocketPath); err == nil {
 			break
 		}
 		select {
@@ -313,7 +315,7 @@ func TestClientManagementAPIsOverControlRPC(t *testing.T) {
 	}
 	defer c.Close(context.Background())
 	st, err := c.GetStatus(ctx)
-	if err != nil || len(st.Clients) != 1 || !st.Clients[0].RemoteControl || st.APIRevision != kongrpc.CurrentAPIRevision {
+	if err != nil || len(st.Clients) != 1 || !st.Clients[0].RemoteControl || st.APIRevision != kongproto.CurrentAPIRevision {
 		t.Fatal(st, err)
 	}
 	st, err = c.UpdateClientPreferences(ctx, "Renamed desktop", false)
@@ -344,11 +346,11 @@ func TestClientManagementAPIsOverControlRPC(t *testing.T) {
 	if _, err = c.UpdateClientPreferences(ctx, "Desktop", true); err != nil {
 		t.Fatal(err)
 	}
-	w := requestJSON(t, http.HandlerFunc(s.handleClientCommand), "POST", "/api/clients/command", "alice", kongrpc.ClientCommand{TargetID: boot.ClientID, Action: "app.show"})
+	w := requestJSON(t, http.HandlerFunc(s.handleClientCommand), "POST", "/api/clients/command", "alice", kongproto.ClientCommand{TargetID: boot.ClientID, Action: "app.show"})
 	if w.Code != 202 {
 		t.Fatal(w.Code, w.Body.String())
 	}
-	var command kongrpc.ClientCommand
+	var command kongproto.ClientCommand
 	select {
 	case ev := <-commands:
 		if ev.Seq == 0 {
@@ -372,7 +374,7 @@ func TestClientManagementAPIsOverControlRPC(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer other.Close(context.Background())
-	if _, err = other.CallRaw(ctx, "management.client.preferences", kongrpc.ClientPreferences{ClientID: boot.ClientID, RemoteControl: false}); err == nil {
+	if _, err = other.CallRaw(ctx, "management.client.preferences", kongproto.ClientPreferences{ClientID: boot.ClientID, RemoteControl: false}); err == nil {
 		t.Fatal("client changed another client's preferences")
 	}
 	if err = other.AckCommand(ctx, command.ID, nil); err == nil {
@@ -396,7 +398,7 @@ func TestClientManagementAPIsOverControlRPC(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var public kongrpc.ServerStatus
+	var public kongproto.ServerStatus
 	_ = json.Unmarshal(raw, &public)
 	if public.Network.AuthURL != "" {
 		t.Fatal("public status leaked auth URL")
@@ -456,13 +458,13 @@ func TestDefaultServerSettingsClampsLongHostname(t *testing.T) {
 }
 
 func TestPairedCredentialLabelProtectionAndRepair(t *testing.T) {
-	if got := observedPairedDeviceLabel(&kongrpc.ClientSelfInfo{Kind: "mesh_peer", Label: "Mac Studio"}); got != "" {
+	if got := observedPairedDeviceLabel(&kongproto.ClientSelfInfo{Kind: "mesh_peer", Label: "Mac Studio"}); got != "" {
 		t.Fatalf("expected mesh_peer label to be ignored, got %q", got)
 	}
-	if got := observedPairedDeviceLabel(&kongrpc.ClientSelfInfo{Kind: "app", Label: "kongd-peer:hostid:1234"}); got != "" {
+	if got := observedPairedDeviceLabel(&kongproto.ClientSelfInfo{Kind: "app", Label: "kongd-peer:hostid:1234"}); got != "" {
 		t.Fatalf("expected kongd-peer label to be ignored, got %q", got)
 	}
-	if got := observedPairedDeviceLabel(&kongrpc.ClientSelfInfo{Kind: "app", Label: "iPhone 17"}); got != "iPhone 17" {
+	if got := observedPairedDeviceLabel(&kongproto.ClientSelfInfo{Kind: "app", Label: "iPhone 17"}); got != "iPhone 17" {
 		t.Fatalf("expected iPhone 17 label, got %q", got)
 	}
 

@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/daemonctl"
 	"kong/internal/kongrpc"
 )
 
@@ -83,7 +84,7 @@ func TestAntigravityBinaryManagementRPC(t *testing.T) {
 
 	stateDir := t.TempDir()
 	sockPath := filepath.Join(stateDir, "srv.sock")
-	resolved, err := kongrpc.ResolveConfig(kongrpc.Config{StateDir: stateDir, SocketPath: sockPath})
+	resolved, err := daemonctl.ResolveConfig(daemonctl.Config{StateDir: stateDir, SocketPath: sockPath})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -296,15 +297,16 @@ func TestAntigravityRuntimeAuthModelsAndSessionRPC(t *testing.T) {
 		}, nil
 	}
 
-	resolved, err := kongrpc.ResolveConfig(kongrpc.Config{
-		StateDir:               stateDir,
-		SocketPath:             sockPath,
-		AntigravityConnFactory: connFactory,
+	resolved, err := daemonctl.ResolveConfig(daemonctl.Config{
+		StateDir:   stateDir,
+		SocketPath: sockPath,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	server, err := NewServer(resolved, log.New(io.Discard, "", 0))
+	server, err := NewServer(resolved, log.New(io.Discard, "", 0), WithServerDeps(ServerDeps{
+		AntigravityConnFactory: connFactory,
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}

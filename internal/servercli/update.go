@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"kong/internal/daemonctl"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 )
 
@@ -98,7 +100,7 @@ func updateInstallCommand(args []string) int {
 
 	// Inspect the running server before touching the app bundle. The control
 	// client stays open so the app can be asked to relaunch after the swap.
-	cfg := kongrpc.Config{StateDir: strings.TrimSpace(*stateDir)}
+	cfg := daemonctl.Config{StateDir: strings.TrimSpace(*stateDir)}
 	status, client, probeErr := probeLocalServer(cfg)
 	if probeErr == nil {
 		defer client.Close(context.Background())
@@ -170,7 +172,7 @@ func updateInstallCommand(args []string) int {
 }
 
 // probeLocalServer connects to the local control socket without starting a server.
-func probeLocalServer(cfg kongrpc.Config) (kongrpc.ServerStatus, *kongrpc.Client, error) {
+func probeLocalServer(cfg daemonctl.Config) (kongproto.ServerStatus, *kongrpc.Client, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	client, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
@@ -179,12 +181,12 @@ func probeLocalServer(cfg kongrpc.Config) (kongrpc.ServerStatus, *kongrpc.Client
 		ClientKind:  "cli",
 	})
 	if err != nil {
-		return kongrpc.ServerStatus{}, nil, err
+		return kongproto.ServerStatus{}, nil, err
 	}
 	st, err := client.ServerStatus(ctx)
 	if err != nil {
 		client.Close(context.Background())
-		return kongrpc.ServerStatus{}, nil, err
+		return kongproto.ServerStatus{}, nil, err
 	}
 	return st, client, nil
 }
@@ -193,7 +195,7 @@ func requestAppRelaunch(client *kongrpc.Client) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 	var out map[string]any
-	_, err := client.Call(ctx, "client.perform", kongrpc.ClientPerformInput{Action: "relaunch_app"}, &out)
+	_, err := client.Call(ctx, "client.perform", kongproto.ClientPerformInput{Action: "relaunch_app"}, &out)
 	return err
 }
 

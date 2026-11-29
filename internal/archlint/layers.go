@@ -30,6 +30,11 @@ type pkgRole struct {
 var foundationAllowedEdges = map[string]map[string]bool{
 	"internal/citation":            {"internal/promptref": true},
 	"internal/pixelart":            {"internal/cosmos": true},
+	"internal/pathfmt":             {"internal/kongproto": true},
+	"internal/translate":           {"internal/kongproto": true},
+	"internal/daemonctl":           {"internal/kongproto": true, "internal/pathfmt": true, "internal/applecloud": true, "internal/fdlimit": true, "internal/resourcediag": true},
+	"internal/transport/remotertp": {"internal/kongproto": true},
+	"internal/transport/meshconn":  {"internal/kongproto": true, "internal/pathfmt": true, "internal/irohp2p": true, "internal/transport/p2p": true},
 	"internal/transport/sshtunnel": {"internal/transport/sshagent": true, "internal/transport/sshaskpass": true},
 	"internal/creation":            {"internal/archlint": true, "internal/creation": true},
 }
@@ -59,6 +64,7 @@ var foundationInfraPkgs = map[string]bool{
 	"internal/citation":        true,
 	"internal/configmeta":      true,
 	"internal/customizations":  true,
+	"internal/daemonctl":       true,
 	"internal/fdlimit":         true,
 	"internal/irohp2p":         true,
 	"internal/kongdb":          true,

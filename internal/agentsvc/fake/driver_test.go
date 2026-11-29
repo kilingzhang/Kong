@@ -267,13 +267,13 @@ func TestFakeDriverFullDemoLifecycleSubagentsMCPErrorURLAndPersist(t *testing.T)
 	assetsDir := filepath.Join(stateDir, "fake-demo-assets")
 
 	var (
-		mu              sync.Mutex
-		statusUpdates   []agentsvc.ProviderStatusSnapshot
-		rateUpdates     int
-		childIDsByTurn  []string
-		turnDone        = make(chan agentsvc.SessionEvent, 16)
-		reqOpened       = make(chan agentsvc.PendingRequest, 16)
-		promptSuggs     = make(chan string, 16)
+		mu             sync.Mutex
+		statusUpdates  []agentsvc.ProviderStatusSnapshot
+		rateUpdates    int
+		childIDsByTurn []string
+		turnDone       = make(chan agentsvc.SessionEvent, 16)
+		reqOpened      = make(chan agentsvc.PendingRequest, 16)
+		promptSuggs    = make(chan string, 16)
 	)
 	waitParentTurnDone := func(parentSessionID string) agentsvc.SessionEvent {
 		t.Helper()

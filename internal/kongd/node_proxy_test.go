@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"kong/internal/daemonctl"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"net"
 	"net/http"
@@ -26,15 +28,15 @@ func TestNodeProxyCrossNodeHTTPWebSocketSSRFAndMediaRange(t *testing.T) {
 	defer cancel()
 
 	// Spin up Ingress A and Target B.
-	srvA, _, dirA := startPhase1TestServer(t, kongrpc.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
-	srvB, _, dirB := startPhase1TestServer(t, kongrpc.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
+	srvA, _, dirA := startPhase1TestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
+	srvB, _, dirB := startPhase1TestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
 	tcpB := findTCPListenerEndpoint(t, srvB)
 	_, portBStr, _ := net.SplitHostPort(strings.TrimPrefix(tcpB, "tcp://"))
 	kongdPortB, _ := strconv.Atoi(portBStr)
 
 	connectLocal := func(dir string) *kongrpc.Client {
 		cli, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
-			Config: kongrpc.Config{
+			Config: daemonctl.Config{
 				StateDir:   dir,
 				SocketPath: filepath.Join(dir, "s.sock"),
 				Endpoint:   "unix://" + filepath.Join(dir, "s.sock"),
@@ -53,8 +55,8 @@ func TestNodeProxyCrossNodeHTTPWebSocketSSRFAndMediaRange(t *testing.T) {
 	if err != nil {
 		t.Fatalf("mint token on B: %v", err)
 	}
-	if _, err := cliA.CallRaw(ctx, "hosts.put", kongrpc.HostsPutInput{
-		Host: kongrpc.HostRecord{
+	if _, err := cliA.CallRaw(ctx, "hosts.put", kongproto.HostsPutInput{
+		Host: kongproto.HostRecord{
 			ID:        "host:node-b",
 			Label:     "Dev Node B",
 			Endpoints: []string{tcpB},
@@ -304,13 +306,13 @@ func TestNodeProxyReusesLoopbackAndPeerHTTPTransports(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	srvA, _, dirA := startPhase1TestServer(t, kongrpc.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
-	srvB, _, dirB := startPhase1TestServer(t, kongrpc.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
+	srvA, _, dirA := startPhase1TestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
+	srvB, _, dirB := startPhase1TestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
 	tcpB := findTCPListenerEndpoint(t, srvB)
 
 	connectLocal := func(dir string) *kongrpc.Client {
 		cli, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
-			Config: kongrpc.Config{
+			Config: daemonctl.Config{
 				StateDir:   dir,
 				SocketPath: filepath.Join(dir, "s.sock"),
 				Endpoint:   "unix://" + filepath.Join(dir, "s.sock"),
@@ -328,13 +330,13 @@ func TestNodeProxyReusesLoopbackAndPeerHTTPTransports(t *testing.T) {
 	if err != nil {
 		t.Fatalf("mint token on B: %v", err)
 	}
-	rec := kongrpc.HostRecord{
+	rec := kongproto.HostRecord{
 		ID:        "host:node-b",
 		Label:     "Dev Node B",
 		Endpoints: []string{tcpB},
 		Token:     tokBforA,
 	}
-	if _, err := cliA.CallRaw(ctx, "hosts.put", kongrpc.HostsPutInput{Host: rec}); err != nil {
+	if _, err := cliA.CallRaw(ctx, "hosts.put", kongproto.HostsPutInput{Host: rec}); err != nil {
 		t.Fatalf("hosts.put B on A: %v", err)
 	}
 	waitForMeshNodeOnline(t, ctx, cliA, rec.ID)

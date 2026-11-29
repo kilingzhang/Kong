@@ -58,10 +58,10 @@ func IsLinkedWorktree(worktreePath string) bool {
 }
 
 // RemoveLinkedWorktree safely removes a linked Git worktree.
-// - Always forces `-c status.showUntrackedFiles=normal` so untracked files are never silently dropped when force=false.
-// - Handles git-annex symlink `.git` files and restores the symlink if removal is refused.
-// - On Windows, mirrors Git's lock/submodule/cleanliness checks and deletes via os.RemoveAll
-//   to unlink NTFS junctions safely before dropping Git worktree metadata.
+//   - Always forces `-c status.showUntrackedFiles=normal` so untracked files are never silently dropped when force=false.
+//   - Handles git-annex symlink `.git` files and restores the symlink if removal is refused.
+//   - On Windows, mirrors Git's lock/submodule/cleanliness checks and deletes via os.RemoveAll
+//     to unlink NTFS junctions safely before dropping Git worktree metadata.
 func RemoveLinkedWorktree(ctx context.Context, repoDir, worktreePath string, force bool, runCmd CommandRunner) error {
 	if ctx == nil {
 		ctx = context.Background()

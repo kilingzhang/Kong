@@ -8,7 +8,9 @@ import (
 	"strings"
 	"sync"
 
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/transport/meshconn"
 	"kong/internal/transport/relay"
 )
 
@@ -22,8 +24,8 @@ func EnsureClientIrohIdentity(stateDir string) {
 		if dir == "" {
 			return
 		}
-		if secretHex, err := kongrpc.LoadOrCreateClientIrohSecretKey(dir); err == nil && secretHex != "" {
-			kongrpc.SetSharedIrohClientSecretKey(secretHex)
+		if secretHex, err := meshconn.LoadOrCreateClientIrohSecretKey(dir); err == nil && secretHex != "" {
+			meshconn.SetSharedIrohClientSecretKey(secretHex)
 		}
 	})
 }
@@ -31,16 +33,16 @@ func EnsureClientIrohIdentity(stateDir string) {
 // DialP2PHost establishes an Iroh hybrid P2P connection to a remote Kong server
 // (`p2p://<64-hex-iroh-endpoint-id>`). Iroh connects immediately over encrypted
 // relays and automatically upgrades to a direct UDP/QUIC path when possible.
-func DialP2PHost(ctx context.Context, stateDir string, rec kongrpc.HostRecord, ep string) (kongrpc.P2PDialResult, error) {
+func DialP2PHost(ctx context.Context, stateDir string, rec kongproto.HostRecord, ep string) (meshconn.P2PDialResult, error) {
 	if strings.TrimSpace(rec.Token) == "" {
-		return kongrpc.P2PDialResult{}, errors.New("p2p connection requires a paired host token")
+		return meshconn.P2PDialResult{}, errors.New("p2p connection requires a paired host token")
 	}
 	EnsureClientIrohIdentity(stateDir)
-	irohID, _, ok := kongrpc.ParseP2PTarget(ep)
+	irohID, _, ok := kongproto.ParseP2PTarget(ep)
 	if !ok || irohID == "" {
-		return kongrpc.P2PDialResult{}, errors.New("remote host has not published an Iroh P2P endpoint yet; update Kong on that host")
+		return meshconn.P2PDialResult{}, errors.New("remote host has not published an Iroh P2P endpoint yet; update Kong on that host")
 	}
-	return kongrpc.DialIrohP2P(ctx, nil, kongrpc.IrohDialOptions{
+	return meshconn.DialIrohP2P(ctx, nil, meshconn.IrohDialOptions{
 		EndpointID:  irohID,
 		RelayURL:    strings.TrimSpace(rec.IrohRelayURL),
 		DirectAddrs: append([]string(nil), rec.IrohDirectAddrs...),
@@ -48,38 +50,38 @@ func DialP2PHost(ctx context.Context, stateDir string, rec kongrpc.HostRecord, e
 }
 
 // DialKongRelayHost establishes only the explicitly selected logical relay route.
-func DialKongRelayHost(ctx context.Context, rec kongrpc.HostRecord, ep string) (kongrpc.P2PDialResult, error) {
+func DialKongRelayHost(ctx context.Context, rec kongproto.HostRecord, ep string) (meshconn.P2PDialResult, error) {
 	targetHID := strings.TrimSpace(rec.HostID)
-	if parsedHID, ok := kongrpc.ParseRelayEndpoint(ep); ok && parsedHID != "" {
+	if parsedHID, ok := kongproto.ParseRelayEndpoint(ep); ok && parsedHID != "" {
 		targetHID = parsedHID
 	}
 	if targetHID == "" {
-		return kongrpc.P2PDialResult{}, errors.New("relay endpoint missing host_id")
+		return meshconn.P2PDialResult{}, errors.New("relay endpoint missing host_id")
 	}
 	relayRaw := strings.TrimSpace(rec.RelayURL)
 	if relayRaw == "" {
-		return kongrpc.P2PDialResult{}, errors.New("relay connection requires a synced relay credential")
+		return meshconn.P2PDialResult{}, errors.New("relay connection requires a synced relay credential")
 	}
 	cfg, err := relay.ParseURL(relayRaw)
 	if err != nil {
-		return kongrpc.P2PDialResult{}, fmt.Errorf("parse relay credential: %w", err)
+		return meshconn.P2PDialResult{}, fmt.Errorf("parse relay credential: %w", err)
 	}
 	if cfg.Kind != relay.KindKongRelay {
-		return kongrpc.P2PDialResult{}, errors.New("the advertised relay is not a Kong relay")
+		return meshconn.P2PDialResult{}, errors.New("the advertised relay is not a Kong relay")
 	}
 	return dialKongRelayResult(ctx, cfg, targetHID, rec.TLSFingerprint)
 }
 
 // HostTransportDialer returns a P2P or Kong relay dial closure for ep, or nil
 // when ep uses direct HTTP/SSH transport.
-func HostTransportDialer(stateDir string, rec kongrpc.HostRecord, ep string) func(context.Context) (kongrpc.P2PDialResult, error) {
-	switch kongrpc.TransportForEndpoint(ep) {
+func HostTransportDialer(stateDir string, rec kongproto.HostRecord, ep string) func(context.Context) (meshconn.P2PDialResult, error) {
+	switch kongproto.TransportForEndpoint(ep) {
 	case "p2p":
-		return func(ctx context.Context) (kongrpc.P2PDialResult, error) {
+		return func(ctx context.Context) (meshconn.P2PDialResult, error) {
 			return DialP2PHost(ctx, stateDir, rec, ep)
 		}
 	case "relay":
-		return func(ctx context.Context) (kongrpc.P2PDialResult, error) {
+		return func(ctx context.Context) (meshconn.P2PDialResult, error) {
 			return DialKongRelayHost(ctx, rec, ep)
 		}
 	default:
@@ -87,14 +89,14 @@ func HostTransportDialer(stateDir string, rec kongrpc.HostRecord, ep string) fun
 	}
 }
 
-func dialKongRelayResult(ctx context.Context, cfg relay.Config, targetHID, pinnedFP string) (kongrpc.P2PDialResult, error) {
+func dialKongRelayResult(ctx context.Context, cfg relay.Config, targetHID, pinnedFP string) (meshconn.P2PDialResult, error) {
 	firstConn, err := kongrpc.DialKongRelayTLS(ctx, cfg, targetHID, pinnedFP)
 	if err != nil {
-		return kongrpc.P2PDialResult{}, err
+		return meshconn.P2PDialResult{}, err
 	}
 	var mu sync.Mutex
 	cached := firstConn
-	return kongrpc.P2PDialResult{
+	return meshconn.P2PDialResult{
 		PathKind: "relay",
 		RawDial: func(dCtx context.Context) (net.Conn, error) {
 			mu.Lock()

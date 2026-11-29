@@ -9,7 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
 	"kong/internal/testpreview"
 )
 
@@ -18,8 +18,8 @@ func TestRemoteHostStatusDotShowsLatencyAndPings(t *testing.T) {
 	t.Setenv("KONG_STATE_DIR", t.TempDir())
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	host := kongrpc.HostRecord{ID: "remote-mac", Label: "remote-mac", Endpoints: []string{"https://remote-mac.ts.test"}}
-	a.gw.hosts = []kongrpc.HostRecord{host}
+	host := kongproto.HostRecord{ID: "remote-mac", Label: "remote-mac", Endpoints: []string{"https://remote-mac.ts.test"}}
+	a.gw.hosts = []kongproto.HostRecord{host}
 	a.gw.nodes["remote-mac"] = &meshNodeState{serverConnState: serverConnState{
 		record:         host,
 		connected:      true,

@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"kong/internal/agentsvc"
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
 )
 
 func TestRelaunchForInstallUsesExitThenOpenOrFallback(t *testing.T) {
@@ -61,7 +61,7 @@ func TestServerUpdateCountsOnlyCurrentDeviceAndClearsStaleBootstrapActiveTurns(t
 	remoteHost := "host:peer-game"
 	remoteS1 := qualifyServerEntityID(remoteHost, "sess-r1")
 	remoteS2 := qualifyServerEntityID(remoteHost, "sess-r2")
-	a.gw.hosts = []kongrpc.HostRecord{{ID: remoteHost, Label: "kong-game"}}
+	a.gw.hosts = []kongproto.HostRecord{{ID: remoteHost, Label: "kong-game"}}
 	a.gw.nodes = map[string]*meshNodeState{
 		remoteHost: {
 			agentIndex: qualifyAgentIndex(remoteHost, agentsvc.IndexSnapshot{
@@ -78,7 +78,7 @@ func TestServerUpdateCountsOnlyCurrentDeviceAndClearsStaleBootstrapActiveTurns(t
 	svRemote.activeTurnID = "turn-remote"
 
 	// Bootstrap arrives while 1 local session is still running.
-	a.acceptServerStatus(kongrpc.ServerStatus{
+	a.acceptServerStatus(kongproto.ServerStatus{
 		Running:      true,
 		ServerDomain: "domain-old",
 		ActiveTurns:  1,

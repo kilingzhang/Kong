@@ -4,13 +4,14 @@ package kongrpc
 
 import (
 	"context"
+	"kong/internal/daemonctl"
 	"strings"
 )
 
-func resolveClientEndpoint(opts ClientOptions) (string, Config, error) {
-	resolved, err := ResolveConfig(opts.Config)
+func resolveClientEndpoint(opts ClientOptions) (string, daemonctl.Config, error) {
+	resolved, err := daemonctl.ResolveConfig(opts.Config)
 	if err != nil {
-		return "", Config{}, err
+		return "", daemonctl.Config{}, err
 	}
 	endpoint := strings.TrimSpace(opts.Endpoint)
 	if endpoint == "" {
@@ -28,7 +29,7 @@ func prepareClientConnection(ctx context.Context, opts ClientOptions) (string, b
 		return "", false, err
 	}
 	if opts.AutoStart && strings.HasPrefix(endpoint, "unix://") && opts.CustomDial == nil {
-		res, err := Start(ctx, resolved)
+		res, err := daemonctl.Start(ctx, resolved)
 		return endpoint, res.Adopted, err
 	}
 	return endpoint, false, nil

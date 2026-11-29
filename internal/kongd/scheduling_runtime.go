@@ -27,6 +27,7 @@ import (
 	"kong/internal/agentsvc/sched/orchestrator"
 	"kong/internal/agentsvc/sched/swarm"
 	"kong/internal/agentsvc/worktree"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 )
 
@@ -160,7 +161,7 @@ func AttachSchedulingRuntime(svc *agentsvc.Service, opts SchedulingRuntimeOption
 		acp.NewDriver(acp.Options{
 			Service:              svc,
 			KongExecutable:       kongExe,
-			ClientVersion:        kongrpc.Version,
+			ClientVersion:        kongproto.Version,
 			SkillCatalogProvider: svc.ListUniversalSkills,
 			ResolveExecutablePath: func(ctx context.Context, backend string) string {
 				return svc.ResolveExternalCLIBinaryPath(ctx, backend)
@@ -746,7 +747,7 @@ func (s *Server) dialRemoteAgentHost(ctx context.Context, serverID string) (remo
 	if err != nil {
 		return nil, err
 	}
-	var found *kongrpc.HostRecord
+	var found *kongproto.HostRecord
 	for i := range out.Hosts {
 		h := out.Hosts[i]
 		if h.Disabled {
@@ -765,7 +766,7 @@ func (s *Server) dialRemoteAgentHost(ctx context.Context, serverID string) (remo
 	adapter := &remoteControlClientAdapter{
 		subs: make(map[uint64]remoteEventSub),
 	}
-	endpoints := kongrpc.SortEndpointsByPreference(found.Endpoints)
+	endpoints := kongproto.SortEndpointsByPreference(found.Endpoints)
 	var cli *kongrpc.Client
 	var lastErr error
 	for _, ep := range endpoints {

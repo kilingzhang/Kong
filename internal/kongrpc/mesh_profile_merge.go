@@ -2,17 +2,20 @@ package kongrpc
 
 import (
 	"encoding/json"
-	"kong/internal/agentsvc"
-	"kong/internal/translate"
 	"maps"
 	"math"
 	"slices"
 	"sort"
 	"strings"
+
+	"kong/internal/agentsvc"
+	"kong/internal/kongproto"
+	"kong/internal/translate"
+	"kong/internal/transport/meshconn"
 )
 
 // NormalizeMeshProfile clamps and canonicalizes all MeshProfile fields.
-func NormalizeMeshProfile(p *MeshProfile) {
+func NormalizeMeshProfile(p *kongproto.MeshProfile) {
 	if p == nil {
 		return
 	}
@@ -26,7 +29,7 @@ func NormalizeMeshProfile(p *MeshProfile) {
 	normalizeMeshProfileUsageAndNetwork(p)
 }
 
-func normalizeMeshProfileInterfaceAndThemes(p *MeshProfile) {
+func normalizeMeshProfileInterfaceAndThemes(p *kongproto.MeshProfile) {
 	// Interface
 	iface := &p.Interface
 	iface.Scheme = max(0, min(2, iface.Scheme))
@@ -92,14 +95,14 @@ func normalizeMeshProfileInterfaceAndThemes(p *MeshProfile) {
 		iface.FollowUpBehavior = "queue"
 	}
 	// Onboarding completion and model favorites are strictly per-device and must
-	// never replicate via MeshProfile.
+	// never replicate via kongproto.MeshProfile.
 	iface.OnboardingCompleted = false
 	iface.FavoriteModels = nil
 
 	// Themes
 	if len(p.Themes.Custom) > 0 {
 		seen := make(map[string]bool, len(p.Themes.Custom))
-		clean := make([]MeshCustomTheme, 0, len(p.Themes.Custom))
+		clean := make([]kongproto.MeshCustomTheme, 0, len(p.Themes.Custom))
 		for _, th := range p.Themes.Custom {
 			id := strings.TrimSpace(th.ID)
 			if id == "" || seen[id] || len(th.Data) == 0 {
@@ -117,7 +120,7 @@ func normalizeMeshProfileInterfaceAndThemes(p *MeshProfile) {
 	}
 }
 
-func normalizeMeshProfileTerminalAndUpdates(p *MeshProfile) {
+func normalizeMeshProfileTerminalAndUpdates(p *kongproto.MeshProfile) {
 	// Terminal display
 	term := &p.Terminal
 	switch strings.ToLower(strings.TrimSpace(term.ExitBehavior)) {
@@ -184,7 +187,7 @@ func normalizeMeshProfileTerminalAndUpdates(p *MeshProfile) {
 	p.Updates.IntervalHours = max(1, min(24, math.Round(p.Updates.IntervalHours)))
 }
 
-func normalizeMeshProfileUsageAndNetwork(p *MeshProfile) {
+func normalizeMeshProfileUsageAndNetwork(p *kongproto.MeshProfile) {
 	// Usage
 	switch strings.ToLower(strings.TrimSpace(p.Usage.Metric)) {
 	case "cost", "tokens":
@@ -254,7 +257,7 @@ func normalizeMeshProfileUsageAndNetwork(p *MeshProfile) {
 
 	// Network (personal Iroh relay list replicated across all mesh nodes/clients)
 	if len(p.Network.IrohRelays) > 0 {
-		if norm, _, err := NormalizeCustomIrohRelays(p.Network.IrohRelays, ""); err == nil {
+		if norm, _, err := meshconn.NormalizeCustomIrohRelays(p.Network.IrohRelays, ""); err == nil {
 			p.Network.IrohRelays = norm
 		}
 	}
@@ -264,7 +267,7 @@ func normalizeMeshProfileUsageAndNetwork(p *MeshProfile) {
 }
 
 // NormalizeNodeConfig clamps and sanitizes node-local settings.
-func NormalizeNodeConfig(c *NodeConfig) {
+func NormalizeNodeConfig(c *kongproto.NodeConfig) {
 	if c == nil {
 		return
 	}
@@ -364,7 +367,7 @@ func NormalizeNodeConfig(c *NodeConfig) {
 	c.Translation.Model = strings.TrimSpace(c.Translation.Model)
 }
 
-func meshProfileWins(candidate, current MeshProfile) bool {
+func meshProfileWins(candidate, current kongproto.MeshProfile) bool {
 	if candidate.UpdatedAtUnixMs != current.UpdatedAtUnixMs {
 		return candidate.UpdatedAtUnixMs > current.UpdatedAtUnixMs
 	}
@@ -408,18 +411,18 @@ func mergeChangedMapEntries[K comparable, V comparable](cur, base, next map[K]V)
 	return out
 }
 
-// ReconcileClientMeshProfileSet merges a client's MeshProfile update against the
+// ReconcileClientMeshProfileSet merges a client's kongproto.MeshProfile update against the
 // server's authoritative current profile when the client edited on top of an older
 // snapshot (e.g., mobile waking from background or concurrent client changes).
 // Only sections and map entries actually modified between base and next are applied
 // onto cur, preventing unrelated client actions (such as Composer model selection)
 // from resetting Translation toggles or overrides set on another device.
-func ReconcileClientMeshProfileSet(cur MeshProfile, base *MeshProfile, next MeshProfile) MeshProfile {
+func ReconcileClientMeshProfileSet(cur kongproto.MeshProfile, base *kongproto.MeshProfile, next kongproto.MeshProfile) kongproto.MeshProfile {
 	NormalizeMeshProfile(&cur)
 	NormalizeMeshProfile(&next)
 	if base == nil {
 		if next.Revision > 0 && next.Revision < cur.Revision {
-			isDefaultTr := func(t MeshTranslationPrefs) bool {
+			isDefaultTr := func(t kongproto.MeshTranslationPrefs) bool {
 				return !t.Enabled && !t.LearningEnabled && len(t.AgentOverrides) == 0 && len(t.SessionOverrides) == 0
 			}
 			if isDefaultTr(next.Translation) && !isDefaultTr(cur.Translation) {
@@ -512,7 +515,7 @@ func ReconcileClientMeshProfileSet(cur MeshProfile, base *MeshProfile, next Mesh
 				}
 			} else if !meshSectionJSONEqual(bSel, nSel) {
 				if mergedProj == nil {
-					mergedProj = make(map[string]MeshComposerProjectSelection)
+					mergedProj = make(map[string]kongproto.MeshComposerProjectSelection)
 				}
 				mergedProj[pid] = nSel
 			}
@@ -520,7 +523,7 @@ func ReconcileClientMeshProfileSet(cur MeshProfile, base *MeshProfile, next Mesh
 		for pid, nSel := range next.Composer.Projects {
 			if _, wasInBase := b.Composer.Projects[pid]; !wasInBase {
 				if mergedProj == nil {
-					mergedProj = make(map[string]MeshComposerProjectSelection)
+					mergedProj = make(map[string]kongproto.MeshComposerProjectSelection)
 				}
 				mergedProj[pid] = nSel
 			}
@@ -535,10 +538,10 @@ func ReconcileClientMeshProfileSet(cur MeshProfile, base *MeshProfile, next Mesh
 	return out
 }
 
-// MergeMeshProfiles reconciles a local MeshProfile with an incoming peer
-// MeshProfile deterministically via (Revision, UpdatedAtUnixMs, OriginHostID)
+// MergeMeshProfiles reconciles a local kongproto.MeshProfile with an incoming peer
+// kongproto.MeshProfile deterministically via (Revision, UpdatedAtUnixMs, OriginHostID)
 // while union-merging custom themes and respecting theme deletion tombstones.
-func MergeMeshProfiles(local, incoming MeshProfile) (MeshProfile, bool) {
+func MergeMeshProfiles(local, incoming kongproto.MeshProfile) (kongproto.MeshProfile, bool) {
 	NormalizeMeshProfile(&local)
 	NormalizeMeshProfile(&incoming)
 
@@ -565,7 +568,7 @@ func MergeMeshProfiles(local, incoming MeshProfile) (MeshProfile, bool) {
 	}
 
 	// Union custom themes (winner takes precedence on duplicate IDs; tombstones filter deleted themes).
-	byID := make(map[string]MeshCustomTheme, len(winner.Themes.Custom)+len(loser.Themes.Custom))
+	byID := make(map[string]kongproto.MeshCustomTheme, len(winner.Themes.Custom)+len(loser.Themes.Custom))
 	for _, th := range loser.Themes.Custom {
 		if mergedDeleted[th.ID] == 0 {
 			byID[th.ID] = th
@@ -576,7 +579,7 @@ func MergeMeshProfiles(local, incoming MeshProfile) (MeshProfile, bool) {
 			byID[th.ID] = th
 		}
 	}
-	mergedCustom := make([]MeshCustomTheme, 0, len(byID))
+	mergedCustom := make([]kongproto.MeshCustomTheme, 0, len(byID))
 	for _, th := range byID {
 		mergedCustom = append(mergedCustom, th)
 	}
@@ -602,25 +605,25 @@ func MergeMeshProfiles(local, incoming MeshProfile) (MeshProfile, bool) {
 	incomingHasRelays := len(incoming.Network.IrohRelays) > 0 || incoming.Network.IrohDisableDefaultRelays
 	switch {
 	case incoming.Network.IrohRelaysUpdatedAtUnix > local.Network.IrohRelaysUpdatedAtUnix:
-		out.Network = MeshNetworkConfig{
+		out.Network = kongproto.MeshNetworkConfig{
 			IrohRelays:               slices.Clone(incoming.Network.IrohRelays),
 			IrohDisableDefaultRelays: incoming.Network.IrohDisableDefaultRelays,
 			IrohRelaysUpdatedAtUnix:  incoming.Network.IrohRelaysUpdatedAtUnix,
 		}
 	case local.Network.IrohRelaysUpdatedAtUnix > incoming.Network.IrohRelaysUpdatedAtUnix:
-		out.Network = MeshNetworkConfig{
+		out.Network = kongproto.MeshNetworkConfig{
 			IrohRelays:               slices.Clone(local.Network.IrohRelays),
 			IrohDisableDefaultRelays: local.Network.IrohDisableDefaultRelays,
 			IrohRelaysUpdatedAtUnix:  local.Network.IrohRelaysUpdatedAtUnix,
 		}
 	case incomingHasRelays && !localHasRelays:
-		out.Network = MeshNetworkConfig{
+		out.Network = kongproto.MeshNetworkConfig{
 			IrohRelays:               slices.Clone(incoming.Network.IrohRelays),
 			IrohDisableDefaultRelays: incoming.Network.IrohDisableDefaultRelays,
 			IrohRelaysUpdatedAtUnix:  incoming.Network.IrohRelaysUpdatedAtUnix,
 		}
 	case localHasRelays && !incomingHasRelays:
-		out.Network = MeshNetworkConfig{
+		out.Network = kongproto.MeshNetworkConfig{
 			IrohRelays:               slices.Clone(local.Network.IrohRelays),
 			IrohDisableDefaultRelays: local.Network.IrohDisableDefaultRelays,
 			IrohRelaysUpdatedAtUnix:  local.Network.IrohRelaysUpdatedAtUnix,
@@ -630,7 +633,7 @@ func MergeMeshProfiles(local, incoming MeshProfile) (MeshProfile, bool) {
 	// Protect configured Translation preferences when a newly paired peer with a
 	// higher revision (from unrelated UI edits) still carries an untouched default
 	// Translation block.
-	isUnconfiguredTranslation := func(t MeshTranslationPrefs) bool {
+	isUnconfiguredTranslation := func(t kongproto.MeshTranslationPrefs) bool {
 		return !t.Enabled && t.DefaultEnabled && t.ReadingMode == "bilingual" &&
 			!t.LearningEnabled && !t.LearningExpanded &&
 			len(t.AgentOverrides) == 0 && len(t.SessionOverrides) == 0
@@ -655,7 +658,7 @@ func MergeMeshProfiles(local, incoming MeshProfile) (MeshProfile, bool) {
 		out.Revision != local.Revision ||
 		out.UpdatedAtUnixMs != local.UpdatedAtUnixMs ||
 		translationChanged ||
-		!slices.EqualFunc(local.Themes.Custom, out.Themes.Custom, func(a, b MeshCustomTheme) bool {
+		!slices.EqualFunc(local.Themes.Custom, out.Themes.Custom, func(a, b kongproto.MeshCustomTheme) bool {
 			return a.ID == b.ID && string(a.Data) == string(b.Data)
 		}) ||
 		len(local.Themes.DeletedIDs) != len(out.Themes.DeletedIDs) ||

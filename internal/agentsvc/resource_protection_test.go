@@ -321,4 +321,3 @@ func TestResourceProtectionAntigravityRetainsNativeSessionAndDrainsFIFO(t *testi
 		t.Fatalf("B's original turn changed to %q", current)
 	}
 }
-

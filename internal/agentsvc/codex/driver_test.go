@@ -85,9 +85,9 @@ func TestCodexDriverResumeOverridesHotSwitchAndDescendantCleanup(t *testing.T) {
 	proc := appserver.NewProcessFromClient(protocol.NewClient(tr))
 
 	var (
-		psMu     sync.Mutex
-		psTable  []ProcessEntry
-		killed   []int
+		psMu    sync.Mutex
+		psTable []ProcessEntry
+		killed  []int
 	)
 	psTable = []ProcessEntry{
 		{PID: 72844, PPID: 1, Comm: "/Applications/Kong.app/Contents/MacOS/Kong"},

@@ -24,7 +24,10 @@ import (
 	"testing"
 	"time"
 
+	"kong/internal/daemonctl"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/transport/meshconn"
 	"tailscale.com/client/tailscale/apitype"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tailcfg"
@@ -56,7 +59,7 @@ func TestMeshTLSFingerprintPinningAcceptsValidAndRejectsMITM(t *testing.T) {
 
 	// Matching fingerprint succeeds.
 	okClient := &http.Client{
-		Transport: &http.Transport{TLSClientConfig: kongrpc.TlsConfigForEndpoint(nil, fp, "127.0.0.1")},
+		Transport: &http.Transport{TLSClientConfig: meshconn.TlsConfigForEndpoint(nil, fp, "127.0.0.1")},
 	}
 	resp, err := okClient.Get(ts.URL)
 	if err != nil {
@@ -77,10 +80,10 @@ func TestMeshTLSFingerprintPinningAcceptsValidAndRejectsMITM(t *testing.T) {
 	}
 	der, _ := x509.CreateCertificate(rand.Reader, &tmpl, &tmpl, &rogueKey.PublicKey, rogueKey)
 	rogueLeaf, _ := x509.ParseCertificate(der)
-	wrongFP := kongrpc.SPKIFingerprint(rogueLeaf)
+	wrongFP := meshconn.SPKIFingerprint(rogueLeaf)
 
 	badClient := &http.Client{
-		Transport: &http.Transport{TLSClientConfig: kongrpc.TlsConfigForEndpoint(nil, wrongFP, "127.0.0.1")},
+		Transport: &http.Transport{TLSClientConfig: meshconn.TlsConfigForEndpoint(nil, wrongFP, "127.0.0.1")},
 	}
 	if _, err := badClient.Get(ts.URL); err == nil {
 		t.Fatal("expected mismatched SPKI fingerprint to be rejected")
@@ -91,7 +94,7 @@ func TestMeshTLSFingerprintPinningAcceptsValidAndRejectsMITM(t *testing.T) {
 }
 
 func TestDirectLANListenerPinnedConnectAndPairingAdmissionFixes(t *testing.T) {
-	srv, _, dir := startPhase1TestServer(t, kongrpc.Config{
+	srv, _, dir := startPhase1TestServer(t, daemonctl.Config{
 		DirectListenAddr: "127.0.0.1:0",
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -101,7 +104,7 @@ func TestDirectLANListenerPinnedConnectAndPairingAdmissionFixes(t *testing.T) {
 	pairedEv := make(chan kongrpc.SequencedEvent, 4)
 	sock := filepath.Join(dir, "s.sock")
 	localCli, boot, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
-		Config:      kongrpc.Config{StateDir: dir, SocketPath: sock, Endpoint: "unix://" + sock},
+		Config:      daemonctl.Config{StateDir: dir, SocketPath: sock, Endpoint: "unix://" + sock},
 		Endpoint:    "unix://" + sock,
 		ClientLabel: "local-ui",
 		ClientKind:  "app",
@@ -127,9 +130,9 @@ func TestDirectLANListenerPinnedConnectAndPairingAdmissionFixes(t *testing.T) {
 	const ownerUID = tailcfg.UserID(101)
 	const strangerUID = tailcfg.UserID(999)
 	srv.transports.tailnet = &fakeTailnet{
-		ownerPrincipal: &kongrpc.Principal{
-			Kind:          kongrpc.PrincipalKindExternal,
-			Admission:     kongrpc.AdmissionTailscale,
+		ownerPrincipal: &kongproto.Principal{
+			Kind:          kongproto.PrincipalKindExternal,
+			Admission:     kongproto.AdmissionTailscale,
 			Transport:     "tsnet",
 			Path:          "tailscale",
 			TailnetLogin:  "owner@example.com",
@@ -143,7 +146,7 @@ func TestDirectLANListenerPinnedConnectAndPairingAdmissionFixes(t *testing.T) {
 	srv.settings.AllowTailnetMembers = false
 	srv.mu.Unlock()
 
-	pairInfo, err := srv.transports.pairing.create(kongrpc.HostCard{
+	pairInfo, err := srv.transports.pairing.create(kongproto.HostCard{
 		HostID:         boot.ServerStatus.HostID,
 		Label:          "Test Host",
 		Endpoints:      []string{lanEP},
@@ -190,7 +193,7 @@ func TestDirectLANListenerPinnedConnectAndPairingAdmissionFixes(t *testing.T) {
 
 	// Connect over wss:// pinned LAN endpoint using the exchanged bearer token!
 	lanCli, lanBoot, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
-		Config:         kongrpc.Config{StateDir: t.TempDir()},
+		Config:         daemonctl.Config{StateDir: t.TempDir()},
 		Endpoint:       lanEP,
 		TLSFingerprint: fp,
 		BearerToken:    exOut.Token,
@@ -201,7 +204,7 @@ func TestDirectLANListenerPinnedConnectAndPairingAdmissionFixes(t *testing.T) {
 		t.Fatalf("Connect over pinned LAN TLS: %v", err)
 	}
 	defer lanCli.Close(ctx)
-	if lanBoot.ServerStatus.You == nil || lanBoot.ServerStatus.You.Admission != kongrpc.AdmissionPairedBearer {
+	if lanBoot.ServerStatus.You == nil || lanBoot.ServerStatus.You.Admission != kongproto.AdmissionPairedBearer {
 		t.Fatalf("expected paired_bearer over LAN TLS, got %+v", lanBoot.ServerStatus.You)
 	}
 
@@ -217,10 +220,10 @@ func TestDirectLANListenerPinnedConnectAndPairingAdmissionFixes(t *testing.T) {
 	// Verify Tailscale-admitted caller with a paired bearer token keeps Tailscale admission and receives PairedClientID!
 	ownerCtx, ownerCancel := context.WithTimeout(ctx, 4*time.Second)
 	defer ownerCancel()
-	ownerSrv := httptest.NewUnstartedServer(srv.remoteServeHandler(func(*http.Request) (kongrpc.Principal, error) {
-		return kongrpc.Principal{
-			Kind:          kongrpc.PrincipalKindExternal,
-			Admission:     kongrpc.AdmissionTailscale,
+	ownerSrv := httptest.NewUnstartedServer(srv.remoteServeHandler(func(*http.Request) (kongproto.Principal, error) {
+		return kongproto.Principal{
+			Kind:          kongproto.PrincipalKindExternal,
+			Admission:     kongproto.AdmissionTailscale,
 			Transport:     "tsnet",
 			Path:          "tailscale",
 			TailnetLogin:  "owner@example.com",
@@ -230,7 +233,7 @@ func TestDirectLANListenerPinnedConnectAndPairingAdmissionFixes(t *testing.T) {
 	ownerSrv.StartTLS()
 	defer ownerSrv.Close()
 	ownerCli, ownerBoot, err := kongrpc.Connect(ownerCtx, kongrpc.ClientOptions{
-		Config:      kongrpc.Config{StateDir: t.TempDir()},
+		Config:      daemonctl.Config{StateDir: t.TempDir()},
 		Endpoint:    ownerSrv.URL,
 		BearerToken: exOut.Token,
 		TLSConfig:   ownerSrv.Client().Transport.(*http.Transport).TLSClientConfig,
@@ -239,7 +242,7 @@ func TestDirectLANListenerPinnedConnectAndPairingAdmissionFixes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("owner Connect with paired token: %v", err)
 	}
-	if ownerBoot.ServerStatus.You == nil || ownerBoot.ServerStatus.You.Kind != kongrpc.PrincipalKindExternal || ownerBoot.ServerStatus.You.Admission != kongrpc.AdmissionTailscale {
+	if ownerBoot.ServerStatus.You == nil || ownerBoot.ServerStatus.You.Kind != kongproto.PrincipalKindExternal || ownerBoot.ServerStatus.You.Admission != kongproto.AdmissionTailscale {
 		ownerCli.Close(ownerCtx)
 		t.Fatalf("expected external principal with tailscale admission, got %+v", ownerBoot.ServerStatus.You)
 	}
@@ -322,7 +325,7 @@ func waitConnectLocal(t *testing.T, ctx context.Context, stateDir, endpoint stri
 	deadline := time.Now().Add(3 * time.Second)
 	var lastErr error
 	for time.Now().Before(deadline) {
-		c, b, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{Config: kongrpc.Config{StateDir: stateDir}, Endpoint: endpoint})
+		c, b, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{Config: daemonctl.Config{StateDir: stateDir}, Endpoint: endpoint})
 		if err == nil {
 			return c, b
 		}
@@ -336,7 +339,7 @@ func waitConnectLocal(t *testing.T, ctx context.Context, stateDir, endpoint stri
 func TestTailscaleAutoAdoptAndDiscoverHosts(t *testing.T) {
 	// 1. Start a remote peer Kong server over real direct TLS.
 	peerDir := t.TempDir()
-	peerSrv, err := NewServer(kongrpc.Config{
+	peerSrv, err := NewServer(daemonctl.Config{
 		StateDir:         peerDir,
 		DirectListenAddr: "127.0.0.1:0",
 		AllowAnonymous:   true,
@@ -458,7 +461,7 @@ func TestTailscaleAutoAdoptAndDiscoverHosts(t *testing.T) {
 
 	// 4. Start local Kong server with default TailscaleMode ("auto") + mocked TailscaledSocket.
 	localDir := t.TempDir()
-	srv, err := NewServer(kongrpc.Config{
+	srv, err := NewServer(daemonctl.Config{
 		StateDir:         localDir,
 		TailscaledSocket: sockPath,
 		DirectListenAddr: "127.0.0.1:0",
@@ -478,7 +481,7 @@ func TestTailscaleAutoAdoptAndDiscoverHosts(t *testing.T) {
 	defer localCli.Close(ctx)
 
 	// Wait briefly for tailnet.Apply goroutine inside srv.Run to adopt mock tailscaled.
-	var st kongrpc.ServerStatus
+	var st kongproto.ServerStatus
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		st, err = localCli.ServerStatus(ctx)
@@ -508,7 +511,7 @@ func TestTailscaleAutoAdoptAndDiscoverHosts(t *testing.T) {
 	if len(disc.Hosts) != 2 {
 		t.Fatalf("expected 2 discovered hosts (1 tailscale + 1 lan), got %+v", disc.Hosts)
 	}
-	byID := make(map[string]kongrpc.DiscoveredHost, len(disc.Hosts))
+	byID := make(map[string]kongproto.DiscoveredHost, len(disc.Hosts))
 	for _, d := range disc.Hosts {
 		byID[d.HostID] = d
 	}
@@ -520,7 +523,7 @@ func TestTailscaleAutoAdoptAndDiscoverHosts(t *testing.T) {
 	}
 
 	// Saving the Tailscale host filters it out from subsequent DiscoverHosts results!
-	if _, err := localCli.PutHost(ctx, kongrpc.HostRecord{
+	if _, err := localCli.PutHost(ctx, kongproto.HostRecord{
 		HostID:    peerStatus.HostID,
 		Label:     "Peer Mac",
 		Endpoints: []string{peerStatus.Network.LANAddresses[0]},
@@ -539,7 +542,7 @@ func TestTailscaleAutoAdoptAndDiscoverHosts(t *testing.T) {
 func TestPairingV2PINFiveStrikeLockoutAndHostsPairDedup(t *testing.T) {
 	// Start server A (target being paired over pinned LAN TLS).
 	dirA := t.TempDir()
-	srvA, err := NewServer(kongrpc.Config{
+	srvA, err := NewServer(daemonctl.Config{
 		StateDir:         dirA,
 		DirectListenAddr: "127.0.0.1:0",
 	}, log.New(io.Discard, "", 0))
@@ -555,7 +558,7 @@ func TestPairingV2PINFiveStrikeLockoutAndHostsPairDedup(t *testing.T) {
 
 	// Start server B (initiator running hosts.pair RPC).
 	dirB := t.TempDir()
-	srvB, err := NewServer(kongrpc.Config{StateDir: dirB}, log.New(io.Discard, "", 0))
+	srvB, err := NewServer(daemonctl.Config{StateDir: dirB}, log.New(io.Discard, "", 0))
 	if err != nil {
 		t.Fatalf("NewServer B: %v", err)
 	}
@@ -569,7 +572,7 @@ func TestPairingV2PINFiveStrikeLockoutAndHostsPairDedup(t *testing.T) {
 	lanEP := bootA.ServerStatus.Network.LANAddresses[0]
 	fp := bootA.ServerStatus.Network.TLSFingerprint
 
-	rejectedCode, err := kongrpc.EncodePairingCode(kongrpc.PairingBundle{
+	rejectedCode, err := kongrpc.EncodePairingCode(kongproto.PairingBundle{
 		Version:   2,
 		HostID:    bootA.ServerStatus.HostID,
 		Label:     bootA.ServerStatus.HostLabel,
@@ -580,7 +583,7 @@ func TestPairingV2PINFiveStrikeLockoutAndHostsPairDedup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := cliB.PairHost(ctxB, kongrpc.HostsPairInput{Code: rejectedCode, Label: "Client B"}); err == nil {
+	if _, err := cliB.PairHost(ctxB, kongproto.HostsPairInput{Code: rejectedCode, Label: "Client B"}); err == nil {
 		t.Fatal("expected a validly encoded but rejected pairing code to return an error")
 	}
 	beforePairing, err := cliB.ListHosts(ctxB)
@@ -610,7 +613,7 @@ func TestPairingV2PINFiveStrikeLockoutAndHostsPairDedup(t *testing.T) {
 		}
 	}
 	// Correct PIN via hosts.pair RPC succeeds on attempt #5 and stores full HostRecord!
-	put1, err := cliB.PairHost(ctxB, kongrpc.HostsPairInput{
+	put1, err := cliB.PairHost(ctxB, kongproto.HostsPairInput{
 		Endpoint:            lanEP,
 		TLSFingerprint:      fp,
 		PIN:                 pair1.PIN,
@@ -637,7 +640,7 @@ func TestPairingV2PINFiveStrikeLockoutAndHostsPairDedup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreatePairing 2: %v", err)
 	}
-	put2, err := cliB.PairHost(ctxB, kongrpc.HostsPairInput{
+	put2, err := cliB.PairHost(ctxB, kongproto.HostsPairInput{
 		Code:  pair2.Code,
 		Label: "Client B",
 	})
@@ -679,22 +682,22 @@ func TestVirtualBridgeInterfacesAndSubnetsExcludedFromLAN(t *testing.T) {
 		"VMware Network Adapter VMnet8", "VirtualBox Host-Only Network",
 		"Wintun Userspace Tunnel", "WireGuard Tunnel", "Loopback Pseudo-Interface 1",
 	} {
-		if !kongrpc.IsVirtualOrNonLANInterface(excluded) {
+		if !kongproto.IsVirtualOrNonLANInterface(excluded) {
 			t.Fatalf("expected virtual/non-LAN interface %q to be excluded", excluded)
 		}
 	}
 	for _, allowed := range []string{"en0", "en1", "eth0", "wlan0", "Wi-Fi", "WLAN", "Ethernet", "以太网"} {
-		if kongrpc.IsVirtualOrNonLANInterface(allowed) {
+		if kongproto.IsVirtualOrNonLANInterface(allowed) {
 			t.Fatalf("expected real LAN interface %q to be allowed", allowed)
 		}
 	}
 	for _, blockedIP := range []string{"192.168.64.1", "192.168.64.12", "192.168.65.1", "192.168.65.254"} {
-		if !kongrpc.IsVirtualBridgeIPv4(net.ParseIP(blockedIP)) {
+		if !meshconn.IsVirtualBridgeIPv4(net.ParseIP(blockedIP)) {
 			t.Fatalf("expected VM/container bridge IP %s to be excluded", blockedIP)
 		}
 	}
 	for _, okIP := range []string{"192.168.199.179", "192.168.31.241", "10.0.0.231", "172.16.0.10"} {
-		if kongrpc.IsVirtualBridgeIPv4(net.ParseIP(okIP)) {
+		if meshconn.IsVirtualBridgeIPv4(net.ParseIP(okIP)) {
 			t.Fatalf("expected normal private LAN IP %s not to be treated as virtual bridge", okIP)
 		}
 	}

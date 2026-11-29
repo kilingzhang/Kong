@@ -13,12 +13,14 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/daemonctl"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 )
 
 func TestArtideckViewTicketRestoresLegacyPreview(t *testing.T) {
 	ctx := t.Context()
-	srv, err := NewServer(kongrpc.Config{StateDir: t.TempDir(), DisableMCPHTTP: true}, nil)
+	srv, err := NewServer(daemonctl.Config{StateDir: t.TempDir(), DisableMCPHTTP: true}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +88,7 @@ fs.appendFileSync(%q, '1');
 fs.writeFileSync(%q, %q);
 `, starts, serverInfo, infoJSON(hub.URL)))
 
-	issueTicket := func(projectRoot string) (kongrpc.PluginIssueViewTicketOutput, *kongrpc.APIError) {
+	issueTicket := func(projectRoot string) (kongrpc.PluginIssueViewTicketOutput, *kongproto.APIError) {
 		t.Helper()
 		request, err := json.Marshal(kongrpc.PluginIssueViewTicketInput{
 			PluginID: "artideck", ProjectRoot: projectRoot, SessionID: session.ID,
@@ -95,7 +97,7 @@ fs.writeFileSync(%q, %q);
 		if err != nil {
 			t.Fatal(err)
 		}
-		raw, apiErr := srv.dispatchMethod(ctx, nil, kongrpc.Principal{Kind: "internal", Transport: "internal"}, "plugin.view_ticket", request)
+		raw, apiErr := srv.dispatchMethod(ctx, nil, kongproto.Principal{Kind: "internal", Transport: "internal"}, "plugin.view_ticket", request)
 		var result kongrpc.PluginIssueViewTicketOutput
 		if apiErr == nil && json.Unmarshal(raw, &result) != nil {
 			t.Fatalf("invalid ticket response %q", raw)
@@ -133,7 +135,7 @@ fs.writeFileSync(%q, %q);
 }
 
 func TestArtideckManagedHubIgnoresExternalProjectServerInfoFlip(t *testing.T) {
-	srv, err := NewServer(kongrpc.Config{StateDir: t.TempDir(), DisableMCPHTTP: true}, nil)
+	srv, err := NewServer(daemonctl.Config{StateDir: t.TempDir(), DisableMCPHTTP: true}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +208,7 @@ func TestArtideckManagedHubIgnoresExternalProjectServerInfoFlip(t *testing.T) {
 
 func TestArtideckAgentIsolationEnvAndSelectionRewrite(t *testing.T) {
 	stateDir := t.TempDir()
-	srv, err := NewServer(kongrpc.Config{StateDir: stateDir, DisableMCPHTTP: true}, nil)
+	srv, err := NewServer(daemonctl.Config{StateDir: stateDir, DisableMCPHTTP: true}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

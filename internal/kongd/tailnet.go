@@ -5,7 +5,8 @@ package kongd
 import (
 	"context"
 	"errors"
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
+	"kong/internal/transport/meshconn"
 	"net"
 	"net/http"
 	"os"
@@ -32,7 +33,7 @@ type tailnetService struct {
 	owner           *Server
 	node            *tsnet.Server
 	client          *local.Client
-	settings        kongrpc.ServerSettings
+	settings        kongproto.ServerSettings
 	lastStatus      *ipnstate.Status
 	lastMode        string
 	cancel          context.CancelFunc
@@ -55,15 +56,15 @@ const (
 var (
 	smallMTUCacheMu    sync.Mutex
 	smallMTUCacheAt    time.Time
-	smallMTUCacheLinks []kongrpc.SmallMTUInterface
+	smallMTUCacheLinks []kongproto.SmallMTUInterface
 	smallMTUCacheReq   int
 	smallMTUCacheRec   int
 )
 
-func detectSmallMTUCached() ([]kongrpc.SmallMTUInterface, int, int) {
+func detectSmallMTUCached() ([]kongproto.SmallMTUInterface, int, int) {
 	smallMTUCacheMu.Lock()
 	if !smallMTUCacheAt.IsZero() && time.Since(smallMTUCacheAt) < smallMTUCacheTTL {
-		links := append([]kongrpc.SmallMTUInterface(nil), smallMTUCacheLinks...)
+		links := append([]kongproto.SmallMTUInterface(nil), smallMTUCacheLinks...)
 		req, rec := smallMTUCacheReq, smallMTUCacheRec
 		smallMTUCacheMu.Unlock()
 		return links, req, rec
@@ -73,7 +74,7 @@ func detectSmallMTUCached() ([]kongrpc.SmallMTUInterface, int, int) {
 	links, req, rec, _ := detectSmallMTU()
 	smallMTUCacheMu.Lock()
 	smallMTUCacheAt = time.Now()
-	smallMTUCacheLinks = append([]kongrpc.SmallMTUInterface(nil), links...)
+	smallMTUCacheLinks = append([]kongproto.SmallMTUInterface(nil), links...)
 	smallMTUCacheReq = req
 	smallMTUCacheRec = rec
 	smallMTUCacheMu.Unlock()
@@ -95,7 +96,7 @@ func newTailnetService(s *Server) *tailnetService { return &tailnetService{owner
 
 func tailscaleSupportedOnBuild() bool { return true }
 
-func (t *tailnetService) publish(v kongrpc.NetworkStatus) {
+func (t *tailnetService) publish(v kongproto.NetworkStatus) {
 	t.owner.mu.Lock()
 	if t.owner.transports.direct != nil {
 		v.TLSFingerprint = t.owner.network.TLSFingerprint
@@ -121,10 +122,10 @@ func (t *tailnetService) publish(v kongrpc.NetworkStatus) {
 	}
 	needDirectKick := v.ActiveTailscaleMode == "tailscaled" && v.State == "connected" &&
 		t.owner.transports.direct != nil && directPort == 0 &&
-		(t.owner.cfg.DirectListenAddr != "" || !kongrpc.IsTestBinary())
+		(t.owner.cfg.DirectListenAddr != "" || !meshconn.IsTestBinary())
 	prevConnected := t.owner.network.State == "connected"
 	settingsNormalized := false
-	var normalizedSettings kongrpc.ServerSettings
+	var normalizedSettings kongproto.ServerSettings
 	if len(v.Tags) > 0 && t.owner.settings.RestrictAccount && !t.owner.settings.AllowTailnetMembers {
 		// Tagged nodes have no personal owner account; Tailnet ACL policy governs access.
 		t.owner.settings.RestrictAccount = false
@@ -143,7 +144,7 @@ func (t *tailnetService) publish(v kongrpc.NetworkStatus) {
 	peerHubRef := t.owner.transports.peerHub
 	t.owner.mu.Unlock()
 	if settingsNormalized {
-		go func(next kongrpc.ServerSettings) {
+		go func(next kongproto.ServerSettings) {
 			_, _, _ = t.owner.saveNetworkSettings(next)
 		}(normalizedSettings)
 	}
@@ -348,10 +349,10 @@ func tailnetStateDir(serverDir, controlURL string) string {
 	if norm == "" || strings.EqualFold(norm, "https://controlplane.tailscale.com") {
 		return filepath.Join(serverDir, "tailnet")
 	}
-	return filepath.Join(serverDir, "tailnet-"+kongrpc.Sha256Hex(strings.ToLower(norm))[:12])
+	return filepath.Join(serverDir, "tailnet-"+kongproto.Sha256Hex(strings.ToLower(norm))[:12])
 }
 
-func (t *tailnetService) Apply(ctx context.Context, v kongrpc.ServerSettings) error {
+func (t *tailnetService) Apply(ctx context.Context, v kongproto.ServerSettings) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -366,7 +367,7 @@ func (t *tailnetService) Apply(ctx context.Context, v kongrpc.ServerSettings) er
 		t.settings = v
 		t.lastMode = "off"
 		t.lastStatus = nil
-		t.publish(kongrpc.NetworkStatus{State: "disabled", ActiveTailscaleMode: "off"})
+		t.publish(kongproto.NetworkStatus{State: "disabled", ActiveTailscaleMode: "off"})
 		return nil
 	}
 	if v.TailscaleMode == "auto" || v.TailscaleMode == "tailscaled" {
@@ -378,9 +379,9 @@ func (t *tailnetService) Apply(ctx context.Context, v kongrpc.ServerSettings) er
 		t.lastStatus = nil
 
 		hasSavedBuiltIn := hasSavedTailnetState(t.owner.cfg.ServerDir(), v.ControlURL) || strings.TrimSpace(v.AuthKey) != ""
-		if v.TailscaleMode == "auto" && kongrpc.IsTestBinary() && strings.TrimSpace(t.owner.cfg.TailscaledSocket) == "" {
+		if v.TailscaleMode == "auto" && meshconn.IsTestBinary() && strings.TrimSpace(t.owner.cfg.TailscaledSocket) == "" {
 			if !hasSavedBuiltIn {
-				t.publish(kongrpc.NetworkStatus{State: "signed-out", ActiveTailscaleMode: "auto"})
+				t.publish(kongproto.NetworkStatus{State: "signed-out", ActiveTailscaleMode: "auto"})
 				return nil
 			}
 		} else {
@@ -413,9 +414,9 @@ func (t *tailnetService) Apply(ctx context.Context, v kongrpc.ServerSettings) er
 					t.publish(t.reconcileHostTailscaledLocked(st, v.TailscaleMode))
 				} else if err != nil {
 					t.warnSmallMTU()
-					t.publish(kongrpc.NetworkStatus{State: "error", ActiveTailscaleMode: "tailscaled", Error: err.Error()})
+					t.publish(kongproto.NetworkStatus{State: "error", ActiveTailscaleMode: "tailscaled", Error: err.Error()})
 				} else {
-					t.publish(kongrpc.NetworkStatus{State: "starting", ActiveTailscaleMode: "tailscaled"})
+					t.publish(kongproto.NetworkStatus{State: "starting", ActiveTailscaleMode: "tailscaled"})
 				}
 				go t.monitorHostTailscaled(runCtx, lc, v.TailscaleMode, t.done)
 				return nil
@@ -426,7 +427,7 @@ func (t *tailnetService) Apply(ctx context.Context, v kongrpc.ServerSettings) er
 				runCtx, cancel := context.WithCancel(context.Background())
 				t.cancel = cancel
 				t.done = make(chan struct{})
-				t.publish(kongrpc.NetworkStatus{State: "signed-out", ActiveTailscaleMode: "auto"})
+				t.publish(kongproto.NetworkStatus{State: "signed-out", ActiveTailscaleMode: "auto"})
 				go t.monitorHostTailscaled(runCtx, lc, "auto", t.done)
 				return nil
 			}
@@ -479,7 +480,7 @@ func (t *tailnetService) Apply(ctx context.Context, v kongrpc.ServerSettings) er
 	runCtx, cancel := context.WithCancel(context.Background())
 	t.cancel = cancel
 	t.done = make(chan struct{})
-	t.publish(kongrpc.NetworkStatus{State: "starting"})
+	t.publish(kongproto.NetworkStatus{State: "starting"})
 	go t.monitor(runCtx, node, lc, t.done)
 	return nil
 }
@@ -497,25 +498,25 @@ func (t *tailnetService) buildTailscaleAddresses(st *ipnstate.Status, includeDir
 		if directPort > 0 && st.Self != nil {
 			for _, ip := range st.Self.TailscaleIPs {
 				if ip.IsValid() && ip.Is4() {
-					addrs = kongrpc.AppendUniqueString(addrs, "https://"+net.JoinHostPort(ip.String(), strconv.Itoa(directPort)))
+					addrs = kongproto.AppendUniqueString(addrs, "https://"+net.JoinHostPort(ip.String(), strconv.Itoa(directPort)))
 				}
 			}
 			for _, ip := range st.Self.TailscaleIPs {
 				if ip.IsValid() && ip.Is6() {
-					addrs = kongrpc.AppendUniqueString(addrs, "https://"+net.JoinHostPort(ip.String(), strconv.Itoa(directPort)))
+					addrs = kongproto.AppendUniqueString(addrs, "https://"+net.JoinHostPort(ip.String(), strconv.Itoa(directPort)))
 				}
 			}
 		}
 	}
 	for _, cd := range st.CertDomains {
 		if d := strings.TrimSpace(cd); d != "" {
-			addrs = kongrpc.AppendUniqueString(addrs, "https://"+d)
+			addrs = kongproto.AppendUniqueString(addrs, "https://"+d)
 		}
 	}
 	return addrs
 }
 
-func (t *tailnetService) reconcileHostTailscaledLocked(st *ipnstate.Status, mode string) kongrpc.NetworkStatus {
+func (t *tailnetService) reconcileHostTailscaledLocked(st *ipnstate.Status, mode string) kongproto.NetworkStatus {
 	n := networkStatus(st)
 	if st.BackendState == "Running" && st.HaveNodeKey {
 		n.State = "connected"
@@ -619,10 +620,10 @@ func (t *tailnetService) monitorHostTailscaled(ctx context.Context, lc *local.Cl
 		}
 		if err != nil {
 			if mode == "auto" {
-				t.publish(kongrpc.NetworkStatus{State: "signed-out", ActiveTailscaleMode: "auto"})
+				t.publish(kongproto.NetworkStatus{State: "signed-out", ActiveTailscaleMode: "auto"})
 				wait = 15 * time.Second
 			} else {
-				t.publish(kongrpc.NetworkStatus{State: "error", ActiveTailscaleMode: "tailscaled", Error: err.Error()})
+				t.publish(kongproto.NetworkStatus{State: "error", ActiveTailscaleMode: "tailscaled", Error: err.Error()})
 				wait = 2 * time.Second
 			}
 		} else if t.mu.TryLock() {

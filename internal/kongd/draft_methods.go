@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"kong/internal/agentsvc"
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
 )
 
 type DraftGetInput struct {
@@ -44,9 +44,9 @@ type DraftDeleteOutput struct {
 }
 
 func (s *Server) registerDraftMethods() {
-	s.RegisterMethod("draft.list", "List all persisted server-side composer drafts.", false, func(_ context.Context, p kongrpc.Principal, _ json.RawMessage) (any, *kongrpc.APIError) {
+	s.RegisterMethod("draft.list", "List all persisted server-side composer drafts.", false, func(_ context.Context, p kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(p) {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "Reading drafts requires an authenticated owner or paired device.")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Reading drafts requires an authenticated owner or paired device.")
 		}
 		if s.agent == nil {
 			return DraftListOutput{}, nil
@@ -54,17 +54,17 @@ func (s *Server) registerDraftMethods() {
 		return DraftListOutput{Drafts: s.agent.ListDrafts()}, nil
 	})
 
-	s.RegisterMethod("draft.get", "Read one persisted server-side composer draft by key.", false, func(_ context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
+	s.RegisterMethod("draft.get", "Read one persisted server-side composer draft by key.", false, func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(p) {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "Reading drafts requires an authenticated owner or paired device.")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Reading drafts requires an authenticated owner or paired device.")
 		}
 		var in DraftGetInput
 		if err := json.Unmarshal(payload, &in); err != nil {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 		}
 		key := strings.TrimSpace(in.Key)
 		if key == "" {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "draft key is required")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "draft key is required")
 		}
 		if s.agent == nil {
 			return DraftGetOutput{}, nil
@@ -76,42 +76,42 @@ func (s *Server) registerDraftMethods() {
 		return DraftGetOutput{Found: true, Draft: &d}, nil
 	})
 
-	s.RegisterMethod("draft.put", "Save or clear a server-side composer draft and broadcast changes.", true, func(_ context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
+	s.RegisterMethod("draft.put", "Save or clear a server-side composer draft and broadcast changes.", true, func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(p) {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "Updating drafts requires an authenticated owner or paired device.")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Updating drafts requires an authenticated owner or paired device.")
 		}
 		var in DraftPutInput
 		if err := json.Unmarshal(payload, &in); err != nil {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 		}
 		if s.agent == nil {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, "agent service unavailable")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, "agent service unavailable")
 		}
 		saved, changed, err := s.agent.PutDraft(in.Draft)
 		if err != nil {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 		}
 		return DraftPutOutput{Saved: true, Changed: changed, Draft: saved}, nil
 	})
 
-	s.RegisterMethod("draft.delete", "Delete a persisted server-side composer draft by key.", true, func(_ context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
+	s.RegisterMethod("draft.delete", "Delete a persisted server-side composer draft by key.", true, func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(p) {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "Deleting drafts requires an authenticated owner or paired device.")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Deleting drafts requires an authenticated owner or paired device.")
 		}
 		var in DraftDeleteInput
 		if err := json.Unmarshal(payload, &in); err != nil {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 		}
 		key := strings.TrimSpace(in.Key)
 		if key == "" {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "draft key is required")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "draft key is required")
 		}
 		if s.agent == nil {
 			return DraftDeleteOutput{Key: key}, nil
 		}
 		deleted, err := s.agent.DeleteDraft(key)
 		if err != nil {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, err.Error())
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, err.Error())
 		}
 		return DraftDeleteOutput{Deleted: deleted, Key: key}, nil
 	})

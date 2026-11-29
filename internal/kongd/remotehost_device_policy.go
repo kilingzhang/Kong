@@ -1,7 +1,7 @@
 package kongd
 
 import (
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
 	"regexp"
 	"strings"
 )
@@ -80,14 +80,14 @@ func DefaultRemoteHostCompatPolicy() RemoteHostCompatPolicy {
 }
 
 // Apply clamps RemoteHostCaptureOptions against every enabled rule matching dev.
-func (p RemoteHostCompatPolicy) Apply(opts kongrpc.RemoteHostCaptureOptions, dev RemoteHostDeviceProfile) kongrpc.RemoteHostCaptureOptions {
+func (p RemoteHostCompatPolicy) Apply(opts kongproto.RemoteHostCaptureOptions, dev RemoteHostDeviceProfile) kongproto.RemoteHostCaptureOptions {
 	out := opts
 	for _, rule := range p.Rules {
 		if !rule.Enable || !rule.matches(dev) {
 			continue
 		}
-		if rule.DisableHEVC && out.Codec == kongrpc.RemoteHostCodecHEVC {
-			out.Codec = kongrpc.RemoteHostCodecH264
+		if rule.DisableHEVC && out.Codec == kongproto.RemoteHostCodecHEVC {
+			out.Codec = kongproto.RemoteHostCodecH264
 		}
 		if rule.DisableChroma444 {
 			out.Chroma444 = false

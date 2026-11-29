@@ -20,6 +20,7 @@ import (
 	"kong/internal/agentsvc"
 
 	"kong/internal/client/gateway"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 )
 
@@ -452,7 +453,7 @@ func TestRemoteMarkdownImagesAcrossHostSwitchAndReconnect(t *testing.T) {
 	a.server.status = localBoot.ServerStatus
 	a.setActiveGateway(gateway.WrapKongdClient(localClient), localServerID, "Local", "local", 0)
 
-	hostARec := kongrpc.HostRecord{ID: "host:host-a", Label: "117"}
+	hostARec := kongproto.HostRecord{ID: "host:host-a", Label: "117"}
 
 	sessA := agentsvc.Session{ID: "sess-a", ProjectID: "proj-a", Title: "Host A Session"}
 	projA := agentsvc.Project{ID: "proj-a", Name: "Kong", RootPath: sharedProjectRoot}
@@ -460,11 +461,11 @@ func TestRemoteMarkdownImagesAcrossHostSwitchAndReconnect(t *testing.T) {
 	projB := agentsvc.Project{ID: "proj-b", Name: "Kong", RootPath: sharedProjectRoot}
 
 	a.gw.mu.Lock()
-	a.gw.hosts = []kongrpc.HostRecord{hostARec, hostBRec}
+	a.gw.hosts = []kongproto.HostRecord{hostARec, hostBRec}
 	a.gw.nodes[hostARec.ID] = &meshNodeState{serverConnState: serverConnState{
 		record:    hostARec,
 		connected: false,
-		status:    kongrpc.ServerStatus{HostID: "remote-117-host"},
+		status:    kongproto.ServerStatus{HostID: "remote-117-host"},
 		agentIndex: qualifyAgentIndex(hostARec.ID, agentsvc.IndexSnapshot{
 			Projects: []agentsvc.Project{projA},
 			Sessions: []agentsvc.Session{sessA},

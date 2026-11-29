@@ -1,8 +1,8 @@
 package main
 
 import (
-	"kong/internal/client/agentchat"
 	"context"
+	"kong/internal/client/agentchat"
 	"math"
 	"slices"
 	"strings"

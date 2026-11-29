@@ -5,6 +5,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"io"
+	"kong/internal/daemonctl"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"log"
 	"net"
@@ -19,7 +21,7 @@ import (
 	"time"
 )
 
-func startPhase1TestServer(t *testing.T, extra kongrpc.Config) (*Server, context.CancelFunc, string) {
+func startPhase1TestServer(t *testing.T, extra daemonctl.Config, opts ...ServerOption) (*Server, context.CancelFunc, string) {
 	t.Helper()
 	// Short directory path so macOS 104-byte sun_path limit is never exceeded.
 	dir, err := os.MkdirTemp("/tmp", "kong-p1-*")
@@ -33,7 +35,7 @@ func startPhase1TestServer(t *testing.T, extra kongrpc.Config) (*Server, context
 	cfg.SocketPath = filepath.Join(dir, "s.sock")
 	cfg.Endpoint = "unix://" + cfg.SocketPath
 
-	srv, err := NewServer(cfg, log.New(io.Discard, "", 0))
+	srv, err := NewServer(cfg, log.New(io.Discard, "", 0), opts...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +54,7 @@ func startPhase1TestServer(t *testing.T, extra kongrpc.Config) (*Server, context
 
 	deadline := time.Now().Add(4 * time.Second)
 	for time.Now().Before(deadline) {
-		if st, err := kongrpc.Status(context.Background(), cfg); err == nil && st.Running {
+		if st, err := daemonctl.Status(context.Background(), cfg); err == nil && st.Running {
 			return srv, cancel, dir
 		}
 		time.Sleep(15 * time.Millisecond)
@@ -106,7 +108,7 @@ func TestPersistentHostID(t *testing.T) {
 }
 
 func TestRemoteAdmissionMatrixAndPrivilegeGuards(t *testing.T) {
-	srv, _, dir := startPhase1TestServer(t, kongrpc.Config{
+	srv, _, dir := startPhase1TestServer(t, daemonctl.Config{
 		ExtraListeners: []string{"tcp://127.0.0.1:0"},
 	})
 	tcpEP := findTCPListenerEndpoint(t, srv)
@@ -129,7 +131,7 @@ func TestRemoteAdmissionMatrixAndPrivilegeGuards(t *testing.T) {
 
 	// 2. Local Unix client connects as peer_credentials, creates a terminal + host secret + pairing code.
 	localCli, localBoot, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
-		Config: kongrpc.Config{
+		Config: daemonctl.Config{
 			StateDir:   dir,
 			SocketPath: filepath.Join(dir, "s.sock"),
 			Endpoint:   "unix://" + filepath.Join(dir, "s.sock"),
@@ -161,7 +163,7 @@ func TestRemoteAdmissionMatrixAndPrivilegeGuards(t *testing.T) {
 		t.Fatalf("seed terminal.create: %v", err)
 	}
 
-	_, err = localCli.PutHost(ctx, kongrpc.HostRecord{
+	_, err = localCli.PutHost(ctx, kongproto.HostRecord{
 		Label:     "Secret Staging",
 		Endpoints: []string{"https://staging.example.ts.net"},
 		Token:     "test-bearer-token",
@@ -202,7 +204,7 @@ func TestRemoteAdmissionMatrixAndPrivilegeGuards(t *testing.T) {
 	// 3. Connect paired_bearer remote client over tcp:// with BearerToken.
 	remoteDisconnected := make(chan error, 2)
 	remoteCli, remoteBoot, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
-		Config:      kongrpc.Config{StateDir: t.TempDir()},
+		Config:      daemonctl.Config{StateDir: t.TempDir()},
 		Endpoint:    tcpEP,
 		BearerToken: pairPayload.Token,
 		ClientLabel: "remote-laptop",
@@ -219,8 +221,8 @@ func TestRemoteAdmissionMatrixAndPrivilegeGuards(t *testing.T) {
 	}
 	defer remoteCli.Close(ctx)
 
-	if remoteBoot.ServerStatus.You == nil || remoteBoot.ServerStatus.You.Admission != kongrpc.AdmissionPairedBearer {
-		t.Fatalf("expected admission=%s, got %+v", kongrpc.AdmissionPairedBearer, remoteBoot.ServerStatus.You)
+	if remoteBoot.ServerStatus.You == nil || remoteBoot.ServerStatus.You.Admission != kongproto.AdmissionPairedBearer {
+		t.Fatalf("expected admission=%s, got %+v", kongproto.AdmissionPairedBearer, remoteBoot.ServerStatus.You)
 	}
 	if remoteBoot.ServerStatus.HostID != localBoot.ServerStatus.HostID {
 		t.Fatalf("host_id mismatch: %q vs %q", remoteBoot.ServerStatus.HostID, localBoot.ServerStatus.HostID)
@@ -269,7 +271,7 @@ func TestRemoteAdmissionMatrixAndPrivilegeGuards(t *testing.T) {
 	if _, err := remoteCli.DiscoverHosts(ctx); err != nil {
 		t.Fatalf("expected paired_bearer hosts.discover to succeed, got %v", err)
 	}
-	putOut, err := remoteCli.PutHost(ctx, kongrpc.HostRecord{
+	putOut, err := remoteCli.PutHost(ctx, kongproto.HostRecord{
 		Label:     "Remote Added Peer",
 		Endpoints: []string{"https://peer.example.ts.net"},
 		Token:     "secret-peer-token",
@@ -312,7 +314,7 @@ func TestRemoteAdmissionMatrixAndPrivilegeGuards(t *testing.T) {
 
 	// Subsequent connection with revoked token must fail!
 	if _, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
-		Config:      kongrpc.Config{StateDir: t.TempDir()},
+		Config:      daemonctl.Config{StateDir: t.TempDir()},
 		Endpoint:    tcpEP,
 		BearerToken: pairPayload.Token,
 	}); err == nil {
@@ -321,9 +323,9 @@ func TestRemoteAdmissionMatrixAndPrivilegeGuards(t *testing.T) {
 
 	// 6. Verify Tailscale account access check vs admitted PrincipalExternal on remoteHandler.
 	ft := &fakeTailnet{
-		ownerPrincipal: &kongrpc.Principal{
-			Kind:          kongrpc.PrincipalKindExternal,
-			Admission:     kongrpc.AdmissionTailscale,
+		ownerPrincipal: &kongproto.Principal{
+			Kind:          kongproto.PrincipalKindExternal,
+			Admission:     kongproto.AdmissionTailscale,
 			Transport:     "tsnet",
 			TailnetLogin:  "colleague@example.com",
 			TailnetUserID: 202,
@@ -345,9 +347,9 @@ func TestRemoteAdmissionMatrixAndPrivilegeGuards(t *testing.T) {
 	}
 
 	// Owner in RestrictAccount mode is admitted!
-	ft.ownerPrincipal = &kongrpc.Principal{
-		Kind:          kongrpc.PrincipalKindExternal,
-		Admission:     kongrpc.AdmissionTailscale,
+	ft.ownerPrincipal = &kongproto.Principal{
+		Kind:          kongproto.PrincipalKindExternal,
+		Admission:     kongproto.AdmissionTailscale,
 		Transport:     "tsnet",
 		TailnetLogin:  "owner@example.com",
 		TailnetUserID: 101,
@@ -360,7 +362,7 @@ func TestRemoteAdmissionMatrixAndPrivilegeGuards(t *testing.T) {
 }
 
 func TestCSWSHOriginValidationAndDeflateNegotiation(t *testing.T) {
-	srv, _, _ := startPhase1TestServer(t, kongrpc.Config{
+	srv, _, _ := startPhase1TestServer(t, daemonctl.Config{
 		ExtraListeners:          []string{"tcp://127.0.0.1:0"},
 		WebSocketOriginPatterns: []string{"*.trusted.example"},
 		AllowAnonymous:          true,
@@ -381,7 +383,7 @@ func TestCSWSHOriginValidationAndDeflateNegotiation(t *testing.T) {
 	if _, err := kongrpc.DialWebSocketWithOptions(ctx, dialRaw, "/api/control", kongrpc.WsDialOptions{
 		Host:        tcpAddr,
 		Headers:     evilHdr,
-		Subprotocol: kongrpc.ControlProtocol,
+		Subprotocol: kongproto.ControlProtocol,
 	}); err == nil || !strings.Contains(err.Error(), "403") {
 		t.Fatalf("expected 403 CSWSH rejection for evil Origin, got %v", err)
 	}
@@ -392,7 +394,7 @@ func TestCSWSHOriginValidationAndDeflateNegotiation(t *testing.T) {
 	ws, err := kongrpc.DialWebSocketWithOptions(ctx, dialRaw, "/api/control", kongrpc.WsDialOptions{
 		Host:        tcpAddr,
 		Headers:     goodHdr,
-		Subprotocol: kongrpc.ControlProtocol,
+		Subprotocol: kongproto.ControlProtocol,
 	})
 	if err != nil {
 		t.Fatalf("expected allowed Origin + deflate upgrade to succeed, got %v", err)
@@ -400,14 +402,14 @@ func TestCSWSHOriginValidationAndDeflateNegotiation(t *testing.T) {
 	defer ws.ForceClose()
 
 	// Perform handshake + large help.all call over deflated WebSocket.
-	rev := kongrpc.CurrentAPIRevision
-	minRev := kongrpc.MinAPIRevision
-	hello := kongrpc.HelloMessage{
+	rev := kongproto.CurrentAPIRevision
+	minRev := kongproto.MinAPIRevision
+	hello := kongproto.HelloMessage{
 		Type:           "hello",
-		Protocol:       kongrpc.ControlProtocol,
+		Protocol:       kongproto.ControlProtocol,
 		APIRevision:    &rev,
 		APIMinRevision: &minRev,
-		ClientInfo: &kongrpc.ClientSelfInfo{
+		ClientInfo: &kongproto.ClientSelfInfo{
 			Name: "deflate-test",
 			Kind: "cli",
 		},
@@ -419,7 +421,7 @@ func TestCSWSHOriginValidationAndDeflateNegotiation(t *testing.T) {
 	if _, _, err := ws.ReadMessage(); err != nil {
 		t.Fatalf("read welcome: %v", err)
 	}
-	reqBytes, _ := json.Marshal(kongrpc.RequestMessage{
+	reqBytes, _ := json.Marshal(kongproto.RequestMessage{
 		Type:   "request",
 		ID:     "req-help",
 		Method: "help.all",
@@ -431,14 +433,14 @@ func TestCSWSHOriginValidationAndDeflateNegotiation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read compressed help.all response: %v", err)
 	}
-	var resp kongrpc.ResponseMessage
+	var resp kongproto.ResponseMessage
 	if err := json.Unmarshal(respBytes, &resp); err != nil || resp.Error != nil {
 		t.Fatalf("invalid help.all response after inflate: err=%v apiErr=%v", err, resp.Error)
 	}
 }
 
 func TestReverseRPCAuthorizationAndPendingPerformIsolation(t *testing.T) {
-	srv, _, dir := startPhase1TestServer(t, kongrpc.Config{
+	srv, _, dir := startPhase1TestServer(t, daemonctl.Config{
 		ExtraListeners: []string{"tcp://127.0.0.1:0"},
 	})
 	sock := filepath.Join(dir, "s.sock")
@@ -450,7 +452,7 @@ func TestReverseRPCAuthorizationAndPendingPerformIsolation(t *testing.T) {
 
 	// Client A: UI client WITHOUT RemoteControl.
 	cliA, bootA, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
-		Config:        kongrpc.Config{StateDir: dir, SocketPath: sock, Endpoint: ep},
+		Config:        daemonctl.Config{StateDir: dir, SocketPath: sock, Endpoint: ep},
 		Endpoint:      ep,
 		ClientLabel:   "ui-no-rc",
 		ClientKind:    "app",
@@ -468,21 +470,21 @@ func TestReverseRPCAuthorizationAndPendingPerformIsolation(t *testing.T) {
 	}
 	wsB, err := kongrpc.DialWebSocketWithOptions(ctx, dialUnix, "/api/control", kongrpc.WsDialOptions{
 		Host:        "localhost",
-		Subprotocol: kongrpc.ControlProtocol,
+		Subprotocol: kongproto.ControlProtocol,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer wsB.ForceClose()
 
-	rev := kongrpc.CurrentAPIRevision
-	minRev := kongrpc.MinAPIRevision
-	helloB, _ := json.Marshal(kongrpc.HelloMessage{
+	rev := kongproto.CurrentAPIRevision
+	minRev := kongproto.MinAPIRevision
+	helloB, _ := json.Marshal(kongproto.HelloMessage{
 		Type:           "hello",
-		Protocol:       kongrpc.ControlProtocol,
+		Protocol:       kongproto.ControlProtocol,
 		APIRevision:    &rev,
 		APIMinRevision: &minRev,
-		ClientInfo: &kongrpc.ClientSelfInfo{
+		ClientInfo: &kongproto.ClientSelfInfo{
 			Name:          "ui-with-rc",
 			Kind:          "app",
 			Actions:       []string{"echo"},
@@ -496,13 +498,13 @@ func TestReverseRPCAuthorizationAndPendingPerformIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var welcomeB kongrpc.WelcomeMessage
+	var welcomeB kongproto.WelcomeMessage
 	if err := json.Unmarshal(welcomeBytesB, &welcomeB); err != nil || welcomeB.Client == nil {
 		t.Fatalf("welcomeB: %v", err)
 	}
 
 	// Client C: remote paired bystander/attacker connection over TCP.
-	pairInfo, err := srv.transports.pairing.create(kongrpc.HostCard{
+	pairInfo, err := srv.transports.pairing.create(kongproto.HostCard{
 		Label:     "Test Host",
 		Endpoints: []string{"https://kong.tail.example"},
 	})
@@ -515,7 +517,7 @@ func TestReverseRPCAuthorizationAndPendingPerformIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	cliC, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
-		Config:      kongrpc.Config{StateDir: dir, SocketPath: sock, Endpoint: tcpEp},
+		Config:      daemonctl.Config{StateDir: dir, SocketPath: sock, Endpoint: tcpEp},
 		Endpoint:    tcpEp,
 		BearerToken: bearerTok,
 		ClientLabel: "bystander",
@@ -527,7 +529,7 @@ func TestReverseRPCAuthorizationAndPendingPerformIsolation(t *testing.T) {
 	defer cliC.Close(ctx)
 
 	// 1. client.perform against cliA (RemoteControl: false) must be rejected.
-	if _, err := cliC.CallRaw(ctx, "client.perform", kongrpc.ClientPerformInput{
+	if _, err := cliC.CallRaw(ctx, "client.perform", kongproto.ClientPerformInput{
 		ClientID: bootA.ClientID,
 		Action:   "ping",
 	}); err == nil || !strings.Contains(strings.ToLower(err.Error()), "remote") {
@@ -540,7 +542,7 @@ func TestReverseRPCAuthorizationAndPendingPerformIsolation(t *testing.T) {
 		err error
 	}, 1)
 	go func() {
-		raw, pErr := cliC.CallRaw(ctx, "client.perform", kongrpc.ClientPerformInput{
+		raw, pErr := cliC.CallRaw(ctx, "client.perform", kongproto.ClientPerformInput{
 			ClientID: welcomeB.Client.ID,
 			Action:   "echo",
 		})
@@ -550,13 +552,13 @@ func TestReverseRPCAuthorizationAndPendingPerformIsolation(t *testing.T) {
 		}{raw, pErr}
 	}()
 
-	var reqEv kongrpc.ClientPerformEvent
+	var reqEv kongproto.ClientPerformEvent
 	for {
 		_, rawB, rErr := wsB.ReadMessage()
 		if rErr != nil {
 			t.Fatalf("wsB read event: %v", rErr)
 		}
-		var ev kongrpc.EventMessage
+		var ev kongproto.EventMessage
 		if json.Unmarshal(rawB, &ev) == nil && ev.Payload.Type == "client_perform_requested" {
 			if err := json.Unmarshal(ev.Payload.Payload, &reqEv); err != nil {
 				t.Fatal(err)
@@ -566,7 +568,7 @@ func TestReverseRPCAuthorizationAndPendingPerformIsolation(t *testing.T) {
 	}
 
 	// Bystander cliC attempts to hijack reply using reqEv.RequestID -> MUST fail!
-	if _, err := cliC.CallRaw(ctx, "client.reply", kongrpc.ClientReplyInput{
+	if _, err := cliC.CallRaw(ctx, "client.reply", kongproto.ClientReplyInput{
 		RequestID: reqEv.RequestID,
 		Result:    json.RawMessage(`"hijacked"`),
 	}); err == nil {
@@ -574,11 +576,11 @@ func TestReverseRPCAuthorizationAndPendingPerformIsolation(t *testing.T) {
 	}
 
 	// Legitimate wsB replies -> succeeds!
-	replyPayload, _ := json.Marshal(kongrpc.ClientReplyInput{
+	replyPayload, _ := json.Marshal(kongproto.ClientReplyInput{
 		RequestID: reqEv.RequestID,
 		Result:    json.RawMessage(`"authentic"`),
 	})
-	replyReq, _ := json.Marshal(kongrpc.RequestMessage{
+	replyReq, _ := json.Marshal(kongproto.RequestMessage{
 		Type:    "request",
 		ID:      "reply-1",
 		Method:  "client.reply",
@@ -595,7 +597,7 @@ func TestReverseRPCAuthorizationAndPendingPerformIsolation(t *testing.T) {
 }
 
 func TestHostsOverlayStoreAndTombstones(t *testing.T) {
-	_, _, dir := startPhase1TestServer(t, kongrpc.Config{})
+	_, _, dir := startPhase1TestServer(t, daemonctl.Config{})
 	sock := filepath.Join(dir, "s.sock")
 	ep := "unix://" + sock
 
@@ -604,7 +606,7 @@ func TestHostsOverlayStoreAndTombstones(t *testing.T) {
 
 	var hostsChangedCount atomic.Int32
 	cli, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
-		Config:      kongrpc.Config{StateDir: dir, SocketPath: sock, Endpoint: ep},
+		Config:      daemonctl.Config{StateDir: dir, SocketPath: sock, Endpoint: ep},
 		Endpoint:    ep,
 		ClientLabel: "hosts-tester",
 		ClientKind:  "cli",
@@ -620,7 +622,7 @@ func TestHostsOverlayStoreAndTombstones(t *testing.T) {
 	defer cli.Close(ctx)
 
 	// Add host via hosts.put and verify dirty-checking on identical put.
-	putOut, err := cli.PutHost(ctx, kongrpc.HostRecord{
+	putOut, err := cli.PutHost(ctx, kongproto.HostRecord{
 		ID:        "host:gpu-rig",
 		Label:     "Renamed GPU",
 		Endpoints: []string{"https://gpu.tail.ts.net"},
@@ -639,7 +641,7 @@ func TestHostsOverlayStoreAndTombstones(t *testing.T) {
 	}
 
 	// Identical PutHost must NOT emit a duplicate hosts_changed event!
-	if _, err := cli.PutHost(ctx, kongrpc.HostRecord{
+	if _, err := cli.PutHost(ctx, kongproto.HostRecord{
 		ID:        "host:gpu-rig",
 		Label:     "Renamed GPU",
 		Endpoints: []string{"https://gpu.tail.ts.net"},
@@ -667,7 +669,7 @@ func TestHostsOverlayStoreAndTombstones(t *testing.T) {
 }
 
 func TestRemoteWorkspaceFSAndGitMethods(t *testing.T) {
-	_, _, dir := startPhase1TestServer(t, kongrpc.Config{})
+	_, _, dir := startPhase1TestServer(t, daemonctl.Config{})
 	sock := filepath.Join(dir, "s.sock")
 	ep := "unix://" + sock
 
@@ -710,7 +712,7 @@ func TestRemoteWorkspaceFSAndGitMethods(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancel()
 	cli, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
-		Config:      kongrpc.Config{StateDir: dir, SocketPath: sock, Endpoint: ep},
+		Config:      daemonctl.Config{StateDir: dir, SocketPath: sock, Endpoint: ep},
 		Endpoint:    ep,
 		ClientLabel: "fs-tester",
 		ClientKind:  "cli",

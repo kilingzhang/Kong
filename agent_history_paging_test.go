@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
 )
 
 func TestAgentOlderTurnsPrependAndControlState(t *testing.T) {
@@ -88,10 +88,10 @@ func TestAgentOlderTurnsPrependAndControlState(t *testing.T) {
 }
 
 func TestAgentErrIsMethodNotFound(t *testing.T) {
-	if !agentErrIsMethodNotFound(&kongrpc.APIError{Code: kongrpc.ErrCodeMethodNotFound, Status: 404, Message: "unknown method"}) {
+	if !agentErrIsMethodNotFound(&kongproto.APIError{Code: kongproto.ErrCodeMethodNotFound, Status: 404, Message: "unknown method"}) {
 		t.Fatal("expected the structured method_not_found error to be detected")
 	}
-	if agentErrIsMethodNotFound(&kongrpc.APIError{Code: kongrpc.ErrCodeTimeout, Status: 504}) {
+	if agentErrIsMethodNotFound(&kongproto.APIError{Code: kongproto.ErrCodeTimeout, Status: 504}) {
 		t.Fatal("a timeout must stay a normal error")
 	}
 	if agentErrIsMethodNotFound(errors.New("unknown method")) {

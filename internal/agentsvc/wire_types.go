@@ -6,22 +6,22 @@ import (
 
 // TurnOptions configures optional per-turn execution parameters.
 type TurnOptions struct {
-	Engine          string
-	Model           string
-	ReasoningEffort string
-	RuntimeMode     string
-	ServiceTier     string
-	ContextWindow   string
-	AlwaysThinking  *bool
-	Ultracode       bool
-	ProfileOverride *ExecutionProfile
-	Handoff         *HandoffBundle
-	AppendContext   []string
-	UserTurnContext []string
-	AllowedTools    []string
-	IsSchedulerTurn bool
-	Attachments     []string
-	Media           []MediaInput
+	Engine              string
+	Model               string
+	ReasoningEffort     string
+	RuntimeMode         string
+	ServiceTier         string
+	ContextWindow       string
+	AlwaysThinking      *bool
+	Ultracode           bool
+	ProfileOverride     *ExecutionProfile
+	Handoff             *HandoffBundle
+	AppendContext       []string
+	UserTurnContext     []string
+	AllowedTools        []string
+	IsSchedulerTurn     bool
+	Attachments         []string
+	Media               []MediaInput
 	Skills              []SkillInput
 	Mentions            []MentionInput
 	TitleSeed           string

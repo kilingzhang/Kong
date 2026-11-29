@@ -167,7 +167,7 @@ func (a *app) renderMobileDictationToolbar(c *ui.Context, args agentComposerDeck
 			Label(tx.AgentVoiceCancelDictation()).Tooltip(tx.AgentVoiceCancelDictation())
 		applyTouchPressScale(c, cancelBtn, 0.92, disableMotion)
 		cancelBtn.Children(func() {
-			circle := ui.Box(c).Size(visualBtnSz, visualBtnSz).Radius(visualBtnSz / 2).Center().
+			circle := ui.Box(c).Size(visualBtnSz, visualBtnSz).Radius(visualBtnSz/2).Center().
 				Background(p.SurfaceSubtle).Border(0.5, tones.CardBorder)
 			if cancelBtn.Pressed() {
 				circle.Background(p.Pressed)
@@ -238,7 +238,7 @@ func (a *app) renderMobileDictationToolbar(c *ui.Context, args agentComposerDeck
 			} else if confirmBtn.Hovered() {
 				circleBg = p.Accent.Alpha(0.92)
 			}
-			circle := ui.Box(c).Size(visualBtnSz, visualBtnSz).Radius(visualBtnSz / 2).Center().
+			circle := ui.Box(c).Size(visualBtnSz, visualBtnSz).Radius(visualBtnSz/2).Center().
 				Background(circleBg).InsetShadow(0, 1, 0, 0, ui.RGBA(255, 255, 255, 0.26))
 			circle.Children(func() {
 				if busy {

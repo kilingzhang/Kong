@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"kong/internal/applecloud"
 	"kong/internal/irohp2p"
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
+	"kong/internal/pathfmt"
+	"kong/internal/transport/meshconn"
 	"kong/internal/transport/relay"
 	"slices"
 	"sort"
@@ -14,16 +16,16 @@ import (
 	"time"
 )
 
-func (hs *hostStore) applyNodeCard(card kongrpc.NodeCard) (bool, kongrpc.HostsListOutput) {
+func (hs *hostStore) applyNodeCard(card kongproto.NodeCard) (bool, kongproto.HostsListOutput) {
 	norm := card.Normalized()
 	if norm.HostID == "" {
-		return false, kongrpc.HostsListOutput{}
+		return false, kongproto.HostsListOutput{}
 	}
 	hs.mu.Lock()
 	defer hs.mu.Unlock()
 	records, err := hs.loadRecordsLocked()
 	if err != nil {
-		return false, kongrpc.HostsListOutput{}
+		return false, kongproto.HostsListOutput{}
 	}
 	idx := -1
 	for i, r := range records {
@@ -33,29 +35,29 @@ func (hs *hostStore) applyNodeCard(card kongrpc.NodeCard) (bool, kongrpc.HostsLi
 		}
 	}
 	if idx < 0 {
-		return false, kongrpc.HostsListOutput{}
+		return false, kongproto.HostsListOutput{}
 	}
 	rec := records[idx]
 	if rec.Card != nil && norm.UpdatedAtMs > 0 && rec.Card.UpdatedAtMs > norm.UpdatedAtMs {
-		return false, kongrpc.HostsListOutput{}
+		return false, kongproto.HostsListOutput{}
 	}
 	if strings.TrimSpace(rec.Token) == "" && strings.EqualFold(strings.TrimSpace(rec.Source), "tailscale") {
 		// Tokenless Tailscale auto-mesh peers authenticate via Tailscale WhoIs.
 		// Never inject LAN/P2P/Relay channels that require a paired bearer token,
 		// and preserve verified Tailscale endpoint priority ahead of newly advertised ones.
 		tsCard := norm
-		tsCard.Channels.LAN = kongrpc.LANChannelInfo{}
-		tsCard.Channels.P2P = kongrpc.P2PChannelInfo{}
-		tsCard.Channels.Relay = kongrpc.RelayChannelInfo{}
+		tsCard.Channels.LAN = kongproto.LANChannelInfo{}
+		tsCard.Channels.P2P = kongproto.P2PChannelInfo{}
+		tsCard.Channels.Relay = kongproto.RelayChannelInfo{}
 		mergedTS := make([]string, 0, len(rec.Endpoints)+len(norm.Channels.Tailscale.Endpoints))
 		for _, ep := range rec.Endpoints {
-			if kongrpc.TransportForEndpoint(ep) == "tailscale" {
-				mergedTS = kongrpc.AppendUniqueString(mergedTS, ep)
+			if kongproto.TransportForEndpoint(ep) == "tailscale" {
+				mergedTS = kongproto.AppendUniqueString(mergedTS, ep)
 			}
 		}
 		for _, ep := range norm.Channels.Tailscale.Endpoints {
-			if kongrpc.TransportForEndpoint(ep) == "tailscale" {
-				mergedTS = kongrpc.AppendUniqueString(mergedTS, ep)
+			if kongproto.TransportForEndpoint(ep) == "tailscale" {
+				mergedTS = kongproto.AppendUniqueString(mergedTS, ep)
 			}
 		}
 		tsCard.Channels.Tailscale.Enabled = len(mergedTS) > 0
@@ -84,18 +86,18 @@ func (hs *hostStore) applyNodeCard(card kongrpc.NodeCard) (bool, kongrpc.HostsLi
 	rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 	records[idx] = rec
 	if err := hs.saveRecordsLocked(records); err != nil {
-		return false, kongrpc.HostsListOutput{}
+		return false, kongproto.HostsListOutput{}
 	}
 	publicHash := computeHostsHash(redactHostsForCaller(records, false))
 	changed := publicHash != hs.lastHash
 	hs.lastHash = publicHash
-	return changed, kongrpc.HostsListOutput{
+	return changed, kongproto.HostsListOutput{
 		Hosts: redactHostsForCaller(records, false),
 		Hash:  publicHash,
 	}
 }
 
-func uniqueICloudPeerLabel(desired string, hostID string, existing []kongrpc.HostRecord, skipID string) string {
+func uniqueICloudPeerLabel(desired string, hostID string, existing []kongproto.HostRecord, skipID string) string {
 	base := strings.TrimSpace(desired)
 	if base == "" || strings.EqualFold(base, "local") {
 		base = strings.TrimSpace(hostID)
@@ -128,18 +130,18 @@ func uniqueICloudPeerLabel(desired string, hostID string, existing []kongrpc.Hos
 	return fmt.Sprintf("%s (%s)", base, randomHex(4))
 }
 
-func (hs *hostStore) reconcileICloudPeers(entries []applecloud.CloudNodeEntry, selfHostID string, optedOut map[string]bool) (bool, kongrpc.HostsListOutput) {
+func (hs *hostStore) reconcileICloudPeers(entries []applecloud.CloudNodeEntry, selfHostID string, optedOut map[string]bool) (bool, kongproto.HostsListOutput) {
 	hs.mu.Lock()
 	defer hs.mu.Unlock()
 
 	existing, err := hs.loadRecordsLocked()
 	if err != nil {
-		return false, kongrpc.HostsListOutput{}
+		return false, kongproto.HostsListOutput{}
 	}
 	prevAllHash := computeHostsHash(existing)
 
-	kept := make([]kongrpc.HostRecord, 0, len(existing)+len(entries))
-	existingICloudByHost := make(map[string]kongrpc.HostRecord)
+	kept := make([]kongproto.HostRecord, 0, len(existing)+len(entries))
+	existingICloudByHost := make(map[string]kongproto.HostRecord)
 	for _, r := range existing {
 		if peerSourceForHostRecord(r) == "icloud" {
 			if hid := strings.TrimSpace(r.HostID); hid != "" {
@@ -162,7 +164,7 @@ func (hs *hostStore) reconcileICloudPeers(entries []applecloud.CloudNodeEntry, s
 		if optedOut != nil && optedOut[hidLower] {
 			continue
 		}
-		var card kongrpc.NodeCard
+		var card kongproto.NodeCard
 		if err := json.Unmarshal([]byte(entry.NodeCardJSON), &card); err != nil {
 			continue
 		}
@@ -173,8 +175,8 @@ func (hs *hostStore) reconcileICloudPeers(entries []applecloud.CloudNodeEntry, s
 		if card.TLSFP == "" {
 			continue
 		}
-		if card.Channels.P2P.Enabled && kongrpc.IsIrohEndpointID(card.Channels.P2P.EndpointID) && len(card.Channels.P2P.DirectAddrs) > 0 {
-			kongrpc.AddSharedIrohPeerAddr(irohp2p.PeerAddr{
+		if card.Channels.P2P.Enabled && kongproto.IsIrohEndpointID(card.Channels.P2P.EndpointID) && len(card.Channels.P2P.DirectAddrs) > 0 {
+			meshconn.AddSharedIrohPeerAddr(irohp2p.PeerAddr{
 				EndpointID:  card.Channels.P2P.EndpointID,
 				RelayURL:    card.Channels.P2P.RelayURL,
 				DirectAddrs: slices.Clone(card.Channels.P2P.DirectAddrs),
@@ -202,7 +204,7 @@ func (hs *hostStore) reconcileICloudPeers(entries []applecloud.CloudNodeEntry, s
 			authErr = prev.AuthError
 		}
 		cardCopy := card
-		rec := kongrpc.HostRecord{
+		rec := kongproto.HostRecord{
 			ID:              id,
 			HostID:          card.HostID,
 			Label:           label,
@@ -238,23 +240,23 @@ func (hs *hostStore) reconcileICloudPeers(entries []applecloud.CloudNodeEntry, s
 			_ = hs.saveRecordsLocked(kept)
 		}
 		publicHash := computeHostsHash(redactHostsForCaller(kept, false))
-		return false, kongrpc.HostsListOutput{
+		return false, kongproto.HostsListOutput{
 			Hosts: redactHostsForCaller(kept, false),
 			Hash:  publicHash,
 		}
 	}
 	if err := hs.saveRecordsLocked(kept); err != nil {
-		return false, kongrpc.HostsListOutput{}
+		return false, kongproto.HostsListOutput{}
 	}
 	publicHash := computeHostsHash(redactHostsForCaller(kept, false))
 	hs.lastHash = publicHash
-	return true, kongrpc.HostsListOutput{
+	return true, kongproto.HostsListOutput{
 		Hosts: redactHostsForCaller(kept, false),
 		Hash:  publicHash,
 	}
 }
 
-func icloudHeartbeatAdvanced(prevByHost map[string]kongrpc.HostRecord, next []kongrpc.HostRecord) bool {
+func icloudHeartbeatAdvanced(prevByHost map[string]kongproto.HostRecord, next []kongproto.HostRecord) bool {
 	const minPersistDeltaMs = int64(4 * time.Minute / time.Millisecond)
 	for _, r := range next {
 		if peerSourceForHostRecord(r) != "icloud" || r.Card == nil {
@@ -275,24 +277,24 @@ func icloudHeartbeatAdvanced(prevByHost map[string]kongrpc.HostRecord, next []ko
 	return false
 }
 
-func (hs *hostStore) clearICloudPeers() (bool, kongrpc.HostsListOutput) {
+func (hs *hostStore) clearICloudPeers() (bool, kongproto.HostsListOutput) {
 	return hs.reconcileICloudPeers(nil, "", nil)
 }
 
-func isTailscaleAutoMeshRecord(r kongrpc.HostRecord) bool {
+func isTailscaleAutoMeshRecord(r kongproto.HostRecord) bool {
 	return strings.EqualFold(strings.TrimSpace(r.Source), "tailscale") && r.RegistryManaged
 }
 
-func (hs *hostStore) reconcileTailscalePeers(discovered []kongrpc.DiscoveredHost, selfHostID string, optedOut map[string]bool) (bool, kongrpc.HostsListOutput) {
+func (hs *hostStore) reconcileTailscalePeers(discovered []kongproto.DiscoveredHost, selfHostID string, optedOut map[string]bool) (bool, kongproto.HostsListOutput) {
 	if len(discovered) == 0 {
-		return false, kongrpc.HostsListOutput{}
+		return false, kongproto.HostsListOutput{}
 	}
 	hs.mu.Lock()
 	defer hs.mu.Unlock()
 
 	existing, err := hs.loadRecordsLocked()
 	if err != nil {
-		return false, kongrpc.HostsListOutput{}
+		return false, kongproto.HostsListOutput{}
 	}
 	prevAllHash := computeHostsHash(existing)
 
@@ -318,14 +320,14 @@ func (hs *hostStore) reconcileTailscalePeers(discovered []kongrpc.DiscoveredHost
 		tsEndpoints := make([]string, 0, len(raw.Endpoints))
 		for _, ep := range raw.Endpoints {
 			ep = strings.TrimSpace(ep)
-			if ep != "" && validateEndpointScheme(ep) == nil && kongrpc.TransportForEndpoint(ep) == "tailscale" {
-				tsEndpoints = kongrpc.AppendUniqueString(tsEndpoints, ep)
+			if ep != "" && validateEndpointScheme(ep) == nil && kongproto.TransportForEndpoint(ep) == "tailscale" {
+				tsEndpoints = kongproto.AppendUniqueString(tsEndpoints, ep)
 			}
 		}
 		if len(tsEndpoints) == 0 {
 			continue
 		}
-		fp, _ := kongrpc.NormalizeTLSFingerprint(raw.TLSFingerprint)
+		fp, _ := kongproto.NormalizeTLSFingerprint(raw.TLSFingerprint)
 
 		if idx, exists := idxByHost[hidLower]; exists {
 			prev := existing[idx]
@@ -349,14 +351,14 @@ func (hs *hostStore) reconcileTailscalePeers(discovered []kongrpc.DiscoveredHost
 				next.AuthFailed = false
 				next.AuthError = ""
 			}
-			var prevCaps kongrpc.NodeCapabilities
+			var prevCaps kongproto.NodeCapabilities
 			var prevPlatform string
 			if prev.Card != nil {
 				prevCaps = prev.Card.Capabilities
 				prevPlatform = prev.Card.Platform
 			}
 			next.Card = nil
-			nc := kongrpc.NodeCardFromHostRecord(next)
+			nc := kongproto.NodeCardFromHostRecord(next)
 			if prevCaps.OS != "" || len(prevCaps.Features) > 0 || prevCaps.Hostname != "" {
 				nc.Capabilities = prevCaps
 			}
@@ -372,7 +374,7 @@ func (hs *hostStore) reconcileTailscalePeers(discovered []kongrpc.DiscoveredHost
 
 		id := "host:ts-" + strings.TrimPrefix(hid, "hostid:")
 		label := uniqueICloudPeerLabel(raw.Label, hid, existing, id)
-		rec := kongrpc.HostRecord{
+		rec := kongproto.HostRecord{
 			ID:              id,
 			HostID:          hid,
 			Label:           label,
@@ -382,7 +384,7 @@ func (hs *hostStore) reconcileTailscalePeers(discovered []kongrpc.DiscoveredHost
 			RegistryManaged: true,
 			UpdatedAt:       nowRFC,
 		}
-		nc := kongrpc.NodeCardFromHostRecord(rec)
+		nc := kongproto.NodeCardFromHostRecord(rec)
 		rec.Card = &nc
 		idxByHost[hidLower] = len(existing)
 		existing = append(existing, rec)
@@ -400,33 +402,33 @@ func (hs *hostStore) reconcileTailscalePeers(discovered []kongrpc.DiscoveredHost
 	nextAllHash := computeHostsHash(existing)
 	if nextAllHash == prevAllHash {
 		publicHash := computeHostsHash(redactHostsForCaller(existing, false))
-		return false, kongrpc.HostsListOutput{
+		return false, kongproto.HostsListOutput{
 			Hosts: redactHostsForCaller(existing, false),
 			Hash:  publicHash,
 		}
 	}
 	if err := hs.saveRecordsLocked(existing); err != nil {
-		return false, kongrpc.HostsListOutput{}
+		return false, kongproto.HostsListOutput{}
 	}
 	publicHash := computeHostsHash(redactHostsForCaller(existing, false))
 	hs.lastHash = publicHash
-	return true, kongrpc.HostsListOutput{
+	return true, kongproto.HostsListOutput{
 		Hosts: redactHostsForCaller(existing, false),
 		Hash:  publicHash,
 	}
 }
 
-func (hs *hostStore) clearTailscalePeers() (bool, kongrpc.HostsListOutput) {
+func (hs *hostStore) clearTailscalePeers() (bool, kongproto.HostsListOutput) {
 	hs.mu.Lock()
 	defer hs.mu.Unlock()
 
 	existing, err := hs.loadRecordsLocked()
 	if err != nil {
-		return false, kongrpc.HostsListOutput{}
+		return false, kongproto.HostsListOutput{}
 	}
 	prevAllHash := computeHostsHash(existing)
 
-	kept := make([]kongrpc.HostRecord, 0, len(existing))
+	kept := make([]kongproto.HostRecord, 0, len(existing))
 	for _, r := range existing {
 		if isTailscaleAutoMeshRecord(r) && strings.TrimSpace(r.Token) == "" {
 			continue
@@ -436,38 +438,38 @@ func (hs *hostStore) clearTailscalePeers() (bool, kongrpc.HostsListOutput) {
 	nextAllHash := computeHostsHash(kept)
 	if nextAllHash == prevAllHash {
 		publicHash := computeHostsHash(redactHostsForCaller(kept, false))
-		return false, kongrpc.HostsListOutput{
+		return false, kongproto.HostsListOutput{
 			Hosts: redactHostsForCaller(kept, false),
 			Hash:  publicHash,
 		}
 	}
 	if err := hs.saveRecordsLocked(kept); err != nil {
-		return false, kongrpc.HostsListOutput{}
+		return false, kongproto.HostsListOutput{}
 	}
 	publicHash := computeHostsHash(redactHostsForCaller(kept, false))
 	hs.lastHash = publicHash
-	return true, kongrpc.HostsListOutput{
+	return true, kongproto.HostsListOutput{
 		Hosts: redactHostsForCaller(kept, false),
 		Hash:  publicHash,
 	}
 }
 
-func (hs *hostStore) remove(id, label string, includeSecrets bool) (bool, kongrpc.HostsListOutput, bool, error) {
+func (hs *hostStore) remove(id, label string, includeSecrets bool) (bool, kongproto.HostsListOutput, bool, error) {
 	hs.mu.Lock()
 	defer hs.mu.Unlock()
 
 	id = strings.TrimSpace(id)
 	label = strings.TrimSpace(label)
 	if id == "" && label == "" {
-		return false, kongrpc.HostsListOutput{}, false, errors.New("id or label is required")
+		return false, kongproto.HostsListOutput{}, false, errors.New("id or label is required")
 	}
 
 	records, err := hs.loadRecordsLocked()
 	if err != nil {
-		return false, kongrpc.HostsListOutput{}, false, err
+		return false, kongproto.HostsListOutput{}, false, err
 	}
 
-	var target *kongrpc.HostRecord
+	var target *kongproto.HostRecord
 	for i := range records {
 		r := &records[i]
 		if (id != "" && r.ID == id) || (label != "" && strings.EqualFold(r.Label, label)) {
@@ -477,13 +479,13 @@ func (hs *hostStore) remove(id, label string, includeSecrets bool) (bool, kongrp
 	}
 	if target == nil {
 		publicHash := computeHostsHash(redactHostsForCaller(records, false))
-		return false, kongrpc.HostsListOutput{
+		return false, kongproto.HostsListOutput{
 			Hosts: redactHostsForCaller(records, includeSecrets),
 			Hash:  publicHash,
 		}, false, nil
 	}
 
-	nextRecords := make([]kongrpc.HostRecord, 0, len(records))
+	nextRecords := make([]kongproto.HostRecord, 0, len(records))
 	var removedIDs []string
 	for _, r := range records {
 		if r.ID == target.ID || strings.EqualFold(r.Label, target.Label) {
@@ -493,31 +495,31 @@ func (hs *hostStore) remove(id, label string, includeSecrets bool) (bool, kongrp
 		nextRecords = append(nextRecords, r)
 	}
 	if err := hs.deleteRecordLocked(removedIDs); err != nil {
-		return false, kongrpc.HostsListOutput{}, false, err
+		return false, kongproto.HostsListOutput{}, false, err
 	}
 
 	publicHash := computeHostsHash(redactHostsForCaller(nextRecords, false))
 	changed := publicHash != hs.lastHash
 	hs.lastHash = publicHash
 
-	return true, kongrpc.HostsListOutput{
+	return true, kongproto.HostsListOutput{
 		Hosts: redactHostsForCaller(nextRecords, includeSecrets),
 		Hash:  publicHash,
 	}, changed, nil
 }
 
 // PutHostRecordInStateDir inserts or updates a HostRecord in <StateDir>/kong.db.
-func PutHostRecordInStateDir(stateDir string, rec kongrpc.HostRecord) (kongrpc.HostRecord, error) {
+func PutHostRecordInStateDir(stateDir string, rec kongproto.HostRecord) (kongproto.HostRecord, error) {
 	hs := newHostStore(stateDir)
 	saved, _, _, err := hs.put(rec, true)
 	return saved, err
 }
 
 // LoadEffectiveHostRecords loads host records from <StateDir>/kong.db.
-func LoadEffectiveHostRecords(stateDir string, includeSecrets bool) ([]kongrpc.HostRecord, error) {
+func LoadEffectiveHostRecords(stateDir string, includeSecrets bool) ([]kongproto.HostRecord, error) {
 	if stateDir == "" {
 		var err error
-		stateDir, err = kongrpc.DefaultStateDir()
+		stateDir, err = pathfmt.DefaultStateDir()
 		if err != nil {
 			return nil, err
 		}
@@ -533,27 +535,27 @@ func LoadEffectiveHostRecords(stateDir string, includeSecrets bool) ([]kongrpc.H
 // LookupHostRecord finds a configured remote host by ID, HostID, or
 // case-insensitive label in <StateDir>/kong.db. Explicit URL selectors and
 // "local" return found=false without error.
-func LookupHostRecord(stateDir, selector string) (kongrpc.HostRecord, bool, error) {
+func LookupHostRecord(stateDir, selector string) (kongproto.HostRecord, bool, error) {
 	selector = strings.TrimSpace(selector)
 	if selector == "" || strings.EqualFold(selector, "local") {
-		return kongrpc.HostRecord{}, false, nil
+		return kongproto.HostRecord{}, false, nil
 	}
 	for _, prefix := range []string{"unix://", "tcp://", "ws://", "wss://", "http://", "https://", "p2p://", "relay://", "ssh://"} {
 		if strings.HasPrefix(selector, prefix) {
-			return kongrpc.HostRecord{}, false, nil
+			return kongproto.HostRecord{}, false, nil
 		}
 	}
 	if stateDir == "" {
 		var err error
-		stateDir, err = kongrpc.DefaultStateDir()
+		stateDir, err = pathfmt.DefaultStateDir()
 		if err != nil {
-			return kongrpc.HostRecord{}, false, err
+			return kongproto.HostRecord{}, false, err
 		}
 	}
 	hs := newHostStore(stateDir)
 	out, err := hs.list(true)
 	if err != nil {
-		return kongrpc.HostRecord{}, false, err
+		return kongproto.HostRecord{}, false, err
 	}
 	for _, h := range out.Hosts {
 		if h.ID == selector || strings.EqualFold(h.Label, selector) ||
@@ -561,7 +563,7 @@ func LookupHostRecord(stateDir, selector string) (kongrpc.HostRecord, bool, erro
 			return h, true, nil
 		}
 	}
-	return kongrpc.HostRecord{}, false, nil
+	return kongproto.HostRecord{}, false, nil
 }
 
 // HostCandidate describes one resolved transport endpoint for a host selector.
@@ -599,20 +601,20 @@ func ResolveHostCandidates(stateDir, selector string) ([]HostCandidate, error) {
 	var rawEndpoints []string
 	if len(h.TransportSelections) == 1 && h.TransportSelections[0] == "p2p" {
 		for _, candidate := range h.Endpoints {
-			if _, _, ok := kongrpc.ParseP2PTarget(candidate); ok {
+			if _, _, ok := kongproto.ParseP2PTarget(candidate); ok {
 				rawEndpoints = append(rawEndpoints, strings.TrimSpace(candidate))
 			}
 		}
 		if len(rawEndpoints) == 0 && strings.TrimSpace(h.HostID) != "" {
-			rawEndpoints = append(rawEndpoints, kongrpc.FormatP2PEndpoint(h.HostID))
+			rawEndpoints = append(rawEndpoints, kongproto.FormatP2PEndpoint(h.HostID))
 		}
 	} else {
-		rawEndpoints = kongrpc.SortEndpointsByPreference(h.Endpoints)
+		rawEndpoints = kongproto.SortEndpointsByPreference(h.Endpoints)
 	}
 	if len(rawEndpoints) == 0 {
 		return nil, fmt.Errorf("host %q has no configured endpoints", h.Label)
 	}
-	fp, _ := kongrpc.NormalizeTLSFingerprint(h.TLSFingerprint)
+	fp, _ := kongproto.NormalizeTLSFingerprint(h.TLSFingerprint)
 	out := make([]HostCandidate, 0, len(rawEndpoints))
 	for _, ep := range rawEndpoints {
 		out = append(out, HostCandidate{

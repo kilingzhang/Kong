@@ -4,8 +4,9 @@ import (
 	"fmt"
 	"kong/internal/agentsvc"
 	"kong/internal/configmeta"
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
 	"kong/internal/translate"
+	"kong/internal/transport/meshconn"
 	"sort"
 	"strings"
 )
@@ -269,12 +270,12 @@ const (
 // networkPreferences records this device's outgoing relay, personal Iroh relay
 // nodes, and mobile keep-alive choices.
 type networkPreferences struct {
-	RelaySource              string                    `json:"relaySource,omitempty"`
-	RelayURL                 string                    `json:"relayURL,omitempty"`
-	IrohRelays               []kongrpc.CustomIrohRelay `json:"irohRelays,omitempty"`
-	IrohRelaysUpdatedAtUnix  int64                     `json:"irohRelaysUpdatedAtUnix,omitempty"`
-	IrohDisableDefaultRelays bool                      `json:"irohDisableDefaultRelays,omitempty"`
-	BackgroundKeepAlive      bool                      `json:"backgroundKeepAlive"`
+	RelaySource              string                      `json:"relaySource,omitempty"`
+	RelayURL                 string                      `json:"relayURL,omitempty"`
+	IrohRelays               []kongproto.CustomIrohRelay `json:"irohRelays,omitempty"`
+	IrohRelaysUpdatedAtUnix  int64                       `json:"irohRelaysUpdatedAtUnix,omitempty"`
+	IrohDisableDefaultRelays bool                        `json:"irohDisableDefaultRelays,omitempty"`
+	BackgroundKeepAlive      bool                        `json:"backgroundKeepAlive"`
 }
 
 func defaultNetworkPreferences() networkPreferences {
@@ -298,7 +299,7 @@ func (p *networkPreferences) normalize() {
 		p.RelaySource = relaySourceOff
 	}
 	if len(p.IrohRelays) > 0 {
-		if norm, _, err := kongrpc.NormalizeCustomIrohRelays(p.IrohRelays, ""); err == nil {
+		if norm, _, err := meshconn.NormalizeCustomIrohRelays(p.IrohRelays, ""); err == nil {
 			p.IrohRelays = norm
 		}
 	}

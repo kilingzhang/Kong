@@ -6,14 +6,14 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/client/previewfs"
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
 	"kong/internal/transport/sshconfig"
 	"kong/locales"
 	"strings"
 	"time"
 )
 
-func (a *app) renderRemoteHostRoutes(c *ui.Context, p uiPalette, card ui.Color, hostRec kongrpc.HostRecord, conn serverConnState) {
+func (a *app) renderRemoteHostRoutes(c *ui.Context, p uiPalette, card ui.Color, hostRec kongproto.HostRecord, conn serverConnState) {
 	tx := a.tx(c)
 	t := c.Theme()
 	st := &a.subsystems.remoteHostsUI

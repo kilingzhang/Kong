@@ -4,7 +4,7 @@ package kongd
 
 import (
 	"context"
-	"kong/internal/kongrpc"
+	"kong/internal/daemonctl"
 	"sync/atomic"
 	"testing"
 )
@@ -17,7 +17,7 @@ type fakePeerVerifierBackend struct {
 
 func (b *fakePeerVerifierBackend) VerifyPeerProcess(_ context.Context, pid int, bundleID, teamID string) (bool, error) {
 	b.calls.Add(1)
-	if bundleID != kongrpc.KongAppBundleID || teamID != kongrpc.ExpectedKongTeamID() {
+	if bundleID != daemonctl.KongAppBundleID || teamID != daemonctl.ExpectedKongTeamID() {
 		return false, nil
 	}
 	return b.allow[pid], nil

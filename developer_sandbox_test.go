@@ -15,7 +15,7 @@ import (
 	"kong/internal/usagesvc"
 
 	"github.com/egoist/mygo/ui"
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
 )
 
 type sandboxIntegrationHarness struct {
@@ -518,7 +518,7 @@ func assertSandboxBGStopAndReset(t *testing.T, h *sandboxIntegrationHarness, stT
 		t.Fatalf("expected draft engineOverride cleared when disabling FakeAgentSandbox, got %q", pv.pickerUI.engineOverride)
 	}
 	a.prefs.Developer.FakeAgentSandbox = true
-	mp := prefsToMeshProfile(a.prefs, kongrpc.DefaultMeshProfile())
+	mp := prefsToMeshProfile(a.prefs, kongproto.DefaultMeshProfile())
 	if !mp.Developer.FakeAgentSandbox {
 		t.Fatal("expected prefsToMeshProfile to carry FakeAgentSandbox")
 	}
