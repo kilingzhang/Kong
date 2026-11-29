@@ -225,7 +225,6 @@ func TestAntigravityNewSessionDefaultsToFullAccess(t *testing.T) {
 	}
 }
 
-
 func TestAntigravityKeyringSignInAndRealCLI1512OAuthCapture(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell test")
@@ -579,7 +578,6 @@ type agyMockSettledModule struct {
 	consumedOnce bool
 }
 
-
 func TestAntigravityClientInfoForRuntime(t *testing.T) {
 	for _, tc := range []struct {
 		runtimeVer string
@@ -699,7 +697,6 @@ func TestBuildAntigravityPromptBlocks_MediaParity(t *testing.T) {
 		t.Fatalf("legacyAntigravityFamily unrelated = %q, want empty", got)
 	}
 }
-
 
 func encodeTestProtoVarint(v uint64) []byte {
 	var out []byte
@@ -1146,5 +1143,3 @@ func TestAntigravityPromptNeutralizesHandoffSlashCommandsAndStripsGoalComplete(t
 		t.Fatalf("expected dynamically advertised /custom-skill neutralized in AppendContext, got:\n%s", gotPrompt2)
 	}
 }
-
-

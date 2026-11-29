@@ -63,7 +63,7 @@ func (d *Driver) prepareAntigravityAutoResume(ctx context.Context, ts *agyActive
 	ts.preInspectedChecked = false
 	ts.preInspectedOutcome = nil
 	if ts.dbPath != "" {
-		if idx, idxErr := agentsvc.InspectAntigravityMaxStepIndex(ts.dbPath); idxErr == nil && idx >= 0 {
+		if idx, idxErr := InspectAntigravityMaxStepIndex(ts.dbPath); idxErr == nil && idx >= 0 {
 			ts.preStepIdx = idx
 		}
 	}

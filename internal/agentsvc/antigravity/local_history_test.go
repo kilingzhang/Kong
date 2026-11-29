@@ -149,5 +149,3 @@ func TestAntigravityThreadReadDoesNotDuplicateActiveTurn(t *testing.T) {
 		t.Fatalf("Antigravity ReadThreadHistory got %d turns / %d items (%+v), want 1 live turn", readRes.Thread.TurnCount, len(readRes.Items), readRes)
 	}
 }
-
-

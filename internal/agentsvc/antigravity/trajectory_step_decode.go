@@ -1,11 +1,13 @@
-package usagesvc
+//go:build !ios && !android
+
+package antigravity
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"kong/internal/kongproto"
+	"kong/internal/protowire"
+	"kong/internal/sqlitero"
 	"os"
 	"regexp"
 	"sort"
@@ -19,11 +21,6 @@ import (
 var (
 	agyErrorJSONStartRe = regexp.MustCompile(`\{\s*"error"\s*:`)
 )
-
-func sha256HexString(s string) string {
-	sum := sha256.Sum256([]byte(s))
-	return hex.EncodeToString(sum[:])
-}
 
 func normalizeISOUTC(raw string) string {
 	s := strings.TrimSpace(raw)
@@ -43,28 +40,28 @@ func extractAntigravityStepError(raw []byte, now time.Time) agyParsedStepError {
 	if len(raw) == 0 {
 		return agyParsedStepError{}
 	}
-	top, err := parseProtoFields(raw)
+	top, err := protowire.Parse(raw)
 	if err != nil {
 		return agyParsedStepError{}
 	}
-	errMsg, err := protoNested(top, agyProtoErrorMessage)
+	errMsg, err := protowire.Nested(top, agyProtoErrorMessage)
 	if err != nil || len(errMsg) == 0 {
 		return agyParsedStepError{}
 	}
-	details, err := protoNested(errMsg, agyProtoErrorDetails)
+	details, err := protowire.Nested(errMsg, agyProtoErrorDetails)
 	if err != nil || len(details) == 0 {
 		return agyParsedStepError{}
 	}
 
 	var out agyParsedStepError
-	if code := protoNumberAt(details, agyProtoErrorHTTPCode); code >= 100 && code <= 599 {
+	if code := protowire.NumberAt(details, agyProtoErrorHTTPCode); code >= 100 && code <= 599 {
 		out.httpStatus = int(code)
 	}
 
-	shortErr, _ := protoTextAt(details, agyProtoErrorShortError)
-	formattedErr, _ := protoTextAt(details, agyProtoErrorFormattedError)
-	userMsg, _ := protoTextAt(details, agyProtoErrorUserMessage)
-	rawJSON, _ := protoTextAt(details, agyProtoErrorRawJSON)
+	shortErr, _ := protowire.TextAt(details, agyProtoErrorShortError)
+	formattedErr, _ := protowire.TextAt(details, agyProtoErrorFormattedError)
+	userMsg, _ := protowire.TextAt(details, agyProtoErrorUserMessage)
+	rawJSON, _ := protowire.TextAt(details, agyProtoErrorRawJSON)
 
 	var jsonMsg string
 	if rawJSON != "" {
@@ -467,7 +464,7 @@ func addAntigravityGoDuration(now time.Time, delayRaw string) string {
 
 // InspectAntigravitySubagentRecords reads invoke_subagent steps after afterStepIdx from dbPath.
 func InspectAntigravitySubagentRecords(dbPath string, afterStepIdx int64) ([]AntigravitySubagentLaunch, error) {
-	db, err := openSQLiteRO(dbPath)
+	db, err := sqlitero.Open(dbPath)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil
@@ -476,13 +473,13 @@ func InspectAntigravitySubagentRecords(dbPath string, afterStepIdx int64) ([]Ant
 	}
 	defer db.Close()
 
-	tbl, ok := db.table("steps")
+	tbl, ok := db.Table("steps")
 	if !ok {
 		return nil, nil
 	}
-	idxCol, hasIdx := tbl.colIndex["idx"]
-	typeCol, hasType := tbl.colIndex["step_type"]
-	payloadCol, hasPayload := tbl.colIndex["step_payload"]
+	idxCol, hasIdx := tbl.ColIndex["idx"]
+	typeCol, hasType := tbl.ColIndex["step_type"]
+	payloadCol, hasPayload := tbl.ColIndex["step_payload"]
 	if !hasIdx || !hasType || !hasPayload {
 		return nil, nil
 	}
@@ -494,23 +491,23 @@ func InspectAntigravitySubagentRecords(dbPath string, afterStepIdx int64) ([]Ant
 		items []AntigravitySubagentLaunch
 	}
 	var rows []indexedLaunches
-	err = db.scanTableFiltered(
-		tbl.rootPage,
+	err = db.ScanTableFiltered(
+		tbl.RootPage,
 		prefixMax,
 		fullMax,
-		tbl.rowidAliasCol,
-		func(rowID int64, prefix []sqliteValue, serialSizes []int) bool {
+		tbl.RowidAliasCol,
+		func(rowID int64, prefix []sqlitero.Value, serialSizes []int) bool {
 			var idx int64
 			var valid bool
-			if idxCol < len(prefix) && !prefix[idxCol].isNull() {
-				idx, valid = prefix[idxCol].int64Val()
-			} else if idxCol == tbl.rowidAliasCol {
+			if idxCol < len(prefix) && !prefix[idxCol].IsNull() {
+				idx, valid = prefix[idxCol].Int64()
+			} else if idxCol == tbl.RowidAliasCol {
 				idx, valid = rowID, true
 			}
 			if !valid || idx <= afterStepIdx || typeCol >= len(prefix) {
 				return false
 			}
-			st, stOK := prefix[typeCol].int64Val()
+			st, stOK := prefix[typeCol].Int64()
 			if !stOK || (st != agyInvokeSubagentStepType && st != agyGenericStepType) {
 				return false
 			}
@@ -519,18 +516,18 @@ func InspectAntigravitySubagentRecords(dbPath string, afterStepIdx int64) ([]Ant
 			}
 			return true
 		},
-		func(rowID int64, cols []sqliteValue) error {
+		func(rowID int64, cols []sqlitero.Value) error {
 			if payloadCol >= len(cols) {
 				return nil
 			}
-			raw, ok := cols[payloadCol].blobVal()
+			raw, ok := cols[payloadCol].Blob()
 			if !ok || len(raw) == 0 || len(raw) > agyMaxInvokeStepBytes {
 				return nil
 			}
 			var idx int64
-			if idxCol < len(cols) && !cols[idxCol].isNull() {
-				idx, _ = cols[idxCol].int64Val()
-			} else if idxCol == tbl.rowidAliasCol {
+			if idxCol < len(cols) && !cols[idxCol].IsNull() {
+				idx, _ = cols[idxCol].Int64()
+			} else if idxCol == tbl.RowidAliasCol {
 				idx = rowID
 			}
 			launches := decodeAntigravityInvokePayload(raw)
@@ -641,23 +638,23 @@ func ParseAntigravitySubagentLaunchOutput(text string) []AntigravitySubagentLaun
 }
 
 func decodeAntigravityInvokePayload(raw []byte) []AntigravitySubagentLaunch {
-	top, err := parseProtoFields(raw)
+	top, err := protowire.Parse(raw)
 	if err != nil {
 		return nil
 	}
 	toolCallID := ""
 	toolName := ""
-	if metaMsg, mErr := protoNested(top, agyProtoStepMetadata); mErr == nil && len(metaMsg) > 0 {
-		if tcMsg, tcErr := protoNested(metaMsg, agyProtoMetaToolCall); tcErr == nil && len(tcMsg) > 0 {
-			toolCallID, _ = protoTextAt(tcMsg, 1)
-			toolName, _ = protoTextAt(tcMsg, 2)
+	if metaMsg, mErr := protowire.Nested(top, agyProtoStepMetadata); mErr == nil && len(metaMsg) > 0 {
+		if tcMsg, tcErr := protowire.Nested(metaMsg, agyProtoMetaToolCall); tcErr == nil && len(tcMsg) > 0 {
+			toolCallID, _ = protowire.TextAt(tcMsg, 1)
+			toolName, _ = protowire.TextAt(tcMsg, 2)
 		}
 	}
 	toolCallID = strings.TrimSpace(toolCallID)
 	toolName = strings.TrimSpace(toolName)
 
 	// 1. Legacy Antigravity 1.4.x step_type == 127 (field 143).
-	if invokeMsg, iErr := protoNested(top, agyProtoInvokeSubagent); iErr == nil && len(invokeMsg) > 0 {
+	if invokeMsg, iErr := protowire.Nested(top, agyProtoInvokeSubagent); iErr == nil && len(invokeMsg) > 0 {
 		specEntries := invokeMsg[agyProtoInvokeSpecs]
 		resEntries := invokeMsg[agyProtoInvokeResults]
 		count := min(len(specEntries), len(resEntries))
@@ -666,24 +663,24 @@ func decodeAntigravityInvokePayload(raw []byte) []AntigravitySubagentLaunch {
 		}
 		var out []AntigravitySubagentLaunch
 		for i := 0; i < count; i++ {
-			if !resEntries[i].isByte {
+			if !resEntries[i].IsByte {
 				continue
 			}
-			resMsg, rErr := parseProtoFields(resEntries[i].bytes)
+			resMsg, rErr := protowire.Parse(resEntries[i].Bytes)
 			if rErr != nil {
 				continue
 			}
-			convID, _ := protoTextAt(resMsg, 1)
+			convID, _ := protowire.TextAt(resMsg, 1)
 			convID = strings.TrimSpace(convID)
 			if !agySafeConvIDRe.MatchString(convID) {
 				continue
 			}
-			logURI, _ := protoTextAt(resMsg, 2)
+			logURI, _ := protowire.TextAt(resMsg, 2)
 			var role, prompt string
-			if i < len(specEntries) && specEntries[i].isByte {
-				if specMsg, sErr := parseProtoFields(specEntries[i].bytes); sErr == nil {
-					role, _ = protoTextAt(specMsg, 2)
-					prompt, _ = protoTextAt(specMsg, 3)
+			if i < len(specEntries) && specEntries[i].IsByte {
+				if specMsg, sErr := protowire.Parse(specEntries[i].Bytes); sErr == nil {
+					role, _ = protowire.TextAt(specMsg, 2)
+					prompt, _ = protowire.TextAt(specMsg, 3)
 				}
 			}
 			out = append(out, AntigravitySubagentLaunch{
@@ -700,21 +697,21 @@ func decodeAntigravityInvokePayload(raw []byte) []AntigravitySubagentLaunch {
 	}
 
 	// 2. Antigravity 1.5.x step_type == 132 (Step_Generic, field 140).
-	genericMsg, gErr := protoNested(top, agyProtoGenericStep)
+	genericMsg, gErr := protowire.Nested(top, agyProtoGenericStep)
 	if gErr != nil || len(genericMsg) == 0 {
 		return nil
 	}
 	var fallbackRole, fallbackPrompt string
 	for _, entry := range genericMsg[agyProtoGenericInputs] {
-		if !entry.isByte {
+		if !entry.IsByte {
 			continue
 		}
-		kv, kvErr := parseProtoFields(entry.bytes)
+		kv, kvErr := protowire.Parse(entry.Bytes)
 		if kvErr != nil {
 			continue
 		}
-		k, _ := protoTextAt(kv, 1)
-		v, _ := protoTextAt(kv, 2)
+		k, _ := protowire.TextAt(kv, 1)
+		v, _ := protowire.TextAt(kv, 2)
 		switch strings.ToLower(strings.TrimSpace(k)) {
 		case "role":
 			if fallbackRole == "" {
@@ -726,29 +723,29 @@ func decodeAntigravityInvokePayload(raw []byte) []AntigravitySubagentLaunch {
 			}
 		}
 	}
-	resMsg, rErr := protoNested(genericMsg, agyProtoGenericResult)
+	resMsg, rErr := protowire.Nested(genericMsg, agyProtoGenericResult)
 	if rErr != nil || len(resMsg) == 0 {
 		return nil
 	}
 
 	var out []AntigravitySubagentLaunch
 	for _, anyEntry := range resMsg[agyProtoGenericResultAny] {
-		if !anyEntry.isByte {
+		if !anyEntry.IsByte {
 			continue
 		}
-		anyMsg, aErr := parseProtoFields(anyEntry.bytes)
+		anyMsg, aErr := protowire.Parse(anyEntry.Bytes)
 		if aErr != nil {
 			continue
 		}
-		typeURL, _ := protoTextAt(anyMsg, 1)
+		typeURL, _ := protowire.TextAt(anyMsg, 1)
 		if typeURL != agyInvokeSubagentTypeURL && !strings.HasSuffix(typeURL, ".InvokeSubagent") {
 			continue
 		}
 		valEntries := anyMsg[2]
-		if len(valEntries) == 0 || !valEntries[0].isByte {
+		if len(valEntries) == 0 || !valEntries[0].IsByte {
 			continue
 		}
-		invokeAny, iaErr := parseProtoFields(valEntries[0].bytes)
+		invokeAny, iaErr := protowire.Parse(valEntries[0].Bytes)
 		if iaErr != nil {
 			continue
 		}
@@ -756,27 +753,27 @@ func decodeAntigravityInvokePayload(raw []byte) []AntigravitySubagentLaunch {
 		resEntries := invokeAny[2]
 		count := len(resEntries)
 		for i := 0; i < count; i++ {
-			if !resEntries[i].isByte {
+			if !resEntries[i].IsByte {
 				continue
 			}
-			childRes, crErr := parseProtoFields(resEntries[i].bytes)
+			childRes, crErr := protowire.Parse(resEntries[i].Bytes)
 			if crErr != nil {
 				continue
 			}
-			convID, _ := protoTextAt(childRes, 1)
+			convID, _ := protowire.TextAt(childRes, 1)
 			convID = strings.TrimSpace(convID)
 			if !agySafeConvIDRe.MatchString(convID) {
 				continue
 			}
-			logURI, _ := protoTextAt(childRes, 2)
+			logURI, _ := protowire.TextAt(childRes, 2)
 			role := fallbackRole
 			prompt := fallbackPrompt
-			if i < len(specEntries) && specEntries[i].isByte {
-				if specMsg, sErr := parseProtoFields(specEntries[i].bytes); sErr == nil {
-					if r, err := protoTextAt(specMsg, 2); err == nil && strings.TrimSpace(r) != "" {
+			if i < len(specEntries) && specEntries[i].IsByte {
+				if specMsg, sErr := protowire.Parse(specEntries[i].Bytes); sErr == nil {
+					if r, err := protowire.TextAt(specMsg, 2); err == nil && strings.TrimSpace(r) != "" {
 						role = strings.TrimSpace(r)
 					}
-					if p, err := protoTextAt(specMsg, 3); err == nil && strings.TrimSpace(p) != "" {
+					if p, err := protowire.TextAt(specMsg, 3); err == nil && strings.TrimSpace(p) != "" {
 						prompt = strings.TrimSpace(p)
 					}
 				}
@@ -797,7 +794,7 @@ func decodeAntigravityInvokePayload(raw []byte) []AntigravitySubagentLaunch {
 	// Fallback: parse result text JSON when the tool call is invoke_subagent/start_subagent.
 	lowerTool := strings.ToLower(toolName)
 	if lowerTool == "invoke_subagent" || lowerTool == "start_subagent" {
-		if text, err := protoTextAt(resMsg, agyProtoGenericResultText); err == nil && text != "" {
+		if text, err := protowire.TextAt(resMsg, agyProtoGenericResultText); err == nil && text != "" {
 			parsed := ParseAntigravitySubagentLaunchOutput(text)
 			for i := range parsed {
 				parsed[i].ToolCallID = toolCallID

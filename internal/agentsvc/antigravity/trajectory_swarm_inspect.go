@@ -1,4 +1,6 @@
-package usagesvc
+//go:build !ios && !android
+
+package antigravity
 
 import (
 	"encoding/json"

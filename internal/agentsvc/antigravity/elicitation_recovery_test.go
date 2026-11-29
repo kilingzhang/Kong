@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"kong/internal/agentproto"
-	"kong/internal/agentsvc"
 	"slices"
 	"strings"
 	"sync"
@@ -212,9 +211,9 @@ func TestAntigravityBackgroundTaskPreservedAcrossTurnErrorAndDBTaskDetails(t *te
 	}
 	peer.mu.Unlock()
 
-	inspectAntigravityTurnOutcomeFn = func(_ string, _ int64, _ string, _ time.Time) *agentsvc.AntigravityTurnErrorOutcome {
+	inspectAntigravityTurnOutcomeFn = func(_ string, _ int64, _ string, _ time.Time) *AntigravityTurnErrorOutcome {
 		if turnNum == 1 {
-			return &agentsvc.AntigravityTurnErrorOutcome{
+			return &AntigravityTurnErrorOutcome{
 				Class:   "provider_error",
 				Message: "A response attempt was discarded because it contained an improperly formatted function call.",
 			}
@@ -706,4 +705,3 @@ func TestAntigravityGhostLoadedSessionMetaForcesResumeAfterClientDisconnect(t *t
 		t.Fatalf("expected 2 session/resume calls on conn 2 (ghost meta + post-Session-not-found recovery), got %d", totalResumes)
 	}
 }
-

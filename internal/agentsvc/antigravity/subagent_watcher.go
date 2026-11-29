@@ -253,7 +253,7 @@ func (d *Driver) reconcileAntigravitySubagentFromDB(
 	dbPath string,
 	turnStartedAtMs int64,
 	it *agentproto.TurnItem,
-	launches []agentsvc.AntigravitySubagentLaunch,
+	launches []AntigravitySubagentLaunch,
 	used map[string]bool,
 ) bool {
 	if it == nil || len(launches) == 0 {
@@ -263,7 +263,7 @@ func (d *Driver) reconcileAntigravitySubagentFromDB(
 	if !bound && !hasAntigravityAsyncChildThreads(*it) {
 		return false
 	}
-	swarmMembers, _ := agentsvc.InspectAntigravitySwarmMembers(dbPath)
+	swarmMembers, _ := InspectAntigravitySwarmMembers(dbPath)
 	now := time.Now()
 	nowMs := now.UnixMilli()
 	anyActive := false
@@ -340,7 +340,7 @@ func (d *Driver) bindAntigravitySubagentLaunches(
 	it *agentproto.TurnItem,
 	turnStartedAtMs int64,
 	defaultStatus string,
-	launches []agentsvc.AntigravitySubagentLaunch,
+	launches []AntigravitySubagentLaunch,
 	used map[string]bool,
 ) bool {
 	if it == nil || len(launches) == 0 {
@@ -352,7 +352,7 @@ func (d *Driver) bindAntigravitySubagentLaunches(
 			used[tid] = true
 		}
 	}
-	var matched []agentsvc.AntigravitySubagentLaunch
+	var matched []AntigravitySubagentLaunch
 	for _, ln := range launches {
 		if ln.ConversationID == "" || used[ln.ConversationID] {
 			continue
@@ -456,7 +456,7 @@ type antigravitySubagentEnrichInput struct {
 	turnStartedAtMs int64
 	terminalStatus  string
 	item            *agentproto.TurnItem
-	launches        []agentsvc.AntigravitySubagentLaunch
+	launches        []AntigravitySubagentLaunch
 	used            map[string]bool
 }
 

@@ -2,11 +2,7 @@ package usagesvc
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io/fs"
 	"kong/internal/kongproto"
 	"os"
@@ -629,109 +625,10 @@ func (s *Service) commitScannedTranscriptOutputs(outputs []transcriptScanOutput,
 
 // Limits returns live quota limits for all configured providers and CLIProxyAPI hubs on this host.
 func (s *Service) Limits(ctx context.Context, refresh bool) kongproto.LimitsSnapshot {
-	now := s.now().UTC().Format(time.RFC3339Nano)
-	probeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-
-	var (
-		codexAccounts    []kongproto.ProviderAccountLimits
-		claudeAccounts   []kongproto.ProviderAccountLimits
-		cursorAccounts   []kongproto.ProviderAccountLimits
-		grokAccounts     []kongproto.ProviderAccountLimits
-		openCodeAccounts []kongproto.ProviderAccountLimits
-		hubAccounts      []kongproto.ProviderAccountLimits
-		hubErrors        []string
-	)
-	var wg sync.WaitGroup
-
-	wg.Add(6)
-	go func() {
-		defer wg.Done()
-		if s.limitsProvider != nil {
-			codexAccounts = s.limitsProvider(probeCtx, refresh)
-			needsFallback := false
-			for _, acc := range codexAccounts {
-				if acc.Driver == kongproto.ProviderCodex &&
-					(acc.UnavailableReason == "probeFailed" || acc.UnavailableReason == "unavailable") &&
-					len(acc.Windows) == 0 && !kongproto.HasDisplayableCredits(acc.Credits) {
-					needsFallback = true
-					break
-				}
-			}
-			if needsFallback {
-				codexAccounts = applyCodexRolloutFallback(codexAccounts, s.readFallbackCodexRolloutLimits(), s.now().UTC())
-			}
-		} else {
-			codexAccounts = s.readFallbackCodexRolloutLimits()
-		}
-	}()
-	go func() {
-		defer wg.Done()
-		claudeAccounts = s.probeClaudeLimits(probeCtx, refresh)
-	}()
-	go func() {
-		defer wg.Done()
-		cursorAccounts = s.probeCursorLimits(probeCtx, refresh)
-	}()
-	go func() {
-		defer wg.Done()
-		grokAccounts = s.probeGrokLimits(probeCtx, refresh)
-	}()
-	go func() {
-		defer wg.Done()
-		openCodeAccounts = s.probeOpenCodeGoLimits(probeCtx, refresh)
-	}()
-	go func() {
-		defer wg.Done()
-		hubAccounts, hubErrors = s.probeCliproxyLimitSources(probeCtx, refresh)
-	}()
-	wg.Wait()
-
-	var accounts []kongproto.ProviderAccountLimits
-	for _, list := range [][]kongproto.ProviderAccountLimits{
-		codexAccounts, claudeAccounts, grokAccounts, cursorAccounts, openCodeAccounts, hubAccounts,
-	} {
-		for _, a := range list {
-			if a.Driver != "" {
-				accounts = append(accounts, a)
-			}
-		}
-	}
-	return kongproto.LimitsSnapshot{
-		HostID:       s.hostID,
-		ReadAt:       now,
-		Accounts:     accounts,
-		SourceErrors: hubErrors,
-	}
+	return s.limitsMgr.Limits(ctx, refresh)
 }
 
 // ConsumeResetCredit redeems a rate-limit reset credit for a native provider or CLIProxyAPI hub.
 func (s *Service) ConsumeResetCredit(ctx context.Context, in kongproto.ConsumeResetCreditInput) (kongproto.ConsumeResetCreditResult, error) {
-	s.quotas.redeemMu.Lock()
-	defer s.quotas.redeemMu.Unlock()
-
-	if in.SourceID != "" {
-		return s.consumeCliproxyResetCredit(ctx, in)
-	}
-	reqID := strings.TrimSpace(in.RequestID)
-	if reqID == "" {
-		var b [16]byte
-		_, _ = rand.Read(b[:])
-		reqID = hex.EncodeToString(b[:])
-	}
-	switch in.Driver {
-	case kongproto.ProviderCodex:
-		if s.codexRedeemFunc == nil {
-			return kongproto.ConsumeResetCreditResult{}, errors.New("Codex reset credit redemption is unavailable.")
-		}
-		outcome, err := s.codexRedeemFunc(ctx, reqID)
-		if err != nil {
-			return kongproto.ConsumeResetCreditResult{}, err
-		}
-		return kongproto.ConsumeResetCreditResult{Outcome: outcome}, nil
-	case kongproto.ProviderClaude:
-		return s.consumeClaudeResetCredit(ctx, in.CreditID, reqID)
-	default:
-		return kongproto.ConsumeResetCreditResult{}, fmt.Errorf("reset credits are not supported for %s", in.Driver)
-	}
+	return s.limitsMgr.ConsumeResetCredit(ctx, in)
 }

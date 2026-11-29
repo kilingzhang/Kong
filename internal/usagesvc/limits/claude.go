@@ -1,4 +1,4 @@
-package usagesvc
+package limits
 
 import (
 	"bytes"
@@ -28,6 +28,7 @@ const (
 )
 
 var (
+	claudeModelSlugRE      = regexp.MustCompile(`[^a-z0-9]+`)
 	claudeGrantIDRE        = regexp.MustCompile(`^[a-z0-9_-]{1,40}$`)
 	claudeRequestIDRE      = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 	claudeCompleteTSRE     = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$`)
@@ -151,7 +152,7 @@ func claudeUsageToWindows(raw map[string]any) (windows []kongproto.LimitWindow, 
 		if entry.ResetsAt != nil {
 			res = normalizeISOUTC(*entry.ResetsAt)
 		}
-		slug := regexp.MustCompile(`[^a-z0-9]+`).ReplaceAllString(strings.ToLower(strings.TrimSpace(entry.DisplayName)), "_")
+		slug := claudeModelSlugRE.ReplaceAllString(strings.ToLower(strings.TrimSpace(entry.DisplayName)), "_")
 		slug = strings.Trim(slug, "_")
 		if slug == "" {
 			slug = "model"
@@ -193,7 +194,7 @@ func claudeUsageToWindows(raw map[string]any) (windows []kongproto.LimitWindow, 
 			if rs, okR := lm["resets_at"].(string); okR {
 				res = normalizeISOUTC(rs)
 			}
-			slug := regexp.MustCompile(`[^a-z0-9]+`).ReplaceAllString(strings.ToLower(strings.TrimSpace(disp)), "_")
+			slug := claudeModelSlugRE.ReplaceAllString(strings.ToLower(strings.TrimSpace(disp)), "_")
 			slug = strings.Trim(slug, "_")
 			if slug == "" {
 				slug = "model"
@@ -411,19 +412,19 @@ func claudeResetCreditsFromBlock(block any, now time.Time) *kongproto.ResetCredi
 	return out
 }
 
-func (s *Service) claudeConfigDir() string {
-	dir := s.getenv("CLAUDE_CONFIG_DIR")
+func (m *Manager) claudeConfigDir() string {
+	dir := m.getenv("CLAUDE_CONFIG_DIR")
 	if dir == "" {
-		return filepath.Join(s.homeDir, ".claude")
+		return filepath.Join(m.homeDir, ".claude")
 	}
-	return s.expandPath(dir)
+	return m.expandPath(dir)
 }
 
-func (s *Service) claudeAccountMeta() (email, orgUUID, planLabel string) {
-	cfgDir := s.claudeConfigDir()
+func (m *Manager) claudeAccountMeta() (email, orgUUID, planLabel string) {
+	cfgDir := m.claudeConfigDir()
 	defaultDir := ""
-	if s.homeDir != "" {
-		defaultDir = filepath.Clean(filepath.Join(s.homeDir, ".claude"))
+	if m.homeDir != "" {
+		defaultDir = filepath.Clean(filepath.Join(m.homeDir, ".claude"))
 	}
 	candidates := []string{
 		filepath.Join(cfgDir, ".claude.json"),
@@ -431,7 +432,7 @@ func (s *Service) claudeAccountMeta() (email, orgUUID, planLabel string) {
 	// Only fall back to ~/.claude.json when using the default ~/.claude config dir
 	// (never leak default account identity into a custom CLAUDE_CONFIG_DIR).
 	if defaultDir == "" || filepath.Clean(cfgDir) == defaultDir {
-		candidates = append(candidates, filepath.Join(s.homeDir, ".claude.json"))
+		candidates = append(candidates, filepath.Join(m.homeDir, ".claude.json"))
 	}
 	for _, p := range candidates {
 		raw, err := os.ReadFile(p)
@@ -464,11 +465,11 @@ func claudeKeychainServiceName(cfgDir, defaultDir string) string {
 	return "Claude Code-credentials-" + hex.EncodeToString(sum[:])[:8]
 }
 
-func (s *Service) claudeDirectOAuthToken() string {
-	if tok := s.getenv("CLAUDE_CODE_OAUTH_TOKEN"); tok != "" {
+func (m *Manager) claudeDirectOAuthToken() string {
+	if tok := m.getenv("CLAUDE_CODE_OAUTH_TOKEN"); tok != "" {
 		return tok
 	}
-	cfgDir := s.claudeConfigDir()
+	cfgDir := m.claudeConfigDir()
 	parseCreds := func(raw []byte) string {
 		var doc struct {
 			ClaudeAiOAuth *struct {
@@ -485,10 +486,10 @@ func (s *Service) claudeDirectOAuthToken() string {
 			return tok
 		}
 	}
-	if runtime.GOOS == "darwin" && s.env == nil && os.Getenv("CI") != "true" {
+	if runtime.GOOS == "darwin" && m.env == nil && os.Getenv("CI") != "true" {
 		defaultDir := ""
-		if s.homeDir != "" {
-			defaultDir = filepath.Join(s.homeDir, ".claude")
+		if m.homeDir != "" {
+			defaultDir = filepath.Join(m.homeDir, ".claude")
 		}
 		svcName := claudeKeychainServiceName(cfgDir, defaultDir)
 		kCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -601,8 +602,8 @@ func isClaudeTruthyEnv(v string) bool {
 	return s != "" && s != "0" && s != "false"
 }
 
-func (s *Service) isClaudeNonOfficialChannel() bool {
-	settingsEnv := claudeSettingsEnvMap(s.claudeConfigDir())
+func (m *Manager) isClaudeNonOfficialChannel() bool {
+	settingsEnv := claudeSettingsEnvMap(m.claudeConfigDir())
 	if isCustomClaudeEndpointURL(settingsEnv["ANTHROPIC_BASE_URL"]) ||
 		strings.TrimSpace(settingsEnv["ANTHROPIC_AUTH_TOKEN"]) != "" ||
 		strings.TrimSpace(settingsEnv["ANTHROPIC_API_KEY"]) != "" ||
@@ -611,10 +612,10 @@ func (s *Service) isClaudeNonOfficialChannel() bool {
 		isClaudeTruthyEnv(settingsEnv["CLAUDE_CODE_USE_FOUNDRY"]) {
 		return true
 	}
-	if s.env != nil {
-		if isCustomClaudeEndpointURL(s.getenv("ANTHROPIC_BASE_URL")) ||
-			s.getenv("ANTHROPIC_AUTH_TOKEN") != "" ||
-			s.getenv("ANTHROPIC_API_KEY") != "" {
+	if m.env != nil {
+		if isCustomClaudeEndpointURL(m.getenv("ANTHROPIC_BASE_URL")) ||
+			m.getenv("ANTHROPIC_AUTH_TOKEN") != "" ||
+			m.getenv("ANTHROPIC_API_KEY") != "" {
 			return true
 		}
 	} else {
@@ -622,9 +623,9 @@ func (s *Service) isClaudeNonOfficialChannel() bool {
 			return true
 		}
 	}
-	if isClaudeTruthyEnv(s.getenv("CLAUDE_CODE_USE_BEDROCK")) ||
-		isClaudeTruthyEnv(s.getenv("CLAUDE_CODE_USE_VERTEX")) ||
-		isClaudeTruthyEnv(s.getenv("CLAUDE_CODE_USE_FOUNDRY")) {
+	if isClaudeTruthyEnv(m.getenv("CLAUDE_CODE_USE_BEDROCK")) ||
+		isClaudeTruthyEnv(m.getenv("CLAUDE_CODE_USE_VERTEX")) ||
+		isClaudeTruthyEnv(m.getenv("CLAUDE_CODE_USE_FOUNDRY")) {
 		return true
 	}
 	return false
@@ -650,8 +651,8 @@ const (
 	claudeCLIProbeFailed
 )
 
-func (s *Service) claudeAPIBase() string {
-	if u := s.getenv("CLAUDE_OAUTH_USAGE_BASE_URL"); u != "" {
+func (m *Manager) claudeAPIBase() string {
+	if u := m.getenv("CLAUDE_OAUTH_USAGE_BASE_URL"); u != "" {
 		return strings.TrimRight(u, "/")
 	}
 	return claudeDefaultAPIBase

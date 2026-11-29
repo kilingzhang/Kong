@@ -5,7 +5,6 @@ package antigravity
 import (
 	"context"
 	"kong/internal/agentproto"
-	"kong/internal/agentsvc"
 	"os"
 	"path/filepath"
 	"slices"
@@ -397,18 +396,18 @@ func TestAntigravityAsyncInvokeSubagentLifecycleWaitingAndWakeup(t *testing.T) {
 	}
 
 	var childStateMu sync.Mutex
-	childState := agentsvc.AntigravityConversationState{
+	childState := AntigravityConversationState{
 		Known:      true,
 		Busy:       true,
 		MaxStepIdx: 1,
 	}
-	inspectAntigravityConversationStateFn = func(dbPath string, _ int64) agentsvc.AntigravityConversationState {
+	inspectAntigravityConversationStateFn = func(dbPath string, _ int64) AntigravityConversationState {
 		if strings.Contains(dbPath, "child-conv-async-1") {
 			childStateMu.Lock()
 			defer childStateMu.Unlock()
 			return childState
 		}
-		return agentsvc.AntigravityConversationState{MaxStepIdx: -1}
+		return AntigravityConversationState{MaxStepIdx: -1}
 	}
 
 	t.Cleanup(func() {
@@ -675,19 +674,19 @@ func TestAntigravityAsyncInvokeSubagentWithoutRawOutputDetachesFromDB(t *testing
 	}
 
 	var recordsMu sync.Mutex
-	var dbLaunches []agentsvc.AntigravitySubagentLaunch
-	inspectAntigravitySubagentRecordsFn = func(string, int64) ([]agentsvc.AntigravitySubagentLaunch, error) {
+	var dbLaunches []AntigravitySubagentLaunch
+	inspectAntigravitySubagentRecordsFn = func(string, int64) ([]AntigravitySubagentLaunch, error) {
 		recordsMu.Lock()
 		defer recordsMu.Unlock()
-		return append([]agentsvc.AntigravitySubagentLaunch(nil), dbLaunches...), nil
+		return append([]AntigravitySubagentLaunch(nil), dbLaunches...), nil
 	}
 
 	var childStateMu sync.Mutex
-	childStates := map[string]agentsvc.AntigravityConversationState{
+	childStates := map[string]AntigravityConversationState{
 		"child-no-out-1": {Known: true, Busy: true, MaxStepIdx: 1},
 		"child-no-out-2": {Known: true, Busy: true, MaxStepIdx: 1},
 	}
-	inspectAntigravityConversationStateFn = func(dbPath string, _ int64) agentsvc.AntigravityConversationState {
+	inspectAntigravityConversationStateFn = func(dbPath string, _ int64) AntigravityConversationState {
 		childStateMu.Lock()
 		defer childStateMu.Unlock()
 		for id, st := range childStates {
@@ -695,7 +694,7 @@ func TestAntigravityAsyncInvokeSubagentWithoutRawOutputDetachesFromDB(t *testing
 				return st
 			}
 		}
-		return agentsvc.AntigravityConversationState{MaxStepIdx: -1}
+		return AntigravityConversationState{MaxStepIdx: -1}
 	}
 
 	t.Cleanup(func() {
@@ -755,7 +754,7 @@ func TestAntigravityAsyncInvokeSubagentWithoutRawOutputDetachesFromDB(t *testing
 
 		// Child 1 is already flushed in trajectory DB when live tool_call_update arrives (no rawInput/rawOutput).
 		recordsMu.Lock()
-		dbLaunches = []agentsvc.AntigravitySubagentLaunch{{
+		dbLaunches = []AntigravitySubagentLaunch{{
 			ToolCallID:     "call_no_out_1",
 			ConversationID: "child-no-out-1",
 			Role:           "RPC Auditor",
@@ -802,7 +801,7 @@ func TestAntigravityAsyncInvokeSubagentWithoutRawOutputDetachesFromDB(t *testing
 
 		// Make child 2 visible in trajectory DB before end_turn completes.
 		recordsMu.Lock()
-		dbLaunches = append(dbLaunches, agentsvc.AntigravitySubagentLaunch{
+		dbLaunches = append(dbLaunches, AntigravitySubagentLaunch{
 			ToolCallID:     "call_no_out_2",
 			ConversationID: "child-no-out-2",
 			Role:           "RemoteView Auditor",
@@ -903,7 +902,7 @@ func TestAntigravityAsyncInvokeSubagentWithoutRawOutputDetachesFromDB(t *testing
 
 	// Child 1 settles while child 2 still runs: BackgroundTaskCount drops to 1, session stays non-unread.
 	childStateMu.Lock()
-	childStates["child-no-out-1"] = agentsvc.AntigravityConversationState{Known: true, Busy: false, MaxStepIdx: 2}
+	childStates["child-no-out-1"] = AntigravityConversationState{Known: true, Busy: false, MaxStepIdx: 2}
 	childStateMu.Unlock()
 
 	deadline := time.Now().Add(3 * time.Second)
@@ -923,7 +922,7 @@ func TestAntigravityAsyncInvokeSubagentWithoutRawOutputDetachesFromDB(t *testing
 	// Child 2 settles and parent DB wakes up -> promotes to out-of-turn synthesis.
 	parentBusy.Store(true)
 	childStateMu.Lock()
-	childStates["child-no-out-2"] = agentsvc.AntigravityConversationState{Known: true, Busy: false, MaxStepIdx: 2}
+	childStates["child-no-out-2"] = AntigravityConversationState{Known: true, Busy: false, MaxStepIdx: 2}
 	childStateMu.Unlock()
 
 	waitStatus("running")
@@ -978,7 +977,7 @@ func TestAntigravityOutOfTurnCompletedWhileBusyArmsPendingWakeupAndProjectsRunni
 		}
 		return false, true
 	}
-	inspectAntigravityTurnOutcomeFn = func(_ string, _ int64, _ string, _ time.Time) *agentsvc.AntigravityTurnErrorOutcome {
+	inspectAntigravityTurnOutcomeFn = func(_ string, _ int64, _ string, _ time.Time) *AntigravityTurnErrorOutcome {
 		return nil
 	}
 
@@ -1109,5 +1108,3 @@ func TestAntigravityOutOfTurnCompletedWhileBusyArmsPendingWakeupAndProjectsRunni
 		t.Fatalf("expected projected Status=running after out-of-turn armed pendingWakeup, got %+v", idx2.Sessions)
 	}
 }
-
-

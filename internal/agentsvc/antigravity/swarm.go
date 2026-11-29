@@ -24,7 +24,7 @@ type agySubagentUpdateInput struct {
 	inRole           string
 	inPrompt         string
 	inModel          string
-	launchedChildren []agentsvc.AntigravitySubagentLaunch
+	launchedChildren []AntigravitySubagentLaunch
 	mergedOutput     string
 	title            string
 	isSwarmAdd       bool
@@ -267,7 +267,7 @@ func buildAntigravitySwarmSubagents(
 	mergedOutput string,
 	fallbackTitle string,
 ) (subs []agentproto.SubagentStateMeta, summaryText string, handled bool) {
-	specs := agentsvc.AntigravitySwarmLaunchesFromArgs(u.RawInput)
+	specs := AntigravitySwarmLaunchesFromArgs(u.RawInput)
 	if len(specs) == 0 {
 		return nil, "", false
 	}
@@ -312,10 +312,10 @@ func buildAntigravitySwarmSubagents(
 	return subs, strings.Join(roles, ", "), true
 }
 
-func inspectAntigravityAllSubagentLaunches(dbPath string, afterStepIdx int64, toolCallIDs []string) []agentsvc.AntigravitySubagentLaunch {
-	var out []agentsvc.AntigravitySubagentLaunch
+func inspectAntigravityAllSubagentLaunches(dbPath string, afterStepIdx int64, toolCallIDs []string) []AntigravitySubagentLaunch {
+	var out []AntigravitySubagentLaunch
 	seen := make(map[string]bool)
-	appendUnique := func(items []agentsvc.AntigravitySubagentLaunch) {
+	appendUnique := func(items []AntigravitySubagentLaunch) {
 		for _, it := range items {
 			if it.ConversationID == "" {
 				continue
@@ -333,7 +333,7 @@ func inspectAntigravityAllSubagentLaunches(dbPath string, afterStepIdx int64, to
 			appendUnique(launches)
 		}
 		if len(toolCallIDs) > 0 {
-			if diskLaunches, err := agentsvc.InspectAntigravityDetachedSwarmLaunches(dbPath, toolCallIDs); err == nil {
+			if diskLaunches, err := InspectAntigravityDetachedSwarmLaunches(dbPath, toolCallIDs); err == nil {
 				appendUnique(diskLaunches)
 			}
 		}
@@ -342,7 +342,7 @@ func inspectAntigravityAllSubagentLaunches(dbPath string, afterStepIdx int64, to
 }
 
 func applyAntigravitySwarmMemberSettlement(
-	swarmMembers map[string]agentsvc.AntigravitySwarmMember,
+	swarmMembers map[string]AntigravitySwarmMember,
 	sub *agentproto.SubagentStateMeta,
 	nowMs int64,
 ) (settled bool, status string) {

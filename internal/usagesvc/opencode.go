@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"kong/internal/kongproto"
+	"kong/internal/sqlitero"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -344,7 +345,7 @@ func scanLegacyOpenCodeMessages(ctx context.Context, legacyDir string, mtimeSinc
 
 type openCodeTableSpec struct {
 	name string
-	info sqliteTableInfo
+	info sqlitero.TableInfo
 }
 
 type openCodeCollectedRow struct {
@@ -362,19 +363,19 @@ type openCodeTableScanParams struct {
 	forks             map[string]openCodeForkRule
 }
 
-func buildOpenCodeForkRules(db *sqliteRO, smTbl sqliteTableInfo) map[string]openCodeForkRule {
+func buildOpenCodeForkRules(db *sqlitero.DB, smTbl sqlitero.TableInfo) map[string]openCodeForkRule {
 	forks := make(map[string]openCodeForkRule)
-	sv2Tbl, hasSV2 := db.table("session_v2")
+	sv2Tbl, hasSV2 := db.Table("session_v2")
 	if !hasSV2 {
 		return forks
 	}
-	seqCol, hasSeqCol := smTbl.colIndex["seq"]
-	smIDCol, hasSMIDCol := smTbl.colIndex["id"]
-	smSidCol, hasSMSidCol := smTbl.colIndex["session_id"]
-	sv2IDCol, ok1 := sv2Tbl.colIndex["id"]
-	sv2ParentCol, ok2 := sv2Tbl.colIndex["fork_session_id"]
-	sv2CreatedCol, ok3 := sv2Tbl.colIndex["time_created"]
-	sv2BoundaryCol, ok4 := sv2Tbl.colIndex["fork_boundary"]
+	seqCol, hasSeqCol := smTbl.ColIndex["seq"]
+	smIDCol, hasSMIDCol := smTbl.ColIndex["id"]
+	smSidCol, hasSMSidCol := smTbl.ColIndex["session_id"]
+	sv2IDCol, ok1 := sv2Tbl.ColIndex["id"]
+	sv2ParentCol, ok2 := sv2Tbl.ColIndex["fork_session_id"]
+	sv2CreatedCol, ok3 := sv2Tbl.ColIndex["time_created"]
+	sv2BoundaryCol, ok4 := sv2Tbl.ColIndex["fork_boundary"]
 	if !(hasSeqCol && hasSMIDCol && hasSMSidCol && ok1 && ok2 && ok3 && ok4) {
 		return forks
 	}
@@ -389,14 +390,14 @@ func buildOpenCodeForkRules(db *sqliteRO, smTbl sqliteTableInfo) map[string]open
 	neededParents := make(map[string]bool)
 	neededMsgIDs := make(map[string]bool)
 	maxSV2Col := max(max(sv2IDCol, sv2ParentCol), max(sv2CreatedCol, sv2BoundaryCol))
-	_ = db.scanTableCols(sv2Tbl.rootPage, maxSV2Col, sv2Tbl.rowidAliasCol, func(_ int64, cols []sqliteValue) error {
-		parent, okP := safeTextCol(cols, sv2ParentCol)
+	_ = db.ScanTableCols(sv2Tbl.RootPage, maxSV2Col, sv2Tbl.RowidAliasCol, func(_ int64, cols []sqlitero.Value) error {
+		parent, okP := sqlitero.SafeTextCol(cols, sv2ParentCol)
 		if !okP || parent == "" {
 			return nil
 		}
-		id, okI := safeTextCol(cols, sv2IDCol)
-		created, okC := safeIntCol(cols, sv2CreatedCol)
-		bStr, okB := safeTextCol(cols, sv2BoundaryCol)
+		id, okI := sqlitero.SafeTextCol(cols, sv2IDCol)
+		created, okC := sqlitero.SafeIntCol(cols, sv2CreatedCol)
+		bStr, okB := sqlitero.SafeTextCol(cols, sv2BoundaryCol)
 		if !okI || !okC || !okB || id == "" {
 			return nil
 		}
@@ -421,17 +422,17 @@ func buildOpenCodeForkRules(db *sqliteRO, smTbl sqliteTableInfo) map[string]open
 	parentSeqs := make(map[string][]int64)
 	boundarySeqByKey := make(map[string]int64)
 	maxSMForkCol := max(max(smIDCol, smSidCol), seqCol)
-	_ = db.scanTableCols(smTbl.rootPage, maxSMForkCol, smTbl.rowidAliasCol, func(_ int64, cols []sqliteValue) error {
-		sid, _ := safeTextCol(cols, smSidCol)
+	_ = db.ScanTableCols(smTbl.RootPage, maxSMForkCol, smTbl.RowidAliasCol, func(_ int64, cols []sqlitero.Value) error {
+		sid, _ := sqlitero.SafeTextCol(cols, smSidCol)
 		if !neededParents[sid] {
 			return nil
 		}
-		seq, okSeq := safeIntCol(cols, seqCol)
+		seq, okSeq := sqlitero.SafeIntCol(cols, seqCol)
 		if !okSeq {
 			return nil
 		}
 		parentSeqs[sid] = append(parentSeqs[sid], seq)
-		mid, _ := safeTextCol(cols, smIDCol)
+		mid, _ := sqlitero.SafeTextCol(cols, smIDCol)
 		if neededMsgIDs[mid] {
 			boundarySeqByKey[sid+"\x00"+mid] = seq
 		}
@@ -475,8 +476,8 @@ func resolveOpenCodeForkOriginal(forks map[string]openCodeForkRule, sessionID st
 	return fmt.Sprintf("%s:%d", cur, seq)
 }
 
-func (s *Service) scanOpenCodeTableRows(db *sqliteRO, tbl openCodeTableSpec, p openCodeTableScanParams) ([]openCodeCollectedRow, error) {
-	ci := tbl.info.colIndex
+func (s *Service) scanOpenCodeTableRows(db *sqlitero.DB, tbl openCodeTableSpec, p openCodeTableScanParams) ([]openCodeCollectedRow, error) {
+	ci := tbl.info.ColIndex
 	idCol, hasID := ci["id"]
 	sidCol, hasSID := ci["session_id"]
 	dataCol, hasData := ci["data"]
@@ -530,26 +531,26 @@ func (s *Service) scanOpenCodeTableRows(db *sqliteRO, tbl openCodeTableSpec, p o
 	nextRows := make(map[int64]openCodeRowCacheEntry)
 	var tableRows []openCodeCollectedRow
 
-	err := db.scanTableFiltered(
-		tbl.info.rootPage,
+	err := db.ScanTableFiltered(
+		tbl.info.RootPage,
 		prefixMaxCol,
 		fullMaxCol,
-		tbl.info.rowidAliasCol,
-		func(rowID int64, prefix []sqliteValue, serialSizes []int) bool {
+		tbl.info.RowidAliasCol,
+		func(rowID int64, prefix []sqlitero.Value, serialSizes []int) bool {
 			if tbl.name == "session_message" && hasType && typeCol < len(prefix) {
-				if tp, _ := prefix[typeCol].textVal(); tp != "assistant" && tp != "compaction" {
+				if tp, _ := prefix[typeCol].Text(); tp != "assistant" && tp != "compaction" {
 					return false
 				}
 			}
 			if p.sinceMs > 0 && hasCreated && createdCol < len(prefix) {
-				if cr, ok := prefix[createdCol].int64Val(); ok && cr < p.sinceMs {
+				if cr, ok := prefix[createdCol].Int64(); ok && cr < p.sinceMs {
 					return false
 				}
 			}
 			if reusable != nil && dataCol < len(serialSizes) {
 				if hit, ok := reusable[rowID]; ok {
 					updOK := !hasUpdated || (updatedCol < len(prefix) && func() bool {
-						u, okU := prefix[updatedCol].int64Val()
+						u, okU := prefix[updatedCol].Int64()
 						return okU && hit.HasUpd && hit.Updated == u
 					}())
 					if updOK && hit.DataSize == serialSizes[dataCol] && (tbl.name != "session_message" || len(p.forks) == 0 || hit.Record == nil) {
@@ -563,28 +564,28 @@ func (s *Service) scanOpenCodeTableRows(db *sqliteRO, tbl openCodeTableSpec, p o
 			}
 			return true
 		},
-		func(rowID int64, cols []sqliteValue) error {
+		func(rowID int64, cols []sqlitero.Value) error {
 			if tbl.name == "session_message" && hasType {
-				if tp, _ := safeTextCol(cols, typeCol); tp != "assistant" && tp != "compaction" {
+				if tp, _ := sqlitero.SafeTextCol(cols, typeCol); tp != "assistant" && tp != "compaction" {
 					return nil
 				}
 			}
 			var created, upd int64
 			var hasU bool
 			if hasCreated {
-				created, _ = safeIntCol(cols, createdCol)
+				created, _ = sqlitero.SafeIntCol(cols, createdCol)
 				if p.sinceMs > 0 && created > 0 && created < p.sinceMs {
 					return nil
 				}
 			}
 			if hasUpdated {
-				upd, hasU = safeIntCol(cols, updatedCol)
+				upd, hasU = sqlitero.SafeIntCol(cols, updatedCol)
 			}
-			dataBytes, okData := safeBlobOrTextCol(cols, dataCol)
+			dataBytes, okData := sqlitero.SafeBlobOrTextCol(cols, dataCol)
 			var rec *UsageRecord
 			if okData && len(dataBytes) > 0 {
-				id, _ := safeTextCol(cols, idCol)
-				sid, _ := safeTextCol(cols, sidCol)
+				id, _ := sqlitero.SafeTextCol(cols, idCol)
+				sid, _ := sqlitero.SafeTextCol(cols, sidCol)
 				rec = parseOpenCodeMessageWithFallback(dataBytes, openCodeMessageFallback{
 					ID: id, SessionID: sid, TimestampMs: created, HasTimestamp: created > 0, AllowMissingRole: true,
 				})
@@ -596,7 +597,7 @@ func (s *Service) scanOpenCodeTableRows(db *sqliteRO, tbl openCodeTableSpec, p o
 				var seq int64
 				var okSeq bool
 				if tbl.name == "session_message" && len(p.forks) > 0 && hasSeq {
-					seq, okSeq = safeIntCol(cols, seqCol)
+					seq, okSeq = sqlitero.SafeIntCol(cols, seqCol)
 				}
 				tableRows = append(tableRows, openCodeCollectedRow{rec: rec, seq: seq, hasSeq: okSeq})
 			}
@@ -629,14 +630,14 @@ func (s *Service) readOpenCodeDB(
 	retentionCutoffMs int64,
 	forceRefresh bool,
 ) ([]UsageRecord, error) {
-	db, err := openSQLiteRO(dbPath)
+	db, err := sqlitero.Open(dbPath)
 	if err != nil {
 		return nil, err
 	}
 	defer db.Close()
 
-	msgTbl, hasMsg := db.table("message")
-	smTbl, hasSM := db.table("session_message")
+	msgTbl, hasMsg := db.Table("message")
+	smTbl, hasSM := db.Table("session_message")
 	if !hasMsg && !hasSM {
 		return nil, fmt.Errorf("missing message/session_message tables in %s", filepath.Base(dbPath))
 	}
@@ -682,25 +683,4 @@ func (s *Service) readOpenCodeDB(
 		}
 	}
 	return out, nil
-}
-
-func safeTextCol(cols []sqliteValue, idx int) (string, bool) {
-	if idx < 0 || idx >= len(cols) {
-		return "", false
-	}
-	return cols[idx].textVal()
-}
-
-func safeIntCol(cols []sqliteValue, idx int) (int64, bool) {
-	if idx < 0 || idx >= len(cols) {
-		return 0, false
-	}
-	return cols[idx].int64Val()
-}
-
-func safeBlobOrTextCol(cols []sqliteValue, idx int) ([]byte, bool) {
-	if idx < 0 || idx >= len(cols) {
-		return nil, false
-	}
-	return cols[idx].blobVal()
 }

@@ -414,7 +414,7 @@ func (d *Driver) runAntigravityPromptGoroutine(
 	d.completeAntigravityTurn(ts, promptRes, promptErr, false, finishCh)
 }
 
-func antigravityAutoResumePrompt(outcome *agentsvc.AntigravityTurnErrorOutcome, isOutOfTurn bool) string {
+func antigravityAutoResumePrompt(outcome *AntigravityTurnErrorOutcome, isOutOfTurn bool) string {
 	if outcome == nil || outcome.ThreadBroken || outcome.Class == "usage_limit" {
 		return ""
 	}

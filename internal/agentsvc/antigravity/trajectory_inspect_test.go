@@ -1,6 +1,9 @@
-package usagesvc
+//go:build !ios && !android
+
+package antigravity
 
 import (
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"os"
@@ -525,96 +528,6 @@ func TestInspectAntigravityConversationStateInternalRetryAndRunningBackgroundToo
 	}
 }
 
-func TestLoadAntigravityConversationUsageStepSpeed(t *testing.T) {
-	dir := t.TempDir()
-	dbPath := filepath.Join(dir, "conv-speed.db")
-
-	makeTS := func(sec, ns int64) []byte {
-		var out []byte
-		out = append(out, testProtoVarintField(1, sec)...)
-		if ns != 0 {
-			out = append(out, testProtoVarintField(2, ns)...)
-		}
-		return out
-	}
-	makeMeta := func(createdSec, createdNs, finGenSec, finGenNs, completedSec, completedNs int64, uncached, cached, outTok, reason int64, id, model string) string {
-		var usage []byte
-		usage = append(usage, testProtoVarintField(2, uncached)...)
-		usage = append(usage, testProtoVarintField(3, outTok)...)
-		usage = append(usage, testProtoVarintField(5, cached)...)
-		usage = append(usage, testProtoVarintField(9, reason)...)
-		usage = append(usage, testProtoBytesField(11, []byte(id))...)
-
-		var meta []byte
-		meta = append(meta, testProtoBytesField(1, makeTS(createdSec, createdNs))...)
-		if finGenSec > 0 || finGenNs > 0 {
-			meta = append(meta, testProtoBytesField(7, makeTS(finGenSec, finGenNs))...)
-		}
-		if completedSec > 0 || completedNs > 0 {
-			meta = append(meta, testProtoBytesField(8, makeTS(completedSec, completedNs))...)
-		}
-		meta = append(meta, testProtoBytesField(9, usage)...)
-		if model != "" {
-			meta = append(meta, testProtoBytesField(24, testProtoBytesField(12, []byte(model)))...)
-		}
-		return hex.EncodeToString(meta)
-	}
-
-	execTestSQLite(t, dbPath,
-		"PRAGMA journal_mode=WAL;",
-		"CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER NOT NULL DEFAULT 0, status INTEGER NOT NULL DEFAULT 0, metadata BLOB);",
-		// idx=1: DONE with finishedGeneratingAt (2.5s), completedAt much later after tool wait (10s) -> must use 2.5s.
-		"INSERT INTO steps (idx, step_type, status, metadata) VALUES (1, 15, 3, X'"+makeMeta(1000, 0, 1002, 500_000_000, 1010, 0, 1000, 500, 250, 50, "id-1", "claude-sonnet-4-6")+"');",
-		// idx=2: DONE without finishedGeneratingAt, falls back to completedAt (1.25s).
-		"INSERT INTO steps (idx, step_type, status, metadata) VALUES (2, 15, 3, X'"+makeMeta(2000, 0, 0, 0, 2001, 250_000_000, 1100, 500, 125, 0, "id-2", "claude-sonnet-4-6")+"');",
-		// idx=3: CLEARED with finishedGeneratingAt -> trusts finishedGeneratingAt (3.0s).
-		"INSERT INTO steps (idx, step_type, status, metadata) VALUES (3, 15, 5, X'"+makeMeta(3000, 0, 3003, 0, 3020, 0, 1200, 500, 300, 0, "id-3", "claude-sonnet-4-6")+"');",
-		// idx=4: CLEARED without finishedGeneratingAt -> must NOT use completedAt (0ns).
-		"INSERT INTO steps (idx, step_type, status, metadata) VALUES (4, 15, 5, X'"+makeMeta(4000, 0, 0, 0, 4050, 0, 1300, 500, 200, 0, "id-4", "claude-sonnet-4-6")+"');",
-		// idx=5: ERROR step -> DurationNs=0.
-		"INSERT INTO steps (idx, step_type, status, metadata) VALUES (5, 15, 7, X'"+makeMeta(5000, 0, 5002, 0, 5002, 0, 1400, 500, 200, 0, "id-5", "claude-sonnet-4-6")+"');",
-		// idx=6: Compaction step (step_type=23) -> IsCompaction=true.
-		"INSERT INTO steps (idx, step_type, status, metadata) VALUES (6, 23, 3, X'"+makeMeta(6000, 0, 6004, 0, 6004, 0, 1500, 500, 400, 0, "id-6", "claude-sonnet-4-6")+"');",
-		// idx=7: Image-gen step (step_type=91) -> IsImageGen=true.
-		"INSERT INTO steps (idx, step_type, status, metadata) VALUES (7, 91, 3, X'"+makeMeta(7000, 0, 7005, 0, 7005, 0, 1600, 500, 500, 0, "id-7", "claude-sonnet-4-6")+"');",
-		// idx=8,9: Duplicate response ID sharing usage -> takes max DurationNs (3s) & ORs IsCompaction.
-		"INSERT INTO steps (idx, step_type, status, metadata) VALUES (8, 15, 3, X'"+makeMeta(8000, 0, 8001, 0, 8001, 0, 1700, 500, 100, 0, "id-dup", "claude-sonnet-4-6")+"');",
-		"INSERT INTO steps (idx, step_type, status, metadata) VALUES (9, 23, 3, X'"+makeMeta(8000, 0, 8003, 0, 8003, 0, 1700, 500, 100, 0, "id-dup", "claude-sonnet-4-6")+"');",
-	)
-
-	steps, err := LoadAntigravityConversationUsage(dbPath)
-	if err != nil {
-		t.Fatalf("LoadAntigravityConversationUsage: %v", err)
-	}
-	if len(steps) != 8 {
-		t.Fatalf("expected 8 deduplicated steps, got %d (%+v)", len(steps), steps)
-	}
-	wantDur := []int64{
-		2_500_000_000,
-		1_250_000_000,
-		3_000_000_000,
-		0,
-		0,
-		4_000_000_000,
-		5_000_000_000,
-		3_000_000_000,
-	}
-	for i, w := range wantDur {
-		if steps[i].DurationNs != w {
-			t.Fatalf("step %d (idx=%d) DurationNs = %d, want %d", i, steps[i].StepIdx, steps[i].DurationNs, w)
-		}
-	}
-	if !steps[5].IsCompaction || steps[5].IsImageGen {
-		t.Fatalf("expected step 5 IsCompaction=true IsImageGen=false, got %+v", steps[5])
-	}
-	if !steps[6].IsImageGen || steps[6].IsCompaction {
-		t.Fatalf("expected step 6 IsImageGen=true IsCompaction=false, got %+v", steps[6])
-	}
-	if !steps[7].IsCompaction {
-		t.Fatalf("expected deduplicated step 7 IsCompaction=true via OR merge, got %+v", steps[7])
-	}
-}
-
 func TestInspectAntigravityVerificationURLAndResetsIn(t *testing.T) {
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "conv-verify.db")
@@ -781,4 +694,21 @@ func TestInspectAntigravitySwarmMembersAndDetachedLaunches(t *testing.T) {
 	if len(launches) != 2 || launches[0].ConversationID != "child-swarm-1" || launches[0].Role != "@worker-1" || launches[1].Role != "@worker-2" {
 		t.Fatalf("unexpected detached swarm launches: %+v", launches)
 	}
+}
+
+func testInspectProtoVarint(v uint64) []byte {
+	var buf [binary.MaxVarintLen64]byte
+	n := binary.PutUvarint(buf[:], v)
+	return buf[:n]
+}
+
+func testProtoVarintField(num int, v int64) []byte {
+	out := testInspectProtoVarint(uint64(num<<3 | 0))
+	return append(out, testInspectProtoVarint(uint64(v))...)
+}
+
+func testProtoBytesField(num int, data []byte) []byte {
+	out := testInspectProtoVarint(uint64(num<<3 | 2))
+	out = append(out, testInspectProtoVarint(uint64(len(data)))...)
+	return append(out, data...)
 }

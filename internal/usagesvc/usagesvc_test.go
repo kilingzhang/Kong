@@ -2,7 +2,6 @@ package usagesvc
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
@@ -15,75 +14,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/klauspost/compress/zstd"
 	"kong/internal/kongproto"
 )
-
-func TestMakeWindowAndFormatters(t *testing.T) {
-	loc, _ := kongproto.ResolveLocation("America/New_York")
-	now := time.Date(2026, 11, 18, 18, 34, 45, 0, loc)
-
-	w24 := kongproto.MakeWindow(1, now, loc)
-	if w24.Resolution != kongproto.ResolutionHour {
-		t.Fatalf("24h resolution = %q, want hour", w24.Resolution)
-	}
-	if !w24.UntilTime.Equal(now.Truncate(time.Minute).UTC()) {
-		t.Fatalf("24h until = %v, want minute-floored %v", w24.UntilTime, now.Truncate(time.Minute).UTC())
-	}
-	hours := kongproto.EnumerateHourStarts(w24.SinceTime, w24.UntilTime)
-	if len(hours) != 24 {
-		t.Fatalf("EnumerateHourStarts count = %d, want 24", len(hours))
-	}
-
-	w30 := kongproto.MakeWindow(30, now, loc)
-	if w30.Resolution != kongproto.ResolutionDay {
-		t.Fatalf("30d resolution = %q, want day", w30.Resolution)
-	}
-	days := kongproto.EnumerateDays(w30.SinceDay, w30.UntilDay)
-	if len(days) != 30 {
-		t.Fatalf("EnumerateDays(30) count = %d, want 30 (%s..%s)", len(days), w30.SinceDay, w30.UntilDay)
-	}
-
-	// Verify DST fall-back calendar arithmetic still returns exactly 7 days.
-	dstLoc, _ := kongproto.ResolveLocation("America/New_York")
-	afterDST := time.Date(2026, 11, 4, 12, 0, 0, 0, dstLoc)
-	w7 := kongproto.MakeWindow(7, afterDST, dstLoc)
-	if got := len(kongproto.EnumerateDays(w7.SinceDay, w7.UntilDay)); got != 7 {
-		t.Fatalf("7d across DST count = %d, want 7", got)
-	}
-
-	// Verify unit selection happens after rounding (999,999 -> "1M", never "1000K").
-	cases := []struct {
-		in   int64
-		want string
-	}{
-		{0, "0"},
-		{999, "999"},
-		{1000, "1K"},
-		{1540, "1.54K"},
-		{12500, "12.5K"},
-		{999999, "1M"},
-		{1500000, "1.5M"},
-		{1200000000, "1.2B"},
-	}
-	for _, tc := range cases {
-		if got := kongproto.FormatTokens(tc.in); got != tc.want {
-			t.Fatalf("FormatTokens(%d) = %q, want %q", tc.in, got, tc.want)
-		}
-	}
-	if got := kongproto.FormatUSD(1234.564); got != "$1,234.56" {
-		t.Fatalf("FormatUSD = %q, want $1,234.56", got)
-	}
-	if got := kongproto.FormatPercent(0.0004); got != "<0.1%" {
-		t.Fatalf("FormatPercent(0.0004) = %q, want <0.1%%", got)
-	}
-	if got := kongproto.FormatPercent(0.25); got != "25%" {
-		t.Fatalf("FormatPercent(0.25) = %q, want 25%%", got)
-	}
-}
 
 func TestPricingPrecedenceOverridesContextAndSpeed(t *testing.T) {
 	rawDoc := []byte(`{
@@ -849,513 +786,178 @@ func TestAntigravityTokenDiscoveryStrictT3CodeIsolation(t *testing.T) {
 	}
 }
 
-func TestAntigravityHostVerification(t *testing.T) {
-	if os.Getenv("KONG_VERIFY_HOST_AGY") != "1" {
-		t.Skip("set KONG_VERIFY_HOST_AGY=1 to inspect real local Antigravity DBs read-only")
+func execTestSQLite(t *testing.T, dbPath string, statements ...string) {
+	t.Helper()
+	if _, err := exec.LookPath("sqlite3"); err != nil {
+		t.Skip("sqlite3 CLI required to build SQLite test fixtures")
 	}
-	stateDir := t.TempDir()
-	now := time.Now()
+	var sql string
+	for _, stmt := range statements {
+		sql += stmt + "\n"
+	}
+	cmd := exec.Command("sqlite3", dbPath, sql)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("sqlite3 %s: %v\n%s", dbPath, err, string(out))
+	}
+}
+
+func TestLoadAntigravityConversationUsageStepSpeed(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "conv-speed.db")
+
+	makeTS := func(sec, ns int64) []byte {
+		var out []byte
+		out = append(out, testProtoVarintField(1, sec)...)
+		if ns != 0 {
+			out = append(out, testProtoVarintField(2, ns)...)
+		}
+		return out
+	}
+	makeMeta := func(createdSec, createdNs, finGenSec, finGenNs, completedSec, completedNs int64, uncached, cached, outTok, reason int64, id, model string) string {
+		var usage []byte
+		usage = append(usage, testProtoVarintField(2, uncached)...)
+		usage = append(usage, testProtoVarintField(3, outTok)...)
+		usage = append(usage, testProtoVarintField(5, cached)...)
+		usage = append(usage, testProtoVarintField(9, reason)...)
+		usage = append(usage, testProtoBytesField(11, []byte(id))...)
+
+		var meta []byte
+		meta = append(meta, testProtoBytesField(1, makeTS(createdSec, createdNs))...)
+		if finGenSec > 0 || finGenNs > 0 {
+			meta = append(meta, testProtoBytesField(7, makeTS(finGenSec, finGenNs))...)
+		}
+		if completedSec > 0 || completedNs > 0 {
+			meta = append(meta, testProtoBytesField(8, makeTS(completedSec, completedNs))...)
+		}
+		meta = append(meta, testProtoBytesField(9, usage)...)
+		if model != "" {
+			meta = append(meta, testProtoBytesField(24, testProtoBytesField(12, []byte(model)))...)
+		}
+		return hex.EncodeToString(meta)
+	}
+
+	execTestSQLite(t, dbPath,
+		"PRAGMA journal_mode=WAL;",
+		"CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER NOT NULL DEFAULT 0, status INTEGER NOT NULL DEFAULT 0, metadata BLOB);",
+		// idx=1: DONE with finishedGeneratingAt (2.5s), completedAt much later after tool wait (10s) -> must use 2.5s.
+		"INSERT INTO steps (idx, step_type, status, metadata) VALUES (1, 15, 3, X'"+makeMeta(1000, 0, 1002, 500_000_000, 1010, 0, 1000, 500, 250, 50, "id-1", "claude-sonnet-4-6")+"');",
+		// idx=2: DONE without finishedGeneratingAt, falls back to completedAt (1.25s).
+		"INSERT INTO steps (idx, step_type, status, metadata) VALUES (2, 15, 3, X'"+makeMeta(2000, 0, 0, 0, 2001, 250_000_000, 1100, 500, 125, 0, "id-2", "claude-sonnet-4-6")+"');",
+		// idx=3: CLEARED with finishedGeneratingAt -> trusts finishedGeneratingAt (3.0s).
+		"INSERT INTO steps (idx, step_type, status, metadata) VALUES (3, 15, 5, X'"+makeMeta(3000, 0, 3003, 0, 3020, 0, 1200, 500, 300, 0, "id-3", "claude-sonnet-4-6")+"');",
+		// idx=4: CLEARED without finishedGeneratingAt -> must NOT use completedAt (0ns).
+		"INSERT INTO steps (idx, step_type, status, metadata) VALUES (4, 15, 5, X'"+makeMeta(4000, 0, 0, 0, 4050, 0, 1300, 500, 200, 0, "id-4", "claude-sonnet-4-6")+"');",
+		// idx=5: ERROR step -> DurationNs=0.
+		"INSERT INTO steps (idx, step_type, status, metadata) VALUES (5, 15, 7, X'"+makeMeta(5000, 0, 5002, 0, 5002, 0, 1400, 500, 200, 0, "id-5", "claude-sonnet-4-6")+"');",
+		// idx=6: Compaction step (step_type=23) -> IsCompaction=true.
+		"INSERT INTO steps (idx, step_type, status, metadata) VALUES (6, 23, 3, X'"+makeMeta(6000, 0, 6004, 0, 6004, 0, 1500, 500, 400, 0, "id-6", "claude-sonnet-4-6")+"');",
+		// idx=7: Image-gen step (step_type=91) -> IsImageGen=true.
+		"INSERT INTO steps (idx, step_type, status, metadata) VALUES (7, 91, 3, X'"+makeMeta(7000, 0, 7005, 0, 7005, 0, 1600, 500, 500, 0, "id-7", "claude-sonnet-4-6")+"');",
+		// idx=8,9: Duplicate response ID sharing usage -> takes max DurationNs (3s) & ORs IsCompaction.
+		"INSERT INTO steps (idx, step_type, status, metadata) VALUES (8, 15, 3, X'"+makeMeta(8000, 0, 8001, 0, 8001, 0, 1700, 500, 100, 0, "id-dup", "claude-sonnet-4-6")+"');",
+		"INSERT INTO steps (idx, step_type, status, metadata) VALUES (9, 23, 3, X'"+makeMeta(8000, 0, 8003, 0, 8003, 0, 1700, 500, 100, 0, "id-dup", "claude-sonnet-4-6")+"');",
+	)
+
+	steps, err := LoadAntigravityConversationUsage(dbPath)
+	if err != nil {
+		t.Fatalf("LoadAntigravityConversationUsage: %v", err)
+	}
+	if len(steps) != 8 {
+		t.Fatalf("expected 8 deduplicated steps, got %d (%+v)", len(steps), steps)
+	}
+	wantDur := []int64{
+		2_500_000_000,
+		1_250_000_000,
+		3_000_000_000,
+		0,
+		0,
+		4_000_000_000,
+		5_000_000_000,
+		3_000_000_000,
+	}
+	for i, w := range wantDur {
+		if steps[i].DurationNs != w {
+			t.Fatalf("step %d (idx=%d) DurationNs = %d, want %d", i, steps[i].StepIdx, steps[i].DurationNs, w)
+		}
+	}
+	if !steps[5].IsCompaction || steps[5].IsImageGen {
+		t.Fatalf("expected step 5 IsCompaction=true IsImageGen=false, got %+v", steps[5])
+	}
+	if !steps[6].IsImageGen || steps[6].IsCompaction {
+		t.Fatalf("expected step 6 IsImageGen=true IsCompaction=false, got %+v", steps[6])
+	}
+	if !steps[7].IsCompaction {
+		t.Fatalf("expected deduplicated step 7 IsCompaction=true via OR merge, got %+v", steps[7])
+	}
+}
+
+func TestServiceLimitsAndSettingsHubInvalidation(t *testing.T) {
+	tmp := t.TempDir()
+	var authCalls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v0/management/auth-files":
+			authCalls.Add(1)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"files": []any{map[string]any{
+					"id": "f-claude", "provider": "claude", "auth_index": "idx-c", "email": "c@example.com",
+				}},
+			})
+			return
+		case "/v0/management/api-call":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"status_code": 200,
+				"body":        `{"five_hour":{"utilization":20.0}}`,
+			})
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
 	svc, err := New(Options{
-		StateDir: stateDir,
-		HostID:   "host-verify",
-		Now:      func() time.Time { return now },
+		StateDir:          filepath.Join(tmp, "state"),
+		HostID:            "hostid:wiring",
+		HomeDir:           tmp,
+		HTTPClient:        srv.Client(),
+		AllowNetworkFetch: true,
+		Env: map[string]string{
+			"CODEX_HOME":                  filepath.Join(tmp, "none"),
+			"CLAUDE_CONFIG_DIR":           filepath.Join(tmp, "none"),
+			"CLAUDE_USAGE_LIMITS_DISABLE": "1",
+			"GROK_HOME":                   filepath.Join(tmp, "none"),
+			"GROK_LIMITS_DISABLE":         "1",
+			"OPENCODE_DATA_DIR":           filepath.Join(tmp, "none"),
+			"OPENCODE_LIMITS_DISABLE":     "1",
+			"CURSOR_STATE_DB":             "off",
+			"CURSOR_USAGE_DISABLE":        "1",
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := kongproto.MakeWindow(30, now, time.Local)
-	sum, err := svc.GetSummary(context.Background(), w.ToInput(true))
-	if err != nil {
+	settings, changed, err := svc.UpdateSettings(kongproto.UsageSettingsPatch{
+		LimitSources: map[string]*kongproto.LimitSourceConfig{
+			"hub-a": {Kind: "cliproxy", Label: "Hub A", URL: srv.URL, ManagementKey: "secret-1", Enabled: true},
+		},
+	})
+	if err != nil || !changed || settings.LimitSources["hub-a"].ManagementKey != "" || !settings.LimitSources["hub-a"].HasKey {
+		t.Fatalf("unexpected UpdateSettings result: changed=%v err=%v cfg=%+v", changed, err, settings.LimitSources["hub-a"])
+	}
+	_ = svc.Limits(context.Background(), false)
+	_ = svc.Limits(context.Background(), false)
+	if authCalls.Load() != 1 {
+		t.Fatalf("expected 1 cached hub probe before UpdateSettings invalidation, got %d", authCalls.Load())
+	}
+	if _, _, err := svc.UpdateSettings(kongproto.UsageSettingsPatch{
+		LimitSources: map[string]*kongproto.LimitSourceConfig{
+			"hub-a": {Kind: "cliproxy", Label: "Hub A Renamed", URL: srv.URL, Enabled: true},
+		},
+	}); err != nil {
 		t.Fatal(err)
 	}
-	var scanned, skipped, sessions int
-	for _, src := range sum.Sources {
-		if src.Fingerprint.Provider == kongproto.ProviderAntigravity && src.Status != kongproto.SourceStatusMissing {
-			scanned += src.ScannedFiles
-			skipped += src.SkippedFiles
-			sessions += src.DistinctSessions
-			t.Logf("agy source dir=%s status=%s scanned=%d skipped=%d sessions=%d",
-				src.Fingerprint.ResolvedHomePath, src.Status, src.ScannedFiles, src.SkippedFiles, src.DistinctSessions)
-		}
+	_ = svc.Limits(context.Background(), false)
+	if authCalls.Load() != 2 {
+		t.Fatalf("expected hub cache invalidation after UpdateSettings, got %d calls", authCalls.Load())
 	}
-	merged := kongproto.MergeSummaries([]kongproto.EnvSummaryInput{{ServerID: "local", ServerLabel: "Local", Summary: sum}}, nil)
-	ag := merged.Providers[kongproto.ProviderAntigravity]
-	t.Logf("Antigravity 30d: scanMs=%d scanned=%d skipped=%d sessions=%d tokens=%d cost=$%.2f unpricedRecords=%d",
-		sum.ScanDurationMs, scanned, skipped, ag.Sessions, ag.Totals.Total(), ag.CostUSD, ag.UnpricedRecords)
-	for _, m := range merged.Models {
-		if m.Provider == kongproto.ProviderAntigravity {
-			t.Logf("  agy model=%s tokens=%d cost=$%.2f unpriced=%v", m.Model, m.Totals.Total(), m.CostUSD, m.IsCostUnknown())
-		}
-	}
-	if skipped > 0 {
-		t.Fatalf("expected 0 skipped Antigravity DB files, got %d", skipped)
-	}
-	if ag.Totals.Total() == 0 {
-		t.Fatalf("expected non-zero Antigravity usage tokens")
-	}
-}
-
-func TestCollectLimitPoolsT3CodeDedupParity(t *testing.T) {
-	now := time.Date(2026, 11, 23, 2, 0, 0, 0, time.UTC)
-	weeklyReset := now.Add(4*24*time.Hour + 23*time.Hour).Format(time.RFC3339)
-	win := func(used float64) []kongproto.LimitWindow {
-		return []kongproto.LimitWindow{{
-			ID:                 "secondary",
-			Kind:               kongproto.LimitWindowWeekly,
-			Label:              "Weekly",
-			UsedPercent:        used,
-			WindowDurationMins: 7 * 24 * 60,
-			ResetsAt:           weeklyReset,
-		}}
-	}
-
-	t.Run("merges single-workspace account across hosts and preserves resetCredits/plan without doubling credits", func(t *testing.T) {
-		raw := []kongproto.HostLimitAccount{
-			{
-				ServerID:    "local",
-				ServerLabel: "MacBook",
-				Account: kongproto.ProviderAccountLimits{
-					Driver:       kongproto.ProviderCodex,
-					AccountKey:   "or@icloud.com",
-					Email:        "or@icloud.com",
-					WorkspaceID:  "acct-ws-1",
-					PlanType:     "pro",
-					CheckedAt:    now.Add(-2 * time.Minute).Format(time.RFC3339),
-					Windows:      win(21),
-					Credits:      &kongproto.AccountCredits{HasCredits: true, Balance: "9442.79"},
-					ResetCredits: &kongproto.ResetCredits{AvailableCount: 2},
-					Redeemable:   true,
-				},
-			},
-			// Second host reports fresher windows without WorkspaceID, PlanType, or ResetCredits
-			{
-				ServerID:    "remote-lab",
-				ServerLabel: "lab-pc-01",
-				Account: kongproto.ProviderAccountLimits{
-					Driver:     kongproto.ProviderCodex,
-					AccountKey: "OR@ICLOUD.COM",
-					Email:      "OR@ICLOUD.COM",
-					CheckedAt:  now.Add(-30 * time.Second).Format(time.RFC3339),
-					Windows:    win(22),
-					Credits:    &kongproto.AccountCredits{HasCredits: true, Balance: "9440.50"},
-				},
-			},
-		}
-		pools := kongproto.CollectLimitPools(raw, now)
-		if len(pools) != 1 || len(pools[0].Accounts) != 1 {
-			t.Fatalf("expected 1 deduplicated Codex account, got %+v", pools)
-		}
-		pool := pools[0]
-		if pool.TotalCreditsBalance != "9,440.50" {
-			t.Fatalf("TotalCreditsBalance = %q, want 9,440.50 (must not double-count)", pool.TotalCreditsBalance)
-		}
-		seg := pool.Windows[0].Segments[0]
-		if seg.RemainingPercent != 78 {
-			t.Fatalf("expected fresher windows (78%% left), got %d%%", seg.RemainingPercent)
-		}
-		if seg.PlanType != "pro" {
-			t.Fatalf("expected preserved PlanType=pro, got %q", seg.PlanType)
-		}
-		if seg.ResetCredits == nil || seg.ResetCredits.AvailableCount != 2 {
-			t.Fatalf("expected preserved ResetCredits=2, got %+v", seg.ResetCredits)
-		}
-		if seg.RedeemServerID != "local" {
-			t.Fatalf("RedeemServerID = %q, want local", seg.RedeemServerID)
-		}
-		if got := strings.Join(seg.ServerLabels, ", "); got != "MacBook, lab-pc-01" {
-			t.Fatalf("ServerLabels = %q, want %q", got, "MacBook, lab-pc-01")
-		}
-	})
-
-	t.Run("keeps distinct workspaces under same email apart and refuses guessing when multiple exist", func(t *testing.T) {
-		raw := []kongproto.HostLimitAccount{
-			{
-				ServerID:    "host-a",
-				ServerLabel: "Laptop",
-				Account: kongproto.ProviderAccountLimits{
-					Driver:      kongproto.ProviderCodex,
-					AccountKey:  "same@example.com",
-					Email:       "same@example.com",
-					WorkspaceID: "ws-business",
-					CheckedAt:   now.Format(time.RFC3339),
-					Windows:     win(8),
-				},
-			},
-			{
-				ServerID:    "host-a",
-				ServerLabel: "Laptop",
-				Account: kongproto.ProviderAccountLimits{
-					Driver:      kongproto.ProviderCodex,
-					AccountKey:  "same@example.com",
-					Email:       "same@example.com",
-					WorkspaceID: "ws-plus",
-					CheckedAt:   now.Format(time.RFC3339),
-					Windows:     win(26),
-				},
-			},
-			// Duplicate of ws-plus on another host -> should merge with ws-plus
-			{
-				ServerID:    "host-b",
-				ServerLabel: "Desktop",
-				Account: kongproto.ProviderAccountLimits{
-					Driver:      kongproto.ProviderCodex,
-					AccountKey:  "same@example.com",
-					Email:       "same@example.com",
-					WorkspaceID: "ws-plus",
-					CheckedAt:   now.Add(time.Minute).Format(time.RFC3339),
-					Windows:     win(27),
-				},
-			},
-			// Hub report with same email but NO workspaceId -> must stay separate because 2 workspaces are known
-			{
-				ServerID:    "host-a",
-				ServerLabel: "Laptop",
-				Account: kongproto.ProviderAccountLimits{
-					Driver:       kongproto.ProviderCodex,
-					AccountKey:   "same@example.com",
-					Email:        "same@example.com",
-					CheckedAt:    now.Format(time.RFC3339),
-					SourceID:     "hub-1",
-					SourceLabel:  "hub",
-					HubAccountID: "x.json",
-					Windows:      win(50),
-				},
-			},
-		}
-		pools := kongproto.CollectLimitPools(raw, now)
-		if len(pools) != 1 || len(pools[0].Accounts) != 3 {
-			t.Fatalf("expected 3 accounts (ws-business, merged ws-plus, ambiguous hub), got %d: %+v", len(pools[0].Accounts), pools[0].Accounts)
-		}
-	})
-
-	t.Run("includes unreadable workspace in workspace count so no-workspace report is not guessed into wrong workspace", func(t *testing.T) {
-		raw := []kongproto.HostLimitAccount{
-			{
-				ServerID:    "host-a",
-				ServerLabel: "Laptop",
-				Account: kongproto.ProviderAccountLimits{
-					Driver:      kongproto.ProviderClaude,
-					AccountKey:  "same@example.com",
-					Email:       "same@example.com",
-					WorkspaceID: "org-a",
-					CheckedAt:   now.Format(time.RFC3339),
-					Windows:     win(10),
-				},
-			},
-			{
-				ServerID:    "host-a",
-				ServerLabel: "Laptop",
-				Account: kongproto.ProviderAccountLimits{
-					Driver:            kongproto.ProviderClaude,
-					AccountKey:        "same@example.com",
-					Email:             "same@example.com",
-					WorkspaceID:       "org-b",
-					CheckedAt:         now.Format(time.RFC3339),
-					UnavailableReason: "probeFailed",
-				},
-			},
-			{
-				ServerID:    "host-a",
-				ServerLabel: "Laptop",
-				Account: kongproto.ProviderAccountLimits{
-					Driver:       kongproto.ProviderClaude,
-					AccountKey:   "same@example.com",
-					Email:        "same@example.com",
-					CheckedAt:    now.Format(time.RFC3339),
-					SourceID:     "hub-1",
-					SourceLabel:  "hub",
-					HubAccountID: "claude.json",
-					Windows:      win(30),
-				},
-			},
-		}
-		pools := kongproto.CollectLimitPools(raw, now)
-		if len(pools) != 1 || len(pools[0].Accounts) != 2 {
-			t.Fatalf("expected 2 accounts (org-a + unmerged hub), got %+v", pools)
-		}
-	})
-
-	t.Run("keeps anonymous fallback accounts separate by host and deduplicates shared remote hubs", func(t *testing.T) {
-		raw := []kongproto.HostLimitAccount{
-			{
-				ServerID:    "host-a",
-				ServerLabel: "Host A",
-				Account: kongproto.ProviderAccountLimits{
-					Driver:     kongproto.ProviderCodex,
-					AccountKey: "codex-default",
-					CheckedAt:  now.Format(time.RFC3339),
-					Windows:    win(10),
-				},
-			},
-			{
-				ServerID:    "host-b",
-				ServerLabel: "Host B",
-				Account: kongproto.ProviderAccountLimits{
-					Driver:     kongproto.ProviderCodex,
-					AccountKey: "codex-default",
-					CheckedAt:  now.Format(time.RFC3339),
-					Windows:    win(20),
-				},
-			},
-			// Same remote hub under host-local source IDs -> merges
-			{
-				ServerID:    "host-a",
-				ServerLabel: "Host A",
-				Account: kongproto.ProviderAccountLimits{
-					Driver:         kongproto.ProviderClaude,
-					AccountKey:     "hub:local-id-1:acct-1.json",
-					SourceID:       "local-id-1",
-					SourceLabel:    "Shared Hub",
-					SourceEndpoint: "https://hub.example.com",
-					HubAccountID:   "acct-1.json",
-					CheckedAt:      now.Format(time.RFC3339),
-					Windows:        win(15),
-				},
-			},
-			{
-				ServerID:    "host-b",
-				ServerLabel: "Host B",
-				Account: kongproto.ProviderAccountLimits{
-					Driver:         kongproto.ProviderClaude,
-					AccountKey:     "hub:local-id-2:acct-1.json",
-					SourceID:       "local-id-2",
-					SourceLabel:    "Shared Hub",
-					SourceEndpoint: "https://hub.example.com",
-					HubAccountID:   "acct-1.json",
-					CheckedAt:      now.Add(time.Minute).Format(time.RFC3339),
-					Windows:        win(18),
-				},
-			},
-			// Loopback hubs on two hosts stay distinct
-			{
-				ServerID:    "host-a",
-				ServerLabel: "Host A",
-				Account: kongproto.ProviderAccountLimits{
-					Driver:         kongproto.ProviderGrok,
-					AccountKey:     "hub:h1:acct-1.json",
-					SourceID:       "h1",
-					SourceLabel:    "Local Hub",
-					SourceEndpoint: "http://127.0.0.1:8317",
-					HubAccountID:   "acct-1.json",
-					CheckedAt:      now.Format(time.RFC3339),
-					Windows:        win(10),
-				},
-			},
-			{
-				ServerID:    "host-b",
-				ServerLabel: "Host B",
-				Account: kongproto.ProviderAccountLimits{
-					Driver:         kongproto.ProviderGrok,
-					AccountKey:     "hub:h1:acct-1.json",
-					SourceID:       "h1",
-					SourceLabel:    "Local Hub",
-					SourceEndpoint: "http://127.0.0.1:8317",
-					HubAccountID:   "acct-1.json",
-					CheckedAt:      now.Format(time.RFC3339),
-					Windows:        win(20),
-				},
-			},
-		}
-		pools := kongproto.CollectLimitPools(raw, now)
-		gotCounts := make(map[kongproto.ProviderKind]int)
-		for _, p := range pools {
-			gotCounts[p.Driver] = len(p.Accounts)
-		}
-		if gotCounts[kongproto.ProviderCodex] != 2 {
-			t.Fatalf("anonymous codex-default across 2 hosts should stay 2, got %d", gotCounts[kongproto.ProviderCodex])
-		}
-		if gotCounts[kongproto.ProviderClaude] != 1 {
-			t.Fatalf("shared remote hub across 2 hosts should merge to 1, got %d", gotCounts[kongproto.ProviderClaude])
-		}
-		if gotCounts[kongproto.ProviderGrok] != 2 {
-			t.Fatalf("loopback hubs across 2 hosts should stay 2, got %d", gotCounts[kongproto.ProviderGrok])
-		}
-	})
-
-	t.Run("suppresses probeFailed error when another host already provided limits for the same account", func(t *testing.T) {
-		raw := []kongproto.HostLimitAccount{
-			{
-				ServerID:    "local",
-				ServerLabel: "Local",
-				Account: kongproto.ProviderAccountLimits{
-					Driver:            kongproto.ProviderCodex,
-					AccountKey:        "or@icloud.com",
-					Email:             "or@icloud.com",
-					WorkspaceID:       "ws-shared-1",
-					CheckedAt:         now.Format(time.RFC3339),
-					UnavailableReason: "probeFailed",
-					Message:           `account/rateLimits/read: rpc error: code=-32603 message="failed to fetch codex rate limits: error sending request for url (https://chatgpt.com/backend-api/wham/usage)"`,
-				},
-			},
-			{
-				ServerID:    "lab-host",
-				ServerLabel: "kong-lab-pc-01",
-				Account: kongproto.ProviderAccountLimits{
-					Driver:      kongproto.ProviderCodex,
-					AccountKey:  "or@icloud.com",
-					Email:       "or@icloud.com",
-					WorkspaceID: "ws-shared-1",
-					CheckedAt:   now.Format(time.RFC3339),
-					Credits:     &kongproto.AccountCredits{HasCredits: true, Balance: "9442.79"},
-					Windows:     win(79),
-				},
-			},
-			{
-				ServerID:    "other-host",
-				ServerLabel: "Other Host",
-				Account: kongproto.ProviderAccountLimits{
-					Driver:            kongproto.ProviderCodex,
-					AccountKey:        "other@icloud.com",
-					Email:             "other@icloud.com",
-					WorkspaceID:       "ws-other-2",
-					CheckedAt:         now.Format(time.RFC3339),
-					UnavailableReason: "probeFailed",
-					Message:           "account/rateLimits/read: upstream failed",
-				},
-			},
-		}
-		pools := kongproto.CollectLimitPools(raw, now)
-		if len(pools) != 1 || pools[0].Driver != kongproto.ProviderCodex {
-			t.Fatalf("expected 1 Codex pool, got %+v", pools)
-		}
-		if len(pools[0].Accounts) != 1 {
-			t.Fatalf("expected 1 live Codex account, got %+v", pools[0].Accounts)
-		}
-		if len(pools[0].Errors) != 1 || !strings.Contains(pools[0].Errors[0], "Other Host:") {
-			t.Fatalf("expected only unsatisfied account error (Other Host), got %v", pools[0].Errors)
-		}
-	})
-}
-
-func TestLimitsFallsBackToFreshCodexRolloutWhenLiveProbeFails(t *testing.T) {
-	now := time.Date(2026, 11, 24, 7, 32, 0, 0, time.UTC)
-	eventTS := now.Add(-2 * time.Minute).Format(time.RFC3339)
-	futureReset := now.Add(3*24*time.Hour + 10*time.Hour).Unix()
-	pastReset := now.Add(-48 * time.Hour).Unix()
-
-	jwtPayload := base64.RawURLEncoding.EncodeToString([]byte(`{"email":"or@icloud.com","https://api.openai.com/auth":{"chatgpt_account_id":"ws-local-1","chatgpt_plan_type":"prolite"}}`))
-	authJSON := `{"auth_mode":"chatgpt","tokens":{"id_token":"hdr.` + jwtPayload + `.sig","account_id":"ws-local-1"}}`
-
-	writeRollout := func(t *testing.T, codexHome, ts string, resetsAt int64, mtime time.Time) {
-		t.Helper()
-		if err := os.MkdirAll(filepath.Join(codexHome, "sessions", "2026", "11", "24"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(codexHome, "auth.json"), []byte(authJSON), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		rolloutPath := filepath.Join(codexHome, "sessions", "2026", "11", "24", "rollout-1.jsonl")
-		line := fmt.Sprintf(
-			`{"timestamp":%q,"type":"event_msg","payload":{"type":"token_count","rate_limits":{"limit_id":"codex","plan_type":"prolite","primary":{"used_percent":79.0,"window_minutes":10080,"resets_at":%d},"credits":{"has_credits":true,"unlimited":false,"balance":"9442.792826"}}}}`+"\n",
-			ts, resetsAt,
-		)
-		if err := os.WriteFile(rolloutPath, []byte(line), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Chtimes(rolloutPath, mtime, mtime); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	makeSvc := func(t *testing.T, codexHome string, providerFn LimitsProvider) *Service {
-		t.Helper()
-		tmp := t.TempDir()
-		svc, err := New(Options{
-			StateDir: filepath.Join(tmp, "state"),
-			HomeDir:  tmp,
-			Now:      func() time.Time { return now },
-			Env: map[string]string{
-				"CODEX_HOME":                  codexHome,
-				"CLAUDE_CONFIG_DIR":           filepath.Join(tmp, "claude"),
-				"GROK_HOME":                   filepath.Join(tmp, "grok"),
-				"OPENCODE_DATA_DIR":           filepath.Join(tmp, "opencode"),
-				"ANTIGRAVITY_DATA_DIR":        filepath.Join(tmp, "antigravity"),
-				"ANTIGRAVITY_TOKEN_FILE":      "none",
-				"CURSOR_STATE_DB":             "off",
-				"CURSOR_USAGE_DISABLE":        "1",
-				"CLAUDE_USAGE_LIMITS_DISABLE": "1",
-				"GROK_LIMITS_DISABLE":         "1",
-				"OPENCODE_LIMITS_DISABLE":     "1",
-			},
-			LimitsProvider: providerFn,
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return svc
-	}
-
-	t.Run("uses fresh rollout limits when live Codex probe fails", func(t *testing.T) {
-		codexHome := filepath.Join(t.TempDir(), "codex")
-		writeRollout(t, codexHome, eventTS, futureReset, now.Add(-2*time.Minute))
-		svc := makeSvc(t, codexHome, func(context.Context, bool) []kongproto.ProviderAccountLimits {
-			return []kongproto.ProviderAccountLimits{{
-				Driver:            kongproto.ProviderCodex,
-				AccountKey:        "or@icloud.com",
-				Email:             "or@icloud.com",
-				WorkspaceID:       "ws-local-1",
-				AuthMode:          "chatgpt",
-				CheckedAt:         now.Format(time.RFC3339),
-				UnavailableReason: "probeFailed",
-				Message:           `account/rateLimits/read: rpc error: code=-32603 message="failed to fetch codex rate limits: error sending request for url (https://chatgpt.com/backend-api/wham/usage)"`,
-			}}
-		})
-		snap := svc.Limits(context.Background(), true)
-		if len(snap.Accounts) != 1 {
-			t.Fatalf("expected 1 codex account, got %+v", snap.Accounts)
-		}
-		acc := snap.Accounts[0]
-		if acc.UnavailableReason != "" || acc.Message != "" {
-			t.Fatalf("expected rollout fallback to clear probeFailed error, got %+v", acc)
-		}
-		if len(acc.Windows) != 1 || acc.Windows[0].UsedPercent != 79 {
-			t.Fatalf("expected rollout weekly window at 79%%, got %+v", acc.Windows)
-		}
-		if acc.Credits == nil || acc.Credits.Balance != "9442.79" {
-			t.Fatalf("expected rollout credits 9442.79, got %+v", acc.Credits)
-		}
-		if acc.CheckedAt != eventTS {
-			t.Fatalf("expected rollout event timestamp %q for CheckedAt (not fake now), got %q", eventTS, acc.CheckedAt)
-		}
-	})
-
-	t.Run("keeps probeFailed when rollout limits are stale and expired", func(t *testing.T) {
-		codexHome := filepath.Join(t.TempDir(), "codex")
-		staleTS := now.Add(-72 * time.Hour).Format(time.RFC3339)
-		writeRollout(t, codexHome, staleTS, pastReset, now.Add(-72*time.Hour))
-		svc := makeSvc(t, codexHome, func(context.Context, bool) []kongproto.ProviderAccountLimits {
-			return []kongproto.ProviderAccountLimits{{
-				Driver:            kongproto.ProviderCodex,
-				AccountKey:        "or@icloud.com",
-				Email:             "or@icloud.com",
-				WorkspaceID:       "ws-local-1",
-				AuthMode:          "chatgpt",
-				CheckedAt:         now.Format(time.RFC3339),
-				UnavailableReason: "probeFailed",
-				Message:           "account/rateLimits/read: error sending request",
-			}}
-		})
-		snap := svc.Limits(context.Background(), true)
-		if len(snap.Accounts) != 1 || snap.Accounts[0].UnavailableReason != "probeFailed" {
-			t.Fatalf("expected stale rollout to be ignored and probeFailed preserved, got %+v", snap.Accounts)
-		}
-	})
-
-	t.Run("does not replace apiKey unavailable state with rollout limits", func(t *testing.T) {
-		codexHome := filepath.Join(t.TempDir(), "codex")
-		writeRollout(t, codexHome, eventTS, futureReset, now.Add(-2*time.Minute))
-		svc := makeSvc(t, codexHome, func(context.Context, bool) []kongproto.ProviderAccountLimits {
-			return []kongproto.ProviderAccountLimits{{
-				Driver:            kongproto.ProviderCodex,
-				AccountKey:        "codex-default",
-				AuthMode:          "apikey",
-				CheckedAt:         now.Format(time.RFC3339),
-				UnavailableReason: "apiKey",
-			}}
-		})
-		snap := svc.Limits(context.Background(), true)
-		if len(snap.Accounts) != 1 || snap.Accounts[0].UnavailableReason != "apiKey" || len(snap.Accounts[0].Windows) != 0 {
-			t.Fatalf("expected apiKey state preserved, got %+v", snap.Accounts)
-		}
-	})
 }

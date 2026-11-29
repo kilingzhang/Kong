@@ -1,4 +1,4 @@
-package usagesvc
+package limits
 
 import (
 	"bytes"
@@ -74,15 +74,15 @@ func ReadCodexAuthIdentity(codexHome string) (email, accountID, plan, authMode s
 	return email, accountID, plan, authMode
 }
 
-func (s *Service) readCodexAuthIdentity() (email, accountID, plan, authMode string) {
-	codexHome := s.getenv("CODEX_HOME")
+func (m *Manager) readCodexAuthIdentity() (email, accountID, plan, authMode string) {
+	codexHome := m.getenv("CODEX_HOME")
 	if codexHome == "" {
-		if s.homeDir == "" {
+		if m.homeDir == "" {
 			return "", "", "", ""
 		}
-		codexHome = filepath.Join(s.homeDir, ".codex")
+		codexHome = filepath.Join(m.homeDir, ".codex")
 	} else {
-		codexHome = s.expandPath(codexHome)
+		codexHome = m.expandPath(codexHome)
 	}
 	return ReadCodexAuthIdentity(codexHome)
 }
@@ -111,15 +111,15 @@ type codexRolloutCredits struct {
 	Balance    string `json:"balance"`
 }
 
-func (s *Service) readFallbackCodexRolloutLimits() []kongproto.ProviderAccountLimits {
-	codexHome := s.getenv("CODEX_HOME")
+func (m *Manager) readFallbackCodexRolloutLimits() []kongproto.ProviderAccountLimits {
+	codexHome := m.getenv("CODEX_HOME")
 	if codexHome == "" {
-		if s.homeDir == "" {
+		if m.homeDir == "" {
 			return nil
 		}
-		codexHome = filepath.Join(s.homeDir, ".codex")
+		codexHome = filepath.Join(m.homeDir, ".codex")
 	} else {
-		codexHome = s.expandPath(codexHome)
+		codexHome = m.expandPath(codexHome)
 	}
 	sessRoot := filepath.Join(codexHome, "sessions")
 	type fileInfoEntry struct {
@@ -238,7 +238,7 @@ func (s *Service) readFallbackCodexRolloutLimits() []kongproto.ProviderAccountLi
 				continue
 			}
 
-			email, accountID, authPlan, authMode := s.readCodexAuthIdentity()
+			email, accountID, authPlan, authMode := m.readCodexAuthIdentity()
 			plan := strings.TrimSpace(rl.PlanType)
 			if plan == "" {
 				plan = authPlan
@@ -258,7 +258,7 @@ func (s *Service) readFallbackCodexRolloutLimits() []kongproto.ProviderAccountLi
 					Balance:    kongproto.NormalizeCreditsBalance(rl.Credits.Balance),
 				}
 			}
-			checkedAt := parseRolloutTimestamp(row.Timestamp, fi.mtime, s.now())
+			checkedAt := parseRolloutTimestamp(row.Timestamp, fi.mtime, m.now())
 			return []kongproto.ProviderAccountLimits{{
 				Driver:      kongproto.ProviderCodex,
 				AccountKey:  key,

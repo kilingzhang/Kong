@@ -77,10 +77,10 @@ func (d *Driver) applyAntigravityRewind(ctx context.Context, sess agentproto.Ses
 
 type matchedAntigravityParent struct {
 	project agentproto.Project
-	summary agentsvc.AntigravityConversationSummary
+	summary AntigravityConversationSummary
 }
 
-func (d *Driver) collectExternalAntigravityThreads(snap agentproto.IndexSnapshot, projectID string) ([]matchedAntigravityParent, []agentsvc.AntigravityConversationSummary, error) {
+func (d *Driver) collectExternalAntigravityThreads(snap agentproto.IndexSnapshot, projectID string) ([]matchedAntigravityParent, []AntigravityConversationSummary, error) {
 	projByPath, _, err := agentsvc.ExternalTargetProjectsByPath(snap, projectID)
 	if err != nil {
 		return nil, nil, err
@@ -90,13 +90,13 @@ func (d *Driver) collectExternalAntigravityThreads(snap agentproto.IndexSnapshot
 	if homeDir == "" {
 		homeDir, _ = os.UserHomeDir()
 	}
-	summaries, err := agentsvc.ScanAntigravityConversationSummaries(d.svc.StateDir(), homeDir)
+	summaries, err := ScanAntigravityConversationSummaries(d.svc.StateDir(), homeDir)
 	if err != nil {
 		return nil, nil, err
 	}
 
 	var parents []matchedAntigravityParent
-	var children []agentsvc.AntigravityConversationSummary
+	var children []AntigravityConversationSummary
 	for _, sum := range summaries {
 		if sum.ParentConversationID != "" {
 			children = append(children, sum)
@@ -391,4 +391,3 @@ func repairSubagentClientReadStatusLocked(ts *agyActiveTurnState, u agyRawToolUp
 		ts.repairedClientReadIDs[u.ToolCallID] = true
 	}
 }
-

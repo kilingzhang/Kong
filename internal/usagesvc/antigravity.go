@@ -3,10 +3,11 @@ package usagesvc
 import (
 	"fmt"
 	"kong/internal/kongproto"
+	"kong/internal/protowire"
+	"kong/internal/sqlitero"
 	"regexp"
 	"sort"
 	"strings"
-	"unicode/utf8"
 )
 
 var (
@@ -126,155 +127,12 @@ func rememberAntigravityModel(models map[int64]*string, id int64, model *string)
 	models[id] = nil
 }
 
-type protoFieldVal struct {
-	numVal int64
-	isNum  bool
-	bytes  []byte
-	isByte bool
-}
-
-type protoFieldMap map[int][]protoFieldVal
-
-func readProtoVarint(b []byte, offset *int) (int64, bool, error) {
-	var val uint64
-	for shift := 0; shift < 70; shift += 7 {
-		if *offset >= len(b) || (shift == 63 && b[*offset] > 1) {
-			return 0, false, fmt.Errorf("invalid antigravity protobuf varint")
-		}
-		by := b[*offset]
-		*offset++
-		val |= uint64(by&0x7f) << shift
-		if by < 0x80 {
-			const maxSafeJS = uint64(1)<<53 - 1
-			if val > maxSafeJS {
-				return 0, false, nil
-			}
-			return int64(val), true, nil
-		}
-	}
-	return 0, false, fmt.Errorf("invalid antigravity protobuf varint")
-}
-
-func parseProtoFields(b []byte) (protoFieldMap, error) {
-	out := make(protoFieldMap)
-	off := 0
-	for off < len(b) {
-		tag, ok, err := readProtoVarint(b, &off)
-		if err != nil {
-			return nil, err
-		}
-		if !ok || tag <= 0 {
-			return nil, fmt.Errorf("invalid protobuf field tag")
-		}
-		num := int(tag >> 3)
-		wire := int(tag & 7)
-		if num <= 0 {
-			return nil, fmt.Errorf("invalid protobuf field number")
-		}
-		switch wire {
-		case 0:
-			v, vOK, err := readProtoVarint(b, &off)
-			if err != nil {
-				return nil, err
-			}
-			out[num] = append(out[num], protoFieldVal{numVal: v, isNum: vOK})
-		case 1, 5, 2:
-			var length int
-			if wire == 2 {
-				l, lOK, err := readProtoVarint(b, &off)
-				if err != nil {
-					return nil, err
-				}
-				if !lOK || l < 0 {
-					return nil, fmt.Errorf("invalid protobuf field length")
-				}
-				length = int(l)
-			} else if wire == 1 {
-				length = 8
-			} else {
-				length = 4
-			}
-			if length > len(b)-off {
-				return nil, fmt.Errorf("truncated protobuf field")
-			}
-			sub := b[off : off+length]
-			off += length
-			if wire != 2 {
-				continue
-			}
-			out[num] = append(out[num], protoFieldVal{bytes: sub, isByte: true})
-		default:
-			return nil, fmt.Errorf("unsupported protobuf wire type %d", wire)
-		}
-	}
-	return out, nil
-}
-
-func protoNumberAt(m protoFieldMap, key int) int64 {
-	entries := m[key]
-	if len(entries) > 0 && entries[0].isNum {
-		return entries[0].numVal
-	}
-	return 0
-}
-
-func protoBytesAt(m protoFieldMap, key int) []byte {
-	entries := m[key]
-	if len(entries) > 0 && entries[0].isByte {
-		return entries[0].bytes
-	}
-	return nil
-}
-
-func protoNested(m protoFieldMap, key int) (protoFieldMap, error) {
-	b := protoBytesAt(m, key)
-	if b == nil {
-		return nil, nil
-	}
-	return parseProtoFields(b)
-}
-
-func protoTextAt(m protoFieldMap, key int) (string, error) {
-	b := protoBytesAt(m, key)
-	if b == nil {
-		return "", nil
-	}
-	if !utf8.Valid(b) {
-		return "", fmt.Errorf("invalid utf-8 in antigravity protobuf string")
-	}
-	return strings.TrimSpace(string(b)), nil
-}
-
-func protoTimestampMs(m protoFieldMap) *int64 {
-	if m == nil {
-		return nil
-	}
-	sec := protoNumberAt(m, 1)
-	if sec <= 0 {
-		return nil
-	}
-	ms := sec*1000 + protoNumberAt(m, 2)/1_000_000
-	return &ms
-}
-
 const (
 	agyCheckpointStepType    = 23
 	agyGenerateImageStepType = 91
 	agyStepStatusDone        = 3
 	agyStepStatusCleared     = 5
 )
-
-func protoTimestampNs(m protoFieldMap) *int64 {
-	if m == nil {
-		return nil
-	}
-	sec := protoNumberAt(m, 1)
-	if sec <= 0 {
-		return nil
-	}
-	ns := sec*1_000_000_000 + protoNumberAt(m, 2)
-	return &ns
-}
 
 type antigravityMeta struct {
 	model           string
@@ -283,27 +141,27 @@ type antigravityMeta struct {
 	createdAtNs     *int64
 	finishedGenAtNs *int64
 	completedAtNs   *int64
-	usages          []protoFieldMap
+	usages          []protowire.Fields
 }
 
 func decodeAntigravityMetadata(raw []byte, step bool) (antigravityMeta, error) {
-	root, err := parseProtoFields(raw)
+	root, err := protowire.Parse(raw)
 	if err != nil {
 		return antigravityMeta{}, err
 	}
-	if !step && protoBytesAt(root, 1) == nil {
+	if !step && protowire.BytesAt(root, 1) == nil {
 		return antigravityMeta{}, fmt.Errorf("missing antigravity generation metadata")
 	}
 	data := root
 	if !step {
-		data, err = protoNested(root, 1)
+		data, err = protowire.Nested(root, 1)
 		if err != nil {
 			return antigravityMeta{}, err
 		}
 	}
 	modelMsg := data
 	if step {
-		modelMsg, err = protoNested(data, 24)
+		modelMsg, err = protowire.Nested(data, 24)
 		if err != nil {
 			return antigravityMeta{}, err
 		}
@@ -316,27 +174,27 @@ func decodeAntigravityMetadata(raw []byte, step bool) (antigravityMeta, error) {
 		retryFieldNum = 28
 	}
 
-	var primaryUsage protoFieldMap
-	if ub := protoBytesAt(data, usageFieldNum); ub != nil {
-		primaryUsage, err = parseProtoFields(ub)
+	var primaryUsage protowire.Fields
+	if ub := protowire.BytesAt(data, usageFieldNum); ub != nil {
+		primaryUsage, err = protowire.Parse(ub)
 		if err != nil {
 			return antigravityMeta{}, err
 		}
 	}
-	var usages []protoFieldMap
+	var usages []protowire.Fields
 	if primaryUsage != nil {
 		usages = append(usages, primaryUsage)
 	}
 	for _, retry := range data[retryFieldNum] {
-		if !retry.isByte {
+		if !retry.IsByte {
 			return antigravityMeta{}, fmt.Errorf("invalid retry metadata")
 		}
-		rf, err := parseProtoFields(retry.bytes)
+		rf, err := protowire.Parse(retry.Bytes)
 		if err != nil {
 			return antigravityMeta{}, err
 		}
-		if rb := protoBytesAt(rf, 2); rb != nil {
-			ru, err := parseProtoFields(rb)
+		if rb := protowire.BytesAt(rf, 2); rb != nil {
+			ru, err := protowire.Parse(rb)
 			if err != nil {
 				return antigravityMeta{}, err
 			}
@@ -350,11 +208,11 @@ func decodeAntigravityMetadata(raw []byte, step bool) (antigravityMeta, error) {
 		nameField1, nameField2 = 12, 8
 		modelIDField = 1
 	}
-	rawName1, err := protoTextAt(modelMsg, nameField1)
+	rawName1, err := protowire.TextAt(modelMsg, nameField1)
 	if err != nil {
 		return antigravityMeta{}, err
 	}
-	rawName2, err := protoTextAt(modelMsg, nameField2)
+	rawName2, err := protowire.TextAt(modelMsg, nameField2)
 	if err != nil {
 		return antigravityMeta{}, err
 	}
@@ -375,42 +233,42 @@ func decodeAntigravityMetadata(raw []byte, step bool) (antigravityMeta, error) {
 		}
 	}
 
-	modelID := protoNumberAt(modelMsg, modelIDField)
+	modelID := protowire.NumberAt(modelMsg, modelIDField)
 	if modelID == 0 && primaryUsage != nil {
-		modelID = protoNumberAt(primaryUsage, 1)
+		modelID = protowire.NumberAt(primaryUsage, 1)
 	}
 
 	var tsMs, createdAtNs, finishedGenAtNs, completedAtNs *int64
 	if step {
-		createdMsg, err := protoNested(data, 1)
+		createdMsg, err := protowire.Nested(data, 1)
 		if err != nil {
 			return antigravityMeta{}, err
 		}
-		finishedMsg, err := protoNested(data, 7)
+		finishedMsg, err := protowire.Nested(data, 7)
 		if err != nil {
 			return antigravityMeta{}, err
 		}
-		completedMsg, err := protoNested(data, 8)
+		completedMsg, err := protowire.Nested(data, 8)
 		if err != nil {
 			return antigravityMeta{}, err
 		}
-		createdAtNs = protoTimestampNs(createdMsg)
-		finishedGenAtNs = protoTimestampNs(finishedMsg)
-		completedAtNs = protoTimestampNs(completedMsg)
-		tsMs = protoTimestampMs(completedMsg)
+		createdAtNs = protowire.TimestampNs(createdMsg)
+		finishedGenAtNs = protowire.TimestampNs(finishedMsg)
+		completedAtNs = protowire.TimestampNs(completedMsg)
+		tsMs = protowire.TimestampMs(completedMsg)
 		if tsMs == nil {
-			tsMs = protoTimestampMs(createdMsg)
+			tsMs = protowire.TimestampMs(createdMsg)
 		}
 	} else {
-		sub, err := protoNested(data, 9)
+		sub, err := protowire.Nested(data, 9)
 		if err != nil {
 			return antigravityMeta{}, err
 		}
-		tsMsg, err := protoNested(sub, 4)
+		tsMsg, err := protowire.Nested(sub, 4)
 		if err != nil {
 			return antigravityMeta{}, err
 		}
-		tsMs = protoTimestampMs(tsMsg)
+		tsMs = protowire.TimestampMs(tsMsg)
 	}
 
 	return antigravityMeta{
@@ -452,29 +310,29 @@ type antigravityIndexedMeta struct {
 }
 
 func readAntigravityDB(path, sessionID string, fallbackTimestampMs int64) (*cachedAntigravityDB, error) {
-	db, err := openSQLiteRO(path)
+	db, err := sqlitero.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer db.Close()
 
-	genTbl, hasGen := db.table("gen_metadata")
-	stepsTbl, hasSteps := db.table("steps")
+	genTbl, hasGen := db.Table("gen_metadata")
+	stepsTbl, hasSteps := db.Table("steps")
 	if !hasGen && !hasSteps {
 		return nil, fmt.Errorf("missing gen_metadata and steps tables in %s", path)
 	}
 
-	readMetaTable := func(tbl sqliteTableInfo, dataColName string, step bool) ([]antigravityIndexedMeta, error) {
-		idxCol, okIdx := tbl.colIndex["idx"]
-		dataCol, okData := tbl.colIndex[dataColName]
+	readMetaTable := func(tbl sqlitero.TableInfo, dataColName string, step bool) ([]antigravityIndexedMeta, error) {
+		idxCol, okIdx := tbl.ColIndex["idx"]
+		dataCol, okData := tbl.ColIndex[dataColName]
 		if !okIdx || !okData {
 			return nil, fmt.Errorf("missing columns in %s", path)
 		}
 		typeCol, hasType := -1, false
 		statusCol, hasStatus := -1, false
 		if step {
-			typeCol, hasType = tbl.colIndex["step_type"]
-			statusCol, hasStatus = tbl.colIndex["status"]
+			typeCol, hasType = tbl.ColIndex["step_type"]
+			statusCol, hasStatus = tbl.ColIndex["status"]
 		}
 		maxCol := max(idxCol, dataCol)
 		if hasType {
@@ -484,8 +342,8 @@ func readAntigravityDB(path, sessionID string, fallbackTimestampMs int64) (*cach
 			maxCol = max(maxCol, statusCol)
 		}
 		var out []antigravityIndexedMeta
-		err := db.scanTableCols(tbl.rootPage, maxCol, tbl.rowidAliasCol, func(rowID int64, cols []sqliteValue) error {
-			if dataCol >= len(cols) || cols[dataCol].isNull() {
+		err := db.ScanTableCols(tbl.RootPage, maxCol, tbl.RowidAliasCol, func(rowID int64, cols []sqlitero.Value) error {
+			if dataCol >= len(cols) || cols[dataCol].IsNull() {
 				if step {
 					return nil
 				}
@@ -493,15 +351,15 @@ func readAntigravityDB(path, sessionID string, fallbackTimestampMs int64) (*cach
 			}
 			var idxVal int64
 			var ok bool
-			if idxCol < len(cols) && !cols[idxCol].isNull() {
-				idxVal, ok = cols[idxCol].int64Val()
-			} else if idxCol == tbl.rowidAliasCol {
+			if idxCol < len(cols) && !cols[idxCol].IsNull() {
+				idxVal, ok = cols[idxCol].Int64()
+			} else if idxCol == tbl.RowidAliasCol {
 				idxVal, ok = rowID, true
 			}
 			if !ok {
 				return fmt.Errorf("non-numeric idx in %s", path)
 			}
-			raw, ok := cols[dataCol].blobVal()
+			raw, ok := cols[dataCol].Blob()
 			if !ok {
 				return fmt.Errorf("non-blob metadata in %s", path)
 			}
@@ -510,13 +368,13 @@ func readAntigravityDB(path, sessionID string, fallbackTimestampMs int64) (*cach
 				return err
 			}
 			var stepType, stepStatus int64
-			if hasType && typeCol < len(cols) && !cols[typeCol].isNull() {
-				if v, ok := cols[typeCol].int64Val(); ok {
+			if hasType && typeCol < len(cols) && !cols[typeCol].IsNull() {
+				if v, ok := cols[typeCol].Int64(); ok {
 					stepType = v
 				}
 			}
-			if hasStatus && statusCol < len(cols) && !cols[statusCol].isNull() {
-				if v, ok := cols[statusCol].int64Val(); ok {
+			if hasStatus && statusCol < len(cols) && !cols[statusCol].IsNull() {
+				if v, ok := cols[statusCol].Int64(); ok {
 					stepStatus = v
 				}
 			}
@@ -546,25 +404,25 @@ func readAntigravityDB(path, sessionID string, fallbackTimestampMs int64) (*cach
 	}
 
 	var trajectoryTs *int64
-	if trajTbl, hasTraj := db.table("trajectory_metadata_blob"); hasTraj {
-		if dataCol, ok := trajTbl.colIndex["data"]; ok {
-			if err := db.scanTableCols(trajTbl.rootPage, dataCol, trajTbl.rowidAliasCol, func(_ int64, cols []sqliteValue) error {
+	if trajTbl, hasTraj := db.Table("trajectory_metadata_blob"); hasTraj {
+		if dataCol, ok := trajTbl.ColIndex["data"]; ok {
+			if err := db.ScanTableCols(trajTbl.RootPage, dataCol, trajTbl.RowidAliasCol, func(_ int64, cols []sqlitero.Value) error {
 				if trajectoryTs != nil || dataCol >= len(cols) {
 					return nil
 				}
-				raw, ok := cols[dataCol].blobVal()
+				raw, ok := cols[dataCol].Blob()
 				if !ok {
 					return fmt.Errorf("invalid trajectory_metadata_blob in %s", path)
 				}
-				msg, err := parseProtoFields(raw)
+				msg, err := protowire.Parse(raw)
 				if err != nil {
 					return err
 				}
-				nestedMsg, err := protoNested(msg, 2)
+				nestedMsg, err := protowire.Nested(msg, 2)
 				if err != nil {
 					return err
 				}
-				trajectoryTs = protoTimestampMs(nestedMsg)
+				trajectoryTs = protowire.TimestampMs(nestedMsg)
 				return nil
 			}); err != nil {
 				return nil, err
@@ -621,7 +479,7 @@ func buildAntigravityCandidates(
 		for idxPos, item := range src.entries {
 			entry := item.entry
 			for uIdx, usage := range entry.usages {
-				modelID := protoNumberAt(usage, 1)
+				modelID := protowire.NumberAt(usage, 1)
 				if modelID == 0 {
 					modelID = entry.modelID
 				}
@@ -637,13 +495,13 @@ func buildAntigravityCandidates(
 					}
 				}
 
-				outTok := max(protoNumberAt(usage, 3), protoNumberAt(usage, 9)+protoNumberAt(usage, 10))
+				outTok := max(protowire.NumberAt(usage, 3), protowire.NumberAt(usage, 9)+protowire.NumberAt(usage, 10))
 				totals := kongproto.TokenTotals{
-					UncachedInputTokens: protoNumberAt(usage, 2),
-					CachedInputTokens:   protoNumberAt(usage, 5),
-					CacheCreationTokens: protoNumberAt(usage, 4),
+					UncachedInputTokens: protowire.NumberAt(usage, 2),
+					CachedInputTokens:   protowire.NumberAt(usage, 5),
+					CacheCreationTokens: protowire.NumberAt(usage, 4),
 					OutputTokens:        outTok,
-					ReasoningTokens:     min(outTok, protoNumberAt(usage, 9)),
+					ReasoningTokens:     min(outTok, protowire.NumberAt(usage, 9)),
 				}
 				if totals.UncachedInputTokens+totals.CachedInputTokens+totals.CacheCreationTokens+totals.OutputTokens == 0 {
 					continue
@@ -651,7 +509,7 @@ func buildAntigravityCandidates(
 
 				var keys []string
 				for _, kField := range []int{11, 12, 7} {
-					if id, err := protoTextAt(usage, kField); err == nil && id != "" {
+					if id, err := protowire.TextAt(usage, kField); err == nil && id != "" {
 						keys = append(keys, fmt.Sprintf("antigravity:%d:%s", kField, id))
 					}
 				}

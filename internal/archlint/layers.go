@@ -76,19 +76,22 @@ var foundationInfraPkgs = map[string]bool{
 	"internal/notices":         true,
 	"internal/pathfmt":         true,
 	"internal/promptref":       true,
+	"internal/protowire":       true,
 	"internal/redact":          true,
 	"internal/resourcediag":    true,
 	"internal/speech":          true,
+	"internal/sqlitero":        true,
 	"internal/translate":       true,
 	"internal/workshopslot":    true,
 }
 
 var domainPkgs = map[string]bool{
-	"internal/agentsvc":   true,
-	"internal/devicesvc":  true,
-	"internal/remotehost": true,
-	"internal/termsvc":    true,
-	"internal/usagesvc":   true,
+	"internal/agentsvc":        true,
+	"internal/devicesvc":       true,
+	"internal/remotehost":      true,
+	"internal/termsvc":         true,
+	"internal/usagesvc":        true,
+	"internal/usagesvc/limits": true,
 }
 
 var driverPkgs = map[string]bool{
@@ -354,7 +357,9 @@ func validateLayerEdge(srcPkg string, src pkgRole, dstPkg string, dst pkgRole) (
 		if dst.layer == layerFoundation {
 			return "", "", false
 		}
-		if dst.layer == layerDomain && srcPkg == "internal/agentsvc" && dstPkg == "internal/usagesvc" {
+		if dst.layer == layerDomain &&
+			((srcPkg == "internal/agentsvc" && (dstPkg == "internal/usagesvc" || dstPkg == "internal/usagesvc/limits")) ||
+				(srcPkg == "internal/usagesvc" && dstPkg == "internal/usagesvc/limits")) {
 			return "", "", false
 		}
 		return fmt.Sprintf("L1 领域层越界：%s (%s) 禁止导入 %s (%s)", srcPkg, src.name, dstPkg, dst.name),

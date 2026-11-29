@@ -382,7 +382,7 @@ Kong/
 - [x] **Stage 2.3**：迁出剩余 7 个 `codex`/`acp`/`fake` 残留文件并由 `archlint` 锁定 `L1` 根包零引擎前缀文件
 - [x] **Stage 3.1**：合并 `internal/extbridge` 与 `internal/nodebridge`，通过 Deletion Test 删除 `ext_view_bridge.go` 壳文件
 - [x] **Stage 3.2**：将 `internal/devicesvc/ssh_host.go` 私有 SSH 栈与重连循环并入 `kongd` `peer_nodes` + `sshtunnel`，统一模拟器与多机节点命名
-- [ ] **Stage 3.3**：清理与压缩 `internal/usagesvc`（2.2 万行 → `<= 1 万行`）
+- [x] **Stage 3.3**：清理与压缩 `internal/usagesvc`（2.2 万行 → `<= 1 万行`）
 - [ ] **Stage 4 (Wave 1–4)**：根包迁出 `internal/ui/{remotedesktop,explorer,settings,usage,creation,simdevices,devices}`
 - [ ] **Stage 4 (Wave 5–6)**：根包迁出 `internal/ui/chat` 与 `internal/ui/shell`，将根目录 `package main` 压至 `<= 2 万行` / `<= 40` 生产文件
 - [ ] **Stage 5.1**：按三层去重原则裁剪旧重复测试，测试总量压至 `<= 13 万行` 并加入 `1,500` 行告警线

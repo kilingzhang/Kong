@@ -1,6 +1,6 @@
 //go:build unix
 
-package usagesvc
+package limits
 
 import (
 	"context"

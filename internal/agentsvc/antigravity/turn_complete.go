@@ -25,7 +25,7 @@ type agyClassifiedTurnOutcome struct {
 	inactivityTimedOut bool
 	restartInterrupted bool
 	preserveBackground bool
-	inspectedOutcome   *agentsvc.AntigravityTurnErrorOutcome
+	inspectedOutcome   *AntigravityTurnErrorOutcome
 }
 
 func (d *Driver) classifyAntigravityTurnOutcome(
@@ -84,7 +84,7 @@ func (d *Driver) classifyAntigravityTurnOutcome(
 		}
 	default:
 		if !superseded {
-			var outcome *agentsvc.AntigravityTurnErrorOutcome
+			var outcome *AntigravityTurnErrorOutcome
 			if ts.preInspectedChecked {
 				outcome = ts.preInspectedOutcome
 			} else {
@@ -117,7 +117,7 @@ func (d *Driver) recordAntigravityTurnDetachedAndWakeup(args agyDetachedTurnReco
 	ts := args.ts
 	latestStepIdx := int64(-1)
 	if ts.dbPath != "" {
-		if idx, idxErr := agentsvc.InspectAntigravityMaxStepIndex(ts.dbPath); idxErr == nil && idx >= 0 {
+		if idx, idxErr := InspectAntigravityMaxStepIndex(ts.dbPath); idxErr == nil && idx >= 0 {
 			latestStepIdx = idx
 		}
 	}
@@ -655,7 +655,7 @@ func (d *Driver) ensureAntigravityOutOfTurnState(threadID string) *agyActiveTurn
 	if client.spec.ACPDir != "" && isSafeAntigravityThreadID(tid) {
 		dbPath = filepath.Join(client.spec.ACPDir, "conversations", tid+".db")
 		if preStepIdx < 0 {
-			if idx, idxErr := agentsvc.InspectAntigravityMaxStepIndex(dbPath); idxErr == nil {
+			if idx, idxErr := InspectAntigravityMaxStepIndex(dbPath); idxErr == nil {
 				preStepIdx = idx
 			}
 		}

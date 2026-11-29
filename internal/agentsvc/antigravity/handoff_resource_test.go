@@ -264,7 +264,6 @@ func TestAntigravityForkRewindAndLegacyDigestBudgetAlignment(t *testing.T) {
 	})
 }
 
-
 func TestResourceProtectionAntigravityRetainsNativeSessionAndDrainsFIFO(t *testing.T) {
 	peer := newMockACPPeer(t)
 	svc, _ := setupIsolatedAntigravityService(t, peer, nil)
@@ -638,4 +637,3 @@ func TestAntigravitySourceBusySkipsForkAndPromptErrorRestoresContext(t *testing.
 		t.Fatalf("expected retry prompt to still include portable handoff context; prompts=%d", len(gotPrompts))
 	}
 }
-

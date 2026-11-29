@@ -399,7 +399,7 @@ func (d *Driver) registerAndEmitAntigravityTurnStart(
 	preStepIdx := int64(-1)
 	if client.spec.ACPDir != "" && isSafeAntigravityThreadID(threadID) {
 		dbPath = filepath.Join(client.spec.ACPDir, "conversations", threadID+".db")
-		if idx, idxErr := agentsvc.InspectAntigravityMaxStepIndex(dbPath); idxErr == nil {
+		if idx, idxErr := InspectAntigravityMaxStepIndex(dbPath); idxErr == nil {
 			preStepIdx = idx
 		}
 	}

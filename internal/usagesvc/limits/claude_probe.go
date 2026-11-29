@@ -1,4 +1,4 @@
-package usagesvc
+package limits
 
 import (
 	"bufio"
@@ -20,11 +20,11 @@ import (
 	"time"
 )
 
-func (s *Service) claudeCLIUsageProbeDetailed(ctx context.Context) (usageRaw map[string]any, subType string, email string, status claudeCLIProbeStatus) {
-	if s.getenv("CLAUDE_CLI_PROBE_DISABLE") == "1" {
+func (m *Manager) claudeCLIUsageProbeDetailed(ctx context.Context) (usageRaw map[string]any, subType string, email string, status claudeCLIProbeStatus) {
+	if m.getenv("CLAUDE_CLI_PROBE_DISABLE") == "1" {
 		return nil, "", "", claudeCLIProbeUnsupported
 	}
-	bin := s.resolveClaudeProbeBinaryPath(ctx)
+	bin := m.resolveClaudeProbeBinaryPath(ctx)
 	if bin == "" {
 		return nil, "", "", claudeCLIProbeUnsupported
 	}
@@ -47,7 +47,7 @@ func (s *Service) claudeCLIUsageProbeDetailed(ctx context.Context) (usageRaw map
 	}
 	cmd := exec.CommandContext(probeCtx, bin, args...)
 	hideCmdWindow(cmd)
-	cmd.Env = s.buildClaudeProbeCommandEnv()
+	cmd.Env = m.buildClaudeProbeCommandEnv()
 	cmd.Stderr = io.Discard
 
 	stdin, err := cmd.StdinPipe()
@@ -72,13 +72,13 @@ func (s *Service) claudeCLIUsageProbeDetailed(ctx context.Context) (usageRaw map
 	return readClaudeProbeControlStream(stdin, stdout)
 }
 
-func (s *Service) resolveClaudeProbeBinaryPath(ctx context.Context) string {
-	bin := s.claudeBin
-	if bin == "" && s.claudeBinResolver != nil {
-		bin = strings.TrimSpace(s.claudeBinResolver(ctx))
+func (m *Manager) resolveClaudeProbeBinaryPath(ctx context.Context) string {
+	bin := m.claudeBin
+	if bin == "" && m.claudeBinResolver != nil {
+		bin = strings.TrimSpace(m.claudeBinResolver(ctx))
 	}
 	if bin == "" {
-		bin = s.getenv("CLAUDE_BINARY_PATH")
+		bin = m.getenv("CLAUDE_BINARY_PATH")
 	}
 	if bin != "" {
 		return bin
@@ -89,22 +89,22 @@ func (s *Service) resolveClaudeProbeBinaryPath(ctx context.Context) string {
 	}
 	var candidates []string
 	if runtime.GOOS == "windows" {
-		if appData := strings.TrimSpace(s.getenv("APPDATA")); appData != "" {
+		if appData := strings.TrimSpace(m.getenv("APPDATA")); appData != "" {
 			candidates = append(candidates,
 				filepath.Join(appData, "npm", "claude.cmd"),
 				filepath.Join(appData, "npm", "claude.exe"),
 			)
 		}
-		if s.homeDir != "" {
+		if m.homeDir != "" {
 			candidates = append(candidates,
-				filepath.Join(s.homeDir, ".local", "bin", "claude.exe"),
-				filepath.Join(s.homeDir, ".local", "bin", "claude.cmd"),
-				filepath.Join(s.homeDir, "AppData", "Roaming", "npm", "claude.cmd"),
+				filepath.Join(m.homeDir, ".local", "bin", "claude.exe"),
+				filepath.Join(m.homeDir, ".local", "bin", "claude.cmd"),
+				filepath.Join(m.homeDir, "AppData", "Roaming", "npm", "claude.cmd"),
 			)
 		}
 	} else {
 		candidates = []string{
-			filepath.Join(s.homeDir, ".local", "bin", "claude"),
+			filepath.Join(m.homeDir, ".local", "bin", "claude"),
 			"/usr/local/bin/claude",
 			"/opt/homebrew/bin/claude",
 		}
@@ -117,13 +117,13 @@ func (s *Service) resolveClaudeProbeBinaryPath(ctx context.Context) string {
 	return ""
 }
 
-func (s *Service) buildClaudeProbeCommandEnv() []string {
+func (m *Manager) buildClaudeProbeCommandEnv() []string {
 	// Check ~/.claude/settings.json before scrubbing inherited proxy vars.
-	cfgDir := s.claudeConfigDir()
-	explicitCfgDir := strings.TrimSpace(s.getenv("CLAUDE_CONFIG_DIR"))
+	cfgDir := m.claudeConfigDir()
+	explicitCfgDir := strings.TrimSpace(m.getenv("CLAUDE_CONFIG_DIR"))
 	defaultCfgDir := ""
-	if s.homeDir != "" {
-		defaultCfgDir = filepath.Clean(filepath.Join(s.homeDir, ".claude"))
+	if m.homeDir != "" {
+		defaultCfgDir = filepath.Clean(filepath.Join(m.homeDir, ".claude"))
 	}
 	hasSettingsAuth := false
 	hasSettingsBase := false
@@ -180,7 +180,7 @@ func (s *Service) buildClaudeProbeCommandEnv() []string {
 	// and look up "Claude Code-credentials-<sha256[:8]>" instead of the default
 	// "Claude Code-credentials" Keychain entry, reporting tokenSource="none".
 	if explicitCfgDir != "" {
-		resolvedCfg := filepath.Clean(s.expandPath(explicitCfgDir))
+		resolvedCfg := filepath.Clean(m.expandPath(explicitCfgDir))
 		if defaultCfgDir == "" || resolvedCfg != defaultCfgDir {
 			filteredEnv = append(filteredEnv, "CLAUDE_CONFIG_DIR="+resolvedCfg)
 		}
@@ -282,29 +282,29 @@ func claudePlanDisplay(subType string) string {
 	}
 }
 
-func (s *Service) probeClaudeLimits(ctx context.Context, refresh bool) []kongproto.ProviderAccountLimits {
-	if s.getenv("CLAUDE_USAGE_LIMITS_DISABLE") == "1" {
+func (m *Manager) probeClaudeLimits(ctx context.Context, refresh bool) []kongproto.ProviderAccountLimits {
+	if m.getenv("CLAUDE_USAGE_LIMITS_DISABLE") == "1" {
 		return nil
 	}
-	if s.isClaudeNonOfficialChannel() {
-		s.mu.Lock()
-		s.quotas.claudeLastLimits = nil
-		s.quotas.claudeLimitsAt = time.Time{}
-		s.mu.Unlock()
+	if m.isClaudeNonOfficialChannel() {
+		m.mu.Lock()
+		m.claude.lastLimits = nil
+		m.claude.limitsAt = time.Time{}
+		m.mu.Unlock()
 		return nil
 	}
-	now := s.now().UTC()
+	now := m.now().UTC()
 	checkedAt := now.Format(time.RFC3339)
 
-	s.mu.Lock()
-	allowNet := s.allowNetworkFetch || s.httpClient != nil || s.claudeBin != ""
-	client := s.httpClient
-	if !refresh && !s.quotas.claudeLimitsAt.IsZero() && now.Sub(s.quotas.claudeLimitsAt) < claudeLimitsCacheTTL && s.quotas.claudeLastLimits != nil {
-		cached := append([]kongproto.ProviderAccountLimits(nil), s.quotas.claudeLastLimits...)
-		s.mu.Unlock()
+	m.mu.Lock()
+	allowNet := m.allowNetworkFetch || m.httpClient != nil || m.claudeBin != ""
+	client := m.httpClient
+	if !refresh && !m.claude.limitsAt.IsZero() && now.Sub(m.claude.limitsAt) < claudeLimitsCacheTTL && m.claude.lastLimits != nil {
+		cached := append([]kongproto.ProviderAccountLimits(nil), m.claude.lastLimits...)
+		m.mu.Unlock()
 		return cached
 	}
-	s.mu.Unlock()
+	m.mu.Unlock()
 
 	if !allowNet {
 		return nil
@@ -313,9 +313,9 @@ func (s *Service) probeClaudeLimits(ctx context.Context, refresh bool) []kongpro
 		client = &http.Client{Timeout: 10 * time.Second}
 	}
 
-	email, orgUUID, _ := s.claudeAccountMeta()
-	token := s.claudeDirectOAuthToken()
-	baseURL := s.claudeAPIBase()
+	email, orgUUID, _ := m.claudeAccountMeta()
+	token := m.claudeDirectOAuthToken()
+	baseURL := m.claudeAPIBase()
 
 	var usageMap map[string]any
 	var subType string
@@ -323,7 +323,7 @@ func (s *Service) probeClaudeLimits(ctx context.Context, refresh bool) []kongpro
 	var probeErr string
 
 	if token != "" {
-		cliVer := s.effectiveClaudeCLIVersion(ctx)
+		cliVer := m.effectiveClaudeCLIVersion(ctx)
 		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/api/oauth/usage", nil)
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set("anthropic-beta", "oauth-2025-04-20")
@@ -359,7 +359,7 @@ func (s *Service) probeClaudeLimits(ctx context.Context, refresh bool) []kongpro
 			}
 		}
 	} else {
-		cliUsage, cliSub, cliEmail, status := s.claudeCLIUsageProbeDetailed(ctx)
+		cliUsage, cliSub, cliEmail, status := m.claudeCLIUsageProbeDetailed(ctx)
 		switch status {
 		case claudeCLIProbeOK:
 			usageMap = cliUsage
@@ -368,10 +368,10 @@ func (s *Service) probeClaudeLimits(ctx context.Context, refresh bool) []kongpro
 				email = cliEmail
 			}
 		case claudeCLIProbeUnsupported:
-			s.mu.Lock()
-			s.quotas.claudeLastLimits = nil
-			s.quotas.claudeLimitsAt = time.Time{}
-			s.mu.Unlock()
+			m.mu.Lock()
+			m.claude.lastLimits = nil
+			m.claude.limitsAt = time.Time{}
+			m.mu.Unlock()
 			return nil
 		default:
 			if email == "" && cliEmail != "" {
@@ -397,10 +397,10 @@ func (s *Service) probeClaudeLimits(ctx context.Context, refresh bool) []kongpro
 			UnavailableReason: "probeFailed",
 			Message:           probeErr,
 		}}
-		s.mu.Lock()
-		s.quotas.claudeLastLimits = out
-		s.quotas.claudeLimitsAt = now
-		s.mu.Unlock()
+		m.mu.Lock()
+		m.claude.lastLimits = out
+		m.claude.limitsAt = now
+		m.mu.Unlock()
 		return out
 	}
 
@@ -429,18 +429,20 @@ func (s *Service) probeClaudeLimits(ctx context.Context, refresh bool) []kongpro
 		Redeemable:   credits != nil && credits.NextCreditID != "" && token != "",
 	}
 	out := []kongproto.ProviderAccountLimits{acct}
-	s.mu.Lock()
-	s.quotas.claudeLastLimits = out
-	s.quotas.claudeLimitsAt = now
-	s.mu.Unlock()
+	m.mu.Lock()
+	m.claude.lastLimits = out
+	m.claude.limitsAt = now
+	m.mu.Unlock()
 	return out
 }
 
-func (s *Service) effectiveClaudeCLIVersion(ctx context.Context) string {
-	s.mu.Lock()
-	cached := s.quotas.claudeProbedCLIVer
-	bin := s.claudeBin
-	s.mu.Unlock()
+var claudeCLIVerRE = regexp.MustCompile(`\b(\d+\.\d+\.\d+)\b`)
+
+func (m *Manager) effectiveClaudeCLIVersion(ctx context.Context) string {
+	m.mu.Lock()
+	cached := m.claude.probedCLIVer
+	bin := m.claudeBin
+	m.mu.Unlock()
 	if cached != "" {
 		return cached
 	}
@@ -451,31 +453,30 @@ func (s *Service) effectiveClaudeCLIVersion(ctx context.Context) string {
 		out, err := cmd.CombinedOutput()
 		cancel()
 		if err == nil {
-			re := regexp.MustCompile(`\b(\d+\.\d+\.\d+)\b`)
-			if m := re.FindStringSubmatch(string(out)); len(m) == 2 {
-				s.mu.Lock()
-				s.quotas.claudeProbedCLIVer = m[1]
-				s.mu.Unlock()
-				return m[1]
+			if match := claudeCLIVerRE.FindStringSubmatch(string(out)); len(match) == 2 {
+				m.mu.Lock()
+				m.claude.probedCLIVer = match[1]
+				m.mu.Unlock()
+				return match[1]
 			}
 		}
 	}
 	return claudeUsageCLIVersion
 }
 
-// Note: caller ConsumeResetCredit already holds s.redeemMu.
-func (s *Service) consumeClaudeResetCredit(ctx context.Context, creditID, requestID string) (kongproto.ConsumeResetCreditResult, error) {
-	cfgDir := filepath.Clean(s.claudeConfigDir())
+// Note: caller ConsumeResetCredit already holds m.redeemMu.
+func (m *Manager) consumeClaudeResetCredit(ctx context.Context, creditID, requestID string) (kongproto.ConsumeResetCreditResult, error) {
+	cfgDir := filepath.Clean(m.claudeConfigDir())
 	creditID = strings.TrimSpace(creditID)
-	s.mu.Lock()
+	m.mu.Lock()
 	var knownCredits *kongproto.ResetCredits
-	for _, acct := range s.quotas.claudeLastLimits {
+	for _, acct := range m.claude.lastLimits {
 		if acct.Driver == kongproto.ProviderClaude && acct.ResetCredits != nil {
 			knownCredits = acct.ResetCredits
 			break
 		}
 	}
-	s.mu.Unlock()
+	m.mu.Unlock()
 	if creditID == "" && knownCredits != nil {
 		creditID = strings.TrimSpace(knownCredits.NextCreditID)
 	}
@@ -498,44 +499,44 @@ func (s *Service) consumeClaudeResetCredit(ctx context.Context, creditID, reques
 	// Idempotency coordinator scoped per configDir + creditID (matching T3 Code ResetCreditCoordinator):
 	// reuse the same request_id across retries after unsettled failures, and clear it once settled.
 	pendingKey := cfgDir + "\x00" + creditID
-	s.mu.Lock()
-	if s.quotas.claudePendingRedeemReqs == nil {
-		s.quotas.claudePendingRedeemReqs = make(map[string]string)
+	m.mu.Lock()
+	if m.claude.pendingRedeemReqs == nil {
+		m.claude.pendingRedeemReqs = make(map[string]string)
 	}
-	if prevReq := s.quotas.claudePendingRedeemReqs[pendingKey]; prevReq != "" {
+	if prevReq := m.claude.pendingRedeemReqs[pendingKey]; prevReq != "" {
 		requestID = prevReq
 	} else if requestID != "" {
-		s.quotas.claudePendingRedeemReqs[pendingKey] = requestID
+		m.claude.pendingRedeemReqs[pendingKey] = requestID
 	}
-	s.mu.Unlock()
+	m.mu.Unlock()
 
 	clearPending := func() {
-		s.mu.Lock()
-		delete(s.quotas.claudePendingRedeemReqs, pendingKey)
-		s.mu.Unlock()
+		m.mu.Lock()
+		delete(m.claude.pendingRedeemReqs, pendingKey)
+		m.mu.Unlock()
 	}
 	invalidateLimits := func() {
-		s.mu.Lock()
-		s.quotas.claudeLimitsAt = time.Time{}
-		s.mu.Unlock()
+		m.mu.Lock()
+		m.claude.limitsAt = time.Time{}
+		m.mu.Unlock()
 	}
 
 	if !claudeGrantIDRE.MatchString(creditID) || !claudeRequestIDRE.MatchString(requestID) {
 		clearPending()
 		return kongproto.ConsumeResetCreditResult{}, errors.New("Claude returned a malformed reset credit.")
 	}
-	token := s.claudeDirectOAuthToken()
-	_, orgUUID, _ := s.claudeAccountMeta()
+	token := m.claudeDirectOAuthToken()
+	_, orgUUID, _ := m.claudeAccountMeta()
 	if token == "" || orgUUID == "" {
 		clearPending()
 		return kongproto.ConsumeResetCreditResult{}, errors.New("Sign in to Claude again to redeem resets.")
 	}
-	client := s.httpClient
+	client := m.httpClient
 	if client == nil {
 		client = &http.Client{Timeout: 25 * time.Second}
 	}
-	cliVer := s.effectiveClaudeCLIVersion(ctx)
-	endpoint := s.claudeAPIBase() + "/api/organizations/" + url.PathEscape(orgUUID) + "/reset_rate_limits"
+	cliVer := m.effectiveClaudeCLIVersion(ctx)
+	endpoint := m.claudeAPIBase() + "/api/organizations/" + url.PathEscape(orgUUID) + "/reset_rate_limits"
 	body, _ := json.Marshal(map[string]string{
 		"program":    "cedar_ember",
 		"grant_id":   creditID,
@@ -578,7 +579,7 @@ func (s *Service) consumeClaudeResetCredit(ctx context.Context, creditID, reques
 		clearPending()
 		invalidateLimits()
 		// Post-redemption confirmation refresh (up to 4 attempts, 1s backoff) so limits reflect the reset.
-		s.refreshClaudeLimitsAfterRedemption(ctx)
+		m.refreshClaudeLimitsAfterRedemption(ctx)
 		return kongproto.ConsumeResetCreditResult{Outcome: "reset"}, nil
 	case "not_limited":
 		clearPending()
@@ -601,12 +602,12 @@ func (s *Service) consumeClaudeResetCredit(ctx context.Context, creditID, reques
 	}
 }
 
-func (s *Service) refreshClaudeLimitsAfterRedemption(ctx context.Context) {
+func (m *Manager) refreshClaudeLimitsAfterRedemption(ctx context.Context) {
 	if ctx == nil || ctx.Err() != nil {
 		return
 	}
 	for attempt := 0; attempt < 4; attempt++ {
-		lims := s.probeClaudeLimits(ctx, true)
+		lims := m.probeClaudeLimits(ctx, true)
 		if len(lims) > 0 {
 			stillExhausted := false
 			for _, w := range lims[0].Windows {

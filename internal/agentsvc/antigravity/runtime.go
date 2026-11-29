@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"kong/internal/agentproto"
-	"kong/internal/agentsvc"
 	"strconv"
 	"strings"
 	"sync"
@@ -43,12 +42,12 @@ var (
 	agyDetachedCommandMaxDuration              = 2 * time.Hour
 	agyPromptCancelGrace                       = 5 * time.Second
 	agyAutoResumeBackoff                       = 1 * time.Second
-	inspectAntigravityTurnOutcomeFn            = agentsvc.InspectAntigravityTurnOutcome
-	inspectAntigravityConversationBusyFn       = agentsvc.InspectAntigravityConversationBusy
-	inspectAntigravityConversationStateFn      = agentsvc.InspectAntigravityConversationState
-	inspectAntigravityBackgroundTaskLogsFn     = agentsvc.InspectAntigravityBackgroundTaskLogs
-	inspectAntigravityRunningBackgroundToolsFn = agentsvc.InspectAntigravityRunningBackgroundTools
-	inspectAntigravitySubagentRecordsFn        = agentsvc.InspectAntigravitySubagentRecords
+	inspectAntigravityTurnOutcomeFn            = InspectAntigravityTurnOutcome
+	inspectAntigravityConversationBusyFn       = InspectAntigravityConversationBusy
+	inspectAntigravityConversationStateFn      = InspectAntigravityConversationState
+	inspectAntigravityBackgroundTaskLogsFn     = InspectAntigravityBackgroundTaskLogs
+	inspectAntigravityRunningBackgroundToolsFn = InspectAntigravityRunningBackgroundTools
+	inspectAntigravitySubagentRecordsFn        = InspectAntigravitySubagentRecords
 )
 
 type agyOpenClientRead struct {
@@ -178,7 +177,7 @@ type agyActiveTurnState struct {
 	lastUsageStepIdx       int64
 	autoResumed            bool
 	preInspectedChecked    bool
-	preInspectedOutcome    *agentsvc.AntigravityTurnErrorOutcome
+	preInspectedOutcome    *AntigravityTurnErrorOutcome
 }
 
 func (ts *agyActiveTurnState) closeDone() {
@@ -779,4 +778,3 @@ func (d *Driver) hasAntigravityBackgroundWork(now time.Time) bool {
 	})
 	return active
 }
-

@@ -222,7 +222,7 @@ func TestAntigravityUpdateStepsChecklistAndSwarmSubagent(t *testing.T) {
 	if itemKill.Command != "Kill @worker-1" {
 		t.Fatalf("expected readable kill title, got %+v", itemKill)
 	}
-	members := map[string]agentsvc.AntigravitySwarmMember{
+	members := map[string]AntigravitySwarmMember{
 		"child-k": {ConversationID: "child-k", Name: "w1", Killed: true},
 		"child-p": {ConversationID: "child-p", Name: "w2", Parked: true},
 	}

@@ -1,7 +1,11 @@
-package usagesvc
+//go:build !ios && !android
+
+package antigravity
 
 import (
 	"fmt"
+	"kong/internal/protowire"
+	"kong/internal/sqlitero"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -93,7 +97,7 @@ type AntigravityConversationSummary struct {
 
 // InspectAntigravityMaxStepIndex returns the highest steps.idx recorded in dbPath, or -1 if absent.
 func InspectAntigravityMaxStepIndex(dbPath string) (int64, error) {
-	db, err := openSQLiteRO(dbPath)
+	db, err := sqlitero.Open(dbPath)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return -1, nil
@@ -102,21 +106,21 @@ func InspectAntigravityMaxStepIndex(dbPath string) (int64, error) {
 	}
 	defer db.Close()
 
-	tbl, ok := db.table("steps")
+	tbl, ok := db.Table("steps")
 	if !ok {
 		return -1, nil
 	}
-	idxCol, ok := tbl.colIndex["idx"]
+	idxCol, ok := tbl.ColIndex["idx"]
 	if !ok {
 		return -1, nil
 	}
 	maxIdx := int64(-1)
-	err = db.scanTableCols(tbl.rootPage, idxCol, tbl.rowidAliasCol, func(rowID int64, cols []sqliteValue) error {
+	err = db.ScanTableCols(tbl.RootPage, idxCol, tbl.RowidAliasCol, func(rowID int64, cols []sqlitero.Value) error {
 		var idx int64
 		var valid bool
-		if idxCol < len(cols) && !cols[idxCol].isNull() {
-			idx, valid = cols[idxCol].int64Val()
-		} else if idxCol == tbl.rowidAliasCol {
+		if idxCol < len(cols) && !cols[idxCol].IsNull() {
+			idx, valid = cols[idxCol].Int64()
+		} else if idxCol == tbl.RowidAliasCol {
 			idx, valid = rowID, true
 		}
 		if valid && idx > maxIdx {
@@ -145,11 +149,11 @@ func antigravityPlannerPayloadHasToolCalls(raw []byte) bool {
 	if len(raw) == 0 {
 		return false
 	}
-	top, err := parseProtoFields(raw)
+	top, err := protowire.Parse(raw)
 	if err != nil {
 		return false
 	}
-	plannerMsg, err := protoNested(top, agyProtoPlannerResponse)
+	plannerMsg, err := protowire.Nested(top, agyProtoPlannerResponse)
 	if err != nil || len(plannerMsg) == 0 {
 		return false
 	}
@@ -179,9 +183,9 @@ type AntigravityConversationState struct {
 
 // InspectAntigravityConversationState inspects steps added after afterStepIdx in an Antigravity
 // trajectory DB to determine whether the conversation is actively running, blocked waiting for
-func antigravityStepIdxFromCols(cols []sqliteValue, idxCol, rowidAliasCol int, rowID int64) (int64, bool) {
-	if idxCol < len(cols) && !cols[idxCol].isNull() {
-		return cols[idxCol].int64Val()
+func antigravityStepIdxFromCols(cols []sqlitero.Value, idxCol, rowidAliasCol int, rowID int64) (int64, bool) {
+	if idxCol < len(cols) && !cols[idxCol].IsNull() {
+		return cols[idxCol].Int64()
 	}
 	if idxCol == rowidAliasCol {
 		return rowID, true
@@ -190,15 +194,15 @@ func antigravityStepIdxFromCols(cols []sqliteValue, idxCol, rowidAliasCol int, r
 }
 
 func extractAntigravityToolCallIDFromMeta(metaRaw []byte) string {
-	metaFields, mErr := parseProtoFields(metaRaw)
+	metaFields, mErr := protowire.Parse(metaRaw)
 	if mErr != nil {
 		return ""
 	}
-	tcMsg, tcErr := protoNested(metaFields, agyProtoMetaToolCall)
+	tcMsg, tcErr := protowire.Nested(metaFields, agyProtoMetaToolCall)
 	if tcErr != nil || len(tcMsg) == 0 {
 		return ""
 	}
-	toolCallID, _ := protoTextAt(tcMsg, 1)
+	toolCallID, _ := protowire.TextAt(tcMsg, 1)
 	return strings.TrimSpace(toolCallID)
 }
 
@@ -210,20 +214,20 @@ func InspectAntigravityConversationState(dbPath string, afterStepIdx int64) Anti
 	if strings.TrimSpace(dbPath) == "" {
 		return AntigravityConversationState{MaxStepIdx: -1}
 	}
-	db, err := openSQLiteRO(dbPath)
+	db, err := sqlitero.Open(dbPath)
 	if err != nil {
 		return AntigravityConversationState{MaxStepIdx: -1}
 	}
 	defer db.Close()
 
-	tbl, ok := db.table("steps")
+	tbl, ok := db.Table("steps")
 	if !ok {
 		return AntigravityConversationState{MaxStepIdx: -1}
 	}
-	idxCol, hasIdx := tbl.colIndex["idx"]
-	typeCol, hasType := tbl.colIndex["step_type"]
-	statusCol, hasStatus := tbl.colIndex["status"]
-	payloadCol, hasPayload := tbl.colIndex["step_payload"]
+	idxCol, hasIdx := tbl.ColIndex["idx"]
+	typeCol, hasType := tbl.ColIndex["step_type"]
+	statusCol, hasStatus := tbl.ColIndex["status"]
+	payloadCol, hasPayload := tbl.ColIndex["step_payload"]
 	if !hasIdx || !hasType || !hasStatus {
 		return AntigravityConversationState{MaxStepIdx: -1}
 	}
@@ -245,21 +249,21 @@ func InspectAntigravityConversationState(dbPath string, afterStepIdx int64) Anti
 	maxErrorRetrying := false
 	maxSeenIdx := int64(-1)
 
-	err = db.scanTableFiltered(
-		tbl.rootPage,
+	err = db.ScanTableFiltered(
+		tbl.RootPage,
 		prefixMax,
 		fullMax,
-		tbl.rowidAliasCol,
-		func(rowID int64, prefix []sqliteValue, serialSizes []int) bool {
-			idx, valid := antigravityStepIdxFromCols(prefix, idxCol, tbl.rowidAliasCol, rowID)
+		tbl.RowidAliasCol,
+		func(rowID int64, prefix []sqlitero.Value, serialSizes []int) bool {
+			idx, valid := antigravityStepIdxFromCols(prefix, idxCol, tbl.RowidAliasCol, rowID)
 			if !valid || idx <= afterStepIdx {
 				return false
 			}
 			if typeCol >= len(prefix) || statusCol >= len(prefix) {
 				return false
 			}
-			st, stOK := prefix[typeCol].int64Val()
-			status, statusOK := prefix[statusCol].int64Val()
+			st, stOK := prefix[typeCol].Int64()
+			status, statusOK := prefix[statusCol].Int64()
 			if !stOK || !statusOK {
 				return false
 			}
@@ -304,21 +308,21 @@ func InspectAntigravityConversationState(dbPath string, afterStepIdx int64) Anti
 				return false
 			}
 		},
-		func(rowID int64, cols []sqliteValue) error {
+		func(rowID int64, cols []sqlitero.Value) error {
 			var idx int64
-			if idxCol < len(cols) && !cols[idxCol].isNull() {
-				idx, _ = cols[idxCol].int64Val()
-			} else if idxCol == tbl.rowidAliasCol {
+			if idxCol < len(cols) && !cols[idxCol].IsNull() {
+				idx, _ = cols[idxCol].Int64()
+			} else if idxCol == tbl.RowidAliasCol {
 				idx = rowID
 			}
 			if typeCol >= len(cols) || !hasPayload || payloadCol >= len(cols) {
 				return nil
 			}
-			st, stOK := cols[typeCol].int64Val()
+			st, stOK := cols[typeCol].Int64()
 			if !stOK {
 				return nil
 			}
-			raw, ok := cols[payloadCol].blobVal()
+			raw, ok := cols[payloadCol].Blob()
 			if !ok {
 				return nil
 			}
@@ -375,7 +379,7 @@ func InspectAntigravityBackgroundTaskLogs(dbPath string, afterStepIdx int64) (ma
 	if strings.TrimSpace(dbPath) == "" {
 		return nil, nil
 	}
-	db, err := openSQLiteRO(dbPath)
+	db, err := sqlitero.Open(dbPath)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil
@@ -384,13 +388,13 @@ func InspectAntigravityBackgroundTaskLogs(dbPath string, afterStepIdx int64) (ma
 	}
 	defer db.Close()
 
-	tbl, ok := db.table("steps")
+	tbl, ok := db.Table("steps")
 	if !ok {
 		return nil, nil
 	}
-	idxCol, hasIdx := tbl.colIndex["idx"]
-	metaCol, hasMeta := tbl.colIndex["metadata"]
-	taskCol, hasTask := tbl.colIndex["task_details"]
+	idxCol, hasIdx := tbl.ColIndex["idx"]
+	metaCol, hasMeta := tbl.ColIndex["metadata"]
+	taskCol, hasTask := tbl.ColIndex["task_details"]
 	if !hasIdx || !hasMeta || !hasTask {
 		return nil, nil
 	}
@@ -398,13 +402,13 @@ func InspectAntigravityBackgroundTaskLogs(dbPath string, afterStepIdx int64) (ma
 	fullMax := max(idxCol, max(metaCol, taskCol))
 	var out map[string]string
 
-	err = db.scanTableFiltered(
-		tbl.rootPage,
+	err = db.ScanTableFiltered(
+		tbl.RootPage,
 		idxCol,
 		fullMax,
-		tbl.rowidAliasCol,
-		func(rowID int64, prefix []sqliteValue, serialSizes []int) bool {
-			idx, valid := antigravityStepIdxFromCols(prefix, idxCol, tbl.rowidAliasCol, rowID)
+		tbl.RowidAliasCol,
+		func(rowID int64, prefix []sqlitero.Value, serialSizes []int) bool {
+			idx, valid := antigravityStepIdxFromCols(prefix, idxCol, tbl.RowidAliasCol, rowID)
 			if !valid || idx <= afterStepIdx {
 				return false
 			}
@@ -416,12 +420,12 @@ func InspectAntigravityBackgroundTaskLogs(dbPath string, afterStepIdx int64) (ma
 			}
 			return true
 		},
-		func(_ int64, cols []sqliteValue) error {
+		func(_ int64, cols []sqlitero.Value) error {
 			if metaCol >= len(cols) || taskCol >= len(cols) {
 				return nil
 			}
-			metaRaw, okMeta := cols[metaCol].blobVal()
-			taskRaw, okTask := cols[taskCol].blobVal()
+			metaRaw, okMeta := cols[metaCol].Blob()
+			taskRaw, okTask := cols[taskCol].Blob()
 			if !okMeta || !okTask || len(metaRaw) == 0 || len(taskRaw) == 0 {
 				return nil
 			}
@@ -429,11 +433,11 @@ func InspectAntigravityBackgroundTaskLogs(dbPath string, afterStepIdx int64) (ma
 			if toolCallID == "" {
 				return nil
 			}
-			taskFields, tErr := parseProtoFields(taskRaw)
+			taskFields, tErr := protowire.Parse(taskRaw)
 			if tErr != nil {
 				return nil
 			}
-			logURI, _ := protoTextAt(taskFields, 2)
+			logURI, _ := protowire.TextAt(taskFields, 2)
 			logPath := antigravityFileURIToPath(logURI)
 			if logPath == "" {
 				return nil
@@ -457,20 +461,20 @@ func InspectAntigravityRunningBackgroundTools(dbPath string, afterStepIdx int64)
 	if strings.TrimSpace(dbPath) == "" {
 		return nil
 	}
-	db, err := openSQLiteRO(dbPath)
+	db, err := sqlitero.Open(dbPath)
 	if err != nil {
 		return nil
 	}
 	defer db.Close()
 
-	tbl, ok := db.table("steps")
+	tbl, ok := db.Table("steps")
 	if !ok {
 		return nil
 	}
-	idxCol, hasIdx := tbl.colIndex["idx"]
-	statusCol, hasStatus := tbl.colIndex["status"]
-	metaCol, hasMeta := tbl.colIndex["metadata"]
-	taskCol, hasTask := tbl.colIndex["task_details"]
+	idxCol, hasIdx := tbl.ColIndex["idx"]
+	statusCol, hasStatus := tbl.ColIndex["status"]
+	metaCol, hasMeta := tbl.ColIndex["metadata"]
+	taskCol, hasTask := tbl.ColIndex["task_details"]
 	if !hasIdx || !hasStatus || !hasMeta || !hasTask {
 		return nil
 	}
@@ -479,20 +483,20 @@ func InspectAntigravityRunningBackgroundTools(dbPath string, afterStepIdx int64)
 	fullMax := max(prefixMax, max(metaCol, taskCol))
 	var out map[string]bool
 
-	_ = db.scanTableFiltered(
-		tbl.rootPage,
+	_ = db.ScanTableFiltered(
+		tbl.RootPage,
 		prefixMax,
 		fullMax,
-		tbl.rowidAliasCol,
-		func(rowID int64, prefix []sqliteValue, serialSizes []int) bool {
-			idx, valid := antigravityStepIdxFromCols(prefix, idxCol, tbl.rowidAliasCol, rowID)
+		tbl.RowidAliasCol,
+		func(rowID int64, prefix []sqlitero.Value, serialSizes []int) bool {
+			idx, valid := antigravityStepIdxFromCols(prefix, idxCol, tbl.RowidAliasCol, rowID)
 			if !valid || idx <= afterStepIdx {
 				return false
 			}
 			if statusCol >= len(prefix) {
 				return false
 			}
-			status, statusOK := prefix[statusCol].int64Val()
+			status, statusOK := prefix[statusCol].Int64()
 			if !statusOK || !isAntigravityActiveStepStatus(status) {
 				return false
 			}
@@ -504,12 +508,12 @@ func InspectAntigravityRunningBackgroundTools(dbPath string, afterStepIdx int64)
 			}
 			return true
 		},
-		func(_ int64, cols []sqliteValue) error {
+		func(_ int64, cols []sqlitero.Value) error {
 			if metaCol >= len(cols) || taskCol >= len(cols) {
 				return nil
 			}
-			metaRaw, okMeta := cols[metaCol].blobVal()
-			taskRaw, okTask := cols[taskCol].blobVal()
+			metaRaw, okMeta := cols[metaCol].Blob()
+			taskRaw, okTask := cols[taskCol].Blob()
 			if !okMeta || !okTask || len(metaRaw) == 0 || len(taskRaw) == 0 {
 				return nil
 			}
@@ -559,27 +563,27 @@ func InspectAntigravityTurnOutcome(dbPath string, afterStepIdx int64, stopReason
 	reachedModel := false
 
 	if strings.TrimSpace(dbPath) != "" {
-		if db, err := openSQLiteRO(dbPath); err == nil {
+		if db, err := sqlitero.Open(dbPath); err == nil {
 			defer db.Close()
-			if tbl, ok := db.table("steps"); ok {
-				idxCol, hasIdx := tbl.colIndex["idx"]
-				typeCol, hasType := tbl.colIndex["step_type"]
-				payloadCol, hasPayload := tbl.colIndex["step_payload"]
+			if tbl, ok := db.Table("steps"); ok {
+				idxCol, hasIdx := tbl.ColIndex["idx"]
+				typeCol, hasType := tbl.ColIndex["step_type"]
+				payloadCol, hasPayload := tbl.ColIndex["step_payload"]
 				if hasIdx && hasType && hasPayload {
 					prefixMax := max(idxCol, typeCol)
 					fullMax := max(prefixMax, payloadCol)
 					maxSeenIdx := afterStepIdx
-					_ = db.scanTableFiltered(
-						tbl.rootPage,
+					_ = db.ScanTableFiltered(
+						tbl.RootPage,
 						prefixMax,
 						fullMax,
-						tbl.rowidAliasCol,
-						func(rowID int64, prefix []sqliteValue, serialSizes []int) bool {
+						tbl.RowidAliasCol,
+						func(rowID int64, prefix []sqlitero.Value, serialSizes []int) bool {
 							var idx int64
 							var valid bool
-							if idxCol < len(prefix) && !prefix[idxCol].isNull() {
-								idx, valid = prefix[idxCol].int64Val()
-							} else if idxCol == tbl.rowidAliasCol {
+							if idxCol < len(prefix) && !prefix[idxCol].IsNull() {
+								idx, valid = prefix[idxCol].Int64()
+							} else if idxCol == tbl.RowidAliasCol {
 								idx, valid = rowID, true
 							}
 							if !valid || idx <= afterStepIdx {
@@ -588,7 +592,7 @@ func InspectAntigravityTurnOutcome(dbPath string, afterStepIdx int64, stopReason
 							if typeCol >= len(prefix) {
 								return false
 							}
-							st, stOK := prefix[typeCol].int64Val()
+							st, stOK := prefix[typeCol].Int64()
 							if !stOK {
 								return false
 							}
@@ -608,11 +612,11 @@ func InspectAntigravityTurnOutcome(dbPath string, afterStepIdx int64, stopReason
 							}
 							return true
 						},
-						func(rowID int64, cols []sqliteValue) error {
+						func(rowID int64, cols []sqlitero.Value) error {
 							var idx int64
-							if idxCol < len(cols) && !cols[idxCol].isNull() {
-								idx, _ = cols[idxCol].int64Val()
-							} else if idxCol == tbl.rowidAliasCol {
+							if idxCol < len(cols) && !cols[idxCol].IsNull() {
+								idx, _ = cols[idxCol].Int64()
+							} else if idxCol == tbl.RowidAliasCol {
 								idx = rowID
 							}
 							if idx < maxSeenIdx {
@@ -621,7 +625,7 @@ func InspectAntigravityTurnOutcome(dbPath string, afterStepIdx int64, stopReason
 							maxSeenIdx = idx
 							lastStepType = agyErrorStepType
 							if payloadCol < len(cols) {
-								if b, ok := cols[payloadCol].blobVal(); ok {
+								if b, ok := cols[payloadCol].Blob(); ok {
 									if len(b) > agyMaxErrorPayloadBytes {
 										b = b[:agyMaxErrorPayloadBytes]
 									}

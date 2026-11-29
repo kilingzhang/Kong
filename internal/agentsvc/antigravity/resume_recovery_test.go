@@ -169,8 +169,8 @@ func TestAntigravityPromptInactivityTimeoutAndPause(t *testing.T) {
 
 func TestAntigravityInspectOutcomePropagatesFaultFlags(t *testing.T) {
 	origInspect := inspectAntigravityTurnOutcomeFn
-	inspectAntigravityTurnOutcomeFn = func(_ string, _ int64, _ string, _ time.Time) *agentsvc.AntigravityTurnErrorOutcome {
-		return &agentsvc.AntigravityTurnErrorOutcome{
+	inspectAntigravityTurnOutcomeFn = func(_ string, _ int64, _ string, _ time.Time) *AntigravityTurnErrorOutcome {
+		return &AntigravityTurnErrorOutcome{
 			Class:     "usage_limit",
 			Code:      "QUOTA_EXHAUSTED",
 			Message:   "Quota exhausted; try again later.",
@@ -445,9 +445,9 @@ func TestAntigravityAutoResumeAndBrokenThreadRecovery(t *testing.T) {
 		return "end_turn", nil
 	}
 	var inspectCalls atomic.Int32
-	inspectAntigravityTurnOutcomeFn = func(_ string, _ int64, _ string, _ time.Time) *agentsvc.AntigravityTurnErrorOutcome {
+	inspectAntigravityTurnOutcomeFn = func(_ string, _ int64, _ string, _ time.Time) *AntigravityTurnErrorOutcome {
 		if inspectCalls.Add(1) == 1 {
-			return &agentsvc.AntigravityTurnErrorOutcome{
+			return &AntigravityTurnErrorOutcome{
 				Class:        "provider_error",
 				Code:         "UNAUTHENTICATED",
 				Message:      "UNAUTHENTICATED (code 401): Request had invalid authentication credentials.",
@@ -486,8 +486,8 @@ func TestAntigravityAutoResumeAndBrokenThreadRecovery(t *testing.T) {
 
 	// Case 2: Repeated mid-turn error fails after at most 1 automatic retry (never loops).
 	promptCalls.Store(0)
-	inspectAntigravityTurnOutcomeFn = func(_ string, _ int64, _ string, _ time.Time) *agentsvc.AntigravityTurnErrorOutcome {
-		return &agentsvc.AntigravityTurnErrorOutcome{
+	inspectAntigravityTurnOutcomeFn = func(_ string, _ int64, _ string, _ time.Time) *AntigravityTurnErrorOutcome {
+		return &AntigravityTurnErrorOutcome{
 			Class:        "provider_error",
 			Code:         "UNAUTHENTICATED",
 			Message:      "UNAUTHENTICATED (code 401): still failing",
@@ -517,8 +517,8 @@ func TestAntigravityAutoResumeAndBrokenThreadRecovery(t *testing.T) {
 
 	// Case 3: INVALID_THINKING_SIGNATURE (ThreadBroken=true) clears native thread and stages portable history handoff.
 	promptCalls.Store(0)
-	inspectAntigravityTurnOutcomeFn = func(_ string, _ int64, _ string, _ time.Time) *agentsvc.AntigravityTurnErrorOutcome {
-		return &agentsvc.AntigravityTurnErrorOutcome{
+	inspectAntigravityTurnOutcomeFn = func(_ string, _ int64, _ string, _ time.Time) *AntigravityTurnErrorOutcome {
+		return &AntigravityTurnErrorOutcome{
 			Class:        "provider_error",
 			Code:         "INVALID_THINKING_SIGNATURE",
 			Message:      "Antigravity's saved conversation can no longer be sent to the model. The next message starts a fresh Antigravity session with this thread's context.",
@@ -585,7 +585,7 @@ func TestAntigravityAutoResumeAndBrokenThreadRecovery(t *testing.T) {
 	}
 	peer.mu.Unlock()
 
-	inspectAntigravityTurnOutcomeFn = func(_ string, _ int64, _ string, _ time.Time) *agentsvc.AntigravityTurnErrorOutcome {
+	inspectAntigravityTurnOutcomeFn = func(_ string, _ int64, _ string, _ time.Time) *AntigravityTurnErrorOutcome {
 		return nil
 	}
 	sess4, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
@@ -602,9 +602,9 @@ func TestAntigravityAutoResumeAndBrokenThreadRecovery(t *testing.T) {
 	waitStatus(sess4.ID, "idle")
 
 	var ootInspectCalls atomic.Int32
-	inspectAntigravityTurnOutcomeFn = func(_ string, _ int64, _ string, _ time.Time) *agentsvc.AntigravityTurnErrorOutcome {
+	inspectAntigravityTurnOutcomeFn = func(_ string, _ int64, _ string, _ time.Time) *AntigravityTurnErrorOutcome {
 		if ootInspectCalls.Add(1) == 1 {
-			return &agentsvc.AntigravityTurnErrorOutcome{
+			return &AntigravityTurnErrorOutcome{
 				Class:        "provider_error",
 				Code:         "UNAUTHENTICATED",
 				Message:      "UNAUTHENTICATED (code 401): token expired during wakeup",
@@ -789,7 +789,6 @@ func TestAntigravityMidTurnHydrateDoesNotDuplicateUserMessageOrLeakEnvelope(t *t
 	}
 }
 
-
 func TestAntigravityRollbackCountsUserTurnsAcrossOutOfTurnWakeups(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -866,5 +865,3 @@ func TestAntigravityRollbackCountsUserTurnsAcrossOutOfTurnWakeups(t *testing.T) 
 			len(rewoundAll.Turns), rewoundAll.Session.MessageCount, rewoundAll.TokenUsage)
 	}
 }
-
-

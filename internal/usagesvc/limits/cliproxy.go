@@ -1,4 +1,4 @@
-package usagesvc
+package limits
 
 import (
 	"bytes"
@@ -12,7 +12,6 @@ import (
 	"kong/internal/kongproto"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -566,19 +565,19 @@ func keepLastGoodHubReadings(prev []kongproto.ProviderAccountLimits, next []kong
 	return out
 }
 
-func (s *Service) probeCliproxyLimitSources(ctx context.Context, refresh bool) ([]kongproto.ProviderAccountLimits, []string) {
-	now := s.now()
-	s.mu.Lock()
-	client := s.httpClient
-	if !refresh && !s.quotas.hubLimitsAt.IsZero() && now.Sub(s.quotas.hubLimitsAt) < 60*time.Second && s.quotas.hubLastLimits != nil {
-		accts := append([]kongproto.ProviderAccountLimits(nil), s.quotas.hubLastLimits...)
-		errs := append([]string(nil), s.quotas.hubLastErrors...)
-		s.mu.Unlock()
+func (m *Manager) probeCliproxyLimitSources(ctx context.Context, refresh bool) ([]kongproto.ProviderAccountLimits, []string) {
+	now := m.now()
+	m.mu.Lock()
+	client := m.httpClient
+	if !refresh && !m.hub.limitsAt.IsZero() && now.Sub(m.hub.limitsAt) < 60*time.Second && m.hub.lastLimits != nil {
+		accts := append([]kongproto.ProviderAccountLimits(nil), m.hub.lastLimits...)
+		errs := append([]string(nil), m.hub.lastErrors...)
+		m.mu.Unlock()
 		return accts, errs
 	}
-	sources := mapsCloneLimitSources(s.settings.LimitSources)
-	prevGood := append([]kongproto.ProviderAccountLimits(nil), s.quotas.hubLastLimits...)
-	s.mu.Unlock()
+	prevGood := append([]kongproto.ProviderAccountLimits(nil), m.hub.lastLimits...)
+	m.mu.Unlock()
+	sources := m.hubLimitSources()
 
 	if len(sources) == 0 {
 		return nil, nil
@@ -680,19 +679,19 @@ func (s *Service) probeCliproxyLimitSources(ctx context.Context, refresh bool) (
 	}
 	allAccounts = keepLastGoodHubReadings(prevGood, allAccounts)
 
-	s.mu.Lock()
-	s.quotas.hubLastLimits = append([]kongproto.ProviderAccountLimits(nil), allAccounts...)
-	s.quotas.hubLastErrors = append([]string(nil), allErrors...)
-	s.quotas.hubLimitsAt = now
-	s.mu.Unlock()
+	m.mu.Lock()
+	m.hub.lastLimits = append([]kongproto.ProviderAccountLimits(nil), allAccounts...)
+	m.hub.lastErrors = append([]string(nil), allErrors...)
+	m.hub.limitsAt = now
+	m.mu.Unlock()
 	return allAccounts, allErrors
 }
 
-func (s *Service) consumeCliproxyResetCredit(ctx context.Context, in kongproto.ConsumeResetCreditInput) (kongproto.ConsumeResetCreditResult, error) {
-	s.mu.Lock()
-	hub, ok := s.settings.LimitSources[in.SourceID]
-	client := s.httpClient
-	s.mu.Unlock()
+func (m *Manager) consumeCliproxyResetCredit(ctx context.Context, in kongproto.ConsumeResetCreditInput) (kongproto.ConsumeResetCreditResult, error) {
+	m.mu.Lock()
+	client := m.httpClient
+	m.mu.Unlock()
+	hub, ok := m.hubLimitSources()[in.SourceID]
 	if !ok || !hub.Enabled {
 		return kongproto.ConsumeResetCreditResult{}, errors.New("The CLIProxyAPI hub was not found or is disabled.")
 	}
@@ -771,25 +770,11 @@ func (s *Service) consumeCliproxyResetCredit(ctx context.Context, in kongproto.C
 	}
 
 	// Force cache invalidation for next Limits() read.
-	s.mu.Lock()
-	s.quotas.hubLimitsAt = time.Time{}
-	s.mu.Unlock()
+	m.mu.Lock()
+	m.hub.limitsAt = time.Time{}
+	m.mu.Unlock()
 	return kongproto.ConsumeResetCreditResult{
 		Outcome: outcome,
 		Warning: warning,
 	}, nil
 }
-
-func mapsCloneLimitSources(m map[string]kongproto.LimitSourceConfig) map[string]kongproto.LimitSourceConfig {
-	if len(m) == 0 {
-		return nil
-	}
-	cp := make(map[string]kongproto.LimitSourceConfig, len(m))
-	for k, v := range m {
-		cp[k] = v
-	}
-	return cp
-}
-
-// Unused import guards in case strconv isn't referenced directly after edits:
-var _ = strconv.Itoa

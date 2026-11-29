@@ -1,4 +1,4 @@
-package usagesvc
+package limits
 
 import (
 	"context"
@@ -177,8 +177,8 @@ func parseISO8601Strict(v string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-func (s *Service) grokRefreshMargin() time.Duration {
-	raw := strings.TrimSpace(s.getenv("GROK_AUTH_EARLY_INVALIDATION_SECS"))
+func (m *Manager) grokRefreshMargin() time.Duration {
+	raw := strings.TrimSpace(m.getenv("GROK_AUTH_EARLY_INVALIDATION_SECS"))
 	if raw == "" {
 		return defaultGrokRefreshMargin
 	}
@@ -235,11 +235,11 @@ func parseGrokAuthBytes(authRaw []byte, authFilePath string) (grokCredential, bo
 	return cred, true
 }
 
-func (s *Service) readGrokCredential() (grokCredential, bool) {
-	if s.getenv("GROK_LIMITS_DISABLE") == "1" {
+func (m *Manager) readGrokCredential() (grokCredential, bool) {
+	if m.getenv("GROK_LIMITS_DISABLE") == "1" {
 		return grokCredential{}, false
 	}
-	if s.getenv("XAI_API_KEY") != "" {
+	if m.getenv("XAI_API_KEY") != "" {
 		return grokCredential{}, false
 	}
 	for _, k := range []string{
@@ -250,16 +250,16 @@ func (s *Service) readGrokCredential() (grokCredential, bool) {
 		"GROK_CLI_CHAT_PROXY_BASE_URL", "GROK_MODELS_BASE_URL",
 		"GROK_CONFIG", "GROK_CONFIG_PATH",
 	} {
-		if s.getenv(k) != "" {
+		if m.getenv(k) != "" {
 			return grokCredential{}, false
 		}
 	}
 
-	home := s.getenv("GROK_HOME")
+	home := m.getenv("GROK_HOME")
 	if home == "" {
-		home = filepath.Join(s.homeDir, ".grok")
+		home = filepath.Join(m.homeDir, ".grok")
 	} else {
-		home = s.expandPath(home)
+		home = m.expandPath(home)
 	}
 	for _, cfgPath := range []string{
 		filepath.Join(home, "config.toml"),
@@ -275,7 +275,7 @@ func (s *Service) readGrokCredential() (grokCredential, bool) {
 		}
 	}
 
-	authRaw := []byte(s.getenv("GROK_AUTH"))
+	authRaw := []byte(m.getenv("GROK_AUTH"))
 	authPath := ""
 	if len(authRaw) == 0 {
 		authPath = filepath.Join(home, "auth.json")
@@ -288,8 +288,8 @@ func (s *Service) readGrokCredential() (grokCredential, bool) {
 	return parseGrokAuthBytes(authRaw, authPath)
 }
 
-func (s *Service) resolveGrokOIDCTokenEndpoint(ctx context.Context, client *http.Client, issuer string) (string, error) {
-	if override := strings.TrimSpace(s.getenv("GROK_OIDC_TOKEN_URL")); override != "" {
+func (m *Manager) resolveGrokOIDCTokenEndpoint(ctx context.Context, client *http.Client, issuer string) (string, error) {
+	if override := strings.TrimSpace(m.getenv("GROK_OIDC_TOKEN_URL")); override != "" {
 		return override, nil
 	}
 	cleanIssuer := strings.TrimRight(strings.TrimSpace(issuer), "/")
@@ -429,7 +429,7 @@ type grokOIDCRefreshInput struct {
 
 // refreshGrokOIDCToken safely refreshes a Grok OIDC access token under ~/.grok/auth.json.lock,
 // adopting sibling-refreshed tokens to avoid rotating refresh-token reuse races with Grok CLI.
-func (s *Service) refreshGrokOIDCToken(
+func (m *Manager) refreshGrokOIDCToken(
 	ctx context.Context,
 	client *http.Client,
 	cred grokCredential,
@@ -437,8 +437,8 @@ func (s *Service) refreshGrokOIDCToken(
 	now time.Time,
 	margin time.Duration,
 ) (grokCredential, error) {
-	s.quotas.grokRefreshMu.Lock()
-	defer s.quotas.grokRefreshMu.Unlock()
+	m.grok.refreshMu.Lock()
+	defer m.grok.refreshMu.Unlock()
 
 	var lock *grokAuthLock
 	if cred.AuthFilePath != "" {
@@ -472,10 +472,10 @@ func (s *Service) refreshGrokOIDCToken(
 			return grokCredential{}, errGrokLoggedOut
 		}
 		if diskCred.Key != "" && diskCred.Key != staleToken && !diskCred.isExpired(now, margin) {
-			s.mu.Lock()
-			s.quotas.grokFailedRefreshFP = ""
-			s.quotas.grokMemToken = nil
-			s.mu.Unlock()
+			m.mu.Lock()
+			m.grok.failedRefreshFP = ""
+			m.grok.memToken = nil
+			m.mu.Unlock()
 			return diskCred, nil
 		}
 		cred = diskCred
@@ -487,7 +487,7 @@ func (s *Service) refreshGrokOIDCToken(
 
 	fp := cred.fingerprint()
 
-	adopted, memRT, ok, blocked := s.tryAdoptGrokMemToken(cred, fp, staleToken, now, margin)
+	adopted, memRT, ok, blocked := m.tryAdoptGrokMemToken(cred, fp, staleToken, now, margin)
 	if blocked {
 		return grokCredential{}, errGrokAuthExpired
 	}
@@ -500,7 +500,7 @@ func (s *Service) refreshGrokOIDCToken(
 		refreshToken = memRT
 	}
 
-	newAccess, newRefresh, newExpires, hasExpires, siblingCred, err := s.exchangeGrokOIDCToken(ctx, grokOIDCRefreshInput{
+	newAccess, newRefresh, newExpires, hasExpires, siblingCred, err := m.exchangeGrokOIDCToken(ctx, grokOIDCRefreshInput{
 		client:       client,
 		cred:         cred,
 		fp:           fp,
@@ -529,12 +529,12 @@ func (s *Service) refreshGrokOIDCToken(
 	updated.ExpiresAt = newExpires
 	updated.HasExpiresAt = hasExpires
 
-	s.mu.Lock()
-	s.quotas.grokFailedRefreshFP = ""
+	m.mu.Lock()
+	m.grok.failedRefreshFP = ""
 	if persisted {
-		s.quotas.grokMemToken = nil
+		m.grok.memToken = nil
 	} else {
-		s.quotas.grokMemToken = &grokCachedToken{
+		m.grok.memToken = &grokCachedToken{
 			SourceFP:     fp,
 			AccessToken:  newAccess,
 			RefreshToken: newRefresh,
@@ -542,49 +542,49 @@ func (s *Service) refreshGrokOIDCToken(
 			HasExpiresAt: hasExpires,
 		}
 	}
-	s.mu.Unlock()
+	m.mu.Unlock()
 
 	return updated, nil
 }
 
-func (s *Service) tryAdoptGrokMemToken(
+func (m *Manager) tryAdoptGrokMemToken(
 	cred grokCredential,
 	fp, staleToken string,
 	now time.Time,
 	margin time.Duration,
 ) (adopted grokCredential, memRT string, ok bool, blocked bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.quotas.grokFailedRefreshFP == fp {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.grok.failedRefreshFP == fp {
 		return grokCredential{}, "", false, true
 	}
 	// If auth.json was read-only or loaded from GROK_AUTH, reuse a valid in-memory refreshed token.
-	if s.quotas.grokMemToken != nil && s.quotas.grokMemToken.SourceFP == fp &&
-		s.quotas.grokMemToken.AccessToken != "" && s.quotas.grokMemToken.AccessToken != staleToken &&
-		!s.quotas.grokMemToken.isExpired(now, margin) {
+	if m.grok.memToken != nil && m.grok.memToken.SourceFP == fp &&
+		m.grok.memToken.AccessToken != "" && m.grok.memToken.AccessToken != staleToken &&
+		!m.grok.memToken.isExpired(now, margin) {
 		adopted = cred
-		adopted.Key = s.quotas.grokMemToken.AccessToken
-		if s.quotas.grokMemToken.RefreshToken != "" {
-			adopted.RefreshToken = s.quotas.grokMemToken.RefreshToken
+		adopted.Key = m.grok.memToken.AccessToken
+		if m.grok.memToken.RefreshToken != "" {
+			adopted.RefreshToken = m.grok.memToken.RefreshToken
 		}
-		adopted.ExpiresAt = s.quotas.grokMemToken.ExpiresAt
-		adopted.HasExpiresAt = s.quotas.grokMemToken.HasExpiresAt
+		adopted.ExpiresAt = m.grok.memToken.ExpiresAt
+		adopted.HasExpiresAt = m.grok.memToken.HasExpiresAt
 		return adopted, "", true, false
 	}
-	if s.quotas.grokMemToken != nil && s.quotas.grokMemToken.SourceFP == fp && s.quotas.grokMemToken.RefreshToken != "" {
-		memRT = s.quotas.grokMemToken.RefreshToken
+	if m.grok.memToken != nil && m.grok.memToken.SourceFP == fp && m.grok.memToken.RefreshToken != "" {
+		memRT = m.grok.memToken.RefreshToken
 	}
 	return grokCredential{}, memRT, false, false
 }
 
-func (s *Service) exchangeGrokOIDCToken(ctx context.Context, in grokOIDCRefreshInput) (
+func (m *Manager) exchangeGrokOIDCToken(ctx context.Context, in grokOIDCRefreshInput) (
 	newAccess, newRefresh string,
 	newExpires time.Time,
 	hasExpires bool,
 	siblingCred *grokCredential,
 	err error,
 ) {
-	tokenEndpoint, err := s.resolveGrokOIDCTokenEndpoint(ctx, in.client, in.cred.OIDCIssuer)
+	tokenEndpoint, err := m.resolveGrokOIDCTokenEndpoint(ctx, in.client, in.cred.OIDCIssuer)
 	if err != nil {
 		return "", "", time.Time{}, false, nil, err
 	}
@@ -632,10 +632,10 @@ func (s *Service) exchangeGrokOIDCToken(ctx context.Context, in grokOIDCRefreshI
 					}
 				}
 			}
-			s.mu.Lock()
-			s.quotas.grokFailedRefreshFP = in.fp
-			s.quotas.grokMemToken = nil
-			s.mu.Unlock()
+			m.mu.Lock()
+			m.grok.failedRefreshFP = in.fp
+			m.grok.memToken = nil
+			m.mu.Unlock()
 			return "", "", time.Time{}, false, nil, errGrokAuthExpired
 		}
 		return "", "", time.Time{}, false, nil, errors.New("grok oidc refresh http error")
@@ -662,7 +662,7 @@ func (s *Service) exchangeGrokOIDCToken(ctx context.Context, in grokOIDCRefreshI
 	return newAccess, newRefresh, newExpires, hasExpires, nil, nil
 }
 
-func (s *Service) doGrokBillingRequest(ctx context.Context, client *http.Client, usageURL string, cred grokCredential) (int, []byte, error) {
+func (m *Manager) doGrokBillingRequest(ctx context.Context, client *http.Client, usageURL string, cred grokCredential) (int, []byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, usageURL, nil)
 	if err != nil {
 		return 0, nil, err
@@ -680,15 +680,15 @@ func (s *Service) doGrokBillingRequest(ctx context.Context, client *http.Client,
 	return resp.StatusCode, raw, nil
 }
 
-func (s *Service) isGrokCLIInstalled(ctx context.Context) bool {
-	if s.grokBin != "" {
-		fi, err := os.Stat(s.grokBin)
+func (m *Manager) isGrokCLIInstalled(ctx context.Context) bool {
+	if m.grokBin != "" {
+		fi, err := os.Stat(m.grokBin)
 		return err == nil && !fi.IsDir()
 	}
-	if s.grokBinResolver != nil {
-		return strings.TrimSpace(s.grokBinResolver(ctx)) != ""
+	if m.grokBinResolver != nil {
+		return strings.TrimSpace(m.grokBinResolver(ctx)) != ""
 	}
-	if s.httpClient != nil || s.getenv("GROK_AUTH") != "" || s.getenv("GROK_USAGE_URL") != "" {
+	if m.httpClient != nil || m.getenv("GROK_AUTH") != "" || m.getenv("GROK_USAGE_URL") != "" {
 		return true
 	}
 
@@ -696,8 +696,8 @@ func (s *Service) isGrokCLIInstalled(ctx context.Context) bool {
 	if runtime.GOOS == "windows" {
 		exeNames = []string{"grok.exe", "grok.cmd", "grok"}
 	}
-	if s.env != nil {
-		for _, dir := range filepath.SplitList(s.getenv("PATH")) {
+	if m.env != nil {
+		for _, dir := range filepath.SplitList(m.getenv("PATH")) {
 			if strings.TrimSpace(dir) == "" {
 				continue
 			}
@@ -713,21 +713,21 @@ func (s *Service) isGrokCLIInstalled(ctx context.Context) bool {
 
 	var candidates []string
 	if runtime.GOOS == "windows" {
-		if appData := strings.TrimSpace(s.getenv("APPDATA")); appData != "" {
+		if appData := strings.TrimSpace(m.getenv("APPDATA")); appData != "" {
 			candidates = append(candidates,
 				filepath.Join(appData, "npm", "grok.cmd"),
 				filepath.Join(appData, "npm", "grok.exe"),
 			)
 		}
-		if s.homeDir != "" {
+		if m.homeDir != "" {
 			candidates = append(candidates,
-				filepath.Join(s.homeDir, ".local", "bin", "grok.exe"),
-				filepath.Join(s.homeDir, ".local", "bin", "grok.cmd"),
+				filepath.Join(m.homeDir, ".local", "bin", "grok.exe"),
+				filepath.Join(m.homeDir, ".local", "bin", "grok.cmd"),
 			)
 		}
 	} else {
-		if s.homeDir != "" {
-			candidates = append(candidates, filepath.Join(s.homeDir, ".local", "bin", "grok"))
+		if m.homeDir != "" {
+			candidates = append(candidates, filepath.Join(m.homeDir, ".local", "bin", "grok"))
 		}
 		candidates = append(candidates, "/usr/local/bin/grok", "/opt/homebrew/bin/grok")
 	}
@@ -739,31 +739,31 @@ func (s *Service) isGrokCLIInstalled(ctx context.Context) bool {
 	return false
 }
 
-func (s *Service) probeGrokLimits(ctx context.Context, refresh bool) []kongproto.ProviderAccountLimits {
-	if !s.isGrokCLIInstalled(ctx) {
-		s.mu.Lock()
-		s.quotas.grokLastLimits = nil
-		s.quotas.grokLimitsAt = time.Time{}
-		s.mu.Unlock()
+func (m *Manager) probeGrokLimits(ctx context.Context, refresh bool) []kongproto.ProviderAccountLimits {
+	if !m.isGrokCLIInstalled(ctx) {
+		m.mu.Lock()
+		m.grok.lastLimits = nil
+		m.grok.limitsAt = time.Time{}
+		m.mu.Unlock()
 		return nil
 	}
-	now := s.now().UTC()
+	now := m.now().UTC()
 	checkedAt := now.Format(time.RFC3339)
 
-	s.mu.Lock()
-	allowNet := s.allowNetworkFetch || s.httpClient != nil
-	client := s.httpClient
-	if !refresh && !s.quotas.grokLimitsAt.IsZero() && now.Sub(s.quotas.grokLimitsAt) < 60*time.Second && s.quotas.grokLastLimits != nil {
-		cached := append([]kongproto.ProviderAccountLimits(nil), s.quotas.grokLastLimits...)
-		s.mu.Unlock()
+	m.mu.Lock()
+	allowNet := m.allowNetworkFetch || m.httpClient != nil
+	client := m.httpClient
+	if !refresh && !m.grok.limitsAt.IsZero() && now.Sub(m.grok.limitsAt) < 60*time.Second && m.grok.lastLimits != nil {
+		cached := append([]kongproto.ProviderAccountLimits(nil), m.grok.lastLimits...)
+		m.mu.Unlock()
 		return cached
 	}
-	s.mu.Unlock()
+	m.mu.Unlock()
 
 	if !allowNet {
 		return nil
 	}
-	cred, ok := s.readGrokCredential()
+	cred, ok := m.readGrokCredential()
 	if !ok {
 		return nil
 	}
@@ -771,12 +771,12 @@ func (s *Service) probeGrokLimits(ctx context.Context, refresh bool) []kongproto
 		client = &http.Client{Timeout: 10 * time.Second}
 	}
 
-	usageURL := s.getenv("GROK_USAGE_URL")
+	usageURL := m.getenv("GROK_USAGE_URL")
 	if usageURL == "" {
 		usageURL = defaultGrokUsageURL
 	}
 
-	margin := s.grokRefreshMargin()
+	margin := m.grokRefreshMargin()
 	acctKey := cred.Email
 	if acctKey == "" {
 		keyMaterial := cred.Key
@@ -787,10 +787,10 @@ func (s *Service) probeGrokLimits(ctx context.Context, refresh bool) []kongproto
 	}
 
 	cacheResult := func(out []kongproto.ProviderAccountLimits) []kongproto.ProviderAccountLimits {
-		s.mu.Lock()
-		s.quotas.grokLastLimits = out
-		s.quotas.grokLimitsAt = now
-		s.mu.Unlock()
+		m.mu.Lock()
+		m.grok.lastLimits = out
+		m.grok.limitsAt = now
+		m.mu.Unlock()
 		return out
 	}
 	expiredResult := func() []kongproto.ProviderAccountLimits {
@@ -816,21 +816,21 @@ func (s *Service) probeGrokLimits(ctx context.Context, refresh bool) []kongproto
 
 	// Reuse a valid in-memory refreshed token if auth.json is read-only or sourced from GROK_AUTH.
 	fp := cred.fingerprint()
-	s.mu.Lock()
-	if s.quotas.grokMemToken != nil && s.quotas.grokMemToken.SourceFP == fp &&
-		s.quotas.grokMemToken.AccessToken != "" && !s.quotas.grokMemToken.isExpired(now, margin) {
-		cred.Key = s.quotas.grokMemToken.AccessToken
-		if s.quotas.grokMemToken.RefreshToken != "" {
-			cred.RefreshToken = s.quotas.grokMemToken.RefreshToken
+	m.mu.Lock()
+	if m.grok.memToken != nil && m.grok.memToken.SourceFP == fp &&
+		m.grok.memToken.AccessToken != "" && !m.grok.memToken.isExpired(now, margin) {
+		cred.Key = m.grok.memToken.AccessToken
+		if m.grok.memToken.RefreshToken != "" {
+			cred.RefreshToken = m.grok.memToken.RefreshToken
 		}
-		cred.ExpiresAt = s.quotas.grokMemToken.ExpiresAt
-		cred.HasExpiresAt = s.quotas.grokMemToken.HasExpiresAt
+		cred.ExpiresAt = m.grok.memToken.ExpiresAt
+		cred.HasExpiresAt = m.grok.memToken.HasExpiresAt
 	}
-	s.mu.Unlock()
+	m.mu.Unlock()
 
 	refreshed := false
 	if cred.canRefreshOIDC() && (cred.Key == "" || cred.isExpired(now, margin)) {
-		updated, rErr := s.refreshGrokOIDCToken(ctx, client, cred, cred.Key, now, margin)
+		updated, rErr := m.refreshGrokOIDCToken(ctx, client, cred, cred.Key, now, margin)
 		if rErr != nil {
 			if errors.Is(rErr, errGrokLoggedOut) {
 				return nil
@@ -848,14 +848,14 @@ func (s *Service) probeGrokLimits(ctx context.Context, refresh bool) []kongproto
 		return expiredResult()
 	}
 
-	statusCode, raw, err := s.doGrokBillingRequest(ctx, client, usageURL, cred)
+	statusCode, raw, err := m.doGrokBillingRequest(ctx, client, usageURL, cred)
 	if err != nil {
 		return failedResult()
 	}
 
 	// Reactive OIDC refresh on HTTP 401 (e.g., server-side early revocation or missing expires_at).
 	if statusCode == http.StatusUnauthorized && !refreshed && cred.canRefreshOIDC() {
-		updated, rErr := s.refreshGrokOIDCToken(ctx, client, cred, cred.Key, now, margin)
+		updated, rErr := m.refreshGrokOIDCToken(ctx, client, cred, cred.Key, now, margin)
 		if rErr != nil {
 			if errors.Is(rErr, errGrokLoggedOut) {
 				return nil
@@ -866,7 +866,7 @@ func (s *Service) probeGrokLimits(ctx context.Context, refresh bool) []kongproto
 			return failedResult()
 		}
 		cred = updated
-		statusCode, raw, err = s.doGrokBillingRequest(ctx, client, usageURL, cred)
+		statusCode, raw, err = m.doGrokBillingRequest(ctx, client, usageURL, cred)
 		if err != nil {
 			return failedResult()
 		}

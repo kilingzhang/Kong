@@ -190,8 +190,8 @@ func TestAntigravitySingleCopyTakeoverShimAndFingerprintCache(t *testing.T) {
 	t.Setenv("PATH", pathDir)
 
 	svc, err := agentsvc.New(agentsvc.Options{
-		StateDir:                  stateDir,
-		PurePATHOnly:              true,
+		StateDir:     stateDir,
+		PurePATHOnly: true,
 	})
 	if err == nil {
 		drv := NewDriver(Options{Service: svc, ReleaseFeedURL: srv.URL + "/manifest.json"})
@@ -227,8 +227,8 @@ func TestAntigravitySingleCopyTakeoverShimAndFingerprintCache(t *testing.T) {
 
 	// Restarting Service on the same StateDir must load persisted fingerprint cache and spawn 0 subprocesses!
 	svc2, err := agentsvc.New(agentsvc.Options{
-		StateDir:                  stateDir,
-		PurePATHOnly:              true,
+		StateDir:     stateDir,
+		PurePATHOnly: true,
 	})
 	if err == nil {
 		drv := NewDriver(Options{Service: svc2, ReleaseFeedURL: srv.URL + "/manifest.json"})
@@ -339,8 +339,8 @@ func TestAntigravityManagedLifecyclePrunesOldVersionsAndHonorsLeases(t *testing.
 	stateDir := t.TempDir()
 
 	svc, err := agentsvc.New(agentsvc.Options{
-		StateDir:                  stateDir,
-		PurePATHOnly:              true,
+		StateDir:     stateDir,
+		PurePATHOnly: true,
 	})
 	if err == nil {
 		drv := NewDriver(Options{Service: svc, ReleaseFeedURL: srv.URL + "/manifest.json"})

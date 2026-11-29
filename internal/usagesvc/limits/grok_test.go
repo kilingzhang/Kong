@@ -1,4 +1,4 @@
-package usagesvc
+package limits
 
 import (
 	"context"
@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-func newGrokTestService(t *testing.T, tmp, grokHome string, client *http.Client, extraEnv map[string]string, now time.Time) *Service {
+func newGrokTestService(t *testing.T, tmp, grokHome string, client *http.Client, extraEnv map[string]string, now time.Time) *Manager {
 	t.Helper()
 	env := map[string]string{
 		"CODEX_HOME":                  filepath.Join(tmp, "none-codex"),
@@ -31,8 +31,7 @@ func newGrokTestService(t *testing.T, tmp, grokHome string, client *http.Client,
 	for k, v := range extraEnv {
 		env[k] = v
 	}
-	svc, err := New(Options{
-		StateDir:          filepath.Join(tmp, "state"),
+	svc := New(Options{
 		HostID:            "hostid:grok-test",
 		HomeDir:           tmp,
 		HTTPClient:        client,
@@ -40,9 +39,6 @@ func newGrokTestService(t *testing.T, tmp, grokHome string, client *http.Client,
 		Env:               env,
 		Now:               func() time.Time { return now },
 	})
-	if err != nil {
-		t.Fatalf("New usagesvc: %v", err)
-	}
 	return svc
 }
 
@@ -159,14 +155,14 @@ func TestGrokOIDCProactiveRefreshAndPersist(t *testing.T) {
 	// Verify auth.json was atomically updated with rotated tokens while preserving unknown fields and sibling scopes.
 	info, err := os.Stat(authPath)
 	if err != nil {
-		t.Fatalf("stat updated auth.json: %v", err)
+		t.Fatal(err)
 	}
 	if info.Mode().Perm() != 0o600 {
 		t.Fatalf("expected auth.json mode 0600, got %o", info.Mode().Perm())
 	}
 	updatedRaw, err := os.ReadFile(authPath)
 	if err != nil {
-		t.Fatalf("read updated auth.json: %v", err)
+		t.Fatal(err)
 	}
 	var updatedDoc map[string]map[string]any
 	if err := json.Unmarshal(updatedRaw, &updatedDoc); err != nil {
@@ -315,7 +311,7 @@ func TestGrokOIDCAdoptsSiblingRefreshUnderLock(t *testing.T) {
 	// Simulate a sibling Grok CLI holding auth.json.lock, refreshing auth.json, then releasing lock.
 	siblingLock, err := acquireGrokAuthLock(context.Background(), authPath, now, 2*time.Second)
 	if err != nil {
-		t.Fatalf("acquire sibling lock: %v", err)
+		t.Fatal(err)
 	}
 	go func() {
 		time.Sleep(120 * time.Millisecond)
@@ -575,13 +571,12 @@ func TestGrokLimitsSkipsWhenCLIUninstalled(t *testing.T) {
 	}
 
 	installed := false
-	svc, err := New(Options{
-		StateDir:          filepath.Join(tmp, "state"),
+	svc := New(Options{
 		HostID:            "hostid:grok-uninstalled",
 		HomeDir:           tmp,
 		HTTPClient:        srv.Client(),
 		AllowNetworkFetch: true,
-		GrokBinaryResolver: func(context.Context) string {
+		GrokBinResolver: func(context.Context) string {
 			if installed {
 				return "/usr/local/bin/grok"
 			}
@@ -594,9 +589,6 @@ func TestGrokLimitsSkipsWhenCLIUninstalled(t *testing.T) {
 		},
 		Now: func() time.Time { return now },
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
 
 	if got := svc.probeGrokLimits(context.Background(), true); len(got) != 0 {
 		t.Fatalf("expected no Grok limits/errors when CLI is uninstalled, got %+v", got)

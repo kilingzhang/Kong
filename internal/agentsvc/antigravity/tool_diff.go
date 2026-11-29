@@ -35,7 +35,7 @@ type agyParsedToolIO struct {
 	inRole           string
 	inPrompt         string
 	inModel          string
-	launchedChildren []agentsvc.AntigravitySubagentLaunch
+	launchedChildren []AntigravitySubagentLaunch
 	diffs            []agentproto.FileChangeMeta
 	unifiedPatch     string
 	title            string
@@ -125,10 +125,10 @@ func parseAntigravityToolIO(prev agentproto.TurnItem, u agyRawToolUpdate, projec
 	lowerTitle := strings.ToLower(title)
 	trimmedTitle := strings.TrimRight(lowerTitle, "? ")
 	lowerToolName := strings.ToLower(strings.TrimSpace(inFields.ToolName))
-	launchedChildren := agentsvc.ParseAntigravitySubagentLaunchOutput(mergedOutput)
+	launchedChildren := ParseAntigravitySubagentLaunchOutput(mergedOutput)
 	if len(launchedChildren) == 0 {
 		if alt := agentsvc.FirstNonEmptyString(outFields.Text, outFields.Result); alt != "" {
-			launchedChildren = agentsvc.ParseAntigravitySubagentLaunchOutput(alt)
+			launchedChildren = ParseAntigravitySubagentLaunchOutput(alt)
 		}
 	}
 	isSubagentTitle := lowerToolName == "invoke_subagent" || lowerToolName == "start_subagent" ||

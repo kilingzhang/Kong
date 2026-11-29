@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"io"
 	"kong/internal/agentproto"
-	"kong/internal/kongdb"
 	"kong/internal/agentsvc"
+	"kong/internal/kongdb"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -541,7 +541,6 @@ func setupIsolatedAntigravityServiceWithIndex(t *testing.T, peer *mockACPPeer, o
 	return svc, stateDir
 }
 
-
 func itemKinds(items []agentproto.TurnItem) []string {
 	out := make([]string, len(items))
 	for i, it := range items {
@@ -549,7 +548,6 @@ func itemKinds(items []agentproto.TurnItem) []string {
 	}
 	return out
 }
-
 
 func (m *agyMockSettledModule) ID() string { return "orchestrator" }
 func (m *agyMockSettledModule) Order() int { return agentsvc.OrderOrchestrator }
@@ -635,8 +633,6 @@ func writeMockAntigravityToken(t *testing.T, stateDir string) {
 		t.Fatal(err)
 	}
 }
-
-
 
 func mustAgyDriver(t *testing.T, svc *agentsvc.Service) *Driver {
 	t.Helper()

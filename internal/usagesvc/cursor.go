@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"kong/internal/sqlitero"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -149,18 +150,18 @@ func readCursorStateDBAuth(dbPath string) (accessToken, email, membership string
 	if dbPath == "" {
 		return "", "", ""
 	}
-	db, err := openSQLiteRO(dbPath)
+	db, err := sqlitero.Open(dbPath)
 	if err != nil {
 		return "", "", ""
 	}
 	defer db.Close()
 
-	tbl, ok := db.table("ItemTable")
+	tbl, ok := db.Table("ItemTable")
 	if !ok {
 		return "", "", ""
 	}
-	keyCol, okK := tbl.colIndex["key"]
-	valCol, okV := tbl.colIndex["value"]
+	keyCol, okK := tbl.ColIndex["key"]
+	valCol, okV := tbl.ColIndex["value"]
 	if !okK || !okV {
 		return "", "", ""
 	}
@@ -169,21 +170,21 @@ func readCursorStateDBAuth(dbPath string) (accessToken, email, membership string
 		prefixMax = keyCol
 	}
 	fullMax := max(keyCol, valCol)
-	_ = db.scanTableFiltered(
-		tbl.rootPage,
+	_ = db.ScanTableFiltered(
+		tbl.RootPage,
 		prefixMax,
 		fullMax,
-		tbl.rowidAliasCol,
-		func(_ int64, prefix []sqliteValue, _ []int) bool {
+		tbl.RowidAliasCol,
+		func(_ int64, prefix []sqlitero.Value, _ []int) bool {
 			if prefixMax < 0 || keyCol >= len(prefix) {
 				return true
 			}
-			k, _ := prefix[keyCol].textVal()
+			k, _ := prefix[keyCol].Text()
 			return k == "cursorAuth/accessToken" || k == "cursorAuth/cachedEmail" || k == "cursorAuth/stripeMembershipType"
 		},
-		func(_ int64, cols []sqliteValue) error {
-			k, _ := safeTextCol(cols, keyCol)
-			v, _ := safeTextCol(cols, valCol)
+		func(_ int64, cols []sqlitero.Value) error {
+			k, _ := sqlitero.SafeTextCol(cols, keyCol)
+			v, _ := sqlitero.SafeTextCol(cols, valCol)
 			switch k {
 			case "cursorAuth/accessToken":
 				accessToken = strings.TrimSpace(v)

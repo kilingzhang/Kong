@@ -28,7 +28,7 @@ func (d *Driver) evaluateAntigravityWatcherChildren(
 ) (itemChanged, indexDirty bool) {
 	nowMs := now.UnixMilli()
 	hardTimedOut := agyDetachedCommandMaxDuration > 0 && now.Sub(startedAt) >= agyDetachedCommandMaxDuration
-	swarmMembers, _ := agentsvc.InspectAntigravitySwarmMembers(ts.dbPath)
+	swarmMembers, _ := InspectAntigravitySwarmMembers(ts.dbPath)
 
 	for i := range itemSnapshot.Subagents {
 		sub := &itemSnapshot.Subagents[i]

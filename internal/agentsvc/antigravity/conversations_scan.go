@@ -1,7 +1,10 @@
-package usagesvc
+//go:build !ios && !android
+
+package antigravity
 
 import (
 	"encoding/json"
+	"kong/internal/sqlitero"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -109,28 +112,28 @@ func ScanAntigravityConversationSummaries(stateDir, homeDir string) ([]Antigravi
 }
 
 func readConversationSummariesDB(dbPath, defaultAppDir string) ([]AntigravityConversationSummary, error) {
-	db, err := openSQLiteRO(dbPath)
+	db, err := sqlitero.Open(dbPath)
 	if err != nil {
 		return nil, err
 	}
 	defer db.Close()
 
-	tbl, ok := db.table("conversation_summaries")
+	tbl, ok := db.Table("conversation_summaries")
 	if !ok {
 		return nil, nil
 	}
-	idCol, hasID := tbl.colIndex["conversation_id"]
+	idCol, hasID := tbl.ColIndex["conversation_id"]
 	if !hasID {
 		return nil, nil
 	}
-	titleCol := colOrNeg1(tbl.colIndex, "title")
-	previewCol := colOrNeg1(tbl.colIndex, "preview")
-	stepCountCol := colOrNeg1(tbl.colIndex, "step_count")
-	lastModCol := colOrNeg1(tbl.colIndex, "last_modified_time")
-	wsCol := colOrNeg1(tbl.colIndex, "workspace_uris")
-	parentCol := colOrNeg1(tbl.colIndex, "parent_conversation_id")
-	agentCol := colOrNeg1(tbl.colIndex, "agent_name")
-	appDirCol := colOrNeg1(tbl.colIndex, "app_data_dir")
+	titleCol := colOrNeg1(tbl.ColIndex, "title")
+	previewCol := colOrNeg1(tbl.ColIndex, "preview")
+	stepCountCol := colOrNeg1(tbl.ColIndex, "step_count")
+	lastModCol := colOrNeg1(tbl.ColIndex, "last_modified_time")
+	wsCol := colOrNeg1(tbl.ColIndex, "workspace_uris")
+	parentCol := colOrNeg1(tbl.ColIndex, "parent_conversation_id")
+	agentCol := colOrNeg1(tbl.ColIndex, "agent_name")
+	appDirCol := colOrNeg1(tbl.ColIndex, "app_data_dir")
 
 	maxCol := idCol
 	for _, c := range []int{titleCol, previewCol, stepCountCol, lastModCol, wsCol, parentCol, agentCol, appDirCol} {
@@ -140,14 +143,14 @@ func readConversationSummariesDB(dbPath, defaultAppDir string) ([]AntigravityCon
 	}
 
 	var out []AntigravityConversationSummary
-	err = db.scanTableCols(tbl.rootPage, maxCol, tbl.rowidAliasCol, func(_ int64, cols []sqliteValue) error {
+	err = db.ScanTableCols(tbl.RootPage, maxCol, tbl.RowidAliasCol, func(_ int64, cols []sqlitero.Value) error {
 		convID := textAtCol(cols, idCol)
 		if !agySafeConvIDRe.MatchString(convID) {
 			return nil
 		}
 		stepCount := int64(0)
 		if stepCountCol >= 0 && stepCountCol < len(cols) {
-			stepCount, _ = cols[stepCountCol].int64Val()
+			stepCount, _ = cols[stepCountCol].Int64()
 		}
 		lastModMs := parseSQLiteTimeMs(cols, lastModCol)
 		wsPaths := parseWorkspaceURIs(textAtCol(cols, wsCol))
@@ -232,25 +235,25 @@ func colOrNeg1(m map[string]int, name string) int {
 	return -1
 }
 
-func textAtCol(cols []sqliteValue, idx int) string {
-	if idx < 0 || idx >= len(cols) || cols[idx].isNull() {
+func textAtCol(cols []sqlitero.Value, idx int) string {
+	if idx < 0 || idx >= len(cols) || cols[idx].IsNull() {
 		return ""
 	}
-	s, _ := cols[idx].textVal()
+	s, _ := cols[idx].Text()
 	return s
 }
 
-func parseSQLiteTimeMs(cols []sqliteValue, idx int) int64 {
-	if idx < 0 || idx >= len(cols) || cols[idx].isNull() {
+func parseSQLiteTimeMs(cols []sqlitero.Value, idx int) int64 {
+	if idx < 0 || idx >= len(cols) || cols[idx].IsNull() {
 		return 0
 	}
-	if n, ok := cols[idx].int64Val(); ok && n > 0 {
+	if n, ok := cols[idx].Int64(); ok && n > 0 {
 		if n < 1_000_000_000_000 {
 			return n * 1000
 		}
 		return n
 	}
-	raw, _ := cols[idx].textVal()
+	raw, _ := cols[idx].Text()
 	return parseAnyTimestampMs(raw)
 }
 

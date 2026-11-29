@@ -1,4 +1,4 @@
-package usagesvc
+package sqlitero
 
 import (
 	"encoding/binary"
@@ -12,31 +12,31 @@ import (
 
 const sqliteHeaderMagic = "SQLite format 3\x00"
 
-type sqliteValKind uint8
+type ValKind uint8
 
 const (
-	sqliteNull sqliteValKind = iota
-	sqliteInt
-	sqliteFloat
-	sqliteBlob
-	sqliteText
+	Null ValKind = iota
+	Int
+	Float
+	Blob
+	Text
 )
 
-type sqliteValue struct {
-	kind sqliteValKind
+type Value struct {
+	kind ValKind
 	i    int64
 	f    float64
 	b    []byte
 	s    string
 }
 
-func (v sqliteValue) isNull() bool { return v.kind == sqliteNull }
+func (v Value) IsNull() bool { return v.kind == Null }
 
-func (v sqliteValue) int64Val() (int64, bool) {
+func (v Value) Int64() (int64, bool) {
 	switch v.kind {
-	case sqliteInt:
+	case Int:
 		return v.i, true
-	case sqliteFloat:
+	case Float:
 		if math.IsNaN(v.f) || math.IsInf(v.f, 0) {
 			return 0, false
 		}
@@ -46,50 +46,50 @@ func (v sqliteValue) int64Val() (int64, bool) {
 	}
 }
 
-func (v sqliteValue) textVal() (string, bool) {
+func (v Value) Text() (string, bool) {
 	switch v.kind {
-	case sqliteText:
+	case Text:
 		return v.s, true
-	case sqliteBlob:
+	case Blob:
 		return string(v.b), true
 	default:
 		return "", false
 	}
 }
 
-func (v sqliteValue) blobVal() ([]byte, bool) {
+func (v Value) Blob() ([]byte, bool) {
 	switch v.kind {
-	case sqliteBlob:
+	case Blob:
 		return v.b, true
-	case sqliteText:
+	case Text:
 		return []byte(v.s), true
 	default:
 		return nil, false
 	}
 }
 
-type sqliteTableInfo struct {
-	name          string
-	rootPage      uint32
-	colIndex      map[string]int
-	rowidAliasCol int
+type TableInfo struct {
+	Name          string
+	RootPage      uint32
+	ColIndex      map[string]int
+	RowidAliasCol int
 }
 
-// sqliteRO is a pure-Go, zero-CGO read-only SQLite3 B-tree + committed-WAL reader.
+// DB is a pure-Go, zero-CGO read-only SQLite3 B-tree + committed-WAL reader.
 // It avoids external sqlite3 subprocesses and skips trailing large overflow columns
 // such as steps.step_payload when callers only request leading column indices.
-type sqliteRO struct {
+type DB struct {
 	dbFile         *os.File
 	walFile        *os.File
 	pageSize       int
 	usableSize     int
 	committedPages map[uint32]int64 // pageNo (1-based) -> byte offset in walFile
-	tables         map[string]sqliteTableInfo
+	tables         map[string]TableInfo
 	pagePool       [][]byte
 	ovBuf          []byte
 }
 
-func (r *sqliteRO) getPageBuf() []byte {
+func (r *DB) getPageBuf() []byte {
 	if n := len(r.pagePool); n > 0 {
 		b := r.pagePool[n-1]
 		r.pagePool = r.pagePool[:n-1]
@@ -98,20 +98,21 @@ func (r *sqliteRO) getPageBuf() []byte {
 	return make([]byte, r.pageSize)
 }
 
-func (r *sqliteRO) putPageBuf(b []byte) {
+func (r *DB) putPageBuf(b []byte) {
 	if len(b) == r.pageSize && len(r.pagePool) < 32 {
 		r.pagePool = append(r.pagePool, b)
 	}
 }
 
-func openSQLiteRO(path string) (*sqliteRO, error) {
+// Open opens an SQLite3 database (and committed WAL) read-only.
+func Open(path string) (*DB, error) {
 	dbFile, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
-	r := &sqliteRO{
+	r := &DB{
 		dbFile: dbFile,
-		tables: make(map[string]sqliteTableInfo),
+		tables: make(map[string]TableInfo),
 	}
 	ok := false
 	defer func() {
@@ -152,7 +153,7 @@ func openSQLiteRO(path string) (*sqliteRO, error) {
 	return r, nil
 }
 
-func (r *sqliteRO) Close() error {
+func (r *DB) Close() error {
 	var firstErr error
 	if r.walFile != nil {
 		if err := r.walFile.Close(); err != nil && firstErr == nil {
@@ -197,7 +198,7 @@ func walChecksumStep(data []byte, s0, s1 uint32, bigEndianWords bool) (uint32, u
 	return s0, s1
 }
 
-func (r *sqliteRO) loadWAL(walPath string) error {
+func (r *DB) loadWAL(walPath string) error {
 	wf, err := os.Open(walPath)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -294,7 +295,7 @@ func (r *sqliteRO) loadWAL(walPath string) error {
 	return nil
 }
 
-func (r *sqliteRO) readPage(pageNo uint32, dst []byte) error {
+func (r *DB) readPage(pageNo uint32, dst []byte) error {
 	if pageNo == 0 {
 		return errors.New("sqlite page 0 reference")
 	}
@@ -312,48 +313,48 @@ func (r *sqliteRO) readPage(pageNo uint32, dst []byte) error {
 	return err
 }
 
-func (r *sqliteRO) loadSchema() error {
-	return r.scanTableCols(1, 4, -1, func(_ int64, cols []sqliteValue) error {
+func (r *DB) loadSchema() error {
+	return r.ScanTableCols(1, 4, -1, func(_ int64, cols []Value) error {
 		if len(cols) < 5 {
 			return nil
 		}
-		objType, _ := cols[0].textVal()
+		objType, _ := cols[0].Text()
 		if !strings.EqualFold(objType, "table") {
 			return nil
 		}
-		name, _ := cols[1].textVal()
-		rp, ok := cols[3].int64Val()
+		name, _ := cols[1].Text()
+		rp, ok := cols[3].Int64()
 		if name == "" || !ok || rp <= 0 {
 			return nil
 		}
-		sqlStr, _ := cols[4].textVal()
+		sqlStr, _ := cols[4].Text()
 		colIndex, rowidAliasCol := parseSQLiteCreateTable(sqlStr)
-		r.tables[name] = sqliteTableInfo{
-			name:          name,
-			rootPage:      uint32(rp),
-			colIndex:      colIndex,
-			rowidAliasCol: rowidAliasCol,
+		r.tables[name] = TableInfo{
+			Name:          name,
+			RootPage:      uint32(rp),
+			ColIndex:      colIndex,
+			RowidAliasCol: rowidAliasCol,
 		}
 		return nil
 	})
 }
 
-func (r *sqliteRO) table(name string) (sqliteTableInfo, bool) {
+func (r *DB) Table(name string) (TableInfo, bool) {
 	info, ok := r.tables[name]
 	return info, ok
 }
 
-func (r *sqliteRO) scanTableCols(rootPage uint32, maxCol int, rowidAliasCol int, fn func(rowID int64, cols []sqliteValue) error) error {
-	return r.scanTableFiltered(rootPage, -1, maxCol, rowidAliasCol, nil, fn)
+func (r *DB) ScanTableCols(rootPage uint32, maxCol int, rowidAliasCol int, fn func(rowID int64, cols []Value) error) error {
+	return r.ScanTableFiltered(rootPage, -1, maxCol, rowidAliasCol, nil, fn)
 }
 
-func (r *sqliteRO) scanTableFiltered(
+func (r *DB) ScanTableFiltered(
 	rootPage uint32,
 	prefixMaxCol int,
 	fullMaxCol int,
 	rowidAliasCol int,
-	accept func(rowID int64, prefix []sqliteValue, serialSizes []int) bool,
-	fn func(rowID int64, cols []sqliteValue) error,
+	accept func(rowID int64, prefix []Value, serialSizes []int) bool,
+	fn func(rowID int64, cols []Value) error,
 ) error {
 	if rootPage == 0 {
 		return nil
@@ -362,14 +363,14 @@ func (r *sqliteRO) scanTableFiltered(
 	return r.walkTablePage(rootPage, prefixMaxCol, fullMaxCol, rowidAliasCol, visited, accept, fn)
 }
 
-func (r *sqliteRO) walkTablePage(
+func (r *DB) walkTablePage(
 	pageNo uint32,
 	prefixMaxCol int,
 	fullMaxCol int,
 	rowidAliasCol int,
 	visited map[uint32]bool,
-	accept func(rowID int64, prefix []sqliteValue, serialSizes []int) bool,
-	fn func(rowID int64, cols []sqliteValue) error,
+	accept func(rowID int64, prefix []Value, serialSizes []int) bool,
+	fn func(rowID int64, cols []Value) error,
 ) error {
 	if visited[pageNo] {
 		return fmt.Errorf("sqlite btree cycle on page %d", pageNo)
@@ -474,14 +475,14 @@ func sqliteInlinePayloadLen(payloadSize, usableSize int) int {
 	return minLocal
 }
 
-func (r *sqliteRO) decodeLeafCellFiltered(
+func (r *DB) decodeLeafCellFiltered(
 	page []byte,
 	cellOff int,
 	prefixMaxCol int,
 	fullMaxCol int,
 	rowidAliasCol int,
-	accept func(rowID int64, prefix []sqliteValue, serialSizes []int) bool,
-) (int64, []sqliteValue, bool, error) {
+	accept func(rowID int64, prefix []Value, serialSizes []int) bool,
+) (int64, []Value, bool, error) {
 	payloadSize64, n1, err := readSQLiteVarint(page[cellOff:])
 	if err != nil || payloadSize64 < 0 {
 		return 0, nil, false, errors.New("invalid sqlite cell payload size")
@@ -588,7 +589,7 @@ func (r *sqliteRO) decodeLeafCellFiltered(
 		}
 	}
 
-	var vals []sqliteValue
+	var vals []Value
 	prefixCount := 0
 	off := hdrLen
 	if accept != nil {
@@ -599,14 +600,14 @@ func (r *sqliteRO) decodeLeafCellFiltered(
 		if prefixMaxCol >= 0 {
 			prefixCount = min(len(serialTypes), prefixMaxCol+1)
 		}
-		vals = make([]sqliteValue, len(serialTypes))
+		vals = make([]Value, len(serialTypes))
 		for i := 0; i < prefixCount; i++ {
 			sz := serialSizes[i]
 			vals[i] = decodeSQLiteValue(serialTypes[i], buf[off:off+sz])
 			off += sz
 		}
-		if rowidAliasCol >= 0 && rowidAliasCol < prefixCount && vals[rowidAliasCol].isNull() {
-			vals[rowidAliasCol] = sqliteValue{kind: sqliteInt, i: rowID}
+		if rowidAliasCol >= 0 && rowidAliasCol < prefixCount && vals[rowidAliasCol].IsNull() {
+			vals[rowidAliasCol] = Value{kind: Int, i: rowID}
 		}
 		if !accept(rowID, vals[:prefixCount], serialSizes) {
 			return rowID, nil, false, nil
@@ -617,15 +618,15 @@ func (r *sqliteRO) decodeLeafCellFiltered(
 		return 0, nil, false, err
 	}
 	if vals == nil {
-		vals = make([]sqliteValue, len(serialTypes))
+		vals = make([]Value, len(serialTypes))
 	}
 	for i := prefixCount; i < len(serialTypes); i++ {
 		sz := serialSizes[i]
 		vals[i] = decodeSQLiteValue(serialTypes[i], buf[off:off+sz])
 		off += sz
 	}
-	if rowidAliasCol >= 0 && rowidAliasCol < len(vals) && vals[rowidAliasCol].isNull() {
-		vals[rowidAliasCol] = sqliteValue{kind: sqliteInt, i: rowID}
+	if rowidAliasCol >= 0 && rowidAliasCol < len(vals) && vals[rowidAliasCol].IsNull() {
+		vals[rowidAliasCol] = Value{kind: Int, i: rowID}
 	}
 	return rowID, vals, true, nil
 }
@@ -656,42 +657,42 @@ func sqliteSerialSize(st uint64) int {
 	}
 }
 
-func decodeSQLiteValue(st uint64, b []byte) sqliteValue {
+func decodeSQLiteValue(st uint64, b []byte) Value {
 	switch st {
 	case 0:
-		return sqliteValue{kind: sqliteNull}
+		return Value{kind: Null}
 	case 1:
-		return sqliteValue{kind: sqliteInt, i: int64(int8(b[0]))}
+		return Value{kind: Int, i: int64(int8(b[0]))}
 	case 2:
-		return sqliteValue{kind: sqliteInt, i: int64(int16(binary.BigEndian.Uint16(b)))}
+		return Value{kind: Int, i: int64(int16(binary.BigEndian.Uint16(b)))}
 	case 3:
 		v := int64(b[0])<<16 | int64(b[1])<<8 | int64(b[2])
 		if v&(1<<23) != 0 {
 			v -= 1 << 24
 		}
-		return sqliteValue{kind: sqliteInt, i: v}
+		return Value{kind: Int, i: v}
 	case 4:
-		return sqliteValue{kind: sqliteInt, i: int64(int32(binary.BigEndian.Uint32(b)))}
+		return Value{kind: Int, i: int64(int32(binary.BigEndian.Uint32(b)))}
 	case 5:
 		v := int64(b[0])<<40 | int64(b[1])<<32 | int64(b[2])<<24 | int64(b[3])<<16 | int64(b[4])<<8 | int64(b[5])
 		if v&(int64(1)<<47) != 0 {
 			v -= int64(1) << 48
 		}
-		return sqliteValue{kind: sqliteInt, i: v}
+		return Value{kind: Int, i: v}
 	case 6:
-		return sqliteValue{kind: sqliteInt, i: int64(binary.BigEndian.Uint64(b))}
+		return Value{kind: Int, i: int64(binary.BigEndian.Uint64(b))}
 	case 7:
-		return sqliteValue{kind: sqliteFloat, f: math.Float64frombits(binary.BigEndian.Uint64(b))}
+		return Value{kind: Float, f: math.Float64frombits(binary.BigEndian.Uint64(b))}
 	case 8:
-		return sqliteValue{kind: sqliteInt, i: 0}
+		return Value{kind: Int, i: 0}
 	case 9:
-		return sqliteValue{kind: sqliteInt, i: 1}
+		return Value{kind: Int, i: 1}
 	default:
 		cp := slices.Clone(b)
 		if st%2 == 0 {
-			return sqliteValue{kind: sqliteBlob, b: cp}
+			return Value{kind: Blob, b: cp}
 		}
-		return sqliteValue{kind: sqliteText, s: string(cp)}
+		return Value{kind: Text, s: string(cp)}
 	}
 }
 
@@ -897,4 +898,28 @@ func unquoteSQLIdent(s string) string {
 		}
 	}
 	return s
+}
+
+// SafeTextCol returns cols[idx].Text() if idx is in bounds.
+func SafeTextCol(cols []Value, idx int) (string, bool) {
+	if idx < 0 || idx >= len(cols) {
+		return "", false
+	}
+	return cols[idx].Text()
+}
+
+// SafeIntCol returns cols[idx].Int64() if idx is in bounds.
+func SafeIntCol(cols []Value, idx int) (int64, bool) {
+	if idx < 0 || idx >= len(cols) {
+		return 0, false
+	}
+	return cols[idx].Int64()
+}
+
+// SafeBlobOrTextCol returns cols[idx].Blob() if idx is in bounds.
+func SafeBlobOrTextCol(cols []Value, idx int) ([]byte, bool) {
+	if idx < 0 || idx >= len(cols) {
+		return nil, false
+	}
+	return cols[idx].Blob()
 }

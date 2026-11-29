@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"kong/internal/kongproto"
-	"kong/internal/usagesvc"
+	"kong/internal/usagesvc/limits"
 )
 
 const (
@@ -365,7 +365,7 @@ func (s *Service) UsageLimits(ctx context.Context, refresh bool) kongproto.Provi
 
 	// Fallback to local Codex auth.json when account/read omits email or fails transiently.
 	if strings.TrimSpace(data.Email) == "" || data.PlanType == "" || strings.TrimSpace(data.AccountID) == "" {
-		fbEmail, fbAccountID, fbPlan, fbAuthMode := usagesvc.ReadCodexAuthIdentity("")
+		fbEmail, fbAccountID, fbPlan, fbAuthMode := limits.ReadCodexAuthIdentity("")
 		if fbAuthMode == "" || fbAuthMode == "chatgpt" {
 			if strings.TrimSpace(data.AccountID) == "" && fbAccountID != "" {
 				data.AccountID = fbAccountID

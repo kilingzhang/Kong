@@ -1,6 +1,6 @@
 //go:build windows
 
-package usagesvc
+package limits
 
 import (
 	"os/exec"

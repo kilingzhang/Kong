@@ -290,7 +290,11 @@ func TestAntigravityBackgroundTaskDetachedAndOutOfTurnWakeup(t *testing.T) {
 	if !finalSess.HasUnread {
 		t.Fatal("expected settled out-of-turn wakeup to mark session unread")
 	}
-	for _, s := range svc.Index().Sessions { if s.ID == sess.ID && s.TurnStartedAt != nil { t.Fatalf("expected TurnStartedAt cleared, got %v", *s.TurnStartedAt) } }
+	for _, s := range svc.Index().Sessions {
+		if s.ID == sess.ID && s.TurnStartedAt != nil {
+			t.Fatalf("expected TurnStartedAt cleared, got %v", *s.TurnStartedAt)
+		}
+	}
 
 	hydFinal, err := svc.HydrateSession(ctx, sess.ID)
 	if err != nil {
@@ -718,7 +722,11 @@ func TestAntigravityDetachedBackgroundTaskHoldsActiveTurnCountAndClient(t *testi
 	if got := svc.ActiveTurnCount(); got != 0 {
 		t.Fatalf("expected ActiveTurnCount() == 0 after wakeup grace elapsed, got %d", got)
 	}
-	for _, s := range svc.Index().Sessions { if s.ID == sess.ID && s.TurnStartedAt != nil { t.Fatalf("expected TurnStartedAt cleared, got %v", *s.TurnStartedAt) } }
+	for _, s := range svc.Index().Sessions {
+		if s.ID == sess.ID && s.TurnStartedAt != nil {
+			t.Fatalf("expected TurnStartedAt cleared, got %v", *s.TurnStartedAt)
+		}
+	}
 	checkBackgroundRestartFromDisk(t, svc, sess.ID, "idle", false)
 
 	// 5. An IsDaemon: true dev server detached task does NOT hold ActiveTurnCount() > 0.
@@ -1193,5 +1201,3 @@ func TestAntigravityDetachedCommandStallWarnRecoveryAndHardTimeout(t *testing.T)
 		}
 	})
 }
-
-

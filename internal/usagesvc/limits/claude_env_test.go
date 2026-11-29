@@ -1,4 +1,4 @@
-package usagesvc
+package limits
 
 import (
 	"context"
@@ -40,24 +40,20 @@ done
 		t.Fatal(err)
 	}
 
-	svc, err := New(Options{
-		StateDir:          filepath.Join(tmp, "state"),
+	svc := New(Options{
 		HostID:            "hostid:claude-default-dir",
 		HomeDir:           homeDir,
-		ClaudeBinaryPath:  fakeClaude,
+		ClaudeBin:         fakeClaude,
 		AllowNetworkFetch: true,
 		Env: map[string]string{
 			"CLAUDE_CONFIG_DIR": "",
 		},
 		Now: func() time.Time { return time.Date(2026, 11, 23, 2, 0, 0, 0, time.UTC) },
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
 
-	usage, sub, email, ok := svc.claudeCLIUsageProbe(context.Background())
-	if !ok || usage == nil || sub != "pro" || email != "pro@example.com" {
-		t.Fatalf("claudeCLIUsageProbe = (%v, %q, %q, %v), want ok", usage, sub, email, ok)
+	usage, sub, email, status := svc.claudeCLIUsageProbeDetailed(context.Background())
+	if status != claudeCLIProbeOK || usage == nil || sub != "pro" || email != "pro@example.com" {
+		t.Fatalf("claudeCLIUsageProbeDetailed = (%v, %q, %q, %v), want ok", usage, sub, email, status)
 	}
 	dumped, _ := os.ReadFile(envDump)
 	if strings.TrimSpace(string(dumped)) != "" {
@@ -89,24 +85,20 @@ func TestProbeClaudeLimitsSkipsNonOfficialChannelsAndUnsupportedCLI(t *testing.T
 			t.Fatal(err)
 		}
 
-		svc, err := New(Options{
-			StateDir:          filepath.Join(tmp, "state"),
+		svc := New(Options{
 			HostID:            "hostid:claude-proxy",
 			HomeDir:           homeDir,
-			ClaudeBinaryPath:  fakeClaude,
+			ClaudeBin:         fakeClaude,
 			AllowNetworkFetch: true,
 			Env: map[string]string{
 				"CLAUDE_CONFIG_DIR": cfgDir,
 			},
 		})
-		if err != nil {
-			t.Fatal(err)
-		}
 
 		// Seed stale cached limits to verify switching to a non-official channel clears them too.
 		svc.mu.Lock()
-		svc.quotas.claudeLimitsAt = time.Now()
-		svc.quotas.claudeLastLimits = []kongproto.ProviderAccountLimits{{
+		svc.claude.limitsAt = time.Now()
+		svc.claude.lastLimits = []kongproto.ProviderAccountLimits{{
 			Driver:            kongproto.ProviderClaude,
 			AccountKey:        "stale@example.com",
 			UnavailableReason: "probeFailed",
@@ -131,20 +123,17 @@ func TestProbeClaudeLimitsSkipsNonOfficialChannelsAndUnsupportedCLI(t *testing.T
 		fakeClaude := filepath.Join(tmp, "claude")
 		_ = os.WriteFile(fakeClaude, []byte("#!/bin/sh\ntouch \""+cliMarker+"\"\nexit 1\n"), 0o755)
 
-		svc, err := New(Options{
-			StateDir:          filepath.Join(tmp, "state"),
+		svc := New(Options{
 			HostID:            "hostid:claude-bedrock",
 			HomeDir:           homeDir,
-			ClaudeBinaryPath:  fakeClaude,
+			ClaudeBin:         fakeClaude,
 			AllowNetworkFetch: true,
 			Env: map[string]string{
 				"CLAUDE_CODE_USE_BEDROCK": "1",
 				"CLAUDE_CODE_OAUTH_TOKEN": "tok-should-not-use",
 			},
 		})
-		if err != nil {
-			t.Fatal(err)
-		}
+
 		if got := svc.probeClaudeLimits(context.Background(), true); len(got) != 0 {
 			t.Fatalf("expected bedrock channel to skip probing, got %+v", got)
 		}
@@ -176,17 +165,14 @@ done
 			t.Fatal(err)
 		}
 
-		svc, err := New(Options{
-			StateDir:          filepath.Join(tmp, "state"),
+		svc := New(Options{
 			HostID:            "hostid:claude-unsupported",
 			HomeDir:           homeDir,
-			ClaudeBinaryPath:  fakeClaude,
+			ClaudeBin:         fakeClaude,
 			AllowNetworkFetch: true,
 			Env:               map[string]string{},
 		})
-		if err != nil {
-			t.Fatal(err)
-		}
+
 		if got := svc.probeClaudeLimits(context.Background(), true); len(got) != 0 {
 			t.Fatalf("expected unsupported CLI probe to return nil (not probeFailed), got %+v", got)
 		}

@@ -427,7 +427,6 @@ func TestAntigravityStreamingInterleavingApprovalsQuestionsAndHistory(t *testing
 	}
 }
 
-
 func TestAntigravityT3CodeWireAndIsolationParity(t *testing.T) {
 	t.Setenv("GOOGLE_CLOUD_PROJECT", "leaked-host-project")
 	t.Setenv("GOOGLE_CLOUD_LOCATION", "leaked-host-location")
@@ -1024,7 +1023,6 @@ func TestAntigravitySystemPromptAndMCPParityWithT3Code(t *testing.T) {
 	}
 }
 
-
 func TestAntigravityTurnObservesStepsSettlesSchedulerAndPreservesUserSelection(t *testing.T) {
 	peer := newMockACPPeer(t)
 	homeDir := t.TempDir()
@@ -1181,7 +1179,6 @@ func TestAntigravityTurnObservesStepsSettlesSchedulerAndPreservesUserSelection(t
 	}
 }
 
-
 func TestAntigravityImmediateClientViewFileCompletion(t *testing.T) {
 	peer := newMockACPPeer(t)
 	var (
@@ -1294,5 +1291,3 @@ func TestAntigravityImmediateClientViewFileCompletion(t *testing.T) {
 		t.Fatalf("expected hydrated sub-open-read-1 status == completed, got %q", gotStatus)
 	}
 }
-
-

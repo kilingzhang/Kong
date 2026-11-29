@@ -1,10 +1,11 @@
-package usagesvc
+package limits
 
 import (
 	"context"
 	"encoding/json"
 	"io"
 	"kong/internal/kongproto"
+	"kong/internal/sqlitero"
 	"net/http"
 	"net/url"
 	"os"
@@ -16,24 +17,24 @@ import (
 const defaultOpenCodeGoUsageURL = "https://opencode.ai/zen/go/v1/usage"
 
 func readOpenCodeStoredKeys(dbPath string) []string {
-	db, err := openSQLiteRO(dbPath)
+	db, err := sqlitero.Open(dbPath)
 	if err != nil {
 		return nil
 	}
 	defer db.Close()
 
-	tbl, ok := db.table("credential")
+	tbl, ok := db.Table("credential")
 	if !ok {
 		return nil
 	}
-	intCol, okI := tbl.colIndex["integration_id"]
-	valCol, okV := tbl.colIndex["value"]
+	intCol, okI := tbl.ColIndex["integration_id"]
+	valCol, okV := tbl.ColIndex["value"]
 	if !okI || !okV {
 		return nil
 	}
-	actCol, hasAct := tbl.colIndex["active"]
-	createdCol, hasCreated := tbl.colIndex["time_created"]
-	idCol, _ := tbl.colIndex["id"]
+	actCol, hasAct := tbl.ColIndex["active"]
+	createdCol, hasCreated := tbl.ColIndex["time_created"]
+	idCol, _ := tbl.ColIndex["id"]
 	maxCol := max(max(intCol, valCol), max(actCol, max(createdCol, idCol)))
 
 	type rowItem struct {
@@ -44,21 +45,21 @@ func readOpenCodeStoredKeys(dbPath string) []string {
 		key           string
 	}
 	var items []rowItem
-	_ = db.scanTableCols(tbl.rootPage, maxCol, tbl.rowidAliasCol, func(_ int64, cols []sqliteValue) error {
-		integ, _ := safeTextCol(cols, intCol)
+	_ = db.ScanTableCols(tbl.RootPage, maxCol, tbl.RowidAliasCol, func(_ int64, cols []sqlitero.Value) error {
+		integ, _ := sqlitero.SafeTextCol(cols, intCol)
 		if integ != "opencode" && integ != "opencode-go" {
 			return nil
 		}
 		var act int64 = 1
 		if hasAct {
-			if a, okA := safeIntCol(cols, actCol); okA {
+			if a, okA := sqlitero.SafeIntCol(cols, actCol); okA {
 				if a == 0 {
 					return nil
 				}
 				act = a
 			}
 		}
-		valStr, _ := safeTextCol(cols, valCol)
+		valStr, _ := sqlitero.SafeTextCol(cols, valCol)
 		var stored struct {
 			Type     string `json:"type"`
 			Key      string `json:"key"`
@@ -83,9 +84,9 @@ func readOpenCodeStoredKeys(dbPath string) []string {
 		}
 		var created int64
 		if hasCreated {
-			created, _ = safeIntCol(cols, createdCol)
+			created, _ = sqlitero.SafeIntCol(cols, createdCol)
 		}
-		id, _ := safeTextCol(cols, idCol)
+		id, _ := sqlitero.SafeTextCol(cols, idCol)
 		items = append(items, rowItem{
 			integrationID: integ,
 			active:        act,
@@ -124,23 +125,23 @@ func readOpenCodeStoredKeys(dbPath string) []string {
 	return out
 }
 
-func (s *Service) readOpenCodeGoAPIKeys() []string {
-	if s.getenv("OPENCODE_LIMITS_DISABLE") == "1" {
+func (m *Manager) readOpenCodeGoAPIKeys() []string {
+	if m.getenv("OPENCODE_LIMITS_DISABLE") == "1" {
 		return nil
 	}
-	dirs := s.openCodeDataDirs()
+	dirs := m.openCodeDataDirs()
 	dataDir := ""
 	if len(dirs) > 0 {
 		dataDir = dirs[0]
 	} else {
-		dataHome := strings.TrimSpace(s.getenv("XDG_DATA_HOME"))
+		dataHome := strings.TrimSpace(m.getenv("XDG_DATA_HOME"))
 		if dataHome == "" || !filepath.IsAbs(dataHome) {
-			dataHome = filepath.Join(s.homeDir, ".local", "share")
+			dataHome = filepath.Join(m.homeDir, ".local", "share")
 		}
 		dataDir = filepath.Join(dataHome, "opencode")
 	}
 
-	authContent := s.getenv("OPENCODE_AUTH_CONTENT")
+	authContent := m.getenv("OPENCODE_AUTH_CONTENT")
 	inlineOverride := authContent != ""
 	if !inlineOverride {
 		if raw, err := os.ReadFile(filepath.Join(dataDir, "auth.json")); err == nil {
@@ -163,11 +164,11 @@ func (s *Service) readOpenCodeGoAPIKeys() []string {
 		}
 	}
 	if goKey == "" {
-		goKey = strings.TrimSpace(s.getenv("OPENCODE_API_KEY"))
+		goKey = strings.TrimSpace(m.getenv("OPENCODE_API_KEY"))
 	}
 
 	var stored []string
-	dbFile := s.getenv("OPENCODE_DB")
+	dbFile := m.getenv("OPENCODE_DB")
 	if dbFile == "" {
 		dbFile = "opencode.db"
 	}
@@ -191,24 +192,24 @@ func (s *Service) readOpenCodeGoAPIKeys() []string {
 	return keys
 }
 
-func (s *Service) probeOpenCodeGoLimits(ctx context.Context, refresh bool) []kongproto.ProviderAccountLimits {
-	now := s.now().UTC()
+func (m *Manager) probeOpenCodeGoLimits(ctx context.Context, refresh bool) []kongproto.ProviderAccountLimits {
+	now := m.now().UTC()
 	checkedAt := now.Format(time.RFC3339)
 
-	s.mu.Lock()
-	allowNet := s.allowNetworkFetch || s.httpClient != nil
-	client := s.httpClient
-	if !refresh && !s.quotas.openCodeLimitsAt.IsZero() && now.Sub(s.quotas.openCodeLimitsAt) < 60*time.Second && s.quotas.openCodeLastLimits != nil {
-		cached := append([]kongproto.ProviderAccountLimits(nil), s.quotas.openCodeLastLimits...)
-		s.mu.Unlock()
+	m.mu.Lock()
+	allowNet := m.allowNetworkFetch || m.httpClient != nil
+	client := m.httpClient
+	if !refresh && !m.openCode.limitsAt.IsZero() && now.Sub(m.openCode.limitsAt) < 60*time.Second && m.openCode.lastLimits != nil {
+		cached := append([]kongproto.ProviderAccountLimits(nil), m.openCode.lastLimits...)
+		m.mu.Unlock()
 		return cached
 	}
-	s.mu.Unlock()
+	m.mu.Unlock()
 
 	if !allowNet {
 		return nil
 	}
-	keys := s.readOpenCodeGoAPIKeys()
+	keys := m.readOpenCodeGoAPIKeys()
 	if len(keys) == 0 {
 		return nil
 	}
@@ -216,7 +217,7 @@ func (s *Service) probeOpenCodeGoLimits(ctx context.Context, refresh bool) []kon
 		client = &http.Client{Timeout: 5 * time.Second}
 	}
 
-	usageURL := s.getenv("OPENCODE_GO_USAGE_URL")
+	usageURL := m.getenv("OPENCODE_GO_USAGE_URL")
 	if usageURL == "" {
 		usageURL = defaultOpenCodeGoUsageURL
 	}
@@ -257,10 +258,10 @@ func (s *Service) probeOpenCodeGoLimits(ctx context.Context, refresh bool) []kon
 			UnavailableReason: "probeFailed",
 			Message:           "OpenCode Go could not read usage.",
 		}}
-		s.mu.Lock()
-		s.quotas.openCodeLastLimits = out
-		s.quotas.openCodeLimitsAt = now
-		s.mu.Unlock()
+		m.mu.Lock()
+		m.openCode.lastLimits = out
+		m.openCode.limitsAt = now
+		m.mu.Unlock()
 		return out
 	}
 	if statusCode == http.StatusForbidden {
@@ -274,10 +275,10 @@ func (s *Service) probeOpenCodeGoLimits(ctx context.Context, refresh bool) []kon
 			UnavailableReason: "probeFailed",
 			Message:           "OpenCode Go could not read usage.",
 		}}
-		s.mu.Lock()
-		s.quotas.openCodeLastLimits = out
-		s.quotas.openCodeLimitsAt = now
-		s.mu.Unlock()
+		m.mu.Lock()
+		m.openCode.lastLimits = out
+		m.openCode.limitsAt = now
+		m.mu.Unlock()
 		return out
 	}
 
@@ -305,10 +306,10 @@ func (s *Service) probeOpenCodeGoLimits(ctx context.Context, refresh bool) []kon
 			UnavailableReason: "probeFailed",
 			Message:           "OpenCode Go could not read usage.",
 		}}
-		s.mu.Lock()
-		s.quotas.openCodeLastLimits = out
-		s.quotas.openCodeLimitsAt = now
-		s.mu.Unlock()
+		m.mu.Lock()
+		m.openCode.lastLimits = out
+		m.openCode.limitsAt = now
+		m.mu.Unlock()
 		return out
 	}
 
@@ -344,9 +345,9 @@ func (s *Service) probeOpenCodeGoLimits(ctx context.Context, refresh bool) []kon
 		CheckedAt:  checkedAt,
 		Windows:    windows,
 	}}
-	s.mu.Lock()
-	s.quotas.openCodeLastLimits = out
-	s.quotas.openCodeLimitsAt = now
-	s.mu.Unlock()
+	m.mu.Lock()
+	m.openCode.lastLimits = out
+	m.openCode.limitsAt = now
+	m.mu.Unlock()
 	return out
 }

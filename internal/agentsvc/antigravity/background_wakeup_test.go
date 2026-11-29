@@ -40,7 +40,7 @@ func TestAntigravityParityFixesWatchdogModeAndSubagentCorrelation(t *testing.T) 
 		Status:    "completed",
 		Subagents: []agentproto.SubagentStateMeta{{Role: "Auditor"}},
 	}
-	launches := []agentsvc.AntigravitySubagentLaunch{
+	launches := []AntigravitySubagentLaunch{
 		{ToolCallID: "call_sub_A", ConversationID: "conv-a-1", Role: "Researcher", Prompt: "A1"},
 		{ToolCallID: "call_sub_A", ConversationID: "conv-a-2", Role: "Researcher", Prompt: "A2"},
 		{ToolCallID: "call_sub_B", ConversationID: "conv-b-1", Role: "Auditor", Prompt: "B1"},
@@ -573,7 +573,6 @@ func TestAntigravityQueuedTurnWaitsForBackgroundTaskAndDBBusyWakeup(t *testing.T
 	waitStatus("idle")
 }
 
-
 func TestAntigravityDetachedToolSettlePromotesBusyWakeupWithoutIdleDrop(t *testing.T) {
 	prevPost := agyOutOfTurnPostAnswerSettleDelay
 	prevNoAns := agyOutOfTurnNoAnswerSettleDelay
@@ -963,5 +962,3 @@ func TestAntigravityDetachedToolSettleDelayedDBBusyNeverDropsActiveWork(t *testi
 		t.Fatalf("expected BackgroundWakeupPending=false and nil TurnStartedAt after grace expiry, got %+v", finalIdx.Sessions)
 	}
 }
-
-

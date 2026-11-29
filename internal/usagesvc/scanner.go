@@ -3,11 +3,14 @@ package usagesvc
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/klauspost/compress/zstd"
 	"kong/internal/kongproto"
+	"kong/internal/usagesvc/limits"
 	"maps"
 	"net/http"
 	"os"
@@ -24,6 +27,11 @@ const (
 	settingsFilename  = "usage_settings.json"
 	mtimeSlack        = 36 * time.Hour
 )
+
+func sha256HexString(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
+}
 
 func defaultScanWorkers() int {
 	return min(12, max(4, runtime.NumCPU()))
@@ -98,17 +106,12 @@ type Service struct {
 	httpClient           *http.Client
 	allowNetworkFetch    bool
 	tierResolver         ServiceTierResolver
-	limitsProvider       LimitsProvider
-	codexRedeemFunc      CodexRedeemFunc
-	claudeBin            string
-	claudeBinResolver    func(ctx context.Context) string
 	claudeConfigDirsFunc func() []string
-	grokBin              string
-	grokBinResolver      func(ctx context.Context) string
 	now                  func() time.Time
 	mu                   sync.Mutex
 	scanMu               sync.Mutex
 	quotas               providerQuotaCache
+	limitsMgr            *limits.Manager
 	settings             kongproto.UsageSettings
 	caches               transcriptCacheState
 	rates                RateTable
@@ -143,13 +146,7 @@ func New(opts Options) (*Service, error) {
 		httpClient:           opts.HTTPClient,
 		allowNetworkFetch:    opts.AllowNetworkFetch,
 		tierResolver:         opts.ServiceTierResolver,
-		limitsProvider:       opts.LimitsProvider,
-		codexRedeemFunc:      opts.CodexRedeemFunc,
-		claudeBin:            strings.TrimSpace(opts.ClaudeBinaryPath),
-		claudeBinResolver:    opts.ClaudeBinaryResolver,
 		claudeConfigDirsFunc: opts.ClaudeConfigDirs,
-		grokBin:              strings.TrimSpace(opts.GrokBinaryPath),
-		grokBinResolver:      opts.GrokBinaryResolver,
 		now:                  nowFn,
 		settings:             kongproto.UsageSettings{RetentionDays: kongproto.DefaultRetentionDays},
 		inflight:             make(map[string]*inflightScan),
@@ -169,6 +166,34 @@ func New(opts Options) (*Service, error) {
 		return nil, err
 	}
 	s.loadRatesInitLocked()
+	s.limitsMgr = limits.New(limits.Options{
+		HostID:              hostID,
+		HomeDir:             home,
+		Env:                 opts.Env,
+		Now:                 nowFn,
+		HTTPClient:          opts.HTTPClient,
+		AllowNetworkFetch:   opts.AllowNetworkFetch,
+		ClaudeBin:           strings.TrimSpace(opts.ClaudeBinaryPath),
+		ClaudeBinResolver:   opts.ClaudeBinaryResolver,
+		GrokBin:             strings.TrimSpace(opts.GrokBinaryPath),
+		GrokBinResolver:     opts.GrokBinaryResolver,
+		CodexLimitsProvider: opts.LimitsProvider,
+		CodexRedeemFunc:     opts.CodexRedeemFunc,
+		CursorLimitsProbe:   s.probeCursorLimits,
+		OpenCodeDataDirs:    s.openCodeDataDirs,
+		HubLimitSources: func() map[string]kongproto.LimitSourceConfig {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if len(s.settings.LimitSources) == 0 {
+				return nil
+			}
+			cp := make(map[string]kongproto.LimitSourceConfig, len(s.settings.LimitSources))
+			for k, v := range s.settings.LimitSources {
+				cp[k] = v
+			}
+			return cp
+		},
+	})
 	return s, nil
 }
 
@@ -312,6 +337,12 @@ func (s *Service) Settings() kongproto.UsageSettings {
 
 // UpdateSettings applies patch atomically, persists it, and returns the redacted settings.
 func (s *Service) UpdateSettings(patch kongproto.UsageSettingsPatch) (kongproto.UsageSettings, bool, error) {
+	hubsInvalidated := false
+	defer func() {
+		if hubsInvalidated && s.limitsMgr != nil {
+			s.limitsMgr.InvalidateHubCache()
+		}
+	}()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -406,9 +437,7 @@ func (s *Service) UpdateSettings(patch kongproto.UsageSettingsPatch) (kongproto.
 		return kongproto.UsageSettings{}, false, err
 	}
 	if hubsTouched {
-		s.quotas.hubLimitsAt = time.Time{}
-		s.quotas.hubLastLimits = nil
-		s.quotas.hubLastErrors = nil
+		hubsInvalidated = true
 	}
 	return s.settings.Redacted(), true, nil
 }
