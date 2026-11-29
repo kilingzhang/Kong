@@ -1,4 +1,4 @@
-package main
+package remotedesktop
 
 import (
 	"fmt"
@@ -12,7 +12,7 @@ import (
 
 // renderSnugUnifiedSearchResults matches Snug TouchSearchPage: searches both
 // installed + running non-installed apps AND open window titles across all apps.
-func (a *app) renderSnugUnifiedSearchResults(c *ui.Context, sp rdAppModePalette, tx locales.Messages, st *remoteDesktopState) {
+func (r *Controller) renderSnugUnifiedSearchResults(c *ui.Context, sp rdAppModePalette, tx locales.Messages, st *remoteDesktopState) {
 	res := rdSearchAppsAndWindows(st.appLib.appSearch, st.appLib.remoteApps, st.windows)
 	if len(res.Apps) == 0 && len(res.Windows) == 0 {
 		ui.Box(c).Grow(1).FillWidth().Center().Children(func() {
@@ -48,7 +48,7 @@ func (a *app) renderSnugUnifiedSearchResults(c *ui.Context, sp rdAppModePalette,
 						if iconKey == "" {
 							iconKey = ap.Name
 						}
-						bmp := a.remoteDesktopAppIconBitmap(st, iconKey, ap.IconPNG)
+						bmp := r.remoteDesktopAppIconBitmap(st, iconKey, ap.IconPNG)
 						_, isQuitting := st.appStage.appQuittingPIDs[ap.PID]
 						sub := tx.RemoteDesktopAppNotOpen()
 						if isQuitting {
@@ -77,7 +77,7 @@ func (a *app) renderSnugUnifiedSearchResults(c *ui.Context, sp rdAppModePalette,
 						rowBtn.OnClick(func() {
 							kit.PlayTouchHapticLight(c)
 							st.appLib.appSearch = ""
-							a.remoteDesktopOpenRemoteApp(ap)
+							r.remoteDesktopOpenRemoteApp(ap)
 						})
 					}
 				})
@@ -108,7 +108,7 @@ func (a *app) renderSnugUnifiedSearchResults(c *ui.Context, sp rdAppModePalette,
 						rowBtn.OnClick(func() {
 							kit.PlayTouchHapticLight(c)
 							st.appLib.appSearch = ""
-							a.remoteDesktopFocusAppWindow(win)
+							r.remoteDesktopFocusAppWindow(win)
 						})
 					}
 				})
@@ -117,7 +117,7 @@ func (a *app) renderSnugUnifiedSearchResults(c *ui.Context, sp rdAppModePalette,
 	})
 }
 
-func (a *app) renderSnugPortraitRunningCards(c *ui.Context, sp rdAppModePalette, tx locales.Messages, st *remoteDesktopState) {
+func (r *Controller) renderSnugPortraitRunningCards(c *ui.Context, sp rdAppModePalette, tx locales.Messages, st *remoteDesktopState) {
 	groups := rdGroupRunningWindowsOrdered(st.windows, st.appLib.remoteApps, st.appLib.appSearch, st.appLib.appShownOrder, st.appLib.appShownWinOrder, st.appLib.appOrderLocked)
 	if len(groups) == 0 {
 		msg := tx.RemoteDesktopAppEmptyRunning()
@@ -161,13 +161,13 @@ func (a *app) renderSnugPortraitRunningCards(c *ui.Context, sp rdAppModePalette,
 		ui.Column(c).FillWidth().Gap(12).Padding(0, 0, 12, 0).Children(func() {
 			if currentGrp != nil {
 				ui.Text(c, tx.RemoteDesktopAppSectionCurrent()).Padding(0, 4).FontSize(11.5).FontWeight(600).TextColor(sp.secondary)
-				a.renderSnugAppCard(c, sp, tx, st, *currentGrp)
+				r.renderSnugAppCard(c, sp, tx, st, *currentGrp)
 				if len(otherGrps) > 0 {
 					ui.Text(c, tx.RemoteDesktopAppSectionOther()).Padding(4, 4, 0, 4).FontSize(11.5).FontWeight(600).TextColor(sp.secondary)
 				}
 			}
 			for _, grp := range otherGrps {
-				a.renderSnugAppCard(c, sp, tx, st, grp)
+				r.renderSnugAppCard(c, sp, tx, st, grp)
 			}
 		})
 	})
@@ -184,7 +184,7 @@ type rdSnugLibraryArgs struct {
 	padLeft  float32
 }
 
-func (a *app) renderSnugSidebarAllAppsList(c *ui.Context, args rdSnugLibraryArgs, groups []rdRunningAppGroup, allApps []kongproto.RemoteHostApp) {
+func (r *Controller) renderSnugSidebarAllAppsList(c *ui.Context, args rdSnugLibraryArgs, groups []rdRunningAppGroup, allApps []kongproto.RemoteHostApp) {
 	sp, tx, st := args.sp, args.tx, args.st
 	if len(allApps) == 0 {
 		msg := tx.RemoteDesktopAppEmptyAll()
@@ -210,7 +210,7 @@ func (a *app) renderSnugSidebarAllAppsList(c *ui.Context, args rdSnugLibraryArgs
 				if iconKey == "" {
 					iconKey = appEntry.Name
 				}
-				bmp := a.remoteDesktopAppIconBitmap(st, iconKey, appEntry.IconPNG)
+				bmp := r.remoteDesktopAppIconBitmap(st, iconKey, appEntry.IconPNG)
 				runGrp, isRunningGrp := runningByBundle[strings.ToLower(appEntry.BundleID)]
 				chosen := isRunningGrp && st.appLib.appSelectedKey == runGrp.key
 				rowBtn := ui.ButtonBase(c.Key(fmt.Sprintf("rd-side-all-%d-%s", idx, iconKey))).
@@ -249,9 +249,9 @@ func (a *app) renderSnugSidebarAllAppsList(c *ui.Context, args rdSnugLibraryArgs
 						st.appLib.appSelectedKey = runGrp.key
 						st.appLib.appConfirmKind = ""
 						st.appLib.appConfirmKey = ""
-						a.invalidateAllWindows()
+						r.host.InvalidateAllWindows()
 					} else {
-						a.remoteDesktopOpenRemoteApp(appEntry)
+						r.remoteDesktopOpenRemoteApp(appEntry)
 					}
 				})
 			}
@@ -259,7 +259,7 @@ func (a *app) renderSnugSidebarAllAppsList(c *ui.Context, args rdSnugLibraryArgs
 	})
 }
 
-func (a *app) renderSnugSidebarRunningList(c *ui.Context, args rdSnugLibraryArgs, groups []rdRunningAppGroup) {
+func (r *Controller) renderSnugSidebarRunningList(c *ui.Context, args rdSnugLibraryArgs, groups []rdRunningAppGroup) {
 	sp, tx, st := args.sp, args.tx, args.st
 	if len(groups) == 0 {
 		msg := tx.RemoteDesktopAppEmptyRunning()
@@ -301,7 +301,7 @@ func (a *app) renderSnugSidebarRunningList(c *ui.Context, args rdSnugLibraryArgs
 			for i, g := range groups {
 				grp := g
 				active := i == selectedIdx
-				bmp := a.remoteDesktopAppIconBitmap(st, grp.key, grp.iconPNG)
+				bmp := r.remoteDesktopAppIconBitmap(st, grp.key, grp.iconPNG)
 				btn := ui.ButtonBase(c.Key("rd-app-grp-"+grp.key)).FillWidth().Padding(8, 10).Radius(10).
 					Label(grp.appName).AccessSelected(active)
 				if active {
@@ -326,14 +326,14 @@ func (a *app) renderSnugSidebarRunningList(c *ui.Context, args rdSnugLibraryArgs
 					st.appLib.appSelectedKey = grp.key
 					st.appLib.appConfirmKind = ""
 					st.appLib.appConfirmKey = ""
-					a.invalidateAllWindows()
+					r.host.InvalidateAllWindows()
 				})
 			}
 		})
 	})
 }
 
-func (a *app) renderSnugLandscapeSidebar(c *ui.Context, args rdSnugLibraryArgs, activeTab string, groups []rdRunningAppGroup, allApps []kongproto.RemoteHostApp) {
+func (r *Controller) renderSnugLandscapeSidebar(c *ui.Context, args rdSnugLibraryArgs, activeTab string, groups []rdRunningAppGroup, allApps []kongproto.RemoteHostApp) {
 	sp, tx, st := args.sp, args.tx, args.st
 	sidebarW := min(float32(300), max(float32(236), args.viewW*0.34))
 	ui.Column(c.Key("rd-snug-sidebar")).Width(sidebarW).FillHeight().Shrink(0).
@@ -344,32 +344,32 @@ func (a *app) renderSnugLandscapeSidebar(c *ui.Context, args rdSnugLibraryArgs, 
 			refBtn := ui.ButtonBase(c.Key("rd-app-refresh")).Size(28, 28).Radius(14).Center().
 				Background(sp.cardBg).Border(0.5, sp.sep).Label(tx.RemoteDesktopAppRefresh()).Disabled(st.appLib.appsLoading)
 			refBtn.Children(func() { kit.RefreshIcon.StandardView(c, sp.secondary) })
-			refBtn.OnClick(func() { a.remoteDesktopRefreshAppLibrary() })
+			refBtn.OnClick(func() { r.remoteDesktopRefreshAppLibrary() })
 
 			closeBtn := ui.ButtonBase(c.Key("rd-app-mobile-close")).Size(28, 28).Radius(14).Center().
 				Background(sp.cardBg).Border(0.5, sp.sep).Label(tx.RemoteDesktopClose())
 			closeBtn.Children(func() { kit.CloseIcon.StandardView(c, sp.secondary) })
-			closeBtn.OnClick(func() { a.closeRemoteDesktop(true) })
+			closeBtn.OnClick(func() { r.closeRemoteDesktop(true) })
 		})
 
-		a.renderSnugSearchField(c, sp, tx, st)
-		a.renderSnugTabPicker(c, sp, tx, st)
+		r.renderSnugSearchField(c, sp, tx, st)
+		r.renderSnugTabPicker(c, sp, tx, st)
 
 		if activeTab == "all" {
-			a.renderSnugSidebarAllAppsList(c, args, groups, allApps)
+			r.renderSnugSidebarAllAppsList(c, args, groups, allApps)
 		} else {
-			a.renderSnugSidebarRunningList(c, args, groups)
+			r.renderSnugSidebarRunningList(c, args, groups)
 		}
 	})
 }
 
-func (a *app) renderSnugLandscapeDetailPane(c *ui.Context, args rdSnugLibraryArgs, groups []rdRunningAppGroup) {
+func (r *Controller) renderSnugLandscapeDetailPane(c *ui.Context, args rdSnugLibraryArgs, groups []rdRunningAppGroup) {
 	sp, tx, st := args.sp, args.tx, args.st
 	ui.Column(c.Key("rd-snug-detail")).Grow(1).MinWidth(0).FillHeight().
 		Padding(args.padTop, args.padRight, args.padBot, 16).Gap(14).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 			if st.appLib.activeAppWindow != nil {
-				a.renderSnugBackCapsule(c, sp, st)
+				r.renderSnugBackCapsule(c, sp, st)
 			} else if st.label != "" {
 				ui.Text(c, st.label).FontSize(13).FontWeight(500).TextColor(sp.secondary).SingleLine()
 			}
@@ -381,7 +381,7 @@ func (a *app) renderSnugLandscapeDetailPane(c *ui.Context, args rdSnugLibraryArg
 				rstBtn.Children(func() {
 					ui.Text(c, tx.RemoteDesktopAppRestoreWindows()).FontSize(12).FontWeight(500).TextColor(sp.label).SingleLine()
 				})
-				rstBtn.OnClick(func() { a.remoteDesktopRestoreAppWindows(true) })
+				rstBtn.OnClick(func() { r.remoteDesktopRestoreAppWindows(true) })
 			}
 
 			deskBtn := ui.ButtonBase(c.Key("rd-app-to-desktop")).Height(30).Padding(0, 12).Radius(15).Center().
@@ -389,20 +389,20 @@ func (a *app) renderSnugLandscapeDetailPane(c *ui.Context, args rdSnugLibraryArg
 			deskBtn.Children(func() {
 				ui.Text(c, tx.RemoteDesktopViewModeDesktop()).FontSize(12).FontWeight(600).TextColor(sp.label).SingleLine()
 			})
-			deskBtn.OnClick(func() { a.remoteDesktopSetViewMode(rdViewModeDesktop) })
+			deskBtn.OnClick(func() { r.remoteDesktopSetViewMode(rdViewModeDesktop) })
 
 			moreBtn := ui.ButtonBase(c.Key("rd-app-mobile-more")).Size(30, 30).Radius(15).Center().
 				Background(sp.cardBg).Border(0.5, sp.sep).Label(tx.RemoteDesktopMoreControls())
 			moreBtn.Children(func() { kit.RDMoreIcon.StandardView(c, sp.secondary) })
 			moreBtn.OnClick(func() {
 				st.menusA.mobileSheetOpen = true
-				a.invalidateAllWindows()
+				r.host.InvalidateAllWindows()
 			})
 		})
 
-		a.renderSnugNoticeBanner(c, sp, tx, st)
+		r.renderSnugNoticeBanner(c, sp, tx, st)
 		if rdNormalizeSearch(st.appLib.appSearch) != "" {
-			a.renderSnugUnifiedSearchResults(c, sp, tx, st)
+			r.renderSnugUnifiedSearchResults(c, sp, tx, st)
 		} else if len(groups) > 0 {
 			// Snug TouchHomeView.split detail pane: always displays the selected
 			// running app's AppCard (with placed window sorted first).
@@ -430,7 +430,7 @@ func (a *app) renderSnugLandscapeDetailPane(c *ui.Context, args rdSnugLibraryArg
 			}
 			ui.Scroll(c.Key("rd-app-right-scroll")).Grow(1).FillWidth().MinHeight(0).Children(func() {
 				ui.Column(c).FillWidth().Gap(10).Children(func() {
-					a.renderSnugAppCard(c, sp, tx, st, sel)
+					r.renderSnugAppCard(c, sp, tx, st, sel)
 					ui.Text(c, tx.RemoteDesktopAppLandscapeHint()).Padding(0, 4).FontSize(12).TextColor(sp.tertiary)
 				})
 			})
@@ -446,7 +446,7 @@ func (a *app) renderSnugLandscapeDetailPane(c *ui.Context, args rdSnugLibraryArg
 	})
 }
 
-func (a *app) renderSnugLandscapeLibrary(c *ui.Context, args rdSnugLibraryArgs) {
+func (r *Controller) renderSnugLandscapeLibrary(c *ui.Context, args rdSnugLibraryArgs) {
 	st := args.st
 	activeTab := st.appLib.appTab
 	if activeTab == "" {
@@ -457,10 +457,10 @@ func (a *app) renderSnugLandscapeLibrary(c *ui.Context, args rdSnugLibraryArgs) 
 
 	ui.Row(c).Fill().Gap(0).Children(func() {
 		// Left Sidebar (SurfaceSubtle, receding one luminance level per DESIGN.md §2.3).
-		a.renderSnugLandscapeSidebar(c, args, activeTab, groups, allApps)
+		r.renderSnugLandscapeSidebar(c, args, activeTab, groups, allApps)
 
 		// Right Detail Pane (Canvas, brightest focus level per DESIGN.md §2.3).
-		a.renderSnugLandscapeDetailPane(c, args, groups)
+		r.renderSnugLandscapeDetailPane(c, args, groups)
 	})
 }
 
@@ -476,7 +476,7 @@ type rdSnugConfirmArgs struct {
 
 // renderSnugConfirmButtons renders Snug's two-tap inline destructive confirmation
 // bar ("Close this window?" / "Quit this app?" + Cancel + Danger Confirm button).
-func (a *app) renderSnugConfirmButtons(c *ui.Context, args rdSnugConfirmArgs) {
+func (r *Controller) renderSnugConfirmButtons(c *ui.Context, args rdSnugConfirmArgs) {
 	sp, tx, st, keyPrefix, title, confirmLbl, onConfirm :=
 		args.sp, args.tx, args.st, args.keyPrefix, args.title, args.confirmLbl, args.onConfirm
 	ui.Row(c.Key(keyPrefix+"-confirm")).FillWidth().Padding(8, 12).Gap(8).AlignItems(ui.Center).
@@ -490,7 +490,7 @@ func (a *app) renderSnugConfirmButtons(c *ui.Context, args rdSnugConfirmArgs) {
 		cancelBtn.OnClick(func() {
 			st.appLib.appConfirmKind = ""
 			st.appLib.appConfirmKey = ""
-			a.invalidateAllWindows()
+			r.host.InvalidateAllWindows()
 		})
 
 		okBtn := ui.ButtonBase(c.Key(keyPrefix+"-ok")).Height(28).Padding(0, 12).Radius(14).Center().
@@ -507,7 +507,7 @@ func (a *app) renderSnugConfirmButtons(c *ui.Context, args rdSnugConfirmArgs) {
 
 // renderSnugAppCard renders one Snug TouchAppCard styled with Kong's SurfaceRaised
 // card, 13pt radius (DESIGN.md Fibonacci ladder), hairline borders, and theme Accent.
-func (a *app) renderSnugPlacedWindowControls(c *ui.Context, sp rdAppModePalette, tx locales.Messages, st *remoteDesktopState, w kongproto.RemoteHostWindow) {
+func (r *Controller) renderSnugPlacedWindowControls(c *ui.Context, sp rdAppModePalette, tx locales.Messages, st *remoteDesktopState, w kongproto.RemoteHostWindow) {
 	zoomable := st.appStage.activeAppZoomable || rdIsZoomableApp(w.BundleID)
 	ui.Row(c.Key("rd-snug-placed-controls")).FillWidth().Padding(0, 13, 10, 13).Gap(8).AlignItems(ui.Center).Children(func() {
 		if zoomable {
@@ -524,7 +524,7 @@ func (a *app) renderSnugPlacedWindowControls(c *ui.Context, sp rdAppModePalette,
 			})
 			zOut.OnClick(func() {
 				kit.PlayTouchHapticLight(c)
-				a.remoteDesktopRunWindowAction(w.PID, w.ID, "zoom_out")
+				r.remoteDesktopRunWindowAction(w.PID, w.ID, "zoom_out")
 			})
 
 			zoomLabel := tx.RemoteDesktopAppZoomDefault()
@@ -546,7 +546,7 @@ func (a *app) renderSnugPlacedWindowControls(c *ui.Context, sp rdAppModePalette,
 			})
 			zIn.OnClick(func() {
 				kit.PlayTouchHapticLight(c)
-				a.remoteDesktopRunWindowAction(w.PID, w.ID, "zoom_in")
+				r.remoteDesktopRunWindowAction(w.PID, w.ID, "zoom_in")
 			})
 		}
 
@@ -559,12 +559,12 @@ func (a *app) renderSnugPlacedWindowControls(c *ui.Context, sp rdAppModePalette,
 		})
 		putBack.OnClick(func() {
 			kit.PlayTouchHapticSelection(c)
-			a.remoteDesktopRunWindowAction(w.PID, w.ID, "put_back")
+			r.remoteDesktopRunWindowAction(w.PID, w.ID, "put_back")
 		})
 	})
 }
 
-func (a *app) renderSnugAppWindowRow(c *ui.Context, sp rdAppModePalette, tx locales.Messages, st *remoteDesktopState, w kongproto.RemoteHostWindow, idx int, isQuitting bool) {
+func (r *Controller) renderSnugAppWindowRow(c *ui.Context, sp rdAppModePalette, tx locales.Messages, st *remoteDesktopState, w kongproto.RemoteHostWindow, idx int, isQuitting bool) {
 	winKey := fmt.Sprintf("%d", w.ID)
 	isOnScreen := st.appLib.activeAppWindow != nil && st.appLib.activeAppWindow.ID == w.ID
 	confirmingClose := st.appLib.appConfirmKind == "close" && st.appLib.appConfirmKey == winKey
@@ -609,9 +609,9 @@ func (a *app) renderSnugAppWindowRow(c *ui.Context, sp rdAppModePalette, tx loca
 			mainBtn.OnClick(func() {
 				kit.PlayTouchHapticLight(c)
 				if isOnScreen {
-					a.remoteDesktopReturnToPlaced()
+					r.remoteDesktopReturnToPlaced()
 				} else {
-					a.remoteDesktopFocusAppWindow(w)
+					r.remoteDesktopFocusAppWindow(w)
 				}
 			})
 
@@ -639,7 +639,7 @@ func (a *app) renderSnugAppWindowRow(c *ui.Context, sp rdAppModePalette, tx loca
 						st.appLib.appConfirmKind = "close"
 						st.appLib.appConfirmKey = winKey
 					}
-					a.invalidateAllWindows()
+					r.host.InvalidateAllWindows()
 				})
 			}
 		})
@@ -648,21 +648,21 @@ func (a *app) renderSnugAppWindowRow(c *ui.Context, sp rdAppModePalette, tx loca
 		// Zoom controls ([A−] [Default / Text +2] [A+]) ONLY for zoomable apps
 		// (Snug TouchAppCard PlacedControls), plus [Put Back].
 		if isOnScreen && !confirmingClose {
-			a.renderSnugPlacedWindowControls(c, sp, tx, st, w)
+			r.renderSnugPlacedWindowControls(c, sp, tx, st, w)
 		}
 
 		if confirmingClose {
-			a.renderSnugConfirmButtons(c, rdSnugConfirmArgs{
+			r.renderSnugConfirmButtons(c, rdSnugConfirmArgs{
 				sp: sp, tx: tx, st: st, keyPrefix: "rd-close-" + winKey,
 				title: tx.RemoteDesktopAppConfirmCloseTitle(), confirmLbl: tx.RemoteDesktopAppConfirmCloseBtn(),
-				onConfirm: func() { a.remoteDesktopRunWindowAction(w.PID, w.ID, "close") },
+				onConfirm: func() { r.remoteDesktopRunWindowAction(w.PID, w.ID, "close") },
 			})
 		}
 	})
 }
 
-func (a *app) renderSnugAppCard(c *ui.Context, sp rdAppModePalette, tx locales.Messages, st *remoteDesktopState, grp rdRunningAppGroup) {
-	bmp := a.remoteDesktopAppIconBitmap(st, grp.key, grp.iconPNG)
+func (r *Controller) renderSnugAppCard(c *ui.Context, sp rdAppModePalette, tx locales.Messages, st *remoteDesktopState, grp rdRunningAppGroup) {
+	bmp := r.remoteDesktopAppIconBitmap(st, grp.key, grp.iconPNG)
 	confirmingQuit := st.appLib.appConfirmKind == "quit" && st.appLib.appConfirmKey == grp.key
 	quitStarted, isQuitting := st.appStage.appQuittingPIDs[grp.pid]
 	canForceQuit := isQuitting && time.Since(quitStarted) >= 8*time.Second
@@ -697,9 +697,9 @@ func (a *app) renderSnugAppCard(c *ui.Context, sp rdAppModePalette, tx locales.M
 			headBtn.OnClick(func() {
 				kit.PlayTouchHapticLight(c)
 				if len(grp.windows) > 0 {
-					a.remoteDesktopFocusAppWindow(grp.windows[0])
+					r.remoteDesktopFocusAppWindow(grp.windows[0])
 				} else {
-					a.remoteDesktopOpenRemoteApp(kongproto.RemoteHostApp{
+					r.remoteDesktopOpenRemoteApp(kongproto.RemoteHostApp{
 						Name:     grp.appName,
 						BundleID: grp.bundleID,
 						Path:     grp.path,
@@ -717,7 +717,7 @@ func (a *app) renderSnugAppCard(c *ui.Context, sp rdAppModePalette, tx locales.M
 				})
 				fqBtn.OnClick(func() {
 					kit.PlayTouchHapticLight(c)
-					a.remoteDesktopRunWindowAction(grp.pid, 0, "force_quit")
+					r.remoteDesktopRunWindowAction(grp.pid, 0, "force_quit")
 				})
 			} else if !isQuitting {
 				newBtn := ui.ButtonBase(c.Key("rd-app-new-"+grp.key)).Height(26).Padding(0, 9).Radius(13).Center().
@@ -727,7 +727,7 @@ func (a *app) renderSnugAppCard(c *ui.Context, sp rdAppModePalette, tx locales.M
 				})
 				newBtn.OnClick(func() {
 					kit.PlayTouchHapticLight(c)
-					a.remoteDesktopNewAppWindow(grp)
+					r.remoteDesktopNewAppWindow(grp)
 				})
 
 				if rdCanQuitApp(grp.bundleID) {
@@ -745,23 +745,23 @@ func (a *app) renderSnugAppCard(c *ui.Context, sp rdAppModePalette, tx locales.M
 							st.appLib.appConfirmKind = "quit"
 							st.appLib.appConfirmKey = grp.key
 						}
-						a.invalidateAllWindows()
+						r.host.InvalidateAllWindows()
 					})
 				}
 			}
 		})
 
 		if confirmingQuit && !isQuitting && rdCanQuitApp(grp.bundleID) {
-			a.renderSnugConfirmButtons(c, rdSnugConfirmArgs{
+			r.renderSnugConfirmButtons(c, rdSnugConfirmArgs{
 				sp: sp, tx: tx, st: st, keyPrefix: "rd-quit-" + grp.key,
 				title: tx.RemoteDesktopAppConfirmQuitTitle(), confirmLbl: tx.RemoteDesktopAppQuit(),
-				onConfirm: func() { a.remoteDesktopRunWindowAction(grp.pid, 0, "quit") },
+				onConfirm: func() { r.remoteDesktopRunWindowAction(grp.pid, 0, "quit") },
 			})
 		}
 
 		// Window Rows separated by inset hairlines.
 		for idx, win := range grp.windows {
-			a.renderSnugAppWindowRow(c, sp, tx, st, win, idx, isQuitting)
+			r.renderSnugAppWindowRow(c, sp, tx, st, win, idx, isQuitting)
 		}
 	})
 }

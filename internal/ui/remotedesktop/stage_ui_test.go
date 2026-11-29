@@ -1,0 +1,444 @@
+package remotedesktop
+
+import (
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"kong/internal/kongproto"
+	"kong/internal/ui/kit"
+)
+
+func TestRemoteDesktopMobileFullScreenStageAndKeyboard(t *testing.T) {
+	mockScreen := makeMockRemoteMacScreen(1280, 720)
+
+	// A. Desktop 1280x800 stages (controlling + popovers + connecting).
+	rDesk, hDesk := newTestController(t)
+	hDesk.lang = "zh-Hans"
+	hDesk.desktop = true
+	stD := rDesk.remoteDesktopState()
+	stD.open = true
+	stD.gen = 1
+	stD.label = "kong-dev-remote"
+	stD.phase = remoteDesktopStreaming
+	stD.sessionID = "rhs_desk"
+	stD.leaseID = "lease_desk"
+	stD.codec = kongproto.RemoteHostCodecHEVC
+	stD.decoder.measuredFPS = 60
+	stD.decoder.transportName = "iroh_rtp"
+	stD.quality = rdQualityHigh
+	stD.target = kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}
+	stD.displays = []kongproto.RemoteHostDisplay{
+		{ID: 1, Name: "Kuycon P32U", Width: 1920, Height: 1080},
+		{ID: 2, Name: "Built-in Retina", Width: 1728, Height: 1117},
+	}
+	stD.windows = []kongproto.RemoteHostWindow{
+		{ID: 101, PID: 50, AppName: "Cursor", Title: "Kong — controller.go"},
+		{ID: 102, PID: 51, AppName: "Safari", Title: "Apple Developer Documentation"},
+	}
+	stD.decoder.frameW, stD.decoder.frameH = 1280, 720
+	stD.decoder.jpeg = mockScreen
+	stD.softKB.modifiers = map[string]bool{}
+
+	ttDesk := ui.NewTester(func(c *ui.Context) {
+		rDesk.remoteDesktopDesktopStage(c, kit.Colors(true), hDesk.Tx(c), true, func() {})
+	}, 1280, 800)
+	ttDesk.Frame()
+	for _, want := range []string{"kong-dev-remote", "Kuycon P32U", "控制中"} {
+		if !ttDesk.HasText(want) {
+			t.Fatalf("desktop stage missing %q; texts=%v", want, ttDesk.Texts())
+		}
+	}
+	if _, found := ttDesk.AccessByRole(ui.RoleButton, "关闭"); found {
+		t.Fatalf("native macOS window must not show redundant close button; texts=%v", ttDesk.Texts())
+	}
+	saveRemoteHostSnapshot(t, ttDesk, "v4-desktop-native-zh")
+
+	stD.unlockUI.showDebugHUD = true
+	ttDesk.Frame()
+	for _, want := range []string{"HEVC", "1280x720", "60 fps"} {
+		if !ttDesk.HasText(want) {
+			t.Fatalf("debug HUD missing %q; texts=%v", want, ttDesk.Texts())
+		}
+	}
+	saveRemoteHostSnapshot(t, ttDesk, "v4-desktop-debug-hud-zh")
+
+	stD.unlockUI.showDebugHUD = false
+	stD.menusA.clipMenuOpen = true
+	ttDesk.Frame()
+	for _, want := range []string{"自动同步剪贴板", "发送剪贴板", "拉取剪贴板"} {
+		if !ttDesk.HasText(want) {
+			t.Fatalf("clipboard popover missing %q; texts=%v", want, ttDesk.Texts())
+		}
+	}
+	saveRemoteHostSnapshot(t, ttDesk, "v4-desktop-clipboard-pop-zh")
+
+	stD.menusA.clipMenuOpen = false
+	stD.menusA.cmdMenuOpen = true
+	ttDesk.Frame()
+	for _, want := range []string{"聚焦搜索", "显示桌面", "F1", "F12"} {
+		if !ttDesk.HasText(want) {
+			t.Fatalf("commands popover missing %q; texts=%v", want, ttDesk.Texts())
+		}
+	}
+	saveRemoteHostSnapshot(t, ttDesk, "v4-desktop-cmd-fn-pop-zh")
+
+	stD.menusA.cmdMenuOpen = false
+	stD.menusA.targetMenuOpen = true
+	ttDesk.Frame()
+	saveRemoteHostSnapshot(t, ttDesk, "v4-desktop-target-pop-zh")
+
+	stD.menusA.targetMenuOpen = false
+	stD.menusA.infoMenuOpen = true
+	ttDesk.Frame()
+	saveRemoteHostSnapshot(t, ttDesk, "v4-desktop-info-pop-zh")
+
+	// B. Mobile iPhone Portrait (390x844) & Landscape (844x390).
+	r, h := newTestController(t)
+	h.lang = "zh-Hans"
+	h.desktop = false
+	st := r.remoteDesktopState()
+	st.open = true
+	st.gen = 1
+	st.label = "kong-dev-remote"
+	st.phase = remoteDesktopStreaming
+	st.sessionID = "rhs_mobile"
+	st.leaseID = "lease_mobile"
+	st.codec = kongproto.RemoteHostCodecHEVC
+	st.decoder.measuredFPS = 60
+	st.decoder.transportName = "iroh_rtp"
+	st.quality = rdQualityHigh
+	st.appLib.viewMode = rdViewModeDesktop
+	st.target = kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}
+	st.displays = []kongproto.RemoteHostDisplay{
+		{ID: 1, Name: "Kuycon P32U", Width: 1920, Height: 1080},
+		{ID: 2, Name: "Built-in Retina", Width: 1728, Height: 1117},
+	}
+	st.decoder.frameW, st.decoder.frameH = 1280, 720
+	st.decoder.jpeg = mockScreen
+	st.cursorClip.trackpadMode = true
+	st.cursorClip.cursorNX, st.cursorClip.cursorNY = 0.56, 0.44
+	st.softKB.modifiers = map[string]bool{}
+	st.softKB.modLocked = map[string]bool{}
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		h.ViewportSize(c)
+		r.remoteDesktopDialog(c, kit.Colors(true))
+	}, 390, 844)
+	tt.Frame()
+	for _, want := range []string{"kong-dev-remote", "右键", "触控板区域"} {
+		if !tt.HasText(want) {
+			t.Fatalf("mobile portrait controlling missing %q; texts=%v", want, tt.Texts())
+		}
+	}
+	saveRemoteHostSnapshot(t, tt, "v4-mobile-portrait-docked-zh")
+
+	st.softKB.keyboardOpen = true
+	st.unlockUI.fnKeysOpen = true
+	st.softKB.modifiers["cmd"] = true
+	st.softKB.modLocked["cmd"] = true
+	st.softKB.modifiers["shift"] = true
+	tt.Frame()
+	for _, want := range []string{"⌘C", "⌘V", "⌘Space", "Esc", "Tab", "Fn", "F1", "F12"} {
+		if !tt.HasText(want) {
+			t.Fatalf("mobile keyboard bar missing %q; texts=%v", want, tt.Texts())
+		}
+	}
+	saveRemoteHostSnapshot(t, tt, "v4-mobile-portrait-kb-capsules-zh")
+
+	st.softKB.keyboardOpen = false
+	st.unlockUI.fnKeysOpen = false
+	st.menusA.mobileSheetOpen = true
+	tt.Frame()
+	for _, want := range []string{"操作模式", "触控板", "直触", "仅观看", "画面质量", "高清", "帧率上限", "60 fps", "120 fps", "144 fps", "Kuycon P32U", "性能监控面板"} {
+		if !tt.HasText(want) {
+			t.Fatalf("mobile control sheet missing %q; texts=%v", want, tt.Texts())
+		}
+	}
+	saveRemoteHostSnapshot(t, tt, "v4-mobile-portrait-sheet-zh")
+
+	st.menusA.mobileSheetOpen = false
+	st.zoom = 1.5
+	st.menusA.mobileToolbarExpanded = false
+	st.viewportHUD.lastCanvasW, st.viewportHUD.lastCanvasH = 844, 390
+	ttLand := ui.NewTester(func(c *ui.Context) {
+		h.ViewportSize(c)
+		r.remoteDesktopDialog(c, kit.Colors(true))
+	}, 844, 390)
+	ttLand.Frame()
+	saveRemoteHostSnapshot(t, ttLand, "v4-mobile-landscape-pullhandle-zh")
+
+	st.menusA.mobileToolbarExpanded = true
+	ttLand.Frame()
+	saveRemoteHostSnapshot(t, ttLand, "v4-mobile-landscape-expanded-zh")
+}
+
+func TestRemoteDesktopFullParityHUDAndFourStateModifiersAndPrefs(t *testing.T) {
+	r, h := newTestController(t)
+	h.lang = "zh-Hans"
+	st := r.remoteDesktopState()
+
+	t0 := time.Now()
+	r.remoteDesktopModifierPressDown("cmd", "command", t0)
+	if !st.softKB.modifiers["cmd"] || !st.softKB.modHolding["cmd"] {
+		t.Fatalf("expected holding cmd on down: mods=%v holding=%v", st.softKB.modifiers, st.softKB.modHolding)
+	}
+	r.remoteDesktopModifierPressUp("cmd", "command", t0.Add(350*time.Millisecond))
+	if st.softKB.modifiers["cmd"] || st.softKB.modLocked["cmd"] {
+		t.Fatalf("expected hold release on lift after 350ms: mods=%v locked=%v", st.softKB.modifiers, st.softKB.modLocked)
+	}
+
+	t1 := t0.Add(1 * time.Second)
+	r.remoteDesktopModifierPressDown("alt", "alt", t1)
+	r.remoteDesktopModifierPressUp("alt", "alt", t1.Add(80*time.Millisecond))
+	if !st.softKB.modifiers["alt"] || st.softKB.modLocked["alt"] {
+		t.Fatalf("quick tap should set sticky alt: mods=%v locked=%v", st.softKB.modifiers, st.softKB.modLocked)
+	}
+	r.remoteDesktopModifierPressDown("alt", "alt", t1.Add(180*time.Millisecond))
+	r.remoteDesktopModifierPressUp("alt", "alt", t1.Add(240*time.Millisecond))
+	if !st.softKB.modifiers["alt"] || !st.softKB.modLocked["alt"] {
+		t.Fatalf("quick second tap should lock alt: mods=%v locked=%v", st.softKB.modifiers, st.softKB.modLocked)
+	}
+
+	if h.IsToolbarItemHidden("audio") {
+		t.Fatal("audio button should be visible by default")
+	}
+	h.ToggleToolbarItemHidden("audio")
+	if !h.IsToolbarItemHidden("audio") {
+		t.Fatal("audio button should be hidden after toggle")
+	}
+	h.ToggleToolbarItemHidden("audio")
+	if h.IsToolbarItemHidden("audio") {
+		t.Fatal("audio button should be visible again after second toggle")
+	}
+	h.AddQuickInput("Deploy", "git status")
+	if len(h.quickInputs) != 1 || h.quickInputs[0].Label != "Deploy" {
+		t.Fatalf("unexpected quick inputs: %+v", h.quickInputs)
+	}
+
+	h.desktop = true
+	st.open = true
+	st.gen = 1
+	st.label = "Mac Studio"
+	st.phase = remoteDesktopStreaming
+	st.sessionID = "rhs_full"
+	st.leaseID = "lease_full"
+	st.codec = kongproto.RemoteHostCodecHEVC
+	st.avDisplay.hdrEnabled = true
+	st.avDisplay.audioEnabled = true
+	st.decoder.frameW, st.decoder.frameH = 2560, 1440
+	st.viewportHUD.shownFPS = 60
+	st.viewportHUD.rttMs = 14
+	st.viewportHUD.decodeMs = 2.4
+	st.viewportHUD.bitrateBps = 12_500_000
+	st.viewportHUD.frameDecoded = 420
+	st.viewportHUD.frameDrops = 1
+	st.viewportHUD.stutters = 2
+	st.viewportHUD.stutterTimeline = []float64{16, 16, 17, 65, 16, 18, 92, 16}
+	st.target = kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}
+	st.displays = []kongproto.RemoteHostDisplay{{ID: 1, Name: "Studio Display", Width: 2560, Height: 1440}}
+	st.displayModes = []kongproto.RemoteHostDisplayMode{
+		{Width: 2560, Height: 1440, HiDPI: true, RefreshRate: 60, Current: true},
+		{Width: 1920, Height: 1080, HiDPI: true, RefreshRate: 60},
+	}
+	st.unlockUI.showDebugHUD = true
+	st.cursorClip.dropHover = true
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		r.remoteDesktopWindowView(c)
+	}, 1240, 780)
+	tt.Frame()
+	for _, want := range []string{"HEVC HDR", "14 ms", "2.4 ms", "12.5 Mbps", "卡顿次数", "松开以发送到远端桌面"} {
+		if !tt.HasText(want) {
+			t.Fatalf("full parity desktop view missing %q; texts=%v", want, tt.Texts())
+		}
+	}
+	st.cursorClip.dropHover = false
+	st.menusA.cmdMenuOpen = true
+	tt.Frame()
+	for _, want := range []string{"快捷输入", "Deploy"} {
+		if !tt.HasText(want) {
+			t.Fatalf("commands popover missing %q; texts=%v", want, tt.Texts())
+		}
+	}
+	st.menusA.cmdMenuOpen = false
+	st.menusA.targetMenuOpen = true
+	tt.Frame()
+	for _, want := range []string{"分辨率", "恢复默认分辨率", "1920 × 1080"} {
+		if !tt.HasText(want) {
+			t.Fatalf("target popover missing %q; texts=%v", want, tt.Texts())
+		}
+	}
+
+	h.RemoveQuickInput(h.quickInputs[0].ID)
+	if len(h.quickInputs) != 0 {
+		t.Fatalf("quick input should be removed: %+v", h.quickInputs)
+	}
+}
+
+func TestRemoteDesktopRouteAFeatures(t *testing.T) {
+	pw, ph := remoteDesktopVirtualDisplayLogicalSize(393, 852)
+	if pw >= ph || pw < 480 || ph < 800 || ph > 1280 || pw%2 != 0 || ph%2 != 0 {
+		t.Fatalf("portrait virtual size = %dx%d, want even portrait >=480x800 <=1280", pw, ph)
+	}
+	lw, lh := remoteDesktopVirtualDisplayLogicalSize(852, 393)
+	if lw <= lh || lw < 800 || lh < 480 || lw > 1280 || lw%2 != 0 || lh%2 != 0 {
+		t.Fatalf("landscape virtual size = %dx%d, want even landscape >=800x480 <=1280", lw, lh)
+	}
+
+	r, h := newTestController(t)
+	h.lang = "zh-Hans"
+	st := r.remoteDesktopState()
+	if got := remoteDesktopEffectiveCursorScale(0); got != 1.0 {
+		t.Fatalf("default cursor scale = %v, want 1.0", got)
+	}
+	r.remoteDesktopSetCursorScale(1.5)
+	if st.cursorClip.cursorScale != 1.5 {
+		t.Fatalf("cursorScale = %v, want 1.5", st.cursorClip.cursorScale)
+	}
+	r.remoteDesktopToggleChroma444()
+	if !st.avDisplay.chroma444Enabled || st.avDisplay.hdrEnabled {
+		t.Fatalf("expected chroma444 on & hdr off: chroma444=%v hdr=%v", st.avDisplay.chroma444Enabled, st.avDisplay.hdrEnabled)
+	}
+	r.remoteDesktopToggleHDR()
+	if st.avDisplay.chroma444Enabled || !st.avDisplay.hdrEnabled {
+		t.Fatalf("enabling HDR must disable chroma444: chroma444=%v hdr=%v", st.avDisplay.chroma444Enabled, st.avDisplay.hdrEnabled)
+	}
+
+	st.open = true
+	st.phase = remoteDesktopStreaming
+	st.target = kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}
+	st.displays = []kongproto.RemoteHostDisplay{{ID: 1, Name: "Built-in", Width: 1728, Height: 1117, IsMain: true}}
+	st.status.RemoteDesktopControl = true
+	st.status.AccessibilityReady = true
+	st.leaseID = "lease-1"
+	st.menusA.infoMenuOpen = true
+	tt := ui.NewTester(func(c *ui.Context) {
+		r.remoteDesktopWindowView(c)
+	}, 1240, 780)
+	tt.Frame()
+	if !tt.HasText("HEVC 4:4:4 锐利文字") {
+		t.Fatalf("info popover missing HEVC 4:4:4 switch; texts=%v", tt.Texts())
+	}
+	saveRemoteHostSnapshot(t, tt, "routea-desktop-info-zh")
+	st.menusA.infoMenuOpen = false
+	st.menusA.targetMenuOpen = true
+	tt.Frame()
+	if !tt.HasText("自适应虚拟屏") {
+		t.Fatalf("target popover missing Adaptive virtual display; texts=%v", tt.Texts())
+	}
+	saveRemoteHostSnapshot(t, tt, "routea-desktop-target-zh")
+
+	h.desktop = false
+	st.appLib.viewMode = rdViewModeDesktop
+	st.menusA.targetMenuOpen = false
+	st.menusA.mobileSheetOpen = true
+	ttMob := ui.NewTester(func(c *ui.Context) {
+		h.ViewportSize(c)
+		r.remoteDesktopDialog(c, kit.Colors(true))
+	}, 393, 852)
+	ttMob.Frame()
+	for _, want := range []string{"指针大小", "1.5×", "自适应虚拟屏", "HEVC 4:4:4 锐利文字"} {
+		if !ttMob.HasText(want) {
+			t.Fatalf("mobile sheet missing %q; texts=%v", want, ttMob.Texts())
+		}
+	}
+	saveRemoteHostSnapshot(t, ttMob, "routea-mobile-sheet-zh")
+}
+
+func TestRemoteDesktopEmbeddedStageToolbarAndPopOut(t *testing.T) {
+	r, h := newTestController(t)
+	h.lang = "zh-Hans"
+	h.anchorBlockID = "chat-1"
+	st := r.remoteDesktopState()
+	st.open = true
+	st.gen = 1
+	st.label = "Studio Mac"
+	st.phase = remoteDesktopStreaming
+	st.codec = kongproto.RemoteHostCodecHEVC
+	st.decoder.streamFPS = 60
+	st.decoder.measuredFPS = 60
+	st.decoder.frameW, st.decoder.frameH = 1920, 1080
+	st.decoder.jpeg = makeMockRemoteMacScreen(960, 540)
+	st.displays = []kongproto.RemoteHostDisplay{{ID: 1, Name: "Studio Display", Width: 1920, Height: 1080, IsMain: true}}
+	st.target = kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}
+	st.status.RemoteDesktopControl = true
+	st.status.AccessibilityReady = true
+	st.leaseID = "lease-embedded"
+
+	poppedOut := false
+	tt := ui.NewTester(func(c *ui.Context) {
+		r.remoteDesktopEmbeddedStage(c, kit.Colors(false), h.Tx(c), 520, func() {}, func() { poppedOut = true })
+	}, 520, 680)
+	tt.Frame()
+	if !tt.HasText("Studio Display") {
+		t.Fatalf("expected embedded toolbar display name Studio Display; texts=%v", tt.Texts())
+	}
+	popBtn, found := tt.AccessByRole(ui.RoleButton, h.Msg().RemoteDesktopPopOutWindow())
+	if !found {
+		t.Fatalf("expected pop-out to separate window button in embedded toolbar; texts=%v", tt.Texts())
+	}
+	if _, foundClose := tt.AccessByRole(ui.RoleButton, h.Msg().RemoteDesktopClose()); foundClose {
+		t.Fatalf("did not expect redundant modal Close button inside embedded toolbar")
+	}
+	tt.ClickAt(popBtn.Bounds.X+popBtn.Bounds.W/2, popBtn.Bounds.Y+popBtn.Bounds.H/2)
+	if !poppedOut {
+		t.Fatal("clicking pop-out button did not invoke callback")
+	}
+
+	ttWin := ui.NewTester(func(c *ui.Context) {
+		r.remoteDesktopWindowView(c)
+	}, 1024, 680)
+	ttWin.Frame()
+	if _, found := ttWin.AccessByRole(ui.RoleButton, h.Msg().RemoteDesktopDockInSidebar()); !found {
+		t.Fatalf("expected Move to right panel button in standalone window; texts=%v", ttWin.Texts())
+	}
+}
+
+func TestRemoteDesktopMobilePairingStageClosableAndNoTextInputAutoFocus(t *testing.T) {
+	r, h := newTestController(t)
+	h.lang = "zh-Hans"
+	h.desktop = false
+	h.phone = true
+	st := r.remoteDesktopState()
+	st.open = true
+	st.gen = 1
+	st.label = "Mac Studio"
+	st.phase = remoteDesktopNeedsPairing
+	st.softKB.modifiers = map[string]bool{}
+
+	coarsePrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
+	tt := ui.NewTesterWith(func(c *ui.Context) {
+		h.ViewportSize(c)
+		r.remoteDesktopDialog(c, kit.Colors(false))
+	}, 390, 844, ui.TesterOptions{Preferences: coarsePrefs, Dark: false})
+	tt.SetInsets(59, 0, 34, 0)
+	tt.Frame()
+
+	if !r.remoteDesktopIsAppMode(st) {
+		t.Fatalf("expected phone viewport to default to App Mode, got viewMode=%q", st.appLib.viewMode)
+	}
+	if tt.Focused("桌面配对码") || tt.Focused("配对码") {
+		t.Fatal("pairing modal auto-focused a TextInput on open, which triggers iOS keyboard bounce loops")
+	}
+
+	tt.Click("桌面配对码")
+	tt.Frame()
+	if !tt.Focused("桌面配对码") {
+		t.Fatal("expected tapping PIN input to focus it")
+	}
+	tt.ClickAt(20, 760)
+	tt.Frame()
+	if tt.Focused("桌面配对码") || tt.Focused("配对码") {
+		t.Fatal("tapping outside the pairing card bounced focus back into a TextInput")
+	}
+
+	saveRemoteHostSnapshot(t, tt, "mobile-remote-desktop-pairing-light")
+
+	tt.Click("关闭")
+	tt.Frame()
+	if r.IsOpen() {
+		t.Fatal("expected Close button in mobile App Mode pairing stage to dismiss Remote Desktop")
+	}
+}

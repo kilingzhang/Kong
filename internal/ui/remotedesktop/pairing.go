@@ -1,4 +1,4 @@
-package main
+package remotedesktop
 
 import (
 	"context"
@@ -13,8 +13,8 @@ import (
 	"kong/locales"
 )
 
-func (a *app) pairRemoteDesktopPIN() {
-	st := a.remoteDesktopState()
+func (r *Controller) pairRemoteDesktopPIN() {
+	st := r.remoteDesktopState()
 	if st.connMeta.pairingBusy || strings.TrimSpace(st.pin) == "" {
 		return
 	}
@@ -26,11 +26,11 @@ func (a *app) pairRemoteDesktopPIN() {
 	label := st.label
 	pin := strings.TrimSpace(st.pin)
 	endpoint := ""
-	if conn, ok := a.remoteConnSnapshot(recordID); ok {
-		endpoint = strings.TrimSpace(conn.activeEndpoint)
+	if conn, ok := r.host.HostConnSnapshot(recordID); ok {
+		endpoint = strings.TrimSpace(conn.ActiveEndpoint)
 	}
 	if endpoint == "" {
-		endpoint = strings.TrimSpace(a.desktopEndpointFor(a.remoteHostRecord(recordID)))
+		endpoint = strings.TrimSpace(r.desktopEndpointFor(r.remoteHostRecord(recordID)))
 	}
 	if endpoint == "" {
 		for _, ep := range st.endpoints {
@@ -40,21 +40,21 @@ func (a *app) pairRemoteDesktopPIN() {
 			}
 		}
 	}
-	stateDir := a.server.cfg.StateDir
-	a.invalidateAllWindows()
+	stateDir := r.host.StateDir()
+	r.host.InvalidateAllWindows()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		pairedRec, err := kongrpc.ExchangePairingPIN(ctx, endpoint, fingerprint, pin, a.remoteClientLabel())
+		pairedRec, err := kongrpc.ExchangePairingPIN(ctx, endpoint, fingerprint, pin, r.host.ClientLabel())
 		var rec kongproto.HostRecord
 		if err == nil {
-			rec = a.remoteHostRecord(recordID)
+			rec = r.remoteHostRecord(recordID)
 			rec.Token = pairedRec.Token
 			if rec.HostID == "" {
 				rec.HostID = pairedRec.HostID
 			}
 			if rec.TLSFingerprint == "" {
-				rec.TLSFingerprint = firstNonEmptyString(pairedRec.TLSFingerprint, fingerprint)
+				rec.TLSFingerprint = kit.FirstNonEmptyString(pairedRec.TLSFingerprint, fingerprint)
 			}
 			if len(rec.Endpoints) == 0 && endpoint != "" {
 				rec.Endpoints = []string{endpoint}
@@ -62,9 +62,9 @@ func (a *app) pairRemoteDesktopPIN() {
 			if rec.Label == "" {
 				rec.Label = label
 			}
-			a.persistRemoteDesktopPairedHost(rec)
+			r.persistRemoteDesktopPairedHost(rec)
 		}
-		a.remoteDesktopApply(gen, func(st *remoteDesktopState) {
+		r.remoteDesktopApply(gen, func(st *remoteDesktopState) {
 			st.connMeta.pairingBusy = false
 			if err != nil {
 				st.errText = err.Error()
@@ -74,35 +74,35 @@ func (a *app) pairRemoteDesktopPIN() {
 			st.phase = remoteDesktopConnecting
 		})
 		if err == nil {
-			go a.remoteDesktopConnectAsync(gen, a.desktopEndpointFor(rec), rec, stateDir)
+			go r.remoteDesktopConnectAsync(gen, r.desktopEndpointFor(rec), rec, stateDir)
 		}
 	}()
 }
 
-func (a *app) pairRemoteDesktopCode() {
-	st := a.remoteDesktopState()
+func (r *Controller) pairRemoteDesktopCode() {
+	st := r.remoteDesktopState()
 	if st.connMeta.pairingBusy || strings.TrimSpace(st.code) == "" {
 		return
 	}
 	bundle, err := kongrpc.ParsePairingCode(st.code)
 	if err != nil {
 		st.errText = err.Error()
-		a.invalidateAllWindows()
+		r.host.InvalidateAllWindows()
 		return
 	}
 	st.connMeta.pairingBusy = true
 	st.errText = ""
 	gen := st.gen
 	recordID := st.recordID
-	stateDir := a.server.cfg.StateDir
-	a.invalidateAllWindows()
+	stateDir := r.host.StateDir()
+	r.host.InvalidateAllWindows()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		pairedRec, err := kongrpc.ExchangePairingBundle(ctx, bundle, a.remoteClientLabel())
+		pairedRec, err := kongrpc.ExchangePairingBundle(ctx, bundle, r.host.ClientLabel())
 		var rec kongproto.HostRecord
 		if err == nil {
-			rec = a.remoteHostRecord(recordID)
+			rec = r.remoteHostRecord(recordID)
 			rec.Token = pairedRec.Token
 			if rec.HostID == "" {
 				rec.HostID = pairedRec.HostID
@@ -113,9 +113,9 @@ func (a *app) pairRemoteDesktopCode() {
 			if len(rec.Endpoints) == 0 {
 				rec.Endpoints = pairedRec.Endpoints
 			}
-			a.persistRemoteDesktopPairedHost(rec)
+			r.persistRemoteDesktopPairedHost(rec)
 		}
-		a.remoteDesktopApply(gen, func(st *remoteDesktopState) {
+		r.remoteDesktopApply(gen, func(st *remoteDesktopState) {
 			st.connMeta.pairingBusy = false
 			if err != nil {
 				st.errText = err.Error()
@@ -125,29 +125,29 @@ func (a *app) pairRemoteDesktopCode() {
 			st.phase = remoteDesktopConnecting
 		})
 		if err == nil {
-			go a.remoteDesktopConnectAsync(gen, a.desktopEndpointFor(rec), rec, stateDir)
+			go r.remoteDesktopConnectAsync(gen, r.desktopEndpointFor(rec), rec, stateDir)
 		}
 	}()
 }
 
-func (a *app) remoteHostRecord(hostID string) kongproto.HostRecord {
+func (r *Controller) remoteHostRecord(hostID string) kongproto.HostRecord {
 	want := strings.TrimSpace(hostID)
-	if ingress, ok := a.mobileIngressRemoteDesktopHost(); ok {
+	if ingress, ok := r.mobileIngressRemoteDesktopHost(); ok {
 		if (want != "" && strings.EqualFold(strings.TrimSpace(ingress.HostID), want)) ||
 			(want != "" && strings.EqualFold(strings.TrimSpace(ingress.ID), want)) {
 			return ingress
 		}
 	}
-	for _, rec := range a.remoteHostsSnapshot() {
+	for _, rec := range r.host.RemoteHostsSnapshot() {
 		if strings.EqualFold(strings.TrimSpace(rec.HostID), want) || strings.EqualFold(strings.TrimSpace(rec.ID), want) {
-			return a.enrichRemoteDesktopHostRecord(rec)
+			return r.enrichRemoteDesktopHostRecord(rec)
 		}
 	}
-	return a.enrichRemoteDesktopHostRecord(kongproto.HostRecord{HostID: hostID, ID: hostID})
+	return r.enrichRemoteDesktopHostRecord(kongproto.HostRecord{HostID: hostID, ID: hostID})
 }
 
-func (a *app) renderRDPairingStage(c *ui.Context, ch rdChromePalette, tx locales.Messages, closePanel func()) {
-	st := a.remoteDesktopState()
+func (r *Controller) renderRDPairingStage(c *ui.Context, ch rdChromePalette, tx locales.Messages, closePanel func()) {
+	st := r.remoteDesktopState()
 	touch := kit.UsesTouchControls(c)
 	inputH := kit.WorkspaceControlSize(c, 32)
 	btnH := kit.WorkspaceControlSize(c, 32)
@@ -194,7 +194,7 @@ func (a *app) renderRDPairingStage(c *ui.Context, ch rdChromePalette, tx locales
 			ui.Text(c, tx.RemoteDesktopPairingDetail()).FontSize(12.5).LineHeight(1.5).TextColor(ch.fgMuted)
 			ui.Row(c).FillWidth().Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
 				darkField("remote-desktop-pin", &st.pin, tx.RemoteDesktopPairingPIN(), tx.RemoteDesktopPairingPINPlaceholder(), 160).
-					OnSubmit(func() { a.pairRemoteDesktopPIN() })
+					OnSubmit(func() { r.pairRemoteDesktopPIN() })
 				pinDisabled := st.connMeta.pairingBusy || strings.TrimSpace(st.pin) == ""
 				pinBtn := ui.ButtonBase(c.Key("remote-desktop-pair-pin")).Height(btnH).Padding(0, 16).Radius(inputR).Center().Shrink(0).
 					Background(ch.accent).Label(tx.RemoteDesktopPairButton()).Disabled(pinDisabled)
@@ -204,11 +204,11 @@ func (a *app) renderRDPairingStage(c *ui.Context, ch rdChromePalette, tx locales
 				pinBtn.Children(func() {
 					ui.Text(c, tx.RemoteDesktopPairButton()).FontSize(12.5).FontWeight(600).TextColor(ui.Hex("#FFFFFF")).SingleLine()
 				})
-				pinBtn.OnClick(func() { a.pairRemoteDesktopPIN() })
+				pinBtn.OnClick(func() { r.pairRemoteDesktopPIN() })
 			})
 			ui.Row(c).FillWidth().Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
 				darkField("remote-desktop-code", &st.code, tx.RemoteDesktopPairingCode(), tx.RemoteDesktopPairingCodePlaceholder(), 180).
-					OnSubmit(func() { a.pairRemoteDesktopCode() })
+					OnSubmit(func() { r.pairRemoteDesktopCode() })
 				codeDisabled := st.connMeta.pairingBusy || strings.TrimSpace(st.code) == ""
 				codeBtn := ui.ButtonBase(c.Key("remote-desktop-pair-code")).Height(btnH).Padding(0, 16).Radius(inputR).Center().Shrink(0).
 					Background(ch.pillBg).Border(0.5, ch.pillBorder).Label(tx.RemoteDesktopPairButton()).Disabled(codeDisabled)
@@ -221,7 +221,7 @@ func (a *app) renderRDPairingStage(c *ui.Context, ch rdChromePalette, tx locales
 				codeBtn.Children(func() {
 					ui.Text(c, tx.RemoteDesktopPairButton()).FontSize(12.5).FontWeight(500).TextColor(codeFg).SingleLine()
 				})
-				codeBtn.OnClick(func() { a.pairRemoteDesktopCode() })
+				codeBtn.OnClick(func() { r.pairRemoteDesktopCode() })
 			})
 			if st.errText != "" {
 				ui.Text(c, st.errText).FontSize(11.5).TextColor(ch.danger).Selectable()

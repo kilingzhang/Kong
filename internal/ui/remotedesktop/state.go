@@ -1,4 +1,4 @@
-package main
+package remotedesktop
 
 import (
 	"github.com/egoist/mygo/ui"

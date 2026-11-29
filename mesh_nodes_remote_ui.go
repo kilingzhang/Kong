@@ -16,6 +16,7 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/remotedesktop"
 )
 
 const sshAgentCustomOption = "__custom__"
@@ -43,8 +44,8 @@ type remoteHostsUIState struct {
 	sshImport        remoteSSHImportModalState
 	disc             remoteDiscoveryScanState
 	pinCloud         remotePinCloudModalState
-	// Remote shared desktop panel (Spec §16.3, §17).
-	desktop remoteDesktopState
+	// Remote shared desktop controller (Spec §16.3, §17).
+	rd *remotedesktop.Controller
 }
 
 type remoteSSHImportModalState struct {

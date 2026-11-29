@@ -1,4 +1,4 @@
-package main
+package remotedesktop
 
 import (
 	"context"
@@ -53,8 +53,8 @@ func remoteDesktopProbeHostCapabilities(ctx context.Context, client *kongrpc.Cli
 	return status, displays.Displays, 0, "", true
 }
 
-func (a *app) remoteDesktopApplyConnectedHostState(gen uint64, client *kongrpc.Client, status kongproto.RemoteHostStatus, displays []kongproto.RemoteHostDisplay, windows []kongproto.RemoteHostWindow, defaultTarget kongproto.RemoteHostTarget) {
-	a.remoteDesktopApply(gen, func(st *remoteDesktopState) {
+func (r *Controller) remoteDesktopApplyConnectedHostState(gen uint64, client *kongrpc.Client, status kongproto.RemoteHostStatus, displays []kongproto.RemoteHostDisplay, windows []kongproto.RemoteHostWindow, defaultTarget kongproto.RemoteHostTarget) {
+	r.remoteDesktopApply(gen, func(st *remoteDesktopState) {
 		st.client = client
 		st.status = status
 		st.displays = displays
@@ -63,9 +63,9 @@ func (a *app) remoteDesktopApplyConnectedHostState(gen uint64, client *kongrpc.C
 		st.detail = ""
 		if status.ScreenLocked && status.AutoUnlockEnabled && status.AutoUnlockPasswordSet && !st.unlockUI.autoUnlocking {
 			st.unlockUI.autoUnlocking = true
-			go a.remoteDesktopAutoUnlockAsync(gen, client)
+			go r.remoteDesktopAutoUnlockAsync(gen, client)
 		}
-		wantAppMode := !a.isDesktopPlatform() && (st.appLib.viewMode == rdViewModeApp || (st.appLib.viewMode == "" && a.remoteDesktopDefaultViewMode(nil) == rdViewModeApp))
+		wantAppMode := !r.host.IsDesktopPlatform() && (st.appLib.viewMode == rdViewModeApp || (st.appLib.viewMode == "" && r.remoteDesktopDefaultViewMode(nil) == rdViewModeApp))
 		if wantAppMode {
 			if st.appLib.viewMode == "" {
 				st.appLib.viewMode = rdViewModeApp
@@ -81,26 +81,26 @@ func (a *app) remoteDesktopApplyConnectedHostState(gen uint64, client *kongrpc.C
 				if !st.targetValid() && defaultTarget.Kind != "" {
 					st.target = defaultTarget
 				}
-				a.remoteDesktopEnsureAppModeVirtualDisplayAsync(gen)
+				r.remoteDesktopEnsureAppModeVirtualDisplayAsync(gen)
 			} else {
 				if !st.targetValid() && defaultTarget.Kind != "" {
 					st.target = defaultTarget
 				}
 				if st.targetValid() && st.stream == nil && !st.busy {
-					a.startRemoteDesktopTarget(st.target, false)
+					r.startRemoteDesktopTarget(st.target, false)
 				}
 			}
-			a.remoteDesktopOpenAppLibrary(st)
+			r.remoteDesktopOpenAppLibrary(st)
 			return
 		}
 		if !st.targetValid() && defaultTarget.Kind != "" {
 			st.target = defaultTarget
 		}
 		if st.targetValid() && st.stream == nil && !st.busy {
-			a.startRemoteDesktopTarget(st.target, false)
+			r.startRemoteDesktopTarget(st.target, false)
 		}
-		if !a.isDesktopPlatform() {
-			a.remoteDesktopRefreshAppLibrary()
+		if !r.host.IsDesktopPlatform() {
+			r.remoteDesktopRefreshAppLibrary()
 		}
 	})
 	if len(displays) > 0 {
@@ -111,8 +111,8 @@ func (a *app) remoteDesktopApplyConnectedHostState(gen uint64, client *kongrpc.C
 				Windows []kongproto.RemoteHostWindow `json:"windows"`
 			}
 			if _, wErr := client.Call(wCtx, "remotehost.windows", map[string]any{"on_screen_only": false}, &bgWins); wErr == nil {
-				a.remoteDesktopApply(gen, func(st *remoteDesktopState) {
-					if st.client == client && !a.remoteDesktopIsAppMode(st) {
+				r.remoteDesktopApply(gen, func(st *remoteDesktopState) {
+					if st.client == client && !r.remoteDesktopIsAppMode(st) {
 						st.windows = bgWins.Windows
 					}
 				})

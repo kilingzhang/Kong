@@ -465,19 +465,7 @@ func (a *app) renderGlobalRemoteModals(c *ui.Context, p kit.Palette, inSettingsW
 	bothOpen := a.win != nil && !a.win.IsDestroyed() && a.winLifecycle.settingsWin != nil && !a.winLifecycle.settingsWin.IsDestroyed()
 	// Remote desktop dialogs render in whichever window launched them, even when
 	// Settings is also open on the Devices page.
-	rd := a.remoteDesktopState()
-	hasDedicatedWin := a.winLifecycle.desktopWin != nil && !a.winLifecycle.desktopWin.IsDestroyed()
-	isEmbedded := rd.connMeta.embeddedRPBlockID != ""
-	if !inSettingsWindow && rd.open && isEmbedded {
-		a.syncRemoteDesktopNativeInteraction()
-	}
-	renderDesktopHere := !bothOpen || (rd.connMeta.openInSettings == inSettingsWindow)
-	if renderDesktopHere {
-		a.remoteDesktopHostPickerDialog(c, p)
-		if !hasDedicatedWin && !isEmbedded {
-			a.remoteDesktopDialog(c, p)
-		}
-	}
+	a.remoteDesktop().RenderGlobalOverlays(c, p, bothOpen, inSettingsWindow)
 	if bothOpen {
 		onRemoteSettings := a.settings.selected >= 0 &&
 			a.settings.selected < len(settingsCategories) &&

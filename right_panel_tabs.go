@@ -66,31 +66,28 @@ type rightPanelOpenArgs struct {
 }
 
 func (a *app) openRightPanelRemoteDesktop(anchorBlockID, arg string, ownerChat *UIBlock) string {
+	rd := a.remoteDesktop()
 	if hostID := strings.TrimSpace(arg); hostID != "" {
-		for _, rec := range a.enabledRemoteHosts() {
+		for _, rec := range rd.EnabledHosts() {
 			if rec.ID == hostID || rec.HostID == hostID {
-				return a.openRemoteDesktopHostEmbedded(rec, anchorBlockID)
+				return rd.OpenHostEmbedded(rec, anchorBlockID)
 			}
 		}
 	}
 	if ownerChat != nil {
-		if rec, ok := a.sessionRemoteDesktopHost(ownerChat); ok {
-			return a.openRemoteDesktopHostEmbedded(rec, anchorBlockID)
+		if rec, ok := rd.SessionHost(ownerChat.ID); ok {
+			return rd.OpenHostEmbedded(rec, anchorBlockID)
 		}
 	}
-	hosts := a.enabledRemoteHosts()
+	hosts := rd.EnabledHosts()
 	switch len(hosts) {
 	case 0:
 		a.openSettingsCategory("devices")
 		return ""
 	case 1:
-		return a.openRemoteDesktopHostEmbedded(hosts[0], anchorBlockID)
+		return rd.OpenHostEmbedded(hosts[0], anchorBlockID)
 	default:
-		st := a.remoteDesktopState()
-		st.connMeta.openInSettings = false
-		st.connMeta.pickerTargetBlockID = anchorBlockID
-		st.pickerOpen = true
-		a.invalidateAllWindows()
+		rd.OpenHostPicker(anchorBlockID)
 		return ""
 	}
 }
@@ -495,14 +492,7 @@ func (a *app) focusActiveRightPanelSurface(rpID string) {
 			}
 		}
 	case rpKindRemoteDesktop:
-		st := a.remoteDesktopState()
-		if st.open && st.connMeta.embeddedRPBlockID == rpID && st.connMeta.embeddedSurfaceID == active.ID {
-			if !st.softKB.pausedAt.IsZero() && st.softKB.pausedForBackground {
-				a.resumeRemoteDesktop()
-			}
-			st.cursorClip.canvasPendingFocus = true
-			a.syncRemoteDesktopNativeInteraction()
-		}
+		a.remoteDesktop().OnEmbeddedTabActivated(rpID, active.ID)
 	}
 }
 
@@ -529,13 +519,7 @@ func (a *app) activateRightPanelSurface(rpID string, rp *rightPanelPane, surfID 
 		}
 	}
 	if prevActive != surfID {
-		st := a.remoteDesktopState()
-		if st.open && st.connMeta.embeddedRPBlockID == rpID && st.connMeta.embeddedSurfaceID == prevActive {
-			if st.leaseID != "" && len(st.softKB.modifiers) > 0 {
-				releaseRemoteKeys(st.client, st.sessionID, st.leaseID, st.softKB.modifiers, st.target.DisplayID)
-			}
-			a.syncRemoteDesktopNativeInteraction()
-		}
+		a.remoteDesktop().OnEmbeddedTabDeactivated(rpID, prevActive)
 	}
 	a.focusActiveRightPanelSurface(rpID)
 	a.recordWorkspaceNav()
@@ -676,10 +660,7 @@ func (a *app) recordClosedRightPanelTab(rpID string, s *rightPanelSurface) {
 			entry.Device = &cp
 		}
 	case rpKindRemoteDesktop:
-		st := a.remoteDesktopState()
-		if st.open && st.connMeta.embeddedRPBlockID == rpID && st.connMeta.embeddedSurfaceID == s.ID {
-			entry.Arg = firstNonEmptyString(st.recordID, st.hostID)
-		}
+		entry.Arg = a.remoteDesktop().EmbeddedHostArg(rpID, s.ID)
 	case rpKindWire:
 		if subBlk != nil {
 			entry.Arg = firstNonEmptyString(subBlk.OwnerSessionID, subBlk.SessionID)

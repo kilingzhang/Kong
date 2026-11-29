@@ -330,7 +330,7 @@ func (a *app) renderRemoteHostRow(
 					if (conn.status.Capabilities == nil && hostRec.Card == nil) || a.targetSupportsRemoteDesktop(hostRec.ID) {
 						kit.SettingsButton(c, "remote-desktop-"+hostRec.ID, p, tx.RemoteDesktopOpen()).
 							Tooltip(tx.RemoteDesktopOpen()).
-							OnClick(func() { a.openRemoteDesktopHost(hostRec) })
+							OnClick(func() { a.remoteDesktop().OpenHost(hostRec) })
 					}
 				}
 				switch {

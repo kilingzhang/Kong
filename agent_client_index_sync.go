@@ -298,10 +298,7 @@ func (a *app) isActiveSessionVisibleForAutoRead() bool {
 	if a.compactNavA.compactWorkspace && a.compactNavA.compactSidebarOpen {
 		return false
 	}
-	rd := a.remoteDesktopState()
-	hasDedicatedRDWin := a.winLifecycle.desktopWin != nil && !a.winLifecycle.desktopWin.IsDestroyed()
-	inSettingsRDWin := rd.connMeta.openInSettings && a.winLifecycle.settingsWin != nil && !a.winLifecycle.settingsWin.IsDestroyed()
-	if rd.open && !hasDedicatedRDWin && !inSettingsRDWin && rd.connMeta.embeddedRPBlockID == "" {
+	if a.remoteDesktop().IsCoveringMainWindow() {
 		return false
 	}
 	if a.isDesktopPlatform() {

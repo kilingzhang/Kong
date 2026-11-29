@@ -574,10 +574,10 @@ func (a *app) appendCompactLeafOverflowActions(c *ui.Context, hc *leafHeaderCtx,
 	}
 	if a.compactNavA.compactWorkspace {
 		if isRegularAgentChat {
-			if a.canQuickOpenRemoteDesktop(blk) {
+			if a.remoteDesktop().CanQuickOpen(blk.ID) {
 				overflow = append(overflow, paneAction{
-					label: a.remoteDesktopTooltipForBlock(tx, blk),
-					run:   func() { a.openRemoteDesktopForBlock(blk) },
+					label: a.remoteDesktop().TooltipForBlock(tx, blk.ID),
+					run:   func() { a.remoteDesktop().OpenForBlock(blk.ID) },
 				})
 			}
 			if blk.SessionID != "" {
@@ -901,10 +901,10 @@ func (a *app) renderCompactLeafInspectorPills(c *ui.Context, hc *leafHeaderCtx, 
 			c.Services().Invalidate()
 		})
 	}
-	if isRegularAgentChat && !a.isDesktopPlatform() && a.canQuickOpenRemoteDesktop(blk) {
+	if isRegularAgentChat && !a.isDesktopPlatform() && a.remoteDesktop().CanQuickOpen(blk.ID) {
 		size := a.touchControlSize(c, 28)
-		desktopTip := a.remoteDesktopTooltipForBlock(tx, blk)
-		desktopActive := a.isRemoteDesktopActiveForBlock(blk)
+		desktopTip := a.remoteDesktop().TooltipForBlock(tx, blk.ID)
+		desktopActive := a.remoteDesktop().IsActiveForBlock(blk.ID)
 		dBtn := ui.ButtonBase(c.Key("pane-desktop-"+blk.ID)).Size(size, size).
 			Center().Shrink(0).Radius(8).Label(desktopTip).Tooltip(desktopTip).
 			AccessSelected(desktopActive)
@@ -923,7 +923,7 @@ func (a *app) renderCompactLeafInspectorPills(c *ui.Context, hc *leafHeaderCtx, 
 		dBtn.Children(func() { kit.WSRemoteDesktopIcon.StandardView(c, dTone) })
 		dBtn.OnClick(func() {
 			kit.PlayTouchHapticLight(c)
-			a.openRemoteDesktopForBlock(blk)
+			a.remoteDesktop().OpenForBlock(blk.ID)
 		})
 	}
 }

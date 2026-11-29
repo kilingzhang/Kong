@@ -18,6 +18,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
+	"kong/internal/kongproto"
 	"kong/internal/testpreview"
 	"kong/internal/ui/kit"
 )
@@ -2529,12 +2530,11 @@ func TestSidebarAutoReadVisibilityGuards(t *testing.T) {
 	assertUnread("opening s1 clears unread", s1.ID, false)
 
 	// 3. Overlays (in-window Remote Desktop, Settings, Usage, compact sidebar) block auto-read until closed.
-	rd := a.remoteDesktopState()
-	rd.open = true
+	a.remoteDesktop().OpenHost(kongproto.HostRecord{ID: "host:overlay-test", Label: "Overlay"})
 	assertLocalUnreadAfterTurn("mobile RD overlay turn", s1.ID, true)
 	markUnreadFromServer(s1.ID)
 	assertUnread("mobile RD overlay index", s1.ID, true)
-	a.closeRemoteDesktop(false)
+	a.remoteDesktop().Close(false)
 	assertUnread("closing RD clears unread", s1.ID, false)
 
 	a.settings.inWindowOpen = true
@@ -2562,11 +2562,12 @@ func TestSidebarAutoReadVisibilityGuards(t *testing.T) {
 	a.compactNavB.platformDesktopOverride = &desktop
 	tt.SetSize(1280, 840)
 	tt.Frame()
-	rd.open = true
-	rd.connMeta.embeddedRPBlockID = "rp-1"
+	if anchorID := a.layout.activeWindow().FocusedBlockID; anchorID != "" {
+		a.remoteDesktop().OpenHostEmbedded(kongproto.HostRecord{ID: "host:embed-test", Label: "Embed"}, anchorID)
+	}
 	markUnreadFromServer(s1.ID)
 	assertUnread("embedded desktop RD allows auto-read", s1.ID, false)
-	rd.reset()
+	a.remoteDesktop().Close(false)
 
 	// 4. Unfocused desktop window blocks auto-read until focused again.
 	a.winLifecycle.windowUnfocused = true

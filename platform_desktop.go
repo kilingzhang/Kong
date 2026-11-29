@@ -97,14 +97,12 @@ func (a *app) bindFeedbackAttachmentPicker(_ *ui.Context, _ kit.Palette, btn ui.
 	btn.OnClick(func() { a.openFeedbackFilePicker() })
 }
 
-func (a *app) openRemoteDesktopWindow() bool {
+func (a *app) openRemoteDesktopWindow(title string) bool {
 	if !a.winLifecycle.runtimeReady || !a.isDesktopPlatform() {
 		return false
 	}
-	st := a.remoteDesktopState()
-	title := a.msg().RemoteDesktopTitle()
-	if st.label != "" {
-		title = st.label + " — " + title
+	if title == "" {
+		title = a.msg().RemoteDesktopTitle()
 	}
 	if a.winLifecycle.desktopWin != nil && !a.winLifecycle.desktopWin.IsDestroyed() {
 		a.winLifecycle.desktopWin.SetTitle(title)
@@ -123,14 +121,14 @@ func (a *app) openRemoteDesktopWindow() bool {
 		TitleBarHeight:       40,
 		TrafficLightPosition: &mygo.Point{X: 14, Y: 14},
 		StateKey:             "remote-desktop",
-		Content:              ui.View(a.remoteDesktopWindowView),
+		Content:              ui.View(a.remoteDesktop().WindowView),
 		Page:                 mygo.PageOptions{DevTools: mygo.DevToolsEnabled},
 	})
 	a.winLifecycle.desktopWin = w
 	w.OnClosed(func() {
 		if a.winLifecycle.desktopWin == w {
 			a.winLifecycle.desktopWin = nil
-			a.closeRemoteDesktop(true)
+			a.remoteDesktop().Close(true)
 		}
 	})
 	w.Focus()

@@ -1,24 +1,19 @@
-package main
+package remotedesktop
 
 import (
 	"context"
 	"errors"
 	"net"
-	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"kong/internal/kongd"
-	"kong/internal/transport/relay"
-
 	"kong/internal/client/gateway"
-	"kong/internal/daemonctl"
 	"kong/internal/kongproto"
-	"kong/internal/kongrpc"
 	"kong/internal/transport/meshconn"
+	"kong/internal/ui/kit"
 )
 
 func TestPlanRemoteDesktopEndpointsUsesPreDialFilterAndEncryptionPolicy(t *testing.T) {
@@ -81,7 +76,10 @@ func TestPlanRemoteDesktopEndpointsUsesPreDialFilterAndEncryptionPolicy(t *testi
 }
 
 func TestMobileIngressRemoteDesktopHostResolution(t *testing.T) {
-	a, _, _, _, blk, _ := newMobileAdaptiveTestApp(t, false)
+	r, h := newTestController(t)
+	h.desktop = false
+	h.blockServers["blk-local"] = kit.LocalServerID
+
 	store := gateway.NewBootstrapGatewayStore(t.TempDir()+"/gateways.json", nil)
 	if err := store.Put(gateway.BootstrapGateway{
 		ID:             "gw:mac-studio",
@@ -93,38 +91,34 @@ func TestMobileIngressRemoteDesktopHostResolution(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("store.Put: %v", err)
 	}
-	a.gw.mu.Lock()
-	a.gw.bootstrapStore = store
-	a.gw.activeGatewayID = "gw:mac-studio"
-	a.gw.activeGatewayLabel = "Mac Studio"
-	a.gw.hosts = nil
-	a.gw.mu.Unlock()
+	h.ingress = IngressHostSnapshot{
+		Store:       store,
+		ActiveID:    "gw:mac-studio",
+		ActiveLabel: "Mac Studio",
+	}
 
-	if !a.canQuickOpenRemoteDesktop(blk) {
+	if !r.CanQuickOpen("blk-local") {
 		t.Fatal("expected single-Mac mobile client to allow quick-opening Remote Desktop for ingress gateway")
 	}
-	rec, ok := a.sessionRemoteDesktopHost(blk)
+	rec, ok := r.SessionHost("blk-local")
 	if !ok || rec.HostID != "host-mac-studio" || rec.Token != "tok-mobile" {
 		t.Fatalf("unexpected ingress Remote Desktop host: ok=%v rec=%+v", ok, rec)
 	}
-	hosts := a.enabledRemoteHosts()
+	hosts := r.EnabledHosts()
 	if len(hosts) != 1 || hosts[0].HostID != "host-mac-studio" {
-		t.Fatalf("expected enabledRemoteHosts to include mobile ingress Mac, got %+v", hosts)
+		t.Fatalf("expected EnabledHosts to include mobile ingress Mac, got %+v", hosts)
 	}
 
 	// Desktop client must never offer itself as a Remote Desktop target for local sessions.
-	desktopApp, _, _, _, desktopBlk, _ := newMobileAdaptiveTestApp(t, true)
-	desktopApp.gw.mu.Lock()
-	desktopApp.gw.bootstrapStore = store
-	desktopApp.gw.activeGatewayID = "gw:mac-studio"
-	desktopApp.gw.mu.Unlock()
-	if _, ok := desktopApp.sessionRemoteDesktopHost(desktopBlk); ok {
-		t.Fatal("expected desktop client to exclude its own local machine from sessionRemoteDesktopHost")
+	h.desktop = true
+	if _, ok := r.SessionHost("blk-local"); ok {
+		t.Fatal("expected desktop client to exclude its own local machine from SessionHost")
 	}
 }
 
 func TestEnrichRemoteDesktopHostRecordMergesBootstrapStoreCloudRegistryAndPreservesTokens(t *testing.T) {
-	a, _, _, _, blk, _ := newMobileAdaptiveTestApp(t, false)
+	r, h := newTestController(t)
+	h.desktop = false
 	store := gateway.NewBootstrapGatewayStore(t.TempDir()+"/gateways.json", nil)
 	if err := store.Put(gateway.BootstrapGateway{
 		ID:             "icloud:host-peer-mac",
@@ -138,10 +132,7 @@ func TestEnrichRemoteDesktopHostRecordMergesBootstrapStoreCloudRegistryAndPreser
 	}); err != nil {
 		t.Fatalf("store.Put: %v", err)
 	}
-	a.gw.mu.Lock()
-	a.gw.bootstrapStore = store
-	// Simulate redacted hosts.list entry received by iOS from the ingress gateway.
-	a.gw.hosts = []kongproto.HostRecord{
+	h.hosts = []kongproto.HostRecord{
 		{
 			ID:        "peer-id-1",
 			HostID:    "host-peer-mac",
@@ -157,152 +148,62 @@ func TestEnrichRemoteDesktopHostRecordMergesBootstrapStoreCloudRegistryAndPreser
 			Token:     "",
 		},
 	}
-	a.gw.mu.Unlock()
-
-	a.subsystems.cloudMesh.mu.Lock()
-	a.subsystems.cloudMesh.registry = []cloudRegistryHost{
-		{
-			HostID:         "host-cloud-only",
-			Label:          "Cloud Mac",
-			Endpoints:      []string{"https://cloud.tail123.ts.net:48800"},
-			TLSFingerprint: "sha256:cloudfp",
-			Token:          "tok-cloud-registry",
-			RelayURL:       "https://relay.example.com/r/cloud",
+	h.enrichment = HostEnrichmentSnapshot{
+		Store:        store,
+		GatewayHosts: h.hosts,
+		CloudRegistry: []CloudHostEntry{
+			{
+				HostID:         "host-cloud-only",
+				Label:          "Cloud Mac",
+				Endpoints:      []string{"https://cloud.tail123.ts.net:48800"},
+				TLSFingerprint: "sha256:cloudfp",
+				Token:          "tok-cloud-registry",
+				RelayURL:       "https://relay.example.com/r/cloud",
+			},
 		},
 	}
-	a.subsystems.cloudMesh.mu.Unlock()
+	h.blockServers["blk-peer-1"] = "peer-id-1"
+	h.blockServers["blk-peer-2"] = "peer-id-2"
 
-	// Clear local index entries so peer blocks resolve to their own peer server IDs.
-	a.agent.index.Projects = nil
-	a.agent.index.Sessions = nil
-
-	// Point a peer session block at peer-id-1 (redacted in a.gw.hosts) -> must enrich from bootstrapStore.
-	peerBlk1 := &UIBlock{ID: "blk-peer-1", Kind: blockKindAgentChat, SessionID: qualifyServerEntityID("peer-id-1", "sess-1"), ServerID: "peer-id-1"}
-	rec, ok := a.sessionRemoteDesktopHost(peerBlk1)
+	rec, ok := r.SessionHost("blk-peer-1")
 	if !ok || rec.ID != "peer-id-1" {
-		t.Fatalf("expected sessionRemoteDesktopHost to match peer-id-1, ok=%v rec=%+v", ok, rec)
+		t.Fatalf("expected SessionHost to match peer-id-1, ok=%v rec=%+v", ok, rec)
 	}
 	if rec.Token != "tok-icloud-peer" || rec.RelayURL != "https://relay.example.com/r/peer" || rec.TLSFingerprint != "sha256:peerfp" {
 		t.Fatalf("expected bootstrapStore credentials merged into peer record, got %+v", rec)
 	}
 
-	// Peer-id-2 is not in bootstrapStore yet, but present in cloudMesh.registry -> must enrich from registry.
-	peerBlk2 := &UIBlock{ID: "blk-peer-2", Kind: blockKindAgentChat, SessionID: qualifyServerEntityID("peer-id-2", "sess-2"), ServerID: "peer-id-2"}
-	rec2, ok := a.sessionRemoteDesktopHost(peerBlk2)
+	rec2, ok := r.SessionHost("blk-peer-2")
 	if !ok || rec2.ID != "peer-id-2" {
-		t.Fatalf("expected sessionRemoteDesktopHost to match peer-id-2, ok=%v rec=%+v", ok, rec2)
+		t.Fatalf("expected SessionHost to match peer-id-2, ok=%v rec=%+v", ok, rec2)
 	}
 	if rec2.Token != "tok-cloud-registry" || rec2.RelayURL != "https://relay.example.com/r/cloud" {
-		t.Fatalf("expected cloudMesh.registry credentials merged into peer record, got %+v", rec2)
-	}
-	_ = blk
-
-	// Desktop hosts_changed broadcasts carry redacted tokens; applyHostsListOutput must preserve existing cached secrets.
-	desktopApp := newApp()
-	desktopApp.applyHostsListOutput(kongproto.HostsListOutput{
-		Hosts: []kongproto.HostRecord{{
-			ID:        "h-desk",
-			HostID:    "host-desk-peer",
-			Label:     "Desk Peer",
-			Endpoints: []string{"https://10.0.0.8:48800"},
-			Token:     "tok-desktop-secret",
-			RelayURL:  "https://relay.example.com/r/desk",
-		}},
-		Hash: "h1",
-	})
-	desktopApp.applyHostsListOutput(kongproto.HostsListOutput{
-		Hosts: []kongproto.HostRecord{{
-			ID:        "h-desk",
-			HostID:    "host-desk-peer",
-			Label:     "Desk Peer",
-			Endpoints: []string{"https://10.0.0.8:48800"},
-			Token:     "", // redacted by broadcastHostsChanged
-			RelayURL:  "",
-		}},
-		Hash: "h2",
-	})
-	snaps := desktopApp.remoteHostsSnapshot()
-	if len(snaps) != 1 || snaps[0].Token != "tok-desktop-secret" || snaps[0].RelayURL != "https://relay.example.com/r/desk" {
-		t.Fatalf("expected applyHostsListOutput to preserve cached secrets across redacted hosts_changed, got %+v", snaps)
+		t.Fatalf("expected cloudRegistry credentials merged into peer record, got %+v", rec2)
 	}
 }
 
 func TestDialRemoteDesktopControlStaggeredParallelRace(t *testing.T) {
-	rs := relay.NewServer("race-secret", nil)
-	relayHTTP := httptest.NewServer(rs.Handler())
-	defer relayHTTP.Close()
-	relayURL := strings.Replace(relayHTTP.URL, "http://", "kong-relay://race-secret@", 1) + "?insecure=1"
-	relayCfg, err := relay.ParseURL(relayURL)
-	if err != nil {
-		t.Fatalf("ParseURL: %v", err)
-	}
-
-	dir := t.TempDir()
-	srv, err := kongd.NewServer(daemonctl.Config{StateDir: dir}, nil)
-	if err != nil {
-		t.Fatalf("NewServer: %v", err)
-	}
-	runCtx, cancelRun := context.WithCancel(context.Background())
-	doneCh := make(chan error, 1)
-	go func() { doneCh <- srv.Run(runCtx) }()
-	defer func() {
-		cancelRun()
-		<-doneCh
-	}()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	var localCli *kongrpc.Client
-	var boot kongrpc.BootstrapOutput
-	for i := 0; i < 40; i++ {
-		localCli, boot, err = kongrpc.Connect(ctx, kongrpc.ClientOptions{Config: daemonctl.Config{StateDir: dir}})
-		if err == nil {
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	if err != nil {
-		t.Fatalf("local connect: %v", err)
-	}
-	defer localCli.Close(context.Background())
-
-	tok, _, err := localCli.MintPairedClient(ctx, "race-viewer")
-	if err != nil {
-		t.Fatalf("MintPairedClient: %v", err)
-	}
-	settings := boot.ServerStatus.Settings
-	settings.RelayURL = relayURL
-	if _, err := localCli.UpdateSettings(ctx, settings); err != nil {
-		t.Fatalf("UpdateSettings(RelayURL): %v", err)
-	}
-	for i := 0; i < 40; i++ {
-		var st kongproto.ServerStatus
-		if _, sErr := localCli.Call(ctx, "server.status", nil, &st); sErr == nil && st.Network.RelayState == "connected" {
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-
-	fp := boot.ServerStatus.Network.TLSFingerprint
-	hostID := boot.ServerStatus.HostID
-	hungP2P := "p2p://" + strings.Repeat("a", 64)
+	mockAddr, _ := startMockControlWSServer(t)
+	hostID := strings.Repeat("a", 64)
+	hungP2P := "p2p://" + hostID
 	relayEP := kongproto.FormatRelayEndpoint(hostID)
 
 	var hungCancelled atomic.Bool
 	start := time.Now()
 	rec := kongproto.HostRecord{
-		ID:             hostID,
-		HostID:         hostID,
-		Label:          "Race Host",
-		Token:          tok,
-		TLSFingerprint: fp,
-		RelayURL:       relayURL,
-		Endpoints:      []string{hungP2P, relayEP},
+		ID:        hostID,
+		HostID:    hostID,
+		Label:     "Race Host",
+		Token:     "tok-race",
+		RelayURL:  "https://relay.example.com/r/race",
+		Endpoints: []string{hungP2P, relayEP},
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
 	cli, err := dialRemoteDesktopControl(ctx, remoteDesktopDialOptions{
 		Record:          rec,
 		PrimaryEndpoint: hungP2P,
-		StateDir:        dir,
+		StateDir:        t.TempDir(),
 		LocalNet:        meshconn.LocalNetSnapshot{HasAnyNetwork: true},
 		ClientLabel:     "race-test",
 		P2PDialFor: func(_ kongproto.HostRecord, ep string) func(context.Context) (meshconn.P2PDialResult, error) {
@@ -317,7 +218,7 @@ func TestDialRemoteDesktopControlStaggeredParallelRace(t *testing.T) {
 				return meshconn.P2PDialResult{
 					PathKind: "relay",
 					RawDial: func(sCtx context.Context) (net.Conn, error) {
-						return kongrpc.DialKongRelayTLS(sCtx, relayCfg, hostID, fp)
+						return (&net.Dialer{}).DialContext(sCtx, "tcp", mockAddr)
 					},
 				}, nil
 			}

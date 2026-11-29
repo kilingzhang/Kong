@@ -1,4 +1,4 @@
-package main
+package remotedesktop
 
 import (
 	"context"
@@ -15,7 +15,7 @@ import (
 
 // renderSnugAllAppsSpringBoard renders Snug's 4-column iOS SpringBoard icon grid
 // OR A-Z + # Mandarin Pinyin grouped list (Snug AppList.grouped / TouchSearchPage).
-func (a *app) renderSnugAllAppsSpringBoard(c *ui.Context, sp rdAppModePalette, tx locales.Messages, st *remoteDesktopState, availW float32, cols int) {
+func (r *Controller) renderSnugAllAppsSpringBoard(c *ui.Context, sp rdAppModePalette, tx locales.Messages, st *remoteDesktopState, availW float32, cols int) {
 	filtered := rdFilterAllApps(st.appLib.remoteApps, st.appLib.appSearch)
 	if len(filtered) == 0 {
 		msg := tx.RemoteDesktopAppEmptyAll()
@@ -59,12 +59,12 @@ func (a *app) renderSnugAllAppsSpringBoard(c *ui.Context, sp rdAppModePalette, t
 				togglePill("rd-all-mode-grid", tx.RemoteDesktopAppListGrid(), !st.appStage.appAllAZMode, func() {
 					kit.PlayTouchHapticSelection(c)
 					st.appStage.appAllAZMode = false
-					a.invalidateAllWindows()
+					r.host.InvalidateAllWindows()
 				})
 				togglePill("rd-all-mode-az", tx.RemoteDesktopAppListAZ(), st.appStage.appAllAZMode, func() {
 					kit.PlayTouchHapticSelection(c)
 					st.appStage.appAllAZMode = true
-					a.invalidateAllWindows()
+					r.host.InvalidateAllWindows()
 				})
 			})
 
@@ -90,7 +90,7 @@ func (a *app) renderSnugAllAppsSpringBoard(c *ui.Context, sp rdAppModePalette, t
 							if iconKey == "" {
 								iconKey = ap.Name
 							}
-							bmp := a.remoteDesktopAppIconBitmap(st, iconKey, ap.IconPNG)
+							bmp := r.remoteDesktopAppIconBitmap(st, iconKey, ap.IconPNG)
 							_, isQuitting := st.appStage.appQuittingPIDs[ap.PID]
 							sub := tx.RemoteDesktopAppNotOpen()
 							if isQuitting {
@@ -114,7 +114,7 @@ func (a *app) renderSnugAllAppsSpringBoard(c *ui.Context, sp rdAppModePalette, t
 							})
 							rowBtn.OnClick(func() {
 								kit.PlayTouchHapticLight(c)
-								a.remoteDesktopOpenRemoteApp(ap)
+								r.remoteDesktopOpenRemoteApp(ap)
 							})
 						}
 					})
@@ -131,7 +131,7 @@ func (a *app) renderSnugAllAppsSpringBoard(c *ui.Context, sp rdAppModePalette, t
 						if iconKey == "" {
 							iconKey = appEntry.Name
 						}
-						bmp := a.remoteDesktopAppIconBitmap(st, iconKey, appEntry.IconPNG)
+						bmp := r.remoteDesktopAppIconBitmap(st, iconKey, appEntry.IconPNG)
 						_, isQuitting := st.appStage.appQuittingPIDs[appEntry.PID]
 						btn := ui.ButtonBase(c.Key(fmt.Sprintf("rd-all-app-%d-%s", idx, iconKey))).
 							Width(tileW).Padding(4, 2).Radius(12).Label(appEntry.Name).Disabled(isQuitting)
@@ -152,7 +152,7 @@ func (a *app) renderSnugAllAppsSpringBoard(c *ui.Context, sp rdAppModePalette, t
 						})
 						btn.OnClick(func() {
 							kit.PlayTouchHapticLight(c)
-							a.remoteDesktopOpenRemoteApp(appEntry)
+							r.remoteDesktopOpenRemoteApp(appEntry)
 						})
 					}
 				})
@@ -163,8 +163,8 @@ func (a *app) renderSnugAllAppsSpringBoard(c *ui.Context, sp rdAppModePalette, t
 
 // renderRDAppModeHomeBar renders the docked bottom HomeBarView when viewing
 // a placed Mac app window on iPhone / iPad, following Kong's active theme palette.
-func (a *app) renderRDAppModeHomeBar(c *ui.Context, p kit.Palette, ch rdChromePalette, tx locales.Messages, isMobile bool) {
-	st := a.remoteDesktopState()
+func (r *Controller) renderRDAppModeHomeBar(c *ui.Context, p kit.Palette, ch rdChromePalette, tx locales.Messages, isMobile bool) {
+	st := r.remoteDesktopState()
 	sp := rdAppModeColors(p, c.Theme().Dark)
 	_, right, bottom, left := c.SafeArea()
 	botPad := max(float32(6), bottom)
@@ -189,7 +189,7 @@ func (a *app) renderRDAppModeHomeBar(c *ui.Context, p kit.Palette, ch rdChromePa
 		camBtn.Children(func() { kit.RDCameraIcon.StandardView(c, sp.secondary) })
 		camBtn.OnClick(func() {
 			kit.PlayTouchHapticLight(c)
-			a.remoteDesktopTakeLosslessSnapshot()
+			r.remoteDesktopTakeLosslessSnapshot()
 		})
 
 		// Center: Grabber + App Name (tap OR swipe up >= 12pt returns to App Library, Snug HomeBarView).
@@ -217,9 +217,9 @@ func (a *app) renderRDAppModeHomeBar(c *ui.Context, p kit.Palette, ch rdChromePa
 				if st.appStage.homeBarSwipeActive && (st.appStage.homeBarSwipeStartY-ev.Y) >= 12 {
 					st.appStage.homeBarSwipeActive = false
 					kit.PlayTouchHapticSelection(c)
-					a.remoteDesktopOpenAppLibrary(st)
-					a.syncRemoteDesktopNativeInteraction()
-					a.invalidateAllWindows()
+					r.remoteDesktopOpenAppLibrary(st)
+					r.syncRemoteDesktopNativeInteraction()
+					r.host.InvalidateAllWindows()
 					return true
 				}
 				return st.appStage.homeBarSwipeActive
@@ -227,9 +227,9 @@ func (a *app) renderRDAppModeHomeBar(c *ui.Context, p kit.Palette, ch rdChromePa
 				if st.appStage.homeBarSwipeActive {
 					st.appStage.homeBarSwipeActive = false
 					kit.PlayTouchHapticSelection(c)
-					a.remoteDesktopOpenAppLibrary(st)
-					a.syncRemoteDesktopNativeInteraction()
-					a.invalidateAllWindows()
+					r.remoteDesktopOpenAppLibrary(st)
+					r.syncRemoteDesktopNativeInteraction()
+					r.host.InvalidateAllWindows()
 					return true
 				}
 				return false
@@ -240,9 +240,9 @@ func (a *app) renderRDAppModeHomeBar(c *ui.Context, p kit.Palette, ch rdChromePa
 		centerBtn.OnClick(func() {
 			st.appStage.homeBarSwipeActive = false
 			kit.PlayTouchHapticSelection(c)
-			a.remoteDesktopOpenAppLibrary(st)
-			a.syncRemoteDesktopNativeInteraction()
-			a.invalidateAllWindows()
+			r.remoteDesktopOpenAppLibrary(st)
+			r.syncRemoteDesktopNativeInteraction()
+			r.host.InvalidateAllWindows()
 		})
 
 		// Right: Keyboard + More (⋯) buttons.
@@ -272,10 +272,10 @@ func (a *app) renderRDAppModeHomeBar(c *ui.Context, p kit.Palette, ch rdChromePa
 					if runtime.GOOS == "ios" && st.svc != nil && st.codec.IsVideo() {
 						_ = st.svc.SetKeyboardVisible(false)
 					} else {
-						a.blurFocusedInputs(c)
+						r.host.BlurFocusedInputs(c)
 					}
 				}
-				a.invalidateAllWindows()
+				r.host.InvalidateAllWindows()
 			})
 
 			moreBtn := ui.ButtonBase(c.Key("rd-snug-home-more")).Size(34, 32).Radius(16).Center().
@@ -287,7 +287,7 @@ func (a *app) renderRDAppModeHomeBar(c *ui.Context, p kit.Palette, ch rdChromePa
 			moreBtn.OnClick(func() {
 				kit.PlayTouchHapticSelection(c)
 				st.menusA.mobileSheetOpen = !st.menusA.mobileSheetOpen
-				a.invalidateAllWindows()
+				r.host.InvalidateAllWindows()
 			})
 		})
 	})
@@ -373,7 +373,7 @@ type rdDesktopWindowRowOpts struct {
 
 // rdDesktopWindowRow renders a Desktop Mode window picker item with Snug's
 // WindowSpot subtitle and one-tap "Bring here" / "Put Back" action button.
-func (a *app) rdDesktopWindowRow(c *ui.Context, o rdDesktopWindowRowOpts) {
+func (r *Controller) rdDesktopWindowRow(c *ui.Context, o rdDesktopWindowRowOpts) {
 	key, ch, tx, title, spotLabel, selected, disabled, canBring, brought, onThisDisplay, onViewOnly, onBringOrPutBack :=
 		o.key, o.ch, o.tx, o.title, o.spotLabel, o.selected, o.disabled, o.canBring, o.brought, o.onThisDisplay, o.onViewOnly, o.onBringOrPutBack
 	ui.Row(c.Key(key + "-wrap")).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
@@ -426,13 +426,13 @@ func (a *app) rdDesktopWindowRow(c *ui.Context, o rdDesktopWindowRowOpts) {
 // remoteDesktopBringDesktopWindow implements Snug Desk.bring: centers a window
 // from another display/Space onto the currently streamed Desktop Mode display
 // without resizing or zooming, recording it for one-tap Put Back or disconnect restore.
-func (a *app) remoteDesktopBringDesktopWindow(win kongproto.RemoteHostWindow, displayID uint32) {
-	st := a.remoteDesktopState()
+func (r *Controller) remoteDesktopBringDesktopWindow(win kongproto.RemoteHostWindow, displayID uint32) {
+	st := r.remoteDesktopState()
 	if st.appStage.desktopBroughtWinIDs == nil {
 		st.appStage.desktopBroughtWinIDs = map[uint32]bool{}
 	}
 	st.appStage.desktopBroughtWinIDs[win.ID] = true
-	a.invalidateAllWindows()
+	r.host.InvalidateAllWindows()
 	if st.client == nil || win.PID <= 0 || win.ID == 0 {
 		return
 	}
@@ -451,7 +451,7 @@ func (a *app) remoteDesktopBringDesktopWindow(win kongproto.RemoteHostWindow, di
 		}, nil)
 		cancel()
 		if err != nil {
-			a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
+			r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
 				delete(cur.appStage.desktopBroughtWinIDs, win.ID)
 			})
 			return
@@ -461,7 +461,7 @@ func (a *app) remoteDesktopBringDesktopWindow(win kongproto.RemoteHostWindow, di
 		}
 		rCtx, rCancel := context.WithTimeout(context.Background(), 4*time.Second)
 		if _, wErr := client.Call(rCtx, "remotehost.windows", map[string]any{"on_screen_only": false}, &winOut); wErr == nil {
-			a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
+			r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
 				cur.windows = winOut.Windows
 			})
 		}
@@ -471,10 +471,10 @@ func (a *app) remoteDesktopBringDesktopWindow(win kongproto.RemoteHostWindow, di
 
 // remoteDesktopPutBackDesktopWindow implements Snug Desk.putBackBrought: returns
 // a previously brought Desktop Mode window to its original display/position.
-func (a *app) remoteDesktopPutBackDesktopWindow(win kongproto.RemoteHostWindow) {
-	st := a.remoteDesktopState()
+func (r *Controller) remoteDesktopPutBackDesktopWindow(win kongproto.RemoteHostWindow) {
+	st := r.remoteDesktopState()
 	delete(st.appStage.desktopBroughtWinIDs, win.ID)
-	a.invalidateAllWindows()
+	r.host.InvalidateAllWindows()
 	if st.client == nil || win.PID <= 0 || win.ID == 0 {
 		return
 	}
@@ -489,7 +489,7 @@ func (a *app) remoteDesktopPutBackDesktopWindow(win kongproto.RemoteHostWindow) 
 		}, nil)
 		cancel()
 		if err != nil {
-			a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
+			r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
 				if cur.appStage.desktopBroughtWinIDs == nil {
 					cur.appStage.desktopBroughtWinIDs = map[uint32]bool{}
 				}
@@ -497,15 +497,15 @@ func (a *app) remoteDesktopPutBackDesktopWindow(win kongproto.RemoteHostWindow) 
 			})
 			return
 		}
-		a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
-			a.remoteDesktopShowToast(a.msg().RemoteDesktopAppToastRestored())
+		r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
+			r.remoteDesktopShowToast(r.host.Msg().RemoteDesktopAppToastRestored())
 		})
 		var winOut struct {
 			Windows []kongproto.RemoteHostWindow `json:"windows"`
 		}
 		rCtx, rCancel := context.WithTimeout(context.Background(), 4*time.Second)
 		if _, wErr := client.Call(rCtx, "remotehost.windows", map[string]any{"on_screen_only": false}, &winOut); wErr == nil {
-			a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
+			r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
 				cur.windows = winOut.Windows
 			})
 		}

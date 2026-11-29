@@ -1,8 +1,9 @@
-package main
+package remotedesktop
 
 import (
 	"context"
 	"errors"
+	"kong/internal/ui/kit"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -10,7 +11,6 @@ import (
 
 	"kong/internal/transport/sshaskpass"
 
-	"kong/internal/client/gateway"
 	"kong/internal/daemonctl"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
@@ -83,16 +83,16 @@ func planRemoteDesktopEndpoints(rec kongproto.HostRecord, primaryEndpoint string
 
 // desktopEndpointsFor orders encrypted direct media routes for rec using the
 // shared HostConnector Pre-Dial Filter, preferring the active route when known.
-func (a *app) desktopEndpointsFor(rec kongproto.HostRecord) []string {
+func (r *Controller) desktopEndpointsFor(rec kongproto.HostRecord) []string {
 	primary := ""
-	if conn, ok := a.remoteConnSnapshot(rec.ID); ok {
-		primary = conn.activeEndpoint
+	if conn, ok := r.host.HostConnSnapshot(rec.ID); ok {
+		primary = conn.ActiveEndpoint
 	}
-	return planRemoteDesktopEndpoints(rec, primary, a.remoteDesktopLocalNetSnapshot(), a.isDesktopPlatform())
+	return planRemoteDesktopEndpoints(rec, primary, r.host.LocalNetSnapshot(), r.host.IsDesktopPlatform())
 }
 
-func (a *app) desktopEndpointFor(rec kongproto.HostRecord) string {
-	eps := a.desktopEndpointsFor(rec)
+func (r *Controller) desktopEndpointFor(rec kongproto.HostRecord) string {
+	eps := r.desktopEndpointsFor(rec)
 	if len(eps) == 0 {
 		return ""
 	}
@@ -102,65 +102,67 @@ func (a *app) desktopEndpointFor(rec kongproto.HostRecord) string {
 // mobileIngressRemoteDesktopHost constructs the dialable HostRecord for the
 // mobile client's active remote ingress gateway from BootstrapGatewayStore.
 // On desktop, the ingress gateway is the local machine itself and returns false.
-func (a *app) mobileIngressRemoteDesktopHost() (kongproto.HostRecord, bool) {
-	if a == nil || a.isDesktopPlatform() {
+func (r *Controller) mobileIngressRemoteDesktopHost() (kongproto.HostRecord, bool) {
+	if r == nil || r.host.IsDesktopPlatform() {
 		return kongproto.HostRecord{}, false
 	}
-	a.gw.mu.RLock()
-	store := a.gw.bootstrapStore
-	activeID := strings.TrimSpace(a.gw.activeGatewayID)
-	activeLabel := strings.TrimSpace(a.gw.activeGatewayLabel)
-	a.gw.mu.RUnlock()
-	if store == nil {
+	snap := r.host.IngressHostSnapshot()
+	if snap.Store == nil {
 		return kongproto.HostRecord{}, false
 	}
-	hostID := strings.TrimSpace(a.server.status.HostID)
-	selectedID := strings.TrimSpace(store.SelectedGatewayID())
-	var matched *gateway.BootstrapGateway
-	for _, g := range store.List() {
-		if activeID != "" && (strings.EqualFold(g.ID, activeID) || (g.HostID != "" && strings.EqualFold(g.HostID, activeID))) {
-			cp := g
-			matched = &cp
+	hostID := strings.TrimSpace(snap.ServerHostID)
+	selectedID := strings.TrimSpace(snap.Store.SelectedGatewayID())
+	var matchedID, matchedHostID, matchedLabel, matchedTLSFP, matchedIrohRelay, matchedRelayURL, matchedToken, matchedSource string
+	var matchedEndpoints, matchedDirectAddrs []string
+	var matchedCard *kongproto.NodeCard
+	found := false
+	setMatched := func(id, hID, lbl, tlsFP, irohURL, rURL, tok, src string, eps, direct []string, card *kongproto.NodeCard) {
+		matchedID, matchedHostID, matchedLabel = id, hID, lbl
+		matchedTLSFP, matchedIrohRelay, matchedRelayURL, matchedToken, matchedSource = tlsFP, irohURL, rURL, tok, src
+		matchedEndpoints, matchedDirectAddrs, matchedCard = eps, direct, card
+		found = true
+	}
+	for _, g := range snap.Store.List() {
+		if snap.ActiveID != "" && (strings.EqualFold(g.ID, snap.ActiveID) || (g.HostID != "" && strings.EqualFold(g.HostID, snap.ActiveID))) {
+			setMatched(g.ID, g.HostID, g.Label, g.TLSFingerprint, g.IrohRelayURL, g.RelayURL, g.Token, g.Source, g.Endpoints, g.IrohDirectAddrs, g.Card)
 			break
 		}
 		if hostID != "" && g.HostID != "" && strings.EqualFold(g.HostID, hostID) {
-			cp := g
-			matched = &cp
+			setMatched(g.ID, g.HostID, g.Label, g.TLSFingerprint, g.IrohRelayURL, g.RelayURL, g.Token, g.Source, g.Endpoints, g.IrohDirectAddrs, g.Card)
 			break
 		}
-		if matched == nil && selectedID != "" && strings.EqualFold(g.ID, selectedID) {
-			cp := g
-			matched = &cp
+		if !found && selectedID != "" && strings.EqualFold(g.ID, selectedID) {
+			setMatched(g.ID, g.HostID, g.Label, g.TLSFingerprint, g.IrohRelayURL, g.RelayURL, g.Token, g.Source, g.Endpoints, g.IrohDirectAddrs, g.Card)
 		}
 	}
-	if matched == nil {
+	if !found {
 		return kongproto.HostRecord{}, false
 	}
-	eps := slices.Clone(matched.Endpoints)
+	eps := slices.Clone(matchedEndpoints)
 	var card *kongproto.NodeCard
-	if matched.Card != nil {
-		cp := *matched.Card
+	if matchedCard != nil {
+		cp := *matchedCard
 		card = &cp
 	}
-	if a.server.status.NodeCard != nil {
-		cp := a.server.status.NodeCard.Normalized()
+	if snap.ServerNodeCard != nil {
+		cp := snap.ServerNodeCard.Normalized()
 		card = &cp
 		if liveEps := cp.AllEndpoints(); len(liveEps) > 0 {
 			eps = liveEps
 		}
 	}
-	lbl := firstNonEmptyString(activeLabel, matched.Label, a.server.status.HostLabel)
-	return a.enrichRemoteDesktopHostRecord(kongproto.HostRecord{
-		ID:              matched.ID,
-		HostID:          firstNonEmptyString(matched.HostID, hostID),
+	lbl := kit.FirstNonEmptyString(snap.ActiveLabel, matchedLabel, snap.ServerLabel)
+	return r.enrichRemoteDesktopHostRecord(kongproto.HostRecord{
+		ID:              matchedID,
+		HostID:          kit.FirstNonEmptyString(matchedHostID, hostID),
 		Label:           lbl,
 		Endpoints:       eps,
-		TLSFingerprint:  firstNonEmptyString(matched.TLSFingerprint, a.server.status.Network.TLSFingerprint),
-		IrohRelayURL:    firstNonEmptyString(matched.IrohRelayURL, a.server.status.Network.IrohRelayURL),
-		IrohDirectAddrs: slices.Clone(matched.IrohDirectAddrs),
-		RelayURL:        matched.RelayURL,
-		Token:           matched.Token,
-		Source:          matched.Source,
+		TLSFingerprint:  kit.FirstNonEmptyString(matchedTLSFP, snap.ServerTLSFP),
+		IrohRelayURL:    kit.FirstNonEmptyString(matchedIrohRelay, snap.ServerIrohURL),
+		IrohDirectAddrs: slices.Clone(matchedDirectAddrs),
+		RelayURL:        matchedRelayURL,
+		Token:           matchedToken,
+		Source:          matchedSource,
 		Card:            card,
 	}), true
 }
@@ -172,8 +174,8 @@ func (a *app) mobileIngressRemoteDesktopHost() (kongproto.HostRecord, bool) {
 // In single-gateway mode, hosts.list / server.bootstrap redact peer tokens for
 // remote callers (such as iOS) and hosts_changed broadcasts redact tokens for
 // all callers, while Remote Desktop dials the target host directly for RTP media.
-func (a *app) enrichRemoteDesktopHostRecord(rec kongproto.HostRecord) kongproto.HostRecord {
-	if a == nil {
+func (r *Controller) enrichRemoteDesktopHostRecord(rec kongproto.HostRecord) kongproto.HostRecord {
+	if r == nil {
 		return rec
 	}
 	wantID := strings.TrimSpace(rec.ID)
@@ -227,15 +229,12 @@ func (a *app) enrichRemoteDesktopHostRecord(rec kongproto.HostRecord) kongproto.
 		}
 	}
 
-	a.gw.mu.RLock()
-	store := a.gw.bootstrapStore
-	hostsCopy := slices.Clone(a.gw.hosts)
-	a.gw.mu.RUnlock()
+	snap := r.host.HostEnrichmentSnapshot()
 
 	// 1. Check BootstrapGatewayStore (Keychain-backed tokens on mobile). Prefer
 	// entries carrying a bearer token when multiple records match the same host.
-	if store != nil {
-		entries := store.List()
+	if snap.Store != nil {
+		entries := snap.Store.List()
 		for _, g := range entries {
 			if strings.TrimSpace(g.Token) == "" {
 				continue
@@ -253,10 +252,7 @@ func (a *app) enrichRemoteDesktopHostRecord(rec kongproto.HostRecord) kongproto.
 	}
 
 	// 2. Check in-memory iCloud Mesh registry (same-Apple-Account peers).
-	a.subsystems.cloudMesh.mu.Lock()
-	regCopy := slices.Clone(a.subsystems.cloudMesh.registry)
-	a.subsystems.cloudMesh.mu.Unlock()
-	for _, entry := range regCopy {
+	for _, entry := range snap.CloudRegistry {
 		if matchesIdentity("icloud:"+entry.HostID, entry.HostID, entry.TLSFingerprint) {
 			cardCopy := entry.Card
 			var cardPtr *kongproto.NodeCard
@@ -268,7 +264,7 @@ func (a *app) enrichRemoteDesktopHostRecord(rec kongproto.HostRecord) kongproto.
 	}
 
 	// 3. Fall back to the gateway host list cache (preserves desktop tokens).
-	for _, h := range hostsCopy {
+	for _, h := range snap.GatewayHosts {
 		if matchesIdentity(h.ID, h.HostID, h.TLSFingerprint) {
 			mergeFields(h.HostID, h.Token, h.RelayURL, h.TLSFingerprint, h.IrohRelayURL, h.IrohDirectAddrs, h.Endpoints, h.Card)
 		}
@@ -277,68 +273,12 @@ func (a *app) enrichRemoteDesktopHostRecord(rec kongproto.HostRecord) kongproto.
 }
 
 // persistRemoteDesktopPairedHost stores a newly paired Remote Desktop bearer
-// token into BootstrapGatewayStore (on mobile) and the in-memory host cache so
-// subsequent Remote Desktop sessions connect directly without re-pairing.
-func (a *app) persistRemoteDesktopPairedHost(rec kongproto.HostRecord) {
-	if a == nil || strings.TrimSpace(rec.Token) == "" {
+// token through Host so subsequent Remote Desktop sessions connect without re-pairing.
+func (r *Controller) persistRemoteDesktopPairedHost(rec kongproto.HostRecord) {
+	if r == nil || strings.TrimSpace(rec.Token) == "" {
 		return
 	}
-	a.gw.mu.Lock()
-	store := a.gw.bootstrapStore
-	for i := range a.gw.hosts {
-		h := &a.gw.hosts[i]
-		if (rec.HostID != "" && strings.EqualFold(h.HostID, rec.HostID)) ||
-			(rec.ID != "" && strings.EqualFold(h.ID, rec.ID)) {
-			h.Token = strings.TrimSpace(rec.Token)
-			if strings.TrimSpace(h.RelayURL) == "" && strings.TrimSpace(rec.RelayURL) != "" {
-				h.RelayURL = strings.TrimSpace(rec.RelayURL)
-			}
-			if strings.TrimSpace(h.TLSFingerprint) == "" && strings.TrimSpace(rec.TLSFingerprint) != "" {
-				h.TLSFingerprint = strings.TrimSpace(rec.TLSFingerprint)
-			}
-		}
-	}
-	a.gw.mu.Unlock()
-
-	if store != nil {
-		gwID := firstNonEmptyString(strings.TrimSpace(rec.ID), strings.TrimSpace(rec.HostID))
-		if gwID != "" {
-			_ = store.Put(gateway.BootstrapGateway{
-				ID:              gwID,
-				HostID:          strings.TrimSpace(rec.HostID),
-				Label:           strings.TrimSpace(rec.Label),
-				Endpoints:       slices.Clone(rec.Endpoints),
-				TLSFingerprint:  strings.TrimSpace(rec.TLSFingerprint),
-				IrohRelayURL:    strings.TrimSpace(rec.IrohRelayURL),
-				IrohDirectAddrs: slices.Clone(rec.IrohDirectAddrs),
-				Card:            rec.Card,
-				Source:          firstNonEmptyString(strings.TrimSpace(rec.Source), "paired"),
-				Token:           strings.TrimSpace(rec.Token),
-				RelayURL:        strings.TrimSpace(rec.RelayURL),
-			})
-		}
-	}
-}
-
-func (a *app) remoteDesktopLocalNetSnapshot() meshconn.LocalNetSnapshot {
-	if a != nil && !a.isDesktopPlatform() {
-		if svc := a.ensureAppleCloudService(); svc != nil {
-			if np, ok := svc.(cloudNetSnapshotProvider); ok {
-				ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-				st, err := np.CurrentNetwork(ctx)
-				cancel()
-				if err == nil {
-					return meshconn.LocalNetSnapshot{
-						HasAnyNetwork:  st.HasAnyNetwork,
-						HasLAN:         st.HasLAN,
-						TailscaleReady: st.TailscaleReady,
-						PathSignature:  st.PathSignature,
-					}
-				}
-			}
-		}
-	}
-	return meshconn.DetectLocalNetSnapshot()
+	r.host.PersistPairedHost(rec)
 }
 
 // dialRemoteDesktopControl opens an on-demand direct encrypted control channel

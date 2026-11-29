@@ -98,7 +98,7 @@ func TestSidebarFooterIconRhythm(t *testing.T) {
 				}
 			}
 			for _, m := range metrics {
-				if diff := absInt(toggle.inkH - m.inkH); diff > 3 {
+				if diff := int(math.Abs(float64(toggle.inkH - m.inkH))); diff > 3 {
 					t.Fatalf("footer glyph ink heights differ by %d px (want <= 3)", diff)
 				}
 			}

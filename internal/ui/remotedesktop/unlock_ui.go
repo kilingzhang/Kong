@@ -1,4 +1,4 @@
-package main
+package remotedesktop
 
 import (
 	"context"
@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-func (a *app) remoteDesktopInputZoom(st *remoteDesktopState, ev ui.InputEvent, view ui.Rect, zoom float64) bool {
+func (r *Controller) remoteDesktopInputZoom(st *remoteDesktopState, ev ui.InputEvent, view ui.Rect, zoom float64) bool {
 	if view.W <= 0 || view.H <= 0 || ev.Scale <= 0 {
 		return false
 	}
@@ -24,12 +24,12 @@ func (a *app) remoteDesktopInputZoom(st *remoteDesktopState, ev ui.InputEvent, v
 	cx, cy := float64(view.W)/2, float64(view.H)/2
 	relX, relY := (float64(ev.X)-cx)/float64(view.W), (float64(ev.Y)-cy)/float64(view.H)
 	ratio := nextZoom / zoom
-	a.remoteDesktopSetViewport(nextZoom, relX-(relX-st.softKB.panX)*ratio, relY-(relY-st.softKB.panY)*ratio)
-	a.invalidateAllWindows()
+	r.remoteDesktopSetViewport(nextZoom, relX-(relX-st.softKB.panX)*ratio, relY-(relY-st.softKB.panY)*ratio)
+	r.host.InvalidateAllWindows()
 	return true
 }
 
-func (a *app) remoteDesktopInputPointerDown(st *remoteDesktopState, ev ui.InputEvent, view ui.Rect, zoom float64) bool {
+func (r *Controller) remoteDesktopInputPointerDown(st *remoteDesktopState, ev ui.InputEvent, view ui.Rect, zoom float64) bool {
 	if st.leaseID == "" || st.target.Kind != "display" {
 		return false
 	}
@@ -44,12 +44,12 @@ func (a *app) remoteDesktopInputPointerDown(st *remoteDesktopState, ev ui.InputE
 		if !ev.Time.IsZero() && !st.leaseInput.lastTapAt.IsZero() && ev.Time.Sub(st.leaseInput.lastTapAt) <= 300*time.Millisecond {
 			st.leaseInput.trackpadDrag = true
 			st.leaseInput.lastClickAt = time.Now()
-			a.sendRemoteDesktopInput([]kongproto.RemoteHostInputEvent{{
+			r.sendRemoteDesktopInput([]kongproto.RemoteHostInputEvent{{
 				Kind: "mouse_down", DisplayID: displayID,
 				X: st.cursorClip.cursorNX, Y: st.cursorClip.cursorNY, Button: "left", Clicks: 1,
 				Modifiers: remoteDesktopEventModifiers(st, ev.Mods),
 			}})
-			a.invalidateAllWindows()
+			r.host.InvalidateAllWindows()
 		}
 		return true
 	}
@@ -73,7 +73,7 @@ func (a *app) remoteDesktopInputPointerDown(st *remoteDesktopState, ev ui.InputE
 	st.leaseInput.pressAt = ev.Time
 	st.leaseInput.pressDragged = false
 	if !st.leaseInput.pressTouch {
-		a.sendRemoteDesktopInput([]kongproto.RemoteHostInputEvent{{
+		r.sendRemoteDesktopInput([]kongproto.RemoteHostInputEvent{{
 			Kind: "mouse_down", DisplayID: displayID, X: x, Y: y, Button: btn, Clicks: clicks,
 			Modifiers: remoteDesktopEventModifiers(st, ev.Mods),
 		}})
@@ -81,7 +81,7 @@ func (a *app) remoteDesktopInputPointerDown(st *remoteDesktopState, ev ui.InputE
 	return true
 }
 
-func (a *app) remoteDesktopInputPointerMove(st *remoteDesktopState, ev ui.InputEvent, view ui.Rect, zoom float64) bool {
+func (r *Controller) remoteDesktopInputPointerMove(st *remoteDesktopState, ev ui.InputEvent, view ui.Rect, zoom float64) bool {
 	if st.leaseID == "" || st.target.Kind != "display" {
 		return false
 	}
@@ -92,13 +92,13 @@ func (a *app) remoteDesktopInputPointerMove(st *remoteDesktopState, ev ui.InputE
 		}
 		dx, dy := float64(ev.X-st.leaseInput.lastDragX), float64(ev.Y-st.leaseInput.lastDragY)
 		st.leaseInput.lastDragX, st.leaseInput.lastDragY = ev.X, ev.Y
-		if !st.leaseInput.pressDragged && (absF(ev.X-st.leaseInput.pressX) > remoteDesktopPressSlop || absF(ev.Y-st.leaseInput.pressY) > remoteDesktopPressSlop) {
+		if !st.leaseInput.pressDragged && (kit.AbsF(ev.X-st.leaseInput.pressX) > remoteDesktopPressSlop || kit.AbsF(ev.Y-st.leaseInput.pressY) > remoteDesktopPressSlop) {
 			st.leaseInput.pressDragged = true
 		}
 		if !st.leaseInput.pressDragged || view.W <= 0 || view.H <= 0 {
 			return true
 		}
-		speed := absF(float32(dx)) + absF(float32(dy))
+		speed := kit.AbsF(float32(dx)) + kit.AbsF(float32(dy))
 		gain := 1.25
 		if speed > 14 {
 			gain = 1.95
@@ -108,11 +108,11 @@ func (a *app) remoteDesktopInputPointerMove(st *remoteDesktopState, ev ui.InputE
 		accel := gain / zoom
 		st.cursorClip.cursorNX = remoteDesktopClamp01(st.cursorClip.cursorNX + (dx/float64(view.W))*accel)
 		st.cursorClip.cursorNY = remoteDesktopClamp01(st.cursorClip.cursorNY + (dy/float64(view.H))*accel)
-		a.sendRemoteDesktopInput([]kongproto.RemoteHostInputEvent{{
+		r.sendRemoteDesktopInput([]kongproto.RemoteHostInputEvent{{
 			Kind: "mouse_move", DisplayID: displayID, X: st.cursorClip.cursorNX, Y: st.cursorClip.cursorNY,
 			Modifiers: remoteDesktopEventModifiers(st, ev.Mods),
 		}})
-		a.invalidateAllWindows()
+		r.host.InvalidateAllWindows()
 		return true
 	}
 	if !st.leaseInput.pressActive {
@@ -129,7 +129,7 @@ func (a *app) remoteDesktopInputPointerMove(st *remoteDesktopState, ev ui.InputE
 		}
 		st.cursorClip.lastHoverAt = now
 		st.cursorClip.cursorNX, st.cursorClip.cursorNY = x, y
-		a.sendRemoteDesktopInput([]kongproto.RemoteHostInputEvent{{
+		r.sendRemoteDesktopInput([]kongproto.RemoteHostInputEvent{{
 			Kind: "mouse_move", DisplayID: displayID, X: x, Y: y,
 			Modifiers: remoteDesktopEventModifiers(st, ev.Mods),
 		}})
@@ -139,20 +139,20 @@ func (a *app) remoteDesktopInputPointerMove(st *remoteDesktopState, ev ui.InputE
 		deltaX, deltaY := ev.X-st.leaseInput.pressX, ev.Y-st.leaseInput.pressY
 		stepDX, stepDY := float64(ev.X-st.leaseInput.lastDragX), float64(ev.Y-st.leaseInput.lastDragY)
 		st.leaseInput.lastDragX, st.leaseInput.lastDragY = ev.X, ev.Y
-		isAppTouch := a.remoteDesktopIsAppMode(st) && !st.cursorClip.trackpadMode
-		if !st.leaseInput.pressDragged && (absF(deltaX) > remoteDesktopPressSlop || absF(deltaY) > remoteDesktopPressSlop) {
+		isAppTouch := r.remoteDesktopIsAppMode(st) && !st.cursorClip.trackpadMode
+		if !st.leaseInput.pressDragged && (kit.AbsF(deltaX) > remoteDesktopPressSlop || kit.AbsF(deltaY) > remoteDesktopPressSlop) {
 			st.leaseInput.pressDragged = true
 			heldLong := !ev.Time.IsZero() && !st.leaseInput.pressAt.IsZero() && ev.Time.Sub(st.leaseInput.pressAt) >= 500*time.Millisecond
 			if isAppTouch && !heldLong {
 				st.appStage.pressAppScroll = true
-				a.sendRemoteDesktopInput([]kongproto.RemoteHostInputEvent{
+				r.sendRemoteDesktopInput([]kongproto.RemoteHostInputEvent{
 					{Kind: "scroll", DisplayID: displayID, X: st.leaseInput.pressNX, Y: st.leaseInput.pressNY, DeltaX: 0, DeltaY: 0, Precise: true, ScrollPhase: "began"},
 					{Kind: "scroll", DisplayID: displayID, X: st.leaseInput.pressNX, Y: st.leaseInput.pressNY, DeltaX: stepDX, DeltaY: stepDY, Precise: true, ScrollPhase: "changed"},
 				})
 				return true
 			}
 			st.appStage.pressAppScroll = false
-			a.sendRemoteDesktopInput([]kongproto.RemoteHostInputEvent{{
+			r.sendRemoteDesktopInput([]kongproto.RemoteHostInputEvent{{
 				Kind: "mouse_down", DisplayID: displayID, X: st.leaseInput.pressNX, Y: st.leaseInput.pressNY,
 				Button: "left", Clicks: 1, Modifiers: remoteDesktopEventModifiers(st, ev.Mods),
 			}})
@@ -160,7 +160,7 @@ func (a *app) remoteDesktopInputPointerMove(st *remoteDesktopState, ev ui.InputE
 		if st.leaseInput.pressDragged {
 			if st.appStage.pressAppScroll {
 				if stepDX != 0 || stepDY != 0 {
-					a.sendRemoteDesktopInput([]kongproto.RemoteHostInputEvent{{
+					r.sendRemoteDesktopInput([]kongproto.RemoteHostInputEvent{{
 						Kind: "scroll", DisplayID: displayID, X: st.leaseInput.pressNX, Y: st.leaseInput.pressNY,
 						DeltaX: stepDX, DeltaY: stepDY, Precise: true, ScrollPhase: "changed",
 					}})
@@ -170,7 +170,7 @@ func (a *app) remoteDesktopInputPointerMove(st *remoteDesktopState, ev ui.InputE
 			vp := rdViewportTransform{view: view, frameW: st.decoder.frameW, frameH: st.decoder.frameH, zoom: zoom, panX: st.softKB.panX, panY: st.softKB.panY}
 			if x, y, ok := remoteDesktopNormalizedPointClamped(ev.X, ev.Y, vp); ok {
 				st.cursorClip.cursorNX, st.cursorClip.cursorNY = x, y
-				a.sendRemoteDesktopInput([]kongproto.RemoteHostInputEvent{{
+				r.sendRemoteDesktopInput([]kongproto.RemoteHostInputEvent{{
 					Kind: "mouse_move", DisplayID: displayID, X: x, Y: y,
 					Modifiers: remoteDesktopEventModifiers(st, ev.Mods),
 				}})
@@ -181,7 +181,7 @@ func (a *app) remoteDesktopInputPointerMove(st *remoteDesktopState, ev ui.InputE
 	vp := rdViewportTransform{view: view, frameW: st.decoder.frameW, frameH: st.decoder.frameH, zoom: zoom, panX: st.softKB.panX, panY: st.softKB.panY}
 	if x, y, ok := remoteDesktopNormalizedPointClamped(ev.X, ev.Y, vp); ok {
 		st.cursorClip.cursorNX, st.cursorClip.cursorNY = x, y
-		a.sendRemoteDesktopInput([]kongproto.RemoteHostInputEvent{{
+		r.sendRemoteDesktopInput([]kongproto.RemoteHostInputEvent{{
 			Kind: "mouse_move", DisplayID: displayID, X: x, Y: y,
 			Modifiers: remoteDesktopEventModifiers(st, ev.Mods),
 		}})
@@ -189,7 +189,7 @@ func (a *app) remoteDesktopInputPointerMove(st *remoteDesktopState, ev ui.InputE
 	return true
 }
 
-func (a *app) remoteDesktopInputPointerUp(st *remoteDesktopState, ev ui.InputEvent, view ui.Rect, zoom float64) bool {
+func (r *Controller) remoteDesktopInputPointerUp(st *remoteDesktopState, ev ui.InputEvent, view ui.Rect, zoom float64) bool {
 	if st.leaseID == "" || !st.leaseInput.pressActive {
 		return false
 	}
@@ -198,7 +198,7 @@ func (a *app) remoteDesktopInputPointerUp(st *remoteDesktopState, ev ui.InputEve
 	if st.cursorClip.trackpadMode {
 		if st.leaseInput.trackpadDrag {
 			st.leaseInput.trackpadDrag = false
-			a.sendRemoteDesktopInput([]kongproto.RemoteHostInputEvent{{
+			r.sendRemoteDesktopInput([]kongproto.RemoteHostInputEvent{{
 				Kind: "mouse_up", DisplayID: displayID, X: st.cursorClip.cursorNX, Y: st.cursorClip.cursorNY,
 				Button: "left", Clicks: 1, Modifiers: remoteDesktopEventModifiers(st, ev.Mods),
 			}})
@@ -214,11 +214,11 @@ func (a *app) remoteDesktopInputPointerUp(st *remoteDesktopState, ev ui.InputEve
 		}
 		st.leaseInput.lastTapAt = ev.Time
 		st.leaseInput.lastClickAt = time.Now()
-		a.sendRemoteDesktopInput([]kongproto.RemoteHostInputEvent{
+		r.sendRemoteDesktopInput([]kongproto.RemoteHostInputEvent{
 			{Kind: "mouse_down", DisplayID: displayID, X: st.cursorClip.cursorNX, Y: st.cursorClip.cursorNY, Button: button, Clicks: 1, Modifiers: remoteDesktopEventModifiers(st, ev.Mods)},
 			{Kind: "mouse_up", DisplayID: displayID, X: st.cursorClip.cursorNX, Y: st.cursorClip.cursorNY, Button: button, Clicks: 1, Modifiers: remoteDesktopEventModifiers(st, ev.Mods)},
 		})
-		a.invalidateAllWindows()
+		r.host.InvalidateAllWindows()
 		return true
 	}
 	vp := rdViewportTransform{view: view, frameW: st.decoder.frameW, frameH: st.decoder.frameH, zoom: zoom, panX: st.softKB.panX, panY: st.softKB.panY}
@@ -227,9 +227,9 @@ func (a *app) remoteDesktopInputPointerUp(st *remoteDesktopState, ev ui.InputEve
 		if px, py, ok := remoteDesktopNormalizedPointClamped(ev.X, ev.Y, vp); ok {
 			x, y = px, py
 		}
-		btn := firstNonEmptyString(st.leaseInput.pressButton, "left")
+		btn := kit.FirstNonEmptyString(st.leaseInput.pressButton, "left")
 		clicks := max(1, st.leaseInput.pressClicks)
-		a.sendRemoteDesktopInput([]kongproto.RemoteHostInputEvent{{
+		r.sendRemoteDesktopInput([]kongproto.RemoteHostInputEvent{{
 			Kind: "mouse_up", DisplayID: displayID, X: x, Y: y, Button: btn, Clicks: clicks,
 			Modifiers: remoteDesktopEventModifiers(st, ev.Mods),
 		}})
@@ -239,7 +239,7 @@ func (a *app) remoteDesktopInputPointerUp(st *remoteDesktopState, ev ui.InputEve
 		st.leaseInput.pressDragged = false
 		if st.appStage.pressAppScroll {
 			st.appStage.pressAppScroll = false
-			a.sendRemoteDesktopInput([]kongproto.RemoteHostInputEvent{{
+			r.sendRemoteDesktopInput([]kongproto.RemoteHostInputEvent{{
 				Kind: "scroll", DisplayID: displayID, X: st.leaseInput.pressNX, Y: st.leaseInput.pressNY,
 				DeltaX: 0, DeltaY: 0, Precise: true, ScrollPhase: "ended",
 			}})
@@ -249,7 +249,7 @@ func (a *app) remoteDesktopInputPointerUp(st *remoteDesktopState, ev ui.InputEve
 		if px, py, ok := remoteDesktopNormalizedPointClamped(ev.X, ev.Y, vp); ok {
 			x, y = px, py
 		}
-		a.sendRemoteDesktopInput([]kongproto.RemoteHostInputEvent{{
+		r.sendRemoteDesktopInput([]kongproto.RemoteHostInputEvent{{
 			Kind: "mouse_up", DisplayID: displayID, X: x, Y: y, Button: "left", Clicks: 1,
 			Modifiers: remoteDesktopEventModifiers(st, ev.Mods),
 		}})
@@ -257,7 +257,7 @@ func (a *app) remoteDesktopInputPointerUp(st *remoteDesktopState, ev ui.InputEve
 	}
 	button := "left"
 	longThreshold := remoteDesktopLongPress
-	if a.remoteDesktopIsAppMode(st) && !st.cursorClip.trackpadMode {
+	if r.remoteDesktopIsAppMode(st) && !st.cursorClip.trackpadMode {
 		longThreshold = 500 * time.Millisecond
 	}
 	if !ev.Time.IsZero() && ev.Time.Sub(st.leaseInput.pressAt) >= longThreshold {
@@ -267,22 +267,22 @@ func (a *app) remoteDesktopInputPointerUp(st *remoteDesktopState, ev ui.InputEve
 	if clicks < 1 || button == "right" {
 		clicks = 1
 	}
-	a.sendRemoteDesktopInput([]kongproto.RemoteHostInputEvent{
+	r.sendRemoteDesktopInput([]kongproto.RemoteHostInputEvent{
 		{Kind: "mouse_down", DisplayID: displayID, X: st.leaseInput.pressNX, Y: st.leaseInput.pressNY, Button: button, Clicks: clicks, Modifiers: remoteDesktopEventModifiers(st, ev.Mods)},
 		{Kind: "mouse_up", DisplayID: displayID, X: st.leaseInput.pressNX, Y: st.leaseInput.pressNY, Button: button, Clicks: clicks, Modifiers: remoteDesktopEventModifiers(st, ev.Mods)},
 	})
 	return true
 }
 
-func (a *app) remoteDesktopInputScrollOrKey(st *remoteDesktopState, ev ui.InputEvent, view ui.Rect, zoom float64) bool {
+func (r *Controller) remoteDesktopInputScrollOrKey(st *remoteDesktopState, ev ui.InputEvent, view ui.Rect, zoom float64) bool {
 	controlling := st.leaseID != ""
 	displayID := st.target.DisplayID
 	switch ev.Kind {
 	case ui.InputScroll:
 		if !controlling || st.target.Kind != "display" {
 			if zoom > 1.01 && view.W > 0 && view.H > 0 {
-				a.remoteDesktopSetViewport(zoom, st.softKB.panX+float64(ev.DX)/float64(view.W), st.softKB.panY+float64(ev.DY)/float64(view.H))
-				a.invalidateAllWindows()
+				r.remoteDesktopSetViewport(zoom, st.softKB.panX+float64(ev.DX)/float64(view.W), st.softKB.panY+float64(ev.DY)/float64(view.H))
+				r.host.InvalidateAllWindows()
 				return true
 			}
 			return false
@@ -301,7 +301,7 @@ func (a *app) remoteDesktopInputScrollOrKey(st *remoteDesktopState, ev ui.InputE
 		if !ev.Precise {
 			scale = 40
 		}
-		a.sendRemoteDesktopInput([]kongproto.RemoteHostInputEvent{{
+		r.sendRemoteDesktopInput([]kongproto.RemoteHostInputEvent{{
 			Kind: "scroll", DisplayID: displayID, X: x, Y: y,
 			DeltaX: float64(ev.DX) * scale, DeltaY: float64(ev.DY) * scale,
 			Modifiers: remoteDesktopEventModifiers(st, ev.Mods),
@@ -314,7 +314,7 @@ func (a *app) remoteDesktopInputScrollOrKey(st *remoteDesktopState, ev ui.InputE
 		if ev.Mods&(ui.Super|ui.Ctrl) != 0 || st.softKB.modifiers["cmd"] || st.softKB.modifiers["ctrl"] {
 			return false
 		}
-		a.sendRemoteDesktopInput([]kongproto.RemoteHostInputEvent{{Kind: "text", DisplayID: displayID, Text: ev.Text}})
+		r.sendRemoteDesktopInput([]kongproto.RemoteHostInputEvent{{Kind: "text", DisplayID: displayID, Text: ev.Text}})
 		return true
 	case ui.InputKeyDown, ui.InputKeyUp:
 		if !controlling || st.target.Kind != "display" {
@@ -333,17 +333,17 @@ func (a *app) remoteDesktopInputScrollOrKey(st *remoteDesktopState, ev ui.InputE
 			}
 		}
 		if ev.Kind == ui.InputKeyDown && hasCmd && name == "v" && !st.cursorClip.clipboardSyncDisabled {
-			a.remoteDesktopSyncClipboardToHost()
+			r.remoteDesktopSyncClipboardToHost()
 		}
 		kind := "key_down"
 		if ev.Kind == ui.InputKeyUp {
 			kind = "key_up"
 		}
-		a.sendRemoteDesktopInput([]kongproto.RemoteHostInputEvent{{Kind: kind, DisplayID: displayID, Key: name, Modifiers: mods}})
+		r.sendRemoteDesktopInput([]kongproto.RemoteHostInputEvent{{Kind: kind, DisplayID: displayID, Key: name, Modifiers: mods}})
 		if ev.Kind == ui.InputKeyUp && hasCmd && (name == "c" || name == "x") && !st.cursorClip.clipboardSyncDisabled {
 			go func() {
 				time.Sleep(150 * time.Millisecond)
-				a.remoteDesktopPullClipboardFromHost()
+				r.remoteDesktopPullClipboardFromHost()
 			}()
 		}
 		return true
@@ -351,31 +351,24 @@ func (a *app) remoteDesktopInputScrollOrKey(st *remoteDesktopState, ev ui.InputE
 	return false
 }
 
-func (a *app) remoteDesktopInput(ev ui.InputEvent, view ui.Rect) bool {
-	st := a.remoteDesktopState()
+func (r *Controller) remoteDesktopInput(ev ui.InputEvent, view ui.Rect) bool {
+	st := r.remoteDesktopState()
 	if st.phase != remoteDesktopStreaming || st.stream == nil {
 		return false
 	}
 	zoom := max(1.0, st.zoom)
 	switch ev.Kind {
 	case ui.InputZoom:
-		return a.remoteDesktopInputZoom(st, ev, view, zoom)
+		return r.remoteDesktopInputZoom(st, ev, view, zoom)
 	case ui.InputPointerDown:
-		return a.remoteDesktopInputPointerDown(st, ev, view, zoom)
+		return r.remoteDesktopInputPointerDown(st, ev, view, zoom)
 	case ui.InputPointerMove:
-		return a.remoteDesktopInputPointerMove(st, ev, view, zoom)
+		return r.remoteDesktopInputPointerMove(st, ev, view, zoom)
 	case ui.InputPointerUp:
-		return a.remoteDesktopInputPointerUp(st, ev, view, zoom)
+		return r.remoteDesktopInputPointerUp(st, ev, view, zoom)
 	default:
-		return a.remoteDesktopInputScrollOrKey(st, ev, view, zoom)
+		return r.remoteDesktopInputScrollOrKey(st, ev, view, zoom)
 	}
-}
-
-func absF(v float32) float32 {
-	if v < 0 {
-		return -v
-	}
-	return v
 }
 
 func itoa(v uint64) string {
@@ -386,8 +379,8 @@ func itoa(v uint64) string {
 // UU-Aligned Lock Screen Auto-Unlock, On-Screen Unlock Modal & Security Menu
 // ---------------------------------------------------------------------------
 
-func (a *app) remoteDesktopOpenUnlockModal(mode string) {
-	st := a.remoteDesktopState()
+func (r *Controller) remoteDesktopOpenUnlockModal(mode string) {
+	st := r.remoteDesktopState()
 	if !st.open || st.client == nil {
 		return
 	}
@@ -399,18 +392,18 @@ func (a *app) remoteDesktopOpenUnlockModal(mode string) {
 	st.unlockUI.unlockModalSave = true
 	st.unlockUI.unlockPassDraft = ""
 	st.unlockUI.unlockErr = ""
-	a.syncRemoteDesktopNativeInteraction()
-	a.invalidateAllWindows()
+	r.syncRemoteDesktopNativeInteraction()
+	r.host.InvalidateAllWindows()
 }
 
-func (a *app) remoteDesktopAutoUnlockAsync(gen uint64, client *kongrpc.Client) {
+func (r *Controller) remoteDesktopAutoUnlockAsync(gen uint64, client *kongrpc.Client) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	var res kongproto.RemoteHostUnlockResult
 	_, err := client.Call(ctx, "remotehost.unlock", map[string]any{}, &res)
 	var status kongproto.RemoteHostStatus
 	_, sErr := client.Call(ctx, "remotehost.status", map[string]any{}, &status)
-	a.remoteDesktopApply(gen, func(st *remoteDesktopState) {
+	r.remoteDesktopApply(gen, func(st *remoteDesktopState) {
 		st.unlockUI.autoUnlocking = false
 		if sErr == nil {
 			st.status = status
@@ -427,14 +420,14 @@ func (a *app) remoteDesktopAutoUnlockAsync(gen uint64, client *kongrpc.Client) {
 			st.unlockUI.unlockModalSave = true
 			st.unlockUI.unlockModalOpen = true
 			st.unlockUI.unlockPassDraft = ""
-			st.unlockUI.unlockErr = locales.Catalog.Format(a.effectiveLocale(nil), "remoteHostUnlockFailedHint", nil)
-			a.syncRemoteDesktopNativeInteraction()
+			st.unlockUI.unlockErr = locales.Catalog.Format(r.host.EffectiveLocale(nil), "remoteHostUnlockFailedHint", nil)
+			r.syncRemoteDesktopNativeInteraction()
 		}
 	})
 }
 
-func (a *app) remoteDesktopSubmitUnlockModal() {
-	st := a.remoteDesktopState()
+func (r *Controller) remoteDesktopSubmitUnlockModal() {
+	st := r.remoteDesktopState()
 	if !st.open || st.client == nil || st.unlockUI.unlockBusy || st.unlockUI.unlockPassDraft == "" {
 		return
 	}
@@ -445,7 +438,7 @@ func (a *app) remoteDesktopSubmitUnlockModal() {
 	save := st.unlockUI.unlockModalSave
 	st.unlockUI.unlockBusy = true
 	st.unlockUI.unlockErr = ""
-	a.invalidateAllWindows()
+	r.host.InvalidateAllWindows()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
@@ -456,7 +449,7 @@ func (a *app) remoteDesktopSubmitUnlockModal() {
 				AutoUnlockEnabled: &on,
 				Password:          &pw,
 			}, &status)
-			a.remoteDesktopApply(gen, func(st *remoteDesktopState) {
+			r.remoteDesktopApply(gen, func(st *remoteDesktopState) {
 				st.unlockUI.unlockBusy = false
 				if err != nil {
 					st.unlockUI.unlockErr = err.Error()
@@ -466,7 +459,7 @@ func (a *app) remoteDesktopSubmitUnlockModal() {
 				st.unlockUI.unlockModalOpen = false
 				st.unlockUI.unlockPassDraft = ""
 				st.unlockUI.unlockErr = ""
-				a.syncRemoteDesktopNativeInteraction()
+				r.syncRemoteDesktopNativeInteraction()
 			})
 			return
 		}
@@ -477,7 +470,7 @@ func (a *app) remoteDesktopSubmitUnlockModal() {
 		}, &res)
 		var status kongproto.RemoteHostStatus
 		_, sErr := client.Call(ctx, "remotehost.status", map[string]any{}, &status)
-		a.remoteDesktopApply(gen, func(st *remoteDesktopState) {
+		r.remoteDesktopApply(gen, func(st *remoteDesktopState) {
 			st.unlockUI.unlockBusy = false
 			if sErr == nil {
 				st.status = status
@@ -486,7 +479,7 @@ func (a *app) remoteDesktopSubmitUnlockModal() {
 				if err != nil {
 					st.unlockUI.unlockErr = err.Error()
 				} else {
-					st.unlockUI.unlockErr = locales.Catalog.Format(a.effectiveLocale(nil), "remoteHostUnlockFailedHint", nil)
+					st.unlockUI.unlockErr = locales.Catalog.Format(r.host.EffectiveLocale(nil), "remoteHostUnlockFailedHint", nil)
 				}
 				return
 			}
@@ -494,41 +487,41 @@ func (a *app) remoteDesktopSubmitUnlockModal() {
 			st.unlockUI.unlockModalOpen = false
 			st.unlockUI.unlockPassDraft = ""
 			st.unlockUI.unlockErr = ""
-			a.syncRemoteDesktopNativeInteraction()
+			r.syncRemoteDesktopNativeInteraction()
 		})
 	}()
 }
 
-func (a *app) remoteDesktopToggleHostSecurity(cfg kongproto.RemoteHostUnlockConfig) {
-	st := a.remoteDesktopState()
+func (r *Controller) remoteDesktopToggleHostSecurity(cfg kongproto.RemoteHostUnlockConfig) {
+	st := r.remoteDesktopState()
 	if !st.open || st.client == nil || st.unlockUI.unlockBusy {
 		return
 	}
 	gen := st.gen
 	client := st.client
 	st.unlockUI.unlockBusy = true
-	a.invalidateAllWindows()
+	r.host.InvalidateAllWindows()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		var status kongproto.RemoteHostStatus
 		_, err := client.Call(ctx, "remotehost.unlock.configure", cfg, &status)
-		a.remoteDesktopApply(gen, func(st *remoteDesktopState) {
+		r.remoteDesktopApply(gen, func(st *remoteDesktopState) {
 			st.unlockUI.unlockBusy = false
 			if err == nil {
 				st.status = status
 				if cfg.ClearPassword {
 					st.unlockUI.unlockModalOpen = false
 					st.unlockUI.unlockPassDraft = ""
-					a.syncRemoteDesktopNativeInteraction()
+					r.syncRemoteDesktopNativeInteraction()
 				}
 			}
 		})
 	}()
 }
 
-func (a *app) remoteDesktopLockScreen() {
-	st := a.remoteDesktopState()
+func (r *Controller) remoteDesktopLockScreen() {
+	st := r.remoteDesktopState()
 	if !st.open || st.client == nil {
 		return
 	}
@@ -539,19 +532,19 @@ func (a *app) remoteDesktopLockScreen() {
 		defer cancel()
 		if _, err := client.Call(ctx, "remotehost.lock", map[string]any{}, nil); err != nil {
 			// Fallback for older servers without remotehost.lock.
-			a.remoteDesktopApply(gen, func(st *remoteDesktopState) {
-				a.remoteDesktopSendKeyTap("q", "ctrl", "cmd")
+			r.remoteDesktopApply(gen, func(st *remoteDesktopState) {
+				r.remoteDesktopSendKeyTap("q", "ctrl", "cmd")
 			})
 			return
 		}
-		a.remoteDesktopApply(gen, func(st *remoteDesktopState) {
+		r.remoteDesktopApply(gen, func(st *remoteDesktopState) {
 			st.status.ScreenLocked = true
 		})
 	}()
 }
 
-func (a *app) renderRDLockScreenBanner(c *ui.Context, ch rdChromePalette, tx locales.Messages, topOffset float32) {
-	st := a.remoteDesktopState()
+func (r *Controller) renderRDLockScreenBanner(c *ui.Context, ch rdChromePalette, tx locales.Messages, topOffset float32) {
+	st := r.remoteDesktopState()
 	if st.phase != remoteDesktopStreaming && st.phase != remoteDesktopReady {
 		return
 	}
@@ -559,7 +552,7 @@ func (a *app) renderRDLockScreenBanner(c *ui.Context, ch rdChromePalette, tx loc
 		return
 	}
 	rhText := func(key string) string {
-		return locales.Catalog.Format(a.effectiveLocale(c), "remoteHost"+key, nil)
+		return locales.Catalog.Format(r.host.EffectiveLocale(c), "remoteHost"+key, nil)
 	}
 	ui.Row(c.Key("rd-lock-banner-row")).Absolute().Top(topOffset).Left(12).Right(12).Justify(ui.Center).Children(func() {
 		ui.Row(c.Key("rd-lock-banner")).Height(38).Padding(0, 12, 0, 14).Gap(10).Radius(19).AlignItems(ui.Center).
@@ -578,7 +571,7 @@ func (a *app) renderRDLockScreenBanner(c *ui.Context, ch rdChromePalette, tx loc
 					})
 					btn.OnClick(func() {
 						kit.PlayTouchHapticSelection(c)
-						a.remoteDesktopOpenUnlockModal("unlock")
+						r.remoteDesktopOpenUnlockModal("unlock")
 					})
 				}
 			}
@@ -586,13 +579,13 @@ func (a *app) renderRDLockScreenBanner(c *ui.Context, ch rdChromePalette, tx loc
 	})
 }
 
-func (a *app) renderRDUnlockModal(c *ui.Context, p kit.Palette, ch rdChromePalette, tx locales.Messages) {
-	st := a.remoteDesktopState()
+func (r *Controller) renderRDUnlockModal(c *ui.Context, p kit.Palette, ch rdChromePalette, tx locales.Messages) {
+	st := r.remoteDesktopState()
 	if !st.unlockUI.unlockModalOpen {
 		return
 	}
 	rhText := func(key string) string {
-		return locales.Catalog.Format(a.effectiveLocale(c), "remoteHost"+key, nil)
+		return locales.Catalog.Format(r.host.EffectiveLocale(c), "remoteHost"+key, nil)
 	}
 	t := c.Theme()
 	_, _, _, _, _, _, _, popupColor := kit.SettingsSurfacesFor(t)
@@ -600,8 +593,8 @@ func (a *app) renderRDUnlockModal(c *ui.Context, p kit.Palette, ch rdChromePalet
 		st.unlockUI.unlockModalOpen = false
 		st.unlockUI.unlockPassDraft = ""
 		st.unlockUI.unlockErr = ""
-		a.syncRemoteDesktopNativeInteraction()
-		a.invalidateAllWindows()
+		r.syncRemoteDesktopNativeInteraction()
+		r.host.InvalidateAllWindows()
 	}
 
 	ui.DialogBase(c.Key("rd-unlock-modal"), &st.unlockUI.unlockModalOpen, func(backdrop, panel ui.Element) {
@@ -614,13 +607,23 @@ func (a *app) renderRDUnlockModal(c *ui.Context, p kit.Palette, ch rdChromePalet
 			borderAlpha = .20
 		}
 		backdrop.Background(ui.Hex("#000000").Alpha(scrimAlpha))
-		sheet, _ := a.configureAdaptiveDialog(c, backdrop, panel, 400)
+		_, _, dismissed := r.host.BindAdaptiveDialog(c, backdrop, panel, AdaptiveDialogConfig{
+			Key:           "rd-unlock-modal",
+			MaxWidth:      400,
+			BorderColor:   t.Text.Alpha(borderAlpha),
+			DesktopRadius: 12,
+			TopPad:        18,
+			HorizPad:      18,
+			BottomPad:     18,
+			Open:          &st.unlockUI.unlockModalOpen,
+			OnDismiss:     closeModal,
+			BaseAlpha:     scrimAlpha,
+		})
 		panel.Background(popupColor).Shadow(0, 20, 52, 0, ui.Hex("#000000").Alpha(shadowAlpha)).Gap(14).Clip()
-		a.styleAdaptiveDialogPanel(c, panel, adaptiveDialogPanelOpts{sheet: sheet, borderColor: t.Text.Alpha(borderAlpha), desktopRadius: 12, topPad: 18, horizPad: 18, bottomPad: 18})
-		if a.bindAdaptiveSheetGesture(c, backdrop, panel, adaptiveSheetGestureArgs{key: "rd-unlock-modal", sheet: sheet, open: &st.unlockUI.unlockModalOpen, onDismiss: closeModal, baseAlpha: scrimAlpha, borderColor: t.Text.Alpha(borderAlpha)}) {
+		if dismissed {
 			return
 		}
-		btnH := a.touchControlSize(c, 30)
+		btnH := r.host.TouchControlSize(c, 30)
 		isConfig := st.unlockUI.unlockModalMode == "configure"
 		title := rhText("UnlockModalTitle")
 		desc := rhText("UnlockModalDesc")
@@ -646,7 +649,7 @@ func (a *app) renderRDUnlockModal(c *ui.Context, p kit.Palette, ch rdChromePalet
 				ui.Text(c, rhText("UnlockPassword")).FontSize(12).FontWeight(500).TextColor(p.Text)
 				kit.SettingsTextField(c, "rd-unlock-password-input", &st.unlockUI.unlockPassDraft, rhText("UnlockPassword"), rhText("UnlockPasswordPlaceholder"), 0).
 					FillWidth().Password().AutoFocus().
-					OnSubmit(a.remoteDesktopSubmitUnlockModal)
+					OnSubmit(r.remoteDesktopSubmitUnlockModal)
 			})
 
 			if !isConfig {
@@ -657,7 +660,7 @@ func (a *app) renderRDUnlockModal(c *ui.Context, p kit.Palette, ch rdChromePalet
 						Disabled(st.unlockUI.unlockBusy).
 						OnChange(func() {
 							st.unlockUI.unlockModalSave = remember
-							a.invalidateAllWindows()
+							r.host.InvalidateAllWindows()
 						})
 				})
 			}
@@ -673,7 +676,7 @@ func (a *app) renderRDUnlockModal(c *ui.Context, p kit.Palette, ch rdChromePalet
 						Disabled(st.unlockUI.unlockBusy).
 						OnClick(func() {
 							off := false
-							a.remoteDesktopToggleHostSecurity(kongproto.RemoteHostUnlockConfig{
+							r.remoteDesktopToggleHostSecurity(kongproto.RemoteHostUnlockConfig{
 								AutoUnlockEnabled: &off,
 								ClearPassword:     true,
 							})
@@ -687,7 +690,7 @@ func (a *app) renderRDUnlockModal(c *ui.Context, p kit.Palette, ch rdChromePalet
 				kit.SettingsPrimaryButton(c, "rd-unlock-submit", p, submitLabel).
 					MinHeight(btnH).
 					Disabled(st.unlockUI.unlockBusy || st.unlockUI.unlockPassDraft == "").
-					OnClick(a.remoteDesktopSubmitUnlockModal)
+					OnClick(r.remoteDesktopSubmitUnlockModal)
 			})
 		})
 	})

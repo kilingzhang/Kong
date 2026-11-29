@@ -616,14 +616,7 @@ func (a *app) detachAndParkRightPanelOwnedBlocks(oid string, stash *sessionPaneL
 	}
 	for _, s := range rp.surfaces {
 		if s.Kind == rpKindRemoteDesktop {
-			st := a.remoteDesktopState()
-			if st.open && st.connMeta.embeddedRPBlockID == oid && st.connMeta.embeddedSurfaceID == s.ID {
-				if st.leaseID != "" && len(st.softKB.modifiers) > 0 {
-					releaseRemoteKeys(st.client, st.sessionID, st.leaseID, st.softKB.modifiers, st.target.DisplayID)
-				}
-				a.pauseRemoteDesktop(true)
-				a.syncRemoteDesktopNativeInteraction()
-			}
+			a.remoteDesktop().PauseIfEmbedded(oid, s.ID)
 		}
 		if s.SubBlockID == "" {
 			continue

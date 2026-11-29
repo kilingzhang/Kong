@@ -1,4 +1,4 @@
-package main
+package remotedesktop
 
 import (
 	"fmt"
@@ -11,8 +11,8 @@ import (
 	"time"
 )
 
-func (a *app) renderDesktopClipboardPopover(c *ui.Context, ch rdChromePalette, tx locales.Messages, anchor ui.Element) {
-	st := a.remoteDesktopState()
+func (r *Controller) renderDesktopClipboardPopover(c *ui.Context, ch rdChromePalette, tx locales.Messages, anchor ui.Element) {
+	st := r.remoteDesktopState()
 	controlling := st.leaseID != "" && st.target.Kind == "display"
 	kit.PhonePopoverOrSheet(c, anchor, kit.PhonePopoverSheetOpts{Key: "rd-clip-sheet", Open: &st.menusA.clipMenuOpen, Title: tx.RemoteDesktopClipboard(), SheetBg: ch.popBg, BorderCol: ch.popBorder}, func(panel ui.Element, sheet bool) {
 		renderContent := func() {
@@ -41,19 +41,19 @@ func (a *app) renderDesktopClipboardPopover(c *ui.Context, ch rdChromePalette, t
 			})
 			syncRow.OnClick(func() {
 				st.cursorClip.clipboardSyncDisabled = !st.cursorClip.clipboardSyncDisabled
-				a.invalidateAllWindows()
+				r.host.InvalidateAllWindows()
 			})
 
 			ui.Box(c).FillWidth().Height(0.5).Background(ch.pillBorder)
 
 			ui.Column(c).FillWidth().Gap(6).Children(func() {
-				a.rdPopActionBtn(c, "rd-clip-send", ch, tx.RemoteDesktopSyncClipboard(), !controlling, func() {
+				r.rdPopActionBtn(c, "rd-clip-send", ch, tx.RemoteDesktopSyncClipboard(), !controlling, func() {
 					st.menusA.clipMenuOpen = false
-					a.remoteDesktopSyncClipboardToHost()
+					r.remoteDesktopSyncClipboardToHost()
 				})
-				a.rdPopActionBtn(c, "rd-clip-pull", ch, tx.RemoteDesktopPullClipboard(), st.stream == nil, func() {
+				r.rdPopActionBtn(c, "rd-clip-pull", ch, tx.RemoteDesktopPullClipboard(), st.stream == nil, func() {
 					st.menusA.clipMenuOpen = false
-					a.remoteDesktopPullClipboardFromHost()
+					r.remoteDesktopPullClipboardFromHost()
 				})
 			})
 		}
@@ -67,7 +67,7 @@ func (a *app) renderDesktopClipboardPopover(c *ui.Context, ch rdChromePalette, t
 	})
 }
 
-func (a *app) rdPopActionBtn(c *ui.Context, key string, ch rdChromePalette, label string, disabled bool, onClick func()) {
+func (r *Controller) rdPopActionBtn(c *ui.Context, key string, ch rdChromePalette, label string, disabled bool, onClick func()) {
 	btn := ui.ButtonBase(c.Key(key)).Grow(1).Height(28).Padding(0, 8).Radius(7).Center().
 		Background(ch.pillBg).Border(0.5, ch.pillBorder).Label(label).Disabled(disabled)
 	fg := ch.fgPrimary
@@ -82,32 +82,32 @@ func (a *app) rdPopActionBtn(c *ui.Context, key string, ch rdChromePalette, labe
 	btn.OnClick(onClick)
 }
 
-func (a *app) renderDesktopMainStage(c *ui.Context, p kit.Palette, ch rdChromePalette, tx locales.Messages, closePanel func()) {
-	st := a.remoteDesktopState()
+func (r *Controller) renderDesktopMainStage(c *ui.Context, p kit.Palette, ch rdChromePalette, tx locales.Messages, closePanel func()) {
+	st := r.remoteDesktopState()
 	switch st.phase {
 	case remoteDesktopConnecting:
-		a.renderRDConnectingStage(c, p, ch, tx, closePanel)
+		r.renderRDConnectingStage(c, p, ch, tx, closePanel)
 	case remoteDesktopUnsupported:
-		a.renderRDNoticeStage(c, ch, tx, tx.RemoteDesktopUnsupported(), "", nil, closePanel)
+		r.renderRDNoticeStage(c, ch, tx, tx.RemoteDesktopUnsupported(), "", nil, closePanel)
 	case remoteDesktopNeedsEncryption:
-		a.renderRDNoticeStage(c, ch, tx, tx.RemoteDesktopNeedsEncryptionTitle(), tx.RemoteDesktopNeedsEncryptionDetail(), nil, closePanel)
+		r.renderRDNoticeStage(c, ch, tx, tx.RemoteDesktopNeedsEncryptionTitle(), tx.RemoteDesktopNeedsEncryptionDetail(), nil, closePanel)
 	case remoteDesktopPermissionNeeded:
-		a.renderRDNoticeStage(c, ch, tx, tx.RemoteDesktopPermissionTitle(), tx.RemoteDesktopPermissionDetail(), a.remoteDesktopRetryConnect, closePanel)
+		r.renderRDNoticeStage(c, ch, tx, tx.RemoteDesktopPermissionTitle(), tx.RemoteDesktopPermissionDetail(), r.remoteDesktopRetryConnect, closePanel)
 	case remoteDesktopNeedsRestart:
-		a.renderRDNoticeStage(c, ch, tx, tx.RemoteDesktopPermissionTitle(), tx.RemoteDesktopNeedsRestart(), a.remoteDesktopRetryConnect, closePanel)
+		r.renderRDNoticeStage(c, ch, tx, tx.RemoteDesktopPermissionTitle(), tx.RemoteDesktopNeedsRestart(), r.remoteDesktopRetryConnect, closePanel)
 	case remoteDesktopRemoteDisabled:
-		a.renderRDNoticeStage(c, ch, tx, tx.RemoteDesktopRemoteDisabledTitle(), tx.RemoteDesktopRemoteDisabledDetail(), a.remoteDesktopRetryConnect, closePanel)
+		r.renderRDNoticeStage(c, ch, tx, tx.RemoteDesktopRemoteDisabledTitle(), tx.RemoteDesktopRemoteDisabledDetail(), r.remoteDesktopRetryConnect, closePanel)
 	case remoteDesktopNeedsPairing:
-		a.renderRDPairingStage(c, ch, tx, closePanel)
+		r.renderRDPairingStage(c, ch, tx, closePanel)
 	case remoteDesktopError:
-		a.renderRDNoticeStage(c, ch, tx, tx.RemoteDesktopTitle(), st.detail, a.remoteDesktopRetryConnect, closePanel)
+		r.renderRDNoticeStage(c, ch, tx, tx.RemoteDesktopTitle(), st.detail, r.remoteDesktopRetryConnect, closePanel)
 	default:
-		a.renderRDVideoCanvas(c, p, ch, tx, false)
+		r.renderRDVideoCanvas(c, p, ch, tx, false)
 	}
 }
 
-func (a *app) renderRDConnectingStage(c *ui.Context, p kit.Palette, ch rdChromePalette, tx locales.Messages, closePanel func()) {
-	st := a.remoteDesktopState()
+func (r *Controller) renderRDConnectingStage(c *ui.Context, p kit.Palette, ch rdChromePalette, tx locales.Messages, closePanel func()) {
+	st := r.remoteDesktopState()
 	stageMsg := tx.RemoteDesktopStageConnecting()
 	if st.client != nil {
 		stageMsg = tx.RemoteDesktopStageStarting()
@@ -117,7 +117,7 @@ func (a *app) renderRDConnectingStage(c *ui.Context, p kit.Palette, ch rdChromeP
 			Background(ch.popBg).Border(1, ch.popBorder).AlignItems(ui.Center).
 			Shadow(0, 20, 48, 0, ui.RGBA(0, 0, 0, 0.45)).Children(func() {
 			darkP := kit.Colors(true)
-			kit.RenderPixelOrbitSpinner(c, 26, true, darkP, a.agentMotionDisabled(c))
+			kit.RenderPixelOrbitSpinner(c, 26, true, darkP, r.host.MotionDisabled(c))
 			ui.Column(c).Gap(4).AlignItems(ui.Center).Children(func() {
 				title := st.label
 				if title == "" {
@@ -135,7 +135,7 @@ func (a *app) renderRDConnectingStage(c *ui.Context, p kit.Palette, ch rdChromeP
 	})
 }
 
-func (a *app) renderRDNoticeStage(c *ui.Context, ch rdChromePalette, tx locales.Messages, title, detail string, retry, closePanel func()) {
+func (r *Controller) renderRDNoticeStage(c *ui.Context, ch rdChromePalette, tx locales.Messages, title, detail string, retry, closePanel func()) {
 	ui.Box(c.Key("remote-desktop-notice")).Grow(1).FillWidth().Center().Padding(24).Children(func() {
 		ui.Column(c).MaxWidth(420).FillWidth().Padding(22, 24).Gap(12).Radius(16).
 			Background(ch.popBg).Border(1, ch.popBorder).AlignItems(ui.Start).
@@ -169,7 +169,7 @@ func (a *app) renderRDNoticeStage(c *ui.Context, ch rdChromePalette, tx locales.
 	})
 }
 
-func (a *app) renderRDVideoCanvasContent(c *ui.Context, ch rdChromePalette, tx locales.Messages, st *remoteDesktopState) {
+func (r *Controller) renderRDVideoCanvasContent(c *ui.Context, ch rdChromePalette, tx locales.Messages, st *remoteDesktopState) {
 	switch {
 	case st.surface != nil && st.codec.IsVideo():
 		// Embed the native open-screen-sharing RemoteSurface directly so AppKit
@@ -180,7 +180,7 @@ func (a *app) renderRDVideoCanvasContent(c *ui.Context, ch rdChromePalette, tx l
 		if st.stream != nil && !st.decoder.hasDecodedFrame && !st.switching {
 			ui.Box(c.Key("rd-awaiting-frame-overlay")).Absolute().Fill().IgnoreInput(true).Center().Children(func() {
 				ui.Column(c).Gap(10).AlignItems(ui.Center).Children(func() {
-					kit.RenderPixelOrbitSpinner(c, 22, true, kit.Colors(true), a.agentMotionDisabled(c))
+					kit.RenderPixelOrbitSpinner(c, 22, true, kit.Colors(true), r.host.MotionDisabled(c))
 					ui.Text(c, tx.RemoteDesktopStageStarting()).FontSize(12).TextColor(ch.fgMuted)
 				})
 			})
@@ -195,11 +195,11 @@ func (a *app) renderRDVideoCanvasContent(c *ui.Context, ch rdChromePalette, tx l
 				btn.Children(func() {
 					ui.Text(c, tx.RemoteDesktopRetry()).FontSize(13).FontWeight(600).TextColor(ui.Hex("#FFFFFF")).SingleLine()
 				})
-				btn.OnClick(func() { a.startRemoteDesktopTarget(st.target, false) })
+				btn.OnClick(func() { r.startRemoteDesktopTarget(st.target, false) })
 				return
 			}
 			ui.Column(c).Gap(10).AlignItems(ui.Center).Children(func() {
-				kit.RenderPixelOrbitSpinner(c, 22, true, kit.Colors(true), a.agentMotionDisabled(c))
+				kit.RenderPixelOrbitSpinner(c, 22, true, kit.Colors(true), r.host.MotionDisabled(c))
 				ui.Text(c, tx.RemoteDesktopStageStarting()).FontSize(12).TextColor(ch.fgMuted)
 			})
 		})
@@ -212,14 +212,14 @@ func (a *app) renderRDVideoCanvasContent(c *ui.Context, ch rdChromePalette, tx l
 			Background(ui.RGBA(0, 0, 0, 0.55)).Center().Children(func() {
 			ui.Row(c).Padding(10, 16).Gap(10).Radius(14).AlignItems(ui.Center).
 				Background(ui.RGBA(17, 19, 27, 0.88)).Border(0.5, ch.pillBorder).Children(func() {
-				kit.RenderPixelOrbitSpinner(c, 16, true, kit.Colors(true), a.agentMotionDisabled(c))
+				kit.RenderPixelOrbitSpinner(c, 16, true, kit.Colors(true), r.host.MotionDisabled(c))
 				ui.Text(c, tx.RemoteDesktopSwitching()).FontSize(12).FontWeight(500).TextColor(ch.fgPrimary).SingleLine()
 			})
 		})
 	}
 }
 
-func (a *app) renderRDVirtualCursorAndHold(c *ui.Context, ch rdChromePalette, st *remoteDesktopState, bounds ui.Rect) {
+func (r *Controller) renderRDVirtualCursorAndHold(c *ui.Context, ch rdChromePalette, st *remoteDesktopState, bounds ui.Rect) {
 	// High-contrast virtual cursor reticle fallback ONLY for JPEG/headless
 	// mode. Native video renders a crisp macOS vector cursor at 120Hz via
 	// CursorOverlayLayer + PointerLoupeView directly in CoreAnimation.
@@ -233,7 +233,7 @@ func (a *app) renderRDVirtualCursorAndHold(c *ui.Context, ch rdChromePalette, st
 			// Subtle tap ripple ring on click (200ms, zero idle timers).
 			if !st.leaseInput.lastClickAt.IsZero() {
 				age := time.Since(st.leaseInput.lastClickAt)
-				if age < 200*time.Millisecond && !a.agentMotionDisabled(c) {
+				if age < 200*time.Millisecond && !r.host.MotionDisabled(c) {
 					tFrac := float32(age.Seconds() / 0.2)
 					ringR := 10 + tFrac*14
 					ui.Box(c.Key("rd-cursor-ripple")).Absolute().IgnoreInput(true).
@@ -283,10 +283,10 @@ func (a *app) renderRDVirtualCursorAndHold(c *ui.Context, ch rdChromePalette, st
 				Shadow(0, 2, 8, 0, ui.RGBA(0, 0, 0, 0.45)).Center().Children(func() {
 				ui.Box(c).Size(innerD, innerD).Radius(innerD / 2).Background(ui.RGBA(255, 255, 255, fillAlpha))
 			})
-			if prog < 1 && !a.agentMotionDisabled(c) {
+			if prog < 1 && !r.host.MotionDisabled(c) {
 				c.AnimationFrame()
 			}
-		} else if !a.agentMotionDisabled(c) {
+		} else if !r.host.MotionDisabled(c) {
 			c.AnimationFrame()
 		}
 	}
@@ -321,7 +321,7 @@ func renderRDPortraitTrackpadZone(c *ui.Context, tx locales.Messages, st *remote
 	}
 }
 
-func (a *app) renderRDVideoCanvasOverlays(c *ui.Context, ch rdChromePalette, tx locales.Messages, st *remoteDesktopState, showVirtualCursor bool) {
+func (r *Controller) renderRDVideoCanvasOverlays(c *ui.Context, ch rdChromePalette, tx locales.Messages, st *remoteDesktopState, showVirtualCursor bool) {
 	// Native Drag-and-Drop "Send to remote Desktop" visual overlay.
 	if st.cursorClip.dropHover {
 		ui.Box(c.Key("rd-drop-overlay")).Absolute().Fill().IgnoreInput(true).
@@ -339,7 +339,7 @@ func (a *app) renderRDVideoCanvasOverlays(c *ui.Context, ch rdChromePalette, tx 
 
 	// Toggleable monospace Performance / Debug HUD (open-screen-sharing style).
 	if st.unlockUI.showDebugHUD && st.phase == remoteDesktopStreaming {
-		a.renderRDDebugHUD(c, ch, tx, showVirtualCursor)
+		r.renderRDDebugHUD(c, ch, tx, showVirtualCursor)
 	}
 
 	// Pointer Lock 3-second floating release hint (open-screen-sharing style).
@@ -370,7 +370,7 @@ func (a *app) renderRDVideoCanvasOverlays(c *ui.Context, ch rdChromePalette, tx 
 			Padding(6, 8, 6, 12).Gap(8).Radius(10).AlignItems(ui.Center).
 			Background(ui.RGBA(17, 19, 27, 0.90)).Border(0.5, ch.pillBorder).
 			Shadow(0, 8, 22, 0, ui.RGBA(0, 0, 0, 0.5)).Children(func() {
-			ui.Text(c, a.remoteDesktopDetailText(tx)).FontSize(12).TextColor(ch.fgPrimary).SingleLine().Ellipsis("…")
+			ui.Text(c, r.remoteDesktopDetailText(tx)).FontSize(12).TextColor(ch.fgPrimary).SingleLine().Ellipsis("…")
 			dis := ui.ButtonBase(c.Key("rd-detail-dismiss")).Size(20, 20).Radius(10).Center().Shrink(0).
 				Label(tx.RemoteDesktopClose())
 			if dis.Hovered() {
@@ -379,15 +379,15 @@ func (a *app) renderRDVideoCanvasOverlays(c *ui.Context, ch rdChromePalette, tx 
 			dis.Children(func() { kit.CloseIcon.StandardView(c, ch.fgMuted) })
 			dis.OnClick(func() {
 				st.detail = ""
-				a.invalidateAllWindows()
+				r.host.InvalidateAllWindows()
 			})
 		})
 	}
 }
 
-func (a *app) renderRDVideoCanvas(c *ui.Context, p kit.Palette, ch rdChromePalette, tx locales.Messages, showVirtualCursor bool) {
-	st := a.remoteDesktopState()
-	a.syncRemoteDesktopNativeInteraction()
+func (r *Controller) renderRDVideoCanvas(c *ui.Context, p kit.Palette, ch rdChromePalette, tx locales.Messages, showVirtualCursor bool) {
+	st := r.remoteDesktopState()
+	r.syncRemoteDesktopNativeInteraction()
 	surface := ui.Box(c.Key("remote-desktop-surface")).
 		Bind(&st.cursorClip.canvasHandle).
 		Grow(1).FillWidth().MinHeight(120).
@@ -403,18 +403,18 @@ func (a *app) renderRDVideoCanvas(c *ui.Context, p kit.Palette, ch rdChromePalet
 	}
 	surface.HandleInput(func(ev ui.InputEvent) bool {
 		if ev.Kind == ui.InputPointerDown {
-			if a.isEmbeddedRemoteDesktop() {
-				a.focusEmbeddedRemoteDesktop()
+			if r.isEmbeddedRemoteDesktop() {
+				r.focusEmbeddedRemoteDesktop()
 			}
 			if st.menusA.infoMenuOpen || st.menusA.targetMenuOpen || st.menusA.clipMenuOpen || st.menusA.cmdMenuOpen {
 				st.closeMenus()
-				a.invalidateAllWindows()
+				r.host.InvalidateAllWindows()
 			}
 			// Tapping the picture while the mobile overlay toolbar is open
 			// dismisses it immediately and returns focus to the remote Mac.
 			if showVirtualCursor && st.menusA.mobileToolbarExpanded {
 				st.menusA.mobileToolbarExpanded = false
-				a.invalidateAllWindows()
+				r.host.InvalidateAllWindows()
 			}
 			if !st.softKB.keyboardOpen {
 				st.cursorClip.canvasHandle.Focus(c)
@@ -423,27 +423,27 @@ func (a *app) renderRDVideoCanvas(c *ui.Context, p kit.Palette, ch rdChromePalet
 			// idle lease timeout, unless the user explicitly chose View-Only.
 			if st.leaseID == "" && !st.decoder.userViewOnly && st.target.Kind == "display" &&
 				st.status.RemoteDesktopControl && st.status.AccessibilityReady && !st.busy && st.sessionID != "" {
-				a.remoteDesktopAcquireControl()
+				r.remoteDesktopAcquireControl()
 			}
 		}
-		return a.remoteDesktopInput(ev, st.cursorClip.canvasHandle.Bounds(c))
+		return r.remoteDesktopInput(ev, st.cursorClip.canvasHandle.Bounds(c))
 	})
 	surface.Children(func() {
 		bounds := st.cursorClip.canvasHandle.Bounds(c)
 		if bounds.W > 0 && bounds.H > 0 {
 			st.viewportHUD.lastCanvasW, st.viewportHUD.lastCanvasH = bounds.W, bounds.H
 		}
-		a.renderRDVideoCanvasContent(c, ch, tx, st)
+		r.renderRDVideoCanvasContent(c, ch, tx, st)
 
 		// Note: In mobile App Mode, App Library and docked bottom Home Bar are
 		// rendered cleanly at the mobile stage level (non-overlapping with video).
 
 		if showVirtualCursor {
-			a.renderRDVirtualCursorAndHold(c, ch, st, bounds)
+			r.renderRDVirtualCursorAndHold(c, ch, st, bounds)
 			renderRDPortraitTrackpadZone(c, tx, st, bounds)
 		}
 
-		a.renderRDVideoCanvasOverlays(c, ch, tx, st, showVirtualCursor)
+		r.renderRDVideoCanvasOverlays(c, ch, tx, st, showVirtualCursor)
 	})
 }
 
@@ -457,13 +457,13 @@ func formatRDBitrate(bps float64) string {
 	return fmt.Sprintf("%.0f kbps", bps/1_000)
 }
 
-func (a *app) renderRDDebugHUD(c *ui.Context, ch rdChromePalette, tx locales.Messages, mobile bool) {
-	st := a.remoteDesktopState()
+func (r *Controller) renderRDDebugHUD(c *ui.Context, ch rdChromePalette, tx locales.Messages, mobile bool) {
+	st := r.remoteDesktopState()
 	topOff := float32(10)
 	if mobile {
 		topOff = 60
 	}
-	route := a.remoteDesktopRouteSummary(tx)
+	route := r.remoteDesktopRouteSummary(tx)
 	routeCol := ch.fgPrimary
 	if st.decoder.transportName == "iroh_rtp" {
 		if st.decoder.irohPathKind == "relay" || (st.viewportHUD.hasRTT && st.viewportHUD.rttUs >= 120_000) {
@@ -611,8 +611,8 @@ func (a *app) renderRDDebugHUD(c *ui.Context, ch rdChromePalette, tx locales.Mes
 	})
 }
 
-func (a *app) remoteDesktopDetailText(tx locales.Messages) string {
-	st := a.remoteDesktopState()
+func (r *Controller) remoteDesktopDetailText(tx locales.Messages) string {
+	st := r.remoteDesktopState()
 	switch st.detail {
 	case "control_lease_conflict":
 		return tx.RemoteDesktopLeaseConflict()

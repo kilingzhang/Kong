@@ -1,4 +1,4 @@
-package main
+package remotedesktop
 
 import (
 	"context"
@@ -99,21 +99,21 @@ func rdAppModeColors(p kit.Palette, dark bool) rdAppModePalette {
 // - PC (macOS/Windows/Linux desktop) -> Desktop mode only (no Snug App Mode switcher)
 // - iPad / tablet (non-phone mobile viewport) -> Desktop mode by default (manual switch supported)
 // - Phone (compact mobile viewport) -> Snug-style App mode by default (manual switch supported)
-func (a *app) remoteDesktopDefaultViewMode(c *ui.Context) string {
-	if a.isDesktopPlatform() {
+func (r *Controller) remoteDesktopDefaultViewMode(c *ui.Context) string {
+	if r.host.IsDesktopPlatform() {
 		return rdViewModeDesktop
 	}
 	if c != nil && kit.IsPhoneWorkspace(c) {
 		return rdViewModeApp
 	}
-	if c == nil && a.compactNavA.phoneWorkspace {
+	if c == nil && r.host.PhoneWorkspace() {
 		return rdViewModeApp
 	}
 	return rdViewModeDesktop
 }
 
-func (a *app) remoteDesktopIsAppMode(st *remoteDesktopState) bool {
-	if st == nil || a.isDesktopPlatform() {
+func (r *Controller) remoteDesktopIsAppMode(st *remoteDesktopState) bool {
+	if st == nil || r.host.IsDesktopPlatform() {
 		return false
 	}
 	return st.appLib.viewMode == rdViewModeApp
@@ -121,9 +121,9 @@ func (a *app) remoteDesktopIsAppMode(st *remoteDesktopState) bool {
 
 // ensureRemoteDesktopDefaultViewMode resolves the initial view mode once per
 // remote session without ever overriding an explicit manual user switch.
-func (a *app) ensureRemoteDesktopDefaultViewMode(c *ui.Context) {
-	st := a.remoteDesktopState()
-	if a.isDesktopPlatform() {
+func (r *Controller) ensureRemoteDesktopDefaultViewMode(c *ui.Context) {
+	st := r.remoteDesktopState()
+	if r.host.IsDesktopPlatform() {
 		st.appLib.viewMode = rdViewModeDesktop
 		st.appLib.appModeHome = false
 		return
@@ -131,7 +131,7 @@ func (a *app) ensureRemoteDesktopDefaultViewMode(c *ui.Context) {
 	if st.appLib.viewMode != "" {
 		return
 	}
-	mode := a.remoteDesktopDefaultViewMode(c)
+	mode := r.remoteDesktopDefaultViewMode(c)
 	st.appLib.viewMode = mode
 	if mode == rdViewModeApp {
 		if st.appLib.appTab == "" {
@@ -139,7 +139,7 @@ func (a *app) ensureRemoteDesktopDefaultViewMode(c *ui.Context) {
 		}
 		// Snug App Mode uses native touch (single-finger scroll + tap + long-press right-click).
 		st.cursorClip.trackpadMode = false
-		a.remoteDesktopOpenAppLibrary(st)
+		r.remoteDesktopOpenAppLibrary(st)
 	}
 }
 
@@ -147,7 +147,7 @@ func (a *app) ensureRemoteDesktopDefaultViewMode(c *ui.Context) {
 // ordering for the first refresh (Snug AppCatalog reorder=true), resets any
 // min-width-stepped virtual display back to base width (Snug Desk.showList ->
 // matchWidth), and ensures the live monitor loop is running.
-func (a *app) remoteDesktopOpenAppLibrary(st *remoteDesktopState) {
+func (r *Controller) remoteDesktopOpenAppLibrary(st *remoteDesktopState) {
 	if st == nil {
 		return
 	}
@@ -167,10 +167,10 @@ func (a *app) remoteDesktopOpenAppLibrary(st *remoteDesktopState) {
 		(absInt(st.avDisplay.virtualDisplayW-st.avDisplay.virtualBaseW) > 8 || absInt(st.avDisplay.virtualDisplayH-st.avDisplay.virtualBaseH) > 8) {
 		st.avDisplay.virtualResizeGen++
 		rGen := st.avDisplay.virtualResizeGen
-		a.remoteDesktopResizeVirtualDisplay(st.gen, rGen, st.avDisplay.virtualBaseW, st.avDisplay.virtualBaseH)
+		r.remoteDesktopResizeVirtualDisplay(st.gen, rGen, st.avDisplay.virtualBaseW, st.avDisplay.virtualBaseH)
 	}
-	a.remoteDesktopRefreshAppLibrary()
-	a.remoteDesktopEnsureAppLibraryRefreshLoop()
+	r.remoteDesktopRefreshAppLibrary()
+	r.remoteDesktopEnsureAppLibraryRefreshLoop()
 }
 
 // rdIsZoomableApp matches Snug ZoomBook.isZoomable: terminals and code editors
@@ -210,16 +210,16 @@ func rdEffectiveDefaultZoom(st *remoteDesktopState) int {
 
 // remoteDesktopSetDefaultZoom implements Snug DeskSet.setDefaultZoom: updates
 // the default auto-zoom steps and clears per-app overrides on the host.
-func (a *app) remoteDesktopSetDefaultZoom(steps int) {
+func (r *Controller) remoteDesktopSetDefaultZoom(steps int) {
 	if steps < -4 {
 		steps = -4
 	} else if steps > 8 {
 		steps = 8
 	}
-	st := a.remoteDesktopState()
+	st := r.remoteDesktopState()
 	st.appStage.appDefaultZoom = steps
 	st.appStage.appDefaultZoomSet = true
-	a.invalidateAllWindows()
+	r.host.InvalidateAllWindows()
 	if st.client == nil {
 		return
 	}
@@ -280,23 +280,23 @@ func remoteDesktopSetAppBusy(st *remoteDesktopState, label, subtitle, status, ic
 	st.appStage.appBusyIconKey = iconKey
 }
 
-func (a *app) remoteDesktopAppModeDesiredVirtualSize(st *remoteDesktopState) (int, int) {
+func (r *Controller) remoteDesktopAppModeDesiredVirtualSize(st *remoteDesktopState) (int, int) {
 	var w, h float64
 	if st != nil && st.appStage.appStageW > 0 && st.appStage.appStageH > 0 {
 		w, h = float64(st.appStage.appStageW), float64(st.appStage.appStageH)
 	} else if st != nil && st.viewportHUD.lastCanvasW > 0 && st.viewportHUD.lastCanvasH > 0 {
 		w, h = float64(st.viewportHUD.lastCanvasW), float64(st.viewportHUD.lastCanvasH)
-	} else if a.viewport.WindowW > 0 && a.viewport.WindowH > 0 {
-		w, h = float64(a.viewport.WindowW), float64(max(240, a.viewport.WindowH-100))
+	} else if w0, h0 := r.host.ViewportSize(nil); w0 > 0 && h0 > 0 {
+		w, h = float64(w0), float64(max(240, h0-100))
 	}
-	return rdAppModeVirtualSize(w, h, a.compactNavA.phoneWorkspace)
+	return rdAppModeVirtualSize(w, h, r.host.PhoneWorkspace())
 }
 
 // remoteDesktopEnsureAppModeVirtualDisplayAsync creates and streams the mobile
 // aspect-matched virtual display in the background as soon as App Mode connects
 // or activates (Snug ScreenPlan).
-func (a *app) remoteDesktopEnsureAppModeVirtualDisplayAsync(gen uint64) {
-	st := a.remoteDesktopState()
+func (r *Controller) remoteDesktopEnsureAppModeVirtualDisplayAsync(gen uint64) {
+	st := r.remoteDesktopState()
 	if st.client == nil || st.avDisplay.virtualDisplayOn || st.appStage.appVirtualEnsuring {
 		return
 	}
@@ -304,7 +304,7 @@ func (a *app) remoteDesktopEnsureAppModeVirtualDisplayAsync(gen uint64) {
 		return
 	}
 	client := st.client
-	w, h := a.remoteDesktopAppModeDesiredVirtualSize(st)
+	w, h := r.remoteDesktopAppModeDesiredVirtualSize(st)
 	st.appStage.appVirtualEnsuring = true
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -315,14 +315,14 @@ func (a *app) remoteDesktopEnsureAppModeVirtualDisplayAsync(gen uint64) {
 		_, err := client.Call(ctx, "remotehost.display.virtual.ensure", map[string]any{
 			"width": w, "height": h, "hidpi": true,
 		}, &out)
-		a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
+		r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
 			cur.appStage.appVirtualEnsuring = false
-			if cur.client != client || !a.remoteDesktopIsAppMode(cur) {
+			if cur.client != client || !r.remoteDesktopIsAppMode(cur) {
 				return
 			}
 			if err != nil || out.Display.ID == 0 {
 				if cur.stream == nil && !cur.busy && cur.targetValid() {
-					a.startRemoteDesktopTarget(cur.target, false)
+					r.startRemoteDesktopTarget(cur.target, false)
 				}
 				return
 			}
@@ -344,7 +344,7 @@ func (a *app) remoteDesktopEnsureAppModeVirtualDisplayAsync(gen uint64) {
 				cur.displays = append(cur.displays, out.Display)
 			}
 			if cur.target.Kind != "display" || cur.target.DisplayID != out.Display.ID || cur.stream == nil {
-				a.startRemoteDesktopTarget(kongproto.RemoteHostTarget{Kind: "display", DisplayID: out.Display.ID}, false)
+				r.startRemoteDesktopTarget(kongproto.RemoteHostTarget{Kind: "display", DisplayID: out.Display.ID}, false)
 			}
 		})
 	}()
@@ -352,9 +352,9 @@ func (a *app) remoteDesktopEnsureAppModeVirtualDisplayAsync(gen uint64) {
 
 // remoteDesktopSetViewMode manually switches between Desktop Mode and Snug App Mode
 // on mobile devices (iPhone / iPad). PC stays strictly in Desktop Mode.
-func (a *app) remoteDesktopSetViewMode(mode string) {
-	st := a.remoteDesktopState()
-	if a.isDesktopPlatform() {
+func (r *Controller) remoteDesktopSetViewMode(mode string) {
+	st := r.remoteDesktopState()
+	if r.host.IsDesktopPlatform() {
 		st.appLib.viewMode = rdViewModeDesktop
 		st.appLib.appModeHome = false
 		return
@@ -369,16 +369,16 @@ func (a *app) remoteDesktopSetViewMode(mode string) {
 		if mode == rdViewModeApp {
 			if st.appLib.appModeHome {
 				if st.appLib.activeAppWindow != nil {
-					a.remoteDesktopReturnToPlaced()
+					r.remoteDesktopReturnToPlaced()
 				} else {
 					st.appLib.appModeHome = false
 					st.appLib.appOrderLocked = false
 				}
 			} else {
-				a.remoteDesktopOpenAppLibrary(st)
+				r.remoteDesktopOpenAppLibrary(st)
 			}
-			a.syncRemoteDesktopNativeInteraction()
-			a.invalidateAllWindows()
+			r.syncRemoteDesktopNativeInteraction()
+			r.host.InvalidateAllWindows()
 		}
 		return
 	}
@@ -389,11 +389,11 @@ func (a *app) remoteDesktopSetViewMode(mode string) {
 			st.appLib.appTab = "running"
 		}
 		st.cursorClip.trackpadMode = false
-		a.remoteDesktopOpenAppLibrary(st)
+		r.remoteDesktopOpenAppLibrary(st)
 		// Automatically create a portrait/aspect-matched mobile virtual display so
 		// apps open full-bleed with readable text instead of letterboxed 16:9.
 		if !st.avDisplay.virtualDisplayOn && st.client != nil {
-			a.remoteDesktopEnsureAppModeVirtualDisplayAsync(st.gen)
+			r.remoteDesktopEnsureAppModeVirtualDisplayAsync(st.gen)
 		}
 	} else {
 		st.appLib.appModeHome = false
@@ -404,15 +404,15 @@ func (a *app) remoteDesktopSetViewMode(mode string) {
 		st.appStage.activeAppWidth = 0
 		remoteDesktopClearAppBusy(st)
 		if st.appLib.appModeUsed && st.client != nil {
-			a.remoteDesktopRestoreAppWindows(false)
+			r.remoteDesktopRestoreAppWindows(false)
 		}
 		// Tear down the mobile virtual display and return to the Mac's physical monitor.
 		if st.avDisplay.virtualDisplayOn && st.client != nil {
-			a.remoteDesktopToggleVirtualDisplay()
+			r.remoteDesktopToggleVirtualDisplay()
 		}
 	}
-	a.syncRemoteDesktopNativeInteraction()
-	a.invalidateAllWindows()
+	r.syncRemoteDesktopNativeInteraction()
+	r.host.InvalidateAllWindows()
 }
 
 // remoteDesktopEnsureAppLibraryRefreshLoop runs a Snug-aligned background loop
@@ -424,9 +424,9 @@ func (a *app) remoteDesktopSetViewMode(mode string) {
 //     for up to 8s (Snug Desk.followReplacement) or returns to the App Library.
 //
 // Drops to 0 timers / 0 RPCs the instant App Mode exits or disconnects.
-func (a *app) remoteDesktopEnsureAppLibraryRefreshLoop() {
-	st := a.remoteDesktopState()
-	if st.client == nil || st.appLib.appRefreshRunning || !st.open || !a.remoteDesktopIsAppMode(st) {
+func (r *Controller) remoteDesktopEnsureAppLibraryRefreshLoop() {
+	st := r.remoteDesktopState()
+	if st.client == nil || st.appLib.appRefreshRunning || !st.open || !r.remoteDesktopIsAppMode(st) {
 		return
 	}
 	gen := st.gen
@@ -438,8 +438,8 @@ func (a *app) remoteDesktopEnsureAppLibraryRefreshLoop() {
 		for range ticker.C {
 			action := ""
 			var client *kongrpc.Client
-			a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
-				if !cur.open || cur.client == nil || !a.remoteDesktopIsAppMode(cur) {
+			r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
+				if !cur.open || cur.client == nil || !r.remoteDesktopIsAppMode(cur) {
 					cur.appLib.appRefreshRunning = false
 					return
 				}
@@ -479,9 +479,9 @@ func (a *app) remoteDesktopEnsureAppLibraryRefreshLoop() {
 					return
 				}
 			case "refresh_home":
-				a.remoteDesktopRefreshAppLibrary()
+				r.remoteDesktopRefreshAppLibrary()
 			case "verify_placed":
-				a.remoteDesktopVerifyPlacedWindow(gen, client)
+				r.remoteDesktopVerifyPlacedWindow(gen, client)
 			}
 		}
 	}()
@@ -490,7 +490,7 @@ func (a *app) remoteDesktopEnsureAppLibraryRefreshLoop() {
 // remoteDesktopVerifyPlacedWindow implements Snug Desk.verify + Desk.followReplacement:
 // checks if the placed window was closed/minimized outside Kong and either follows
 // a newly opened replacement window for the same PID or returns to App Library.
-func (a *app) remoteDesktopVerifyPlacedWindow(gen uint64, client *kongrpc.Client) {
+func (r *Controller) remoteDesktopVerifyPlacedWindow(gen uint64, client *kongrpc.Client) {
 	if client == nil {
 		return
 	}
@@ -502,8 +502,8 @@ func (a *app) remoteDesktopVerifyPlacedWindow(gen uint64, client *kongrpc.Client
 	if _, err := client.Call(ctx, "remotehost.windows", map[string]any{"on_screen_only": false}, &winOut); err != nil {
 		return
 	}
-	a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
-		if !cur.open || cur.client != client || !a.remoteDesktopIsAppMode(cur) {
+	r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
+		if !cur.open || cur.client != client || !r.remoteDesktopIsAppMode(cur) {
 			return
 		}
 		cur.windows = winOut.Windows
@@ -522,7 +522,7 @@ func (a *app) remoteDesktopVerifyPlacedWindow(gen uint64, client *kongrpc.Client
 					if _, known := cur.appStage.appReplaceKnown[w.ID]; !known {
 						cur.appStage.appReplacePID = 0
 						cur.appStage.appReplaceKnown = nil
-						a.remoteDesktopFocusAppWindow(w)
+						r.remoteDesktopFocusAppWindow(w)
 						return
 					}
 				}
@@ -541,7 +541,7 @@ func (a *app) remoteDesktopVerifyPlacedWindow(gen uint64, client *kongrpc.Client
 				// Window minimized, app hidden (Cmd+H), or hidden-on-close (WeChat/Lark):
 				// return to App Library while preserving activeAppWindow & restore ledger.
 				if w.Minimized || !w.IsOnScreen {
-					a.remoteDesktopOpenAppLibrary(cur)
+					r.remoteDesktopOpenAppLibrary(cur)
 				}
 				return
 			}
@@ -565,12 +565,12 @@ func (a *app) remoteDesktopVerifyPlacedWindow(gen uint64, client *kongrpc.Client
 		cur.appStage.activeAppZoom = 0
 		cur.appStage.activeAppZoomable = false
 		cur.appStage.activeAppWidth = 0
-		a.remoteDesktopOpenAppLibrary(cur)
+		r.remoteDesktopOpenAppLibrary(cur)
 		cur.appStage.appReplacePID = activePID
 		cur.appStage.appReplaceKnown = known
 		cur.appStage.appReplaceUntil = time.Now().Add(10 * time.Second)
 		if closedZoom > 0 && rdIsWorkspaceZoomApp(closedBundle) {
-			tx := a.msg()
+			tx := r.host.Msg()
 			remoteDesktopSetAppNotice(
 				cur,
 				"zoom_left_behind",
@@ -635,8 +635,8 @@ func rdUpdateAppOrderLock(st *remoteDesktopState, reorder bool) {
 	st.appLib.appOrderLocked = true
 }
 
-func (a *app) remoteDesktopRefreshAppLibrary() {
-	st := a.remoteDesktopState()
+func (r *Controller) remoteDesktopRefreshAppLibrary() {
+	st := r.remoteDesktopState()
 	if st.client == nil || st.appLib.appsLoading {
 		return
 	}
@@ -667,7 +667,7 @@ func (a *app) remoteDesktopRefreshAppLibrary() {
 			_, appErr = client.Call(ctx, "remotehost.apps", map[string]any{"include_icons": needIcons}, &appOut)
 		}()
 		wg.Wait()
-		a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
+		r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
 			cur.appLib.appsLoading = false
 			if winErr == nil || appErr == nil {
 				cur.appLib.appsLoaded = true
@@ -739,7 +739,7 @@ func (a *app) remoteDesktopRefreshAppLibrary() {
 					cur.appStage.activeAppZoomable = false
 					cur.appStage.activeAppWidth = 0
 					if !wasClosing && !wasQuitting && closedZoom > 0 && rdIsWorkspaceZoomApp(closedBundle) {
-						tx := a.msg()
+						tx := r.host.Msg()
 						remoteDesktopSetAppNotice(
 							cur,
 							"zoom_left_behind",
@@ -781,7 +781,7 @@ func (a *app) remoteDesktopRefreshAppLibrary() {
 				rdUpdateAppOrderLock(cur, reorder)
 			}
 			if changed {
-				a.invalidateRemoteDesktopWindow()
+				r.invalidateRemoteDesktopWindow()
 			}
 		})
 	}()
@@ -825,21 +825,21 @@ func rdFormatAppErrorNotice(tx locales.Messages, appName string, err error) (str
 // remoteDesktopReturnToPlaced implements Snug DeskSet.returnToPlaced / Desk.reveal:
 // restores the placed window's stepped display width, refills/focuses it, and hides
 // the App Library only once the window is ready on screen.
-func (a *app) remoteDesktopReturnToPlaced() {
-	st := a.remoteDesktopState()
+func (r *Controller) remoteDesktopReturnToPlaced() {
+	st := r.remoteDesktopState()
 	if st.appLib.activeAppWindow == nil {
 		st.appLib.appModeHome = false
-		a.syncRemoteDesktopNativeInteraction()
-		a.invalidateAllWindows()
+		r.syncRemoteDesktopNativeInteraction()
+		r.host.InvalidateAllWindows()
 		return
 	}
 	if st.client == nil {
 		st.appLib.appModeHome = false
 		st.appLib.appConfirmKind = ""
 		st.appLib.appConfirmKey = ""
-		a.syncRemoteDesktopNativeInteraction()
-		a.invalidateAllWindows()
+		r.syncRemoteDesktopNativeInteraction()
+		r.host.InvalidateAllWindows()
 		return
 	}
-	a.remoteDesktopFocusAppWindow(*st.appLib.activeAppWindow)
+	r.remoteDesktopFocusAppWindow(*st.appLib.activeAppWindow)
 }

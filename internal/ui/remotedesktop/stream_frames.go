@@ -1,4 +1,4 @@
-package main
+package remotedesktop
 
 import (
 	"errors"
@@ -26,7 +26,7 @@ type rdDecodeJob struct {
 	barrier  chan struct{}
 }
 
-func (a *app) startRDTelemetryTicker(h rdReadLoopHandle, loopDone <-chan struct{}, frameCounter *atomic.Int64) {
+func (r *Controller) startRDTelemetryTicker(h rdReadLoopHandle, loopDone <-chan struct{}, frameCounter *atomic.Int64) {
 	if h.snapshot {
 		return
 	}
@@ -109,8 +109,8 @@ func (a *app) startRDTelemetryTicker(h rdReadLoopHandle, loopDone <-chan struct{
 				if !changed && !debugHUD {
 					continue
 				}
-				a.postHubUIUpdate(func() {
-					st := a.remoteDesktopState()
+				r.host.PostHubUIUpdate(func() {
+					st := r.remoteDesktopState()
 					if !st.open || st.gen != h.gen || st.stream != h.stream {
 						return
 					}
@@ -146,7 +146,7 @@ func (a *app) startRDTelemetryTicker(h rdReadLoopHandle, loopDone <-chan struct{
 						st.viewportHUD.stutterTimeline = stats.Timeline
 					}
 					if uiChanged || st.unlockUI.showDebugHUD {
-						a.invalidateRemoteDesktopWindow()
+						r.invalidateRemoteDesktopWindow()
 					}
 				})
 			}
@@ -185,8 +185,8 @@ func startRDDecodeWorker(stream *kongrpc.RemoteHostStream, keyframeMisses *atomi
 	return decodeQ, decodeDone
 }
 
-func (a *app) handleRDStreamReadError(h rdReadLoopHandle, err error) {
-	a.remoteDesktopApply(h.gen, func(st *remoteDesktopState) {
+func (r *Controller) handleRDStreamReadError(h rdReadLoopHandle, err error) {
+	r.remoteDesktopApply(h.gen, func(st *remoteDesktopState) {
 		if st.stream != h.stream {
 			return
 		}
@@ -216,7 +216,7 @@ func (a *app) handleRDStreamReadError(h rdReadLoopHandle, err error) {
 					st.phase = remoteDesktopConnecting
 				}
 				st.detail = ""
-				go a.remoteDesktopAutoRecoverAsync(h.gen, h.client, delay)
+				go r.remoteDesktopAutoRecoverAsync(h.gen, h.client, delay)
 				return
 			}
 			phase, detail := remoteDesktopPhaseForError(err)
@@ -285,7 +285,7 @@ sendJob:
 	}
 }
 
-func (a *app) applyRDSlowPathFrame(
+func (r *Controller) applyRDSlowPathFrame(
 	h rdReadLoopHandle,
 	out remoteDesktopFrame,
 	codec kongproto.RemoteHostCodec,
@@ -297,18 +297,18 @@ func (a *app) applyRDSlowPathFrame(
 		decoded    bool
 	}
 	done := make(chan frameApplyResult, 1)
-	a.runHubUIUpdate(func() {
+	r.host.RunHubUIUpdate(func() {
 		var res frameApplyResult
 		defer func() { done <- res }()
-		st := a.remoteDesktopState()
+		st := r.remoteDesktopState()
 		if !st.open || st.gen != h.gen || st.stream != h.stream {
 			return
 		}
 		if tr := h.stream.Transport(); tr != "" {
 			st.decoder.transportName = tr
 		}
-		res.configured, res.decoded = a.applyRemoteDesktopFrame(st, h.client, h.stream, out)
-		a.invalidateRemoteDesktopWindow()
+		res.configured, res.decoded = r.applyRemoteDesktopFrame(st, h.client, h.stream, out)
+		r.invalidateRemoteDesktopWindow()
 	})
 	res := <-done
 	if res.configured && res.decoded {

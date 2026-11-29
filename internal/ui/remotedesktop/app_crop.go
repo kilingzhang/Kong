@@ -1,4 +1,4 @@
-package main
+package remotedesktop
 
 import (
 	"bytes"
@@ -14,12 +14,12 @@ import (
 	"time"
 )
 
-func (a *app) remoteDesktopRunWindowAction(pid int, windowID uint32, action string) {
-	st := a.remoteDesktopState()
+func (r *Controller) remoteDesktopRunWindowAction(pid int, windowID uint32, action string) {
+	st := r.remoteDesktopState()
 	st.appLib.appConfirmKind = ""
 	st.appLib.appConfirmKey = ""
 	remoteDesktopClearAppNotice(st)
-	tx := a.msg()
+	tx := r.host.Msg()
 
 	appName := ""
 	wasOnScreen := false
@@ -52,9 +52,9 @@ func (a *app) remoteDesktopRunWindowAction(pid int, windowID uint32, action stri
 		prevZoomable: st.appStage.activeAppZoomable, prevWidth: st.appStage.activeAppWidth,
 	}
 	applyOptimisticRDWindowAction(st, pid, windowID, action)
-	a.invalidateAllWindows()
+	r.host.InvalidateAllWindows()
 	if st.client == nil || pid <= 0 {
-		a.finishOfflineRDWindowAction(st, pid, windowID, action, tx)
+		r.finishOfflineRDWindowAction(st, pid, windowID, action, tx)
 		return
 	}
 	go func() {
@@ -64,49 +64,49 @@ func (a *app) remoteDesktopRunWindowAction(pid int, windowID uint32, action stri
 		}, nil)
 		cancel()
 		if err != nil {
-			a.rollbackFailedRDWindowAction(meta, err)
+			r.rollbackFailedRDWindowAction(meta, err)
 			return
 		}
 		switch action {
 		case "close":
-			a.watchRDWindowCloseDialog(meta)
+			r.watchRDWindowCloseDialog(meta)
 		case "quit":
-			a.watchRDAppQuitDialog(meta)
+			r.watchRDAppQuitDialog(meta)
 		case "force_quit":
 			time.Sleep(350 * time.Millisecond)
-			a.remoteDesktopApply(meta.gen, func(cur *remoteDesktopState) {
+			r.remoteDesktopApply(meta.gen, func(cur *remoteDesktopState) {
 				delete(cur.appStage.appQuittingPIDs, pid)
 				if cur.appStage.appNoticeKind == "quit_stalled" && cur.appStage.appNoticePID == pid {
 					remoteDesktopClearAppNotice(cur)
 				}
 				remoteDesktopForgetApp(cur, pid)
 			})
-			a.remoteDesktopRefreshAppLibrary()
+			r.remoteDesktopRefreshAppLibrary()
 		case "put_back":
-			a.remoteDesktopApply(meta.gen, func(cur *remoteDesktopState) {
-				a.remoteDesktopShowToast(tx.RemoteDesktopAppToastRestored())
+			r.remoteDesktopApply(meta.gen, func(cur *remoteDesktopState) {
+				r.remoteDesktopShowToast(tx.RemoteDesktopAppToastRestored())
 				if cur.avDisplay.virtualDisplayOn && cur.avDisplay.virtualDisplayID != 0 && cur.client != nil &&
 					cur.avDisplay.virtualBaseW > 0 && cur.avDisplay.virtualBaseH > 0 &&
 					(absInt(cur.avDisplay.virtualDisplayW-cur.avDisplay.virtualBaseW) > 8 || absInt(cur.avDisplay.virtualDisplayH-cur.avDisplay.virtualBaseH) > 8) {
 					cur.avDisplay.virtualResizeGen++
-					a.remoteDesktopResizeVirtualDisplay(cur.gen, cur.avDisplay.virtualResizeGen, cur.avDisplay.virtualBaseW, cur.avDisplay.virtualBaseH)
+					r.remoteDesktopResizeVirtualDisplay(cur.gen, cur.avDisplay.virtualResizeGen, cur.avDisplay.virtualBaseW, cur.avDisplay.virtualBaseH)
 				}
 			})
 			time.Sleep(350 * time.Millisecond)
-			a.remoteDesktopRefreshAppLibrary()
+			r.remoteDesktopRefreshAppLibrary()
 		}
 	}()
 }
 
-func (a *app) remoteDesktopRestoreAppWindows(showToast bool) {
-	st := a.remoteDesktopState()
+func (r *Controller) remoteDesktopRestoreAppWindows(showToast bool) {
+	st := r.remoteDesktopState()
 	st.appLib.appModeUsed = false
 	st.appLib.activeAppWindow = nil
 	if showToast {
-		a.remoteDesktopShowToast(a.msg().RemoteDesktopAppToastRestored())
+		r.remoteDesktopShowToast(r.host.Msg().RemoteDesktopAppToastRestored())
 	}
 	if st.client == nil {
-		a.invalidateAllWindows()
+		r.host.InvalidateAllWindows()
 		return
 	}
 	client := st.client
@@ -301,10 +301,10 @@ func remoteDesktopDismissAppScreenshot(st *remoteDesktopState) {
 	st.appShot.appShotDragHandle = rdCropHandleNone
 }
 
-func (a *app) remoteDesktopScheduleShotExpire(gen, shotGen uint64, dur time.Duration) {
+func (r *Controller) remoteDesktopScheduleShotExpire(gen, shotGen uint64, dur time.Duration) {
 	go func() {
 		time.Sleep(dur)
-		a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
+		r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
 			if cur.appShot.appShotGen != shotGen || cur.appShot.appShotCropping {
 				return
 			}
@@ -317,13 +317,13 @@ func (a *app) remoteDesktopScheduleShotExpire(gen, shotGen uint64, dur time.Dura
 // captures the placed window at native Retina resolution via remotehost.window.snapshot
 // (copying the full PNG to Mac pasteboard immediately), then floats Snug's 5-second
 // thumbnail preview ("Tap to crop") above the Home Bar.
-func (a *app) remoteDesktopTakeLosslessSnapshot() {
-	st := a.remoteDesktopState()
+func (r *Controller) remoteDesktopTakeLosslessSnapshot() {
+	st := r.remoteDesktopState()
 	if st.appShot.appShotCropping {
 		return
 	}
-	tx := a.msg()
-	if a.remoteDesktopIsAppMode(st) && st.appLib.activeAppWindow != nil && st.appLib.activeAppWindow.PID > 0 && st.appLib.activeAppWindow.ID != 0 && st.client != nil {
+	tx := r.host.Msg()
+	if r.remoteDesktopIsAppMode(st) && st.appLib.activeAppWindow != nil && st.appLib.activeAppWindow.PID > 0 && st.appLib.activeAppWindow.ID != 0 && st.client != nil {
 		client := st.client
 		gen := st.gen
 		pid := st.appLib.activeAppWindow.PID
@@ -346,31 +346,31 @@ func (a *app) remoteDesktopTakeLosslessSnapshot() {
 					"window_id": wid,
 					"action":    "snapshot",
 				}, nil)
-				a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
+				r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
 					if cur.appShot.appShotGen != shotGen || cur.appShot.appShotCropping {
 						return
 					}
 					if fbErr != nil {
 						cur.appShot.appShotNotice = tx.RemoteDesktopAppSnapshotFailed()
 						cur.appShot.appShotNoticeIsErr = true
-						a.remoteDesktopScheduleShotExpire(gen, shotGen, 3*time.Second)
+						r.remoteDesktopScheduleShotExpire(gen, shotGen, 3*time.Second)
 						return
 					}
 					cur.appShot.appShotNotice = tx.RemoteDesktopAppSnapshotCopied()
 					cur.appShot.appShotNoticeIsErr = false
-					a.remoteDesktopScheduleShotExpire(gen, shotGen, 3*time.Second)
+					r.remoteDesktopScheduleShotExpire(gen, shotGen, 3*time.Second)
 				})
 				return
 			}
 			img, decErr := png.Decode(bytes.NewReader(out.PNG))
-			a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
+			r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
 				if cur.appShot.appShotGen != shotGen || cur.appShot.appShotCropping {
 					return
 				}
 				if decErr != nil || img == nil {
 					cur.appShot.appShotNotice = tx.RemoteDesktopAppSnapshotCopied()
 					cur.appShot.appShotNoticeIsErr = false
-					a.remoteDesktopScheduleShotExpire(gen, shotGen, 3*time.Second)
+					r.remoteDesktopScheduleShotExpire(gen, shotGen, 3*time.Second)
 					return
 				}
 				cur.appShot.appShotPNG = out.PNG
@@ -382,26 +382,26 @@ func (a *app) remoteDesktopTakeLosslessSnapshot() {
 				cur.appShot.appShotCropping = false
 				cur.appShot.appShotNotice = ""
 				cur.appShot.appShotNoticeIsErr = false
-				a.remoteDesktopScheduleShotExpire(gen, shotGen, 5*time.Second)
+				r.remoteDesktopScheduleShotExpire(gen, shotGen, 5*time.Second)
 			})
 		}()
 		return
 	}
 	if st.phase == remoteDesktopStreaming && st.leaseID != "" && st.target.Kind == "display" {
-		a.remoteDesktopSendKeyTap("3", "cmd", "ctrl", "shift")
+		r.remoteDesktopSendKeyTap("3", "cmd", "ctrl", "shift")
 	}
-	a.remoteDesktopShowToast(tx.RemoteDesktopAppSnapshotCopied())
+	r.remoteDesktopShowToast(tx.RemoteDesktopAppSnapshotCopied())
 }
 
 // remoteDesktopFinishAppCrop implements Snug Screenshots.finishCrop: crops the
 // lossless PNG by the normalized selection rect, replaces the Mac pasteboard
 // image via the live stream, and shows Snug's 3-second "Selection copied" pill.
-func (a *app) remoteDesktopFinishAppCrop() {
-	st := a.remoteDesktopState()
+func (r *Controller) remoteDesktopFinishAppCrop() {
+	st := r.remoteDesktopState()
 	if !st.appShot.appShotCropping || st.appShot.appShotImg == nil {
 		return
 	}
-	tx := a.msg()
+	tx := r.host.Msg()
 	cropped, err := rdCropPNG(st.appShot.appShotImg, st.appShot.appShotCropRect)
 	st.appShot.appShotGen++
 	shotGen := st.appShot.appShotGen
@@ -413,8 +413,8 @@ func (a *app) remoteDesktopFinishAppCrop() {
 	if err != nil || len(cropped) == 0 {
 		st.appShot.appShotNotice = tx.RemoteDesktopAppSnapshotFailed()
 		st.appShot.appShotNoticeIsErr = true
-		a.remoteDesktopScheduleShotExpire(st.gen, shotGen, 3*time.Second)
-		a.invalidateAllWindows()
+		r.remoteDesktopScheduleShotExpire(st.gen, shotGen, 3*time.Second)
+		r.host.InvalidateAllWindows()
 		return
 	}
 	if st.stream != nil && st.leaseID != "" {
@@ -426,8 +426,8 @@ func (a *app) remoteDesktopFinishAppCrop() {
 	}
 	st.appShot.appShotNotice = tx.RemoteDesktopAppSnapshotCropped()
 	st.appShot.appShotNoticeIsErr = false
-	a.remoteDesktopScheduleShotExpire(st.gen, shotGen, 3*time.Second)
-	a.invalidateAllWindows()
+	r.remoteDesktopScheduleShotExpire(st.gen, shotGen, 3*time.Second)
+	r.host.InvalidateAllWindows()
 }
 
 type rdSnugOverlayArgs struct {
@@ -443,13 +443,13 @@ type rdSnugOverlayArgs struct {
 
 // renderRDSnugScreenshotOverlays renders Snug's floating screenshot thumbnail
 // (above left of Home Bar), 3s result pill, or full-screen 8-handle CropView.
-func (a *app) renderRDSnugScreenshotOverlays(c *ui.Context, args rdSnugOverlayArgs) {
+func (r *Controller) renderRDSnugScreenshotOverlays(c *ui.Context, args rdSnugOverlayArgs) {
 	p, tx, safeBottom, safeLeft :=
 		args.p, args.tx, args.safeBottom, args.safeLeft
-	st := a.remoteDesktopState()
+	st := r.remoteDesktopState()
 	if st.appShot.appShotCropping && st.appShot.appShotBmp != nil {
 		args.st = st
-		a.renderRDSnugCropView(c, args)
+		r.renderRDSnugCropView(c, args)
 		return
 	}
 	botOffset := max(float32(52), safeBottom+48)
@@ -478,7 +478,7 @@ func (a *app) renderRDSnugScreenshotOverlays(c *ui.Context, args rdSnugOverlayAr
 			st.appShot.appShotCropping = true
 			st.appShot.appShotCropRect = rdCropRect{X: 0, Y: 0, W: 1, H: 1}
 			st.appShot.appShotDragHandle = rdCropHandleNone
-			a.invalidateAllWindows()
+			r.host.InvalidateAllWindows()
 		})
 		return
 	}
@@ -498,7 +498,7 @@ func (a *app) renderRDSnugScreenshotOverlays(c *ui.Context, args rdSnugOverlayAr
 	}
 }
 
-func (a *app) renderRDSnugCropView(c *ui.Context, args rdSnugOverlayArgs) {
+func (r *Controller) renderRDSnugCropView(c *ui.Context, args rdSnugOverlayArgs) {
 	p, tx, st, safeTop, safeRight, safeBottom, safeLeft :=
 		args.p, args.tx, args.st, args.safeTop, args.safeRight, args.safeBottom, args.safeLeft
 	viewW, viewH := c.Size()
@@ -539,7 +539,7 @@ func (a *app) renderRDSnugCropView(c *ui.Context, args rdSnugOverlayArgs) {
 				dy := float64(ev.Y - st.appShot.appShotDragOriginY)
 				moved := rdCropResize(st.appShot.appShotDragStart, st.appShot.appShotDragHandle, dx, dy, st.appShot.appShotShownRect, 44)
 				st.appShot.appShotCropRect = rdCropUnitRect(moved, st.appShot.appShotShownRect)
-				a.invalidateAllWindows()
+				r.host.InvalidateAllWindows()
 				return true
 			case ui.InputPointerUp:
 				if st.appShot.appShotDragHandle != rdCropHandleNone {
@@ -609,8 +609,8 @@ func (a *app) renderRDSnugCropView(c *ui.Context, args rdSnugOverlayArgs) {
 				kit.PlayTouchHapticLight(c)
 				st.appShot.appShotCropping = false
 				st.appShot.appShotGen++
-				a.remoteDesktopScheduleShotExpire(st.gen, st.appShot.appShotGen, 5*time.Second)
-				a.invalidateAllWindows()
+				r.remoteDesktopScheduleShotExpire(st.gen, st.appShot.appShotGen, 5*time.Second)
+				r.host.InvalidateAllWindows()
 			})
 
 			ui.Box(c).Grow(1)
@@ -622,7 +622,7 @@ func (a *app) renderRDSnugCropView(c *ui.Context, args rdSnugOverlayArgs) {
 			})
 			doneBtn.OnClick(func() {
 				kit.PlayTouchHapticSelection(c)
-				a.remoteDesktopFinishAppCrop()
+				r.remoteDesktopFinishAppCrop()
 			})
 		})
 	})

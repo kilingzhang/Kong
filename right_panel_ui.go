@@ -167,12 +167,7 @@ func (a *app) destroyRightPanelSurfaceResources(rpBlockID string, s *rightPanelS
 		return
 	}
 	if s.Kind == rpKindRemoteDesktop {
-		st := a.remoteDesktopState()
-		if st.open && st.connMeta.embeddedRPBlockID == rpBlockID && st.connMeta.embeddedSurfaceID == s.ID {
-			st.connMeta.embeddedRPBlockID = ""
-			st.connMeta.embeddedSurfaceID = ""
-			a.closeRemoteDesktop(true)
-		}
+		a.remoteDesktop().CloseIfEmbedded(rpBlockID, s.ID, true)
 	}
 	if s.BrowserView != nil && !s.BrowserView.IsDestroyed() {
 		s.BrowserView.Destroy()
@@ -589,14 +584,7 @@ func (a *app) hideRightPanelBlock(win *WorkspaceWindow, rpBlk, anchorBlk *UIBloc
 	}
 	for _, s := range rp.surfaces {
 		if s.Kind == rpKindRemoteDesktop {
-			st := a.remoteDesktopState()
-			if st.open && st.connMeta.embeddedRPBlockID == rpBlk.ID && st.connMeta.embeddedSurfaceID == s.ID {
-				if st.leaseID != "" && len(st.softKB.modifiers) > 0 {
-					releaseRemoteKeys(st.client, st.sessionID, st.leaseID, st.softKB.modifiers, st.target.DisplayID)
-				}
-				a.pauseRemoteDesktop(true)
-				a.syncRemoteDesktopNativeInteraction()
-			}
+			a.remoteDesktop().PauseIfEmbedded(rpBlk.ID, s.ID)
 		}
 		if s.Kind == rpKindDevice && s.devView.DeviceView != nil && !s.devView.DeviceView.IsDestroyed() && !s.devView.DeviceViewPaused {
 			s.devView.DeviceViewPaused = true

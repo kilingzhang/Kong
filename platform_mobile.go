@@ -171,7 +171,7 @@ func (a *app) renderPlatformSettings(c *ui.Context, p kit.Palette) {
 	a.renderInWindowSettings(c, p)
 }
 
-func (*app) openRemoteDesktopWindow() bool              { return false }
+func (*app) openRemoteDesktopWindow(string) bool        { return false }
 func (*app) closeRemoteDesktopWindow()                  {}
 func (*app) toggleRemoteDesktopFullScreen()             {}
 func (*app) isRemoteDesktopFullScreen() bool            { return false }

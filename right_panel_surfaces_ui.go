@@ -14,6 +14,7 @@ import (
 	"kong/internal/kongrpc"
 	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/remotedesktop"
 )
 
 func normalizeRightPanelBrowserURL(raw string) string {
@@ -508,23 +509,17 @@ func (a *app) renderRightPanelLinkedPRsSurface(c *ui.Context, rc *rightPanelRend
 
 func (a *app) renderRightPanelRemoteDesktopSurface(c *ui.Context, rc *rightPanelRenderCtx, s *rightPanelSurface) {
 	p, tx, rpID, rp, ownerChat, contentPaneW := rc.p, rc.tx, rc.blk.ID, rc.rp, rc.ownerChat, rc.contentPaneW
-	st := a.remoteDesktopState()
-	services := c.Services()
-	st.cursorClip.readClipboard = services.ReadClipboard
-	st.cursorClip.writeClipboard = services.WriteClipboard
-
-	if st.open && st.connMeta.embeddedRPBlockID == rpID && st.connMeta.embeddedSurfaceID == s.ID {
-		if strings.TrimSpace(st.label) != "" {
-			s.Title = strings.TrimSpace(st.label)
-		}
-		if !st.softKB.pausedAt.IsZero() && st.softKB.pausedForBackground {
-			a.resumeRemoteDesktop()
-		}
-		a.remoteDesktopEmbeddedStage(c, p, tx, contentPaneW, func() {
-			a.closeRightPanelSurface(rpID, rp, s.ID)
-		}, func() {
-			a.popOutRemoteDesktopToWindow()
-		})
+	rd := a.remoteDesktop()
+	if rd.RenderEmbeddedSurface(c, remotedesktop.EmbeddedSurfaceOpts{
+		Palette:      p,
+		Tx:           tx,
+		RightPanelID: rpID,
+		SurfaceID:    s.ID,
+		ContentPaneW: contentPaneW,
+		SetTitle:     func(title string) { s.Title = title },
+		OnClose:      func() { a.closeRightPanelSurface(rpID, rp, s.ID) },
+		OnPopOut:     func() { rd.PopOutToWindow() },
+	}) {
 		return
 	}
 

@@ -1,4 +1,4 @@
-package main
+package remotedesktop
 
 import (
 	"bytes"
@@ -12,12 +12,13 @@ import (
 	"kong/internal/kongrpc"
 	"kong/internal/remoteview"
 	"kong/internal/transport/remotertp"
+	"kong/internal/ui/kit"
 	"runtime"
 	"sync/atomic"
 	"time"
 )
 
-func (a *app) remoteDesktopReadLoop(gen uint64, client *kongrpc.Client, stream *kongrpc.RemoteHostStream, activeSvcPtr *atomic.Pointer[remoteview.Service], telemetryFlags *atomic.Uint32, snapshot bool) {
+func (r *Controller) remoteDesktopReadLoop(gen uint64, client *kongrpc.Client, stream *kongrpc.RemoteHostStream, activeSvcPtr *atomic.Pointer[remoteview.Service], telemetryFlags *atomic.Uint32, snapshot bool) {
 	loopDone := make(chan struct{})
 	defer close(loopDone)
 	var frameCounter atomic.Int64
@@ -25,7 +26,7 @@ func (a *app) remoteDesktopReadLoop(gen uint64, client *kongrpc.Client, stream *
 		gen: gen, client: client, stream: stream,
 		activeSvcPtr: activeSvcPtr, telemetryFlags: telemetryFlags, snapshot: snapshot,
 	}
-	a.startRDTelemetryTicker(h, loopDone, &frameCounter)
+	r.startRDTelemetryTicker(h, loopDone, &frameCounter)
 
 	var keyframeMisses atomic.Int32
 	decodeQ, decodeDone := startRDDecodeWorker(stream, &keyframeMisses)
@@ -47,7 +48,7 @@ func (a *app) remoteDesktopReadLoop(gen uint64, client *kongrpc.Client, stream *
 	for {
 		frame, err := stream.ReadFrame(context.Background())
 		if err != nil {
-			a.handleRDStreamReadError(h, err)
+			r.handleRDStreamReadError(h, err)
 			return
 		}
 		frameCounter.Add(1)
@@ -80,11 +81,11 @@ func (a *app) remoteDesktopReadLoop(gen uint64, client *kongrpc.Client, stream *
 		}
 		flushDecodeQ()
 		readerDropWaitIDR = false
-		a.applyRDSlowPathFrame(h, out, frame.Codec, &keyframeMisses, &svcConfigured)
+		r.applyRDSlowPathFrame(h, out, frame.Codec, &keyframeMisses, &svcConfigured)
 	}
 }
 
-func (a *app) ensureRemoteDesktopVideoService(st *remoteDesktopState) error {
+func (r *Controller) ensureRemoteDesktopVideoService(st *remoteDesktopState) error {
 	if st.svc == nil {
 		var (
 			svc remoteview.Service
@@ -106,11 +107,11 @@ func (a *app) ensureRemoteDesktopVideoService(st *remoteDesktopState) error {
 		st.decoder.audioSvc.Store(&svcCopy)
 		_ = svc.SetAudioEnabled(st.avDisplay.audioEnabled && st.phase == remoteDesktopStreaming)
 		st.softKB.hasLastInteraction = false
-		a.bindRemoteDesktopNativeInput(st.gen, svc)
+		r.bindRemoteDesktopNativeInput(st.gen, svc)
 		if surface, err := svc.Surface(); err == nil {
 			st.surface = surface
 		}
-		a.syncRemoteDesktopNativeInteraction()
+		r.syncRemoteDesktopNativeInteraction()
 	}
 	if st.surface == nil {
 		if surface, err := st.svc.Surface(); err == nil {
@@ -127,7 +128,7 @@ func (a *app) ensureRemoteDesktopVideoService(st *remoteDesktopState) error {
 	return nil
 }
 
-func (a *app) applyRemoteDesktopFrame(st *remoteDesktopState, client *kongrpc.Client, stream *kongrpc.RemoteHostStream, frame remoteDesktopFrame) (configuredOK bool, decodedOK bool) {
+func (r *Controller) applyRemoteDesktopFrame(st *remoteDesktopState, client *kongrpc.Client, stream *kongrpc.RemoteHostStream, frame remoteDesktopFrame) (configuredOK bool, decodedOK bool) {
 	if frame.codec == kongproto.RemoteHostCodecJPEG {
 		if frame.bitmap != nil {
 			st.decoder.jpeg = frame.bitmap
@@ -137,9 +138,9 @@ func (a *app) applyRemoteDesktopFrame(st *remoteDesktopState, client *kongrpc.Cl
 		}
 		return false, false
 	}
-	if err := a.ensureRemoteDesktopVideoService(st); err != nil {
+	if err := r.ensureRemoteDesktopVideoService(st); err != nil {
 		st.decoder.preferJPEG = true
-		a.startRemoteDesktopTarget(st.target, false)
+		r.startRemoteDesktopTarget(st.target, false)
 		return false, false
 	}
 	st.decoder.jpeg = nil
@@ -210,7 +211,7 @@ func remoteDesktopMergeModifiers(st *remoteDesktopState, nativeMods []string) []
 	return out
 }
 
-func (a *app) remoteDesktopCanAutoAcquire(st *remoteDesktopState) bool {
+func (r *Controller) remoteDesktopCanAutoAcquire(st *remoteDesktopState) bool {
 	return st != nil &&
 		st.open &&
 		st.phase == remoteDesktopStreaming &&
@@ -222,8 +223,8 @@ func (a *app) remoteDesktopCanAutoAcquire(st *remoteDesktopState) bool {
 		st.client != nil
 }
 
-func (a *app) remoteDesktopQueuePendingInput(st *remoteDesktopState, events []kongproto.RemoteHostInputEvent) bool {
-	if !a.remoteDesktopCanAutoAcquire(st) {
+func (r *Controller) remoteDesktopQueuePendingInput(st *remoteDesktopState, events []kongproto.RemoteHostInputEvent) bool {
+	if !r.remoteDesktopCanAutoAcquire(st) {
 		return false
 	}
 	now := time.Now()
@@ -249,21 +250,21 @@ func (a *app) remoteDesktopQueuePendingInput(st *remoteDesktopState, events []ko
 trigger:
 	if !st.leaseInput.acquiringLease && !st.busy && now.Sub(st.leaseInput.lastAutoAcquireAt) >= 300*time.Millisecond {
 		st.leaseInput.lastAutoAcquireAt = now
-		a.remoteDesktopAcquireControl()
+		r.remoteDesktopAcquireControl()
 	}
 	return true
 }
 
-func (a *app) syncRemoteDesktopNativeInteraction() {
-	st := a.remoteDesktopState()
+func (r *Controller) syncRemoteDesktopNativeInteraction() {
+	st := r.remoteDesktopState()
 	st.syncTelemetryFlags()
 	if st.svc == nil {
 		return
 	}
-	embeddedUnfocused := a.isEmbeddedRemoteDesktop() && !a.isEmbeddedRemoteDesktopFocused()
+	embeddedUnfocused := r.isEmbeddedRemoteDesktop() && !r.IsEmbeddedFocused()
 	activelyControlling := st.phase == remoteDesktopStreaming && st.leaseID != "" && st.target.Kind == "display"
-	canAutoAcquire := a.remoteDesktopCanAutoAcquire(st)
-	isAppMode := a.remoteDesktopIsAppMode(st)
+	canAutoAcquire := r.remoteDesktopCanAutoAcquire(st)
+	isAppMode := r.remoteDesktopIsAppMode(st)
 	next := remoteview.InteractionState{
 		Controlling:       activelyControlling,
 		ObserveOnly:       !activelyControlling && !canAutoAcquire,
@@ -275,7 +276,7 @@ func (a *app) syncRemoteDesktopNativeInteraction() {
 		ChromeBlocking:    st.menusA.infoMenuOpen || st.menusA.targetMenuOpen || st.menusA.clipMenuOpen || st.menusA.cmdMenuOpen || st.menusA.mobileSheetOpen || st.unlockUI.unlockModalOpen || embeddedUnfocused || (isAppMode && st.appLib.appModeHome),
 		NaturalScrolling:  true,
 		LocalIME:          st.cursorClip.localIME,
-		ShowCursorOverlay: runtime.GOOS == "ios" || !a.isDesktopPlatform() || st.leaseID == "",
+		ShowCursorOverlay: runtime.GOOS == "ios" || !r.host.IsDesktopPlatform() || st.leaseID == "",
 		CursorScale:       remoteDesktopEffectiveCursorScale(st.cursorClip.cursorScale),
 	}
 	if st.softKB.hasLastInteraction && st.softKB.lastInteraction == next {
@@ -286,9 +287,9 @@ func (a *app) syncRemoteDesktopNativeInteraction() {
 	_ = st.svc.SetInteraction(next)
 }
 
-func (a *app) handleRemoteDesktopViewportAction(st *remoteDesktopState, gen uint64, act remoteview.InputAction) {
+func (r *Controller) handleRemoteDesktopViewportAction(st *remoteDesktopState, gen uint64, act remoteview.InputAction) {
 	changed := false
-	if act.Zoom >= 0.99 && absF(float32(st.zoom-act.Zoom)) > 0.005 {
+	if act.Zoom >= 0.99 && kit.AbsF(float32(st.zoom-act.Zoom)) > 0.005 {
 		st.zoom = act.Zoom
 		changed = true
 	}
@@ -297,19 +298,19 @@ func (a *app) handleRemoteDesktopViewportAction(st *remoteDesktopState, gen uint
 		changed = true
 	}
 	ll, lt := float32(act.LetterLeft), float32(act.LetterTop)
-	if absF(st.viewportHUD.nativeLetterLeft-ll) > 0.5 || absF(st.viewportHUD.nativeLetterTop-lt) > 0.5 {
+	if kit.AbsF(st.viewportHUD.nativeLetterLeft-ll) > 0.5 || kit.AbsF(st.viewportHUD.nativeLetterTop-lt) > 0.5 {
 		st.viewportHUD.nativeLetterLeft, st.viewportHUD.nativeLetterTop = ll, lt
 		changed = true
 	}
 	if act.ViewWidth > 0 && act.ViewHeight > 0 {
 		st.viewportHUD.lastCanvasW, st.viewportHUD.lastCanvasH = float32(act.ViewWidth), float32(act.ViewHeight)
-		if a.remoteDesktopIsAppMode(st) {
+		if r.remoteDesktopIsAppMode(st) {
 			st.appStage.appStageW, st.appStage.appStageH = float32(act.ViewWidth), float32(act.ViewHeight)
 		}
 		if st.avDisplay.virtualDisplayOn && st.avDisplay.virtualDisplayID != 0 && st.client != nil {
 			var desiredW, desiredH int
-			if a.remoteDesktopIsAppMode(st) {
-				desiredW, desiredH = rdAppModeVirtualSize(act.ViewWidth, act.ViewHeight, a.compactNavA.phoneWorkspace)
+			if r.remoteDesktopIsAppMode(st) {
+				desiredW, desiredH = rdAppModeVirtualSize(act.ViewWidth, act.ViewHeight, r.host.PhoneWorkspace())
 			} else {
 				desiredW, desiredH = remoteDesktopVirtualDisplayLogicalSize(act.ViewWidth, act.ViewHeight)
 			}
@@ -324,7 +325,7 @@ func (a *app) handleRemoteDesktopViewportAction(st *remoteDesktopState, gen uint
 				(orientChanged || absInt(desiredW-st.avDisplay.virtualDisplayW) >= 48 || absInt(desiredH-st.avDisplay.virtualDisplayH) >= 48) {
 				st.avDisplay.virtualResizeGen++
 				resizeGen := st.avDisplay.virtualResizeGen
-				refitAfter := a.remoteDesktopIsAppMode(st) && baseChanged && !st.appLib.appModeHome && st.appLib.activeAppWindow != nil
+				refitAfter := r.remoteDesktopIsAppMode(st) && baseChanged && !st.appLib.appModeHome && st.appLib.activeAppWindow != nil
 				var refitWin kongproto.RemoteHostWindow
 				if refitAfter {
 					refitWin = *st.appLib.activeAppWindow
@@ -334,13 +335,13 @@ func (a *app) handleRemoteDesktopViewportAction(st *remoteDesktopState, gen uint
 				}
 				targetW, targetH := desiredW, desiredH
 				st.avDisplay.virtualResizeTimer = time.AfterFunc(450*time.Millisecond, func() {
-					a.remoteDesktopResizeVirtualDisplay(gen, resizeGen, targetW, targetH)
+					r.remoteDesktopResizeVirtualDisplay(gen, resizeGen, targetW, targetH)
 					if refitAfter {
 						time.Sleep(450 * time.Millisecond)
-						a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
+						r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
 							if cur.avDisplay.virtualResizeGen == resizeGen && !cur.appLib.appModeHome && cur.appLib.activeAppWindow != nil && cur.appLib.activeAppWindow.ID == refitWin.ID {
 								cur.appStage.activeAppWidth = 0
-								a.remoteDesktopFocusAppWindow(refitWin)
+								r.remoteDesktopFocusAppWindow(refitWin)
 							}
 						})
 					}
@@ -349,16 +350,16 @@ func (a *app) handleRemoteDesktopViewportAction(st *remoteDesktopState, gen uint
 		}
 	}
 	if changed {
-		a.invalidateRemoteDesktopWindow()
+		r.invalidateRemoteDesktopWindow()
 	}
 }
 
-func (a *app) handleRemoteDesktopStateAction(st *remoteDesktopState, gen uint64, act remoteview.InputAction) bool {
+func (r *Controller) handleRemoteDesktopStateAction(st *remoteDesktopState, gen uint64, act remoteview.InputAction) bool {
 	switch act.Kind {
 	case "pip":
 		if st.appShot.pipActive != act.Active {
 			st.appShot.pipActive = act.Active
-			a.invalidateRemoteDesktopWindow()
+			r.invalidateRemoteDesktopWindow()
 		}
 	case "pointer_lock":
 		if st.viewportHUD.pointerLocked != act.Active {
@@ -368,7 +369,7 @@ func (a *app) handleRemoteDesktopStateAction(st *remoteDesktopState, gen uint64,
 				st.viewportHUD.pointerLockHintUntil = until
 				go func() {
 					time.Sleep(3050 * time.Millisecond)
-					a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
+					r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
 						if cur.viewportHUD.pointerLockHintUntil.Equal(until) {
 							cur.viewportHUD.pointerLockHintUntil = time.Time{}
 						}
@@ -377,12 +378,12 @@ func (a *app) handleRemoteDesktopStateAction(st *remoteDesktopState, gen uint64,
 			} else {
 				st.viewportHUD.pointerLockHintUntil = time.Time{}
 			}
-			a.invalidateRemoteDesktopWindow()
+			r.invalidateRemoteDesktopWindow()
 		}
 	case "keyboard":
 		if st.softKB.keyboardOpen != act.Active {
 			st.softKB.keyboardOpen = act.Active
-			a.invalidateRemoteDesktopWindow()
+			r.invalidateRemoteDesktopWindow()
 		}
 	case "occlusion":
 		st.appShot.occlusionGen++
@@ -391,32 +392,32 @@ func (a *app) handleRemoteDesktopStateAction(st *remoteDesktopState, gen uint64,
 			st.appShot.occluded = true
 			go func() {
 				time.Sleep(1500 * time.Millisecond)
-				a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
+				r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
 					if cur.appShot.occluded && cur.appShot.occlusionGen == occGen {
-						a.pauseRemoteDesktop(true)
+						r.pauseRemoteDesktop(true)
 					}
 				})
 			}()
 		} else {
 			st.appShot.occluded = false
-			a.resumeRemoteDesktop()
+			r.resumeRemoteDesktop()
 		}
 	case "aspect_size":
 		if !st.appShot.aspectSized && act.ViewWidth > 0 && act.ViewHeight > 0 {
 			st.appShot.aspectSized = true
-			a.resizeRemoteDesktopWindowToAspect(int(act.ViewWidth), int(act.ViewHeight))
+			r.host.ResizeDedicatedWindowToAspect(int(act.ViewWidth), int(act.ViewHeight))
 		}
 	case "drop_hover":
 		if st.cursorClip.dropHover != act.Active {
 			st.cursorClip.dropHover = act.Active
-			a.invalidateAllWindows()
+			r.host.InvalidateAllWindows()
 		}
 	case "drop_files":
 		st.cursorClip.dropHover = false
-		a.invalidateAllWindows()
+		r.host.InvalidateAllWindows()
 		var paths []string
 		if err := json.Unmarshal([]byte(act.Text), &paths); err == nil && len(paths) > 0 {
-			a.remoteDesktopUploadDroppedFiles(paths)
+			r.remoteDesktopUploadDroppedFiles(paths)
 		}
 	case "dismiss_chrome":
 		changed := false
@@ -428,41 +429,41 @@ func (a *app) handleRemoteDesktopStateAction(st *remoteDesktopState, gen uint64,
 			st.menusA.mobileToolbarExpanded = false
 			changed = true
 		}
-		if a.isEmbeddedRemoteDesktop() {
-			a.focusEmbeddedRemoteDesktop()
+		if r.isEmbeddedRemoteDesktop() {
+			r.focusEmbeddedRemoteDesktop()
 		}
 		if changed {
-			a.syncRemoteDesktopNativeInteraction()
-			a.invalidateAllWindows()
+			r.syncRemoteDesktopNativeInteraction()
+			r.host.InvalidateAllWindows()
 		}
 	case "app_home":
-		if a.remoteDesktopIsAppMode(st) && !st.appLib.appModeHome {
-			a.remoteDesktopOpenAppLibrary(st)
-			a.syncRemoteDesktopNativeInteraction()
-			a.invalidateAllWindows()
+		if r.remoteDesktopIsAppMode(st) && !st.appLib.appModeHome {
+			r.remoteDesktopOpenAppLibrary(st)
+			r.syncRemoteDesktopNativeInteraction()
+			r.host.InvalidateAllWindows()
 		}
 	case "focus_request":
-		if a.isEmbeddedRemoteDesktop() {
-			a.focusEmbeddedRemoteDesktop()
+		if r.isEmbeddedRemoteDesktop() {
+			r.focusEmbeddedRemoteDesktop()
 		}
 		if st.leaseID == "" {
-			a.remoteDesktopQueuePendingInput(st, nil)
+			r.remoteDesktopQueuePendingInput(st, nil)
 		}
 	case "clipboard_paste":
 		if !st.cursorClip.clipboardSyncDisabled {
 			if st.leaseID == "" {
-				if a.remoteDesktopQueuePendingInput(st, nil) {
+				if r.remoteDesktopQueuePendingInput(st, nil) {
 					st.leaseInput.pendingClipboardSync = true
 				}
 			} else {
-				a.remoteDesktopSyncClipboardToHost()
+				r.remoteDesktopSyncClipboardToHost()
 			}
 		}
 	case "clipboard_copy":
 		if !st.cursorClip.clipboardSyncDisabled {
 			go func() {
 				time.Sleep(150 * time.Millisecond)
-				a.remoteDesktopPullClipboardFromHost()
+				r.remoteDesktopPullClipboardFromHost()
 			}()
 		}
 	case "release_keys":
@@ -475,7 +476,7 @@ func (a *app) handleRemoteDesktopStateAction(st *remoteDesktopState, gen uint64,
 	return true
 }
 
-func (a *app) handleRemoteDesktopPointerOrKeyAction(st *remoteDesktopState, act remoteview.InputAction) {
+func (r *Controller) handleRemoteDesktopPointerOrKeyAction(st *remoteDesktopState, act remoteview.InputAction) {
 	switch act.Kind {
 	case "mouse_move", "mouse_down", "mouse_up", "scroll":
 		if st.target.Kind != "display" {
@@ -499,12 +500,12 @@ func (a *app) handleRemoteDesktopPointerOrKeyAction(st *remoteDesktopState, act 
 			ScrollPhase: act.ScrollPhase,
 		}}
 		if st.leaseID == "" {
-			a.remoteDesktopQueuePendingInput(st, ev)
+			r.remoteDesktopQueuePendingInput(st, ev)
 			return
 		}
-		a.sendRemoteDesktopInput(ev)
+		r.sendRemoteDesktopInput(ev)
 		if act.Kind == "mouse_up" {
-			a.remoteDesktopConsumeStickyModifiers()
+			r.remoteDesktopConsumeStickyModifiers()
 		}
 	case "key_down", "key_up":
 		if st.target.Kind != "display" {
@@ -519,54 +520,54 @@ func (a *app) handleRemoteDesktopPointerOrKeyAction(st *remoteDesktopState, act 
 			Modifiers:  remoteDesktopMergeModifiers(st, act.Modifiers),
 		}}
 		if st.leaseID == "" {
-			a.remoteDesktopQueuePendingInput(st, ev)
+			r.remoteDesktopQueuePendingInput(st, ev)
 			return
 		}
-		a.sendRemoteDesktopInput(ev)
+		r.sendRemoteDesktopInput(ev)
 		if act.Kind == "key_up" {
-			a.remoteDesktopConsumeStickyModifiers()
+			r.remoteDesktopConsumeStickyModifiers()
 		}
 	case "text":
 		if st.target.Kind != "display" || act.Text == "" {
 			return
 		}
 		if st.leaseID == "" {
-			a.remoteDesktopQueuePendingInput(st, []kongproto.RemoteHostInputEvent{{
+			r.remoteDesktopQueuePendingInput(st, []kongproto.RemoteHostInputEvent{{
 				Kind:      "text",
 				DisplayID: st.target.DisplayID,
 				Text:      act.Text,
 			}})
 			return
 		}
-		a.remoteDesktopDispatchVirtualText(act.Text)
+		r.remoteDesktopDispatchVirtualText(act.Text)
 	}
 }
 
-func (a *app) bindRemoteDesktopNativeInput(gen uint64, svc remoteview.Service) {
+func (r *Controller) bindRemoteDesktopNativeInput(gen uint64, svc remoteview.Service) {
 	_ = svc.OnInput(func(act remoteview.InputAction) {
-		st := a.remoteDesktopState()
+		st := r.remoteDesktopState()
 		if !st.open || st.gen != gen || st.svc != svc {
 			return
 		}
 		if act.Kind == "viewport" {
-			a.handleRemoteDesktopViewportAction(st, gen, act)
+			r.handleRemoteDesktopViewportAction(st, gen, act)
 			return
 		}
-		if a.handleRemoteDesktopStateAction(st, gen, act) {
+		if r.handleRemoteDesktopStateAction(st, gen, act) {
 			return
 		}
-		a.handleRemoteDesktopPointerOrKeyAction(st, act)
+		r.handleRemoteDesktopPointerOrKeyAction(st, act)
 	})
 }
 
-func (a *app) remoteDesktopAcquireControl() {
-	st := a.remoteDesktopState()
+func (r *Controller) remoteDesktopAcquireControl() {
+	st := r.remoteDesktopState()
 	if !st.open || st.client == nil || st.sessionID == "" || st.busy || st.leaseInput.acquiringLease {
 		return
 	}
 	if st.target.Kind != "display" {
 		st.detail = "window"
-		a.invalidateAllWindows()
+		r.host.InvalidateAllWindows()
 		return
 	}
 	st.decoder.userViewOnly = false
@@ -575,8 +576,8 @@ func (a *app) remoteDesktopAcquireControl() {
 	sessionID := st.sessionID
 	st.busy = true
 	st.leaseInput.acquiringLease = true
-	a.syncRemoteDesktopNativeInteraction()
-	a.invalidateAllWindows()
+	r.syncRemoteDesktopNativeInteraction()
+	r.host.InvalidateAllWindows()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -584,7 +585,7 @@ func (a *app) remoteDesktopAcquireControl() {
 			LeaseID string `json:"lease_id"`
 		}
 		_, err := client.Call(ctx, "remotehost.control.acquire", map[string]any{"session_id": sessionID}, &out)
-		a.remoteDesktopApply(gen, func(st *remoteDesktopState) {
+		r.remoteDesktopApply(gen, func(st *remoteDesktopState) {
 			st.busy = false
 			st.leaseInput.acquiringLease = false
 			if err != nil {
@@ -612,7 +613,7 @@ func (a *app) remoteDesktopAcquireControl() {
 			if st.leaseInput.pendingClipboardSync {
 				st.leaseInput.pendingClipboardSync = false
 				if !st.cursorClip.clipboardSyncDisabled {
-					a.remoteDesktopSyncClipboardToHost()
+					r.remoteDesktopSyncClipboardToHost()
 				}
 			}
 			if len(st.leaseInput.pendingInputs) > 0 {
@@ -621,7 +622,7 @@ func (a *app) remoteDesktopAcquireControl() {
 				st.leaseInput.pendingInputs = nil
 				if time.Since(queuedAt) <= 2*time.Second {
 					for _, batch := range queued {
-						a.sendRemoteDesktopInput(batch)
+						r.sendRemoteDesktopInput(batch)
 					}
 				}
 			}
@@ -629,8 +630,8 @@ func (a *app) remoteDesktopAcquireControl() {
 	}()
 }
 
-func (a *app) remoteDesktopReleaseControl() {
-	st := a.remoteDesktopState()
+func (r *Controller) remoteDesktopReleaseControl() {
+	st := r.remoteDesktopState()
 	if !st.open || st.client == nil || st.sessionID == "" || st.leaseID == "" {
 		return
 	}
@@ -645,15 +646,15 @@ func (a *app) remoteDesktopReleaseControl() {
 	st.softKB.keyboardOpen = false
 	st.softKB.kbFocusBind = false
 	releaseRemoteKeys(client, sessionID, leaseID, st.softKB.modifiers, st.target.DisplayID)
-	a.syncRemoteDesktopNativeInteraction()
-	a.invalidateAllWindows()
+	r.syncRemoteDesktopNativeInteraction()
+	r.host.InvalidateAllWindows()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
 		_, _ = client.Call(ctx, "remotehost.control.release", map[string]any{
 			"session_id": sessionID, "lease_id": leaseID,
 		}, nil)
-		a.remoteDesktopApply(gen, func(st *remoteDesktopState) {
+		r.remoteDesktopApply(gen, func(st *remoteDesktopState) {
 			st.detail = ""
 		})
 	}()

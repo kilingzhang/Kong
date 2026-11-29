@@ -1,0 +1,290 @@
+package remotedesktop
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"image"
+	"image/color"
+	"image/png"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+
+	"kong/internal/kongproto"
+	"kong/internal/kongrpc"
+	"kong/internal/transport/meshconn"
+	"kong/internal/transport/sshaskpass"
+	"kong/internal/ui/kit"
+	"kong/locales"
+)
+
+type fakeHost struct {
+	desktop         bool
+	phone           bool
+	lang            string
+	stateDir        string
+	clientLabel     string
+	maxFPS          int
+	hosts           []kongproto.HostRecord
+	conns           map[string]HostConnInfo
+	ingress         IngressHostSnapshot
+	enrichment      HostEnrichmentSnapshot
+	blockServers    map[string]string
+	quickInputs     []QuickInput
+	nextQuickSeq    int
+	hiddenToolbar   map[string]bool
+	viewportW       float32
+	viewportH       float32
+	anchorBlockID   string
+	embeddedRPID    string
+	embeddedSurfID  string
+	embeddedVisible bool
+	embeddedFocused bool
+	openSettingsCat string
+	persisted       []kongproto.HostRecord
+	hubUpdates      atomic.Int32
+}
+
+func newTestController(t *testing.T) (*Controller, *fakeHost) {
+	t.Helper()
+	h := &fakeHost{
+		desktop:         true,
+		lang:            "en",
+		stateDir:        t.TempDir(),
+		clientLabel:     "test-client",
+		conns:           make(map[string]HostConnInfo),
+		blockServers:    make(map[string]string),
+		hiddenToolbar:   make(map[string]bool),
+		embeddedVisible: true,
+		embeddedFocused: true,
+	}
+	return New(h), h
+}
+
+func (h *fakeHost) StateDir() string                             { return h.stateDir }
+func (h *fakeHost) RemoteHostsSnapshot() []kongproto.HostRecord  { return append([]kongproto.HostRecord(nil), h.hosts...) }
+func (h *fakeHost) HostConnSnapshot(id string) (HostConnInfo, bool) { c, ok := h.conns[id]; return c, ok }
+func (h *fakeHost) ClientLabel() string                          { return h.clientLabel }
+func (h *fakeHost) LocalNetSnapshot() meshconn.LocalNetSnapshot  { return meshconn.LocalNetSnapshot{HasAnyNetwork: true, HasLAN: true} }
+func (h *fakeHost) FetchICloudPeerHosts(context.Context)         {}
+func (h *fakeHost) AskpassHandlerForHost(string, string) sshaskpass.PromptHandler {
+	return nil
+}
+func (h *fakeHost) P2PDialFor(kongproto.HostRecord, string) func(context.Context) (meshconn.P2PDialResult, error) {
+	return nil
+}
+func (h *fakeHost) IngressHostSnapshot() IngressHostSnapshot       { return h.ingress }
+func (h *fakeHost) HostEnrichmentSnapshot() HostEnrichmentSnapshot { return h.enrichment }
+func (h *fakeHost) PersistPairedHost(rec kongproto.HostRecord)     { h.persisted = append(h.persisted, rec) }
+func (h *fakeHost) IsDesktopPlatform() bool                        { return h.desktop }
+func (h *fakeHost) PhoneWorkspace() bool                           { return h.phone }
+
+func (h *fakeHost) ViewportSize(c *ui.Context) (float32, float32) {
+	if c != nil {
+		w, hh := c.Size()
+		if w > 0 && hh > 0 {
+			h.viewportW, h.viewportH = w, hh
+			h.phone = w < kit.PhoneWorkspaceWidth
+		}
+	}
+	return h.viewportW, h.viewportH
+}
+
+func (h *fakeHost) MotionDisabled(*ui.Context) bool { return true }
+func (h *fakeHost) TouchControlSize(c *ui.Context, desktop float32) float32 {
+	return kit.WorkspaceControlSize(c, desktop)
+}
+func (h *fakeHost) ThemePalette(_ bool, base kit.Palette) kit.Palette { return base }
+func (h *fakeHost) PostHubUIUpdate(fn func())                          { h.hubUpdates.Add(1); if fn != nil { fn() } }
+func (h *fakeHost) RunHubUIUpdate(fn func())                           { h.hubUpdates.Add(1); if fn != nil { fn() } }
+func (h *fakeHost) DeferInvalidate() bool                              { return false }
+func (h *fakeHost) InvalidateAllWindows()                              {}
+func (h *fakeHost) BlurFocusedInputs(*ui.Context)                      {}
+func (h *fakeHost) MarkVisibleActiveSessionRead()                      {}
+func (h *fakeHost) OpenSettingsCategory(id string)                     { h.openSettingsCat = id }
+func (h *fakeHost) CloseInWindowSettings()                             {}
+func (h *fakeHost) MainWindow() *mygo.Window                           { return nil }
+func (h *fakeHost) DedicatedWindow() *mygo.Window                      { return nil }
+func (h *fakeHost) SettingsWindow() *mygo.Window                       { return nil }
+func (h *fakeHost) OpenDedicatedWindow(string) bool                    { return false }
+func (h *fakeHost) CloseDedicatedWindow()                              {}
+func (h *fakeHost) ToggleDedicatedFullScreen()                         {}
+func (h *fakeHost) IsDedicatedFullScreen() bool                        { return false }
+func (h *fakeHost) ResizeDedicatedWindowToAspect(int, int)             {}
+
+func (h *fakeHost) BindAdaptiveDialog(c *ui.Context, _, panel ui.Element, cfg AdaptiveDialogConfig) (bool, float32, bool) {
+	w, _ := c.Size()
+	sheet := w > 0 && w < kit.PhoneWorkspaceWidth
+	panel.Width(min(max(float32(280), w-24), cfg.MaxWidth)).
+		Padding(cfg.TopPad, cfg.HorizPad, cfg.BottomPad, cfg.HorizPad).
+		Radius(cfg.DesktopRadius).
+		Border(1, cfg.BorderColor)
+	return sheet, 360, false
+}
+
+func (h *fakeHost) WorkspaceAnchorBlockID() string         { return h.anchorBlockID }
+func (h *fakeHost) BlockServerID(blockID string) string    { return h.blockServers[blockID] }
+func (h *fakeHost) IsEmbeddedTabVisible(rpID, surfID string) bool {
+	return h.embeddedVisible && rpID != "" && rpID == h.embeddedRPID && surfID == h.embeddedSurfID
+}
+func (h *fakeHost) IsEmbeddedTabFocused(rpID string) bool {
+	return h.embeddedFocused && rpID != "" && rpID == h.embeddedRPID
+}
+func (h *fakeHost) FocusEmbeddedTab(rpID string) bool {
+	if rpID == "" {
+		return false
+	}
+	h.embeddedFocused = true
+	return true
+}
+func (h *fakeHost) EnsureEmbeddedTab(anchorBlockID, _ string) (string, string, bool) {
+	if h.embeddedRPID == "" {
+		h.embeddedRPID = "rp-" + anchorBlockID
+	}
+	if h.embeddedSurfID == "" {
+		h.embeddedSurfID = "rps-1"
+	}
+	return h.embeddedRPID, h.embeddedSurfID, true
+}
+func (h *fakeHost) DetachEmbeddedTab(rpID, surfID string) {
+	if h.embeddedRPID == rpID && h.embeddedSurfID == surfID {
+		h.embeddedRPID = ""
+		h.embeddedSurfID = ""
+	}
+}
+
+func (h *fakeHost) Msg() locales.Messages                { return locales.In(h.lang) }
+func (h *fakeHost) Tx(*ui.Context) locales.Messages      { return h.Msg() }
+func (h *fakeHost) EffectiveLocale(*ui.Context) string   { return h.lang }
+func (h *fakeHost) MaxFPS() int                          { return h.maxFPS }
+func (h *fakeHost) SetMaxFPS(fps int)                    { h.maxFPS = fps }
+func (h *fakeHost) QuickInputs() []QuickInput            { return append([]QuickInput(nil), h.quickInputs...) }
+func (h *fakeHost) AddQuickInput(label, text string) {
+	h.nextQuickSeq++
+	h.quickInputs = append(h.quickInputs, QuickInput{ID: fmt.Sprintf("qi-%d", h.nextQuickSeq), Label: label, Text: text})
+}
+func (h *fakeHost) RemoveQuickInput(id string) {
+	out := h.quickInputs[:0]
+	for _, q := range h.quickInputs {
+		if q.ID != id {
+			out = append(out, q)
+		}
+	}
+	h.quickInputs = out
+}
+func (h *fakeHost) IsToolbarItemHidden(id string) bool   { return h.hiddenToolbar[id] }
+func (h *fakeHost) ToggleToolbarItemHidden(id string)    { h.hiddenToolbar[id] = !h.hiddenToolbar[id] }
+
+type fakeRemoteSurface struct{ h uintptr }
+
+func (f fakeRemoteSurface) NativeView() uintptr { return f.h }
+
+func makeMockRemoteMacScreen(w, h int) *ui.Bitmap {
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		ty := float64(y) / float64(h)
+		for x := 0; x < w; x++ {
+			tx := float64(x) / float64(w)
+			r := uint8(24 + 42*tx + 35*(1-ty))
+			g := uint8(34 + 28*ty + 22*tx)
+			b := uint8(68 + 64*(1-ty) + 30*tx)
+			img.SetRGBA(x, y, color.RGBA{R: r, G: g, B: b, A: 255})
+		}
+	}
+	return ui.NewBitmap(img)
+}
+
+func makeSyntheticPNG(w, h int, c color.RGBA) []byte {
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			img.SetRGBA(x, y, c)
+		}
+	}
+	var buf bytes.Buffer
+	_ = png.Encode(&buf, img)
+	return buf.Bytes()
+}
+
+func saveRemoteHostSnapshot(t *testing.T, tt *ui.Tester, name string) {
+	t.Helper()
+	renderDir := strings.TrimSpace(os.Getenv("KONG_RENDER_DIR"))
+	if renderDir == "" {
+		return
+	}
+	if err := os.MkdirAll(renderDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Create(filepath.Join(renderDir, name+".png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := png.Encode(f, tt.Image()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func startMockControlWSServer(t *testing.T) (string, <-chan string) {
+	t.Helper()
+	methods := make(chan string, 16)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ws, err := kongrpc.UpgradeWebSocketWithOptions(w, r, kongrpc.WsUpgradeOptions{
+			AllowedSubprotocols: []string{kongproto.ControlProtocol},
+		})
+		if err != nil {
+			return
+		}
+		defer ws.ForceClose()
+		// Read client hello.
+		if _, _, err := ws.ReadMessage(); err != nil {
+			return
+		}
+		welcome, _ := json.Marshal(kongproto.WelcomeMessage{
+			Type:        "welcome",
+			Protocol:    kongproto.ControlProtocol,
+			APIRevision: kongproto.CurrentAPIRevision,
+			Features:    []string{kongproto.FeatureRemoteHostV1},
+			Client:      &kongproto.WelcomeClient{ID: "mock-client"},
+		})
+		if err := ws.WriteText(welcome); err != nil {
+			return
+		}
+		for {
+			op, raw, err := ws.ReadMessage()
+			if err != nil {
+				return
+			}
+			if op != kongrpc.WsOpText {
+				continue
+			}
+			var req kongproto.RequestMessage
+			if err := json.Unmarshal(raw, &req); err != nil || req.ID == "" {
+				continue
+			}
+			select {
+			case methods <- req.Method:
+			default:
+			}
+			resp, _ := json.Marshal(kongproto.ResponseMessage{
+				Type:    "response",
+				ID:      req.ID,
+				Payload: json.RawMessage(`{}`),
+			})
+			if err := ws.WriteText(resp); err != nil {
+				return
+			}
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return strings.TrimPrefix(srv.URL, "http://"), methods
+}

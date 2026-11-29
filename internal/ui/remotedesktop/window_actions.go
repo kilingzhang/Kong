@@ -1,4 +1,4 @@
-package main
+package remotedesktop
 
 import (
 	"context"
@@ -62,7 +62,7 @@ func applyOptimisticRDWindowAction(st *remoteDesktopState, pid int, windowID uin
 	}
 }
 
-func (a *app) finishOfflineRDWindowAction(st *remoteDesktopState, pid int, windowID uint32, action string, tx locales.Messages) {
+func (r *Controller) finishOfflineRDWindowAction(st *remoteDesktopState, pid int, windowID uint32, action string, tx locales.Messages) {
 	switch action {
 	case "close":
 		if windowID != 0 {
@@ -73,12 +73,12 @@ func (a *app) finishOfflineRDWindowAction(st *remoteDesktopState, pid int, windo
 		delete(st.appStage.appQuittingPIDs, pid)
 		remoteDesktopForgetApp(st, pid)
 	case "put_back":
-		a.remoteDesktopShowToast(tx.RemoteDesktopAppToastRestored())
+		r.remoteDesktopShowToast(tx.RemoteDesktopAppToastRestored())
 	}
 }
 
-func (a *app) rollbackFailedRDWindowAction(m rdWindowActionMeta, err error) {
-	a.remoteDesktopApply(m.gen, func(cur *remoteDesktopState) {
+func (r *Controller) rollbackFailedRDWindowAction(m rdWindowActionMeta, err error) {
+	r.remoteDesktopApply(m.gen, func(cur *remoteDesktopState) {
 		switch m.action {
 		case "close":
 			delete(cur.appStage.appClosingWinIDs, m.windowID)
@@ -99,7 +99,7 @@ func (a *app) rollbackFailedRDWindowAction(m rdWindowActionMeta, err error) {
 	})
 }
 
-func (a *app) watchRDWindowCloseDialog(m rdWindowActionMeta) {
+func (r *Controller) watchRDWindowCloseDialog(m rdWindowActionMeta) {
 	deadline := time.Now().Add(5 * time.Second)
 	var askedID uint32
 	var answeredAt time.Time
@@ -130,7 +130,7 @@ func (a *app) watchRDWindowCloseDialog(m rdWindowActionMeta) {
 			}
 		}
 		if !stillOpen {
-			a.remoteDesktopApply(m.gen, func(cur *remoteDesktopState) {
+			r.remoteDesktopApply(m.gen, func(cur *remoteDesktopState) {
 				delete(cur.appStage.appClosingWinIDs, m.windowID)
 				wasActive := cur.appLib.activeAppWindow != nil && cur.appLib.activeAppWindow.ID == m.windowID
 				remoteDesktopForgetWindow(cur, m.windowID)
@@ -146,12 +146,12 @@ func (a *app) watchRDWindowCloseDialog(m rdWindowActionMeta) {
 			answeredAt = time.Time{}
 			if askingWin.ID != askedID {
 				askedID = askingWin.ID
-				a.remoteDesktopApply(m.gen, func(cur *remoteDesktopState) {
+				r.remoteDesktopApply(m.gen, func(cur *remoteDesktopState) {
 					if cur.appLib.appModeHome {
 						cur.appLib.appModeHome = false
-						a.syncRemoteDesktopNativeInteraction()
+						r.syncRemoteDesktopNativeInteraction()
 					}
-					a.remoteDesktopShowToast(fmt.Sprintf(m.tx.RemoteDesktopAppDialogToast(), m.appName))
+					r.remoteDesktopShowToast(fmt.Sprintf(m.tx.RemoteDesktopAppDialogToast(), m.appName))
 				})
 			}
 			continue
@@ -161,7 +161,7 @@ func (a *app) watchRDWindowCloseDialog(m rdWindowActionMeta) {
 				answeredAt = time.Now()
 			}
 			if time.Since(answeredAt) >= 2*time.Second {
-				a.remoteDesktopApply(m.gen, func(cur *remoteDesktopState) {
+				r.remoteDesktopApply(m.gen, func(cur *remoteDesktopState) {
 					delete(cur.appStage.appClosingWinIDs, m.windowID)
 				})
 				return
@@ -172,13 +172,13 @@ func (a *app) watchRDWindowCloseDialog(m rdWindowActionMeta) {
 			break
 		}
 	}
-	a.remoteDesktopApply(m.gen, func(cur *remoteDesktopState) {
+	r.remoteDesktopApply(m.gen, func(cur *remoteDesktopState) {
 		delete(cur.appStage.appClosingWinIDs, m.windowID)
 		remoteDesktopSetAppNotice(cur, "error", fmt.Sprintf(m.tx.RemoteDesktopAppNoticeWindowUnresponsive(), m.appName), "", 0, "")
 	})
 }
 
-func (a *app) watchRDAppQuitDialog(m rdWindowActionMeta) {
+func (r *Controller) watchRDAppQuitDialog(m rdWindowActionMeta) {
 	deadline := time.Now().Add(10 * time.Second)
 	var askedID uint32
 	var answeredAt time.Time
@@ -208,7 +208,7 @@ func (a *app) watchRDAppQuitDialog(m rdWindowActionMeta) {
 			}
 		}
 		if !stillRunning {
-			a.remoteDesktopApply(m.gen, func(cur *remoteDesktopState) {
+			r.remoteDesktopApply(m.gen, func(cur *remoteDesktopState) {
 				delete(cur.appStage.appQuittingPIDs, m.pid)
 				if cur.appStage.appNoticeKind == "quit_stalled" && cur.appStage.appNoticePID == m.pid {
 					remoteDesktopClearAppNotice(cur)
@@ -236,12 +236,12 @@ func (a *app) watchRDAppQuitDialog(m rdWindowActionMeta) {
 			answeredAt = time.Time{}
 			if askingWin.ID != askedID {
 				askedID = askingWin.ID
-				a.remoteDesktopApply(m.gen, func(cur *remoteDesktopState) {
+				r.remoteDesktopApply(m.gen, func(cur *remoteDesktopState) {
 					if cur.appLib.appModeHome {
 						cur.appLib.appModeHome = false
-						a.syncRemoteDesktopNativeInteraction()
+						r.syncRemoteDesktopNativeInteraction()
 					}
-					a.remoteDesktopShowToast(fmt.Sprintf(m.tx.RemoteDesktopAppDialogToast(), m.appName))
+					r.remoteDesktopShowToast(fmt.Sprintf(m.tx.RemoteDesktopAppDialogToast(), m.appName))
 				})
 			}
 			continue
@@ -251,7 +251,7 @@ func (a *app) watchRDAppQuitDialog(m rdWindowActionMeta) {
 				answeredAt = time.Now()
 			}
 			if time.Since(answeredAt) >= 2*time.Second {
-				a.remoteDesktopApply(m.gen, func(cur *remoteDesktopState) {
+				r.remoteDesktopApply(m.gen, func(cur *remoteDesktopState) {
 					delete(cur.appStage.appQuittingPIDs, m.pid)
 				})
 				return
@@ -262,7 +262,7 @@ func (a *app) watchRDAppQuitDialog(m rdWindowActionMeta) {
 			break
 		}
 	}
-	a.remoteDesktopApply(m.gen, func(cur *remoteDesktopState) {
+	r.remoteDesktopApply(m.gen, func(cur *remoteDesktopState) {
 		delete(cur.appStage.appQuittingPIDs, m.pid)
 		remoteDesktopSetAppNotice(
 			cur, "quit_stalled",
@@ -291,7 +291,7 @@ func (a *app) watchRDAppQuitDialog(m rdWindowActionMeta) {
 			}
 		}
 		if !stillRunning {
-			a.remoteDesktopApply(m.gen, func(cur *remoteDesktopState) {
+			r.remoteDesktopApply(m.gen, func(cur *remoteDesktopState) {
 				delete(cur.appStage.appQuittingPIDs, m.pid)
 				if cur.appStage.appNoticeKind == "quit_stalled" && cur.appStage.appNoticePID == m.pid {
 					remoteDesktopClearAppNotice(cur)

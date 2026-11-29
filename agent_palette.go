@@ -344,11 +344,11 @@ func (a *app) appendPaletteActiveBlockCommands(
 		if chatBlk := a.resolveWorkspaceChatBlock(wl.activeWindow(), blkID); chatBlk != nil {
 			chatID := chatBlk.ID
 			desktopTitle := tx.PaletteCmdRemoteDesktop()
-			if hostRec, ok := a.sessionRemoteDesktopHost(chatBlk); ok && strings.TrimSpace(hostRec.Label) != "" {
+			if hostRec, ok := a.remoteDesktop().SessionHost(chatID); ok && strings.TrimSpace(hostRec.Label) != "" {
 				desktopTitle = tx.PaletteCmdRemoteDesktopHost(displayHostLabel(hostRec.Label))
 			}
 			addCmd("cmd-remote-desktop", desktopTitle, "", func() {
-				a.openRemoteDesktopForBlock(chatBlk)
+				a.remoteDesktop().OpenForBlock(chatID)
 			})
 			if _, root, _, hasProj := a.agentBlockEffectiveServerAndRoot(chatBlk); hasProj && root != "" {
 				addCmd("cmd-switch-branch", tx.PaletteCmdSwitchBranch(), "", func() {

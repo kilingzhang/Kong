@@ -1,4 +1,4 @@
-package main
+package remotedesktop
 
 import (
 	"context"
@@ -168,8 +168,8 @@ func absInt(v int) int {
 	return v
 }
 
-func (a *app) remoteDesktopToggleVirtualDisplay() {
-	st := a.remoteDesktopState()
+func (r *Controller) remoteDesktopToggleVirtualDisplay() {
+	st := r.remoteDesktopState()
 	if st.client == nil || st.busy {
 		return
 	}
@@ -195,9 +195,9 @@ func (a *app) remoteDesktopToggleVirtualDisplay() {
 			}
 		}
 		st.displays = filtered
-		a.remoteDesktopShowToast(a.msg().RemoteDesktopToastVirtualDisplayOff())
+		r.remoteDesktopShowToast(r.host.Msg().RemoteDesktopToastVirtualDisplayOff())
 		if fallback.Kind != "" {
-			a.startRemoteDesktopTarget(fallback, false)
+			r.startRemoteDesktopTarget(fallback, false)
 		}
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
@@ -208,7 +208,7 @@ func (a *app) remoteDesktopToggleVirtualDisplay() {
 	}
 	w, h := remoteDesktopVirtualDisplayLogicalSize(float64(st.viewportHUD.lastCanvasW), float64(st.viewportHUD.lastCanvasH))
 	st.busy = true
-	a.invalidateAllWindows()
+	r.host.InvalidateAllWindows()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
@@ -218,13 +218,13 @@ func (a *app) remoteDesktopToggleVirtualDisplay() {
 		if _, err := client.Call(ctx, "remotehost.display.virtual.ensure", map[string]any{
 			"width": w, "height": h, "hidpi": true,
 		}, &out); err != nil {
-			a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
+			r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
 				cur.busy = false
 				cur.errText = err.Error()
 			})
 			return
 		}
-		a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
+		r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
 			cur.busy = false
 			cur.avDisplay.virtualDisplayOn = true
 			cur.avDisplay.virtualDisplayID = out.Display.ID
@@ -243,14 +243,14 @@ func (a *app) remoteDesktopToggleVirtualDisplay() {
 			if !replaced {
 				cur.displays = append(cur.displays, out.Display)
 			}
-			a.remoteDesktopShowToast(a.msg().RemoteDesktopToastVirtualDisplayOn())
-			a.startRemoteDesktopTarget(kongproto.RemoteHostTarget{Kind: "display", DisplayID: out.Display.ID}, false)
+			r.remoteDesktopShowToast(r.host.Msg().RemoteDesktopToastVirtualDisplayOn())
+			r.startRemoteDesktopTarget(kongproto.RemoteHostTarget{Kind: "display", DisplayID: out.Display.ID}, false)
 		})
 	}()
 }
 
-func (a *app) remoteDesktopResizeVirtualDisplay(gen, resizeGen uint64, w, h int) {
-	a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
+func (r *Controller) remoteDesktopResizeVirtualDisplay(gen, resizeGen uint64, w, h int) {
+	r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
 		if !cur.avDisplay.virtualDisplayOn || cur.avDisplay.virtualDisplayID == 0 || cur.avDisplay.virtualResizeGen != resizeGen || cur.client == nil || cur.busy {
 			return
 		}
@@ -267,7 +267,7 @@ func (a *app) remoteDesktopResizeVirtualDisplay(gen, resizeGen uint64, w, h int)
 			}, &out); err != nil {
 				return
 			}
-			a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
+			r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
 				if !cur.avDisplay.virtualDisplayOn || cur.avDisplay.virtualResizeGen != resizeGen {
 					return
 				}
@@ -291,13 +291,13 @@ func (a *app) remoteDesktopResizeVirtualDisplay(gen, resizeGen uint64, w, h int)
 					}()
 					return
 				}
-				a.startRemoteDesktopTarget(kongproto.RemoteHostTarget{Kind: "display", DisplayID: out.Display.ID}, false)
+				r.startRemoteDesktopTarget(kongproto.RemoteHostTarget{Kind: "display", DisplayID: out.Display.ID}, false)
 			})
 		}()
 	})
 }
 
-func (a *app) remoteDesktopFetchDisplayModes(gen uint64, client *kongrpc.Client, displayID uint32) {
+func (r *Controller) remoteDesktopFetchDisplayModes(gen uint64, client *kongrpc.Client, displayID uint32) {
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancel()
 	var out struct {
@@ -306,7 +306,7 @@ func (a *app) remoteDesktopFetchDisplayModes(gen uint64, client *kongrpc.Client,
 	if _, err := client.Call(ctx, "remotehost.display.modes", map[string]any{"display_id": displayID}, &out); err != nil {
 		return
 	}
-	a.remoteDesktopApply(gen, func(st *remoteDesktopState) {
+	r.remoteDesktopApply(gen, func(st *remoteDesktopState) {
 		if st.target.Kind == "display" && st.target.DisplayID == displayID {
 			st.displayModes = out.Modes
 			st.displayModesID = displayID
@@ -314,8 +314,8 @@ func (a *app) remoteDesktopFetchDisplayModes(gen uint64, client *kongrpc.Client,
 	})
 }
 
-func (a *app) remoteDesktopSetDisplayMode(displayID uint32, w, h int, hidpi bool) {
-	st := a.remoteDesktopState()
+func (r *Controller) remoteDesktopSetDisplayMode(displayID uint32, w, h int, hidpi bool) {
+	st := r.remoteDesktopState()
 	if st.client == nil || displayID == 0 {
 		return
 	}
@@ -327,13 +327,13 @@ func (a *app) remoteDesktopSetDisplayMode(displayID uint32, w, h int, hidpi bool
 		if _, err := client.Call(ctx, "remotehost.display.set_mode", map[string]any{
 			"display_id": displayID, "width": w, "height": h, "hidpi": hidpi,
 		}, nil); err == nil {
-			a.remoteDesktopFetchDisplayModes(gen, client, displayID)
+			r.remoteDesktopFetchDisplayModes(gen, client, displayID)
 		}
 	}()
 }
 
-func (a *app) remoteDesktopRestoreDisplayModes() {
-	st := a.remoteDesktopState()
+func (r *Controller) remoteDesktopRestoreDisplayModes() {
+	st := r.remoteDesktopState()
 	if st.client == nil {
 		return
 	}
@@ -344,13 +344,13 @@ func (a *app) remoteDesktopRestoreDisplayModes() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
 		if _, err := client.Call(ctx, "remotehost.display.restore_modes", map[string]any{}, nil); err == nil && displayID != 0 {
-			a.remoteDesktopFetchDisplayModes(gen, client, displayID)
+			r.remoteDesktopFetchDisplayModes(gen, client, displayID)
 		}
 	}()
 }
 
-func (a *app) remoteDesktopUploadDroppedFiles(paths []string) {
-	st := a.remoteDesktopState()
+func (r *Controller) remoteDesktopUploadDroppedFiles(paths []string) {
+	st := r.remoteDesktopState()
 	if st.client == nil || st.sessionID == "" || st.leaseID == "" || len(paths) == 0 {
 		return
 	}
@@ -383,18 +383,18 @@ func (a *app) remoteDesktopUploadDroppedFiles(paths []string) {
 			}
 			cancel()
 		}
-		a.remoteDesktopApply(gen, func(_ *remoteDesktopState) {
+		r.remoteDesktopApply(gen, func(_ *remoteDesktopState) {
 			if sent > 0 {
-				a.remoteDesktopShowToast(fmt.Sprintf(a.msg().RemoteDesktopDropSent(), sent))
+				r.remoteDesktopShowToast(fmt.Sprintf(r.host.Msg().RemoteDesktopDropSent(), sent))
 			} else {
-				a.remoteDesktopShowToast(a.msg().RemoteDesktopDropFailed())
+				r.remoteDesktopShowToast(r.host.Msg().RemoteDesktopDropFailed())
 			}
 		})
 	}()
 }
 
-func (a *app) remoteDesktopPullClipboardFromHost() {
-	st := a.remoteDesktopState()
+func (r *Controller) remoteDesktopPullClipboardFromHost() {
+	st := r.remoteDesktopState()
 	if st.stream == nil {
 		return
 	}
@@ -402,22 +402,22 @@ func (a *app) remoteDesktopPullClipboardFromHost() {
 	go func() { _ = stream.RequestClipboard() }()
 }
 
-func (a *app) remoteDesktopSendRightClickAtCursor() {
-	st := a.remoteDesktopState()
+func (r *Controller) remoteDesktopSendRightClickAtCursor() {
+	st := r.remoteDesktopState()
 	if st.leaseID == "" || st.target.Kind != "display" {
 		return
 	}
 	st.leaseInput.lastClickAt = time.Now()
 	mods := remoteDesktopEventModifiers(st, 0)
-	a.sendRemoteDesktopInput([]kongproto.RemoteHostInputEvent{
+	r.sendRemoteDesktopInput([]kongproto.RemoteHostInputEvent{
 		{Kind: "mouse_down", DisplayID: st.target.DisplayID, X: st.cursorClip.cursorNX, Y: st.cursorClip.cursorNY, Button: "right", Clicks: 1, Modifiers: mods},
 		{Kind: "mouse_up", DisplayID: st.target.DisplayID, X: st.cursorClip.cursorNX, Y: st.cursorClip.cursorNY, Button: "right", Clicks: 1, Modifiers: mods},
 	})
-	a.invalidateAllWindows()
+	r.host.InvalidateAllWindows()
 }
 
-func (a *app) remoteDesktopSendKeyTap(key string, extraMods ...string) {
-	st := a.remoteDesktopState()
+func (r *Controller) remoteDesktopSendKeyTap(key string, extraMods ...string) {
+	st := r.remoteDesktopState()
 	if st.leaseID == "" || st.target.Kind != "display" || key == "" {
 		return
 	}
@@ -433,98 +433,97 @@ func (a *app) remoteDesktopSendKeyTap(key string, extraMods ...string) {
 		}
 	}
 	if key == "v" && seen["cmd"] && !st.cursorClip.clipboardSyncDisabled {
-		a.remoteDesktopSyncClipboardToHost()
+		r.remoteDesktopSyncClipboardToHost()
 	}
-	a.sendRemoteDesktopInput([]kongproto.RemoteHostInputEvent{
+	r.sendRemoteDesktopInput([]kongproto.RemoteHostInputEvent{
 		{Kind: "key_down", DisplayID: st.target.DisplayID, Key: key, Modifiers: mods},
 		{Kind: "key_up", DisplayID: st.target.DisplayID, Key: key, Modifiers: mods},
 	})
-	a.remoteDesktopConsumeStickyModifiers()
+	r.remoteDesktopConsumeStickyModifiers()
 	if (key == "c" || key == "x") && seen["cmd"] && !st.cursorClip.clipboardSyncDisabled {
 		go func() {
 			time.Sleep(150 * time.Millisecond)
-			a.remoteDesktopPullClipboardFromHost()
+			r.remoteDesktopPullClipboardFromHost()
 		}()
 	}
 }
 
-func (a *app) remoteDesktopDispatchVirtualText(text string) {
-	st := a.remoteDesktopState()
+func (r *Controller) remoteDesktopDispatchVirtualText(text string) {
+	st := r.remoteDesktopState()
 	if st.leaseID == "" || st.target.Kind != "display" || text == "" {
 		return
 	}
 	hasSticky := st.softKB.modifiers["cmd"] || st.softKB.modifiers["ctrl"] || st.softKB.modifiers["alt"]
 	if hasSticky && utf8.RuneCountInString(text) == 1 {
-		r, _ := utf8.DecodeRuneInString(text)
-		lower := strings.ToLower(string(r))
-		if len(lower) == 1 && ((lower[0] >= 'a' && lower[0] <= 'z') || (lower[0] >= '0' && lower[0] <= '9') || strings.ContainsRune("-=[]\\;',./` ", r)) {
+		ru, _ := utf8.DecodeRuneInString(text)
+		lower := strings.ToLower(string(ru))
+		if len(lower) == 1 && ((lower[0] >= 'a' && lower[0] <= 'z') || (lower[0] >= '0' && lower[0] <= '9') || strings.ContainsRune("-=[]\\;',./` ", ru)) {
 			key := lower
 			if key == " " {
 				key = "space"
 			}
-			a.remoteDesktopSendKeyTap(key)
-			a.invalidateAllWindows()
+			r.remoteDesktopSendKeyTap(key)
+			r.host.InvalidateAllWindows()
 			return
 		}
 	}
-	a.sendRemoteDesktopInput([]kongproto.RemoteHostInputEvent{{
+	r.sendRemoteDesktopInput([]kongproto.RemoteHostInputEvent{{
 		Kind:      "text",
 		DisplayID: st.target.DisplayID,
 		Text:      text,
 	}})
-	a.remoteDesktopConsumeStickyModifiers()
+	r.remoteDesktopConsumeStickyModifiers()
 }
 
-func (a *app) remoteDesktopStepZoom(delta float64) {
-	st := a.remoteDesktopState()
+func (r *Controller) remoteDesktopStepZoom(delta float64) {
+	st := r.remoteDesktopState()
 	if st.svc != nil && st.codec.IsVideo() {
 		factor := 1.25
 		if delta < 0 {
 			factor = 0.8
 		}
 		_ = st.svc.StepZoom(factor)
-		a.invalidateAllWindows()
+		r.host.InvalidateAllWindows()
 		return
 	}
 	z := st.zoom
 	if z < 1 {
 		z = 1
 	}
-	a.remoteDesktopSetViewport(z+delta, st.softKB.panX, st.softKB.panY)
-	a.invalidateAllWindows()
+	r.remoteDesktopSetViewport(z+delta, st.softKB.panX, st.softKB.panY)
+	r.host.InvalidateAllWindows()
 }
 
-func (a *app) remoteDesktopSetQuality(q string) {
-	st := a.remoteDesktopState()
+func (r *Controller) remoteDesktopSetQuality(q string) {
+	st := r.remoteDesktopState()
 	if q == "" || st.quality == q {
 		return
 	}
 	st.quality = q
 	st.decoder.preferJPEG = false
 	if st.targetValid() && st.client != nil {
-		a.startRemoteDesktopTarget(st.target, false)
+		r.startRemoteDesktopTarget(st.target, false)
 	} else {
-		a.invalidateAllWindows()
+		r.host.InvalidateAllWindows()
 	}
 }
 
-func (a *app) remoteDesktopSetFPS(fps int) {
+func (r *Controller) remoteDesktopSetFPS(fps int) {
 	norm := remoteDesktopEffectiveMaxFPS(fps)
-	st := a.remoteDesktopState()
-	if st.decoder.targetFPS == norm && a.prefs.RemoteDesktop.MaxFPS == norm {
+	st := r.remoteDesktopState()
+	if st.decoder.targetFPS == norm && r.host.MaxFPS() == norm {
 		return
 	}
 	st.decoder.targetFPS = norm
-	a.prefs.RemoteDesktop.MaxFPS = norm
-	a.preferencesChanged()
+	r.host.SetMaxFPS(norm)
 	if st.quality == rdQualityLow {
 		st.quality = rdQualityHigh
 	}
 	st.decoder.preferJPEG = false
 	if st.targetValid() && st.client != nil {
-		a.startRemoteDesktopTarget(st.target, false)
+		r.startRemoteDesktopTarget(st.target, false)
 	} else {
-		a.invalidateAllWindows()
+		r.host.InvalidateAllWindows()
 	}
 }
 
@@ -663,10 +662,10 @@ func remoteDesktopChrome(p kit.Palette) rdChromePalette {
 	}
 }
 
-func (a *app) remoteDesktopUseMobileStage(c *ui.Context) bool {
+func (r *Controller) remoteDesktopUseMobileStage(c *ui.Context) bool {
 	// Never swap between desktop and mobile stages while resizing a desktop OS
 	// window (which would unmount/remount ui.NativeView mid-resize).
-	return !a.isDesktopPlatform()
+	return !r.host.IsDesktopPlatform()
 }
 
 func remoteDesktopWindowLabel(w kongproto.RemoteHostWindow, fallback string) string {
@@ -684,8 +683,8 @@ func remoteDesktopWindowLabel(w kongproto.RemoteHostWindow, fallback string) str
 	}
 }
 
-func (a *app) remoteDesktopActiveTargetLabel(tx locales.Messages) string {
-	st := a.remoteDesktopState()
+func (r *Controller) remoteDesktopActiveTargetLabel(tx locales.Messages) string {
+	st := r.remoteDesktopState()
 	switch st.target.Kind {
 	case "display":
 		for _, d := range st.displays {
@@ -709,8 +708,8 @@ func (a *app) remoteDesktopActiveTargetLabel(tx locales.Messages) string {
 	return tx.RemoteDesktopSwitchTarget()
 }
 
-func (a *app) remoteDesktopTelemetrySummary(tx locales.Messages) string {
-	st := a.remoteDesktopState()
+func (r *Controller) remoteDesktopTelemetrySummary(tx locales.Messages) string {
+	st := r.remoteDesktopState()
 	var parts []string
 	if st.codec != "" {
 		parts = append(parts, strings.ToUpper(string(st.codec)))
@@ -728,8 +727,8 @@ func (a *app) remoteDesktopTelemetrySummary(tx locales.Messages) string {
 	return strings.Join(parts, " · ")
 }
 
-func (a *app) remoteDesktopRouteSummary(tx locales.Messages) string {
-	st := a.remoteDesktopState()
+func (r *Controller) remoteDesktopRouteSummary(tx locales.Messages) string {
+	st := r.remoteDesktopState()
 	if st.decoder.transportName == "iroh_rtp" {
 		pathKind := st.decoder.irohPathKind
 		if pathKind == "" && st.client != nil {
@@ -748,8 +747,8 @@ func (a *app) remoteDesktopRouteSummary(tx locales.Messages) string {
 		if st.viewportHUD.hasRTT && st.viewportHUD.rttUs >= 120_000 {
 			return tx.RemoteDesktopRouteRelay()
 		}
-		if conn, ok := a.remoteConnSnapshot(st.recordID); ok && strings.Contains(strings.ToLower(conn.activeEndpoint), "p2p://") {
-			if conn.irohPathKind == "relay" {
+		if conn, ok := r.host.HostConnSnapshot(st.recordID); ok && strings.Contains(strings.ToLower(conn.ActiveEndpoint), "p2p://") {
+			if conn.IrohPathKind == "relay" {
 				return tx.RemoteDesktopRouteRelay()
 			}
 			return tx.RemoteDesktopRouteDirect()
@@ -759,12 +758,12 @@ func (a *app) remoteDesktopRouteSummary(tx locales.Messages) string {
 	return tx.RemoteDesktopRouteWS()
 }
 
-func (a *app) remoteDesktopRetryConnect() {
-	st := a.remoteDesktopState()
+func (r *Controller) remoteDesktopRetryConnect() {
+	st := r.remoteDesktopState()
 	if !st.open {
 		return
 	}
-	rec := a.remoteHostRecord(st.recordID)
+	rec := r.remoteHostRecord(st.recordID)
 	oldClient := st.client
 	oldSession := st.sessionID
 	oldLease := st.leaseID
@@ -781,9 +780,9 @@ func (a *app) remoteDesktopRetryConnect() {
 	st.switching = false
 	st.leaseInput.autoRecoverAttempts = 0
 	st.closeMenus()
-	stateDir := a.server.cfg.StateDir
-	a.syncRemoteDesktopNativeInteraction()
-	a.invalidateAllWindows()
+	stateDir := r.host.StateDir()
+	r.syncRemoteDesktopNativeInteraction()
+	r.host.InvalidateAllWindows()
 	go func() {
 		if oldClient != nil {
 			cCtx, cCancel := context.WithTimeout(context.Background(), 1200*time.Millisecond)
@@ -798,7 +797,7 @@ func (a *app) remoteDesktopRetryConnect() {
 			cCancel()
 			oldClient.Close(context.Background())
 		}
-		a.remoteDesktopConnectAsync(gen, a.desktopEndpointFor(rec), rec, stateDir)
+		r.remoteDesktopConnectAsync(gen, r.desktopEndpointFor(rec), rec, stateDir)
 	}()
 }
 
@@ -806,15 +805,15 @@ func (a *app) remoteDesktopRetryConnect() {
 // Host Picker Dialog (for Local Sessions with Multiple Paired Macs)
 // ---------------------------------------------------------------------------
 
-func (a *app) remoteDesktopHostPickerDialog(c *ui.Context, p kit.Palette) {
-	st := a.remoteDesktopState()
+func (r *Controller) remoteDesktopHostPickerDialog(c *ui.Context, p kit.Palette) {
+	st := r.remoteDesktopState()
 	if !st.pickerOpen {
 		return
 	}
-	tx := a.tx(c)
+	tx := r.host.Tx(c)
 	t := c.Theme()
 	_, _, _, _, _, trackColor, _, popupColor := kit.SettingsSurfacesFor(t)
-	hosts := a.enabledRemoteHosts()
+	hosts := r.enabledRemoteHosts()
 
 	ui.DialogBase(c.Key("remote-desktop-picker"), &st.pickerOpen, func(backdrop, panel ui.Element) {
 		scrimAlpha := float32(.30)
@@ -826,14 +825,24 @@ func (a *app) remoteDesktopHostPickerDialog(c *ui.Context, p kit.Palette) {
 			borderAlpha = .18
 		}
 		backdrop.Background(ui.Hex("#000000").Alpha(scrimAlpha))
-		sheet, bodyMaxH := a.configureAdaptiveDialog(c, backdrop, panel, 420)
-		panel.Background(popupColor).Shadow(0, 20, 52, 0, ui.Hex("#000000").Alpha(shadowAlpha)).Gap(10).Clip()
 		closePicker := func() {
 			st.pickerOpen = false
-			a.invalidateAllWindows()
+			r.host.InvalidateAllWindows()
 		}
-		a.styleAdaptiveDialogPanel(c, panel, adaptiveDialogPanelOpts{sheet: sheet, borderColor: t.Text.Alpha(borderAlpha), desktopRadius: 13, topPad: 14, horizPad: 16, bottomPad: 14})
-		if a.bindAdaptiveSheetGesture(c, backdrop, panel, adaptiveSheetGestureArgs{key: "remote-desktop-picker", sheet: sheet, open: &st.pickerOpen, onDismiss: closePicker, baseAlpha: scrimAlpha, borderColor: t.Text.Alpha(borderAlpha)}) {
+		_, bodyMaxH, dismissed := r.host.BindAdaptiveDialog(c, backdrop, panel, AdaptiveDialogConfig{
+			Key:           "remote-desktop-picker",
+			MaxWidth:      420,
+			BorderColor:   t.Text.Alpha(borderAlpha),
+			DesktopRadius: 13,
+			TopPad:        14,
+			HorizPad:      16,
+			BottomPad:     14,
+			Open:          &st.pickerOpen,
+			OnDismiss:     closePicker,
+			BaseAlpha:     scrimAlpha,
+		})
+		panel.Background(popupColor).Shadow(0, 20, 52, 0, ui.Hex("#000000").Alpha(shadowAlpha)).Gap(10).Clip()
+		if dismissed {
 			return
 		}
 		panel.Children(func() {
@@ -843,19 +852,19 @@ func (a *app) remoteDesktopHostPickerDialog(c *ui.Context, p kit.Palette) {
 				ui.Text(c, tx.RemoteDesktopPickHostTitle()).Grow(1).MinWidth(0).FontSize(14).FontWeight(600).TextColor(p.Text).SingleLine()
 				kit.SettingsButton(c, "rd-picker-close", p, tx.RemoteDesktopClose()).OnClick(closePicker)
 			})
-			rowH := a.touchControlSize(c, 42)
+			rowH := r.host.TouchControlSize(c, 42)
 			ui.Scroll(c.Key("rd-picker-scroll")).FillWidth().MaxHeight(max(160, bodyMaxH)).Children(func() {
 				ui.Column(c).FillWidth().Gap(6).Children(func() {
 					for _, rec := range hosts {
 						hostRec := rec
-						conn, _ := a.remoteConnSnapshot(hostRec.ID)
-						label := displayHostLabel(hostRec.Label)
+						conn, _ := r.host.HostConnSnapshot(hostRec.ID)
+						label := kit.DisplayHostLabel(hostRec.Label)
 						if label == "" {
 							label = hostRec.ID
 						}
 						sub := ""
-						if conn.activeEndpoint != "" {
-							sub = conn.activeEndpoint
+						if conn.ActiveEndpoint != "" {
+							sub = conn.ActiveEndpoint
 						} else if len(hostRec.Endpoints) > 0 {
 							sub = hostRec.Endpoints[0]
 						}
@@ -871,9 +880,9 @@ func (a *app) remoteDesktopHostPickerDialog(c *ui.Context, p kit.Palette) {
 						btn.Children(func() {
 							ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
 								dotColor := p.Muted
-								if conn.connected {
+								if conn.Connected {
 									dotColor = p.Success
-								} else if conn.connecting {
+								} else if conn.Connecting {
 									dotColor = p.Accent
 								}
 								ui.Box(c).Size(8, 8).Radius(4).Background(dotColor).Shrink(0)
@@ -891,24 +900,24 @@ func (a *app) remoteDesktopHostPickerDialog(c *ui.Context, p kit.Palette) {
 							targetBlockID := st.connMeta.pickerTargetBlockID
 							st.pickerOpen = false
 							st.connMeta.pickerTargetBlockID = ""
-							if a.isDesktopPlatform() {
+							if r.host.IsDesktopPlatform() {
 								if targetBlockID == "" {
-									targetBlockID = a.remoteDesktopWorkspaceAnchorBlockID()
+									targetBlockID = r.remoteDesktopWorkspaceAnchorBlockID()
 								}
 								if targetBlockID != "" {
-									a.openRemoteDesktopHostEmbedded(hostRec, targetBlockID)
+									r.openRemoteDesktopHostEmbedded(hostRec, targetBlockID)
 									return
 								}
 							}
-							a.openRemoteDesktopHostInWindow(hostRec, false)
+							r.openRemoteDesktopHostInWindow(hostRec, false)
 						})
 					}
 				})
 			})
 			ui.Row(c).FillWidth().Justify(ui.End).Children(func() {
-				kit.SettingsButton(c, "rd-picker-manage", p, tx.RemoteDesktopManageDevices()).MinHeight(a.touchControlSize(c, 30)).OnClick(func() {
+				kit.SettingsButton(c, "rd-picker-manage", p, tx.RemoteDesktopManageDevices()).MinHeight(r.host.TouchControlSize(c, 30)).OnClick(func() {
 					st.pickerOpen = false
-					a.openSettingsCategory("devices")
+					r.host.OpenSettingsCategory("devices")
 				})
 			})
 		})
@@ -921,16 +930,16 @@ func (a *app) remoteDesktopHostPickerDialog(c *ui.Context, p kit.Palette) {
 
 // remoteDesktopWindowView renders the dedicated macOS Remote Desktop window
 // (Apple Screen Sharing / Parsec style: 40pt dark toolbar + edge-to-edge video).
-func (a *app) remoteDesktopWindowView(c *ui.Context) {
-	st := a.remoteDesktopState()
+func (r *Controller) remoteDesktopWindowView(c *ui.Context) {
+	st := r.remoteDesktopState()
 	if !st.open {
 		return
 	}
 	st.syncTelemetryFlags()
-	p := a.themePalette(c.Theme().Dark, kit.Colors(c.Theme().Dark))
-	tx := a.tx(c)
+	p := r.host.ThemePalette(c.Theme().Dark, kit.Colors(c.Theme().Dark))
+	tx := r.host.Tx(c)
 	services := c.Services()
 	st.cursorClip.readClipboard = services.ReadClipboard
 	st.cursorClip.writeClipboard = services.WriteClipboard
-	a.remoteDesktopDesktopStage(c, p, tx, true, func() { a.closeRemoteDesktop(true) })
+	r.remoteDesktopDesktopStage(c, p, tx, true, func() { r.closeRemoteDesktop(true) })
 }

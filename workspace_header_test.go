@@ -680,7 +680,26 @@ func TestRightPanelTabBarHorizontalScroll(t *testing.T) {
 		t.Fatalf("expected reusing off-screen Device tab to scroll left into view, X=%v MaxX=%v", rp.tabScroll.X, rp.tabScroll.MaxX)
 	}
 
-	saveRemoteHostSnapshot(t, tt, "09-right-panel-tabbar-hscroll-zh")
+	saveWorkspaceHeaderSnapshot(t, tt, "09-right-panel-tabbar-hscroll-zh")
+}
+
+func saveWorkspaceHeaderSnapshot(t *testing.T, tt *ui.Tester, name string) {
+	t.Helper()
+	renderDir := strings.TrimSpace(os.Getenv("KONG_RENDER_DIR"))
+	if renderDir == "" {
+		return
+	}
+	if err := os.MkdirAll(renderDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Create(filepath.Join(renderDir, name+".png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := png.Encode(f, tt.Image()); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestAgentChatHeaderForceRefresh(t *testing.T) {

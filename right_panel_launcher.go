@@ -367,10 +367,10 @@ func (a *app) buildRightPanelLauncherOptions(tx locales.Messages, rpID string, r
 	prAvail := rp.prOut.Available && rp.prOut.CurrentPR != nil
 	prsAvail := rp.prOut.Available && len(rp.prOut.PullRequests) > 0
 
-	rdAvail := ownerChat != nil && a.canQuickOpenRemoteDesktop(ownerChat)
+	rdAvail := ownerChat != nil && a.remoteDesktop().CanQuickOpen(ownerChat.ID)
 	rdTooltip := ""
 	if rdAvail {
-		rdTooltip = a.remoteDesktopTooltipForBlock(tx, ownerChat)
+		rdTooltip = a.remoteDesktop().TooltipForBlock(tx, ownerChat.ID)
 	}
 
 	sideReason := a.agentSideChatDisabledReason(tx, ownerChat)

@@ -211,7 +211,7 @@ func (a *app) renderRightPanelTabStrip(c *ui.Context, rc *rightPanelRenderCtx) {
 			if ev.Kind != ui.InputScroll || ev.Mods&ui.Shift != 0 || rp.tabScroll.MaxX <= 0.5 {
 				return false
 			}
-			ax, ay := absF(ev.DX), absF(ev.DY)
+			ax, ay := kit.AbsF(ev.DX), kit.AbsF(ev.DY)
 			if ay > ax && ev.DY != 0 {
 				next := rp.tabScroll.X + ev.DY
 				if next < 0 {
@@ -377,8 +377,8 @@ func (a *app) resolveRightPanelTabTitle(rc *rightPanelRenderCtx, surfItem *right
 	} else if surfItem.Kind == rpKindWire {
 		tabTitle = tx.RpSurfaceWireInspector()
 	} else if surfItem.Kind == rpKindRemoteDesktop {
-		if st := a.remoteDesktopState(); st.open && st.connMeta.embeddedRPBlockID == blk.ID && st.connMeta.embeddedSurfaceID == surfItem.ID && strings.TrimSpace(st.label) != "" {
-			tabTitle = strings.TrimSpace(st.label)
+		if lbl, ok := a.remoteDesktop().EmbeddedTitle(blk.ID, surfItem.ID); ok {
+			tabTitle = lbl
 		} else if strings.TrimSpace(tabTitle) == "" {
 			tabTitle = tx.RpSurfaceRemoteDesktop()
 		}
@@ -398,11 +398,11 @@ func (a *app) attachRightPanelTabContextMenu(
 	p, tx, win, blk, rp := rc.p, rc.tx, rc.win, rc.blk, rc.rp
 	var tabItems []phoneActionSheetItem
 	if surfItem.Kind == rpKindRemoteDesktop {
-		if st := a.remoteDesktopState(); st.open && st.connMeta.embeddedRPBlockID == blk.ID && st.connMeta.embeddedSurfaceID == surfItem.ID {
+		if a.remoteDesktop().IsEmbeddedAt(blk.ID, surfItem.ID) {
 			tabItems = append(tabItems,
 				phoneActionSheetItem{
 					label: tx.RemoteDesktopPopOutWindow(),
-					run:   func() { a.popOutRemoteDesktopToWindow() },
+					run:   func() { a.remoteDesktop().PopOutToWindow() },
 				},
 				phoneActionSheetItem{separator: true},
 			)
