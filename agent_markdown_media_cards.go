@@ -113,7 +113,7 @@ func (a *app) renderActiveMarkdownVideoCard(c *ui.Context, m inlineVideoCardMeta
 	buffering := player.Buffering()
 	playing := player.Playing()
 	if !ready || buffering {
-		c.After(filePreviewVideoPollDelay)
+		c.After(kit.FilePreviewVideoPollDelay)
 	}
 
 	stage := ui.ButtonBase(c.Key("md-video-stage-" + cardKey)).
@@ -137,7 +137,7 @@ func (a *app) renderActiveMarkdownVideoCard(c *ui.Context, m inlineVideoCardMeta
 			player.Pause()
 		} else {
 			a.agentStopAudioPlayback()
-			a.pauseAllVideoPreviews()
+			a.explorer().PauseAllVideoPreviews()
 			player.Play()
 		}
 		c.Services().Invalidate()
@@ -225,13 +225,13 @@ func (a *app) renderActiveMarkdownVideoControls(c *ui.Context, m inlineVideoCard
 				player.Pause()
 			} else {
 				a.agentStopAudioPlayback()
-				a.pauseAllVideoPreviews()
+				a.explorer().PauseAllVideoPreviews()
 				player.Play()
 			}
 			c.Services().Invalidate()
 		})
 
-		ui.Text(c, formatMediaClock(pos)).Font(a.monoFontFamily()).FontSize(a.scaledCardMonoFont(10.5)).
+		ui.Text(c, kit.FormatMediaClock(pos)).Font(a.monoFontFamily()).FontSize(a.scaledCardMonoFont(10.5)).
 			TextColor(p.Muted).FontFeatures("tnum").SingleLine().Shrink(0)
 
 		scrub := ui.ButtonBase(c.Key("md-video-scrub-" + cardKey)).
@@ -271,7 +271,7 @@ func (a *app) renderActiveMarkdownVideoControls(c *ui.Context, m inlineVideoCard
 		}
 		scrub.OnClick(seekAtPointer)
 
-		ui.Text(c, formatMediaClock(dur)).Font(a.monoFontFamily()).FontSize(a.scaledCardMonoFont(10.5)).
+		ui.Text(c, kit.FormatMediaClock(dur)).Font(a.monoFontFamily()).FontSize(a.scaledCardMonoFont(10.5)).
 			TextColor(p.Muted).FontFeatures("tnum").SingleLine().Shrink(0)
 
 		muteLabel := tx.FilePreviewVideoMute()
@@ -280,7 +280,7 @@ func (a *app) renderActiveMarkdownVideoControls(c *ui.Context, m inlineVideoCard
 		}
 		muteBtn := ui.ButtonBase(c.Key("md-video-mute-"+cardKey)).
 			Size(26, 26).Radius(6).Center().Shrink(0).Label(muteLabel).Tooltip(muteLabel)
-		styleMediaToggle(p, muteBtn, muted)
+		kit.StyleMediaToggle(p, muteBtn, muted)
 		muteBtn.Children(func() {
 			icon := kit.SpeakerLoudIcon
 			if muted {
@@ -295,7 +295,7 @@ func (a *app) renderActiveMarkdownVideoControls(c *ui.Context, m inlineVideoCard
 
 		loopBtn := ui.ButtonBase(c.Key("md-video-loop-"+cardKey)).
 			Size(26, 26).Radius(6).Center().Shrink(0).Label(tx.FilePreviewVideoLoop()).Tooltip(tx.FilePreviewVideoLoop())
-		styleMediaToggle(p, loopBtn, loop)
+		kit.StyleMediaToggle(p, loopBtn, loop)
 		loopBtn.Children(func() {
 			kit.LoopIcon.StandardView(c, p.Muted)
 		})
@@ -383,9 +383,9 @@ func (a *app) renderIdleMarkdownVideoCard(c *ui.Context, m inlineVideoCardMeta) 
 			meta := fileName
 			if item.size > 0 {
 				if title != fileName {
-					meta = fmt.Sprintf("%s · %s", fileName, formatByteSize(item.size))
+					meta = fmt.Sprintf("%s · %s", fileName, kit.FormatByteSize(item.size))
 				} else {
-					meta = formatByteSize(item.size)
+					meta = kit.FormatByteSize(item.size)
 				}
 			}
 			if hasErr {
@@ -472,7 +472,7 @@ func (a *app) renderInlineMarkdownVideoCard(c *ui.Context, args inlineMarkdownMe
 	}
 	openInSplit := func() {
 		a.pauseInlineMarkdownVideo()
-		a.openFilePreviewFromBlock(blockID, baseDir, filePreviewTarget{Path: item.resolved, ServerID: serverID})
+		a.explorer().OpenFilePreviewFromBlock(blockID, baseDir, kit.FilePreviewTarget{Path: item.resolved, ServerID: serverID})
 		c.Services().Invalidate()
 	}
 	meta := inlineVideoCardMeta{
@@ -591,11 +591,11 @@ func (a *app) renderInlineMarkdownAudioCard(c *ui.Context, args inlineMarkdownMe
 					Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 				clockText := ""
 				if active && dur > 0 {
-					clockText = agentFormatAudioClock(pos) + " / " + agentFormatAudioClock(dur)
+					clockText = kit.FormatAudioClock(pos) + " / " + kit.FormatAudioClock(dur)
 				} else if dur > 0 {
-					clockText = agentFormatAudioClock(dur)
+					clockText = kit.FormatAudioClock(dur)
 				} else if active {
-					clockText = agentFormatAudioClock(pos)
+					clockText = kit.FormatAudioClock(pos)
 				}
 				if clockText != "" {
 					ui.Text(c, clockText).Font(a.monoFontFamily()).FontSize(10.5).FontFeatures("tnum").
@@ -643,7 +643,7 @@ func (a *app) renderInlineMarkdownAudioCard(c *ui.Context, args inlineMarkdownMe
 				kit.ExternalOpenIcon.StandardView(c, tones.Secondary)
 			})
 			splitBtn.OnClick(func() {
-				a.openFilePreviewFromBlock(blockID, baseDir, filePreviewTarget{Path: item.resolved, ServerID: serverID})
+				a.explorer().OpenFilePreviewFromBlock(blockID, baseDir, kit.FilePreviewTarget{Path: item.resolved, ServerID: serverID})
 				c.Services().Invalidate()
 			})
 		}

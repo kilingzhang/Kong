@@ -31,7 +31,7 @@ type agentRollbackFile struct {
 	Additions  int
 	Deletions  int
 	Changes    []agentproto.FileChangeMeta
-	Rows       []agentDiffRow
+	Rows       []kit.DiffRow
 	RowsLoaded bool
 	Truncated  int
 }

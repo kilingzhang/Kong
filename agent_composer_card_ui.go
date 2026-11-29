@@ -118,7 +118,7 @@ func (a *app) renderComposerToolbarRow(c *ui.Context, fc *composerRenderCtx, pop
 				hideKB.Background(p.Pressed)
 			}
 			hideKB.Children(func() {
-				renderAgentDisclosureChevron(c, 12, 1, 90, tones.Secondary)
+				kit.RenderDisclosureChevron(c, 12, 1, 90, tones.Secondary)
 			})
 			hideKB.OnClick(func() {
 				a.touchHapticLight(c)
@@ -724,7 +724,7 @@ func (a *app) renderAgentBottomContextStrip(c *ui.Context, args agentBottomConte
 					hideKB.Background(p.SurfaceSubtle)
 				}
 				hideKB.Children(func() {
-					renderAgentDisclosureChevron(c, 12, 1, 90, tones.Secondary)
+					kit.RenderDisclosureChevron(c, 12, 1, 90, tones.Secondary)
 				})
 				hideKB.OnClick(func() {
 					a.blurFocusedInputs(c)

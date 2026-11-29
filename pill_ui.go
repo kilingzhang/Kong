@@ -297,57 +297,11 @@ func (a *app) applyPillButtonSurface(btn ui.Element, c *ui.Context, p kit.Palett
 	return btn
 }
 
-// stylePillControl applies Lenso's pillControl surface: 12% / 18% / 24% tone
-// alpha, 0.94 press scale, disabled dimming, and optional pillAppear entrance.
-func stylePillControl(c *ui.Context, btn ui.Element, tone ui.Color, disabled, disableMotion, dynamicAppear bool) ui.Element {
-	if disabled {
-		btn.Background(tone.Alpha(0.12)).Opacity(0.4)
-		btn.Jump("pill-press", 1)
-		return btn
-	}
-	switch {
-	case btn.Pressed():
-		btn.Background(tone.Alpha(0.24))
-	case btn.Hovered():
-		btn.Background(tone.Alpha(0.18))
-	default:
-		btn.Background(tone.Alpha(0.12))
-	}
-
-	pressTarget := float32(1)
-	if btn.Pressed() {
-		pressTarget = 0.94
-	}
-	pressScale := float32(1)
-	if disableMotion {
-		pressScale = btn.Jump("pill-press", pressTarget)
-	} else {
-		pressScale = btn.AnimateTo("pill-press", pressTarget, pillPressAnim)
-	}
-
-	appearScale := float32(1)
-	if dynamicAppear && !disableMotion {
-		born := ui.Local(btn, "pill-appear-at", func() time.Time { return c.Now() })
-		elapsed := c.Now().Sub(*born).Seconds() / pillAppearDuration.Seconds()
-		if elapsed < 1 {
-			u := pillFluidEase(clamp01f(float32(elapsed)))
-			appearScale = 0.86 + 0.14*u
-			btn.Opacity(u).Blur(2 * (1 - u))
-			c.AnimationFrame()
-		}
-	}
-
-	if totalScale := pressScale * appearScale; totalScale != 1 {
-		btn.Scale(totalScale, totalScale)
-	}
-	return btn
-}
-
 func renderPillActionControl(c *ui.Context, key, label string, tone ui.Color, disableMotion, dynamicAppear bool, onClick func()) ui.Element {
 	btn := ui.ButtonBase(c.Key(key)).
 		Height(pillControlHeight).Padding(0, 10).Radius(pillControlHeight / 2).
 		Center().Shrink(0).Label(label)
-	stylePillControl(c, btn, tone, false, disableMotion, dynamicAppear)
+	kit.StylePillControl(c, btn, tone, false, disableMotion, dynamicAppear)
 	btn.Children(func() {
 		ui.Text(c, label).FontSize(13).FontWeight(500).TextColor(tone).SingleLine()
 	})
@@ -376,7 +330,7 @@ func renderPillCloseControl(c *ui.Context, o pillCloseControlOpts) ui.Element {
 	if hasPrevAction {
 		btn.Margin(0, 0, 0, pillCloseJoinMargin)
 	}
-	stylePillControl(c, btn, tone, false, disableMotion, dynamicAppear)
+	kit.StylePillControl(c, btn, tone, false, disableMotion, dynamicAppear)
 	btn.Children(func() {
 		kit.CloseIcon.StandardView(c, tone)
 	})

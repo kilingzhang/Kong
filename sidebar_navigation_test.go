@@ -630,7 +630,7 @@ func TestSidebarHeaderNewSessionAndPickerPopover(t *testing.T) {
 		t.Fatal(err)
 	}
 	chatID := a.ensureLayout().activeWindow().FocusedBlockID
-	a.openFilePreviewFromBlock(chatID, env.proj1.RootPath, filePreviewTarget{Path: sampleFile})
+	a.explorer().OpenFilePreviewFromBlock(chatID, env.proj1.RootPath, kit.FilePreviewTarget{Path: sampleFile})
 	tt.Frame()
 	if previewBlk := a.ensureLayout().Blocks[a.ensureLayout().activeWindow().FocusedBlockID]; previewBlk == nil || previewBlk.Kind != blockKindFilePreview {
 		t.Fatalf("expected split file preview pane to be focused before clicking New chat, got %+v", previewBlk)
@@ -1114,7 +1114,7 @@ func TestWorkspaceNavigationBackForwardSwipeAndModes(t *testing.T) {
 	if err := os.WriteFile(previewFile, []byte("# Kong Navigation Test\nline 2\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	a.openFilePreviewFromBlock("", env.proj1.RootPath, filePreviewTarget{Path: previewFile, Line: 2})
+	a.explorer().OpenFilePreviewFromBlock("", env.proj1.RootPath, kit.FilePreviewTarget{Path: previewFile, Line: 2})
 	tt.Frame()
 	click(t, tt, "Update Navigation Spec")
 	tt.Frame()

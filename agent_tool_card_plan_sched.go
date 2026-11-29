@@ -18,11 +18,11 @@ func (a *app) prepareAgentImageViewCard(c *ui.Context, args agentToolCardPrepArg
 	if view == nil || view.target.Path == "" {
 		return agentToolCardPrep{}
 	}
-	rel := firstNonEmpty(agentRelPath(projectRoot, item.Query), item.Query)
+	rel := kit.FirstNonEmptyString(kit.RelPath(projectRoot, item.Query), item.Query)
 	target := view.target
 	services := c.Services()
 	openSplit := func() {
-		a.openFilePreviewFromBlock(blockID, projectRoot, target)
+		a.explorer().OpenFilePreviewFromBlock(blockID, projectRoot, target)
 		services.Invalidate()
 	}
 	itemKey := agentItemKey(item)
@@ -75,7 +75,7 @@ func (a *app) prepareAgentImageViewCard(c *ui.Context, args agentToolCardPrepArg
 			if thumb.w > 0 && thumb.h > 0 {
 				meta := strconv.Itoa(thumb.w) + "×" + strconv.Itoa(thumb.h)
 				if thumb.size > 0 {
-					meta += " · " + formatByteSize(thumb.size)
+					meta += " · " + kit.FormatByteSize(thumb.size)
 				}
 				ui.Text(c, meta).Font(a.monoFontFamily()).FontSize(a.scaledCardMonoFont(10)).TextColor(tones.Tertiary).FontFeatures("tnum").SingleLine()
 			}
@@ -128,7 +128,7 @@ func parseAgentPlanBody(body string) (notes string, steps []agentPlanStep) {
 		{"[~] ", "doing"},
 		{"[ ] ", "todo"},
 	}
-	for _, raw := range agentSplitLines(body) {
+	for _, raw := range kit.SplitLines(body) {
 		cleaned := stripPlanStepListPrefix(strings.TrimSpace(raw))
 		matched := false
 		for _, m := range markers {
@@ -216,7 +216,7 @@ func parseMarkdownHeadingLine(line string) (text string, empty bool, ok bool) {
 
 func proposedPlanTitle(planMarkdown string) string {
 	fence := ""
-	for _, raw := range agentSplitLines(planMarkdown) {
+	for _, raw := range kit.SplitLines(planMarkdown) {
 		marker, info, isFence := matchMarkdownFenceLine(raw)
 		if fence != "" {
 			if isFence && marker[0] == fence[0] && len(marker) >= len(fence) && strings.TrimSpace(info) == "" {
@@ -319,7 +319,7 @@ func (a *app) prepareAgentPlanCard(
 				displayed = stripped
 			}
 		}
-		rawLines := agentSplitLines(displayed)
+		rawLines := kit.SplitLines(displayed)
 		hasMore := len(rawLines) > 10
 		hidden := 0
 		if hasMore {
@@ -406,8 +406,8 @@ func (a *app) prepareAgentCollabCard(
 	cardMdOpts *markdown.Options, item *agentRenderItem,
 ) agentToolCardPrep {
 	itemKey := agentItemKey(item)
-	promptLines := agentSplitLines(item.Text)
-	outLines := agentSplitLines(item.Output)
+	promptLines := kit.SplitLines(item.Text)
+	outLines := kit.SplitLines(item.Output)
 	subagents := item.Subagents
 	pWin := computeAgentLineWindow(len(promptLines), 4, 0, 1)
 	oWin := computeAgentLineWindow(len(outLines), 4, 0, 1)
@@ -415,7 +415,7 @@ func (a *app) prepareAgentCollabCard(
 	hidden := pWin.hiddenCount + oWin.hiddenCount + sWin.hiddenCount
 	hasMore := hidden > 0
 
-	copyPayload := firstNonEmpty(strings.TrimRight(item.Output, "\r\n"), strings.TrimRight(item.Text, "\r\n"))
+	copyPayload := kit.FirstNonEmptyString(strings.TrimRight(item.Output, "\r\n"), strings.TrimRight(item.Text, "\r\n"))
 	var actions []agentToolCardAction
 	if copyAct, ok := agentToolCopyAction("collab-"+itemKey, tx.AgentCopyOutput(), copyPayload); ok {
 		actions = append(actions, copyAct)
@@ -465,7 +465,7 @@ func (a *app) prepareAgentCollabCard(
 					renderToolCardSectionTitle(c, tones, tx.AgentToolSectionSubagents())
 					for i := 0; i < sw.headEnd; i++ {
 						sa := subagents[i]
-						name := firstNonEmpty(sa.Role, sa.AgentPath, sa.ThreadID, "agent")
+						name := kit.FirstNonEmptyString(sa.Role, sa.AgentPath, sa.ThreadID, "agent")
 						status := strings.TrimSpace(sa.Status)
 						if status == "" {
 							status = "running"
@@ -498,7 +498,7 @@ func (a *app) prepareAgentCollabCard(
 									ui.Text(c, meta).Font(a.monoFontFamily()).FontSize(10).TextColor(tones.Tertiary).SingleLine().Shrink(0)
 								}
 								ui.Box(c).Grow(1).MinWidth(2)
-								renderToolCardBadge(c, badgeBg, badgeBorder, badgeFg, status, false)
+								kit.RenderToolCardBadge(c, badgeBg, badgeBorder, badgeFg, status, false)
 							})
 							if msg := strings.TrimSpace(sa.Message); msg != "" && len(outLines) == 0 {
 								txt := ui.Text(c, msg).FontSize(11).TextColor(tones.Secondary).FillWidth().MinWidth(0)
@@ -541,8 +541,8 @@ func (a *app) prepareAgentGenericCard(
 	c *ui.Context, tones agentTones, cardMdOpts *markdown.Options, item *agentRenderItem,
 ) agentToolCardPrep {
 	itemKey := agentItemKey(item)
-	body := firstNonEmpty(item.Output, item.Text)
-	lines := agentSplitLines(body)
+	body := kit.FirstNonEmptyString(item.Output, item.Text)
+	lines := kit.SplitLines(body)
 	if len(lines) == 0 {
 		return agentToolCardPrep{}
 	}

@@ -390,8 +390,10 @@ func TestAgentBatch1SlashReviewGoalForkRollbackAndDiffPreview(t *testing.T) {
 	}
 	a.agentOpenTurnDiffPreview(blkID, sess.ID, tx)
 	tt.Frame()
-	if len(a.paneMaps.filePreviews) == 0 {
+	if fpBlk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview); fpBlk == nil {
 		t.Fatalf("expected agentOpenTurnDiffPreview to open split FilePreview")
+	} else if _, ok := a.explorer().PreviewSnapshot(fpBlk.ID); !ok {
+		t.Fatalf("expected agentOpenTurnDiffPreview to populate FilePreview snapshot for %q", fpBlk.ID)
 	}
 
 	// 2. T3-style /goal command: the slash item seeds an editable native command

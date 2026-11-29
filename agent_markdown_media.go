@@ -38,18 +38,6 @@ const (
 	inlineMarkdownVideoCompactMaxHeight float32 = 220
 )
 
-// fitMediaBoxSize fits naturalW×naturalH inside maxW×maxH while preserving
-// aspect ratio and never upscaling beyond natural dimensions.
-func fitMediaBoxSize(naturalW, naturalH, maxW, maxH float32) (float32, float32) {
-	if naturalW <= 0 || naturalH <= 0 || maxW <= 0 || maxH <= 0 {
-		return 0, 0
-	}
-	scale := min(float32(1), maxW/naturalW, maxH/naturalH)
-	w := max(float32(1), float32(math.Round(float64(naturalW*scale))))
-	h := max(float32(1), float32(math.Round(float64(naturalH*scale))))
-	return w, h
-}
-
 func (a *app) inlineMarkdownImageBounds(c *ui.Context) (maxW, maxH float32) {
 	_, winH := c.Size()
 	if a != nil && a.viewport.WindowH > 0 {
@@ -174,9 +162,9 @@ func resolveMarkdownMediaCandidates(rawURL, baseDir string, remoteFS bool, match
 				}
 				return "~/" + filepath.ToSlash(filepath.Clean(suffix))
 			}
-			p = expandHomePath(p)
+			p = kit.ExpandHomePath(p)
 		} else if !remoteFS {
-			p = expandHomePath(p)
+			p = kit.ExpandHomePath(p)
 		}
 		if p == "" {
 			return ""
@@ -212,7 +200,7 @@ func resolveMarkdownMediaCandidates(rawURL, baseDir string, remoteFS bool, match
 			rawCandidates = append(rawCandidates, p)
 		}
 	} else {
-		if hasNonFileURLScheme(trimmed) || strings.HasPrefix(trimmed, "//") {
+		if kit.HasNonFileURLScheme(trimmed) || strings.HasPrefix(trimmed, "//") {
 			return nil
 		}
 		rawCandidates = append(rawCandidates, trimmed)
@@ -284,7 +272,7 @@ func (a *app) classifyMarkdownMediaDest(rawDest, baseDir string, remoteFS bool) 
 			exists:   true,
 		}, true
 	}
-	if candidates := resolveMarkdownMediaCandidates(trimmed, baseDir, remoteFS, isVideoPreviewExt); len(candidates) > 0 {
+	if candidates := resolveMarkdownMediaCandidates(trimmed, baseDir, remoteFS, kit.IsVideoPreviewExt); len(candidates) > 0 {
 		chosen := candidates[0]
 		var st agentInlineMediaStat
 		if !remoteFS {
@@ -305,7 +293,7 @@ func (a *app) classifyMarkdownMediaDest(rawDest, baseDir string, remoteFS bool) 
 			modTime:  st.modTime,
 		}, true
 	}
-	if candidates := resolveMarkdownMediaCandidates(trimmed, baseDir, remoteFS, isAudioPreviewExt); len(candidates) > 0 {
+	if candidates := resolveMarkdownMediaCandidates(trimmed, baseDir, remoteFS, kit.IsAudioPreviewExt); len(candidates) > 0 {
 		chosen := candidates[0]
 		var st agentInlineMediaStat
 		if !remoteFS {
@@ -406,7 +394,7 @@ func (a *app) toggleInlineMarkdownVideo(cardKey, path string, modTime time.Time)
 			iv.player.Pause()
 		} else {
 			a.agentStopAudioPlayback()
-			a.pauseAllVideoPreviews()
+			a.explorer().PauseAllVideoPreviews()
 			iv.player.Play()
 		}
 		a.invalidateAllWindows()
@@ -414,7 +402,7 @@ func (a *app) toggleInlineMarkdownVideo(cardKey, path string, modTime time.Time)
 	}
 
 	a.agentStopAudioPlayback()
-	a.pauseAllVideoPreviews()
+	a.explorer().PauseAllVideoPreviews()
 	a.closeInlineMarkdownVideo()
 
 	iv.key = cardKey
@@ -495,7 +483,7 @@ func (a *app) configureMarkdownMediaBlock(opts *markdown.Options, serverID, sour
 						}
 						w, h := ui.ImageSize(thumb.src)
 						maxW, maxH := a.inlineMarkdownImageBounds(mc)
-						dispW, dispH := fitMediaBoxSize(w, h, maxW, maxH)
+						dispW, dispH := kit.FitMediaBoxSize(w, h, maxW, maxH)
 						radius := float32(8)
 						if dispW > 0 && dispH > 0 {
 							radius = min(float32(8), max(float32(3), min(dispW, dispH)*0.2))

@@ -151,7 +151,7 @@ func detectAgentComposerTrigger(draft string, selStart, selEnd int) agentCompose
 
 func agentComposerFileIcon(path string) kit.IconRef {
 	if agentIsAudioPath(path) {
-		return agentAudioWaveIcon
+		return kit.AudioWaveIcon
 	}
 	if agentIsImagePath(path) {
 		return kit.FileImageIcon

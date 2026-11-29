@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"kong/internal/ui/kit"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -342,7 +343,7 @@ func (a *app) openRightPanelSurfaceInPane(rpID, anchorBlockID, kind, arg string,
 			return ""
 		}
 		_, root, _, _ := a.agentBlockEffectiveServerAndRoot(ownerChat)
-		if a.openFileInRightPanel(rpID, root, filePreviewTarget{Path: path}) {
+		if a.openFileInRightPanel(rpID, root, kit.FilePreviewTarget{Path: path}) {
 			return rp.activeSurfaceID
 		}
 		return ""
@@ -385,7 +386,7 @@ func (a *app) openRightPanelSurfaceInPane(rpID, anchorBlockID, kind, arg string,
 	return surf.ID
 }
 
-func (a *app) openFileInRightPanel(rpID string, projectRoot string, target filePreviewTarget) bool {
+func (a *app) openFileInRightPanel(rpID string, projectRoot string, target kit.FilePreviewTarget) bool {
 	wl := a.ensureLayout()
 	rpBlk := wl.Blocks[rpID]
 	if rpBlk == nil || rpBlk.Kind != blockKindRightPanel {
@@ -406,8 +407,7 @@ func (a *app) openFileInRightPanel(rpID string, projectRoot string, target fileP
 		if existing.Kind == rpKindFile && existing.FilePath == cleanPath && existing.SubBlockID != "" {
 			rp.activeSurfaceID = existing.ID
 			rp.revealSurfaceID = existing.ID
-			fp := a.ensureFilePreviewPane(existing.SubBlockID)
-			a.openPreviewTargetFromPane(existing.SubBlockID, fp, target, projectRoot)
+			a.explorer().OpenPreviewTarget(existing.SubBlockID, target, projectRoot)
 			a.invalidateAllWindows()
 			return true
 		}
@@ -418,8 +418,7 @@ func (a *app) openFileInRightPanel(rpID string, projectRoot string, target fileP
 	if target.ServerID == "" {
 		target.ServerID = serverIDForBlock(rpBlk)
 	}
-	fp := a.ensureFilePreviewPane(subBlk.ID)
-	a.openPreviewTargetFromPane(subBlk.ID, fp, target, projectRoot)
+	a.explorer().OpenPreviewTarget(subBlk.ID, target, projectRoot)
 
 	rp.nextSurfSeq++
 	surf := &rightPanelSurface{

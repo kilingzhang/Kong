@@ -6,6 +6,7 @@ import (
 	"errors"
 	"kong/internal/agentproto"
 	"kong/internal/kongproto"
+	"kong/internal/ui/kit"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -399,7 +400,7 @@ func (a *app) agentStartItemDetailPull(sessionID, turnID, itemID string, notifyI
 		a.invalidateAllWindows()
 	}
 	gen := a.serverGenFor(ownerSID)
-	effTurnID := firstNonEmpty(turnID, target.TurnID)
+	effTurnID := kit.FirstNonEmptyString(turnID, target.TurnID)
 	run := func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 		defer cancel()

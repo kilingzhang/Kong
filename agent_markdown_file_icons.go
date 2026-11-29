@@ -85,7 +85,7 @@ func agentMarkdownFileLinkColor(dest, projectRoot string, dark bool, p kit.Palet
 	if strings.TrimSpace(dest) == "" {
 		return ui.Color{}, false
 	}
-	if _, ok := parseFilePreviewTarget(dest, projectRoot); !ok {
+	if _, ok := kit.ParseFilePreviewTarget(dest, projectRoot); !ok {
 		return ui.Color{}, false
 	}
 	if dark {
@@ -98,7 +98,7 @@ func agentMarkdownFileLinkIcon(dest, projectRoot string, size float32, dark bool
 	if strings.TrimSpace(dest) == "" || size <= 0 {
 		return markdown.InlineObject{}, false
 	}
-	target, ok := parseFilePreviewTarget(dest, projectRoot)
+	target, ok := kit.ParseFilePreviewTarget(dest, projectRoot)
 	if !ok {
 		return markdown.InlineObject{}, false
 	}

@@ -720,7 +720,7 @@ func (a *app) attachAgentHeaderContextMenu(c *ui.Context, hdr ui.Element, args a
 		},
 		{
 			label: tx.LayoutSplitExplorer(),
-			run:   func() { a.openExplorerInWorkspace(blk.ID, "") },
+			run:   func() { a.explorer().OpenExplorerInWorkspace(blk.ID, "") },
 		},
 	}
 	if blk.SessionID != "" {

@@ -459,7 +459,7 @@ func (a *app) archiveSettingsGroupVirtual(c *ui.Context, args archiveSettingsGro
 	rowsTopY := sectionY + 38
 	const rowH = float32(52)
 	const ruleH = float32(1)
-	first, last, topH, botH, virtual := virtualRowRange(scrollY, viewH, rowsTopY, rowH, ruleH, len(group.sessions), max(float32(280), viewH*0.5))
+	first, last, topH, botH, virtual := kit.VirtualRowRange(scrollY, viewH, rowsTopY, rowH, ruleH, len(group.sessions), max(float32(280), viewH*0.5))
 	settingsCard(c, card, func() {
 		if !virtual {
 			for i, sess := range group.sessions {
@@ -579,10 +579,10 @@ func (a *app) archiveSettingsRow(
 }
 
 func (a *app) archiveSettingsMeta(c *ui.Context, tx locales.Messages, sess agentproto.Session) string {
-	archived := formatSidebarRelativeAge(tx, c.Now(), archivedSessionTime(sess))
+	archived := kit.FormatRelativeAge(tx, c.Now(), archivedSessionTime(sess))
 	meta := tx.ArchiveRowArchived(archived)
 	if sess.CreatedAt > 0 {
-		meta = tx.ArchiveRowMeta(archived, formatSidebarRelativeAge(tx, c.Now(), sess.CreatedAt))
+		meta = tx.ArchiveRowMeta(archived, kit.FormatRelativeAge(tx, c.Now(), sess.CreatedAt))
 	}
 	if sid, _ := splitServerEntityID(sess.ID); sid != localServerID {
 		if label := strings.TrimSpace(a.serverLabel(sid)); label != "" {

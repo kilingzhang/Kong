@@ -674,8 +674,8 @@ func (a *app) restoreCreationUISnapshot(path string) {
 			Blocks:         snap.Blocks,
 			nextID:         maxSuffix + 1,
 			onDeleteBlock: func(blockID string) {
-				a.destroyFilePreviewPane(blockID)
-				a.destroyExplorerPane(blockID)
+				a.explorer().DestroyFilePreviewPane(blockID)
+				a.explorer().DestroyExplorerPane(blockID)
 				a.destroyGitChangesPane(blockID)
 				a.destroyRightPanelPane(blockID)
 				delete(a.agent.panes, blockID)

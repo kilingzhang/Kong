@@ -219,7 +219,7 @@ func (a *app) buildAgentSearchSectionsAndNav(
 		if sec.file == "" {
 			continue
 		}
-		rel := firstNonEmpty(agentRelPath(projectRoot, sec.file), sec.file)
+		rel := kit.FirstNonEmptyString(kit.RelPath(projectRoot, sec.file), sec.file)
 		tgt, canOpen := a.agentResolveClickableFile(blockID, projectRoot, sec.file, sec.firstLine)
 		navEntries = append(navEntries, agentSectionNavEntry{
 			rel:     rel,
@@ -267,7 +267,7 @@ func (a *app) drawAgentSearchRow(c *ui.Context, rc agentSearchRenderCtx, row age
 	if row.file != "" {
 		lang = editor.LanguageFor(filepath.Base(row.file))
 	}
-	spans, _ := agentTokenizeLine(lang, rc.edTheme, 0, strings.TrimRight(row.code, "\r"), p.Text)
+	spans, _ := kit.TokenizeLine(lang, rc.edTheme, 0, strings.TrimRight(row.code, "\r"), p.Text)
 	tgt, canJump := a.agentResolveClickableFile(rc.blockID, rc.projectRoot, row.file, row.line)
 	drawMatchContent := func() {
 		ui.Box(c).Width(36).Shrink(0).Children(func() {
@@ -282,7 +282,7 @@ func (a *app) drawAgentSearchRow(c *ui.Context, rc agentSearchRenderCtx, row age
 	if canJump {
 		mBtn := ui.ButtonBase(c.Key(keyPrefix+"-m-"+strconv.Itoa(idx))).Padding(1.5, rPad, 1.5, 8).FillWidth().
 			Gap(8).AlignItems(ui.Start).Justify(ui.Start).MinWidth(0).
-			Label(firstNonEmpty(row.file, rc.headerTitle) + ":" + strconv.Itoa(row.line)).Tooltip(tx.FilePreviewOpenSplit())
+			Label(kit.FirstNonEmptyString(row.file, rc.headerTitle) + ":" + strconv.Itoa(row.line)).Tooltip(tx.FilePreviewOpenSplit())
 		if mBtn.Pressed() {
 			mBtn.Background(p.Pressed)
 		} else if mBtn.Hovered() {
@@ -290,7 +290,7 @@ func (a *app) drawAgentSearchRow(c *ui.Context, rc agentSearchRenderCtx, row age
 		}
 		mBtn.Children(drawMatchContent)
 		mBtn.OnClick(func() {
-			a.openFilePreviewFromBlock(rc.blockID, rc.projectRoot, tgt)
+			a.explorer().OpenFilePreviewFromBlock(rc.blockID, rc.projectRoot, tgt)
 			c.Services().Invalidate()
 		})
 		return
@@ -355,7 +355,7 @@ func (a *app) renderAgentSearchSlice(c *ui.Context, rc agentSearchRenderCtx, sta
 		row := rc.parsed[i]
 		if row.isMatch && row.file != "" && row.file != lastGroupFile {
 			lastGroupFile = row.file
-			rel := firstNonEmpty(agentRelPath(rc.projectRoot, row.file), row.file)
+			rel := kit.FirstNonEmptyString(kit.RelPath(rc.projectRoot, row.file), row.file)
 			tgt, canOpen := a.agentResolveClickableFile(rc.blockID, rc.projectRoot, row.file, row.line)
 			ui.Row(c.Key(keyPrefix+"-grp-"+strconv.Itoa(i))).Padding(4, rPad, 2, 8).FillWidth().MinWidth(0).Children(func() {
 				if canOpen {
@@ -378,7 +378,7 @@ func (a *app) renderAgentSearchSlice(c *ui.Context, rc agentSearchRenderCtx, sta
 						}
 					})
 					fBtn.OnClick(func() {
-						a.openFilePreviewFromBlock(rc.blockID, rc.projectRoot, tgt)
+						a.explorer().OpenFilePreviewFromBlock(rc.blockID, rc.projectRoot, tgt)
 						c.Services().Invalidate()
 					})
 				} else {

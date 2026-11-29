@@ -58,7 +58,7 @@ func (a *app) renderUserMessageSkillMentionChips(c *ui.Context, mc userMessageBo
 					})
 					mBtn.OnClick(func() {
 						tgt.ServerID = location.serverID
-						a.openFilePreviewFromBlock(location.blockID, location.projectRoot, tgt)
+						a.explorer().OpenFilePreviewFromBlock(location.blockID, location.projectRoot, tgt)
 						c.Services().Invalidate()
 					})
 				} else {
@@ -237,11 +237,11 @@ func (a *app) renderUserMessageAudioList(c *ui.Context, mc userMessageBodyRender
 
 							clockText := ""
 							if active && dur > 0 {
-								clockText = agentFormatAudioClock(pos) + " / " + agentFormatAudioClock(dur)
+								clockText = kit.FormatAudioClock(pos) + " / " + kit.FormatAudioClock(dur)
 							} else if dur > 0 {
-								clockText = agentFormatAudioClock(dur)
+								clockText = kit.FormatAudioClock(dur)
 							} else if active {
-								clockText = agentFormatAudioClock(pos)
+								clockText = kit.FormatAudioClock(pos)
 							}
 							if clockText != "" {
 								ui.Text(c, clockText).FontSize(10.5).FontFeatures("tnum").TextColor(tones.Secondary).SingleLine().Shrink(0)

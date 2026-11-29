@@ -12,7 +12,7 @@ type gitChangesFileDiffCache struct {
 	err       string
 	truncated bool
 	binary    bool
-	data      *patchPreviewData
+	data      *kit.PatchPreviewData
 	gen       uint64
 }
 
@@ -216,7 +216,7 @@ func (a *app) ensureGitChangesFileDiff(blockID string, gp *gitChangesPane, relPa
 		} else {
 			curEntry.err = ""
 			curEntry.truncated = out.Truncated
-			parsed := parsePatchPreview(out.Diff)
+			parsed := kit.ParsePatchPreview(out.Diff)
 			if len(parsed.Files) > 0 && parsed.Files[0].Status == "binary" {
 				curEntry.binary = true
 			}

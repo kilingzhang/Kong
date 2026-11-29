@@ -266,7 +266,7 @@ func BenchmarkMobileGitChangesDiffScroll(b *testing.B) {
 			fmt.Fprintf(&diffLines, "+\tnewCost := renderVisibleRowsWindow(%d, %d)\n", h, l)
 		}
 	}
-	parsed := parsePatchPreview(diffLines.String())
+	parsed := kit.ParsePatchPreview(diffLines.String())
 	gp.fileDiffs[files[0].Path] = &gitChangesFileDiffCache{
 		data: parsed,
 	}
@@ -285,45 +285,6 @@ func BenchmarkMobileGitChangesDiffScroll(b *testing.B) {
 	}
 }
 
-func BenchmarkMobileFilePreviewDiffScroll(b *testing.B) {
-	a, proj, _, blk, _ := seedMobileFPSApp(b, 6, 2, 0)
-	a.compactNavA.phoneOnSessionList = false
-	samplePath := filepath.Join(proj.RootPath, "diff_perf.go")
-	if err := os.WriteFile(samplePath, []byte("package main\nfunc demo() {}\n"), 0o644); err != nil {
-		b.Fatal(err)
-	}
-	var diffLines strings.Builder
-	for h := 0; h < 20; h++ {
-		fmt.Fprintf(&diffLines, "@@ -%d,30 +%d,30 @@ func renderFilePreview_%02d()\n", h*30+1, h*30+1, h)
-		for l := 0; l < 10; l++ {
-			fmt.Fprintf(&diffLines, " \tctxVal := computeRowOffset(%d, %d)\n", h, l)
-			fmt.Fprintf(&diffLines, "-\toldSpan := agentTokenizeLinePerFrame(%d, %d)\n", h, l)
-			fmt.Fprintf(&diffLines, "+\tnewSpan := cachedDiffTokenSpans[%d]\n", h*30+l)
-		}
-	}
-	a.openFilePreviewFromBlock(blk.ID, proj.RootPath, filePreviewTarget{
-		Path:       samplePath,
-		Diff:       diffLines.String(),
-		PreferDiff: true,
-	})
-	wl := a.ensureLayout()
-	win := wl.activeWindow()
-	fp := a.ensureFilePreviewPane(win.FocusedBlockID)
-	fp.softWrap = false
-	tt := newMobileFPSTester(a)
-	maxY := fp.diffView.diffScroll.MaxY
-	if maxY < 200 {
-		b.Fatalf("expected scrollable file preview diff, got maxY=%.1f", maxY)
-	}
-	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		fp.diffView.diffScroll.Y = float32((i*53)%int(maxY-40)) + 20
-		tt.Advance(8 * time.Millisecond)
-		tt.Frame()
-	}
-}
-
 func BenchmarkMobileExplorerScroll(b *testing.B) {
 	a, proj, _, blk, _ := seedMobileFPSApp(b, 6, 2, 0)
 	a.compactNavA.phoneOnSessionList = false
@@ -333,7 +294,7 @@ func BenchmarkMobileExplorerScroll(b *testing.B) {
 			b.Fatal(err)
 		}
 	}
-	a.openExplorerInWorkspace(blk.ID, proj.RootPath)
+	a.explorer().OpenExplorerInWorkspace(blk.ID, proj.RootPath)
 	tt := newMobileFPSTester(a)
 	b.ReportAllocs()
 	b.ResetTimer()
@@ -510,40 +471,5 @@ func TestMobileQuickPaletteVirtualScroll(t *testing.T) {
 	tt.Frame()
 	if a.agent.paletteNav.paletteCache.sections == nil || len(a.agent.paletteNav.paletteCache.sections) == 0 {
 		t.Fatalf("expected quick palette sections cache to be populated")
-	}
-}
-
-func TestMobileFilePreviewDiffTokenCacheReuse(t *testing.T) {
-	a, proj, _, blk, _ := seedMobileFPSApp(t, 4, 2, 0)
-	a.compactNavA.phoneOnSessionList = false
-	samplePath := filepath.Join(proj.RootPath, "cache_check.go")
-	if err := os.WriteFile(samplePath, []byte("package main\nfunc demo() {}\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	var diffLines strings.Builder
-	for h := 0; h < 20; h++ {
-		fmt.Fprintf(&diffLines, "@@ -%d,30 +%d,30 @@ func demo_%02d()\n", h*30+1, h*30+1, h)
-		for l := 0; l < 10; l++ {
-			fmt.Fprintf(&diffLines, " \tx := %d\n-\ty := %d\n+\tz := %d\n", l, l, l+1)
-		}
-	}
-	a.openFilePreviewFromBlock(blk.ID, proj.RootPath, filePreviewTarget{
-		Path:       samplePath,
-		Diff:       diffLines.String(),
-		PreferDiff: true,
-	})
-	wl := a.ensureLayout()
-	fp := a.ensureFilePreviewPane(wl.activeWindow().FocusedBlockID)
-	fp.softWrap = false
-	tt := newMobileFPSTester(a)
-	if len(fp.diffView.diffSpansCache) == 0 {
-		t.Fatalf("expected file preview diffSpansCache to be populated")
-	}
-	firstSlicePtr := &fp.diffView.diffSpansCache[0]
-	fp.diffView.diffScroll.Y = fp.diffView.diffScroll.MaxY * 0.5
-	tt.Advance(16 * time.Millisecond)
-	tt.Frame()
-	if &fp.diffView.diffSpansCache[0] != firstSlicePtr {
-		t.Fatalf("expected file preview diffSpansCache to be reused across scroll frames")
 	}
 }

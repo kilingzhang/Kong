@@ -1,6 +1,7 @@
 package main
 
 import (
+	"kong/internal/ui/kit"
 	"testing"
 	"time"
 
@@ -16,9 +17,9 @@ func TestSidebarTimeUnitsStayLatinInChinese(t *testing.T) {
 		got  string
 		want string
 	}{
-		{"minutes", formatSidebarRelativeAge(tx, now, now.Add(-5*time.Minute).UnixMilli()), "5m"},
-		{"hours", formatSidebarRelativeAge(tx, now, now.Add(-7*time.Hour).UnixMilli()), "7h"},
-		{"days", formatSidebarRelativeAge(tx, now, now.Add(-3*24*time.Hour).UnixMilli()), "3d"},
+		{"minutes", kit.FormatRelativeAge(tx, now, now.Add(-5*time.Minute).UnixMilli()), "5m"},
+		{"hours", kit.FormatRelativeAge(tx, now, now.Add(-7*time.Hour).UnixMilli()), "7h"},
+		{"days", kit.FormatRelativeAge(tx, now, now.Add(-3*24*time.Hour).UnixMilli()), "3d"},
 		{"duration minutes", formatSidebarDuration(tx, 5*time.Minute), "5m"},
 		{"duration hours", formatSidebarDuration(tx, 2*time.Hour+9*time.Minute), "2h 9m"},
 	}

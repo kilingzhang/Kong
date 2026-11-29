@@ -175,7 +175,7 @@ func TestFilePreviewActionIconsOpticalSize(t *testing.T) {
 	tt.SetSize(1400, 820)
 	tt.SetScale(2)
 	tt.SetVibrancy(true)
-	a.openFilePreviewFromBlock("", tmpDir, filePreviewTarget{Path: samplePath, Line: 3})
+	a.explorer().OpenFilePreviewFromBlock("", tmpDir, kit.FilePreviewTarget{Path: samplePath, Line: 3})
 	tt.Frame()
 
 	img := tt.Image()

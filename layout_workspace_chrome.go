@@ -530,7 +530,7 @@ func (a *app) renderFloatingLayer(c *ui.Context, args floatingLayerRenderArgs) {
 			ui.Text(c, tx.LayoutLayerFloating()).FontSize(m.CaptionFont).TextColor(p.Muted)
 			ui.Box(c).Grow(1)
 			if floatActive || boxHovered || a.useTouchUI(c) {
-				leafAction(c, p, p.Muted, "min-"+fl.ID, kit.MinimizeIcon, tx.LayoutMinimize(), func() {
+				kit.LeafAction(c, p, p.Muted, "min-"+fl.ID, kit.MinimizeIcon, tx.LayoutMinimize(), func() {
 					fl.Minimized = true
 					if slices.Contains(floatIDs, win.FocusedBlockID) {
 						for _, l := range win.Layers {
@@ -545,7 +545,7 @@ func (a *app) renderFloatingLayer(c *ui.Context, args floatingLayerRenderArgs) {
 						}
 					}
 				})
-				leafAction(c, p, p.Muted, "close-float-"+fl.ID, kit.CloseIcon, tx.LayoutClosePane(), func() {
+				kit.LeafAction(c, p, p.Muted, "close-float-"+fl.ID, kit.CloseIcon, tx.LayoutClosePane(), func() {
 					wl.closeFloatingLayer(fl.ID)
 					a.syncAgentAttachments()
 					a.recordWorkspaceNav()
@@ -631,7 +631,7 @@ func (a *app) reconcilePaneProjectPicker(blk *UIBlock) {
 
 func (a *app) blockTitle(tx locales.Messages, blk *UIBlock) string {
 	if blk != nil && blk.Kind == blockKindExplorer {
-		return a.explorerRootLabel(blk, a.explorerRoot(blk))
+		return a.explorer().ExplorerRootLabel(blk.ID)
 	}
 	if blk != nil && blk.Kind == blockKindFilePreview {
 		if blk.TurnDiffSessionID != "" {
@@ -686,9 +686,9 @@ func (a *app) blockIcon(blk *UIBlock) kit.IconRef {
 	}
 	if blk != nil && blk.Kind == blockKindFilePreview {
 		if blk.TurnDiffSessionID != "" {
-			return agentDiffIcon
+			return kit.DiffIcon
 		}
-		return filePreviewIconForPath(blk.FilePath)
+		return kit.FilePreviewIconForPath(blk.FilePath)
 	}
 	if blk != nil && blk.Kind == blockKindTerminal {
 		return kit.TerminalIcon
@@ -703,7 +703,7 @@ func (a *app) blockIcon(blk *UIBlock) kit.IconRef {
 		return kit.WireInspectorIcon
 	}
 	if blk != nil && blk.Kind == blockKindGitChanges {
-		return agentDiffIcon
+		return kit.DiffIcon
 	}
 	if blk != nil && blk.Kind == blockKindRightPanel {
 		return kit.WSChangesPanelIcon

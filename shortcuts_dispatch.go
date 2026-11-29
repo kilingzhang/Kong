@@ -3,7 +3,6 @@ package main
 import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
 	"kong/internal/ui/kit"
 	"runtime"
 	"slices"
@@ -452,18 +451,8 @@ func (a *app) executeFindShortcut(op string) bool {
 			}
 		}
 	case blockKindFilePreview:
-		if fp := a.paneMaps.filePreviews[blk.ID]; fp != nil {
-			switch op {
-			case "open":
-				fp.edState.Run(editor.Find)
-				return true
-			case "next":
-				fp.edState.Run(editor.FindNext)
-				return true
-			case "prev":
-				fp.edState.Run(editor.FindPrevious)
-				return true
-			}
+		if a.explorer().HandlePreviewFindShortcut(blk.ID, op) {
+			return true
 		}
 	}
 	return false

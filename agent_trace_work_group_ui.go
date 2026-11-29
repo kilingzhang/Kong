@@ -293,7 +293,7 @@ func (a *app) renderAgentTimelineGroup(c *ui.Context, tc agentTimelineTraceCtx, 
 	case agentTimelineAnsweredInput:
 		if len(g.items) > 0 && g.items[0] != nil && g.items[0].AnsweredInput != nil {
 			rec := g.items[0].AnsweredInput
-			cardID := firstNonEmpty(rec.ID, strings.TrimPrefix(g.items[0].ID, "answered-input:"), g.key)
+			cardID := kit.FirstNonEmptyString(rec.ID, strings.TrimPrefix(g.items[0].ID, "answered-input:"), g.key)
 			var at time.Time
 			if rec.AtMs > 0 {
 				at = time.UnixMilli(rec.AtMs)
@@ -302,7 +302,7 @@ func (a *app) renderAgentTimelineGroup(c *ui.Context, tc agentTimelineTraceCtx, 
 				Questions: rec.Questions,
 				Answers:   rec.Answers,
 				At:        at,
-				TurnID:    firstNonEmpty(rec.TurnID, g.items[0].TurnID),
+				TurnID:    kit.FirstNonEmptyString(rec.TurnID, g.items[0].TurnID),
 				ItemID:    rec.ItemID,
 			})
 		}
@@ -567,22 +567,22 @@ func agentToolStepHasDetail(item *agentRenderItem) bool {
 	}
 }
 
-func agentStepPreviewTarget(projectRoot string, item *agentRenderItem) (filePreviewTarget, bool) {
+func agentStepPreviewTarget(projectRoot string, item *agentRenderItem) (kit.FilePreviewTarget, bool) {
 	switch item.Kind {
 	case "file_change":
 		for _, ch := range item.Changes {
-			if tgt, ok := makeFileChangePreviewTarget(ch, projectRoot); ok {
+			if tgt, ok := kit.MakeFileChangePreviewTarget(ch, projectRoot); ok {
 				return tgt, true
 			}
 		}
 	case "image_view":
 		if raw := strings.TrimSpace(item.Query); raw != "" {
-			return parseFilePreviewTarget(raw, projectRoot)
+			return kit.ParseFilePreviewTarget(raw, projectRoot)
 		}
 	case "command":
 		for _, act := range item.Actions {
 			if act.Kind == "read" && strings.TrimSpace(act.Path) != "" {
-				if tgt, ok := parseFilePreviewTarget(act.Path, projectRoot); ok {
+				if tgt, ok := kit.ParseFilePreviewTarget(act.Path, projectRoot); ok {
 					return tgt, true
 				}
 			}
@@ -592,17 +592,17 @@ func agentStepPreviewTarget(projectRoot string, item *agentRenderItem) (filePrev
 			return tgt, ok
 		}
 	}
-	return filePreviewTarget{}, false
+	return kit.FilePreviewTarget{}, false
 }
 
 func agentJoinedStepDiff(item *agentRenderItem) string {
 	var parts []string
 	for _, ch := range item.Changes {
-		rows, _, _, _ := parseFileChangeDiffRows(ch)
+		rows, _, _, _ := kit.ParseFileChangeDiffRows(ch)
 		if len(rows) > 0 {
 			lines := make([]string, 0, len(rows))
 			for _, r := range rows {
-				lines = append(lines, r.raw)
+				lines = append(lines, r.Raw)
 			}
 			parts = append(parts, strings.Join(lines, "\n"))
 		} else if d := strings.TrimSpace(ch.Diff); d != "" {
@@ -633,7 +633,7 @@ func (a *app) attachAgentStepContextMenu(el ui.Element, c *ui.Context, tx locale
 	el.ContextMenu(func(menu *ui.Menu) {
 		if hasTarget {
 			if menu.Item(tx.FilePreviewOpenSplit()).Chosen() {
-				a.openFilePreviewFromBlock(blockID, projectRoot, tgt)
+				a.explorer().OpenFilePreviewFromBlock(blockID, projectRoot, tgt)
 				services.Invalidate()
 			}
 			if canReveal && menu.Item(tx.FilePreviewRevealInFinder()).Chosen() {
@@ -690,7 +690,7 @@ func (a *app) renderAgentTraceToolStep(c *ui.Context, args agentTraceToolStepArg
 
 	totalAdd, totalDel := 0, 0
 	for _, ch := range item.Changes {
-		add, del := effectiveFileChangeCounts(ch)
+		add, del := kit.EffectiveFileChangeCounts(ch)
 		totalAdd += add
 		totalDel += del
 	}

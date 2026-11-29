@@ -321,7 +321,7 @@ func (a *app) renderTranslationExpressionsCard(c *ui.Context, args translationEx
 			}
 			toggleBtn.Children(func() {
 				ui.Text(c, hdr).FontSize(12).FontWeight(500).TextColor(hdrCol).SingleLine()
-				renderAgentDisclosureChevron(c, 10, 0.78, rot, hdrCol)
+				kit.RenderDisclosureChevron(c, 10, 0.78, rot, hdrCol)
 			})
 			toggleBtn.OnClick(func() {
 				if pv != nil {

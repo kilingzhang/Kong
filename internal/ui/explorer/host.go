@@ -1,0 +1,215 @@
+package explorer
+
+import (
+	"context"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
+	"github.com/egoist/mygo/ui/markdown"
+
+	"kong/internal/agentproto"
+	"kong/internal/client/previewfs"
+	"kong/internal/ui/kit"
+	"kong/locales"
+)
+
+// BlockRef is the narrow view of a WorkspaceLayout block needed by Explorer and
+// FilePreview rendering and controller operations.
+type BlockRef struct {
+	ID                   string
+	Kind                 string
+	ServerID             string
+	ProjectID            string
+	SessionID            string
+	FilePath             string
+	TurnDiffSessionID    string
+	ExplorerRoot         string
+	ExplorerSelectedPath string
+	ExplorerExpanded     map[string]bool
+	ExplorerShowHidden   bool
+	LastBoundsH          float32
+}
+
+func (b BlockRef) DefaultServerID() string {
+	if sid := kit.NormalizeServerID(b.ServerID); sid != kit.LocalServerID {
+		return sid
+	}
+	for _, candidate := range []string{b.SessionID, b.ProjectID} {
+		if sid, _ := kit.SplitServerEntityID(candidate); sid != kit.LocalServerID {
+			return sid
+		}
+	}
+	return kit.LocalServerID
+}
+
+// PreviewSnapshot exposes read-only FilePreview metadata to workspace
+// navigation, pane headers, and tests without leaking internal pane structs.
+type PreviewSnapshot struct {
+	Path                string
+	ProjectRoot         string
+	ServerID            string
+	TurnDiffSessionID   string
+	LocalMediaPath      string
+	ErrText             string
+	KindName            string
+	TargetLine          int
+	TargetEndLine       int
+	TargetCol           int
+	LineCount           int
+	TokenEstimate       int
+	FileSize            int64
+	Loading             bool
+	HasDiff             bool
+	ShowingDiff         bool
+	SoftWrap            bool
+	Truncated           bool
+	MarkdownPreviewMode bool
+}
+
+type AudioMeta struct {
+	Duration   time.Duration
+	SampleRate int
+	Channels   int
+	Format     string
+	SizeBytes  int64
+	ModTime    int64
+	Err        string
+}
+
+type VideoLightboxOpts struct {
+	Title    string
+	Path     string
+	Size     int64
+	BlockID  string
+	BaseDir  string
+	Borrowed *ui.VideoPlayer
+	OnReturn func(muted, loop bool)
+}
+
+type RenderExplorerOpts struct {
+	Theme       *ui.Theme
+	Palette     kit.Palette
+	Metrics     kit.UIMetrics
+	BlockID     string
+	FadeContent bool
+}
+
+type RenderPreviewOpts struct {
+	Theme       *ui.Theme
+	Palette     kit.Palette
+	Metrics     kit.UIMetrics
+	BlockID     string
+	FadeContent bool
+	PaneW       float32
+}
+
+type SelectionOverlayOpts struct {
+	Theme      *ui.Theme
+	Palette    kit.Palette
+	Tones      kit.PreviewTones
+	Tx         locales.Messages
+	BlockID    string
+	SurfaceKey string
+}
+
+type FilesystemPort interface {
+	RuntimeReady() bool
+	UsesGatewayFS(serverID string) bool
+	HasControlBackendFor(serverID string) bool
+	CanOpenInLocalHostShell(serverID string) bool
+	CallServerNode(ctx context.Context, serverID, method string, in, out any) (uint64, error)
+	PreviewNodeCaller(serverID string) previewfs.CallFunc
+	PreviewNodeFS(ctx context.Context, serverID string) previewfs.FS
+	ReadNodeFileBytes(ctx context.Context, serverID, path string, maxBytes int64) ([]byte, int64, bool, error)
+	ReadNodeFileBytesFast(ctx context.Context, serverID, path string, size, maxBytes int64) ([]byte, error)
+	FetchNodeMediaToCache(ctx context.Context, serverID, remotePath string, size int64, modTime time.Time, maxBytes int64, fallbackExt string) (string, error)
+	RemoteMediaStreamURL(serverID, path string) string
+	CachedFileExists(absPath string) bool
+	EvictCodeLinkStatCache(serverID, absPath string) bool
+	InvalidateCodeLinkCachesForServer(serverID string)
+	CacheRemoteAudioPath(key, localPath string)
+}
+
+type WorkspacePort interface {
+	Block(blockID string) (BlockRef, bool)
+	ExplorerBlocks() []BlockRef
+	BlockWorkspaceServerID(blockID string) string
+	SelectedProjectID() string
+	FindProject(projectID string) (agentproto.Project, bool)
+	FindSession(sessionID string) (agentproto.Session, bool)
+	RightPanelOwningSubBlock(blockID string) string
+	OpenFileInRightPanel(rpID, projectRoot string, target kit.FilePreviewTarget) bool
+	EnterPhoneThreadView()
+	EnsureTiledFilePreviewBlock(sourceBlockID string) (blockID, defaultServerID string, ok bool)
+	EnsureTiledExplorerBlock(sourceBlockID, rootOverride, serverID string) (blockID string, retargeted, ok bool)
+	InitExplorerSplitMeta(newBlockID, srcBlockID string) (serverID, projectID, explorerRoot string, ok bool)
+	InitFilePreviewFloatMeta(newBlockID, srcBlockID string) (serverID string, ok bool)
+	SetExplorerServerID(blockID, serverID string)
+	SetExplorerExpanded(blockID string, expanded map[string]bool)
+	ToggleExplorerExpanded(blockID, path string) bool
+	SetExplorerSelectedPath(blockID, path string)
+	SetFilePreviewBlockMeta(blockID, serverID, filePath, turnDiffSessionID string)
+	RecordWorkspaceNav()
+	InvalidateAllWindows()
+}
+
+type MediaAndMarkdownPort interface {
+	MainWindow() *mygo.Window
+	OpenImagePreview(label string, src ui.ImageSource, w, h int, size int64, gifData []byte)
+	OpenVideoLightbox(opts VideoLightboxOpts)
+	IsVideoLightboxPlayer(player *ui.VideoPlayer) bool
+	ReleaseBorrowedVideoPlayer(player *ui.VideoPlayer)
+	PauseInlineMarkdownVideo()
+	ProbeAudioMeta(source string) AudioMeta
+	AudioPlaybackState(source string) (active, playing bool, pos, dur time.Duration, errMsg string)
+	ToggleAudioPlayback(source string)
+	SeekAudioPlayback(frac float64)
+	StopAudioPlayback()
+	ScheduleAudioPlaybackRefresh(c *ui.Context, disableMotion bool)
+	NewMarkdownImageLoader(serverID, baseDir string, remoteFS bool) func(string) (ui.ImageSource, error)
+	ConfigureMarkdownRichTokens(opts *markdown.Options, getServices func() ui.Services, getTx func() locales.Messages, dark bool, p kit.Palette)
+	ConfigureMarkdownCodeBlock(opts *markdown.Options, sourceBlockID string)
+	ConfigureMarkdownMediaBlock(opts *markdown.Options, serverID, sourceBlockID, baseDir string, remoteFS bool)
+	FilePreviewMarkdownMaxWidth(paneW float32) float32
+	AgentChatColumnMaxWidth(canvasW float32) float32
+	EstimatedCanvasWidth(c *ui.Context) float32
+}
+
+type ShellChromePort interface {
+	IsDesktopPlatform() bool
+	IsCompactViewport() bool
+	IsPhoneWorkspace() bool
+	UseTouchUI(c *ui.Context) bool
+	TouchControlSize(c *ui.Context, standard float32) float32
+	TouchHapticSelection(c *ui.Context)
+	MotionDisabled(c *ui.Context) bool
+	PillMotionDisabled(c *ui.Context) bool
+	Language() string
+	Tx(c *ui.Context) locales.Messages
+	Msg() locales.Messages
+	ThemePalette(dark bool, p kit.Palette) kit.Palette
+	ChatTones(t *ui.Theme, p kit.Palette) kit.PreviewTones
+	CardColors(t *ui.Theme, p kit.Palette, tones kit.PreviewTones) kit.PreviewCardColors
+	AgentSurfaces(t *ui.Theme, p kit.Palette) kit.AgentSurfaceSpec
+	InactivePaneSurface(t *ui.Theme, p kit.Palette) (ui.Color, bool)
+	UIFontFamily() string
+	MonoFontFamily() string
+	MonoFontFamilyPref() string
+	ContentFontSize() float32
+	ContentFontDelta() float32
+	ScaledCardMonoFont(base float32) float32
+	ProseLineHeight() float32
+	QueueToast(kind, title, body string)
+	AttachPanelSelectable(c *ui.Context, blockID string, source kit.TextSelectionSource, el ui.Element)
+	SyncPanelEditorSelection(c *ui.Context, blockID string, source kit.TextSelectionSource, ed *editor.State, edEl ui.Element)
+	RenderPanelSelectionOverlay(c *ui.Context, wrap ui.Element, opts SelectionOverlayOpts)
+}
+
+type Host interface {
+	FilesystemPort
+	WorkspacePort
+	MediaAndMarkdownPort
+	ShellChromePort
+}

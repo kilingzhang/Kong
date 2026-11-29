@@ -15,7 +15,7 @@ func agentToolStepIcon(item *agentRenderItem, p kit.Palette, tones agentTones, a
 		for _, act := range item.Actions {
 			switch act.Kind {
 			case "read":
-				ic = agentToolFileIcon(firstNonEmpty(act.Path, act.Name))
+				ic = agentToolFileIcon(kit.FirstNonEmptyString(act.Path, act.Name))
 			case "list_files":
 				ic = agentFolderIcon
 			case "search":
@@ -26,7 +26,7 @@ func agentToolStepIcon(item *agentRenderItem, p kit.Palette, tones agentTones, a
 			break
 		}
 	case "file_change":
-		ic = agentDiffIcon
+		ic = kit.DiffIcon
 	case "mcp_tool":
 		ic = agentMcpIcon
 	case "web_search":

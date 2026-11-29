@@ -226,7 +226,7 @@ func rightPanelSurfaceIcon(kind string, filePath string) kit.IconRef {
 	case rpKindFiles:
 		return kit.RpFilesIcon
 	case rpKindFile:
-		return filePreviewIconForPath(filePath)
+		return kit.FilePreviewIconForPath(filePath)
 	case rpKindDiff:
 		return kit.RpDiffIcon
 	case rpKindPR:

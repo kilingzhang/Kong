@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"path/filepath"
 	"runtime"
@@ -212,11 +213,11 @@ func (a *app) collectQuickPaletteCommands(c *ui.Context, pc paletteBuildCtx) []p
 		})
 	}
 	addCmd("cmd-open-explorer", tx.PaletteCmdNewExplorer(), "", func() {
-		a.openExplorerInWorkspace("", "")
+		a.explorer().OpenExplorerInWorkspace("", "")
 	})
-	if a.isDesktopPlatform() && previewDemoRoot() != "" {
+	if a.isDesktopPlatform() && kit.PreviewDemoRoot() != "" {
 		addCmd("cmd-preview-gallery", tx.PaletteCmdPreviewGallery(), "", func() {
-			a.openExplorerInWorkspace("", previewDemoRoot())
+			a.explorer().OpenExplorerInWorkspace("", kit.PreviewDemoRoot())
 		})
 	}
 	if activeTermBlk, activeTermView := a.activeTerminalBlock(); activeTermBlk != nil {
@@ -566,7 +567,7 @@ func (a *app) collectQuickPaletteSessions(c *ui.Context, pc paletteBuildCtx) []p
 				badge = formatSidebarDuration(tx, max(0, c.Now().Sub(time.UnixMilli(startMs))))
 			}
 		} else {
-			badge = formatSidebarRelativeAge(tx, c.Now(), max(sess.UpdatedAt, sess.CreatedAt))
+			badge = kit.FormatRelativeAge(tx, c.Now(), max(sess.UpdatedAt, sess.CreatedAt))
 		}
 		sessID := sess.ID
 		copyID := agentSessionCopyID(sess)

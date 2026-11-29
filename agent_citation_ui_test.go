@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
 	"kong/internal/ui/kit"
 )
 
@@ -54,7 +53,7 @@ func TestAssistantCitationCardSpans(t *testing.T) {
 func TestFormatPanelSelectionCitation(t *testing.T) {
 	got := formatPanelSelectionCitation(chatSelectionContext{
 		Text: "return nil",
-		Source: textSelectionSource{
+		Source: kit.TextSelectionSource{
 			Kind:      "file",
 			FilePath:  "/repo/internal/foo.go",
 			StartLine: 12,
@@ -68,7 +67,7 @@ func TestFormatPanelSelectionCitation(t *testing.T) {
 
 	prGot := formatPanelSelectionCitation(chatSelectionContext{
 		Text:   "Fix race condition\nin cache loader",
-		Source: textSelectionSource{Kind: "pr"},
+		Source: kit.TextSelectionSource{Kind: "pr"},
 	}, "/repo")
 	wantPR := "> Fix race condition\n> in cache loader\n"
 	if prGot != wantPR {
@@ -91,12 +90,11 @@ func TestRightPanelSelectionToolbarCiteAndTranslate(t *testing.T) {
 
 	tmpDir := t.TempDir()
 	codePath := filepath.Join(tmpDir, "demo.go")
-	fp := a.ensureFilePreviewPane(subBlk.ID)
-	fp.path = codePath
-	fp.kind = fileKindCode
-	fp.textContent = "package demo\n\nfunc hello() string {\n\treturn \"world\"\n}\n"
-	fp.edState.Buffer = editor.NewBuffer(fp.textContent)
-	fp.edState.ReadOnly = true
+	codeText := "package demo\n\nfunc hello() string {\n\treturn \"world\"\n}\n"
+	if err := os.WriteFile(codePath, []byte(codeText), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.explorer().OpenPreviewTarget(subBlk.ID, kit.FilePreviewTarget{Path: codePath}, tmpDir)
 
 	rp := a.ensureRightPanelPane(rpBlk.ID)
 	rp.surfaces = []*rightPanelSurface{{
@@ -108,11 +106,6 @@ func TestRightPanelSelectionToolbarCiteAndTranslate(t *testing.T) {
 	}}
 	rp.activeSurfaceID = "surf-code"
 
-	// Select "func hello() string" (line 3) in the read-only code editor.
-	startOff := strings.Index(fp.textContent, "func hello() string")
-	endOff := startOff + len("func hello() string")
-	fp.edState.Select(startOff, endOff)
-
 	tt := ui.NewTester(func(c *ui.Context) {
 		tTheme := c.Theme()
 		p := kit.Colors(tTheme.Dark)
@@ -121,6 +114,19 @@ func TestRightPanelSelectionToolbarCiteAndTranslate(t *testing.T) {
 
 	tt.Frame()
 	tt.Frame()
+
+	// Select line 3 ("func hello() string {") inside the read-only code editor via keyboard navigation.
+	selectLine3 := func() {
+		tt.ClickAt(450, 180)
+		tt.Key(ui.Super, ui.KeyUp)
+		tt.Key(0, ui.KeyDown)
+		tt.Key(0, ui.KeyDown)
+		tt.Key(0, ui.KeyHome)
+		tt.Key(ui.Shift, ui.KeyEnd)
+		tt.Frame()
+		tt.Frame()
+	}
+	selectLine3()
 
 	tx := a.msg()
 	citeBtn, ok := tt.AccessByRole(ui.RoleButton, tx.AgentCiteSelection())
@@ -140,14 +146,12 @@ func TestRightPanelSelectionToolbarCiteAndTranslate(t *testing.T) {
 	if !strings.Contains(pv.draft, "demo.go:3") || !strings.Contains(pv.draft, "func hello() string") {
 		t.Fatalf("expected cited code with file:line in owner chat draft, got %q", pv.draft)
 	}
-	if sel := fp.edState.Selection(); sel.Anchor != sel.Head {
-		t.Fatalf("expected editor selection cleared after citing, got %+v", sel)
+	if st := a.paneMaps.panelSelections[rpBlk.ID]; st != nil && st.text != "" {
+		t.Fatalf("expected editor selection cleared after citing, got %+v", st)
 	}
 
 	// Re-select and switch active surface key; selection state should clear cleanly.
-	fp.edState.Select(startOff, endOff)
-	tt.Frame()
-	tt.Frame()
+	selectLine3()
 	if st := a.paneMaps.panelSelections[rpBlk.ID]; st == nil || !strings.Contains(st.text, "func hello() string") {
 		t.Fatalf("expected active panel selection after re-select, got %+v", st)
 	}
@@ -171,14 +175,14 @@ func TestAgentRelPathShortensHomePathsOutsideProject(t *testing.T) {
 	projectRoot := filepath.Join(home, "Kong")
 	outside := filepath.Join(home, "Library", "Application Support", "Kong", "server.sock")
 
-	got := agentRelPath(projectRoot, outside)
+	got := kit.RelPath(projectRoot, outside)
 	if got != "~/Library/Application Support/Kong/server.sock" {
 		t.Fatalf("agentRelPath outside project = %q, want home-abbreviated path", got)
 	}
 	if strings.Contains(got, home) {
 		t.Fatalf("agentRelPath leaked the full home path: %q", got)
 	}
-	if inside := agentRelPath(projectRoot, filepath.Join(projectRoot, "main.go")); inside != "main.go" {
+	if inside := kit.RelPath(projectRoot, filepath.Join(projectRoot, "main.go")); inside != "main.go" {
 		t.Fatalf("agentRelPath inside project = %q, want %q", inside, "main.go")
 	}
 }

@@ -326,7 +326,7 @@ func TestAgentRollbackConfirmHandlesManyFilesLazily(t *testing.T) {
 	// Expanding one file parses only that file's rows.
 	st.expandedFiles[0] = true
 	st.files[0].RowsLoaded = true
-	st.files[0].Rows = []agentDiffRow{{kind: "add", raw: "+new"}}
+	st.files[0].Rows = []kit.DiffRow{{Kind: "add", Raw: "+new"}}
 	if st.files[1].RowsLoaded {
 		t.Fatalf("expanding one file must not load the others")
 	}

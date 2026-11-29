@@ -258,13 +258,13 @@ func (a *app) agentOpenRollbackConfirm(blockID string, sv *agentSessionView, ite
 			continue
 		}
 		for _, ch := range it.Changes {
-			rawPath := firstNonEmpty(ch.Path, ch.MovePath)
+			rawPath := kit.FirstNonEmptyString(ch.Path, ch.MovePath)
 			if rawPath == "" {
 				continue
 			}
 			adds, dels := ch.Additions, ch.Deletions
 			if adds == 0 && dels == 0 {
-				_, _, adds, dels = parseFileChangeDiffRows(ch)
+				_, _, adds, dels = kit.ParseFileChangeDiffRows(ch)
 			}
 			idx, shown := shownFiles[rawPath]
 			if !shown {
@@ -278,7 +278,7 @@ func (a *app) agentOpenRollbackConfirm(blockID string, sv *agentSessionView, ite
 				shownFiles[rawPath] = idx
 				st.files = append(st.files, agentRollbackFile{
 					Path: rawPath,
-					Rel:  firstNonEmpty(agentRelPath(projectRoot, rawPath), rawPath),
+					Rel:  kit.FirstNonEmptyString(kit.RelPath(projectRoot, rawPath), rawPath),
 					Kind: ch.Kind,
 				})
 			}
@@ -503,11 +503,11 @@ func (a *app) renderAgentRollbackFilesList(c *ui.Context, args agentRollbackView
 				hdr.Children(func() {
 					switch f.Kind {
 					case "add":
-						renderToolCardBadge(c, p.SuccessContainer, ui.Color{}, p.SuccessOnContainer, tx.AgentToolDiffAdded(), false)
+						kit.RenderToolCardBadge(c, p.SuccessContainer, ui.Color{}, p.SuccessOnContainer, tx.AgentToolDiffAdded(), false)
 					case "delete":
-						renderToolCardBadge(c, p.DangerContainer, ui.Color{}, p.DangerOnContainer, tx.AgentToolDiffDeleted(), false)
+						kit.RenderToolCardBadge(c, p.DangerContainer, ui.Color{}, p.DangerOnContainer, tx.AgentToolDiffDeleted(), false)
 					case "move":
-						renderToolCardBadge(c, p.InfoContainer, ui.Color{}, p.InfoOnContainer, tx.AgentToolDiffMoved(), false)
+						kit.RenderToolCardBadge(c, p.InfoContainer, ui.Color{}, p.InfoOnContainer, tx.AgentToolDiffMoved(), false)
 					}
 					ui.Text(c, f.Rel).Font(monoFont).FontSize(headerFont).FontWeight(500).TextColor(p.Text).
 						SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
@@ -520,7 +520,7 @@ func (a *app) renderAgentRollbackFilesList(c *ui.Context, args agentRollbackView
 						ui.Text(c, "-"+fmt.Sprint(f.Deletions)).Font(monoFont).FontSize(11.5).
 							TextColor(p.Danger).FontFeatures("tnum").SingleLine().Shrink(0)
 					}
-					renderAgentDisclosureChevron(c, 12, 1, openProg*90, tones.Tertiary)
+					kit.RenderDisclosureChevron(c, 12, 1, openProg*90, tones.Tertiary)
 				})
 				hdr.OnClick(func() {
 					st.expandedFiles[idx] = !st.expandedFiles[idx]
@@ -530,9 +530,9 @@ func (a *app) renderAgentRollbackFilesList(c *ui.Context, args agentRollbackView
 					continue
 				}
 				if !f.RowsLoaded {
-					var rows []agentDiffRow
+					var rows []kit.DiffRow
 					for _, ch := range f.Changes {
-						parsed, _, _, _ := parseFileChangeDiffRows(ch)
+						parsed, _, _, _ := kit.ParseFileChangeDiffRows(ch)
 						rows = append(rows, parsed...)
 					}
 					if len(rows) > agentRollbackMaxRowsPerFile {
@@ -566,23 +566,23 @@ func (a *app) renderAgentRollbackFilesList(c *ui.Context, args agentRollbackView
 	})
 }
 
-func (a *app) renderAgentRollbackFileRows(c *ui.Context, args agentRollbackViewArgs, rows []agentDiffRow) {
+func (a *app) renderAgentRollbackFileRows(c *ui.Context, args agentRollbackViewArgs, rows []kit.DiffRow) {
 	t, p, tones := args.t, args.p, args.tones
 	ct := a.agentCardColors(t, p, tones)
 	monoFont := a.monoFontFamily()
 	codeFont := a.scaledCardMonoFont(11.5)
 	for _, r := range rows {
-		switch r.kind {
+		switch r.Kind {
 		case "hunk":
 			ui.Row(c).Padding(2, 8).FillWidth().Background(ct.HunkBg).MinWidth(0).Children(func() {
-				ui.Text(c, r.raw).Font(monoFont).FontSize(10.5).TextColor(tones.Tertiary).
+				ui.Text(c, r.Raw).Font(monoFont).FontSize(10.5).TextColor(tones.Tertiary).
 					SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 			})
 		default:
 			rowBg := ui.Color{}
 			barCol := ui.Color{}
 			textCol := tones.Secondary
-			switch r.kind {
+			switch r.Kind {
 			case "add":
 				rowBg = ct.AddBg
 				barCol = ct.AddBar
@@ -600,7 +600,7 @@ func (a *app) renderAgentRollbackFileRows(c *ui.Context, args agentRollbackViewA
 				if barCol.A > 0 {
 					ui.Box(c).Width(2).Shrink(0).Background(barCol)
 				}
-				ui.Text(c, r.raw).Font(monoFont).FontSize(codeFont).TextColor(textCol).
+				ui.Text(c, r.Raw).Font(monoFont).FontSize(codeFont).TextColor(textCol).
 					SingleLine().Ellipsis("…").MinWidth(0).Grow(1).Padding(1, 8, 1, 6)
 			})
 		}

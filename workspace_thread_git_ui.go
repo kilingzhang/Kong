@@ -153,7 +153,7 @@ func (a *app) renderTDBranchLocalSection(
 	}
 	ui.Text(c, tx.TdBranchLocalSection()).FontSize(10.5).FontWeight(600).TextColor(tones.Tertiary).Padding(3, 8, 1, 8)
 	yOff += branchHdrH + branchGap
-	first, last, topPad, botPad, _ := virtualRowRange(scrollY, viewH, yOff, branchRowH, branchGap, len(lists.localList), 120)
+	first, last, topPad, botPad, _ := kit.VirtualRowRange(scrollY, viewH, yOff, branchRowH, branchGap, len(lists.localList), 120)
 	if topPad > 0 {
 		ui.Box(c.Key("ws-br-loc-top-" + blk.ID)).FillWidth().Height(topPad).Shrink(0)
 	}
@@ -228,7 +228,7 @@ func renderTDBranchRemoteSection(
 	}
 	ui.Text(c, tx.TdBranchRemoteSection()).FontSize(10.5).FontWeight(600).TextColor(tones.Tertiary).Padding(5, 8, 1, 8)
 	yOff += branchHdrH + 2 + branchGap
-	first, last, topPad, botPad, _ := virtualRowRange(scrollY, viewH, yOff, branchRowH, branchGap, len(lists.remoteList), 120)
+	first, last, topPad, botPad, _ := kit.VirtualRowRange(scrollY, viewH, yOff, branchRowH, branchGap, len(lists.remoteList), 120)
 	if topPad > 0 {
 		ui.Box(c.Key("ws-br-rem-top-" + blk.ID)).FillWidth().Height(topPad).Shrink(0)
 	}

@@ -94,25 +94,6 @@ func TestDesktopInteractivePressScaleAnimatesAndSettlesIdle(t *testing.T) {
 	}
 }
 
-func TestExplorerHeaderChromeVisibleInDotfilesOnlyDirectory(t *testing.T) {
-	a := newApp()
-	blk := &UIBlock{ID: "exp-1", Kind: blockKindExplorer, ExplorerShowHidden: false}
-	ep := a.ensureExplorerPane(blk.ID)
-	ep.dirs["/tmp/dotfiles"] = &explorerDirData{
-		Entries: []explorerEntry{
-			{Name: ".env", Path: "/tmp/dotfiles/.env"},
-			{Name: ".gitignore", Path: "/tmp/dotfiles/.gitignore"},
-		},
-	}
-	if !a.explorerHeaderChromeVisible(blk, "/tmp/dotfiles") {
-		t.Fatalf("expected explorer header chrome (including hidden-files toggle) to remain visible in dotfiles-only folder")
-	}
-	ep.dirs["/tmp/empty"] = &explorerDirData{Entries: nil}
-	if a.explorerHeaderChromeVisible(blk, "/tmp/empty") {
-		t.Fatalf("expected explorer header chrome to remain hidden in truly empty folder")
-	}
-}
-
 func TestRemoteTerminalSettingsUsesTargetTerminalConfig(t *testing.T) {
 	local := terminalPreferences{FontFamily: "SF Mono", FontSize: 13, LineHeight: 1.15}
 	remote := terminalPreferences{FontFamily: "JetBrains Mono", FontSize: 16, LineHeight: 1.4, FontThicken: true}

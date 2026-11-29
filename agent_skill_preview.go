@@ -315,7 +315,7 @@ func agentOpenSkillPreview(a *app, blk *UIBlock, proj agentproto.Project, path s
 	if blk != nil {
 		blockID = blk.ID
 	}
-	a.openFilePreviewFromBlock(blockID, proj.RootPath, filePreviewTarget{Path: path})
+	a.explorer().OpenFilePreviewFromBlock(blockID, proj.RootPath, kit.FilePreviewTarget{Path: path})
 }
 
 // renderCodexComposerSkillPreview styles $skill tokens in the composer, shows a

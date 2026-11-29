@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"image/png"
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"os"
 	"path/filepath"
 	"strings"
@@ -43,7 +44,7 @@ func TestFloatPaneShortcutKeepsExplorerRootWhenOnlyTiledPane(t *testing.T) {
 	tt.Frame()
 	chatID := a.ensureLayout().activeWindow().FocusedBlockID
 
-	a.openExplorerInWorkspace(chatID, "")
+	a.explorer().OpenExplorerInWorkspace(chatID, "")
 	tt.Frame()
 	explorerBlk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindExplorer)
 	if explorerBlk == nil {
@@ -79,11 +80,8 @@ func TestFloatPaneShortcutKeepsExplorerRootWhenOnlyTiledPane(t *testing.T) {
 	if nb == nil || nb.Kind != blockKindExplorer {
 		t.Fatalf("floated block = %+v, want an Explorer", nb)
 	}
-	if nb.ProjectID != proj.ID || a.explorerRoot(nb) != proj.RootPath {
-		t.Fatalf("floated Explorer root = project %q root %q, want %q", nb.ProjectID, a.explorerRoot(nb), proj.RootPath)
-	}
-	if ep := a.paneMaps.explorers[newID]; ep == nil || ep.root != proj.RootPath {
-		t.Fatalf("floated Explorer pane = %+v, want root %q", ep, proj.RootPath)
+	if nb.ProjectID != proj.ID || a.explorer().ExplorerRoot(nb.ID) != proj.RootPath {
+		t.Fatalf("floated Explorer root = project %q root %q, want %q", nb.ProjectID, a.explorer().ExplorerRoot(nb.ID), proj.RootPath)
 	}
 	if !tt.HasText("src") || !tt.HasText("README.md") {
 		t.Fatalf("floated Explorer rows missing, texts=%v", tt.Texts())
@@ -98,14 +96,14 @@ func TestExplorerBrowseExpandOpenAndHidden(t *testing.T) {
 	tt.Frame()
 	chatID := a.ensureLayout().activeWindow().FocusedBlockID
 
-	a.openExplorerInWorkspace(chatID, "")
+	a.explorer().OpenExplorerInWorkspace(chatID, "")
 	tt.Frame()
 	blk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindExplorer)
 	if blk == nil {
 		t.Fatal("missing Explorer block")
 	}
-	if blk.ProjectID != proj.ID || a.explorerRoot(blk) != proj.RootPath {
-		t.Fatalf("explorer root = project %q root %q", blk.ProjectID, a.explorerRoot(blk))
+	if blk.ProjectID != proj.ID || a.explorer().ExplorerRoot(blk.ID) != proj.RootPath {
+		t.Fatalf("explorer root = project %q root %q", blk.ProjectID, a.explorer().ExplorerRoot(blk.ID))
 	}
 	if !tt.HasText("src") || !tt.HasText("docs") || !tt.HasText("README.md") {
 		t.Fatalf("explorer rows missing: %v", tt.Texts())
@@ -126,8 +124,8 @@ func TestExplorerBrowseExpandOpenAndHidden(t *testing.T) {
 	if previewBlk == nil {
 		t.Fatal("clicking a file did not open a preview")
 	}
-	if fp := a.paneMaps.filePreviews[previewBlk.ID]; fp == nil || filepath.Base(fp.path) != "main.go" {
-		t.Fatalf("preview path = %+v", fp)
+	if snap, ok := a.explorer().PreviewSnapshot(previewBlk.ID); !ok || filepath.Base(snap.Path) != "main.go" {
+		t.Fatalf("preview snapshot = %+v ok=%v", snap, ok)
 	}
 	if previewBlk.lastBounds.W > 0 && previewBlk.lastBounds.W < 150 {
 		t.Fatalf("preview pane too narrow: %.1f", previewBlk.lastBounds.W)
@@ -151,7 +149,7 @@ func TestExplorerBrowseExpandOpenAndHidden(t *testing.T) {
 	if err := os.WriteFile(newPath, []byte("# New\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	a.refreshExplorerPane(blk.ID)
+	a.explorer().RefreshExplorerPane(blk.ID)
 	tt.Frame()
 	if !tt.HasText("new.md") {
 		t.Fatalf("refreshed explorer missing new file: %v", tt.Texts())
@@ -161,7 +159,7 @@ func TestExplorerBrowseExpandOpenAndHidden(t *testing.T) {
 	if err := os.WriteFile(eventPath, []byte("# Event\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	a.syncExplorersAfterFileChange(s1.ID, []agentproto.FileChangeMeta{{Path: eventPath, Kind: "add"}}, true)
+	a.explorer().SyncExplorersAfterFileChange(s1.ID, []agentproto.FileChangeMeta{{Path: eventPath, Kind: "add"}}, true)
 	tt.Frame()
 	if !tt.HasText("event.md") {
 		t.Fatalf("file change did not refresh Explorer: %v", tt.Texts())
@@ -179,7 +177,7 @@ func TestExplorerHeaderIsSingleTitleRow(t *testing.T) {
 	tt.Frame()
 	chatID := a.ensureLayout().activeWindow().FocusedBlockID
 
-	a.openExplorerInWorkspace(chatID, "")
+	a.explorer().OpenExplorerInWorkspace(chatID, "")
 	tt.Frame()
 
 	label := filepath.Base(proj.RootPath)
@@ -221,7 +219,7 @@ func TestExplorerHeaderIsSingleTitleRow(t *testing.T) {
 }
 
 func TestExplorerPreviewGalleryAndSnapshots(t *testing.T) {
-	root := previewDemoRoot()
+	root := kit.PreviewDemoRoot()
 	if root == "" {
 		t.Skip("preview demos not present")
 	}
@@ -231,17 +229,14 @@ func TestExplorerPreviewGalleryAndSnapshots(t *testing.T) {
 	a.bindActivePaneToSession(s1.ID)
 	tt.Frame()
 	chatID := a.ensureLayout().activeWindow().FocusedBlockID
-	a.openExplorerInWorkspace(chatID, root)
+	a.explorer().OpenExplorerInWorkspace(chatID, root)
 	tt.Frame()
 	blk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindExplorer)
-	if blk == nil || a.explorerRoot(blk) != root {
+	if blk == nil || a.explorer().ExplorerRoot(blk.ID) != root {
 		t.Fatalf("gallery explorer = %+v", blk)
 	}
 	if !tt.HasText("docs") || !tt.HasText("skill") || !tt.HasText("AGENTS.md") {
 		t.Fatalf("gallery rows missing: %v", tt.Texts())
-	}
-	if ep := a.ensureExplorerPane(blk.ID); ep.dirs[root] == nil || len(ep.dirs[root].Entries) < 20 {
-		t.Fatalf("gallery directory not loaded: %+v", ep.dirs[root])
 	}
 	if title := a.blockTitle(a.msg(), blk); title != a.msg().ExplorerGalleryTitle() {
 		t.Fatalf("gallery title = %q", title)

@@ -485,7 +485,7 @@ func (a *app) ensureChatTargetInActiveWindow() (*WorkspaceWindow, *UIBlock) {
 		blk = fallback
 		blk.Kind = blockKindAgentChat
 		blk.FilePath = ""
-		a.destroyFilePreviewPane(blk.ID)
+		a.explorer().DestroyFilePreviewPane(blk.ID)
 	}
 	if blk == nil {
 		for _, w := range wl.Windows {

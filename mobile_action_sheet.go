@@ -186,7 +186,7 @@ func (a *app) bindMobileAttachmentPickerSheet(c *ui.Context, p kit.Palette, btn 
 		},
 	}
 	if voice.Supported() {
-		voiceIc := agentAudioWaveIcon
+		voiceIc := kit.AudioWaveIcon
 		items = append(items, phoneActionSheetItem{
 			label:    tx.AgentVoiceAudioNote(),
 			subtitle: tx.AgentVoiceAudioNoteSubtitle(),

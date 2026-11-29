@@ -505,9 +505,9 @@ func TestRecordMobileUXVideos(t *testing.T) {
 		}
 
 		// 2. Open Explorer -> open File Preview -> inspect header + overflow + swipe-right pop.
-		a.openExplorerInWorkspace(blk.ID, proj.RootPath)
+		a.explorer().OpenExplorerInWorkspace(blk.ID, proj.RootPath)
 		rec.hold(20)
-		a.openFilePreviewFromBlock(blk.ID, proj.RootPath, filePreviewTarget{Path: samplePath})
+		a.explorer().OpenFilePreviewFromBlock(blk.ID, proj.RootPath, kit.FilePreviewTarget{Path: samplePath})
 		rec.hold(22)
 		// Header swipe to switch pane.
 		rec.drag(280, 82, 130, 82, 12, 16)

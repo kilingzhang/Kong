@@ -316,7 +316,7 @@ func TestMobileBottomSheetSpringLifecycleAndNativePickers(t *testing.T) {
 	if err := os.WriteFile(sampleFile, []byte("package main\n\nfunc main() {\n\tprintln(\"smooth mobile\")\n}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	a.openFilePreviewFromBlock(blk.ID, proj.RootPath, filePreviewTarget{Path: sampleFile, Line: 3})
+	a.explorer().OpenFilePreviewFromBlock(blk.ID, proj.RootPath, kit.FilePreviewTarget{Path: sampleFile, Line: 3})
 	tt.Frame()
 	tt.Frame()
 	wrapBtn, ok := tt.AccessByRole(ui.RoleButton, tx.FilePreviewToggleWrap())
@@ -358,7 +358,7 @@ func TestMobileParallaxNavToastsRightPanelAndChatCards(t *testing.T) {
 	tt.Frame()
 
 	// 1. Workspace iOS parallax push/pop transition (Chat -> Explorer -> swipe-back peek).
-	a.openExplorerInWorkspace(blk.ID, proj.RootPath)
+	a.explorer().OpenExplorerInWorkspace(blk.ID, proj.RootPath)
 	tt.Frame()
 	tt.Advance(64 * time.Millisecond)
 	tt.Frame()
@@ -740,7 +740,7 @@ func TestMobileStandaloneSessionListAndThreeLevelStack(t *testing.T) {
 			// Level 1 -> Level 2 (Explorer), Back -> Level 1 (Thread), Back -> Level 0 (Session List).
 			wl := a.ensureLayout()
 			chatID := wl.activeWindow().FocusedBlockID
-			a.openExplorerInWorkspace(chatID, projDir)
+			a.explorer().OpenExplorerInWorkspace(chatID, projDir)
 			advanceAndFrame(tt, 20*time.Millisecond, 20)
 			if !a.canPopCompactPane() || a.compactNavA.phoneOnSessionList {
 				t.Fatalf("[%s] expected Level 2 Explorer open over Thread, canPop=%v onList=%v", modeName, a.canPopCompactPane(), a.compactNavA.phoneOnSessionList)
@@ -1050,10 +1050,10 @@ func mobileSheetSpring() ui.Animation {
 	}
 
 	// 5b. File Explorer (iOS parallax push -> expand folder -> code preview -> soft wrap + more actions sheet -> edge swipe back)
-	a.openExplorerInWorkspace(blk.ID, proj.RootPath)
+	a.explorer().OpenExplorerInWorkspace(blk.ID, proj.RootPath)
 	rec.hold60(34)
 	rec.tapAny60("mobile", 20)
-	a.openFilePreviewFromBlock(blk.ID, proj.RootPath, filePreviewTarget{Path: sampleFile, Line: 8})
+	a.explorer().OpenFilePreviewFromBlock(blk.ID, proj.RootPath, kit.FilePreviewTarget{Path: sampleFile, Line: 8})
 	rec.hold60(34)
 	rec.tapRole60(ui.RoleButton, tx.FilePreviewToggleWrap(), 16)
 	rec.tapRole60(ui.RoleButton, tx.FilePreviewMoreActions(), 28)

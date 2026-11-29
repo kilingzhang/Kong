@@ -216,8 +216,8 @@ func TestComposerSkillTokenHoverCardAndInstructions(t *testing.T) {
 	if previewBlk == nil || previewBlk.FilePath != skillPath {
 		t.Fatalf("expected the skill's SKILL.md in the file preview, blk=%+v", previewBlk)
 	}
-	if fp := a.paneMaps.filePreviews[previewBlk.ID]; fp == nil || fp.path != skillPath {
-		t.Fatalf("expected the preview pane loaded %q, got %+v", skillPath, fp)
+	if snap, ok := a.explorer().PreviewSnapshot(previewBlk.ID); !ok || snap.Path != skillPath {
+		t.Fatalf("expected the preview pane loaded %q, got %+v (ok=%v)", skillPath, snap, ok)
 	}
 }
 

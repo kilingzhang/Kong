@@ -256,7 +256,7 @@ func (a *app) renderProjectFilterScrollList(c *ui.Context, fc projectFilterPopov
 					ui.Text(c, tx.SidebarNoMatchingProjects()).FontSize(max(12, m.FontSize-1)).TextColor(tones.Tertiary).SingleLine()
 				})
 			} else {
-				first, last, topPad, botPad, _ := virtualRowRange(filterScroll.Y, filterViewH, filterRowH+2, filterRowH, 2, len(filtered), max(float32(140), filterViewH*0.5))
+				first, last, topPad, botPad, _ := kit.VirtualRowRange(filterScroll.Y, filterViewH, filterRowH+2, filterRowH, 2, len(filtered), max(float32(140), filterViewH*0.5))
 				// Keep keyboard-highlighted row mounted so ScrollIntoView works.
 				if hlProj := hlIdx - 1; hlProj >= 0 && hlProj < len(filtered) && (hlProj < first || hlProj >= last) {
 					first, last, topPad, botPad = 0, len(filtered), 0, 0

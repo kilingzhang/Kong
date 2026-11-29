@@ -3,7 +3,6 @@ package main
 import (
 	"github.com/egoist/mygo/plugins/sfsymbols"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
 	_ "golang.org/x/image/bmp"
 	_ "golang.org/x/image/tiff"
 	_ "golang.org/x/image/webp"
@@ -68,7 +67,7 @@ var (
 				`</svg>`,
 		)),
 	}
-	agentDiffIcon   = agentSquarePenIcon
+
 	agentMoreChevDn = kit.IconRef{
 		Symbol: "chevron.down",
 		Weight: sfsymbols.Medium,
@@ -217,9 +216,9 @@ func (a *app) agentCardColors(t *ui.Theme, p kit.Palette, tones agentTones) agen
 
 func agentToolFileIcon(path string) kit.IconRef {
 	if agentproto.IsAudioAttachmentExt(path) {
-		return agentAudioWaveIcon
+		return kit.AudioWaveIcon
 	}
-	if isImageFileExt(path) {
+	if kit.IsImageFileExt(path) {
 		return agentVisionIcon
 	}
 	return kit.FileDocIcon
@@ -529,34 +528,13 @@ func computeAgentLineWindow(total, headCap, tailCap, minOverflow int) agentLineW
 	}
 }
 
-func agentSplitLines(raw string) []string {
-	trimmed := strings.TrimRight(raw, "\r\n")
-	if trimmed == "" {
-		return nil
-	}
-	lines := strings.Split(trimmed, "\n")
-	for i := range lines {
-		lines[i] = strings.TrimRight(lines[i], "\r")
-	}
-	return lines
-}
-
-func firstNonEmpty(vals ...string) string {
-	for _, v := range vals {
-		if t := strings.TrimSpace(v); t != "" {
-			return t
-		}
-	}
-	return ""
-}
-
 func agentCommandClamped(cmd string) bool {
 	return strings.Contains(cmd, "\n") || utf8.RuneCountInString(cmd) > 90
 }
 
 func countAgentSearchMatches(output string) int {
 	n := 0
-	for _, l := range agentSplitLines(output) {
+	for _, l := range kit.SplitLines(output) {
 		if parseSearchOutputLine(l, "").isMatch {
 			n++
 		}
@@ -565,7 +543,7 @@ func countAgentSearchMatches(output string) int {
 }
 
 func collectAgentListEntries(output string) []string {
-	rawLines := agentSplitLines(output)
+	rawLines := kit.SplitLines(output)
 	entries := make([]string, 0, len(rawLines))
 	for _, l := range rawLines {
 		if s := strings.TrimSpace(l); s != "" {
@@ -621,19 +599,6 @@ func renderToolCardCopyButton(c *ui.Context, p kit.Palette, tones agentTones, sv
 		sv.disclosures.copiedToolKey = copyKey
 		sv.disclosures.copiedToolAt = now
 		services.Invalidate()
-	})
-}
-
-func renderToolCardBadge(c *ui.Context, bg, border, fg ui.Color, label string, tnum bool) {
-	box := ui.Box(c).Padding(1, 5).Radius(4).Background(bg).Shrink(0)
-	if border.A > 0 {
-		box.Border(0.5, border)
-	}
-	box.Children(func() {
-		txt := ui.Text(c, label).FontSize(10).FontWeight(500).TextColor(fg).SingleLine()
-		if tnum {
-			txt.FontFeatures("tnum")
-		}
 	})
 }
 
@@ -731,12 +696,12 @@ func renderAgentToolOutcomeRow(
 	ui.Row(c.Key("tool-outcome-row-"+item.ID)).FillWidth().Padding(4, 8).Gap(6).
 		AlignItems(ui.Center).Background(ct.SubHeaderBg).MinWidth(0).Children(func() {
 		ic.StandardView(c, icColor).Shrink(0)
-		renderToolCardBadge(c, bg, border, fg, label, false)
+		kit.RenderToolCardBadge(c, bg, border, fg, label, false)
 		switch item.HandlerAttribution {
 		case "dispatcher":
-			renderToolCardBadge(c, p.InfoContainer, p.Info.Alpha(0.26), p.InfoOnContainer, tx.AgentReqAttrByDispatcher(), false)
+			kit.RenderToolCardBadge(c, p.InfoContainer, p.Info.Alpha(0.26), p.InfoOnContainer, tx.AgentReqAttrByDispatcher(), false)
 		case "user":
-			renderToolCardBadge(c, ct.BadgeBg, ct.BadgeBorder, tones.Secondary, tx.AgentReqAttrByUser(), false)
+			kit.RenderToolCardBadge(c, ct.BadgeBg, ct.BadgeBorder, tones.Secondary, tx.AgentReqAttrByUser(), false)
 		}
 	})
 	if agentToolItemHasDetailsBelow(item) {
@@ -754,57 +719,14 @@ func renderToolCardSectionTitle(c *ui.Context, tones agentTones, title string) {
 	ui.Text(c, title).FontSize(10).FontWeight(600).TextColor(tones.Tertiary).SingleLine()
 }
 
-func agentTokenizeLine(lang *editor.Language, ct *editor.Theme, state uint64, line string, fallback ui.Color) ([]ui.Span, uint64) {
-	if lang == nil || lang.Tokenizer == nil {
-		if line == "" {
-			return []ui.Span{{Text: " ", Color: fallback}}, state
-		}
-		return []ui.Span{{Text: line, Color: fallback}}, state
-	}
-	toks, nextState := lang.Tokenizer.Tokenize(line, state, nil)
-	if len(toks) == 0 {
-		if line == "" {
-			return []ui.Span{{Text: " ", Color: fallback}}, nextState
-		}
-		return []ui.Span{{Text: line, Color: fallback}}, nextState
-	}
-	spans := make([]ui.Span, 0, len(toks)+1)
-	start := 0
-	for _, tok := range toks {
-		end := min(tok.End, len(line))
-		if end <= start {
-			continue
-		}
-		col := fallback
-		if c := ct.Tokens[tok.Kind].Color; c.A > 0 {
-			col = c
-		}
-		sp := ui.Span{Text: line[start:end], Color: col}
-		if st := ct.Tokens[tok.Kind]; st.Bold {
-			sp.Weight = 600
-		} else if st.Italic {
-			sp.Italic = true
-		}
-		spans = append(spans, sp)
-		start = end
-	}
-	if start < len(line) {
-		spans = append(spans, ui.Span{Text: line[start:], Color: fallback})
-	}
-	if len(spans) == 0 {
-		spans = append(spans, ui.Span{Text: " ", Color: fallback})
-	}
-	return spans, nextState
-}
-
-func (a *app) agentResolveClickableFile(blockID, projectRoot, rawPath string, line int) (filePreviewTarget, bool) {
-	tgt, ok := parseFilePreviewTarget(rawPath, projectRoot)
+func (a *app) agentResolveClickableFile(blockID, projectRoot, rawPath string, line int) (kit.FilePreviewTarget, bool) {
+	tgt, ok := kit.ParseFilePreviewTarget(rawPath, projectRoot)
 	if !ok {
-		return filePreviewTarget{}, false
+		return kit.FilePreviewTarget{}, false
 	}
 	exists, _ := a.agentCachedFileExistsForServer(a.blockWorkspaceServerIDByID(blockID), tgt.Path)
 	if !exists {
-		return filePreviewTarget{}, false
+		return kit.FilePreviewTarget{}, false
 	}
 	if tgt.Line == 0 && line > 0 {
 		tgt.Line = line
@@ -845,6 +767,6 @@ type agentSectionNavEntry struct {
 	adds    int
 	dels    int
 	kindTag string // "", "add", "delete", "move"
-	target  filePreviewTarget
+	target  kit.FilePreviewTarget
 	canOpen bool
 }

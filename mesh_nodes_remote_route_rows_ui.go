@@ -131,7 +131,7 @@ func (a *app) renderRemoteRoutesToggleBar(c *ui.Context, args remoteRoutesToggle
 		}
 		routeBtn.Children(func() {
 			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-				renderAgentDisclosureChevron(c, 11, 0.68, chevDeg, labelColor)
+				kit.RenderDisclosureChevron(c, 11, 0.68, chevDeg, labelColor)
 				ui.Text(c, toggleLbl).FontSize(11.5).FontWeight(500).TextColor(labelColor).SingleLine()
 			})
 		})
@@ -205,7 +205,7 @@ func (a *app) renderRemoteRouteReorderButtons(c *ui.Context, rc *remoteHostRoute
 			kit.ApplyInteractivePressScale(c, mb, 0.94, 0.92, disableMotion)
 		}
 		mb.Children(func() {
-			renderAgentDisclosureChevron(c, 11, 0.78, deg, iconCol)
+			kit.RenderDisclosureChevron(c, 11, 0.78, deg, iconCol)
 		})
 	}
 	renderMoveBtn(fmt.Sprintf("remote-route-up-%s-%d", hostRec.ID, idxCopy), tx.RemoteRouteMoveUp(), -90, idxCopy == 0, -1)

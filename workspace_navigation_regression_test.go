@@ -2,6 +2,7 @@ package main
 
 import (
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"os"
 	"path/filepath"
 	"slices"
@@ -267,13 +268,13 @@ func TestWorkspaceHistoryKeepsFileHost(t *testing.T) {
 	if err := os.WriteFile(filename, []byte("# Local file with the same path"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	target := filePreviewTarget{Path: filename, Line: 1, Col: 3}
-	a.openFilePreviewFromBlock(right.ID, root, target)
+	target := kit.FilePreviewTarget{Path: filename, Line: 1, Col: 3}
+	a.explorer().OpenFilePreviewFromBlock(right.ID, root, target)
 	preview := wl.Blocks[win.FocusedBlockID]
 	if preview.Kind != blockKindFilePreview || preview.ServerID != host {
 		t.Fatal("setup failed to open a remote file preview")
 	}
-	a.openFilePreviewFromBlock(left.ID, root, target)
+	a.explorer().OpenFilePreviewFromBlock(left.ID, root, target)
 	if preview.ServerID != localServerID {
 		t.Fatal("setup failed to open the same path on the local host")
 	}
@@ -284,9 +285,9 @@ func TestWorkspaceHistoryKeepsFileHost(t *testing.T) {
 	if restored.Kind != blockKindFilePreview || restored.ServerID != host {
 		t.Fatalf("Back reopened remote file using host %q, want %q", restored.ServerID, host)
 	}
-	fp := a.paneMaps.filePreviews[restored.ID]
-	if fp.serverID != host || fp.projectRoot != root || fp.targetCol != target.Col {
-		t.Fatalf("Back lost preview context: host=%q, root=%q, column=%d", fp.serverID, fp.projectRoot, fp.targetCol)
+	snap, ok := a.explorer().PreviewSnapshot(restored.ID)
+	if !ok || snap.ServerID != host || snap.ProjectRoot != root || snap.TargetCol != target.Col {
+		t.Fatalf("Back lost preview context: host=%q, root=%q, column=%d (ok=%v)", snap.ServerID, snap.ProjectRoot, snap.TargetCol, ok)
 	}
 	if !a.navigateHistory(1) || wl.Blocks[win.FocusedBlockID].ServerID != localServerID {
 		t.Fatal("Forward did not reselect the local file preview")

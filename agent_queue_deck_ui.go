@@ -214,7 +214,7 @@ func (a *app) renderAgentQueuedTurnsDeckBody(c *ui.Context, args agentQueueDeckB
 						}
 						kit.ApplyTouchPressScale(c, colBtn, 0.93, disableMotion)
 						colBtn.Children(func() {
-							renderAgentDisclosureChevron(c, 11, 0.85, -90, tones.Secondary)
+							kit.RenderDisclosureChevron(c, 11, 0.85, -90, tones.Secondary)
 						})
 						colBtn.OnClick(func() {
 							if !closing {
@@ -276,7 +276,7 @@ func (a *app) renderCollapsedMobileQueueBar(c *ui.Context, args agentQueueDeckBo
 				ui.Text(c, "·").FontSize(12).TextColor(tones.Tertiary).SingleLine().Shrink(0)
 				ui.Text(c, firstPreview).
 					FontSize(12.5).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-				renderAgentDisclosureChevron(c, 11, 0.85, 90, tones.Secondary)
+				kit.RenderDisclosureChevron(c, 11, 0.85, 90, tones.Secondary)
 			})
 			expandBtn.OnClick(func() {
 				if closing || st == nil {

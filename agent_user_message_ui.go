@@ -161,7 +161,7 @@ func (a *app) renderAgentUserMessageToggle(c *ui.Context, tones agentTones, p ki
 		if expanded {
 			rot = -90
 		}
-		renderAgentDisclosureChevron(c, 12, 1, rot, color)
+		kit.RenderDisclosureChevron(c, 12, 1, rot, color)
 	})
 	btn.OnClick(func() {
 		a.touchHapticSelection(c)

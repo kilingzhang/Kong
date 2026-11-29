@@ -10,8 +10,6 @@ import (
 	"kong/locales"
 )
 
-const defaultProseLineHeight = 1.62
-
 func uiFontIncludesCJKFallback(family string) bool {
 	lower := strings.ToLower(family)
 	for _, sub := range []string{"pingfang", "hiragino", "songti", "heiti", "kaiti", "yuanti", "cjk", "system-ui", "sans-serif"} {
@@ -68,7 +66,7 @@ func (a *app) contentFontDelta() float32 {
 
 func (a *app) proseLineHeight() float32 {
 	if a.prefs.Interface.LineHeight <= 0 {
-		return defaultProseLineHeight
+		return kit.DefaultProseLineHeight
 	}
 	return float32(max(1.2, min(2.0, a.prefs.Interface.LineHeight)))
 }
@@ -174,7 +172,7 @@ func (a *app) hasCustomTypography() bool {
 	return strings.TrimSpace(f.FontFamily) != "" ||
 		strings.TrimSpace(f.MonoFontFamily) != "" ||
 		a.contentFontSize() != 14 ||
-		math.Abs(float64(a.proseLineHeight()-defaultProseLineHeight)) >= 0.005 ||
+		math.Abs(float64(a.proseLineHeight()-kit.DefaultProseLineHeight)) >= 0.005 ||
 		math.Abs(float64(a.resolvedUIZoom()-1)) >= 0.005 ||
 		a.contentMaxWidthSetting() != defaultContentMaxWidth ||
 		f.SidebarText > 13
@@ -185,7 +183,7 @@ func (a *app) resetTypography() {
 	f.FontFamily = ""
 	f.MonoFontFamily = ""
 	f.FontSize = 14
-	f.LineHeight = defaultProseLineHeight
+	f.LineHeight = kit.DefaultProseLineHeight
 	f.UIScale = 100
 	f.ContentMaxWidth = defaultContentMaxWidth
 	f.ContentWidth = ""

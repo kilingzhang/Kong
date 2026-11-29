@@ -35,14 +35,14 @@ func parseAgentFileChanges(item *agentRenderItem, projectRoot string) ([]parsedF
 	parsed := make([]parsedFileChange, len(item.Changes))
 	totalRows := 0
 	for i, ch := range item.Changes {
-		rawPath := firstNonEmpty(ch.Path, ch.MovePath)
-		rel := firstNonEmpty(agentRelPath(projectRoot, rawPath), rawPath)
-		rows, hasHunks, adds, dels := parseFileChangeDiffRows(ch)
+		rawPath := kit.FirstNonEmptyString(ch.Path, ch.MovePath)
+		rel := kit.FirstNonEmptyString(kit.RelPath(projectRoot, rawPath), rawPath)
+		rows, hasHunks, adds, dels := kit.ParseFileChangeDiffRows(ch)
 		if ch.Additions == 0 && ch.Deletions == 0 {
 			ch.Additions = adds
 			ch.Deletions = dels
 		}
-		tgt, canOpen := makeFileChangePreviewTarget(ch, projectRoot)
+		tgt, canOpen := kit.MakeFileChangePreviewTarget(ch, projectRoot)
 		parsed[i] = parsedFileChange{
 			ch:       ch,
 			rawPath:  rawPath,
@@ -85,11 +85,11 @@ func (a *app) renderAgentFileChangeHeader(c *ui.Context, rc agentFileChangeRende
 	ui.Row(c.Key("fc-hdr-bar-"+rc.item.ID+"-"+strconv.Itoa(idx))).Padding(5, 8).Gap(6).AlignItems(ui.Center).
 		Background(ct.HeaderBg).FillWidth().MinWidth(0).Children(func() {
 		if fc.ch.Kind == "add" {
-			renderToolCardBadge(c, p.SuccessContainer, ui.Color{}, p.SuccessOnContainer, tx.AgentToolDiffAdded(), false)
+			kit.RenderToolCardBadge(c, p.SuccessContainer, ui.Color{}, p.SuccessOnContainer, tx.AgentToolDiffAdded(), false)
 		} else if fc.ch.Kind == "delete" {
-			renderToolCardBadge(c, p.DangerContainer, ui.Color{}, p.DangerOnContainer, tx.AgentToolDiffDeleted(), false)
+			kit.RenderToolCardBadge(c, p.DangerContainer, ui.Color{}, p.DangerOnContainer, tx.AgentToolDiffDeleted(), false)
 		} else if fc.ch.MovePath != "" {
-			renderToolCardBadge(c, p.InfoContainer, ui.Color{}, p.InfoOnContainer, tx.AgentToolDiffMoved(), false)
+			kit.RenderToolCardBadge(c, p.InfoContainer, ui.Color{}, p.InfoOnContainer, tx.AgentToolDiffMoved(), false)
 		}
 
 		drawPath := func() {
@@ -121,7 +121,7 @@ func (a *app) renderAgentFileChangeHeader(c *ui.Context, rc agentFileChangeRende
 				}
 			})
 			fcBtn.OnClick(func() {
-				a.openFilePreviewFromBlock(rc.blockID, rc.projectRoot, fc.target)
+				a.explorer().OpenFilePreviewFromBlock(rc.blockID, rc.projectRoot, fc.target)
 				c.Services().Invalidate()
 			})
 		} else {
@@ -135,18 +135,18 @@ func (a *app) renderAgentFileChangeHeader(c *ui.Context, rc agentFileChangeRende
 	})
 }
 
-func renderAgentFileChangeDiffRow(c *ui.Context, rc agentFileChangeRenderCtx, fc parsedFileChange, r agentDiffRow, fullView bool) {
+func renderAgentFileChangeDiffRow(c *ui.Context, rc agentFileChangeRenderCtx, fc parsedFileChange, r kit.DiffRow, fullView bool) {
 	p, tones, ct := rc.p, rc.tones, rc.ct
-	if r.kind == "hunk" {
+	if r.Kind == "hunk" {
 		ui.Row(c).Padding(2.5, 8).FillWidth().Background(ct.HunkBg).MinWidth(0).Children(func() {
-			ui.Text(c, r.raw).Font(rc.monoFont).FontSize(rc.smallFont).TextColor(tones.Tertiary).
+			ui.Text(c, r.Raw).Font(rc.monoFont).FontSize(rc.smallFont).TextColor(tones.Tertiary).
 				SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 		})
 		return
 	}
 
 	var rowBg, barCol, prefixCol, baseTextCol ui.Color
-	switch r.kind {
+	switch r.Kind {
 	case "add":
 		rowBg, barCol, prefixCol, baseTextCol = ct.AddBg, ct.AddBar, p.Success, p.Text
 	case "del":
@@ -172,11 +172,11 @@ func renderAgentFileChangeDiffRow(c *ui.Context, rc agentFileChangeRenderCtx, fc
 		inner.Children(func() {
 			if fc.hasHunks {
 				oldStr, newStr := "", ""
-				if r.oldLine > 0 {
-					oldStr = strconv.Itoa(r.oldLine)
+				if r.OldLine > 0 {
+					oldStr = strconv.Itoa(r.OldLine)
 				}
-				if r.newLine > 0 {
-					newStr = strconv.Itoa(r.newLine)
+				if r.NewLine > 0 {
+					newStr = strconv.Itoa(r.NewLine)
 				}
 				ui.Row(c).Width(42).Gap(3).Shrink(0).Children(func() {
 					ui.Text(c, oldStr).Font(rc.monoFont).FontSize(rc.numFont).TextColor(tones.Tertiary).
@@ -186,10 +186,10 @@ func renderAgentFileChangeDiffRow(c *ui.Context, rc agentFileChangeRenderCtx, fc
 				})
 			}
 
-			if len(r.raw) > 0 && (r.kind == "add" || r.kind == "del" || r.raw[0] == ' ') {
-				prefix := r.raw[:1]
-				code := r.raw[1:]
-				codeSpans, _ := agentTokenizeLine(fc.lang, rc.edTheme, 0, code, baseTextCol)
+			if len(r.Raw) > 0 && (r.Kind == "add" || r.Kind == "del" || r.Raw[0] == ' ') {
+				prefix := r.Raw[:1]
+				code := r.Raw[1:]
+				codeSpans, _ := kit.TokenizeLine(fc.lang, rc.edTheme, 0, code, baseTextCol)
 				if len(codeSpans) == 1 && code == "" {
 					codeSpans = nil
 				}
@@ -199,7 +199,7 @@ func renderAgentFileChangeDiffRow(c *ui.Context, rc agentFileChangeRenderCtx, fc
 					rt.SingleLine().Ellipsis("…")
 				}
 			} else {
-				txt := ui.Text(c, r.raw).Font(rc.monoFont).FontSize(rc.codeFont).TextColor(baseTextCol).MinWidth(0).Grow(1)
+				txt := ui.Text(c, r.Raw).Font(rc.monoFont).FontSize(rc.codeFont).TextColor(baseTextCol).MinWidth(0).Grow(1)
 				if !fullView {
 					txt.SingleLine().Ellipsis("…")
 				}
@@ -315,7 +315,7 @@ func (a *app) prepareAgentFileChangeCard(c *ui.Context, args agentToolCardPrepAr
 				label:   fc.rel,
 				tooltip: tx.FilePreviewOpenSplit(),
 				onOpen: func() {
-					a.openFilePreviewFromBlock(blockID, projectRoot, fc.target)
+					a.explorer().OpenFilePreviewFromBlock(blockID, projectRoot, fc.target)
 					c.Services().Invalidate()
 				},
 			})
@@ -334,7 +334,7 @@ func (a *app) prepareAgentFileChangeCard(c *ui.Context, args agentToolCardPrepAr
 		navEntries = buildAgentFileChangeNav(parsed)
 	}
 	rc := agentFileChangeRenderCtx{
-		t: t, p: p, tones: tones, ct: ct, tx: tx, edTheme: appEditorTheme(t, p),
+		t: t, p: p, tones: tones, ct: ct, tx: tx, edTheme: kit.AppEditorTheme(t, p),
 		blockID: blockID, sv: sv, projectRoot: projectRoot, item: item,
 		parsed: parsed, navEntries: navEntries, joinedDiff: joinedDiff,
 		monoFont: a.monoFontFamily(), codeFont: a.scaledCardMonoFont(11),
@@ -355,9 +355,9 @@ func (a *app) prepareAgentMcpCard(c *ui.Context, args agentToolCardPrepArgs) age
 	t, p, tones, ct, tx, cardMdOpts, blockID, projectRoot, item, failed :=
 		args.t, args.p, args.tones, args.ct, args.tx, args.cardMdOpts, args.blockID, args.projectRoot, args.item, args.failed
 	itemKey := agentItemKey(item)
-	argLines := agentSplitLines(item.Query)
-	outRaw := firstNonEmpty(item.Output, item.Text)
-	outLines := agentSplitLines(outRaw)
+	argLines := kit.SplitLines(item.Query)
+	outRaw := kit.FirstNonEmptyString(item.Output, item.Text)
+	outLines := kit.SplitLines(outRaw)
 	hasMedia := len(item.Media) > 0
 
 	argWin := computeAgentLineWindow(len(argLines), 4, 0, 1)
@@ -365,10 +365,10 @@ func (a *app) prepareAgentMcpCard(c *ui.Context, args agentToolCardPrepArgs) age
 	hidden := argWin.hiddenCount + outWin.hiddenCount
 	hasMore := hidden > 0
 
-	edTheme := appEditorTheme(t, p)
+	edTheme := kit.AppEditorTheme(t, p)
 	jsonLang := editor.LanguageNamed("json")
 
-	copyPayload := firstNonEmpty(strings.TrimRight(outRaw, "\r\n"), strings.TrimRight(item.Query, "\r\n"))
+	copyPayload := kit.FirstNonEmptyString(strings.TrimRight(outRaw, "\r\n"), strings.TrimRight(item.Query, "\r\n"))
 	var actions []agentToolCardAction
 	if copyAct, ok := agentToolCopyAction("mcp-"+itemKey, tx.AgentCopyOutput(), copyPayload); ok {
 		actions = append(actions, copyAct)
@@ -409,7 +409,7 @@ func (a *app) prepareAgentMcpCard(c *ui.Context, args agentToolCardPrepArgs) age
 					}
 					if useJSON && jsonLang != nil {
 						var spans []ui.Span
-						spans, state = agentTokenizeLine(jsonLang, edTheme, state, line, baseCol)
+						spans, state = kit.TokenizeLine(jsonLang, edTheme, state, line, baseCol)
 						rt := ui.RichText(c, spans...).Font(monoFont).FontSize(codeFont).FillWidth().MinWidth(0)
 						if !fullView {
 							rt.SingleLine().Ellipsis("…")

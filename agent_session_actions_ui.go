@@ -261,7 +261,7 @@ func (a *app) agentPrepareRehydrateReset(sessionID string) {
 	sv.olderPull.turnOmitted = nil
 	sv.disclosures.answeredUserInputs = nil
 	sv.turnDiff = ""
-	a.syncTurnDiffPreviewPanes(sessionID, "")
+	a.explorer().SyncTurnDiffPreviewPanes(sessionID, "")
 	sv.promptSuggestion = nil
 	sv.latestTurnID = ""
 }
@@ -734,7 +734,7 @@ func (a *app) agentOpenTurnDiffPreview(blockID, sessionID string, tx locales.Mes
 		return
 	}
 	projectRoot := a.agentBlockProjectRoot(blockID, sessionID)
-	a.openFilePreviewFromBlock(blockID, projectRoot, filePreviewTarget{
+	a.explorer().OpenFilePreviewFromBlock(blockID, projectRoot, kit.FilePreviewTarget{
 		Path:              tx.AgentTurnDiffTitle(),
 		Diff:              sv.turnDiff,
 		DiffKind:          "update",

@@ -305,7 +305,7 @@ func (a *app) renderRemotePickerDirectoryList(c *ui.Context, st *remoteFolderPic
 		rowH := kit.WorkspaceControlSize(c, 28)
 		sc.Children(func() {
 			ui.Column(c).FillWidth().Padding(4).Gap(2).Children(func() {
-				first, last, topH, botH, virtual := virtualRowRange(st.scroll.Y, scViewH, 4, rowH, 2, len(visible), max(220, scViewH*0.6))
+				first, last, topH, botH, virtual := kit.VirtualRowRange(st.scroll.Y, scViewH, 4, rowH, 2, len(visible), max(220, scViewH*0.6))
 				if virtual && first == last {
 					if topH > 0 {
 						ui.Box(c.Key("remote-dir-vpad-all")).FillWidth().Height(topH).Shrink(0)

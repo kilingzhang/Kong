@@ -332,7 +332,7 @@ func (a *app) renderModelPickerRows(c *ui.Context, fc *modelEffortFrameCtx) {
 				}
 				if agentSliceHasModality(row.Modalities, "audio") {
 					ui.Box(c.Key("model-mod-aud-" + keyID + "-" + keySuffix)).Shrink(0).
-						Label(tx.AgentModalityAudio()).Tooltip(tx.AgentModalityAudio()).Children(func() { agentAudioWaveIcon.StandardView(c, tones.Tertiary) })
+						Label(tx.AgentModalityAudio()).Tooltip(tx.AgentModalityAudio()).Children(func() { kit.AudioWaveIcon.StandardView(c, tones.Tertiary) })
 				}
 				if showShortcut != "" {
 					ui.Text(c, showShortcut).FontSize(10.5).FontFeatures("tnum").TextColor(tones.Tertiary).SingleLine().Shrink(0)
@@ -515,7 +515,7 @@ func (a *app) renderModelPickerAgentRail(c *ui.Context, fc *modelEffortFrameCtx,
 				backBtn.Background(surf.RowHover)
 			}
 			backBtn.Children(func() {
-				renderAgentDisclosureChevron(c, 11, 0.85, 180, tones.Tertiary)
+				kit.RenderDisclosureChevron(c, 11, 0.85, 180, tones.Tertiary)
 				ui.Text(c, backLbl).FontSize(11.5).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 			})
 			backBtn.OnClick(func() {
@@ -912,29 +912,6 @@ func firstSingleLine(s string) string {
 		return strings.Join(strings.Fields(trimmed), " ")
 	}
 	return ""
-}
-
-func firstDiffNewLine(diff string) int {
-	for _, line := range strings.Split(diff, "\n") {
-		if !strings.HasPrefix(line, "@@ ") {
-			continue
-		}
-		plus := strings.Index(line, " +")
-		if plus < 0 {
-			continue
-		}
-		rest := line[plus+2:]
-		end := 0
-		for end < len(rest) && rest[end] >= '0' && rest[end] <= '9' {
-			end++
-		}
-		if end > 0 {
-			if n, err := strconv.Atoi(rest[:end]); err == nil && n > 0 {
-				return n
-			}
-		}
-	}
-	return 0
 }
 
 func formatDurationSeconds(ms int64) string {

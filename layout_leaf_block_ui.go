@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/ui/explorer"
 	"kong/internal/ui/kit"
 )
 
@@ -138,9 +139,9 @@ func (a *app) renderLeafBlock(c *ui.Context, spec leafPaneRenderSpec, blk *UIBlo
 
 		switch blk.Kind {
 		case blockKindFilePreview:
-			a.renderFilePreviewBlock(c, t, p, m, blk, fadeContent, contentPaneW)
+			a.explorer().RenderFilePreviewBlock(c, explorer.RenderPreviewOpts{Theme: t, Palette: p, Metrics: m, BlockID: blk.ID, FadeContent: fadeContent, PaneW: contentPaneW})
 		case blockKindExplorer:
-			a.renderExplorerBlock(c, t, p, m, blk, fadeContent)
+			a.explorer().RenderExplorerBlock(c, explorer.RenderExplorerOpts{Theme: t, Palette: p, Metrics: m, BlockID: blk.ID, FadeContent: fadeContent})
 		case blockKindTerminal:
 			a.renderTerminalBlock(c, t, p, m, blk, fadeContent)
 		case blockKindSwarmBoard:

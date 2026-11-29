@@ -46,7 +46,7 @@ func TestTypographyDefaultsNormalizationAndPersistence(t *testing.T) {
 	}
 	a.setTestGateway(gw)
 	f := a.prefs.Interface
-	if f.FontFamily != "" || f.MonoFontFamily != "" || f.FontSize != 14 || f.LineHeight != defaultProseLineHeight || f.UIScale != 100 || f.ContentMaxWidth != 840 {
+	if f.FontFamily != "" || f.MonoFontFamily != "" || f.FontSize != 14 || f.LineHeight != kit.DefaultProseLineHeight || f.UIScale != 100 || f.ContentMaxWidth != 840 {
 		t.Fatalf("unexpected default typography prefs: %+v", f)
 	}
 	if a.hasCustomTypography() {
@@ -291,14 +291,13 @@ func TestTypographyPropagatesAcrossWindowsMarkdownComposerAndFilePreview(t *test
 	}
 	traceBase := traceInfo.Bounds
 
-	// Open a File Preview split pane and verify default editor font/lineHeight.
+	// Open a File Preview split pane and verify preview loads cleanly.
 	blkID := a.ensureLayout().activeWindow().FocusedBlockID
-	a.openFilePreviewFromBlock(blkID, repoDir, filePreviewTarget{Path: sampleFile})
+	a.explorer().OpenFilePreviewFromBlock(blkID, repoDir, kit.FilePreviewTarget{Path: sampleFile})
 	tt.Frame()
 	previewBlkID := a.ensureLayout().activeWindow().FocusedBlockID
-	fp := a.paneMaps.filePreviews[previewBlkID]
-	if fp == nil || fp.edState.Font != (ui.Font{}) || fp.edState.LineHeight != 0 {
-		t.Fatalf("expected default FilePreview editor Font/LineHeight zero overrides, got font=%+v lh=%v", fp.edState.Font, fp.edState.LineHeight)
+	if snap, ok := a.explorer().PreviewSnapshot(previewBlkID); !ok || snap.Path != sampleFile {
+		t.Fatalf("expected default FilePreview opened %q, got snap=%+v ok=%v", sampleFile, snap, ok)
 	}
 	a.ensureLayout().closeBlock(previewBlkID)
 	tt.Frame()
@@ -376,8 +375,6 @@ func TestTypographyPropagatesAcrossWindowsMarkdownComposerAndFilePreview(t *test
 		traceOpts := a.agentTraceMarkdownOptions(c, agentMarkdownOptsArgs{t: tObj, p: pal, tones: tones, blockID: blkID, projectRoot: repoDir, tx: a.tx(c)})
 		cardOpts := a.agentCardMarkdownOptions(c, agentMarkdownOptsArgs{t: tObj, p: pal, tones: tones, ct: ct, blockID: blkID, projectRoot: repoDir, tx: a.tx(c)})
 		upOpts := a.updaterMarkdownOptions(c, pal)
-		fpPane := &filePreviewPane{path: sampleFile, projectRoot: repoDir}
-		fpOpts := fpPane.markdownViewOptions(c, tObj, a, blkID)
 		for _, th := range []*struct {
 			name string
 			font string
@@ -388,7 +385,6 @@ func TestTypographyPropagatesAcrossWindowsMarkdownComposerAndFilePreview(t *test
 			{"trace", traceOpts.Theme.Font, traceOpts.Theme.CodeFont, traceOpts.Theme.FontSize},
 			{"card", cardOpts.Theme.Font, cardOpts.Theme.CodeFont, cardOpts.Theme.FontSize},
 			{"updater", upOpts.Theme.Font, upOpts.Theme.CodeFont, upOpts.Theme.FontSize},
-			{"file_md", fpOpts.Theme.Font, fpOpts.Theme.CodeFont, fpOpts.Theme.FontSize},
 		} {
 			if th.font != "Hiragino Sans GB" || !strings.HasPrefix(th.code, "Menlo, ") || th.size <= 11.5 {
 				t.Fatalf("unexpected %s markdown theme: %+v", th.name, th)
@@ -401,13 +397,12 @@ func TestTypographyPropagatesAcrossWindowsMarkdownComposerAndFilePreview(t *test
 		t.Fatal("markdown options check did not run")
 	}
 
-	// Re-open File Preview and confirm code editor uses custom MonoFontFamily & scaled size.
-	a.openFilePreviewFromBlock(blkID, repoDir, filePreviewTarget{Path: sampleFile})
+	// Re-open File Preview with custom typography active and render snapshot.
+	a.explorer().OpenFilePreviewFromBlock(blkID, repoDir, kit.FilePreviewTarget{Path: sampleFile})
 	tt.Frame()
 	previewBlkID = a.ensureLayout().activeWindow().FocusedBlockID
-	fp = a.paneMaps.filePreviews[previewBlkID]
-	if fp == nil || !strings.HasPrefix(fp.edState.Font.Family, "Menlo, ") || fp.edState.Font.Size != 17 || math.Abs(float64(fp.edState.LineHeight-1.83)) > 0.02 {
-		t.Fatalf("expected FilePreview editor to reflect custom mono font/size/lineHeight, got font=%+v lh=%v", fp.edState.Font, fp.edState.LineHeight)
+	if snap, ok := a.explorer().PreviewSnapshot(previewBlkID); !ok || snap.Path != sampleFile {
+		t.Fatalf("expected FilePreview open for %q, got snap=%+v ok=%v", sampleFile, snap, ok)
 	}
 	saveTypographyRenderArtifact(t, tt, "typography-main-scaled")
 

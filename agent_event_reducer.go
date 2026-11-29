@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"net/url"
 	"path/filepath"
 	"reflect"
@@ -91,7 +92,7 @@ func (a *app) applyAgentAttachResultWithOptions(sessionID string, res agentproto
 		}
 		if res.TurnDiff != "" && sv.turnDiff != res.TurnDiff {
 			sv.turnDiff = res.TurnDiff
-			a.syncTurnDiffPreviewPanes(sessionID, res.TurnDiff)
+			a.explorer().SyncTurnDiffPreviewPanes(sessionID, res.TurnDiff)
 			changed = true
 		}
 		nextGoal := cloneThreadGoal(res.Goal)
@@ -755,8 +756,8 @@ func agentMergeTypedFileMentions(prompt, projectRoot string, mentions []agentpro
 			if candidate == "" {
 				continue
 			}
-			target, ok := parseFilePreviewTarget(candidate, projectRoot)
-			if !ok || !fileExistsOnDisk(target.Path) {
+			target, ok := kit.ParseFilePreviewTarget(candidate, projectRoot)
+			if !ok || !kit.FileExistsOnDisk(target.Path) {
 				continue
 			}
 			cleanPath := filepath.Clean(target.Path)

@@ -15,7 +15,7 @@ type gitDiffGutterArgs struct {
 	reviewScope   string
 	filePath      string
 	monoFont      string
-	row           agentDiffRow
+	row           kit.DiffRow
 	rowIdx        int
 	lineNum       int
 	maxDiffLine   int
@@ -76,7 +76,7 @@ func (a *app) renderGitChangesDiffBody(c *ui.Context, container ui.Element, rc *
 					} else {
 						chevDeg = toggleList.AnimateTo("changes-chev-deg", targetDeg, a.agentDisclosureAnim())
 					}
-					renderAgentDisclosureChevron(c, 12, 0.72, chevDeg, tones.Secondary)
+					kit.RenderDisclosureChevron(c, 12, 0.72, chevDeg, tones.Secondary)
 					ui.Text(c, selFile.Path).Font(a.monoFontFamily()).FontSize(12).FontWeight(500).
 						TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 				})
@@ -89,10 +89,10 @@ func (a *app) renderGitChangesDiffBody(c *ui.Context, container ui.Element, rc *
 					TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			}
 			if len(scopeReviewComments) > 0 {
-				agentReqPillBadge(c, p.AccentContainer, ui.Color{}, p.AccentOnContainer, tx.GitReviewCommentCount(len(scopeReviewComments)), false)
+				kit.AgentReqPillBadge(c, p.AccentContainer, ui.Color{}, p.AccentOnContainer, tx.GitReviewCommentCount(len(scopeReviewComments)), false)
 			}
 			if entry != nil && entry.truncated {
-				agentReqPillBadge(c, p.WarningContainer, ui.Color{}, p.WarningOnContainer, tx.GitChangesTruncatedBadge(), false)
+				kit.AgentReqPillBadge(c, p.WarningContainer, ui.Color{}, p.WarningOnContainer, tx.GitChangesTruncatedBadge(), false)
 			}
 			openBtnSz := a.touchControlSize(c, 22)
 			openFileBtn := ui.ButtonBase(c.Key("changes-open-file-"+blk.ID)).Size(openBtnSz, openBtnSz).Radius(8).Center().Shrink(0).
@@ -115,7 +115,7 @@ func (a *app) renderGitChangesDiffBody(c *ui.Context, container ui.Element, rc *
 					}
 				}
 				fullPath := filepath.Join(gp.rootPath, filepath.FromSlash(selFile.Path))
-				a.openFilePreviewFromBlock(anchorID, gp.rootPath, filePreviewTarget{
+				a.explorer().OpenFilePreviewFromBlock(anchorID, gp.rootPath, kit.FilePreviewTarget{
 					Path:     fullPath,
 					ServerID: gp.serverID,
 				})
@@ -133,7 +133,7 @@ func (a *app) renderGitChangesDiffBody(c *ui.Context, container ui.Element, rc *
 			return
 		}
 		if entry.err != "" {
-			a.renderFilePreviewEmptyCard(c, p, tx, kit.StatusErrorIcon, pathfmt.ShortenHomeInText(entry.err), "", func() {
+			kit.RenderFilePreviewEmptyCard(c, p, kit.StatusErrorIcon, pathfmt.ShortenHomeInText(entry.err), "", func() {
 				kit.SettingsPrimaryButton(c, "changes-diff-retry-"+blk.ID, p, tx.RemoteRetry()).OnClick(func() {
 					delete(gp.fileDiffs, selFile.Path)
 					a.ensureGitChangesFileDiff(blk.ID, gp, selFile.Path, selFile.Status == "U")
@@ -142,26 +142,26 @@ func (a *app) renderGitChangesDiffBody(c *ui.Context, container ui.Element, rc *
 			return
 		}
 		if entry.binary || selFile.Binary {
-			a.renderFilePreviewEmptyCard(c, p, tx, agentDiffIcon, tx.GitChangesBinaryFile(), "", nil)
+			kit.RenderFilePreviewEmptyCard(c, p, kit.DiffIcon, tx.GitChangesBinaryFile(), "", nil)
 			return
 		}
 		if entry.data == nil || len(entry.data.Files) == 0 {
-			a.renderFilePreviewEmptyCard(c, p, tx, agentDiffIcon, tx.FilePreviewPatchEmpty(), "", nil)
+			kit.RenderFilePreviewEmptyCard(c, p, kit.DiffIcon, tx.FilePreviewPatchEmpty(), "", nil)
 			return
 		}
 		f := entry.data.Files[0]
 		if len(f.Rows) == 0 {
-			a.renderFilePreviewEmptyCard(c, p, tx, agentDiffIcon, tx.FilePreviewPatchEmpty(), "", nil)
+			kit.RenderFilePreviewEmptyCard(c, p, kit.DiffIcon, tx.FilePreviewPatchEmpty(), "", nil)
 			return
 		}
 
 		maxDiffLine := 0
 		for _, r := range f.Rows {
-			if r.newLine > maxDiffLine {
-				maxDiffLine = r.newLine
+			if r.NewLine > maxDiffLine {
+				maxDiffLine = r.NewLine
 			}
-			if r.oldLine > maxDiffLine {
-				maxDiffLine = r.oldLine
+			if r.OldLine > maxDiffLine {
+				maxDiffLine = r.OldLine
 			}
 		}
 		a.renderGitChangesDiffViewport(c, rc, selFile, entry.data, reviewScope, maxDiffLine)
@@ -174,7 +174,7 @@ func (a *app) renderGitChangesDiffViewport(
 	c *ui.Context,
 	rc *gitChangesRenderCtx,
 	selFile kongrpc.FSGitFileChange,
-	data *patchPreviewData,
+	data *kit.PatchPreviewData,
 	reviewScope string,
 	maxDiffLine int,
 ) {
@@ -197,7 +197,7 @@ func (a *app) renderGitChangesDiffViewport(
 				diffPadBot += a.viewport.HWBottom
 			}
 			diffCol := ui.Column(c.Key("changes-diff-col-"+blk.ID+"-"+selFile.Path)).MinWidthPercent(100).Padding(0, 0, diffPadBot, 0).Selectable()
-			a.attachPanelSelectable(c, blk.ID, textSelectionSource{Kind: "diff", FilePath: selFile.Path}, diffCol)
+			a.attachPanelSelectable(c, blk.ID, kit.TextSelectionSource{Kind: "diff", FilePath: selFile.Path}, diffCol)
 			if gp.softWrap {
 				diffCol.FillWidth().MinWidth(0)
 			}
@@ -223,7 +223,7 @@ func (a *app) renderGitChangesDiffViewport(
 				var topPadH, botPadH float32
 				if !gp.softWrap && !hasFileComments && len(f.Rows) > 60 && diffViewH > 0 {
 					var active bool
-					firstRow, lastRow, topPadH, botPadH, active = virtualRowRange(gp.splitDrag.diffScroll.Y, diffViewH, 0, rowH, 0, len(f.Rows), max(300, diffViewH*0.6))
+					firstRow, lastRow, topPadH, botPadH, active = kit.VirtualRowRange(gp.splitDrag.diffScroll.Y, diffViewH, 0, rowH, 0, len(f.Rows), max(300, diffViewH*0.6))
 					if active && firstRow == lastRow {
 						if topPadH > 0 {
 							ui.Box(c.Key("changes-diff-vpad-all-" + blk.ID)).FillWidth().Height(topPadH).Shrink(0)
@@ -244,7 +244,7 @@ func (a *app) renderGitChangesDiffViewport(
 				for rowIdx := firstRow; rowIdx < lastRow; rowIdx++ {
 					row := f.Rows[rowIdx]
 					bg, fg := ui.Color{}, tones.Secondary
-					switch row.kind {
+					switch row.Kind {
 					case "hunk":
 						bg = ct.HunkBg
 						fg = tones.Tertiary
@@ -255,11 +255,11 @@ func (a *app) renderGitChangesDiffViewport(
 						bg = ct.DelBg
 						fg = p.Text.Mix(p.Danger, 0.2)
 					}
-					if row.kind == "hunk" {
-						label := patchHunkLabel(row.raw)
+					if row.Kind == "hunk" {
+						label := kit.PatchHunkLabel(row.Raw)
 						ui.Row(c).FillWidth().Background(bg).Padding(2, 8).Children(func() {
 							ui.Text(c, label).Font(monoFont).FontSize(monoSz).TextColor(fg).
-								SingleLine().Ellipsis("…").Tooltip(row.raw).MinWidth(0)
+								SingleLine().Ellipsis("…").Tooltip(row.Raw).MinWidth(0)
 						})
 						continue
 					}
@@ -287,7 +287,7 @@ func (a *app) renderGitChangesDiffViewport(
 							hasHunks: f.HasHunks, touchDiff: touchDiff, inReviewRange: inReviewRange,
 						})
 
-						txt := ui.Text(c, r.raw).Font(monoFont).FontSize(monoSz).TextColor(fg)
+						txt := ui.Text(c, r.Raw).Font(monoFont).FontSize(monoSz).TextColor(fg)
 						if gp.softWrap {
 							txt.Grow(1).MinWidth(0)
 						} else {
@@ -350,7 +350,7 @@ func (a *app) renderGitChangesDiffGutter(c *ui.Context, rc *gitChangesRenderCtx,
 					}
 					ui.Text(c, "+").Width(10).Font(monoFont).FontSize(11).FontWeight(600).TextColor(plusCol).TextAlign(ui.Center)
 				}
-				for _, n := range []int{r.oldLine, r.newLine} {
+				for _, n := range []int{r.OldLine, r.NewLine} {
 					s := ""
 					if n > 0 {
 						s = strconv.Itoa(n)
@@ -362,11 +362,11 @@ func (a *app) renderGitChangesDiffGutter(c *ui.Context, rc *gitChangesRenderCtx,
 				a.touchHapticSelection(c)
 				a.openDiffReviewCommentEditor(diffReviewCommentEditorArgs{
 					blockID: blk.ID, scopeKey: reviewScope, filePath: selFile.Path,
-					line: lineNum, maxLine: maxDiffLine, side: side, snippet: r.raw,
+					line: lineNum, maxLine: maxDiffLine, side: side, snippet: r.Raw,
 				})
 			})
 		} else {
-			for _, n := range []int{r.oldLine, r.newLine} {
+			for _, n := range []int{r.OldLine, r.NewLine} {
 				s := ""
 				if n > 0 {
 					s = strconv.Itoa(n)

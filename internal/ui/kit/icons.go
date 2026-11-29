@@ -357,6 +357,16 @@ var (
 				`</svg>`,
 		)),
 	}
+	PauseIcon = IconRef{
+		Symbol: "pause.fill",
+		Weight: sfsymbols.Medium,
+		SVG: ui.MustParseSVG([]byte(
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor">` +
+				`<rect x="3.5" y="2.5" width="3" height="11" rx="1"/>` +
+				`<rect x="9.5" y="2.5" width="3" height="11" rx="1"/>` +
+				`</svg>`,
+		)),
+	}
 	SpeakerQuietIcon = IconRef{
 		Symbol: "speaker.fill",
 		SVG: ui.MustParseSVG([]byte(
@@ -786,6 +796,35 @@ var (
 		SVG: ui.MustParseSVG([]byte(
 			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
 				`<path d="M3.5 2.25l9.25 5.25-4.35 1.35L7 13.25 3.5 2.25z"/>` +
+				`</svg>`,
+		)),
+	}
+	ChevronRightIcon = IconRef{
+		Symbol: "chevron.right",
+		Weight: sfsymbols.Medium,
+		SVG: ui.MustParseSVG([]byte(
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">` +
+				`<path d="M6 3.8L10.2 8 6 12.2"/>` +
+				`</svg>`,
+		)),
+	}
+	SquarePenIcon = IconRef{
+		Symbol: "square.and.pencil",
+		Weight: sfsymbols.Medium,
+		SVG: ui.MustParseSVG([]byte(
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
+				`<path d="M9.4 2.75H4a1.5 1.5 0 0 0-1.5 1.5v7.75a1.5 1.5 0 0 0 1.5 1.5h7.75a1.5 1.5 0 0 0 1.5-1.5V6.6"/>` +
+				`<path d="M12.8 2.2a1.2 1.2 0 0 1 1.7 1.7L8.1 10.3l-2.3.6.6-2.3 6.4-6.4z"/>` +
+				`</svg>`,
+		)),
+	}
+	DiffIcon      = SquarePenIcon
+	AudioWaveIcon = IconRef{
+		Symbol: "waveform",
+		Weight: sfsymbols.Medium,
+		SVG: ui.MustParseSVG([]byte(
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round">` +
+				`<path d="M2.25 6.5v3M5 4.25v7.5M8 2.25v11.5M11 4.25v7.5M13.75 6.5v3"/>` +
 				`</svg>`,
 		)),
 	}

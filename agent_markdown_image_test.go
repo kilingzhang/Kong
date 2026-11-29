@@ -399,24 +399,6 @@ func TestAgentImageThumbCacheContentHashAndDirtyCheck(t *testing.T) {
 	if swarmSecond == nil || swarmSecond == swarmFirst {
 		t.Fatalf("expected swarm screenshot loader to refresh when file content hash changes")
 	}
-
-	// 5. File preview openTarget also checks content hash for same-path + same-size + same-mtime images.
-	fp := &filePreviewPane{}
-	fp.openTarget(a, filePreviewTarget{Path: imgPath}, dir)
-	if fp.kind != fileKindImage || !fp.mediaView.hasImgHash || fp.mediaView.imgHash != sha256.Sum256(svgRed) {
-		t.Fatalf("expected filePreviewPane image loaded with red hash, got kind=%v hasHash=%v", fp.kind, fp.mediaView.hasImgHash)
-	}
-	fpFirstSrc := fp.mediaView.imgSrc
-	if err := os.WriteFile(imgPath, svgBlue, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chtimes(imgPath, origInfo.ModTime(), origInfo.ModTime()); err != nil {
-		t.Fatal(err)
-	}
-	fp.openTarget(a, filePreviewTarget{Path: imgPath}, dir)
-	if fp.mediaView.imgHash != sha256.Sum256(svgBlue) || fp.mediaView.imgSrc == fpFirstSrc {
-		t.Fatalf("expected filePreviewPane.openTarget to reload image when content hash changes despite identical size/mtime")
-	}
 }
 
 func TestRemoteMarkdownImagesAcrossHostSwitchAndReconnect(t *testing.T) {

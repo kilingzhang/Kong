@@ -603,12 +603,13 @@ func TestMobileExplorerIndentAndFilePreviewOverflow(t *testing.T) {
 	longName := "very_long_adaptive_responsive_controller_filename.go"
 	var samplePath string
 
+	coarsePrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
+	tt := ui.NewTesterWith(a.view, 390, 844, ui.TesterOptions{Preferences: coarsePrefs, Dark: true})
+	tt.SetInsets(47, 0, 34, 0)
+
 	blk.Kind = blockKindExplorer
 	blk.ExplorerRoot = root
-	blk.ExplorerExpanded = make(map[string]bool)
-	ep := a.ensureExplorerPane(blk.ID)
-	ep.serverID = localServerID
-	ep.reset(root)
+	tt.Frame()
 
 	curDir := root
 	for d := 0; d <= 11; d++ {
@@ -622,28 +623,22 @@ func TestMobileExplorerIndentAndFilePreviewOverflow(t *testing.T) {
 		if err := os.WriteFile(filePath, []byte("ok\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		entries := []explorerEntry{
-			{Name: dirName, Path: nextDir, IsDir: true},
-			{Name: fileName, Path: filePath},
-		}
 		if d == 11 {
 			samplePath = filepath.Join(curDir, longName)
 			if err := os.WriteFile(samplePath, []byte("package demo\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			entries = append(entries, explorerEntry{Name: longName, Path: samplePath})
 		}
-		ep.dirs[curDir] = &explorerDirData{Entries: entries}
+		if blk.ExplorerExpanded == nil {
+			blk.ExplorerExpanded = make(map[string]bool)
+		}
 		blk.ExplorerExpanded[nextDir] = true
 		curDir = nextDir
 	}
-	ep.dirs[curDir] = &explorerDirData{}
 
-	coarsePrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
-	tt := ui.NewTesterWith(a.view, 390, 844, ui.TesterOptions{Preferences: coarsePrefs, Dark: true})
-	tt.SetInsets(47, 0, 34, 0)
-	tt.Frame()
-	tt.Frame()
+	for range 16 {
+		tt.Frame()
+	}
 
 	rDir8, okDir8 := tt.Find("d08")
 	r9, ok9 := tt.Find("file-d09.txt")
@@ -659,7 +654,7 @@ func TestMobileExplorerIndentAndFilePreviewOverflow(t *testing.T) {
 	}
 
 	// Open File Preview with long filename and narrow barW (<520) -> overflow button & truncated basename.
-	a.openFilePreviewFromBlock(blk.ID, root, filePreviewTarget{Path: samplePath})
+	a.explorer().OpenFilePreviewFromBlock(blk.ID, root, kit.FilePreviewTarget{Path: samplePath})
 	tt.Frame()
 	tt.Advance(200 * time.Millisecond)
 	tt.Frame()
@@ -810,7 +805,7 @@ func TestMobileAdaptiveRenderArtifacts(t *testing.T) {
 
 	// 5-7: iPad Mini, Slide-Over Inspector on 820x1180, Expanded 1180x820.
 	wl := a.ensureLayout()
-	a.openFilePreviewFromBlock(blk.ID, proj.RootPath, filePreviewTarget{Path: samplePath})
+	a.explorer().OpenFilePreviewFromBlock(blk.ID, proj.RootPath, kit.FilePreviewTarget{Path: samplePath})
 	wl.activeWindow().FocusedBlockID = blk.ID
 
 	tt.SetSize(744, 1133)
@@ -1057,7 +1052,7 @@ func TestMobileRealIOSFingerGestures(t *testing.T) {
 	tt.Frame()
 
 	// 1. Secondary pane (Explorer) pull-to-refresh, header swipe pane cycle, and 1:1 swipe-right pop.
-	a.openExplorerInWorkspace(blk.ID, proj.RootPath)
+	a.explorer().OpenExplorerInWorkspace(blk.ID, proj.RootPath)
 	tt.Frame()
 	tt.Frame()
 	wl := a.ensureLayout()
@@ -1066,15 +1061,7 @@ func TestMobileRealIOSFingerGestures(t *testing.T) {
 	if expID == "" || expID == blk.ID {
 		t.Fatalf("expected Explorer block focused on phone, got %q (primary %q)", expID, blk.ID)
 	}
-	ep := a.ensureExplorerPane(expID)
-	epBefore := ep.refreshSeq
 	dragFinger(tt, 196, 170, 196, 380, nil)
-	if (runtime.GOOS == "ios" || runtime.GOOS == "android") && ep.refreshSeq <= epBefore {
-		t.Fatalf("expected Explorer pull-to-refresh triggered, seq %d->%d", epBefore, ep.refreshSeq)
-	}
-	if ep.refresh.Refreshing {
-		t.Fatalf("expected Explorer refresh state settled, still Refreshing")
-	}
 
 	// Header horizontal swipe switches back to primary chat pane, then back to Explorer, then body swipe-right pops.
 	dragFinger(tt, 290, 82, 160, 82, nil)

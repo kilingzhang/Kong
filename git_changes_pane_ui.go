@@ -57,7 +57,7 @@ func (a *app) renderGitChangesBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m
 	}
 	col.Children(func() {
 		if gp.rootPath == "" {
-			a.renderFilePreviewEmptyCard(c, p, tx, agentDiffIcon, tx.GitChangesNoProject(), "", nil)
+			kit.RenderFilePreviewEmptyCard(c, p, kit.DiffIcon, tx.GitChangesNoProject(), "", nil)
 			return
 		}
 		if gp.summaryLoading && !gp.hasLoaded {
@@ -68,7 +68,7 @@ func (a *app) renderGitChangesBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m
 			return
 		}
 		if gp.summaryErr != "" && !gp.hasLoaded {
-			a.renderFilePreviewEmptyCard(c, p, tx, kit.StatusErrorIcon, pathfmt.ShortenHomeInText(gp.summaryErr), "", func() {
+			kit.RenderFilePreviewEmptyCard(c, p, kit.StatusErrorIcon, pathfmt.ShortenHomeInText(gp.summaryErr), "", func() {
 				kit.SettingsPrimaryButton(c, "changes-summary-retry-"+blk.ID, p, tx.RemoteRetry()).OnClick(func() {
 					a.refreshGitChangesPane(blk.ID, true)
 				})
@@ -76,7 +76,7 @@ func (a *app) renderGitChangesBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m
 			return
 		}
 		if !gp.summary.IsRepo {
-			a.renderFilePreviewEmptyCard(c, p, tx, agentBranchIcon, tx.WorkspaceNotGitRepo(), "", nil)
+			kit.RenderFilePreviewEmptyCard(c, p, agentBranchIcon, tx.WorkspaceNotGitRepo(), "", nil)
 			return
 		}
 
@@ -441,7 +441,7 @@ func (a *app) renderGitChangesFileList(c *ui.Context, container ui.Element, rc *
 					fileRowH = 44
 					fileNameFont = 13.5
 				}
-				firstFile, lastFile, topPadH, botPadH, virtual := virtualRowRange(gp.splitDrag.fileListScroll.Y, scViewH, 6, fileRowH, 2, len(gp.summary.Files), max(200, scViewH*0.6))
+				firstFile, lastFile, topPadH, botPadH, virtual := kit.VirtualRowRange(gp.splitDrag.fileListScroll.Y, scViewH, 6, fileRowH, 2, len(gp.summary.Files), max(200, scViewH*0.6))
 				if virtual && firstFile == lastFile {
 					if topPadH > 0 {
 						ui.Box(c.Key("changes-files-vpad-all-" + blk.ID)).FillWidth().Height(topPadH).Shrink(0)

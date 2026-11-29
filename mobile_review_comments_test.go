@@ -3,6 +3,7 @@
 package main
 
 import (
+	"kong/internal/ui/kit"
 	"strings"
 	"testing"
 
@@ -61,7 +62,7 @@ func TestMobileInlineDiffReviewAnnotationsAndComposerInjection(t *testing.T) {
 		"+\tverifyState()",
 	}, "\n")
 	gp.fileDiffs["mobile_app.go"] = &gitChangesFileDiffCache{
-		data: parsePatchPreview(sampleDiff),
+		data: kit.ParsePatchPreview(sampleDiff),
 	}
 
 	prefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
@@ -102,11 +103,11 @@ func TestMobileInlineDiffReviewAnnotationsAndComposerInjection(t *testing.T) {
 
 	// 2. Inline comment card, multi-line range highlight check, header comment badge, and bottom review bar appear.
 	scopeKey := gitReviewScopeKey(localServerID, proj.RootPath)
-	if !a.isDiffRowInReviewRange(scopeKey, "mobile_app.go", agentDiffRow{kind: "add", newLine: 11}) ||
-		!a.isDiffRowInReviewRange(scopeKey, "mobile_app.go", agentDiffRow{kind: "add", newLine: 12}) {
+	if !a.isDiffRowInReviewRange(scopeKey, "mobile_app.go", kit.DiffRow{Kind: "add", NewLine: 11}) ||
+		!a.isDiffRowInReviewRange(scopeKey, "mobile_app.go", kit.DiffRow{Kind: "add", NewLine: 12}) {
 		t.Fatal("expected both lines 11 and 12 highlighted inside multi-line review range")
 	}
-	if a.isDiffRowInReviewRange(scopeKey, "mobile_app.go", agentDiffRow{kind: "context", oldLine: 10, newLine: 10}) {
+	if a.isDiffRowInReviewRange(scopeKey, "mobile_app.go", kit.DiffRow{Kind: "context", OldLine: 10, NewLine: 10}) {
 		t.Fatal("expected line 10 outside review range")
 	}
 	if _, ok := tt.Find("Guard nil error before calling verifyState"); !ok {

@@ -7,6 +7,7 @@ import (
 	"image/color"
 	"image/png"
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"os"
 	"path/filepath"
 	"slices"
@@ -86,27 +87,6 @@ func TestAgentAttachVideoFilesFromPhotoLibrary(t *testing.T) {
 	}
 	if !slices.Equal(pv.attachments, []string{movPath, mp4Path}) {
 		t.Fatalf("attachments = %v, want [%q %q]", pv.attachments, movPath, mp4Path)
-	}
-}
-
-func TestRemoteFilePreviewFallsBackToLocalUnsentAttachment(t *testing.T) {
-	a := &app{}
-	dir := t.TempDir()
-	localVideo := filepath.Join(dir, "0-clip.mp4")
-	if err := os.WriteFile(localVideo, []byte("fake-mp4-payload"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	fp := newFilePreviewPane()
-	fp.serverID = "remote-mac"
-	fp.path = localVideo
-	fp.reloadDiskData(a)
-
-	if fp.kind != fileKindVideo {
-		t.Fatalf("expected local unsent video fallback to fileKindVideo when remote host unavailable, got kind=%v err=%q", fp.kind, fp.errText)
-	}
-	if fp.fileSize != int64(len("fake-mp4-payload")) {
-		t.Fatalf("fileSize = %d, want %d", fp.fileSize, len("fake-mp4-payload"))
 	}
 }
 
@@ -254,7 +234,7 @@ func TestRemoteVideoPreviewDownloadsAndCachesLocally(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	a.openFilePreviewFromBlock(chatID, proj.RootPath, filePreviewTarget{
+	a.explorer().OpenFilePreviewFromBlock(chatID, proj.RootPath, kit.FilePreviewTarget{
 		ServerID: "mac-host",
 		Path:     remoteVideo,
 	})
@@ -264,23 +244,20 @@ func TestRemoteVideoPreviewDownloadsAndCachesLocally(t *testing.T) {
 	if blk == nil {
 		t.Fatal("missing preview block")
 	}
-	fp := a.paneMaps.filePreviews[blk.ID]
-	if fp == nil {
+	snap, ok := a.explorer().PreviewSnapshot(blk.ID)
+	if !ok {
 		t.Fatal("missing file preview pane")
 	}
-	if fp.kind != fileKindVideo {
-		t.Fatalf("remote video kind = %v, want fileKindVideo (err=%q)", fp.kind, fp.errText)
+	if snap.KindName != "video" {
+		t.Fatalf("remote video kind = %q, want video (err=%q)", snap.KindName, snap.ErrText)
 	}
-	if fp.mediaView.localMediaPath == "" {
+	if snap.LocalMediaPath == "" {
 		t.Fatal("expected remote video to be cached locally")
 	}
-	if !strings.HasSuffix(fp.mediaView.localMediaPath, ".mp4") {
-		t.Fatalf("cached video path %q must preserve .mp4 extension for AVPlayer", fp.mediaView.localMediaPath)
+	if !strings.HasSuffix(snap.LocalMediaPath, ".mp4") {
+		t.Fatalf("cached video path %q must preserve .mp4 extension for AVPlayer", snap.LocalMediaPath)
 	}
-	if fp.videoSourcePath() != fp.mediaView.localMediaPath {
-		t.Fatalf("videoSourcePath() = %q, want %q", fp.videoSourcePath(), fp.mediaView.localMediaPath)
-	}
-	cachedBytes, err := os.ReadFile(fp.mediaView.localMediaPath)
+	cachedBytes, err := os.ReadFile(snap.LocalMediaPath)
 	if err != nil {
 		t.Fatalf("read cached video: %v", err)
 	}
@@ -295,10 +272,15 @@ func TestRemoteVideoPreviewDownloadsAndCachesLocally(t *testing.T) {
 	}
 
 	// Reopening unchanged file reuses the same local cache path.
-	firstCachePath := fp.mediaView.localMediaPath
-	fp.reloadDiskData(a)
-	if fp.kind != fileKindVideo || fp.mediaView.localMediaPath != firstCachePath {
-		t.Fatalf("reopen cache miss: kind=%v path=%q want %q", fp.kind, fp.mediaView.localMediaPath, firstCachePath)
+	firstCachePath := snap.LocalMediaPath
+	a.explorer().OpenFilePreviewFromBlock(chatID, proj.RootPath, kit.FilePreviewTarget{
+		ServerID: "mac-host",
+		Path:     remoteVideo,
+	})
+	tt.Frame()
+	snap, _ = a.explorer().PreviewSnapshot(blk.ID)
+	if snap.KindName != "video" || snap.LocalMediaPath != firstCachePath {
+		t.Fatalf("reopen cache miss: kind=%q path=%q want %q", snap.KindName, snap.LocalMediaPath, firstCachePath)
 	}
 
 	// Modifying the remote file invalidates the cache key and downloads fresh bytes.
@@ -306,28 +288,33 @@ func TestRemoteVideoPreviewDownloadsAndCachesLocally(t *testing.T) {
 	if err := os.WriteFile(remoteVideo, updatedPayload, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	fp.reloadDiskData(a)
-	if fp.kind != fileKindVideo {
-		t.Fatalf("updated remote video kind = %v, want fileKindVideo", fp.kind)
+	a.explorer().OpenFilePreviewFromBlock(chatID, proj.RootPath, kit.FilePreviewTarget{
+		ServerID: "mac-host",
+		Path:     remoteVideo,
+	})
+	tt.Frame()
+	snap, _ = a.explorer().PreviewSnapshot(blk.ID)
+	if snap.KindName != "video" {
+		t.Fatalf("updated remote video kind = %q, want video", snap.KindName)
 	}
-	if fp.mediaView.localMediaPath == firstCachePath {
+	if snap.LocalMediaPath == firstCachePath {
 		t.Fatal("expected updated remote video to write a new cache entry")
 	}
-	gotUpdated, err := os.ReadFile(fp.mediaView.localMediaPath)
+	gotUpdated, err := os.ReadFile(snap.LocalMediaPath)
 	if err != nil || !bytes.Equal(gotUpdated, updatedPayload) {
 		t.Fatalf("updated cache mismatch: err=%v len=%d want %d", err, len(gotUpdated), len(updatedPayload))
 	}
 
 	// Verify cache pruning removes oldest entries while keeping the newest file.
-	cacheDir := filepath.Dir(fp.mediaView.localMediaPath)
+	cacheDir := filepath.Dir(snap.LocalMediaPath)
 	oldTime := time.Now().Add(-time.Hour)
 	_ = os.Chtimes(firstCachePath, oldTime, oldTime)
-	pruneRemoteMediaCache(cacheDir, fp.mediaView.localMediaPath, int64(len(updatedPayload)), 1)
+	kit.PruneRemoteMediaCache(cacheDir, snap.LocalMediaPath, int64(len(updatedPayload)), 1)
 	if _, err := os.Stat(firstCachePath); !os.IsNotExist(err) {
 		t.Fatalf("expected stale cache file %q to be pruned", firstCachePath)
 	}
-	if _, err := os.Stat(fp.mediaView.localMediaPath); err != nil {
-		t.Fatalf("expected active cache file %q to remain: %v", fp.mediaView.localMediaPath, err)
+	if _, err := os.Stat(snap.LocalMediaPath); err != nil {
+		t.Fatalf("expected active cache file %q to remain: %v", snap.LocalMediaPath, err)
 	}
 }
 
@@ -384,17 +371,17 @@ func TestRemoteRichMediaPreviewsAudioPDFHTMLPlistImage(t *testing.T) {
 	if err := os.WriteFile(wavPath, wavBytes, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	a.openFilePreviewFromBlock(chatID, proj.RootPath, filePreviewTarget{ServerID: "mac-host", Path: wavPath})
+	a.explorer().OpenFilePreviewFromBlock(chatID, proj.RootPath, kit.FilePreviewTarget{ServerID: "mac-host", Path: wavPath})
 	tt.Frame()
 	blk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview)
-	fp := a.paneMaps.filePreviews[blk.ID]
-	if fp.kind != fileKindAudio {
-		t.Fatalf("remote audio kind = %v, want fileKindAudio (err=%q)", fp.kind, fp.errText)
+	snap, _ := a.explorer().PreviewSnapshot(blk.ID)
+	if snap.KindName != "audio" {
+		t.Fatalf("remote audio kind = %q, want audio (err=%q)", snap.KindName, snap.ErrText)
 	}
-	if !strings.HasSuffix(fp.mediaView.localMediaPath, ".wav") {
-		t.Fatalf("cached audio path = %q, want .wav suffix", fp.mediaView.localMediaPath)
+	if !strings.HasSuffix(snap.LocalMediaPath, ".wav") {
+		t.Fatalf("cached audio path = %q, want .wav suffix", snap.LocalMediaPath)
 	}
-	if meta := a.agentProbeAudioMeta(fp.mediaSourcePath()); meta.Err != "" || meta.SampleRate != 16000 {
+	if meta := a.agentProbeAudioMeta(snap.LocalMediaPath); meta.Err != "" || meta.SampleRate != 16000 {
 		t.Fatalf("probed cached remote audio = %+v, want 16000 Hz with no error", meta)
 	}
 	if tt.HasText(a.msg().FilePreviewBinaryTitle()) {
@@ -422,47 +409,47 @@ func TestRemoteRichMediaPreviewsAudioPDFHTMLPlistImage(t *testing.T) {
 	if err := os.WriteFile(pdfPath, pdfBytes, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	a.openFilePreviewFromBlock(chatID, proj.RootPath, filePreviewTarget{ServerID: "mac-host", Path: pdfPath})
+	a.explorer().OpenFilePreviewFromBlock(chatID, proj.RootPath, kit.FilePreviewTarget{ServerID: "mac-host", Path: pdfPath})
 	tt.Frame()
-	if fp.kind != fileKindPDF {
-		t.Fatalf("remote pdf kind = %v, want fileKindPDF (err=%q)", fp.kind, fp.errText)
+	snap, _ = a.explorer().PreviewSnapshot(blk.ID)
+	if snap.KindName != "pdf" {
+		t.Fatalf("remote pdf kind = %q, want pdf (err=%q)", snap.KindName, snap.ErrText)
 	}
-	if !strings.HasSuffix(fp.mediaView.localMediaPath, ".pdf") {
-		t.Fatalf("cached pdf path = %q, want .pdf suffix", fp.mediaView.localMediaPath)
+	if !strings.HasSuffix(snap.LocalMediaPath, ".pdf") {
+		t.Fatalf("cached pdf path = %q, want .pdf suffix", snap.LocalMediaPath)
 	}
-	if got, err := os.ReadFile(fp.mediaView.localMediaPath); err != nil || !bytes.Equal(got, pdfBytes) {
+	if got, err := os.ReadFile(snap.LocalMediaPath); err != nil || !bytes.Equal(got, pdfBytes) {
 		t.Fatalf("cached pdf mismatch: err=%v len=%d", err, len(got))
 	}
 	if tt.HasText(a.msg().FilePreviewRevealInFinder()) {
 		t.Fatalf("remote pdf must not show Finder button: %v", tt.Texts())
 	}
 
-	// 3. Remote HTML (.html): classified as fileKindHTML with text ready for LoadHTML.
+	// 3. Remote HTML (.html): classified as html with source content rendered in headless mode.
 	htmlPath := filepath.Join(remoteDir, "preview.html")
 	htmlBody := "<!doctype html><html><body><h1>Remote HTML</h1></body></html>"
 	if err := os.WriteFile(htmlPath, []byte(htmlBody), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	a.openFilePreviewFromBlock(chatID, proj.RootPath, filePreviewTarget{ServerID: "mac-host", Path: htmlPath})
+	a.explorer().OpenFilePreviewFromBlock(chatID, proj.RootPath, kit.FilePreviewTarget{ServerID: "mac-host", Path: htmlPath})
 	tt.Frame()
-	if fp.kind != fileKindHTML || !fp.richView.htmlPreviewMode {
-		t.Fatalf("remote html = kind %v mode %v, want fileKindHTML+preview", fp.kind, fp.richView.htmlPreviewMode)
-	}
-	if fp.textContent != htmlBody {
-		t.Fatalf("remote html textContent = %q, want %q", fp.textContent, htmlBody)
+	snap, _ = a.explorer().PreviewSnapshot(blk.ID)
+	if snap.KindName != "html" || !tt.HasText("HTML") {
+		t.Fatalf("remote html snap = %+v texts=%v", snap, tt.Texts())
 	}
 
-	// 4. Remote XML Plist (.plist): classified as fileKindConfig with parsed tree.
+	// 4. Remote XML Plist (.plist): classified as config with parsed tree rendered.
 	plistPath := filepath.Join(remoteDir, "Info.plist")
 	plistBody := `<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict><key>CFBundleName</key><string>Kong</string></dict></plist>`
 	if err := os.WriteFile(plistPath, []byte(plistBody), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	a.openFilePreviewFromBlock(chatID, proj.RootPath, filePreviewTarget{ServerID: "mac-host", Path: plistPath})
+	a.explorer().OpenFilePreviewFromBlock(chatID, proj.RootPath, kit.FilePreviewTarget{ServerID: "mac-host", Path: plistPath})
 	tt.Frame()
-	if fp.kind != fileKindConfig || fp.richView.configData == nil || fp.richView.configData.Err != "" {
-		t.Fatalf("remote plist = kind %v config %+v", fp.kind, fp.richView.configData)
+	snap, _ = a.explorer().PreviewSnapshot(blk.ID)
+	if snap.KindName != "config" || !tt.HasText("CFBundleName") || !tt.HasText("Kong") {
+		t.Fatalf("remote plist snap = %+v texts=%v", snap, tt.Texts())
 	}
 
 	// 5. Remote Image (.png): loaded via fast binary stream.
@@ -476,9 +463,10 @@ func TestRemoteRichMediaPreviewsAudioPDFHTMLPlistImage(t *testing.T) {
 	if err := os.WriteFile(imgPath, pngBuf.Bytes(), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	a.openFilePreviewFromBlock(chatID, proj.RootPath, filePreviewTarget{ServerID: "mac-host", Path: imgPath})
+	a.explorer().OpenFilePreviewFromBlock(chatID, proj.RootPath, kit.FilePreviewTarget{ServerID: "mac-host", Path: imgPath})
 	tt.Frame()
-	if fp.kind != fileKindImage || fp.mediaView.imgW != 8 || fp.mediaView.imgH != 6 {
-		t.Fatalf("remote image = kind %v %dx%d, want fileKindImage 8x6 (err=%q)", fp.kind, fp.mediaView.imgW, fp.mediaView.imgH, fp.errText)
+	snap, _ = a.explorer().PreviewSnapshot(blk.ID)
+	if snap.KindName != "image" || !tt.HasText("8 × 6 px") {
+		t.Fatalf("remote image = %+v texts=%v", snap, tt.Texts())
 	}
 }

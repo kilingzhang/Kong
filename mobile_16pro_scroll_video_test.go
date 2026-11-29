@@ -246,7 +246,7 @@ func TestRecord16ProScrollAndDragVideos(t *testing.T) {
 		win := wl.activeWindow()
 
 		// 1. Explorer with 45 files -> scroll all the way to bottom (check Home Indicator clearance!) -> edge swipe pop.
-		a.openExplorerInWorkspace(blk.ID, proj.RootPath)
+		a.explorer().OpenExplorerInWorkspace(blk.ID, proj.RootPath)
 		rec.hold(14)
 		for range 4 {
 			rec.drag(196, 680, 196, 220, 10, 6)
@@ -307,7 +307,7 @@ func TestRecord16ProScrollAndDragVideos(t *testing.T) {
 					fmt.Fprintf(&diffB, "+func HandleLongDiffLine_%02d(viewportW, viewportH, safeBottom, scrollY float32) float32 { return scrollY + %d }\n", l, l)
 				}
 				gp.fileDiffs[files[0].Path] = &gitChangesFileDiffCache{
-					data: parsePatchPreview(diffB.String()),
+					data: kit.ParsePatchPreview(diffB.String()),
 				}
 			}
 			rec.hold(14)

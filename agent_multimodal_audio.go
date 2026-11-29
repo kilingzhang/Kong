@@ -16,6 +16,7 @@ import (
 	"kong/internal/client/voice"
 	"kong/internal/kongrpc"
 	"kong/internal/mobilevoice"
+	"kong/internal/ui/kit"
 	"os"
 	"path/filepath"
 	"strings"
@@ -411,7 +412,7 @@ func (a *app) agentResolvedAudioSource(serverID, pathOrURI string) string {
 	a.agent.statCaches.remoteAudioMu.Lock()
 	cached := a.agent.statCaches.remoteAudioCache[key]
 	a.agent.statCaches.remoteAudioMu.Unlock()
-	if cached != "" && fileExistsOnDisk(cached) {
+	if cached != "" && kit.FileExistsOnDisk(cached) {
 		return cached
 	}
 	return source
@@ -455,7 +456,7 @@ func (a *app) agentToggleAudioPlaybackForServer(serverID, pathOrURI string) {
 	cached := a.agent.statCaches.remoteAudioCache[key]
 	loading := a.agent.statCaches.remoteAudioLoading[key]
 	a.agent.statCaches.remoteAudioMu.Unlock()
-	if cached != "" && fileExistsOnDisk(cached) {
+	if cached != "" && kit.FileExistsOnDisk(cached) {
 		a.agentToggleAudioPlayback(cached)
 		return
 	}
@@ -463,7 +464,7 @@ func (a *app) agentToggleAudioPlaybackForServer(serverID, pathOrURI string) {
 		return
 	}
 	if !a.hasControlBackendFor(sid) {
-		if fileExistsOnDisk(source) {
+		if kit.FileExistsOnDisk(source) {
 			a.agentToggleAudioPlayback(source)
 		}
 		return
@@ -484,13 +485,13 @@ func (a *app) agentToggleAudioPlaybackForServer(serverID, pathOrURI string) {
 		var localPath string
 		if err == nil {
 			if !st.Exists || st.IsDir {
-				if fileExistsOnDisk(source) {
+				if kit.FileExistsOnDisk(source) {
 					localPath = source
 				} else {
 					err = fmt.Errorf("audio file not found")
 				}
-			} else if st.Size > filePreviewMaxRemoteAudioSize {
-				err = fmt.Errorf("audio exceeds %d MiB limit", filePreviewMaxRemoteAudioSize>>20)
+			} else if st.Size > kit.FilePreviewMaxRemoteAudioSize {
+				err = fmt.Errorf("audio exceeds %d MiB limit", kit.FilePreviewMaxRemoteAudioSize>>20)
 			} else {
 				var modTime time.Time
 				if st.ModTime != "" {
@@ -498,9 +499,9 @@ func (a *app) agentToggleAudioPlaybackForServer(serverID, pathOrURI string) {
 						modTime = parsed
 					}
 				}
-				localPath, err = a.fetchNodeMediaToCache(ctx, sid, source, st.Size, modTime, filePreviewMaxRemoteAudioSize, ".wav")
+				localPath, err = a.fetchNodeMediaToCache(ctx, sid, source, st.Size, modTime, kit.FilePreviewMaxRemoteAudioSize, ".wav")
 			}
-		} else if fileExistsOnDisk(source) {
+		} else if kit.FileExistsOnDisk(source) {
 			localPath = source
 			err = nil
 		}

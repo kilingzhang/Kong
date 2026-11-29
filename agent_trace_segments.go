@@ -4,13 +4,11 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/locales"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
-	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
 )
 
@@ -309,73 +307,6 @@ func agentIsToolTraceItem(it *agentRenderItem) bool {
 	}
 }
 
-func relIfInside(root, target string) (string, bool) {
-	rel, err := filepath.Rel(root, target)
-	if err != nil || rel == "" || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", false
-	}
-	return filepath.ToSlash(rel), true
-}
-
-func agentRelPath(projectRoot, target string) string {
-	target = strings.TrimSpace(target)
-	if target == "" {
-		return ""
-	}
-	cleanTarget := filepath.Clean(target)
-	if projectRoot != "" && filepath.IsAbs(cleanTarget) {
-		cleanRoot := filepath.Clean(projectRoot)
-		if rel, ok := relIfInside(cleanRoot, cleanTarget); ok {
-			return rel
-		}
-		normPrivate := func(p string) string {
-			if strings.HasPrefix(p, "/private/") {
-				return strings.TrimPrefix(p, "/private")
-			}
-			return p
-		}
-		if rel, ok := relIfInside(normPrivate(cleanRoot), normPrivate(cleanTarget)); ok {
-			return rel
-		}
-		if rr, err := filepath.EvalSymlinks(cleanRoot); err == nil {
-			if rt, err := filepath.EvalSymlinks(cleanTarget); err == nil {
-				if rel, ok := relIfInside(filepath.Clean(rr), filepath.Clean(rt)); ok {
-					return rel
-				}
-			} else if rdir, err := filepath.EvalSymlinks(filepath.Dir(cleanTarget)); err == nil {
-				joined := filepath.Join(rdir, filepath.Base(cleanTarget))
-				if rel, ok := relIfInside(filepath.Clean(rr), filepath.Clean(joined)); ok {
-					return rel
-				}
-			}
-		}
-	}
-	return pathfmt.ShortenHome(filepath.ToSlash(cleanTarget))
-}
-
-func agentCleanUnifiedDiff(diff string) string {
-	lines := strings.Split(strings.TrimRight(diff, "\r\n"), "\n")
-	filtered := make([]string, 0, len(lines))
-	for _, line := range lines {
-		clean := strings.TrimRight(line, "\r")
-		if strings.HasPrefix(clean, "diff --git ") ||
-			strings.HasPrefix(clean, "index ") ||
-			strings.HasPrefix(clean, "--- ") ||
-			strings.HasPrefix(clean, "+++ ") {
-			continue
-		}
-		filtered = append(filtered, clean)
-	}
-	if n := len(filtered); n > 0 && strings.HasPrefix(filtered[n-1], "Moved to: ") {
-		if n == 1 {
-			filtered = filtered[:0]
-		} else if filtered[n-2] == "" {
-			filtered = filtered[:n-2]
-		}
-	}
-	return strings.Join(filtered, "\n")
-}
-
 func agentCommandStepTarget(projectRoot string, item *agentRenderItem) (string, string) {
 	if item == nil {
 		return "", ""
@@ -383,7 +314,7 @@ func agentCommandStepTarget(projectRoot string, item *agentRenderItem) (string, 
 	for _, act := range item.Actions {
 		switch act.Kind {
 		case "read":
-			target := agentRelPath(projectRoot, act.Path)
+			target := kit.RelPath(projectRoot, act.Path)
 			if target == "" {
 				target = strings.TrimSpace(act.Name)
 			}
@@ -391,7 +322,7 @@ func agentCommandStepTarget(projectRoot string, item *agentRenderItem) (string, 
 				return "read", target
 			}
 		case "list_files":
-			target := agentRelPath(projectRoot, act.Path)
+			target := kit.RelPath(projectRoot, act.Path)
 			if target == "" {
 				target = "."
 			}
@@ -399,7 +330,7 @@ func agentCommandStepTarget(projectRoot string, item *agentRenderItem) (string, 
 		case "search":
 			target := strings.TrimSpace(act.Query)
 			if target == "" {
-				target = agentRelPath(projectRoot, act.Path)
+				target = kit.RelPath(projectRoot, act.Path)
 			}
 			if target != "" {
 				return "search", target
@@ -423,7 +354,7 @@ func agentToolStepMonoTarget(projectRoot string, item *agentRenderItem) string {
 	case "file_change":
 		if len(item.Changes) == 1 {
 			ch := item.Changes[0]
-			return firstNonEmpty(agentRelPath(projectRoot, ch.Path), agentRelPath(projectRoot, ch.MovePath))
+			return kit.FirstNonEmptyString(kit.RelPath(projectRoot, ch.Path), kit.RelPath(projectRoot, ch.MovePath))
 		}
 	case "mcp_tool":
 		if _, isSched := scheduledTaskMCPToolLabel(locales.In(""), item.ToolName, false); isSched {
@@ -433,9 +364,9 @@ func agentToolStepMonoTarget(projectRoot string, item *agentRenderItem) string {
 		if item.ToolServer != "" && name != "" {
 			return item.ToolServer + "." + name
 		}
-		return firstNonEmpty(name, strings.TrimSpace(item.ToolServer))
+		return kit.FirstNonEmptyString(name, strings.TrimSpace(item.ToolServer))
 	case "image_view":
-		return agentRelPath(projectRoot, item.Query)
+		return kit.RelPath(projectRoot, item.Query)
 	}
 	if mono, matched := agentTraceStepMonoTarget(projectRoot, item); matched {
 		return mono
@@ -472,16 +403,16 @@ func (a *app) renderStepInlineMetaSummary(
 		case "read":
 			_, _, langName, _ := agentReadActionMeta(projectRoot, item, primaryAct)
 			if langName != "" {
-				renderToolCardBadge(c, ct.BadgeBg, ct.BadgeBorder, tones.Tertiary, langName, false)
+				kit.RenderToolCardBadge(c, ct.BadgeBg, ct.BadgeBorder, tones.Tertiary, langName, false)
 			}
 		}
 	case "plan":
 		if item.Source == "proposed" && proposedPlanTitle(item.Text) != "" {
-			renderToolCardBadge(c, ct.BadgeBg, ct.BadgeBorder, tones.Secondary, tx.AgentToolPlanBadge(), false)
+			kit.RenderToolCardBadge(c, ct.BadgeBg, ct.BadgeBorder, tones.Secondary, tx.AgentToolPlanBadge(), false)
 		}
 	case "collab":
 		if modelName := strings.TrimSpace(item.Query); modelName != "" {
-			renderToolCardBadge(c, ct.BadgeBg, ct.BadgeBorder, tones.Tertiary, modelName, false)
+			kit.RenderToolCardBadge(c, ct.BadgeBg, ct.BadgeBorder, tones.Tertiary, modelName, false)
 		}
 	}
 }
@@ -544,9 +475,9 @@ func agentToolStepLabel(tx locales.Messages, projectRoot string, item *agentRend
 	case "file_change":
 		if len(item.Changes) == 1 {
 			ch := item.Changes[0]
-			rel := agentRelPath(projectRoot, ch.Path)
+			rel := kit.RelPath(projectRoot, ch.Path)
 			if rel == "" {
-				rel = agentRelPath(projectRoot, ch.MovePath)
+				rel = kit.RelPath(projectRoot, ch.MovePath)
 			}
 			if running {
 				return tx.AgentToolRunningFileUpdate(rel)
@@ -622,7 +553,7 @@ func agentToolStepLabel(tx locales.Messages, projectRoot string, item *agentRend
 		}
 
 	case "image_view":
-		rel := agentRelPath(projectRoot, item.Query)
+		rel := kit.RelPath(projectRoot, item.Query)
 		return tx.AgentToolViewImage(rel)
 
 	case "plan":

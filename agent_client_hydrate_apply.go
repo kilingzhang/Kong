@@ -99,7 +99,7 @@ func (a *app) syncSessionMetaFromHydrate(sv *agentSessionView, res agentproto.Hy
 		sv.interrupted = res.Session.Status == "interrupted"
 	}
 	sv.turnDiff = res.TurnDiff
-	a.syncTurnDiffPreviewPanes(res.Session.ID, res.TurnDiff)
+	a.explorer().SyncTurnDiffPreviewPanes(res.Session.ID, res.TurnDiff)
 	sv.goal = cloneThreadGoal(res.Goal)
 	if sv.goal == nil && res.Session.Schedulers.Goal != nil {
 		sv.goal = res.Session.Schedulers.Goal.Clone()

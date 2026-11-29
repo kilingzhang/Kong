@@ -55,8 +55,8 @@ func (a *app) configureAgentMarkdownLinks(c *ui.Context, opts *markdown.Options,
 			services.Invalidate()
 			return
 		}
-		if target, ok := parseFilePreviewTarget(dest, projectRoot); ok {
-			a.openFilePreviewFromBlock(blockID, projectRoot, target)
+		if target, ok := kit.ParseFilePreviewTarget(dest, projectRoot); ok {
+			a.explorer().OpenFilePreviewFromBlock(blockID, projectRoot, target)
 			services.Invalidate()
 			return
 		}
@@ -76,7 +76,7 @@ func (a *app) configureAgentMarkdownLinks(c *ui.Context, opts *markdown.Options,
 				return cached.url, cached.ok
 			}
 		}
-		target, ok := resolveInlineCodeFileTarget(code, projectRoot, nil)
+		target, ok := kit.ResolveInlineCodeFileTarget(code, projectRoot, nil)
 		if !ok {
 			if pv != nil {
 				a.cacheAgentCodeLink(pv, code, "", false)
@@ -86,7 +86,7 @@ func (a *app) configureAgentMarkdownLinks(c *ui.Context, opts *markdown.Options,
 		exists, pending := a.agentCachedFileExistsForServer(sid, target.Path)
 		encoded := ""
 		if exists {
-			encoded = encodeFilePreviewURL(target)
+			encoded = kit.EncodeFilePreviewURL(target)
 		}
 		if pv != nil && !pending {
 			a.cacheAgentCodeLink(pv, code, encoded, exists)
@@ -96,9 +96,9 @@ func (a *app) configureAgentMarkdownLinks(c *ui.Context, opts *markdown.Options,
 	opts.LinkMenu = func(m *ui.Menu, dest string) {
 		services := getServices()
 		curTx := getTx()
-		if target, ok := parseFilePreviewTarget(dest, projectRoot); ok {
+		if target, ok := kit.ParseFilePreviewTarget(dest, projectRoot); ok {
 			if m.Item(curTx.FilePreviewOpenSplit()).Chosen() {
-				a.openFilePreviewFromBlock(blockID, projectRoot, target)
+				a.explorer().OpenFilePreviewFromBlock(blockID, projectRoot, target)
 				services.Invalidate()
 			}
 			if !remoteFS && a.isDesktopPlatform() {
@@ -154,39 +154,6 @@ func acquireAgentMarkdownOptionsSlot(slot **markdown.Options, cachedKey *agentMd
 		}
 	}
 	return *slot
-}
-
-func applyMarkdownTableTheme(th *markdown.Theme, dark bool, text, border ui.Color, compactViewport, compactExcerpt bool) {
-	if th == nil {
-		return
-	}
-	if border != (ui.Color{}) {
-		th.TableBorder = border
-	}
-	if dark {
-		th.TableBorder = text.Alpha(0.12)
-		th.TableHeader = text.Alpha(0.072)
-		th.TableStripe = text.Alpha(0.012)
-	} else {
-		th.TableBorder = text.Alpha(0.11)
-		th.TableHeader = text.Alpha(0.048)
-		th.TableStripe = text.Alpha(0.008)
-	}
-	th.TableRadius = 10
-	th.TableFillWidth = !compactViewport && !compactExcerpt
-	switch {
-	case compactExcerpt:
-		th.TableRadius = 7
-		th.TableCellPadding = [2]float32{0.50, 0.34}
-		th.TableMaxColumn = 13.5
-	case compactViewport:
-		th.TableRadius = 8
-		th.TableCellPadding = [2]float32{0.62, 0.44}
-		th.TableMaxColumn = 14.5
-	default:
-		th.TableCellPadding = [2]float32{0.95, 0.72}
-		th.TableMaxColumn = 18
-	}
 }
 
 type agentMarkdownStyle uint8
@@ -295,7 +262,7 @@ func (a *app) agentMarkdownOptions(c *ui.Context, t *ui.Theme, pv *agentPaneView
 			{Size: 0.94, Weight: 500, Color: tones.Secondary, Top: 0.54, Bottom: 0.18},
 		},
 	}
-	applyMarkdownTableTheme(opts.Theme, t.Dark, p.Text, tones.CardBorder, compactViewport, compact)
+	kit.ApplyMarkdownTableTheme(opts.Theme, t.Dark, p.Text, tones.CardBorder, compactViewport, compact)
 	if compact {
 		opts.Theme.BlockSpacing = 0.3
 		opts.Theme.ItemSpacing = 0.14
@@ -313,7 +280,7 @@ func (a *app) agentMarkdownOptions(c *ui.Context, t *ui.Theme, pv *agentPaneView
 			"mermaid": func(mc *ui.Context, b *markdown.CodeBlockView) {
 				curDark := mc.Theme().Dark
 				curP := a.themePalette(curDark, kit.Colors(curDark))
-				a.renderMermaidBlock(mc, curP, b)
+				a.explorer().RenderMermaidBlock(mc, curP, b)
 			},
 		}
 	}
@@ -395,7 +362,7 @@ func (a *app) agentTraceMarkdownOptions(c *ui.Context, args agentMarkdownOptsArg
 		QuoteBar:            tones.Rail,
 		QuoteText:           tones.Secondary,
 	}
-	applyMarkdownTableTheme(opts.Theme, t.Dark, p.Text, tones.CardBorder, compactViewport, false)
+	kit.ApplyMarkdownTableTheme(opts.Theme, t.Dark, p.Text, tones.CardBorder, compactViewport, false)
 	a.configureAgentMarkdownLinks(c, opts, agentMarkdownLinkArgs{
 		pv: pv, blockID: blockID, serverID: serverID, projectRoot: projectRoot, remoteFS: remoteFS, tx: tx,
 	})

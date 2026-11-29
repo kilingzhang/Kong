@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -450,6 +451,10 @@ func TestPillStandaloneControlsWindowToastsAndNoticeBanners(t *testing.T) {
 
 	// 4. FilePreview jump pill (L349) and large-file external open pill.
 	serviceGoPath, _, _, _ := setupFilePreviewFixtures(t, h.repoDir)
+	largePad := strings.Repeat("// padding comment line for large preview truncation fixture\n", 42000)
+	if origBytes, err := os.ReadFile(serviceGoPath); err == nil {
+		_ = os.WriteFile(serviceGoPath, append(origBytes, []byte("\n"+largePad)...), 0o644)
+	}
 	aFP := newApp()
 	aFP.prefs.Interface.Language = "en"
 	aFP.setTestAgentService(h.svc)
@@ -459,7 +464,7 @@ func TestPillStandaloneControlsWindowToastsAndNoticeBanners(t *testing.T) {
 	ttFP.SetVibrancy(false)
 	ttFP.Frame()
 	chatID := aFP.ensureLayout().activeWindow().FocusedBlockID
-	aFP.openFilePreviewFromBlock(chatID, h.repoDir, filePreviewTarget{
+	aFP.explorer().OpenFilePreviewFromBlock(chatID, h.repoDir, kit.FilePreviewTarget{
 		Path: serviceGoPath,
 		Line: 349,
 	})
@@ -468,9 +473,7 @@ func TestPillStandaloneControlsWindowToastsAndNoticeBanners(t *testing.T) {
 	if rightBlk == nil {
 		t.Fatal("expected file preview block to open")
 	}
-	fpPane := aFP.ensureFilePreviewPane(rightBlk.ID)
 	openExtLabel := aFP.msg().FilePreviewOpenExternal()
-	fpPane.truncated = true
 	ttFP.Frame()
 	ttFP.Advance(240 * time.Millisecond)
 	ttFP.Frame()

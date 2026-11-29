@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/client/previewfs"
+	"kong/internal/ui/kit"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,44 +12,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/ui"
 	"kong/internal/kongrpc"
 )
 
-func TestEstimateTextTokensAndFormat(t *testing.T) {
-	if got := estimateTextTokens(""); got != 0 {
-		t.Fatalf("empty tokens = %d", got)
-	}
-	en := estimateTextTokens("hello world")
-	if en < 2 || en > 5 {
-		t.Fatalf("English token estimate = %d", en)
-	}
-	zh := estimateTextTokens("你好世界")
-	if zh != 4 {
-		t.Fatalf("Chinese token estimate = %d", zh)
-	}
-	if got := formatTokenCount(840); got != "840" {
-		t.Fatalf("format 840 = %q", got)
-	}
-	if got := formatTokenCount(1234); got != "1.2k" {
-		t.Fatalf("format 1234 = %q", got)
-	}
-	if got := formatTokenCount(23456); got != "23k" {
-		t.Fatalf("format 23456 = %q", got)
-	}
-}
-
-func TestFilePreviewContextText(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "sample.go")
-	if err := os.WriteFile(path, []byte("package main\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	fp := &filePreviewPane{path: path, textContent: "package main\n"}
-	got := (&app{}).filePreviewContextText(fp)
-	if !strings.Contains(got, path) || !strings.Contains(got, "```go") || !strings.Contains(got, "package main") {
-		t.Fatalf("context text = %q", got)
-	}
-}
+var filePreviewGitCacheForTest = previewfs.NewGitCache()
 
 func gitTestRepo(t *testing.T, dir string) {
 	t.Helper()
@@ -99,21 +68,22 @@ func TestGitFileInfoAndDiff(t *testing.T) {
 	})
 	a.setTestGateway(gw)
 
-	info := a.loadGitFileInfoForServer(localServerID, path, time.Now())
+	caller := (&explorerHost{a: a}).PreviewNodeCaller(localServerID)
+	info := previewfs.LoadGitFileInfo(filePreviewGitCacheForTest, caller, kit.QualifyServerEntityID(localServerID, filepath.Clean(path)), path, time.Now())
 	if info.RepoRoot != dir || !info.Tracked || info.Status != "M" {
 		t.Fatalf("modified git info via gateway = %+v", info)
 	}
-	diff, kind, err := a.filePreviewGitDiffForServer(localServerID, info, path)
+	diff, kind, err := previewfs.LoadGitDiff(caller, info, path)
 	if err != nil || kind != "update" || !strings.Contains(diff, "+two") {
 		t.Fatalf("git diff kind=%q err=%v diff=%q", kind, err, diff)
 	}
 
 	untracked := filepath.Join(dir, "new.txt")
-	uinfo := a.loadGitFileInfoForServer(localServerID, untracked, time.Now())
+	uinfo := previewfs.LoadGitFileInfo(filePreviewGitCacheForTest, caller, kit.QualifyServerEntityID(localServerID, filepath.Clean(untracked)), untracked, time.Now())
 	if uinfo.Status != "U" || uinfo.Tracked {
 		t.Fatalf("untracked git info via gateway = %+v", uinfo)
 	}
-	udiff, ukind, err := a.filePreviewGitDiffForServer(localServerID, uinfo, untracked)
+	udiff, ukind, err := previewfs.LoadGitDiff(caller, uinfo, untracked)
 	if err != nil || ukind != "add" || !strings.Contains(udiff, "fresh") {
 		t.Fatalf("untracked diff kind=%q err=%v diff=%q", ukind, err, udiff)
 	}
@@ -147,17 +117,24 @@ func TestFilePreviewGitDiffActionHeadless(t *testing.T) {
 	a.bindActivePaneToSession(s1.ID)
 	tt.Frame()
 	chatID := a.ensureLayout().activeWindow().FocusedBlockID
-	a.openFilePreviewFromBlock(chatID, proj.RootPath, filePreviewTarget{Path: path})
+	a.explorer().OpenFilePreviewFromBlock(chatID, proj.RootPath, kit.FilePreviewTarget{Path: path})
 	tt.Frame()
 	blk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview)
-	fp := a.paneMaps.filePreviews[blk.ID]
-	if fp == nil || fp.git.Status != "M" {
-		t.Fatalf("git state = %+v", fp)
+	var gitBtn ui.AccessInfo
+	for _, info := range tt.AccessAll() {
+		if info.Role == ui.RoleButton && strings.HasPrefix(info.Name, a.msg().FilePreviewGitModified()) {
+			gitBtn = info
+			break
+		}
 	}
-	a.openFilePreviewGitDiff(fp)
+	if gitBtn.Bounds.W <= 0 {
+		t.Fatalf("missing git modified button, texts=%v", tt.Texts())
+	}
+	tt.ClickAt(gitBtn.Bounds.X+gitBtn.Bounds.W/2, gitBtn.Bounds.Y+gitBtn.Bounds.H/2)
 	tt.Frame()
-	if !fp.isShowingDiff() || !strings.Contains(fp.diffView.diffRaw, "+two") {
-		t.Fatalf("git diff view = showing %v raw %q", fp.isShowingDiff(), fp.diffView.diffRaw)
+	snap, ok := a.explorer().PreviewSnapshot(blk.ID)
+	if !ok || !snap.ShowingDiff || !tt.HasText("+two") {
+		t.Fatalf("git diff view = %+v (ok=%v) texts=%v", snap, ok, tt.Texts())
 	}
 }
 
@@ -172,20 +149,20 @@ func TestFilePreviewCopyAsContextHeadless(t *testing.T) {
 	if err := os.WriteFile(path, []byte("# Context\n\nUse this.\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	a.openFilePreviewFromBlock(chatID, proj.RootPath, filePreviewTarget{Path: path})
+	a.explorer().OpenFilePreviewFromBlock(chatID, proj.RootPath, kit.FilePreviewTarget{Path: path})
 	tt.Frame()
 	click(t, tt, a.msg().FilePreviewCopyAsContext())
 	if got := tt.Clipboard(); !strings.Contains(got, path) || !strings.Contains(got, "```md") || !strings.Contains(got, "Use this.") {
 		t.Fatalf("clipboard = %q", got)
 	}
 
-	blk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview)
-	fp := a.paneMaps.filePreviews[blk.ID]
-	if fp == nil || !filePreviewCanCopyContext(fp) {
-		t.Fatal("markdown should allow copy as context")
+	cfgPath := filepath.Join(proj.RootPath, "settings.json")
+	if err := os.WriteFile(cfgPath, []byte(`{"ok":true}`), 0o644); err != nil {
+		t.Fatal(err)
 	}
-	fp.kind = fileKindConfig
-	if filePreviewCanCopyContext(fp) {
+	a.explorer().OpenFilePreviewFromBlock(chatID, proj.RootPath, kit.FilePreviewTarget{Path: cfgPath})
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleButton, a.msg().FilePreviewCopyAsContext()); ok {
 		t.Fatal("config must not offer copy as context")
 	}
 }

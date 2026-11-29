@@ -39,32 +39,12 @@ func firstNonEmptyString(values ...string) string {
 // qualifyServerEntityID namespaces remote project/session/terminal IDs as `@<serverID>/<rawID>`
 // while keeping `"local"` (ingress) IDs unprefixed.
 func qualifyServerEntityID(serverID, rawID string) string {
-	sid := normalizeServerID(serverID)
-	rid := strings.TrimSpace(rawID)
-	if rid == "" || sid == localServerID {
-		return rid
-	}
-	prefix := "@" + sid + "/"
-	if strings.HasPrefix(rid, prefix) {
-		return rid
-	}
-	if existingSID, inner := splitServerEntityID(rid); existingSID != localServerID && inner != "" {
-		return "@" + sid + "/" + inner
-	}
-	return prefix + rid
+	return kit.QualifyServerEntityID(serverID, rawID)
 }
 
 // splitServerEntityID splits `@<serverID>/<rawID>` into `(serverID, rawID)`.
 func splitServerEntityID(qualified string) (serverID, rawID string) {
-	s := strings.TrimSpace(qualified)
-	if !strings.HasPrefix(s, "@") {
-		return localServerID, s
-	}
-	slash := strings.IndexByte(s, '/')
-	if slash <= 1 || slash >= len(s)-1 {
-		return localServerID, s
-	}
-	return normalizeServerID(s[1:slash]), s[slash+1:]
+	return kit.SplitServerEntityID(qualified)
 }
 
 func serverIDForBlock(blk *UIBlock) string {

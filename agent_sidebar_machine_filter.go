@@ -55,7 +55,7 @@ func (a *app) renderSidebarMachineScope(c *ui.Context, t *ui.Theme, p kit.Palett
 		ui.Text(c, tx.SidebarMachine()).FontSize(max(12, m.FontSize-0.5)).TextColor(p.Text).SingleLine().Shrink(0)
 		ui.Text(c, value).FontSize(max(12, m.FontSize-0.5)).TextColor(tone).
 			Grow(1).MinWidth(0).TextAlign(ui.End).SingleLine().Ellipsis("…")
-		renderAgentDisclosureChevron(c, 10, 0.75, 0, tones.Tertiary)
+		kit.RenderDisclosureChevron(c, 10, 0.75, 0, tones.Tertiary)
 	})
 	btn.OnClick(func() { a.agent.sidebarSearch.machineFilterPicking = true })
 }

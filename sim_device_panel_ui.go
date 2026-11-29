@@ -457,9 +457,9 @@ func (a *app) renderDevicePlatformCard(c *ui.Context, args devicePanelArgs) {
 			}()).Shrink(0)
 			ui.Text(c, title).FontSize(12.5).FontWeight(600).TextColor(p.Text).Grow(1)
 			if available {
-				agentReqPillBadge(c, p.SuccessContainer, ui.Color{}, p.SuccessOnContainer, tx.DevPlatformReady(), false)
+				kit.AgentReqPillBadge(c, p.SuccessContainer, ui.Color{}, p.SuccessOnContainer, tx.DevPlatformReady(), false)
 			} else {
-				agentReqPillBadge(c, surf.SegmentTrackBg, ui.Color{}, tones.Tertiary, tx.DevPlatformUnavailable(), false)
+				kit.AgentReqPillBadge(c, surf.SegmentTrackBg, ui.Color{}, tones.Tertiary, tx.DevPlatformUnavailable(), false)
 			}
 		})
 		if !available && strings.TrimSpace(reason) != "" {

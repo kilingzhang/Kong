@@ -93,7 +93,7 @@ func (a *app) renderWireInspectorTurnStream(
 	ui.Scroll(c.Key("wire-stream-scroll-" + blk.ID)).Grow(1).FillWidth().MinHeight(0).
 		TrackScroll(&st.scroll).Children(func() {
 		streamCol := ui.Column(c.Key("wire-stream-list-"+blk.ID)).FillWidth().Padding(4, 0, 20, 0).Gap(0).Selectable()
-		a.attachPanelSelectable(c, blk.ID, textSelectionSource{Kind: "wire"}, streamCol)
+		a.attachPanelSelectable(c, blk.ID, kit.TextSelectionSource{Kind: "wire"}, streamCol)
 		streamCol.Children(func() {
 			n := len(filtered)
 			for i := 0; i < n; i++ {

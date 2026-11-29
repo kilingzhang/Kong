@@ -82,7 +82,7 @@ func setupGitChangesTestApp(t *testing.T, fileCount int) (*app, *UIBlock, *gitCh
 	}
 	if len(files) > 1 {
 		gp.fileDiffs[files[1].Path] = &gitChangesFileDiffCache{
-			data: parsePatchPreview("diff --git a/pkg/file_01.go b/pkg/file_01.go\n--- a/pkg/file_01.go\n+++ b/pkg/file_01.go\n@@ -1,2 +1,3 @@\n package pkg\n-func old() {}\n+func updated() {}\n+func extra() {}\n"),
+			data: kit.ParsePatchPreview("diff --git a/pkg/file_01.go b/pkg/file_01.go\n--- a/pkg/file_01.go\n+++ b/pkg/file_01.go\n@@ -1,2 +1,3 @@\n package pkg\n-func old() {}\n+func updated() {}\n+func extra() {}\n"),
 		}
 	}
 	return a, blk, gp

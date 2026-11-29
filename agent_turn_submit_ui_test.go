@@ -1921,7 +1921,7 @@ func TestAgentM2SmartComposerPasteDropContextRingPolishAndNarrowI18n(t *testing.
 	tt.Frame()
 
 	// --- 4f. Narrow bounds (720x480 split) + Live i18n (en <-> zh-Hans) ---
-	a.openFilePreviewFromBlock(blkID, h.repoDir, filePreviewTarget{Path: filepath.Join(h.repoDir, "codex_ui.go")})
+	a.explorer().OpenFilePreviewFromBlock(blkID, h.repoDir, kit.FilePreviewTarget{Path: filepath.Join(h.repoDir, "codex_ui.go")})
 	tt.SetSize(720, 480)
 	tt.Frame()
 	winRect := ui.Rect{X: 0, Y: 0, W: 720, H: 480}

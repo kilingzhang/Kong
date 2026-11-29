@@ -123,7 +123,7 @@ func (a *app) renderAgentSidebarSearchResults(c *ui.Context, t *ui.Theme, p kit.
 	const searchGap = float32(2)
 	list.Children(func() {
 		ui.Column(c).Gap(searchGap).MinWidth(0).Children(func() {
-			first, last, topH, botH, virtual := virtualRowRange(searchScrollY, searchViewH, 0, rowH, searchGap, len(matches), max(280, searchViewH*0.55))
+			first, last, topH, botH, virtual := kit.VirtualRowRange(searchScrollY, searchViewH, 0, rowH, searchGap, len(matches), max(280, searchViewH*0.55))
 			if virtual && (hlIdx < first || hlIdx >= last) && a.agent.sidebarSearch.searchShown != matches[hlIdx].ID {
 				// Let the highlighted row mount once so ScrollIntoView brings it into view.
 				first, last, topH, botH, virtual = 0, len(matches), 0, 0, false

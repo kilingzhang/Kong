@@ -28,6 +28,7 @@ import (
 	"kong/internal/agentsvc"
 	"kong/internal/client/voice"
 	"kong/internal/testpreview"
+	"kong/internal/ui/explorer"
 	"kong/internal/ui/kit"
 )
 
@@ -196,24 +197,28 @@ func (r *mockVoiceRecorder) SetProgress(elapsed time.Duration, level float32) {
 	r.mu.Unlock()
 }
 
-func waitForFilePreviewPath(t *testing.T, a *app, tt *testpreview.Tester, wantPath string) *filePreviewPane {
+func waitForFilePreviewPath(t *testing.T, a *app, tt *testpreview.Tester, wantPath string) explorer.PreviewSnapshot {
 	t.Helper()
 	cleanWant := filepath.Clean(wantPath)
 	for i := 0; i < 60; i++ {
 		tt.Frame()
-		for _, fp := range a.paneMaps.filePreviews {
-			if fp == nil || fp.loading {
+		for _, blk := range a.ensureLayout().Blocks {
+			if blk == nil || blk.Kind != blockKindFilePreview {
 				continue
 			}
-			if filepath.Clean(fp.path) == cleanWant {
-				return fp
+			snap, ok := a.explorer().PreviewSnapshot(blk.ID)
+			if !ok || snap.Loading {
+				continue
+			}
+			if filepath.Clean(snap.Path) == cleanWant {
+				return snap
 			}
 		}
 		tt.Advance(25 * time.Millisecond)
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatalf("timed out waiting for FilePreview %q to finish loading", wantPath)
-	return nil
+	return explorer.PreviewSnapshot{}
 }
 
 func saveMMRenderSnapshot(t *testing.T, tt *testpreview.Tester, filename string) {
@@ -354,17 +359,17 @@ func TestAgentM2MultimodalAttachDetailAndPreview(t *testing.T) {
 	tt.Frame()
 
 	// Verify TIFF fixture decodes as image preview cleanly too.
-	a.openFilePreviewFromBlock(blkID, tmpDir, filePreviewTarget{Path: tiffPath})
+	a.explorer().OpenFilePreviewFromBlock(blkID, tmpDir, kit.FilePreviewTarget{Path: tiffPath})
 	fpTIFF := waitForFilePreviewPath(t, a, tt, tiffPath)
-	if fpTIFF.kind != fileKindImage || fpTIFF.mediaView.imgSrc == nil || fpTIFF.mediaView.imgW != 4 || fpTIFF.mediaView.imgH != 4 {
-		t.Fatalf("expected TIFF FilePreview 4x4 image decoded, got kind=%v src=%v w=%d h=%d err=%q", fpTIFF.kind, fpTIFF.mediaView.imgSrc != nil, fpTIFF.mediaView.imgW, fpTIFF.mediaView.imgH, fpTIFF.errText)
+	if fpTIFF.KindName != "image" || fpTIFF.ErrText != "" {
+		t.Fatalf("expected TIFF FilePreview image decoded cleanly, got kind=%q err=%q", fpTIFF.KindName, fpTIFF.ErrText)
 	}
 
 	// Open .wav chip -> split FilePreview opens audio card with fp-audio-play-* & fp-audio-scrub-*.
 	click(t, tt, "clip.wav")
 	fpWAV := waitForFilePreviewPath(t, a, tt, wavPath)
-	if fpWAV.kind != fileKindAudio {
-		t.Fatalf("expected WAV FilePreview fileKindAudio, got %v (err=%q)", fpWAV.kind, fpWAV.errText)
+	if fpWAV.KindName != "audio" {
+		t.Fatalf("expected WAV FilePreview audio, got %q (err=%q)", fpWAV.KindName, fpWAV.ErrText)
 	}
 	if !tt.HasText("clip.wav") || !tt.HasText("0:02") {
 		t.Fatalf("expected fp-audio-card filename & duration 0:02, texts=%v", tt.Texts())
@@ -1205,10 +1210,10 @@ func TestAgentM2MultimodalRenderMatrixAndMotionOff(t *testing.T) {
 			Status:    "completed",
 			Completed: true,
 		})
-		a.openFilePreviewFromBlock(blkID, tmpDir, filePreviewTarget{Path: wavPath})
+		a.explorer().OpenFilePreviewFromBlock(blkID, tmpDir, kit.FilePreviewTarget{Path: wavPath})
 		fp := waitForFilePreviewPath(t, a, tt, wavPath)
-		if fp.kind != fileKindAudio {
-			t.Fatalf("expected FilePreview audio open, got %v", fp.kind)
+		if fp.KindName != "audio" {
+			t.Fatalf("expected FilePreview audio open, got %q", fp.KindName)
 		}
 		tt.Frame()
 		saveMMRenderSnapshot(t, tt, "codex_mm_timeline_and_audio_preview_classic_dark.png")

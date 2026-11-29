@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"kong/internal/agentproto"
@@ -51,7 +50,7 @@ func parseAgentReadLines(rawLines []string) ([]agentReadLine, bool) {
 			break
 		}
 		if sepIdx > 0 {
-			if n, ok := parsePositiveInt(trimmed[:sepIdx]); ok {
+			if n, ok := kit.ParsePositiveInt(trimmed[:sepIdx]); ok {
 				code := trimmed[sepIdx+sepLen:]
 				if strings.HasPrefix(code, " ") && (trimmed[sepIdx] == ':' || strings.HasPrefix(trimmed[sepIdx:], "→")) {
 					code = code[1:]
@@ -84,8 +83,8 @@ func agentReadActionMeta(projectRoot string, item *agentRenderItem, act *agentpr
 	if item != nil {
 		cmd = strings.TrimSpace(agentproto.UnwrapShellCommand(item.Command))
 	}
-	rel = firstNonEmpty(agentRelPath(projectRoot, rawPath), fallbackName, firstSingleLine(cmd))
-	lang = editor.LanguageFor(filepath.Base(firstNonEmpty(rawPath, rel)))
+	rel = kit.FirstNonEmptyString(kit.RelPath(projectRoot, rawPath), fallbackName, firstSingleLine(cmd))
+	lang = editor.LanguageFor(filepath.Base(kit.FirstNonEmptyString(rawPath, rel)))
 	if lang != nil {
 		langName = lang.Name
 	}
@@ -97,13 +96,13 @@ func (a *app) prepareAgentReadCard(c *ui.Context, args agentToolCardPrepArgs) ag
 		args.t, args.p, args.tones, args.tx, args.blockID, args.projectRoot, args.item, args.primaryAct
 	rawPath, rel, _, lang := agentReadActionMeta(projectRoot, item, act)
 	cmd := strings.TrimSpace(agentproto.UnwrapShellCommand(item.Command))
-	rawLines := agentSplitLines(item.Output)
+	rawLines := kit.SplitLines(item.Output)
 	parsed, useGutter := parseAgentReadLines(rawLines)
 
 	win := computeAgentLineWindow(len(parsed), 7, 0, 1)
 	hasMore := win.hiddenCount > 0 || (len(parsed) == 0 && agentCommandClamped(cmd))
 
-	edTheme := appEditorTheme(t, p)
+	edTheme := kit.AppEditorTheme(t, p)
 
 	var plainBuf strings.Builder
 	for i, pl := range parsed {
@@ -112,7 +111,7 @@ func (a *app) prepareAgentReadCard(c *ui.Context, args agentToolCardPrepArgs) ag
 		}
 		plainBuf.WriteString(pl.code)
 	}
-	copyPayload := firstNonEmpty(plainBuf.String(), cmd)
+	copyPayload := kit.FirstNonEmptyString(plainBuf.String(), cmd)
 	tgt, canOpen := a.agentResolveClickableFile(blockID, projectRoot, rawPath, 0)
 	if canOpen && useGutter && len(parsed) > 0 && parsed[0].hasNum {
 		tgt.Line = parsed[0].lineNum
@@ -126,7 +125,7 @@ func (a *app) prepareAgentReadCard(c *ui.Context, args agentToolCardPrepArgs) ag
 			label:   rel,
 			tooltip: tx.FilePreviewOpenSplit(),
 			onOpen: func() {
-				a.openFilePreviewFromBlock(blockID, projectRoot, tgt)
+				a.explorer().OpenFilePreviewFromBlock(blockID, projectRoot, tgt)
 				c.Services().Invalidate()
 			},
 		})
@@ -170,13 +169,13 @@ func (a *app) prepareAgentReadCard(c *ui.Context, args agentToolCardPrepArgs) ag
 					fBtn.Background(p.Hover)
 				}
 				fBtn.Children(func() {
-					agentToolFileIcon(firstNonEmpty(rawPath, rel)).StandardView(c, tones.Secondary).Shrink(0)
+					agentToolFileIcon(kit.FirstNonEmptyString(rawPath, rel)).StandardView(c, tones.Secondary).Shrink(0)
 					ui.Text(c, rel).Font(monoFont).FontSize(codeFont).FontWeight(500).TextColor(p.Text).
 						SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 					kit.ExternalOpenIcon.StandardView(c, tones.Tertiary).Shrink(0)
 				})
 				fBtn.OnClick(func() {
-					a.openFilePreviewFromBlock(blockID, projectRoot, tgt)
+					a.explorer().OpenFilePreviewFromBlock(blockID, projectRoot, tgt)
 					c.Services().Invalidate()
 				})
 			})
@@ -193,7 +192,7 @@ func (a *app) prepareAgentReadCard(c *ui.Context, args agentToolCardPrepArgs) ag
 			for i := start; i < end; i++ {
 				row := parsed[i]
 				var spans []ui.Span
-				spans, state = agentTokenizeLine(lang, edTheme, state, row.code, p.Text)
+				spans, state = kit.TokenizeLine(lang, edTheme, state, row.code, p.Text)
 				ui.Row(c).Padding(1, rPad, 1, 8).Gap(8).AlignItems(ui.Start).FillWidth().MinWidth(0).Children(func() {
 					if useGutter {
 						numStr := ""
@@ -242,7 +241,7 @@ func (a *app) prepareAgentListFilesCard(c *ui.Context, args agentToolCardPrepArg
 	if act != nil {
 		baseRaw = strings.TrimSpace(act.Path)
 	}
-	relDir := firstNonEmpty(agentRelPath(projectRoot, baseRaw), ".")
+	relDir := kit.FirstNonEmptyString(kit.RelPath(projectRoot, baseRaw), ".")
 	entries := collectAgentListEntries(item.Output)
 
 	win := computeAgentLineWindow(len(entries), 8, 0, 1)
@@ -250,7 +249,7 @@ func (a *app) prepareAgentListFilesCard(c *ui.Context, args agentToolCardPrepArg
 	hasMore := win.hiddenCount > 0 || (len(entries) == 0 && agentCommandClamped(cmd))
 
 	var actions []agentToolCardAction
-	if copyAct, ok := agentToolCopyAction("ls-"+item.ID, tx.AgentCopyOutput(), firstNonEmpty(strings.Join(entries, "\n"), cmd)); ok {
+	if copyAct, ok := agentToolCopyAction("ls-"+item.ID, tx.AgentCopyOutput(), kit.FirstNonEmptyString(strings.Join(entries, "\n"), cmd)); ok {
 		actions = append(actions, copyAct)
 	}
 
@@ -309,7 +308,7 @@ func (a *app) prepareAgentListFilesCard(c *ui.Context, args agentToolCardPrepArg
 				}
 				btn.Children(draw)
 				btn.OnClick(func() {
-					a.openFilePreviewFromBlock(blockID, projectRoot, tgt)
+					a.explorer().OpenFilePreviewFromBlock(blockID, projectRoot, tgt)
 					c.Services().Invalidate()
 				})
 			} else {
@@ -387,11 +386,11 @@ func (a *app) prepareAgentShellCard(c *ui.Context, args agentToolCardPrepArgs) a
 	p, tones, tx, sv, projectRoot, item, failed, cardHovered :=
 		args.p, args.tones, args.tx, args.sv, args.projectRoot, args.item, args.failed, args.cardHovered
 	cmd := strings.TrimSpace(agentproto.UnwrapShellCommand(item.Command))
-	lines := agentSplitLines(item.Output)
+	lines := kit.SplitLines(item.Output)
 	promptDir := formatAgentShellPromptDir(projectRoot, item.Cwd)
 
 	copyKey := "sh-" + item.ID
-	copyPayload := firstNonEmpty(strings.TrimRight(item.Output, "\r\n"), cmd)
+	copyPayload := kit.FirstNonEmptyString(strings.TrimRight(item.Output, "\r\n"), cmd)
 	copyTip := tx.AgentCopyOutput()
 	if strings.TrimSpace(item.Output) == "" {
 		copyTip = tx.AgentCopyCommand()
@@ -480,208 +479,13 @@ func (a *app) prepareAgentShellCard(c *ui.Context, args agentToolCardPrepArgs) a
 
 // ---- File Change / Diff Card ----
 
-type agentDiffRow struct {
-	kind    string // "hunk", "add", "del", "ctx"
-	raw     string
-	oldLine int
-	newLine int
-}
-
-func parseHunkHeader(line string) (oldStart, newStart int, ok bool) {
-	if !strings.HasPrefix(line, "@@ ") {
-		return 0, 0, false
-	}
-	parseStart := func(prefix string) int {
-		idx := strings.Index(line, prefix)
-		if idx < 0 {
-			return 0
-		}
-		rest := line[idx+len(prefix):]
-		end := 0
-		for end < len(rest) && rest[end] >= '0' && rest[end] <= '9' {
-			end++
-		}
-		if end == 0 {
-			return 0
-		}
-		n, _ := parsePositiveInt(rest[:end])
-		return n
-	}
-	return parseStart("-"), parseStart("+"), true
-}
-
-func parseUnifiedDiffRows(cleanedDiff string) ([]agentDiffRow, bool) {
-	rawLines := agentSplitLines(cleanedDiff)
-	if len(rawLines) == 0 {
-		return nil, false
-	}
-	rows := make([]agentDiffRow, 0, len(rawLines))
-	hasHunk := false
-	oldLn, newLn := 0, 0
-	for _, raw := range rawLines {
-		if oStart, nStart, ok := parseHunkHeader(raw); ok {
-			hasHunk = true
-			if oStart > 0 {
-				oldLn = oStart
-			}
-			if nStart > 0 {
-				newLn = nStart
-			}
-			rows = append(rows, agentDiffRow{kind: "hunk", raw: raw})
-			continue
-		}
-		switch {
-		case strings.HasPrefix(raw, "+"):
-			rows = append(rows, agentDiffRow{kind: "add", raw: raw, newLine: newLn})
-			if newLn > 0 {
-				newLn++
-			}
-		case strings.HasPrefix(raw, "-"):
-			rows = append(rows, agentDiffRow{kind: "del", raw: raw, oldLine: oldLn})
-			if oldLn > 0 {
-				oldLn++
-			}
-		default:
-			rows = append(rows, agentDiffRow{kind: "ctx", raw: raw, oldLine: oldLn, newLine: newLn})
-			if oldLn > 0 {
-				oldLn++
-			}
-			if newLn > 0 {
-				newLn++
-			}
-		}
-	}
-	return rows, hasHunk
-}
-
-func isUIUnifiedDiffText(raw, kind string) bool {
-	norm := strings.ReplaceAll(raw, "\r\n", "\n")
-	norm = strings.ReplaceAll(norm, "\r", "\n")
-	norm = strings.TrimSuffix(norm, "\n")
-	if norm == "" {
-		return false
-	}
-	lines := strings.Split(norm, "\n")
-	if strings.HasPrefix(lines[0], "@@ ") || strings.HasPrefix(lines[0], "diff --git ") ||
-		(len(lines) >= 2 && strings.HasPrefix(lines[0], "--- ") && strings.HasPrefix(lines[1], "+++ ")) {
-		return true
-	}
-	if kind != "add" && kind != "delete" {
-		return false
-	}
-	nonEmpty := 0
-	for _, line := range lines {
-		if line == "" {
-			continue
-		}
-		nonEmpty++
-		switch kind {
-		case "add":
-			if !strings.HasPrefix(line, "+") || strings.HasPrefix(line, "+ ") {
-				return false
-			}
-		case "delete":
-			if !strings.HasPrefix(line, "-") || strings.HasPrefix(line, "- ") {
-				return false
-			}
-		}
-	}
-	return nonEmpty > 0
-}
-
-func parseFileChangeDiffRows(ch agentproto.FileChangeMeta) (rows []agentDiffRow, hasHunks bool, adds, dels int) {
-	kind := strings.TrimSpace(ch.Kind)
-	if (kind == "add" || kind == "delete") && ch.Diff != "" && !isUIUnifiedDiffText(ch.Diff, kind) {
-		norm := strings.ReplaceAll(ch.Diff, "\r\n", "\n")
-		norm = strings.ReplaceAll(norm, "\r", "\n")
-		norm = strings.TrimSuffix(norm, "\n")
-		lines := strings.Split(norm, "\n")
-		rows = make([]agentDiffRow, 0, len(lines)+1)
-		if kind == "add" {
-			rows = append(rows, agentDiffRow{
-				kind: "hunk",
-				raw:  fmt.Sprintf("@@ -0,0 +1,%d @@", len(lines)),
-			})
-			for idx, line := range lines {
-				rows = append(rows, agentDiffRow{
-					kind:    "add",
-					raw:     "+" + line,
-					newLine: idx + 1,
-				})
-			}
-			return rows, true, len(lines), 0
-		}
-		rows = append(rows, agentDiffRow{
-			kind: "hunk",
-			raw:  fmt.Sprintf("@@ -1,%d +0,0 @@", len(lines)),
-		})
-		for idx, line := range lines {
-			rows = append(rows, agentDiffRow{
-				kind:    "del",
-				raw:     "-" + line,
-				oldLine: idx + 1,
-			})
-		}
-		return rows, true, 0, len(lines)
-	}
-
-	cleaned := agentCleanUnifiedDiff(ch.Diff)
-	rows, hasHunks = parseUnifiedDiffRows(cleaned)
-	for _, r := range rows {
-		switch r.kind {
-		case "add":
-			adds++
-		case "del":
-			dels++
-		}
-	}
-	if !hasHunks && len(rows) > 0 {
-		if kind == "add" && adds == len(rows) {
-			withHunk := make([]agentDiffRow, 0, len(rows)+1)
-			withHunk = append(withHunk, agentDiffRow{
-				kind: "hunk",
-				raw:  fmt.Sprintf("@@ -0,0 +1,%d @@", len(rows)),
-			})
-			for idx, r := range rows {
-				r.newLine = idx + 1
-				withHunk = append(withHunk, r)
-			}
-			return withHunk, true, adds, dels
-		}
-		if kind == "delete" && dels == len(rows) {
-			withHunk := make([]agentDiffRow, 0, len(rows)+1)
-			withHunk = append(withHunk, agentDiffRow{
-				kind: "hunk",
-				raw:  fmt.Sprintf("@@ -1,%d +0,0 @@", len(rows)),
-			})
-			for idx, r := range rows {
-				r.oldLine = idx + 1
-				withHunk = append(withHunk, r)
-			}
-			return withHunk, true, adds, dels
-		}
-	}
-	return rows, hasHunks, adds, dels
-}
-
-func effectiveFileChangeCounts(ch agentproto.FileChangeMeta) (adds, dels int) {
-	if ch.Additions > 0 || ch.Deletions > 0 {
-		return ch.Additions, ch.Deletions
-	}
-	if ch.Diff == "" {
-		return 0, 0
-	}
-	_, _, adds, dels = parseFileChangeDiffRows(ch)
-	return adds, dels
-}
-
 type parsedFileChange struct {
 	ch       agentproto.FileChangeMeta
 	rawPath  string
 	rel      string
-	rows     []agentDiffRow
+	rows     []kit.DiffRow
 	hasHunks bool
-	target   filePreviewTarget
+	target   kit.FilePreviewTarget
 	canOpen  bool
 	lang     *editor.Language
 }

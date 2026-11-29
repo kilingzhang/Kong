@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/explorer"
 	"kong/internal/windowchrome"
 	"time"
 )
@@ -79,9 +80,8 @@ type appSidebarDragState struct {
 }
 
 type appWorkspacePaneMaps struct {
-	filePreviews             map[string]*filePreviewPane
+	explorerCtrl             *explorer.Controller
 	remoteMediaCacheDir      string
-	explorers                map[string]*explorerPane
 	gitChanges               map[string]*gitChangesPane
 	gitChangesFileListHeight float32
 	rightPanels              map[string]*rightPanelPane

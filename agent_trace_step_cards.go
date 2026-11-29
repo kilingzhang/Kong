@@ -505,7 +505,7 @@ func (a *app) renderAgentDynamicToolCallBody(c *ui.Context, rc agentReqRenderCtx
 func agentTraceStepMonoTarget(projectRoot string, item *agentRenderItem) (string, bool) {
 	switch item.Kind {
 	case "image_gen":
-		return agentRelPath(projectRoot, item.Query), true
+		return kit.RelPath(projectRoot, item.Query), true
 	case "hook_prompt":
 		return strings.TrimSpace(item.Query), true
 	case "hook":
@@ -537,7 +537,7 @@ func agentTraceStepLabel(tx locales.Messages, projectRoot string, item *agentRen
 	case "hook_prompt":
 		return tx.AgentStepHookPrompt(), true
 	case "hook":
-		name := strings.TrimSpace(firstNonEmpty(item.ToolName, item.Query))
+		name := strings.TrimSpace(kit.FirstNonEmptyString(item.ToolName, item.Query))
 		if running {
 			if name != "" {
 				return tx.AgentStepHookRunningFmt(name), true
@@ -557,10 +557,10 @@ func agentTraceStepLabel(tx locales.Messages, projectRoot string, item *agentRen
 		}
 		return tx.AgentStepSleepFmt(formatDurationSeconds(durMs) + "s"), true
 	case "tool_output":
-		name := firstNonEmpty(item.ToolName, "tool")
+		name := kit.FirstNonEmptyString(item.ToolName, "tool")
 		return tx.AgentStepToolOutputFmt(name), true
 	case "unknown_item":
-		kind := firstNonEmpty(item.ToolName, item.ID, "item")
+		kind := kit.FirstNonEmptyString(item.ToolName, item.ID, "item")
 		return tx.AgentStepUnknownFmt(kind), true
 	default:
 		return "", false
@@ -584,18 +584,18 @@ func agentTraceStepHasDetail(item *agentRenderItem) (bool, bool) {
 	}
 }
 
-func agentTraceStepPreviewTarget(projectRoot string, item *agentRenderItem) (filePreviewTarget, bool, bool) {
+func agentTraceStepPreviewTarget(projectRoot string, item *agentRenderItem) (kit.FilePreviewTarget, bool, bool) {
 	if item.Kind != "image_gen" {
-		return filePreviewTarget{}, false, false
+		return kit.FilePreviewTarget{}, false, false
 	}
 	rawPath := strings.TrimSpace(item.Query)
 	if rawPath == "" && len(item.Media) > 0 {
 		rawPath = strings.TrimSpace(item.Media[0].Path)
 	}
 	if rawPath == "" {
-		return filePreviewTarget{}, false, true
+		return kit.FilePreviewTarget{}, false, true
 	}
-	tgt, ok := parseFilePreviewTarget(rawPath, projectRoot)
+	tgt, ok := kit.ParseFilePreviewTarget(rawPath, projectRoot)
 	return tgt, ok, true
 }
 
@@ -621,13 +621,13 @@ func (a *app) prepareAgentTraceStepCard(
 		if rawPath != "" && !filepath.IsAbs(rawPath) && projectRoot != "" {
 			rawPath = filepath.Join(projectRoot, rawPath)
 		}
-		tgt, canOpen := parseFilePreviewTarget(rawPath, projectRoot)
+		tgt, canOpen := kit.ParseFilePreviewTarget(rawPath, projectRoot)
 		var thumb *agentThumbEntry
 		if canOpen {
 			thumb = a.agentLoadImageThumbForBlock(blockID, tgt.Path)
 		}
 		var actions []agentToolCardAction
-		rel := firstNonEmpty(agentRelPath(projectRoot, rawPath), rawPath)
+		rel := kit.FirstNonEmptyString(kit.RelPath(projectRoot, rawPath), rawPath)
 		if canOpen {
 			actions = append(actions, agentToolCardAction{
 				kind:    "open",
@@ -635,7 +635,7 @@ func (a *app) prepareAgentTraceStepCard(
 				label:   rel,
 				tooltip: tx.FilePreviewOpenSplit(),
 				onOpen: func() {
-					a.openFilePreviewFromBlock(blockID, projectRoot, tgt)
+					a.explorer().OpenFilePreviewFromBlock(blockID, projectRoot, tgt)
 					c.Services().Invalidate()
 				},
 			})
@@ -654,7 +654,7 @@ func (a *app) prepareAgentTraceStepCard(
 			ui.Column(c.Key("imggen-body-"+itemKey)).Padding(8, rPad, 8, 9).Gap(6).FillWidth().MinWidth(0).Children(func() {
 				if hasThumb {
 					iw, ih := ui.ImageSize(thumb.src)
-					dispW, dispH := fitMediaBoxSize(iw, ih, 288, 160)
+					dispW, dispH := kit.FitMediaBoxSize(iw, ih, 288, 160)
 					renderThumbImg := func() {
 						img := ui.Image(c, thumb.src).Radius(5).Fit(ui.Contain)
 						if dispW > 0 && dispH > 0 {
@@ -673,7 +673,7 @@ func (a *app) prepareAgentTraceStepCard(
 						}
 						picBtn.Children(renderThumbImg)
 						picBtn.OnClick(func() {
-							a.openFilePreviewFromBlock(blockID, projectRoot, tgt)
+							a.explorer().OpenFilePreviewFromBlock(blockID, projectRoot, tgt)
 							c.Services().Invalidate()
 						})
 					} else {
@@ -690,7 +690,7 @@ func (a *app) prepareAgentTraceStepCard(
 						ui.Text(c, rel).Font(a.monoFontFamily()).FontSize(a.scaledCardMonoFont(11)).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 					})
 					btn.OnClick(func() {
-						a.openFilePreviewFromBlock(blockID, projectRoot, tgt)
+						a.explorer().OpenFilePreviewFromBlock(blockID, projectRoot, tgt)
 						c.Services().Invalidate()
 					})
 				}
@@ -716,7 +716,7 @@ func (a *app) prepareAgentTraceStepCard(
 		if body == "" {
 			return agentToolCardPrep{}, true
 		}
-		lines := agentSplitLines(body)
+		lines := kit.SplitLines(body)
 		win := computeAgentLineWindow(len(lines), 6, 0, 1)
 		hasMore := win.hiddenCount > 0
 		monoFont := a.monoFontFamily()

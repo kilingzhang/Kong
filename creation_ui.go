@@ -145,7 +145,7 @@ func creationHeaderActionButton(c *ui.Context, o creationHeaderBtnOpts) {
 		Label(label).Disabled(disabled).Shrink(0)
 	textCol := p.Text
 	if accentTint {
-		stylePillControl(c, btn, p.Accent, disabled, disableMotion, false)
+		kit.StylePillControl(c, btn, p.Accent, disabled, disableMotion, false)
 		btn.Border(0.5, p.Accent.Alpha(0.28))
 		textCol = p.AccentOnContainer
 	} else {
@@ -436,7 +436,7 @@ func (a *app) renderCreationHeaderStatusPill(c *ui.Context, args creationHeaderS
 	}
 
 	if semanticTone.A > 0 {
-		stylePillControl(c, btn, semanticTone, false, disableMotion, false)
+		kit.StylePillControl(c, btn, semanticTone, false, disableMotion, false)
 		if pv.reqDeck.creationPopoverOpen {
 			btn.Border(1, semanticTone.Alpha(0.48))
 		} else {

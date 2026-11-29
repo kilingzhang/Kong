@@ -50,7 +50,7 @@ func (a *app) agentToggleAudioPlayback(pathOrURI string) {
 				dur = pl.Duration()
 			}
 			if dur <= 0 || pos < dur {
-				a.pauseAllVideoPreviews()
+				a.explorer().PauseAllVideoPreviews()
 				pl.Play()
 				pb.mu.Lock()
 				if pb.player == pl {
@@ -70,7 +70,7 @@ func (a *app) agentToggleAudioPlayback(pathOrURI string) {
 	}
 
 	a.agentStopAudioPlayback()
-	a.pauseAllVideoPreviews()
+	a.explorer().PauseAllVideoPreviews()
 
 	var pl *audio.Player
 	if len(source) >= 11 && strings.EqualFold(source[:11], "data:audio/") {

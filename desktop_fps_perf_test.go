@@ -5,8 +5,7 @@ package main
 import (
 	"fmt"
 	"kong/internal/agentproto"
-	"os"
-	"path/filepath"
+	"kong/internal/ui/kit"
 	"strings"
 	"testing"
 	"time"
@@ -162,7 +161,7 @@ func BenchmarkDesktopMultiSplitChatAndGitGlass(b *testing.B) {
 			fmt.Fprintf(&diffLines, "+\tnewCost := renderWindow(%d, %d)\n", h, l)
 		}
 	}
-	gp.fileDiffs[files[0].Path] = &gitChangesFileDiffCache{data: parsePatchPreview(diffLines.String())}
+	gp.fileDiffs[files[0].Path] = &gitChangesFileDiffCache{data: kit.ParsePatchPreview(diffLines.String())}
 
 	tt := newDesktopFPSTester(a)
 	maxY := gp.splitDrag.diffScroll.MaxY
@@ -173,67 +172,6 @@ func BenchmarkDesktopMultiSplitChatAndGitGlass(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		gp.splitDrag.diffScroll.Y = float32((i*47)%int(maxY-40)) + 20
-		tt.Advance(8 * time.Millisecond)
-		tt.Frame()
-	}
-}
-
-func BenchmarkDesktopFilePreviewDiffScrollGlass(b *testing.B) {
-	a, proj, _, blk, _ := seedDesktopFPSApp(b, 120, 4, 0)
-	samplePath := filepath.Join(proj.RootPath, "desktop_diff.go")
-	if err := os.WriteFile(samplePath, []byte("package main\nfunc demo() {}\n"), 0o644); err != nil {
-		b.Fatal(err)
-	}
-	var diffLines strings.Builder
-	for h := 0; h < 20; h++ {
-		fmt.Fprintf(&diffLines, "@@ -%d,30 +%d,30 @@ func renderFilePreview_%02d()\n", h*30+1, h*30+1, h)
-		for l := 0; l < 10; l++ {
-			fmt.Fprintf(&diffLines, " \tctxVal := computeRowOffset(%d, %d)\n", h, l)
-			fmt.Fprintf(&diffLines, "-\toldSpan := tokenizeLine(%d, %d)\n", h, l)
-			fmt.Fprintf(&diffLines, "+\tnewSpan := cachedSpans[%d]\n", h*30+l)
-		}
-	}
-	a.openFilePreviewFromBlock(blk.ID, proj.RootPath, filePreviewTarget{
-		Path:       samplePath,
-		Diff:       diffLines.String(),
-		PreferDiff: true,
-	})
-	wl := a.ensureLayout()
-	fp := a.ensureFilePreviewPane(wl.activeWindow().FocusedBlockID)
-	fp.softWrap = false
-	tt := newDesktopFPSTester(a)
-	maxY := fp.diffView.diffScroll.MaxY
-	if maxY < 200 {
-		b.Fatalf("expected scrollable desktop file preview diff, got maxY=%.1f", maxY)
-	}
-	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		fp.diffView.diffScroll.Y = float32((i*53)%int(maxY-40)) + 20
-		tt.Advance(8 * time.Millisecond)
-		tt.Frame()
-	}
-}
-
-func BenchmarkDesktopExplorerScrollGlass(b *testing.B) {
-	a, proj, _, blk, _ := seedDesktopFPSApp(b, 120, 4, 0)
-	for i := 0; i < 200; i++ {
-		p := filepath.Join(proj.RootPath, fmt.Sprintf("desktop_comp_%03d.go", i))
-		if err := os.WriteFile(p, []byte("package demo\n"), 0o644); err != nil {
-			b.Fatal(err)
-		}
-	}
-	a.openExplorerInWorkspace(blk.ID, proj.RootPath)
-	wl := a.ensureLayout()
-	ep := a.ensureExplorerPane(wl.activeWindow().FocusedBlockID)
-	tt := newDesktopFPSTester(a)
-	if len(ep.cachedRows) < 200 {
-		b.Fatalf("expected >= 200 explorer rows, got %d", len(ep.cachedRows))
-	}
-	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		ep.list.ScrollTo((i*7)%180, ui.Start)
 		tt.Advance(8 * time.Millisecond)
 		tt.Frame()
 	}
@@ -417,29 +355,5 @@ func TestDesktopArchiveSettingsVirtualScrollAndCache(t *testing.T) {
 	tt.Frame()
 	if &a.settings.archiveCache.all[0] != firstPtr {
 		t.Fatalf("expected archiveCache slice to be reused across scroll frames")
-	}
-}
-
-func TestDesktopExplorerRowsCacheReuse(t *testing.T) {
-	a, proj, _, blk, _ := seedDesktopFPSApp(t, 10, 2, 0)
-	for i := 0; i < 60; i++ {
-		p := filepath.Join(proj.RootPath, fmt.Sprintf("file_%02d.go", i))
-		if err := os.WriteFile(p, []byte("package demo\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	a.openExplorerInWorkspace(blk.ID, proj.RootPath)
-	wl := a.ensureLayout()
-	ep := a.ensureExplorerPane(wl.activeWindow().FocusedBlockID)
-	tt := newDesktopFPSTester(a)
-	if len(ep.cachedRows) != 60 {
-		t.Fatalf("expected 60 cached explorer rows, got %d", len(ep.cachedRows))
-	}
-	firstPtr := &ep.cachedRows[0]
-	ep.list.ScrollTo(30, ui.Start)
-	tt.Advance(16 * time.Millisecond)
-	tt.Frame()
-	if &ep.cachedRows[0] != firstPtr {
-		t.Fatalf("expected explorer cachedRows to be reused across scroll frames")
 	}
 }

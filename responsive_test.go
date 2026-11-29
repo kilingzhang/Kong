@@ -398,7 +398,7 @@ func TestPhoneWorkspaceOptimizations(t *testing.T) {
 
 	// 1. Opening a File Preview on 390pt iPhone renders 100% full-width instead of a 241pt/149pt sliver split,
 	// exposes a >=44x44pt Back button, and lists open panes in the overflow menu.
-	a.openFilePreviewFromBlock(chatID, projDir, filePreviewTarget{Path: sampleFile, Line: 6})
+	a.explorer().OpenFilePreviewFromBlock(chatID, projDir, kit.FilePreviewTarget{Path: sampleFile, Line: 6})
 	previewID = win.FocusedBlockID
 	if previewID == "" || previewID == chatID {
 		t.Fatalf("expected focused file preview block, got %q (chat=%q)", previewID, chatID)

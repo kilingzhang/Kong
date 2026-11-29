@@ -45,7 +45,7 @@ func (a *app) renderAgentMcpURLRow(c *ui.Context, rc agentReqRenderCtx) {
 
 func (a *app) renderAgentMcpField(c *ui.Context, rc agentReqRenderCtx, field agentproto.ElicitationField) {
 	p, tones, tx, pv, req := rc.Palette, rc.Tones, rc.Tx, rc.Pane, rc.Req
-	fieldLabel := firstNonEmpty(strings.TrimSpace(field.Title), field.Name)
+	fieldLabel := kit.FirstNonEmptyString(strings.TrimSpace(field.Title), field.Name)
 	vals := pv.reqDeck.reqDraftAnswers[field.Name]
 	valid, errMsg := validateAgentMcpField(tx, field, vals)
 
@@ -57,7 +57,7 @@ func (a *app) renderAgentMcpField(c *ui.Context, rc agentReqRenderCtx, field age
 		ui.Row(c.Key("mcp-field-hdr-" + req.ID + "-" + field.Name)).FillWidth().Gap(6).AlignItems(ui.Center).Wrap().MinWidth(0).Children(func() {
 			ui.Text(c, fieldLabel).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 			if field.Required {
-				agentReqPillBadge(c, p.Accent.Alpha(0.10), p.Accent.Alpha(0.24), p.Accent, tx.AgentReqRequiredBadge(), false)
+				kit.AgentReqPillBadge(c, p.Accent.Alpha(0.10), p.Accent.Alpha(0.24), p.Accent, tx.AgentReqRequiredBadge(), false)
 			}
 			if hint := formatMcpRangeFloatHint(tx, field.MinValue, field.MaxValue); hint != "" {
 				ui.Text(c, hint).FontSize(11).TextColor(tones.Tertiary).SingleLine().Shrink(0)
@@ -118,7 +118,7 @@ func (a *app) renderAgentMcpBooleanField(c *ui.Context, rc agentReqRenderCtx, fi
 			ui.Row(c.Key("mcp-bool-title-" + req.ID + "-" + field.Name)).FillWidth().Gap(6).AlignItems(ui.Center).Wrap().MinWidth(0).Children(func() {
 				ui.Text(c, fieldLabel).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 				if field.Required {
-					agentReqPillBadge(c, p.Accent.Alpha(0.10), p.Accent.Alpha(0.24), p.Accent, tx.AgentReqRequiredBadge(), false)
+					kit.AgentReqPillBadge(c, p.Accent.Alpha(0.10), p.Accent.Alpha(0.24), p.Accent, tx.AgentReqRequiredBadge(), false)
 				}
 			})
 			if desc := strings.TrimSpace(field.Description); desc != "" {

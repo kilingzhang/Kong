@@ -16,6 +16,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"kong/internal/ui/explorer"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -36,33 +37,33 @@ func TestParseFilePreviewTargetPercentEncodedPaths(t *testing.T) {
 	}
 
 	pctVideo := strings.ReplaceAll(videoPath, " ", "%20")
-	got, ok := parseFilePreviewTarget(pctVideo, root)
+	got, ok := kit.ParseFilePreviewTarget(pctVideo, root)
 	if !ok || got.Path != videoPath {
 		t.Fatalf("parseFilePreviewTarget(%q) = (%+v, %v), want path %q", pctVideo, got, ok, videoPath)
 	}
 
 	// Percent-encoded path with :line:col suffix
 	pctWithLine := pctVideo + ":42:7"
-	got, ok = parseFilePreviewTarget(pctWithLine, root)
+	got, ok = kit.ParseFilePreviewTarget(pctWithLine, root)
 	if !ok || got.Path != videoPath || got.Line != 42 || got.Col != 7 {
 		t.Fatalf("parseFilePreviewTarget(%q) = (%+v, %v), want line 42 col 7", pctWithLine, got, ok)
 	}
 
 	// Percent-encoded path with #L10-L20 fragment
 	pctWithFrag := pctVideo + "#L10-L20"
-	got, ok = parseFilePreviewTarget(pctWithFrag, root)
+	got, ok = kit.ParseFilePreviewTarget(pctWithFrag, root)
 	if !ok || got.Path != videoPath || got.Line != 10 || got.EndLine != 20 {
 		t.Fatalf("parseFilePreviewTarget(%q) = (%+v, %v), want L10-L20", pctWithFrag, got, ok)
 	}
 
 	// Relative percent-encoded path
-	got, ok = parseFilePreviewTarget("Application%20Support/Kong/scratch/kong-timeline-parity-demo-v2.mp4", root)
+	got, ok = kit.ParseFilePreviewTarget("Application%20Support/Kong/scratch/kong-timeline-parity-demo-v2.mp4", root)
 	if !ok || got.Path != videoPath {
 		t.Fatalf("relative percent-encoded path = (%+v, %v), want %q", got, ok, videoPath)
 	}
 
 	// File whose actual name on disk contains literal "%20" stays literal
-	got, ok = parseFilePreviewTarget(literalPctPath, root)
+	got, ok = kit.ParseFilePreviewTarget(literalPctPath, root)
 	if !ok || got.Path != literalPctPath {
 		t.Fatalf("literal %%20 filename = (%+v, %v), want %q", got, ok, literalPctPath)
 	}
@@ -193,26 +194,29 @@ func TestMarkdownInlineMediaAndPercentEncodedSplitAndBottomFade(t *testing.T) {
 	}
 
 	// 2. Clicking the percent-encoded link opens the right split preview as a real video (NEVER "未找到文件").
-	target, ok := parseFilePreviewTarget(pctVideoLink, proj.RootPath)
+	target, ok := kit.ParseFilePreviewTarget(pctVideoLink, proj.RootPath)
 	if !ok || target.Path != videoPath {
 		t.Fatalf("parseFilePreviewTarget(%q) = (%+v, %v), want %q", pctVideoLink, target, ok, videoPath)
 	}
-	a.openFilePreviewFromBlock(chatID, proj.RootPath, target)
+	a.explorer().OpenFilePreviewFromBlock(chatID, proj.RootPath, target)
 	tt.Frame()
 	tt.Frame()
 
-	var fp *filePreviewPane
-	for _, p := range a.paneMaps.filePreviews {
-		if p != nil && p.path == videoPath {
-			fp = p
-			break
+	var fpSnap *explorer.PreviewSnapshot
+	for _, blk := range a.ensureLayout().Blocks {
+		if blk != nil && blk.Kind == blockKindFilePreview {
+			if s, ok := a.explorer().PreviewSnapshot(blk.ID); ok && s.Path == videoPath {
+				sCopy := s
+				fpSnap = &sCopy
+				break
+			}
 		}
 	}
-	if fp == nil {
+	if fpSnap == nil {
 		t.Fatalf("expected right split file preview for %q", videoPath)
 	}
-	if fp.kind != fileKindVideo {
-		t.Fatalf("expected fileKindVideo, got %v (videoErr=%q)", fp.kind, fp.mediaView.videoErr)
+	if fpSnap.KindName != "video" {
+		t.Fatalf("expected video preview kind, got %q (err=%q)", fpSnap.KindName, fpSnap.ErrText)
 	}
 	for _, txt := range tt.Texts() {
 		if strings.Contains(txt, tx.FilePreviewNotFoundTitle()) {
@@ -329,7 +333,7 @@ func (d *sizedTestVideoDecoder) Duration() time.Duration { return 4 * time.Secon
 
 func TestFitMediaBoxSizeAndVideoCardSizing(t *testing.T) {
 	// Tall iPhone portrait screenshot (786x1704) must scale down by height while keeping portrait aspect ratio.
-	pw, ph := fitMediaBoxSize(786, 1704, inlineMarkdownImageMaxWidth, inlineMarkdownImageMaxHeight)
+	pw, ph := kit.FitMediaBoxSize(786, 1704, inlineMarkdownImageMaxWidth, inlineMarkdownImageMaxHeight)
 	if pw <= 0 || pw > inlineMarkdownImageMaxWidth || ph != inlineMarkdownImageMaxHeight {
 		t.Fatalf("portrait fit = %.0fx%.0f, want width<=%.0f height==%.0f", pw, ph, inlineMarkdownImageMaxWidth, inlineMarkdownImageMaxHeight)
 	}
@@ -338,13 +342,13 @@ func TestFitMediaBoxSizeAndVideoCardSizing(t *testing.T) {
 	}
 
 	// Wide Retina desktop screenshot (2560x1440) must scale down by width (480x270).
-	lw, lh := fitMediaBoxSize(2560, 1440, inlineMarkdownImageMaxWidth, inlineMarkdownImageMaxHeight)
+	lw, lh := kit.FitMediaBoxSize(2560, 1440, inlineMarkdownImageMaxWidth, inlineMarkdownImageMaxHeight)
 	if lw != 480 || lh != 270 {
 		t.Fatalf("landscape fit = %.0fx%.0f, want 480x270", lw, lh)
 	}
 
 	// Small image (120x48) must never upscale.
-	sw, sh := fitMediaBoxSize(120, 48, inlineMarkdownImageMaxWidth, inlineMarkdownImageMaxHeight)
+	sw, sh := kit.FitMediaBoxSize(120, 48, inlineMarkdownImageMaxWidth, inlineMarkdownImageMaxHeight)
 	if sw != 120 || sh != 48 {
 		t.Fatalf("small image fit = %.0fx%.0f, want 120x48", sw, sh)
 	}

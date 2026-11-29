@@ -68,7 +68,7 @@ func agentRecordAnsweredUserInput(sv *agentSessionView, req agentproto.PendingRe
 	if sv == nil {
 		return
 	}
-	turnID := firstNonEmpty(req.TurnID, sv.activeTurnID)
+	turnID := kit.FirstNonEmptyString(req.TurnID, sv.activeTurnID)
 	qsCopy, masked := maskAgentAnsweredUserInput(req.Questions, answers)
 	if sv.disclosures.answeredUserInputs == nil {
 		sv.disclosures.answeredUserInputs = make(map[string]agentAnsweredUserInput)
@@ -335,7 +335,7 @@ func (a *app) renderUserInputCardHeader(c *ui.Context, qc *agentUserInputQuestio
 					c.Services().Invalidate()
 				})
 			} else {
-				agentReqPillBadge(c, p.Accent.Alpha(0.12), p.Accent.Alpha(0.28), p.Accent, badgeText, false)
+				kit.AgentReqPillBadge(c, p.Accent.Alpha(0.12), p.Accent.Alpha(0.28), p.Accent, badgeText, false)
 			}
 		}
 		if len(q.Options) > 1 {
@@ -389,7 +389,7 @@ func (a *app) renderUserInputCardHeader(c *ui.Context, qc *agentUserInputQuestio
 			}
 			kit.ApplyTouchPressScale(c, prev, 0.92, disableMotion)
 			prev.Children(func() {
-				renderAgentDisclosureChevron(c, 12, 1, 180, tones.Secondary)
+				kit.RenderDisclosureChevron(c, 12, 1, 180, tones.Secondary)
 			})
 			prev.OnClick(func() {
 				a.touchHapticSelection(c)
@@ -409,7 +409,7 @@ func (a *app) renderUserInputCardHeader(c *ui.Context, qc *agentUserInputQuestio
 			}
 			kit.ApplyTouchPressScale(c, next, 0.92, disableMotion)
 			next.Children(func() {
-				renderAgentDisclosureChevron(c, 12, 1, 0, tones.Secondary)
+				kit.RenderDisclosureChevron(c, 12, 1, 0, tones.Secondary)
 			})
 			next.OnClick(func() {
 				a.touchHapticSelection(c)
@@ -441,7 +441,7 @@ func (a *app) renderUserInputCardOptionsList(c *ui.Context, qc *agentUserInputQu
 				ui.Text(c, question).FontSize(14).TextColor(p.Text).Shrink(1).MinWidth(0)
 			}
 			if q.Optional {
-				agentReqPillBadge(c, p.SurfaceSubtle, tones.CardBorder, tones.Secondary, tx.AgentReqOptionalBadge(), false)
+				kit.AgentReqPillBadge(c, p.SurfaceSubtle, tones.CardBorder, tones.Secondary, tx.AgentReqOptionalBadge(), false)
 			}
 		})
 	}
@@ -690,7 +690,7 @@ func (a *app) renderAgentUserInputCard(c *ui.Context, args agentUserInputCardArg
 		pv.reqDeck.reqOtherText = make(map[string]string)
 	}
 	surf := a.agentSurfaces(t, p)
-	sessionID := firstNonEmpty(req.SessionID, blk.SessionID)
+	sessionID := kit.FirstNonEmptyString(req.SessionID, blk.SessionID)
 	submitting := closing || pv.reqDeck.reqSubmitting || (a.agent.reqInFlight != nil && a.agent.reqInFlight[req.ID])
 
 	if !closing && !st.qAdvanceAt.IsZero() {

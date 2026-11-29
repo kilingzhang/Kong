@@ -201,13 +201,13 @@ func (a *app) renderAgentSideChatHeaderActions(c *ui.Context, args agentCompanio
 		})
 
 		if showUnzoom {
-			leafAction(c, p, headerActionTone, "zoom-"+blk.ID, kit.UnzoomIcon, tx.LayoutUnzoom(), func() {
+			kit.LeafAction(c, p, headerActionTone, "zoom-"+blk.ID, kit.UnzoomIcon, tx.LayoutUnzoom(), func() {
 				wl.toggleZoom(blk.ID)
 			})
 		}
 
 		if showClose {
-			leafAction(c, p, headerActionTone, "sidechat-close-"+blk.ID, kit.CloseIcon, tx.MenuClosePane(), func() {
+			kit.LeafAction(c, p, headerActionTone, "sidechat-close-"+blk.ID, kit.CloseIcon, tx.MenuClosePane(), func() {
 				if a.closeSideChatPaneBlock(blk) {
 					a.recordWorkspaceNav()
 				}

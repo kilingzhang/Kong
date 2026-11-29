@@ -2,6 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
+	"kong/internal/ui/explorer"
 	"kong/internal/ui/kit"
 	"kong/locales"
 	"slices"
@@ -838,7 +839,7 @@ func (a *app) renderRightPanelActiveSurface(c *ui.Context, rc *rightPanelRenderC
 			}
 		case rpKindFile:
 			if subBlk := wl.Blocks[activeSurf.SubBlockID]; subBlk != nil {
-				a.renderFilePreviewBlock(c, t, p, m, subBlk, fadeContent, contentPaneW)
+				a.explorer().RenderFilePreviewBlock(c, explorer.RenderPreviewOpts{Theme: t, Palette: p, Metrics: m, BlockID: subBlk.ID, FadeContent: fadeContent, PaneW: contentPaneW})
 			}
 		case rpKindDiff:
 			if subBlk := wl.Blocks[activeSurf.SubBlockID]; subBlk != nil {

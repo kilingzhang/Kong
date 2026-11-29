@@ -510,7 +510,7 @@ func (a *app) renderCompactSidebarSessionRow(c *ui.Context, row ui.Element, rc *
 	tsMs := max(sess.UpdatedAt, sess.CreatedAt)
 	age := ""
 	if !a.useTouchUI(c) {
-		age = formatSidebarRelativeAge(tx, c.Now(), tsMs)
+		age = kit.FormatRelativeAge(tx, c.Now(), tsMs)
 	}
 	ageSlotMinW := max(reopenSize-4, metaFontSize*2.1)
 	var sepEl, ageSlot ui.Element
@@ -687,7 +687,7 @@ func (a *app) renderFullSidebarSessionRow(c *ui.Context, row ui.Element, rc *sid
 					pinSlot = ui.Box(c).Size(pinW, pinH).Shrink(0)
 				} else if phoneRoot {
 					ui.Box(c).Size(pinW, pinH).Center().Shrink(0).Children(func() {
-						renderAgentDisclosureChevron(c, 12, 0.72, 0, sideTones.Meta.Alpha(0.55))
+						kit.RenderDisclosureChevron(c, 12, 0.72, 0, sideTones.Meta.Alpha(0.55))
 					})
 				}
 				if activelyRunning {
@@ -813,13 +813,13 @@ func (a *app) renderSidebarRowStatusBadge(c *ui.Context, rc *sidebarRowRenderCtx
 				TextColor(stallColor).SingleLine().Shrink(0)
 		})
 	} else if statusLabel != "" {
-		age := formatSidebarRelativeAge(tx, c.Now(), max(sess.UpdatedAt, sess.CreatedAt))
+		age := kit.FormatRelativeAge(tx, c.Now(), max(sess.UpdatedAt, sess.CreatedAt))
 		ui.Text(c, statusLabel).
 			FontSize(metaFontSize).FontWeight(500).TextColor(statusTone).
 			SingleLine().Shrink(0).Tooltip(age)
 	} else {
 		tsMs := max(sess.UpdatedAt, sess.CreatedAt)
-		if age := formatSidebarRelativeAge(tx, c.Now(), tsMs); age != "" {
+		if age := kit.FormatRelativeAge(tx, c.Now(), tsMs); age != "" {
 			ui.Text(c, age).
 				FontSize(metaFontSize).FontWeight(400).FontFeatures("tnum").
 				TextColor(sideTones.Meta).SingleLine().Shrink(0)

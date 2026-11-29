@@ -608,10 +608,7 @@ func (a *app) hideRightPanelBlock(win *WorkspaceWindow, rpBlk, anchorBlk *UIBloc
 		case blockKindTerminal:
 			a.detachTerminalBlockView(sub.ID)
 		case blockKindFilePreview:
-			if fp := a.paneMaps.filePreviews[sub.ID]; fp != nil {
-				fp.closeVideoPlayer()
-				fp.closeDocView()
-			}
+			a.explorer().DetachPreviewMedia(sub.ID)
 		case blockKindWireInspector:
 			a.closeWireInspectorBlock(sub)
 		}

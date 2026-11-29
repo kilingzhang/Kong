@@ -108,11 +108,11 @@ func (a *app) applyAgentImmediateControlEvent(sv *agentSessionView, ev agentprot
 		return true
 	case "turn_diff_updated":
 		sv.turnDiff = ev.Text
-		a.syncTurnDiffPreviewPanes(ev.SessionID, ev.Text)
+		a.explorer().SyncTurnDiffPreviewPanes(ev.SessionID, ev.Text)
 		return true
 	case "thread_reverted":
 		sv.turnDiff = ""
-		a.syncTurnDiffPreviewPanes(ev.SessionID, "")
+		a.explorer().SyncTurnDiffPreviewPanes(ev.SessionID, "")
 		sv.promptSuggestion = nil
 		if sv.rewindInFlight > 0 {
 			return true
@@ -458,7 +458,7 @@ func (a *app) applyAgentStreamDeltaEvent(sv *agentSessionView, ev agentproto.Ses
 	case "file_change_updated":
 		ri := a.findOrCreateAgentRenderItem(sv, ev.ItemID, ev.TurnID, "file_change")
 		copyTurnItemMeta(ri, ev.Item)
-		a.syncFilePreviewAfterFileChange(ev.SessionID, ri.Changes, false)
+		a.explorer().SyncFilePreviewAfterFileChange(ev.SessionID, ri.Changes, false)
 
 	case "plan_delta":
 		ri := a.findOrCreateAgentRenderItem(sv, ev.ItemID, ev.TurnID, "plan")
@@ -546,7 +546,7 @@ func (a *app) applyAgentItemCompletedEvent(sv *agentSessionView, ev agentproto.S
 		noteAgentClientCompactionCompleted(sv, ri)
 	}
 	if ri.Kind == "file_change" {
-		a.syncFilePreviewAfterFileChange(ev.SessionID, ri.Changes, true)
+		a.explorer().SyncFilePreviewAfterFileChange(ev.SessionID, ri.Changes, true)
 		if a.isSessionDisplayedInAnyPane(ev.SessionID) {
 			ownerSID, _ := splitServerEntityID(ev.SessionID)
 			a.invalidateImageThumbFreshnessForPaths(ownerSID, ri.Changes)

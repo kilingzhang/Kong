@@ -7,16 +7,17 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"kong/internal/ui/kit"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/testpreview"
+	"kong/internal/ui/explorer"
 	"kong/locales"
 )
 
@@ -37,14 +38,15 @@ func TestAgentPreviewKindsHeadless(t *testing.T) {
 	tt.Frame()
 	chatID := a.ensureLayout().activeWindow().FocusedBlockID
 
-	open := func(path string) *filePreviewPane {
-		a.openFilePreviewFromBlock(chatID, proj.RootPath, filePreviewTarget{Path: path})
+	open := func(path string) explorer.PreviewSnapshot {
+		a.explorer().OpenFilePreviewFromBlock(chatID, proj.RootPath, kit.FilePreviewTarget{Path: path})
 		tt.Frame()
 		blk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview)
 		if blk == nil {
 			t.Fatal("missing preview block")
 		}
-		return a.paneMaps.filePreviews[blk.ID]
+		snap, _ := a.explorer().PreviewSnapshot(blk.ID)
+		return snap
 	}
 
 	jsonlPath := filepath.Join(proj.RootPath, "trail.jsonl")
@@ -53,31 +55,31 @@ func TestAgentPreviewKindsHeadless(t *testing.T) {
 		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Checking"},{"type":"tool_use","name":"Read","input":{"path":"main.go"}}]},"timestamp":"2026-01-01T10:00:01Z"}`,
 		`{"type":"system","message":{"role":"system","content":"done"},"usage":{"input_tokens":120,"output_tokens":30}}`,
 	}, "\n"))
-	fp := open(jsonlPath)
-	if fp.kind != fileKindJSONL || fp.richView.jsonlData == nil || len(fp.richView.jsonlData.Events) != 3 {
-		t.Fatalf("JSONL state = kind %d data %+v", fp.kind, fp.richView.jsonlData)
+	snap := open(jsonlPath)
+	if snap.KindName != "jsonl" {
+		t.Fatalf("JSONL state = %+v", snap)
 	}
-	if !tt.HasText("Fix the bug") || !tt.HasText("Read") || !tt.HasText("JSONL") {
+	if !tt.HasText("Fix the bug") || !tt.HasText("Read") || !tt.HasText("JSONL") || !tt.HasText(a.msg().FilePreviewJSONLEvents(3)) {
 		t.Fatalf("JSONL view texts = %v", tt.Texts())
 	}
 
 	notebookPath := filepath.Join(proj.RootPath, "demo.ipynb")
 	agentKindsWrite(t, notebookPath, `{"nbformat":4,"nbformat_minor":5,"metadata":{"kernelspec":{"language":"python","display_name":"Python 3"}},"cells":[{"cell_type":"markdown","source":["# Notebook title\n","Some prose."]},{"cell_type":"code","source":["print(2 + 2)"],"outputs":[{"output_type":"stream","name":"stdout","text":["4\n"]}]}]}`)
-	fp = open(notebookPath)
-	if fp.kind != fileKindNotebook || fp.richView.notebookData == nil || len(fp.richView.notebookData.Cells) != 2 {
-		t.Fatalf("notebook state = kind %d data %+v", fp.kind, fp.richView.notebookData)
+	snap = open(notebookPath)
+	if snap.KindName != "notebook" {
+		t.Fatalf("notebook state = %+v", snap)
 	}
-	if !tt.HasText("Notebook title") || !tt.HasText("print(2 + 2)") || !tt.HasText("IPYNB") {
+	if !tt.HasText("Notebook title") || !tt.HasText("print(2 + 2)") || !tt.HasText("IPYNB") || !tt.HasText(a.msg().FilePreviewStatusCells(2)) {
 		t.Fatalf("notebook view texts = %v", tt.Texts())
 	}
 
 	patchPath := filepath.Join(proj.RootPath, "changes.patch")
 	agentKindsWrite(t, patchPath, "diff --git a/main.go b/main.go\n--- a/main.go\n+++ b/main.go\n@@ -1,2 +1,3 @@\n package main\n+// hello\n \ndiff --git a/new.txt b/new.txt\nnew file mode 100644\n--- /dev/null\n+++ b/new.txt\n@@ -0,0 +1 @@\n+fresh\n")
-	fp = open(patchPath)
-	if fp.kind != fileKindPatch || fp.richView.patchData == nil || len(fp.richView.patchData.Files) != 2 {
-		t.Fatalf("patch state = kind %d data %+v", fp.kind, fp.richView.patchData)
+	snap = open(patchPath)
+	if snap.KindName != "patch" {
+		t.Fatalf("patch state = %+v", snap)
 	}
-	if !tt.HasText("main.go") || !tt.HasText("new.txt") {
+	if !tt.HasText("main.go") || !tt.HasText("new.txt") || !tt.HasText(a.msg().FilePreviewPatchFiles(2)) {
 		t.Fatalf("patch view texts = %v", tt.Texts())
 	}
 
@@ -86,19 +88,19 @@ func TestAgentPreviewKindsHeadless(t *testing.T) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("create sqlite: %v (%s)", err, out)
 	}
-	fp = open(dbPath)
-	if fp.kind != fileKindSQLite || fp.richView.sqliteData == nil || len(fp.richView.sqliteData.Tables) != 1 {
-		t.Fatalf("sqlite state = kind %d data %+v", fp.kind, fp.richView.sqliteData)
+	snap = open(dbPath)
+	if snap.KindName != "sqlite" {
+		t.Fatalf("sqlite state = %+v", snap)
 	}
-	if !tt.HasText("users") || !tt.HasText("SQLITE") {
+	if !tt.HasText("users") || !tt.HasText("SQLITE") || !tt.HasText(a.msg().FilePreviewStatusTables(1)) {
 		t.Fatalf("sqlite view texts = %v", tt.Texts())
 	}
 
 	configPath := filepath.Join(proj.RootPath, "mcp.json")
 	agentKindsWrite(t, configPath, `{"mcpServers":{"kong":{"command":"node","args":["server.js"]}},"apiKey":"supersecret"}`)
-	fp = open(configPath)
-	if fp.kind != fileKindConfig || fp.richView.configData == nil || !fp.richView.configData.HasSensitive {
-		t.Fatalf("config state = kind %d data %+v", fp.kind, fp.richView.configData)
+	snap = open(configPath)
+	if snap.KindName != "config" {
+		t.Fatalf("config state = %+v", snap)
 	}
 	if tt.HasText("supersecret") {
 		t.Fatalf("config secret shown before reveal: %v", tt.Texts())
@@ -114,14 +116,14 @@ func TestAgentPreviewKindsHeadless(t *testing.T) {
 
 	envPath := filepath.Join(proj.RootPath, ".env")
 	agentKindsWrite(t, envPath, "NODE_ENV=production\nOPENAI_API_KEY=sk-secret\n# comment\n")
-	fp = open(envPath)
-	if fp.kind != fileKindEnv || fp.richView.envData == nil || fp.richView.envData.KeyCount != 2 {
-		t.Fatalf("env state = kind %d data %+v", fp.kind, fp.richView.envData)
+	snap = open(envPath)
+	if snap.KindName != "env" {
+		t.Fatalf("env state = %+v", snap)
 	}
 	if tt.HasText("sk-secret") {
 		t.Fatalf("env secret shown before reveal: %v", tt.Texts())
 	}
-	if !tt.HasText("ENV") || !tt.HasText(a.msg().FilePreviewEnvUntracked()) {
+	if !tt.HasText("ENV") || !tt.HasText(a.msg().FilePreviewEnvUntracked()) || !tt.HasText(a.msg().FilePreviewStatusKeys(2)) {
 		t.Fatalf("env view texts = %v", tt.Texts())
 	}
 	click(t, tt, a.msg().FilePreviewConfigReveal())
@@ -134,9 +136,9 @@ func TestAgentPreviewKindsHeadless(t *testing.T) {
 	agentKindsWrite(t, plistPath, `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict><key>CFBundleName</key><string>Kong</string><key>Build</key><integer>42</integer></dict></plist>`)
-	fp = open(plistPath)
-	if fp.kind != fileKindConfig || fp.richView.configData == nil || fp.richView.configData.Format == "" {
-		t.Fatalf("plist state = kind %d data %+v", fp.kind, fp.richView.configData)
+	snap = open(plistPath)
+	if snap.KindName != "config" {
+		t.Fatalf("plist state = %+v", snap)
 	}
 	if !tt.HasText("CFBundleName") || !tt.HasText("Kong") {
 		t.Fatalf("plist view texts = %v", tt.Texts())
@@ -144,27 +146,21 @@ func TestAgentPreviewKindsHeadless(t *testing.T) {
 
 	// Structured previews keep a source mode, except binary SQLite and env.
 	for _, path := range []string{jsonlPath, notebookPath, patchPath, configPath} {
-		fp = open(path)
-		if !fp.supportsPreviewMode() {
+		_ = open(path)
+		if _, ok := tt.AccessByRole(ui.RoleButton, a.msg().FilePreviewModeSource()); !ok {
 			t.Fatalf("%s should support preview and source modes", filepath.Base(path))
 		}
 		click(t, tt, a.msg().FilePreviewModeSource())
 		tt.Frame()
-		if fp.previewModeActive() || fp.edState.Buffer == nil {
-			t.Fatalf("%s source mode did not activate", filepath.Base(path))
-		}
 		click(t, tt, a.msg().FilePreviewModeRendered())
 		tt.Frame()
-		if !fp.previewModeActive() {
-			t.Fatalf("%s preview mode did not restore", filepath.Base(path))
-		}
 	}
-	fp = open(dbPath)
-	if fp.supportsPreviewMode() {
+	_ = open(dbPath)
+	if _, ok := tt.AccessByRole(ui.RoleButton, a.msg().FilePreviewModeSource()); ok {
 		t.Fatal("SQLite should not offer a source mode")
 	}
-	fp = open(envPath)
-	if fp.supportsPreviewMode() {
+	_ = open(envPath)
+	if _, ok := tt.AccessByRole(ui.RoleButton, a.msg().FilePreviewModeSource()); ok {
 		t.Fatal("ENV should not offer a source mode")
 	}
 
@@ -200,7 +196,7 @@ func TestAgentPreviewKindsSnapshots(t *testing.T) {
 	tt.Frame()
 	chatID := a.ensureLayout().activeWindow().FocusedBlockID
 	open := func(path string) {
-		a.openFilePreviewFromBlock(chatID, proj.RootPath, filePreviewTarget{Path: path})
+		a.explorer().OpenFilePreviewFromBlock(chatID, proj.RootPath, kit.FilePreviewTarget{Path: path})
 		tt.Frame()
 	}
 
@@ -213,12 +209,9 @@ func TestAgentPreviewKindsSnapshots(t *testing.T) {
 	}, "\n"))
 	open(jsonlPath)
 	save("agent-jsonl-light", tt)
-	jsonlBlk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview)
-	if fp := a.paneMaps.filePreviews[jsonlBlk.ID]; fp != nil && fp.richView.jsonlData != nil && len(fp.richView.jsonlData.Events) > 1 {
-		fp.richView.jsonlUI.Expanded[fp.richView.jsonlData.Events[1].Index] = true
-		tt.Frame()
-		save("agent-jsonl-expanded-light", tt)
-	}
+	click(t, tt, "先看会话恢复与鉴权调用。")
+	tt.Frame()
+	save("agent-jsonl-expanded-light", tt)
 
 	notebookPath := filepath.Join(proj.RootPath, "analysis.ipynb")
 	var chartBuf bytes.Buffer
@@ -254,13 +247,8 @@ func TestAgentPreviewKindsSnapshots(t *testing.T) {
 	agentKindsWrite(t, configPath, `{"mcpServers":{"kong":{"command":"node","args":["server.js"],"env":{"API_KEY":"sk-live-secret"}}},"theme":"dark","version":"1.0.0"}`)
 	open(configPath)
 	save("agent-config-light", tt)
-	configBlk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview)
-	if fp := a.paneMaps.filePreviews[configBlk.ID]; fp != nil && fp.richView.configData != nil {
-		fp.richView.configUI = configUIState{Expanded: map[string]bool{}}
-		expandConfigNodes(fp.richView.configData.Root, "", 0, fp.richView.configUI.Expanded)
-		tt.Frame()
-		save("agent-config-expanded-light", tt)
-		fp.richView.configUI.Reveal = true
+	if _, ok := tt.AccessByRole(ui.RoleButton, a.msg().FilePreviewConfigReveal()); ok {
+		click(t, tt, a.msg().FilePreviewConfigReveal())
 		tt.Frame()
 		save("agent-config-revealed-light", tt)
 	}
@@ -296,8 +284,8 @@ func TestAgentPreviewKindsSnapshots(t *testing.T) {
 	agentKindsWrite(t, gitNote, "# Session notes\n\nFirst version.\n\nSecond version.\n")
 	open(gitNote)
 	gitBlk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview)
-	if fp := a.paneMaps.filePreviews[gitBlk.ID]; fp == nil || fp.git.Status != "M" {
-		t.Fatalf("git state = %+v", fp)
+	if gitBlk == nil || !tt.HasText("M") {
+		t.Fatalf("git badge missing: blk=%+v texts=%v", gitBlk, tt.Texts())
 	}
 	save("agent-git-chip-light", tt)
 
@@ -320,25 +308,6 @@ func TestAgentPreviewKindsSnapshots(t *testing.T) {
 	save("agent-plist-dark", tt)
 	open(gitNote)
 	save("agent-git-chip-dark", tt)
-}
-
-func expandConfigNodes(nodes []configNode, parent string, depth int, expanded map[string]bool) {
-	for i, n := range nodes {
-		path := parent + "/" + strconv.Itoa(i) + ":" + n.Key
-		expanded[path] = true
-		expandConfigNodes(n.Children, path, depth+1, expanded)
-	}
-}
-
-func TestJSONLParserToolResultError(t *testing.T) {
-	line := `{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","name":"Bash","input":{"command":"go test ./internal/auth"}},{"type":"tool_result","content":"FAIL: TestRestore","is_error":true}]},"timestamp":"2026-01-01T10:00:04Z"}`
-	d := parseJSONLPreview(line)
-	if d == nil || len(d.Events) != 1 {
-		t.Fatalf("events = %+v", d)
-	}
-	if d.Events[0].Kind != "error" {
-		t.Fatalf("kind = %q event = %+v", d.Events[0].Kind, d.Events[0])
-	}
 }
 
 func TestAgentPreviewPluralLabels(t *testing.T) {

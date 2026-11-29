@@ -23,12 +23,6 @@ type agentCitationSelection struct {
 
 // textSelectionSource describes a non-chat selection origin (e.g., file preview,
 // diff view, PR surface, wire inspector) so built-in actions can format citations.
-type textSelectionSource struct {
-	Kind      string // "chat", "file", "diff", "pr", "wire"
-	FilePath  string
-	StartLine int
-	EndLine   int
-}
 
 // panelSelectionState tracks the active text selection and floating translation
 // popup for a right-panel or standalone split pane.
@@ -39,7 +33,7 @@ type panelSelectionState struct {
 	text        string
 	rects       []ui.Rect
 	editorBound bool
-	source      textSelectionSource
+	source      kit.TextSelectionSource
 	clearFn     func()
 	transPopup  *agentTranslationSelectionPopup
 	transReqSeq uint64
@@ -52,7 +46,7 @@ type chatSelectionContext struct {
 	SessionID string
 	Text      string
 	Citation  *agentCitationSelection
-	Source    textSelectionSource
+	Source    kit.TextSelectionSource
 	OwnerChat *UIBlock
 	Bounds    ui.Rect
 	Clear     func()
@@ -323,7 +317,7 @@ func (a *app) renderCitationToolbar(c *ui.Context, host ui.Element, args citatio
 		SessionID: blk.SessionID,
 		Text:      selText,
 		Citation:  sel,
-		Source:    textSelectionSource{Kind: "chat"},
+		Source:    kit.TextSelectionSource{Kind: "chat"},
 		Bounds: ui.Rect{
 			X: selMinX,
 			Y: selTop,
@@ -396,7 +390,7 @@ func (a *app) destroyPanelSelection(blockID string) {
 
 // attachPanelSelectable wires a MyGo Selectable() container in a right-panel or
 // split pane to the shared floating selection toolbar.
-func (a *app) attachPanelSelectable(c *ui.Context, blockID string, source textSelectionSource, el ui.Element) {
+func (a *app) attachPanelSelectable(c *ui.Context, blockID string, source kit.TextSelectionSource, el ui.Element) {
 	if a == nil || c == nil || blockID == "" || !el.Valid() {
 		return
 	}
@@ -439,7 +433,7 @@ func (a *app) attachPanelSelectable(c *ui.Context, blockID string, source textSe
 
 // syncPanelEditorSelection mirrors a read-only editor.State text selection into
 // the shared floating selection toolbar state for the enclosing split pane.
-func (a *app) syncPanelEditorSelection(c *ui.Context, blockID string, source textSelectionSource, ed *editor.State, edEl ui.Element) {
+func (a *app) syncPanelEditorSelection(c *ui.Context, blockID string, source kit.TextSelectionSource, ed *editor.State, edEl ui.Element) {
 	if a == nil || c == nil || blockID == "" || ed == nil || ed.Buffer == nil {
 		return
 	}
@@ -575,7 +569,7 @@ func formatPanelSelectionCitation(sel chatSelectionContext, projectRoot string) 
 		return ""
 	}
 	if sel.Source.FilePath != "" {
-		displayPath := firstNonEmpty(agentRelPath(projectRoot, sel.Source.FilePath), pathfmt.ShortenHome(sel.Source.FilePath))
+		displayPath := kit.FirstNonEmptyString(kit.RelPath(projectRoot, sel.Source.FilePath), pathfmt.ShortenHome(sel.Source.FilePath))
 		header := displayPath
 		if sel.Source.StartLine > 0 {
 			if sel.Source.EndLine > sel.Source.StartLine {

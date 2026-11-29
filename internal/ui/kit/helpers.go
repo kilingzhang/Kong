@@ -38,3 +38,34 @@ func AbsF(v float32) float32 {
 	}
 	return v
 }
+
+// QualifyServerEntityID namespaces remote project/session/terminal IDs as
+// `@<serverID>/<rawID>` while keeping `"local"` IDs unprefixed.
+func QualifyServerEntityID(serverID, rawID string) string {
+	sid := NormalizeServerID(serverID)
+	rid := strings.TrimSpace(rawID)
+	if rid == "" || sid == LocalServerID {
+		return rid
+	}
+	prefix := "@" + sid + "/"
+	if strings.HasPrefix(rid, prefix) {
+		return rid
+	}
+	if existingSID, inner := SplitServerEntityID(rid); existingSID != LocalServerID && inner != "" {
+		return "@" + sid + "/" + inner
+	}
+	return prefix + rid
+}
+
+// SplitServerEntityID splits `@<serverID>/<rawID>` into `(serverID, rawID)`.
+func SplitServerEntityID(qualified string) (serverID, rawID string) {
+	s := strings.TrimSpace(qualified)
+	if !strings.HasPrefix(s, "@") {
+		return LocalServerID, s
+	}
+	slash := strings.IndexByte(s, '/')
+	if slash <= 1 || slash >= len(s)-1 {
+		return LocalServerID, s
+	}
+	return NormalizeServerID(s[1:slash]), s[slash+1:]
+}

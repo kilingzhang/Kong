@@ -9,6 +9,7 @@ import (
 	"image"
 	"kong/internal/agentproto"
 	"kong/internal/imageeditor"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"os"
 	"path/filepath"
@@ -422,7 +423,7 @@ func (a *app) readImageEditorSourceBytes(serverID string, m agentproto.MediaInpu
 		sid := normalizeServerID(serverID)
 		if a.usesGatewayFS(sid) && a.hasControlBackendFor(sid) {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			data, _, truncated, err := a.readNodeFileBytes(ctx, sid, m.Path, filePreviewMaxImageSize)
+			data, _, truncated, err := a.readNodeFileBytes(ctx, sid, m.Path, kit.FilePreviewMaxImageSize)
 			cancel()
 			if err == nil && !truncated && len(data) > 0 {
 				return data, filepath.Ext(m.Path), nil

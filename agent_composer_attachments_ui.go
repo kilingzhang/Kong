@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
@@ -54,14 +53,6 @@ func renderAgentHighlightedFilePath(c *ui.Context, p kit.Palette, tones agentTon
 	ui.RichText(c, spans...).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 }
 
-func agentFormatAudioClock(d time.Duration) string {
-	if d < 0 {
-		d = 0
-	}
-	secs := int(d.Seconds())
-	return fmt.Sprintf("%02d:%02d", secs/60, secs%60)
-}
-
 func (a *app) agentScheduleAudioPlaybackRefresh(c *ui.Context, disableMotion bool) {
 	if a == nil || c == nil || !a.agentHasActiveAudioPlayback() {
 		return
@@ -87,7 +78,7 @@ func agentImageDetailShortLabel(tx locales.Messages, detail string) string {
 }
 
 func agentMediaItemSource(m agentproto.MediaInput) string {
-	return firstNonEmpty(strings.TrimSpace(m.Path), strings.TrimSpace(m.URL))
+	return kit.FirstNonEmptyString(strings.TrimSpace(m.Path), strings.TrimSpace(m.URL))
 }
 
 func agentMediaIsHTTPURL(raw string) bool {
@@ -103,15 +94,15 @@ func agentMediaDisplayName(tx locales.Messages, m agentproto.MediaInput) string 
 			if strings.HasPrefix(base, "paste-") || strings.HasPrefix(base, "pasted-") {
 				return tx.AgentPastedImageLabel()
 			}
-			return firstNonEmpty(strings.TrimSpace(m.Name), base)
+			return kit.FirstNonEmptyString(strings.TrimSpace(m.Name), base)
 		}
 		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(m.URL)), "data:") {
-			return firstNonEmpty(strings.TrimSpace(m.Name), tx.AgentPastedImageLabel())
+			return kit.FirstNonEmptyString(strings.TrimSpace(m.Name), tx.AgentPastedImageLabel())
 		}
 		if name := agentMediaURLDisplayName(m.URL); name != "" && name != "media" {
 			return name
 		}
-		return firstNonEmpty(strings.TrimSpace(m.Name), tx.AgentRemoteImageLabel())
+		return kit.FirstNonEmptyString(strings.TrimSpace(m.Name), tx.AgentRemoteImageLabel())
 
 	case agentproto.MediaKindLocalAudio, agentproto.MediaKindAudio:
 		if m.Path != "" {
@@ -122,19 +113,19 @@ func agentMediaDisplayName(tx locales.Messages, m agentproto.MediaInput) string 
 			if strings.HasPrefix(base, "pasted-") {
 				return tx.AgentPastedAudioLabel()
 			}
-			return firstNonEmpty(strings.TrimSpace(m.Name), base)
+			return kit.FirstNonEmptyString(strings.TrimSpace(m.Name), base)
 		}
 		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(m.URL)), "data:") {
-			return firstNonEmpty(strings.TrimSpace(m.Name), tx.AgentPastedAudioLabel())
+			return kit.FirstNonEmptyString(strings.TrimSpace(m.Name), tx.AgentPastedAudioLabel())
 		}
 		if name := agentMediaURLDisplayName(m.URL); name != "" && name != "media" {
 			return name
 		}
-		return firstNonEmpty(strings.TrimSpace(m.Name), tx.AgentRemoteAudioLabel())
+		return kit.FirstNonEmptyString(strings.TrimSpace(m.Name), tx.AgentRemoteAudioLabel())
 
 	default:
 		src := agentMediaItemSource(m)
-		return firstNonEmpty(strings.TrimSpace(m.Name), filepath.Base(src), src)
+		return kit.FirstNonEmptyString(strings.TrimSpace(m.Name), filepath.Base(src), src)
 	}
 }
 
@@ -150,7 +141,7 @@ func (a *app) agentMessageLocation(blockID, projectRoot string) agentUserMessage
 
 func (a *app) agentOpenMediaSource(location agentUserMessageLocation, m agentproto.MediaInput) {
 	if m.Path != "" {
-		a.openFilePreviewFromBlock(location.blockID, location.projectRoot, filePreviewTarget{Path: m.Path, ServerID: location.serverID})
+		a.explorer().OpenFilePreviewFromBlock(location.blockID, location.projectRoot, kit.FilePreviewTarget{Path: m.Path, ServerID: location.serverID})
 		return
 	}
 	if agentMediaIsHTTPURL(m.URL) {
@@ -406,7 +397,7 @@ func (a *app) renderAgentComposerAudioChip(c *ui.Context, args agentComposerDeck
 			playBtn.OnClick(func() { a.agentToggleAudioPlaybackForServer(sid, src) })
 		}
 		playBtn.Children(func() { playIcon.StandardView(c, p.Accent) })
-		agentAudioWaveIcon.StandardView(c, tones.Secondary).Shrink(0)
+		kit.AudioWaveIcon.StandardView(c, tones.Secondary).Shrink(0)
 		audioOpen := m.Path != "" || agentMediaIsHTTPURL(m.URL) || strings.HasPrefix(strings.ToLower(strings.TrimSpace(m.URL)), "data:audio/")
 		lblBtn := ui.ButtonBase(c.Key("chip-open-"+blk.ID+"-"+strconv.Itoa(i))).
 			Height(22).Padding(0, 3).Radius(4).AlignItems(ui.Center).
@@ -422,9 +413,9 @@ func (a *app) renderAgentComposerAudioChip(c *ui.Context, args agentComposerDeck
 			ui.Text(c, displayName).FontSize(11.5).TextColor(p.Text).MaxWidth(150).SingleLine().Ellipsis("…")
 		})
 		if dur > 0 || active {
-			shownClock := agentFormatAudioClock(dur)
+			shownClock := kit.FormatAudioClock(dur)
 			if active && dur > 0 {
-				shownClock = agentFormatAudioClock(pos) + "/" + agentFormatAudioClock(dur)
+				shownClock = kit.FormatAudioClock(pos) + "/" + kit.FormatAudioClock(dur)
 			}
 			ui.Text(c, shownClock).FontSize(10.5).FontFeatures("tnum").TextColor(tones.Tertiary).SingleLine().Shrink(0)
 		}
@@ -572,7 +563,7 @@ func (a *app) renderAgentComposerVoiceAndModalityNotices(
 		warnIcon := agentVisionIcon
 		if unsup == "audio" {
 			modWord = tx.AgentModalityAudioWord()
-			warnIcon = agentAudioWaveIcon
+			warnIcon = kit.AudioWaveIcon
 		}
 		modelLabel := a.agentModelDisplayLabelForEngine(tx, modSID, modEngine, effModel)
 		ui.Row(c.Key("modality-warn-"+blk.ID)).FillWidth().Padding(6, 9).Radius(8).Gap(8).AlignItems(ui.Center).
@@ -627,7 +618,7 @@ func (a *app) renderAgentVoiceRecordingBar(c *ui.Context, args agentComposerDeck
 		kit.RenderPixelStateDot(c, 8, p.Danger, p.Danger.Mix(ui.Hex("#ffffff"), 0.35), true, disableMotion)
 	})
 
-	ui.Text(c, agentFormatAudioClock(elapsed)).FontSize(12).FontWeight(500).
+	ui.Text(c, kit.FormatAudioClock(elapsed)).FontSize(12).FontWeight(500).
 		FontFeatures("tnum").TextColor(p.Text).SingleLine().Shrink(0)
 
 	waveTip := tx.AgentVoiceRecording()
@@ -730,7 +721,7 @@ func (a *app) renderAgentVoiceRecordingBar(c *ui.Context, args agentComposerDeck
 	})
 }
 
-func agentMentionChipDisplay(projectRoot string, m agentproto.MentionInput) (label, tooltip string, target filePreviewTarget, canOpen bool) {
+func agentMentionChipDisplay(projectRoot string, m agentproto.MentionInput) (label, tooltip string, target kit.FilePreviewTarget, canOpen bool) {
 	name := strings.TrimSpace(m.Name)
 	rawPath := strings.TrimSpace(m.Path)
 	if name == "" && rawPath != "" {
@@ -748,16 +739,16 @@ func agentMentionChipDisplay(projectRoot string, m agentproto.MentionInput) (lab
 		}
 	}
 	if name == "" {
-		return "", "", filePreviewTarget{}, false
+		return "", "", kit.FilePreviewTarget{}, false
 	}
 	label = "@" + strings.TrimPrefix(name, "@")
 	tooltip = rawPath
 	if rawPath != "" && !strings.Contains(rawPath, "://") {
-		if tgt, ok := parseFilePreviewTarget(rawPath, projectRoot); ok {
+		if tgt, ok := kit.ParseFilePreviewTarget(rawPath, projectRoot); ok {
 			target = tgt
 			canOpen = true
 		}
-		if rel := agentRelPath(projectRoot, rawPath); rel != "" {
+		if rel := kit.RelPath(projectRoot, rawPath); rel != "" {
 			tooltip = rel
 		}
 	}

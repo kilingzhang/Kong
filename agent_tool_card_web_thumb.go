@@ -449,8 +449,8 @@ func (a *app) prepareAgentWebSearchCard(
 	c *ui.Context, p kit.Palette, tones agentTones, ct agentCardPalette, tx locales.Messages,
 	cardMdOpts *markdown.Options, item *agentRenderItem,
 ) agentToolCardPrep {
-	query := firstNonEmpty(item.Query, tx.AgentToolWebSearchDefault())
-	outLines := agentSplitLines(item.Output)
+	query := kit.FirstNonEmptyString(item.Query, tx.AgentToolWebSearchDefault())
+	outLines := kit.SplitLines(item.Output)
 	win := computeAgentLineWindow(len(outLines), 5, 0, 1)
 	queryClamped := agentCommandClamped(query)
 
@@ -464,7 +464,7 @@ func (a *app) prepareAgentWebSearchCard(
 	hasMore := win.hiddenCount > 0 || queryClamped || previewClamped
 
 	var actions []agentToolCardAction
-	if copyAct, ok := agentToolCopyAction("ws-"+item.ID, tx.AgentCopyOutput(), firstNonEmpty(strings.TrimRight(item.Output, "\r\n"), query)); ok {
+	if copyAct, ok := agentToolCopyAction("ws-"+item.ID, tx.AgentCopyOutput(), kit.FirstNonEmptyString(strings.TrimRight(item.Output, "\r\n"), query)); ok {
 		actions = append(actions, copyAct)
 	}
 
@@ -701,7 +701,7 @@ func (a *app) agentLoadImageThumbForServer(serverID, absPath string) *agentThumb
 	sid := normalizeServerID(serverID)
 	remoteFS := a.usesGatewayFS(sid)
 	isDataURI := len(trimmed) >= 11 && strings.EqualFold(trimmed[:11], "data:image/")
-	if !isDataURI && !isImageFileExt(trimmed) {
+	if !isDataURI && !kit.IsImageFileExt(trimmed) {
 		return nil
 	}
 	cacheKey := trimmed
@@ -721,7 +721,7 @@ func (a *app) agentRevalidateImageThumbForServer(serverID, absPath string, entry
 		return
 	}
 	isDataURI := len(trimmed) >= 11 && strings.EqualFold(trimmed[:11], "data:image/")
-	if isDataURI || !isImageFileExt(trimmed) {
+	if isDataURI || !kit.IsImageFileExt(trimmed) {
 		return
 	}
 	a.agentRevalidateImageCandidates(normalizeServerID(serverID), true, []string{trimmed}, entry)
@@ -777,7 +777,7 @@ func (a *app) agentLoadImageCandidatesForServer(sid, cacheKey string, isDataURI,
 	if isDataURI {
 		decodeDataURI := func(uri string) agentThumbEntry {
 			_, ext, isImg, _, data, ok := decodeAgentDataURI(uri)
-			if !ok || !isImg || len(data) == 0 || int64(len(data)) > filePreviewMaxImageSize {
+			if !ok || !isImg || len(data) == 0 || int64(len(data)) > kit.FilePreviewMaxImageSize {
 				return agentThumbEntry{loaded: true, checkedAt: time.Now()}
 			}
 			hash := sha256.Sum256(data)

@@ -4,6 +4,7 @@ package main
 
 import (
 	"image/png"
+	"kong/internal/ui/kit"
 	"os"
 	"path/filepath"
 	"strings"
@@ -81,7 +82,7 @@ func TestMobileContentTouchSelection(t *testing.T) {
 	if err := os.WriteFile(mdFile, []byte("Guide paragraph one.\n\nGuide paragraph two with details.\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	a.openFilePreviewFromBlock(blk.ID, proj.RootPath, filePreviewTarget{Path: mdFile})
+	a.explorer().OpenFilePreviewFromBlock(blk.ID, proj.RootPath, kit.FilePreviewTarget{Path: mdFile})
 	tt.Frame()
 	tt.Frame()
 
@@ -115,7 +116,7 @@ func TestMobileContentTouchSelection(t *testing.T) {
 	if err := os.WriteFile(goFile, []byte("package sample\n\nfunc MobileSelect() string {\n\treturn \"ok\"\n}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	a.openFilePreviewFromBlock(blk.ID, proj.RootPath, filePreviewTarget{Path: goFile})
+	a.explorer().OpenFilePreviewFromBlock(blk.ID, proj.RootPath, kit.FilePreviewTarget{Path: goFile})
 	tt.Frame()
 	tt.Frame()
 
@@ -143,7 +144,7 @@ func TestMobileContentTouchSelection(t *testing.T) {
 	}
 
 	// 4. Open a diff file preview on mobile and verify selectable diff lines.
-	a.openFilePreviewFromBlock(blk.ID, proj.RootPath, filePreviewTarget{
+	a.explorer().OpenFilePreviewFromBlock(blk.ID, proj.RootPath, kit.FilePreviewTarget{
 		Path:       goFile,
 		Diff:       "@@ -1,2 +1,2 @@\n-oldMobileLine()\n+newMobileLine()\n contextLine()\n",
 		PreferDiff: true,
@@ -309,7 +310,7 @@ func TestRecordMobileContentSelectionDemo(t *testing.T) {
 	if err := os.WriteFile(mdFile, []byte("# 移动端选区指南\n\n第一段：独立 Markdown 预览现在可以直接长按首字并滑动跨段落选中。\n\n第二段：支持首尾蓝色手柄微调与一键复制，不再被右键菜单拦截。\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	a.openFilePreviewFromBlock(blk.ID, proj.RootPath, filePreviewTarget{Path: mdFile})
+	a.explorer().OpenFilePreviewFromBlock(blk.ID, proj.RootPath, kit.FilePreviewTarget{Path: mdFile})
 	rec.hold(12)
 	m1 := findText("独立 Markdown")
 	m2 := findText("支持首尾蓝色手柄")
@@ -323,7 +324,7 @@ func TestRecordMobileContentSelectionDemo(t *testing.T) {
 	if err := os.WriteFile(goFile, []byte("package touch\n\n// HandleDrag extends a selection range cleanly.\nfunc HandleDrag(start, end int) (int, int) {\n\tif start > end {\n\t\treturn end, start\n\t}\n\treturn start, end\n}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	a.openFilePreviewFromBlock(blk.ID, proj.RootPath, filePreviewTarget{Path: goFile})
+	a.explorer().OpenFilePreviewFromBlock(blk.ID, proj.RootPath, kit.FilePreviewTarget{Path: goFile})
 	rec.hold(12)
 	var edBox ui.Rect
 	for _, n := range tt.AccessAll() {
@@ -338,7 +339,7 @@ func TestRecordMobileContentSelectionDemo(t *testing.T) {
 	}
 
 	// 4. Diff file preview.
-	a.openFilePreviewFromBlock(blk.ID, proj.RootPath, filePreviewTarget{
+	a.explorer().OpenFilePreviewFromBlock(blk.ID, proj.RootPath, kit.FilePreviewTarget{
 		Path:       goFile,
 		Diff:       "@@ -1,4 +1,5 @@\n package touch\n-func OldSelect(x int) int {\n-    return x\n+func NewTouchSelect(start, end int) (int, int) {\n+    return start, end\n }\n",
 		PreferDiff: true,

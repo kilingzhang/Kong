@@ -453,7 +453,7 @@ func (a *app) renderAgentWorkflowOpeningBlock(c *ui.Context, args agentWorkflowO
 				if expanded {
 					rot = -90
 				}
-				renderAgentDisclosureChevron(c, 11, 1, rot, col)
+				kit.RenderDisclosureChevron(c, 11, 1, rot, col)
 			})
 			toggleBtn.OnClick(func() {
 				a.touchHapticSelection(c)

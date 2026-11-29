@@ -68,7 +68,7 @@ func (a *app) renderAgentUserInputBody(c *ui.Context, rc agentReqRenderCtx) {
 							ui.Text(c, question).FontSize(13).FontWeight(500).TextColor(p.Text).Shrink(1).MinWidth(0)
 						}
 						if q.Optional {
-							agentReqPillBadge(c, p.SurfaceSubtle, tones.CardBorder, tones.Secondary, tx.AgentReqOptionalBadge(), false)
+							kit.AgentReqPillBadge(c, p.SurfaceSubtle, tones.CardBorder, tones.Secondary, tx.AgentReqOptionalBadge(), false)
 						}
 					})
 				}
@@ -557,7 +557,7 @@ func (a *app) renderAgentMcpElicitationCard(c *ui.Context, args agentMcpCardArgs
 	t, p, tones, tx, blk, pv, st, req, queueLen, disableMotion, closing :=
 		args.t, args.p, args.tones, args.tx, args.blk, args.pv, args.st, args.req, args.queueLen, args.disableMotion, args.closing
 	surf := a.agentSurfaces(t, p)
-	sessionID := firstNonEmpty(req.SessionID, blk.SessionID)
+	sessionID := kit.FirstNonEmptyString(req.SessionID, blk.SessionID)
 	submitting := closing || pv.reqDeck.reqSubmitting || (a.agent.reqInFlight != nil && a.agent.reqInFlight[req.ID])
 	rc := agentReqRenderCtx{
 		Theme:         t,
@@ -652,7 +652,7 @@ func (a *app) renderAgentMcpElicitationHeader(c *ui.Context, rc agentReqRenderCt
 								c.Services().Invalidate()
 							})
 						} else {
-							agentReqPillBadge(c, p.Accent.Alpha(0.12), p.Accent.Alpha(0.28), p.Accent, badgeText, false)
+							kit.AgentReqPillBadge(c, p.Accent.Alpha(0.12), p.Accent.Alpha(0.28), p.Accent, badgeText, false)
 						}
 					}
 					if serverName != "" {
@@ -661,10 +661,10 @@ func (a *app) renderAgentMcpElicitationHeader(c *ui.Context, rc agentReqRenderCt
 						})
 					}
 					if req.ForwardedToDispatcher {
-						agentReqPillBadge(c, p.InfoContainer, p.Info.Alpha(0.28), p.InfoOnContainer, tx.AgentReqForwardedDispatcher(), false)
+						kit.AgentReqPillBadge(c, p.InfoContainer, p.Info.Alpha(0.28), p.InfoOnContainer, tx.AgentReqForwardedDispatcher(), false)
 					}
 					if queueLen > 1 {
-						agentReqPillBadge(c, rc.Surface.SegmentTrackBg, tones.CardBorder, tones.Secondary, tx.AgentReqQueueBadge(1, queueLen), true)
+						kit.AgentReqPillBadge(c, rc.Surface.SegmentTrackBg, tones.CardBorder, tones.Secondary, tx.AgentReqQueueBadge(1, queueLen), true)
 					}
 				})
 			}

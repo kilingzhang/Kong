@@ -153,7 +153,7 @@ func TestAgentToolAudioFileResultOpensPlayer(t *testing.T) {
 	tt.Frame()
 	click(t, tt, agentToolStepLabel(a.msg(), project.RootPath, item))
 	click(t, tt, a.msg().AgentAudioPlay()+": "+name)
-	if fp := waitForFilePreviewPath(t, a, tt, path); fp.kind != fileKindAudio {
-		t.Fatalf("expected an audio preview, got %v", fp.kind)
+	if fp := waitForFilePreviewPath(t, a, tt, path); fp.KindName != "audio" {
+		t.Fatalf("expected an audio preview, got %+v", fp)
 	}
 }

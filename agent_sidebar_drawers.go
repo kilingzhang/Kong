@@ -39,7 +39,7 @@ func (a *app) renderAgentSidebarVirtualRows(c *ui.Context, args agentSidebarVirt
 	}
 	rowH := a.sidebarSessionRowHeight(c, m, compact)
 	overscan := max(float32(280), viewH*0.55)
-	first, last, topH, botH, virtual := virtualRowRange(scrollY, viewH, rowsTopY, rowH, rowGap, n, overscan)
+	first, last, topH, botH, virtual := kit.VirtualRowRange(scrollY, viewH, rowsTopY, rowH, rowGap, n, overscan)
 	if virtual && a.agent.sidebarSearch.renamingSessionID != "" {
 		// Keep the inline rename input mounted whenever a row in this shelf is being renamed.
 		for i := range sessions {
@@ -405,22 +405,6 @@ func (a *app) agentSidebarShelfBucketsFull() (working, pinned, recents, schedule
 	return working, pinned, recents, scheduled, settled, anyRunning
 }
 
-// renderCodexDisclosureChevron centers codexChevronRight inside a box whose
-// height matches uiIconSize so mygo's Column layout does not pin the 16-DIP
-// symbol to the top edge and shift its center downward.
-func renderAgentDisclosureChevron(c *ui.Context, width, scale, degrees float32, color ui.Color) {
-	box := ui.Box(c).Size(width, kit.UIIconSize).Center().Shrink(0)
-	if scale > 0 && scale != 1 {
-		box.Scale(scale, scale)
-	}
-	if degrees != 0 {
-		box.Rotate(degrees)
-	}
-	box.Children(func() {
-		agentChevronRight.StandardView(c, color)
-	})
-}
-
 func renderAgentTraceChevron(c *ui.Context, degrees float32, color ui.Color) {
 	box := ui.Box(c).Size(11, kit.UIIconSize).Center().Shrink(0).Scale(0.70, 0.70)
 	if degrees != 0 {
@@ -476,7 +460,7 @@ func (a *app) renderAgentDrawerHeader(
 	hdr.Children(func() {
 		ui.Text(c, label).FontSize(max(11, m.FontSize-1.5)).FontWeight(500).TextColor(tone).Grow(1).MinWidth(0).SingleLine()
 		ui.Text(c, strconv.Itoa(count)).FontSize(max(11, m.FontSize-1.5)).FontWeight(400).FontFeatures("tnum").TextColor(countTone).SingleLine().Shrink(0)
-		renderAgentDisclosureChevron(c, 16, 0.78, prog*90, chevronTone)
+		kit.RenderDisclosureChevron(c, 16, 0.78, prog*90, chevronTone)
 	})
 	if onToggle != nil {
 		hdr.OnClick(func() {

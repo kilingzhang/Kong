@@ -327,7 +327,7 @@ func (a *app) historyImportCandidateList(
 	const rowsTopY = float32(230)
 	const rowH = float32(52)
 	const ruleH = float32(1)
-	first, last, topH, botH, virtual := virtualRowRange(scrollY, viewH, rowsTopY, rowH, ruleH, len(filtered), max(float32(280), viewH*0.5))
+	first, last, topH, botH, virtual := kit.VirtualRowRange(scrollY, viewH, rowsTopY, rowH, ruleH, len(filtered), max(float32(280), viewH*0.5))
 	settingsCard(c, card, func() {
 		if !virtual {
 			for i, cand := range filtered {
@@ -436,7 +436,7 @@ func historyImportCandidateMeta(c *ui.Context, tx locales.Messages, cand agentpr
 		ts = cand.CreatedAtMs
 	}
 	if ts > 0 {
-		parts = append(parts, formatSidebarRelativeAge(tx, c.Now(), ts))
+		parts = append(parts, kit.FormatRelativeAge(tx, c.Now(), ts))
 	}
 	if m := strings.TrimSpace(cand.Model); m != "" {
 		parts = append(parts, m)

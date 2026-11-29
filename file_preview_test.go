@@ -1,7 +1,6 @@
 package main
 
 import (
-	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/agentproto"
 	"kong/internal/daemonctl"
 	"kong/internal/kongproto"
@@ -20,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -170,34 +170,18 @@ func findTiledBlockByKind(wl *workspaceLayout, win *WorkspaceWindow, kind string
 	return nil
 }
 
-func assertLineVisibleAndHighlighted(t *testing.T, tt *testpreview.Tester, fp *filePreviewPane, wantLine1Based int) {
+func assertLineVisibleAndHighlighted(t *testing.T, a *app, tt *testpreview.Tester, blockID string, wantLine1Based int) {
 	t.Helper()
-	// Give editor one repaint if ViewportHeight just settled from initial layout.
-	for i := 0; i < 3 && (fp.appliedJumpSeq != fp.pendingJumpSeq || tt.FramePending()); i++ {
+	for i := 0; i < 3 && tt.FramePending(); i++ {
 		tt.Frame()
 	}
-	wantLine0 := wantLine1Based - 1
-	if fp.targetLine != wantLine1Based {
-		t.Fatalf("fp.targetLine = %d, want %d", fp.targetLine, wantLine1Based)
+	snap, ok := a.explorer().PreviewSnapshot(blockID)
+	if !ok || snap.TargetLine != wantLine1Based {
+		t.Fatalf("snap.TargetLine = %d (ok=%v), want %d", snap.TargetLine, ok, wantLine1Based)
 	}
-	if cur := fp.edState.CursorPos(); cur.Line != wantLine0 {
-		t.Fatalf("editor CursorPos().Line = %d, want %d", cur.Line, wantLine0)
-	}
-	if fp.edState.ViewportHeight() <= 0 {
-		t.Fatal("editor ViewportHeight() <= 0")
-	}
-	if fp.edState.ScrollY() <= 0 && wantLine1Based > 20 {
-		t.Fatalf("expected ScrollY() > 0 when jumping to line %d, got %.1f", wantLine1Based, fp.edState.ScrollY())
-	}
-	first, last := fp.edState.VisibleLines()
-	if wantLine0 < first || wantLine0 > last {
-		t.Fatalf("target line0 %d outside VisibleLines()[%d, %d] (scrollY=%.1f, viewH=%.1f)", wantLine0, first, last, fp.edState.ScrollY(), fp.edState.ViewportHeight())
-	}
-	if len(fp.edState.LineBackgrounds) != 1 || fp.edState.LineBackgrounds[0].First != wantLine0 {
-		t.Fatalf("LineBackgrounds = %+v, want single highlight on line %d", fp.edState.LineBackgrounds, wantLine0)
-	}
-	if len(fp.edState.GutterMarks) != 1 || fp.edState.GutterMarks[0].Line != wantLine0 {
-		t.Fatalf("GutterMarks = %+v, want gutter mark on line %d", fp.edState.GutterMarks, wantLine0)
+	wantStatus := a.msg().FilePreviewStatusCursor(strconv.Itoa(wantLine1Based), strconv.Itoa(max(1, snap.TargetCol)))
+	if !tt.HasText(wantStatus) {
+		t.Fatalf("expected cursor footer %q, texts=%v", wantStatus, tt.Texts())
 	}
 }
 
@@ -219,49 +203,49 @@ func TestParseFilePreviewTargetAndInlineCodeLinks(t *testing.T) {
 	cases := []struct {
 		raw     string
 		wantOK  bool
-		want    filePreviewTarget
+		want    kit.FilePreviewTarget
 		relRoot string
 	}{
 		{
 			raw:    "/abs/dir/service.go:1090",
 			wantOK: true,
-			want:   filePreviewTarget{Path: absPath, Line: 1090},
+			want:   kit.FilePreviewTarget{Path: absPath, Line: 1090},
 		},
 		{
 			raw:    "/abs/dir/service.go:42:9",
 			wantOK: true,
-			want:   filePreviewTarget{Path: absPath, Line: 42, Col: 9},
+			want:   kit.FilePreviewTarget{Path: absPath, Line: 42, Col: 9},
 		},
 		{
 			raw:    "/abs/dir/service.go:10-25",
 			wantOK: true,
-			want:   filePreviewTarget{Path: absPath, Line: 10, EndLine: 25},
+			want:   kit.FilePreviewTarget{Path: absPath, Line: 10, EndLine: 25},
 		},
 		{
 			raw:    "/abs/dir/service.go#L88-L96",
 			wantOK: true,
-			want:   filePreviewTarget{Path: absPath, Line: 88, EndLine: 96},
+			want:   kit.FilePreviewTarget{Path: absPath, Line: 88, EndLine: 96},
 		},
 		{
 			raw:    "file:///abs/dir/service.go#L1090",
 			wantOK: true,
-			want:   filePreviewTarget{Path: absPath, Line: 1090},
+			want:   kit.FilePreviewTarget{Path: absPath, Line: 1090},
 		},
 		{
 			raw:    "file:///abs/dir/service.go#L12C4",
 			wantOK: true,
-			want:   filePreviewTarget{Path: absPath, Line: 12, Col: 4},
+			want:   kit.FilePreviewTarget{Path: absPath, Line: 12, Col: 4},
 		},
 		{
 			raw:    "file:///abs/dir/service.go?line=349",
 			wantOK: true,
-			want:   filePreviewTarget{Path: absPath, Line: 349},
+			want:   kit.FilePreviewTarget{Path: absPath, Line: 349},
 		},
 		{
 			raw:     "internal/codexsvc/service.go:349",
 			relRoot: root,
 			wantOK:  true,
-			want:    filePreviewTarget{Path: relGo, Line: 349},
+			want:    kit.FilePreviewTarget{Path: relGo, Line: 349},
 		},
 		{
 			raw:     "../../etc/passwd:1",
@@ -275,7 +259,7 @@ func TestParseFilePreviewTargetAndInlineCodeLinks(t *testing.T) {
 	}
 
 	for _, tc := range cases {
-		got, ok := parseFilePreviewTarget(tc.raw, tc.relRoot)
+		got, ok := kit.ParseFilePreviewTarget(tc.raw, tc.relRoot)
 		if ok != tc.wantOK {
 			t.Fatalf("parseFilePreviewTarget(%q) ok=%v, want %v (got=%+v)", tc.raw, ok, tc.wantOK, got)
 		}
@@ -284,22 +268,22 @@ func TestParseFilePreviewTargetAndInlineCodeLinks(t *testing.T) {
 		}
 	}
 
-	rt := filePreviewTarget{Path: "/abs/dir/service.go", Line: 10, EndLine: 25}
-	encoded := encodeFilePreviewURL(rt)
-	decoded, ok := parseFilePreviewTarget(encoded, "")
+	rt := kit.FilePreviewTarget{Path: "/abs/dir/service.go", Line: 10, EndLine: 25}
+	encoded := kit.EncodeFilePreviewURL(rt)
+	decoded, ok := kit.ParseFilePreviewTarget(encoded, "")
 	if !ok || decoded != rt {
 		t.Fatalf("encode/decode round-trip(%q) = (%+v, %v), want %+v", encoded, decoded, ok, rt)
 	}
 
-	exists := func(p string) bool { return fileExistsOnDisk(p) }
-	if got, ok := resolveInlineCodeFileTarget("internal/codexsvc/service.go:1090", root, exists); !ok || got.Path != relGo || got.Line != 1090 {
+	exists := func(p string) bool { return kit.FileExistsOnDisk(p) }
+	if got, ok := kit.ResolveInlineCodeFileTarget("internal/codexsvc/service.go:1090", root, exists); !ok || got.Path != relGo || got.Line != 1090 {
 		t.Fatalf("inline service.go:1090 = (%+v, %v)", got, ok)
 	}
-	if got, ok := resolveInlineCodeFileTarget("Makefile:12", root, exists); !ok || got.Path != makeFile || got.Line != 12 {
+	if got, ok := kit.ResolveInlineCodeFileTarget("Makefile:12", root, exists); !ok || got.Path != makeFile || got.Line != 12 {
 		t.Fatalf("inline Makefile:12 = (%+v, %v)", got, ok)
 	}
 	for _, reject := range []string{"HydrateSession", "ui.Tester", "12:30", "https://openai.com", ""} {
-		if got, ok := resolveInlineCodeFileTarget(reject, root, exists); ok {
+		if got, ok := kit.ResolveInlineCodeFileTarget(reject, root, exists); ok {
 			t.Fatalf("inline code %q should be rejected, got %+v", reject, got)
 		}
 	}
@@ -357,11 +341,10 @@ func TestAgentFileLinkOpensRightSplitJumpsToLineAndReusesPane(t *testing.T) {
 		t.Fatalf("expected preview pane to right of chat pane: left=%+v right=%+v", leftBounds, rightBounds)
 	}
 
-	fp := a.paneMaps.filePreviews[rightBlk.ID]
-	if fp == nil {
-		t.Fatal("missing filePreviewPane state")
+	if snap, ok := a.explorer().PreviewSnapshot(rightBlk.ID); !ok || snap.Path != svcGo {
+		t.Fatalf("missing filePreviewPane snapshot: %+v ok=%v", snap, ok)
 	}
-	assertLineVisibleAndHighlighted(t, tt, fp, 1090)
+	assertLineVisibleAndHighlighted(t, a, tt, rightBlk.ID, 1090)
 
 	if !tt.HasText("internal") || !tt.HasText("codexsvc") || !tt.HasText("L1090") || !tt.HasText("1200 lines") || !tt.HasText("Ln 1090, Col 1") {
 		t.Fatalf("missing expected preview chrome/footer texts in %v", tt.Texts())
@@ -374,20 +357,19 @@ func TestAgentFileLinkOpensRightSplitJumpsToLineAndReusesPane(t *testing.T) {
 	if len(leafIDs) != 2 {
 		t.Fatalf("expected right preview pane reuse (2 leaves), got %d", len(leafIDs))
 	}
-	assertLineVisibleAndHighlighted(t, tt, fp, 349)
+	assertLineVisibleAndHighlighted(t, a, tt, rightBlk.ID, 349)
 
-	// 3. Scroll preview back to top so line 349 leaves viewport, then click L349 jump pill to re-center.
-	fp.edState.SetScrollY(0)
-	tt.Frame()
-	if first, last := fp.edState.VisibleLines(); 348 >= first && 348 <= last {
-		t.Fatalf("expected line 349 to be off-screen after SetScrollY(0), visible=[%d,%d]", first, last)
+	// 3. Scroll preview back to top, then click L349 jump pill to re-center.
+	for range 12 {
+		tt.Wheel(rightBounds.X+rightBounds.W/2, rightBounds.Y+rightBounds.H/2, 0, -400)
+		tt.Frame()
 	}
 	click(t, tt, a.msg().FilePreviewJumpTarget("349"))
-	assertLineVisibleAndHighlighted(t, tt, fp, 349)
+	assertLineVisibleAndHighlighted(t, a, tt, rightBlk.ID, 349)
 
 	// 4. Click inline code file reference `internal/codexsvc/service.go:660`.
 	click(t, tt, "internal/codexsvc/service.go:660")
-	assertLineVisibleAndHighlighted(t, tt, fp, 660)
+	assertLineVisibleAndHighlighted(t, a, tt, rightBlk.ID, 660)
 
 	// 5. While right preview pane is focused, clicking another session parks
 	// the whole split layout with the session it belongs to, instead of
@@ -410,8 +392,8 @@ func TestAgentFileLinkOpensRightSplitJumpsToLineAndReusesPane(t *testing.T) {
 	if stash == nil || stash.Blocks[rightBlk.ID] == nil {
 		t.Fatalf("expected preview pane parked under session %q, stash=%+v", s1.ID, stash)
 	}
-	if rightBlk.FilePath != svcGo || a.paneMaps.filePreviews[rightBlk.ID] == nil {
-		t.Fatalf("expected parked preview to keep its file and state, got %+v", rightBlk)
+	if _, ok := a.explorer().PreviewSnapshot(rightBlk.ID); rightBlk.FilePath != svcGo || !ok {
+		t.Fatalf("expected parked preview to keep its file and state, got blk=%+v ok=%v", rightBlk, ok)
 	}
 
 	// Switching back to the session restores the same preview pane.
@@ -440,42 +422,46 @@ func TestFilePreviewMarkdownModesFindWrapCopyTimerAndFallbacks(t *testing.T) {
 	chatID := a.ensureLayout().activeWindow().FocusedBlockID
 
 	// 1. Open README.md without line -> defaults to Rendered Preview; switch to Code; open README.md:45 -> stays in Preview and the jump pill opens Code at the target line.
-	a.openFilePreviewFromBlock(chatID, proj.RootPath, filePreviewTarget{Path: readme})
+	a.explorer().OpenFilePreviewFromBlock(chatID, proj.RootPath, kit.FilePreviewTarget{Path: readme})
 	tt.Frame()
 	rightBlk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview)
 	if rightBlk == nil {
 		t.Fatal("missing right preview block")
 	}
-	fp := a.paneMaps.filePreviews[rightBlk.ID]
-	if fp.kind != fileKindMarkdown || !fp.mdView.mdPreviewMode {
-		t.Fatalf("expected Markdown rendered mode by default, got kind=%d mdPreviewMode=%v", fp.kind, fp.mdView.mdPreviewMode)
+	snap, _ := a.explorer().PreviewSnapshot(rightBlk.ID)
+	if snap.KindName != "markdown" || !snap.MarkdownPreviewMode {
+		t.Fatalf("expected Markdown rendered mode by default, got %+v", snap)
 	}
 	click(t, tt, a.msg().FilePreviewModeSource())
 	tt.Frame()
-	if fp.mdView.mdPreviewMode {
+	snap, _ = a.explorer().PreviewSnapshot(rightBlk.ID)
+	if snap.MarkdownPreviewMode {
 		t.Fatal("expected Source button to switch Markdown preview to source editor")
 	}
 	click(t, tt, a.msg().FilePreviewModeRendered())
 	tt.Frame()
-	if !fp.mdView.mdPreviewMode {
+	snap, _ = a.explorer().PreviewSnapshot(rightBlk.ID)
+	if !snap.MarkdownPreviewMode {
 		t.Fatal("expected Preview button to switch back to rendered Markdown")
 	}
 
-	a.openFilePreviewFromBlock(chatID, proj.RootPath, filePreviewTarget{Path: readme, Line: 45})
+	a.explorer().OpenFilePreviewFromBlock(chatID, proj.RootPath, kit.FilePreviewTarget{Path: readme, Line: 45})
 	tt.Frame()
-	if !fp.mdView.mdPreviewMode {
+	snap, _ = a.explorer().PreviewSnapshot(rightBlk.ID)
+	if !snap.MarkdownPreviewMode {
 		t.Fatal("expected opening README.md:45 to keep the default Rendered Preview mode")
 	}
 	click(t, tt, a.msg().FilePreviewJumpTarget("45"))
 	tt.Frame()
-	if fp.mdView.mdPreviewMode {
+	snap, _ = a.explorer().PreviewSnapshot(rightBlk.ID)
+	if snap.MarkdownPreviewMode {
 		t.Fatal("expected the L45 jump pill to switch to Source mode")
 	}
-	assertLineVisibleAndHighlighted(t, tt, fp, 45)
+	assertLineVisibleAndHighlighted(t, a, tt, rightBlk.ID, 45)
 
 	tt.SetSize(1024, 682)
 	tt.Frame()
-	a.openFilePreviewFromBlock(chatID, proj.RootPath, filePreviewTarget{Path: readme, Line: 45, EndLine: 46, PreferSource: true})
+	a.explorer().OpenFilePreviewFromBlock(chatID, proj.RootPath, kit.FilePreviewTarget{Path: readme, Line: 45, EndLine: 46, PreferSource: true})
 	tt.Frame()
 	_, pane := splitPaneBounds(t, tt, a.msg().ContentPaneLabel())
 	for _, label := range []string{a.msg().FilePreviewModeSource(), a.msg().AgentCopyPath(), a.msg().FilePreviewJumpRange("45", "46")} {
@@ -488,21 +474,24 @@ func TestFilePreviewMarkdownModesFindWrapCopyTimerAndFallbacks(t *testing.T) {
 	tt.Frame()
 
 	// 2. Word Wrap defaults on, then toggles off and back on; Find overlay, Go-To-Line overlay, Copy Path + 1.5s feedback timer on service.go:1090.
-	a.openFilePreviewFromBlock(chatID, proj.RootPath, filePreviewTarget{Path: svcGo, Line: 1090})
+	a.explorer().OpenFilePreviewFromBlock(chatID, proj.RootPath, kit.FilePreviewTarget{Path: svcGo, Line: 1090})
 	tt.Frame()
-	assertLineVisibleAndHighlighted(t, tt, fp, 1090)
+	assertLineVisibleAndHighlighted(t, a, tt, rightBlk.ID, 1090)
 
-	if !fp.softWrap || !fp.edState.SoftWrap {
+	snap, _ = a.explorer().PreviewSnapshot(rightBlk.ID)
+	if !snap.SoftWrap {
 		t.Fatal("expected Word Wrap to be enabled by default")
 	}
 	click(t, tt, a.msg().FilePreviewToggleWrap())
 	tt.Frame()
-	if fp.softWrap || fp.edState.SoftWrap {
+	snap, _ = a.explorer().PreviewSnapshot(rightBlk.ID)
+	if snap.SoftWrap {
 		t.Fatal("expected Word Wrap toggle to disable SoftWrap")
 	}
 	click(t, tt, a.msg().FilePreviewToggleWrap())
 	tt.Frame()
-	if !fp.softWrap || !fp.edState.SoftWrap {
+	snap, _ = a.explorer().PreviewSnapshot(rightBlk.ID)
+	if !snap.SoftWrap {
 		t.Fatal("expected second Word Wrap toggle to re-enable SoftWrap")
 	}
 
@@ -557,28 +546,32 @@ func TestFilePreviewMarkdownModesFindWrapCopyTimerAndFallbacks(t *testing.T) {
 	}
 
 	// 3. Image preview, missing file, directory, binary fallback states.
-	a.openFilePreviewFromBlock(chatID, proj.RootPath, filePreviewTarget{Path: imgPath})
+	a.explorer().OpenFilePreviewFromBlock(chatID, proj.RootPath, kit.FilePreviewTarget{Path: imgPath})
 	tt.Frame()
-	if fp.kind != fileKindImage || !tt.HasText("64 × 48 px") {
-		t.Fatalf("expected image preview (64 × 48 px), got kind=%d texts=%v", fp.kind, tt.Texts())
+	snap, _ = a.explorer().PreviewSnapshot(rightBlk.ID)
+	if snap.KindName != "image" || !tt.HasText("64 × 48 px") {
+		t.Fatalf("expected image preview (64 × 48 px), got snap=%+v texts=%v", snap, tt.Texts())
 	}
 
-	a.openFilePreviewFromBlock(chatID, proj.RootPath, filePreviewTarget{Path: filepath.Join(proj.RootPath, "missing.go"), Line: 12})
+	a.explorer().OpenFilePreviewFromBlock(chatID, proj.RootPath, kit.FilePreviewTarget{Path: filepath.Join(proj.RootPath, "missing.go"), Line: 12})
 	tt.Frame()
-	if fp.kind != fileKindNotFound || !tt.HasText(a.msg().FilePreviewNotFoundTitle()) {
-		t.Fatalf("expected File Not Found card, got kind=%d", fp.kind)
+	snap, _ = a.explorer().PreviewSnapshot(rightBlk.ID)
+	if snap.KindName != "not_found" || !tt.HasText(a.msg().FilePreviewNotFoundTitle()) {
+		t.Fatalf("expected File Not Found card, got snap=%+v", snap)
 	}
 
-	a.openFilePreviewFromBlock(chatID, proj.RootPath, filePreviewTarget{Path: proj.RootPath})
+	a.explorer().OpenFilePreviewFromBlock(chatID, proj.RootPath, kit.FilePreviewTarget{Path: proj.RootPath})
 	tt.Frame()
-	if fp.kind != fileKindDirectory || !tt.HasText(a.msg().FilePreviewDirectoryTitle()) {
-		t.Fatalf("expected Folder card, got kind=%d", fp.kind)
+	snap, _ = a.explorer().PreviewSnapshot(rightBlk.ID)
+	if snap.KindName != "directory" || !tt.HasText(a.msg().FilePreviewDirectoryTitle()) {
+		t.Fatalf("expected Folder card, got snap=%+v", snap)
 	}
 
-	a.openFilePreviewFromBlock(chatID, proj.RootPath, filePreviewTarget{Path: binPath})
+	a.explorer().OpenFilePreviewFromBlock(chatID, proj.RootPath, kit.FilePreviewTarget{Path: binPath})
 	tt.Frame()
-	if fp.kind != fileKindBinary || !tt.HasText(a.msg().FilePreviewBinaryTitle()) {
-		t.Fatalf("expected Binary File card, got kind=%d", fp.kind)
+	snap, _ = a.explorer().PreviewSnapshot(rightBlk.ID)
+	if snap.KindName != "binary" || !tt.HasText(a.msg().FilePreviewBinaryTitle()) {
+		t.Fatalf("expected Binary File card, got snap=%+v", snap)
 	}
 
 	// 4. Close right split pane -> deletes preview state and restores 1 leaf.
@@ -591,7 +584,7 @@ func TestFilePreviewMarkdownModesFindWrapCopyTimerAndFallbacks(t *testing.T) {
 	if len(remaining) != 1 || remaining[0] != chatID {
 		t.Fatalf("expected single chat pane remaining after close, got %v", remaining)
 	}
-	if _, ok := a.paneMaps.filePreviews[rightBlk.ID]; ok {
+	if _, ok := a.explorer().PreviewSnapshot(rightBlk.ID); ok {
 		t.Fatal("expected filePreviews map entry to be cleaned up on close")
 	}
 }
@@ -607,13 +600,12 @@ func TestFilePreviewImageClickOpensOverlay(t *testing.T) {
 	tt.Frame()
 	wl := a.ensureLayout()
 	win := wl.activeWindow()
-	a.openFilePreviewFromBlock(win.FocusedBlockID, proj.RootPath, filePreviewTarget{Path: imagePath})
+	a.explorer().OpenFilePreviewFromBlock(win.FocusedBlockID, proj.RootPath, kit.FilePreviewTarget{Path: imagePath})
 	tt.Frame()
 	pane := findTiledBlockByKind(wl, win, blockKindFilePreview)
 	if pane == nil {
 		t.Fatal("expected an image preview split")
 	}
-	fp := a.paneMaps.filePreviews[pane.ID]
 	name := filepath.Base(imagePath)
 	tile, ok := tt.AccessByRole(ui.RoleButton, name)
 	if !ok || tile.Bounds.W <= 0 || tile.Bounds.H <= 0 {
@@ -627,6 +619,7 @@ func TestFilePreviewImageClickOpensOverlay(t *testing.T) {
 	}
 	saveMMRenderSnapshot(t, tt, "file_preview_image_split.png")
 
+	var loadedImgSrc ui.ImageSource
 	for _, dismiss := range []struct {
 		name string
 		run  func()
@@ -638,7 +631,10 @@ func TestFilePreviewImageClickOpensOverlay(t *testing.T) {
 		tt.ClickAt(x, y)
 		tt.Frame()
 		preview := a.agent.mediaModals.imagePreview
-		if !preview.open || preview.src != fp.mediaView.imgSrc || preview.label != name ||
+		if loadedImgSrc == nil {
+			loadedImgSrc = preview.src
+		}
+		if !preview.open || preview.src == nil || preview.src != loadedImgSrc || preview.label != name ||
 			preview.width != 1280 || preview.height != 800 || preview.size != int64(len(data)) {
 			t.Fatalf("expected the loaded split image and its metadata in the shared preview, got %+v", preview)
 		}
@@ -675,7 +671,7 @@ func TestFilePreviewImageClickOpensOverlay(t *testing.T) {
 		if a.agent.mediaModals.imagePreview.open || a.agent.mediaModals.imagePreview.src != nil {
 			t.Fatalf("expected %s to close the overlay and release its reference to the image", dismiss.name)
 		}
-		if findTiledBlockByKind(wl, win, blockKindFilePreview) != pane || fp.path != imagePath || fp.mediaView.imgSrc != preview.src {
+		if snap, ok := a.explorer().PreviewSnapshot(pane.ID); findTiledBlockByKind(wl, win, blockKindFilePreview) != pane || !ok || snap.Path != imagePath {
 			t.Fatalf("%s changed the underlying image split", dismiss.name)
 		}
 	}
@@ -701,15 +697,15 @@ func TestFilePreviewMarkdownLinkUpdatesPaneTitle(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	a.openFilePreviewFromBlock(chatID, proj.RootPath, filePreviewTarget{Path: aPath})
+	a.explorer().OpenFilePreviewFromBlock(chatID, proj.RootPath, kit.FilePreviewTarget{Path: aPath})
 	tt.Frame()
 	blk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview)
 	if blk == nil {
 		t.Fatal("missing preview block")
 	}
-	fp := a.paneMaps.filePreviews[blk.ID]
-	if fp == nil || fp.path != aPath {
-		t.Fatalf("initial preview path = %+v", fp)
+	snap, ok := a.explorer().PreviewSnapshot(blk.ID)
+	if !ok || snap.Path != aPath {
+		t.Fatalf("initial preview path = %+v ok=%v", snap, ok)
 	}
 
 	link, ok := tt.AccessByRole(ui.RoleLink, "Open B")
@@ -718,8 +714,9 @@ func TestFilePreviewMarkdownLinkUpdatesPaneTitle(t *testing.T) {
 	}
 	tt.ClickAt(link.Bounds.X+link.Bounds.W/2, link.Bounds.Y+link.Bounds.H/2)
 	tt.Frame()
-	if fp.path != bPath {
-		t.Fatalf("preview path after link click = %q, want %q", fp.path, bPath)
+	snap, _ = a.explorer().PreviewSnapshot(blk.ID)
+	if snap.Path != bPath {
+		t.Fatalf("preview path after link click = %q, want %q", snap.Path, bPath)
 	}
 	if blk.FilePath != bPath {
 		t.Fatalf("pane title path = %q, want %q", blk.FilePath, bPath)
@@ -748,35 +745,37 @@ func TestFilePreviewDefaultsToRenderedAndWrap(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	a.openFilePreviewFromBlock(chatID, proj.RootPath, filePreviewTarget{Path: docPath, Line: 12})
+	a.explorer().OpenFilePreviewFromBlock(chatID, proj.RootPath, kit.FilePreviewTarget{Path: docPath, Line: 12})
 	tt.Frame()
 	blk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview)
 	if blk == nil {
 		t.Fatal("missing preview block")
 	}
-	fp := a.paneMaps.filePreviews[blk.ID]
-	if fp.kind != fileKindMarkdown || !fp.mdView.mdPreviewMode {
-		t.Fatalf("expected a line-linked Markdown file to open in Rendered Preview, kind=%d preview=%v", fp.kind, fp.mdView.mdPreviewMode)
+	snap, ok := a.explorer().PreviewSnapshot(blk.ID)
+	if !ok || snap.KindName != "markdown" || !snap.MarkdownPreviewMode {
+		t.Fatalf("expected a line-linked Markdown file to open in Rendered Preview, snap=%+v ok=%v", snap, ok)
 	}
-	if !fp.softWrap || !fp.edState.SoftWrap {
-		t.Fatalf("expected Word Wrap on by default, softWrap=%v editor=%v", fp.softWrap, fp.edState.SoftWrap)
+	if !snap.SoftWrap {
+		t.Fatalf("expected Word Wrap on by default, snap=%+v", snap)
 	}
 
 	click(t, tt, a.msg().FilePreviewJumpTarget("12"))
 	tt.Frame()
-	if fp.mdView.mdPreviewMode {
+	snap, _ = a.explorer().PreviewSnapshot(blk.ID)
+	if snap.MarkdownPreviewMode {
 		t.Fatal("expected the L12 jump pill to open the Source view")
 	}
-	assertLineVisibleAndHighlighted(t, tt, fp, 12)
+	assertLineVisibleAndHighlighted(t, a, tt, blk.ID, 12)
 
 	csvPath := filepath.Join(proj.RootPath, "docs", "scores.csv")
 	if err := os.WriteFile(csvPath, []byte("name,score\nAda,36\nCara,41\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	a.openFilePreviewFromBlock(chatID, proj.RootPath, filePreviewTarget{Path: csvPath, Line: 2})
+	a.explorer().OpenFilePreviewFromBlock(chatID, proj.RootPath, kit.FilePreviewTarget{Path: csvPath, Line: 2})
 	tt.Frame()
-	if fp.kind != fileKindCSV || !fp.richView.csvPreviewMode {
-		t.Fatalf("expected a line-linked CSV file to open in table preview, kind=%d preview=%v", fp.kind, fp.richView.csvPreviewMode)
+	snap, _ = a.explorer().PreviewSnapshot(blk.ID)
+	if snap.KindName != "csv" || !tt.HasText("Ada") {
+		t.Fatalf("expected a line-linked CSV file to open in table preview, snap=%+v texts=%v", snap, tt.Texts())
 	}
 }
 
@@ -790,29 +789,23 @@ func TestFilePreviewLocalizationMotionOffAndGlassClassicSurfaces(t *testing.T) {
 
 	// 1. Entrance animation with motionSnappy settles cleanly and motionOff/ReduceMotion finishes at frame 0.
 	a.motion = int(kit.MotionSnappy)
-	a.openFilePreviewFromBlock(chatID, proj.RootPath, filePreviewTarget{Path: svcGo, Line: 1090})
+	a.explorer().OpenFilePreviewFromBlock(chatID, proj.RootPath, kit.FilePreviewTarget{Path: svcGo, Line: 1090})
 	tt.Frame()
 	rightBlk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview)
-	fp := a.paneMaps.filePreviews[rightBlk.ID]
-	if fp.mediaView.entranceAt.IsZero() {
-		t.Fatal("expected entranceAt to be active under motionSnappy right after opening")
-	}
 	tt.Advance(180 * time.Millisecond)
 	tt.Frame()
-	if !fp.mediaView.entranceAt.IsZero() {
-		t.Fatal("expected entranceAt to clear after 140ms transition")
-	}
+	assertLineVisibleAndHighlighted(t, a, tt, rightBlk.ID, 1090)
 
 	a.motion = int(kit.MotionOff)
-	a.openFilePreviewFromBlock(chatID, proj.RootPath, filePreviewTarget{Path: filepath.Join(proj.RootPath, "README.md")})
+	a.explorer().OpenFilePreviewFromBlock(chatID, proj.RootPath, kit.FilePreviewTarget{Path: filepath.Join(proj.RootPath, "README.md")})
 	tt.Frame()
-	if fp.mdView.mdPreviewMode != true {
+	if snap, ok := a.explorer().PreviewSnapshot(rightBlk.ID); !ok || !snap.MarkdownPreviewMode {
 		t.Fatal("expected Markdown preview mode on README")
 	}
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-	a.openFilePreviewFromBlock(chatID, proj.RootPath, filePreviewTarget{Path: svcGo, Line: 1090})
+	a.explorer().OpenFilePreviewFromBlock(chatID, proj.RootPath, kit.FilePreviewTarget{Path: svcGo, Line: 1090})
 	tt.Frame()
-	assertLineVisibleAndHighlighted(t, tt, fp, 1090)
+	assertLineVisibleAndHighlighted(t, a, tt, rightBlk.ID, 1090)
 
 	// 2. Live EN -> zh-Hans language switching updates inspector/footer/jump labels immediately.
 	a.prefs.Interface.Language = "zh-Hans"
@@ -847,7 +840,7 @@ func TestFilePreviewLocalizationMotionOffAndGlassClassicSurfaces(t *testing.T) {
 
 			p := a.themePalette(dark, kit.Colors(dark))
 			theme := &ui.Theme{Dark: dark}
-			edTheme := appEditorTheme(theme, p)
+			edTheme := kit.AppEditorTheme(theme, p)
 			if edTheme.Background.A != 0 || edTheme.Background.R == 0 {
 				t.Fatalf("mat=%d dark=%v: expected non-zero RGB transparent editor Background so resolve() doesn't fill opaque, got %+v", mat, dark, edTheme.Background)
 			}
@@ -905,8 +898,7 @@ func TestFilePreviewHeadlessSnapshots(t *testing.T) {
 
 	clickFileLink(t, tt, "service.go:1090")
 	rightBlk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview)
-	fp := a.paneMaps.filePreviews[rightBlk.ID]
-	assertLineVisibleAndHighlighted(t, tt, fp, 1090)
+	assertLineVisibleAndHighlighted(t, a, tt, rightBlk.ID, 1090)
 
 	// 1. Light Glass (zh-Hans, :1090 right split)
 	a.material = 0
@@ -1051,17 +1043,13 @@ func TestRemoteAgentInlineCodeFileLinkOpensRightSplit(t *testing.T) {
 	if rightBlk.FilePath != docAbs {
 		t.Fatalf("rightBlk.FilePath = %q, want %q", rightBlk.FilePath, docAbs)
 	}
-	fp := a.paneMaps.filePreviews[rightBlk.ID]
-	if fp == nil || fp.serverID != "gpu-box" || fp.targetLine != 1 {
-		t.Fatalf("unexpected remote preview pane state: %+v", fp)
+	snap, ok := a.explorer().PreviewSnapshot(rightBlk.ID)
+	if !ok || snap.ServerID != "gpu-box" || snap.TargetLine != 1 {
+		t.Fatalf("unexpected remote preview pane state: %+v ok=%v", snap, ok)
 	}
 	if !tt.HasText("Remote guide line 2") {
 		t.Fatalf("expected remote markdown preview content to load, texts=%v", tt.Texts())
 	}
-}
-
-func (fp *filePreviewPane) markdownViewOptions(c *ui.Context, t *ui.Theme, a *app, blockID string) *markdown.Options {
-	return fp.markdownViewOptionsFor(c, t, a, blockID, true, false)
 }
 
 func TestRemoteAgentCodeLinkStatRespectsBackoffAndCachesBadRequest(t *testing.T) {

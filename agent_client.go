@@ -370,7 +370,7 @@ type agentVideoPreview struct {
 	baseDir        string
 	player         *ui.VideoPlayer
 	borrowedInline bool
-	borrowedFP     *filePreviewPane
+	borrowedReturn func(muted, loop bool)
 	fullscreen     bool
 	errMsg         string
 	muted          bool

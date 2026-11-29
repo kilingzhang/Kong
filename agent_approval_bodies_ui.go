@@ -76,7 +76,7 @@ func (a *app) renderAgentPendingRequestCard(
 	}
 
 	submitting := closing || pv.reqDeck.reqSubmitting || (a.agent.reqInFlight != nil && a.agent.reqInFlight[req.ID])
-	sessionID := firstNonEmpty(req.SessionID, blk.SessionID)
+	sessionID := kit.FirstNonEmptyString(req.SessionID, blk.SessionID)
 	rc.Submitting = submitting
 	rc.SessionID = sessionID
 
@@ -103,7 +103,7 @@ func (a *app) renderAgentPendingRequestCard(
 			if hasBadges {
 				ui.Row(c.Key("req-card-badges-" + req.ID)).Gap(6).AlignItems(ui.Center).Wrap().Shrink(0).Children(func() {
 					if hasSubagent {
-						subTitle := firstNonEmpty(strings.TrimSpace(req.SubagentTitle), tx.AgentSubagentLabel())
+						subTitle := kit.FirstNonEmptyString(strings.TrimSpace(req.SubagentTitle), tx.AgentSubagentLabel())
 						badgeText := tx.AgentSubagentAttributionBadge(subTitle)
 						if req.SubagentSessionID != "" {
 							btn := ui.ButtonBase(c.Key("req-subagent-badge-"+req.ID)).Height(20).Padding(0, 7).
@@ -120,24 +120,24 @@ func (a *app) renderAgentPendingRequestCard(
 								c.Services().Invalidate()
 							})
 						} else {
-							agentReqPillBadge(c, p.Accent.Alpha(0.12), p.Accent.Alpha(0.28), p.Accent, badgeText, false)
+							kit.AgentReqPillBadge(c, p.Accent.Alpha(0.12), p.Accent.Alpha(0.28), p.Accent, badgeText, false)
 						}
 					}
 					if req.Kind == agentproto.PendingRequestDynamicToolCall && strings.TrimSpace(req.ToolNamespace) != "" {
-						agentReqPillBadge(c, surf.SegmentTrackBg, tones.CardBorder, tones.Secondary, req.ToolNamespace, false)
+						kit.AgentReqPillBadge(c, surf.SegmentTrackBg, tones.CardBorder, tones.Secondary, req.ToolNamespace, false)
 					}
 					if activeQHeader != "" {
-						agentReqPillBadge(c, p.AccentContainer, p.Accent.Alpha(0.24), p.AccentOnContainer, activeQHeader, false)
+						kit.AgentReqPillBadge(c, p.AccentContainer, p.Accent.Alpha(0.24), p.AccentOnContainer, activeQHeader, false)
 					}
 					if req.ForwardedToDispatcher {
-						agentReqPillBadge(c, p.InfoContainer, p.Info.Alpha(0.28), p.InfoOnContainer, tx.AgentReqForwardedDispatcher(), false)
+						kit.AgentReqPillBadge(c, p.InfoContainer, p.Info.Alpha(0.28), p.InfoOnContainer, tx.AgentReqForwardedDispatcher(), false)
 					}
 					if showQStep {
-						agentReqPillBadge(c, surf.SegmentTrackBg, tones.CardBorder, tones.Secondary,
+						kit.AgentReqPillBadge(c, surf.SegmentTrackBg, tones.CardBorder, tones.Secondary,
 							tx.AgentReqQueueBadge(qStepCur, qStepTotal), true)
 					}
 					if queueLen > 1 {
-						agentReqPillBadge(c, surf.SegmentTrackBg, tones.CardBorder, tones.Secondary, tx.AgentReqQueueBadge(1, queueLen), true)
+						kit.AgentReqPillBadge(c, surf.SegmentTrackBg, tones.CardBorder, tones.Secondary, tx.AgentReqQueueBadge(1, queueLen), true)
 					}
 				})
 			}
@@ -233,14 +233,14 @@ func (a *app) renderAgentCommandApprovalBody(c *ui.Context, rc agentReqRenderCtx
 				ruleText = strings.Join(req.ExecpolicyAmendment, " ")
 			} else {
 				ruleAction = "applyNetworkPolicyAmendment"
-				act := firstNonEmpty(strings.TrimSpace(req.NetworkPolicyAmendment.Action), "allow")
+				act := kit.FirstNonEmptyString(strings.TrimSpace(req.NetworkPolicyAmendment.Action), "allow")
 				ruleText = act + " " + strings.TrimSpace(req.NetworkPolicyAmendment.Host)
 			}
 			ruleRow := ui.Row(c.Key("req-cmd-rule-"+req.ID)).FillWidth().Padding(5, 8).Radius(7).Gap(6).
 				AlignItems(ui.Center).MinWidth(0)
 			agentTrayFieldSurface(ruleRow, dark, p, tones, false, false)
 			ruleRow.Children(func() {
-				agentReqPillBadge(c, p.AccentContainer, p.Accent.Alpha(0.24), p.AccentOnContainer, tx.AgentReqSuggestedRule(), false)
+				kit.AgentReqPillBadge(c, p.AccentContainer, p.Accent.Alpha(0.24), p.AccentOnContainer, tx.AgentReqSuggestedRule(), false)
 				ui.Text(c, ruleText).Font(monoFont).FontSize(monoReg).TextColor(p.Text).
 					SingleLine().Ellipsis("…").Grow(1).Shrink(1).MinWidth(0)
 			})
@@ -365,7 +365,7 @@ func (a *app) renderAgentApproveDeclineFooter(c *ui.Context, rc agentReqRenderCt
 
 type agentFileChangeDiffPreview struct {
 	ch        agentproto.FileChangeSummary
-	target    filePreviewTarget
+	target    kit.FilePreviewTarget
 	canOpen   bool
 	rootFound string
 	rel       string
@@ -377,7 +377,7 @@ func (a *app) renderAgentFileChangeApprovalBody(c *ui.Context, rc agentReqRender
 	proj, _ := a.agentPaneProject(blk)
 	previewRoot := proj.RootPath
 	if previewRoot == "" {
-		previewRoot = firstNonEmpty(req.GrantRoot, req.Cwd)
+		previewRoot = kit.FirstNonEmptyString(req.GrantRoot, req.Cwd)
 	}
 
 	monoFont := a.monoFontFamily()
@@ -438,19 +438,19 @@ func (a *app) renderAgentFileChangeList(c *ui.Context, rc agentReqRenderCtx, pre
 		ui.Column(c.Key("req-fc-list")).FillWidth().MinWidth(0).Children(func() {
 			for i, ch := range req.Changes {
 				idx := i
-				rawPath := firstNonEmpty(ch.Path, ch.MovePath)
+				rawPath := kit.FirstNonEmptyString(ch.Path, ch.MovePath)
 				targetRoot := previewRoot
-				tgt, canOpen := makeFileChangePreviewTarget(ch, targetRoot)
+				tgt, canOpen := kit.MakeFileChangePreviewTarget(ch, targetRoot)
 				if !canOpen {
-					if altRoot := firstNonEmpty(req.GrantRoot, req.Cwd); altRoot != "" && altRoot != targetRoot {
-						if altTgt, altOK := makeFileChangePreviewTarget(ch, altRoot); altOK {
+					if altRoot := kit.FirstNonEmptyString(req.GrantRoot, req.Cwd); altRoot != "" && altRoot != targetRoot {
+						if altTgt, altOK := kit.MakeFileChangePreviewTarget(ch, altRoot); altOK {
 							tgt = altTgt
 							targetRoot = altRoot
 							canOpen = true
 						}
 					}
 				}
-				rel := firstNonEmpty(agentRelPath(targetRoot, rawPath), rawPath)
+				rel := kit.FirstNonEmptyString(kit.RelPath(targetRoot, rawPath), rawPath)
 				if !hasDiffPreview && strings.TrimSpace(ch.Diff) != "" {
 					hasDiffPreview = true
 					diffPrev = agentFileChangeDiffPreview{
@@ -461,7 +461,7 @@ func (a *app) renderAgentFileChangeList(c *ui.Context, rc agentReqRenderCtx, pre
 						rel:       rel,
 					}
 				}
-				effAdd, effDel := effectiveFileChangeCounts(ch)
+				effAdd, effDel := kit.EffectiveFileChangeCounts(ch)
 				if idx > 0 {
 					ui.Box(c).Height(0.5).FillWidth().Background(tones.CardBorder.Alpha(0.6))
 				}
@@ -482,7 +482,7 @@ func (a *app) renderAgentFileChangeList(c *ui.Context, rc agentReqRenderCtx, pre
 					openBtn.OnClick(func() {
 						a.touchHapticSelection(c)
 						if canOpen {
-							a.openFilePreviewFromBlock(blk.ID, targetRoot, tgt)
+							a.explorer().OpenFilePreviewFromBlock(blk.ID, targetRoot, tgt)
 						} else {
 							a.actionBlockedToast(tx.AgentOpenFileAction(), tx.AgentOpenFileBlocked())
 						}
@@ -490,14 +490,14 @@ func (a *app) renderAgentFileChangeList(c *ui.Context, rc agentReqRenderCtx, pre
 					openBtn.Children(func() {
 						switch ch.Kind {
 						case "add":
-							agentReqPillBadge(c, p.SuccessContainer, ui.Color{}, p.SuccessOnContainer, tx.AgentToolDiffAdded(), false)
+							kit.AgentReqPillBadge(c, p.SuccessContainer, ui.Color{}, p.SuccessOnContainer, tx.AgentToolDiffAdded(), false)
 						case "delete":
-							agentReqPillBadge(c, p.DangerContainer, ui.Color{}, p.DangerOnContainer, tx.AgentToolDiffDeleted(), false)
+							kit.AgentReqPillBadge(c, p.DangerContainer, ui.Color{}, p.DangerOnContainer, tx.AgentToolDiffDeleted(), false)
 						default:
 							if ch.MovePath != "" {
-								agentReqPillBadge(c, p.InfoContainer, ui.Color{}, p.InfoOnContainer, tx.AgentToolDiffMoved(), false)
+								kit.AgentReqPillBadge(c, p.InfoContainer, ui.Color{}, p.InfoOnContainer, tx.AgentToolDiffMoved(), false)
 							} else {
-								agentDiffIcon.StandardView(c, p.Info).Shrink(0)
+								kit.DiffIcon.StandardView(c, p.Info).Shrink(0)
 							}
 						}
 						agentToolFileIcon(rawPath).StandardView(c, tones.Secondary).Shrink(0)
@@ -528,7 +528,7 @@ func (a *app) renderAgentFileChangeList(c *ui.Context, rc agentReqRenderCtx, pre
 						})
 						diffBtn.OnClick(func() {
 							a.touchHapticSelection(c)
-							a.openFilePreviewFromBlock(blk.ID, targetRoot, tgt)
+							a.explorer().OpenFilePreviewFromBlock(blk.ID, targetRoot, tgt)
 						})
 					}
 				})
@@ -544,16 +544,16 @@ func (a *app) renderAgentFileChangeMicroPreview(c *ui.Context, rc agentReqRender
 	monoTiny := a.scaledCardMonoFont(10)
 	monoSmall := a.scaledCardMonoFont(10.5)
 	monoMedium := a.scaledCardMonoFont(11.5)
-	rows, _, _, _ := parseFileChangeDiffRows(agentproto.FileChangeMeta{
+	rows, _, _, _ := kit.ParseFileChangeDiffRows(agentproto.FileChangeMeta{
 		Path:     prev.ch.Path,
 		Kind:     prev.ch.Kind,
 		MovePath: prev.ch.MovePath,
 		Diff:     prev.ch.Diff,
 	})
-	var microRows []agentDiffRow
+	var microRows []kit.DiffRow
 	totalChanged := 0
 	for _, r := range rows {
-		if r.kind == "add" || r.kind == "del" {
+		if r.Kind == "add" || r.Kind == "del" {
 			totalChanged++
 			if len(microRows) < 4 {
 				microRows = append(microRows, r)
@@ -562,7 +562,7 @@ func (a *app) renderAgentFileChangeMicroPreview(c *ui.Context, rc agentReqRender
 	}
 	if len(microRows) == 0 {
 		for _, r := range rows {
-			if r.kind == "ctx" {
+			if r.Kind == "ctx" {
 				microRows = append(microRows, r)
 				if len(microRows) >= 4 {
 					break
@@ -580,7 +580,7 @@ func (a *app) renderAgentFileChangeMicroPreview(c *ui.Context, rc agentReqRender
 	agentPixelBracketSurface(previewBox, dark, p, tones, hovered)
 	previewBox.OnClick(func() {
 		if prev.canOpen {
-			a.openFilePreviewFromBlock(blk.ID, prev.rootFound, prev.target)
+			a.explorer().OpenFilePreviewFromBlock(blk.ID, prev.rootFound, prev.target)
 		} else {
 			a.actionBlockedToast(tx.AgentReqViewDiff(), tx.AgentOpenFileBlocked())
 		}
@@ -588,26 +588,26 @@ func (a *app) renderAgentFileChangeMicroPreview(c *ui.Context, rc agentReqRender
 	previewBox.Children(func() {
 		ui.Column(c.Key("fc-micro-hunk-" + req.ID)).FillWidth().Gap(0).Clip().Radius(4).MinWidth(0).Children(func() {
 			for idx, r := range microRows {
-				ln := r.newLine
+				ln := r.NewLine
 				sign := " "
 				signCol := tones.Tertiary
 				codeCol := tones.Secondary
 				rowTint := ui.Color{}
-				code := strings.TrimPrefix(r.raw, " ")
-				switch r.kind {
+				code := strings.TrimPrefix(r.Raw, " ")
+				switch r.Kind {
 				case "add":
 					sign = "+"
 					signCol = p.Success
 					codeCol = p.Text
 					rowTint = p.Success.Alpha(0.068)
-					code = strings.TrimPrefix(r.raw, "+")
+					code = strings.TrimPrefix(r.Raw, "+")
 				case "del":
-					ln = r.oldLine
+					ln = r.OldLine
 					sign = "-"
 					signCol = p.Danger
 					codeCol = p.Text.Mix(p.Danger, 0.25)
 					rowTint = p.Danger.Alpha(0.068)
-					code = strings.TrimPrefix(r.raw, "-")
+					code = strings.TrimPrefix(r.Raw, "-")
 				}
 				if code == "" {
 					code = " "
@@ -683,7 +683,7 @@ func (a *app) renderAgentPermissionsApprovalBody(c *ui.Context, rc agentReqRende
 						renderPermChip("perm-r-"+strconv.Itoa(i), kit.FileDocIcon, p.InfoOnContainer, p.InfoContainer, p.Info.Alpha(0.28), p.InfoOnContainer, pathfmt.ShortenHome(root), true)
 					}
 					for i, root := range pm.WriteRoots {
-						renderPermChip("perm-w-"+strconv.Itoa(i), agentDiffIcon, p.AccentOnContainer, p.AccentContainer, p.Accent.Alpha(0.26), p.AccentOnContainer, pathfmt.ShortenHome(root), true)
+						renderPermChip("perm-w-"+strconv.Itoa(i), kit.DiffIcon, p.AccentOnContainer, p.AccentContainer, p.Accent.Alpha(0.26), p.AccentOnContainer, pathfmt.ShortenHome(root), true)
 					}
 					for i, host := range pm.NetworkHosts {
 						renderPermChip("perm-n-"+strconv.Itoa(i), kit.GlobeIcon, p.AccentOnContainer, p.AccentContainer, p.Accent.Alpha(0.28), p.AccentOnContainer, host, true)

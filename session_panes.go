@@ -601,10 +601,7 @@ func (a *app) detachAndParkSessionBlock(b *UIBlock) {
 	case blockKindFilePreview:
 		// A hidden preview gives up its native video player and web
 		// view; rendering the pane again opens them back up.
-		if fp := a.paneMaps.filePreviews[b.ID]; fp != nil {
-			fp.closeVideoPlayer()
-			fp.closeDocView()
-		}
+		a.explorer().DetachPreviewMedia(b.ID)
 	}
 }
 

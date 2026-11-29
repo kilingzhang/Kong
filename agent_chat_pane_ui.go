@@ -23,7 +23,8 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m 
 
 	root.Children(func() {
 		if fadeContent {
-			defer a.renderInactivePaneFadeScrim(c, t, p)
+			_, _, inact, _ := a.mainSurfaces(t, p)
+			defer kit.RenderInactivePaneFadeScrim(c, t.Dark, p, inact, a.prefs.Interface.Tint)
 		}
 		defer a.renderResidentThreadDetailsOverlay(c, t, p, tx, blk, pv, paneW)
 		a.reconcilePaneProjectPicker(blk)

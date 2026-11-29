@@ -2,6 +2,7 @@ package main
 
 import (
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"slices"
 	"strings"
 
@@ -11,7 +12,7 @@ import (
 func (a *app) performAgentPendingRequestPrimary(c *ui.Context, blk *UIBlock, pv *agentPaneView, st *agentDeckUIState, req agentproto.PendingRequest) {
 	tx := a.tx(c)
 	disableMotion := a.agentMotionDisabled(c) || c.Instant()
-	sessionID := firstNonEmpty(req.SessionID, blk.SessionID)
+	sessionID := kit.FirstNonEmptyString(req.SessionID, blk.SessionID)
 	switch req.Kind {
 	case agentproto.PendingRequestCommandExecution:
 		st.triggerBurst(c, disableMotion)

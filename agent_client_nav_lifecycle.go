@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"math"
 	"strings"
@@ -33,11 +34,11 @@ func (a *app) currentWorkspaceNavEntry() (workspaceNavEntry, bool) {
 			FileServerID:      serverIDForBlock(blk),
 			TurnDiffSessionID: blk.TurnDiffSessionID,
 		}
-		if fp := a.paneMaps.filePreviews[blk.ID]; fp != nil {
-			entry.FileProjectRoot = fp.projectRoot
-			entry.TargetLine = fp.targetLine
-			entry.TargetEndLine = fp.targetEndLine
-			entry.TargetCol = fp.targetCol
+		if snap, ok := a.explorer().PreviewSnapshot(blk.ID); ok {
+			entry.FileProjectRoot = snap.ProjectRoot
+			entry.TargetLine = snap.TargetLine
+			entry.TargetEndLine = snap.TargetEndLine
+			entry.TargetCol = snap.TargetCol
 		}
 		return entry, true
 	}
@@ -240,7 +241,7 @@ func (a *app) applyNavEntry(e workspaceNavEntry) {
 			if sv := a.agent.sessions[e.TurnDiffSessionID]; sv != nil {
 				diff = sv.turnDiff
 			}
-			a.openFilePreviewFromBlock("", e.FileProjectRoot, filePreviewTarget{
+			a.explorer().OpenFilePreviewFromBlock("", e.FileProjectRoot, kit.FilePreviewTarget{
 				ServerID:          e.FileServerID,
 				Path:              a.msg().AgentTurnDiffTitle(),
 				Diff:              diff,
@@ -250,7 +251,7 @@ func (a *app) applyNavEntry(e workspaceNavEntry) {
 			})
 			return
 		}
-		a.openFilePreviewFromBlock("", e.FileProjectRoot, filePreviewTarget{
+		a.explorer().OpenFilePreviewFromBlock("", e.FileProjectRoot, kit.FilePreviewTarget{
 			ServerID: e.FileServerID,
 			Path:     e.FilePath,
 			Line:     e.TargetLine,
@@ -326,7 +327,7 @@ func (a *app) agentCreateSession(projectID, bindBlockID string) {
 		if blk.Kind == blockKindFilePreview {
 			blk.Kind = blockKindAgentChat
 			blk.FilePath = ""
-			a.destroyFilePreviewPane(blk.ID)
+			a.explorer().DestroyFilePreviewPane(blk.ID)
 		}
 		if win != nil {
 			win.FocusedBlockID = blk.ID

@@ -345,8 +345,8 @@ func TestAgentComposerAttachmentsClickPreview(t *testing.T) {
 	if a.agent.mediaModals.imagePreview.open {
 		t.Fatal("an audio attachment should not open the image preview")
 	}
-	if fp := waitForFilePreviewPath(t, a, tt, wavPath); fp.path != wavPath {
-		t.Fatalf("expected audio preview to open %q, got %q", wavPath, fp.path)
+	if fp := waitForFilePreviewPath(t, a, tt, wavPath); fp.Path != wavPath {
+		t.Fatalf("expected audio preview to open %q, got %q", wavPath, fp.Path)
 	}
 	for id, blk := range a.ensureLayout().Blocks {
 		if blk != nil && blk.Kind == blockKindFilePreview {
@@ -371,8 +371,8 @@ func TestAgentComposerAttachmentsClickPreview(t *testing.T) {
 		t.Fatal("a file attachment should not open the image preview")
 	}
 	fp := waitForFilePreviewPath(t, a, tt, docPath)
-	if fp.path != docPath {
-		t.Fatalf("expected file preview to open %q, got %q", docPath, fp.path)
+	if fp.Path != docPath {
+		t.Fatalf("expected file preview to open %q, got %q", docPath, fp.Path)
 	}
 }
 
@@ -390,10 +390,10 @@ func TestAgentFilePreviewImageCentered(t *testing.T) {
 	if err := os.WriteFile(imgPath, makeM2TestPNG(480, 200, color.RGBA{R: 120, G: 170, B: 230, A: 255}), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	a.openFilePreviewFromBlock(blkID, dir, filePreviewTarget{Path: imgPath})
+	a.explorer().OpenFilePreviewFromBlock(blkID, dir, kit.FilePreviewTarget{Path: imgPath})
 	fp := waitForFilePreviewPath(t, a, tt, imgPath)
-	if fp.kind != fileKindImage {
-		t.Fatalf("expected image file preview, got %v", fp.kind)
+	if fp.KindName != "image" {
+		t.Fatalf("expected image file preview, got %+v", fp)
 	}
 	tt.Frame()
 	saveMMRenderSnapshot(t, tt, "codex_file_preview_image_centered.png")

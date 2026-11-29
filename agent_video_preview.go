@@ -17,23 +17,23 @@ import (
 )
 
 type videoPreviewOpenOpts struct {
-	title      string
-	path       string
-	modTime    time.Time
-	size       int64
-	blockID    string
-	baseDir    string
-	borrowed   *ui.VideoPlayer
-	fromInline bool
-	fromFP     *filePreviewPane
+	title          string
+	path           string
+	modTime        time.Time
+	size           int64
+	blockID        string
+	baseDir        string
+	borrowed       *ui.VideoPlayer
+	fromInline     bool
+	borrowedReturn func(muted, loop bool)
 }
 
 // openVideoPreview opens a video in the full-window lightbox / fullscreen
 // overlay. When borrowed is non-nil it reuses the live player directly
 // (preserving playback position, mute, and loop) and returns ownership on close.
 func (a *app) openVideoPreview(opts videoPreviewOpenOpts) {
-	title, path, modTime, size, blockID, baseDir, borrowed, fromInline, fromFP :=
-		opts.title, opts.path, opts.modTime, opts.size, opts.blockID, opts.baseDir, opts.borrowed, opts.fromInline, opts.fromFP
+	title, path, modTime, size, blockID, baseDir, borrowed, fromInline, borrowedReturn :=
+		opts.title, opts.path, opts.modTime, opts.size, opts.blockID, opts.baseDir, opts.borrowed, opts.fromInline, opts.borrowedReturn
 	if a.agent.mediaModals.videoPreview.open {
 		a.closeVideoPreview()
 	}
@@ -44,8 +44,8 @@ func (a *app) openVideoPreview(opts videoPreviewOpenOpts) {
 	if !fromInline {
 		a.pauseInlineMarkdownVideo()
 	}
-	if fromFP == nil {
-		a.pauseAllVideoPreviews()
+	if borrowedReturn == nil {
+		a.explorer().PauseAllVideoPreviews()
 	}
 
 	vp := agentVideoPreview{
@@ -57,7 +57,7 @@ func (a *app) openVideoPreview(opts videoPreviewOpenOpts) {
 		blockID:        blockID,
 		baseDir:        baseDir,
 		borrowedInline: fromInline && borrowed != nil,
-		borrowedFP:     fromFP,
+		borrowedReturn: borrowedReturn,
 	}
 
 	if borrowed != nil {
@@ -93,9 +93,8 @@ func (a *app) closeVideoPreview() {
 			// Sync mute/loop back to inline video state; keep inline player alive.
 			a.agent.mediaModals.inlineVideo.muted = st.player.Muted()
 			a.agent.mediaModals.inlineVideo.loop = st.player.Loop()
-		} else if st.borrowedFP != nil {
-			st.borrowedFP.mediaView.videoMuted = st.player.Muted()
-			st.borrowedFP.mediaView.videoLoop = st.player.Loop()
+		} else if st.borrowedReturn != nil {
+			st.borrowedReturn(st.player.Muted(), st.player.Loop())
 		} else {
 			st.player.Close()
 		}
@@ -226,17 +225,17 @@ func (a *app) renderVideoPreviewHeader(c *ui.Context, tx locales.Messages) {
 				metaParts = append(metaParts, strconv.Itoa(vw)+"×"+strconv.Itoa(vh))
 			}
 			if st.size > 0 {
-				metaParts = append(metaParts, formatByteSize(st.size))
+				metaParts = append(metaParts, kit.FormatByteSize(st.size))
 			}
 			if len(metaParts) > 0 {
 				ui.Text(c, strings.Join(metaParts, " · ")).Font(a.monoFontFamily()).
 					FontSize(11).TextColor(whiteMuted).FontFeatures("tnum").SingleLine().Shrink(0)
 			}
-			if st.path != "" && st.blockID != "" && st.borrowedFP == nil {
+			if st.path != "" && st.blockID != "" && st.borrowedReturn == nil {
 				imagePreviewControl(c, "kong-video-preview-split", tx.FilePreviewOpenSplit(), btnSize, btnSize, true, func() {
 					pth, blk, base := st.path, st.blockID, st.baseDir
 					a.closeVideoPreview()
-					a.openFilePreviewFromBlock(blk, base, filePreviewTarget{Path: pth})
+					a.explorer().OpenFilePreviewFromBlock(blk, base, kit.FilePreviewTarget{Path: pth})
 					c.Services().Invalidate()
 				}).Children(func() { kit.ExternalOpenIcon.StandardView(c, whiteMuted) })
 			}
@@ -370,7 +369,7 @@ func (a *app) renderVideoPreviewControls(c *ui.Context, p kit.Palette, tx locale
 			})
 			playBtn.OnClick(togglePlay)
 
-			ui.Text(c, formatMediaClock(pos)).Font(a.monoFontFamily()).FontSize(11).
+			ui.Text(c, kit.FormatMediaClock(pos)).Font(a.monoFontFamily()).FontSize(11).
 				TextColor(whiteMuted).FontFeatures("tnum").SingleLine().Shrink(0)
 
 			scrub := ui.ButtonBase(c.Key("kong-video-preview-scrub")).
@@ -409,7 +408,7 @@ func (a *app) renderVideoPreviewControls(c *ui.Context, p kit.Palette, tx locale
 			}
 			scrub.OnClick(seekAtPointer)
 
-			ui.Text(c, formatMediaClock(dur)).Font(a.monoFontFamily()).FontSize(11).
+			ui.Text(c, kit.FormatMediaClock(dur)).Font(a.monoFontFamily()).FontSize(11).
 				TextColor(whiteMuted).FontFeatures("tnum").SingleLine().Shrink(0)
 
 			muteLabel, muteIco := tx.FilePreviewVideoMute(), kit.SpeakerLoudIcon
@@ -456,7 +455,7 @@ func (a *app) agentVideoPreviewOverlay(c *ui.Context, t *ui.Theme, p kit.Palette
 		pos = player.Position()
 		dur = player.Duration()
 		if !ready || player.Buffering() {
-			c.After(filePreviewVideoPollDelay)
+			c.After(kit.FilePreviewVideoPollDelay)
 		}
 	}
 	togglePlay := func() {

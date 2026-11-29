@@ -2406,8 +2406,8 @@ func TestAgentPolishEdgeCasesMarkdownOverflowContextMenuAndNarrowBar(t *testing.
 	if previewBlkID == "" {
 		t.Fatal("expected Preview in Split from context menu to open a file preview pane")
 	}
-	if fp := a.ensureFilePreviewPane(previewBlkID); fp.path != mainPath || fp.targetLine != 12 {
-		t.Fatalf("expected split preview path=%q line=12, got path=%q line=%d", mainPath, fp.path, fp.targetLine)
+	if snap, ok := a.explorer().PreviewSnapshot(previewBlkID); !ok || snap.Path != mainPath || snap.TargetLine != 12 {
+		t.Fatalf("expected split preview path=%q line=12, got path=%q line=%d ok=%v", mainPath, snap.Path, snap.TargetLine, ok)
 	}
 	a.ensureLayout().closeBlock(previewBlkID)
 	tt.Frame()
@@ -3461,8 +3461,8 @@ func TestAgentToolCardsSpecializedRenderingAndProgressiveMore(t *testing.T) {
 		t.Fatal("expected clicking search match row to open split filePreview")
 	}
 	wantSrvPath, _ := filepath.EvalSymlinks(srvPath)
-	if fp := a.ensureFilePreviewPane(previewBlkID); (fp.path != wantSrvPath && fp.path != srvPath) || fp.targetLine != 792 {
-		t.Fatalf("expected split preview path=%q line=792, got path=%q line=%d", wantSrvPath, fp.path, fp.targetLine)
+	if snap, ok := a.explorer().PreviewSnapshot(previewBlkID); !ok || (snap.Path != wantSrvPath && snap.Path != srvPath) || snap.TargetLine != 792 {
+		t.Fatalf("expected split preview path=%q line=792, got path=%q line=%d ok=%v", wantSrvPath, snap.Path, snap.TargetLine, ok)
 	}
 	a.ensureLayout().closeBlock(previewBlkID)
 	tt.Frame()
@@ -3507,8 +3507,8 @@ func TestAgentToolCardsSpecializedRenderingAndProgressiveMore(t *testing.T) {
 	if ccPreviewID == "" {
 		t.Fatal("expected clicking codex_client.go:923 to open split filePreview")
 	}
-	if fp := a.ensureFilePreviewPane(ccPreviewID); (fp.path != wantCCPath && fp.path != agentClientPath) || fp.targetLine != 923 {
-		t.Fatalf("expected split preview path=%q line=923, got path=%q line=%d", wantCCPath, fp.path, fp.targetLine)
+	if snap, ok := a.explorer().PreviewSnapshot(ccPreviewID); !ok || (snap.Path != wantCCPath && snap.Path != agentClientPath) || snap.TargetLine != 923 {
+		t.Fatalf("expected split preview path=%q line=923, got path=%q line=%d ok=%v", wantCCPath, snap.Path, snap.TargetLine, ok)
 	}
 	a.ensureLayout().closeBlock(ccPreviewID)
 	tt.Frame()
@@ -4483,7 +4483,7 @@ func TestWholeAppIconScaleAndOpticalBalance(t *testing.T) {
 			assertExactAll(st, m.WorkspaceToggleChangesTooltip(), 24, 24)
 
 			// Open File Preview in split pane at line 3 and verify jump pill, actions, and find bar.
-			a.openFilePreviewFromBlock(blkID, h.repoDir, filePreviewTarget{Path: mainPath, Line: 3})
+			a.explorer().OpenFilePreviewFromBlock(blkID, h.repoDir, kit.FilePreviewTarget{Path: mainPath, Line: 3})
 			tt.Advance(300 * time.Millisecond)
 			tt.Frame()
 

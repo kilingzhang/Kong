@@ -325,7 +325,7 @@ func (a *app) renderAgentScheduledPromptCard(c *ui.Context, args scheduledPrompt
 			if expanded {
 				deg = 90
 			}
-			renderAgentDisclosureChevron(c, 12, 0.8, deg, tones.Tertiary)
+			kit.RenderDisclosureChevron(c, 12, 0.8, deg, tones.Tertiary)
 		})
 		hdr.OnClick(func() {
 			if sv == nil {

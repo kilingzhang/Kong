@@ -463,19 +463,6 @@ func agentReqGhostButton(c *ui.Context, o agentReqButtonOpts) ui.Element {
 	return btn
 }
 
-func agentReqPillBadge(c *ui.Context, bg, border, fg ui.Color, label string, tnum bool) {
-	box := ui.Box(c).Padding(2, 7).Radius(5).Background(bg).Shrink(0)
-	if border.A > 0 {
-		box.Border(0.5, border)
-	}
-	box.Children(func() {
-		txt := ui.Text(c, label).FontSize(10.5).FontWeight(500).TextColor(fg).SingleLine()
-		if tnum {
-			txt.FontFeatures("tnum")
-		}
-	})
-}
-
 func buildAgentUserInputAnswers(req agentproto.PendingRequest, pv *agentPaneView) map[string][]string {
 	answers := make(map[string][]string, len(req.Questions))
 	if pv == nil {
@@ -752,7 +739,7 @@ func (a *app) bindAgentPendingRequestShortcuts(
 		return
 	}
 
-	sessionID := firstNonEmpty(req.SessionID, blk.SessionID)
+	sessionID := kit.FirstNonEmptyString(req.SessionID, blk.SessionID)
 	primaryAction := func() {
 		a.performAgentPendingRequestPrimary(c, blk, pv, st, req)
 	}

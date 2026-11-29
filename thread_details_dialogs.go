@@ -596,7 +596,7 @@ func (a *app) renderThreadDetailsCommitModal(c *ui.Context, args threadDetailsCo
 						brName := firstNonEmptyString(sum.Branch, "HEAD")
 						ui.Text(c, brName).Font(a.monoFontFamily()).FontSize(12.5).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 						if onDefaultBranch {
-							agentReqPillBadge(c, p.WarningContainer, ui.Color{}, p.WarningOnContainer, tx.TdCommitDefaultBranchBadge(), false)
+							kit.AgentReqPillBadge(c, p.WarningContainer, ui.Color{}, p.WarningOnContainer, tx.TdCommitDefaultBranchBadge(), false)
 						}
 					})
 

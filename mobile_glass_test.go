@@ -73,7 +73,7 @@ func TestMobileLiquidGlassMaterialAndFallbacks(t *testing.T) {
 	if err := os.WriteFile(sampleFile, []byte("package main\nfunc glassOK() {}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	a.openFilePreviewFromBlock(blk.ID, proj.RootPath, filePreviewTarget{Path: sampleFile})
+	a.explorer().OpenFilePreviewFromBlock(blk.ID, proj.RootPath, kit.FilePreviewTarget{Path: sampleFile})
 	tt.SetSize(820, 1180)
 	tt.SetInsets(24, 0, 20, 0)
 	a.compactNavA.compactSidebarOpen = true

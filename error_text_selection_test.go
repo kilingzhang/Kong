@@ -3,6 +3,9 @@
 package main
 
 import (
+	"kong/internal/ui/kit"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -93,15 +96,21 @@ func TestErrorAndFeedbackTextSelection(t *testing.T) {
 	}
 
 	// 5. File preview error empty card is selectable & copyable.
-	fpErr := "permission denied reading /etc/kong/secret.key"
-	fp := a.ensureFilePreviewPane(blk.ID)
-	fp.path = "/etc/kong/secret.key"
-	fp.kind = fileKindError
-	fp.errText = fpErr
+	errDir := t.TempDir()
+	secretPath := filepath.Join(errDir, "secret.key")
+	if err := os.WriteFile(secretPath, []byte("secret-payload"), 0o000); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chmod(secretPath, 0o600) }()
 	blk.Kind = blockKindFilePreview
+	a.explorer().OpenPreviewTarget(blk.ID, kit.FilePreviewTarget{Path: secretPath}, errDir)
 	tt.Frame()
 	tt.Frame()
-	if got := selectAndCopy(tt, fp.path+"\n\n"+fpErr, true); !strings.Contains(got, fpErr) {
-		t.Fatalf("expected file preview error card copy to contain %q, got %q", fpErr, got)
+	snap, ok := a.explorer().PreviewSnapshot(blk.ID)
+	if !ok || snap.KindName != "error" || snap.ErrText == "" {
+		t.Fatalf("expected unreadable file to open fileKindError card, got ok=%v snap=%+v", ok, snap)
+	}
+	if got := selectAndCopy(tt, snap.Path+"\n\n"+snap.ErrText, true); !strings.Contains(got, snap.ErrText) {
+		t.Fatalf("expected file preview error card copy to contain %q, got %q", snap.ErrText, got)
 	}
 }

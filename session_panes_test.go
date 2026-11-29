@@ -81,7 +81,7 @@ func TestSplitPanesFollowSessionSwitch(t *testing.T) {
 
 	// Build the session's workspace: one file preview split plus one floating
 	// preview, each with recognizable pane state.
-	a.openFilePreviewFromBlock(chatID, projA.RootPath, filePreviewTarget{Path: samplePath, Line: 3})
+	a.explorer().OpenFilePreviewFromBlock(chatID, projA.RootPath, kit.FilePreviewTarget{Path: samplePath, Line: 3})
 	previewBlk := findTiledBlockByKind(wl, win, blockKindFilePreview)
 	if previewBlk == nil {
 		t.Fatal("expected an open file preview split")
@@ -92,8 +92,8 @@ func TestSplitPanesFollowSessionSwitch(t *testing.T) {
 		t.Fatal("expected a floating preview pane")
 	}
 	floatBlk := wl.Blocks[floatID]
-	floatBlk.FilePath = floatPath
-	a.ensureFilePreviewPane(floatID)
+	a.explorer().OpenPreviewTarget(floatID, kit.FilePreviewTarget{Path: floatPath}, projA.RootPath)
+	_ = floatBlk
 	win.FocusedBlockID = chatID
 	tt.Frame()
 
@@ -132,7 +132,9 @@ func TestSplitPanesFollowSessionSwitch(t *testing.T) {
 	if previewBlk.FilePath != samplePath || floatBlk.FilePath != floatPath {
 		t.Fatalf("expected parked previews to keep their files, got %q and %q", previewBlk.FilePath, floatBlk.FilePath)
 	}
-	if a.paneMaps.filePreviews[previewID] == nil || a.paneMaps.filePreviews[floatID] == nil {
+	_, okPreview := a.explorer().PreviewSnapshot(previewID)
+	_, okFloat := a.explorer().PreviewSnapshot(floatID)
+	if !okPreview || !okFloat {
 		t.Fatal("expected parked previews to keep their loaded state")
 	}
 
@@ -262,8 +264,8 @@ func TestMultiChatPreviewExplorerAndDraftPromotionFollowOwner(t *testing.T) {
 	}
 
 	// Open both FilePreview and Explorer from the draft pane, then promote draft -> live session.
-	a.openFilePreviewFromBlock(draftBlk.ID, proj.RootPath, filePreviewTarget{Path: readme})
-	a.openExplorerInWorkspace(draftBlk.ID, "")
+	a.explorer().OpenFilePreviewFromBlock(draftBlk.ID, proj.RootPath, kit.FilePreviewTarget{Path: readme})
+	a.explorer().OpenExplorerInWorkspace(draftBlk.ID, "")
 	previewA := findTiledBlockByKind(wl, win, blockKindFilePreview)
 	explorerA := findTiledBlockByKind(wl, win, blockKindExplorer)
 	if previewA == nil || explorerA == nil {
@@ -286,7 +288,7 @@ func TestMultiChatPreviewExplorerAndDraftPromotionFollowOwner(t *testing.T) {
 	chatB := wl.splitBlockSideWithPercent(draftBlk.ID, "left", blockKindAgentChat, 50)
 	wl.Blocks[chatB].SessionID = sessB.ID
 	win.FocusedBlockID = chatB
-	a.openExplorerInWorkspace(chatB, "")
+	a.explorer().OpenExplorerInWorkspace(chatB, "")
 
 	explorerCount := 0
 	for _, id := range leafBlockIDsInWindow(win) {

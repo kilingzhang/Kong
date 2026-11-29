@@ -396,15 +396,7 @@ var (
 				`</svg>`,
 		)),
 	}
-	agentAudioWaveIcon = kit.IconRef{
-		Symbol: "waveform",
-		Weight: sfsymbols.Medium,
-		SVG: ui.MustParseSVG([]byte(
-			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round">` +
-				`<path d="M2.25 6.5v3M5 4.25v7.5M8 2.25v11.5M11 4.25v7.5M13.75 6.5v3"/>` +
-				`</svg>`,
-		)),
-	}
+
 	agentVisionIcon = kit.IconRef{
 		Symbol: "photo",
 		Weight: sfsymbols.Medium,
@@ -642,46 +634,6 @@ type sidebarBucketsCacheState struct {
 	older      []agentproto.Session
 	settled    []agentproto.Session
 	anyRunning bool
-}
-
-// virtualRowRange computes the visible [first, last) window of a fixed-height
-// row list inside a scroll container, plus exact top and bottom spacer heights
-// so ScrollState.MaxY remains identical to rendering every row.
-func virtualRowRange(scrollY, viewH, sectionY, rowH, gap float32, n int, overscan float32) (first, last int, topH, botH float32, active bool) {
-	if n <= 16 || viewH <= 0 || rowH <= 0 {
-		return 0, n, 0, 0, false
-	}
-	stride := rowH + gap
-	if stride <= 0 {
-		return 0, n, 0, 0, false
-	}
-	totalH := float32(n)*rowH + float32(max(0, n-1))*gap
-	relTop := scrollY - sectionY - overscan
-	relBot := scrollY + viewH - sectionY + overscan
-	if relBot <= 0 || relTop >= totalH {
-		return 0, 0, totalH, 0, true
-	}
-	first = int(relTop / stride)
-	if first < 0 {
-		first = 0
-	}
-	last = int(relBot/stride) + 1
-	if last > n {
-		last = n
-	}
-	if first >= last {
-		return 0, 0, totalH, 0, true
-	}
-	if first == 0 && last == n {
-		return 0, n, 0, 0, false
-	}
-	if first > 0 {
-		topH = max(0, float32(first)*stride-gap)
-	}
-	if last < n {
-		botH = max(0, float32(n-last)*stride-gap)
-	}
-	return first, last, topH, botH, true
 }
 
 func (a *app) sidebarSessionRowHeight(c *ui.Context, m kit.UIMetrics, compact bool) float32 {

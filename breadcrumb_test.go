@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"image/png"
+	"kong/internal/ui/kit"
 	"os"
 	"path/filepath"
 	"testing"
@@ -42,7 +43,7 @@ func saveBreadcrumbSnapshot(t *testing.T, tt *testpreview.Tester, name string) {
 func TestFilePreviewCrumbSegments(t *testing.T) {
 	project := t.TempDir()
 	deep := filepath.Join(project, "docs", "guides", "intro.md")
-	labels, dirs := filePreviewCrumbSegments(deep, project)
+	labels, dirs := kit.FilePreviewCrumbSegments(deep, project)
 	if len(labels) != 2 || labels[0] != "docs" || labels[1] != "guides" {
 		t.Fatalf("labels = %v", labels)
 	}
@@ -50,7 +51,7 @@ func TestFilePreviewCrumbSegments(t *testing.T) {
 		t.Fatalf("dirs = %v", dirs)
 	}
 
-	if labels, _ := filePreviewCrumbSegments(filepath.Join(project, "README.md"), project); len(labels) != 0 {
+	if labels, _ := kit.FilePreviewCrumbSegments(filepath.Join(project, "README.md"), project); len(labels) != 0 {
 		t.Fatalf("root file crumbs = %v", labels)
 	}
 
@@ -59,7 +60,7 @@ func TestFilePreviewCrumbSegments(t *testing.T) {
 		t.Skip("no home directory")
 	}
 	homeFile := filepath.Join(home, ".codex", "skills", "demo", "references", "guide.md")
-	labels, dirs = filePreviewCrumbSegments(homeFile, "")
+	labels, dirs = kit.FilePreviewCrumbSegments(homeFile, "")
 	if len(labels) != 5 || labels[0] != "~" || labels[4] != "references" {
 		t.Fatalf("home labels = %v", labels)
 	}
@@ -67,7 +68,7 @@ func TestFilePreviewCrumbSegments(t *testing.T) {
 		t.Fatalf("home dirs = %v", dirs)
 	}
 
-	labels, dirs = filePreviewCrumbSegments("/opt/kong/data/file.md", "")
+	labels, dirs = kit.FilePreviewCrumbSegments("/opt/kong/data/file.md", "")
 	if len(labels) != 3 || labels[0] != "opt" || dirs[0] != "/opt" || dirs[2] != "/opt/kong/data" {
 		t.Fatalf("outside labels=%v dirs=%v", labels, dirs)
 	}
@@ -82,7 +83,7 @@ func TestFilePreviewBreadcrumbOpensFolderInExplorer(t *testing.T) {
 	tt.Frame()
 	chatID := a.ensureLayout().activeWindow().FocusedBlockID
 
-	a.openFilePreviewFromBlock(chatID, proj.RootPath, filePreviewTarget{Path: filepath.Join(docsDir, "guide.md")})
+	a.explorer().OpenFilePreviewFromBlock(chatID, proj.RootPath, kit.FilePreviewTarget{Path: filepath.Join(docsDir, "guide.md")})
 	tt.Frame()
 	if !tt.HasText("docs") {
 		t.Fatalf("breadcrumb segment missing: %v", tt.Texts())
@@ -94,7 +95,7 @@ func TestFilePreviewBreadcrumbOpensFolderInExplorer(t *testing.T) {
 	if blk == nil {
 		t.Fatal("breadcrumb did not open the Explorer")
 	}
-	if got := a.explorerRoot(blk); got != docsDir {
+	if got := a.explorer().ExplorerRoot(blk.ID); got != docsDir {
 		t.Fatalf("explorer root = %q, want %q", got, docsDir)
 	}
 	if !tt.HasText("guide.md") {
@@ -111,7 +112,7 @@ func TestFilePreviewBreadcrumbExpandsCollapsedPath(t *testing.T) {
 	tt.Frame()
 	chatID := a.ensureLayout().activeWindow().FocusedBlockID
 
-	a.openFilePreviewFromBlock(chatID, proj.RootPath, filePreviewTarget{Path: filepath.Join(deepDir, "note.md")})
+	a.explorer().OpenFilePreviewFromBlock(chatID, proj.RootPath, kit.FilePreviewTarget{Path: filepath.Join(deepDir, "note.md")})
 	tt.Frame()
 	if !tt.HasText(a.msg().FilePreviewCrumbExpand()) {
 		t.Fatalf("collapsed breadcrumb expand control missing: %v", tt.Texts())

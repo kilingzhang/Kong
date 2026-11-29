@@ -298,7 +298,7 @@ func defaultInterfacePreferences() interfacePreferences {
 	if !kit.PlatformDesktop {
 		defaultMaterial = 0
 	}
-	return interfacePreferences{Scheme: 0, Material: defaultMaterial, StreamHaptics: true, Tint: true, GlassPanes: true, Layout: 1, ToolbarBehavior: "Always show", HeaderBehavior: "Always show", FontSize: 14, LineHeight: defaultProseLineHeight, UIScale: 100, ContentMaxWidth: 840, SidebarText: 13, SidebarWidth: kit.Metrics(false).SidebarWidth, PreserveWidth: true, Gesture: "Swipe", Trackpad: true, IconLocation: "Dock and menu bar", ShowOnLaunch: true, TabIcons: 3, TabColor: "Never", ShellTheme: "Use theme", PaddingX: 10, PaddingY: 6, FillProgram: "Automatic", IncludeHeader: true, FadeInactive: "Surface & Content", AutoBalance: true, ScreensaverIdle: "Off", ScreensaverShowHUD: true, AutoContinueRestartedSessions: true, FollowUpBehavior: followUpBehaviorQueue}
+	return interfacePreferences{Scheme: 0, Material: defaultMaterial, StreamHaptics: true, Tint: true, GlassPanes: true, Layout: 1, ToolbarBehavior: "Always show", HeaderBehavior: "Always show", FontSize: 14, LineHeight: kit.DefaultProseLineHeight, UIScale: 100, ContentMaxWidth: 840, SidebarText: 13, SidebarWidth: kit.Metrics(false).SidebarWidth, PreserveWidth: true, Gesture: "Swipe", Trackpad: true, IconLocation: "Dock and menu bar", ShowOnLaunch: true, TabIcons: 3, TabColor: "Never", ShellTheme: "Use theme", PaddingX: 10, PaddingY: 6, FillProgram: "Automatic", IncludeHeader: true, FadeInactive: "Surface & Content", AutoBalance: true, ScreensaverIdle: "Off", ScreensaverShowHUD: true, AutoContinueRestartedSessions: true, FollowUpBehavior: followUpBehaviorQueue}
 }
 
 func defaultPreferences() Preferences {
@@ -353,7 +353,7 @@ func (p *interfacePreferences) normalize() {
 	}
 	p.FontSize = max(12, min(20, math.Round(p.FontSize)))
 	if p.LineHeight <= 0 {
-		p.LineHeight = defaultProseLineHeight
+		p.LineHeight = kit.DefaultProseLineHeight
 	}
 	p.LineHeight = max(1.2, min(2.0, math.Round(p.LineHeight*100)/100))
 	if p.UIScale <= 0 {

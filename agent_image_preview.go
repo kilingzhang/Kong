@@ -51,7 +51,7 @@ func (a *app) openImagePreviewFromThumb(label string, thumb *agentThumbEntry, ed
 	a.agent.mediaModals.imagePreview.upgradingFullRes = true
 	sid, remotePath := thumb.remoteSID, thumb.remotePath
 	go func() {
-		res, err := a.readNodeImagePreviewBytes(sid, remotePath, filePreviewMaxImageSize, false)
+		res, err := a.readNodeImagePreviewBytes(sid, remotePath, kit.FilePreviewMaxImageSize, false)
 		if err != nil || ctx.Err() != nil || len(res.data) == 0 || res.truncated {
 			mygo.RunOnMain(func() {
 				if a.agent.mediaModals.imagePreview.src == previewSrc {
@@ -72,7 +72,7 @@ func (a *app) openImagePreviewFromThumb(label string, thumb *agentThumbEntry, ed
 			return
 		}
 		fw, fh := ui.ImageSize(fullSrc)
-		fullGIF := imagePreviewGIFData(res.data)
+		fullGIF := kit.ImagePreviewGIFData(res.data)
 		mygo.RunOnMain(func() {
 			if ctx.Err() != nil {
 				return
@@ -123,13 +123,6 @@ func (a *app) openImagePreviewWithEditTarget(label string, src ui.ImageSource, w
 		a.loadImagePreviewGIF(gifData)
 	}
 	a.invalidateAllWindows()
-}
-
-func imagePreviewGIFData(data []byte) []byte {
-	if len(data) >= 6 && (string(data[:6]) == "GIF89a" || string(data[:6]) == "GIF87a") {
-		return data
-	}
-	return nil
 }
 
 func newImagePreviewGIFPlayer(data []byte) *ui.VideoPlayer {
@@ -543,7 +536,7 @@ func (a *app) renderImagePreviewViewportAndCaption(c *ui.Context, args imagePrev
 		}
 		if st.size > 0 {
 			ui.Text(c, "·").FontSize(11).TextColor(args.whiteMuted).Shrink(0)
-			ui.Text(c, formatByteSize(st.size)).FontSize(11).TextColor(args.whiteMuted).
+			ui.Text(c, kit.FormatByteSize(st.size)).FontSize(11).TextColor(args.whiteMuted).
 				FontFeatures("tnum").SingleLine().Shrink(0)
 		}
 	})
@@ -646,7 +639,7 @@ func (a *app) agentImagePreviewOverlayForWindow(c *ui.Context, t *ui.Theme, p ki
 }
 
 func resolveMarkdownImageCandidatesForFS(rawURL, baseDir string, remoteFS bool) []string {
-	return resolveMarkdownMediaCandidates(rawURL, baseDir, remoteFS, isImageFileExt)
+	return resolveMarkdownMediaCandidates(rawURL, baseDir, remoteFS, kit.IsImageFileExt)
 }
 
 func decodeMarkdownImageBytes(ext string, data []byte) (ui.ImageSource, error) {
@@ -665,7 +658,7 @@ func (a *app) newMarkdownImageLoader(serverID string, localClient *kongrpc.Clien
 		}
 		if len(trimmed) >= 11 && strings.EqualFold(trimmed[:11], "data:image/") {
 			_, ext, isImg, _, data, ok := decodeAgentDataURI(trimmed)
-			if !ok || !isImg || len(data) == 0 || int64(len(data)) > filePreviewMaxImageSize {
+			if !ok || !isImg || len(data) == 0 || int64(len(data)) > kit.FilePreviewMaxImageSize {
 				return nil, os.ErrNotExist
 			}
 			return decodeMarkdownImageBytes(ext, data)
@@ -679,8 +672,8 @@ func (a *app) newMarkdownImageLoader(serverID string, localClient *kongrpc.Clien
 				return nil, os.ErrNotExist
 			}
 			for _, pth := range candidates {
-				data, totalSize, truncated, _, err := a.readNodeImageBytes(sid, pth, filePreviewMaxImageSize)
-				if err == nil && !truncated && totalSize <= filePreviewMaxImageSize && len(data) > 0 {
+				data, totalSize, truncated, _, err := a.readNodeImageBytes(sid, pth, kit.FilePreviewMaxImageSize)
+				if err == nil && !truncated && totalSize <= kit.FilePreviewMaxImageSize && len(data) > 0 {
 					return decodeMarkdownImageBytes(filepath.Ext(pth), data)
 				}
 			}
@@ -688,7 +681,7 @@ func (a *app) newMarkdownImageLoader(serverID string, localClient *kongrpc.Clien
 		}
 		for _, pth := range candidates {
 			info, err := os.Stat(pth)
-			if err != nil || info.IsDir() || info.Size() > filePreviewMaxImageSize {
+			if err != nil || info.IsDir() || info.Size() > kit.FilePreviewMaxImageSize {
 				continue
 			}
 			data, err := os.ReadFile(pth)

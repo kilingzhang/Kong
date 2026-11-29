@@ -103,7 +103,7 @@ func (a *app) renderAgentMemoryCitations(c *ui.Context, args agentMemoryCiteArgs
 	kit.ApplyTouchPressScale(c, btn, 0.95, disableMotion)
 	btn.Children(func() {
 		ui.Text(c, tx.AgentCitationsCount(count)).FontSize(citFont).FontWeight(500).TextColor(fg).SingleLine()
-		renderAgentDisclosureChevron(c, 10, 0.68, 90, fg)
+		kit.RenderDisclosureChevron(c, 10, 0.68, 90, fg)
 	})
 	serverID := a.blockWorkspaceServerIDByID(blockID)
 	now := c.Now()
@@ -248,11 +248,11 @@ func (a *app) renderAgentMemoryFile(c *ui.Context, args agentMemoryFileArgs) {
 			kit.ApplyTouchPressScale(c, row, 0.98, a.agentMotionDisabled(c))
 			row.Children(func() {
 				content()
-				renderAgentDisclosureChevron(c, 12, 0.75, 0, tones.Secondary)
+				kit.RenderDisclosureChevron(c, 12, 0.75, 0, tones.Secondary)
 			})
 			row.OnClick(func() {
 				card.open = false
-				a.openFilePreviewFromBlock(blockID, projectRoot, filePreviewTarget{
+				a.explorer().OpenFilePreviewFromBlock(blockID, projectRoot, kit.FilePreviewTarget{
 					ServerID: serverID, Path: source.Path, Line: entry.LineStart, EndLine: entry.LineEnd, PreferSource: true,
 				})
 			})
@@ -267,7 +267,7 @@ func (a *app) renderAgentMemoryFile(c *ui.Context, args agentMemoryFileArgs) {
 			ui.Text(c, entry.Note).FontSize(metaSize).TextColor(tones.Secondary).MaxLines(3)
 		}
 		switch {
-		case source.Excerpt != "" && isMarkdownFileExt(entry.Path):
+		case source.Excerpt != "" && kit.IsMarkdownFileExt(entry.Path):
 			excerpt := ui.Column(c.Key("memory-excerpt-markdown")).FillWidth().MinWidth(0).Gap(1).Padding(2, 0, 0, 0)
 			anchor := ui.Local(excerpt, "markdown-anchor", func() agentMemoryMarkdownAnchor { return agentMemoryMarkdownAnchor{} })
 			services := c.Services()
@@ -337,7 +337,7 @@ func (a *app) renderAgentMemorySession(c *ui.Context, args agentMemoryCiteArgs) 
 		kit.ApplyTouchPressScale(c, row, 0.98, a.agentMotionDisabled(c))
 		row.Children(func() {
 			ui.Text(c, title).FontSize(sessTitleSize).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0).Grow(1).Shrink(1)
-			renderAgentDisclosureChevron(c, 12, 0.75, 0, tones.Secondary)
+			kit.RenderDisclosureChevron(c, 12, 0.75, 0, tones.Secondary)
 		})
 		row.OnClick(func() {
 			card.open = false

@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/nodebridge"
+	"kong/internal/ui/explorer"
 	"kong/locales"
 	"net/url"
 	"path/filepath"
@@ -330,7 +331,7 @@ func (a *app) renderRightPanelBrowserSurface(c *ui.Context, rc *rightPanelRender
 
 func (a *app) renderRightPanelFilesSurface(c *ui.Context, rc *rightPanelRenderCtx, subBlk *UIBlock) {
 	t, p, tones, surf, tx, fadeContent := rc.t, rc.p, rc.tones, rc.surf, rc.tx, rc.flags.fadeContent
-	root := a.explorerRoot(subBlk)
+	root := a.explorer().ExplorerRoot(subBlk.ID)
 	rootLabel := pathfmt.ShortenHome(root)
 	if a.useTouchUI(c) {
 		if proj, ok := a.agentPaneProject(subBlk); ok && strings.TrimSpace(proj.Name) != "" {
@@ -372,13 +373,13 @@ func (a *app) renderRightPanelFilesSurface(c *ui.Context, rc *rightPanelRenderCt
 			refBtn.Background(p.Hover)
 		}
 		refBtn.Children(func() { kit.RefreshIcon.ActionView(c, tones.Secondary) })
-		refBtn.OnClick(func() { a.refreshExplorerPane(subBlk.ID) })
+		refBtn.OnClick(func() { a.explorer().RefreshExplorerPane(subBlk.ID) })
 	})
 	if surf.HeaderHairline.A > 0 {
 		ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(surf.HeaderHairline)
 	}
 	ui.Column(c.Key("rp-files-tree-" + subBlk.ID)).Grow(1).FillWidth().MinWidth(0).MinHeight(0).Children(func() {
-		a.renderExplorerBlock(c, t, p, kit.Metrics(a.density == 1), subBlk, fadeContent)
+		a.explorer().RenderExplorerBlock(c, explorer.RenderExplorerOpts{Theme: t, Palette: p, Metrics: kit.Metrics(a.density == 1), BlockID: subBlk.ID, FadeContent: fadeContent})
 	})
 }
 
@@ -416,18 +417,18 @@ func (a *app) renderRightPanelSinglePRSurface(c *ui.Context, rc *rightPanelRende
 		target = rp.prOut.CurrentPR
 	}
 	if target == nil {
-		a.renderFilePreviewEmptyCard(c, p, tx, kit.WSPullRequestIcon, tx.RpDisabledNoBranchPR(), "", nil)
+		kit.RenderFilePreviewEmptyCard(c, p, kit.WSPullRequestIcon, tx.RpDisabledNoBranchPR(), "", nil)
 		return
 	}
 	pr := *target
 	s.Title = fmt.Sprintf("PR #%d", pr.Number)
 	ui.Scroll(c.Key("rp-pr-scroll-"+s.ID)).Fill().TrackScroll(&rp.prScroll).ScrollbarAxes(false, true).Children(func() {
 		prCol := ui.Column(c.Key("rp-pr-col-" + s.ID)).FillWidth().Padding(16).Gap(10).Selectable()
-		a.attachPanelSelectable(c, rpID, textSelectionSource{Kind: "pr"}, prCol)
+		a.attachPanelSelectable(c, rpID, kit.TextSelectionSource{Kind: "pr"}, prCol)
 		prCol.Children(func() {
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 				stLabel, stBg, stFg := prStateBadgeColors(p, tx, pr)
-				agentReqPillBadge(c, stBg, ui.Color{}, stFg, stLabel, false)
+				kit.AgentReqPillBadge(c, stBg, ui.Color{}, stFg, stLabel, false)
 				ui.Text(c, fmt.Sprintf("#%d", pr.Number)).Font(a.monoFontFamily()).FontSize(12).TextColor(tones.Secondary).SingleLine()
 				ui.Box(c).Grow(1)
 				if pr.URL != "" {
@@ -472,7 +473,7 @@ func (a *app) renderRightPanelLinkedPRsSurface(c *ui.Context, rc *rightPanelRend
 		return
 	}
 	if len(rp.prOut.PullRequests) == 0 {
-		a.renderFilePreviewEmptyCard(c, p, tx, kit.RpLinkedPRIcon, tx.RpDisabledNoLinkedPRs(), "", nil)
+		kit.RenderFilePreviewEmptyCard(c, p, kit.RpLinkedPRIcon, tx.RpDisabledNoLinkedPRs(), "", nil)
 		return
 	}
 	anchorID := rpID
@@ -497,7 +498,7 @@ func (a *app) renderRightPanelLinkedPRsSurface(c *ui.Context, rc *rightPanelRend
 						ui.Text(c, fmt.Sprintf("#%d · %s → %s", pr.Number, pr.HeadRefName, pr.BaseRefName)).
 							Font(a.monoFontFamily()).FontSize(11).TextColor(tones.Tertiary).SingleLine().Ellipsis("…")
 					})
-					agentReqPillBadge(c, stBg, ui.Color{}, stFg, stLabel, false)
+					kit.AgentReqPillBadge(c, stBg, ui.Color{}, stFg, stLabel, false)
 				})
 				row.OnClick(func() {
 					a.openRightPanelSurface(anchorID, rpKindPR, strconv.Itoa(pr.Number))
@@ -528,7 +529,7 @@ func (a *app) renderRightPanelRemoteDesktopSurface(c *ui.Context, rc *rightPanel
 	if ownerChat != nil {
 		anchorID = ownerChat.ID
 	}
-	a.renderFilePreviewEmptyCard(c, p, tx, kit.WSRemoteDesktopIcon, tx.RpSurfaceRemoteDesktop(), tx.RemoteDesktopSessionTooltip(), func() {
+	kit.RenderFilePreviewEmptyCard(c, p, kit.WSRemoteDesktopIcon, tx.RpSurfaceRemoteDesktop(), tx.RemoteDesktopSessionTooltip(), func() {
 		kit.SettingsPrimaryButton(c, "rp-rd-reopen-"+rpID, p, tx.RemoteRetry()).OnClick(func() {
 			a.openRightPanelSurface(anchorID, rpKindRemoteDesktop, "")
 		})

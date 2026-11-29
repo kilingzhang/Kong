@@ -488,7 +488,7 @@ func (a *app) renderMobileOutboxItems(
 							}
 							icon := kit.FileImageIcon
 							if strings.HasPrefix(strings.ToLower(m.MimeType), "audio/") || agentIsAudioPath(m.Path) {
-								icon = agentAudioWaveIcon
+								icon = kit.AudioWaveIcon
 							}
 							ui.Row(c.Key(fmt.Sprintf("outbox-media-%s-%d", item.ID, idx))).
 								Padding(2, 7).Radius(999).Gap(4).AlignItems(ui.Center).

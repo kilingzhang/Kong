@@ -194,8 +194,7 @@ func (a *app) isMediaScrubberPreview(blk *UIBlock) bool {
 	if a == nil || blk == nil || blk.Kind != blockKindFilePreview {
 		return false
 	}
-	fp := a.ensureFilePreviewPane(blk.ID)
-	return fp != nil && (fp.kind == fileKindAudio || fp.kind == fileKindVideo)
+	return a.explorer().IsMediaScrubberPreview(blk.ID)
 }
 
 func (a *app) triggerSidebarPullRefresh() {

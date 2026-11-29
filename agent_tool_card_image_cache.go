@@ -11,6 +11,7 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
 	"os"
 	"path/filepath"
 	"strings"
@@ -42,7 +43,7 @@ func decodeAgentThumbBytes(ext string, data []byte, totalSize int64, hash [32]by
 		loaded:      true,
 		ok:          true,
 		src:         src,
-		gifData:     imagePreviewGIFData(data),
+		gifData:     kit.ImagePreviewGIFData(data),
 		w:           int(w + 0.5),
 		h:           int(h + 0.5),
 		size:        totalSize,
@@ -86,7 +87,7 @@ func (a *app) readRemoteImageDiskCache(sid, remotePath string) ([]byte, bool) {
 		return nil, false
 	}
 	info, err := os.Stat(p)
-	if err != nil || info.IsDir() || info.Size() <= 0 || info.Size() > filePreviewMaxImageSize {
+	if err != nil || info.IsDir() || info.Size() <= 0 || info.Size() > kit.FilePreviewMaxImageSize {
 		return nil, false
 	}
 	data, err := os.ReadFile(p)
@@ -99,7 +100,7 @@ func (a *app) readRemoteImageDiskCache(sid, remotePath string) ([]byte, bool) {
 }
 
 func (a *app) writeRemoteImageDiskCache(sid, remotePath string, data []byte) {
-	if len(data) == 0 || int64(len(data)) > filePreviewMaxImageSize {
+	if len(data) == 0 || int64(len(data)) > kit.FilePreviewMaxImageSize {
 		return
 	}
 	dir := a.remoteImageDiskCacheDir()
@@ -128,7 +129,7 @@ func (a *app) writeRemoteImageDiskCache(sid, remotePath string, data []byte) {
 		_ = os.Remove(tmpPath)
 		return
 	}
-	pruneRemoteMediaCache(dir, p, remoteImageDiskCacheMaxBytes, remoteImageDiskCacheMaxFiles)
+	kit.PruneRemoteMediaCache(dir, p, remoteImageDiskCacheMaxBytes, remoteImageDiskCacheMaxFiles)
 }
 
 func isKongdNotFoundErr(err error) bool {
@@ -174,7 +175,7 @@ func (a *app) readNodeImagePreviewBytes(serverID, path string, maxBytes int64, p
 	if preferPreview && gwCli != nil {
 		prevCtx, prevCancel := context.WithTimeout(context.Background(), 25*time.Second)
 		var prevBuf bytes.Buffer
-		cw := &cappedMediaWriter{dst: &prevBuf, limit: maxBytes}
+		cw := &kit.CappedMediaWriter{Dst: &prevBuf, Limit: maxBytes}
 		meta, unsupported, prevErr := gwCli.DownloadNodeImagePreview(prevCtx, nodeID, path, remoteImagePreviewMaxDim, remoteImagePreviewQuality, cw)
 		prevCancel()
 		if prevErr == nil && prevBuf.Len() > 0 {
@@ -198,7 +199,7 @@ func (a *app) readNodeImagePreviewBytes(serverID, path string, maxBytes int64, p
 	if gwCli != nil {
 		dlCtx, dlCancel := context.WithTimeout(context.Background(), 25*time.Second)
 		var dlBuf bytes.Buffer
-		dlCW := &cappedMediaWriter{dst: &dlBuf, limit: maxBytes}
+		dlCW := &kit.CappedMediaWriter{Dst: &dlBuf, Limit: maxBytes}
 		n, dlErr := gwCli.DownloadNodeFileStream(dlCtx, nodeID, path, dlCW)
 		dlCancel()
 		if dlErr == nil && n > 0 {
@@ -247,9 +248,9 @@ func (a *app) readAgentThumbCandidates(sid string, remoteFS, allowLocalFallback,
 			}
 		}
 		for _, pth := range candidates {
-			res, err := a.readNodeImagePreviewBytes(sid, pth, filePreviewMaxImageSize, true)
+			res, err := a.readNodeImagePreviewBytes(sid, pth, kit.FilePreviewMaxImageSize, true)
 			if err == nil {
-				if res.truncated || len(res.data) == 0 || (!res.isPreview && res.totalSize > filePreviewMaxImageSize) {
+				if res.truncated || len(res.data) == 0 || (!res.isPreview && res.totalSize > kit.FilePreviewMaxImageSize) {
 					return agentThumbReadResult{found: true, tooLarge: true, totalSize: res.totalSize}
 				}
 				if a != nil && a.winLifecycle.runtimeReady {
@@ -314,7 +315,7 @@ func (a *app) readAgentThumbCandidates(sid string, remoteFS, allowLocalFallback,
 		if err != nil || info.IsDir() {
 			continue
 		}
-		if info.Size() > filePreviewMaxImageSize {
+		if info.Size() > kit.FilePreviewMaxImageSize {
 			return agentThumbReadResult{found: true, tooLarge: true, totalSize: info.Size()}
 		}
 		data, err := os.ReadFile(pth)
@@ -440,7 +441,7 @@ func (a *app) agentRevalidateImageCandidates(sid string, allowLocalFallback bool
 }
 
 type agentImageView struct {
-	target filePreviewTarget
+	target kit.FilePreviewTarget
 	thumb  *agentThumbEntry
 	// A viewed image is a timeline record. Keep the last successful decode
 	// when revalidation finds that the tool's temporary file was removed.
@@ -464,7 +465,7 @@ func (a *app) loadAgentImageView(step ui.Element, blockID, projectRoot string, i
 	// outlive the shared cache's entries without repeatedly decoding them.
 	key := struct{ serverID, root, path string }{serverID, projectRoot, path}
 	view := ui.Local(step, key, func() agentImageView {
-		target, _ := parseFilePreviewTarget(path, projectRoot)
+		target, _ := kit.ParseFilePreviewTarget(path, projectRoot)
 		return agentImageView{target: target}
 	})
 	if load && view.target.Path != "" {

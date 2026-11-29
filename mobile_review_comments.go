@@ -46,28 +46,28 @@ func gitReviewScopeKey(serverID, rootPath string) string {
 	return normalizeServerID(serverID) + "::" + strings.TrimSpace(rootPath)
 }
 
-func diffRowLineAndSide(row agentDiffRow) (line int, side string) {
-	switch row.kind {
+func diffRowLineAndSide(row kit.DiffRow) (line int, side string) {
+	switch row.Kind {
 	case "del":
-		if row.oldLine > 0 {
-			return row.oldLine, "old"
+		if row.OldLine > 0 {
+			return row.OldLine, "old"
 		}
 	case "add":
-		if row.newLine > 0 {
-			return row.newLine, "new"
+		if row.NewLine > 0 {
+			return row.NewLine, "new"
 		}
 	default:
-		if row.newLine > 0 {
-			return row.newLine, "context"
+		if row.NewLine > 0 {
+			return row.NewLine, "context"
 		}
-		if row.oldLine > 0 {
-			return row.oldLine, "old"
+		if row.OldLine > 0 {
+			return row.OldLine, "old"
 		}
 	}
-	if row.newLine > 0 {
-		return row.newLine, "new"
+	if row.NewLine > 0 {
+		return row.NewLine, "new"
 	}
-	return row.oldLine, "old"
+	return row.OldLine, "old"
 }
 
 func (a *app) reviewCommentsForScope(scopeKey string) []diffReviewComment {
@@ -83,7 +83,7 @@ func (a *app) reviewCommentsForScope(scopeKey string) []diffReviewComment {
 	return out
 }
 
-func (a *app) isDiffRowInReviewRange(scopeKey, filePath string, row agentDiffRow) bool {
+func (a *app) isDiffRowInReviewRange(scopeKey, filePath string, row kit.DiffRow) bool {
 	if a == nil || len(a.agent.mediaModals.reviewComments.comments) == 0 {
 		return false
 	}
@@ -102,15 +102,15 @@ func (a *app) isDiffRowInReviewRange(scopeKey, filePath string, row agentDiffRow
 			}
 			continue
 		}
-		if (row.newLine >= cm.StartLine && row.newLine <= cm.EndLine) ||
-			(row.oldLine >= cm.StartLine && row.oldLine <= cm.EndLine) {
+		if (row.NewLine >= cm.StartLine && row.NewLine <= cm.EndLine) ||
+			(row.OldLine >= cm.StartLine && row.OldLine <= cm.EndLine) {
 			return true
 		}
 	}
 	return false
 }
 
-func (a *app) reviewCommentsForRow(scopeKey, filePath string, row agentDiffRow, rendered map[string]bool) []diffReviewComment {
+func (a *app) reviewCommentsForRow(scopeKey, filePath string, row kit.DiffRow, rendered map[string]bool) []diffReviewComment {
 	if a == nil || len(a.agent.mediaModals.reviewComments.comments) == 0 {
 		return nil
 	}
@@ -124,7 +124,7 @@ func (a *app) reviewCommentsForRow(scopeKey, filePath string, row agentDiffRow, 
 			continue
 		}
 		exactMatch := cm.EndLine == line && cm.Side == side
-		crossSideRangeMatch := cm.EndLine > cm.StartLine && (row.newLine == cm.EndLine || row.oldLine == cm.EndLine)
+		crossSideRangeMatch := cm.EndLine > cm.StartLine && (row.NewLine == cm.EndLine || row.OldLine == cm.EndLine)
 		if exactMatch || crossSideRangeMatch {
 			rendered[cm.ID] = true
 			out = append(out, cm)
@@ -152,7 +152,7 @@ type diffRowCommentsArgs struct {
 	scopeKey      string
 	filePath      string
 	maxLine       int
-	row           agentDiffRow
+	row           kit.DiffRow
 	rendered      map[string]bool
 	disableMotion bool
 }
@@ -355,7 +355,7 @@ func (a *app) renderDiffRowInlineComments(c *ui.Context, args diffRowCommentsArg
 			ui.Column(c).Grow(1).MinWidth(0).Padding(8, 10).Radius(10).Gap(4).
 				Background(p.AccentContainer.Alpha(0.32)).Border(0.75, p.Accent.Alpha(0.38)).Children(func() {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
-					agentReqPillBadge(c, p.AccentContainer, ui.Color{}, p.AccentOnContainer, diffReviewLineRangeLabel(item.StartLine, item.EndLine), false)
+					kit.AgentReqPillBadge(c, p.AccentContainer, ui.Color{}, p.AccentOnContainer, diffReviewLineRangeLabel(item.StartLine, item.EndLine), false)
 					ui.Box(c).Grow(1)
 					editBtn := ui.ButtonBase(c.Key("diff-rc-edit-"+item.ID)).MinHeight(a.touchControlSize(c, 22)).
 						Padding(0, 7).Radius(6).Center().Label(tx.MobileOutboxEdit())
@@ -408,7 +408,7 @@ func (a *app) renderDiffReviewBottomBar(
 	}
 	ui.Row(c.Key("diff-review-bar-"+blk.ID)).FillWidth().Padding(8, 12, padBot, 12).Gap(8).
 		AlignItems(ui.Center).Background(p.SurfaceRaised).BorderWidth(0.5, 0, 0, 0).BorderColor(p.Border).Shrink(0).Children(func() {
-		agentReqPillBadge(c, p.AccentContainer, ui.Color{}, p.AccentOnContainer, tx.GitReviewCommentCount(len(comments)), false)
+		kit.AgentReqPillBadge(c, p.AccentContainer, ui.Color{}, p.AccentOnContainer, tx.GitReviewCommentCount(len(comments)), false)
 		ui.Box(c).Grow(1)
 		clearBtn := ui.ButtonBase(c.Key("diff-review-clear-"+blk.ID)).MinHeight(a.touchControlSize(c, 28)).
 			Padding(0, 10).Radius(8).Center().Label(tx.GitReviewClearComments())
@@ -468,7 +468,7 @@ func (a *app) renderDiffReviewEditorModal(c *ui.Context, p kit.Palette, tones ag
 		panel.Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 				ui.Text(c, tx.GitReviewAddCommentTitle()).FontSize(15).FontWeight(600).TextColor(p.Text).Grow(1).MinWidth(0)
-				agentReqPillBadge(c, p.AccentContainer, ui.Color{}, p.AccentOnContainer, diffReviewLineRangeLabel(st.editorStart, st.editorEnd), false)
+				kit.AgentReqPillBadge(c, p.AccentContainer, ui.Color{}, p.AccentOnContainer, diffReviewLineRangeLabel(st.editorStart, st.editorEnd), false)
 			})
 			ui.Text(c, st.editorFile).Font(a.monoFontFamily()).FontSize(11.5).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
 			if st.editorSnippet != "" {

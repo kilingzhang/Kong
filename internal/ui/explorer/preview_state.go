@@ -1,0 +1,102 @@
+package explorer
+
+import (
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
+	"kong/internal/ui/kit"
+	"time"
+)
+
+type fpMarkdownViewState struct {
+	mdPreviewMode       bool
+	mdOptsLightPlain    *markdown.Options
+	mdOptsDarkPlain     *markdown.Options
+	mdOptsLightKey      filePreviewMDOptsKey
+	mdOptsDarkKey       filePreviewMDOptsKey
+	mdOptsLightPlainKey filePreviewMDOptsKey
+	mdOptsDarkPlainKey  filePreviewMDOptsKey
+	mdOptsServerID      string
+	mdOptsPath          string
+	mdCodeLinkCache     map[string]filePreviewCodeLinkEntry
+	mdCodeLinkRoot      string
+	mdCodeLinkProjRoot  string
+	mdCodeLinkServerID  string
+	mdCodeLinkRemoteFS  bool
+	mdCodeLinkLoadGen   uint64
+	mdVirtual           mdVirtualDoc
+	mdAnchor            string
+	mdAnchorVer         uint64
+	mdScroll            ui.ScrollState
+}
+
+type fpStructuredViewState struct {
+	csvData               *csvPreviewData
+	csvPath               string
+	csvPreviewMode        bool
+	csvList               ui.ListState
+	csvSort               ui.SortOrder
+	csvSortApplied        ui.SortOrder
+	csvSortAppliedOK      bool
+	csvSelected           int
+	csvSelection          ui.Selection[int]
+	htmlPreviewMode       bool
+	structuredPreviewMode bool
+	structuredPath        string
+	jsonlData             *jsonlPreviewData
+	jsonlUI               jsonlUIState
+	notebookData          *notebookPreviewData
+	notebookUI            notebookUIState
+	patchData             *kit.PatchPreviewData
+	patchUI               patchUIState
+	sqliteData            *sqlitePreviewData
+	sqliteUI              sqliteUIState
+	configData            *configPreviewData
+	configUI              configUIState
+	envData               *envPreviewData
+	envUI                 envUIState
+	docView               *mygo.WebView
+	docErr                string
+}
+
+type fpMediaViewState struct {
+	videoPlayer     *ui.VideoPlayer
+	mobileVideo     mobileVideoPreviewState
+	localMediaPath  string
+	videoPath       string
+	videoModTime    time.Time
+	videoErr        string
+	videoMuted      bool
+	videoLoop       bool
+	imgSrc          ui.ImageSource
+	imgGIF          []byte
+	imgW            int
+	imgH            int
+	imgHash         [32]byte
+	hasImgHash      bool
+	imgViewport     ui.Handle
+	entrancePending bool
+	entranceAt      time.Time
+}
+
+type fpDiffViewState struct {
+	diffRaw        string
+	diffKind       string
+	diffMovePath   string
+	diffAdditions  int
+	diffDeletions  int
+	diffRows       []kit.DiffRow
+	diffHasHunks   bool
+	diffMaxLine    int
+	diffCopyText   string
+	diffHasPayload bool
+	diffViewMode   bool
+	diffScroll     ui.ScrollState
+	diffCopiedAt   time.Time
+	diffRowH       float32
+	diffSpansDark  bool
+	diffSpansRows  int
+	diffSpansRaw   string
+	diffSpansPath  string
+	diffSpansCache [][]ui.Span
+}

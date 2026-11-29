@@ -1,7 +1,6 @@
 package main
 
 import (
-	"github.com/egoist/mygo/ui"
 	"kong/internal/ui/kit"
 	"kong/locales"
 	"path/filepath"
@@ -514,31 +513,6 @@ func (a *app) windowTabMeta(tx locales.Messages, w *WorkspaceWindow) (string, ki
 		return tx.LayoutTabPrefix(w.Index), kit.WorkspaceIcon
 	}
 	return tx.AgentPaneTitle(), kit.WorkspaceIcon
-}
-
-// leafAction is the icon-only control in a pane header. the reference app keeps these
-// quiet until hover, so the header reads as a title rather than a toolbar.
-func leafAction(c *ui.Context, p kit.Palette, tone ui.Color, key string, icon kit.IconRef, label string, action func()) {
-	size := float32(24)
-	radius := float32(6)
-	if kit.UsesTouchControls(c) {
-		size = 40
-		radius = 8
-	}
-	b := ui.ButtonBase(c.Key(key)).Size(size, size).Shrink(0).Radius(radius).Center().Label(label).Tooltip(label)
-	if b.Pressed() {
-		b.Background(p.Pressed)
-	} else if kit.TouchHover(c, b) {
-		b.Background(p.Hover)
-	}
-	kit.ApplyTouchPressScale(c, b, 0.92, c.Preferences().ReduceMotion)
-	b.Children(func() { icon.ActionView(c, tone) })
-	b.OnClick(func() {
-		kit.PlayTouchHapticSelection(c)
-		if action != nil {
-			action()
-		}
-	})
 }
 
 func (a *app) ensureSecondaryInspectorVisible(win *WorkspaceWindow, tiledIDs []string, primaryID string) {

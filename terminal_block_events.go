@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/egoist/mygo"
+	"kong/internal/ui/kit"
 	"strings"
 	"time"
 
@@ -233,11 +234,11 @@ func (a *app) openTerminalLink(blockID, link string) bool {
 	if baseDir == "" && blk != nil {
 		baseDir = a.terminalBlockCwd(blk)
 	}
-	target, ok := parseFilePreviewTarget(link, baseDir)
+	target, ok := kit.ParseFilePreviewTarget(link, baseDir)
 	if !ok {
 		return false
 	}
-	a.openFilePreviewFromBlock(blockID, baseDir, target)
+	a.explorer().OpenFilePreviewFromBlock(blockID, baseDir, target)
 	return true
 }
 

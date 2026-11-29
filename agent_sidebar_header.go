@@ -27,23 +27,6 @@ func formatSidebarDuration(tx locales.Messages, elapsed time.Duration) string {
 	return tx.SidebarDurationHoursMinutes(strconv.Itoa(hours), strconv.Itoa(mins%60))
 }
 
-func formatSidebarRelativeAge(tx locales.Messages, now time.Time, tsMs int64) string {
-	if tsMs <= 0 {
-		return tx.SidebarRelativeNow()
-	}
-	d := now.Sub(time.UnixMilli(tsMs))
-	if d < time.Minute {
-		return tx.SidebarRelativeNow()
-	}
-	if d < time.Hour {
-		return tx.SidebarRelativeMinutes(strconv.Itoa(int(d.Minutes())))
-	}
-	if d < 24*time.Hour {
-		return tx.SidebarRelativeHours(strconv.Itoa(int(d.Hours())))
-	}
-	return tx.SidebarRelativeDays(strconv.Itoa(int(d.Hours() / 24)))
-}
-
 func (a *app) sidebarChromeIconTone(t *ui.Theme, p kit.Palette, active bool) ui.Color {
 	if active {
 		return p.Text

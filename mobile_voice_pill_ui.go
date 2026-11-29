@@ -79,7 +79,7 @@ func formatVoiceRecordingClock(elapsed time.Duration) (text string, urgency int)
 		}
 		return fmt.Sprintf("-%d:%02d", sec/60, sec%60), 1
 	}
-	return agentFormatAudioClock(elapsed), 0
+	return kit.FormatAudioClock(elapsed), 0
 }
 
 // renderVoiceBusySpinner draws a crisp high-contrast circular dot-orbit spinner
@@ -194,7 +194,7 @@ func (a *app) renderMobileDictationToolbar(c *ui.Context, args agentComposerDeck
 			ui.Row(c.Key("voice-dictate-transcribing-" + blk.ID)).Grow(1).MinWidth(0).AlignItems(ui.Center).Justify(ui.Center).Gap(8).Children(func() {
 				ui.Text(c, tx.AgentVoiceTranscribing()).FontSize(13).FontWeight(500).TextColor(tones.Secondary).SingleLine()
 				if a.agent.mediaModals.voice.dictationElapsed > 0 {
-					ui.Text(c, agentFormatAudioClock(a.agent.mediaModals.voice.dictationElapsed)).FontSize(12).FontWeight(500).
+					ui.Text(c, kit.FormatAudioClock(a.agent.mediaModals.voice.dictationElapsed)).FontSize(12).FontWeight(500).
 						FontFeatures("tnum").TextColor(tones.Tertiary).SingleLine().Shrink(0)
 				}
 			})

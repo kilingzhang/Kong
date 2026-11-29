@@ -127,8 +127,6 @@ func newApp() *app {
 			notices: notificationRuntime{previewPos: -1},
 		},
 		paneMaps: appWorkspacePaneMaps{
-			filePreviews:         make(map[string]*filePreviewPane),
-			explorers:            make(map[string]*explorerPane),
 			gitChanges:           make(map[string]*gitChangesPane),
 			rightPanels:          make(map[string]*rightPanelPane),
 			hiddenRightPanels:    make(map[string]*hiddenRightPanel),
@@ -159,8 +157,8 @@ func (a *app) deletePaneBlock(blockID string) {
 			}
 		}
 	}
-	a.destroyFilePreviewPane(blockID)
-	a.destroyExplorerPane(blockID)
+	a.explorer().DestroyFilePreviewPane(blockID)
+	a.explorer().DestroyExplorerPane(blockID)
 	a.destroyGitChangesPane(blockID)
 	a.destroyRightPanelPane(blockID)
 	a.destroyPanelSelection(blockID)

@@ -46,11 +46,11 @@ func (a *app) renderAgentStickySectionHeader(c *ui.Context, args agentStickySect
 			Gap(6).AlignItems(ui.Center).FillWidth().MinWidth(0).Children(func() {
 			switch ent.kindTag {
 			case "add":
-				renderToolCardBadge(c, p.SuccessContainer, ui.Color{}, p.SuccessOnContainer, tx.AgentToolDiffAdded(), false)
+				kit.RenderToolCardBadge(c, p.SuccessContainer, ui.Color{}, p.SuccessOnContainer, tx.AgentToolDiffAdded(), false)
 			case "delete":
-				renderToolCardBadge(c, p.DangerContainer, ui.Color{}, p.DangerOnContainer, tx.AgentToolDiffDeleted(), false)
+				kit.RenderToolCardBadge(c, p.DangerContainer, ui.Color{}, p.DangerOnContainer, tx.AgentToolDiffDeleted(), false)
 			case "move":
-				renderToolCardBadge(c, p.InfoContainer, ui.Color{}, p.InfoOnContainer, tx.AgentToolDiffMoved(), false)
+				kit.RenderToolCardBadge(c, p.InfoContainer, ui.Color{}, p.InfoOnContainer, tx.AgentToolDiffMoved(), false)
 			}
 
 			monoFont := a.monoFontFamily()
@@ -90,7 +90,7 @@ func (a *app) renderAgentStickySectionHeader(c *ui.Context, args agentStickySect
 				}
 				fBtn.Children(func() { drawFile(fBtn.Hovered()) })
 				fBtn.OnClick(func() {
-					a.openFilePreviewFromBlock(blockID, projectRoot, ent.target)
+					a.explorer().OpenFilePreviewFromBlock(blockID, projectRoot, ent.target)
 					services.Invalidate()
 				})
 			} else {
@@ -477,7 +477,7 @@ func parseSearchOutputLine(raw, defaultFile string) agentSearchLine {
 	}
 	leftTrimmed := strings.TrimLeft(raw, " \t")
 	if c1 := strings.IndexByte(leftTrimmed, ':'); c1 > 0 {
-		if num, ok := parsePositiveInt(leftTrimmed[:c1]); ok {
+		if num, ok := kit.ParsePositiveInt(leftTrimmed[:c1]); ok {
 			return agentSearchLine{
 				file:    defaultFile,
 				line:    num,
@@ -492,7 +492,7 @@ func parseSearchOutputLine(raw, defaultFile string) agentSearchLine {
 		if !strings.ContainsAny(candPath, " \t\"'`()[]{}") && (strings.Contains(candPath, ".") || strings.Contains(candPath, "/")) {
 			rest := leftTrimmed[c1+1:]
 			if c2 := strings.IndexByte(rest, ':'); c2 > 0 {
-				if num, ok := parsePositiveInt(rest[:c2]); ok {
+				if num, ok := kit.ParsePositiveInt(rest[:c2]); ok {
 					return agentSearchLine{
 						file:            candPath,
 						line:            num,
@@ -595,7 +595,7 @@ func (a *app) prepareAgentSearchCard(c *ui.Context, args agentToolCardPrepArgs) 
 	t, p, tones, ct, tx, blockID, sv, projectRoot, item, act, showFullBody :=
 		args.t, args.p, args.tones, args.ct, args.tx, args.blockID, args.sv, args.projectRoot, args.item, args.primaryAct, args.showFullBody
 	cmd := strings.TrimSpace(agentproto.UnwrapShellCommand(item.Command))
-	rawLines := agentSplitLines(item.Output)
+	rawLines := kit.SplitLines(item.Output)
 	defaultFiles := extractSearchDefaultFiles(cmd, item.Actions)
 	if len(defaultFiles) == 0 && act != nil && strings.TrimSpace(act.Path) != "" {
 		if ext := filepath.Ext(strings.TrimSpace(act.Path)); ext != "" {
@@ -613,12 +613,12 @@ func (a *app) prepareAgentSearchCard(c *ui.Context, args agentToolCardPrepArgs) 
 
 	headerTitle := ""
 	if act != nil {
-		headerTitle = firstNonEmpty(act.Query, agentRelPath(projectRoot, act.Path))
+		headerTitle = kit.FirstNonEmptyString(act.Query, kit.RelPath(projectRoot, act.Path))
 	}
 	if headerTitle == "" {
 		headerTitle = firstSingleLine(cmd)
 	}
-	copyPayload := firstNonEmpty(strings.TrimRight(item.Output, "\r\n"), cmd)
+	copyPayload := kit.FirstNonEmptyString(strings.TrimRight(item.Output, "\r\n"), cmd)
 	copyTip := tx.AgentCopyOutput()
 	if strings.TrimSpace(item.Output) == "" {
 		copyTip = tx.AgentCopyCommand()
@@ -640,7 +640,7 @@ func (a *app) prepareAgentSearchCard(c *ui.Context, args agentToolCardPrepArgs) 
 	}
 
 	rc := agentSearchRenderCtx{
-		t: t, p: p, tones: tones, ct: ct, tx: tx, edTheme: appEditorTheme(t, p),
+		t: t, p: p, tones: tones, ct: ct, tx: tx, edTheme: kit.AppEditorTheme(t, p),
 		blockID: blockID, sv: sv, projectRoot: projectRoot, item: item,
 		parsed: parsed, fullSections: fullSections, navEntries: navEntries,
 		cmd: cmd, headerTitle: headerTitle, copyPayload: copyPayload, copyTip: copyTip, win: win,

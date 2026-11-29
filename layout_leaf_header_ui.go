@@ -409,7 +409,7 @@ func (a *app) renderLeafHeaderTitleRow(c *ui.Context, hc *leafHeaderCtx, proj ag
 			// that its old in-content header used.
 			kit.ExplorerIcon.StandardView(c, p.Accent).Shrink(0)
 			explorerTitle := ui.Text(c, a.blockTitle(tx, blk)).FontSize(12.5).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-			if root := a.explorerRoot(blk); root != "" {
+			if root := a.explorer().ExplorerRoot(blk.ID); root != "" {
 				explorerTitle.Tooltip(pathfmt.ShortenHome(root))
 			}
 		} else if blk.Kind == blockKindFilePreview || blk.Kind == blockKindGitChanges || blk.SessionID != "" {
@@ -421,10 +421,10 @@ func (a *app) renderLeafHeaderTitleRow(c *ui.Context, hc *leafHeaderCtx, proj ag
 			a.renderCreationHeaderStatusPill(c, creationHeaderStatusPillArgs{t: t, p: p, m: m, tx: tx, blk: blk, pv: creationPV, hdrLayout: creationHdr})
 		}
 		if blk.Kind == blockKindFilePreview {
-			if fp := a.paneMaps.filePreviews[blk.ID]; fp != nil && fp.targetLine > 0 {
-				lineTag := ":" + strconv.Itoa(fp.targetLine)
-				if fp.targetEndLine > fp.targetLine {
-					lineTag += "-" + strconv.Itoa(fp.targetEndLine)
+			if snap, ok := a.explorer().PreviewSnapshot(blk.ID); ok && snap.TargetLine > 0 {
+				lineTag := ":" + strconv.Itoa(snap.TargetLine)
+				if snap.TargetEndLine > snap.TargetLine {
+					lineTag += "-" + strconv.Itoa(snap.TargetEndLine)
 				}
 				ui.Text(c, lineTag).FontSize(m.CaptionFont).TextColor(p.Muted).FontFeatures("tnum").SingleLine().Shrink(0)
 			}
@@ -452,9 +452,9 @@ func (a *app) renderLeafHeaderRightChrome(c *ui.Context, hdr ui.Element, hc *lea
 				diffBtn := ui.ButtonBase(c.Key("turn-diff-hdr-"+blk.ID)).
 					Height(22).Padding(0, 9).Radius(11).Gap(4).
 					AlignItems(ui.Center).Justify(ui.Center).Label(diffLbl).Shrink(0)
-				stylePillControl(c, diffBtn, p.Accent, false, a.pillMotionDisabled(c), false)
+				kit.StylePillControl(c, diffBtn, p.Accent, false, a.pillMotionDisabled(c), false)
 				diffBtn.Children(func() {
-					agentDiffIcon.StandardView(c, p.Accent).Shrink(0)
+					kit.DiffIcon.StandardView(c, p.Accent).Shrink(0)
 					ui.Text(c, diffLbl).FontSize(max(10.5, m.CaptionFont)).FontWeight(500).TextColor(p.Accent).SingleLine()
 				})
 				diffBtn.OnClick(func() {
@@ -467,8 +467,8 @@ func (a *app) renderLeafHeaderRightChrome(c *ui.Context, hdr ui.Element, hc *lea
 	explorerChrome := false
 	explorerRootPath := ""
 	if blk.Kind == blockKindExplorer {
-		explorerRootPath = a.explorerRoot(blk)
-		explorerChrome = a.explorerHeaderChromeVisible(blk, explorerRootPath)
+		explorerRootPath = a.explorer().ExplorerRoot(blk.ID)
+		explorerChrome = a.explorer().ExplorerHeaderChromeVisible(blk.ID)
 	}
 	if !showHeaderActions && !explorerChrome && !wsPopoverOpen {
 		return
@@ -497,7 +497,7 @@ func (a *app) renderLeafHeaderRightChrome(c *ui.Context, hdr ui.Element, hc *lea
 			overflow = append(overflow, paneOverflowAction{label: label, run: run})
 			return
 		}
-		leafAction(c, p, color, key, icon, label, run)
+		kit.LeafAction(c, p, color, key, icon, label, run)
 	}
 	renderActions := func() {
 		a.renderLeafPaneActionItems(c, hc, explorerChrome, explorerRootPath, &overflow, addAction)
@@ -642,9 +642,9 @@ func (a *app) renderLeafPaneActionItems(
 			c.Services().Invalidate()
 		})
 		addAction(p.Muted, "explorer-refresh-"+blk.ID, kit.RefreshIcon, tx.ExplorerRefresh(), func() {
-			a.refreshExplorerPane(blk.ID)
+			a.explorer().RefreshExplorerPane(blk.ID)
 		})
-		if a.canOpenInLocalHostShell(a.explorerServerID(blk)) {
+		if a.canOpenInLocalHostShell(a.explorer().ExplorerServerID(blk.ID)) {
 			addAction(p.Muted, "explorer-reveal-"+blk.ID, kit.FolderIcon, tx.ExplorerRevealRoot(), func() {
 				if a.winLifecycle.runtimeReady {
 					go func(pth string) { mygo.Shell.ShowItemInFolder(pth) }(explorerRootPath)
@@ -771,7 +771,7 @@ func (a *app) renderLeafSplitActions(
 			v.pendingFocus = true
 		}
 		if newID != "" && splitKind == blockKindExplorer {
-			a.initExplorerSplit(wl.Blocks[newID], blk)
+			a.explorer().InitExplorerSplit(wl.Blocks[newID].ID, blk.ID)
 		}
 		if a.prefs.Interface.AutoBalance && !a.prefs.Interface.GoldenSplits {
 			balanceSplitTree(layer.Layout)
@@ -786,7 +786,7 @@ func (a *app) renderLeafSplitActions(
 			v.pendingFocus = true
 		}
 		if newID != "" && splitKind == blockKindExplorer {
-			a.initExplorerSplit(wl.Blocks[newID], blk)
+			a.explorer().InitExplorerSplit(wl.Blocks[newID].ID, blk.ID)
 		}
 		if a.prefs.Interface.AutoBalance && !a.prefs.Interface.GoldenSplits {
 			balanceSplitTree(layer.Layout)
@@ -806,7 +806,7 @@ func (a *app) renderLeafSplitActions(
 	}
 	if blk.Kind != blockKindExplorer && (leafW <= 0 || leafW >= 200) {
 		addAction(headerActionTone, "split-explorer-"+blk.ID, kit.ExplorerIcon, tx.LayoutSplitExplorer(), func() {
-			a.openExplorerInWorkspace(blk.ID, "")
+			a.explorer().OpenExplorerInWorkspace(blk.ID, "")
 		})
 	}
 	if blk.Kind == blockKindAgentChat && !isSideChatPane && !isCreationPane && blk.SessionID != "" && (leafW <= 0 || leafW >= 240) {

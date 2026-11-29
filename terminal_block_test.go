@@ -407,9 +407,9 @@ func TestTerminalOpenLinkOpensFilePreviewAndIgnoresWebURLs(t *testing.T) {
 	for _, b := range wl.Blocks {
 		if b.Kind == blockKindFilePreview && b.FilePath == samplePath {
 			foundPreview = true
-			fp := a.paneMaps.filePreviews[b.ID]
-			if fp == nil || fp.targetLine != 3 {
-				t.Fatalf("expected file preview line 3, got fp=%+v", fp)
+			snap, ok := a.explorer().PreviewSnapshot(b.ID)
+			if !ok || snap.TargetLine != 3 {
+				t.Fatalf("expected file preview line 3, got snap=%+v ok=%v", snap, ok)
 			}
 			break
 		}
