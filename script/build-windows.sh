@@ -33,7 +33,7 @@ while [ "$#" -gt 0 ]; do
       cat <<'EOF'
 Usage: script/build-windows.sh [--arch amd64|arm64|amd64,arm64] [--out DIR] [--skip-installer] [--skip-server]
 
-Builds the Windows Kong desktop app (Kong.exe + ghostty-vt.dll + Irohp2p.dll),
+Builds the Windows Kong desktop app (Kong.exe + ghostty-vt.dll + Irohp2p.dll + Mfdec.dll + Winhost.dll),
 NSIS installer (kong-setup-<version>-<arch>.exe), signed update archive &
 manifest (when MYGO_UPDATER_PRIVATE_KEY or the default key file is available),
 and standalone Windows server tarball (kong-server-<version>-windows-<arch>.tar.gz).
@@ -147,20 +147,38 @@ NSI
     mkdir -p "$OUT_ROOT"
     NSIS_TMPDIR="$(mktemp -d "$OUT_ROOT/.tmp-nsis.XXXXXX")"
     NSIS_SHIM_DIR="$(mktemp -d "${TMPDIR:-/tmp}/kong-makensis-shim.XXXXXX")"
-    extra_mount=""
-    case "$OUT_ROOT/" in
-      "$REPO_ROOT/"*) ;;
-      *) extra_mount="-v \"$OUT_ROOT:$OUT_ROOT\"" ;;
+    real_repo_root="$(cd "$REPO_ROOT" && pwd -P)"
+    real_out_root="$(cd "$OUT_ROOT" && pwd -P)"
+    extra_mount_arg=""
+    case "$real_out_root/" in
+      "$real_repo_root/"*) ;;
+      *) extra_mount_arg="$real_out_root" ;;
     esac
-    cat >"$NSIS_SHIM_DIR/makensis" <<SHIM
-#!/usr/bin/env bash
-set -euo pipefail
-exec docker run --rm \\
-  -v "$REPO_ROOT:$REPO_ROOT" \\
-  ${extra_mount} \\
-  -w "$REPO_ROOT" \\
-  kong-makensis:latest "\$@"
+    {
+      echo '#!/usr/bin/env bash'
+      echo 'set -euo pipefail'
+      printf 'REPO_MOUNT=%q\n' "$REPO_ROOT"
+      printf 'REAL_REPO_MOUNT=%q\n' "$real_repo_root"
+      printf 'OUT_MOUNT=%q\n' "$OUT_ROOT"
+      printf 'EXTRA_MOUNT=%q\n' "$extra_mount_arg"
+      cat <<'SHIM'
+args=(run --rm -v "$REAL_REPO_MOUNT:$REAL_REPO_MOUNT" -w "$REAL_REPO_MOUNT")
+if [ -n "$EXTRA_MOUNT" ]; then
+  args+=(-v "$EXTRA_MOUNT:$EXTRA_MOUNT")
+fi
+if [ "$REPO_MOUNT" != "$REAL_REPO_MOUNT" ] || { [ -n "$EXTRA_MOUNT" ] && [ "$OUT_MOUNT" != "$EXTRA_MOUNT" ]; }; then
+  args+=(--entrypoint /bin/sh kong-makensis:latest -c '
+    if [ "$1" != "$2" ]; then mkdir -p "$(dirname "$1")" && ln -sfn "$2" "$1"; fi
+    if [ -n "$4" ] && [ "$3" != "$4" ]; then mkdir -p "$(dirname "$3")" && ln -sfn "$4" "$3"; fi
+    shift 4
+    exec makensis "$@"
+  ' -- "$REPO_MOUNT" "$REAL_REPO_MOUNT" "$OUT_MOUNT" "$EXTRA_MOUNT" "$@")
+else
+  args+=(kong-makensis:latest "$@")
+fi
+exec docker "${args[@]}"
 SHIM
+    } >"$NSIS_SHIM_DIR/makensis"
     chmod +x "$NSIS_SHIM_DIR/makensis"
     export PATH="$NSIS_SHIM_DIR:$PATH"
     export TMPDIR="$NSIS_TMPDIR"

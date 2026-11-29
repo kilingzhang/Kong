@@ -210,7 +210,7 @@ func (r *Controller) handleRDStreamReadError(h rdReadLoopHandle, err error) {
 		}
 		if !h.snapshot && st.targetValid() {
 			if delay, ok := st.nextAutoRecoverDelay(); ok {
-				if st.surface != nil || st.decoder.jpeg != nil {
+				if st.surface != nil || st.decoder.videoBitmap != nil || st.decoder.jpeg != nil {
 					st.switching = true
 				} else {
 					st.phase = remoteDesktopConnecting

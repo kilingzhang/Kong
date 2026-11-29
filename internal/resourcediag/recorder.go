@@ -76,7 +76,7 @@ type Recorder struct {
 }
 
 func New(dir string, uiPIDs func() []int, onError func(error)) *Recorder {
-	if runtime.GOOS != "darwin" || dir == "" {
+	if (runtime.GOOS != "darwin" && runtime.GOOS != "windows") || dir == "" {
 		return nil
 	}
 	return &Recorder{dir: dir, uiPIDs: uiPIDs, onError: onError, sampleOwned: sampleOwned, requests: make(chan recheckRequest, 16), stopped: make(chan struct{}),

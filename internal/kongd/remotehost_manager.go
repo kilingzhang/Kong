@@ -267,16 +267,20 @@ func (m *RemoteHostManager) runtimeTrust() remoteHostRuntimeTrust {
 	if strings.TrimSpace(info.CDHash) != "" {
 		verdict.mode = "adhoc"
 	}
-	if info.BundleID == kongproto.ServerBundleID && strings.TrimSpace(info.TeamID) != "" {
-		trusted := true
-		if runtime.GOOS == "darwin" && info.ProcessID == selfPID {
-			trusted = info.HardenedTrusted && strings.TrimSpace(info.TeamID) == daemonctl.ExpectedKongTeamID()
-		}
-		if trusted {
-			verdict = remoteHostRuntimeTrust{trusted: true, mode: "developer_id"}
-		} else {
-			verdict.mode = "adhoc"
-			verdict.reason = remoteHostTrustMessage
+	if info.BundleID == kongproto.ServerBundleID {
+		if runtime.GOOS == "windows" && strings.EqualFold(info.Platform, "windows") && info.ProcessID == selfPID {
+			verdict = remoteHostRuntimeTrust{trusted: true, mode: "windows_user"}
+		} else if strings.TrimSpace(info.TeamID) != "" {
+			trusted := true
+			if runtime.GOOS == "darwin" && info.ProcessID == selfPID {
+				trusted = info.HardenedTrusted && strings.TrimSpace(info.TeamID) == daemonctl.ExpectedKongTeamID()
+			}
+			if trusted {
+				verdict = remoteHostRuntimeTrust{trusted: true, mode: "developer_id"}
+			} else {
+				verdict.mode = "adhoc"
+				verdict.reason = remoteHostTrustMessage
+			}
 		}
 	}
 
@@ -382,7 +386,7 @@ func (m *RemoteHostManager) Subject(p kongproto.Principal) remoteHostSubject {
 
 // Status reports passive host state for one subject.
 func (m *RemoteHostManager) Status(subj remoteHostSubject) kongproto.RemoteHostStatus {
-	st := kongproto.RemoteHostStatus{Platform: "darwin", ServerUI: m.serverUI}
+	st := kongproto.RemoteHostStatus{Platform: runtime.GOOS, ServerUI: m.serverUI}
 	if m.env.Backend != nil {
 		trust := m.runtimeTrust()
 		st.Available = trust.trusted

@@ -1,0 +1,247 @@
+use crate::mygo::{Error, Info, SecurityState, WinhostError};
+use std::ffi::c_void;
+use std::sync::{Mutex, OnceLock};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use windows::core::PWSTR;
+use windows::Win32::Foundation::{CloseHandle, HANDLE, MAX_PATH};
+use windows::Win32::Security::{
+    EqualSid, GetTokenInformation, TokenUser, TOKEN_QUERY, TOKEN_USER,
+};
+use windows::Win32::System::LibraryLoader::GetModuleFileNameW;
+use windows::Win32::System::Power::{
+    PowerClearRequest, PowerCreateRequest, PowerRequestDisplayRequired, PowerRequestSystemRequired,
+    PowerSetRequest,
+};
+use windows::Win32::System::Shutdown::LockWorkStation;
+use windows::Win32::System::StationsAndDesktops::{
+    CloseDesktop, GetUserObjectInformationW, OpenInputDesktop, UOI_NAME,
+};
+use windows::Win32::System::Threading::{
+    GetCurrentProcess, GetCurrentProcessId, OpenProcess, OpenProcessToken,
+    QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    REASON_CONTEXT, REASON_CONTEXT_0, POWER_REQUEST_CONTEXT_SIMPLE_STRING,
+};
+
+const POWER_REQUEST_CONTEXT_VERSION: u32 = 0;
+
+struct PowerRequestHandle(HANDLE);
+unsafe impl Send for PowerRequestHandle {}
+unsafe impl Sync for PowerRequestHandle {}
+
+impl Drop for PowerRequestHandle {
+    fn drop(&mut self) {
+        if !self.0.is_invalid() {
+            unsafe {
+                let _ = PowerClearRequest(self.0, PowerRequestDisplayRequired);
+                let _ = PowerClearRequest(self.0, PowerRequestSystemRequired);
+                let _ = CloseHandle(self.0);
+            }
+        }
+    }
+}
+
+pub struct KeepAwakeState {
+    handle: Mutex<Option<PowerRequestHandle>>,
+}
+
+impl Default for KeepAwakeState {
+    fn default() -> Self {
+        Self {
+            handle: Mutex::new(None),
+        }
+    }
+}
+
+impl KeepAwakeState {
+    pub fn set_enabled(&self, enabled: bool) -> Result<(), Error> {
+        let mut guard = self.handle.lock().unwrap();
+        if !enabled {
+            *guard = None;
+            return Ok(());
+        }
+        if guard.is_some() {
+            return Ok(());
+        }
+        let reason: Vec<u16> = "Kong remote desktop session\0".encode_utf16().collect();
+        let ctx = REASON_CONTEXT {
+            Version: POWER_REQUEST_CONTEXT_VERSION,
+            Flags: POWER_REQUEST_CONTEXT_SIMPLE_STRING,
+            Reason: REASON_CONTEXT_0 {
+                SimpleReasonString: PWSTR(reason.as_ptr() as *mut u16),
+            },
+        };
+        let handle = unsafe { PowerCreateRequest(&ctx) }
+            .map_err(|e| Error::other(format!("PowerCreateRequest: {e}")))?;
+        unsafe {
+            let _ = PowerSetRequest(handle, PowerRequestSystemRequired);
+            let _ = PowerSetRequest(handle, PowerRequestDisplayRequired);
+        }
+        *guard = Some(PowerRequestHandle(handle));
+        Ok(())
+    }
+}
+
+static STARTED_AT_UNIX: OnceLock<i64> = OnceLock::new();
+
+pub fn current_exe_path() -> String {
+    let mut buf = vec![0u16; MAX_PATH as usize];
+    let len = unsafe { GetModuleFileNameW(None, &mut buf) } as usize;
+    if len == 0 {
+        return String::new();
+    }
+    String::from_utf16_lossy(&buf[..len])
+}
+
+fn fnv1a64_hex(s: &str) -> String {
+    let mut h: u64 = 14695981039346656037;
+    for b in s.as_bytes() {
+        h ^= *b as u64;
+        h = h.wrapping_mul(1099511628211);
+    }
+    format!("{h:016x}")
+}
+
+pub fn host_info() -> Info {
+    let started = *STARTED_AT_UNIX.get_or_init(|| {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0)
+    });
+    let exe = current_exe_path();
+    let pid = unsafe { GetCurrentProcessId() } as i64;
+    Info {
+        platform: "windows".to_string(),
+        bundle_id: "app.kong.server".to_string(),
+        bundle_path: exe.clone(),
+        version: String::new(),
+        team_id: "windows-user".to_string(),
+        cd_hash: fnv1a64_hex(&exe),
+        process_id: pid,
+        started_at_unix: started,
+        hardened_trusted: true,
+    }
+}
+
+unsafe fn process_user_sid(process: HANDLE) -> Option<Vec<u8>> {
+    let mut token = HANDLE::default();
+    if OpenProcessToken(process, TOKEN_QUERY, &mut token).is_err() {
+        return None;
+    }
+    let mut needed = 0u32;
+    let _ = GetTokenInformation(token, TokenUser, None, 0, &mut needed);
+    if needed == 0 {
+        let _ = CloseHandle(token);
+        return None;
+    }
+    let mut buf = vec![0u8; needed as usize];
+    let ok = GetTokenInformation(
+        token,
+        TokenUser,
+        Some(buf.as_mut_ptr() as *mut c_void),
+        needed,
+        &mut needed,
+    )
+    .is_ok();
+    let _ = CloseHandle(token);
+    if !ok {
+        return None;
+    }
+    Some(buf)
+}
+
+pub fn verify_peer_process(pid: i64) -> Result<bool, Error> {
+    if pid <= 0 {
+        return Ok(false);
+    }
+    unsafe {
+        let proc_h = match OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid as u32) {
+            Ok(h) => h,
+            Err(_) => return Ok(false),
+        };
+        let mut name_buf = vec![0u16; MAX_PATH as usize];
+        let mut name_len = name_buf.len() as u32;
+        let has_name = QueryFullProcessImageNameW(
+            proc_h,
+            PROCESS_NAME_WIN32,
+            PWSTR(name_buf.as_mut_ptr()),
+            &mut name_len,
+        )
+        .is_ok();
+        let peer_sid = process_user_sid(proc_h);
+        let self_sid = process_user_sid(GetCurrentProcess());
+        let _ = CloseHandle(proc_h);
+
+        if !has_name {
+            return Ok(false);
+        }
+        let image_path = String::from_utf16_lossy(&name_buf[..name_len as usize]);
+        let base = image_path
+            .rsplit(|c| c == '\\' || c == '/')
+            .next()
+            .unwrap_or("");
+        if !base.eq_ignore_ascii_case("kong.exe") {
+            return Ok(false);
+        }
+        match (peer_sid, self_sid) {
+            (Some(p_buf), Some(s_buf)) => {
+                let p_tu = &*(p_buf.as_ptr() as *const TOKEN_USER);
+                let s_tu = &*(s_buf.as_ptr() as *const TOKEN_USER);
+                Ok(EqualSid(p_tu.User.Sid, s_tu.User.Sid).is_ok())
+            }
+            _ => Ok(false),
+        }
+    }
+}
+
+pub fn security_state() -> SecurityState {
+    unsafe {
+        let Ok(desk) = OpenInputDesktop(
+            windows::Win32::System::StationsAndDesktops::DESKTOP_CONTROL_FLAGS(0),
+            false,
+            windows::Win32::System::StationsAndDesktops::DESKTOP_SWITCHDESKTOP,
+        ) else {
+            return SecurityState {
+                screen_locked: true,
+                secure_input: false,
+            };
+        };
+        let mut name_buf = [0u16; 128];
+        let mut needed = 0u32;
+        let ok = GetUserObjectInformationW(
+            HANDLE(desk.0),
+            UOI_NAME,
+            Some(name_buf.as_mut_ptr() as *mut c_void),
+            (name_buf.len() * 2) as u32,
+            Some(&mut needed),
+        )
+        .is_ok();
+        let _ = CloseDesktop(desk);
+        if !ok {
+            return SecurityState {
+                screen_locked: true,
+                secure_input: false,
+            };
+        }
+        let end = name_buf.iter().position(|&c| c == 0).unwrap_or(name_buf.len());
+        let name = String::from_utf16_lossy(&name_buf[..end]);
+        SecurityState {
+            screen_locked: !name.eq_ignore_ascii_case("Default"),
+            secure_input: false,
+        }
+    }
+}
+
+pub fn lock_workstation() -> Result<(), Error> {
+    unsafe { LockWorkStation() }
+        .map_err(|e| Error::other(format!("LockWorkStation: {e}")))?;
+    Ok(())
+}
+
+pub fn check_not_own_server_window(pid: u32) -> Result<(), Error> {
+    if pid != 0 && pid == unsafe { GetCurrentProcessId() } {
+        return Err(Error::Module(WinhostError::TargetReadOnly));
+    }
+    Ok(())
+}

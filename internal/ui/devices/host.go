@@ -292,7 +292,8 @@ type Host interface {
 	RefreshIngressPairedClientsAsync()
 	RemoteServerCreatePairing(serverID string)
 	RemoteServerRevokePairedClient(serverID, pairedID string, confirmed bool)
-	RemoteServerLoginTailscale(serverID string)
+	RemoteServerSubmitTailnetSignIn(serverID, normHost, normTags, normControl, authKey string)
+	RemoteServerCancelTailscaleLogin(serverID string)
 	RemoteServerLogoutTailscale(serverID string, confirmed bool)
 	RemoteServerProbeP2P(serverID string)
 	RemoteServerSetDevicePermissions(serverID, clientID string, view, control bool)
@@ -350,10 +351,13 @@ type P2PDiagState struct {
 
 // TailscaleSignInState holds interactive Tailscale login sheet and tag draft state.
 type TailscaleSignInState struct {
-	TagsInput         string
-	TagsInputErr      string
-	SignInOpen        bool
-	SignInHostname    string
+	TagsInput            string
+	TagsInputErr         string
+	RemoteTagsInput      map[string]string
+	RemoteTagsInputErr   map[string]string
+	SignInOpen           bool
+	SignInTargetServerID string
+	SignInHostname       string
 	SignInTags        string
 	SignInTagInput    string
 	SignInControlURL  string

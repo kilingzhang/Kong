@@ -654,3 +654,50 @@ func TestCloseFocusedPaneNeverStrandsOrphanedRightPanel(t *testing.T) {
 		t.Fatal("reopening session did not restore its parked Right Panel")
 	}
 }
+
+func TestWindowsShortcutDefaultsAvoidCtrlConflicts(t *testing.T) {
+	fs, ok := shortcutsui.ActionByID("client.window.fullscreen.toggle")
+	if !ok {
+		t.Fatal("missing client.window.fullscreen.toggle action")
+	}
+	ss, ok := shortcutsui.ActionByID("client.screensaver")
+	if !ok {
+		t.Fatal("missing client.screensaver action")
+	}
+	ins, ok := shortcutsui.ActionByID("pane.insert_path")
+	if !ok {
+		t.Fatal("missing pane.insert_path action")
+	}
+
+	if got := shortcutsui.DefaultKeyForOS(fs, "darwin"); got != "ctrl+cmd+f" {
+		t.Fatalf("darwin fullscreen default = %q, want ctrl+cmd+f", got)
+	}
+	if got := shortcutsui.DefaultKeyForOS(ss, "darwin"); got != "ctrl+cmd+s" {
+		t.Fatalf("darwin screensaver default = %q, want ctrl+cmd+s", got)
+	}
+
+	winFS := shortcutsui.DefaultKeyForOS(fs, "windows")
+	winSS := shortcutsui.DefaultKeyForOS(ss, "windows")
+	winIns := shortcutsui.DefaultKeyForOS(ins, "windows")
+	if winFS != "f11" || winSS != "ctrl+alt+s" || winIns != "ctrl+alt+i" {
+		t.Fatalf("unexpected windows defaults: fs=%q ss=%q ins=%q", winFS, winSS, winIns)
+	}
+	if disp := shortcutsui.DisplayForOS(winFS, "windows"); disp != "F11" {
+		t.Fatalf("windows fullscreen display = %q, want F11", disp)
+	}
+	if disp := shortcutsui.DisplayForOS(winSS, "windows"); disp != "Ctrl+Alt+S" {
+		t.Fatalf("windows screensaver display = %q, want Ctrl+Alt+S", disp)
+	}
+	for _, k := range []string{winFS, winSS, winIns} {
+		if _, _, ok := shortcutsui.Parse(k); !ok {
+			t.Fatalf("shortcutsui.Parse(%q) failed", k)
+		}
+	}
+
+	// Ensure user Recorded overrides always supersede platform defaults.
+	p := prefs.DefaultShortcutPreferences()
+	p.Set("client.window.fullscreen.toggle", "ctrl+alt+f")
+	if got := shortcutsui.Key(p, "client.window.fullscreen.toggle"); got != "ctrl+alt+f" {
+		t.Fatalf("recorded override lost: got %q", got)
+	}
+}

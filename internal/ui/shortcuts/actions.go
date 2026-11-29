@@ -36,6 +36,21 @@ var Actions = func() []Action {
 	return actions
 }()
 
+// DefaultKeyForOS returns the platform-appropriate default key binding for action.
+func DefaultKeyForOS(action Action, goos string) string {
+	if goos != "darwin" {
+		switch action.ID {
+		case "client.window.fullscreen.toggle":
+			return "f11"
+		case "client.screensaver":
+			return "ctrl+alt+s"
+		case "pane.insert_path":
+			return "ctrl+alt+i"
+		}
+	}
+	return action.Default
+}
+
 // Key returns the resolved canonical binding string for action id across recorded, file, and default layers.
 func Key(p prefs.ShortcutPreferences, id string) string {
 	if key, exists := p.Recorded[id]; exists {
@@ -48,7 +63,7 @@ func Key(p prefs.ShortcutPreferences, id string) string {
 	}
 	for _, action := range Actions {
 		if action.ID == id {
-			return action.Default
+			return DefaultKeyForOS(action, runtime.GOOS)
 		}
 	}
 	return ""
@@ -195,6 +210,11 @@ const (
 
 // Display formats a normalized shortcut string with platform keycap glyphs or labels.
 func Display(key string) string {
+	return DisplayForOS(key, runtime.GOOS)
+}
+
+// DisplayForOS formats a normalized shortcut string for the specified GOOS.
+func DisplayForOS(key, goos string) string {
 	key = prefs.NormalizeShortcut(key)
 	if key == "" {
 		return ""
@@ -231,7 +251,7 @@ func Display(key string) string {
 	}
 	var b strings.Builder
 	b.Grow(16)
-	if runtime.GOOS != "darwin" {
+	if goos != "darwin" {
 		if mods&shortcutModCmd != 0 || mods&shortcutModCtrl != 0 {
 			b.WriteString("Ctrl+")
 		}

@@ -1,4 +1,4 @@
-//go:build darwin && !ios && !android
+//go:build (darwin || windows) && !ios && !android
 
 package remotehostsvc
 
@@ -47,7 +47,7 @@ type subscriber struct {
 var _ kongproto.RemoteHostBackend = (*backend)(nil)
 
 func New() (kongproto.RemoteHostBackend, error) {
-	service, err := remotehost.New()
+	service, err := newPlatformService()
 	if err != nil {
 		return nil, backendError(err)
 	}
@@ -492,13 +492,13 @@ func backendError(err error) error {
 	if errors.As(err, &nativeError) {
 		switch nativeError.Code {
 		case kongproto.ErrCodePermissionRequired:
-			return kongproto.RemoteHostAPIError(nativeError.Code, "Kong Server needs the corresponding macOS privacy permission.")
+			return kongproto.RemoteHostAPIError(nativeError.Code, "Kong Server needs screen capture or input permission.")
 		case kongproto.ErrCodePermissionDenied:
-			return kongproto.RemoteHostAPIError(nativeError.Code, "macOS denied screen capture.")
+			return kongproto.RemoteHostAPIError(nativeError.Code, "Screen capture was denied.")
 		case kongproto.ErrCodeScreenLocked:
 			return kongproto.RemoteHostAPIError(nativeError.Code, "The interactive desktop is unavailable or locked.")
 		case kongproto.ErrCodeSecureInputActive:
-			return kongproto.RemoteHostAPIError(nativeError.Code, "macOS secure input is active.")
+			return kongproto.RemoteHostAPIError(nativeError.Code, "Secure input is active.")
 		case kongproto.ErrCodeTargetReadOnly:
 			return kongproto.RemoteHostAPIError(nativeError.Code, "The target is protected or does not accept this action.")
 		case kongproto.ErrCodeTargetNotFound:

@@ -262,9 +262,9 @@ func (r *Controller) renderDesktopCommandsPopover(c *ui.Context, ch rdChromePale
 
 			ui.Box(c).FillWidth().Height(0.5).Background(ch.pillBorder)
 
-			// Local Input Method (IME) toggle so macOS Pinyin/Japanese candidate
-			// window pops up locally and commits text to the remote Mac.
-			if runtime.GOOS == "darwin" {
+			// Local Input Method (IME) toggle so Pinyin/Japanese candidate
+			// window pops up locally and commits text to the remote host.
+			if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
 				imeRow := ui.ButtonBase(c.Key("rd-cmd-local-ime")).FillWidth().Height(28).Padding(0, 8).Radius(7).
 					AlignItems(ui.Center).Label(tx.RemoteDesktopLocalIME()).AccessSelected(st.cursorClip.localIME)
 				if imeRow.Hovered() {

@@ -14,8 +14,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
-	"os/user"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -235,6 +233,8 @@ func Start(ctx context.Context, cfg Config) (kongproto.StartResult, error) {
 		// Permission guides must point at the per-endpoint stable app, not at
 		// the immutable version directory TCC has never seen.
 		envVars[kongproto.EnvServerAppPath] = resolved.StableHelperAppPath()
+	} else if runtime.GOOS == "windows" && hasGraphicalConsole() && os.Getenv("KONG_SERVER_HEADLESS") != "1" {
+		args = append(args, "--ui")
 	}
 	if base := filepath.Base(exePath); base == "kong" || strings.EqualFold(base, "kong.exe") {
 		for name, value := range nativeServerEnv(exePath) {
@@ -535,23 +535,6 @@ func helperAppInfoPlistFor(bundleID string) string {
 
 var HelperAppInfoPlist = helperAppInfoPlistFor(kongproto.ServerBundleID)
 
-// hasGraphicalConsole reports whether the current user owns the macOS console.
-// A remote or headless helper must not create an AppKit event loop.
-func hasGraphicalConsole() bool {
-	out, err := exec.Command("/usr/bin/stat", "-f", "%Su", "/dev/console").Output()
-	if err != nil {
-		return false
-	}
-	owner := strings.TrimSpace(string(out))
-	if owner == "" || owner == "root" {
-		return false
-	}
-	if u, uerr := user.Current(); uerr == nil && u.Username != "" {
-		return u.Username == owner
-	}
-	return owner == strings.TrimSpace(os.Getenv("USER"))
-}
-
 // nativeServerEnv pins the native libraries a Kong server executable must
 // load to the bundle it was started from. A trial launch and the real launch
 // share this so an upgrade is tested with the same libraries it will run with.
@@ -573,7 +556,7 @@ func nativeServerEnv(exePath string) map[string]string {
 	} else if runtime.GOOS == "linux" {
 		irohLib = "libIrohp2p.so"
 	}
-	for _, native := range []struct {
+	nativeLibs := []struct {
 		envName string
 		libName string
 		subdirs []string
@@ -581,7 +564,15 @@ func nativeServerEnv(exePath string) map[string]string {
 		{envName: "MYGO_NATIVE_REMOTEHOST", libName: "libRemotehost.dylib", subdirs: []string{"Frameworks"}},
 		{envName: "MYGO_NATIVE_APPLECLOUD", libName: "libApplecloud.dylib", subdirs: []string{"Frameworks"}},
 		{envName: "MYGO_NATIVE_IROHP2P", libName: irohLib, subdirs: []string{"", "lib", "Resources", "Frameworks"}},
-	} {
+	}
+	if runtime.GOOS == "windows" {
+		nativeLibs = append(nativeLibs, struct {
+			envName string
+			libName string
+			subdirs []string
+		}{envName: "MYGO_NATIVE_WINHOST", libName: "Winhost.dll", subdirs: []string{"", "lib"}})
+	}
+	for _, native := range nativeLibs {
 		for _, base := range bases {
 			found := false
 			for _, sub := range native.subdirs {

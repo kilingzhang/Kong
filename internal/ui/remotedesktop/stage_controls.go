@@ -216,7 +216,7 @@ func (r *Controller) renderRDDesktopStreamActions(
 		}})
 	}
 
-	if !r.host.IsToolbarItemHidden("pointer_lock") && runtime.GOOS == "darwin" && controlling && st.target.Kind == "display" {
+	if !r.host.IsToolbarItemHidden("pointer_lock") && (runtime.GOOS == "darwin" || runtime.GOOS == "windows") && controlling && st.target.Kind == "display" {
 		r.rdChromeIconBtn(c, rdChromeIconBtnOpts{key: "rd-pointer-lock-btn", ch: ch, icon: kit.RDPointerLockIcon, tip: tx.RemoteDesktopPointerLock(), active: st.viewportHUD.pointerLockDesired, onClick: func() {
 			st.viewportHUD.pointerLockDesired = !st.viewportHUD.pointerLockDesired
 			if st.viewportHUD.pointerLockDesired {

@@ -328,21 +328,23 @@ func nonDarwinRuntimeFiles(exePath string) ([]HelperFile, error) {
 		break
 	}
 	if runtime.GOOS == "windows" {
-		for _, cand := range []string{
-			filepath.Join(exeDir, "Irohp2p.dll"),
-			filepath.Join(exeDir, "lib", "Irohp2p.dll"),
-			filepath.Join(parentDir, "lib", "Irohp2p.dll"),
-		} {
-			info, err := os.Stat(cand)
-			if err != nil || info.IsDir() {
-				continue
+		for _, dllName := range []string{"Irohp2p.dll", "Winhost.dll"} {
+			for _, cand := range []string{
+				filepath.Join(exeDir, dllName),
+				filepath.Join(exeDir, "lib", dllName),
+				filepath.Join(parentDir, "lib", dllName),
+			} {
+				info, err := os.Stat(cand)
+				if err != nil || info.IsDir() {
+					continue
+				}
+				data, err := os.ReadFile(cand)
+				if err != nil {
+					return nil, fmt.Errorf("read native dependency %s: %w", cand, err)
+				}
+				out = append(out, HelperFile{path: filepath.Join("lib", dllName), data: data, mode: 0644})
+				break
 			}
-			data, err := os.ReadFile(cand)
-			if err != nil {
-				return nil, fmt.Errorf("read native dependency %s: %w", cand, err)
-			}
-			out = append(out, HelperFile{path: filepath.Join("lib", "Irohp2p.dll"), data: data, mode: 0644})
-			break
 		}
 	}
 	return out, nil

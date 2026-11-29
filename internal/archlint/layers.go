@@ -40,7 +40,8 @@ var foundationAllowedEdges = map[string]map[string]bool{
 	"internal/transport/meshconn":  {"internal/kongproto": true, "internal/pathfmt": true, "internal/irohp2p": true, "internal/transport/p2p": true},
 	"internal/transport/sshtunnel": {"internal/transport/sshagent": true, "internal/transport/sshaskpass": true},
 	"internal/creation":            {"internal/archlint": true, "internal/creation": true, "internal/kongproto": true, "internal/workshopslot": true},
-	"internal/ui/kit":              {"resources/ui": true, "resources/kubai": true, "resources/brand": true, "locales": true, "internal/pixelart": true, "internal/cosmos": true, "internal/labelmotion": true, "internal/kongproto": true, "internal/agentproto": true, "internal/previewfmt": true, "internal/pathfmt": true},
+	"internal/remoteview":          {"internal/remoteview/mfdec": true},
+	"internal/ui/kit":              {"resources/ui": true, "resources/kubai": true, "resources/brand": true, "locales": true, "internal/pixelart": true, "internal/cosmos": true, "internal/labelmotion": true, "internal/kongproto": true, "internal/agentproto": true, "internal/previewfmt": true, "internal/pathfmt": true, "internal/remoteview/mfdec": true},
 }
 
 var foundationZeroLeaves = map[string]bool{
@@ -54,7 +55,8 @@ var foundationUIPkgs = map[string]bool{
 	"internal/labelmotion":  true,
 	"internal/pixelart":     true,
 	"internal/previewfmt":   true,
-	"internal/remoteview":   true,
+	"internal/remoteview":       true,
+	"internal/remoteview/mfdec": true,
 	"internal/testpreview":  true,
 	"internal/windowchrome": true,
 	"internal/workbench":    true,
@@ -90,7 +92,8 @@ var foundationInfraPkgs = map[string]bool{
 var domainPkgs = map[string]bool{
 	"internal/agentsvc":        true,
 	"internal/devicesvc":       true,
-	"internal/remotehost":      true,
+	"internal/remotehost":         true,
+	"internal/remotehost/winhost": true,
 	"internal/termsvc":         true,
 	"internal/usagesvc":        true,
 	"internal/usagesvc/limits": true,

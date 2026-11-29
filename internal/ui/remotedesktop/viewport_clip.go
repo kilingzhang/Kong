@@ -226,7 +226,7 @@ func remoteDesktopActualScale(st *remoteDesktopState) float64 {
 
 func (r *Controller) remoteDesktopToggleScale() {
 	st := r.remoteDesktopState()
-	if st.svc != nil && st.codec.IsVideo() {
+	if st.surface != nil && st.svc != nil && st.codec.IsVideo() {
 		nextActual := st.zoom <= 1.01
 		st.viewportHUD.scaleActual = nextActual
 		_ = st.svc.SetScaleMode(nextActual)
@@ -417,11 +417,18 @@ func (r *Controller) remoteDesktopSyncClipboardToHost() {
 		return
 	}
 	// Rich image clipboard fallback when pasteboard holds an image instead of text.
+	var png []byte
 	if st.svc != nil {
-		if png, err := st.svc.ReadClipboardImage(); err == nil && len(png) > 0 {
-			r.remoteDesktopShowToast(r.host.Msg().RemoteDesktopToastClipboardImageSent())
-			stream.SendClipboardAsync(leaseID, nil, png)
+		if b, err := st.svc.ReadClipboardImage(); err == nil && len(b) > 0 {
+			png = b
 		}
+	}
+	if len(png) == 0 && st.cursorClip.readClipboardImage != nil {
+		png = st.cursorClip.readClipboardImage()
+	}
+	if len(png) > 0 {
+		r.remoteDesktopShowToast(r.host.Msg().RemoteDesktopToastClipboardImageSent())
+		stream.SendClipboardAsync(leaseID, nil, png)
 	}
 }
 

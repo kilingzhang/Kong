@@ -1,6 +1,9 @@
 package prefs
 
-import "strings"
+import (
+	"runtime"
+	"strings"
+)
 
 type StatusNotificationPreferences struct {
 	Enabled   bool   `json:"enabled"`
@@ -77,6 +80,11 @@ func (p *NotificationPreferences) Status(name string) *StatusNotificationPrefere
 		return &p.Done
 	}
 	return nil
+}
+
+// NotificationSoundsSupported reports whether the current OS supports notification sound cues.
+func NotificationSoundsSupported() bool {
+	return runtime.GOOS == "darwin" || runtime.GOOS == "windows" || runtime.GOOS == "linux"
 }
 
 func (p NotificationPreferences) SoundEnabled(s *StatusNotificationPreferences) bool {

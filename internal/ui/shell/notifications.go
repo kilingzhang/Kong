@@ -177,7 +177,7 @@ func (ctl *Controller) HandleActivity(e ActivityEvent) {
 	if win != nil {
 		mygo.App.SetBadgeCount(count)
 	}
-	if !inAppOnly && !sameActiveEvent && runtime.GOOS == "darwin" && p.SoundEnabled(s) && (win != nil || ctl.Notices.Service != nil) {
+	if !inAppOnly && !sameActiveEvent && prefs.NotificationSoundsSupported() && p.SoundEnabled(s) && (win != nil || ctl.Notices.Service != nil) {
 		if svc, err := ctl.notificationService(); err == nil {
 			if err = svc.Play(s.SoundName, p.Volume); err != nil {
 				ctl.Notices.Problem = err.Error()

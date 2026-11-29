@@ -122,7 +122,7 @@ func notificationStatusSummary(tx locales.Messages, n prefs.NotificationPreferen
 	if runtime.GOOS == "darwin" && n.Dock && s.Dock {
 		summary = append(summary, tx.NotifSummaryDockBadge())
 	}
-	if runtime.GOOS == "darwin" && n.SoundEnabled(s) {
+	if prefs.NotificationSoundsSupported() && n.SoundEnabled(s) {
 		summary = append(summary, tx.NotifSummarySound(notificationSoundLabel(tx, s.SoundName)))
 	}
 	return summary
@@ -191,7 +191,7 @@ func (s *Controller) generalNotificationsMainSection(c *ui.Context, p kit.Palett
 				kit.SettingsSwitch(c.Key("notif-system"), &n.System).Label(tx.NotifShowSystem()).OnChange(commitNotif)
 			})
 		})
-		if runtime.GOOS == "darwin" {
+		if prefs.NotificationSoundsSupported() {
 			kit.SettingsRule(c, p)
 			kit.SettingsRow(c, p, tx.NotifPlaySounds(), "", func() {
 				kit.SettingsSwitch(c.Key("notif-sounds"), &n.Sounds).Label(tx.NotifPlaySounds()).OnChange(commitNotif)
@@ -252,7 +252,7 @@ func (s *Controller) notificationStatusSubpage(c *ui.Context, p kit.Palette, car
 			toggle("status-dock", tx.NotifBadgeDock(), dockDetail, &status.Dock, !status.Enabled || !n.Dock)
 		}
 	})
-	if runtime.GOOS == "darwin" {
+	if prefs.NotificationSoundsSupported() {
 		kit.SettingsCardGap(c)
 		kit.SettingsCard(c, card, func() {
 			soundDetail := ""
@@ -363,7 +363,7 @@ func (s *Controller) generalNotificationsSubpage(c *ui.Context, p kit.Palette, c
 		}
 	})
 
-	if runtime.GOOS == "darwin" {
+	if prefs.NotificationSoundsSupported() {
 		kit.SettingsHeading(c, p, tx.NotifSound())
 		kit.SettingsCard(c, card, func() {
 			kit.SettingsRow(c, p, tx.NotifPlaySounds(), "", func() {

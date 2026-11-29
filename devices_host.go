@@ -464,8 +464,11 @@ func (h *devicesHost) RemoteServerCreatePairing(serverID string) {
 func (h *devicesHost) RemoteServerRevokePairedClient(serverID, pairedID string, confirmed bool) {
 	h.a.settingsCtrl().RemoteServerRevokePairedClient(serverID, pairedID, confirmed)
 }
-func (h *devicesHost) RemoteServerLoginTailscale(serverID string) {
-	h.a.settingsCtrl().RemoteServerLoginTailscale(serverID)
+func (h *devicesHost) RemoteServerSubmitTailnetSignIn(serverID, normHost, normTags, normControl, authKey string) {
+	h.a.settingsCtrl().RemoteServerSubmitTailnetSignIn(serverID, normHost, normTags, normControl, authKey)
+}
+func (h *devicesHost) RemoteServerCancelTailscaleLogin(serverID string) {
+	h.a.settingsCtrl().RemoteServerCancelTailscaleLogin(serverID)
 }
 func (h *devicesHost) RemoteServerLogoutTailscale(serverID string, confirmed bool) {
 	h.a.settingsCtrl().RemoteServerLogoutTailscale(serverID, confirmed)

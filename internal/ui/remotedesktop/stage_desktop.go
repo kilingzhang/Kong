@@ -6,6 +6,7 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
 	"kong/locales"
+	"runtime"
 	"strconv"
 	"strings"
 )
@@ -22,9 +23,7 @@ func (r *Controller) remoteDesktopDialog(c *ui.Context, p kit.Palette) {
 	}
 	st.syncTelemetryFlags()
 	tx := r.host.Tx(c)
-	services := c.Services()
-	st.cursorClip.readClipboard = services.ReadClipboard
-	st.cursorClip.writeClipboard = services.WriteClipboard
+	bindRemoteDesktopClipboardServices(st, c.Services())
 	closePanel := func() { r.closeRemoteDesktop(true) }
 
 	if r.remoteDesktopUseMobileStage(c) {
@@ -57,6 +56,7 @@ func (r *Controller) remoteDesktopDesktopStageMode(c *ui.Context, args rdDesktop
 	p, tx := args.p, args.tx
 	st := r.remoteDesktopState()
 	r.ensureRemoteDesktopDefaultViewMode(c)
+	bindRemoteDesktopClipboardServices(st, c.Services())
 	ch := remoteDesktopChrome(p)
 	controlling := st.phase == remoteDesktopStreaming && st.leaseID != ""
 	r.syncRemoteDesktopNativeInteraction()
@@ -80,7 +80,7 @@ func (r *Controller) remoteDesktopDesktopStageMode(c *ui.Context, args rdDesktop
 	compact := args.embedded && (args.paneW <= 0 || args.paneW < 640)
 	if args.embedded {
 		leftInset, rightInset, barHeight, barGap = 8, 8, 36, 5
-	} else if args.nativeWindow && !r.host.IsDedicatedFullScreen() {
+	} else if args.nativeWindow && runtime.GOOS == "darwin" && !r.host.IsDedicatedFullScreen() {
 		leftInset = 78 // Clear macOS traffic lights cleanly.
 	}
 
@@ -444,7 +444,7 @@ func (r *Controller) renderDesktopTargetPopover(c *ui.Context, ch rdChromePalett
 				ui.Column(c).FillWidth().Gap(4).Children(func() {
 					if len(st.displays) > 0 {
 						ui.Text(c, tx.RemoteDesktopDisplays()).Padding(2, 6).FontSize(10.5).FontWeight(600).TextColor(ch.fgFaint)
-						if st.status.RemoteDesktopControl && st.status.AccessibilityReady {
+						if st.status.RemoteDesktopControl && st.status.AccessibilityReady && !strings.EqualFold(st.status.Platform, "windows") {
 							vdLabel := tx.RemoteDesktopVirtualDisplay()
 							vdSub := ""
 							if st.avDisplay.virtualDisplayOn {

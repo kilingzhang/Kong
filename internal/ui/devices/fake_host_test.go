@@ -289,7 +289,8 @@ func (f *fakeHost) RefreshRemoteDeviceHostStatusAsync(string, bool) {}
 func (f *fakeHost) RefreshIngressPairedClientsAsync() {}
 func (f *fakeHost) RemoteServerCreatePairing(string) {}
 func (f *fakeHost) RemoteServerRevokePairedClient(string, string, bool) {}
-func (f *fakeHost) RemoteServerLoginTailscale(string) {}
+func (f *fakeHost) RemoteServerSubmitTailnetSignIn(string, string, string, string, string) {}
+func (f *fakeHost) RemoteServerCancelTailscaleLogin(string)                               {}
 func (f *fakeHost) RemoteServerLogoutTailscale(string, bool) {}
 func (f *fakeHost) RemoteServerProbeP2P(string) {}
 func (f *fakeHost) RemoteServerSetDevicePermissions(string, string, bool, bool) {}

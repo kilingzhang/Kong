@@ -223,33 +223,71 @@ func (s *Controller) ApplyRemoteServerSettings(serverID string, next kongproto.S
 	}()
 }
 
-func (s *Controller) RemoteServerLoginTailscale(serverID string) {
+func (s *Controller) RemoteServerSubmitTailnetSignIn(serverID, normHost, normTags, normControl, authKey string) {
 	gw := s.host.GWMgr()
 	st := s.RemoteDeviceSettings(serverID)
 	if gw == nil || st == nil || !gw.HasControlBackendFor(serverID) || st.FormState.Busy {
 		return
 	}
+	next := st.FormState.Draft
+	next.TailscaleEnabled = true
+	next.TailscaleMode = "tsnet"
+	next.Serve = true
+	next.Hostname = normHost
+	next.AdvertiseTags = normTags
+	next.ControlURL = normControl
+	next.AuthKey = authKey
+	if normTags != "" {
+		next.RestrictAccount = false
+		next.AllowTailnetMembers = true
+	} else if !next.AllowTailnetMembers {
+		next.RestrictAccount = true
+		next.AllowTailnetMembers = false
+	}
+	persistedDraft := next
+	persistedDraft.AuthKey = ""
+	st.FormState.Draft = persistedDraft
+	st.FormState.SettingsDirty = false
 	st.FormState.Busy = true
 	st.FormState.SigningIn = true
+	st.FormState.PendingAuthURL = ""
 	st.LastErr = ""
 	st.FormState.LastErrScope = kit.ServerErrScopeTailscale
 	gen := gw.ServerGenFor(serverID)
 	s.host.InvalidateAllWindows()
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		var loginOut struct {
-			URL string `json:"url"`
+		var updated kongproto.ServerStatus
+		_, err := gw.CallServerNode(ctx, serverID, "management.settings.update", next, &updated)
+		var authURL string
+		if err == nil {
+			if authKey != "" {
+				for i := 0; i < 20 && !updated.Network.SignedIn && ctx.Err() == nil; i++ {
+					time.Sleep(150 * time.Millisecond)
+					var polled kongproto.ServerStatus
+					if _, pErr := gw.CallServerNode(ctx, serverID, "management.status", nil, &polled); pErr == nil {
+						updated = polled
+					}
+				}
+			} else if !updated.Network.SignedIn {
+				var loginOut struct {
+					URL string `json:"url"`
+				}
+				_, err = gw.CallServerNode(ctx, serverID, "management.network.login", nil, &loginOut)
+				authURL = loginOut.URL
+				if err == nil && authURL != "" {
+					_ = gw.OpenServerExternalURL(authURL)
+				}
+				var polled kongproto.ServerStatus
+				if _, sErr := gw.CallServerNode(ctx, serverID, "management.status", nil, &polled); sErr == nil {
+					updated = polled
+				}
+			}
 		}
-		_, err := gw.CallServerNode(ctx, serverID, "management.network.login", nil, &loginOut)
-		authURL := loginOut.URL
-		if err == nil && authURL != "" {
-			_ = gw.OpenServerExternalURL(authURL)
-		}
-		var latest kongproto.ServerStatus
-		_, stErr := gw.CallServerNode(ctx, serverID, "management.status", nil, &latest)
 		gw.RunServerMain(func() {
 			if gw.ServerGenFor(serverID) != gen {
+				st.FormState.Busy = false
 				return
 			}
 			st.FormState.Busy = false
@@ -258,12 +296,47 @@ func (s *Controller) RemoteServerLoginTailscale(serverID string) {
 				st.LastErr = err.Error()
 				st.FormState.LastErrScope = kit.ServerErrScopeTailscale
 			} else {
-				if stErr == nil {
-					s.AcceptRemoteDeviceStatus(serverID, latest)
-				}
+				s.AcceptRemoteDeviceStatus(serverID, updated)
 				if authURL != "" && !st.Status.Network.SignedIn {
 					st.FormState.PendingAuthURL = authURL
 				}
+			}
+			s.host.InvalidateAllWindows()
+		})
+	}()
+}
+
+func (s *Controller) RemoteServerCancelTailscaleLogin(serverID string) {
+	gw := s.host.GWMgr()
+	st := s.RemoteDeviceSettings(serverID)
+	if st == nil {
+		return
+	}
+	st.FormState.SigningIn = false
+	st.FormState.PendingAuthURL = ""
+	st.LastErr = ""
+	st.FormState.LastErrScope = kit.ServerErrScopeTailscale
+	if gw == nil || !gw.HasControlBackendFor(serverID) {
+		s.host.InvalidateAllWindows()
+		return
+	}
+	gen := gw.ServerGenFor(serverID)
+	s.host.InvalidateAllWindows()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_, err := gw.CallServerNode(ctx, serverID, "management.network.logout", nil, nil)
+		var latest kongproto.ServerStatus
+		_, stErr := gw.CallServerNode(ctx, serverID, "management.status", nil, &latest)
+		gw.RunServerMain(func() {
+			if gw.ServerGenFor(serverID) != gen {
+				return
+			}
+			if err != nil {
+				st.LastErr = err.Error()
+				st.FormState.LastErrScope = kit.ServerErrScopeTailscale
+			} else if stErr == nil {
+				s.AcceptRemoteDeviceStatus(serverID, latest)
 			}
 			s.host.InvalidateAllWindows()
 		})

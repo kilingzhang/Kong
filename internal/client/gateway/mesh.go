@@ -483,7 +483,7 @@ func (g *Manager) TargetNodeCapabilities(serverID string) kongproto.NodeCapabili
 				Arch:                       runtime.GOARCH,
 				SupportsSSHOutbound:        true,
 				SupportsTailscale:          true,
-				SupportsRemoteDesktop:      runtime.GOOS == "darwin",
+				SupportsRemoteDesktop:      runtime.GOOS == "darwin" || runtime.GOOS == "windows",
 				SupportsResourceProtection: true,
 				SupportsKongCLI:            true,
 				SupportsCreationMode:       true,
@@ -575,6 +575,9 @@ func (g *Manager) LocalDeviceName() string {
 	}
 	if runtime.GOOS == "darwin" {
 		return "Mac"
+	}
+	if runtime.GOOS == "windows" {
+		return "Windows"
 	}
 	return "Local"
 }

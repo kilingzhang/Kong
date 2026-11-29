@@ -10,6 +10,7 @@ import (
 	"kong/locales"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -432,7 +433,7 @@ func (r *Controller) remoteDesktopSendKeyTap(key string, extraMods ...string) {
 			seen[m] = true
 		}
 	}
-	if key == "v" && seen["cmd"] && !st.cursorClip.clipboardSyncDisabled {
+	if key == "v" && remoteDesktopHasPrimaryClipboardMod(st.status.Platform, mods) && !st.cursorClip.clipboardSyncDisabled {
 		r.remoteDesktopSyncClipboardToHost()
 	}
 	r.sendRemoteDesktopInput([]kongproto.RemoteHostInputEvent{
@@ -440,7 +441,7 @@ func (r *Controller) remoteDesktopSendKeyTap(key string, extraMods ...string) {
 		{Kind: "key_up", DisplayID: st.target.DisplayID, Key: key, Modifiers: mods},
 	})
 	r.remoteDesktopConsumeStickyModifiers()
-	if (key == "c" || key == "x") && seen["cmd"] && !st.cursorClip.clipboardSyncDisabled {
+	if (key == "c" || key == "x") && remoteDesktopHasPrimaryClipboardMod(st.status.Platform, mods) && !st.cursorClip.clipboardSyncDisabled {
 		go func() {
 			time.Sleep(150 * time.Millisecond)
 			r.remoteDesktopPullClipboardFromHost()
@@ -477,7 +478,7 @@ func (r *Controller) remoteDesktopDispatchVirtualText(text string) {
 
 func (r *Controller) remoteDesktopStepZoom(delta float64) {
 	st := r.remoteDesktopState()
-	if st.svc != nil && st.codec.IsVideo() {
+	if st.surface != nil && st.svc != nil && st.codec.IsVideo() {
 		factor := 1.25
 		if delta < 0 {
 			factor = 0.8
@@ -545,13 +546,21 @@ func remoteDesktopModifierList(mods ui.Modifiers) []string {
 }
 
 func remoteDesktopEventModifiers(st *remoteDesktopState, mods ui.Modifiers) []string {
-	out := remoteDesktopModifierList(mods)
-	seen := make(map[string]bool, len(out)+len(st.softKB.modifiers))
+	remotePlatform := ""
+	if st != nil {
+		remotePlatform = st.status.Platform
+	}
+	out := remoteDesktopMapModifiersForOS(runtime.GOOS, remotePlatform, mods)
+	var stickyMap map[string]bool
+	if st != nil {
+		stickyMap = st.softKB.modifiers
+	}
+	seen := make(map[string]bool, len(out)+len(stickyMap))
 	for _, name := range out {
 		seen[name] = true
 	}
 	for _, name := range []string{"cmd", "ctrl", "alt", "shift"} {
-		if st.softKB.modifiers[name] && !seen[name] {
+		if stickyMap[name] && !seen[name] {
 			out = append(out, name)
 			seen[name] = true
 		}
@@ -939,7 +948,6 @@ func (r *Controller) remoteDesktopWindowView(c *ui.Context) {
 	p := r.host.ThemePalette(c.Theme().Dark, kit.Colors(c.Theme().Dark))
 	tx := r.host.Tx(c)
 	services := c.Services()
-	st.cursorClip.readClipboard = services.ReadClipboard
-	st.cursorClip.writeClipboard = services.WriteClipboard
+	bindRemoteDesktopClipboardServices(st, services)
 	r.remoteDesktopDesktopStage(c, p, tx, true, func() { r.closeRemoteDesktop(true) })
 }

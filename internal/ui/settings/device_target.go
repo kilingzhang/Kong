@@ -831,6 +831,7 @@ func (s *Controller) RefreshRemoteDeviceIntegrationsAsync(serverID string, force
 func (s *Controller) ResetAllSettingsForTarget(target string, now time.Time) {
 	target = kit.NormalizeServerID(target)
 	prefDoc := s.host.Prefs()
+	serverPrefs := prefDoc.Server
 	customThemes := prefDoc.Themes.Custom
 	onboarded := prefDoc.Interface.OnboardingCompleted
 	skippedVersion := prefDoc.Updates.SkippedVersion
@@ -841,6 +842,7 @@ func (s *Controller) ResetAllSettingsForTarget(target string, now time.Time) {
 	integrationsChanged := prefDoc.Integrations != prefs.DefaultIntegrationPreferences()
 
 	*prefDoc = prefs.Default()
+	prefDoc.Server = serverPrefs
 	prefDoc.Network.RelaySource = prefs.RelaySourceOff
 	prefDoc.Network.RelayURL = ""
 	prefDoc.Themes.Custom = customThemes

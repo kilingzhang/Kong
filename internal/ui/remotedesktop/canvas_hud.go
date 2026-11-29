@@ -2,6 +2,7 @@ package remotedesktop
 
 import (
 	"fmt"
+	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
@@ -185,6 +186,23 @@ func (r *Controller) renderRDVideoCanvasContent(c *ui.Context, ch rdChromePalett
 				})
 			})
 		}
+	case st.surface == nil && st.svc != nil && st.codec.IsVideo():
+		if st.decoder.videoBitmap != nil {
+			img := ui.Image(c, st.decoder.videoBitmap).Fill().Fit(ui.Contain)
+			if zoom := max(1.0, st.zoom); zoom > 1.001 && st.viewportHUD.lastCanvasW > 0 && st.viewportHUD.lastCanvasH > 0 {
+				txPan := float32(st.softKB.panX * float64(st.viewportHUD.lastCanvasW))
+				tyPan := float32(st.softKB.panY * float64(st.viewportHUD.lastCanvasH))
+				img.TransformOrigin(0.5, 0.5).Scale(float32(zoom), float32(zoom)).Translate(txPan, tyPan)
+			}
+		}
+		if st.stream != nil && !st.decoder.hasDecodedFrame && !st.switching {
+			ui.Box(c.Key("rd-awaiting-frame-overlay")).Absolute().Fill().IgnoreInput(true).Center().Children(func() {
+				ui.Column(c).Gap(10).AlignItems(ui.Center).Children(func() {
+					kit.RenderPixelOrbitSpinner(c, 22, true, kit.Colors(true), r.host.MotionDisabled(c))
+					ui.Text(c, tx.RemoteDesktopStageStarting()).FontSize(12).TextColor(ch.fgMuted)
+				})
+			})
+		}
 	case st.decoder.jpeg != nil:
 		ui.Image(c, st.decoder.jpeg).Fill().Fit(ui.Contain)
 	default:
@@ -321,9 +339,9 @@ func renderRDPortraitTrackpadZone(c *ui.Context, tx locales.Messages, st *remote
 	}
 }
 
-func (r *Controller) renderRDVideoCanvasOverlays(c *ui.Context, ch rdChromePalette, tx locales.Messages, st *remoteDesktopState, showVirtualCursor bool) {
+func (r *Controller) renderRDVideoCanvasOverlays(c *ui.Context, ch rdChromePalette, tx locales.Messages, st *remoteDesktopState, showVirtualCursor, dropOver bool) {
 	// Native Drag-and-Drop "Send to remote Desktop" visual overlay.
-	if st.cursorClip.dropHover {
+	if st.cursorClip.dropHover || dropOver {
 		ui.Box(c.Key("rd-drop-overlay")).Absolute().Fill().IgnoreInput(true).
 			Padding(12).Background(ui.RGBA(12, 16, 28, 0.56)).Center().Children(func() {
 			ui.Box(c).Fill().Radius(14).Border(2, ch.accent).Center().Children(func() {
@@ -388,11 +406,17 @@ func (r *Controller) renderRDVideoCanvasOverlays(c *ui.Context, ch rdChromePalet
 func (r *Controller) renderRDVideoCanvas(c *ui.Context, p kit.Palette, ch rdChromePalette, tx locales.Messages, showVirtualCursor bool) {
 	st := r.remoteDesktopState()
 	r.syncRemoteDesktopNativeInteraction()
+	controlling := st.phase == remoteDesktopStreaming && st.leaseID != "" && st.target.Kind == "display"
 	surface := ui.Box(c.Key("remote-desktop-surface")).
 		Bind(&st.cursorClip.canvasHandle).
 		Grow(1).FillWidth().MinHeight(120).
-		Background(ui.Hex("#000000")).Clip().
-		Cursor(remoteDesktopUICursor(st.cursorClip.cursorShape)).
+		Background(ui.Hex("#000000")).Clip()
+	if st.surface == nil && controlling && st.cursorClip.localIME {
+		surface.HandleTextInput(r.ensureRemoteDesktopIMEClient(st))
+	} else {
+		surface.HandleTextInput(nil)
+	}
+	surface.Cursor(remoteDesktopUICursor(st.cursorClip.cursorShape)).
 		Focusable().Label(tx.RemoteDesktopSurfaceLabel())
 	if st.cursorClip.canvasPendingFocus && st.phase == remoteDesktopStreaming && !st.softKB.keyboardOpen {
 		st.cursorClip.canvasPendingFocus = false
@@ -433,6 +457,23 @@ func (r *Controller) renderRDVideoCanvas(c *ui.Context, p kit.Palette, ch rdChro
 		if bounds.W > 0 && bounds.H > 0 {
 			st.viewportHUD.lastCanvasW, st.viewportHUD.lastCanvasH = bounds.W, bounds.H
 		}
+		dropOver := false
+		if st.surface == nil && controlling {
+			if files := surface.DroppedFiles(); len(files) > 0 {
+				r.remoteDesktopUploadDroppedFiles(files)
+			}
+			dropOpts := transfer.DropOptions{
+				Formats:    []transfer.Format{transfer.URIList, transfer.FileList},
+				Operations: transfer.Copy,
+			}
+			if drop, ok := ui.DropData(surface, dropOpts); ok {
+				if paths := remoteDesktopTransferPaths(drop.Data); len(paths) > 0 {
+					r.remoteDesktopUploadDroppedFiles(paths)
+				}
+			}
+			_, dataOver := ui.DataDragOver(surface, dropOpts)
+			dropOver = surface.FileDragOver() || dataOver
+		}
 		r.renderRDVideoCanvasContent(c, ch, tx, st)
 
 		// Note: In mobile App Mode, App Library and docked bottom Home Bar are
@@ -443,7 +484,7 @@ func (r *Controller) renderRDVideoCanvas(c *ui.Context, p kit.Palette, ch rdChro
 			renderRDPortraitTrackpadZone(c, tx, st, bounds)
 		}
 
-		r.renderRDVideoCanvasOverlays(c, ch, tx, st, showVirtualCursor)
+		r.renderRDVideoCanvasOverlays(c, ch, tx, st, showVirtualCursor, dropOver)
 	})
 }
 

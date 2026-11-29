@@ -2,6 +2,8 @@ package devices
 
 import (
 	"context"
+	"runtime"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -200,6 +202,11 @@ func (d *Controller) RenderRemoteHostSettingsSection(c *ui.Context, p kit.Palett
 	isLocalShell := d.host.CanOpenInLocalHostShell(localServerID)
 	s := d.host.LocalServerSnapshot()
 	st := &d.RemoteHost
+	platform := strings.TrimSpace(st.Status.Platform)
+	if platform == "" && isLocalShell {
+		platform = runtime.GOOS
+	}
+	isWindowsHost := strings.EqualFold(platform, "windows")
 	disabled := !d.host.HasControlBackendFor(localServerID) || s.Ops.Busy || s.Ops.Stopping
 	permDisabled := disabled || st.BusyPerm != ""
 
@@ -224,6 +231,9 @@ func (d *Controller) RenderRemoteHostSettingsSection(c *ui.Context, p kit.Palett
 				detail = text("Unsupported")
 			}
 			kit.SettingsRow(c, p, title, detail, func() {
+				if isWindowsHost && state == kongproto.RemoteHostPermissionGranted {
+					return
+				}
 				if !isLocalShell {
 					if state != kongproto.RemoteHostPermissionGranted {
 						devLabel := kit.FirstNonEmptyString(d.host.IngressGatewayDisplayLabel(), d.host.LocalDeviceName())
@@ -269,50 +279,52 @@ func (d *Controller) RenderRemoteHostSettingsSection(c *ui.Context, p kit.Palett
 					d.RemoteHostConfigureUnlock(kongproto.RemoteHostUnlockConfig{KeepAwake: &v}, false)
 				})
 		})
-		kit.SettingsRule(c, p)
-		unlockReady := st.Status.ScreenSharingEnabled || st.Status.PreLoginInstalled
-		autoUnlockDetail := text("AutoUnlockDetail")
-		if st.Status.AutoUnlockEnabled && st.Status.AutoUnlockPasswordSet {
-			if unlockReady {
-				autoUnlockDetail = text("AutoUnlockReady")
-			} else {
-				autoUnlockDetail = text("AutoUnlockNeedSharing")
-			}
-		}
-		kit.SettingsRow(c, p, text("AutoUnlock"), autoUnlockDetail, func() {
-			if !st.Status.AutoUnlockEnabled {
-				kit.SettingsPrimaryButton(c, "remotehost-auto-unlock-enable", p, text("AutoUnlockEnable")).
-					Disabled(unlockDisabled).
-					OnClick(func() {
-						st.UnlockEditing = true
-						st.UnlockPassDraft = ""
-						d.host.InvalidateAllWindows()
-					})
-				return
-			}
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				if st.Status.AutoUnlockPasswordSet && !unlockReady {
-					kit.SettingsButton(c, "remotehost-screen-sharing-open", p, text("EnableSharing")).
-						Disabled(disabled).
-						OnClick(d.RemoteHostOpenScreenSharingSettings)
+		if !isWindowsHost {
+			kit.SettingsRule(c, p)
+			unlockReady := st.Status.ScreenSharingEnabled || st.Status.PreLoginInstalled
+			autoUnlockDetail := text("AutoUnlockDetail")
+			if st.Status.AutoUnlockEnabled && st.Status.AutoUnlockPasswordSet {
+				if unlockReady {
+					autoUnlockDetail = text("AutoUnlockReady")
+				} else {
+					autoUnlockDetail = text("AutoUnlockNeedSharing")
 				}
-				kit.SettingsButton(c, "remotehost-unlock-password-edit", p, text("UnlockPasswordEdit")).
-					Disabled(unlockDisabled).
-					OnClick(func() {
-						st.UnlockEditing = true
-						st.UnlockPassDraft = ""
-						d.host.InvalidateAllWindows()
-					})
-				kit.SettingsButton(c, "remotehost-auto-unlock-disable", p, text("AutoUnlockDisable")).
-					Disabled(unlockDisabled).
-					OnClick(func() {
-						off := false
-						st.UnlockEditing = false
-						st.UnlockPassDraft = ""
-						d.RemoteHostConfigureUnlock(kongproto.RemoteHostUnlockConfig{AutoUnlockEnabled: &off}, false)
-					})
+			}
+			kit.SettingsRow(c, p, text("AutoUnlock"), autoUnlockDetail, func() {
+				if !st.Status.AutoUnlockEnabled {
+					kit.SettingsPrimaryButton(c, "remotehost-auto-unlock-enable", p, text("AutoUnlockEnable")).
+						Disabled(unlockDisabled).
+						OnClick(func() {
+							st.UnlockEditing = true
+							st.UnlockPassDraft = ""
+							d.host.InvalidateAllWindows()
+						})
+					return
+				}
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					if st.Status.AutoUnlockPasswordSet && !unlockReady {
+						kit.SettingsButton(c, "remotehost-screen-sharing-open", p, text("EnableSharing")).
+							Disabled(disabled).
+							OnClick(d.RemoteHostOpenScreenSharingSettings)
+					}
+					kit.SettingsButton(c, "remotehost-unlock-password-edit", p, text("UnlockPasswordEdit")).
+						Disabled(unlockDisabled).
+						OnClick(func() {
+							st.UnlockEditing = true
+							st.UnlockPassDraft = ""
+							d.host.InvalidateAllWindows()
+						})
+					kit.SettingsButton(c, "remotehost-auto-unlock-disable", p, text("AutoUnlockDisable")).
+						Disabled(unlockDisabled).
+						OnClick(func() {
+							off := false
+							st.UnlockEditing = false
+							st.UnlockPassDraft = ""
+							d.RemoteHostConfigureUnlock(kongproto.RemoteHostUnlockConfig{AutoUnlockEnabled: &off}, false)
+						})
+				})
 			})
-		})
+		}
 		kit.SettingsRule(c, p)
 		autoLock := st.Status.AutoLockOnDisconnect
 		kit.SettingsRow(c, p, text("AutoLockOnDisconnect"), text("AutoLockOnDisconnectDetail"), func() {

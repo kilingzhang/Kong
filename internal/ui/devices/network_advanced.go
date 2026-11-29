@@ -185,9 +185,9 @@ func (d *Controller) renderNodeNetworkTailscaleAdvancedCard(c *ui.Context, p kit
 				})
 		})
 
-		if showBuiltInFields && m.isIngress {
+		if showBuiltInFields {
 			kit.SettingsRule(c, p)
-			d.tailscaleMainTagsSection(c, p, tx, trackColor, m.disabled)
+			d.tailscaleNodeTagsSection(c, p, tx, trackColor, m)
 
 			kit.SettingsRule(c, p)
 			controlDetail := tx.ServerControlDetailSignedOut()

@@ -84,6 +84,7 @@ func DifferFromDefaults(p Preferences) bool {
 	p.Composer.LastProjectID = ""
 	p.Composer.Projects = nil
 	p.Developer.LastReportedCrashKey = ""
+	p.Server = Default().Server
 	p.Network.Normalize()
 	if p.Network.RelaySource == "" {
 		// An unset source predates the explicit choice and behaves as off.

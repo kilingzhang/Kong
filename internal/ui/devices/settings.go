@@ -248,8 +248,14 @@ func (d *Controller) buildRemoteDeviceNodeView(tx locales.Messages, sid string) 
 			tsAuthURL:      strings.TrimSpace(st.PendingAuthURL),
 			tsStatusTitle:  tsTitle,
 			tsStatusDetail: tsDetail,
-			onTSSignIn:     func() { d.host.RemoteServerLoginTailscale(sid) },
+			onTSSignIn:     func() { d.OpenTailnetSignInSheetFor(sid) },
 			onTSSignOut:    func() { d.host.RemoteServerLogoutTailscale(sid, false) },
+			onTSReopen: func() {
+				if u := strings.TrimSpace(st.PendingAuthURL); u != "" {
+					_ = d.host.OpenServerExternalURL(u)
+				}
+			},
+			onTSCancel: func() { d.host.RemoteServerCancelTailscaleLogin(sid) },
 			p2pProbing:     st.P2PProbing,
 			p2pProbe:       st.P2PProbe,
 			onProbeP2P:     func() { d.host.RemoteServerProbeP2P(sid) },
