@@ -131,7 +131,7 @@ flowchart TB
   - 在 `internal/kongd` 新增受控回环流转发处理器 `stream:node.loopback`：
     - 仅允许连接目标 Server 本机的 `127.0.0.1:<port>` / `[::1]:<port>`（拒绝 `0.0.0.0` 外网地址、非回环网卡 IP 与 `kongd` 自身控制端口，防止 SSRF 与控制面越权）以及 `/ext/<pluginID>/*` 扩展视图 Socket。
   - **将客户端 4 套回环代理统一合并为 1 个 `NodeWebBridge`（`internal/nodebridge`）**：
-    - 在现有 [`internal/extbridge`](../../ext_view_bridge.go) 基础上统一吸收 [`device_view_bridge.go`](../../device_view_bridge.go)（模拟器视频/HID 桥接）、[`remote_media_proxy.go`](../../remote_media_proxy.go)（音视频 Range 流代理）以及新增的目标节点 `localhost:<port>` 网页桥接，删除后两个文件的重复 `http.Server` / 票据续期 / WebSocket 劫持代码；
+    - 在现有 `internal/nodebridge` 基础上统一吸收 [`device_view_bridge.go`](../../device_view_bridge.go)（模拟器视频/HID 桥接）、[`remote_media_proxy.go`](../../remote_media_proxy.go)（音视频 Range 流代理）以及新增的目标节点 `localhost:<port>` 网页桥接，删除后两个文件的重复 `http.Server` / 票据续期 / WebSocket 劫持代码；
     - 无论桌面端还是移动端，打开目标节点 B 的 `http://localhost:<port>`、`ryugi` 面板、模拟器画面或媒体流时，统一由 `NodeWebBridge` 在客户端按需分配 Origin 隔离的随机回环端口 `127.0.0.1:0`，将 HTTP 请求与 WebSocket 连接（含 Vite/Next HMR 热更新）封装为目标 `node_id = B` 的多路复用流，经当前入口 Server A 转发至节点 B 执行。
   - 删除客户端 [`thread_details_dialogs.go`](../../thread_details_dialogs.go) 中的本地 `discoverListeningWorkspacePorts` 实现，统一改为按会话所属 `node_id` 调用 `workspace.ports.list`。
 - **可验证不变量（Invariant）**

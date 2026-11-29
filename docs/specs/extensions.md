@@ -6,7 +6,7 @@
 ## 1. Code Ownership
 
 - **Extension Bundle Runtime & Artideck Driver**: [ext_manager.go](../../internal/kongd/ext_manager.go), `internal/kongd/ext_artideck_*.go`, `internal/kongd/ext_overlays.go`
-- **Cross-Origin Loopback Preview Bridges**: [bridge.go](../../internal/nodebridge/bridge.go), `internal/extbridge`
+- **Cross-Origin Loopback Preview Bridges**: [bridge.go](../../internal/nodebridge/bridge.go), [ext_bridge.go](../../internal/nodebridge/ext_bridge.go)
 - **Server-Side Translation Overlay Plugin**: [translate_plugin.go](../../internal/kongd/translate_plugin.go), [translate_cache.go](../../internal/kongd/translate_cache.go), `internal/translate`, [chat_plugin_translation.go](../../chat_plugin_translation.go), [agent_translation_ui.go](../../agent_translation_ui.go), [agent_translation_bilingual_ui.go](../../agent_translation_bilingual_ui.go)
 - **On-Device Text-to-Speech Selection Action**: `internal/speech`, [agent_speech_tts.go](../../agent_speech_tts.go)
 - **Extensions Management UI**: [ext_plugins_ui.go](../../ext_plugins_ui.go), [ext_plugins_artideck_ui.go](../../ext_plugins_artideck_ui.go)

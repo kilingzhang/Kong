@@ -293,8 +293,8 @@ Kong/
 **目标**：消除两套历史并存设施，统一错误处理/重连与命名冲突，并给过度膨胀的服务端边缘包减重。
 
 #### 3.1 合并 `internal/extbridge` 与 `internal/nodebridge`
-- **现状**：[internal/extbridge](../../internal/extbridge/bridge.go)（587 行）与 [internal/nodebridge](../../internal/nodebridge/bridge.go)（956 行）功能高度重叠。
-- **动作**：保留统一的扩展宿主桥包（如 `internal/nodebridge`），把 `extbridge` 的桥接逻辑合入后删除 `internal/extbridge` 与根目录 [ext_view_bridge.go](../../ext_view_bridge.go) 浅包装壳文件（Deletion Test 淘汰），并更新 [layers.go](../../internal/archlint/layers.go) 与 [extensions.md](extensions.md)。
+- **现状**：`internal/extbridge/bridge.go`（587 行）与 [internal/nodebridge](../../internal/nodebridge/bridge.go)（956 行）功能高度重叠。
+- **动作**：保留统一的扩展宿主桥包（`internal/nodebridge`），把 `extbridge` 的桥接逻辑合入后删除 `internal/extbridge` 与根目录 `ext_view_bridge.go` 浅包装壳文件（Deletion Test 淘汰），并更新 [layers.go](../../internal/archlint/layers.go) 与 [extensions.md](extensions.md)。
 
 #### 3.2 合并 `internal/devicesvc` 的私有 SSH 栈到 `kongd`
 - **现状**：[internal/devicesvc/ssh_host.go](../../internal/devicesvc/ssh_host.go) 在 `"device_settings"` 下维护第二套 SSH 主机列表与重连循环，与 `kongd` 统一的 `peer_nodes`（`source = 'ssh'`）+ `internal/transport/sshtunnel` 重复；前端 `device_*.go`（模拟器）与 `devices_*.go`（多机节点）命名撞车。
@@ -380,7 +380,7 @@ Kong/
 - [x] **Stage 2.1**：迁出 `internal/agentsvc/antigravity_*.go`（38 文件）至 `L2` 并删除 `antigravity_driver_bridge.go` 双份驱动
 - [x] **Stage 2.2**：迁出 `internal/agentsvc/claude_*.go`（13 文件）至 `L2`
 - [x] **Stage 2.3**：迁出剩余 7 个 `codex`/`acp`/`fake` 残留文件并由 `archlint` 锁定 `L1` 根包零引擎前缀文件
-- [ ] **Stage 3.1**：合并 `internal/extbridge` 与 `internal/nodebridge`，通过 Deletion Test 删除 `ext_view_bridge.go` 壳文件
+- [x] **Stage 3.1**：合并 `internal/extbridge` 与 `internal/nodebridge`，通过 Deletion Test 删除 `ext_view_bridge.go` 壳文件
 - [ ] **Stage 3.2**：将 `internal/devicesvc/ssh_host.go` 私有 SSH 栈与重连循环并入 `kongd` `peer_nodes` + `sshtunnel`，统一模拟器与多机节点命名
 - [ ] **Stage 3.3**：清理与压缩 `internal/usagesvc`（2.2 万行 → `<= 1 万行`）
 - [ ] **Stage 4 (Wave 1–4)**：根包迁出 `internal/ui/{remotedesktop,explorer,settings,usage,creation,simdevices,devices}`

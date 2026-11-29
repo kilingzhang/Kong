@@ -166,7 +166,7 @@ func classifyPackage(pkgRel string) (pkgRole, bool) {
 		return pkgRole{layer: layerServer, name: "L3-Server Daemon (kongd)", isDaemon: true}, true
 	case serverAdapterPkgs[pkgRel]:
 		return pkgRole{layer: layerServer, name: "L3-Server Host Adapter"}, true
-	case pkgRel == "internal/clientcache" || pkgRel == "internal/extbridge" || pkgRel == "internal/nodebridge" || strings.HasPrefix(pkgRel, "internal/client/"):
+	case pkgRel == "internal/clientcache" || pkgRel == "internal/nodebridge" || strings.HasPrefix(pkgRel, "internal/client/"):
 		return pkgRole{layer: layerClient, name: "L3-Client SDK & State"}, true
 	default:
 		return pkgRole{}, false
@@ -400,7 +400,7 @@ func validateServerEdge(srcPkg string, src pkgRole, dstPkg string, dst pkgRole) 
 		return "", "", false
 	}
 	if !src.isDaemon && dst.layer == layerServer {
-		if dstPkg == "internal/kongd" || (srcPkg == "internal/nodebridge" && dstPkg == "internal/extbridge") {
+		if dstPkg == "internal/kongd" {
 			return "", "", false
 		}
 	}

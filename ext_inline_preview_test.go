@@ -117,7 +117,7 @@ func TestInlineArtideckPreviewDisclosureAndRetry(t *testing.T) {
 
 func TestInlineArtideckPreviewCacheScopeAndOpaqueAlias(t *testing.T) {
 	a := newApp()
-	t.Cleanup(func() { a.subsystems.extUI.bridge.ClosePlugin("") })
+	t.Cleanup(func() { a.nodeBridge.CloseExtPlugin("") })
 	wl := a.ensureLayout()
 	blk := wl.Blocks[wl.activeWindow().FocusedBlockID]
 	root := t.TempDir()
@@ -138,7 +138,7 @@ func TestInlineArtideckPreviewCacheScopeAndOpaqueAlias(t *testing.T) {
 		t.Fatal("preview page leaked between sessions")
 	}
 	for _, page := range []*inlineArtideckPreview{first, second} {
-		u, err := a.subsystems.extUI.bridge.ensureOriginURL(a.serverClientFor, localServerID, kongrpc.PluginIssueViewTicketInput{PluginID: card.PluginID, ProjectRoot: root, RouteKind: "hub", Subpath: "document/" + card.Slug}, kongrpc.PluginIssueViewTicketOutput{Ticket: "ticket"})
+		u, err := a.nodeBridge.EnsureExtOriginURL(a.serverClientFor, localServerID, kongrpc.PluginIssueViewTicketInput{PluginID: card.PluginID, ProjectRoot: root, RouteKind: "hub", Subpath: "document/" + card.Slug}, kongrpc.PluginIssueViewTicketOutput{Ticket: "ticket"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -153,11 +153,11 @@ func TestInlineArtideckPreviewCacheScopeAndOpaqueAlias(t *testing.T) {
 		t.Fatal("preview cache did not evict the least recently used page")
 	}
 	bridgeKey := [3]string{localServerID, card.PluginID, root}
-	if !a.subsystems.extUI.bridge.HasInstance(bridgeKey) {
+	if !a.nodeBridge.HasExtInstance(bridgeKey) {
 		t.Fatal("eviction closed an origin still required by another preview")
 	}
 	a.closeInlineArtideckSession(blk.SessionID)
-	if a.subsystems.extUI.bridge.HasInstance(bridgeKey) || len(a.subsystems.extUI.inlineArtideck.previews) != 0 {
+	if a.nodeBridge.HasExtInstance(bridgeKey) || len(a.subsystems.extUI.inlineArtideck.previews) != 0 {
 		t.Fatal("session cleanup did not close its idle previews and origin")
 	}
 }

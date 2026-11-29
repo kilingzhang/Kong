@@ -7,6 +7,7 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/nodebridge"
 	"strings"
 	"time"
 )
@@ -29,7 +30,6 @@ type extensionUIState struct {
 	doctorPluginID     string
 	doctorHealthy      bool
 	doctorChecks       []kongrpc.PluginDoctorCheck
-	bridge             extViewBridge
 	mobilePreview      *rightPanelSurface
 	inlineArtideck     inlineArtideckState
 	actionWindows      map[extensionActionWindowKey]*rightPanelSurface
@@ -89,7 +89,7 @@ func (a *app) applyExtensionsSnapshot(extensions []kongrpc.ExtensionStatusInfo, 
 					}
 				}
 			}
-			a.subsystems.extUI.bridge.CloseServerPlugin(localServerID, cat.ID)
+			a.nodeBridge.CloseExtServerPlugin(localServerID, cat.ID)
 			if tab := a.subsystems.extUI.mobilePreview; tab != nil && tab.ExtensionPreview.serverID == localServerID &&
 				tab.ExtensionPreview.card.PluginID == cat.ID {
 				a.closeMobileExtensionPreview()
@@ -401,8 +401,8 @@ func (a *app) extensionEffectiveLocale() string {
 
 func (a *app) refreshExtensionPreviewLocales() {
 	locale := a.extensionEffectiveLocale()
-	a.subsystems.extUI.bridge.SetLocale(locale)
-	localeTag, _, _ := extensionBrowserLocale(locale)
+	a.nodeBridge.SetLocale(locale)
+	localeTag, _, _ := nodebridge.BrowserLocale(locale)
 
 	seen := make(map[*rightPanelSurface]struct{})
 	refresh := func(s *rightPanelSurface) {
@@ -419,7 +419,7 @@ func (a *app) refreshExtensionPreviewLocales() {
 		targetURL := s.BrowserURL
 		if s.BrowserView != nil && !s.BrowserView.IsDestroyed() {
 			if pageURL := strings.TrimSpace(s.BrowserView.Page().URL()); pageURL != "" &&
-				extensionViewOrigin(pageURL) == extensionViewOrigin(s.BrowserURL) {
+				nodebridge.ViewOrigin(pageURL) == nodebridge.ViewOrigin(s.BrowserURL) {
 				targetURL = pageURL
 			}
 			s.BrowserView.Destroy()
@@ -451,12 +451,12 @@ func (a *app) refreshExtensionPreviewLocales() {
 }
 
 func (a *app) releaseExtensionViewOrigin(rawURL string) {
-	origin := extensionViewOrigin(rawURL)
+	origin := nodebridge.ViewOrigin(rawURL)
 	if origin == "" {
 		return
 	}
 	isUsingOrigin := func(s *rightPanelSurface) bool {
-		return s != nil && s.ExtensionPreview != nil && extensionViewOrigin(s.BrowserURL) == origin
+		return s != nil && s.ExtensionPreview != nil && nodebridge.ViewOrigin(s.BrowserURL) == origin
 	}
 	if isUsingOrigin(a.subsystems.extUI.mobilePreview) {
 		return
@@ -478,7 +478,7 @@ func (a *app) releaseExtensionViewOrigin(rawURL string) {
 			}
 		}
 	}
-	a.subsystems.extUI.bridge.CloseOrigin(origin)
+	a.nodeBridge.CloseExtOrigin(origin)
 }
 
 func (a *app) openAgentArtideckArtifactLink(blockID, serverID, dest string) bool {
@@ -595,11 +595,11 @@ func (a *app) loadExtensionArtifactPreview(preview *extensionArtifactPreview, ta
 			}
 			var bridgeURL string
 			if err == nil {
-				a.subsystems.extUI.bridge.SetLocale(a.extensionEffectiveLocale())
-				bridgeURL, err = a.subsystems.extUI.bridge.EnsureNodeOriginURL(a.activeKongdClient, a.targetNodeID(serverID), request, ticketOut)
+				a.nodeBridge.SetLocale(a.extensionEffectiveLocale())
+				bridgeURL, err = a.nodeBridge.EnsureExtURL(a.activeKongdClient, a.targetNodeID(serverID), request, ticketOut)
 			}
 			if tab != nil {
-				wantLocale, _, _ := extensionBrowserLocale(a.extensionEffectiveLocale())
+				wantLocale, _, _ := nodebridge.BrowserLocale(a.extensionEffectiveLocale())
 				if err != nil {
 					tab.BrowserErr = err.Error()
 					tab.ExtensionTicketErr = true

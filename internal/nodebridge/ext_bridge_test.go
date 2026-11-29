@@ -1,4 +1,4 @@
-package extbridge
+package nodebridge_test
 
 import (
 	"fmt"
@@ -9,14 +9,15 @@ import (
 	"time"
 
 	"kong/internal/kongrpc"
+	"kong/internal/nodebridge"
 )
 
-func TestCloseServerPluginKeepsOtherHosts(t *testing.T) {
-	var bridge Bridge
-	t.Cleanup(func() { bridge.ClosePlugin("") })
+func TestCloseExtServerPluginKeepsOtherHosts(t *testing.T) {
+	var bridge nodebridge.Bridge
+	t.Cleanup(func() { bridge.CloseExtPlugin("") })
 	open := func(serverID string) string {
 		t.Helper()
-		rawURL, err := bridge.EnsureOriginURL(func(string) *kongrpc.Client { return nil },
+		rawURL, err := bridge.EnsureExtOriginURL(func(string) *kongrpc.Client { return nil },
 			serverID, kongrpc.PluginIssueViewTicketInput{PluginID: "artideck", ProjectRoot: "/project", RouteKind: "hub", Subpath: "/document/test"}, kongrpc.PluginIssueViewTicketOutput{Ticket: "test-ticket"})
 		if err != nil {
 			t.Fatal(err)
@@ -30,7 +31,7 @@ func TestCloseServerPluginKeepsOtherHosts(t *testing.T) {
 	local := open("local")
 	remote := open("remote-host")
 
-	bridge.CloseServerPlugin("local", "artideck")
+	bridge.CloseExtServerPlugin("local", "artideck")
 	if conn, err := net.DialTimeout("tcp", local, time.Second); err == nil {
 		conn.Close()
 		t.Fatal("local extension origin is still listening")
@@ -56,12 +57,12 @@ func TestBrowserLocaleMappingAndPreloadScript(t *testing.T) {
 		{"en-GB", "en-US", "en-US,en;q=0.9", []string{"en-US", "en"}},
 		{"", "en-US", "en-US,en;q=0.9", []string{"en-US", "en"}},
 	} {
-		tag, header, langs := BrowserLocale(tc.in)
+		tag, header, langs := nodebridge.BrowserLocale(tc.in)
 		if tag != tc.wantTag || header != tc.wantHeader || len(langs) != len(tc.wantLangs) {
 			t.Fatalf("BrowserLocale(%q) = (%q, %q, %v), want (%q, %q, %v)",
 				tc.in, tag, header, langs, tc.wantTag, tc.wantHeader, tc.wantLangs)
 		}
-		script := LocalePreloadScript(tc.in)
+		script := nodebridge.LocalePreloadScript(tc.in)
 		if !strings.Contains(script, fmt.Sprintf("const lang = %q;", tc.wantTag)) {
 			t.Fatalf("preload script for %q missing lang %q:\n%s", tc.in, tc.wantTag, script)
 		}

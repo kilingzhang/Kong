@@ -21,6 +21,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongrpc"
+	"kong/internal/nodebridge"
 )
 
 func TestExtViewBridgeForwardsAppAcceptLanguage(t *testing.T) {
@@ -80,11 +81,11 @@ func TestExtViewBridgeForwardsAppAcceptLanguage(t *testing.T) {
 		t.Fatalf("plugin.view_ticket: %v", err)
 	}
 
-	var bridge extViewBridge
-	defer bridge.ClosePlugin("")
+	var bridge nodebridge.Bridge
+	defer bridge.CloseExtPlugin("")
 	bridge.SetLocale("zh-Hans")
 
-	hubURLStr, err := bridge.ensureOriginURL(
+	hubURLStr, err := bridge.EnsureExtOriginURL(
 		func(string) *kongrpc.Client { return cli },
 		localServerID,
 		kongrpc.PluginIssueViewTicketInput{PluginID: "artideck", ProjectRoot: projRoot, RouteKind: "hub", Subpath: "document/locale-check"},
@@ -158,7 +159,7 @@ func TestExtensionPreviewFollowsAppLanguageSwitch(t *testing.T) {
 	}
 
 	a.setLanguage("zh-Hans")
-	if got := a.subsystems.extUI.bridge.AcceptLanguageHeader(); got != "zh-CN,zh;q=0.9,en;q=0.8" {
+	if got := a.nodeBridge.AcceptLanguageHeader(); got != "zh-CN,zh;q=0.9,en;q=0.8" {
 		t.Fatalf("bridge Accept-Language = %q, want zh-CN,zh;q=0.9,en;q=0.8", got)
 	}
 	if inlinePage.surface.ExtensionLocale != "zh-CN" || mobileSurf.ExtensionLocale != "zh-CN" {
@@ -170,9 +171,9 @@ func TestExtensionPreviewFollowsAppLanguageSwitch(t *testing.T) {
 
 	// Switching language back to English updates immediately.
 	a.setLanguage("en")
-	if inlinePage.surface.ExtensionLocale != "en-US" || mobileSurf.ExtensionLocale != "en-US" || a.subsystems.extUI.bridge.AcceptLanguageHeader() != "en-US,en;q=0.9" {
+	if inlinePage.surface.ExtensionLocale != "en-US" || mobileSurf.ExtensionLocale != "en-US" || a.nodeBridge.AcceptLanguageHeader() != "en-US,en;q=0.9" {
 		t.Fatalf("after en switch: inline=%q mobile=%q header=%q",
-			inlinePage.surface.ExtensionLocale, mobileSurf.ExtensionLocale, a.subsystems.extUI.bridge.AcceptLanguageHeader())
+			inlinePage.surface.ExtensionLocale, mobileSurf.ExtensionLocale, a.nodeBridge.AcceptLanguageHeader())
 	}
 }
 
@@ -266,24 +267,24 @@ func TestExtViewBridgeGzipAndPooledTransport(t *testing.T) {
 		t.Fatalf("plugin.view_ticket: %v", err)
 	}
 
-	var bridge extViewBridge
-	defer bridge.ClosePlugin("")
-	jsURL, err := bridge.ensureOriginURL(
+	var bridge nodebridge.Bridge
+	defer bridge.CloseExtPlugin("")
+	jsURL, err := bridge.EnsureExtOriginURL(
 		func(string) *kongrpc.Client { return cli },
 		localServerID,
 		kongrpc.PluginIssueViewTicketInput{PluginID: "artideck", ProjectRoot: projRoot, RouteKind: "hub", Subpath: "assets/editor.js"},
 		ticketOut,
 	)
 	if err != nil {
-		t.Fatalf("ensureOriginURL: %v", err)
+		t.Fatalf("EnsureExtOriginURL: %v", err)
 	}
 
 	bridgeKey := [3]string{localServerID, "artideck", projRoot}
-	if !bridge.HasInstance(bridgeKey) {
+	if !bridge.HasExtInstance(bridgeKey) {
 		t.Fatal("missing bridge instance")
 	}
-	tr1 := bridge.HTTPTransportForTest(bridgeKey, cli)
-	tr2 := bridge.HTTPTransportForTest(bridgeKey, cli)
+	tr1 := bridge.ExtHTTPTransportForTest(bridgeKey, cli)
+	tr2 := bridge.ExtHTTPTransportForTest(bridgeKey, cli)
 	if tr1 == nil || tr1 != tr2 || tr1.DisableKeepAlives {
 		t.Fatalf("expected shared keep-alive transport per client, got tr1=%p tr2=%p disableKeepAlives=%v", tr1, tr2, tr1 != nil && tr1.DisableKeepAlives)
 	}
@@ -326,11 +327,4 @@ func TestExtViewBridgeGzipAndPooledTransport(t *testing.T) {
 	if string(decoded) != rawBundle {
 		t.Fatalf("decoded length=%d, want %d", len(decoded), len(rawBundle))
 	}
-}
-
-func (b *extViewBridge) ensureOriginURL(
-	resolveClient func(serverID string) *kongrpc.Client,
-	serverID string, request kongrpc.PluginIssueViewTicketInput, ticket kongrpc.PluginIssueViewTicketOutput,
-) (string, error) {
-	return b.Bridge.EnsureOriginURL(resolveClient, serverID, request, ticket)
 }

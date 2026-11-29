@@ -19,7 +19,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"kong/internal/extbridge"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 )
@@ -104,9 +103,8 @@ type mediaProxyInstance struct {
 // ingress Gateway connection with strict Web Origin isolation and zero open
 // ports when idle.
 type Bridge struct {
-	Ext extbridge.Bridge
-
 	mu            sync.Mutex
+	extInstances  map[[3]string]*extLoopbackInstance // server, plugin, project
 	ports         map[loopbackKey]*loopbackPortProxy
 	devices       map[string]*deviceLoopbackProxy // normalized nodeID -> listener
 	deviceHTML    string
@@ -154,8 +152,7 @@ func ParseLocalhostURL(raw string) (port int, subpath string, ok bool) {
 }
 
 func (b *Bridge) SetLocale(appLocale string) {
-	b.Ext.SetLocale(appLocale)
-	_, header, _ := extbridge.BrowserLocale(appLocale)
+	_, header, _ := BrowserLocale(appLocale)
 	b.acceptLang.Store(&header)
 }
 
@@ -192,17 +189,6 @@ func upstreamPathForClient(cli *kongrpc.Client, nodeID, innerPath string) string
 		return innerPath
 	}
 	return "/api/mesh/node/" + url.PathEscape(normalizeNodeTarget(nodeID)) + innerPath
-}
-
-// EnsureExtURL returns a client-local Origin-isolated extension URL (Hub or Board)
-// for a plugin running on any node in the mesh, routed over the single ingress Gateway.
-func (b *Bridge) EnsureExtURL(
-	gateway GatewayProvider,
-	nodeID string,
-	request kongrpc.PluginIssueViewTicketInput,
-	ticket kongrpc.PluginIssueViewTicketOutput,
-) (string, error) {
-	return b.Ext.EnsureNodeOriginURL(gateway, nodeID, request, ticket)
 }
 
 // EnsureLoopbackPortURL returns a client-local Origin-isolated http://127.0.0.1:<ephemeral>
@@ -619,12 +605,11 @@ func (b *Bridge) LoopbackPortCount() int {
 // across ports, device viewers, extensions, and media proxy (0 when idle).
 func (b *Bridge) ActiveListenerCount() int {
 	b.mu.Lock()
-	n := len(b.ports) + len(b.devices)
+	n := len(b.ports) + len(b.devices) + len(b.extInstances)
 	if b.media != nil {
 		n++
 	}
 	b.mu.Unlock()
-	n += b.Ext.InstanceCount()
 	return n
 }
 
@@ -665,9 +650,9 @@ func (b *Bridge) CloseDeviceNode(nodeID string) {
 // CloseAll tears down every active loopback listener (ports, devices, extensions,
 // and media), ensuring zero open client ports when previews are closed.
 func (b *Bridge) CloseAll() {
-	b.Ext.CloseAll()
-
 	b.mu.Lock()
+	extInsts := b.extInstances
+	b.extInstances = nil
 	ports := b.ports
 	b.ports = nil
 	devices := b.devices
@@ -675,6 +660,10 @@ func (b *Bridge) CloseAll() {
 	media := b.media
 	b.media = nil
 	b.mu.Unlock()
+
+	for _, inst := range extInsts {
+		inst.close()
+	}
 
 	for _, inst := range ports {
 		if inst.srv != nil {

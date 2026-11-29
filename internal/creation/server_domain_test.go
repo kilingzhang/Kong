@@ -41,7 +41,6 @@ func TestMatchesServerDomainCoversAllCmdKongDeps(t *testing.T) {
 		"internal/client/agentchat/catalog.go",
 		"internal/clientcache/cache.go",
 		"internal/cosmos/canvas.go",
-		"internal/extbridge/bridge.go",
 		"internal/nodebridge/bridge.go",
 	} {
 		if MatchesServerDomain(uiOnly) {

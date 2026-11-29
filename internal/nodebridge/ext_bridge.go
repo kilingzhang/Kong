@@ -1,4 +1,4 @@
-package extbridge
+package nodebridge
 
 import (
 	"context"
@@ -18,17 +18,17 @@ import (
 
 const localServerID = "local"
 
-type viewAccess struct {
+type extViewAccess struct {
 	request kongrpc.PluginIssueViewTicketInput
 	ticket  kongrpc.PluginIssueViewTicketOutput
 }
 
-type loopbackInstance struct {
+type extLoopbackInstance struct {
 	serverID    string
 	nodeID      string // non-empty when routed through a single ingress gateway to a target node
 	gatewayMode bool
 	pluginID    string
-	access      atomic.Pointer[viewAccess]
+	access      atomic.Pointer[extViewAccess]
 	renewMu     sync.Mutex
 	transport   kongrpc.ClientTransportCache
 	hubLn       net.Listener
@@ -37,18 +37,6 @@ type loopbackInstance struct {
 	boardSrv    *http.Server
 	hubBaseURL  string
 	boardURL    string
-}
-
-// Bridge manages on-demand loopback HTTP/WebSocket origins (127.0.0.1:<port>)
-// so WKWebView can securely load extension surfaces over local Unix sockets, SSH tunnels,
-// Iroh P2P, or Tailnet while enforcing strict RFC 6454 Web Origin isolation:
-//   - Hub Origin   != kongd /api/control Origin
-//   - Board Origin != Hub Origin
-//   - Zero open ports when no extension preview is active.
-type Bridge struct {
-	mu         sync.Mutex
-	instances  map[[3]string]*loopbackInstance // server, plugin, project
-	acceptLang atomic.Pointer[string]
 }
 
 func isChineseLocale(appLocale string) bool {
@@ -126,11 +114,7 @@ func LocalePreloadScript(appLocale string) string {
 })();`, tag, strings.Join(quoted, ", "))
 }
 
-func (b *Bridge) SetLocale(appLocale string) {
-	_, header, _ := BrowserLocale(appLocale)
-	b.acceptLang.Store(&header)
-}
-
+// AcceptLanguageHeader returns the configured Accept-Language header for extension views.
 func (b *Bridge) AcceptLanguageHeader() string {
 	if p := b.acceptLang.Load(); p != nil {
 		return *p
@@ -138,21 +122,24 @@ func (b *Bridge) AcceptLanguageHeader() string {
 	return ""
 }
 
-func (b *Bridge) HasInstance(key [3]string) bool {
+// HasExtInstance reports whether an active extension origin listener exists for key.
+func (b *Bridge) HasExtInstance(key [3]string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.instances[key] != nil
+	return b.extInstances[key] != nil
 }
 
-func (b *Bridge) InstanceCount() int {
+// ExtInstanceCount returns the count of open extension origin listeners.
+func (b *Bridge) ExtInstanceCount() int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return len(b.instances)
+	return len(b.extInstances)
 }
 
-func (b *Bridge) RenewTicketForTest(key [3]string, ctx context.Context, cli *kongrpc.Client) (string, error) {
+// RenewExtTicketForTest forces a ticket renewal lookup for the extension instance at key.
+func (b *Bridge) RenewExtTicketForTest(key [3]string, ctx context.Context, cli *kongrpc.Client) (string, error) {
 	b.mu.Lock()
-	inst := b.instances[key]
+	inst := b.extInstances[key]
 	b.mu.Unlock()
 	if inst == nil {
 		return "", fmt.Errorf("missing bridge instance %v", key)
@@ -160,9 +147,10 @@ func (b *Bridge) RenewTicketForTest(key [3]string, ctx context.Context, cli *kon
 	return inst.ticketForRequest(ctx, cli)
 }
 
-func (b *Bridge) TicketFor(key [3]string) string {
+// ExtTicketFor returns the cached view ticket for the extension instance at key.
+func (b *Bridge) ExtTicketFor(key [3]string) string {
 	b.mu.Lock()
-	inst := b.instances[key]
+	inst := b.extInstances[key]
 	b.mu.Unlock()
 	if inst == nil {
 		return ""
@@ -173,9 +161,10 @@ func (b *Bridge) TicketFor(key [3]string) string {
 	return ""
 }
 
-func (b *Bridge) ExpireTicketForTest(key [3]string, ticket string, expiresAtMs int64) {
+// ExpireExtTicketForTest overwrites the cached extension ticket in tests.
+func (b *Bridge) ExpireExtTicketForTest(key [3]string, ticket string, expiresAtMs int64) {
 	b.mu.Lock()
-	inst := b.instances[key]
+	inst := b.extInstances[key]
 	b.mu.Unlock()
 	if inst == nil {
 		return
@@ -186,9 +175,10 @@ func (b *Bridge) ExpireTicketForTest(key [3]string, ticket string, expiresAtMs i
 	inst.access.Store(&expired)
 }
 
-func (b *Bridge) HTTPTransportForTest(key [3]string, cli *kongrpc.Client) *http.Transport {
+// ExtHTTPTransportForTest returns the pooled HTTP transport for the extension instance at key.
+func (b *Bridge) ExtHTTPTransportForTest(key [3]string, cli *kongrpc.Client) *http.Transport {
 	b.mu.Lock()
-	inst := b.instances[key]
+	inst := b.extInstances[key]
 	b.mu.Unlock()
 	if inst == nil {
 		return nil
@@ -196,28 +186,26 @@ func (b *Bridge) HTTPTransportForTest(key [3]string, cli *kongrpc.Client) *http.
 	return inst.httpTransport(cli)
 }
 
-func (b *Bridge) EnsureOriginURL(
+// EnsureExtOriginURL opens or reuses a per-server Origin-isolated extension URL.
+func (b *Bridge) EnsureExtOriginURL(
 	resolveClient func(serverID string) *kongrpc.Client,
 	serverID string, request kongrpc.PluginIssueViewTicketInput, ticket kongrpc.PluginIssueViewTicketOutput,
 ) (string, error) {
-	return b.ensureOriginURLInternal(resolveClient, serverID, "", false, request, ticket)
+	return b.ensureExtOriginURLInternal(resolveClient, serverID, "", false, request, ticket)
 }
 
-// EnsureNodeOriginURL routes extension previews for any mesh nodeID through a
-// single ingress gateway connection while preserving dual Hub/Board Origin isolation.
-func (b *Bridge) EnsureNodeOriginURL(
-	gateway func() *kongrpc.Client,
+// EnsureExtURL returns a client-local Origin-isolated extension URL (Hub or Board)
+// for a plugin running on any node in the mesh, routed over the single ingress Gateway.
+func (b *Bridge) EnsureExtURL(
+	gateway GatewayProvider,
 	nodeID string, request kongrpc.PluginIssueViewTicketInput, ticket kongrpc.PluginIssueViewTicketOutput,
 ) (string, error) {
-	normNode := strings.TrimSpace(nodeID)
-	if strings.EqualFold(normNode, "local") || strings.EqualFold(normNode, "self") {
-		normNode = ""
-	}
+	normNode := normalizeNodeTarget(nodeID)
 	sid := normNode
 	if sid == "" {
 		sid = localServerID
 	}
-	return b.ensureOriginURLInternal(func(string) *kongrpc.Client {
+	return b.ensureExtOriginURLInternal(func(string) *kongrpc.Client {
 		if gateway == nil {
 			return nil
 		}
@@ -225,7 +213,7 @@ func (b *Bridge) EnsureNodeOriginURL(
 	}, sid, normNode, true, request, ticket)
 }
 
-func (b *Bridge) ensureOriginURLInternal(
+func (b *Bridge) ensureExtOriginURLInternal(
 	resolveClient func(serverID string) *kongrpc.Client,
 	serverID, nodeID string, gatewayMode bool,
 	request kongrpc.PluginIssueViewTicketInput, ticket kongrpc.PluginIssueViewTicketOutput,
@@ -251,15 +239,15 @@ func (b *Bridge) ensureOriginURLInternal(
 	} else {
 		request.ProjectRoot = scope
 	}
-	access := &viewAccess{request, ticket}
+	access := &extViewAccess{request, ticket}
 	key := [3]string{serverID, request.PluginID, scope}
 
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.instances == nil {
-		b.instances = make(map[[3]string]*loopbackInstance)
+	if b.extInstances == nil {
+		b.extInstances = make(map[[3]string]*extLoopbackInstance)
 	}
-	if inst, ok := b.instances[key]; ok {
+	if inst, ok := b.extInstances[key]; ok {
 		inst.access.Store(access)
 		return inst.targetURL(route, subpath), nil
 	}
@@ -274,7 +262,7 @@ func (b *Bridge) ensureOriginURLInternal(
 		return "", err
 	}
 
-	inst := &loopbackInstance{
+	inst := &extLoopbackInstance{
 		serverID:    serverID,
 		nodeID:      nodeID,
 		gatewayMode: gatewayMode,
@@ -286,23 +274,23 @@ func (b *Bridge) ensureOriginURLInternal(
 	}
 	inst.access.Store(access)
 	inst.hubSrv = &http.Server{
-		Handler: b.newOriginHandler(inst, "hub", resolveClient),
+		Handler: b.newExtOriginHandler(inst, "hub", resolveClient),
 	}
 	inst.boardSrv = &http.Server{
-		Handler: b.newOriginHandler(inst, "board", resolveClient),
+		Handler: b.newExtOriginHandler(inst, "board", resolveClient),
 	}
 	go func() { _ = inst.hubSrv.Serve(hubLn) }()
 	go func() { _ = inst.boardSrv.Serve(boardLn) }()
 
-	b.instances[key] = inst
+	b.extInstances[key] = inst
 	return inst.targetURL(route, subpath), nil
 }
 
 // Renew on actual HTTP traffic so an idle review can submit without reloading
 // its WebView. Parallel asset requests share the renewal. The original request,
 // including a POST, is sent upstream exactly once.
-func (inst *loopbackInstance) ticketForRequest(ctx context.Context, cli *kongrpc.Client) (string, error) {
-	fresh := func(access *viewAccess) bool {
+func (inst *extLoopbackInstance) ticketForRequest(ctx context.Context, cli *kongrpc.Client) (string, error) {
+	fresh := func(access *extViewAccess) bool {
 		return access.ticket.ExpiresAtMs == 0 || time.Now().Add(5*time.Second).UnixMilli() < access.ticket.ExpiresAtMs
 	}
 	if access := inst.access.Load(); fresh(access) {
@@ -330,18 +318,15 @@ func (inst *loopbackInstance) ticketForRequest(ctx context.Context, cli *kongrpc
 	if ticket.Ticket == "" || (ticket.ProjectRoot != "" && ticket.ProjectRoot != wantRoot) {
 		return "", fmt.Errorf("extension ticket no longer matches its workspace")
 	}
-	inst.access.CompareAndSwap(access, &viewAccess{access.request, ticket})
+	inst.access.CompareAndSwap(access, &extViewAccess{access.request, ticket})
 	return inst.access.Load().ticket.Ticket, nil
 }
 
-// httpTransport reuses a small keep-alive connection pool for this server client
-// so module-heavy Artideck views (75+ ES chunks + 7.7 MB document editor) do not
-// open a fresh P2P/SSH/TLS connection per asset.
-func (inst *loopbackInstance) httpTransport(cli *kongrpc.Client) *http.Transport {
+func (inst *extLoopbackInstance) httpTransport(cli *kongrpc.Client) *http.Transport {
 	return inst.transport.Get(cli, 8, 8)
 }
 
-func (inst *loopbackInstance) targetURL(routeKind, subpath string) string {
+func (inst *extLoopbackInstance) targetURL(routeKind, subpath string) string {
 	cleanSub := "/" + strings.TrimLeft(strings.TrimSpace(subpath), "/")
 	if strings.EqualFold(routeKind, "board") || strings.EqualFold(routeKind, "artboard") {
 		return inst.boardURL + cleanSub
@@ -349,8 +334,8 @@ func (inst *loopbackInstance) targetURL(routeKind, subpath string) string {
 	return inst.hubBaseURL + cleanSub
 }
 
-func (b *Bridge) newOriginHandler(
-	inst *loopbackInstance,
+func (b *Bridge) newExtOriginHandler(
+	inst *extLoopbackInstance,
 	routeKind string,
 	resolveClient func(serverID string) *kongrpc.Client,
 ) http.Handler {
@@ -399,7 +384,7 @@ func (b *Bridge) newOriginHandler(
 		r.Header.Set("X-Kong-Ext-Board-Origin", inst.boardURL)
 
 		if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
-			forwardWebSocket(w, r, cli, extPath, q.Encode(), ticket, b.AcceptLanguageHeader())
+			forwardExtWebSocket(w, r, cli, extPath, q.Encode(), ticket, b.AcceptLanguageHeader())
 			return
 		}
 
@@ -423,7 +408,7 @@ func (b *Bridge) newOriginHandler(
 	})
 }
 
-func forwardWebSocket(
+func forwardExtWebSocket(
 	w http.ResponseWriter,
 	r *http.Request,
 	cli *kongrpc.Client,
@@ -445,21 +430,20 @@ func forwardWebSocket(
 	})
 }
 
-func (b *Bridge) ClosePlugin(pluginID string) {
-	b.closePlugin("", pluginID)
+// CloseExtPlugin tears down all extension loopback listeners for pluginID (or all when empty).
+func (b *Bridge) CloseExtPlugin(pluginID string) {
+	b.closeExtPlugin("", pluginID)
 }
 
-func (b *Bridge) CloseAll() {
-	b.closePlugin("", "")
-}
-
-func (b *Bridge) CloseServerPlugin(serverID, pluginID string) {
+// CloseExtServerPlugin tears down extension loopback listeners for serverID and pluginID.
+func (b *Bridge) CloseExtServerPlugin(serverID, pluginID string) {
 	if serverID == "" {
 		serverID = localServerID
 	}
-	b.closePlugin(serverID, pluginID)
+	b.closeExtPlugin(serverID, pluginID)
 }
 
+// ViewOrigin returns the scheme://host origin of rawURL.
 func ViewOrigin(rawURL string) string {
 	u, err := url.Parse(rawURL)
 	if err != nil || u.Host == "" {
@@ -468,12 +452,13 @@ func ViewOrigin(rawURL string) string {
 	return u.Scheme + "://" + u.Host
 }
 
-func (b *Bridge) CloseOrigin(origin string) {
+// CloseExtOrigin closes any extension loopback listener bound to origin.
+func (b *Bridge) CloseExtOrigin(origin string) {
 	b.mu.Lock()
-	var closing *loopbackInstance
-	for key, inst := range b.instances {
+	var closing *extLoopbackInstance
+	for key, inst := range b.extInstances {
 		if origin == inst.hubBaseURL || origin == inst.boardURL {
-			delete(b.instances, key)
+			delete(b.extInstances, key)
 			closing = inst
 			break
 		}
@@ -484,13 +469,13 @@ func (b *Bridge) CloseOrigin(origin string) {
 	}
 }
 
-func (b *Bridge) closePlugin(serverID, pluginID string) {
+func (b *Bridge) closeExtPlugin(serverID, pluginID string) {
 	b.mu.Lock()
-	var closing []*loopbackInstance
-	for k, inst := range b.instances {
+	var closing []*extLoopbackInstance
+	for k, inst := range b.extInstances {
 		if (serverID == "" || inst.serverID == serverID) && (pluginID == "" || inst.pluginID == pluginID) {
 			closing = append(closing, inst)
-			delete(b.instances, k)
+			delete(b.extInstances, k)
 		}
 	}
 	b.mu.Unlock()
@@ -500,7 +485,7 @@ func (b *Bridge) closePlugin(serverID, pluginID string) {
 	}
 }
 
-func (inst *loopbackInstance) close() {
+func (inst *extLoopbackInstance) close() {
 	_ = inst.hubLn.Close()
 	_ = inst.boardLn.Close()
 	_ = inst.hubSrv.Close()

@@ -42,7 +42,7 @@ func rightPanelBrowserMatchesLoadError(s *rightPanelSurface, err *mygo.LoadError
 		return true
 	}
 	if s.ExtensionPreview != nil {
-		if wantOrigin := extensionViewOrigin(s.BrowserURL); wantOrigin != "" && extensionViewOrigin(errURL) == wantOrigin {
+		if wantOrigin := nodebridge.ViewOrigin(s.BrowserURL); wantOrigin != "" && nodebridge.ViewOrigin(errURL) == wantOrigin {
 			return true
 		}
 	}
@@ -90,7 +90,7 @@ func (a *app) navigateRightPanelBrowser(s *rightPanelSurface, rawURL string) {
 	s.BrowserDraft = norm
 	s.BrowserErr = ""
 	s.ExtensionTicketErr = false
-	if s.ExtensionPreview != nil && extensionViewOrigin(originURL) != extensionViewOrigin(norm) {
+	if s.ExtensionPreview != nil && nodebridge.ViewOrigin(originURL) != nodebridge.ViewOrigin(norm) {
 		a.releaseExtensionViewOrigin(originURL)
 	}
 	if norm == "" {
@@ -103,7 +103,7 @@ func (a *app) navigateRightPanelBrowser(s *rightPanelSurface, rawURL string) {
 	}
 	var extLocaleTag string
 	if s.ExtensionPreview != nil {
-		extLocaleTag, _, _ = extensionBrowserLocale(a.extensionEffectiveLocale())
+		extLocaleTag, _, _ = nodebridge.BrowserLocale(a.extensionEffectiveLocale())
 		if s.BrowserView != nil && !s.BrowserView.IsDestroyed() && s.ExtensionLocale != extLocaleTag {
 			s.BrowserView.Destroy()
 			s.BrowserView = nil
@@ -125,7 +125,7 @@ func (a *app) navigateRightPanelBrowser(s *rightPanelSurface, rawURL string) {
 		if s.BrowserView == nil || s.BrowserView.IsDestroyed() {
 			pageOpts := mygo.PageOptions{Untrusted: true}
 			if s.ExtensionPreview != nil {
-				pageOpts.PreloadScript = extensionLocalePreloadScript(extLocaleTag)
+				pageOpts.PreloadScript = nodebridge.LocalePreloadScript(extLocaleTag)
 				pageOpts.PreloadAllFrames = true
 			}
 			wv, wErr := host.NewWebView(mygo.WebViewOptions{BackgroundColor: "#ffffff", Page: pageOpts})

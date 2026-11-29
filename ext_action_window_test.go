@@ -52,7 +52,7 @@ func TestExtensionActionWindowLifecycle(t *testing.T) {
 	a.server.connected = true
 	updates := make(chan func(), 4)
 	a.subsystems.extUI.dispatchMain = func(f func()) { updates <- f }
-	t.Cleanup(func() { a.subsystems.extUI.bridge.ClosePlugin("") })
+	t.Cleanup(func() { a.nodeBridge.CloseExtPlugin("") })
 	apply := func(enabled bool) {
 		a.applyExtensionsSnapshot([]kongrpc.ExtensionStatusInfo{{
 			Record: kongrpc.ExtensionRecord{ID: plugin, Enabled: enabled},
@@ -84,18 +84,18 @@ func TestExtensionActionWindowLifecycle(t *testing.T) {
 		t.Fatalf("initial ticket request = %+v, want %+v", got, want)
 	}
 	u, err := url.Parse(first.BrowserURL)
-	if err != nil || u.Hostname() != "127.0.0.1" || u.Path != "/overview" || a.subsystems.extUI.bridge.InstanceCount() != 1 {
+	if err != nil || u.Hostname() != "127.0.0.1" || u.Path != "/overview" || a.nodeBridge.ExtInstanceCount() != 1 {
 		t.Fatalf("registered route did not open on an isolated origin: %q, %v", first.BrowserURL, err)
 	}
 	actionBridgeKey := [3]string{localServerID, plugin, "action:" + action.ID}
-	if _, err := a.subsystems.extUI.bridge.RenewTicketForTest(actionBridgeKey, context.Background(), cli); err != nil {
+	if _, err := a.nodeBridge.RenewExtTicketForTest(actionBridgeKey, context.Background(), cli); err != nil {
 		t.Fatal(err)
 	}
 	if got := <-requests; got != want {
 		t.Fatalf("renewal changed action scope: %+v", got)
 	}
 	apply(false)
-	if len(a.subsystems.extUI.actionWindows) != 0 || first.ExtensionPreview != nil || a.subsystems.extUI.bridge.InstanceCount() != 0 {
+	if len(a.subsystems.extUI.actionWindows) != 0 || first.ExtensionPreview != nil || a.nodeBridge.ExtInstanceCount() != 0 {
 		t.Fatal("disabling a third-party action left its window or bridge open")
 	}
 	apply(true)
@@ -107,7 +107,7 @@ func TestExtensionActionWindowLifecycle(t *testing.T) {
 	late := nextUpdate()
 	a.removeExtensionActionWindow(key, second)
 	late()
-	if len(a.subsystems.extUI.actionWindows) != 0 || a.subsystems.extUI.bridge.InstanceCount() != 0 {
+	if len(a.subsystems.extUI.actionWindows) != 0 || a.nodeBridge.ExtInstanceCount() != 0 {
 		t.Fatal("a ticket arriving after the window closed recreated its surface")
 	}
 }

@@ -33,6 +33,7 @@ import (
 	"kong/internal/daemonctl"
 	"kong/internal/kongd"
 	"kong/internal/kongproto"
+	"kong/internal/nodebridge"
 	"kong/internal/kongrpc"
 	"kong/internal/testpreview"
 )
@@ -392,17 +393,17 @@ func TestExtViewBridgeDualOriginIsolationAndWebSocket(t *testing.T) {
 		t.Fatalf("plugin.view_ticket: %v", err)
 	}
 
-	var bridge extViewBridge
-	defer bridge.ClosePlugin("")
+	var bridge nodebridge.Bridge
+	defer bridge.CloseExtPlugin("")
 
 	resolveClient := func(_ string) *kongrpc.Client { return cli }
-	hubURLStr, err := bridge.ensureOriginURL(resolveClient, localServerID, kongrpc.PluginIssueViewTicketInput{PluginID: "artideck", ProjectRoot: projRoot, RouteKind: "hub", Subpath: "document/arch-spec"}, ticketOut)
+	hubURLStr, err := bridge.EnsureExtOriginURL(resolveClient, localServerID, kongrpc.PluginIssueViewTicketInput{PluginID: "artideck", ProjectRoot: projRoot, RouteKind: "hub", Subpath: "document/arch-spec"}, ticketOut)
 	if err != nil {
-		t.Fatalf("ensureOriginURL(hub): %v", err)
+		t.Fatalf("EnsureExtOriginURL(hub): %v", err)
 	}
-	boardURLStr, err := bridge.ensureOriginURL(resolveClient, localServerID, kongrpc.PluginIssueViewTicketInput{PluginID: "artideck", ProjectRoot: projRoot, RouteKind: "board", Subpath: "canvas-1"}, ticketOut)
+	boardURLStr, err := bridge.EnsureExtOriginURL(resolveClient, localServerID, kongrpc.PluginIssueViewTicketInput{PluginID: "artideck", ProjectRoot: projRoot, RouteKind: "board", Subpath: "canvas-1"}, ticketOut)
 	if err != nil {
-		t.Fatalf("ensureOriginURL(board): %v", err)
+		t.Fatalf("EnsureExtOriginURL(board): %v", err)
 	}
 
 	uHub, _ := url.Parse(hubURLStr)
@@ -442,13 +443,13 @@ func TestExtViewBridgeDualOriginIsolationAndWebSocket(t *testing.T) {
 
 	// Idle reviews renew their credentials before forwarding the user's write.
 	bridgeKey := [3]string{localServerID, "artideck", projRoot}
-	bridge.ExpireTicketForTest(bridgeKey, "expired", time.Now().Add(-time.Minute).UnixMilli())
+	bridge.ExpireExtTicketForTest(bridgeKey, "expired", time.Now().Add(-time.Minute).UnixMilli())
 	resSubmit, err := http.Post("http://"+uHub.Host+"/api/review", "application/json", strings.NewReader("{}"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	resSubmit.Body.Close()
-	if resSubmit.StatusCode != http.StatusNoContent || submissions.Load() != 1 || bridge.TicketFor(bridgeKey) == "expired" {
+	if resSubmit.StatusCode != http.StatusNoContent || submissions.Load() != 1 || bridge.ExtTicketFor(bridgeKey) == "expired" {
 		t.Fatalf("idle submit status=%d writes=%d", resSubmit.StatusCode, submissions.Load())
 	}
 
@@ -507,8 +508,8 @@ func TestExtViewBridgeDualOriginIsolationAndWebSocket(t *testing.T) {
 		t.Fatalf("expected ws-ack:hello-artideck, got %q (err=%v)", echoLine, err)
 	}
 
-	// 4. Verify ClosePlugin tears down both loopback ports immediately (zero idle ports).
-	bridge.ClosePlugin("artideck")
+	// 4. Verify CloseExtPlugin tears down both loopback ports immediately (zero idle ports).
+	bridge.CloseExtPlugin("artideck")
 	if c, dErr := net.DialTimeout("tcp", uHub.Host, 150*time.Millisecond); dErr == nil {
 		_ = c.Close()
 		t.Fatalf("expected hub loopback listener %s to be closed after ClosePlugin", uHub.Host)
@@ -835,7 +836,7 @@ func TestArtideckSettingsShowRuntimeAndUpdateStatus(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("preview reload did not finish")
 	}
-	a.subsystems.extUI.bridge.ClosePlugin("artideck")
+	a.nodeBridge.CloseExtPlugin("artideck")
 }
 
 func TestAgentExtensionTimelineCardsAndRightPanelPreview(t *testing.T) {
@@ -1001,7 +1002,7 @@ func TestArtideckPreviewReopensExistingTab(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.server.client = cli
-	t.Cleanup(func() { a.subsystems.extUI.bridge.ClosePlugin("") })
+	t.Cleanup(func() { a.nodeBridge.CloseExtPlugin("") })
 	updates := make(chan func(), 4)
 	a.subsystems.extUI.dispatchMain = func(fn func()) { updates <- fn }
 	anchor := a.ensureLayout().activeWindow().FocusedBlockID
@@ -1024,7 +1025,7 @@ func TestArtideckPreviewReopensExistingTab(t *testing.T) {
 	}
 	tab := tabs[0]
 	bridgeKey := [3]string{localServerID, card.PluginID, card.ProjectRoot}
-	beforeTicket := a.subsystems.extUI.bridge.TicketFor(bridgeKey)
+	beforeTicket := a.nodeBridge.ExtTicketFor(bridgeKey)
 	beforeURL := tab.BrowserURL
 	tt := newTester(t, a)
 	tt.SetSize(1240, 780)
@@ -1036,7 +1037,7 @@ func TestArtideckPreviewReopensExistingTab(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("timed out reloading Artideck preview")
 	}
-	afterTicket := a.subsystems.extUI.bridge.TicketFor(bridgeKey)
+	afterTicket := a.nodeBridge.ExtTicketFor(bridgeKey)
 	if afterTicket == beforeTicket || tab.BrowserURL != beforeURL || tab.BrowserErr != "" || tab.BrowserRefreshing {
 		t.Fatalf("reload did not renew the preview in its existing tab: %+v", tab)
 	}
@@ -1084,7 +1085,7 @@ func TestArtideckLegacyMarkdownOpensOnOwningServer(t *testing.T) {
 			a.motion = int(motionOff)
 			const serverID = "artideck-remote-test"
 			a.gw.nodes[serverID] = &meshNodeState{serverConnState: serverConnState{client: cli, connected: true}}
-			defer a.subsystems.extUI.bridge.ClosePlugin("")
+			defer a.nodeBridge.CloseExtPlugin("")
 			updates := make(chan func(), 4)
 			a.subsystems.extUI.dispatchMain = func(fn func()) { updates <- fn }
 
