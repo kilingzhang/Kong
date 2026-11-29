@@ -4,6 +4,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/client/cloudmesh"
 	"kong/internal/client/prefs"
 	_ "kong/internal/fdlimit"
 	"kong/internal/nodebridge"
@@ -179,7 +180,7 @@ func (a *app) currentLocale() string {
 	if a.prefs.Interface.Language != "" {
 		return a.prefs.Interface.Language
 	}
-	if a.winLifecycle.runtimeReady && !isGoTestProcess() {
+	if a.winLifecycle.runtimeReady && !cloudmesh.IsGoTestProcess() {
 		return mygo.App.Locale()
 	}
 	if env := i18n.Normalize(os.Getenv("MYGO_LOCALE")); env != "" {
@@ -192,7 +193,7 @@ func (a *app) effectiveLocale(c *ui.Context) string {
 	if a.prefs.Interface.Language != "" {
 		return a.prefs.Interface.Language
 	}
-	if a.winLifecycle.runtimeReady && !isGoTestProcess() {
+	if a.winLifecycle.runtimeReady && !cloudmesh.IsGoTestProcess() {
 		if c != nil {
 			if loc := c.Locale(); loc != "" {
 				return loc
@@ -220,7 +221,7 @@ func (a *app) setLanguage(tag string) {
 	tag = prefs.NormalizeLanguagePreference(tag)
 	a.prefs.Interface.Language = tag
 	a.preferencesChanged()
-	if a.winLifecycle.runtimeReady && !isGoTestProcess() {
+	if a.winLifecycle.runtimeReady && !cloudmesh.IsGoTestProcess() {
 		mygo.App.SetLocale(tag)
 	}
 	if a.prefs.Developer.FakeAgentSandbox {

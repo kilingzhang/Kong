@@ -117,7 +117,7 @@ func (a *app) renderTDAutomationsSection(c *ui.Context, tc *tdCardRenderCtx, in 
 					targetSrv := schedSrvID
 					mgrBtn.OnClick(func() {
 						dismissTransientThreadDetails(pv)
-						a.openScheduledTasksSettings(targetSrv, "")
+						a.scheduledTasks().OpenSettings(targetSrv, "")
 					})
 				}
 			})
@@ -188,7 +188,7 @@ func (a *app) renderTDAutomationsSection(c *ui.Context, tc *tdCardRenderCtx, in 
 						targetSrv := schedSrvID
 						editBtn.OnClick(func() {
 							dismissTransientThreadDetails(pv)
-							a.openScheduledTasksSettings(targetSrv, task.ID)
+							a.scheduledTasks().OpenSettings(targetSrv, task.ID)
 						})
 						if task.Schedule.Type != agentproto.ScheduleTypeWebhook {
 							runDisabled := busy || task.LastRunStatus == agentproto.ScheduledRunStatusRunning
@@ -203,7 +203,7 @@ func (a *app) renderTDAutomationsSection(c *ui.Context, tc *tdCardRenderCtx, in 
 							})
 							runBtn.OnClick(func() {
 								st.BusyTaskKeys[taskKey] = true
-								a.runScheduledTaskNowAsync(targetSrv, task.ID, func(_ agentproto.ScheduledTaskRunNowResult, err error) {
+								a.scheduledTasks().RunNowAsync(targetSrv, task.ID, func(_ agentproto.ScheduledTaskRunNowResult, err error) {
 									delete(st.BusyTaskKeys, taskKey)
 									if err != nil {
 										a.shell().QueueErrorToast(err)
@@ -219,7 +219,7 @@ func (a *app) renderTDAutomationsSection(c *ui.Context, tc *tdCardRenderCtx, in 
 						sw.OnChange(func() {
 							next := enabledVal
 							st.BusyTaskKeys[taskKey] = true
-							a.setScheduledTaskEnabledAsync(targetSrv, task.ID, next, func(_ agentproto.ScheduledTask, err error) {
+							a.scheduledTasks().SetEnabledAsync(targetSrv, task.ID, next, func(_ agentproto.ScheduledTask, err error) {
 								delete(st.BusyTaskKeys, taskKey)
 								if err != nil {
 									a.shell().QueueErrorToast(err)

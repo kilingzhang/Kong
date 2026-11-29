@@ -38,8 +38,8 @@ func TestFakeGatewayPureInMemoryRPCAndMeshNodesZeroProcesses(t *testing.T) {
 	if len(nodes) != 2 || nodes[0].ID != "host:mac-a" || nodes[1].ID != "host:linux-c" {
 		t.Fatalf("unexpected mesh nodes snapshot: %+v", nodes)
 	}
-	if !a.gw.meshProfileLoaded || a.gw.meshProfile.Themes.DarkID != "nord-pure-ui" {
-		t.Fatalf("expected MeshProfile hydrated from FakeGateway, got %+v", a.gw.meshProfile)
+	if !a.profileSync().Loaded() || a.profileSync().Current().Themes.DarkID != "nord-pure-ui" {
+		t.Fatalf("expected MeshProfile hydrated from FakeGateway, got %+v", a.profileSync().Current())
 	}
 
 	// 2. Verify cross-node RPC routing through FakeGateway and recorded call assertions.

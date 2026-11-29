@@ -136,7 +136,7 @@ func (a *app) setComposerSelectionForProjectFull(projectID string, sel prefs.Com
 		a.prefs.Composer.Projects[pid] = sel
 	}
 	if a.persistSettings {
-		a.pushMeshProfileToGatewayAsync()
+		a.profileSync().PushMeshProfileAsync()
 	}
 }
 
@@ -163,7 +163,7 @@ func (a *app) setRememberedNewSessionProjectID(projectID string) {
 	}
 	a.prefs.Composer.LastProjectID = pid
 	if a.persistSettings {
-		a.pushMeshProfileToGatewayAsync()
+		a.profileSync().PushMeshProfileAsync()
 	}
 }
 

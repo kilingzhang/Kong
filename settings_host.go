@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/client/agentchat"
 	"kong/internal/client/prefs"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
@@ -343,7 +344,7 @@ func (h *settingsHost) SaveTerminalNodeShell(serverID, shellMode, customShell st
 		h.a.prefs.Terminal.ShellMode = shellMode
 		h.a.prefs.Terminal.CustomShell = customShell
 	}
-	h.a.pushNodeConfigToGatewayAsync(serverID, next, nil, false, nil)
+	h.a.profileSync().PushNodeConfigAsync(serverID, next, nil, false, nil)
 }
 func (h *settingsHost) TargetNodeOS(serverID string) string {
 	return h.a.targetNodeCapabilities(serverID).OS
@@ -487,7 +488,7 @@ func (h *settingsHost) RenderSandboxSelect(c *ui.Context, key string, opts setti
 	})
 }
 func (h *settingsHost) EnsureScheduledTaskModelCatalogsAsync(serverID string) {
-	h.a.ensureScheduledTaskModelCatalogsAsync(serverID)
+	h.a.scheduledTasks().EnsureModelCatalogsAsync(serverID)
 }
 func (h *settingsHost) ModelSelectOptionsForEngine(tx locales.Messages, serverID, engine string) []kit.SelectOption {
 	return h.a.modelSelectOptionsForEngine(tx, serverID, engine)
@@ -540,48 +541,48 @@ func (h *settingsHost) StoreRemoteProfiles(serverID string, list []agentproto.Ex
 // Scheduled Tasks
 
 func (h *settingsHost) ScheduledTasksSnapshot(serverID string) settingsui.ScheduledTasksServerSnapshot {
-	st := h.a.scheduledTasksStateForServer(serverID)
+	st := h.a.scheduledTasks().StateForServer(serverID)
 	return settingsui.ScheduledTasksServerSnapshot{
-		Tasks:    st.tasks,
-		TimeZone: st.timeZone,
-		Loaded:   st.loaded,
-		Loading:  st.loading,
-		Err:      st.err,
+		Tasks:    st.Tasks,
+		TimeZone: st.TimeZone,
+		Loaded:   st.Loaded,
+		Loading:  st.Loading,
+		Err:      st.Err,
 	}
 }
 func (h *settingsHost) SetScheduledTasksError(serverID, errMsg string) {
-	h.a.scheduledTasksStateForServer(serverID).err = errMsg
+	h.a.scheduledTasks().StateForServer(serverID).Err = errMsg
 }
-func (h *settingsHost) ScheduledTasksServerIDs() []string { return h.a.scheduledTasksServerIDs() }
+func (h *settingsHost) ScheduledTasksServerIDs() []string { return h.a.scheduledTasks().ServerIDs() }
 func (h *settingsHost) DestinationSessionsForProject(serverID, rawProjectID string) []agentproto.Session {
-	return h.a.destinationSessionsForProject(serverID, rawProjectID)
+	return h.a.scheduledTasks().DestinationSessionsForProject(serverID, rawProjectID)
 }
 func (h *settingsHost) RefreshScheduledTasksAsync(serverID string) {
-	h.a.refreshScheduledTasksForServerAsync(serverID)
+	h.a.scheduledTasks().RefreshForServerAsync(serverID)
 }
 func (h *settingsHost) UpsertScheduledTaskAsync(serverID string, input agentproto.ScheduledTaskUpsertInput, onDone func(agentproto.ScheduledTask, error)) {
-	h.a.upsertScheduledTaskAsync(serverID, input, onDone)
+	h.a.scheduledTasks().UpsertAsync(serverID, input, onDone)
 }
 func (h *settingsHost) SetScheduledTaskEnabledAsync(serverID, taskID string, enabled bool, onDone func(agentproto.ScheduledTask, error)) {
-	h.a.setScheduledTaskEnabledAsync(serverID, taskID, enabled, onDone)
+	h.a.scheduledTasks().SetEnabledAsync(serverID, taskID, enabled, onDone)
 }
 func (h *settingsHost) DeleteScheduledTaskAsync(serverID, taskID string, onDone func(error)) {
-	h.a.deleteScheduledTaskAsync(serverID, taskID, onDone)
+	h.a.scheduledTasks().DeleteAsync(serverID, taskID, onDone)
 }
 func (h *settingsHost) RunScheduledTaskNowAsync(serverID, taskID string, onDone func(agentproto.ScheduledTaskRunNowResult, error)) {
-	h.a.runScheduledTaskNowAsync(serverID, taskID, onDone)
+	h.a.scheduledTasks().RunNowAsync(serverID, taskID, onDone)
 }
 func (h *settingsHost) RotateScheduledTaskWebhookTokenAsync(serverID, taskID string, onDone func(agentproto.ScheduledTask, error)) {
-	h.a.rotateScheduledTaskWebhookTokenAsync(serverID, taskID, onDone)
+	h.a.scheduledTasks().RotateWebhookTokenAsync(serverID, taskID, onDone)
 }
 func (h *settingsHost) ListScheduledTaskWebhookDeliveriesAsync(serverID, taskID string, onDone func(agentproto.ScheduledTaskListWebhookDeliveriesResult, error)) {
-	h.a.listScheduledTaskWebhookDeliveriesAsync(serverID, taskID, onDone)
+	h.a.scheduledTasks().ListWebhookDeliveriesAsync(serverID, taskID, onDone)
 }
 func (h *settingsHost) GetScheduledTaskWebhookDeliveryAsync(serverID, taskID, deliveryID string, onDone func(agentproto.ScheduledTaskGetWebhookDeliveryResult, error)) {
-	h.a.getScheduledTaskWebhookDeliveryAsync(serverID, taskID, deliveryID, onDone)
+	h.a.scheduledTasks().GetWebhookDeliveryAsync(serverID, taskID, deliveryID, onDone)
 }
 func (h *settingsHost) DeleteScheduledTaskWebhookDeliveriesAsync(serverID string, input agentproto.ScheduledTaskDeleteWebhookDeliveriesInput, onDone func(agentproto.ScheduledTaskDeleteWebhookDeliveriesResult, error)) {
-	h.a.deleteScheduledTaskWebhookDeliveriesAsync(serverID, input, onDone)
+	h.a.scheduledTasks().DeleteWebhookDeliveriesAsync(serverID, input, onDone)
 }
 
 // CLI Runtimes & Kong CLI
@@ -859,17 +860,17 @@ func (h *settingsHost) HasControlBackendFor(serverID string) bool {
 }
 func (h *settingsHost) ServerGenFor(serverID string) uint64 { return h.a.serverGenFor(serverID) }
 func (h *settingsHost) ProjectsOnServer(serverID string) []agentproto.Project {
-	return h.a.projectsOnServer(serverID)
+	return h.a.scheduledTasks().ProjectsOnServer(serverID)
 }
 func (h *settingsHost) SelectedProjectID() string { return h.a.agent.sidebarSearch.selectedProjectID }
 func (h *settingsHost) ProviderListExternalThreads(agent, projectID string, onLoaded func([]agentproto.ExternalThreadCandidate, error)) {
-	h.a.providerListExternalThreads(agent, projectID, onLoaded)
+	agentchat.ListExternalThreads(h.a.externalThreadsHost(), agent, projectID, onLoaded)
 }
 func (h *settingsHost) IsSyncExternalThreadsActive(projectID string) bool {
 	return h.a.agentPendingOpActive(nil, agentPendingOpKey(agentPendingSync, projectID))
 }
 func (h *settingsHost) ProviderSyncExternalThreads(agent, projectID string, threadIDs []string, onDone func(int, error)) {
-	h.a.providerSyncExternalThreads(agent, projectID, threadIDs, onDone)
+	agentchat.SyncExternalThreads(h.a.externalThreadsHost(), agent, projectID, threadIDs, onDone)
 }
 
 func (h *settingsHost) GatewayKey() any         { return h.a.gateway() }

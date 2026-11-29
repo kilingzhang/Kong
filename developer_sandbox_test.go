@@ -519,14 +519,14 @@ func assertSandboxBGStopAndReset(t *testing.T, h *sandboxIntegrationHarness, stT
 		t.Fatalf("expected draft engineOverride cleared when disabling FakeAgentSandbox, got %q", pv.pickerUI.engineOverride)
 	}
 	a.prefs.Developer.FakeAgentSandbox = true
-	mp := prefsToMeshProfile(a.prefs, kongproto.DefaultMeshProfile())
+	mp := prefs.PrefsToMeshProfile(a.prefs, kongproto.DefaultMeshProfile())
 	if !mp.Developer.FakeAgentSandbox {
-		t.Fatal("expected prefsToMeshProfile to carry FakeAgentSandbox")
+		t.Fatal("expected prefs.PrefsToMeshProfile to carry FakeAgentSandbox")
 	}
 	roundTrip := prefs.Default()
-	applyMeshAuxiliaryToPrefs(&roundTrip, mp)
+	prefs.ApplyMeshAuxiliaryToPrefs(&roundTrip, mp)
 	if !roundTrip.Developer.FakeAgentSandbox {
-		t.Fatal("expected applyMeshAuxiliaryToPrefs to restore FakeAgentSandbox")
+		t.Fatal("expected prefs.ApplyMeshAuxiliaryToPrefs to restore FakeAgentSandbox")
 	}
 	a.prefs.Developer.FakeAgentSandbox = false
 }

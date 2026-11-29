@@ -375,11 +375,8 @@ func (a *app) setTestAgentService(svc *agentsvc.Service) *FakeGateway {
 	}
 	a.setTestGateway(gw)
 	a.prefs = savedPrefs
+	a.profileSync().ApplyServerLive(prefs.PrefsToMeshProfile(a.prefs, kongproto.DefaultMeshProfile()))
 	a.motion = savedMotion
-	a.gw.mu.Lock()
-	a.gw.meshProfile = prefsToMeshProfile(a.prefs, kongproto.DefaultMeshProfile())
-	a.gw.meshProfileLoaded = true
-	a.gw.mu.Unlock()
 	a.applyAgentIndex(svc.Index())
 	a.applyCodexStatus(localServerID, svc.Status(context.Background()))
 	if snap, err := svc.ProviderStatus(context.Background(), agentproto.EngineAntigravity, agentproto.ProviderStatusOptions{Cached: true}); err == nil {

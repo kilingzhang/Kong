@@ -87,7 +87,7 @@ func (a *app) handleMeshNodeEvent(serverID string, ev kongrpc.SequencedEvent) {
 			a.handleAgentTitleEvent(tev)
 		}
 	case "agent_scheduled_tasks_changed":
-		needRedraw = a.handleScheduledTasksServerEvent(sid, ev.Data)
+		needRedraw = a.scheduledTasks().HandleServerEvent(sid, ev.Data)
 	case "device_state_changed":
 		a.subsystems.simDevices.HandleStateChangedEvent(sid, ev.Data)
 	case "agent_session_event":

@@ -249,8 +249,8 @@ func TestArchiveSettingsAutoArchiveSettledSelectorAndSweep(t *testing.T) {
 	}
 
 	// Verify MeshProfile carries the updated archive setting (zero client preferences.json disk files).
-	if a.gw.meshProfile.Archive.AutoArchiveSettledAfter != agentproto.AutoArchiveSettled3d {
-		t.Fatalf("persisted MeshProfile archive policy = %q, want 3d", a.gw.meshProfile.Archive.AutoArchiveSettledAfter)
+	if a.profileSync().Current().Archive.AutoArchiveSettledAfter != agentproto.AutoArchiveSettled3d {
+		t.Fatalf("persisted MeshProfile archive policy = %q, want 3d", a.profileSync().Current().Archive.AutoArchiveSettledAfter)
 	}
 	if _, err := os.Stat(prefPath); !os.IsNotExist(err) {
 		t.Fatalf("stateless client must not write legacy preferences.json, got err=%v", err)
@@ -261,8 +261,8 @@ func TestArchiveSettingsAutoArchiveSettledSelectorAndSweep(t *testing.T) {
 	clickAccessLabel(t, settings, ui.RolePopUpButton, tx.ArchiveAutoSettledLabel())
 	click(t, settings, tx.ArchiveAutoSettledOff())
 	settings.Frame()
-	if a.gw.meshProfile.Archive.AutoArchiveSettledAfter != agentproto.AutoArchiveSettledOff {
-		t.Fatalf("persisted MeshProfile off policy = %q, want off", a.gw.meshProfile.Archive.AutoArchiveSettledAfter)
+	if a.profileSync().Current().Archive.AutoArchiveSettledAfter != agentproto.AutoArchiveSettledOff {
+		t.Fatalf("persisted MeshProfile off policy = %q, want off", a.profileSync().Current().Archive.AutoArchiveSettledAfter)
 	}
 
 	// Verify bilingual Settings search finds Sessions & Workspaces for auto-archive keywords.

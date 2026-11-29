@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"kong/internal/client/cloudmesh"
 	"kong/internal/client/gateway"
 	"kong/internal/kongproto"
 	"kong/internal/transport/meshconn"
@@ -53,8 +54,8 @@ func (h *remoteDesktopHost) ClientLabel() string { return h.a.remoteClientLabel(
 
 func (h *remoteDesktopHost) LocalNetSnapshot() meshconn.LocalNetSnapshot {
 	if h.a != nil && !h.a.isDesktopPlatform() {
-		if svc := h.a.ensureAppleCloudService(); svc != nil {
-			if np, ok := svc.(cloudNetSnapshotProvider); ok {
+		if svc := h.a.cloudMesh().EnsureService(); svc != nil {
+			if np, ok := svc.(cloudmesh.NetSnapshotProvider); ok {
 				ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 				st, err := np.CurrentNetwork(ctx)
 				cancel()
@@ -73,7 +74,7 @@ func (h *remoteDesktopHost) LocalNetSnapshot() meshconn.LocalNetSnapshot {
 }
 
 func (h *remoteDesktopHost) FetchICloudPeerHosts(ctx context.Context) {
-	_ = h.a.fetchICloudPeerHosts(ctx)
+	_ = h.a.cloudMesh().FetchPeerHosts(ctx)
 }
 
 func (h *remoteDesktopHost) AskpassHandlerForHost(hostID, label string) sshaskpass.PromptHandler {
@@ -108,9 +109,7 @@ func (h *remoteDesktopHost) HostEnrichmentSnapshot() remotedesktop.HostEnrichmen
 	hostsCopy := slices.Clone(h.a.gw.hosts)
 	h.a.gw.mu.RUnlock()
 
-	h.a.subsystems.cloudMesh.mu.Lock()
-	regCopy := slices.Clone(h.a.subsystems.cloudMesh.registry)
-	h.a.subsystems.cloudMesh.mu.Unlock()
+	regCopy := h.a.cloudMesh().RegistrySnapshot()
 
 	cloudEntries := make([]remotedesktop.CloudHostEntry, len(regCopy))
 	for i, e := range regCopy {

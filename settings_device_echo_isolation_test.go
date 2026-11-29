@@ -113,7 +113,7 @@ func seedTwoMachineSettingsApp(t *testing.T) (*app, *remoteDeviceSettingsState) 
 		},
 	}
 	a.recordServerAgentIndex(localServerID, localIdx)
-	a.applyScheduledTasksList(localServerID, agentproto.ScheduledTaskListResult{
+	a.scheduledTasks().ApplyList(localServerID, agentproto.ScheduledTaskListResult{
 		TimeZone: "UTC",
 		Tasks: []agentproto.ScheduledTask{
 			{
@@ -167,7 +167,7 @@ func seedTwoMachineSettingsApp(t *testing.T) (*app, *remoteDeviceSettingsState) 
 		},
 	}
 	a.recordServerAgentIndex("dev-host", remoteIdx)
-	a.applyScheduledTasksList("dev-host", agentproto.ScheduledTaskListResult{
+	a.scheduledTasks().ApplyList("dev-host", agentproto.ScheduledTaskListResult{
 		TimeZone: "UTC",
 		Tasks: []agentproto.ScheduledTask{
 			{
@@ -225,7 +225,7 @@ func TestSettingsScheduledTasksScopedToSelectedDevice(t *testing.T) {
 	//    - Codex catalog must NOT leak local Mac's Codex models ("Local Codex Model").
 	//    - Once dev-host's Codex status arrives, it must echo "Dev Codex Model" without leaking local.
 	//    - Favorites must echo dev-host's favorites ("Dev Claude Model"), NOT local's ("Local Codex Model"/"Local Claude Model").
-	a.settings.OpenEditScheduledTaskEditor("dev-host", a.scheduledTasksStateForServer("dev-host").tasks[0])
+	a.settings.OpenEditScheduledTaskEditor("dev-host", a.scheduledTasks().StateForServer("dev-host").Tasks[0])
 	a.settings.SchedTasks.EditorUI.PickerOpen = true
 	a.settings.SchedTasks.EditorUI.PickerListOpen = true
 	a.settings.SchedTasks.EditorUI.PickerScope = agentproto.EngineCodex
@@ -595,7 +595,7 @@ func TestModelPickerSWRFavoritesAndLoadingState(t *testing.T) {
 	}
 	a.selectSettingsTargetDevice("dev-host")
 	a.settings.Navigate(settingsui.CategoryIndex("scheduled_tasks"))
-	a.settings.OpenEditScheduledTaskEditor("dev-host", a.scheduledTasksStateForServer("dev-host").tasks[0])
+	a.settings.OpenEditScheduledTaskEditor("dev-host", a.scheduledTasks().StateForServer("dev-host").Tasks[0])
 	a.settings.SchedTasks.EditorUI.PickerOpen = true
 	a.settings.SchedTasks.EditorUI.PickerListOpen = true
 	a.settings.SchedTasks.EditorUI.PickerScope = agentproto.EngineCodex

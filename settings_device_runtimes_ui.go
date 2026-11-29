@@ -278,7 +278,7 @@ func (a *app) configureRemoteRuntimePolicies(remoteIDs []string, policy string, 
 					nc.Integrations.RuntimeUpdatePolicy = policy
 					nc.Integrations.RuntimeCheckIntervalHours = intervalHours
 					nc.Integrations.AutoUpdateEngines = autoUpdate
-					a.pushNodeConfigToGatewayAsync(sid, nc, nil, false, nil)
+					a.profileSync().PushNodeConfigAsync(sid, nc, nil, false, nil)
 				}
 			}
 			a.invalidateAllWindows()

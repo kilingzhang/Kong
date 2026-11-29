@@ -504,10 +504,10 @@ func (h *translationHost) StoreNodeConfig(target string, nc kongproto.NodeConfig
 	h.a.storeNodeConfig(target, nc)
 }
 func (h *translationHost) PushNodeConfigAsync(target string, nc kongproto.NodeConfig, apiKey *string, clearAPIKey bool, onDone func(kongproto.NodeConfig, error)) {
-	h.a.pushNodeConfigToGatewayAsync(target, nc, apiKey, clearAPIKey, onDone)
+	h.a.profileSync().PushNodeConfigAsync(target, nc, apiKey, clearAPIKey, onDone)
 }
 func (h *translationHost) FetchNodeConfigAsync(target string, onDone func(kongproto.NodeConfig, error)) {
-	h.a.fetchNodeConfigAsync(target, onDone)
+	h.a.profileSync().FetchNodeConfigAsync(target, onDone)
 }
 func (h *translationHost) RuntimeReady() bool            { return h.a.winLifecycle.runtimeReady }
 func (h *translationHost) EffectiveSettingsTarget() string { return h.a.effectiveSettingsTarget() }

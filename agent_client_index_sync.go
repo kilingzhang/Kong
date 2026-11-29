@@ -127,7 +127,7 @@ func (a *app) handleAgentServerEvent(evType string, raw json.RawMessage) bool {
 			return true
 		}
 	case "agent_scheduled_tasks_changed":
-		return a.handleScheduledTasksServerEvent(localServerID, raw)
+		return a.scheduledTasks().HandleServerEvent(localServerID, raw)
 	}
 	return false
 }

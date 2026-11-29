@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"kong/internal/client/cloudmesh"
 	"kong/internal/clientcache"
 )
 
@@ -25,7 +26,7 @@ type clientCacheRuntime struct {
 }
 
 func (a *app) initClientCache() {
-	if a == nil || isGoTestProcess() || a.isInlineTestGateway() {
+	if a == nil || cloudmesh.IsGoTestProcess() || a.isInlineTestGateway() {
 		return
 	}
 	dir := strings.TrimSpace(clientDataDir())

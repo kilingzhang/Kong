@@ -472,7 +472,7 @@ func (a *app) renderCompactMobileQueuedTurnRow(c *ui.Context, args agentQueueDec
 					if item.ScheduledTaskID != "" || item.FreshContext {
 						ui.Row(c).Wrap().Gap(4).AlignItems(ui.Center).Children(func() {
 							if item.ScheduledTaskID != "" {
-								lbl := a.scheduledTaskTitleByID(sessionID, item.ScheduledTaskID)
+								lbl := a.scheduledTasks().TaskTitleByID(sessionID, item.ScheduledTaskID)
 								if lbl == "" {
 									lbl = tx.SchedTaskPromptBadge()
 								}
@@ -585,7 +585,7 @@ func (a *app) renderDesktopQueuedTurnRow(
 				if item.ScheduledTaskID != "" || item.FreshContext {
 					ui.Row(c).Wrap().Gap(4).AlignItems(ui.Center).Children(func() {
 						if item.ScheduledTaskID != "" {
-							lbl := a.scheduledTaskTitleByID(sessionID, item.ScheduledTaskID)
+							lbl := a.scheduledTasks().TaskTitleByID(sessionID, item.ScheduledTaskID)
 							if lbl == "" {
 								lbl = tx.SchedTaskPromptBadge()
 							}

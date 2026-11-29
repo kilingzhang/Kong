@@ -1,0 +1,444 @@
+package cloudmesh
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"kong/internal/applecloud"
+	"kong/internal/client/gateway"
+	"kong/internal/irohp2p"
+	"kong/internal/kongproto"
+	"kong/internal/transport/meshconn"
+)
+
+// Controller manages iCloud mesh peer discovery, account-status probing, and relay selection syncing.
+type Controller struct {
+	host            Host
+	Mu              sync.Mutex
+	backendInitOnce sync.Once
+	Backend         PeerDiscoveryBackend
+	started         bool
+	watchCancel     context.CancelFunc
+	activeOff       func()
+	lastActiveWake  time.Time
+	Status          applecloud.AccountStatus
+	accountScope    string
+	Syncing         bool
+	LastSyncAt      time.Time
+	LastErr         string
+	Registry        []CloudRegistryHost
+}
+
+// NewController constructs a cloudmesh Controller backed by host.
+func NewController(host Host) *Controller {
+	return &Controller{host: host}
+}
+
+// ShouldDisableRealAppleCloud reports whether real CloudKit must stay disabled in this process.
+func (c *Controller) ShouldDisableRealAppleCloud() bool {
+	if c == nil || c.host == nil {
+		return true
+	}
+	return ShouldDisableRealAppleCloudFor(IsGoTestProcess(), c.host.WithE2E(), c.host.IsDesktopBuild(), c.host.StateDir())
+}
+
+// EnsureService lazily initializes and returns the PeerDiscoveryBackend when permitted.
+func (c *Controller) EnsureService() PeerDiscoveryBackend {
+	if c == nil {
+		return nil
+	}
+	c.Mu.Lock()
+	svc := c.Backend
+	c.Mu.Unlock()
+	if svc != nil {
+		return svc
+	}
+	c.backendInitOnce.Do(func() {
+		if c.ShouldDisableRealAppleCloud() {
+			c.Mu.Lock()
+			c.Status = applecloud.AccountStatus{State: "unsupported", ContainerID: "iCloud.app.kong"}
+			c.Mu.Unlock()
+			return
+		}
+		created, err := applecloud.NewService()
+		c.Mu.Lock()
+		defer c.Mu.Unlock()
+		if err != nil {
+			detail := err.Error()
+			if errors.Is(err, errors.ErrUnsupported) {
+				detail = ""
+			}
+			c.Status = applecloud.AccountStatus{State: "unsupported", ContainerID: "iCloud.app.kong", Detail: detail}
+			return
+		}
+		c.Backend = created
+	})
+	c.Mu.Lock()
+	defer c.Mu.Unlock()
+	return c.Backend
+}
+
+// FetchPeerHosts reads KongMeshZone NodeCard entries and updates mobile bootstrap gateways.
+// On desktop, kongd itself manages KongMeshZone publishing and peer_nodes synchronization in kong.db.
+func (c *Controller) FetchPeerHosts(ctx context.Context) []applecloud.CloudNodeEntry {
+	svc := c.EnsureService()
+	if svc == nil || c.host == nil {
+		return nil
+	}
+	st, err := svc.Status(ctx)
+	c.Mu.Lock()
+	if err != nil {
+		c.LastErr = err.Error()
+		c.Mu.Unlock()
+		return nil
+	}
+	prevScope := c.accountScope
+	c.Status = st
+	c.accountScope = strings.TrimSpace(st.AccountScope)
+	c.Mu.Unlock()
+
+	store := c.host.BootstrapStore()
+	if st.State != "available" {
+		if st.State == "signed_out" && store != nil {
+			store.RemoveBySource("icloud")
+		}
+		c.Mu.Lock()
+		c.Registry = nil
+		c.Mu.Unlock()
+		return nil
+	}
+	if prevScope != "" && prevScope != strings.TrimSpace(st.AccountScope) && store != nil {
+		store.RemoveBySource("icloud")
+	}
+
+	localHID := ""
+	var localSelfCard *kongproto.NodeCard
+	if c.host.IsDesktopPlatform() {
+		localHID, localSelfCard = c.host.LocalHostNodeCard()
+	}
+	entries, err := svc.FetchNodeCards(ctx, localHID, false)
+	if err != nil {
+		c.Mu.Lock()
+		c.LastErr = err.Error()
+		c.Mu.Unlock()
+		return nil
+	}
+
+	reg, validEntries := c.ingestPeerEntries(store, localSelfCard, entries)
+	c.Mu.Lock()
+	c.LastErr = ""
+	c.LastSyncAt = time.Now()
+	c.Registry = reg
+	c.Mu.Unlock()
+	return validEntries
+}
+
+func (c *Controller) ingestPeerEntries(
+	store *gateway.BootstrapGatewayStore, localSelfCard *kongproto.NodeCard, entries []applecloud.CloudNodeEntry,
+) ([]CloudRegistryHost, []applecloud.CloudNodeEntry) {
+	reg := make([]CloudRegistryHost, 0, len(entries))
+	validEntries := make([]applecloud.CloudNodeEntry, 0, len(entries))
+	for _, entry := range entries {
+		var card kongproto.NodeCard
+		if err := json.Unmarshal([]byte(entry.NodeCardJSON), &card); err != nil {
+			continue
+		}
+		if card.HostID == "" {
+			card.HostID = strings.TrimSpace(entry.HostID)
+		}
+		card = card.Normalized()
+		if card.HostID == "" || card.TLSFP == "" {
+			continue
+		}
+		if localSelfCard != nil && kongproto.IsSupersededSelfNodeCard(*localSelfCard, card, entry.UpdatedAtMs) {
+			continue
+		}
+		if card.Channels.P2P.Enabled && kongproto.IsIrohEndpointID(card.Channels.P2P.EndpointID) && len(card.Channels.P2P.DirectAddrs) > 0 {
+			meshconn.AddSharedIrohPeerAddr(irohp2p.PeerAddr{
+				EndpointID:  card.Channels.P2P.EndpointID,
+				RelayURL:    card.Channels.P2P.RelayURL,
+				DirectAddrs: slices.Clone(card.Channels.P2P.DirectAddrs),
+			})
+		}
+		eps := card.AllEndpoints()
+		tok := strings.TrimSpace(entry.AccessToken)
+		relaySecret := strings.TrimSpace(entry.RelaySecret)
+		if store != nil && tok != "" && len(eps) > 0 {
+			cardCopy := card
+			_ = store.Put(gateway.BootstrapGateway{
+				ID:              "icloud:" + card.HostID,
+				HostID:          card.HostID,
+				Label:           card.Label,
+				Endpoints:       eps,
+				TLSFingerprint:  card.TLSFP,
+				IrohRelayURL:    card.Channels.P2P.RelayURL,
+				IrohDirectAddrs: slices.Clone(card.Channels.P2P.DirectAddrs),
+				RelayURL:        relaySecret,
+				Card:            &cardCopy,
+				Source:          "icloud",
+				Token:           tok,
+			})
+		}
+		reg = append(reg, CloudRegistryHost{
+			HostID:          card.HostID,
+			Label:           card.Label,
+			Endpoints:       eps,
+			TLSFingerprint:  card.TLSFP,
+			IrohRelayURL:    card.Channels.P2P.RelayURL,
+			IrohDirectAddrs: slices.Clone(card.Channels.P2P.DirectAddrs),
+			Token:           tok,
+			RelayURL:        relaySecret,
+			Card:            card,
+		})
+		validEntries = append(validEntries, entry)
+	}
+	return reg, validEntries
+}
+
+// RefreshStatus probes lightweight iCloud account status from the backend.
+func (c *Controller) RefreshStatus(ctx context.Context) applecloud.AccountStatus {
+	svc := c.EnsureService()
+	if svc == nil {
+		return applecloud.AccountStatus{}
+	}
+	st, err := svc.Status(ctx)
+	c.Mu.Lock()
+	if err != nil {
+		c.LastErr = err.Error()
+		st = c.Status
+	} else {
+		c.Status = st
+		c.accountScope = strings.TrimSpace(st.AccountScope)
+		c.LastErr = ""
+		c.LastSyncAt = time.Now()
+	}
+	c.Mu.Unlock()
+	return st
+}
+
+// StartRuntime begins active lifecycle hooks and CloudKit network watching (when enabled).
+func (c *Controller) StartRuntime() {
+	if c == nil || c.host == nil {
+		return
+	}
+	if c.ShouldDisableRealAppleCloud() {
+		_ = c.EnsureService()
+		return
+	}
+	c.Mu.Lock()
+	c.started = true
+	prevOff := c.activeOff
+	c.activeOff = nil
+	c.lastActiveWake = time.Now()
+	c.Mu.Unlock()
+	if prevOff != nil {
+		prevOff()
+	}
+
+	activeOff := c.host.OnDidBecomeActive(func() {
+		if c.host.AllowQuit() {
+			return
+		}
+		c.Mu.Lock()
+		if !c.started || time.Since(c.lastActiveWake) < 1500*time.Millisecond {
+			c.Mu.Unlock()
+			return
+		}
+		c.lastActiveWake = time.Now()
+		c.Mu.Unlock()
+		c.TriggerSyncAndPublish()
+		if !c.host.IsDesktopPlatform() {
+			c.host.OnConnectionWake("did_become_active")
+		}
+	})
+	c.Mu.Lock()
+	if c.started {
+		c.activeOff = activeOff
+	} else {
+		c.Mu.Unlock()
+		if activeOff != nil {
+			activeOff()
+		}
+		return
+	}
+	c.Mu.Unlock()
+
+	if c.host.IsDesktopPlatform() {
+		c.TriggerSync()
+		return
+	}
+
+	if svc := c.EnsureService(); svc != nil {
+		watchCtx, cancel := context.WithCancel(context.Background())
+		c.Mu.Lock()
+		if c.watchCancel != nil {
+			c.watchCancel()
+		}
+		c.watchCancel = cancel
+		c.Mu.Unlock()
+		go func() {
+			for sig, err := range svc.WatchNetwork(watchCtx) {
+				if watchCtx.Err() != nil || err != nil {
+					return
+				}
+				if sig == "os-will-sleep" || sig == "os-did-wake" || sig == "os-will-poweroff" {
+					continue
+				}
+				if sig != "icloud-ck-change" {
+					c.host.NotifyNetworkPathChanged()
+				}
+				c.TriggerSyncAndPublish()
+			}
+		}()
+	}
+	c.TriggerSync()
+}
+
+// StopRuntime tears down active lifecycle hooks and CloudKit watch goroutines.
+func (c *Controller) StopRuntime() {
+	if c == nil {
+		return
+	}
+	c.Mu.Lock()
+	c.started = false
+	cancel := c.watchCancel
+	c.watchCancel = nil
+	activeOff := c.activeOff
+	c.activeOff = nil
+	c.Mu.Unlock()
+	if activeOff != nil {
+		activeOff()
+	}
+	if cancel != nil {
+		cancel()
+	}
+}
+
+// StatusSnapshot returns the current iCloud status, syncing state, last sync time, and last error.
+func (c *Controller) StatusSnapshot() (applecloud.AccountStatus, bool, time.Time, string) {
+	if c == nil {
+		return applecloud.AccountStatus{}, false, time.Time{}, ""
+	}
+	c.Mu.Lock()
+	defer c.Mu.Unlock()
+	return c.Status, c.Syncing, c.LastSyncAt, c.LastErr
+}
+
+// SyncLocalServerAsync asks the connected local server to sync its iCloud mesh registry.
+func (c *Controller) SyncLocalServerAsync() {
+	if c == nil || c.host == nil || c.host.AllowQuit() || !c.host.HasLocalControlBackend() {
+		return
+	}
+	cli := c.host.ActiveKongdClient()
+	if cli == nil {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		_ = cli.SyncICloudMesh(ctx)
+	}()
+}
+
+// TriggerSyncAndPublish nudges both local server publication and client iCloud sync.
+func (c *Controller) TriggerSyncAndPublish() {
+	c.SyncLocalServerAsync()
+	c.TriggerSync()
+}
+
+// TriggerSync runs a single-flight asynchronous iCloud status/peer refresh cycle.
+func (c *Controller) TriggerSync() {
+	if c == nil || c.host == nil || c.host.AllowQuit() {
+		return
+	}
+	c.Mu.Lock()
+	if c.Syncing {
+		c.Mu.Unlock()
+		return
+	}
+	c.Syncing = true
+	c.Mu.Unlock()
+	desktop := c.host.IsDesktopPlatform()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), CloudSyncTimeout)
+		hasReadyPeer := false
+		if desktop {
+			_ = c.RefreshStatus(ctx)
+		} else {
+			entries := c.FetchPeerHosts(ctx)
+			for _, entry := range entries {
+				if strings.TrimSpace(entry.AccessToken) != "" {
+					hasReadyPeer = true
+					break
+				}
+			}
+		}
+		cancel()
+		c.Mu.Lock()
+		c.Syncing = false
+		c.Mu.Unlock()
+		c.host.PostUIUpdate(func() {
+			if !desktop {
+				c.host.UpdateMobileConnectorFromBootstrapStore()
+			}
+			if hasReadyPeer {
+				c.host.TriggerMobileAutoConnectIfNeeded()
+			}
+			c.host.InvalidateAllWindows()
+		})
+	}()
+}
+
+// RegistrySnapshot clones the current list of iCloud-discovered hosts.
+func (c *Controller) RegistrySnapshot() []CloudRegistryHost {
+	if c == nil {
+		return nil
+	}
+	c.Mu.Lock()
+	defer c.Mu.Unlock()
+	return slices.Clone(c.Registry)
+}
+
+// DiscoveredHosts maps the iCloud registry into DiscoveredHost descriptors for device UI.
+func (c *Controller) DiscoveredHosts() []kongproto.DiscoveredHost {
+	reg := c.RegistrySnapshot()
+	out := make([]kongproto.DiscoveredHost, 0, len(reg))
+	for _, h := range reg {
+		out = append(out, kongproto.DiscoveredHost{
+			Label:          h.Label,
+			HostID:         h.HostID,
+			Endpoints:      append([]string(nil), h.Endpoints...),
+			TLSFingerprint: h.TLSFingerprint,
+			IrohRelayURL:   h.IrohRelayURL,
+			Source:         "icloud",
+		})
+	}
+	return out
+}
+
+// SyncRelaySelectionIfNeeded synchronizes preferred custom relay URL onto the local desktop server.
+func (c *Controller) SyncRelaySelectionIfNeeded() {
+	if c == nil || c.host == nil || !c.host.IsDesktopBuild() {
+		return
+	}
+	draftReady, connected, busy, draftRelay, serverRelay := c.host.RelaySyncSnapshot()
+	if !draftReady {
+		return
+	}
+	want := strings.TrimSpace(c.host.EffectiveRelayURL())
+	if strings.TrimSpace(draftRelay) != want {
+		c.host.SetDraftRelayURL(want)
+	}
+	if !connected || busy {
+		return
+	}
+	if strings.TrimSpace(serverRelay) == want {
+		return
+	}
+	c.host.ApplyServerSettings()
+}

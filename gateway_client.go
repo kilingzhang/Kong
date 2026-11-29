@@ -41,11 +41,7 @@ type gatewayRuntime struct {
 	switchMenuOpen     bool
 	switching          bool
 	switchErr          string
-	meshProfile        kongproto.MeshProfile
-	serverMeshProfile  kongproto.MeshProfile
-	meshProfileLoaded  bool
-	meshProfilePushing bool
-	meshProfilePending bool
+	profileSync        *gateway.ProfileSync
 	nodeConfigs        map[string]kongproto.NodeConfig
 	nodes              map[string]*meshNodeState
 	hosts              []kongproto.HostRecord
@@ -116,9 +112,7 @@ func (a *app) setActiveGateway(gw gateway.Client, gatewayID, label, route string
 	nextID := strings.TrimSpace(gatewayID)
 	a.gw.mu.Lock()
 	if nextID != "" && a.gw.activeGatewayID != "" && nextID != a.gw.activeGatewayID {
-		a.gw.meshProfileLoaded = false
-		a.gw.meshProfilePending = false
-		a.gw.serverMeshProfile = kongproto.MeshProfile{}
+		a.profileSync().ResetOnGatewaySwitch()
 	}
 	a.gw.client = gw
 	a.gw.activeGatewayID = nextID

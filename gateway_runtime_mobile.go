@@ -13,6 +13,7 @@ import (
 
 	"github.com/egoist/mygo"
 
+	"kong/internal/client/cloudmesh"
 	"kong/internal/client/gateway"
 	"kong/internal/daemonctl"
 	"kong/internal/kongproto"
@@ -46,8 +47,8 @@ func (a *app) startServerRuntime() {
 }
 
 func (a *app) mobileLocalNetSnapshot(ctx context.Context) meshconn.LocalNetSnapshot {
-	if svc := a.ensureAppleCloudService(); svc != nil {
-		if np, ok := svc.(cloudNetSnapshotProvider); ok {
+	if svc := a.cloudMesh().EnsureService(); svc != nil {
+		if np, ok := svc.(cloudmesh.NetSnapshotProvider); ok {
 			if st, err := np.CurrentNetwork(ctx); err == nil {
 				return meshconn.LocalNetSnapshot{
 					HasAnyNetwork:  st.HasAnyNetwork,
@@ -77,7 +78,7 @@ func (a *app) startOrUpdateMobileHostConnector(manualRetry bool) {
 
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		gw, ok := gateway.ResolveSelectedBootstrapGateway(ctx, store, a.fetchICloudPeerHosts)
+		gw, ok := gateway.ResolveSelectedBootstrapGateway(ctx, store, a.cloudMesh().FetchPeerHosts)
 		cancel()
 		if !ok {
 			mygo.RunOnMain(func() {
@@ -218,7 +219,7 @@ func (a *app) startOrUpdateMobileHostConnector(manualRetry bool) {
 				})
 			},
 			OnRefreshAuth: func(rCtx context.Context) (meshconn.HostDialInput, bool) {
-				refreshed, rOK := gateway.ResolveSelectedBootstrapGateway(rCtx, store, a.fetchICloudPeerHosts)
+				refreshed, rOK := gateway.ResolveSelectedBootstrapGateway(rCtx, store, a.cloudMesh().FetchPeerHosts)
 				if !rOK || refreshed.Token == gw.Token {
 					return meshconn.HostDialInput{}, false
 				}

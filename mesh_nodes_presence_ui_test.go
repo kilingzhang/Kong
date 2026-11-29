@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"kong/internal/client/cloudmesh"
 	"kong/internal/client/gateway"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
@@ -266,8 +267,9 @@ func TestDevicesPresenceChatOfflineStripAndMobileOnlineSwitch(t *testing.T) {
 		dormant:    true,
 	}
 	mob.gw.mu.Unlock()
-	mob.subsystems.cloudMesh.mu.Lock()
-	mob.subsystems.cloudMesh.registry = []cloudRegistryHost{{
+	cm := mob.cloudMesh()
+	cm.Mu.Lock()
+	cm.Registry = []cloudmesh.CloudRegistryHost{{
 		HostID:         "hostid-mini",
 		Label:          "Mac mini",
 		Endpoints:      []string{"https://mini.ts.net"},
@@ -275,7 +277,7 @@ func TestDevicesPresenceChatOfflineStripAndMobileOnlineSwitch(t *testing.T) {
 		Token:          "tok-mini",
 		Card:           miniCard,
 	}}
-	mob.subsystems.cloudMesh.mu.Unlock()
+	cm.Mu.Unlock()
 
 	mobBlk.ServerID = ""
 	mob.settings.Navigate(settingsui.CategoryIndex("devices"))

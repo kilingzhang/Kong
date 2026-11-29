@@ -2467,8 +2467,15 @@ func TestSidebarAutoReadVisibilityGuards(t *testing.T) {
 	env := setupSidebarTestWorkspace(t, "zh-Hans")
 	a, tt, svc := env.a, env.tt, env.svc
 	s1, s2 := env.s1, env.s2
-	a.subsystems.cloudMesh.syncing = true // prevent real iCloud network sync in onMobilePowerResume
-	t.Cleanup(func() { a.subsystems.cloudMesh.syncing = false })
+	cm := a.cloudMesh()
+	cm.Mu.Lock()
+	cm.Syncing = true // prevent real iCloud network sync in onMobilePowerResume
+	cm.Mu.Unlock()
+	t.Cleanup(func() {
+		cm.Mu.Lock()
+		cm.Syncing = false
+		cm.Mu.Unlock()
+	})
 
 	markUnreadFromServer := func(id string) {
 		t.Helper()

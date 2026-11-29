@@ -1,22 +1,16 @@
-package main
+package prefs
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
-	"kong/internal/client/prefs"
-	"kong/internal/kongrpc"
 	"maps"
-	"strings"
-	"time"
 
-	"github.com/egoist/mygo"
 	"kong/internal/kongproto"
-	"kong/internal/ui/kit"
+	"kong/internal/kongrpc"
 )
 
-func meshStatusNotifToPref(m kongproto.MeshStatusNotificationConfig) prefs.StatusNotificationPreferences {
-	return prefs.StatusNotificationPreferences{
+func meshStatusNotifToPref(m kongproto.MeshStatusNotificationConfig) StatusNotificationPreferences {
+	return StatusNotificationPreferences{
 		Enabled:   m.Enabled,
 		Tabs:      m.Tabs,
 		System:    m.System,
@@ -26,7 +20,7 @@ func meshStatusNotifToPref(m kongproto.MeshStatusNotificationConfig) prefs.Statu
 	}
 }
 
-func prefStatusNotifToMesh(p prefs.StatusNotificationPreferences) kongproto.MeshStatusNotificationConfig {
+func prefStatusNotifToMesh(p StatusNotificationPreferences) kongproto.MeshStatusNotificationConfig {
 	return kongproto.MeshStatusNotificationConfig{
 		Enabled:   p.Enabled,
 		Tabs:      p.Tabs,
@@ -37,11 +31,12 @@ func prefStatusNotifToMesh(p prefs.StatusNotificationPreferences) kongproto.Mesh
 	}
 }
 
-func applyMeshInterfaceToPrefs(dst *prefs.Preferences, src kongproto.MeshInterfaceConfig) {
+// ApplyMeshInterfaceToPrefs projects MeshInterfaceConfig fields onto dst.
+func ApplyMeshInterfaceToPrefs(dst *Preferences, src kongproto.MeshInterfaceConfig) {
 	onboardingCompleted := dst.Interface.OnboardingCompleted
 	favoriteModels := append([]string(nil), dst.Interface.FavoriteModels...)
 
-	dst.Interface = prefs.InterfacePreferences{
+	dst.Interface = InterfacePreferences{
 		Language:                      src.Language,
 		Scheme:                        src.Scheme,
 		Material:                      src.Material,
@@ -85,7 +80,7 @@ func applyMeshInterfaceToPrefs(dst *prefs.Preferences, src kongproto.MeshInterfa
 		ScreensaverShowHUD:            src.ScreensaverShowHUD,
 		HideModelServiceTierWarnings:  src.HideModelServiceTierWarnings,
 		AutoContinueRestartedSessions: src.AutoContinueRestartedSessions,
-		AutoShowFloatingDevicePreview: prefs.CloneBoolPtr(src.AutoShowFloatingDevicePreview),
+		AutoShowFloatingDevicePreview: CloneBoolPtr(src.AutoShowFloatingDevicePreview),
 		DefaultOpenInApp:              src.DefaultOpenInApp,
 		DefaultGitAction:              src.DefaultGitAction,
 		FollowUpBehavior:              src.FollowUpBehavior,
@@ -96,7 +91,8 @@ func applyMeshInterfaceToPrefs(dst *prefs.Preferences, src kongproto.MeshInterfa
 	}
 }
 
-func applyMeshAuxiliaryToPrefs(dst *prefs.Preferences, mp kongproto.MeshProfile) {
+// ApplyMeshAuxiliaryToPrefs projects non-interface MeshProfile sections onto dst.
+func ApplyMeshAuxiliaryToPrefs(dst *Preferences, mp kongproto.MeshProfile) {
 	// Preserve machine-local ShellMode/CustomShell (sourced from NodeConfig).
 	dst.Terminal.ExitBehavior = mp.Terminal.ExitBehavior
 	dst.Terminal.FontFamily = mp.Terminal.FontFamily
@@ -126,18 +122,18 @@ func applyMeshAuxiliaryToPrefs(dst *prefs.Preferences, mp kongproto.MeshProfile)
 	dst.Developer.MetalHUDLayout = mp.Developer.MetalHUDLayout
 	dst.Developer.MetalHUDScale = mp.Developer.MetalHUDScale
 
-	dst.Usage = prefs.UsagePreferences{
+	dst.Usage = UsagePreferences{
 		Metric:          mp.Usage.Metric,
 		WindowDays:      mp.Usage.WindowDays,
 		BreakdownTab:    mp.Usage.BreakdownTab,
 		HiddenProviders: append([]string(nil), mp.Usage.HiddenProviders...),
 	}
 
-	qis := make([]prefs.RDQuickInput, 0, len(mp.RemoteDesktop.QuickInputs))
+	qis := make([]RDQuickInput, 0, len(mp.RemoteDesktop.QuickInputs))
 	for _, qi := range mp.RemoteDesktop.QuickInputs {
-		qis = append(qis, prefs.RDQuickInput{ID: qi.ID, Label: qi.Label, Text: qi.Text})
+		qis = append(qis, RDQuickInput{ID: qi.ID, Label: qi.Label, Text: qi.Text})
 	}
-	dst.RemoteDesktop = prefs.RemoteDesktopPreferences{
+	dst.RemoteDesktop = RemoteDesktopPreferences{
 		QuickInputs:   qis,
 		HiddenToolbar: append([]string(nil), mp.RemoteDesktop.HiddenToolbar...),
 		MaxFPS:        mp.RemoteDesktop.MaxFPS,
@@ -157,14 +153,14 @@ func applyMeshAuxiliaryToPrefs(dst *prefs.Preferences, mp kongproto.MeshProfile)
 
 	dst.Composer.LastProjectID = mp.Composer.LastProjectID
 	if len(mp.Composer.Projects) > 0 {
-		dst.Composer.Projects = make(map[string]prefs.ComposerProjectSelection, len(mp.Composer.Projects))
+		dst.Composer.Projects = make(map[string]ComposerProjectSelection, len(mp.Composer.Projects))
 		for pid, sel := range mp.Composer.Projects {
-			dst.Composer.Projects[pid] = prefs.ComposerProjectSelection{
+			dst.Composer.Projects[pid] = ComposerProjectSelection{
 				Engine:             sel.Engine,
 				Model:              sel.Model,
 				Effort:             sel.Effort,
 				ContextWindow:      sel.ContextWindow,
-				AlwaysThinking:     prefs.CloneBoolPtr(sel.AlwaysThinking),
+				AlwaysThinking:     CloneBoolPtr(sel.AlwaysThinking),
 				Ultracode:          sel.Ultracode,
 				ProviderInstanceID: sel.ProviderInstanceID,
 			}
@@ -180,18 +176,18 @@ func applyMeshAuxiliaryToPrefs(dst *prefs.Preferences, mp kongproto.MeshProfile)
 	}
 }
 
-// applyMeshProfileToPrefs projects the authoritative server-owned MeshProfile
-// onto Kong's in-memory UI prefs.Preferences struct without touching local disk.
-func applyMeshProfileToPrefs(dst *prefs.Preferences, mp kongproto.MeshProfile) {
+// ApplyMeshProfileToPrefs projects the authoritative server-owned MeshProfile
+// onto Kong's in-memory Preferences struct without touching local disk.
+func ApplyMeshProfileToPrefs(dst *Preferences, mp kongproto.MeshProfile) {
 	if dst == nil {
 		return
 	}
 	kongrpc.NormalizeMeshProfile(&mp)
-	applyMeshInterfaceToPrefs(dst, mp.Interface)
+	ApplyMeshInterfaceToPrefs(dst, mp.Interface)
 
-	customThemes := make([]prefs.AppTheme, 0, len(mp.Themes.Custom))
+	customThemes := make([]AppTheme, 0, len(mp.Themes.Custom))
 	for _, ct := range mp.Themes.Custom {
-		var th prefs.AppTheme
+		var th AppTheme
 		if len(ct.Data) > 0 && json.Unmarshal(ct.Data, &th) == nil {
 			if th.ID == "" {
 				th.ID = ct.ID
@@ -199,7 +195,7 @@ func applyMeshProfileToPrefs(dst *prefs.Preferences, mp kongproto.MeshProfile) {
 			customThemes = append(customThemes, th)
 		}
 	}
-	dst.Themes = prefs.ThemePreferences{
+	dst.Themes = ThemePreferences{
 		LightExtended: mp.Themes.LightExtended,
 		DarkExtended:  mp.Themes.DarkExtended,
 		LightID:       mp.Themes.LightID,
@@ -207,24 +203,24 @@ func applyMeshProfileToPrefs(dst *prefs.Preferences, mp kongproto.MeshProfile) {
 		Custom:        customThemes,
 	}
 
-	var fileBindings []prefs.ShortcutBinding
+	var fileBindings []ShortcutBinding
 	if len(mp.Shortcuts.FileBindings) > 0 {
-		fileBindings = make([]prefs.ShortcutBinding, 0, len(mp.Shortcuts.FileBindings))
+		fileBindings = make([]ShortcutBinding, 0, len(mp.Shortcuts.FileBindings))
 		for _, fb := range mp.Shortcuts.FileBindings {
-			fileBindings = append(fileBindings, prefs.ShortcutBinding{Action: fb.Action, Key: fb.Key})
+			fileBindings = append(fileBindings, ShortcutBinding{Action: fb.Action, Key: fb.Key})
 		}
 	}
 	var recorded map[string]string
 	if len(mp.Shortcuts.Recorded) > 0 {
 		recorded = maps.Clone(mp.Shortcuts.Recorded)
 	}
-	dst.Shortcuts = prefs.ShortcutPreferences{
+	dst.Shortcuts = ShortcutPreferences{
 		Recorded:     recorded,
 		Order:        append([]string(nil), mp.Shortcuts.Order...),
 		FileBindings: fileBindings,
 	}
 
-	dst.Notifications = prefs.NotificationPreferences{
+	dst.Notifications = NotificationPreferences{
 		Position:          mp.Notifications.Position,
 		Tabs:              mp.Notifications.Tabs,
 		System:            mp.Notifications.System,
@@ -241,11 +237,11 @@ func applyMeshProfileToPrefs(dst *prefs.Preferences, mp kongproto.MeshProfile) {
 		Done:              meshStatusNotifToPref(mp.Notifications.Done),
 	}
 
-	applyMeshAuxiliaryToPrefs(dst, mp)
-	prefs.NormalizeAll(dst)
+	ApplyMeshAuxiliaryToPrefs(dst, mp)
+	NormalizeAll(dst)
 }
 
-func interfacePrefsToMeshConfig(src prefs.InterfacePreferences) kongproto.MeshInterfaceConfig {
+func interfacePrefsToMeshConfig(src InterfacePreferences) kongproto.MeshInterfaceConfig {
 	return kongproto.MeshInterfaceConfig{
 		Language:                      src.Language,
 		Scheme:                        src.Scheme,
@@ -288,7 +284,7 @@ func interfacePrefsToMeshConfig(src prefs.InterfacePreferences) kongproto.MeshIn
 		ScreensaverShowHUD:            src.ScreensaverShowHUD,
 		HideModelServiceTierWarnings:  src.HideModelServiceTierWarnings,
 		AutoContinueRestartedSessions: src.AutoContinueRestartedSessions,
-		AutoShowFloatingDevicePreview: prefs.CloneBoolPtr(src.AutoShowFloatingDevicePreview),
+		AutoShowFloatingDevicePreview: CloneBoolPtr(src.AutoShowFloatingDevicePreview),
 		DefaultOpenInApp:              src.DefaultOpenInApp,
 		DefaultGitAction:              src.DefaultGitAction,
 		FollowUpBehavior:              src.FollowUpBehavior,
@@ -299,7 +295,7 @@ func interfacePrefsToMeshConfig(src prefs.InterfacePreferences) kongproto.MeshIn
 	}
 }
 
-func auxiliaryPrefsToMeshProfile(p prefs.Preferences, out *kongproto.MeshProfile) {
+func auxiliaryPrefsToMeshProfile(p Preferences, out *kongproto.MeshProfile) {
 	out.Terminal = kongproto.MeshTerminalConfig{
 		ExitBehavior: p.Terminal.ExitBehavior,
 		FontFamily:   p.Terminal.FontFamily,
@@ -371,7 +367,7 @@ func auxiliaryPrefsToMeshProfile(p prefs.Preferences, out *kongproto.MeshProfile
 				Model:              sel.Model,
 				Effort:             sel.Effort,
 				ContextWindow:      sel.ContextWindow,
-				AlwaysThinking:     prefs.CloneBoolPtr(sel.AlwaysThinking),
+				AlwaysThinking:     CloneBoolPtr(sel.AlwaysThinking),
 				Ultracode:          sel.Ultracode,
 				ProviderInstanceID: sel.ProviderInstanceID,
 			}
@@ -384,10 +380,10 @@ func auxiliaryPrefsToMeshProfile(p prefs.Preferences, out *kongproto.MeshProfile
 	}
 }
 
-// prefsToMeshProfile extracts ONLY personal, machine-independent fields from
-// prefs.Preferences into a kongd.MeshProfile for config.mesh.set.
-func prefsToMeshProfile(p prefs.Preferences, base kongproto.MeshProfile) kongproto.MeshProfile {
-	prefs.NormalizeAll(&p)
+// PrefsToMeshProfile extracts personal, machine-independent fields from
+// Preferences into a kongproto.MeshProfile for config.mesh.set.
+func PrefsToMeshProfile(p Preferences, base kongproto.MeshProfile) kongproto.MeshProfile {
+	NormalizeAll(&p)
 	out := base
 	if out.Version == 0 {
 		out.Version = 2
@@ -441,286 +437,12 @@ func prefsToMeshProfile(p prefs.Preferences, base kongproto.MeshProfile) kongpro
 	return out
 }
 
-func meshProfilesVisuallyEqual(a, b kongproto.MeshProfile) bool {
+// MeshProfilesVisuallyEqual reports whether two MeshProfiles match ignoring sync metadata.
+func MeshProfilesVisuallyEqual(a, b kongproto.MeshProfile) bool {
 	a.Revision, b.Revision = 0, 0
 	a.UpdatedAtUnixMs, b.UpdatedAtUnixMs = 0, 0
 	a.OriginHostID, b.OriginHostID = "", ""
 	ab, errA := json.Marshal(a)
 	bb, errB := json.Marshal(b)
 	return errA == nil && errB == nil && bytes.Equal(ab, bb)
-}
-
-// pushMeshProfileToGatewayAsync persists personal preference changes to the
-// ingress server via config.mesh.set (dirty-checked; zero local disk writes).
-func (a *app) pushMeshProfileToGatewayAsync() {
-	if a == nil {
-		return
-	}
-	gw := a.gateway()
-	if gw == nil {
-		return
-	}
-	a.gw.mu.RLock()
-	loaded := a.gw.meshProfileLoaded
-	base := a.gw.meshProfile
-	serverBase := a.gw.serverMeshProfile
-	a.gw.mu.RUnlock()
-	if !loaded {
-		// Never push unbootstrapped client defaults before the server's
-		// MeshProfile has been loaded; doing so would wipe persisted favorites,
-		// composer selections, and other personal preferences.
-		return
-	}
-	if serverBase.Version == 0 {
-		serverBase = base
-	}
-
-	next := prefsToMeshProfile(a.prefs, base)
-	if meshProfilesVisuallyEqual(base, next) {
-		return
-	}
-	inline := a.isInlineTestGateway()
-	a.gw.mu.Lock()
-	a.gw.meshProfile = next
-	if a.gw.serverMeshProfile.Version == 0 {
-		a.gw.serverMeshProfile = base
-	}
-	a.gw.meshProfileLoaded = true
-	if inline {
-		reqBase := a.gw.serverMeshProfile
-		a.gw.mu.Unlock()
-		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-		defer cancel()
-		var out kongproto.MeshProfile
-		if _, err := gw.CallNode(ctx, "", "config.mesh.set", map[string]any{"profile": next, "base": reqBase}, &out); err != nil {
-			return
-		}
-		a.gw.mu.Lock()
-		if out.Revision >= a.gw.serverMeshProfile.Revision {
-			a.gw.serverMeshProfile = out
-		}
-		reconciledOther := !meshProfilesVisuallyEqual(next, out)
-		if meshProfilesVisuallyEqual(next, a.gw.meshProfile) && out.Revision >= a.gw.meshProfile.Revision {
-			a.gw.meshProfile = out
-			a.gw.meshProfileLoaded = true
-		}
-		a.gw.mu.Unlock()
-		if reconciledOther {
-			a.applyServerMeshProfileLive(out)
-		}
-		return
-	}
-	if a.gw.meshProfilePushing {
-		a.gw.meshProfilePending = true
-		a.gw.mu.Unlock()
-		return
-	}
-	a.gw.meshProfilePushing = true
-	a.gw.meshProfilePending = false
-	a.gw.mu.Unlock()
-
-	a.runAgentRPC(func() {
-		for {
-			curGW := a.gateway()
-			a.gw.mu.Lock()
-			if curGW == nil || !a.gw.meshProfileLoaded {
-				a.gw.meshProfilePushing = false
-				a.gw.meshProfilePending = false
-				a.gw.mu.Unlock()
-				return
-			}
-			profile := a.gw.meshProfile
-			reqBase := a.gw.serverMeshProfile
-			if reqBase.Version == 0 {
-				reqBase = profile
-			}
-			a.gw.meshProfilePending = false
-			a.gw.mu.Unlock()
-
-			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-			var out kongproto.MeshProfile
-			_, err := curGW.CallNode(ctx, "", "config.mesh.set", map[string]any{"profile": profile, "base": reqBase}, &out)
-			cancel()
-
-			var syncOut *kongproto.MeshProfile
-			a.gw.mu.Lock()
-			if err == nil {
-				if out.Revision >= a.gw.serverMeshProfile.Revision {
-					a.gw.serverMeshProfile = out
-				}
-				if !a.gw.meshProfilePending {
-					if out.Revision >= a.gw.meshProfile.Revision {
-						a.gw.meshProfile = out
-						a.gw.meshProfileLoaded = true
-					}
-					if !meshProfilesVisuallyEqual(profile, out) {
-						copied := out
-						syncOut = &copied
-					}
-				}
-			}
-			if !a.gw.meshProfilePending {
-				a.gw.meshProfilePushing = false
-				a.gw.mu.Unlock()
-				if syncOut != nil {
-					a.postHubUIUpdate(func() {
-						a.applyServerMeshProfileLive(*syncOut)
-					})
-				}
-				return
-			}
-			a.gw.mu.Unlock()
-		}
-	})
-}
-
-// pushNodeConfigToGatewayAsync updates machine-local NodeConfig on target nodeID.
-func (a *app) pushNodeConfigToGatewayAsync(nodeID string, nc kongproto.NodeConfig, apiKey *string, clearAPIKey bool, onDone func(kongproto.NodeConfig, error)) {
-	if a == nil {
-		return
-	}
-	gw := a.gateway()
-	if gw == nil {
-		if onDone != nil {
-			onDone(nc, context.Canceled)
-		}
-		return
-	}
-	target := a.targetNodeID(nodeID)
-	payload := map[string]any{"config": nc}
-	if apiKey != nil && strings.TrimSpace(*apiKey) != "" {
-		payload["translation_api_key"] = strings.TrimSpace(*apiKey)
-	}
-	if clearAPIKey {
-		payload["clear_translation_api_key"] = true
-	}
-	a.runAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		defer cancel()
-		var out kongproto.NodeConfig
-		_, err := gw.CallNode(ctx, target, "config.node.set", payload, &out)
-		if err == nil {
-			if len(nc.Integrations.FavoriteModels) > 0 && len(out.Integrations.FavoriteModels) == 0 {
-				out.Integrations.FavoriteModels = append([]string(nil), nc.Integrations.FavoriteModels...)
-			}
-			a.storeNodeConfig(nodeID, out)
-		}
-		if err == nil && target == "" {
-			favs := append([]string(nil), out.Integrations.FavoriteModels...)
-			a.postHubUIUpdate(func() {
-				a.prefs.Interface.FavoriteModels = favs
-				if onDone != nil {
-					onDone(out, nil)
-				}
-			})
-			return
-		}
-		if onDone != nil {
-			a.postHubUIUpdate(func() {
-				onDone(out, err)
-			})
-		}
-	})
-}
-
-// fetchNodeConfigAsync fetches authoritative NodeConfig for target nodeID via config.node.get.
-func (a *app) fetchNodeConfigAsync(nodeID string, onDone func(kongproto.NodeConfig, error)) {
-	if a == nil {
-		return
-	}
-	gw := a.gateway()
-	if gw == nil {
-		return
-	}
-	target := a.targetNodeID(nodeID)
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-		defer cancel()
-		var out kongproto.NodeConfig
-		_, err := gw.CallNode(ctx, target, "config.node.get", struct{}{}, &out)
-		if err == nil {
-			a.storeNodeConfig(nodeID, out)
-		}
-		if err == nil && target == "" {
-			favs := append([]string(nil), out.Integrations.FavoriteModels...)
-			a.postHubUIUpdate(func() {
-				a.prefs.Interface.FavoriteModels = favs
-				if onDone != nil {
-					onDone(out, nil)
-				}
-			})
-			return
-		}
-		if onDone != nil {
-			a.postHubUIUpdate(func() {
-				onDone(out, err)
-			})
-		}
-	}()
-}
-
-// applyServerMeshProfileLive projects an authoritative MeshProfile pushed by
-// the server (via server.bootstrap or mesh_profile_changed) onto live UI state
-// without echoing another config.mesh.set back to the server.
-func (a *app) applyServerMeshProfileLive(mp kongproto.MeshProfile) {
-	if a == nil {
-		return
-	}
-	kongrpc.NormalizeMeshProfile(&mp)
-	a.gw.mu.Lock()
-	if mp.Revision > a.gw.serverMeshProfile.Revision || !a.gw.meshProfileLoaded {
-		a.gw.serverMeshProfile = mp
-	}
-	if a.gw.meshProfileLoaded && meshProfilesVisuallyEqual(a.gw.meshProfile, mp) && mp.Revision <= a.gw.meshProfile.Revision {
-		a.gw.mu.Unlock()
-		return
-	}
-	a.gw.meshProfile = mp
-	a.gw.meshProfileLoaded = true
-	a.gw.mu.Unlock()
-
-	applyMeshProfileToPrefs(&a.prefs, mp)
-	a.material = a.prefs.Interface.Material
-	a.density = a.prefs.Interface.Density
-	a.paneStyle = 1 - a.density
-	a.motion = a.prefs.Interface.Motion
-	a.motionSeg = kit.MotionToSegmentIndex(kit.MotionMode(a.motion))
-	a.sidebarWidth = a.prefs.Interface.SidebarWidth
-	a.invalidateThemeCache()
-	if a.winLifecycle.runtimeReady && mygo.App.IsReady() {
-		a.syncNativeAppearance()
-	}
-	a.term.ApplySettingsLive()
-	a.subsystems.devices.ApplyPersonalIrohRelaysToClient()
-	a.shell().SyncDiagnosticsCollection()
-	a.shell().SyncMetalHUDWindows()
-	a.invalidateAllWindows()
-}
-
-func (a *app) invalidateSettingsViews() {
-	if a.winLifecycle.settingsWin != nil && !a.winLifecycle.settingsWin.IsDestroyed() {
-		a.winLifecycle.settingsWin.Invalidate()
-	}
-	if a.win != nil && !a.win.IsDestroyed() {
-		a.win.Invalidate()
-	}
-}
-
-func (a *app) ensureNodeConfigLoadedAsync(serverID string, force bool) {
-	sid := normalizeServerID(serverID)
-	if !a.hasControlBackendFor(sid) {
-		return
-	}
-	if !force {
-		if _, ok := a.nodeConfigFor(sid); ok {
-			return
-		}
-	}
-	a.fetchNodeConfigAsync(sid, func(_ kongproto.NodeConfig, err error) {
-		if err != nil {
-			return
-		}
-		a.invalidateSettingsViews()
-		a.invalidateAllWindows()
-	})
 }

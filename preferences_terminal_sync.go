@@ -70,7 +70,7 @@ func (a *app) toggleFavoriteEngineModelForServer(serverID, engine, slug string) 
 			a.prefs.Interface.FavoriteModels = slices.Clone(next)
 		}
 		if a.persistSettings && a.gateway() != nil {
-			a.pushNodeConfigToGatewayAsync(sid, nc, nil, false, nil)
+			a.profileSync().PushNodeConfigAsync(sid, nc, nil, false, nil)
 		}
 		a.refreshMain()
 		a.invalidateSettingsViews()
@@ -212,7 +212,7 @@ func (a *app) setPreferredProjectScriptID(projectID, scriptID string) {
 		a.prefs.Interface.PreferredScriptByProject[pid] = sid
 	}
 	if a.persistSettings {
-		a.pushMeshProfileToGatewayAsync()
+		a.profileSync().PushMeshProfileAsync()
 	}
 }
 
@@ -276,7 +276,7 @@ func (a *app) preferencesChanged() {
 	a.shell().SyncDiagnosticsCollection()
 	a.shell().SyncMetalHUDWindows()
 	if a.persistSettings {
-		a.pushMeshProfileToGatewayAsync()
+		a.profileSync().PushMeshProfileAsync()
 	}
 	a.refreshMain()
 	if a.winLifecycle.settingsWin != nil {

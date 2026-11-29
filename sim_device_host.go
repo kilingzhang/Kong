@@ -7,12 +7,144 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"kong/internal/client/cloudmesh"
+	"kong/internal/client/gateway"
+	"kong/internal/client/prefs"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/nodebridge"
+	creationui "kong/internal/ui/creation"
 	"kong/internal/ui/kit"
 	"kong/internal/ui/simdevices"
 	"kong/locales"
 )
+
+type cloudMeshHost struct {
+	a *app
+}
+
+func (h *cloudMeshHost) WithE2E() bool          { return creationui.WithE2E }
+func (h *cloudMeshHost) IsDesktopBuild() bool   { return kit.PlatformDesktop }
+func (h *cloudMeshHost) IsDesktopPlatform() bool { return h.a.isDesktopPlatform() }
+func (h *cloudMeshHost) StateDir() string       { return h.a.server.cfg.StateDir }
+func (h *cloudMeshHost) AllowQuit() bool        { return h.a.allowQuit }
+func (h *cloudMeshHost) BootstrapStore() *gateway.BootstrapGatewayStore {
+	h.a.gw.mu.RLock()
+	defer h.a.gw.mu.RUnlock()
+	return h.a.gw.bootstrapStore
+}
+func (h *cloudMeshHost) LocalHostNodeCard() (string, *kongproto.NodeCard) {
+	localHID := strings.TrimSpace(h.a.server.status.HostID)
+	var card *kongproto.NodeCard
+	if h.a.server.status.NodeCard != nil {
+		cp := h.a.server.status.NodeCard.Normalized()
+		card = &cp
+	}
+	return localHID, card
+}
+func (h *cloudMeshHost) OnDidBecomeActive(fn func()) func() {
+	return mygo.App.OnDidBecomeActive(fn)
+}
+func (h *cloudMeshHost) HasLocalControlBackend() bool {
+	return h.a.hasControlBackendFor(localServerID)
+}
+func (h *cloudMeshHost) ActiveKongdClient() *kongrpc.Client { return h.a.activeKongdClient() }
+func (h *cloudMeshHost) PostUIUpdate(fn func())             { h.a.postHubUIUpdate(fn) }
+func (h *cloudMeshHost) OnConnectionWake(reason string) {
+	h.a.mobileRuntime().OnConnectionWake(reason)
+}
+func (h *cloudMeshHost) NotifyNetworkPathChanged() { h.a.notifyNetworkPathChanged() }
+func (h *cloudMeshHost) UpdateMobileConnectorFromBootstrapStore() {
+	h.a.updateMobileConnectorFromBootstrapStore()
+}
+func (h *cloudMeshHost) TriggerMobileAutoConnectIfNeeded() {
+	h.a.triggerMobileAutoConnectIfNeeded()
+}
+func (h *cloudMeshHost) InvalidateAllWindows() { h.a.invalidateAllWindows() }
+func (h *cloudMeshHost) EffectiveRelayURL() string {
+	if h.a.prefs.Network.RelaySource == prefs.RelaySourceCustom {
+		return strings.TrimSpace(h.a.prefs.Network.RelayURL)
+	}
+	return ""
+}
+func (h *cloudMeshHost) RelaySyncSnapshot() (draftReady, connected, busy bool, draftRelay, serverRelay string) {
+	busy = h.a.gateway() == nil || h.a.server.connecting || h.a.server.ops.stopping || h.a.server.connLife.stopRequested
+	return h.a.server.prefsSync.draftReady, h.a.server.connected, busy, h.a.server.prefsSync.draft.RelayURL, h.a.server.status.Settings.RelayURL
+}
+func (h *cloudMeshHost) SetDraftRelayURL(val string) { h.a.server.prefsSync.draft.RelayURL = val }
+func (h *cloudMeshHost) ApplyServerSettings()        { h.a.applyServerSettings() }
+
+func (a *app) cloudMesh() *cloudmesh.Controller {
+	if a.subsystems.cloudMesh == nil {
+		a.subsystems.cloudMesh = cloudmesh.NewController(&cloudMeshHost{a: a})
+	}
+	return a.subsystems.cloudMesh
+}
+
+type profileSyncHost struct {
+	a *app
+}
+
+func (h *profileSyncHost) Gateway() gateway.Client     { return h.a.gateway() }
+func (h *profileSyncHost) Prefs() *prefs.Preferences   { return &h.a.prefs }
+func (h *profileSyncHost) IsInlineTestGateway() bool   { return h.a.isInlineTestGateway() }
+func (h *profileSyncHost) RunAgentRPC(fn func())       { h.a.runAgentRPC(fn) }
+func (h *profileSyncHost) PostUIUpdate(fn func())      { h.a.postHubUIUpdate(fn) }
+func (h *profileSyncHost) TargetNodeID(id string) string { return h.a.targetNodeID(id) }
+func (h *profileSyncHost) StoreNodeConfig(id string, nc kongproto.NodeConfig) {
+	h.a.storeNodeConfig(id, nc)
+}
+func (h *profileSyncHost) NodeConfigFor(id string) (kongproto.NodeConfig, bool) {
+	return h.a.nodeConfigFor(id)
+}
+func (h *profileSyncHost) HasControlBackendFor(id string) bool {
+	return h.a.hasControlBackendFor(id)
+}
+func (h *profileSyncHost) OnFavoriteModelsUpdated(favs []string) {
+	h.a.prefs.Interface.FavoriteModels = favs
+}
+func (h *profileSyncHost) InvalidateSettingsAndAllWindows() {
+	h.a.invalidateSettingsViews()
+	h.a.invalidateAllWindows()
+}
+func (h *profileSyncHost) OnMeshProfileAppliedLive(_ kongproto.MeshProfile) {
+	a := h.a
+	a.material = a.prefs.Interface.Material
+	a.density = a.prefs.Interface.Density
+	a.paneStyle = 1 - a.density
+	a.motion = a.prefs.Interface.Motion
+	a.motionSeg = kit.MotionToSegmentIndex(kit.MotionMode(a.motion))
+	a.sidebarWidth = a.prefs.Interface.SidebarWidth
+	a.invalidateThemeCache()
+	if a.winLifecycle.runtimeReady && mygo.App.IsReady() {
+		a.syncNativeAppearance()
+	}
+	a.term.ApplySettingsLive()
+	a.subsystems.devices.ApplyPersonalIrohRelaysToClient()
+	a.shell().SyncDiagnosticsCollection()
+	a.shell().SyncMetalHUDWindows()
+	a.invalidateAllWindows()
+}
+
+func (a *app) profileSync() *gateway.ProfileSync {
+	if a.gw.profileSync == nil {
+		a.gw.profileSync = gateway.NewProfileSync(&profileSyncHost{a: a})
+	}
+	return a.gw.profileSync
+}
+
+func (a *app) applyServerMeshProfileLive(mp kongproto.MeshProfile) {
+	a.profileSync().ApplyServerLive(mp)
+}
+
+func (a *app) invalidateSettingsViews() {
+	if a.winLifecycle.settingsWin != nil && !a.winLifecycle.settingsWin.IsDestroyed() {
+		a.winLifecycle.settingsWin.Invalidate()
+	}
+	if a.win != nil && !a.win.IsDestroyed() {
+		a.win.Invalidate()
+	}
+}
 
 type simDeviceHost struct {
 	a *app

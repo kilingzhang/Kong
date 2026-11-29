@@ -107,11 +107,12 @@ func TestMobileICloudSingleTableNodeCardSyncAndZeroQR(t *testing.T) {
 	a.gw.mu.Lock()
 	a.gw.bootstrapStore = store
 	a.gw.mu.Unlock()
-	a.subsystems.cloudMesh.mu.Lock()
-	a.subsystems.cloudMesh.backend = backend
-	a.subsystems.cloudMesh.mu.Unlock()
+	cm := a.cloudMesh()
+	cm.Mu.Lock()
+	cm.Backend = backend
+	cm.Mu.Unlock()
 
-	sel, ok := gateway.ResolveSelectedBootstrapGateway(context.Background(), store, a.fetchICloudPeerHosts)
+	sel, ok := gateway.ResolveSelectedBootstrapGateway(context.Background(), store, cm.FetchPeerHosts)
 	if !ok || sel.HostID != "hostid:mac-studio-01" {
 		t.Fatalf("expected synced KongMeshZone NodeCard selected, got ok=%v gw=%+v", ok, sel)
 	}

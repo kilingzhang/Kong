@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/client/cloudmesh"
 	mobileclient "kong/internal/client/mobile"
 	devicesui "kong/internal/ui/devices"
 	"kong/internal/ui/chat/gitpanel"
@@ -107,7 +108,7 @@ type appFeatureSubsystems struct {
 	gitPanel           *gitpanel.Controller
 	media              *mediaui.Controller
 	remoteDesktop      *remotedesktop.Controller
-	cloudMesh  appleCloudState
+	cloudMesh  *cloudmesh.Controller
 	mobile     *mobileclient.Controller
 	outbox     *outboxui.Controller
 	qrScanner  mobileQRScannerState

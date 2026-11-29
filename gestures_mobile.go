@@ -205,7 +205,7 @@ func (a *app) triggerSidebarPullRefresh() {
 	a.refreshServerStatus()
 	a.refreshCodexStatusAsync()
 	if a.winLifecycle.runtimeReady {
-		a.triggerCloudMeshSync()
+		a.cloudMesh().TriggerSync()
 	}
 
 	type refreshTarget struct {

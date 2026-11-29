@@ -377,8 +377,8 @@ func TestMinimalStreamExperimentalSettings(t *testing.T) {
 	if !a.prefs.Developer.MinimalStream {
 		t.Fatal("expected MinimalStream preference enabled after clicking switch")
 	}
-	if !a.gw.meshProfile.Developer.MinimalStream {
-		t.Fatalf("expected MinimalStream persisted to MeshProfile, got %+v", a.gw.meshProfile.Developer)
+	if !a.profileSync().Current().Developer.MinimalStream {
+		t.Fatalf("expected MinimalStream persisted to MeshProfile, got %+v", a.profileSync().Current().Developer)
 	}
 	if _, err := os.Stat(prefsPath); !os.IsNotExist(err) {
 		t.Fatalf("stateless client must not write preferences.json: err=%v", err)

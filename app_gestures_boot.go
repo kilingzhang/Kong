@@ -387,7 +387,7 @@ func (a *app) configureLifecycle() {
 		a.flushComposerDraftsNow()
 		a.voice().CloseSpeechRuntime()
 		a.shell().StopUpdaterRuntime()
-		a.stopAppleCloudRuntime()
+		a.cloudMesh().StopRuntime()
 		a.shutdownRemoteHub()
 		a.closeClientCache()
 		a.stopIsolatedServerIfIdle()
@@ -417,7 +417,7 @@ func runMain(args []string, baseOpts LaunchOptions) int {
 	defer a.term.Shutdown()
 	defer a.mobileRuntime().StopLiveActivityRuntime()
 	defer a.mobileRuntime().StopKeepAliveRuntime()
-	defer a.stopAppleCloudRuntime()
+	defer a.cloudMesh().StopRuntime()
 	defer a.shutdownRemoteHub()
 	a.subsystems.launchOpts = opts
 	if err := a.loadPreferences(); err != nil {
@@ -472,7 +472,7 @@ func runMain(args []string, baseOpts LaunchOptions) int {
 		}
 		if !opts.Canary {
 			a.startServerRuntime()
-			a.startAppleCloudRuntime()
+			a.cloudMesh().StartRuntime()
 			a.shell().CheckPendingCrashOnStartup()
 			if kit.PlatformDesktop {
 				a.mobileRuntime().StartDesktopWakeRecovery()

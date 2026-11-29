@@ -238,7 +238,7 @@ func (a *app) collectQuickPaletteCommands(c *ui.Context, pc paletteBuildCtx) []p
 		a.usage.OpenModal()
 	})
 	addCmd("cmd-open-scheduled-tasks", tx.PaletteCmdScheduledTasks(), "", func() {
-		a.openScheduledTasksSettings(localServerID, "")
+		a.scheduledTasks().OpenSettings(localServerID, "")
 	})
 	if a.isDesktopPlatform() && runtime.GOOS == "darwin" {
 		addCmd("cmd-creation-open", tx.ShortcutActionClientCreationOpen(), a.shortcutDisplayFor("client.creation.open"), func() {

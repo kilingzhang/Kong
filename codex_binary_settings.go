@@ -338,7 +338,7 @@ func (a *app) syncLocalIntegrationsNodeConfig() {
 	nc.Integrations.PiBinaryPath = ip.PiBinaryPath
 	nc.Integrations.KimiBinaryPath = ip.KimiBinaryPath
 	a.storeNodeConfig(localServerID, nc)
-	a.pushNodeConfigToGatewayAsync(localServerID, nc, nil, false, nil)
+	a.profileSync().PushNodeConfigAsync(localServerID, nc, nil, false, nil)
 }
 
 func (a *app) configureAntigravityBinaryConfig(cfg agentproto.ProviderBinaryConfig) {

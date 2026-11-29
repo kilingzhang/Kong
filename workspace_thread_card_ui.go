@@ -165,7 +165,7 @@ func (a *app) prepareThreadDetailsCardLayout(args threadDetailsCardArgs) threadD
 			st.goalState = st.sess.Schedulers.Goal
 		}
 		if a.isThreadDetailsItemVisible("automations") {
-			st.schedSrvID, st.boundSchedTasks, st.schedTZ = a.scheduledTasksForSession(st.sess.ID)
+			st.schedSrvID, st.boundSchedTasks, st.schedTZ = a.scheduledTasks().TasksForSession(st.sess.ID)
 		}
 		if st.sess.Lineage.ParentSessionID != "" {
 			st.parentSess, st.dataFlags.hasParentSess = a.agentFindSession(st.sess.Lineage.ParentSessionID)

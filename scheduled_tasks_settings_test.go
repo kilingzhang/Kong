@@ -199,7 +199,7 @@ func TestScheduledTasksSettingsFlowAndDeliveries(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	tt.Frame()
 	a.settings.SchedTasks.DeleteServerID = localServerID
-	for _, task := range a.scheduledTasksStateForServer(localServerID).tasks {
+	for _, task := range a.scheduledTasks().StateForServer(localServerID).Tasks {
 		if task.Title == "Morning PR Audit" {
 			a.settings.SchedTasks.DeleteTaskID = task.ID
 			break

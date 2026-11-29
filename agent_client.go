@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/client/agentchat"
 	"kong/internal/client/prefs"
 	"kong/internal/cosmos"
 	"kong/internal/kongrpc"
@@ -386,7 +387,7 @@ type agentFrontendState struct {
 	pendingOps           map[string]agentPendingOp
 	actionNotices        map[string]agentActionNotice
 	stateDir             string
-	scheduledTasks       map[string]*scheduledTasksServerState
+	scheduledTasks       *agentchat.ScheduledTasksController
 	localOptimistic      int
 	cosmosSeedOverride   uint64
 	binCodex             agentCodexBinUIState

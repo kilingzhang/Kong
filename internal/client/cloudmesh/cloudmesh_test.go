@@ -1,0 +1,116 @@
+package cloudmesh
+
+import (
+	"context"
+	"encoding/json"
+	"iter"
+	"path/filepath"
+	"testing"
+
+	"kong/internal/applecloud"
+	"kong/internal/client/gateway"
+	"kong/internal/kongproto"
+	"kong/internal/kongrpc"
+)
+
+type fakePeerBackend struct {
+	status  applecloud.AccountStatus
+	entries []applecloud.CloudNodeEntry
+}
+
+func (b *fakePeerBackend) Status(context.Context) (applecloud.AccountStatus, error) {
+	return b.status, nil
+}
+func (b *fakePeerBackend) DeviceName(context.Context) (string, error) { return "Test Mac", nil }
+func (b *fakePeerBackend) FetchNodeCards(context.Context, string, bool) ([]applecloud.CloudNodeEntry, error) {
+	return b.entries, nil
+}
+func (b *fakePeerBackend) WatchNetwork(context.Context) iter.Seq2[string, error] {
+	return func(func(string, error) bool) {}
+}
+
+type fakeCloudHost struct {
+	desktopPlatform bool
+	desktopBuild    bool
+	store           *gateway.BootstrapGatewayStore
+	relayURL        string
+	draftRelay      string
+	serverRelay     string
+	appliedSettings int
+}
+
+func (h *fakeCloudHost) WithE2E() bool                                { return false }
+func (h *fakeCloudHost) IsDesktopBuild() bool                         { return h.desktopBuild }
+func (h *fakeCloudHost) IsDesktopPlatform() bool                      { return h.desktopPlatform }
+func (h *fakeCloudHost) StateDir() string                             { return "" }
+func (h *fakeCloudHost) AllowQuit() bool                              { return false }
+func (h *fakeCloudHost) BootstrapStore() *gateway.BootstrapGatewayStore { return h.store }
+func (h *fakeCloudHost) LocalHostNodeCard() (string, *kongproto.NodeCard) {
+	return "", nil
+}
+func (h *fakeCloudHost) OnDidBecomeActive(func()) func()    { return func() {} }
+func (h *fakeCloudHost) HasLocalControlBackend() bool       { return false }
+func (h *fakeCloudHost) ActiveKongdClient() *kongrpc.Client { return nil }
+func (h *fakeCloudHost) PostUIUpdate(fn func())             { fn() }
+func (h *fakeCloudHost) OnConnectionWake(string)            {}
+func (h *fakeCloudHost) NotifyNetworkPathChanged()          {}
+func (h *fakeCloudHost) UpdateMobileConnectorFromBootstrapStore() {}
+func (h *fakeCloudHost) TriggerMobileAutoConnectIfNeeded()  {}
+func (h *fakeCloudHost) InvalidateAllWindows()              {}
+func (h *fakeCloudHost) EffectiveRelayURL() string          { return h.relayURL }
+func (h *fakeCloudHost) RelaySyncSnapshot() (bool, bool, bool, string, string) {
+	return true, true, false, h.draftRelay, h.serverRelay
+}
+func (h *fakeCloudHost) SetDraftRelayURL(val string) { h.draftRelay = val }
+func (h *fakeCloudHost) ApplyServerSettings()        { h.appliedSettings++ }
+
+func TestFetchPeerHostsPopulatesRegistryAndStore(t *testing.T) {
+	store := gateway.NewBootstrapGatewayStore(filepath.Join(t.TempDir(), "bootstrap.json"), nil)
+	card := kongproto.NodeCard{
+		HostID: "hostid:peer-1",
+		Label:  "Work Mac",
+		TLSFP:  "sha256:abcd",
+		Channels: kongproto.NodeChannelManifest{
+			LAN: kongproto.LANChannelInfo{Enabled: true, Endpoints: []string{"https://10.0.0.5:8421"}},
+		},
+	}.Normalized()
+	rawCard, _ := json.Marshal(card)
+
+	ctrl := NewController(&fakeCloudHost{store: store})
+	ctrl.Backend = &fakePeerBackend{
+		status: applecloud.AccountStatus{State: "available", AccountScope: "acct-1"},
+		entries: []applecloud.CloudNodeEntry{{
+			HostID:       "hostid:peer-1",
+			NodeCardJSON: string(rawCard),
+			AccessToken:  "tok-123",
+		}},
+	}
+
+	got := ctrl.FetchPeerHosts(context.Background())
+	if len(got) != 1 {
+		t.Fatalf("expected 1 peer entry, got %d", len(got))
+	}
+	reg := ctrl.RegistrySnapshot()
+	if len(reg) != 1 || reg[0].HostID != "hostid:peer-1" || len(ctrl.DiscoveredHosts()) != 1 {
+		t.Fatalf("unexpected cloud registry snapshot: %+v", reg)
+	}
+	if list := store.List(); len(list) != 1 || list[0].ID != "icloud:hostid:peer-1" {
+		t.Fatalf("expected bootstrap store updated, got %+v", list)
+	}
+}
+
+func TestSyncRelaySelectionIfNeeded(t *testing.T) {
+	h := &fakeCloudHost{desktopBuild: true, relayURL: "https://relay.example"}
+	ctrl := NewController(h)
+	ctrl.SyncRelaySelectionIfNeeded()
+	if h.draftRelay != "https://relay.example" || h.appliedSettings != 1 {
+		t.Fatalf("expected draft relay updated and server settings applied, got draft=%q applied=%d", h.draftRelay, h.appliedSettings)
+	}
+}
+
+func TestNormalizeCloudEndpoints(t *testing.T) {
+	out := NormalizeCloudEndpoints([]string{" https://192.168.1.5:8421 ", "https://192.168.1.5:8421", ""})
+	if len(out) != 1 || out[0] != "https://192.168.1.5:8421" {
+		t.Fatalf("unexpected normalized endpoints: %v", out)
+	}
+}

@@ -276,7 +276,7 @@ func (a *app) acceptServerStatus(st kongproto.ServerStatus) {
 			break
 		}
 	}
-	a.syncRelaySelectionIfNeeded()
+	a.cloudMesh().SyncRelaySelectionIfNeeded()
 	a.subsystems.devices.SyncPersonalIrohRelaysToServer()
 	a.noteServerUpdateStatus(st)
 }

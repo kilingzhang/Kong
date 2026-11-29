@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/client/agentchat"
 	"kong/internal/daemonctl"
 	"kong/internal/ui/kit"
 	creationui "kong/internal/ui/creation"
@@ -385,4 +386,111 @@ func (a *app) restoreCreationUISnapshot(path string) {
 		a.settings.Nav.Selected = snap.SettingsSelected
 	}
 	a.settings.Nav.Subpage = snap.SettingsSubpage
+}
+
+type externalThreadsHost struct {
+	a *app
+}
+
+func (h *externalThreadsHost) SplitServerEntityID(id string) (string, string) {
+	return splitServerEntityID(id)
+}
+func (h *externalThreadsHost) EnsureServerReadyForAction(sid string) {
+	h.a.ensureServerReadyForAction(sid)
+}
+func (h *externalThreadsHost) ServerGenFor(sid string) uint64 { return h.a.serverGenFor(sid) }
+func (h *externalThreadsHost) RunAgentRPC(fn func())         { h.a.runAgentRPC(fn) }
+func (h *externalThreadsHost) CallAgentRPC(ctx context.Context, sid, method string, params, out any) (string, error) {
+	return h.a.callAgentRPC(ctx, sid, method, params, out)
+}
+func (h *externalThreadsHost) RunOnMain(fn func())   { h.a.agentRunOnMain(fn) }
+func (h *externalThreadsHost) InterruptedErr() string { return h.a.msg().HistoryImportInterrupted() }
+func (h *externalThreadsHost) BusyErr() string        { return h.a.msg().HistoryImportBusy() }
+func (h *externalThreadsHost) BeginPendingSync(projectID string, timeout time.Duration) (string, bool) {
+	opKey := agentPendingOpKey(agentPendingSync, projectID)
+	if opKey != "" && !h.a.beginAgentPendingOp(opKey, timeout, "") {
+		return "", false
+	}
+	return opKey, true
+}
+func (h *externalThreadsHost) FinishPendingOp(opKey string) {
+	h.a.finishAgentPendingOp(opKey)
+}
+func (h *externalThreadsHost) RecordMutationAgentIndex(sid string, idx *agentproto.IndexSnapshot) {
+	h.a.recordMutationAgentIndex(sid, idx)
+}
+func (h *externalThreadsHost) InvalidateAllWindows() { h.a.invalidateAllWindows() }
+
+func (a *app) externalThreadsHost() agentchat.ExternalThreadsHost {
+	return &externalThreadsHost{a: a}
+}
+
+type scheduledTasksHost struct {
+	a *app
+}
+
+func (h *scheduledTasksHost) NormalizeServerID(sid string) string { return normalizeServerID(sid) }
+func (h *scheduledTasksHost) SplitServerEntityID(id string) (string, string) {
+	return splitServerEntityID(id)
+}
+func (h *scheduledTasksHost) QualifyServerEntityID(sid, raw string) string {
+	return qualifyServerEntityID(sid, raw)
+}
+func (h *scheduledTasksHost) HasControlBackendFor(sid string) bool {
+	return h.a.hasControlBackendFor(sid)
+}
+func (h *scheduledTasksHost) ServerIDs() []string {
+	ids := make([]string, 0, 4)
+	hasLocal := h.a.hasControlBackendFor(localServerID)
+	h.a.gw.mu.RLock()
+	hasHosts := len(h.a.gw.hosts) > 0
+	if hasLocal || (h.a.isDesktopPlatform() && !hasHosts) {
+		ids = append(ids, localServerID)
+	}
+	for sid, conn := range h.a.gw.nodes {
+		if sid == "" || sid == localServerID || conn == nil || conn.Summary.IsIngress || !conn.connected {
+			continue
+		}
+		ids = append(ids, sid)
+	}
+	h.a.gw.mu.RUnlock()
+	return ids
+}
+func (h *scheduledTasksHost) RunAgentRPC(fn func()) { h.a.runAgentRPC(fn) }
+func (h *scheduledTasksHost) CallServerNode(ctx context.Context, sid, method string, params, out any) (uint64, error) {
+	return h.a.callServerNode(ctx, sid, method, params, out)
+}
+func (h *scheduledTasksHost) PostUIUpdate(fn func()) { h.a.postHubUIUpdate(fn) }
+func (h *scheduledTasksHost) InvalidateAllWindows()  { h.a.invalidateAllWindows() }
+func (h *scheduledTasksHost) OpenScheduledTasksSettingsUI(sid string, editTask *agentproto.ScheduledTask) {
+	h.a.selectSettingsTargetDevice(sid)
+	h.a.settings.Navigate(settingsui.CategoryIndex("scheduled_tasks"))
+	h.a.settings.Nav.ShowCategories = false
+	h.a.openSettings()
+	if editTask != nil {
+		h.a.settings.OpenEditScheduledTaskEditor(sid, *editTask)
+	}
+	h.a.invalidateAllWindows()
+}
+func (h *scheduledTasksHost) IndexSnapshot() agentproto.IndexSnapshot { return h.a.agent.index }
+func (h *scheduledTasksHost) EnsureModelCatalogsAsync(sid string) {
+	if cxSt, ok := h.a.codexStatusForServer(sid); !ok || len(cxSt.Models) == 0 {
+		h.a.refreshCodexStatusForServerAsync(sid)
+	}
+	if agySt, ok := h.a.antigravityStatusForServer(sid); !ok || !agySt.Account.SignedIn || len(agySt.Models) == 0 {
+		h.a.refreshAntigravityStatusForServerAsync(sid)
+	}
+	if clSt, ok := h.a.claudeStatusForServer(sid); !ok || !clSt.Probed || len(clSt.Models) == 0 {
+		h.a.refreshClaudeStatusForServerAsync(sid, false)
+	}
+	if sid != localServerID {
+		h.a.refreshExternalCLIBinariesForServerAsync(sid)
+	}
+}
+
+func (a *app) scheduledTasks() *agentchat.ScheduledTasksController {
+	if a.agent.scheduledTasks == nil {
+		a.agent.scheduledTasks = agentchat.NewScheduledTasksController(&scheduledTasksHost{a: a})
+	}
+	return a.agent.scheduledTasks
 }

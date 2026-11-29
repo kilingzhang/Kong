@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"kong/internal/client/cloudmesh"
 	"kong/internal/client/gateway"
 	"kong/internal/client/prefs"
 	"kong/internal/client/previewfs"
@@ -307,9 +308,7 @@ func (h *devicesHost) BootstrapStore() *gateway.BootstrapGatewayStore {
 	return h.a.gw.bootstrapStore
 }
 func (h *devicesHost) MeshProfileLoaded() bool {
-	h.a.gw.mu.RLock()
-	defer h.a.gw.mu.RUnlock()
-	return h.a.gw.meshProfileLoaded
+	return h.a.profileSync().Loaded()
 }
 func (h *devicesHost) ApplyHostsListOutput(out kongproto.HostsListOutput) {
 	h.a.applyHostsListOutput(out)
@@ -341,7 +340,7 @@ func (h *devicesHost) StartOrUpdateMobileHostConnector(force bool) {
 	h.a.startOrUpdateMobileHostConnector(force)
 }
 func (h *devicesHost) AppleCloudStatusSnapshot() devicesui.AppleCloudSnapshot {
-	st, syncing, lastAt, lastErr := h.a.appleCloudStatusSnapshot()
+	st, syncing, lastAt, lastErr := h.a.cloudMesh().StatusSnapshot()
 	return devicesui.AppleCloudSnapshot{
 		Status:  st,
 		Syncing: syncing,
@@ -350,7 +349,7 @@ func (h *devicesHost) AppleCloudStatusSnapshot() devicesui.AppleCloudSnapshot {
 	}
 }
 func (h *devicesHost) CloudRegistrySnapshot() []devicesui.CloudRegistryHost {
-	raw := h.a.cloudRegistrySnapshot()
+	raw := h.a.cloudMesh().RegistrySnapshot()
 	out := make([]devicesui.CloudRegistryHost, len(raw))
 	for i, item := range raw {
 		out[i] = devicesui.CloudRegistryHost{
@@ -368,17 +367,17 @@ func (h *devicesHost) CloudRegistrySnapshot() []devicesui.CloudRegistryHost {
 	return out
 }
 func (h *devicesHost) CloudRegistryDiscoveredHosts() []kongproto.DiscoveredHost {
-	return h.a.cloudRegistryDiscoveredHosts()
+	return h.a.cloudMesh().DiscoveredHosts()
 }
 func (h *devicesHost) NormalizeCloudEndpoints(endpoints []string) []string {
-	return normalizeCloudEndpoints(endpoints)
+	return cloudmesh.NormalizeCloudEndpoints(endpoints)
 }
 func (h *devicesHost) FetchICloudPeerHosts(ctx context.Context) {
-	_ = h.a.fetchICloudPeerHosts(ctx)
+	_ = h.a.cloudMesh().FetchPeerHosts(ctx)
 }
-func (h *devicesHost) TriggerCloudMeshSync()           { h.a.triggerCloudMeshSync() }
-func (h *devicesHost) TriggerCloudMeshSyncAndPublish() { h.a.triggerCloudMeshSyncAndPublish() }
-func (h *devicesHost) SyncLocalServerCloudMeshAsync()  { h.a.syncLocalServerCloudMeshAsync() }
+func (h *devicesHost) TriggerCloudMeshSync()           { h.a.cloudMesh().TriggerSync() }
+func (h *devicesHost) TriggerCloudMeshSyncAndPublish() { h.a.cloudMesh().TriggerSyncAndPublish() }
+func (h *devicesHost) SyncLocalServerCloudMeshAsync()  { h.a.cloudMesh().SyncLocalServerAsync() }
 func (h *devicesHost) MobileKeepAliveSnapshot() mobilekeepalive.Status {
 	return h.a.mobileRuntime().KeepAliveSnapshot()
 }
@@ -589,7 +588,7 @@ func (a *app) findAlternativeOnlineMobileGateway() (gateway.BootstrapGateway, bo
 	}
 
 	var candidates []gateway.BootstrapGateway
-	for _, h := range a.cloudRegistrySnapshot() {
+	for _, h := range a.cloudMesh().RegistrySnapshot() {
 		if strings.TrimSpace(h.Token) == "" || len(h.Endpoints) == 0 || isCurrent("icloud:"+h.HostID, h.HostID) {
 			continue
 		}

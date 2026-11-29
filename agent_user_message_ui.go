@@ -425,7 +425,7 @@ func (a *app) renderAgentScheduledPromptCard(c *ui.Context, args scheduledPrompt
 	userKey := agentItemKey(item)
 	expanded := sv != nil && sv.disclosures.schedPromptExpanded != nil && sv.disclosures.schedPromptExpanded[userKey]
 
-	title := a.scheduledTaskTitleByID(sessionID, item.detailMeta.ScheduledTaskID)
+	title := a.scheduledTasks().TaskTitleByID(sessionID, item.detailMeta.ScheduledTaskID)
 	if title == "" {
 		title = strings.TrimSpace(item.detailMeta.ScheduledTaskTitle)
 	}

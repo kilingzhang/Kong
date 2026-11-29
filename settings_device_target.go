@@ -475,7 +475,7 @@ func (a *app) refreshActiveSettingsTargetData(force bool) {
 				}
 				a.subsystems.extUI.RefreshCatalogAsync()
 			case "scheduled_tasks":
-				a.refreshScheduledTasksForServerAsync(localServerID)
+				a.scheduledTasks().RefreshForServerAsync(localServerID)
 			case "sessions":
 				a.refreshAgentArchivePolicyAsync()
 				a.refreshAgentExperimentalStatusAsync()
@@ -492,16 +492,16 @@ func (a *app) refreshActiveSettingsTargetData(force bool) {
 		a.refreshRemoteDeviceHostStatusAsync(sid, force)
 	case "agents":
 		a.refreshRemoteDeviceIntegrationsAsync(sid, force)
-		a.ensureNodeConfigLoadedAsync(sid, force)
+		a.profileSync().EnsureNodeConfigLoadedAsync(sid, force)
 	case "tools":
 		a.refreshRemoteDeviceIntegrationsAsync(sid, force)
 		if a.targetSupportsKongCLI(sid) {
 			a.refreshKongCLIStatusForServerAsync(sid, force)
 		}
-		a.ensureNodeConfigLoadedAsync(sid, force)
+		a.profileSync().EnsureNodeConfigLoadedAsync(sid, force)
 	case "scheduled_tasks":
-		a.refreshScheduledTasksForServerAsync(sid)
-		a.ensureScheduledTaskModelCatalogsAsync(sid)
+		a.scheduledTasks().RefreshForServerAsync(sid)
+		a.scheduledTasks().EnsureModelCatalogsAsync(sid)
 	}
 }
 
@@ -807,7 +807,7 @@ func (a *app) resetAllSettingsForTarget(target string, now time.Time) {
 		nc.Integrations.FavoriteModels = nil
 		a.storeNodeConfig(localServerID, nc)
 		if a.persistSettings && a.gateway() != nil {
-			a.pushNodeConfigToGatewayAsync(localServerID, nc, nil, false, nil)
+			a.profileSync().PushNodeConfigAsync(localServerID, nc, nil, false, nil)
 		}
 	}
 	if integrationsChanged && a.hasControlBackendFor(localServerID) {
@@ -827,7 +827,7 @@ func (a *app) resetAllSettingsForTarget(target string, now time.Time) {
 	}
 	a.syncAgentExperimentalSettings()
 	a.syncAgentArchivePolicySettings()
-	a.syncRelaySelectionIfNeeded()
+	a.cloudMesh().SyncRelaySelectionIfNeeded()
 	a.settings.ResetConfirm.DoneTarget = localServerID
 	a.settings.ResetConfirm.DoneUntil = now.Add(2400 * time.Millisecond)
 	a.invalidateAllWindows()

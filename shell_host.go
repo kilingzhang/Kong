@@ -189,7 +189,7 @@ func (h *shellHost) PushLocalOnboardingCompletedAsync() {
 	}
 	nc.OnboardingCompleted = true
 	h.a.storeNodeConfig(localServerID, nc)
-	h.a.pushNodeConfigToGatewayAsync(localServerID, nc, nil, false, nil)
+	h.a.profileSync().PushNodeConfigAsync(localServerID, nc, nil, false, nil)
 }
 
 func (h *shellHost) ReadyEnvStatus() shellui.ReadyEnvSnapshot {
@@ -664,7 +664,7 @@ func (h *mobileRuntimeHost) ActiveRemoteHostConnectionCount() int {
 	return 0
 }
 func (h *mobileRuntimeHost) ActiveKongdClient() *kongrpc.Client { return h.a.activeKongdClient() }
-func (h *mobileRuntimeHost) TriggerCloudMeshSync()              { h.a.triggerCloudMeshSync() }
+func (h *mobileRuntimeHost) TriggerCloudMeshSync()              { h.a.cloudMesh().TriggerSync() }
 func (h *mobileRuntimeHost) NotifyNetworkPathChanged()          { h.a.notifyNetworkPathChanged() }
 func (h *mobileRuntimeHost) DrainMobileOutboxForAllConnected() {
 	h.a.outbox().DrainForAllConnected()

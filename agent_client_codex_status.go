@@ -104,7 +104,7 @@ func (a *app) ensureModelCatalogsForServerAsync(serverID string) {
 		a.refreshFakeProviderStatusForServerAsync(sid)
 	}
 	if sid != localServerID {
-		a.ensureNodeConfigLoadedAsync(sid, false)
+		a.profileSync().EnsureNodeConfigLoadedAsync(sid, false)
 		a.ensureExtCLIMaps()
 		if !a.agent.binExtB.extBinariesServerLoaded[sid] {
 			a.refreshExternalCLIBinariesForServerAsync(sid)

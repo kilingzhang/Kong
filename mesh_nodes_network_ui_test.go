@@ -19,6 +19,7 @@ import (
 	"github.com/skip2/go-qrcode"
 
 	"kong/internal/applecloud"
+	"kong/internal/client/cloudmesh"
 	"kong/internal/daemonctl"
 	"kong/internal/kongd"
 	"kong/internal/kongproto"
@@ -183,9 +184,10 @@ func TestDevicesNetworkUnifiedPageLocalesICloudAndMobile(t *testing.T) {
 		},
 	}
 	a.server.prefsSync.draft = a.server.status.Settings
-	a.subsystems.cloudMesh.mu.Lock()
-	a.subsystems.cloudMesh.status = applecloud.AccountStatus{State: "available", ContainerID: "iCloud.app.kong"}
-	a.subsystems.cloudMesh.mu.Unlock()
+	cm := a.cloudMesh()
+	cm.Mu.Lock()
+	cm.Status = applecloud.AccountStatus{State: "available", ContainerID: "iCloud.app.kong"}
+	cm.Mu.Unlock()
 	a.settings.Navigate(settingsui.CategoryIndex("devices"))
 
 	// Desktop English main view
@@ -227,18 +229,18 @@ func TestDevicesNetworkUnifiedPageLocalesICloudAndMobile(t *testing.T) {
 	tt.Frame()
 
 	// Switch to unprovisioned iCloud state -> graceful fallback copy.
-	a.subsystems.cloudMesh.mu.Lock()
-	a.subsystems.cloudMesh.status = applecloud.AccountStatus{State: "not_provisioned"}
-	a.subsystems.cloudMesh.mu.Unlock()
+	cm.Mu.Lock()
+	cm.Status = applecloud.AccountStatus{State: "not_provisioned"}
+	cm.Mu.Unlock()
 	tt.Frame()
 	if !tt.HasText("Unavailable in unprovisioned build (LAN & Tailscale pairing active)") {
 		t.Fatalf("missing not_provisioned fallback text in %v", tt.Texts())
 	}
 
 	// Switch to zh-Hans on desktop
-	a.subsystems.cloudMesh.mu.Lock()
-	a.subsystems.cloudMesh.status = applecloud.AccountStatus{State: "available", ContainerID: "iCloud.app.kong"}
-	a.subsystems.cloudMesh.mu.Unlock()
+	cm.Mu.Lock()
+	cm.Status = applecloud.AccountStatus{State: "available", ContainerID: "iCloud.app.kong"}
+	cm.Mu.Unlock()
 	a.prefs.Interface.Language = "zh-Hans"
 	tt.Frame()
 	for _, want := range []string{
@@ -1180,13 +1182,14 @@ func TestCloudMethodEditorPersistsEnablingLastTransport(t *testing.T) {
 	a.server.cfg = daemonctl.Config{StateDir: dir}
 	a.server.client = cli
 	a.server.connected = true
-	a.subsystems.cloudMesh.mu.Lock()
-	a.subsystems.cloudMesh.registry = []cloudRegistryHost{{
+	cm := a.cloudMesh()
+	cm.Mu.Lock()
+	cm.Registry = []cloudmesh.CloudRegistryHost{{
 		HostID:    "hostid:dev-peer",
 		Label:     "dev",
 		Endpoints: []string{lanEP, tsEP, p2pEP},
 	}}
-	a.subsystems.cloudMesh.mu.Unlock()
+	cm.Mu.Unlock()
 	a.applyHostsListOutput(kongproto.HostsListOutput{Hosts: putOut.Hosts, Hash: putOut.Hash})
 	defer a.shutdownRemoteHub()
 

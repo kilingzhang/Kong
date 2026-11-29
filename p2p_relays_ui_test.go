@@ -66,7 +66,10 @@ func TestPersonalIrohRelaysSettingsAndDiagnosticsUI(t *testing.T) {
 	a.motion = int(kit.MotionOff)
 	a.server.connected = true
 	a.server.prefsSync.draftReady = true
-	a.subsystems.cloudMesh.status = applecloud.AccountStatus{State: "available"}
+	cm := a.cloudMesh()
+	cm.Mu.Lock()
+	cm.Status = applecloud.AccountStatus{State: "available"}
+	cm.Mu.Unlock()
 	relays := []kongproto.CustomIrohRelay{
 		{ID: "rel-sz", Name: "示例中继 · 甲地", URL: "https://203.0.113.10:7842/", Enabled: true},
 		{ID: "rel-tx", Name: "示例中继 · 乙地", URL: "https://198.51.100.20:7842/", Enabled: true},
