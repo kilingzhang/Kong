@@ -442,9 +442,9 @@ func TestRecordMobileUXVideos(t *testing.T) {
 		rec.animateIME(34, 10)
 
 		// 7. Open Thread Details sheet from header -> inspect!
-		a.openAgentWorkspacePopover(nil, blk.ID, "")
+		a.threadDetails().OpenWorkspacePopover(nil, blk.ID, "")
 		rec.hold(32)
-		pv.wsGitA.workspacePopoverOpen = false
+		pv.wsGitA.WorkspacePopoverOpen = false
 		rec.hold(10)
 
 		// 8. Open Quick Palette bottom sheet -> drag down to dismiss.

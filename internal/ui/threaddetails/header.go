@@ -1,0 +1,605 @@
+package threaddetails
+
+import (
+	"context"
+	"kong/internal/client/prefs"
+	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
+	"kong/locales"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+)
+
+const (
+	rpKindBrowser  = "preview"
+	rpKindFiles    = "files"
+	rpKindDiff     = "diff"
+	rpKindSideChat = "side-chat"
+)
+
+// CachedLocalDevServers queries listening TCP ports on the block's owning node on demand.
+func (ctrl *Controller) CachedLocalDevServers(blockID string) []LocalDevServerEntry {
+	if ctrl == nil || ctrl.host == nil || blockID == "" {
+		return nil
+	}
+	sid, root, _, _ := ctrl.host.BlockEffectiveServerAndRoot(blockID)
+	cleanRoot := strings.TrimSpace(root)
+	if cleanRoot == "" || !ctrl.host.HasGateway() {
+		return nil
+	}
+	cacheKey := ctrl.host.NormalizeServerID(sid) + "\x00" + cleanRoot
+	if ctrl.localServersCache.RootKey == cacheKey && !ctrl.localServersCache.CheckedAt.IsZero() && time.Since(ctrl.localServersCache.CheckedAt) < 8*time.Second {
+		return ctrl.localServersCache.Servers
+	}
+	if ctrl.localServersCache.Loading {
+		return ctrl.localServersCache.Servers
+	}
+
+	ctrl.localServersCache.Loading = true
+	ctrl.localServersCache.RootKey = cacheKey
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+		found, err := ctrl.host.CallNodeWorkspacePortsList(ctx, sid, cleanRoot)
+		cancel()
+		if err != nil {
+			found = nil
+		}
+		ctrl.host.PostHubUIUpdate(func() {
+			ctrl.localServersCache.Loading = false
+			ctrl.localServersCache.CheckedAt = time.Now()
+			prevChanged := len(ctrl.localServersCache.Servers) != len(found)
+			if !prevChanged {
+				for i := range found {
+					if ctrl.localServersCache.Servers[i] != found[i] {
+						prevChanged = true
+						break
+					}
+				}
+			}
+			ctrl.localServersCache.Servers = found
+			if prevChanged {
+				ctrl.host.InvalidateAllWindows()
+			}
+		})
+	}()
+	return ctrl.localServersCache.Servers
+}
+
+// StopWorkspaceDevServer terminates a listening dev server process on the workspace's owning node.
+func (ctrl *Controller) StopWorkspaceDevServer(blockID string, pid int) {
+	if ctrl == nil || ctrl.host == nil || blockID == "" || pid <= 1 {
+		return
+	}
+	sid, root, _, _ := ctrl.host.BlockEffectiveServerAndRoot(blockID)
+	cleanRoot := strings.TrimSpace(root)
+	if cleanRoot == "" || !ctrl.host.HasGateway() {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+		ctrl.host.CallNodeWorkspacePortStop(ctx, sid, cleanRoot, pid)
+		cancel()
+		ctrl.host.PostHubUIUpdate(func() {
+			ctrl.localServersCache.CheckedAt = time.Time{}
+			ctrl.host.InvalidateAllWindows()
+		})
+	}()
+}
+
+// OpenWorkspacePopover opens the thread-details popover or switches to the requested sub-view.
+func (ctrl *Controller) OpenWorkspacePopover(c *ui.Context, blockID, subView string) {
+	if ctrl == nil || ctrl.host == nil || blockID == "" {
+		return
+	}
+	st := ctrl.host.PaneState(blockID, true)
+	if !st.Valid() {
+		return
+	}
+	ctrl.host.ClearComposerOverlaysOnPopoverOpen(blockID)
+	st.Commit.GitErr = ""
+	st.Branch.BranchesErr = ""
+	st.Branch.ScriptErr = ""
+
+	sid, root, _, hasProj := ctrl.host.BlockEffectiveServerAndRoot(blockID)
+	var sum kongrpc.FSGitSummaryOutput
+	if hasProj && root != "" {
+		sum, _, _ = ctrl.host.GitSummaryForServer(sid, root, "HEAD", true)
+	}
+
+	if subView == "git_action" {
+		if st.Commit.GitActionMode == "" {
+			st.Commit.GitActionMode = prefs.NormalizeDefaultGitAction(ctrl.host.DefaultGitAction())
+		}
+		ctrl.openCommitModal(blockID, st, st.Commit.GitActionMode, sid, root, sum)
+		return
+	}
+
+	blk := BlockRef{ID: blockID}
+	paneW := float32(0)
+	if c != nil {
+		paneW = ctrl.host.EstimatedCanvasWidth(c)
+	}
+	if _, inlineOK := ctrl.ResolveInlinePlacement(c, blk, st, paneW); inlineOK {
+		if !ctrl.host.ThreadDetailsOpen() {
+			ctrl.host.SetThreadDetailsOpen(true)
+		}
+		st.CloseAllMenus()
+		switch subView {
+		case "branches":
+			st.MenusA.BranchMenuOpen = true
+			if hasProj && root != "" {
+				ctrl.LoadWorkspacePopoverBranches(blockID, st, sid, root)
+			}
+		case "env":
+			st.MenusA.EnvMenuOpen = true
+		case "open_in":
+			st.MenusA.OpenInMenuOpen = true
+		case "git_menu":
+			st.MenusA.GitActionsMenuOpen = true
+		}
+		ctrl.host.InvalidateAllWindows()
+		return
+	}
+
+	st.Branch.WorkspacePopoverOpen = true
+	if c != nil && !ctrl.host.MotionDisabled(c) && !c.Instant() {
+		st.Branch.WorkspacePopoverOpenedAt = c.Now()
+	} else {
+		st.Branch.WorkspacePopoverOpenedAt = time.Time{}
+	}
+	st.CloseAllMenus()
+	if subView == "branches" {
+		st.MenusA.BranchMenuOpen = true
+		if hasProj && root != "" {
+			ctrl.LoadWorkspacePopoverBranches(blockID, st, sid, root)
+		}
+	}
+	ctrl.host.InvalidateAllWindows()
+}
+
+// OpenWorkspaceGitAction selects a git action mode and opens the workspace commit/PR dialog.
+func (ctrl *Controller) OpenWorkspaceGitAction(c *ui.Context, blockID, mode string) {
+	if ctrl == nil || ctrl.host == nil || blockID == "" {
+		return
+	}
+	st := ctrl.host.PaneState(blockID, true)
+	if st.Commit != nil {
+		st.Commit.GitActionMode = prefs.NormalizeDefaultGitAction(mode)
+	}
+	ctrl.OpenWorkspacePopover(c, blockID, "git_action")
+}
+
+// LoadWorkspacePopoverBranches triggers an async branch list fetch for the block's repository root.
+func (ctrl *Controller) LoadWorkspacePopoverBranches(blockID string, st PaneState, sid, root string) {
+	if ctrl == nil || ctrl.host == nil || st.Branch == nil || root == "" || st.Branch.BranchesLoading {
+		return
+	}
+	st.Branch.BranchesLoading = true
+	st.Branch.BranchesErr = ""
+	ctrl.host.FetchGitBranchesForServer(sid, root, func(out kongrpc.FSGitBranchesOutput, err error) {
+		cur := ctrl.host.PaneState(blockID, false)
+		if cur.Branch == nil {
+			return
+		}
+		cur.Branch.BranchesLoading = false
+		if err != nil {
+			cur.Branch.BranchesErr = err.Error()
+		} else {
+			cur.Branch.BranchesRoot = root
+			cur.Branch.Branches = out.Branches
+		}
+		ctrl.host.InvalidateAllWindows()
+	})
+}
+
+func (ctrl *Controller) prepareWorkspaceGitActionForm(st PaneState, sid, root string, sum kongrpc.FSGitSummaryOutput) {
+	if st.Commit == nil {
+		return
+	}
+	genKey := sid + "::" + root
+	if st.Commit.GitMsgGenKey != genKey {
+		st.Commit.GitMsgGenKey = genKey
+		st.Commit.GitMsg = ""
+		st.Commit.GitMsgDirty = false
+		st.Commit.PRTitle = ""
+		st.Commit.PRBase = ""
+	}
+	st.Commit.GitErr = ""
+	st.Commit.GitStageAll = len(sum.Files) > 0 && !sum.HasStaged
+	if st.Commit.GitActionMode == "create_pr" && strings.TrimSpace(st.Commit.PRBase) == "" {
+		if sum.DefaultBranch != "" && sum.DefaultBranch != sum.Branch {
+			st.Commit.PRBase = sum.DefaultBranch
+		}
+	}
+}
+
+func (ctrl *Controller) requestWorkspaceCommitMessage(blockID string, st PaneState, sid, root string) {
+	if st.Commit == nil || root == "" || st.Commit.GitMsgGenLoading {
+		return
+	}
+	st.Commit.GitMsgGenLoading = true
+	ctrl.host.ExecGitActionForServer(sid, kongrpc.FSGitActionInput{
+		Path:   root,
+		Action: "generate_message",
+	}, func(out kongrpc.FSGitActionOutput, err error) {
+		cur := ctrl.host.PaneState(blockID, false)
+		if cur.Commit == nil {
+			return
+		}
+		cur.Commit.GitMsgGenLoading = false
+		if err == nil && strings.TrimSpace(out.GeneratedMessage) != "" && !cur.Commit.GitMsgDirty {
+			cur.Commit.GitMsg = strings.TrimSpace(out.GeneratedMessage)
+			if cur.Commit.GitActionMode == "create_pr" && strings.TrimSpace(cur.Commit.PRTitle) == "" {
+				firstLine, _, _ := strings.Cut(cur.Commit.GitMsg, "\n")
+				cur.Commit.PRTitle = strings.TrimSpace(firstLine)
+			}
+		}
+		ctrl.host.InvalidateAllWindows()
+	})
+}
+
+func (ctrl *Controller) attachVisibilityContextMenu(c *ui.Context, p kit.Palette, el ui.Element, key string, tx locales.Messages) {
+	items := []MenuActionItem{
+		{Label: tx.TdShowInThreadDetails(), Disabled: true},
+		{Separator: true},
+	}
+	for _, spec := range prefs.AllThreadDetailsItemSpecs {
+		itemID := spec.ID
+		vis := ctrl.host.IsItemVisible(itemID)
+		lbl := ItemLabel(tx, itemID)
+		desktopLbl := lbl
+		if !kit.IsPhoneWorkspace(c) {
+			if vis {
+				desktopLbl = "✓ " + lbl
+			} else {
+				desktopLbl = "   " + lbl
+			}
+		}
+		items = append(items, MenuActionItem{
+			Label:   desktopLbl,
+			Checked: vis && kit.IsPhoneWorkspace(c),
+			Run:     func() { ctrl.host.SetItemVisible(itemID, !vis) },
+		})
+	}
+	items = append(items,
+		MenuActionItem{Separator: true},
+		MenuActionItem{
+			Label:    tx.TdResetToDefault(),
+			Disabled: ctrl.host.IsDefaultVisibility(),
+			Run:      func() { ctrl.host.ResetVisibility() },
+		},
+	)
+	ctrl.host.AttachAdaptiveContextMenu(c, p, el, key, tx.TdShowInThreadDetails(), items)
+}
+
+// RenderHeaderActions renders the workspace action cluster on regular agent chat headers.
+func (ctrl *Controller) RenderHeaderActions(c *ui.Context, args HeaderActionsArgs) {
+	t, p, tx, blk, headerActionTone, actionGap :=
+		args.Theme, args.Palette, args.Tx, args.Block, args.HeaderActionTone, args.ActionGap
+	st := ctrl.host.PaneState(blk.ID, true)
+	if !st.Valid() {
+		return
+	}
+	disableMotion := ctrl.host.MotionDisabled(c)
+
+	paneW := args.LeafW
+	if paneW <= 0 {
+		paneW = blk.LastBounds.W
+	}
+	if paneW <= 0 {
+		paneW = ctrl.host.EstimatedCanvasWidth(c)
+	}
+	_, inlineMode := ctrl.ResolveInlinePlacement(c, blk, st, paneW)
+	if inlineMode && st.Branch.WorkspacePopoverOpen {
+		st.Branch.WorkspacePopoverOpen = false
+	}
+	detailsActive := (inlineMode && ctrl.host.ThreadDetailsOpen()) || (!inlineMode && st.Branch.WorkspacePopoverOpen)
+
+	var menuBtn ui.Element
+	ui.Row(c.Key("leaf-hdr-actions-" + blk.ID)).Shrink(0).Gap(actionGap).AlignItems(ui.Center).Children(func() {
+		renderHdrBtn := func(key string, icon kit.IconRef, label string, active bool, onClick func()) ui.Element {
+			size := kit.WorkspaceControlSize(c, 24)
+			r := float32(6)
+			if kit.UsesTouchControls(c) {
+				size = max(size, 38)
+				r = 8
+			}
+			btn := ui.ButtonBase(c.Key(key)).Size(size, size).Center().Shrink(0).Radius(r).
+				Label(label).Tooltip(label).AccessSelected(active)
+			tone := headerActionTone
+			if active {
+				btn.Background(p.SurfaceSubtle)
+				tone = p.Accent
+			}
+			if btn.Pressed() {
+				btn.Background(p.Pressed)
+				tone = p.Text
+			} else if kit.TouchHover(c, btn) {
+				btn.Background(p.Hover)
+				tone = p.Text
+			}
+			kit.ApplyTouchPressScale(c, btn, 0.92, disableMotion)
+			btn.Children(func() { icon.ActionView(c, tone) })
+			btn.OnClick(func() {
+				ctrl.host.TouchHapticSelection(c)
+				if onClick != nil {
+					onClick()
+				}
+			})
+			return btn
+		}
+
+		if blk.SessionID != "" {
+			sv := ctrl.host.SessionViewInfo(blk.SessionID)
+			renderHdrBtn("ws-hdr-refresh-"+blk.ID, kit.RefreshIcon, tx.WorkspaceForceRefreshTooltip(), sv.ForceRefreshing, func() {
+				ctrl.host.ForceRefreshSession(blk.SessionID)
+			})
+		}
+
+		menuBtn = renderHdrBtn("ws-hdr-menu-"+blk.ID, kit.WSMenuHeaderIcon, tx.WorkspaceMenuTooltip(), detailsActive, func() {
+			if inlineMode {
+				next := !ctrl.host.ThreadDetailsOpen()
+				ctrl.host.SetThreadDetailsOpen(next)
+				if !next {
+					st.CloseAllMenus()
+				} else {
+					sid, root, _, hasProj := ctrl.host.BlockEffectiveServerAndRoot(blk.ID)
+					if hasProj && root != "" {
+						ctrl.host.GitSummaryForServer(sid, root, "HEAD", true)
+					}
+				}
+				return
+			}
+			if st.Branch.WorkspacePopoverOpen {
+				st.Branch.WorkspacePopoverOpen = false
+				st.CloseAllMenus()
+				return
+			}
+			ctrl.OpenWorkspacePopover(c, blk.ID, "")
+		})
+
+		if !args.RightPanelOpen {
+			renderHdrBtn("ws-hdr-term-"+blk.ID, kit.WSTerminalDrawerIcon, tx.WorkspaceToggleTerminalTooltip(), args.TermOpen, func() {
+				ctrl.host.ToggleTerminalSplit(blk.ID)
+			})
+
+			changesBtn := renderHdrBtn("ws-hdr-changes-"+blk.ID, kit.WSChangesPanelIcon, tx.WorkspaceToggleChangesTooltip(), false, func() {
+				ctrl.host.ToggleRightPanel(blk.ID)
+			})
+			if args.HiddenRightPanelTabs > 0 {
+				changesBtn.Tooltip(tx.WorkspaceToggleChangesHiddenTooltip(args.HiddenRightPanelTabs))
+				changesBtn.DrawOver(func(pt *ui.Painter, r ui.Rect) {
+					dotSz := float32(5)
+					pt.Fill(ui.Rect{X: r.X + r.W - dotSz - 3, Y: r.Y + 3, W: dotSz, H: dotSz}, p.Accent, dotSz/2)
+				})
+			}
+
+			if args.CanClosePane && args.OnClosePane != nil {
+				renderHdrBtn("ws-hdr-close-"+blk.ID, kit.CloseIcon, tx.LayoutClosePane(), false, args.OnClosePane)
+			}
+		}
+	})
+
+	if !inlineMode && (st.Branch.WorkspacePopoverOpen || kit.IsPhoneWorkspace(c)) {
+		ctrl.renderNarrowPopover(c, ctrlArgs{t: t, p: p, tx: tx, blk: blk, st: st}, menuBtn)
+	}
+}
+
+// RenderPopoverSheet renders the thread-details sheet anchored to a compact header button.
+func (ctrl *Controller) RenderPopoverSheet(
+	c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, blk BlockRef, anchor ui.Element,
+) {
+	st := ctrl.host.PaneState(blk.ID, false)
+	if !st.Valid() {
+		return
+	}
+	ctrl.renderNarrowPopover(c, ctrlArgs{t: t, p: p, tx: tx, blk: blk, st: st}, anchor)
+}
+
+func (ctrl *Controller) renderNarrowPopover(c *ui.Context, args ctrlArgs, anchor ui.Element) {
+	t, p, tx, blk, st := args.t, args.p, args.tx, args.blk, args.st
+	if !st.Valid() {
+		return
+	}
+	if !st.Branch.WorkspacePopoverOpen && !kit.IsPhoneWorkspace(c) {
+		return
+	}
+	surf := ctrl.host.AgentSurfaces(t, p)
+	disableMotion := ctrl.host.MotionDisabled(c)
+
+	kit.PhonePopoverOrSheet(c, anchor, kit.PhonePopoverSheetOpts{
+		Key:         "ws-pop-sheet-" + blk.ID,
+		Open:        &st.Branch.WorkspacePopoverOpen,
+		Title:       tx.WorkspaceMenuTooltip(),
+		SheetBg:     surf.PopoverBg,
+		BorderCol:   surf.PopoverBorder,
+		OnOpenSheet: func() { ctrl.host.ClearComposerFocus(blk.ID) },
+	}, func(panel ui.Element, sheet bool) {
+		c.OnWindowShortcut(0, ui.KeyEscape, func() {
+			if st.AnyMenuOpen() {
+				st.CloseAllMenus()
+				return
+			}
+			st.Branch.WorkspacePopoverOpen = false
+		})
+		if sheet {
+			ctrl.renderNarrowSheetContent(c, args, surf, disableMotion)
+			return
+		}
+		ctrl.renderNarrowDesktopPopover(c, args, panel, surf)
+	})
+}
+
+func (ctrl *Controller) renderNarrowSheetContent(c *ui.Context, args ctrlArgs, surf kit.AgentSurfaceSpec, disableMotion bool) {
+	t, p, tx, blk, st := args.t, args.p, args.tx, args.blk, args.st
+	tones := ctrl.host.AgentChatTones(t, p)
+	btnSz := ctrl.host.TouchControlSize(c, 28)
+	ui.Row(c).FillWidth().Padding(0, 2, 6, 4).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
+		ui.Text(c, tx.TdTitle()).FontSize(15).FontWeight(600).TextColor(p.Text).
+			SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		visBtn := ui.ButtonBase(c.Key("ws-sheet-vis-"+blk.ID)).Size(btnSz, btnSz).Radius(btnSz / 2).Center().Shrink(0).
+			Label(tx.TdShowInThreadDetails()).Tooltip(tx.TdShowInThreadDetails())
+		kit.ApplyTouchPressScale(c, visBtn, 0.92, disableMotion)
+		visBtn.Children(func() {
+			pill := ui.Box(c).Size(36, 36).Radius(18).Center().Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder)
+			if st.MenusA.VisibilityMenuOpen {
+				pill.Background(surf.RowSelected)
+			} else if visBtn.Pressed() {
+				pill.Background(p.Pressed)
+			} else if kit.TouchHover(c, visBtn) {
+				pill.Background(surf.RowHover)
+			}
+			pill.Children(func() { kit.TdSlidersIcon.StandardView(c, tones.Secondary) })
+		})
+		visBtn.OnClick(func() {
+			ctrl.host.TouchHapticSelection(c)
+			next := !st.MenusA.VisibilityMenuOpen
+			st.CloseAllMenus()
+			st.MenusA.VisibilityMenuOpen = next
+		})
+		if st.MenusA.VisibilityMenuOpen || kit.IsPhoneWorkspace(c) {
+			ctrl.renderVisibilityPopover(c, ctrlArgs{p: p, tones: tones, surf: surf, tx: tx, blk: blk, st: st}, visBtn)
+		}
+		closeBtn := ui.ButtonBase(c.Key("ws-sheet-close-"+blk.ID)).Size(btnSz, btnSz).Radius(btnSz / 2).Center().Shrink(0).
+			Label(tx.LayoutClosePane())
+		kit.ApplyTouchPressScale(c, closeBtn, 0.92, disableMotion)
+		closeBtn.Children(func() {
+			pill := ui.Box(c).Size(36, 36).Radius(18).Center().Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder)
+			if closeBtn.Pressed() {
+				pill.Background(p.Pressed)
+			} else if kit.TouchHover(c, closeBtn) {
+				pill.Background(surf.RowHover)
+			}
+			pill.Children(func() { kit.CloseIcon.StandardView(c, tones.Secondary) })
+		})
+		closeBtn.OnClick(func() {
+			ctrl.host.TouchHapticLight(c)
+			st.CloseAllMenus()
+			st.Branch.WorkspacePopoverOpen = false
+		})
+	})
+	_, _, _, safeBottom := ctrl.host.ViewportKeyboardState()
+	ui.Scroll(c.Key("ws-pop-sheet-scroll-"+blk.ID)).FillWidth().Grow(1).MinHeight(0).
+		TrackScroll(&st.Layout.CardScroll).ScrollbarAxes(false, true).Children(func() {
+		ui.Column(c).FillWidth().Padding(0, 0, max(float32(14), safeBottom+8), 0).Children(func() {
+			ctrl.renderCardBody(c, cardArgs{t: t, p: p, tx: tx, blk: blk, st: st, density: DensityFull, inSheet: true})
+		})
+	})
+}
+
+func (ctrl *Controller) renderNarrowDesktopPopover(c *ui.Context, args ctrlArgs, panel ui.Element, surf kit.AgentSurfaceSpec) {
+	t, p, tx, blk, st := args.t, args.p, args.tx, args.blk, args.st
+	winW, winH := c.Size()
+	top, right, bottom, left := c.SafeArea()
+	popW := CardWidth
+	if winW > 0 {
+		popW = min(CardWidth, max(240, winW-left-right-24))
+	}
+	popoverMaxH := float32(520)
+	if winH > 0 {
+		popoverMaxH = max(180, min(winH-104, winH-top-bottom-56))
+	}
+	density := ResolveCardDensity(popoverMaxH, st.Layout.CardCoreFullH, st.Layout.CardCoreCompactH)
+	panel.Width(popW).MaxHeight(popoverMaxH).Radius(16).Padding(0).Clip().
+		Background(surf.PopoverBg).Border(1, surf.PopoverBorder).
+		Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.24))
+	ctrl.attachVisibilityContextMenu(c, p, panel, "td-vis-pop-"+blk.ID, tx)
+	panel.Children(func() {
+		if ctrl.host.UseTouchUI(c) {
+			tones := ctrl.host.AgentChatTones(t, p)
+			btnSz := ctrl.host.TouchControlSize(c, 28)
+			ui.Row(c).FillWidth().Padding(6, 8, 2, 12).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
+				ui.Text(c, tx.TdTitle()).FontSize(13).FontWeight(600).TextColor(tones.Secondary).
+					SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+				visBtn := ui.ButtonBase(c.Key("ws-pop-vis-"+blk.ID)).Size(btnSz, btnSz).Radius(8).Center().Shrink(0).
+					Label(tx.TdShowInThreadDetails()).Tooltip(tx.TdShowInThreadDetails())
+				if st.MenusA.VisibilityMenuOpen {
+					visBtn.Background(surf.RowSelected)
+				} else if visBtn.Pressed() {
+					visBtn.Background(p.Pressed)
+				} else if visBtn.Hovered() {
+					visBtn.Background(surf.RowHover)
+				}
+				visBtn.Children(func() { kit.TdSlidersIcon.StandardView(c, tones.Secondary) })
+				visBtn.OnClick(func() {
+					next := !st.MenusA.VisibilityMenuOpen
+					st.CloseAllMenus()
+					st.MenusA.VisibilityMenuOpen = next
+				})
+				if st.MenusA.VisibilityMenuOpen {
+					ctrl.renderVisibilityPopover(c, ctrlArgs{p: p, tones: tones, surf: surf, tx: tx, blk: blk, st: st}, visBtn)
+				}
+			})
+		}
+		ui.Scroll(c.Key("td-popover-scroll-"+blk.ID)).FillWidth().MaxHeight(popoverMaxH).
+			TrackScroll(&st.Layout.CardScroll).ScrollbarAxes(false, true).Children(func() {
+			ctrl.renderCardBody(c, cardArgs{t: t, p: p, tx: tx, blk: blk, st: st, density: density, inSheet: false})
+		})
+	})
+}
+
+// RenderResidentOverlay renders the inline resident card and any open script/commit modal dialogs.
+func (ctrl *Controller) RenderResidentOverlay(c *ui.Context, args ResidentOverlayArgs) {
+	if ctrl == nil || ctrl.host == nil {
+		return
+	}
+	blk := args.Block
+	st := ctrl.host.PaneState(blk.ID, false)
+	if !ctrl.host.CanShowThreadDetails(blk.ID) || !st.Valid() {
+		return
+	}
+	sid, root, proj, hasProj := ctrl.host.BlockEffectiveServerAndRoot(blk.ID)
+
+	surf := ctrl.host.AgentSurfaces(args.Theme, args.Palette)
+	tones := ctrl.host.AgentChatTones(args.Theme, args.Palette)
+	placement, inlineOK := ctrl.ResolveInlinePlacement(c, blk, st, args.PaneW)
+	if inlineOK && st.Branch.WorkspacePopoverOpen {
+		st.Branch.WorkspacePopoverOpen = false
+	}
+	var sum kongrpc.FSGitSummaryOutput
+	needSum := (inlineOK && ctrl.host.ThreadDetailsOpen()) || st.Layout.CommitDialogOpen
+	if needSum && hasProj && root != "" {
+		sum, _, _ = ctrl.host.GitSummaryForServer(sid, root, "HEAD", false)
+	}
+
+	if inlineOK && ctrl.host.ThreadDetailsOpen() {
+		density := ResolveCardDensity(placement.Height, st.Layout.CardCoreFullH, st.Layout.CardCoreCompactH)
+		card := ui.Column(c.Key("td-resident-card-"+blk.ID)).
+			Absolute().Top(placement.Y).Right(placement.Right).ZIndex(20).
+			Width(placement.Width).MaxHeight(placement.Height).
+			Radius(16).Clip().
+			Background(surf.PopoverBg).Border(1, surf.PopoverBorder).
+			Shadow(0, 10, 30, 0, ui.RGBA(0, 0, 0, 0.16))
+		card.HandleInput(func(ev ui.InputEvent) bool {
+			return false
+		})
+		ctrl.attachVisibilityContextMenu(c, args.Palette, card, "td-vis-card-"+blk.ID, args.Tx)
+		card.Children(func() {
+			ui.Scroll(c.Key("td-resident-scroll-"+blk.ID)).FillWidth().MaxHeight(placement.Height).
+				TrackScroll(&st.Layout.CardScroll).ScrollbarAxes(false, true).Children(func() {
+				ctrl.renderCardBody(c, cardArgs{t: args.Theme, p: args.Palette, tx: args.Tx, blk: blk, st: st, density: density, inSheet: false})
+			})
+		})
+	}
+
+	if st.MenusB.ScriptModalOpen || st.Layout.CommitDialogOpen {
+		ctrl.renderModals(c, ctrlArgs{
+			t: args.Theme, p: args.Palette, tones: tones, surf: surf, tx: args.Tx, blk: blk, st: st,
+			sid: sid, root: root, proj: proj, hasProj: hasProj, sum: sum,
+		})
+	}
+}
+
+func (ctrl *Controller) styleRow(c *ui.Context, btn ui.Element, p kit.Palette, surf kit.AgentSurfaceSpec, active, disabled bool) {
+	kit.StyleThreadDetailsRow(c, btn, kit.ThreadDetailsRowOpts{
+		Palette:       p,
+		Surface:       surf,
+		Active:        active,
+		Disabled:      disabled,
+		DisableMotion: ctrl.host.MotionDisabled(c),
+		MinHeight:     ctrl.host.TouchControlSize(c, 34),
+		OnHaptic:      func() { ctrl.host.TouchHapticSelection(c) },
+	})
+}

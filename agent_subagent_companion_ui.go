@@ -316,7 +316,7 @@ func (a *app) renderAgentProviderSubagentBar(
 	active := agentproto.IsSubagentActiveStatus(subStatus) || sess.Status == "running"
 	sidePad := float32(16)
 	colMaxW := a.agentChatColumnMaxWidth(paneW)
-	lane := a.resolveAgentChatLane(c, blk, a.agent.panes[blk.ID], paneW, sidePad, colMaxW)
+	lane := a.threadDetails().ResolveChatLane(c, tdBlockRef(blk), a.agent.panes[blk.ID].tdState(), paneW, sidePad, colMaxW)
 	rootID := a.agentRootCompanionParentID(sess.ID)
 	openTargetID := firstNonEmptyString(rootID, sess.Lineage.ParentSessionID)
 

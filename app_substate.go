@@ -22,6 +22,7 @@ import (
 	shellui "kong/internal/ui/shell"
 	shortcutsui "kong/internal/ui/shortcuts"
 	"kong/internal/ui/simdevices"
+	threaddetails "kong/internal/ui/threaddetails"
 	"kong/internal/windowchrome"
 	"sync"
 	"time"
@@ -91,7 +92,6 @@ type appWorkspacePaneMaps struct {
 	rpSubBlockParents    map[string]string
 	sessionLayouts       map[string]*sessionPaneLayout
 	terminalCwdMu        sync.Mutex
-	localServersCache    localServersCacheState
 }
 
 type appFeatureSubsystems struct {
@@ -107,6 +107,7 @@ type appFeatureSubsystems struct {
 	wireInspector      *wireinspector.Controller
 	approvals          *approvalsui.Controller
 	orchestrator       *orchestratorui.Controller
+	threadDetails      *threaddetails.Controller
 	gitPanel           *gitpanel.Controller
 	markdown           *markdownui.Controller
 	media              *mediaui.Controller

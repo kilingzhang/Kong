@@ -10,6 +10,7 @@ import (
 
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
+	threaddetails "kong/internal/ui/threaddetails"
 )
 
 func newRemoteHostUITestApp(t *testing.T) *app {
@@ -239,7 +240,9 @@ func TestRemoteDesktopSessionQuickEntryAndHostPicker(t *testing.T) {
 	ttDesktop := ui.NewTester(func(c *ui.Context) {
 		p := kit.Colors(false)
 		tx := a.tx(c)
-		a.renderAgentWorkspaceHeaderActions(c, workspaceHeaderActionsArgs{t: c.Theme(), p: p, tx: tx, wl: wl, win: win, blk: remoteBlk, headerActionTone: p.Muted, actionGap: 6, leafW: 420})
+		a.threadDetails().RenderHeaderActions(c, a.fillTDHeaderActionsArgs(wl, win, remoteBlk, threaddetails.HeaderActionsArgs{
+			Theme: c.Theme(), Palette: p, Tx: tx, HeaderActionTone: p.Muted, ActionGap: 6, LeafW: 420,
+		}))
 	}, 420, 44)
 	ttDesktop.Frame()
 	if _, found := ttDesktop.AccessByRole(ui.RoleButton, "Open Studio Mac desktop"); found {

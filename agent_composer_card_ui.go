@@ -633,7 +633,7 @@ func (a *app) renderAgentBottomContextStrip(c *ui.Context, args agentBottomConte
 				}
 				canSwitchBranch := !isSideChat && !proj.IsCreation()
 				if canSwitchBranch {
-					availW := pv.tdLayout.chatPaneBounds.W
+					availW := pv.tdLayout.ChatPaneBounds.W
 					if sideChatWidth > 0 {
 						availW = sideChatWidth
 					}

@@ -38,7 +38,7 @@ func TestComposerWorktreeModeAndBasePickerUI(t *testing.T) {
 
 	blk := &UIBlock{ID: "blk-wt-1", ProjectID: proj.ID}
 	pv := a.agent.ensurePaneView(blk.ID)
-	pv.wsGitA.wsBranches = []kongrpc.FSGitBranchItem{
+	pv.wsGitA.Branches = []kongrpc.FSGitBranchItem{
 		{Name: "main", Current: true},
 		{Name: "develop"},
 		{Name: "origin/main", Remote: true},

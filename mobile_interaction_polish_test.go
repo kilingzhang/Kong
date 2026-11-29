@@ -1004,12 +1004,12 @@ func mobileSheetSpring() ui.Animation {
 	}
 
 	// Session details bottom sheet -> swipe down to dismiss
-	a.openAgentWorkspacePopover(nil, blk.ID, "")
+	a.threadDetails().OpenWorkspacePopover(nil, blk.ID, "")
 	rec.hold60(32)
 	if grab, ok := tt.AccessByRole(ui.RoleButton, tx.WorkspaceMenuTooltip()); ok {
 		rec.drag60(196, grab.Bounds.Y+10, 196, grab.Bounds.Y+240, 20, 22)
 	} else {
-		pv.wsGitA.workspacePopoverOpen = false
+		pv.wsGitA.WorkspacePopoverOpen = false
 		rec.hold60(22)
 	}
 

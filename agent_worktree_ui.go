@@ -299,12 +299,12 @@ func (a *app) agentCheckoutPRInWorktree(blockID, serverID, repoRoot, projectID, 
 		}, &out)
 		mygo.RunOnMain(func() {
 			if cur := a.agent.panes[blockID]; cur != nil {
-				cur.wsGitA.wsCheckoutBusy = false
+				cur.wsGitA.CheckoutBusy = false
 				if err != nil {
-					cur.wsGitA.wsBranchesErr = err.Error()
+					cur.wsGitA.BranchesErr = err.Error()
 				} else {
-					cur.wsGitA.wsBranchesErr = ""
-					cur.wsGitA.wsBranchQuery = ""
+					cur.wsGitA.BranchesErr = ""
+					cur.wsGitA.BranchQuery = ""
 					cur.closeAllTDMenus()
 					if out.WorktreePath != "" {
 						a.recordLastWorktreeForProject(projectID, out.WorktreePath, out.Branch)
@@ -326,8 +326,8 @@ func (a *app) agentRebindSessionToWorktree(blockID, serverID, sessionID, wtPath,
 		pv.wtPicker.wtMode = agentproto.WorkspaceStrategyExistingWorktree
 		pv.wtPicker.wtExistingPath = wtPath
 		pv.wtPicker.wtExistingBranch = branch
-		pv.wsGitA.wsBranchHold = branch
-		pv.wsGitA.wsBranchHoldUntil = time.Now().Add(4 * time.Second)
+		pv.wsGitA.BranchHold = branch
+		pv.wsGitA.BranchHoldUntil = time.Now().Add(4 * time.Second)
 		pv.closeAllTDMenus()
 	}
 	if sid := strings.TrimSpace(sessionID); sid != "" {
@@ -647,8 +647,8 @@ func (a *app) renderComposerWorktreeControls(c *ui.Context, args composerWorktre
 				if pv.wtPicker.wtBaseMenuOpen {
 					pv.wtPicker.wtModeMenuOpen = false
 					pv.wtPicker.wtReposMenuOpen = false
-					if len(pv.wsGitA.wsBranches) == 0 && proj.RootPath != "" {
-						a.loadWorkspacePopoverBranches(blk.ID, pv, a.blockWorkspaceServerID(blk), proj.RootPath)
+					if len(pv.wsGitA.Branches) == 0 && proj.RootPath != "" {
+						a.threadDetails().LoadWorkspacePopoverBranches(blk.ID, pv.tdState(), a.blockWorkspaceServerID(blk), proj.RootPath)
 					}
 				}
 			})

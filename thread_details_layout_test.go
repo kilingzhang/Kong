@@ -13,31 +13,32 @@ import (
 	"kong/internal/agentsvc"
 	"kong/internal/testpreview"
 	"kong/internal/ui/kit"
+	threaddetails "kong/internal/ui/threaddetails"
 )
 
 func TestResolveThreadDetailsCardLayoutMatchesT3Code(t *testing.T) {
 	// With Kong's 16px lane padding, 640px minChatWidth, 32px clearance, 280px card, 12px gap:
 	// minimum inline pane width = 640 + 16 + 32 + 280 + 12 = 980px.
 	for _, w := range []float32{0, 420, 760, 800, 900, 979} {
-		if _, ok := resolveThreadDetailsCardLayout(w, 800, threadDetailsChatLanePadding, threadDetailsMinChatWidth, 0); ok {
+		if _, ok := threaddetails.ResolveCardLayout(w, 800, threaddetails.ChatLanePadding, threaddetails.MinChatWidth, 0); ok {
 			t.Fatalf("paneW=%.0f should fall back to popover mode, not inline", w)
 		}
 	}
 	for _, w := range []float32{980, 1072, 1152, 1440, 1800} {
-		pl, ok := resolveThreadDetailsCardLayout(w, 800, threadDetailsChatLanePadding, threadDetailsMinChatWidth, 0)
+		pl, ok := threaddetails.ResolveCardLayout(w, 800, threaddetails.ChatLanePadding, threaddetails.MinChatWidth, 0)
 		if !ok {
 			t.Fatalf("paneW=%.0f should allow inline mode", w)
 		}
-		if pl.Width != threadDetailsCardWidth || pl.Right != threadDetailsCardGap || pl.X != w-threadDetailsCardWidth-threadDetailsCardGap {
+		if pl.Width != threaddetails.CardWidth || pl.Right != threaddetails.CardGap || pl.X != w-threaddetails.CardWidth-threaddetails.CardGap {
 			t.Fatalf("paneW=%.0f unexpected placement: %+v", w, pl)
 		}
-		if pl.Y != threadDetailsCardGap || pl.Height != 800-threadDetailsCardGap*2 {
+		if pl.Y != threaddetails.CardGap || pl.Height != 800-threaddetails.CardGap*2 {
 			t.Fatalf("paneW=%.0f unexpected vertical placement: %+v", w, pl)
 		}
 	}
 
 	// Short viewport below 160px card height falls back to popover.
-	if _, ok := resolveThreadDetailsCardLayout(1200, 180, threadDetailsChatLanePadding, threadDetailsMinChatWidth, 0); ok {
+	if _, ok := threaddetails.ResolveCardLayout(1200, 180, threaddetails.ChatLanePadding, threaddetails.MinChatWidth, 0); ok {
 		t.Fatal("expected short pane (height 180 -> card height 156 < 160) to fall back to popover")
 	}
 }
@@ -48,19 +49,19 @@ func TestResolveChatCanvasLayoutClearsInlineDetailsCardAcrossWidths(t *testing.T
 	hasPrev := false
 	for w := 980; w <= 2000; w++ {
 		wf := float32(w)
-		card, ok := resolveThreadDetailsCardLayout(wf, 900, threadDetailsChatLanePadding, threadDetailsMinChatWidth, 0)
+		card, ok := threaddetails.ResolveCardLayout(wf, 900, threaddetails.ChatLanePadding, threaddetails.MinChatWidth, 0)
 		if !ok {
 			t.Fatalf("width=%d should fit inline card", w)
 		}
-		lane := resolveChatCanvasLayout(wf, threadDetailsChatLanePadding, maxChatW, &card)
-		if lane.Left < threadDetailsChatLanePadding-0.01 {
+		lane := threaddetails.ResolveChatCanvasLayout(wf, threaddetails.ChatLanePadding, maxChatW, &card)
+		if lane.Left < threaddetails.ChatLanePadding-0.01 {
 			t.Fatalf("width=%d left=%.2f < padding", w, lane.Left)
 		}
-		if lane.Width < threadDetailsMinChatWidth-0.01 {
+		if lane.Width < threaddetails.MinChatWidth-0.01 {
 			t.Fatalf("width=%d chat width=%.2f < minChatWidth", w, lane.Width)
 		}
-		if gap := card.X - (lane.Left + lane.Width); gap < threadDetailsCardClearance-0.01 {
-			t.Fatalf("width=%d chat right=%.2f crowds card left=%.2f (gap=%.2f < %.2f)", w, lane.Left+lane.Width, card.X, gap, threadDetailsCardClearance)
+		if gap := card.X - (lane.Left + lane.Width); gap < threaddetails.CardClearance-0.01 {
+			t.Fatalf("width=%d chat right=%.2f crowds card left=%.2f (gap=%.2f < %.2f)", w, lane.Left+lane.Width, card.X, gap, threaddetails.CardClearance)
 		}
 		if hasPrev && math.Abs(float64(lane.Left-prevLeft)) > 1.01 {
 			t.Fatalf("width=%d chat left jumped from %.2f to %.2f", w, prevLeft, lane.Left)
@@ -70,21 +71,21 @@ func TestResolveChatCanvasLayoutClearsInlineDetailsCardAcrossWidths(t *testing.T
 	}
 
 	// Ultra-wide canvas keeps chat centered with zero right inset when it already clears the card.
-	wideCard, _ := resolveThreadDetailsCardLayout(2000, 900, threadDetailsChatLanePadding, threadDetailsMinChatWidth, 0)
-	wideLane := resolveChatCanvasLayout(2000, threadDetailsChatLanePadding, maxChatW, &wideCard)
+	wideCard, _ := threaddetails.ResolveCardLayout(2000, 900, threaddetails.ChatLanePadding, threaddetails.MinChatWidth, 0)
+	wideLane := threaddetails.ResolveChatCanvasLayout(2000, threaddetails.ChatLanePadding, maxChatW, &wideCard)
 	if wideLane.InsetEnd != 0 || math.Abs(float64(wideLane.Left-(2000-maxChatW)/2)) > 0.01 {
 		t.Fatalf("expected centered chat on ultra-wide canvas, got %+v", wideLane)
 	}
 }
 
 func TestResolveThreadDetailsCardDensity(t *testing.T) {
-	if got := resolveThreadDetailsCardDensity(400, 320, 180); got != tdDensityFull {
+	if got := threaddetails.ResolveCardDensity(400, 320, 180); got != threaddetails.DensityFull {
 		t.Fatalf("got %q, want full", got)
 	}
-	if got := resolveThreadDetailsCardDensity(260, 320, 180); got != tdDensityCompact {
+	if got := threaddetails.ResolveCardDensity(260, 320, 180); got != threaddetails.DensityCompact {
 		t.Fatalf("got %q, want compact", got)
 	}
-	if got := resolveThreadDetailsCardDensity(160, 320, 180); got != tdDensityEssential {
+	if got := threaddetails.ResolveCardDensity(160, 320, 180); got != threaddetails.DensityEssential {
 		t.Fatalf("got %q, want essential", got)
 	}
 }
@@ -329,11 +330,11 @@ func TestThreadDetailsMobilePhoneSheetAndIPadKeyboardAdaptation(t *testing.T) {
 	}
 
 	// Open ThreadDetails bottom sheet on iPhone.
-	a.openAgentWorkspacePopover(nil, chatBlk.ID, "")
+	a.threadDetails().OpenWorkspacePopover(nil, chatBlk.ID, "")
 	tt.Frame()
 	tt.Frame()
-	if !pv.wsGitA.workspacePopoverOpen {
-		t.Fatal("expected workspacePopoverOpen=true on iPhone")
+	if !pv.wsGitA.WorkspacePopoverOpen {
+		t.Fatal("expected WorkspacePopoverOpen=true on iPhone")
 	}
 	if !tt.HasText("Mobile Verifier") || !tt.HasText(tx.TdLineagePreviousAgents()) {
 		t.Fatal("expected ThreadDetails bottom sheet to show active subagent and collapsed Previous agents")
@@ -383,17 +384,17 @@ func TestThreadDetailsMobilePhoneSheetAndIPadKeyboardAdaptation(t *testing.T) {
 	}
 	tt.ClickAt(commitBtn.Bounds.X+commitBtn.Bounds.W/2, commitBtn.Bounds.Y+commitBtn.Bounds.H/2)
 	tt.Frame()
-	if pv.wsGitA.workspacePopoverOpen {
+	if pv.wsGitA.WorkspacePopoverOpen {
 		t.Fatal("expected opening Commit modal from mobile sheet to dismiss the sheet")
 	}
-	if !pv.tdLayout.tdCommitDialogOpen || !tt.HasText(tx.TdCommitDialogTitle()) {
+	if !pv.tdLayout.CommitDialogOpen || !tt.HasText(tx.TdCommitDialogTitle()) {
 		t.Fatal("expected Commit modal to render on mobile compactWorkspace")
 	}
-	pv.tdLayout.tdCommitDialogOpen = false
+	pv.tdLayout.CommitDialogOpen = false
 	tt.Frame()
 
 	// Tapping a subagent row inside the mobile sheet dismisses the sheet and opens the subagent pane.
-	a.openAgentWorkspacePopover(nil, chatBlk.ID, "")
+	a.threadDetails().OpenWorkspacePopover(nil, chatBlk.ID, "")
 	tt.Frame()
 	subBtn, ok := tt.AccessByRole(ui.RoleButton, "Mobile Verifier")
 	if !ok {
@@ -401,7 +402,7 @@ func TestThreadDetailsMobilePhoneSheetAndIPadKeyboardAdaptation(t *testing.T) {
 	}
 	tt.ClickAt(subBtn.Bounds.X+subBtn.Bounds.W/2, subBtn.Bounds.Y+subBtn.Bounds.H/2)
 	tt.Frame()
-	if pv.wsGitA.workspacePopoverOpen {
+	if pv.wsGitA.WorkspacePopoverOpen {
 		t.Fatal("expected tapping subagent row in mobile sheet to dismiss sheet")
 	}
 	if comp := a.findCompanionSplitInWindow(win, chatBlk.ID, parent.ID); comp == nil || comp.SessionID != "ses_mob_active" {

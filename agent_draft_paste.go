@@ -158,11 +158,11 @@ func (pv *agentPaneView) resetComposerTransientState() {
 	pv.citations.citationHighlightUntil = time.Time{}
 	pv.reqDeck.contextPopoverOpen = false
 	pv.reqDeck.creationPopoverOpen = false
-	pv.wsGitA.workspacePopoverOpen = false
-	pv.wsGitA.workspacePopoverView = ""
-	pv.wsGitB.wsGitErr = ""
-	pv.wsGitA.wsBranchesErr = ""
-	pv.wsGitA.wsScriptErr = ""
+	pv.wsGitA.WorkspacePopoverOpen = false
+	pv.wsGitA.WorkspacePopoverView = ""
+	pv.wsGitB.GitErr = ""
+	pv.wsGitA.BranchesErr = ""
+	pv.wsGitA.ScriptErr = ""
 	pv.reqDeck.reqSubmitting = false
 	pv.transUI.ReqSeq++
 	pv.transUI.Busy = false

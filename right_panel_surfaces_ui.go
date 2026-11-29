@@ -321,7 +321,13 @@ func (a *app) renderRightPanelBrowserSurface(c *ui.Context, rc *rightPanelRender
 		if page.BrowserErr != "" {
 			ui.Text(c, page.BrowserErr).FontSize(11.5).TextColor(p.Danger).TextAlign(ui.Center).Selectable()
 		}
-		servers := a.cachedLocalDevServers(ownerChat)
+		var servers []struct{ Port int }
+		if ownerChat != nil {
+			rawServers := a.threadDetails().CachedLocalDevServers(ownerChat.ID)
+			for _, srv := range rawServers {
+				servers = append(servers, struct{ Port int }{Port: srv.Port})
+			}
+		}
 		if len(servers) > 0 {
 			ui.Row(c).Gap(6).Wrap().Justify(ui.Center).Children(func() {
 				for _, srv := range servers {

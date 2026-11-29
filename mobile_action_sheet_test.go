@@ -204,7 +204,7 @@ func TestMobileUnifiedBottomSheetsAcrossShortcutsAndThreadDialogs(t *testing.T) 
 	wl := a.ensureLayout()
 	blk := wl.Blocks[wl.activeWindow().FocusedBlockID]
 	pv := a.agent.ensurePaneView(blk.ID)
-	pv.tdLayout.tdCommitDialogOpen = true
+	pv.tdLayout.CommitDialogOpen = true
 	a.compactNavA.phoneOnSessionList = false
 	ttCommit := ui.NewTesterWith(a.view, 393, 852, ui.TesterOptions{Preferences: prefs, Dark: true})
 	ttCommit.SetInsets(59, 0, 34, 0)

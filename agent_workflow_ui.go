@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/ui/kit"
+	threaddetails "kong/internal/ui/threaddetails"
 	"kong/locales"
 )
 
@@ -141,7 +142,7 @@ func formatWorkflowMemberMetrics(tx locales.Messages, ag agentproto.SubagentWork
 		parts = append(parts, tx.AgentWorkflowToolCallsCount(ag.ToolCalls))
 	}
 	if ag.TotalTokens > 0 {
-		parts = append(parts, formatCompactTokenCount(ag.TotalTokens)+" tok")
+		parts = append(parts, kit.FormatCompactTokenCount(ag.TotalTokens)+" tok")
 	}
 	if ag.DurationMs > 0 {
 		if dur := formatAgentWorkDuration(ag.DurationMs); dur != "" {
@@ -380,7 +381,7 @@ func (a *app) renderAgentWorkflowOpeningBlock(c *ui.Context, args agentWorkflowO
 			aggParts = append(aggParts, tx.AgentWorkflowToolCallsCount(wf.ToolCalls))
 		}
 		if wf.TotalTokens > 0 {
-			aggParts = append(aggParts, formatCompactTokenCount(wf.TotalTokens)+" tok")
+			aggParts = append(aggParts, kit.FormatCompactTokenCount(wf.TotalTokens)+" tok")
 		}
 		if wf.DurationMs > 0 {
 			if dur := formatAgentWorkDuration(wf.DurationMs); dur != "" {
@@ -478,9 +479,10 @@ func (a *app) renderAgentWorkflowOpeningBlock(c *ui.Context, args agentWorkflowO
 	})
 }
 
-func (a *app) renderTDWorkflowMemberRow(c *ui.Context, tc *tdCardRenderCtx, ag agentproto.SubagentWorkflowAgent, key string) {
-	p, tones, surf, tx := tc.p, tc.tones, tc.surf, tc.tx
-	blk, pv := tc.blk, tc.pv
+func (a *app) renderTDWorkflowMemberRow(
+	c *ui.Context, args threaddetails.WorkflowLineageRowArgs, pv *agentPaneView, ag agentproto.SubagentWorkflowAgent, key string,
+) {
+	p, tones, surf, tx := args.Palette, args.Tones, args.Surface, args.Tx
 	canOpen := strings.TrimSpace(ag.ChildSessionID) != ""
 	statusLabel := agentWorkflowMemberStatusLabel(tx, ag.State)
 	tone := agentWorkflowMemberStatusTone(p, tones, ag.State)
@@ -490,10 +492,16 @@ func (a *app) renderTDWorkflowMemberRow(c *ui.Context, tc *tdCardRenderCtx, ag a
 	if canOpen {
 		btn := ui.ButtonBase(c.Key(key)).FillWidth().Label(ag.Label).
 			Tooltip(tx.AgentWorkflowMemberOpenHint() + " · " + statusLabel)
-		a.styleThreadDetailsRow(c, btn, p, surf, false, false)
+		kit.StyleThreadDetailsRow(c, btn, kit.ThreadDetailsRowOpts{
+			Palette:       p,
+			Surface:       surf,
+			DisableMotion: a.agentMotionDisabled(c),
+			MinHeight:     a.touchControlSize(c, 34),
+			OnHaptic:      func() { a.touchHapticSelection(c) },
+		})
 		btn.OnClick(func() {
-			dismissTransientThreadDetails(pv)
-			a.agentOpenSubagentPane(ag.ChildSessionID, blk.ID)
+			pv.tdState().DismissTransient()
+			a.agentOpenSubagentPane(ag.ChildSessionID, args.BlockID)
 			c.Services().Invalidate()
 		})
 		rowEl = btn
@@ -513,9 +521,12 @@ func (a *app) renderTDWorkflowMemberRow(c *ui.Context, tc *tdCardRenderCtx, ag a
 	})
 }
 
-func (a *app) renderTDWorkflowLineageRow(c *ui.Context, tc *tdCardRenderCtx, sub agentproto.Session) {
-	p, tones, surf, tx := tc.p, tc.tones, tc.surf, tc.tx
-	blk, pv := tc.blk, tc.pv
+func (a *app) renderTDWorkflowLineageRow(c *ui.Context, args threaddetails.WorkflowLineageRowArgs) {
+	p, tones, surf, tx, blockID, sub := args.Palette, args.Tones, args.Surface, args.Tx, args.BlockID, args.Session
+	pv := a.agent.panes[blockID]
+	if pv == nil {
+		return
+	}
 	subSt := ""
 	var wf *agentproto.SubagentWorkflowMeta
 	if sub.ProviderSubagent != nil {
@@ -528,15 +539,15 @@ func (a *app) renderTDWorkflowLineageRow(c *ui.Context, tc *tdCardRenderCtx, sub
 	wfSummary := agentWorkflowProgressSummary(tx, wf)
 
 	isOpen := active
-	if pv.tdLayout.tdWorkflowExpanded != nil {
-		if v, ok := pv.tdLayout.tdWorkflowExpanded[sub.ID]; ok {
+	if pv.tdLayout.WorkflowExpanded != nil {
+		if v, ok := pv.tdLayout.WorkflowExpanded[sub.ID]; ok {
 			isOpen = v
 		}
 	}
 
-	ui.Column(c.Key("td-wf-col-" + blk.ID + "-" + sub.ID)).FillWidth().MinWidth(0).Gap(2).Children(func() {
-		ui.Row(c.Key("td-wf-row-" + blk.ID + "-" + sub.ID)).FillWidth().MinWidth(0).Gap(2).AlignItems(ui.Center).Children(func() {
-			expBtn := ui.ButtonBase(c.Key("td-wf-toggle-"+blk.ID+"-"+sub.ID)).Size(22, 22).Radius(6).Center().Shrink(0).
+	ui.Column(c.Key("td-wf-col-" + blockID + "-" + sub.ID)).FillWidth().MinWidth(0).Gap(2).Children(func() {
+		ui.Row(c.Key("td-wf-row-" + blockID + "-" + sub.ID)).FillWidth().MinWidth(0).Gap(2).AlignItems(ui.Center).Children(func() {
+			expBtn := ui.ButtonBase(c.Key("td-wf-toggle-"+blockID+"-"+sub.ID)).Size(22, 22).Radius(6).Center().Shrink(0).
 				Label(tx.AgentWorkflowExpandHint()).Tooltip(tx.AgentWorkflowExpandHint())
 			if expBtn.Hovered() {
 				expBtn.Background(p.Hover)
@@ -551,17 +562,23 @@ func (a *app) renderTDWorkflowLineageRow(c *ui.Context, tc *tdCardRenderCtx, sub
 				})
 			})
 			expBtn.OnClick(func() {
-				if pv.tdLayout.tdWorkflowExpanded == nil {
-					pv.tdLayout.tdWorkflowExpanded = make(map[string]bool)
+				if pv.tdLayout.WorkflowExpanded == nil {
+					pv.tdLayout.WorkflowExpanded = make(map[string]bool)
 				}
-				pv.tdLayout.tdWorkflowExpanded[sub.ID] = !isOpen
+				pv.tdLayout.WorkflowExpanded[sub.ID] = !isOpen
 				c.Services().Invalidate()
 			})
 
-			openBtn := ui.ButtonBase(c.Key("td-wf-open-" + blk.ID + "-" + sub.ID)).
+			openBtn := ui.ButtonBase(c.Key("td-wf-open-" + blockID + "-" + sub.ID)).
 				Grow(1).MinWidth(0).Label(subTitle).
 				Tooltip(tx.AgentWorkflowOpenHint() + " · " + agentSubagentStatusLabel(tx, subStatus))
-			a.styleThreadDetailsRow(c, openBtn, p, surf, false, false)
+			kit.StyleThreadDetailsRow(c, openBtn, kit.ThreadDetailsRowOpts{
+				Palette:       p,
+				Surface:       surf,
+				DisableMotion: a.agentMotionDisabled(c),
+				MinHeight:     a.touchControlSize(c, 34),
+				OnHaptic:      func() { a.touchHapticSelection(c) },
+			})
 			openBtn.Children(func() {
 				ui.Box(c).Size(6, 6).Radius(3).Background(agentSubagentStatusTone(p, tones, subStatus)).Shrink(0)
 				ui.Text(c, subTitle).FontSize(12.5).FontWeight(500).TextColor(p.Text).
@@ -573,13 +590,13 @@ func (a *app) renderTDWorkflowLineageRow(c *ui.Context, tc *tdCardRenderCtx, sub
 				kit.WSChevronRightIcon.StandardView(c, tones.Tertiary).Shrink(0)
 			})
 			openBtn.OnClick(func() {
-				dismissTransientThreadDetails(pv)
-				a.agentOpenSubagentPane(sub.ID, blk.ID)
+				pv.tdState().DismissTransient()
+				a.agentOpenSubagentPane(sub.ID, blockID)
 				c.Services().Invalidate()
 			})
 
 			if active {
-				stopBtn := ui.ButtonBase(c.Key("td-wf-stop-"+blk.ID+"-"+sub.ID)).Size(22, 22).Radius(6).Center().Shrink(0).
+				stopBtn := ui.ButtonBase(c.Key("td-wf-stop-"+blockID+"-"+sub.ID)).Size(22, 22).Radius(6).Center().Shrink(0).
 					Label(tx.AgentSubagentStopAction()).Tooltip(tx.AgentWorkflowStopHint())
 				if stopBtn.Hovered() {
 					stopBtn.Background(p.Danger.Alpha(0.12))
@@ -595,13 +612,13 @@ func (a *app) renderTDWorkflowLineageRow(c *ui.Context, tc *tdCardRenderCtx, sub
 		})
 
 		if isOpen && wf != nil {
-			ui.Column(c.Key("td-wf-tree-"+blk.ID+"-"+sub.ID)).FillWidth().MinWidth(0).Padding(0, 0, 2, 16).Gap(2).Children(func() {
+			ui.Column(c.Key("td-wf-tree-"+blockID+"-"+sub.ID)).FillWidth().MinWidth(0).Padding(0, 0, 2, 16).Gap(2).Children(func() {
 				for _, ph := range wf.Phases {
 					members := workflowAgentsForPhase(wf, ph)
 					phKey := sub.ID + ":" + strconv.Itoa(ph.Index)
 					phOpen := true
-					if pv.tdLayout.tdWorkflowPhaseOpen != nil {
-						if v, ok := pv.tdLayout.tdWorkflowPhaseOpen[phKey]; ok {
+					if pv.tdLayout.WorkflowPhaseOpen != nil {
+						if v, ok := pv.tdLayout.WorkflowPhaseOpen[phKey]; ok {
 							phOpen = v
 						}
 					}
@@ -611,7 +628,7 @@ func (a *app) renderTDWorkflowLineageRow(c *ui.Context, tc *tdCardRenderCtx, sub
 							phDone++
 						}
 					}
-					phBtn := ui.ButtonBase(c.Key("td-wf-ph-"+blk.ID+"-"+phKey)).FillWidth().MinWidth(0).
+					phBtn := ui.ButtonBase(c.Key("td-wf-ph-"+blockID+"-"+phKey)).FillWidth().MinWidth(0).
 						Radius(6).Padding(3, 6, 3, 6).Gap(5).AlignItems(ui.Center).Label(ph.Title)
 					if phBtn.Hovered() {
 						phBtn.Background(p.Hover)
@@ -630,22 +647,22 @@ func (a *app) renderTDWorkflowLineageRow(c *ui.Context, tc *tdCardRenderCtx, sub
 							TextColor(tones.Tertiary).FontFeatures("tnum").SingleLine().Shrink(0)
 					})
 					phBtn.OnClick(func() {
-						if pv.tdLayout.tdWorkflowPhaseOpen == nil {
-							pv.tdLayout.tdWorkflowPhaseOpen = make(map[string]bool)
+						if pv.tdLayout.WorkflowPhaseOpen == nil {
+							pv.tdLayout.WorkflowPhaseOpen = make(map[string]bool)
 						}
-						pv.tdLayout.tdWorkflowPhaseOpen[phKey] = !phOpen
+						pv.tdLayout.WorkflowPhaseOpen[phKey] = !phOpen
 						c.Services().Invalidate()
 					})
 					if phOpen {
-						ui.Column(c.Key("td-wf-ph-m-"+blk.ID+"-"+phKey)).FillWidth().MinWidth(0).Padding(0, 0, 0, 10).Gap(1).Children(func() {
+						ui.Column(c.Key("td-wf-ph-m-"+blockID+"-"+phKey)).FillWidth().MinWidth(0).Padding(0, 0, 0, 10).Gap(1).Children(func() {
 							for _, m := range members {
-								a.renderTDWorkflowMemberRow(c, tc, m, "td-wf-ag-"+blk.ID+"-"+phKey+"-"+strconv.Itoa(m.Index))
+								a.renderTDWorkflowMemberRow(c, args, pv, m, "td-wf-ag-"+blockID+"-"+phKey+"-"+strconv.Itoa(m.Index))
 							}
 						})
 					}
 				}
 				for _, m := range workflowUnphasedAgents(wf) {
-					a.renderTDWorkflowMemberRow(c, tc, m, "td-wf-uag-"+blk.ID+"-"+sub.ID+"-"+strconv.Itoa(m.Index))
+					a.renderTDWorkflowMemberRow(c, args, pv, m, "td-wf-uag-"+blockID+"-"+sub.ID+"-"+strconv.Itoa(m.Index))
 				}
 			})
 		}

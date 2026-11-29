@@ -215,16 +215,16 @@ func TestRecord16ProScrollAndDragVideos(t *testing.T) {
 		t.Logf("[02] Model Picker after grabber dismiss: open=%v", pv.pickerUI.modelPickerOpen)
 
 		// 3. Thread Details sheet scroll down & back up + dismiss.
-		a.openAgentWorkspacePopover(nil, blk.ID, "")
+		a.threadDetails().OpenWorkspacePopover(nil, blk.ID, "")
 		rec.hold(14)
 		rec.drag(196, 660, 196, 360, 12, 10)
 		rec.drag(196, 440, 196, 660, 12, 10)
-		t.Logf("[02] Thread Details after scroll down + back up: open=%v", pv.wsGitA.workspacePopoverOpen)
-		if pv.wsGitA.workspacePopoverOpen {
+		t.Logf("[02] Thread Details after scroll down + back up: open=%v", pv.wsGitA.WorkspacePopoverOpen)
+		if pv.wsGitA.WorkspacePopoverOpen {
 			if grab, ok := tt.AccessByRole(ui.RoleButton, tx.NavWorkspace()); ok {
 				rec.drag(196, grab.Bounds.Y+10, 196, grab.Bounds.Y+210, 12, 12)
 			} else {
-				pv.wsGitA.workspacePopoverOpen = false
+				pv.wsGitA.WorkspacePopoverOpen = false
 				rec.hold(8)
 			}
 		}

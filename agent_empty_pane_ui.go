@@ -176,7 +176,7 @@ func (a *app) renderAgentNewSessionPane(c *ui.Context, args agentNewSessionPaneA
 		sidePad = 16
 		heroFont = 21
 	}
-	heroLane := a.resolveAgentChatLane(c, blk, pv, paneW, sidePad, a.agentNewSessionMaxWidth(paneW))
+	heroLane := a.threadDetails().ResolveChatLane(c, tdBlockRef(blk), pv.tdState(), paneW, sidePad, a.agentNewSessionMaxWidth(paneW))
 	col := ui.Column(c.Key("new-sess-col-"+blk.ID)).Fill().Clip().Padding(16, sidePad+heroLane.InsetEnd, 20, sidePad+heroLane.InsetStart).AlignItems(ui.Center).MinWidth(0)
 	if !disableMotion && !surfaceHidden {
 		px, py, over := col.PointerPosition()

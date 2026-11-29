@@ -14,6 +14,7 @@ import (
 	creationui "kong/internal/ui/creation"
 	"kong/internal/ui/kit"
 	terminalui "kong/internal/ui/terminal"
+	threaddetails "kong/internal/ui/threaddetails"
 )
 
 type leafHeaderGeoFlags struct {
@@ -128,7 +129,7 @@ func (a *app) renderLeafHeaderArea(c *ui.Context, hc *leafHeaderCtx) {
 	isRegularAgentChat := blk.Kind == blockKindAgentChat && !isSideChatPane && !isCreationPane
 	wsPopoverOpen := false
 	if isRegularAgentChat {
-		if chatPV := a.agent.panes[blk.ID]; chatPV != nil && chatPV.wsGitA.workspacePopoverOpen {
+		if chatPV := a.agent.panes[blk.ID]; chatPV != nil && chatPV.wsGitA.WorkspacePopoverOpen {
 			wsPopoverOpen = true
 		}
 		if a.prefs.Interface.ThreadDetailsOpen || a.findOwnedRightPanelBlock(win, blk) != nil {
@@ -498,7 +499,9 @@ func (a *app) renderLeafHeaderRightChrome(c *ui.Context, hdr ui.Element, hc *lea
 				hdrPaneW = a.estimatedCanvasWidth(c)
 			}
 		}
-		a.renderAgentWorkspaceHeaderActions(c, workspaceHeaderActionsArgs{t: t, p: p, tx: tx, wl: wl, win: win, blk: blk, headerActionTone: headerActionTone, actionGap: actionGap, canClosePane: canClosePane, leafW: hdrPaneW})
+		a.threadDetails().RenderHeaderActions(c, a.fillTDHeaderActionsArgs(wl, win, blk, threaddetails.HeaderActionsArgs{
+			Theme: t, Palette: p, Tx: tx, HeaderActionTone: headerActionTone, ActionGap: actionGap, CanClosePane: canClosePane, LeafW: hdrPaneW,
+		}))
 		return
 	}
 
@@ -541,10 +544,10 @@ func (a *app) renderLeafHeaderRightChrome(c *ui.Context, hdr ui.Element, hc *lea
 			}
 			a.attachAdaptiveMenuButton(c, p, btn, "pane-overflow-sheet-"+blk.ID, label, overflowItems)
 			if isRegularAgentChat {
-				a.renderAgentWorkspacePopoverSheet(c, t, p, m, tx, blk, btn)
+				a.threadDetails().RenderPopoverSheet(c, t, p, tx, tdBlockRef(blk), btn)
 			}
 		} else if isRegularAgentChat {
-			a.renderAgentWorkspacePopoverSheet(c, t, p, m, tx, blk, hdr)
+			a.threadDetails().RenderPopoverSheet(c, t, p, tx, tdBlockRef(blk), hdr)
 		}
 	} else {
 		ui.Row(c.Key("leaf-hdr-actions-" + blk.ID)).Shrink(0).Gap(actionGap).AlignItems(ui.Center).Children(renderActions)
@@ -600,7 +603,7 @@ func (a *app) appendCompactLeafOverflowActions(c *ui.Context, hc *leafHeaderCtx,
 			overflow = append(overflow,
 				paneAction{
 					label: tx.WorkspaceMenuTooltip(),
-					run:   func() { a.openAgentWorkspacePopover(c, blk.ID, "") },
+					run:   func() { a.threadDetails().OpenWorkspacePopover(c, blk.ID, "") },
 				},
 				paneAction{
 					label: tx.WorkspaceToggleTerminalTooltip(),

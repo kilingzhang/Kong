@@ -509,7 +509,7 @@ func (a *app) agentOfferedPromptSuggestion(blk *UIBlock, pv *agentPaneView, sv *
 	if pv.draft != "" || agentHasSendableContent(pv) || len(sv.pendingRequests) > 0 || len(sv.schedUI.queuedTurns) > 0 {
 		return ""
 	}
-	if pv.pickerUI.modelPickerOpen || pv.reqDeck.reviewPopoverOpen || pv.reqDeck.contextPopoverOpen || pv.reqDeck.creationPopoverOpen || pv.wsGitA.workspacePopoverOpen || pv.tdLayout.tdCommitDialogOpen || pv.tdMenusB.tdScriptModalOpen {
+	if pv.pickerUI.modelPickerOpen || pv.reqDeck.reviewPopoverOpen || pv.reqDeck.contextPopoverOpen || pv.reqDeck.creationPopoverOpen || pv.wsGitA.WorkspacePopoverOpen || pv.tdLayout.CommitDialogOpen || pv.tdMenusB.ScriptModalOpen {
 		return ""
 	}
 	if sv.activeTurnID != "" || sv.status == "running" || sv.interrupted || sv.status == "interrupted" || sv.status == "error" {

@@ -353,10 +353,10 @@ func (a *app) appendPaletteActiveBlockCommands(
 			})
 			if _, root, _, hasProj := a.agentBlockEffectiveServerAndRoot(chatBlk); hasProj && root != "" {
 				addCmd("cmd-switch-branch", tx.PaletteCmdSwitchBranch(), "", func() {
-					a.openAgentWorkspacePopover(c, chatID, "branches")
+					a.threadDetails().OpenWorkspacePopover(c, chatID, "branches")
 				})
 				addCmd("cmd-git-commit-push", tx.PaletteCmdGitCommitPush(), "", func() {
-					a.openAgentWorkspaceGitAction(c, chatID, "commit_push")
+					a.threadDetails().OpenWorkspaceGitAction(c, chatID, "commit_push")
 				})
 			}
 			if chatBlk.SessionID != "" {

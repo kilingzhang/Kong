@@ -97,7 +97,7 @@ func (a *app) renderComposerWorktreeReposControl(c *ui.Context, vc worktreePopov
 	})
 
 	if pv.wtPicker.wtReposMenuOpen {
-		renderTDAnchoredPopover(c, "composer-wt-repos-menu-"+blk.ID, reposBtn, &pv.wtPicker.wtReposMenuOpen, 280, surf, func() {
+		kit.AnchoredPopover(c, "composer-wt-repos-menu-"+blk.ID, reposBtn, &pv.wtPicker.wtReposMenuOpen, 280, surf, func() {
 			ui.Text(c, tx.WtReposMenuTitle()).FontSize(11).FontWeight(600).TextColor(tones.Tertiary).Padding(2, 6)
 			if len(proj.TrackedRepos) > 8 {
 				sBox := ui.Row(c).FillWidth().Padding(4, 8).Radius(7).Background(p.SurfaceSubtle).Border(0.5, surf.PopoverBorder)

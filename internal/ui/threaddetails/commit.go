@@ -1,50 +1,50 @@
-package main
+package threaddetails
 
 import (
-	"github.com/egoist/mygo/ui"
+	"kong/internal/kongrpc"
+	"kong/internal/pathfmt"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"strconv"
 	"strings"
 
-	"kong/internal/kongrpc"
-	"kong/internal/pathfmt"
-	"kong/internal/ui/kit"
+	"github.com/egoist/mygo/ui"
 )
 
-type threadDetailsCommitModalArgs struct {
+type commitModalArgs struct {
 	t     *ui.Theme
 	p     kit.Palette
-	tones agentTones
+	tones kit.AgentTones
 	surf  kit.AgentSurfaceSpec
 	tx    locales.Messages
-	blk   *UIBlock
-	pv    *agentPaneView
+	blk   BlockRef
+	st    PaneState
 	sid   string
 	root  string
 	sum   kongrpc.FSGitSummaryOutput
 }
 
-func (a *app) buildThreadDetailsCommitRunner(
-	args threadDetailsCommitModalArgs,
+func (ctrl *Controller) buildCommitRunner(
+	args commitModalArgs,
 	mode string,
 	selectedFiles []string,
 ) func(bool) {
-	pv, blk, sid, root := args.pv, args.blk, args.sid, args.root
+	st, blk, sid, root := args.st, args.blk, args.sid, args.root
 	totalFiles := len(args.sum.Files)
 	selCount := len(selectedFiles)
 	return func(featureBranch bool) {
-		if pv.wsGitB.wsGitBusy {
+		if st.Commit.GitBusy {
 			return
 		}
-		pv.wsGitB.wsGitBusy = true
-		pv.wsGitB.wsGitErr = ""
+		st.Commit.GitBusy = true
+		st.Commit.GitErr = ""
 		in := kongrpc.FSGitActionInput{
 			Path:          root,
 			Action:        mode,
-			Message:       strings.TrimSpace(pv.wsGitB.wsGitMsg),
-			PRTitle:       strings.TrimSpace(pv.wsGitB.wsPRTitle),
-			PRBase:        strings.TrimSpace(pv.wsGitB.wsPRBase),
-			PRDraft:       pv.wsGitB.wsPRDraft,
+			Message:       strings.TrimSpace(st.Commit.GitMsg),
+			PRTitle:       strings.TrimSpace(st.Commit.PRTitle),
+			PRBase:        strings.TrimSpace(st.Commit.PRBase),
+			PRDraft:       st.Commit.PRDraft,
 			FeatureBranch: featureBranch,
 		}
 		if totalFiles > 0 && selCount < totalFiles {
@@ -52,37 +52,37 @@ func (a *app) buildThreadDetailsCommitRunner(
 		} else {
 			in.StageAll = true
 		}
-		a.execGitActionForServer(sid, in, func(out kongrpc.FSGitActionOutput, err error) {
-			cur := a.agent.panes[blk.ID]
-			if cur == nil {
+		ctrl.host.ExecGitActionForServer(sid, in, func(out kongrpc.FSGitActionOutput, err error) {
+			cur := ctrl.host.PaneState(blk.ID, false)
+			if !cur.Valid() {
 				return
 			}
-			cur.wsGitB.wsGitBusy = false
+			cur.Commit.GitBusy = false
 			if err != nil {
-				cur.wsGitB.wsGitErr = err.Error()
+				cur.Commit.GitErr = err.Error()
 			} else {
-				cur.wsGitB.wsGitErr = ""
-				cur.wsGitB.wsGitMsg = ""
-				cur.wsGitB.wsGitMsgDirty = false
-				cur.wsGitB.wsPRTitle = ""
-				cur.tdLayout.tdCommitExcluded = nil
-				cur.tdLayout.tdCommitEditFiles = false
-				cur.tdLayout.tdCommitDialogOpen = false
-				cur.wsGitA.workspacePopoverOpen = false
-				a.toastGitActionSuccess(out, a.msg())
+				cur.Commit.GitErr = ""
+				cur.Commit.GitMsg = ""
+				cur.Commit.GitMsgDirty = false
+				cur.Commit.PRTitle = ""
+				cur.Layout.CommitExcluded = nil
+				cur.Layout.CommitEditFiles = false
+				cur.Layout.CommitDialogOpen = false
+				cur.Branch.WorkspacePopoverOpen = false
+				ctrl.host.ToastGitActionSuccess(out, ctrl.host.Messages())
 			}
-			a.invalidateAllWindows()
+			ctrl.host.InvalidateAllWindows()
 		})
 	}
 }
 
-func (a *app) renderThreadDetailsCommitFilesSection(
+func (ctrl *Controller) renderCommitFilesSection(
 	c *ui.Context,
-	args threadDetailsCommitModalArgs,
+	args commitModalArgs,
 	selectedFiles []string,
 ) {
 	p, tones, surf, tx := args.p, args.tones, args.surf, args.tx
-	blk, pv, sum := args.blk, args.pv, args.sum
+	blk, st, sum := args.blk, args.st, args.sum
 	totalFiles := len(sum.Files)
 	selCount := len(selectedFiles)
 	if totalFiles == 0 {
@@ -91,11 +91,11 @@ func (a *app) renderThreadDetailsCommitFilesSection(
 	ui.Column(c.Key("td-commit-files-sec-" + blk.ID)).FillWidth().Gap(6).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
 			ui.Text(c, tx.TdCommitFilesHeader(selCount, totalFiles)).FontSize(12).FontWeight(600).TextColor(p.Text).SingleLine()
-			if !pv.tdLayout.tdCommitEditFiles && selCount == totalFiles {
+			if !st.Layout.CommitEditFiles && selCount == totalFiles {
 				ui.Text(c, "· "+tx.TdCommitAllFilesIncluded()).FontSize(11.5).TextColor(tones.Tertiary).SingleLine()
 			}
 			ui.Box(c).Grow(1)
-			if pv.tdLayout.tdCommitEditFiles {
+			if st.Layout.CommitEditFiles {
 				allBtn := ui.ButtonBase(c.Key("td-commit-selall-"+blk.ID)).Height(22).Padding(0, 6).Radius(5).Center().
 					Label(tx.TdCommitSelectAll())
 				if allBtn.Hovered() {
@@ -104,7 +104,7 @@ func (a *app) renderThreadDetailsCommitFilesSection(
 				allBtn.Children(func() {
 					ui.Text(c, tx.TdCommitSelectAll()).FontSize(11).TextColor(p.Accent).SingleLine()
 				})
-				allBtn.OnClick(func() { pv.tdLayout.tdCommitExcluded = nil })
+				allBtn.OnClick(func() { st.Layout.CommitExcluded = nil })
 
 				clrBtn := ui.ButtonBase(c.Key("td-commit-clr-"+blk.ID)).Height(22).Padding(0, 6).Radius(5).Center().
 					Label(tx.TdCommitClearSelection())
@@ -115,14 +115,14 @@ func (a *app) renderThreadDetailsCommitFilesSection(
 					ui.Text(c, tx.TdCommitClearSelection()).FontSize(11).TextColor(tones.Secondary).SingleLine()
 				})
 				clrBtn.OnClick(func() {
-					pv.tdLayout.tdCommitExcluded = make(map[string]bool, totalFiles)
+					st.Layout.CommitExcluded = make(map[string]bool, totalFiles)
 					for _, f := range sum.Files {
-						pv.tdLayout.tdCommitExcluded[f.Path] = true
+						st.Layout.CommitExcluded[f.Path] = true
 					}
 				})
 			}
 			editLbl := tx.TdCommitEditFiles()
-			if pv.tdLayout.tdCommitEditFiles {
+			if st.Layout.CommitEditFiles {
 				editLbl = tx.TdCommitDoneFiles()
 			}
 			editBtn := ui.ButtonBase(c.Key("td-commit-edit-files-"+blk.ID)).Height(22).Padding(0, 8).Radius(5).Center().
@@ -131,19 +131,19 @@ func (a *app) renderThreadDetailsCommitFilesSection(
 				ui.Text(c, editLbl).FontSize(11).FontWeight(500).TextColor(p.Text).SingleLine()
 			})
 			editBtn.OnClick(func() {
-				pv.tdLayout.tdCommitEditFiles = !pv.tdLayout.tdCommitEditFiles
+				st.Layout.CommitEditFiles = !st.Layout.CommitEditFiles
 			})
 		})
 
-		if pv.tdLayout.tdCommitEditFiles {
+		if st.Layout.CommitEditFiles {
 			ui.Scroll(c.Key("td-commit-files-list-"+blk.ID)).FillWidth().MaxHeight(156).
-				TrackScroll(&pv.tdLayout.tdCommitFilesScroll).ScrollbarAxes(false, true).
+				TrackScroll(&st.Layout.CommitFilesScroll).ScrollbarAxes(false, true).
 				Radius(8).Background(surf.SegmentTrackBg.Alpha(0.55)).Border(0.5, surf.PopoverBorder.Alpha(0.65)).
 				Children(func() {
 					ui.Column(c).FillWidth().Padding(4).Gap(2).Children(func() {
 						for i, f := range sum.Files {
 							fileItem := f
-							included := pv.tdLayout.tdCommitExcluded == nil || !pv.tdLayout.tdCommitExcluded[fileItem.Path]
+							included := st.Layout.CommitExcluded == nil || !st.Layout.CommitExcluded[fileItem.Path]
 							row := ui.ButtonBase(c.Key("td-commit-file-"+blk.ID+"-"+strconv.Itoa(i))).
 								FillWidth().Height(26).Padding(0, 8).Radius(6).Gap(7).AlignItems(ui.Center).
 								Label(fileItem.Path).AccessSelected(included)
@@ -157,7 +157,7 @@ func (a *app) renderThreadDetailsCommitFilesSection(
 								} else {
 									chk.Border(1, surf.PopoverBorder)
 								}
-								ui.Text(c, fileItem.Path).Font(a.monoFontFamily()).FontSize(11.5).TextColor(p.Text).
+								ui.Text(c, fileItem.Path).Font(ctrl.host.MonoFontFamily()).FontSize(11.5).TextColor(p.Text).
 									SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 								if fileItem.Additions > 0 {
 									ui.Text(c, "+"+kit.FormatGitStatCount(fileItem.Additions)).FontSize(10.5).TextColor(p.Success).FontFeatures("tnum").SingleLine().Shrink(0)
@@ -167,13 +167,13 @@ func (a *app) renderThreadDetailsCommitFilesSection(
 								}
 							})
 							row.OnClick(func() {
-								if pv.tdLayout.tdCommitExcluded == nil {
-									pv.tdLayout.tdCommitExcluded = make(map[string]bool)
+								if st.Layout.CommitExcluded == nil {
+									st.Layout.CommitExcluded = make(map[string]bool)
 								}
-								if pv.tdLayout.tdCommitExcluded[fileItem.Path] {
-									delete(pv.tdLayout.tdCommitExcluded, fileItem.Path)
+								if st.Layout.CommitExcluded[fileItem.Path] {
+									delete(st.Layout.CommitExcluded, fileItem.Path)
 								} else {
-									pv.tdLayout.tdCommitExcluded[fileItem.Path] = true
+									st.Layout.CommitExcluded[fileItem.Path] = true
 								}
 							})
 						}
@@ -183,14 +183,14 @@ func (a *app) renderThreadDetailsCommitFilesSection(
 	})
 }
 
-func (a *app) renderThreadDetailsCommitMessageAndPR(
+func (ctrl *Controller) renderCommitMessageAndPR(
 	c *ui.Context,
-	args threadDetailsCommitModalArgs,
+	args commitModalArgs,
 	mode string,
 	disableMotion bool,
 ) {
 	t, p, tones, surf, tx := args.t, args.p, args.tones, args.surf, args.tx
-	blk, pv, sum := args.blk, args.pv, args.sum
+	blk, st, sum := args.blk, args.st, args.sum
 	totalFiles := len(sum.Files)
 	ui.Column(c).FillWidth().Gap(5).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(5).Children(func() {
@@ -198,28 +198,28 @@ func (a *app) renderThreadDetailsCommitMessageAndPR(
 			ui.Text(c, tx.TdCommitOptionalBadge()).FontSize(11.5).TextColor(tones.Tertiary).SingleLine()
 			ui.Box(c).Grow(1)
 			genBtn := ui.ButtonBase(c.Key("ws-git-gen-"+blk.ID)).Height(22).Padding(0, 7).Radius(5).Gap(4).
-				AlignItems(ui.Center).Label(tx.WorkspaceGitGenerateMessage()).Disabled(pv.wsGitB.wsGitMsgGenLoading || pv.wsGitB.wsGitBusy || totalFiles == 0)
+				AlignItems(ui.Center).Label(tx.WorkspaceGitGenerateMessage()).Disabled(st.Commit.GitMsgGenLoading || st.Commit.GitBusy || totalFiles == 0)
 			if genBtn.Hovered() {
 				genBtn.Background(surf.RowHover)
 			}
 			genBtn.Children(func() {
-				if pv.wsGitB.wsGitMsgGenLoading {
+				if st.Commit.GitMsgGenLoading {
 					kit.RenderPixelOrbitSpinner(c, 10, t.Dark, p, disableMotion)
 				} else {
-					agentSparkIcon.StandardView(c, p.Accent)
+					ctrl.host.SparkIcon().StandardView(c, p.Accent)
 				}
 				ui.Text(c, tx.WorkspaceGitGenerateMessage()).FontSize(11).FontWeight(500).TextColor(p.Accent).SingleLine()
 			})
 			genBtn.OnClick(func() {
-				pv.wsGitB.wsGitMsgDirty = false
-				a.requestWorkspaceCommitMessage(blk.ID, pv, args.sid, args.root)
+				st.Commit.GitMsgDirty = false
+				ctrl.requestWorkspaceCommitMessage(blk.ID, st, args.sid, args.root)
 			})
 		})
 
 		msgBox := ui.Box(c.Key("ws-git-msg-box-"+blk.ID)).FillWidth().Padding(7, 10).Radius(9)
 		kit.AgentTrayFieldSurface(msgBox, t.Dark, p, tones, false, false)
 		msgBox.Children(func() {
-			in := ui.TextAreaBase(c.Key("ws-git-msg-in-"+blk.ID), &pv.wsGitB.wsGitMsg).
+			in := ui.TextAreaBase(c.Key("ws-git-msg-in-"+blk.ID), &st.Commit.GitMsg).
 				FillWidth().MinWidth(0).Lines(3, 5).
 				FontSize(12.5).TextColor(p.Text).
 				Placeholder(tx.TdCommitLeaveEmptyAuto()).PlaceholderColor(tones.Tertiary).
@@ -228,7 +228,7 @@ func (a *app) renderThreadDetailsCommitMessageAndPR(
 				msgBox.Border(1, surf.ComposerFocusEdge)
 			}
 			in.OnChange(func() {
-				pv.wsGitB.wsGitMsgDirty = true
+				st.Commit.GitMsgDirty = true
 			})
 		})
 	})
@@ -241,7 +241,7 @@ func (a *app) renderThreadDetailsCommitMessageAndPR(
 		prTitleBox := ui.Row(c.Key("ws-pr-title-box-"+blk.ID)).FillWidth().Padding(6, 9).Radius(8).AlignItems(ui.Center)
 		kit.AgentTrayFieldSurface(prTitleBox, t.Dark, p, tones, false, false)
 		prTitleBox.Children(func() {
-			in := ui.TextInputBase(c.Key("ws-pr-title-in-"+blk.ID), &pv.wsGitB.wsPRTitle).FillWidth().MinWidth(0).
+			in := ui.TextInputBase(c.Key("ws-pr-title-in-"+blk.ID), &st.Commit.PRTitle).FillWidth().MinWidth(0).
 				FontSize(12.5).TextColor(p.Text).Placeholder(tx.WorkspaceGitPRTitlePlaceholder()).
 				PlaceholderColor(tones.Tertiary).Label(tx.WorkspaceGitPRTitleLabel())
 			if in.Focused() {
@@ -252,48 +252,48 @@ func (a *app) renderThreadDetailsCommitMessageAndPR(
 			prBaseBox := ui.Row(c.Key("ws-pr-base-box-"+blk.ID)).Grow(1).MinWidth(0).Padding(6, 9).Radius(8).AlignItems(ui.Center)
 			kit.AgentTrayFieldSurface(prBaseBox, t.Dark, p, tones, false, false)
 			prBaseBox.Children(func() {
-				ui.TextInputBase(c.Key("ws-pr-base-in-"+blk.ID), &pv.wsGitB.wsPRBase).FillWidth().MinWidth(0).
+				ui.TextInputBase(c.Key("ws-pr-base-in-"+blk.ID), &st.Commit.PRBase).FillWidth().MinWidth(0).
 					FontSize(12).TextColor(p.Text).Placeholder(sum.DefaultBranch).PlaceholderColor(tones.Tertiary).
 					Label(tx.WorkspaceGitPRBaseLabel())
 			})
 			draftBtn := ui.ButtonBase(c.Key("ws-pr-draft-"+blk.ID)).Height(26).Padding(0, 8).Radius(6).Gap(5).
-				AlignItems(ui.Center).Shrink(0).Label(tx.WorkspaceGitPRDraft()).AccessSelected(pv.wsGitB.wsPRDraft)
+				AlignItems(ui.Center).Shrink(0).Label(tx.WorkspaceGitPRDraft()).AccessSelected(st.Commit.PRDraft)
 			draftBtn.Children(func() {
 				box := ui.Box(c).Size(14, 14).Radius(4).Center()
-				if pv.wsGitB.wsPRDraft {
+				if st.Commit.PRDraft {
 					box.Background(p.Accent).Children(func() { kit.CheckIcon.StandardView(c, p.AccentOnSolid) })
 				} else {
 					box.Border(1, surf.PopoverBorder)
 				}
 				ui.Text(c, tx.WorkspaceGitPRDraft()).FontSize(12).TextColor(tones.Secondary).SingleLine()
 			})
-			draftBtn.OnClick(func() { pv.wsGitB.wsPRDraft = !pv.wsGitB.wsPRDraft })
+			draftBtn.OnClick(func() { st.Commit.PRDraft = !st.Commit.PRDraft })
 		})
 	})
 }
 
-func (a *app) renderThreadDetailsCommitFooter(
+func (ctrl *Controller) renderCommitFooter(
 	c *ui.Context,
-	args threadDetailsCommitModalArgs,
+	args commitModalArgs,
 	mode string,
 	selCount int,
 	runCommitAction func(bool),
 ) {
 	t, p, tones, surf, tx := args.t, args.p, args.tones, args.surf, args.tx
-	blk, pv, sum := args.blk, args.pv, args.sum
-	disableMotion := a.agentMotionDisabled(c)
+	blk, st, sum := args.blk, args.st, args.sum
+	disableMotion := ctrl.host.MotionDisabled(c)
 	totalFiles := len(sum.Files)
 	onDefaultBranch := sum.Branch != "" && sum.DefaultBranch != "" && sum.Branch == sum.DefaultBranch
 
-	if pv.wsGitB.wsGitErr != "" {
+	if st.Commit.GitErr != "" {
 		ui.Row(c).FillWidth().Padding(6, 8).Radius(8).Gap(6).AlignItems(ui.Center).
 			Background(p.DangerContainer.Alpha(0.75)).Children(func() {
 			kit.StatusErrorIcon.StandardView(c, p.Danger).Shrink(0)
-			ui.Text(c, pathfmt.ShortenHomeInText(pv.wsGitB.wsGitErr)).FontSize(11.5).TextColor(p.DangerOnContainer).Grow(1).MinWidth(0).Selectable()
+			ui.Text(c, pathfmt.ShortenHomeInText(st.Commit.GitErr)).FontSize(11.5).TextColor(p.DangerOnContainer).Grow(1).MinWidth(0).Selectable()
 		})
 	}
 
-	canRun := !pv.wsGitB.wsGitBusy
+	canRun := !st.Commit.GitBusy
 	switch mode {
 	case "commit":
 		canRun = canRun && selCount > 0
@@ -307,10 +307,10 @@ func (a *app) renderThreadDetailsCommitFooter(
 		cancelBtn := kit.AgentReqGhostButton(c, kit.AgentReqButtonOpts{
 			Palette: p, Surface: surf,
 			Key: "ws-git-cancel-" + blk.ID, Label: tx.AgentReqCancel(),
-			Disabled: pv.wsGitB.wsGitBusy, DisableMotion: disableMotion,
+			Disabled: st.Commit.GitBusy, DisableMotion: disableMotion,
 			OnClick: func() {
-				pv.wsGitB.wsGitErr = ""
-				pv.tdLayout.tdCommitDialogOpen = false
+				st.Commit.GitErr = ""
+				st.Layout.CommitDialogOpen = false
 			},
 		})
 		cancelBtn.Children(func() {
@@ -329,8 +329,8 @@ func (a *app) renderThreadDetailsCommitFooter(
 			})
 		}
 
-		submitLbl := a.gitActionLabel(tx, mode)
-		if pv.wsGitB.wsGitBusy {
+		submitLbl := GitActionLabel(tx, mode)
+		if st.Commit.GitBusy {
 			submitLbl = tx.WorkspaceGitRunning()
 		}
 		submitBtn := kit.AgentReqActionButton(c, kit.AgentReqButtonOpts{
@@ -340,7 +340,7 @@ func (a *app) renderThreadDetailsCommitFooter(
 			OnClick: func() { runCommitAction(false) },
 		})
 		submitBtn.Children(func() {
-			if pv.wsGitB.wsGitBusy {
+			if st.Commit.GitBusy {
 				kit.RenderPixelOrbitSpinner(c, 11, t.Dark, p, disableMotion)
 			}
 			ui.Text(c, submitLbl).FontSize(12).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()

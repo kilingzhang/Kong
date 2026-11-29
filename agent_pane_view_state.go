@@ -6,9 +6,9 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/citation"
 	"kong/internal/client/agentchat"
-	"kong/internal/kongrpc"
 	approvalsui "kong/internal/ui/chat/approvals"
 	"kong/internal/ui/kit"
+	threaddetails "kong/internal/ui/threaddetails"
 	"kong/locales"
 	"slices"
 	"strings"
@@ -260,59 +260,30 @@ func agentRecordAnsweredUserInput(sv *agentSessionView, req agentproto.PendingRe
 	sv.contentSeq++
 }
 
-type paneWorkspaceBranchState struct {
-	workspacePopoverOpen     bool
-	workspacePopoverOpenedAt time.Time
-	workspacePopoverView     string // "", "env", "open_in", "script_form", "branches", "git_menu", "git_action"
-	wsEnvQuery               string
-	wsBranchQuery            string
-	wsBranches               []kongrpc.FSGitBranchItem
-	wsBranchesLoading        bool
-	wsBranchesErr            string
-	wsBranchesRoot           string
-	wsCheckoutBusy           bool
-	wsBranchHold             string
-	wsBranchHoldUntil        time.Time
-	wsScriptEditID           string
-	wsScriptName             string
-	wsScriptCmd              string
-	wsScriptErr              string
-	wsScriptBusy             bool
+type (
+	paneWorkspaceBranchState = threaddetails.BranchState
+	paneWorkspaceCommitState = threaddetails.CommitState
+	paneDetailsMenuAState    = threaddetails.MenusAState
+	paneDetailsMenuBState    = threaddetails.MenusBState
+	paneDetailsLayoutState   = threaddetails.LayoutState
+	chatCanvasLane           = threaddetails.ChatCanvasLane
+)
+
+func (pv *agentPaneView) tdState() threaddetails.PaneState {
+	if pv == nil {
+		return threaddetails.PaneState{}
+	}
+	return threaddetails.PaneState{
+		Branch: &pv.wsGitA,
+		Commit: &pv.wsGitB,
+		MenusA: &pv.tdMenusA,
+		MenusB: &pv.tdMenusB,
+		Layout: &pv.tdLayout,
+	}
 }
 
-type paneWorkspaceCommitState struct {
-	wsGitActionMode    string // "commit_push", "commit", "create_pr"
-	wsGitMsg           string
-	wsGitMsgDirty      bool
-	wsGitMsgGenLoading bool
-	wsGitMsgGenKey     string
-	wsGitStageAll      bool
-	wsPRTitle          string
-	wsPRBase           string
-	wsPRDraft          bool
-	wsGitBusy          bool
-	wsGitErr           string
-}
-
-type paneDetailsMenuAState struct {
-	tdOpenMenu           string // "", "env", "open_in", "scripts", "branch", "git_actions", "visibility"
-	tdEnvMenuOpen        bool
-	tdOpenInMenuOpen     bool
-	tdScriptsMenuOpen    bool
-	tdBranchMenuOpen     bool
-	tdGitActionsMenuOpen bool
-	tdVisibilityMenuOpen bool
-}
-
-type paneDetailsMenuBState struct {
-	tdStartFromRemote           bool
-	tdScriptModalOpen           bool
-	tdScriptIcon                string
-	tdScriptDeleteConfirm       bool
-	tdScriptRunOnWorktreeCreate bool
-	tdScriptAsync               bool
-	tdPrevAgentsExpanded        bool
-}
+func (pv *agentPaneView) closeAllTDMenus() { pv.tdState().CloseAllMenus() }
+func (pv *agentPaneView) anyTDMenuOpen() bool { return pv.tdState().AnyMenuOpen() }
 
 type paneWorktreePickerState struct {
 	wtMode             string
@@ -328,28 +299,6 @@ type paneWorktreePickerState struct {
 	wtReposMenuOpen    bool
 	wtCompactNarrow    bool
 	wtSetupDetailsOpen bool
-}
-
-type paneDetailsLayoutState struct {
-	tdCommitDialogOpen      bool
-	tdCommitEditFiles       bool
-	tdCommitExcluded        map[string]bool
-	tdCardScroll            ui.ScrollState
-	tdCommitFilesScroll     ui.ScrollState
-	tdBranchScroll          ui.ScrollState
-	chatPaneBounds          ui.Rect
-	tdCardCoreKey           string
-	tdCardCoreFullH         float32
-	tdCardCoreCompactH      float32
-	tdLineageSessionID      string
-	tdActiveVisibleCount    int
-	tdPrevVisibleCount      int
-	tdSideChatsVisibleCount int
-	tdActiveScroll          ui.ScrollState
-	tdPrevScroll            ui.ScrollState
-	tdSideChatsScroll       ui.ScrollState
-	tdWorkflowExpanded      map[string]bool
-	tdWorkflowPhaseOpen     map[string]bool
 }
 
 type paneMarkdownLayoutCache struct {

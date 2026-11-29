@@ -18,6 +18,7 @@ import (
 	translationui "kong/internal/ui/chat/translation"
 	"kong/internal/ui/chat/wireinspector"
 	"kong/internal/ui/kit"
+	threaddetails "kong/internal/ui/threaddetails"
 	"kong/locales"
 )
 
@@ -415,13 +416,13 @@ func (h *gitPanelHost) RenderSummaryActionButton(c *ui.Context, p kit.Palette, s
 		return
 	}
 	actMode := prefs.NormalizeDefaultGitAction(h.a.prefs.Interface.DefaultGitAction)
-	actLabel := h.a.gitActionLabel(tx, actMode)
+	actLabel := threaddetails.GitActionLabel(tx, actMode)
 	actBtn := kit.AgentReqGhostButton(c, kit.AgentReqButtonOpts{
 		Palette: p, Surface: surf,
 		Key: "changes-commit-" + blk.ID, Label: actLabel,
 		DisableMotion: disableMotion,
 		OnClick: func() {
-			h.a.openAgentWorkspaceGitAction(c, ownerChat.ID, actMode)
+			h.a.threadDetails().OpenWorkspaceGitAction(c, ownerChat.ID, actMode)
 		},
 	})
 	actBtn.Padding(0, 8).Background(p.AccentContainer).Children(func() {
@@ -728,7 +729,7 @@ func (h *approvalsHost) HasBlockingPopover(blockID string) bool {
 		return true
 	}
 	pv := h.a.agent.panes[blockID]
-	return pv != nil && (pv.pickerUI.modelPickerOpen || pv.reqDeck.contextPopoverOpen || pv.reqDeck.creationPopoverOpen || pv.wsGitA.workspacePopoverOpen)
+	return pv != nil && (pv.pickerUI.modelPickerOpen || pv.reqDeck.contextPopoverOpen || pv.reqDeck.creationPopoverOpen || pv.wsGitA.WorkspacePopoverOpen)
 }
 func (h *approvalsHost) HasComposerDraftOrTrigger(blockID string) bool {
 	if h.a == nil {

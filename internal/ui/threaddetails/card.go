@@ -1,0 +1,327 @@
+package threaddetails
+
+import (
+	"fmt"
+	"kong/internal/agentproto"
+	"kong/internal/client/prefs"
+	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
+	"math"
+
+	"github.com/egoist/mygo/ui"
+)
+
+type cardVisFlags struct {
+	runContext bool
+	openIn     bool
+	scripts    bool
+	branch     bool
+	gitActions bool
+	diff       bool
+}
+
+type cardExtraVisFlags struct {
+	servers       bool
+	automations   bool
+	lineage       bool
+	sideChats     bool
+	usageLimits   bool
+	contextWindow bool
+}
+
+type cardDataFlags struct {
+	hasProj       bool
+	sumLoading    bool
+	hasSession    bool
+	hasParentSess bool
+	canCreateChat bool
+}
+
+type cardSectionFlags struct {
+	sec1Visible bool
+	sec2Visible bool
+	anyVisible  bool
+}
+
+type cardLayoutState struct {
+	surf            kit.AgentSurfaceSpec
+	tones           kit.AgentTones
+	sid             string
+	root            string
+	proj            agentproto.Project
+	sum             kongrpc.FSGitSummaryOutput
+	sess            agentproto.Session
+	sv              SessionViewInfo
+	servers         []LocalDevServerEntry
+	orcState        *agentproto.OrchestratorState
+	goalState       *agentproto.GoalState
+	schedSrvID      string
+	boundSchedTasks []agentproto.ScheduledTask
+	schedTZ         string
+	parentSess      agentproto.Session
+	childSubagents  []agentproto.Session
+	sideChats       []agentproto.Session
+	vis             cardVisFlags
+	extraVis        cardExtraVisFlags
+	dataFlags       cardDataFlags
+	secFlags        cardSectionFlags
+}
+
+func (ctrl *Controller) prepareCardLayout(args cardArgs) cardLayoutState {
+	t, p, tx, blk, st, density := args.t, args.p, args.tx, args.blk, args.st, args.density
+	out := cardLayoutState{
+		surf:  ctrl.host.AgentSurfaces(t, p),
+		tones: ctrl.host.AgentChatTones(t, p),
+	}
+	out.sid, out.root, out.proj, out.dataFlags.hasProj = ctrl.host.BlockEffectiveServerAndRoot(blk.ID)
+	canOpenShell := ctrl.host.CanOpenInLocalHostShell(out.sid)
+	if out.dataFlags.hasProj && out.root != "" {
+		out.sum, out.dataFlags.sumLoading, _ = ctrl.host.GitSummaryForServer(out.sid, out.root, "HEAD", false)
+	}
+	out.sess, out.dataFlags.hasSession = ctrl.host.FindSession(blk.SessionID)
+	if out.dataFlags.hasSession {
+		out.sv = ctrl.host.SessionViewInfo(out.sess.ID)
+	}
+	if st.Layout.LineageSessionID != out.sess.ID {
+		st.Layout.LineageSessionID = out.sess.ID
+		st.MenusB.PrevAgentsExpanded = false
+		st.Layout.ActiveVisibleCount = LineageInitialCount
+		st.Layout.PrevVisibleCount = LineageInitialCount
+		st.Layout.SideChatsVisibleCount = LineageInitialCount
+		st.Layout.ActiveScroll.Y = 0
+		st.Layout.PrevScroll.Y = 0
+		st.Layout.SideChatsScroll.Y = 0
+		st.Layout.WorkflowExpanded = nil
+		st.Layout.WorkflowPhaseOpen = nil
+	}
+
+	rawRunContext := ctrl.host.IsItemVisible("runContext")
+	rawOpenIn := ctrl.host.IsItemVisible("openIn") && out.dataFlags.hasProj && out.root != "" && canOpenShell
+	rawScripts := ctrl.host.IsItemVisible("scripts") && out.dataFlags.hasProj && out.root != ""
+	rawBranch := ctrl.host.IsItemVisible("branch") && out.dataFlags.hasProj && out.root != ""
+	rawGitActions := ctrl.host.IsItemVisible("gitActions") && out.dataFlags.hasProj && out.root != "" && out.sum.IsRepo
+	rawDiff := ctrl.host.IsItemVisible("diff") && out.dataFlags.hasProj && out.root != "" && out.sum.IsRepo
+
+	out.vis.runContext = density == DensityFull && rawRunContext
+	out.vis.openIn = density != DensityEssential && rawOpenIn
+	out.vis.scripts = rawScripts
+	out.vis.branch = rawBranch
+	out.vis.gitActions = rawGitActions
+	out.vis.diff = rawDiff
+
+	if density == DensityFull && ctrl.host.IsItemVisible("servers") && out.dataFlags.hasProj && out.root != "" {
+		out.servers = ctrl.CachedLocalDevServers(blk.ID)
+	}
+	out.extraVis.servers = density == DensityFull && ctrl.host.IsItemVisible("servers") && len(out.servers) > 0
+
+	if density == DensityFull && out.dataFlags.hasSession {
+		if out.sv.Orchestrator != nil && out.sv.Orchestrator.Enabled {
+			out.orcState = out.sv.Orchestrator
+		} else if out.sess.Schedulers.Orchestrator != nil && out.sess.Schedulers.Orchestrator.Enabled {
+			out.orcState = out.sess.Schedulers.Orchestrator
+		}
+		if out.sess.Schedulers.Goal != nil && out.sess.Schedulers.Goal.Status == "active" {
+			out.goalState = out.sess.Schedulers.Goal
+		}
+		if ctrl.host.IsItemVisible("automations") {
+			out.schedSrvID, out.boundSchedTasks, out.schedTZ = ctrl.host.ScheduledTasksForSession(out.sess.ID)
+		}
+		if out.sess.Lineage.ParentSessionID != "" {
+			out.parentSess, out.dataFlags.hasParentSess = ctrl.host.FindSession(out.sess.Lineage.ParentSessionID)
+		}
+		out.childSubagents = ctrl.host.SubagentsFor(out.sess.ID)
+		out.sideChats = ctrl.host.SideChatsFor(out.sess.ID)
+		out.dataFlags.canCreateChat = ctrl.host.SideChatDisabledReason(tx, blk.ID) == ""
+	}
+	out.extraVis.automations = density == DensityFull && ctrl.host.IsItemVisible("automations") && (out.orcState != nil || out.goalState != nil || len(out.boundSchedTasks) > 0)
+	out.extraVis.lineage = density == DensityFull && ctrl.host.IsItemVisible("lineage") && (out.dataFlags.hasParentSess || len(out.childSubagents) > 0)
+	out.extraVis.sideChats = density == DensityFull && ctrl.host.IsItemVisible("sideChats") && out.dataFlags.hasSession && (len(out.sideChats) > 0 || out.dataFlags.canCreateChat)
+	out.extraVis.usageLimits = ctrl.host.IsItemVisible("usageLimits")
+	if out.extraVis.usageLimits {
+		ctrl.host.FetchUsageLimits(false)
+	}
+	out.extraVis.contextWindow = ctrl.host.IsItemVisible("contextWindow")
+
+	// Reset cached core density heights when the visible static item set changes.
+	coreKey := fmt.Sprintf("%s:%t%t%t%t%t%t%t%t", out.sess.ID, rawRunContext, rawOpenIn, rawScripts, rawBranch, rawGitActions, rawDiff, out.extraVis.usageLimits, out.extraVis.contextWindow)
+	if st.Layout.CardCoreKey != coreKey {
+		st.Layout.CardCoreKey = coreKey
+		st.Layout.CardCoreFullH = 0
+		st.Layout.CardCoreCompactH = 0
+	}
+
+	out.secFlags.sec1Visible = out.vis.runContext || out.vis.openIn || out.vis.scripts
+	out.secFlags.sec2Visible = out.vis.branch || out.vis.gitActions || out.vis.diff
+	out.secFlags.anyVisible = out.secFlags.sec1Visible || out.secFlags.sec2Visible || out.extraVis.servers || out.extraVis.automations || out.extraVis.lineage || out.extraVis.sideChats || out.extraVis.usageLimits || out.extraVis.contextWindow
+	return out
+}
+
+func (ctrl *Controller) renderCardBody(c *ui.Context, args cardArgs) {
+	t, p, tx, blk, st, density, inSheet := args.t, args.p, args.tx, args.blk, args.st, args.density, args.inSheet
+	layout := ctrl.prepareCardLayout(args)
+	cArgs := ctrlArgs{
+		t: t, p: p, tones: layout.tones, surf: layout.surf, tx: tx, blk: blk, st: st,
+		sid: layout.sid, root: layout.root, proj: layout.proj, hasProj: layout.dataFlags.hasProj,
+		sum: layout.sum, sumLoading: layout.dataFlags.sumLoading, fileScripts: layout.sum.FileScripts,
+	}
+
+	var totalCardH float32
+	var dynamicListsH float32
+	trackDynamic := func(el ui.Element) {
+		el.Draw(func(_ *ui.Painter, r ui.Rect) {
+			dynamicListsH += r.H
+		})
+	}
+
+	rootCol := ui.Column(c.Key("td-card-sections-" + blk.ID)).FillWidth()
+	rootCol.DrawOver(func(_ *ui.Painter, r ui.Rect) {
+		totalCardH = r.H
+		fittingH := max(0, totalCardH-dynamicListsH)
+		if density == DensityFull {
+			if math.Abs(float64(st.Layout.CardCoreFullH-fittingH)) > 1 {
+				st.Layout.CardCoreFullH = fittingH
+			}
+		} else if density == DensityCompact {
+			if math.Abs(float64(st.Layout.CardCoreCompactH-fittingH)) > 1 {
+				st.Layout.CardCoreCompactH = fittingH
+			}
+		}
+	})
+	rootCol.Children(func() {
+		sectionIndex := 0
+		beginSectionWithSep := func(key string, separated bool) ui.Element {
+			if sectionIndex > 0 && separated {
+				ui.Box(c).FillWidth().Height(0.5).Background(layout.surf.PopoverBorder.Alpha(0.6))
+			}
+			sectionIndex++
+			return ui.Column(c.Key(key)).FillWidth().Padding(8, 8, 10, 8).Gap(2)
+		}
+		beginSection := func(key string) ui.Element {
+			return beginSectionWithSep(key, true)
+		}
+
+		if !layout.secFlags.anyVisible {
+			sec := beginSection("td-sec-empty-" + blk.ID)
+			sec.Children(func() {
+				chooseBtn := ui.ButtonBase(c.Key("td-choose-vis-" + blk.ID)).FillWidth().Label(tx.TdChooseWhatToShow())
+				ctrl.styleRow(c, chooseBtn, p, layout.surf, st.MenusA.VisibilityMenuOpen, false)
+				chooseBtn.Children(func() {
+					kit.TdSlidersIcon.StandardView(c, layout.tones.Secondary).Shrink(0)
+					ui.Text(c, tx.TdChooseWhatToShow()).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1)
+					kit.WSChevronDownIcon.StandardView(c, layout.tones.Tertiary).Shrink(0)
+				})
+				chooseBtn.OnClick(func() {
+					next := !st.MenusA.VisibilityMenuOpen
+					st.CloseAllMenus()
+					st.MenusA.VisibilityMenuOpen = next
+				})
+				if st.MenusA.VisibilityMenuOpen {
+					ctrl.renderVisibilityPopover(c, cArgs, chooseBtn)
+				}
+			})
+			return
+		}
+
+		if layout.secFlags.sec1Visible {
+			sec := beginSection("td-sec-workspace-" + blk.ID)
+			sec.Children(func() {
+				if layout.vis.runContext {
+					ctrl.renderRunContextRow(c, cArgs)
+				}
+				if layout.vis.openIn {
+					ctrl.renderOpenInRow(c, cArgs)
+				}
+				if layout.vis.scripts {
+					ctrl.renderScriptsRow(c, cArgs)
+				}
+			})
+		}
+
+		if layout.secFlags.sec2Visible {
+			sec := beginSectionWithSep("td-sec-git-"+blk.ID, density == DensityFull)
+			sec.Children(func() {
+				if layout.vis.branch {
+					ctrl.renderBranchRow(c, cArgs)
+				}
+				if layout.vis.gitActions {
+					ctrl.renderGitActionsRow(c, cArgs)
+				}
+				if layout.vis.diff {
+					ctrl.renderDiffRow(c, cArgs)
+				}
+			})
+		}
+
+		tc := &cardRenderCtx{
+			p: p, tones: layout.tones, surf: layout.surf, tx: tx,
+			blk: blk, st: st, sv: layout.sv, sess: layout.sess, sid: layout.sid,
+			inSheet:      inSheet,
+			beginSection: beginSection,
+			trackDynamic: trackDynamic,
+		}
+		if layout.extraVis.servers {
+			ctrl.renderServersSection(c, tc, layout.servers)
+		}
+		if layout.extraVis.automations {
+			ctrl.renderAutomationsSection(c, tc, automationsInput{
+				orcState: layout.orcState, goalState: layout.goalState,
+				schedSrvID: layout.schedSrvID, schedTZ: layout.schedTZ, boundSchedTasks: layout.boundSchedTasks,
+			})
+		}
+		if layout.extraVis.lineage {
+			ctrl.renderLineageSection(c, tc, layout.parentSess, layout.dataFlags.hasParentSess, layout.childSubagents)
+		}
+		if layout.extraVis.sideChats {
+			ctrl.renderSideChatsSection(c, tc, layout.sideChats, layout.dataFlags.canCreateChat)
+		}
+		if layout.extraVis.usageLimits || layout.extraVis.contextWindow {
+			ctrl.renderUsageAndContextSections(c, tc, layout.extraVis.usageLimits, layout.extraVis.contextWindow)
+		}
+	})
+}
+
+func (ctrl *Controller) renderVisibilityPopover(c *ui.Context, args ctrlArgs, anchor ui.Element) {
+	p, tones, surf, tx, blk, st := args.p, args.tones, args.surf, args.tx, args.blk, args.st
+	kit.AnchoredPopover(c, "td-vis-pop-"+blk.ID, anchor, &st.MenusA.VisibilityMenuOpen, 240, surf, func() {
+		ui.Column(c).FillWidth().Gap(2).Children(func() {
+			ui.Text(c, tx.TdShowInThreadDetails()).FontSize(11).FontWeight(600).TextColor(tones.Tertiary).Padding(4, 8)
+			visRowH := ctrl.host.TouchControlSize(c, 28)
+			for _, spec := range prefs.AllThreadDetailsItemSpecs {
+				itemID := spec.ID
+				vis := ctrl.host.IsItemVisible(itemID)
+				lbl := ItemLabel(tx, itemID)
+				row := ui.ButtonBase(c.Key("td-vis-chk-"+blk.ID+"-"+itemID)).
+					FillWidth().Height(visRowH).Padding(0, 8).Radius(6).Gap(8).AlignItems(ui.Center).
+					Label(lbl).AccessSelected(vis)
+				if row.Hovered() {
+					row.Background(surf.RowHover)
+				}
+				row.Children(func() {
+					chk := ui.Box(c).Size(14, 14).Radius(4).Center().Shrink(0)
+					if vis {
+						chk.Background(p.Accent).Children(func() { kit.CheckIcon.StandardView(c, p.AccentOnSolid) })
+					} else {
+						chk.Border(1, surf.PopoverBorder)
+					}
+					ui.Text(c, lbl).FontSize(12.5).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1)
+				})
+				row.OnClick(func() {
+					ctrl.host.SetItemVisible(itemID, !vis)
+				})
+			}
+			ui.Box(c).FillWidth().Height(0.5).Margin(4, 0).Background(surf.PopoverBorder)
+			resetBtn := ui.ButtonBase(c.Key("td-vis-reset-"+blk.ID)).
+				FillWidth().Height(visRowH).Padding(0, 8).Radius(6).AlignItems(ui.Center).
+				Label(tx.TdResetToDefault()).Disabled(ctrl.host.IsDefaultVisibility())
+			if resetBtn.Hovered() {
+				resetBtn.Background(surf.RowHover)
+			}
+			resetBtn.Children(func() {
+				ui.Text(c, tx.TdResetToDefault()).FontSize(12).TextColor(tones.Secondary).SingleLine()
+			})
+			resetBtn.OnClick(func() {
+				ctrl.host.ResetVisibility()
+			})
+		})
+	})
+}

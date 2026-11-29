@@ -421,7 +421,7 @@ func (a *app) renderAgentComposer(c *ui.Context, args agentComposerPaneArgs) {
 			}
 		}
 	}
-	lane := a.resolveAgentChatLane(c, blk, pv, paneW, sidePad, colMaxW)
+	lane := a.threadDetails().ResolveChatLane(c, tdBlockRef(blk), pv.tdState(), paneW, sidePad, colMaxW)
 	sideChatWidth := float32(0)
 	if sess.IsSideChat() && a.isDesktopPlatform() && !a.viewport.DockedComposer {
 		sideChatWidth = lane.Width

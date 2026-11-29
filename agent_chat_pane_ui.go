@@ -8,6 +8,7 @@ import (
 	translationui "kong/internal/ui/chat/translation"
 	extensionsui "kong/internal/ui/extensions"
 	"kong/internal/ui/kit" 
+	threaddetails "kong/internal/ui/threaddetails"
 	"math"
 	"strings"
 )
@@ -20,7 +21,7 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m 
 
 	root := ui.Column(c.Key("chat-root-" + blk.ID)).Grow(1).MinHeight(0).MinWidth(0)
 	root.Draw(func(_ *ui.Painter, r ui.Rect) {
-		pv.tdLayout.chatPaneBounds = r
+		pv.tdLayout.ChatPaneBounds = r
 	})
 
 	root.Children(func() {
@@ -28,7 +29,7 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m 
 			_, _, inact, _ := a.mainSurfaces(t, p)
 			defer kit.RenderInactivePaneFadeScrim(c, t.Dark, p, inact, a.prefs.Interface.Tint)
 		}
-		defer a.renderResidentThreadDetailsOverlay(c, t, p, tx, blk, pv, paneW)
+		defer a.threadDetails().RenderResidentOverlay(c, threaddetails.ResidentOverlayArgs{Theme: t, Palette: p, Tx: tx, Block: tdBlockRef(blk), PaneW: paneW})
 		a.reconcilePaneProjectPicker(blk)
 		rc := &chatPaneRenderCtx{
 			t: t, p: p, m: m, tx: tx, tones: tones,
@@ -66,7 +67,7 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m 
 		colMaxW := a.agentChatColumnMaxWidth(paneW)
 		a.resetTurnHeightCacheIfMetricsChanged(c, pv, colMaxW)
 		sidePad := float32(16)
-		lane := a.resolveAgentChatLane(c, blk, pv, paneW, sidePad, colMaxW)
+		lane := a.threadDetails().ResolveChatLane(c, tdBlockRef(blk), pv.tdState(), paneW, sidePad, colMaxW)
 		rc.sv = sv
 		rc.sess = sess
 		rc.proj = proj

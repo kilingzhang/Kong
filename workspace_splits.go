@@ -300,7 +300,7 @@ func (a *app) refreshGitStateAfterTurn(sessionID string) {
 	a.gitPanel().InvalidateRepo(sid, cleanRoot)
 	if a.layout != nil {
 		for blockID, pv := range a.agent.panes {
-			if pv == nil || (!pv.wsGitA.workspacePopoverOpen && !a.prefs.Interface.ThreadDetailsOpen) {
+			if pv == nil || (!pv.wsGitA.WorkspacePopoverOpen && !a.prefs.Interface.ThreadDetailsOpen) {
 				continue
 			}
 			blk := a.layout.Blocks[blockID]

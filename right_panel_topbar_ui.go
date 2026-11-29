@@ -48,16 +48,16 @@ func (a *app) bindRightPanelWindowShortcuts(c *ui.Context, rc *rightPanelRenderC
 	rpOverlaysBlocked := a.agent.paletteNav.paletteOpen || a.shell().Screensaver.Open || a.shell().Onboarding.Open || a.usage.Open || a.settings.Window.InWindowOpen || a.agent.sidebarSearch.projectFilterOpen
 	if ownerChat != nil {
 		if chatPV := a.agent.panes[ownerChat.ID]; chatPV != nil {
-			if chatPV.compFocus.composerFocused || chatPV.tdLayout.tdCommitDialogOpen || chatPV.tdMenusB.tdScriptModalOpen || chatPV.anyTDMenuOpen() {
+			if chatPV.compFocus.composerFocused || chatPV.tdLayout.CommitDialogOpen || chatPV.tdMenusB.ScriptModalOpen || chatPV.anyTDMenuOpen() {
 				typingActive = true
 			}
-			if chatPV.pickerUI.modelPickerOpen || chatPV.wsGitA.workspacePopoverOpen || chatPV.tdLayout.tdCommitDialogOpen || chatPV.tdMenusB.tdScriptModalOpen || chatPV.anyTDMenuOpen() {
+			if chatPV.pickerUI.modelPickerOpen || chatPV.wsGitA.WorkspacePopoverOpen || chatPV.tdLayout.CommitDialogOpen || chatPV.tdMenusB.ScriptModalOpen || chatPV.anyTDMenuOpen() {
 				rpOverlaysBlocked = true
 			}
 		}
 	}
 	if activeSC := a.activeRightPanelSideChatBlock(blk); activeSC != nil {
-		if scPV := a.agent.panes[activeSC.ID]; scPV != nil && (scPV.pickerUI.modelPickerOpen || scPV.wsGitA.workspacePopoverOpen || scPV.triggerUI.composerTriggerKind != "") {
+		if scPV := a.agent.panes[activeSC.ID]; scPV != nil && (scPV.pickerUI.modelPickerOpen || scPV.wsGitA.WorkspacePopoverOpen || scPV.triggerUI.composerTriggerKind != "") {
 			rpOverlaysBlocked = true
 		}
 	}

@@ -8,6 +8,7 @@ import (
 
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
+	threaddetails "kong/internal/ui/threaddetails"
 	"kong/locales"
 )
 
@@ -32,9 +33,9 @@ func TestBranchPickerWorktreeBadgesReuseAndPRCheckoutUI(t *testing.T) {
 
 	blk := &UIBlock{ID: "blk-br", ProjectID: proj.ID, SessionID: sess.ID}
 	pv := a.agent.ensurePaneView(blk.ID)
-	pv.tdMenusA.tdBranchMenuOpen = true
-	pv.wsGitA.wsBranchesRoot = proj.RootPath
-	pv.wsGitA.wsBranches = []kongrpc.FSGitBranchItem{
+	pv.tdMenusA.BranchMenuOpen = true
+	pv.wsGitA.BranchesRoot = proj.RootPath
+	pv.wsGitA.Branches = []kongrpc.FSGitBranchItem{
 		{Name: "main", Current: true, IsDefault: true, WorktreePath: "/tmp/repo"},
 		{Name: "feat/other-wt", WorktreePath: "/tmp/wt/kong/feat-other"},
 		{Name: "origin/release", Remote: true},
@@ -49,9 +50,9 @@ func TestBranchPickerWorktreeBadgesReuseAndPRCheckoutUI(t *testing.T) {
 		surf := a.agentSurfaces(theme, p)
 		ui.Column(c).Fill().Background(p.Canvas).Padding(16).Children(func() {
 			anchor := ui.Box(c.Key("anchor")).Size(140, 26)
-			a.renderThreadDetailsBranchPickerPopover(c, threadDetailsCtrlArgs{
-				t: theme, p: p, tones: tones, surf: surf, tx: tx,
-				blk: blk, pv: pv, sid: localServerID, root: proj.RootPath, sum: sum,
+			a.threadDetails().RenderBranchPickerPopover(c, threaddetails.BranchPickerArgs{
+				Theme: theme, Palette: p, Tones: tones, Surface: surf, Tx: tx,
+				Block: tdBlockRef(blk), State: pv.tdState(), SID: localServerID, Root: proj.RootPath, Summary: sum,
 			}, anchor)
 		})
 	}, 420, 420)
@@ -83,8 +84,8 @@ func TestBranchPickerWorktreeBadgesReuseAndPRCheckoutUI(t *testing.T) {
 	}
 
 	// 4. Typing a PR reference (#42 or GitHub URL) reveals "Checkout PR #42 in worktree" row.
-	pv.tdMenusA.tdBranchMenuOpen = true
-	pv.wsGitA.wsBranchQuery = "https://github.com/acme/kong/pull/42"
+	pv.tdMenusA.BranchMenuOpen = true
+	pv.wsGitA.BranchQuery = "https://github.com/acme/kong/pull/42"
 	tt.Frame()
 	prLabel := tx.WtBranchCheckoutPRFmt("42")
 	if !tt.HasText(prLabel) {

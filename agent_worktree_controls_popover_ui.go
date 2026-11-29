@@ -60,7 +60,7 @@ func (a *app) renderComposerLockedBranchChip(c *ui.Context, args composerWorktre
 	}
 	btn.OnClick(func() {
 		a.touchHapticSelection(c)
-		a.openAgentWorkspacePopover(c, blk.ID, "branches")
+		a.threadDetails().OpenWorkspacePopover(c, blk.ID, "branches")
 	})
 	if args.compactDocked || args.sideChatRow {
 		btn.Shrink(0)
@@ -79,7 +79,7 @@ func (a *app) renderComposerWorktreeModePopover(c *ui.Context, modeBtn ui.Elemen
 	p, tones, surf, tx, blk, pv, proj, currentBranch :=
 		args.p, args.tones, args.surf, args.tx, args.blk, args.pv, args.proj, args.currentBranch
 	prevWT, hasPrev := a.lastWorktreeForProject(proj.ID)
-	renderTDAnchoredPopover(c, "composer-wt-mode-menu-"+blk.ID, modeBtn, &pv.wtPicker.wtModeMenuOpen, 260, surf, func() {
+	kit.AnchoredPopover(c, "composer-wt-mode-menu-"+blk.ID, modeBtn, &pv.wtPicker.wtModeMenuOpen, 260, surf, func() {
 		ui.Text(c, tx.WtModeMenuTitle()).FontSize(11).FontWeight(600).TextColor(tones.Tertiary).Padding(2, 8, 4, 8)
 		renderOpt := func(key, label string, selected bool, onPick func()) {
 			row := ui.ButtonBase(c.Key(key)).FillWidth().Padding(6, 8).Radius(7).Gap(6).
@@ -128,7 +128,7 @@ func (a *app) renderComposerWorktreeModePopover(c *ui.Context, modeBtn ui.Elemen
 func (a *app) renderComposerWorktreeBasePopover(c *ui.Context, baseBtn ui.Element, args composerWorktreeControlsArgs, strat agentproto.WorkspaceStrategy, baseBranch string) {
 	p, tones, surf, tx, blk, pv, currentBranch :=
 		args.p, args.tones, args.surf, args.tx, args.blk, args.pv, args.currentBranch
-	renderTDAnchoredPopover(c, "composer-wt-base-menu-"+blk.ID, baseBtn, &pv.wtPicker.wtBaseMenuOpen, 270, surf, func() {
+	kit.AnchoredPopover(c, "composer-wt-base-menu-"+blk.ID, baseBtn, &pv.wtPicker.wtBaseMenuOpen, 270, surf, func() {
 		remoteRow := ui.ButtonBase(c.Key("wt-base-remote-toggle-"+blk.ID)).
 			FillWidth().Padding(6, 8).Radius(7).Gap(8).AlignItems(ui.Center).
 			Label(tx.WtStartFromRemote()).AccessSelected(strat.StartFromOrigin)
@@ -158,13 +158,13 @@ func (a *app) renderComposerWorktreeBasePopover(c *ui.Context, baseBtn ui.Elemen
 
 		ui.Box(c).FillWidth().Height(1).Background(surf.PopoverBorder.Alpha(0.6))
 
-		branches := make([]string, 0, len(pv.wsGitA.wsBranches)+1)
+		branches := make([]string, 0, len(pv.wsGitA.Branches)+1)
 		seen := map[string]bool{}
 		if currentBranch != "" {
 			branches = append(branches, currentBranch)
 			seen[currentBranch] = true
 		}
-		for _, b := range pv.wsGitA.wsBranches {
+		for _, b := range pv.wsGitA.Branches {
 			if b.Remote || strings.TrimSpace(b.Name) == "" || seen[b.Name] {
 				continue
 			}
