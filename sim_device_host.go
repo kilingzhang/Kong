@@ -18,6 +18,7 @@ import (
 	"kong/internal/nodebridge"
 	markdownui "kong/internal/ui/chat/markdown"
 	mediaui "kong/internal/ui/chat/media"
+	toolcards "kong/internal/ui/chat/toolcards"
 	creationui "kong/internal/ui/creation"
 	"kong/internal/ui/kit"
 	"kong/internal/ui/simdevices"
@@ -368,7 +369,7 @@ func (a *app) uiFontFamily() string {
 }
 
 func (a *app) monoFontFamily() string {
-	return kit.MonoFontFamily(a.prefs.Interface.MonoFontFamily, agentCardMonoFont)
+	return kit.MonoFontFamily(a.prefs.Interface.MonoFontFamily, toolcards.DefaultCardMonoFont)
 }
 
 func (a *app) contentFontSizeFloat() float64 {
@@ -516,19 +517,19 @@ func (h *markdownHost) StageCommandInWorkspaceTerminal(sourceBlockID, rawCommand
 	return h.a.stageCommandInWorkspaceTerminal(sourceBlockID, rawCommand)
 }
 func (h *markdownHost) LoadMarkdownImage(serverID, baseDir, rawDest string) *markdownui.ImageThumb {
-	thumb := h.a.agentLoadMarkdownImage(serverID, baseDir, rawDest)
+	thumb := h.a.toolCards().LoadMarkdownImage(serverID, baseDir, rawDest)
 	if thumb == nil {
 		return nil
 	}
 	return &markdownui.ImageThumb{
-		Src:     thumb.src,
-		OK:      thumb.ok,
-		Loading: thumb.loading,
+		Src:     thumb.Src,
+		OK:      thumb.OK,
+		Loading: thumb.Loading,
 		Raw:     thumb,
 	}
 }
 func (h *markdownHost) RetryMarkdownImage(serverID, baseDir, rawDest string) {
-	h.a.agentRetryMarkdownImage(serverID, baseDir, rawDest)
+	h.a.toolCards().RetryMarkdownImage(serverID, baseDir, rawDest)
 }
 func (h *markdownHost) OpenImagePreview(label string, thumb *markdownui.ImageThumb) {
 	if thumb == nil {

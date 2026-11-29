@@ -28,7 +28,7 @@ func agentBatch1StepIcon(item *agentRenderItem, p kit.Palette, tones agentTones,
 	case "sleep":
 		return agentSleepIcon, col, true
 	case "tool_output":
-		return agentMcpIcon, col, true
+		return kit.AgentMcpIcon, col, true
 	case "unknown_item":
 		return kit.InfoIcon, col, true
 	default:

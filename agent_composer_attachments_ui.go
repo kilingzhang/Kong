@@ -313,8 +313,8 @@ func (a *app) renderAgentComposerImageChip(c *ui.Context, args agentComposerDeck
 	p, tones, surf, tx, blk, projectRoot := args.p, args.tones, args.surf, args.tx, args.blk, args.projectRoot
 	src := agentMediaItemSource(m)
 	displayName := agentMediaDisplayName(tx, m)
-	thumb := a.agentLoadImageThumbForBlock(blk.ID, src)
-	imageOpen := m.Path != "" || agentMediaIsHTTPURL(m.URL) || (thumb != nil && thumb.ok && thumb.src != nil)
+	thumb := a.toolCards().LoadImageThumbForBlock(blk.ID, src)
+	imageOpen := m.Path != "" || agentMediaIsHTTPURL(m.URL) || (thumb != nil && thumb.OK && thumb.Src != nil)
 	chipH, thumbSize, editBtnSize := float32(34), float32(24), float32(20)
 	if a.useTouchUI(c) {
 		chipH, thumbSize, editBtnSize = 42, 28, 30
@@ -335,8 +335,8 @@ func (a *app) renderAgentComposerImageChip(c *ui.Context, args agentComposerDeck
 			openBtn.OnClick(func() { a.agentPreviewComposerMedia(blk.ID, projectRoot, i, m, displayName) })
 		}
 		openBtn.Children(func() {
-			if thumb != nil && thumb.src != nil {
-				ui.Image(c, thumb.src).Size(thumbSize, thumbSize).Radius(5).Fit(ui.Cover).Shrink(0)
+			if thumb != nil && thumb.Src != nil {
+				ui.Image(c, thumb.Src).Size(thumbSize, thumbSize).Radius(5).Fit(ui.Cover).Shrink(0)
 			} else {
 				ui.Box(c).Size(thumbSize, thumbSize).Radius(5).Center().Shrink(0).
 					Background(tones.CardBg).Border(0.5, tones.CardBorder).Children(func() {

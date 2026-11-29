@@ -1129,8 +1129,8 @@ func TestAgentRemoteAttachmentDeduplicationExperimentalSyncAndImageThumb(t *test
 	}
 	// Because HostIDs differ, shouldUseRemoteFS("gpu-box") routes through remoteClient.FSRead.
 	waitUntil(t, 2*time.Second, func() bool {
-		entry := a.agentLoadImageThumbForServer("gpu-box", remoteOnlyPath)
-		return entry != nil && entry.loaded && entry.ok
+		entry := a.toolCards().LoadImageThumbForServer("gpu-box", remoteOnlyPath)
+		return entry != nil && entry.Loaded && entry.OK
 	})
 }
 

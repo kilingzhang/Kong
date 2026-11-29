@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/agentproto"
 	"kong/internal/labelmotion"
+	toolcards "kong/internal/ui/chat/toolcards"
 	translationui "kong/internal/ui/chat/translation"
 	extensionsui "kong/internal/ui/extensions"
 	"kong/internal/ui/kit" 
@@ -315,7 +316,11 @@ func (a *app) renderAgentTimelineGroup(c *ui.Context, tc agentTimelineTraceCtx, 
 					Tx: tx, BlockID: blockID, ItemKey: agentItemKey(g.items[0]), Event: g.items[0].ExtensionEvent,
 				})
 			default:
-				a.renderAgentSchedulerEventCard(c, agentSchedulerEventCardArgs{t: t, p: p, tones: tones, tx: tx, sv: sv, blockID: blockID, item: g.items[0]})
+				a.toolCards().RenderSchedulerEventCard(c, toolcards.SchedulerEventCardArgs{
+					T: t, P: p, Tones: tones, Tx: tx,
+					Session: &toolCardSession{a: a, sv: sv, item: g.items[0]},
+					BlockID: blockID, Item: toToolCardItem(g.items[0]),
+				})
 			}
 		}
 		return
@@ -585,7 +590,7 @@ func agentToolStepHasDetail(item *agentRenderItem) bool {
 	case "collab":
 		return strings.TrimSpace(item.Text) != "" || strings.TrimSpace(item.Output) != "" || len(item.Subagents) > 0
 	case "web_search":
-		return strings.TrimSpace(item.Output) != "" || agentCommandClamped(item.Query)
+		return strings.TrimSpace(item.Output) != "" || toolcards.CommandClamped(item.Query)
 	case "image_view":
 		return strings.TrimSpace(item.Query) != ""
 	default:
@@ -727,14 +732,15 @@ func (a *app) renderAgentTraceToolStep(c *ui.Context, args agentTraceToolStepArg
 	itemKey := agentItemKey(item)
 	stepExpanded := sv.isToolExpanded(item)
 	stepCol := ui.Column(c.Key("trace-step-" + itemKey)).Gap(0).MinWidth(0)
-	var image *agentImageView
+	tcItem := toToolCardItem(item)
+	var image *toolcards.ImageView
 	if item.Kind == "image_view" && hasDetail {
 		_, overridden := sv.disclosures.expandedTools[itemKey]
 		if !overridden {
 			_, overridden = sv.disclosures.expandedTools[item.ID]
 		}
-		image = a.loadAgentImageView(stepCol, blockID, projectRoot, item, !c.WindowHidden() && (!overridden || stepExpanded))
-		if !overridden && image.hasThumbnail() {
+		image = a.toolCards().LoadImageView(stepCol, blockID, projectRoot, tcItem, !c.WindowHidden() && (!overridden || stepExpanded))
+		if !overridden && image.HasThumbnail() {
 			stepExpanded = true
 		}
 	}
@@ -769,7 +775,11 @@ func (a *app) renderAgentTraceToolStep(c *ui.Context, args agentTraceToolStepArg
 			clip.Children(func() {
 				inner = ui.Column(c.Key("tool-inner-"+itemKey)).Padding(4, 0, 6, 0).FillWidth().MinWidth(0).Shrink(0)
 				inner.Children(func() {
-					a.renderAgentToolCard(c, agentToolCardArgs{t: t, p: p, tones: tones, tx: tx, traceMdOpts: traceMdOpts, pv: pv, blockID: blockID, sv: sv, projectRoot: projectRoot, item: item, image: image})
+					a.toolCards().RenderToolCard(c, toolcards.CardArgs{
+						T: t, P: p, Tones: tones, Tx: tx, TraceMdOpts: traceMdOpts,
+						BlockID: blockID, Session: &toolCardSession{a: a, sv: sv, item: item},
+						ProjectRoot: projectRoot, Item: tcItem, Image: image,
+					})
 				})
 			})
 			if stepProg < 0.999 {
@@ -823,7 +833,7 @@ func (a *app) renderAgentTraceToolStepHeader(c *ui.Context, args agentTraceToolS
 			if running && !background {
 				renderAgentTimelineLoader(c, a.agentBlockSessionID(blockID), stepFont, t.Dark, p, disableMotion)
 			} else if item.Kind == "plan" {
-				agentPlanIcon.DrawView(c, 13.5, metaColor, 0, false).Shrink(0)
+				kit.AgentPlanIcon.DrawView(c, 13.5, metaColor, 0, false).Shrink(0)
 			}
 			labelmotion.RenderMorphLabel(c, "step-label-"+itemKey, label, stepFont, labelColor,
 				kit.AgentShimmerStyle(t.Dark, p, labelColor, running, disableMotion)).MinWidth(0).Shrink(1)

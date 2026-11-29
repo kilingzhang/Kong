@@ -286,3 +286,97 @@ func HD2DEnergyScale(mode MotionMode, disabled bool) float32 {
 		return 1.0
 	}
 }
+
+// CardPalette holds resolved surface, separator, badge, and diff colors for tool cards.
+type CardPalette = PreviewCardColors
+
+// AgentCardColors derives tool-card surfaces and diff colors for Glass and Classic materials.
+func AgentCardColors(material int, t *ui.Theme, p Palette, tones AgentTones, paneActive ui.Color) CardPalette {
+	opaque := func(col ui.Color) ui.Color {
+		col.A = 255
+		return col
+	}
+	base := opaque(p.Pane)
+	if p.Pane.A == 0 {
+		base = opaque(p.Canvas)
+	}
+	if paneActive.A > 0 {
+		base = base.Mix(opaque(paneActive), float32(paneActive.A)/255)
+	}
+	cardSolid := base.Mix(opaque(tones.CardBg), float32(tones.CardBg.A)/255)
+	floatBg := p.SurfaceRaised.Alpha(0.94)
+	if material == 0 {
+		if t.Dark {
+			floatBg = opaque(cardSolid.Mix(ui.Hex("#ffffff"), 0.07)).Alpha(0.92)
+		} else {
+			floatBg = opaque(cardSolid.Mix(ui.Hex("#ffffff"), 0.54)).Alpha(0.92)
+		}
+	}
+
+	if material == 0 {
+		if t.Dark {
+			return CardPalette{
+				HeaderBg:    ui.RGBA(255, 255, 255, 0.032),
+				FooterBg:    ui.RGBA(255, 255, 255, 0.018),
+				SubHeaderBg: ui.RGBA(0, 0, 0, 0.14),
+				StickyBg:    opaque(cardSolid.Mix(ui.Hex("#ffffff"), 0.03)),
+				FloatBg:     floatBg,
+				Sep:         ui.RGBA(255, 255, 255, 0.065),
+				BadgeBg:     ui.RGBA(255, 255, 255, 0.07),
+				BadgeBorder: ui.RGBA(255, 255, 255, 0.11),
+				AddBg:       p.Success.Alpha(0.14),
+				AddBar:      p.Success.Alpha(0.75),
+				DelBg:       p.Danger.Alpha(0.14),
+				DelBar:      p.Danger.Alpha(0.75),
+				HunkBg:      p.Info.Alpha(0.08),
+			}
+		}
+		return CardPalette{
+			HeaderBg:    ui.RGBA(255, 255, 255, 0.34),
+			FooterBg:    ui.RGBA(0, 0, 0, 0.018),
+			SubHeaderBg: ui.RGBA(0, 0, 0, 0.028),
+			StickyBg:    opaque(cardSolid.Mix(ui.Hex("#ffffff"), 0.36)),
+			FloatBg:     floatBg,
+			Sep:         ui.RGBA(0, 0, 0, 0.065),
+			BadgeBg:     ui.RGBA(0, 0, 0, 0.048),
+			BadgeBorder: ui.RGBA(0, 0, 0, 0.085),
+			AddBg:       p.Success.Alpha(0.09),
+			AddBar:      p.Success.Alpha(0.72),
+			DelBg:       p.Danger.Alpha(0.09),
+			DelBar:      p.Danger.Alpha(0.72),
+			HunkBg:      p.Info.Alpha(0.055),
+		}
+	}
+	if t.Dark {
+		return CardPalette{
+			HeaderBg:    p.SurfaceRaised.Alpha(0.56),
+			FooterBg:    p.Canvas.Alpha(0.32),
+			SubHeaderBg: p.Canvas.Alpha(0.28),
+			StickyBg:    opaque(cardSolid.Mix(opaque(p.SurfaceRaised), 0.72)),
+			FloatBg:     floatBg,
+			Sep:         tones.CardBorder,
+			BadgeBg:     p.SurfaceRaised,
+			BadgeBorder: p.Border,
+			AddBg:       p.Success.Alpha(0.13),
+			AddBar:      p.Success.Alpha(0.75),
+			DelBg:       p.Danger.Alpha(0.13),
+			DelBar:      p.Danger.Alpha(0.75),
+			HunkBg:      p.Info.Alpha(0.08),
+		}
+	}
+	return CardPalette{
+		HeaderBg:    p.SurfaceRaised,
+		FooterBg:    p.Canvas.Alpha(0.42),
+		SubHeaderBg: p.Text.Alpha(0.03),
+		StickyBg:    opaque(p.SurfaceRaised),
+		FloatBg:     floatBg,
+		Sep:         tones.CardBorder,
+		BadgeBg:     p.Text.Alpha(0.05),
+		BadgeBorder: p.Border,
+		AddBg:       p.Success.Alpha(0.085),
+		AddBar:      p.Success.Alpha(0.72),
+		DelBg:       p.Danger.Alpha(0.085),
+		DelBar:      p.Danger.Alpha(0.72),
+		HunkBg:      p.Info.Alpha(0.055),
+	}
+}

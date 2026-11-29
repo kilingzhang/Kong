@@ -828,7 +828,7 @@ func (a *app) renderLeafSplitActions(
 			a.agentStartSideChat(blk.ID, "")
 		})
 		if sv := a.agent.sessions[blk.SessionID]; sv != nil && sv.schedUI.swarmBoard != nil {
-			addAction(headerActionTone, "open-swarm-board-"+blk.ID, agentCollabIcon, tx.SwarmBoardOpenTooltip(), func() {
+			addAction(headerActionTone, "open-swarm-board-"+blk.ID, kit.AgentCollabIcon, tx.SwarmBoardOpenTooltip(), func() {
 				a.ensureSwarmBoardSplitOpen(blk.ID, blk.SessionID)
 			})
 		}

@@ -88,16 +88,16 @@ func (a *app) renderUserMessageImageGallery(c *ui.Context, mc userMessageBodyRen
 				m := imgItem
 				src := agentMediaItemSource(m)
 				label := agentMediaDisplayName(tx, m)
-				thumb := a.agentLoadImageThumbForServer(location.serverID, src)
-				hasThumb := thumb != nil && thumb.ok && thumb.src != nil
+				thumb := a.toolCards().LoadImageThumbForServer(location.serverID, src)
+				hasThumb := thumb != nil && thumb.OK && thumb.Src != nil
 				canOpen := m.Path != "" || agentMediaIsHTTPURL(m.URL) || hasThumb
 
 				tileW, tileH := float32(116), float32(88)
 				if single {
 					tileW, tileH = 200, 140
-					if thumb != nil && thumb.w > 0 && thumb.h > 0 {
-						tw := float32(thumb.w)
-						th := float32(thumb.h)
+					if thumb != nil && thumb.W > 0 && thumb.H > 0 {
+						tw := float32(thumb.W)
+						th := float32(thumb.H)
 						scale := min(float32(220)/tw, float32(168)/th)
 						if scale > 1 {
 							scale = 1
@@ -125,8 +125,8 @@ func (a *app) renderUserMessageImageGallery(c *ui.Context, mc userMessageBodyRen
 					})
 				}
 				tile.Children(func() {
-					if thumb != nil && thumb.src != nil {
-						ui.Image(c, thumb.src).Fill().Fit(ui.Cover)
+					if thumb != nil && thumb.Src != nil {
+						ui.Image(c, thumb.Src).Fill().Fit(ui.Cover)
 					} else if sidebarPreview {
 						agentVisionIcon.StandardView(c, tones.Secondary)
 					} else {

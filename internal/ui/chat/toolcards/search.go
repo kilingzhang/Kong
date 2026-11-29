@@ -1,32 +1,33 @@
-package main
+package toolcards
 
 import (
+	"path/filepath"
+	"strconv"
+	"strings"
+
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
 	"kong/locales"
-	"path/filepath"
-	"strconv"
-	"strings"
 )
 
-type agentStickySectionHeaderArgs struct {
+type stickySectionHeaderArgs struct {
 	t            *ui.Theme
 	p            kit.Palette
-	tones        agentTones
-	ct           agentCardPalette
+	tones        kit.AgentTones
+	ct           kit.CardPalette
 	tx           locales.Messages
 	blockID      string
-	sv           *agentSessionView
+	sv           SessionView
 	projectRoot  string
 	itemID       string
 	secKeyPrefix string
 	secIdx       int
-	navEntries   []agentSectionNavEntry
+	navEntries   []sectionNavEntry
 	extraRight   func()
 }
 
-func (a *app) renderAgentStickySectionHeader(c *ui.Context, args agentStickySectionHeaderArgs) {
+func (ctrl *Controller) renderStickySectionHeader(c *ui.Context, args stickySectionHeaderArgs) {
 	p, tones, ct, tx := args.p, args.tones, args.ct, args.tx
 	blockID, sv, projectRoot, itemID, secKeyPrefix := args.blockID, args.sv, args.projectRoot, args.itemID, args.secKeyPrefix
 	secIdx, navEntries, extraRight := args.secIdx, args.navEntries, args.extraRight
@@ -53,11 +54,11 @@ func (a *app) renderAgentStickySectionHeader(c *ui.Context, args agentStickySect
 				kit.RenderToolCardBadge(c, p.InfoContainer, ui.Color{}, p.InfoOnContainer, tx.AgentToolDiffMoved(), false)
 			}
 
-			monoFont := a.monoFontFamily()
-			badgeFont := a.scaledCardMonoFont(10)
-			labelFont := a.scaledCardMonoFont(10.5)
+			monoFont := ctrl.host.MonoFontFamily()
+			badgeFont := ctrl.host.ScaledCardMonoFont(10)
+			labelFont := ctrl.host.ScaledCardMonoFont(10.5)
 			drawFile := func(hovered bool) {
-				agentToolFileIcon(ent.rawPath).StandardView(c, tones.Secondary).Shrink(0)
+				kit.ToolFileIcon(ent.rawPath).StandardView(c, tones.Secondary).Shrink(0)
 				ui.Text(c, ent.rel).Font(monoFont).FontSize(labelFont).FontWeight(500).TextColor(p.Text).
 					SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 				if ent.matches > 0 {
@@ -90,7 +91,7 @@ func (a *app) renderAgentStickySectionHeader(c *ui.Context, args agentStickySect
 				}
 				fBtn.Children(func() { drawFile(fBtn.Hovered()) })
 				fBtn.OnClick(func() {
-					a.explorer().OpenFilePreviewFromBlock(blockID, projectRoot, ent.target)
+					ctrl.host.OpenFilePreviewFromBlock(blockID, projectRoot, ent.target)
 					services.Invalidate()
 				})
 			} else {
@@ -103,7 +104,7 @@ func (a *app) renderAgentStickySectionHeader(c *ui.Context, args agentStickySect
 
 			if len(navEntries) > 1 {
 				navKey := itemID + ":" + secKeyPrefix + ":" + strconv.Itoa(secIdx)
-				a.renderAgentSectionNavControl(c, args, navKey, sv.toolNavOpenPtr(navKey))
+				ctrl.renderSectionNavControl(c, args, navKey, sv.ToolNavOpenPtr(navKey))
 			}
 
 			if extraRight != nil {
@@ -114,13 +115,13 @@ func (a *app) renderAgentStickySectionHeader(c *ui.Context, args agentStickySect
 	})
 }
 
-func (a *app) renderAgentSectionNavControl(c *ui.Context, args agentStickySectionHeaderArgs, navKey string, openPtr *bool) {
+func (ctrl *Controller) renderSectionNavControl(c *ui.Context, args stickySectionHeaderArgs, navKey string, openPtr *bool) {
 	t, p, tones, ct, tx := args.t, args.p, args.tones, args.ct, args.tx
 	sv, itemID, secIdx, navEntries := args.sv, args.itemID, args.secIdx, args.navEntries
 	services := c.Services()
-	monoFont := a.monoFontFamily()
-	badgeFont := a.scaledCardMonoFont(10)
-	labelFont := a.scaledCardMonoFont(10.5)
+	monoFont := ctrl.host.MonoFontFamily()
+	badgeFont := ctrl.host.ScaledCardMonoFont(10)
+	labelFont := ctrl.host.ScaledCardMonoFont(10.5)
 
 	countLabel := strconv.Itoa(secIdx+1) + "/" + strconv.Itoa(len(navEntries))
 	navBtn := ui.ButtonBase(c.Key(args.secKeyPrefix+"-nav-"+strconv.Itoa(secIdx))).Height(20).Padding(0, 6).Radius(5).
@@ -136,10 +137,10 @@ func (a *app) renderAgentSectionNavControl(c *ui.Context, args agentStickySectio
 	navBtn.Children(func() {
 		ui.Text(c, countLabel).Font(monoFont).FontSize(badgeFont).
 			FontFeatures("tnum").TextColor(tones.Secondary).SingleLine()
-		agentMoreChevDn.StandardView(c, tones.Tertiary).Shrink(0)
+		kit.AgentMoreChevDn.StandardView(c, tones.Tertiary).Shrink(0)
 	})
 	navBtn.OnClick(func() {
-		sv.toggleToolNav(navKey)
+		sv.ToggleToolNav(navKey)
 		services.Invalidate()
 	})
 
@@ -165,15 +166,12 @@ func (a *app) renderAgentSectionNavControl(c *ui.Context, args agentStickySectio
 		}
 		sc.Children(func() {
 			rowGap := float32(2)
+			padBottom := float32(0)
 			if sheet {
 				rowGap = 5
+				padBottom = 8
 			}
-			ui.Column(c).Gap(rowGap).FillWidth().MinWidth(0).Padding(0, 0, func() float32 {
-				if sheet {
-					return 8
-				}
-				return 0
-			}(), 0).Children(func() {
+			ui.Column(c).Gap(rowGap).FillWidth().MinWidth(0).Padding(0, 0, padBottom, 0).Children(func() {
 				for j, opt := range navEntries {
 					targetIdx := j
 					isCur := j == secIdx
@@ -186,7 +184,7 @@ func (a *app) renderAgentSectionNavControl(c *ui.Context, args agentStickySectio
 						if isCur {
 							optBtn.Background(selectedColor).Border(0.5, p.Accent.Alpha(0.35))
 						}
-						kit.ApplyTouchPressScale(c, optBtn, 0.98, a.agentMotionDisabled(c))
+						kit.ApplyTouchPressScale(c, optBtn, 0.98, ctrl.host.MotionDisabled(c))
 					} else {
 						optBtn.Height(26).Radius(6).Padding(0, 7).Gap(6)
 					}
@@ -196,7 +194,7 @@ func (a *app) renderAgentSectionNavControl(c *ui.Context, args agentStickySectio
 						optBtn.Background(selectedColor)
 					}
 					optBtn.Children(func() {
-						agentToolFileIcon(opt.rawPath).StandardView(c, tones.Secondary).Shrink(0)
+						kit.ToolFileIcon(opt.rawPath).StandardView(c, tones.Secondary).Shrink(0)
 						lblSize := labelFont
 						if sheet {
 							lblSize = max(float32(13), labelFont)
@@ -219,23 +217,23 @@ func (a *app) renderAgentSectionNavControl(c *ui.Context, args agentStickySectio
 								TextColor(p.Danger).FontFeatures("tnum").SingleLine().Shrink(0)
 						}
 						if isCur {
-							agentCheckIcon.StandardView(c, p.Accent).Shrink(0)
+							kit.AgentCheckIcon.StandardView(c, p.Accent).Shrink(0)
 						}
 					})
 					optBtn.OnClick(func() {
 						if sheet {
-							a.touchHapticSelection(c)
+							ctrl.host.TouchHapticSelection(c)
 						}
 						*openPtr = false
-						targetY := sv.getToolSectionOffset(itemID, targetIdx)
-						st := sv.toolScrollState(itemID)
+						targetY := sv.ToolSectionOffset(itemID, targetIdx)
+						st := sv.ToolScrollState(itemID)
 						if st.MaxY > 0 && targetY > st.MaxY {
 							targetY = st.MaxY
 						}
-						if a.agentMotionDisabled(c) {
+						if ctrl.host.MotionDisabled(c) {
 							st.Y = targetY
 						} else {
-							st.ScrollTo(0, targetY, a.agentScrollGlideAnim())
+							st.ScrollTo(0, targetY, ctrl.host.ScrollGlideAnim())
 						}
 						services.Invalidate()
 					})
@@ -455,9 +453,7 @@ func extractSearchDefaultFiles(cmd string, actions []agentproto.CommandActionMet
 	return actFiles
 }
 
-// ---- Search Card ----
-
-type agentSearchLine struct {
+type searchLine struct {
 	file            string
 	line            int
 	code            string
@@ -467,18 +463,18 @@ type agentSearchLine struct {
 	hasExplicitFile bool
 }
 
-func parseSearchOutputLine(raw, defaultFile string) agentSearchLine {
+func parseSearchOutputLine(raw, defaultFile string) searchLine {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "..." || trimmed == "--" {
-		return agentSearchLine{raw: raw, isSeparator: true}
+		return searchLine{raw: raw, isSeparator: true}
 	}
 	if trimmed == "" {
-		return agentSearchLine{raw: raw}
+		return searchLine{raw: raw}
 	}
 	leftTrimmed := strings.TrimLeft(raw, " \t")
 	if c1 := strings.IndexByte(leftTrimmed, ':'); c1 > 0 {
 		if num, ok := kit.ParsePositiveInt(leftTrimmed[:c1]); ok {
-			return agentSearchLine{
+			return searchLine{
 				file:    defaultFile,
 				line:    num,
 				code:    leftTrimmed[c1+1:],
@@ -493,7 +489,7 @@ func parseSearchOutputLine(raw, defaultFile string) agentSearchLine {
 			rest := leftTrimmed[c1+1:]
 			if c2 := strings.IndexByte(rest, ':'); c2 > 0 {
 				if num, ok := kit.ParsePositiveInt(rest[:c2]); ok {
-					return agentSearchLine{
+					return searchLine{
 						file:            candPath,
 						line:            num,
 						code:            rest[c2+1:],
@@ -505,49 +501,49 @@ func parseSearchOutputLine(raw, defaultFile string) agentSearchLine {
 			}
 		}
 	}
-	return agentSearchLine{raw: raw}
+	return searchLine{raw: raw}
 }
 
-type agentIndexedSearchRow struct {
+type indexedSearchRow struct {
 	idx int
-	row agentSearchLine
+	row searchLine
 }
 
-type agentSearchSection struct {
+type searchSection struct {
 	file      string
 	navIdx    int
 	matches   int
 	firstLine int
-	rows      []agentIndexedSearchRow
+	rows      []indexedSearchRow
 }
 
-func buildSearchRenderSections(parsed []agentSearchLine, w agentLineWindow) ([]agentSearchSection, int) {
-	items := make([]agentIndexedSearchRow, 0, w.headEnd+max(0, len(parsed)-w.tailStart)+1)
-	for i := 0; i < w.headEnd && i < len(parsed); i++ {
-		items = append(items, agentIndexedSearchRow{idx: i, row: parsed[i]})
+func buildSearchRenderSections(parsed []searchLine, w LineWindow) ([]searchSection, int) {
+	items := make([]indexedSearchRow, 0, w.HeadEnd+max(0, len(parsed)-w.TailStart)+1)
+	for i := 0; i < w.HeadEnd && i < len(parsed); i++ {
+		items = append(items, indexedSearchRow{idx: i, row: parsed[i]})
 	}
-	if w.tailStart > w.headEnd || w.hiddenCount > 0 {
-		items = append(items, agentIndexedSearchRow{idx: -1, row: agentSearchLine{isSeparator: true}})
+	if w.TailStart > w.HeadEnd || w.HiddenCount > 0 {
+		items = append(items, indexedSearchRow{idx: -1, row: searchLine{isSeparator: true}})
 	}
-	if w.tailStart > w.headEnd {
-		for i := w.tailStart; i < len(parsed); i++ {
-			items = append(items, agentIndexedSearchRow{idx: i, row: parsed[i]})
+	if w.TailStart > w.HeadEnd {
+		for i := w.TailStart; i < len(parsed); i++ {
+			items = append(items, indexedSearchRow{idx: i, row: parsed[i]})
 		}
 	}
 
-	var sections []agentSearchSection
+	var sections []searchSection
 	curNamed := -1
 	namedCount := 0
 
-	appendPlain := func(it agentIndexedSearchRow) {
+	appendPlain := func(it indexedSearchRow) {
 		curNamed = -1
 		if len(sections) > 0 && sections[len(sections)-1].file == "" {
 			sections[len(sections)-1].rows = append(sections[len(sections)-1].rows, it)
 			return
 		}
-		sections = append(sections, agentSearchSection{
+		sections = append(sections, searchSection{
 			navIdx: -1,
-			rows:   []agentIndexedSearchRow{it},
+			rows:   []indexedSearchRow{it},
 		})
 	}
 
@@ -574,12 +570,12 @@ func buildSearchRenderSections(parsed []agentSearchLine, w agentLineWindow) ([]a
 					s.firstLine = r.line
 				}
 			} else {
-				sections = append(sections, agentSearchSection{
+				sections = append(sections, searchSection{
 					file:      r.file,
 					navIdx:    namedCount,
 					matches:   1,
 					firstLine: r.line,
-					rows:      []agentIndexedSearchRow{it},
+					rows:      []indexedSearchRow{it},
 				})
 				curNamed = len(sections) - 1
 				namedCount++
@@ -591,7 +587,7 @@ func buildSearchRenderSections(parsed []agentSearchLine, w agentLineWindow) ([]a
 	return sections, namedCount
 }
 
-func (a *app) prepareAgentSearchCard(c *ui.Context, args agentToolCardPrepArgs) agentToolCardPrep {
+func (ctrl *Controller) prepareSearchCard(c *ui.Context, args cardPrepArgs) CardPrep {
 	t, p, tones, ct, tx, blockID, sv, projectRoot, item, act, showFullBody :=
 		args.t, args.p, args.tones, args.ct, args.tx, args.blockID, args.sv, args.projectRoot, args.item, args.primaryAct, args.showFullBody
 	cmd := strings.TrimSpace(agentproto.UnwrapShellCommand(item.Command))
@@ -603,12 +599,12 @@ func (a *app) prepareAgentSearchCard(c *ui.Context, args agentToolCardPrepArgs) 
 		}
 	}
 
-	parsed := parseAgentSearchOutputLines(rawLines, defaultFiles)
-	win := computeAgentLineWindow(len(parsed), 5, 2, 1)
-	cmdClamped := agentCommandClamped(cmd)
-	hasMore := win.hiddenCount > 0 || (len(parsed) == 0 && cmdClamped)
+	parsed := parseSearchOutputLines(rawLines, defaultFiles)
+	win := ComputeLineWindow(len(parsed), 5, 2, 1)
+	cmdClamped := CommandClamped(cmd)
+	hasMore := win.HiddenCount > 0 || (len(parsed) == 0 && cmdClamped)
 	if len(parsed) == 0 && cmd == "" {
-		return agentToolCardPrep{}
+		return CardPrep{}
 	}
 
 	headerTitle := ""
@@ -624,34 +620,34 @@ func (a *app) prepareAgentSearchCard(c *ui.Context, args agentToolCardPrepArgs) 
 		copyTip = tx.AgentCopyCommand()
 	}
 
-	var fullSections []agentSearchSection
-	var navEntries []agentSectionNavEntry
+	var fullSections []searchSection
+	var navEntries []sectionNavEntry
 	stickyTop := false
 	if showFullBody && len(parsed) > 0 {
-		fullSections, navEntries = a.buildAgentSearchSectionsAndNav(blockID, projectRoot, parsed)
+		fullSections, navEntries = ctrl.buildSearchSectionsAndNav(blockID, projectRoot, parsed)
 		stickyTop = len(navEntries) > 0
 	}
 
-	var actions []agentToolCardAction
+	var actions []CardAction
 	if !stickyTop {
-		if copyAct, ok := agentToolCopyAction("srch-"+item.ID, copyTip, copyPayload); ok {
+		if copyAct, ok := ToolCopyAction("srch-"+item.ID, copyTip, copyPayload); ok {
 			actions = append(actions, copyAct)
 		}
 	}
 
-	rc := agentSearchRenderCtx{
+	rc := searchRenderCtx{
 		t: t, p: p, tones: tones, ct: ct, tx: tx, edTheme: kit.AppEditorTheme(t, p),
 		blockID: blockID, sv: sv, projectRoot: projectRoot, item: item,
 		parsed: parsed, fullSections: fullSections, navEntries: navEntries,
 		cmd: cmd, headerTitle: headerTitle, copyPayload: copyPayload, copyTip: copyTip, win: win,
-		monoFont: a.monoFontFamily(), codeFont: a.scaledCardMonoFont(11),
-		smallFont: a.scaledCardMonoFont(10.5), numFont: a.scaledCardMonoFont(10), cmdClamped: cmdClamped,
+		monoFont: ctrl.host.MonoFontFamily(), codeFont: ctrl.host.ScaledCardMonoFont(11),
+		smallFont: ctrl.host.ScaledCardMonoFont(10.5), numFont: ctrl.host.ScaledCardMonoFont(10), cmdClamped: cmdClamped,
 	}
-	return agentToolCardPrep{
-		hasMore:     hasMore,
-		hiddenLines: win.hiddenCount,
-		stickyTop:   stickyTop,
-		actions:     actions,
-		renderBody:  func(fullView bool) { a.renderAgentSearchBody(c, rc, fullView) },
+	return CardPrep{
+		HasMore:     hasMore,
+		HiddenLines: win.HiddenCount,
+		StickyTop:   stickyTop,
+		Actions:     actions,
+		RenderBody:  func(fullView bool) { ctrl.renderSearchBody(c, rc, fullView) },
 	}
 }

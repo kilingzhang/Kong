@@ -12,6 +12,7 @@ import (
 	mediaui "kong/internal/ui/chat/media"
 	outboxui "kong/internal/ui/chat/outbox"
 	orchestratorui "kong/internal/ui/orchestrator"
+	toolcards "kong/internal/ui/chat/toolcards"
 	translationui "kong/internal/ui/chat/translation"
 	voiceui "kong/internal/ui/chat/voice"
 	"kong/internal/ui/chat/wireinspector"
@@ -107,6 +108,7 @@ type appFeatureSubsystems struct {
 	wireInspector      *wireinspector.Controller
 	approvals          *approvalsui.Controller
 	orchestrator       *orchestratorui.Controller
+	toolCards          *toolcards.Controller
 	threadDetails      *threaddetails.Controller
 	gitPanel           *gitpanel.Controller
 	markdown           *markdownui.Controller

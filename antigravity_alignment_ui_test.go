@@ -2,6 +2,7 @@ package main
 
 import (
 	"kong/internal/agentproto"
+	toolcards "kong/internal/ui/chat/toolcards"
 	"slices"
 	"testing"
 
@@ -262,7 +263,7 @@ func TestAntigravityUIAlignmentSlashCompactEffortModalityAndSendBlock(t *testing
 	if got := agentToolStepLabel(tx, h.repoDir, proposed); got != "Rollout Plan" {
 		t.Fatalf("expected proposed plan heading %q, got %q", "Rollout Plan", got)
 	}
-	if stripped := stripDisplayedPlanMarkdown(proposed.Text); stripped != "1. Step one" {
+	if stripped := toolcards.StripDisplayedPlanMarkdown(proposed.Text); stripped != "1. Step one" {
 		t.Fatalf("expected stripped proposed plan body %q, got %q", "1. Step one", stripped)
 	}
 

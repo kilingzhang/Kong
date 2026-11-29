@@ -3,6 +3,7 @@ package main
 import (
 	"kong/internal/cosmos"
 	"kong/internal/kongproto"
+	toolcards "kong/internal/ui/chat/toolcards"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -5687,7 +5688,7 @@ func TestAgentWebSearchAndToolCardMarkdownRendering(t *testing.T) {
 
 	// Compact WebSearch card stays under 240pt, renders clickable links, and shows footer button.
 	compactH := sv.disclosures.toolCompactHeights["ws-md"]
-	if compactH <= 0 || compactH >= agentToolScrollMaxHeight {
+	if compactH <= 0 || compactH >= toolcards.ScrollMaxHeight {
 		t.Fatalf("expected compact WebSearch height in (0, 240), got %.1f", compactH)
 	}
 	if _, ok := tt.AccessByRole(ui.RoleLink, "https://news.example.com/headlines/2026-11-15"); !ok {

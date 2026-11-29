@@ -443,7 +443,7 @@ func (a *app) renderModelEffortMobileSheet(c *ui.Context, fc *modelEffortFrameCt
 				}
 				renderSheetPill("model-sheet-fav-"+keyID, composerScopeFavorites, tx.AgentModelFavorites(), favStar, true, len(fc.favRows), false)
 				if fc.hasOrchestrations {
-					renderSheetPill("model-sheet-orch-"+keyID, composerScopeOrchestration, tx.ComposerPickerOrchestration(), agentPlanRunIcon, true, len(props.orchestrations), false)
+					renderSheetPill("model-sheet-orch-"+keyID, composerScopeOrchestration, tx.ComposerPickerOrchestration(), kit.AgentPlanRunIcon, true, len(props.orchestrations), false)
 				}
 				orderedAgents := make([]composerAgentSpec, 0, len(fc.agents))
 				for _, ag := range fc.agents {
@@ -578,7 +578,7 @@ func (a *app) renderModelPickerAgentRail(c *ui.Context, fc *modelEffortFrameCtx,
 				orchBtn.Background(surf.RowHover)
 			}
 			orchBtn.Children(func() {
-				agentPlanRunIcon.StandardView(c, orchIconCol).Shrink(0)
+				kit.AgentPlanRunIcon.StandardView(c, orchIconCol).Shrink(0)
 				lbl := ui.Text(c, tx.ComposerPickerOrchestration()).FontSize(12).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).TextColor(orchTxtCol)
 				if orchActiveTab {
 					lbl.FontWeight(600)

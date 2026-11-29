@@ -121,7 +121,6 @@ type agentFrontendCaches struct {
 	remoteCodeLinkStatCache map[string]*agentRemoteStatEntry
 	gitBranchCache          map[string]*agentGitBranchEntry
 	gitSummaryCache         map[string]*agentGitSummaryEntry
-	imageThumbCache         map[string]*agentThumbEntry
 	skillsByProject         map[string][]agentproto.SkillMeta
 	skillsLoading           map[string]bool
 	skillsCacheGen          map[string]uint64

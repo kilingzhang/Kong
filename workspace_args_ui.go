@@ -4,11 +4,16 @@ import (
 	"context"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/agentproto"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	markdownui "kong/internal/ui/chat/markdown"
+	mediaui "kong/internal/ui/chat/media"
+	toolcards "kong/internal/ui/chat/toolcards"
 	"kong/internal/ui/kit"
 	orchestratorui "kong/internal/ui/orchestrator"
 	threaddetails "kong/internal/ui/threaddetails"
@@ -270,7 +275,7 @@ func (h *threadDetailsHost) AgentChatTones(t *ui.Theme, p kit.Palette) kit.Agent
 }
 func (h *threadDetailsHost) SparkIcon() kit.IconRef     { return agentSparkIcon }
 func (h *threadDetailsHost) FolderIcon() kit.IconRef    { return agentFolderIcon }
-func (h *threadDetailsHost) CollabIcon() kit.IconRef    { return agentCollabIcon }
+func (h *threadDetailsHost) CollabIcon() kit.IconRef    { return kit.AgentCollabIcon }
 func (h *threadDetailsHost) Messages() locales.Messages { return h.a.msg() }
 func (h *threadDetailsHost) InvalidateAllWindows()      { h.a.invalidateAllWindows() }
 func (h *threadDetailsHost) PostHubUIUpdate(fn func())  { h.a.postHubUIUpdate(fn) }
@@ -460,4 +465,327 @@ func (h *threadDetailsHost) BindAdaptiveSheetGesture(c *ui.Context, backdrop, pa
 		key: args.Key, sheet: args.Sheet, open: args.Open, onDismiss: args.OnDismiss,
 		baseAlpha: args.BaseAlpha, borderColor: args.BorderColor,
 	})
+}
+
+func (a *app) toolCards() *toolcards.Controller {
+	if a != nil && a.subsystems.toolCards == nil {
+		a.subsystems.toolCards = toolcards.NewController(&toolCardsHost{a: a})
+	}
+	if a == nil {
+		return toolcards.NewController(nil)
+	}
+	return a.subsystems.toolCards
+}
+
+func (a *app) agentCardColors(t *ui.Theme, p kit.Palette, tones agentTones) agentCardPalette {
+	_, paneActive, _, _ := a.mainSurfaces(t, p)
+	return kit.AgentCardColors(a.material, t, p, tones, paneActive)
+}
+
+func toToolCardItem(it *agentRenderItem) *toolcards.Item {
+	if it == nil {
+		return nil
+	}
+	return &toolcards.Item{
+		ItemKey:            agentItemKey(it),
+		ID:                 it.ID,
+		TurnID:             it.TurnID,
+		Kind:               it.Kind,
+		Source:             it.Source,
+		Text:               it.Text,
+		Command:            it.Command,
+		Cwd:                it.Cwd,
+		Output:             it.Output,
+		ExitCode:           it.ExitCode,
+		Actions:            it.Actions,
+		Changes:            it.Changes,
+		Query:              it.Query,
+		Status:             it.Status,
+		Completed:          it.Completed,
+		Media:              it.Media,
+		Subagents:          it.Subagents,
+		SchedulerEvent:     it.SchedulerEvent,
+		ApprovalOutcome:    it.ApprovalOutcome,
+		HandlerAttribution: it.HandlerAttribution,
+		DetailTruncated:    it.detailMeta.DetailTruncated,
+	}
+}
+
+type toolCardSession struct {
+	a    *app
+	sv   *agentSessionView
+	item *agentRenderItem
+}
+
+func (s *toolCardSession) IsToolFullExpanded(itemKey, itemID string) bool {
+	if s == nil || s.sv == nil || len(s.sv.disclosures.expandedToolFull) == 0 {
+		return false
+	}
+	if itemKey != "" && s.sv.disclosures.expandedToolFull[itemKey] {
+		return true
+	}
+	return itemID != "" && s.sv.disclosures.expandedToolFull[itemID]
+}
+func (s *toolCardSession) SetToolFullExpanded(itemKey, itemID string, expanded bool) {
+	if s == nil || s.sv == nil {
+		return
+	}
+	if s.sv.disclosures.expandedToolFull == nil {
+		s.sv.disclosures.expandedToolFull = make(map[string]bool)
+	}
+	if expanded {
+		if itemKey != "" {
+			s.sv.disclosures.expandedToolFull[itemKey] = true
+		}
+		if itemID != "" {
+			s.sv.disclosures.expandedToolFull[itemID] = true
+		}
+		return
+	}
+	if itemKey != "" {
+		delete(s.sv.disclosures.expandedToolFull, itemKey)
+	}
+	if itemID != "" {
+		delete(s.sv.disclosures.expandedToolFull, itemID)
+	}
+}
+func (s *toolCardSession) IsToolExpanded(itemKey, itemID string) bool {
+	if s == nil || s.sv == nil || len(s.sv.disclosures.expandedTools) == 0 {
+		return false
+	}
+	if itemKey != "" && s.sv.disclosures.expandedTools[itemKey] {
+		return true
+	}
+	return itemID != "" && s.sv.disclosures.expandedTools[itemID]
+}
+func (s *toolCardSession) SetToolExpanded(itemKey, itemID string, expanded bool) {
+	if s == nil || s.sv == nil {
+		return
+	}
+	if s.sv.disclosures.expandedTools == nil {
+		s.sv.disclosures.expandedTools = make(map[string]bool)
+	}
+	if itemKey != "" {
+		s.sv.disclosures.expandedTools[itemKey] = expanded
+	}
+	if itemID != "" {
+		s.sv.disclosures.expandedTools[itemID] = expanded
+	}
+}
+func (s *toolCardSession) ToolScrollState(key string) *ui.ScrollState {
+	return s.sv.toolScrollState(key)
+}
+func (s *toolCardSession) PeekToolScrollState(key string) *ui.ScrollState {
+	if s == nil || s.sv == nil || s.sv.disclosures.toolScrolls == nil {
+		return nil
+	}
+	return s.sv.disclosures.toolScrolls[key]
+}
+func (s *toolCardSession) ToolCompactHeight(key string) float32 {
+	if s == nil || s.sv == nil || s.sv.disclosures.toolCompactHeights == nil {
+		return 0
+	}
+	return s.sv.disclosures.toolCompactHeights[key]
+}
+func (s *toolCardSession) SetToolCompactHeight(key string, h float32) {
+	if s == nil || s.sv == nil {
+		return
+	}
+	if s.sv.disclosures.toolCompactHeights == nil {
+		s.sv.disclosures.toolCompactHeights = make(map[string]float32)
+	}
+	s.sv.disclosures.toolCompactHeights[key] = h
+}
+func (s *toolCardSession) CloseToolNavsForItem(key string) { s.sv.closeToolNavsForItem(key) }
+func (s *toolCardSession) ToolNavOpenPtr(navKey string) *bool {
+	return s.sv.toolNavOpenPtr(navKey)
+}
+func (s *toolCardSession) ToggleToolNav(navKey string) { s.sv.toggleToolNav(navKey) }
+func (s *toolCardSession) ToolSectionOffset(itemID string, idx int) float32 {
+	return s.sv.getToolSectionOffset(itemID, idx)
+}
+func (s *toolCardSession) SetToolSectionOffsets(itemID string, offsets []float32) {
+	s.sv.setToolSectionOffsets(itemID, offsets)
+}
+func (s *toolCardSession) CopiedToolState() (string, time.Time) {
+	if s == nil || s.sv == nil {
+		return "", time.Time{}
+	}
+	return s.sv.disclosures.copiedToolKey, s.sv.disclosures.copiedToolAt
+}
+func (s *toolCardSession) SetCopiedToolState(key string, at time.Time) {
+	if s == nil || s.sv == nil {
+		return
+	}
+	s.sv.disclosures.copiedToolKey = key
+	s.sv.disclosures.copiedToolAt = at
+}
+func (s *toolCardSession) BumpDisclosureExpandSeq() {
+	if s != nil && s.sv != nil {
+		s.sv.disclosures.disclosureExpandSeq++
+	}
+}
+func (s *toolCardSession) PullItemDetail(sessionID, turnID, itemID string) {
+	if s == nil || s.a == nil {
+		return
+	}
+	if s.item != nil {
+		s.item.detailMeta.DetailError = false
+	} else if s.sv != nil {
+		if target := s.sv.lookupRenderItem(turnID, itemID); target != nil {
+			target.detailMeta.DetailError = false
+		}
+	}
+	s.a.agentPullItemDetail(sessionID, turnID, itemID)
+}
+func (s *toolCardSession) RenderItemPullStatus(c *ui.Context, args toolcards.PullStatusArgs) {
+	if s == nil || s.a == nil || s.item == nil {
+		return
+	}
+	s.a.renderAgentItemPullStatus(c, agentItemPullStatusArgs{
+		t: args.T, p: args.P, tones: args.Tones, tx: args.Tx,
+		sessionID: args.SessionID, sv: s.sv, item: s.item, key: args.Key,
+	})
+}
+func (s *toolCardSession) IsMergedGoalCompleted(blockID, itemID string) bool {
+	if s == nil || s.a == nil || s.sv == nil {
+		return false
+	}
+	var sess agentproto.Session
+	if blk := s.a.ensureLayout().Blocks[blockID]; blk != nil && blk.SessionID != "" {
+		sess, _ = s.a.agentFindSession(blk.SessionID)
+	}
+	mergedItem, _ := agentMergedGoalCompletedEvent(s.sv, s.a.effectiveSessionGoal(s.sv, sess))
+	return mergedItem != nil && ((s.item != nil && mergedItem == s.item) || (mergedItem.ID != "" && mergedItem.ID == itemID))
+}
+
+type toolCardsHost struct{ a *app }
+
+func (h *toolCardsHost) BlockSessionID(blockID string) string {
+	if blk := h.a.ensureLayout().Blocks[blockID]; blk != nil {
+		return blk.SessionID
+	}
+	return ""
+}
+func (h *toolCardsHost) BlockWorkspaceServerID(blockID string) string {
+	return h.a.blockWorkspaceServerIDByID(blockID)
+}
+func (h *toolCardsHost) UsesGatewayFS(serverID string) bool {
+	return h.a.usesGatewayFS(serverID)
+}
+func (h *toolCardsHost) CanOpenInLocalHostShell(serverID string) bool {
+	return h.a.canOpenInLocalHostShell(serverID)
+}
+func (h *toolCardsHost) HasControlBackendFor(serverID string) bool {
+	return h.a.hasControlBackendFor(serverID)
+}
+func (h *toolCardsHost) ActiveGatewayClient() *kongrpc.Client {
+	return h.a.activeKongdClient()
+}
+func (h *toolCardsHost) TargetNodeID(serverID string) string {
+	return h.a.targetNodeID(serverID)
+}
+func (h *toolCardsHost) ReadNodeFileBytes(ctx context.Context, serverID, path string, maxBytes int64) ([]byte, int64, bool, error) {
+	return h.a.readNodeFileBytes(ctx, serverID, path, maxBytes)
+}
+func (h *toolCardsHost) RemoteMediaCacheRoot() string { return h.a.remoteMediaCacheRoot() }
+func (h *toolCardsHost) RemoteMediaStreamURL(serverID, remotePath string) string {
+	return h.a.remoteMediaStreamURL(serverID, remotePath)
+}
+func (h *toolCardsHost) CachedFileExistsForServer(serverID, path string) (bool, bool) {
+	return h.a.agentCachedFileExistsForServer(serverID, path)
+}
+func (h *toolCardsHost) RuntimeReady() bool   { return h.a.winLifecycle.runtimeReady }
+func (h *toolCardsHost) InvalidateAllWindows() { h.a.invalidateAllWindows() }
+func (h *toolCardsHost) CardColors(t *ui.Theme, p kit.Palette, tones kit.AgentTones) kit.CardPalette {
+	return h.a.agentCardColors(t, p, tones)
+}
+func (h *toolCardsHost) MonoFontFamily() string                    { return h.a.monoFontFamily() }
+func (h *toolCardsHost) ScaledCardMonoFont(base float32) float32   { return h.a.scaledCardMonoFont(base) }
+func (h *toolCardsHost) MotionDisabled(c *ui.Context) bool        { return h.a.agentMotionDisabled(c) }
+func (h *toolCardsHost) ScrollGlideAnim() ui.Animation             { return h.a.agentScrollGlideAnim() }
+func (h *toolCardsHost) AgentProgress(el ui.Element, key string, active bool, c *ui.Context) float32 {
+	return h.a.agentProgress(el, key, active, c)
+}
+func (h *toolCardsHost) TouchHapticSelection(c *ui.Context) { h.a.touchHapticSelection(c) }
+func (h *toolCardsHost) TrackDisclosureAnchor(blockID, anchorKey string, el ui.Element) {
+	trackAgentDisclosureAnchor(h.a.agent.panes[blockID], anchorKey, el)
+}
+func (h *toolCardsHost) ArmDisclosureAnchor(blockID, anchorKey string, el ui.Element, disableMotion bool) {
+	armAgentDisclosureAnchor(h.a.agent.panes[blockID], anchorKey, el, disableMotion)
+}
+func (h *toolCardsHost) SetDisclosureAnimating(blockID string) {
+	if pv := h.a.agent.panes[blockID]; pv != nil {
+		pv.scrollAnchor.disclosureAnimating = true
+	}
+}
+func (h *toolCardsHost) HoldScrollFrames(blockID string, frames int) {
+	if pv := h.a.agent.panes[blockID]; pv != nil && pv.scrollAnchor.holdScrollFrames < frames {
+		pv.scrollAnchor.holdScrollFrames = frames
+	}
+}
+func (h *toolCardsHost) CardMarkdownOptions(c *ui.Context, args toolcards.MarkdownOptsArgs) *markdown.Options {
+	return h.a.agentCardMarkdownOptions(c, agentMarkdownOptsArgs{
+		t: args.T, p: args.P, tones: args.Tones, ct: args.CardPalette,
+		pv: h.a.agent.panes[args.BlockID], blockID: args.BlockID,
+		projectRoot: args.ProjectRoot, tx: args.Tx,
+	})
+}
+func (h *toolCardsHost) PrepareTraceStepCard(c *ui.Context, args toolcards.TraceStepCardArgs) (toolcards.CardPrep, bool) {
+	var rawItem *agentRenderItem
+	if args.Item != nil {
+		if sessID := h.BlockSessionID(args.BlockID); sessID != "" {
+			if sv := h.a.agent.sessions[sessID]; sv != nil {
+				rawItem = sv.lookupRenderItem(args.Item.TurnID, args.Item.ID)
+			}
+		}
+		if rawItem == nil {
+			rawItem = &agentRenderItem{
+				uiKey: args.Item.ItemKey, ID: args.Item.ID, TurnID: args.Item.TurnID,
+				Kind: args.Item.Kind, Source: args.Item.Source, Text: args.Item.Text,
+				Output: args.Item.Output, Query: args.Item.Query, Status: args.Item.Status,
+				Media: args.Item.Media, ApprovalOutcome: args.Item.ApprovalOutcome,
+			}
+		}
+	}
+	rc := agentTraceCardRenderCtx{
+		palette: args.Palette, tones: args.Tones, cardPalette: args.CardPalette,
+		tx: args.Tx, cardMdOpts: args.CardMdOpts,
+	}
+	return h.a.prepareAgentTraceStepCard(c, rc, args.BlockID, args.ProjectRoot, rawItem)
+}
+func (h *toolCardsHost) ResolveMediaCandidates(raw, baseDir string, remote bool, extOK func(string) bool) []string {
+	return markdownui.ResolveMediaCandidates(raw, baseDir, remote, extOK)
+}
+func (h *toolCardsHost) OpenFilePreviewFromBlock(blockID, projectRoot string, target kit.FilePreviewTarget) {
+	h.a.explorer().OpenFilePreviewFromBlock(blockID, projectRoot, target)
+}
+func (h *toolCardsHost) OpenImagePreviewFromThumb(label string, thumb *toolcards.ThumbEntry) {
+	h.a.openImagePreviewFromThumb(label, thumb, nil)
+}
+func (h *toolCardsHost) OpenVideoPreview(title, path, blockID, baseDir string) {
+	h.a.media().OpenVideoPreview(mediaui.VideoPreviewOpenOpts{
+		Title: title, Path: path, BlockID: blockID, BaseDir: baseDir,
+	})
+}
+func (h *toolCardsHost) PreviewMedia(blockID, projectRoot string, m agentproto.MediaInput, label string) {
+	h.a.agentPreviewMedia(blockID, projectRoot, m, label)
+}
+func (h *toolCardsHost) MediaDisplayName(tx locales.Messages, m agentproto.MediaInput) string {
+	return agentMediaDisplayName(tx, m)
+}
+func (h *toolCardsHost) ActionBlockedToast(title, detail string) {
+	h.a.shell().ActionBlockedToast(title, detail)
+}
+func (h *toolCardsHost) ResolveSchedulerEventCopy(tx locales.Messages, meta *agentproto.SchedulerEventMeta, title, detail string) (string, string) {
+	return orchestratorui.ResolveSchedulerEventCopy(tx, meta, title, detail)
+}
+func (h *toolCardsHost) ParseGoalCompletedDetail(raw string) (summary, evidence string, ok bool) {
+	return parseGoalCompletedDetail(raw)
+}
+func (h *toolCardsHost) OpenSwarmBoardAtSeq(blockID string, seq int64) {
+	if blk := h.a.ensureLayout().Blocks[blockID]; blk != nil && blk.SessionID != "" {
+		h.a.ensureSwarmBoardSplitOpen(blockID, blk.SessionID)
+		h.a.swarmBoardJumpToSeq(blk.SessionID, seq)
+	}
 }

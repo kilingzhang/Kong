@@ -526,7 +526,7 @@ func (a *app) renderComposerModelEffortControl(c *ui.Context, args composerModel
 	}
 	meBtn.Children(func() {
 		if orchActive {
-			agentPlanRunIcon.StandardView(c, p.Accent).Shrink(0)
+			kit.AgentPlanRunIcon.StandardView(c, p.Accent).Shrink(0)
 			ui.Text(c, tx.SchedOrcCapsuleLabel()).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").MaxWidth(meMaxW).Shrink(1).MinWidth(0)
 			kit.ChevronUpDown.StandardView(c, tones.Tertiary).Shrink(0)
 			return

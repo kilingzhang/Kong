@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	orchestratorui "kong/internal/ui/orchestrator"
 	"kong/locales"
 	"strings"
@@ -194,7 +195,7 @@ func (a *app) availableComposerOrchestrations(tx locales.Messages) []composerMod
 		{
 			Engine:          composerScopeOrchestration,
 			AgentLabel:      tx.ComposerPickerOrchestration(),
-			AgentIcon:       agentPlanRunIcon,
+			AgentIcon:       kit.AgentPlanRunIcon,
 			Value:           orchestrationIDOrchestrator,
 			Label:           tx.SchedOrcCapsuleLabel(),
 			Subtitle:        tx.SchedOrcPickerDesc(),

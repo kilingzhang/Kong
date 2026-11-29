@@ -696,7 +696,7 @@ func (h *approvalsHost) TouchHapticSuccess(c *ui.Context)               { h.a.to
 func (h *approvalsHost) FolderIcon() kit.IconRef                        { return agentFolderIcon }
 func (h *approvalsHost) ShieldReadIcon() kit.IconRef                    { return agentShieldReadIcon }
 func (h *approvalsHost) SquarePenIcon() kit.IconRef                     { return agentSquarePenIcon }
-func (h *approvalsHost) ToolFileIcon(path string) kit.IconRef           { return agentToolFileIcon(path) }
+func (h *approvalsHost) ToolFileIcon(path string) kit.IconRef           { return kit.ToolFileIcon(path) }
 func (h *approvalsHost) DeckState(blockID string, create bool) *approvalsui.DeckState {
 	if st := getAgentDeckUIState(h.a, blockID, create); st != nil {
 		return &st.deck

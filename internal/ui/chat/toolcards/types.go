@@ -1,0 +1,211 @@
+package toolcards
+
+import (
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
+	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
+	"kong/locales"
+)
+
+const (
+	// DefaultCardMonoFont is the fallback monospace font stack for tool cards.
+	DefaultCardMonoFont = "SF Mono, Menlo, monospace"
+	// ScrollMaxHeight caps expandable scrollable tool-card bodies.
+	ScrollMaxHeight = float32(240)
+	// FullMaxHeadLines caps leading lines in expanded tool cards.
+	FullMaxHeadLines = 900
+	// FullMaxTailLines caps trailing lines in expanded tool cards.
+	FullMaxTailLines = 100
+	// FullDiffBudget caps rendered diff rows in expanded file_change cards.
+	FullDiffBudget = 1000
+
+	maxThumbCacheEntries             = 64
+	imageThumbRevalidateLocalTTL     = 1 * time.Second
+	imageThumbRevalidateRemoteOKTTL  = 5 * time.Minute
+	imageThumbRevalidateRemoteFailTTL = 10 * time.Second
+	remoteImagePreviewMaxDim         = 1440
+	remoteImagePreviewQuality        = 82
+	remoteImageDiskCacheMaxBytes     = 128 * 1024 * 1024
+	remoteImageDiskCacheMaxFiles     = 256
+	remoteImageFetchMaxConcurrent    = 3
+)
+
+// Item carries the tool-card projection of a timeline render item.
+type Item struct {
+	ItemKey            string
+	ID                 string
+	TurnID             string
+	Kind               string
+	Source             string
+	Text               string
+	Command            string
+	Cwd                string
+	Output             string
+	ExitCode           *int32
+	Actions            []agentproto.CommandActionMeta
+	Changes            []agentproto.FileChangeMeta
+	Query              string
+	Status             string
+	Completed          bool
+	Media              []agentproto.MediaInput
+	Subagents          []agentproto.SubagentStateMeta
+	SchedulerEvent     *agentproto.SchedulerEventMeta
+	ApprovalOutcome    string
+	HandlerAttribution string
+	DetailTruncated    bool
+}
+
+// CardAction describes a floating open or copy button on a tool card.
+type CardAction struct {
+	Kind    string // "open" | "copy"
+	Key     string
+	Label   string
+	Tooltip string
+	Payload string
+	OnOpen  func()
+}
+
+// CardPrep holds the prepared header, body renderer, and disclosure metadata of a tool card.
+type CardPrep struct {
+	HasMore      bool
+	HiddenLines  int
+	StickyTop    bool
+	ScrollAlways bool
+	Actions      []CardAction
+	RenderHeader func()
+	RenderBody   func(expandedView bool)
+}
+
+// LineWindow describes a compacted head/tail line slice with hidden count.
+type LineWindow struct {
+	HeadEnd     int
+	TailStart   int
+	HiddenCount int
+}
+
+// CardArgs configures rendering of a single tool card.
+type CardArgs struct {
+	T           *ui.Theme
+	P           kit.Palette
+	Tones       kit.AgentTones
+	Tx          locales.Messages
+	TraceMdOpts *markdown.Options
+	BlockID     string
+	Session     SessionView
+	ProjectRoot string
+	Item        *Item
+	Image       *ImageView
+}
+
+// SchedulerEventCardArgs configures rendering of a chronological scheduler/goal milestone card.
+type SchedulerEventCardArgs struct {
+	T       *ui.Theme
+	P       kit.Palette
+	Tones   kit.AgentTones
+	Tx      locales.Messages
+	Session SessionView
+	BlockID string
+	Item    *Item
+}
+
+// MarkdownOptsArgs configures markdown options resolution for a tool card.
+type MarkdownOptsArgs struct {
+	T           *ui.Theme
+	P           kit.Palette
+	Tones       kit.AgentTones
+	CardPalette kit.CardPalette
+	BlockID     string
+	ProjectRoot string
+	Tx          locales.Messages
+}
+
+// TraceStepCardArgs configures host-provided fallback trace step card preparation.
+type TraceStepCardArgs struct {
+	Palette     kit.Palette
+	Tones       kit.AgentTones
+	CardPalette kit.CardPalette
+	Tx          locales.Messages
+	CardMdOpts  *markdown.Options
+	BlockID     string
+	ProjectRoot string
+	Item        *Item
+}
+
+// PullStatusArgs configures truncated item detail pull status rendering.
+type PullStatusArgs struct {
+	T         *ui.Theme
+	P         kit.Palette
+	Tones     kit.AgentTones
+	Tx        locales.Messages
+	SessionID string
+	Session   SessionView
+	Item      *Item
+	Key       string
+}
+
+// ThumbEntry caches decoded image metadata, pixel source, and revalidation timestamps.
+// Note: maintains exact 6-bool cap for archlint.
+type ThumbEntry struct {
+	Loaded       bool
+	Loading      bool
+	Revalidating bool
+	OK           bool
+	IsPreview    bool
+	HasHash      bool
+	RemoteSID    string
+	RemotePath   string
+	Src          ui.ImageSource
+	GIFData      []byte
+	W            int
+	H            int
+	OrigW        int
+	OrigH        int
+	Size         int64
+	ContentHash  [32]byte
+	CheckedAt    time.Time
+	LastUsedAt   time.Time
+}
+
+// ImageView keeps the last successful image decode bound to a timeline step element.
+type ImageView struct {
+	Target   kit.FilePreviewTarget
+	Thumb    *ThumbEntry
+	LastGood ThumbEntry
+}
+
+// HasThumbnail reports whether a decoded image source is ready to draw.
+func (v *ImageView) HasThumbnail() bool {
+	return v != nil && v.LastGood.Src != nil
+}
+
+// RemoteImageFetchResult captures a remote preview or full image read.
+type RemoteImageFetchResult struct {
+	Data         []byte
+	TotalSize    int64
+	OrigW        int
+	OrigH        int
+	IsPreview    bool
+	Truncated    bool
+	TransientErr bool
+}
+
+type cardPrepArgs struct {
+	t            *ui.Theme
+	p            kit.Palette
+	tones        kit.AgentTones
+	ct           kit.CardPalette
+	tx           locales.Messages
+	cardMdOpts   *markdown.Options
+	blockID      string
+	sv           SessionView
+	projectRoot  string
+	item         *Item
+	primaryAct   *agentproto.CommandActionMeta
+	image        *ImageView
+	failed       bool
+	cardHovered  bool
+	showFullBody bool
+}

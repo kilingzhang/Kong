@@ -154,16 +154,6 @@ func (sv *agentSessionView) setToolExpanded(it *agentRenderItem, expanded bool) 
 	}
 }
 
-func (sv *agentSessionView) isToolFullExpanded(it *agentRenderItem) bool {
-	if sv == nil || it == nil || len(sv.disclosures.expandedToolFull) == 0 {
-		return false
-	}
-	if k := agentItemKey(it); k != "" && sv.disclosures.expandedToolFull[k] {
-		return true
-	}
-	return it.ID != "" && sv.disclosures.expandedToolFull[it.ID]
-}
-
 func (sv *agentSessionView) setToolFullExpanded(it *agentRenderItem, full bool) {
 	if sv == nil || it == nil {
 		return

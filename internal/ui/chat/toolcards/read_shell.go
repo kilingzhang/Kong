@@ -1,34 +1,36 @@
-package main
+package toolcards
 
 import (
-	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
-	"kong/internal/agentproto"
-	"kong/internal/ui/kit"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
+	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 )
 
-// ---- Read File Card ----
-
-type agentReadLine struct {
-	lineNum int
-	hasNum  bool
-	code    string
+// ReadLine is one parsed source line from a file-read command output.
+type ReadLine struct {
+	LineNum int
+	HasNum  bool
+	Code    string
 }
 
-func parseAgentReadLines(rawLines []string) ([]agentReadLine, bool) {
-	out := make([]agentReadLine, len(rawLines))
+// ParseReadLines parses numbered or plain file-read output lines and reports whether
+// a line-number gutter should be drawn.
+func ParseReadLines(rawLines []string) ([]ReadLine, bool) {
+	out := make([]ReadLine, len(rawLines))
 	numberedCount := 0
 	nonEmpty := 0
 	prevNum := 0
 	monotonic := 0
 	for i, raw := range rawLines {
 		trimmed := strings.TrimLeft(raw, " \t")
-		out[i] = agentReadLine{code: raw}
+		out[i] = ReadLine{Code: raw}
 		if trimmed == "" {
 			continue
 		}
@@ -55,7 +57,7 @@ func parseAgentReadLines(rawLines []string) ([]agentReadLine, bool) {
 				if strings.HasPrefix(code, " ") && (trimmed[sepIdx] == ':' || strings.HasPrefix(trimmed[sepIdx:], "→")) {
 					code = code[1:]
 				}
-				out[i] = agentReadLine{lineNum: n, hasNum: true, code: code}
+				out[i] = ReadLine{LineNum: n, HasNum: true, Code: code}
 				numberedCount++
 				if n > prevNum {
 					monotonic++
@@ -67,13 +69,14 @@ func parseAgentReadLines(rawLines []string) ([]agentReadLine, bool) {
 	useGutter := nonEmpty > 0 && numberedCount >= (nonEmpty+1)/2 && (monotonic >= 2 || (nonEmpty == 1 && numberedCount == 1))
 	if !useGutter {
 		for i := range out {
-			out[i] = agentReadLine{code: rawLines[i]}
+			out[i] = ReadLine{Code: rawLines[i]}
 		}
 	}
 	return out, useGutter
 }
 
-func agentReadActionMeta(projectRoot string, item *agentRenderItem, act *agentproto.CommandActionMeta) (rawPath, rel, langName string, lang *editor.Language) {
+// ReadActionMeta extracts the path, display relative path, and detected language for a read step.
+func ReadActionMeta(projectRoot string, item *Item, act *agentproto.CommandActionMeta) (rawPath, rel, langName string, lang *editor.Language) {
 	fallbackName := ""
 	if act != nil {
 		rawPath = strings.TrimSpace(act.Path)
@@ -91,16 +94,16 @@ func agentReadActionMeta(projectRoot string, item *agentRenderItem, act *agentpr
 	return rawPath, rel, langName, lang
 }
 
-func (a *app) prepareAgentReadCard(c *ui.Context, args agentToolCardPrepArgs) agentToolCardPrep {
+func (ctrl *Controller) prepareReadCard(c *ui.Context, args cardPrepArgs) CardPrep {
 	t, p, tones, tx, blockID, projectRoot, item, act :=
 		args.t, args.p, args.tones, args.tx, args.blockID, args.projectRoot, args.item, args.primaryAct
-	rawPath, rel, _, lang := agentReadActionMeta(projectRoot, item, act)
+	rawPath, rel, _, lang := ReadActionMeta(projectRoot, item, act)
 	cmd := strings.TrimSpace(agentproto.UnwrapShellCommand(item.Command))
 	rawLines := kit.SplitLines(item.Output)
-	parsed, useGutter := parseAgentReadLines(rawLines)
+	parsed, useGutter := ParseReadLines(rawLines)
 
-	win := computeAgentLineWindow(len(parsed), 7, 0, 1)
-	hasMore := win.hiddenCount > 0 || (len(parsed) == 0 && agentCommandClamped(cmd))
+	win := ComputeLineWindow(len(parsed), 7, 0, 1)
+	hasMore := win.HiddenCount > 0 || (len(parsed) == 0 && CommandClamped(cmd))
 
 	edTheme := kit.AppEditorTheme(t, p)
 
@@ -109,39 +112,39 @@ func (a *app) prepareAgentReadCard(c *ui.Context, args agentToolCardPrepArgs) ag
 		if i > 0 {
 			plainBuf.WriteByte('\n')
 		}
-		plainBuf.WriteString(pl.code)
+		plainBuf.WriteString(pl.Code)
 	}
 	copyPayload := kit.FirstNonEmptyString(plainBuf.String(), cmd)
-	tgt, canOpen := a.agentResolveClickableFile(blockID, projectRoot, rawPath, 0)
-	if canOpen && useGutter && len(parsed) > 0 && parsed[0].hasNum {
-		tgt.Line = parsed[0].lineNum
+	tgt, canOpen := ctrl.resolveClickableFile(blockID, projectRoot, rawPath, 0)
+	if canOpen && useGutter && len(parsed) > 0 && parsed[0].HasNum {
+		tgt.Line = parsed[0].LineNum
 	}
 
-	var actions []agentToolCardAction
+	var actions []CardAction
 	if canOpen {
-		actions = append(actions, agentToolCardAction{
-			kind:    "open",
-			key:     "read-" + item.ID,
-			label:   rel,
-			tooltip: tx.FilePreviewOpenSplit(),
-			onOpen: func() {
-				a.explorer().OpenFilePreviewFromBlock(blockID, projectRoot, tgt)
+		actions = append(actions, CardAction{
+			Kind:    "open",
+			Key:     "read-" + item.ID,
+			Label:   rel,
+			Tooltip: tx.FilePreviewOpenSplit(),
+			OnOpen: func() {
+				ctrl.host.OpenFilePreviewFromBlock(blockID, projectRoot, tgt)
 				c.Services().Invalidate()
 			},
 		})
 	}
-	if copyAct, ok := agentToolCopyAction("read-"+item.ID, tx.AgentCopyOutput(), copyPayload); ok {
+	if copyAct, ok := ToolCopyAction("read-"+item.ID, tx.AgentCopyOutput(), copyPayload); ok {
 		actions = append(actions, copyAct)
 	}
 
 	if len(parsed) == 0 && cmd == "" && !canOpen {
-		return agentToolCardPrep{actions: actions}
+		return CardPrep{Actions: actions}
 	}
 
 	renderBody := func(fullView bool) {
-		monoFont := a.monoFontFamily()
-		codeFont := a.scaledCardMonoFont(11)
-		numFont := a.scaledCardMonoFont(10)
+		monoFont := ctrl.host.MonoFontFamily()
+		codeFont := ctrl.host.ScaledCardMonoFont(11)
+		numFont := ctrl.host.ScaledCardMonoFont(10)
 		rPad := float32(10)
 		if fullView {
 			rPad = 12
@@ -153,7 +156,7 @@ func (a *app) prepareAgentReadCard(c *ui.Context, args agentToolCardPrepArgs) ag
 						ui.Span{Text: "$ ", Color: tones.Tertiary, Weight: 600},
 						ui.Span{Text: cmd, Color: p.Text.Alpha(0.88)},
 					).Font(monoFont).FontSize(codeFont).MinWidth(0)
-					if !fullView && agentCommandClamped(cmd) {
+					if !fullView && CommandClamped(cmd) {
 						rt.MaxLines(2).Ellipsis("…")
 					}
 				})
@@ -169,13 +172,13 @@ func (a *app) prepareAgentReadCard(c *ui.Context, args agentToolCardPrepArgs) ag
 					fBtn.Background(p.Hover)
 				}
 				fBtn.Children(func() {
-					agentToolFileIcon(kit.FirstNonEmptyString(rawPath, rel)).StandardView(c, tones.Secondary).Shrink(0)
+					kit.ToolFileIcon(kit.FirstNonEmptyString(rawPath, rel)).StandardView(c, tones.Secondary).Shrink(0)
 					ui.Text(c, rel).Font(monoFont).FontSize(codeFont).FontWeight(500).TextColor(p.Text).
 						SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 					kit.ExternalOpenIcon.StandardView(c, tones.Tertiary).Shrink(0)
 				})
 				fBtn.OnClick(func() {
-					a.explorer().OpenFilePreviewFromBlock(blockID, projectRoot, tgt)
+					ctrl.host.OpenFilePreviewFromBlock(blockID, projectRoot, tgt)
 					c.Services().Invalidate()
 				})
 			})
@@ -184,7 +187,7 @@ func (a *app) prepareAgentReadCard(c *ui.Context, args agentToolCardPrepArgs) ag
 
 		w := win
 		if fullView {
-			w = computeAgentLineWindow(len(parsed), agentToolFullMaxHeadLines, agentToolFullMaxTailLines, 0)
+			w = ComputeLineWindow(len(parsed), FullMaxHeadLines, FullMaxTailLines, 0)
 		}
 
 		var state uint64
@@ -192,12 +195,12 @@ func (a *app) prepareAgentReadCard(c *ui.Context, args agentToolCardPrepArgs) ag
 			for i := start; i < end; i++ {
 				row := parsed[i]
 				var spans []ui.Span
-				spans, state = kit.TokenizeLine(lang, edTheme, state, row.code, p.Text)
+				spans, state = kit.TokenizeLine(lang, edTheme, state, row.Code, p.Text)
 				ui.Row(c).Padding(1, rPad, 1, 8).Gap(8).AlignItems(ui.Start).FillWidth().MinWidth(0).Children(func() {
 					if useGutter {
 						numStr := ""
-						if row.hasNum {
-							numStr = strconv.Itoa(row.lineNum)
+						if row.HasNum {
+							numStr = strconv.Itoa(row.LineNum)
 						}
 						ui.Box(c).Width(32).Shrink(0).Children(func() {
 							ui.Text(c, numStr).Font(monoFont).FontSize(numFont).TextColor(tones.Tertiary).
@@ -213,28 +216,26 @@ func (a *app) prepareAgentReadCard(c *ui.Context, args agentToolCardPrepArgs) ag
 		}
 
 		ui.Column(c).Padding(5, 0).Gap(0).FillWidth().MinWidth(0).Children(func() {
-			renderRange(0, w.headEnd)
-			if w.tailStart > w.headEnd {
-				a.renderToolCardEllipsisRow(c, tones)
+			renderRange(0, w.HeadEnd)
+			if w.TailStart > w.HeadEnd {
+				ctrl.renderToolCardEllipsisRow(c, tones)
 				state = 0
-				renderRange(w.tailStart, len(parsed))
-			} else if w.hiddenCount > 0 {
-				a.renderToolCardEllipsisRow(c, tones)
+				renderRange(w.TailStart, len(parsed))
+			} else if w.HiddenCount > 0 {
+				ctrl.renderToolCardEllipsisRow(c, tones)
 			}
 		})
 	}
 
-	return agentToolCardPrep{
-		hasMore:     hasMore,
-		hiddenLines: win.hiddenCount,
-		actions:     actions,
-		renderBody:  renderBody,
+	return CardPrep{
+		HasMore:     hasMore,
+		HiddenLines: win.HiddenCount,
+		Actions:     actions,
+		RenderBody:  renderBody,
 	}
 }
 
-// ---- List Files Card ----
-
-func (a *app) prepareAgentListFilesCard(c *ui.Context, args agentToolCardPrepArgs) agentToolCardPrep {
+func (ctrl *Controller) prepareListFilesCard(c *ui.Context, args cardPrepArgs) CardPrep {
 	p, tones, tx, blockID, projectRoot, item, act :=
 		args.p, args.tones, args.tx, args.blockID, args.projectRoot, args.item, args.primaryAct
 	baseRaw := ""
@@ -242,24 +243,24 @@ func (a *app) prepareAgentListFilesCard(c *ui.Context, args agentToolCardPrepArg
 		baseRaw = strings.TrimSpace(act.Path)
 	}
 	relDir := kit.FirstNonEmptyString(kit.RelPath(projectRoot, baseRaw), ".")
-	entries := collectAgentListEntries(item.Output)
+	entries := CollectListEntries(item.Output)
 
-	win := computeAgentLineWindow(len(entries), 8, 0, 1)
+	win := ComputeLineWindow(len(entries), 8, 0, 1)
 	cmd := strings.TrimSpace(agentproto.UnwrapShellCommand(item.Command))
-	hasMore := win.hiddenCount > 0 || (len(entries) == 0 && agentCommandClamped(cmd))
+	hasMore := win.HiddenCount > 0 || (len(entries) == 0 && CommandClamped(cmd))
 
-	var actions []agentToolCardAction
-	if copyAct, ok := agentToolCopyAction("ls-"+item.ID, tx.AgentCopyOutput(), kit.FirstNonEmptyString(strings.Join(entries, "\n"), cmd)); ok {
+	var actions []CardAction
+	if copyAct, ok := ToolCopyAction("ls-"+item.ID, tx.AgentCopyOutput(), kit.FirstNonEmptyString(strings.Join(entries, "\n"), cmd)); ok {
 		actions = append(actions, copyAct)
 	}
 
 	if len(entries) == 0 && cmd == "" {
-		return agentToolCardPrep{actions: actions}
+		return CardPrep{Actions: actions}
 	}
 
 	renderBody := func(fullView bool) {
-		monoFont := a.monoFontFamily()
-		codeFont := a.scaledCardMonoFont(11)
+		monoFont := ctrl.host.MonoFontFamily()
+		codeFont := ctrl.host.ScaledCardMonoFont(11)
 		rPad := float32(10)
 		if fullView {
 			rPad = 12
@@ -270,7 +271,7 @@ func (a *app) prepareAgentListFilesCard(c *ui.Context, args agentToolCardPrepArg
 					ui.Span{Text: "$ ", Color: tones.Tertiary, Weight: 600},
 					ui.Span{Text: cmd, Color: p.Text.Alpha(0.88)},
 				).Font(monoFont).FontSize(codeFont).MinWidth(0)
-				if !fullView && agentCommandClamped(cmd) {
+				if !fullView && CommandClamped(cmd) {
 					rt.MaxLines(2).Ellipsis("…")
 				}
 			})
@@ -278,7 +279,7 @@ func (a *app) prepareAgentListFilesCard(c *ui.Context, args agentToolCardPrepArg
 		}
 		w := win
 		if fullView {
-			w = computeAgentLineWindow(len(entries), agentToolFullMaxHeadLines, agentToolFullMaxTailLines, 0)
+			w = ComputeLineWindow(len(entries), FullMaxHeadLines, FullMaxTailLines, 0)
 		}
 		renderEntry := func(idx int, entry string) {
 			isDir := strings.HasSuffix(entry, "/")
@@ -286,13 +287,13 @@ func (a *app) prepareAgentListFilesCard(c *ui.Context, args agentToolCardPrepArg
 			if baseRaw != "" && !filepath.IsAbs(entry) && !strings.HasPrefix(entry, relDir+"/") {
 				candPath = filepath.Join(baseRaw, strings.TrimSuffix(entry, "/"))
 			}
-			tgt, canOpen := a.agentResolveClickableFile(blockID, projectRoot, strings.TrimSuffix(candPath, "/"), 0)
+			tgt, canOpen := ctrl.resolveClickableFile(blockID, projectRoot, strings.TrimSuffix(candPath, "/"), 0)
 			if isDir {
 				canOpen = false
 			}
-			ic := agentToolFileIcon(entry)
+			ic := kit.ToolFileIcon(entry)
 			if isDir {
-				ic = agentFolderIcon
+				ic = kit.AgentFolderIcon
 			}
 			draw := func() {
 				ic.StandardView(c, tones.Secondary).Shrink(0)
@@ -308,7 +309,7 @@ func (a *app) prepareAgentListFilesCard(c *ui.Context, args agentToolCardPrepArg
 				}
 				btn.Children(draw)
 				btn.OnClick(func() {
-					a.explorer().OpenFilePreviewFromBlock(blockID, projectRoot, tgt)
+					ctrl.host.OpenFilePreviewFromBlock(blockID, projectRoot, tgt)
 					c.Services().Invalidate()
 				})
 			} else {
@@ -317,29 +318,27 @@ func (a *app) prepareAgentListFilesCard(c *ui.Context, args agentToolCardPrepArg
 		}
 
 		ui.Column(c).Padding(5, 0).Gap(0).FillWidth().MinWidth(0).Children(func() {
-			for i := 0; i < w.headEnd; i++ {
+			for i := 0; i < w.HeadEnd; i++ {
 				renderEntry(i, entries[i])
 			}
-			if w.tailStart > w.headEnd {
-				a.renderToolCardEllipsisRow(c, tones)
-				for i := w.tailStart; i < len(entries); i++ {
+			if w.TailStart > w.HeadEnd {
+				ctrl.renderToolCardEllipsisRow(c, tones)
+				for i := w.TailStart; i < len(entries); i++ {
 					renderEntry(i, entries[i])
 				}
-			} else if w.hiddenCount > 0 {
-				a.renderToolCardEllipsisRow(c, tones)
+			} else if w.HiddenCount > 0 {
+				ctrl.renderToolCardEllipsisRow(c, tones)
 			}
 		})
 	}
 
-	return agentToolCardPrep{
-		hasMore:     hasMore,
-		hiddenLines: win.hiddenCount,
-		actions:     actions,
-		renderBody:  renderBody,
+	return CardPrep{
+		HasMore:     hasMore,
+		HiddenLines: win.HiddenCount,
+		Actions:     actions,
+		RenderBody:  renderBody,
 	}
 }
-
-// ---- Shell Command Card ----
 
 func isShellErrorLine(line string) bool {
 	trimmed := strings.TrimSpace(line)
@@ -350,7 +349,8 @@ func isShellErrorLine(line string) bool {
 		strings.HasPrefix(lower, "panic:")
 }
 
-func formatAgentShellPromptDir(projectRoot, itemCwd string) string {
+// FormatShellPromptDir abbreviates a working directory for shell command card prompts.
+func FormatShellPromptDir(projectRoot, itemCwd string) string {
 	dir := strings.TrimSpace(itemCwd)
 	if dir == "" {
 		dir = strings.TrimSpace(projectRoot)
@@ -382,12 +382,12 @@ func formatAgentShellPromptDir(projectRoot, itemCwd string) string {
 	return dir
 }
 
-func (a *app) prepareAgentShellCard(c *ui.Context, args agentToolCardPrepArgs) agentToolCardPrep {
+func (ctrl *Controller) prepareShellCard(c *ui.Context, args cardPrepArgs) CardPrep {
 	p, tones, tx, sv, projectRoot, item, failed, cardHovered :=
 		args.p, args.tones, args.tx, args.sv, args.projectRoot, args.item, args.failed, args.cardHovered
 	cmd := strings.TrimSpace(agentproto.UnwrapShellCommand(item.Command))
 	lines := kit.SplitLines(item.Output)
-	promptDir := formatAgentShellPromptDir(projectRoot, item.Cwd)
+	promptDir := FormatShellPromptDir(projectRoot, item.Cwd)
 
 	copyKey := "sh-" + item.ID
 	copyPayload := kit.FirstNonEmptyString(strings.TrimRight(item.Output, "\r\n"), cmd)
@@ -396,19 +396,19 @@ func (a *app) prepareAgentShellCard(c *ui.Context, args agentToolCardPrepArgs) a
 		copyTip = tx.AgentCopyCommand()
 	}
 
-	var fallbackActions []agentToolCardAction
+	var fallbackActions []CardAction
 	if cmd == "" {
-		if copyAct, ok := agentToolCopyAction(copyKey, copyTip, copyPayload); ok {
+		if copyAct, ok := ToolCopyAction(copyKey, copyTip, copyPayload); ok {
 			fallbackActions = append(fallbackActions, copyAct)
 		}
 	}
 
 	if len(lines) == 0 && cmd == "" {
-		return agentToolCardPrep{actions: fallbackActions}
+		return CardPrep{Actions: fallbackActions}
 	}
 
-	monoFont := a.monoFontFamily()
-	codeFont := a.scaledCardMonoFont(12)
+	monoFont := ctrl.host.MonoFontFamily()
+	codeFont := ctrl.host.ScaledCardMonoFont(12)
 	shellSep := p.Text.Alpha(0.085)
 
 	var renderHeader func()
@@ -427,7 +427,7 @@ func (a *app) prepareAgentShellCard(c *ui.Context, args agentToolCardPrepArgs) a
 				).Font(monoFont).FontSize(codeFont).Grow(1).Shrink(1).MinWidth(0)
 
 				if strings.TrimSpace(copyPayload) != "" {
-					copied := agentToolCopyActive(c, sv, copyKey)
+					copied := toolCopyActive(c, sv, copyKey)
 					copyWrap := ui.Box(c.Key("sh-copy-wrap-" + item.ID)).Shrink(0)
 					if kit.UsesTouchControls(c) || cardHovered || hdr.Hovered() || copyWrap.Hovered() || copied {
 						copyWrap.Opacity(1)
@@ -448,7 +448,7 @@ func (a *app) prepareAgentShellCard(c *ui.Context, args agentToolCardPrepArgs) a
 	var renderBody func(bool)
 	if len(lines) > 0 {
 		renderBody = func(_ bool) {
-			w := computeAgentLineWindow(len(lines), agentToolFullMaxHeadLines, agentToolFullMaxTailLines, 0)
+			w := ComputeLineWindow(len(lines), FullMaxHeadLines, FullMaxTailLines, 0)
 			renderSlice := func(start, end int) {
 				for i := start; i < end; i++ {
 					line := lines[i]
@@ -460,32 +460,19 @@ func (a *app) prepareAgentShellCard(c *ui.Context, args agentToolCardPrepArgs) a
 				}
 			}
 			ui.Column(c).Padding(10, 14, 10, 14).Gap(2.5).FillWidth().MinWidth(0).Children(func() {
-				renderSlice(0, w.headEnd)
-				if w.tailStart > w.headEnd {
+				renderSlice(0, w.HeadEnd)
+				if w.TailStart > w.HeadEnd {
 					ui.Text(c, "…").Font(monoFont).FontSize(codeFont).TextColor(tones.Tertiary).SingleLine()
-					renderSlice(w.tailStart, len(lines))
+					renderSlice(w.TailStart, len(lines))
 				}
 			})
 		}
 	}
 
-	return agentToolCardPrep{
-		scrollAlways: len(lines) > 0,
-		actions:      fallbackActions,
-		renderHeader: renderHeader,
-		renderBody:   renderBody,
+	return CardPrep{
+		ScrollAlways: len(lines) > 0,
+		Actions:      fallbackActions,
+		RenderHeader: renderHeader,
+		RenderBody:   renderBody,
 	}
-}
-
-// ---- File Change / Diff Card ----
-
-type parsedFileChange struct {
-	ch       agentproto.FileChangeMeta
-	rawPath  string
-	rel      string
-	rows     []kit.DiffRow
-	hasHunks bool
-	target   kit.FilePreviewTarget
-	canOpen  bool
-	lang     *editor.Language
 }

@@ -701,10 +701,10 @@ func (a *app) blockIcon(blk *UIBlock) kit.IconRef {
 		return kit.TerminalIcon
 	}
 	if blk != nil && blk.Kind == blockKindSwarmBoard {
-		return agentCollabIcon
+		return kit.AgentCollabIcon
 	}
 	if blk != nil && blk.Kind == blockKindOrchestrator {
-		return agentPlanRunIcon
+		return kit.AgentPlanRunIcon
 	}
 	if blk != nil && blk.Kind == blockKindWireInspector {
 		return kit.WireInspectorIcon

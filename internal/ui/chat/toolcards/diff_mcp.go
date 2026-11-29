@@ -1,30 +1,31 @@
-package main
+package toolcards
 
 import (
-	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
-	markdownui "kong/internal/ui/chat/markdown"
-	"kong/internal/ui/kit"
-	"kong/internal/workbench"
-	"kong/locales"
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
+	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
+	"kong/internal/workbench"
+	"kong/locales"
 )
 
-type agentFileChangeRenderCtx struct {
+type fileChangeRenderCtx struct {
 	t           *ui.Theme
 	p           kit.Palette
-	tones       agentTones
-	ct          agentCardPalette
+	tones       kit.AgentTones
+	ct          kit.CardPalette
 	tx          locales.Messages
 	edTheme     *editor.Theme
 	blockID     string
-	sv          *agentSessionView
+	sv          SessionView
 	projectRoot string
-	item        *agentRenderItem
+	item        *Item
 	parsed      []parsedFileChange
-	navEntries  []agentSectionNavEntry
+	navEntries  []sectionNavEntry
 	joinedDiff  string
 	monoFont    string
 	codeFont    float32
@@ -32,7 +33,38 @@ type agentFileChangeRenderCtx struct {
 	numFont     float32
 }
 
-func parseAgentFileChanges(item *agentRenderItem, projectRoot string) ([]parsedFileChange, int) {
+type parsedFileChange struct {
+	ch       agentproto.FileChangeMeta
+	rawPath  string
+	rel      string
+	rows     []kit.DiffRow
+	hasHunks bool
+	target   kit.FilePreviewTarget
+	canOpen  bool
+	lang     *editor.Language
+}
+
+func joinedStepDiff(item *Item) string {
+	if item == nil {
+		return ""
+	}
+	var parts []string
+	for _, ch := range item.Changes {
+		rows, _, _, _ := kit.ParseFileChangeDiffRows(ch)
+		if len(rows) > 0 {
+			lines := make([]string, 0, len(rows))
+			for _, r := range rows {
+				lines = append(lines, r.Raw)
+			}
+			parts = append(parts, strings.Join(lines, "\n"))
+		} else if d := strings.TrimSpace(ch.Diff); d != "" {
+			parts = append(parts, d)
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+func parseFileChanges(item *Item, projectRoot string) ([]parsedFileChange, int) {
 	parsed := make([]parsedFileChange, len(item.Changes))
 	totalRows := 0
 	for i, ch := range item.Changes {
@@ -59,8 +91,8 @@ func parseAgentFileChanges(item *agentRenderItem, projectRoot string) ([]parsedF
 	return parsed, totalRows
 }
 
-func buildAgentFileChangeNav(parsed []parsedFileChange) []agentSectionNavEntry {
-	navEntries := make([]agentSectionNavEntry, len(parsed))
+func buildFileChangeNav(parsed []parsedFileChange) []sectionNavEntry {
+	navEntries := make([]sectionNavEntry, len(parsed))
 	for idx, fc := range parsed {
 		kindTag := ""
 		if fc.ch.Kind == "add" || fc.ch.Kind == "delete" {
@@ -68,7 +100,7 @@ func buildAgentFileChangeNav(parsed []parsedFileChange) []agentSectionNavEntry {
 		} else if fc.ch.MovePath != "" {
 			kindTag = "move"
 		}
-		navEntries[idx] = agentSectionNavEntry{
+		navEntries[idx] = sectionNavEntry{
 			rel:     fc.rel,
 			rawPath: fc.rawPath,
 			adds:    fc.ch.Additions,
@@ -81,7 +113,7 @@ func buildAgentFileChangeNav(parsed []parsedFileChange) []agentSectionNavEntry {
 	return navEntries
 }
 
-func (a *app) renderAgentFileChangeHeader(c *ui.Context, rc agentFileChangeRenderCtx, idx int, fc parsedFileChange) {
+func (ctrl *Controller) renderFileChangeHeader(c *ui.Context, rc fileChangeRenderCtx, idx int, fc parsedFileChange) {
 	p, tones, ct, tx := rc.p, rc.tones, rc.ct, rc.tx
 	ui.Row(c.Key("fc-hdr-bar-"+rc.item.ID+"-"+strconv.Itoa(idx))).Padding(5, 8).Gap(6).AlignItems(ui.Center).
 		Background(ct.HeaderBg).FillWidth().MinWidth(0).Children(func() {
@@ -94,7 +126,7 @@ func (a *app) renderAgentFileChangeHeader(c *ui.Context, rc agentFileChangeRende
 		}
 
 		drawPath := func() {
-			agentToolFileIcon(fc.rawPath).StandardView(c, tones.Secondary).Shrink(0)
+			kit.ToolFileIcon(fc.rawPath).StandardView(c, tones.Secondary).Shrink(0)
 			ui.Text(c, fc.rel).Font(rc.monoFont).FontSize(rc.codeFont).FontWeight(500).TextColor(p.Text).
 				SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 			if fc.ch.Additions > 0 {
@@ -122,7 +154,7 @@ func (a *app) renderAgentFileChangeHeader(c *ui.Context, rc agentFileChangeRende
 				}
 			})
 			fcBtn.OnClick(func() {
-				a.explorer().OpenFilePreviewFromBlock(rc.blockID, rc.projectRoot, fc.target)
+				ctrl.host.OpenFilePreviewFromBlock(rc.blockID, rc.projectRoot, fc.target)
 				c.Services().Invalidate()
 			})
 		} else {
@@ -136,7 +168,7 @@ func (a *app) renderAgentFileChangeHeader(c *ui.Context, rc agentFileChangeRende
 	})
 }
 
-func renderAgentFileChangeDiffRow(c *ui.Context, rc agentFileChangeRenderCtx, fc parsedFileChange, r kit.DiffRow, fullView bool) {
+func renderFileChangeDiffRow(c *ui.Context, rc fileChangeRenderCtx, fc parsedFileChange, r kit.DiffRow, fullView bool) {
 	p, tones, ct := rc.p, rc.tones, rc.ct
 	if r.Kind == "hunk" {
 		ui.Row(c).Padding(2.5, 8).FillWidth().Background(ct.HunkBg).MinWidth(0).Children(func() {
@@ -209,9 +241,9 @@ func renderAgentFileChangeDiffRow(c *ui.Context, rc agentFileChangeRenderCtx, fc
 	})
 }
 
-func (a *app) renderAgentFileChangeBody(c *ui.Context, rc agentFileChangeRenderCtx, hasMore, fullView bool) {
+func (ctrl *Controller) renderFileChangeBody(c *ui.Context, rc fileChangeRenderCtx, hasMore, fullView bool) {
 	const compactDiffBudget = 8
-	budget := agentToolFullDiffBudget
+	budget := FullDiffBudget
 	if !fullView && hasMore {
 		budget = compactDiffBudget
 	}
@@ -237,14 +269,19 @@ func (a *app) renderAgentFileChangeBody(c *ui.Context, rc agentFileChangeRenderC
 				}
 				secCol := ui.Column(c.Key("fc-sec-" + rc.item.ID + "-" + strconv.Itoa(idx))).FillWidth().MinWidth(0).Shrink(0)
 				secCol.Children(func() {
-					a.renderAgentStickySectionHeader(c, agentStickySectionHeaderArgs{t: rc.t, p: rc.p, tones: rc.tones, ct: rc.ct, tx: rc.tx, blockID: rc.blockID, sv: rc.sv, projectRoot: rc.projectRoot, itemID: rc.item.ID, secKeyPrefix: "fc-" + rc.item.ID, secIdx: idx, navEntries: rc.navEntries, extraRight: copyRight})
+					ctrl.renderStickySectionHeader(c, stickySectionHeaderArgs{
+						t: rc.t, p: rc.p, tones: rc.tones, ct: rc.ct, tx: rc.tx,
+						blockID: rc.blockID, sv: rc.sv, projectRoot: rc.projectRoot,
+						itemID: rc.item.ID, secKeyPrefix: "fc-" + rc.item.ID,
+						secIdx: idx, navEntries: rc.navEntries, extraRight: copyRight,
+					})
 					if take > 0 || truncatedFile {
 						ui.Column(c.Key("fc-sec-rows-"+rc.item.ID+"-"+strconv.Itoa(idx))).Padding(3, 0, 5, 0).Gap(0).FillWidth().MinWidth(0).Children(func() {
 							for i := 0; i < take; i++ {
-								renderAgentFileChangeDiffRow(c, rc, fc, fc.rows[i], fullView)
+								renderFileChangeDiffRow(c, rc, fc, fc.rows[i], fullView)
 							}
 							if truncatedFile {
-								a.renderToolCardEllipsisRow(c, rc.tones)
+								ctrl.renderToolCardEllipsisRow(c, rc.tones)
 							}
 						})
 					}
@@ -259,7 +296,7 @@ func (a *app) renderAgentFileChangeBody(c *ui.Context, rc agentFileChangeRenderC
 				offsets[i] = off
 			}
 		}
-		rc.sv.setToolSectionOffsets(rc.item.ID, offsets)
+		rc.sv.SetToolSectionOffsets(rc.item.ID, offsets)
 		return
 	}
 
@@ -269,7 +306,7 @@ func (a *app) renderAgentFileChangeBody(c *ui.Context, rc agentFileChangeRenderC
 				if idx > 0 {
 					ui.Box(c).Height(0.5).FillWidth().Background(rc.ct.Sep)
 				}
-				a.renderAgentFileChangeHeader(c, rc, idx, fc)
+				ctrl.renderFileChangeHeader(c, rc, idx, fc)
 				if len(fc.rows) == 0 {
 					continue
 				}
@@ -283,20 +320,20 @@ func (a *app) renderAgentFileChangeBody(c *ui.Context, rc agentFileChangeRenderC
 			used += take
 			ui.Column(c).Padding(4, 0).Gap(0).FillWidth().MinWidth(0).Children(func() {
 				for i := 0; i < take; i++ {
-					renderAgentFileChangeDiffRow(c, rc, fc, fc.rows[i], fullView)
+					renderFileChangeDiffRow(c, rc, fc, fc.rows[i], fullView)
 				}
 				if truncatedFile {
-					a.renderToolCardEllipsisRow(c, rc.tones)
+					ctrl.renderToolCardEllipsisRow(c, rc.tones)
 				}
 			})
 		}
 	})
 }
 
-func (a *app) prepareAgentFileChangeCard(c *ui.Context, args agentToolCardPrepArgs) agentToolCardPrep {
+func (ctrl *Controller) prepareFileChangeCard(c *ui.Context, args cardPrepArgs) CardPrep {
 	t, p, tones, ct, tx, blockID, sv, projectRoot, item, showFullBody :=
 		args.t, args.p, args.tones, args.ct, args.tx, args.blockID, args.sv, args.projectRoot, args.item, args.showFullBody
-	parsed, totalRows := parseAgentFileChanges(item, projectRoot)
+	parsed, totalRows := parseFileChanges(item, projectRoot)
 
 	const compactDiffBudget = 8
 	hasMore := totalRows > 10
@@ -304,87 +341,84 @@ func (a *app) prepareAgentFileChangeCard(c *ui.Context, args agentToolCardPrepAr
 	if hasMore {
 		hiddenLines = totalRows - compactDiffBudget
 	}
-	joinedDiff := agentJoinedStepDiff(item)
+	joinedDiff := joinedStepDiff(item)
 	singleFile := len(parsed) == 1
-	var actions []agentToolCardAction
+	var actions []CardAction
 	if singleFile {
 		fc := parsed[0]
 		if fc.canOpen {
-			actions = append(actions, agentToolCardAction{
-				kind:    "open",
-				key:     "fc-" + item.ID,
-				label:   fc.rel,
-				tooltip: tx.FilePreviewOpenSplit(),
-				onOpen: func() {
-					a.explorer().OpenFilePreviewFromBlock(blockID, projectRoot, fc.target)
+			actions = append(actions, CardAction{
+				Kind:    "open",
+				Key:     "fc-" + item.ID,
+				Label:   fc.rel,
+				Tooltip: tx.FilePreviewOpenSplit(),
+				OnOpen: func() {
+					ctrl.host.OpenFilePreviewFromBlock(blockID, projectRoot, fc.target)
 					c.Services().Invalidate()
 				},
 			})
 		}
-		if copyAct, ok := agentToolCopyAction("diff-"+item.ID, tx.AgentCopyDiff(), joinedDiff); ok {
+		if copyAct, ok := ToolCopyAction("diff-"+item.ID, tx.AgentCopyDiff(), joinedDiff); ok {
 			actions = append(actions, copyAct)
 		}
 		if len(fc.rows) == 0 {
-			return agentToolCardPrep{actions: actions}
+			return CardPrep{Actions: actions}
 		}
 	}
 
 	stickyTop := showFullBody && !singleFile && len(parsed) > 1
-	var navEntries []agentSectionNavEntry
+	var navEntries []sectionNavEntry
 	if stickyTop {
-		navEntries = buildAgentFileChangeNav(parsed)
+		navEntries = buildFileChangeNav(parsed)
 	}
-	rc := agentFileChangeRenderCtx{
+	rc := fileChangeRenderCtx{
 		t: t, p: p, tones: tones, ct: ct, tx: tx, edTheme: kit.AppEditorTheme(t, p),
 		blockID: blockID, sv: sv, projectRoot: projectRoot, item: item,
 		parsed: parsed, navEntries: navEntries, joinedDiff: joinedDiff,
-		monoFont: a.monoFontFamily(), codeFont: a.scaledCardMonoFont(11),
-		smallFont: a.scaledCardMonoFont(10.5), numFont: a.scaledCardMonoFont(10),
+		monoFont: ctrl.host.MonoFontFamily(), codeFont: ctrl.host.ScaledCardMonoFont(11),
+		smallFont: ctrl.host.ScaledCardMonoFont(10.5), numFont: ctrl.host.ScaledCardMonoFont(10),
 	}
-	return agentToolCardPrep{
-		hasMore:     hasMore,
-		hiddenLines: hiddenLines,
-		stickyTop:   stickyTop,
-		actions:     actions,
-		renderBody:  func(fullView bool) { a.renderAgentFileChangeBody(c, rc, hasMore, fullView) },
+	return CardPrep{
+		HasMore:     hasMore,
+		HiddenLines: hiddenLines,
+		StickyTop:   stickyTop,
+		Actions:     actions,
+		RenderBody:  func(fullView bool) { ctrl.renderFileChangeBody(c, rc, hasMore, fullView) },
 	}
 }
 
-// ---- MCP Tool Card ----
-
-func (a *app) prepareAgentMcpCard(c *ui.Context, args agentToolCardPrepArgs) agentToolCardPrep {
+func (ctrl *Controller) prepareMcpCard(c *ui.Context, args cardPrepArgs) CardPrep {
 	t, p, tones, ct, tx, cardMdOpts, blockID, projectRoot, item, failed :=
 		args.t, args.p, args.tones, args.ct, args.tx, args.cardMdOpts, args.blockID, args.projectRoot, args.item, args.failed
-	itemKey := agentItemKey(item)
+	itemKey := cardItemKey(item)
 	argLines := kit.SplitLines(item.Query)
 	outRaw := kit.FirstNonEmptyString(item.Output, item.Text)
 	outLines := kit.SplitLines(outRaw)
 	hasMedia := len(item.Media) > 0
 
-	argWin := computeAgentLineWindow(len(argLines), 4, 0, 1)
-	outWin := computeAgentLineWindow(len(outLines), 6, 0, 1)
-	hidden := argWin.hiddenCount + outWin.hiddenCount
+	argWin := ComputeLineWindow(len(argLines), 4, 0, 1)
+	outWin := ComputeLineWindow(len(outLines), 6, 0, 1)
+	hidden := argWin.HiddenCount + outWin.HiddenCount
 	hasMore := hidden > 0
 
 	edTheme := kit.AppEditorTheme(t, p)
 	jsonLang := editor.LanguageNamed("json")
 
 	copyPayload := kit.FirstNonEmptyString(strings.TrimRight(outRaw, "\r\n"), strings.TrimRight(item.Query, "\r\n"))
-	var actions []agentToolCardAction
-	if copyAct, ok := agentToolCopyAction("mcp-"+itemKey, tx.AgentCopyOutput(), copyPayload); ok {
+	var actions []CardAction
+	if copyAct, ok := ToolCopyAction("mcp-"+itemKey, tx.AgentCopyOutput(), copyPayload); ok {
 		actions = append(actions, copyAct)
 	}
 
 	if len(argLines) == 0 && len(outLines) == 0 && !hasMedia {
-		return agentToolCardPrep{actions: actions}
+		return CardPrep{Actions: actions}
 	}
 
 	renderBody := func(fullView bool) {
-		aw := argWin
-		ow := outWin
+		aw, ow := argWin, outWin
 		if fullView {
-			aw = computeAgentLineWindow(len(argLines), agentToolFullMaxHeadLines, agentToolFullMaxTailLines, 0)
-			ow = computeAgentLineWindow(len(outLines), agentToolFullMaxHeadLines, agentToolFullMaxTailLines, 0)
+			aw = ComputeLineWindow(len(argLines), FullMaxHeadLines, FullMaxTailLines, 0)
+			ow = ComputeLineWindow(len(outLines), FullMaxHeadLines, FullMaxTailLines, 0)
 		}
 		rPad := float32(10)
 		if fullView {
@@ -392,15 +426,15 @@ func (a *app) prepareAgentMcpCard(c *ui.Context, args agentToolCardPrepArgs) age
 		}
 		trimmedOut := strings.TrimSpace(outRaw)
 		outJSON := !failed && (strings.HasPrefix(trimmedOut, "{") || strings.HasPrefix(trimmedOut, "["))
-		outMarkdown := !failed && !outJSON && agentLooksLikeMarkdown(outRaw)
+		outMarkdown := !failed && !outJSON && LooksLikeMarkdown(outRaw)
 
-		renderJSONOrTextBlock := func(title string, allLines []string, w agentLineWindow, useJSON, isErr bool) {
-			monoFont := a.monoFontFamily()
-			codeFont := a.scaledCardMonoFont(11)
+		renderJSONOrTextBlock := func(title string, allLines []string, w LineWindow, useJSON, isErr bool) {
+			monoFont := ctrl.host.MonoFontFamily()
+			codeFont := ctrl.host.ScaledCardMonoFont(11)
 			ui.Column(c).Padding(7, rPad, 7, 9).Gap(3).FillWidth().MinWidth(0).Children(func() {
 				renderToolCardSectionTitle(c, tones, title)
 				var state uint64
-				for i := 0; i < w.headEnd; i++ {
+				for i := 0; i < w.HeadEnd; i++ {
 					line := allLines[i]
 					baseCol := tones.Secondary
 					if isErr {
@@ -422,7 +456,7 @@ func (a *app) prepareAgentMcpCard(c *ui.Context, args agentToolCardPrepArgs) age
 						}
 					}
 				}
-				if w.hiddenCount > 0 {
+				if w.HiddenCount > 0 {
 					ui.Text(c, "…").Font(monoFont).FontSize(codeFont).TextColor(tones.Tertiary).SingleLine()
 				}
 			})
@@ -439,9 +473,9 @@ func (a *app) prepareAgentMcpCard(c *ui.Context, args agentToolCardPrepArgs) age
 				if outMarkdown {
 					ui.Column(c.Key("mcp-md-"+itemKey)).Padding(7, rPad, 7, 9).Gap(3).FillWidth().MinWidth(0).Children(func() {
 						renderToolCardSectionTitle(c, tones, tx.AgentToolSectionResult())
-						workbench.RenderMarkdown(c, agentMarkdownPreviewSlice(outLines, ow.headEnd), cardMdOpts, false)
-						if ow.hiddenCount > 0 {
-							ui.Text(c, "…").Font(a.monoFontFamily()).FontSize(a.scaledCardMonoFont(11)).TextColor(tones.Tertiary).SingleLine()
+						workbench.RenderMarkdown(c, MarkdownPreviewSlice(outLines, ow.HeadEnd), cardMdOpts, false)
+						if ow.HiddenCount > 0 {
+							ui.Text(c, "…").Font(ctrl.host.MonoFontFamily()).FontSize(ctrl.host.ScaledCardMonoFont(11)).TextColor(tones.Tertiary).SingleLine()
 						}
 					})
 				} else {
@@ -452,131 +486,82 @@ func (a *app) prepareAgentMcpCard(c *ui.Context, args agentToolCardPrepArgs) age
 				if len(outLines) > 0 {
 					ui.Box(c).Height(0.5).FillWidth().Background(ct.Sep)
 				}
-				serverID := a.blockWorkspaceServerIDByID(blockID)
-				remote := a.usesGatewayFS(serverID)
-				ui.Row(c.Key("mcp-media-"+itemKey)).Padding(7, rPad, 7, 9).Wrap().Gap(6).AlignItems(ui.Center).FillWidth().MinWidth(0).Children(func() {
-					for idx, mItem := range item.Media {
-						m := mItem
-						src := agentMediaItemSource(m)
-						label := agentMediaDisplayName(tx, m)
-						tileKey := "mcp-media-tile-" + itemKey + "-" + strconv.Itoa(idx)
-						if media := resolveAgentToolFileMedia(m.Path, projectRoot, remote); media.kind != markdownui.MediaNone {
-							a.renderAgentToolFileMedia(c, agentToolMediaArgs{
-								p: p, tones: tones, tx: tx,
-								serverID: serverID, blockID: blockID, baseDir: projectRoot,
-								key: tileKey, label: label, media: media,
-							})
-							continue
-						}
-						thumb := a.agentLoadImageThumbForBlock(blockID, src)
-						hasThumb := thumb != nil && thumb.ok && thumb.src != nil
-						canOpen := m.Path != "" || agentMediaIsHTTPURL(m.URL) || hasThumb
-						tile := ui.ButtonBase(c.Key(tileKey)).
-							Size(120, 84).Radius(6).Clip().Center().
-							Background(tones.CardBg).Border(0.5, ct.Sep).Label(label)
-						tile.OnClick(func() {
-							if canOpen {
-								a.agentPreviewMedia(blockID, projectRoot, m, label)
-							} else {
-								a.shell().ActionBlockedToast(label, tx.AgentMediaPreviewBlocked())
-							}
-						})
-						tile.Children(func() {
-							if hasThumb {
-								ui.Image(c, thumb.src).Fill().Fit(ui.Cover)
-							} else {
-								ui.Column(c).Fill().Center().Padding(6).Gap(3).Children(func() {
-									agentVisionIcon.StandardView(c, tones.Secondary)
-									ui.Text(c, label).FontSize(10).TextColor(tones.Secondary).MaxWidth(104).SingleLine().Ellipsis("…")
-								})
-							}
-						})
-					}
+				ctrl.renderMcpMediaRow(c, mcpMediaRowOpts{
+					p: p, tones: tones, ct: ct, tx: tx,
+					blockID: blockID, projectRoot: projectRoot,
+					itemKey: itemKey, rPad: rPad, mediaItems: item.Media,
 				})
 			}
 		})
 	}
 
-	return agentToolCardPrep{
-		hasMore:     hasMore,
-		hiddenLines: hidden,
-		actions:     actions,
-		renderBody:  renderBody,
+	return CardPrep{
+		HasMore:     hasMore,
+		HiddenLines: hidden,
+		Actions:     actions,
+		RenderBody:  renderBody,
 	}
 }
 
-// ---- Web Search Card ----
+type mcpMediaRowOpts struct {
+	p           kit.Palette
+	tones       kit.AgentTones
+	ct          kit.CardPalette
+	tx          locales.Messages
+	blockID     string
+	projectRoot string
+	itemKey     string
+	rPad        float32
+	mediaItems  []agentproto.MediaInput
+}
 
-const webSearchPreviewMaxUnits = 160
-
-func escapeWebSearchTitleMarkdown(s string) string {
-	var b strings.Builder
-	b.Grow(len(s) + 4)
-	for _, r := range s {
-		switch r {
-		case '\\', '*', '_', '[', ']', '`', '<':
-			b.WriteByte('\\')
+func (ctrl *Controller) renderMcpMediaRow(c *ui.Context, o mcpMediaRowOpts) {
+	p, tones, ct, tx := o.p, o.tones, o.ct, o.tx
+	blockID, projectRoot, itemKey, rPad, mediaItems := o.blockID, o.projectRoot, o.itemKey, o.rPad, o.mediaItems
+	serverID := ctrl.host.BlockWorkspaceServerID(blockID)
+	remote := ctrl.host.UsesGatewayFS(serverID)
+	ui.Row(c.Key("mcp-media-"+itemKey)).Padding(7, rPad, 7, 9).Wrap().Gap(6).AlignItems(ui.Center).FillWidth().MinWidth(0).Children(func() {
+		for idx, mItem := range mediaItems {
+			m := mItem
+			src := kit.FirstNonEmptyString(strings.TrimSpace(m.Path), strings.TrimSpace(m.URL))
+			label := ctrl.host.MediaDisplayName(tx, m)
+			tileKey := "mcp-media-tile-" + itemKey + "-" + strconv.Itoa(idx)
+			if media := ctrl.resolveToolFileMedia(m.Path, projectRoot, remote); media.kind != mediaNone {
+				ctrl.renderToolFileMedia(c, toolMediaArgs{
+					p: p, tones: tones, tx: tx,
+					serverID: serverID, blockID: blockID, baseDir: projectRoot,
+					key: tileKey, label: label, media: media,
+				})
+				continue
+			}
+			thumb := ctrl.LoadImageThumbForBlock(blockID, src)
+			hasThumb := thumb != nil && thumb.OK && thumb.Src != nil
+			canOpen := m.Path != "" || mediaIsHTTPURL(m.URL) || hasThumb
+			tile := ui.ButtonBase(c.Key(tileKey)).
+				Size(120, 84).Radius(6).Clip().Center().
+				Background(tones.CardBg).Border(0.5, ct.Sep).Label(label)
+			tile.OnClick(func() {
+				if canOpen {
+					ctrl.host.PreviewMedia(blockID, projectRoot, m, label)
+				} else {
+					ctrl.host.ActionBlockedToast(label, tx.AgentMediaPreviewBlocked())
+				}
+			})
+			tile.Children(func() {
+				if hasThumb {
+					ui.Image(c, thumb.Src).Fill().Fit(ui.Cover)
+				} else {
+					ui.Column(c).Fill().Center().Padding(6).Gap(3).Children(func() {
+						kit.AgentVisionIcon.StandardView(c, tones.Secondary)
+						ui.Text(c, label).FontSize(10).TextColor(tones.Secondary).MaxWidth(104).SingleLine().Ellipsis("…")
+					})
+				}
+			})
 		}
-		b.WriteRune(r)
-	}
-	return b.String()
+	})
 }
 
-func splitWebSearchOrderedPrefix(s string) (prefix, rest string, ok bool) {
-	i := 0
-	for i < len(s) && s[i] >= '0' && s[i] <= '9' {
-		i++
-	}
-	if i == 0 || i+1 >= len(s) {
-		return "", "", false
-	}
-	if (s[i] == '.' || s[i] == ')') && s[i+1] == ' ' {
-		return s[:i+2], s[i+2:], true
-	}
-	return "", "", false
-}
-
-func webSearchURLPrefixEnd(s string) (end int, ok bool) {
-	if !strings.HasPrefix(s, "https://") && !strings.HasPrefix(s, "http://") {
-		return 0, false
-	}
-	end = strings.IndexAny(s, " \t\r\n")
-	if end < 0 {
-		end = len(s)
-	}
-	return end, end > len("http://")
-}
-
-func formatWebSearchHeaderMarkdown(trimmedLine string) (md string, isHeader bool, isOrdered bool) {
-	if ordPrefix, rest, ok := splitWebSearchOrderedPrefix(trimmedLine); ok {
-		if urlEnd, okURL := webSearchURLPrefixEnd(rest); okURL {
-			return ordPrefix + "<" + rest[:urlEnd] + ">" + rest[urlEnd:], true, true
-		}
-	}
-	if urlEnd, okURL := webSearchURLPrefixEnd(trimmedLine); okURL {
-		return "<" + trimmedLine[:urlEnd] + ">" + trimmedLine[urlEnd:], true, false
-	}
-	sepIdx := strings.LastIndex(trimmedLine, " — https://")
-	if httpIdx := strings.LastIndex(trimmedLine, " — http://"); httpIdx > sepIdx {
-		sepIdx = httpIdx
-	}
-	if sepIdx > 0 {
-		rawTitle := strings.TrimSpace(trimmedLine[:sepIdx])
-		rawURLRest := trimmedLine[sepIdx+len(" — "):]
-		if urlEnd, okURL := webSearchURLPrefixEnd(rawURLRest); okURL && rawTitle != "" {
-			return "**" + escapeWebSearchTitleMarkdown(rawTitle) + "** — <" + rawURLRest[:urlEnd] + ">" + rawURLRest[urlEnd:], true, false
-		}
-	}
-	return "", false, false
-}
-
-func runeDisplayUnits(r rune) int {
-	if r >= 0x1100 {
-		return 2
-	}
-	return 1
-}
-
-type byteSpan struct {
-	start, end int
+func mediaIsHTTPURL(raw string) bool {
+	lower := strings.ToLower(strings.TrimSpace(raw))
+	return strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://")
 }

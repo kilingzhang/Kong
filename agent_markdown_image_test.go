@@ -350,18 +350,18 @@ func TestAgentImageThumbCacheContentHashAndDirtyCheck(t *testing.T) {
 	}
 
 	// 1. Initial load caches decoded source and SHA-256 content hash.
-	entry := a.agentLoadImageThumb(imgPath)
-	if entry == nil || !entry.ok || entry.src == nil || !entry.hasHash {
+	entry := a.toolCards().LoadImageThumb(imgPath)
+	if entry == nil || !entry.OK || entry.Src == nil || !entry.HasHash {
 		t.Fatalf("expected loaded image thumb with hash, got %+v", entry)
 	}
-	firstSrc := entry.src
-	if entry.contentHash != sha256.Sum256(svgRed) {
+	firstSrc := entry.Src
+	if entry.ContentHash != sha256.Sum256(svgRed) {
 		t.Fatalf("unexpected initial contentHash")
 	}
 
 	// 2. Unchanged file must keep the exact same ImageSource instance (no wasted re-decode).
-	entryAgain := a.agentLoadImageThumb(imgPath)
-	if entryAgain != entry || entryAgain.src != firstSrc {
+	entryAgain := a.toolCards().LoadImageThumb(imgPath)
+	if entryAgain != entry || entryAgain.Src != firstSrc {
 		t.Fatalf("expected unchanged content hash to reuse cached ImageSource without re-decoding")
 	}
 
@@ -372,21 +372,21 @@ func TestAgentImageThumbCacheContentHashAndDirtyCheck(t *testing.T) {
 	if err := os.Chtimes(imgPath, origInfo.ModTime(), origInfo.ModTime()); err != nil {
 		t.Fatal(err)
 	}
-	entryUpdated := a.agentLoadImageThumb(imgPath)
-	if entryUpdated != entry || !entryUpdated.ok || entryUpdated.src == nil {
+	entryUpdated := a.toolCards().LoadImageThumb(imgPath)
+	if entryUpdated != entry || !entryUpdated.OK || entryUpdated.Src == nil {
 		t.Fatalf("expected updated entry after content hash change, got %+v", entryUpdated)
 	}
-	if entryUpdated.src == firstSrc {
+	if entryUpdated.Src == firstSrc {
 		t.Fatalf("expected new ImageSource after content hash changed on same path")
 	}
-	if entryUpdated.contentHash != sha256.Sum256(svgBlue) {
+	if entryUpdated.ContentHash != sha256.Sum256(svgBlue) {
 		t.Fatalf("expected updated SHA-256 contentHash")
 	}
 
 	// 4. Swarm board screenshot loader shares the same content-hash invalidation.
 	host := &orchestratorHost{a: a}
 	swarmFirst := host.LoadScreenshotImage(imgPath)
-	if swarmFirst == nil || swarmFirst != entryUpdated.src {
+	if swarmFirst == nil || swarmFirst != entryUpdated.Src {
 		t.Fatalf("expected swarm screenshot loader to use hash-validated thumb cache")
 	}
 	if err := os.WriteFile(imgPath, svgRed, 0o644); err != nil {
@@ -534,19 +534,19 @@ func TestRemoteMarkdownImagesAcrossHostSwitchAndReconnect(t *testing.T) {
 	// remote session's cached image freshness (prevents remote FSRead storms / flicker
 	// while other sessions are working in the background).
 	cacheKey := qualifyServerEntityID(hostBID, remoteImgPath)
-	entry := a.agent.statCaches.imageThumbCache[cacheKey]
+	entry := a.toolCards().ThumbCache()[cacheKey]
 	if entry == nil {
 		t.Fatalf("expected thumb cache entry %q", cacheKey)
 	}
 	stableCheckedAt := time.Now()
-	entry.checkedAt = stableCheckedAt
+	entry.CheckedAt = stableCheckedAt
 	a.applyAgentSessionEvent(agentproto.SessionEvent{
 		Type:      "turn_completed",
 		SessionID: qSessA,
 		TurnID:    "t-bg",
 		Status:    "completed",
 	})
-	if !entry.checkedAt.Equal(stableCheckedAt) {
+	if !entry.CheckedAt.Equal(stableCheckedAt) {
 		t.Fatal("background turn_completed from an undisplayed session must not clear displayed remote image freshness")
 	}
 	// A turn_completed on the displayed session itself DOES invalidate freshness for its server.
@@ -556,18 +556,18 @@ func TestRemoteMarkdownImagesAcrossHostSwitchAndReconnect(t *testing.T) {
 		TurnID:    "t-b",
 		Status:    "completed",
 	})
-	if !entry.checkedAt.IsZero() {
+	if !entry.CheckedAt.IsZero() {
 		t.Fatal("displayed session turn_completed should clear its server's image freshness")
 	}
 
 	// 4. Reconnecting host-b must clear stale/failed thumb freshness for host-b so it immediately retries.
-	entry.ok = false
-	entry.src = nil
-	entry.hasHash = false
-	entry.checkedAt = time.Now()
+	entry.OK = false
+	entry.Src = nil
+	entry.HasHash = false
+	entry.CheckedAt = time.Now()
 	a.reattachDisconnectedSessionsForServer(hostBID, false)
-	if !entry.checkedAt.IsZero() {
-		t.Fatal("expected reattachDisconnectedSessionsForServer to clear thumb checkedAt for host-b")
+	if !entry.CheckedAt.IsZero() {
+		t.Fatal("expected reattachDisconnectedSessionsForServer to clear thumb CheckedAt for host-b")
 	}
 	tt.Frame()
 	if blue := countBlue(); blue <= 100 {

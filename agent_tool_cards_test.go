@@ -11,11 +11,11 @@ func agentToolStepIcon(item *agentRenderItem, p kit.Palette, tones agentTones, a
 	var ic kit.IconRef
 	switch item.Kind {
 	case "command":
-		ic = agentTerminalIcon
+		ic = kit.AgentTerminalIcon
 		for _, act := range item.Actions {
 			switch act.Kind {
 			case "read":
-				ic = agentToolFileIcon(kit.FirstNonEmptyString(act.Path, act.Name))
+				ic = kit.ToolFileIcon(kit.FirstNonEmptyString(act.Path, act.Name))
 			case "list_files":
 				ic = agentFolderIcon
 			case "search":
@@ -28,17 +28,17 @@ func agentToolStepIcon(item *agentRenderItem, p kit.Palette, tones agentTones, a
 	case "file_change":
 		ic = kit.DiffIcon
 	case "mcp_tool":
-		ic = agentMcpIcon
+		ic = kit.AgentMcpIcon
 	case "web_search":
 		ic = kit.GlobeIcon
 	case "image_view":
 		ic = agentVisionIcon
 	case "plan":
-		ic = agentPlanIcon
+		ic = kit.AgentPlanIcon
 	case "collab":
-		ic = agentCollabIcon
+		ic = kit.AgentCollabIcon
 	case "compaction":
-		ic = agentCompactIcon
+		ic = kit.AgentCompactIcon
 	default:
 		if ic2, col2, ok := agentBatch1StepIcon(item, p, tones, active, running, failed, declined); ok {
 			return ic2, col2

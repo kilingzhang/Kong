@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 
 	"kong/internal/pathfmt"
+	toolcards "kong/internal/ui/chat/toolcards"
 	"kong/internal/ui/kit"
 )
 
@@ -445,7 +446,7 @@ type agentTraceCardRenderCtx struct {
 
 func (a *app) prepareAgentTraceStepCard(
 	c *ui.Context, rc agentTraceCardRenderCtx, blockID, projectRoot string, item *agentRenderItem,
-) (agentToolCardPrep, bool) {
+) (toolcards.CardPrep, bool) {
 	p, tones, ct, tx, cardMdOpts := rc.palette, rc.tones, rc.cardPalette, rc.tx, rc.cardMdOpts
 	itemKey := agentItemKey(item)
 	switch item.Kind {
@@ -460,27 +461,27 @@ func (a *app) prepareAgentTraceStepCard(
 		tgt, canOpen := kit.ParseFilePreviewTarget(rawPath, projectRoot)
 		var thumb *agentThumbEntry
 		if canOpen {
-			thumb = a.agentLoadImageThumbForBlock(blockID, tgt.Path)
+			thumb = a.toolCards().LoadImageThumbForBlock(blockID, tgt.Path)
 		}
-		var actions []agentToolCardAction
+		var actions []toolcards.CardAction
 		rel := kit.FirstNonEmptyString(kit.RelPath(projectRoot, rawPath), rawPath)
 		if canOpen {
-			actions = append(actions, agentToolCardAction{
-				kind:    "open",
-				key:     "imggen-" + itemKey,
-				label:   rel,
-				tooltip: tx.FilePreviewOpenSplit(),
-				onOpen: func() {
+			actions = append(actions, toolcards.CardAction{
+				Kind:    "open",
+				Key:     "imggen-" + itemKey,
+				Label:   rel,
+				Tooltip: tx.FilePreviewOpenSplit(),
+				OnOpen: func() {
 					a.explorer().OpenFilePreviewFromBlock(blockID, projectRoot, tgt)
 					c.Services().Invalidate()
 				},
 			})
 		}
-		hasThumb := thumb != nil && thumb.ok && thumb.src != nil
+		hasThumb := thumb != nil && thumb.OK && thumb.Src != nil
 		promptText := strings.TrimSpace(item.Text)
 		outText := strings.TrimSpace(item.Output)
 		if !hasThumb && !canOpen && promptText == "" && outText == "" {
-			return agentToolCardPrep{}, true
+			return toolcards.CardPrep{}, true
 		}
 		renderBody := func(fullView bool) {
 			rPad := float32(10)
@@ -489,10 +490,10 @@ func (a *app) prepareAgentTraceStepCard(
 			}
 			ui.Column(c.Key("imggen-body-"+itemKey)).Padding(8, rPad, 8, 9).Gap(6).FillWidth().MinWidth(0).Children(func() {
 				if hasThumb {
-					iw, ih := ui.ImageSize(thumb.src)
+					iw, ih := ui.ImageSize(thumb.Src)
 					dispW, dispH := kit.FitMediaBoxSize(iw, ih, 288, 160)
 					renderThumbImg := func() {
-						img := ui.Image(c, thumb.src).Radius(5).Fit(ui.Contain)
+						img := ui.Image(c, thumb.Src).Radius(5).Fit(ui.Contain)
 						if dispW > 0 && dispH > 0 {
 							img.Width(dispW).MaxWidthPercent(100).MaxHeight(dispH).AspectRatio(iw / ih)
 						} else {
@@ -522,7 +523,7 @@ func (a *app) prepareAgentTraceStepCard(
 						btn.Background(p.Hover)
 					}
 					btn.Children(func() {
-						agentVisionIcon.StandardView(c, tones.Secondary).Shrink(0)
+						kit.AgentVisionIcon.StandardView(c, tones.Secondary).Shrink(0)
 						ui.Text(c, rel).Font(a.monoFontFamily()).FontSize(a.scaledCardMonoFont(11)).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 					})
 					btn.OnClick(func() {
@@ -542,44 +543,44 @@ func (a *app) prepareAgentTraceStepCard(
 				}
 			})
 		}
-		return agentToolCardPrep{actions: actions, renderBody: renderBody}, true
+		return toolcards.CardPrep{Actions: actions, RenderBody: renderBody}, true
 
 	case "review_entered", "review_exited", "hook_prompt", "hook", "tool_output":
-		return a.prepareAgentGenericCard(c, tones, cardMdOpts, item), true
+		return a.toolCards().PrepareGenericCard(c, tones, cardMdOpts, toToolCardItem(item)), true
 
 	case "unknown_item":
 		body := strings.TrimSpace(item.Output)
 		if body == "" {
-			return agentToolCardPrep{}, true
+			return toolcards.CardPrep{}, true
 		}
 		lines := kit.SplitLines(body)
-		win := computeAgentLineWindow(len(lines), 6, 0, 1)
-		hasMore := win.hiddenCount > 0
+		win := toolcards.ComputeLineWindow(len(lines), 6, 0, 1)
+		hasMore := win.HiddenCount > 0
 		monoFont := a.monoFontFamily()
 		renderBody := func(fullView bool) {
 			w := win
 			if fullView {
-				w = computeAgentLineWindow(len(lines), agentToolFullMaxHeadLines, agentToolFullMaxTailLines, 0)
+				w = toolcards.ComputeLineWindow(len(lines), toolcards.FullMaxHeadLines, toolcards.FullMaxTailLines, 0)
 			}
 			rPad := float32(10)
 			if fullView {
 				rPad = 12
 			}
 			ui.Column(c.Key("unknown-raw-"+itemKey)).Padding(7, rPad, 7, 9).Gap(2).FillWidth().MinWidth(0).Children(func() {
-				for i := 0; i < w.headEnd; i++ {
+				for i := 0; i < w.HeadEnd; i++ {
 					txt := ui.Text(c, lines[i]).Font(monoFont).FontSize(a.scaledCardMonoFont(11)).TextColor(tones.Secondary).FillWidth().MinWidth(0)
 					if !fullView {
 						txt.SingleLine().Ellipsis("…")
 					}
 				}
-				if w.hiddenCount > 0 {
+				if w.HiddenCount > 0 {
 					ui.Text(c, "…").FontSize(11).TextColor(tones.Tertiary).SingleLine()
 				}
 			})
 		}
-		return agentToolCardPrep{hasMore: hasMore, hiddenLines: win.hiddenCount, renderBody: renderBody}, true
+		return toolcards.CardPrep{HasMore: hasMore, HiddenLines: win.HiddenCount, RenderBody: renderBody}, true
 
 	default:
-		return agentToolCardPrep{}, false
+		return toolcards.CardPrep{}, false
 	}
 }

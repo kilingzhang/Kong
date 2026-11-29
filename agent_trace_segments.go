@@ -4,6 +4,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	approvalsui "kong/internal/ui/chat/approvals"
+	toolcards "kong/internal/ui/chat/toolcards"
 	"kong/locales"
 	"slices"
 	"strconv"
@@ -277,7 +278,7 @@ func agentTraceItemHasBody(it *agentRenderItem) bool {
 	case "plan":
 		return strings.TrimSpace(it.Text) != ""
 	case "scheduler_event":
-		return !isSuppressedGoalTimelineEvent(it)
+		return !toolcards.IsSuppressedGoalTimelineEvent(toToolCardItem(it))
 	case agentproto.TurnItemKindExtensionArtifact:
 		return it.ArtifactCard != nil
 	case agentproto.TurnItemKindExtensionEvent:
@@ -383,26 +384,27 @@ func (a *app) renderStepInlineMetaSummary(
 	ct := a.agentCardColors(t, p, tones)
 	switch item.Kind {
 	case "command":
-		cmdKind, primaryAct := classifyAgentCommandCard(item)
+		tcItem := toToolCardItem(item)
+		cmdKind, primaryAct := toolcards.ClassifyCommandCard(tcItem)
 		switch cmdKind {
 		case "search":
-			if n := countAgentSearchMatches(item.Output); n > 0 {
+			if n := toolcards.CountSearchMatches(item.Output); n > 0 {
 				ui.Text(c, tx.AgentToolMatchCount(n)).FontSize(10.5).TextColor(tones.Tertiary).
 					FontFeatures("tnum").SingleLine().Shrink(0)
 			}
 		case "list_files":
-			if entries := collectAgentListEntries(item.Output); len(entries) > 0 {
+			if entries := toolcards.CollectListEntries(item.Output); len(entries) > 0 {
 				ui.Text(c, tx.AgentToolItemCount(len(entries))).FontSize(10.5).TextColor(tones.Tertiary).
 					FontFeatures("tnum").SingleLine().Shrink(0)
 			}
 		case "read":
-			_, _, langName, _ := agentReadActionMeta(projectRoot, item, primaryAct)
+			_, _, langName, _ := toolcards.ReadActionMeta(projectRoot, tcItem, primaryAct)
 			if langName != "" {
 				kit.RenderToolCardBadge(c, ct.BadgeBg, ct.BadgeBorder, tones.Tertiary, langName, false)
 			}
 		}
 	case "plan":
-		if item.Source == "proposed" && proposedPlanTitle(item.Text) != "" {
+		if item.Source == "proposed" && toolcards.ProposedPlanTitle(item.Text) != "" {
 			kit.RenderToolCardBadge(c, ct.BadgeBg, ct.BadgeBorder, tones.Secondary, tx.AgentToolPlanBadge(), false)
 		}
 	case "collab":
@@ -552,7 +554,7 @@ func agentToolStepLabel(tx locales.Messages, projectRoot string, item *agentRend
 		return tx.AgentToolViewImage(rel)
 
 	case "plan":
-		return agentPlanStepLabel(tx, item)
+		return toolcards.PlanStepLabel(tx, toToolCardItem(item))
 
 	case "collab":
 		name := strings.TrimSpace(item.ToolName)

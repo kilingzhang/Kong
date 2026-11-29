@@ -549,7 +549,7 @@ func (a *app) applyAgentItemCompletedEvent(sv *agentSessionView, ev agentproto.S
 		a.explorer().SyncFilePreviewAfterFileChange(ev.SessionID, ri.Changes, true)
 		if a.isSessionDisplayedInAnyPane(ev.SessionID) {
 			ownerSID, _ := splitServerEntityID(ev.SessionID)
-			a.invalidateImageThumbFreshnessForPaths(ownerSID, ri.Changes)
+			a.toolCards().InvalidateThumbFreshnessForPaths(ownerSID, ri.Changes)
 		}
 	}
 	if ri.Kind == "assistant" {
@@ -559,7 +559,7 @@ func (a *app) applyAgentItemCompletedEvent(sv *agentSessionView, ev agentproto.S
 		a.recordAgentThoughtCompletedDiag(sv, ev, ri, thoughtWasRunning)
 	} else if a.isSessionDisplayedInAnyPane(ev.SessionID) {
 		ownerSID, _ := splitServerEntityID(ev.SessionID)
-		a.invalidateImageThumbFreshnessForServer(ownerSID)
+		a.toolCards().InvalidateThumbFreshnessForServer(ownerSID)
 	}
 	a.settleOvertakenAgentThoughts(sv, ev)
 
@@ -568,7 +568,7 @@ func (a *app) applyAgentItemCompletedEvent(sv *agentSessionView, ev agentproto.S
 func (a *app) applyAgentTurnCompletedEvent(sv *agentSessionView, ev agentproto.SessionEvent) {
 	if a.isSessionDisplayedInAnyPane(ev.SessionID) {
 		ownerSID, _ := splitServerEntityID(ev.SessionID)
-		a.invalidateImageThumbFreshnessForServer(ownerSID)
+		a.toolCards().InvalidateThumbFreshnessForServer(ownerSID)
 	}
 	a.recordAgentTurnEndLeftoversDiag(sv, ev)
 	if ev.Status == "completed" {

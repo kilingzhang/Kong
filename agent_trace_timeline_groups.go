@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"kong/internal/agentproto"
 	approvalsui "kong/internal/ui/chat/approvals"
+	toolcards "kong/internal/ui/chat/toolcards"
 	extensionsui "kong/internal/ui/extensions"
 	"kong/locales"
 	"slices"
@@ -548,7 +549,7 @@ func buildAgentTimelineGroups(items []*agentRenderItem) []agentTimelineGroup {
 			flushSpan()
 			subagentSpan = append(subagentSpan, it)
 		case "scheduler_event":
-			if isSuppressedGoalTimelineEvent(it) {
+			if toolcards.IsSuppressedGoalTimelineEvent(toToolCardItem(it)) {
 				continue
 			}
 			flushSpan()

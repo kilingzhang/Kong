@@ -36,15 +36,7 @@ var (
 				`</svg>`,
 		)),
 	}
-	agentGoalIcon = kit.IconRef{
-		Symbol: "target",
-		Weight: sfsymbols.Medium,
-		SVG: ui.MustParseSVG([]byte(
-			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">` +
-				`<circle cx="8" cy="8" r="5.75"/><circle cx="8" cy="8" r="3.1"/><circle cx="8" cy="8" r="0.9" fill="currentColor" stroke="none"/>` +
-				`</svg>`,
-		)),
-	}
+	agentGoalIcon = kit.AgentGoalIcon
 	agentReviewIcon = kit.IconRef{
 		Symbol: "checkmark.rectangle.stack",
 		Weight: sfsymbols.Medium,

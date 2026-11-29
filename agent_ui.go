@@ -13,6 +13,8 @@ type agentTones = kit.AgentTones
 
 type agentSidebarTones = kit.AgentSidebarTones
 
+type agentCardPalette = kit.CardPalette
+
 func (a *app) agentSidebarTextTones(t *ui.Theme, p kit.Palette) agentSidebarTones {
 	return kit.AgentSidebarTextTones(t, p)
 }
@@ -40,15 +42,7 @@ var (
 				`</svg>`,
 		)),
 	}
-	agentFolderIcon = kit.IconRef{
-		Symbol: "folder",
-		Weight: sfsymbols.Medium,
-		SVG: ui.MustParseSVG([]byte(
-			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
-				`<path d="M1.75 4.25A1.5 1.5 0 0 1 3.25 2.75h2.72a1.25 1.25 0 0 1 .95.44l.83.97a.75.75 0 0 0 .57.26h4.43a1.5 1.5 0 0 1 1.5 1.5v6.08a1.5 1.5 0 0 1-1.5 1.5H3.25a1.5 1.5 0 0 1-1.5-1.5V4.25z"/>` +
-				`</svg>`,
-		)),
-	}
+	agentFolderIcon = kit.AgentFolderIcon
 	agentSendIcon = kit.IconRef{
 		Symbol: "arrow.up",
 		Weight: sfsymbols.Medium,
@@ -183,15 +177,7 @@ var (
 				`</svg>`,
 		)),
 	}
-	agentCheckIcon = kit.IconRef{
-		Symbol: "checkmark",
-		Weight: sfsymbols.Medium,
-		SVG: ui.MustParseSVG([]byte(
-			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">` +
-				`<path d="M3.4 8.3l3 3.1 6.2-6.6"/>` +
-				`</svg>`,
-		)),
-	}
+	agentCheckIcon = kit.AgentCheckIcon
 	agentSunIcon = kit.IconRef{
 		Symbol: "sun.max",
 		Weight: sfsymbols.Medium,
@@ -211,16 +197,7 @@ var (
 				`</svg>`,
 		)),
 	}
-	agentSettleCheckIcon = kit.IconRef{
-		Symbol: "checkmark.circle",
-		Weight: sfsymbols.Medium,
-		SVG: ui.MustParseSVG([]byte(
-			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
-				`<circle cx="8" cy="8" r="5.6"/>` +
-				`<path d="M5.6 8.2l1.6 1.7 3.3-3.5"/>` +
-				`</svg>`,
-		)),
-	}
+	agentSettleCheckIcon = kit.AgentSettleCheckIcon
 	agentMarkUnreadIcon = kit.IconRef{
 		Symbol: "message.badge",
 		Weight: sfsymbols.Medium,
@@ -282,17 +259,7 @@ var (
 	agentPlayIcon  = kit.PlayIcon
 	agentPauseIcon = kit.PauseIcon
 
-	agentVisionIcon = kit.IconRef{
-		Symbol: "photo",
-		Weight: sfsymbols.Medium,
-		SVG: ui.MustParseSVG([]byte(
-			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
-				`<rect x="2" y="2.75" width="12" height="10.5" rx="2"/>` +
-				`<circle cx="5.5" cy="6" r="1"/>` +
-				`<path d="M2.5 11.5l3.3-3.1a.8.8 0 0 1 1.1 0L9.2 10.7l1.5-1.4a.8.8 0 0 1 1.1 0L13.5 11"/>` +
-				`</svg>`,
-		)),
-	}
+	agentVisionIcon = kit.AgentVisionIcon
 
 	agentBoltOutlineIcon = kit.IconRef{
 		Symbol: "bolt",

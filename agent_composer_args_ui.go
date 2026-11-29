@@ -367,30 +367,6 @@ type agentComposerPaneArgs struct {
 	paneW float32
 }
 
-type agentSchedulerEventCardArgs struct {
-	t       *ui.Theme
-	p       kit.Palette
-	tones   agentTones
-	tx      locales.Messages
-	sv      *agentSessionView
-	blockID string
-	item    *agentRenderItem
-}
-
-type agentToolCardArgs struct {
-	t           *ui.Theme
-	p           kit.Palette
-	tones       agentTones
-	tx          locales.Messages
-	traceMdOpts *markdown.Options
-	pv          *agentPaneView
-	blockID     string
-	sv          *agentSessionView
-	projectRoot string
-	item        *agentRenderItem
-	image       *agentImageView
-}
-
 type agentTraceToolStepArgs struct {
 	t             *ui.Theme
 	p             kit.Palette

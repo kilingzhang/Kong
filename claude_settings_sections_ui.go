@@ -169,7 +169,7 @@ func (a *app) renderClaudeMCPAuthBanners(c *ui.Context, p kit.Palette, tx locale
 			Shadow(0, 2, 10, 0, ui.RGBA(0, 0, 0, .04)).
 			AlignItems(ui.Center).MinWidth(0)
 		banner.Children(func() {
-			agentMcpIcon.StandardView(c, p.Accent).Shrink(0)
+			kit.AgentMcpIcon.StandardView(c, p.Accent).Shrink(0)
 			msg := tx.ClaudeBannerMCPAuthFmt(prompt.serverName)
 			if prompt.errMsg != "" {
 				msg = msg + " · " + prompt.errMsg

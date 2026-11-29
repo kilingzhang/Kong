@@ -770,7 +770,7 @@ func (a *app) onRemoteHostAgentDisconnected(serverID string) {
 func (a *app) prepareReattachSessionsForServer(serverID string, sameEpoch bool) {
 	sid := normalizeServerID(serverID)
 	if !sameEpoch {
-		a.invalidateImageThumbFreshnessForServer(sid)
+		a.toolCards().InvalidateThumbFreshnessForServer(sid)
 	}
 	if a.agent.prefetchActive != nil {
 		delete(a.agent.prefetchActive, sid)

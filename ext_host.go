@@ -699,7 +699,7 @@ type orchestratorHost struct {
 }
 
 func (h *orchestratorHost) Messages() locales.Messages { return h.a.msg() }
-func (h *orchestratorHost) PlanRunIcon() kit.IconRef   { return agentPlanRunIcon }
+func (h *orchestratorHost) PlanRunIcon() kit.IconRef   { return kit.AgentPlanRunIcon }
 func (h *orchestratorHost) SlotProfileDetail(tx locales.Messages, slotID string) (string, string) {
 	want := strings.ToLower(strings.TrimSpace(slotID))
 	if want == "" {
@@ -724,8 +724,8 @@ func (h *orchestratorHost) ExecutionProfiles() []agentproto.ExecutionProfile {
 	return h.a.settings.ExecutionProfilesList()
 }
 func (h *orchestratorHost) LoadScreenshotImage(path string) ui.ImageSource {
-	if thumb := h.a.agentLoadImageThumb(path); thumb != nil && thumb.ok {
-		return thumb.src
+	if thumb := h.a.toolCards().LoadImageThumb(path); thumb != nil && thumb.OK {
+		return thumb.Src
 	}
 	return nil
 }

@@ -7,6 +7,7 @@ import (
 	"kong/internal/client/prefs"
 	"kong/internal/cosmos"
 	"kong/internal/kongrpc"
+	toolcards "kong/internal/ui/chat/toolcards"
 	translationui "kong/internal/ui/chat/translation"
 	"kong/internal/ui/kit"
 	"strings"
@@ -323,26 +324,7 @@ type agentGitSummaryEntry struct {
 	gen         uint64
 }
 
-type agentThumbEntry struct {
-	loaded       bool
-	loading      bool
-	revalidating bool
-	ok           bool
-	isPreview    bool
-	remoteSID    string
-	remotePath   string
-	src          ui.ImageSource
-	gifData      []byte
-	w            int
-	h            int
-	origW        int
-	origH        int
-	size         int64
-	contentHash  [32]byte
-	hasHash      bool
-	checkedAt    time.Time
-	lastUsedAt   time.Time
-}
+type agentThumbEntry = toolcards.ThumbEntry
 
 type workspaceNavEntry struct {
 	WindowID          string
@@ -430,7 +412,6 @@ func newAgentFrontendState() agentFrontendState {
 			remoteCodeLinkStatCache: make(map[string]*agentRemoteStatEntry),
 			gitBranchCache:          make(map[string]*agentGitBranchEntry),
 			gitSummaryCache:         make(map[string]*agentGitSummaryEntry),
-			imageThumbCache:         make(map[string]*agentThumbEntry),
 			skillsByProject:         make(map[string][]agentproto.SkillMeta),
 			skillsLoading:           make(map[string]bool),
 			skillsCacheGen:          make(map[string]uint64),

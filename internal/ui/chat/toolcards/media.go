@@ -1,4 +1,4 @@
-package main
+package toolcards
 
 import (
 	"path/filepath"
@@ -7,50 +7,59 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-
-	markdownui "kong/internal/ui/chat/markdown"
-	mediaui "kong/internal/ui/chat/media"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
-type agentToolFileMedia struct {
-	kind markdownui.MediaKind
+type toolMediaKind uint8
+
+const (
+	mediaNone toolMediaKind = iota
+	mediaImage
+	mediaVideo
+	mediaAudio
+)
+
+type toolFileMedia struct {
+	kind toolMediaKind
 	raw  string
 	path string
 }
 
-type agentToolOutputMediaState struct {
+type toolOutputMediaState struct {
 	output, baseDir string
 	remote          bool
-	files           []agentToolFileMedia
+	files           []toolFileMedia
 }
 
-func agentToolFileMediaKind(path string) markdownui.MediaKind {
+func toolFileMediaKind(path string) toolMediaKind {
 	switch {
 	case kit.IsImageFileExt(path):
-		return markdownui.MediaImage
+		return mediaImage
 	case kit.IsVideoPreviewExt(path):
-		return markdownui.MediaVideo
+		return mediaVideo
 	case kit.IsAudioPreviewExt(path):
-		return markdownui.MediaAudio
+		return mediaAudio
 	default:
-		return markdownui.MediaNone
+		return mediaNone
 	}
 }
 
-func resolveAgentToolFileMedia(raw, baseDir string, remote bool) agentToolFileMedia {
-	paths := markdownui.ResolveMediaCandidates(raw, baseDir, remote, func(path string) bool {
-		return agentToolFileMediaKind(path) != markdownui.MediaNone
+func (ctrl *Controller) resolveToolFileMedia(raw, baseDir string, remote bool) toolFileMedia {
+	if ctrl == nil || ctrl.host == nil {
+		return toolFileMedia{}
+	}
+	paths := ctrl.host.ResolveMediaCandidates(raw, baseDir, remote, func(path string) bool {
+		return toolFileMediaKind(path) != mediaNone
 	})
 	if len(paths) == 0 {
-		return agentToolFileMedia{}
+		return toolFileMedia{}
 	}
-	return agentToolFileMedia{kind: agentToolFileMediaKind(paths[0]), raw: raw, path: paths[0]}
+	return toolFileMedia{kind: toolFileMediaKind(paths[0]), raw: raw, path: paths[0]}
 }
 
-func agentToolOutputMedia(output, baseDir string, remote bool) []agentToolFileMedia {
-	var files []agentToolFileMedia
+func (ctrl *Controller) toolOutputMedia(output, baseDir string, remote bool) []toolFileMedia {
+	var files []toolFileMedia
 	for line := range strings.Lines(output) {
 		path := strings.TrimSpace(line)
 		if path == "" || (strings.ContainsAny(path, " \t") && !filepath.IsAbs(path) &&
@@ -58,8 +67,8 @@ func agentToolOutputMedia(output, baseDir string, remote bool) []agentToolFileMe
 			!strings.HasPrefix(strings.ToLower(path), "file:")) {
 			continue
 		}
-		media := resolveAgentToolFileMedia(path, baseDir, remote)
-		if media.kind == markdownui.MediaNone {
+		media := ctrl.resolveToolFileMedia(path, baseDir, remote)
+		if media.kind == mediaNone {
 			continue
 		}
 		duplicate := false
@@ -79,9 +88,9 @@ func agentToolOutputMedia(output, baseDir string, remote bool) []agentToolFileMe
 	return files
 }
 
-type agentToolMediaArgs struct {
+type toolMediaArgs struct {
 	p           kit.Palette
-	tones       agentTones
+	tones       kit.AgentTones
 	tx          locales.Messages
 	serverID    string
 	blockID     string
@@ -89,25 +98,25 @@ type agentToolMediaArgs struct {
 	projectRoot string
 	key         string
 	label       string
-	item        *agentRenderItem
-	media       agentToolFileMedia
+	item        *Item
+	media       toolFileMedia
 }
 
-func (a *app) renderAgentToolOutputMedia(c *ui.Context, card ui.Element, args agentToolMediaArgs) {
+func (ctrl *Controller) renderToolOutputMedia(c *ui.Context, card ui.Element, args toolMediaArgs) {
 	tones, p, tx, blockID, projectRoot, item :=
 		args.tones, args.p, args.tx, args.blockID, args.projectRoot, args.item
 	output := kit.FirstNonEmptyString(item.Output, item.Text)
 	if output == "" {
 		return
 	}
-	sid := a.blockWorkspaceServerIDByID(blockID)
+	sid := ctrl.host.BlockWorkspaceServerID(blockID)
 	baseDir := kit.FirstNonEmptyString(item.Cwd, projectRoot)
-	remote := a.usesGatewayFS(sid)
-	key := agentItemKey(item)
-	state := ui.Local(card, "tool-output-media", func() agentToolOutputMediaState { return agentToolOutputMediaState{} })
+	remote := ctrl.host.UsesGatewayFS(sid)
+	key := cardItemKey(item)
+	state := ui.Local(card, "tool-output-media", func() toolOutputMediaState { return toolOutputMediaState{} })
 	if state.output != output || state.baseDir != baseDir || state.remote != remote {
 		state.output, state.baseDir, state.remote = output, baseDir, remote
-		state.files = agentToolOutputMedia(output, baseDir, remote)
+		state.files = ctrl.toolOutputMedia(output, baseDir, remote)
 	}
 	if len(state.files) == 0 {
 		return
@@ -116,7 +125,7 @@ func (a *app) renderAgentToolOutputMedia(c *ui.Context, card ui.Element, args ag
 	ui.Row(c.Key("tool-output-media-"+key)).Padding(8, 10).Gap(6).Wrap().FillWidth().MinWidth(0).
 		Children(func() {
 			for i, media := range state.files {
-				a.renderAgentToolFileMedia(c, agentToolMediaArgs{
+				ctrl.renderToolFileMedia(c, toolMediaArgs{
 					p: p, tones: tones, tx: tx, serverID: sid, blockID: blockID, baseDir: baseDir,
 					key: key + "-output-" + strconv.Itoa(i), label: filepath.Base(media.path), media: media,
 				})
@@ -124,13 +133,13 @@ func (a *app) renderAgentToolOutputMedia(c *ui.Context, card ui.Element, args ag
 		})
 }
 
-func (a *app) renderAgentToolFileMedia(c *ui.Context, args agentToolMediaArgs) {
+func (ctrl *Controller) renderToolFileMedia(c *ui.Context, args toolMediaArgs) {
 	p, tones, tx, serverID, blockID, baseDir, key, label, media :=
 		args.p, args.tones, args.tx, args.serverID, args.blockID, args.baseDir, args.key, args.label, args.media
 	action := tx.AgentPreviewFileTooltip(label)
-	if media.kind == markdownui.MediaVideo {
+	if media.kind == mediaVideo {
 		action = tx.FilePreviewVideoPlay() + ": " + label
-	} else if media.kind == markdownui.MediaAudio {
+	} else if media.kind == mediaAudio {
 		action = tx.AgentAudioPlay() + ": " + label
 	}
 	tile := ui.ButtonBase(c.Key("tool-file-media-"+key)).
@@ -139,52 +148,50 @@ func (a *app) renderAgentToolFileMedia(c *ui.Context, args agentToolMediaArgs) {
 	if tile.Hovered() || tile.FocusVisible() {
 		tile.Border(1, p.Accent)
 	}
-	var image *agentThumbEntry
+	var image *ThumbEntry
 	var src ui.ImageSource
 	if !c.WindowHidden() {
 		switch media.kind {
-		case markdownui.MediaImage:
-			image = a.agentLoadMarkdownImage(serverID, baseDir, media.raw)
-			if image != nil && image.ok {
-				src = image.src
+		case mediaImage:
+			image = ctrl.LoadMarkdownImage(serverID, baseDir, media.raw)
+			if image != nil && image.OK {
+				src = image.Src
 			}
-		case markdownui.MediaVideo:
-			src = a.agentToolVideoPoster(c, tile, serverID, media.path)
+		case mediaVideo:
+			src = ctrl.toolVideoPoster(c, tile, serverID, media.path)
 		}
 	}
 
 	tile.OnClick(func() {
 		switch {
-		case media.kind == markdownui.MediaImage && src != nil:
-			a.openImagePreviewFromThumb(label, image, nil)
-		case media.kind == markdownui.MediaVideo && src != nil && a.canOpenInLocalHostShell(serverID):
-			a.media().OpenVideoPreview(mediaui.VideoPreviewOpenOpts{
-				Title: label, Path: media.path, BlockID: blockID, BaseDir: baseDir,
-			})
+		case media.kind == mediaImage && src != nil:
+			ctrl.host.OpenImagePreviewFromThumb(label, image)
+		case media.kind == mediaVideo && src != nil && ctrl.host.CanOpenInLocalHostShell(serverID):
+			ctrl.host.OpenVideoPreview(label, media.path, blockID, baseDir)
 		default:
-			a.explorer().OpenFilePreviewFromBlock(blockID, baseDir, kit.FilePreviewTarget{Path: media.path, ServerID: serverID})
+			ctrl.host.OpenFilePreviewFromBlock(blockID, baseDir, kit.FilePreviewTarget{Path: media.path, ServerID: serverID})
 		}
 	})
 	tile.Children(func() {
 		ui.Column(c).FillWidth().MinWidth(0).Children(func() {
-			if media.kind != markdownui.MediaAudio {
+			if media.kind != mediaAudio {
 				ui.Box(c).FillWidth().Height(99).Center().Background(p.SurfaceRaised).IgnoreInput(true).Children(func() {
 					if src != nil {
 						ui.Image(c, src).Fill().Fit(ui.Contain)
-					} else if media.kind != markdownui.MediaVideo {
+					} else if media.kind != mediaVideo {
 						kit.FilePreviewIconForPath(media.path).StandardView(c, tones.Secondary)
 					}
-					if media.kind == markdownui.MediaVideo {
+					if media.kind == mediaVideo {
 						ui.Box(c).Absolute().Fill().Center().Children(func() {
 							ui.Box(c).Size(30, 30).Radius(15).Center().Background(ui.RGBA(0, 0, 0, 0.62)).Children(func() {
-								agentPlayIcon.StandardView(c, ui.RGBA(255, 255, 255, 1))
+								kit.PlayIcon.StandardView(c, ui.RGBA(255, 255, 255, 1))
 							})
 						})
 					}
 				})
 			}
 			ui.Row(c).MinHeight(23).Padding(4, 7).Gap(5).FillWidth().AlignItems(ui.Center).Children(func() {
-				if media.kind == markdownui.MediaAudio {
+				if media.kind == mediaAudio {
 					kit.AudioWaveIcon.StandardView(c, tones.Secondary).Shrink(0)
 				}
 				ui.Text(c, label).FontSize(11).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0)
@@ -193,36 +200,36 @@ func (a *app) renderAgentToolFileMedia(c *ui.Context, args agentToolMediaArgs) {
 	})
 }
 
-type agentToolVideoPosterState struct {
+type toolVideoPosterState struct {
 	started bool
 	src     ui.ImageSource
 }
 
-var agentToolVideoPosterSlots = make(chan struct{}, 2)
+var toolVideoPosterSlots = make(chan struct{}, 2)
 
-func (a *app) agentToolVideoPoster(c *ui.Context, tile ui.Element, serverID, path string) ui.ImageSource {
+func (ctrl *Controller) toolVideoPoster(c *ui.Context, tile ui.Element, serverID, path string) ui.ImageSource {
 	key := struct{ serverID, path string }{serverID, path}
-	state := ui.Local(tile, key, func() agentToolVideoPosterState { return agentToolVideoPosterState{} })
+	state := ui.Local(tile, key, func() toolVideoPosterState { return toolVideoPosterState{} })
 	if !state.started {
 		source := path
-		if a.usesGatewayFS(serverID) && !a.canOpenInLocalHostShell(serverID) {
-			if !a.winLifecycle.runtimeReady {
+		if ctrl.host.UsesGatewayFS(serverID) && !ctrl.host.CanOpenInLocalHostShell(serverID) {
+			if !ctrl.host.RuntimeReady() {
 				return nil
 			}
-			source = a.remoteMediaStreamURL(serverID, path)
+			source = ctrl.host.RemoteMediaStreamURL(serverID, path)
 			if source == "" {
 				return nil
 			}
 		}
 		state.started = true
-		if !a.winLifecycle.runtimeReady {
+		if !ctrl.host.RuntimeReady() {
 			state.src = kit.LoadVideoPoster(source)
 		} else {
 			services := c.Services()
 			go func() {
-				agentToolVideoPosterSlots <- struct{}{}
+				toolVideoPosterSlots <- struct{}{}
 				src := kit.LoadVideoPoster(source)
-				<-agentToolVideoPosterSlots
+				<-toolVideoPosterSlots
 				if src != nil {
 					mygo.RunOnMain(func() {
 						state.src = src
