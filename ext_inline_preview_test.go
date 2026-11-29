@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongrpc"
+	extensionsui "kong/internal/ui/extensions"
 	"kong/internal/ui/kit"
 )
 
@@ -39,13 +40,19 @@ func TestInlineArtideckPreviewDisclosureAndRetry(t *testing.T) {
 		if autoOpen {
 			sv.latestArtideckReview = latest
 		}
-		a.reconcileInlineArtideckChoice(blk.ID, sv)
+		a.subsystems.extUI.ReconcileInlineArtideckChoice(blk.ID)
 		theme := c.Theme()
 		p := a.themePalette(theme.Dark, kit.Colors(theme.Dark))
 		tx := a.tx(c)
 		ui.Column(c).FillWidth().Gap(8).Children(func() {
-			a.renderAgentExtensionArtifactCard(c, extensionArtifactCardArgs{t: theme, p: p, tx: tx, blockID: blk.ID, item: history, statusLabel: "Approved"})
-			a.renderAgentExtensionArtifactCard(c, extensionArtifactCardArgs{t: theme, p: p, tx: tx, blockID: blk.ID, item: latest, autoOpen: autoOpen, statusLabel: "Awaiting review"})
+			a.subsystems.extUI.RenderArtifactCard(c, extensionsui.ArtifactCardRenderOpts{
+				Theme: theme, Palette: p, CardBorder: p.Border, Secondary: p.Muted,
+				Tx: tx, BlockID: blk.ID, ItemKey: agentItemKey(history), Card: history.ArtifactCard, StatusLabel: "Approved",
+			})
+			a.subsystems.extUI.RenderArtifactCard(c, extensionsui.ArtifactCardRenderOpts{
+				Theme: theme, Palette: p, CardBorder: p.Border, Secondary: p.Muted,
+				Tx: tx, BlockID: blk.ID, ItemKey: agentItemKey(latest), Card: latest.ArtifactCard, AutoOpen: autoOpen, StatusLabel: "Awaiting review",
+			})
 		})
 	}, 460, 760)
 	clickButton := func(label string) {
@@ -58,11 +65,11 @@ func TestInlineArtideckPreviewDisclosureAndRetry(t *testing.T) {
 	if !tt.HasText("Approved") || !tt.HasText("Awaiting review") {
 		t.Fatalf("missing review status: %v", tt.Texts())
 	}
-	if len(a.subsystems.extUI.inlineArtideck.previews) != 1 || !tt.HasText(a.msg().RpBrowserConnectionUnavailable()) {
+	if len(a.subsystems.extUI.InlineArtideck.Previews) != 1 || !tt.HasText(a.msg().RpBrowserConnectionUnavailable()) {
 		t.Fatalf("expected only the latest review to open and present a retryable failure: %v", tt.Texts())
 	}
 	clickButton("Retry")
-	if len(a.subsystems.extUI.inlineArtideck.previews) != 1 {
+	if len(a.subsystems.extUI.InlineArtideck.Previews) != 1 {
 		t.Fatal("retry allocated another preview")
 	}
 	autoOpen = false
@@ -81,7 +88,7 @@ func TestInlineArtideckPreviewDisclosureAndRetry(t *testing.T) {
 		t.Fatal("history preview cannot be opened")
 	}
 	tt.ClickAt(btn.Bounds.X+btn.Bounds.W/2, btn.Bounds.Y+btn.Bounds.H/2)
-	if len(a.subsystems.extUI.inlineArtideck.previews) != 2 || !tt.HasText(a.msg().RpBrowserConnectionUnavailable()) {
+	if len(a.subsystems.extUI.InlineArtideck.Previews) != 2 || !tt.HasText(a.msg().RpBrowserConnectionUnavailable()) {
 		t.Fatalf("expected a manually opened history card: %v", tt.Texts())
 	}
 	renderSession = false
@@ -90,7 +97,7 @@ func TestInlineArtideckPreviewDisclosureAndRetry(t *testing.T) {
 	renderSession = true
 	blk.SessionID = "review-session"
 	tt.Frame()
-	if len(a.subsystems.extUI.inlineArtideck.previews) != 2 || !tt.HasText(a.msg().RpBrowserConnectionUnavailable()) {
+	if len(a.subsystems.extUI.InlineArtideck.Previews) != 2 || !tt.HasText(a.msg().RpBrowserConnectionUnavailable()) {
 		t.Fatalf("returning to the session did not restore the selected preview: %v", tt.Texts())
 	}
 	autoOpen = false
@@ -105,13 +112,13 @@ func TestInlineArtideckPreviewDisclosureAndRetry(t *testing.T) {
 		t.Fatal("submitted review cannot be reopened")
 	}
 	tt.ClickAt(btn.Bounds.X+btn.Bounds.W/2, btn.Bounds.Y+btn.Bounds.H/2)
-	if !tt.HasText(a.msg().RpBrowserConnectionUnavailable()) || len(a.subsystems.extUI.inlineArtideck.previews) != 2 {
+	if !tt.HasText(a.msg().RpBrowserConnectionUnavailable()) || len(a.subsystems.extUI.InlineArtideck.Previews) != 2 {
 		t.Fatal("manual reopen of submitted review did not reuse its page")
 	}
 	autoOpen = true
 	latest.ArtifactCard.Round++
 	tt.Frame()
-	if choice := a.subsystems.extUI.inlineArtideck.choices[blk.SessionID]; choice.open != (inlineArtideckKey{}) {
+	if choice := a.subsystems.extUI.InlineArtideck.Choices[blk.SessionID]; choice.Open != (extensionsui.InlineArtideckKey{}) {
 		t.Fatal("a previous manual disclosure suppressed the new review round")
 	}
 }
@@ -123,9 +130,9 @@ func TestInlineArtideckPreviewCacheScopeAndOpaqueAlias(t *testing.T) {
 	blk := wl.Blocks[wl.activeWindow().FocusedBlockID]
 	root := t.TempDir()
 	card := agentproto.ArtifactCardMeta{PluginID: "artideck", Kind: "document", Slug: "opaque", ProjectRoot: root}
-	makePage := func(card agentproto.ArtifactCardMeta) *inlineArtideckPreview {
-		p := a.extensionArtifactPreviewFor(blk.ID, localServerID, card)
-		return a.ensureInlineArtideckPreview(p, a.inlineArtideckArtifactKey(p))
+	makePage := func(card agentproto.ArtifactCardMeta) *extensionsui.InlineArtideckPreview {
+		p := a.subsystems.extUI.ArtifactPreviewFor(blk.ID, localServerID, card)
+		return a.subsystems.extUI.EnsureInlineArtideckPreview(p, a.subsystems.extUI.InlineArtideckArtifactKey(p))
 	}
 	blk.SessionID = "review-first"
 	first := makePage(card)
@@ -138,27 +145,27 @@ func TestInlineArtideckPreviewCacheScopeAndOpaqueAlias(t *testing.T) {
 	if second == first {
 		t.Fatal("preview page leaked between sessions")
 	}
-	for _, page := range []*inlineArtideckPreview{first, second} {
+	for _, page := range []*extensionsui.InlineArtideckPreview{first, second} {
 		u, err := a.nodeBridge.EnsureExtOriginURL(a.serverClientFor, localServerID, kongrpc.PluginIssueViewTicketInput{PluginID: card.PluginID, ProjectRoot: root, RouteKind: "hub", Subpath: "document/" + card.Slug}, kongrpc.PluginIssueViewTicketOutput{Ticket: "ticket"})
 		if err != nil {
 			t.Fatal(err)
 		}
-		page.surface.BrowserURL = u
+		page.Surface.BrowserURL = u
 	}
-	for i := 0; i < maxCachedInlineArtideckPreviews-1; i++ {
+	for i := 0; i < extensionsui.MaxCachedInlineArtideckPreviews-1; i++ {
 		makePage(agentproto.ArtifactCardMeta{
 			PluginID: "artideck", Kind: "document", Slug: fmt.Sprintf("new-%d", i), ProjectRoot: root,
 		})
 	}
-	if len(a.subsystems.extUI.inlineArtideck.previews) != maxCachedInlineArtideckPreviews || a.subsystems.extUI.inlineArtideck.previews[first.key] != nil {
+	if len(a.subsystems.extUI.InlineArtideck.Previews) != extensionsui.MaxCachedInlineArtideckPreviews || a.subsystems.extUI.InlineArtideck.Previews[first.Key] != nil {
 		t.Fatal("preview cache did not evict the least recently used page")
 	}
 	bridgeKey := [3]string{localServerID, card.PluginID, root}
 	if !a.nodeBridge.HasExtInstance(bridgeKey) {
 		t.Fatal("eviction closed an origin still required by another preview")
 	}
-	a.closeInlineArtideckSession(blk.SessionID)
-	if a.nodeBridge.HasExtInstance(bridgeKey) || len(a.subsystems.extUI.inlineArtideck.previews) != 0 {
+	a.subsystems.extUI.CloseInlineArtideckSession(blk.SessionID)
+	if a.nodeBridge.HasExtInstance(bridgeKey) || len(a.subsystems.extUI.InlineArtideck.Previews) != 0 {
 		t.Fatal("session cleanup did not close its idle previews and origin")
 	}
 }
@@ -173,33 +180,33 @@ func TestInlineArtideckPreviewAdaptiveHeightAndResize(t *testing.T) {
 
 	pv := a.agent.ensurePaneView(blk.ID)
 	card := agentproto.ArtifactCardMeta{PluginID: "artideck", Kind: "document", Slug: "spec", Title: "Spec", ProjectRoot: t.TempDir()}
-	preview := a.extensionArtifactPreviewFor(blk.ID, localServerID, card)
-	page := a.ensureInlineArtideckPreview(preview, a.inlineArtideckArtifactKey(preview))
+	preview := a.subsystems.extUI.ArtifactPreviewFor(blk.ID, localServerID, card)
+	page := a.subsystems.extUI.EnsureInlineArtideckPreview(preview, a.subsystems.extUI.InlineArtideckArtifactKey(preview))
 
 	var gotTall, gotLaptop, gotSplit, gotMobile, gotCustom, gotErr float32
 	tt := ui.NewTester(func(c *ui.Context) {
 		pv.composerH = 140
 		pv.mdLayout.chatViewportBounds = ui.Rect{W: 900, H: 1160}
-		gotTall, _, _ = a.inlineArtideckPreviewHeight(c, blk.ID, page, 44, false)
+		gotTall, _, _ = a.subsystems.extUI.InlineArtideckPreviewHeight(c, blk.ID, page, 44, false)
 
 		pv.mdLayout.chatViewportBounds = ui.Rect{W: 900, H: 736}
-		gotLaptop, _, _ = a.inlineArtideckPreviewHeight(c, blk.ID, page, 44, false)
+		gotLaptop, _, _ = a.subsystems.extUI.InlineArtideckPreviewHeight(c, blk.ID, page, 44, false)
 
 		pv.composerH = 0
 		pv.mdLayout.chatViewportBounds = ui.Rect{W: 900, H: 360}
-		gotSplit, _, _ = a.inlineArtideckPreviewHeight(c, blk.ID, page, 44, false)
+		gotSplit, _, _ = a.subsystems.extUI.InlineArtideckPreviewHeight(c, blk.ID, page, 44, false)
 
 		pv.mdLayout.chatViewportBounds = ui.Rect{W: 390, H: 600}
-		gotMobile, _, _ = a.inlineArtideckPreviewHeight(c, blk.ID, page, 48, true)
+		gotMobile, _, _ = a.subsystems.extUI.InlineArtideckPreviewHeight(c, blk.ID, page, 48, true)
 
 		pv.mdLayout.chatViewportBounds = ui.Rect{W: 900, H: 1000}
-		page.customHeight = 840
-		gotCustom, _, _ = a.inlineArtideckPreviewHeight(c, blk.ID, page, 44, false)
+		page.CustomHeight = 840
+		gotCustom, _, _ = a.subsystems.extUI.InlineArtideckPreviewHeight(c, blk.ID, page, 44, false)
 
-		page.surface.BrowserErr = "boom"
-		gotErr, _, _ = a.inlineArtideckPreviewHeight(c, blk.ID, page, 44, false)
-		page.surface.BrowserErr = ""
-		page.customHeight = 0
+		page.Surface.BrowserErr = "boom"
+		gotErr, _, _ = a.subsystems.extUI.InlineArtideckPreviewHeight(c, blk.ID, page, 44, false)
+		page.Surface.BrowserErr = ""
+		page.CustomHeight = 0
 	}, 1000, 1200)
 	tt.Frame()
 
@@ -235,12 +242,12 @@ func TestInlineArtideckCardUsesResolvedTitleOverOpaqueID(t *testing.T) {
 		Title:       "document / E4eV65etY9OClkCE0JjMC",
 		ProjectRoot: root,
 	}
-	preview := a.extensionArtifactPreviewFor(blk.ID, localServerID, card)
-	if got := a.resolvedInlineArtideckTitle(preview); got != "document / E4eV65etY9OClkCE0JjMC" {
+	preview := a.subsystems.extUI.ArtifactPreviewFor(blk.ID, localServerID, card)
+	if got := a.subsystems.extUI.ResolvedInlineArtideckTitle(preview); got != "document / E4eV65etY9OClkCE0JjMC" {
 		t.Fatalf("initial title = %q", got)
 	}
-	a.rememberInlineArtideckTitle(preview, "Kong 通用会话翻译插件设计规范")
-	if got := a.resolvedInlineArtideckTitle(preview); got != "Kong 通用会话翻译插件设计规范" {
+	a.subsystems.extUI.RememberInlineArtideckTitle(preview, "Kong 通用会话翻译插件设计规范")
+	if got := a.subsystems.extUI.ResolvedInlineArtideckTitle(preview); got != "Kong 通用会话翻译插件设计规范" {
 		t.Fatalf("resolved title = %q, want %q", got, "Kong 通用会话翻译插件设计规范")
 	}
 }
@@ -311,7 +318,7 @@ func TestInlineArtideckRevealFromPinnedBottomStaysAtCard(t *testing.T) {
 		t.Fatalf("expected timeline pinned at bottom before link click: pinned=%v Y=%.1f MaxY=%.1f", pv.creating.pinnedBottom, pv.scroll.Y, pv.scroll.MaxY)
 	}
 
-	if !a.openAgentArtideckArtifactLink(blkID, "", "http://localhost:27320/document/SdS69ImT5fQoRBwZzVboX") {
+	if !a.subsystems.extUI.OpenArtifactLink(blkID, "", "http://localhost:27320/document/SdS69ImT5fQoRBwZzVboX") {
 		t.Fatal("expected Artideck artifact link to be handled")
 	}
 
@@ -393,7 +400,7 @@ func TestInlineArtideckRevealFromOffscreenCollapsedTurn(t *testing.T) {
 		t.Fatalf("expected overflowing timeline pinned at bottom: pinned=%v Y=%.1f MaxY=%.1f", pv.creating.pinnedBottom, pv.scroll.Y, pv.scroll.MaxY)
 	}
 
-	if !a.openAgentArtideckArtifactLink(blkID, "", "http://localhost:27320/document/OffscreenDoc123") {
+	if !a.subsystems.extUI.OpenArtifactLink(blkID, "", "http://localhost:27320/document/OffscreenDoc123") {
 		t.Fatal("expected offscreen Artideck artifact link to be handled")
 	}
 
@@ -424,10 +431,10 @@ func TestRightPanelArtideckReloadInUnifiedHeader(t *testing.T) {
 		SessionID:   sess.ID,
 		Status:      "review_requested",
 	}
-	preview := a.extensionArtifactPreviewFor(blkID, localServerID, card)
-	a.rememberInlineArtideckTitle(preview, "Kong 会话 CPU 与内存保护 · 最终审核报告")
-	page := a.ensureInlineArtideckPreview(preview, a.inlineArtideckArtifactKey(preview))
-	a.presentInlineArtideckPreview(blkID, page)
+	preview := a.subsystems.extUI.ArtifactPreviewFor(blkID, localServerID, card)
+	a.subsystems.extUI.RememberInlineArtideckTitle(preview, "Kong 会话 CPU 与内存保护 · 最终审核报告")
+	page := a.subsystems.extUI.EnsureInlineArtideckPreview(preview, a.subsystems.extUI.InlineArtideckArtifactKey(preview))
+	a.subsystems.extUI.PresentInlineArtideckPreview(blkID, page)
 	tt.Frame()
 	tt.Frame()
 
@@ -458,12 +465,12 @@ func TestRightPanelBrowserLoadErrorMatchingAndRenderProcessGone(t *testing.T) {
 	blkID := wl.activeWindow().FocusedBlockID
 	wl.Blocks[blkID].SessionID = "sess-crash"
 
-	preview := a.extensionArtifactPreviewFor(blkID, localServerID, agentproto.ArtifactCardMeta{
+	preview := a.subsystems.extUI.ArtifactPreviewFor(blkID, localServerID, agentproto.ArtifactCardMeta{
 		PluginID: "artideck", Kind: "document", Slug: "daily-review", Title: "Daily Review",
 		ProjectRoot: t.TempDir(), SessionID: "sess-crash",
 	})
-	page := a.ensureInlineArtideckPreview(preview, a.inlineArtideckArtifactKey(preview))
-	s := page.surface
+	page := a.subsystems.extUI.EnsureInlineArtideckPreview(preview, a.subsystems.extUI.InlineArtideckArtifactKey(preview))
+	s := page.Surface
 	s.BrowserURL = "http://127.0.0.1:54321/document/BF58s1qwquRwjjxxAElf1"
 
 	// Cancelled and frame-load-interrupted errors are ignored; empty URL, trailing slash,

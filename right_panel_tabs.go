@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	extensionsui "kong/internal/ui/extensions"
 	"kong/internal/ui/kit"
 	"path/filepath"
 	"slices"
@@ -26,32 +27,47 @@ func (a *app) openRightPanelSurface(anchorBlockID string, kind string, arg strin
 	return a.openRightPanelSurfaceWithPreview(anchorBlockID, kind, arg, nil)
 }
 
-func (a *app) openRightPanelSurfaceWithPreview(anchorBlockID string, kind string, arg string, preview *extensionArtifactPreview) string {
+func (a *app) openRightPanelSurfaceWithPreview(anchorBlockID string, kind string, arg string, preview *extensionsui.ArtifactPreview) string {
 	rpID := a.ensureWorkspaceRightPanelOpen(anchorBlockID)
 	return a.openRightPanelSurfaceInPane(rpID, anchorBlockID, kind, arg, preview, nil)
 }
 
-func (a *app) openRightPanelBrowserSurface(anchorBlockID string, browser *rightPanelSurface) string {
-	if page := browser.InlineArtideck; page.rightPanelID != "" {
-		if rp := a.paneMaps.rightPanels[page.rightPanelID]; rp != nil {
+func (a *app) openRightPanelBrowserSurface(anchorBlockID string, page *extensionsui.PageSurface) string {
+	if page != nil && page.InlineArtideck != nil && page.InlineArtideck.RightPanelID != "" {
+		existingRPID := page.InlineArtideck.RightPanelID
+		if rp := a.paneMaps.rightPanels[existingRPID]; rp != nil {
 			wl := a.ensureLayout()
-			if win := wl.windowContainingBlock(page.rightPanelID); win != nil {
-				wl.focusWorkspaceBlock(win, page.rightPanelID)
-				rp.activeSurfaceID = browser.ID
-				rp.revealSurfaceID = browser.ID
-				a.recordWorkspaceNav()
-				return page.rightPanelID
+			if win := wl.windowContainingBlock(existingRPID); win != nil {
+				for _, surf := range rp.surfaces {
+					if surf != nil && surf.Page == page {
+						wl.focusWorkspaceBlock(win, existingRPID)
+						rp.activeSurfaceID = surf.ID
+						rp.revealSurfaceID = surf.ID
+						a.recordWorkspaceNav()
+						return existingRPID
+					}
+				}
 			}
-			if restoredID := a.ensureWorkspaceRightPanelOpen(anchorBlockID); restoredID == page.rightPanelID {
-				rp.activeSurfaceID = browser.ID
-				rp.revealSurfaceID = browser.ID
-				a.recordWorkspaceNav()
-				return page.rightPanelID
+			if restoredID := a.ensureWorkspaceRightPanelOpen(anchorBlockID); restoredID == existingRPID {
+				for _, surf := range rp.surfaces {
+					if surf != nil && surf.Page == page {
+						rp.activeSurfaceID = surf.ID
+						rp.revealSurfaceID = surf.ID
+						a.recordWorkspaceNav()
+						return existingRPID
+					}
+				}
 			}
 		}
 	}
 	rpID := a.ensureWorkspaceRightPanelOpen(anchorBlockID)
-	if a.openRightPanelSurfaceInPane(rpID, anchorBlockID, rpKindBrowser, browser.BrowserURL, browser.ExtensionPreview, browser) == "" {
+	var browserURL string
+	var extPreview *extensionsui.ArtifactPreview
+	if page != nil {
+		browserURL = page.BrowserURL
+		extPreview = page.ExtensionPreview
+	}
+	if a.openRightPanelSurfaceInPane(rpID, anchorBlockID, rpKindBrowser, browserURL, extPreview, page) == "" {
 		return ""
 	}
 	return rpID
@@ -62,8 +78,8 @@ type rightPanelOpenArgs struct {
 	anchorBlockID string
 	kind          string
 	arg           string
-	preview       *extensionArtifactPreview
-	browser       *rightPanelSurface
+	preview       *extensionsui.ArtifactPreview
+	page          *extensionsui.PageSurface
 }
 
 func (a *app) openRightPanelRemoteDesktop(anchorBlockID, arg string, ownerChat *UIBlock) string {
@@ -97,19 +113,20 @@ func (a *app) tryReuseRightPanelSurface(wl *workspaceLayout, rp *rightPanelPane,
 	tx := a.msg()
 	switch args.kind {
 	case rpKindBrowser:
-		for i, existing := range rp.surfaces {
-			if existing.Kind != rpKindBrowser || !existing.ExtensionPreview.sameArtifact(args.preview) {
+		for _, existing := range rp.surfaces {
+			if existing.Kind != rpKindBrowser || existing.Page == nil || !existing.Page.ExtensionPreview.SameArtifact(args.preview) {
 				continue
 			}
 			rp.activeSurfaceID = existing.ID
 			rp.revealSurfaceID = existing.ID
-			if args.browser != nil && existing != args.browser {
-				args.browser.ID = existing.ID
-				rp.surfaces[i] = args.browser
-				a.destroyRightPanelSurfaceResources(args.rpID, existing)
-			} else if args.browser == nil && existing.InlineArtideck == nil && !existing.BrowserRefreshing {
-				existing.ExtensionPreview = args.preview
-				a.navigateRightPanelBrowser(existing, args.arg)
+			if args.page != nil && existing.Page != args.page {
+				a.destroyRightPanelPageResources(existing.Page)
+				existing.Page = args.page
+				syncRightPanelSurfacePageTitle(existing, args.page)
+			} else if args.page == nil && existing.Page.InlineArtideck == nil && !existing.Page.BrowserRefreshing {
+				existing.Page.ExtensionPreview = args.preview
+				a.navigateRightPanelBrowser(existing.Page, args.arg)
+				syncRightPanelSurfacePageTitle(existing, existing.Page)
 			}
 			a.invalidateAllWindows()
 			return existing.ID, true
@@ -216,22 +233,30 @@ func (a *app) initNewRightPanelSurface(rp *rightPanelPane, ownerChat *UIBlock, s
 	tx := a.msg()
 	switch args.kind {
 	case rpKindBrowser:
-		if args.browser != nil {
+		if args.page != nil {
+			surf.Page = args.page
+			syncRightPanelSurfacePageTitle(surf, args.page)
 			break
 		}
 		surf.Title = tx.RpSurfaceBrowser()
-		surf.ExtensionPreview = args.preview
+		page := &extensionsui.PageSurface{
+			Title:            surf.Title,
+			ExtensionPreview: args.preview,
+		}
 		if args.preview != nil {
-			surf.RelPath = "ext:" + args.preview.card.PluginID
+			page.RelPath = "ext:" + args.preview.Card.PluginID
+			surf.RelPath = page.RelPath
 		}
 		initURL := strings.TrimSpace(args.arg)
 		if anchorBlk := a.findBlockIncludingHidden(args.anchorBlockID); anchorBlk != nil {
-			surf.BrowserNodeID = serverIDForBlock(anchorBlk)
+			page.BrowserNodeID = serverIDForBlock(anchorBlk)
 		}
-		surf.BrowserURL = initURL
-		surf.BrowserDraft = initURL
+		page.BrowserURL = initURL
+		page.BrowserDraft = initURL
+		surf.Page = page
 		if initURL != "" {
-			a.navigateRightPanelBrowser(surf, initURL)
+			a.navigateRightPanelBrowser(page, initURL)
+			syncRightPanelSurfacePageTitle(surf, page)
 		}
 	case rpKindTerminal:
 		surf.Title = tx.RpSurfaceTerminal()
@@ -320,7 +345,7 @@ func (a *app) initNewRightPanelSurface(rp *rightPanelPane, ownerChat *UIBlock, s
 	}
 }
 
-func (a *app) openRightPanelSurfaceInPane(rpID, anchorBlockID, kind, arg string, preview *extensionArtifactPreview, browser *rightPanelSurface) string {
+func (a *app) openRightPanelSurfaceInPane(rpID, anchorBlockID, kind, arg string, preview *extensionsui.ArtifactPreview, page *extensionsui.PageSurface) string {
 	if rpID == "" {
 		return ""
 	}
@@ -353,7 +378,7 @@ func (a *app) openRightPanelSurfaceInPane(rpID, anchorBlockID, kind, arg string,
 		kind:          kind,
 		arg:           arg,
 		preview:       preview,
-		browser:       browser,
+		page:          page,
 	}
 	// Singleton surfaces reuse an existing tab unless kind allows multiple (terminal, browser, side-chat, file).
 	if reusedID, handled := a.tryReuseRightPanelSurface(wl, rp, ownerChat, args); handled {
@@ -365,10 +390,6 @@ func (a *app) openRightPanelSurfaceInPane(rpID, anchorBlockID, kind, arg string,
 	surf := &rightPanelSurface{
 		ID:   surfID,
 		Kind: kind,
-	}
-	if browser != nil {
-		surf = browser
-		surf.ID = surfID
 	}
 
 	a.initNewRightPanelSurface(rp, ownerChat, surf, args)
@@ -631,9 +652,11 @@ func (a *app) recordClosedRightPanelTab(rpID string, s *rightPanelSurface) {
 	subBlk := a.findBlockIncludingHidden(s.SubBlockID)
 	switch s.Kind {
 	case rpKindBrowser:
-		entry.BrowserURL = s.BrowserURL
-		entry.Arg = s.BrowserURL
-		entry.ExtPreview = s.ExtensionPreview
+		if s.Page != nil {
+			entry.BrowserURL = s.Page.BrowserURL
+			entry.Arg = s.Page.BrowserURL
+			entry.ExtPreview = s.Page.ExtensionPreview
+		}
 	case rpKindFile:
 		if strings.TrimSpace(s.FilePath) == "" {
 			return

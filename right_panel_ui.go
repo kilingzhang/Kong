@@ -1,11 +1,10 @@
 package main
 
 import (
-	"context"
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/kongrpc"
+	extensionsui "kong/internal/ui/extensions"
 	"kong/internal/ui/kit"
 	"kong/internal/ui/simdevices"
 	"slices"
@@ -28,31 +27,16 @@ const (
 )
 
 type rightPanelSurface struct {
-	ID                     string
-	Kind                   string
-	Title                  string
-	SubBlockID             string
-	FilePath               string
-	RelPath                string
-	PRNumber               int
-	BrowserURL             string
-	BrowserDraft           string
-	BrowserErr             string
-	BrowserNodeID          string
-	BrowserBridgeNodeID    string
-	BrowserBridgePort      int
-	BrowserWindow          *mygo.Window // standalone host; embedded surfaces belong to the main window
-	SidebarAction          *kongrpc.ExtensionSidebarAction
-	BrowserView            *mygo.WebView
-	BrowserRefreshing      bool
-	BrowserCrashRecoveries int
-	ExtensionPreview       *extensionArtifactPreview
-	ExtensionPreviewCancel context.CancelFunc
-	ExtensionTicketErr     bool
-	ExtensionLocale        string
-	InlineArtideck         *inlineArtideckPreview
-	devView                simdevices.SurfaceViewerState
-	devMenus               simdevices.SurfaceToolsDraftState
+	ID         string
+	Kind       string
+	Title      string
+	SubBlockID string
+	FilePath   string
+	RelPath    string
+	PRNumber   int
+	Page       *extensionsui.PageSurface
+	devView    simdevices.SurfaceViewerState
+	devMenus   simdevices.SurfaceToolsDraftState
 }
 
 type rightPanelPane struct {
@@ -102,7 +86,7 @@ type closedRightPanelTab struct {
 	PRNumber   int
 	BrowserURL string
 	Device     *simdevices.TargetRef
-	ExtPreview *extensionArtifactPreview
+	ExtPreview *extensionsui.ArtifactPreview
 	DraftSide  *closedSideChatDraftSnapshot
 }
 
@@ -130,36 +114,46 @@ func (a *app) ensureRightPanelPane(blockID string) *rightPanelPane {
 	return rp
 }
 
+func (a *app) destroyRightPanelPageResources(page *extensionsui.PageSurface) {
+	if a == nil || page == nil {
+		return
+	}
+	if a.subsystems.extUI.DetachInlineArtideckSurface(page) {
+		return
+	}
+	if page.BrowserView != nil && !page.BrowserView.IsDestroyed() {
+		page.BrowserView.Destroy()
+	}
+	page.BrowserView = nil
+	if page.ExtensionPreviewCancel != nil {
+		page.ExtensionPreviewCancel()
+		page.ExtensionPreviewCancel = nil
+	}
+	if page.ExtensionPreview != nil {
+		originURL := page.BrowserURL
+		page.BrowserURL = ""
+		a.subsystems.extUI.ReleaseViewOrigin(originURL)
+	}
+	if page.BrowserBridgePort > 0 {
+		a.nodeBridge.CloseLoopbackPort(page.BrowserBridgeNodeID, page.BrowserBridgePort)
+		page.BrowserBridgeNodeID = ""
+		page.BrowserBridgePort = 0
+	}
+	page.ExtensionPreview = nil
+}
+
 func (a *app) destroyRightPanelSurfaceResources(rpBlockID string, s *rightPanelSurface) {
 	if a == nil || s == nil {
 		return
 	}
-	if a.detachInlineArtideckSurface(s) {
+	if s.Page != nil && a.subsystems.extUI.DetachInlineArtideckSurface(s.Page) {
 		return
 	}
 	if s.Kind == rpKindRemoteDesktop {
 		a.remoteDesktop().CloseIfEmbedded(rpBlockID, s.ID, true)
 	}
-	if s.BrowserView != nil && !s.BrowserView.IsDestroyed() {
-		s.BrowserView.Destroy()
-	}
-	s.BrowserView = nil
 	a.subsystems.simDevices.DetachSurfaceView(&s.devView)
-	if s.ExtensionPreviewCancel != nil {
-		s.ExtensionPreviewCancel()
-		s.ExtensionPreviewCancel = nil
-	}
-	if s.ExtensionPreview != nil {
-		originURL := s.BrowserURL
-		s.BrowserURL = ""
-		a.releaseExtensionViewOrigin(originURL)
-	}
-	if s.BrowserBridgePort > 0 {
-		a.nodeBridge.CloseLoopbackPort(s.BrowserBridgeNodeID, s.BrowserBridgePort)
-		s.BrowserBridgeNodeID = ""
-		s.BrowserBridgePort = 0
-	}
-	s.ExtensionPreview = nil
+	a.destroyRightPanelPageResources(s.Page)
 	if s.SubBlockID != "" {
 		subID := s.SubBlockID
 		delete(a.paneMaps.rpSubBlockParents, subID)

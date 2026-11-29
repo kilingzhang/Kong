@@ -36,6 +36,7 @@ import (
 	"kong/internal/kongrpc"
 	"kong/internal/nodebridge"
 	"kong/internal/testpreview"
+	extensionsui "kong/internal/ui/extensions"
 	"kong/internal/ui/kit"
 )
 
@@ -562,7 +563,7 @@ func TestExtensionPluginsSettingsLifecycleAndBilingualUI(t *testing.T) {
 			}
 		}
 	}
-	a.subsystems.extUI.dispatchMain = enqueue
+	a.subsystems.extDispatchMain = enqueue
 	a.agent.binCodex.binaryDispatchMain = enqueue
 
 	// Tall viewport so Extension Plugins + Advanced plugin diagnostics are visible without clipping.
@@ -614,7 +615,7 @@ func TestExtensionPluginsSettingsLifecycleAndBilingualUI(t *testing.T) {
 	// Run Diagnostics -> verifies manifest, cli_shim, claude_view, hosts_config checks appear.
 	click(t, tt, "Diagnostics")
 	pumpUntil(5*time.Second, func() bool {
-		return len(a.subsystems.extUI.doctorChecks) >= 4
+		return len(a.subsystems.extUI.CatalogSnapshot().DoctorChecks) >= 4
 	})
 
 	// Switch UI language to Simplified Chinese and verify bilingual strings render cleanly.
@@ -675,7 +676,7 @@ func TestArtideckSettingsShowRuntimeAndUpdateStatus(t *testing.T) {
 			UpdateState:    state,
 			UpdateError:    detail,
 		}
-		a.applyExtensionsSnapshot([]kongrpc.ExtensionStatusInfo{ext}, nil)
+		a.subsystems.extUI.ApplySnapshot([]kongrpc.ExtensionStatusInfo{ext}, nil)
 		tt.Frame()
 	}
 	mustHave := func(want ...string) {
@@ -726,9 +727,9 @@ func TestArtideckSettingsShowRuntimeAndUpdateStatus(t *testing.T) {
 	maybeSaveUISnapshot(t, tt, "settings-integrations-artideck-update-failed-zh")
 
 	a.prefs.Interface.Language = "en"
-	ext, _ := a.installedExtensionByID("artideck")
+	ext, _ := a.subsystems.extUI.InstalledByID("artideck")
 	ext.Record.Enabled = false
-	a.applyExtensionsSnapshot([]kongrpc.ExtensionStatusInfo{ext}, nil)
+	a.subsystems.extUI.ApplySnapshot([]kongrpc.ExtensionStatusInfo{ext}, nil)
 	tt.Frame()
 	mustHave("Enable Artideck to check for updates")
 
@@ -736,8 +737,8 @@ func TestArtideckSettingsShowRuntimeAndUpdateStatus(t *testing.T) {
 	a.server.client = cli
 	called := make(chan kongrpc.PluginCheckUpdateInput, 2)
 	completed := make(chan func(), 2)
-	a.subsystems.extUI.dispatchMain = func(fn func()) { completed <- fn }
-	updated, _ := a.installedExtensionByID("artideck")
+	a.subsystems.extDispatchMain = func(fn func()) { completed <- fn }
+	updated, _ := a.subsystems.extUI.InstalledByID("artideck")
 	updated.UpdateState = "updated"
 	srv.RegisterMethod("plugin.check_update", "Check for an update", true, func(_ context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		var in kongrpc.PluginCheckUpdateInput
@@ -801,13 +802,12 @@ func TestArtideckSettingsShowRuntimeAndUpdateStatus(t *testing.T) {
 		reloadedTickets <- in
 		return kongrpc.PluginIssueViewTicketOutput{Ticket: "fresh-ticket", ProjectRoot: in.ProjectRoot}, nil
 	})
-	preview := &extensionArtifactPreview{
-		serverID: localServerID,
-		card:     agentproto.ArtifactCardMeta{PluginID: "artideck", Kind: "document", Slug: "spec", Title: "Spec", ProjectRoot: "/tmp/demo"},
+	preview := &extensionsui.ArtifactPreview{
+		ServerID: localServerID,
+		Card:     agentproto.ArtifactCardMeta{PluginID: "artideck", Kind: "document", Slug: "spec", Title: "Spec", ProjectRoot: "/tmp/demo"},
 	}
-	a.subsystems.extUI.actionWindows = map[extensionActionWindowKey]*rightPanelSurface{
-		{pluginID: "artideck", actionID: "home"}: {
-			Kind:             rpKindBrowser,
+	a.subsystems.extUI.ActionWindows = map[extensionsui.ActionWindowKey]*extensionsui.PageSurface{
+		{PluginID: "artideck", ActionID: "home"}: {
 			Title:            "Artideck",
 			BrowserURL:       "http://127.0.0.1:41234/",
 			SidebarAction:    &kongrpc.ExtensionSidebarAction{ID: "home", Label: "Artideck", RouteKind: "hub"},
@@ -822,7 +822,7 @@ func TestArtideckSettingsShowRuntimeAndUpdateStatus(t *testing.T) {
 	}
 	upgraded.Record.CurrentVersion = "1.102.9+artifacts.2.5.0"
 	upgraded.RuntimeVersion = "2.5.0"
-	a.applyExtensionsSnapshot([]kongrpc.ExtensionStatusInfo{upgraded}, nil)
+	a.subsystems.extUI.ApplySnapshot([]kongrpc.ExtensionStatusInfo{upgraded}, nil)
 	select {
 	case req := <-reloadedTickets:
 		if req.PluginID != "artideck" || req.SidebarActionID != "home" {
@@ -980,7 +980,7 @@ func TestAgentExtensionTimelineCardsAndRightPanelPreview(t *testing.T) {
 			}
 		}
 	}
-	a.applyExtensionsSnapshot(nil, kongrpc.BuiltInExtensionCatalog())
+	a.subsystems.extUI.ApplySnapshot(nil, kongrpc.BuiltInExtensionCatalog())
 	for _, rp := range a.paneMaps.rightPanels {
 		for _, s := range rp.surfaces {
 			if strings.Contains(s.RelPath, "ext:artideck") {
@@ -1005,11 +1005,11 @@ func TestArtideckPreviewReopensExistingTab(t *testing.T) {
 	a.server.client = cli
 	t.Cleanup(func() { a.nodeBridge.CloseExtPlugin("") })
 	updates := make(chan func(), 4)
-	a.subsystems.extUI.dispatchMain = func(fn func()) { updates <- fn }
+	a.subsystems.extDispatchMain = func(fn func()) { updates <- fn }
 	anchor := a.ensureLayout().activeWindow().FocusedBlockID
 	card := agentproto.ArtifactCardMeta{PluginID: "artideck", Kind: "artboard", Slug: "settings-page", Title: "Settings artboard", ProjectRoot: t.TempDir()}
 	for range 2 {
-		a.openExtensionArtifactPreview(anchor, localServerID, card)
+		a.subsystems.extUI.OpenArtifactPreview(anchor, localServerID, card)
 		select {
 		case update := <-updates:
 			update()
@@ -1024,7 +1024,7 @@ func TestArtideckPreviewReopensExistingTab(t *testing.T) {
 	if len(tabs) != 1 || tabs[0].Title != card.Title {
 		t.Fatalf("opening the same Artideck preview twice created %d tabs", len(tabs))
 	}
-	tab := tabs[0]
+	tab := tabs[0].Page
 	bridgeKey := [3]string{localServerID, card.PluginID, card.ProjectRoot}
 	beforeTicket := a.nodeBridge.ExtTicketFor(bridgeKey)
 	beforeURL := tab.BrowserURL
@@ -1088,7 +1088,7 @@ func TestArtideckLegacyMarkdownOpensOnOwningServer(t *testing.T) {
 			a.gw.nodes[serverID] = &meshNodeState{serverConnState: serverConnState{client: cli, connected: true}}
 			defer a.nodeBridge.CloseExtPlugin("")
 			updates := make(chan func(), 4)
-			a.subsystems.extUI.dispatchMain = func(fn func()) { updates <- fn }
+			a.subsystems.extDispatchMain = func(fn func()) { updates <- fn }
 
 			proj, sess := projectResult.Project, sessionResult.Session
 			proj.ID = qualifyServerEntityID(serverID, proj.ID)
@@ -1113,8 +1113,8 @@ func TestArtideckLegacyMarkdownOpensOnOwningServer(t *testing.T) {
 			sv.contentSeq++
 			tt.SetWindowHidden(true)
 			tt.Frame()
-			for _, page := range a.subsystems.extUI.inlineArtideck.previews {
-				if page.surface.BrowserRefreshing || page.surface.BrowserURL != "" {
+			for _, page := range a.subsystems.extUI.InlineArtideck.Previews {
+				if page.Surface.BrowserRefreshing || page.Surface.BrowserURL != "" {
 					t.Fatal("hidden window automatically loaded the review")
 				}
 			}
@@ -1139,14 +1139,14 @@ func TestArtideckLegacyMarkdownOpensOnOwningServer(t *testing.T) {
 				tt.Frame()
 			}
 			waitForPreview()
-			if len(a.subsystems.extUI.inlineArtideck.previews) != 1 {
-				t.Fatalf("expected one legacy inline preview, got %d", len(a.subsystems.extUI.inlineArtideck.previews))
+			if len(a.subsystems.extUI.InlineArtideck.Previews) != 1 {
+				t.Fatalf("expected one legacy inline preview, got %d", len(a.subsystems.extUI.InlineArtideck.Previews))
 			}
-			var page *inlineArtideckPreview
-			for _, page = range a.subsystems.extUI.inlineArtideck.previews {
+			var page *extensionsui.InlineArtideckPreview
+			for _, page = range a.subsystems.extUI.InlineArtideck.Previews {
 			}
-			tab := page.surface
-			if page.hosted() || tab.ExtensionPreview.serverID != serverID || tab.BrowserErr != "" ||
+			tab := page.Surface
+			if page.Hosted() || tab.ExtensionPreview.ServerID != serverID || tab.BrowserErr != "" ||
 				!strings.HasSuffix(tab.BrowserURL, "/document/SdS69ImT5fQoRBwZzVboX") {
 				t.Fatalf("legacy preview did not open inline in Kong: %+v", tab)
 			}
@@ -1157,8 +1157,8 @@ func TestArtideckLegacyMarkdownOpensOnOwningServer(t *testing.T) {
 			}
 			tt.ClickAt(link.Bounds.X+link.Bounds.W/2, link.Bounds.Y+link.Bounds.H/2)
 			click(t, tt, "Open Larger Preview")
-			if !page.hosted() || (desktop && (page.rightPanelID == "" || a.subsystems.extUI.mobilePreview != nil)) ||
-				(!desktop && a.subsystems.extUI.mobilePreview != tab) {
+			if !page.Hosted() || (desktop && (page.RightPanelID == "" || a.subsystems.extUI.MobilePreview != nil)) ||
+				(!desktop && a.subsystems.extUI.MobilePreview != tab) {
 				t.Fatalf("larger preview did not reuse the inline page: %+v", page)
 			}
 			tab.BrowserDraft = "the loaded page must survive a failed ticket refresh"
@@ -1174,18 +1174,24 @@ func TestArtideckLegacyMarkdownOpensOnOwningServer(t *testing.T) {
 			if tab.BrowserErr != "" || !strings.HasPrefix(tab.BrowserDraft, "the loaded page") {
 				t.Fatalf("retry navigated the live page again: %+v", tab)
 			}
-			a.applyExtensionsSnapshot(nil, kongrpc.BuiltInExtensionCatalog())
-			if !page.hosted() {
+			a.subsystems.extUI.ApplySnapshot(nil, kongrpc.BuiltInExtensionCatalog())
+			if !page.Hosted() {
 				t.Fatal("local extension snapshot closed the remote preview")
 			}
 			if desktop {
-				a.closeRightPanelSurface(page.rightPanelID, a.paneMaps.rightPanels[page.rightPanelID], tab.ID)
+				rp := a.paneMaps.rightPanels[page.RightPanelID]
+				for _, s := range rp.surfaces {
+					if s.Page == tab {
+						a.closeRightPanelSurface(page.RightPanelID, rp, s.ID)
+						break
+					}
+				}
 			} else {
 				maybeSaveUISnapshot(t, tt, "artideck-mobile-preview")
 				click(t, tt, "Back")
 			}
 			tt.Frame()
-			if page.hosted() || a.subsystems.extUI.inlineArtideck.previews[page.key] != page || !tt.HasText("Open this review") {
+			if page.Hosted() || a.subsystems.extUI.InlineArtideck.Previews[page.Key] != page || !tt.HasText("Open this review") {
 				t.Fatalf("closing the larger view did not return the page to the chat, texts=%v", tt.Texts())
 			}
 		})
@@ -1223,7 +1229,7 @@ func TestExtensionsChangedInvalidatesClientSkillsCache(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.handleExtensionsChangedEvent(snapBytes)
+	a.subsystems.extUI.HandleExtensionsChangedEvent(snapBytes)
 
 	if _, ok := a.agent.statCaches.skillsByProject[localProjID]; ok {
 		t.Fatal("expected local skillsByProject entry to be invalidated on local extensions_changed")
@@ -1274,11 +1280,11 @@ func TestWorkflowModeSwitchAppliesImmediatelyInUIAndInvalidatesSkills(t *testing
 		},
 		RuntimeVersion: "1.105.4",
 	}
-	a.applyExtensionsSnapshot([]kongrpc.ExtensionStatusInfo{ext}, nil)
+	a.subsystems.extUI.ApplySnapshot([]kongrpc.ExtensionStatusInfo{ext}, nil)
 
 	configured := make(chan kongrpc.PluginConfigureInput, 2)
 	completed := make(chan func(), 2)
-	a.subsystems.extUI.dispatchMain = func(fn func()) { completed <- fn }
+	a.subsystems.extDispatchMain = func(fn func()) { completed <- fn }
 	srv.RegisterMethod("plugin.configure", "Configure plugin", true, func(_ context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		var in kongrpc.PluginConfigureInput
 		if err := json.Unmarshal(payload, &in); err != nil {
@@ -1292,16 +1298,16 @@ func TestWorkflowModeSwitchAppliesImmediatelyInUIAndInvalidatesSkills(t *testing
 		return kongrpc.PluginCatalogOutput{Extensions: []kongrpc.ExtensionStatusInfo{ext}}, nil
 	})
 
-	a.configureTargetExtensionSetting("artideck", "skills_profile", "artifacts_only")
+	a.subsystems.extUI.ConfigureTargetSetting("artideck", "skills_profile", "artifacts_only")
 
 	// Before the RPC even returns, cached UI setting and client skills cache must update immediately,
 	// without putting the card into a blocking "Working..." busy state.
-	gotExt, ok := a.installedExtensionByID("artideck")
+	gotExt, ok := a.subsystems.extUI.InstalledByID("artideck")
 	if !ok || gotExt.Record.Settings["skills_profile"] != "artifacts_only" {
 		t.Fatalf("expected optimistic skills_profile=artifacts_only, got %+v", gotExt.Record.Settings)
 	}
-	if a.subsystems.extUI.busyID != "" {
-		t.Fatalf("workflow mode switch should not replace header toggle with busy spinner; busyID=%q", a.subsystems.extUI.busyID)
+	if a.subsystems.extUI.CatalogSnapshot().BusyID != "" {
+		t.Fatalf("workflow mode switch should not replace header toggle with busy spinner; busyID=%q", a.subsystems.extUI.CatalogSnapshot().BusyID)
 	}
 	if _, stillCached := a.agent.statCaches.skillsByProject["proj-local"]; stillCached {
 		t.Fatal("expected client skills cache to invalidate immediately upon switching workflow mode")

@@ -616,7 +616,7 @@ func (a *app) renderAgentSidebarFooter(c *ui.Context, t *ui.Theme, p kit.Palette
 			})
 
 			if desktop {
-				a.renderExtensionSidebarActions(c, t, p, buttonSize, btnRadius, actionGap, disableMotion)
+				a.subsystems.extUI.RenderSidebarActions(c, t, p, buttonSize, btnRadius, actionGap, disableMotion)
 			}
 
 			usageBtn := ui.ButtonBase(c.Key("sidebar-usage-btn")).Size(buttonSize, buttonSize).Shrink(0).Radius(btnRadius).Center().

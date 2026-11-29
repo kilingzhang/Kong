@@ -330,5 +330,5 @@ func (a *app) registerChatSelectionAction(provider chatSelectionActionProvider) 
 		return
 	}
 	a.ensureDefaultChatSelectionActions()
-	a.subsystems.extUI.selectionActions.providers = append(a.subsystems.extUI.selectionActions.providers, provider)
+	a.subsystems.selectionActions.providers = append(a.subsystems.selectionActions.providers, provider)
 }

@@ -313,7 +313,7 @@ func (a *app) connectServerAsync() {
 				"resumed":      resumed,
 			})
 			a.server.plugins = boot.Plugins
-			a.applyExtensionsSnapshot(boot.Extensions, boot.ExtCatalog)
+			a.subsystems.extUI.ApplySnapshot(boot.Extensions, boot.ExtCatalog)
 			a.applyServerState(boot.State)
 			a.onAgentServerConnected(a.resolveBootstrapAgentIndex(boot), sameEpoch)
 			a.term.OnServerConnected(boot.Terminals)
@@ -380,7 +380,7 @@ func (a *app) handleGatewaySequencedEvent(gen uint64, ev kongrpc.SequencedEvent)
 		case "creation_changed":
 			a.creation.HandleEvent(ev.Data)
 		case "extensions_changed":
-			a.handleExtensionsChangedEvent(ev.Data)
+			a.subsystems.extUI.HandleExtensionsChangedEvent(ev.Data)
 		case "device_state_changed":
 			a.subsystems.simDevices.HandleStateChangedEvent(localServerID, ev.Data)
 		case "mesh_profile_changed":

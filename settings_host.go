@@ -726,14 +726,15 @@ func (h *settingsHost) ExtensionCatalogSnapshot() settingsui.ExtensionCatalogSna
 	previewSID := a.settingsPreviewServerID()
 	snap := settingsui.ExtensionCatalogSnapshot{PreviewSID: previewSID}
 	if previewSID == localServerID {
-		snap.Catalog = a.subsystems.extUI.catalog
-		snap.Installed = a.subsystems.extUI.extensions
-		snap.BusyID = a.subsystems.extUI.busyID
-		snap.BusyAction = a.subsystems.extUI.busyAction
-		snap.ErrPluginID = a.subsystems.extUI.errPluginID
-		snap.ErrText = a.subsystems.extUI.errText
-		snap.DoctorPluginID = a.subsystems.extUI.doctorPluginID
-		snap.DoctorChecks = a.subsystems.extUI.doctorChecks
+		extSnap := a.subsystems.extUI.CatalogSnapshot()
+		snap.Catalog = extSnap.Catalog
+		snap.Installed = extSnap.Installed
+		snap.BusyID = extSnap.BusyID
+		snap.BusyAction = extSnap.BusyAction
+		snap.ErrPluginID = extSnap.ErrPluginID
+		snap.ErrText = extSnap.ErrText
+		snap.DoctorPluginID = extSnap.DoctorPluginID
+		snap.DoctorChecks = extSnap.DoctorChecks
 	} else if r := a.remoteDeviceSettings(previewSID); r != nil {
 		snap.Catalog = r.extCatalogState.extCatalog
 		snap.Installed = r.extCatalogState.extensions
@@ -765,9 +766,7 @@ func (h *settingsHost) RunTargetExtensionDoctor(serverID, pluginID string) {
 		}
 		return func() {
 			if targetSID == localServerID {
-				h.a.subsystems.extUI.doctorPluginID = pluginID
-				h.a.subsystems.extUI.doctorHealthy = out.Healthy
-				h.a.subsystems.extUI.doctorChecks = out.Checks
+				h.a.subsystems.extUI.SetDoctorResult(pluginID, out.Healthy, out.Checks)
 			} else if r := h.a.remoteDeviceSettings(targetSID); r != nil {
 				r.extCatalogState.extDoctorPluginID = pluginID
 				r.extCatalogState.extDoctorHealthy = out.Healthy
@@ -777,7 +776,7 @@ func (h *settingsHost) RunTargetExtensionDoctor(serverID, pluginID string) {
 	})
 }
 func (h *settingsHost) ConfigureTargetExtensionSetting(pluginID, key, value string) {
-	h.a.configureTargetExtensionSetting(pluginID, key, value)
+	h.a.subsystems.extUI.ConfigureTargetSetting(pluginID, key, value)
 }
 
 func (h *settingsHost) NotificationPermission() (string, string, error) {

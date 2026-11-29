@@ -9,6 +9,7 @@ import (
 	"kong/internal/nodebridge"
 	"kong/internal/ui/kit"
 	creationui "kong/internal/ui/creation"
+	extensionsui "kong/internal/ui/extensions"
 	settingsui "kong/internal/ui/settings"
 	"kong/internal/ui/simdevices"
 	terminalui "kong/internal/ui/terminal"
@@ -138,6 +139,7 @@ func newApp() *app {
 	a.creation = creationui.New(&creationHost{a: a})
 	a.usage = usageui.New(&usageHost{a: a})
 	a.subsystems.simDevices = simdevices.New(&simDeviceHost{a: a})
+	a.subsystems.extUI = extensionsui.New(&extHost{a: a})
 	a.subsystems.sshPrompts = newSSHPromptCenter(a)
 	a.layout.onCloseBlock = a.parkSideChatPanesForClosingBlock
 	a.layout.onDeleteBlock = a.deletePaneBlock
@@ -311,7 +313,7 @@ func (a *app) refreshLocalizedChrome() {
 			a.settings.ThemeEditor.Editor.SetTitle(m.ThemesWindowTitle())
 		}
 	}
-	a.refreshExtensionPreviewLocales()
+	a.subsystems.extUI.RefreshPreviewLocales()
 	a.invalidateAllWindows()
 	if a.settings.ThemeEditor.Editor != nil && !a.settings.ThemeEditor.Editor.IsDestroyed() {
 		a.settings.ThemeEditor.Editor.Invalidate()
@@ -664,8 +666,8 @@ func (a *app) view(c *ui.Context) {
 	}
 	a.observeIdlePointerActivity(root, c)
 	a.armScreensaverIdleTimer(c)
-	if a.subsystems.extUI.mobilePreview != nil {
-		a.renderMobileExtensionPreview(c, t, p, vp)
+	if a.subsystems.extUI.MobilePreview != nil {
+		a.subsystems.extUI.RenderMobilePreview(c, t, p, vp)
 		return
 	}
 	onboardProg := a.onboardingVisibilityProgress(root, c)

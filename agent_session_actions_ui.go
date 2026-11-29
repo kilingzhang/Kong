@@ -434,7 +434,7 @@ func (a *app) agentDeleteSessionWithResult(sessionID string, done func(bool)) {
 		}
 		a.agentCleanupSessionPastedImages(sessionID)
 		a.closeTerminalsForSession(sessionID)
-		a.closeInlineArtideckSession(sessionID)
+		a.subsystems.extUI.CloseInlineArtideckSession(sessionID)
 		a.deleteSessionFromClientCache(sessionID)
 		delete(a.agent.sessions, sessionID)
 		delIDs := make([]string, 0, len(deletedIDs))
@@ -446,7 +446,7 @@ func (a *app) agentDeleteSessionWithResult(sessionID string, done func(bool)) {
 			delIDs = append(delIDs, id)
 			a.agentCleanupSessionPastedImages(id)
 			a.closeTerminalsForSession(id)
-			a.closeInlineArtideckSession(id)
+			a.subsystems.extUI.CloseInlineArtideckSession(id)
 			a.deleteSessionFromClientCache(id)
 			delete(a.agent.sessions, id)
 		}

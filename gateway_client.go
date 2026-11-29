@@ -244,7 +244,7 @@ func (a *app) applyConnectedGateway(gw gateway.Client, boot kongrpc.BootstrapOut
 	a.acceptServerStatus(boot.ServerStatus)
 	a.server.lastErr = ""
 	a.server.plugins = boot.Plugins
-	a.applyExtensionsSnapshot(boot.Extensions, boot.ExtCatalog)
+	a.subsystems.extUI.ApplySnapshot(boot.Extensions, boot.ExtCatalog)
 	a.applyServerState(boot.State)
 	a.onAgentServerConnected(a.resolveBootstrapAgentIndex(boot), sameEpoch)
 	a.term.OnServerConnected(boot.Terminals)
@@ -284,7 +284,7 @@ func (a *app) applyFastResumedGateway(cli *kongrpc.Client, boot kongrpc.Bootstra
 	a.acceptServerStatus(boot.ServerStatus)
 	a.server.lastErr = ""
 	a.server.plugins = boot.Plugins
-	a.applyExtensionsSnapshot(boot.Extensions, boot.ExtCatalog)
+	a.subsystems.extUI.ApplySnapshot(boot.Extensions, boot.ExtCatalog)
 	a.applyServerState(boot.State)
 	a.reconcileAgentServerConnected(a.resolveBootstrapAgentIndex(boot), sameEpoch, !sameEpoch)
 	a.term.OnServerConnected(boot.Terminals)

@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/ui/explorer"
+	extensionsui "kong/internal/ui/extensions"
 	"kong/internal/ui/kit"
 	"kong/internal/ui/simdevices"
 	"kong/locales"
@@ -384,10 +385,14 @@ func (a *app) resolveRightPanelTabTitle(rc *rightPanelRenderCtx, surfItem *right
 		} else if strings.TrimSpace(tabTitle) == "" {
 			tabTitle = tx.RpSurfaceRemoteDesktop()
 		}
-	} else if surfItem.Kind == rpKindBrowser && surfItem.ExtensionPreview != nil {
-		if resolved := a.resolvedInlineArtideckTitle(surfItem.ExtensionPreview); resolved != "" &&
-			(isPlaceholderArtifactTitle(surfItem.ExtensionPreview.card) || strings.TrimSpace(tabTitle) == "" || strings.TrimSpace(tabTitle) == strings.TrimSpace(surfItem.ExtensionPreview.card.Title)) {
-			tabTitle = resolved
+	} else if surfItem.Kind == rpKindBrowser && surfItem.Page != nil {
+		if surfItem.Page.ExtensionPreview != nil {
+			if resolved := a.subsystems.extUI.ResolvedInlineArtideckTitle(surfItem.Page.ExtensionPreview); resolved != "" &&
+				(extensionsui.IsPlaceholderArtifactTitle(surfItem.Page.ExtensionPreview.Card) || strings.TrimSpace(tabTitle) == "" || strings.TrimSpace(tabTitle) == strings.TrimSpace(surfItem.Page.ExtensionPreview.Card.Title)) {
+				tabTitle = resolved
+			}
+		} else if strings.TrimSpace(surfItem.Page.Title) != "" && strings.TrimSpace(tabTitle) == "" {
+			tabTitle = strings.TrimSpace(surfItem.Page.Title)
 		}
 	}
 	return tabTitle
@@ -645,12 +650,12 @@ func (a *app) renderRightPanelTopBarRight(c *ui.Context, rc *rightPanelRenderCtx
 			})
 		}
 
-		if activeTopSurf != nil && activeTopSurf.Kind == rpKindBrowser && activeTopSurf.InlineArtideck != nil {
-			artideckSurf := activeTopSurf
-			reloadBtn := ui.ButtonBase(c.Key("rp-artideck-reload-"+artideckSurf.ID)).Size(hdrBtnSize, hdrBtnSize).Radius(8).Center().Shrink(0).
-				Label(tx.RpBrowserReload()).Tooltip(tx.RpBrowserReload()).Disabled(artideckSurf.BrowserRefreshing)
+		if activeTopSurf != nil && activeTopSurf.Kind == rpKindBrowser && activeTopSurf.Page != nil && activeTopSurf.Page.InlineArtideck != nil {
+			artideckPage := activeTopSurf.Page
+			reloadBtn := ui.ButtonBase(c.Key("rp-artideck-reload-"+activeTopSurf.ID)).Size(hdrBtnSize, hdrBtnSize).Radius(8).Center().Shrink(0).
+				Label(tx.RpBrowserReload()).Tooltip(tx.RpBrowserReload()).Disabled(artideckPage.BrowserRefreshing)
 			fg := headerActionTone
-			if artideckSurf.BrowserRefreshing {
+			if artideckPage.BrowserRefreshing {
 				fg = headerActionTone.Alpha(0.42)
 			} else if reloadBtn.Pressed() {
 				reloadBtn.Background(p.Pressed)
@@ -665,7 +670,7 @@ func (a *app) renderRightPanelTopBarRight(c *ui.Context, rc *rightPanelRenderCtx
 			})
 			reloadBtn.OnClick(func() {
 				a.touchHapticSelection(c)
-				a.reloadRightPanelBrowser(artideckSurf)
+				a.reloadRightPanelBrowser(artideckPage)
 				c.Services().Invalidate()
 			})
 		}

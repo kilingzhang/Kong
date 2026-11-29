@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/agentproto"
+	extensionsui "kong/internal/ui/extensions"
 	"kong/internal/ui/kit"
 	"kong/internal/workbench"
 	"kong/locales"
@@ -282,9 +283,17 @@ func (a *app) renderAgentTimelineGroup(c *ui.Context, tc agentTimelineTraceCtx, 
 		if len(g.items) > 0 && g.items[0] != nil {
 			switch g.items[0].Kind {
 			case agentproto.TurnItemKindExtensionArtifact:
-				a.renderAgentExtensionArtifactCard(c, extensionArtifactCardArgs{t: t, p: p, tones: tones, tx: tx, blockID: blockID, item: g.items[0], autoOpen: g.items[0] == sv.latestArtideckReview, statusLabel: artideckReviewStatus(g.items[0].ArtifactCard, tx)})
+				a.subsystems.extUI.RenderArtifactCard(c, extensionsui.ArtifactCardRenderOpts{
+					Theme: t, Palette: p, CardBorder: tones.CardBorder, Secondary: tones.Secondary,
+					Tx: tx, BlockID: blockID, ItemKey: agentItemKey(g.items[0]),
+					Card: g.items[0].ArtifactCard, AutoOpen: g.items[0] == sv.latestArtideckReview,
+					StatusLabel: extensionsui.ArtideckReviewStatus(g.items[0].ArtifactCard, tx),
+				})
 			case agentproto.TurnItemKindExtensionEvent:
-				a.renderAgentExtensionEventCard(c, t, p, tones, tx, blockID, g.items[0])
+				a.subsystems.extUI.RenderEventCard(c, extensionsui.EventCardRenderOpts{
+					Palette: p, CardBorder: tones.CardBorder, Secondary: tones.Secondary,
+					Tx: tx, BlockID: blockID, ItemKey: agentItemKey(g.items[0]), Event: g.items[0].ExtensionEvent,
+				})
 			default:
 				a.renderAgentSchedulerEventCard(c, agentSchedulerEventCardArgs{t: t, p: p, tones: tones, tx: tx, sv: sv, blockID: blockID, item: g.items[0]})
 			}

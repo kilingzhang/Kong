@@ -205,28 +205,15 @@ func (a *app) applyAgentExtensionTimelineEvent(sv *agentSessionView, ev agentpro
 		return
 	}
 	blk := a.findChatBlockForSession(ev.SessionID)
-	if blk == nil || !a.inlineArtideckBlockVisible(blk.ID) {
+	if blk == nil || !a.subsystems.extUI.InlineArtideckBlockVisible(blk.ID) {
 		return
 	}
 	serverID := a.blockWorkspaceServerID(blk)
-	installed := a.subsystems.extUI.extensions
+	installed := a.subsystems.extUI.InstalledExtensions()
 	if serverID != localServerID {
 		installed = a.remoteDeviceSettings(serverID).extCatalogState.extensions
 	}
-	cardPluginID := agentproto.CanonicalArtideckPluginID(card.PluginID)
-	for _, ext := range installed {
-		if agentproto.CanonicalArtideckPluginID(ext.Record.ID) != cardPluginID || ext.Record.EffectiveSetting(card.ProjectID, "open_mode", "timeline_card_only") != "right_panel" {
-			continue
-		}
-		if !isInlineArtideckArtifact(card) {
-			a.openExtensionArtifactPreview(blk.ID, serverID, *card)
-			return
-		}
-		preview := a.extensionArtifactPreviewFor(blk.ID, serverID, *card)
-		page := a.ensureInlineArtideckPreview(preview, a.inlineArtideckArtifactKey(preview))
-		a.presentInlineArtideckPreview(blk.ID, page)
-		return
-	}
+	a.subsystems.extUI.AutoOpenIncomingArtifact(blk.ID, serverID, *card, installed)
 }
 
 func (a *app) findChatBlockForSession(sessionID string) *UIBlock {

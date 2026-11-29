@@ -7,6 +7,7 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	extensionsui "kong/internal/ui/extensions"
 	"kong/internal/ui/kit"
 	settingsui "kong/internal/ui/settings"
 	"kong/locales"
@@ -286,9 +287,7 @@ func (a *app) configureRemoteRuntimePolicies(remoteIDs []string, policy string, 
 	})
 }
 
-type nodeCallClient interface {
-	Call(ctx context.Context, method string, params, out any) (uint64, error)
-}
+type nodeCallClient = extensionsui.NodeCallClient
 
 type appNodeCaller struct {
 	a   *app
@@ -302,7 +301,7 @@ func (c appNodeCaller) Call(ctx context.Context, method string, params, out any)
 func (a *app) runTargetExtensionRPC(pluginID, action string, timeout time.Duration, fn func(ctx context.Context, cli nodeCallClient) (func(), error)) {
 	sids := a.settingsMutationServerIDs()
 	if len(sids) == 1 && sids[0] == localServerID {
-		a.runExtensionRPC(pluginID, action, timeout, fn)
+		a.subsystems.extUI.RunRPC(pluginID, action, timeout, fn)
 		return
 	}
 	activeIDs := make([]string, 0, len(sids))
@@ -338,7 +337,7 @@ func (a *app) runTargetExtensionRPC(pluginID, action string, timeout time.Durati
 			_, _ = caller.Call(ctx, "plugin.catalog", nil, &snap)
 			a.runServerMain(func() {
 				if len(snap.Catalog) > 0 || len(snap.Extensions) > 0 {
-					a.applyExtensionsSnapshot(snap.Extensions, snap.Catalog)
+					a.subsystems.extUI.ApplySnapshot(snap.Extensions, snap.Catalog)
 				}
 				if err == nil && action != "doctor" {
 					a.invalidateAgentSkillsForServer(localServerID)
@@ -391,7 +390,7 @@ func (a *app) runTargetExtensionRPC(pluginID, action string, timeout time.Durati
 						}
 						if prev, ok := prevVersions[ext.Record.ID]; ok &&
 							(prev[0] != ext.Record.CurrentVersion || prev[1] != ext.RuntimeVersion) {
-							a.reloadExtensionPreviews(sid, ext.Record.ID)
+							a.subsystems.extUI.ReloadPreviews(sid, ext.Record.ID)
 						}
 					}
 					if st.extCatalogState.extDoctorPluginID != "" {

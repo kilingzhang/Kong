@@ -9,10 +9,11 @@ import (
 
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	extensionsui "kong/internal/ui/extensions"
 )
 
 func TestExtensionActionWindowStaysWindowed(t *testing.T) {
-	opts := extensionActionWindowOptions("artideck", kongrpc.ExtensionSidebarAction{ID: "home", Label: "Artideck"})
+	opts := extensionsui.ActionWindowOptions("artideck", kongrpc.ExtensionSidebarAction{ID: "home", Label: "Artideck"})
 	if !opts.DisableFullScreen {
 		t.Fatal("extension action window must disable fullscreen and remain windowed like Settings")
 	}
@@ -51,10 +52,10 @@ func TestExtensionActionWindowLifecycle(t *testing.T) {
 	a.server.client = cli
 	a.server.connected = true
 	updates := make(chan func(), 4)
-	a.subsystems.extUI.dispatchMain = func(f func()) { updates <- f }
+	a.subsystems.extDispatchMain = func(f func()) { updates <- f }
 	t.Cleanup(func() { a.nodeBridge.CloseExtPlugin("") })
 	apply := func(enabled bool) {
-		a.applyExtensionsSnapshot([]kongrpc.ExtensionStatusInfo{{
+		a.subsystems.extUI.ApplySnapshot([]kongrpc.ExtensionStatusInfo{{
 			Record: kongrpc.ExtensionRecord{ID: plugin, Enabled: enabled},
 			Manifest: &kongrpc.ExtensionManifest{UI: &kongrpc.ExtensionUISpec{
 				SidebarActions: []kongrpc.ExtensionSidebarAction{action},
@@ -72,11 +73,11 @@ func TestExtensionActionWindowLifecycle(t *testing.T) {
 		}
 	}
 	apply(true)
-	a.openExtensionActionWindow(plugin, action)
-	key := extensionActionWindowKey{plugin, action.ID}
-	first := a.subsystems.extUI.actionWindows[key]
-	a.openExtensionActionWindow(plugin, action)
-	if first == nil || a.subsystems.extUI.actionWindows[key] != first || len(a.paneMaps.rightPanels) != 0 {
+	a.subsystems.extUI.OpenActionWindow(plugin, action)
+	key := extensionsui.ActionWindowKey{PluginID: plugin, ActionID: action.ID}
+	first := a.subsystems.extUI.ActionWindows[key]
+	a.subsystems.extUI.OpenActionWindow(plugin, action)
+	if first == nil || a.subsystems.extUI.ActionWindows[key] != first || len(a.paneMaps.rightPanels) != 0 {
 		t.Fatal("expected one standalone surface and no workspace panel")
 	}
 	nextUpdate()()
@@ -95,19 +96,19 @@ func TestExtensionActionWindowLifecycle(t *testing.T) {
 		t.Fatalf("renewal changed action scope: %+v", got)
 	}
 	apply(false)
-	if len(a.subsystems.extUI.actionWindows) != 0 || first.ExtensionPreview != nil || a.nodeBridge.ExtInstanceCount() != 0 {
+	if len(a.subsystems.extUI.ActionWindows) != 0 || first.ExtensionPreview != nil || a.nodeBridge.ExtInstanceCount() != 0 {
 		t.Fatal("disabling a third-party action left its window or bridge open")
 	}
 	apply(true)
-	a.openExtensionActionWindow(plugin, action)
-	second := a.subsystems.extUI.actionWindows[key]
+	a.subsystems.extUI.OpenActionWindow(plugin, action)
+	second := a.subsystems.extUI.ActionWindows[key]
 	if second == nil || second == first {
 		t.Fatal("could not reopen the action")
 	}
 	late := nextUpdate()
-	a.removeExtensionActionWindow(key, second)
+	a.subsystems.extUI.RemoveActionWindow(key, second)
 	late()
-	if len(a.subsystems.extUI.actionWindows) != 0 || a.nodeBridge.ExtInstanceCount() != 0 {
+	if len(a.subsystems.extUI.ActionWindows) != 0 || a.nodeBridge.ExtInstanceCount() != 0 {
 		t.Fatal("a ticket arriving after the window closed recreated its surface")
 	}
 }

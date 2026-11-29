@@ -51,7 +51,7 @@ func (a *app) configureAgentMarkdownLinks(c *ui.Context, opts *markdown.Options,
 			return
 		}
 		services := getServices()
-		if a.openAgentArtideckArtifactLink(blockID, sid, dest) {
+		if a.subsystems.extUI.OpenArtifactLink(blockID, sid, dest) {
 			services.Invalidate()
 			return
 		}
@@ -123,7 +123,7 @@ func (a *app) configureAgentMarkdownLinks(c *ui.Context, opts *markdown.Options,
 			}
 		} else {
 			if m.Item(curTx.AgentOpenURL()).Chosen() {
-				if a.openAgentArtideckArtifactLink(blockID, sid, dest) {
+				if a.subsystems.extUI.OpenArtifactLink(blockID, sid, dest) {
 					services.Invalidate()
 				} else if a.winLifecycle.runtimeReady {
 					go func() { _ = mygo.Shell.OpenExternal(dest) }()

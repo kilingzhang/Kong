@@ -1711,14 +1711,14 @@ func TestDesktopRemoteIngressGatewayHidesLocalOnlyControls(t *testing.T) {
 
 	// Extension sidebar action window is blocked under remote ingress gateway.
 	action := kongrpc.ExtensionSidebarAction{ID: "home", Label: "Artideck", Icon: "artideck", RouteKind: "hub"}
-	a.applyExtensionsSnapshot([]kongrpc.ExtensionStatusInfo{{
+	a.subsystems.extUI.ApplySnapshot([]kongrpc.ExtensionStatusInfo{{
 		Record: kongrpc.ExtensionRecord{ID: "artideck", Enabled: true},
 		Manifest: &kongrpc.ExtensionManifest{UI: &kongrpc.ExtensionUISpec{
 			SidebarActions: []kongrpc.ExtensionSidebarAction{action},
 		}},
 	}}, nil)
-	a.openExtensionActionWindow("artideck", action)
-	if len(a.subsystems.extUI.actionWindows) != 0 {
+	a.subsystems.extUI.OpenActionWindow("artideck", action)
+	if len(a.subsystems.extUI.ActionWindows) != 0 {
 		t.Fatalf("expected extension sidebar action window to be blocked under remote ingress gateway")
 	}
 }

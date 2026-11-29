@@ -472,7 +472,7 @@ func (a *app) refreshActiveSettingsTargetData(force bool) {
 				if a.targetSupportsKongCLI(localServerID) {
 					a.refreshKongCLIStatusAsync()
 				}
-				a.refreshExtensionCatalogAsync()
+				a.subsystems.extUI.RefreshCatalogAsync()
 			case "scheduled_tasks":
 				a.refreshScheduledTasksForServerAsync(localServerID)
 			case "sessions":

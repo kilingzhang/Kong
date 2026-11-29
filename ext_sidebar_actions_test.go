@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongrpc"
+	extensionsui "kong/internal/ui/extensions"
 	"kong/internal/ui/kit"
 )
 
@@ -48,7 +49,7 @@ func TestSidebarExtensionActions(t *testing.T) {
 		sidebarActionTestExtension("artideck", true, artideck),
 		sidebarActionTestExtension("release-notes", true, other),
 	}
-	a.applyExtensionsSnapshot(extensions, nil)
+	a.subsystems.extUI.ApplySnapshot(extensions, nil)
 	tt.Frame()
 	labels := []string{"Send Feedback", artideck.Label, other.Label, "Open Usage", "Open Settings"}
 	img, all := tt.Image(), tt.AccessAll()
@@ -69,25 +70,25 @@ func TestSidebarExtensionActions(t *testing.T) {
 	saveActionStripSnapshot(t, img, metrics, "sidebar-extension-actions", 2)
 	saveFooterFullFrame(t, img, "sidebar-extension-actions-full.png")
 
-	for _, entry := range []extensionSidebarAction{{pluginID: "artideck", action: artideck}, {pluginID: "release-notes", action: other}} {
-		bounds := getButton(entry.action.Label).Bounds
+	for _, entry := range []extensionsui.SidebarActionEntry{{PluginID: "artideck", Action: artideck}, {PluginID: "release-notes", Action: other}} {
+		bounds := getButton(entry.Action.Label).Bounds
 		tt.ClickAt(bounds.X+bounds.W/2, bounds.Y+bounds.H/2)
-		key := extensionActionWindowKey{pluginID: entry.pluginID, actionID: entry.action.ID}
-		surface := a.subsystems.extUI.actionWindows[key]
-		if surface == nil || surface.SidebarAction == nil || *surface.SidebarAction != entry.action {
-			t.Fatalf("clicking %q did not open its manifest action", entry.action.Label)
+		key := extensionsui.ActionWindowKey{PluginID: entry.PluginID, ActionID: entry.Action.ID}
+		surface := a.subsystems.extUI.ActionWindows[key]
+		if surface == nil || surface.SidebarAction == nil || *surface.SidebarAction != entry.Action {
+			t.Fatalf("clicking %q did not open its manifest action", entry.Action.Label)
 		}
 	}
-	if len(a.subsystems.extUI.actionWindows) != 2 {
+	if len(a.subsystems.extUI.ActionWindows) != 2 {
 		t.Fatal("actions with the same ID in different plugins must open separate windows")
 	}
 
 	extensions[0].Record.Enabled = false
-	a.applyExtensionsSnapshot(extensions, nil)
+	a.subsystems.extUI.ApplySnapshot(extensions, nil)
 	tt.Frame()
 	assertAbsent(artideck.Label)
 	getButton(other.Label)
-	if a.subsystems.extUI.actionWindows[extensionActionWindowKey{pluginID: "artideck", actionID: artideck.ID}] != nil {
+	if a.subsystems.extUI.ActionWindows[extensionsui.ActionWindowKey{PluginID: "artideck", ActionID: artideck.ID}] != nil {
 		t.Fatal("Artideck window remained open after disabling the plugin")
 	}
 
@@ -105,7 +106,7 @@ func TestSidebarExtensionActions(t *testing.T) {
 	for _, label := range []string{"Builds", "Requests", "Reports", "History"} {
 		moreActions = append(moreActions, kongrpc.ExtensionSidebarAction{ID: label, Label: label, RouteKind: "hub"})
 	}
-	a.applyExtensionsSnapshot([]kongrpc.ExtensionStatusInfo{sidebarActionTestExtension("release-notes", true, moreActions...)}, nil)
+	a.subsystems.extUI.ApplySnapshot([]kongrpc.ExtensionStatusInfo{sidebarActionTestExtension("release-notes", true, moreActions...)}, nil)
 	tt.Frame()
 	toggle := getButton("Toggle Appearance").Bounds
 	update := getButton("Kong 0.2.3 available — Click to download").Bounds

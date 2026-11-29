@@ -570,7 +570,7 @@ func (a *app) ensureMainWindow() *mygo.Window {
 	})
 	w.OnLeaveFullScreen(func() {
 		a.winLifecycle.fullScreen = false
-		a.syncExtensionActionFullScreenSpaces()
+		a.subsystems.extUI.SyncActionFullScreenSpaces()
 		if a.settings.Window.OnFullScreenSpace {
 			a.settings.Window.OnFullScreenSpace = false
 			a.syncSettingsFullScreenSpace()
@@ -584,8 +584,8 @@ func (a *app) ensureMainWindow() *mygo.Window {
 		a.agentStopAllAudioAndRecording()
 		if a.win == w {
 			a.win = nil
-			a.closeMobileExtensionPreview()
-			a.closeAllInlineArtideck()
+			a.subsystems.extUI.CloseMobilePreview()
+			a.subsystems.extUI.CloseAllInlineArtideck()
 			a.winLifecycle.windowMinimized = false
 			a.winLifecycle.windowUnfocused = false
 			a.winLifecycle.appliedVibrancy = ""

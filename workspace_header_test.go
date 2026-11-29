@@ -1319,7 +1319,7 @@ func TestRightPanelUXPolishInteractions(t *testing.T) {
 		t.Fatal("expected Cmd+Shift+T to reopen Right Panel with last closed tab")
 	}
 	rp = a.paneMaps.rightPanels[reopenedRP.ID]
-	if rp == nil || len(rp.surfaces) != 1 || rp.surfaces[0].Kind != rpKindBrowser || rp.surfaces[0].BrowserURL != "http://localhost:4321" {
+	if rp == nil || len(rp.surfaces) != 1 || rp.surfaces[0].Kind != rpKindBrowser || rp.surfaces[0].Page == nil || rp.surfaces[0].Page.BrowserURL != "http://localhost:4321" {
 		t.Fatalf("expected Cmd+Shift+T to restore Browser tab at http://localhost:4321, got %+v", rp)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/ui/explorer"
+	extensionsui "kong/internal/ui/extensions"
 	"kong/internal/ui/simdevices"
 	"kong/internal/windowchrome"
 	"sync"
@@ -102,7 +103,9 @@ type appFeatureSubsystems struct {
 	shortcuts          shortcutState
 	notices            notificationRuntime
 	feedback           feedbackReportState
-	extUI              extensionUIState
+	extUI              *extensionsui.Controller
+	extDispatchMain    func(func())
+	selectionActions   chatSelectionActionRegistry
 	simDevices         *simdevices.Controller
 	translation        translationPluginRuntime
 	speech             speechRuntime

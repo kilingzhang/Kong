@@ -898,4 +898,13 @@ var (
 				`</svg>`,
 		)),
 	}
+	ExtensionIcon = IconRef{
+		Symbol: "puzzlepiece.extension",
+		Weight: sfsymbols.Regular,
+		SVG: ui.MustParseSVG([]byte(
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
+				`<path d="M4.2 3.2h2.2a1.4 1.4 0 1 1 2.8 0h2.2a1.1 1.1 0 0 1 1.1 1.1v2.2a1.4 1.4 0 1 1 0 2.8v2.2a1.1 1.1 0 0 1-1.1 1.1H9.2a1.4 1.4 0 1 1-2.8 0H4.2a1.1 1.1 0 0 1-1.1-1.1V4.3a1.1 1.1 0 0 1 1.1-1.1z"/>` +
+				`</svg>`,
+		)),
+	}
 )

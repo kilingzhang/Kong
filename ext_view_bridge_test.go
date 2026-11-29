@@ -22,6 +22,7 @@ import (
 
 	"kong/internal/kongrpc"
 	"kong/internal/nodebridge"
+	extensionsui "kong/internal/ui/extensions"
 	"kong/internal/ui/kit"
 )
 
@@ -140,41 +141,41 @@ func TestExtensionPreviewFollowsAppLanguageSwitch(t *testing.T) {
 	blk.SessionID = "locale-session"
 
 	card := agentproto.ArtifactCardMeta{PluginID: "artideck", Kind: "document", Slug: "spec", ProjectRoot: t.TempDir()}
-	preview := a.extensionArtifactPreviewFor(blk.ID, localServerID, card)
-	inlinePage := a.ensureInlineArtideckPreview(preview, a.inlineArtideckArtifactKey(preview))
-	a.navigateRightPanelBrowser(inlinePage.surface, "http://127.0.0.1:41001/document/spec")
+	preview := a.subsystems.extUI.ArtifactPreviewFor(blk.ID, localServerID, card)
+	inlinePage := a.subsystems.extUI.EnsureInlineArtideckPreview(preview, a.subsystems.extUI.InlineArtideckArtifactKey(preview))
+	a.navigateRightPanelBrowser(inlinePage.Surface, "http://127.0.0.1:41001/document/spec")
 
-	mobileSurf := &rightPanelSurface{Kind: rpKindBrowser, ExtensionPreview: preview}
-	a.subsystems.extUI.mobilePreview = mobileSurf
+	mobileSurf := &extensionsui.PageSurface{ExtensionPreview: preview}
+	a.subsystems.extUI.MobilePreview = mobileSurf
 	a.navigateRightPanelBrowser(mobileSurf, "http://127.0.0.1:41001/document/spec")
 
-	plainSurf := &rightPanelSurface{ID: "plain", Kind: rpKindBrowser}
+	plainSurf := &rightPanelSurface{ID: "plain", Kind: rpKindBrowser, Page: &extensionsui.PageSurface{}}
 	a.paneMaps.rightPanels["rp-1"] = &rightPanelPane{surfaces: []*rightPanelSurface{plainSurf}}
-	a.navigateRightPanelBrowser(plainSurf, "https://example.com")
+	a.navigateRightPanelBrowser(plainSurf.Page, "https://example.com")
 
-	if inlinePage.surface.ExtensionLocale != "en-US" || mobileSurf.ExtensionLocale != "en-US" {
-		t.Fatalf("initial ExtensionLocale = (%q, %q), want en-US", inlinePage.surface.ExtensionLocale, mobileSurf.ExtensionLocale)
+	if inlinePage.Surface.ExtensionLocale != "en-US" || mobileSurf.ExtensionLocale != "en-US" {
+		t.Fatalf("initial ExtensionLocale = (%q, %q), want en-US", inlinePage.Surface.ExtensionLocale, mobileSurf.ExtensionLocale)
 	}
-	if plainSurf.ExtensionLocale != "" {
-		t.Fatalf("non-extension browser surface got ExtensionLocale=%q", plainSurf.ExtensionLocale)
+	if plainSurf.Page.ExtensionLocale != "" {
+		t.Fatalf("non-extension browser surface got ExtensionLocale=%q", plainSurf.Page.ExtensionLocale)
 	}
 
 	a.setLanguage("zh-Hans")
 	if got := a.nodeBridge.AcceptLanguageHeader(); got != "zh-CN,zh;q=0.9,en;q=0.8" {
 		t.Fatalf("bridge Accept-Language = %q, want zh-CN,zh;q=0.9,en;q=0.8", got)
 	}
-	if inlinePage.surface.ExtensionLocale != "zh-CN" || mobileSurf.ExtensionLocale != "zh-CN" {
-		t.Fatalf("after zh-Hans switch ExtensionLocale = (%q, %q), want zh-CN", inlinePage.surface.ExtensionLocale, mobileSurf.ExtensionLocale)
+	if inlinePage.Surface.ExtensionLocale != "zh-CN" || mobileSurf.ExtensionLocale != "zh-CN" {
+		t.Fatalf("after zh-Hans switch ExtensionLocale = (%q, %q), want zh-CN", inlinePage.Surface.ExtensionLocale, mobileSurf.ExtensionLocale)
 	}
-	if plainSurf.ExtensionLocale != "" {
-		t.Fatalf("non-extension browser surface mutated on language switch: %q", plainSurf.ExtensionLocale)
+	if plainSurf.Page.ExtensionLocale != "" {
+		t.Fatalf("non-extension browser surface mutated on language switch: %q", plainSurf.Page.ExtensionLocale)
 	}
 
 	// Switching language back to English updates immediately.
 	a.setLanguage("en")
-	if inlinePage.surface.ExtensionLocale != "en-US" || mobileSurf.ExtensionLocale != "en-US" || a.nodeBridge.AcceptLanguageHeader() != "en-US,en;q=0.9" {
+	if inlinePage.Surface.ExtensionLocale != "en-US" || mobileSurf.ExtensionLocale != "en-US" || a.nodeBridge.AcceptLanguageHeader() != "en-US,en;q=0.9" {
 		t.Fatalf("after en switch: inline=%q mobile=%q header=%q",
-			inlinePage.surface.ExtensionLocale, mobileSurf.ExtensionLocale, a.nodeBridge.AcceptLanguageHeader())
+			inlinePage.Surface.ExtensionLocale, mobileSurf.ExtensionLocale, a.nodeBridge.AcceptLanguageHeader())
 	}
 }
 
@@ -182,8 +183,7 @@ func TestMobileExtensionPreviewDoesNotDoubleSafeTop(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.motion = int(kit.MotionOff)
-	a.subsystems.extUI.mobilePreview = &rightPanelSurface{
-		Kind:       rpKindBrowser,
+	a.subsystems.extUI.MobilePreview = &extensionsui.PageSurface{
 		Title:      "document / test",
 		BrowserErr: "preview placeholder",
 	}

@@ -153,7 +153,7 @@ func (a *app) syncChatPaneScrollLock(c *ui.Context, rc *chatPaneRenderCtx) {
 
 	prevMaxY := pv.scrollAnchor.lastMaxY
 	holdingDisclosure := pv.scrollAnchor.holdScrollFrames > 0
-	pendingArtideckReveal := a.hasPendingInlineArtideckReveal(blk.ID, sess.ID)
+	pendingArtideckReveal := a.subsystems.extUI.HasPendingInlineArtideckReveal(blk.ID, sess.ID)
 	if holdingDisclosure && a.agentMotionDisabled(c) {
 		c.After(time.Millisecond)
 	}
@@ -445,7 +445,7 @@ func (a *app) renderChatPaneTranscriptBody(c *ui.Context, rc *chatPaneRenderCtx)
 		}
 	}
 	displayTurns := sv.cachedDisplayTurnsFor(effectiveActiveTurnID, sess.ResourceProtection)
-	a.reconcileInlineArtideckChoice(blk.ID, sv)
+	a.subsystems.extUI.ReconcileInlineArtideckChoice(blk.ID)
 	a.renderChatPaneDisplayTurns(c, rc, displayTurns, effectiveActiveTurnID, seenAnswered, &lastAssistantInterrupted)
 
 	a.renderAgentAnsweredUserInputs(c, p, tones, tx, sv, "", seenAnswered)

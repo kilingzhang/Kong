@@ -70,7 +70,7 @@ func (a *app) reconnectLoop(gen uint64) {
 					"resumed":     a.server.connLife.resumed,
 				})
 				a.server.plugins = boot.Plugins
-				a.applyExtensionsSnapshot(boot.Extensions, boot.ExtCatalog)
+				a.subsystems.extUI.ApplySnapshot(boot.Extensions, boot.ExtCatalog)
 				a.applyServerState(boot.State)
 				a.onAgentServerConnected(a.resolveBootstrapAgentIndex(boot), sameEpoch)
 				a.term.OnServerConnected(boot.Terminals)

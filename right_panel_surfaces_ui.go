@@ -14,6 +14,7 @@ import (
 
 	"kong/internal/kongrpc"
 	"kong/internal/pathfmt"
+	extensionsui "kong/internal/ui/extensions"
 	"kong/internal/ui/kit"
 	"kong/internal/ui/remotedesktop"
 )
@@ -33,7 +34,7 @@ func normalizeRightPanelBrowserURL(raw string) string {
 	return s
 }
 
-func rightPanelBrowserMatchesLoadError(s *rightPanelSurface, err *mygo.LoadError) bool {
+func rightPanelBrowserMatchesLoadError(s *extensionsui.PageSurface, err *mygo.LoadError) bool {
 	if s == nil || err == nil || err.Code == -999 || err.Code == 102 {
 		return false
 	}
@@ -52,7 +53,7 @@ func rightPanelBrowserMatchesLoadError(s *rightPanelSurface, err *mygo.LoadError
 	return false
 }
 
-func (a *app) handleRightPanelBrowserRenderProcessGone(s *rightPanelSurface, wv *mygo.WebView, reason string) {
+func (a *app) handleRightPanelBrowserRenderProcessGone(s *extensionsui.PageSurface, wv *mygo.WebView, reason string) {
 	if s == nil || s.BrowserView != wv {
 		return
 	}
@@ -63,29 +64,32 @@ func (a *app) handleRightPanelBrowserRenderProcessGone(s *rightPanelSurface, wv 
 	if s.ExtensionPreview != nil {
 		if s.BrowserCrashRecoveries < 1 {
 			s.BrowserCrashRecoveries++
-			if s.InlineArtideck != nil && !a.inlineArtideckCanFinish(s.InlineArtideck, s.ExtensionPreview) {
+			if s.InlineArtideck != nil && !a.subsystems.extUI.InlineArtideckCanFinish(s.InlineArtideck, s.ExtensionPreview) {
 				s.BrowserURL = ""
-				a.invalidateExtensionSurface(s)
+				a.subsystems.extUI.InvalidateSurface(s)
 				return
 			}
-			a.loadExtensionArtifactPreview(s.ExtensionPreview, s)
+			a.subsystems.extUI.LoadArtifactPreview(s.ExtensionPreview, s)
 			return
 		}
 		s.BrowserErr = firstNonEmptyString(strings.TrimSpace(reason), "Web view process terminated.")
-		a.invalidateExtensionSurface(s)
+		a.subsystems.extUI.InvalidateSurface(s)
 		return
 	}
 	if s.BrowserCrashRecoveries < 1 && s.BrowserURL != "" {
 		s.BrowserCrashRecoveries++
 		a.navigateRightPanelBrowser(s, s.BrowserURL)
-		a.invalidateExtensionSurface(s)
+		a.subsystems.extUI.InvalidateSurface(s)
 		return
 	}
 	s.BrowserErr = firstNonEmptyString(strings.TrimSpace(reason), "Web view process terminated.")
-	a.invalidateExtensionSurface(s)
+	a.subsystems.extUI.InvalidateSurface(s)
 }
 
-func (a *app) navigateRightPanelBrowser(s *rightPanelSurface, rawURL string) {
+func (a *app) navigateRightPanelBrowser(s *extensionsui.PageSurface, rawURL string) {
+	if s == nil {
+		return
+	}
 	norm := normalizeRightPanelBrowserURL(rawURL)
 	originURL := s.BrowserURL
 	sameURL := originURL != "" && originURL == norm
@@ -94,7 +98,7 @@ func (a *app) navigateRightPanelBrowser(s *rightPanelSurface, rawURL string) {
 	s.BrowserErr = ""
 	s.ExtensionTicketErr = false
 	if s.ExtensionPreview != nil && nodebridge.ViewOrigin(originURL) != nodebridge.ViewOrigin(norm) {
-		a.releaseExtensionViewOrigin(originURL)
+		a.subsystems.extUI.ReleaseViewOrigin(originURL)
 	}
 	if norm == "" {
 		return
@@ -106,7 +110,7 @@ func (a *app) navigateRightPanelBrowser(s *rightPanelSurface, rawURL string) {
 	}
 	var extLocaleTag string
 	if s.ExtensionPreview != nil {
-		extLocaleTag, _, _ = nodebridge.BrowserLocale(a.extensionEffectiveLocale())
+		extLocaleTag, _, _ = nodebridge.BrowserLocale(a.currentLocale())
 		if s.BrowserView != nil && !s.BrowserView.IsDestroyed() && s.ExtensionLocale != extLocaleTag {
 			s.BrowserView.Destroy()
 			s.BrowserView = nil
@@ -146,7 +150,7 @@ func (a *app) navigateRightPanelBrowser(s *rightPanelSurface, rawURL string) {
 			wv.Page().OnDidFailLoad(func(err *mygo.LoadError) {
 				if s.BrowserView == wv && rightPanelBrowserMatchesLoadError(s, err) {
 					s.BrowserErr = firstNonEmptyString(strings.TrimSpace(err.Description), "Failed to load page.")
-					a.invalidateExtensionSurface(s)
+					a.subsystems.extUI.InvalidateSurface(s)
 				}
 			})
 			wv.Page().OnRenderProcessGone(func(reason string) {
@@ -161,8 +165,8 @@ func (a *app) navigateRightPanelBrowser(s *rightPanelSurface, rawURL string) {
 					return
 				}
 				s.Title = title
-				a.rememberInlineArtideckTitle(s.ExtensionPreview, title)
-				a.invalidateExtensionSurface(s)
+				a.subsystems.extUI.RememberInlineArtideckTitle(s.ExtensionPreview, title)
+				a.subsystems.extUI.InvalidateSurface(s)
 			})
 		}
 		loadTargetURL := norm
@@ -195,19 +199,20 @@ func (a *app) navigateRightPanelBrowser(s *rightPanelSurface, rawURL string) {
 			return
 		}
 	}
-	if s.ExtensionPreview != nil && strings.TrimSpace(s.ExtensionPreview.card.Title) != "" {
-		s.Title = s.ExtensionPreview.card.Title
+	if s.ExtensionPreview != nil && strings.TrimSpace(s.ExtensionPreview.Card.Title) != "" {
+		s.Title = s.ExtensionPreview.Card.Title
 	} else if u.Host != "" {
 		s.Title = u.Host
 	}
 }
 
-func (a *app) reloadRightPanelBrowser(s *rightPanelSurface) {
-	if s != nil {
-		s.BrowserCrashRecoveries = 0
+func (a *app) reloadRightPanelBrowser(s *extensionsui.PageSurface) {
+	if s == nil {
+		return
 	}
+	s.BrowserCrashRecoveries = 0
 	if s.ExtensionPreview != nil {
-		a.loadExtensionArtifactPreview(s.ExtensionPreview, s)
+		a.subsystems.extUI.LoadArtifactPreview(s.ExtensionPreview, s)
 		return
 	}
 	if s.BrowserView != nil && !s.BrowserView.IsDestroyed() {
@@ -220,31 +225,38 @@ func (a *app) reloadRightPanelBrowser(s *rightPanelSurface) {
 
 func (a *app) renderRightPanelBrowserSurface(c *ui.Context, rc *rightPanelRenderCtx, s *rightPanelSurface) {
 	t, p, tones, surf, tx, ownerChat := rc.t, rc.p, rc.tones, rc.surf, rc.tx, rc.ownerChat
-	if s.InlineArtideck != nil {
+	page := s.Page
+	if page == nil {
+		page = &extensionsui.PageSurface{}
+		s.Page = page
+	}
+	if page.InlineArtideck != nil {
 		ui.Column(c).Grow(1).FillWidth().MinHeight(0).Children(func() {
-			a.renderExtensionPage(c, t, p, tx, s, true)
+			a.subsystems.extUI.RenderPage(c, t, p, tx, page, true)
 		})
 		return
 	}
 	submitAddress := func() {
-		if s.BrowserURL != "" && normalizeRightPanelBrowserURL(s.BrowserDraft) == s.BrowserURL {
-			a.reloadRightPanelBrowser(s)
+		if page.BrowserURL != "" && normalizeRightPanelBrowserURL(page.BrowserDraft) == page.BrowserURL {
+			a.reloadRightPanelBrowser(page)
 		} else {
-			originURL := s.BrowserURL
-			if s.ExtensionPreviewCancel != nil {
-				s.ExtensionPreviewCancel()
-				s.ExtensionPreviewCancel = nil
+			originURL := page.BrowserURL
+			if page.ExtensionPreviewCancel != nil {
+				page.ExtensionPreviewCancel()
+				page.ExtensionPreviewCancel = nil
 			}
-			s.ExtensionPreview = nil
-			s.BrowserRefreshing = false
+			page.ExtensionPreview = nil
+			page.BrowserRefreshing = false
+			page.RelPath = ""
 			s.RelPath = ""
-			a.navigateRightPanelBrowser(s, s.BrowserDraft)
-			a.releaseExtensionViewOrigin(originURL)
+			a.navigateRightPanelBrowser(page, page.BrowserDraft)
+			syncRightPanelSurfacePageTitle(s, page)
+			a.subsystems.extUI.ReleaseViewOrigin(originURL)
 		}
 		c.Services().Invalidate()
 	}
 	ui.Row(c.Key("rp-browser-bar-"+s.ID)).FillWidth().Height(36).Shrink(0).Padding(0, 10).Gap(6).AlignItems(ui.Center).Children(func() {
-		inp := ui.TextInputBase(c.Key("rp-browser-url-"+s.ID), &s.BrowserDraft).
+		inp := ui.TextInputBase(c.Key("rp-browser-url-"+s.ID), &page.BrowserDraft).
 			Placeholder(tx.RpBrowserURLPlaceholder()).PlaceholderColor(tones.Tertiary).
 			Grow(1).MinWidth(0).Height(26).Padding(0, 8).Radius(6).
 			FontSize(12).TextColor(p.Text).Background(p.SurfaceSubtle).Border(0.5, surf.PopoverBorder)
@@ -257,15 +269,15 @@ func (a *app) renderRightPanelBrowserSurface(c *ui.Context, rc *rightPanelRender
 		})
 		goBtn.OnClick(submitAddress)
 
-		if s.BrowserURL != "" {
+		if page.BrowserURL != "" {
 			reloadBtn := ui.ButtonBase(c.Key("rp-browser-reload-"+s.ID)).Size(26, 26).Radius(6).Center().Shrink(0).
-				Label(tx.RpBrowserReload()).Tooltip(tx.RpBrowserReload()).Disabled(s.BrowserRefreshing)
+				Label(tx.RpBrowserReload()).Tooltip(tx.RpBrowserReload()).Disabled(page.BrowserRefreshing)
 			if reloadBtn.Hovered() {
 				reloadBtn.Background(p.Hover)
 			}
 			reloadBtn.Children(func() { kit.RefreshIcon.ActionView(c, tones.Secondary) })
 			reloadBtn.OnClick(func() {
-				a.reloadRightPanelBrowser(s)
+				a.reloadRightPanelBrowser(page)
 				c.Services().Invalidate()
 			})
 
@@ -279,7 +291,7 @@ func (a *app) renderRightPanelBrowserSurface(c *ui.Context, rc *rightPanelRender
 			})
 			extBtn.OnClick(func() {
 				if a.winLifecycle.runtimeReady {
-					dest := s.BrowserURL
+					dest := page.BrowserURL
 					go func() { _ = mygo.Shell.OpenExternal(dest) }()
 				}
 			})
@@ -289,25 +301,25 @@ func (a *app) renderRightPanelBrowserSurface(c *ui.Context, rc *rightPanelRender
 		ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(surf.HeaderHairline)
 	}
 
-	if s.BrowserView != nil && !s.BrowserView.IsDestroyed() && s.BrowserURL != "" {
+	if page.BrowserView != nil && !page.BrowserView.IsDestroyed() && page.BrowserURL != "" {
 		ui.Column(c.Key("rp-browser-wv-" + s.ID)).Grow(1).FillWidth().MinHeight(0).Padding(8).Gap(6).Children(func() {
-			if s.BrowserErr != "" {
-				ui.Text(c, s.BrowserErr).FontSize(11.5).TextColor(p.Danger).SingleLine().Ellipsis("…").Selectable()
+			if page.BrowserErr != "" {
+				ui.Text(c, page.BrowserErr).FontSize(11.5).TextColor(p.Danger).SingleLine().Ellipsis("…").Selectable()
 			}
-			ui.WebView(c, s.BrowserView).Grow(1).MinHeight(0).Radius(8).Clip()
+			ui.WebView(c, page.BrowserView).Grow(1).MinHeight(0).Radius(8).Clip()
 		})
 		return
 	}
 
 	ui.Column(c.Key("rp-browser-empty-" + s.ID)).Grow(1).FillWidth().MinHeight(0).Center().Padding(24).Gap(10).Children(func() {
 		kit.RpBrowserIcon.StandardView(c, tones.Tertiary)
-		if s.BrowserURL != "" {
-			ui.Text(c, s.BrowserURL).Font(a.monoFontFamily()).FontSize(12.5).FontWeight(600).TextColor(p.Text).SingleLine()
+		if page.BrowserURL != "" {
+			ui.Text(c, page.BrowserURL).Font(a.monoFontFamily()).FontSize(12.5).FontWeight(600).TextColor(p.Text).SingleLine()
 		} else {
 			ui.Text(c, tx.RpBrowserEmptyTitle()).FontSize(12.5).TextColor(tones.Secondary).TextAlign(ui.Center)
 		}
-		if s.BrowserErr != "" {
-			ui.Text(c, s.BrowserErr).FontSize(11.5).TextColor(p.Danger).TextAlign(ui.Center).Selectable()
+		if page.BrowserErr != "" {
+			ui.Text(c, page.BrowserErr).FontSize(11.5).TextColor(p.Danger).TextAlign(ui.Center).Selectable()
 		}
 		servers := a.cachedLocalDevServers(ownerChat)
 		if len(servers) > 0 {
@@ -320,7 +332,8 @@ func (a *app) renderRightPanelBrowserSurface(c *ui.Context, rc *rightPanelRender
 						ui.Text(c, u).Font(a.monoFontFamily()).FontSize(11).TextColor(p.Accent).SingleLine()
 					})
 					pill.OnClick(func() {
-						a.navigateRightPanelBrowser(s, u)
+						a.navigateRightPanelBrowser(page, u)
+						syncRightPanelSurfacePageTitle(s, page)
 						c.Services().Invalidate()
 					})
 				}

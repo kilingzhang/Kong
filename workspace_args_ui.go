@@ -7,17 +7,6 @@ import (
 	"kong/locales"
 )
 
-type extensionArtifactCardArgs struct {
-	t           *ui.Theme
-	p           kit.Palette
-	tones       agentTones
-	tx          locales.Messages
-	blockID     string
-	item        *agentRenderItem
-	autoOpen    bool
-	statusLabel string
-}
-
 type adaptiveSheetGestureArgs struct {
 	key         string
 	sheet       bool

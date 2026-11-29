@@ -76,11 +76,11 @@ type chatSelectionActionRegistry struct {
 }
 
 func (a *app) ensureDefaultChatSelectionActions() {
-	if a == nil || a.subsystems.extUI.selectionActions.defaultsRegistered {
+	if a == nil || a.subsystems.selectionActions.defaultsRegistered {
 		return
 	}
-	a.subsystems.extUI.selectionActions.defaultsRegistered = true
-	a.subsystems.extUI.selectionActions.providers = append(a.subsystems.extUI.selectionActions.providers,
+	a.subsystems.selectionActions.defaultsRegistered = true
+	a.subsystems.selectionActions.providers = append(a.subsystems.selectionActions.providers,
 		builtInCiteSelectionAction,
 		builtInTranslateSelectionAction,
 		builtInSpeakSelectionAction,
@@ -92,8 +92,8 @@ func (a *app) collectChatSelectionActions(tx locales.Messages, blk *UIBlock, pv 
 		return nil
 	}
 	a.ensureDefaultChatSelectionActions()
-	actions := make([]chatSelectionAction, 0, len(a.subsystems.extUI.selectionActions.providers))
-	for _, prov := range a.subsystems.extUI.selectionActions.providers {
+	actions := make([]chatSelectionAction, 0, len(a.subsystems.selectionActions.providers))
+	for _, prov := range a.subsystems.selectionActions.providers {
 		if prov == nil {
 			continue
 		}

@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
+	extensionsui "kong/internal/ui/extensions"
 	"kong/internal/ui/kit"
 	"math"
 	"strings"
@@ -109,7 +110,7 @@ func agentDisplayTurnPreviewLabel(turn []agentTurnSegment) string {
 	for _, seg := range turn {
 		if seg.userItem != nil && !isInternalSchedulerHandoffPrompt(seg.userItem.Text) {
 			line := firstSingleLine(seg.userItem.Text)
-			if fb, ok := parseKongExtensionEventMessage(seg.userItem.Text); ok {
+			if fb, ok := extensionsui.ParseExtensionEventMessage(seg.userItem.Text); ok {
 				line = firstSingleLine(fb.Summary)
 				if line == "" {
 					p := strings.TrimSpace(fb.Plugin)

@@ -577,7 +577,7 @@ func (a *app) agentDiscardUnusedSideChat(sessionID string) {
 		}
 		a.agentCleanupSessionPastedImages(sessionID)
 		a.closeTerminalsForSession(sessionID)
-		a.closeInlineArtideckSession(sessionID)
+		a.subsystems.extUI.CloseInlineArtideckSession(sessionID)
 		delete(a.agent.sessions, sessionID)
 		a.recordMutationAgentIndex(sid, snap)
 		a.pruneStaleBlockSessions()

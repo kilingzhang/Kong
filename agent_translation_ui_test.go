@@ -535,7 +535,7 @@ func TestTranslationUISettingsCard(t *testing.T) {
 	a.subsystems.translation.draftsTargetID = localServerID
 	a.subsystems.translation.testProbe.models = []string{"auto/deepseek-v4.1-flash", "gpt-4o-mini"}
 	a.subsystems.translation.autoResolvedModel = "auto/deepseek-v4.1-flash"
-	a.subsystems.extUI.catalog = kongrpc.BuiltInExtensionCatalog()
+	a.subsystems.extUI.ApplySnapshot(nil, kongrpc.BuiltInExtensionCatalog())
 	tx := a.msg()
 
 	tt := ui.NewTester(func(c *ui.Context) {

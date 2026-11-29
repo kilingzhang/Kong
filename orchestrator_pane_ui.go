@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	extensionsui "kong/internal/ui/extensions"
 	"kong/internal/ui/kit"
 	"kong/internal/workbench"
 	"kong/locales"
@@ -220,7 +221,7 @@ func isInternalSchedulerHandoffPrompt(text string) bool {
 	if trimmed == "" {
 		return false
 	}
-	if _, ok := parseKongExtensionEventMessage(trimmed); ok {
+	if _, ok := extensionsui.ParseExtensionEventMessage(trimmed); ok {
 		return false
 	}
 	return resourceDiagnosticPromptIncident(trimmed) != "" ||

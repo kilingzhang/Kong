@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	extensionsui "kong/internal/ui/extensions"
 	"kong/internal/ui/kit"
 	"kong/locales"
 	"strconv"
@@ -340,8 +341,8 @@ func (a *app) renderUserMessageTextAndClamp(c *ui.Context, mc userMessageBodyRen
 	var measureEl ui.Element
 	var hasMeasure bool
 	var recordOverflow func(float32)
-	if fb, ok := parseKongExtensionEventMessage(trimmedText); ok {
-		badge, heading, summary := formatExtensionFeedbackBubble(fb, tx)
+	if fb, ok := extensionsui.ParseExtensionEventMessage(trimmedText); ok {
+		badge, heading, summary := extensionsui.FormatFeedbackBubble(fb, tx)
 		fontSize := a.contentFontSize()
 		lineHeight := a.proseLineHeight()
 		if sidebarPreview {
