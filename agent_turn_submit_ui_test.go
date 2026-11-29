@@ -1465,7 +1465,7 @@ func TestAgentM2SmartComposerPasteDropContextRingPolishAndNarrowI18n(t *testing.
 		if pv.pickerUI.modelPickerOpen {
 			t.Fatal("expected /effort cycle to keep model picker closed")
 		}
-		wantLbl := agentEffortLabel(a.tx(nil), want)
+		wantLbl := kit.AgentEffortLabel(a.tx(nil), want)
 		if !tt.HasText(wantLbl) {
 			t.Fatalf("expected bottom pill updated with effort label %q, texts=%v", wantLbl, tt.Texts())
 		}
@@ -1477,7 +1477,7 @@ func TestAgentM2SmartComposerPasteDropContextRingPolishAndNarrowI18n(t *testing.
 	click(t, tt, a.msg().AgentComposerPlaceholder())
 	tt.Type("/eff")
 	tt.Frame()
-	if !tt.HasText("/effort") || !tt.HasText(a.msg().AgentSlashEffortDesc()+" · "+agentEffortLabel(a.msg(), "medium")) {
+	if !tt.HasText("/effort") || !tt.HasText(a.msg().AgentSlashEffortDesc()+" · "+kit.AgentEffortLabel(a.msg(), "medium")) {
 		t.Fatalf("expected zh-Hans /effort popup title & description, texts=%v", tt.Texts())
 	}
 	pv.draft = ""

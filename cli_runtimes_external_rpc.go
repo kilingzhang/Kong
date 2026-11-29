@@ -4,12 +4,10 @@ import (
 	"context"
 	"errors"
 	"kong/internal/agentproto"
-	"kong/locales"
 	"strings"
 	"time"
 
 	"kong/internal/kongproto"
-	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
 )
 
@@ -251,7 +249,7 @@ func (a *app) refreshExternalEngineModelsAsync(serverID, engine string, refresh 
 	a.ensureExtCLIMaps()
 	sid := normalizeServerID(serverID)
 	eng := agentproto.NormalizeEngine(engine)
-	if !isSecondaryOptionalCLIDriver(eng) {
+	if !kit.IsSecondaryOptionalCLIDriver(eng) {
 		return
 	}
 	key := a.externalEngineModelsKey(sid, eng)
@@ -411,12 +409,6 @@ func (a *app) installExternalCLIBinaryAsync(driver string) {
 	a.runExternalCLIBinaryRPC(driver, "provider.binary.install", map[string]any{"driver": driver}, 15*time.Second)
 }
 
-func (a *app) confirmExternalCLIUninstall(driver string) {
-	a.agent.binExtA.extConfirmDriver = driver
-	a.agent.binExtA.extConfirmOpen = true
-	a.invalidateAllWindows()
-}
-
 func apiErrorMessage(err error) string {
 	if err == nil {
 		return ""
@@ -426,48 +418,6 @@ func apiErrorMessage(err error) string {
 		return strings.TrimSpace(apiErr.Message)
 	}
 	return err.Error()
-}
-
-func kongCLIErrorMessage(tx locales.Messages, st agentproto.KongCLICommandState, fallback string) string {
-	path := pathfmt.ShortenHomeInText(st.ErrorPath)
-	launcher := pathfmt.ShortenHome(st.LauncherPath)
-	switch st.ErrorKind {
-	case "":
-		return pathfmt.ShortenHomeInText(fallback)
-	case "cli_unsupported":
-		return tx.KongCliErrUnsupported()
-	case "cli_shadowed":
-		shadowPath := path
-		if shadowPath == "" {
-			shadowPath = pathfmt.ShortenHome(st.ShadowedBy)
-		}
-		return tx.KongCliErrShadowedFmt(shadowPath)
-	case "cli_install_occupied":
-		if launcher != "" {
-			return tx.KongCliErrOccupiedWithLauncherFmt(path, launcher)
-		}
-		return tx.KongCliErrOccupiedFmt(path)
-	case "cli_install_not_writable":
-		if launcher != "" {
-			return tx.KongCliErrNotWritableWithLauncherFmt(path, launcher)
-		}
-		return tx.KongCliErrNotWritableFmt(path)
-	case "cli_launcher_failed", "cli_install_failed":
-		return tx.KongCliErrInstallFailedFmt(pathfmt.ShortenHomeInText(st.ErrorDetail))
-	case "cli_remove_failed":
-		return tx.KongCliErrRemoveFailedFmt(path)
-	case "cli_not_installed":
-		return tx.KongCliErrNotInstalled()
-	case "cli_path_unsupported":
-		return tx.KongCliErrPathUnsupported()
-	case "cli_path_failed":
-		return tx.KongCliErrPathFailedFmt(path)
-	default:
-		if st.ErrorDetail != "" {
-			return pathfmt.ShortenHomeInText(st.ErrorDetail)
-		}
-		return pathfmt.ShortenHomeInText(fallback)
-	}
 }
 
 func (a *app) applyKongCLIState(st agentproto.KongCLICommandState) {
@@ -636,43 +586,4 @@ func (a *app) installAntigravityBinaryAsync(reinstall bool) {
 
 func (a *app) cancelAntigravityBinaryInstallAsync() {
 	a.runAntigravityBinaryRPC("provider.binary.cancel", map[string]any{"driver": agentproto.EngineAntigravity, "operation_id": a.agent.agyBinary.OperationID}, 10*time.Second)
-}
-
-func (a *app) confirmAntigravityBinaryUninstall() {
-	var st agentproto.ProviderBinaryState
-	if previewSID := a.settingsPreviewServerID(); previewSID != localServerID {
-		if r := a.remoteDeviceSettings(previewSID); r != nil {
-			st = r.codexAgyBins.agyBinary
-		}
-	} else {
-		st = a.currentAntigravityBinaryState()
-	}
-	if st.CanRemove && st.Source != agentproto.BinarySourceManaged {
-		a.confirmExternalCLIUninstall(agentproto.EngineAntigravity)
-		return
-	}
-	a.agent.binExtA.agyConfirmOpen = true
-	a.invalidateAllWindows()
-}
-
-type cliRuntimeRowSpec struct {
-	keyPrefix          string
-	icon               kit.IconRef
-	title              string
-	state              agentproto.ProviderBinaryState
-	reqBusy            bool
-	loading            bool
-	installLabel       string
-	retryAriaLabel     string
-	checkAriaLabel     string
-	updateAriaLabelFn  func(ver string) string
-	cancelAriaLabel    string
-	uninstallAriaLabel string
-	statusSummary      string
-	errorText          string
-	onInstall          func()
-	onUpdate           func()
-	onCheck            func()
-	onCancel           func()
-	onConfirmUninstall func()
 }

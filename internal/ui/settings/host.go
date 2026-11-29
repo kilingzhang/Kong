@@ -4,9 +4,12 @@ import (
 	"context"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/prefs"
+	"kong/internal/kongproto"
+	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -51,8 +54,123 @@ type ProjectMonogramOpts struct {
 	FontSize float32
 }
 
+// TerminalPreviewTheme carries resolved terminal colors and font metrics
+// needed by the terminal settings live preview card.
+type TerminalPreviewTheme struct {
+	Background  ui.Color
+	Foreground  ui.Color
+	Cursor      ui.Color
+	Palette     [16]ui.Color
+	Transparent bool
+	Thicken     bool
+	ShellDark   bool
+	FontFamily  string
+	FontSize    float32
+	LineHeight  float32
+}
+
+// ModelEffortPickerState points to caller-owned popover state shared with
+// the host's Model·Effort·Agent popover renderer.
+type ModelEffortPickerState struct {
+	Open           *bool
+	ListOpen       *bool
+	Query          *string
+	Scope          *string
+	FavOnly        *bool
+	Expanded       *bool
+	OpenedAt       *time.Time
+	StageChangedAt *time.Time
+}
+
+// ModelEffortPopoverOpts configures a shared Model·Effort popover hosted by the app.
+type ModelEffortPopoverOpts struct {
+	KeyID                       string
+	AttachFrom                  ui.Anchor
+	AttachTo                    ui.Anchor
+	ServerID                    string
+	Engine                      string
+	CanSwitchEngine             bool
+	Model                       string
+	ShownEffort                 string
+	FastMode                    bool
+	ContextWindow               string
+	AlwaysThinking              *bool
+	Ultracode                   bool
+	ProviderInstanceID          string
+	HasOverride                 bool
+	State                       ModelEffortPickerState
+	EffortOptionsFn             func(engine, model string) []kit.SelectOption
+	RecEffortFn                 func(engine, model string) string
+	SupportsFastFn              func(engine, model string) bool
+	ModelDisplayFn              func(engine, model string) string
+	OnSelectModel               func(engine, model string, closePopover bool)
+	OnSelectEffort              func(effort string)
+	OnToggleFast                func(nextFast bool)
+	OnToggleContextWindow       func(next string)
+	OnToggleAlwaysThinking      func(next *bool)
+	OnToggleUltracode           func(next bool)
+	OnSelectProviderInstance    func(instID string)
+	OnReset                     func()
+}
+
+// SandboxSelectOpts configures an inline runtime-mode selector.
+type SandboxSelectOpts struct {
+	ServerID  string
+	Engine    string
+	Cwd       string
+	Selected  *string
+	Effective string
+}
+
+// ScheduledTasksServerSnapshot is the client-side snapshot of scheduled tasks for one server.
+type ScheduledTasksServerSnapshot struct {
+	Tasks    []agentproto.ScheduledTask
+	TimeZone string
+	Loaded   bool
+	Loading  bool
+	Err      string
+}
+
+// KongCLIStatusSnapshot captures local or remote Kong CLI installation state.
+type KongCLIStatusSnapshot struct {
+	State           agentproto.KongCLICommandState
+	SupportedTarget bool
+	Loaded          bool
+	Loading         bool
+	ReqBusy         bool
+	ErrFallback     string
+}
+
+// CLIRuntimeBinarySnapshot captures per-driver binary status and busy flags.
+type CLIRuntimeBinarySnapshot struct {
+	State   agentproto.ProviderBinaryState
+	ReqBusy bool
+	Loading bool
+}
+
+// CLIRuntimeAccountHints carries summary account labels for primary CLI rows.
+type CLIRuntimeAccountHints struct {
+	ClaudeHint        string
+	ClaudeAllowManage bool
+	AgyHint           string
+	AgyAllowManage    bool
+}
+
+// ExtensionCatalogSnapshot captures official plugin catalog and install status for the active target.
+type ExtensionCatalogSnapshot struct {
+	PreviewSID     string
+	Catalog        []kongrpc.OfficialCatalogEntry
+	Installed      []kongrpc.ExtensionStatusInfo
+	BusyID         string
+	BusyAction     string
+	ErrPluginID    string
+	ErrText        string
+	DoctorPluginID string
+	DoctorChecks   []kongrpc.PluginDoctorCheck
+}
+
 // Host bridges the Settings feature package to root application state,
-// gateway/server RPCs, and external Wave 3.3 settings categories/overlays.
+// gateway/server RPCs, and remaining non-settings domain sections.
 type Host interface {
 	Prefs() *prefs.Preferences
 	AppearanceMirrors() (material, density, paneStyle, motion, motionSeg *int)
@@ -86,12 +204,15 @@ type Host interface {
 	BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, opts AdaptiveSheetGestureOpts) bool
 
 	InvalidateAllWindows()
+	InvalidateSettingsWindow()
 	RefreshMain()
 	MarkVisibleActiveSessionRead()
 	CloseSettingsWindow()
 	ShowMainWindow()
 	BindActivePaneToSession(sessionID string)
 	BackOffset() *ui.Point
+	QueueToast(kind, title, body string)
+	OpenExternalURL(url string)
 
 	RenderSettingsOverlaysExtra(c *ui.Context, p kit.Palette, inWindow bool)
 	RenderStandaloneChromeOverlays(c *ui.Context, t *ui.Theme, p kit.Palette)
@@ -100,6 +221,7 @@ type Host interface {
 
 	EffectiveSettingsTarget() string
 	SettingsPreviewServerID() string
+	SettingsTargetLabel(tx locales.Messages, serverID string) string
 	RefreshActiveSettingsTargetData(force bool)
 	RenderSettingsTargetHeaderPill(c *ui.Context, p kit.Palette, tx locales.Messages)
 	RenderSettingsTargetBanner(c *ui.Context, p kit.Palette, card ui.Color, tx locales.Messages)
@@ -113,8 +235,7 @@ type Host interface {
 	TargetSupportsCreationMode(serverID string) bool
 	NumDeviceTargets(tx locales.Messages) int
 
-	// Delegated Wave 3.3 & domain section renderers
-	RenderScheduledTasksCategory(c *ui.Context, p kit.Palette, card ui.Color)
+	// Remaining external domain section renderers
 	RenderDevicesCategory(c *ui.Context, p kit.Palette, card ui.Color)
 	RenderCreationSettings(c *ui.Context, p kit.Palette, card ui.Color)
 	RenderCreationWorkshopSubpage(c *ui.Context, p kit.Palette, card ui.Color)
@@ -128,29 +249,17 @@ type Host interface {
 	CheckForUpdatesInteractive()
 	UpdateAutomationOptions(tx locales.Messages) []kit.SelectOption
 	RenderShortcutSettings(c *ui.Context, p kit.Palette, card ui.Color)
-	RenderThemesSingleStripSection(c *ui.Context, p kit.Palette, card ui.Color)
-	RenderCustomThemesAdvancedCard(c *ui.Context, p kit.Palette, card ui.Color)
-	RenderCLIRuntimesMainSection(c *ui.Context, p kit.Palette, card ui.Color)
-	RenderCLIRuntimeSingleSubpage(c *ui.Context, p kit.Palette, card ui.Color, engine string)
-	RenderCLIRuntimesUpdatePolicyRow(c *ui.Context, p kit.Palette)
 	RenderClaudeAccountMainSection(c *ui.Context, p kit.Palette, card ui.Color)
 	RenderClaudeAccountAdvancedSection(c *ui.Context, p kit.Palette, card ui.Color)
 	RenderAntigravityAccountSettingsSection(c *ui.Context, p kit.Palette, card ui.Color)
-	RenderExecutionProfilesSettingsSection(c *ui.Context, p kit.Palette, card ui.Color, first bool)
 	RefreshRemoteDeviceIntegrationsAsync(serverID string, force bool)
-	RenderArtideckPluginSubpage(c *ui.Context, p kit.Palette, card ui.Color)
 	RenderTranslationSettingsMainCard(c *ui.Context, p kit.Palette, card ui.Color)
 	RenderTranslationSettingsAdvancedCard(c *ui.Context, p kit.Palette, card ui.Color)
 	EnsureTranslationSettingsDrafts(target string, prefsDoc *prefs.Preferences)
-	RenderExtensionBundlesSummaryRows(c *ui.Context, p kit.Palette)
 	RenderMobileDevicesMainSection(c *ui.Context, p kit.Palette, card ui.Color, first bool)
 	RenderMobileDeviceSourcesSection(c *ui.Context, p kit.Palette, card ui.Color, first bool)
 	RenderMobileDevicesSummaryRow(c *ui.Context, p kit.Palette)
 	RenderTranslationSummaryRow(c *ui.Context, p kit.Palette)
-	RenderKongCLISettingsRow(c *ui.Context, p kit.Palette) bool
-	RenderTerminalMainSection(c *ui.Context, p kit.Palette, card ui.Color, first bool)
-	RenderTerminalAdvancedSection(c *ui.Context, p kit.Palette, card ui.Color, first bool)
-	TerminalSummaryText(tx locales.Messages) string
 
 	// Typography, language, icon & advanced reset
 	SetLanguage(lang string)
@@ -166,6 +275,69 @@ type Host interface {
 	CodexBinaryStateForTarget(target string) agentproto.ProviderBinaryState
 	SyncAgentExperimentalSettings()
 	SyncAgentArchivePolicySettings()
+
+	// Terminal
+	NodeConfigFor(serverID string) (kongproto.NodeConfig, bool)
+	SaveTerminalNodeShell(serverID, shellMode, customShell string)
+	TargetNodeOS(serverID string) string
+	TerminalPreviewTheme(c *ui.Context, tp *prefs.TerminalPreferences, previewDark bool) TerminalPreviewTheme
+
+	// Themes
+	SortedThemesForAppearance(dark bool) []prefs.AppTheme
+	FindTheme(id string) (prefs.AppTheme, bool)
+	SelectTheme(t prefs.AppTheme)
+	DeleteTheme(id string)
+	ImportThemeFile() (prefs.AppTheme, bool)
+	OpenThemeEditorWindow(view func(*ui.Context), onClosed func(w *mygo.Window)) *mygo.Window
+
+	// Shared Model·Effort popover & catalog helpers
+	AgentChatTones(t *ui.Theme, p kit.Palette) (secondary, tertiary ui.Color)
+	RenderModelEffortPopover(c *ui.Context, anchor ui.Element, opts ModelEffortPopoverOpts)
+	RenderSandboxSelect(c *ui.Context, key string, opts SandboxSelectOpts) ui.Element
+	EnsureScheduledTaskModelCatalogsAsync(serverID string)
+	ModelSelectOptionsForEngine(tx locales.Messages, serverID, engine string) []kit.SelectOption
+	ModelOptionForEngine(serverID, engine, modelID string) (agentproto.ModelOption, bool)
+	EffortSelectOptionsForEngine(tx locales.Messages, serverID, engine, modelID string) []kit.SelectOption
+	DefaultEffortForEngineModel(serverID, engine, modelID string) string
+	ModelSupportsFastForEngine(serverID, engine, modelID string) bool
+	ProviderSupportsPromptUltrathink(serverID, engine string) bool
+
+	// Execution Profiles
+	ExecutionProfilesRaw(serverID string) (profiles []agentproto.ExecutionProfile, localEmpty bool)
+	ListProfilesAsync(serverID string, onDone func([]agentproto.ExecutionProfile, error))
+	UpsertProfileAsync(serverID string, prof agentproto.ExecutionProfile, onDone func(agentproto.ExecutionProfile, error))
+	StoreRemoteProfiles(serverID string, list []agentproto.ExecutionProfile)
+
+	// Scheduled Tasks
+	ScheduledTasksSnapshot(serverID string) ScheduledTasksServerSnapshot
+	SetScheduledTasksError(serverID, errMsg string)
+	ScheduledTasksServerIDs() []string
+	DestinationSessionsForProject(serverID, rawProjectID string) []agentproto.Session
+	RefreshScheduledTasksAsync(serverID string)
+	UpsertScheduledTaskAsync(serverID string, input agentproto.ScheduledTaskUpsertInput, onDone func(agentproto.ScheduledTask, error))
+	SetScheduledTaskEnabledAsync(serverID, taskID string, enabled bool, onDone func(agentproto.ScheduledTask, error))
+	DeleteScheduledTaskAsync(serverID, taskID string, onDone func(error))
+	RunScheduledTaskNowAsync(serverID, taskID string, onDone func(agentproto.ScheduledTaskRunNowResult, error))
+	RotateScheduledTaskWebhookTokenAsync(serverID, taskID string, onDone func(agentproto.ScheduledTask, error))
+	ListScheduledTaskWebhookDeliveriesAsync(serverID, taskID string, onDone func(agentproto.ScheduledTaskListWebhookDeliveriesResult, error))
+	GetScheduledTaskWebhookDeliveryAsync(serverID, taskID, deliveryID string, onDone func(agentproto.ScheduledTaskGetWebhookDeliveryResult, error))
+	DeleteScheduledTaskWebhookDeliveriesAsync(serverID string, input agentproto.ScheduledTaskDeleteWebhookDeliveriesInput, onDone func(agentproto.ScheduledTaskDeleteWebhookDeliveriesResult, error))
+
+	// CLI Runtimes & Kong CLI
+	KongCLIStatusForServer(serverID string) KongCLIStatusSnapshot
+	RefreshKongCLIStatusAsync(serverID string, force bool)
+	RunKongCLIRPC(serverID, method string)
+	CLIRuntimeBinarySnapshotForServer(serverID, driver string) CLIRuntimeBinarySnapshot
+	CLIRuntimeAccountHintsForServer(tx locales.Messages, serverID string) CLIRuntimeAccountHints
+	CLIRuntimeUpdatePolicyForServer(serverID string) (policy string, intervalHours float64)
+	ConfigureRuntimeUpdatePolicyForTargets(policy string, intervalHours float64)
+	RunTargetBinaryRPC(driver, method string, payload any, timeout time.Duration)
+
+	// Extensions / Artideck
+	ExtensionCatalogSnapshot() ExtensionCatalogSnapshot
+	RunTargetExtensionAction(pluginID, action string, timeout time.Duration, method string, payload any)
+	RunTargetExtensionDoctor(serverID, pluginID string)
+	ConfigureTargetExtensionSetting(pluginID, key, value string)
 
 	// Notifications
 	NotificationPermission() (state, problem string, err error)

@@ -376,7 +376,7 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 	}
 	click(t, tt, "Uninstall Runtime")
 	pumpUntil(5*time.Second, func() bool {
-		return !a.agent.binCodex.binary.Installed && !a.agent.binCodex.binaryConfirmOpen
+		return !a.agent.binCodex.binary.Installed && !a.settings.CLIRuntimes.CodexConfirmOpen
 	})
 
 	// Return to Agents main page before testing Antigravity install -> manage subpage.
@@ -432,7 +432,7 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 	}
 	click(t, tt, "Uninstall Runtime")
 	pumpUntil(5*time.Second, func() bool {
-		return !a.agent.agyBinary.Installed && !a.agent.binExtA.agyConfirmOpen
+		return !a.agent.agyBinary.Installed && !a.settings.CLIRuntimes.AgyConfirmOpen
 	})
 
 	// 6. Exercise system $PATH agy single-copy takeover + atomic in-place update (zero managed copy).
@@ -1199,11 +1199,11 @@ func TestKongCLIErrorLocalizationAndAPIErrorStripping(t *testing.T) {
 		ErrorKind:    "cli_install_occupied",
 		ErrorPath:    filepath.Join(homeDir, ".local", "bin", "kong"),
 	}
-	zhMsg := kongCLIErrorMessage(locales.In("zh-Hans"), stOccupied, "")
+	zhMsg := kit.KongCLIErrorMessage(locales.In("zh-Hans"), stOccupied, "")
 	if zhMsg == "" || bytes.Contains([]byte(zhMsg), []byte("bad_request")) || !bytes.Contains([]byte(zhMsg), []byte("~/.local/bin/kong")) || !bytes.Contains([]byte(zhMsg), []byte("已存在其他 kong 文件")) {
 		t.Fatalf("unexpected zh-Hans occupied message: %q", zhMsg)
 	}
-	enMsg := kongCLIErrorMessage(locales.In("en"), stOccupied, "")
+	enMsg := kit.KongCLIErrorMessage(locales.In("en"), stOccupied, "")
 	if enMsg == "" || bytes.Contains([]byte(enMsg), []byte("bad_request")) || !bytes.Contains([]byte(enMsg), []byte("~/.local/bin/kong")) || !bytes.Contains([]byte(enMsg), []byte("Another kong file already exists")) {
 		t.Fatalf("unexpected en occupied message: %q", enMsg)
 	}
@@ -1214,7 +1214,7 @@ func TestKongCLIErrorLocalizationAndAPIErrorStripping(t *testing.T) {
 		ErrorKind:    "cli_install_not_writable",
 		ErrorPath:    filepath.Join(homeDir, ".local", "bin"),
 	}
-	zhRO := kongCLIErrorMessage(locales.In("zh-Hans"), stNotWritable, "")
+	zhRO := kit.KongCLIErrorMessage(locales.In("zh-Hans"), stNotWritable, "")
 	if !bytes.Contains([]byte(zhRO), []byte("无法写入目录")) || !bytes.Contains([]byte(zhRO), []byte("~/.local/bin")) {
 		t.Fatalf("unexpected zh-Hans not-writable message: %q", zhRO)
 	}

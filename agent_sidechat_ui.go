@@ -178,7 +178,7 @@ func (a *app) renderAgentSideChatHeaderActions(c *ui.Context, args agentCompanio
 			if kit.TouchHover(c, del) || del.Pressed() {
 				delTone = p.Danger
 			}
-			agentTrashIcon.ActionView(c, delTone)
+			kit.AgentTrashIcon.ActionView(c, delTone)
 		})
 		del.OnClick(func() {
 			a.touchHapticWarning(c)

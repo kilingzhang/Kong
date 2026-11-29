@@ -52,8 +52,7 @@ type terminalRuntime struct {
 	// sessionLayouts is keyed by sessionPaneOwnerKey and holds every parked
 	// pane kind, not only terminals.
 	sessionLayouts map[string]*sessionPaneLayout
-	nextGen        uint64
-	settingsCursor int
+	nextGen uint64
 }
 
 type terminalBlockView struct {

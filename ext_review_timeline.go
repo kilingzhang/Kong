@@ -5,9 +5,11 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
 
 	"kong/internal/kongproto"
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
@@ -466,4 +468,114 @@ func formatExtensionFeedbackBubble(fb parsedExtensionFeedback, tx locales.Messag
 		heading = tx.ExtFeedbackSubmitted()
 	}
 	return badge, heading, strings.TrimSpace(fb.Summary)
+}
+
+// renderAgentExtensionArtifactCard renders a review inline when supported by
+// its extension and otherwise offers the existing larger preview.
+func (a *app) renderAgentExtensionArtifactCard(c *ui.Context, args extensionArtifactCardArgs) {
+	t, p, tones, tx, blockID, item, autoOpen, statusLabel :=
+		args.t, args.p, args.tones, args.tx, args.blockID, args.item, args.autoOpen, args.statusLabel
+	if item == nil || item.ArtifactCard == nil {
+		return
+	}
+	if isInlineArtideckArtifact(item.ArtifactCard) {
+		a.renderInlineArtideckArtifact(c, inlineArtideckRenderOpts{
+			theme: t, palette: p, tones: tones, tx: tx,
+			blockID: blockID, item: item, autoOpen: autoOpen, statusLabel: statusLabel,
+		})
+		return
+	}
+	card := *item.ArtifactCard
+	kindBadge := strings.ToUpper(strings.TrimSpace(card.Kind))
+	if kindBadge == "" {
+		kindBadge = "ARTIFACT"
+	}
+	pluginLabel := strings.TrimSpace(card.PluginName)
+	if pluginLabel == "" || (agentproto.IsArtideckPluginID(card.PluginID) && strings.EqualFold(pluginLabel, "ryugi")) {
+		pluginLabel = "Artideck"
+	}
+	title := strings.TrimSpace(card.Title)
+	if title == "" {
+		title = card.Slug
+	}
+
+	box := ui.ButtonBase(c.Key("ext-art-card-"+agentItemKey(item))).
+		FillWidth().Padding(10, 13).Radius(13).
+		Background(p.SurfaceSubtle).Border(0.75, tones.CardBorder).
+		Label(title)
+	if kit.TouchHover(c, box) {
+		box.Background(p.Hover).Border(0.75, p.Accent.Alpha(.38))
+	}
+	box.OnClick(func() {
+		a.openExtensionArtifactPreview(blockID, "", card)
+	})
+
+	box.Children(func() {
+		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+			ui.Box(c).Padding(2, 7).Radius(6).Background(p.AccentContainer).Shrink(0).Children(func() {
+				ui.Text(c, pluginLabel+" · "+kindBadge).FontSize(10.5).FontWeight(600).TextColor(p.AccentOnContainer).SingleLine()
+			})
+			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+				ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…")
+				if strings.TrimSpace(card.Summary) != "" {
+					ui.Text(c, card.Summary).FontSize(11.5).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
+				}
+			})
+			ui.Box(c).Height(24).Padding(0, 10).Radius(6).Center().Shrink(0).
+				Background(p.Canvas).Border(0.5, tones.CardBorder).Children(func() {
+				ui.Text(c, tx.ExtArtifactOpenPreview()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
+			})
+		})
+	})
+}
+
+// renderAgentExtensionEventCard renders a structured automated review-submission notice card
+// preserving chronological order, type badge, artifact jump link, and original line breaks.
+func (a *app) renderAgentExtensionEventCard(
+	c *ui.Context, _ *ui.Theme, p kit.Palette, tones agentTones, tx locales.Messages,
+	blockID string, item *agentRenderItem,
+) {
+	if item == nil || item.ExtensionEvent == nil {
+		return
+	}
+	ev := item.ExtensionEvent
+	pluginLabel := strings.TrimSpace(ev.PluginName)
+	if pluginLabel == "" || (agentproto.IsArtideckPluginID(ev.PluginID) && strings.EqualFold(pluginLabel, "ryugi")) {
+		pluginLabel = "Artideck"
+	}
+
+	ui.Column(c.Key("ext-evt-card-"+agentItemKey(item))).
+		FillWidth().Padding(10, 13).Radius(13).Gap(6).
+		Background(p.SurfaceSubtle).Border(0.75, tones.CardBorder).Children(func() {
+		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Box(c).Padding(2, 6).Radius(5).Background(p.Accent.Alpha(.14)).Shrink(0).Children(func() {
+				ui.Text(c, pluginLabel).FontSize(10.5).FontWeight(600).TextColor(p.Accent).SingleLine()
+			})
+			ui.Text(c, ev.Title).FontSize(12.5).FontWeight(600).TextColor(p.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+			if ev.Artifact != nil {
+				artCopy := *ev.Artifact
+				jumpBtn := ui.ButtonBase(c.Key("ext-evt-jump-"+agentItemKey(item))).
+					Height(22).Padding(0, 8).Radius(6).Center().Shrink(0).
+					Background(p.Canvas).Border(0.5, tones.CardBorder).Label(tx.ExtArtifactOpenPreview())
+				if kit.TouchHover(c, jumpBtn) {
+					jumpBtn.Background(p.Hover)
+				}
+				jumpBtn.OnClick(func() {
+					if !a.openInlineArtideckArtifact(blockID, "", artCopy) {
+						a.openExtensionArtifactPreview(blockID, "", artCopy)
+					}
+				})
+				jumpBtn.Children(func() {
+					ui.Text(c, tx.ExtArtifactOpenPreview()).FontSize(11).TextColor(tones.Secondary).SingleLine()
+				})
+			}
+		})
+		body := strings.TrimSpace(ev.DisplaySummary)
+		if body == "" {
+			body = sanitizeExtensionEventBody(ev.EventType, ev.Body)
+		}
+		if body != "" {
+			ui.Text(c, body).FontSize(12).TextColor(tones.Secondary)
+		}
+	})
 }

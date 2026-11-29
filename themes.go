@@ -2,7 +2,6 @@ package main
 
 import (
 	"bufio"
-	"crypto/rand"
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
@@ -11,8 +10,12 @@ import (
 	"io"
 	"kong/internal/client/prefs"
 	"kong/internal/ui/kit"
+	settingsui "kong/internal/ui/settings"
 	uiresources "kong/resources/ui"
+	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -37,7 +40,7 @@ func setThemeDerivedColor(t *prefs.AppTheme, semantic, css string, fullColor boo
 	} else {
 		t.CSSVariables[css] = rgb
 	}
-	t.DisplayP3Variables[css] = themeP3CSS(c)
+	t.DisplayP3Variables[css] = settingsui.ThemeP3CSS(c)
 }
 
 func defaultBuiltinThemes() []prefs.AppTheme {
@@ -62,8 +65,8 @@ func defaultBuiltinThemes() []prefs.AppTheme {
 			PaletteOverrides:  map[string]json.RawMessage{},
 		},
 	}
-	rebuildThemeDerivedColors(&light)
-	regenerateThemePalette(&light)
+	settingsui.RebuildThemeDerivedColors(&light)
+	settingsui.RegenerateThemePalette(&light)
 	setThemeDerivedColor(&light, "surfaceSubtle", "--super-sidebar", false, ui.Hex("#eef0f7"))
 	setThemeDerivedColor(&light, "surface", "--super-pane", false, ui.Hex("#ebedf6"))
 	setThemeDerivedColor(&light, "surfaceRaised", "--super-raised", false, ui.Hex("#ffffff"))
@@ -96,8 +99,8 @@ func defaultBuiltinThemes() []prefs.AppTheme {
 			PaletteOverrides:  map[string]json.RawMessage{},
 		},
 	}
-	rebuildThemeDerivedColors(&dark)
-	regenerateThemePalette(&dark)
+	settingsui.RebuildThemeDerivedColors(&dark)
+	settingsui.RegenerateThemePalette(&dark)
 	setThemeDerivedColor(&dark, "surfaceSubtle", "--super-sidebar", false, ui.Hex("#161a28"))
 	setThemeDerivedColor(&dark, "surface", "--super-pane", false, ui.Hex("#131724"))
 	setThemeDerivedColor(&dark, "surfaceRaised", "--super-raised", false, ui.Hex("#1c2030"))
@@ -110,21 +113,6 @@ func defaultBuiltinThemes() []prefs.AppTheme {
 	setThemeDerivedColor(&dark, "accentOnSolid", "--super-accent-on-solid", false, ui.Hex("#ffffff"))
 
 	return []prefs.AppTheme{light, dark}
-}
-
-func normalizeThemeHex(value string) (string, error) {
-	value = strings.TrimSpace(value)
-	value = strings.TrimPrefix(value, "#")
-	if len(value) == 3 {
-		value = string([]byte{value[0], value[0], value[1], value[1], value[2], value[2]})
-	}
-	if len(value) != 6 {
-		return "", fmt.Errorf("invalid RGB color %q", value)
-	}
-	if _, err := strconv.ParseUint(value, 16, 24); err != nil {
-		return "", fmt.Errorf("invalid RGB color %q", value)
-	}
-	return "#" + strings.ToLower(value), nil
 }
 
 // importGhosttyTheme accepts Ghostty color assignments without executing config directives.
@@ -155,7 +143,7 @@ func importGhosttyTheme(name string, data []byte) (prefs.AppTheme, error) {
 			if err != nil || n < 0 || n > 255 {
 				return prefs.AppTheme{}, fmt.Errorf("invalid palette index %q", index)
 			}
-			hex, err := normalizeThemeHex(color)
+			hex, err := settingsui.NormalizeThemeHex(color)
 			if err != nil {
 				return prefs.AppTheme{}, err
 			}
@@ -184,7 +172,7 @@ func importGhosttyTheme(name string, data []byte) (prefs.AppTheme, error) {
 		default:
 			continue
 		}
-		hex, err := normalizeThemeHex(value)
+		hex, err := settingsui.NormalizeThemeHex(value)
 		if err != nil {
 			return prefs.AppTheme{}, err
 		}
@@ -214,8 +202,8 @@ func finishImportedTheme(t *prefs.AppTheme) {
 	if .2126*float64((rgb>>16)&255)+.7152*float64((rgb>>8)&255)+.0722*float64(rgb&255) > 128 {
 		t.Appearance = "light"
 	}
-	rebuildThemeDerivedColors(t)
-	regenerateThemePalette(t)
+	settingsui.RebuildThemeDerivedColors(t)
+	settingsui.RegenerateThemePalette(t)
 }
 
 // importITermTheme reads XML plist color dictionaries. Binary plists must be converted by the native file importer.
@@ -353,16 +341,7 @@ type paletteCacheKey struct {
 }
 
 type themeState struct {
-	builtin      []prefs.AppTheme
-	editor       *mygo.Window
-	inWindowOpen bool
-	draft        prefs.AppTheme
-	original     prefs.AppTheme
-	defaultName  bool
-	preview      bool
-	showPalette  bool
-	colorValues  [22]ui.Color
-	colorText    [22]string
+	builtin []prefs.AppTheme
 
 	cacheGen          uint64
 	appliedKey        appliedThemeCacheKey
@@ -438,7 +417,7 @@ func (a *app) sortedThemesForAppearance(dark bool) []prefs.AppTheme {
 }
 
 func (a *app) themeEditorOpen() bool {
-	return a.subsystems.themes.inWindowOpen || (a.subsystems.themes.editor != nil && !a.subsystems.themes.editor.IsDestroyed())
+	return a.settings.ThemeEditor.InWindowOpen || (a.settings.ThemeEditor.Editor != nil && !a.settings.ThemeEditor.Editor.IsDestroyed())
 }
 
 func (a *app) findTheme(id string) (prefs.AppTheme, bool) {
@@ -457,23 +436,6 @@ func (a *app) findTheme(id string) (prefs.AppTheme, bool) {
 		}
 	}
 	return prefs.AppTheme{}, false
-}
-
-func isCustomTheme(t prefs.AppTheme) bool { return strings.HasPrefix(t.ID, "custom-") }
-
-func newThemeID() string { var b [16]byte; _, _ = rand.Read(b[:]); return fmt.Sprintf("custom-%x", b) }
-
-func selectedThemeID(p prefs.ThemePreferences, dark bool) string {
-	if dark {
-		if p.DarkID != "" {
-			return prefs.NormalizeThemeID(p.DarkID)
-		}
-		return "obsidian-dusk"
-	}
-	if p.LightID != "" {
-		return prefs.NormalizeThemeID(p.LightID)
-	}
-	return "starlight-mist"
 }
 
 func (a *app) selectTheme(t prefs.AppTheme) {
@@ -555,13 +517,13 @@ func (a *app) themePalette(dark bool, p kit.Palette) kit.Palette {
 }
 
 func (a *app) themePaletteWithPreview(dark bool, p kit.Palette, preview bool) kit.Palette {
-	themeID := selectedThemeID(a.prefs.Themes, dark)
+	themeID := settingsui.SelectedThemeID(a.prefs.Themes, dark)
 	extended := a.prefs.Themes.LightExtended
 	if dark {
 		extended = a.prefs.Themes.DarkExtended
 	}
-	livePreview := preview && a.themeEditorOpen() && a.subsystems.themes.preview &&
-		(a.subsystems.themes.draft.Appearance == "dark") == dark
+	livePreview := preview && a.themeEditorOpen() && a.settings.ThemeEditor.Preview &&
+		(a.settings.ThemeEditor.Draft.Appearance == "dark") == dark
 	if !livePreview {
 		key := paletteCacheKey{
 			valid:       true,
@@ -588,7 +550,7 @@ func (a *app) computeThemePalette(dark bool, p kit.Palette, themeID string, exte
 		return p
 	}
 	if livePreview {
-		t = a.subsystems.themes.draft
+		t = a.settings.ThemeEditor.Draft
 	}
 	if !extended {
 		t.CSSVariables = nil
@@ -664,4 +626,58 @@ func (a *app) computeThemePalette(dark bool, p kit.Palette, themeID string, exte
 		p.PaneTint = ui.RGBA(paneBase.R, paneBase.G, paneBase.B, float32(optics.PaneTint.A)/255)
 	}
 	return p
+}
+
+func (a *app) importThemeFile() (prefs.AppTheme, bool) {
+	m := a.msg()
+	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+		Parent:      a.winLifecycle.settingsWin,
+		Title:       m.ThemesDialogImportTitle(),
+		ButtonLabel: m.ThemesDialogImportButton(),
+		Filters:     []mygo.FileFilter{{Name: m.ThemesDialogFilterName(), Extensions: []string{"itermcolors", "ghostty", "conf", "theme", "*"}}},
+	})
+	if err != nil {
+		a.themeError(err)
+		return prefs.AppTheme{}, false
+	}
+	if len(paths) == 0 {
+		return prefs.AppTheme{}, false
+	}
+	data, err := os.ReadFile(paths[0])
+	if err != nil {
+		a.themeError(err)
+		return prefs.AppTheme{}, false
+	}
+	var t prefs.AppTheme
+	if strings.EqualFold(filepath.Ext(paths[0]), ".itermcolors") {
+		if strings.HasPrefix(string(data), "bplist") {
+			if runtime.GOOS != "darwin" {
+				a.themeError(fmt.Errorf("binary plist .itermcolors files require macOS plutil; export as XML plist first"))
+				return prefs.AppTheme{}, false
+			}
+			data, err = exec.Command("/usr/bin/plutil", "-convert", "xml1", "-o", "-", paths[0]).Output()
+			if err != nil {
+				a.themeError(err)
+				return prefs.AppTheme{}, false
+			}
+		}
+		t, err = importITermTheme(paths[0], data)
+	} else {
+		t, err = importGhosttyTheme(paths[0], data)
+	}
+	if err != nil {
+		a.themeError(err)
+		return prefs.AppTheme{}, false
+	}
+	a.clearSettingsError(errImportTheme)
+	return t, true
+}
+
+func (a *app) themeError(err error) {
+	m := a.msg()
+	a.setSettingsError(errImportTheme, err)
+	if a.winLifecycle.settingsWin != nil {
+		a.winLifecycle.settingsWin.Invalidate()
+	}
+	_, _ = mygo.Dialog.Message(mygo.MessageOptions{Parent: a.winLifecycle.settingsWin, Type: mygo.MessageError, Title: m.ThemesWindowTitle(), Message: m.ErrImportTheme(err.Error()), Buttons: []string{m.DialogOK()}})
 }

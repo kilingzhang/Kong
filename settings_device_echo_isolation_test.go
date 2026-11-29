@@ -214,20 +214,20 @@ func TestSettingsScheduledTasksScopedToSelectedDevice(t *testing.T) {
 	// 2. Clicking "New task" must default draft.serverID to dev-host, NOT local.
 	click(t, tt, "New task")
 	tt.Frame()
-	if got := a.settingsDeferred.schedTasks.editorUI.draft.serverID; got != "dev-host" {
+	if got := a.settings.SchedTasks.EditorUI.Draft.ServerID; got != "dev-host" {
 		t.Fatalf("New task draft.serverID = %q, want %q", got, "dev-host")
 	}
-	a.settingsDeferred.schedTasks.editorUI.editorOpen = false
+	a.settings.SchedTasks.EditorUI.EditorOpen = false
 	tt.Frame()
 
 	// 3. Editing dev-host task and opening Model picker:
 	//    - Codex catalog must NOT leak local Mac's Codex models ("Local Codex Model").
 	//    - Once dev-host's Codex status arrives, it must echo "Dev Codex Model" without leaking local.
 	//    - Favorites must echo dev-host's favorites ("Dev Claude Model"), NOT local's ("Local Codex Model"/"Local Claude Model").
-	a.openEditScheduledTaskEditor("dev-host", a.scheduledTasksStateForServer("dev-host").tasks[0])
-	a.settingsDeferred.schedTasks.editorUI.pickerOpen = true
-	a.settingsDeferred.schedTasks.editorUI.pickerListOpen = true
-	a.settingsDeferred.schedTasks.editorUI.pickerScope = agentproto.EngineCodex
+	a.settings.OpenEditScheduledTaskEditor("dev-host", a.scheduledTasksStateForServer("dev-host").tasks[0])
+	a.settings.SchedTasks.EditorUI.PickerOpen = true
+	a.settings.SchedTasks.EditorUI.PickerListOpen = true
+	a.settings.SchedTasks.EditorUI.PickerScope = agentproto.EngineCodex
 	tt.Frame()
 	if tt.HasText("Local Codex Model") {
 		t.Fatalf("local Codex model leaked into dev-host scheduled task model picker, texts=%v", tt.Texts())
@@ -257,8 +257,8 @@ func TestSettingsScheduledTasksScopedToSelectedDevice(t *testing.T) {
 		t.Fatalf("remote applyCodexStatus clobbered local daemon models: %+v", a.agent.providerStat.daemon.Models)
 	}
 
-	a.settingsDeferred.schedTasks.editorUI.pickerScope = composerScopeFavorites
-	a.settingsDeferred.schedTasks.editorUI.pickerFavOnly = true
+	a.settings.SchedTasks.EditorUI.PickerScope = composerScopeFavorites
+	a.settings.SchedTasks.EditorUI.PickerFavOnly = true
 	tt.Frame()
 	if !tt.HasText("Dev Claude Model") {
 		t.Fatalf("expected dev-host favorite model in picker, texts=%v", tt.Texts())
@@ -269,8 +269,8 @@ func TestSettingsScheduledTasksScopedToSelectedDevice(t *testing.T) {
 
 	// Toggling a favorite in dev-host's editor removes it from dev-host's per-node NodeConfig
 	// without touching local's NodeConfig or leaking local models into dev-host's filtered view.
-	a.settingsDeferred.schedTasks.editorUI.pickerScope = agentproto.EngineClaude
-	a.settingsDeferred.schedTasks.editorUI.pickerFavOnly = false
+	a.settings.SchedTasks.EditorUI.PickerScope = agentproto.EngineClaude
+	a.settings.SchedTasks.EditorUI.PickerFavOnly = false
 	tt.Frame()
 	if star, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentModelFavoriteRemove()); ok {
 		tt.ClickAt(star.Bounds.X+star.Bounds.W/2, star.Bounds.Y+star.Bounds.H/2)
@@ -324,11 +324,11 @@ func TestSettingsIntegrationsHistoryImportAndTranslationScopedToDevice(t *testin
 	a.settings.Navigate(settingsui.CategoryIndex("integrations"))
 
 	// Execution Profiles display name must resolve from dev-host's Codex catalog, not local.
-	if got := a.profileModelDisplayName(a.msg(), agentproto.DriverCodex, "codex:default", "dev-codex-model"); got != "Dev Codex Model" {
-		t.Fatalf("dev-host profileModelDisplayName = %q, want %q", got, "Dev Codex Model")
+	if got := a.settings.ProfileModelDisplayName(a.msg(), agentproto.DriverCodex, "codex:default", "dev-codex-model"); got != "Dev Codex Model" {
+		t.Fatalf("dev-host ProfileModelDisplayName = %q, want %q", got, "Dev Codex Model")
 	}
-	if got := a.profileModelDisplayName(a.msg(), agentproto.DriverCodex, "codex:default", "local-codex-model"); got == "Local Codex Model" {
-		t.Fatalf("dev-host profileModelDisplayName leaked local Codex catalog: %q", got)
+	if got := a.settings.ProfileModelDisplayName(a.msg(), agentproto.DriverCodex, "codex:default", "local-codex-model"); got == "Local Codex Model" {
+		t.Fatalf("dev-host ProfileModelDisplayName leaked local Codex catalog: %q", got)
 	}
 
 	// History Import project options must ONLY list dev-host projects.
@@ -503,11 +503,14 @@ func TestSettingsAllTabsCrossMachineEchoIsolation(t *testing.T) {
 
 	// History import state & profile error isolation:
 	a.settings.HistoryImportStateFor("dev-host").ErrText = "dev-import-fail"
-	a.setProfileStatusError("dev-host", "dev-profile-fail")
+	if a.settings.Profiles.StatusErrorByServer == nil {
+		a.settings.Profiles.StatusErrorByServer = make(map[string]string)
+	}
+	a.settings.Profiles.StatusErrorByServer["dev-host"] = "dev-profile-fail"
 	if a.settings.HistoryImportStateFor(localServerID).ErrText != "" {
 		t.Fatalf("dev-host history import error leaked to local")
 	}
-	if a.profileStatusErrorFor(localServerID) != "" {
+	if a.settings.Profiles.StatusErrorByServer[localServerID] != "" {
 		t.Fatalf("dev-host profile error leaked to local")
 	}
 
@@ -524,10 +527,10 @@ func TestSettingsAllTabsCrossMachineEchoIsolation(t *testing.T) {
 	// 10. Archive & transient dialogs: switching device clears transient dialogs/queries, and disconnect invalidates remote *Loaded caches.
 	a.settings.ArchiveFilter.Query = "dev-only-query"
 	a.settings.ArchiveFilter.DeleteOpen = true
-	a.agent.binCodex.binaryConfirmOpen = true
+	a.settings.CLIRuntimes.CodexConfirmOpen = true
 	a.settings.ResetConfirm.Open = true
 	a.selectSettingsTargetDevice(localServerID)
-	if a.settings.ArchiveFilter.Query != "" || a.settings.ArchiveFilter.DeleteOpen || a.agent.binCodex.binaryConfirmOpen || a.settings.ResetConfirm.Open {
+	if a.settings.ArchiveFilter.Query != "" || a.settings.ArchiveFilter.DeleteOpen || a.settings.CLIRuntimes.CodexConfirmOpen || a.settings.ResetConfirm.Open {
 		t.Fatalf("selectSettingsTargetDevice left stale transient modal/query state")
 	}
 	a.invalidateRemoteDeviceSettingsCache("dev-host")
@@ -591,11 +594,11 @@ func TestModelPickerSWRFavoritesAndLoadingState(t *testing.T) {
 	}
 	a.selectSettingsTargetDevice("dev-host")
 	a.settings.Navigate(settingsui.CategoryIndex("scheduled_tasks"))
-	a.openEditScheduledTaskEditor("dev-host", a.scheduledTasksStateForServer("dev-host").tasks[0])
-	a.settingsDeferred.schedTasks.editorUI.pickerOpen = true
-	a.settingsDeferred.schedTasks.editorUI.pickerListOpen = true
-	a.settingsDeferred.schedTasks.editorUI.pickerScope = agentproto.EngineCodex
-	a.settingsDeferred.schedTasks.editorUI.pickerFavOnly = false
+	a.settings.OpenEditScheduledTaskEditor("dev-host", a.scheduledTasksStateForServer("dev-host").tasks[0])
+	a.settings.SchedTasks.EditorUI.PickerOpen = true
+	a.settings.SchedTasks.EditorUI.PickerListOpen = true
+	a.settings.SchedTasks.EditorUI.PickerScope = agentproto.EngineCodex
+	a.settings.SchedTasks.EditorUI.PickerFavOnly = false
 	tt := testpreview.NewTester(t, a.settingsView, 920, 640)
 	tt.Frame()
 	if !tt.HasText(a.msg().ExplorerLoading()) {

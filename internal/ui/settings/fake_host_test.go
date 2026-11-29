@@ -4,9 +4,11 @@ import (
 	"context"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/prefs"
+	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -43,6 +45,21 @@ type fakeHost struct {
 	deletedIDs    []string
 	unarchivedIDs []string
 	detailScroll  ui.ScrollState
+
+	nodeOS        string
+	nodeConfigs   map[string]kongproto.NodeConfig
+	themes        []prefs.AppTheme
+	selectedTheme prefs.AppTheme
+	deletedThemes []string
+	profiles      []agentproto.ExecutionProfile
+	upsertedProf  []agentproto.ExecutionProfile
+	schedTasks    map[string]ScheduledTasksServerSnapshot
+	kongCLI       map[string]KongCLIStatusSnapshot
+	binSnaps      map[string]CLIRuntimeBinarySnapshot
+	accountHints  CLIRuntimeAccountHints
+	extSnap       ExtensionCatalogSnapshot
+	toasts        []string
+	openedURLs    []string
 }
 
 func newFakeHost() *fakeHost {
@@ -108,12 +125,17 @@ func (f *fakeHost) BindAdaptiveSheetGesture(_ *ui.Context, _, _ ui.Element, _ Ad
 	return false
 }
 func (f *fakeHost) InvalidateAllWindows()                                           {}
+func (f *fakeHost) InvalidateSettingsWindow()                                       {}
 func (f *fakeHost) RefreshMain()                                                    {}
 func (f *fakeHost) MarkVisibleActiveSessionRead()                                   {}
 func (f *fakeHost) CloseSettingsWindow()                                            {}
 func (f *fakeHost) ShowMainWindow()                                                 {}
 func (f *fakeHost) BindActivePaneToSession(_ string)                                {}
 func (f *fakeHost) BackOffset() *ui.Point                                           { return &f.backOffset }
+func (f *fakeHost) QueueToast(kind, title, body string) {
+	f.toasts = append(f.toasts, kind+":"+title+":"+body)
+}
+func (f *fakeHost) OpenExternalURL(url string) { f.openedURLs = append(f.openedURLs, url) }
 func (f *fakeHost) RenderSettingsOverlaysExtra(_ *ui.Context, _ kit.Palette, _ bool) {}
 func (f *fakeHost) RenderStandaloneChromeOverlays(_ *ui.Context, _ *ui.Theme, _ kit.Palette) {
 }
@@ -121,6 +143,7 @@ func (f *fakeHost) SettingsErrorText(_ locales.Messages) string                 
 func (f *fakeHost) ClearSettingsError()                                            { f.errorText = "" }
 func (f *fakeHost) EffectiveSettingsTarget() string                                { return f.targetID }
 func (f *fakeHost) SettingsPreviewServerID() string                                { return f.targetID }
+func (f *fakeHost) SettingsTargetLabel(_ locales.Messages, serverID string) string { return serverID }
 func (f *fakeHost) RefreshActiveSettingsTargetData(_ bool)                         {}
 func (f *fakeHost) RenderSettingsTargetHeaderPill(_ *ui.Context, _ kit.Palette, _ locales.Messages) {
 }
@@ -135,7 +158,6 @@ func (f *fakeHost) CategoryScrollState(_ string) *ui.ScrollState          { retu
 func (f *fakeHost) TargetSupportsResourceProtection(_ string) bool        { return f.resourceProt }
 func (f *fakeHost) TargetSupportsCreationMode(_ string) bool              { return f.creationOK }
 func (f *fakeHost) NumDeviceTargets(_ locales.Messages) int               { return f.numTargets }
-func (f *fakeHost) RenderScheduledTasksCategory(_ *ui.Context, _ kit.Palette, _ ui.Color) {}
 func (f *fakeHost) RenderDevicesCategory(_ *ui.Context, _ kit.Palette, _ ui.Color)        {}
 func (f *fakeHost) RenderCreationSettings(_ *ui.Context, _ kit.Palette, _ ui.Color)       {}
 func (f *fakeHost) RenderCreationWorkshopSubpage(_ *ui.Context, _ kit.Palette, _ ui.Color) {}
@@ -153,39 +175,23 @@ func (f *fakeHost) UpdateAutomationOptions(_ locales.Messages) []kit.SelectOptio
 	return nil
 }
 func (f *fakeHost) RenderShortcutSettings(_ *ui.Context, _ kit.Palette, _ ui.Color)          {}
-func (f *fakeHost) RenderThemesSingleStripSection(_ *ui.Context, _ kit.Palette, _ ui.Color)  {}
-func (f *fakeHost) RenderCustomThemesAdvancedCard(_ *ui.Context, _ kit.Palette, _ ui.Color)  {}
-func (f *fakeHost) RenderCLIRuntimesMainSection(_ *ui.Context, _ kit.Palette, _ ui.Color)    {}
-func (f *fakeHost) RenderCLIRuntimeSingleSubpage(_ *ui.Context, _ kit.Palette, _ ui.Color, _ string) {
-}
-func (f *fakeHost) RenderCLIRuntimesUpdatePolicyRow(_ *ui.Context, _ kit.Palette)            {}
 func (f *fakeHost) RenderClaudeAccountMainSection(_ *ui.Context, _ kit.Palette, _ ui.Color)  {}
 func (f *fakeHost) RenderClaudeAccountAdvancedSection(_ *ui.Context, _ kit.Palette, _ ui.Color) {
 }
 func (f *fakeHost) RenderAntigravityAccountSettingsSection(_ *ui.Context, _ kit.Palette, _ ui.Color) {
 }
-func (f *fakeHost) RenderExecutionProfilesSettingsSection(_ *ui.Context, _ kit.Palette, _ ui.Color, _ bool) {
-}
 func (f *fakeHost) RefreshRemoteDeviceIntegrationsAsync(_ string, _ bool)                     {}
-func (f *fakeHost) RenderArtideckPluginSubpage(_ *ui.Context, _ kit.Palette, _ ui.Color)     {}
 func (f *fakeHost) RenderTranslationSettingsMainCard(_ *ui.Context, _ kit.Palette, _ ui.Color) {
 }
 func (f *fakeHost) RenderTranslationSettingsAdvancedCard(_ *ui.Context, _ kit.Palette, _ ui.Color) {
 }
 func (f *fakeHost) EnsureTranslationSettingsDrafts(_ string, _ *prefs.Preferences)            {}
-func (f *fakeHost) RenderExtensionBundlesSummaryRows(_ *ui.Context, _ kit.Palette)            {}
 func (f *fakeHost) RenderMobileDevicesMainSection(_ *ui.Context, _ kit.Palette, _ ui.Color, _ bool) {
 }
 func (f *fakeHost) RenderMobileDeviceSourcesSection(_ *ui.Context, _ kit.Palette, _ ui.Color, _ bool) {
 }
 func (f *fakeHost) RenderMobileDevicesSummaryRow(_ *ui.Context, _ kit.Palette)                {}
 func (f *fakeHost) RenderTranslationSummaryRow(_ *ui.Context, _ kit.Palette)                  {}
-func (f *fakeHost) RenderKongCLISettingsRow(_ *ui.Context, _ kit.Palette) bool                { return false }
-func (f *fakeHost) RenderTerminalMainSection(_ *ui.Context, _ kit.Palette, _ ui.Color, _ bool) {
-}
-func (f *fakeHost) RenderTerminalAdvancedSection(_ *ui.Context, _ kit.Palette, _ ui.Color, _ bool) {
-}
-func (f *fakeHost) TerminalSummaryText(_ locales.Messages) string { return "System" }
 func (f *fakeHost) SetLanguage(lang string)                       { f.prefs.Interface.Language = lang }
 func (f *fakeHost) UpdateAppIcon()                                { f.appIconCalled++ }
 func (f *fakeHost) ContentFontSizeFloat() float32                 { return float32(f.prefs.Interface.FontSize) }
@@ -205,6 +211,243 @@ func (f *fakeHost) CodexBinaryStateForTarget(_ string) agentproto.ProviderBinary
 }
 func (f *fakeHost) SyncAgentExperimentalSettings()  {}
 func (f *fakeHost) SyncAgentArchivePolicySettings() {}
+func (f *fakeHost) NodeConfigFor(serverID string) (kongproto.NodeConfig, bool) {
+	if f.nodeConfigs == nil {
+		return kongproto.NodeConfig{}, false
+	}
+	nc, ok := f.nodeConfigs[serverID]
+	return nc, ok
+}
+func (f *fakeHost) SaveTerminalNodeShell(serverID, shellMode, customShell string) {
+	if f.nodeConfigs == nil {
+		f.nodeConfigs = make(map[string]kongproto.NodeConfig)
+	}
+	nc := f.nodeConfigs[serverID]
+	nc.Terminal.ShellMode = shellMode
+	nc.Terminal.CustomShell = customShell
+	f.nodeConfigs[serverID] = nc
+	if serverID == kit.LocalServerID {
+		f.prefs.Terminal.ShellMode = shellMode
+		f.prefs.Terminal.CustomShell = customShell
+	}
+}
+func (f *fakeHost) TargetNodeOS(_ string) string { return f.nodeOS }
+func (f *fakeHost) TerminalPreviewTheme(_ *ui.Context, tp *prefs.TerminalPreferences, previewDark bool) TerminalPreviewTheme {
+	size := float32(13)
+	lh := float32(1.15)
+	family := "SF Mono"
+	thicken := false
+	if tp != nil {
+		if tp.FontSize > 0 {
+			size = float32(tp.FontSize)
+		}
+		if tp.LineHeight > 0 {
+			lh = float32(tp.LineHeight)
+		}
+		if tp.FontFamily != "" {
+			family = tp.FontFamily
+		}
+		thicken = tp.FontThicken
+	}
+	return TerminalPreviewTheme{
+		Background: ui.Hex("#10131e"),
+		Foreground: ui.Hex("#eef0f8"),
+		Cursor:     ui.Hex("#e07a5f"),
+		ShellDark:  previewDark,
+		FontFamily: family,
+		FontSize:   size,
+		LineHeight: lh,
+		Thicken:    thicken,
+	}
+}
+func (f *fakeHost) SortedThemesForAppearance(dark bool) []prefs.AppTheme {
+	want := "light"
+	if dark {
+		want = "dark"
+	}
+	var out []prefs.AppTheme
+	for _, th := range f.themes {
+		if th.Appearance == want {
+			out = append(out, th)
+		}
+	}
+	for _, th := range f.prefs.Themes.Custom {
+		if th.Appearance == want {
+			out = append(out, th)
+		}
+	}
+	return out
+}
+func (f *fakeHost) FindTheme(id string) (prefs.AppTheme, bool) {
+	for _, th := range f.themes {
+		if th.ID == id {
+			return th, true
+		}
+	}
+	for _, th := range f.prefs.Themes.Custom {
+		if th.ID == id {
+			return th, true
+		}
+	}
+	return prefs.AppTheme{}, false
+}
+func (f *fakeHost) SelectTheme(t prefs.AppTheme) {
+	f.selectedTheme = t
+	if t.Appearance == "dark" {
+		f.prefs.Themes.DarkID = t.ID
+	} else {
+		f.prefs.Themes.LightID = t.ID
+	}
+}
+func (f *fakeHost) DeleteTheme(id string) {
+	f.deletedThemes = append(f.deletedThemes, id)
+	out := f.prefs.Themes.Custom[:0]
+	for _, th := range f.prefs.Themes.Custom {
+		if th.ID != id {
+			out = append(out, th)
+		}
+	}
+	f.prefs.Themes.Custom = out
+}
+func (f *fakeHost) ImportThemeFile() (prefs.AppTheme, bool) { return prefs.AppTheme{}, false }
+func (f *fakeHost) OpenThemeEditorWindow(_ func(*ui.Context), _ func(w *mygo.Window)) *mygo.Window {
+	return nil
+}
+func (f *fakeHost) AgentChatTones(_ *ui.Theme, p kit.Palette) (ui.Color, ui.Color) {
+	return p.Muted, p.Tertiary
+}
+func (f *fakeHost) RenderModelEffortPopover(_ *ui.Context, _ ui.Element, _ ModelEffortPopoverOpts) {}
+func (f *fakeHost) RenderSandboxSelect(c *ui.Context, key string, _ SandboxSelectOpts) ui.Element {
+	return ui.Box(c.Key(key))
+}
+func (f *fakeHost) EnsureScheduledTaskModelCatalogsAsync(_ string) {}
+func (f *fakeHost) ModelSelectOptionsForEngine(_ locales.Messages, _, _ string) []kit.SelectOption {
+	return []kit.SelectOption{{Value: "gpt-5.3-codex", Label: "GPT-5.3 Codex"}}
+}
+func (f *fakeHost) ModelOptionForEngine(_, _, _ string) (agentproto.ModelOption, bool) {
+	return agentproto.ModelOption{}, false
+}
+func (f *fakeHost) EffortSelectOptionsForEngine(_ locales.Messages, _, _, _ string) []kit.SelectOption {
+	return []kit.SelectOption{{Value: "medium", Label: "Medium"}, {Value: "high", Label: "High"}}
+}
+func (f *fakeHost) DefaultEffortForEngineModel(_, _, _ string) string  { return "medium" }
+func (f *fakeHost) ModelSupportsFastForEngine(_, _, _ string) bool     { return true }
+func (f *fakeHost) ProviderSupportsPromptUltrathink(_, _ string) bool { return false }
+func (f *fakeHost) ExecutionProfilesRaw(_ string) ([]agentproto.ExecutionProfile, bool) {
+	return f.profiles, len(f.profiles) == 0
+}
+func (f *fakeHost) ListProfilesAsync(_ string, onDone func([]agentproto.ExecutionProfile, error)) {
+	if onDone != nil {
+		onDone(f.profiles, nil)
+	}
+}
+func (f *fakeHost) UpsertProfileAsync(_ string, prof agentproto.ExecutionProfile, onDone func(agentproto.ExecutionProfile, error)) {
+	f.upsertedProf = append(f.upsertedProf, prof)
+	if onDone != nil {
+		onDone(prof, nil)
+	}
+}
+func (f *fakeHost) StoreRemoteProfiles(_ string, list []agentproto.ExecutionProfile) {
+	f.profiles = list
+}
+func (f *fakeHost) ScheduledTasksSnapshot(serverID string) ScheduledTasksServerSnapshot {
+	if f.schedTasks == nil {
+		return ScheduledTasksServerSnapshot{Loaded: true, TimeZone: "UTC"}
+	}
+	if snap, ok := f.schedTasks[serverID]; ok {
+		return snap
+	}
+	return ScheduledTasksServerSnapshot{Loaded: true, TimeZone: "UTC"}
+}
+func (f *fakeHost) SetScheduledTasksError(serverID, errMsg string) {
+	if f.schedTasks == nil {
+		f.schedTasks = make(map[string]ScheduledTasksServerSnapshot)
+	}
+	s := f.schedTasks[serverID]
+	s.Err = errMsg
+	f.schedTasks[serverID] = s
+}
+func (f *fakeHost) ScheduledTasksServerIDs() []string { return []string{f.targetID} }
+func (f *fakeHost) DestinationSessionsForProject(_, _ string) []agentproto.Session {
+	return f.active
+}
+func (f *fakeHost) RefreshScheduledTasksAsync(_ string) {}
+func (f *fakeHost) UpsertScheduledTaskAsync(_ string, in agentproto.ScheduledTaskUpsertInput, onDone func(agentproto.ScheduledTask, error)) {
+	if onDone != nil {
+		onDone(agentproto.ScheduledTask{ID: in.ID, Title: in.Title, Prompt: in.Prompt}, nil)
+	}
+}
+func (f *fakeHost) SetScheduledTaskEnabledAsync(_ string, id string, enabled bool, onDone func(agentproto.ScheduledTask, error)) {
+	if onDone != nil {
+		onDone(agentproto.ScheduledTask{ID: id, Enabled: enabled}, nil)
+	}
+}
+func (f *fakeHost) DeleteScheduledTaskAsync(_, _ string, onDone func(error)) {
+	if onDone != nil {
+		onDone(nil)
+	}
+}
+func (f *fakeHost) RunScheduledTaskNowAsync(_, _ string, onDone func(agentproto.ScheduledTaskRunNowResult, error)) {
+	if onDone != nil {
+		onDone(agentproto.ScheduledTaskRunNowResult{}, nil)
+	}
+}
+func (f *fakeHost) RotateScheduledTaskWebhookTokenAsync(_, id string, onDone func(agentproto.ScheduledTask, error)) {
+	if onDone != nil {
+		onDone(agentproto.ScheduledTask{ID: id}, nil)
+	}
+}
+func (f *fakeHost) ListScheduledTaskWebhookDeliveriesAsync(_, _ string, onDone func(agentproto.ScheduledTaskListWebhookDeliveriesResult, error)) {
+	if onDone != nil {
+		onDone(agentproto.ScheduledTaskListWebhookDeliveriesResult{}, nil)
+	}
+}
+func (f *fakeHost) GetScheduledTaskWebhookDeliveryAsync(_, _, _ string, onDone func(agentproto.ScheduledTaskGetWebhookDeliveryResult, error)) {
+	if onDone != nil {
+		onDone(agentproto.ScheduledTaskGetWebhookDeliveryResult{}, nil)
+	}
+}
+func (f *fakeHost) DeleteScheduledTaskWebhookDeliveriesAsync(_ string, _ agentproto.ScheduledTaskDeleteWebhookDeliveriesInput, onDone func(agentproto.ScheduledTaskDeleteWebhookDeliveriesResult, error)) {
+	if onDone != nil {
+		onDone(agentproto.ScheduledTaskDeleteWebhookDeliveriesResult{}, nil)
+	}
+}
+func (f *fakeHost) KongCLIStatusForServer(serverID string) KongCLIStatusSnapshot {
+	if f.kongCLI != nil {
+		if snap, ok := f.kongCLI[serverID]; ok {
+			return snap
+		}
+	}
+	return KongCLIStatusSnapshot{}
+}
+func (f *fakeHost) RefreshKongCLIStatusAsync(_ string, _ bool) {}
+func (f *fakeHost) RunKongCLIRPC(_, _ string)                 {}
+func (f *fakeHost) CLIRuntimeBinarySnapshotForServer(_, driver string) CLIRuntimeBinarySnapshot {
+	if f.binSnaps != nil {
+		if snap, ok := f.binSnaps[driver]; ok {
+			return snap
+		}
+	}
+	return CLIRuntimeBinarySnapshot{
+		State: agentproto.ProviderBinaryState{Driver: driver, Phase: agentproto.BinaryPhaseIdle},
+	}
+}
+func (f *fakeHost) CLIRuntimeAccountHintsForServer(_ locales.Messages, _ string) CLIRuntimeAccountHints {
+	return f.accountHints
+}
+func (f *fakeHost) CLIRuntimeUpdatePolicyForServer(_ string) (string, float64) {
+	return f.prefs.Integrations.RuntimeUpdatePolicy, f.prefs.Integrations.RuntimeCheckIntervalHours
+}
+func (f *fakeHost) ConfigureRuntimeUpdatePolicyForTargets(policy string, intervalHours float64) {
+	f.prefs.Integrations.RuntimeUpdatePolicy = policy
+	f.prefs.Integrations.RuntimeCheckIntervalHours = intervalHours
+}
+func (f *fakeHost) RunTargetBinaryRPC(_, _ string, _ any, _ time.Duration) {}
+func (f *fakeHost) ExtensionCatalogSnapshot() ExtensionCatalogSnapshot     { return f.extSnap }
+func (f *fakeHost) RunTargetExtensionAction(_, _ string, _ time.Duration, _ string, _ any) {
+}
+func (f *fakeHost) RunTargetExtensionDoctor(_, _ string)    {}
+func (f *fakeHost) ConfigureTargetExtensionSetting(_, _, _ string) {}
 func (f *fakeHost) NotificationPermission() (string, string, error) {
 	return f.notifPerm, f.notifProblem, f.notifErr
 }

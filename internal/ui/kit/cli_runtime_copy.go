@@ -1,22 +1,145 @@
-package main
+package kit
 
 import (
 	"fmt"
+
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
-	"kong/internal/ui/kit"
+	"kong/internal/pathfmt"
 	"kong/locales"
 )
 
-func codexBinBadge(c *ui.Context, p kit.Palette, label string, bg, fg ui.Color) {
-	_ = p
+func AgentEffortLabel(tx locales.Messages, effort string) string {
+	switch effort {
+	case "none":
+		return tx.AgentEffortNone()
+	case "minimal":
+		return tx.AgentEffortMinimal()
+	case "low":
+		return tx.AgentEffortLow()
+	case "medium":
+		return tx.AgentEffortMedium()
+	case "high":
+		return tx.AgentEffortHigh()
+	case "xhigh":
+		return tx.AgentEffortXHigh()
+	case "max":
+		return tx.AgentEffortMax()
+	case "ultra":
+		return tx.AgentEffortUltra()
+	case "ultrathink":
+		return tx.AgentEffortUltrathink()
+	case "ultracode":
+		return tx.AgentEffortUltracode()
+	default:
+		return effort
+	}
+}
+
+func BinaryPhaseActive(phase string) bool {
+	switch phase {
+	case agentproto.BinaryPhaseChecking,
+		agentproto.BinaryPhaseDownloading,
+		agentproto.BinaryPhaseExtracting,
+		agentproto.BinaryPhaseVerifying,
+		agentproto.BinaryPhaseUpdating,
+		agentproto.BinaryPhaseRemoving:
+		return true
+	default:
+		return false
+	}
+}
+
+func IsSecondaryOptionalCLIDriver(driver string) bool {
+	switch driver {
+	case agentproto.EnginePi, agentproto.EngineOpenCode, agentproto.EngineGrok, agentproto.EngineCursor, agentproto.EngineKimi:
+		return true
+	default:
+		return false
+	}
+}
+
+func ExternalCLIRuntimeName(tx locales.Messages, driver string) string {
+	switch driver {
+	case agentproto.EngineCodex:
+		return tx.CodexBinTitle()
+	case agentproto.EngineClaude:
+		return tx.ClaudeBinTitle()
+	case agentproto.EngineAntigravity:
+		return tx.AgyBinTitle()
+	case agentproto.EngineOpenCode:
+		return tx.OpenCodeBinTitle()
+	case agentproto.EngineGrok:
+		return tx.GrokBinTitle()
+	case agentproto.EnginePi:
+		return tx.PiBinTitle()
+	case agentproto.EngineCursor:
+		return tx.CursorBinTitle()
+	case agentproto.EngineKimi:
+		return tx.KimiBinTitle()
+	default:
+		return driver
+	}
+}
+
+func CLIRuntimeUpdatePolicyOptions(tx locales.Messages) []SelectOption {
+	return []SelectOption{
+		{Value: agentproto.BinaryUpdatePolicyCheck, Label: tx.CliRuntimesPolicyCheck()},
+		{Value: agentproto.BinaryUpdatePolicyAuto, Label: tx.CliRuntimesPolicyAuto()},
+		{Value: agentproto.BinaryUpdatePolicyManual, Label: tx.CliRuntimesPolicyManual()},
+	}
+}
+
+func KongCLIErrorMessage(tx locales.Messages, st agentproto.KongCLICommandState, fallback string) string {
+	path := pathfmt.ShortenHomeInText(st.ErrorPath)
+	launcher := pathfmt.ShortenHome(st.LauncherPath)
+	switch st.ErrorKind {
+	case "":
+		return pathfmt.ShortenHomeInText(fallback)
+	case "cli_unsupported":
+		return tx.KongCliErrUnsupported()
+	case "cli_shadowed":
+		shadowPath := path
+		if shadowPath == "" {
+			shadowPath = pathfmt.ShortenHome(st.ShadowedBy)
+		}
+		return tx.KongCliErrShadowedFmt(shadowPath)
+	case "cli_install_occupied":
+		if launcher != "" {
+			return tx.KongCliErrOccupiedWithLauncherFmt(path, launcher)
+		}
+		return tx.KongCliErrOccupiedFmt(path)
+	case "cli_install_not_writable":
+		if launcher != "" {
+			return tx.KongCliErrNotWritableWithLauncherFmt(path, launcher)
+		}
+		return tx.KongCliErrNotWritableFmt(path)
+	case "cli_launcher_failed", "cli_install_failed":
+		return tx.KongCliErrInstallFailedFmt(pathfmt.ShortenHomeInText(st.ErrorDetail))
+	case "cli_remove_failed":
+		return tx.KongCliErrRemoveFailedFmt(path)
+	case "cli_not_installed":
+		return tx.KongCliErrNotInstalled()
+	case "cli_path_unsupported":
+		return tx.KongCliErrPathUnsupported()
+	case "cli_path_failed":
+		return tx.KongCliErrPathFailedFmt(path)
+	default:
+		if st.ErrorDetail != "" {
+			return pathfmt.ShortenHomeInText(st.ErrorDetail)
+		}
+		return pathfmt.ShortenHomeInText(fallback)
+	}
+}
+
+func CodexBinBadge(c *ui.Context, _ Palette, label string, bg, fg ui.Color) {
 	ui.Row(c).Height(18).Padding(0, 6).Radius(5).AlignItems(ui.Center).Shrink(0).
 		Background(bg).Children(func() {
 		ui.Text(c, label).FontSize(10.5).FontWeight(500).TextColor(fg).SingleLine()
 	})
 }
 
-func codexBinSourceLabel(tx locales.Messages, source string) string {
+func CodexBinSourceLabel(tx locales.Messages, source string) string {
 	switch source {
 	case agentproto.BinarySourceManaged:
 		return tx.CodexBinSourceManaged()
@@ -47,7 +170,7 @@ func codexBinSourceLabel(tx locales.Messages, source string) string {
 	}
 }
 
-func codexBinStatusDotColor(p kit.Palette, st agentproto.ProviderBinaryState) ui.Color {
+func CodexBinStatusDotColor(p Palette, st agentproto.ProviderBinaryState) ui.Color {
 	switch {
 	case st.ErrorKind != "" && st.ErrorKind != "cancelled" && !st.Installed:
 		return p.Danger
@@ -62,7 +185,7 @@ func codexBinStatusDotColor(p kit.Palette, st agentproto.ProviderBinaryState) ui
 	}
 }
 
-func codexBinStatusSummary(tx locales.Messages, st agentproto.ProviderBinaryState) string {
+func CodexBinStatusSummary(tx locales.Messages, st agentproto.ProviderBinaryState) string {
 	switch st.Phase {
 	case agentproto.BinaryPhaseChecking:
 		return tx.CodexBinStatusChecking()
@@ -98,7 +221,7 @@ func codexBinStatusSummary(tx locales.Messages, st agentproto.ProviderBinaryStat
 	return tx.CodexBinStatusReadyFmt(st.InstalledVersion)
 }
 
-func codexBinErrorMessage(tx locales.Messages, st agentproto.ProviderBinaryState) string {
+func CodexBinErrorMessage(tx locales.Messages, st agentproto.ProviderBinaryState) string {
 	switch st.ErrorKind {
 	case "":
 		return ""
@@ -134,7 +257,7 @@ func codexBinErrorMessage(tx locales.Messages, st agentproto.ProviderBinaryState
 	}
 }
 
-func extCliStatusSummary(tx locales.Messages, title string, st agentproto.ProviderBinaryState) string {
+func ExtCliStatusSummary(tx locales.Messages, title string, st agentproto.ProviderBinaryState) string {
 	switch st.Phase {
 	case agentproto.BinaryPhaseChecking:
 		return tx.ExtCliStatusCheckingFmt(title)
@@ -156,18 +279,18 @@ func extCliStatusSummary(tx locales.Messages, title string, st agentproto.Provid
 	return tx.CodexBinStatusReadyFmt(st.InstalledVersion)
 }
 
-func extCliErrorMessage(tx locales.Messages, title string, st agentproto.ProviderBinaryState) string {
+func ExtCliErrorMessage(tx locales.Messages, title string, st agentproto.ProviderBinaryState) string {
 	switch st.ErrorKind {
 	case "install_unavailable":
 		return tx.ExtCliErrInstallUnavailFmt(st.ErrorDetail)
 	case "custom_path_invalid":
 		return tx.ExtCliErrCustomPathInvalidFmt(title)
 	default:
-		return codexBinErrorMessage(tx, st)
+		return CodexBinErrorMessage(tx, st)
 	}
 }
 
-func agyBinStatusSummary(tx locales.Messages, st agentproto.ProviderBinaryState) string {
+func AgyBinStatusSummary(tx locales.Messages, st agentproto.ProviderBinaryState) string {
 	switch st.Phase {
 	case agentproto.BinaryPhaseChecking:
 		return tx.AgyBinStatusChecking()
@@ -200,7 +323,7 @@ func agyBinStatusSummary(tx locales.Messages, st agentproto.ProviderBinaryState)
 	return tx.CodexBinStatusReadyFmt(st.InstalledVersion)
 }
 
-func agyBinErrorMessage(tx locales.Messages, st agentproto.ProviderBinaryState) string {
+func AgyBinErrorMessage(tx locales.Messages, st agentproto.ProviderBinaryState) string {
 	switch st.ErrorKind {
 	case "":
 		return ""

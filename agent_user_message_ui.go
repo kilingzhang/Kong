@@ -412,3 +412,141 @@ type agentContextCategory struct {
 	color ui.Color
 	glyph int
 }
+
+// renderAgentFreshSessionDivider renders a compact horizontal context-boundary divider
+// immediately above a fresh-context scheduled run (aligned with T3 Code's FreshSessionRow).
+func (a *app) renderAgentFreshSessionDivider(c *ui.Context, tones agentTones, tx locales.Messages, key string) {
+	ui.Row(c.Key(key)).FillWidth().Padding(8, 0, 4, 0).Gap(10).AlignItems(ui.Center).Children(func() {
+		ui.Box(c).Grow(1).Height(0.75).Background(tones.CardBorder)
+		ui.Text(c, tx.SchedTaskThreadFreshDivider()).FontSize(11).FontWeight(500).TextColor(tones.Tertiary).SingleLine().Shrink(0)
+		ui.Box(c).Grow(1).Height(0.75).Background(tones.CardBorder)
+	})
+}
+
+// renderAgentScheduledPromptCard renders a compact collapsible prompt card for turns triggered by
+// a scheduled task or webhook (aligned with T3 Code's AutomationMessageRow).
+func (a *app) renderAgentScheduledPromptCard(c *ui.Context, args scheduledPromptCardArgs) {
+	tones, p, tx, sv, blockID, sessionID, projectRoot, item, paneW :=
+		args.tones, args.p, args.tx, args.sv, args.blockID, args.sessionID, args.projectRoot, args.item, args.paneW
+	userKey := agentItemKey(item)
+	expanded := sv != nil && sv.disclosures.schedPromptExpanded != nil && sv.disclosures.schedPromptExpanded[userKey]
+
+	title := a.scheduledTaskTitleByID(sessionID, item.detailMeta.ScheduledTaskID)
+	if title == "" {
+		title = strings.TrimSpace(item.detailMeta.ScheduledTaskTitle)
+	}
+	firstLine := firstSingleLine(item.Text)
+	if title == "" {
+		title = firstLine
+	}
+	if title == "" {
+		title = tx.SchedTaskPromptBadge()
+	}
+
+	dark := c.Theme().Dark
+	cardBg := tones.UserBubbleBg
+	cardBorder := p.Text.Alpha(0.08)
+	if dark {
+		cardBorder = p.Text.Alpha(0.11)
+	} else if a.material == 0 {
+		cardBg = ui.RGBA(255, 255, 255, 0.78)
+	} else if p.SurfaceRaised.A > 0 {
+		cardBg = p.SurfaceRaised
+	}
+
+	card := ui.Column(c.Key("sched-prompt-card-"+userKey)).
+		MaxWidthPercent(80).MaxWidth(a.agentUserBubbleMaxWidth(paneW)).MinWidth(0).Shrink(1).
+		Radius(14).Background(cardBg).Border(0.75, cardBorder)
+	card.Children(func() {
+		hdr := ui.ButtonBase(c.Key("sched-prompt-toggle-"+userKey)).
+			FillWidth().Padding(8, 12).Gap(8).AlignItems(ui.Center).Justify(ui.Start).Label(title)
+		if hdr.Pressed() {
+			hdr.Background(p.Pressed)
+		} else if kit.TouchHover(c, hdr) {
+			hdr.Background(p.Hover)
+		}
+		hdr.Children(func() {
+			kit.TdAutomateIcon.StandardView(c, p.Accent).Shrink(0)
+			ui.Text(c, title).FontSize(12.5).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			ui.Box(c).Padding(1, 6).Radius(99).Background(p.Accent.Alpha(0.12)).Shrink(0).Children(func() {
+				ui.Text(c, tx.SchedTaskPromptBadge()).FontSize(10.5).FontWeight(500).TextColor(p.Accent).SingleLine()
+			})
+			deg := float32(0)
+			if expanded {
+				deg = 90
+			}
+			kit.RenderDisclosureChevron(c, 12, 0.8, deg, tones.Tertiary)
+		})
+		hdr.OnClick(func() {
+			if sv == nil {
+				return
+			}
+			if sv.disclosures.schedPromptExpanded == nil {
+				sv.disclosures.schedPromptExpanded = make(map[string]bool)
+			}
+			sv.disclosures.schedPromptExpanded[userKey] = !sv.disclosures.schedPromptExpanded[userKey]
+			c.Services().Invalidate()
+		})
+
+		if !expanded && firstLine != "" && firstLine != title {
+			ui.Box(c).FillWidth().Padding(0, 12, 8, 12).Children(func() {
+				ui.Text(c, firstLine).FontSize(12).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
+			})
+		}
+
+		if expanded {
+			ui.Box(c).FillWidth().Height(0.5).Background(tones.CardBorder)
+			body := ui.Box(c.Key("sched-prompt-body-"+userKey)).FillWidth().Padding(8, 14, 10, 14)
+			a.renderAgentUserMessageBody(c, body, agentUserMsgBodyArgs{
+				tones: tones, p: p, tx: tx, sv: sv,
+				location: a.agentMessageLocation(blockID, projectRoot), item: item,
+			})
+		}
+	})
+}
+
+// scheduledTaskMCPToolLabel formats Kong's 5 scheduled-task MCP tools into crisp localized step labels.
+func scheduledTaskMCPToolLabel(tx locales.Messages, rawToolName string, running bool) (string, bool) {
+	name := strings.ToLower(strings.TrimSpace(rawToolName))
+	for _, pfx := range []string{"mcp__kong-ctrlmcp__", "kong-ctrlmcp:", "kong-ctrlmcp/", "kong-ctrlmcp."} {
+		if strings.HasPrefix(name, pfx) {
+			name = strings.TrimPrefix(name, pfx)
+			break
+		}
+	}
+	if strings.HasPrefix(name, "mcp_kong-ctrlmcp_") {
+		rest := strings.TrimPrefix(name, "mcp_kong-ctrlmcp_")
+		if idx := strings.IndexByte(rest, '_'); idx >= 0 && idx+1 < len(rest) {
+			name = rest[idx+1:]
+		}
+	}
+	switch name {
+	case "schedule_task":
+		if running {
+			return tx.SchedTaskMcpScheduleRunning(), true
+		}
+		return tx.SchedTaskMcpScheduleDone(), true
+	case "update_scheduled_task":
+		if running {
+			return tx.SchedTaskMcpUpdateRunning(), true
+		}
+		return tx.SchedTaskMcpUpdateDone(), true
+	case "list_scheduled_tasks":
+		if running {
+			return tx.SchedTaskMcpListRunning(), true
+		}
+		return tx.SchedTaskMcpListDone(), true
+	case "delete_scheduled_task":
+		if running {
+			return tx.SchedTaskMcpDeleteRunning(), true
+		}
+		return tx.SchedTaskMcpDeleteDone(), true
+	case "run_scheduled_task_now":
+		if running {
+			return tx.SchedTaskMcpRunRunning(), true
+		}
+		return tx.SchedTaskMcpRunDone(), true
+	default:
+		return "", false
+	}
+}

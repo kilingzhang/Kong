@@ -5,6 +5,7 @@ import (
 	"image/png"
 	"kong/internal/client/prefs"
 	"kong/internal/ui/kit"
+	settingsui "kong/internal/ui/settings"
 	"os"
 	"path/filepath"
 	"testing"
@@ -86,7 +87,8 @@ func TestImportITermTheme(t *testing.T) {
 func TestThemeSelectionAndCustomRemoval(t *testing.T) {
 	a := newApp()
 	a.prefs.Themes = prefs.DefaultThemePreferences()
-	tt := ui.NewTester(func(c *ui.Context) { a.themesSettings(c, kit.Colors(false), ui.Hex("#eae6ef")) }, 525, 900)
+	a.settings.Navigate(settingsui.CategoryIndex("appearance"))
+	tt := ui.NewTester(func(c *ui.Context) { a.settings.RenderBody(c, kit.Colors(false), ui.Hex("#eae6ef")) }, 525, 900)
 	tt.Frame()
 	if err := tt.Click("Paper Harbor theme"); err != nil {
 		t.Fatal(err)
@@ -100,7 +102,7 @@ func TestThemeSelectionAndCustomRemoval(t *testing.T) {
 		t.Fatal("missing selected theme")
 	}
 	copy := prefs.CloneTheme(source)
-	copy.ID = newThemeID()
+	copy.ID = "custom-test"
 	copy.Name = "Custom Test"
 	copy.Source.Background = "#102030"
 	a.prefs.Themes.Custom = append(a.prefs.Themes.Custom, copy)
@@ -130,11 +132,11 @@ func TestThemeEditorRenderArtifacts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.subsystems.themes.draft = prefs.CloneTheme(themes[0])
-	a.subsystems.themes.original = prefs.CloneTheme(themes[0])
-	a.subsystems.themes.syncColors()
+	a.settings.ThemeEditor.Draft = prefs.CloneTheme(themes[0])
+	a.settings.ThemeEditor.Original = prefs.CloneTheme(themes[0])
+	a.settings.ThemeEditor.SyncColors()
 	for _, dark := range []bool{false, true} {
-		tt := ui.NewTester(a.themeEditorView, 614, 704)
+		tt := ui.NewTester(a.settings.ThemeEditorView, 614, 704)
 		tt.SetDark(dark)
 		tt.Frame()
 		name := "theme-editor-light.png"
@@ -162,10 +164,10 @@ func TestThemeEditorHexSaveAndRevert(t *testing.T) {
 	}
 	source.ID = ""
 	source.Name = "Edited Theme"
-	a.subsystems.themes.draft = prefs.CloneTheme(source)
-	a.subsystems.themes.original = prefs.CloneTheme(source)
-	a.subsystems.themes.syncColors()
-	tt := ui.NewTester(a.themeEditorView, 614, 704)
+	a.settings.ThemeEditor.Draft = prefs.CloneTheme(source)
+	a.settings.ThemeEditor.Original = prefs.CloneTheme(source)
+	a.settings.ThemeEditor.SyncColors()
+	tt := ui.NewTester(a.settings.ThemeEditorView, 614, 704)
 	tt.Frame()
 	if err := tt.Click("Background Hex 0"); err != nil {
 		t.Fatal(err)
@@ -173,14 +175,14 @@ func TestThemeEditorHexSaveAndRevert(t *testing.T) {
 	tt.Key(ui.Super, ui.KeyA)
 	tt.Type("#123456")
 	tt.Frame()
-	if a.subsystems.themes.draft.Source.Background != "#123456" {
+	if a.settings.ThemeEditor.Draft.Source.Background != "#123456" {
 		t.Fatal("hex input did not update source")
 	}
 	if err := tt.Click("Revert"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.subsystems.themes.draft.Source.Background != source.Source.Background {
+	if a.settings.ThemeEditor.Draft.Source.Background != source.Source.Background {
 		t.Fatal("revert did not restore original")
 	}
 	if err := tt.Click("Save & Apply"); err != nil {
@@ -221,83 +223,4 @@ func TestThemeSelectionPreservesGlassOptics(t *testing.T) {
 			}
 		}
 	}
-}
-
-func (a *app) themesSettings(c *ui.Context, p kit.Palette, card ui.Color) {
-	a.themesSections(c, p, card, true)
-}
-
-func (a *app) themesSections(c *ui.Context, p kit.Palette, card ui.Color, firstLight bool) {
-	t := c.Theme()
-	_, _, _, _, _, trackColor, _, _ := kit.SettingsSurfacesFor(t)
-	tx := a.tx(c)
-	prefs := &a.prefs
-	onChange := a.preferencesChanged
-	for _, dark := range []bool{false, true} {
-		appearance := "light"
-		title := tx.ThemesLightMode()
-		extended := &prefs.Themes.LightExtended
-		if dark {
-			appearance = "dark"
-			title = tx.ThemesDarkMode()
-			extended = &prefs.Themes.DarkExtended
-		}
-		newLabel := tx.ThemesNewLight()
-		if dark {
-			newLabel = tx.ThemesNewDark()
-		}
-		onNew := func() {
-			baseID := "starlight-mist"
-			if dark {
-				baseID = "obsidian-dusk"
-			}
-			th, ok := a.findTheme(baseID)
-			if !ok {
-				th = newImportedTheme(tx.ThemesUntitled())
-			}
-			th.ID = ""
-			th.Name = tx.ThemesUntitled()
-			th.Appearance = appearance
-			a.openThemeEditor(th)
-			a.subsystems.themes.defaultName = true
-		}
-		kit.SettingsHeadingRow(c, p, title, func() {
-			showActive := false
-			switch a.prefs.Interface.Scheme {
-			case 1:
-				showActive = !dark
-			case 2:
-				showActive = dark
-			default:
-				showActive = t.Dark == dark
-			}
-			if showActive {
-				ui.Box(c).Height(22).Radius(6).Padding(0, 8).Background(p.Accent.Alpha(.14)).Border(1, p.Accent.Alpha(.28)).Center().Children(func() {
-					ui.Text(c, tx.ThemesActiveBadge()).FontSize(11).FontWeight(500).TextColor(p.Accent).SingleLine()
-				})
-			}
-			ui.Box(c).Grow(1)
-			kit.SettingsButton(c, "new-"+appearance, p, tx.ThemesNew()).Label(newLabel).Height(24).Radius(6).Padding(0, 10).OnClick(onNew)
-		}, firstLight && !dark)
-		kit.SettingsCard(c, card, func() {
-			ui.ScrollHorizontal(c.Key("themes-" + appearance)).Height(120).Children(func() {
-				ui.Row(c).Gap(10).Padding(10, 4, 10, 4).Children(func() {
-					for _, theme := range a.sortedThemesForAppearance(dark) {
-						a.themeTile(c, theme, p)
-					}
-				})
-			})
-			kit.SettingsRule(c, p)
-			kit.SettingsRow(c, p, tx.ThemesUseExtended(), "", func() {
-				kit.SettingsSwitch(c.Key("extended-"+appearance), extended).Label(tx.ThemesUseExtended()).OnChange(onChange)
-			})
-		})
-	}
-	kit.SettingsHeading(c, p, tx.ThemesImportHeading())
-	kit.SettingsCard(c, card, func() {
-		kit.SettingsRow(c, p, tx.ThemesImportRowTitle(), tx.ThemesImportRowDesc(), func() {
-			kit.SettingsButton(c, "themes-import", p, tx.ThemesImportButton()).OnClick(a.importThemeFile)
-		})
-	})
-	_ = trackColor
 }

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
-	"kong/locales"
 	"os"
 	"strings"
 	"time"
@@ -17,20 +16,6 @@ func (a *app) runOnCodexBinaryMain(fn func()) {
 		return
 	}
 	a.postHubUIUpdate(fn)
-}
-
-func codexBinaryPhaseActive(phase string) bool {
-	switch phase {
-	case agentproto.BinaryPhaseChecking,
-		agentproto.BinaryPhaseDownloading,
-		agentproto.BinaryPhaseExtracting,
-		agentproto.BinaryPhaseVerifying,
-		agentproto.BinaryPhaseUpdating,
-		agentproto.BinaryPhaseRemoving:
-		return true
-	default:
-		return false
-	}
 }
 
 func (a *app) currentCodexBinaryState() agentproto.ProviderBinaryState {
@@ -134,7 +119,7 @@ func shouldApplyBinaryRPCState(cur, incoming agentproto.ProviderBinaryState) boo
 		return false
 	}
 	if incoming.OperationID != "" && incoming.OperationID == cur.OperationID &&
-		codexBinaryPhaseActive(incoming.Phase) && !codexBinaryPhaseActive(cur.Phase) {
+		kit.BinaryPhaseActive(incoming.Phase) && !kit.BinaryPhaseActive(cur.Phase) {
 		return false
 	}
 	return true
@@ -213,23 +198,6 @@ func (a *app) installCodexBinaryAsync(reinstall bool) {
 
 func (a *app) cancelCodexBinaryInstallAsync() {
 	a.runCodexBinaryRPC("provider.binary.cancel", map[string]any{"driver": agentproto.EngineCodex, "operation_id": a.agent.binCodex.binary.OperationID}, 10*time.Second)
-}
-
-func (a *app) confirmCodexBinaryUninstall() {
-	var st agentproto.ProviderBinaryState
-	if previewSID := a.settingsPreviewServerID(); previewSID != localServerID {
-		if r := a.remoteDeviceSettings(previewSID); r != nil {
-			st = r.codexAgyBins.codexBinary
-		}
-	} else {
-		st = a.currentCodexBinaryState()
-	}
-	if st.CanRemove && st.Source != agentproto.BinarySourceManaged {
-		a.confirmExternalCLIUninstall(agentproto.EngineCodex)
-		return
-	}
-	a.agent.binCodex.binaryConfirmOpen = true
-	a.invalidateAllWindows()
 }
 
 func (a *app) currentAntigravityBinaryState() agentproto.ProviderBinaryState {
@@ -390,14 +358,6 @@ func (a *app) configureAntigravityBinaryConfig(cfg agentproto.ProviderBinaryConf
 	a.syncLocalIntegrationsNodeConfig()
 
 	a.runAntigravityBinaryRPC("provider.binary.configure", map[string]any{"driver": agentproto.EngineAntigravity, "config": cfg}, 10*time.Second)
-}
-
-func cliRuntimeUpdatePolicyOptions(tx locales.Messages) []kit.SelectOption {
-	return []kit.SelectOption{
-		{Value: agentproto.BinaryUpdatePolicyCheck, Label: tx.CliRuntimesPolicyCheck()},
-		{Value: agentproto.BinaryUpdatePolicyAuto, Label: tx.CliRuntimesPolicyAuto()},
-		{Value: agentproto.BinaryUpdatePolicyManual, Label: tx.CliRuntimesPolicyManual()},
-	}
 }
 
 func (a *app) cliRuntimeUpdatePreferencesChanged() {

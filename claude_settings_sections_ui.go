@@ -92,7 +92,7 @@ func (a *app) renderClaudeComposerBanner(
 
 func (a *app) renderClaudeMissingBinaryBanner(c *ui.Context, p kit.Palette, tx locales.Messages, blkKey string, binSt agentproto.ProviderBinaryState) {
 	tone := resolvePillTone("warning", p)
-	active := codexBinaryPhaseActive(binSt.Phase)
+	active := kit.BinaryPhaseActive(binSt.Phase)
 	msg := tx.ClaudeStatusMissingBinary()
 	if active && strings.TrimSpace(binSt.ProgressLine) != "" {
 		msg = msg + " · " + strings.TrimSpace(binSt.ProgressLine)

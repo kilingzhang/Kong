@@ -266,7 +266,7 @@ func (a *app) effortSelectOptionsForEngine(tx locales.Messages, serverID, engine
 			continue
 		}
 		seen[e] = true
-		lbl := agentEffortLabel(tx, e)
+		lbl := kit.AgentEffortLabel(tx, e)
 		if customLabels != nil {
 			if cl := strings.TrimSpace(customLabels[e]); cl != "" {
 				lbl = cl
@@ -410,7 +410,7 @@ func (a *app) agentApplyModelOverrideForEngine(tx locales.Messages, serverID, en
 
 func (a *app) modelSupportsFastForEngine(serverID, engine, modelID string) bool {
 	norm := agentproto.NormalizeEngine(engine)
-	if isSecondaryOptionalCLIDriver(norm) || !a.providerCapabilitiesForServer(serverID, norm).SupportsFastMode {
+	if kit.IsSecondaryOptionalCLIDriver(norm) || !a.providerCapabilitiesForServer(serverID, norm).SupportsFastMode {
 		return false
 	}
 	if m, ok := a.modelOptionForEngine(serverID, norm, modelID); ok {
@@ -653,7 +653,7 @@ func (a *app) engineInstalledStatusForServer(serverID, engine string) (installed
 		}
 		return false, false
 	default:
-		if isSecondaryOptionalCLIDriver(norm) {
+		if kit.IsSecondaryOptionalCLIDriver(norm) {
 			st, loaded := a.externalCLIBinaryStateForServer(sid, norm)
 			if st.Installed {
 				return true, true
@@ -832,7 +832,7 @@ func (a *app) modelCatalogLoadingForEngine(serverID, engine string) bool {
 	case agentproto.EngineAntigravity:
 		return a.antigravityLoadingForServer(sid)
 	default:
-		if isSecondaryOptionalCLIDriver(norm) {
+		if kit.IsSecondaryOptionalCLIDriver(norm) {
 			return a.externalEngineModelsLoadingForServer(sid, norm)
 		}
 		return false

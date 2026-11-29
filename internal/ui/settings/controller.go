@@ -233,6 +233,12 @@ type Controller struct {
 	HistoryImportsByServer map[string]*HistoryImportState
 	ResourceProtection     ResourceProtectionState
 	Worktrees              WorktreesUIState
+	TerminalCursorSeg      int
+	ThemeEditor            ThemeEditorState
+	Profiles               ExecutionProfilesState
+	SchedTasks             ScheduledTasksState
+	CLIRuntimes            CLIRuntimesUIState
+	ConfirmExtUninstallID  string
 }
 
 func New(host Host) *Controller {
@@ -259,6 +265,26 @@ func (s *Controller) ClearTransientDialogs() {
 	s.ArchiveCache.Valid = false
 	s.ResetConfirm.Open = false
 	s.ResetConfirm.Target = ""
+	s.Profiles.ClosePicker()
+	s.SchedTasks.FilterProjectID = ""
+	s.SchedTasks.ClosePicker()
+	s.SchedTasks.EditorUI.EditorOpen = false
+	s.SchedTasks.EditorUI.EditorSaving = false
+	s.SchedTasks.EditorUI.EditorSaveSeq++
+	s.SchedTasks.DelivUI.DeliveriesOpen = false
+	s.SchedTasks.DelivUI.DeliveriesLoading = false
+	s.SchedTasks.DelivUI.DeliveriesDeleting = false
+	s.SchedTasks.DelivUI.DeliveriesConfirmClear = false
+	s.SchedTasks.DelivUI.DeliveriesConfirmDeleteID = ""
+	s.SchedTasks.DelivUI.DeliveriesActionErr = ""
+	s.SchedTasks.DelivUI.DeliveriesReqSeq++
+	s.SchedTasks.DeleteOpen = false
+	s.SchedTasks.RotateOpen = false
+	s.CLIRuntimes.CodexConfirmOpen = false
+	s.CLIRuntimes.AgyConfirmOpen = false
+	s.CLIRuntimes.ExtConfirmOpen = false
+	s.CLIRuntimes.ExtConfirmDriver = ""
+	s.ConfirmExtUninstallID = ""
 }
 
 func (s *Controller) InvalidateArchiveCache() {
@@ -466,6 +492,11 @@ func (s *Controller) renderContent(c *ui.Context, p kit.Palette, m kit.UIMetrics
 
 func (s *Controller) renderOverlays(c *ui.Context, p kit.Palette) {
 	s.host.RenderSettingsOverlaysExtra(c, p, s.Window.InWindowOpen)
+	s.codexBinaryConfirmation(c, p)
+	s.antigravityBinaryConfirmation(c, p)
+	s.externalCLIUninstallConfirmation(c, p)
+	s.renderThemeEditorDialog(c)
+	s.scheduledTasksOverlays(c, p)
 	s.resetConfirmation(c, p)
 	s.archiveDeleteConfirmation(c, p)
 }
@@ -498,7 +529,7 @@ func (s *Controller) RenderBody(c *ui.Context, p kit.Palette, card ui.Color) {
 	case "sessions":
 		s.sessionsSettings(c, p, card)
 	case "scheduled_tasks":
-		s.host.RenderScheduledTasksCategory(c, p, card)
+		s.scheduledTasksSettings(c, p, card)
 	case "tools":
 		s.toolsSettings(c, p, card)
 	case "devices":

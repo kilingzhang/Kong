@@ -162,7 +162,7 @@ func (a *app) renderAgentNoticeBanner(c *ui.Context, p kit.Palette, status, msg 
 func (a *app) renderCodexMissingBinaryBanner(c *ui.Context, p kit.Palette, tx locales.Messages) {
 	hasControlBackend := a.hasControlBackendFor(localServerID)
 	binSt := a.currentCodexBinaryState()
-	active := codexBinaryPhaseActive(binSt.Phase)
+	active := kit.BinaryPhaseActive(binSt.Phase)
 	if !hasControlBackend || (!binSt.CanInstallManaged && !active) {
 		a.renderAgentNoticeBanner(c, p, "warning", tx.CodexStatusMissingBinary())
 		return
@@ -171,8 +171,8 @@ func (a *app) renderCodexMissingBinaryBanner(c *ui.Context, p kit.Palette, tx lo
 	tone := resolvePillTone("warning", p)
 	msg := tx.CodexStatusMissingBinary()
 	if active {
-		msg = msg + " · " + codexBinStatusSummary(tx, binSt)
-	} else if errMsg := codexBinErrorMessage(tx, binSt); errMsg != "" && binSt.Phase == agentproto.BinaryPhaseFailed {
+		msg = msg + " · " + kit.CodexBinStatusSummary(tx, binSt)
+	} else if errMsg := kit.CodexBinErrorMessage(tx, binSt); errMsg != "" && binSt.Phase == agentproto.BinaryPhaseFailed {
 		msg = errMsg
 	}
 

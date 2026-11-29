@@ -157,10 +157,8 @@ type agentCodexBinUIState struct {
 	binaryModeDraft       string
 	binaryCustomPathDraft string
 	binaryPathDirty       bool
-	binaryCopiedUntil     time.Time
-	binaryConfirmOpen     bool
-	binaryConfirmCancel   ui.Handle
-	restartContinueSent   map[string]int64
+	binaryCopiedUntil   time.Time
+	restartContinueSent map[string]int64
 	binarySettingsScroll  ui.ScrollState
 	binaryDispatchMain    func(func())
 }
@@ -169,16 +167,10 @@ type agentAgyBinUIState struct {
 	agyBinaryLoaded  bool
 	agyBinaryLoading bool
 	agyBinaryReqBusy bool
-	agyConfirmOpen   bool
-	agyConfirmCancel ui.Handle
 	extBinaryLoading bool
-	extConfirmOpen   bool
-	extConfirmCancel ui.Handle
-	extConfirmDriver string
 }
 
 type agentExtCLIBinUIState struct {
-	extMoreExpanded           bool
 	extBinaries               map[string]agentproto.ProviderBinaryState
 	extBinaryLoaded           map[string]bool
 	extBinaryReqBusy          map[string]bool

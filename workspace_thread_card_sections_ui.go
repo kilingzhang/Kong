@@ -144,14 +144,14 @@ func (a *app) renderTDAutomationsSection(c *ui.Context, tc *tdCardRenderCtx, in 
 			}
 			if len(boundSchedTasks) > 0 {
 				now := c.Now()
-				st := &a.settingsDeferred.schedTasks
-				if st.busyTaskKeys == nil {
-					st.busyTaskKeys = make(map[string]bool)
+				st := &a.settings.SchedTasks
+				if st.BusyTaskKeys == nil {
+					st.BusyTaskKeys = make(map[string]bool)
 				}
 				for _, task := range boundSchedTasks {
 					task := task
 					taskKey := schedSrvID + ":" + task.ID
-					busy := st.busyTaskKeys[taskKey]
+					busy := st.BusyTaskKeys[taskKey]
 					dotCol := tones.Tertiary.Alpha(0.55)
 					switch task.LastRunStatus {
 					case agentproto.ScheduledRunStatusRunning:
@@ -161,14 +161,14 @@ func (a *app) renderTDAutomationsSection(c *ui.Context, tc *tdCardRenderCtx, in 
 					case agentproto.ScheduledRunStatusFailed:
 						dotCol = p.Danger
 					}
-					subLine := formatScheduledTaskScheduleLabel(tx, task.Schedule, schedTZ)
+					subLine := kit.FormatScheduledTaskScheduleLabel(tx, task.Schedule, schedTZ)
 					switch {
 					case !task.Enabled:
 						subLine += " · " + tx.SchedTaskStatusPaused()
 					case task.Schedule.Type == agentproto.ScheduleTypeWebhook:
 						subLine += " · " + tx.SchedTaskStatusListening()
 					case task.NextRunAt != "":
-						subLine += " · " + tx.SchedTaskNextRunFmt(formatScheduledRelativeTime(tx, task.NextRunAt, now))
+						subLine += " · " + tx.SchedTaskNextRunFmt(kit.FormatScheduledRelativeTime(tx, task.NextRunAt, now))
 					}
 					ui.Row(c.Key("td-auto-sched-"+blk.ID+"-"+task.ID)).FillWidth().Padding(4, 8).Gap(6).AlignItems(ui.Center).Children(func() {
 						ui.Box(c).Size(7, 7).Radius(3.5).Background(dotCol).Shrink(0)
@@ -202,9 +202,9 @@ func (a *app) renderTDAutomationsSection(c *ui.Context, tc *tdCardRenderCtx, in 
 								kit.WSPlayOutlineIcon.StandardView(c, tones.Secondary)
 							})
 							runBtn.OnClick(func() {
-								st.busyTaskKeys[taskKey] = true
+								st.BusyTaskKeys[taskKey] = true
 								a.runScheduledTaskNowAsync(targetSrv, task.ID, func(_ agentproto.ScheduledTaskRunNowResult, err error) {
-									delete(st.busyTaskKeys, taskKey)
+									delete(st.BusyTaskKeys, taskKey)
 									if err != nil {
 										a.queueErrorToast(err)
 									} else {
@@ -218,9 +218,9 @@ func (a *app) renderTDAutomationsSection(c *ui.Context, tc *tdCardRenderCtx, in 
 							Label(tx.SchedTaskEnableLabelFmt(task.Title)).Disabled(busy)
 						sw.OnChange(func() {
 							next := enabledVal
-							st.busyTaskKeys[taskKey] = true
+							st.BusyTaskKeys[taskKey] = true
 							a.setScheduledTaskEnabledAsync(targetSrv, task.ID, next, func(_ agentproto.ScheduledTask, err error) {
-								delete(st.busyTaskKeys, taskKey)
+								delete(st.BusyTaskKeys, taskKey)
 								if err != nil {
 									a.queueErrorToast(err)
 								}

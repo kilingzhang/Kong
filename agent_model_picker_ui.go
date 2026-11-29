@@ -201,7 +201,7 @@ func (a *app) renderModelPickerRowsFooter(c *ui.Context, fc *modelEffortFrameCtx
 			*st.expanded = !*st.expanded
 		})
 	}
-	if fc.q == "" && isSecondaryOptionalCLIDriver(scope) {
+	if fc.q == "" && kit.IsSecondaryOptionalCLIDriver(scope) {
 		a.ensureExtCLIMaps()
 		loadingKey := a.externalEngineModelsKey(popSID, scope)
 		isLoading := a.agent.binExtB.extModelsLoading[loadingKey]
@@ -503,7 +503,7 @@ func (a *app) renderModelPickerAgentRail(c *ui.Context, fc *modelEffortFrameCtx,
 		BorderWidth(0, 1, 0, 0).BorderColor(surf.PopoverBorder).Children(func() {
 		if props.activeOrchestrationID == "" {
 			backLbl := tx.ComposerPickerBackEffort()
-			if effortShort := agentEffortLabel(tx, fc.shownEffort); effortShort != "" {
+			if effortShort := kit.AgentEffortLabel(tx, fc.shownEffort); effortShort != "" {
 				backLbl = tx.ComposerPickerBackEffortFmt(effortShort)
 			}
 			backBtn := ui.ButtonBase(c.Key("model-back-effort-"+keyID)).
@@ -779,7 +779,7 @@ func (a *app) renderModelEffortPopoverCore(
 				allowUnlisted := !canSwitchEngine || strings.HasPrefix(props.keyID, "profile-") || props.keyID == "sched-task"
 				if !allowUnlisted {
 					inst, known := a.engineInstalledStatusForServer(popSID, effEngine)
-					allowUnlisted = inst || (!known && !isSecondaryOptionalCLIDriver(effEngine))
+					allowUnlisted = inst || (!known && !kit.IsSecondaryOptionalCLIDriver(effEngine))
 				}
 				if allowUnlisted {
 					agents = append(agents, composerAgentSpec{
@@ -874,33 +874,6 @@ func (a *app) renderModelEffortPopoverCore(
 		}
 		a.renderModelPickerDesktopSplit(c, fc, anchor, panel)
 	})
-}
-
-func agentEffortLabel(tx locales.Messages, effort string) string {
-	switch effort {
-	case "none":
-		return tx.AgentEffortNone()
-	case "minimal":
-		return tx.AgentEffortMinimal()
-	case "low":
-		return tx.AgentEffortLow()
-	case "medium":
-		return tx.AgentEffortMedium()
-	case "high":
-		return tx.AgentEffortHigh()
-	case "xhigh":
-		return tx.AgentEffortXHigh()
-	case "max":
-		return tx.AgentEffortMax()
-	case "ultra":
-		return tx.AgentEffortUltra()
-	case "ultrathink":
-		return tx.AgentEffortUltrathink()
-	case "ultracode":
-		return tx.AgentEffortUltracode()
-	default:
-		return effort
-	}
 }
 
 func firstSingleLine(s string) string {

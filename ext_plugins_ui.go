@@ -24,10 +24,9 @@ type extensionUIState struct {
 	busyID             string
 	busyAction         string
 	configureSeq       uint64
-	errText            string
-	errPluginID        string
-	confirmUninstallID string
-	doctorPluginID     string
+	errText        string
+	errPluginID    string
+	doctorPluginID string
 	doctorHealthy      bool
 	doctorChecks       []kongrpc.PluginDoctorCheck
 	mobilePreview      *rightPanelSurface

@@ -701,7 +701,7 @@ func (a *app) renderAgentSchedulerEventCard(c *ui.Context, args agentSchedulerEv
 		case "plan_review":
 			return tx.SchedOrcPhaseReview()
 		case agentproto.ProfileSlotPlanner, agentproto.ProfileSlotExecutor, agentproto.ProfileSlotVerifier, agentproto.ProfileSlotResearcher, agentproto.ProfileSlotInherit:
-			return executionProfileSlotTitle(tx, tok)
+			return kit.ExecutionProfileSlotTitle(tx, tok)
 		default:
 			return tok
 		}

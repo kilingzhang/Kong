@@ -62,19 +62,19 @@ func TestScheduledTasksSettingsFlowAndDeliveries(t *testing.T) {
 	}
 
 	// Fill name and prompt via bound draft fields, scroll to schedule section, toggle Saturday on, submit via button.
-	a.settingsDeferred.schedTasks.editorUI.draft.title = "Morning PR Audit"
-	a.settingsDeferred.schedTasks.editorUI.draft.prompt = "Summarize open pull requests and CI failures."
-	a.settingsDeferred.schedTasks.editorUI.editorScroll.Y = 300
+	a.settings.SchedTasks.EditorUI.Draft.Title = "Morning PR Audit"
+	a.settings.SchedTasks.EditorUI.Draft.Prompt = "Summarize open pull requests and CI failures."
+	a.settings.SchedTasks.EditorUI.EditorScroll.Y = 300
 	tt.Frame()
 	click(t, tt, "Sa")
-	if !a.settingsDeferred.schedTasks.editorUI.draft.weekdays[6] {
+	if !a.settings.SchedTasks.EditorUI.Draft.Weekdays[6] {
 		t.Fatal("expected Saturday toggle to enable day 6")
 	}
 	click(t, tt, "Create task")
 	tt.Frame()
 
-	if a.settingsDeferred.schedTasks.editorUI.editorOpen {
-		t.Fatalf("expected editor dialog to close after create, err=%q", a.settingsDeferred.schedTasks.editorUI.editorErr)
+	if a.settings.SchedTasks.EditorUI.EditorOpen {
+		t.Fatalf("expected editor dialog to close after create, err=%q", a.settings.SchedTasks.EditorUI.EditorErr)
 	}
 	if !tt.HasText("Morning PR Audit") {
 		t.Fatal("expected created task to appear in list")
@@ -136,17 +136,17 @@ func TestScheduledTasksSettingsFlowAndDeliveries(t *testing.T) {
 	if !tt.HasText("Deliveries · Sentry Alerts") || !tt.HasText("Filtered") {
 		t.Fatal("expected Deliveries dialog listing the Filtered delivery")
 	}
-	if len(a.settingsDeferred.schedTasks.delivUI.deliveries) != 1 {
-		t.Fatalf("expected 1 delivery, got %d", len(a.settingsDeferred.schedTasks.delivUI.deliveries))
+	if len(a.settings.SchedTasks.DelivUI.Deliveries) != 1 {
+		t.Fatalf("expected 1 delivery, got %d", len(a.settings.SchedTasks.DelivUI.Deliveries))
 	}
-	click(t, tt, a.settingsDeferred.schedTasks.delivUI.deliveries[0].ID)
+	click(t, tt, a.settings.SchedTasks.DelivUI.Deliveries[0].ID)
 	tt.Frame()
 	if !tt.HasText(`{"env":"staging","event":"panic"}`) {
 		t.Fatal("expected delivery detail view to show request body")
 	}
 	click(t, tt, "Done")
 	tt.Frame()
-	if a.settingsDeferred.schedTasks.delivUI.deliveriesOpen {
+	if a.settings.SchedTasks.DelivUI.DeliveriesOpen {
 		t.Fatal("expected Deliveries dialog to close on Done")
 	}
 
@@ -163,23 +163,23 @@ func TestScheduledTasksSettingsFlowAndDeliveries(t *testing.T) {
 		tt.Frame()
 		savePNG("scheduled-tasks-list-en.png")
 
-		a.openEditScheduledTaskEditor(localServerID, whTask)
+		a.settings.OpenEditScheduledTaskEditor(localServerID, whTask)
 		tt.Frame()
 		savePNG("scheduled-tasks-editor-webhook-en.png")
 
-		a.settingsDeferred.schedTasks.editorUI.editorScroll.Y = 360
+		a.settings.SchedTasks.EditorUI.EditorScroll.Y = 360
 		tt.Frame()
 		savePNG("scheduled-tasks-editor-webhook-scrolled-en.png")
 
-		a.settingsDeferred.schedTasks.editorUI.editorOpen = false
-		a.openScheduledTaskDeliveries(localServerID, whTask)
+		a.settings.SchedTasks.EditorUI.EditorOpen = false
+		a.settings.OpenScheduledTaskDeliveries(localServerID, whTask)
 		tt.Frame()
-		if len(a.settingsDeferred.schedTasks.delivUI.deliveries) > 0 {
-			click(t, tt, a.settingsDeferred.schedTasks.delivUI.deliveries[0].ID)
+		if len(a.settings.SchedTasks.DelivUI.Deliveries) > 0 {
+			click(t, tt, a.settings.SchedTasks.DelivUI.Deliveries[0].ID)
 			tt.Frame()
 		}
 		savePNG("scheduled-tasks-delivery-detail-en.png")
-		a.settingsDeferred.schedTasks.delivUI.deliveriesOpen = false
+		a.settings.SchedTasks.DelivUI.DeliveriesOpen = false
 
 		a.prefs.Interface.Language = "zh-Hans"
 		tt.Frame()
@@ -198,15 +198,15 @@ func TestScheduledTasksSettingsFlowAndDeliveries(t *testing.T) {
 	// 5. Delete Morning PR Audit through confirmation dialog.
 	a.prefs.Interface.Language = "en"
 	tt.Frame()
-	a.settingsDeferred.schedTasks.deleteServerID = localServerID
+	a.settings.SchedTasks.DeleteServerID = localServerID
 	for _, task := range a.scheduledTasksStateForServer(localServerID).tasks {
 		if task.Title == "Morning PR Audit" {
-			a.settingsDeferred.schedTasks.deleteTaskID = task.ID
+			a.settings.SchedTasks.DeleteTaskID = task.ID
 			break
 		}
 	}
-	a.settingsDeferred.schedTasks.deleteTitle = "Morning PR Audit"
-	a.settingsDeferred.schedTasks.deleteOpen = true
+	a.settings.SchedTasks.DeleteTitle = "Morning PR Audit"
+	a.settings.SchedTasks.DeleteOpen = true
 	tt.Frame()
 	if !tt.HasText(`Delete "Morning PR Audit"?`) {
 		t.Fatal("expected delete confirmation dialog")
@@ -594,7 +594,7 @@ func TestScheduledTasksModelSelectPopupScrollsWithinWindow(t *testing.T) {
 	}
 	tt.ClickAt(drillBtn.Bounds.X+drillBtn.Bounds.W/2, drillBtn.Bounds.Y+drillBtn.Bounds.H/2)
 	tt.Frame()
-	if !a.settingsDeferred.schedTasks.editorUI.pickerListOpen {
+	if !a.settings.SchedTasks.EditorUI.PickerListOpen {
 		t.Fatal("expected shared model list stage to open")
 	}
 
@@ -615,8 +615,8 @@ func TestScheduledTasksModelSelectPopupScrollsWithinWindow(t *testing.T) {
 	// Select a model, switch effort to High on the shared RoleSlider, and verify draft updates.
 	click(t, tt, "DeepSeek V4.1 Flash Fast (latest) · Command Code Plan")
 	tt.Frame()
-	if a.settingsDeferred.schedTasks.editorUI.draft.model != "model-05" {
-		t.Fatalf("draft.model = %q, want %q", a.settingsDeferred.schedTasks.editorUI.draft.model, "model-05")
+	if a.settings.SchedTasks.EditorUI.Draft.Model != "model-05" {
+		t.Fatalf("draft.model = %q, want %q", a.settings.SchedTasks.EditorUI.Draft.Model, "model-05")
 	}
 	sliderInfo, ok := tt.AccessByRole(ui.RoleSlider, a.msg().AgentEffortGroupLabel())
 	if !ok {
@@ -626,13 +626,13 @@ func TestScheduledTasksModelSelectPopupScrollsWithinWindow(t *testing.T) {
 	tt.ClickAt(highX, sliderInfo.Bounds.Y+sliderInfo.Bounds.H/2)
 	tt.Advance(450 * time.Millisecond)
 	tt.Frame()
-	if a.settingsDeferred.schedTasks.editorUI.draft.effort != "high" {
-		t.Fatalf("draft.effort = %q, want %q", a.settingsDeferred.schedTasks.editorUI.draft.effort, "high")
+	if a.settings.SchedTasks.EditorUI.Draft.Effort != "high" {
+		t.Fatalf("draft.effort = %q, want %q", a.settings.SchedTasks.EditorUI.Draft.Effort, "high")
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.settingsDeferred.schedTasks.editorUI.pickerOpen || !a.settingsDeferred.schedTasks.editorUI.editorOpen {
-		t.Fatalf("expected Escape to close picker only (pickerOpen=%v editorOpen=%v)", a.settingsDeferred.schedTasks.editorUI.pickerOpen, a.settingsDeferred.schedTasks.editorUI.editorOpen)
+	if a.settings.SchedTasks.EditorUI.PickerOpen || !a.settings.SchedTasks.EditorUI.EditorOpen {
+		t.Fatalf("expected Escape to close picker only (pickerOpen=%v editorOpen=%v)", a.settings.SchedTasks.EditorUI.PickerOpen, a.settings.SchedTasks.EditorUI.EditorOpen)
 	}
 
 	// Verify Permissions uses shared agentSandboxSelect.
@@ -644,8 +644,8 @@ func TestScheduledTasksModelSelectPopupScrollsWithinWindow(t *testing.T) {
 	tt.Frame()
 	click(t, tt, a.msg().AgentSandboxReadOnly())
 	tt.Frame()
-	if a.settingsDeferred.schedTasks.editorUI.draft.runtimeMode != agentproto.RuntimeModeReadOnly {
-		t.Fatalf("draft.runtimeMode = %q, want %q", a.settingsDeferred.schedTasks.editorUI.draft.runtimeMode, agentproto.RuntimeModeReadOnly)
+	if a.settings.SchedTasks.EditorUI.Draft.RuntimeMode != agentproto.RuntimeModeReadOnly {
+		t.Fatalf("draft.runtimeMode = %q, want %q", a.settings.SchedTasks.EditorUI.Draft.RuntimeMode, agentproto.RuntimeModeReadOnly)
 	}
 }
 
@@ -795,8 +795,8 @@ func TestScheduledTaskDeliveriesFilterAndDelete(t *testing.T) {
 	click(t, tt, "Deliveries")
 	tt.Frame()
 
-	if len(a.settingsDeferred.schedTasks.delivUI.deliveries) != 5 {
-		t.Fatalf("expected 5 deliveries, got %d", len(a.settingsDeferred.schedTasks.delivUI.deliveries))
+	if len(a.settings.SchedTasks.DelivUI.Deliveries) != 5 {
+		t.Fatalf("expected 5 deliveries, got %d", len(a.settings.SchedTasks.DelivUI.Deliveries))
 	}
 
 	if renderDir := os.Getenv("KONG_RENDER_DIR"); renderDir != "" {
@@ -826,8 +826,8 @@ func TestScheduledTaskDeliveriesFilterAndDelete(t *testing.T) {
 	}
 	tt.ClickAt(invChip.Bounds.X+invChip.Bounds.W/2, invChip.Bounds.Y+invChip.Bounds.H/2)
 	tt.Frame()
-	if a.settingsDeferred.schedTasks.delivUI.deliveriesFilterOutcome != agentproto.WebhookOutcomeRejectedSignature {
-		t.Fatalf("deliveriesFilterOutcome = %q, want %q", a.settingsDeferred.schedTasks.delivUI.deliveriesFilterOutcome, agentproto.WebhookOutcomeRejectedSignature)
+	if a.settings.SchedTasks.DelivUI.DeliveriesFilterOutcome != agentproto.WebhookOutcomeRejectedSignature {
+		t.Fatalf("deliveriesFilterOutcome = %q, want %q", a.settings.SchedTasks.DelivUI.DeliveriesFilterOutcome, agentproto.WebhookOutcomeRejectedSignature)
 	}
 	if !tt.HasText("GET") || tt.HasText("staging") {
 		t.Fatalf("expected Invalid signature filter to show GET row and hide Filtered staging row")
@@ -857,30 +857,30 @@ func TestScheduledTaskDeliveriesFilterAndDelete(t *testing.T) {
 	}
 	click(t, tt, "Confirm delete")
 	tt.Frame()
-	if len(a.settingsDeferred.schedTasks.delivUI.deliveries) != 4 {
-		t.Fatalf("expected 4 deliveries remaining after deleting GET Invalid signature, got %d", len(a.settingsDeferred.schedTasks.delivUI.deliveries))
+	if len(a.settings.SchedTasks.DelivUI.Deliveries) != 4 {
+		t.Fatalf("expected 4 deliveries remaining after deleting GET Invalid signature, got %d", len(a.settings.SchedTasks.DelivUI.Deliveries))
 	}
 	if !tt.HasText(txEn.SchedTaskDeliveriesFilteredEmpty()) {
 		t.Fatalf("expected filtered empty state after deleting only GET row")
 	}
 	click(t, tt, txEn.SchedTaskDeliveriesResetFilters())
 	tt.Frame()
-	if a.settingsDeferred.schedTasks.deliveriesFilterActive() {
+	if a.settings.SchedTasks.DeliveriesFilterActive() {
 		t.Fatal("expected Reset filters to clear all active filters")
 	}
 
 	// 4. Search filter (including cross-locale query) -> search "签名无效" matches the remaining POST Invalid signature record.
-	a.settingsDeferred.schedTasks.delivUI.deliveriesQuery = "签名无效"
+	a.settings.SchedTasks.DelivUI.DeliveriesQuery = "签名无效"
 	tt.Frame()
 	if !tt.HasText("1 of 4") || !tt.HasText("Delete filtered (1)") {
 		t.Fatalf("expected cross-locale search '签名无效' to match 1 of 4, texts=%v", tt.Texts())
 	}
-	a.settingsDeferred.schedTasks.delivUI.deliveriesQuery = ""
+	a.settings.SchedTasks.DelivUI.DeliveriesQuery = ""
 	tt.Frame()
 
 	// 5. Single-row delete on the Filtered record directly from list.
 	var filtID string
-	for _, d := range a.settingsDeferred.schedTasks.delivUI.deliveries {
+	for _, d := range a.settings.SchedTasks.DelivUI.Deliveries {
 		if d.Outcome == agentproto.WebhookOutcomeFiltered {
 			filtID = d.ID
 			break
@@ -895,10 +895,10 @@ func TestScheduledTaskDeliveriesFilterAndDelete(t *testing.T) {
 	}
 	tt.ClickAt(delRowBtn.Bounds.X+delRowBtn.Bounds.W/2, delRowBtn.Bounds.Y+delRowBtn.Bounds.H/2)
 	tt.Frame()
-	if len(a.settingsDeferred.schedTasks.delivUI.deliveries) != 3 {
-		t.Fatalf("expected 3 deliveries after deleting Filtered row, got %d", len(a.settingsDeferred.schedTasks.delivUI.deliveries))
+	if len(a.settings.SchedTasks.DelivUI.Deliveries) != 3 {
+		t.Fatalf("expected 3 deliveries after deleting Filtered row, got %d", len(a.settings.SchedTasks.DelivUI.Deliveries))
 	}
-	for _, d := range a.settingsDeferred.schedTasks.delivUI.deliveries {
+	for _, d := range a.settings.SchedTasks.DelivUI.Deliveries {
 		if d.ID == filtID {
 			t.Fatalf("deleted Filtered delivery %s still present", filtID)
 		}
@@ -907,7 +907,7 @@ func TestScheduledTaskDeliveriesFilterAndDelete(t *testing.T) {
 	// 6. PendingWindow row delete asks inline confirmation and cancels pending run.
 	pendBtn, ok := tt.AccessByRole(ui.RoleButton, txEn.SchedTaskDeliveryDeleteRowLabelFmt(txEn.SchedTaskOutcomePendingWindow(), "POST"))
 	if !ok {
-		t.Fatal("expected row delete button for PendingWindow delivery")
+		t.Fatalf("expected row delete button for PendingWindow delivery")
 	}
 	tt.ClickAt(pendBtn.Bounds.X+pendBtn.Bounds.W/2, pendBtn.Bounds.Y+pendBtn.Bounds.H/2)
 	tt.Frame()
@@ -916,24 +916,24 @@ func TestScheduledTaskDeliveriesFilterAndDelete(t *testing.T) {
 	}
 	click(t, tt, txEn.SchedTaskDeliveryPendingDeleteBtn())
 	tt.Frame()
-	if len(a.settingsDeferred.schedTasks.delivUI.deliveries) != 2 {
-		t.Fatalf("expected 2 deliveries after deleting PendingWindow row, got %d", len(a.settingsDeferred.schedTasks.delivUI.deliveries))
+	if len(a.settings.SchedTasks.DelivUI.Deliveries) != 2 {
+		t.Fatalf("expected 2 deliveries after deleting PendingWindow row, got %d", len(a.settings.SchedTasks.DelivUI.Deliveries))
 	}
 
 	// 7. Drill into detail view for one delivery and delete from detail view -> returns to list with 1 remaining.
-	targetID := a.settingsDeferred.schedTasks.delivUI.deliveries[0].ID
+	targetID := a.settings.SchedTasks.DelivUI.Deliveries[0].ID
 	click(t, tt, targetID)
 	tt.Frame()
-	if a.settingsDeferred.schedTasks.delivUI.selectedDeliveryID != targetID {
-		t.Fatalf("expected selectedDeliveryID=%q, got %q", targetID, a.settingsDeferred.schedTasks.delivUI.selectedDeliveryID)
+	if a.settings.SchedTasks.DelivUI.SelectedDeliveryID != targetID {
+		t.Fatalf("expected selectedDeliveryID=%q, got %q", targetID, a.settings.SchedTasks.DelivUI.SelectedDeliveryID)
 	}
 	click(t, tt, txEn.SchedTaskDeliveryDeleteBtn())
 	tt.Frame()
-	if a.settingsDeferred.schedTasks.delivUI.selectedDeliveryID != "" {
-		t.Fatalf("expected detail delete to return to list, selectedDeliveryID=%q", a.settingsDeferred.schedTasks.delivUI.selectedDeliveryID)
+	if a.settings.SchedTasks.DelivUI.SelectedDeliveryID != "" {
+		t.Fatalf("expected detail delete to return to list, selectedDeliveryID=%q", a.settings.SchedTasks.DelivUI.SelectedDeliveryID)
 	}
-	if len(a.settingsDeferred.schedTasks.delivUI.deliveries) != 1 {
-		t.Fatalf("expected 1 delivery remaining after detail delete, got %d", len(a.settingsDeferred.schedTasks.delivUI.deliveries))
+	if len(a.settings.SchedTasks.DelivUI.Deliveries) != 1 {
+		t.Fatalf("expected 1 delivery remaining after detail delete, got %d", len(a.settings.SchedTasks.DelivUI.Deliveries))
 	}
 
 	// 8. Live Chinese language switch while Deliveries dialog is open + Clear all confirmation.
@@ -950,8 +950,8 @@ func TestScheduledTaskDeliveriesFilterAndDelete(t *testing.T) {
 	}
 	click(t, tt, txZh.SchedTaskDeliveriesConfirmDeleteBtn())
 	tt.Frame()
-	if len(a.settingsDeferred.schedTasks.delivUI.deliveries) != 0 || !tt.HasText(txZh.SchedTaskDeliveriesEmpty()) {
-		t.Fatalf("expected 0 deliveries and empty text after Clear all, count=%d texts=%v", len(a.settingsDeferred.schedTasks.delivUI.deliveries), tt.Texts())
+	if len(a.settings.SchedTasks.DelivUI.Deliveries) != 0 || !tt.HasText(txZh.SchedTaskDeliveriesEmpty()) {
+		t.Fatalf("expected 0 deliveries and empty text after Clear all, count=%d texts=%v", len(a.settings.SchedTasks.DelivUI.Deliveries), tt.Texts())
 	}
 	_ = strings.TrimSpace
 }

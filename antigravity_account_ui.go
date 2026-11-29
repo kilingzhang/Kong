@@ -33,7 +33,7 @@ func (a *app) favoriteComposerModelRows(
 		}
 		ag, supported := knownAgent[eng]
 		if !supported {
-			if sid != localServerID && isSecondaryOptionalCLIDriver(eng) {
+			if sid != localServerID && kit.IsSecondaryOptionalCLIDriver(eng) {
 				_, _ = a.externalCLIBinaryStateForServer(sid, eng)
 			}
 			continue
@@ -226,7 +226,7 @@ func (a *app) renderRuntimeSetupBanners(
 	if normEngine == agentproto.EngineFake {
 		return
 	}
-	if isSecondaryOptionalCLIDriver(normEngine) {
+	if kit.IsSecondaryOptionalCLIDriver(normEngine) {
 		st, loaded := a.externalCLIBinaryStateForServer(sid, normEngine)
 		if loaded && st.Installed && st.AuthStatus == agentproto.ExternalCLIAuthUnauthenticated {
 			a.renderSecondaryCLIAuthBanner(c, p, tx, sid, normEngine)
@@ -334,14 +334,14 @@ func (a *app) renderSecondaryCLIAuthBanner(c *ui.Context, p kit.Palette, tx loca
 
 func (a *app) renderAntigravityMissingBinaryBanner(c *ui.Context, p kit.Palette, tx locales.Messages) {
 	binSt := a.currentAntigravityBinaryState()
-	active := codexBinaryPhaseActive(binSt.Phase)
+	active := kit.BinaryPhaseActive(binSt.Phase)
 	hasControlBackend := a.hasControlBackendFor(localServerID)
 
 	tone := resolvePillTone("warning", p)
 	msg := tx.AgyStatusMissingBinary()
 	if active {
-		msg = msg + " · " + agyBinStatusSummary(tx, binSt)
-	} else if errMsg := agyBinErrorMessage(tx, binSt); errMsg != "" && binSt.Phase == agentproto.BinaryPhaseFailed {
+		msg = msg + " · " + kit.AgyBinStatusSummary(tx, binSt)
+	} else if errMsg := kit.AgyBinErrorMessage(tx, binSt); errMsg != "" && binSt.Phase == agentproto.BinaryPhaseFailed {
 		msg = errMsg
 	}
 

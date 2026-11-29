@@ -507,11 +507,12 @@ func TestClaudeExecutionProfilesPopoverExtras(t *testing.T) {
 		},
 	})
 
+	a.settings.Navigate(settingsui.CategoryIndex("integrations"))
+	a.settings.Nav.Subpage = "agent_profiles"
 	tt := ui.NewTester(func(c *ui.Context) {
 		p := kit.Colors(c.Theme().Dark)
-		tTheme := c.Theme()
-		_, card, _, _, _, _, _, _ := kit.SettingsSurfacesFor(tTheme)
-		a.executionProfilesSettingsSection(c, p, card)
+		_, card, _, _, _, _, _, _ := kit.SettingsSurfacesFor(c.Theme())
+		a.settings.RenderBody(c, p, card)
 	}, 960, 720)
 	tt.Frame()
 

@@ -12,7 +12,7 @@ import (
 func (a *app) renderSwarmRosterBar(c *ui.Context, args swarmBoardPanelArgs) {
 	t, p, tones, tx, blk, sessID, vb, disableMotion :=
 		args.t, args.p, args.tones, args.tx, args.blk, args.sessID, args.vb, args.disableMotion
-	profiles := a.executionProfilesList()
+	profiles := a.settings.ExecutionProfilesList()
 	ui.Column(c.Key("swarm-roster-"+blk.ID)).FillWidth().Padding(6, 12, 8, 12).Gap(5).Children(func() {
 		for _, member := range vb.Members {
 			m := member

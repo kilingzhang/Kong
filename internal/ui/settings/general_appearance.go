@@ -192,7 +192,7 @@ func (s *Controller) appearanceSettings(c *ui.Context, p kit.Palette, card ui.Co
 		})
 	})
 
-	s.host.RenderThemesSingleStripSection(c, p, card)
+	s.themesSingleStripSection(c, p, card)
 
 	kit.SettingsCardGap(c)
 	kit.SettingsCard(c, card, func() {
@@ -325,7 +325,7 @@ func (s *Controller) appearanceAdvancedSubpage(c *ui.Context, p kit.Palette, car
 	})
 
 	kit.SettingsCardGap(c)
-	s.host.RenderCustomThemesAdvancedCard(c, p, card)
+	s.renderCustomThemesAdvancedCard(c, p, card)
 }
 
 func uiFontChoiceValue(fontFamily string) string {

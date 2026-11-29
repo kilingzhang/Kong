@@ -322,7 +322,7 @@ func (a *app) buildProjectFilterContextMenu(
 	}
 	revealIc := kit.FolderIcon
 	copyPathIc := kit.CopyIcon
-	removeIc := agentTrashIcon
+	removeIc := kit.AgentTrashIcon
 	projMenuItems := []phoneActionSheetItem{{
 		label: tx.AgentNewSession(),
 		icon:  &newSessIc,

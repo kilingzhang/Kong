@@ -457,7 +457,7 @@ func (a *app) renderComposerModelEffortControl(c *ui.Context, args composerModel
 			modelLabel = strings.TrimSpace(defMod.DisplayName)
 		}
 	}
-	effortLabel := agentEffortLabel(tx, shownEffort)
+	effortLabel := kit.AgentEffortLabel(tx, shownEffort)
 	combinedLabel := modelLabel
 	if effortLabel != "" {
 		combinedLabel = modelLabel + " · " + effortLabel

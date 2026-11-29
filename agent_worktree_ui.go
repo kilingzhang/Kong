@@ -668,3 +668,40 @@ func (a *app) renderComposerWorktreeControls(c *ui.Context, args composerWorktre
 		a.renderComposerWorktreeBasePopover(c, baseBtn, args, strat, baseBranch)
 	}
 }
+
+func (a *app) currentWorktreeSettingsForServer(serverID string) agentproto.WorktreeSettings {
+	target := strings.TrimSpace(serverID)
+	if target == "" {
+		target = localServerID
+	}
+	if a.agent.wtPrefsA.worktreeSettingsByServer != nil {
+		if s := a.agent.wtPrefsA.worktreeSettingsByServer[target]; s != nil {
+			return *s
+		}
+	}
+	if target == localServerID && a.agent.wtPrefsA.worktreeSettings != nil {
+		return *a.agent.wtPrefsA.worktreeSettings
+	}
+	return agentproto.DefaultWorktreeSettings()
+}
+
+func (a *app) saveWorktreeSettingsChangeForServer(serverID string, next agentproto.WorktreeSettings) {
+	target := strings.TrimSpace(serverID)
+	if target == "" {
+		target = localServerID
+	}
+	cp := next
+	if a.agent.wtPrefsA.worktreeSettingsByServer == nil {
+		a.agent.wtPrefsA.worktreeSettingsByServer = make(map[string]*agentproto.WorktreeSettings)
+	}
+	a.agent.wtPrefsA.worktreeSettingsByServer[target] = &cp
+	if target == localServerID {
+		localCopy := cp
+		a.agent.wtPrefsA.worktreeSettings = &localCopy
+	}
+	if a.agent.wtPrefsA.worktreeActionHooks != nil && a.agent.wtPrefsA.worktreeActionHooks.onSettingsSaved != nil {
+		a.agent.wtPrefsA.worktreeActionHooks.onSettingsSaved(cp)
+		return
+	}
+	a.agentUpdateWorktreeSettingsForServer(target, cp, nil)
+}

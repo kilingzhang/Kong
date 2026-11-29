@@ -6597,7 +6597,7 @@ func (a *app) agentEffortSelectOptions(tx locales.Messages, modelID string) []ki
 			continue
 		}
 		seen[e] = true
-		lbl := agentEffortLabel(tx, e)
+		lbl := kit.AgentEffortLabel(tx, e)
 		if customLabels != nil {
 			if cl := strings.TrimSpace(customLabels[e]); cl != "" {
 				lbl = cl

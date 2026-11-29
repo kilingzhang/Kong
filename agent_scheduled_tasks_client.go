@@ -379,10 +379,61 @@ func (a *app) openScheduledTasksSettings(serverID, editTaskID string) {
 		st := a.scheduledTasksStateForServer(sid)
 		for _, task := range st.tasks {
 			if task.ID == tid {
-				a.openEditScheduledTaskEditor(sid, task)
+				a.settings.OpenEditScheduledTaskEditor(sid, task)
 				break
 			}
 		}
 	}
 	a.invalidateAllWindows()
+}
+
+func (a *app) projectsOnServer(serverID string) []agentproto.Project {
+	sid := normalizeServerID(serverID)
+	out := make([]agentproto.Project, 0, len(a.agent.index.Projects))
+	for _, proj := range a.agent.index.Projects {
+		if proj.IsCreation() || proj.ArchivedAt != nil {
+			continue
+		}
+		owner, _ := splitServerEntityID(proj.ID)
+		if normalizeServerID(owner) == sid {
+			out = append(out, proj)
+		}
+	}
+	return out
+}
+
+func (a *app) destinationSessionsForProject(serverID, rawProjectID string) []agentproto.Session {
+	qualProjID := qualifyServerEntityID(serverID, rawProjectID)
+	out := make([]agentproto.Session, 0)
+	for _, sess := range a.agent.index.Sessions {
+		if sess.ArchivedAt != nil || sess.IsHiddenChild() || sess.IsCreation() {
+			continue
+		}
+		if sess.ProjectID == qualProjID {
+			out = append(out, sess)
+		}
+	}
+	return out
+}
+
+func (a *app) ensureScheduledTaskModelCatalogsAsync(serverID string) {
+	sid := normalizeServerID(serverID)
+	// Only trigger lazy RPC refreshes when connected to that server's kongd.
+	// Headless tests without a server client seed daemon/model state directly
+	// and must not spawn host CLI probes via localSvc fallback.
+	if !a.hasControlBackendFor(sid) {
+		return
+	}
+	if cxSt, ok := a.codexStatusForServer(sid); !ok || len(cxSt.Models) == 0 {
+		a.refreshCodexStatusForServerAsync(sid)
+	}
+	if agySt, ok := a.antigravityStatusForServer(sid); !ok || !agySt.Account.SignedIn || len(agySt.Models) == 0 {
+		a.refreshAntigravityStatusForServerAsync(sid)
+	}
+	if clSt, ok := a.claudeStatusForServer(sid); !ok || !clSt.Probed || len(clSt.Models) == 0 {
+		a.refreshClaudeStatusForServerAsync(sid, false)
+	}
+	if sid != localServerID {
+		a.refreshExternalCLIBinariesForServerAsync(sid)
+	}
 }

@@ -7,13 +7,14 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/ui/kit"
+	settingsui "kong/internal/ui/settings"
 )
 
 func (a *app) activeAppTheme(dark bool) (prefs.AppTheme, bool) {
-	if a.themeEditorOpen() && a.subsystems.themes.preview && (a.subsystems.themes.draft.Appearance == "dark") == dark {
-		return a.subsystems.themes.draft, true
+	if a.themeEditorOpen() && a.settings.ThemeEditor.Preview && (a.settings.ThemeEditor.Draft.Appearance == "dark") == dark {
+		return a.settings.ThemeEditor.Draft, true
 	}
-	return a.findTheme(selectedThemeID(a.prefs.Themes, dark))
+	return a.findTheme(settingsui.SelectedThemeID(a.prefs.Themes, dark))
 }
 
 func parseTerminalHexOr(raw string, fallback ui.Color) ui.Color {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"github.com/egoist/mygo"
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"time"
 )
 
@@ -140,7 +141,7 @@ func (a *app) ensureModelCatalogForScopeAsync(serverID, scope string) {
 			a.refreshFakeProviderStatusForServerAsync(sid)
 		}
 	default:
-		if isSecondaryOptionalCLIDriver(scope) {
+		if kit.IsSecondaryOptionalCLIDriver(scope) {
 			a.ensureExtCLIMaps()
 			if sid != localServerID && !a.agent.binExtB.extBinariesServerLoaded[sid] {
 				a.refreshExternalCLIBinariesForServerAsync(sid)

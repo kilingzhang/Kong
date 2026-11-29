@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/client/prefs"
 	"kong/internal/ui/kit"
+	settingsui "kong/internal/ui/settings"
 	"math"
 	"strings"
 	"testing"
@@ -22,23 +23,29 @@ func TestEditedThemeDerivedColorsAndDraftIsolation(t *testing.T) {
 	original.ID = "custom-existing"
 	a.prefs.Themes.Custom = []prefs.AppTheme{prefs.CloneTheme(original)}
 	before, _ := json.Marshal(a.prefs.Themes)
-	a.subsystems.themes.draft = prefs.CloneTheme(a.prefs.Themes.Custom[0])
-	a.subsystems.themes.original = prefs.CloneTheme(a.subsystems.themes.draft)
-	a.subsystems.themes.syncColors()
+	a.settings.ThemeEditor.Draft = prefs.CloneTheme(a.prefs.Themes.Custom[0])
+	a.settings.ThemeEditor.Original = prefs.CloneTheme(a.settings.ThemeEditor.Draft)
+	a.settings.ThemeEditor.SyncColors()
 	for index, hex := range map[int]string{0: "#112233", 1: "#ddeeff", 2: "#445566", 4: "#123456", 6: "#ff0000", 21: "#999999"} {
-		a.subsystems.themes.colorText[index] = hex
-		a.themeColorChanged(index)
+		a.settings.ThemeEditor.ColorText[index] = hex
+		a.settings.ThemeColorChanged(index)
 	}
-	draft := a.subsystems.themes.draft
+	draft := a.settings.ThemeEditor.Draft
 	if len(draft.Semantic) != 73 || len(draft.CSSVariables) != 73 || len(draft.DisplayP3Variables) != 73 || len(draft.Source.DisplayP3) != 7 || len(draft.Palette) != 256 {
 		t.Fatal("derived schema incomplete")
 	}
-	for _, token := range themeDerivedTokens {
-		if _, ok := draft.Semantic[token.semantic]; !ok {
-			t.Fatal(token.semantic)
+	for _, pair := range [][2]string{
+		{"background", "--super-bg"},
+		{"content", "--super-text"},
+		{"accent", "--super-accent"},
+		{"selection", "--super-selection"},
+		{"terminalAnsi0", "--super-tt-0"},
+	} {
+		if _, ok := draft.Semantic[pair[0]]; !ok {
+			t.Fatal(pair[0])
 		}
-		if draft.DisplayP3Variables[token.css] == "" {
-			t.Fatal(token.css)
+		if draft.DisplayP3Variables[pair[1]] == "" {
+			t.Fatal(pair[1])
 		}
 	}
 	if got := themeCSSColor(draft, "--super-bg", ui.Color{}); got != ui.Hex("#112233") {
@@ -57,13 +64,13 @@ func TestEditedThemeDerivedColorsAndDraftIsolation(t *testing.T) {
 	if string(before) != string(after) {
 		t.Fatal("draft mutation leaked into preferences before Save")
 	}
-	originalJSON, _ := json.Marshal(a.subsystems.themes.original)
+	originalJSON, _ := json.Marshal(a.settings.ThemeEditor.Original)
 	prefsJSON, _ := json.Marshal(a.prefs.Themes.Custom[0])
 	if string(originalJSON) != string(prefsJSON) {
 		t.Fatal("original changed")
 	}
-	a.subsystems.themes.draft = prefs.CloneTheme(a.subsystems.themes.original)
-	a.subsystems.themes.syncColors()
+	a.settings.ThemeEditor.Draft = prefs.CloneTheme(a.settings.ThemeEditor.Original)
+	a.settings.ThemeEditor.SyncColors()
 	after, _ = json.Marshal(a.prefs.Themes)
 	if string(before) != string(after) {
 		t.Fatal("discarding draft changed preferences")
@@ -80,16 +87,16 @@ func TestManualPaletteRetainsExtendedColors(t *testing.T) {
 	t.Parallel()
 	a := newApp()
 	theme, _ := a.findTheme("sample-light")
-	a.subsystems.themes.draft = prefs.CloneTheme(theme)
-	a.subsystems.themes.draft.Source.PaletteGenerate = false
-	a.subsystems.themes.syncColors()
-	extended := a.subsystems.themes.draft.Palette[100]
-	a.subsystems.themes.colorText[6] = "#abcdef"
-	a.themeColorChanged(6)
-	if a.subsystems.themes.draft.Palette[100] != extended {
+	a.settings.ThemeEditor.Draft = prefs.CloneTheme(theme)
+	a.settings.ThemeEditor.Draft.Source.PaletteGenerate = false
+	a.settings.ThemeEditor.SyncColors()
+	extended := a.settings.ThemeEditor.Draft.Palette[100]
+	a.settings.ThemeEditor.ColorText[6] = "#abcdef"
+	a.settings.ThemeColorChanged(6)
+	if a.settings.ThemeEditor.Draft.Palette[100] != extended {
 		t.Fatal("disabled generation changed extended colors")
 	}
-	c := a.subsystems.themes.draft.Palette[0]
+	c := a.settings.ThemeEditor.Draft.Palette[0]
 	if math.Abs(c.Red-float64(0xab)/255) > .000001 {
 		t.Fatal("standard ANSI palette was stale")
 	}
@@ -126,7 +133,7 @@ func TestImportedThemeDerivedColorsAndP3Conversion(t *testing.T) {
 			t.Fatal("invalid import silently accepted")
 		}
 	}
-	if !strings.Contains(themeP3CSS(ui.RGBA(255, 0, 0, .5)), " / ") {
+	if !strings.Contains(settingsui.ThemeP3CSS(ui.RGBA(255, 0, 0, .5)), " / ") {
 		t.Fatal("P3 alpha lost")
 	}
 }

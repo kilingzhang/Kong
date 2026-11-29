@@ -237,7 +237,7 @@ func (a *app) bindModelEffortShortcuts(c *ui.Context, fc *modelEffortFrameCtx) {
 func (a *app) renderModelEffortFastControl(c *ui.Context, fc *modelEffortFrameCtx, btnSize float32, canFast, fastCooldown, isFast bool) {
 	p, tones, surf, tx := fc.p, fc.tones, fc.surf, fc.tx
 	caps := a.providerCapabilitiesForServer(fc.popSID, fc.effEngine)
-	if !caps.SupportsFastMode || isSecondaryOptionalCLIDriver(fc.effEngine) {
+	if !caps.SupportsFastMode || kit.IsSecondaryOptionalCLIDriver(fc.effEngine) {
 		if !fc.sheet {
 			ui.Box(c).Size(btnSize, btnSize).Shrink(0)
 		}
@@ -511,7 +511,7 @@ func (a *app) renderModelEffortSection(c *ui.Context, fc *modelEffortFrameCtx, a
 
 			ui.Column(c.Key("effort-title-col-" + keyID)).Grow(1).MinWidth(0).
 				AlignItems(ui.Center).Gap(2).Children(func() {
-				activeLabel := agentEffortLabel(tx, fc.shownEffort)
+				activeLabel := kit.AgentEffortLabel(tx, fc.shownEffort)
 				if activeIdx >= 0 && activeIdx < len(effortOpts) {
 					activeLabel = effortOpts[activeIdx].Label
 				}

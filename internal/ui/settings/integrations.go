@@ -29,23 +29,23 @@ func (s *Controller) agentsSettings(c *ui.Context, p kit.Palette, card ui.Color)
 	}
 	switch s.Nav.Subpage {
 	case "agent_codex":
-		s.host.RenderCLIRuntimeSingleSubpage(c, p, card, agentproto.EngineCodex)
+		s.cliRuntimeSingleSubpage(c, p, card, agentproto.EngineCodex)
 		return
 	case "agent_claude":
-		s.host.RenderCLIRuntimeSingleSubpage(c, p, card, agentproto.EngineClaude)
+		s.cliRuntimeSingleSubpage(c, p, card, agentproto.EngineClaude)
 		s.host.RenderClaudeAccountMainSection(c, p, card)
 		s.host.RenderClaudeAccountAdvancedSection(c, p, card)
 		return
 	case "agent_antigravity":
-		s.host.RenderCLIRuntimeSingleSubpage(c, p, card, agentproto.EngineAntigravity)
+		s.cliRuntimeSingleSubpage(c, p, card, agentproto.EngineAntigravity)
 		s.host.RenderAntigravityAccountSettingsSection(c, p, card)
 		return
 	case "agent_profiles":
-		s.host.RenderExecutionProfilesSettingsSection(c, p, card, true)
+		s.executionProfilesSettingsSection(c, p, card, true)
 		return
 	}
 
-	s.host.RenderCLIRuntimesMainSection(c, p, card)
+	s.cliRuntimesMainSection(c, p, card)
 
 	kit.SettingsHeading(c, p, tx.AgentsOrchestrationHeading())
 	kit.SettingsCard(c, card, func() {
@@ -53,7 +53,7 @@ func (s *Controller) agentsSettings(c *ui.Context, p kit.Palette, card ui.Color)
 			s.NavigateSubpage("agent_profiles")
 		})
 		kit.SettingsRule(c, p)
-		s.host.RenderCLIRuntimesUpdatePolicyRow(c, p)
+		s.cliRuntimesUpdatePolicyRow(c, p)
 	})
 }
 
@@ -122,7 +122,7 @@ func (s *Controller) toolsSettings(c *ui.Context, p kit.Palette, card ui.Color) 
 	switch s.Nav.Subpage {
 	case "plugin_artideck":
 		if hasRemoteOrDesktop {
-			s.host.RenderArtideckPluginSubpage(c, p, card)
+			s.artideckPluginSubpage(c, p, card)
 			return
 		}
 	case "plugin_translation":
@@ -143,15 +143,15 @@ func (s *Controller) toolsSettings(c *ui.Context, p kit.Palette, card ui.Color) 
 			return
 		}
 	case "terminal":
-		s.host.RenderTerminalMainSection(c, p, card, true)
-		s.host.RenderTerminalAdvancedSection(c, p, card, false)
+		s.terminalMainSection(c, p, card, true)
+		s.terminalAdvancedSection(c, p, card, false)
 		return
 	}
 
 	kit.SettingsHeading(c, p, tx.ExtPluginsHeading(), true)
 	kit.SettingsCard(c, card, func() {
 		if hasRemoteOrDesktop {
-			s.host.RenderExtensionBundlesSummaryRows(c, p)
+			s.extensionBundlesSummaryRows(c, p)
 			kit.SettingsRule(c, p)
 			s.host.RenderMobileDevicesSummaryRow(c, p)
 		} else {
@@ -162,11 +162,11 @@ func (s *Controller) toolsSettings(c *ui.Context, p kit.Palette, card ui.Color) 
 	kit.SettingsHeading(c, p, tx.ToolsCLITerminalHeading())
 	kit.SettingsCard(c, card, func() {
 		if hasRemoteOrDesktop {
-			if s.host.RenderKongCLISettingsRow(c, p) {
+			if s.kongCLISettingsRow(c, p) {
 				kit.SettingsRule(c, p)
 			}
 		}
-		kit.SettingsDrillRow(c, "tools-open-terminal", p, tx.CatTerminal(), "", s.host.TerminalSummaryText(tx), func() {
+		kit.SettingsDrillRow(c, "tools-open-terminal", p, tx.CatTerminal(), "", s.terminalSummaryText(tx), func() {
 			s.NavigateSubpage("terminal")
 		})
 	})

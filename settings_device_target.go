@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"kong/internal/agentproto"
+	"kong/internal/client/prefs"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/transport/p2p"
@@ -428,27 +429,7 @@ func (a *app) selectSettingsTargetDevice(targetID string) {
 	}
 	a.settings.Scope.TargetServerID = targetID
 	a.settings.Scope.HeaderTargetMenuOpen = false
-	a.settingsDeferred.profiles.closePicker()
-	a.settingsDeferred.schedTasks.filterProjectID = ""
-	a.settingsDeferred.schedTasks.closePicker()
-	a.settingsDeferred.schedTasks.editorUI.editorOpen = false
-	a.settingsDeferred.schedTasks.editorUI.editorSaving = false
-	a.settingsDeferred.schedTasks.editorUI.editorSaveSeq++
-	a.settingsDeferred.schedTasks.delivUI.deliveriesOpen = false
-	a.settingsDeferred.schedTasks.delivUI.deliveriesLoading = false
-	a.settingsDeferred.schedTasks.delivUI.deliveriesDeleting = false
-	a.settingsDeferred.schedTasks.delivUI.deliveriesConfirmClear = false
-	a.settingsDeferred.schedTasks.delivUI.deliveriesConfirmDeleteID = ""
-	a.settingsDeferred.schedTasks.delivUI.deliveriesActionErr = ""
-	a.settingsDeferred.schedTasks.delivUI.deliveriesReqSeq++
-	a.settingsDeferred.schedTasks.deleteOpen = false
-	a.settingsDeferred.schedTasks.rotateOpen = false
 	a.settings.ClearTransientDialogs()
-	a.agent.binCodex.binaryConfirmOpen = false
-	a.agent.binExtA.agyConfirmOpen = false
-	a.agent.binExtA.extConfirmOpen = false
-	a.agent.binExtA.extConfirmDriver = ""
-	a.subsystems.extUI.confirmUninstallID = ""
 	a.cancelShortcutRecording()
 	if targetID != localServerID && a.settings.Nav.Subpage == "creative_workshop" {
 		a.settings.Nav.Subpage = ""
@@ -780,4 +761,73 @@ func (a *app) refreshRemoteDeviceIntegrationsAsync(serverID string, force bool) 
 		a.refreshClaudeStatusForServerAsync(serverID, force)
 	}
 	a.refreshAntigravityStatusForServerAsync(serverID)
+}
+
+func (a *app) resetAllSettingsForTarget(target string, now time.Time) {
+	target = normalizeServerID(target)
+	customThemes := a.prefs.Themes.Custom
+	onboarded := a.prefs.Interface.OnboardingCompleted
+	skippedVersion := a.prefs.Updates.SkippedVersion
+	lastCheckedAt := a.prefs.Updates.LastCheckedAt
+	lastProjectID := a.prefs.Composer.LastProjectID
+	projectSelections := a.prefs.Composer.Projects
+	lastReportedCrashKey := a.prefs.Developer.LastReportedCrashKey
+	integrationsChanged := a.prefs.Integrations != prefs.DefaultIntegrationPreferences()
+
+	a.prefs = prefs.Default()
+	a.prefs.Network.RelaySource = prefs.RelaySourceOff
+	a.prefs.Network.RelayURL = ""
+	a.prefs.Themes.Custom = customThemes
+	a.prefs.Interface.OnboardingCompleted = onboarded
+	a.prefs.Updates.SkippedVersion = skippedVersion
+	a.prefs.Updates.LastCheckedAt = lastCheckedAt
+	a.prefs.Composer.LastProjectID = lastProjectID
+	a.prefs.Composer.Projects = projectSelections
+	a.prefs.Developer.LastReportedCrashKey = lastReportedCrashKey
+
+	a.material = a.prefs.Interface.Material
+	a.density = a.prefs.Interface.Density
+	a.paneStyle = 1 - a.density
+	a.motion = a.prefs.Interface.Motion
+	a.sidebarWidth = a.prefs.Interface.SidebarWidth
+
+	a.setLanguage(a.prefs.Interface.Language)
+	a.cancelShortcutRecording()
+	a.updateAppIcon()
+	a.syncShortcutMenu()
+	if target != localServerID {
+		a.resetRemoteRuntimePolicies(target)
+		a.settings.ResetConfirm.DoneTarget = target
+		a.settings.ResetConfirm.DoneUntil = now.Add(2400 * time.Millisecond)
+		a.invalidateAllWindows()
+		return
+	}
+	if nc, hasNC := a.nodeConfigFor(localServerID); hasNC && len(nc.Integrations.FavoriteModels) > 0 {
+		nc.Integrations.FavoriteModels = nil
+		a.storeNodeConfig(localServerID, nc)
+		if a.persistSettings && a.gateway() != nil {
+			a.pushNodeConfigToGatewayAsync(localServerID, nc, nil, false, nil)
+		}
+	}
+	if integrationsChanged && a.hasControlBackendFor(localServerID) {
+		a.configureCodexBinaryConfig(agentproto.ProviderBinaryConfig{
+			Mode:               agentproto.BinaryModeAuto,
+			Channel:            agentproto.BinaryChannelStable,
+			UpdatePolicy:       agentproto.BinaryUpdatePolicyCheck,
+			CheckIntervalHours: agentproto.DefaultBinaryCheckIntervalHours,
+		})
+		a.configureAntigravityBinaryConfig(agentproto.ProviderBinaryConfig{
+			Mode:               agentproto.BinaryModeAuto,
+			Channel:            agentproto.BinaryChannelStable,
+			UpdatePolicy:       agentproto.BinaryUpdatePolicyCheck,
+			CheckIntervalHours: agentproto.DefaultBinaryCheckIntervalHours,
+		})
+		a.configureExternalCLISharedPolicy(agentproto.BinaryUpdatePolicyCheck, agentproto.DefaultBinaryCheckIntervalHours)
+	}
+	a.syncAgentExperimentalSettings()
+	a.syncAgentArchivePolicySettings()
+	a.syncRelaySelectionIfNeeded()
+	a.settings.ResetConfirm.DoneTarget = localServerID
+	a.settings.ResetConfirm.DoneUntil = now.Add(2400 * time.Millisecond)
+	a.invalidateAllWindows()
 }

@@ -501,14 +501,14 @@ func TestWindowSupportsFullScreen(t *testing.T) {
 	a := newApp()
 	a.win = &mygo.Window{}
 	a.winLifecycle.settingsWin = &mygo.Window{}
-	a.subsystems.themes.editor = &mygo.Window{}
+	a.settings.ThemeEditor.Editor = &mygo.Window{}
 	if !a.windowSupportsFullScreen(a.win) {
 		t.Fatal("main window should support fullscreen")
 	}
 	if a.windowSupportsFullScreen(a.winLifecycle.settingsWin) {
 		t.Fatal("settings window must not support fullscreen")
 	}
-	if a.windowSupportsFullScreen(a.subsystems.themes.editor) {
+	if a.windowSupportsFullScreen(a.settings.ThemeEditor.Editor) {
 		t.Fatal("modal theme editor must not support fullscreen")
 	}
 	if a.windowSupportsFullScreen(nil) {

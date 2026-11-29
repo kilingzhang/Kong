@@ -269,7 +269,7 @@ func (a *app) triggerSwarmMemberKill(sessionID, name string) {
 func (a *app) triggerSwarmMemberModel(sessionID, name, profileID string) {
 	sv := a.agent.ensureSessionView(sessionID)
 	var picked agentproto.ExecutionProfile
-	for _, prof := range a.executionProfilesList() {
+	for _, prof := range a.settings.ExecutionProfilesList() {
 		if prof.ID == profileID {
 			picked = prof
 			break

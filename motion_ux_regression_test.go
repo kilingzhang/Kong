@@ -98,15 +98,10 @@ func TestDesktopInteractivePressScaleAnimatesAndSettlesIdle(t *testing.T) {
 func TestRemoteTerminalSettingsUsesTargetTerminalConfig(t *testing.T) {
 	local := prefs.TerminalPreferences{FontFamily: "SF Mono", FontSize: 13, LineHeight: 1.15}
 	remote := prefs.TerminalPreferences{FontFamily: "JetBrains Mono", FontSize: 16, LineHeight: 1.4, FontThicken: true}
-	if got := terminalFontChoiceValueFor(remote.FontFamily); got != "JetBrains Mono" {
-		t.Fatalf("expected JetBrains Mono for remote font, got %q", got)
-	}
-	if got := terminalFontChoiceValueFor(local.FontFamily); got != "SF Mono" {
-		t.Fatalf("expected SF Mono for local font, got %q", got)
-	}
+	lf := terminalFontFromConfig(local)
 	rf := terminalFontFromConfig(remote)
-	if rf.Family != "JetBrains Mono" || rf.Size != 16 || !rf.Thicken {
-		t.Fatalf("unexpected remote terminal font config: %+v", rf)
+	if lf.Family != "SF Mono" || rf.Family != "JetBrains Mono" || rf.Size != 16 || !rf.Thicken {
+		t.Fatalf("unexpected terminal font configs: local=%+v remote=%+v", lf, rf)
 	}
 }
 

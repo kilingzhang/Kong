@@ -66,11 +66,11 @@ func TestGalacticPixelDefaultThemesAndAccents(t *testing.T) {
 	a := newApp()
 	a.prefs.Themes.LightID = "galactic-pixel-light"
 	a.prefs.Themes.DarkID = "galactic-pixel-dark"
-	if got := selectedThemeID(a.prefs.Themes, false); got != "starlight-mist" {
-		t.Fatalf("selectedThemeID(light) with legacy pref = %q, want starlight-mist", got)
+	if got := settingsui.SelectedThemeID(a.prefs.Themes, false); got != "starlight-mist" {
+		t.Fatalf("SelectedThemeID(light) with legacy pref = %q, want starlight-mist", got)
 	}
-	if got := selectedThemeID(a.prefs.Themes, true); got != "obsidian-dusk" {
-		t.Fatalf("selectedThemeID(dark) with legacy pref = %q, want obsidian-dusk", got)
+	if got := settingsui.SelectedThemeID(a.prefs.Themes, true); got != "obsidian-dusk" {
+		t.Fatalf("SelectedThemeID(dark) with legacy pref = %q, want obsidian-dusk", got)
 	}
 	if lt, ok := a.findTheme("galactic-pixel-light"); !ok || lt.ID != "starlight-mist" {
 		t.Fatalf("findTheme(galactic-pixel-light) = (%q, %v), want (starlight-mist, true)", lt.ID, ok)

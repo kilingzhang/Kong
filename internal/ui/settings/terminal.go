@@ -1,22 +1,23 @@
-package main
+package settings
 
 import (
-	"kong/internal/client/prefs"
 	"runtime"
 	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/client/prefs"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
-func (a *app) terminalSummaryText(tx locales.Messages) string {
-	target := a.effectiveSettingsTarget()
-	nc, _ := a.nodeConfigFor(target)
+func (s *Controller) terminalSummaryText(tx locales.Messages) string {
+	target := s.host.EffectiveSettingsTarget()
+	prefDoc := s.host.Prefs()
+	nc, _ := s.host.NodeConfigFor(target)
 	shellMode := nc.Terminal.ShellMode
-	if shellMode == "" && target == localServerID {
-		shellMode = a.prefs.Terminal.ShellMode
+	if shellMode == "" && target == kit.LocalServerID {
+		shellMode = prefDoc.Terminal.ShellMode
 	}
 	shellLabel := tx.FollowSystem()
 	switch shellMode {
@@ -31,36 +32,29 @@ func (a *app) terminalSummaryText(tx locales.Messages) string {
 	case "custom":
 		shellLabel = tx.TerminalShellCustom()
 	}
-	fontSize := a.prefs.Terminal.FontSize
+	fontSize := prefDoc.Terminal.FontSize
 	if fontSize <= 0 {
 		fontSize = 13
 	}
 	return shellLabel + " · " + strconv.FormatFloat(fontSize, 'f', -1, 64) + "pt"
 }
 
-func (a *app) terminalMainSection(c *ui.Context, p kit.Palette, card ui.Color, first bool) {
-	tx := a.tx(c)
-	target := a.effectiveSettingsTarget()
-	nc, _ := a.nodeConfigFor(target)
+func (s *Controller) terminalMainSection(c *ui.Context, p kit.Palette, card ui.Color, first bool) {
+	tx := s.host.Tx(c)
+	target := s.host.EffectiveSettingsTarget()
+	prefDoc := s.host.Prefs()
+	nc, _ := s.host.NodeConfigFor(target)
 	shellMode := nc.Terminal.ShellMode
 	customShell := nc.Terminal.CustomShell
-	if shellMode == "" && target == localServerID {
-		shellMode = a.prefs.Terminal.ShellMode
-		customShell = a.prefs.Terminal.CustomShell
+	if shellMode == "" && target == kit.LocalServerID {
+		shellMode = prefDoc.Terminal.ShellMode
+		customShell = prefDoc.Terminal.CustomShell
 	}
 	if shellMode == "" {
 		shellMode = "system"
 	}
 	saveShell := func() {
-		next, _ := a.nodeConfigFor(target)
-		next.Terminal.ShellMode = shellMode
-		next.Terminal.CustomShell = customShell
-		a.storeNodeConfig(target, next)
-		if target == localServerID {
-			a.prefs.Terminal.ShellMode = shellMode
-			a.prefs.Terminal.CustomShell = customShell
-		}
-		a.pushNodeConfigToGatewayAsync(target, next, nil, false, nil)
+		s.host.SaveTerminalNodeShell(target, shellMode, customShell)
 	}
 
 	if !first {
@@ -74,7 +68,7 @@ func (a *app) terminalMainSection(c *ui.Context, p kit.Palette, card ui.Color, f
 			{Value: "custom", Label: tx.TerminalShellCustom()},
 		}
 		customPlaceholder := "/opt/homebrew/bin/fish -l"
-		if a.targetNodeCapabilities(target).OS == "windows" {
+		if s.host.TargetNodeOS(target) == "windows" {
 			shellOpts = []kit.SelectOption{
 				{Value: "system", Label: tx.FollowSystem()},
 				{Value: "powershell", Label: "PowerShell"},
@@ -97,15 +91,16 @@ func (a *app) terminalMainSection(c *ui.Context, p kit.Palette, card ui.Color, f
 	})
 }
 
-func (a *app) terminalAdvancedSection(c *ui.Context, p kit.Palette, card ui.Color, first bool) {
-	tx := a.tx(c)
-	prefs := &a.prefs
-	tp := &prefs.Terminal
-	cursorSeg := &a.term.settingsCursor
-	onChange := a.preferencesChanged
+func (s *Controller) terminalAdvancedSection(c *ui.Context, p kit.Palette, card ui.Color, first bool) {
+	tx := s.host.Tx(c)
+	prefDoc := s.host.Prefs()
+	tp := &prefDoc.Terminal
+	_, _, _, mMotion, _ := s.host.AppearanceMirrors()
+	cursorSeg := &s.TerminalCursorSeg
+	onChange := s.host.PreferencesChanged
 
 	kit.SettingsHeading(c, p, tx.ToolsTerminalAdvancedHeading(), first)
-	a.terminalSettingsPreviewCardInline(c, p, card, tx, tp)
+	s.renderTerminalSettingsPreview(c, p, card, tx, tp, false)
 	kit.SettingsCardGap(c)
 	kit.SettingsCard(c, card, func() {
 		fontChoice := terminalFontChoiceValueFor(tp.FontFamily)
@@ -168,7 +163,7 @@ func (a *app) terminalAdvancedSection(c *ui.Context, p kit.Palette, card ui.Colo
 			*cursorSeg = 2
 		}
 		kit.SettingsRow(c, p, tx.TerminalCursor(), tx.TerminalCursorDesc(), func() {
-			kit.SettingsSegmented(c, c.Key("term-cursor-style"), kit.MotionMode(a.motion), cursorSeg,
+			kit.SettingsSegmented(c, c.Key("term-cursor-style"), kit.MotionMode(*mMotion), cursorSeg,
 				tx.TerminalCursorBlock(), tx.TerminalCursorBar(), tx.TerminalCursorUnderline()).
 				Label(tx.TerminalCursor()).MinWidth(270).
 				OnChange(func() {
@@ -184,21 +179,21 @@ func (a *app) terminalAdvancedSection(c *ui.Context, p kit.Palette, card ui.Colo
 				})
 		})
 		kit.SettingsRule(c, p)
-		a.settings.SwitchSetting(c, p, "term-cursor-blink", tx.TerminalCursorBlink(), tx.TerminalCursorBlinkDesc(), &tp.CursorBlink)
+		s.SwitchSetting(c, p, "term-cursor-blink", tx.TerminalCursorBlink(), tx.TerminalCursorBlinkDesc(), &tp.CursorBlink)
 		kit.SettingsRule(c, p)
-		a.settings.SelectSetting(c, p, "term-exit-behavior", tx.TerminalExitBehavior(), &tp.ExitBehavior, []kit.SelectOption{
+		s.SelectSetting(c, p, "term-exit-behavior", tx.TerminalExitBehavior(), &tp.ExitBehavior, []kit.SelectOption{
 			{Value: "keep", Label: tx.TerminalExitKeep()},
 			{Value: "close-clean", Label: tx.TerminalExitCloseClean()},
 			{Value: "close-always", Label: tx.TerminalExitCloseAlways()},
 		})
 		if runtime.GOOS == "darwin" {
 			kit.SettingsRule(c, p)
-			a.settings.SwitchSetting(c, p, "term-option-alt", tx.TerminalOptionAsAlt(), tx.TerminalOptionAsAltDesc(), &tp.OptionAsAlt)
+			s.SwitchSetting(c, p, "term-option-alt", tx.TerminalOptionAsAlt(), tx.TerminalOptionAsAltDesc(), &tp.OptionAsAlt)
 		}
 		kit.SettingsRule(c, p)
-		a.settings.SwitchSetting(c, p, "term-copy-select", tx.TerminalCopyOnSelect(), tx.TerminalCopyOnSelectDesc(), &tp.CopyOnSelect)
+		s.SwitchSetting(c, p, "term-copy-select", tx.TerminalCopyOnSelect(), tx.TerminalCopyOnSelectDesc(), &tp.CopyOnSelect)
 		kit.SettingsRule(c, p)
-		a.settings.SelectSetting(c, p, "term-right-click", tx.TerminalRightClick(), &tp.RightClick, []kit.SelectOption{
+		s.SelectSetting(c, p, "term-right-click", tx.TerminalRightClick(), &tp.RightClick, []kit.SelectOption{
 			{Value: "menu", Label: tx.TerminalRightClickMenu()},
 			{Value: "copy-or-paste", Label: tx.TerminalRightClickCopyOrPaste()},
 			{Value: "paste", Label: tx.TerminalRightClickPaste()},
@@ -209,10 +204,6 @@ func (a *app) terminalAdvancedSection(c *ui.Context, p kit.Palette, card ui.Colo
 				Width(104).Label(tx.TerminalScrollbackMB()).OnChange(onChange)
 		})
 	})
-}
-
-func (a *app) terminalSettingsPreviewCardInline(c *ui.Context, p kit.Palette, card ui.Color, tx locales.Messages, tp *prefs.TerminalPreferences) {
-	a.renderTerminalSettingsPreview(c, p, card, tx, tp, false)
 }
 
 func terminalFontChoiceValueFor(fontFamily string) string {
@@ -246,29 +237,23 @@ func terminalFontChoiceValueFor(fontFamily string) string {
 	}
 }
 
-func (a *app) renderTerminalSettingsPreview(c *ui.Context, p kit.Palette, _ ui.Color, tx locales.Messages, tp *prefs.TerminalPreferences, sticky bool) {
-	light, dark := a.resolvedTerminalThemes()
-	shellDark := a.resolvedShellDark(a.settings.TargetPreviewDark(c))
-	th := light
-	if shellDark {
-		th = dark
-	}
+func (s *Controller) renderTerminalSettingsPreview(c *ui.Context, _ kit.Palette, _ ui.Color, tx locales.Messages, tp *prefs.TerminalPreferences, sticky bool) {
 	if tp == nil {
-		tp = &a.prefs.Terminal
+		tp = &s.host.Prefs().Terminal
 	}
-	f := terminalFontFromConfig(*tp)
-	family := f.Family
+	th := s.host.TerminalPreviewTheme(c, tp, s.TargetPreviewDark(c))
+	family := th.FontFamily
 	if family == "" {
 		family = "monospace"
 	}
 	weight := 400
-	if f.Thicken {
+	if th.Thicken {
 		weight = 500
 	}
-	lineH := max(float32(16), f.Size*f.LineHeight)
+	lineH := max(float32(16), th.FontSize*th.LineHeight)
 
 	bg := th.Background
-	if a.terminalTransparentFromPrefs() {
+	if th.Transparent {
 		bg = bg.Alpha(0.78)
 	}
 
@@ -291,7 +276,7 @@ func (a *app) renderTerminalSettingsPreview(c *ui.Context, p kit.Palette, _ ui.C
 			kit.TerminalIcon.StandardView(c, th.Foreground.Alpha(0.7)).Shrink(0)
 			ui.Text(c, tx.TerminalPreviewTitle()).FontSize(11.5).FontWeight(500).TextColor(th.Foreground.Alpha(0.7)).Grow(1).SingleLine()
 			themeMode := tx.SchemeLight()
-			if shellDark {
+			if th.ShellDark {
 				themeMode = tx.SchemeDark()
 			}
 			ui.Text(c, themeMode).FontSize(11).TextColor(th.Foreground.Alpha(0.55)).SingleLine().Shrink(0)
@@ -299,27 +284,27 @@ func (a *app) renderTerminalSettingsPreview(c *ui.Context, p kit.Palette, _ ui.C
 
 		ui.Column(c).FillWidth().Gap(3).Children(func() {
 			ui.Row(c).FillWidth().Height(lineH).AlignItems(ui.Center).Gap(6).Children(func() {
-				ui.Text(c, "~/Kong").Font(family).FontSize(f.Size).FontWeight(weight).TextColor(th.Palette[4]).SingleLine()
-				ui.Text(c, "❯").Font(family).FontSize(f.Size).FontWeight(weight).TextColor(th.Palette[2]).SingleLine()
-				ui.Text(c, "go test ./...").Font(family).FontSize(f.Size).FontWeight(weight).TextColor(th.Foreground).SingleLine()
+				ui.Text(c, "~/Kong").Font(family).FontSize(th.FontSize).FontWeight(weight).TextColor(th.Palette[4]).SingleLine()
+				ui.Text(c, "❯").Font(family).FontSize(th.FontSize).FontWeight(weight).TextColor(th.Palette[2]).SingleLine()
+				ui.Text(c, "go test ./...").Font(family).FontSize(th.FontSize).FontWeight(weight).TextColor(th.Foreground).SingleLine()
 				cursorCol := th.Cursor
 				if cursorCol.A == 0 {
 					cursorCol = th.Foreground
 				}
 				switch tp.CursorStyle {
 				case "bar":
-					ui.Box(c.Key("term-preview-cursor")).Size(2.5, max(12, f.Size*1.05)).Radius(1).Background(cursorCol)
+					ui.Box(c.Key("term-preview-cursor")).Size(2.5, max(12, th.FontSize*1.05)).Radius(1).Background(cursorCol)
 				case "underline":
-					ui.Box(c.Key("term-preview-cursor")).Size(max(7, f.Size*0.58), max(12, f.Size*1.05)).Children(func() {
+					ui.Box(c.Key("term-preview-cursor")).Size(max(7, th.FontSize*0.58), max(12, th.FontSize*1.05)).Children(func() {
 						ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(2.5).Background(cursorCol)
 					})
 				default:
-					ui.Box(c.Key("term-preview-cursor")).Size(max(7, f.Size*0.58), max(12, f.Size*1.05)).Radius(1.5).Background(cursorCol)
+					ui.Box(c.Key("term-preview-cursor")).Size(max(7, th.FontSize*0.58), max(12, th.FontSize*1.05)).Radius(1.5).Background(cursorCol)
 				}
 			})
 			ui.Row(c).FillWidth().Height(lineH).AlignItems(ui.Center).Gap(8).Children(func() {
-				ui.Text(c, "ok").Font(family).FontSize(f.Size).FontWeight(weight).TextColor(th.Palette[2]).SingleLine()
-				ui.Text(c, "kong/terminal").Font(family).FontSize(f.Size).FontWeight(weight).TextColor(th.Foreground).SingleLine()
+				ui.Text(c, "ok").Font(family).FontSize(th.FontSize).FontWeight(weight).TextColor(th.Palette[2]).SingleLine()
+				ui.Text(c, "kong/terminal").Font(family).FontSize(th.FontSize).FontWeight(weight).TextColor(th.Foreground).SingleLine()
 			})
 		})
 

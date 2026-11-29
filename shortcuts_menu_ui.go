@@ -384,7 +384,7 @@ func (a *app) shortcutSettingsDidNavigate() {
 }
 
 func (a *app) windowSupportsFullScreen(target *mygo.Window) bool {
-	return target != nil && target != a.winLifecycle.settingsWin && target != a.subsystems.themes.editor
+	return target != nil && target != a.winLifecycle.settingsWin && target != a.settings.ThemeEditor.Editor
 }
 
 type shortcutWindow interface {

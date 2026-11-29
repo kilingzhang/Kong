@@ -300,7 +300,7 @@ func TestSettingsRenderArtifacts(t *testing.T) {
 			},
 		},
 	}
-	rebuildThemeDerivedColors(&purple)
+	settingsui.RebuildThemeDerivedColors(&purple)
 	a.prefs.Themes.Custom = append(a.prefs.Themes.Custom, purple)
 	a.prefs.Themes.DarkID = purple.ID
 	a.prefs.Interface.Language = "zh-Hans"
@@ -352,10 +352,10 @@ func TestSettingsRenderArtifacts(t *testing.T) {
 	a.server.confirmModal.confirmOpen = false
 
 	// Theme editor modal
-	a.subsystems.themes.draft = prefs.CloneTheme(purple)
-	a.subsystems.themes.original = prefs.CloneTheme(purple)
-	a.subsystems.themes.syncColors()
-	edTester := testpreview.NewTester(t, a.themeEditorView, 614, 704)
+	a.settings.ThemeEditor.Draft = prefs.CloneTheme(purple)
+	a.settings.ThemeEditor.Original = prefs.CloneTheme(purple)
+	a.settings.ThemeEditor.SyncColors()
+	edTester := testpreview.NewTester(t, a.settings.ThemeEditorView, 614, 704)
 	edTester.SetDark(true)
 	saveView("purple-zh-theme-editor", edTester)
 

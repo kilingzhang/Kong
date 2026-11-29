@@ -1,14 +1,15 @@
-package main
+package settings
 
 import (
-	"github.com/egoist/mygo/ui"
-	"kong/internal/agentproto"
-	"kong/internal/ui/kit"
-	"kong/locales"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/egoist/mygo/ui"
+	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
+	"kong/locales"
 )
 
 func webhookDeliveryOutcomeLabel(tx locales.Messages, sum agentproto.ScheduledTaskWebhookDeliverySummary) string {
@@ -87,19 +88,19 @@ func webhookDeliveryOutcomeColorsByKey(p kit.Palette, key string) (fg, bg ui.Col
 	return webhookDeliveryOutcomeColors(p, agentproto.ScheduledTaskWebhookDeliverySummary{Outcome: key})
 }
 
-func (st *scheduledTasksSettingsState) deliveriesFilterActive() bool {
-	return st.delivUI.deliveriesFilterOutcome != "" ||
-		st.delivUI.deliveriesFilterMethod != "" ||
-		strings.TrimSpace(st.delivUI.deliveriesQuery) != ""
+func (st *ScheduledTasksState) DeliveriesFilterActive() bool {
+	return st.DelivUI.DeliveriesFilterOutcome != "" ||
+		st.DelivUI.DeliveriesFilterMethod != "" ||
+		strings.TrimSpace(st.DelivUI.DeliveriesQuery) != ""
 }
 
-func (st *scheduledTasksSettingsState) resetDeliveriesFilters() {
-	st.delivUI.deliveriesFilterOutcome = ""
-	st.delivUI.deliveriesFilterMethod = ""
-	st.delivUI.deliveriesQuery = ""
-	st.delivUI.deliveriesConfirmClear = false
-	st.delivUI.deliveriesConfirmDeleteID = ""
-	st.delivUI.deliveriesScroll.Y = 0
+func (st *ScheduledTasksState) resetDeliveriesFilters() {
+	st.DelivUI.DeliveriesFilterOutcome = ""
+	st.DelivUI.DeliveriesFilterMethod = ""
+	st.DelivUI.DeliveriesQuery = ""
+	st.DelivUI.DeliveriesConfirmClear = false
+	st.DelivUI.DeliveriesConfirmDeleteID = ""
+	st.DelivUI.DeliveriesScroll.Y = 0
 }
 
 func webhookDeliveryMethodOptions(tx locales.Messages, deliveries []agentproto.ScheduledTaskWebhookDeliverySummary, selected string) []kit.SelectOption {
@@ -191,33 +192,33 @@ func filterWebhookDeliveries(
 	return filtered, counts, queryMatchCount
 }
 
-func (a *app) deleteDeliveriesFromDialog(in agentproto.ScheduledTaskDeleteWebhookDeliveriesInput) {
-	st := &a.settingsDeferred.schedTasks
-	if st.delivUI.deliveriesDeleting || !st.delivUI.deliveriesOpen {
+func (s *Controller) deleteDeliveriesFromDialog(in agentproto.ScheduledTaskDeleteWebhookDeliveriesInput) {
+	st := &s.SchedTasks
+	if st.DelivUI.DeliveriesDeleting || !st.DelivUI.DeliveriesOpen {
 		return
 	}
-	st.delivUI.deliveriesDeleting = true
-	st.delivUI.deliveriesActionErr = ""
-	st.delivUI.deliveriesConfirmClear = false
-	st.delivUI.deliveriesConfirmDeleteID = ""
-	st.delivUI.deliveriesReqSeq++
-	reqSID := st.delivUI.deliveriesServerID
-	reqTID := st.delivUI.deliveriesTaskID
-	a.deleteScheduledTaskWebhookDeliveriesAsync(reqSID, in, func(res agentproto.ScheduledTaskDeleteWebhookDeliveriesResult, err error) {
-		if !st.delivUI.deliveriesOpen || st.delivUI.deliveriesServerID != reqSID || st.delivUI.deliveriesTaskID != reqTID {
+	st.DelivUI.DeliveriesDeleting = true
+	st.DelivUI.DeliveriesActionErr = ""
+	st.DelivUI.DeliveriesConfirmClear = false
+	st.DelivUI.DeliveriesConfirmDeleteID = ""
+	st.DelivUI.DeliveriesReqSeq++
+	reqSID := st.DelivUI.DeliveriesServerID
+	reqTID := st.DelivUI.DeliveriesTaskID
+	s.host.DeleteScheduledTaskWebhookDeliveriesAsync(reqSID, in, func(res agentproto.ScheduledTaskDeleteWebhookDeliveriesResult, err error) {
+		if !st.DelivUI.DeliveriesOpen || st.DelivUI.DeliveriesServerID != reqSID || st.DelivUI.DeliveriesTaskID != reqTID {
 			return
 		}
-		st.delivUI.deliveriesDeleting = false
+		st.DelivUI.DeliveriesDeleting = false
 		if err != nil {
-			st.delivUI.deliveriesActionErr = err.Error()
+			st.DelivUI.DeliveriesActionErr = err.Error()
 			return
 		}
 		if in.All {
-			st.delivUI.deliveries = nil
-			st.delivUI.selectedDeliveryID = ""
-			st.delivUI.selectedDelivery = nil
-			st.delivUI.selectedDeliveryErr = ""
-			st.delivUI.selectedDeliveryLoad = false
+			st.DelivUI.Deliveries = nil
+			st.DelivUI.SelectedDeliveryID = ""
+			st.DelivUI.SelectedDelivery = nil
+			st.DelivUI.SelectedDeliveryErr = ""
+			st.DelivUI.SelectedDeliveryLoad = false
 		} else {
 			delSet := make(map[string]bool, len(in.DeliveryIDs)+1)
 			if in.DeliveryID != "" {
@@ -228,51 +229,51 @@ func (a *app) deleteDeliveriesFromDialog(in agentproto.ScheduledTaskDeleteWebhoo
 					delSet[id] = true
 				}
 			}
-			kept := make([]agentproto.ScheduledTaskWebhookDeliverySummary, 0, len(st.delivUI.deliveries))
-			for _, d := range st.delivUI.deliveries {
+			kept := make([]agentproto.ScheduledTaskWebhookDeliverySummary, 0, len(st.DelivUI.Deliveries))
+			for _, d := range st.DelivUI.Deliveries {
 				if !delSet[d.ID] {
 					kept = append(kept, d)
 				}
 			}
-			st.delivUI.deliveries = kept
-			if delSet[st.delivUI.selectedDeliveryID] {
-				st.delivUI.selectedDeliveryID = ""
-				st.delivUI.selectedDelivery = nil
-				st.delivUI.selectedDeliveryErr = ""
-				st.delivUI.selectedDeliveryLoad = false
+			st.DelivUI.Deliveries = kept
+			if delSet[st.DelivUI.SelectedDeliveryID] {
+				st.DelivUI.SelectedDeliveryID = ""
+				st.DelivUI.SelectedDelivery = nil
+				st.DelivUI.SelectedDeliveryErr = ""
+				st.DelivUI.SelectedDeliveryLoad = false
 			}
 		}
-		if res.Remaining != len(st.delivUI.deliveries) {
-			syncSeq := st.delivUI.deliveriesReqSeq
-			a.listScheduledTaskWebhookDeliveriesAsync(reqSID, reqTID, func(listRes agentproto.ScheduledTaskListWebhookDeliveriesResult, listErr error) {
-				if !st.delivUI.deliveriesOpen || st.delivUI.deliveriesReqSeq != syncSeq || st.delivUI.deliveriesServerID != reqSID || st.delivUI.deliveriesTaskID != reqTID {
+		if res.Remaining != len(st.DelivUI.Deliveries) {
+			syncSeq := st.DelivUI.DeliveriesReqSeq
+			s.host.ListScheduledTaskWebhookDeliveriesAsync(reqSID, reqTID, func(listRes agentproto.ScheduledTaskListWebhookDeliveriesResult, listErr error) {
+				if !st.DelivUI.DeliveriesOpen || st.DelivUI.DeliveriesReqSeq != syncSeq || st.DelivUI.DeliveriesServerID != reqSID || st.DelivUI.DeliveriesTaskID != reqTID {
 					return
 				}
 				if listErr == nil {
-					st.delivUI.deliveries = listRes.Deliveries
+					st.DelivUI.Deliveries = listRes.Deliveries
 				}
 			})
 		}
 	})
 }
 
-func (a *app) scheduledTaskDeliveriesDialog(c *ui.Context, p kit.Palette) {
-	tx := a.tx(c)
+func (s *Controller) scheduledTaskDeliveriesDialog(c *ui.Context, p kit.Palette) {
+	tx := s.host.Tx(c)
 	t := c.Theme()
 	_, _, cardColor, searchBg, _, _, _, popupColor := kit.SettingsSurfacesFor(t)
-	st := &a.settingsDeferred.schedTasks
+	st := &s.SchedTasks
 
 	closeDialog := func() {
-		st.delivUI.deliveriesOpen = false
-		st.delivUI.selectedDeliveryID = ""
-		st.delivUI.selectedDelivery = nil
-		st.delivUI.selectedDeliveryErr = ""
-		st.delivUI.deliveriesConfirmClear = false
-		st.delivUI.deliveriesConfirmDeleteID = ""
-		st.delivUI.deliveriesActionErr = ""
+		st.DelivUI.DeliveriesOpen = false
+		st.DelivUI.SelectedDeliveryID = ""
+		st.DelivUI.SelectedDelivery = nil
+		st.DelivUI.SelectedDeliveryErr = ""
+		st.DelivUI.DeliveriesConfirmClear = false
+		st.DelivUI.DeliveriesConfirmDeleteID = ""
+		st.DelivUI.DeliveriesActionErr = ""
 	}
 
-	ui.DialogBase(c.Key("sched-task-deliveries-dialog"), &st.delivUI.deliveriesOpen, func(backdrop, panel ui.Element) {
+	ui.DialogBase(c.Key("sched-task-deliveries-dialog"), &st.DelivUI.DeliveriesOpen, func(backdrop, panel ui.Element) {
 		scrimAlpha := float32(.30)
 		shadowAlpha := float32(.26)
 		borderAlpha := float32(.12)
@@ -282,22 +283,22 @@ func (a *app) scheduledTaskDeliveriesDialog(c *ui.Context, p kit.Palette) {
 			borderAlpha = .16
 		}
 		backdrop.Background(ui.Hex("#000000").Alpha(scrimAlpha))
-		sheet, maxBodyH := a.configureAdaptiveDialog(c, backdrop, panel, 600)
+		sheet, maxBodyH := s.host.ConfigureAdaptiveDialog(c, backdrop, panel, 600)
 		panel.Column().Background(popupColor).
 			Shadow(0, 18, 48, 0, ui.Hex("#000000").Alpha(shadowAlpha)).Gap(0).Clip()
-		a.styleAdaptiveDialogPanel(c, panel, adaptiveDialogPanelOpts{sheet: sheet, borderColor: t.Text.Alpha(borderAlpha)})
+		s.host.StyleAdaptiveDialogPanel(c, panel, AdaptiveDialogPanelOpts{Sheet: sheet, BorderColor: t.Text.Alpha(borderAlpha)})
 
 		filtered, counts, queryMatchCount := filterWebhookDeliveries(
-			st.delivUI.deliveries,
-			st.delivUI.deliveriesFilterMethod,
-			st.delivUI.deliveriesFilterOutcome,
-			st.delivUI.deliveriesQuery,
+			st.DelivUI.Deliveries,
+			st.DelivUI.DeliveriesFilterMethod,
+			st.DelivUI.DeliveriesFilterOutcome,
+			st.DelivUI.DeliveriesQuery,
 			tx,
 		)
-		showFilterBar := st.delivUI.selectedDeliveryID == "" && !st.delivUI.deliveriesLoading && st.delivUI.deliveriesErr == "" &&
-			(len(st.delivUI.deliveries) > 0 || st.deliveriesFilterActive())
-		showClearConfirm := st.delivUI.selectedDeliveryID == "" && st.delivUI.deliveriesConfirmClear && len(filtered) > 0
-		showDetailConfirm := st.delivUI.selectedDeliveryID != "" && st.delivUI.deliveriesConfirmDeleteID == st.delivUI.selectedDeliveryID
+		showFilterBar := st.DelivUI.SelectedDeliveryID == "" && !st.DelivUI.DeliveriesLoading && st.DelivUI.DeliveriesErr == "" &&
+			(len(st.DelivUI.Deliveries) > 0 || st.DeliveriesFilterActive())
+		showClearConfirm := st.DelivUI.SelectedDeliveryID == "" && st.DelivUI.DeliveriesConfirmClear && len(filtered) > 0
+		showDetailConfirm := st.DelivUI.SelectedDeliveryID != "" && st.DelivUI.DeliveriesConfirmDeleteID == st.DelivUI.SelectedDeliveryID
 
 		extraChrome := float32(0)
 		if showFilterBar {
@@ -315,36 +316,36 @@ func (a *app) scheduledTaskDeliveriesDialog(c *ui.Context, p kit.Palette) {
 
 		panel.Children(func() {
 			c.OnShortcut(0, ui.KeyEscape, func() {
-				if st.delivUI.deliveriesConfirmClear || st.delivUI.deliveriesConfirmDeleteID != "" {
-					st.delivUI.deliveriesConfirmClear = false
-					st.delivUI.deliveriesConfirmDeleteID = ""
+				if st.DelivUI.DeliveriesConfirmClear || st.DelivUI.DeliveriesConfirmDeleteID != "" {
+					st.DelivUI.DeliveriesConfirmClear = false
+					st.DelivUI.DeliveriesConfirmDeleteID = ""
 					return
 				}
 				closeDialog()
 			})
 
 			ui.Column(c).FillWidth().Padding(14, 20, 10, 20).Gap(3).Shrink(0).Children(func() {
-				ui.Text(c, tx.SchedTaskDeliveriesTitleFmt(st.delivUI.deliveriesTaskTitle)).FontSize(15).FontWeight(600).TextColor(p.Text)
+				ui.Text(c, tx.SchedTaskDeliveriesTitleFmt(st.DelivUI.DeliveriesTaskTitle)).FontSize(15).FontWeight(600).TextColor(p.Text)
 				ui.Text(c, tx.SchedTaskDeliveriesDesc()).FontSize(12).TextColor(p.Muted)
 			})
 			kit.SettingsRule(c, p)
 
 			if showFilterBar {
-				a.renderDeliveriesFilterBar(c, deliveriesFilterBarArgs{
+				s.renderDeliveriesFilterBar(c, deliveriesFilterBarArgs{
 					t: t, p: p, tx: tx, cardColor: cardColor, searchBg: searchBg,
 					counts: counts, queryMatchCount: queryMatchCount, filteredCount: len(filtered),
 				})
 				kit.SettingsRule(c, p)
 			}
 
-			if st.delivUI.deliveriesActionErr != "" {
+			if st.DelivUI.DeliveriesActionErr != "" {
 				ui.Box(c.Key("sched-deliv-action-err")).FillWidth().Padding(8, 20).Shrink(0).
 					Background(p.DangerContainer).Children(func() {
 					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, st.delivUI.deliveriesActionErr).FontSize(12).TextColor(p.DangerOnContainer).Selectable().Grow(1).MinWidth(0)
+						ui.Text(c, st.DelivUI.DeliveriesActionErr).FontSize(12).TextColor(p.DangerOnContainer).Selectable().Grow(1).MinWidth(0)
 						dismiss := ui.ButtonBase(c.Key("sched-deliv-err-dismiss")).Size(20, 20).Radius(10).Center().
 							Label(tx.SchedTaskCancelAction()).OnClick(func() {
-							st.delivUI.deliveriesActionErr = ""
+							st.DelivUI.DeliveriesActionErr = ""
 						})
 						if kit.TouchHover(c, dismiss) {
 							dismiss.Background(p.Danger.Alpha(.16))
@@ -358,30 +359,30 @@ func (a *app) scheduledTaskDeliveriesDialog(c *ui.Context, p kit.Palette) {
 			}
 
 			now := time.Now()
-			if st.delivUI.selectedDeliveryID != "" {
-				ui.Scroll(c.Key("sched-task-delivery-detail-scroll")).TrackScroll(&st.delivUI.deliveriesDetailScroll).
+			if st.DelivUI.SelectedDeliveryID != "" {
+				ui.Scroll(c.Key("sched-task-delivery-detail-scroll")).TrackScroll(&st.DelivUI.DeliveriesDetailScroll).
 					MaxHeight(maxBodyH).Shrink(1).MinHeight(0).FillWidth().Children(func() {
 					ui.Column(c).FillWidth().Padding(14, 20, 16, 20).Gap(10).Children(func() {
-						a.renderDeliveryDetailView(c, p, tx, cardColor, now)
+						s.renderDeliveryDetailView(c, p, tx, cardColor, now)
 					})
 				})
 			} else {
-				ui.Scroll(c.Key("sched-task-deliveries-scroll")).TrackScroll(&st.delivUI.deliveriesScroll).
+				ui.Scroll(c.Key("sched-task-deliveries-scroll")).TrackScroll(&st.DelivUI.DeliveriesScroll).
 					MaxHeight(maxBodyH).Shrink(1).MinHeight(0).FillWidth().Children(func() {
 					ui.Column(c).FillWidth().Padding(14, 20, 16, 20).Gap(10).Children(func() {
-						a.renderDeliveriesListView(c, p, tx, filtered, now)
+						s.renderDeliveriesListView(c, p, tx, filtered, now)
 					})
 				})
 			}
 
 			if showClearConfirm || showDetailConfirm {
 				kit.SettingsRule(c, p)
-				a.renderDeliveriesActionConfirmBar(c, p, tx, filtered, showDetailConfirm)
+				s.renderDeliveriesActionConfirmBar(c, p, tx, filtered, showDetailConfirm)
 			}
 
 			kit.SettingsRule(c, p)
 
-			a.renderDeliveriesDialogFooter(c, p, tx, filtered, closeDialog)
+			s.renderDeliveriesDialogFooter(c, p, tx, filtered, closeDialog)
 		})
 	})
 }
@@ -397,10 +398,10 @@ type deliveriesFilterBarArgs struct {
 	filteredCount   int
 }
 
-func (a *app) renderDeliveriesFilterBar(c *ui.Context, args deliveriesFilterBarArgs) {
+func (s *Controller) renderDeliveriesFilterBar(c *ui.Context, args deliveriesFilterBarArgs) {
 	t, p, tx, cardColor, searchBg, counts, queryMatchCount, filteredCount :=
 		args.t, args.p, args.tx, args.cardColor, args.searchBg, args.counts, args.queryMatchCount, args.filteredCount
-	st := &a.settingsDeferred.schedTasks
+	st := &s.SchedTasks
 	fieldBg := searchBg
 	borderCol := t.Text.Alpha(.16)
 	if !t.Dark {
@@ -415,40 +416,39 @@ func (a *app) renderDeliveriesFilterBar(c *ui.Context, args deliveriesFilterBarA
 	}
 
 	ui.Column(c.Key("sched-deliv-filter-bar")).FillWidth().Padding(10, 20, 10, 20).Gap(8).Shrink(0).Children(func() {
-		// Row 1: Search input + optional Method selector
-		methodOpts := webhookDeliveryMethodOptions(tx, st.delivUI.deliveries, st.delivUI.deliveriesFilterMethod)
+		methodOpts := webhookDeliveryMethodOptions(tx, st.DelivUI.Deliveries, st.DelivUI.DeliveriesFilterMethod)
 		ui.Row(c.Key("sched-deliv-search-row")).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			searchBox := ui.Row(c.Key("sched-deliv-search-box")).Grow(1).MinWidth(0).Height(ctrlH).
 				Radius(7).Padding(0, 9).Gap(6).AlignItems(ui.Center).Background(fieldBg)
 			searchBox.Children(func() {
 				kit.SearchIcon.StandardView(c, p.Muted).Shrink(0)
-				in := ui.TextInput(c.Key("sched-deliv-search"), &st.delivUI.deliveriesQuery).
+				in := ui.TextInput(c.Key("sched-deliv-search"), &st.DelivUI.DeliveriesQuery).
 					Label(tx.SchedTaskDeliveriesSearchLabel()).
 					Placeholder(tx.SchedTaskDeliveriesSearchPlaceholder()).
 					FontSize(fontSize).Grow(1).MinWidth(0).
 					Background(ui.Color{}).Border(0, ui.Color{}).Padding(0, 2).
 					OnChange(func() {
-						st.delivUI.deliveriesConfirmClear = false
-						st.delivUI.deliveriesConfirmDeleteID = ""
-						st.delivUI.deliveriesScroll.Y = 0
+						st.DelivUI.DeliveriesConfirmClear = false
+						st.DelivUI.DeliveriesConfirmDeleteID = ""
+						st.DelivUI.DeliveriesScroll.Y = 0
 					})
 				if in.Focused() {
 					searchBox.Border(1.25, t.Accent.Alpha(.65))
 				} else {
 					searchBox.Border(1, borderCol)
 				}
-				if st.deliveriesFilterActive() && len(st.delivUI.deliveries) > 0 {
-					ui.Text(c, tx.SchedTaskDeliveriesMatchCountFmt(filteredCount, len(st.delivUI.deliveries))).
+				if st.DeliveriesFilterActive() && len(st.DelivUI.Deliveries) > 0 {
+					ui.Text(c, tx.SchedTaskDeliveriesMatchCountFmt(filteredCount, len(st.DelivUI.Deliveries))).
 						FontSize(11).FontFeatures("tnum").TextColor(p.Muted).SingleLine().Shrink(0)
 				}
-				if st.delivUI.deliveriesQuery != "" {
+				if st.DelivUI.DeliveriesQuery != "" {
 					clr := ui.ButtonBase(c.Key("sched-deliv-search-clear")).Size(18, 18).Radius(9).Center().
 						Label(tx.SchedTaskDeliveriesClearSearch()).Tooltip(tx.SchedTaskDeliveriesClearSearch()).
 						OnClick(func() {
-							st.delivUI.deliveriesQuery = ""
-							st.delivUI.deliveriesConfirmClear = false
-							st.delivUI.deliveriesConfirmDeleteID = ""
-							st.delivUI.deliveriesScroll.Y = 0
+							st.DelivUI.DeliveriesQuery = ""
+							st.DelivUI.DeliveriesConfirmClear = false
+							st.DelivUI.DeliveriesConfirmDeleteID = ""
+							st.DelivUI.DeliveriesScroll.Y = 0
 						})
 					if kit.TouchHover(c, clr) {
 						clr.Background(t.Text.Alpha(.10))
@@ -460,22 +460,21 @@ func (a *app) renderDeliveriesFilterBar(c *ui.Context, args deliveriesFilterBarA
 			})
 
 			if len(methodOpts) > 2 {
-				kit.SettingsSelect(c.Key("sched-deliv-method-filter"), &st.delivUI.deliveriesFilterMethod, methodOpts).
+				kit.SettingsSelect(c.Key("sched-deliv-method-filter"), &st.DelivUI.DeliveriesFilterMethod, methodOpts).
 					Label(tx.SchedTaskDeliveriesMethodLabel()).MinWidth(106).OnChange(func() {
-					st.delivUI.deliveriesConfirmClear = false
-					st.delivUI.deliveriesConfirmDeleteID = ""
-					st.delivUI.deliveriesScroll.Y = 0
+					st.DelivUI.DeliveriesConfirmClear = false
+					st.DelivUI.DeliveriesConfirmDeleteID = ""
+					st.DelivUI.DeliveriesScroll.Y = 0
 				})
 			}
 		})
 
-		// Row 2: Outcome filter chips
 		presentKeys := make(map[string]bool, len(webhookDeliveryOutcomeOrder))
-		for _, d := range st.delivUI.deliveries {
+		for _, d := range st.DelivUI.Deliveries {
 			presentKeys[webhookDeliveryFilterKey(d)] = true
 		}
-		if st.delivUI.deliveriesFilterOutcome != "" {
-			presentKeys[st.delivUI.deliveriesFilterOutcome] = true
+		if st.DelivUI.DeliveriesFilterOutcome != "" {
+			presentKeys[st.DelivUI.DeliveriesFilterOutcome] = true
 		}
 		chipKeys := make([]string, 0, len(presentKeys)+1)
 		chipKeys = append(chipKeys, "")
@@ -503,7 +502,7 @@ func (a *app) renderDeliveriesFilterBar(c *ui.Context, args deliveriesFilterBarA
 		ui.Row(c.Key("sched-deliv-outcome-chips")).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
 			for _, k := range chipKeys {
 				key := k
-				active := st.delivUI.deliveriesFilterOutcome == key
+				active := st.DelivUI.DeliveriesFilterOutcome == key
 				label := tx.SchedTaskDeliveriesFilterAll()
 				cnt := queryMatchCount
 				chipKeyID := "all"
@@ -538,41 +537,41 @@ func (a *app) renderDeliveriesFilterBar(c *ui.Context, args deliveriesFilterBarA
 						ui.Box(c).Size(6, 6).Radius(3).Background(dotFg).Shrink(0)
 					}
 					ui.Text(c, label).FontSize(chipFont).FontWeight(weight).TextColor(fg).SingleLine()
-					ui.Text(c, strconv.Itoa(cnt)).Font(a.monoFontFamily()).FontSize(chipFont - 0.5).
+					ui.Text(c, strconv.Itoa(cnt)).Font(s.host.MonoFontFamily()).FontSize(chipFont - 0.5).
 						FontFeatures("tnum").FontWeight(weight).TextColor(cntFg).SingleLine()
 				})
 				btn.OnClick(func() {
-					if key == "" || st.delivUI.deliveriesFilterOutcome == key {
-						st.delivUI.deliveriesFilterOutcome = ""
+					if key == "" || st.DelivUI.DeliveriesFilterOutcome == key {
+						st.DelivUI.DeliveriesFilterOutcome = ""
 					} else {
-						st.delivUI.deliveriesFilterOutcome = key
+						st.DelivUI.DeliveriesFilterOutcome = key
 					}
-					st.delivUI.deliveriesConfirmClear = false
-					st.delivUI.deliveriesConfirmDeleteID = ""
-					st.delivUI.deliveriesScroll.Y = 0
+					st.DelivUI.DeliveriesConfirmClear = false
+					st.DelivUI.DeliveriesConfirmDeleteID = ""
+					st.DelivUI.DeliveriesScroll.Y = 0
 				})
 			}
 		})
 	})
 }
 
-func (a *app) renderDeliveryDetailView(c *ui.Context, p kit.Palette, tx locales.Messages, cardColor ui.Color, now time.Time) {
-	st := &a.settingsDeferred.schedTasks
-	if st.delivUI.selectedDeliveryErr != "" {
-		ui.Text(c, st.delivUI.selectedDeliveryErr).FontSize(12).TextColor(p.Danger).Selectable()
+func (s *Controller) renderDeliveryDetailView(c *ui.Context, p kit.Palette, tx locales.Messages, cardColor ui.Color, now time.Time) {
+	st := &s.SchedTasks
+	if st.DelivUI.SelectedDeliveryErr != "" {
+		ui.Text(c, st.DelivUI.SelectedDeliveryErr).FontSize(12).TextColor(p.Danger).Selectable()
 		return
 	}
-	if st.delivUI.selectedDeliveryLoad || st.delivUI.selectedDelivery == nil {
+	if st.DelivUI.SelectedDeliveryLoad || st.DelivUI.SelectedDelivery == nil {
 		ui.Text(c, tx.SchedTaskDeliveryLoading()).FontSize(12).TextColor(p.Muted)
 		return
 	}
-	deliv := st.delivUI.selectedDelivery
+	deliv := st.DelivUI.SelectedDelivery
 	fg, bg := webhookDeliveryOutcomeColors(p, deliv.ScheduledTaskWebhookDeliverySummary)
 	ui.Row(c).FillWidth().Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
 		ui.Box(c).Padding(2, 7).Radius(5).Background(bg).Children(func() {
 			ui.Text(c, webhookDeliveryOutcomeLabel(tx, deliv.ScheduledTaskWebhookDeliverySummary)).FontSize(11).FontWeight(500).TextColor(fg)
 		})
-		ui.Text(c, deliv.Method+" · "+formatScheduledRelativeTime(tx, deliv.ReceivedAt, now)).FontSize(12).TextColor(p.Text)
+		ui.Text(c, deliv.Method+" · "+kit.FormatScheduledRelativeTime(tx, deliv.ReceivedAt, now)).FontSize(12).TextColor(p.Text)
 		if deliv.SignatureVerified {
 			ui.Text(c, tx.SchedTaskDeliverySigVerified()).FontSize(11.5).TextColor(p.Success)
 		}
@@ -594,7 +593,7 @@ func (a *app) renderDeliveryDetailView(c *ui.Context, p kit.Palette, tx locales.
 	} else if promptBody == "" {
 		promptBody = tx.SchedTaskDeliveryNoRunNote()
 	}
-	a.renderDeliveryMonoBlock(c, p, cardColor, promptTitle, promptBody)
+	s.renderDeliveryMonoBlock(c, p, cardColor, promptTitle, promptBody)
 	if len(deliv.MissingFields) > 0 {
 		ui.Text(c, tx.SchedTaskDeliveryMissingFieldsFmt(strings.Join(deliv.MissingFields, ", "))).FontSize(11.5).TextColor(p.Muted)
 	}
@@ -608,10 +607,10 @@ func (a *app) renderDeliveryDetailView(c *ui.Context, p kit.Palette, tx locales.
 		for _, k := range keys {
 			lines = append(lines, k+": "+deliv.Headers[k])
 		}
-		a.renderDeliveryMonoBlock(c, p, cardColor, tx.SchedTaskDeliveryHeadersTitle(), strings.Join(lines, "\n"))
+		s.renderDeliveryMonoBlock(c, p, cardColor, tx.SchedTaskDeliveryHeadersTitle(), strings.Join(lines, "\n"))
 	}
 	if deliv.Query != "" {
-		a.renderDeliveryMonoBlock(c, p, cardColor, tx.SchedTaskDeliveryQueryTitle(), deliv.Query)
+		s.renderDeliveryMonoBlock(c, p, cardColor, tx.SchedTaskDeliveryQueryTitle(), deliv.Query)
 	}
 	bodyTitle := tx.SchedTaskDeliveryBodyTitle()
 	if deliv.BodyTruncated {
@@ -621,26 +620,26 @@ func (a *app) renderDeliveryDetailView(c *ui.Context, p kit.Palette, tx locales.
 	if bodyText == "" {
 		bodyText = tx.SchedTaskDeliveryEmptyBody()
 	}
-	a.renderDeliveryMonoBlock(c, p, cardColor, bodyTitle, bodyText)
+	s.renderDeliveryMonoBlock(c, p, cardColor, bodyTitle, bodyText)
 }
 
-func (a *app) renderDeliveriesListView(
+func (s *Controller) renderDeliveriesListView(
 	c *ui.Context,
 	p kit.Palette,
 	tx locales.Messages,
 	filtered []agentproto.ScheduledTaskWebhookDeliverySummary,
 	now time.Time,
 ) {
-	st := &a.settingsDeferred.schedTasks
-	if st.delivUI.deliveriesErr != "" {
-		ui.Text(c, st.delivUI.deliveriesErr).FontSize(12).TextColor(p.Danger).Selectable()
+	st := &s.SchedTasks
+	if st.DelivUI.DeliveriesErr != "" {
+		ui.Text(c, st.DelivUI.DeliveriesErr).FontSize(12).TextColor(p.Danger).Selectable()
 		return
 	}
-	if st.delivUI.deliveriesLoading {
+	if st.DelivUI.DeliveriesLoading {
 		ui.Text(c, tx.SchedTaskDeliveriesLoading()).FontSize(12).TextColor(p.Muted)
 		return
 	}
-	if len(st.delivUI.deliveries) == 0 {
+	if len(st.DelivUI.Deliveries) == 0 {
 		ui.Text(c, tx.SchedTaskDeliveriesEmpty()).FontSize(12).TextColor(p.Muted)
 		return
 	}
@@ -679,30 +678,30 @@ func (a *app) renderDeliveriesListView(
 						ui.Text(c, webhookDeliveryOutcomeLabel(tx, d)).FontSize(11).FontWeight(500).TextColor(fg)
 					})
 					ui.Text(c, d.Method).FontSize(12).FontWeight(500).TextColor(p.Text).Shrink(0)
-					ui.Text(c, formatScheduledRelativeTime(tx, d.ReceivedAt, now)).FontSize(11.5).TextColor(p.Muted).Shrink(0)
+					ui.Text(c, kit.FormatScheduledRelativeTime(tx, d.ReceivedAt, now)).FontSize(11.5).TextColor(p.Muted).Shrink(0)
 					if d.Error != "" {
 						ui.Text(c, d.Error).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 					}
 				})
 				row.OnClick(func() {
-					st.delivUI.deliveriesConfirmClear = false
-					st.delivUI.deliveriesConfirmDeleteID = ""
-					st.delivUI.deliveriesActionErr = ""
-					st.delivUI.deliveriesDetailScroll = ui.ScrollState{}
-					st.delivUI.selectedDeliveryID = d.ID
-					st.delivUI.selectedDeliveryLoad = true
-					st.delivUI.selectedDeliveryErr = ""
-					st.delivUI.selectedDelivery = nil
-					a.getScheduledTaskWebhookDeliveryAsync(st.delivUI.deliveriesServerID, st.delivUI.deliveriesTaskID, d.ID, func(res agentproto.ScheduledTaskGetWebhookDeliveryResult, err error) {
-						if st.delivUI.selectedDeliveryID != d.ID {
+					st.DelivUI.DeliveriesConfirmClear = false
+					st.DelivUI.DeliveriesConfirmDeleteID = ""
+					st.DelivUI.DeliveriesActionErr = ""
+					st.DelivUI.DeliveriesDetailScroll = ui.ScrollState{}
+					st.DelivUI.SelectedDeliveryID = d.ID
+					st.DelivUI.SelectedDeliveryLoad = true
+					st.DelivUI.SelectedDeliveryErr = ""
+					st.DelivUI.SelectedDelivery = nil
+					s.host.GetScheduledTaskWebhookDeliveryAsync(st.DelivUI.DeliveriesServerID, st.DelivUI.DeliveriesTaskID, d.ID, func(res agentproto.ScheduledTaskGetWebhookDeliveryResult, err error) {
+						if st.DelivUI.SelectedDeliveryID != d.ID {
 							return
 						}
-						st.delivUI.selectedDeliveryLoad = false
+						st.DelivUI.SelectedDeliveryLoad = false
 						if err != nil {
-							st.delivUI.selectedDeliveryErr = err.Error()
+							st.DelivUI.SelectedDeliveryErr = err.Error()
 						} else {
 							cp := res.Delivery
-							st.delivUI.selectedDelivery = &cp
+							st.DelivUI.SelectedDelivery = &cp
 						}
 					})
 				})
@@ -711,7 +710,7 @@ func (a *app) renderDeliveriesListView(
 					Label(tx.SchedTaskDeliveryDeleteRowLabelFmt(webhookDeliveryOutcomeLabel(tx, d), d.Method)).
 					Tooltip(tx.SchedTaskDeliveryDeleteAction()).
 					Size(delSz, delSz).Radius(delRadius).Center().Shrink(0).
-					Disabled(st.delivUI.deliveriesDeleting)
+					Disabled(st.DelivUI.DeliveriesDeleting)
 				iconColor := p.Muted
 				if delBtn.Pressed() {
 					delBtn.Background(p.Danger.Alpha(.20)).Border(1, p.Danger.Alpha(.36))
@@ -728,34 +727,34 @@ func (a *app) renderDeliveriesListView(
 				})
 				delBtn.OnClick(func() {
 					if d.PendingWindow {
-						st.delivUI.deliveriesConfirmClear = false
-						if st.delivUI.deliveriesConfirmDeleteID == d.ID {
-							st.delivUI.deliveriesConfirmDeleteID = ""
+						st.DelivUI.DeliveriesConfirmClear = false
+						if st.DelivUI.DeliveriesConfirmDeleteID == d.ID {
+							st.DelivUI.DeliveriesConfirmDeleteID = ""
 						} else {
-							st.delivUI.deliveriesConfirmDeleteID = d.ID
+							st.DelivUI.DeliveriesConfirmDeleteID = d.ID
 						}
 						return
 					}
-					a.deleteDeliveriesFromDialog(agentproto.ScheduledTaskDeleteWebhookDeliveriesInput{
-						ID:          st.delivUI.deliveriesTaskID,
+					s.deleteDeliveriesFromDialog(agentproto.ScheduledTaskDeleteWebhookDeliveriesInput{
+						ID:          st.DelivUI.DeliveriesTaskID,
 						DeliveryIDs: []string{d.ID},
 					})
 				})
 			})
 
-			if st.delivUI.deliveriesConfirmDeleteID == d.ID {
+			if st.DelivUI.DeliveriesConfirmDeleteID == d.ID {
 				ui.Column(c.Key("sched-deliv-pending-confirm-"+d.ID)).FillWidth().Padding(10, 12).Radius(8).
 					Background(p.DangerContainer).Border(1, p.Danger.Alpha(.35)).Gap(8).Children(func() {
 					ui.Text(c, tx.SchedTaskDeliveryPendingDeleteConfirm()).FontSize(12).TextColor(p.DangerOnContainer)
 					ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
 						kit.SettingsButton(c, "sched-deliv-pend-cancel-"+d.ID, p, tx.SchedTaskCancelAction()).
-							Disabled(st.delivUI.deliveriesDeleting).OnClick(func() {
-							st.delivUI.deliveriesConfirmDeleteID = ""
+							Disabled(st.DelivUI.DeliveriesDeleting).OnClick(func() {
+							st.DelivUI.DeliveriesConfirmDeleteID = ""
 						})
 						kit.SettingsDangerButton(c, "sched-deliv-pend-confirm-"+d.ID, p, tx.SchedTaskDeliveryPendingDeleteBtn()).
-							Disabled(st.delivUI.deliveriesDeleting).OnClick(func() {
-							a.deleteDeliveriesFromDialog(agentproto.ScheduledTaskDeleteWebhookDeliveriesInput{
-								ID:          st.delivUI.deliveriesTaskID,
+							Disabled(st.DelivUI.DeliveriesDeleting).OnClick(func() {
+							s.deleteDeliveriesFromDialog(agentproto.ScheduledTaskDeleteWebhookDeliveriesInput{
+								ID:          st.DelivUI.DeliveriesTaskID,
 								DeliveryIDs: []string{d.ID},
 							})
 						})

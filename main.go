@@ -291,8 +291,8 @@ func (a *app) settingsErrorText(tx locales.Messages) string {
 
 func (a *app) refreshLocalizedChrome() {
 	m := a.msg()
-	if a.subsystems.themes.defaultName && a.themeEditorOpen() {
-		a.subsystems.themes.draft.Name = m.ThemesUntitled()
+	if a.settings.ThemeEditor.DefaultName && a.themeEditorOpen() {
+		a.settings.ThemeEditor.Draft.Name = m.ThemesUntitled()
 	}
 	if a.winLifecycle.runtimeReady {
 		if kit.PlatformDesktop {
@@ -306,14 +306,14 @@ func (a *app) refreshLocalizedChrome() {
 		if a.winLifecycle.settingsWin != nil && !a.winLifecycle.settingsWin.IsDestroyed() {
 			a.winLifecycle.settingsWin.SetTitle(m.SettingsTitle())
 		}
-		if a.subsystems.themes.editor != nil && !a.subsystems.themes.editor.IsDestroyed() {
-			a.subsystems.themes.editor.SetTitle(m.ThemesWindowTitle())
+		if a.settings.ThemeEditor.Editor != nil && !a.settings.ThemeEditor.Editor.IsDestroyed() {
+			a.settings.ThemeEditor.Editor.SetTitle(m.ThemesWindowTitle())
 		}
 	}
 	a.refreshExtensionPreviewLocales()
 	a.invalidateAllWindows()
-	if a.subsystems.themes.editor != nil && !a.subsystems.themes.editor.IsDestroyed() {
-		a.subsystems.themes.editor.Invalidate()
+	if a.settings.ThemeEditor.Editor != nil && !a.settings.ThemeEditor.Editor.IsDestroyed() {
+		a.settings.ThemeEditor.Editor.Invalidate()
 	}
 }
 
@@ -330,14 +330,14 @@ func (a *app) applyTheme(c *ui.Context) (*ui.Theme, kit.Palette, kit.UIMetrics) 
 		dark = true
 	}
 	prefs := c.Preferences()
-	themeID := selectedThemeID(a.prefs.Themes, dark)
+	themeID := settingsui.SelectedThemeID(a.prefs.Themes, dark)
 	extended := a.prefs.Themes.LightExtended
 	if dark {
 		extended = a.prefs.Themes.DarkExtended
 	}
 	uiFont := a.uiFontFamily()
-	livePreview := a.themeEditorOpen() && a.subsystems.themes.preview &&
-		(a.subsystems.themes.draft.Appearance == "dark") == dark
+	livePreview := a.themeEditorOpen() && a.settings.ThemeEditor.Preview &&
+		(a.settings.ThemeEditor.Draft.Appearance == "dark") == dark
 	key := appliedThemeCacheKey{
 		valid:        true,
 		cacheGen:     a.subsystems.themes.cacheGen,

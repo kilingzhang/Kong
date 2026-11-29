@@ -96,7 +96,7 @@ func TestNarrowSplitPaneActionsStayInsidePane(t *testing.T) {
 			tt.Frame()
 
 			leftPane, rightPane := splitPaneBounds(t, tt, a.msg().ContentPaneLabel())
-			effortLabel := agentEffortLabel(a.msg(), a.agentDefaultEffortForModel(""))
+			effortLabel := kit.AgentEffortLabel(a.msg(), a.agentDefaultEffortForModel(""))
 			modelEffortLabel := a.msg().AgentModelDefault() + " · " + effortLabel
 			for paneIdx, pane := range []ui.Rect{leftPane, rightPane} {
 				for _, label := range []string{modelEffortLabel, a.msg().AgentSend()} {

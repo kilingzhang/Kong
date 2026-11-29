@@ -178,11 +178,11 @@ func (a *app) orchestratorSlotProfileDetail(tx locales.Messages, slotID string) 
 	if want == "" {
 		want = agentproto.ProfileSlotPlanner
 	}
-	for _, prof := range a.executionProfilesList() {
+	for _, prof := range a.settings.ExecutionProfilesList() {
 		if strings.ToLower(strings.TrimSpace(prof.ID)) == want {
-			modelLabel = a.profileModelDisplayName(tx, prof.Driver, prof.ProviderInstanceID, prof.Model)
+			modelLabel = a.settings.ProfileModelDisplayName(tx, prof.Driver, prof.ProviderInstanceID, prof.Model)
 			if eff := strings.TrimSpace(prof.Effort); eff != "" {
-				effortLabel = agentEffortLabel(tx, eff)
+				effortLabel = kit.AgentEffortLabel(tx, eff)
 			}
 			return modelLabel, effortLabel
 		}

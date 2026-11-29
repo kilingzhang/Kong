@@ -2,6 +2,7 @@ package main
 
 import (
 	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -146,7 +147,7 @@ func (a *app) buildAgentComposerSlashItems(args agentComposerTriggerArgs, q stri
 	if shownEffort == "" {
 		shownEffort = a.defaultEffortForEngineModel(slashSID, effEngine, effModel)
 	}
-	if lbl := agentEffortLabel(tx, shownEffort); lbl != "" {
+	if lbl := kit.AgentEffortLabel(tx, shownEffort); lbl != "" {
 		effortDesc += " · " + lbl
 	}
 	btwDesc := tx.AgentSlashBtwDesc()
@@ -167,7 +168,7 @@ func (a *app) buildAgentComposerSlashItems(args agentComposerTriggerArgs, q stri
 	addBuiltIn(agentSlashModel, tx.AgentSlashModelDesc(), tx.AgentSlashModelDesc())
 	addBuiltIn(agentSlashEffort, effortDesc, effortDesc)
 	addBuiltIn(agentSlashSandbox, tx.AgentSlashSandboxDesc(), tx.AgentSlashSandboxDesc())
-	if a.providerCapabilitiesForServer(slashSID, effEngine).SupportsFastMode && !isSecondaryOptionalCLIDriver(effEngine) {
+	if a.providerCapabilitiesForServer(slashSID, effEngine).SupportsFastMode && !kit.IsSecondaryOptionalCLIDriver(effEngine) {
 		addBuiltIn(agentSlashFast, fastDesc, fastDesc)
 	}
 	addBuiltIn(agentSlashClear, tx.AgentSlashClearDesc(), tx.AgentSlashClearDesc())

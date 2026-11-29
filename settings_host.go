@@ -9,14 +9,14 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/prefs"
+	"kong/internal/kongproto"
+	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
 	settingsui "kong/internal/ui/settings"
 	"kong/locales"
 )
 
 type settingsDeferredState struct {
-	profiles      executionProfilesSettingsState
-	schedTasks    scheduledTasksSettingsState
 	remoteDevices map[string]*remoteDeviceSettingsState
 }
 
@@ -39,7 +39,8 @@ func (a *app) renderInWindowSettings(c *ui.Context, p kit.Palette) {
 }
 
 type settingsHost struct {
-	a *app
+	a                  *app
+	modelEffortSliders map[string]*agentEffortSliderState
 }
 
 func (h *settingsHost) Prefs() *prefs.Preferences { return &h.a.prefs }
@@ -109,10 +110,17 @@ func (h *settingsHost) BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel u
 }
 
 func (h *settingsHost) InvalidateAllWindows()             { h.a.invalidateAllWindows() }
-func (h *settingsHost) RefreshMain()                      { h.a.refreshMain() }
-func (h *settingsHost) MarkVisibleActiveSessionRead()     { h.a.markVisibleActiveSessionRead() }
-func (h *settingsHost) BindActivePaneToSession(id string) { h.a.bindActivePaneToSession(id) }
-func (h *settingsHost) BackOffset() *ui.Point             { return &h.a.compactNavB.settingsBackOffset }
+func (h *settingsHost) InvalidateSettingsWindow() {
+	if h.a.winLifecycle.settingsWin != nil && !h.a.winLifecycle.settingsWin.IsDestroyed() {
+		h.a.winLifecycle.settingsWin.Invalidate()
+	}
+}
+func (h *settingsHost) RefreshMain()                  { h.a.refreshMain() }
+func (h *settingsHost) MarkVisibleActiveSessionRead() { h.a.markVisibleActiveSessionRead() }
+func (h *settingsHost) BindActivePaneToSession(id string) {
+	h.a.bindActivePaneToSession(id)
+}
+func (h *settingsHost) BackOffset() *ui.Point { return &h.a.compactNavB.settingsBackOffset }
 func (h *settingsHost) CloseSettingsWindow() {
 	if h.a.winLifecycle.settingsWin != nil && !h.a.winLifecycle.settingsWin.IsDestroyed() {
 		h.a.winLifecycle.settingsWin.Close()
@@ -122,6 +130,12 @@ func (h *settingsHost) ShowMainWindow() {
 	if h.a.win != nil && !h.a.win.IsDestroyed() {
 		h.a.win.Show()
 		h.a.win.Focus()
+	}
+}
+func (h *settingsHost) QueueToast(kind, title, body string) { h.a.queueToast(kind, title, body) }
+func (h *settingsHost) OpenExternalURL(url string) {
+	if h.a.winLifecycle.runtimeReady && url != "" {
+		go func() { _ = mygo.Shell.OpenExternal(url) }()
 	}
 }
 
@@ -139,15 +153,10 @@ func (h *settingsHost) RenderSettingsOverlaysExtra(c *ui.Context, p kit.Palette,
 	if a.targetSupportsTailscale(a.effectiveSettingsTarget()) {
 		a.tailnetSignInDialog(c, p)
 	}
-	a.codexBinaryConfirmation(c, p)
-	a.antigravityBinaryConfirmation(c, p)
-	a.externalCLIUninstallConfirmation(c, p)
-	a.renderThemeEditorDialog(c)
 	if !inWindow {
 		t := c.Theme()
 		a.renderOrphanWorktreeDeleteModal(c, t, p, a.agentChatTones(t, p), a.agentSurfaces(t, p), a.tx(c))
 	}
-	a.scheduledTasksOverlays(c, p)
 }
 
 func (h *settingsHost) RenderStandaloneChromeOverlays(c *ui.Context, t *ui.Theme, p kit.Palette) {
@@ -165,6 +174,9 @@ func (h *settingsHost) SettingsErrorText(tx locales.Messages) string {
 func (h *settingsHost) ClearSettingsError()             { h.a.clearSettingsError() }
 func (h *settingsHost) EffectiveSettingsTarget() string { return h.a.effectiveSettingsTarget() }
 func (h *settingsHost) SettingsPreviewServerID() string { return h.a.settingsPreviewServerID() }
+func (h *settingsHost) SettingsTargetLabel(tx locales.Messages, serverID string) string {
+	return h.a.settingsTargetLabel(tx, serverID)
+}
 func (h *settingsHost) RefreshActiveSettingsTargetData(force bool) {
 	h.a.refreshActiveSettingsTargetData(force)
 }
@@ -208,9 +220,6 @@ func (h *settingsHost) NumDeviceTargets(tx locales.Messages) int {
 	return len(h.a.settingsDeviceTargets(tx))
 }
 
-func (h *settingsHost) RenderScheduledTasksCategory(c *ui.Context, p kit.Palette, card ui.Color) {
-	h.a.scheduledTasksSettings(c, p, card)
-}
 func (h *settingsHost) RenderDevicesCategory(c *ui.Context, p kit.Palette, card ui.Color) {
 	h.a.devicesSettings(c, p, card)
 }
@@ -252,21 +261,6 @@ func (h *settingsHost) UpdateAutomationOptions(tx locales.Messages) []kit.Select
 func (h *settingsHost) RenderShortcutSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 	h.a.shortcutSettings(c, p, card)
 }
-func (h *settingsHost) RenderThemesSingleStripSection(c *ui.Context, p kit.Palette, card ui.Color) {
-	h.a.themesSingleStripSection(c, p, card)
-}
-func (h *settingsHost) RenderCustomThemesAdvancedCard(c *ui.Context, p kit.Palette, card ui.Color) {
-	h.a.renderCustomThemesAdvancedCard(c, p, card)
-}
-func (h *settingsHost) RenderCLIRuntimesMainSection(c *ui.Context, p kit.Palette, card ui.Color) {
-	h.a.cliRuntimesMainSection(c, p, card)
-}
-func (h *settingsHost) RenderCLIRuntimeSingleSubpage(c *ui.Context, p kit.Palette, card ui.Color, engine string) {
-	h.a.cliRuntimeSingleSubpage(c, p, card, engine)
-}
-func (h *settingsHost) RenderCLIRuntimesUpdatePolicyRow(c *ui.Context, p kit.Palette) {
-	h.a.cliRuntimesUpdatePolicyRow(c, p)
-}
 func (h *settingsHost) RenderClaudeAccountMainSection(c *ui.Context, p kit.Palette, card ui.Color) {
 	h.a.claudeAccountMainSection(c, p, card)
 }
@@ -276,14 +270,8 @@ func (h *settingsHost) RenderClaudeAccountAdvancedSection(c *ui.Context, p kit.P
 func (h *settingsHost) RenderAntigravityAccountSettingsSection(c *ui.Context, p kit.Palette, card ui.Color) {
 	h.a.antigravityAccountSettingsSection(c, p, card)
 }
-func (h *settingsHost) RenderExecutionProfilesSettingsSection(c *ui.Context, p kit.Palette, card ui.Color, first bool) {
-	h.a.executionProfilesSettingsSection(c, p, card, first)
-}
 func (h *settingsHost) RefreshRemoteDeviceIntegrationsAsync(serverID string, force bool) {
 	h.a.refreshRemoteDeviceIntegrationsAsync(serverID, force)
-}
-func (h *settingsHost) RenderArtideckPluginSubpage(c *ui.Context, p kit.Palette, card ui.Color) {
-	h.a.artideckPluginSubpage(c, p, card)
 }
 func (h *settingsHost) RenderTranslationSettingsMainCard(c *ui.Context, p kit.Palette, card ui.Color) {
 	h.a.renderTranslationSettingsMainCard(c, p, card)
@@ -293,9 +281,6 @@ func (h *settingsHost) RenderTranslationSettingsAdvancedCard(c *ui.Context, p ki
 }
 func (h *settingsHost) EnsureTranslationSettingsDrafts(target string, prefsDoc *prefs.Preferences) {
 	h.a.ensureTranslationSettingsDrafts(target, prefsDoc)
-}
-func (h *settingsHost) RenderExtensionBundlesSummaryRows(c *ui.Context, p kit.Palette) {
-	h.a.extensionBundlesSummaryRows(c, p)
 }
 func (h *settingsHost) RenderMobileDevicesMainSection(c *ui.Context, p kit.Palette, card ui.Color, first bool) {
 	h.a.mobileDevicesMainSection(c, p, card, first)
@@ -308,18 +293,6 @@ func (h *settingsHost) RenderMobileDevicesSummaryRow(c *ui.Context, p kit.Palett
 }
 func (h *settingsHost) RenderTranslationSummaryRow(c *ui.Context, p kit.Palette) {
 	h.a.renderTranslationSummaryRow(c, p)
-}
-func (h *settingsHost) RenderKongCLISettingsRow(c *ui.Context, p kit.Palette) bool {
-	return h.a.kongCLISettingsRow(c, p)
-}
-func (h *settingsHost) RenderTerminalMainSection(c *ui.Context, p kit.Palette, card ui.Color, first bool) {
-	h.a.terminalMainSection(c, p, card, first)
-}
-func (h *settingsHost) RenderTerminalAdvancedSection(c *ui.Context, p kit.Palette, card ui.Color, first bool) {
-	h.a.terminalAdvancedSection(c, p, card, first)
-}
-func (h *settingsHost) TerminalSummaryText(tx locales.Messages) string {
-	return h.a.terminalSummaryText(tx)
 }
 
 func (h *settingsHost) SetLanguage(lang string)         { h.a.setLanguage(lang) }
@@ -349,6 +322,458 @@ func (h *settingsHost) CodexBinaryStateForTarget(target string) agentproto.Provi
 }
 func (h *settingsHost) SyncAgentExperimentalSettings()  { h.a.syncAgentExperimentalSettings() }
 func (h *settingsHost) SyncAgentArchivePolicySettings() { h.a.syncAgentArchivePolicySettings() }
+
+// Terminal
+
+func (h *settingsHost) NodeConfigFor(serverID string) (kongproto.NodeConfig, bool) {
+	return h.a.nodeConfigFor(serverID)
+}
+func (h *settingsHost) SaveTerminalNodeShell(serverID, shellMode, customShell string) {
+	next, _ := h.a.nodeConfigFor(serverID)
+	next.Terminal.ShellMode = shellMode
+	next.Terminal.CustomShell = customShell
+	h.a.storeNodeConfig(serverID, next)
+	if serverID == localServerID {
+		h.a.prefs.Terminal.ShellMode = shellMode
+		h.a.prefs.Terminal.CustomShell = customShell
+	}
+	h.a.pushNodeConfigToGatewayAsync(serverID, next, nil, false, nil)
+}
+func (h *settingsHost) TargetNodeOS(serverID string) string {
+	return h.a.targetNodeCapabilities(serverID).OS
+}
+func (h *settingsHost) TerminalPreviewTheme(c *ui.Context, tp *prefs.TerminalPreferences, previewDark bool) settingsui.TerminalPreviewTheme {
+	light, dark := h.a.resolvedTerminalThemes()
+	shellDark := h.a.resolvedShellDark(previewDark)
+	th := light
+	if shellDark {
+		th = dark
+	}
+	cfg := h.a.prefs.Terminal
+	if tp != nil {
+		cfg = *tp
+	}
+	f := terminalFontFromConfig(cfg)
+	return settingsui.TerminalPreviewTheme{
+		Background:  th.Background,
+		Foreground:  th.Foreground,
+		Cursor:      th.Cursor,
+		Palette:     th.Palette,
+		Transparent: h.a.terminalTransparentFromPrefs(),
+		Thicken:     f.Thicken,
+		ShellDark:   shellDark,
+		FontFamily:  f.Family,
+		FontSize:    f.Size,
+		LineHeight:  f.LineHeight,
+	}
+}
+
+// Themes
+
+func (h *settingsHost) SortedThemesForAppearance(dark bool) []prefs.AppTheme {
+	return h.a.sortedThemesForAppearance(dark)
+}
+func (h *settingsHost) FindTheme(id string) (prefs.AppTheme, bool) { return h.a.findTheme(id) }
+func (h *settingsHost) SelectTheme(t prefs.AppTheme)               { h.a.selectTheme(t) }
+func (h *settingsHost) DeleteTheme(id string)                      { h.a.deleteTheme(id) }
+func (h *settingsHost) ImportThemeFile() (prefs.AppTheme, bool)    { return h.a.importThemeFile() }
+func (h *settingsHost) OpenThemeEditorWindow(view func(*ui.Context), onClosed func(w *mygo.Window)) *mygo.Window {
+	a := h.a
+	w := mygo.NewWindow(mygo.WindowOptions{
+		Parent:        a.winLifecycle.settingsWin,
+		Modal:         true,
+		Title:         a.msg().ThemesWindowTitle(),
+		Width:         744,
+		Height:        460,
+		MinWidth:      614,
+		MinHeight:     380,
+		TitleBarStyle: mygo.TitleBarHidden,
+		Content:       ui.View(view),
+	})
+	if a.metalHUDWanted() {
+		a.syncMetalHUDWindow(w, false)
+	}
+	w.OnClosed(func() {
+		if onClosed != nil {
+			onClosed(w)
+		}
+	})
+	w.Focus()
+	return w
+}
+
+// Shared Model·Effort popover & catalog helpers
+
+func (h *settingsHost) AgentChatTones(t *ui.Theme, p kit.Palette) (ui.Color, ui.Color) {
+	tones := h.a.agentChatTones(t, p)
+	return tones.Secondary, tones.Tertiary
+}
+func (h *settingsHost) RenderModelEffortPopover(c *ui.Context, anchor ui.Element, opts settingsui.ModelEffortPopoverOpts) {
+	a := h.a
+	if h.modelEffortSliders == nil {
+		h.modelEffortSliders = make(map[string]*agentEffortSliderState)
+	}
+	slider := h.modelEffortSliders[opts.KeyID]
+	if slider == nil {
+		slider = &agentEffortSliderState{}
+		h.modelEffortSliders[opts.KeyID] = slider
+	}
+	t := c.Theme()
+	p := a.themePalette(t.Dark, kit.Colors(t.Dark))
+	tones := a.agentChatTones(t, p)
+	tx := a.tx(c)
+	a.renderModelEffortPopoverCore(c, t, p, tones, tx, anchor, modelEffortPickerProps{
+		keyID:                       opts.KeyID,
+		attachFrom:                  opts.AttachFrom,
+		attachTo:                    opts.AttachTo,
+		serverID:                    opts.ServerID,
+		engine:                      opts.Engine,
+		canSwitchEngine:             opts.CanSwitchEngine,
+		model:                       opts.Model,
+		shownEffort:                 opts.ShownEffort,
+		fastMode:                    opts.FastMode,
+		contextWindow:               opts.ContextWindow,
+		alwaysThinking:              opts.AlwaysThinking,
+		ultracode:                   opts.Ultracode,
+		providerInstanceID:          opts.ProviderInstanceID,
+		hasOverride:                 opts.HasOverride,
+		state: modelEffortPickerState{
+			open:           opts.State.Open,
+			listOpen:       opts.State.ListOpen,
+			query:          opts.State.Query,
+			scope:          opts.State.Scope,
+			favOnly:        opts.State.FavOnly,
+			expanded:       opts.State.Expanded,
+			openedAt:       opts.State.OpenedAt,
+			stageChangedAt: opts.State.StageChangedAt,
+			effortSlider:   slider,
+		},
+		effortOptionsFn:          opts.EffortOptionsFn,
+		recEffortFn:              opts.RecEffortFn,
+		supportsFastFn:           opts.SupportsFastFn,
+		modelDisplayFn:           opts.ModelDisplayFn,
+		onSelectModel:            opts.OnSelectModel,
+		onSelectEffort:           opts.OnSelectEffort,
+		onToggleFast:             opts.OnToggleFast,
+		onToggleContextWindow:    opts.OnToggleContextWindow,
+		onToggleAlwaysThinking:   opts.OnToggleAlwaysThinking,
+		onToggleUltracode:        opts.OnToggleUltracode,
+		onSelectProviderInstance: opts.OnSelectProviderInstance,
+		onReset:                  opts.OnReset,
+	})
+}
+func (h *settingsHost) RenderSandboxSelect(c *ui.Context, key string, opts settingsui.SandboxSelectOpts) ui.Element {
+	a := h.a
+	t := c.Theme()
+	p := a.themePalette(t.Dark, kit.Colors(t.Dark))
+	tones := a.agentChatTones(t, p)
+	tx := a.tx(c)
+	return a.agentSandboxSelect(c.Key(key), t, p, tones, tx, agentSandboxSelectProps{
+		ServerID:  opts.ServerID,
+		Engine:    opts.Engine,
+		Cwd:       opts.Cwd,
+		Selected:  opts.Selected,
+		Effective: opts.Effective,
+	})
+}
+func (h *settingsHost) EnsureScheduledTaskModelCatalogsAsync(serverID string) {
+	h.a.ensureScheduledTaskModelCatalogsAsync(serverID)
+}
+func (h *settingsHost) ModelSelectOptionsForEngine(tx locales.Messages, serverID, engine string) []kit.SelectOption {
+	return h.a.modelSelectOptionsForEngine(tx, serverID, engine)
+}
+func (h *settingsHost) ModelOptionForEngine(serverID, engine, modelID string) (agentproto.ModelOption, bool) {
+	return h.a.modelOptionForEngine(serverID, engine, modelID)
+}
+func (h *settingsHost) EffortSelectOptionsForEngine(tx locales.Messages, serverID, engine, modelID string) []kit.SelectOption {
+	return h.a.effortSelectOptionsForEngine(tx, serverID, engine, modelID)
+}
+func (h *settingsHost) DefaultEffortForEngineModel(serverID, engine, modelID string) string {
+	return h.a.defaultEffortForEngineModel(serverID, engine, modelID)
+}
+func (h *settingsHost) ModelSupportsFastForEngine(serverID, engine, modelID string) bool {
+	return h.a.modelSupportsFastForEngine(serverID, engine, modelID)
+}
+func (h *settingsHost) ProviderSupportsPromptUltrathink(serverID, engine string) bool {
+	return h.a.providerCapabilitiesForServer(serverID, engine).SupportsPromptUltrathink
+}
+
+// Execution Profiles
+
+func (h *settingsHost) ExecutionProfilesRaw(serverID string) ([]agentproto.ExecutionProfile, bool) {
+	sid := normalizeServerID(serverID)
+	localEmpty := len(h.a.agent.profiles) == 0 && len(h.a.agent.index.Profiles) == 0
+	if sid == localServerID {
+		return h.a.agentProfiles(), localEmpty
+	}
+	if r := h.a.remoteDeviceSettings(sid); r != nil && len(r.profiles) > 0 {
+		return r.profiles, localEmpty
+	}
+	if conn, ok := h.a.remoteConnSnapshot(sid); ok && len(conn.agentIndex.Profiles) > 0 {
+		return conn.agentIndex.Profiles, localEmpty
+	}
+	return nil, localEmpty
+}
+func (h *settingsHost) ListProfilesAsync(serverID string, onDone func([]agentproto.ExecutionProfile, error)) {
+	h.a.agentListProfiles(serverID, onDone)
+}
+func (h *settingsHost) UpsertProfileAsync(serverID string, prof agentproto.ExecutionProfile, onDone func(agentproto.ExecutionProfile, error)) {
+	h.a.agentUpsertProfile(serverID, prof, onDone)
+}
+func (h *settingsHost) StoreRemoteProfiles(serverID string, list []agentproto.ExecutionProfile) {
+	if r := h.a.remoteDeviceSettings(normalizeServerID(serverID)); r != nil {
+		r.profiles = list
+		r.extCatalogState.profilesLoaded = true
+	}
+}
+
+// Scheduled Tasks
+
+func (h *settingsHost) ScheduledTasksSnapshot(serverID string) settingsui.ScheduledTasksServerSnapshot {
+	st := h.a.scheduledTasksStateForServer(serverID)
+	return settingsui.ScheduledTasksServerSnapshot{
+		Tasks:    st.tasks,
+		TimeZone: st.timeZone,
+		Loaded:   st.loaded,
+		Loading:  st.loading,
+		Err:      st.err,
+	}
+}
+func (h *settingsHost) SetScheduledTasksError(serverID, errMsg string) {
+	h.a.scheduledTasksStateForServer(serverID).err = errMsg
+}
+func (h *settingsHost) ScheduledTasksServerIDs() []string { return h.a.scheduledTasksServerIDs() }
+func (h *settingsHost) DestinationSessionsForProject(serverID, rawProjectID string) []agentproto.Session {
+	return h.a.destinationSessionsForProject(serverID, rawProjectID)
+}
+func (h *settingsHost) RefreshScheduledTasksAsync(serverID string) {
+	h.a.refreshScheduledTasksForServerAsync(serverID)
+}
+func (h *settingsHost) UpsertScheduledTaskAsync(serverID string, input agentproto.ScheduledTaskUpsertInput, onDone func(agentproto.ScheduledTask, error)) {
+	h.a.upsertScheduledTaskAsync(serverID, input, onDone)
+}
+func (h *settingsHost) SetScheduledTaskEnabledAsync(serverID, taskID string, enabled bool, onDone func(agentproto.ScheduledTask, error)) {
+	h.a.setScheduledTaskEnabledAsync(serverID, taskID, enabled, onDone)
+}
+func (h *settingsHost) DeleteScheduledTaskAsync(serverID, taskID string, onDone func(error)) {
+	h.a.deleteScheduledTaskAsync(serverID, taskID, onDone)
+}
+func (h *settingsHost) RunScheduledTaskNowAsync(serverID, taskID string, onDone func(agentproto.ScheduledTaskRunNowResult, error)) {
+	h.a.runScheduledTaskNowAsync(serverID, taskID, onDone)
+}
+func (h *settingsHost) RotateScheduledTaskWebhookTokenAsync(serverID, taskID string, onDone func(agentproto.ScheduledTask, error)) {
+	h.a.rotateScheduledTaskWebhookTokenAsync(serverID, taskID, onDone)
+}
+func (h *settingsHost) ListScheduledTaskWebhookDeliveriesAsync(serverID, taskID string, onDone func(agentproto.ScheduledTaskListWebhookDeliveriesResult, error)) {
+	h.a.listScheduledTaskWebhookDeliveriesAsync(serverID, taskID, onDone)
+}
+func (h *settingsHost) GetScheduledTaskWebhookDeliveryAsync(serverID, taskID, deliveryID string, onDone func(agentproto.ScheduledTaskGetWebhookDeliveryResult, error)) {
+	h.a.getScheduledTaskWebhookDeliveryAsync(serverID, taskID, deliveryID, onDone)
+}
+func (h *settingsHost) DeleteScheduledTaskWebhookDeliveriesAsync(serverID string, input agentproto.ScheduledTaskDeleteWebhookDeliveriesInput, onDone func(agentproto.ScheduledTaskDeleteWebhookDeliveriesResult, error)) {
+	h.a.deleteScheduledTaskWebhookDeliveriesAsync(serverID, input, onDone)
+}
+
+// CLI Runtimes & Kong CLI
+
+func (h *settingsHost) KongCLIStatusForServer(serverID string) settingsui.KongCLIStatusSnapshot {
+	sid := normalizeServerID(serverID)
+	supported := h.a.targetSupportsKongCLI(sid)
+	st, loaded, loading, reqBusy, errFallback := h.a.kongCLIStateForServer(sid)
+	return settingsui.KongCLIStatusSnapshot{
+		State:           st,
+		SupportedTarget: supported,
+		Loaded:          loaded,
+		Loading:         loading,
+		ReqBusy:         reqBusy,
+		ErrFallback:     errFallback,
+	}
+}
+func (h *settingsHost) RefreshKongCLIStatusAsync(serverID string, force bool) {
+	h.a.refreshKongCLIStatusForServerAsync(serverID, force)
+}
+func (h *settingsHost) RunKongCLIRPC(serverID, method string) {
+	h.a.runKongCLIRPCForServer(serverID, method)
+}
+func (h *settingsHost) CLIRuntimeBinarySnapshotForServer(serverID, driver string) settingsui.CLIRuntimeBinarySnapshot {
+	sid := normalizeServerID(serverID)
+	a := h.a
+	switch driver {
+	case agentproto.EngineCodex:
+		if sid == localServerID {
+			return settingsui.CLIRuntimeBinarySnapshot{
+				State:   a.currentCodexBinaryState(),
+				ReqBusy: a.agent.binCodex.binaryReqBusy,
+				Loading: a.agent.binCodex.binaryLoading,
+			}
+		}
+		if r := a.remoteDeviceSettings(sid); r != nil {
+			st := r.codexAgyBins.codexBinary
+			if st.Driver == "" {
+				st.Driver = agentproto.EngineCodex
+				st.Phase = agentproto.BinaryPhaseIdle
+			}
+			return settingsui.CLIRuntimeBinarySnapshot{
+				State:   st,
+				ReqBusy: r.codexAgyBins.codexBinaryBusy,
+				Loading: r.codexAgyBins.codexBinaryLoading,
+			}
+		}
+	case agentproto.EngineAntigravity:
+		if sid == localServerID {
+			return settingsui.CLIRuntimeBinarySnapshot{
+				State:   a.currentAntigravityBinaryState(),
+				ReqBusy: a.agent.binExtA.agyBinaryReqBusy,
+				Loading: a.agent.binExtA.agyBinaryLoading,
+			}
+		}
+		if r := a.remoteDeviceSettings(sid); r != nil {
+			st := r.codexAgyBins.agyBinary
+			if st.Driver == "" {
+				st.Driver = agentproto.EngineAntigravity
+				st.Phase = agentproto.BinaryPhaseIdle
+			}
+			return settingsui.CLIRuntimeBinarySnapshot{
+				State:   st,
+				ReqBusy: r.codexAgyBins.agyBinaryBusy,
+				Loading: r.codexAgyBins.agyBinaryLoading,
+			}
+		}
+	default:
+		if sid == localServerID {
+			a.ensureExtCLIMaps()
+			return settingsui.CLIRuntimeBinarySnapshot{
+				State:   a.currentExternalCLIBinaryState(driver),
+				ReqBusy: a.agent.binExtB.extBinaryReqBusy[driver],
+				Loading: a.agent.binExtA.extBinaryLoading,
+			}
+		}
+		if r := a.remoteDeviceSettings(sid); r != nil {
+			st := r.extKongBins.extCLIs[driver]
+			if st.Driver == "" {
+				st.Driver = driver
+				st.Phase = agentproto.BinaryPhaseIdle
+			}
+			return settingsui.CLIRuntimeBinarySnapshot{
+				State:   st,
+				ReqBusy: r.extKongBins.extCLIBusy[driver],
+				Loading: r.extKongBins.extCLILoading,
+			}
+		}
+	}
+	return settingsui.CLIRuntimeBinarySnapshot{
+		State: agentproto.ProviderBinaryState{Driver: driver, Phase: agentproto.BinaryPhaseIdle},
+	}
+}
+func (h *settingsHost) CLIRuntimeAccountHintsForServer(tx locales.Messages, serverID string) settingsui.CLIRuntimeAccountHints {
+	a := h.a
+	sid := normalizeServerID(serverID)
+	var out settingsui.CLIRuntimeAccountHints
+	if cst, ok := a.claudeStatusForServer(sid); ok {
+		if cst.AuthStatus == agentproto.ClaudeAuthStatusAuthenticated {
+			out.ClaudeHint = strings.TrimSpace(cst.Account.AccountLabel)
+			if out.ClaudeHint == "" {
+				out.ClaudeHint = tx.ClaudeAccountStatusSignedIn()
+			}
+		}
+		out.ClaudeAllowManage = strings.TrimSpace(cst.Config.ConfigDir) != "" ||
+			len(cst.Config.Env) > 0 ||
+			len(cst.Config.Instances) > 1
+	}
+	if ast, ok := a.antigravityStatusForServer(sid); ok {
+		if ast.Account.SignedIn {
+			out.AgyHint = strings.TrimSpace(ast.Account.AccountLabel)
+			if out.AgyHint == "" {
+				out.AgyHint = tx.ServerSignedIn()
+			}
+		}
+		out.AgyAllowManage = ast.AuthConfig.HasAPIKey || strings.TrimSpace(ast.AuthConfig.GCPProject) != ""
+	}
+	return out
+}
+func (h *settingsHost) CLIRuntimeUpdatePolicyForServer(serverID string) (string, float64) {
+	sid := normalizeServerID(serverID)
+	policyVal := h.a.prefs.Integrations.RuntimeUpdatePolicy
+	intervalVal := h.a.prefs.Integrations.RuntimeCheckIntervalHours
+	if sid != localServerID {
+		if r := h.a.remoteDeviceSettings(sid); r != nil {
+			if r.codexAgyBins.codexBinary.Config.UpdatePolicy != "" {
+				policyVal = r.codexAgyBins.codexBinary.Config.UpdatePolicy
+			}
+			if r.codexAgyBins.codexBinary.Config.CheckIntervalHours > 0 {
+				intervalVal = r.codexAgyBins.codexBinary.Config.CheckIntervalHours
+			}
+		}
+	}
+	return policyVal, intervalVal
+}
+func (h *settingsHost) ConfigureRuntimeUpdatePolicyForTargets(policy string, intervalHours float64) {
+	h.a.configureRuntimeUpdatePolicyForTargets(policy, intervalHours)
+}
+func (h *settingsHost) RunTargetBinaryRPC(driver, method string, payload any, timeout time.Duration) {
+	h.a.runTargetBinaryRPC(driver, method, payload, timeout)
+}
+
+// Extensions / Artideck
+
+func (h *settingsHost) ExtensionCatalogSnapshot() settingsui.ExtensionCatalogSnapshot {
+	a := h.a
+	previewSID := a.settingsPreviewServerID()
+	snap := settingsui.ExtensionCatalogSnapshot{PreviewSID: previewSID}
+	if previewSID == localServerID {
+		snap.Catalog = a.subsystems.extUI.catalog
+		snap.Installed = a.subsystems.extUI.extensions
+		snap.BusyID = a.subsystems.extUI.busyID
+		snap.BusyAction = a.subsystems.extUI.busyAction
+		snap.ErrPluginID = a.subsystems.extUI.errPluginID
+		snap.ErrText = a.subsystems.extUI.errText
+		snap.DoctorPluginID = a.subsystems.extUI.doctorPluginID
+		snap.DoctorChecks = a.subsystems.extUI.doctorChecks
+	} else if r := a.remoteDeviceSettings(previewSID); r != nil {
+		snap.Catalog = r.extCatalogState.extCatalog
+		snap.Installed = r.extCatalogState.extensions
+		snap.BusyID = r.extCatalogState.extBusyID
+		snap.BusyAction = r.extCatalogState.extBusyAction
+		snap.ErrPluginID = r.extCatalogState.extErrID
+		snap.ErrText = r.extCatalogState.extErrText
+		snap.DoctorPluginID = r.extCatalogState.extDoctorPluginID
+		snap.DoctorChecks = r.extCatalogState.extDoctorChecks
+	}
+	if len(snap.Catalog) == 0 {
+		snap.Catalog = kongrpc.BuiltInExtensionCatalog()
+	}
+	return snap
+}
+func (h *settingsHost) RunTargetExtensionAction(pluginID, action string, timeout time.Duration, method string, payload any) {
+	h.a.runTargetExtensionRPC(pluginID, action, timeout, func(ctx context.Context, cli nodeCallClient) (func(), error) {
+		_, err := cli.Call(ctx, method, payload, nil)
+		return nil, err
+	})
+}
+func (h *settingsHost) RunTargetExtensionDoctor(serverID, pluginID string) {
+	targetSID := normalizeServerID(serverID)
+	h.a.runTargetExtensionRPC(pluginID, "doctor", 10*time.Second, func(ctx context.Context, cli nodeCallClient) (func(), error) {
+		var out kongrpc.PluginDoctorOutput
+		_, err := cli.Call(ctx, "plugin.doctor", kongrpc.PluginDoctorInput{ID: pluginID}, &out)
+		if err != nil {
+			return nil, err
+		}
+		return func() {
+			if targetSID == localServerID {
+				h.a.subsystems.extUI.doctorPluginID = pluginID
+				h.a.subsystems.extUI.doctorHealthy = out.Healthy
+				h.a.subsystems.extUI.doctorChecks = out.Checks
+			} else if r := h.a.remoteDeviceSettings(targetSID); r != nil {
+				r.extCatalogState.extDoctorPluginID = pluginID
+				r.extCatalogState.extDoctorHealthy = out.Healthy
+				r.extCatalogState.extDoctorChecks = out.Checks
+			}
+		}, nil
+	})
+}
+func (h *settingsHost) ConfigureTargetExtensionSetting(pluginID, key, value string) {
+	h.a.configureTargetExtensionSetting(pluginID, key, value)
+}
 
 func (h *settingsHost) NotificationPermission() (string, string, error) {
 	return h.a.subsystems.notices.permission, h.a.subsystems.notices.problem, h.a.subsystems.notices.permissionErr
@@ -505,110 +930,4 @@ func (h *settingsHost) RunWorktreeCleanupNow(serverID, projectID string, onRepor
 			a.invalidateAllWindows()
 		})
 	}()
-}
-
-func (a *app) resetAllSettingsForTarget(target string, now time.Time) {
-	target = normalizeServerID(target)
-	customThemes := a.prefs.Themes.Custom
-	onboarded := a.prefs.Interface.OnboardingCompleted
-	skippedVersion := a.prefs.Updates.SkippedVersion
-	lastCheckedAt := a.prefs.Updates.LastCheckedAt
-	lastProjectID := a.prefs.Composer.LastProjectID
-	projectSelections := a.prefs.Composer.Projects
-	lastReportedCrashKey := a.prefs.Developer.LastReportedCrashKey
-	integrationsChanged := a.prefs.Integrations != prefs.DefaultIntegrationPreferences()
-
-	a.prefs = prefs.Default()
-	a.prefs.Network.RelaySource = prefs.RelaySourceOff
-	a.prefs.Network.RelayURL = ""
-	a.prefs.Themes.Custom = customThemes
-	a.prefs.Interface.OnboardingCompleted = onboarded
-	a.prefs.Updates.SkippedVersion = skippedVersion
-	a.prefs.Updates.LastCheckedAt = lastCheckedAt
-	a.prefs.Composer.LastProjectID = lastProjectID
-	a.prefs.Composer.Projects = projectSelections
-	a.prefs.Developer.LastReportedCrashKey = lastReportedCrashKey
-
-	a.material = a.prefs.Interface.Material
-	a.density = a.prefs.Interface.Density
-	a.paneStyle = 1 - a.density
-	a.motion = a.prefs.Interface.Motion
-	a.sidebarWidth = a.prefs.Interface.SidebarWidth
-
-	a.setLanguage(a.prefs.Interface.Language)
-	a.cancelShortcutRecording()
-	a.updateAppIcon()
-	a.syncShortcutMenu()
-	if target != localServerID {
-		a.resetRemoteRuntimePolicies(target)
-		a.settings.ResetConfirm.DoneTarget = target
-		a.settings.ResetConfirm.DoneUntil = now.Add(2400 * time.Millisecond)
-		a.invalidateAllWindows()
-		return
-	}
-	if nc, hasNC := a.nodeConfigFor(localServerID); hasNC && len(nc.Integrations.FavoriteModels) > 0 {
-		nc.Integrations.FavoriteModels = nil
-		a.storeNodeConfig(localServerID, nc)
-		if a.persistSettings && a.gateway() != nil {
-			a.pushNodeConfigToGatewayAsync(localServerID, nc, nil, false, nil)
-		}
-	}
-	if integrationsChanged && a.hasControlBackendFor(localServerID) {
-		a.configureCodexBinaryConfig(agentproto.ProviderBinaryConfig{
-			Mode:               agentproto.BinaryModeAuto,
-			Channel:            agentproto.BinaryChannelStable,
-			UpdatePolicy:       agentproto.BinaryUpdatePolicyCheck,
-			CheckIntervalHours: agentproto.DefaultBinaryCheckIntervalHours,
-		})
-		a.configureAntigravityBinaryConfig(agentproto.ProviderBinaryConfig{
-			Mode:               agentproto.BinaryModeAuto,
-			Channel:            agentproto.BinaryChannelStable,
-			UpdatePolicy:       agentproto.BinaryUpdatePolicyCheck,
-			CheckIntervalHours: agentproto.DefaultBinaryCheckIntervalHours,
-		})
-		a.configureExternalCLISharedPolicy(agentproto.BinaryUpdatePolicyCheck, agentproto.DefaultBinaryCheckIntervalHours)
-	}
-	a.syncAgentExperimentalSettings()
-	a.syncAgentArchivePolicySettings()
-	a.syncRelaySelectionIfNeeded()
-	a.settings.ResetConfirm.DoneTarget = localServerID
-	a.settings.ResetConfirm.DoneUntil = now.Add(2400 * time.Millisecond)
-	a.invalidateAllWindows()
-}
-
-func (a *app) currentWorktreeSettingsForServer(serverID string) agentproto.WorktreeSettings {
-	target := strings.TrimSpace(serverID)
-	if target == "" {
-		target = localServerID
-	}
-	if a.agent.wtPrefsA.worktreeSettingsByServer != nil {
-		if s := a.agent.wtPrefsA.worktreeSettingsByServer[target]; s != nil {
-			return *s
-		}
-	}
-	if target == localServerID && a.agent.wtPrefsA.worktreeSettings != nil {
-		return *a.agent.wtPrefsA.worktreeSettings
-	}
-	return agentproto.DefaultWorktreeSettings()
-}
-
-func (a *app) saveWorktreeSettingsChangeForServer(serverID string, next agentproto.WorktreeSettings) {
-	target := strings.TrimSpace(serverID)
-	if target == "" {
-		target = localServerID
-	}
-	cp := next
-	if a.agent.wtPrefsA.worktreeSettingsByServer == nil {
-		a.agent.wtPrefsA.worktreeSettingsByServer = make(map[string]*agentproto.WorktreeSettings)
-	}
-	a.agent.wtPrefsA.worktreeSettingsByServer[target] = &cp
-	if target == localServerID {
-		localCopy := cp
-		a.agent.wtPrefsA.worktreeSettings = &localCopy
-	}
-	if a.agent.wtPrefsA.worktreeActionHooks != nil && a.agent.wtPrefsA.worktreeActionHooks.onSettingsSaved != nil {
-		a.agent.wtPrefsA.worktreeActionHooks.onSettingsSaved(cp)
-		return
-	}
-	a.agentUpdateWorktreeSettingsForServer(target, cp, nil)
 }

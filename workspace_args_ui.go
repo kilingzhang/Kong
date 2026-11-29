@@ -7,17 +7,6 @@ import (
 	"kong/locales"
 )
 
-type runtimeUninstallDialogArgs struct {
-	keyPrefix        string
-	open             *bool
-	title            string
-	detail           string
-	command          string
-	confirmLabel     string
-	confirmAriaLabel string
-	onConfirm        func()
-}
-
 type creationHeaderStatusPillArgs struct {
 	t         *ui.Theme
 	p         kit.Palette
@@ -116,15 +105,6 @@ type scheduledPromptCardArgs struct {
 	projectRoot string
 	item        *agentRenderItem
 	paneW       float32
-}
-
-type profileModelEffortPopoverArgs struct {
-	t     *ui.Theme
-	p     kit.Palette
-	tones agentTones
-	tx    locales.Messages
-	keyID string
-	prof  agentproto.ExecutionProfile
 }
 
 type workspaceHeaderActionsArgs struct {

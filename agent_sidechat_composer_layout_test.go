@@ -74,13 +74,13 @@ func TestSideChatComposerKeepsControlsOnOneRow(t *testing.T) {
 			saveWorkspaceSnapshot(t, tt, "sidechat-composer-"+tc.name)
 
 			tx := a.msg()
-			modelName := model + " · " + agentEffortLabel(tx, "xhigh")
+			modelName := model + " · " + kit.AgentEffortLabel(tx, "xhigh")
 			modelButton, ok := tt.AccessByRole(ui.RoleButton, modelName)
 			if !ok {
 				t.Fatalf("model picker %q missing", modelName)
 			}
 			if tc.name == "wide" {
-				effortText, ok := tt.Find(agentEffortLabel(tx, "xhigh"))
+				effortText, ok := tt.Find(kit.AgentEffortLabel(tx, "xhigh"))
 				if !ok || effortText.W < 23 || effortText.X < modelButton.Bounds.X {
 					t.Fatalf("reasoning effort clipped in wide footer: %+v", effortText)
 				}

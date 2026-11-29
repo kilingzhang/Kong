@@ -198,8 +198,8 @@ func (a *app) syncMetalHUDWindows() {
 	if a.winLifecycle.settingsWin != nil && !a.winLifecycle.settingsWin.IsDestroyed() {
 		a.syncMetalHUDWindow(a.winLifecycle.settingsWin, false)
 	}
-	if a.subsystems.themes.editor != nil && !a.subsystems.themes.editor.IsDestroyed() {
-		a.syncMetalHUDWindow(a.subsystems.themes.editor, false)
+	if a.settings.ThemeEditor.Editor != nil && !a.settings.ThemeEditor.Editor.IsDestroyed() {
+		a.syncMetalHUDWindow(a.settings.ThemeEditor.Editor, false)
 	}
 }
 

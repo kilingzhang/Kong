@@ -84,7 +84,7 @@ func (a *app) renderAgentSidebarHoverCard(c *ui.Context, t *ui.Theme, p kit.Pale
 		modelLabel = tx.AgentModelDefault()
 	}
 	if effort := strings.TrimSpace(sess.UserSelection.Effort); effort != "" {
-		modelLabel += " · " + agentEffortLabel(tx, effort)
+		modelLabel += " · " + kit.AgentEffortLabel(tx, effort)
 	}
 	effEngine := sess.EffectiveEngine()
 
