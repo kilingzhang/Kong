@@ -75,7 +75,58 @@ func checkFuncDecl(pf *parsedFile, d *ast.FuncDecl, violations *[]Violation) {
 	}
 
 	if d.Body != nil {
-		inspectRuntimeInvariants(pf, d.Body, violations)
+		inspectRuntimeInvariants(pf, d.Body, false, violations)
+	}
+}
+
+func checkTestFileInvariants(pf *parsedFile, violations *[]Violation) {
+	if pf == nil || pf.astFile == nil {
+		return
+	}
+	for _, decl := range pf.astFile.Decls {
+		switch d := decl.(type) {
+		case *ast.FuncDecl:
+			if d.Body != nil {
+				inspectRuntimeInvariants(pf, d.Body, true, violations)
+			}
+		case *ast.GenDecl:
+			if d.Tok != token.VAR {
+				continue
+			}
+			for _, sp := range d.Specs {
+				vs, ok := sp.(*ast.ValueSpec)
+				if !ok {
+					continue
+				}
+				for i, nameIdent := range vs.Names {
+					if nameIdent == nil || nameIdent.Name == "_" {
+						continue
+					}
+					pos := pf.fset.Position(nameIdent.Pos())
+					if pf.isAllowed(pos.Line, CodeGlobalMap) {
+						continue
+					}
+					var val ast.Expr
+					if i < len(vs.Values) {
+						val = vs.Values[i]
+					}
+					if isMutableGlobalMap(vs.Type, val) {
+						*violations = append(*violations, Violation{
+							File:    pf.relPath,
+							Line:    pos.Line,
+							Col:     pos.Column,
+							Code:    CodeGlobalMap,
+							Summary: fmt.Sprintf("禁止在测试文件中使用包级可变全局字典 `var %s`", nameIdent.Name),
+							Rule:    "包级可变全局 map 会破坏隔离测试并发安全并在重复用例间污染状态（AGENTS.md: Ultra-low resource footprint）。",
+							Remediation: fmt.Sprintf(
+								"请将 `%s` 改为测试函数局部 map 或测试夹具结构体字段；若确需受控全局表，请标注 `//archlint:allow ARCH-GLOBAL-MAP <原因>`。",
+								nameIdent.Name,
+							),
+						})
+					}
+				}
+			}
+		}
 	}
 }
 
@@ -161,9 +212,28 @@ func checkGenDecl(pf *parsedFile, d *ast.GenDecl, violations *[]Violation) {
 	}
 }
 
-func inspectRuntimeInvariants(pf *parsedFile, body *ast.BlockStmt, violations *[]Violation) {
-	inKongd := strings.HasPrefix(pf.relPath, "internal/kongd/")
+func inspectRuntimeInvariants(pf *parsedFile, body *ast.BlockStmt, isTest bool, violations *[]Violation) {
+	inKongd := !isTest && strings.HasPrefix(pf.relPath, "internal/kongd/")
+	skipLoopExec := isTest || strings.HasPrefix(pf.relPath, "script/") || strings.HasPrefix(pf.relPath, "cmd/")
+	var loopStack []bool
+	loopDepth := 0
 	ast.Inspect(body, func(n ast.Node) bool {
+		if n == nil {
+			if len(loopStack) > 0 {
+				if loopStack[len(loopStack)-1] {
+					loopDepth--
+				}
+				loopStack = loopStack[:len(loopStack)-1]
+			}
+			return false
+		}
+		_, isFor := n.(*ast.ForStmt)
+		_, isRange := n.(*ast.RangeStmt)
+		isLoop := isFor || isRange
+		loopStack = append(loopStack, isLoop)
+		if isLoop {
+			loopDepth++
+		}
 		switch node := n.(type) {
 		case *ast.CallExpr:
 			if cmdName, ok := extractExecCommandBinary(node); ok && (cmdName == "ps" || cmdName == "/bin/ps") {
@@ -177,6 +247,19 @@ func inspectRuntimeInvariants(pf *parsedFile, body *ast.BlockStmt, violations *[
 						Summary:     fmt.Sprintf("禁止在生产代码中调用外部 %q 子进程采样进程状态", cmdName),
 						Rule:        "Kong 常驻运行严禁通过拉起外部 ps 子进程采集进程树或资源状态（AGENTS.md: No serial subprocesses in loops）。",
 						Remediation: "请删除 exec.Command(\"ps\", ...) 调用，改用 `kong/internal/resourcediag` 包提供的零子进程原生系统进程表批量采样接口。",
+					})
+				}
+			} else if !skipLoopExec && loopDepth > 0 && isExecCommandCall(node) {
+				pos := pf.fset.Position(node.Pos())
+				if !pf.isAllowed(pos.Line, CodeSubproc) {
+					*violations = append(*violations, Violation{
+						File:        pf.relPath,
+						Line:        pos.Line,
+						Col:         pos.Column,
+						Code:        CodeSubproc,
+						Summary:     "禁止在循环内直接调用 exec.Command / exec.CommandContext 启动外部子进程",
+						Rule:        "Kong 严禁在 for/range 循环内串行启动外部子进程（AGENTS.md: No serial subprocesses in loops）。",
+						Remediation: "请将多次外部命令合并为单次批量调用或缓存不可变元数据；若确为有界固定项且无法批量化，请在调用处标注 `//archlint:allow ARCH-SUBPROC <原因>`。",
 					})
 				}
 			}
@@ -202,7 +285,7 @@ func inspectRuntimeInvariants(pf *parsedFile, body *ast.BlockStmt, violations *[
 				}
 			}
 		case *ast.Ident:
-			if driverBypassSymbols[node.Name] && !strings.HasPrefix(pf.relPath, "internal/archlint/") {
+			if !isTest && driverBypassSymbols[node.Name] && !strings.HasPrefix(pf.relPath, "internal/archlint/") {
 				pos := pf.fset.Position(node.Pos())
 				*violations = append(*violations, Violation{
 					File:        pf.relPath,
@@ -231,6 +314,18 @@ func inspectRuntimeInvariants(pf *parsedFile, body *ast.BlockStmt, violations *[
 		}
 		return true
 	})
+}
+
+func isExecCommandCall(call *ast.CallExpr) bool {
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	pkgIdent, ok := sel.X.(*ast.Ident)
+	if !ok || pkgIdent.Name != "exec" {
+		return false
+	}
+	return sel.Sel.Name == "Command" || sel.Sel.Name == "CommandContext"
 }
 
 func inspectKongdStringLit(pf *parsedFile, node *ast.BasicLit, violations *[]Violation) {

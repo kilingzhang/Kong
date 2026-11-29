@@ -546,6 +546,7 @@ func (m *ExtensionManager) probeNodeRuntimeUncached(ctx context.Context) (binPat
 			continue
 		}
 		pCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		//archlint:allow ARCH-SUBPROC bounded probe across candidate node paths stopping on first match
 		cmd := exec.CommandContext(pCtx, cand, "--version")
 		kongrpc.HideCmdWindow(cmd)
 		out, cErr := cmd.Output()

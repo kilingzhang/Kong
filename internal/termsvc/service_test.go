@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/plugins/terminal"
-	"github.com/egoist/mygo/ui"
 )
 
 func waitUntil(t *testing.T, timeout time.Duration, desc string, cond func() bool) {
@@ -180,11 +179,7 @@ func TestAttachInMemoryResizeClearThemeAndEvents(t *testing.T) {
 	})
 
 	// Test interactive command, title, cwd, bell, notify, and OSC 11 theme query.
-	th := &terminal.Theme{
-		Foreground: ui.Hex("#112233"),
-		Background: ui.Hex("#abcdef"),
-		Cursor:     ui.Hex("#ff5500"),
-	}
+	th := terminal.DarkTheme()
 	if err := conn.UseTheme(th); err != nil {
 		t.Fatalf("UseTheme: %v", err)
 	}

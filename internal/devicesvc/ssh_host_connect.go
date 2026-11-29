@@ -136,6 +136,7 @@ func (h *SSHHost) connectLocked(ctx context.Context) (*HostReady, error) {
 		fwdArgs = append(fwdArgs, h.cfg.Target, "sh", "-c", quoteRemoteArg("exec cat >/dev/null"))
 
 		tCtx, tCancel := context.WithCancel(context.Background())
+		//archlint:allow ARCH-SUBPROC bounded retry loop for SSH forward tunnel
 		cmd := exec.CommandContext(tCtx, sshBin, fwdArgs...)
 		stdinPipe, pErr := cmd.StdinPipe()
 		if pErr != nil {

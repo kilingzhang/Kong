@@ -232,19 +232,24 @@ func openPath(appID, dirPath string) error {
 		if id == "" || id == "finder" {
 			return exec.Command("explorer.exe", cleanDir).Start()
 		}
+		var matched *Option
 		for _, opt := range installed() {
-			if opt.ID != id || opt.AppPath == "" {
-				continue
+			if opt.ID == id && opt.AppPath != "" {
+				cp := opt
+				matched = &cp
+				break
 			}
-			switch opt.ID {
+		}
+		if matched != nil {
+			switch matched.ID {
 			case "wt":
-				return exec.Command(opt.AppPath, "-d", cleanDir).Start()
+				return exec.Command(matched.AppPath, "-d", cleanDir).Start()
 			case "powershell":
-				cmd := exec.Command(opt.AppPath, "-NoExit")
+				cmd := exec.Command(matched.AppPath, "-NoExit")
 				cmd.Dir = cleanDir
 				return cmd.Start()
 			default:
-				return exec.Command(opt.AppPath, cleanDir).Start()
+				return exec.Command(matched.AppPath, cleanDir).Start()
 			}
 		}
 		return exec.Command("explorer.exe", cleanDir).Start()
@@ -252,10 +257,15 @@ func openPath(appID, dirPath string) error {
 	if id == "" || id == "finder" {
 		return exec.Command("open", cleanDir).Start()
 	}
+	var matchedAppPath string
 	for _, opt := range installed() {
 		if opt.ID == id && opt.AppPath != "" {
-			return exec.Command("open", "-a", opt.AppPath, cleanDir).Start()
+			matchedAppPath = opt.AppPath
+			break
 		}
+	}
+	if matchedAppPath != "" {
+		return exec.Command("open", "-a", matchedAppPath, cleanDir).Start()
 	}
 	return exec.Command("open", cleanDir).Start()
 }

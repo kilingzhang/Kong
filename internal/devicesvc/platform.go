@@ -297,6 +297,7 @@ func BuildHubEnvironment(ctx context.Context, hostEnv []string) []string {
 		var overrides []string
 		for _, facing := range []string{"front", "back"} {
 			cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			//archlint:allow ARCH-SUBPROC fixed 2-facing (front/back) emulator camera probe
 			cmd := exec.CommandContext(cctx, emulatorPath, "-help-camera-"+facing)
 			cmd.Env = env
 			var out bytes.Buffer

@@ -344,23 +344,40 @@ func (s *Service) resolveWorktreeBranchGenerator(cwd string) WorktreeBranchTextG
 }
 
 func (s *Service) renameWorktreeBranch(ctx context.Context, worktreePath, oldBranch, newBranch string, exactName bool) (string, error) {
-	candidate := newBranch
-	for attempt := 0; attempt < 20; attempt++ {
-		if attempt > 0 {
-			if exactName {
-				return "", fmt.Errorf("branch %q already exists", newBranch)
+	existing := make(map[string]bool)
+	refCmd := exec.CommandContext(ctx, "git", "for-each-ref", "--format=%(refname:short)", "refs/heads/")
+	refCmd.Dir = worktreePath
+	if out, err := refCmd.Output(); err == nil {
+		for _, line := range strings.Split(string(out), "\n") {
+			if name := strings.TrimSpace(line); name != "" {
+				existing[name] = true
 			}
-			candidate = fmt.Sprintf("%s-%d", newBranch, attempt+1)
-		}
-		cmd := exec.CommandContext(ctx, "git", "branch", "-m", "--", oldBranch, candidate)
-		cmd.Dir = worktreePath
-		var stderr bytes.Buffer
-		cmd.Stderr = &stderr
-		if err := cmd.Run(); err == nil {
-			return candidate, nil
 		}
 	}
-	return "", fmt.Errorf("could not rename branch %q to %q", oldBranch, newBranch)
+	if exactName && existing[newBranch] && newBranch != oldBranch {
+		return "", fmt.Errorf("branch %q already exists", newBranch)
+	}
+	candidate := newBranch
+	if !exactName {
+		for attempt := 0; attempt < 20; attempt++ {
+			cand := newBranch
+			if attempt > 0 {
+				cand = fmt.Sprintf("%s-%d", newBranch, attempt+1)
+			}
+			if !existing[cand] || cand == oldBranch {
+				candidate = cand
+				break
+			}
+		}
+	}
+	cmd := exec.CommandContext(ctx, "git", "branch", "-m", "--", oldBranch, candidate)
+	cmd.Dir = worktreePath
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("could not rename branch %q to %q: %s", oldBranch, newBranch, strings.TrimSpace(stderr.String()))
+	}
+	return candidate, nil
 }
 
 func (s *Service) syncRenamedBranchAcrossSessions(worktreePath, oldBranch, newBranch string) {

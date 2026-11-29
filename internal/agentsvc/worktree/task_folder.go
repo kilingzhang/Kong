@@ -344,6 +344,7 @@ func (m *TaskFolderManager) RenameBranch(ctx context.Context, taskFolderRoot, ol
 	}
 	var renamed []string
 	for _, r := range repos {
+		//archlint:allow ARCH-SUBPROC per-repository git branch rename in multi-repo task folder
 		cmd := exec.CommandContext(ctx, "git", "branch", "-m", "--", oldBranch, newBranch)
 		cmd.Dir = r.Path
 		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
@@ -352,6 +353,7 @@ func (m *TaskFolderManager) RenameBranch(ctx context.Context, taskFolderRoot, ol
 		if err := cmd.Run(); err != nil {
 			// Roll back earlier renames.
 			for _, donePath := range renamed {
+				//archlint:allow ARCH-SUBPROC rollback git branch rename per already-renamed repo
 				rb := exec.CommandContext(context.Background(), "git", "branch", "-m", "--", newBranch, oldBranch)
 				rb.Dir = donePath
 				_ = rb.Run()
@@ -373,17 +375,21 @@ func (m *TaskFolderManager) Restore(ctx context.Context, plan TaskFolderPlan, br
 		if err := os.MkdirAll(filepath.Dir(rp.TargetWorktree), 0o755); err != nil {
 			return restored, err
 		}
+		//archlint:allow ARCH-SUBPROC per-repository git worktree prune in multi-repo task folder
 		prune := exec.CommandContext(ctx, "git", "worktree", "prune")
 		prune.Dir = rp.SourceRepo
 		_ = prune.Run()
 
 		// Attach existing branch if it exists, otherwise branch from HEAD.
+		//archlint:allow ARCH-SUBPROC per-repository git ref probe in multi-repo task folder
 		check := exec.CommandContext(ctx, "git", "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
 		check.Dir = rp.SourceRepo
 		var cmd *exec.Cmd
 		if check.Run() == nil {
+			//archlint:allow ARCH-SUBPROC per-repository git worktree add in multi-repo task folder
 			cmd = exec.CommandContext(ctx, "git", "worktree", "add", rp.TargetWorktree, branch)
 		} else {
+			//archlint:allow ARCH-SUBPROC per-repository git worktree add in multi-repo task folder
 			cmd = exec.CommandContext(ctx, "git", "worktree", "add", "-b", branch, rp.TargetWorktree, "HEAD")
 		}
 		cmd.Dir = rp.SourceRepo

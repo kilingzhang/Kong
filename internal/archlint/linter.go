@@ -490,6 +490,11 @@ func checkFileInvariants(pp *parsedPkg, pf *parsedFile, violations *[]Violation)
 	}
 	checkVendorSDKImports(pp.relDir, pf, violations)
 	if pf.isTest {
+		isExternalTest := pf.astFile != nil && pf.astFile.Name != nil && strings.HasSuffix(pf.astFile.Name.Name, "_test")
+		if !isExternalTest && pp.relDir != "." {
+			checkFileLayering(pp.relDir, pf, violations)
+		}
+		checkTestFileInvariants(pf, violations)
 		return
 	}
 

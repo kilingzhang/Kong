@@ -1,4 +1,4 @@
-package gateway
+package gateway_test
 
 import (
 	"context"
@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"kong/internal/client/gateway"
 	"kong/internal/kongd"
 	"kong/internal/kongrpc"
 )
@@ -60,9 +61,9 @@ func TestBootstrapStoreKeychainSeparationAndLegacyMigration(t *testing.T) {
 	}
 
 	secrets := &memBootstrapSecrets{}
-	storePath := filepath.Join(dir, BootstrapGatewaysFileName)
-	store := NewBootstrapGatewayStore(storePath, secrets)
-	n, err := MigrateLegacyMobileFiles(dir, store)
+	storePath := filepath.Join(dir, gateway.BootstrapGatewaysFileName)
+	store := gateway.NewBootstrapGatewayStore(storePath, secrets)
+	n, err := gateway.MigrateLegacyMobileFiles(dir, store)
 	if err != nil || n != 1 {
 		t.Fatalf("MigrateLegacyMobileFiles: n=%d err=%v", n, err)
 	}
@@ -74,7 +75,7 @@ func TestBootstrapStoreKeychainSeparationAndLegacyMigration(t *testing.T) {
 		t.Fatalf("bearer token leaked into bootstrap_gateways.json: %s", string(raw))
 	}
 
-	store2 := NewBootstrapGatewayStore(storePath, secrets)
+	store2 := gateway.NewBootstrapGatewayStore(storePath, secrets)
 	if err := store2.Load(); err != nil {
 		t.Fatal(err)
 	}
@@ -154,36 +155,36 @@ func TestMobileIngressFixedSelectionNeverAutoJumpsToAnotherHostOnOffline(t *test
 	tokB, _, _ := cliB.MintPairedClient(ctx, "iPhone")
 
 	secrets := &memBootstrapSecrets{}
-	store := NewBootstrapGatewayStore(filepath.Join(t.TempDir(), BootstrapGatewaysFileName), secrets)
-	_ = store.Put(BootstrapGateway{ID: "gw-a", Label: "Selected Mac A", Endpoints: []string{tcpA}, Token: tokA})
-	_ = store.Put(BootstrapGateway{ID: "gw-b", Label: "Other Mac B", Endpoints: []string{tcpB}, Token: tokB})
+	store := gateway.NewBootstrapGatewayStore(filepath.Join(t.TempDir(), gateway.BootstrapGatewaysFileName), secrets)
+	_ = store.Put(gateway.BootstrapGateway{ID: "gw-a", Label: "Selected Mac A", Endpoints: []string{tcpA}, Token: tokA})
+	_ = store.Put(gateway.BootstrapGateway{ID: "gw-b", Label: "Other Mac B", Endpoints: []string{tcpB}, Token: tokB})
 	_ = store.SetSelectedGatewayID("gw-a")
 
-	sel1, ok := ResolveSelectedBootstrapGateway(ctx, store, nil)
+	sel1, ok := gateway.ResolveSelectedBootstrapGateway(ctx, store, nil)
 	if !ok || sel1.ID != "gw-a" {
 		t.Fatalf("expected fixed selected gateway gw-a, got %+v", sel1)
 	}
-	conn1, _, _, err := DialSingleBootstrapGateway(ctx, sel1, store, nil, nil)
+	conn1, _, _, err := gateway.DialSingleBootstrapGateway(ctx, sel1, store, nil, nil)
 	if err != nil {
 		t.Fatalf("dial gw-a: %v", err)
 	}
 	_ = conn1.Close(ctx)
 
 	stopA()
-	sel2, ok := ResolveSelectedBootstrapGateway(ctx, store, nil)
+	sel2, ok := gateway.ResolveSelectedBootstrapGateway(ctx, store, nil)
 	if !ok || sel2.ID != "gw-a" {
 		t.Fatalf("expected SelectedGatewayID to stay fixed on gw-a after disconnect, got %+v", sel2)
 	}
-	if _, _, _, err := DialSingleBootstrapGateway(ctx, sel2, store, nil, nil); err == nil {
+	if _, _, _, err := gateway.DialSingleBootstrapGateway(ctx, sel2, store, nil, nil); err == nil {
 		t.Fatalf("expected dial to offline gw-a to fail rather than silently jumping to gw-b")
 	}
 
 	_ = store.SetSelectedGatewayID("gw-b")
-	sel3, ok := ResolveSelectedBootstrapGateway(ctx, store, nil)
+	sel3, ok := gateway.ResolveSelectedBootstrapGateway(ctx, store, nil)
 	if !ok || sel3.ID != "gw-b" {
 		t.Fatalf("expected user-selected gw-b, got %+v", sel3)
 	}
-	conn3, _, _, err := DialSingleBootstrapGateway(ctx, sel3, store, nil, nil)
+	conn3, _, _, err := gateway.DialSingleBootstrapGateway(ctx, sel3, store, nil, nil)
 	if err != nil {
 		t.Fatalf("dial gw-b after explicit user switch: %v", err)
 	}

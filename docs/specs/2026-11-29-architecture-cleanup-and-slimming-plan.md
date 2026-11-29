@@ -374,7 +374,7 @@ Kong/
 
 - [x] **Stage 0.1**：验证并按主题分批提交当前 965 脏文件工作区（结束 `cf884f1d` 现场），建立首版 6 份基础测绘基线
 - [x] **Stage 0.2**：删除 8 个零引用 RPC、正名 `ext_manager_runtime.go`、删除 `script/migrate-legacy-to-sqlite`，确认 `worktree_setup_controls.go` 能力判空
-- [ ] **Stage 0.3**：补齐 `archlint` 同包测试分层检查与循环内 `exec.Command` 拦截
+- [x] **Stage 0.3**：补齐 `archlint` 同包测试分层检查与循环内 `exec.Command` 拦截
 - [ ] **Stage 1.1**：将 `internal/kongrpc` 中 48 个非 RPC 文件拆入 `internal/transport/remotertp`、`internal/transport/meshconn`、`internal/daemonctl`，统一配置路径与日志轮转入口
 - [ ] **Stage 1.2**：抽离 `L0` 纯 DTO（`internal/agentproto` / `internal/kongproto`），实现 `go list -deps .` 彻底不含 `kongdb` / `agentsvc` / `devicesvc` / `termsvc` / `usagesvc` / `creation` / `archlint`
 - [ ] **Stage 2.1**：迁出 `internal/agentsvc/antigravity_*.go`（38 文件）至 `L2` 并删除 `antigravity_driver_bridge.go` 双份驱动

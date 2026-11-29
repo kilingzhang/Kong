@@ -511,3 +511,121 @@ var _ = workbench.ComposerStyle{}
 		})
 	}
 }
+
+func TestStage03TestFileAndLoopSubprocessChecks(t *testing.T) {
+	t.Run("same-package internal test layering blocked while external test allowed", func(t *testing.T) {
+		tmp := t.TempDir()
+		writeFiles(t, tmp, map[string]string{
+			"go.mod": "module kong\n\ngo 1.24\n",
+			"internal/client/gateway/gw.go": "package gateway\n\nconst Ok = 1\n",
+			"internal/kongd/srv.go":         "package kongd\n\nconst Server = 1\n",
+			"internal/client/gateway/bad_test.go": `package gateway
+
+import "kong/internal/kongd"
+
+var _ = kongd.Server
+`,
+			"internal/client/gateway/good_ext_test.go": `package gateway_test
+
+import "kong/internal/kongd"
+
+var _ = kongd.Server
+`,
+		})
+		vs, err := CheckRepo(Options{RootDir: tmp, PkgFilters: []string{"internal/client/gateway"}})
+		if err != nil {
+			t.Fatalf("CheckRepo: %v", err)
+		}
+		var badHit, goodHit bool
+		for _, v := range vs {
+			if v.File == "internal/client/gateway/bad_test.go" && v.Code == CodeLayer {
+				badHit = true
+			}
+			if v.File == "internal/client/gateway/good_ext_test.go" && v.Code == CodeLayer {
+				goodHit = true
+			}
+		}
+		if !badHit || goodHit {
+			t.Fatalf("unexpected test layering violations: badHit=%v goodHit=%v\n%s", badHit, goodHit, FormatViolations(vs))
+		}
+	})
+
+	t.Run("test files enforce ARCH-SUBPROC ARCH-TCC and ARCH-GLOBAL-MAP", func(t *testing.T) {
+		tmp := t.TempDir()
+		writeFiles(t, tmp, map[string]string{
+			"go.mod": "module kong\n\ngo 1.24\n",
+			"internal/redact/r_test.go": `package redact
+
+import (
+	"os/exec"
+	"testing"
+)
+
+var globalScratch = make(map[string]int)
+
+func TestBad(t *testing.T) {
+	_ = globalScratch
+	_ = exec.Command("ps", "-ef")
+	_ = "x-apple.systempreferences:com.apple.preference.security"
+}
+`,
+		})
+		vs, err := CheckRepo(Options{RootDir: tmp, PkgFilters: []string{"internal/redact"}})
+		if err != nil {
+			t.Fatalf("CheckRepo: %v", err)
+		}
+		seen := map[string]bool{}
+		for _, v := range vs {
+			seen[v.Code] = true
+		}
+		for _, want := range []string{CodeGlobalMap, CodeSubproc, CodeTCC} {
+			if !seen[want] {
+				t.Fatalf("expected %s violation on test file, got:\n%s", want, FormatViolations(vs))
+			}
+		}
+	})
+
+	t.Run("non-test exec.Command inside loops flagged unless allowed", func(t *testing.T) {
+		tmp := t.TempDir()
+		writeFiles(t, tmp, map[string]string{
+			"go.mod": "module kong\n\ngo 1.24\n",
+			"internal/redact/loop.go": `package redact
+
+import (
+	"context"
+	"os/exec"
+)
+
+func badLoops(items []string) {
+	for _, it := range items {
+		_ = exec.Command("git", "status", it)
+	}
+	for i := 0; i < len(items); i++ {
+		_ = exec.CommandContext(context.Background(), "git", "rev-parse", items[i])
+	}
+}
+
+func okLoops(items []string) {
+	_ = exec.Command("git", "status")
+	for _, it := range items {
+		//archlint:allow ARCH-SUBPROC bounded test fixture
+		_ = exec.Command("git", "show", it)
+	}
+}
+`,
+		})
+		vs, err := CheckRepo(Options{RootDir: tmp, PkgFilters: []string{"internal/redact"}})
+		if err != nil {
+			t.Fatalf("CheckRepo: %v", err)
+		}
+		count := 0
+		for _, v := range vs {
+			if v.Code == CodeSubproc && strings.Contains(v.Summary, "循环内") {
+				count++
+			}
+		}
+		if count != 2 {
+			t.Fatalf("expected 2 loop ARCH-SUBPROC violations, got %d:\n%s", count, FormatViolations(vs))
+		}
+	})
+}

@@ -1,4 +1,4 @@
-package nodebridge
+package nodebridge_test
 
 import (
 	"bufio"
@@ -18,6 +18,7 @@ import (
 
 	"kong/internal/kongd"
 	"kong/internal/kongrpc"
+	"kong/internal/nodebridge"
 )
 
 func TestParseLocalhostURL(t *testing.T) {
@@ -35,7 +36,7 @@ func TestParseLocalhostURL(t *testing.T) {
 		{"ws://localhost:5173/", 0, "", false},
 	}
 	for _, tc := range cases {
-		p, sub, ok := ParseLocalhostURL(tc.in)
+		p, sub, ok := nodebridge.ParseLocalhostURL(tc.in)
 		if ok != tc.ok || p != tc.port || sub != tc.subpath {
 			t.Errorf("ParseLocalhostURL(%q) = (%d, %q, %v), want (%d, %q, %v)",
 				tc.in, p, sub, ok, tc.port, tc.subpath, tc.ok)
@@ -46,13 +47,14 @@ func TestParseLocalhostURL(t *testing.T) {
 func startBridgeTestKongd(t *testing.T) (*kongd.Server, *kongrpc.Client, string) {
 	t.Helper()
 	dir := t.TempDir()
-	sock := filepath.Join(dir, "s.sock")
-	srv, err := kongd.NewServer(kongrpc.Config{
+	cfg, err := kongrpc.ResolveConfig(kongrpc.Config{
 		StateDir:       dir,
-		SocketPath:     sock,
-		Endpoint:       "unix://" + sock,
 		ExtraListeners: []string{"tcp://127.0.0.1:0"},
-	}, log.New(io.Discard, "", 0))
+	})
+	if err != nil {
+		t.Fatalf("ResolveConfig: %v", err)
+	}
+	srv, err := kongd.NewServer(cfg, log.New(io.Discard, "", 0))
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
 	}
@@ -72,11 +74,7 @@ func startBridgeTestKongd(t *testing.T) (*kongd.Server, *kongrpc.Client, string)
 	var cli *kongrpc.Client
 	for time.Now().Before(deadline) {
 		c, cErr := kongrpc.ConnectControl(context.Background(), kongrpc.ClientOptions{
-			Config: kongrpc.Config{
-				StateDir:   dir,
-				SocketPath: sock,
-				Endpoint:   "unix://" + sock,
-			},
+			Config: cfg,
 		})
 		if cErr == nil {
 			cli = c
@@ -85,7 +83,7 @@ func startBridgeTestKongd(t *testing.T) (*kongd.Server, *kongrpc.Client, string)
 		time.Sleep(25 * time.Millisecond)
 	}
 	if cli == nil {
-		t.Fatalf("timed out connecting to test kongd at %s", sock)
+		t.Fatalf("timed out connecting to test kongd at %s", cfg.SocketPath)
 	}
 	t.Cleanup(func() { cli.Close(context.Background()) })
 
@@ -170,7 +168,7 @@ func TestNodeBridgeEndToEndLoopbackWSAndMediaCleanup(t *testing.T) {
 	_, pStr, _ := net.SplitHostPort(strings.TrimPrefix(devApp.URL, "http://"))
 	devPort, _ := strconv.Atoi(pStr)
 
-	var bridge Bridge
+	var bridge nodebridge.Bridge
 	bridge.SetLocale("zh-Hans")
 	if bridge.ActiveListenerCount() != 0 {
 		t.Fatalf("idle bridge must open 0 ports, got %d", bridge.ActiveListenerCount())
