@@ -332,7 +332,7 @@ func (a *app) agentSetSessionSettled(sessionID string, settled bool) {
 		a.agent.sidebarShelves.keepActiveUnreadSessionID = ""
 	}
 	if found {
-		a.syncMobileLiveActivity()
+		a.mobileRuntime().SyncLiveActivity()
 		a.invalidateAllWindows()
 	}
 	gen := a.serverGenFor(sid)
@@ -360,7 +360,7 @@ func (a *app) agentSetSessionSettled(sessionID string, settled bool) {
 						s.AckedUnreadKey = prevAckedKey
 						return true
 					})
-					a.syncMobileLiveActivity()
+					a.mobileRuntime().SyncLiveActivity()
 					a.invalidateAllWindows()
 				}
 				return

@@ -4,6 +4,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/agentproto"
+	outboxui "kong/internal/ui/chat/outbox"
 	devicesui "kong/internal/ui/devices"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -465,7 +466,13 @@ func (a *app) renderChatPaneTranscriptBody(c *ui.Context, rc *chatPaneRenderCtx)
 	a.renderChatPaneDisplayTurns(c, rc, displayTurns, effectiveActiveTurnID, seenAnswered, &lastAssistantInterrupted)
 
 	a.renderAgentAnsweredUserInputs(c, p, tones, tx, sv, "", seenAnswered)
-	a.renderMobileOutboxItems(c, t, p, tones, tx, blk, sess.ID)
+	a.outbox().RenderItems(c, t, outboxui.RenderOpts{
+		Palette:        p,
+		SecondaryColor: tones.Secondary,
+		Tx:             tx,
+		BlockID:        blk.ID,
+		SessionID:      sess.ID,
+	})
 	a.renderAgentSessionNoticesBar(c, p, tones, surf, tx, sv, sess)
 	a.renderAgentSideChatWaitingBanner(c, p, tx, blk, sess)
 

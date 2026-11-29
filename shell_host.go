@@ -5,11 +5,14 @@ import (
 	"log"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	mobileclient "kong/internal/client/mobile"
 	"kong/internal/client/prefs"
 	"kong/internal/kongproto"
+	"kong/internal/kongrpc"
 	mediaui "kong/internal/ui/chat/media"
 	"kong/internal/ui/kit"
 	settingsui "kong/internal/ui/settings"
@@ -502,7 +505,7 @@ func (h *shellHost) ClearDiagnosticsExportError() {
 }
 
 func (h *shellHost) ExportMobileCapture(ctx context.Context, kind string) (string, error) {
-	svc := h.a.ensureMobileKeepAliveBackend()
+	svc := h.a.mobileRuntime().EnsureKeepAliveBackend()
 	if svc == nil {
 		return "", nil
 	}
@@ -607,4 +610,185 @@ func (h *shellHost) UpdaterMarkdownTones(t *ui.Theme, p kit.Palette) shellui.Mar
 		CardBg:     tones.CardBg,
 		CardBorder: tones.CardBorder,
 	}
+}
+
+func (h *shellHost) DefaultOpenInApp() string {
+	return h.a.prefs.Interface.DefaultOpenInApp
+}
+
+func (a *app) mobileRuntime() *mobileclient.Controller {
+	if a.subsystems.mobile == nil {
+		a.subsystems.mobile = mobileclient.NewController(&mobileRuntimeHost{a: a})
+	}
+	return a.subsystems.mobile
+}
+
+type mobileRuntimeHost struct {
+	a *app
+}
+
+func (h *mobileRuntimeHost) IsDesktopPlatform() bool { return h.a.isDesktopPlatform() }
+func (h *mobileRuntimeHost) RuntimeReady() bool      { return h.a.winLifecycle.runtimeReady }
+func (h *mobileRuntimeHost) AllowQuit() bool         { return h.a.allowQuit }
+func (h *mobileRuntimeHost) ServerGen() uint64       { return h.a.server.gen }
+func (h *mobileRuntimeHost) AgentStateDir() string   { return h.a.agentStateDir() }
+func (h *mobileRuntimeHost) CurrentLocale() string   { return h.a.currentLocale() }
+func (h *mobileRuntimeHost) Msg() locales.Messages   { return h.a.msg() }
+func (h *mobileRuntimeHost) BackgroundKeepAliveEnabled() bool {
+	return h.a.prefs.Network.BackgroundKeepAlive
+}
+func (h *mobileRuntimeHost) RecordDiag(category, event string, fields map[string]any) {
+	h.a.shell().RecordDiag(category, event, fields)
+}
+func (h *mobileRuntimeHost) RunUI(fn func())         { h.a.runHubUIUpdate(fn) }
+func (h *mobileRuntimeHost) InvalidateAllWindows()   { h.a.invalidateAllWindows() }
+func (h *mobileRuntimeHost) MarkVisibleActiveSessionRead() {
+	h.a.markVisibleActiveSessionRead()
+}
+func (h *mobileRuntimeHost) OnMobileCaptureEvent(event string, at time.Time) {
+	h.a.shell().OnMobileCaptureEvent(event, at)
+}
+func (h *mobileRuntimeHost) ActiveRemoteHostConnectionCount() int {
+	if h.a.server.connected || h.a.server.connecting {
+		return 1
+	}
+	if gw := h.a.gateway(); gw != nil && gw.Connected() {
+		return 1
+	}
+	return 0
+}
+func (h *mobileRuntimeHost) ActiveKongdClient() *kongrpc.Client { return h.a.activeKongdClient() }
+func (h *mobileRuntimeHost) TriggerCloudMeshSync()              { h.a.triggerCloudMeshSync() }
+func (h *mobileRuntimeHost) NotifyNetworkPathChanged()          { h.a.notifyNetworkPathChanged() }
+func (h *mobileRuntimeHost) DrainMobileOutboxForAllConnected() {
+	h.a.outbox().DrainForAllConnected()
+}
+func (h *mobileRuntimeHost) ApplyFastResumedGateway(cli *kongrpc.Client, boot kongrpc.BootstrapOutput) {
+	h.a.applyFastResumedGateway(cli, boot)
+}
+func (h *mobileRuntimeHost) NotifyMobileSessionLost(err error) { h.a.notifyMobileSessionLost(err) }
+func (h *mobileRuntimeHost) ConnectServerAsync()               { h.a.connectServerAsync() }
+func (h *mobileRuntimeHost) IsLocalMachineNode(serverID string) bool {
+	return h.a.isLocalMachineNode(serverID)
+}
+func (h *mobileRuntimeHost) ServerLabel(serverID string) string { return h.a.serverLabel(serverID) }
+func (h *mobileRuntimeHost) HasControlBackendFor(serverID string) bool {
+	return h.a.hasControlBackendFor(serverID)
+}
+func (h *mobileRuntimeHost) ServerClientFor(serverID string) *kongrpc.Client {
+	return h.a.serverClientFor(serverID)
+}
+func (h *mobileRuntimeHost) CallServerNode(ctx context.Context, serverID, method string, params, out any) (uint64, error) {
+	return h.a.callServerNode(ctx, serverID, method, params, out)
+}
+
+func (h *mobileRuntimeHost) LiveActivityMeshSnapshot() mobileclient.MeshSnapshot {
+	snap := mobileclient.MeshSnapshot{
+		IsInlineTestGateway: h.a.isInlineTestGateway(),
+		ServerConnected:     h.a.server.connected,
+		ServerStatusHostID:  strings.TrimSpace(h.a.server.status.HostID),
+	}
+	if gw := h.a.gateway(); gw != nil {
+		snap.GatewayConnected = gw.Connected()
+		snap.GatewayHostID = strings.TrimSpace(gw.HostID())
+	}
+	h.a.gw.mu.RLock()
+	defer h.a.gw.mu.RUnlock()
+	snap.ActiveGatewayID = strings.TrimSpace(h.a.gw.activeGatewayID)
+	snap.Nodes = make([]mobileclient.MeshNodeSnapshot, 0, len(h.a.gw.nodes))
+	for sid, st := range h.a.gw.nodes {
+		if st == nil {
+			continue
+		}
+		snap.Nodes = append(snap.Nodes, mobileclient.MeshNodeSnapshot{
+			ServerID:  sid,
+			HostID:    firstNonEmptyString(st.Summary.HostID, st.record.HostID),
+			IsIngress: st.Summary.IsIngress,
+			Online:    st.Summary.Online,
+			Connected: st.connected,
+			HasClient: st.client != nil,
+		})
+	}
+	snap.Hosts = make([]mobileclient.MeshHostSnapshot, 0, len(h.a.gw.hosts))
+	for _, host := range h.a.gw.hosts {
+		snap.Hosts = append(snap.Hosts, mobileclient.MeshHostSnapshot{
+			ServerID: host.ID,
+			HostID:   host.HostID,
+			Disabled: host.Disabled,
+		})
+	}
+	return snap
+}
+
+func (h *mobileRuntimeHost) LiveActivitySessionsSnapshot() []mobileclient.SessionActivityInfo {
+	sessions := h.a.agent.index.Sessions
+	out := make([]mobileclient.SessionActivityInfo, 0, len(sessions))
+	for _, sess := range sessions {
+		if sess.ArchivedAt != nil || sess.IsHiddenChild() {
+			continue
+		}
+		sv := h.a.agent.sessions[sess.ID]
+		pendingApprovals, pendingInputs := 0, 0
+		if sv != nil && len(sv.pendingRequests) > 0 {
+			for _, req := range sv.pendingRequests {
+				if req.Kind == "user_input" || req.Kind == "ask_user" {
+					pendingInputs++
+				} else {
+					pendingApprovals++
+				}
+			}
+		} else if cnt := h.a.sidebarSessionPendingCount(sess); cnt > 0 {
+			pendingApprovals = cnt
+		}
+		effStatus := sess.Status
+		if sv != nil && (sv.status == "running" || (effStatus != "running" && sv.status == "error")) {
+			effStatus = sv.status
+		}
+		var turnStartedAtMs int64
+		if sess.TurnStartedAt != nil {
+			turnStartedAtMs = *sess.TurnStartedAt
+		}
+		projName := ""
+		if proj, ok := h.a.agentFindProject(sess.ProjectID); ok {
+			projName = proj.Name
+		}
+		out = append(out, mobileclient.SessionActivityInfo{
+			ID:                sess.ID,
+			Title:             agentSessionTitleText(sess.Title),
+			ProjectName:       projName,
+			Status:            effStatus,
+			HasActiveWork:     sess.HasActiveWork(),
+			SettledAtPresent:  sess.SettledAt != nil,
+			HasUnread:         sess.HasUnread,
+			TurnStartedAtMs:   turnStartedAtMs,
+			UpdatedAtMs:       sess.UpdatedAt,
+			PendingApprovals:  pendingApprovals,
+			PendingUserInputs: pendingInputs,
+		})
+	}
+	return out
+}
+
+func (h *mobileRuntimeHost) ResolveSessionID(rawID string) (string, bool) {
+	if rawID == "" {
+		return "", false
+	}
+	if _, exists := h.a.agentFindSession(rawID); exists {
+		return rawID, true
+	}
+	if !strings.HasPrefix(rawID, "@") {
+		suffix := "/" + rawID
+		for _, s := range h.a.agent.index.Sessions {
+			if strings.HasSuffix(s.ID, suffix) {
+				return s.ID, true
+			}
+		}
+	}
+	return "", false
+}
+
+func (h *mobileRuntimeHost) OpenSessionDeepLink(resolved string) {
+	h.a.enterPhoneThreadView()
+	h.a.bindActivePaneToSession(resolved)
+	h.a.invalidateAllWindows()
 }

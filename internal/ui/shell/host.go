@@ -392,4 +392,5 @@ type Host interface {
 	CaptureDiagnosticAppSnapshot() DiagnosticAppSnapshot
 	SetDiagnosticsExportError(err error)
 	ClearDiagnosticsExportError()
+	DefaultOpenInApp() string
 }

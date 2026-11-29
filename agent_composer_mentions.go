@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
+	outboxui "kong/internal/ui/chat/outbox"
 	"math"
 	"path/filepath"
 	"slices"
@@ -325,19 +326,19 @@ func (a *app) agentSubmitOrSteerModeDispatch(blockID, prompt string, steerNow, s
 			mentions := agentchat.PruneMentions(prompt, pv.mentions)
 			effEngine := a.effectivePaneEngine(blk, pv)
 			model, effort, sandbox, serviceTier := a.agentResolvePaneTurnOptions(blk, pv)
-			if a.mobileOutboxEnabled() {
+			if a.outbox().Enabled() {
 				sessSID, _ := splitServerEntityID(blk.SessionID)
-				if a.isServerOfflineForOutbox(sessSID) {
+				if a.outbox().IsServerOffline(sessSID) {
 					pv.draft = ""
 					pv.attachments = nil
 					pv.media = nil
 					pv.selectedSkills = nil
 					pv.mentions = nil
 					pv.resetComposerTransientState()
-					a.enqueueMobileOutboxWithEngine(agentTurnEnqueueReq{
-						sessionID: blk.SessionID, blockID: blockID, prompt: prompt, engine: effEngine,
-						model: model, effort: effort, sandboxMode: sandbox, serviceTier: serviceTier,
-						attachments: atts, media: media, skills: skills, mentions: mentions, skipTranslation: skipTranslation,
+					a.outbox().Enqueue(outboxui.EnqueueRequest{
+						SessionID: blk.SessionID, BlockID: blockID, Prompt: prompt, Engine: effEngine,
+						Model: model, Effort: effort, SandboxMode: sandbox, ServiceTier: serviceTier,
+						Attachments: atts, Media: media, Skills: skills, Mentions: mentions, SkipTranslation: skipTranslation,
 					})
 					return
 				}
@@ -494,13 +495,13 @@ func (a *app) agentSubmitPrompt(blockID, prompt string, skipTranslation bool) {
 	a.clearPersistedComposerDraftForPane(blk, pv)
 
 	if blk.SessionID != "" {
-		if a.mobileOutboxEnabled() {
+		if a.outbox().Enabled() {
 			sessSID, _ := splitServerEntityID(blk.SessionID)
-			if a.isServerOfflineForOutbox(sessSID) {
-				a.enqueueMobileOutboxWithEngine(agentTurnEnqueueReq{
-					sessionID: blk.SessionID, blockID: blockID, prompt: prompt, engine: effEngine,
-					model: model, effort: effort, sandboxMode: sandbox, serviceTier: serviceTier,
-					attachments: atts, media: media, skills: skills, mentions: mentions, skipTranslation: skipTranslation,
+			if a.outbox().IsServerOffline(sessSID) {
+				a.outbox().Enqueue(outboxui.EnqueueRequest{
+					SessionID: blk.SessionID, BlockID: blockID, Prompt: prompt, Engine: effEngine,
+					Model: model, Effort: effort, SandboxMode: sandbox, ServiceTier: serviceTier,
+					Attachments: atts, Media: media, Skills: skills, Mentions: mentions, SkipTranslation: skipTranslation,
 				})
 				return
 			}

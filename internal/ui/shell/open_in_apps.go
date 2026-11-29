@@ -1,4 +1,4 @@
-package main
+package shell
 
 import (
 	"strings"
@@ -9,7 +9,8 @@ import (
 	"kong/internal/ui/kit"
 )
 
-type openInAppOption struct {
+// OpenInAppOption describes an external app or Finder target for opening a workspace folder.
+type OpenInAppOption struct {
 	ID      string
 	Name    string
 	AppPath string
@@ -17,7 +18,8 @@ type openInAppOption struct {
 }
 
 var (
-	openInFinderIcon = kit.IconRef{
+	// OpenInFinderIcon renders the folder glyph used for Finder open targets.
+	OpenInFinderIcon = kit.IconRef{
 		Symbol: "folder",
 		Weight: sfsymbols.Medium,
 		SVG: ui.MustParseSVG([]byte(
@@ -26,7 +28,8 @@ var (
 				`</svg>`,
 		)),
 	}
-	openInEditorIcon = kit.IconRef{
+	// OpenInEditorIcon renders the code glyph used for generic editor open targets.
+	OpenInEditorIcon = kit.IconRef{
 		Symbol: "chevron.left.forwardslash.chevron.right",
 		Weight: sfsymbols.Medium,
 		SVG: ui.MustParseSVG([]byte(
@@ -35,7 +38,8 @@ var (
 				`</svg>`,
 		)),
 	}
-	openInTerminalIcon = kit.IconRef{
+	// OpenInTerminalIcon renders the terminal glyph used for shell open targets.
+	OpenInTerminalIcon = kit.IconRef{
 		Symbol: "terminal",
 		Weight: sfsymbols.Medium,
 		SVG: ui.MustParseSVG([]byte(
@@ -47,7 +51,8 @@ var (
 	}
 )
 
-func openInAppIcon(kind openapp.IconKind) kit.IconRef {
+// OpenInAppIcon maps an openapp.IconKind to its bundled kit.IconRef.
+func OpenInAppIcon(kind openapp.IconKind) kit.IconRef {
 	switch kind {
 	case openapp.IconCursor:
 		return kit.CursorBrandIcon
@@ -56,32 +61,37 @@ func openInAppIcon(kind openapp.IconKind) kit.IconRef {
 	case openapp.IconTerminal:
 		return kit.TerminalIcon
 	case openapp.IconEditor:
-		return openInEditorIcon
+		return OpenInEditorIcon
 	default:
-		return openInFinderIcon
+		return OpenInFinderIcon
 	}
 }
 
-func (a *app) resolvedOpenInApps() []openInAppOption {
+// ResolvedOpenInApps lists installed local apps available for opening project roots.
+func (ctrl *Controller) ResolvedOpenInApps() []OpenInAppOption {
 	raw := openapp.Installed()
-	out := make([]openInAppOption, len(raw))
+	out := make([]OpenInAppOption, len(raw))
 	for i, item := range raw {
-		out[i] = openInAppOption{
+		out[i] = OpenInAppOption{
 			ID:      item.ID,
 			Name:    item.Name,
 			AppPath: item.AppPath,
-			Icon:    openInAppIcon(item.IconKind),
+			Icon:    OpenInAppIcon(item.IconKind),
 		}
 	}
 	return out
 }
 
-func (a *app) selectedOpenInApp() openInAppOption {
-	apps := a.resolvedOpenInApps()
+// SelectedOpenInApp returns the preferred default app or Finder fallback.
+func (ctrl *Controller) SelectedOpenInApp() OpenInAppOption {
+	apps := ctrl.ResolvedOpenInApps()
 	if len(apps) == 0 {
-		return openInAppOption{ID: "finder", Name: "Finder", Icon: openInFinderIcon}
+		return OpenInAppOption{ID: "finder", Name: "Finder", Icon: OpenInFinderIcon}
 	}
-	want := strings.ToLower(strings.TrimSpace(a.prefs.Interface.DefaultOpenInApp))
+	want := ""
+	if ctrl != nil && ctrl.host != nil {
+		want = strings.ToLower(strings.TrimSpace(ctrl.host.DefaultOpenInApp()))
+	}
 	for _, opt := range apps {
 		if opt.ID == want {
 			return opt
@@ -90,9 +100,10 @@ func (a *app) selectedOpenInApp() openInAppOption {
 	return apps[0]
 }
 
-func (a *app) launchOpenInApp(appID, dirPath string) error {
-	if a != nil && a.paneMaps.openInAppHook != nil {
-		return a.paneMaps.openInAppHook(appID, dirPath)
+// LaunchOpenInApp opens dirPath in appID (or invokes OpenInAppHook in tests).
+func (ctrl *Controller) LaunchOpenInApp(appID, dirPath string) error {
+	if ctrl != nil && ctrl.OpenInAppHook != nil {
+		return ctrl.OpenInAppHook(appID, dirPath)
 	}
 	return openapp.OpenPath(appID, dirPath)
 }

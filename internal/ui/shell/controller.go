@@ -10,17 +10,18 @@ import (
 // Controller owns shell-level interactive overlays (onboarding, idle screensaver,
 // developer layout guides, and the in-process Metal performance HUD).
 type Controller struct {
-	host         Host
-	Onboarding   OnboardingState
-	Screensaver  ScreensaverState
-	LayoutGuides LayoutGuidesState
-	MetalHUD     MetalHUDState
-	Notices      NotificationRuntime
-	Toasts       ToastQueue
-	Feedback     FeedbackReportState
-	Updater      UpdaterState
-	TrayPanel    TrayPanelState
-	Diag         DiagnosticsRuntime
+	host          Host
+	Onboarding    OnboardingState
+	Screensaver   ScreensaverState
+	LayoutGuides  LayoutGuidesState
+	MetalHUD      MetalHUDState
+	Notices       NotificationRuntime
+	Toasts        ToastQueue
+	Feedback      FeedbackReportState
+	Updater       UpdaterState
+	TrayPanel     TrayPanelState
+	Diag          DiagnosticsRuntime
+	OpenInAppHook func(appID, dirPath string) error
 }
 
 // New constructs a Controller bound to host.

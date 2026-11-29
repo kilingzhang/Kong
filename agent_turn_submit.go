@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"kong/internal/client/agentchat"
+	outboxui "kong/internal/ui/chat/outbox"
 )
 
 type agentTurnSubmitRequest struct {
@@ -218,16 +219,16 @@ func (a *app) finishSubmittedTurnOnMain(o submittedTurnOutcome) {
 			a.invalidateAllWindows()
 			return
 		}
-		if a.mobileOutboxEnabled() && req.OnStart == nil && !isTranslationSendError(o.err) && isMobileOutboxRetryableNetErr(o.err) {
+		if a.outbox().Enabled() && req.OnStart == nil && !isTranslationSendError(o.err) && outboxui.IsRetryableNetErr(o.err) {
 			removeUnacceptedOptimisticAgentItem(sv, o.optID)
 			sv.clearTurnError()
 			sv.status = "idle"
 			a.setAgentSessionStatus(sessionID, "idle", "")
-			a.enqueueMobileOutboxWithEngine(agentTurnEnqueueReq{
-				sessionID: sessionID, blockID: blockID, prompt: prompt, engine: req.Engine,
-				model: req.Model, effort: req.Effort, sandboxMode: req.SandboxMode, serviceTier: req.ServiceTier,
-				attachments: o.atts, media: o.cleanMedia, skills: o.cleanSkills, mentions: o.cleanMentions,
-				skipTranslation: req.SkipTranslation,
+			a.outbox().Enqueue(outboxui.EnqueueRequest{
+				SessionID: sessionID, BlockID: blockID, Prompt: prompt, Engine: req.Engine,
+				Model: req.Model, Effort: req.Effort, SandboxMode: req.SandboxMode, ServiceTier: req.ServiceTier,
+				Attachments: o.atts, Media: o.cleanMedia, Skills: o.cleanSkills, Mentions: o.cleanMentions,
+				SkipTranslation: req.SkipTranslation,
 			})
 			return
 		}

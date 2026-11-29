@@ -216,6 +216,7 @@ func (f *fakeHost) RenderDeveloperSandboxSection(*ui.Context, kit.Palette, ui.Co
 func (f *fakeHost) CaptureDiagnosticAppSnapshot() DiagnosticAppSnapshot   { return DiagnosticAppSnapshot{} }
 func (f *fakeHost) SetDiagnosticsExportError(error)                       {}
 func (f *fakeHost) ClearDiagnosticsExportError()                          {}
+func (f *fakeHost) DefaultOpenInApp() string                              { return "" }
 func (f *fakeHost) UIFontFamily() string {
 	if f.uiFont != "" {
 		return f.uiFont

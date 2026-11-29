@@ -50,8 +50,8 @@ func (c *Controller) renderDiffBody(ctx *ui.Context, container ui.Element, rc *r
 		}
 		c.ensureFileDiff(blockID, gp, selFile.Path, selFile.Status == "U")
 		entry := gp.FileDiffs[selFile.Path]
-		reviewScope := c.host.ReviewScopeKey(gp.ServerID, gp.RootPath)
-		scopeCommentCount := c.host.ReviewScopeCount(reviewScope)
+		reviewScope := ReviewScopeKey(gp.ServerID, gp.RootPath)
+		scopeCommentCount := len(c.ReviewCommentsForScope(reviewScope))
 
 		ui.Row(ctx.Key("changes-diff-hdr-"+blockID)).FillWidth().MinHeight(c.host.TouchControlSize(ctx, 32)).Padding(4, 10).Gap(6).AlignItems(ui.Center).
 			Background(ct.HeaderBg).Children(func() {
@@ -155,7 +155,7 @@ func (c *Controller) renderDiffBody(ctx *ui.Context, container ui.Element, rc *r
 			}
 		}
 		c.renderDiffViewport(ctx, rc, selFile, entry.Data, reviewScope, maxDiffLine)
-		c.host.RenderReviewBottomBar(ctx, p, tones, tx, blockID, reviewScope, disableMotion)
+		c.renderReviewBottomBar(ctx, ReviewBottomBarArgs{Palette: p, Tones: tones, Tx: tx, BlockID: blockID, ScopeKey: reviewScope, DisableMotion: disableMotion})
 	})
 }
 
@@ -196,7 +196,7 @@ func (c *Controller) renderDiffViewport(
 				}
 				rowH = max(minRowH, c.host.ScaledCardMonoFont(12)*1.45+4)
 			}
-			hasFileComments := c.host.HasFileReviewComments(reviewScope, selFile.Path)
+			hasFileComments := c.HasFileReviewComments(reviewScope, selFile.Path)
 			diffCol.Children(func() {
 				firstRow, lastRow := 0, len(f.Rows)
 				var topPadH, botPadH float32
@@ -244,7 +244,7 @@ func (c *Controller) renderDiffViewport(
 					}
 					r := row
 					lineNum, side := kit.DiffRowLineAndSide(r)
-					inReviewRange := hasFileComments && c.host.IsDiffRowInReviewRange(reviewScope, selFile.Path, r)
+					inReviewRange := hasFileComments && c.IsDiffRowInReviewRange(reviewScope, selFile.Path, r)
 					if inReviewRange {
 						if bg.A == 0 {
 							bg = p.AccentContainer.Alpha(0.24)
@@ -280,7 +280,7 @@ func (c *Controller) renderDiffViewport(
 						}
 					}
 					if hasFileComments {
-						c.host.RenderDiffRowInlineComments(ctx, DiffRowCommentsArgs{
+						c.renderDiffRowInlineComments(ctx, DiffRowCommentsArgs{
 							Palette:       p,
 							Tones:         tones,
 							Tx:            tx,
@@ -346,7 +346,15 @@ func (c *Controller) renderDiffGutter(ctx *ui.Context, rc *renderCtx, ga diffGut
 		})
 		gutterBtn.OnClick(func() {
 			c.host.TouchHapticSelection(ctx)
-			c.host.OpenReviewCommentEditor(blockID, reviewScope, ga.filePath, lineNum, maxDiffLine, side, r.Raw)
+			c.OpenReviewCommentEditor(ReviewCommentEditorArgs{
+				BlockID:  blockID,
+				ScopeKey: reviewScope,
+				FilePath: ga.filePath,
+				Line:     lineNum,
+				MaxLine:  maxDiffLine,
+				Side:     side,
+				Snippet:  r.Raw,
+			})
 		})
 	} else {
 		for _, n := range []int{r.OldLine, r.NewLine} {

@@ -272,7 +272,7 @@ func (a *app) preferencesChanged() {
 		a.refreshThemedAppIcon()
 	}
 	a.term.ApplySettingsLive()
-	a.syncMobileKeepAlive()
+	a.mobileRuntime().SyncKeepAlive()
 	a.shell().SyncDiagnosticsCollection()
 	a.shell().SyncMetalHUDWindows()
 	if a.persistSettings {

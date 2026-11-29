@@ -54,7 +54,7 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m 
 			}
 		}
 		proj, _ := a.agentFindProject(sess.ProjectID)
-		hasMobileOutbox := len(a.mobileOutboxEntriesForSession(sess.ID)) > 0
+		hasMobileOutbox := len(a.outbox().EntriesForSession(sess.ID)) > 0
 		if !sess.IsHiddenChild() && strings.TrimSpace(sess.ActiveNativeThreadID()) == "" && len(sv.items) == 0 && len(sv.schedUI.queuedTurns) == 0 && !hasMobileOutbox && sess.MessageCount == 0 && sv.turnError == "" && sv.hydration.retryNotice == "" && !sv.truncated && sess.Status != "running" && a.agentWorktreeSetupSnapshot(sess.ID) == nil {
 			pv.scrollAnchor.lastSessionID = sess.ID
 			pv.scrollAnchor.lastContentSeq = sv.contentSeq

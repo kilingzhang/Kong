@@ -154,7 +154,7 @@ func TestResidentThreadDetailsPanelAndRightPanelSurfaces(t *testing.T) {
 	}
 
 	var launched []string
-	a.paneMaps.openInAppHook = func(appID, dirPath string) error {
+	a.shell().OpenInAppHook = func(appID, dirPath string) error {
 		launched = append(launched, appID+":"+dirPath)
 		return nil
 	}

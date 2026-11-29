@@ -258,8 +258,8 @@ func (a *app) applyAgentIndex(snap agentproto.IndexSnapshot) {
 	a.markVisibleActiveSessionRead()
 	a.shell().MaybeApplyUpdateWhenIdle()
 	a.maybeAdvanceServerUpdate()
-	a.flushPendingSessionDeepLink()
-	a.syncMobileLiveActivity()
+	a.mobileRuntime().FlushPendingSessionDeepLink()
+	a.mobileRuntime().SyncLiveActivity()
 }
 
 func (a *app) activeSidebarSessionID(wl *workspaceLayout) string {
@@ -287,7 +287,7 @@ func (a *app) activeSidebarSessionID(wl *workspaceLayout) string {
 }
 
 func (a *app) isActiveSessionVisibleForAutoRead() bool {
-	if a == nil || a.backgrounded || a.winLifecycle.windowMinimized || a.isMobileInBackground() {
+	if a == nil || a.backgrounded || a.winLifecycle.windowMinimized || a.mobileRuntime().IsInBackground() {
 		return false
 	}
 	if a.shell().Screensaver.Open || a.shell().Onboarding.Open || a.settings.Window.InWindowOpen || a.usage.Open {

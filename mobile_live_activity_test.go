@@ -72,7 +72,7 @@ func TestMobileLiveActivityPriorityDirtyCheckAndSessionDeepLink(t *testing.T) {
 	}
 
 	fake := &fakeLiveActivityService{}
-	a.subsystems.mobileLiveActivity.backend = fake
+	a.mobileRuntime().LiveActivity.Backend = fake
 
 	// 1. Running session starts Live Activity with deep link.
 	for i := range snap.Sessions {
@@ -93,7 +93,7 @@ func TestMobileLiveActivityPriorityDirtyCheckAndSessionDeepLink(t *testing.T) {
 	}
 
 	// 2. Dirty-check: redundant sync with identical visible state emits 0 extra updates.
-	a.syncMobileLiveActivity()
+	a.mobileRuntime().SyncLiveActivity()
 	fake.mu.Lock()
 	if len(fake.updates) != 1 {
 		t.Fatalf("expected dirty-check to skip redundant Live Activity update, got %d", len(fake.updates))
@@ -103,7 +103,7 @@ func TestMobileLiveActivityPriorityDirtyCheckAndSessionDeepLink(t *testing.T) {
 	// 3. Approval needed on sess2 preempts running sess1 (highest priority).
 	sv2 := a.agent.ensureSessionView(sess2.ID)
 	sv2.pendingRequests = []agentproto.PendingRequest{{ID: "req-1", Kind: "command_approval"}}
-	a.syncMobileLiveActivity()
+	a.mobileRuntime().SyncLiveActivity()
 
 	fake.mu.Lock()
 	if len(fake.updates) != 2 {
@@ -137,7 +137,7 @@ func TestMobileLiveActivityPriorityDirtyCheckAndSessionDeepLink(t *testing.T) {
 	fake.mu.Unlock()
 
 	// Next sync when already completed with no active work transitions to idle -> End().
-	a.syncMobileLiveActivity()
+	a.mobileRuntime().SyncLiveActivity()
 	fake.mu.Lock()
 	if fake.ends != 1 {
 		t.Fatalf("expected End() called once when returning to idle, got %d", fake.ends)
@@ -191,13 +191,13 @@ func TestMobileLiveActivityPriorityDirtyCheckAndSessionDeepLink(t *testing.T) {
 	}
 	a.gw.nodes["mac-studio"] = &meshNodeState{serverConnState: serverConnState{connected: true}}
 	a.gw.mu.Unlock()
-	a.subsystems.mobileLiveActivity.testRegisterHook = func(sid string, in kongrpc.LiveActivityRegisterInput) error {
+	a.mobileRuntime().LiveActivity.TestRegisterHook = func(sid string, in kongrpc.LiveActivityRegisterInput) error {
 		regMu.Lock()
 		regLog = append(regLog, in)
 		regMu.Unlock()
 		return nil
 	}
-	a.subsystems.mobileLiveActivity.testUnregisterHook = func(sid string, in kongrpc.LiveActivityUnregisterInput) error {
+	a.mobileRuntime().LiveActivity.TestUnregisterHook = func(sid string, in kongrpc.LiveActivityUnregisterInput) error {
 		regMu.Lock()
 		unregCt++
 		regMu.Unlock()
@@ -206,14 +206,14 @@ func TestMobileLiveActivityPriorityDirtyCheckAndSessionDeepLink(t *testing.T) {
 
 	startTok := strings.Repeat("aa", 32)
 	updTok := strings.Repeat("bb", 32)
-	a.handleMobileLiveActivityPushTokenEvent(liveactivity.PushTokenEvent{
+	a.mobileRuntime().HandlePushTokenEvent(liveactivity.PushTokenEvent{
 		Kind:        "start",
 		TokenHex:    startTok,
 		Environment: "production",
 		Active:      true,
 	})
-	a.syncLiveActivityTokensToServer("mac-studio") // identical signature -> dirty-checked (0 extra calls)
-	a.handleMobileLiveActivityPushTokenEvent(liveactivity.PushTokenEvent{
+	a.mobileRuntime().SyncLiveActivityTokensToServer("mac-studio") // identical signature -> dirty-checked (0 extra calls)
+	a.mobileRuntime().HandlePushTokenEvent(liveactivity.PushTokenEvent{
 		Kind:        "update",
 		ActivityID:  "act-99",
 		TokenHex:    updTok,
@@ -225,9 +225,9 @@ func TestMobileLiveActivityPriorityDirtyCheckAndSessionDeepLink(t *testing.T) {
 	a.gw.mu.Lock()
 	a.gw.nodes["linux-box"] = &meshNodeState{serverConnState: serverConnState{connected: true}}
 	a.gw.mu.Unlock()
-	a.syncLiveActivityTokensToAllServers()
+	a.mobileRuntime().SyncLiveActivityTokensToAllServers()
 
-	a.handleMobileLiveActivityPushTokenEvent(liveactivity.PushTokenEvent{
+	a.mobileRuntime().HandlePushTokenEvent(liveactivity.PushTokenEvent{
 		Kind:        "update",
 		ActivityID:  "act-99",
 		TokenHex:    "",
@@ -263,7 +263,7 @@ func TestMobileLiveActivityPriorityDirtyCheckAndSessionDeepLink(t *testing.T) {
 	fake.mu.Lock()
 	updatesBeforeForeground := len(fake.updates)
 	fake.mu.Unlock()
-	a.refreshMobileLiveActivityOnForeground()
+	a.mobileRuntime().RefreshLiveActivityOnForeground()
 	fake.mu.Lock()
 	updatesAfterForeground := len(fake.updates)
 	fake.mu.Unlock()
@@ -324,13 +324,13 @@ func TestMobileLiveActivityRegistersIngressGatewayAndPeers(t *testing.T) {
 		regs   []regCall
 		unregs []string
 	)
-	a.subsystems.mobileLiveActivity.testRegisterHook = func(sid string, in kongrpc.LiveActivityRegisterInput) error {
+	a.mobileRuntime().LiveActivity.TestRegisterHook = func(sid string, in kongrpc.LiveActivityRegisterInput) error {
 		mu.Lock()
 		regs = append(regs, regCall{sid: sid, in: in})
 		mu.Unlock()
 		return nil
 	}
-	a.subsystems.mobileLiveActivity.testUnregisterHook = func(sid string, _ kongrpc.LiveActivityUnregisterInput) error {
+	a.mobileRuntime().LiveActivity.TestUnregisterHook = func(sid string, _ kongrpc.LiveActivityUnregisterInput) error {
 		mu.Lock()
 		unregs = append(unregs, sid)
 		mu.Unlock()
@@ -338,7 +338,7 @@ func TestMobileLiveActivityRegistersIngressGatewayAndPeers(t *testing.T) {
 	}
 
 	startTok := strings.Repeat("cc", 32)
-	a.handleMobileLiveActivityPushTokenEvent(liveactivity.PushTokenEvent{
+	a.mobileRuntime().HandlePushTokenEvent(liveactivity.PushTokenEvent{
 		Kind:        "start",
 		TokenHex:    startTok,
 		Environment: "production",
@@ -358,7 +358,7 @@ func TestMobileLiveActivityRegistersIngressGatewayAndPeers(t *testing.T) {
 
 	// Switching ingress gateway to a different host with the exact same label must still register.
 	a.server.status.HostID = "host-mac-ingress-2"
-	a.syncLiveActivityTokensToAllServers()
+	a.mobileRuntime().SyncLiveActivityTokensToAllServers()
 	mu.Lock()
 	if len(regs) != 2 {
 		mu.Unlock()
@@ -374,7 +374,7 @@ func TestMobileLiveActivityRegistersIngressGatewayAndPeers(t *testing.T) {
 		serverConnState: serverConnState{connected: true},
 	}
 	a.gw.mu.Unlock()
-	a.syncLiveActivityTokensToAllServers()
+	a.mobileRuntime().SyncLiveActivityTokensToAllServers()
 
 	mu.Lock()
 	if len(regs) != 4 {
@@ -388,7 +388,7 @@ func TestMobileLiveActivityRegistersIngressGatewayAndPeers(t *testing.T) {
 	mu.Unlock()
 
 	// Ending the Live Activity unregisters both ingress and peer.
-	a.handleMobileLiveActivityPushTokenEvent(liveactivity.PushTokenEvent{
+	a.mobileRuntime().HandlePushTokenEvent(liveactivity.PushTokenEvent{
 		Kind:        "update",
 		ActivityID:  "act-ingress",
 		TokenHex:    "",
@@ -405,8 +405,19 @@ func TestMobileLiveActivityRegistersIngressGatewayAndPeers(t *testing.T) {
 	// Desktop client must skip its own local machine node.
 	desktopApp, _, _, _, _, _ := newMobileAdaptiveTestApp(t, true)
 	desktopApp.server.connected = true
-	if got := desktopApp.liveActivityTargetServers(true); len(got) != 0 {
-		t.Fatalf("expected desktop client to exclude its own local machine, got %v", got)
+	var desktopRegs int
+	desktopApp.mobileRuntime().LiveActivity.TestRegisterHook = func(string, kongrpc.LiveActivityRegisterInput) error {
+		desktopRegs++
+		return nil
+	}
+	desktopApp.mobileRuntime().HandlePushTokenEvent(liveactivity.PushTokenEvent{
+		Kind:        "start",
+		TokenHex:    startTok,
+		Environment: "production",
+		Active:      true,
+	})
+	if desktopRegs != 0 {
+		t.Fatalf("expected desktop client to exclude its own local machine, got %d registrations", desktopRegs)
 	}
 }
 
@@ -418,7 +429,7 @@ func TestMobileLiveActivityFailedSessionClearsOnReadAndSettle(t *testing.T) {
 	}
 
 	fake := &fakeLiveActivityService{}
-	a.subsystems.mobileLiveActivity.backend = fake
+	a.mobileRuntime().LiveActivity.Backend = fake
 
 	// 1. Read or settled failed sessions (even with Status="error") must never surface on Live Activity.
 	settledAt := int64(1795447052033)
@@ -559,11 +570,11 @@ func TestMobileLiveActivityFailedSessionClearsOnReadAndSettle(t *testing.T) {
 	// 4. Locale detection honors a.currentLocale() (including MYGO_LOCALE when Language pref is empty).
 	a.prefs.Interface.Language = ""
 	t.Setenv("MYGO_LOCALE", "zh-Hans")
-	if got := a.mobileLiveActivityLocaleTag(); got != "zh-Hans" {
+	if got := a.mobileRuntime().LocaleTag(); got != "zh-Hans" {
 		t.Fatalf("expected mobileLiveActivityLocaleTag to honor MYGO_LOCALE=zh-Hans, got %q", got)
 	}
 	a.prefs.Interface.Language = "en"
-	if got := a.mobileLiveActivityLocaleTag(); got != "en" {
+	if got := a.mobileRuntime().LocaleTag(); got != "en" {
 		t.Fatalf("expected mobileLiveActivityLocaleTag to honor prefs Language=en, got %q", got)
 	}
 }

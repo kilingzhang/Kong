@@ -3,9 +3,11 @@ package main
 import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	mobileclient "kong/internal/client/mobile"
 	devicesui "kong/internal/ui/devices"
 	"kong/internal/ui/chat/gitpanel"
 	mediaui "kong/internal/ui/chat/media"
+	outboxui "kong/internal/ui/chat/outbox"
 	voiceui "kong/internal/ui/chat/voice"
 	"kong/internal/ui/chat/wireinspector"
 	"kong/internal/ui/explorer"
@@ -87,7 +89,6 @@ type appWorkspacePaneMaps struct {
 	sessionLayouts       map[string]*sessionPaneLayout
 	terminalCwdMu        sync.Mutex
 	localServersCache    localServersCacheState
-	openInAppHook        func(appID, dirPath string) error
 }
 
 type appFeatureSubsystems struct {
@@ -105,10 +106,10 @@ type appFeatureSubsystems struct {
 	gitPanel           *gitpanel.Controller
 	media              *mediaui.Controller
 	remoteDesktop      *remotedesktop.Controller
-	cloudMesh          appleCloudState
-	mobileKeepAlive    mobileKeepAliveState
-	mobileLiveActivity mobileLiveActivityState
-	qrScanner          mobileQRScannerState
+	cloudMesh  appleCloudState
+	mobile     *mobileclient.Controller
+	outbox     *outboxui.Controller
+	qrScanner  mobileQRScannerState
 	pendingOpenURL     string
 	tray               *mygo.Tray
 	shell              *shellui.Controller

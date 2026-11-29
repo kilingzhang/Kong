@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"math"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -11,6 +13,7 @@ import (
 	"kong/internal/client/prefs"
 	"kong/internal/kongrpc"
 	"kong/internal/ui/chat/gitpanel"
+	outboxui "kong/internal/ui/chat/outbox"
 	"kong/internal/ui/chat/wireinspector"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -446,68 +449,162 @@ func (h *gitPanelHost) RenderMobileTopScrollEdge(c *ui.Context, key string, bg u
 	kit.RenderMobileTopScrollEdge(c, key, bg, height, h.a.isDesktopPlatform(), h.a.material == 0)
 }
 
-func (h *gitPanelHost) ReviewScopeKey(serverID, rootPath string) string {
-	return gitReviewScopeKey(serverID, rootPath)
-}
+func (h *gitPanelHost) TouchHapticSuccess(c *ui.Context) { h.a.touchHapticSuccess(c) }
+func (h *gitPanelHost) Msg() locales.Messages            { return h.a.msg() }
+func (h *gitPanelHost) Viewport() kit.ViewportProfile    { return h.a.viewport }
 
-func (h *gitPanelHost) ReviewScopeCount(scopeKey string) int {
-	return len(h.a.reviewCommentsForScope(scopeKey))
-}
-
-func (h *gitPanelHost) HasFileReviewComments(scopeKey, filePath string) bool {
-	for i := range h.a.agent.mediaModals.reviewComments.comments {
-		cm := &h.a.agent.mediaModals.reviewComments.comments[i]
-		if cm.ScopeKey == scopeKey && cm.FilePath == filePath {
-			return true
+func (h *gitPanelHost) SendReviewCommentsToAgent(c *ui.Context, blockID, formattedText string) bool {
+	if h.a == nil || blockID == "" || formattedText == "" {
+		return false
+	}
+	wl := h.a.ensureLayout()
+	blk := wl.Blocks[blockID]
+	if blk == nil {
+		return false
+	}
+	var targetChat *UIBlock
+	if win := wl.windowContainingBlock(blk.ID); win != nil {
+		targetChat = h.a.owningChatBlockInWindow(win, blk)
+		if targetChat == nil {
+			targetChat = h.a.primaryChatBlockInWindow(win)
 		}
 	}
-	return false
+	if targetChat == nil {
+		for _, cand := range wl.Blocks {
+			if cand != nil && cand.Kind == blockKindAgentChat {
+				targetChat = cand
+				break
+			}
+		}
+	}
+	if targetChat == nil {
+		return false
+	}
+	pv := h.a.agent.ensurePaneView(targetChat.ID)
+	if strings.TrimSpace(pv.draft) == "" {
+		pv.draft = formattedText
+	} else {
+		pv.draft = strings.TrimRight(pv.draft, "\n") + "\n\n" + formattedText
+	}
+	pv.triggerUI.pendingTextReplace = &agentPendingReplace{Start: 0, End: math.MaxInt, Text: pv.draft}
+	pv.compFocus.composerFocused = true
+	pv.compFocus.composerFocusBind = true
+	if win := wl.windowContainingBlock(targetChat.ID); win != nil {
+		win.FocusedBlockID = targetChat.ID
+	}
+	h.a.enterPhoneThreadView()
+	h.a.touchHapticSuccess(c)
+	h.a.invalidateAllWindows()
+	return true
 }
 
-func (h *gitPanelHost) IsDiffRowInReviewRange(scopeKey, filePath string, row kit.DiffRow) bool {
-	return h.a.isDiffRowInReviewRange(scopeKey, filePath, row)
-}
-
-func (h *gitPanelHost) OpenReviewCommentEditor(blockID, scopeKey, filePath string, line, maxLine int, side, snippet string) {
-	h.a.openDiffReviewCommentEditor(diffReviewCommentEditorArgs{
-		blockID: blockID, scopeKey: scopeKey, filePath: filePath,
-		line: line, maxLine: maxLine, side: side, snippet: snippet,
+func (h *gitPanelHost) BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, opts gitpanel.AdaptiveSheetGestureOpts) bool {
+	return h.a.bindAdaptiveSheetGesture(c, backdrop, panel, adaptiveSheetGestureArgs{
+		key:         opts.Key,
+		sheet:       opts.Sheet,
+		open:        opts.Open,
+		onDismiss:   opts.OnDismiss,
+		baseAlpha:   opts.BaseAlpha,
+		borderColor: opts.BorderColor,
 	})
 }
 
-func (h *gitPanelHost) RenderDiffRowInlineComments(c *ui.Context, args gitpanel.DiffRowCommentsArgs) {
-	if h.a.layout == nil {
-		return
+func (a *app) outbox() *outboxui.Controller {
+	if a != nil && a.subsystems.outbox == nil {
+		a.subsystems.outbox = outboxui.NewController(&outboxHost{a: a})
 	}
-	blk := h.a.layout.Blocks[args.BlockID]
-	if blk == nil {
-		return
+	if a == nil {
+		return outboxui.NewController(nil)
 	}
-	h.a.renderDiffRowInlineComments(c, diffRowCommentsArgs{
-		p: args.Palette, tones: args.Tones, tx: args.Tx, blk: blk, scopeKey: args.ScopeKey,
-		filePath: args.FilePath, maxLine: args.MaxLine, row: args.Row,
-		rendered: args.Rendered, disableMotion: args.DisableMotion,
-	})
+	return a.subsystems.outbox
 }
 
-func (h *gitPanelHost) RenderReviewBottomBar(c *ui.Context, p kit.Palette, tones kit.AgentTones, tx locales.Messages, blockID, reviewScope string, disableMotion bool) {
-	if h.a.layout == nil {
-		return
-	}
-	blk := h.a.layout.Blocks[blockID]
-	if blk == nil {
-		return
-	}
-	h.a.renderDiffReviewBottomBar(c, p, tones, tx, blk, reviewScope, disableMotion)
+type outboxHost struct {
+	a *app
 }
 
-func (h *gitPanelHost) RenderReviewEditorModal(c *ui.Context, p kit.Palette, tones kit.AgentTones, tx locales.Messages, blockID string) {
-	if h.a.layout == nil {
+func (h *outboxHost) IsDesktopPlatform() bool { return h.a.isDesktopPlatform() }
+func (h *outboxHost) RuntimeReady() bool      { return h.a.winLifecycle.runtimeReady }
+func (h *outboxHost) AgentStateDir() string   { return h.a.agentStateDir() }
+func (h *outboxHost) HasControlBackendFor(serverID string) bool {
+	return h.a.hasControlBackendFor(serverID)
+}
+func (h *outboxHost) BumpSessionContentSeq(sessionID string) {
+	if sv := h.a.agent.sessions[sessionID]; sv != nil {
+		sv.contentSeq++
+	}
+}
+func (h *outboxHost) InvalidateAllWindows() { h.a.invalidateAllWindows() }
+func (h *outboxHost) RestoreDraftToBlock(blockID, prompt string, atts []string, media []agentproto.MediaInput, skills []agentproto.SkillInput, mentions []agentproto.MentionInput) {
+	if pv := h.a.agent.panes[blockID]; pv != nil {
+		restoreAgentFailedDraft(pv, prompt, atts, media, skills, mentions)
+		pv.compFocus.composerFocused = true
+		pv.compFocus.composerFocusBind = true
+	}
+}
+func (h *outboxHost) DispatchEntry(entry outboxui.Entry, onResult func(error)) {
+	dispatchOutbox := func(sendPrompt string) {
+		h.a.submitAgentTurn(agentTurnSubmitRequest{
+			SessionID:       entry.SessionID,
+			BlockID:         entry.BlockID,
+			Prompt:          sendPrompt,
+			Engine:          entry.Engine,
+			Model:           entry.Model,
+			Effort:          entry.Effort,
+			SandboxMode:     entry.SandboxMode,
+			ServiceTier:     entry.ServiceTier,
+			Attachments:     entry.Attachments,
+			Media:           entry.Media,
+			Skills:          entry.Skills,
+			Mentions:        entry.Mentions,
+			PreserveDraft:   true,
+			SkipTranslation: entry.SkipTranslation,
+			OnStart:         onResult,
+		})
+	}
+	if !entry.SkipTranslation && h.a.translationEnabledFor(entry.SessionID, entry.Engine) {
+		run := func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			res, err := h.a.runChatBeforeSendTranslation(ctx, chatBeforeSendInput{
+				ServerID:  entry.ServerID,
+				SessionID: entry.SessionID,
+				Engine:    entry.Engine,
+				Prompt:    entry.Prompt,
+			})
+			h.a.postTranslationUIUpdate(func() {
+				if err != nil {
+					onResult(err)
+					return
+				}
+				h.a.recordPendingUserTranslation(entry.SessionID, entry.BlockID, res.SentPrompt, res.UserOverlay, res.ExtraContext)
+				dispatchOutbox(res.SentPrompt)
+			})
+		}
+		if h.a.winLifecycle.runtimeReady {
+			go run()
+		} else {
+			run()
+		}
 		return
 	}
-	blk := h.a.layout.Blocks[blockID]
-	if blk == nil {
-		return
-	}
-	h.a.renderDiffReviewEditorModal(c, p, tones, tx, blk)
+	dispatchOutbox(entry.Prompt)
+}
+func (h *outboxHost) TranslationEnabledFor(sessionID, engine string) bool {
+	return h.a.translationEnabledFor(sessionID, engine)
+}
+func (h *outboxHost) IsTranslationError(err error) bool      { return isTranslationSendError(err) }
+func (h *outboxHost) FormatError(err error) string           { return h.a.formatAppError(err) }
+func (h *outboxHost) ContentFontSize() float32               { return h.a.contentFontSize() }
+func (h *outboxHost) ProseLineHeight() float32               { return h.a.proseLineHeight() }
+func (h *outboxHost) MotionDisabled(c *ui.Context) bool      { return h.a.agentMotionDisabled(c) }
+func (h *outboxHost) TouchControlSize(c *ui.Context, minPx float32) float32 {
+	return h.a.touchControlSize(c, minPx)
+}
+func (h *outboxHost) TouchHapticLight(c *ui.Context)     { h.a.touchHapticLight(c) }
+func (h *outboxHost) TouchHapticSelection(c *ui.Context) { h.a.touchHapticSelection(c) }
+func (h *outboxHost) IsAudioPath(path string) bool       { return agentIsAudioPath(path) }
+func (h *outboxHost) FileIcon(path string) kit.IconRef   { return agentComposerFileIcon(path) }
+func (h *outboxHost) OptimisticMediaLabel(trimmed string, media []agentproto.MediaInput, atts []string) string {
+	return agentOptimisticMediaLabel(trimmed, media, atts)
 }

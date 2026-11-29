@@ -519,7 +519,7 @@ func (a *app) agentMarkSessionRead(sessionID string) {
 		mark(st.agentIndex.Sessions)
 	}
 	a.gw.mu.Unlock()
-	a.syncMobileLiveActivity()
+	a.mobileRuntime().SyncLiveActivity()
 	gen := a.serverGenFor(sid)
 	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -600,7 +600,7 @@ func (a *app) agentSetSessionUnread(sessionID string, unread bool) {
 		a.agent.sidebarShelves.keepActiveUnreadSessionID = ""
 	}
 	if found {
-		a.syncMobileLiveActivity()
+		a.mobileRuntime().SyncLiveActivity()
 		a.invalidateAllWindows()
 	}
 	gen := a.serverGenFor(sid)
@@ -640,7 +640,7 @@ func (a *app) agentSetSessionUnread(sessionID string, unread bool) {
 						restore(st.agentIndex.Sessions)
 					}
 					a.gw.mu.Unlock()
-					a.syncMobileLiveActivity()
+					a.mobileRuntime().SyncLiveActivity()
 				}
 				a.shell().QueueErrorToast(err)
 				a.invalidateAllWindows()

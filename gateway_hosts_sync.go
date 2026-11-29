@@ -255,7 +255,7 @@ func (a *app) applyMeshNodesSnapshotWithOptions(nodes []kongrpc.MeshNodeSummary,
 		}
 	}
 	if !deferAttach && len(cameOnline) > 0 && !a.isDesktopPlatform() {
-		a.syncLiveActivityTokensToAllServers()
+		a.mobileRuntime().SyncLiveActivityTokensToAllServers()
 	}
 }
 

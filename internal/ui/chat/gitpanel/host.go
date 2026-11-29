@@ -27,18 +27,14 @@ type SelectionOverlayArgs struct {
 	SurfaceKey string
 }
 
-// DiffRowCommentsArgs groups parameters for rendering inline review comments under one diff row.
-type DiffRowCommentsArgs struct {
-	Palette       kit.Palette
-	Tones         kit.AgentTones
-	Tx            locales.Messages
-	BlockID       string
-	ScopeKey      string
-	FilePath      string
-	MaxLine       int
-	Row           kit.DiffRow
-	Rendered      map[string]bool
-	DisableMotion bool
+// AdaptiveSheetGestureOpts configures drag-to-dismiss behavior for adaptive modal sheets.
+type AdaptiveSheetGestureOpts struct {
+	Key         string
+	Sheet       bool
+	Open        *bool
+	OnDismiss   func()
+	BaseAlpha   float32
+	BorderColor ui.Color
 }
 
 // Host supplies layout resolution, git RPCs, theme colors, and review overlays required by Controller.
@@ -66,9 +62,12 @@ type Host interface {
 	TouchControlSize(c *ui.Context, standard float32) float32
 	TouchHapticSelection(c *ui.Context)
 	TouchHapticLight(c *ui.Context)
+	TouchHapticSuccess(c *ui.Context)
 	MonoFontFamily() string
 	ScaledCardMonoFont(base float32) float32
 	DockedComposerBottomInset() float32
+	Msg() locales.Messages
+	Viewport() kit.ViewportProfile
 
 	IsRightPanelSubBlock(blockID string) bool
 	AttachSelectable(c *ui.Context, blockID string, src kit.TextSelectionSource, el ui.Element)
@@ -77,12 +76,6 @@ type Host interface {
 	OpenFilePreview(blockID, serverID, rootPath, relPath string)
 	RenderMobileTopScrollEdge(c *ui.Context, key string, bg ui.Color, height float32)
 
-	ReviewScopeKey(serverID, rootPath string) string
-	ReviewScopeCount(scopeKey string) int
-	HasFileReviewComments(scopeKey, filePath string) bool
-	IsDiffRowInReviewRange(scopeKey, filePath string, row kit.DiffRow) bool
-	OpenReviewCommentEditor(blockID, scopeKey, filePath string, line, maxLine int, side, snippet string)
-	RenderDiffRowInlineComments(c *ui.Context, args DiffRowCommentsArgs)
-	RenderReviewBottomBar(c *ui.Context, p kit.Palette, tones kit.AgentTones, tx locales.Messages, blockID, reviewScope string, disableMotion bool)
-	RenderReviewEditorModal(c *ui.Context, p kit.Palette, tones kit.AgentTones, tx locales.Messages, blockID string)
+	SendReviewCommentsToAgent(c *ui.Context, blockID, formattedText string) bool
+	BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, opts AdaptiveSheetGestureOpts) bool
 }

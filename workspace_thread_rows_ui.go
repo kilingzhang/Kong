@@ -154,7 +154,7 @@ func (a *app) renderThreadDetailsRunContextRow(c *ui.Context, args threadDetails
 
 func (a *app) renderThreadDetailsOpenInRow(c *ui.Context, args threadDetailsCtrlArgs) {
 	p, tones, surf, tx, blk, pv, root := args.p, args.tones, args.surf, args.tx, args.blk, args.pv, args.root
-	defApp := a.selectedOpenInApp()
+	defApp := a.shell().SelectedOpenInApp()
 	openLbl := tx.WorkspaceOpenInApp(defApp.Name)
 	menuOpen := pv.tdMenusA.tdOpenInMenuOpen
 
@@ -175,7 +175,7 @@ func (a *app) renderThreadDetailsOpenInRow(c *ui.Context, args threadDetailsCtrl
 			ui.Text(c, openLbl).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		})
 		openBtn.OnClick(func() {
-			if err := a.launchOpenInApp(defApp.ID, root); err != nil {
+			if err := a.shell().LaunchOpenInApp(defApp.ID, root); err != nil {
 				a.shell().QueueErrorToast(err)
 			}
 		})
@@ -202,9 +202,9 @@ func (a *app) renderThreadDetailsOpenInRow(c *ui.Context, args threadDetailsCtrl
 	if menuOpen {
 		renderTDAnchoredPopover(c, "td-openin-pop-"+blk.ID, splitWrap, &pv.tdMenusA.tdOpenInMenuOpen, 228, surf, func() {
 			ui.Column(c).FillWidth().Gap(2).Children(func() {
-				curDefault := a.selectedOpenInApp().ID
+				curDefault := a.shell().SelectedOpenInApp().ID
 				optRowH := a.touchControlSize(c, 29)
-				for _, appOpt := range a.resolvedOpenInApps() {
+				for _, appOpt := range a.shell().ResolvedOpenInApps() {
 					opt := appOpt
 					isSel := opt.ID == curDefault
 					row := ui.ButtonBase(c.Key("ws-openin-opt-"+blk.ID+"-"+opt.ID)).
@@ -226,7 +226,7 @@ func (a *app) renderThreadDetailsOpenInRow(c *ui.Context, args threadDetailsCtrl
 						a.prefs.Interface.DefaultOpenInApp = opt.ID
 						a.preferencesChanged()
 						pv.closeAllTDMenus()
-						if err := a.launchOpenInApp(opt.ID, root); err != nil {
+						if err := a.shell().LaunchOpenInApp(opt.ID, root); err != nil {
 							a.shell().QueueErrorToast(err)
 						}
 					})

@@ -178,7 +178,7 @@ func (a *app) startOrUpdateMobileHostConnector(manualRetry bool) {
 					}
 					a.onAgentServerDisconnected()
 					a.term.OnServerDisconnected()
-					a.syncMobileKeepAlive()
+					a.mobileRuntime().SyncKeepAlive()
 					a.invalidateAllWindows()
 				})
 			},
@@ -212,7 +212,7 @@ func (a *app) startOrUpdateMobileHostConnector(manualRetry bool) {
 					}
 					a.gw.mu.Unlock()
 					if state == meshconn.HostStateOffline || state == meshconn.HostStateAuthFailed {
-						a.syncMobileKeepAlive()
+						a.mobileRuntime().SyncKeepAlive()
 					}
 					a.invalidateAllWindows()
 				})

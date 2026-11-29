@@ -94,11 +94,11 @@ func (a *app) applyAgentImmediateControlEvent(sv *agentSessionView, ev agentprot
 		return true
 	case "request_opened":
 		a.applyAgentRequestOpened(sv, ev)
-		a.syncMobileLiveActivity()
+		a.mobileRuntime().SyncLiveActivity()
 		return true
 	case "request_resolved":
 		a.applyAgentRequestResolved(sv, ev)
-		a.syncMobileLiveActivity()
+		a.mobileRuntime().SyncLiveActivity()
 		return true
 	case "token_usage_updated":
 		a.applyAgentTokenUsageUpdated(sv, ev)

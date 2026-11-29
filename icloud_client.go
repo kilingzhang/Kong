@@ -307,7 +307,7 @@ func (a *app) startAppleCloudRuntime() {
 		a.subsystems.cloudMesh.mu.Unlock()
 		a.triggerCloudMeshSyncAndPublish()
 		if !a.isDesktopPlatform() {
-			a.onMobileConnectionWake("did_become_active")
+			a.mobileRuntime().OnConnectionWake("did_become_active")
 		}
 	})
 	a.subsystems.cloudMesh.mu.Lock()

@@ -143,10 +143,10 @@ func TestMobileKeepAliveSyncTracksConnectionsAndDirtyChecks(t *testing.T) {
 	isDesktop := false
 	a.compactNavB.platformDesktopOverride = &isDesktop
 	fake := newFakeMobileKeepAliveService()
-	a.subsystems.mobileKeepAlive.backend = fake
+	a.mobileRuntime().KeepAlive.Backend = fake
 
-	a.startMobileKeepAliveRuntime()
-	defer a.stopMobileKeepAliveRuntime()
+	a.mobileRuntime().StartKeepAliveRuntime()
+	defer a.mobileRuntime().StopKeepAliveRuntime()
 
 	// Initial state: enabled, 0 remote hosts -> ActiveConnections=0 (zero idle audio).
 	cfgs := fake.snapshotConfigs()
@@ -155,7 +155,7 @@ func TestMobileKeepAliveSyncTracksConnectionsAndDirtyChecks(t *testing.T) {
 	}
 
 	// Repeated sync with unchanged state must be dirty-checked (no duplicate FFI calls).
-	a.syncMobileKeepAlive()
+	a.mobileRuntime().SyncKeepAlive()
 	if got := len(fake.snapshotConfigs()); got != 1 {
 		t.Fatalf("expected dirty check to skip redundant Configure call, got %d calls", got)
 	}
@@ -163,7 +163,7 @@ func TestMobileKeepAliveSyncTracksConnectionsAndDirtyChecks(t *testing.T) {
 	// Simulate an active ingress gateway connection on mobile.
 	gw := newFakeGateway("host:mac-1")
 	a.setTestGateway(gw)
-	a.syncMobileKeepAlive()
+	a.mobileRuntime().SyncKeepAlive()
 
 	cfgs = fake.snapshotConfigs()
 	if len(cfgs) != 2 || cfgs[1].ActiveConnections != 1 || !cfgs[1].Enabled || !cfgs[1].SilentAudio {
@@ -183,7 +183,7 @@ func TestMobileKeepAliveSyncTracksConnectionsAndDirtyChecks(t *testing.T) {
 	a.prefs.Network.BackgroundKeepAlive = true
 	a.preferencesChanged()
 	a.setTestGateway(nil)
-	a.syncMobileKeepAlive()
+	a.mobileRuntime().SyncKeepAlive()
 
 	cfgs = fake.snapshotConfigs()
 	last := cfgs[len(cfgs)-1]
@@ -343,12 +343,12 @@ func TestMobileResumeDetectsZombieAndFastResumesWithToken(t *testing.T) {
 	a := newApp()
 	isDesktop := false
 	a.compactNavB.platformDesktopOverride = &isDesktop
-	a.subsystems.mobileKeepAlive.probeTimeout = 200 * time.Millisecond
+	a.mobileRuntime().KeepAlive.ProbeTimeout = 200 * time.Millisecond
 	fake := newFakeMobileKeepAliveService()
-	a.subsystems.mobileKeepAlive.backend = fake
-	a.startMobileKeepAliveRuntime()
+	a.mobileRuntime().KeepAlive.Backend = fake
+	a.mobileRuntime().StartKeepAliveRuntime()
 	t.Cleanup(func() {
-		a.stopMobileKeepAliveRuntime()
+		a.mobileRuntime().StopKeepAliveRuntime()
 		a.shutdownRemoteHub()
 	})
 
@@ -381,7 +381,7 @@ func TestMobileResumeDetectsZombieAndFastResumesWithToken(t *testing.T) {
 	proxy.BlackholeExisting()
 
 	// Trigger foreground resume wake: must detect zombie via Ping and resume with reconnect_token.
-	a.onMobileConnectionWake("keepalive_foreground")
+	a.mobileRuntime().OnConnectionWake("keepalive_foreground")
 
 	waitMobileKeepAliveCondition(t, 5*time.Second, func() bool {
 		c := a.activeKongdClient()
@@ -492,13 +492,13 @@ func TestMobileFastResumeReattachesActiveSessionAndReplaysEvents(t *testing.T) {
 	a.winLifecycle.runtimeReady = true
 	a.subsystems.uiDispatch.runOnMain = enqueueMain
 	a.agent.binCodex.binaryDispatchMain = enqueueMain
-	a.subsystems.mobileKeepAlive.probeTimeout = 200 * time.Millisecond
+	a.mobileRuntime().KeepAlive.ProbeTimeout = 200 * time.Millisecond
 	fake := newFakeMobileKeepAliveService()
-	a.subsystems.mobileKeepAlive.backend = fake
-	a.startMobileKeepAliveRuntime()
+	a.mobileRuntime().KeepAlive.Backend = fake
+	a.mobileRuntime().StartKeepAliveRuntime()
 	t.Cleanup(func() {
 		onMain(func() {
-			a.stopMobileKeepAliveRuntime()
+			a.mobileRuntime().StopKeepAliveRuntime()
 			a.shutdownRemoteHub()
 		})
 	})
@@ -638,7 +638,7 @@ func TestMobileFastResumeReattachesActiveSessionAndReplaysEvents(t *testing.T) {
 	// 3. Foreground wake detects zombie, fast-resumes with reconnect_token, and must
 	// re-attach the active session on the new controlConn + replay missed events.
 	onMain(func() {
-		a.onMobileConnectionWake("keepalive_foreground")
+		a.mobileRuntime().OnConnectionWake("keepalive_foreground")
 	})
 
 	waitMobileKeepAliveCondition(t, 5*time.Second, func() bool {
@@ -675,9 +675,9 @@ func TestMobileKeepAliveSettingsToggleUI(t *testing.T) {
 	isDesktop := false
 	a.compactNavB.platformDesktopOverride = &isDesktop
 	fake := newFakeMobileKeepAliveService()
-	a.subsystems.mobileKeepAlive.backend = fake
-	a.startMobileKeepAliveRuntime()
-	defer a.stopMobileKeepAliveRuntime()
+	a.mobileRuntime().KeepAlive.Backend = fake
+	a.mobileRuntime().StartKeepAliveRuntime()
+	defer a.mobileRuntime().StopKeepAliveRuntime()
 
 	a.settings.Navigate(settingsui.CategoryIndex("devices"))
 	a.settings.NavigateSubpage("network_advanced")

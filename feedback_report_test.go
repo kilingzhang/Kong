@@ -204,14 +204,14 @@ func TestMobileScreenshotAndScreenRecordingCapturePrompts(t *testing.T) {
 	}
 
 	ai, _, _, _, _, _ := newMobileAdaptiveTestApp(t, false)
-	ai.subsystems.mobileKeepAlive.backend = fakeKA
+	ai.mobileRuntime().KeepAlive.Backend = fakeKA
 	ai.prefs.Interface.Language = "zh-Hans"
 	ti := ui.NewTesterWith(ai.view, 440, 956, ui.TesterOptions{Preferences: coarsePrefs, Dark: true})
 	ti.SetScale(2)
 	ti.SetInsets(62, 0, 34, 0)
 	ti.Frame()
 
-	ai.handleMobileKeepAliveStatus(mobilekeepalive.Status{Supported: true, LastEvent: "user_screenshot"})
+	ai.mobileRuntime().HandleKeepAliveStatus(mobilekeepalive.Status{Supported: true, LastEvent: "user_screenshot"})
 	ti.Frame()
 	if !ai.shell().Feedback.Capture.CapturePromptVisible || ai.shell().Feedback.Capture.CaptureTrigger != "screenshot" {
 		t.Fatalf("expected screenshot prompt visible, got visible=%v trigger=%q", ai.shell().Feedback.Capture.CapturePromptVisible, ai.shell().Feedback.Capture.CaptureTrigger)
@@ -278,22 +278,22 @@ func TestMobileScreenshotAndScreenRecordingCapturePrompts(t *testing.T) {
 	//      and auto-attaches the screen recording video into attachments when opening feedback!
 	//    - Dismissing does NOT lock out immediate subsequent screenshots.
 	ap, _, _, _, _, _ := newMobileAdaptiveTestApp(t, false)
-	ap.subsystems.mobileKeepAlive.backend = fakeKA
+	ap.mobileRuntime().KeepAlive.Backend = fakeKA
 	ap.prefs.Interface.Language = "zh-Hans"
 	tp := ui.NewTesterWith(ap.view, 1024, 768, ui.TesterOptions{Preferences: coarsePrefs, Dark: true})
 	tp.SetScale(2)
 	tp.SetInsets(24, 0, 20, 0)
 	tp.Frame()
 
-	ap.handleMobileKeepAliveStatus(mobilekeepalive.Status{Supported: true, LastEvent: "screen_recording_started"})
-	ap.handleMobileKeepAliveStatus(mobilekeepalive.Status{Supported: true, LastEvent: "user_screenshot"})
+	ap.mobileRuntime().HandleKeepAliveStatus(mobilekeepalive.Status{Supported: true, LastEvent: "screen_recording_started"})
+	ap.mobileRuntime().HandleKeepAliveStatus(mobilekeepalive.Status{Supported: true, LastEvent: "user_screenshot"})
 	tp.Frame()
 	if !ap.shell().Feedback.Capture.CapturePromptVisible || ap.shell().Feedback.Capture.CaptureTrigger != "screenshot" {
 		t.Fatalf("expected screenshot prompt even while screen capture is active, got visible=%v trigger=%q",
 			ap.shell().Feedback.Capture.CapturePromptVisible, ap.shell().Feedback.Capture.CaptureTrigger)
 	}
 
-	ap.handleMobileKeepAliveStatus(mobilekeepalive.Status{Supported: true, LastEvent: "screen_recording_stopped"})
+	ap.mobileRuntime().HandleKeepAliveStatus(mobilekeepalive.Status{Supported: true, LastEvent: "screen_recording_stopped"})
 	tp.Frame()
 	if !ap.shell().Feedback.Capture.CapturePromptVisible || ap.shell().Feedback.Capture.CaptureTrigger != "screen_recording" {
 		t.Fatalf("expected screen_recording prompt visible after recording stopped, got visible=%v trigger=%q",
@@ -325,7 +325,7 @@ func TestMobileScreenshotAndScreenRecordingCapturePrompts(t *testing.T) {
 
 	// Must trigger & render visibly on top of in-window Settings, Onboarding, and Screensaver.
 	ap.settings.Window.InWindowOpen = true
-	ap.handleMobileKeepAliveStatus(mobilekeepalive.Status{Supported: true, LastEvent: "user_screenshot"})
+	ap.mobileRuntime().HandleKeepAliveStatus(mobilekeepalive.Status{Supported: true, LastEvent: "user_screenshot"})
 	tp.Frame()
 	if !ap.shell().Feedback.Capture.CapturePromptVisible || !tp.HasText(ap.msg().FeedbackCaptureScreenshotTitle()) {
 		t.Fatalf("expected capture prompt visible over mobile Settings, visible=%v texts=%v", ap.shell().Feedback.Capture.CapturePromptVisible, tp.Texts())
@@ -335,7 +335,7 @@ func TestMobileScreenshotAndScreenRecordingCapturePrompts(t *testing.T) {
 	tp.Frame()
 
 	ap.shell().Onboarding.Open = true
-	ap.handleMobileKeepAliveStatus(mobilekeepalive.Status{Supported: true, LastEvent: "user_screenshot"})
+	ap.mobileRuntime().HandleKeepAliveStatus(mobilekeepalive.Status{Supported: true, LastEvent: "user_screenshot"})
 	tp.Frame()
 	if !ap.shell().Feedback.Capture.CapturePromptVisible || !tp.HasText(ap.msg().FeedbackCaptureScreenshotTitle()) {
 		t.Fatalf("expected capture prompt visible during Onboarding, visible=%v texts=%v", ap.shell().Feedback.Capture.CapturePromptVisible, tp.Texts())
@@ -345,7 +345,7 @@ func TestMobileScreenshotAndScreenRecordingCapturePrompts(t *testing.T) {
 	tp.Frame()
 
 	ap.shell().Screensaver.Open = true
-	ap.handleMobileKeepAliveStatus(mobilekeepalive.Status{Supported: true, LastEvent: "screen_recording_stopped"})
+	ap.mobileRuntime().HandleKeepAliveStatus(mobilekeepalive.Status{Supported: true, LastEvent: "screen_recording_stopped"})
 	tp.Frame()
 	if !ap.shell().Feedback.Capture.CapturePromptVisible || !tp.HasText(ap.msg().FeedbackCaptureRecordingTitle()) {
 		t.Fatalf("expected capture prompt visible during Screensaver, visible=%v texts=%v", ap.shell().Feedback.Capture.CapturePromptVisible, tp.Texts())

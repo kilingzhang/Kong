@@ -81,7 +81,7 @@ func TestMobileInlineDiffReviewAnnotationsAndComposerInjection(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 
-	if !a.agent.mediaModals.reviewComments.editorOpen {
+	if !a.gitPanel().Review.EditorOpen {
 		t.Fatal("expected inline diff review comment editor sheet to open on gutter tap")
 	}
 
@@ -91,7 +91,7 @@ func TestMobileInlineDiffReviewAnnotationsAndComposerInjection(t *testing.T) {
 		t.Fatal("expected range end + stepper button in comment sheet")
 	}
 	tt.ClickAt(plusBtn.Bounds.X+plusBtn.Bounds.W/2, plusBtn.Bounds.Y+plusBtn.Bounds.H/2)
-	a.agent.mediaModals.reviewComments.editorDraft = "Guard nil error before calling verifyState"
+	a.gitPanel().Review.EditorDraft = "Guard nil error before calling verifyState"
 	tt.Frame()
 
 	saveBtn, ok := tt.AccessByRole(ui.RoleButton, tx.GitReviewSaveComment())
@@ -103,12 +103,12 @@ func TestMobileInlineDiffReviewAnnotationsAndComposerInjection(t *testing.T) {
 	tt.Frame()
 
 	// 2. Inline comment card, multi-line range highlight check, header comment badge, and bottom review bar appear.
-	scopeKey := gitReviewScopeKey(localServerID, proj.RootPath)
-	if !a.isDiffRowInReviewRange(scopeKey, "mobile_app.go", kit.DiffRow{Kind: "add", NewLine: 11}) ||
-		!a.isDiffRowInReviewRange(scopeKey, "mobile_app.go", kit.DiffRow{Kind: "add", NewLine: 12}) {
+	scopeKey := gitpanel.ReviewScopeKey(localServerID, proj.RootPath)
+	if !a.gitPanel().IsDiffRowInReviewRange(scopeKey, "mobile_app.go", kit.DiffRow{Kind: "add", NewLine: 11}) ||
+		!a.gitPanel().IsDiffRowInReviewRange(scopeKey, "mobile_app.go", kit.DiffRow{Kind: "add", NewLine: 12}) {
 		t.Fatal("expected both lines 11 and 12 highlighted inside multi-line review range")
 	}
-	if a.isDiffRowInReviewRange(scopeKey, "mobile_app.go", kit.DiffRow{Kind: "context", OldLine: 10, NewLine: 10}) {
+	if a.gitPanel().IsDiffRowInReviewRange(scopeKey, "mobile_app.go", kit.DiffRow{Kind: "context", OldLine: 10, NewLine: 10}) {
 		t.Fatal("expected line 10 outside review range")
 	}
 	if _, ok := tt.Find("Guard nil error before calling verifyState"); !ok {
@@ -130,7 +130,7 @@ func TestMobileInlineDiffReviewAnnotationsAndComposerInjection(t *testing.T) {
 	if !strings.Contains(pv.draft, "mobile_app.go:11-12") || !strings.Contains(pv.draft, "Guard nil error before calling verifyState") {
 		t.Fatalf("expected structured review comment injected into chat composer draft, got:\n%s", pv.draft)
 	}
-	if len(a.reviewCommentsForScope(gitReviewScopeKey(localServerID, proj.RootPath))) != 0 {
+	if len(a.gitPanel().ReviewCommentsForScope(gitpanel.ReviewScopeKey(localServerID, proj.RootPath))) != 0 {
 		t.Fatal("expected pending diff review comments cleared after sending to composer")
 	}
 }

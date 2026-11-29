@@ -214,14 +214,6 @@ func isLoopbackHost(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-func truncateDiagError(s string, maxLen int) string {
-	s = strings.TrimSpace(s)
-	if maxLen <= 0 || len(s) <= maxLen {
-		return s
-	}
-	return s[:maxLen] + "…"
-}
-
 func dialableEndpoints(endpoints []string) []string {
 	out := make([]string, 0, len(endpoints))
 	for _, ep := range endpoints {

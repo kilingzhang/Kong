@@ -126,9 +126,12 @@ func (f *fakeHost) UseTouchUI(_ *ui.Context) bool                     { return f
 func (f *fakeHost) TouchControlSize(_ *ui.Context, s float32) float32 { return s }
 func (f *fakeHost) TouchHapticSelection(_ *ui.Context)                {}
 func (f *fakeHost) TouchHapticLight(_ *ui.Context)                    {}
+func (f *fakeHost) TouchHapticSuccess(_ *ui.Context)                  {}
 func (f *fakeHost) MonoFontFamily() string                            { return "Menlo" }
 func (f *fakeHost) ScaledCardMonoFont(base float32) float32           { return base }
 func (f *fakeHost) DockedComposerBottomInset() float32                { return 0 }
+func (f *fakeHost) Msg() locales.Messages                             { return locales.In("en") }
+func (f *fakeHost) Viewport() kit.ViewportProfile                     { return kit.ViewportProfile{} }
 func (f *fakeHost) IsRightPanelSubBlock(_ string) bool                { return false }
 func (f *fakeHost) AttachSelectable(_ *ui.Context, _ string, _ kit.TextSelectionSource, _ ui.Element) {
 }
@@ -137,15 +140,7 @@ func (f *fakeHost) RenderSummaryActionButton(_ *ui.Context, _ kit.Palette, _ kit
 }
 func (f *fakeHost) OpenFilePreview(_, _, _, _ string)                            {}
 func (f *fakeHost) RenderMobileTopScrollEdge(_ *ui.Context, _ string, _ ui.Color, _ float32) {}
-func (f *fakeHost) ReviewScopeKey(serverID, rootPath string) string {
-	return f.NormalizeServerID(serverID) + "::" + strings.TrimSpace(rootPath)
-}
-func (f *fakeHost) ReviewScopeCount(_ string) int                      { return 0 }
-func (f *fakeHost) HasFileReviewComments(_, _ string) bool             { return false }
-func (f *fakeHost) IsDiffRowInReviewRange(_, _ string, _ kit.DiffRow) bool { return false }
-func (f *fakeHost) OpenReviewCommentEditor(_, _, _ string, _, _ int, _, _ string) {}
-func (f *fakeHost) RenderDiffRowInlineComments(_ *ui.Context, _ DiffRowCommentsArgs) {}
-func (f *fakeHost) RenderReviewBottomBar(_ *ui.Context, _ kit.Palette, _ kit.AgentTones, _ locales.Messages, _, _ string, _ bool) {
-}
-func (f *fakeHost) RenderReviewEditorModal(_ *ui.Context, _ kit.Palette, _ kit.AgentTones, _ locales.Messages, _ string) {
+func (f *fakeHost) SendReviewCommentsToAgent(_ *ui.Context, _, _ string) bool   { return false }
+func (f *fakeHost) BindAdaptiveSheetGesture(_ *ui.Context, _ ui.Element, _ ui.Element, _ AdaptiveSheetGestureOpts) bool {
+	return false
 }

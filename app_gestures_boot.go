@@ -415,8 +415,8 @@ func runMain(args []string, baseOpts LaunchOptions) int {
 	defer a.flushComposerDraftsNow()
 	defer a.shell().CloseDiagnostics()
 	defer a.term.Shutdown()
-	defer a.stopMobileLiveActivityRuntime()
-	defer a.stopMobileKeepAliveRuntime()
+	defer a.mobileRuntime().StopLiveActivityRuntime()
+	defer a.mobileRuntime().StopKeepAliveRuntime()
 	defer a.stopAppleCloudRuntime()
 	defer a.shutdownRemoteHub()
 	a.subsystems.launchOpts = opts
@@ -475,10 +475,10 @@ func runMain(args []string, baseOpts LaunchOptions) int {
 			a.startAppleCloudRuntime()
 			a.shell().CheckPendingCrashOnStartup()
 			if kit.PlatformDesktop {
-				a.startDesktopWakeRecovery()
+				a.mobileRuntime().StartDesktopWakeRecovery()
 			} else {
-				a.startMobileKeepAliveRuntime()
-				a.startMobileLiveActivityRuntime()
+				a.mobileRuntime().StartKeepAliveRuntime()
+				a.mobileRuntime().StartLiveActivityRuntime()
 			}
 		}
 		if !kit.PlatformDesktop || opts.Canary || a.prefs.Interface.ShowOnLaunch || a.shell().Onboarding.Open || a.shell().Screensaver.Open {

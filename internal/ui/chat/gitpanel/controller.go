@@ -70,6 +70,7 @@ type Pane struct {
 type Controller struct {
 	host                Host
 	panes               map[string]*Pane
+	Review              ReviewCommentState
 	savedFileListHeight float32
 }
 

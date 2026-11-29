@@ -258,9 +258,9 @@ func (a *app) applyConnectedGateway(gw gateway.Client, boot kongrpc.BootstrapOut
 	a.refreshIngressPairedClientsAsync()
 	if !a.isDesktopPlatform() {
 		if !sameEpoch {
-			a.resetLiveActivitySyncState()
+			a.mobileRuntime().ResetLiveActivitySyncState()
 		}
-		a.syncLiveActivityTokensToAllServers()
+		a.mobileRuntime().SyncLiveActivityTokensToAllServers()
 	}
 	a.invalidateAllWindows()
 	a.shell().SyncTrayMenu()
@@ -297,11 +297,11 @@ func (a *app) applyFastResumedGateway(cli *kongrpc.Client, boot kongrpc.Bootstra
 	}
 	if !a.isDesktopPlatform() {
 		if !sameEpoch {
-			a.resetLiveActivitySyncState()
+			a.mobileRuntime().ResetLiveActivitySyncState()
 		}
-		a.syncLiveActivityTokensToAllServers()
+		a.mobileRuntime().SyncLiveActivityTokensToAllServers()
 	}
-	a.syncMobileKeepAlive()
+	a.mobileRuntime().SyncKeepAlive()
 	a.invalidateAllWindows()
 }
 

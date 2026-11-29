@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	outboxui "kong/internal/ui/chat/outbox"
 )
 
 func TestMobileOfflineOutboxPersistenceOptimisticUIAndReconnectDrain(t *testing.T) {
@@ -26,11 +27,11 @@ func TestMobileOfflineOutboxPersistenceOptimisticUIAndReconnectDrain(t *testing.
 	sv.status = "running"
 	a.agentSubmitOrSteerMode(blk.ID, "Offline queued prompt 2", false)
 
-	entries := a.mobileOutboxEntriesForSession(sess.ID)
+	entries := a.outbox().EntriesForSession(sess.ID)
 	if len(entries) != 2 {
 		t.Fatalf("expected 2 queued outbox entries (including running-session offline send), got %d", len(entries))
 	}
-	if entries[0].State != mobileOutboxStateQueued || entries[1].Prompt != "Offline queued prompt 2" {
+	if entries[0].State != outboxui.StateQueued || entries[1].Prompt != "Offline queued prompt 2" {
 		t.Fatalf("unexpected outbox entries: %+v", entries)
 	}
 	if len(entries[0].Attachments) != 1 || entries[0].Attachments[0] != "/tmp/demo/plan.go" {
@@ -56,48 +57,48 @@ func TestMobileOfflineOutboxPersistenceOptimisticUIAndReconnectDrain(t *testing.
 	}
 
 	// 3. Edit restores entry 2 back into composer draft and removes it from outbox.
-	if !a.editMobileOutboxEntry(entries[1].ID, blk.ID) {
+	if !a.outbox().EditEntry(entries[1].ID, blk.ID) {
 		t.Fatal("expected editMobileOutboxEntry to succeed")
 	}
 	pv := a.agent.ensurePaneView(blk.ID)
 	if pv.draft != "Offline queued prompt 2" {
 		t.Fatalf("expected edited outbox prompt restored to draft, got %q", pv.draft)
 	}
-	if got := len(a.mobileOutboxEntriesForSession(sess.ID)); got != 1 {
+	if got := len(a.outbox().EntriesForSession(sess.ID)); got != 1 {
 		t.Fatalf("expected 1 outbox entry left after editing entry 2, got %d", got)
 	}
 
 	// 4. Simulate cold app restart sharing the same StateDir -> entry 1 reloads intact.
 	a2, _, _, _, _, _ := newMobileAdaptiveTestApp(t, false)
 	a2.agent.stateDir = stateDir
-	reloaded := a2.mobileOutboxEntriesForSession(sess.ID)
+	reloaded := a2.outbox().EntriesForSession(sess.ID)
 	if len(reloaded) != 1 || reloaded[0].Prompt != "Offline queued prompt 1" {
 		t.Fatalf("expected outbox entry persisted across restart, got %+v", reloaded)
 	}
 
 	// 5. Reconnect drain: transient network error re-queues cleanly; then success removes entry.
 	calls := 0
-	a2.agent.mediaModals.outbox.testSendHook = func(e mobileOutboxEntry) error {
+	a2.outbox().TestSendHook = func(e outboxui.Entry) error {
 		calls++
 		if calls == 1 {
 			return errors.New("connection reset by peer")
 		}
 		return nil
 	}
-	a2.drainMobileOutboxForServer(localServerID)
+	a2.outbox().DrainForServer(localServerID)
 	if calls != 1 {
 		t.Fatalf("expected 1 drain attempt on transient error, got %d", calls)
 	}
-	if got := a2.mobileOutboxEntriesForSession(sess.ID); len(got) != 1 || got[0].State != mobileOutboxStateQueued {
+	if got := a2.outbox().EntriesForSession(sess.ID); len(got) != 1 || got[0].State != outboxui.StateQueued {
 		t.Fatalf("expected transient net error to re-queue entry, got %+v", got)
 	}
 
 	// Next reconnect drains cleanly and clears outbox file.
-	a2.drainMobileOutboxForServer(localServerID)
+	a2.outbox().DrainForServer(localServerID)
 	if calls != 2 {
 		t.Fatalf("expected 2nd drain attempt on reconnect, got %d", calls)
 	}
-	if got := a2.mobileOutboxEntriesForSession(sess.ID); len(got) != 0 {
+	if got := a2.outbox().EntriesForSession(sess.ID); len(got) != 0 {
 		t.Fatalf("expected outbox empty after successful drain, got %+v", got)
 	}
 }
@@ -130,7 +131,7 @@ func TestMobileOutboxRendersOnFreshEmptySessionWithoutHeroFallback(t *testing.T)
 	sv.truncated = false
 
 	a.agentSubmitPrompt(blk.ID, "我希望输入的图片支持编辑功能", false)
-	if got := len(a.mobileOutboxEntriesForSession(sess.ID)); got != 1 {
+	if got := len(a.outbox().EntriesForSession(sess.ID)); got != 1 {
 		t.Fatalf("expected 1 outbox entry on empty session, got %d", got)
 	}
 

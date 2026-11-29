@@ -2505,11 +2505,11 @@ func TestSidebarAutoReadVisibilityGuards(t *testing.T) {
 	tt.SetSize(390, 844)
 	tt.Frame()
 	a.enterPhoneThreadView()
-	a.onMobilePowerSuspend()
+	a.mobileRuntime().OnPowerSuspend()
 	assertLocalUnreadAfterTurn("mobile background turn", s1.ID, true)
 	markUnreadFromServer(s1.ID)
 	assertUnread("mobile background index", s1.ID, true)
-	a.onMobilePowerResume()
+	a.mobileRuntime().OnPowerResume()
 	tt.Frame()
 	assertUnread("mobile power resume", s1.ID, false)
 

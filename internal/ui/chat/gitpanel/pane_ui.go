@@ -112,7 +112,7 @@ func (c *Controller) RenderBlock(ctx *ui.Context, t *ui.Theme, p kit.Palette, m 
 		} else {
 			c.renderStackedSplit(ctx, rc)
 		}
-		c.host.RenderReviewEditorModal(ctx, p, tones, tx, blockID)
+		c.renderReviewEditorModal(ctx, ReviewEditorModalArgs{Palette: p, Tones: tones, Tx: tx, BlockID: blockID})
 		if !c.host.IsRightPanelSubBlock(blockID) {
 			c.host.RenderSelectionOverlay(ctx, col, SelectionOverlayArgs{
 				Theme:      t,

@@ -380,7 +380,7 @@ func (h *devicesHost) TriggerCloudMeshSync()           { h.a.triggerCloudMeshSyn
 func (h *devicesHost) TriggerCloudMeshSyncAndPublish() { h.a.triggerCloudMeshSyncAndPublish() }
 func (h *devicesHost) SyncLocalServerCloudMeshAsync()  { h.a.syncLocalServerCloudMeshAsync() }
 func (h *devicesHost) MobileKeepAliveSnapshot() mobilekeepalive.Status {
-	return h.a.mobileKeepAliveSnapshot()
+	return h.a.mobileRuntime().KeepAliveSnapshot()
 }
 func (h *devicesHost) OpenMobileQRScanner()                 { h.a.openMobileQRScanner() }
 func (h *devicesHost) OpenServerExternalURL(url string) error { return h.a.openServerExternalURL(url) }
@@ -548,7 +548,7 @@ func (a *app) renderGlobalRemoteModals(c *ui.Context, p kit.Palette, inSettingsW
 }
 
 func (a *app) handleOpenURL(rawURL string) {
-	if a.handleSessionDeepLink(rawURL) {
+	if a.mobileRuntime().HandleSessionDeepLink(rawURL) {
 		return
 	}
 	if _, err := kongrpc.ParsePairingCode(rawURL); err != nil {

@@ -425,7 +425,7 @@ func (a *app) setAgentSessionStatus(sessionID, status, lastError string) {
 			a.maybeAdvanceServerUpdate()
 		}
 	}
-	a.syncMobileLiveActivity()
+	a.mobileRuntime().SyncLiveActivity()
 }
 
 // mutateAgentIndexSession applies fn to the matching session across both the
@@ -577,7 +577,7 @@ func (a *app) reconcileAgentSessionRuntimeStatus(sessionID string, authoritative
 		if ownerSID == localServerID {
 			a.maybeAdvanceServerUpdate()
 		}
-		a.syncMobileLiveActivity()
+		a.mobileRuntime().SyncLiveActivity()
 	}
 	return changed
 }

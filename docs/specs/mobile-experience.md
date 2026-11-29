@@ -5,10 +5,10 @@
 
 ## 1. Code Ownership
 
-- **Background Keep-Alive & Audio Session**: [mobilekeepalive.go](../../internal/mobilekeepalive/mobilekeepalive.go), [mobile_keepalive.go](../../mobile_keepalive.go)
-- **Live Activities & Push Updates**: `internal/liveactivity`, [liveactivity_push.go](../../internal/kongd/liveactivity_push.go), [mobile_live_activity.go](../../mobile_live_activity.go)
+- **Background Keep-Alive & Audio Session**: [mobilekeepalive.go](../../internal/mobilekeepalive/mobilekeepalive.go), [keepalive.go](../../internal/client/mobile/keepalive.go)
+- **Live Activities & Push Updates**: `internal/liveactivity`, [liveactivity_push.go](../../internal/kongd/liveactivity_push.go), [live_activity.go](../../internal/client/mobile/live_activity.go)
 - **Native Voice Input**: `internal/mobilevoice`, [recorder_ios.go](../../internal/client/voice/recorder_ios.go)
-- **Mobile Layout, Outbox & Diff Review**: `mobile_*.go`
+- **Mobile Layout, Outbox & Diff Review**: `mobile_*.go`, [outbox](../../internal/ui/chat/outbox/controller.go), [review_comments.go](../../internal/ui/chat/gitpanel/review_comments.go)
 
 ## 2. Architecture & State Boundaries
 
@@ -18,7 +18,7 @@
    - The mobile composer rests as a compact `44pt` reading capsule and morphs into the full multi-row input bay on focus; session rows support momentum-gated horizontal swipe actions (archive/settle/delete).
 2. **Durable Offline Outbox & Fast Reconnect**:
    - Prompts submitted while offline or mid-handoff enter a client outbox with optimistic timeline display, edit/cancel support, and idempotent drain upon `GatewayClient` reconnect (`reconnect_token` fast resume).
-   - Mobile Git diff views (`git_changes_pane.go`, [mobile_review_comments.go](../../mobile_review_comments.go)) support line/range inline review comments sent directly back to the active session.
+   - Mobile Git diff views (`git_changes_pane.go`, [review_comments.go](../../internal/ui/chat/gitpanel/review_comments.go)) support line/range inline review comments sent directly back to the active session.
 3. **Scoped Keep-Alive, Voice & Live Activities**:
    - `internal/mobilekeepalive` activates OS background assertions and mix-with-others silent audio **only** while `ActiveConnections > 0`, releasing audio immediately when disconnected or disabled.
    - iOS Live Activities surface active turn progress and pending approval prompts on the Lock Screen / Dynamic Island with `kong://` deep-link return.
