@@ -125,7 +125,7 @@ func (a *app) agentRehydrateSessionWithReset(sessionID string, resetBeforeApply 
 			Hydrate:    true,
 			KnownTurns: knownTurns,
 		})
-		a.runOnCodexBinaryMain(func() {
+		a.settingsCtrl().RunOnCodexBinaryMain(func() {
 			if a.gwMgr().ServerGenFor(sid) != gen || err != nil {
 				return
 			}
@@ -233,7 +233,7 @@ func (a *app) agentRollbackSession(sessionID string, numTurns uint32) {
 			"session_id": sessionID,
 			"num_turns":  numTurns,
 		}, &hyd)
-		a.runOnCodexBinaryMain(func() {
+		a.settingsCtrl().RunOnCodexBinaryMain(func() {
 			a.finishAgentPendingOp(opKey)
 			if sv := a.agent.ensureSessionView(sessionID); sv.RewindInFlight > 0 {
 				sv.RewindInFlight--
@@ -281,7 +281,7 @@ func (a *app) agentRevertSession(sessionID, beforeTurnID string, restore *agentR
 			"session_id":     sessionID,
 			"before_turn_id": cleanTurn,
 		}, &hyd)
-		a.runOnCodexBinaryMain(func() {
+		a.settingsCtrl().RunOnCodexBinaryMain(func() {
 			if sv := a.agent.ensureSessionView(sessionID); sv.RewindInFlight > 0 {
 				sv.RewindInFlight--
 			}
@@ -766,7 +766,7 @@ func (a *app) agentCompactSession(sessionID string) {
 }
 
 func (a *app) agentReconnectDaemon() {
-	a.agent.providerStat.daemonErr = ""
+	a.agent.providerStat.DaemonErr = ""
 	for _, h := range a.gwMgr().RemoteHostsSnapshot() {
 		if !h.Disabled && !a.gwMgr().HasControlBackendFor(h.ID) {
 			a.gwMgr().RetryRemoteHostAsync(h.ID)

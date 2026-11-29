@@ -95,7 +95,7 @@ func TestAgentSessionCardDragReferencesSourceInQueuedTurn(t *testing.T) {
 	if pv.draft != want || a.ensureLayout().Blocks[blockID].SessionID != target.ID {
 		t.Fatalf("drop changed target session or inserted the wrong draft: %q", pv.draft)
 	}
-	label := a.engineDisplayLabel(tx, source.EffectiveEngine()) + " · " + source.Title
+	label := a.settingsCtrl().EngineDisplayLabel(tx, source.EffectiveEngine()) + " · " + source.Title
 	tt.Frame()
 	if link, ok := tt.AccessByRole(ui.RoleLink, label); !ok || link.Offscreen {
 		t.Fatalf("session reference chip is missing: %+v", link)
@@ -277,7 +277,7 @@ func TestAgentSessionCardDragEmitsCanonicalHostIDAndClickFocuses(t *testing.T) {
 	}
 
 	tt.Frame()
-	label := a.engineDisplayLabel(tx, source.EffectiveEngine()) + " · " + source.Title
+	label := a.settingsCtrl().EngineDisplayLabel(tx, source.EffectiveEngine()) + " · " + source.Title
 	link, ok := tt.AccessByRole(ui.RoleLink, label)
 	if !ok || link.Offscreen {
 		t.Fatalf("expected rendered session reference chip %q, got %+v", label, link)

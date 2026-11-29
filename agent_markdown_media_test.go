@@ -104,8 +104,8 @@ func TestMarkdownInlineMediaAndPercentEncodedSplitAndBottomFade(t *testing.T) {
 	a.prefs.Interface.Scheme = 1 // Light theme matching reported screenshot
 	a.prefs.Interface.Material = 0
 	a.setTestAgentService(h.svc)
-	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentproto.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
+	a.agent.providerStat.DaemonLoaded = true
+	a.agent.providerStat.Daemon = agentproto.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
 
 	proj, _, err := h.svc.AddProject("Kong", h.repoDir)
 	if err != nil {
@@ -382,8 +382,8 @@ func TestMarkdownInlineImageAndVideoMaxBounds(t *testing.T) {
 	a.prefs.Interface.Scheme = 1
 	a.prefs.Interface.Material = 0
 	a.setTestAgentService(h.svc)
-	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentproto.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
+	a.agent.providerStat.DaemonLoaded = true
+	a.agent.providerStat.Daemon = agentproto.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
 
 	proj, _, err := h.svc.AddProject("Kong", h.repoDir)
 	if err != nil {

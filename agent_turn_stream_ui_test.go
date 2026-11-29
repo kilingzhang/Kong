@@ -940,8 +940,8 @@ func TestAgentNewSessionSubmitRendersOptimisticTimelineOnFrameZero(t *testing.T)
 	a.gwMgr().ApplyServerState(boot.State)
 	a.applyAgentIndex(projResp.Index)
 	a.agent.sidebarSearch.SelectedProjectID = projResp.Project.ID
-	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentproto.DaemonStatus{Running: true, CodexPath: "/usr/bin/true"}
+	a.agent.providerStat.DaemonLoaded = true
+	a.agent.providerStat.Daemon = agentproto.DaemonStatus{Running: true, CodexPath: "/usr/bin/true"}
 
 	tt := newTester(t, a)
 	var blk *UIBlock

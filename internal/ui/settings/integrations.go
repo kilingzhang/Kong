@@ -10,7 +10,7 @@ import (
 
 func (s *Controller) agentsSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 	tx := s.host.Tx(c)
-	previewSID := s.host.SettingsPreviewServerID()
+	previewSID := s.SettingsPreviewServerID()
 	if !s.host.PlatformDesktop() && previewSID == kit.LocalServerID && !s.host.HasControlBackendFor(kit.LocalServerID) {
 		kit.SettingsCard(c, card, func() {
 			ui.Column(c).FillWidth().Padding(16, 4).Gap(10).AlignItems(ui.Start).Children(func() {
@@ -25,7 +25,7 @@ func (s *Controller) agentsSettings(c *ui.Context, p kit.Palette, card ui.Color)
 		return
 	}
 	if previewSID != kit.LocalServerID {
-		s.host.RefreshRemoteDeviceIntegrationsAsync(previewSID, false)
+		s.RefreshRemoteDeviceIntegrationsAsync(previewSID, false)
 	}
 	switch s.Nav.Subpage {
 	case "agent_codex":
@@ -33,12 +33,12 @@ func (s *Controller) agentsSettings(c *ui.Context, p kit.Palette, card ui.Color)
 		return
 	case "agent_claude":
 		s.cliRuntimeSingleSubpage(c, p, card, agentproto.EngineClaude)
-		s.host.RenderClaudeAccountMainSection(c, p, card)
-		s.host.RenderClaudeAccountAdvancedSection(c, p, card)
+		s.claudeAccountMainSection(c, p, card)
+		s.claudeAccountAdvancedSection(c, p, card)
 		return
 	case "agent_antigravity":
 		s.cliRuntimeSingleSubpage(c, p, card, agentproto.EngineAntigravity)
-		s.host.RenderAntigravityAccountSettingsSection(c, p, card)
+		s.antigravityAccountSettingsSection(c, p, card)
 		return
 	case "agent_profiles":
 		s.executionProfilesSettingsSection(c, p, card, true)
@@ -94,7 +94,7 @@ func (s *Controller) sessionsSettings(c *ui.Context, p kit.Palette, card ui.Colo
 		kit.SettingsDrillRow(c, "sessions-open-worktrees", p, tx.CatWorktrees(), "", "", func() {
 			s.NavigateSubpage("worktrees")
 		})
-		if s.host.TargetSupportsResourceProtection(s.host.EffectiveSettingsTarget()) {
+		if s.host.TargetSupportsResourceProtection(s.EffectiveSettingsTarget()) {
 			kit.SettingsRule(c, p)
 			kit.SettingsDrillRow(c, "resource-protection-settings", p, tx.ResourceProtectionSettingsTitle(), "", "", func() {
 				s.NavigateSubpage(ResourceProtectionPage)
@@ -109,13 +109,13 @@ func (s *Controller) sessionsSettings(c *ui.Context, p kit.Palette, card ui.Colo
 
 func (s *Controller) toolsSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 	tx := s.host.Tx(c)
-	target := s.host.EffectiveSettingsTarget()
+	target := s.EffectiveSettingsTarget()
 	prefDoc := s.host.Prefs()
-	previewSID := s.host.SettingsPreviewServerID()
+	previewSID := s.SettingsPreviewServerID()
 	hasRemoteOrDesktop := s.host.PlatformDesktop() || previewSID != kit.LocalServerID || s.host.HasControlBackendFor(kit.LocalServerID)
 
 	if previewSID != kit.LocalServerID {
-		s.host.RefreshRemoteDeviceIntegrationsAsync(previewSID, false)
+		s.RefreshRemoteDeviceIntegrationsAsync(previewSID, false)
 	}
 	s.host.EnsureTranslationSettingsDrafts(target, prefDoc)
 
@@ -174,7 +174,7 @@ func (s *Controller) toolsSettings(c *ui.Context, p kit.Palette, card ui.Color) 
 
 func (s *Controller) sessionsBehaviorAdvancedSection(c *ui.Context, p kit.Palette, card ui.Color, firstArg ...bool) {
 	tx := s.host.Tx(c)
-	target := s.host.EffectiveSettingsTarget()
+	target := s.EffectiveSettingsTarget()
 	prefDoc := s.host.Prefs()
 	f := &prefDoc.Interface
 	onChange := s.host.PreferencesChanged
@@ -207,7 +207,7 @@ func (s *Controller) sessionsBehaviorAdvancedSection(c *ui.Context, p kit.Palett
 				OnChange(onChange)
 		})
 	})
-	codexSt := s.host.CodexBinaryStateForTarget(target)
+	codexSt := s.codexBinaryStateForTarget(target)
 	if codexSt.Installed && strings.TrimSpace(codexSt.InstalledVersion) != "" {
 		if sv := agentproto.ParseCodexServerVersion("", codexSt.InstalledVersion); sv.Known && !sv.AtLeast(0, 165, 0) {
 			kit.SettingsFootnote(c, p, tx.ExperimentalPromptSuggestionsUnsupportedFmt(codexSt.InstalledVersion))

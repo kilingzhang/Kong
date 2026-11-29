@@ -564,7 +564,7 @@ func TestExtensionPluginsSettingsLifecycleAndBilingualUI(t *testing.T) {
 		}
 	}
 	a.subsystems.extDispatchMain = enqueue
-	a.agent.binCodex.binaryDispatchMain = enqueue
+	a.agent.binCodex.BinaryDispatchMain = enqueue
 
 	// Tall viewport so Extension Plugins + Advanced plugin diagnostics are visible without clipping.
 	tt := testpreview.NewTester(t, a.settingsView, 980, 1680)

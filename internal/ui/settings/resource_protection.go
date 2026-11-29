@@ -119,7 +119,7 @@ type ResourceProtectionState struct {
 
 func (s *Controller) renderResourceProtectionSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 	tx := s.host.Tx(c)
-	host := s.host.EffectiveSettingsTarget()
+	host := s.EffectiveSettingsTarget()
 	states := &s.ResourceProtection
 	if !s.host.HasControlBackendFor(host) {
 		kit.SettingsFootnote(c, p, tx.ResourceProtectionSettingsOffline())
@@ -301,7 +301,7 @@ func (s *Controller) requestResourceProtectionSettings(host string, state *Resou
 				state.policy = policy
 				state.resetDraft()
 			}
-			if s.Nav.Subpage == ResourceProtectionPage && host == s.host.EffectiveSettingsTarget() {
+			if s.Nav.Subpage == ResourceProtectionPage && host == s.EffectiveSettingsTarget() {
 				s.host.InvalidateAllWindows()
 			}
 		})

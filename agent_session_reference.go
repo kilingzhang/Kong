@@ -273,7 +273,7 @@ func (a *app) agentPromptReferenceLabel(tx locales.Messages, ref agentPromptRefe
 	if ref.session == nil {
 		return citation.Label(ref.citation)
 	}
-	return a.engineDisplayLabel(tx, ref.session.AgentType) + " · " + ref.session.displayTitle(tx)
+	return a.settingsCtrl().EngineDisplayLabel(tx, ref.session.AgentType) + " · " + ref.session.displayTitle(tx)
 }
 
 func (ref agentSessionReference) displayTitle(tx locales.Messages) string {

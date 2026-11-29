@@ -8,7 +8,7 @@ import (
 
 func (s *Controller) advancedSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 	tx := s.host.Tx(c)
-	target := s.host.EffectiveSettingsTarget()
+	target := s.EffectiveSettingsTarget()
 	creationSupported := target == kit.LocalServerID && s.host.TargetSupportsCreationMode(target)
 	if creationSupported && s.Nav.Subpage == "creative_workshop" {
 		s.host.RenderCreationWorkshopSubpage(c, p, card)
@@ -104,12 +104,12 @@ func (s *Controller) resetConfirmation(c *ui.Context, p kit.Palette) {
 					Grow(1).MinHeight(btnH).OnClick(func() {
 					target := s.ResetConfirm.Target
 					if target == "" {
-						target = s.host.EffectiveSettingsTarget()
+						target = s.EffectiveSettingsTarget()
 					}
 					now := c.Now()
 					cancel()
 					s.host.CancelShortcutRecording()
-					s.host.ResetAllSettingsForTarget(target, now)
+					s.ResetAllSettingsForTarget(target, now)
 				})
 			})
 		})

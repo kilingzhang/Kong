@@ -90,7 +90,7 @@ func (s *Controller) HistoryImportStateFor(serverID string) *HistoryImportState 
 
 func (s *Controller) historyImportSection(c *ui.Context, p kit.Palette, card ui.Color, firstArg ...bool) {
 	tx := s.host.Tx(c)
-	target := s.host.EffectiveSettingsTarget()
+	target := s.EffectiveSettingsTarget()
 	st := s.HistoryImportStateFor(target)
 	s.historyImportEnsureSelectionFor(target)
 	if st.Selected == nil {
@@ -288,7 +288,7 @@ func (s *Controller) historyImportCandidateList(
 				ui.Text(c, tx.HistoryImportLoadFailed(pathfmt.ShortenHomeInText(st.LoadErr))).
 					FontSize(12.5).TextColor(p.Danger).Grow(1).MinWidth(0).Selectable()
 				kit.SettingsButton(c, "history-import-retry", p, tx.HistoryImportRetry()).
-					OnClick(func() { s.historyImportLoadFor(s.host.EffectiveSettingsTarget()) })
+					OnClick(func() { s.historyImportLoadFor(s.EffectiveSettingsTarget()) })
 			})
 		})
 		return
@@ -475,7 +475,7 @@ func historyImportImportable(proj agentproto.Project) bool {
 }
 
 func (s *Controller) HistoryImportProjectOptions(tx locales.Messages) []kit.SelectOption {
-	target := s.host.EffectiveSettingsTarget()
+	target := s.EffectiveSettingsTarget()
 	projects := s.host.ProjectsOnServer(target)
 	opts := make([]kit.SelectOption, 0, len(projects))
 	for _, proj := range projects {

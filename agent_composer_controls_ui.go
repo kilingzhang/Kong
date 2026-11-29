@@ -328,7 +328,7 @@ func (a *app) renderComposerPrimaryAction(c *ui.Context, fc *composerRenderCtx, 
 	if composerSID == localServerID && fc.hasProj && fc.proj.ID != "" {
 		composerSID, _ = splitServerEntityID(fc.proj.ID)
 	}
-	sendBlockReason := a.agentAntigravitySendBlockReason(tx, composerSID, composerEngine, fc.effModel)
+	sendBlockReason := a.settingsCtrl().AntigravitySendBlockReason(tx, composerSID, composerEngine, fc.effModel)
 	_, isSideChatDraft := companionui.ParseSideChatCommand(pv.draft)
 	blockedByProvider := sendBlockReason != "" && !isSideChatDraft
 
@@ -699,7 +699,7 @@ func (a *app) handleComposerTextKey(
 	if composerSID == localServerID && fc.hasProj && fc.proj.ID != "" {
 		composerSID, _ = splitServerEntityID(fc.proj.ID)
 	}
-	composerSendBlockReason := a.agentAntigravitySendBlockReason(tx, composerSID, composerEngine, fc.effModel)
+	composerSendBlockReason := a.settingsCtrl().AntigravitySendBlockReason(tx, composerSID, composerEngine, fc.effModel)
 	if agentComposerAlternateSubmitKey(k, fc.vpFlags.touchTargets) {
 		if fc.hasPendingReq {
 			return false

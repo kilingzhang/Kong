@@ -77,7 +77,7 @@ func TestSidebarHoverCardAppearsForAnySession(t *testing.T) {
 			}
 		}
 		defaultModel := a.msg().AgentModelDefault()
-		engineLabel := a.engineDisplayLabel(a.msg(), agentproto.EngineCodex)
+		engineLabel := a.settingsCtrl().EngineDisplayLabel(a.msg(), agentproto.EngineCodex)
 		if _, ok := findInPopup(tt, ui.RoleText, defaultModel+" · "+engineLabel); ok {
 			t.Fatalf("preview for %q should show the engine mark without repeating its name", sess.Title)
 		}

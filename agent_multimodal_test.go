@@ -258,7 +258,7 @@ func accessButtonsByName(tt *testpreview.Tester, name string) []ui.AccessInfo {
 }
 
 func m2MultimodalSeedModels(a *app) {
-	a.agent.providerStat.daemon.Models = []agentproto.ModelOption{
+	a.agent.providerStat.Daemon.Models = []agentproto.ModelOption{
 		{
 			ID:                     "text-only",
 			Model:                  "text-only",

@@ -41,7 +41,6 @@ func normalizeServerID(id string) string { return pathfmt.NormalizeServerID(id) 
 func firstNonEmptyString(values ...string) string {
 	return pathfmt.FirstNonEmptyString(values...)
 }
-func displayHostLabel(label string) string { return pathfmt.DisplayHostLabel(label) }
 func qualifyServerEntityID(serverID, rawID string) string {
 	return pathfmt.QualifyServerEntityID(serverID, rawID)
 }
@@ -220,7 +219,7 @@ func (h *gatewayHost) WithE2E() bool                         { return creationui
 func (h *gatewayHost) IsPersistSettings() bool               { return h.a.persistSettings }
 func (h *gatewayHost) RemoteMediaCacheDir() string           { return h.a.paneMaps.remoteMediaCacheDir }
 func (h *gatewayHost) LocalSettingsTargetLabel(tx locales.Messages) string {
-	return h.a.localSettingsTargetLabel(tx)
+	return h.a.settingsCtrl().LocalSettingsTargetLabel(tx)
 }
 func (h *gatewayHost) Msg() locales.Messages { return h.a.msg() }
 func (h *gatewayHost) TransportBadgeText(tx locales.Messages, kind string) string {
@@ -399,8 +398,8 @@ func (h *gatewayHost) OnRemoteProjectAdded(projectID, bindBlockID string) {
 }
 
 func (h *gatewayHost) ResetServerSessionsForDisconnect(sid string) {
-	if r := h.a.remoteDeviceSettings(sid); r != nil {
-		r.claudeForm.statusQuery = nil
+	if r := h.a.settingsCtrl().RemoteDeviceSettings(sid); r != nil {
+		r.ClaudeForm.StatusQuery = nil
 	}
 	delete(h.a.agent.prefetchActive, sid)
 	for id := range h.a.agent.attached {
@@ -541,12 +540,12 @@ func (h *gatewayHost) ApplyServerMeshProfileLive(mp kongproto.MeshProfile) {
 	h.a.applyServerMeshProfileLive(mp)
 }
 func (h *gatewayHost) HandleRemoteDeviceSettingsEvent(sid string, ev kongrpc.SequencedEvent) bool {
-	return h.a.handleRemoteDeviceSettingsEvent(sid, ev)
+	return h.a.settingsCtrl().HandleRemoteDeviceSettingsEvent(sid, ev)
 }
 func (h *gatewayHost) SetRemoteProfiles(sid string, profiles []agentproto.ExecutionProfile) {
-	if st := h.a.settingsDeferred.remoteDevices[sid]; st != nil {
-		st.profiles = profiles
-		st.extCatalogState.profilesLoaded = true
+	if st := h.a.settingsCtrl().RemoteDevices[sid]; st != nil {
+		st.Profiles = profiles
+		st.ExtCatalogState.ProfilesLoaded = true
 	}
 }
 func (h *gatewayHost) GetKongCLIState(serverID string) (gateway.KongCLIState, bool) {
@@ -560,13 +559,13 @@ func (h *gatewayHost) GetKongCLIState(serverID string) (gateway.KongCLIState, bo
 			ErrFallback: h.a.agent.kongCLIErrFallback,
 		}, true
 	}
-	if r := h.a.remoteDeviceSettings(sid); r != nil {
+	if r := h.a.settingsCtrl().RemoteDeviceSettings(sid); r != nil {
 		return gateway.KongCLIState{
-			State:       r.extKongBins.kongCLI,
-			Loaded:      r.extKongBins.kongCLILoaded,
-			Loading:     r.extKongBins.kongCLILoading,
-			ReqBusy:     r.extKongBins.kongCLIReqBusy,
-			ErrFallback: r.extKongBins.kongCLIErrFallback,
+			State:       r.ExtKongBins.KongCLI,
+			Loaded:      r.ExtKongBins.KongCLILoaded,
+			Loading:     r.ExtKongBins.KongCLILoading,
+			ReqBusy:     r.ExtKongBins.KongCLIReqBusy,
+			ErrFallback: r.ExtKongBins.KongCLIErrFallback,
 		}, true
 	}
 	return gateway.KongCLIState{}, false
@@ -581,37 +580,37 @@ func (h *gatewayHost) SetKongCLIState(serverID string, st gateway.KongCLIState) 
 		h.a.agent.kongCLIErrFallback = st.ErrFallback
 		return
 	}
-	if r := h.a.remoteDeviceSettings(sid); r != nil {
-		r.extKongBins.kongCLI = st.State
-		r.extKongBins.kongCLILoaded = st.Loaded
-		r.extKongBins.kongCLILoading = st.Loading
-		r.extKongBins.kongCLIReqBusy = st.ReqBusy
-		r.extKongBins.kongCLIErrFallback = st.ErrFallback
+	if r := h.a.settingsCtrl().RemoteDeviceSettings(sid); r != nil {
+		r.ExtKongBins.KongCLI = st.State
+		r.ExtKongBins.KongCLILoaded = st.Loaded
+		r.ExtKongBins.KongCLILoading = st.Loading
+		r.ExtKongBins.KongCLIReqBusy = st.ReqBusy
+		r.ExtKongBins.KongCLIErrFallback = st.ErrFallback
 	}
 }
 func (h *gatewayHost) ApplyCodexBinaryState(st agentproto.ProviderBinaryState) {
-	h.a.applyCodexBinaryState(st)
+	h.a.settingsCtrl().ApplyCodexBinaryState(st)
 }
 func (h *gatewayHost) CurrentCodexBinaryState() agentproto.ProviderBinaryState {
-	return h.a.currentCodexBinaryState()
+	return h.a.settingsCtrl().CurrentCodexBinaryState()
 }
-func (h *gatewayHost) SetCodexBinaryReqBusy(busy bool) { h.a.agent.binCodex.binaryReqBusy = busy }
+func (h *gatewayHost) SetCodexBinaryReqBusy(busy bool) { h.a.agent.binCodex.BinaryReqBusy = busy }
 func (h *gatewayHost) ApplyAntigravityBinaryState(st agentproto.ProviderBinaryState) {
-	h.a.applyAntigravityBinaryState(st)
+	h.a.settingsCtrl().ApplyAntigravityBinaryState(st)
 }
 func (h *gatewayHost) CurrentAntigravityBinaryState() agentproto.ProviderBinaryState {
-	return h.a.currentAntigravityBinaryState()
+	return h.a.settingsCtrl().CurrentAntigravityBinaryState()
 }
 func (h *gatewayHost) SetAntigravityBinaryReqBusy(busy bool) {
-	h.a.agent.binExtA.agyBinaryReqBusy = busy
+	h.a.agent.binExtA.AgyBinaryReqBusy = busy
 }
-func (h *gatewayHost) SetExtBinaryLoading(busy bool) { h.a.agent.binExtA.extBinaryLoading = busy }
+func (h *gatewayHost) SetExtBinaryLoading(busy bool) { h.a.agent.binExtA.ExtBinaryLoading = busy }
 func (h *gatewayHost) RunAntigravityBinaryRPC(method string, payload any, timeout time.Duration) {
-	h.a.runAntigravityBinaryRPC(method, payload, timeout)
+	h.a.settingsCtrl().RunAntigravityBinaryRPC(method, payload, timeout)
 }
-func (h *gatewayHost) RunOnCodexBinaryMain(fn func()) { h.a.runOnCodexBinaryMain(fn) }
+func (h *gatewayHost) RunOnCodexBinaryMain(fn func()) { h.a.settingsCtrl().RunOnCodexBinaryMain(fn) }
 func (h *gatewayHost) MirrorRemoteExternalCLIBinary(sid string, bin agentproto.ProviderBinaryState) {
-	h.a.mirrorRemoteExternalCLIBinary(sid, bin)
+	h.a.settingsCtrl().MirrorRemoteExternalCLIBinary(sid, bin)
 }
 func (h *gatewayHost) ProfileSync() *gateway.ProfileSync { return h.a.profileSync() }
 

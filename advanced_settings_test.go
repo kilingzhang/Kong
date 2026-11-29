@@ -9,5 +9,5 @@ import (
 // content, and the welcome guide and update checks are one-time state rather
 // than settings, so they survive the reset.
 func (a *app) resetAllSettings(now time.Time) {
-	a.resetAllSettingsForTarget(localServerID, now)
+	a.settingsCtrl().ResetAllSettingsForTarget(localServerID, now)
 }

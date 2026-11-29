@@ -394,7 +394,7 @@ func (s *Controller) refreshDeliveriesFromDialog() {
 
 func (s *Controller) scheduledTasksSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 	tx := s.host.Tx(c)
-	target := s.host.EffectiveSettingsTarget()
+	target := s.EffectiveSettingsTarget()
 	st := &s.SchedTasks
 	if st.BusyTaskKeys == nil {
 		st.BusyTaskKeys = make(map[string]bool)
@@ -476,7 +476,7 @@ func (s *Controller) scheduledTasksSettings(c *ui.Context, p kit.Palette, card u
 		totalShown += len(filtered)
 
 		if multiServer {
-			heading := s.host.SettingsTargetLabel(tx, sid)
+			heading := s.SettingsTargetLabel(tx, sid)
 			kit.SettingsHeading(c, p, heading, firstSection)
 			firstSection = false
 		}

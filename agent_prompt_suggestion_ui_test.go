@@ -54,8 +54,8 @@ func TestPromptSuggestionExperimentalSettings(t *testing.T) {
 	a.material = 1
 	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
-	a.agent.binCodex.binaryLoaded = true
-	a.agent.binCodex.binary = agentproto.ProviderBinaryState{
+	a.agent.binCodex.BinaryLoaded = true
+	a.agent.binCodex.Binary = agentproto.ProviderBinaryState{
 		Driver:           agentproto.EngineCodex,
 		Installed:        true,
 		InstalledVersion: "0.164.0",

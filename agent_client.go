@@ -189,6 +189,7 @@ type agentFrontendState struct {
 	statCaches           agentFrontendCaches
 	providerStat         agentProviderStatusState
 	claude               agentproto.ClaudeStatus
+	claudePrompts        claudeSessionPromptsState
 	sessions             map[string]*agentSessionView
 	panes                map[string]*agentPaneView
 	collapsedProjects    map[string]bool
@@ -258,7 +259,7 @@ func newAgentFrontendState() agentFrontendState {
 		},
 		binExtB: gateway.NewExtCLIBinState(),
 		binCodex: agentCodexBinUIState{
-			restartContinueSent: make(map[string]int64),
+			RestartContinueSent: make(map[string]int64),
 		},
 	}
 }

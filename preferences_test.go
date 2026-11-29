@@ -451,7 +451,7 @@ func TestRemoteDeviceModelCatalogsRecoverFromFailureAndRestoreCrossDeviceSelecti
 
 	// 2. Custom Claude favorite is NOT prematurely hidden on remote server while Probed==false.
 	//    Calling favoriteComposerModelRows also triggers the first (failing) cli.runtime.list probe.
-	a.applyClaudeStatus(remoteNodeID, agentproto.ClaudeStatus{Installed: true, Probed: false})
+	a.settingsCtrl().ApplyClaudeStatus(remoteNodeID, agentproto.ClaudeStatus{Installed: true, Probed: false})
 	favs := a.favoriteComposerModelRows(a.msg(), remoteNodeID, true, agentproto.EngineCodex)
 	foundCustomClaude := false
 	for _, r := range favs {
@@ -485,7 +485,7 @@ func TestRemoteDeviceModelCatalogsRecoverFromFailureAndRestoreCrossDeviceSelecti
 	blkID := a.ensureLayout().activeWindow().FocusedBlockID
 	a.agentSelectProjectForPane(blkID, remoteProjID)
 
-	if cxMods := a.codexModelsForServer(remoteNodeID); len(cxMods) != 1 || cxMods[0].Model != "gpt-remote-only" {
+	if cxMods := a.settingsCtrl().CodexModelsForServer(remoteNodeID); len(cxMods) != 1 || cxMods[0].Model != "gpt-remote-only" {
 		t.Fatalf("expected remote codex models loaded on project select, got %+v", cxMods)
 	}
 	// Remote Codex validation uses the remote node's catalog (not local daemon).
@@ -507,7 +507,7 @@ func TestRemoteDeviceModelCatalogsRecoverFromFailureAndRestoreCrossDeviceSelecti
 
 	// Retry Antigravity via scope switch -> second attempt succeeds!
 	a.ensureModelCatalogForScopeAsync(remoteNodeID, agentproto.EngineAntigravity)
-	if agyMods := a.antigravityModelsForServer(remoteNodeID); len(agyMods) != 1 || agyMods[0].Model != "gemini-4-neon" {
+	if agyMods := a.settingsCtrl().AntigravityModelsForServer(remoteNodeID); len(agyMods) != 1 || agyMods[0].Model != "gemini-4-neon" {
 		t.Fatalf("expected Antigravity retry after transient refresh failure to populate models, got %+v (attempts=%d)", agyMods, agyRefreshAttempts.Load())
 	}
 }

@@ -21,7 +21,7 @@ func TestSidebarExtensionActions(t *testing.T) {
 	a.motion = int(kit.MotionOff)
 	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
-	a.agent.providerStat.daemonLoaded = true
+	a.agent.providerStat.DaemonLoaded = true
 	a.sidebarWidth = 288
 	desktop := true
 	a.compactNavB.platformDesktopOverride = &desktop

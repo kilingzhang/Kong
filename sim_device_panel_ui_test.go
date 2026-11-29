@@ -349,7 +349,7 @@ func TestDeviceSettingsMobileDevicesAndSources(t *testing.T) {
 	}
 	tt.ClickAt(nodeBtn.Bounds.X+nodeBtn.Bounds.W/2, nodeBtn.Bounds.Y+nodeBtn.Bounds.H/2)
 	tt.Frame()
-	if got := a.effectiveSettingsTarget(); got != "host:mac-mini" {
+	if got := a.settingsCtrl().EffectiveSettingsTarget(); got != "host:mac-mini" {
 		t.Fatalf("expected effectiveSettingsTarget=host:mac-mini after clicking Mac Mini, got %q", got)
 	}
 

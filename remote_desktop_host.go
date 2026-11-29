@@ -202,7 +202,7 @@ func (h *remoteDesktopHost) DeferInvalidate() bool {
 func (h *remoteDesktopHost) InvalidateAllWindows()           { h.a.invalidateAllWindows() }
 func (h *remoteDesktopHost) BlurFocusedInputs(c *ui.Context) { h.a.blurFocusedInputs(c) }
 func (h *remoteDesktopHost) MarkVisibleActiveSessionRead()   { h.a.markVisibleActiveSessionRead() }
-func (h *remoteDesktopHost) OpenSettingsCategory(id string)  { h.a.openSettingsCategory(id) }
+func (h *remoteDesktopHost) OpenSettingsCategory(id string)  { h.a.settingsCtrl().OpenSettingsCategory(id) }
 func (h *remoteDesktopHost) CloseInWindowSettings() {
 	if h.a.settings.Window.InWindowOpen {
 		h.a.settings.Window.InWindowOpen = false

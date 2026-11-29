@@ -14,6 +14,7 @@ import (
 
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/pathfmt"
 	"kong/internal/testpreview"
 )
 
@@ -116,7 +117,7 @@ func TestSidebarMachineFilter(t *testing.T) {
 	if _, ok := tt.AccessByRole(ui.RoleButton, combined); !ok {
 		t.Fatal("expected the active machine and project to be available on the sidebar chip")
 	}
-	engineLabel := a.engineDisplayLabel(m, agentproto.EngineAntigravity)
+	engineLabel := a.settingsCtrl().EngineDisplayLabel(m, agentproto.EngineAntigravity)
 	row, ok := tt.AccessByRole(ui.RoleButton, "Remote Pinned")
 	if !ok || row.Description != engineLabel {
 		t.Fatalf("expected the session row to announce %q, got %q", engineLabel, row.Description)
@@ -237,17 +238,17 @@ func TestSidebarMachineFilter(t *testing.T) {
 }
 
 func TestSidebarHostLabelStripsKongPrefix(t *testing.T) {
-	if got := displayHostLabel("kong-lab-pc-01"); got != "lab-pc-01" {
-		t.Fatalf("displayHostLabel(\"kong-lab-pc-01\") = %q, want %q", got, "lab-pc-01")
+	if got := pathfmt.DisplayHostLabel("kong-lab-pc-01"); got != "lab-pc-01" {
+		t.Fatalf("pathfmt.DisplayHostLabel(\"kong-lab-pc-01\") = %q, want %q", got, "lab-pc-01")
 	}
-	if got := displayHostLabel("Kong-Studio"); got != "Studio" {
-		t.Fatalf("displayHostLabel(\"Kong-Studio\") = %q, want %q", got, "Studio")
+	if got := pathfmt.DisplayHostLabel("Kong-Studio"); got != "Studio" {
+		t.Fatalf("pathfmt.DisplayHostLabel(\"Kong-Studio\") = %q, want %q", got, "Studio")
 	}
-	if got := displayHostLabel("Build Mac"); got != "Build Mac" {
-		t.Fatalf("displayHostLabel(\"Build Mac\") = %q, want %q", got, "Build Mac")
+	if got := pathfmt.DisplayHostLabel("Build Mac"); got != "Build Mac" {
+		t.Fatalf("pathfmt.DisplayHostLabel(\"Build Mac\") = %q, want %q", got, "Build Mac")
 	}
-	if got := displayHostLabel("kong-"); got != "kong-" {
-		t.Fatalf("displayHostLabel(\"kong-\") = %q, want %q", got, "kong-")
+	if got := pathfmt.DisplayHostLabel("kong-"); got != "kong-" {
+		t.Fatalf("pathfmt.DisplayHostLabel(\"kong-\") = %q, want %q", got, "kong-")
 	}
 
 	t.Setenv("KONG_STATE_DIR", t.TempDir())

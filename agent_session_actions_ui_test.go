@@ -1376,7 +1376,7 @@ func TestAgentRemoteRollbackNeverFlashesNewSessionPane(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.OnboardingCompleted = true
-	a.agent.binCodex.binaryDispatchMain = enqueue
+	a.agent.binCodex.BinaryDispatchMain = enqueue
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -1405,8 +1405,8 @@ func TestAgentRemoteRollbackNeverFlashesNewSessionPane(t *testing.T) {
 	a.server.Gen = 1
 	a.gwMgr().ApplyServerState(boot.State)
 	a.applyAgentIndex(boot.AgentIndex)
-	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentproto.DaemonStatus{Running: true, CodexPath: mockCodexBin}
+	a.agent.providerStat.DaemonLoaded = true
+	a.agent.providerStat.Daemon = agentproto.DaemonStatus{Running: true, CodexPath: mockCodexBin}
 
 	var projResp struct {
 		Project agentproto.Project `json:"project"`

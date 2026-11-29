@@ -464,12 +464,12 @@ func (a *app) runCreateSessionAndTurnRPC(plan createSessionTurnPlan) {
 			if msg, isTransErr := translationui.SendErrorMessage(err); isTransErr {
 				a.recordComposerTranslationSendFailure(req.BlockID, req.Prompt, false, msg)
 			} else {
-				a.agent.providerStat.daemonErr = a.gwMgr().FormatAppError(err)
+				a.agent.providerStat.DaemonErr = a.gwMgr().FormatAppError(err)
 			}
 			a.invalidateAllWindows()
 			return
 		}
-		a.agent.providerStat.daemonErr = ""
+		a.agent.providerStat.DaemonErr = ""
 		if out.SetupSnapshot != nil && out.Session.ID != "" {
 			a.worktreeUI().SetSetupSnapshot(out.Session.ID, out.SetupSnapshot)
 		}

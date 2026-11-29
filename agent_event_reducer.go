@@ -824,8 +824,8 @@ func (a *app) agentResolvePaneTurnOptions(blk *UIBlock, pv *agentPaneView) (mode
 				sid, _ = splitServerEntityID(proj.ID)
 			}
 		}
-		if a.providerCapabilitiesForServer(sid, effEngine).SupportsFastMode {
-			if a.agentPaneFastMode(pv) && a.modelSupportsFastForEngine(sid, effEngine, model) {
+		if a.settingsCtrl().ProviderCapabilitiesForServer(sid, effEngine).SupportsFastMode {
+			if a.agentPaneFastMode(pv) && a.settingsCtrl().ModelSupportsFastForEngine(sid, effEngine, model) {
 				serviceTier = "fast"
 			} else {
 				serviceTier = "default"

@@ -39,9 +39,9 @@ func (a *app) agentResolvePaneClaudeExtras(blk *UIBlock, pv *agentPaneView) (con
 			sid, _ = splitServerEntityID(proj.ID)
 		}
 	}
-	caps := a.providerCapabilitiesForServer(sid, effEngine)
+	caps := a.settingsCtrl().ProviderCapabilitiesForServer(sid, effEngine)
 	effModel, _, _, _ := a.agentResolvePaneTurnOptions(blk, pv)
-	modOpt, hasMod := a.modelOptionForEngine(sid, effEngine, effModel)
+	modOpt, hasMod := a.settingsCtrl().ModelOptionForEngine(sid, effEngine, effModel)
 	supportsExtras := caps.SupportsPromptUltrathink || caps.SupportsMCPOAuth || (hasMod && (slices.Contains(modOpt.ContextWindows, "1m") || modOpt.SupportsThinkingToggle || modOpt.SupportsUltracodeMode()))
 	if !supportsExtras {
 		return "", nil, false, ""
@@ -97,8 +97,8 @@ func (a *app) agentSyncSessionSelectionIfEligible(blk *UIBlock, pv *agentPaneVie
 	ctxWin, alwaysThink, ultra, instID := a.agentResolvePaneClaudeExtras(blk, pv)
 	var ultraPtr *bool
 	sid := a.blockWorkspaceServerID(blk)
-	modOpt, hasMod := a.modelOptionForEngine(sid, effEngine, model)
-	if a.providerCapabilitiesForServer(sid, effEngine).SupportsPromptUltrathink || (hasMod && modOpt.SupportsUltracodeMode()) {
+	modOpt, hasMod := a.settingsCtrl().ModelOptionForEngine(sid, effEngine, model)
+	if a.settingsCtrl().ProviderCapabilitiesForServer(sid, effEngine).SupportsPromptUltrathink || (hasMod && modOpt.SupportsUltracodeMode()) {
 		u := ultra
 		ultraPtr = &u
 	}
@@ -486,7 +486,7 @@ func (a *app) agentSubmitPrompt(blockID, prompt string, skipTranslation bool) {
 				sid, _ = splitServerEntityID(proj.ID)
 			}
 		}
-		if reason := a.agentAntigravitySendBlockReason(a.msg(), sid, effEngine, model); reason != "" {
+		if reason := a.settingsCtrl().AntigravitySendBlockReason(a.msg(), sid, effEngine, model); reason != "" {
 			a.shell().QueueToast("warning", reason, "")
 			return
 		}

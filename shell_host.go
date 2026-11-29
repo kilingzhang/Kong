@@ -206,22 +206,22 @@ func (h *shellHost) PushLocalOnboardingCompletedAsync() {
 func (h *shellHost) ReadyEnvStatus() shellui.ReadyEnvSnapshot {
 	ps := &h.a.agent.providerStat
 	snap := shellui.ReadyEnvSnapshot{
-		DaemonLoaded:    ps.daemonLoaded,
-		AgyLoaded:       ps.antigravityLoaded,
+		DaemonLoaded:    ps.DaemonLoaded,
+		AgyLoaded:       ps.AntigravityLoaded,
 		ServerConnected: h.a.server.Connected,
 	}
-	if ps.daemonLoaded {
+	if ps.DaemonLoaded {
 		switch {
-		case ps.daemon.CodexPath == "":
+		case ps.Daemon.CodexPath == "":
 			snap.CodexState = "missing"
-		case ps.daemon.Account.RequiresOpenaiAuth && !ps.daemon.Account.SignedIn:
+		case ps.Daemon.Account.RequiresOpenaiAuth && !ps.Daemon.Account.SignedIn:
 			snap.CodexState = "auth_needed"
 		default:
 			snap.CodexState = "ready"
 		}
 	}
-	if ps.antigravityLoaded && ps.antigravity.Installed {
-		if ps.antigravity.Account.SignedIn {
+	if ps.AntigravityLoaded && ps.Antigravity.Installed {
+		if ps.Antigravity.Account.SignedIn {
 			snap.AgyState = "ready"
 		} else {
 			snap.AgyState = "auth_needed"
@@ -366,7 +366,7 @@ func (h *shellHost) ShortcutMenuAccelerator(id string) string {
 	return h.a.shortcuts().MenuAccelerator(id)
 }
 func (h *shellHost) FlushComposerDraftsNow() { h.a.flushComposerDraftsNow() }
-func (h *shellHost) OnPowerResumeCLICheck()  { h.a.autoCheckCLIRuntimesAsync() }
+func (h *shellHost) OnPowerResumeCLICheck()  { h.a.settingsCtrl().AutoCheckCLIRuntimesAsync() }
 func (h *shellHost) UIFontFamily() string    { return h.a.uiFontFamily() }
 func (h *shellHost) MonoFontFamily() string  { return h.a.monoFontFamily() }
 
@@ -521,7 +521,7 @@ func (h *shellHost) ApplyTheme(c *ui.Context) (*ui.Theme, kit.Palette, kit.UIMet
 	return h.a.applyTheme(c)
 }
 func (h *shellHost) EffectiveSettingsTargetIsLocal() bool {
-	return h.a.effectiveSettingsTarget() == localServerID
+	return h.a.settingsCtrl().EffectiveSettingsTarget() == localServerID
 }
 func (h *shellHost) FakeAgentSessionIDs() []string     { return h.a.fakeAgentSessionIDs() }
 func (h *shellHost) ResetFakeAgentSessions()           { h.a.resetFakeAgentSessions() }
@@ -605,14 +605,14 @@ func (h *shellHost) BindFeedbackAttachmentPicker(c *ui.Context, p kit.Palette, b
 }
 
 func (h *shellHost) IsGeneralUpdateSettingsVisible() bool {
-	return h.a.effectiveSettingsTarget() == localServerID &&
+	return h.a.settingsCtrl().EffectiveSettingsTarget() == localServerID &&
 		h.a.settings.Nav.Selected >= 0 && h.a.settings.Nav.Selected < len(settingsui.Categories) &&
 		settingsui.Categories[h.a.settings.Nav.Selected].ID == "general" &&
 		(h.a.settings.Nav.Subpage == "" || h.a.settings.Nav.Subpage == "updates")
 }
 
 func (h *shellHost) NavigateToUpdateSettings() {
-	h.a.selectSettingsTargetDevice(localServerID)
+	h.a.settingsCtrl().SelectSettingsTargetDevice(localServerID)
 	h.a.settings.Navigate(settingsui.CategoryIndex("general"))
 	h.a.settings.NavigateSubpage("updates")
 	h.a.shortcutSettingsDidNavigate()

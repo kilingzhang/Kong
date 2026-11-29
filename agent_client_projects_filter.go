@@ -135,12 +135,12 @@ func (a *app) agentAddProject(name, rootPath, bindSessionIntoBlockID string) {
 				return
 			}
 			if err != nil {
-				a.agent.providerStat.daemonErr = err.Error()
+				a.agent.providerStat.DaemonErr = err.Error()
 				a.shell().QueueErrorToast(err)
 				a.invalidateAllWindows()
 				return
 			}
-			a.agent.providerStat.daemonErr = ""
+			a.agent.providerStat.DaemonErr = ""
 			a.gwMgr().RecordLocalMutationAgentIndex(out.Index)
 			if out.Project.ID != "" {
 				if _, ok := a.agentFindProject(out.Project.ID); !ok {

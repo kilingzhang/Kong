@@ -340,9 +340,9 @@ func TestOnboardingStepFlowLiveControlsAndI18n(t *testing.T) {
 	}
 
 	// Project folder state and compact layout check in both languages.
-	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon.CodexPath = "/usr/local/bin/codex"
-	a.agent.providerStat.daemon.Account.SignedIn = true
+	a.agent.providerStat.DaemonLoaded = true
+	a.agent.providerStat.Daemon.CodexPath = "/usr/local/bin/codex"
+	a.agent.providerStat.Daemon.Account.SignedIn = true
 	a.server.Connected = true
 	a.agent.index.Projects = []agentproto.Project{{
 		ID:       "proj-demo",
@@ -635,9 +635,9 @@ func TestOnboardingRenderArtifacts(t *testing.T) {
 	tt.Advance(280 * time.Millisecond)
 	save("onboarding-step2-appearance-dark")
 
-	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon.CodexPath = "/usr/local/bin/codex"
-	a.agent.providerStat.daemon.Account.SignedIn = true
+	a.agent.providerStat.DaemonLoaded = true
+	a.agent.providerStat.Daemon.CodexPath = "/usr/local/bin/codex"
+	a.agent.providerStat.Daemon.Account.SignedIn = true
 	a.server.Connected = true
 	a.agent.index.Projects = []agentproto.Project{{
 		ID:       "proj-kong",

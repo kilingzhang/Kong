@@ -46,7 +46,7 @@ func (s *Controller) runWorktreeCleanupNow(serverID, projectID string) {
 // WorktreeScopeProjects returns non-archived, non-Creation user projects belonging
 // strictly to the currently selected Settings target machine.
 func (s *Controller) WorktreeScopeProjects(tx locales.Messages) []kit.SelectOption {
-	target := kit.NormalizeServerID(s.host.EffectiveSettingsTarget())
+	target := kit.NormalizeServerID(s.EffectiveSettingsTarget())
 	raw := s.host.AgentUserProjects()
 	projs := make([]agentproto.Project, 0, len(raw))
 	nameCount := make(map[string]int, len(raw))
@@ -403,7 +403,7 @@ func (s *Controller) worktreesAdvancedSection(c *ui.Context, p kit.Palette, card
 	tx := s.host.Tx(c)
 	t := c.Theme()
 
-	target := kit.NormalizeServerID(s.host.EffectiveSettingsTarget())
+	target := kit.NormalizeServerID(s.EffectiveSettingsTarget())
 	draft := &s.Worktrees.Draft
 	if draft.TargetServerID != target {
 		draft.TargetServerID = target

@@ -160,7 +160,7 @@ func (a *app) renderAgentNoticeBanner(c *ui.Context, p kit.Palette, status, msg 
 
 func (a *app) renderCodexMissingBinaryBanner(c *ui.Context, p kit.Palette, tx locales.Messages) {
 	hasControlBackend := a.gwMgr().HasControlBackendFor(localServerID)
-	binSt := a.currentCodexBinaryState()
+	binSt := a.settingsCtrl().CurrentCodexBinaryState()
 	active := kit.BinaryPhaseActive(binSt.Phase)
 	if !hasControlBackend || (!binSt.CanInstallManaged && !active) {
 		a.renderAgentNoticeBanner(c, p, "warning", tx.CodexStatusMissingBinary())
@@ -185,11 +185,11 @@ func (a *app) renderCodexMissingBinaryBanner(c *ui.Context, p kit.Palette, tx lo
 			cancelBtn := ui.ButtonBase(c.Key("codex-banner-cancel-btn")).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
 				Background(p.Hover).Border(0.5, p.Border).
 				Label(tx.CodexBinCancelAction()).
-				Disabled(a.agent.binCodex.binaryReqBusy)
+				Disabled(a.agent.binCodex.BinaryReqBusy)
 			cancelBtn.Children(func() {
 				ui.Text(c, tx.CodexBinCancelAction()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
 			})
-			cancelBtn.OnClick(a.cancelCodexBinaryInstallAsync)
+			cancelBtn.OnClick(a.settingsCtrl().CancelCodexBinaryInstallAsync)
 			return
 		}
 
@@ -200,7 +200,7 @@ func (a *app) renderCodexMissingBinaryBanner(c *ui.Context, p kit.Palette, tx lo
 		installBtn := ui.ButtonBase(c.Key("codex-banner-install-btn")).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
 			Background(p.Accent).
 			Label(label).
-			Disabled(a.agent.binCodex.binaryReqBusy || active)
+			Disabled(a.agent.binCodex.BinaryReqBusy || active)
 		if installBtn.Pressed() {
 			installBtn.Background(p.Accent.Alpha(0.85))
 			if !a.agentMotionDisabled(c) {
@@ -211,7 +211,7 @@ func (a *app) renderCodexMissingBinaryBanner(c *ui.Context, p kit.Palette, tx lo
 			ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
 		})
 		installBtn.OnClick(func() {
-			a.installCodexBinaryAsync(false)
+			a.settingsCtrl().InstallCodexBinaryAsync(false)
 		})
 	})
 }

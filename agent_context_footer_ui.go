@@ -98,7 +98,7 @@ func (a *app) renderAgentContextCompactAction(c *ui.Context, args agentContextFo
 	p, tones, tx, blk, pv, sv := args.p, args.tones, args.tx, args.blk, args.pv, args.sv
 	effEngine, sheet, disableMotion := args.effEngine, args.sheet, args.disableMotion
 	footerSID := a.blockWorkspaceServerID(blk)
-	if !a.agentSupportsManualCompactionForServer(footerSID, effEngine) {
+	if !a.settingsCtrl().SupportsManualCompactionForServer(footerSID, effEngine) {
 		return
 	}
 	compacting := sv.IsCompacting()
@@ -354,7 +354,7 @@ func (a *app) renderAgentDaemonErrBanner(c *ui.Context, p kit.Palette, tx locale
 	kit.ApplyPillSurface(banner, c, p, 18, false, a.material == 0)
 	banner.Children(func() {
 		kit.RenderPillStatusGlyph(c, "daemon-err-glyph", tone.GlyphKind, tone.IndicatorColor, c.Theme().Dark, p, a.agentMotionDisabled(c))
-		ui.Text(c, pathfmt.ShortenHomeInText(a.agent.providerStat.daemonErr)).FontSize(12.5).FontWeight(500).TextColor(tone.TitleColor).Grow(1).MinWidth(0).Selectable()
+		ui.Text(c, pathfmt.ShortenHomeInText(a.agent.providerStat.DaemonErr)).FontSize(12.5).FontWeight(500).TextColor(tone.TitleColor).Grow(1).MinWidth(0).Selectable()
 
 		retryBtn := ui.ButtonBase(c.Key("daemon-err-retry")).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
 			Background(p.Danger.Alpha(0.14)).Border(0.5, p.Danger.Alpha(0.35)).

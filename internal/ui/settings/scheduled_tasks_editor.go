@@ -43,24 +43,24 @@ func (s *Controller) renderScheduledTaskModelAndRuntimeRow(
 	modelName := tx.AgentModelDefault()
 	if effModel != "" {
 		modelName = effModel
-		for _, opt := range s.host.ModelSelectOptionsForEngine(tx, d.ServerID, effEngine) {
+		for _, opt := range s.ModelSelectOptionsForEngine(tx, d.ServerID, effEngine) {
 			if opt.Value == effModel {
 				modelName = opt.Label
 				break
 			}
 		}
 	} else if effEngine == agentproto.EngineAntigravity || effEngine == agentproto.EngineClaude {
-		if defMod, ok := s.host.ModelOptionForEngine(d.ServerID, effEngine, ""); ok && strings.TrimSpace(defMod.DisplayName) != "" {
+		if defMod, ok := s.ModelOptionForEngine(d.ServerID, effEngine, ""); ok && strings.TrimSpace(defMod.DisplayName) != "" {
 			modelName = strings.TrimSpace(defMod.DisplayName)
 		}
 	}
-	recEffort := s.host.DefaultEffortForEngineModel(d.ServerID, effEngine, effModel)
+	recEffort := s.DefaultEffortForEngineModel(d.ServerID, effEngine, effModel)
 	shownEffort := strings.TrimSpace(d.Effort)
 	if shownEffort == "" {
 		shownEffort = recEffort
 	}
 	effortLbl := kit.AgentEffortLabel(tx, shownEffort)
-	isFast := s.host.ModelSupportsFastForEngine(d.ServerID, effEngine, effModel) && strings.EqualFold(strings.TrimSpace(d.ServiceTier), "fast")
+	isFast := s.ModelSupportsFastForEngine(d.ServerID, effEngine, effModel) && strings.EqualFold(strings.TrimSpace(d.ServiceTier), "fast")
 	taskCwd := scheduledTaskResolvedCwd(st, projs)
 
 	ui.Row(c).FillWidth().Wrap().Gap(10).Children(func() {
@@ -255,12 +255,12 @@ func (s *Controller) renderScheduledTaskModelEffortPopover(
 			normEngine := agentproto.NormalizeEngine(engine)
 			d.Engine = normEngine
 			d.Model = strings.TrimSpace(model)
-			if !s.host.ModelSupportsFastForEngine(d.ServerID, normEngine, d.Model) {
+			if !s.ModelSupportsFastForEngine(d.ServerID, normEngine, d.Model) {
 				d.ServiceTier = ""
 			}
 			if d.Effort != "" {
 				valid := false
-				for _, opt := range s.host.EffortSelectOptionsForEngine(tx, d.ServerID, normEngine, d.Model) {
+				for _, opt := range s.EffortSelectOptionsForEngine(tx, d.ServerID, normEngine, d.Model) {
 					if opt.Value == d.Effort {
 						valid = true
 						break

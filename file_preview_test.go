@@ -122,8 +122,8 @@ func setupFilePreviewAgentApp(t *testing.T, lang string) (*agentTestHarness, *ap
 	a.material = 0
 	a.motion = int(kit.MotionOff) // deterministic 1-frame settle unless explicitly testing motion
 	a.setTestAgentService(h.svc)
-	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentproto.DaemonStatus{
+	a.agent.providerStat.DaemonLoaded = true
+	a.agent.providerStat.Daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/usr/local/bin/codex",
 		Account:   agentproto.AccountStatus{SignedIn: true},

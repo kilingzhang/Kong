@@ -36,10 +36,10 @@ func TestClaudeComposerPickerFastModeSelectionAndBanners(t *testing.T) {
 	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 	a.applyAntigravityStatus(localServerID, agentproto.AntigravityStatus{Installed: false})
-	a.applyAntigravityBinaryState(agentproto.ProviderBinaryState{Driver: agentproto.EngineAntigravity, Installed: false})
+	a.settingsCtrl().ApplyAntigravityBinaryState(agentproto.ProviderBinaryState{Driver: agentproto.EngineAntigravity, Installed: false})
 
-	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentproto.DaemonStatus{
+	a.agent.providerStat.DaemonLoaded = true
+	a.agent.providerStat.Daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/usr/local/bin/codex",
 		Account:   agentproto.AccountStatus{SignedIn: true},
@@ -53,7 +53,7 @@ func TestClaudeComposerPickerFastModeSelectionAndBanners(t *testing.T) {
 			InputModalities:        []string{"text", "image"},
 		}},
 	}
-	a.applyClaudeStatus(localServerID, agentproto.ClaudeStatus{
+	a.settingsCtrl().ApplyClaudeStatus(localServerID, agentproto.ClaudeStatus{
 		Installed:     true,
 		BinaryPath:    "/Users/dev/.local/bin/claude",
 		Version:       "2.1.329",
@@ -160,19 +160,19 @@ func TestClaudeComposerPickerFastModeSelectionAndBanners(t *testing.T) {
 	}
 
 	// Verify Fast mode capability per model (Opus 4.6 supports Fast; Haiku 4.5 does not).
-	if !a.modelSupportsFastForEngine(localServerID, agentproto.EngineClaude, "claude-opus-4-6") {
+	if !a.settingsCtrl().ModelSupportsFastForEngine(localServerID, agentproto.EngineClaude, "claude-opus-4-6") {
 		t.Fatal("expected Claude Opus 4.6 to support Fast mode")
 	}
-	if a.modelSupportsFastForEngine(localServerID, agentproto.EngineClaude, "claude-haiku-4-5") {
+	if a.settingsCtrl().ModelSupportsFastForEngine(localServerID, agentproto.EngineClaude, "claude-haiku-4-5") {
 		t.Fatal("expected Claude Haiku 4.5 not to support Fast mode")
 	}
 
 	// Verify send-block reasons for all Claude readiness states.
 	tx := a.msg()
-	if reason := a.agentAntigravitySendBlockReason(tx, localServerID, agentproto.EngineClaude, "claude-opus-4-6"); reason != "" {
+	if reason := a.settingsCtrl().AntigravitySendBlockReason(tx, localServerID, agentproto.EngineClaude, "claude-opus-4-6"); reason != "" {
 		t.Fatalf("expected empty send-block reason when ready, got %q", reason)
 	}
-	if reason := a.agentAntigravitySendBlockReason(tx, localServerID, agentproto.EngineClaude, "retired-claude-model"); reason != tx.ClaudeSendBlockModelUnavailable() {
+	if reason := a.settingsCtrl().AntigravitySendBlockReason(tx, localServerID, agentproto.EngineClaude, "retired-claude-model"); reason != tx.ClaudeSendBlockModelUnavailable() {
 		t.Fatalf("expected model unavailable block reason, got %q", reason)
 	}
 
@@ -190,7 +190,7 @@ func TestClaudeComposerPickerFastModeSelectionAndBanners(t *testing.T) {
 	pv.pickerUI.modelPickerOpen = false
 
 	// State A: Missing binary banner.
-	a.applyClaudeStatus(localServerID, agentproto.ClaudeStatus{
+	a.settingsCtrl().ApplyClaudeStatus(localServerID, agentproto.ClaudeStatus{
 		Installed: false,
 	})
 	a.gwMgr().ApplyExternalCLIBinaryState(agentproto.ProviderBinaryState{
@@ -205,7 +205,7 @@ func TestClaudeComposerPickerFastModeSelectionAndBanners(t *testing.T) {
 	maybeWriteRenderSnapshot(t, "claude-banner-missing-binary-dark.png", tt)
 
 	// State B: Installed but signed-out banner.
-	a.applyClaudeStatus(localServerID, agentproto.ClaudeStatus{
+	a.settingsCtrl().ApplyClaudeStatus(localServerID, agentproto.ClaudeStatus{
 		Installed:  true,
 		BinaryPath: "/Users/dev/.local/bin/claude",
 		AuthStatus: agentproto.ClaudeAuthStatusUnauthenticated,
@@ -219,7 +219,7 @@ func TestClaudeComposerPickerFastModeSelectionAndBanners(t *testing.T) {
 	maybeWriteRenderSnapshot(t, "claude-banner-signin-dark.png", tt)
 
 	// State C: Waiting auth banner.
-	a.applyClaudeStatus(localServerID, agentproto.ClaudeStatus{
+	a.settingsCtrl().ApplyClaudeStatus(localServerID, agentproto.ClaudeStatus{
 		Installed:  true,
 		BinaryPath: "/Users/dev/.local/bin/claude",
 		AuthStatus: agentproto.ClaudeAuthStatusUnauthenticated,
@@ -234,7 +234,7 @@ func TestClaudeComposerPickerFastModeSelectionAndBanners(t *testing.T) {
 	}
 
 	// State D: Stale >200K prompt-cache compaction banner (Compact now / Keep).
-	a.applyClaudeStatus(localServerID, agentproto.ClaudeStatus{
+	a.settingsCtrl().ApplyClaudeStatus(localServerID, agentproto.ClaudeStatus{
 		Installed:  true,
 		BinaryPath: "/Users/dev/.local/bin/claude",
 		AuthStatus: agentproto.ClaudeAuthStatusAuthenticated,
@@ -277,7 +277,7 @@ func TestClaudeComposerPickerFastModeSelectionAndBanners(t *testing.T) {
 	if !tt.HasText(tx.ClaudeBannerMCPAuthFmt("linear")) || !tt.HasText(tx.ClaudeBannerMCPAuthFmt("notion")) || !tt.HasText(tx.ClaudeBannerMCPAuthSignIn()) || !tt.HasText(tx.ClaudeBannerMCPReconnectAction()) {
 		t.Fatalf("expected concurrent Claude external MCP sign-in + reconnect banners, texts=%v", tt.Texts())
 	}
-	a.agent.providerStat.claudeSettings.mcpAuthPrompts[claudeMCPAuthPromptKey(sess.ID, "linear")].authURL = "https://linear.app/oauth/authorize"
+	a.agent.claudePrompts.mcpAuthPrompts[claudeMCPAuthPromptKey(sess.ID, "linear")].authURL = "https://linear.app/oauth/authorize"
 	tt.Frame()
 	if !tt.HasText(tx.ClaudeBannerMCPAuthFinish()) {
 		t.Fatalf("expected Claude external MCP callback finish banner, texts=%v", tt.Texts())
@@ -285,7 +285,7 @@ func TestClaudeComposerPickerFastModeSelectionAndBanners(t *testing.T) {
 	maybeWriteRenderSnapshot(t, "claude-banner-mcp-oauth-dark.png", tt)
 
 	// Verify effortSelectOptionsForEngine honors EffortLabels.
-	a.applyClaudeStatus(localServerID, agentproto.ClaudeStatus{
+	a.settingsCtrl().ApplyClaudeStatus(localServerID, agentproto.ClaudeStatus{
 		Installed:  true,
 		Probed:     true,
 		AuthStatus: agentproto.ClaudeAuthStatusAuthenticated,
@@ -299,7 +299,7 @@ func TestClaudeComposerPickerFastModeSelectionAndBanners(t *testing.T) {
 			ContextWindows:   []string{"200k", "1m"},
 		}},
 	})
-	effOpts := a.effortSelectOptionsForEngine(tx, localServerID, agentproto.EngineClaude, "claude-opus-4-6")
+	effOpts := a.settingsCtrl().EffortSelectOptionsForEngine(tx, localServerID, agentproto.EngineClaude, "claude-opus-4-6")
 	foundCapped := false
 	for _, opt := range effOpts {
 		if opt.Value == "max" && opt.Label == "Max (capped to High)" {
@@ -325,8 +325,8 @@ func TestClaudeIntegrationsSettingsCard(t *testing.T) {
 		a.motion = int(kit.MotionOff)
 		a.prefs.Interface.Language = lang
 		a.setTestAgentService(h.svc)
-		a.agent.binCodex.binaryLoaded = true
-		a.agent.providerStat.antigravityLoaded = true
+		a.agent.binCodex.BinaryLoaded = true
+		a.agent.providerStat.AntigravityLoaded = true
 		for i, cat := range settingsui.Categories {
 			if cat.ID == "agents" {
 				a.settings.Navigate(i)
@@ -340,7 +340,7 @@ func TestClaudeIntegrationsSettingsCard(t *testing.T) {
 			InstalledVersion: "2.1.329",
 			Source:           agentproto.BinarySourceNative,
 		})
-		a.applyClaudeStatus(localServerID, agentproto.ClaudeStatus{
+		a.settingsCtrl().ApplyClaudeStatus(localServerID, agentproto.ClaudeStatus{
 			Installed:             true,
 			BinaryPath:            "/Users/dev/.local/bin/claude",
 			Version:               "2.0.50",
@@ -484,7 +484,7 @@ func TestClaudeExecutionProfilesPopoverExtras(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
-	a.applyClaudeStatus(localServerID, agentproto.ClaudeStatus{
+	a.settingsCtrl().ApplyClaudeStatus(localServerID, agentproto.ClaudeStatus{
 		Installed:  true,
 		Probed:     true,
 		AuthStatus: agentproto.ClaudeAuthStatusAuthenticated,
@@ -598,7 +598,7 @@ func TestClaudeProjectMemoryAndSessionDraftOverrides(t *testing.T) {
 			SupportsUltracode:      true,
 		}},
 	}
-	a.applyClaudeStatus(localServerID, claudeSt)
+	a.settingsCtrl().ApplyClaudeStatus(localServerID, claudeSt)
 
 	thinkOff := false
 	ultraOn := true
@@ -615,7 +615,7 @@ func TestClaudeProjectMemoryAndSessionDraftOverrides(t *testing.T) {
 	// Reload preferences from server MeshProfile into a fresh stateless app.
 	b := newApp()
 	b.setTestGateway(gw)
-	b.applyClaudeStatus(localServerID, claudeSt)
+	b.settingsCtrl().ApplyClaudeStatus(localServerID, claudeSt)
 	sel, ok := b.gwMgr().ComposerSelectionForProject("proj-claude")
 	if !ok || sel.ContextWindow != "1m" || sel.AlwaysThinking == nil || *sel.AlwaysThinking || !sel.Ultracode || sel.ProviderInstanceID != "claude:work" {
 		t.Fatalf("reloaded prefs.ComposerProjectSelection mismatch: ok=%v sel=%+v", ok, sel)

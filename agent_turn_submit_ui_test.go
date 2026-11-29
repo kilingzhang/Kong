@@ -189,8 +189,8 @@ func newM2AppHarness(t *testing.T, custom func(h *agentTestHarness, tr *testMock
 	a.prefs.Interface.Material = 0
 	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
-	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentproto.DaemonStatus{
+	a.agent.providerStat.DaemonLoaded = true
+	a.agent.providerStat.Daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/usr/local/bin/codex",
 		Account:   agentproto.AccountStatus{SignedIn: true},
@@ -1912,7 +1912,7 @@ func TestAgentM2SmartComposerPasteDropContextRingPolishAndNarrowI18n(t *testing.
 	}
 	a.agent.sidebarSearch.RenamingSessionID = ""
 	a.agent.sidebarSearch.RenamingSessionSource = ""
-	a.agent.providerStat.daemonErr = "IPC socket disconnected"
+	a.agent.providerStat.DaemonErr = "IPC socket disconnected"
 	tt.Frame()
 	if !tt.HasText("IPC socket disconnected") || !tt.HasText(tx.AgentDaemonErrorRetry()) {
 		t.Fatalf("expected active-session daemonErr banner with Reconnect button, texts=%v", tt.Texts())

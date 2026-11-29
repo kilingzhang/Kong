@@ -18,8 +18,8 @@ func newComposerMemoryTestApp(t *testing.T, h *agentTestHarness) *app {
 	a.prefs.Interface.Language = "en"
 	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
-	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentproto.DaemonStatus{
+	a.agent.providerStat.DaemonLoaded = true
+	a.agent.providerStat.Daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/usr/local/bin/codex",
 		Models: []agentproto.ModelOption{
@@ -259,7 +259,7 @@ func TestComposerSelectionHealsWhenModelListLoads(t *testing.T) {
 	}
 
 	// Startup sees a partial list that does not include the remembered model.
-	a.agent.providerStat.daemon.Models = []agentproto.ModelOption{
+	a.agent.providerStat.Daemon.Models = []agentproto.ModelOption{
 		{Model: "gpt-5.4", DisplayName: "GPT-5.4", IsDefault: true, DefaultReasoningEffort: "low", SupportedEfforts: []string{"low", "medium", "high"}},
 	}
 	tt := newTester(t, a)
@@ -273,7 +273,7 @@ func TestComposerSelectionHealsWhenModelListLoads(t *testing.T) {
 	}
 
 	// The full catalog arrives later.
-	a.agent.providerStat.daemon.Models = append(a.agent.providerStat.daemon.Models, agentproto.ModelOption{
+	a.agent.providerStat.Daemon.Models = append(a.agent.providerStat.Daemon.Models, agentproto.ModelOption{
 		Model: "auto/deepseek-v4.1-flash", DisplayName: "DeepSeek V4.1 Flash · routing group",
 		DefaultReasoningEffort: "low", SupportedEfforts: []string{"low", "medium", "high"},
 	})

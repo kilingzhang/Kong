@@ -238,6 +238,8 @@ type Controller struct {
 	Profiles               ExecutionProfilesState
 	SchedTasks             ScheduledTasksState
 	CLIRuntimes            CLIRuntimesUIState
+	RemoteDevices          map[string]*RemoteDeviceSettingsState
+	BinarySettingsScroll   ui.ScrollState
 	ConfirmExtUninstallID  string
 }
 
@@ -254,6 +256,7 @@ func New(host Host) *Controller {
 			Selected: map[string]bool{},
 		},
 		HistoryImportsByServer: map[string]*HistoryImportState{},
+		RemoteDevices:          map[string]*RemoteDeviceSettingsState{},
 	}
 }
 
@@ -444,8 +447,8 @@ func (s *Controller) renderContent(c *ui.Context, p kit.Palette, m kit.UIMetrics
 	if !inWindow {
 		s.host.RegisterShortcuts(c)
 	}
-	c.OnShortcut(ui.Alt, ui.KeyLeft, func() { s.moveHistory(-1); s.host.ShortcutSettingsDidNavigate(); s.host.RefreshActiveSettingsTargetData(false) })
-	c.OnShortcut(ui.Alt, ui.KeyRight, func() { s.moveHistory(1); s.host.ShortcutSettingsDidNavigate(); s.host.RefreshActiveSettingsTargetData(false) })
+	c.OnShortcut(ui.Alt, ui.KeyLeft, func() { s.moveHistory(-1); s.host.ShortcutSettingsDidNavigate(); s.RefreshActiveSettingsTargetData(false) })
+	c.OnShortcut(ui.Alt, ui.KeyRight, func() { s.moveHistory(1); s.host.ShortcutSettingsDidNavigate(); s.RefreshActiveSettingsTargetData(false) })
 
 	rootRow := ui.Row(c.Key("settings-content-row")).Fill().AlignItems(ui.Stretch)
 	if stacked {
@@ -511,10 +514,17 @@ func (s *Controller) RenderAdvancedSubpageRow(c *ui.Context, p kit.Palette, card
 	})
 }
 
+func (s *Controller) categoryScrollState(catID string) *ui.ScrollState {
+	if catID == "agents" {
+		return &s.BinarySettingsScroll
+	}
+	return s.host.CategoryScrollState(catID)
+}
+
 func (s *Controller) RenderBody(c *ui.Context, p kit.Palette, card ui.Color) {
 	catID := Categories[s.Nav.Selected].ID
-	s.host.RenderSettingsTargetBanner(c, p, card, s.host.Tx(c))
-	resourceProtection := catID == "sessions" && s.host.TargetSupportsResourceProtection(s.host.EffectiveSettingsTarget())
+	s.RenderSettingsTargetBanner(c, p, card, s.host.Tx(c))
+	resourceProtection := catID == "sessions" && s.host.TargetSupportsResourceProtection(s.EffectiveSettingsTarget())
 	if resourceProtection && s.Nav.Subpage == ResourceProtectionPage {
 		s.renderResourceProtectionSettings(c, p, card)
 		return

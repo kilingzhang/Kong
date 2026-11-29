@@ -530,7 +530,7 @@ func TestScheduledTasksModelSelectPopupScrollsWithinWindow(t *testing.T) {
 			DefaultReasoningEffort: "medium",
 		})
 	}
-	a.agent.providerStat.daemon.Models = models
+	a.agent.providerStat.Daemon.Models = models
 	lastProjLabel := "project-27-long-name"
 
 	const winW, winH = 900, 580

@@ -134,7 +134,7 @@ func (a *app) handleAgentServerEvent(evType string, raw json.RawMessage) bool {
 
 func (a *app) applyProviderStatusSnapshot(serverID string, snap agentproto.ProviderStatusSnapshot) bool {
 	if a != nil {
-		a.agent.providerStat.catalog.ApplyStatusSnapshot(serverID, snap)
+		a.agent.providerStat.Catalog.ApplyStatusSnapshot(serverID, snap)
 	}
 	norm := agentproto.NormalizeEngine(snap.Driver)
 	switch norm {
@@ -150,7 +150,7 @@ func (a *app) applyProviderStatusSnapshot(serverID string, snap agentproto.Provi
 		}
 	case agentproto.EngineClaude:
 		if st, ok := agentproto.DecodeProviderStatusDetail[agentproto.ClaudeStatus](snap); ok {
-			a.applyClaudeStatus(serverID, st)
+			a.settingsCtrl().ApplyClaudeStatus(serverID, st)
 			return true
 		}
 	}
@@ -160,10 +160,10 @@ func (a *app) applyProviderStatusSnapshot(serverID string, snap agentproto.Provi
 func (a *app) applyLocalProviderBinaryState(st agentproto.ProviderBinaryState) bool {
 	switch agentproto.NormalizeEngine(st.Driver) {
 	case agentproto.EngineCodex:
-		a.applyCodexBinaryState(st)
+		a.settingsCtrl().ApplyCodexBinaryState(st)
 		return true
 	case agentproto.EngineAntigravity:
-		a.applyAntigravityBinaryState(st)
+		a.settingsCtrl().ApplyAntigravityBinaryState(st)
 		return true
 	default:
 		if st.Driver != "" {

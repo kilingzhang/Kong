@@ -100,7 +100,7 @@ func TestMobileRemoteDevicePageMarksCurrentNodeInMyDevices(t *testing.T) {
 
 	// The page is configuring dev, so its row in My Devices must be labelled as
 	// the current node instead of reading like a separately discovered device.
-	a.selectSettingsTargetDevice(dev.ID)
+	a.settingsCtrl().SelectSettingsTargetDevice(dev.ID)
 	a.settings.Navigate(settingsui.CategoryIndex("devices"))
 	tt.Frame()
 	for _, want := range []string{"My Devices", "dev", "dev-remote"} {
@@ -111,16 +111,16 @@ func TestMobileRemoteDevicePageMarksCurrentNodeInMyDevices(t *testing.T) {
 	if label, got := currentRowLabel(); got != 1 || label != "dev" {
 		t.Fatalf("expected exactly one Current node badge on the dev row, got label=%q count=%d in %v", label, got, tt.Texts())
 	}
-	if !a.isCurrentSettingsDevice(kongproto.HostRecord{HostID: dev.HostID}) {
+	if !a.settingsCtrl().IsCurrentSettingsDevice(kongproto.HostRecord{HostID: dev.HostID}) {
 		t.Fatal("expected the current node to match by host ID as well as record ID")
 	}
-	if a.isCurrentSettingsDevice(devRemote) {
+	if a.settingsCtrl().IsCurrentSettingsDevice(devRemote) {
 		t.Fatal("dev-remote must not be treated as the current node while dev is selected")
 	}
 	saveDevicesTestPNG(t, tt.Image(), "devices-current-node-badge-mobile.png")
 
 	// Switching the target moves the badge to the newly selected node.
-	a.selectSettingsTargetDevice(devRemote.ID)
+	a.settingsCtrl().SelectSettingsTargetDevice(devRemote.ID)
 	tt.Frame()
 	if label, got := currentRowLabel(); got != 1 || label != "dev-remote" {
 		t.Fatalf("expected exactly one Current node badge on the dev-remote row, got label=%q count=%d in %v", label, got, tt.Texts())
@@ -132,7 +132,7 @@ func TestMobileRemoteDevicePageMarksCurrentNodeInMyDevices(t *testing.T) {
 	}
 
 	a.prefs.Interface.Language = "zh-Hans"
-	a.selectSettingsTargetDevice(dev.ID)
+	a.settingsCtrl().SelectSettingsTargetDevice(dev.ID)
 	tt.Frame()
 	if !tt.HasText("当前节点") {
 		t.Fatalf("missing zh-Hans current node badge in %v", tt.Texts())

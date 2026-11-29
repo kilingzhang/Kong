@@ -758,7 +758,7 @@ func (h *companionHost) BlockWorkspaceServerID(blockID string) string {
 	return h.a.blockWorkspaceServerIDByID(blockID)
 }
 func (h *companionHost) SupportsStopTask(serverID, engine string) bool {
-	return h.a.providerCapabilitiesForServer(serverID, engine).SupportsStopTask
+	return h.a.settingsCtrl().ProviderCapabilitiesForServer(serverID, engine).SupportsStopTask
 }
 func (h *companionHost) ExpandedScriptOpen(sessionID, key string) bool {
 	if sv := h.a.agent.sessions[sessionID]; sv != nil {

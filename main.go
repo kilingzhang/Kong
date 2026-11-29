@@ -94,7 +94,6 @@ type app struct {
 	backgrounded        bool
 	win                 *mygo.Window
 	settings            *settingsui.Controller
-	settingsDeferred    settingsDeferredState
 	section             string
 	material            int // 0 = Glass, 1 = Classic.
 	density             int // 0 = Compact, 1 = Comfortable.
@@ -241,7 +240,7 @@ func (a *app) setSettingsError(kind settingsErrKind, err error) {
 		case errLoadPreferences, errSavePreferences, errCreateTrayIcon, errSetTrayIcon, errSetDockIcon, errExportDiagnostics, errRelaunchClient:
 			a.settingsErrServerID = localServerID
 		default:
-			a.settingsErrServerID = a.effectiveSettingsTarget()
+			a.settingsErrServerID = a.settingsCtrl().EffectiveSettingsTarget()
 		}
 	} else {
 		a.settingsError = ""
@@ -269,7 +268,7 @@ func (a *app) clearSettingsError(kinds ...settingsErrKind) {
 }
 
 func (a *app) settingsErrorText(tx locales.Messages) string {
-	if a.settingsErrServerID != "" && a.settingsErrServerID != a.effectiveSettingsTarget() {
+	if a.settingsErrServerID != "" && a.settingsErrServerID != a.settingsCtrl().EffectiveSettingsTarget() {
 		return ""
 	}
 	if a.settingsErrKind != errNone && a.settingsErr != nil {

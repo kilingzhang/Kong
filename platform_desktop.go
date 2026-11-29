@@ -22,8 +22,8 @@ func ensureMobilePhotosPermission(context.Context) bool       { return false }
 
 func (a *app) openSettings() {
 	a.gwMgr().RefreshServerStatus()
-	a.refreshCodexBinaryStatusAsync()
-	a.refreshAntigravityBinaryStatusAsync()
+	a.settingsCtrl().RefreshCodexBinaryStatusAsync()
+	a.settingsCtrl().RefreshAntigravityBinaryStatusAsync()
 	if !a.isDesktopPlatform() {
 		if a.viewport.IsCompactOrShort() {
 			a.settings.Nav.ShowCategories = true

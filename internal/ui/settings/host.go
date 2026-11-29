@@ -7,6 +7,8 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/client/agentchat"
+	"kong/internal/client/gateway"
 	"kong/internal/client/prefs"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
@@ -84,33 +86,33 @@ type ModelEffortPickerState struct {
 
 // ModelEffortPopoverOpts configures a shared Model·Effort popover hosted by the app.
 type ModelEffortPopoverOpts struct {
-	KeyID                       string
-	AttachFrom                  ui.Anchor
-	AttachTo                    ui.Anchor
-	ServerID                    string
-	Engine                      string
-	CanSwitchEngine             bool
-	Model                       string
-	ShownEffort                 string
-	FastMode                    bool
-	ContextWindow               string
-	AlwaysThinking              *bool
-	Ultracode                   bool
-	ProviderInstanceID          string
-	HasOverride                 bool
-	State                       ModelEffortPickerState
-	EffortOptionsFn             func(engine, model string) []kit.SelectOption
-	RecEffortFn                 func(engine, model string) string
-	SupportsFastFn              func(engine, model string) bool
-	ModelDisplayFn              func(engine, model string) string
-	OnSelectModel               func(engine, model string, closePopover bool)
-	OnSelectEffort              func(effort string)
-	OnToggleFast                func(nextFast bool)
-	OnToggleContextWindow       func(next string)
-	OnToggleAlwaysThinking      func(next *bool)
-	OnToggleUltracode           func(next bool)
-	OnSelectProviderInstance    func(instID string)
-	OnReset                     func()
+	KeyID                    string
+	AttachFrom               ui.Anchor
+	AttachTo                 ui.Anchor
+	ServerID                 string
+	Engine                   string
+	CanSwitchEngine          bool
+	Model                    string
+	ShownEffort              string
+	FastMode                 bool
+	ContextWindow            string
+	AlwaysThinking           *bool
+	Ultracode                bool
+	ProviderInstanceID       string
+	HasOverride              bool
+	State                    ModelEffortPickerState
+	EffortOptionsFn          func(engine, model string) []kit.SelectOption
+	RecEffortFn              func(engine, model string) string
+	SupportsFastFn           func(engine, model string) bool
+	ModelDisplayFn           func(engine, model string) string
+	OnSelectModel            func(engine, model string, closePopover bool)
+	OnSelectEffort           func(effort string)
+	OnToggleFast             func(nextFast bool)
+	OnToggleContextWindow    func(next string)
+	OnToggleAlwaysThinking   func(next *bool)
+	OnToggleUltracode        func(next bool)
+	OnSelectProviderInstance func(instID string)
+	OnReset                  func()
 }
 
 // SandboxSelectOpts configures an inline runtime-mode selector.
@@ -169,9 +171,28 @@ type ExtensionCatalogSnapshot struct {
 	DoctorChecks   []kongrpc.PluginDoctorCheck
 }
 
+// ProviderRuntime bundles pointers to client-owned provider, gateway, and binary
+// state accessed by the Settings package without introducing circular imports.
+type ProviderRuntime struct {
+	GW              *gateway.Runtime
+	Server          *gateway.ServerRuntime
+	ProviderStat    *agentchat.ProviderStatusState
+	Claude          *agentproto.ClaudeStatus
+	CodexBin        *agentchat.CodexBinUIState
+	AgyBinary       *agentproto.ProviderBinaryState
+	AgyBin          *agentchat.AgyBinUIState
+	ExtBin          *gateway.ExtCLIBinState
+	SidebarWidth    *float32
+	PersistSettings bool
+	RuntimeReady    bool
+}
+
 // Host bridges the Settings feature package to root application state,
 // gateway/server RPCs, and remaining non-settings domain sections.
 type Host interface {
+	GWMgr() *gateway.Manager
+	ProviderRuntime() ProviderRuntime
+
 	Prefs() *prefs.Preferences
 	AppearanceMirrors() (material, density, paneStyle, motion, motionSeg *int)
 	PreferencesChanged()
@@ -190,6 +211,7 @@ type Host interface {
 	TouchHapticSelection(c *ui.Context)
 	TouchHapticLight(c *ui.Context)
 	EffectiveLocale(c *ui.Context) string
+	Msg() locales.Messages
 	Tx(c *ui.Context) locales.Messages
 	PaletteFor(dark bool) kit.Palette
 	ApplyTheme(c *ui.Context) (*ui.Theme, kit.Palette, kit.UIMetrics)
@@ -197,6 +219,7 @@ type Host interface {
 	RegisterShortcuts(c *ui.Context)
 	ShortcutSettingsDidNavigate()
 	CancelShortcutRecording()
+	SyncShortcutsMenu()
 	ShortcutConfigurationMenu(c *ui.Context)
 
 	ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, maxW float32) (sheet bool, pad float32)
@@ -205,8 +228,10 @@ type Host interface {
 
 	InvalidateAllWindows()
 	InvalidateSettingsWindow()
+	PostHubUIUpdate(fn func())
 	RefreshMain()
 	MarkVisibleActiveSessionRead()
+	OpenSettings()
 	CloseSettingsWindow()
 	ShowMainWindow()
 	BindActivePaneToSession(sessionID string)
@@ -219,24 +244,32 @@ type Host interface {
 	SettingsErrorText(tx locales.Messages) string
 	ClearSettingsError()
 
-	EffectiveSettingsTarget() string
-	SettingsPreviewServerID() string
-	SettingsTargetLabel(tx locales.Messages, serverID string) string
-	RefreshActiveSettingsTargetData(force bool)
-	RenderSettingsTargetHeaderPill(c *ui.Context, p kit.Palette, tx locales.Messages)
-	RenderSettingsTargetBanner(c *ui.Context, p kit.Palette, card ui.Color, tx locales.Messages)
 	HasRemoteHosts() bool
 	HasIngressGatewayTarget() bool
 	LocalServerConnStatus() (connected, connecting bool)
 	RemoteConnStatus(serverID string) (known, connected, connecting bool)
-	AutoCheckCLIRuntimesForServerAsync(serverID string)
 	CategoryScrollState(catID string) *ui.ScrollState
 	TargetSupportsResourceProtection(serverID string) bool
 	TargetSupportsCreationMode(serverID string) bool
-	NumDeviceTargets(tx locales.Messages) int
 
-	// Remaining external domain section renderers
+	// Remaining external domain section & integration hooks
 	RenderDevicesCategory(c *ui.Context, p kit.Palette, card ui.Color)
+	DiscoverRemoteHostsAsync()
+	EnsureRemoteHostStatus(force bool)
+	NotePairedClientConnected(serverID, label string)
+	OpenDeviceConfirmModal(title, detail, confirm string, onConfirm func())
+	ShowDevicePairingModal(serverID string, pair kongproto.PairingInfo, bitmap *ui.Bitmap)
+	ApplyServerMeshProfileLive(mp kongproto.MeshProfile)
+
+	RefreshLocalExtensionCatalogAsync()
+	LocalExtensionCatalogSnapshot() ExtensionCatalogSnapshot
+	RunLocalExtensionAction(pluginID, action string, timeout time.Duration, method string, payload any)
+	RunLocalExtensionDoctor(pluginID string)
+	ApplyLocalExtensionSnapshot(exts []kongrpc.ExtensionStatusInfo, cat []kongrpc.OfficialCatalogEntry)
+	SetLocalExtensionDoctorResult(pluginID string, healthy bool, checks []kongrpc.PluginDoctorCheck)
+	ReloadExtensionPreviews(serverID, pluginID string)
+	InvalidateAgentSkillsForServer(serverID string)
+
 	RenderCreationSettings(c *ui.Context, p kit.Palette, card ui.Color)
 	RenderCreationWorkshopSubpage(c *ui.Context, p kit.Palette, card ui.Color)
 	RenderSystemDebugAdvancedSection(c *ui.Context, p kit.Palette, card ui.Color)
@@ -249,10 +282,6 @@ type Host interface {
 	CheckForUpdatesInteractive()
 	UpdateAutomationOptions(tx locales.Messages) []kit.SelectOption
 	RenderShortcutSettings(c *ui.Context, p kit.Palette, card ui.Color)
-	RenderClaudeAccountMainSection(c *ui.Context, p kit.Palette, card ui.Color)
-	RenderClaudeAccountAdvancedSection(c *ui.Context, p kit.Palette, card ui.Color)
-	RenderAntigravityAccountSettingsSection(c *ui.Context, p kit.Palette, card ui.Color)
-	RefreshRemoteDeviceIntegrationsAsync(serverID string, force bool)
 	RenderTranslationSettingsMainCard(c *ui.Context, p kit.Palette, card ui.Color)
 	RenderTranslationSettingsAdvancedCard(c *ui.Context, p kit.Palette, card ui.Color)
 	EnsureTranslationSettingsDrafts(target string, prefsDoc *prefs.Preferences)
@@ -261,7 +290,7 @@ type Host interface {
 	RenderMobileDevicesSummaryRow(c *ui.Context, p kit.Palette)
 	RenderTranslationSummaryRow(c *ui.Context, p kit.Palette)
 
-	// Typography, language, icon & advanced reset
+	// Typography, language, sync & reset
 	SetLanguage(lang string)
 	UpdateAppIcon()
 	ContentFontSizeFloat() float32
@@ -271,10 +300,22 @@ type Host interface {
 	ContentWidthDisplay(tx locales.Messages) string
 	HasCustomTypography() bool
 	ResetTypography()
-	ResetAllSettingsForTarget(target string, now time.Time)
-	CodexBinaryStateForTarget(target string) agentproto.ProviderBinaryState
+	SyncRelaySelectionIfNeeded()
 	SyncAgentExperimentalSettings()
 	SyncAgentArchivePolicySettings()
+	RefreshAgentArchivePolicyAsync()
+	RefreshAgentExperimentalStatusAsync()
+	EnsureNodeConfigLoadedAsync(serverID string, force bool)
+	PushNodeConfigAsync(serverID string, nc kongproto.NodeConfig)
+
+	// Codex & Antigravity server status
+	CodexStatusForServer(serverID string) (agentproto.DaemonStatus, bool)
+	CodexLoadingForServer(serverID string) bool
+	RefreshCodexStatusForServerAsync(serverID string)
+	AntigravityStatusForServer(serverID string) (agentproto.AntigravityStatus, bool)
+	AntigravityLoadingForServer(serverID string) bool
+	ApplyAntigravityStatus(serverID string, st agentproto.AntigravityStatus)
+	RefreshAntigravityStatusForServerAsync(serverID string)
 
 	// Terminal
 	NodeConfigFor(serverID string) (kongproto.NodeConfig, bool)
@@ -290,23 +331,16 @@ type Host interface {
 	ImportThemeFile() (prefs.AppTheme, bool)
 	OpenThemeEditorWindow(view func(*ui.Context), onClosed func(w *mygo.Window)) *mygo.Window
 
-	// Shared Model·Effort popover & catalog helpers
+	// Shared Model·Effort popover
 	AgentChatTones(t *ui.Theme, p kit.Palette) (secondary, tertiary ui.Color)
 	RenderModelEffortPopover(c *ui.Context, anchor ui.Element, opts ModelEffortPopoverOpts)
 	RenderSandboxSelect(c *ui.Context, key string, opts SandboxSelectOpts) ui.Element
 	EnsureScheduledTaskModelCatalogsAsync(serverID string)
-	ModelSelectOptionsForEngine(tx locales.Messages, serverID, engine string) []kit.SelectOption
-	ModelOptionForEngine(serverID, engine, modelID string) (agentproto.ModelOption, bool)
-	EffortSelectOptionsForEngine(tx locales.Messages, serverID, engine, modelID string) []kit.SelectOption
-	DefaultEffortForEngineModel(serverID, engine, modelID string) string
-	ModelSupportsFastForEngine(serverID, engine, modelID string) bool
-	ProviderSupportsPromptUltrathink(serverID, engine string) bool
 
 	// Execution Profiles
 	ExecutionProfilesRaw(serverID string) (profiles []agentproto.ExecutionProfile, localEmpty bool)
 	ListProfilesAsync(serverID string, onDone func([]agentproto.ExecutionProfile, error))
 	UpsertProfileAsync(serverID string, prof agentproto.ExecutionProfile, onDone func(agentproto.ExecutionProfile, error))
-	StoreRemoteProfiles(serverID string, list []agentproto.ExecutionProfile)
 
 	// Scheduled Tasks
 	ScheduledTasksSnapshot(serverID string) ScheduledTasksServerSnapshot
@@ -327,16 +361,8 @@ type Host interface {
 	KongCLIStatusForServer(serverID string) KongCLIStatusSnapshot
 	RefreshKongCLIStatusAsync(serverID string, force bool)
 	RunKongCLIRPC(serverID, method string)
-	CLIRuntimeBinarySnapshotForServer(serverID, driver string) CLIRuntimeBinarySnapshot
-	CLIRuntimeAccountHintsForServer(tx locales.Messages, serverID string) CLIRuntimeAccountHints
-	CLIRuntimeUpdatePolicyForServer(serverID string) (policy string, intervalHours float64)
-	ConfigureRuntimeUpdatePolicyForTargets(policy string, intervalHours float64)
-	RunTargetBinaryRPC(driver, method string, payload any, timeout time.Duration)
 
 	// Extensions / Artideck
-	ExtensionCatalogSnapshot() ExtensionCatalogSnapshot
-	RunTargetExtensionAction(pluginID, action string, timeout time.Duration, method string, payload any)
-	RunTargetExtensionDoctor(serverID, pluginID string)
 	ConfigureTargetExtensionSetting(pluginID, key, value string)
 
 	// Notifications

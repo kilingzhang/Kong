@@ -567,7 +567,7 @@ func (a *app) renderAgentComposerVoiceAndModalityNotices(
 			modWord = tx.AgentModalityAudioWord()
 			warnIcon = kit.AudioWaveIcon
 		}
-		modelLabel := a.agentModelDisplayLabelForEngine(tx, modSID, modEngine, effModel)
+		modelLabel := a.settingsCtrl().ModelDisplayLabelForEngine(tx, modSID, modEngine, effModel)
 		ui.Row(c.Key("modality-warn-"+blk.ID)).FillWidth().Padding(6, 9).Radius(8).Gap(8).AlignItems(ui.Center).
 			Background(p.WarningContainer).Border(0.5, p.Warning.Alpha(0.32)).Children(func() {
 			warnIcon.StandardView(c, p.WarningOnContainer).Shrink(0)

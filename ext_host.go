@@ -255,44 +255,44 @@ func (h *extHost) SetServerPlugins(plugins []kongproto.PluginInfo) {
 	h.a.server.Plugins = plugins
 }
 
-func (h *extHost) SettingsMutationServerIDs() []string { return h.a.settingsMutationServerIDs() }
+func (h *extHost) SettingsMutationServerIDs() []string { return h.a.settingsCtrl().SettingsMutationServerIDs() }
 func (h *extHost) FanOutDeviceMutationTimeout(sids []string, timeout time.Duration, fn func(ctx context.Context, sid string) error) {
-	h.a.fanOutDeviceMutationTimeout(sids, timeout, fn)
+	h.a.settingsCtrl().FanOutDeviceMutationTimeout(sids, timeout, fn)
 }
 func (h *extHost) SetRemoteExtensionSetting(serverID, pluginID, key, value string) {
-	st := h.a.remoteDeviceSettings(serverID)
+	st := h.a.settingsCtrl().RemoteDeviceSettings(serverID)
 	if st == nil {
 		return
 	}
-	for i := range st.extCatalogState.extensions {
-		if st.extCatalogState.extensions[i].Record.ID != pluginID {
+	for i := range st.ExtCatalogState.Extensions {
+		if st.ExtCatalogState.Extensions[i].Record.ID != pluginID {
 			continue
 		}
-		if st.extCatalogState.extensions[i].Record.Settings == nil {
-			st.extCatalogState.extensions[i].Record.Settings = make(map[string]string)
+		if st.ExtCatalogState.Extensions[i].Record.Settings == nil {
+			st.ExtCatalogState.Extensions[i].Record.Settings = make(map[string]string)
 		}
-		st.extCatalogState.extensions[i].Record.Settings[key] = value
+		st.ExtCatalogState.Extensions[i].Record.Settings[key] = value
 	}
 }
 func (h *extHost) ClearRemoteExtensionError(serverID string) {
-	if st := h.a.remoteDeviceSettings(serverID); st != nil {
-		st.extCatalogState.extErrID = ""
-		st.extCatalogState.extErrText = ""
+	if st := h.a.settingsCtrl().RemoteDeviceSettings(serverID); st != nil {
+		st.ExtCatalogState.ExtErrID = ""
+		st.ExtCatalogState.ExtErrText = ""
 	}
 }
 func (h *extHost) SetRemoteExtensionError(serverID, pluginID, errText string) {
-	if st := h.a.remoteDeviceSettings(serverID); st != nil {
-		st.extCatalogState.extErrID = pluginID
-		st.extCatalogState.extErrText = errText
+	if st := h.a.settingsCtrl().RemoteDeviceSettings(serverID); st != nil {
+		st.ExtCatalogState.ExtErrID = pluginID
+		st.ExtCatalogState.ExtErrText = errText
 	}
 }
 func (h *extHost) ApplyRemoteExtensionCatalog(serverID string, extensions []kongrpc.ExtensionStatusInfo, catalog []kongrpc.OfficialCatalogEntry) {
-	if st := h.a.remoteDeviceSettings(serverID); st != nil {
-		st.extCatalogState.extensions = extensions
+	if st := h.a.settingsCtrl().RemoteDeviceSettings(serverID); st != nil {
+		st.ExtCatalogState.Extensions = extensions
 		if len(catalog) > 0 {
-			st.extCatalogState.extCatalog = catalog
+			st.ExtCatalogState.ExtCatalog = catalog
 		}
-		st.extCatalogState.extLoaded = true
+		st.ExtCatalogState.ExtLoaded = true
 	}
 }
 
@@ -512,9 +512,9 @@ func (h *translationHost) FetchNodeConfigAsync(target string, onDone func(kongpr
 	h.a.profileSync().FetchNodeConfigAsync(target, onDone)
 }
 func (h *translationHost) RuntimeReady() bool              { return h.a.winLifecycle.runtimeReady }
-func (h *translationHost) EffectiveSettingsTarget() string { return h.a.effectiveSettingsTarget() }
+func (h *translationHost) EffectiveSettingsTarget() string { return h.a.settingsCtrl().EffectiveSettingsTarget() }
 func (h *translationHost) SettingsTargetLabel(tx locales.Messages, targetID string) string {
-	return h.a.settingsTargetLabel(tx, targetID)
+	return h.a.settingsCtrl().SettingsTargetLabel(tx, targetID)
 }
 func (h *translationHost) HasControlBackendFor(target string) bool {
 	return h.a.gwMgr().HasControlBackendFor(target)
@@ -524,7 +524,7 @@ func (h *translationHost) CallNode(ctx context.Context, nodeID, method string, p
 	return h.a.gwMgr().CallNode(ctx, nodeID, method, params, out)
 }
 func (h *translationHost) NavigateSubpage(sub string)        { h.a.settings.NavigateSubpage(sub) }
-func (h *translationHost) OpenSettingsCategory(cat string)   { h.a.openSettingsCategory(cat) }
+func (h *translationHost) OpenSettingsCategory(cat string)   { h.a.settingsCtrl().OpenSettingsCategory(cat) }
 func (h *translationHost) PostHubUIUpdate(fn func())         { h.a.postHubUIUpdate(fn) }
 func (h *translationHost) InvalidateAllWindows()             { h.a.invalidateAllWindows() }
 func (h *translationHost) InvalidateSettingsViews()          { h.a.invalidateSettingsViews() }

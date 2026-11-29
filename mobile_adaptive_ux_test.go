@@ -1453,9 +1453,9 @@ func TestMobile16ProLongScrollSwipeDrag(t *testing.T) {
 	tt.Frame()
 
 	// 3. Model Picker sheet with 16 models: scroll down then back up inside model list must NOT dismiss sheet.
-	a.agent.providerStat.daemon.Models = nil
+	a.agent.providerStat.Daemon.Models = nil
 	for i := 1; i <= 16; i++ {
-		a.agent.providerStat.daemon.Models = append(a.agent.providerStat.daemon.Models, agentproto.ModelOption{
+		a.agent.providerStat.Daemon.Models = append(a.agent.providerStat.Daemon.Models, agentproto.ModelOption{
 			ID:               fmt.Sprintf("gpt-5.%d-codex", i),
 			Model:            fmt.Sprintf("gpt-5.%d-codex", i),
 			DisplayName:      fmt.Sprintf("GPT-5.%d Codex", i),

@@ -12,7 +12,7 @@ import (
 )
 
 func (s *Controller) terminalSummaryText(tx locales.Messages) string {
-	target := s.host.EffectiveSettingsTarget()
+	target := s.EffectiveSettingsTarget()
 	prefDoc := s.host.Prefs()
 	nc, _ := s.host.NodeConfigFor(target)
 	shellMode := nc.Terminal.ShellMode
@@ -41,7 +41,7 @@ func (s *Controller) terminalSummaryText(tx locales.Messages) string {
 
 func (s *Controller) terminalMainSection(c *ui.Context, p kit.Palette, card ui.Color, first bool) {
 	tx := s.host.Tx(c)
-	target := s.host.EffectiveSettingsTarget()
+	target := s.EffectiveSettingsTarget()
 	prefDoc := s.host.Prefs()
 	nc, _ := s.host.NodeConfigFor(target)
 	shellMode := nc.Terminal.ShellMode

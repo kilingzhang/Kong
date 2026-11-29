@@ -14,13 +14,13 @@ func (a *app) agentAutoContinueRestartedSessions(serverID string) {
 	}
 	sessions := a.agentRestartContinueCandidates(serverID, a.agentServerProcessStartedAt(serverID))
 	for _, sess := range sessions {
-		if a.agent.binCodex.restartContinueSent == nil {
-			a.agent.binCodex.restartContinueSent = make(map[string]int64)
+		if a.agent.binCodex.RestartContinueSent == nil {
+			a.agent.binCodex.RestartContinueSent = make(map[string]int64)
 		}
-		if a.agent.binCodex.restartContinueSent[sess.ID] == sess.UpdatedAt {
+		if a.agent.binCodex.RestartContinueSent[sess.ID] == sess.UpdatedAt {
 			continue
 		}
-		a.agent.binCodex.restartContinueSent[sess.ID] = sess.UpdatedAt
+		a.agent.binCodex.RestartContinueSent[sess.ID] = sess.UpdatedAt
 		blk := &UIBlock{SessionID: sess.ID}
 		model, effort, sandbox, serviceTier := a.agentResolvePaneTurnOptions(blk, nil)
 		a.submitAgentTurn(agentTurnSubmitRequest{

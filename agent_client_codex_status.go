@@ -12,17 +12,17 @@ func (a *app) applyCodexStatus(serverID string, st agentproto.DaemonStatus) {
 	sid := normalizeServerID(serverID)
 	now := time.Now()
 	if a != nil {
-		a.agent.providerStat.catalog.ApplyStatusSnapshot(sid, agentproto.BuildCodexProviderStatusSnapshot(st))
+		a.agent.providerStat.Catalog.ApplyStatusSnapshot(sid, agentproto.BuildCodexProviderStatusSnapshot(st))
 	}
 	if sid == localServerID {
-		if len(st.Models) == 0 && st.Error != "" && len(a.agent.providerStat.daemon.Models) > 0 {
-			st.Models = a.agent.providerStat.daemon.Models
+		if len(st.Models) == 0 && st.Error != "" && len(a.agent.providerStat.Daemon.Models) > 0 {
+			st.Models = a.agent.providerStat.Daemon.Models
 		}
-		a.agent.providerStat.daemonErr = ""
-		a.agent.providerStat.daemon = st
-		a.agent.providerStat.daemonLoaded = true
-		a.agent.providerStat.daemonLoading = false
-		a.agent.providerStat.daemonUpdatedAt = now
+		a.agent.providerStat.DaemonErr = ""
+		a.agent.providerStat.Daemon = st
+		a.agent.providerStat.DaemonLoaded = true
+		a.agent.providerStat.DaemonLoading = false
+		a.agent.providerStat.DaemonUpdatedAt = now
 		return
 	}
 	a.gw.Mu.Lock()
@@ -41,7 +41,7 @@ func (a *app) applyCodexStatus(serverID string, st agentproto.DaemonStatus) {
 func (a *app) codexStatusForServer(serverID string) (agentproto.DaemonStatus, bool) {
 	sid := normalizeServerID(serverID)
 	if sid == localServerID {
-		return a.agent.providerStat.daemon, a.agent.providerStat.daemonLoaded || len(a.agent.providerStat.daemon.Models) > 0
+		return a.agent.providerStat.Daemon, a.agent.providerStat.DaemonLoaded || len(a.agent.providerStat.Daemon.Models) > 0
 	}
 	a.gw.Mu.RLock()
 	defer a.gw.Mu.RUnlock()
@@ -54,7 +54,7 @@ func (a *app) codexStatusForServer(serverID string) (agentproto.DaemonStatus, bo
 func (a *app) codexLoadingForServer(serverID string) bool {
 	sid := normalizeServerID(serverID)
 	if sid == localServerID {
-		return a.agent.providerStat.daemonLoading
+		return a.agent.providerStat.DaemonLoading
 	}
 	a.gw.Mu.RLock()
 	defer a.gw.Mu.RUnlock()
@@ -68,7 +68,7 @@ func (a *app) codexStatusStaleForServer(serverID string, maxAge time.Duration) b
 	sid := normalizeServerID(serverID)
 	var updatedAt time.Time
 	if sid == localServerID {
-		updatedAt = a.agent.providerStat.daemonUpdatedAt
+		updatedAt = a.agent.providerStat.DaemonUpdatedAt
 	} else {
 		a.gw.Mu.RLock()
 		if cur := a.gw.Nodes[sid]; cur != nil {
@@ -97,10 +97,10 @@ func (a *app) ensureModelCatalogsForServerAsync(serverID string) {
 	if agySt, ok := a.antigravityStatusForServer(sid); !ok || !agySt.Account.SignedIn || len(agySt.Models) == 0 || a.antigravityStatusStaleForServer(sid, 60*time.Second) {
 		a.refreshAntigravityStatusForServerAsync(sid)
 	}
-	if clSt, ok := a.claudeStatusForServer(sid); !ok || !clSt.Probed || len(clSt.Models) == 0 {
-		a.refreshClaudeStatusForServerAsync(sid, false)
+	if clSt, ok := a.settingsCtrl().ClaudeStatusForServer(sid); !ok || !clSt.Probed || len(clSt.Models) == 0 {
+		a.settingsCtrl().RefreshClaudeStatusForServerAsync(sid, false)
 	}
-	if a.fakeAgentSandboxEnabledForServer(sid) && len(a.modelsForEngine(sid, agentproto.EngineFake)) == 0 {
+	if a.settingsCtrl().FakeAgentSandboxEnabledForServer(sid) && len(a.settingsCtrl().ModelsForEngine(sid, agentproto.EngineFake)) == 0 {
 		a.refreshFakeProviderStatusForServerAsync(sid)
 	}
 	if sid != localServerID {
@@ -133,11 +133,11 @@ func (a *app) ensureModelCatalogForScopeAsync(serverID, scope string) {
 			a.refreshAntigravityStatusForServerAsync(sid)
 		}
 	case agentproto.EngineClaude:
-		if clSt, ok := a.claudeStatusForServer(sid); !ok || !clSt.Probed || len(clSt.Models) == 0 {
-			a.refreshClaudeStatusForServerAsync(sid, false)
+		if clSt, ok := a.settingsCtrl().ClaudeStatusForServer(sid); !ok || !clSt.Probed || len(clSt.Models) == 0 {
+			a.settingsCtrl().RefreshClaudeStatusForServerAsync(sid, false)
 		}
 	case agentproto.EngineFake:
-		if a.fakeAgentSandboxEnabledForServer(sid) && len(a.modelsForEngine(sid, agentproto.EngineFake)) == 0 {
+		if a.settingsCtrl().FakeAgentSandboxEnabledForServer(sid) && len(a.settingsCtrl().ModelsForEngine(sid, agentproto.EngineFake)) == 0 {
 			a.refreshFakeProviderStatusForServerAsync(sid)
 		}
 	default:
@@ -213,11 +213,11 @@ func (a *app) refreshCodexStatusForServerAsync(serverID string) {
 	}
 	alreadyHasModels := false
 	if sid == localServerID {
-		if a.agent.providerStat.daemonLoading {
+		if a.agent.providerStat.DaemonLoading {
 			return
 		}
-		alreadyHasModels = len(a.agent.providerStat.daemon.Models) > 0
-		a.agent.providerStat.daemonLoading = true
+		alreadyHasModels = len(a.agent.providerStat.Daemon.Models) > 0
+		a.agent.providerStat.DaemonLoading = true
 	} else {
 		a.gw.Mu.Lock()
 		cur := a.gw.Nodes[sid]
@@ -255,9 +255,9 @@ func (a *app) refreshCodexStatusForServerAsync(serverID string) {
 						return
 					}
 					if sid == localServerID {
-						if len(a.agent.providerStat.daemon.Models) == 0 {
-							a.agent.providerStat.daemon = snap
-							a.agent.providerStat.daemonLoaded = true
+						if len(a.agent.providerStat.Daemon.Models) == 0 {
+							a.agent.providerStat.Daemon = snap
+							a.agent.providerStat.DaemonLoaded = true
 						}
 					} else {
 						a.gw.Mu.Lock()
@@ -297,9 +297,9 @@ func (a *app) refreshCodexStatusForServerAsync(serverID string) {
 				return
 			}
 			if sid == localServerID {
-				a.agent.providerStat.daemonLoading = false
+				a.agent.providerStat.DaemonLoading = false
 				if err != nil {
-					a.agent.providerStat.daemonErr = err.Error()
+					a.agent.providerStat.DaemonErr = err.Error()
 				} else {
 					a.applyCodexStatus(sid, st)
 				}

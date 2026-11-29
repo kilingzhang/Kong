@@ -7,8 +7,11 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/client/agentchat"
+	"kong/internal/client/gateway"
 	"kong/internal/client/prefs"
 	"kong/internal/kongproto"
+	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -20,13 +23,13 @@ type fakeHost struct {
 	paneStyle     int
 	motion        int
 	motionSeg     int
+	sidebarWidth  float32
 	desktop       bool
 	touch         bool
 	viewport      kit.ViewportProfile
 	backOffset    ui.Point
 	errorText     string
 	targetID      string
-	numTargets    int
 	remoteHosts   bool
 	localConn     bool
 	controlOK     bool
@@ -39,7 +42,6 @@ type fakeHost struct {
 	notifPerm     string
 	notifProblem  string
 	notifErr      error
-	resetCalled   int
 	appIconCalled int
 	openedSession string
 	deletedIDs    []string
@@ -55,25 +57,45 @@ type fakeHost struct {
 	upsertedProf  []agentproto.ExecutionProfile
 	schedTasks    map[string]ScheduledTasksServerSnapshot
 	kongCLI       map[string]KongCLIStatusSnapshot
-	binSnaps      map[string]CLIRuntimeBinarySnapshot
-	accountHints  CLIRuntimeAccountHints
 	extSnap       ExtensionCatalogSnapshot
+	serverRT      gateway.ServerRuntime
+	providerStat  agentchat.ProviderStatusState
+	claude        agentproto.ClaudeStatus
+	codexBin      agentchat.CodexBinUIState
+	agyBinary     agentproto.ProviderBinaryState
+	agyBin        agentchat.AgyBinUIState
+	extBin        gateway.ExtCLIBinState
 	toasts        []string
 	openedURLs    []string
 }
 
 func newFakeHost() *fakeHost {
 	return &fakeHost{
-		prefs:      prefs.Default(),
-		material:   1,
-		density:    0,
-		paneStyle:  1,
-		desktop:    true,
-		targetID:   kit.LocalServerID,
-		numTargets: 1,
-		controlOK:  true,
-		viewport:   kit.ViewportProfile{WindowW: 900, WindowH: 640, UsableW: 900},
-		wtSettings: agentproto.DefaultWorktreeSettings(),
+		prefs:        prefs.Default(),
+		material:     1,
+		density:      0,
+		paneStyle:    1,
+		sidebarWidth: kit.Metrics(false).SidebarWidth,
+		desktop:      true,
+		targetID:     kit.LocalServerID,
+		controlOK:    true,
+		viewport:     kit.ViewportProfile{WindowW: 900, WindowH: 640, UsableW: 900},
+		wtSettings:   agentproto.DefaultWorktreeSettings(),
+		extBin:       gateway.NewExtCLIBinState(),
+	}
+}
+
+func (f *fakeHost) GWMgr() *gateway.Manager { return nil }
+func (f *fakeHost) ProviderRuntime() ProviderRuntime {
+	return ProviderRuntime{
+		Server:       &f.serverRT,
+		ProviderStat: &f.providerStat,
+		Claude:       &f.claude,
+		CodexBin:     &f.codexBin,
+		AgyBinary:    &f.agyBinary,
+		AgyBin:       &f.agyBin,
+		ExtBin:       &f.extBin,
+		SidebarWidth: &f.sidebarWidth,
 	}
 }
 
@@ -104,6 +126,13 @@ func (f *fakeHost) EffectiveLocale(_ *ui.Context) string {
 	}
 	return "en"
 }
+func (f *fakeHost) Msg() locales.Messages {
+	loc := f.prefs.Interface.Language
+	if loc == "" {
+		loc = "en"
+	}
+	return locales.In(loc)
+}
 func (f *fakeHost) Tx(c *ui.Context) locales.Messages {
 	return locales.In(f.EffectiveLocale(c))
 }
@@ -112,10 +141,11 @@ func (f *fakeHost) ApplyTheme(c *ui.Context) (*ui.Theme, kit.Palette, kit.UIMetr
 	t := c.Theme()
 	return t, kit.Colors(t.Dark), kit.Metrics(f.density == 1)
 }
-func (f *fakeHost) RegisterShortcuts(_ *ui.Context)                        {}
-func (f *fakeHost) ShortcutSettingsDidNavigate()                           {}
-func (f *fakeHost) CancelShortcutRecording()                               {}
-func (f *fakeHost) ShortcutConfigurationMenu(_ *ui.Context)                {}
+func (f *fakeHost) RegisterShortcuts(_ *ui.Context)         {}
+func (f *fakeHost) ShortcutSettingsDidNavigate()            {}
+func (f *fakeHost) CancelShortcutRecording()                {}
+func (f *fakeHost) SyncShortcutsMenu()                      {}
+func (f *fakeHost) ShortcutConfigurationMenu(_ *ui.Context) {}
 func (f *fakeHost) ConfigureAdaptiveDialog(_ *ui.Context, _, _ ui.Element, _ float32) (bool, float32) {
 	return false, 0
 }
@@ -124,14 +154,16 @@ func (f *fakeHost) StyleAdaptiveDialogPanel(_ *ui.Context, _ ui.Element, _ Adapt
 func (f *fakeHost) BindAdaptiveSheetGesture(_ *ui.Context, _, _ ui.Element, _ AdaptiveSheetGestureOpts) bool {
 	return false
 }
-func (f *fakeHost) InvalidateAllWindows()                                           {}
-func (f *fakeHost) InvalidateSettingsWindow()                                       {}
-func (f *fakeHost) RefreshMain()                                                    {}
-func (f *fakeHost) MarkVisibleActiveSessionRead()                                   {}
-func (f *fakeHost) CloseSettingsWindow()                                            {}
-func (f *fakeHost) ShowMainWindow()                                                 {}
-func (f *fakeHost) BindActivePaneToSession(_ string)                                {}
-func (f *fakeHost) BackOffset() *ui.Point                                           { return &f.backOffset }
+func (f *fakeHost) InvalidateAllWindows()            {}
+func (f *fakeHost) InvalidateSettingsWindow()        {}
+func (f *fakeHost) PostHubUIUpdate(fn func())        { fn() }
+func (f *fakeHost) RefreshMain()                     {}
+func (f *fakeHost) MarkVisibleActiveSessionRead()    {}
+func (f *fakeHost) OpenSettings()                    {}
+func (f *fakeHost) CloseSettingsWindow()             {}
+func (f *fakeHost) ShowMainWindow()                  {}
+func (f *fakeHost) BindActivePaneToSession(_ string) {}
+func (f *fakeHost) BackOffset() *ui.Point            { return &f.backOffset }
 func (f *fakeHost) QueueToast(kind, title, body string) {
 	f.toasts = append(f.toasts, kind+":"+title+":"+body)
 }
@@ -139,33 +171,40 @@ func (f *fakeHost) OpenExternalURL(url string) { f.openedURLs = append(f.openedU
 func (f *fakeHost) RenderSettingsOverlaysExtra(_ *ui.Context, _ kit.Palette, _ bool) {}
 func (f *fakeHost) RenderStandaloneChromeOverlays(_ *ui.Context, _ *ui.Theme, _ kit.Palette) {
 }
-func (f *fakeHost) SettingsErrorText(_ locales.Messages) string                    { return f.errorText }
-func (f *fakeHost) ClearSettingsError()                                            { f.errorText = "" }
-func (f *fakeHost) EffectiveSettingsTarget() string                                { return f.targetID }
-func (f *fakeHost) SettingsPreviewServerID() string                                { return f.targetID }
-func (f *fakeHost) SettingsTargetLabel(_ locales.Messages, serverID string) string { return serverID }
-func (f *fakeHost) RefreshActiveSettingsTargetData(_ bool)                         {}
-func (f *fakeHost) RenderSettingsTargetHeaderPill(_ *ui.Context, _ kit.Palette, _ locales.Messages) {
+func (f *fakeHost) SettingsErrorText(_ locales.Messages) string         { return f.errorText }
+func (f *fakeHost) ClearSettingsError()                                 { f.errorText = "" }
+func (f *fakeHost) HasRemoteHosts() bool                                { return f.remoteHosts }
+func (f *fakeHost) HasIngressGatewayTarget() bool                       { return false }
+func (f *fakeHost) LocalServerConnStatus() (bool, bool)                 { return f.localConn, false }
+func (f *fakeHost) RemoteConnStatus(_ string) (bool, bool, bool)        { return false, false, false }
+func (f *fakeHost) CategoryScrollState(_ string) *ui.ScrollState        { return &f.detailScroll }
+func (f *fakeHost) TargetSupportsResourceProtection(_ string) bool      { return f.resourceProt }
+func (f *fakeHost) TargetSupportsCreationMode(_ string) bool            { return f.creationOK }
+func (f *fakeHost) RenderDevicesCategory(_ *ui.Context, _ kit.Palette, _ ui.Color) {}
+func (f *fakeHost) DiscoverRemoteHostsAsync()                           {}
+func (f *fakeHost) EnsureRemoteHostStatus(_ bool)                       {}
+func (f *fakeHost) NotePairedClientConnected(_, _ string)               {}
+func (f *fakeHost) OpenDeviceConfirmModal(_, _, _ string, _ func())     {}
+func (f *fakeHost) ShowDevicePairingModal(_ string, _ kongproto.PairingInfo, _ *ui.Bitmap) {}
+func (f *fakeHost) ApplyServerMeshProfileLive(_ kongproto.MeshProfile)  {}
+func (f *fakeHost) RefreshLocalExtensionCatalogAsync()                  {}
+func (f *fakeHost) LocalExtensionCatalogSnapshot() ExtensionCatalogSnapshot {
+	return f.extSnap
 }
-func (f *fakeHost) RenderSettingsTargetBanner(_ *ui.Context, _ kit.Palette, _ ui.Color, _ locales.Messages) {
+func (f *fakeHost) RunLocalExtensionAction(_, _ string, _ time.Duration, _ string, _ any) {}
+func (f *fakeHost) RunLocalExtensionDoctor(_ string)                                      {}
+func (f *fakeHost) ApplyLocalExtensionSnapshot(_ []kongrpc.ExtensionStatusInfo, _ []kongrpc.OfficialCatalogEntry) {
 }
-func (f *fakeHost) HasRemoteHosts() bool                                  { return f.remoteHosts }
-func (f *fakeHost) HasIngressGatewayTarget() bool                         { return false }
-func (f *fakeHost) LocalServerConnStatus() (bool, bool)                   { return f.localConn, false }
-func (f *fakeHost) RemoteConnStatus(_ string) (bool, bool, bool)          { return false, false, false }
-func (f *fakeHost) AutoCheckCLIRuntimesForServerAsync(_ string)           {}
-func (f *fakeHost) CategoryScrollState(_ string) *ui.ScrollState          { return &f.detailScroll }
-func (f *fakeHost) TargetSupportsResourceProtection(_ string) bool        { return f.resourceProt }
-func (f *fakeHost) TargetSupportsCreationMode(_ string) bool              { return f.creationOK }
-func (f *fakeHost) NumDeviceTargets(_ locales.Messages) int               { return f.numTargets }
-func (f *fakeHost) RenderDevicesCategory(_ *ui.Context, _ kit.Palette, _ ui.Color)        {}
-func (f *fakeHost) RenderCreationSettings(_ *ui.Context, _ kit.Palette, _ ui.Color)       {}
-func (f *fakeHost) RenderCreationWorkshopSubpage(_ *ui.Context, _ kit.Palette, _ ui.Color) {}
+func (f *fakeHost) SetLocalExtensionDoctorResult(_ string, _ bool, _ []kongrpc.PluginDoctorCheck) {}
+func (f *fakeHost) ReloadExtensionPreviews(_, _ string)                                           {}
+func (f *fakeHost) InvalidateAgentSkillsForServer(_ string)                                       {}
+func (f *fakeHost) RenderCreationSettings(_ *ui.Context, _ kit.Palette, _ ui.Color)               {}
+func (f *fakeHost) RenderCreationWorkshopSubpage(_ *ui.Context, _ kit.Palette, _ ui.Color)        {}
 func (f *fakeHost) RenderSystemDebugAdvancedSection(_ *ui.Context, _ kit.Palette, _ ui.Color) {
 }
-func (f *fakeHost) RenderPendingCrashBanner(_ *ui.Context, _ kit.Palette)             {}
-func (f *fakeHost) RenderLogsSummaryRows(_ *ui.Context, _ kit.Palette)                {}
-func (f *fakeHost) RenderUpdatesSubpage(_ *ui.Context, _ kit.Palette, _ ui.Color)     {}
+func (f *fakeHost) RenderPendingCrashBanner(_ *ui.Context, _ kit.Palette) {}
+func (f *fakeHost) RenderLogsSummaryRows(_ *ui.Context, _ kit.Palette)    {}
+func (f *fakeHost) RenderUpdatesSubpage(_ *ui.Context, _ kit.Palette, _ ui.Color) {}
 func (f *fakeHost) RenderUpdatesSettingsCard(_ *ui.Context, _ kit.Palette, _ ui.Color, _ bool) {
 }
 func (f *fakeHost) UpdateStatusDetail(_ locales.Messages) string { return "Up to date" }
@@ -175,12 +214,6 @@ func (f *fakeHost) UpdateAutomationOptions(_ locales.Messages) []kit.SelectOptio
 	return nil
 }
 func (f *fakeHost) RenderShortcutSettings(_ *ui.Context, _ kit.Palette, _ ui.Color)          {}
-func (f *fakeHost) RenderClaudeAccountMainSection(_ *ui.Context, _ kit.Palette, _ ui.Color)  {}
-func (f *fakeHost) RenderClaudeAccountAdvancedSection(_ *ui.Context, _ kit.Palette, _ ui.Color) {
-}
-func (f *fakeHost) RenderAntigravityAccountSettingsSection(_ *ui.Context, _ kit.Palette, _ ui.Color) {
-}
-func (f *fakeHost) RefreshRemoteDeviceIntegrationsAsync(_ string, _ bool)                     {}
 func (f *fakeHost) RenderTranslationSettingsMainCard(_ *ui.Context, _ kit.Palette, _ ui.Color) {
 }
 func (f *fakeHost) RenderTranslationSettingsAdvancedCard(_ *ui.Context, _ kit.Palette, _ ui.Color) {
@@ -203,14 +236,24 @@ func (f *fakeHost) ContentMaxWidthBounds() (float64, float64, float64) {
 func (f *fakeHost) ContentWidthDisplay(_ locales.Messages) string { return "840" }
 func (f *fakeHost) HasCustomTypography() bool                     { return false }
 func (f *fakeHost) ResetTypography()                              {}
-func (f *fakeHost) ResetAllSettingsForTarget(_ string, _ time.Time) {
-	f.resetCalled++
+func (f *fakeHost) SyncRelaySelectionIfNeeded()                   {}
+func (f *fakeHost) SyncAgentExperimentalSettings()                {}
+func (f *fakeHost) SyncAgentArchivePolicySettings()               {}
+func (f *fakeHost) RefreshAgentArchivePolicyAsync()               {}
+func (f *fakeHost) RefreshAgentExperimentalStatusAsync()          {}
+func (f *fakeHost) EnsureNodeConfigLoadedAsync(_ string, _ bool)  {}
+func (f *fakeHost) PushNodeConfigAsync(_ string, _ kongproto.NodeConfig) {}
+func (f *fakeHost) CodexStatusForServer(_ string) (agentproto.DaemonStatus, bool) {
+	return agentproto.DaemonStatus{}, false
 }
-func (f *fakeHost) CodexBinaryStateForTarget(_ string) agentproto.ProviderBinaryState {
-	return agentproto.ProviderBinaryState{}
+func (f *fakeHost) CodexLoadingForServer(_ string) bool          { return false }
+func (f *fakeHost) RefreshCodexStatusForServerAsync(_ string)    {}
+func (f *fakeHost) AntigravityStatusForServer(_ string) (agentproto.AntigravityStatus, bool) {
+	return agentproto.AntigravityStatus{}, false
 }
-func (f *fakeHost) SyncAgentExperimentalSettings()  {}
-func (f *fakeHost) SyncAgentArchivePolicySettings() {}
+func (f *fakeHost) AntigravityLoadingForServer(_ string) bool                           { return false }
+func (f *fakeHost) ApplyAntigravityStatus(_ string, _ agentproto.AntigravityStatus)     {}
+func (f *fakeHost) RefreshAntigravityStatusForServerAsync(_ string)                     {}
 func (f *fakeHost) NodeConfigFor(serverID string) (kongproto.NodeConfig, bool) {
 	if f.nodeConfigs == nil {
 		return kongproto.NodeConfig{}, false
@@ -321,18 +364,6 @@ func (f *fakeHost) RenderSandboxSelect(c *ui.Context, key string, _ SandboxSelec
 	return ui.Box(c.Key(key))
 }
 func (f *fakeHost) EnsureScheduledTaskModelCatalogsAsync(_ string) {}
-func (f *fakeHost) ModelSelectOptionsForEngine(_ locales.Messages, _, _ string) []kit.SelectOption {
-	return []kit.SelectOption{{Value: "gpt-5.3-codex", Label: "GPT-5.3 Codex"}}
-}
-func (f *fakeHost) ModelOptionForEngine(_, _, _ string) (agentproto.ModelOption, bool) {
-	return agentproto.ModelOption{}, false
-}
-func (f *fakeHost) EffortSelectOptionsForEngine(_ locales.Messages, _, _, _ string) []kit.SelectOption {
-	return []kit.SelectOption{{Value: "medium", Label: "Medium"}, {Value: "high", Label: "High"}}
-}
-func (f *fakeHost) DefaultEffortForEngineModel(_, _, _ string) string  { return "medium" }
-func (f *fakeHost) ModelSupportsFastForEngine(_, _, _ string) bool     { return true }
-func (f *fakeHost) ProviderSupportsPromptUltrathink(_, _ string) bool { return false }
 func (f *fakeHost) ExecutionProfilesRaw(_ string) ([]agentproto.ExecutionProfile, bool) {
 	return f.profiles, len(f.profiles) == 0
 }
@@ -346,9 +377,6 @@ func (f *fakeHost) UpsertProfileAsync(_ string, prof agentproto.ExecutionProfile
 	if onDone != nil {
 		onDone(prof, nil)
 	}
-}
-func (f *fakeHost) StoreRemoteProfiles(_ string, list []agentproto.ExecutionProfile) {
-	f.profiles = list
 }
 func (f *fakeHost) ScheduledTasksSnapshot(serverID string) ScheduledTasksServerSnapshot {
 	if f.schedTasks == nil {
@@ -420,34 +448,9 @@ func (f *fakeHost) KongCLIStatusForServer(serverID string) KongCLIStatusSnapshot
 	}
 	return KongCLIStatusSnapshot{}
 }
-func (f *fakeHost) RefreshKongCLIStatusAsync(_ string, _ bool) {}
-func (f *fakeHost) RunKongCLIRPC(_, _ string)                 {}
-func (f *fakeHost) CLIRuntimeBinarySnapshotForServer(_, driver string) CLIRuntimeBinarySnapshot {
-	if f.binSnaps != nil {
-		if snap, ok := f.binSnaps[driver]; ok {
-			return snap
-		}
-	}
-	return CLIRuntimeBinarySnapshot{
-		State: agentproto.ProviderBinaryState{Driver: driver, Phase: agentproto.BinaryPhaseIdle},
-	}
-}
-func (f *fakeHost) CLIRuntimeAccountHintsForServer(_ locales.Messages, _ string) CLIRuntimeAccountHints {
-	return f.accountHints
-}
-func (f *fakeHost) CLIRuntimeUpdatePolicyForServer(_ string) (string, float64) {
-	return f.prefs.Integrations.RuntimeUpdatePolicy, f.prefs.Integrations.RuntimeCheckIntervalHours
-}
-func (f *fakeHost) ConfigureRuntimeUpdatePolicyForTargets(policy string, intervalHours float64) {
-	f.prefs.Integrations.RuntimeUpdatePolicy = policy
-	f.prefs.Integrations.RuntimeCheckIntervalHours = intervalHours
-}
-func (f *fakeHost) RunTargetBinaryRPC(_, _ string, _ any, _ time.Duration) {}
-func (f *fakeHost) ExtensionCatalogSnapshot() ExtensionCatalogSnapshot     { return f.extSnap }
-func (f *fakeHost) RunTargetExtensionAction(_, _ string, _ time.Duration, _ string, _ any) {
-}
-func (f *fakeHost) RunTargetExtensionDoctor(_, _ string)    {}
-func (f *fakeHost) ConfigureTargetExtensionSetting(_, _, _ string) {}
+func (f *fakeHost) RefreshKongCLIStatusAsync(_ string, _ bool)      {}
+func (f *fakeHost) RunKongCLIRPC(_, _ string)                       {}
+func (f *fakeHost) ConfigureTargetExtensionSetting(_, _, _ string)  {}
 func (f *fakeHost) NotificationPermission() (string, string, error) {
 	return f.notifPerm, f.notifProblem, f.notifErr
 }
@@ -458,7 +461,7 @@ func (f *fakeHost) PreviewNotificationSound(_ *ui.Context, _ *prefs.Notification
 func (f *fakeHost) SetNotificationPositionPreview(_ int, _, _ string)               {}
 func (f *fakeHost) RenderNotificationStatusGlyph(_ *ui.Context, _ kit.Palette, _ string) {
 }
-func (f *fakeHost) EnsureArchivedSessionsLoadedAsync(_ string)                      {}
+func (f *fakeHost) EnsureArchivedSessionsLoadedAsync(_ string) {}
 func (f *fakeHost) ArchivedSessionsIndex() (uint64, []agentproto.Session, int) {
 	return 1, f.archived, len(f.projects)
 }
@@ -481,8 +484,8 @@ func (f *fakeHost) FindSessionAny(sessionID string) (agentproto.Session, bool) {
 func (f *fakeHost) ProjectDisplayName(_ locales.Messages, proj agentproto.Project) string {
 	return proj.Name
 }
-func (f *fakeHost) ServerLabel(serverID string) string                    { return serverID }
-func (f *fakeHost) SessionCopyID(sess agentproto.Session) string          { return sess.ID }
+func (f *fakeHost) ServerLabel(serverID string) string           { return serverID }
+func (f *fakeHost) SessionCopyID(sess agentproto.Session) string { return sess.ID }
 func (f *fakeHost) AttachContextMenuLazy(_ *ui.Context, _ kit.Palette, _ ui.Element, _, _ string, _ func() []ContextActionItem) {
 }
 func (f *fakeHost) RenderProjectMonogram(_ *ui.Context, _ ProjectMonogramOpts) {}
@@ -505,8 +508,8 @@ func (f *fakeHost) ProviderListExternalThreads(_, _ string, _ func([]agentproto.
 func (f *fakeHost) IsSyncExternalThreadsActive(_ string) bool                { return false }
 func (f *fakeHost) ProviderSyncExternalThreads(_, _ string, _ []string, _ func(int, error)) {
 }
-func (f *fakeHost) GatewayKey() any                                          { return "gw" }
-func (f *fakeHost) RunServerMain(fn func())                                  { fn() }
+func (f *fakeHost) GatewayKey() any         { return "gw" }
+func (f *fakeHost) RunServerMain(fn func()) { fn() }
 func (f *fakeHost) CallResourceProtection(_ context.Context, _, _ string, _, _ any) error {
 	return nil
 }

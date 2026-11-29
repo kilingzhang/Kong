@@ -27,8 +27,8 @@ func newComposerDraftPersistTestApp(t *testing.T, svc *agentsvc.Service, prefsPa
 	a.motion = int(kit.MotionOff)
 	a.prefs.Interface.Language = "en"
 	a.setTestAgentService(svc)
-	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentproto.DaemonStatus{
+	a.agent.providerStat.DaemonLoaded = true
+	a.agent.providerStat.Daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/usr/local/bin/codex",
 		Models: []agentproto.ModelOption{

@@ -16,18 +16,18 @@ func (a *app) applyAntigravityStatus(serverID string, st agentproto.AntigravityS
 	sid := normalizeServerID(serverID)
 	now := time.Now()
 	if a != nil {
-		a.agent.providerStat.catalog.ApplyStatusSnapshot(sid, agentproto.BuildAntigravityProviderStatusSnapshot(st))
+		a.agent.providerStat.Catalog.ApplyStatusSnapshot(sid, agentproto.BuildAntigravityProviderStatusSnapshot(st))
 	}
 	if sid == localServerID {
-		a.agent.providerStat.antigravity = st
-		a.agent.providerStat.antigravityLoaded = true
-		a.agent.providerStat.antigravityLoading = false
-		a.agent.providerStat.antigravityUpdatedAt = now
-		a.agent.providerStat.antigravityErr = ""
+		a.agent.providerStat.Antigravity = st
+		a.agent.providerStat.AntigravityLoaded = true
+		a.agent.providerStat.AntigravityLoading = false
+		a.agent.providerStat.AntigravityUpdatedAt = now
+		a.agent.providerStat.AntigravityErr = ""
 		if st.AuthState.Phase != agentproto.AntigravityAuthPhaseWaiting && st.AuthState.Phase != agentproto.AntigravityAuthPhaseVerifying {
-			a.agent.providerStat.antigravityCallbackIn = ""
-			a.agent.providerStat.agySettings.callbackURL = ""
-			a.agent.providerStat.antigravityAutoOpened = ""
+			a.agent.providerStat.AntigravityCallbackIn = ""
+			a.agent.providerStat.AgySettings.CallbackURL = ""
+			a.agent.providerStat.AntigravityAutoOpened = ""
 		}
 		return
 	}
@@ -40,8 +40,8 @@ func (a *app) applyAntigravityStatus(serverID string, st agentproto.AntigravityS
 	}
 	a.gw.Mu.Unlock()
 	if st.AuthState.Phase != agentproto.AntigravityAuthPhaseWaiting && st.AuthState.Phase != agentproto.AntigravityAuthPhaseVerifying {
-		if r := a.remoteDeviceSettings(sid); r != nil {
-			r.agyForm.callbackURL = ""
+		if r := a.settingsCtrl().RemoteDeviceSettings(sid); r != nil {
+			r.AgyForm.CallbackURL = ""
 		}
 	}
 }
@@ -49,7 +49,7 @@ func (a *app) applyAntigravityStatus(serverID string, st agentproto.AntigravityS
 func (a *app) antigravityStatusForServer(serverID string) (agentproto.AntigravityStatus, bool) {
 	sid := normalizeServerID(serverID)
 	if sid == localServerID {
-		return a.agent.providerStat.antigravity, a.agent.providerStat.antigravityLoaded
+		return a.agent.providerStat.Antigravity, a.agent.providerStat.AntigravityLoaded
 	}
 	a.gw.Mu.RLock()
 	defer a.gw.Mu.RUnlock()
@@ -62,7 +62,7 @@ func (a *app) antigravityStatusForServer(serverID string) (agentproto.Antigravit
 func (a *app) antigravityLoadingForServer(serverID string) bool {
 	sid := normalizeServerID(serverID)
 	if sid == localServerID {
-		return a.agent.providerStat.antigravityLoading
+		return a.agent.providerStat.AntigravityLoading
 	}
 	a.gw.Mu.RLock()
 	defer a.gw.Mu.RUnlock()
@@ -76,7 +76,7 @@ func (a *app) antigravityStatusStaleForServer(serverID string, maxAge time.Durat
 	sid := normalizeServerID(serverID)
 	var updatedAt time.Time
 	if sid == localServerID {
-		updatedAt = a.agent.providerStat.antigravityUpdatedAt
+		updatedAt = a.agent.providerStat.AntigravityUpdatedAt
 	} else {
 		a.gw.Mu.RLock()
 		if cur := a.gw.Nodes[sid]; cur != nil {
@@ -97,10 +97,10 @@ func (a *app) refreshAntigravityStatusForServerAsync(serverID string) {
 		return
 	}
 	if sid == localServerID {
-		if a.agent.providerStat.antigravityLoading {
+		if a.agent.providerStat.AntigravityLoading {
 			return
 		}
-		a.agent.providerStat.antigravityLoading = true
+		a.agent.providerStat.AntigravityLoading = true
 	} else {
 		a.gw.Mu.Lock()
 		cur := a.gw.Nodes[sid]
@@ -136,9 +136,9 @@ func (a *app) refreshAntigravityStatusForServerAsync(serverID string) {
 		if shouldAutoDiscover {
 			alreadyTried := false
 			if sid == localServerID {
-				alreadyTried = a.agent.providerStat.antigravityAutoRefreshed
+				alreadyTried = a.agent.providerStat.AntigravityAutoRefreshed
 				if !alreadyTried {
-					a.agent.providerStat.antigravityAutoRefreshed = true
+					a.agent.providerStat.AntigravityAutoRefreshed = true
 				}
 			} else {
 				a.gw.Mu.Lock()
@@ -159,9 +159,9 @@ func (a *app) refreshAntigravityStatusForServerAsync(serverID string) {
 						return
 					}
 					if sid == localServerID {
-						if len(a.agent.providerStat.antigravity.Models) == 0 {
-							a.agent.providerStat.antigravity = initialSnap
-							a.agent.providerStat.antigravityLoaded = true
+						if len(a.agent.providerStat.Antigravity.Models) == 0 {
+							a.agent.providerStat.Antigravity = initialSnap
+							a.agent.providerStat.AntigravityLoaded = true
 						}
 					} else {
 						a.gw.Mu.Lock()
@@ -208,12 +208,12 @@ func (a *app) refreshAntigravityStatusForServerAsync(serverID string) {
 				return
 			}
 			if sid == localServerID {
-				a.agent.providerStat.antigravityLoading = false
+				a.agent.providerStat.AntigravityLoading = false
 				if resetAutoRefresh {
-					a.agent.providerStat.antigravityAutoRefreshed = false
+					a.agent.providerStat.AntigravityAutoRefreshed = false
 				}
 				if err != nil {
-					a.agent.providerStat.antigravityErr = err.Error()
+					a.agent.providerStat.AntigravityErr = err.Error()
 				} else {
 					a.applyAntigravityStatus(sid, st)
 				}

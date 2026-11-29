@@ -19,7 +19,7 @@ func TestAgentModelPickerStarStaysClearOfScrollbar(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
-	a.agent.providerStat.daemonLoaded = true
+	a.agent.providerStat.DaemonLoaded = true
 	models := make([]agentproto.ModelOption, 0, 12)
 	for i := 1; i <= 12; i++ {
 		models = append(models, agentproto.ModelOption{
@@ -30,7 +30,7 @@ func TestAgentModelPickerStarStaysClearOfScrollbar(t *testing.T) {
 			SupportedEfforts:       []string{"low", "medium", "high"},
 		})
 	}
-	a.agent.providerStat.daemon = agentproto.DaemonStatus{
+	a.agent.providerStat.Daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/usr/local/bin/codex",
 		Models:    models,
@@ -189,7 +189,7 @@ func TestMobileModelPickerNoKeyboardTrapAndSearchMode(t *testing.T) {
 			SupportedEfforts:       []string{"low", "medium", "high", "xhigh"},
 		})
 	}
-	a.agent.providerStat.daemon.Models = codexModels
+	a.agent.providerStat.Daemon.Models = codexModels
 	a.applyAntigravityStatus(localServerID, agentproto.AntigravityStatus{
 		Installed: true,
 		Account:   agentproto.AccountStatus{SignedIn: true, AccountLabel: "dev@example.com"},

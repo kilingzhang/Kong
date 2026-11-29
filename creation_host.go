@@ -471,7 +471,7 @@ func (h *scheduledTasksHost) CallServerNode(ctx context.Context, sid, method str
 func (h *scheduledTasksHost) PostUIUpdate(fn func()) { h.a.postHubUIUpdate(fn) }
 func (h *scheduledTasksHost) InvalidateAllWindows()  { h.a.invalidateAllWindows() }
 func (h *scheduledTasksHost) OpenScheduledTasksSettingsUI(sid string, editTask *agentproto.ScheduledTask) {
-	h.a.selectSettingsTargetDevice(sid)
+	h.a.settingsCtrl().SelectSettingsTargetDevice(sid)
 	h.a.settings.Navigate(settingsui.CategoryIndex("scheduled_tasks"))
 	h.a.settings.Nav.ShowCategories = false
 	h.a.openSettings()
@@ -488,8 +488,8 @@ func (h *scheduledTasksHost) EnsureModelCatalogsAsync(sid string) {
 	if agySt, ok := h.a.antigravityStatusForServer(sid); !ok || !agySt.Account.SignedIn || len(agySt.Models) == 0 {
 		h.a.refreshAntigravityStatusForServerAsync(sid)
 	}
-	if clSt, ok := h.a.claudeStatusForServer(sid); !ok || !clSt.Probed || len(clSt.Models) == 0 {
-		h.a.refreshClaudeStatusForServerAsync(sid, false)
+	if clSt, ok := h.a.settingsCtrl().ClaudeStatusForServer(sid); !ok || !clSt.Probed || len(clSt.Models) == 0 {
+		h.a.settingsCtrl().RefreshClaudeStatusForServerAsync(sid, false)
 	}
 	if sid != localServerID {
 		h.a.gwMgr().RefreshExternalCLIBinariesForServerAsync(sid)

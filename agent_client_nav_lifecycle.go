@@ -765,7 +765,7 @@ func (a *app) agentInterruptTurn(sessionID string) {
 	var remoteBgDriver string
 	if sid != localServerID && rawSessionID != "" {
 		if sess, ok := a.agentFindSession(sessionID); ok && sess.BackgroundTaskCount > 0 &&
-			a.providerCapabilitiesForServer(sid, sess.EffectiveEngine()).SupportsStopTask {
+			a.settingsCtrl().ProviderCapabilitiesForServer(sid, sess.EffectiveEngine()).SupportsStopTask {
 			if sv := a.agent.sessions[sessionID]; sv == nil || sv.ActiveTurnID == "" {
 				remoteBgTaskIDs = claudeSettledBgTaskStopIDs(sv)
 				remoteBgDriver = strings.TrimSpace(sess.EffectiveEngine())

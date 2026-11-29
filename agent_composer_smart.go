@@ -184,13 +184,13 @@ func (a *app) agentCycleSandboxMode(tx locales.Messages, serverID, engine, cwd, 
 }
 
 func (a *app) agentCycleReasoningEffortForEngine(tx locales.Messages, serverID, engine, effModel, currentEffort string) string {
-	opts := a.effortSelectOptionsForEngine(tx, serverID, engine, effModel)
+	opts := a.settingsCtrl().EffortSelectOptionsForEngine(tx, serverID, engine, effModel)
 	if len(opts) == 0 {
 		return currentEffort
 	}
 	cur := strings.TrimSpace(currentEffort)
 	if cur == "" {
-		cur = a.defaultEffortForEngineModel(serverID, engine, effModel)
+		cur = a.settingsCtrl().DefaultEffortForEngineModel(serverID, engine, effModel)
 	}
 	for i, opt := range opts {
 		if opt.Value == cur {
@@ -363,7 +363,7 @@ func (a *app) acceptAgentComposerPopupItem(c *ui.Context, args agentComposerTrig
 			pv.compFocus.composerHandle.Focus(c)
 		case agentSlashCompact:
 			pv.triggerUI.pendingTextReplace = &agentPendingReplace{Start: 0, End: math.MaxInt, Text: ""}
-			if blk.SessionID != "" && a.agentSupportsManualCompactionForServer(slashSID, effEngine) {
+			if blk.SessionID != "" && a.settingsCtrl().SupportsManualCompactionForServer(slashSID, effEngine) {
 				a.agentCompactSession(blk.SessionID)
 			}
 		case agentSlashNew:
@@ -383,7 +383,7 @@ func (a *app) acceptAgentComposerPopupItem(c *ui.Context, args agentComposerTrig
 			a.agentRememberComposerSelection(blk, pv)
 		case agentSlashFast:
 			pv.triggerUI.pendingTextReplace = &agentPendingReplace{Start: 0, End: math.MaxInt, Text: ""}
-			if a.modelSupportsFastForEngine(slashSID, effEngine, effModel) {
+			if a.settingsCtrl().ModelSupportsFastForEngine(slashSID, effEngine, effModel) {
 				a.agentSetPaneFastMode(pv, !a.agentPaneFastMode(pv))
 			}
 		case agentSlashClear:
@@ -393,7 +393,7 @@ func (a *app) acceptAgentComposerPopupItem(c *ui.Context, args agentComposerTrig
 			a.clearPersistedComposerDraftForPane(blk, pv)
 		case agentSlashReview:
 			pv.triggerUI.pendingTextReplace = &agentPendingReplace{Start: 0, End: math.MaxInt, Text: ""}
-			if blk != nil && blk.SessionID != "" && a.agentSupportsNativeReviewForServer(slashSID, effEngine) {
+			if blk != nil && blk.SessionID != "" && a.settingsCtrl().SupportsNativeReviewForServer(slashSID, effEngine) {
 				a.agentOpenReviewPopover(pv, c.Now())
 			}
 		case agentSlashFork:
@@ -696,7 +696,7 @@ func (a *app) agentDraftUnsupportedModalityForEngine(serverID, engine string, pv
 	if a == nil || pv == nil {
 		return ""
 	}
-	modalities := a.modelModalitiesForEngine(serverID, engine, modelID)
+	modalities := a.settingsCtrl().ModelModalitiesForEngine(serverID, engine, modelID)
 	if len(modalities) == 0 {
 		return ""
 	}
@@ -735,7 +735,7 @@ func (a *app) agentFindBestModelWithModalityForEngine(serverID, engine, currentM
 	if a == nil {
 		return agentproto.ModelOption{}, false
 	}
-	models := a.modelsForEngine(serverID, engine)
+	models := a.settingsCtrl().ModelsForEngine(serverID, engine)
 	if len(models) == 0 {
 		return agentproto.ModelOption{}, false
 	}

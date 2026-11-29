@@ -19,7 +19,7 @@ const (
 func (s *Controller) extensionBundlesSummaryRows(c *ui.Context, p kit.Palette) {
 	tx := s.host.Tx(c)
 	t := c.Theme()
-	snap := s.host.ExtensionCatalogSnapshot()
+	snap := s.extensionCatalogSnapshot()
 	findInstalled := func(id string) (kongrpc.ExtensionStatusInfo, bool) {
 		for _, ext := range snap.Installed {
 			if ext.Record.ID == id {
@@ -72,7 +72,7 @@ func (s *Controller) extensionBundlesSummaryRows(c *ui.Context, p kit.Palette) {
 						instBtn := kit.SettingsPrimaryButton(c, "ext-install-btn-"+entry.ID, p, tx.ExtPluginInstall())
 						instBtn.OnClick(func() {
 							id := entry.ID
-							s.host.RunTargetExtensionAction(id, "install", 120*time.Second, "plugin.install", kongrpc.PluginInstallInput{
+							s.runTargetExtensionAction(id, "install", 120*time.Second, "plugin.install", kongrpc.PluginInstallInput{
 								ID:        id,
 								Source:    id,
 								AutoGrant: true,
@@ -87,7 +87,7 @@ func (s *Controller) extensionBundlesSummaryRows(c *ui.Context, p kit.Palette) {
 							if enabledVal {
 								method = "plugin.enable"
 							}
-							s.host.RunTargetExtensionAction(id, method, 20*time.Second, method, map[string]string{"id": id})
+							s.runTargetExtensionAction(id, method, 20*time.Second, method, map[string]string{"id": id})
 						})
 						manageBtn := kit.SettingsButton(c, "ext-manage-btn-"+entry.ID, p, tx.AgentsManageAction())
 						manageBtn.OnClick(func() {
@@ -110,7 +110,7 @@ func (s *Controller) extensionBundlesSummaryRows(c *ui.Context, p kit.Palette) {
 func (s *Controller) artideckPluginSubpage(c *ui.Context, p kit.Palette, card ui.Color) {
 	tx := s.host.Tx(c)
 	t := c.Theme()
-	snap := s.host.ExtensionCatalogSnapshot()
+	snap := s.extensionCatalogSnapshot()
 	findInstalled := func(id string) (kongrpc.ExtensionStatusInfo, bool) {
 		for _, ext := range snap.Installed {
 			if ext.Record.ID == id {
@@ -171,7 +171,7 @@ func (s *Controller) artideckPluginSubpage(c *ui.Context, p kit.Palette, card ui
 					instBtn := kit.SettingsPrimaryButton(c, "ext-install-btn-"+entry.ID, p, tx.ExtPluginInstall())
 					instBtn.OnClick(func() {
 						id := entry.ID
-						s.host.RunTargetExtensionAction(id, "install", 120*time.Second, "plugin.install", kongrpc.PluginInstallInput{
+						s.runTargetExtensionAction(id, "install", 120*time.Second, "plugin.install", kongrpc.PluginInstallInput{
 							ID:        id,
 							Source:    id,
 							AutoGrant: true,
@@ -186,7 +186,7 @@ func (s *Controller) artideckPluginSubpage(c *ui.Context, p kit.Palette, card ui
 						if enabledVal {
 							method = "plugin.enable"
 						}
-						s.host.RunTargetExtensionAction(id, method, 20*time.Second, method, map[string]string{"id": id})
+						s.runTargetExtensionAction(id, method, 20*time.Second, method, map[string]string{"id": id})
 					})
 				}
 			})
@@ -217,7 +217,7 @@ func (s *Controller) artideckPluginSubpage(c *ui.Context, p kit.Palette, card ui
 							}
 							id := entry.ID
 							s.ConfirmExtUninstallID = ""
-							s.host.RunTargetExtensionAction(id, "uninstall", 30*time.Second, "plugin.uninstall", kongrpc.PluginUninstallInput{
+							s.runTargetExtensionAction(id, "uninstall", 30*time.Second, "plugin.uninstall", kongrpc.PluginUninstallInput{
 								ID:    id,
 								Purge: true,
 							})
@@ -308,7 +308,7 @@ func (s *Controller) artideckPluginAdvancedCard(c *ui.Context, p kit.Palette, ca
 
 				docBtn := kit.SettingsButton(c, "ext-doctor-btn-"+entry.ID, p, tx.ExtRunDiagnostics())
 				docBtn.OnClick(func() {
-					s.host.RunTargetExtensionDoctor(previewSID, entry.ID)
+					s.runTargetExtensionDoctor(previewSID, entry.ID)
 				})
 			})
 
@@ -363,7 +363,7 @@ func (s *Controller) artideckUpdateSettingsRow(c *ui.Context, p kit.Palette, ins
 		statusColor = p.Danger
 	}
 	triggerUpdate := func(action string, force bool) {
-		s.host.RunTargetExtensionAction(installed.Record.ID, action, 120*time.Second, "plugin.check_update", kongrpc.PluginCheckUpdateInput{
+		s.runTargetExtensionAction(installed.Record.ID, action, 120*time.Second, "plugin.check_update", kongrpc.PluginCheckUpdateInput{
 			ID:    installed.Record.ID,
 			Force: force,
 		})

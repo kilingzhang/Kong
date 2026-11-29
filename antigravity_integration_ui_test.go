@@ -41,8 +41,8 @@ func TestAntigravityComposerEngineSwitchAndBanners(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
-	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentproto.DaemonStatus{
+	a.agent.providerStat.DaemonLoaded = true
+	a.agent.providerStat.Daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/usr/local/bin/codex",
 		Account:   agentproto.AccountStatus{SignedIn: true},
@@ -56,8 +56,8 @@ func TestAntigravityComposerEngineSwitchAndBanners(t *testing.T) {
 			InputModalities:        []string{"text", "image"},
 		}},
 	}
-	a.agent.providerStat.antigravityLoaded = true
-	a.agent.providerStat.antigravity = agentproto.AntigravityStatus{
+	a.agent.providerStat.AntigravityLoaded = true
+	a.agent.providerStat.Antigravity = agentproto.AntigravityStatus{
 		Installed:  true,
 		BinaryPath: "/usr/local/bin/agy",
 		AuthConfig: agentproto.AntigravityAuthConfig{Method: agentproto.AntigravityAuthOAuthPersonal},
@@ -254,18 +254,18 @@ func TestAntigravityComposerEngineSwitchAndBanners(t *testing.T) {
 	pv.pickerUI.modelPickerOpen = false
 
 	// State A: Missing binary banner.
-	a.agent.providerStat.antigravity.Installed = false
-	a.agent.providerStat.antigravity.BinaryPath = ""
-	a.applyAntigravityBinaryState(agentproto.ProviderBinaryState{Driver: agentproto.EngineAntigravity, CanInstallManaged: true})
+	a.agent.providerStat.Antigravity.Installed = false
+	a.agent.providerStat.Antigravity.BinaryPath = ""
+	a.settingsCtrl().ApplyAntigravityBinaryState(agentproto.ProviderBinaryState{Driver: agentproto.EngineAntigravity, CanInstallManaged: true})
 	tt.Frame()
 	if !tt.HasText("Antigravity CLI (agy) is not installed.") || !tt.HasText("Install Antigravity") {
 		t.Fatalf("expected missing Antigravity binary banner, texts=%v", tt.Texts())
 	}
 
 	// State B: Installed but signed-out banner.
-	a.agent.providerStat.antigravity.Installed = true
-	a.agent.providerStat.antigravity.BinaryPath = "/usr/local/bin/agy"
-	a.agent.providerStat.antigravity.Account = agentproto.AccountStatus{SignedIn: false}
+	a.agent.providerStat.Antigravity.Installed = true
+	a.agent.providerStat.Antigravity.BinaryPath = "/usr/local/bin/agy"
+	a.agent.providerStat.Antigravity.Account = agentproto.AccountStatus{SignedIn: false}
 	tt.Frame()
 	if !tt.HasText("Sign in to Google Antigravity to send messages.") || !tt.HasText("Sign in") {
 		t.Fatalf("expected Antigravity sign-in banner, texts=%v", tt.Texts())
@@ -273,7 +273,7 @@ func TestAntigravityComposerEngineSwitchAndBanners(t *testing.T) {
 	maybeWriteRenderSnapshot(t, "agy-banner-signin-dark.png", tt)
 
 	// State C: Waiting for OAuth callback banner (must NOT open host browser when a.runtimeReady == false).
-	a.agent.providerStat.antigravity.AuthState = agentproto.AntigravityAuthState{
+	a.agent.providerStat.Antigravity.AuthState = agentproto.AntigravityAuthState{
 		Phase:            agentproto.AntigravityAuthPhaseWaiting,
 		FlowID:           "flow-ui-1",
 		AuthorizationURL: "https://accounts.google.com/o/oauth2/v2/auth?client_id=test&redirect_uri=http%3A%2F%2F127.0.0.1%3A43123%2Foauth-callback&state=st1",
@@ -496,12 +496,12 @@ func TestAntigravityLiveSessionTimelineAndAskCard(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(svc)
-	a.agent.providerStat.antigravityLoaded = true
-	a.agent.providerStat.antigravity = st
+	a.agent.providerStat.AntigravityLoaded = true
+	a.agent.providerStat.Antigravity = st
 
 	var qMu sync.Mutex
 	var mainQ []func()
-	a.agent.binCodex.binaryDispatchMain = func(fn func()) {
+	a.agent.binCodex.BinaryDispatchMain = func(fn func()) {
 		qMu.Lock()
 		mainQ = append(mainQ, fn)
 		qMu.Unlock()
@@ -702,7 +702,7 @@ func TestAntigravitySettingsAccountImportAndOnboarding(t *testing.T) {
 			}
 		}
 	}
-	a.agent.binCodex.binaryDispatchMain = enqueue
+	a.agent.binCodex.BinaryDispatchMain = enqueue
 
 	svc, err := agentsvc.New(agentsvc.Options{
 		StateDir:     t.TempDir(),
@@ -716,8 +716,8 @@ func TestAntigravitySettingsAccountImportAndOnboarding(t *testing.T) {
 		OnStatusChanged: func(st agentproto.AntigravityStatus) {
 			cp := st
 			enqueue(func() {
-				a.agent.providerStat.antigravityLoaded = true
-				a.agent.providerStat.antigravity = cp
+				a.agent.providerStat.AntigravityLoaded = true
+				a.agent.providerStat.Antigravity = cp
 			})
 		},
 	}))
@@ -742,14 +742,14 @@ func TestAntigravitySettingsAccountImportAndOnboarding(t *testing.T) {
 	})
 	_ = os.WriteFile(filepath.Join(extConvDir, "ui-ext-conv-1.meta"), metaRaw, 0600)
 
-	a.agent.providerStat.antigravityLoaded = true
+	a.agent.providerStat.AntigravityLoaded = true
 	if snapAgy, sErr := svc.ProviderStatus(context.Background(), agentproto.EngineAntigravity, agentproto.ProviderStatusOptions{}); sErr == nil {
 		if stAgy, ok := agentproto.DecodeProviderStatusDetail[agentproto.AntigravityStatus](snapAgy); ok {
-			a.agent.providerStat.antigravity = stAgy
+			a.agent.providerStat.Antigravity = stAgy
 		}
 	}
 	if binSt, bErr := svc.ProviderBinaryStatus(context.Background(), agentproto.EngineAntigravity); bErr == nil {
-		a.applyAntigravityBinaryState(binSt)
+		a.settingsCtrl().ApplyAntigravityBinaryState(binSt)
 	}
 
 	tt := testpreview.NewTester(t, a.settingsView, 940, 660)
@@ -780,10 +780,10 @@ func TestAntigravitySettingsAccountImportAndOnboarding(t *testing.T) {
 	}
 
 	// Switch method draft to Gemini API Key and verify API Key fields render.
-	a.agent.providerStat.agySettings.inited = true
-	a.agent.providerStat.agySettings.lastSynced = a.agent.providerStat.antigravity.AuthConfig
-	a.agent.providerStat.agySettings.authMethod = agentproto.AntigravityAuthGeminiAPIKey
-	a.agent.providerStat.agySettings.apiKeyDraft = "AIzaSySettingsKey"
+	a.agent.providerStat.AgySettings.Inited = true
+	a.agent.providerStat.AgySettings.LastSynced = a.agent.providerStat.Antigravity.AuthConfig
+	a.agent.providerStat.AgySettings.AuthMethod = agentproto.AntigravityAuthGeminiAPIKey
+	a.agent.providerStat.AgySettings.APIKeyDraft = "AIzaSySettingsKey"
 	tt.Frame()
 	if !tt.HasText("API key") || !tt.HasText("Save") {
 		t.Fatalf("expected Gemini API Key fields in Antigravity Account card, texts=%v", tt.Texts())
@@ -792,16 +792,16 @@ func TestAntigravitySettingsAccountImportAndOnboarding(t *testing.T) {
 
 	// Verify Settings -> Integrations Antigravity Account sign-in flow phases:
 	// starting -> waiting (with agy 1.5.12 http://localhost callback + Open Link / Copy Link) -> verifying -> signed-in.
-	a.agent.providerStat.antigravity.AuthConfig = agentproto.AntigravityAuthConfig{Method: agentproto.AntigravityAuthOAuthPersonal}
-	a.agent.providerStat.agySettings.inited = false
-	a.agent.providerStat.antigravity.Account = agentproto.AccountStatus{SignedIn: false}
-	a.agent.providerStat.antigravity.AuthState = agentproto.AntigravityAuthState{Phase: agentproto.AntigravityAuthPhaseStarting, FlowID: "flow-set-1"}
+	a.agent.providerStat.Antigravity.AuthConfig = agentproto.AntigravityAuthConfig{Method: agentproto.AntigravityAuthOAuthPersonal}
+	a.agent.providerStat.AgySettings.Inited = false
+	a.agent.providerStat.Antigravity.Account = agentproto.AccountStatus{SignedIn: false}
+	a.agent.providerStat.Antigravity.AuthState = agentproto.AntigravityAuthState{Phase: agentproto.AntigravityAuthPhaseStarting, FlowID: "flow-set-1"}
 	tt.Frame()
 	if !tt.HasText("Starting Antigravity sign-in…") {
 		t.Fatalf("expected starting auth status text in Settings, texts=%v", tt.Texts())
 	}
 
-	a.agent.providerStat.antigravity.AuthState = agentproto.AntigravityAuthState{
+	a.agent.providerStat.Antigravity.AuthState = agentproto.AntigravityAuthState{
 		Phase:            agentproto.AntigravityAuthPhaseWaiting,
 		FlowID:           "flow-set-1",
 		AuthorizationURL: "https://accounts.google.com/o/oauth2/auth?client_id=test&redirect_uri=http%3A%2F%2Flocalhost%3A59817%2Fauth%2Fcallback&state=st2",
@@ -813,14 +813,14 @@ func TestAntigravitySettingsAccountImportAndOnboarding(t *testing.T) {
 		}
 	}
 
-	a.agent.providerStat.antigravity.AuthState = agentproto.AntigravityAuthState{Phase: agentproto.AntigravityAuthPhaseVerifying, FlowID: "flow-set-1"}
+	a.agent.providerStat.Antigravity.AuthState = agentproto.AntigravityAuthState{Phase: agentproto.AntigravityAuthPhaseVerifying, FlowID: "flow-set-1"}
 	tt.Frame()
 	if !tt.HasText("Verifying Antigravity sign-in…") {
 		t.Fatalf("expected verifying auth status text in Settings, texts=%v", tt.Texts())
 	}
 
-	a.agent.providerStat.antigravity.AuthState = agentproto.AntigravityAuthState{Phase: agentproto.AntigravityAuthPhaseSucceeded, FlowID: "flow-set-1"}
-	a.agent.providerStat.antigravity.Account = agentproto.AccountStatus{SignedIn: true, AccountLabel: "Google AI Ultra"}
+	a.agent.providerStat.Antigravity.AuthState = agentproto.AntigravityAuthState{Phase: agentproto.AntigravityAuthPhaseSucceeded, FlowID: "flow-set-1"}
+	a.agent.providerStat.Antigravity.Account = agentproto.AccountStatus{SignedIn: true, AccountLabel: "Google AI Ultra"}
 	tt.Frame()
 	if !tt.HasText("Signed in · Google AI Ultra") {
 		t.Fatalf("expected signed-in tier label in Settings, texts=%v", tt.Texts())
@@ -881,7 +881,7 @@ func TestAntigravitySettingsAccountImportAndOnboarding(t *testing.T) {
 	maybeWriteRenderSnapshot(t, "agy-settings-import-history-dark.png", tt)
 
 	// 3. Onboarding Step 3 -> Antigravity CLI ready row.
-	a.agent.providerStat.antigravity.Account = agentproto.AccountStatus{SignedIn: true, AccountLabel: "dev@example.com"}
+	a.agent.providerStat.Antigravity.Account = agentproto.AccountStatus{SignedIn: true, AccountLabel: "dev@example.com"}
 	a.shell().StartOnboarding(false)
 	a.shell().Onboarding.Step = shellui.OnboardStepReady
 	ttMain := newTester(t, a)

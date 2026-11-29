@@ -17,7 +17,7 @@ import (
 	"kong/internal/ui/kit"
 )
 
-func seedTwoMachineSettingsApp(t *testing.T) (*app, *remoteDeviceSettingsState) {
+func seedTwoMachineSettingsApp(t *testing.T) (*app, *settingsui.RemoteDeviceSettingsState) {
 	t.Helper()
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	t.Setenv("KONG_STATE_DIR", t.TempDir())
@@ -70,8 +70,8 @@ func seedTwoMachineSettingsApp(t *testing.T) (*app, *remoteDeviceSettingsState) 
 		APIRevision: kongproto.APIRevision,
 	}
 
-	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentproto.DaemonStatus{
+	a.agent.providerStat.DaemonLoaded = true
+	a.agent.providerStat.Daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/usr/local/bin/codex-local",
 		Models: []agentproto.ModelOption{
@@ -84,7 +84,7 @@ func seedTwoMachineSettingsApp(t *testing.T) (*app, *remoteDeviceSettingsState) 
 			},
 		},
 	}
-	a.applyClaudeStatus(localServerID, agentproto.ClaudeStatus{
+	a.settingsCtrl().ApplyClaudeStatus(localServerID, agentproto.ClaudeStatus{
 		Installed:  true,
 		AuthStatus: agentproto.ClaudeAuthStatusAuthenticated,
 		Probed:     true,
@@ -98,8 +98,8 @@ func seedTwoMachineSettingsApp(t *testing.T) (*app, *remoteDeviceSettingsState) 
 			},
 		},
 	})
-	a.agent.binCodex.binaryLoaded = true
-	a.agent.binCodex.binary = agentproto.ProviderBinaryState{
+	a.agent.binCodex.BinaryLoaded = true
+	a.agent.binCodex.Binary = agentproto.ProviderBinaryState{
 		Driver:           agentproto.EngineCodex,
 		Installed:        true,
 		InstalledVersion: "0.100.0", // intentionally older than 0.165.0 to expose local footnote leak
@@ -182,12 +182,12 @@ func seedTwoMachineSettingsApp(t *testing.T) (*app, *remoteDeviceSettingsState) 
 		},
 	})
 
-	devSt := a.remoteDeviceSettings("dev-host")
-	devSt.srvConn.statusLoaded = true
-	devSt.formState.draftReady = true
-	devSt.status = kongproto.ServerStatus{Running: true, Version: "0.9.9-dev"}
-	devSt.codexAgyBins.codexBinaryLoaded = true
-	devSt.codexAgyBins.codexBinary = agentproto.ProviderBinaryState{
+	devSt := a.settingsCtrl().RemoteDeviceSettings("dev-host")
+	devSt.SrvConn.StatusLoaded = true
+	devSt.FormState.DraftReady = true
+	devSt.Status = kongproto.ServerStatus{Running: true, Version: "0.9.9-dev"}
+	devSt.CodexAgyBins.CodexBinaryLoaded = true
+	devSt.CodexAgyBins.CodexBinary = agentproto.ProviderBinaryState{
 		Driver:           agentproto.EngineCodex,
 		Installed:        true,
 		InstalledVersion: "0.200.0", // newer than 0.165.0
@@ -198,7 +198,7 @@ func seedTwoMachineSettingsApp(t *testing.T) (*app, *remoteDeviceSettingsState) 
 
 func TestSettingsScheduledTasksScopedToSelectedDevice(t *testing.T) {
 	a, devSt := seedTwoMachineSettingsApp(t)
-	a.selectSettingsTargetDevice("dev-host")
+	a.settingsCtrl().SelectSettingsTargetDevice("dev-host")
 	a.settings.Navigate(settingsui.CategoryIndex("scheduled_tasks"))
 
 	tt := testpreview.NewTester(t, a.settingsView, 920, 640)
@@ -254,8 +254,8 @@ func TestSettingsScheduledTasksScopedToSelectedDevice(t *testing.T) {
 	if tt.HasText("Local Codex Model") {
 		t.Fatalf("local Codex model leaked after remote applyCodexStatus, texts=%v", tt.Texts())
 	}
-	if len(a.agent.providerStat.daemon.Models) != 1 || a.agent.providerStat.daemon.Models[0].Model != "local-codex-model" {
-		t.Fatalf("remote applyCodexStatus clobbered local daemon models: %+v", a.agent.providerStat.daemon.Models)
+	if len(a.agent.providerStat.Daemon.Models) != 1 || a.agent.providerStat.Daemon.Models[0].Model != "local-codex-model" {
+		t.Fatalf("remote applyCodexStatus clobbered local daemon models: %+v", a.agent.providerStat.Daemon.Models)
 	}
 
 	a.settings.SchedTasks.EditorUI.PickerScope = composerScopeFavorites
@@ -311,8 +311,8 @@ func TestSettingsIntegrationsHistoryImportAndTranslationScopedToDevice(t *testin
 			Effort:             "medium",
 		},
 	}
-	devSt.extCatalogState.profilesLoaded = true
-	devSt.profiles = []agentproto.ExecutionProfile{
+	devSt.ExtCatalogState.ProfilesLoaded = true
+	devSt.Profiles = []agentproto.ExecutionProfile{
 		{
 			ID:                 agentproto.ProfileSlotExecutor,
 			ProviderInstanceID: "codex:default",
@@ -321,7 +321,7 @@ func TestSettingsIntegrationsHistoryImportAndTranslationScopedToDevice(t *testin
 			Effort:             "high",
 		},
 	}
-	a.selectSettingsTargetDevice("dev-host")
+	a.settingsCtrl().SelectSettingsTargetDevice("dev-host")
 	a.settings.Navigate(settingsui.CategoryIndex("integrations"))
 
 	// Execution Profiles display name must resolve from dev-host's Codex catalog, not local.
@@ -357,7 +357,7 @@ func TestSettingsIntegrationsHistoryImportAndTranslationScopedToDevice(t *testin
 	}
 
 	// Switching back to local immediately re-echoes local's NodeConfig BaseURL and Model.
-	a.selectSettingsTargetDevice(localServerID)
+	a.settingsCtrl().SelectSettingsTargetDevice(localServerID)
 	tt.Frame()
 	if a.translation().BaseURLDraft != "https://local-translate.example/v1" {
 		t.Fatalf("translation baseURLDraft after switching back to local = %q, want local URL", a.translation().BaseURLDraft)
@@ -375,7 +375,7 @@ func TestSettingsAdvancedGeneralNotificationsScopedToDevice(t *testing.T) {
 	a.prefs.Updates.Channel = "stable"
 	a.prefs.Notifications.System = true
 	a.prefs.Interface.FontSize = 15
-	a.selectSettingsTargetDevice("dev-host")
+	a.settingsCtrl().SelectSettingsTargetDevice("dev-host")
 
 	tt := testpreview.NewTester(t, a.settingsView, 920, 760)
 
@@ -434,17 +434,17 @@ func TestSettingsAllTabsCrossMachineEchoIsolation(t *testing.T) {
 	localCustom.Appearance = "dark"
 	a.prefs.Themes.Custom = []prefs.AppTheme{localCustom}
 
-	devSt.formState.draft.IrohRelays = []kongproto.CustomIrohRelay{
+	devSt.FormState.Draft.IrohRelays = []kongproto.CustomIrohRelay{
 		{ID: "r-dev", Name: "Dev Relay", URL: "https://dev-relay.example", Enabled: true},
 	}
 	// 1. Navigate to a node-scoped category (Devices) and verify settingsError is scoped per device.
 	a.settings.Navigate(settingsui.CategoryIndex("devices"))
 	a.setSettingsErrorForServer("dev-host", "dev-only-error")
-	a.selectSettingsTargetDevice(localServerID)
+	a.settingsCtrl().SelectSettingsTargetDevice(localServerID)
 	if got := a.settingsErrorText(a.msg()); got != "" {
 		t.Fatalf("dev-host settingsError leaked to local: %q", got)
 	}
-	a.selectSettingsTargetDevice("dev-host")
+	a.settingsCtrl().SelectSettingsTargetDevice("dev-host")
 	if got := a.settingsErrorText(a.msg()); got != "dev-only-error" {
 		t.Fatalf("expected dev-host settingsError on dev-host, got %q", got)
 	}
@@ -473,10 +473,10 @@ func TestSettingsAllTabsCrossMachineEchoIsolation(t *testing.T) {
 			{Model: "dev-codex-model", DisplayName: "Dev Codex Model", IsDefault: true},
 		},
 	})
-	if got := a.agentModelDisplayLabelForEngine(a.msg(), "dev-host", agentproto.EngineCodex, "dev-codex-model"); got != "Dev Codex Model" {
+	if got := a.settingsCtrl().ModelDisplayLabelForEngine(a.msg(), "dev-host", agentproto.EngineCodex, "dev-codex-model"); got != "Dev Codex Model" {
 		t.Fatalf("agentModelDisplayLabelForEngine(dev-host, codex) = %q, want Dev Codex Model", got)
 	}
-	if got := a.agentModelDisplayLabelForEngine(a.msg(), "dev-host", agentproto.EngineCodex, ""); got != "Dev Codex Model" {
+	if got := a.settingsCtrl().ModelDisplayLabelForEngine(a.msg(), "dev-host", agentproto.EngineCodex, ""); got != "Dev Codex Model" {
 		t.Fatalf("agentModelDisplayLabelForEngine(dev-host, codex, default) = %q, want Dev Codex Model", got)
 	}
 
@@ -530,12 +530,12 @@ func TestSettingsAllTabsCrossMachineEchoIsolation(t *testing.T) {
 	a.settings.ArchiveFilter.DeleteOpen = true
 	a.settings.CLIRuntimes.CodexConfirmOpen = true
 	a.settings.ResetConfirm.Open = true
-	a.selectSettingsTargetDevice(localServerID)
+	a.settingsCtrl().SelectSettingsTargetDevice(localServerID)
 	if a.settings.ArchiveFilter.Query != "" || a.settings.ArchiveFilter.DeleteOpen || a.settings.CLIRuntimes.CodexConfirmOpen || a.settings.ResetConfirm.Open {
 		t.Fatalf("selectSettingsTargetDevice left stale transient modal/query state")
 	}
 	a.invalidateRemoteDeviceSettingsCache("dev-host")
-	if devSt.srvConn.statusLoaded || devSt.codexAgyBins.codexBinaryLoaded {
+	if devSt.SrvConn.StatusLoaded || devSt.CodexAgyBins.CodexBinaryLoaded {
 		t.Fatalf("invalidateRemoteDeviceSettingsCache did not clear *Loaded flags")
 	}
 }
@@ -590,10 +590,10 @@ func TestModelPickerSWRFavoritesAndLoadingState(t *testing.T) {
 	a.gw.Nodes["dev-host"].Providers.DaemonLoading = true
 	a.gw.Mu.Unlock()
 
-	if !a.modelCatalogLoadingForEngine("dev-host", agentproto.EngineCodex) {
+	if !a.settingsCtrl().ModelCatalogLoadingForEngine("dev-host", agentproto.EngineCodex) {
 		t.Fatal("expected modelCatalogLoadingForEngine(dev-host, codex) == true while daemonLoading")
 	}
-	a.selectSettingsTargetDevice("dev-host")
+	a.settingsCtrl().SelectSettingsTargetDevice("dev-host")
 	a.settings.Navigate(settingsui.CategoryIndex("scheduled_tasks"))
 	a.settings.OpenEditScheduledTaskEditor("dev-host", a.scheduledTasks().StateForServer("dev-host").Tasks[0])
 	a.settings.SchedTasks.EditorUI.PickerOpen = true
@@ -632,15 +632,15 @@ func TestModelPickerSWRFavoritesAndLoadingState(t *testing.T) {
 	if st, ok := a.codexStatusForServer("dev-host"); !ok || len(st.Models) != 1 || st.Models[0].Model != "dev-codex-v2" {
 		t.Fatalf("remote provider_status_changed did not update dev-host status: ok=%v st=%+v", ok, st)
 	}
-	if len(a.agent.providerStat.daemon.Models) != 1 || a.agent.providerStat.daemon.Models[0].Model != "local-codex-model" {
-		t.Fatalf("remote provider_status_changed clobbered local Codex models: %+v", a.agent.providerStat.daemon.Models)
+	if len(a.agent.providerStat.Daemon.Models) != 1 || a.agent.providerStat.Daemon.Models[0].Model != "local-codex-model" {
+		t.Fatalf("remote provider_status_changed clobbered local Codex models: %+v", a.agent.providerStat.Daemon.Models)
 	}
 }
 
 func TestRemoteMachineSwitchUpdatesModelPickerAgentsFavoritesAndEmptyStates(t *testing.T) {
 	a, _ := seedTwoMachineSettingsApp(t)
-	a.agent.providerStat.antigravityLoaded = true
-	a.agent.providerStat.antigravity = agentproto.AntigravityStatus{
+	a.agent.providerStat.AntigravityLoaded = true
+	a.agent.providerStat.Antigravity = agentproto.AntigravityStatus{
 		Installed:  true,
 		BinaryPath: "/usr/local/bin/agy",
 		Account:    agentproto.AccountStatus{SignedIn: true, AccountLabel: "mac@example.com"},
@@ -706,7 +706,7 @@ func TestRemoteMachineSwitchUpdatesModelPickerAgentsFavoritesAndEmptyStates(t *t
 		},
 	})
 	a.applyAntigravityStatus("dev-host", agentproto.AntigravityStatus{Installed: false})
-	a.applyClaudeStatus("dev-host", agentproto.ClaudeStatus{
+	a.settingsCtrl().ApplyClaudeStatus("dev-host", agentproto.ClaudeStatus{
 		Installed:  true,
 		BinaryPath: "/srv/bin/claude",
 		AuthStatus: agentproto.ClaudeAuthStatusUnauthenticated,

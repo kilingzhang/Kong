@@ -120,7 +120,7 @@ func (s *Controller) renderCategoryRow(c *ui.Context, args categoryRowArgs) {
 			label.FontWeight(500)
 		}
 		if category.ID == "devices" {
-			targetID := s.host.EffectiveSettingsTarget()
+			targetID := s.EffectiveSettingsTarget()
 			dotColor := p.Muted.Alpha(.45)
 			switch {
 			case targetID == kit.LocalServerID && (s.host.PlatformDesktop() || s.host.HasIngressGatewayTarget()):
@@ -152,11 +152,11 @@ func (s *Controller) renderCategoryRow(c *ui.Context, args categoryRowArgs) {
 			s.Navigate(idx)
 			s.Nav.ShowCategories = false
 			s.host.ShortcutSettingsDidNavigate()
-			s.host.RefreshActiveSettingsTargetData(false)
+			s.RefreshActiveSettingsTargetData(false)
 			if catID == "agents" {
-				target := s.host.EffectiveSettingsTarget()
+				target := s.EffectiveSettingsTarget()
 				if s.host.HasControlBackendFor(target) {
-					s.host.AutoCheckCLIRuntimesForServerAsync(target)
+					s.AutoCheckCLIRuntimesForServerAsync(target)
 				}
 			}
 		})
@@ -290,11 +290,11 @@ func (s *Controller) renderCategorySearchBox(c *ui.Context, sc *navRenderCtx, in
 						s.Navigate(i)
 						s.Nav.ShowCategories = false
 						s.host.ShortcutSettingsDidNavigate()
-						s.host.RefreshActiveSettingsTargetData(false)
+						s.RefreshActiveSettingsTargetData(false)
 						if category.ID == "agents" {
-							target := s.host.EffectiveSettingsTarget()
+							target := s.EffectiveSettingsTarget()
 							if s.host.HasControlBackendFor(target) {
-								s.host.AutoCheckCLIRuntimesForServerAsync(target)
+								s.AutoCheckCLIRuntimesForServerAsync(target)
 							}
 						}
 						break
@@ -414,8 +414,8 @@ func (s *Controller) renderDetailColumn(c *ui.Context, sc *navRenderCtx, underla
 		}
 		s.renderDetailHeader(c, sc)
 		catID := Categories[s.Nav.Selected].ID
-		scroller := ui.Scroll(c.Key(s.host.EffectiveSettingsTarget() + "/" + catID + "/" + s.Nav.Subpage)).Grow(1).MinHeight(0)
-		if catScroll := s.host.CategoryScrollState(catID); catScroll != nil && !(catID == "devices" && s.Nav.Subpage != "") {
+		scroller := ui.Scroll(c.Key(s.EffectiveSettingsTarget() + "/" + catID + "/" + s.Nav.Subpage)).Grow(1).MinHeight(0)
+		if catScroll := s.categoryScrollState(catID); catScroll != nil && !(catID == "devices" && s.Nav.Subpage != "") {
 			scroller.TrackScroll(catScroll)
 		} else {
 			scroller.TrackScroll(&s.Nav.DetailScroll)
@@ -484,9 +484,9 @@ func (s *Controller) renderDetailHeader(c *ui.Context, sc *navRenderCtx) {
 				Background(card).Border(1, p.Text.Alpha(.10)).Shrink(0)
 			history.Children(func() {
 				disableMotion := s.host.PillMotionDisabled(c)
-				kit.SettingsHistoryButton(c, kit.SettingsHistoryBtnOpts{Key: "history-back", Label: tx.SettingsBack(), Icon: kit.BackIcon, Disabled: s.Nav.Position == 0, Action: func() { s.moveHistory(-1); s.host.ShortcutSettingsDidNavigate(); s.host.RefreshActiveSettingsTargetData(false) }, Palette: p, DisableMotion: disableMotion})
+				kit.SettingsHistoryButton(c, kit.SettingsHistoryBtnOpts{Key: "history-back", Label: tx.SettingsBack(), Icon: kit.BackIcon, Disabled: s.Nav.Position == 0, Action: func() { s.moveHistory(-1); s.host.ShortcutSettingsDidNavigate(); s.RefreshActiveSettingsTargetData(false) }, Palette: p, DisableMotion: disableMotion})
 				ui.Box(c).Width(1).Height(12).AlignSelf(ui.Center).Background(p.Text.Alpha(.10))
-				kit.SettingsHistoryButton(c, kit.SettingsHistoryBtnOpts{Key: "history-forward", Label: tx.SettingsForward(), Icon: kit.ForwardIcon, Disabled: s.Nav.Position+1 >= len(s.Nav.History), Action: func() { s.moveHistory(1); s.host.ShortcutSettingsDidNavigate(); s.host.RefreshActiveSettingsTargetData(false) }, Palette: p, DisableMotion: disableMotion})
+				kit.SettingsHistoryButton(c, kit.SettingsHistoryBtnOpts{Key: "history-forward", Label: tx.SettingsForward(), Icon: kit.ForwardIcon, Disabled: s.Nav.Position+1 >= len(s.Nav.History), Action: func() { s.moveHistory(1); s.host.ShortcutSettingsDidNavigate(); s.RefreshActiveSettingsTargetData(false) }, Palette: p, DisableMotion: disableMotion})
 			})
 		}
 		if s.Nav.Subpage != "" {
@@ -523,8 +523,8 @@ func (s *Controller) renderDetailHeader(c *ui.Context, sc *navRenderCtx) {
 			ui.Text(c, s.pageTitle(tx)).FontSize(15).FontWeight(600).TextColor(p.Text).SingleLine()
 		}
 		ui.Box(c).Grow(1)
-		if IsNodeScopedPage(Categories[s.Nav.Selected].ID, s.Nav.Subpage) && s.host.NumDeviceTargets(tx) > 1 {
-			s.host.RenderSettingsTargetHeaderPill(c, p, tx)
+		if IsNodeScopedPage(Categories[s.Nav.Selected].ID, s.Nav.Subpage) && len(s.SettingsDeviceTargets(tx)) > 1 {
+			s.RenderSettingsTargetHeaderPill(c, p, tx)
 		}
 		if Categories[s.Nav.Selected].ID == "general" && s.Nav.Subpage == "shortcuts" {
 			s.host.ShortcutConfigurationMenu(c)
@@ -720,7 +720,7 @@ func (s *Controller) renderInWindowHeader(c *ui.Context, col ui.Element, opts in
 			})
 			titleBtn.OnClick(func() {
 				catID := Categories[s.Nav.Selected].ID
-				target := s.host.CategoryScrollState(catID)
+				target := s.categoryScrollState(catID)
 				if target == nil || (catID == "devices" && s.Nav.Subpage != "") {
 					target = &s.Nav.DetailScroll
 				}
@@ -738,8 +738,8 @@ func (s *Controller) renderInWindowHeader(c *ui.Context, col ui.Element, opts in
 			ui.Text(c, titleText).Grow(1).MinWidth(0).FontSize(17).FontWeight(600).
 				TextColor(p.Text).SingleLine().Ellipsis("…")
 		}
-		if opts.stacked && !s.Nav.ShowCategories && IsNodeScopedPage(Categories[s.Nav.Selected].ID, s.Nav.Subpage) && s.host.NumDeviceTargets(tx) > 1 {
-			s.host.RenderSettingsTargetHeaderPill(c, p, tx)
+		if opts.stacked && !s.Nav.ShowCategories && IsNodeScopedPage(Categories[s.Nav.Selected].ID, s.Nav.Subpage) && len(s.SettingsDeviceTargets(tx)) > 1 {
+			s.RenderSettingsTargetHeaderPill(c, p, tx)
 		} else {
 			kit.SettingsHeaderActionButton(c, "settings-done", p, tx.SettingsDone()).OnClick(func() {
 				s.Window.InWindowOpen = false

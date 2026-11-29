@@ -31,8 +31,8 @@ func TestAntigravityUIAlignmentSlashCompactEffortModalityAndSendBlock(t *testing
 	}
 	a.applyAgentIndex(snap)
 
-	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon.Models = []agentproto.ModelOption{
+	a.agent.providerStat.DaemonLoaded = true
+	a.agent.providerStat.Daemon.Models = []agentproto.ModelOption{
 		{Model: "gpt-5.3-codex", DisplayName: "GPT-5.3 Codex", IsDefault: true, SupportedEfforts: []string{"low", "high"}, InputModalities: []string{"text", "image"}},
 	}
 	a.applyAntigravityStatus(localServerID, agentproto.AntigravityStatus{
@@ -85,7 +85,7 @@ func TestAntigravityUIAlignmentSlashCompactEffortModalityAndSendBlock(t *testing
 	if !slices.Contains(titles, "/brainstorm") || !slices.Contains(titles, "/plan-review") {
 		t.Fatalf("expected Antigravity native slash commands in menu, got %v", titles)
 	}
-	stNoCompact := a.agent.providerStat.antigravity
+	stNoCompact := a.agent.providerStat.Antigravity
 	stNoCompact.SlashCommands = []string{"clear", "brainstorm", "/plan-review"}
 	a.applyAntigravityStatus(localServerID, stNoCompact)
 	noCompactItems := a.buildAgentComposerPopupItems(agentComposerTriggerArgs{blk: blk, pv: pv, proj: proj, hasProj: true, effModel: "gemini-3-pro", tx: tx, trig: agentComposerTrigger{kind: "/", query: ""}})
@@ -94,7 +94,7 @@ func TestAntigravityUIAlignmentSlashCompactEffortModalityAndSendBlock(t *testing
 			t.Fatalf("expected /compact to stay hidden when Antigravity does not advertise it, got %+v", noCompactItems)
 		}
 	}
-	stWithCompact := a.agent.providerStat.antigravity
+	stWithCompact := a.agent.providerStat.Antigravity
 	stWithCompact.SlashCommands = []string{"clear", "compact", "brainstorm", "/plan-review"}
 	a.applyAntigravityStatus(localServerID, stWithCompact)
 
@@ -119,10 +119,10 @@ func TestAntigravityUIAlignmentSlashCompactEffortModalityAndSendBlock(t *testing
 	pv.media = nil
 
 	// 4. Send block reason checks unavailable model / signed-out / missing catalog.
-	if reason := a.agentAntigravitySendBlockReason(tx, localServerID, agentproto.EngineAntigravity, "gemini-3-pro"); reason != "" {
+	if reason := a.settingsCtrl().AntigravitySendBlockReason(tx, localServerID, agentproto.EngineAntigravity, "gemini-3-pro"); reason != "" {
 		t.Fatalf("expected available Antigravity model to be sendable, got %q", reason)
 	}
-	if reason := a.agentAntigravitySendBlockReason(tx, localServerID, agentproto.EngineAntigravity, "retired-model"); reason != tx.AgySendBlockModelUnavailable() {
+	if reason := a.settingsCtrl().AntigravitySendBlockReason(tx, localServerID, agentproto.EngineAntigravity, "retired-model"); reason != tx.AgySendBlockModelUnavailable() {
 		t.Fatalf("expected unavailable model block reason, got %q", reason)
 	}
 

@@ -393,10 +393,10 @@ func (a *app) setTestAgentService(svc *agentsvc.Service) *FakeGateway {
 		}
 	}
 	if cBin, err := svc.ProviderBinaryStatus(context.Background(), agentproto.EngineCodex); err == nil {
-		a.applyCodexBinaryState(cBin)
+		a.settingsCtrl().ApplyCodexBinaryState(cBin)
 	}
 	if agyBin, err := svc.ProviderBinaryStatus(context.Background(), agentproto.EngineAntigravity); err == nil {
-		a.applyAntigravityBinaryState(agyBin)
+		a.settingsCtrl().ApplyAntigravityBinaryState(agyBin)
 	}
 	a.gwMgr().ApplyExternalCLIRuntimesMap(svc.ExternalCLIRuntimesStatus(context.Background()))
 	a.gwMgr().ApplyKongCLIState(svc.KongCLIStatus(context.Background()))

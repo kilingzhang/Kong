@@ -19,6 +19,7 @@ import (
 	"kong/internal/testpreview"
 	approvalsui "kong/internal/ui/chat/approvals"
 	"kong/internal/ui/kit"
+	settingsui "kong/internal/ui/settings"
 )
 
 func writeAlignmentRenderPNG(t *testing.T, tt *testpreview.Tester, name string) {
@@ -48,7 +49,7 @@ func TestProviderAlignmentSandbox4ModeAndLimits(t *testing.T) {
 
 	var limitCalls atomic.Int32
 	callbacks := make(chan func(), 16)
-	a.agent.binCodex.binaryDispatchMain = func(fn func()) { callbacks <- fn }
+	a.agent.binCodex.BinaryDispatchMain = func(fn func()) { callbacks <- fn }
 
 	gw := newFakeGateway("")
 	gw.Handle("provider.runtime_mode_limits", func(_ context.Context, _ string, _ json.RawMessage) (any, error) {
@@ -73,15 +74,15 @@ func TestProviderAlignmentSandbox4ModeAndLimits(t *testing.T) {
 	a.setTestGateway(gw)
 
 	// Antigravity omits Auto unless advertised in SupportedRuntimeModes; Codex shows 3 modes.
-	a.agent.providerStat.antigravityLoaded = true
-	a.agent.providerStat.antigravity = agentproto.AntigravityStatus{Installed: true}
+	a.agent.providerStat.AntigravityLoaded = true
+	a.agent.providerStat.Antigravity = agentproto.AntigravityStatus{Installed: true}
 	agyOpts, _ := a.sandboxModesAndLimitsFor(a.msg(), localServerID, agentproto.EngineAntigravity, "/tmp/agy", agentproto.RuntimeModeFullAccess)
 	for _, opt := range agyOpts {
 		if opt.Value == agentproto.RuntimeModeAuto {
 			t.Fatalf("expected Antigravity without SupportedRuntimeModes to omit auto, got %+v", agyOpts)
 		}
 	}
-	a.agent.providerStat.antigravity.SupportedRuntimeModes = []string{
+	a.agent.providerStat.Antigravity.SupportedRuntimeModes = []string{
 		agentproto.RuntimeModeFullAccess, agentproto.RuntimeModeAuto, agentproto.RuntimeModeWorkspaceWrite, agentproto.RuntimeModeReadOnly,
 	}
 	agyOpts, _ = a.sandboxModesAndLimitsFor(a.msg(), localServerID, agentproto.EngineAntigravity, "/tmp/agy", agentproto.RuntimeModeFullAccess)
@@ -288,8 +289,8 @@ func TestProviderAlignmentAntigravityLeftoverCredsAndManualCompact(t *testing.T)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.motion = int(kit.MotionOff)
-	a.agent.providerStat.antigravityLoaded = true
-	a.agent.providerStat.antigravity = agentproto.AntigravityStatus{
+	a.agent.providerStat.AntigravityLoaded = true
+	a.agent.providerStat.Antigravity = agentproto.AntigravityStatus{
 		Installed: true,
 		Account:   agentproto.AccountStatus{SignedIn: true, AccountLabel: "Google AI"},
 		AuthConfig: agentproto.AntigravityAuthConfig{
@@ -301,19 +302,21 @@ func TestProviderAlignmentAntigravityLeftoverCredsAndManualCompact(t *testing.T)
 	}
 
 	// Verify manual compact helper only enables when "compact" / "/compact" is advertised.
-	if a.agentSupportsManualCompactionForServer(localServerID, agentproto.EngineAntigravity) {
+	if a.settingsCtrl().SupportsManualCompactionForServer(localServerID, agentproto.EngineAntigravity) {
 		t.Fatal("expected manual compaction disabled for Antigravity before /compact is advertised")
 	}
-	a.agent.providerStat.antigravity.SlashCommands = []string{"plan", "/compact"}
-	if !a.agentSupportsManualCompactionForServer(localServerID, agentproto.EngineAntigravity) {
+	a.agent.providerStat.Antigravity.SlashCommands = []string{"plan", "/compact"}
+	if !a.settingsCtrl().SupportsManualCompactionForServer(localServerID, agentproto.EngineAntigravity) {
 		t.Fatal("expected manual compaction enabled for Antigravity when /compact is advertised")
 	}
 
+	a.settingsCtrl().Navigate(settingsui.CategoryIndex("agents"))
+	a.settingsCtrl().Nav.Subpage = "agent_antigravity"
 	tt := ui.NewTester(func(c *ui.Context) {
 		_, card, _, _, _, _, _, _ := kit.SettingsSurfacesFor(c.Theme())
 		ui.Scroll(c.Key("agy-test-scroll")).Fill().Children(func() {
 			ui.Column(c).FillWidth().Padding(16).Children(func() {
-				a.antigravityAccountSettingsSection(c, kit.Colors(c.Theme().Dark), card)
+				a.settingsCtrl().RenderBody(c, kit.Colors(c.Theme().Dark), card)
 			})
 		})
 	}, 900, 760)
@@ -351,7 +354,7 @@ func TestProviderAlignmentClaudeUltrathinkAccentAndEffortLock(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
-	a.applyClaudeStatus(localServerID, agentproto.ClaudeStatus{
+	a.settingsCtrl().ApplyClaudeStatus(localServerID, agentproto.ClaudeStatus{
 		Installed: true,
 		Probed:    true,
 		Models: []agentproto.ModelOption{{

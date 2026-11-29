@@ -661,7 +661,7 @@ func TestAgentModelAndEffortPopupsAndScrollLockJumpToLatest(t *testing.T) {
 	tt.Frame()
 
 	seenEffortLabels := map[string]int{}
-	effortOpts := a.effortSelectOptionsForEngine(a.msg(), localServerID, agentproto.EngineFake, "")
+	effortOpts := a.settingsCtrl().EffortSelectOptionsForEngine(a.msg(), localServerID, agentproto.EngineFake, "")
 	for _, opt := range effortOpts {
 		seenEffortLabels[opt.Label]++
 		if seenEffortLabels[opt.Label] > 1 {
@@ -753,8 +753,8 @@ func TestAgentStatusBannersAndNarrowGeometry(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.setTestAgentService(h.svc)
-	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentproto.DaemonStatus{Running: false, CodexPath: ""}
+	a.agent.providerStat.DaemonLoaded = true
+	a.agent.providerStat.Daemon = agentproto.DaemonStatus{Running: false, CodexPath: ""}
 
 	proj, _, err := h.svc.AddProject("banner-proj", h.repoDir)
 	if err != nil {
@@ -780,8 +780,8 @@ func TestAgentStatusBannersAndNarrowGeometry(t *testing.T) {
 	}
 
 	// Switch to auth required state + narrow 720x480 geometry + live ZH switch.
-	a.agent.providerStat.daemon.CodexPath = "/opt/homebrew/bin/codex"
-	a.agent.providerStat.daemon.Account = agentproto.AccountStatus{RequiresOpenaiAuth: true, SignedIn: false}
+	a.agent.providerStat.Daemon.CodexPath = "/opt/homebrew/bin/codex"
+	a.agent.providerStat.Daemon.Account = agentproto.AccountStatus{RequiresOpenaiAuth: true, SignedIn: false}
 	tt.SetSize(720, 480)
 	a.setLanguage("zh-Hans")
 	tt.Frame()
@@ -1207,8 +1207,8 @@ func TestAgentRenderArtifacts(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Scheme = 2
 	a.setTestAgentService(h.svc)
-	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentproto.DaemonStatus{
+	a.agent.providerStat.DaemonLoaded = true
+	a.agent.providerStat.Daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/usr/local/bin/codex",
 		Account:   agentproto.AccountStatus{SignedIn: true},
@@ -1488,8 +1488,8 @@ func TestAgentAnimationsMotionModesAndIdleTimers(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.motion = int(kit.MotionSnappy)
 	a.setTestAgentService(h.svc)
-	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentproto.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
+	a.agent.providerStat.DaemonLoaded = true
+	a.agent.providerStat.Daemon = agentproto.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
 
 	proj, _, err := h.svc.AddProject("anim-proj", h.repoDir)
 	if err != nil {
@@ -1661,8 +1661,8 @@ func TestAgentSidebarProjectSessionsCapsuleStyleAndNoTopDuplicate(t *testing.T) 
 	a.prefs.Interface.Language = "zh-Hans"
 	a.prefs.Interface.Scheme = 1
 	a.setTestAgentService(h.svc)
-	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentproto.DaemonStatus{
+	a.agent.providerStat.DaemonLoaded = true
+	a.agent.providerStat.Daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/usr/local/bin/codex",
 		Account:   agentproto.AccountStatus{SignedIn: true},
@@ -2305,8 +2305,8 @@ func TestAgentPolishEdgeCasesMarkdownOverflowContextMenuAndNarrowBar(t *testing.
 	a.prefs.Interface.Scheme = 2
 	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
-	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentproto.DaemonStatus{
+	a.agent.providerStat.DaemonLoaded = true
+	a.agent.providerStat.Daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/usr/local/bin/codex",
 		Account:   agentproto.AccountStatus{SignedIn: true},
@@ -2542,8 +2542,8 @@ func TestAgentDisclosuresExpandDownwardKeepingOriginFixed(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.motion = int(kit.MotionSnappy)
 	a.setTestAgentService(h.svc)
-	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentproto.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
+	a.agent.providerStat.DaemonLoaded = true
+	a.agent.providerStat.Daemon = agentproto.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
 
 	proj, _, err := h.svc.AddProject("proj-alpha", h.repoDir)
 	if err != nil {
@@ -3214,8 +3214,8 @@ func TestAgentToolCardsSpecializedRenderingAndProgressiveMore(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.motion = int(kit.MotionSnappy)
 	a.setTestAgentService(h.svc)
-	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentproto.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
+	a.agent.providerStat.DaemonLoaded = true
+	a.agent.providerStat.Daemon = agentproto.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
 
 	proj, _, err := h.svc.AddProject("Kong-Tools", h.repoDir)
 	if err != nil {
@@ -3829,8 +3829,8 @@ func TestAgentToolCardsRenderArtifacts(t *testing.T) {
 	a.prefs.Interface.Scheme = 1
 	a.prefs.Interface.Material = 0
 	a.setTestAgentService(h.svc)
-	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentproto.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
+	a.agent.providerStat.DaemonLoaded = true
+	a.agent.providerStat.Daemon = agentproto.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
 
 	proj, _, err := h.svc.AddProject("Kong", h.repoDir)
 	if err != nil {
@@ -5308,8 +5308,8 @@ func TestAgentPixelEffortSliderGalaxyAndMotionOff(t *testing.T) {
 	a.prefs.Interface.Scheme = 1
 	a.motion = int(kit.MotionSnappy)
 	a.setTestAgentService(h.svc)
-	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentproto.DaemonStatus{
+	a.agent.providerStat.DaemonLoaded = true
+	a.agent.providerStat.Daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/opt/homebrew/bin/codex",
 		Models: []agentproto.ModelOption{
@@ -5590,8 +5590,8 @@ func TestAgentWebSearchAndToolCardMarkdownRendering(t *testing.T) {
 	a.prefs.Interface.Scheme = 1
 	a.prefs.Interface.Material = 0
 	a.setTestAgentService(h.svc)
-	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentproto.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
+	a.agent.providerStat.DaemonLoaded = true
+	a.agent.providerStat.Daemon = agentproto.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
 
 	proj, _, err := h.svc.AddProject("Kong", h.repoDir)
 	if err != nil {
@@ -5930,8 +5930,8 @@ func TestAgentToolCardShellUnwrapDeduplicationAndFloatingActions(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.motion = int(kit.MotionSnappy)
 	a.setTestAgentService(h.svc)
-	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentproto.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
+	a.agent.providerStat.DaemonLoaded = true
+	a.agent.providerStat.Daemon = agentproto.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
 
 	proj, _, err := h.svc.AddProject("Kong-Dedup", h.repoDir)
 	if err != nil {
@@ -6293,8 +6293,8 @@ func TestAgentUserMetaStaysAboveTraceRow(t *testing.T) {
 	a.prefs.Interface.Scheme = 2
 	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
-	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentproto.DaemonStatus{
+	a.agent.providerStat.DaemonLoaded = true
+	a.agent.providerStat.Daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/usr/local/bin/codex",
 		Account:   agentproto.AccountStatus{SignedIn: true},
@@ -6388,8 +6388,8 @@ func TestAgentUserMetaAlignsToBubbleBottomRight(t *testing.T) {
 	a.prefs.Interface.Scheme = 2
 	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
-	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentproto.DaemonStatus{
+	a.agent.providerStat.DaemonLoaded = true
+	a.agent.providerStat.Daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/usr/local/bin/codex",
 		Account:   agentproto.AccountStatus{SignedIn: true},
@@ -6472,8 +6472,8 @@ func TestAgentJumpLatestPillHoverStaysOpaque(t *testing.T) {
 	a.material = 0
 	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
-	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentproto.DaemonStatus{
+	a.agent.providerStat.DaemonLoaded = true
+	a.agent.providerStat.Daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/usr/local/bin/codex",
 		Account:   agentproto.AccountStatus{SignedIn: true},
@@ -6612,5 +6612,5 @@ func (a *app) agentEffortSelectOptions(tx locales.Messages, modelID string) []ki
 }
 
 func (a *app) agentModelOption(modelID string) (agentproto.ModelOption, bool) {
-	return agentproto.FindModelOption(a.agent.providerStat.daemon.Models, modelID)
+	return agentproto.FindModelOption(a.agent.providerStat.Daemon.Models, modelID)
 }

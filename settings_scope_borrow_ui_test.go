@@ -76,7 +76,7 @@ func TestGroup6SettingsTwoTierScopeTranslationBorrowAndIngressStrip(t *testing.T
 
 	// 2. Node-scoped Translation backend page targeting remote "mac-studio":
 	//    shows node backend heading, Base URL, API Key, Allow Mesh Borrowing switch, and sends config.node.set to mac-studio.
-	a.selectSettingsTargetDevice("mac-studio")
+	a.settingsCtrl().SelectSettingsTargetDevice("mac-studio")
 	a.settings.Navigate(settingsui.CategoryIndex("tools"))
 	a.settings.NavigateSubpage("plugin_translation")
 	tt.Frame()
@@ -125,7 +125,7 @@ func TestGroup6SettingsTwoTierScopeTranslationBorrowAndIngressStrip(t *testing.T
 	a.gw.ActiveGatewayRTTMs = 12
 	a.gw.Mu.Unlock()
 
-	a.selectSettingsTargetDevice(localServerID)
+	a.settingsCtrl().SelectSettingsTargetDevice(localServerID)
 	a.settings.Navigate(settingsui.CategoryIndex("devices"))
 	a.settings.NavigateSubpage("")
 	mobileView := func(c *ui.Context) {

@@ -425,9 +425,9 @@ func TestPillStandaloneControlsWindowToastsAndNoticeBanners(t *testing.T) {
 	aAgent := newApp()
 	aAgent.prefs.Interface.Language = "en"
 	aAgent.setTestAgentService(h.svc)
-	aAgent.agent.providerStat.daemonLoaded = true
-	aAgent.agent.providerStat.daemon = agentproto.DaemonStatus{Running: true, CodexPath: ""}
-	aAgent.agent.providerStat.daemonErr = "Connection to daemon timed out"
+	aAgent.agent.providerStat.DaemonLoaded = true
+	aAgent.agent.providerStat.Daemon = agentproto.DaemonStatus{Running: true, CodexPath: ""}
+	aAgent.agent.providerStat.DaemonErr = "Connection to daemon timed out"
 	proj, _, err := h.svc.AddProject("PillBannerRepo", h.repoDir)
 	if err != nil {
 		t.Fatal(err)

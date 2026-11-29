@@ -36,7 +36,7 @@ func (a *app) agentCanStopBackgroundTask(blockID string) bool {
 	if sid == localServerID && sess.ProjectID != "" {
 		sid, _ = splitServerEntityID(sess.ProjectID)
 	}
-	return a.providerCapabilitiesForServer(sid, sess.EffectiveEngine()).SupportsStopTask
+	return a.settingsCtrl().ProviderCapabilitiesForServer(sid, sess.EffectiveEngine()).SupportsStopTask
 }
 
 // agentStopTaskConfirming tracks the inline two-step stop confirmation window
@@ -385,7 +385,7 @@ func (a *app) renderAgentComposer(c *ui.Context, args agentComposerPaneArgs) {
 	}
 	shownEffort := effEffort
 	if shownEffort == "" {
-		shownEffort = a.defaultEffortForEngineModel(sessSID, effEngine, effModel)
+		shownEffort = a.settingsCtrl().DefaultEffortForEngineModel(sessSID, effEngine, effModel)
 	}
 	effSandbox := pv.pickerUI.sandboxOverride
 	if effSandbox == "" {

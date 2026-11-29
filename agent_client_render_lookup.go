@@ -521,9 +521,9 @@ func (a *app) reconcileAgentServerConnected(bootIndex agentproto.IndexSnapshot, 
 	}
 	if refreshRuntimes {
 		a.refreshCodexStatusAsync()
-		a.refreshClaudeStatusAsync()
+		a.settingsCtrl().RefreshClaudeStatusAsync()
 		a.refreshAntigravityStatusAsync()
-		a.refreshIntegrationsRuntimesAsync()
+		a.settingsCtrl().RefreshIntegrationsRuntimesAsync()
 		a.refreshAgentExperimentalStatusAsync()
 		a.refreshAgentArchivePolicyAsync()
 		a.ensureModelCatalogsForOpenPanes()
@@ -560,6 +560,6 @@ func (a *app) onAgentServerDisconnected() {
 		}
 	}
 	a.resetInFlightAgentTurnState()
-	a.agent.providerStat.daemon.Running = false
-	a.agent.providerStat.antigravity.Running = false
+	a.agent.providerStat.Daemon.Running = false
+	a.agent.providerStat.Antigravity.Running = false
 }

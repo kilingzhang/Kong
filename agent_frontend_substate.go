@@ -8,29 +8,9 @@ import (
 	sidebarui "kong/internal/ui/chat/sidebar"
 	worktreeui "kong/internal/ui/chat/worktree"
 	"time"
-
-	"github.com/egoist/mygo/ui"
 )
 
-type agentProviderStatusState struct {
-	catalog                  agentchat.ProviderCatalog
-	daemon                   agentproto.DaemonStatus
-	daemonLoaded             bool
-	daemonLoading            bool
-	daemonUpdatedAt          time.Time
-	daemonErr                string
-	antigravity              agentproto.AntigravityStatus
-	antigravityLoaded        bool
-	antigravityLoading       bool
-	antigravityUpdatedAt     time.Time
-	antigravityAutoRefreshed bool
-	antigravityErr           string
-	antigravityCallbackIn    string
-	antigravityAutoOpened    string
-	agySettings              antigravitySettingsFormState
-	claudeLoaded             bool
-	claudeSettings           claudeSettingsFormState
-}
+type agentProviderStatusState = agentchat.ProviderStatusState
 
 type agentSidebarSearchState = sidebarui.SearchState
 
@@ -77,26 +57,9 @@ type agentWorktreeCleanupState struct {
 	selectedReposByProject map[string][]string
 }
 
-type agentCodexBinUIState struct {
-	binary                agentproto.ProviderBinaryState
-	binaryLoaded          bool
-	binaryLoading         bool
-	binaryReqBusy         bool
-	binaryModeDraft       string
-	binaryCustomPathDraft string
-	binaryPathDirty       bool
-	binaryCopiedUntil     time.Time
-	restartContinueSent   map[string]int64
-	binarySettingsScroll  ui.ScrollState
-	binaryDispatchMain    func(func())
-}
+type agentCodexBinUIState = agentchat.CodexBinUIState
 
-type agentAgyBinUIState struct {
-	agyBinaryLoaded  bool
-	agyBinaryLoading bool
-	agyBinaryReqBusy bool
-	extBinaryLoading bool
-}
+type agentAgyBinUIState = agentchat.AgyBinUIState
 
 type agentExtCLIBinUIState = gateway.ExtCLIBinState
 

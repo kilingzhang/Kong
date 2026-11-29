@@ -280,7 +280,7 @@ func TestMultiHostSidebarShowsInlineMachineLabels(t *testing.T) {
 	})
 
 	tt.Frame()
-	engineLabel := a.engineDisplayLabel(a.msg(), agentproto.EngineCodex)
+	engineLabel := a.settingsCtrl().EngineDisplayLabel(a.msg(), agentproto.EngineCodex)
 	centerY := func(r ui.Rect) float32 { return r.Y + r.H/2 }
 	assertBadge := func(title, project, machine string) {
 		t.Helper()
@@ -445,7 +445,7 @@ func TestSidebarMetaRowOpticalAlignment(t *testing.T) {
 		t.Fatalf("missing remote row, texts=%v", tt.Texts())
 	}
 	hostRect, hostOK := tt.Find("lab-pc-01")
-	logoRect, logoOK := tt.Find(a.engineDisplayLabel(a.msg(), agentproto.EngineCodex))
+	logoRect, logoOK := tt.Find(a.settingsCtrl().EngineDisplayLabel(a.msg(), agentproto.EngineCodex))
 	if !hostOK || !logoOK {
 		t.Fatalf("missing remote metadata elements: host=%v logo=%v texts=%v", hostOK, logoOK, tt.Texts())
 	}
@@ -1611,7 +1611,7 @@ func TestRemoteMutationOmittedIndexPreservesPeerSessions(t *testing.T) {
 	}
 
 	// Remote agent_index_delta replacing profiles must sync remoteDevices profile cache.
-	_ = a.remoteDeviceSettings(sid)
+	_ = a.settingsCtrl().RemoteDeviceSettings(sid)
 	profileDelta := agentproto.IndexDelta{
 		BaseRevision:     10,
 		Revision:         11,
@@ -1620,7 +1620,7 @@ func TestRemoteMutationOmittedIndexPreservesPeerSessions(t *testing.T) {
 	}
 	rawDelta, _ := json.Marshal(profileDelta)
 	a.gwMgr().HandleMeshNodeEvent(sid, kongrpc.SequencedEvent{Seq: 1, Type: "agent_index_delta", Data: rawDelta})
-	if st := a.settingsDeferred.remoteDevices[sid]; st == nil || !st.extCatalogState.profilesLoaded || len(st.profiles) != 1 || st.profiles[0].ID != "prof-fast" {
+	if st := a.settingsCtrl().RemoteDevices[sid]; st == nil || !st.ExtCatalogState.ProfilesLoaded || len(st.Profiles) != 1 || st.Profiles[0].ID != "prof-fast" {
 		t.Fatalf("expected remoteDevices[%q] profiles updated from agent_index_delta, got %+v", sid, st)
 	}
 }

@@ -184,9 +184,9 @@ func TestRecord16ProScrollAndDragVideos(t *testing.T) {
 		t.Logf("[02] Quick Palette after grabber dismiss: open=%v", a.agent.paletteNav.PaletteOpen)
 
 		// 2. Model & Effort Sheet: seed 16 models so it overflows well on 393x852!
-		a.agent.providerStat.daemon.Models = nil
+		a.agent.providerStat.Daemon.Models = nil
 		for i := 1; i <= 16; i++ {
-			a.agent.providerStat.daemon.Models = append(a.agent.providerStat.daemon.Models, agentproto.ModelOption{
+			a.agent.providerStat.Daemon.Models = append(a.agent.providerStat.Daemon.Models, agentproto.ModelOption{
 				ID:               fmt.Sprintf("gpt-5.%d-codex", i),
 				Model:            fmt.Sprintf("gpt-5.%d-codex", i),
 				DisplayName:      fmt.Sprintf("GPT-5.%d Codex", i),

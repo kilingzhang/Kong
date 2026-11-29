@@ -84,14 +84,14 @@ func (h *devicesHost) SettingsSubpage() string            { return h.a.settings.
 func (h *devicesHost) NavigateSettingsSubpage(sub string) { h.a.settings.NavigateSubpage(sub) }
 func (h *devicesHost) ShowDevicesSettings()               { h.a.showDevicesSettings() }
 func (h *devicesHost) OpenDeviceSettingsForHost(serverID, categoryID string) {
-	h.a.openDeviceSettingsForHost(serverID, categoryID)
+	h.a.settingsCtrl().OpenDeviceSettingsForHost(serverID, categoryID)
 }
 func (h *devicesHost) RenderAdvancedSubpageRow(c *ui.Context, p kit.Palette, card ui.Color, categoryID, subpageID, summary string) {
 	h.a.settings.RenderAdvancedSubpageRow(c, p, card, categoryID, subpageID, summary)
 }
-func (h *devicesHost) EffectiveSettingsTarget() string { return h.a.effectiveSettingsTarget() }
+func (h *devicesHost) EffectiveSettingsTarget() string { return h.a.settingsCtrl().EffectiveSettingsTarget() }
 func (h *devicesHost) IsCurrentSettingsDevice(rec kongproto.HostRecord) bool {
-	return h.a.isCurrentSettingsDevice(rec)
+	return h.a.settingsCtrl().IsCurrentSettingsDevice(rec)
 }
 func (h *devicesHost) TargetSupportsRemoteDesktop(serverID string) bool {
 	return h.a.gwMgr().TargetSupportsRemoteDesktop(serverID)
@@ -413,72 +413,72 @@ func (h *devicesHost) SSHTargetHintForHost(serverID string) string {
 }
 
 func (h *devicesHost) RemoteDeviceSnapshot(serverID string) (devicesui.RemoteDeviceSnapshot, bool) {
-	st := h.a.remoteDeviceSettings(serverID)
+	st := h.a.settingsCtrl().RemoteDeviceSettings(serverID)
 	if st == nil {
 		return devicesui.RemoteDeviceSnapshot{}, false
 	}
 	return devicesui.RemoteDeviceSnapshot{
-		ServerID:       st.serverID,
-		Status:         st.status,
-		Draft:          st.formState.draft,
-		PairedClients:  append([]kongproto.PairedClientSummary(nil), st.srvConn.pairedClients...),
-		LastErr:        st.lastErr,
-		LastErrScope:   st.formState.lastErrScope,
-		Busy:           st.formState.busy,
-		SigningIn:      st.formState.signingIn,
-		SigningOut:     st.formState.signingOut,
-		PendingAuthURL: st.formState.pendingAuthURL,
-		P2PProbing:     st.p2pProbing,
-		P2PProbe:       st.p2pProbe,
+		ServerID:       st.ServerID,
+		Status:         st.Status,
+		Draft:          st.FormState.Draft,
+		PairedClients:  append([]kongproto.PairedClientSummary(nil), st.SrvConn.PairedClients...),
+		LastErr:        st.LastErr,
+		LastErrScope:   st.FormState.LastErrScope,
+		Busy:           st.FormState.Busy,
+		SigningIn:      st.FormState.SigningIn,
+		SigningOut:     st.FormState.SigningOut,
+		PendingAuthURL: st.FormState.PendingAuthURL,
+		P2PProbing:     st.P2PProbing,
+		P2PProbe:       st.P2PProbe,
 	}, true
 }
 func (h *devicesHost) ClearRemoteDeviceErr(serverID string) {
-	if st := h.a.remoteDeviceSettings(serverID); st != nil {
-		st.lastErr = ""
+	if st := h.a.settingsCtrl().RemoteDeviceSettings(serverID); st != nil {
+		st.LastErr = ""
 	}
 }
 func (h *devicesHost) MarkRemoteDeviceSettingsDirty(serverID string, draft kongproto.ServerSettings) {
-	if st := h.a.remoteDeviceSettings(serverID); st != nil {
-		st.formState.draft = draft
-		st.formState.settingsDirty = true
+	if st := h.a.settingsCtrl().RemoteDeviceSettings(serverID); st != nil {
+		st.FormState.Draft = draft
+		st.FormState.SettingsDirty = true
 	}
 }
 func (h *devicesHost) ApplyRemoteServerSettings(serverID string, next kongproto.ServerSettings, confirmed bool) {
-	h.a.applyRemoteServerSettings(serverID, next, confirmed)
+	h.a.settingsCtrl().ApplyRemoteServerSettings(serverID, next, confirmed)
 }
 func (h *devicesHost) RefreshRemoteDeviceStatusAsync(serverID string, force bool) {
-	h.a.refreshRemoteDeviceStatusAsync(serverID, force)
+	h.a.settingsCtrl().RefreshRemoteDeviceStatusAsync(serverID, force)
 }
 func (h *devicesHost) RefreshRemoteDevicePairedClientsAsync(serverID string, force bool) {
-	h.a.refreshRemoteDevicePairedClientsAsync(serverID, force)
+	h.a.settingsCtrl().RefreshRemoteDevicePairedClientsAsync(serverID, force)
 }
 func (h *devicesHost) RefreshRemoteDeviceHostStatusAsync(serverID string, force bool) {
-	h.a.refreshRemoteDeviceHostStatusAsync(serverID, force)
+	h.a.settingsCtrl().RefreshRemoteDeviceHostStatusAsync(serverID, force)
 }
 func (h *devicesHost) RefreshIngressPairedClientsAsync() {
 	h.a.gwMgr().RefreshIngressPairedClientsAsync()
 }
 func (h *devicesHost) RemoteServerCreatePairing(serverID string) {
-	h.a.remoteServerCreatePairing(serverID)
+	h.a.settingsCtrl().RemoteServerCreatePairing(serverID)
 }
 func (h *devicesHost) RemoteServerRevokePairedClient(serverID, pairedID string, confirmed bool) {
-	h.a.remoteServerRevokePairedClient(serverID, pairedID, confirmed)
+	h.a.settingsCtrl().RemoteServerRevokePairedClient(serverID, pairedID, confirmed)
 }
 func (h *devicesHost) RemoteServerLoginTailscale(serverID string) {
-	h.a.remoteServerLoginTailscale(serverID)
+	h.a.settingsCtrl().RemoteServerLoginTailscale(serverID)
 }
 func (h *devicesHost) RemoteServerLogoutTailscale(serverID string, confirmed bool) {
-	h.a.remoteServerLogoutTailscale(serverID, confirmed)
+	h.a.settingsCtrl().RemoteServerLogoutTailscale(serverID, confirmed)
 }
-func (h *devicesHost) RemoteServerProbeP2P(serverID string) { h.a.remoteServerProbeP2P(serverID) }
+func (h *devicesHost) RemoteServerProbeP2P(serverID string) { h.a.settingsCtrl().RemoteServerProbeP2P(serverID) }
 func (h *devicesHost) RemoteServerSetDevicePermissions(serverID, clientID string, view, control bool) {
-	h.a.remoteServerSetDevicePermissions(serverID, clientID, view, control)
+	h.a.settingsCtrl().RemoteServerSetDevicePermissions(serverID, clientID, view, control)
 }
 func (h *devicesHost) OpenRemoteDesktopForHost(rec kongproto.HostRecord) {
 	h.a.remoteDesktop().OpenHost(rec)
 }
 func (h *devicesHost) RenderRemoteNodeSharedDesktopSubpage(c *ui.Context, p kit.Palette, card ui.Color, serverID string) {
-	h.a.renderRemoteNodeSharedDesktopSubpage(c, p, card, serverID)
+	h.a.settingsCtrl().RenderRemoteNodeSharedDesktopSubpage(c, p, card, serverID)
 }
 func (h *devicesHost) AddRemoteProjectAndOpen(serverID, remotePath string) {
 	h.a.addRemoteProjectAndOpen(serverID, remotePath)

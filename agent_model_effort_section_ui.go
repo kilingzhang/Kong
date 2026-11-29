@@ -86,7 +86,7 @@ func (a *app) resolveModelEffortCandidates(c *ui.Context, fc *modelEffortFrameCt
 		fc.shownModelName = props.modelDisplayFn(effEngine, effModel)
 	}
 	if fc.shownModelName == "" {
-		activeEngineModels := a.modelSelectOptionsForEngine(tx, popSID, effEngine)
+		activeEngineModels := a.settingsCtrl().ModelSelectOptionsForEngine(tx, popSID, effEngine)
 		hasEmptyOpt := false
 		for _, opt := range activeEngineModels {
 			if opt.Value == "" {
@@ -96,7 +96,7 @@ func (a *app) resolveModelEffortCandidates(c *ui.Context, fc *modelEffortFrameCt
 		}
 		fc.shownModelName = tx.AgentModelDefault()
 		if effModel == "" && !hasEmptyOpt {
-			if defMod, ok := a.modelOptionForEngine(popSID, effEngine, ""); ok && strings.TrimSpace(defMod.DisplayName) != "" {
+			if defMod, ok := a.settingsCtrl().ModelOptionForEngine(popSID, effEngine, ""); ok && strings.TrimSpace(defMod.DisplayName) != "" {
 				fc.shownModelName = strings.TrimSpace(defMod.DisplayName)
 			}
 		}
@@ -236,7 +236,7 @@ func (a *app) bindModelEffortShortcuts(c *ui.Context, fc *modelEffortFrameCtx) {
 
 func (a *app) renderModelEffortFastControl(c *ui.Context, fc *modelEffortFrameCtx, btnSize float32, canFast, fastCooldown, isFast bool) {
 	p, tones, surf, tx := fc.p, fc.tones, fc.surf, fc.tx
-	caps := a.providerCapabilitiesForServer(fc.popSID, fc.effEngine)
+	caps := a.settingsCtrl().ProviderCapabilitiesForServer(fc.popSID, fc.effEngine)
 	if !caps.SupportsFastMode || kit.IsSecondaryOptionalCLIDriver(fc.effEngine) {
 		if !fc.sheet {
 			ui.Box(c).Size(btnSize, btnSize).Shrink(0)
@@ -304,14 +304,14 @@ func (a *app) renderModelEffortResetControl(c *ui.Context, fc *modelEffortFrameC
 
 func (a *app) renderModelEffortClaudeToggles(c *ui.Context, fc *modelEffortFrameCtx) {
 	p, tones, surf, tx, props, keyID := fc.p, fc.tones, fc.surf, fc.tx, fc.props, fc.keyID
-	modOpt, hasMod := a.modelOptionForEngine(fc.popSID, fc.effEngine, fc.effModel)
+	modOpt, hasMod := a.settingsCtrl().ModelOptionForEngine(fc.popSID, fc.effEngine, fc.effModel)
 	supports1M := hasMod && slices.Contains(modOpt.ContextWindows, "1m")
 	supportsThinkToggle := hasMod && modOpt.SupportsThinkingToggle
 	supportsUltra := hasMod && modOpt.SupportsUltracodeMode()
 	var clSt agentproto.ClaudeStatus
 	hasMultiInst := false
 	if fc.effEngine == agentproto.EngineClaude && props.onSelectProviderInstance != nil {
-		clSt, _ = a.claudeStatusForServer(fc.popSID)
+		clSt, _ = a.settingsCtrl().ClaudeStatusForServer(fc.popSID)
 		hasMultiInst = len(clSt.Config.Instances) > 1
 	}
 	if !supports1M && !supportsThinkToggle && !supportsUltra && !hasMultiInst {
@@ -434,7 +434,7 @@ func (a *app) renderModelEffortSection(c *ui.Context, fc *modelEffortFrameCtx, a
 	if props.effortOptionsFn != nil {
 		effortOpts = props.effortOptionsFn(effEngine, effModel)
 	} else {
-		effortOpts = a.effortSelectOptionsForEngine(tx, popSID, effEngine, effModel)
+		effortOpts = a.settingsCtrl().EffortSelectOptionsForEngine(tx, popSID, effEngine, effModel)
 	}
 	maxIdx := max(0, len(effortOpts)-1)
 	activeIdx := 0
@@ -448,7 +448,7 @@ func (a *app) renderModelEffortSection(c *ui.Context, fc *modelEffortFrameCtx, a
 	if props.recEffortFn != nil {
 		recEffort = props.recEffortFn(effEngine, effModel)
 	} else {
-		recEffort = a.defaultEffortForEngineModel(popSID, effEngine, effModel)
+		recEffort = a.settingsCtrl().DefaultEffortForEngineModel(popSID, effEngine, effModel)
 	}
 	recIdx := 0
 	for i, opt := range effortOpts {
@@ -459,7 +459,7 @@ func (a *app) renderModelEffortSection(c *ui.Context, fc *modelEffortFrameCtx, a
 	}
 	modelKey := effEngine + "|" + effModel + "|" + strconv.Itoa(len(effortOpts))
 	now := c.Now()
-	caps := a.providerCapabilitiesForServer(popSID, effEngine)
+	caps := a.settingsCtrl().ProviderCapabilitiesForServer(popSID, effEngine)
 	lockedByUltrathink := caps.SupportsPromptUltrathink && props.promptUltrathink == "body"
 	st.effortSlider.locked = lockedByUltrathink
 	if len(effortOpts) > 0 {
@@ -488,11 +488,11 @@ func (a *app) renderModelEffortSection(c *ui.Context, fc *modelEffortFrameCtx, a
 	if props.supportsFastFn != nil {
 		canFast = props.supportsFastFn(effEngine, effModel)
 	} else {
-		canFast = a.modelSupportsFastForEngine(popSID, effEngine, effModel)
+		canFast = a.settingsCtrl().ModelSupportsFastForEngine(popSID, effEngine, effModel)
 	}
 	fastCooldown := false
 	if effEngine == agentproto.EngineClaude {
-		if clSt, ok := a.claudeStatusForServer(popSID); ok && strings.EqualFold(strings.TrimSpace(clSt.FastModeState), "cooldown") {
+		if clSt, ok := a.settingsCtrl().ClaudeStatusForServer(popSID); ok && strings.EqualFold(strings.TrimSpace(clSt.FastModeState), "cooldown") {
 			fastCooldown = true
 		}
 	}

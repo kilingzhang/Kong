@@ -235,7 +235,7 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 			}
 		}
 	}
-	a.agent.binCodex.binaryDispatchMain = enqueue
+	a.agent.binCodex.BinaryDispatchMain = enqueue
 
 	svc, err := agentsvc.New(agentsvc.Options{
 		StateDir:       stateDir,
@@ -244,7 +244,7 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 		OnBinaryStateChanged: func(st agentproto.ProviderBinaryState) {
 			cp := st
 			enqueue(func() {
-				a.applyCodexBinaryState(cp)
+				a.settingsCtrl().ApplyCodexBinaryState(cp)
 			})
 		},
 	})
@@ -257,7 +257,7 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 		OnBinaryStateChanged: func(st agentproto.ProviderBinaryState) {
 			cp := st
 			enqueue(func() {
-				a.applyAntigravityBinaryState(cp)
+				a.settingsCtrl().ApplyAntigravityBinaryState(cp)
 			})
 		},
 	}))
@@ -327,7 +327,7 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 	})
 
 	// 4. Verify external Homebrew install exposes package-manager uninstall with the exact command.
-	a.applyCodexBinaryState(agentproto.ProviderBinaryState{
+	a.settingsCtrl().ApplyCodexBinaryState(agentproto.ProviderBinaryState{
 		Driver:            agentproto.EngineCodex,
 		Installed:         true,
 		ExecutablePath:    "/opt/homebrew/bin/codex",
@@ -366,7 +366,7 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 	tt.Frame()
 
 	// Restore real managed Codex state and test Uninstall confirmation modal & clean uninstall.
-	a.applyCodexBinaryState(svc.ManagedProviderBinaryStatus(context.Background()))
+	a.settingsCtrl().ApplyCodexBinaryState(svc.ManagedProviderBinaryStatus(context.Background()))
 	drain()
 	tt.Frame()
 	click(t, tt, "Uninstall")
@@ -377,7 +377,7 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 	}
 	click(t, tt, "Uninstall Runtime")
 	pumpUntil(5*time.Second, func() bool {
-		return !a.agent.binCodex.binary.Installed && !a.settings.CLIRuntimes.CodexConfirmOpen
+		return !a.agent.binCodex.Binary.Installed && !a.settings.CLIRuntimes.CodexConfirmOpen
 	})
 
 	// Return to Agents main page before testing Antigravity install -> manage subpage.
@@ -446,7 +446,7 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 		st, _ := svc.ProviderBinaryStatus(context.Background(), agentproto.EngineAntigravity)
 		return st
 	}
-	a.applyAntigravityBinaryState(agyBinSt())
+	a.settingsCtrl().ApplyAntigravityBinaryState(agyBinSt())
 	drain()
 	tt.Frame()
 	for _, want := range []string{"System PATH", "v1.5.11 · Ready", "Check Updates"} {
@@ -477,7 +477,7 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 	if err := os.Remove(pathAgy); err != nil {
 		t.Fatal(err)
 	}
-	a.applyAntigravityBinaryState(agyBinSt())
+	a.settingsCtrl().ApplyAntigravityBinaryState(agyBinSt())
 	drain()
 	tt.Frame()
 
@@ -502,7 +502,7 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 	}
 	a.prefs.Integrations.RuntimeUpdatePolicy = agentproto.BinaryUpdatePolicyAuto
 	a.prefs.Integrations.RuntimeCheckIntervalHours = 3
-	a.cliRuntimeUpdatePreferencesChanged()
+	a.settingsCtrl().CLIRuntimeUpdatePreferencesChanged()
 	drain()
 	tt.Frame()
 	if got := agyBinSt().Config; got.UpdatePolicy != agentproto.BinaryUpdatePolicyAuto || got.CheckIntervalHours != 3 || !got.AutoUpdateEngines {
@@ -511,7 +511,7 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 	if got := svc.ManagedProviderBinaryStatus(context.Background()).Config; got.UpdatePolicy != agentproto.BinaryUpdatePolicyAuto || got.CheckIntervalHours != 3 || !got.AutoUpdateEngines {
 		t.Fatalf("expected Codex config synced to auto / 3h, got %+v", got)
 	}
-	a.applyAntigravityBinaryState(agentproto.ProviderBinaryState{
+	a.settingsCtrl().ApplyAntigravityBinaryState(agentproto.ProviderBinaryState{
 		Driver:    agentproto.EngineAntigravity,
 		Phase:     agentproto.BinaryPhaseFailed,
 		ErrorKind: "ipv6_required",
@@ -520,7 +520,7 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 	if !tt.HasText("IPv6") {
 		t.Fatal("expected localized IPv6 diagnostic error in zh-Hans")
 	}
-	a.applyAntigravityBinaryState(agentproto.ProviderBinaryState{
+	a.settingsCtrl().ApplyAntigravityBinaryState(agentproto.ProviderBinaryState{
 		Driver:    agentproto.EngineAntigravity,
 		Phase:     agentproto.BinaryPhaseFailed,
 		ErrorKind: "large_page_kernel",
@@ -531,8 +531,8 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 	}
 	a.prefs.Integrations.RuntimeUpdatePolicy = agentproto.BinaryUpdatePolicyCheck
 	a.prefs.Integrations.RuntimeCheckIntervalHours = 1
-	a.cliRuntimeUpdatePreferencesChanged()
-	a.applyAntigravityBinaryState(agyBinSt())
+	a.settingsCtrl().CLIRuntimeUpdatePreferencesChanged()
+	a.settingsCtrl().ApplyAntigravityBinaryState(agyBinSt())
 	drain()
 	tt.Frame()
 
@@ -546,7 +546,7 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 	if tt.FramePending() {
 		t.Fatal("expected zero pending frames when idle under Animation Style: Off")
 	}
-	a.applyAntigravityBinaryState(agentproto.ProviderBinaryState{
+	a.settingsCtrl().ApplyAntigravityBinaryState(agentproto.ProviderBinaryState{
 		Driver:          agentproto.EngineAntigravity,
 		Phase:           agentproto.BinaryPhaseDownloading,
 		OperationID:     "agy-op-motion-off",
@@ -558,22 +558,22 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 	if tt.FramePending() {
 		t.Fatal("expected zero continuous animation frames during download when Animation Style: Off")
 	}
-	a.applyAntigravityBinaryState(agyBinSt())
+	a.settingsCtrl().ApplyAntigravityBinaryState(agyBinSt())
 
 	// 9. Verify Integrations TrackScroll works smoothly across wheel, small swipe, and scrollbar drag (down and back up).
 	a.setLanguage("en")
 	drain()
 	tt.SetSize(900, 220)
 	tt.Frame()
-	if a.agent.binCodex.binarySettingsScroll.MaxY <= 0 {
-		t.Fatalf("expected compact window to make Integrations scrollable, got MaxY=%v", a.agent.binCodex.binarySettingsScroll.MaxY)
+	if a.settingsCtrl().BinarySettingsScroll.MaxY <= 0 {
+		t.Fatalf("expected compact window to make Integrations scrollable, got MaxY=%v", a.settingsCtrl().BinarySettingsScroll.MaxY)
 	}
 	tt.Scroll(560, 140, 0, 80)
 	tt.Frame()
-	afterWheel := a.agent.binCodex.binarySettingsScroll.Y
+	afterWheel := a.settingsCtrl().BinarySettingsScroll.Y
 	tt.Scroll(560, 140, 0, 12)
 	tt.Frame()
-	afterSwipe := a.agent.binCodex.binarySettingsScroll.Y
+	afterSwipe := a.settingsCtrl().BinarySettingsScroll.Y
 	if afterWheel <= 0 || afterSwipe <= afterWheel {
 		t.Fatalf("expected Integrations TrackScroll to scroll cleanly on wheel+swipe: wheel=%v swipe=%v", afterWheel, afterSwipe)
 	}
@@ -581,7 +581,7 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 		trackTop = float32(54)
 		viewH    = float32(220) - trackTop
 	)
-	maxY := a.agent.binCodex.binarySettingsScroll.MaxY
+	maxY := a.settingsCtrl().BinarySettingsScroll.MaxY
 	thumbLen := max(float32(28), viewH*viewH/(viewH+maxY))
 	thumbY := trackTop + (afterSwipe/maxY)*(viewH-thumbLen) + thumbLen/2
 	dragToY := min(float32(214), thumbY+60)
@@ -589,14 +589,14 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 	tt.Move(895, dragToY)
 	tt.Release(895, dragToY)
 	tt.Frame()
-	if a.agent.binCodex.binarySettingsScroll.Y <= afterSwipe {
-		t.Fatalf("expected scrollbar thumb drag to advance scroll offset from %v (thumbY=%v maxY=%v), got %v", afterSwipe, thumbY, maxY, a.agent.binCodex.binarySettingsScroll.Y)
+	if a.settingsCtrl().BinarySettingsScroll.Y <= afterSwipe {
+		t.Fatalf("expected scrollbar thumb drag to advance scroll offset from %v (thumbY=%v maxY=%v), got %v", afterSwipe, thumbY, maxY, a.settingsCtrl().BinarySettingsScroll.Y)
 	}
-	afterDragDown := a.agent.binCodex.binarySettingsScroll.Y
+	afterDragDown := a.settingsCtrl().BinarySettingsScroll.Y
 	tt.Scroll(560, 140, 0, -50)
 	tt.Frame()
-	if a.agent.binCodex.binarySettingsScroll.Y >= afterDragDown {
-		t.Fatalf("expected upward wheel scroll to move offset up from %v, got %v", afterDragDown, a.agent.binCodex.binarySettingsScroll.Y)
+	if a.settingsCtrl().BinarySettingsScroll.Y >= afterDragDown {
+		t.Fatalf("expected upward wheel scroll to move offset up from %v, got %v", afterDragDown, a.settingsCtrl().BinarySettingsScroll.Y)
 	}
 
 	// 10. Verify one-click Install Codex CTA in chat missing-binary banner.
@@ -606,8 +606,8 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 	} else {
 		a.applyAgentIndex(snap)
 	}
-	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentproto.DaemonStatus{Running: false, CodexPath: ""}
+	a.agent.providerStat.DaemonLoaded = true
+	a.agent.providerStat.Daemon = agentproto.DaemonStatus{Running: false, CodexPath: ""}
 	chatTT := newTester(t, a)
 	chatTT.Frame()
 	if !chatTT.HasText("Codex CLI not found in PATH") || !chatTT.HasText("Install Codex") {
@@ -616,7 +616,7 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 	click(t, chatTT, "Install Codex")
 	pumpUntil(5*time.Second, func() bool {
 		chatTT.Frame()
-		return a.agent.binCodex.binary.Installed && a.agent.binCodex.binary.InstalledVersion == "0.170.0"
+		return a.agent.binCodex.Binary.Installed && a.agent.binCodex.Binary.InstalledVersion == "0.170.0"
 	})
 }
 
@@ -648,7 +648,7 @@ func TestCodexBinarySettingsRenderArtifacts(t *testing.T) {
 	a.setTestGateway(newFakeGateway(""))
 	a.prefs.Interface.Language = "zh-Hans"
 	a.settings.Navigate(settingsui.CategoryIndex("agents"))
-	a.applyCodexBinaryState(agentproto.ProviderBinaryState{
+	a.settingsCtrl().ApplyCodexBinaryState(agentproto.ProviderBinaryState{
 		Driver:            agentproto.EngineCodex,
 		Installed:         true,
 		ExecutablePath:    "/opt/homebrew/bin/codex",
@@ -659,7 +659,7 @@ func TestCodexBinarySettingsRenderArtifacts(t *testing.T) {
 		CanInstallManaged: true,
 		Phase:             agentproto.BinaryPhaseIdle,
 	})
-	a.applyAntigravityBinaryState(agentproto.ProviderBinaryState{
+	a.settingsCtrl().ApplyAntigravityBinaryState(agentproto.ProviderBinaryState{
 		Driver:            agentproto.EngineAntigravity,
 		Installed:         true,
 		ExecutablePath:    "/Users/example/.local/bin/agy",
@@ -677,7 +677,7 @@ func TestCodexBinarySettingsRenderArtifacts(t *testing.T) {
 
 	// 2. Light EN managed installs (Codex update available + Antigravity managed ready).
 	a.prefs.Interface.Language = "en"
-	a.applyCodexBinaryState(agentproto.ProviderBinaryState{
+	a.settingsCtrl().ApplyCodexBinaryState(agentproto.ProviderBinaryState{
 		Driver:            agentproto.EngineCodex,
 		Installed:         true,
 		ExecutablePath:    "/Users/example/Library/Application Support/Kong/tools/codex/0.169.0/bin/codex",
@@ -695,7 +695,7 @@ func TestCodexBinarySettingsRenderArtifacts(t *testing.T) {
 		Phase:             agentproto.BinaryPhaseIdle,
 		Config:            agentproto.ProviderBinaryConfig{Mode: agentproto.BinaryModeManaged, Channel: agentproto.BinaryChannelStable},
 	})
-	a.applyAntigravityBinaryState(agentproto.ProviderBinaryState{
+	a.settingsCtrl().ApplyAntigravityBinaryState(agentproto.ProviderBinaryState{
 		Driver:            agentproto.EngineAntigravity,
 		Installed:         true,
 		ExecutablePath:    "/Users/example/Library/Application Support/Kong/tools/antigravity/1.5.11/antigravity",
@@ -716,7 +716,7 @@ func TestCodexBinarySettingsRenderArtifacts(t *testing.T) {
 	// 3. Dark EN Antigravity downloading progress bar alongside ready Codex.
 	a.prefs.Interface.Scheme = 2
 	tt.SetDark(true)
-	a.applyCodexBinaryState(agentproto.ProviderBinaryState{
+	a.settingsCtrl().ApplyCodexBinaryState(agentproto.ProviderBinaryState{
 		Driver:            agentproto.EngineCodex,
 		Installed:         true,
 		ExecutablePath:    "/opt/homebrew/bin/codex",
@@ -727,7 +727,7 @@ func TestCodexBinarySettingsRenderArtifacts(t *testing.T) {
 		CanInstallManaged: true,
 		Phase:             agentproto.BinaryPhaseIdle,
 	})
-	a.applyAntigravityBinaryState(agentproto.ProviderBinaryState{
+	a.settingsCtrl().ApplyAntigravityBinaryState(agentproto.ProviderBinaryState{
 		Driver:            agentproto.EngineAntigravity,
 		CanInstallManaged: true,
 		Phase:             agentproto.BinaryPhaseDownloading,
@@ -743,13 +743,13 @@ func TestCodexBinarySettingsRenderArtifacts(t *testing.T) {
 	a.prefs.Interface.Scheme = 1
 	a.prefs.Interface.Language = "zh-Hans"
 	tt.SetDark(false)
-	a.applyCodexBinaryState(agentproto.ProviderBinaryState{
+	a.settingsCtrl().ApplyCodexBinaryState(agentproto.ProviderBinaryState{
 		Driver:            agentproto.EngineCodex,
 		Installed:         false,
 		CanInstallManaged: true,
 		Phase:             agentproto.BinaryPhaseIdle,
 	})
-	a.applyAntigravityBinaryState(agentproto.ProviderBinaryState{
+	a.settingsCtrl().ApplyAntigravityBinaryState(agentproto.ProviderBinaryState{
 		Driver:            agentproto.EngineAntigravity,
 		Installed:         false,
 		CanInstallManaged: true,
@@ -763,7 +763,7 @@ func TestCodexBinarySettingsRenderArtifacts(t *testing.T) {
 		InstalledPath: "/Users/example/.local/bin/kong",
 		OnPath:        true,
 	})
-	a.applyCodexBinaryState(agentproto.ProviderBinaryState{
+	a.settingsCtrl().ApplyCodexBinaryState(agentproto.ProviderBinaryState{
 		Driver:           agentproto.EngineCodex,
 		Installed:        true,
 		Source:           agentproto.BinarySourceHomebrew,
@@ -771,7 +771,7 @@ func TestCodexBinarySettingsRenderArtifacts(t *testing.T) {
 		Compatibility:    "supported",
 		Phase:            agentproto.BinaryPhaseIdle,
 	})
-	a.applyAntigravityBinaryState(agentproto.ProviderBinaryState{
+	a.settingsCtrl().ApplyAntigravityBinaryState(agentproto.ProviderBinaryState{
 		Driver:           agentproto.EngineAntigravity,
 		Installed:        true,
 		Source:           agentproto.BinarySourceManaged,
@@ -871,7 +871,7 @@ func TestKongCLIAndExternalCLIRuntimesUISettings(t *testing.T) {
 
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.agent.binCodex.binaryDispatchMain = enqueue
+	a.agent.binCodex.BinaryDispatchMain = enqueue
 
 	svc, err := agentsvc.New(agentsvc.Options{
 		StateDir:                 t.TempDir(),
@@ -1075,7 +1075,7 @@ func TestKongCLIAndExternalCLIRuntimesUISettings(t *testing.T) {
 	if err := os.WriteFile(agyBin, []byte("#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo \"1.5.12\"; exit 0; fi\nexit 0\n"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	a.refreshAntigravityBinaryStatusAsync()
+	a.settingsCtrl().RefreshAntigravityBinaryStatusAsync()
 	pumpUntil(5*time.Second, func() bool {
 		return tt.HasText("v1.5.12 · Ready")
 	})

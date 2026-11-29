@@ -192,20 +192,17 @@ func TestCLIRuntimesAndArtideckSubpageRender(t *testing.T) {
 			State:           agentproto.KongCLICommandState{Supported: true, InstalledPath: "/usr/local/bin/kong", OnPath: true},
 		},
 	}
-	host.binSnaps = map[string]CLIRuntimeBinarySnapshot{
-		agentproto.EngineCodex: {
-			State: agentproto.ProviderBinaryState{
-				Driver:           agentproto.EngineCodex,
-				Installed:        true,
-				InstalledVersion: "0.9.0",
-				ManagedInstalled: true,
-				ManagedVersion:   "0.9.0",
-				Source:           agentproto.BinarySourceManaged,
-				CanRemoveManaged: true,
-				CanRemove:        true,
-			},
-		},
+	host.codexBin.Binary = agentproto.ProviderBinaryState{
+		Driver:           agentproto.EngineCodex,
+		Installed:        true,
+		InstalledVersion: "0.9.0",
+		ManagedInstalled: true,
+		ManagedVersion:   "0.9.0",
+		Source:           agentproto.BinarySourceManaged,
+		CanRemoveManaged: true,
+		CanRemove:        true,
 	}
+	host.codexBin.BinaryLoaded = true
 	host.extSnap = ExtensionCatalogSnapshot{
 		PreviewSID: kit.LocalServerID,
 		Catalog:    kongrpc.BuiltInExtensionCatalog(),

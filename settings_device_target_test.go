@@ -104,10 +104,10 @@ func TestSettingsTwoSectionSidebarAndDeviceSwitcher(t *testing.T) {
 	a.gw.Mu.Unlock()
 
 	// Seed remote device settings snapshot for Mac Studio.
-	studioSt := a.remoteDeviceSettings("mac-studio")
-	studioSt.srvConn.statusLoaded = true
-	studioSt.formState.draftReady = true
-	studioSt.status = kongproto.ServerStatus{
+	studioSt := a.settingsCtrl().RemoteDeviceSettings("mac-studio")
+	studioSt.SrvConn.StatusLoaded = true
+	studioSt.FormState.DraftReady = true
+	studioSt.Status = kongproto.ServerStatus{
 		Running: true,
 		Version: kongproto.Version,
 		Settings: kongproto.ServerSettings{
@@ -121,24 +121,24 @@ func TestSettingsTwoSectionSidebarAndDeviceSwitcher(t *testing.T) {
 			LANAddresses: []string{"https://192.168.1.50:8421"},
 		},
 	}
-	studioSt.formState.draft = studioSt.status.Settings
-	studioSt.srvConn.remoteHostLoaded = true
-	studioSt.remoteHost = kongproto.RemoteHostStatus{
+	studioSt.FormState.Draft = studioSt.Status.Settings
+	studioSt.SrvConn.RemoteHostLoaded = true
+	studioSt.RemoteHost = kongproto.RemoteHostStatus{
 		ScreenRecording:       kongproto.RemoteHostPermissionGranted,
 		Accessibility:         kongproto.RemoteHostPermissionDenied,
 		KeepAwake:             true,
 		AutoUnlockEnabled:     true,
 		AutoUnlockPasswordSet: true,
 	}
-	studioSt.codexAgyBins.codexBinaryLoaded = true
-	studioSt.codexAgyBins.codexBinary = agentproto.ProviderBinaryState{
+	studioSt.CodexAgyBins.CodexBinaryLoaded = true
+	studioSt.CodexAgyBins.CodexBinary = agentproto.ProviderBinaryState{
 		Driver:           agentproto.EngineCodex,
 		Installed:        true,
 		InstalledVersion: "0.99.0-studio",
 		Phase:            agentproto.BinaryPhaseIdle,
 	}
-	studioSt.extCatalogState.profilesLoaded = true
-	studioSt.profiles = []agentproto.ExecutionProfile{
+	studioSt.ExtCatalogState.ProfilesLoaded = true
+	studioSt.Profiles = []agentproto.ExecutionProfile{
 		{
 			ID:                 agentproto.ProfileSlotPlanner,
 			ProviderInstanceID: "claude:default",
@@ -152,7 +152,7 @@ func TestSettingsTwoSectionSidebarAndDeviceSwitcher(t *testing.T) {
 	tt.Frame()
 
 	// Verify node device switcher lists concrete devices only (no "All Connected Devices" item, no "(local)" suffix).
-	targets := a.settingsDeviceTargets(a.msg())
+	targets := a.settingsCtrl().SettingsDeviceTargets(a.msg())
 	if len(targets) != 3 {
 		t.Fatalf("expected 3 concrete device targets (local + 2 remotes), got %d: %+v", len(targets), targets)
 	}
@@ -184,7 +184,7 @@ func TestSettingsTwoSectionSidebarAndDeviceSwitcher(t *testing.T) {
 	}
 
 	// Switch target device to Mac Studio via the header device switcher.
-	a.selectSettingsTargetDevice("mac-studio")
+	a.settingsCtrl().SelectSettingsTargetDevice("mac-studio")
 	a.settings.Navigate(settingsui.CategoryIndex("devices"))
 	tt.Frame()
 	for _, want := range []string{
@@ -266,38 +266,38 @@ func TestRemoteDisconnectRiskGuard(t *testing.T) {
 	}}
 	a.gw.Mu.Unlock()
 
-	st := a.remoteDeviceSettings("mac-studio")
-	st.srvConn.statusLoaded = true
-	st.formState.draftReady = true
-	st.status.Settings = kongproto.ServerSettings{
+	st := a.settingsCtrl().RemoteDeviceSettings("mac-studio")
+	st.SrvConn.StatusLoaded = true
+	st.FormState.DraftReady = true
+	st.Status.Settings = kongproto.ServerSettings{
 		LANEnabled: true,
 		P2PEnabled: true,
 		Hostname:   "mac-studio",
 	}
-	st.formState.draft = st.status.Settings
+	st.FormState.Draft = st.Status.Settings
 
 	// Turning off LAN while connected over LAN must trigger the disconnect-risk confirmation guard.
-	next := st.formState.draft
+	next := st.FormState.Draft
 	next.LANEnabled = false
-	a.applyRemoteServerSettings("mac-studio", next, false)
+	a.settingsCtrl().ApplyRemoteServerSettings("mac-studio", next, false)
 	if !a.subsystems.devices.ConfirmModal.ConfirmOpen {
 		t.Fatal("expected disconnect-risk confirmation dialog when disabling active LAN transport")
 	}
 	if !strings.Contains(a.subsystems.devices.ConfirmModal.ConfirmTitle, "Mac Studio") {
 		t.Fatalf("unexpected ConfirmTitle: %q", a.subsystems.devices.ConfirmModal.ConfirmTitle)
 	}
-	if !st.formState.draft.LANEnabled {
+	if !st.FormState.Draft.LANEnabled {
 		t.Fatal("draft should revert to current server setting until user confirms")
 	}
 
 	// Turning off P2P while connected over LAN is safe (no disconnect guard).
 	a.subsystems.devices.ConfirmModal.ConfirmOpen = false
-	risky, _ := a.remoteSettingDisconnectRisk("mac-studio", st.status.Settings, kongproto.ServerSettings{
+	a.settingsCtrl().ApplyRemoteServerSettings("mac-studio", kongproto.ServerSettings{
 		LANEnabled: true,
 		P2PEnabled: false,
 		Hostname:   "mac-studio",
-	})
-	if risky {
+	}, false)
+	if a.subsystems.devices.ConfirmModal.ConfirmOpen {
 		t.Fatal("disabling unused P2P while connected over LAN should not trigger disconnect guard")
 	}
 }
@@ -439,10 +439,10 @@ func TestRemoteDeviceConfigAndGlobalSyncEndToEnd(t *testing.T) {
 	a.gw.Mu.Unlock()
 
 	// 1. While targeting device-b: update node-scoped ServerSettings -> device-b updates, device-a stays untouched!
-	a.selectSettingsTargetDevice(peerID)
+	a.settingsCtrl().SelectSettingsTargetDevice(peerID)
 	nextB := stB.Settings
 	nextB.IrohDisablePublicDiscovery = true
-	a.applyRemoteServerSettings(peerID, nextB, true)
+	a.settingsCtrl().ApplyRemoteServerSettings(peerID, nextB, true)
 
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
@@ -519,7 +519,7 @@ func TestMobileSettingsAllowsIntegrationsForConnectedMac(t *testing.T) {
 	if !tt.HasText("Agents") {
 		t.Fatalf("missing Agents in %v", tt.Texts())
 	}
-	if tt.HasText("This Device") || tt.HasText(a.localSettingsTargetLabel(a.msg())) {
+	if tt.HasText("This Device") || tt.HasText(a.settingsCtrl().LocalSettingsTargetLabel(a.msg())) {
 		t.Fatalf("expected single-device top switcher to stay hidden when no remote Mac is paired, got %v", tt.Texts())
 	}
 	click(t, tt, "Agents")
@@ -537,16 +537,16 @@ func TestMobileSettingsAllowsIntegrationsForConnectedMac(t *testing.T) {
 		TransportKind: "p2p",
 	}}
 	a.gw.Mu.Unlock()
-	officeSt := a.remoteDeviceSettings("office-mac")
-	officeSt.codexAgyBins.codexBinaryLoaded = true
-	officeSt.codexAgyBins.codexBinary = agentproto.ProviderBinaryState{
+	officeSt := a.settingsCtrl().RemoteDeviceSettings("office-mac")
+	officeSt.CodexAgyBins.CodexBinaryLoaded = true
+	officeSt.CodexAgyBins.CodexBinary = agentproto.ProviderBinaryState{
 		Driver:           agentproto.EngineCodex,
 		Installed:        true,
 		InstalledVersion: "0.98.0-office",
 		Phase:            agentproto.BinaryPhaseIdle,
 	}
 	tt.Frame()
-	if got := a.effectiveSettingsTarget(); got != "office-mac" {
+	if got := a.settingsCtrl().EffectiveSettingsTarget(); got != "office-mac" {
 		t.Fatalf("mobile effectiveSettingsTarget = %q, want office-mac", got)
 	}
 	if !tt.HasText("0.98.0-office") {
@@ -702,7 +702,7 @@ func TestRemoteDeviceCodexSystemPathUpdateEndToEnd(t *testing.T) {
 			}
 		}
 	}
-	a.agent.binCodex.binaryDispatchMain = enqueue
+	a.agent.binCodex.BinaryDispatchMain = enqueue
 
 	remoteCli, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
 		Config:      daemonctl.Config{StateDir: t.TempDir()},
@@ -733,20 +733,20 @@ func TestRemoteDeviceCodexSystemPathUpdateEndToEnd(t *testing.T) {
 	a.gw.Mu.Unlock()
 
 	// Pre-populate unrelated remote sections so this test focuses on Codex CLI binary RPCs without concurrent unrelated refreshes.
-	remSt := a.remoteDeviceSettings("dev-remote")
-	remSt.extCatalogState.profilesLoaded = true
-	remSt.extCatalogState.extLoaded = true
-	remSt.codexAgyBins.agyBinaryLoaded = true
-	remSt.codexAgyBins.agyBinary = agentproto.ProviderBinaryState{Driver: agentproto.EngineAntigravity, Phase: agentproto.BinaryPhaseIdle}
-	remSt.extKongBins.extCLILoaded = true
-	remSt.extKongBins.extCLIs = map[string]agentproto.ProviderBinaryState{
+	remSt := a.settingsCtrl().RemoteDeviceSettings("dev-remote")
+	remSt.ExtCatalogState.ProfilesLoaded = true
+	remSt.ExtCatalogState.ExtLoaded = true
+	remSt.CodexAgyBins.AgyBinaryLoaded = true
+	remSt.CodexAgyBins.AgyBinary = agentproto.ProviderBinaryState{Driver: agentproto.EngineAntigravity, Phase: agentproto.BinaryPhaseIdle}
+	remSt.ExtKongBins.ExtCLILoaded = true
+	remSt.ExtKongBins.ExtCLIs = map[string]agentproto.ProviderBinaryState{
 		agentproto.EngineClaude: {Driver: agentproto.EngineClaude, Phase: agentproto.BinaryPhaseIdle},
 	}
 	a.applyCodexStatus("dev-remote", agentproto.DaemonStatus{Models: []agentproto.ModelOption{{ID: "gpt-5", DisplayName: "GPT-5"}}})
-	a.applyClaudeStatus("dev-remote", agentproto.ClaudeStatus{})
+	a.settingsCtrl().ApplyClaudeStatus("dev-remote", agentproto.ClaudeStatus{})
 	a.applyAntigravityStatus("dev-remote", agentproto.AntigravityStatus{})
 
-	a.selectSettingsTargetDevice("dev-remote")
+	a.settingsCtrl().SelectSettingsTargetDevice("dev-remote")
 	a.settings.Navigate(settingsui.CategoryIndex("agents"))
 
 	tt := testpreview.NewTester(t, a.settingsView, 920, 640)
@@ -761,14 +761,14 @@ func TestRemoteDeviceCodexSystemPathUpdateEndToEnd(t *testing.T) {
 			}
 			time.Sleep(15 * time.Millisecond)
 		}
-		r := a.remoteDeviceSettings("dev-remote")
-		t.Fatalf("timed out waiting for remote Codex update UI (codexBinary=%+v, texts=%v)", r.codexAgyBins.codexBinary, tt.Texts())
+		r := a.settingsCtrl().RemoteDeviceSettings("dev-remote")
+		t.Fatalf("timed out waiting for remote Codex update UI (codexBinary=%+v, texts=%v)", r.CodexAgyBins.CodexBinary, tt.Texts())
 	}
 
 	// 1. Remote status loads as System PATH v0.169.0.
 	pumpUntil(5*time.Second, func() bool {
-		r := a.remoteDeviceSettings("dev-remote")
-		return r.codexAgyBins.codexBinaryLoaded && tt.HasText("System PATH") && tt.HasText("v0.169.0 · Ready")
+		r := a.settingsCtrl().RemoteDeviceSettings("dev-remote")
+		return r.CodexAgyBins.CodexBinaryLoaded && tt.HasText("System PATH") && tt.HasText("v0.169.0 · Ready")
 	})
 
 	// 2. Drill into Codex detail subpage and click Check Updates -> displays Update to 0.172.0.
@@ -782,24 +782,24 @@ func TestRemoteDeviceCodexSystemPathUpdateEndToEnd(t *testing.T) {
 	// 3. Click Update to 0.172.0 -> updates remote host to Kong Managed v0.172.0 via live WS events.
 	click(t, tt, "Update to 0.172.0")
 	pumpUntil(6*time.Second, func() bool {
-		r := a.remoteDeviceSettings("dev-remote")
-		return r.codexAgyBins.codexBinary.InstalledVersion == "0.172.0" &&
-			r.codexAgyBins.codexBinary.Source == agentproto.BinarySourceManaged &&
-			!r.codexAgyBins.codexBinary.UpdateAvailable &&
+		r := a.settingsCtrl().RemoteDeviceSettings("dev-remote")
+		return r.CodexAgyBins.CodexBinary.InstalledVersion == "0.172.0" &&
+			r.CodexAgyBins.CodexBinary.Source == agentproto.BinarySourceManaged &&
+			!r.CodexAgyBins.CodexBinary.UpdateAvailable &&
 			tt.HasText("v0.172.0 · Ready")
 	})
 
 	// 4. Verify stale RPC response does not overwrite a newer terminal state and RPC errors are surfaced.
-	r := a.remoteDeviceSettings("dev-remote")
+	r := a.settingsCtrl().RemoteDeviceSettings("dev-remote")
 	if agentchat.ShouldApplyBinaryRPCState(
 		agentproto.ProviderBinaryState{Driver: agentproto.EngineCodex, OperationID: "op-1", Phase: agentproto.BinaryPhaseSucceeded},
 		agentproto.ProviderBinaryState{Driver: agentproto.EngineCodex, OperationID: "op-1", Phase: agentproto.BinaryPhaseDownloading},
 	) {
 		t.Fatal("stale active RPC response must not overwrite terminal state")
 	}
-	a.runTargetBinaryRPC(agentproto.EngineCodex, "provider.binary.nonexistent_method", map[string]any{"driver": agentproto.EngineCodex}, 5*time.Second)
+	a.settingsCtrl().RunTargetBinaryRPC(agentproto.EngineCodex, "provider.binary.nonexistent_method", map[string]any{"driver": agentproto.EngineCodex}, 5*time.Second)
 	pumpUntil(5*time.Second, func() bool {
-		return !r.codexAgyBins.codexBinaryBusy && r.codexAgyBins.codexBinary.ErrorKind != "" && r.codexAgyBins.codexBinary.ErrorDetail != ""
+		return !r.CodexAgyBins.CodexBinaryBusy && r.CodexAgyBins.CodexBinary.ErrorKind != "" && r.CodexAgyBins.CodexBinary.ErrorDetail != ""
 	})
 }
 
@@ -815,7 +815,7 @@ func TestMobileSettingsIngressServerNoFakeLocalAndNoDuplicateGateway(t *testing.
 	a.motion = int(kit.MotionOff)
 
 	// 1. Unpaired mobile has zero node targets (never a fake "此设备" / "This Device" server).
-	if got := a.settingsDeviceTargets(a.msg()); len(got) != 0 {
+	if got := a.settingsCtrl().SettingsDeviceTargets(a.msg()); len(got) != 0 {
 		t.Fatalf("expected 0 targets on unpaired mobile, got %+v", got)
 	}
 
@@ -867,7 +867,7 @@ func TestMobileSettingsIngressServerNoFakeLocalAndNoDuplicateGateway(t *testing.
 	}
 
 	// Node switcher targets must list [dev, dev-remote, lab-pc-01] with NO "此设备" and NO "(local)".
-	targets := a.settingsDeviceTargets(tx)
+	targets := a.settingsCtrl().SettingsDeviceTargets(tx)
 	if len(targets) != 3 {
 		t.Fatalf("expected 3 mobile server targets, got %d: %+v", len(targets), targets)
 	}
@@ -885,12 +885,12 @@ func TestMobileSettingsIngressServerNoFakeLocalAndNoDuplicateGateway(t *testing.
 	}
 
 	// Selecting ingress server "dev" (localServerID) must stick on mobile instead of bouncing to dev-remote.
-	a.selectSettingsTargetDevice("peer-remote")
-	if got := a.effectiveSettingsTarget(); got != "peer-remote" {
+	a.settingsCtrl().SelectSettingsTargetDevice("peer-remote")
+	if got := a.settingsCtrl().EffectiveSettingsTarget(); got != "peer-remote" {
 		t.Fatalf("effectiveSettingsTarget after selecting peer-remote = %q", got)
 	}
-	a.selectSettingsTargetDevice(localServerID)
-	if got := a.effectiveSettingsTarget(); got != localServerID {
+	a.settingsCtrl().SelectSettingsTargetDevice(localServerID)
+	if got := a.settingsCtrl().EffectiveSettingsTarget(); got != localServerID {
 		t.Fatalf("effectiveSettingsTarget after selecting ingress dev = %q, want %q", got, localServerID)
 	}
 
@@ -977,7 +977,7 @@ func TestDesktopRendersServerMeshNodesDirectly(t *testing.T) {
 		t.Fatalf("expected desktop ingressGatewayCandidates to stay fixed to local server, got %+v", opts)
 	}
 
-	targets := a.settingsDeviceTargets(tx)
+	targets := a.settingsCtrl().SettingsDeviceTargets(tx)
 	if len(targets) != 3 {
 		t.Fatalf("expected 3 server-driven desktop device targets, got %d: %+v", len(targets), targets)
 	}
@@ -1104,7 +1104,7 @@ func TestRemoteNodeKongCLIVisibleAndInstallRoutesToRemote(t *testing.T) {
 	a.gw.Nodes["peer-remote"].Status = kongproto.ServerStatus{Running: true, Capabilities: &remoteCaps}
 	a.gw.Mu.Unlock()
 
-	a.selectSettingsTargetDevice("peer-remote")
+	a.settingsCtrl().SelectSettingsTargetDevice("peer-remote")
 	a.settings.Navigate(settingsui.CategoryIndex("tools"))
 	tt := testpreview.NewTester(t, a.settingsView, 920, 640)
 	tt.Frame()
@@ -1169,17 +1169,17 @@ func (a *app) invalidateRemoteDeviceSettingsCache(serverID string) {
 	if a.agent.binExtB.ExtBinariesServerLoaded != nil {
 		a.agent.binExtB.ExtBinariesServerLoaded[sid] = false
 	}
-	if a.settingsDeferred.remoteDevices != nil {
-		if st := a.settingsDeferred.remoteDevices[sid]; st != nil {
-			st.srvConn.statusLoaded = false
-			st.srvConn.pairedLoaded = false
-			st.srvConn.remoteHostLoaded = false
-			st.codexAgyBins.codexBinaryLoaded = false
-			st.codexAgyBins.agyBinaryLoaded = false
-			st.extKongBins.extCLILoaded = false
-			st.extKongBins.kongCLILoaded = false
-			st.extCatalogState.profilesLoaded = false
-			st.extCatalogState.extLoaded = false
+	if a.settingsCtrl().RemoteDevices != nil {
+		if st := a.settingsCtrl().RemoteDevices[sid]; st != nil {
+			st.SrvConn.StatusLoaded = false
+			st.SrvConn.PairedLoaded = false
+			st.SrvConn.RemoteHostLoaded = false
+			st.CodexAgyBins.CodexBinaryLoaded = false
+			st.CodexAgyBins.AgyBinaryLoaded = false
+			st.ExtKongBins.ExtCLILoaded = false
+			st.ExtKongBins.KongCLILoaded = false
+			st.ExtCatalogState.ProfilesLoaded = false
+			st.ExtCatalogState.ExtLoaded = false
 		}
 	}
 	a.invalidateThemeCache()

@@ -346,7 +346,7 @@ func (a *app) renderAgentUnifiedComposer(c *ui.Context, args agentUnifiedCompose
 	if proj.ID != "" && (blk == nil || blk.SessionID == "" || effSID == localServerID) {
 		effSID, _ = splitServerEntityID(proj.ID)
 	}
-	effCaps := a.providerCapabilitiesForServer(effSID, effEngine)
+	effCaps := a.settingsCtrl().ProviderCapabilitiesForServer(effSID, effEngine)
 	ultraPromptMode := "none"
 	ultraActive := false
 	if effCaps.SupportsPromptUltrathink {
@@ -393,7 +393,7 @@ func (a *app) renderAgentUnifiedComposer(c *ui.Context, args agentUnifiedCompose
 
 		a.renderAgentComposerTriggerPopup(c, card, agentComposerTriggerPopupArgs{t: t, p: p, tones: tones, tx: tx, blk: blk, pv: pv, proj: proj, effModel: effModel, shownEffort: shownEffort, effSandbox: effSandbox, local: fc.local, trig: trig, items: trigItems})
 		if !isDraft && blk != nil && blk.SessionID != "" {
-			if sess, ok := a.agentFindSession(blk.SessionID); ok && a.agentSupportsNativeReviewForServer(effSID, sess.EffectiveEngine()) {
+			if sess, ok := a.agentFindSession(blk.SessionID); ok && a.settingsCtrl().SupportsNativeReviewForServer(effSID, sess.EffectiveEngine()) {
 				a.renderAgentReviewPopover(c, agentComposerDeckArgs{
 					t: t, p: p, tones: tones, m: kit.Metrics(a.density == 1), tx: tx, pv: pv, sess: sess,
 				}, card)
@@ -448,14 +448,14 @@ func (a *app) renderComposerModelEffortControl(c *ui.Context, args composerModel
 	modelLabel := tx.AgentModelDefault()
 	if effModel != "" {
 		modelLabel = effModel
-		for _, opt := range a.modelSelectOptionsForEngine(tx, metaSID, effEngine) {
+		for _, opt := range a.settingsCtrl().ModelSelectOptionsForEngine(tx, metaSID, effEngine) {
 			if opt.Value == effModel {
 				modelLabel = opt.Label
 				break
 			}
 		}
-	} else if !a.providerCapabilitiesForServer(metaSID, effEngine).SupportsDeveloperInstructions {
-		if defMod, ok := a.modelOptionForEngine(metaSID, effEngine, ""); ok && strings.TrimSpace(defMod.DisplayName) != "" {
+	} else if !a.settingsCtrl().ProviderCapabilitiesForServer(metaSID, effEngine).SupportsDeveloperInstructions {
+		if defMod, ok := a.settingsCtrl().ModelOptionForEngine(metaSID, effEngine, ""); ok && strings.TrimSpace(defMod.DisplayName) != "" {
 			modelLabel = strings.TrimSpace(defMod.DisplayName)
 		}
 	}
@@ -501,7 +501,7 @@ func (a *app) renderComposerModelEffortControl(c *ui.Context, args composerModel
 	}
 	activeOrchID, _ := a.activePaneOrchestration(blk, pv, sv)
 	orchActive := activeOrchID != ""
-	ultraActive := a.providerCapabilitiesForServer(metaSID, effEngine).SupportsPromptUltrathink && (strings.EqualFold(strings.TrimSpace(shownEffort), "ultrathink") || readPromptUltrathink(pv.draft) != "none")
+	ultraActive := a.settingsCtrl().ProviderCapabilitiesForServer(metaSID, effEngine).SupportsPromptUltrathink && (strings.EqualFold(strings.TrimSpace(shownEffort), "ultrathink") || readPromptUltrathink(pv.draft) != "none")
 	meBtn := ui.ButtonBase(c.Key("composer-model-effort-"+blk.ID)).
 		Height(args.metaCtrlH).Padding(0, mePadX).Radius(6).Gap(meGap).MinWidth(kit.WorkspaceControlSize(c, 0)).Shrink(1).AlignItems(ui.Center)
 	if orchActive {
@@ -536,7 +536,7 @@ func (a *app) renderComposerModelEffortControl(c *ui.Context, args composerModel
 		if ultraActive {
 			iconCol = p.Accent
 		}
-		if args.isFast && a.modelSupportsFastForEngine(metaSID, effEngine, effModel) {
+		if args.isFast && a.settingsCtrl().ModelSupportsFastForEngine(metaSID, effEngine, effModel) {
 			kit.AgentBoltIcon.StandardView(c, p.Accent).Shrink(0)
 		} else {
 			kit.EngineBrandIcon(effEngine).DrawView(c, 13, iconCol, 0, false).Shrink(0)
@@ -823,7 +823,7 @@ func (a *app) renderAgentModelEffortPopover(c *ui.Context, anchor ui.Element, ar
 	activeOrchID, _ := a.activePaneOrchestration(blk, pv, sv)
 	ctxWin, alwaysThink, ultra, provInstID := a.agentResolvePaneClaudeExtras(blk, pv)
 	promptUltrathink := ""
-	if a.providerCapabilitiesForServer(popSID, effEngine).SupportsPromptUltrathink {
+	if a.settingsCtrl().ProviderCapabilitiesForServer(popSID, effEngine).SupportsPromptUltrathink {
 		promptUltrathink = readPromptUltrathink(pv.draft)
 	}
 
@@ -846,7 +846,7 @@ func (a *app) renderAgentModelEffortPopover(c *ui.Context, anchor ui.Element, ar
 		orchestrations:        a.availableComposerOrchestrations(tx),
 		activeOrchestrationID: activeOrchID,
 		onConfigureOrchestration: func() {
-			a.openDeviceSettingsForHost(popSID, "integrations")
+			a.settingsCtrl().OpenDeviceSettingsForHost(popSID, "integrations")
 		},
 		state: modelEffortPickerState{
 			open:           &pv.pickerUI.modelPickerOpen,

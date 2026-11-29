@@ -13,6 +13,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/ui/kit"
+	settingsui "kong/internal/ui/settings"
 )
 
 func TestLocalClaudeStatusDoesNotSpawnPerSettingsFrame(t *testing.T) {
@@ -43,13 +44,15 @@ func TestLocalClaudeStatusDoesNotSpawnPerSettingsFrame(t *testing.T) {
 	a.setTestGateway(gw)
 
 	callbacks := make(chan func(), 64)
-	a.agent.binCodex.binaryDispatchMain = func(fn func()) { callbacks <- fn }
+	a.agent.binCodex.BinaryDispatchMain = func(fn func()) { callbacks <- fn }
 	var refreshLabel string
+	a.settingsCtrl().Navigate(settingsui.CategoryIndex("agents"))
+	a.settingsCtrl().Nav.Subpage = "agent_claude"
 	tt := ui.NewTester(func(c *ui.Context) {
 		refreshLabel = a.tx(c).ClaudeAccountRefreshAction()
 		_, card, _, _, _, _, _, _ := kit.SettingsSurfacesFor(c.Theme())
 		ui.Column(c).FillWidth().Children(func() {
-			a.claudeAccountMainSection(c, kit.Colors(c.Theme().Dark), card)
+			a.settingsCtrl().RenderBody(c, kit.Colors(c.Theme().Dark), card)
 		})
 	}, 980, 900)
 	waitForQuery := func() {
@@ -87,7 +90,7 @@ func TestLocalClaudeStatusDoesNotSpawnPerSettingsFrame(t *testing.T) {
 	for range 12 {
 		tt.Frame()
 	}
-	a.refreshClaudeStatusForServerAsync(localServerID, true)
+	a.settingsCtrl().RefreshClaudeStatusForServerAsync(localServerID, true)
 	checkNoQuery()
 	if n := calls.Load(); n != 1 {
 		t.Fatalf("repeated frames and manual refresh started %d queries, want 1", n)
@@ -112,8 +115,8 @@ func TestLocalClaudeStatusDoesNotSpawnPerSettingsFrame(t *testing.T) {
 	if n := calls.Load(); n != 2 {
 		t.Fatalf("explicit retry started %d queries in total, want 2", n)
 	}
-	a.applyClaudeStatus(localServerID, agentproto.ClaudeStatus{Installed: true})
-	a.refreshClaudeStatusAsync()
+	a.settingsCtrl().ApplyClaudeStatus(localServerID, agentproto.ClaudeStatus{Installed: true})
+	a.settingsCtrl().RefreshClaudeStatusAsync()
 	checkNoQuery()
 	if n := calls.Load(); n != 2 {
 		t.Fatalf("status broadcast released the pending retry: %d calls", n)
@@ -121,7 +124,7 @@ func TestLocalClaudeStatusDoesNotSpawnPerSettingsFrame(t *testing.T) {
 	applyResult(nil)
 	tt.Frame()
 	checkNoQuery()
-	if !a.agent.providerStat.claudeLoaded || calls.Load() != 2 {
+	if !a.agent.providerStat.ClaudeLoaded || calls.Load() != 2 {
 		t.Fatal("successful retry did not settle")
 	}
 }

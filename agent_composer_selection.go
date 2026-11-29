@@ -62,7 +62,7 @@ func (a *app) syncComposerSelectionForProject(blk *UIBlock, pv *agentPaneView, p
 		cur := paneComposerProjectSelection(pv)
 		if cur.Engine != "" && cur.Equal(pv.composerSelApplied) {
 			if sid, _ := splitServerEntityID(projectID); sid != localServerID {
-				if inst, known := a.engineInstalledStatusForServer(sid, cur.Engine); known && !inst {
+				if inst, known := a.settingsCtrl().EngineInstalledStatusForServer(sid, cur.Engine); known && !inst {
 					a.applyComposerSelectionFromProject(pv, projectID)
 					return
 				}
@@ -166,7 +166,7 @@ func (a *app) applyComposerSelectionFromProject(pv *agentPaneView, projectID str
 	}
 	droppedEngine := false
 	if engine != "" {
-		if inst, known := a.engineInstalledStatusForServer(sid, engine); known && !inst {
+		if inst, known := a.settingsCtrl().EngineInstalledStatusForServer(sid, engine); known && !inst {
 			engine = ""
 			droppedEngine = true
 		}
@@ -177,13 +177,13 @@ func (a *app) applyComposerSelectionFromProject(pv *agentPaneView, projectID str
 	var alwaysThinking *bool
 	var ultracode *bool
 	if engine != "" && engine != agentproto.EngineCodex {
-		engineModels := a.modelsForEngine(sid, engine)
+		engineModels := a.settingsCtrl().ModelsForEngine(sid, engine)
 		if len(engineModels) == 0 {
 			// Preserve remembered selection before catalog loads or while signed out,
 			// matching Codex behavior and T3 Code provider model preservation.
 			model = strings.TrimSpace(sel.Model)
 			effort = strings.TrimSpace(sel.Effort)
-			if a.providerCapabilitiesForServer(sid, engine).SupportsPromptUltrathink {
+			if a.settingsCtrl().ProviderCapabilitiesForServer(sid, engine).SupportsPromptUltrathink {
 				ctxWindow = strings.TrimSpace(sel.ContextWindow)
 				alwaysThinking = prefs.CloneBoolPtr(sel.AlwaysThinking)
 				if sel.Ultracode {
@@ -196,21 +196,21 @@ func (a *app) applyComposerSelectionFromProject(pv *agentPaneView, projectID str
 			var modOpt agentproto.ModelOption
 			hasMod := false
 			if sel.Model != "" {
-				if opt, ok := a.modelOptionForEngine(sid, engine, sel.Model); ok {
+				if opt, ok := a.settingsCtrl().ModelOptionForEngine(sid, engine, sel.Model); ok {
 					model = sel.Model
 					modOpt = opt
 					hasMod = true
 				}
 			}
 			if sel.Effort != "" {
-				for _, opt := range a.effortSelectOptionsForEngine(a.msg(), sid, engine, model) {
+				for _, opt := range a.settingsCtrl().EffortSelectOptionsForEngine(a.msg(), sid, engine, model) {
 					if opt.Value == sel.Effort {
 						effort = sel.Effort
 						break
 					}
 				}
 			}
-			if a.providerCapabilitiesForServer(sid, engine).SupportsPromptUltrathink ||
+			if a.settingsCtrl().ProviderCapabilitiesForServer(sid, engine).SupportsPromptUltrathink ||
 				(hasMod && (slices.Contains(modOpt.ContextWindows, "1m") || modOpt.SupportsThinkingToggle || modOpt.SupportsUltracodeMode())) {
 				providerInstanceID = strings.TrimSpace(sel.ProviderInstanceID)
 				if sel.ContextWindow != "" && (!hasMod || slices.Contains(modOpt.ContextWindows, "1m")) {
@@ -284,7 +284,7 @@ func (a *app) agentRememberComposerSelection(blk *UIBlock, pv *agentPaneView) {
 			if effort == "" {
 				effort = sess.UserSelection.Effort
 			}
-			if a.providerCapabilitiesForServer(sid, sessEngine).SupportsPromptUltrathink ||
+			if a.settingsCtrl().ProviderCapabilitiesForServer(sid, sessEngine).SupportsPromptUltrathink ||
 				(sess.UserSelection.ContextWindow != "" || sess.UserSelection.AlwaysThinking != nil || sess.UserSelection.Ultracode) {
 				if ctxWindow == "" {
 					ctxWindow = sess.UserSelection.ContextWindow
@@ -335,10 +335,10 @@ func (a *app) agentValidComposerModelForServer(serverID, model string) string {
 		return model
 	}
 	sid := normalizeServerID(serverID)
-	if len(a.modelsForEngine(sid, agentproto.EngineCodex)) == 0 {
+	if len(a.settingsCtrl().ModelsForEngine(sid, agentproto.EngineCodex)) == 0 {
 		return model
 	}
-	if _, ok := a.modelOptionForEngine(sid, agentproto.EngineCodex, model); ok {
+	if _, ok := a.settingsCtrl().ModelOptionForEngine(sid, agentproto.EngineCodex, model); ok {
 		return model
 	}
 	return ""
@@ -350,10 +350,10 @@ func (a *app) agentValidComposerEffortForServer(serverID, model, effort string) 
 		return effort
 	}
 	sid := normalizeServerID(serverID)
-	if len(a.modelsForEngine(sid, agentproto.EngineCodex)) == 0 {
+	if len(a.settingsCtrl().ModelsForEngine(sid, agentproto.EngineCodex)) == 0 {
 		return effort
 	}
-	for _, opt := range a.effortSelectOptionsForEngine(a.msg(), sid, agentproto.EngineCodex, model) {
+	for _, opt := range a.settingsCtrl().EffortSelectOptionsForEngine(a.msg(), sid, agentproto.EngineCodex, model) {
 		if opt.Value == effort {
 			return effort
 		}

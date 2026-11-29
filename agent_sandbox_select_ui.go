@@ -70,7 +70,7 @@ func (a *app) ensureRuntimeModeLimitsAsync(serverID, engine, cwd string) {
 		return
 	}
 	norm := agentproto.NormalizeEngine(engine)
-	if !a.providerCapabilitiesForServer(serverID, norm).SupportsRuntimeModeLimits {
+	if !a.settingsCtrl().ProviderCapabilitiesForServer(serverID, norm).SupportsRuntimeModeLimits {
 		return
 	}
 	sid := normalizeServerID(serverID)
@@ -100,7 +100,7 @@ func (a *app) ensureRuntimeModeLimitsAsync(serverID, engine, cwd string) {
 			"driver": norm,
 			"cwd":    cleanCwd,
 		}, &resp)
-		a.runOnCodexBinaryMain(func() {
+		a.settingsCtrl().RunOnCodexBinaryMain(func() {
 			if a.agent.statCaches.runtimeModeLimits == nil {
 				a.agent.statCaches.runtimeModeLimits = make(map[string]*agentRuntimeModeLimitEntry)
 			}
@@ -134,9 +134,9 @@ func (a *app) sandboxModesAndLimitsFor(tx locales.Messages, serverID, engine, cw
 
 	supportsAuto := eff == agentproto.RuntimeModeAuto
 	if !supportsAuto {
-		catModes := a.supportedRuntimeModesForServer(serverID, norm)
+		catModes := a.settingsCtrl().SupportedRuntimeModesForServer(serverID, norm)
 		switch {
-		case hasCached && len(supported) > 0 && a.providerCapabilitiesForServer(serverID, norm).SupportsRuntimeModeLimits:
+		case hasCached && len(supported) > 0 && a.settingsCtrl().ProviderCapabilitiesForServer(serverID, norm).SupportsRuntimeModeLimits:
 			supportsAuto = slices.Contains(supported, agentproto.RuntimeModeAuto)
 		case len(catModes) > 0:
 			supportsAuto = slices.Contains(catModes, agentproto.RuntimeModeAuto)

@@ -416,8 +416,8 @@ func TestGalacticPixelComposerSendSparksAndPopover(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.motion = int(kit.MotionSnappy)
 	a.setTestAgentService(h.svc)
-	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentproto.DaemonStatus{
+	a.agent.providerStat.DaemonLoaded = true
+	a.agent.providerStat.Daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/opt/homebrew/bin/codex",
 		Models: []agentproto.ModelOption{
@@ -692,8 +692,8 @@ func TestGalacticPixelRenderSnapshots(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.setTestAgentService(h.svc)
-	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentproto.DaemonStatus{
+	a.agent.providerStat.DaemonLoaded = true
+	a.agent.providerStat.Daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/opt/homebrew/bin/codex",
 		Models: []agentproto.ModelOption{
@@ -836,8 +836,8 @@ func TestDesignComplianceAlignmentAndEffortThemeCoupling(t *testing.T) {
 	ea.prefs.Interface.Language = "en"
 	ea.motion = int(kit.MotionOff)
 	ea.setTestAgentService(h.svc)
-	ea.agent.providerStat.daemonLoaded = true
-	ea.agent.providerStat.daemon = agentproto.DaemonStatus{
+	ea.agent.providerStat.DaemonLoaded = true
+	ea.agent.providerStat.Daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/opt/homebrew/bin/codex",
 		Models: []agentproto.ModelOption{
@@ -1000,8 +1000,8 @@ func TestHD2DFullOpticalPixelAndOverdriveMode(t *testing.T) {
 	ca.prefs.Interface.Language = "en"
 	ca.motion = int(kit.MotionOverdrive)
 	ca.setTestAgentService(h.svc)
-	ca.agent.providerStat.daemonLoaded = true
-	ca.agent.providerStat.daemon = agentproto.DaemonStatus{
+	ca.agent.providerStat.DaemonLoaded = true
+	ca.agent.providerStat.Daemon = agentproto.DaemonStatus{
 		Running:   true,
 		CodexPath: "/opt/homebrew/bin/codex",
 		Models: []agentproto.ModelOption{

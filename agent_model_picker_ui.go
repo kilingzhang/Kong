@@ -50,7 +50,7 @@ func (a *app) renderModelPickerEmptyState(c *ui.Context, fc *modelEffortFrameCtx
 		return
 	}
 	if scope == agentproto.EngineClaude && q == "" {
-		clSt, _ := a.claudeStatusForServer(popSID)
+		clSt, _ := a.settingsCtrl().ClaudeStatusForServer(popSID)
 		ui.Column(c.Key("model-claude-empty-"+keyID)).FillWidth().Padding(14, 10).Gap(8).
 			AlignItems(ui.Start).Children(func() {
 			msg := tx.ClaudeStatusAuthRequired()
@@ -82,7 +82,7 @@ func (a *app) renderModelPickerEmptyState(c *ui.Context, fc *modelEffortFrameCtx
 					})
 					signBtn.OnClick(func() {
 						a.touchHapticSelection(c)
-						a.runClaudeRPCForServer(popSID, "provider.auth.login", map[string]any{"driver": agentproto.EngineClaude}, 20*time.Second)
+						a.settingsCtrl().RunClaudeRPCForServer(popSID, "provider.auth.login", map[string]any{"driver": agentproto.EngineClaude}, 20*time.Second)
 					})
 				}
 				setBtn := ui.ButtonBase(c.Key("model-claude-settings-"+keyID)).
@@ -97,7 +97,7 @@ func (a *app) renderModelPickerEmptyState(c *ui.Context, fc *modelEffortFrameCtx
 					a.touchHapticSelection(c)
 					*st.open = false
 					*st.listOpen = false
-					a.openDeviceSettingsForHost(popSID, "integrations")
+					a.settingsCtrl().OpenDeviceSettingsForHost(popSID, "integrations")
 				})
 			})
 		})
@@ -124,7 +124,7 @@ func (a *app) renderModelPickerEmptyState(c *ui.Context, fc *modelEffortFrameCtx
 					})
 					signBtn.OnClick(func() {
 						a.touchHapticSelection(c)
-						a.runAntigravityAuthRPCForServer(popSID, "provider.auth.login", map[string]any{"driver": agentproto.EngineAntigravity}, 20*time.Second)
+						a.settingsCtrl().RunAntigravityAuthRPCForServer(popSID, "provider.auth.login", map[string]any{"driver": agentproto.EngineAntigravity}, 20*time.Second)
 					})
 				}
 				setBtn := ui.ButtonBase(c.Key("model-agy-settings-"+keyID)).
@@ -139,14 +139,14 @@ func (a *app) renderModelPickerEmptyState(c *ui.Context, fc *modelEffortFrameCtx
 					a.touchHapticSelection(c)
 					*st.open = false
 					*st.listOpen = false
-					a.openDeviceSettingsForHost(popSID, "integrations")
+					a.settingsCtrl().OpenDeviceSettingsForHost(popSID, "integrations")
 				})
 			})
 		})
 		return
 	}
 	if scope == agentproto.EngineCodex && q == "" {
-		if inst, known := a.engineInstalledStatusForServer(popSID, agentproto.EngineCodex); known && !inst {
+		if inst, known := a.settingsCtrl().EngineInstalledStatusForServer(popSID, agentproto.EngineCodex); known && !inst {
 			ui.Column(c.Key("model-codex-empty-"+keyID)).FillWidth().Padding(14, 10).Gap(8).
 				AlignItems(ui.Start).Children(func() {
 				ui.Text(c, tx.CodexStatusMissingBinary()).FontSize(12).TextColor(tones.Secondary)
@@ -162,7 +162,7 @@ func (a *app) renderModelPickerEmptyState(c *ui.Context, fc *modelEffortFrameCtx
 					a.touchHapticSelection(c)
 					*st.open = false
 					*st.listOpen = false
-					a.openDeviceSettingsForHost(popSID, "integrations")
+					a.settingsCtrl().OpenDeviceSettingsForHost(popSID, "integrations")
 				})
 			})
 			return
@@ -228,7 +228,7 @@ func (a *app) renderModelPickerRowsFooter(c *ui.Context, fc *modelEffortFrameCtx
 func (a *app) renderModelPickerRows(c *ui.Context, fc *modelEffortFrameCtx) {
 	p, tones, surf, tx, props, st := fc.p, fc.tones, fc.surf, fc.tx, fc.props, fc.st
 	keyID, scope, q := fc.keyID, fc.scope, fc.q
-	scopeLoading := q == "" && scope != composerScopeFavorites && scope != composerScopeOrchestration && a.modelCatalogLoadingForEngine(fc.popSID, scope)
+	scopeLoading := q == "" && scope != composerScopeFavorites && scope != composerScopeOrchestration && a.settingsCtrl().ModelCatalogLoadingForEngine(fc.popSID, scope)
 	if len(fc.visibleRows) == 0 {
 		a.renderModelPickerEmptyState(c, fc, scopeLoading)
 		return
@@ -778,12 +778,12 @@ func (a *app) renderModelEffortPopoverCore(
 			if !hasEff {
 				allowUnlisted := !canSwitchEngine || strings.HasPrefix(props.keyID, "profile-") || props.keyID == "sched-task"
 				if !allowUnlisted {
-					inst, known := a.engineInstalledStatusForServer(popSID, effEngine)
+					inst, known := a.settingsCtrl().EngineInstalledStatusForServer(popSID, effEngine)
 					allowUnlisted = inst || (!known && !kit.IsSecondaryOptionalCLIDriver(effEngine))
 				}
 				if allowUnlisted {
 					agents = append(agents, composerAgentSpec{
-						ID: effEngine, Label: a.engineDisplayLabel(tx, effEngine),
+						ID: effEngine, Label: a.settingsCtrl().EngineDisplayLabel(tx, effEngine),
 						Icon: kit.EngineBrandIcon(effEngine), Installed: true,
 					})
 				}
@@ -803,7 +803,7 @@ func (a *app) renderModelEffortPopoverCore(
 			}
 			extraByID[ex.ID] = ex
 		}
-		activeAgentLabel := a.engineDisplayLabel(tx, effEngine)
+		activeAgentLabel := a.settingsCtrl().EngineDisplayLabel(tx, effEngine)
 		if ex, ok := extraByID[effEngine]; ok && ex.Label != "" {
 			activeAgentLabel = ex.Label
 		}

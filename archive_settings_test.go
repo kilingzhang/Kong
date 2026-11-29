@@ -40,7 +40,7 @@ func setupArchiveSettingsTestApp(t *testing.T) (*app, *agentsvc.Service, agentpr
 	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
-	a.agent.providerStat.daemonLoaded = true
+	a.agent.providerStat.DaemonLoaded = true
 	a.applyAgentIndex(h.svc.Index())
 	a.agentArchiveSession(sessionA.ID)
 	a.agentArchiveSession(sessionB.ID)
@@ -213,7 +213,7 @@ func TestArchiveSettingsAutoArchiveSettledSelectorAndSweep(t *testing.T) {
 	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(svc)
-	a.agent.providerStat.daemonLoaded = true
+	a.agent.providerStat.DaemonLoaded = true
 
 	if a.prefs.Archive.AutoArchiveSettledAfter != agentproto.AutoArchiveSettled30d {
 		t.Fatalf("expected client to pull service policy 30d, got %q", a.prefs.Archive.AutoArchiveSettledAfter)

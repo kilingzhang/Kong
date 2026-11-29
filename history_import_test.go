@@ -337,7 +337,7 @@ func TestProjectFilterPopoverHasNoHistorySyncRow(t *testing.T) {
 // The shared pending-op record keeps the sidebar header's spinner in sync, and the
 // result stays on the page instead of raising a window-level toast.
 func (a *app) historyImportRun() {
-	a.settings.HistoryImportRunFor(a.effectiveSettingsTarget())
+	a.settings.HistoryImportRunFor(a.settingsCtrl().EffectiveSettingsTarget())
 }
 
 func TestAgentAddProjectOmittedIndexBindsPaneImmediately(t *testing.T) {
@@ -450,7 +450,7 @@ func TestSettingsTargetAcceptsMeshNodeID(t *testing.T) {
 		{ID: "host:magic", HostID: "hostid-magic", Label: "kong-build-pc", Online: true},
 	})
 	a.settings.Scope.TargetServerID = "host:magic"
-	if got := a.effectiveSettingsTarget(); got != "host:magic" {
+	if got := a.settingsCtrl().EffectiveSettingsTarget(); got != "host:magic" {
 		t.Fatalf("expected effectiveSettingsTarget to preserve mesh node ID host:magic, got %q", got)
 	}
 }

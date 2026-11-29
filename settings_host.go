@@ -9,9 +9,11 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
+	"kong/internal/client/gateway"
 	"kong/internal/client/prefs"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	extensionsui "kong/internal/ui/extensions"
 	"kong/internal/ui/kit"
 	settingsui "kong/internal/ui/settings"
 	shellui "kong/internal/ui/shell"
@@ -19,8 +21,11 @@ import (
 	"kong/locales"
 )
 
-type settingsDeferredState struct {
-	remoteDevices map[string]*remoteDeviceSettingsState
+func (a *app) settingsCtrl() *settingsui.Controller {
+	if a.settings == nil {
+		a.settings = settingsui.New(&settingsHost{a: a})
+	}
+	return a.settings
 }
 
 func (a *app) settingsWindowOptions() mygo.WindowOptions {
@@ -34,16 +39,34 @@ func (a *app) settingsWindowOptions() mygo.WindowOptions {
 }
 
 func (a *app) settingsView(c *ui.Context) {
-	a.settings.RenderView(c)
+	a.settingsCtrl().RenderView(c)
 }
 
 func (a *app) renderInWindowSettings(c *ui.Context, p kit.Palette) {
-	a.settings.RenderInWindow(c, p)
+	a.settingsCtrl().RenderInWindow(c, p)
 }
 
 type settingsHost struct {
 	a                  *app
 	modelEffortSliders map[string]*agentEffortSliderState
+}
+
+func (h *settingsHost) GWMgr() *gateway.Manager { return h.a.gwMgr() }
+func (h *settingsHost) ProviderRuntime() settingsui.ProviderRuntime {
+	a := h.a
+	return settingsui.ProviderRuntime{
+		GW:              &a.gw,
+		Server:          &a.server,
+		ProviderStat:    &a.agent.providerStat,
+		Claude:          &a.agent.claude,
+		CodexBin:        &a.agent.binCodex,
+		AgyBinary:       &a.agent.agyBinary,
+		AgyBin:          &a.agent.binExtA,
+		ExtBin:          &a.agent.binExtB,
+		SidebarWidth:    &a.sidebarWidth,
+		PersistSettings: a.persistSettings,
+		RuntimeReady:    a.winLifecycle.runtimeReady,
+	}
 }
 
 func (h *settingsHost) Prefs() *prefs.Preferences { return &h.a.prefs }
@@ -75,6 +98,7 @@ func (h *settingsHost) ScrollGlideAnim() ui.Animation        { return h.a.agentS
 func (h *settingsHost) TouchHapticSelection(c *ui.Context)   { h.a.touchHapticSelection(c) }
 func (h *settingsHost) TouchHapticLight(c *ui.Context)       { h.a.touchHapticLight(c) }
 func (h *settingsHost) EffectiveLocale(c *ui.Context) string { return h.a.effectiveLocale(c) }
+func (h *settingsHost) Msg() locales.Messages                { return h.a.msg() }
 func (h *settingsHost) Tx(c *ui.Context) locales.Messages    { return h.a.tx(c) }
 func (h *settingsHost) PaletteFor(dark bool) kit.Palette {
 	return h.a.themePalette(dark, kit.Colors(dark))
@@ -86,6 +110,7 @@ func (h *settingsHost) ApplyTheme(c *ui.Context) (*ui.Theme, kit.Palette, kit.UI
 func (h *settingsHost) RegisterShortcuts(c *ui.Context)         { h.a.shortcuts().Register(c) }
 func (h *settingsHost) ShortcutSettingsDidNavigate()            { h.a.shortcutSettingsDidNavigate() }
 func (h *settingsHost) CancelShortcutRecording()                { h.a.shortcuts().CancelRecording() }
+func (h *settingsHost) SyncShortcutsMenu()                      { h.a.shortcuts().SyncMenu() }
 func (h *settingsHost) ShortcutConfigurationMenu(c *ui.Context) { h.a.shortcuts().ConfigurationMenu(c) }
 
 func (h *settingsHost) ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, maxW float32) (bool, float32) {
@@ -118,12 +143,14 @@ func (h *settingsHost) InvalidateSettingsWindow() {
 		h.a.winLifecycle.settingsWin.Invalidate()
 	}
 }
+func (h *settingsHost) PostHubUIUpdate(fn func())     { h.a.postHubUIUpdate(fn) }
 func (h *settingsHost) RefreshMain()                  { h.a.refreshMain() }
 func (h *settingsHost) MarkVisibleActiveSessionRead() { h.a.markVisibleActiveSessionRead() }
 func (h *settingsHost) BindActivePaneToSession(id string) {
 	h.a.bindActivePaneToSession(id)
 }
 func (h *settingsHost) BackOffset() *ui.Point { return &h.a.compactNavB.settingsBackOffset }
+func (h *settingsHost) OpenSettings()         { h.a.openSettings() }
 func (h *settingsHost) CloseSettingsWindow() {
 	if h.a.winLifecycle.settingsWin != nil && !h.a.winLifecycle.settingsWin.IsDestroyed() {
 		h.a.winLifecycle.settingsWin.Close()
@@ -146,16 +173,17 @@ func (h *settingsHost) OpenExternalURL(url string) {
 
 func (h *settingsHost) RenderSettingsOverlaysExtra(c *ui.Context, p kit.Palette, inWindow bool) {
 	a := h.a
+	target := a.settingsCtrl().EffectiveSettingsTarget()
 	a.subsystems.devices.RenderConfirmation(c, p)
 	a.shell().RenderServerUpdateOverlay(c, p)
 	a.subsystems.devices.RenderPairingDialog(c, p)
 	a.subsystems.devices.RenderP2PDiagnosticsDialog(c, p)
 	a.subsystems.devices.RenderPINPairingDialog(c, p)
 	a.subsystems.devices.RenderCloudImportDialog(c, p)
-	if a.gwMgr().TargetSupportsSSHOutbound(a.effectiveSettingsTarget()) {
+	if a.gwMgr().TargetSupportsSSHOutbound(target) {
 		a.subsystems.devices.RenderRemoteSSHImportDialog(c, p)
 	}
-	if a.gwMgr().TargetSupportsTailscale(a.effectiveSettingsTarget()) {
+	if a.gwMgr().TargetSupportsTailscale(target) {
 		a.subsystems.devices.RenderTailnetSignInDialog(c, p)
 	}
 	if !inWindow {
@@ -176,21 +204,7 @@ func (h *settingsHost) RenderStandaloneChromeOverlays(c *ui.Context, t *ui.Theme
 func (h *settingsHost) SettingsErrorText(tx locales.Messages) string {
 	return h.a.settingsErrorText(tx)
 }
-func (h *settingsHost) ClearSettingsError()             { h.a.clearSettingsError() }
-func (h *settingsHost) EffectiveSettingsTarget() string { return h.a.effectiveSettingsTarget() }
-func (h *settingsHost) SettingsPreviewServerID() string { return h.a.settingsPreviewServerID() }
-func (h *settingsHost) SettingsTargetLabel(tx locales.Messages, serverID string) string {
-	return h.a.settingsTargetLabel(tx, serverID)
-}
-func (h *settingsHost) RefreshActiveSettingsTargetData(force bool) {
-	h.a.refreshActiveSettingsTargetData(force)
-}
-func (h *settingsHost) RenderSettingsTargetHeaderPill(c *ui.Context, p kit.Palette, tx locales.Messages) {
-	h.a.renderSettingsTargetHeaderPill(c, p, tx)
-}
-func (h *settingsHost) RenderSettingsTargetBanner(c *ui.Context, p kit.Palette, card ui.Color, tx locales.Messages) {
-	h.a.renderSettingsTargetBanner(c, p, card, tx)
-}
+func (h *settingsHost) ClearSettingsError()         { h.a.clearSettingsError() }
 func (h *settingsHost) HasRemoteHosts() bool          { return h.a.gwMgr().HasRemoteHosts() }
 func (h *settingsHost) HasIngressGatewayTarget() bool { return h.a.gwMgr().HasIngressGatewayTarget() }
 func (h *settingsHost) LocalServerConnStatus() (bool, bool) {
@@ -200,15 +214,10 @@ func (h *settingsHost) RemoteConnStatus(serverID string) (bool, bool, bool) {
 	conn, ok := h.a.gwMgr().RemoteConnSnapshot(serverID)
 	return ok, conn.Connected, conn.Connecting
 }
-func (h *settingsHost) AutoCheckCLIRuntimesForServerAsync(serverID string) {
-	h.a.autoCheckCLIRuntimesForServerAsync(serverID)
-}
 func (h *settingsHost) CategoryScrollState(catID string) *ui.ScrollState {
 	switch catID {
 	case "devices":
 		return &h.a.compactNavB.serverScroll
-	case "agents":
-		return &h.a.agent.binCodex.binarySettingsScroll
 	case "advanced", "creation":
 		return &h.a.creation.SettingsScroll
 	default:
@@ -221,15 +230,78 @@ func (h *settingsHost) TargetSupportsResourceProtection(serverID string) bool {
 func (h *settingsHost) TargetSupportsCreationMode(serverID string) bool {
 	return h.a.gwMgr().TargetSupportsCreationMode(serverID)
 }
-func (h *settingsHost) NumDeviceTargets(tx locales.Messages) int {
-	return len(h.a.settingsDeviceTargets(tx))
-}
 
 func (h *settingsHost) RenderDevicesCategory(c *ui.Context, p kit.Palette, card ui.Color) {
 	h.a.subsystems.devices.RenderDevicesSettings(c, p, card)
 }
+func (h *settingsHost) DiscoverRemoteHostsAsync() {
+	h.a.subsystems.devices.DiscoverRemoteHostsAsync()
+}
+func (h *settingsHost) EnsureRemoteHostStatus(force bool) {
+	h.a.subsystems.devices.EnsureRemoteHostStatus(force)
+}
+func (h *settingsHost) NotePairedClientConnected(serverID, label string) {
+	h.a.subsystems.devices.NotePairedClientConnected(serverID, label)
+}
+func (h *settingsHost) OpenDeviceConfirmModal(title, detail, confirm string, onConfirm func()) {
+	h.a.subsystems.devices.OpenConfirmModal(title, detail, confirm, onConfirm)
+}
+func (h *settingsHost) ShowDevicePairingModal(serverID string, pair kongproto.PairingInfo, bitmap *ui.Bitmap) {
+	h.a.subsystems.devices.ShowPairingModal(serverID, pair, bitmap)
+}
+func (h *settingsHost) ApplyServerMeshProfileLive(mp kongproto.MeshProfile) {
+	h.a.applyServerMeshProfileLive(mp)
+}
+func (h *settingsHost) RefreshLocalExtensionCatalogAsync() {
+	h.a.subsystems.extUI.RefreshCatalogAsync()
+}
+func (h *settingsHost) LocalExtensionCatalogSnapshot() settingsui.ExtensionCatalogSnapshot {
+	extSnap := h.a.subsystems.extUI.CatalogSnapshot()
+	return settingsui.ExtensionCatalogSnapshot{
+		PreviewSID:     localServerID,
+		Catalog:        extSnap.Catalog,
+		Installed:      extSnap.Installed,
+		BusyID:         extSnap.BusyID,
+		BusyAction:     extSnap.BusyAction,
+		ErrPluginID:    extSnap.ErrPluginID,
+		ErrText:        extSnap.ErrText,
+		DoctorPluginID: extSnap.DoctorPluginID,
+		DoctorChecks:   extSnap.DoctorChecks,
+	}
+}
+func (h *settingsHost) RunLocalExtensionAction(pluginID, action string, timeout time.Duration, method string, payload any) {
+	h.a.subsystems.extUI.RunRPC(pluginID, action, timeout, func(ctx context.Context, cli extensionsui.NodeCallClient) (func(), error) {
+		_, err := cli.Call(ctx, method, payload, nil)
+		return nil, err
+	})
+}
+func (h *settingsHost) RunLocalExtensionDoctor(pluginID string) {
+	h.a.subsystems.extUI.RunRPC(pluginID, "doctor", 10*time.Second, func(ctx context.Context, cli extensionsui.NodeCallClient) (func(), error) {
+		var out kongrpc.PluginDoctorOutput
+		_, err := cli.Call(ctx, "plugin.doctor", kongrpc.PluginDoctorInput{ID: pluginID}, &out)
+		if err != nil {
+			return nil, err
+		}
+		return func() {
+			h.a.subsystems.extUI.SetDoctorResult(pluginID, out.Healthy, out.Checks)
+		}, nil
+	})
+}
+func (h *settingsHost) ApplyLocalExtensionSnapshot(exts []kongrpc.ExtensionStatusInfo, cat []kongrpc.OfficialCatalogEntry) {
+	h.a.subsystems.extUI.ApplySnapshot(exts, cat)
+}
+func (h *settingsHost) SetLocalExtensionDoctorResult(pluginID string, healthy bool, checks []kongrpc.PluginDoctorCheck) {
+	h.a.subsystems.extUI.SetDoctorResult(pluginID, healthy, checks)
+}
+func (h *settingsHost) ReloadExtensionPreviews(serverID, pluginID string) {
+	h.a.subsystems.extUI.ReloadPreviews(serverID, pluginID)
+}
+func (h *settingsHost) InvalidateAgentSkillsForServer(serverID string) {
+	h.a.invalidateAgentSkillsForServer(serverID)
+}
+
 func (h *settingsHost) RenderCreationSettings(c *ui.Context, p kit.Palette, card ui.Color) {
-	h.a.creation.RenderSettings(c, p, card, h.a.settings.Nav.Subpage == "creative_workshop")
+	h.a.creation.RenderSettings(c, p, card, h.a.settingsCtrl().Nav.Subpage == "creative_workshop")
 }
 func (h *settingsHost) RenderCreationWorkshopSubpage(c *ui.Context, p kit.Palette, card ui.Color) {
 	h.a.creation.RenderWorkshopSubpage(c, p, card)
@@ -265,18 +337,6 @@ func (h *settingsHost) UpdateAutomationOptions(tx locales.Messages) []kit.Select
 }
 func (h *settingsHost) RenderShortcutSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 	h.a.shortcuts().RenderSettings(c, p, card)
-}
-func (h *settingsHost) RenderClaudeAccountMainSection(c *ui.Context, p kit.Palette, card ui.Color) {
-	h.a.claudeAccountMainSection(c, p, card)
-}
-func (h *settingsHost) RenderClaudeAccountAdvancedSection(c *ui.Context, p kit.Palette, card ui.Color) {
-	h.a.claudeAccountAdvancedSection(c, p, card)
-}
-func (h *settingsHost) RenderAntigravityAccountSettingsSection(c *ui.Context, p kit.Palette, card ui.Color) {
-	h.a.antigravityAccountSettingsSection(c, p, card)
-}
-func (h *settingsHost) RefreshRemoteDeviceIntegrationsAsync(serverID string, force bool) {
-	h.a.refreshRemoteDeviceIntegrationsAsync(serverID, force)
 }
 func (h *settingsHost) RenderTranslationSettingsMainCard(c *ui.Context, p kit.Palette, card ui.Color) {
 	h.a.translation().RenderSettingsMainCard(c, p, card)
@@ -315,22 +375,43 @@ func (h *settingsHost) ContentMaxWidthBounds() (float64, float64, float64) {
 func (h *settingsHost) ContentWidthDisplay(tx locales.Messages) string {
 	return h.a.contentWidthDisplay(tx)
 }
-func (h *settingsHost) HasCustomTypography() bool { return h.a.hasCustomTypography() }
-func (h *settingsHost) ResetTypography()          { h.a.resetTypography() }
-func (h *settingsHost) ResetAllSettingsForTarget(target string, now time.Time) {
-	h.a.resetAllSettingsForTarget(target, now)
-}
-func (h *settingsHost) CodexBinaryStateForTarget(target string) agentproto.ProviderBinaryState {
-	if target == localServerID {
-		return h.a.currentCodexBinaryState()
-	}
-	if r := h.a.remoteDeviceSettings(target); r != nil && r.codexAgyBins.codexBinaryLoaded {
-		return r.codexAgyBins.codexBinary
-	}
-	return agentproto.ProviderBinaryState{}
-}
+func (h *settingsHost) HasCustomTypography() bool       { return h.a.hasCustomTypography() }
+func (h *settingsHost) ResetTypography()                { h.a.resetTypography() }
+func (h *settingsHost) SyncRelaySelectionIfNeeded()     { h.a.cloudMesh().SyncRelaySelectionIfNeeded() }
 func (h *settingsHost) SyncAgentExperimentalSettings()  { h.a.syncAgentExperimentalSettings() }
 func (h *settingsHost) SyncAgentArchivePolicySettings() { h.a.syncAgentArchivePolicySettings() }
+func (h *settingsHost) RefreshAgentArchivePolicyAsync() { h.a.refreshAgentArchivePolicyAsync() }
+func (h *settingsHost) RefreshAgentExperimentalStatusAsync() {
+	h.a.refreshAgentExperimentalStatusAsync()
+}
+func (h *settingsHost) EnsureNodeConfigLoadedAsync(serverID string, force bool) {
+	h.a.profileSync().EnsureNodeConfigLoadedAsync(serverID, force)
+}
+func (h *settingsHost) PushNodeConfigAsync(serverID string, nc kongproto.NodeConfig) {
+	h.a.profileSync().PushNodeConfigAsync(serverID, nc, nil, false, nil)
+}
+
+func (h *settingsHost) CodexStatusForServer(serverID string) (agentproto.DaemonStatus, bool) {
+	return h.a.codexStatusForServer(serverID)
+}
+func (h *settingsHost) CodexLoadingForServer(serverID string) bool {
+	return h.a.codexLoadingForServer(serverID)
+}
+func (h *settingsHost) RefreshCodexStatusForServerAsync(serverID string) {
+	h.a.refreshCodexStatusForServerAsync(serverID)
+}
+func (h *settingsHost) AntigravityStatusForServer(serverID string) (agentproto.AntigravityStatus, bool) {
+	return h.a.antigravityStatusForServer(serverID)
+}
+func (h *settingsHost) AntigravityLoadingForServer(serverID string) bool {
+	return h.a.antigravityLoadingForServer(serverID)
+}
+func (h *settingsHost) ApplyAntigravityStatus(serverID string, st agentproto.AntigravityStatus) {
+	h.a.applyAntigravityStatus(serverID, st)
+}
+func (h *settingsHost) RefreshAntigravityStatusForServerAsync(serverID string) {
+	h.a.refreshAntigravityStatusForServerAsync(serverID)
+}
 
 // Terminal
 
@@ -436,7 +517,7 @@ func (h *settingsHost) OpenThemeEditorWindow(view func(*ui.Context), onClosed fu
 	return w
 }
 
-// Shared Model·Effort popover & catalog helpers
+// Shared Model·Effort popover
 
 func (h *settingsHost) AgentChatTones(t *ui.Theme, p kit.Palette) (ui.Color, ui.Color) {
 	tones := h.a.agentChatTones(t, p)
@@ -513,24 +594,6 @@ func (h *settingsHost) RenderSandboxSelect(c *ui.Context, key string, opts setti
 func (h *settingsHost) EnsureScheduledTaskModelCatalogsAsync(serverID string) {
 	h.a.scheduledTasks().EnsureModelCatalogsAsync(serverID)
 }
-func (h *settingsHost) ModelSelectOptionsForEngine(tx locales.Messages, serverID, engine string) []kit.SelectOption {
-	return h.a.modelSelectOptionsForEngine(tx, serverID, engine)
-}
-func (h *settingsHost) ModelOptionForEngine(serverID, engine, modelID string) (agentproto.ModelOption, bool) {
-	return h.a.modelOptionForEngine(serverID, engine, modelID)
-}
-func (h *settingsHost) EffortSelectOptionsForEngine(tx locales.Messages, serverID, engine, modelID string) []kit.SelectOption {
-	return h.a.effortSelectOptionsForEngine(tx, serverID, engine, modelID)
-}
-func (h *settingsHost) DefaultEffortForEngineModel(serverID, engine, modelID string) string {
-	return h.a.defaultEffortForEngineModel(serverID, engine, modelID)
-}
-func (h *settingsHost) ModelSupportsFastForEngine(serverID, engine, modelID string) bool {
-	return h.a.modelSupportsFastForEngine(serverID, engine, modelID)
-}
-func (h *settingsHost) ProviderSupportsPromptUltrathink(serverID, engine string) bool {
-	return h.a.providerCapabilitiesForServer(serverID, engine).SupportsPromptUltrathink
-}
 
 // Execution Profiles
 
@@ -540,8 +603,8 @@ func (h *settingsHost) ExecutionProfilesRaw(serverID string) ([]agentproto.Execu
 	if sid == localServerID {
 		return h.a.agentProfiles(), localEmpty
 	}
-	if r := h.a.remoteDeviceSettings(sid); r != nil && len(r.profiles) > 0 {
-		return r.profiles, localEmpty
+	if r := h.a.settingsCtrl().RemoteDeviceSettings(sid); r != nil && len(r.Profiles) > 0 {
+		return r.Profiles, localEmpty
 	}
 	if conn, ok := h.a.gwMgr().RemoteConnSnapshot(sid); ok && len(conn.AgentIndex.Profiles) > 0 {
 		return conn.AgentIndex.Profiles, localEmpty
@@ -553,12 +616,6 @@ func (h *settingsHost) ListProfilesAsync(serverID string, onDone func([]agentpro
 }
 func (h *settingsHost) UpsertProfileAsync(serverID string, prof agentproto.ExecutionProfile, onDone func(agentproto.ExecutionProfile, error)) {
 	h.a.agentUpsertProfile(serverID, prof, onDone)
-}
-func (h *settingsHost) StoreRemoteProfiles(serverID string, list []agentproto.ExecutionProfile) {
-	if r := h.a.remoteDeviceSettings(normalizeServerID(serverID)); r != nil {
-		r.profiles = list
-		r.extCatalogState.profilesLoaded = true
-	}
 }
 
 // Scheduled Tasks
@@ -629,181 +686,9 @@ func (h *settingsHost) RefreshKongCLIStatusAsync(serverID string, force bool) {
 func (h *settingsHost) RunKongCLIRPC(serverID, method string) {
 	h.a.gwMgr().RunKongCLIRPCForServer(serverID, method)
 }
-func (h *settingsHost) CLIRuntimeBinarySnapshotForServer(serverID, driver string) settingsui.CLIRuntimeBinarySnapshot {
-	sid := normalizeServerID(serverID)
-	a := h.a
-	switch driver {
-	case agentproto.EngineCodex:
-		if sid == localServerID {
-			return settingsui.CLIRuntimeBinarySnapshot{
-				State:   a.currentCodexBinaryState(),
-				ReqBusy: a.agent.binCodex.binaryReqBusy,
-				Loading: a.agent.binCodex.binaryLoading,
-			}
-		}
-		if r := a.remoteDeviceSettings(sid); r != nil {
-			st := r.codexAgyBins.codexBinary
-			if st.Driver == "" {
-				st.Driver = agentproto.EngineCodex
-				st.Phase = agentproto.BinaryPhaseIdle
-			}
-			return settingsui.CLIRuntimeBinarySnapshot{
-				State:   st,
-				ReqBusy: r.codexAgyBins.codexBinaryBusy,
-				Loading: r.codexAgyBins.codexBinaryLoading,
-			}
-		}
-	case agentproto.EngineAntigravity:
-		if sid == localServerID {
-			return settingsui.CLIRuntimeBinarySnapshot{
-				State:   a.currentAntigravityBinaryState(),
-				ReqBusy: a.agent.binExtA.agyBinaryReqBusy,
-				Loading: a.agent.binExtA.agyBinaryLoading,
-			}
-		}
-		if r := a.remoteDeviceSettings(sid); r != nil {
-			st := r.codexAgyBins.agyBinary
-			if st.Driver == "" {
-				st.Driver = agentproto.EngineAntigravity
-				st.Phase = agentproto.BinaryPhaseIdle
-			}
-			return settingsui.CLIRuntimeBinarySnapshot{
-				State:   st,
-				ReqBusy: r.codexAgyBins.agyBinaryBusy,
-				Loading: r.codexAgyBins.agyBinaryLoading,
-			}
-		}
-	default:
-		if sid == localServerID {
-			a.gwMgr().EnsureExtCLIMaps()
-			return settingsui.CLIRuntimeBinarySnapshot{
-				State:   a.gwMgr().CurrentExternalCLIBinaryState(driver),
-				ReqBusy: a.agent.binExtB.ExtBinaryReqBusy[driver],
-				Loading: a.agent.binExtA.extBinaryLoading,
-			}
-		}
-		if r := a.remoteDeviceSettings(sid); r != nil {
-			st := r.extKongBins.extCLIs[driver]
-			if st.Driver == "" {
-				st.Driver = driver
-				st.Phase = agentproto.BinaryPhaseIdle
-			}
-			return settingsui.CLIRuntimeBinarySnapshot{
-				State:   st,
-				ReqBusy: r.extKongBins.extCLIBusy[driver],
-				Loading: r.extKongBins.extCLILoading,
-			}
-		}
-	}
-	return settingsui.CLIRuntimeBinarySnapshot{
-		State: agentproto.ProviderBinaryState{Driver: driver, Phase: agentproto.BinaryPhaseIdle},
-	}
-}
-func (h *settingsHost) CLIRuntimeAccountHintsForServer(tx locales.Messages, serverID string) settingsui.CLIRuntimeAccountHints {
-	a := h.a
-	sid := normalizeServerID(serverID)
-	var out settingsui.CLIRuntimeAccountHints
-	if cst, ok := a.claudeStatusForServer(sid); ok {
-		if cst.AuthStatus == agentproto.ClaudeAuthStatusAuthenticated {
-			out.ClaudeHint = strings.TrimSpace(cst.Account.AccountLabel)
-			if out.ClaudeHint == "" {
-				out.ClaudeHint = tx.ClaudeAccountStatusSignedIn()
-			}
-		}
-		out.ClaudeAllowManage = strings.TrimSpace(cst.Config.ConfigDir) != "" ||
-			len(cst.Config.Env) > 0 ||
-			len(cst.Config.Instances) > 1
-	}
-	if ast, ok := a.antigravityStatusForServer(sid); ok {
-		if ast.Account.SignedIn {
-			out.AgyHint = strings.TrimSpace(ast.Account.AccountLabel)
-			if out.AgyHint == "" {
-				out.AgyHint = tx.ServerSignedIn()
-			}
-		}
-		out.AgyAllowManage = ast.AuthConfig.HasAPIKey || strings.TrimSpace(ast.AuthConfig.GCPProject) != ""
-	}
-	return out
-}
-func (h *settingsHost) CLIRuntimeUpdatePolicyForServer(serverID string) (string, float64) {
-	sid := normalizeServerID(serverID)
-	policyVal := h.a.prefs.Integrations.RuntimeUpdatePolicy
-	intervalVal := h.a.prefs.Integrations.RuntimeCheckIntervalHours
-	if sid != localServerID {
-		if r := h.a.remoteDeviceSettings(sid); r != nil {
-			if r.codexAgyBins.codexBinary.Config.UpdatePolicy != "" {
-				policyVal = r.codexAgyBins.codexBinary.Config.UpdatePolicy
-			}
-			if r.codexAgyBins.codexBinary.Config.CheckIntervalHours > 0 {
-				intervalVal = r.codexAgyBins.codexBinary.Config.CheckIntervalHours
-			}
-		}
-	}
-	return policyVal, intervalVal
-}
-func (h *settingsHost) ConfigureRuntimeUpdatePolicyForTargets(policy string, intervalHours float64) {
-	h.a.configureRuntimeUpdatePolicyForTargets(policy, intervalHours)
-}
-func (h *settingsHost) RunTargetBinaryRPC(driver, method string, payload any, timeout time.Duration) {
-	h.a.runTargetBinaryRPC(driver, method, payload, timeout)
-}
 
 // Extensions / Artideck
 
-func (h *settingsHost) ExtensionCatalogSnapshot() settingsui.ExtensionCatalogSnapshot {
-	a := h.a
-	previewSID := a.settingsPreviewServerID()
-	snap := settingsui.ExtensionCatalogSnapshot{PreviewSID: previewSID}
-	if previewSID == localServerID {
-		extSnap := a.subsystems.extUI.CatalogSnapshot()
-		snap.Catalog = extSnap.Catalog
-		snap.Installed = extSnap.Installed
-		snap.BusyID = extSnap.BusyID
-		snap.BusyAction = extSnap.BusyAction
-		snap.ErrPluginID = extSnap.ErrPluginID
-		snap.ErrText = extSnap.ErrText
-		snap.DoctorPluginID = extSnap.DoctorPluginID
-		snap.DoctorChecks = extSnap.DoctorChecks
-	} else if r := a.remoteDeviceSettings(previewSID); r != nil {
-		snap.Catalog = r.extCatalogState.extCatalog
-		snap.Installed = r.extCatalogState.extensions
-		snap.BusyID = r.extCatalogState.extBusyID
-		snap.BusyAction = r.extCatalogState.extBusyAction
-		snap.ErrPluginID = r.extCatalogState.extErrID
-		snap.ErrText = r.extCatalogState.extErrText
-		snap.DoctorPluginID = r.extCatalogState.extDoctorPluginID
-		snap.DoctorChecks = r.extCatalogState.extDoctorChecks
-	}
-	if len(snap.Catalog) == 0 {
-		snap.Catalog = kongrpc.BuiltInExtensionCatalog()
-	}
-	return snap
-}
-func (h *settingsHost) RunTargetExtensionAction(pluginID, action string, timeout time.Duration, method string, payload any) {
-	h.a.runTargetExtensionRPC(pluginID, action, timeout, func(ctx context.Context, cli nodeCallClient) (func(), error) {
-		_, err := cli.Call(ctx, method, payload, nil)
-		return nil, err
-	})
-}
-func (h *settingsHost) RunTargetExtensionDoctor(serverID, pluginID string) {
-	targetSID := normalizeServerID(serverID)
-	h.a.runTargetExtensionRPC(pluginID, "doctor", 10*time.Second, func(ctx context.Context, cli nodeCallClient) (func(), error) {
-		var out kongrpc.PluginDoctorOutput
-		_, err := cli.Call(ctx, "plugin.doctor", kongrpc.PluginDoctorInput{ID: pluginID}, &out)
-		if err != nil {
-			return nil, err
-		}
-		return func() {
-			if targetSID == localServerID {
-				h.a.subsystems.extUI.SetDoctorResult(pluginID, out.Healthy, out.Checks)
-			} else if r := h.a.remoteDeviceSettings(targetSID); r != nil {
-				r.extCatalogState.extDoctorPluginID = pluginID
-				r.extCatalogState.extDoctorHealthy = out.Healthy
-				r.extCatalogState.extDoctorChecks = out.Checks
-			}
-		}, nil
-	})
-}
 func (h *settingsHost) ConfigureTargetExtensionSetting(pluginID, key, value string) {
 	h.a.subsystems.extUI.ConfigureTargetSetting(pluginID, key, value)
 }
@@ -949,7 +834,7 @@ func (h *settingsHost) RunWorktreeCleanupNow(serverID, projectID string, onRepor
 		}, &rep)
 		mygo.RunOnMain(func() {
 			if err != nil {
-				a.settings.Worktrees.CleanupBusy = false
+				a.settingsCtrl().Worktrees.CleanupBusy = false
 				a.shell().QueueErrorToast(err)
 			} else if onReport != nil {
 				onReport(rep)

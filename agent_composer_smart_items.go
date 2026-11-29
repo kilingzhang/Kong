@@ -146,7 +146,7 @@ func (a *app) buildAgentComposerSlashItems(args agentComposerTriggerArgs, q stri
 	effEngine := a.effectivePaneEngine(blk, pv)
 	effortDesc := tx.AgentSlashEffortDesc()
 	if shownEffort == "" {
-		shownEffort = a.defaultEffortForEngineModel(slashSID, effEngine, effModel)
+		shownEffort = a.settingsCtrl().DefaultEffortForEngineModel(slashSID, effEngine, effModel)
 	}
 	if lbl := kit.AgentEffortLabel(tx, shownEffort); lbl != "" {
 		effortDesc += " · " + lbl
@@ -158,7 +158,7 @@ func (a *app) buildAgentComposerSlashItems(args agentComposerTriggerArgs, q stri
 	btwDesc := tx.AgentSlashBtwDesc()
 	btwSubtitle := firstNonEmptyString(a.companion().SideChatDisabledReason(tx, blkID), btwDesc)
 	fastDesc := tx.AgentSlashFastDesc()
-	if !a.modelSupportsFastForEngine(slashSID, effEngine, effModel) {
+	if !a.settingsCtrl().ModelSupportsFastForEngine(slashSID, effEngine, effModel) {
 		fastDesc = tx.AgentFastModeUnsupported()
 	}
 	defs := make([]agentSlashDef, 0, 20)
@@ -166,18 +166,18 @@ func (a *app) buildAgentComposerSlashItems(args agentComposerTriggerArgs, q stri
 		defs = append(defs, agentSlashDef{id: id, desc: desc, searchDesc: searchDesc})
 	}
 	hasSession := blk != nil && strings.TrimSpace(blk.SessionID) != ""
-	if hasSession && a.agentSupportsManualCompactionForServer(slashSID, effEngine) {
+	if hasSession && a.settingsCtrl().SupportsManualCompactionForServer(slashSID, effEngine) {
 		addBuiltIn(agentSlashCompact, tx.AgentSlashCompactDesc(), tx.AgentSlashCompactDesc())
 	}
 	addBuiltIn(agentSlashNew, tx.AgentSlashNewDesc(), tx.AgentSlashNewDesc())
 	addBuiltIn(agentSlashModel, tx.AgentSlashModelDesc(), tx.AgentSlashModelDesc())
 	addBuiltIn(agentSlashEffort, effortDesc, effortDesc)
 	addBuiltIn(agentSlashSandbox, tx.AgentSlashSandboxDesc(), tx.AgentSlashSandboxDesc())
-	if a.providerCapabilitiesForServer(slashSID, effEngine).SupportsFastMode && !kit.IsSecondaryOptionalCLIDriver(effEngine) {
+	if a.settingsCtrl().ProviderCapabilitiesForServer(slashSID, effEngine).SupportsFastMode && !kit.IsSecondaryOptionalCLIDriver(effEngine) {
 		addBuiltIn(agentSlashFast, fastDesc, fastDesc)
 	}
 	addBuiltIn(agentSlashClear, tx.AgentSlashClearDesc(), tx.AgentSlashClearDesc())
-	if hasSession && a.agentSupportsNativeReviewForServer(slashSID, effEngine) {
+	if hasSession && a.settingsCtrl().SupportsNativeReviewForServer(slashSID, effEngine) {
 		addBuiltIn(agentSlashReview, tx.AgentSlashReviewDesc(), tx.AgentSlashReviewDesc())
 	}
 	if hasSession {
@@ -225,7 +225,7 @@ func (a *app) appendProviderSlashDefs(
 		"rollback": true, "goal": true, "orchestrator": true, "orc": true, "swarm": true,
 	}
 	fallbackDesc := tx.AgySlashProviderCommandDesc()
-	for _, d := range a.agent.providerStat.catalog.SlashCommands(slashSID, effEngine) {
+	for _, d := range a.agent.providerStat.Catalog.SlashCommands(slashSID, effEngine) {
 		cmdName := strings.TrimPrefix(strings.TrimSpace(d.Name), "/")
 		lowerCmd := strings.ToLower(cmdName)
 		if cmdName == "" || reserved[lowerCmd] {
@@ -247,7 +247,7 @@ func (a *app) appendProviderSlashDefs(
 	}
 	if effEngine == agentproto.EngineClaude {
 		detailByCmd := make(map[string]agentproto.ClaudeSlashCommand)
-		if clSt, ok := a.claudeStatusForServer(slashSID); ok {
+		if clSt, ok := a.settingsCtrl().ClaudeStatusForServer(slashSID); ok {
 			for _, d := range clSt.SlashCommandDetails {
 				n := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(d.Name), "/"))
 				if n != "" {
@@ -256,7 +256,7 @@ func (a *app) appendProviderSlashDefs(
 			}
 		}
 		cmdDesc := tx.ClaudeSlashProviderCommandDesc()
-		for _, rawCmd := range a.claudeSlashCommandsForServer(slashSID) {
+		for _, rawCmd := range a.settingsCtrl().ClaudeSlashCommandsForServer(slashSID) {
 			cmdName := strings.TrimPrefix(strings.TrimSpace(rawCmd), "/")
 			lowerCmd := strings.ToLower(cmdName)
 			if cmdName == "" || reserved[lowerCmd] {
@@ -282,7 +282,7 @@ func (a *app) appendProviderSlashDefs(
 	}
 	if effEngine == agentproto.EngineAntigravity {
 		cmdDesc := tx.AgySlashProviderCommandDesc()
-		for _, rawCmd := range a.antigravitySlashCommandsForServer(slashSID) {
+		for _, rawCmd := range a.settingsCtrl().AntigravitySlashCommandsForServer(slashSID) {
 			cmdName := strings.TrimPrefix(strings.TrimSpace(rawCmd), "/")
 			lowerCmd := strings.ToLower(cmdName)
 			if cmdName == "" || reserved[lowerCmd] {

@@ -32,7 +32,7 @@ type ArchiveCacheState struct {
 }
 
 func (s *Controller) archiveSettingsSessions() []agentproto.Session {
-	target := s.host.EffectiveSettingsTarget()
+	target := s.EffectiveSettingsTarget()
 	filterRemote := target != kit.LocalServerID
 	filterLocal := target == kit.LocalServerID && s.host.HasRemoteHosts()
 	_, archived, _ := s.host.ArchivedSessionsIndex()
@@ -144,7 +144,7 @@ func (s *Controller) archiveSettingsSubpage(c *ui.Context, p kit.Palette, card u
 	if s.ArchiveFilter.Selected == nil {
 		s.ArchiveFilter.Selected = map[string]bool{}
 	}
-	s.host.EnsureArchivedSessionsLoadedAsync(s.host.EffectiveSettingsTarget())
+	s.host.EnsureArchivedSessionsLoadedAsync(s.EffectiveSettingsTarget())
 	all, filtered, groups := s.archiveSettingsCachedLists(c, tx, s.ArchiveFilter.Query)
 	kit.SettingsHeading(c, p, tx.ArchiveHeading(), true)
 	if len(all) == 0 {
@@ -210,7 +210,7 @@ func (s *Controller) archiveSettingsCachedLists(c *ui.Context, tx locales.Messag
 		lastID = arch[len(arch)-1].ID
 	}
 	loc := s.host.EffectiveLocale(c)
-	target := s.host.EffectiveSettingsTarget()
+	target := s.EffectiveSettingsTarget()
 	cache := &s.ArchiveCache
 	if cache.Valid &&
 		cache.IndexRev == rev &&

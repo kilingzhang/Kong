@@ -81,7 +81,7 @@ func defaultClientExecutionProfiles() []agentproto.ExecutionProfile {
 }
 
 func (s *Controller) ExecutionProfilesList() []agentproto.ExecutionProfile {
-	previewSID := s.host.SettingsPreviewServerID()
+	previewSID := s.SettingsPreviewServerID()
 	existing, _ := s.host.ExecutionProfilesRaw(previewSID)
 	byID := make(map[string]agentproto.ExecutionProfile, len(existing)+len(agentproto.BuiltInProfileSlotIDs))
 	for _, p := range defaultClientExecutionProfiles() {
@@ -155,9 +155,9 @@ var fallbackProfileModelLabels = map[string]string{
 func (s *Controller) ProfileModelDisplayName(tx locales.Messages, driver, providerInstance, model string) string {
 	cur := strings.TrimSpace(model)
 	eng := profileEngineIconKey(driver, providerInstance)
-	sid := s.host.SettingsPreviewServerID()
+	sid := s.SettingsPreviewServerID()
 	if cur != "" {
-		for _, opt := range s.host.ModelSelectOptionsForEngine(tx, sid, eng) {
+		for _, opt := range s.ModelSelectOptionsForEngine(tx, sid, eng) {
 			if opt.Value == cur {
 				return opt.Label
 			}
@@ -172,11 +172,11 @@ func (s *Controller) ProfileModelDisplayName(tx locales.Messages, driver, provid
 
 func (s *Controller) profileEffortOptions(tx locales.Messages, driver, providerInstance, model string) []kit.SelectOption {
 	eng := profileEngineIconKey(driver, providerInstance)
-	sid := s.host.SettingsPreviewServerID()
-	if opts := s.host.EffortSelectOptionsForEngine(tx, sid, eng, model); len(opts) > 0 {
+	sid := s.SettingsPreviewServerID()
+	if opts := s.EffortSelectOptionsForEngine(tx, sid, eng, model); len(opts) > 0 {
 		return opts
 	}
-	if s.host.ProviderSupportsPromptUltrathink(sid, eng) {
+	if s.ProviderCapabilitiesForServer(sid, eng).SupportsPromptUltrathink {
 		return []kit.SelectOption{
 			{Value: "low", Label: kit.AgentEffortLabel(tx, "low")},
 			{Value: "medium", Label: kit.AgentEffortLabel(tx, "medium")},
@@ -193,19 +193,19 @@ func (s *Controller) profileEffortOptions(tx locales.Messages, driver, providerI
 
 func (s *Controller) profileRecommendedEffort(driver, providerInstance, model string) string {
 	eng := profileEngineIconKey(driver, providerInstance)
-	sid := s.host.SettingsPreviewServerID()
-	if def := s.host.DefaultEffortForEngineModel(sid, eng, model); def != "" {
+	sid := s.SettingsPreviewServerID()
+	if def := s.DefaultEffortForEngineModel(sid, eng, model); def != "" {
 		return def
 	}
-	if s.host.ProviderSupportsPromptUltrathink(sid, eng) {
+	if s.ProviderCapabilitiesForServer(sid, eng).SupportsPromptUltrathink {
 		return "high"
 	}
 	return "medium"
 }
 
 func (s *Controller) profileSupportsFast(driver, model string) bool {
-	sid := s.host.SettingsPreviewServerID()
-	return s.host.ModelSupportsFastForEngine(sid, profileEngineIconKey(driver, ""), model)
+	sid := s.SettingsPreviewServerID()
+	return s.ModelSupportsFastForEngine(sid, profileEngineIconKey(driver, ""), model)
 }
 
 func (s *Controller) setProfileStatusError(serverID, msg string) {
@@ -242,7 +242,7 @@ func (s *Controller) upsertProfileImmediateFor(serverID string, prof agentproto.
 		if sid != kit.LocalServerID {
 			s.host.ListProfilesAsync(sid, func(list []agentproto.ExecutionProfile, lErr error) {
 				if lErr == nil {
-					s.host.StoreRemoteProfiles(sid, list)
+					s.StoreRemoteProfiles(sid, list)
 					s.host.InvalidateAllWindows()
 				}
 			})
@@ -282,7 +282,7 @@ func (s *Controller) applyProfileModelSelectionFor(tx locales.Messages, serverID
 		next.AlwaysThinking = nil
 		next.Ultracode = false
 	} else {
-		if modOpt, ok := s.host.ModelOptionForEngine(sid, agentproto.EngineClaude, next.Model); ok {
+		if modOpt, ok := s.ModelOptionForEngine(sid, agentproto.EngineClaude, next.Model); ok {
 			if next.ContextWindow != "" && !slices.Contains(modOpt.ContextWindows, "1m") {
 				next.ContextWindow = ""
 			}
@@ -301,7 +301,7 @@ func (s *Controller) applyProfileModelSelectionFor(tx locales.Messages, serverID
 func (s *Controller) executionProfilesSettingsSection(c *ui.Context, p kit.Palette, card ui.Color, firstArg ...bool) {
 	tx := s.host.Tx(c)
 	ps := &s.Profiles
-	previewSID := s.host.SettingsPreviewServerID()
+	previewSID := s.SettingsPreviewServerID()
 	_, localEmpty := s.host.ExecutionProfilesRaw(previewSID)
 	if previewSID == kit.LocalServerID && !ps.RequestedInitial && localEmpty {
 		ps.RequestedInitial = true
@@ -352,7 +352,7 @@ func (s *Controller) renderProfileModelEffortPill(
 	effortLbl := kit.AgentEffortLabel(tx, shownEffort)
 	isFast := strings.EqualFold(prof.ServiceTier, "fast") && s.profileSupportsFast(prof.Driver, prof.Model)
 	eng := profileEngineIconKey(prof.Driver, prof.ProviderInstanceID)
-	supportsUltrathink := s.host.ProviderSupportsPromptUltrathink(s.host.SettingsPreviewServerID(), eng)
+	supportsUltrathink := s.ProviderCapabilitiesForServer(s.SettingsPreviewServerID(), eng).SupportsPromptUltrathink
 	is1M := supportsUltrathink && strings.EqualFold(strings.TrimSpace(prof.ContextWindow), "1m")
 	isUltra := supportsUltrathink && prof.Ultracode
 
@@ -378,7 +378,7 @@ func (s *Controller) renderProfileModelEffortPill(
 			ps.PickerListOpen = false
 			ps.PickerQuery = ""
 			ps.PickerScope = profileScopeForDriver(prof.Driver, prof.ProviderInstanceID)
-			s.host.EnsureScheduledTaskModelCatalogsAsync(s.host.SettingsPreviewServerID())
+			s.host.EnsureScheduledTaskModelCatalogsAsync(s.SettingsPreviewServerID())
 		}
 	})
 
@@ -405,7 +405,7 @@ func (s *Controller) renderProfileModelEffortPopover(
 	}
 	isFast := s.profileSupportsFast(prof.Driver, prof.Model) && strings.EqualFold(prof.ServiceTier, "fast")
 
-	previewSID := s.host.SettingsPreviewServerID()
+	previewSID := s.SettingsPreviewServerID()
 	s.host.RenderModelEffortPopover(c, anchor, ModelEffortPopoverOpts{
 		KeyID:                       "profile-" + keyID,
 		AttachFrom:                  ui.AnchorBottomEnd,

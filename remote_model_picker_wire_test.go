@@ -525,10 +525,10 @@ func TestRealTwoServerRemoteModelPickerAndFavoritesIsolation(t *testing.T) {
 	waitLocalDeadline := time.Now().Add(4 * time.Second)
 	for time.Now().Before(waitLocalDeadline) {
 		cxSt, cxOK := a.codexStatusForServer(localServerID)
-		clSt, clOK := a.claudeStatusForServer(localServerID)
+		clSt, clOK := a.settingsCtrl().ClaudeStatusForServer(localServerID)
 		agySt, agyOK := a.antigravityStatusForServer(localServerID)
 		if cxOK && clOK && agyOK && len(cxSt.Models) > 0 && clSt.Probed && agySt.Installed &&
-			!a.codexLoadingForServer(localServerID) && !a.claudeLoadingForServer(localServerID) && !a.antigravityLoadingForServer(localServerID) {
+			!a.codexLoadingForServer(localServerID) && !a.settingsCtrl().ClaudeLoadingForServer(localServerID) && !a.antigravityLoadingForServer(localServerID) {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -544,13 +544,13 @@ func TestRealTwoServerRemoteModelPickerAndFavoritesIsolation(t *testing.T) {
 	waitRemoteDeadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(waitRemoteDeadline) {
 		cxSt, cxOK := a.codexStatusForServer(magicNodeID)
-		clSt, clOK := a.claudeStatusForServer(magicNodeID)
+		clSt, clOK := a.settingsCtrl().ClaudeStatusForServer(magicNodeID)
 		_, agyOK := a.antigravityStatusForServer(magicNodeID)
 		a.gwMgr().EnsureExtCLIMaps()
 		extDone := a.agent.binExtB.ExtBinariesServerLoaded[magicNodeID] && !a.agent.binExtB.ExtBinariesServerLoading[magicNodeID]
 		_, ncOK := a.gwMgr().NodeConfigFor(magicNodeID)
 		if cxOK && clOK && agyOK && len(cxSt.Models) == 2 && clSt.Probed && extDone && ncOK &&
-			!a.codexLoadingForServer(magicNodeID) && !a.claudeLoadingForServer(magicNodeID) && !a.antigravityLoadingForServer(magicNodeID) {
+			!a.codexLoadingForServer(magicNodeID) && !a.settingsCtrl().ClaudeLoadingForServer(magicNodeID) && !a.antigravityLoadingForServer(magicNodeID) {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)

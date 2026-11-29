@@ -181,7 +181,7 @@ func (a *app) applyAgentExtensionTimelineEvent(sv *agentSessionView, ev agentpro
 	serverID := a.blockWorkspaceServerID(blk)
 	installed := a.subsystems.extUI.InstalledExtensions()
 	if serverID != localServerID {
-		installed = a.remoteDeviceSettings(serverID).extCatalogState.extensions
+		installed = a.settingsCtrl().RemoteDeviceSettings(serverID).ExtCatalogState.Extensions
 	}
 	a.subsystems.extUI.AutoOpenIncomingArtifact(blk.ID, serverID, *card, installed)
 }
@@ -333,9 +333,9 @@ func (a *app) agentListProfiles(serverID string, onDone func([]agentproto.Execut
 			if err == nil {
 				if sid == localServerID {
 					a.agent.profiles = out.Profiles
-				} else if r := a.remoteDeviceSettings(sid); r != nil {
-					r.profiles = out.Profiles
-					r.extCatalogState.profilesLoaded = true
+				} else if r := a.settingsCtrl().RemoteDeviceSettings(sid); r != nil {
+					r.Profiles = out.Profiles
+					r.ExtCatalogState.ProfilesLoaded = true
 				}
 				a.invalidateAllWindows()
 			}
@@ -371,9 +371,9 @@ func (a *app) agentUpsertProfile(serverID string, profile agentproto.ExecutionPr
 				if out.Index != nil && len(out.Index.Profiles) > 0 {
 					if sid == localServerID {
 						a.agent.profiles = out.Index.Profiles
-					} else if r := a.remoteDeviceSettings(sid); r != nil {
-						r.profiles = out.Index.Profiles
-						r.extCatalogState.profilesLoaded = true
+					} else if r := a.settingsCtrl().RemoteDeviceSettings(sid); r != nil {
+						r.Profiles = out.Index.Profiles
+						r.ExtCatalogState.ProfilesLoaded = true
 					}
 				}
 				a.gwMgr().RecordMutationAgentIndex(sid, out.Index)

@@ -99,7 +99,7 @@ func (a *app) openRightPanelRemoteDesktop(anchorBlockID, arg string, ownerChat *
 	hosts := rd.EnabledHosts()
 	switch len(hosts) {
 	case 0:
-		a.openSettingsCategory("devices")
+		a.settingsCtrl().OpenSettingsCategory("devices")
 		return ""
 	case 1:
 		return rd.OpenHostEmbedded(hosts[0], anchorBlockID)

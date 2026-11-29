@@ -285,7 +285,7 @@ func (h *simDeviceHost) ReconcileClosedSession(
 }
 
 func (h *simDeviceHost) SettingsPreviewServerID() string {
-	return h.a.settingsPreviewServerID()
+	return h.a.settingsCtrl().SettingsPreviewServerID()
 }
 
 func (h *simDeviceHost) NavigateSettingsSubpage(subpage string) {
@@ -293,11 +293,11 @@ func (h *simDeviceHost) NavigateSettingsSubpage(subpage string) {
 }
 
 func (h *simDeviceHost) OpenSettingsCategory(catID string) {
-	h.a.openSettingsCategory(catID)
+	h.a.settingsCtrl().OpenSettingsCategory(catID)
 }
 
 func (h *simDeviceHost) SettingsDeviceTargets(tx locales.Messages) []simdevices.SettingsDeviceTarget {
-	raw := h.a.settingsDeviceTargets(tx)
+	raw := h.a.settingsCtrl().SettingsDeviceTargets(tx)
 	out := make([]simdevices.SettingsDeviceTarget, 0, len(raw))
 	for _, t := range raw {
 		out = append(out, simdevices.SettingsDeviceTarget{
@@ -310,7 +310,7 @@ func (h *simDeviceHost) SettingsDeviceTargets(tx locales.Messages) []simdevices.
 }
 
 func (h *simDeviceHost) SelectSettingsTargetDevice(targetID string) {
-	h.a.selectSettingsTargetDevice(targetID)
+	h.a.settingsCtrl().SelectSettingsTargetDevice(targetID)
 }
 
 // Theme & typography surface delegation to internal/ui/settings and internal/ui/kit.

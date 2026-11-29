@@ -105,7 +105,7 @@ func (h *sidebarHost) WorktreeSidebarLabel(sess agentproto.Session) string {
 	return worktreeui.SidebarSessionLabel(sess)
 }
 func (h *sidebarHost) EngineDisplayLabel(tx locales.Messages, engine string) string {
-	return h.a.engineDisplayLabel(tx, engine)
+	return h.a.settingsCtrl().EngineDisplayLabel(tx, engine)
 }
 func (h *sidebarHost) SessionTitleText(title string) string { return agentSessionTitleText(title) }
 func (h *sidebarHost) TitleRegenBlockedReason(tx locales.Messages, sess agentproto.Session, turnRunning bool) string {

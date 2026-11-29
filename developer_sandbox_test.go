@@ -183,7 +183,7 @@ func (h *sandboxIntegrationHarness) enableSandboxAndRefresh(tt *testpreview.Test
 	h.app.prefs.Developer.FakeAgentSandbox = true
 	h.app.refreshFakeProviderStatusForServerAsync(localServerID)
 	h.pumpUntil(tt, "Fake provider catalog populated", func() bool {
-		return len(h.app.modelsForEngine(localServerID, agentproto.EngineFake)) >= 2
+		return len(h.app.settingsCtrl().ModelsForEngine(localServerID, agentproto.EngineFake)) >= 2
 	})
 }
 
@@ -303,7 +303,7 @@ func assertSandboxSettingsEntry(t *testing.T, h *sandboxIntegrationHarness, stTe
 	toggleSandboxSwitchInSettings(t, h, stTester, true)
 	h.pumpUntil(stTester, "Fake Agent catalog ready", func() bool {
 		return hasComposerAgent(a.availableComposerAgents(a.msg(), localServerID), agentproto.EngineFake) &&
-			len(a.modelsForEngine(localServerID, agentproto.EngineFake)) >= 2
+			len(a.settingsCtrl().ModelsForEngine(localServerID, agentproto.EngineFake)) >= 2
 	})
 	wsTester.Frame()
 }
@@ -335,7 +335,7 @@ func assertSandboxCapsAndApprovals(t *testing.T, h *sandboxIntegrationHarness, w
 	h.pumpUntil(wsTester, "Basic capability update", func() bool {
 		sv := a.agent.sessions[qSessID]
 		return sv != nil && sv.Status != "running" && sv.ActiveTurnID == "" &&
-			!a.providerCapabilitiesForServer(localServerID, agentproto.EngineFake).SupportsPromptUltrathink
+			!a.settingsCtrl().ProviderCapabilitiesForServer(localServerID, agentproto.EngineFake).SupportsPromptUltrathink
 	})
 	wsTester.Advance(400 * time.Millisecond)
 	wsTester.Frame()
@@ -369,7 +369,7 @@ func assertSandboxCapsAndApprovals(t *testing.T, h *sandboxIntegrationHarness, w
 	h.pumpUntil(wsTester, "Full capability restore", func() bool {
 		sv := a.agent.sessions[qSessID]
 		return sv != nil && sv.Status != "running" && sv.ActiveTurnID == "" &&
-			a.providerCapabilitiesForServer(localServerID, agentproto.EngineFake).SupportsManualCompact
+			a.settingsCtrl().ProviderCapabilitiesForServer(localServerID, agentproto.EngineFake).SupportsManualCompact
 	})
 	wsTester.Advance(400 * time.Millisecond)
 	wsTester.Frame()
@@ -577,7 +577,7 @@ func TestDeveloperToolsFakeAgentSandboxToggleAndMultiTurnWalkthrough(t *testing.
 	// Switch language to zh-Hans -> slash catalog updates cleanly for /de -> /demo-slow.
 	a.setLanguage("zh-Hans")
 	h.pumpUntil(wsTester, "Chinese Fake slash commands", func() bool {
-		for _, cmd := range a.agent.providerStat.catalog.SlashCommands(localServerID, agentproto.EngineFake) {
+		for _, cmd := range a.agent.providerStat.Catalog.SlashCommands(localServerID, agentproto.EngineFake) {
 			if strings.TrimPrefix(cmd.Name, "/") == "demo-bg" && strings.Contains(cmd.Description, "启动带实时日志流的常驻后台任务") {
 				return true
 			}

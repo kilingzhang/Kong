@@ -23,7 +23,7 @@ func (s *Controller) renderSchedEditorTargetAndWorkspaceFields(c *ui.Context, t 
 	if len(serverIDs) > 1 {
 		var srvOpts []kit.SelectOption
 		for _, sid := range serverIDs {
-			srvOpts = append(srvOpts, kit.SelectOption{Value: sid, Label: s.host.SettingsTargetLabel(tx, sid)})
+			srvOpts = append(srvOpts, kit.SelectOption{Value: sid, Label: s.SettingsTargetLabel(tx, sid)})
 		}
 		s.schedEditorField(c, p, tx.SchedTaskFieldServer(), func() {
 			sel := kit.SettingsSelect(c.Key("sched-ed-server"), &d.ServerID, srvOpts).

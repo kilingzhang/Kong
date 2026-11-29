@@ -144,7 +144,7 @@ func (a *app) renderAgentNewSessionPane(c *ui.Context, args agentNewSessionPaneA
 	}
 	shownEffort := effEffort
 	if shownEffort == "" {
-		shownEffort = a.defaultEffortForEngineModel(paneSID, effEngine, effModel)
+		shownEffort = a.settingsCtrl().DefaultEffortForEngineModel(paneSID, effEngine, effModel)
 	}
 	effSandbox := pv.pickerUI.sandboxOverride
 	if effSandbox == "" {
