@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"kong/internal/pathfmt"
+	companionui "kong/internal/ui/chat/companion"
 	creationui "kong/internal/ui/creation"
 	"kong/internal/ui/kit"
 	terminalui "kong/internal/ui/terminal"
@@ -220,10 +221,15 @@ func (a *app) renderLeafHeaderArea(c *ui.Context, hc *leafHeaderCtx) {
 			tones := a.agentChatTones(t, p)
 			showClose := isTiled || !isSingleInLayer
 			showUnzoom := win.ZoomedBlockID == blk.ID && (leafW <= 0 || leafW >= 110)
+			hdrArgs := companionui.HeaderArgs{
+				Palette: p, Tones: kit.AgentTones(tones), Tx: tx,
+				BlockID: blk.ID, Session: companionSess, LeafW: leafW,
+				HeaderActionTone: headerActionTone, ShowUnzoom: showUnzoom, ShowClose: showClose,
+			}
 			if companionSess.IsSubagent() {
-				a.renderAgentSubagentHeader(c, agentCompanionHeaderArgs{p: p, tones: tones, tx: tx, wl: wl, blk: blk, sess: companionSess, leafW: leafW, headerActionTone: headerActionTone, showUnzoom: showUnzoom, showClose: showClose})
+				a.companion().RenderSubagentHeader(c, hdrArgs)
 			} else {
-				a.renderAgentSideChatHeader(c, agentCompanionHeaderArgs{p: p, tones: tones, tx: tx, wl: wl, blk: blk, sess: companionSess, leafW: leafW, headerActionTone: headerActionTone, showUnzoom: showUnzoom, showClose: showClose})
+				a.companion().RenderSideChatHeader(c, hdrArgs)
 			}
 			return
 		}
@@ -821,11 +827,11 @@ func (a *app) renderLeafSplitActions(
 	}
 	if blk.Kind == blockKindAgentChat && !isSideChatPane && !isCreationPane && blk.SessionID != "" && (leafW <= 0 || leafW >= 240) {
 		sideChatTip := tx.AgentSideChatNew()
-		if reason := a.agentSideChatDisabledReason(tx, blk); reason != "" {
+		if reason := a.companion().SideChatDisabledReason(tx, blk.ID); reason != "" {
 			sideChatTip = reason
 		}
 		addAction(headerActionTone, "split-sidechat-"+blk.ID, agentSideChatIcon, sideChatTip, func() {
-			a.agentStartSideChat(blk.ID, "")
+			a.companion().StartSideChat(blk.ID, "")
 		})
 		if sv := a.agent.sessions[blk.SessionID]; sv != nil && sv.schedUI.swarmBoard != nil {
 			addAction(headerActionTone, "open-swarm-board-"+blk.ID, kit.AgentCollabIcon, tx.SwarmBoardOpenTooltip(), func() {

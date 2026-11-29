@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"kong/internal/agentproto"
 	"kong/internal/client/cloudmesh"
 	"kong/internal/client/gateway"
 	"kong/internal/client/prefs"
@@ -19,6 +20,7 @@ import (
 	markdownui "kong/internal/ui/chat/markdown"
 	mediaui "kong/internal/ui/chat/media"
 	toolcards "kong/internal/ui/chat/toolcards"
+	worktreeui "kong/internal/ui/chat/worktree"
 	creationui "kong/internal/ui/creation"
 	"kong/internal/ui/kit"
 	"kong/internal/ui/simdevices"
@@ -610,7 +612,7 @@ func (a *app) stageCommandInWorkspaceTerminal(sourceBlockID, rawCommand string) 
 	var parentSessionID string
 	if chatBlk != nil && chatBlk.SessionID != "" {
 		if sess, ok := a.agentFindSession(chatBlk.SessionID); ok && sess.IsHiddenChild() {
-			parentSessionID = a.agentRootCompanionParentID(sess.ID)
+			parentSessionID = a.companion().RootCompanionParentID(sess.ID)
 		}
 	}
 
@@ -726,3 +728,171 @@ func (a *app) stageCommandInWorkspaceTerminal(sourceBlockID, rawCommand string) 
 	a.term.StageInput(termBlk.ID, cmd, false, true)
 	return termBlk.ID
 }
+
+func (a *app) worktreeUI() *worktreeui.Controller {
+	if a.subsystems.worktree == nil {
+		a.subsystems.worktree = worktreeui.NewController(&worktreeHost{a: a})
+	}
+	return a.subsystems.worktree
+}
+
+type worktreeHost struct {
+	a *app
+}
+
+func (h *worktreeHost) LocalServerID() string { return localServerID }
+func (h *worktreeHost) SplitServerEntityID(id string) (string, string) {
+	return splitServerEntityID(id)
+}
+func (h *worktreeHost) DraftState() *worktreeui.DraftState     { return &h.a.agent.wtPrefsA }
+func (h *worktreeHost) OrphanConfirm() *worktreeui.OrphanConfirm { return &h.a.agent.mediaModals.orphanWTConfirm }
+func (h *worktreeHost) SelectedRepos(projectID string) []string {
+	if h.a.agent.wtPrefsB.selectedReposByProject == nil {
+		return nil
+	}
+	return h.a.agent.wtPrefsB.selectedReposByProject[projectID]
+}
+func (h *worktreeHost) SetSelectedRepos(projectID string, repos []string) {
+	if h.a.agent.wtPrefsB.selectedReposByProject == nil {
+		h.a.agent.wtPrefsB.selectedReposByProject = make(map[string][]string)
+	}
+	h.a.agent.wtPrefsB.selectedReposByProject[projectID] = repos
+}
+func (h *worktreeHost) FindSession(sessionID string) (agentproto.Session, bool) {
+	return h.a.agentFindSession(sessionID)
+}
+func (h *worktreeHost) FindSessionAny(sessionID string) (agentproto.Session, bool) {
+	return h.a.agentFindSessionAny(sessionID)
+}
+func (h *worktreeHost) AllSessions() ([]agentproto.Session, []agentproto.Session) {
+	return h.a.agent.index.Sessions, h.a.agent.index.ArchivedSessions
+}
+func (h *worktreeHost) FindProject(projectID string) (agentproto.Project, bool) {
+	return h.a.agentFindProject(projectID)
+}
+func (h *worktreeHost) PaneLocalBranches(blockID string) []string {
+	pv := h.a.agent.panes[blockID]
+	if pv == nil {
+		return nil
+	}
+	out := make([]string, 0, len(pv.wsGitA.Branches))
+	for _, b := range pv.wsGitA.Branches {
+		if !b.Remote && strings.TrimSpace(b.Name) != "" {
+			out = append(out, b.Name)
+		}
+	}
+	return out
+}
+func (h *worktreeHost) OpenBranchesPopover(c *ui.Context, blockID string) {
+	h.a.threadDetails().OpenWorkspacePopover(c, blockID, "branches")
+}
+func (h *worktreeHost) LoadBranchesIfEmpty(blockID, rootPath string) {
+	pv := h.a.agent.panes[blockID]
+	blk := h.a.ensureLayout().Blocks[blockID]
+	if pv != nil && blk != nil && len(pv.wsGitA.Branches) == 0 && rootPath != "" {
+		h.a.threadDetails().LoadWorkspacePopoverBranches(blockID, pv.tdState(), h.a.blockWorkspaceServerID(blk), rootPath)
+	}
+}
+func (h *worktreeHost) OnCheckoutPRResult(blockID, _ string, branch, _ string, err error) {
+	if cur := h.a.agent.panes[blockID]; cur != nil {
+		cur.wsGitA.CheckoutBusy = false
+		if err != nil {
+			cur.wsGitA.BranchesErr = err.Error()
+		} else {
+			cur.wsGitA.BranchesErr = ""
+			cur.wsGitA.BranchQuery = ""
+			cur.closeAllTDMenus()
+			h.a.shell().QueueToast("success", h.a.msg().WorkspaceBranchSwitchedTitle(), branch)
+		}
+	}
+}
+func (h *worktreeHost) OnRebindPane(blockID, wtPath, branch string) {
+	if pv := h.a.agent.panes[blockID]; pv != nil {
+		pv.wtPicker.Mode = agentproto.WorkspaceStrategyExistingWorktree
+		pv.wtPicker.ExistingPath = wtPath
+		pv.wtPicker.ExistingBranch = branch
+		pv.wsGitA.BranchHold = branch
+		pv.wsGitA.BranchHoldUntil = time.Now().Add(4 * time.Second)
+		pv.closeAllTDMenus()
+	}
+}
+func (h *worktreeHost) RestoreSetupDraft(blockID, prompt string, atts []string) {
+	if pv := h.a.agent.panes[blockID]; pv != nil && strings.TrimSpace(prompt) != "" {
+		pv.draft = prompt
+		pv.attachments = append([]string(nil), atts...)
+	}
+}
+func (h *worktreeHost) ActivateOrOpenTerminalByID(terminalID string) {
+	wl := h.a.ensureLayout()
+	for _, b := range wl.Blocks {
+		if b != nil && b.Kind == blockKindTerminal && b.TerminalID == terminalID {
+			if win := wl.windowContainingBlock(b.ID); win != nil {
+				wl.ActiveWindowID = win.ID
+				win.FocusedBlockID = b.ID
+			}
+			h.a.invalidateAllWindows()
+			return
+		}
+	}
+	win := wl.activeWindow()
+	if win == nil {
+		return
+	}
+	anchorID := win.FocusedBlockID
+	if anchorID == "" {
+		return
+	}
+	newID := wl.splitBlockSideWithPercent(anchorID, "down", blockKindTerminal, kit.GoldenSplitPct)
+	if newID == "" {
+		return
+	}
+	if termBlk := wl.Blocks[newID]; termBlk != nil {
+		termBlk.TerminalID = terminalID
+		win.FocusedBlockID = termBlk.ID
+		h.a.term.MarkPendingFocus(termBlk.ID, false)
+		h.a.invalidateAllWindows()
+	}
+}
+func (h *worktreeHost) ArchiveSession(sessionID string) { h.a.agentArchiveSession(sessionID) }
+func (h *worktreeHost) DeleteSession(sessionID string)  { h.a.agentDeleteSessionWithResult(sessionID, nil) }
+func (h *worktreeHost) CallAgentRPCWithGeneration(ctx context.Context, serverID, method string, params, out any) error {
+	_, _, err := h.a.callAgentRPCWithGeneration(ctx, serverID, method, params, out)
+	return err
+}
+func (h *worktreeHost) BeginSettingsFetch() bool {
+	if h.a.settings.Worktrees.Loading {
+		return true
+	}
+	h.a.settings.Worktrees.Loading = true
+	return false
+}
+func (h *worktreeHost) EndSettingsFetch() { h.a.settings.Worktrees.Loading = false }
+func (h *worktreeHost) SyncHydratedWorktreeDraft(serverID string, settings agentproto.WorktreeSettings) {
+	h.a.settings.SyncHydratedWorktreeDraft(serverID, settings)
+}
+func (h *worktreeHost) RunOnMain(fn func())               { mygo.RunOnMain(fn) }
+func (h *worktreeHost) MonoFontFamily() string            { return h.a.monoFontFamily() }
+func (h *worktreeHost) MotionDisabled(c *ui.Context) bool { return h.a.agentMotionDisabled(c) }
+func (h *worktreeHost) TouchHapticSelection(c *ui.Context) { h.a.touchHapticSelection(c) }
+func (h *worktreeHost) Msg() locales.Messages             { return h.a.msg() }
+func (h *worktreeHost) QueueToast(kind, title, body string) {
+	h.a.shell().QueueToast(kind, title, body)
+}
+func (h *worktreeHost) QueueErrorToast(err error) { h.a.shell().QueueErrorToast(err) }
+func (h *worktreeHost) ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, desktopMaxW float32) bool {
+	sheet, _ := h.a.configureAdaptiveDialog(c, backdrop, panel, desktopMaxW)
+	return sheet
+}
+func (h *worktreeHost) StyleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, opts worktreeui.AdaptivePanelOpts) {
+	h.a.styleAdaptiveDialogPanel(c, panel, adaptiveDialogPanelOpts{
+		sheet:         opts.Sheet,
+		borderColor:   opts.BorderColor,
+		desktopRadius: opts.DesktopRadius,
+		topPad:        opts.TopPad,
+		horizPad:      opts.HorizPad,
+		bottomPad:     opts.BottomPad,
+	})
+}
+func (h *worktreeHost) InvalidateAllWindows() { h.a.invalidateAllWindows() }
+
+var _ worktreeui.Host = (*worktreeHost)(nil)

@@ -1,6 +1,7 @@
 package main
 
 import (
+	companionui "kong/internal/ui/chat/companion"
 	"context"
 	"kong/internal/agentproto"
 	"kong/internal/client/prefs"
@@ -727,7 +728,7 @@ func TestClaudePoolCooldownBannerAndSubagentStopButton(t *testing.T) {
 		p := kit.Colors(c.Theme().Dark)
 		tones := a.agentChatTones(c.Theme(), p)
 		tx := a.tx(c)
-		a.renderAgentSubagentRow(c, agentSubagentRowArgs{t: c.Theme(), p: p, tones: tones, tx: tx, blockID: blk.ID, it: activeItem})
+		a.companion().RenderSubagentRow(c, companionui.SubagentRowArgs{Theme: c.Theme(), Palette: p, Tones: kit.AgentTones(tones), Tx: tx, BlockID: blk.ID, Item: toCompanionRenderItem(activeItem)})
 	}, 720, 200)
 	ttSubActive.Frame()
 	if _, ok := ttSubActive.AccessByRole(ui.RoleButton, "Stop"); !ok {
@@ -738,7 +739,7 @@ func TestClaudePoolCooldownBannerAndSubagentStopButton(t *testing.T) {
 		p := kit.Colors(c.Theme().Dark)
 		tones := a.agentChatTones(c.Theme(), p)
 		tx := a.tx(c)
-		a.renderAgentSubagentRow(c, agentSubagentRowArgs{t: c.Theme(), p: p, tones: tones, tx: tx, blockID: blk.ID, it: doneItem})
+		a.companion().RenderSubagentRow(c, companionui.SubagentRowArgs{Theme: c.Theme(), Palette: p, Tones: kit.AgentTones(tones), Tx: tx, BlockID: blk.ID, Item: toCompanionRenderItem(doneItem)})
 	}, 720, 200)
 	ttSubDone.Frame()
 	if _, ok := ttSubDone.AccessByRole(ui.RoleButton, "Stop"); ok {

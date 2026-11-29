@@ -1,6 +1,7 @@
 package main
 
 import (
+	worktreeui "kong/internal/ui/chat/worktree"
 	"fmt"
 	"kong/internal/agentproto"
 	"testing"
@@ -30,7 +31,7 @@ func TestComposerWorktreeReposControlUI(t *testing.T) {
 
 	blk := &UIBlock{ID: "blk-multi", ProjectID: proj.ID}
 	pv := a.agent.ensurePaneView(blk.ID)
-	pv.wtPicker.wtMode = agentproto.WorkspaceStrategyWorktree
+	pv.wtPicker.Mode = agentproto.WorkspaceStrategyWorktree
 
 	tt := ui.NewTester(func(c *ui.Context) {
 		theme := c.Theme()
@@ -38,8 +39,8 @@ func TestComposerWorktreeReposControlUI(t *testing.T) {
 		tones := a.agentChatTones(theme, p)
 		surf := a.agentSurfaces(theme, p)
 		ui.Column(c).Fill().Background(p.Canvas).Padding(16).Gap(10).Children(func() {
-			a.renderComposerWorktreeReposControl(c, worktreePopoverCtrlArgs{p: p, tones: tones, surf: surf, tx: tx, blk: blk, pv: pv, proj: proj, metaCtrlH: 26})
-			a.renderWorktreeRepoSwitcher(c, worktreePopoverCtrlArgs{p: p, tones: tones, surf: surf, blk: blk, pv: pv, repoPaths: repos[:3]})
+			a.worktreeUI().RenderComposerReposControl(c, worktreeui.PopoverCtrlArgs{Palette: p, Tones: kit.AgentTones(tones), Surface: surf, Tx: tx, BlockID: blk.ID, Picker: &pv.wtPicker, Project: proj, MetaCtrlH: 26})
+			a.worktreeUI().RenderRepoSwitcher(c, worktreeui.PopoverCtrlArgs{Palette: p, Tones: kit.AgentTones(tones), Surface: surf, Tx: tx, BlockID: blk.ID, Picker: &pv.wtPicker, RepoPaths: repos[:3]})
 		})
 	}, 720, 480)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
@@ -51,7 +52,7 @@ func TestComposerWorktreeReposControlUI(t *testing.T) {
 
 	// 2. Open checklist popover: >8 repos shows search filter input + repo rows
 	clickButtonLabel(t, tt, tx.WtReposAllSelected())
-	if !pv.wtPicker.wtReposMenuOpen {
+	if !pv.wtPicker.ReposMenuOpen {
 		t.Fatalf("expected wtReposMenuOpen=true")
 	}
 	if !tt.HasText("repo-01") {
@@ -60,18 +61,18 @@ func TestComposerWorktreeReposControlUI(t *testing.T) {
 
 	// 3. Uncheck repo-05 inside the floating checklist popover -> selection drops to 9 repos and is remembered per project!
 	clickButtonLabel(t, tt, "repo-05")
-	if len(pv.wtPicker.wtSelectedRepos) != 9 {
-		t.Fatalf("expected 9 selected repos after unchecking repo-05, got %d", len(pv.wtPicker.wtSelectedRepos))
+	if len(pv.wtPicker.SelectedRepos) != 9 {
+		t.Fatalf("expected 9 selected repos after unchecking repo-05, got %d", len(pv.wtPicker.SelectedRepos))
 	}
 	if len(a.agent.wtPrefsB.selectedReposByProject[proj.ID]) != 9 {
 		t.Fatalf("expected selection remembered per project, got %d", len(a.agent.wtPrefsB.selectedReposByProject[proj.ID]))
 	}
 
 	// 4. Close checklist and verify Thread Details / Diff repo switcher selects active repo path.
-	pv.wtPicker.wtReposMenuOpen = false
+	pv.wtPicker.ReposMenuOpen = false
 	tt.Frame()
 	clickButtonLabel(t, tt, "repo-02")
-	if pv.wtPicker.wtActiveRepoPath != "/tmp/ws/repo-02" {
-		t.Fatalf("expected wtActiveRepoPath=/tmp/ws/repo-02, got %q", pv.wtPicker.wtActiveRepoPath)
+	if pv.wtPicker.ActiveRepoPath != "/tmp/ws/repo-02" {
+		t.Fatalf("expected wtActiveRepoPath=/tmp/ws/repo-02, got %q", pv.wtPicker.ActiveRepoPath)
 	}
 }

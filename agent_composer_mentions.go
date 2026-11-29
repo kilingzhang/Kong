@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
+	companionui "kong/internal/ui/chat/companion"
 	outboxui "kong/internal/ui/chat/outbox"
 	orchestratorui "kong/internal/ui/orchestrator"
 	"math"
@@ -24,8 +25,10 @@ func (a *app) agentResolvePaneClaudeExtras(blk *UIBlock, pv *agentPaneView) (con
 	hasSession := false
 	if blk != nil && blk.SessionID != "" {
 		sess, hasSession = a.agentFindSession(blk.SessionID)
-	} else if draftSess, ok := a.draftSideChatPreviewSession(blk, pv); ok {
-		sess, hasSession = draftSess, true
+	} else if blk != nil {
+		if draftSess, ok := a.companion().DraftSideChatPreviewSession(blk.ID); ok {
+			sess, hasSession = draftSess, true
+		}
 	}
 	effEngine := a.effectivePaneEngine(blk, pv)
 	sid := a.blockWorkspaceServerID(blk)
@@ -265,8 +268,8 @@ func (a *app) agentSubmitOrSteerModeWithSkip(blockID, prompt string, steerNow, s
 	}
 	// /btw opens a side chat instead of sending to this thread, even
 	// while the thread is running.
-	if sidePrompt, ok := parseAgentSideChatCommand(prompt); ok {
-		a.agentStartSideChatFromComposer(blockID, prompt, sidePrompt)
+	if sidePrompt, ok := companionui.ParseSideChatCommand(prompt); ok {
+		a.companion().StartSideChatFromComposer(blockID, prompt, sidePrompt)
 		return
 	}
 	// Bare "/swarm" opens the Swarm Board companion split directly when already active on a bound session.
@@ -476,7 +479,7 @@ func (a *app) agentSubmitPrompt(blockID, prompt string, skipTranslation bool) {
 	}
 	effEngine := a.effectivePaneEngine(blk, pv)
 	model, effort, sandbox, serviceTier := a.agentResolvePaneTurnOptions(blk, pv)
-	if _, isSideChat := parseAgentSideChatCommand(prompt); !isSideChat {
+	if _, isSideChat := companionui.ParseSideChatCommand(prompt); !isSideChat {
 		sid := a.blockWorkspaceServerID(blk)
 		if sid == localServerID {
 			if proj, ok := a.agentPaneProject(blk); ok && proj.ID != "" {
@@ -518,9 +521,9 @@ func (a *app) agentSubmitPrompt(blockID, prompt string, skipTranslation bool) {
 	}
 	if blk.SessionID == "" {
 		if isDraftSideChatBlock(blk) {
-			a.agentCreateSideChatAndStartTurn(agentSideChatTurnReq{
-				blockID: blockID, prompt: prompt, model: model, effort: effort,
-				sandboxMode: sandbox, serviceTier: serviceTier, atts: atts, media: media, skills: skills, mentions: mentions,
+			a.companion().CreateSideChatAndStartTurn(companionui.SideChatTurnReq{
+				BlockID: blockID, Prompt: prompt, Model: model, Effort: effort,
+				SandboxMode: sandbox, ServiceTier: serviceTier, Attachments: atts, Media: media, Skills: skills, Mentions: mentions,
 			})
 			return
 		}
@@ -644,7 +647,7 @@ func (a *app) restoreAgentTurnDraftOnError(sessionID, blockID, prompt string, at
 	blk := a.ensureLayout().Blocks[blockID]
 	if blk == nil {
 		if sess, ok := a.agentFindSession(sessionID); ok && sess.IsHiddenChild() {
-			rootID := a.agentRootCompanionParentID(sess.ID)
+			rootID := a.companion().RootCompanionParentID(sess.ID)
 			key := sessionPaneOwnerKey(rootID, "", "")
 			if parked := a.paneMaps.sessionLayouts[key]; parked != nil {
 				blk = parked.Blocks[blockID]

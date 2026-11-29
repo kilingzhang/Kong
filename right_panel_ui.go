@@ -346,7 +346,7 @@ func (a *app) rightPanelHiddenOwnerKey(win *WorkspaceWindow, rpBlk, anchorBlk *U
 	if anchorBlk != nil {
 		sessID := anchorBlk.SessionID
 		if sessID != "" {
-			if root := a.agentRootCompanionParentID(sessID); root != "" {
+			if root := a.companion().RootCompanionParentID(sessID); root != "" {
 				sessID = root
 			}
 		}
@@ -474,7 +474,7 @@ func (a *app) pruneHiddenRightPanel(ownerKey string) {
 			continue
 		}
 		sess, found := a.agentFindSession(sub.SessionID)
-		if !found || sess.ArchivedAt != nil || (hasParent && parentID != "" && a.agentRootCompanionParentID(sess.ID) != parentID) {
+		if !found || sess.ArchivedAt != nil || (hasParent && parentID != "" && a.companion().RootCompanionParentID(sess.ID) != parentID) {
 			stale = append(stale, s.ID)
 		}
 	}

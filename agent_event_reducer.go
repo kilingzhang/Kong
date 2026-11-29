@@ -790,8 +790,10 @@ func (a *app) agentResolvePaneTurnOptions(blk *UIBlock, pv *agentPaneView) (mode
 	var hasSession bool
 	if blk != nil && blk.SessionID != "" {
 		sess, hasSession = a.agentFindSession(blk.SessionID)
-	} else if draftSess, ok := a.draftSideChatPreviewSession(blk, pv); ok {
-		sess, hasSession = draftSess, true
+	} else if blk != nil {
+		if draftSess, ok := a.companion().DraftSideChatPreviewSession(blk.ID); ok {
+			sess, hasSession = draftSess, true
+		}
 	}
 	effEngine := a.effectivePaneEngine(blk, pv)
 	sameEngine := !hasSession || effEngine == sess.EffectiveEngine()

@@ -74,7 +74,7 @@ func TestAgentComposerCitationStaysInsideSideChatPane(t *testing.T) {
 	a.applyAgentIndex(snap)
 	a.bindActivePaneToSession(parent.ID)
 	parentBlock := a.ensureLayout().activeWindow().FocusedBlockID
-	sideBlock := a.agentOpenSideChatPane(side.ID, parentBlock)
+	sideBlock := a.companion().OpenSideChatPane(side.ID, parentBlock)
 	if sideBlock == "" {
 		t.Fatal("side chat did not open")
 	}

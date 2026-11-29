@@ -5,6 +5,7 @@ import (
 	"kong/internal/client/voice"
 	"kong/internal/pixelart"
 	voiceui "kong/internal/ui/chat/voice"
+	worktreeui "kong/internal/ui/chat/worktree"
 	"kong/internal/ui/kit"
 	"kong/internal/workbench"
 	"kong/locales"
@@ -637,7 +638,13 @@ func (a *app) renderAgentBottomContextStrip(c *ui.Context, args agentBottomConte
 					if sideChatWidth > 0 {
 						availW = sideChatWidth
 					}
-					a.renderComposerWorktreeControls(c, composerWorktreeControlsArgs{t: t, p: p, tones: tones, surf: surf, tx: tx, blk: blk, pv: pv, proj: proj, currentBranch: branch, metaCtrlH: metaCtrlH, compactDocked: compactDocked, sideChatRow: sideChatRow, iconOnlyBranch: iconOnlyBranch, availableWidth: availW})
+					a.worktreeUI().RenderComposerControls(c, worktreeui.ControlsArgs{
+						Theme: t, Palette: p, Tones: kit.AgentTones(tones), Surface: surf, Tx: tx,
+						BlockID: blk.ID, SessionID: blk.SessionID, Picker: &pv.wtPicker,
+						Project: proj, CurrentBranch: branch, MetaCtrlH: metaCtrlH,
+						AvailableWidth: availW, CompactDocked: compactDocked,
+						SideChatRow: sideChatRow, IconOnlyBranch: iconOnlyBranch,
+					})
 				} else {
 					branchMaxW := float32(150)
 					branchPadX := float32(4)

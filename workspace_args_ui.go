@@ -14,7 +14,9 @@ import (
 	markdownui "kong/internal/ui/chat/markdown"
 	mediaui "kong/internal/ui/chat/media"
 	toolcards "kong/internal/ui/chat/toolcards"
+	worktreeui "kong/internal/ui/chat/worktree"
 	"kong/internal/ui/kit"
+	companionui "kong/internal/ui/chat/companion"
 	orchestratorui "kong/internal/ui/orchestrator"
 	threaddetails "kong/internal/ui/threaddetails"
 	"kong/locales"
@@ -178,13 +180,13 @@ func (h *threadDetailsHost) SessionViewInfo(sessionID string) threaddetails.Sess
 	}
 }
 func (h *threadDetailsHost) SubagentsFor(sid string) []agentproto.Session {
-	return h.a.agentSubagentsFor(sid)
+	return h.a.companion().SubagentsFor(sid)
 }
 func (h *threadDetailsHost) SideChatsFor(sid string) []agentproto.Session {
-	return h.a.agentSideChatsFor(sid)
+	return h.a.companion().SideChatsFor(sid)
 }
 func (h *threadDetailsHost) SideChatDisabledReason(tx locales.Messages, blockID string) string {
-	return h.a.agentSideChatDisabledReason(tx, h.a.ensureLayout().Blocks[blockID])
+	return h.a.companion().SideChatDisabledReason(tx, blockID)
 }
 func (h *threadDetailsHost) CanShowThreadDetails(blockID string) bool {
 	blk := h.a.ensureLayout().Blocks[blockID]
@@ -320,10 +322,10 @@ func (h *threadDetailsHost) SelectProjectForPane(blockID, pid string) {
 }
 func (h *threadDetailsHost) OpenProjectPicker(blockID string) { h.a.agentOpenProjectPicker(blockID) }
 func (h *threadDetailsHost) CheckoutPRInWorktree(blockID, sid, root, pid, sessionID, ref string) {
-	h.a.agentCheckoutPRInWorktree(blockID, sid, root, pid, sessionID, ref)
+	h.a.worktreeUI().CheckoutPR(blockID, sid, root, pid, sessionID, ref)
 }
 func (h *threadDetailsHost) RebindSessionToWorktree(blockID, sid, sessionID, wtPath, branch string) {
-	h.a.agentRebindSessionToWorktree(blockID, sid, sessionID, wtPath, branch)
+	h.a.worktreeUI().RebindSession(blockID, sid, sessionID, wtPath, branch)
 }
 func (h *threadDetailsHost) ForceRefreshSession(sid string) { h.a.agentForceRefreshSession(sid) }
 func (h *threadDetailsHost) ToggleTerminalSplit(blockID string) {
@@ -339,7 +341,7 @@ func (h *threadDetailsHost) SwitchBlockSession(blockID, sessionID string) {
 	h.a.switchBlockSession(h.a.ensureLayout().Blocks[blockID], sessionID)
 }
 func (h *threadDetailsHost) OpenSubagentPane(subID, parentBlockID string) {
-	h.a.agentOpenSubagentPane(subID, parentBlockID)
+	h.a.companion().OpenSubagentPane(subID, parentBlockID)
 }
 func (h *threadDetailsHost) EnsureOrchestratorSplitOpen(blockID, sessionID string) {
 	h.a.ensureOrchestratorSplitOpen(blockID, sessionID)
@@ -422,21 +424,32 @@ func (h *threadDetailsHost) OrchestratorStatusLabel(
 	return orchestratorui.SessionStatusLabel(tx, viewStatus, sessStatus, hasItems, msgCount, state)
 }
 func (h *threadDetailsHost) SubagentStatusLabel(tx locales.Messages, status string) string {
-	return agentSubagentStatusLabel(tx, status)
+	return companionui.SubagentStatusLabel(tx, status)
 }
 func (h *threadDetailsHost) SubagentStatusTone(p kit.Palette, tones kit.AgentTones, status string) ui.Color {
-	return agentSubagentStatusTone(p, tones, status)
+	return companionui.SubagentStatusTone(p, tones, status)
 }
 func (h *threadDetailsHost) IsWorkflowSession(sub agentproto.Session) bool {
-	return isAgentWorkflowSession(sub)
+	return companionui.IsWorkflowSession(sub)
 }
 func (h *threadDetailsHost) RenderWorkflowLineageRow(c *ui.Context, args threaddetails.WorkflowLineageRowArgs) {
-	h.a.renderTDWorkflowLineageRow(c, args)
+	h.a.companion().RenderTDWorkflowLineageRow(c, companionui.WorkflowLineageRowArgs{
+		Palette: args.Palette,
+		Tones:   args.Tones,
+		Surface: args.Surface,
+		Tx:      args.Tx,
+		BlockID: args.BlockID,
+		Session: args.Session,
+	})
 }
 func (h *threadDetailsHost) RenderWorktreeRepoSwitcher(c *ui.Context, args threaddetails.WorktreeRepoSwitcherArgs) {
-	h.a.renderWorktreeRepoSwitcher(c, worktreePopoverCtrlArgs{
-		p: args.Palette, tones: args.Tones, surf: args.Surface, tx: args.Tx,
-		blk: h.a.ensureLayout().Blocks[args.BlockID], pv: h.a.agent.panes[args.BlockID], repoPaths: args.RepoPaths,
+	var picker *worktreeui.PickerState
+	if pv := h.a.agent.panes[args.BlockID]; pv != nil {
+		picker = &pv.wtPicker
+	}
+	h.a.worktreeUI().RenderRepoSwitcher(c, worktreeui.PopoverCtrlArgs{
+		Palette: args.Palette, Tones: args.Tones, Surface: args.Surface, Tx: args.Tx,
+		BlockID: args.BlockID, Picker: picker, RepoPaths: args.RepoPaths,
 	})
 }
 func (h *threadDetailsHost) RenderProjectMonogram(c *ui.Context, dark bool, p kit.Palette, name string) {

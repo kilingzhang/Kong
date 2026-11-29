@@ -158,7 +158,7 @@ func (h *settingsHost) RenderSettingsOverlaysExtra(c *ui.Context, p kit.Palette,
 	}
 	if !inWindow {
 		t := c.Theme()
-		a.renderOrphanWorktreeDeleteModal(c, t, p, a.agentChatTones(t, p), a.agentSurfaces(t, p), a.tx(c))
+		a.worktreeUI().RenderOrphanDeleteModal(c, t, p, kit.AgentTones(a.agentChatTones(t, p)), a.agentSurfaces(t, p), a.tx(c))
 	}
 }
 
@@ -869,10 +869,10 @@ func (h *settingsHost) OpenArchivedSession(sessionID string, afterDone func()) {
 	h.a.agentUnarchiveSessionWithDone(sessionID, afterDone)
 }
 func (h *settingsHost) SessionNeedsOrphanWorktreeConfirm(sessionID string) bool {
-	return h.a.sessionNeedsOrphanWorktreeConfirm(sessionID)
+	return h.a.worktreeUI().SessionNeedsOrphanConfirm(sessionID)
 }
 func (h *settingsHost) RequestDeleteSessionWithWorktreeCheck(sessionID string) {
-	h.a.requestDeleteSessionWithWorktreeCheck(sessionID)
+	h.a.worktreeUI().RequestDeleteWithCheck(sessionID)
 }
 func (h *settingsHost) DeleteSessions(ids []string) { h.a.agentDeleteSessions(ids) }
 
@@ -907,20 +907,20 @@ func (h *settingsHost) AllSessionsIndex() ([]agentproto.Session, []agentproto.Se
 func (h *settingsHost) MonoFontFamily() string                  { return h.a.monoFontFamily() }
 func (h *settingsHost) AgentUserProjects() []agentproto.Project { return h.a.agentUserProjects() }
 func (h *settingsHost) ResolvedWorktreeSettingsForProject(projectID string) agentproto.ResolvedWorktreeSettings {
-	return h.a.resolvedWorktreeSettingsForProject(projectID)
+	return h.a.worktreeUI().ResolvedSettingsForProject(projectID)
 }
 func (h *settingsHost) CurrentWorktreeSettingsForServer(serverID string) agentproto.WorktreeSettings {
-	return h.a.currentWorktreeSettingsForServer(serverID)
+	return h.a.worktreeUI().CurrentSettingsForServer(serverID)
 }
 func (h *settingsHost) SaveWorktreeSettingsChangeForServer(serverID string, next agentproto.WorktreeSettings) {
-	h.a.saveWorktreeSettingsChangeForServer(serverID, next)
+	h.a.worktreeUI().SaveSettingsChangeForServer(serverID, next)
 }
 func (h *settingsHost) FetchWorktreeSettingsForServer(serverID string) {
-	h.a.agentFetchWorktreeSettingsForServer(serverID, nil)
+	h.a.worktreeUI().FetchSettingsForServer(serverID, nil)
 }
 func (h *settingsHost) HasWorktreeSettingsSaveHook() bool {
-	hooks := h.a.agent.wtPrefsA.worktreeActionHooks
-	return hooks != nil && hooks.onSettingsSaved != nil
+	hooks := h.a.agent.wtPrefsA.ActionHooks
+	return hooks != nil && hooks.OnSettingsSaved != nil
 }
 func (h *settingsHost) RunWorktreeCleanupNow(serverID, projectID string, onReport func(agentproto.WorktreeCleanupReport)) {
 	a := h.a
@@ -929,8 +929,8 @@ func (h *settingsHost) RunWorktreeCleanupNow(serverID, projectID string, onRepor
 		target = localServerID
 	}
 	_, rawPID := splitServerEntityID(strings.TrimSpace(projectID))
-	if a.agent.wtPrefsA.worktreeActionHooks != nil && a.agent.wtPrefsA.worktreeActionHooks.onRunCleanupNow != nil {
-		rep := a.agent.wtPrefsA.worktreeActionHooks.onRunCleanupNow(rawPID)
+	if a.agent.wtPrefsA.ActionHooks != nil && a.agent.wtPrefsA.ActionHooks.OnRunCleanupNow != nil {
+		rep := a.agent.wtPrefsA.ActionHooks.OnRunCleanupNow(rawPID)
 		if onReport != nil {
 			onReport(rep)
 		}

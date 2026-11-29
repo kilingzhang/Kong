@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
+	companionui "kong/internal/ui/chat/companion"
 	creationui "kong/internal/ui/creation"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -673,7 +674,7 @@ func (a *app) blockTitle(tx locales.Messages, blk *UIBlock) string {
 				return title
 			}
 			if sess.IsSubagent() {
-				return formatAgentSubagentSessionTitle(sess)
+				return companionui.FormatSubagentSessionTitle(sess)
 			}
 			if sess.IsSideChat() {
 				if sess.IsRetainedSideChat() {
@@ -718,7 +719,7 @@ func (a *app) blockIcon(blk *UIBlock) kit.IconRef {
 	if blk != nil && blk.SessionID != "" {
 		if sess, ok := a.agentFindSession(blk.SessionID); ok {
 			if sess.IsSubagent() {
-				return agentSubagentProviderIcon(sess.UserSelection.Model, sess.EffectiveEngine())
+				return companionui.SubagentProviderIcon(sess.UserSelection.Model, sess.EffectiveEngine())
 			}
 			if sess.IsSideChat() {
 				return agentSideChatIcon

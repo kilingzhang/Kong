@@ -365,7 +365,7 @@ func (a *app) renderAgentComposer(c *ui.Context, args agentComposerPaneArgs) {
 	t, p, tones, tx, blk, pv, sess, paneW :=
 		args.t, args.p, args.tones, args.tx, args.blk, args.pv, args.sess, args.paneW
 	if sess.IsProviderNativeSubagent() {
-		a.renderAgentProviderSubagentBar(c, p, tones, tx, blk, sess, paneW)
+		a.companion().RenderProviderSubagentBar(c, p, kit.AgentTones(tones), tx, blk.ID, sess, paneW)
 		return
 	}
 	running := sess.HasActiveWork()
@@ -476,7 +476,7 @@ func (a *app) renderAgentComposer(c *ui.Context, args agentComposerPaneArgs) {
 			} else if sessionHasActiveTurnStall(sess) && sess.ID != "" {
 				a.renderAgentTurnStallBanner(c, t, p, tx, blk.ID, sess)
 			}
-			a.renderAgentMergeBackNotice(c, p, tones, tx, blk, sess)
+			a.companion().RenderMergeBackNotice(c, p, kit.AgentTones(tones), tx, blk.ID, sess)
 			if sess.ID != "" {
 				a.renderAgentSessionGoalLine(c, agentComposerDeckArgs{
 					t: t, p: p, tones: tones, tx: tx, blockID: blk.ID, sv: sv, sess: sess,

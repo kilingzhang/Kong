@@ -15,17 +15,7 @@ import (
 )
 
 var (
-	agentForkIcon = kit.IconRef{
-		SVG: ui.MustParseSVG([]byte(
-			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">` +
-				`<circle cx="4.5" cy="4.25" r="1.5"/>` +
-				`<circle cx="11.5" cy="4.25" r="1.5"/>` +
-				`<circle cx="8" cy="11.75" r="1.5"/>` +
-				`<path d="M4.5 5.75v1a2 2 0 0 0 2 2h3a2 2 0 0 0 2-2v-1"/>` +
-				`<path d="M8 8.75v1.5"/>` +
-				`</svg>`,
-		)),
-	}
+	agentForkIcon = kit.AgentForkIcon
 	agentRollbackIcon = kit.IconRef{
 		Symbol: "arrow.uturn.backward",
 		Weight: sfsymbols.Medium,
@@ -67,16 +57,7 @@ var (
 				`</svg>`,
 		)),
 	}
-	agentSideChatIcon = kit.IconRef{
-		Symbol: "bubble.left.and.bubble.right",
-		Weight: sfsymbols.Medium,
-		SVG: ui.MustParseSVG([]byte(
-			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
-				`<path d="M2.5 3.75A1.5 1.5 0 0 1 4 2.25h5.5A1.5 1.5 0 0 1 11 3.75v3.5a1.5 1.5 0 0 1-1.5 1.5H5.75l-2.25 1.75v-1.75H4a1.5 1.5 0 0 1-1.5-1.5z"/>` +
-				`<path d="M11 6h1.25a1.5 1.5 0 0 1 1.5 1.5v3.25a1.5 1.5 0 0 1-1.5 1.5h-.25v1.75L9.75 12.25H7.25A1.5 1.5 0 0 1 5.75 10.75"/>` +
-				`</svg>`,
-		)),
-	}
+	agentSideChatIcon = kit.AgentSideChatIcon
 )
 
 func cloneThreadGoal(g *agentproto.GoalState) *agentproto.GoalState {

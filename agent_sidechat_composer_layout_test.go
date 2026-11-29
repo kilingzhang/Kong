@@ -42,7 +42,7 @@ func TestSideChatComposerKeepsControlsOnOneRow(t *testing.T) {
 	wl := a.ensureLayout()
 	parentBlock := wl.Blocks[wl.activeWindow().FocusedBlockID]
 	parentBlock.SessionID = parent.ID
-	sideBlockID := a.agentOpenSideChatPane(side.ID, parentBlock.ID)
+	sideBlockID := a.companion().OpenSideChatPane(side.ID, parentBlock.ID)
 	if sideBlockID == "" {
 		t.Fatal("could not open side chat panel")
 	}

@@ -291,7 +291,7 @@ func (a *app) configureAgentSessionReferenceLink(link ui.Element, ref *agentSess
 	}
 	link.Tooltip(details).OnClick(func() {
 		if sess, ok := a.agentFindSession(id); ok && sess.ArchivedAt == nil {
-			a.agentFocusSessionBlock(id)
+			a.companion().FocusSessionBlock(id)
 		}
 	})
 }

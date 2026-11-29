@@ -7,6 +7,7 @@ import (
 	"kong/internal/citation"
 	"kong/internal/client/agentchat"
 	approvalsui "kong/internal/ui/chat/approvals"
+	worktreeui "kong/internal/ui/chat/worktree"
 	"kong/internal/ui/kit"
 	threaddetails "kong/internal/ui/threaddetails"
 	"kong/locales"
@@ -285,21 +286,7 @@ func (pv *agentPaneView) tdState() threaddetails.PaneState {
 func (pv *agentPaneView) closeAllTDMenus() { pv.tdState().CloseAllMenus() }
 func (pv *agentPaneView) anyTDMenuOpen() bool { return pv.tdState().AnyMenuOpen() }
 
-type paneWorktreePickerState struct {
-	wtMode             string
-	wtBaseBranch       string
-	wtStartFromRemote  *bool
-	wtExistingPath     string
-	wtExistingBranch   string
-	wtSelectedRepos    []string
-	wtReposQuery       string
-	wtActiveRepoPath   string
-	wtModeMenuOpen     bool
-	wtBaseMenuOpen     bool
-	wtReposMenuOpen    bool
-	wtCompactNarrow    bool
-	wtSetupDetailsOpen bool
-}
+type paneWorktreePickerState = worktreeui.PickerState
 
 type paneMarkdownLayoutCache struct {
 	mdOptsLight           *markdown.Options

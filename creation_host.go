@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"math"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -12,6 +14,8 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/daemonctl"
+	companionui "kong/internal/ui/chat/companion"
+	translationui "kong/internal/ui/chat/translation"
 	"kong/internal/ui/kit"
 	creationui "kong/internal/ui/creation"
 	orchestratorui "kong/internal/ui/orchestrator"
@@ -721,4 +725,223 @@ func (a *app) closeSwarmBoardBlock(blk *UIBlock) {
 			a.ensureSwarmBoardUIState(sessID).DismissedSwarmID = sv.schedUI.swarmBoard.SwarmID
 		}
 	}
+}
+
+func toCompanionBlockRef(blk *UIBlock) companionui.BlockRef {
+	if blk == nil {
+		return companionui.BlockRef{}
+	}
+	return companionui.BlockRef{
+		ID:              blk.ID,
+		SessionID:       blk.SessionID,
+		OwnerSessionID:  blk.OwnerSessionID,
+		KindIsAgentChat: blk.Kind == blockKindAgentChat,
+		Companion:       blk.Companion,
+		IsDraftSideChat: isDraftSideChatBlock(blk),
+		SideChatTabs:    blk.SideChatTabs,
+	}
+}
+
+func toCompanionRenderItem(it *agentRenderItem) *companionui.RenderItem {
+	if it == nil {
+		return nil
+	}
+	return &companionui.RenderItem{
+		ItemKey:       agentItemKey(it),
+		ID:            it.ID,
+		TurnID:        it.TurnID,
+		Source:        it.Source,
+		Text:          it.Text,
+		Status:        it.Status,
+		StartedAtMs:   it.StartedAtMs,
+		CompletedAtMs: it.CompletedAtMs,
+		SentAtMs:      it.SentAtMs,
+		DurationMs:    it.DurationMs,
+		Subagents:     it.Subagents,
+	}
+}
+
+func toCompanionRenderItems(items []*agentRenderItem) []*companionui.RenderItem {
+	out := make([]*companionui.RenderItem, len(items))
+	for i, it := range items {
+		out[i] = toCompanionRenderItem(it)
+	}
+	return out
+}
+
+func (h *companionHost) BeginPendingSideChatOp(parentSessionID string) (string, bool) {
+	key := agentPendingOpKey(agentPendingSideChat, parentSessionID)
+	return key, h.a.beginAgentPendingOp(key, companionui.SideChatOpTimeout, "")
+}
+func (h *companionHost) FinishPendingOp(opKey string) { h.a.finishAgentPendingOp(opKey) }
+func (h *companionHost) PanePickerOverrides(blockID string) (model, effort, sandbox string) {
+	if pv := h.a.agent.panes[blockID]; pv != nil {
+		return pv.pickerUI.modelOverride, pv.pickerUI.effortOverride, pv.pickerUI.sandboxOverride
+	}
+	return "", "", ""
+}
+func (h *companionHost) ResolvePaneTurnOptions(blockID string) (model, effort, sandbox, serviceTier string) {
+	blk := h.a.ensureLayout().Blocks[blockID]
+	pv := h.a.agent.ensurePaneView(blockID)
+	return h.a.agentResolvePaneTurnOptions(blk, pv)
+}
+func (h *companionHost) PrepareComposerSideChatStart(parentBlockID, prompt string, fromComposer bool) (companionui.ComposerSideChatPayload, bool) {
+	out := companionui.ComposerSideChatPayload{Prompt: prompt}
+	if !fromComposer {
+		return out, false
+	}
+	blk := h.a.ensureLayout().Blocks[parentBlockID]
+	pv := h.a.agent.ensurePaneView(parentBlockID)
+	out.Attachments = cloneAgentStrings(pv.attachments)
+	out.Media = cloneAgentMedia(pv.media)
+	out.Skills = h.a.agentResolveSubmissionSkills(blk, pv, prompt, pv.selectedSkills)
+	out.OrigMentions = cloneAgentMentions(pv.mentions)
+	merged := out.OrigMentions
+	if proj, ok := h.a.agentPaneProject(blk); ok {
+		merged = agentMergeTypedFileMentions(prompt, proj.RootPath, merged)
+	}
+	out.Mentions = agentchat.PruneMentions(prompt, merged)
+	if strings.TrimSpace(prompt) == "" && len(out.Media) == 0 && len(out.Attachments) == 0 && len(out.Skills) > 0 {
+		out.Prompt = agentPrepareSubmitText(pv, "")
+	}
+	return out, true
+}
+func (h *companionHost) RestoreComposerSideChatDraft(parentBlockID, rawCommand string) {
+	wl := h.a.ensureLayout()
+	pv := h.a.agent.panes[parentBlockID]
+	blk := wl.Blocks[parentBlockID]
+	if blk == nil || pv == nil || strings.TrimSpace(rawCommand) == "" || pv.draft != "" {
+		return
+	}
+	pv.draft = rawCommand
+	pv.triggerUI.pendingTextReplace = &agentPendingReplace{Start: 0, End: math.MaxInt, Text: rawCommand}
+	h.a.syncComposerDraftForPane(blk, pv)
+	h.a.flushComposerDraftsNow()
+}
+func (h *companionHost) ConsumeComposerSideChatDraft(parentBlockID, rawCommand string, sent companionui.ComposerSideChatPayload) {
+	wl := h.a.ensureLayout()
+	pv := h.a.agent.panes[parentBlockID]
+	blk := wl.Blocks[parentBlockID]
+	if blk == nil || pv == nil || pv.draft != rawCommand {
+		return
+	}
+	pv.draft = ""
+	pv.triggerUI.pendingTextReplace = &agentPendingReplace{Start: 0, End: math.MaxInt, Text: ""}
+	if len(sent.Attachments) > 0 && slices.Equal(pv.attachments, sent.Attachments) {
+		pv.attachments = nil
+	}
+	if len(sent.Media) > 0 && slices.Equal(pv.media, sent.Media) {
+		pv.media = nil
+	}
+	if len(sent.Skills) > 0 && slices.Equal(pv.selectedSkills, sent.Skills) {
+		pv.selectedSkills = nil
+	}
+	if len(sent.OrigMentions) > 0 && slices.Equal(pv.mentions, sent.OrigMentions) {
+		pv.mentions = nil
+	}
+	pv.resetComposerTransientState()
+	h.a.syncComposerDraftForPane(blk, pv)
+	h.a.flushComposerDraftsNow()
+}
+func (h *companionHost) SubmitAgentTurn(opts companionui.SubmitTurnOpts) {
+	var optItem *agentRenderItem
+	if ri, ok := opts.PrebuiltOpt.(*agentRenderItem); ok {
+		optItem = ri
+	}
+	h.a.submitAgentTurn(agentTurnSubmitRequest{
+		SessionID: opts.SessionID, BlockID: opts.BlockID, Prompt: opts.Prompt,
+		Model: opts.Model, Effort: opts.Effort, SandboxMode: opts.SandboxMode, ServiceTier: opts.ServiceTier,
+		Attachments: opts.Attachments, Media: opts.Media, Skills: opts.Skills, Mentions: opts.Mentions,
+		PrebuiltOpt: optItem, OnStart: opts.OnStart,
+	})
+}
+func (h *companionHost) PrepareDraftSideChatStart(opts companionui.DraftStartOpts) companionui.DraftStartPrepared {
+	pv := h.a.agent.ensurePaneView(opts.BlockID)
+	if pv.creating.creatingSession {
+		return companionui.DraftStartPrepared{}
+	}
+	cleanMedia, cleanAtts := agentNormalizeMediaAndAttachments(opts.Media, opts.Attachments)
+	cleanSkills := agentchat.CleanSkills(opts.Skills)
+	cleanMentions := agentchat.PruneMentions(opts.Prompt, opts.Mentions)
+	optItem := h.a.newOptimisticAgentUserItem(opts.Prompt, strings.TrimSpace(opts.Prompt), cleanAtts, cleanMedia, cleanSkills, cleanMentions)
+	pv.creating.creatingSession = true
+	pv.creating.creatingProjectID = opts.ProjectID
+	pv.creating.creatingModel = opts.Model
+	pv.creating.creatingEffort = opts.Effort
+	pv.creating.creatingSandbox = opts.SandboxMode
+	pv.creating.creatingSessionView = &agentSessionView{
+		status:    "running",
+		items:     []*agentRenderItem{optItem},
+		hydration: agentSessionHydrateState{hydrated: true},
+	}
+	pv.creating.creatingSessionView.indexRenderItem(optItem)
+	pv.creating.pinnedBottom = true
+	pv.scrollAnchor.holdScrollFrames = 0
+	pv.scroll.Y = math.MaxFloat32
+	return companionui.DraftStartPrepared{
+		Started: true, Attachments: cleanAtts, Media: cleanMedia, Skills: cleanSkills, Mentions: cleanMentions, OptItemHandle: optItem,
+	}
+}
+func (h *companionHost) RestoreDraftSideChatFailed(opts companionui.RestoreDraftOpts) {
+	pv := h.a.agent.ensurePaneView(opts.BlockID)
+	pv.creating.creatingSession = false
+	pv.creating.creatingSessionView = nil
+	cleanMedia, cleanAtts := agentNormalizeMediaAndAttachments(opts.Media, opts.Attachments)
+	restoreAgentFailedDraft(pv, opts.SentPrompt, cleanAtts, cleanMedia, agentchat.CleanSkills(opts.Skills), agentchat.PruneMentions(opts.SentPrompt, opts.Mentions))
+}
+func (h *companionHost) BindCreatedDraftSideChat(blockID, sessionID, sessionTitle string) bool {
+	pv := h.a.agent.ensurePaneView(blockID)
+	pv.creating.creatingSession = false
+	pv.creating.creatingSessionView = nil
+	liveBlk := h.a.findBlockIncludingHidden(blockID)
+	if liveBlk == nil {
+		return false
+	}
+	sv := h.a.agent.ensureSessionView(sessionID)
+	sv.hydration.hydrated = true
+	sv.hydration.needsHydrate = false
+	if liveBlk.SessionID == "" {
+		liveBlk.SessionID = sessionID
+		if rpID := h.a.rightPanelOwningSubBlock(blockID); rpID != "" {
+			if rp := h.a.paneMaps.rightPanels[rpID]; rp != nil {
+				for _, s := range rp.surfaces {
+					if s.SubBlockID == blockID && sessionTitle != "" {
+						s.Title = sessionTitle
+						break
+					}
+				}
+			}
+		}
+		h.a.syncAgentAttachments()
+		h.a.recordWorkspaceNav()
+	}
+	return true
+}
+func (h *companionHost) UnbindDraftSideChatIfMatching(blockID, sessionID string) {
+	if curBlk := h.a.findBlockIncludingHidden(blockID); curBlk != nil && curBlk.SessionID == sessionID {
+		curBlk.SessionID = ""
+	}
+}
+func (h *companionHost) DiagEnabled() bool { return h.a.shell().DiagEnabled() }
+func (h *companionHost) RecordDiag(category, event string, fields map[string]any) {
+	h.a.shell().RecordDiag(category, event, fields)
+}
+func (h *companionHost) TranslationInheritSessionOverride(fromSessionID, toSessionID string) {
+	h.a.translation().InheritSessionOverride(fromSessionID, toSessionID)
+}
+func (h *companionHost) TranslationEnabledFor(sessionID, engine string) bool {
+	return h.a.translation().EnabledFor(sessionID, engine)
+}
+func (h *companionHost) TranslationRunBeforeSend(ctx context.Context, serverID, sessionID, engine, prompt string) (string, *agentproto.TurnItemOverlay, string, error) {
+	res, err := h.a.translation().RunBeforeSend(ctx, translationui.BeforeSendInput{
+		ServerID: serverID, SessionID: sessionID, Engine: engine, Prompt: prompt,
+	})
+	return res.SentPrompt, res.UserOverlay, res.ExtraContext, err
+}
+func (h *companionHost) TranslationPostUIUpdate(fn func()) { h.a.translation().PostUIUpdate(fn) }
+func (h *companionHost) TranslationRecordPendingUser(sessionID, blockID, sentPrompt string, userOverlay *agentproto.TurnItemOverlay, extraContext string) {
+	h.a.translation().RecordPendingUser(sessionID, blockID, sentPrompt, userOverlay, extraContext)
+}
+func (h *companionHost) TranslationUserOriginalPromptForSent(sessionID, blockID, prompt string) string {
+	return h.a.translation().UserOriginalPromptForSent(sessionID, blockID, prompt)
 }

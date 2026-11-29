@@ -724,8 +724,8 @@ func (a *app) view(c *ui.Context) {
 	a.usage.RenderOverlay(c, t, p, m)
 	a.quickPaletteOverlay(c, t, p, m)
 	a.agentRollbackOverlay(c, t, p)
-	a.agentSideChatDeleteOverlay(c, t, p)
-	a.renderOrphanWorktreeDeleteModal(c, t, p, a.agentChatTones(t, p), a.agentSurfaces(t, p), a.tx(c))
+	a.companion().RenderSideChatDeleteOverlay(c, t, p)
+	a.worktreeUI().RenderOrphanDeleteModal(c, t, p, kit.AgentTones(a.agentChatTones(t, p)), a.agentSurfaces(t, p), a.tx(c))
 	a.media().RenderVideoPreviewOverlay(c, t, p)
 	if onboardProg > 0.005 {
 		a.shell().OnboardingTransitionLayer(c, a.shellOverlayFrame(t, p, m, h, bar), onboardProg)

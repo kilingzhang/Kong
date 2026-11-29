@@ -1,6 +1,7 @@
 package main
 
 import (
+	worktreeui "kong/internal/ui/chat/worktree"
 	"kong/internal/agentproto"
 	"os"
 	"testing"
@@ -57,15 +58,15 @@ func TestWorktreesSettingsPanelAndProjectInheritanceUI(t *testing.T) {
 
 	def := agentproto.DefaultWorktreeSettings()
 	def.FastCheckout = true
-	a.agent.wtPrefsA.worktreeSettings = &def
+	a.agent.wtPrefsA.Settings = &def
 
 	var savedSettings []agentproto.WorktreeSettings
 	var cleanRanForProject string
-	a.agent.wtPrefsA.worktreeActionHooks = &worktreeUIActionHooks{
-		onSettingsSaved: func(next agentproto.WorktreeSettings) {
+	a.agent.wtPrefsA.ActionHooks = &worktreeui.ActionHooks{
+		OnSettingsSaved: func(next agentproto.WorktreeSettings) {
 			savedSettings = append(savedSettings, next)
 		},
-		onRunCleanupNow: func(projectID string) agentproto.WorktreeCleanupReport {
+		OnRunCleanupNow: func(projectID string) agentproto.WorktreeCleanupReport {
 			cleanRanForProject = projectID
 			return agentproto.WorktreeCleanupReport{
 				Removed: []agentproto.WorktreeCleanupEntry{{Path: "/tmp/wt/a", Reason: "unchanged"}},

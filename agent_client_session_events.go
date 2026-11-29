@@ -121,7 +121,7 @@ func (a *app) applyAgentImmediateControlEvent(sv *agentSessionView, ev agentprot
 		return true
 	case "session_history_refreshed":
 		sv.promptSuggestion = nil
-		if !sv.hydration.hydrated && !a.isSessionBoundInWorkspace(ev.SessionID) {
+		if !sv.hydration.hydrated && !a.companion().IsSessionBoundInWorkspace(ev.SessionID) {
 			return true
 		}
 		a.agentRehydrateSessionWithReset(ev.SessionID, true)

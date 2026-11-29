@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	worktreeui "kong/internal/ui/chat/worktree"
 	"kong/internal/ui/kit"
 	"kong/locales"
 	"strings"
@@ -211,7 +212,7 @@ func (a *app) buildSidebarSessionRowElement(
 			return
 		}
 		branch := strings.TrimSpace(sess.Branch)
-		if wtLbl := sidebarSessionWorktreeLabel(sess); wtLbl != "" {
+		if wtLbl := worktreeui.SidebarSessionLabel(sess); wtLbl != "" {
 			branch = wtLbl
 		} else if branch == "" && hasProj && strings.TrimSpace(proj.RootPath) != "" {
 			branch, _ = a.agentCachedGitBranchForProject(proj)
@@ -386,7 +387,7 @@ func (a *app) buildSidebarSessionMenuItems(c *ui.Context, rc *sidebarRowRenderCt
 				icon:        &archiveIc,
 				destructive: true,
 				run: func() {
-					a.requestArchiveSessionWithWorktreeCheck(sess.ID)
+					a.worktreeUI().RequestArchiveWithCheck(sess.ID)
 				},
 			},
 		)

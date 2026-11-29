@@ -824,7 +824,7 @@ func TestDeveloperToolsFakeAgentSandboxRichCardsAndPortIntegration(t *testing.T)
 	wsTester.Advance(250 * time.Millisecond)
 	wsTester.Frame()
 
-	if subs := a.agentSubagentsFor(qSessID); len(subs) < 2 {
+	if subs := a.companion().SubagentsFor(qSessID); len(subs) < 2 {
 		t.Fatalf("expected >= 2 child subagents for session, got %d (%+v)", len(subs), subs)
 	}
 	wsTester.SetSize(1440, 860)

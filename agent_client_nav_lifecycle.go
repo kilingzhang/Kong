@@ -58,7 +58,7 @@ func (a *app) currentWorkspaceNavEntry() (workspaceNavEntry, bool) {
 		if sess, ok := a.agentFindSession(blk.SessionID); ok {
 			if sess.IsHiddenChild() {
 				blockID = ""
-				rootID := a.agentRootCompanionParentID(sess.ID)
+				rootID := a.companion().RootCompanionParentID(sess.ID)
 				if parent := a.chatBlockForSessionInWindow(win, rootID); parent != nil {
 					blockID = parent.ID
 				}
@@ -90,7 +90,7 @@ func (a *app) navEntryValid(e workspaceNavEntry) bool {
 		if !ok || !sess.IsHiddenChild() {
 			return ok
 		}
-		parent, ok := a.agentFindSession(a.agentRootCompanionParentID(sess.ID))
+		parent, ok := a.agentFindSession(a.companion().RootCompanionParentID(sess.ID))
 		return ok && !parent.IsHiddenChild() && parent.ArchivedAt == nil
 	case "draft":
 		_, ok := a.agentFindProject(e.ProjectID)

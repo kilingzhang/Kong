@@ -4,6 +4,8 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
+	companionui "kong/internal/ui/chat/companion"
+	worktreeui "kong/internal/ui/chat/worktree"
 	"time"
 )
 
@@ -127,13 +129,7 @@ type agentFrontendCaches struct {
 	runtimeModeLimits       map[string]*agentRuntimeModeLimitEntry
 }
 
-type agentWorktreeDraftState struct {
-	worktreeSetupBySession   map[string]*agentproto.WorktreeSetupSnapshot
-	worktreeSettings         *agentproto.WorktreeSettings
-	worktreeSettingsByServer map[string]*agentproto.WorktreeSettings
-	lastWorktreeByProject    map[string]lastWorktreeChoice
-	worktreeActionHooks      *worktreeUIActionHooks
-}
+type agentWorktreeDraftState = worktreeui.DraftState
 
 type agentWorktreeCleanupState struct {
 	wtCleanupBusy          bool
@@ -178,8 +174,8 @@ type agentExtCLIBinUIState struct {
 
 type agentMediaOverlayState struct {
 	rollbackConfirm       agentRollbackConfirm
-	sideChatDeleteConfirm agentSideChatDeleteConfirm
-	orphanWTConfirm       agentOrphanWorktreeConfirm
+	sideChatDeleteConfirm companionui.SideChatDeleteConfirm
+	orphanWTConfirm       worktreeui.OrphanConfirm
 	stopTaskConfirmKey    string
 	stopTaskConfirmAt     time.Time
 	imageEditorOriginals  map[string]agentproto.MediaInput

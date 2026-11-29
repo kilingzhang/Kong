@@ -725,7 +725,7 @@ func (h *shortcutsHost) CloseOtherPanes() bool {
 			}
 		}
 		if childSessID != "" {
-			rootID := a.agentRootCompanionParentID(childSessID)
+			rootID := a.companion().RootCompanionParentID(childSessID)
 			if parent := a.chatBlockForSessionInWindow(win, rootID); parent != nil {
 				keepParentID = parent.ID
 			}
@@ -791,7 +791,7 @@ func (a *app) closeFocusedPane() bool {
 		}
 	}
 	if isSideChat {
-		if !a.closeSideChatPaneBlock(blk) {
+		if !a.companion().CloseSideChatPaneBlock(blk.ID) {
 			return false
 		}
 	} else if !wl.closeBlock(win.FocusedBlockID) {

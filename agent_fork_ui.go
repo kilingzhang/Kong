@@ -61,12 +61,12 @@ func (a *app) agentForkSourceOpen(sessionID string) {
 		return
 	}
 	if _, ok := a.agentFindSession(sessionID); ok {
-		a.agentFocusSessionBlock(sessionID)
+		a.companion().FocusSessionBlock(sessionID)
 		return
 	}
 	if _, ok := a.agentFindSessionAny(sessionID); ok {
 		a.agentUnarchiveSessionWithDone(sessionID, func() {
-			a.agentFocusSessionBlock(sessionID)
+			a.companion().FocusSessionBlock(sessionID)
 		})
 		return
 	}

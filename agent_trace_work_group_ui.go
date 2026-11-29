@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/agentproto"
 	"kong/internal/labelmotion"
+	companionui "kong/internal/ui/chat/companion"
 	toolcards "kong/internal/ui/chat/toolcards"
 	translationui "kong/internal/ui/chat/translation"
 	extensionsui "kong/internal/ui/extensions"
@@ -298,7 +299,11 @@ func (a *app) renderAgentTimelineGroup(c *ui.Context, tc agentTimelineTraceCtx, 
 		a.renderAgentThoughtDisclosure(c, tc, mdOpts, agentThoughtDisclosureSpec{stateKey: traceKey + ":think:" + g.key, items: g.items, running: g.running, durationMs: g.durationMs, forceOpen: forceOpen, glintProg: glintProg})
 		return
 	case agentTimelineSubagents:
-		a.renderAgentSubagentGroup(c, agentSubagentGroupArgs{t: t, p: p, tones: tones, tx: tx, pv: pv, blockID: blockID, sv: sv, traceKey: traceKey, g: g, forceOpen: forceOpen})
+		a.companion().RenderSubagentGroup(c, companionui.SubagentGroupArgs{
+			Theme: t, Palette: p, Tones: kit.AgentTones(tones), Tx: tx,
+			BlockID: blockID, SessionView: sv, TraceKey: traceKey,
+			GroupKey: g.key, Items: toCompanionRenderItems(g.items), ForceOpen: forceOpen,
+		})
 		return
 	case agentTimelineSchedulerEvent:
 		if len(g.items) > 0 && g.items[0] != nil {
@@ -713,7 +718,10 @@ func (a *app) renderAgentTraceToolStep(c *ui.Context, args agentTraceToolStepArg
 	t, p, tones, tx, traceMdOpts, pv, blockID, sv, projectRoot, item, showStepTimer :=
 		args.t, args.p, args.tones, args.tx, args.traceMdOpts, args.pv, args.blockID, args.sv, args.projectRoot, args.item, args.showStepTimer
 	if item != nil && item.Kind == "subagent" {
-		a.renderAgentSubagentRow(c, agentSubagentRowArgs{t: t, p: p, tones: tones, tx: tx, blockID: blockID, it: item})
+		a.companion().RenderSubagentRow(c, companionui.SubagentRowArgs{
+			Theme: t, Palette: p, Tones: kit.AgentTones(tones), Tx: tx,
+			BlockID: blockID, Item: toCompanionRenderItem(item),
+		})
 		return
 	}
 	label, _ := agentToolStepLabelParts(tx, projectRoot, item)

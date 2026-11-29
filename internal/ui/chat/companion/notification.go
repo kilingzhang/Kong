@@ -1,13 +1,10 @@
-package main
+package companion
 
 import (
-	"kong/internal/agentproto"
 	"strings"
 
-	"kong/locales"
-
 	"github.com/egoist/mygo/ui"
-	"kong/internal/ui/kit"
+	"kong/internal/agentproto"
 )
 
 func firstPositiveInt64(vals ...int64) int64 {
@@ -19,60 +16,44 @@ func firstPositiveInt64(vals ...int64) int64 {
 	return 0
 }
 
-// renderAgentNotificationRow renders system-initiated wake notifications
-// (such as an idle parent notified of a finished subagent) as a compact
-// left-aligned row instead of a right-aligned user bubble.
-func (a *app) renderAgentNotificationRow(
-	c *ui.Context,
-	t *ui.Theme,
-	p kit.Palette,
-	tones agentTones,
-	tx locales.Messages,
-	blockID string,
-	it *agentRenderItem,
-) {
-	if it == nil {
+// RenderNotificationRow draws a system-initiated wake notification (such as subagent completion).
+func (ctrl *Controller) RenderNotificationRow(c *ui.Context, args NotificationRowArgs) {
+	if ctrl == nil || args.Item == nil {
 		return
 	}
+	it, p, tones, tx := args.Item, args.Palette, args.Tones, args.Tx
 	if it.Source == agentproto.TurnItemSourceSubagentWake || len(it.Subagents) > 0 {
-		a.renderAgentSubagentNotificationRow(c, t, p, tones, tx, blockID, it)
+		ctrl.renderSubagentNotificationRow(c, args)
 		return
 	}
 	status := firstNonEmptyString(it.Status, agentproto.SubagentStatusCompleted)
 	label := strings.TrimSpace(it.Text)
 	if label == "" {
-		label = agentSubagentStatusLabel(tx, status)
+		label = SubagentStatusLabel(tx, status)
 	}
 	tsMs := firstPositiveInt64(it.CompletedAtMs, it.StartedAtMs, it.SentAtMs)
-	timeLabel := formatAgentSentTime(tsMs, c.Now())
-	key := firstNonEmptyString(agentItemKey(it), "notif")
+	timeLabel := ctrl.host.FormatSentTime(tsMs, c.Now())
+	key := firstNonEmptyString(it.ItemKey, "notif")
 	row := ui.Row(c.Key("generic-notif-"+key)).FillWidth().MinWidth(0).
 		Radius(8).Padding(6, 10).Gap(8).AlignItems(ui.Center).
 		Background(tones.CardBg.Alpha(0.45)).Border(0.5, tones.CardBorder)
 	row.Children(func() {
-		ui.Box(c).Size(6, 6).Radius(3).Background(agentSubagentStatusTone(p, tones, status)).Shrink(0)
-		ui.Text(c, label).FontSize(a.scaledDocFont(12)).TextColor(tones.Secondary).
+		ui.Box(c).Size(6, 6).Radius(3).Background(SubagentStatusTone(p, tones, status)).Shrink(0)
+		ui.Text(c, label).FontSize(ctrl.host.ScaledDocFont(12)).TextColor(tones.Secondary).
 			SingleLine().Ellipsis("…").Grow(1).Shrink(1).MinWidth(0)
 		if timeLabel != "" {
-			ui.Text(c, timeLabel).FontSize(a.scaledDocFont(11)).FontFeatures("tnum").
+			ui.Text(c, timeLabel).FontSize(ctrl.host.ScaledDocFont(11)).FontFeatures("tnum").
 				TextColor(tones.Tertiary).SingleLine().Shrink(0)
 		}
 	})
 }
 
-func (a *app) renderAgentSubagentNotificationRow(
-	c *ui.Context,
-	t *ui.Theme,
-	p kit.Palette,
-	tones agentTones,
-	tx locales.Messages,
-	blockID string,
-	it *agentRenderItem,
-) {
-	meta, sess := agentSubagentMetaForItem(a, it)
-	title := formatAgentSubagentDisplayTitle(meta, sess)
+func (ctrl *Controller) renderSubagentNotificationRow(c *ui.Context, args NotificationRowArgs) {
+	t, p, tones, tx, blockID, it := args.Theme, args.Palette, args.Tones, args.Tx, args.BlockID, args.Item
+	meta, sess := ctrl.SubagentMetaForItem(it)
+	title := FormatSubagentDisplayTitle(meta, sess)
 	status := firstNonEmptyString(it.Status, meta.Status, agentproto.SubagentStatusCompleted)
-	statusLabel := agentSubagentStatusLabel(tx, status)
+	statusLabel := SubagentStatusLabel(tx, status)
 
 	model := meta.Model
 	effort := meta.ReasoningEffort
@@ -101,17 +82,17 @@ func (a *app) renderAgentSubagentNotificationRow(
 	preview := agentproto.CleanSubagentResultPreview(previewSource, 160)
 	tooltipPreview := agentproto.CleanSubagentResultPreview(previewSource, 280)
 	promptPreview := agentproto.CleanSubagentResultPreview(promptSource, 220)
-	_, _, elapsedMs, _ := agentSubagentTiming(c.Now().UnixMilli(), it, meta, sess, status)
-	elapsedLabel := formatAgentWorkDuration(elapsedMs)
+	_, _, elapsedMs, _ := SubagentTiming(c.Now().UnixMilli(), it, meta, sess, status)
+	elapsedLabel := ctrl.host.FormatWorkDuration(elapsedMs)
 	tsMs := firstPositiveInt64(it.CompletedAtMs, it.StartedAtMs, meta.CompletedAtMs, it.SentAtMs)
-	timeLabel := formatAgentSentTime(tsMs, c.Now())
+	timeLabel := ctrl.host.FormatSentTime(tsMs, c.Now())
 
 	targetID := ""
 	if sess != nil && sess.ID != "" {
 		targetID = sess.ID
 	}
 	canOpen := targetID != ""
-	rowKey := "subagent-notif-" + firstNonEmptyString(agentItemKey(it), targetID, "item")
+	rowKey := "subagent-notif-" + firstNonEmptyString(it.ItemKey, targetID, "item")
 
 	borderCol := tones.CardBorder
 	if status == agentproto.SubagentStatusFailed {
@@ -136,32 +117,30 @@ func (a *app) renderAgentSubagentNotificationRow(
 			btn.Background(tones.CardBg.Alpha(0.55)).Border(0.5, borderCol)
 		}
 		target := targetID
-		blkID := blockID
 		btn.OnClick(func() {
-			a.agentOpenSubagentPane(target, blkID)
+			ctrl.OpenSubagentPane(target, blockID)
 			c.Services().Invalidate()
 		})
 		row = btn
 	} else {
-		box := ui.Row(c.Key(rowKey)).FillWidth().MinWidth(0).
+		row = ui.Row(c.Key(rowKey)).FillWidth().MinWidth(0).
 			Radius(9).Padding(7, 10, 7, 9).Gap(9).AlignItems(ui.Center).
 			Background(tones.CardBg.Alpha(0.55)).Border(0.5, borderCol)
-		row = box
 	}
 
 	activeRow := hovered || pressed
-	metaCol := agentTraceMetaColor(t.Dark, p, activeRow)
-	engine := agentSubagentEffectiveEngine(meta, sess)
+	metaCol := ctrl.host.TraceMetaColor(t.Dark, p, activeRow)
+	engine := SubagentEffectiveEngine(meta, sess)
 
 	row.Children(func() {
-		renderAgentSubagentAvatar(c, agentSubagentAvatarOpts{
-			p: p, tones: tones, model: model, engine: engine,
-			status: status, size: 22, showDot: true,
+		RenderSubagentAvatar(c, SubagentAvatarOpts{
+			Palette: p, Tones: tones, Model: model, Engine: engine,
+			Status: status, Size: 22, ShowDot: true,
 		})
 
 		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(1).Children(func() {
 			ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, title).FontSize(a.scaledDocFont(12.5)).FontWeight(500).TextColor(p.Text).
+				ui.Text(c, title).FontSize(ctrl.host.ScaledDocFont(12.5)).FontWeight(500).TextColor(p.Text).
 					SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 				if envLabel != "" {
 					ui.Box(c).Padding(1, 5).Radius(99).
@@ -180,7 +159,7 @@ func (a *app) renderAgentSubagentNotificationRow(
 			if status == agentproto.SubagentStatusFailed {
 				detailColor = p.Danger
 			}
-			ui.Text(c, detailLine).FontSize(a.scaledDocFont(11.5)).TextColor(detailColor).
+			ui.Text(c, detailLine).FontSize(ctrl.host.ScaledDocFont(11.5)).TextColor(detailColor).
 				SingleLine().Ellipsis("…").FillWidth().MinWidth(0)
 		})
 
@@ -190,19 +169,19 @@ func (a *app) renderAgentSubagentNotificationRow(
 				if status == agentproto.SubagentStatusFailed {
 					statusCol = p.Danger
 				}
-				ui.Text(c, statusLabel).FontSize(a.scaledDocFont(11.5)).TextColor(statusCol).SingleLine().Shrink(0)
+				ui.Text(c, statusLabel).FontSize(ctrl.host.ScaledDocFont(11.5)).TextColor(statusCol).SingleLine().Shrink(0)
 			}
 			if timeLabel != "" {
-				ui.Text(c, timeLabel).FontSize(a.scaledDocFont(11.5)).FontFeatures("tnum").
+				ui.Text(c, timeLabel).FontSize(ctrl.host.ScaledDocFont(11.5)).FontFeatures("tnum").
 					TextColor(tones.Tertiary).SingleLine().Shrink(0)
 			}
 			if canOpen {
-				renderAgentTraceChevron(c, 0, metaCol)
+				ctrl.host.RenderTraceChevron(c, 0, metaCol)
 			}
 		})
 	})
 
-	a.renderAgentSubagentTooltip(c, row, agentSubagentTooltipArgs{
+	ctrl.renderSubagentTooltip(c, row, subagentTooltipArgs{
 		t: t, p: p, tones: tones, tx: tx,
 		title: title, model: model, effort: effort, statusLabel: statusLabel,
 		elapsedLabel: elapsedLabel, branch: branch, worktree: worktree,

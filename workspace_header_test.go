@@ -239,10 +239,11 @@ func TestResidentThreadDetailsPanelAndRightPanelSurfaces(t *testing.T) {
 	}
 	click(t, tt, "RemoteHost Native")
 	tt.Frame()
-	if compBlk := a.findCompanionSplitInWindow(win, a.primaryChatBlockInWindow(win).ID, sess1.ID); compBlk == nil || compBlk.SessionID != subSess.ID {
+	compID := a.companion().FindCompanionSplitInWindow(win.ID, a.primaryChatBlockInWindow(win).ID, sess1.ID)
+	if compBlk := a.ensureLayout().Blocks[compID]; compBlk == nil || compBlk.SessionID != subSess.ID {
 		t.Fatalf("expected clicking subagent row in ThreadDetailsPanel to open subagent companion pane, got %+v", compBlk)
 	}
-	a.closeSideChatPaneBlock(a.findCompanionSplitInWindow(win, a.primaryChatBlockInWindow(win).ID, sess1.ID))
+	a.companion().CloseSideChatPaneBlock(compID)
 	tt.Frame()
 
 	// 4. Open In split dropdown -> Finder preference & launch, while resident card stays open!

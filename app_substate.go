@@ -8,6 +8,7 @@ import (
 	devicesui "kong/internal/ui/devices"
 	approvalsui "kong/internal/ui/chat/approvals"
 	"kong/internal/ui/chat/gitpanel"
+	companionui "kong/internal/ui/chat/companion"
 	markdownui "kong/internal/ui/chat/markdown"
 	mediaui "kong/internal/ui/chat/media"
 	outboxui "kong/internal/ui/chat/outbox"
@@ -16,6 +17,7 @@ import (
 	translationui "kong/internal/ui/chat/translation"
 	voiceui "kong/internal/ui/chat/voice"
 	"kong/internal/ui/chat/wireinspector"
+	worktreeui "kong/internal/ui/chat/worktree"
 	"kong/internal/ui/explorer"
 	extensionsui "kong/internal/ui/extensions"
 	"kong/internal/ui/remotedesktop"
@@ -109,6 +111,8 @@ type appFeatureSubsystems struct {
 	approvals          *approvalsui.Controller
 	orchestrator       *orchestratorui.Controller
 	toolCards          *toolcards.Controller
+	worktree           *worktreeui.Controller
+	companion          *companionui.Controller
 	threadDetails      *threaddetails.Controller
 	gitPanel           *gitpanel.Controller
 	markdown           *markdownui.Controller

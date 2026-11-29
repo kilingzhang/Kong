@@ -249,7 +249,7 @@ func TestAgentWorkflowCoordinatorOpeningBlockAndNestedNavigation(t *testing.T) {
 			tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
 			a.bindActivePaneToSession(root.ID)
 			parentBlockID := a.ensureLayout().activeWindow().FocusedBlockID
-			compID := a.agentOpenSubagentPane(coord.ID, parentBlockID)
+			compID := a.companion().OpenSubagentPane(coord.ID, parentBlockID)
 			if compID == "" {
 				t.Fatal("failed to open workflow coordinator pane")
 			}
@@ -424,7 +424,7 @@ func TestAgentWorkflowThreadDetailsLineageAndSnapshots(t *testing.T) {
 	// Close companion split so Thread Details inline card stays visible, then stop active workflow row.
 	for _, blk := range a.ensureLayout().Blocks {
 		if blk != nil && blk.Companion {
-			a.closeSideChatPaneBlock(blk)
+			a.companion().CloseSideChatPaneBlock(blk.ID)
 			break
 		}
 	}

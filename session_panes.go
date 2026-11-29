@@ -17,6 +17,38 @@ type sessionPaneLayout struct {
 	Blocks         map[string]*UIBlock
 }
 
+func isDraftSideChatBlock(blk *UIBlock) bool {
+	return blk != nil && blk.Kind == blockKindAgentChat && blk.Companion && blk.SessionID == "" && blk.OwnerSessionID != ""
+}
+
+func (a *app) findBlockIncludingHidden(blockID string) *UIBlock {
+	if a == nil || blockID == "" {
+		return nil
+	}
+	if a.layout != nil {
+		if blk := a.layout.Blocks[blockID]; blk != nil {
+			return blk
+		}
+	}
+	for _, hidden := range a.paneMaps.hiddenRightPanels {
+		if hidden == nil {
+			continue
+		}
+		if hidden.Block != nil && hidden.Block.ID == blockID {
+			return hidden.Block
+		}
+		if sub := hidden.SubBlocks[blockID]; sub != nil {
+			return sub
+		}
+	}
+	for _, stash := range a.paneMaps.sessionLayouts {
+		if stash != nil && stash.Blocks[blockID] != nil {
+			return stash.Blocks[blockID]
+		}
+	}
+	return nil
+}
+
 func leafBlockIDsInWindow(win *WorkspaceWindow) []string {
 	if win == nil {
 		return nil
@@ -157,13 +189,13 @@ func (a *app) blockOwnerSlot(blk *UIBlock) (ownerSessionID, ownerChatBlockID str
 	ownerSess := firstNonEmptyString(blk.OwnerSessionID, blk.AgentSessionID)
 	if isCompanion && ownerSess == "" && a != nil {
 		if blk.SessionID != "" {
-			if root := a.agentRootCompanionParentID(blk.SessionID); root != "" && root != blk.SessionID {
+			if root := a.companion().RootCompanionParentID(blk.SessionID); root != "" && root != blk.SessionID {
 				ownerSess = root
 			}
 		}
 		if ownerSess == "" {
 			for _, tabID := range blk.SideChatTabs {
-				if root := a.agentRootCompanionParentID(tabID); root != "" && root != tabID {
+				if root := a.companion().RootCompanionParentID(tabID); root != "" && root != tabID {
 					ownerSess = root
 					break
 				}
@@ -171,7 +203,7 @@ func (a *app) blockOwnerSlot(blk *UIBlock) (ownerSessionID, ownerChatBlockID str
 		}
 	}
 	if ownerSess != "" && a != nil {
-		if root := a.agentRootCompanionParentID(ownerSess); root != "" {
+		if root := a.companion().RootCompanionParentID(ownerSess); root != "" {
 			ownerSess = root
 		}
 	}
@@ -187,7 +219,7 @@ func (a *app) setAuxiliaryBlockOwner(blk *UIBlock, ownerSessionID, ownerChatBloc
 		return
 	}
 	if ownerSessionID != "" && a != nil {
-		if root := a.agentRootCompanionParentID(ownerSessionID); root != "" {
+		if root := a.companion().RootCompanionParentID(ownerSessionID); root != "" {
 			ownerSessionID = root
 		}
 	}
@@ -320,7 +352,7 @@ func (a *app) blockMatchesAnchorOwner(candidate *UIBlock, sourceBlockID string, 
 	if anchor != nil {
 		if anchor.Kind == blockKindAgentChat && !a.isCompanionBlock(anchor) {
 			if anchor.SessionID != "" {
-				wantSess = a.agentRootCompanionParentID(anchor.SessionID)
+				wantSess = a.companion().RootCompanionParentID(anchor.SessionID)
 			} else {
 				wantDraft = anchor.ID
 			}
@@ -469,7 +501,7 @@ func (a *app) pruneParkedSideChatPanes(ownerKey string, stash *sessionPaneLayout
 				continue
 			}
 			sess, found := a.agentFindSession(sub.SessionID)
-			if !found || !sess.IsHiddenChild() || a.agentRootCompanionParentID(sess.ID) != parentID || sess.ArchivedAt != nil {
+			if !found || !sess.IsHiddenChild() || a.companion().RootCompanionParentID(sess.ID) != parentID || sess.ArchivedAt != nil {
 				prunedAny = true
 				delete(a.paneMaps.rpSubBlockParents, s.SubBlockID)
 				a.deletePaneBlock(s.SubBlockID)
@@ -505,12 +537,12 @@ func (a *app) pruneParkedSideChatPanes(ownerKey string, stash *sessionPaneLayout
 		if block == nil || block.Kind != blockKindAgentChat || a.rightPanelOwningSubBlock(id) != "" {
 			continue
 		}
-		if a.pruneSideChatTabs(block) {
+		if a.companion().PruneSideChatTabs(block.ID) {
 			a.removeStashedPane(ownerKey, stash, id)
 			continue
 		}
 		sess, found := a.agentFindSession(block.SessionID)
-		if !found || !sess.IsHiddenChild() || a.agentRootCompanionParentID(sess.ID) != parentID || sess.ArchivedAt != nil {
+		if !found || !sess.IsHiddenChild() || a.companion().RootCompanionParentID(sess.ID) != parentID || sess.ArchivedAt != nil {
 			a.removeStashedPane(ownerKey, stash, id)
 		}
 	}

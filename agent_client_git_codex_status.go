@@ -563,16 +563,16 @@ func (a *app) bindActivePaneToSession(sessionID string) {
 
 func (a *app) bindWorkspaceSession(sessionID, preferredBlockID string) {
 	if sess, ok := a.agentFindSession(sessionID); ok && sess.IsHiddenChild() {
-		rootID := a.agentRootCompanionParentID(sess.ID)
+		rootID := a.companion().RootCompanionParentID(sess.ID)
 		parent, found := a.agentFindSession(rootID)
 		if !found || parent.IsHiddenChild() || parent.ArchivedAt != nil {
 			return
 		}
 		if blk := a.bindWorkspaceChat(parent.ID, preferredBlockID); blk != nil {
 			if sess.IsSubagent() {
-				a.agentOpenSubagentPane(sessionID, blk.ID)
+				a.companion().OpenSubagentPane(sessionID, blk.ID)
 			} else {
-				a.agentOpenSideChatPane(sessionID, blk.ID)
+				a.companion().OpenSideChatPane(sessionID, blk.ID)
 			}
 		} else {
 			return

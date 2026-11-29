@@ -223,7 +223,8 @@ func TestAgentSubagentNotificationTimelineAndClick(t *testing.T) {
 	saveNotificationTestPNG(t, renderDir, "subagent-notif-03-clicked-split.png", tt)
 
 	win := a.ensureLayout().activeWindow()
-	compBlk := a.findCompanionSplitInWindow(win, parentBlkID, parent.ID)
+	compBlkID := a.companion().FindCompanionSplitInWindow(win.ID, parentBlkID, parent.ID)
+	compBlk := a.ensureLayout().Blocks[compBlkID]
 	if compBlk == nil || compBlk.SessionID != subPopo.ID {
 		t.Fatalf("expected clicking notification row to open subSync companion pane (%q), got %+v", subPopo.ID, compBlk)
 	}

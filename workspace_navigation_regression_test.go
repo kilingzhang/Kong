@@ -36,7 +36,7 @@ func openWorkspaceTestSideChat(t *testing.T, env *sidebarTestEnv, main *UIBlock)
 		t.Fatal(err)
 	}
 	env.a.applyAgentIndex(snap)
-	sideID := env.a.agentOpenSideChatPane(side.ID, main.ID)
+	sideID := env.a.companion().OpenSideChatPane(side.ID, main.ID)
 	if sideID == "" {
 		t.Fatal("setup failed to open side chat")
 	}
@@ -208,7 +208,7 @@ func TestWorkspaceClosingParentDoesNotStrandSideChat(t *testing.T) {
 		t.Fatal("closing the parent discarded its unused side chat")
 	}
 	a.bindActivePaneToSession(env.s1.ID)
-	reopenedID := a.agentOpenSideChatPane(side.ID, win.FocusedBlockID)
+	reopenedID := a.companion().OpenSideChatPane(side.ID, win.FocusedBlockID)
 	if reopenedID == "" || a.agent.ensurePaneView(reopenedID).draft != draft {
 		t.Fatal("reopening the parent and side chat lost the side draft")
 	}

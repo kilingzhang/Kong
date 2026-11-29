@@ -1,6 +1,7 @@
 package main
 
 import (
+	companionui "kong/internal/ui/chat/companion"
 	"kong/internal/ui/kit"
 	"strings"
 	"testing"
@@ -118,7 +119,7 @@ func TestAgentPendingSideChatChipClearsAfterCompletion(t *testing.T) {
 	for _, motion := range []kit.MotionMode{kit.MotionSnappy, kit.MotionOff} {
 		a.motion = int(motion)
 		key := agentPendingOpKey(agentPendingSideChat, parent.ID)
-		a.beginAgentPendingOp(key, agentSideChatOpTimeout, "")
+		a.beginAgentPendingOp(key, companionui.SideChatOpTimeout, "")
 		label := a.msg().AgentSideChatStarting()
 		tt.Frame()
 		tt.Advance(250 * time.Millisecond)

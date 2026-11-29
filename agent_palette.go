@@ -360,9 +360,9 @@ func (a *app) appendPaletteActiveBlockCommands(
 				})
 			}
 			if chatBlk.SessionID != "" {
-				if a.agentSideChatDisabledReason(tx, chatBlk) == "" {
+				if a.companion().SideChatDisabledReason(tx, chatBlk.ID) == "" {
 					addCmd("cmd-new-sidechat", tx.PaletteCmdNewSideChat(), "", func() {
-						a.agentStartSideChat(chatID, "")
+						a.companion().StartSideChat(chatID, "")
 					})
 				}
 				if sv := a.agent.sessions[chatBlk.SessionID]; sv != nil && sv.schedUI.swarmBoard != nil {

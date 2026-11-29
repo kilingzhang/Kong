@@ -720,7 +720,7 @@ func (a *app) executeMobileSwipeRowCommit(c *ui.Context, sessionID, action strin
 	}
 	switch action {
 	case "archive":
-		a.requestArchiveSessionWithWorktreeCheck(sessionID)
+		a.worktreeUI().RequestArchiveWithCheck(sessionID)
 	case "settle":
 		a.agentToggleSessionSettled(sessionID)
 	}

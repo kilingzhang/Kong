@@ -15,6 +15,7 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/client/previewfs"
 	"kong/internal/kongrpc"
+	companionui "kong/internal/ui/chat/companion"
 	mediaui "kong/internal/ui/chat/media"
 	"kong/internal/ui/explorer"
 	"kong/internal/ui/kit"
@@ -657,3 +658,254 @@ func (h *explorerHost) RenderPanelSelectionOverlay(c *ui.Context, wrap ui.Elemen
 }
 
 var _ explorer.Host = (*explorerHost)(nil)
+
+func (a *app) companion() *companionui.Controller {
+	if a.subsystems.companion == nil {
+		a.subsystems.companion = companionui.NewController(&companionHost{a: a})
+	}
+	return a.subsystems.companion
+}
+
+type companionHost struct {
+	a *app
+}
+
+func (h *companionHost) LocalServerID() string { return localServerID }
+func (h *companionHost) SplitServerEntityID(id string) (string, string) {
+	return splitServerEntityID(id)
+}
+func (h *companionHost) ServerGenFor(serverID string) uint64     { return h.a.serverGenFor(serverID) }
+func (h *companionHost) EnsureServerReadyForAction(sid string)   { h.a.ensureServerReadyForAction(sid) }
+func (h *companionHost) CallAgentRPC(ctx context.Context, serverID, method string, params, out any) error {
+	_, err := h.a.callAgentRPC(ctx, serverID, method, params, out)
+	return err
+}
+func (h *companionHost) RunAgentRPC(fn func()) { h.a.runAgentRPC(fn) }
+func (h *companionHost) RunMain(fn func())     { h.a.agentRunMain(fn) }
+func (h *companionHost) RuntimeReady() bool    { return h.a.winLifecycle.runtimeReady }
+
+func (h *companionHost) FindSession(sessionID string) (agentproto.Session, bool) {
+	return h.a.agentFindSession(sessionID)
+}
+func (h *companionHost) FindSessionAny(sessionID string) (agentproto.Session, bool) {
+	return h.a.agentFindSessionAny(sessionID)
+}
+func (h *companionHost) AllSessions() []agentproto.Session { return h.a.agent.index.Sessions }
+func (h *companionHost) SessionViewSnapshot(sessionID string) companionui.SessionStatusSnapshot {
+	sv := h.a.agent.sessions[sessionID]
+	if sv == nil {
+		return companionui.SessionStatusSnapshot{}
+	}
+	return companionui.SessionStatusSnapshot{
+		Status:                  sv.status,
+		ActiveTurnID:            sv.activeTurnID,
+		SideChatCompletedTurnID: sv.sideChatCompletedTurnID,
+		HasItems:                len(sv.items) > 0,
+		QueuedTurnCount:         len(sv.schedUI.queuedTurns),
+		PendingRequests:         sv.pendingRequests,
+	}
+}
+func (h *companionHost) DeleteSession(sessionID string) { h.a.agentDeleteSession(sessionID) }
+func (h *companionHost) RecordMutationAgentIndex(serverID string, snap *agentproto.IndexSnapshot) {
+	h.a.recordMutationAgentIndex(serverID, snap)
+}
+func (h *companionHost) ApplySideChatClose(serverID, sessionID string, snap *agentproto.IndexSnapshot, deleted bool) {
+	if !deleted {
+		return
+	}
+	h.a.agentCleanupSessionPastedImages(sessionID)
+	h.a.closeTerminalsForSession(sessionID)
+	h.a.subsystems.extUI.CloseInlineArtideckSession(sessionID)
+	delete(h.a.agent.sessions, sessionID)
+	h.a.recordMutationAgentIndex(serverID, snap)
+	h.a.pruneStaleBlockSessions()
+	h.a.invalidateAllWindows()
+}
+
+func (h *companionHost) BlockByID(blockID string) (companionui.BlockRef, bool) {
+	blk := h.a.ensureLayout().Blocks[blockID]
+	if blk == nil {
+		return companionui.BlockRef{}, false
+	}
+	return toCompanionBlockRef(blk), true
+}
+func (h *companionHost) FindBlockIncludingHidden(blockID string) (companionui.BlockRef, bool) {
+	blk := h.a.findBlockIncludingHidden(blockID)
+	if blk == nil {
+		return companionui.BlockRef{}, false
+	}
+	return toCompanionBlockRef(blk), true
+}
+func (h *companionHost) AllLayoutBlocks() []companionui.BlockRef {
+	wl := h.a.ensureLayout()
+	out := make([]companionui.BlockRef, 0, len(wl.Blocks))
+	for _, blk := range wl.Blocks {
+		if blk != nil {
+			out = append(out, toCompanionBlockRef(blk))
+		}
+	}
+	return out
+}
+func (h *companionHost) WindowContainingBlock(blockID string) (string, []string, bool) {
+	win := h.a.ensureLayout().windowContainingBlock(blockID)
+	if win == nil {
+		return "", nil, false
+	}
+	return win.ID, leafBlockIDsInWindow(win), true
+}
+func (h *companionHost) ActiveWindowID() string {
+	win := h.a.ensureLayout().activeWindow()
+	if win == nil {
+		return ""
+	}
+	return win.ID
+}
+func (h *companionHost) SetActiveWindowID(windowID string) {
+	h.a.ensureLayout().ActiveWindowID = windowID
+}
+func findWorkspaceWindowByID(wl *workspaceLayout, windowID string) *WorkspaceWindow {
+	if wl == nil || windowID == "" {
+		return nil
+	}
+	for _, w := range wl.Windows {
+		if w != nil && w.ID == windowID {
+			return w
+		}
+	}
+	return nil
+}
+
+func (h *companionHost) WindowZoomedBlockID(windowID string) string {
+	if win := findWorkspaceWindowByID(h.a.ensureLayout(), windowID); win != nil {
+		return win.ZoomedBlockID
+	}
+	return ""
+}
+func (h *companionHost) ClearWindowZoom(windowID string) {
+	if win := findWorkspaceWindowByID(h.a.ensureLayout(), windowID); win != nil {
+		win.ZoomedBlockID = ""
+	}
+}
+func (h *companionHost) UnzoomWindowExcept(windowID, keepBlockID string) {
+	if win := findWorkspaceWindowByID(h.a.ensureLayout(), windowID); win != nil && win.ZoomedBlockID != "" && win.ZoomedBlockID != keepBlockID {
+		win.ZoomedBlockID = ""
+	}
+}
+func (h *companionHost) BlockOwnerSlot(blockID string) (string, string, bool, bool) {
+	return h.a.blockOwnerSlot(h.a.ensureLayout().Blocks[blockID])
+}
+func (h *companionHost) MarkCompanionBlockOwner(blockID, rootSessionID, rootBlockID string) {
+	if blk := h.a.ensureLayout().Blocks[blockID]; blk != nil {
+		blk.Companion = true
+		h.a.setAuxiliaryBlockOwner(blk, rootSessionID, rootBlockID)
+	}
+}
+func (h *companionHost) FocusWorkspaceBlock(windowID, blockID string) bool {
+	wl := h.a.ensureLayout()
+	return wl.focusWorkspaceBlock(findWorkspaceWindowByID(wl, windowID), blockID)
+}
+func (h *companionHost) SwitchBlockSession(blockID, sessionID string) {
+	if blk := h.a.ensureLayout().Blocks[blockID]; blk != nil {
+		h.a.switchBlockSession(blk, sessionID)
+	}
+}
+func (h *companionHost) ResetAndSwitchBlockSession(blockID, sessionID string) {
+	if blk := h.a.ensureLayout().Blocks[blockID]; blk != nil {
+		blk.SessionID = ""
+		h.a.switchBlockSession(blk, sessionID)
+	}
+}
+func (h *companionHost) SetBlockSideChatTabs(blockID string, tabs []string) {
+	if blk := h.a.ensureLayout().Blocks[blockID]; blk != nil {
+		blk.SideChatTabs = tabs
+	}
+}
+func (h *companionHost) SplitCompanionChatRight(windowID, rootBlockID, rootSessionID, childSessionID string) (string, bool) {
+	wl := h.a.ensureLayout()
+	newID := wl.splitBlockSideWithPercent(rootBlockID, "right", blockKindAgentChat, 62)
+	newBlk := wl.Blocks[newID]
+	if newBlk == nil {
+		return "", false
+	}
+	newBlk.Companion = true
+	h.a.setAuxiliaryBlockOwner(newBlk, rootSessionID, rootBlockID)
+	newBlk.SideChatTabs = []string{childSessionID}
+	return newID, true
+}
+func (h *companionHost) CloseBlockWithReplacement(windowID, blockID string) bool {
+	return h.a.ensureLayout().closeBlockWithReplacement(blockID, true)
+}
+func (h *companionHost) ToggleZoomBlock(blockID string) {
+	h.a.ensureLayout().toggleZoom(blockID)
+}
+func (h *companionHost) BindActivePaneToSession(sessionID string) {
+	h.a.bindActivePaneToSession(sessionID)
+}
+func (h *companionHost) BindWorkspaceChat(rootID, preferredParentBlockID string) string {
+	if blk := h.a.bindWorkspaceChat(rootID, preferredParentBlockID); blk != nil {
+		return blk.ID
+	}
+	return ""
+}
+func (h *companionHost) ChatBlockForSessionInWindow(windowID, rootID string) string {
+	if blk := h.a.chatBlockForSessionInWindow(findWorkspaceWindowByID(h.a.ensureLayout(), windowID), rootID); blk != nil {
+		return blk.ID
+	}
+	return ""
+}
+func (h *companionHost) FindRightPanelSideChat(sideChatID string) (string, string, string, string, bool) {
+	win, rpBlk, rp, surf, subBlk := h.a.findRightPanelSideChat(sideChatID)
+	if win == nil || rpBlk == nil || rp == nil || surf == nil || subBlk == nil {
+		return "", "", "", "", false
+	}
+	return win.ID, rpBlk.ID, surf.ID, subBlk.ID, true
+}
+func (h *companionHost) OpenRightPanelSurface(parentBlockID, sideChatID string) string {
+	return h.a.openRightPanelSurface(parentBlockID, rpKindSideChat, sideChatID)
+}
+func (h *companionHost) ActivateRightPanelSideChat(winID, rpBlockID, surfID, subBlockID string) bool {
+	wl := h.a.ensureLayout()
+	win := findWorkspaceWindowByID(wl, winID)
+	rp := h.a.paneMaps.rightPanels[rpBlockID]
+	if win == nil || rp == nil {
+		return false
+	}
+	wl.ActiveWindowID = win.ID
+	if !wl.focusWorkspaceBlock(win, rpBlockID) {
+		return false
+	}
+	rp.activeSurfaceID = surfID
+	if win.ZoomedBlockID != "" && win.ZoomedBlockID != rpBlockID {
+		win.ZoomedBlockID = ""
+	}
+	h.a.agent.ensurePaneView(subBlockID).compFocus.composerHandle.Focus()
+	h.a.recordWorkspaceNav()
+	h.a.syncAgentAttachments()
+	h.a.invalidateAllWindows()
+	return true
+}
+func (h *companionHost) CloseRightPanelForSubBlock(subBlockID string) {
+	if rpID := h.a.rightPanelOwningSubBlock(subBlockID); rpID != "" {
+		if rp := h.a.paneMaps.rightPanels[rpID]; rp != nil {
+			for _, s := range rp.surfaces {
+				if s.SubBlockID == subBlockID {
+					h.a.closeRightPanelSurface(rpID, rp, s.ID)
+					return
+				}
+			}
+		}
+	}
+}
+func (h *companionHost) RightPanelOwningSubBlock(subBlockID string) string {
+	return h.a.rightPanelOwningSubBlock(subBlockID)
+}
+func (h *companionHost) FocusPaneComposer(blockID string) {
+	h.a.agent.ensurePaneView(blockID).compFocus.composerHandle.Focus()
+}
+func (h *companionHost) RecordWorkspaceNav()  { h.a.recordWorkspaceNav() }
+func (h *companionHost) SyncAgentAttachments() { h.a.syncAgentAttachments() }
+func (h *companionHost) SideChatDeleteConfirm() *companionui.SideChatDeleteConfirm {
+	return &h.a.agent.mediaModals.sideChatDeleteConfirm
+}
+
+var _ companionui.Host = (*companionHost)(nil)

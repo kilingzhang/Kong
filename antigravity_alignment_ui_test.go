@@ -1,6 +1,7 @@
 package main
 
 import (
+	companionui "kong/internal/ui/chat/companion"
 	"kong/internal/agentproto"
 	toolcards "kong/internal/ui/chat/toolcards"
 	"slices"
@@ -183,7 +184,7 @@ func TestAntigravityUIAlignmentSlashCompactEffortModalityAndSendBlock(t *testing
 	}
 
 	// 7. Antigravity subagent resolution and engine fallback work without Codex hardcoding.
-	if eng := agentSubagentEffectiveEngine(agentproto.SubagentStateMeta{SubagentID: "antigravity:conv-99"}, nil); eng != agentproto.EngineAntigravity {
+	if eng := companionui.SubagentEffectiveEngine(agentproto.SubagentStateMeta{SubagentID: "antigravity:conv-99"}, nil); eng != agentproto.EngineAntigravity {
 		t.Fatalf("expected antigravity subagent engine fallback, got %q", eng)
 	}
 	childSess, snap2, _, err := h.svc.UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
@@ -199,7 +200,7 @@ func TestAntigravityUIAlignmentSlashCompactEffortModalityAndSendBlock(t *testing
 		t.Fatal(err)
 	}
 	a.applyAgentIndex(snap2)
-	resolved, ok := a.agentResolveSubagentSession("", "conv-99")
+	resolved, ok := a.companion().ResolveSubagentSession("", "conv-99")
 	if !ok || resolved.ID != childSess.ID {
 		t.Fatalf("expected agentResolveSubagentSession to match antigravity child session, ok=%v resolved=%+v", ok, resolved)
 	}

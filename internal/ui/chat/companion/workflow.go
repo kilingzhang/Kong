@@ -1,53 +1,17 @@
-package main
+package companion
 
 import (
-	"kong/internal/agentproto"
 	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-
+	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
-	threaddetails "kong/internal/ui/threaddetails"
 	"kong/locales"
 )
 
-func (a *app) isSessionBoundInWorkspace(sessionID string) bool {
-	if a == nil || sessionID == "" {
-		return false
-	}
-	wl := a.ensureLayout()
-	for _, win := range wl.Windows {
-		for _, id := range leafBlockIDsInWindow(win) {
-			blk := wl.Blocks[id]
-			if blk == nil {
-				continue
-			}
-			if blk.SessionID == sessionID {
-				return true
-			}
-			for _, tabID := range blk.SideChatTabs {
-				if tabID == sessionID {
-					return true
-				}
-			}
-		}
-	}
-	return false
-}
-
-func (a *app) agentSubagentParentNavigate(parent agentproto.Session, blockID string) {
-	if parent.ID == "" {
-		return
-	}
-	if parent.IsSubagent() {
-		a.agentOpenSubagentPane(parent.ID, blockID)
-		return
-	}
-	a.agentFocusSessionBlock(parent.ID)
-}
-
-func isAgentWorkflowSession(sess agentproto.Session) bool {
+// IsWorkflowSession reports whether sess represents a local workflow coordinator session.
+func IsWorkflowSession(sess agentproto.Session) bool {
 	if sess.ProviderSubagent == nil {
 		return false
 	}
@@ -55,14 +19,16 @@ func isAgentWorkflowSession(sess agentproto.Session) bool {
 		sess.ProviderSubagent.Workflow != nil
 }
 
-func isAgentWorkflowSubagent(meta agentproto.SubagentStateMeta, sess *agentproto.Session) bool {
+// IsWorkflowSubagent reports whether subagent metadata or linked session is a workflow coordinator.
+func IsWorkflowSubagent(meta agentproto.SubagentStateMeta, sess *agentproto.Session) bool {
 	if strings.EqualFold(strings.TrimSpace(meta.TaskType), "local_workflow") || meta.Workflow != nil {
 		return true
 	}
-	return sess != nil && isAgentWorkflowSession(*sess)
+	return sess != nil && IsWorkflowSession(*sess)
 }
 
-func effectiveSubagentWorkflow(meta agentproto.SubagentStateMeta, sess *agentproto.Session) *agentproto.SubagentWorkflowMeta {
+// EffectiveSubagentWorkflow returns workflow metadata from meta or its linked Session.
+func EffectiveSubagentWorkflow(meta agentproto.SubagentStateMeta, sess *agentproto.Session) *agentproto.SubagentWorkflowMeta {
 	if meta.Workflow != nil {
 		return meta.Workflow
 	}
@@ -72,16 +38,8 @@ func effectiveSubagentWorkflow(meta agentproto.SubagentStateMeta, sess *agentpro
 	return nil
 }
 
-func agentSessionHasWorkflowScriptItem(items []*agentRenderItem) bool {
-	for _, it := range items {
-		if it != nil && it.Source == "workflow_script" {
-			return true
-		}
-	}
-	return false
-}
-
-func agentWorkflowProgressCounts(wf *agentproto.SubagentWorkflowMeta) (settled, total int) {
+// WorkflowProgressCounts returns (settled, total) member counts for wf.
+func WorkflowProgressCounts(wf *agentproto.SubagentWorkflowMeta) (settled, total int) {
 	if wf == nil {
 		return 0, 0
 	}
@@ -94,15 +52,16 @@ func agentWorkflowProgressCounts(wf *agentproto.SubagentWorkflowMeta) (settled, 
 	return settled, total
 }
 
-func agentWorkflowProgressSummary(tx locales.Messages, wf *agentproto.SubagentWorkflowMeta) string {
-	settled, total := agentWorkflowProgressCounts(wf)
+// WorkflowProgressSummary formats localized "settled/total" workflow progress copy.
+func WorkflowProgressSummary(tx locales.Messages, wf *agentproto.SubagentWorkflowMeta) string {
+	settled, total := WorkflowProgressCounts(wf)
 	if total <= 0 {
 		return ""
 	}
 	return tx.AgentWorkflowProgressCount(settled, total)
 }
 
-func agentWorkflowMemberStatusTone(p kit.Palette, tones agentTones, state string) ui.Color {
+func workflowMemberStatusTone(p kit.Palette, tones kit.AgentTones, state string) ui.Color {
 	switch strings.ToLower(strings.TrimSpace(state)) {
 	case "queued":
 		return tones.Tertiary
@@ -119,7 +78,7 @@ func agentWorkflowMemberStatusTone(p kit.Palette, tones agentTones, state string
 	}
 }
 
-func agentWorkflowMemberStatusLabel(tx locales.Messages, state string) string {
+func workflowMemberStatusLabel(tx locales.Messages, state string) string {
 	switch strings.ToLower(strings.TrimSpace(state)) {
 	case "queued":
 		return tx.AgentWorkflowStatusQueued()
@@ -136,7 +95,7 @@ func agentWorkflowMemberStatusLabel(tx locales.Messages, state string) string {
 	}
 }
 
-func formatWorkflowMemberMetrics(tx locales.Messages, ag agentproto.SubagentWorkflowAgent) string {
+func (ctrl *Controller) formatWorkflowMemberMetrics(tx locales.Messages, ag agentproto.SubagentWorkflowAgent) string {
 	var parts []string
 	if ag.ToolCalls > 0 {
 		parts = append(parts, tx.AgentWorkflowToolCallsCount(ag.ToolCalls))
@@ -145,14 +104,14 @@ func formatWorkflowMemberMetrics(tx locales.Messages, ag agentproto.SubagentWork
 		parts = append(parts, kit.FormatCompactTokenCount(ag.TotalTokens)+" tok")
 	}
 	if ag.DurationMs > 0 {
-		if dur := formatAgentWorkDuration(ag.DurationMs); dur != "" {
+		if dur := ctrl.host.FormatWorkDuration(ag.DurationMs); dur != "" {
 			parts = append(parts, dur)
 		}
 	}
 	return strings.Join(parts, " · ")
 }
 
-type agentSubagentRowElemArgs struct {
+type subagentRowElemArgs struct {
 	p          kit.Palette
 	tx         locales.Messages
 	rowKey     string
@@ -165,7 +124,7 @@ type agentSubagentRowElemArgs struct {
 	minHeight  float32
 }
 
-func (a *app) buildAgentSubagentRowElement(c *ui.Context, args agentSubagentRowElemArgs) (el ui.Element, hovered, pressed bool) {
+func (ctrl *Controller) buildSubagentRowElement(c *ui.Context, args subagentRowElemArgs) (el ui.Element, hovered, pressed bool) {
 	if args.canOpen {
 		openHint := args.tx.AgentSubagentOpenHint()
 		if args.isWorkflow {
@@ -187,7 +146,7 @@ func (a *app) buildAgentSubagentRowElement(c *ui.Context, args agentSubagentRowE
 		blockID := args.blockID
 		btn.OnClick(func() {
 			if targetID != "" {
-				a.agentOpenSubagentPane(targetID, blockID)
+				ctrl.OpenSubagentPane(targetID, blockID)
 				c.Services().Invalidate()
 			}
 		})
@@ -197,19 +156,6 @@ func (a *app) buildAgentSubagentRowElement(c *ui.Context, args agentSubagentRowE
 		MinHeight(args.minHeight).Radius(7).Padding(3, 8, 3, 6).Margin(0, 0, 0, -6).
 		Gap(4).AlignItems(ui.Center).Justify(ui.Start)
 	return row, false, false
-}
-
-type agentWorkflowOpeningBlockArgs struct {
-	t          *ui.Theme
-	p          kit.Palette
-	tones      agentTones
-	tx         locales.Messages
-	blk        *UIBlock
-	sv         *agentSessionView
-	sess       agentproto.Session
-	scriptKey  string
-	scriptText string
-	paneW      float32
 }
 
 func workflowAgentsForPhase(wf *agentproto.SubagentWorkflowMeta, ph agentproto.SubagentWorkflowPhase) []agentproto.SubagentWorkflowAgent {
@@ -252,17 +198,17 @@ func workflowUnphasedAgents(wf *agentproto.SubagentWorkflowMeta) []agentproto.Su
 	return out
 }
 
-func (a *app) renderWorkflowOpeningMemberRow(
+func (ctrl *Controller) renderWorkflowOpeningMemberRow(
 	c *ui.Context,
-	args agentWorkflowOpeningBlockArgs,
+	args WorkflowOpeningBlockArgs,
 	ag agentproto.SubagentWorkflowAgent,
 	rowKey string,
 ) {
-	t, p, tones, tx := args.t, args.p, args.tones, args.tx
+	t, p, tones, tx := args.Theme, args.Palette, args.Tones, args.Tx
 	canOpen := strings.TrimSpace(ag.ChildSessionID) != ""
-	statusLabel := agentWorkflowMemberStatusLabel(tx, ag.State)
-	tone := agentWorkflowMemberStatusTone(p, tones, ag.State)
-	metrics := formatWorkflowMemberMetrics(tx, ag)
+	statusLabel := workflowMemberStatusLabel(tx, ag.State)
+	tone := workflowMemberStatusTone(p, tones, ag.State)
+	metrics := ctrl.formatWorkflowMemberMetrics(tx, ag)
 
 	var rowEl ui.Element
 	if canOpen {
@@ -277,9 +223,9 @@ func (a *app) renderWorkflowOpeningMemberRow(
 			btn.Background(p.Hover)
 		}
 		childID := ag.ChildSessionID
-		blkID := args.blk.ID
+		blkID := args.BlockID
 		btn.OnClick(func() {
-			a.agentOpenSubagentPane(childID, blkID)
+			ctrl.OpenSubagentPane(childID, blkID)
 			c.Services().Invalidate()
 		})
 		rowEl = btn
@@ -289,9 +235,10 @@ func (a *app) renderWorkflowOpeningMemberRow(
 			Gap(6).AlignItems(ui.Center).Justify(ui.Start)
 	}
 
+	disableMotion := ctrl.host.MotionDisabled(c)
 	rowEl.Children(func() {
 		if ag.State == "running" {
-			renderAgentTimelineLoader(c, args.sess.ID, 12.5, t.Dark, p, a.agentMotionDisabled(c))
+			ctrl.host.RenderTimelineLoader(c, args.Session.ID, 12.5, t.Dark, p, disableMotion)
 		} else {
 			ui.Box(c).Size(6, 6).Radius(3).Background(tone).Shrink(0)
 		}
@@ -310,27 +257,20 @@ func (a *app) renderWorkflowOpeningMemberRow(
 
 	elapsedLabel := ""
 	if ag.DurationMs > 0 {
-		elapsedLabel = formatAgentWorkDuration(ag.DurationMs)
+		elapsedLabel = ctrl.host.FormatWorkDuration(ag.DurationMs)
 	}
-	a.renderAgentSubagentTooltip(c, rowEl, agentSubagentTooltipArgs{
-		t:             t,
-		p:             p,
-		tones:         tones,
-		tx:            tx,
-		title:         ag.Label,
-		model:         ag.Model,
-		effort:        ag.Effort,
-		statusLabel:   statusLabel,
-		elapsedLabel:  elapsedLabel,
+	ctrl.renderSubagentTooltip(c, rowEl, subagentTooltipArgs{
+		t: t, p: p, tones: tones, tx: tx, title: ag.Label, model: ag.Model, effort: ag.Effort,
+		statusLabel: statusLabel, elapsedLabel: elapsedLabel,
 		promptPreview: agentproto.CleanSubagentResultPreview(ag.Prompt, 220),
 		preview:       agentproto.CleanSubagentResultPreview(firstNonEmptyString(ag.Result, ag.Prompt), 280),
 		status:        ag.State,
 	})
 }
 
-func (a *app) renderWorkflowOpeningPhaseSection(
+func (ctrl *Controller) renderWorkflowOpeningPhaseSection(
 	c *ui.Context,
-	args agentWorkflowOpeningBlockArgs,
+	args WorkflowOpeningBlockArgs,
 	title string,
 	members []agentproto.SubagentWorkflowAgent,
 	phaseKey string,
@@ -338,7 +278,7 @@ func (a *app) renderWorkflowOpeningPhaseSection(
 	if len(members) == 0 && title == "" {
 		return
 	}
-	p, tones, tx := args.p, args.tones, args.tx
+	tones, tx := args.Tones, args.Tx
 	settled := 0
 	for _, ag := range members {
 		if agentproto.IsWorkflowMemberSettled(ag.State) {
@@ -357,24 +297,27 @@ func (a *app) renderWorkflowOpeningPhaseSection(
 			})
 		}
 		for _, ag := range members {
-			a.renderWorkflowOpeningMemberRow(c, args, ag, phaseKey+"-ag-"+strconv.Itoa(ag.Index))
+			ctrl.renderWorkflowOpeningMemberRow(c, args, ag, phaseKey+"-ag-"+strconv.Itoa(ag.Index))
 		}
-		_ = p
 	})
 }
 
-func (a *app) renderAgentWorkflowOpeningBlock(c *ui.Context, args agentWorkflowOpeningBlockArgs) {
-	p, tones, tx, sess, sv := args.p, args.tones, args.tx, args.sess, args.sv
+// RenderWorkflowOpeningBlock draws a structured workflow overview card with phases, agents, and collapsible script.
+func (ctrl *Controller) RenderWorkflowOpeningBlock(c *ui.Context, args WorkflowOpeningBlockArgs) {
+	if ctrl == nil {
+		return
+	}
+	p, tones, tx, sess := args.Palette, args.Tones, args.Tx, args.Session
 	var wf *agentproto.SubagentWorkflowMeta
 	if sess.ProviderSubagent != nil {
 		wf = sess.ProviderSubagent.Workflow
 	}
-	cardKey := "wf-opening-" + firstNonEmptyString(args.scriptKey, sess.ID, "card")
-	title := formatAgentSubagentSessionTitle(sess)
+	cardKey := "wf-opening-" + firstNonEmptyString(args.ScriptKey, sess.ID, "card")
+	title := FormatSubagentSessionTitle(sess)
 	if title == "" {
 		title = tx.AgentWorkflowLabel()
 	}
-	summary := agentWorkflowProgressSummary(tx, wf)
+	summary := WorkflowProgressSummary(tx, wf)
 	var aggParts []string
 	if wf != nil {
 		if wf.ToolCalls > 0 {
@@ -384,7 +327,7 @@ func (a *app) renderAgentWorkflowOpeningBlock(c *ui.Context, args agentWorkflowO
 			aggParts = append(aggParts, kit.FormatCompactTokenCount(wf.TotalTokens)+" tok")
 		}
 		if wf.DurationMs > 0 {
-			if dur := formatAgentWorkDuration(wf.DurationMs); dur != "" {
+			if dur := ctrl.host.FormatWorkDuration(wf.DurationMs); dur != "" {
 				aggParts = append(aggParts, dur)
 			}
 		}
@@ -417,21 +360,21 @@ func (a *app) renderAgentWorkflowOpeningBlock(c *ui.Context, args agentWorkflowO
 		} else {
 			for _, ph := range wf.Phases {
 				members := workflowAgentsForPhase(wf, ph)
-				a.renderWorkflowOpeningPhaseSection(c, args, ph.Title, members, cardKey+"-ph-"+strconv.Itoa(ph.Index))
+				ctrl.renderWorkflowOpeningPhaseSection(c, args, ph.Title, members, cardKey+"-ph-"+strconv.Itoa(ph.Index))
 			}
 			if unphased := workflowUnphasedAgents(wf); len(unphased) > 0 {
 				hdr := ""
 				if len(wf.Phases) > 0 {
 					hdr = tx.AgentWorkflowUnphasedLabel()
 				}
-				a.renderWorkflowOpeningPhaseSection(c, args, hdr, unphased, cardKey+"-unphased")
+				ctrl.renderWorkflowOpeningPhaseSection(c, args, hdr, unphased, cardKey+"-unphased")
 			}
 		}
 
-		scriptText := strings.TrimSpace(args.scriptText)
+		scriptText := strings.TrimSpace(args.ScriptText)
 		if scriptText != "" {
-			sKey := firstNonEmptyString(args.scriptKey, "wf-script:"+sess.ID)
-			expanded := sv != nil && sv.disclosures.expandedUserMsgs[sKey]
+			sKey := firstNonEmptyString(args.ScriptKey, "wf-script:"+sess.ID)
+			expanded := ctrl.host.ExpandedScriptOpen(sess.ID, sKey)
 			label := tx.AgentWorkflowScriptShow()
 			if expanded {
 				label = tx.AgentWorkflowScriptHide()
@@ -457,13 +400,8 @@ func (a *app) renderAgentWorkflowOpeningBlock(c *ui.Context, args agentWorkflowO
 				kit.RenderDisclosureChevron(c, 11, 1, rot, col)
 			})
 			toggleBtn.OnClick(func() {
-				a.touchHapticSelection(c)
-				if sv != nil {
-					if sv.disclosures.expandedUserMsgs == nil {
-						sv.disclosures.expandedUserMsgs = make(map[string]bool)
-					}
-					sv.disclosures.expandedUserMsgs[sKey] = !expanded
-				}
+				ctrl.host.TouchHapticSelection(c)
+				ctrl.host.ToggleExpandedScript(sess.ID, sKey)
 				c.Services().Invalidate()
 			})
 			if expanded {
@@ -471,7 +409,7 @@ func (a *app) renderAgentWorkflowOpeningBlock(c *ui.Context, args agentWorkflowO
 					Padding(8, 10, 8, 10).
 					Background(p.Text.Alpha(0.04)).Border(0.5, tones.CardBorder).
 					Children(func() {
-						ui.Text(c, scriptText).Font(a.monoFontFamily()).FontSize(11.5).
+						ui.Text(c, scriptText).Font(ctrl.host.MonoFontFamily()).FontSize(11.5).
 							TextColor(tones.Secondary).MinWidth(0)
 					})
 			}
@@ -479,14 +417,14 @@ func (a *app) renderAgentWorkflowOpeningBlock(c *ui.Context, args agentWorkflowO
 	})
 }
 
-func (a *app) renderTDWorkflowMemberRow(
-	c *ui.Context, args threaddetails.WorkflowLineageRowArgs, pv *agentPaneView, ag agentproto.SubagentWorkflowAgent, key string,
+func (ctrl *Controller) renderTDWorkflowMemberRow(
+	c *ui.Context, args WorkflowLineageRowArgs, ag agentproto.SubagentWorkflowAgent, key string,
 ) {
 	p, tones, surf, tx := args.Palette, args.Tones, args.Surface, args.Tx
 	canOpen := strings.TrimSpace(ag.ChildSessionID) != ""
-	statusLabel := agentWorkflowMemberStatusLabel(tx, ag.State)
-	tone := agentWorkflowMemberStatusTone(p, tones, ag.State)
-	metrics := formatWorkflowMemberMetrics(tx, ag)
+	statusLabel := workflowMemberStatusLabel(tx, ag.State)
+	tone := workflowMemberStatusTone(p, tones, ag.State)
+	metrics := ctrl.formatWorkflowMemberMetrics(tx, ag)
 
 	var rowEl ui.Element
 	if canOpen {
@@ -495,19 +433,18 @@ func (a *app) renderTDWorkflowMemberRow(
 		kit.StyleThreadDetailsRow(c, btn, kit.ThreadDetailsRowOpts{
 			Palette:       p,
 			Surface:       surf,
-			DisableMotion: a.agentMotionDisabled(c),
-			MinHeight:     a.touchControlSize(c, 34),
-			OnHaptic:      func() { a.touchHapticSelection(c) },
+			DisableMotion: ctrl.host.MotionDisabled(c),
+			MinHeight:     ctrl.host.TouchControlSize(c, 34),
+			OnHaptic:      func() { ctrl.host.TouchHapticSelection(c) },
 		})
 		btn.OnClick(func() {
-			pv.tdState().DismissTransient()
-			a.agentOpenSubagentPane(ag.ChildSessionID, args.BlockID)
+			ctrl.host.DismissTDTransient(args.BlockID)
+			ctrl.OpenSubagentPane(ag.ChildSessionID, args.BlockID)
 			c.Services().Invalidate()
 		})
 		rowEl = btn
 	} else {
-		row := ui.Row(c.Key(key)).FillWidth().MinWidth(0).Padding(4, 8).Gap(6).AlignItems(ui.Center)
-		rowEl = row
+		rowEl = ui.Row(c.Key(key)).FillWidth().MinWidth(0).Padding(4, 8).Gap(6).AlignItems(ui.Center)
 	}
 	rowEl.Children(func() {
 		ui.Box(c).Size(5, 5).Radius(2.5).Background(tone).Shrink(0)
@@ -521,12 +458,12 @@ func (a *app) renderTDWorkflowMemberRow(
 	})
 }
 
-func (a *app) renderTDWorkflowLineageRow(c *ui.Context, args threaddetails.WorkflowLineageRowArgs) {
-	p, tones, surf, tx, blockID, sub := args.Palette, args.Tones, args.Surface, args.Tx, args.BlockID, args.Session
-	pv := a.agent.panes[blockID]
-	if pv == nil {
+// RenderTDWorkflowLineageRow draws an expandable workflow hierarchy row inside Thread Details.
+func (ctrl *Controller) RenderTDWorkflowLineageRow(c *ui.Context, args WorkflowLineageRowArgs) {
+	if ctrl == nil {
 		return
 	}
+	p, tones, surf, tx, blockID, sub := args.Palette, args.Tones, args.Surface, args.Tx, args.BlockID, args.Session
 	subSt := ""
 	var wf *agentproto.SubagentWorkflowMeta
 	if sub.ProviderSubagent != nil {
@@ -535,15 +472,10 @@ func (a *app) renderTDWorkflowLineageRow(c *ui.Context, args threaddetails.Workf
 	}
 	subStatus := firstNonEmptyString(subSt, agentproto.SubagentStatusCompleted)
 	active := agentproto.IsSubagentActiveStatus(subStatus) || sub.Status == "running"
-	subTitle := formatAgentSubagentSessionTitle(sub)
-	wfSummary := agentWorkflowProgressSummary(tx, wf)
+	subTitle := FormatSubagentSessionTitle(sub)
+	wfSummary := WorkflowProgressSummary(tx, wf)
 
-	isOpen := active
-	if pv.tdLayout.WorkflowExpanded != nil {
-		if v, ok := pv.tdLayout.WorkflowExpanded[sub.ID]; ok {
-			isOpen = v
-		}
-	}
+	isOpen := ctrl.host.TDWorkflowExpanded(blockID, sub.ID, active)
 
 	ui.Column(c.Key("td-wf-col-" + blockID + "-" + sub.ID)).FillWidth().MinWidth(0).Gap(2).Children(func() {
 		ui.Row(c.Key("td-wf-row-" + blockID + "-" + sub.ID)).FillWidth().MinWidth(0).Gap(2).AlignItems(ui.Center).Children(func() {
@@ -562,25 +494,22 @@ func (a *app) renderTDWorkflowLineageRow(c *ui.Context, args threaddetails.Workf
 				})
 			})
 			expBtn.OnClick(func() {
-				if pv.tdLayout.WorkflowExpanded == nil {
-					pv.tdLayout.WorkflowExpanded = make(map[string]bool)
-				}
-				pv.tdLayout.WorkflowExpanded[sub.ID] = !isOpen
+				ctrl.host.ToggleTDWorkflowExpanded(blockID, sub.ID, !isOpen)
 				c.Services().Invalidate()
 			})
 
 			openBtn := ui.ButtonBase(c.Key("td-wf-open-" + blockID + "-" + sub.ID)).
 				Grow(1).MinWidth(0).Label(subTitle).
-				Tooltip(tx.AgentWorkflowOpenHint() + " · " + agentSubagentStatusLabel(tx, subStatus))
+				Tooltip(tx.AgentWorkflowOpenHint() + " · " + SubagentStatusLabel(tx, subStatus))
 			kit.StyleThreadDetailsRow(c, openBtn, kit.ThreadDetailsRowOpts{
 				Palette:       p,
 				Surface:       surf,
-				DisableMotion: a.agentMotionDisabled(c),
-				MinHeight:     a.touchControlSize(c, 34),
-				OnHaptic:      func() { a.touchHapticSelection(c) },
+				DisableMotion: ctrl.host.MotionDisabled(c),
+				MinHeight:     ctrl.host.TouchControlSize(c, 34),
+				OnHaptic:      func() { ctrl.host.TouchHapticSelection(c) },
 			})
 			openBtn.Children(func() {
-				ui.Box(c).Size(6, 6).Radius(3).Background(agentSubagentStatusTone(p, tones, subStatus)).Shrink(0)
+				ui.Box(c).Size(6, 6).Radius(3).Background(SubagentStatusTone(p, tones, subStatus)).Shrink(0)
 				ui.Text(c, subTitle).FontSize(12.5).FontWeight(500).TextColor(p.Text).
 					SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 				if wfSummary != "" {
@@ -590,8 +519,8 @@ func (a *app) renderTDWorkflowLineageRow(c *ui.Context, args threaddetails.Workf
 				kit.WSChevronRightIcon.StandardView(c, tones.Tertiary).Shrink(0)
 			})
 			openBtn.OnClick(func() {
-				pv.tdState().DismissTransient()
-				a.agentOpenSubagentPane(sub.ID, blockID)
+				ctrl.host.DismissTDTransient(blockID)
+				ctrl.OpenSubagentPane(sub.ID, blockID)
 				c.Services().Invalidate()
 			})
 
@@ -602,10 +531,10 @@ func (a *app) renderTDWorkflowLineageRow(c *ui.Context, args threaddetails.Workf
 					stopBtn.Background(p.Danger.Alpha(0.12))
 				}
 				stopBtn.Children(func() {
-					agentStopIcon.StandardView(c, p.Danger)
+					kit.AgentStopIcon.StandardView(c, p.Danger)
 				})
 				stopBtn.OnClick(func() {
-					a.agentInterruptTurn(sub.ID)
+					ctrl.host.InterruptTurn(sub.ID)
 					c.Services().Invalidate()
 				})
 			}
@@ -616,12 +545,7 @@ func (a *app) renderTDWorkflowLineageRow(c *ui.Context, args threaddetails.Workf
 				for _, ph := range wf.Phases {
 					members := workflowAgentsForPhase(wf, ph)
 					phKey := sub.ID + ":" + strconv.Itoa(ph.Index)
-					phOpen := true
-					if pv.tdLayout.WorkflowPhaseOpen != nil {
-						if v, ok := pv.tdLayout.WorkflowPhaseOpen[phKey]; ok {
-							phOpen = v
-						}
-					}
+					phOpen := ctrl.host.TDWorkflowPhaseOpen(blockID, phKey)
 					phDone := 0
 					for _, m := range members {
 						if agentproto.IsWorkflowMemberSettled(m.State) {
@@ -647,22 +571,19 @@ func (a *app) renderTDWorkflowLineageRow(c *ui.Context, args threaddetails.Workf
 							TextColor(tones.Tertiary).FontFeatures("tnum").SingleLine().Shrink(0)
 					})
 					phBtn.OnClick(func() {
-						if pv.tdLayout.WorkflowPhaseOpen == nil {
-							pv.tdLayout.WorkflowPhaseOpen = make(map[string]bool)
-						}
-						pv.tdLayout.WorkflowPhaseOpen[phKey] = !phOpen
+						ctrl.host.ToggleTDWorkflowPhaseOpen(blockID, phKey, !phOpen)
 						c.Services().Invalidate()
 					})
 					if phOpen {
 						ui.Column(c.Key("td-wf-ph-m-"+blockID+"-"+phKey)).FillWidth().MinWidth(0).Padding(0, 0, 0, 10).Gap(1).Children(func() {
 							for _, m := range members {
-								a.renderTDWorkflowMemberRow(c, args, pv, m, "td-wf-ag-"+blockID+"-"+phKey+"-"+strconv.Itoa(m.Index))
+								ctrl.renderTDWorkflowMemberRow(c, args, m, "td-wf-ag-"+blockID+"-"+phKey+"-"+strconv.Itoa(m.Index))
 							}
 						})
 					}
 				}
 				for _, m := range workflowUnphasedAgents(wf) {
-					a.renderTDWorkflowMemberRow(c, args, pv, m, "td-wf-uag-"+blockID+"-"+sub.ID+"-"+strconv.Itoa(m.Index))
+					ctrl.renderTDWorkflowMemberRow(c, args, m, "td-wf-uag-"+blockID+"-"+sub.ID+"-"+strconv.Itoa(m.Index))
 				}
 			})
 		}

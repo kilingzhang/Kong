@@ -13,6 +13,7 @@ import (
 	"kong/internal/client/prefs"
 	"kong/internal/kongrpc"
 	approvalsui "kong/internal/ui/chat/approvals"
+	companionui "kong/internal/ui/chat/companion"
 	"kong/internal/ui/chat/gitpanel"
 	outboxui "kong/internal/ui/chat/outbox"
 	translationui "kong/internal/ui/chat/translation"
@@ -763,7 +764,7 @@ func (h *approvalsHost) RecordAnsweredUserInput(sessionID string, req agentproto
 	}
 }
 func (h *approvalsHost) OpenSubagentPane(subagentSessionID, sourceBlockID string) {
-	h.a.agentOpenSubagentPane(subagentSessionID, sourceBlockID)
+	h.a.companion().OpenSubagentPane(subagentSessionID, sourceBlockID)
 }
 func (h *approvalsHost) OpenFilePreviewFromBlock(blockID, projectRoot string, target kit.FilePreviewTarget) {
 	h.a.explorer().OpenFilePreviewFromBlock(blockID, projectRoot, target)
@@ -782,8 +783,8 @@ func (h *approvalsHost) TrySideChatFromOther(tx locales.Messages, blockID, raw s
 	if blk == nil {
 		return false
 	}
-	if prompt, sideChat := parseAgentSideChatCommand(raw); sideChat && h.a.agentSideChatDisabledReason(tx, blk) == "" {
-		h.a.agentStartSideChatInternal(blk.ID, "", prompt, false, onDone)
+	if prompt, sideChat := companionui.ParseSideChatCommand(raw); sideChat && h.a.companion().SideChatDisabledReason(tx, blk.ID) == "" {
+		h.a.companion().StartSideChatInternal(blk.ID, "", prompt, false, onDone)
 		return true
 	}
 	return false

@@ -375,7 +375,11 @@ func (a *app) buildRightPanelLauncherOptions(tx locales.Messages, rpID string, r
 		rdTooltip = a.remoteDesktop().TooltipForBlock(tx, ownerChat.ID)
 	}
 
-	sideReason := a.agentSideChatDisabledReason(tx, ownerChat)
+	ownerChatID := ""
+	if ownerChat != nil {
+		ownerChatID = ownerChat.ID
+	}
+	sideReason := a.companion().SideChatDisabledReason(tx, ownerChatID)
 	sideAvail := sideReason == ""
 	if !sideAvail && sideReason == "" {
 		sideReason = tx.RpDisabledSideChat()

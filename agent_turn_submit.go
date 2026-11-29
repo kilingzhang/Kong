@@ -387,7 +387,7 @@ func (a *app) createAndSubmitAgentTurn(req agentTurnSubmitRequest) {
 	var launchStrategy *agentproto.WorkspaceStrategy
 	if pv != nil {
 		pendingOrch = pv.pendingOrchestrationID
-		st := pv.effectiveWorktreeStrategy(a.resolvedWorktreeSettingsForProject(projectID))
+		st := pv.wtPicker.EffectiveStrategy(a.worktreeUI().ResolvedSettingsForProject(projectID))
 		if st.Type != "" && st.Type != agentproto.WorkspaceStrategyLocal {
 			launchStrategy = &st
 		}
@@ -498,10 +498,10 @@ func (a *app) runCreateSessionAndTurnRPC(plan createSessionTurnPlan) {
 		}
 		a.agent.providerStat.daemonErr = ""
 		if out.SetupSnapshot != nil && out.Session.ID != "" {
-			a.setAgentWorktreeSetupSnapshot(out.Session.ID, out.SetupSnapshot)
+			a.worktreeUI().SetSetupSnapshot(out.Session.ID, out.SetupSnapshot)
 		}
 		if out.Session.WorktreePath != "" {
-			a.recordLastWorktreeForProject(req.ProjectID, out.Session.WorktreePath, out.Session.Branch)
+			a.worktreeUI().RecordLastForProject(req.ProjectID, out.Session.WorktreePath, out.Session.Branch)
 		}
 		turnStarted := out.TurnStarted || (plan.atomicInitialTurn && plan.launchStrategy != nil && plan.launchStrategy.Type == agentproto.WorkspaceStrategyWorktree)
 		bindReq := req

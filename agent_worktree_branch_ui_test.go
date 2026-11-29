@@ -1,6 +1,7 @@
 package main
 
 import (
+	worktreeui "kong/internal/ui/chat/worktree"
 	"kong/internal/agentproto"
 	"testing"
 
@@ -26,9 +27,9 @@ func TestBranchPickerWorktreeBadgesReuseAndPRCheckoutUI(t *testing.T) {
 		prCheckoutRef string
 		reusedWTPath  string
 	)
-	a.agent.wtPrefsA.worktreeActionHooks = &worktreeUIActionHooks{
-		onCheckoutPR:    func(ref string) { prCheckoutRef = ref },
-		onReuseWorktree: func(wtPath, branch string) { reusedWTPath = wtPath + "@" + branch },
+	a.agent.wtPrefsA.ActionHooks = &worktreeui.ActionHooks{
+		OnCheckoutPR:    func(ref string) { prCheckoutRef = ref },
+		OnReuseWorktree: func(wtPath, branch string) { reusedWTPath = wtPath + "@" + branch },
 	}
 
 	blk := &UIBlock{ID: "blk-br", ProjectID: proj.ID, SessionID: sess.ID}
@@ -97,7 +98,7 @@ func TestBranchPickerWorktreeBadgesReuseAndPRCheckoutUI(t *testing.T) {
 	}
 
 	// 5. Sidebar worktree display helper returns worktree dir basename/branch label.
-	lbl := sidebarSessionWorktreeLabel(agentproto.Session{
+	lbl := worktreeui.SidebarSessionLabel(agentproto.Session{
 		WorktreePath: "/tmp/wt/kong/feat-abc-1234",
 		Branch:       "feat/abc",
 	})
@@ -119,9 +120,9 @@ func TestOrphanWorktreeDeleteConfirmationUI(t *testing.T) {
 
 	var deletedSession string
 	var removedWorktree string
-	a.agent.wtPrefsA.worktreeActionHooks = &worktreeUIActionHooks{
-		onDeleteSession: func(sid string) { deletedSession = sid },
-		onRemoveWorktree: func(wtPath string, force bool) {
+	a.agent.wtPrefsA.ActionHooks = &worktreeui.ActionHooks{
+		OnDeleteSession: func(sid string) { deletedSession = sid },
+		OnRemoveWorktree: func(wtPath string, force bool) {
 			if force {
 				removedWorktree = wtPath
 			}
@@ -129,8 +130,8 @@ func TestOrphanWorktreeDeleteConfirmationUI(t *testing.T) {
 	}
 
 	// 1. Shared worktree (2 occupants): skips confirmation modal and deletes session directly.
-	a.requestDeleteSessionWithWorktreeCheck(sess1.ID)
-	if a.agent.mediaModals.orphanWTConfirm.open {
+	a.worktreeUI().RequestDeleteWithCheck(sess1.ID)
+	if a.agent.mediaModals.orphanWTConfirm.Open {
 		t.Fatalf("expected shared worktree to skip orphan confirmation modal")
 	}
 	if deletedSession != sess1.ID {
@@ -141,10 +142,10 @@ func TestOrphanWorktreeDeleteConfirmationUI(t *testing.T) {
 	a.agent.index.Sessions = []agentproto.Session{sess1}
 	settings := agentproto.DefaultWorktreeSettings()
 	settings.Cleanup.WorktreeOnDelete = true
-	a.agent.wtPrefsA.worktreeSettings = &settings
+	a.agent.wtPrefsA.Settings = &settings
 	deletedSession = ""
-	a.requestDeleteSessionWithWorktreeCheck(sess1.ID)
-	if a.agent.mediaModals.orphanWTConfirm.open {
+	a.worktreeUI().RequestDeleteWithCheck(sess1.ID)
+	if a.agent.mediaModals.orphanWTConfirm.Open {
 		t.Fatalf("expected worktreeOnDelete=true to skip orphan confirmation modal")
 	}
 	if deletedSession != sess1.ID {
@@ -153,10 +154,10 @@ func TestOrphanWorktreeDeleteConfirmationUI(t *testing.T) {
 
 	// 3. Last occupant + worktreeOnDelete=false: opens destructive orphan confirmation modal!
 	settings.Cleanup.WorktreeOnDelete = false
-	a.agent.wtPrefsA.worktreeSettings = &settings
+	a.agent.wtPrefsA.Settings = &settings
 	deletedSession = ""
-	a.requestDeleteSessionWithWorktreeCheck(sess1.ID)
-	if !a.agent.mediaModals.orphanWTConfirm.open {
+	a.worktreeUI().RequestDeleteWithCheck(sess1.ID)
+	if !a.agent.mediaModals.orphanWTConfirm.Open {
 		t.Fatalf("expected orphan worktree confirmation modal to open")
 	}
 
@@ -166,7 +167,7 @@ func TestOrphanWorktreeDeleteConfirmationUI(t *testing.T) {
 		tones := a.agentChatTones(theme, p)
 		surf := a.agentSurfaces(theme, p)
 		ui.Column(c).Fill().Background(p.Canvas).Children(func() {
-			a.renderOrphanWorktreeDeleteModal(c, theme, p, tones, surf, tx)
+			a.worktreeUI().RenderOrphanDeleteModal(c, theme, p, kit.AgentTones(tones), surf, tx)
 		})
 	}, 600, 400)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
@@ -178,7 +179,7 @@ func TestOrphanWorktreeDeleteConfirmationUI(t *testing.T) {
 	if deletedSession != sess1.ID || removedWorktree != sess1.WorktreePath {
 		t.Fatalf("expected session delete + force worktree remove, got sess=%q wt=%q", deletedSession, removedWorktree)
 	}
-	if a.agent.mediaModals.orphanWTConfirm.open {
+	if a.agent.mediaModals.orphanWTConfirm.Open {
 		t.Fatalf("expected modal closed after confirm")
 	}
 }

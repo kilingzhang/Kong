@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
+	companionui "kong/internal/ui/chat/companion"
 	translationui "kong/internal/ui/chat/translation"
 	extensionsui "kong/internal/ui/extensions"
 	"kong/internal/ui/kit" 
@@ -44,7 +45,9 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m 
 		}
 		a.ensurePaneComposerDraftRestored(blk, pv, "")
 		if sess.IsHiddenChild() {
-			a.renderAgentCompanionTabStrip(c, t, p, tones, tx, blk, sess)
+			a.companion().RenderCompanionTabStrip(c, companionui.CompanionTabStripArgs{
+				Theme: t, Palette: p, Tones: kit.AgentTones(tones), Tx: tx, BlockID: blk.ID, Session: sess,
+			})
 		}
 		if sess.ID != "" && !sv.hydration.hydrated && !sv.hydration.attachInFlight && a.isInlineTestGateway() {
 			ownerSID, _ := splitServerEntityID(sess.ID)
@@ -57,7 +60,7 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m 
 		}
 		proj, _ := a.agentFindProject(sess.ProjectID)
 		hasMobileOutbox := len(a.outbox().EntriesForSession(sess.ID)) > 0
-		if !sess.IsHiddenChild() && strings.TrimSpace(sess.ActiveNativeThreadID()) == "" && len(sv.items) == 0 && len(sv.schedUI.queuedTurns) == 0 && !hasMobileOutbox && sess.MessageCount == 0 && sv.turnError == "" && sv.hydration.retryNotice == "" && !sv.truncated && sess.Status != "running" && a.agentWorktreeSetupSnapshot(sess.ID) == nil {
+		if !sess.IsHiddenChild() && strings.TrimSpace(sess.ActiveNativeThreadID()) == "" && len(sv.items) == 0 && len(sv.schedUI.queuedTurns) == 0 && !hasMobileOutbox && sess.MessageCount == 0 && sv.turnError == "" && sv.hydration.retryNotice == "" && !sv.truncated && sess.Status != "running" && a.worktreeUI().SetupSnapshot(sess.ID) == nil {
 			pv.scrollAnchor.lastSessionID = sess.ID
 			pv.scrollAnchor.lastContentSeq = sv.contentSeq
 			a.renderAgentNewSessionPane(c, agentNewSessionPaneArgs{t: t, p: p, tones: tones, m: m, tx: tx, blk: blk, pv: pv, proj: proj, sess: sess, hasSession: true, paneW: paneW})

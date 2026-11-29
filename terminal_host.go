@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -12,6 +13,7 @@ import (
 	"kong/internal/client/prefs"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	companionui "kong/internal/ui/chat/companion"
 	"kong/internal/ui/kit"
 	settingsui "kong/internal/ui/settings"
 	shellui "kong/internal/ui/shell"
@@ -734,3 +736,162 @@ func (a *app) activeAppTheme(dark bool) (prefs.AppTheme, bool) {
 	}
 	return a.findTheme(settingsui.SelectedThemeID(a.prefs.Themes, dark))
 }
+
+func (h *companionHost) ResolveChatLaneInsets(c *ui.Context, blockID string, paneW, sidePad, colMaxW float32) (float32, float32) {
+	blk := h.a.ensureLayout().Blocks[blockID]
+	lane := h.a.threadDetails().ResolveChatLane(c, tdBlockRef(blk), h.a.agent.panes[blockID].tdState(), paneW, sidePad, colMaxW)
+	return lane.InsetStart, lane.InsetEnd
+}
+func (h *companionHost) ChatColumnMaxWidth(paneW float32) float32 {
+	return h.a.agentChatColumnMaxWidth(paneW)
+}
+func (h *companionHost) InterruptTurn(sessionID string) { h.a.agentInterruptTurn(sessionID) }
+func (h *companionHost) StopClaudeTaskForSession(blockID, taskID string) {
+	h.a.stopClaudeTaskForSession(blockID, taskID)
+}
+func (h *companionHost) BlockWorkspaceServerID(blockID string) string {
+	return h.a.blockWorkspaceServerIDByID(blockID)
+}
+func (h *companionHost) SupportsStopTask(serverID, engine string) bool {
+	return h.a.providerCapabilitiesForServer(serverID, engine).SupportsStopTask
+}
+func (h *companionHost) ExpandedScriptOpen(sessionID, key string) bool {
+	if sv := h.a.agent.sessions[sessionID]; sv != nil {
+		return sv.disclosures.expandedUserMsgs[key]
+	}
+	return false
+}
+func (h *companionHost) ToggleExpandedScript(sessionID, key string) {
+	if sv := h.a.agent.sessions[sessionID]; sv != nil {
+		if sv.disclosures.expandedUserMsgs == nil {
+			sv.disclosures.expandedUserMsgs = make(map[string]bool)
+		}
+		sv.disclosures.expandedUserMsgs[key] = !sv.disclosures.expandedUserMsgs[key]
+	}
+}
+func (h *companionHost) TDWorkflowExpanded(blockID, subID string, defaultOpen bool) bool {
+	if pv := h.a.agent.panes[blockID]; pv != nil && pv.tdLayout.WorkflowExpanded != nil {
+		if v, ok := pv.tdLayout.WorkflowExpanded[subID]; ok {
+			return v
+		}
+	}
+	return defaultOpen
+}
+func (h *companionHost) ToggleTDWorkflowExpanded(blockID, subID string, next bool) {
+	if pv := h.a.agent.panes[blockID]; pv != nil {
+		if pv.tdLayout.WorkflowExpanded == nil {
+			pv.tdLayout.WorkflowExpanded = make(map[string]bool)
+		}
+		pv.tdLayout.WorkflowExpanded[subID] = next
+	}
+}
+func (h *companionHost) TDWorkflowPhaseOpen(blockID, phaseKey string) bool {
+	if pv := h.a.agent.panes[blockID]; pv != nil && pv.tdLayout.WorkflowPhaseOpen != nil {
+		if v, ok := pv.tdLayout.WorkflowPhaseOpen[phaseKey]; ok {
+			return v
+		}
+	}
+	return true
+}
+func (h *companionHost) ToggleTDWorkflowPhaseOpen(blockID, phaseKey string, next bool) {
+	if pv := h.a.agent.panes[blockID]; pv != nil {
+		if pv.tdLayout.WorkflowPhaseOpen == nil {
+			pv.tdLayout.WorkflowPhaseOpen = make(map[string]bool)
+		}
+		pv.tdLayout.WorkflowPhaseOpen[phaseKey] = next
+	}
+}
+func (h *companionHost) DismissTDTransient(blockID string) {
+	if pv := h.a.agent.panes[blockID]; pv != nil {
+		pv.tdState().DismissTransient()
+	}
+}
+
+func (h *companionHost) ToggleSubagentGroupExpanded(sessionID string, sessionView any, groupKey string, forceOpen bool) (bool, func()) {
+	sv, _ := sessionView.(*agentSessionView)
+	if sv == nil && sessionID != "" {
+		sv = h.a.agent.sessions[sessionID]
+	}
+	gs := sv.timelineGroupState(groupKey)
+	expanded := agentResolveGroupExpanded(gs, forceOpen)
+	flip := func() {
+		if !expanded {
+			gs.override = 1
+		} else {
+			gs.override = -1
+		}
+	}
+	return expanded, flip
+}
+func (h *companionHost) RenderTimelineLoader(c *ui.Context, sessionID string, fontSize float32, dark bool, p kit.Palette, disableMotion bool) {
+	renderAgentTimelineLoader(c, sessionID, fontSize, dark, p, disableMotion)
+}
+func (h *companionHost) RenderStopTaskButton(c *ui.Context, opts companionui.StopTaskButtonOpts) {
+	h.a.renderAgentStopTaskButton(c, agentStopTaskButtonOpts{
+		p: opts.Palette, tones: opts.Tones, tx: opts.Tx,
+		keyPrefix: opts.KeyPrefix, confirmKey: opts.ConfirmKey, hint: opts.Hint,
+		padX: opts.PadX, disableMotion: opts.DisableMotion, onConfirm: opts.OnConfirm,
+	})
+}
+func (h *companionHost) RenderTraceChevron(c *ui.Context, rotDeg float32, col ui.Color) {
+	renderAgentTraceChevron(c, rotDeg, col)
+}
+func (h *companionHost) TraceLabelColor(dark bool, p kit.Palette, active bool) ui.Color {
+	return agentTraceLabelColor(dark, p, active)
+}
+func (h *companionHost) TraceMetaColor(dark bool, p kit.Palette, active bool) ui.Color {
+	return agentTraceMetaColor(dark, p, active)
+}
+func (h *companionHost) TraceStatusGutter(c *ui.Context) ui.Element { return agentTraceStatusGutter(c) }
+func (h *companionHost) FormatWorkDuration(ms int64) string         { return formatAgentWorkDuration(ms) }
+func (h *companionHost) FormatSentTime(ms int64, now time.Time) string {
+	return formatAgentSentTime(ms, now)
+}
+func (h *companionHost) ScaledDocFont(base float32) float32           { return h.a.scaledDocFont(base) }
+func (h *companionHost) MonoFontFamily() string                       { return h.a.monoFontFamily() }
+func (h *companionHost) TouchControlSize(c *ui.Context, base float32) float32 {
+	return h.a.touchControlSize(c, base)
+}
+func (h *companionHost) AgentSurfaces(t *ui.Theme, p kit.Palette) kit.AgentSurfaceSpec {
+	return h.a.agentSurfaces(t, p)
+}
+func (h *companionHost) ChatTones(t *ui.Theme, p kit.Palette) kit.AgentTones {
+	return h.a.agentChatTones(t, p)
+}
+func (h *companionHost) AgentProgress(el ui.Element, key string, active bool, c *ui.Context) float32 {
+	return h.a.agentProgress(el, key, active, c)
+}
+func (h *companionHost) SetDisclosureAnimating(blockID string) {
+	if pv := h.a.agent.panes[blockID]; pv != nil {
+		pv.scrollAnchor.disclosureAnimating = true
+	}
+}
+func (h *companionHost) MotionDisabled(c *ui.Context) bool     { return h.a.agentMotionDisabled(c) }
+func (h *companionHost) TouchHapticSelection(c *ui.Context)    { h.a.touchHapticSelection(c) }
+func (h *companionHost) TouchHapticMedium(c *ui.Context)       { h.a.touchHapticMedium(c) }
+func (h *companionHost) TouchHapticSuccess(c *ui.Context)      { h.a.touchHapticSuccess(c) }
+func (h *companionHost) TouchHapticWarning(c *ui.Context)      { h.a.touchHapticWarning(c) }
+func (h *companionHost) Msg() locales.Messages                 { return h.a.msg() }
+func (h *companionHost) Tx(c *ui.Context) locales.Messages     { return h.a.tx(c) }
+func (h *companionHost) QueueToast(kind, title, detail string) { h.a.shell().QueueToast(kind, title, detail) }
+func (h *companionHost) QueueErrorToast(err error)             { h.a.shell().QueueErrorToast(err) }
+func (h *companionHost) ActionBlockedToast(title, reason string) {
+	h.a.shell().ActionBlockedToast(title, reason)
+}
+func (h *companionHost) ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, maxDesktopW float32) bool {
+	sheet, _ := h.a.configureAdaptiveDialog(c, backdrop, panel, maxDesktopW)
+	return sheet
+}
+func (h *companionHost) StyleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, opts companionui.AdaptivePanelOpts) {
+	h.a.styleAdaptiveDialogPanel(c, panel, adaptiveDialogPanelOpts{
+		sheet: opts.Sheet, borderColor: opts.BorderColor, desktopRadius: opts.DesktopRadius,
+		topPad: opts.TopPad, horizPad: opts.HorizPad, bottomPad: opts.BottomPad,
+	})
+}
+func (h *companionHost) BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, opts companionui.SheetGestureOpts) bool {
+	return h.a.bindAdaptiveSheetGesture(c, backdrop, panel, adaptiveSheetGestureArgs{
+		key: opts.Key, sheet: opts.Sheet, open: opts.Open, onDismiss: opts.OnDismiss,
+		baseAlpha: opts.BaseAlpha, borderColor: opts.BorderColor,
+	})
+}
+func (h *companionHost) InvalidateAllWindows() { h.a.invalidateAllWindows() }

@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	companionui "kong/internal/ui/chat/companion"
 	voiceui "kong/internal/ui/chat/voice"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -328,7 +329,7 @@ func (a *app) renderComposerPrimaryAction(c *ui.Context, fc *composerRenderCtx, 
 		composerSID, _ = splitServerEntityID(fc.proj.ID)
 	}
 	sendBlockReason := a.agentAntigravitySendBlockReason(tx, composerSID, composerEngine, fc.effModel)
-	_, isSideChatDraft := parseAgentSideChatCommand(pv.draft)
+	_, isSideChatDraft := companionui.ParseSideChatCommand(pv.draft)
 	blockedByProvider := sendBlockReason != "" && !isSideChatDraft
 
 	resourcePaused := false
@@ -708,7 +709,7 @@ func (a *app) handleComposerTextKey(
 		if pv.creating.creatingSession || pv.transUI.Busy {
 			return true
 		}
-		_, sideChat := parseAgentSideChatCommand(text)
+		_, sideChat := companionui.ParseSideChatCommand(text)
 		if composerSendBlockReason != "" && !sideChat {
 			return true
 		}
@@ -731,7 +732,7 @@ func (a *app) handleComposerTextKey(
 		if !hasContent || pv.creating.creatingSession || pv.transUI.Busy {
 			return true
 		}
-		_, sideChat := parseAgentSideChatCommand(text)
+		_, sideChat := companionui.ParseSideChatCommand(text)
 		if composerSendBlockReason != "" && !sideChat {
 			return true
 		}

@@ -1,69 +1,57 @@
-package main
+package worktree
 
 import (
 	"context"
 	"fmt"
-	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
-	"kong/internal/agentproto"
-	"kong/locales"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+	"kong/internal/agentproto"
 	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
 )
 
-type worktreePopoverCtrlArgs struct {
-	p              kit.Palette
-	tones          agentTones
-	surf           kit.AgentSurfaceSpec
-	tx             locales.Messages
-	blk            *UIBlock
-	pv             *agentPaneView
-	proj           agentproto.Project
-	isGitContainer bool
-	metaCtrlH      float32
-	repoPaths      []string
-}
-
-func (a *app) renderComposerWorktreeReposControl(c *ui.Context, vc worktreePopoverCtrlArgs) {
-	p, tones, surf, tx, blk, pv, proj, isGitContainer, metaCtrlH :=
-		vc.p, vc.tones, vc.surf, vc.tx, vc.blk, vc.pv, vc.proj, vc.isGitContainer, vc.metaCtrlH
-	if pv == nil || blk == nil || len(proj.TrackedRepos) < 2 {
+// RenderComposerReposControl draws the multi-repo worktree selection chip and popover.
+func (ctrl *Controller) RenderComposerReposControl(c *ui.Context, vc PopoverCtrlArgs) {
+	if ctrl == nil {
 		return
 	}
-	if pv.wtPicker.wtMode != agentproto.WorkspaceStrategyWorktree {
+	p, tones, surf, tx, blockID, ps, proj, isGitContainer, metaCtrlH :=
+		vc.Palette, vc.Tones, vc.Surface, vc.Tx, vc.BlockID, vc.Picker, vc.Project, vc.IsGitContainer, vc.MetaCtrlH
+	if ps == nil || blockID == "" || len(proj.TrackedRepos) < 2 {
+		return
+	}
+	if ps.Mode != agentproto.WorkspaceStrategyWorktree {
 		return
 	}
 
-	// Initialize selection from remembered per-project choice, defaulting to all tracked repos.
-	if len(pv.wtPicker.wtSelectedRepos) == 0 {
-		if a.agent.wtPrefsB.selectedReposByProject != nil && len(a.agent.wtPrefsB.selectedReposByProject[proj.ID]) > 0 {
-			pv.wtPicker.wtSelectedRepos = append([]string(nil), a.agent.wtPrefsB.selectedReposByProject[proj.ID]...)
+	if len(ps.SelectedRepos) == 0 {
+		if remembered := ctrl.host.SelectedRepos(proj.ID); len(remembered) > 0 {
+			ps.SelectedRepos = append([]string(nil), remembered...)
 		} else {
-			pv.wtPicker.wtSelectedRepos = append([]string(nil), proj.TrackedRepos...)
+			ps.SelectedRepos = append([]string(nil), proj.TrackedRepos...)
 		}
 	}
 
-	selSet := make(map[string]bool, len(pv.wtPicker.wtSelectedRepos))
-	for _, r := range pv.wtPicker.wtSelectedRepos {
+	selSet := make(map[string]bool, len(ps.SelectedRepos))
+	for _, r := range ps.SelectedRepos {
 		selSet[r] = true
 	}
 
 	chipLabel := tx.WtReposAllSelected()
-	if len(pv.wtPicker.wtSelectedRepos) < len(proj.TrackedRepos) {
-		chipLabel = tx.WtReposLabelFmt(strconv.Itoa(len(pv.wtPicker.wtSelectedRepos)))
+	if len(ps.SelectedRepos) < len(proj.TrackedRepos) {
+		chipLabel = tx.WtReposLabelFmt(strconv.Itoa(len(ps.SelectedRepos)))
 	}
 
 	var reposBtn ui.Element
-	ui.Row(c.Key("composer-wt-repos-wrap-" + blk.ID)).Gap(6).AlignItems(ui.Center).Children(func() {
-		reposBtn = ui.ButtonBase(c.Key("composer-wt-repos-btn-"+blk.ID)).
+	ui.Row(c.Key("composer-wt-repos-wrap-" + blockID)).Gap(6).AlignItems(ui.Center).Children(func() {
+		reposBtn = ui.ButtonBase(c.Key("composer-wt-repos-btn-"+blockID)).
 			Height(metaCtrlH).Padding(0, 8).Radius(6).Gap(4).AlignItems(ui.Center).
-			Label(chipLabel).AccessSelected(pv.wtPicker.wtReposMenuOpen)
-		if pv.wtPicker.wtReposMenuOpen {
+			Label(chipLabel).AccessSelected(ps.ReposMenuOpen)
+		if ps.ReposMenuOpen {
 			reposBtn.Background(surf.RowSelected)
 		} else if reposBtn.Hovered() {
 			reposBtn.Background(surf.RowHover)
@@ -75,20 +63,19 @@ func (a *app) renderComposerWorktreeReposControl(c *ui.Context, vc worktreePopov
 			kit.ChevronUpDown.StandardView(c, tones.Tertiary).Shrink(0)
 		})
 		reposBtn.OnClick(func() {
-			pv.wtPicker.wtReposMenuOpen = !pv.wtPicker.wtReposMenuOpen
-			if pv.wtPicker.wtReposMenuOpen {
-				pv.wtPicker.wtModeMenuOpen = false
-				pv.wtPicker.wtBaseMenuOpen = false
+			ps.ReposMenuOpen = !ps.ReposMenuOpen
+			if ps.ReposMenuOpen {
+				ps.ModeMenuOpen = false
+				ps.BaseMenuOpen = false
 			}
 		})
 
-		// Plain container project (not itself a Git repo) gets a freeform base branch input.
 		if !isGitContainer {
-			baseBox := ui.Row(c.Key("composer-wt-container-base-"+blk.ID)).
+			baseBox := ui.Row(c.Key("composer-wt-container-base-"+blockID)).
 				Height(metaCtrlH).Width(150).Padding(0, 8).Radius(6).AlignItems(ui.Center).
 				Background(p.SurfaceSubtle).Border(0.5, surf.PopoverBorder)
 			baseBox.Children(func() {
-				ui.TextInputBase(c.Key("composer-wt-container-base-in-"+blk.ID), &pv.wtPicker.wtBaseBranch).
+				ui.TextInputBase(c.Key("composer-wt-container-base-in-"+blockID), &ps.BaseBranch).
 					FillWidth().FontSize(12).TextColor(p.Text).
 					Placeholder(tx.WtReposBaseInputPlaceholder()).PlaceholderColor(tones.Tertiary).
 					Label(tx.WtReposBaseInputPlaceholder())
@@ -96,19 +83,19 @@ func (a *app) renderComposerWorktreeReposControl(c *ui.Context, vc worktreePopov
 		}
 	})
 
-	if pv.wtPicker.wtReposMenuOpen {
-		kit.AnchoredPopover(c, "composer-wt-repos-menu-"+blk.ID, reposBtn, &pv.wtPicker.wtReposMenuOpen, 280, surf, func() {
+	if ps.ReposMenuOpen {
+		kit.AnchoredPopover(c, "composer-wt-repos-menu-"+blockID, reposBtn, &ps.ReposMenuOpen, 280, surf, func() {
 			ui.Text(c, tx.WtReposMenuTitle()).FontSize(11).FontWeight(600).TextColor(tones.Tertiary).Padding(2, 6)
 			if len(proj.TrackedRepos) > 8 {
 				sBox := ui.Row(c).FillWidth().Padding(4, 8).Radius(7).Background(p.SurfaceSubtle).Border(0.5, surf.PopoverBorder)
 				sBox.Children(func() {
-					ui.TextInputBase(c.Key("wt-repos-search-"+blk.ID), &pv.wtPicker.wtReposQuery).
+					ui.TextInputBase(c.Key("wt-repos-search-"+blockID), &ps.ReposQuery).
 						FillWidth().FontSize(12).TextColor(p.Text).
 						Placeholder(tx.WtReposSearchPlaceholder()).PlaceholderColor(tones.Tertiary).
 						Label(tx.WtReposSearchPlaceholder())
 				})
 			}
-			ql := strings.ToLower(strings.TrimSpace(pv.wtPicker.wtReposQuery))
+			ql := strings.ToLower(strings.TrimSpace(ps.ReposQuery))
 			for _, repoPath := range proj.TrackedRepos {
 				rp := repoPath
 				name := filepath.Base(rp)
@@ -116,7 +103,7 @@ func (a *app) renderComposerWorktreeReposControl(c *ui.Context, vc worktreePopov
 					continue
 				}
 				checked := selSet[rp]
-				row := ui.ButtonBase(c.Key("wt-repo-opt-"+blk.ID+"-"+name)).
+				row := ui.ButtonBase(c.Key("wt-repo-opt-"+blockID+"-"+name)).
 					FillWidth().Padding(5, 8).Radius(6).Gap(8).AlignItems(ui.Center).
 					Label(name).AccessSelected(checked)
 				if row.Hovered() {
@@ -143,34 +130,33 @@ func (a *app) renderComposerWorktreeReposControl(c *ui.Context, vc worktreePopov
 						}
 					}
 					if len(next) == 0 {
-						return // keep at least 1 repository selected
+						return
 					}
-					pv.wtPicker.wtSelectedRepos = next
-					if a.agent.wtPrefsB.selectedReposByProject == nil {
-						a.agent.wtPrefsB.selectedReposByProject = make(map[string][]string)
-					}
-					a.agent.wtPrefsB.selectedReposByProject[proj.ID] = append([]string(nil), next...)
+					ps.SelectedRepos = next
+					ctrl.host.SetSelectedRepos(proj.ID, append([]string(nil), next...))
 				})
 			}
 		})
 	}
 }
 
-func (a *app) renderWorktreeRepoSwitcher(c *ui.Context, vc worktreePopoverCtrlArgs) {
-	p, tones, surf, tx, blk, pv, repoPaths := vc.p, vc.tones, vc.surf, vc.tx, vc.blk, vc.pv, vc.repoPaths
-	if pv == nil || blk == nil || len(repoPaths) < 2 {
+// RenderRepoSwitcher draws repository selector chips for multi-repo worktree sessions.
+func (ctrl *Controller) RenderRepoSwitcher(c *ui.Context, vc PopoverCtrlArgs) {
+	p, tones, surf, tx, blockID, ps, repoPaths :=
+		vc.Palette, vc.Tones, vc.Surface, vc.Tx, vc.BlockID, vc.Picker, vc.RepoPaths
+	if ps == nil || blockID == "" || len(repoPaths) < 2 {
 		return
 	}
-	if pv.wtPicker.wtActiveRepoPath == "" {
-		pv.wtPicker.wtActiveRepoPath = repoPaths[0]
+	if ps.ActiveRepoPath == "" {
+		ps.ActiveRepoPath = repoPaths[0]
 	}
-	ui.Row(c.Key("wt-repo-switcher-" + blk.ID)).Gap(4).AlignItems(ui.Center).Wrap().Children(func() {
+	ui.Row(c.Key("wt-repo-switcher-" + blockID)).Gap(4).AlignItems(ui.Center).Wrap().Children(func() {
 		ui.Text(c, tx.WtRepoSwitcherLabel()).FontSize(11).FontWeight(600).TextColor(tones.Tertiary).Padding(0, 4, 0, 0)
 		for _, rp := range repoPaths {
 			target := rp
 			name := filepath.Base(target)
-			sel := pv.wtPicker.wtActiveRepoPath == target
-			btn := ui.ButtonBase(c.Key("wt-repo-sw-"+blk.ID+"-"+name)).
+			sel := ps.ActiveRepoPath == target
+			btn := ui.ButtonBase(c.Key("wt-repo-sw-"+blockID+"-"+name)).
 				Height(24).Padding(0, 8).Radius(6).AlignItems(ui.Center).
 				Label(name).AccessSelected(sel)
 			if sel {
@@ -188,56 +174,23 @@ func (a *app) renderWorktreeRepoSwitcher(c *ui.Context, vc worktreePopoverCtrlAr
 				ui.Text(c, name).FontSize(11.5).FontWeight(500).TextColor(fg).SingleLine()
 			})
 			btn.OnClick(func() {
-				pv.wtPicker.wtActiveRepoPath = target
+				ps.ActiveRepoPath = target
 			})
 		}
 	})
 }
 
-func formatWorktreeElapsed(startedAtMs, finishedAtMs int64, now time.Time) string {
-	if startedAtMs <= 0 {
-		return "0s"
+// RenderSetupCard draws the multi-stage worktree provisioning progress card.
+func (ctrl *Controller) RenderSetupCard(c *ui.Context, args SetupCardArgs) {
+	if ctrl == nil {
+		return
 	}
-	endMs := finishedAtMs
-	if endMs <= 0 {
-		endMs = now.UnixMilli()
-	}
-	d := time.Duration(max(int64(0), endMs-startedAtMs)) * time.Millisecond
-	if d < time.Second {
-		return fmt.Sprintf("%dms", d.Milliseconds())
-	}
-	if d < time.Minute {
-		return fmt.Sprintf("%.1fs", d.Seconds())
-	}
-	mins := int(d / time.Minute)
-	secs := int((d % time.Minute) / time.Second)
-	return fmt.Sprintf("%dm%ds", mins, secs)
-}
-
-func worktreeSetupStageLabel(tx locales.Messages, stageID string) string {
-	switch stageID {
-	case agentproto.WorktreeSetupStageFetch:
-		return tx.WtSetupStageFetch()
-	case agentproto.WorktreeSetupStageCheckout:
-		return tx.WtSetupStageCheckout()
-	case agentproto.WorktreeSetupStageSubmodules:
-		return tx.WtSetupStageSubmodules()
-	case agentproto.WorktreeSetupStageSetupScript:
-		return tx.WtSetupStageScript()
-	case agentproto.WorktreeSetupStageAgent:
-		return tx.WtSetupStageAgent()
-	default:
-		return stageID
-	}
-}
-
-func (a *app) renderWorktreeSetupCard(c *ui.Context, args worktreeSetupCardArgs) {
-	p, tones, surf, tx, blk, pv, sess, snap :=
-		args.p, args.tones, args.surf, args.tx, args.blk, args.pv, args.sess, args.snap
+	p, tones, surf, tx, blockID, ps, sess, snap :=
+		args.Palette, args.Tones, args.Surface, args.Tx, args.BlockID, args.Picker, args.Session, args.Snap
 	if snap == nil {
 		return
 	}
-	elapsed := formatWorktreeElapsed(snap.StartedAtMs, snap.EndedAtMs, c.Now())
+	elapsed := FormatElapsed(snap.StartedAtMs, snap.EndedAtMs, c.Now())
 	setupTermID := ""
 	scriptName := ""
 	if snap.SetupScript != nil {
@@ -247,7 +200,7 @@ func (a *app) renderWorktreeSetupCard(c *ui.Context, args worktreeSetupCardArgs)
 	running := snap.Phase == agentproto.WorktreeSetupPhaseRunning
 	failed := snap.Phase == agentproto.WorktreeSetupPhaseFailed
 	done := snap.Phase == agentproto.WorktreeSetupPhaseDone
-	detailsOpen := pv != nil && pv.wtPicker.wtSetupDetailsOpen
+	detailsOpen := ps != nil && ps.SetupDetailsOpen
 
 	renderGhostLink := func(key, label string, danger bool, onClick func()) {
 		btn := ui.ButtonBase(c.Key(key)).Padding(3, 7).Radius(6).Gap(4).AlignItems(ui.Center).Label(label)
@@ -287,7 +240,7 @@ func (a *app) renderWorktreeSetupCard(c *ui.Context, args worktreeSetupCardArgs)
 				}
 				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, k).FontSize(11.5).TextColor(tones.Secondary).Width(48).SingleLine()
-					ui.Text(c, v).Font(a.monoFontFamily()).FontSize(11.5).TextColor(tones.Tertiary).Grow(1).SingleLine().Ellipsis("…")
+					ui.Text(c, v).Font(ctrl.host.MonoFontFamily()).FontSize(11.5).TextColor(tones.Tertiary).Grow(1).SingleLine().Ellipsis("…")
 				})
 			}
 			addKV(tx.WtSetupDetailBranch(), br)
@@ -300,17 +253,16 @@ func (a *app) renderWorktreeSetupCard(c *ui.Context, args worktreeSetupCardArgs)
 	}
 
 	ui.Column(c.Key("wt-setup-card-"+sess.ID)).FillWidth().Padding(4, 2).Gap(5).Children(func() {
-		a.renderWorktreeSetupTimelineBody(c, args, elapsed, scriptName)
+		ctrl.renderSetupTimelineBody(c, args, elapsed, scriptName)
 
-		// Quiet ghost-muted inline action bar (matches T3 Code WorktreeSetupCard footer)
 		ui.Row(c).FillWidth().Padding(0, 0, 0, 15).Gap(4).AlignItems(ui.Center).Wrap().Children(func() {
 			detLabel := tx.WtSetupActionDetails()
 			if detailsOpen {
 				detLabel = tx.WtSetupActionHideDetails()
 			}
 			renderGhostLink("wt-setup-done-det-"+sess.ID, detLabel, false, func() {
-				if pv != nil {
-					pv.wtPicker.wtSetupDetailsOpen = !pv.wtPicker.wtSetupDetailsOpen
+				if ps != nil {
+					ps.SetupDetailsOpen = !ps.SetupDetailsOpen
 				}
 			})
 			if setupTermID != "" {
@@ -319,24 +271,24 @@ func (a *app) renderWorktreeSetupCard(c *ui.Context, args worktreeSetupCardArgs)
 					termKey = "wt-setup-done-term-" + sess.ID
 				}
 				renderGhostLink(termKey, tx.WtSetupActionOpenTerminal(), false, func() {
-					a.agentOpenSetupTerminal(setupTermID)
+					ctrl.OpenSetupTerminal(setupTermID)
 				})
 			}
 			if failed {
 				renderGhostLink("wt-setup-retry-"+sess.ID, tx.WtSetupActionRetry(), false, func() {
-					a.agentRetryWorktreeSetup(sess.ID)
+					ctrl.RetrySetup(sess.ID)
 				})
 				renderGhostLink("wt-setup-continue-"+sess.ID, tx.WtSetupActionStartAnyway(), false, func() {
-					a.agentContinueWorktreeSetup(sess.ID)
+					ctrl.ContinueSetup(sess.ID)
 				})
 			}
 			if running || failed {
 				renderGhostLink("wt-setup-local-"+sess.ID, tx.WtSetupActionWorkLocally(), false, func() {
-					a.agentWorkLocallyFromSetup(sess.ID)
+					ctrl.WorkLocallyFromSetup(sess.ID)
 				})
 				if snap.Cancellable || failed {
 					renderGhostLink("wt-setup-cancel-"+sess.ID, tx.WtSetupActionCancel(), true, func() {
-						a.agentCancelWorktreeSetup(blk.ID, sess.ID)
+						ctrl.CancelSetup(blockID, sess.ID)
 					})
 				}
 			}
@@ -346,8 +298,8 @@ func (a *app) renderWorktreeSetupCard(c *ui.Context, args worktreeSetupCardArgs)
 	})
 }
 
-func (a *app) renderWorktreeSetupTimelineBody(c *ui.Context, args worktreeSetupCardArgs, elapsed, scriptName string) {
-	p, tones, tx, sess, snap := args.p, args.tones, args.tx, args.sess, args.snap
+func (ctrl *Controller) renderSetupTimelineBody(c *ui.Context, args SetupCardArgs, elapsed, scriptName string) {
+	p, tones, tx, sess, snap := args.Palette, args.Tones, args.Tx, args.Session, args.Snap
 	running := snap.Phase == agentproto.WorktreeSetupPhaseRunning
 	failed := snap.Phase == agentproto.WorktreeSetupPhaseFailed
 	done := snap.Phase == agentproto.WorktreeSetupPhaseDone
@@ -374,7 +326,7 @@ func (a *app) renderWorktreeSetupTimelineBody(c *ui.Context, args worktreeSetupC
 	}
 	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, headerTitle).FontSize(13).FontWeight(500).TextColor(headerColor).Grow(1).SingleLine()
-		ui.Text(c, elapsed).Font(a.monoFontFamily()).FontSize(11.5).TextColor(tones.Tertiary).SingleLine()
+		ui.Text(c, elapsed).Font(ctrl.host.MonoFontFamily()).FontSize(11.5).TextColor(tones.Tertiary).SingleLine()
 	})
 
 	ui.Column(c).FillWidth().Gap(3).Children(func() {
@@ -382,7 +334,7 @@ func (a *app) renderWorktreeSetupTimelineBody(c *ui.Context, args worktreeSetupC
 			stage := st
 			isPending := stage.Status == agentproto.WorktreeSetupStatusPending
 			isSkipped := stage.Status == agentproto.WorktreeSetupStatusSkipped
-			stageLabel := worktreeSetupStageLabel(tx, stage.ID)
+			stageLabel := SetupStageLabel(tx, stage.ID)
 			if stage.ID == agentproto.WorktreeSetupStageSetupScript && scriptName != "" {
 				stageLabel = scriptName
 			}
@@ -413,7 +365,7 @@ func (a *app) renderWorktreeSetupTimelineBody(c *ui.Context, args worktreeSetupC
 				ui.Text(c, stageLabel).FontSize(12.5).TextColor(labelCol).Grow(1).SingleLine().Ellipsis("…")
 				if stage.ID == agentproto.WorktreeSetupStageCheckout && stage.Status == agentproto.WorktreeSetupStatusRunning && stage.Percent != nil && *stage.Percent > 0 {
 					ui.Text(c, tx.WtSetupPercentFmt(strconv.Itoa(*stage.Percent))).
-						Font(a.monoFontFamily()).FontSize(11.5).TextColor(tones.Tertiary).SingleLine()
+						Font(ctrl.host.MonoFontFamily()).FontSize(11.5).TextColor(tones.Tertiary).SingleLine()
 				} else if stage.Detail != "" {
 					ui.Text(c, stage.Detail).FontSize(11.5).TextColor(tones.Tertiary).SingleLine().Ellipsis("…")
 				}
@@ -422,8 +374,8 @@ func (a *app) renderWorktreeSetupTimelineBody(c *ui.Context, args worktreeSetupC
 					if endMs <= 0 && !running {
 						endMs = snap.EndedAtMs
 					}
-					ui.Text(c, formatWorktreeElapsed(stage.StartedAtMs, endMs, c.Now())).
-						Font(a.monoFontFamily()).FontSize(11.5).TextColor(tones.Tertiary).SingleLine()
+					ui.Text(c, FormatElapsed(stage.StartedAtMs, endMs, c.Now())).
+						Font(ctrl.host.MonoFontFamily()).FontSize(11.5).TextColor(tones.Tertiary).SingleLine()
 				}
 			})
 
@@ -440,7 +392,7 @@ func (a *app) renderWorktreeSetupTimelineBody(c *ui.Context, args worktreeSetupC
 					Children(func() {
 						for i, line := range stage.Tail {
 							ui.Text(c.Key(fmt.Sprintf("wt-tail-%s-%d", sess.ID, i)), line).
-								Font(a.monoFontFamily()).FontSize(11.5).TextColor(tailText).SingleLine().Ellipsis("…")
+								Font(ctrl.host.MonoFontFamily()).FontSize(11.5).TextColor(tailText).SingleLine().Ellipsis("…")
 						}
 					})
 			}
@@ -452,223 +404,219 @@ func (a *app) renderWorktreeSetupTimelineBody(c *ui.Context, args worktreeSetupC
 	}
 }
 
-func (a *app) agentOpenSetupTerminal(terminalID string) {
+// OpenSetupTerminal focuses or opens the terminal attached to a worktree setup script.
+func (ctrl *Controller) OpenSetupTerminal(terminalID string) {
+	if ctrl == nil {
+		return
+	}
 	tid := strings.TrimSpace(terminalID)
 	if tid == "" {
 		return
 	}
-	if a.agent.wtPrefsA.worktreeActionHooks != nil && a.agent.wtPrefsA.worktreeActionHooks.onOpenTerminal != nil {
-		a.agent.wtPrefsA.worktreeActionHooks.onOpenTerminal(tid)
+	if ds := ctrl.host.DraftState(); ds != nil && ds.ActionHooks != nil && ds.ActionHooks.OnOpenTerminal != nil {
+		ds.ActionHooks.OnOpenTerminal(tid)
 		return
 	}
-	a.activateOrOpenTerminalByID(tid)
+	ctrl.host.ActivateOrOpenTerminalByID(tid)
 }
 
-func (a *app) activateOrOpenTerminalByID(terminalID string) {
-	wl := a.ensureLayout()
-	for _, b := range wl.Blocks {
-		if b != nil && b.Kind == blockKindTerminal && b.TerminalID == terminalID {
-			if win := wl.windowContainingBlock(b.ID); win != nil {
-				wl.ActiveWindowID = win.ID
-				win.FocusedBlockID = b.ID
-			}
-			a.invalidateAllWindows()
-			return
-		}
-	}
-	win := wl.activeWindow()
-	if win == nil {
+// CancelSetup cancels active worktree provisioning and restores the draft prompt if returned.
+func (ctrl *Controller) CancelSetup(blockID, sessionID string) {
+	if ctrl == nil {
 		return
 	}
-	anchorID := win.FocusedBlockID
-	if anchorID == "" {
-		return
-	}
-	newID := wl.splitBlockSideWithPercent(anchorID, "down", blockKindTerminal, kit.GoldenSplitPct)
-	if newID == "" {
-		return
-	}
-	if termBlk := wl.Blocks[newID]; termBlk != nil {
-		termBlk.TerminalID = terminalID
-		win.FocusedBlockID = termBlk.ID
-		a.term.MarkPendingFocus(termBlk.ID, false)
-		a.invalidateAllWindows()
-	}
-}
-
-func (a *app) agentCancelWorktreeSetup(blockID, sessionID string) {
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
 		return
 	}
-	if a.agent.wtPrefsA.worktreeActionHooks != nil && a.agent.wtPrefsA.worktreeActionHooks.onCancel != nil {
-		a.agent.wtPrefsA.worktreeActionHooks.onCancel(sid)
+	if ds := ctrl.host.DraftState(); ds != nil && ds.ActionHooks != nil && ds.ActionHooks.OnCancel != nil {
+		ds.ActionHooks.OnCancel(sid)
 		return
 	}
-	serverID, rawSID := splitServerEntityID(sid)
+	serverID, rawSID := ctrl.host.SplitServerEntityID(sid)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		var res agentproto.CancelWorktreeSetupResult
-		_, _, err := a.callAgentRPCWithGeneration(ctx, serverID, "agent.worktree.setup.cancel", map[string]any{
+		err := ctrl.host.CallAgentRPCWithGeneration(ctx, serverID, "agent.worktree.setup.cancel", map[string]any{
 			"session_id": rawSID,
 		}, &res)
-		mygo.RunOnMain(func() {
+		ctrl.host.RunOnMain(func() {
 			if err != nil {
-				a.shell().QueueErrorToast(err)
+				ctrl.host.QueueErrorToast(err)
 				return
 			}
-			a.setAgentWorktreeSetupSnapshot(sid, nil)
-			if pv := a.agent.panes[blockID]; pv != nil && strings.TrimSpace(res.RestoredPrompt) != "" {
-				pv.draft = res.RestoredPrompt
-				pv.attachments = append([]string(nil), res.RestoredAttachments...)
-			}
-			a.invalidateAllWindows()
+			ctrl.SetSetupSnapshot(sid, nil)
+			ctrl.host.RestoreSetupDraft(blockID, res.RestoredPrompt, res.RestoredAttachments)
+			ctrl.host.InvalidateAllWindows()
 		})
 	}()
 }
 
-func (a *app) agentWorkLocallyFromSetup(sessionID string) {
+// WorkLocallyFromSetup abandons worktree setup and continues directly in the local repository.
+func (ctrl *Controller) WorkLocallyFromSetup(sessionID string) {
+	if ctrl == nil {
+		return
+	}
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
 		return
 	}
-	if a.agent.wtPrefsA.worktreeActionHooks != nil && a.agent.wtPrefsA.worktreeActionHooks.onWorkLocally != nil {
-		a.agent.wtPrefsA.worktreeActionHooks.onWorkLocally(sid)
+	if ds := ctrl.host.DraftState(); ds != nil && ds.ActionHooks != nil && ds.ActionHooks.OnWorkLocally != nil {
+		ds.ActionHooks.OnWorkLocally(sid)
 		return
 	}
-	serverID, rawSID := splitServerEntityID(sid)
+	serverID, rawSID := ctrl.host.SplitServerEntityID(sid)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		_, _, err := a.callAgentRPCWithGeneration(ctx, serverID, "agent.worktree.setup.work_locally", map[string]any{
+		err := ctrl.host.CallAgentRPCWithGeneration(ctx, serverID, "agent.worktree.setup.work_locally", map[string]any{
 			"session_id": rawSID,
 		}, nil)
-		mygo.RunOnMain(func() {
+		ctrl.host.RunOnMain(func() {
 			if err != nil {
-				a.shell().QueueErrorToast(err)
+				ctrl.host.QueueErrorToast(err)
 				return
 			}
-			a.setAgentWorktreeSetupSnapshot(sid, nil)
-			a.invalidateAllWindows()
+			ctrl.SetSetupSnapshot(sid, nil)
+			ctrl.host.InvalidateAllWindows()
 		})
 	}()
 }
 
-func (a *app) agentRetryWorktreeSetup(sessionID string) {
+// RetrySetup retries a failed worktree setup pipeline.
+func (ctrl *Controller) RetrySetup(sessionID string) {
+	if ctrl == nil {
+		return
+	}
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
 		return
 	}
-	if a.agent.wtPrefsA.worktreeActionHooks != nil && a.agent.wtPrefsA.worktreeActionHooks.onRetry != nil {
-		a.agent.wtPrefsA.worktreeActionHooks.onRetry(sid)
+	if ds := ctrl.host.DraftState(); ds != nil && ds.ActionHooks != nil && ds.ActionHooks.OnRetry != nil {
+		ds.ActionHooks.OnRetry(sid)
 		return
 	}
-	serverID, rawSID := splitServerEntityID(sid)
+	serverID, rawSID := ctrl.host.SplitServerEntityID(sid)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		_, _, err := a.callAgentRPCWithGeneration(ctx, serverID, "agent.worktree.setup.retry", map[string]any{
+		err := ctrl.host.CallAgentRPCWithGeneration(ctx, serverID, "agent.worktree.setup.retry", map[string]any{
 			"session_id": rawSID,
 		}, nil)
-		mygo.RunOnMain(func() {
+		ctrl.host.RunOnMain(func() {
 			if err != nil {
-				a.shell().QueueErrorToast(err)
+				ctrl.host.QueueErrorToast(err)
 			}
-			a.invalidateAllWindows()
+			ctrl.host.InvalidateAllWindows()
 		})
 	}()
 }
 
-func (a *app) agentContinueWorktreeSetup(sessionID string) {
+// ContinueSetup proceeds with session launch after a non-fatal setup script failure.
+func (ctrl *Controller) ContinueSetup(sessionID string) {
+	if ctrl == nil {
+		return
+	}
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
 		return
 	}
-	if a.agent.wtPrefsA.worktreeActionHooks != nil && a.agent.wtPrefsA.worktreeActionHooks.onContinue != nil {
-		a.agent.wtPrefsA.worktreeActionHooks.onContinue(sid)
+	if ds := ctrl.host.DraftState(); ds != nil && ds.ActionHooks != nil && ds.ActionHooks.OnContinue != nil {
+		ds.ActionHooks.OnContinue(sid)
 		return
 	}
-	serverID, rawSID := splitServerEntityID(sid)
+	serverID, rawSID := ctrl.host.SplitServerEntityID(sid)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		_, _, err := a.callAgentRPCWithGeneration(ctx, serverID, "agent.worktree.setup.continue", map[string]any{
+		err := ctrl.host.CallAgentRPCWithGeneration(ctx, serverID, "agent.worktree.setup.continue", map[string]any{
 			"session_id": rawSID,
 		}, nil)
-		mygo.RunOnMain(func() {
+		ctrl.host.RunOnMain(func() {
 			if err != nil {
-				a.shell().QueueErrorToast(err)
+				ctrl.host.QueueErrorToast(err)
 			}
-			a.invalidateAllWindows()
+			ctrl.host.InvalidateAllWindows()
 		})
 	}()
 }
 
-func (a *app) agentFetchWorktreeSettingsForServer(serverID string, onDone func(agentproto.WorktreeSettings, error)) {
+// FetchSettingsForServer loads worktree settings from serverID into DraftState.
+func (ctrl *Controller) FetchSettingsForServer(serverID string, onDone func(agentproto.WorktreeSettings, error)) {
+	if ctrl == nil {
+		return
+	}
+	localID := ctrl.host.LocalServerID()
 	target := strings.TrimSpace(serverID)
 	if target == "" {
-		target = localServerID
+		target = localID
 	}
-	if a.settings.Worktrees.Loading {
+	if ctrl.host.BeginSettingsFetch() {
 		return
 	}
-	a.settings.Worktrees.Loading = true
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
 		var out agentproto.WorktreeSettings
-		_, _, err := a.callAgentRPCWithGeneration(ctx, target, "worktree.settings.get", nil, &out)
-		mygo.RunOnMain(func() {
-			a.settings.Worktrees.Loading = false
+		err := ctrl.host.CallAgentRPCWithGeneration(ctx, target, "worktree.settings.get", nil, &out)
+		ctrl.host.RunOnMain(func() {
+			ctrl.host.EndSettingsFetch()
 			if err == nil {
 				cp := out
-				if a.agent.wtPrefsA.worktreeSettingsByServer == nil {
-					a.agent.wtPrefsA.worktreeSettingsByServer = make(map[string]*agentproto.WorktreeSettings)
+				ds := ctrl.host.DraftState()
+				if ds.SettingsByServer == nil {
+					ds.SettingsByServer = make(map[string]*agentproto.WorktreeSettings)
 				}
-				a.agent.wtPrefsA.worktreeSettingsByServer[target] = &cp
-				if target == localServerID {
+				ds.SettingsByServer[target] = &cp
+				if target == localID {
 					localCopy := cp
-					a.agent.wtPrefsA.worktreeSettings = &localCopy
+					ds.Settings = &localCopy
 				}
-				a.settings.SyncHydratedWorktreeDraft(target, cp)
+				ctrl.host.SyncHydratedWorktreeDraft(target, cp)
 			}
 			if onDone != nil {
 				onDone(out, err)
 			}
-			a.invalidateAllWindows()
+			ctrl.host.InvalidateAllWindows()
 		})
 	}()
 }
 
-func (a *app) agentUpdateWorktreeSettingsForServer(serverID string, next agentproto.WorktreeSettings, onDone func(agentproto.WorktreeSettings, error)) {
+// UpdateSettingsForServer persists updated worktree settings to serverID.
+func (ctrl *Controller) UpdateSettingsForServer(serverID string, next agentproto.WorktreeSettings, onDone func(agentproto.WorktreeSettings, error)) {
+	if ctrl == nil {
+		return
+	}
+	localID := ctrl.host.LocalServerID()
 	target := strings.TrimSpace(serverID)
 	if target == "" {
-		target = localServerID
+		target = localID
 	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		var out agentproto.WorktreeSettings
-		_, _, err := a.callAgentRPCWithGeneration(ctx, target, "worktree.settings.update", map[string]any{
+		err := ctrl.host.CallAgentRPCWithGeneration(ctx, target, "worktree.settings.update", map[string]any{
 			"settings": next,
 		}, &out)
-		mygo.RunOnMain(func() {
+		ctrl.host.RunOnMain(func() {
 			if err == nil {
 				cp := out
-				if a.agent.wtPrefsA.worktreeSettingsByServer == nil {
-					a.agent.wtPrefsA.worktreeSettingsByServer = make(map[string]*agentproto.WorktreeSettings)
+				ds := ctrl.host.DraftState()
+				if ds.SettingsByServer == nil {
+					ds.SettingsByServer = make(map[string]*agentproto.WorktreeSettings)
 				}
-				a.agent.wtPrefsA.worktreeSettingsByServer[target] = &cp
-				if target == localServerID {
+				ds.SettingsByServer[target] = &cp
+				if target == localID {
 					localCopy := cp
-					a.agent.wtPrefsA.worktreeSettings = &localCopy
+					ds.Settings = &localCopy
 				}
 			}
 			if onDone != nil {
 				onDone(out, err)
 			}
-			a.invalidateAllWindows()
+			ctrl.host.InvalidateAllWindows()
 		})
 	}()
 }

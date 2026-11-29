@@ -4,7 +4,9 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/agentproto"
+	companionui "kong/internal/ui/chat/companion"
 	outboxui "kong/internal/ui/chat/outbox"
+	worktreeui "kong/internal/ui/chat/worktree"
 	orchestratorui "kong/internal/ui/orchestrator"
 	translationui "kong/internal/ui/chat/translation"
 	devicesui "kong/internal/ui/devices" 
@@ -71,7 +73,7 @@ func (a *app) resolveChatPaneSessionOrEmpty(c *ui.Context, rc *chatPaneRenderCtx
 	sess, ok := a.agentFindSession(blk.SessionID)
 	var sv *agentSessionView
 	if (blk.SessionID == "" || !ok) && isDraftSideChatBlock(blk) {
-		if draftSess, hasDraft := a.draftSideChatPreviewSession(blk, pv); hasDraft {
+		if draftSess, hasDraft := a.companion().DraftSideChatPreviewSession(blk.ID); hasDraft {
 			sess = draftSess
 			if pv.creating.creatingSession && pv.creating.creatingSessionView != nil {
 				sess.Status = "running"
@@ -414,23 +416,33 @@ func (a *app) renderChatPaneTranscriptBody(c *ui.Context, rc *chatPaneRenderCtx)
 	hasMobileOutbox := rc.flags.hasMobileOutbox
 	surf := a.agentSurfaces(t, p)
 
-	isWfSess := isAgentWorkflowSession(sess)
+	isWfSess := companionui.IsWorkflowSession(sess)
 	if sess.IsSubagent() && (len(sv.items) > 0 || isWfSess) {
-		a.renderAgentSubagentContextBanner(c, p, tones, tx, blk, sess)
+		a.companion().RenderSubagentContextBanner(c, p, kit.AgentTones(tones), tx, blk.ID, sess)
 	} else if sess.IsSideChat() && len(sv.items) > 0 {
-		a.renderAgentSideChatContextBanner(c, p, tones, tx, blk, sess)
+		a.companion().RenderSideChatContextBanner(c, p, kit.AgentTones(tones), tx, blk.ID, sess)
 	}
-	if isWfSess && !agentSessionHasWorkflowScriptItem(sv.items) {
-		a.renderAgentWorkflowOpeningBlock(c, agentWorkflowOpeningBlockArgs{
-			t: t, p: p, tones: tones, tx: tx, blk: blk, sv: sv, sess: sess, paneW: rc.paneW,
+	hasWorkflowScript := false
+	for _, it := range sv.items {
+		if it != nil && it.Source == "workflow_script" {
+			hasWorkflowScript = true
+			break
+		}
+	}
+	if isWfSess && !hasWorkflowScript {
+		a.companion().RenderWorkflowOpeningBlock(c, companionui.WorkflowOpeningBlockArgs{
+			Theme: t, Palette: p, Tones: kit.AgentTones(tones), Tx: tx, BlockID: blk.ID, Session: sess, PaneW: rc.paneW,
 		})
 	}
 	if sv.truncated {
 		a.renderAgentHistoryEarlierControl(c, sess.ID, sv, tones, p, tx)
 	}
-	wtSetupSnap := a.agentWorktreeSetupSnapshot(sess.ID)
+	wtSetupSnap := a.worktreeUI().SetupSnapshot(sess.ID)
 	if wtSetupSnap != nil {
-		a.renderWorktreeSetupCard(c, worktreeSetupCardArgs{t: t, p: p, tones: tones, surf: surf, tx: tx, blk: blk, pv: pv, sess: sess, snap: wtSetupSnap})
+		a.worktreeUI().RenderSetupCard(c, worktreeui.SetupCardArgs{
+			Theme: t, Palette: p, Tones: kit.AgentTones(tones), Surface: surf, Tx: tx,
+			BlockID: blk.ID, Picker: &pv.wtPicker, Session: sess, Snap: wtSetupSnap,
+		})
 	}
 	if wtSetupSnap == nil && len(sv.items) == 0 && !isWfSess && sv.turnError == "" && sv.hydration.retryNotice == "" && !sv.truncated && !hasMobileOutbox {
 		if sv.hydration.hydrating && !sv.hydration.hydrated {
@@ -446,7 +458,7 @@ func (a *app) renderChatPaneTranscriptBody(c *ui.Context, rc *chatPaneRenderCtx)
 				ui.Box(c).Size(36, 36).Radius(10).Center().
 					Background(tones.CardBg).Border(0.5, tones.CardBorder).Children(func() {
 					if sess.IsSubagent() {
-						agentSubagentProviderIcon(sess.UserSelection.Model, sess.EffectiveEngine()).DrawView(c, 18, tones.Secondary, 0, false)
+						companionui.SubagentProviderIcon(sess.UserSelection.Model, sess.EffectiveEngine()).DrawView(c, 18, tones.Secondary, 0, false)
 					} else if sess.IsSideChat() {
 						agentSideChatIcon.StandardView(c, tones.Secondary)
 					} else {
@@ -488,7 +500,7 @@ func (a *app) renderChatPaneTranscriptBody(c *ui.Context, rc *chatPaneRenderCtx)
 		SessionID:      sess.ID,
 	})
 	a.renderAgentSessionNoticesBar(c, p, tones, surf, tx, sv, sess)
-	a.renderAgentSideChatWaitingBanner(c, p, tx, blk, sess)
+	a.companion().RenderSideChatWaitingBanner(c, p, tx, blk.ID, sess)
 
 	if sv.interrupted && !lastAssistantInterrupted {
 		renderAgentSystemNotice(c, "turn-interrupted-"+sess.ID, tx.AgentTurnInterrupted(), tones)
@@ -673,9 +685,9 @@ func (a *app) renderChatPaneTurnSegments(
 		if seg.userItem != nil {
 			if seg.userItem.Source == "workflow_script" {
 				userKey := agentItemKey(seg.userItem)
-				a.renderAgentWorkflowOpeningBlock(c, agentWorkflowOpeningBlockArgs{
-					t: t, p: p, tones: tones, tx: tx, blk: blk, sv: sv, sess: sess,
-					scriptKey: "wf-script:" + userKey, scriptText: seg.userItem.Text, paneW: paneW,
+				a.companion().RenderWorkflowOpeningBlock(c, companionui.WorkflowOpeningBlockArgs{
+					Theme: t, Palette: p, Tones: kit.AgentTones(tones), Tx: tx, BlockID: blk.ID, Session: sess,
+					ScriptKey: "wf-script:" + userKey, ScriptText: seg.userItem.Text, PaneW: paneW,
 				})
 				continue
 			}
@@ -723,7 +735,10 @@ func (a *app) renderChatPaneTurnSegments(
 			continue
 		}
 		if seg.notificationItem != nil {
-			a.renderAgentNotificationRow(c, t, p, tones, tx, blk.ID, seg.notificationItem)
+			a.companion().RenderNotificationRow(c, companionui.NotificationRowArgs{
+				Theme: t, Palette: p, Tones: kit.AgentTones(tones), Tx: tx,
+				BlockID: blk.ID, Item: toCompanionRenderItem(seg.notificationItem),
+			})
 			continue
 		}
 		traceKey := agentAllocateTraceKey(seg, curIdx, seenTraceKeys)

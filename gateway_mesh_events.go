@@ -117,7 +117,7 @@ func (a *app) handleMeshNodeEvent(serverID string, ev kongrpc.SequencedEvent) {
 			Snapshot  *agentproto.WorktreeSetupSnapshot `json:"snapshot"`
 		}
 		if json.Unmarshal(ev.Data, &wEv) == nil && strings.TrimSpace(wEv.SessionID) != "" {
-			a.setAgentWorktreeSetupSnapshot(qualifyServerEntityID(sid, wEv.SessionID), wEv.Snapshot)
+			a.worktreeUI().SetSetupSnapshot(qualifyServerEntityID(sid, wEv.SessionID), wEv.Snapshot)
 		}
 	case "terminal_index_changed":
 		var payload struct {

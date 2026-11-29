@@ -1,18 +1,18 @@
-package main
+package companion
 
 import (
-	"kong/internal/agentproto"
 	"strconv"
 	"strings"
 	"time"
 
-	"kong/locales"
-
 	"github.com/egoist/mygo/ui"
+	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
+	"kong/locales"
 )
 
-func formatAgentSubagentDisplayTitle(meta agentproto.SubagentStateMeta, sess *agentproto.Session) string {
+// FormatSubagentDisplayTitle formats a human-friendly title for a subagent item or session.
+func FormatSubagentDisplayTitle(meta agentproto.SubagentStateMeta, sess *agentproto.Session) string {
 	agentPath := meta.AgentPath
 	role := meta.Role
 	title := meta.Title
@@ -34,7 +34,8 @@ func formatAgentSubagentDisplayTitle(meta agentproto.SubagentStateMeta, sess *ag
 	return agentproto.FormatSubagentDisplayTitle(agentPath, role, title, threadID)
 }
 
-func formatAgentSubagentSessionTitle(sess agentproto.Session) string {
+// FormatSubagentSessionTitle formats a display title directly from a subagent Session.
+func FormatSubagentSessionTitle(sess agentproto.Session) string {
 	var agentPath, role string
 	if sess.ProviderSubagent != nil {
 		agentPath = sess.ProviderSubagent.AgentPath
@@ -43,7 +44,8 @@ func formatAgentSubagentSessionTitle(sess agentproto.Session) string {
 	return agentproto.FormatSubagentDisplayTitle(agentPath, role, sess.Title, sess.ActiveNativeThreadID())
 }
 
-func agentSubagentMiddleTruncate(raw string, maxRunes int) string {
+// SubagentMiddleTruncate trims raw to maxRunes while keeping both ends readable.
+func SubagentMiddleTruncate(raw string, maxRunes int) string {
 	s := strings.TrimSpace(raw)
 	if s == "" || maxRunes <= 0 {
 		return s
@@ -60,7 +62,8 @@ func agentSubagentMiddleTruncate(raw string, maxRunes int) string {
 	return strings.TrimSpace(string(runes[:head])) + "..." + strings.TrimSpace(string(runes[len(runes)-tail:]))
 }
 
-func agentSubagentEffectiveStatus(it *agentRenderItem, meta agentproto.SubagentStateMeta, sess *agentproto.Session) string {
+// SubagentEffectiveStatus resolves the current status across item metadata and linked child session.
+func SubagentEffectiveStatus(it *RenderItem, meta agentproto.SubagentStateMeta, sess *agentproto.Session) string {
 	if sess != nil && sess.ProviderSubagent != nil && sess.ProviderSubagent.Status != "" {
 		st := sess.ProviderSubagent.Status
 		if agentproto.IsSubagentSettledStatus(st) || meta.Status == "" || agentproto.IsSubagentActiveStatus(st) {
@@ -76,7 +79,8 @@ func agentSubagentEffectiveStatus(it *agentRenderItem, meta agentproto.SubagentS
 	return agentproto.SubagentStatusCompleted
 }
 
-func agentSubagentStatusLabel(tx locales.Messages, status string) string {
+// SubagentStatusLabel returns localized copy for a subagent status code.
+func SubagentStatusLabel(tx locales.Messages, status string) string {
 	switch status {
 	case agentproto.SubagentStatusSpawning:
 		return tx.AgentSubagentStatusSpawning()
@@ -93,7 +97,8 @@ func agentSubagentStatusLabel(tx locales.Messages, status string) string {
 	}
 }
 
-func agentSubagentStatusTone(p kit.Palette, tones agentTones, status string) ui.Color {
+// SubagentStatusTone picks the palette accent color for a subagent status code.
+func SubagentStatusTone(p kit.Palette, tones kit.AgentTones, status string) ui.Color {
 	switch status {
 	case agentproto.SubagentStatusSpawning, agentproto.SubagentStatusRunning:
 		return p.Accent
@@ -110,20 +115,21 @@ func agentSubagentStatusTone(p kit.Palette, tones agentTones, status string) ui.
 	}
 }
 
-func agentSubagentCardDetail(tx locales.Messages, it *agentRenderItem, meta agentproto.SubagentStateMeta, sess *agentproto.Session, status string) string {
+// SubagentCardDetail extracts a compact single-line summary for a subagent timeline card.
+func SubagentCardDetail(tx locales.Messages, it *RenderItem, meta agentproto.SubagentStateMeta, sess *agentproto.Session, status string) string {
 	promptSource := strings.TrimSpace(meta.Message)
 	if promptSource == "" && sess != nil && sess.ProviderSubagent != nil {
 		promptSource = strings.TrimSpace(sess.ProviderSubagent.Prompt)
 	}
 	if agentproto.IsSubagentActiveStatus(status) {
 		if progress := strings.TrimSpace(meta.Progress); progress != "" {
-			return agentSubagentMiddleTruncate(progress, 68)
+			return SubagentMiddleTruncate(progress, 68)
 		}
 		if status == agentproto.SubagentStatusWaiting {
 			return tx.AgentSubagentWaitingApproval()
 		}
 		if clean := agentproto.CleanSubagentResultPreview(promptSource, 120); clean != "" {
-			return agentSubagentMiddleTruncate(clean, 68)
+			return SubagentMiddleTruncate(clean, 68)
 		}
 	}
 	rawResult := meta.Result
@@ -137,12 +143,13 @@ func agentSubagentCardDetail(tx locales.Messages, it *agentRenderItem, meta agen
 		rawResult = promptSource
 	}
 	if clean := agentproto.CleanSubagentResultPreview(rawResult, 120); clean != "" {
-		return agentSubagentMiddleTruncate(clean, 72)
+		return SubagentMiddleTruncate(clean, 72)
 	}
-	return agentSubagentStatusLabel(tx, status)
+	return SubagentStatusLabel(tx, status)
 }
 
-func agentSubagentTiming(nowMs int64, it *agentRenderItem, meta agentproto.SubagentStateMeta, sess *agentproto.Session, status string) (startMs, endMs, elapsedMs int64, active bool) {
+// SubagentTiming computes start/end timestamps, elapsed milliseconds, and active flag.
+func SubagentTiming(nowMs int64, it *RenderItem, meta agentproto.SubagentStateMeta, sess *agentproto.Session, status string) (startMs, endMs, elapsedMs int64, active bool) {
 	startMs = meta.StartedAtMs
 	if startMs <= 0 && it != nil {
 		startMs = it.StartedAtMs
@@ -178,7 +185,8 @@ func agentSubagentTiming(nowMs int64, it *agentRenderItem, meta agentproto.Subag
 	return startMs, endMs, 0, false
 }
 
-func agentSubagentProviderIcon(model, engine string) kit.IconRef {
+// SubagentProviderIcon selects the brand icon matching a subagent's engine or model.
+func SubagentProviderIcon(model, engine string) kit.IconRef {
 	lowerModel := strings.ToLower(strings.TrimSpace(model))
 	lowerEngine := strings.ToLower(strings.TrimSpace(engine))
 	switch {
@@ -193,12 +201,13 @@ func agentSubagentProviderIcon(model, engine string) kit.IconRef {
 	}
 }
 
-func renderAgentSubagentAvatar(c *ui.Context, opts agentSubagentAvatarOpts) ui.Element {
+// RenderSubagentAvatar draws a circular provider avatar with an optional live status indicator dot.
+func RenderSubagentAvatar(c *ui.Context, opts SubagentAvatarOpts) ui.Element {
 	p, tones, model, engine, status, size, showDot :=
-		opts.p, opts.tones, opts.model, opts.engine, opts.status, opts.size, opts.showDot
+		opts.Palette, opts.Tones, opts.Model, opts.Engine, opts.Status, opts.Size, opts.ShowDot
 	avatar := ui.Box(c).Size(size, size).Radius(size/2).Center().Shrink(0).
 		Background(tones.CardBg).Border(0.75, tones.CardBorder)
-	icon := agentSubagentProviderIcon(model, engine)
+	icon := SubagentProviderIcon(model, engine)
 	avatar.Children(func() {
 		iconSize := max(float32(10), size*0.64)
 		icon.DrawView(c, iconSize, tones.Secondary, 0, false).AccessHidden(true)
@@ -207,7 +216,7 @@ func renderAgentSubagentAvatar(c *ui.Context, opts agentSubagentAvatarOpts) ui.E
 			if size >= 20 {
 				dotSize = 7
 			}
-			dotColor := agentSubagentStatusTone(p, tones, status)
+			dotColor := SubagentStatusTone(p, tones, status)
 			ui.Box(c).Absolute().Right(-1).Bottom(-1).Size(dotSize, dotSize).Radius(dotSize/2).
 				Background(dotColor).Border(1, tones.CardBg).AccessHidden(true)
 		}
@@ -215,23 +224,24 @@ func renderAgentSubagentAvatar(c *ui.Context, opts agentSubagentAvatarOpts) ui.E
 	return avatar
 }
 
-func agentSubagentMetaForItem(a *app, it *agentRenderItem) (agentproto.SubagentStateMeta, *agentproto.Session) {
+// SubagentMetaForItem resolves the subagent metadata and matching active child Session for it.
+func (ctrl *Controller) SubagentMetaForItem(it *RenderItem) (agentproto.SubagentStateMeta, *agentproto.Session) {
 	var meta agentproto.SubagentStateMeta
 	if it != nil && len(it.Subagents) > 0 {
 		meta = it.Subagents[0]
 	}
-	if a != nil {
-		if sess, ok := a.agentResolveSubagentSession(meta.SessionID, meta.ThreadID); ok {
+	if ctrl != nil {
+		if sess, ok := ctrl.ResolveSubagentSession(meta.SessionID, meta.ThreadID); ok {
 			return meta, &sess
 		}
 	}
 	return meta, nil
 }
 
-type agentSubagentTooltipArgs struct {
+type subagentTooltipArgs struct {
 	t             *ui.Theme
 	p             kit.Palette
-	tones         agentTones
+	tones         kit.AgentTones
 	tx            locales.Messages
 	title         string
 	model         string
@@ -246,15 +256,12 @@ type agentSubagentTooltipArgs struct {
 	status        string
 }
 
-func (a *app) renderAgentSubagentTooltip(c *ui.Context, row ui.Element, args agentSubagentTooltipArgs) {
+func (ctrl *Controller) renderSubagentTooltip(c *ui.Context, row ui.Element, args subagentTooltipArgs) {
 	t, p, tones, tx := args.t, args.p, args.tones, args.tx
 	title, model, effort, statusLabel, elapsedLabel := args.title, args.model, args.effort, args.statusLabel, args.elapsedLabel
 	branch, worktree, envLabel, promptPreview, preview, status := args.branch, args.worktree, args.envLabel, args.promptPreview, args.preview, args.status
 	ui.TooltipBase(c, row, func(tip ui.Element) {
-		surf := (&app{}).agentSurfaces(t, p)
-		if a != nil {
-			surf = a.agentSurfaces(t, p)
-		}
+		surf := ctrl.host.AgentSurfaces(t, p)
 		tip.AttachTo(row, ui.AnchorTopEnd, ui.AnchorTopStart).MarginStart(8).
 			MaxWidth(320).Padding(10, 12).Radius(10).
 			Background(surf.PopoverBg).Border(1, surf.PopoverBorder).
@@ -262,7 +269,7 @@ func (a *app) renderAgentSubagentTooltip(c *ui.Context, row ui.Element, args age
 		tip.Column().Gap(6).MinWidth(0)
 		tip.Children(func() {
 			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Size(6, 6).Radius(3).Background(agentSubagentStatusTone(p, tones, status)).Shrink(0)
+				ui.Box(c).Size(6, 6).Radius(3).Background(SubagentStatusTone(p, tones, status)).Shrink(0)
 				ui.Text(c, title).FontSize(12).FontWeight(600).TextColor(p.Text).
 					Grow(1).Shrink(1).MinWidth(0)
 				if elapsedLabel != "" {
@@ -289,7 +296,7 @@ func (a *app) renderAgentSubagentTooltip(c *ui.Context, row ui.Element, args age
 					loc = append(loc, tx.AgentSubagentBranchLabel()+": "+branch)
 				}
 				if worktree != "" {
-					loc = append(loc, tx.AgentSubagentWorktreeLabel()+": "+agentSubagentMiddleTruncate(worktree, 40))
+					loc = append(loc, tx.AgentSubagentWorktreeLabel()+": "+SubagentMiddleTruncate(worktree, 40))
 				}
 				ui.Text(c, strings.Join(loc, " · ")).FontSize(10.5).TextColor(tones.Tertiary)
 			}
@@ -306,7 +313,8 @@ func (a *app) renderAgentSubagentTooltip(c *ui.Context, row ui.Element, args age
 	})
 }
 
-func agentSubagentEffectiveEngine(meta agentproto.SubagentStateMeta, sess *agentproto.Session) string {
+// SubagentEffectiveEngine infers the provider engine for a subagent item or linked Session.
+func SubagentEffectiveEngine(meta agentproto.SubagentStateMeta, sess *agentproto.Session) string {
 	if sess != nil {
 		if eng := strings.TrimSpace(sess.EffectiveEngine()); eng != "" {
 			return eng
@@ -322,15 +330,19 @@ func agentSubagentEffectiveEngine(meta agentproto.SubagentStateMeta, sess *agent
 	return agentproto.EngineCodex
 }
 
-func (a *app) renderAgentSubagentRow(c *ui.Context, args agentSubagentRowArgs) {
+// RenderSubagentRow draws a single subagent timeline row with click-to-open companion navigation.
+func (ctrl *Controller) RenderSubagentRow(c *ui.Context, args SubagentRowArgs) {
+	if ctrl == nil {
+		return
+	}
 	t, p, tones, tx, blockID, it, indented :=
-		args.t, args.p, args.tones, args.tx, args.blockID, args.it, args.indented
+		args.Theme, args.Palette, args.Tones, args.Tx, args.BlockID, args.Item, args.Indented
 	if it == nil {
 		return
 	}
-	meta, sess := agentSubagentMetaForItem(a, it)
-	status := agentSubagentEffectiveStatus(it, meta, sess)
-	title := formatAgentSubagentDisplayTitle(meta, sess)
+	meta, sess := ctrl.SubagentMetaForItem(it)
+	status := SubagentEffectiveStatus(it, meta, sess)
+	title := FormatSubagentDisplayTitle(meta, sess)
 	model := meta.Model
 	effort := meta.ReasoningEffort
 	branch := meta.Branch
@@ -347,13 +359,13 @@ func (a *app) renderAgentSubagentRow(c *ui.Context, args agentSubagentRowArgs) {
 	}
 
 	nowMs := c.Now().UnixMilli()
-	_, _, elapsedMs, active := agentSubagentTiming(nowMs, it, meta, sess, status)
+	_, _, elapsedMs, active := SubagentTiming(nowMs, it, meta, sess, status)
 	if active && !c.WindowHidden() {
 		c.After(time.Second)
 	}
-	elapsedLabel := formatAgentWorkDuration(elapsedMs)
-	statusLabel := agentSubagentStatusLabel(tx, status)
-	detail := agentSubagentCardDetail(tx, it, meta, sess, status)
+	elapsedLabel := ctrl.host.FormatWorkDuration(elapsedMs)
+	statusLabel := SubagentStatusLabel(tx, status)
+	_ = SubagentCardDetail(tx, it, meta, sess, status)
 	promptSource := strings.TrimSpace(meta.Message)
 	if promptSource == "" && sess != nil && sess.ProviderSubagent != nil {
 		promptSource = strings.TrimSpace(sess.ProviderSubagent.Prompt)
@@ -373,12 +385,14 @@ func (a *app) renderAgentSubagentRow(c *ui.Context, args agentSubagentRowArgs) {
 		targetID = sess.ID
 	}
 	canOpen := targetID != ""
-	isWorkflow := isAgentWorkflowSubagent(meta, sess)
-	wfSummary := agentWorkflowProgressSummary(tx, effectiveSubagentWorkflow(meta, sess))
-	rowEngine := agentSubagentEffectiveEngine(meta, sess)
-	if sess == nil && a != nil {
-		if blk := a.ensureLayout().Blocks[blockID]; blk != nil && blk.SessionID != "" {
-			if parentSess, ok := a.agentFindSession(blk.SessionID); ok && strings.TrimSpace(parentSess.EffectiveEngine()) != "" {
+	isWorkflow := IsWorkflowSubagent(meta, sess)
+	wfSummary := WorkflowProgressSummary(tx, EffectiveSubagentWorkflow(meta, sess))
+	rowEngine := SubagentEffectiveEngine(meta, sess)
+	var blkSessionID string
+	if blk, ok := ctrl.host.BlockByID(blockID); ok {
+		blkSessionID = blk.SessionID
+		if sess == nil && blkSessionID != "" {
+			if parentSess, found := ctrl.host.FindSession(blkSessionID); found && strings.TrimSpace(parentSess.EffectiveEngine()) != "" {
 				lowerID := strings.ToLower(strings.TrimSpace(meta.SubagentID))
 				if !strings.HasPrefix(lowerID, "antigravity:") && !strings.HasPrefix(lowerID, "agy:") &&
 					!strings.HasPrefix(lowerID, "claude:") && !strings.HasPrefix(lowerID, "claudecode:") {
@@ -396,11 +410,11 @@ func (a *app) renderAgentSubagentRow(c *ui.Context, args agentSubagentRowArgs) {
 	if stopTaskID == "" {
 		stopTaskID = strings.TrimSpace(it.ID)
 	}
-	stopSID := a.blockWorkspaceServerIDByID(blockID)
-	if stopSID == localServerID && sess != nil && sess.ProjectID != "" {
-		stopSID, _ = splitServerEntityID(sess.ProjectID)
+	stopSID := ctrl.host.BlockWorkspaceServerID(blockID)
+	if stopSID == ctrl.host.LocalServerID() && sess != nil && sess.ProjectID != "" {
+		stopSID, _ = ctrl.host.SplitServerEntityID(sess.ProjectID)
 	}
-	showSubagentStop := active && stopTaskID != "" && a != nil && a.providerCapabilitiesForServer(stopSID, rowEngine).SupportsStopTask
+	showSubagentStop := active && stopTaskID != "" && ctrl.host.SupportsStopTask(stopSID, rowEngine)
 	stopHint := tx.AgentSubagentStopHint()
 	if isWorkflow {
 		stopHint = tx.AgentWorkflowStopHint()
@@ -411,27 +425,28 @@ func (a *app) renderAgentSubagentRow(c *ui.Context, args agentSubagentRowArgs) {
 	if indented {
 		minHeight = kit.WorkspaceControlSize(c, 26)
 	}
-	rowFont := a.scaledDocFont(13.5)
+	rowFont := ctrl.host.ScaledDocFont(13.5)
 	dark := t.Dark
 	showBottomRule := !indented && !active
+	disableMotion := ctrl.host.MotionDisabled(c)
 	rowWrap := ui.Column(c.Key("subagent-row-wrap-" + firstNonEmptyString(it.ID, targetID, "item"))).FillWidth().MinWidth(0).Gap(0)
 	rowWrap.Children(func() {
 		renderRowBtn := func() {
-			row, hovered, pressed := a.buildAgentSubagentRowElement(c, agentSubagentRowElemArgs{
+			row, hovered, pressed := ctrl.buildSubagentRowElement(c, subagentRowElemArgs{
 				p: p, tx: tx, rowKey: rowKey, title: title, statusText: statusLabel,
 				blockID: blockID, targetID: targetID, canOpen: canOpen, isWorkflow: isWorkflow,
 				minHeight: minHeight,
 			})
 			activeRow := hovered || pressed
-			labelCol := agentTraceLabelColor(dark, p, activeRow)
-			metaCol := agentTraceMetaColor(dark, p, activeRow)
+			labelCol := ctrl.host.TraceLabelColor(dark, p, activeRow)
+			metaCol := ctrl.host.TraceMetaColor(dark, p, activeRow)
 
 			row.Children(func() {
 				if active {
-					renderAgentTimelineLoader(c, a.agentBlockSessionID(blockID), rowFont, dark, p, a.agentMotionDisabled(c))
+					ctrl.host.RenderTimelineLoader(c, blkSessionID, rowFont, dark, p, disableMotion)
 				} else if status == agentproto.SubagentStatusFailed || status == agentproto.SubagentStatusWaiting {
-					agentTraceStatusGutter(c).Children(func() {
-						ui.Box(c).Size(5, 5).Radius(2.5).Background(agentSubagentStatusTone(p, tones, status))
+					ctrl.host.TraceStatusGutter(c).Children(func() {
+						ui.Box(c).Size(5, 5).Radius(2.5).Background(SubagentStatusTone(p, tones, status))
 					})
 				}
 
@@ -452,28 +467,35 @@ func (a *app) renderAgentSubagentRow(c *ui.Context, args agentSubagentRowArgs) {
 
 				statusColor := metaCol
 				if active || status == agentproto.SubagentStatusFailed || status == agentproto.SubagentStatusWaiting {
-					statusColor = agentSubagentStatusTone(p, tones, status)
+					statusColor = SubagentStatusTone(p, tones, status)
 				}
 				ui.Text(c, statusLabel).FontSize(rowFont).TextColor(statusColor).SingleLine().Shrink(0)
 				if elapsedLabel != "" && active {
 					ui.Text(c, elapsedLabel).FontSize(rowFont).TextColor(metaCol).FontFeatures("tnum").SingleLine().Shrink(0)
 				}
 				if canOpen {
-					renderAgentTraceChevron(c, 0, metaCol)
+					ctrl.host.RenderTraceChevron(c, 0, metaCol)
 				}
 			})
 
-			a.renderAgentSubagentTooltip(c, row, agentSubagentTooltipArgs{t: t, p: p, tones: tones, tx: tx, title: title, model: model, effort: effort, statusLabel: statusLabel, elapsedLabel: elapsedLabel, branch: branch, worktree: worktree, envLabel: envLabel, promptPreview: promptPreview, preview: tooltipPreview, status: status})
+			ctrl.renderSubagentTooltip(c, row, subagentTooltipArgs{
+				t: t, p: p, tones: tones, tx: tx, title: title, model: model, effort: effort,
+				statusLabel: statusLabel, elapsedLabel: elapsedLabel, branch: branch, worktree: worktree,
+				envLabel: envLabel, promptPreview: promptPreview, preview: tooltipPreview, status: status,
+			})
 		}
 
 		ui.Row(c.Key("subagent-row-bar-" + firstNonEmptyString(it.ID, targetID, "item"))).FillWidth().MinWidth(0).Gap(4).AlignItems(ui.Center).Children(func() {
 			renderRowBtn()
 			if showSubagentStop {
-				a.renderAgentStopTaskButton(c, agentStopTaskButtonOpts{
-					p: p, tones: tones, tx: tx,
-					keyPrefix: "subagent-row-stop-" + firstNonEmptyString(it.ID, targetID, "item"), confirmKey: blockID + ":subagent:" + stopTaskID, hint: stopHint,
-					padX: 9, disableMotion: a.agentMotionDisabled(c),
-					onConfirm: func() { a.stopClaudeTaskForSession(blockID, stopTaskID) },
+				ctrl.host.RenderStopTaskButton(c, StopTaskButtonOpts{
+					Palette: p, Tones: tones, Tx: tx,
+					KeyPrefix:  "subagent-row-stop-" + firstNonEmptyString(it.ID, targetID, "item"),
+					ConfirmKey: blockID + ":subagent:" + stopTaskID,
+					Hint:       stopHint,
+					PadX:       9,
+					DisableMotion: disableMotion,
+					OnConfirm:  func() { ctrl.host.StopClaudeTaskForSession(blockID, stopTaskID) },
 				})
 			}
 		})
@@ -486,17 +508,19 @@ func (a *app) renderAgentSubagentRow(c *ui.Context, args agentSubagentRowArgs) {
 			ui.Box(c).FillWidth().Height(0.75).Margin(2, 0, 2, 0).Background(p.Text.Alpha(ruleAlpha))
 		}
 	})
-	_ = detail
 }
 
-func (a *app) renderAgentSubagentGroup(c *ui.Context, args agentSubagentGroupArgs) {
-	t, p, tones, tx, pv, blockID, sv, traceKey, g, forceOpen :=
-		args.t, args.p, args.tones, args.tx, args.pv, args.blockID, args.sv, args.traceKey, args.g, args.forceOpen
-	if len(g.items) == 0 {
+// RenderSubagentGroup draws either a single subagent row or a collapsible group of subagent rows.
+func (ctrl *Controller) RenderSubagentGroup(c *ui.Context, args SubagentGroupArgs) {
+	if ctrl == nil {
 		return
 	}
-	if len(g.items) == 1 {
-		a.renderAgentSubagentRow(c, agentSubagentRowArgs{t: t, p: p, tones: tones, tx: tx, blockID: blockID, it: g.items[0]})
+	t, p, tones, tx, blockID, traceKey := args.Theme, args.Palette, args.Tones, args.Tx, args.BlockID, args.TraceKey
+	if len(args.Items) == 0 {
+		return
+	}
+	if len(args.Items) == 1 {
+		ctrl.RenderSubagentRow(c, SubagentRowArgs{Theme: t, Palette: p, Tones: tones, Tx: tx, BlockID: blockID, Item: args.Items[0]})
 		return
 	}
 
@@ -504,9 +528,9 @@ func (a *app) renderAgentSubagentGroup(c *ui.Context, args agentSubagentGroupArg
 	var workingCount, waitingCount, doneCount, failedCount, stoppedCount int
 	var minStart, maxEnd int64
 	anyActive := false
-	for _, it := range g.items {
-		meta, sess := agentSubagentMetaForItem(a, it)
-		status := agentSubagentEffectiveStatus(it, meta, sess)
+	for _, it := range args.Items {
+		meta, sess := ctrl.SubagentMetaForItem(it)
+		status := SubagentEffectiveStatus(it, meta, sess)
 		switch status {
 		case agentproto.SubagentStatusSpawning, agentproto.SubagentStatusRunning:
 			workingCount++
@@ -521,7 +545,7 @@ func (a *app) renderAgentSubagentGroup(c *ui.Context, args agentSubagentGroupArg
 		default:
 			doneCount++
 		}
-		startMs, endMs, _, _ := agentSubagentTiming(nowMs, it, meta, sess, status)
+		startMs, endMs, _, _ := SubagentTiming(nowMs, it, meta, sess, status)
 		if startMs > 0 && (minStart == 0 || startMs < minStart) {
 			minStart = startMs
 		}
@@ -540,7 +564,7 @@ func (a *app) renderAgentSubagentGroup(c *ui.Context, args agentSubagentGroupArg
 	if minStart > 0 && wallEnd > minStart {
 		wallMs = wallEnd - minStart
 	}
-	wallLabel := formatAgentWorkDuration(wallMs)
+	wallLabel := ctrl.host.FormatWorkDuration(wallMs)
 
 	var mix []string
 	if workingCount > 0 {
@@ -559,20 +583,24 @@ func (a *app) renderAgentSubagentGroup(c *ui.Context, args agentSubagentGroupArg
 		mix = append(mix, tx.AgentSubagentMixStopped(strconv.Itoa(stoppedCount)))
 	}
 	mixLabel := strings.Join(mix, " · ")
-	countLabel := tx.AgentSubagentsCount(strconv.Itoa(len(g.items)))
+	countLabel := tx.AgentSubagentsCount(strconv.Itoa(len(args.Items)))
 
-	groupKey := traceKey + ":subgrp:" + g.key
-	gs := sv.timelineGroupState(groupKey)
-	expanded := agentResolveGroupExpanded(gs, forceOpen)
+	groupKey := traceKey + ":subgrp:" + args.GroupKey
+	expanded, flip := ctrl.host.ToggleSubagentGroupExpanded(args.SessionID, args.SessionView, groupKey, args.ForceOpen)
 
 	col := ui.Column(c.Key("subagent-grp-col-" + groupKey)).FillWidth().MinWidth(0).Gap(5)
-	prog := a.agentProgress(col, "subgrp-open-"+groupKey, expanded, c)
-	if pv != nil && ((expanded && prog < 0.999) || (!expanded && prog > 0.005)) {
-		pv.scrollAnchor.disclosureAnimating = true
+	prog := ctrl.host.AgentProgress(col, "subgrp-open-"+groupKey, expanded, c)
+	if (expanded && prog < 0.999) || (!expanded && prog > 0.005) {
+		ctrl.host.SetDisclosureAnimating(blockID)
 	}
 
+	var blkSessionID string
+	if blk, ok := ctrl.host.BlockByID(blockID); ok {
+		blkSessionID = blk.SessionID
+	}
+	disableMotion := ctrl.host.MotionDisabled(c)
 	col.Children(func() {
-		rowFont := a.scaledDocFont(13.5)
+		rowFont := ctrl.host.ScaledDocFont(13.5)
 		ui.Row(c.Key("subagent-grp-hdr-wrap-" + groupKey)).FillWidth().MinWidth(0).Children(func() {
 			hdr := ui.ButtonBase(c.Key("subagent-grp-hdr-"+groupKey)).MaxWidthPercent(100).MinWidth(0).Shrink(1).
 				MinHeight(kit.WorkspaceControlSize(c, 26)).Padding(3, 8, 3, 6).Margin(0, 0, 0, -6).Radius(7).Gap(4).
@@ -585,12 +613,12 @@ func (a *app) renderAgentSubagentGroup(c *ui.Context, args agentSubagentGroupArg
 			}
 
 			activeRow := hdr.Hovered() || hdr.Pressed()
-			labelCol := agentTraceLabelColor(t.Dark, p, activeRow)
-			metaCol := agentTraceMetaColor(t.Dark, p, activeRow)
+			labelCol := ctrl.host.TraceLabelColor(t.Dark, p, activeRow)
+			metaCol := ctrl.host.TraceMetaColor(t.Dark, p, activeRow)
 
 			hdr.Children(func() {
 				if anyActive {
-					renderAgentTimelineLoader(c, a.agentBlockSessionID(blockID), rowFont, t.Dark, p, a.agentMotionDisabled(c))
+					ctrl.host.RenderTimelineLoader(c, blkSessionID, rowFont, t.Dark, p, disableMotion)
 				}
 				ui.Text(c, countLabel).FontSize(rowFont).TextColor(labelCol).
 					FontFeatures("tnum").SingleLine().Shrink(0)
@@ -601,15 +629,12 @@ func (a *app) renderAgentSubagentGroup(c *ui.Context, args agentSubagentGroupArg
 				if wallLabel != "" && anyActive {
 					ui.Text(c, wallLabel).FontSize(rowFont).TextColor(metaCol).FontFeatures("tnum").SingleLine().Shrink(0)
 				}
-				renderAgentTraceChevron(c, prog*90, metaCol)
+				ctrl.host.RenderTraceChevron(c, prog*90, metaCol)
 			})
 
 			hdr.OnClick(func() {
-				next := !expanded
-				if next {
-					gs.override = 1
-				} else {
-					gs.override = -1
+				if flip != nil {
+					flip()
 				}
 				c.Services().Invalidate()
 			})
@@ -623,8 +648,11 @@ func (a *app) renderAgentSubagentGroup(c *ui.Context, args agentSubagentGroupArg
 				body.MaxHeight(max(1, 560*prog))
 			}
 			body.Children(func() {
-				for _, item := range g.items {
-					a.renderAgentSubagentRow(c, agentSubagentRowArgs{t: t, p: p, tones: tones, tx: tx, blockID: blockID, it: item, indented: true})
+				for _, item := range args.Items {
+					ctrl.RenderSubagentRow(c, SubagentRowArgs{
+						Theme: t, Palette: p, Tones: tones, Tx: tx,
+						BlockID: blockID, Item: item, Indented: true,
+					})
 				}
 			})
 		}

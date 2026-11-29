@@ -200,7 +200,7 @@ func TestAgentSubagentFilteringCompanionSplitAndApprovalBadge(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.applyAgentIndex(snap)
-	if gotRoot := a.agentRootCompanionParentID(grandChild.ID); gotRoot != parent.ID {
+	if gotRoot := a.companion().RootCompanionParentID(grandChild.ID); gotRoot != parent.ID {
 		t.Fatalf("expected root companion parent %q, got %q", parent.ID, gotRoot)
 	}
 
@@ -221,7 +221,7 @@ func TestAgentSubagentFilteringCompanionSplitAndApprovalBadge(t *testing.T) {
 	// Open side chat in Right Panel, then click Shared Markup Entry -> opens subagent in its companion split.
 	wl := a.ensureLayout()
 	parentBlockID := wl.activeWindow().FocusedBlockID
-	sideSubBlockID := a.agentOpenSideChatPane(sideChat.ID, parentBlockID)
+	sideSubBlockID := a.companion().OpenSideChatPane(sideChat.ID, parentBlockID)
 	if sideSubBlockID == "" {
 		t.Fatal("failed to open side chat in Right Panel")
 	}
@@ -234,7 +234,8 @@ func TestAgentSubagentFilteringCompanionSplitAndApprovalBadge(t *testing.T) {
 	tt.ClickAt(rowR.X+rowR.W/2, rowR.Y+rowR.H/2)
 	tt.Frame()
 
-	compBlk := a.findCompanionSplitInWindow(wl.activeWindow(), parentBlockID, parent.ID)
+	compBlkID := a.companion().FindCompanionSplitInWindow(wl.activeWindow().ID, parentBlockID, parent.ID)
+	compBlk := wl.Blocks[compBlkID]
 	if compBlk == nil || compBlk.SessionID != subAlpha.ID || len(compBlk.SideChatTabs) != 1 {
 		t.Fatalf("expected subagent companion split active for subAlpha, got blk=%+v", compBlk)
 	}
@@ -258,14 +259,14 @@ func TestAgentSubagentFilteringCompanionSplitAndApprovalBadge(t *testing.T) {
 
 	// Opening nested grandchild reuses the SAME companion block (no extra nested split).
 	blocksBeforeGrandchild := len(wl.Blocks)
-	nestedBlock := a.agentOpenSubagentPane(grandChild.ID, companionBlockID)
+	nestedBlock := a.companion().OpenSubagentPane(grandChild.ID, companionBlockID)
 	if nestedBlock != companionBlockID || len(wl.Blocks) != blocksBeforeGrandchild {
 		t.Fatalf("expected nested subagent to reuse companion block %q, got %q (blocks=%d want %d)", companionBlockID, nestedBlock, len(wl.Blocks), blocksBeforeGrandchild)
 	}
 
 	// Closing a subagent tab removes it from SideChatTabs without triggering sideChatDeleteConfirm.
-	a.agentCloseCompanionTab(compBlk, grandChild.ID)
-	if a.agent.mediaModals.sideChatDeleteConfirm.open {
+	a.companion().CloseCompanionTab(compBlk.ID, grandChild.ID)
+	if a.agent.mediaModals.sideChatDeleteConfirm.Open {
 		t.Fatal("closing a subagent tab must never open side-chat delete confirmation")
 	}
 	if compBlk.SessionID != subAlpha.ID || len(compBlk.SideChatTabs) != 1 {
@@ -353,7 +354,7 @@ func TestAgentSubagentCompanionScrollAndZeroIdleTimers(t *testing.T) {
 			a.bindActivePaneToSession(parent.ID)
 			tt.Frame()
 			parentBlockID := a.ensureLayout().activeWindow().FocusedBlockID
-			compID := a.agentOpenSubagentPane(subAlpha.ID, parentBlockID)
+			compID := a.companion().OpenSubagentPane(subAlpha.ID, parentBlockID)
 			if compID == "" {
 				t.Fatal("failed to open subagent companion pane")
 			}
@@ -473,8 +474,8 @@ func TestRenderAgentSubagentSnapshots(t *testing.T) {
 
 	// Open side chat + subagent in right 62:38 companion split.
 	parentBlockID := a.ensureLayout().activeWindow().FocusedBlockID
-	_ = a.agentOpenSideChatPane(sideChat.ID, parentBlockID)
-	_ = a.agentOpenSubagentPane(subAlpha.ID, parentBlockID)
+	_ = a.companion().OpenSideChatPane(sideChat.ID, parentBlockID)
+	_ = a.companion().OpenSubagentPane(subAlpha.ID, parentBlockID)
 	tt.Frame()
 	tt.Frame()
 	if dir != "" {
@@ -523,11 +524,11 @@ func TestSubagentCompanionPaneFollowsParentSessionSwitch(t *testing.T) {
 	}
 	wl.Blocks[peerBlockID].SessionID = peer.ID
 
-	compBlockID := a.agentOpenSubagentPane(subAlpha.ID, parentBlock.ID)
+	compBlockID := a.companion().OpenSubagentPane(subAlpha.ID, parentBlock.ID)
 	if compBlockID == "" {
 		t.Fatal("subagent companion split did not open")
 	}
-	if got := a.agentOpenSubagentPane(grandChild.ID, compBlockID); got != compBlockID {
+	if got := a.companion().OpenSubagentPane(grandChild.ID, compBlockID); got != compBlockID {
 		t.Fatalf("expected nested subagent to share companion block %q, got %q", compBlockID, got)
 	}
 	tt.Frame()
@@ -695,7 +696,7 @@ func TestCompanionPaneHeaderAlignmentAndTruncation(t *testing.T) {
 
 			wl := a.ensureLayout()
 			parentBlockID := wl.activeWindow().FocusedBlockID
-			compID := a.agentOpenSubagentPane(subProbe.ID, parentBlockID)
+			compID := a.companion().OpenSubagentPane(subProbe.ID, parentBlockID)
 			if compID == "" {
 				t.Fatal("failed to open subagent companion pane")
 			}
@@ -773,7 +774,7 @@ func TestCompanionPaneHeaderAlignmentAndTruncation(t *testing.T) {
 				t.Fatalf("%s: close subagent split: %v", cfg.name, err)
 			}
 			tt.Frame()
-			sideCompID := a.agentOpenSideChatPane(sideChat.ID, parentBlockID)
+			sideCompID := a.companion().OpenSideChatPane(sideChat.ID, parentBlockID)
 			if sideCompID == "" {
 				t.Fatalf("%s: failed to open side chat in Right Panel", cfg.name)
 			}
@@ -792,7 +793,7 @@ func TestCompanionPaneHeaderAlignmentAndTruncation(t *testing.T) {
 			tt.Frame()
 
 			// Re-open subagent, collapse sidebar, zoom companion pane -> clears traffic lights & offers Restore.
-			compID = a.agentOpenSubagentPane(subProbe.ID, parentBlockID)
+			compID = a.companion().OpenSubagentPane(subProbe.ID, parentBlockID)
 			a.collapsed = true
 			wl.toggleZoom(compID)
 			tt.Frame()
@@ -937,7 +938,7 @@ func TestSubagentV2InputRenderedInCompanionPaneAndTooltip(t *testing.T) {
 	// Open completed V2 subagent companion pane and hydrate from Service (rollout -> user turn item).
 	wl := a.ensureLayout()
 	parentBlkID := wl.activeWindow().FocusedBlockID
-	compID := a.agentOpenSubagentPane(subProbe.ID, parentBlkID)
+	compID := a.companion().OpenSubagentPane(subProbe.ID, parentBlkID)
 	if compID == "" {
 		t.Fatal("failed to open V2 subagent companion pane")
 	}

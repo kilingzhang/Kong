@@ -336,17 +336,17 @@ func (a *app) agentRevealCitation(c *ui.Context, blk *UIBlock, pv *agentPaneView
 	}
 	if cit.ThreadID != "" && blk != nil && cit.ThreadID != blk.SessionID {
 		if citSess, ok := a.agentFindSession(cit.ThreadID); ok && citSess.IsHiddenChild() {
-			rootID := a.agentRootCompanionParentID(citSess.ID)
-			parentBlockID := a.agentSideChatBlockFor(rootID)
-			if parentBlockID == "" && a.agentSideChatBlockFor(citSess.ID) == "" {
+			rootID := a.companion().RootCompanionParentID(citSess.ID)
+			parentBlockID := a.companion().SideChatBlockFor(rootID)
+			if parentBlockID == "" && a.companion().SideChatBlockFor(citSess.ID) == "" {
 				a.bindActivePaneToSession(rootID)
-				parentBlockID = a.agentSideChatBlockFor(rootID)
+				parentBlockID = a.companion().SideChatBlockFor(rootID)
 			}
 			var sideBlockID string
 			if citSess.IsSubagent() {
-				sideBlockID = a.agentOpenSubagentPane(citSess.ID, parentBlockID)
+				sideBlockID = a.companion().OpenSubagentPane(citSess.ID, parentBlockID)
 			} else {
-				sideBlockID = a.agentOpenSideChatPane(citSess.ID, parentBlockID)
+				sideBlockID = a.companion().OpenSideChatPane(citSess.ID, parentBlockID)
 			}
 			if sideBlockID != "" {
 				spv := a.agent.ensurePaneView(sideBlockID)
@@ -357,8 +357,8 @@ func (a *app) agentRevealCitation(c *ui.Context, blk *UIBlock, pv *agentPaneView
 			return
 		}
 		if current, ok := a.agentFindSession(blk.SessionID); ok && current.IsHiddenChild() {
-			a.agentFocusSessionBlock(cit.ThreadID)
-			if targetBlockID := a.agentSideChatBlockFor(cit.ThreadID); targetBlockID != "" {
+			a.companion().FocusSessionBlock(cit.ThreadID)
+			if targetBlockID := a.companion().SideChatBlockFor(cit.ThreadID); targetBlockID != "" {
 				tpv := a.agent.ensurePaneView(targetBlockID)
 				tpv.citations.citationPendingReveal = &cit
 				tpv.citations.citationPendingRevealAlt = altCopy

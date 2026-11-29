@@ -150,8 +150,12 @@ func (a *app) buildAgentComposerSlashItems(args agentComposerTriggerArgs, q stri
 	if lbl := kit.AgentEffortLabel(tx, shownEffort); lbl != "" {
 		effortDesc += " · " + lbl
 	}
+	blkID := ""
+	if blk != nil {
+		blkID = blk.ID
+	}
 	btwDesc := tx.AgentSlashBtwDesc()
-	btwSubtitle := firstNonEmptyString(a.agentSideChatDisabledReason(tx, blk), btwDesc)
+	btwSubtitle := firstNonEmptyString(a.companion().SideChatDisabledReason(tx, blkID), btwDesc)
 	fastDesc := tx.AgentSlashFastDesc()
 	if !a.modelSupportsFastForEngine(slashSID, effEngine, effModel) {
 		fastDesc = tx.AgentFastModeUnsupported()

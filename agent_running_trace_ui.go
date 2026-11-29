@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/labelmotion"
+	companionui "kong/internal/ui/chat/companion"
 	"kong/internal/ui/kit"
 	"strconv"
 	"strings"
@@ -315,7 +316,11 @@ func (a *app) renderAgentMinimalRunningTrace(c *ui.Context, args agentMinimalTra
 		}
 	}
 	for _, sg := range liveSubagentGroups {
-		a.renderAgentSubagentGroup(c, agentSubagentGroupArgs{t: t, p: p, tones: tones, tx: tx, pv: pv, blockID: blockID, sv: sv, traceKey: traceKey, g: sg})
+		a.companion().RenderSubagentGroup(c, companionui.SubagentGroupArgs{
+			Theme: t, Palette: p, Tones: kit.AgentTones(tones), Tx: tx,
+			BlockID: blockID, SessionView: sv, TraceKey: traceKey,
+			GroupKey: sg.key, Items: toCompanionRenderItems(sg.items),
+		})
 	}
 }
 

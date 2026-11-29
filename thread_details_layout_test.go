@@ -405,10 +405,11 @@ func TestThreadDetailsMobilePhoneSheetAndIPadKeyboardAdaptation(t *testing.T) {
 	if pv.wsGitA.WorkspacePopoverOpen {
 		t.Fatal("expected tapping subagent row in mobile sheet to dismiss sheet")
 	}
-	if comp := a.findCompanionSplitInWindow(win, chatBlk.ID, parent.ID); comp == nil || comp.SessionID != "ses_mob_active" {
+	compID := a.companion().FindCompanionSplitInWindow(win.ID, chatBlk.ID, parent.ID)
+	if comp := wl.Blocks[compID]; comp == nil || comp.SessionID != "ses_mob_active" {
 		t.Fatalf("expected subagent companion pane to open on mobile, got %+v", comp)
 	}
-	a.closeSideChatPaneBlock(a.findCompanionSplitInWindow(win, chatBlk.ID, parent.ID))
+	a.companion().CloseSideChatPaneBlock(compID)
 	tt.Frame()
 
 	// 2. iPad Pro Landscape (1366x1024, SafeTop=24, SafeBottom=20):

@@ -655,10 +655,10 @@ func (a *app) attachAgentHeaderContextMenu(c *ui.Context, hdr ui.Element, args a
 		},
 	}
 	if blk.SessionID != "" {
-		if a.agentSideChatDisabledReason(tx, blk) == "" {
+		if a.companion().SideChatDisabledReason(tx, blk.ID) == "" {
 			items = append(items, phoneActionSheetItem{
 				label: tx.AgentSideChatNew(),
-				run:   func() { a.agentStartSideChat(blk.ID, "") },
+				run:   func() { a.companion().StartSideChat(blk.ID, "") },
 			})
 		}
 		if sv := a.agent.sessions[blk.SessionID]; sv != nil && sv.schedUI.swarmBoard != nil {

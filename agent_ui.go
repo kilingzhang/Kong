@@ -74,14 +74,7 @@ var (
 				`</svg>`,
 		)),
 	}
-	agentStopIcon = kit.IconRef{
-		Symbol: "stop.fill",
-		SVG: ui.MustParseSVG([]byte(
-			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor">` +
-				`<rect x="3.25" y="3.25" width="9.5" height="9.5" rx="2"/>` +
-				`</svg>`,
-		)),
-	}
+	agentStopIcon = kit.AgentStopIcon
 	agentShieldWriteIcon = kit.IconRef{
 		Symbol: "checkmark.shield",
 		SVG: ui.MustParseSVG([]byte(

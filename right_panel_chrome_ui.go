@@ -4,6 +4,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/kongrpc"
+	companionui "kong/internal/ui/chat/companion"
 	"kong/internal/ui/kit"
 )
 
@@ -114,8 +115,8 @@ func (a *app) resolveRightPanelPhoneBack(win *WorkspaceWindow, blkID string) (bo
 }
 
 func (a *app) renderRightPanelSideChatSurface(c *ui.Context, rc *rightPanelRenderCtx, subBlk *UIBlock) {
-	t, p, tones, surf, tx, m, wl, headerActionTone, fadeContent, contentPaneW :=
-		rc.t, rc.p, rc.tones, rc.surf, rc.tx, rc.m, rc.wl, rc.headerActionTone, rc.flags.fadeContent, rc.contentPaneW
+	t, p, tones, surf, tx, m, headerActionTone, fadeContent, contentPaneW :=
+		rc.t, rc.p, rc.tones, rc.surf, rc.tx, rc.m, rc.headerActionTone, rc.flags.fadeContent, rc.contentPaneW
 	if subBlk == nil {
 		return
 	}
@@ -125,14 +126,17 @@ func (a *app) renderRightPanelSideChatSurface(c *ui.Context, rc *rightPanelRende
 		if sess, ok := a.agentFindSession(subBlk.SessionID); ok && sess.IsSideChat() {
 			sideSess, hasSideSess = sess, true
 		}
-	} else if sess, ok := a.draftSideChatPreviewSession(subBlk, a.agent.panes[subBlk.ID]); ok {
+	} else if sess, ok := a.companion().DraftSideChatPreviewSession(subBlk.ID); ok {
 		sideSess, hasSideSess = sess, true
 	}
 	if hasSideSess {
 		barH := a.touchControlSize(c, 32)
 		ui.Row(c.Key("rp-sidechat-bar-"+subBlk.ID)).FillWidth().Height(barH).Shrink(0).
 			Padding(0, 10).Gap(6).AlignItems(ui.Center).Children(func() {
-			a.renderAgentSideChatHeader(c, agentCompanionHeaderArgs{p: p, tones: tones, tx: tx, wl: wl, blk: subBlk, sess: sideSess, leafW: contentPaneW, headerActionTone: headerActionTone})
+			a.companion().RenderSideChatHeader(c, companionui.HeaderArgs{
+				Palette: p, Tones: kit.AgentTones(tones), Tx: tx,
+				BlockID: subBlk.ID, Session: sideSess, LeafW: contentPaneW, HeaderActionTone: headerActionTone,
+			})
 		})
 		if surf.HeaderHairline.A > 0 {
 			ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(surf.HeaderHairline)

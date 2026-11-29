@@ -317,19 +317,6 @@ type projectMonogramOpts struct {
 	errState bool
 }
 
-type agentCompanionHeaderArgs struct {
-	p                kit.Palette
-	tones            agentTones
-	tx               locales.Messages
-	wl               *workspaceLayout
-	blk              *UIBlock
-	sess             agentproto.Session
-	leafW            float32
-	headerActionTone ui.Color
-	showUnzoom       bool
-	showClose        bool
-}
-
 type agentComposerSkillPreviewArgs struct {
 	t         *ui.Theme
 	p         kit.Palette
@@ -401,16 +388,4 @@ type agentItemPullStatusArgs struct {
 	sv        *agentSessionView
 	item      *agentRenderItem
 	key       string
-}
-
-type worktreeSetupCardArgs struct {
-	t     *ui.Theme
-	p     kit.Palette
-	tones agentTones
-	surf  kit.AgentSurfaceSpec
-	tx    locales.Messages
-	blk   *UIBlock
-	pv    *agentPaneView
-	sess  agentproto.Session
-	snap  *agentproto.WorktreeSetupSnapshot
 }

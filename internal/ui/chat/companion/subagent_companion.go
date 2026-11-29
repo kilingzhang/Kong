@@ -1,30 +1,34 @@
-package main
+package companion
 
 import (
-	"kong/internal/agentproto"
 	"slices"
 	"strings"
 
-	"kong/locales"
-
 	"github.com/egoist/mygo/ui"
+	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
+	"kong/locales"
 )
 
-func (a *app) agentCloseCompanionTab(blk *UIBlock, targetSessionID string) {
-	if a == nil || blk == nil {
+// CloseCompanionTab closes a tab inside a multi-tab companion pane or closes the whole pane if it is the last tab.
+func (ctrl *Controller) CloseCompanionTab(blockID, targetSessionID string) {
+	if ctrl == nil || blockID == "" {
+		return
+	}
+	blk, ok := ctrl.host.BlockByID(blockID)
+	if !ok {
 		return
 	}
 	targetID := firstNonEmptyString(strings.TrimSpace(targetSessionID), blk.SessionID)
-	sess, hasSess := a.agentFindSession(targetID)
+	sess, hasSess := ctrl.host.FindSession(targetID)
 	closeSideChat := hasSess && sess.IsSideChat()
 
 	if len(blk.SideChatTabs) <= 1 {
-		if a.closeSideChatPaneBlock(blk) {
-			a.recordWorkspaceNav()
+		if ctrl.CloseSideChatPaneBlock(blockID) {
+			ctrl.host.RecordWorkspaceNav()
 		}
 		if closeSideChat {
-			a.agentDiscardUnusedSideChat(targetID)
+			ctrl.DiscardUnusedSideChat(targetID)
 		}
 		return
 	}
@@ -33,37 +37,39 @@ func (a *app) agentCloseCompanionTab(blk *UIBlock, targetSessionID string) {
 	kept := slices.DeleteFunc(slices.Clone(blk.SideChatTabs), func(id string) bool {
 		return id == targetID
 	})
-	blk.SideChatTabs = kept
+	ctrl.host.SetBlockSideChatTabs(blockID, kept)
 	if len(kept) == 0 {
-		if a.closeSideChatPaneBlock(blk) {
-			a.recordWorkspaceNav()
+		if ctrl.CloseSideChatPaneBlock(blockID) {
+			ctrl.host.RecordWorkspaceNav()
 		}
 		if closeSideChat {
-			a.agentDiscardUnusedSideChat(targetID)
+			ctrl.DiscardUnusedSideChat(targetID)
 		}
 		return
 	}
 	if blk.SessionID == targetID || !slices.Contains(kept, blk.SessionID) {
 		nextIdx := min(max(0, idx), len(kept)-1)
-		blk.SessionID = ""
-		a.switchBlockSession(blk, kept[nextIdx])
-		a.syncAgentAttachments()
+		ctrl.host.ResetAndSwitchBlockSession(blockID, kept[nextIdx])
+		ctrl.host.SyncAgentAttachments()
 	}
 	if closeSideChat {
-		a.agentDiscardUnusedSideChat(targetID)
+		ctrl.DiscardUnusedSideChat(targetID)
 	}
-	a.recordWorkspaceNav()
-	a.invalidateAllWindows()
+	ctrl.host.RecordWorkspaceNav()
+	ctrl.host.InvalidateAllWindows()
 }
 
-func (a *app) renderAgentCompanionTabStrip(
-	c *ui.Context, t *ui.Theme, p kit.Palette, tones agentTones, tx locales.Messages,
-	blk *UIBlock, currentSess agentproto.Session,
-) {
-	if blk == nil || len(blk.SideChatTabs) <= 1 {
+// RenderCompanionTabStrip draws the multi-tab strip across shared sidechat/subagent splits.
+func (ctrl *Controller) RenderCompanionTabStrip(c *ui.Context, args CompanionTabStripArgs) {
+	if ctrl == nil || args.BlockID == "" {
 		return
 	}
-	surf := a.agentSurfaces(t, p)
+	blk, ok := ctrl.host.BlockByID(args.BlockID)
+	if !ok || len(blk.SideChatTabs) <= 1 {
+		return
+	}
+	t, p, tones, tx, currentSess := args.Theme, args.Palette, args.Tones, args.Tx, args.Session
+	surf := ctrl.host.AgentSurfaces(t, p)
 	sep := surf.HeaderHairline
 	if sep.A == 0 {
 		sep = tones.CardBorder
@@ -72,17 +78,17 @@ func (a *app) renderAgentCompanionTabStrip(
 		Padding(0, 10).Gap(4).AlignItems(ui.Center).
 		BorderWidth(0, 0, 0.5, 0).BorderColor(sep)
 	strip.Children(func() {
-		win := a.ensureLayout().windowContainingBlock(blk.ID)
+		winID, _, hasWin := ctrl.host.WindowContainingBlock(blk.ID)
 		for _, tabID := range blk.SideChatTabs {
 			tabID := tabID
-			tabSess, ok := a.agentFindSession(tabID)
+			tabSess, ok := ctrl.host.FindSession(tabID)
 			if !ok {
 				continue
 			}
 			selected := currentSess.ID == tabID
 			label := strings.TrimSpace(tabSess.Title)
 			if tabSess.IsSubagent() {
-				label = formatAgentSubagentSessionTitle(tabSess)
+				label = FormatSubagentSessionTitle(tabSess)
 			} else if label == "" {
 				if tabSess.IsRetainedSideChat() {
 					label = tx.AgentSideChatBranch()
@@ -110,8 +116,8 @@ func (a *app) renderAgentCompanionTabStrip(
 							st = tabSess.ProviderSubagent.Status
 						}
 						subStatus := firstNonEmptyString(st, agentproto.SubagentStatusCompleted)
-						ui.Box(c).Size(5, 5).Radius(2.5).Background(agentSubagentStatusTone(p, tones, subStatus)).Shrink(0)
-					} else if need := a.agentSideChatAttentionKind(tabSess); need != "" {
+						ui.Box(c).Size(5, 5).Radius(2.5).Background(SubagentStatusTone(p, tones, subStatus)).Shrink(0)
+					} else if need := ctrl.SideChatAttentionKind(tabSess); need != "" {
 						dotColor := p.Info
 						if need == "approval" {
 							dotColor = p.Warning
@@ -125,8 +131,8 @@ func (a *app) renderAgentCompanionTabStrip(
 					ui.Text(c, label).FontSize(11).FontWeight(500).TextColor(textCol).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 				})
 				btn.OnClick(func() {
-					if win != nil {
-						a.activateSideChatTab(win, blk, tabID)
+					if hasWin {
+						ctrl.ActivateSideChatTab(winID, blk.ID, tabID)
 					}
 				})
 
@@ -139,17 +145,21 @@ func (a *app) renderAgentCompanionTabStrip(
 					kit.CloseIcon.DrawView(c, 9, p.Muted, 0, false).AccessHidden(true)
 				})
 				xBtn.OnClick(func() {
-					a.agentCloseCompanionTab(blk, tabID)
+					ctrl.CloseCompanionTab(blk.ID, tabID)
 				})
 			})
 		}
 	})
 }
 
-func (a *app) renderAgentSubagentHeader(c *ui.Context, args agentCompanionHeaderArgs) {
-	p, tones, tx, wl, blk, sess, leafW, headerActionTone, showUnzoom, showClose :=
-		args.p, args.tones, args.tx, args.wl, args.blk, args.sess, args.leafW, args.headerActionTone, args.showUnzoom, args.showClose
-	parent, hasParent := a.agentFindSession(sess.Lineage.ParentSessionID)
+// RenderSubagentHeader draws a subagent/workflow pane's badge, status dot, title, model, and actions.
+func (ctrl *Controller) RenderSubagentHeader(c *ui.Context, args HeaderArgs) {
+	if ctrl == nil {
+		return
+	}
+	p, tones, tx, blockID, sess, leafW, headerActionTone, showUnzoom, showClose :=
+		args.Palette, args.Tones, args.Tx, args.BlockID, args.Session, args.LeafW, args.HeaderActionTone, args.ShowUnzoom, args.ShowClose
+	parent, hasParent := ctrl.host.FindSession(sess.Lineage.ParentSessionID)
 	parentTitle := tx.AgentSideChatParentMissing()
 	if hasParent {
 		parentTitle = tx.AgentUntitledSession()
@@ -166,7 +176,7 @@ func (a *app) renderAgentSubagentHeader(c *ui.Context, args agentCompanionHeader
 		subStatus = agentproto.SubagentStatusRunning
 	}
 	active := agentproto.IsSubagentActiveStatus(subStatus) || sess.Status == "running"
-	title := formatAgentSubagentSessionTitle(sess)
+	title := FormatSubagentSessionTitle(sess)
 
 	narrow := leafW > 0 && leafW < 340
 	btnSize := float32(24)
@@ -182,19 +192,19 @@ func (a *app) renderAgentSubagentHeader(c *ui.Context, args agentCompanionHeader
 
 	badgeLabel := tx.AgentSubagentLabel()
 	stopHint := tx.AgentSubagentStopHint()
-	if isAgentWorkflowSession(sess) {
+	if IsWorkflowSession(sess) {
 		badgeLabel = tx.AgentWorkflowLabel()
 		stopHint = tx.AgentWorkflowStopHint()
 	}
 
-	ui.Row(c.Key("subagent-hdr-title-" + blk.ID)).Grow(1).Shrink(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Clip().Children(func() {
-		badge := ui.Box(c.Key("subagent-badge-"+blk.ID)).Padding(2, 7).Radius(99).
+	ui.Row(c.Key("subagent-hdr-title-" + blockID)).Grow(1).Shrink(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Clip().Children(func() {
+		badge := ui.Box(c.Key("subagent-badge-"+blockID)).Padding(2, 7).Radius(99).
 			Background(p.Accent.Alpha(0.12)).Border(0.5, p.Accent.Alpha(0.28)).Shrink(0)
 		badge.Children(func() {
 			ui.Text(c, badgeLabel).FontSize(10.5).FontWeight(600).TextColor(p.Accent).SingleLine()
 		})
 
-		ui.Box(c).Size(6, 6).Radius(3).Background(agentSubagentStatusTone(p, tones, subStatus)).Shrink(0)
+		ui.Box(c).Size(6, 6).Radius(3).Background(SubagentStatusTone(p, tones, subStatus)).Shrink(0)
 
 		ui.Text(c, title).FontSize(12).FontWeight(500).TextColor(p.Text).
 			SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).Tooltip(title)
@@ -209,27 +219,27 @@ func (a *app) renderAgentSubagentHeader(c *ui.Context, args agentCompanionHeader
 		}
 	})
 
-	ui.Row(c.Key("subagent-hdr-actions-" + blk.ID)).Shrink(0).Gap(actionGap).AlignItems(ui.Center).Children(func() {
+	ui.Row(c.Key("subagent-hdr-actions-" + blockID)).Shrink(0).Gap(actionGap).AlignItems(ui.Center).Children(func() {
 		if active {
-			stopBtn := ui.ButtonBase(c.Key("subagent-bar-stop-"+blk.ID)).Height(24).Padding(0, 8).Radius(6).
+			stopBtn := ui.ButtonBase(c.Key("subagent-bar-stop-"+blockID)).Height(24).Padding(0, 8).Radius(6).
 				Gap(4).AlignItems(ui.Center).Shrink(0).Label(tx.AgentSubagentStopAction()).Tooltip(stopHint)
 			if stopBtn.Hovered() {
 				stopBtn.Background(p.Danger.Alpha(0.12))
 			}
 			stopBtn.Children(func() {
-				agentStopIcon.StandardView(c, p.Danger).Shrink(0)
+				kit.AgentStopIcon.StandardView(c, p.Danger).Shrink(0)
 				if !narrow {
 					ui.Text(c, tx.AgentSubagentStopAction()).FontSize(11.5).FontWeight(500).TextColor(p.Danger).SingleLine()
 				}
 			})
 			stopBtn.OnClick(func() {
-				a.agentInterruptTurn(sess.ID)
+				ctrl.host.InterruptTurn(sess.ID)
 				c.Services().Invalidate()
 			})
 		}
 
 		if hasParent && !narrow {
-			parentBtn := ui.ButtonBase(c.Key("subagent-bar-parent-"+blk.ID)).Size(btnSize, btnSize).Radius(6).Center().Shrink(0).
+			parentBtn := ui.ButtonBase(c.Key("subagent-bar-parent-"+blockID)).Size(btnSize, btnSize).Radius(6).Center().Shrink(0).
 				Label(tx.AgentSubagentOpenParent()).Tooltip(tx.AgentSubagentOpenParent() + " · " + parentTitle)
 			if parentBtn.Pressed() {
 				parentBtn.Background(p.Pressed)
@@ -240,35 +250,36 @@ func (a *app) renderAgentSubagentHeader(c *ui.Context, args agentCompanionHeader
 				kit.ExternalOpenIcon.ActionView(c, headerActionTone)
 			})
 			parentBtn.OnClick(func() {
-				a.agentSubagentParentNavigate(parent, blk.ID)
+				ctrl.SubagentParentNavigate(parent, blockID)
 				c.Services().Invalidate()
 			})
 		}
 
 		if showUnzoom {
-			kit.LeafAction(c, p, headerActionTone, "zoom-"+blk.ID, kit.UnzoomIcon, tx.LayoutUnzoom(), func() {
-				wl.toggleZoom(blk.ID)
+			kit.LeafAction(c, p, headerActionTone, "zoom-"+blockID, kit.UnzoomIcon, tx.LayoutUnzoom(), func() {
+				ctrl.host.ToggleZoomBlock(blockID)
 			})
 		}
 
 		if showClose {
-			kit.LeafAction(c, p, headerActionTone, "subagent-bar-close-"+blk.ID, kit.CloseIcon, tx.MenuClosePane(), func() {
-				if a.closeSideChatPaneBlock(blk) {
-					a.recordWorkspaceNav()
+			kit.LeafAction(c, p, headerActionTone, "subagent-bar-close-"+blockID, kit.CloseIcon, tx.MenuClosePane(), func() {
+				if ctrl.CloseSideChatPaneBlock(blockID) {
+					ctrl.host.RecordWorkspaceNav()
 				}
 			})
 		}
 	})
 }
 
-func (a *app) renderAgentSubagentContextBanner(
-	c *ui.Context, p kit.Palette, tones agentTones, tx locales.Messages,
-	blk *UIBlock, sess agentproto.Session,
+// RenderSubagentContextBanner draws the centered "Spawned by <parent>" pill above a subagent timeline.
+func (ctrl *Controller) RenderSubagentContextBanner(
+	c *ui.Context, p kit.Palette, tones kit.AgentTones, tx locales.Messages,
+	blockID string, sess agentproto.Session,
 ) {
-	if !sess.IsSubagent() || strings.TrimSpace(sess.Lineage.ParentSessionID) == "" {
+	if ctrl == nil || !sess.IsSubagent() || strings.TrimSpace(sess.Lineage.ParentSessionID) == "" {
 		return
 	}
-	parent, hasParent := a.agentFindSession(sess.Lineage.ParentSessionID)
+	parent, hasParent := ctrl.host.FindSession(sess.Lineage.ParentSessionID)
 	parentTitle := tx.AgentSideChatParentMissing()
 	if hasParent {
 		parentTitle = tx.AgentUntitledSession()
@@ -276,13 +287,13 @@ func (a *app) renderAgentSubagentContextBanner(
 			parentTitle = parent.Title
 		}
 	}
-	row := ui.Row(c.Key("subagent-spawned-by-"+blk.ID)).FillWidth().Padding(4, 0, 2, 0).
+	row := ui.Row(c.Key("subagent-spawned-by-"+blockID)).FillWidth().Padding(4, 0, 2, 0).
 		Gap(6).AlignItems(ui.Center).Justify(ui.Center).MinWidth(0)
 	row.Children(func() {
-		agentSubagentProviderIcon(sess.UserSelection.Model, sess.EffectiveEngine()).DrawView(c, 13, tones.Tertiary, 0, false).Shrink(0)
+		SubagentProviderIcon(sess.UserSelection.Model, sess.EffectiveEngine()).DrawView(c, 13, tones.Tertiary, 0, false).Shrink(0)
 		ui.Text(c, tx.AgentSubagentSpawnedBy()).FontSize(11.5).TextColor(tones.Tertiary).SingleLine().Shrink(0)
 		if hasParent {
-			parentBtn := ui.ButtonBase(c.Key("subagent-context-open-"+blk.ID)).
+			parentBtn := ui.ButtonBase(c.Key("subagent-context-open-"+blockID)).
 				Height(22).Padding(0, 6).Radius(6).MinWidth(0).Shrink(1).
 				Label(parentTitle).Tooltip(tx.AgentSubagentOpenParent())
 			if parentBtn.Hovered() {
@@ -292,7 +303,7 @@ func (a *app) renderAgentSubagentContextBanner(
 				ui.Text(c, parentTitle).FontSize(11.5).FontWeight(500).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
 			})
 			parentBtn.OnClick(func() {
-				a.agentSubagentParentNavigate(parent, blk.ID)
+				ctrl.SubagentParentNavigate(parent, blockID)
 				c.Services().Invalidate()
 			})
 		} else {
@@ -301,10 +312,14 @@ func (a *app) renderAgentSubagentContextBanner(
 	})
 }
 
-func (a *app) renderAgentProviderSubagentBar(
-	c *ui.Context, p kit.Palette, tones agentTones, tx locales.Messages,
-	blk *UIBlock, sess agentproto.Session, paneW float32,
+// RenderProviderSubagentBar draws the autonomous-execution dock bar inside provider-native subagent panes.
+func (ctrl *Controller) RenderProviderSubagentBar(
+	c *ui.Context, p kit.Palette, tones kit.AgentTones, tx locales.Messages,
+	blockID string, sess agentproto.Session, paneW float32,
 ) {
+	if ctrl == nil {
+		return
+	}
 	rawSt := ""
 	if sess.ProviderSubagent != nil {
 		rawSt = sess.ProviderSubagent.Status
@@ -315,26 +330,29 @@ func (a *app) renderAgentProviderSubagentBar(
 	}
 	active := agentproto.IsSubagentActiveStatus(subStatus) || sess.Status == "running"
 	sidePad := float32(16)
-	colMaxW := a.agentChatColumnMaxWidth(paneW)
-	lane := a.threadDetails().ResolveChatLane(c, tdBlockRef(blk), a.agent.panes[blk.ID].tdState(), paneW, sidePad, colMaxW)
-	rootID := a.agentRootCompanionParentID(sess.ID)
+	colMaxW := ctrl.host.ChatColumnMaxWidth(paneW)
+	insetStart, insetEnd := ctrl.host.ResolveChatLaneInsets(c, blockID, paneW, sidePad, colMaxW)
+	rootID := ctrl.RootCompanionParentID(sess.ID)
 	openTargetID := firstNonEmptyString(rootID, sess.Lineage.ParentSessionID)
 
-	dock := ui.Row(c.Key("provider-subagent-dock-"+blk.ID)).FillWidth().Shrink(0).
-		Padding(6, sidePad+lane.InsetEnd, 12, sidePad+lane.InsetStart).Justify(ui.Center)
+	dock := ui.Row(c.Key("provider-subagent-dock-"+blockID)).FillWidth().Shrink(0).
+		Padding(6, sidePad+insetEnd, 12, sidePad+insetStart).Justify(ui.Center)
 	dock.Children(func() {
-		card := ui.Row(c.Key("provider-subagent-bar-"+blk.ID)).Grow(1).MaxWidth(colMaxW).
+		card := ui.Row(c.Key("provider-subagent-bar-"+blockID)).Grow(1).MaxWidth(colMaxW).
 			MinHeight(42).Padding(8, 12).Radius(12).Gap(10).AlignItems(ui.Center).
 			Background(tones.CardBg).Border(0.75, tones.CardBorder)
 		card.Children(func() {
 			ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
-				renderAgentSubagentAvatar(c, agentSubagentAvatarOpts{p: p, tones: tones, model: sess.UserSelection.Model, engine: sess.EffectiveEngine(), status: subStatus, size: 20, showDot: true})
+				RenderSubagentAvatar(c, SubagentAvatarOpts{
+					Palette: p, Tones: tones, Model: sess.UserSelection.Model,
+					Engine: sess.EffectiveEngine(), Status: subStatus, Size: 20, ShowDot: true,
+				})
 				ui.Text(c, tx.AgentSubagentRunsOnItsOwn()).FontSize(12).TextColor(tones.Secondary).
 					SingleLine().Ellipsis("…").Grow(1).Shrink(1).MinWidth(0)
 			})
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
 				if openTargetID != "" {
-					openBtn := ui.ButtonBase(c.Key("provider-subagent-parent-"+blk.ID)).Height(26).Padding(0, 10).
+					openBtn := ui.ButtonBase(c.Key("provider-subagent-parent-"+blockID)).Height(26).Padding(0, 10).
 						Radius(7).Gap(5).AlignItems(ui.Center).
 						Background(p.Hover.Alpha(0.55)).Border(0.5, tones.CardBorder).
 						Label(tx.AgentSubagentOpenParent())
@@ -346,12 +364,12 @@ func (a *app) renderAgentProviderSubagentBar(
 						ui.Text(c, tx.AgentSubagentOpenParent()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
 					})
 					openBtn.OnClick(func() {
-						a.agentFocusSessionBlock(openTargetID)
+						ctrl.FocusSessionBlock(openTargetID)
 						c.Services().Invalidate()
 					})
 				}
 				if active {
-					stopBtn := ui.ButtonBase(c.Key("provider-subagent-stop-"+blk.ID)).Height(26).Padding(0, 10).
+					stopBtn := ui.ButtonBase(c.Key("provider-subagent-stop-"+blockID)).Height(26).Padding(0, 10).
 						Radius(7).Gap(5).AlignItems(ui.Center).
 						Background(p.Danger.Alpha(0.12)).Border(0.5, p.Danger.Alpha(0.35)).
 						Label(tx.AgentSubagentStopAction())
@@ -359,11 +377,11 @@ func (a *app) renderAgentProviderSubagentBar(
 						stopBtn.Background(p.Danger.Alpha(0.20))
 					}
 					stopBtn.Children(func() {
-						agentStopIcon.DrawView(c, 11, p.Danger, 0, false).AccessHidden(true)
+						kit.AgentStopIcon.DrawView(c, 11, p.Danger, 0, false).AccessHidden(true)
 						ui.Text(c, tx.AgentSubagentStopAction()).FontSize(11.5).FontWeight(600).TextColor(p.Danger).SingleLine()
 					})
 					stopBtn.OnClick(func() {
-						a.agentInterruptTurn(sess.ID)
+						ctrl.host.InterruptTurn(sess.ID)
 						c.Services().Invalidate()
 					})
 				}

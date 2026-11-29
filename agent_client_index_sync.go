@@ -88,14 +88,14 @@ func (a *app) handleAgentServerEvent(evType string, raw json.RawMessage) bool {
 			Snapshot  *agentproto.WorktreeSetupSnapshot `json:"snapshot"`
 		}
 		if json.Unmarshal(raw, &ev) == nil && strings.TrimSpace(ev.SessionID) != "" {
-			a.setAgentWorktreeSetupSnapshot(ev.SessionID, ev.Snapshot)
+			a.worktreeUI().SetSetupSnapshot(ev.SessionID, ev.Snapshot)
 			return true
 		}
 	case "worktree_settings_changed":
 		var settings agentproto.WorktreeSettings
 		if json.Unmarshal(raw, &settings) == nil {
 			cp := settings
-			a.agent.wtPrefsA.worktreeSettings = &cp
+			a.agent.wtPrefsA.Settings = &cp
 			return true
 		}
 	case "provider_binary_changed":
@@ -365,8 +365,8 @@ func (a *app) pruneStaleBlockSessions() {
 	}
 	a.pruneStaleRightPanelSideChats()
 	for _, blk := range wl.Blocks {
-		if blk != nil && a.pruneSideChatTabs(blk) {
-			a.closeSideChatPaneBlock(blk)
+		if blk != nil && a.companion().PruneSideChatTabs(blk.ID) {
+			a.companion().CloseSideChatPaneBlock(blk.ID)
 			continue
 		}
 		a.clearStaleChatBlockSession(blk)
