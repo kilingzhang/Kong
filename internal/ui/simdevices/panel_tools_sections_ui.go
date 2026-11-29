@@ -1,48 +1,52 @@
-package main
+package simdevices
 
 import (
 	"fmt"
+	"strconv"
+	"strings"
+
 	"github.com/egoist/mygo/ui"
+
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
 	"kong/locales"
-	"strconv"
-	"strings"
 )
 
-type deviceToolsDrawerCtx struct {
-	t          *ui.Theme
-	p          kit.Palette
-	tones      agentTones
-	surf       kit.AgentSurfaceSpec
-	tx         locales.Messages
-	activeSurf *rightPanelSurface
-	sid        string
-	devKey     string
-	target     deviceTargetRef
-	detail     *kongproto.DeviceDetail
-	fgApp      *kongproto.ForegroundApp
-	st         *serverDeviceClientState
-	isIOS      bool
-	busy       bool
+type toolsDrawerCtx struct {
+	t      *ui.Theme
+	p      kit.Palette
+	tones  ChatTones
+	surf   kit.AgentSurfaceSpec
+	tx     locales.Messages
+	surfID string
+	view   *SurfaceViewerState
+	menus  *SurfaceToolsDraftState
+	sid    string
+	devKey string
+	target TargetRef
+	detail *kongproto.DeviceDetail
+	fgApp  *kongproto.ForegroundApp
+	st     *ServerClientState
+	isIOS  bool
+	busy   bool
 }
 
-func (a *app) runDeviceDrawerAct(dc *deviceToolsDrawerCtx, in kongproto.ActionInput) {
-	a.runDeviceActionAsync(dc.sid, dc.target.HostID, dc.target.DeviceID, in)
+func (ctrl *Controller) runDrawerAct(dc *toolsDrawerCtx, in kongproto.ActionInput) {
+	ctrl.runActionAsync(dc.sid, dc.target.HostID, dc.target.DeviceID, in)
 }
 
-func (dc *deviceToolsDrawerCtx) sectionTitle(c *ui.Context, lbl string) {
+func (dc *toolsDrawerCtx) sectionTitle(c *ui.Context, lbl string) {
 	ui.Text(c, lbl).FontSize(11).FontWeight(600).TextColor(dc.tones.Secondary).Margin(4, 0, 0, 0)
 }
 
-func (dc *deviceToolsDrawerCtx) pillBtn(c *ui.Context, key, lbl string, selected, disabled bool, onClick func()) {
+func (dc *toolsDrawerCtx) pillBtn(c *ui.Context, key, lbl string, selected, disabled bool, onClick func()) {
 	bg := dc.surf.SegmentTrackBg
 	fg := dc.p.Text
 	if selected {
 		bg = dc.p.AccentContainer
 		fg = dc.p.AccentOnContainer
 	}
-	b := ui.ButtonBase(c.Key("dev-tool-"+dc.activeSurf.ID+"-"+key)).Height(24).Padding(0, 8).Radius(6).
+	b := ui.ButtonBase(c.Key("dev-tool-"+dc.surfID+"-"+key)).Height(24).Padding(0, 8).Radius(6).
 		Center().Label(lbl).Background(bg).Disabled(disabled)
 	b.Children(func() {
 		ui.Text(c, lbl).FontSize(11).FontWeight(500).TextColor(fg).SingleLine()
@@ -50,33 +54,33 @@ func (dc *deviceToolsDrawerCtx) pillBtn(c *ui.Context, key, lbl string, selected
 	b.OnClick(onClick)
 }
 
-func (dc *deviceToolsDrawerCtx) toggleRow(c *ui.Context, key, lbl string, val bool, onChange func(bool)) {
+func (dc *toolsDrawerCtx) toggleRow(c *ui.Context, key, lbl string, val bool, onChange func(bool)) {
 	v := val
-	ui.Row(c.Key("dev-togrow-" + dc.activeSurf.ID + "-" + key)).FillWidth().MinHeight(28).Gap(8).AlignItems(ui.Center).Children(func() {
+	ui.Row(c.Key("dev-togrow-" + dc.surfID + "-" + key)).FillWidth().MinHeight(28).Gap(8).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, lbl).FontSize(12).TextColor(dc.p.Text).Grow(1).SingleLine().Ellipsis("…")
-		sw := kit.SettingsSwitchKeyed(c.Key("dev-tog-"+dc.activeSurf.ID+"-"+key), &v).Label(lbl).Disabled(dc.busy)
+		sw := kit.SettingsSwitchKeyed(c.Key("dev-tog-"+dc.surfID+"-"+key), &v).Label(lbl).Disabled(dc.busy)
 		sw.OnChange(func() { onChange(v) })
 	})
 }
 
-func (a *app) renderDeviceToolsAppSection(c *ui.Context, dc *deviceToolsDrawerCtx) {
+func (ctrl *Controller) renderToolsAppSection(c *ui.Context, dc *toolsDrawerCtx) {
 	p, tones, surf, tx := dc.p, dc.tones, dc.surf, dc.tx
-	activeSurf, fgApp, busy := dc.activeSurf, dc.fgApp, dc.busy
+	surfID, menus, fgApp, busy := dc.surfID, dc.menus, dc.fgApp, dc.busy
 	// 1. App section
 	dc.sectionTitle(c, tx.DevSectionApp())
 	ui.Column(c).FillWidth().Padding(9).Radius(9).Gap(7).Background(p.SurfaceSubtle).Border(0.5, surf.PopoverBorder.Alpha(0.5)).Children(func() {
 		if fgApp != nil && fgApp.ID != "" {
-			fgTitle := firstNonEmptyString(fgApp.Name, fgApp.ID)
+			fgTitle := firstNonEmpty(fgApp.Name, fgApp.ID)
 			ui.Text(c, fgTitle).FontSize(12).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…")
 			if fgApp.ID != fgTitle {
-				ui.Text(c, fgApp.ID).Font(a.monoFontFamily()).FontSize(10.5).TextColor(tones.Tertiary).SingleLine().Ellipsis("…").Selectable()
+				ui.Text(c, fgApp.ID).Font(ctrl.host.MonoFontFamily()).FontSize(10.5).TextColor(tones.Tertiary).SingleLine().Ellipsis("…").Selectable()
 			}
 			ui.Row(c).Gap(6).Children(func() {
 				dc.pillBtn(c, "relaunch", tx.DevRelaunchApp(), false, busy, func() {
-					a.runDeviceDrawerAct(dc, kongproto.ActionInput{Type: "relaunchApp", AppID: fgApp.ID})
+					ctrl.runDrawerAct(dc, kongproto.ActionInput{Type: "relaunchApp", AppID: fgApp.ID})
 				})
 				dc.pillBtn(c, "terminate", tx.DevTerminateApp(), false, busy, func() {
-					a.runDeviceDrawerAct(dc, kongproto.ActionInput{Type: "terminateApp", AppID: fgApp.ID})
+					ctrl.runDrawerAct(dc, kongproto.ActionInput{Type: "terminateApp", AppID: fgApp.ID})
 				})
 			})
 		} else {
@@ -85,40 +89,39 @@ func (a *app) renderDeviceToolsAppSection(c *ui.Context, dc *deviceToolsDrawerCt
 
 		// Open URL
 		ui.Row(c).FillWidth().Gap(5).AlignItems(ui.Center).Children(func() {
-			inp := ui.TextInputBase(c.Key("dev-url-in-"+activeSurf.ID), &activeSurf.devMenus.DeviceURLDraft).
+			inp := ui.TextInputBase(c.Key("dev-url-in-"+surfID), &menus.DeviceURLDraft).
 				Placeholder(tx.DevOpenURLPlaceholder()).PlaceholderColor(tones.Tertiary).
 				Grow(1).MinWidth(0).Height(25).Padding(0, 7).Radius(6).
 				FontSize(11.5).TextColor(p.Text).Background(p.Canvas).Border(0.5, surf.PopoverBorder)
 			submitURL := func() {
-				if u := strings.TrimSpace(activeSurf.devMenus.DeviceURLDraft); u != "" {
-					a.runDeviceDrawerAct(dc, kongproto.ActionInput{Type: "openUrl", URL: u})
+				if u := strings.TrimSpace(menus.DeviceURLDraft); u != "" {
+					ctrl.runDrawerAct(dc, kongproto.ActionInput{Type: "openUrl", URL: u})
 				}
 			}
 			inp.OnSubmit(submitURL)
-			dc.pillBtn(c, "open-url", tx.DevOpen(), false, busy || strings.TrimSpace(activeSurf.devMenus.DeviceURLDraft) == "", submitURL)
+			dc.pillBtn(c, "open-url", tx.DevOpen(), false, busy || strings.TrimSpace(menus.DeviceURLDraft) == "", submitURL)
 		})
 
 		// Launch App
 		ui.Row(c).FillWidth().Gap(5).AlignItems(ui.Center).Children(func() {
-			inp := ui.TextInputBase(c.Key("dev-launch-in-"+activeSurf.ID), &activeSurf.devMenus.DeviceLaunchAppDraft).
+			inp := ui.TextInputBase(c.Key("dev-launch-in-"+surfID), &menus.DeviceLaunchAppDraft).
 				Placeholder(tx.DevAppIDPlaceholder()).PlaceholderColor(tones.Tertiary).
 				Grow(1).MinWidth(0).Height(25).Padding(0, 7).Radius(6).
 				FontSize(11.5).TextColor(p.Text).Background(p.Canvas).Border(0.5, surf.PopoverBorder)
 			submitApp := func() {
-				if id := strings.TrimSpace(activeSurf.devMenus.DeviceLaunchAppDraft); id != "" {
-					a.runDeviceDrawerAct(dc, kongproto.ActionInput{Type: "launchApp", AppID: id})
+				if id := strings.TrimSpace(menus.DeviceLaunchAppDraft); id != "" {
+					ctrl.runDrawerAct(dc, kongproto.ActionInput{Type: "launchApp", AppID: id})
 				}
 			}
 			inp.OnSubmit(submitApp)
-			dc.pillBtn(c, "launch-app", tx.DevLaunchApp(), false, busy || strings.TrimSpace(activeSurf.devMenus.DeviceLaunchAppDraft) == "", submitApp)
+			dc.pillBtn(c, "launch-app", tx.DevLaunchApp(), false, busy || strings.TrimSpace(menus.DeviceLaunchAppDraft) == "", submitApp)
 		})
 	})
-
 }
 
-func (a *app) renderDeviceToolsSimSettingsSection(c *ui.Context, dc *deviceToolsDrawerCtx) {
+func (ctrl *Controller) renderToolsSimSettingsSection(c *ui.Context, dc *toolsDrawerCtx) {
 	p, tones, surf, tx := dc.p, dc.tones, dc.surf, dc.tx
-	activeSurf, detail, isIOS, busy := dc.activeSurf, dc.detail, dc.isIOS, dc.busy
+	surfID, view, detail, isIOS, busy := dc.surfID, dc.view, dc.detail, dc.isIOS, dc.busy
 	// 2. Simulator / Emulator Settings
 	if isIOS {
 		dc.sectionTitle(c, tx.DevSectionSimulator())
@@ -146,10 +149,10 @@ func (a *app) renderDeviceToolsSimSettingsSection(c *ui.Context, dc *deviceTools
 		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, tx.DevAppearanceLabel()).FontSize(11.5).TextColor(tones.Secondary).Grow(1)
 			dc.pillBtn(c, "app-light", tx.SchemeLight(), curApp == "light", busy, func() {
-				a.runDeviceDrawerAct(dc, kongproto.ActionInput{Type: "setAppearance", Value: "light"})
+				ctrl.runDrawerAct(dc, kongproto.ActionInput{Type: "setAppearance", Value: "light"})
 			})
 			dc.pillBtn(c, "app-dark", tx.SchemeDark(), curApp == "dark", busy, func() {
-				a.runDeviceDrawerAct(dc, kongproto.ActionInput{Type: "setAppearance", Value: "dark"})
+				ctrl.runDrawerAct(dc, kongproto.ActionInput{Type: "setAppearance", Value: "dark"})
 			})
 		})
 
@@ -164,7 +167,7 @@ func (a *app) renderDeviceToolsSimSettingsSection(c *ui.Context, dc *deviceTools
 				} {
 					item := ts
 					dc.pillBtn(c, "ts-"+item.v, item.l, curTS == item.v, busy, func() {
-						a.runDeviceDrawerAct(dc, kongproto.ActionInput{Type: "setTextSize", Value: item.v})
+						ctrl.runDrawerAct(dc, kongproto.ActionInput{Type: "setTextSize", Value: item.v})
 					})
 				}
 			})
@@ -174,10 +177,10 @@ func (a *app) renderDeviceToolsSimSettingsSection(c *ui.Context, dc *deviceTools
 			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, tx.DevLiquidGlassLabel()).FontSize(11.5).TextColor(tones.Secondary).Grow(1)
 				dc.pillBtn(c, "lg-clear", tx.DevLiquidGlassClear(), curLG == "clear", busy, func() {
-					a.runDeviceDrawerAct(dc, kongproto.ActionInput{Type: "setLiquidGlass", Value: "clear"})
+					ctrl.runDrawerAct(dc, kongproto.ActionInput{Type: "setLiquidGlass", Value: "clear"})
 				})
 				dc.pillBtn(c, "lg-tinted", tx.DevLiquidGlassTinted(), curLG == "tinted", busy, func() {
-					a.runDeviceDrawerAct(dc, kongproto.ActionInput{Type: "setLiquidGlass", Value: "tinted"})
+					ctrl.runDrawerAct(dc, kongproto.ActionInput{Type: "setLiquidGlass", Value: "tinted"})
 				})
 			})
 
@@ -193,26 +196,26 @@ func (a *app) renderDeviceToolsSimSettingsSection(c *ui.Context, dc *deviceTools
 					} {
 						item := cf
 						dc.pillBtn(c, "cf-"+item.v, item.l, curCF == item.v, busy, func() {
-							a.runDeviceDrawerAct(dc, kongproto.ActionInput{Type: "setColorFilter", Value: item.v})
+							ctrl.runDrawerAct(dc, kongproto.ActionInput{Type: "setColorFilter", Value: item.v})
 						})
 					}
 				})
 			})
 
 			dc.toggleRow(c, "reduce-motion", tx.DevOptReduceMotion(), boolPtrVal(s.ReduceMotion), func(v bool) {
-				a.runDeviceDrawerAct(dc, kongproto.ActionInput{Type: "setToggle", Setting: "reduceMotion", BoolValue: &v})
+				ctrl.runDrawerAct(dc, kongproto.ActionInput{Type: "setToggle", Setting: "reduceMotion", BoolValue: &v})
 			})
 			dc.toggleRow(c, "inc-contrast", tx.DevOptIncreaseContrast(), boolPtrVal(s.IncreaseContrast), func(v bool) {
-				a.runDeviceDrawerAct(dc, kongproto.ActionInput{Type: "setToggle", Setting: "increaseContrast", BoolValue: &v})
+				ctrl.runDrawerAct(dc, kongproto.ActionInput{Type: "setToggle", Setting: "increaseContrast", BoolValue: &v})
 			})
 			dc.toggleRow(c, "red-transp", tx.DevOptReduceTransparency(), boolPtrVal(s.ReduceTransparency), func(v bool) {
-				a.runDeviceDrawerAct(dc, kongproto.ActionInput{Type: "setToggle", Setting: "reduceTransparency", BoolValue: &v})
+				ctrl.runDrawerAct(dc, kongproto.ActionInput{Type: "setToggle", Setting: "reduceTransparency", BoolValue: &v})
 			})
 			dc.toggleRow(c, "show-borders", tx.DevOptShowBorders(), boolPtrVal(s.ShowBorders), func(v bool) {
-				a.runDeviceDrawerAct(dc, kongproto.ActionInput{Type: "setToggle", Setting: "showBorders", BoolValue: &v})
+				ctrl.runDrawerAct(dc, kongproto.ActionInput{Type: "setToggle", Setting: "showBorders", BoolValue: &v})
 			})
 			dc.toggleRow(c, "voiceover", tx.DevOptVoiceOver(), boolPtrVal(s.VoiceOver), func(v bool) {
-				a.runDeviceDrawerAct(dc, kongproto.ActionInput{Type: "setToggle", Setting: "voiceOver", BoolValue: &v})
+				ctrl.runDrawerAct(dc, kongproto.ActionInput{Type: "setToggle", Setting: "voiceOver", BoolValue: &v})
 			})
 		} else {
 			ui.Column(c).FillWidth().Gap(4).Children(func() {
@@ -226,21 +229,21 @@ func (a *app) renderDeviceToolsSimSettingsSection(c *ui.Context, dc *deviceTools
 					} {
 						item := orient
 						dc.pillBtn(c, "orient-"+item.v, item.l, false, busy, func() {
-							a.runDeviceDrawerAct(dc, kongproto.ActionInput{Type: "setOrientation", Value: item.v})
+							ctrl.runDrawerAct(dc, kongproto.ActionInput{Type: "setOrientation", Value: item.v})
 						})
 					}
 				})
 			})
 
 			dc.toggleRow(c, "reduce-motion", tx.DevOptReduceMotion(), boolPtrVal(s.ReduceMotion), func(v bool) {
-				a.runDeviceDrawerAct(dc, kongproto.ActionInput{Type: "setToggle", Setting: "reduceMotion", BoolValue: &v})
+				ctrl.runDrawerAct(dc, kongproto.ActionInput{Type: "setToggle", Setting: "reduceMotion", BoolValue: &v})
 			})
 			netOn := true
 			if s.NetworkEnabled != nil {
 				netOn = *s.NetworkEnabled
 			}
 			dc.toggleRow(c, "network", tx.DevOptNetwork(), netOn, func(v bool) {
-				a.runDeviceDrawerAct(dc, kongproto.ActionInput{Type: "setToggle", Setting: "networkEnabled", BoolValue: &v})
+				ctrl.runDrawerAct(dc, kongproto.ActionInput{Type: "setToggle", Setting: "networkEnabled", BoolValue: &v})
 			})
 		}
 	})
@@ -248,23 +251,22 @@ func (a *app) renderDeviceToolsSimSettingsSection(c *ui.Context, dc *deviceTools
 	// 3. Accessibility Overlay
 	dc.sectionTitle(c, tx.DevSectionAccessibility())
 	ui.Column(c).FillWidth().Padding(9).Radius(9).Gap(6).Background(p.SurfaceSubtle).Border(0.5, surf.PopoverBorder.Alpha(0.5)).Children(func() {
-		axVal := activeSurf.devView.DeviceAxOverlay
+		axVal := view.DeviceAxOverlay
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, tx.DevAxOverlayLabel()).FontSize(12).TextColor(p.Text).Grow(1)
-			sw := kit.SettingsSwitchKeyed(c.Key("dev-ax-sw-"+activeSurf.ID), &axVal).Label(tx.DevAxOverlayLabel())
+			sw := kit.SettingsSwitchKeyed(c.Key("dev-ax-sw-"+surfID), &axVal).Label(tx.DevAxOverlayLabel())
 			sw.OnChange(func() {
-				activeSurf.devView.DeviceAxOverlay = axVal
-				a.evalDeviceWebView(activeSurf.devView.DeviceView, fmt.Sprintf("window.__kongDevice && window.__kongDevice.setAxOverlay(%v)", axVal))
-				a.invalidateAllWindows()
+				view.DeviceAxOverlay = axVal
+				ctrl.EvalWebView(view.DeviceView, fmt.Sprintf("window.__kongDevice && window.__kongDevice.setAxOverlay(%v)", axVal))
+				ctrl.host.InvalidateAllWindows()
 			})
 		})
 	})
-
 }
 
-func (a *app) renderDeviceToolsLocationSection(c *ui.Context, dc *deviceToolsDrawerCtx) {
+func (ctrl *Controller) renderToolsLocationSection(c *ui.Context, dc *toolsDrawerCtx) {
 	p, tones, surf, tx := dc.p, dc.tones, dc.surf, dc.tx
-	activeSurf, isIOS, busy := dc.activeSurf, dc.isIOS, dc.busy
+	surfID, menus, isIOS, busy := dc.surfID, dc.menus, dc.isIOS, dc.busy
 	// 4. Location
 	dc.sectionTitle(c, tx.DevSectionLocation())
 	ui.Column(c).FillWidth().Padding(9).Radius(9).Gap(7).Background(p.SurfaceSubtle).Border(0.5, surf.PopoverBorder.Alpha(0.5)).Children(func() {
@@ -283,51 +285,50 @@ func (a *app) renderDeviceToolsLocationSection(c *ui.Context, dc *deviceToolsDra
 			for _, pr := range presets {
 				item := pr
 				dc.pillBtn(c, "loc-"+item.key, item.label, false, busy, func() {
-					activeSurf.devMenus.DeviceLatDraft = strconv.FormatFloat(item.lat, 'f', 4, 64)
-					activeSurf.devMenus.DeviceLngDraft = strconv.FormatFloat(item.lng, 'f', 4, 64)
-					a.runDeviceDrawerAct(dc, kongproto.ActionInput{Type: "setLocation", Latitude: item.lat, Longitude: item.lng})
+					menus.DeviceLatDraft = strconv.FormatFloat(item.lat, 'f', 4, 64)
+					menus.DeviceLngDraft = strconv.FormatFloat(item.lng, 'f', 4, 64)
+					ctrl.runDrawerAct(dc, kongproto.ActionInput{Type: "setLocation", Latitude: item.lat, Longitude: item.lng})
 				})
 			}
 		})
 		ui.Row(c).FillWidth().Gap(5).Children(func() {
-			ui.TextInputBase(c.Key("dev-lat-in-"+activeSurf.ID), &activeSurf.devMenus.DeviceLatDraft).
+			ui.TextInputBase(c.Key("dev-lat-in-"+surfID), &menus.DeviceLatDraft).
 				Placeholder("Lat").PlaceholderColor(tones.Tertiary).
 				Grow(1).MinWidth(0).Height(25).Padding(0, 7).Radius(6).
 				FontSize(11.5).TextColor(p.Text).Background(p.Canvas).Border(0.5, surf.PopoverBorder)
-			ui.TextInputBase(c.Key("dev-lng-in-"+activeSurf.ID), &activeSurf.devMenus.DeviceLngDraft).
+			ui.TextInputBase(c.Key("dev-lng-in-"+surfID), &menus.DeviceLngDraft).
 				Placeholder("Lng").PlaceholderColor(tones.Tertiary).
 				Grow(1).MinWidth(0).Height(25).Padding(0, 7).Radius(6).
 				FontSize(11.5).TextColor(p.Text).Background(p.Canvas).Border(0.5, surf.PopoverBorder)
 		})
-		parsedLat, errLat := strconv.ParseFloat(strings.TrimSpace(activeSurf.devMenus.DeviceLatDraft), 64)
-		parsedLng, errLng := strconv.ParseFloat(strings.TrimSpace(activeSurf.devMenus.DeviceLngDraft), 64)
+		parsedLat, errLat := strconv.ParseFloat(strings.TrimSpace(menus.DeviceLatDraft), 64)
+		parsedLng, errLng := strconv.ParseFloat(strings.TrimSpace(menus.DeviceLngDraft), 64)
 		validLoc := errLat == nil && errLng == nil && parsedLat >= -90 && parsedLat <= 90 && parsedLng >= -180 && parsedLng <= 180
 		ui.Row(c).FillWidth().Gap(6).Children(func() {
 			dc.pillBtn(c, "loc-set", tx.DevSetLocation(), false, busy || !validLoc, func() {
 				if validLoc {
-					a.runDeviceDrawerAct(dc, kongproto.ActionInput{Type: "setLocation", Latitude: parsedLat, Longitude: parsedLng})
+					ctrl.runDrawerAct(dc, kongproto.ActionInput{Type: "setLocation", Latitude: parsedLat, Longitude: parsedLng})
 				}
 			})
 			if isIOS {
 				dc.pillBtn(c, "loc-clear", tx.DevClearLocation(), false, busy, func() {
-					activeSurf.devMenus.DeviceLatDraft = ""
-					activeSurf.devMenus.DeviceLngDraft = ""
-					a.runDeviceDrawerAct(dc, kongproto.ActionInput{Type: "clearLocation"})
+					menus.DeviceLatDraft = ""
+					menus.DeviceLngDraft = ""
+					ctrl.runDrawerAct(dc, kongproto.ActionInput{Type: "clearLocation"})
 				})
 			}
 		})
 	})
-
 }
 
-func (a *app) renderDeviceToolsPermissionsSection(c *ui.Context, dc *deviceToolsDrawerCtx) {
+func (ctrl *Controller) renderToolsPermissionsSection(c *ui.Context, dc *toolsDrawerCtx) {
 	p, tones, surf, tx := dc.p, dc.tones, dc.surf, dc.tx
-	activeSurf, fgApp, isIOS, busy := dc.activeSurf, dc.fgApp, dc.isIOS, dc.busy
+	surfID, menus, fgApp, isIOS, busy := dc.surfID, dc.menus, dc.fgApp, dc.isIOS, dc.busy
 	// 5. Permissions
 	dc.sectionTitle(c, tx.DevSectionPermissions())
 	ui.Column(c).FillWidth().Padding(9).Radius(9).Gap(7).Background(p.SurfaceSubtle).Border(0.5, surf.PopoverBorder.Alpha(0.5)).Children(func() {
-		if activeSurf.devMenus.DevicePermAppDraft == "" && fgApp != nil && fgApp.ID != "" {
-			activeSurf.devMenus.DevicePermAppDraft = fgApp.ID
+		if menus.DevicePermAppDraft == "" && fgApp != nil && fgApp.ID != "" {
+			menus.DevicePermAppDraft = fgApp.ID
 		}
 		type permOpt struct{ val, lbl string }
 		var perms []permOpt
@@ -359,15 +360,15 @@ func (a *app) renderDeviceToolsPermissionsSection(c *ui.Context, dc *deviceTools
 		}
 		validPerm := false
 		for _, po := range perms {
-			if po.val == activeSurf.devMenus.DevicePermSelected {
+			if po.val == menus.DevicePermSelected {
 				validPerm = true
 				break
 			}
 		}
 		if !validPerm {
-			activeSurf.devMenus.DevicePermSelected = "camera"
+			menus.DevicePermSelected = "camera"
 		}
-		ui.TextInputBase(c.Key("dev-perm-app-"+activeSurf.ID), &activeSurf.devMenus.DevicePermAppDraft).
+		ui.TextInputBase(c.Key("dev-perm-app-"+surfID), &menus.DevicePermAppDraft).
 			Placeholder(tx.DevAppIDPlaceholder()).PlaceholderColor(tones.Tertiary).
 			FillWidth().Height(25).Padding(0, 7).Radius(6).
 			FontSize(11.5).TextColor(p.Text).Background(p.Canvas).Border(0.5, surf.PopoverBorder)
@@ -375,48 +376,47 @@ func (a *app) renderDeviceToolsPermissionsSection(c *ui.Context, dc *deviceTools
 		ui.Row(c).FillWidth().Gap(4).Wrap().Children(func() {
 			for _, perm := range perms {
 				pm := perm
-				dc.pillBtn(c, "pm-"+pm.val, pm.lbl, activeSurf.devMenus.DevicePermSelected == pm.val, false, func() {
-					activeSurf.devMenus.DevicePermSelected = pm.val
-					a.invalidateAllWindows()
+				dc.pillBtn(c, "pm-"+pm.val, pm.lbl, menus.DevicePermSelected == pm.val, false, func() {
+					menus.DevicePermSelected = pm.val
+					ctrl.host.InvalidateAllWindows()
 				})
 			}
 		})
-		appID := strings.TrimSpace(activeSurf.devMenus.DevicePermAppDraft)
+		appID := strings.TrimSpace(menus.DevicePermAppDraft)
 		ui.Row(c).FillWidth().Gap(5).Children(func() {
 			dc.pillBtn(c, "pm-grant", tx.DevPermGrant(), false, busy || appID == "", func() {
-				a.runDeviceDrawerAct(dc, kongproto.ActionInput{Type: "setPermission", AppID: appID, Permission: activeSurf.devMenus.DevicePermSelected, Decision: "grant"})
+				ctrl.runDrawerAct(dc, kongproto.ActionInput{Type: "setPermission", AppID: appID, Permission: menus.DevicePermSelected, Decision: "grant"})
 			})
 			dc.pillBtn(c, "pm-revoke", tx.DevPermRevoke(), false, busy || appID == "", func() {
-				a.runDeviceDrawerAct(dc, kongproto.ActionInput{Type: "setPermission", AppID: appID, Permission: activeSurf.devMenus.DevicePermSelected, Decision: "revoke"})
+				ctrl.runDrawerAct(dc, kongproto.ActionInput{Type: "setPermission", AppID: appID, Permission: menus.DevicePermSelected, Decision: "revoke"})
 			})
 			if isIOS {
 				dc.pillBtn(c, "pm-reset", tx.DevPermReset(), false, busy || appID == "", func() {
-					a.runDeviceDrawerAct(dc, kongproto.ActionInput{Type: "setPermission", AppID: appID, Permission: activeSurf.devMenus.DevicePermSelected, Decision: "reset"})
+					ctrl.runDrawerAct(dc, kongproto.ActionInput{Type: "setPermission", AppID: appID, Permission: menus.DevicePermSelected, Decision: "reset"})
 				})
 			}
 		})
 	})
-
 }
 
-func (a *app) renderDeviceToolsIOSPushAndLogs(c *ui.Context, dc *deviceToolsDrawerCtx) {
+func (ctrl *Controller) renderToolsIOSPushAndLogs(c *ui.Context, dc *toolsDrawerCtx) {
 	p, tones, surf, tx := dc.p, dc.tones, dc.surf, dc.tx
-	activeSurf, fgApp, st, devKey, isIOS, busy := dc.activeSurf, dc.fgApp, dc.st, dc.devKey, dc.isIOS, dc.busy
+	surfID, view, menus, fgApp, st, devKey, isIOS, busy := dc.surfID, dc.view, dc.menus, dc.fgApp, dc.st, dc.devKey, dc.isIOS, dc.busy
 	// 6. Push Notification (iOS only)
 	if isIOS {
 		dc.sectionTitle(c, tx.DevSectionPush())
 		ui.Column(c).FillWidth().Padding(9).Radius(9).Gap(7).Background(p.SurfaceSubtle).Border(0.5, surf.PopoverBorder.Alpha(0.5)).Children(func() {
 			hasFgApp := fgApp != nil && strings.TrimSpace(fgApp.ID) != ""
-			ui.TextInputBase(c.Key("dev-push-in-"+activeSurf.ID), &activeSurf.devMenus.DevicePushDraft).
+			ui.TextInputBase(c.Key("dev-push-in-"+surfID), &menus.DevicePushDraft).
 				Placeholder(tx.DevPushPlaceholder()).PlaceholderColor(tones.Tertiary).
 				FillWidth().Height(25).Padding(0, 7).Radius(6).
 				FontSize(11.5).TextColor(p.Text).Background(p.Canvas).Border(0.5, surf.PopoverBorder)
-			dc.pillBtn(c, "push-send", tx.DevSendPush(), false, busy || !hasFgApp || strings.TrimSpace(activeSurf.devMenus.DevicePushDraft) == "", func() {
+			dc.pillBtn(c, "push-send", tx.DevSendPush(), false, busy || !hasFgApp || strings.TrimSpace(menus.DevicePushDraft) == "", func() {
 				if !hasFgApp {
 					return
 				}
-				alert := strings.TrimSpace(activeSurf.devMenus.DevicePushDraft)
-				a.runDeviceDrawerAct(dc, kongproto.ActionInput{
+				alert := strings.TrimSpace(menus.DevicePushDraft)
+				ctrl.runDrawerAct(dc, kongproto.ActionInput{
 					Type:  "sendPush",
 					AppID: strings.TrimSpace(fgApp.ID),
 					Payload: map[string]any{
@@ -430,10 +430,10 @@ func (a *app) renderDeviceToolsIOSPushAndLogs(c *ui.Context, dc *deviceToolsDraw
 		})
 
 		// 7. Collapsible Event Log (iOS)
-		evBtn := ui.ButtonBase(c.Key("dev-evlog-tog-"+activeSurf.ID)).FillWidth().Height(26).Padding(0, 4).
+		evBtn := ui.ButtonBase(c.Key("dev-evlog-tog-"+surfID)).FillWidth().Height(26).Padding(0, 4).
 			Gap(5).AlignItems(ui.Center).Justify(ui.Start).Label(tx.DevSectionEventLog())
 		evBtn.Children(func() {
-			if activeSurf.devMenus.DeviceEventLogOpen {
+			if menus.DeviceEventLogOpen {
 				kit.WSChevronDownIcon.ActionView(c, tones.Secondary)
 			} else {
 				kit.WSChevronRightIcon.ActionView(c, tones.Secondary)
@@ -441,12 +441,12 @@ func (a *app) renderDeviceToolsIOSPushAndLogs(c *ui.Context, dc *deviceToolsDraw
 			ui.Text(c, tx.DevSectionEventLog()).FontSize(11).FontWeight(600).TextColor(tones.Secondary)
 		})
 		evBtn.OnClick(func() {
-			activeSurf.devMenus.DeviceEventLogOpen = !activeSurf.devMenus.DeviceEventLogOpen
-			a.evalDeviceWebView(activeSurf.devView.DeviceView, fmt.Sprintf("window.__kongDevice && window.__kongDevice.setEventLogOpen(%v)", activeSurf.devMenus.DeviceEventLogOpen))
-			a.invalidateAllWindows()
+			menus.DeviceEventLogOpen = !menus.DeviceEventLogOpen
+			ctrl.EvalWebView(view.DeviceView, fmt.Sprintf("window.__kongDevice && window.__kongDevice.setEventLogOpen(%v)", menus.DeviceEventLogOpen))
+			ctrl.host.InvalidateAllWindows()
 		})
 
-		if activeSurf.devMenus.DeviceEventLogOpen {
+		if menus.DeviceEventLogOpen {
 			logs := st.eventLogs[devKey]
 			ui.Column(c).FillWidth().Padding(8).Radius(8).Gap(4).Background(p.SurfaceSubtle).Border(0.5, surf.PopoverBorder.Alpha(0.5)).Children(func() {
 				if len(logs) == 0 {
@@ -462,7 +462,7 @@ func (a *app) renderDeviceToolsIOSPushAndLogs(c *ui.Context, dc *deviceToolsDraw
 						if entry.Summary != "" {
 							line += " · " + entry.Summary
 						}
-						ui.Text(c, line).Font(a.monoFontFamily()).FontSize(10.5).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
+						ui.Text(c, line).Font(ctrl.host.MonoFontFamily()).FontSize(10.5).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
 					}
 				}
 			})

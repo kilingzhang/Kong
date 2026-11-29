@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/simdevices"
 	"kong/locales"
 	"path/filepath"
 	"strings"
@@ -287,18 +288,18 @@ func (a *app) ensureRightPanelPRs(rpID string, rp *rightPanelPane, serverID, roo
 	}()
 }
 
-func (a *app) openRightPanelDeviceTarget(anchorBlockID string, target deviceTargetRef) string {
+func (a *app) openRightPanelDeviceTarget(anchorBlockID string, target simdevices.TargetRef) string {
 	rpID := a.ensureWorkspaceRightPanelOpen(anchorBlockID)
 	if rpID == "" {
 		return ""
 	}
 	rp := a.ensureRightPanelPane(rpID)
-	wantKey := target.key()
+	wantKey := target.Key()
 	for _, existing := range rp.surfaces {
-		if existing.Kind == rpKindDevice && existing.devView.DeviceTarget != nil && existing.devView.DeviceTarget.key() == wantKey {
+		if existing.Kind == rpKindDevice && existing.devView.DeviceTarget != nil && existing.devView.DeviceTarget.Key() == wantKey {
 			rp.activeSurfaceID = existing.ID
 			rp.revealSurfaceID = existing.ID
-			a.refreshDeviceDetailAsync(target.ServerID, target.HostID, target.DeviceID, false)
+			a.subsystems.simDevices.RefreshDetailAsync(target.ServerID, target.HostID, target.DeviceID, false)
 			a.invalidateAllWindows()
 			return existing.ID
 		}
@@ -315,7 +316,7 @@ func (a *app) openRightPanelDeviceTarget(anchorBlockID string, target deviceTarg
 			}
 			rp.activeSurfaceID = existing.ID
 			rp.revealSurfaceID = existing.ID
-			a.refreshDeviceDetailAsync(target.ServerID, target.HostID, target.DeviceID, true)
+			a.subsystems.simDevices.RefreshDetailAsync(target.ServerID, target.HostID, target.DeviceID, true)
 			a.invalidateAllWindows()
 			return existing.ID
 		}
@@ -330,7 +331,7 @@ func (a *app) openRightPanelDeviceTarget(anchorBlockID string, target deviceTarg
 		ID:    fmt.Sprintf("rps-%d", rp.nextSurfSeq),
 		Kind:  rpKindDevice,
 		Title: title,
-		devView: rpDeviceViewerState{
+		devView: simdevices.SurfaceViewerState{
 			DeviceTarget:       &cp,
 			DevicePresentation: "phone",
 		},
@@ -338,7 +339,7 @@ func (a *app) openRightPanelDeviceTarget(anchorBlockID string, target deviceTarg
 	rp.surfaces = append(rp.surfaces, surf)
 	rp.activeSurfaceID = surf.ID
 	rp.revealSurfaceID = surf.ID
-	a.refreshDeviceDetailAsync(target.ServerID, target.HostID, target.DeviceID, true)
+	a.subsystems.simDevices.RefreshDetailAsync(target.ServerID, target.HostID, target.DeviceID, true)
 	a.invalidateAllWindows()
 	return surf.ID
 }

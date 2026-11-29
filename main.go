@@ -10,6 +10,7 @@ import (
 	"kong/internal/ui/kit"
 	creationui "kong/internal/ui/creation"
 	settingsui "kong/internal/ui/settings"
+	"kong/internal/ui/simdevices"
 	usageui "kong/internal/ui/usage"
 	"kong/locales"
 	"os"
@@ -134,6 +135,7 @@ func newApp() *app {
 	a.settings = settingsui.New(&settingsHost{a: a})
 	a.creation = creationui.New(&creationHost{a: a})
 	a.usage = usageui.New(&usageHost{a: a})
+	a.subsystems.simDevices = simdevices.New(&simDeviceHost{a: a})
 	a.subsystems.sshPrompts = newSSHPromptCenter(a)
 	a.layout.onCloseBlock = a.parkSideChatPanesForClosingBlock
 	a.layout.onDeleteBlock = a.deletePaneBlock
@@ -602,7 +604,7 @@ func (a *app) renderMainGlobalOverlays(c *ui.Context, t *ui.Theme, p kit.Palette
 	a.renderPlatformSettings(c, p)
 	a.renderPlatformQRScanner(c, p)
 	a.renderGlobalRemoteModals(c, p, false)
-	a.renderFloatingDeviceMiniPlayer(c, t, p)
+	a.subsystems.simDevices.RenderFloatingMiniPlayer(c, t, p)
 	a.renderFeedbackOverlay(c, p, false)
 	a.agentImagePreviewOverlayForWindow(c, t, p, false)
 	a.agentImageEditorOverlayForWindow(c, t, p, false)

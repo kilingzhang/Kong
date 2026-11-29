@@ -4,6 +4,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/ui/explorer"
+	"kong/internal/ui/simdevices"
 	"kong/internal/windowchrome"
 	"time"
 )
@@ -99,7 +100,7 @@ type appFeatureSubsystems struct {
 	notices            notificationRuntime
 	feedback           feedbackReportState
 	extUI              extensionUIState
-	deviceUI           deviceUIState
+	simDevices         *simdevices.Controller
 	translation        translationPluginRuntime
 	speech             speechRuntime
 	uiDispatch         uiMainDispatchState

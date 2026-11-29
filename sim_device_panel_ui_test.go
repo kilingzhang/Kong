@@ -3,6 +3,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"strings"
 	"testing"
@@ -12,15 +13,13 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/simdevices"
 )
 
-func seedDeviceUIState(a *app, state kongproto.ServiceState) *serverDeviceClientState {
-	st := a.ensureDeviceUIState(localServerID)
-	st.loaded = true
-	st.loading = false
-	st.loadErr = ""
-	st.state = state
-	return st
+func seedDeviceUIState(a *app, state kongproto.ServiceState) *simdevices.ServerClientState {
+	raw, _ := json.Marshal(state)
+	a.subsystems.simDevices.HandleStateChangedEvent(localServerID, raw)
+	return a.subsystems.simDevices.Servers[localServerID]
 }
 
 func TestDevicePanelSetupWizardFlow(t *testing.T) {
@@ -75,8 +74,8 @@ func TestDevicePanelSetupWizardFlow(t *testing.T) {
 	}
 	tt.ClickAt(contBtn.Bounds.X+contBtn.Bounds.W/2, contBtn.Bounds.Y+contBtn.Bounds.H/2)
 	tt.Frame()
-	if st.wizardStep != 1 {
-		t.Fatalf("expected wizardStep=1 after Continue, got %d", st.wizardStep)
+	if st.WizardStep != 1 {
+		t.Fatalf("expected WizardStep=1 after Continue, got %d", st.WizardStep)
 	}
 	texts = strings.Join(tt.Texts(), " | ")
 	if !strings.Contains(texts, tx.DevSetupSimulatorsTitle()) || !strings.Contains(texts, "Android SDK not found") {
@@ -90,8 +89,8 @@ func TestDevicePanelSetupWizardFlow(t *testing.T) {
 	}
 	tt.ClickAt(contBtn.Bounds.X+contBtn.Bounds.W/2, contBtn.Bounds.Y+contBtn.Bounds.H/2)
 	tt.Frame()
-	if st.wizardStep != 2 {
-		t.Fatalf("expected wizardStep=2 after Continue, got %d", st.wizardStep)
+	if st.WizardStep != 2 {
+		t.Fatalf("expected WizardStep=2 after Continue, got %d", st.WizardStep)
 	}
 	texts = strings.Join(tt.Texts(), " | ")
 	if !strings.Contains(texts, tx.DevSetupAgentTitle()) || !strings.Contains(texts, tx.DevFinish()) {
@@ -195,14 +194,14 @@ func TestDevicePanelWorkspaceControlsToolsAndFloatingMiniPlayer(t *testing.T) {
 		},
 	})
 	devKey := kongproto.LocalHostID + "\x00IOS-RUN"
-	st.details[devKey] = &kongproto.DeviceDetail{
+	st.Details[devKey] = &kongproto.DeviceDetail{
 		HostID:        kongproto.LocalHostID,
 		DeviceID:      "IOS-RUN",
 		Settings:      kongproto.DeviceSettings{Appearance: "light", TextSize: "default", LiquidGlass: "clear"},
 		ForegroundApp: &kongproto.ForegroundApp{ID: "com.example.demo", Name: "Demo App"},
 	}
 
-	target := deviceTargetRef{
+	target := simdevices.TargetRef{
 		ServerID: localServerID,
 		HostID:   kongproto.LocalHostID,
 		DeviceID: "IOS-RUN",
@@ -224,7 +223,7 @@ func TestDevicePanelWorkspaceControlsToolsAndFloatingMiniPlayer(t *testing.T) {
 	tt := ui.NewTester(func(c *ui.Context) {
 		p := kit.Colors(false)
 		a.renderRightPanelBlock(c, rpBlk, rightPanelBlockOpts{t: c.Theme(), p: p, m: kit.Metrics(false), contentPaneW: 760})
-		a.renderFloatingDeviceMiniPlayer(c, c.Theme(), p)
+		a.subsystems.simDevices.RenderFloatingMiniPlayer(c, c.Theme(), p)
 	}, 760, 720)
 	tt.Frame()
 
@@ -274,7 +273,7 @@ func TestDevicePanelWorkspaceControlsToolsAndFloatingMiniPlayer(t *testing.T) {
 	}
 	tt.ClickAt(floatBtn.Bounds.X+floatBtn.Bounds.W/2, floatBtn.Bounds.Y+floatBtn.Bounds.H/2)
 	tt.Frame()
-	if !a.subsystems.deviceUI.floating.open {
+	if !a.subsystems.simDevices.Floating.Open {
 		t.Fatal("expected floating device mini-player to open")
 	}
 
@@ -289,7 +288,7 @@ func TestDevicePanelWorkspaceControlsToolsAndFloatingMiniPlayer(t *testing.T) {
 	}
 	tt.ClickAt(dockBtn.Bounds.X+dockBtn.Bounds.W/2, dockBtn.Bounds.Y+dockBtn.Bounds.H/2)
 	tt.Frame()
-	if a.subsystems.deviceUI.floating.open {
+	if a.subsystems.simDevices.Floating.Open {
 		t.Fatal("expected floating mini-player to close after docking back into right panel")
 	}
 }
@@ -329,8 +328,8 @@ func TestDeviceSettingsMobileDevicesAndSources(t *testing.T) {
 		p := kit.Colors(false)
 		_, _, card := settingsColors(false)
 		ui.Column(c).Fill().Padding(16).Children(func() {
-			a.mobileDevicesMainSection(c, p, card, true)
-			a.mobileDeviceSourcesSection(c, p, card, false)
+			a.subsystems.simDevices.RenderMainSection(c, p, card, true)
+			a.subsystems.simDevices.RenderSourcesSection(c, p, card, false)
 		})
 	}, 640, 760)
 	tt.Frame()
@@ -392,19 +391,19 @@ func TestDevicePanelAXDisables3DToolsParityAndSessionClose(t *testing.T) {
 		},
 		Revision: 2,
 	})
-	st.details[kongproto.LocalHostID+"\x00IOS-1"] = &kongproto.DeviceDetail{
+	st.Details[kongproto.LocalHostID+"\x00IOS-1"] = &kongproto.DeviceDetail{
 		HostID:   kongproto.LocalHostID,
 		DeviceID: "IOS-1",
 		Settings: kongproto.DeviceSettings{Appearance: "light"},
 	}
-	st.details[kongproto.LocalHostID+"\x00AND-1"] = &kongproto.DeviceDetail{
+	st.Details[kongproto.LocalHostID+"\x00AND-1"] = &kongproto.DeviceDetail{
 		HostID:   kongproto.LocalHostID,
 		DeviceID: "AND-1",
 		Settings: kongproto.DeviceSettings{Appearance: "dark"},
 	}
 
 	// 1. iOS Workspace + Tools Drawer parity
-	surfID := a.openRightPanelDeviceTarget(chatBlk.ID, deviceTargetRef{
+	surfID := a.openRightPanelDeviceTarget(chatBlk.ID, simdevices.TargetRef{
 		ServerID: localServerID,
 		HostID:   kongproto.LocalHostID,
 		DeviceID: "IOS-1",
@@ -455,7 +454,7 @@ func TestDevicePanelAXDisables3DToolsParityAndSessionClose(t *testing.T) {
 	}
 
 	// 2. Android Tools Drawer parity (Orientation shown; Clear location, Reset permission, Face ID, Push hidden)
-	devSurf.devView.DeviceTarget = &deviceTargetRef{
+	devSurf.devView.DeviceTarget = &simdevices.TargetRef{
 		ServerID: localServerID,
 		HostID:   kongproto.LocalHostID,
 		DeviceID: "AND-1",
@@ -488,14 +487,14 @@ func TestDevicePanelAXDisables3DToolsParityAndSessionClose(t *testing.T) {
 	}
 
 	// 3. External session close reconciles open workspace back to picker + renders failed host update banner
-	devSurf.devView.DeviceTarget = &deviceTargetRef{
+	devSurf.devView.DeviceTarget = &simdevices.TargetRef{
 		ServerID: localServerID,
 		HostID:   kongproto.LocalHostID,
 		DeviceID: "IOS-1",
 		Platform: kongproto.PlatformIOS,
 		Name:     "iPhone 18 Pro",
 	}
-	a.applyDeviceServiceState(localServerID, kongproto.ServiceState{
+	seedDeviceUIState(a, kongproto.ServiceState{
 		HostStatus:          kongproto.HostStatusFailed,
 		SupportsHostRetry:   true,
 		OnboardingCompleted: true,

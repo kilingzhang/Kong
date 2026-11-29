@@ -1,4 +1,4 @@
-package main
+package simdevices
 
 import (
 	"fmt"
@@ -11,11 +11,15 @@ import (
 	"kong/locales"
 )
 
-func (a *app) mobileDevicesSummaryRow(c *ui.Context, p kit.Palette) {
-	tx := a.tx(c)
-	previewSID := a.settingsPreviewServerID()
-	a.ensureDeviceStateLoaded(previewSID, false)
-	st := a.ensureDeviceUIState(previewSID)
+// RenderSummaryRow renders the Mobile Devices status/navigation row inside Tools settings.
+func (ctrl *Controller) RenderSummaryRow(c *ui.Context, p kit.Palette) {
+	if ctrl == nil || ctrl.host == nil {
+		return
+	}
+	tx := ctrl.host.Tx(c)
+	previewSID := ctrl.host.SettingsPreviewServerID()
+	ctrl.EnsureStateLoaded(previewSID, false)
+	st := ctrl.ensureServerState(previewSID)
 
 	hubEnabled := st.state.HostStatus != kongproto.HostStatusDisabled
 	summary := tx.ToolsMobileDevicesSummaryOff()
@@ -23,15 +27,19 @@ func (a *app) mobileDevicesSummaryRow(c *ui.Context, p kit.Palette) {
 		summary = tx.ToolsMobileDevicesSummaryOn()
 	}
 	kit.SettingsDrillRow(c, "tools-open-mobile-devices", p, tx.DevSettingsHeading(), "", summary, func() {
-		a.settings.NavigateSubpage("mobile_devices")
+		ctrl.host.NavigateSettingsSubpage("mobile_devices")
 	})
 }
 
-func (a *app) mobileDevicesMainSection(c *ui.Context, p kit.Palette, card ui.Color, firstArg ...bool) {
-	tx := a.tx(c)
-	previewSID := a.settingsPreviewServerID()
-	a.ensureDeviceStateLoaded(previewSID, false)
-	st := a.ensureDeviceUIState(previewSID)
+// RenderMainSection renders the Mobile Devices configuration card in Settings.
+func (ctrl *Controller) RenderMainSection(c *ui.Context, p kit.Palette, card ui.Color, firstArg ...bool) {
+	if ctrl == nil || ctrl.host == nil {
+		return
+	}
+	tx := ctrl.host.Tx(c)
+	previewSID := ctrl.host.SettingsPreviewServerID()
+	ctrl.EnsureStateLoaded(previewSID, false)
+	st := ctrl.ensureServerState(previewSID)
 
 	hubEnabled := st.state.HostStatus != kongproto.HostStatusDisabled
 	var localHost *kongproto.HostSummary
@@ -54,12 +62,12 @@ func (a *app) mobileDevicesMainSection(c *ui.Context, p kit.Palette, card ui.Col
 				Label(tx.DevHubEnableLabel()).Disabled(st.pendingOp == "hub")
 			sw.OnChange(func() {
 				v := hubVal
-				a.configureDeviceAsync(previewSID, "hub", kongproto.ConfigureInput{Enabled: &v}, nil)
+				ctrl.configureAsync(previewSID, "hub", kongproto.ConfigureInput{Enabled: &v}, nil)
 			})
 		})
 
 		if hubEnabled || (localHost != nil && localHost.Tools != nil) {
-			a.renderDeviceToolVersionSubrow(c, deviceToolVerSubrowOpts{
+			ctrl.renderToolVersionSubrow(c, toolVerSubrowOpts{
 				p: p, tx: tx, serverID: previewSID, toolKey: "hub", pkgName: "expo-device-hub",
 				tv: func() *kongproto.ToolVersion {
 					if localHost != nil && localHost.Tools != nil {
@@ -79,12 +87,12 @@ func (a *app) mobileDevicesMainSection(c *ui.Context, p kit.Palette, card ui.Col
 				Label(tx.DevAgentAccessLabel()).Disabled(st.pendingOp == "agent" || !hubEnabled)
 			sw.OnChange(func() {
 				v := agVal
-				a.configureDeviceAsync(previewSID, "agent", kongproto.ConfigureInput{AgentAccessEnabled: &v}, nil)
+				ctrl.configureAsync(previewSID, "agent", kongproto.ConfigureInput{AgentAccessEnabled: &v}, nil)
 			})
 		})
 
 		if st.state.AgentAccessEnabled || (localHost != nil && localHost.Tools != nil) {
-			a.renderDeviceToolVersionSubrow(c, deviceToolVerSubrowOpts{
+			ctrl.renderToolVersionSubrow(c, toolVerSubrowOpts{
 				p: p, tx: tx, serverID: previewSID, toolKey: "agent", pkgName: "agent-device",
 				tv: func() *kongproto.ToolVersion {
 					if localHost != nil && localHost.Tools != nil {
@@ -98,7 +106,7 @@ func (a *app) mobileDevicesMainSection(c *ui.Context, p kit.Palette, card ui.Col
 
 		if st.opErr != "" || st.updateErr != "" {
 			kit.SettingsRule(c, p)
-			errMsg := firstNonEmptyString(st.updateErr, st.opErr)
+			errMsg := firstNonEmpty(st.updateErr, st.opErr)
 			ui.Box(c).FillWidth().Padding(8, 0).Children(func() {
 				ui.Text(c, errMsg).FontSize(11.5).TextColor(p.Danger).Selectable()
 			})
@@ -106,11 +114,15 @@ func (a *app) mobileDevicesMainSection(c *ui.Context, p kit.Palette, card ui.Col
 	})
 }
 
-func (a *app) mobileDeviceSourcesSection(c *ui.Context, p kit.Palette, card ui.Color, first bool) {
-	tx := a.tx(c)
-	previewSID := a.settingsPreviewServerID()
-	a.ensureDeviceStateLoaded(previewSID, false)
-	st := a.ensureDeviceUIState(previewSID)
+// RenderSourcesSection renders the local/remote device sources card in Settings.
+func (ctrl *Controller) RenderSourcesSection(c *ui.Context, p kit.Palette, card ui.Color, first bool) {
+	if ctrl == nil || ctrl.host == nil {
+		return
+	}
+	tx := ctrl.host.Tx(c)
+	previewSID := ctrl.host.SettingsPreviewServerID()
+	ctrl.EnsureStateLoaded(previewSID, false)
+	st := ctrl.ensureServerState(previewSID)
 
 	var localHost *kongproto.HostSummary
 	for i := range st.state.Hosts {
@@ -124,7 +136,7 @@ func (a *app) mobileDeviceSourcesSection(c *ui.Context, p kit.Palette, card ui.C
 		ui.Box(c).Grow(1)
 		manageBtn := kit.SettingsButton(c, "dev-manage-remote-"+previewSID, p, tx.DevManageRemoteHosts())
 		manageBtn.OnClick(func() {
-			a.openSettingsCategory("devices")
+			ctrl.host.OpenSettingsCategory("devices")
 		})
 	}, first)
 	kit.SettingsCard(c, card, func() {
@@ -137,35 +149,35 @@ func (a *app) mobileDeviceSourcesSection(c *ui.Context, p kit.Palette, card ui.C
 				chk := kit.SettingsButton(c, "dev-set-check-vers-"+previewSID, p, tx.DevCheckVersions()).
 					Disabled(st.pendingOp == "check" || st.pendingOp == "list")
 				chk.OnClick(func() {
-					a.refreshDeviceListAsync(previewSID, kongproto.ListInput{InspectOnly: true})
+					ctrl.refreshListAsync(previewSID, kongproto.ListInput{InspectOnly: true})
 				})
 			}
 		})
 
-		for _, tgt := range a.settingsDeviceTargets(tx) {
-			if normalizeServerID(tgt.ID) == previewSID {
+		for _, tgt := range ctrl.host.SettingsDeviceTargets(tx) {
+			if kit.NormalizeServerID(tgt.ID) == previewSID {
 				continue
 			}
 			item := tgt
 			kit.SettingsRule(c, p)
 			kit.SettingsDrillRow(c, "dev-src-node-"+item.ID, p, item.Label, item.Subtitle, "", func() {
-				a.selectSettingsTargetDevice(item.ID)
+				ctrl.host.SelectSettingsTargetDevice(item.ID)
 			})
 		}
 	})
 }
 
-type deviceToolVerSubrowOpts struct {
+type toolVerSubrowOpts struct {
 	p        kit.Palette
 	tx       locales.Messages
 	serverID string
 	toolKey  string
 	pkgName  string
 	tv       *kongproto.ToolVersion
-	st       *serverDeviceClientState
+	st       *ServerClientState
 }
 
-func (a *app) renderDeviceToolVersionSubrow(c *ui.Context, o deviceToolVerSubrowOpts) {
+func (ctrl *Controller) renderToolVersionSubrow(c *ui.Context, o toolVerSubrowOpts) {
 	p, tx, serverID, toolKey, pkgName, tv, st :=
 		o.p, o.tx, o.serverID, o.toolKey, o.pkgName, o.tv, o.st
 	if tv == nil {
@@ -189,7 +201,7 @@ func (a *app) renderDeviceToolVersionSubrow(c *ui.Context, o deviceToolVerSubrow
 	updating := st.pendingOp == "update-"+toolKey
 
 	ui.Row(c.Key("dev-ver-"+toolKey+"-"+serverID)).FillWidth().Padding(0, 0, 8, 0).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, summary).Font(a.monoFontFamily()).FontSize(11).TextColor(p.Muted).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+		ui.Text(c, summary).Font(ctrl.host.MonoFontFamily()).FontSize(11).TextColor(p.Muted).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 		if st.state.SupportsToolUpdate && needsUpdate {
 			lbl := tx.DevUpdateTool()
 			if updating {
@@ -197,7 +209,7 @@ func (a *app) renderDeviceToolVersionSubrow(c *ui.Context, o deviceToolVerSubrow
 			}
 			updBtn := kit.SettingsButton(c, "dev-upd-"+toolKey+"-"+serverID, p, lbl).Disabled(updating)
 			updBtn.OnClick(func() {
-				a.refreshDeviceListAsync(serverID, kongproto.ListInput{UpdateTool: toolKey})
+				ctrl.refreshListAsync(serverID, kongproto.ListInput{UpdateTool: toolKey})
 			})
 		}
 	})

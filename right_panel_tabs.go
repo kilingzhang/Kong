@@ -287,7 +287,7 @@ func (a *app) initNewRightPanelSurface(rp *rightPanelPane, ownerChat *UIBlock, s
 		surf.Title = tx.RpSurfaceDevice()
 		surf.devView.DevicePresentation = "phone"
 		sid, _, _, _ := a.agentBlockEffectiveServerAndRoot(ownerChat)
-		a.ensureDeviceStateLoaded(sid, false)
+		a.subsystems.simDevices.EnsureStateLoaded(sid, false)
 	case rpKindSideChat:
 		surf.Title = tx.RpSurfaceSideChat()
 		subBlk := a.registerRightPanelSubBlock(args.rpID, blockKindAgentChat, ownerChat)

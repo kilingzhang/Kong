@@ -382,7 +382,7 @@ func (a *app) handleGatewaySequencedEvent(gen uint64, ev kongrpc.SequencedEvent)
 		case "extensions_changed":
 			a.handleExtensionsChangedEvent(ev.Data)
 		case "device_state_changed":
-			a.handleDeviceStateChangedEvent(localServerID, ev.Data)
+			a.subsystems.simDevices.HandleStateChangedEvent(localServerID, ev.Data)
 		case "mesh_profile_changed":
 			var mp kongproto.MeshProfile
 			if json.Unmarshal(ev.Data, &mp) == nil {

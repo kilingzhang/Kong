@@ -283,13 +283,13 @@ func (h *settingsHost) EnsureTranslationSettingsDrafts(target string, prefsDoc *
 	h.a.ensureTranslationSettingsDrafts(target, prefsDoc)
 }
 func (h *settingsHost) RenderMobileDevicesMainSection(c *ui.Context, p kit.Palette, card ui.Color, first bool) {
-	h.a.mobileDevicesMainSection(c, p, card, first)
+	h.a.subsystems.simDevices.RenderMainSection(c, p, card, first)
 }
 func (h *settingsHost) RenderMobileDeviceSourcesSection(c *ui.Context, p kit.Palette, card ui.Color, first bool) {
-	h.a.mobileDeviceSourcesSection(c, p, card, first)
+	h.a.subsystems.simDevices.RenderSourcesSection(c, p, card, first)
 }
 func (h *settingsHost) RenderMobileDevicesSummaryRow(c *ui.Context, p kit.Palette) {
-	h.a.mobileDevicesSummaryRow(c, p)
+	h.a.subsystems.simDevices.RenderSummaryRow(c, p)
 }
 func (h *settingsHost) RenderTranslationSummaryRow(c *ui.Context, p kit.Palette) {
 	h.a.renderTranslationSummaryRow(c, p)

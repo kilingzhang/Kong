@@ -1,4 +1,4 @@
-package main
+package simdevices
 
 import (
 	"fmt"
@@ -19,30 +19,30 @@ const (
 	floatingDeviceMargin   float32 = 16
 )
 
-func (a *app) openFloatingDevice(target deviceTargetRef, threadID, anchorBlockID string) {
-	if a == nil {
+func (ctrl *Controller) openFloating(target TargetRef, threadID, anchorBlockID string) {
+	if ctrl == nil {
 		return
 	}
-	f := &a.subsystems.deviceUI.floating
-	sameTarget := f.open && f.target.key() == target.key()
+	f := &ctrl.Floating
+	sameTarget := f.Open && f.target.Key() == target.Key()
 	if !sameTarget && f.webView != nil && !f.webView.IsDestroyed() {
 		f.webView.Destroy()
 		f.webView = nil
 		f.webViewURL = ""
 	}
 	if !sameTarget && f.viewID != "" {
-		delete(a.subsystems.deviceUI.viewerState, f.viewID)
-		delete(a.subsystems.deviceUI.viewerTargetByID, f.viewID)
+		delete(ctrl.viewerState, f.viewID)
+		delete(ctrl.viewerTargetByID, f.viewID)
 		f.viewID = ""
 	}
-	f.open = true
-	f.serverID = normalizeServerID(target.ServerID)
+	f.Open = true
+	f.serverID = kit.NormalizeServerID(target.ServerID)
 	f.threadID = threadID
 	f.anchorBlockID = anchorBlockID
 	f.target = target
 	if f.viewID == "" {
-		a.subsystems.deviceUI.nextViewSeq++
-		f.viewID = fmt.Sprintf("dev-float-%d", a.subsystems.deviceUI.nextViewSeq)
+		ctrl.nextViewSeq++
+		f.viewID = fmt.Sprintf("dev-float-%d", ctrl.nextViewSeq)
 	}
 	if f.w <= 0 {
 		f.w = floatingDeviceDefaultW
@@ -50,38 +50,44 @@ func (a *app) openFloatingDevice(target deviceTargetRef, threadID, anchorBlockID
 	if f.h <= 0 {
 		f.h = floatingDeviceDefaultH
 	}
-	a.invalidateAllWindows()
+	if ctrl.host != nil {
+		ctrl.host.InvalidateAllWindows()
+	}
 }
 
-func (a *app) closeFloatingDevice() {
-	if a == nil {
+func (ctrl *Controller) closeFloating() {
+	if ctrl == nil {
 		return
 	}
-	f := &a.subsystems.deviceUI.floating
+	f := &ctrl.Floating
 	if f.webView != nil && !f.webView.IsDestroyed() {
 		f.webView.Destroy()
 	}
 	f.webView = nil
 	f.webViewURL = ""
 	if f.viewID != "" {
-		delete(a.subsystems.deviceUI.viewerState, f.viewID)
-		delete(a.subsystems.deviceUI.viewerTargetByID, f.viewID)
+		delete(ctrl.viewerState, f.viewID)
+		delete(ctrl.viewerTargetByID, f.viewID)
 		f.viewID = ""
 	}
-	f.open = false
+	f.Open = false
 	f.dragging = false
 	f.resizing = false
-	a.invalidateAllWindows()
+	if ctrl.host != nil {
+		ctrl.host.InvalidateAllWindows()
+	}
 }
 
-func (a *app) renderFloatingDeviceMiniPlayer(c *ui.Context, t *ui.Theme, p kit.Palette) {
-	if a == nil || !a.subsystems.deviceUI.floating.open || !a.isDesktopPlatform() {
+// RenderFloatingMiniPlayer draws the floating desktop simulator/emulator overlay
+// when active.
+func (ctrl *Controller) RenderFloatingMiniPlayer(c *ui.Context, t *ui.Theme, p kit.Palette) {
+	if ctrl == nil || ctrl.host == nil || !ctrl.Floating.Open || !ctrl.host.DesktopPlatform() {
 		return
 	}
-	f := &a.subsystems.deviceUI.floating
-	tx := a.tx(c)
-	tones := a.agentChatTones(t, p)
-	surf := a.agentSurfaces(t, p)
+	f := &ctrl.Floating
+	tx := ctrl.host.Tx(c)
+	tones := ctrl.host.ChatTones(t, p)
+	surf := ctrl.host.Surfaces(t, p)
 
 	winW, winH := c.Size()
 	if winW <= 0 {
@@ -106,7 +112,7 @@ func (a *app) renderFloatingDeviceMiniPlayer(c *ui.Context, t *ui.Theme, p kit.P
 	f.x = max(floatingDeviceMargin, min(winW-f.w-floatingDeviceMargin, f.x))
 	f.y = max(40, min(winH-f.h-floatingDeviceMargin, f.y))
 
-	live := a.subsystems.deviceUI.viewerState[f.viewID]
+	live := ctrl.viewerState[f.viewID]
 
 	ui.Overlay(c, func() {
 		card := ui.Column(c.Key("dev-floating-card")).Absolute().
@@ -134,7 +140,7 @@ func (a *app) renderFloatingDeviceMiniPlayer(c *ui.Context, t *ui.Theme, p kit.P
 						if f.dragging {
 							f.x = max(floatingDeviceMargin, min(winW-f.w-floatingDeviceMargin, ev.X-f.dragBaseX))
 							f.y = max(40, min(winH-f.h-floatingDeviceMargin, ev.Y-f.dragBaseY))
-							a.invalidateAllWindows()
+							ctrl.host.InvalidateAllWindows()
 							return true
 						}
 					case ui.InputPointerUp:
@@ -153,7 +159,7 @@ func (a *app) renderFloatingDeviceMiniPlayer(c *ui.Context, t *ui.Theme, p kit.P
 						dotColor = p.Warning
 					}
 					ui.Box(c).Size(7, 7).Radius(3.5).Shrink(0).Background(dotColor)
-					ui.Text(c, firstNonEmptyString(f.target.Name, tx.RpSurfaceDevice())).
+					ui.Text(c, firstNonEmpty(f.target.Name, tx.RpSurfaceDevice())).
 						FontSize(12).FontWeight(600).TextColor(p.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 				})
 
@@ -168,30 +174,28 @@ func (a *app) renderFloatingDeviceMiniPlayer(c *ui.Context, t *ui.Theme, p kit.P
 				}
 
 				miniBtn("home", tx.DevActHome(), kit.DevHomeIcon, false, func() {
-					a.evalDeviceWebView(f.webView, `window.__kongDevice && window.__kongDevice.sendAction("home")`)
+					ctrl.EvalWebView(f.webView, `window.__kongDevice && window.__kongDevice.sendAction("home")`)
 				})
 				miniBtn("shot", tx.DevActScreenshot(), kit.RDCameraIcon, f.screenshotBusy, func() {
 					f.screenshotBusy = true
-					a.invalidateAllWindows()
-					a.saveDeviceScreenshotAsync(f.target.ServerID, f.target.HostID, f.target.DeviceID, f.target.Name, func() {
+					ctrl.host.InvalidateAllWindows()
+					ctrl.saveScreenshotAsync(f.target.ServerID, f.target.HostID, f.target.DeviceID, f.target.Name, func() {
 						f.screenshotBusy = false
 					})
 				})
 				miniBtn("dock", tx.DevOpenInRightPanel(), kit.RpMaximizeIcon, false, func() {
 					target := f.target
 					anchor := f.anchorBlockID
-					if anchor == "" && a.layout != nil {
-						if win := a.layout.activeWindow(); win != nil {
-							anchor = win.FocusedBlockID
-						}
+					if anchor == "" {
+						anchor = ctrl.host.ActiveWindowFocusedBlockID()
 					}
-					a.closeFloatingDevice()
+					ctrl.closeFloating()
 					if anchor != "" {
-						a.openRightPanelDeviceTarget(anchor, target)
+						ctrl.host.OpenRightPanelDeviceTarget(anchor, target)
 					}
 				})
 				miniBtn("close", tx.RpTabClose(), kit.CloseIcon, false, func() {
-					a.closeFloatingDevice()
+					ctrl.closeFloating()
 				})
 			})
 			if surf.HeaderHairline.A > 0 {
@@ -200,7 +204,7 @@ func (a *app) renderFloatingDeviceMiniPlayer(c *ui.Context, t *ui.Theme, p kit.P
 
 			// Live viewport
 			ui.Box(c.Key("dev-floating-body")).Grow(1).FillWidth().MinHeight(0).Clip().Children(func() {
-				wv := a.ensureDeviceWebView(a.win, ensureDeviceWebViewOpts{
+				wv := ctrl.ensureWebView(ctrl.host.MainWindow(), ensureWebViewOpts{
 					cur: &f.webView, curURL: &f.webViewURL, curTheme: &f.webViewTheme,
 					viewID: f.viewID, target: f.target, dark: t.Dark,
 					accentHex: uiColorHex(p.Accent), floating: true,
@@ -234,7 +238,7 @@ func (a *app) renderFloatingDeviceMiniPlayer(c *ui.Context, t *ui.Theme, p kit.P
 						if f.resizing {
 							f.w = max(floatingDeviceMinW, min(min(floatingDeviceMaxW, winW-f.x-floatingDeviceMargin), ev.X+f.resizeBaseW))
 							f.h = max(floatingDeviceMinH, min(min(floatingDeviceMaxH, winH-f.y-floatingDeviceMargin), ev.Y+f.resizeBaseH))
-							a.invalidateAllWindows()
+							ctrl.host.InvalidateAllWindows()
 							return true
 						}
 					case ui.InputPointerUp:

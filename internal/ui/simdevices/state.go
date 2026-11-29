@@ -1,4 +1,4 @@
-package main
+package simdevices
 
 import (
 	"context"
@@ -14,34 +14,14 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/nodebridge"
-
 	"kong/internal/client/viewerhtml"
 	"kong/internal/kongproto"
-	"kong/internal/kongrpc"
+	"kong/internal/nodebridge"
+	"kong/internal/ui/kit"
 )
 
-type (
-	deviceViewerEvent   = nodebridge.DeviceViewerEvent
-	deviceEventLogEntry = nodebridge.DeviceEventLogEntry
-)
-
-type deviceTargetRef struct {
-	ServerID string
-	HostID   string
-	DeviceID string
-	Platform kongproto.Platform
-	Name     string
-}
-
-func (r *deviceTargetRef) key() string {
-	if r == nil {
-		return ""
-	}
-	return normalizeServerID(r.ServerID) + "\x00" + r.HostID + "\x00" + r.DeviceID
-}
-
-type deviceViewerLiveState struct {
+// ViewerLiveState captures the latest stream status reported by viewerhtml.
+type ViewerLiveState struct {
 	Status         string // "connecting" | "streaming" | "error"
 	Detail         string
 	MjpegMode      bool
@@ -51,7 +31,9 @@ type deviceViewerLiveState struct {
 	Orientation    string
 }
 
-type serverDeviceClientState struct {
+// ServerClientState stores cached device inventory, setup wizard progress, and
+// per-device actions for one Kong server node.
+type ServerClientState struct {
 	loaded          bool
 	loading         bool
 	loadErr         string
@@ -62,28 +44,28 @@ type serverDeviceClientState struct {
 	updateErr       string
 	updateErrTool   string
 
-	// Setup wizard step (0=hub, 1=simulators, 2=agent)
-	wizardStep int
+	// WizardStep tracks setup wizard step (0=hub, 1=simulators, 2=agent).
+	WizardStep int
 
-	// Dismissed discovery warning causes by hostID
 	dismissedWarn map[string]string
 	warnPopoverID string
 
-	// Cached live device detail & actions (keyed by hostID+"\x00"+deviceID)
-	details       map[string]*kongproto.DeviceDetail
+	// Cached live device detail & actions (keyed by hostID+"\x00"+deviceID).
+	Details       map[string]*kongproto.DeviceDetail
 	detailLoading map[string]bool
 	actionBusy    map[string]bool
 	actionErr     map[string]string
 	foregrounds   map[string]*kongproto.ForegroundApp
-	eventLogs     map[string][]deviceEventLogEntry
+	eventLogs     map[string][]nodebridge.DeviceEventLogEntry
 }
 
-type deviceFloatingState struct {
-	open           bool
+// FloatingState stores desktop floating device mini-player geometry and view state.
+type FloatingState struct {
+	Open           bool
 	serverID       string
 	threadID       string
 	anchorBlockID  string
-	target         deviceTargetRef
+	target         TargetRef
 	viewID         string
 	webView        *mygo.WebView
 	webViewURL     string
@@ -100,69 +82,76 @@ type deviceFloatingState struct {
 	screenshotBusy bool
 }
 
-type deviceUIState struct {
-	servers            map[string]*serverDeviceClientState
+// Controller manages simulator/emulator discovery, setup wizard state,
+// right-panel device workspaces, floating mini-player, and settings sections.
+type Controller struct {
+	host               Host
+	Servers            map[string]*ServerClientState
 	bridgeInited       bool
-	viewerState        map[string]deviceViewerLiveState // viewID -> live state
-	viewerTargetByID   map[string]deviceTargetRef       // viewID -> target
-	knownAgentSessions map[string]bool                  // serverID+"\x00"+threadID+"\x00"+hostID+"\x00"+deviceID
-	floating           deviceFloatingState
+	viewerState        map[string]ViewerLiveState // viewID -> live state
+	viewerTargetByID   map[string]TargetRef       // viewID -> target
+	knownAgentSessions map[string]bool            // serverID+"\x00"+threadID+"\x00"+hostID+"\x00"+deviceID
+	Floating           FloatingState
 	nextViewSeq        int
 }
 
-func (a *app) autoShowFloatingDevicePreview() bool {
-	if a == nil || a.prefs.Interface.AutoShowFloatingDevicePreview == nil {
-		return true
+// New constructs a Controller backed by host.
+func New(host Host) *Controller {
+	return &Controller{
+		host:               host,
+		Servers:            make(map[string]*ServerClientState),
+		viewerState:        make(map[string]ViewerLiveState),
+		viewerTargetByID:   make(map[string]TargetRef),
+		knownAgentSessions: make(map[string]bool),
 	}
-	return *a.prefs.Interface.AutoShowFloatingDevicePreview
 }
 
-func (a *app) ensureDeviceUIState(serverID string) *serverDeviceClientState {
-	sid := normalizeServerID(serverID)
-	if a.subsystems.deviceUI.servers == nil {
-		a.subsystems.deviceUI.servers = make(map[string]*serverDeviceClientState)
+func (c *Controller) ensureServerState(serverID string) *ServerClientState {
+	sid := kit.NormalizeServerID(serverID)
+	if c.Servers == nil {
+		c.Servers = make(map[string]*ServerClientState)
 	}
-	if a.subsystems.deviceUI.viewerState == nil {
-		a.subsystems.deviceUI.viewerState = make(map[string]deviceViewerLiveState)
+	if c.viewerState == nil {
+		c.viewerState = make(map[string]ViewerLiveState)
 	}
-	if a.subsystems.deviceUI.viewerTargetByID == nil {
-		a.subsystems.deviceUI.viewerTargetByID = make(map[string]deviceTargetRef)
+	if c.viewerTargetByID == nil {
+		c.viewerTargetByID = make(map[string]TargetRef)
 	}
-	if a.subsystems.deviceUI.knownAgentSessions == nil {
-		a.subsystems.deviceUI.knownAgentSessions = make(map[string]bool)
+	if c.knownAgentSessions == nil {
+		c.knownAgentSessions = make(map[string]bool)
 	}
-	if !a.subsystems.deviceUI.bridgeInited {
-		a.subsystems.deviceUI.bridgeInited = true
-		a.nodeBridge.ConfigureDeviceViewer(viewerhtml.PageHTML, func(evNodeID string, ev deviceViewerEvent) {
-			evServerID := normalizeServerID(evNodeID)
-			a.postHubUIUpdate(func() {
-				a.handleDeviceViewerEvent(evServerID, ev)
+	if !c.bridgeInited && c.host != nil {
+		c.bridgeInited = true
+		c.host.ConfigureDeviceViewerBridge(viewerhtml.PageHTML, func(evNodeID string, ev nodebridge.DeviceViewerEvent) {
+			evServerID := kit.NormalizeServerID(evNodeID)
+			c.host.PostUIUpdate(func() {
+				c.handleViewerEvent(evServerID, ev)
 			})
 		})
 	}
-	st, ok := a.subsystems.deviceUI.servers[sid]
+	st, ok := c.Servers[sid]
 	if !ok || st == nil {
-		st = &serverDeviceClientState{
+		st = &ServerClientState{
 			dismissedWarn: make(map[string]string),
-			details:       make(map[string]*kongproto.DeviceDetail),
+			Details:       make(map[string]*kongproto.DeviceDetail),
 			detailLoading: make(map[string]bool),
 			actionBusy:    make(map[string]bool),
 			actionErr:     make(map[string]string),
 			foregrounds:   make(map[string]*kongproto.ForegroundApp),
-			eventLogs:     make(map[string][]deviceEventLogEntry),
+			eventLogs:     make(map[string][]nodebridge.DeviceEventLogEntry),
 		}
-		a.subsystems.deviceUI.servers[sid] = st
+		c.Servers[sid] = st
 	}
 	return st
 }
 
-func (a *app) handleDeviceViewerEvent(serverID string, ev deviceViewerEvent) {
+func (c *Controller) handleViewerEvent(serverID string, ev nodebridge.DeviceViewerEvent) {
 	if ev.ViewID == "" {
 		return
 	}
-	st := a.ensureDeviceUIState(serverID)
-	cur := a.subsystems.deviceUI.viewerState[ev.ViewID]
-	target, hasTarget := a.subsystems.deviceUI.viewerTargetByID[ev.ViewID]
+	st := c.ensureServerState(serverID)
+	cur := c.viewerState[ev.ViewID]
+	target, hasTarget := c.viewerTargetByID[ev.ViewID]
 	devKey := target.HostID + "\x00" + target.DeviceID
 
 	switch ev.Type {
@@ -172,17 +161,17 @@ func (a *app) handleDeviceViewerEvent(serverID string, ev deviceViewerEvent) {
 		if ev.MjpegMode != nil {
 			cur.MjpegMode = *ev.MjpegMode
 		}
-		a.subsystems.deviceUI.viewerState[ev.ViewID] = cur
+		c.viewerState[ev.ViewID] = cur
 	case "input":
 		if ev.InputConnected != nil {
 			cur.InputConnected = *ev.InputConnected
 		}
-		a.subsystems.deviceUI.viewerState[ev.ViewID] = cur
+		c.viewerState[ev.ViewID] = cur
 	case "screen":
 		cur.ScreenWidth = ev.Width
 		cur.ScreenHeight = ev.Height
 		cur.Orientation = ev.Orientation
-		a.subsystems.deviceUI.viewerState[ev.ViewID] = cur
+		c.viewerState[ev.ViewID] = cur
 	case "foreground":
 		if hasTarget {
 			st.foregrounds[devKey] = ev.ForegroundApp
@@ -190,7 +179,7 @@ func (a *app) handleDeviceViewerEvent(serverID string, ev deviceViewerEvent) {
 	case "eventLog":
 		if hasTarget {
 			if ev.EventLogReset {
-				st.eventLogs[devKey] = append([]deviceEventLogEntry(nil), ev.EventLogItems...)
+				st.eventLogs[devKey] = append([]nodebridge.DeviceEventLogEntry(nil), ev.EventLogItems...)
 			} else {
 				merged := append(st.eventLogs[devKey], ev.EventLogItems...)
 				if len(merged) > 100 {
@@ -200,20 +189,27 @@ func (a *app) handleDeviceViewerEvent(serverID string, ev deviceViewerEvent) {
 			}
 		}
 	}
-	a.invalidateAllWindows()
+	if c.host != nil {
+		c.host.InvalidateAllWindows()
+	}
 }
 
-func (a *app) handleDeviceStateChangedEvent(serverID string, raw json.RawMessage) {
+// HandleStateChangedEvent unmarshals a server device_state_changed payload and
+// reconciles local caches, active workspaces, and floating mini-players.
+func (c *Controller) HandleStateChangedEvent(serverID string, raw json.RawMessage) {
+	if c == nil {
+		return
+	}
 	var snap kongproto.ServiceState
 	if json.Unmarshal(raw, &snap) != nil {
 		return
 	}
-	a.applyDeviceServiceState(serverID, snap)
+	c.applyServiceState(serverID, snap)
 }
 
-func (a *app) applyDeviceServiceState(serverID string, snap kongproto.ServiceState) {
-	sid := normalizeServerID(serverID)
-	st := a.ensureDeviceUIState(sid)
+func (c *Controller) applyServiceState(serverID string, snap kongproto.ServiceState) {
+	sid := kit.NormalizeServerID(serverID)
+	st := c.ensureServerState(sid)
 	if st.loaded && snap.Revision > 0 && snap.Revision < st.state.Revision {
 		return
 	}
@@ -242,43 +238,14 @@ func (a *app) applyDeviceServiceState(serverID string, snap kongproto.ServiceSta
 			if remainingByThread[tk] {
 				continue
 			}
-			// Close floating preview if it matches the ended session.
-			f := &a.subsystems.deviceUI.floating
-			if f.open && normalizeServerID(f.serverID) == sid &&
+			f := &c.Floating
+			if f.Open && kit.NormalizeServerID(f.serverID) == sid &&
 				f.target.HostID == prev.HostID && f.target.DeviceID == prev.DeviceID &&
 				(f.threadID == prev.ThreadID || !remainingByDevice[dk]) {
-				a.closeFloatingDevice()
+				c.closeFloating()
 			}
-			// Return matching right-panel workspace surface cleanly to the picker.
-			if a.paneMaps.rightPanels != nil {
-				for rpID, rp := range a.paneMaps.rightPanels {
-					if rp == nil {
-						continue
-					}
-					ownerThread := ""
-					if a.layout != nil {
-						if rpBlk := a.layout.Blocks[rpID]; rpBlk != nil {
-							if owner := a.resolveRightPanelOwnerChat(a.layout, rpBlk); owner != nil {
-								ownerThread = strings.TrimSpace(owner.SessionID)
-							}
-						}
-					}
-					for _, surf := range rp.surfaces {
-						if surf == nil || surf.Kind != rpKindDevice || surf.devView.DeviceTarget == nil {
-							continue
-						}
-						if normalizeServerID(surf.devView.DeviceTarget.ServerID) != sid ||
-							surf.devView.DeviceTarget.HostID != prev.HostID ||
-							surf.devView.DeviceTarget.DeviceID != prev.DeviceID {
-							continue
-						}
-						if ownerThread == prev.ThreadID || !remainingByDevice[dk] {
-							a.detachSurfaceDeviceView(surf)
-							surf.devView.DeviceTarget = nil
-							surf.Title = a.msg().RpSurfaceDevice()
-						}
-					}
-				}
+			if c.host != nil {
+				c.host.ReconcileClosedSession(sid, prev.ThreadID, prev.HostID, prev.DeviceID, remainingByDevice[dk], c.DetachSurfaceView)
 			}
 		}
 	}
@@ -291,19 +258,22 @@ func (a *app) applyDeviceServiceState(serverID string, snap kongproto.ServiceSta
 		}
 		k := sid + "\x00" + sess.ThreadID + "\x00" + sess.HostID + "\x00" + sess.DeviceID
 		activeAgentKeys[k] = true
-		if !a.subsystems.deviceUI.knownAgentSessions[k] {
-			a.subsystems.deviceUI.knownAgentSessions[k] = true
-			a.onAgentOpenedDeviceSession(sid, sess, snap)
+		if !c.knownAgentSessions[k] {
+			c.knownAgentSessions[k] = true
+			c.onAgentOpenedSession(sid, sess, snap)
 		}
 	}
-	for k := range a.subsystems.deviceUI.knownAgentSessions {
+	for k := range c.knownAgentSessions {
 		if strings.HasPrefix(k, sid+"\x00") && !activeAgentKeys[k] {
-			delete(a.subsystems.deviceUI.knownAgentSessions, k)
+			delete(c.knownAgentSessions, k)
 		}
 	}
 }
 
-func (a *app) onAgentOpenedDeviceSession(serverID string, sess kongproto.DeviceSession, snap kongproto.ServiceState) {
+func (c *Controller) onAgentOpenedSession(serverID string, sess kongproto.DeviceSession, snap kongproto.ServiceState) {
+	if c.host == nil {
+		return
+	}
 	devName := sess.DeviceID
 	for _, d := range snap.Devices {
 		if d.HostID == sess.HostID && d.ID == sess.DeviceID {
@@ -311,50 +281,34 @@ func (a *app) onAgentOpenedDeviceSession(serverID string, sess kongproto.DeviceS
 			break
 		}
 	}
-	target := deviceTargetRef{
+	target := TargetRef{
 		ServerID: serverID,
 		HostID:   sess.HostID,
 		DeviceID: sess.DeviceID,
 		Platform: sess.Platform,
 		Name:     devName,
 	}
-	anchorID := a.findChatBlockIDForSession(serverID, sess.ThreadID)
-	if a.autoShowFloatingDevicePreview() && a.isDesktopPlatform() {
-		a.openFloatingDevice(target, sess.ThreadID, anchorID)
+	anchorID := c.host.FindChatBlockIDForSession(serverID, sess.ThreadID)
+	if c.host.AutoShowFloatingPreview() && c.host.DesktopPlatform() {
+		c.openFloating(target, sess.ThreadID, anchorID)
 		return
 	}
 	if anchorID != "" {
-		a.openRightPanelDeviceTarget(anchorID, target)
+		c.host.OpenRightPanelDeviceTarget(anchorID, target)
 	}
 }
 
-func (a *app) findChatBlockIDForSession(serverID, sessionID string) string {
-	if a == nil || a.layout == nil || strings.TrimSpace(sessionID) == "" {
-		return ""
+// EnsureStateLoaded fetches initial device state from serverID when unloaded or forced.
+func (c *Controller) EnsureStateLoaded(serverID string, force bool) {
+	if c == nil || c.host == nil {
+		return
 	}
-	wantSID := normalizeServerID(serverID)
-	for id, blk := range a.layout.Blocks {
-		if blk == nil || blk.Kind != blockKindAgentChat {
-			continue
-		}
-		blkServer := normalizeServerID(blk.ServerID)
-		if blkServer == wantSID && (blk.SessionID == sessionID || strings.HasSuffix(blk.SessionID, "::"+sessionID)) {
-			return id
-		}
-	}
-	if win := a.layout.activeWindow(); win != nil && win.FocusedBlockID != "" {
-		return win.FocusedBlockID
-	}
-	return ""
-}
-
-func (a *app) ensureDeviceStateLoaded(serverID string, force bool) {
-	sid := normalizeServerID(serverID)
-	st := a.ensureDeviceUIState(sid)
+	sid := kit.NormalizeServerID(serverID)
+	st := c.ensureServerState(sid)
 	if !force && (st.loaded || st.loading) {
 		return
 	}
-	if !a.hasControlBackendFor(sid) {
+	if !c.host.HasControlBackendFor(sid) {
 		return
 	}
 	st.loading = true
@@ -363,28 +317,31 @@ func (a *app) ensureDeviceStateLoaded(serverID string, force bool) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		var snap kongproto.ServiceState
-		_, err := a.callServerNode(ctx, sid, "device.state", nil, &snap)
-		a.postHubUIUpdate(func() {
-			cur := a.ensureDeviceUIState(sid)
+		_, err := c.host.CallServerNode(ctx, sid, "device.state", nil, &snap)
+		c.host.PostUIUpdate(func() {
+			cur := c.ensureServerState(sid)
 			cur.loading = false
 			if err != nil {
 				cur.loadErr = err.Error()
 			} else {
-				a.applyDeviceServiceState(sid, snap)
+				c.applyServiceState(sid, snap)
 				// If device support is already enabled & idle, probe devices automatically once.
 				if snap.HostStatus != kongproto.HostStatusDisabled && len(snap.Devices) == 0 && cur.pendingOp == "" {
-					a.refreshDeviceListAsync(sid, kongproto.ListInput{})
+					c.refreshListAsync(sid, kongproto.ListInput{})
 				}
 			}
-			a.invalidateAllWindows()
+			c.host.InvalidateAllWindows()
 		})
 	}()
 }
 
-func (a *app) refreshDeviceListAsync(serverID string, in kongproto.ListInput) {
-	sid := normalizeServerID(serverID)
-	st := a.ensureDeviceUIState(sid)
-	if !a.hasControlBackendFor(sid) {
+func (c *Controller) refreshListAsync(serverID string, in kongproto.ListInput) {
+	if c.host == nil {
+		return
+	}
+	sid := kit.NormalizeServerID(serverID)
+	st := c.ensureServerState(sid)
+	if !c.host.HasControlBackendFor(sid) {
 		return
 	}
 	op := "list"
@@ -405,9 +362,9 @@ func (a *app) refreshDeviceListAsync(serverID string, in kongproto.ListInput) {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 		var snap kongproto.ServiceState
-		_, err := a.callServerNode(ctx, sid, "device.list", in, &snap)
-		a.postHubUIUpdate(func() {
-			cur := a.ensureDeviceUIState(sid)
+		_, err := c.host.CallServerNode(ctx, sid, "device.list", in, &snap)
+		c.host.PostUIUpdate(func() {
+			cur := c.ensureServerState(sid)
 			if cur.pendingOp == op {
 				cur.pendingOp = ""
 			}
@@ -419,17 +376,20 @@ func (a *app) refreshDeviceListAsync(serverID string, in kongproto.ListInput) {
 					cur.opErr = err.Error()
 				}
 			} else {
-				a.applyDeviceServiceState(sid, snap)
+				c.applyServiceState(sid, snap)
 			}
-			a.invalidateAllWindows()
+			c.host.InvalidateAllWindows()
 		})
 	}()
 }
 
-func (a *app) configureDeviceAsync(serverID, kind string, in kongproto.ConfigureInput, onDone func(ok bool)) {
-	sid := normalizeServerID(serverID)
-	st := a.ensureDeviceUIState(sid)
-	if !a.hasControlBackendFor(sid) {
+func (c *Controller) configureAsync(serverID, kind string, in kongproto.ConfigureInput, onDone func(ok bool)) {
+	if c.host == nil {
+		return
+	}
+	sid := kit.NormalizeServerID(serverID)
+	st := c.ensureServerState(sid)
+	if !c.host.HasControlBackendFor(sid) {
 		return
 	}
 	st.pendingOp = kind
@@ -438,9 +398,9 @@ func (a *app) configureDeviceAsync(serverID, kind string, in kongproto.Configure
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 		defer cancel()
 		var snap kongproto.ServiceState
-		_, err := a.callServerNode(ctx, sid, "device.configure", in, &snap)
-		a.postHubUIUpdate(func() {
-			cur := a.ensureDeviceUIState(sid)
+		_, err := c.host.CallServerNode(ctx, sid, "device.configure", in, &snap)
+		c.host.PostUIUpdate(func() {
+			cur := c.ensureServerState(sid)
 			if cur.pendingOp == kind {
 				cur.pendingOp = ""
 			}
@@ -450,63 +410,74 @@ func (a *app) configureDeviceAsync(serverID, kind string, in kongproto.Configure
 					onDone(false)
 				}
 			} else {
-				a.applyDeviceServiceState(sid, snap)
+				c.applyServiceState(sid, snap)
 				if onDone != nil {
 					onDone(true)
 				}
 			}
-			a.invalidateAllWindows()
+			c.host.InvalidateAllWindows()
 		})
 	}()
 }
 
-func (a *app) openDeviceForSurfaceAsync(rpID string, surf *rightPanelSurface, serverID, threadID string, dev kongproto.DeviceSummary) {
-	sid := normalizeServerID(serverID)
-	st := a.ensureDeviceUIState(sid)
-	if !a.hasControlBackendFor(sid) {
-		st.opErr = a.msg().TrayServerDisconnected()
-		a.invalidateAllWindows()
+func (c *Controller) openForSurfaceAsync(title *string, view *SurfaceViewerState, serverID, threadID string, dev kongproto.DeviceSummary) {
+	if c.host == nil {
+		return
+	}
+	sid := kit.NormalizeServerID(serverID)
+	st := c.ensureServerState(sid)
+	if !c.host.HasControlBackendFor(sid) {
+		st.opErr = c.host.Msg().TrayServerDisconnected()
+		c.host.InvalidateAllWindows()
 		return
 	}
 	st.pendingDeviceID = dev.HostID + "\x00" + dev.ID
 	st.opErr = ""
-	a.invalidateAllWindows()
+	c.host.InvalidateAllWindows()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 		defer cancel()
 		var sess kongproto.DeviceSession
-		_, err := a.callServerNode(ctx, sid, "device.open", kongproto.OpenInput{
+		_, err := c.host.CallServerNode(ctx, sid, "device.open", kongproto.OpenInput{
 			ThreadID: threadID,
 			HostID:   dev.HostID,
 			DeviceID: dev.ID,
 			Platform: dev.Platform,
 		}, &sess)
-		a.postHubUIUpdate(func() {
-			cur := a.ensureDeviceUIState(sid)
+		c.host.PostUIUpdate(func() {
+			cur := c.ensureServerState(sid)
 			cur.pendingDeviceID = ""
 			if err != nil {
 				cur.opErr = err.Error()
-			} else if surf != nil {
-				surf.devView.DeviceTarget = &deviceTargetRef{
+			} else if view != nil {
+				view.DeviceTarget = &TargetRef{
 					ServerID: sid,
 					HostID:   sess.HostID,
 					DeviceID: sess.DeviceID,
 					Platform: sess.Platform,
 					Name:     dev.Name,
 				}
-				surf.Title = dev.Name
-				surf.devView.DeviceToolsOpen = false
-				surf.devView.DeviceAxOverlay = false
-				a.refreshDeviceDetailAsync(sid, sess.HostID, sess.DeviceID, true)
+				if title != nil {
+					*title = dev.Name
+				}
+				view.DeviceToolsOpen = false
+				view.DeviceAxOverlay = false
+				c.RefreshDetailAsync(sid, sess.HostID, sess.DeviceID, true)
 			}
-			a.invalidateAllWindows()
+			c.host.InvalidateAllWindows()
 		})
 	}()
 }
 
-func (a *app) closeDeviceSessionAsync(serverID, threadID, hostID, deviceID string, shutdown bool, onDone func()) {
-	sid := normalizeServerID(serverID)
-	if !a.hasControlBackendFor(sid) {
+func (c *Controller) closeSessionAsync(serverID, threadID, hostID, deviceID string, shutdown bool, onDone func()) {
+	if c.host == nil {
+		if onDone != nil {
+			onDone()
+		}
+		return
+	}
+	sid := kit.NormalizeServerID(serverID)
+	if !c.host.HasControlBackendFor(sid) {
 		if onDone != nil {
 			onDone()
 		}
@@ -515,32 +486,36 @@ func (a *app) closeDeviceSessionAsync(serverID, threadID, hostID, deviceID strin
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		_, err := a.callServerNode(ctx, sid, "device.close", kongproto.CloseInput{
+		_, err := c.host.CallServerNode(ctx, sid, "device.close", kongproto.CloseInput{
 			ThreadID: threadID,
 			HostID:   hostID,
 			DeviceID: deviceID,
 			Shutdown: shutdown,
 		}, nil)
-		a.postHubUIUpdate(func() {
-			cur := a.ensureDeviceUIState(sid)
+		c.host.PostUIUpdate(func() {
+			cur := c.ensureServerState(sid)
 			if err != nil {
 				cur.opErr = err.Error()
 			} else if onDone != nil {
 				onDone()
 			}
-			a.invalidateAllWindows()
+			c.host.InvalidateAllWindows()
 		})
 	}()
 }
 
-func (a *app) refreshDeviceDetailAsync(serverID, hostID, deviceID string, force bool) {
-	sid := normalizeServerID(serverID)
-	st := a.ensureDeviceUIState(sid)
-	key := hostID + "\x00" + deviceID
-	if !force && (st.detailLoading[key] || st.details[key] != nil) {
+// RefreshDetailAsync loads live settings and foreground app details for one device.
+func (c *Controller) RefreshDetailAsync(serverID, hostID, deviceID string, force bool) {
+	if c == nil || c.host == nil {
 		return
 	}
-	if !a.hasControlBackendFor(sid) {
+	sid := kit.NormalizeServerID(serverID)
+	st := c.ensureServerState(sid)
+	key := hostID + "\x00" + deviceID
+	if !force && (st.detailLoading[key] || st.Details[key] != nil) {
+		return
+	}
+	if !c.host.HasControlBackendFor(sid) {
 		return
 	}
 	st.detailLoading[key] = true
@@ -548,61 +523,70 @@ func (a *app) refreshDeviceDetailAsync(serverID, hostID, deviceID string, force 
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		var det kongproto.DeviceDetail
-		_, err := a.callServerNode(ctx, sid, "device.detail", kongproto.DetailInput{HostID: hostID, DeviceID: deviceID}, &det)
-		a.postHubUIUpdate(func() {
-			cur := a.ensureDeviceUIState(sid)
+		_, err := c.host.CallServerNode(ctx, sid, "device.detail", kongproto.DetailInput{HostID: hostID, DeviceID: deviceID}, &det)
+		c.host.PostUIUpdate(func() {
+			cur := c.ensureServerState(sid)
 			cur.detailLoading[key] = false
 			if err == nil {
 				d := det
-				cur.details[key] = &d
+				cur.Details[key] = &d
 				if d.ForegroundApp != nil {
 					cur.foregrounds[key] = d.ForegroundApp
 				}
 			}
-			a.invalidateAllWindows()
+			c.host.InvalidateAllWindows()
 		})
 	}()
 }
 
-func (a *app) runDeviceActionAsync(serverID, hostID, deviceID string, in kongproto.ActionInput) {
-	sid := normalizeServerID(serverID)
-	st := a.ensureDeviceUIState(sid)
+func (c *Controller) runActionAsync(serverID, hostID, deviceID string, in kongproto.ActionInput) {
+	if c.host == nil {
+		return
+	}
+	sid := kit.NormalizeServerID(serverID)
+	st := c.ensureServerState(sid)
 	key := hostID + "\x00" + deviceID
-	if !a.hasControlBackendFor(sid) {
+	if !c.host.HasControlBackendFor(sid) {
 		return
 	}
 	in.HostID = hostID
 	in.DeviceID = deviceID
 	st.actionBusy[key] = true
 	st.actionErr[key] = ""
-	a.invalidateAllWindows()
+	c.host.InvalidateAllWindows()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		var det kongproto.DeviceDetail
-		_, err := a.callServerNode(ctx, sid, "device.action", in, &det)
-		a.postHubUIUpdate(func() {
-			cur := a.ensureDeviceUIState(sid)
+		_, err := c.host.CallServerNode(ctx, sid, "device.action", in, &det)
+		c.host.PostUIUpdate(func() {
+			cur := c.ensureServerState(sid)
 			cur.actionBusy[key] = false
 			if err != nil {
 				cur.actionErr[key] = err.Error()
 			} else {
 				d := det
-				cur.details[key] = &d
+				cur.Details[key] = &d
 				if d.ForegroundApp != nil {
 					cur.foregrounds[key] = d.ForegroundApp
 				}
 			}
-			a.invalidateAllWindows()
+			c.host.InvalidateAllWindows()
 		})
 	}()
 }
 
 var reScreenshotSanitize = regexp.MustCompile(`[^a-zA-Z0-9-]+`)
 
-func (a *app) saveDeviceScreenshotAsync(serverID, hostID, deviceID, deviceName string, onDone func()) {
-	sid := normalizeServerID(serverID)
-	if !a.hasControlBackendFor(sid) {
+func (c *Controller) saveScreenshotAsync(serverID, hostID, deviceID, deviceName string, onDone func()) {
+	if c.host == nil {
+		if onDone != nil {
+			onDone()
+		}
+		return
+	}
+	sid := kit.NormalizeServerID(serverID)
+	if !c.host.HasControlBackendFor(sid) {
 		if onDone != nil {
 			onDone()
 		}
@@ -612,7 +596,7 @@ func (a *app) saveDeviceScreenshotAsync(serverID, hostID, deviceID, deviceName s
 		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 		defer cancel()
 		var out kongproto.ScreenshotOutput
-		_, err := a.callServerNode(ctx, sid, "device.screenshot", kongproto.ScreenshotInput{HostID: hostID, DeviceID: deviceID}, &out)
+		_, err := c.host.CallServerNode(ctx, sid, "device.screenshot", kongproto.ScreenshotInput{HostID: hostID, DeviceID: deviceID}, &out)
 		var savedPath string
 		if err == nil {
 			pngBytes, decErr := base64.StdEncoding.DecodeString(out.Data)
@@ -632,22 +616,23 @@ func (a *app) saveDeviceScreenshotAsync(serverID, hostID, deviceID, deviceName s
 				err = os.WriteFile(savedPath, pngBytes, 0o644)
 			}
 		}
-		a.postHubUIUpdate(func() {
+		c.host.PostUIUpdate(func() {
 			if onDone != nil {
 				onDone()
 			}
-			tx := a.msg()
+			tx := c.host.Msg()
 			if err != nil {
-				a.queueToast("error", tx.DevScreenshotFailed(), err.Error())
+				c.host.QueueToast("error", tx.DevScreenshotFailed(), err.Error())
 			} else {
-				a.queueToast("success", tx.DevScreenshotSaved(), filepath.Base(savedPath))
+				c.host.QueueToast("success", tx.DevScreenshotSaved(), filepath.Base(savedPath))
 			}
-			a.invalidateAllWindows()
+			c.host.InvalidateAllWindows()
 		})
 	}()
 }
 
-func (a *app) evalDeviceWebView(wv *mygo.WebView, js string) {
+// EvalWebView asynchronously executes js inside wv if it is still alive.
+func (c *Controller) EvalWebView(wv *mygo.WebView, js string) {
 	if wv == nil || wv.IsDestroyed() {
 		return
 	}
@@ -658,54 +643,48 @@ func (a *app) evalDeviceWebView(wv *mygo.WebView, js string) {
 	go func() { _, _ = page.Eval(js) }()
 }
 
-type ensureDeviceWebViewOpts struct {
+type ensureWebViewOpts struct {
 	cur       **mygo.WebView
 	curURL    *string
 	curTheme  *string
 	viewID    string
-	target    deviceTargetRef
+	target    TargetRef
 	dark      bool
 	accentHex string
 	floating  bool
 }
 
-func (a *app) ensureDeviceWebView(win *mygo.Window, o ensureDeviceWebViewOpts) *mygo.WebView {
-	cur, curURL, curTheme, viewID, target, dark, accentHex, floating :=
-		o.cur, o.curURL, o.curTheme, o.viewID, o.target, o.dark, o.accentHex, o.floating
-	if !a.winLifecycle.runtimeReady || win == nil || win.IsDestroyed() {
+func (c *Controller) ensureWebView(win *mygo.Window, o ensureWebViewOpts) *mygo.WebView {
+	if c.host == nil || !c.host.RuntimeReady() || win == nil || win.IsDestroyed() {
 		return nil
 	}
 	themeStr := "light"
-	if dark {
+	if o.dark {
 		themeStr = "dark"
 	}
-	a.ensureDeviceUIState(target.ServerID)
-	wantURL, err := a.nodeBridge.EnsureDeviceViewerURL(
-		func() *kongrpc.Client {
-			return a.activeKongdClient()
-		},
-		nodebridge.DeviceViewerParams{
-			NodeID:    a.targetNodeID(target.ServerID),
-			ViewID:    viewID,
-			HostID:    target.HostID,
-			DeviceID:  target.DeviceID,
-			Platform:  target.Platform,
-			Name:      target.Name,
-			Dark:      dark,
-			AccentHex: accentHex,
-			Floating:  floating,
-		},
-	)
+	c.ensureServerState(o.target.ServerID)
+	wantURL, err := c.host.EnsureDeviceViewerURL(nodebridge.DeviceViewerParams{
+		NodeID:    c.host.TargetNodeID(o.target.ServerID),
+		ViewID:    o.viewID,
+		HostID:    o.target.HostID,
+		DeviceID:  o.target.DeviceID,
+		Platform:  o.target.Platform,
+		Name:      o.target.Name,
+		Dark:      o.dark,
+		AccentHex: o.accentHex,
+		Floating:  o.floating,
+	})
 	if err != nil {
 		return nil
 	}
-	a.subsystems.deviceUI.viewerTargetByID[viewID] = target
+	c.viewerTargetByID[o.viewID] = o.target
+	cur, curURL, curTheme := o.cur, o.curURL, o.curTheme
 	if *cur != nil && !(*cur).IsDestroyed() {
 		if *curURL != wantURL {
-			if *curTheme != themeStr && sameDeviceViewerIdentity(*curURL, wantURL) {
+			if *curTheme != themeStr && sameViewerIdentity(*curURL, wantURL) {
 				*curTheme = themeStr
 				*curURL = wantURL
-				a.evalDeviceWebView(*cur, fmt.Sprintf("window.__kongDevice && window.__kongDevice.setTheme(%q, %q)", themeStr, accentHex))
+				c.EvalWebView(*cur, fmt.Sprintf("window.__kongDevice && window.__kongDevice.setTheme(%q, %q)", themeStr, o.accentHex))
 				return *cur
 			}
 			(*cur).Destroy()
@@ -715,7 +694,7 @@ func (a *app) ensureDeviceWebView(win *mygo.Window, o ensureDeviceWebViewOpts) *
 		}
 	}
 	bg := "#f6f7fb"
-	if dark {
+	if o.dark {
 		bg = "#10131e"
 	}
 	wv, wErr := win.NewWebView(mygo.WebViewOptions{
@@ -735,13 +714,13 @@ func (a *app) ensureDeviceWebView(win *mygo.Window, o ensureDeviceWebViewOpts) *
 	return wv
 }
 
-func sameDeviceViewerIdentity(aURL, bURL string) bool {
-	pa, errA := parseDeviceViewerKey(aURL)
-	pb, errB := parseDeviceViewerKey(bURL)
+func sameViewerIdentity(aURL, bURL string) bool {
+	pa, errA := parseViewerKey(aURL)
+	pb, errB := parseViewerKey(bURL)
 	return errA == nil && errB == nil && pa == pb
 }
 
-func parseDeviceViewerKey(raw string) (string, error) {
+func parseViewerKey(raw string) (string, error) {
 	idx := strings.IndexByte(raw, '?')
 	if idx < 0 {
 		return "", fmt.Errorf("no query")
@@ -767,7 +746,7 @@ func parseDeviceViewerKey(raw string) (string, error) {
 	return viewId + "\x00" + hostId + "\x00" + deviceId + "\x00" + platform, nil
 }
 
-func deviceHubReadiness(st kongproto.ServiceState) (ready bool, busy bool) {
+func hubReadiness(st kongproto.ServiceState) (ready bool, busy bool) {
 	if st.HostStatus == kongproto.HostStatusReady {
 		ready = true
 	}
@@ -789,7 +768,7 @@ func deviceHubReadiness(st kongproto.ServiceState) (ready bool, busy bool) {
 	return ready, busy
 }
 
-func deviceIncompletePlatforms(hs kongproto.HostStatusEntry) []kongproto.Platform {
+func incompletePlatforms(hs kongproto.HostStatusEntry) []kongproto.Platform {
 	if hs.Status != kongproto.HostStatusReady {
 		return nil
 	}
@@ -810,6 +789,15 @@ func deviceIncompletePlatforms(hs kongproto.HostStatusEntry) []kongproto.Platfor
 		}
 	}
 	return out
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 func uiColorHex(c ui.Color) string {

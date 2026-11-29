@@ -7,6 +7,7 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/simdevices"
 	"slices"
 	"strings"
 	"time"
@@ -50,38 +51,8 @@ type rightPanelSurface struct {
 	ExtensionTicketErr     bool
 	ExtensionLocale        string
 	InlineArtideck         *inlineArtideckPreview
-	devView                rpDeviceViewerState
-	devMenus               rpDeviceToolsDraftState
-}
-
-type rpDeviceViewerState struct {
-	// Mobile simulator / emulator surface state
-	DeviceTarget         *deviceTargetRef
-	DeviceViewID         string
-	DeviceView           *mygo.WebView
-	DeviceViewURL        string
-	DeviceViewTheme      string
-	DeviceViewPaused     bool
-	DeviceToolsOpen      bool
-	DeviceAxOverlay      bool
-	DevicePresentation   string // "phone" | "flat"
-	DeviceScreenshotBusy bool
-}
-
-type rpDeviceToolsDraftState struct {
-	DeviceEventLogOpen     bool
-	DeviceMoreMenuOpen     bool
-	DeviceTextSizeMenuOpen bool
-	DeviceRotateMenuOpen   bool
-	DeviceToolsScroll      ui.ScrollState
-	DevicePickerScroll     ui.ScrollState
-	DeviceURLDraft         string
-	DeviceLaunchAppDraft   string
-	DeviceLatDraft         string
-	DeviceLngDraft         string
-	DevicePermAppDraft     string
-	DevicePermSelected     string
-	DevicePushDraft        string
+	devView                simdevices.SurfaceViewerState
+	devMenus               simdevices.SurfaceToolsDraftState
 }
 
 type rightPanelPane struct {
@@ -130,7 +101,7 @@ type closedRightPanelTab struct {
 	FilePath   string
 	PRNumber   int
 	BrowserURL string
-	Device     *deviceTargetRef
+	Device     *simdevices.TargetRef
 	ExtPreview *extensionArtifactPreview
 	DraftSide  *closedSideChatDraftSnapshot
 }
@@ -173,7 +144,7 @@ func (a *app) destroyRightPanelSurfaceResources(rpBlockID string, s *rightPanelS
 		s.BrowserView.Destroy()
 	}
 	s.BrowserView = nil
-	a.detachSurfaceDeviceView(s)
+	a.subsystems.simDevices.DetachSurfaceView(&s.devView)
 	if s.ExtensionPreviewCancel != nil {
 		s.ExtensionPreviewCancel()
 		s.ExtensionPreviewCancel = nil
@@ -588,7 +559,7 @@ func (a *app) hideRightPanelBlock(win *WorkspaceWindow, rpBlk, anchorBlk *UIBloc
 		}
 		if s.Kind == rpKindDevice && s.devView.DeviceView != nil && !s.devView.DeviceView.IsDestroyed() && !s.devView.DeviceViewPaused {
 			s.devView.DeviceViewPaused = true
-			a.evalDeviceWebView(s.devView.DeviceView, "window.__kongDevice && window.__kongDevice.pause()")
+			a.subsystems.simDevices.EvalWebView(s.devView.DeviceView, "window.__kongDevice && window.__kongDevice.pause()")
 		}
 		if s.SubBlockID == "" {
 			continue

@@ -4,6 +4,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/ui/explorer"
 	"kong/internal/ui/kit"
+	"kong/internal/ui/simdevices"
 	"kong/locales"
 	"slices"
 	"strings"
@@ -818,9 +819,9 @@ func (a *app) renderRightPanelActiveSurface(c *ui.Context, rc *rightPanelRenderC
 		if s.devView.DeviceViewPaused != wantPaused {
 			s.devView.DeviceViewPaused = wantPaused
 			if wantPaused {
-				a.evalDeviceWebView(s.devView.DeviceView, "window.__kongDevice && window.__kongDevice.pause()")
+				a.subsystems.simDevices.EvalWebView(s.devView.DeviceView, "window.__kongDevice && window.__kongDevice.pause()")
 			} else {
-				a.evalDeviceWebView(s.devView.DeviceView, "window.__kongDevice && window.__kongDevice.resume()")
+				a.subsystems.simDevices.EvalWebView(s.devView.DeviceView, "window.__kongDevice && window.__kongDevice.resume()")
 			}
 		}
 	}
@@ -850,9 +851,19 @@ func (a *app) renderRightPanelActiveSurface(c *ui.Context, rc *rightPanelRenderC
 		case rpKindPRs:
 			a.renderRightPanelLinkedPRsSurface(c, rc)
 		case rpKindDevice:
-			a.renderRightPanelDeviceSurface(c, rightPanelDeviceSurfaceCtx{
-				theme: t, palette: p, tones: tones, surfaces: surf, tx: tx,
-				rpID: blk.ID, pane: rp, activeSurf: activeSurf, ownerChat: ownerChat, serverID: sid,
+			anchorID := blk.ID
+			threadID := ""
+			if ownerChat != nil {
+				anchorID = ownerChat.ID
+				threadID = strings.TrimSpace(ownerChat.SessionID)
+			}
+			a.subsystems.simDevices.RenderPanelSurface(c, simdevices.PanelSurfaceCtx{
+				Theme: t, Palette: p,
+				Tones:    simdevices.ChatTones{Secondary: tones.Secondary, Tertiary: tones.Tertiary},
+				Surfaces: surf, Tx: tx,
+				RPID: blk.ID, SurfaceID: activeSurf.ID,
+				Title: &activeSurf.Title, View: &activeSurf.devView, Menus: &activeSurf.devMenus,
+				ThreadID: threadID, AnchorID: anchorID, ServerID: sid,
 			})
 		case rpKindRemoteDesktop:
 			a.renderRightPanelRemoteDesktopSurface(c, rc, activeSurf)
