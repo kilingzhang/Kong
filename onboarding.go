@@ -2,7 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"math"
 	"os"
 	"runtime"
@@ -358,7 +358,7 @@ func (a *app) setOnboardingStep(next int, now time.Time) {
 	a.refreshMain()
 }
 
-func (a *app) applyLocalNodeOnboarding(nc kongd.NodeConfig) {
+func (a *app) applyLocalNodeOnboarding(nc kongrpc.NodeConfig) {
 	if a == nil || !a.isDesktopPlatform() {
 		return
 	}
@@ -404,6 +404,7 @@ func (a *app) completeOnboarding() {
 	} else if a.persistSettings {
 		a.pushLocalOnboardingCompletedAsync()
 	}
+	a.markVisibleActiveSessionRead()
 	a.refreshMain()
 	if a.winLifecycle.settingsWin != nil {
 		a.winLifecycle.settingsWin.Invalidate()

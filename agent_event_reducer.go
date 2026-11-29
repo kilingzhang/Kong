@@ -6,13 +6,13 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 	"unicode"
 
 	"github.com/egoist/mygo"
 	"kong/internal/agentsvc"
+	"kong/internal/client/agentchat"
 )
 
 func (a *app) agentOpenExternalURL(rawURL string) bool {
@@ -34,16 +34,6 @@ func (a *app) agentOpenExternalURL(rawURL string) bool {
 		}(dest)
 	}
 	return true
-}
-
-func countPendingApprovals(reqs []agentsvc.PendingRequest) int {
-	approvals := 0
-	for _, r := range reqs {
-		if r.Kind != agentsvc.PendingRequestUserInput {
-			approvals++
-		}
-	}
-	return approvals
 }
 
 func (a *app) setAgentSessionPendingCounts(sessionID string, total, approvals int) bool {
@@ -148,8 +138,16 @@ func (a *app) applyAgentAttachResultWithOptions(sessionID string, res agentsvc.H
 				at = time.Time{}
 			}
 			if existing, ok := sv.disclosures.answeredUserInputs[rec.ID]; ok && !existing.At.Before(at) {
+				updated := false
 				if existing.TurnID == "" && rec.TurnID != "" {
 					existing.TurnID = rec.TurnID
+					updated = true
+				}
+				if existing.ItemID == "" && rec.ItemID != "" {
+					existing.ItemID = rec.ItemID
+					updated = true
+				}
+				if updated {
 					sv.disclosures.answeredUserInputs[rec.ID] = existing
 					reqChanged = true
 					changed = true
@@ -173,6 +171,7 @@ func (a *app) applyAgentAttachResultWithOptions(sessionID string, res agentsvc.H
 				Answers:   ansCopy,
 				At:        at,
 				TurnID:    rec.TurnID,
+				ItemID:    rec.ItemID,
 			}
 			reqChanged = true
 			changed = true
@@ -185,22 +184,13 @@ func (a *app) applyAgentAttachResultWithOptions(sessionID string, res agentsvc.H
 			changed = true
 		}
 	}
-	if a.setAgentSessionPendingCounts(sessionID, len(sv.pendingRequests), countPendingApprovals(sv.pendingRequests)) {
+	if a.setAgentSessionPendingCounts(sessionID, len(sv.pendingRequests), agentchat.CountPendingApprovals(sv.pendingRequests)) {
 		changed = true
 	}
 	if reqChanged {
 		sv.contentSeq++
 	}
 	return changed
-}
-
-func sortAgentPendingRequests(reqs []agentsvc.PendingRequest) {
-	sort.SliceStable(reqs, func(i, j int) bool {
-		if reqs[i].CreatedAt != reqs[j].CreatedAt {
-			return reqs[i].CreatedAt < reqs[j].CreatedAt
-		}
-		return reqs[i].ID < reqs[j].ID
-	})
 }
 
 func (a *app) applyAgentRequestOpened(sv *agentSessionView, ev agentsvc.SessionEvent) bool {
@@ -225,10 +215,10 @@ func (a *app) applyAgentRequestOpened(sv *agentSessionView, ev agentsvc.SessionE
 	}
 	if !found {
 		sv.pendingRequests = append(sv.pendingRequests, req)
-		sortAgentPendingRequests(sv.pendingRequests)
+		agentchat.SortPendingRequests(sv.pendingRequests)
 		changed = true
 	}
-	if a.setAgentSessionPendingCounts(ev.SessionID, len(sv.pendingRequests), countPendingApprovals(sv.pendingRequests)) {
+	if a.setAgentSessionPendingCounts(ev.SessionID, len(sv.pendingRequests), agentchat.CountPendingApprovals(sv.pendingRequests)) {
 		changed = true
 	}
 	if changed {
@@ -367,7 +357,7 @@ func (a *app) applyAgentRequestResolved(sv *agentSessionView, ev agentsvc.Sessio
 		}
 	}
 
-	if a.setAgentSessionPendingCounts(ev.SessionID, len(sv.pendingRequests), countPendingApprovals(sv.pendingRequests)) {
+	if a.setAgentSessionPendingCounts(ev.SessionID, len(sv.pendingRequests), agentchat.CountPendingApprovals(sv.pendingRequests)) {
 		changed = true
 	}
 	if changed {
@@ -474,26 +464,7 @@ func (a *app) applyAgentCompacted(sv *agentSessionView, ev agentsvc.SessionEvent
 
 func agentUserMessageText(text string, sess agentsvc.Session) string {
 	restored := restoreAssistantCitationsInPrompt(agentsvc.StripConversationContext(text, sess))
-	return normalizeGoalUserPromptDisplay(restored)
-}
-
-// normalizeGoalUserPromptDisplay converts the server-expanded /goal start prompt
-// back into the user's concise "/goal <objective>" form so both live reconciliation
-// and post-restart history hydration render cleanly without leaking internal prompts.
-func normalizeGoalUserPromptDisplay(text string) string {
-	trimmed := strings.TrimSpace(text)
-	for _, prefix := range []string{
-		"Active goal set. Begin working toward the objective and call goal_complete({summary, evidence}) once verified:",
-		"This thread's goal is already set. Do not call create_goal. Start working on it now:",
-	} {
-		if strings.HasPrefix(trimmed, prefix) {
-			obj := strings.TrimSpace(strings.TrimPrefix(trimmed, prefix))
-			if obj != "" {
-				return "/goal " + obj
-			}
-		}
-	}
-	return text
+	return agentchat.NormalizeGoalUserPromptDisplay(restored)
 }
 
 func assistantCitationProviderForm(text string) bool {
@@ -681,38 +652,6 @@ func (a *app) applyAgentUserEventItem(sv *agentSessionView, ev agentsvc.SessionE
 	return false
 }
 
-func agentPruneMentions(prompt string, mentions []agentsvc.MentionInput) []agentsvc.MentionInput {
-	if len(mentions) == 0 {
-		return nil
-	}
-	promptEmpty := strings.TrimSpace(prompt) == ""
-	out := make([]agentsvc.MentionInput, 0, len(mentions))
-	seen := make(map[string]struct{}, len(mentions))
-	for _, m := range mentions {
-		name := strings.TrimSpace(m.Name)
-		mpath := strings.TrimSpace(m.Path)
-		if name == "" && mpath == "" {
-			continue
-		}
-		matched := promptEmpty ||
-			(mpath != "" && strings.Contains(prompt, "@"+mpath)) ||
-			(name != "" && strings.Contains(prompt, "@"+name))
-		if !matched {
-			continue
-		}
-		key := mpath + "\x00" + name
-		if _, dup := seen[key]; dup {
-			continue
-		}
-		seen[key] = struct{}{}
-		out = append(out, agentsvc.MentionInput{Name: name, Path: mpath})
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
-}
-
 // agentMergeTypedSkills extracts inline $skill, $plugin:skill, and $plugin tokens
 // (such as $artideck or $artideck:artifacts) typed directly in prompt and merges them
 // into selected without duplicating already-attached skill chips.
@@ -843,31 +782,6 @@ func agentTypedMentionDelimiter(r rune) bool {
 	return strings.ContainsRune("，。；：、,;!?", r)
 }
 
-func agentCleanSkills(skills []agentsvc.SkillInput) []agentsvc.SkillInput {
-	if len(skills) == 0 {
-		return nil
-	}
-	out := make([]agentsvc.SkillInput, 0, len(skills))
-	seen := make(map[string]struct{}, len(skills))
-	for _, sk := range skills {
-		name := strings.TrimSpace(sk.Name)
-		skPath := strings.TrimSpace(sk.Path)
-		if name == "" && skPath == "" {
-			continue
-		}
-		key := skPath + "\x00" + name
-		if _, dup := seen[key]; dup {
-			continue
-		}
-		seen[key] = struct{}{}
-		out = append(out, agentsvc.SkillInput{Name: name, Path: skPath})
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
-}
-
 func (a *app) agentResolvePaneTurnOptions(blk *UIBlock, pv *agentPaneView) (model, effort, sandbox, serviceTier string) {
 	var sess agentsvc.Session
 	var hasSession bool
@@ -896,7 +810,7 @@ func (a *app) agentResolvePaneTurnOptions(blk *UIBlock, pv *agentPaneView) (mode
 			sandbox = agentsvc.RuntimeModeFullAccess
 		}
 	}
-	if pv != nil && effEngine != agentsvc.EngineAntigravity {
+	if pv != nil {
 		sid := a.blockWorkspaceServerID(blk)
 		if sid == localServerID && hasSession && sess.ProjectID != "" {
 			sid, _ = splitServerEntityID(sess.ProjectID)
@@ -905,10 +819,12 @@ func (a *app) agentResolvePaneTurnOptions(blk *UIBlock, pv *agentPaneView) (mode
 				sid, _ = splitServerEntityID(proj.ID)
 			}
 		}
-		if a.agentPaneFastMode(pv) && a.modelSupportsFastForEngine(sid, effEngine, model) {
-			serviceTier = "fast"
-		} else {
-			serviceTier = "default"
+		if a.providerCapabilitiesForServer(sid, effEngine).SupportsFastMode {
+			if a.agentPaneFastMode(pv) && a.modelSupportsFastForEngine(sid, effEngine, model) {
+				serviceTier = "fast"
+			} else {
+				serviceTier = "default"
+			}
 		}
 	}
 	return model, effort, sandbox, serviceTier

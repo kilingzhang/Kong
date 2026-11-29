@@ -13,7 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 )
 
 func seedMobileFPSApp(tb testing.TB, numSessions int, numTurns int, material int) (*app, agentsvc.Project, agentsvc.Session, *UIBlock, *agentSessionView) {
@@ -243,16 +243,16 @@ func BenchmarkMobileGitChangesDiffScroll(b *testing.B) {
 	gp.hasLoaded = true
 	gp.summaryLoading = false
 	gp.splitDrag.filesCollapsed = false
-	var files []kongd.FSGitFileChange
+	var files []kongrpc.FSGitFileChange
 	for i := 0; i < 60; i++ {
-		files = append(files, kongd.FSGitFileChange{
+		files = append(files, kongrpc.FSGitFileChange{
 			Path:      fmt.Sprintf("internal/mobile/pkg_%02d/render_list_%02d.go", i/10, i),
 			Status:    "M",
 			Additions: 42,
 			Deletions: 18,
 		})
 	}
-	gp.summary = kongd.FSGitSummaryOutput{IsRepo: true, Branch: "main", ChangedFiles: len(files), Files: files}
+	gp.summary = kongrpc.FSGitSummaryOutput{IsRepo: true, Branch: "main", ChangedFiles: len(files), Files: files}
 	gp.selectedPath = files[0].Path
 	var diffLines strings.Builder
 	diffLines.WriteString("diff --git a/render.go b/render.go\n--- a/render.go\n+++ b/render.go\n")

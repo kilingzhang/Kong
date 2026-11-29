@@ -31,18 +31,19 @@ func shouldEmitVisibleProviderUserItem(prompt string, attachments []string, medi
 }
 
 type providerUserItemInput struct {
-	sessionID   string
-	ps          ProviderSession
-	sess        Session
-	turnID      string
-	threadID    string
-	prompt      string
-	attachments []string
-	media       []MediaInput
-	skills      []SkillInput
-	mentions    []MentionInput
-	startedAtMs int64
-	phase       string
+	sessionID      string
+	ps             ProviderSession
+	sess           Session
+	turnID         string
+	threadID       string
+	prompt         string
+	attachments    []string
+	media          []MediaInput
+	skills         []SkillInput
+	mentions       []MentionInput
+	startedAtMs    int64
+	phase          string
+	isSubagentWake bool
 }
 
 func buildTrackedProviderUserItem(in providerUserItemInput) (TurnItem, bool) {
@@ -76,10 +77,11 @@ func buildTrackedProviderUserItem(in providerUserItemInput) (TurnItem, bool) {
 	}, true
 }
 
-func (s *Service) hasLiveUserItemForTurn(sessionID, turnID string) bool {
+func (s *Service) hasLiveUserItemForTurn(sessionID, turnID, excludeItemID string) bool {
 	if sessionID == "" || turnID == "" {
 		return false
 	}
+	excl := strings.TrimSpace(excludeItemID)
 	s.streams.streamMu.Lock()
 	defer s.streams.streamMu.Unlock()
 	st := s.streams.streamBySession[sessionID]
@@ -91,7 +93,7 @@ func (s *Service) hasLiveUserItemForTurn(sessionID, turnID string) bool {
 		if !strings.HasPrefix(k, prefix) {
 			continue
 		}
-		if li := st.liveItems[k]; li != nil && li.item.Kind == "user" && li.item.Phase != "steer" {
+		if li := st.liveItems[k]; li != nil && li.item.Kind == "user" && li.item.Phase != "steer" && (excl == "" || li.item.ID != excl) {
 			return true
 		}
 	}
@@ -103,10 +105,14 @@ func (s *Service) emitProviderTurnUserItem(in providerUserItemInput) {
 	if sessionID == "" || turnID == "" || ps == nil {
 		return
 	}
-	if strings.EqualFold(strings.TrimSpace(ps.Driver()), DriverRemote) {
+	drv := strings.TrimSpace(ps.Driver())
+	if strings.EqualFold(drv, DriverRemote) {
 		return
 	}
-	if s.activeTurn(sessionID) != turnID || s.hasLiveUserItemForTurn(sessionID, turnID) {
+	if in.isSubagentWake && strings.EqualFold(drv, DriverCodex) {
+		return
+	}
+	if s.activeTurn(sessionID) != turnID || s.hasLiveUserItemForTurn(sessionID, turnID, "") {
 		return
 	}
 	in.phase = ""
@@ -382,8 +388,11 @@ func (s *Service) hydrateLocalSession(ctx context.Context, sess Session, namespa
 	preSeq := s.SessionLastSeq(sess.ID)
 	preActive := activeTurnID
 	engine := ""
-	if namespace == localHistoryNamespaceClaude {
+	switch namespace {
+	case localHistoryNamespaceClaude:
 		engine = EngineClaude
+	case localHistoryNamespaceFake:
+		engine = EngineFake
 	}
 	snap := s.loadLocalHistorySnapshot(namespace, sess, engine)
 	turns := snap.Turns

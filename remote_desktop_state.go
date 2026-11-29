@@ -3,7 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"image"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"kong/internal/remoteview"
 	"sync/atomic"
 	"time"
@@ -45,7 +45,7 @@ type rdLeaseInputState struct {
 	lastAutoRecoverAt    time.Time
 	autoRecoverAttempts  int
 	lastSessionID        string
-	pendingInputs        [][]kongd.RemoteHostInputEvent
+	pendingInputs        [][]kongrpc.RemoteHostInputEvent
 	pendingInputAt       time.Time
 	pendingClipboardSync bool
 	pressActive          bool
@@ -127,12 +127,12 @@ type rdViewportTelemetryState struct {
 }
 
 type rdAVVirtualDisplayState struct {
-	audioEnabled     bool
-	audioCaptured    bool
-	hdrEnabled       bool
-	chroma444Enabled bool
-	virtualDisplayOn bool
-	virtualDisplayID uint32
+	audioEnabled       bool
+	audioCaptured      bool
+	hdrEnabled         bool
+	chroma444Enabled   bool
+	virtualDisplayOn   bool
+	virtualDisplayID   uint32
 	virtualDisplayW    int
 	virtualDisplayH    int
 	virtualBaseW       int
@@ -146,12 +146,12 @@ type rdAppLibraryState struct {
 	viewMode          string // "" (auto: PC/iPad->desktop, phone->app), "desktop", "app"
 	appModeHome       bool   // true when showing App Library home in App Mode
 	appModeUsed       bool   // true once any window was fitted in App Mode
-	remoteApps        []kongd.RemoteHostApp
+	remoteApps        []kongrpc.RemoteHostApp
 	appsLoading       bool
 	appSearch         string
 	appTab            string // "running" | "all"
 	appSelectedKey    string
-	activeAppWindow   *kongd.RemoteHostWindow
+	activeAppWindow   *kongrpc.RemoteHostWindow
 	appConfirmKind    string // "" | "close" | "quit"
 	appConfirmKey     string // window ID or app key awaiting 2-tap confirm
 	appIconCache      map[string]*ui.Bitmap

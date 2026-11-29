@@ -35,7 +35,7 @@ type extCLIRuntimeState struct {
 	npmRegistryURL    string
 	claudeReleasesURL string
 	installCmds       map[string][]string
-	onStateChanged    func(CodexBinaryState)
+	onStateChanged    func(ProviderBinaryState)
 	mu                sync.Mutex
 	runtimes          map[string]*extCLIRuntimeEntry
 	updatePolicy      string

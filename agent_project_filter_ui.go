@@ -61,17 +61,17 @@ func (a *app) renderAgentProjectFilterPopover(c *ui.Context, args agentProjectFi
 			if a.agent.sidebarSearch.projectFilterHighlight >= totalActions {
 				a.agent.sidebarSearch.projectFilterHighlight = totalActions - 1
 			}
-			runHighlightAction := func(curFiltered []agentsvc.Project, idx int, shift bool) bool {
+			runHighlightAction := func(curFiltered []agentsvc.Project, idx int) bool {
 				total := 1 + len(curFiltered) + len(folderActions)
 				if idx < 0 || idx >= total {
 					return false
 				}
 				if idx == 0 {
-					a.agentSelectProjectFilter("", false)
+					a.agentToggleProjectFilter("")
 					return true
 				}
 				if idx <= len(curFiltered) {
-					a.agentSelectProjectFilter(curFiltered[idx-1].ID, shift)
+					a.agentToggleProjectFilter(curFiltered[idx-1].ID)
 					return true
 				}
 				openFolder(folderActions[idx-1-len(curFiltered)].serverID)
@@ -93,9 +93,9 @@ func (a *app) renderAgentSidebarSearchResults(c *ui.Context, t *ui.Theme, p uiPa
 	if len(matches) == 0 {
 		ui.Column(c.Key("sidebar-search-empty")).Padding(12, 10).Gap(8).AlignItems(ui.Start).Shrink(0).Children(func() {
 			ui.Text(c, tx.SidebarSearchEmpty()).FontSize(max(12, m.FontSize-1)).TextColor(sideTones.Section)
-			if len(a.agent.sidebarSearch.projectFilterIDs) > 0 || a.agent.sidebarSearch.machineFilterID != "" {
+			if len(a.agent.sidebarSearch.projectFilterIDs) > 0 || len(a.agent.sidebarSearch.machineFilterIDs) > 0 {
 				label := tx.SidebarShowAllProjects()
-				if a.agent.sidebarSearch.machineFilterID != "" {
+				if len(a.agent.sidebarSearch.machineFilterIDs) > 0 {
 					label = tx.SidebarClearFilters()
 				}
 				widenBtn := ui.Button(c.Key("sidebar-search-widen"), label).

@@ -5,14 +5,14 @@ import (
 	"strings"
 
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"kong/internal/termsvc"
 	"kong/internal/usagesvc"
 )
 
 // handleMeshNodeEvent applies a peer-attributed event forwarded by the single
 // ingress Kong Server's PeerHub (`ev.NodeID == serverID`).
-func (a *app) handleMeshNodeEvent(serverID string, ev kongd.SequencedEvent) {
+func (a *app) handleMeshNodeEvent(serverID string, ev kongrpc.SequencedEvent) {
 	sid := normalizeServerID(serverID)
 	if sid == localServerID {
 		return
@@ -147,7 +147,7 @@ func (a *app) handleMeshNodeEvent(serverID string, ev kongd.SequencedEvent) {
 			a.applyProviderStatusSnapshot(sid, snap)
 		}
 	case "provider_binary_changed":
-		var bin agentsvc.CodexBinaryState
+		var bin agentsvc.ProviderBinaryState
 		if json.Unmarshal(ev.Data, &bin) == nil && bin.Driver != "" {
 			if bin.Driver != agentsvc.EngineCodex && bin.Driver != agentsvc.EngineAntigravity {
 				a.mirrorRemoteExternalCLIBinary(sid, bin)
@@ -162,7 +162,7 @@ func (a *app) handleMeshNodeEvent(serverID string, ev kongd.SequencedEvent) {
 	case "session_overlay_updated":
 		a.handleServerOverlayUpdatedEvent(sid, ev.Data)
 	case "node_config_changed":
-		var nc kongd.NodeConfig
+		var nc kongrpc.NodeConfig
 		if json.Unmarshal(ev.Data, &nc) == nil {
 			a.storeNodeConfig(sid, nc)
 		}

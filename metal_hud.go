@@ -9,17 +9,18 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/client/hostsys"
 	"kong/internal/windowchrome"
 	"kong/locales"
 )
 
 // metalHUDLoadedHook lets tests simulate an environment where the system
 // libMTLHud was already injected externally.
-var metalHUDLoadedHook = metalHUDLoadedInProcess
+var metalHUDLoadedHook = hostsys.MetalHUDLoadedInProcess
 
 // metalHUDSupportedHook lets tests control whether the current host supports
 // the performance overlay.
-var metalHUDSupportedHook = metalHUDHardwareSupported
+var metalHUDSupportedHook = hostsys.MetalHUDHardwareSupported
 
 // metalHUDSupported reports whether Kong can draw the Metal performance HUD.
 // Kong renders its own overlay directly from in-process Metal/UI metrics, so

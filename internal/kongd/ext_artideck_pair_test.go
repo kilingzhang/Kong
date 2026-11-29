@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"kong/internal/kongrpc"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -85,12 +86,12 @@ func TestArtideckAtomicUpgradeAndIntegrityFailureRecovery(t *testing.T) {
 	t.Setenv("KONG_ARTIDECK_UPSTREAM_API_URL", registry.URL)
 	t.Setenv("KONG_ARTIDECK_NPM_REGISTRY_URL", registry.URL)
 	t.Setenv("KONG_ARTIDECK_BUNDLE_URL", "")
-	manager, err := NewExtensionManager(ExtensionManagerOptions{Config: Config{StateDir: t.TempDir()}})
+	manager, err := NewExtensionManager(ExtensionManagerOptions{Config: kongrpc.Config{StateDir: t.TempDir()}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	install := PluginInstallInput{ID: "artideck", AutoGrant: true}
+	install := kongrpc.PluginInstallInput{ID: "artideck", AutoGrant: true}
 	assertVersion := func(want string) {
 		t.Helper()
 		cmd := exec.Command(filepath.Join(manager.cfg.StateDir, "bin", "artideck"), "--version", "--format", "json")
@@ -191,7 +192,7 @@ func TestArtideckReusedNativeHookVersion(t *testing.T) {
 	t.Setenv("KONG_ARTIDECK_BUNDLE_URL", "")
 
 	ctx := context.Background()
-	install := PluginInstallInput{ID: "artideck", AutoGrant: true}
+	install := kongrpc.PluginInstallInput{ID: "artideck", AutoGrant: true}
 
 	for _, bad := range []struct {
 		name   string
@@ -203,7 +204,7 @@ func TestArtideckReusedNativeHookVersion(t *testing.T) {
 	} {
 		t.Run(bad.name, func(t *testing.T) {
 			hookBody.Store([]byte(bad.script))
-			manager, err := NewExtensionManager(ExtensionManagerOptions{Config: Config{StateDir: t.TempDir()}})
+			manager, err := NewExtensionManager(ExtensionManagerOptions{Config: kongrpc.Config{StateDir: t.TempDir()}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -215,7 +216,7 @@ func TestArtideckReusedNativeHookVersion(t *testing.T) {
 	}
 
 	hookBody.Store([]byte("#!/bin/sh\nprintf 'ryugi-hook 1.108.2\\n'\n"))
-	manager, err := NewExtensionManager(ExtensionManagerOptions{Config: Config{StateDir: t.TempDir()}})
+	manager, err := NewExtensionManager(ExtensionManagerOptions{Config: kongrpc.Config{StateDir: t.TempDir()}})
 	if err != nil {
 		t.Fatal(err)
 	}

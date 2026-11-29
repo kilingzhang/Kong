@@ -5216,6 +5216,40 @@ func (msgs Messages) AgentToolPlan() string {
 	return Catalog.Format(msgs.locale, "agentToolPlan", nil)
 }
 
+// AgentToolPlanBadge says "Plan"
+// in the language the app shows.
+func AgentToolPlanBadge() string { return In(i18n.Locale()).AgentToolPlanBadge() }
+
+// AgentToolPlanBadge says "Plan"
+// in the language of msgs.
+func (msgs Messages) AgentToolPlanBadge() string {
+	return Catalog.Format(msgs.locale, "agentToolPlanBadge", nil)
+}
+
+// AgentToolTasksCurrent says "Tasks {done}/{total} · {current}"
+// in the language the app shows.
+func AgentToolTasksCurrent(done string, total string, current string) string {
+	return In(i18n.Locale()).AgentToolTasksCurrent(done, total, current)
+}
+
+// AgentToolTasksCurrent says "Tasks {done}/{total} · {current}"
+// in the language of msgs.
+func (msgs Messages) AgentToolTasksCurrent(done string, total string, current string) string {
+	return Catalog.Format(msgs.locale, "agentToolTasksCurrent", map[string]any{"done": done, "total": total, "current": current})
+}
+
+// AgentToolTasksDone says "Tasks {done}/{total}"
+// in the language the app shows.
+func AgentToolTasksDone(done string, total string) string {
+	return In(i18n.Locale()).AgentToolTasksDone(done, total)
+}
+
+// AgentToolTasksDone says "Tasks {done}/{total}"
+// in the language of msgs.
+func (msgs Messages) AgentToolTasksDone(done string, total string) string {
+	return Catalog.Format(msgs.locale, "agentToolTasksDone", map[string]any{"done": done, "total": total})
+}
+
 // AgentToolSubagent says "Agent: {name}"
 // in the language the app shows.
 func AgentToolSubagent(name string) string { return In(i18n.Locale()).AgentToolSubagent(name) }
@@ -5446,16 +5480,6 @@ func (msgs Messages) AgentToolRunningWebSearchDefault() string {
 	return Catalog.Format(msgs.locale, "agentToolRunningWebSearchDefault", nil)
 }
 
-// AgentToolRunningPlan says "Updating plan"
-// in the language the app shows.
-func AgentToolRunningPlan() string { return In(i18n.Locale()).AgentToolRunningPlan() }
-
-// AgentToolRunningPlan says "Updating plan"
-// in the language of msgs.
-func (msgs Messages) AgentToolRunningPlan() string {
-	return Catalog.Format(msgs.locale, "agentToolRunningPlan", nil)
-}
-
 // AgentToolExitCode says "exit {code}"
 // in the language the app shows.
 func AgentToolExitCode(code string) string { return In(i18n.Locale()).AgentToolExitCode(code) }
@@ -5574,18 +5598,6 @@ func AgentToolDiffMoved() string { return In(i18n.Locale()).AgentToolDiffMoved()
 // in the language of msgs.
 func (msgs Messages) AgentToolDiffMoved() string {
 	return Catalog.Format(msgs.locale, "agentToolDiffMoved", nil)
-}
-
-// AgentToolPlanProgress says "{done}/{total} done"
-// in the language the app shows.
-func AgentToolPlanProgress(done string, total string) string {
-	return In(i18n.Locale()).AgentToolPlanProgress(done, total)
-}
-
-// AgentToolPlanProgress says "{done}/{total} done"
-// in the language of msgs.
-func (msgs Messages) AgentToolPlanProgress(done string, total string) string {
-	return Catalog.Format(msgs.locale, "agentToolPlanProgress", map[string]any{"done": done, "total": total})
 }
 
 // AgentToolMatchCount says "{count, plural, one {# match} other {# matches}}"
@@ -6956,6 +6968,16 @@ func (msgs Messages) SidebarWaiting() string {
 	return Catalog.Format(msgs.locale, "sidebarWaiting", nil)
 }
 
+// SidebarStalled says "Stalled"
+// in the language the app shows.
+func SidebarStalled() string { return In(i18n.Locale()).SidebarStalled() }
+
+// SidebarStalled says "Stalled"
+// in the language of msgs.
+func (msgs Messages) SidebarStalled() string {
+	return Catalog.Format(msgs.locale, "sidebarStalled", nil)
+}
+
 // SidebarPinnedShelf says "Pinned"
 // in the language the app shows.
 func SidebarPinnedShelf() string { return In(i18n.Locale()).SidebarPinnedShelf() }
@@ -8272,6 +8294,16 @@ func (msgs Messages) AgentReqOtherPlaceholder() string {
 	return Catalog.Format(msgs.locale, "agentReqOtherPlaceholder", nil)
 }
 
+// AgentReqFieldPlaceholder says "Enter value…"
+// in the language the app shows.
+func AgentReqFieldPlaceholder() string { return In(i18n.Locale()).AgentReqFieldPlaceholder() }
+
+// AgentReqFieldPlaceholder says "Enter value…"
+// in the language of msgs.
+func (msgs Messages) AgentReqFieldPlaceholder() string {
+	return Catalog.Format(msgs.locale, "agentReqFieldPlaceholder", nil)
+}
+
 // AgentReqSecretPlaceholder says "Enter secret value…"
 // in the language the app shows.
 func AgentReqSecretPlaceholder() string { return In(i18n.Locale()).AgentReqSecretPlaceholder() }
@@ -8398,6 +8430,76 @@ func AgentBackgroundTaskStalledTooltip(duration string) string {
 // in the language of msgs.
 func (msgs Messages) AgentBackgroundTaskStalledTooltip(duration string) string {
 	return Catalog.Format(msgs.locale, "agentBackgroundTaskStalledTooltip", map[string]any{"duration": duration})
+}
+
+// AgentTurnStallSilentOutput says "No output for {duration}"
+// in the language the app shows.
+func AgentTurnStallSilentOutput(duration string) string {
+	return In(i18n.Locale()).AgentTurnStallSilentOutput(duration)
+}
+
+// AgentTurnStallSilentOutput says "No output for {duration}"
+// in the language of msgs.
+func (msgs Messages) AgentTurnStallSilentOutput(duration string) string {
+	return Catalog.Format(msgs.locale, "agentTurnStallSilentOutput", map[string]any{"duration": duration})
+}
+
+// AgentTurnStallSilentOutputCmd says "No output for {duration} · {command}"
+// in the language the app shows.
+func AgentTurnStallSilentOutputCmd(duration string, command string) string {
+	return In(i18n.Locale()).AgentTurnStallSilentOutputCmd(duration, command)
+}
+
+// AgentTurnStallSilentOutputCmd says "No output for {duration} · {command}"
+// in the language of msgs.
+func (msgs Messages) AgentTurnStallSilentOutputCmd(duration string, command string) string {
+	return Catalog.Format(msgs.locale, "agentTurnStallSilentOutputCmd", map[string]any{"duration": duration, "command": command})
+}
+
+// AgentTurnStallChannelSilent says "No response from agent for {duration}"
+// in the language the app shows.
+func AgentTurnStallChannelSilent(duration string) string {
+	return In(i18n.Locale()).AgentTurnStallChannelSilent(duration)
+}
+
+// AgentTurnStallChannelSilent says "No response from agent for {duration}"
+// in the language of msgs.
+func (msgs Messages) AgentTurnStallChannelSilent(duration string) string {
+	return Catalog.Format(msgs.locale, "agentTurnStallChannelSilent", map[string]any{"duration": duration})
+}
+
+// AgentTurnStallSingleCoreSpin says "{process} (PID {pid}) stuck at {cpu}% CPU with no output for {duration}"
+// in the language the app shows.
+func AgentTurnStallSingleCoreSpin(process string, pid string, cpu int, duration string) string {
+	return In(i18n.Locale()).AgentTurnStallSingleCoreSpin(process, pid, cpu, duration)
+}
+
+// AgentTurnStallSingleCoreSpin says "{process} (PID {pid}) stuck at {cpu}% CPU with no output for {duration}"
+// in the language of msgs.
+func (msgs Messages) AgentTurnStallSingleCoreSpin(process string, pid string, cpu int, duration string) string {
+	return Catalog.Format(msgs.locale, "agentTurnStallSingleCoreSpin", map[string]any{"process": process, "pid": pid, "cpu": cpu, "duration": duration})
+}
+
+// AgentTurnStallIdleProcess says "{process} (PID {pid}) idle with no output for {duration}"
+// in the language the app shows.
+func AgentTurnStallIdleProcess(process string, pid string, duration string) string {
+	return In(i18n.Locale()).AgentTurnStallIdleProcess(process, pid, duration)
+}
+
+// AgentTurnStallIdleProcess says "{process} (PID {pid}) idle with no output for {duration}"
+// in the language of msgs.
+func (msgs Messages) AgentTurnStallIdleProcess(process string, pid string, duration string) string {
+	return Catalog.Format(msgs.locale, "agentTurnStallIdleProcess", map[string]any{"process": process, "pid": pid, "duration": duration})
+}
+
+// AgentTurnStallContinueButton says "Keep waiting (+30m)"
+// in the language the app shows.
+func AgentTurnStallContinueButton() string { return In(i18n.Locale()).AgentTurnStallContinueButton() }
+
+// AgentTurnStallContinueButton says "Keep waiting (+30m)"
+// in the language of msgs.
+func (msgs Messages) AgentTurnStallContinueButton() string {
+	return Catalog.Format(msgs.locale, "agentTurnStallContinueButton", nil)
 }
 
 // AgentReqAttrByUser says "by you"
@@ -22090,6 +22192,30 @@ func (msgs Messages) SidebarMachineFilterActive(machine string) string {
 	return Catalog.Format(msgs.locale, "sidebarMachineFilterActive", map[string]any{"machine": machine})
 }
 
+// SidebarMachineFilterMulti says "Filtered by {count} machines"
+// in the language the app shows.
+func SidebarMachineFilterMulti(count string) string {
+	return In(i18n.Locale()).SidebarMachineFilterMulti(count)
+}
+
+// SidebarMachineFilterMulti says "Filtered by {count} machines"
+// in the language of msgs.
+func (msgs Messages) SidebarMachineFilterMulti(count string) string {
+	return Catalog.Format(msgs.locale, "sidebarMachineFilterMulti", map[string]any{"count": count})
+}
+
+// SidebarFilterMachineCount says "{count, plural, one {# machine} other {# machines}}"
+// in the language the app shows.
+func SidebarFilterMachineCount(count int) string {
+	return In(i18n.Locale()).SidebarFilterMachineCount(count)
+}
+
+// SidebarFilterMachineCount says "{count, plural, one {# machine} other {# machines}}"
+// in the language of msgs.
+func (msgs Messages) SidebarFilterMachineCount(count int) string {
+	return Catalog.Format(msgs.locale, "sidebarFilterMachineCount", map[string]any{"count": count})
+}
+
 // SidebarFilterProjectCount says "{count, plural, one {# project} other {# projects}}"
 // in the language the app shows.
 func SidebarFilterProjectCount(count int) string {
@@ -33120,16 +33246,6 @@ func (msgs Messages) ChatTransSkipAndSend() string {
 	return Catalog.Format(msgs.locale, "chatTransSkipAndSend", nil)
 }
 
-// ChatTransTranslationHeading says "Translation"
-// in the language the app shows.
-func ChatTransTranslationHeading() string { return In(i18n.Locale()).ChatTransTranslationHeading() }
-
-// ChatTransTranslationHeading says "Translation"
-// in the language of msgs.
-func (msgs Messages) ChatTransTranslationHeading() string {
-	return Catalog.Format(msgs.locale, "chatTransTranslationHeading", nil)
-}
-
 // ChatTransEnglishPrefix says "EN"
 // in the language the app shows.
 func ChatTransEnglishPrefix() string { return In(i18n.Locale()).ChatTransEnglishPrefix() }
@@ -33160,6 +33276,36 @@ func ChatTransActionTranslate() string { return In(i18n.Locale()).ChatTransActio
 // in the language of msgs.
 func (msgs Messages) ChatTransActionTranslate() string {
 	return Catalog.Format(msgs.locale, "chatTransActionTranslate", nil)
+}
+
+// ChatSelectionSpeak says "Speak"
+// in the language the app shows.
+func ChatSelectionSpeak() string { return In(i18n.Locale()).ChatSelectionSpeak() }
+
+// ChatSelectionSpeak says "Speak"
+// in the language of msgs.
+func (msgs Messages) ChatSelectionSpeak() string {
+	return Catalog.Format(msgs.locale, "chatSelectionSpeak", nil)
+}
+
+// ChatSelectionStopSpeaking says "Stop"
+// in the language the app shows.
+func ChatSelectionStopSpeaking() string { return In(i18n.Locale()).ChatSelectionStopSpeaking() }
+
+// ChatSelectionStopSpeaking says "Stop"
+// in the language of msgs.
+func (msgs Messages) ChatSelectionStopSpeaking() string {
+	return Catalog.Format(msgs.locale, "chatSelectionStopSpeaking", nil)
+}
+
+// ChatSelectionStopSpeakingTip says "Stop speaking"
+// in the language the app shows.
+func ChatSelectionStopSpeakingTip() string { return In(i18n.Locale()).ChatSelectionStopSpeakingTip() }
+
+// ChatSelectionStopSpeakingTip says "Stop speaking"
+// in the language of msgs.
+func (msgs Messages) ChatSelectionStopSpeakingTip() string {
+	return Catalog.Format(msgs.locale, "chatSelectionStopSpeakingTip", nil)
 }
 
 // ExtTransReferenceRepo says "GitHub (kilingzhang/phrase)"
@@ -38812,11 +38958,11 @@ func (msgs Messages) SystemDebugRowTitle() string {
 	return Catalog.Format(msgs.locale, "systemDebugRowTitle", nil)
 }
 
-// SystemDebugRowHint says "Logging · Layout guides · Metal HUD"
+// SystemDebugRowHint says "Logging · Sandbox mode · Layout guides · Metal HUD"
 // in the language the app shows.
 func SystemDebugRowHint() string { return In(i18n.Locale()).SystemDebugRowHint() }
 
-// SystemDebugRowHint says "Logging · Layout guides · Metal HUD"
+// SystemDebugRowHint says "Logging · Sandbox mode · Layout guides · Metal HUD"
 // in the language of msgs.
 func (msgs Messages) SystemDebugRowHint() string {
 	return Catalog.Format(msgs.locale, "systemDebugRowHint", nil)
@@ -39022,4 +39168,194 @@ func ProjectPickerEmptyHost(host string) string {
 // in the language of msgs.
 func (msgs Messages) ProjectPickerEmptyHost(host string) string {
 	return Catalog.Format(msgs.locale, "projectPickerEmptyHost", map[string]any{"host": host})
+}
+
+// ComposerEngineFake says "Fake Agent"
+// in the language the app shows.
+func ComposerEngineFake() string { return In(i18n.Locale()).ComposerEngineFake() }
+
+// ComposerEngineFake says "Fake Agent"
+// in the language of msgs.
+func (msgs Messages) ComposerEngineFake() string {
+	return Catalog.Format(msgs.locale, "composerEngineFake", nil)
+}
+
+// DevSandboxHeading says "Sandbox mode"
+// in the language the app shows.
+func DevSandboxHeading() string { return In(i18n.Locale()).DevSandboxHeading() }
+
+// DevSandboxHeading says "Sandbox mode"
+// in the language of msgs.
+func (msgs Messages) DevSandboxHeading() string {
+	return Catalog.Format(msgs.locale, "devSandboxHeading", nil)
+}
+
+// DevSandboxTitle says "Enable Fake Agent in composer"
+// in the language the app shows.
+func DevSandboxTitle() string { return In(i18n.Locale()).DevSandboxTitle() }
+
+// DevSandboxTitle says "Enable Fake Agent in composer"
+// in the language of msgs.
+func (msgs Messages) DevSandboxTitle() string {
+	return Catalog.Format(msgs.locale, "devSandboxTitle", nil)
+}
+
+// DevSandboxDesc says "Show Fake Agent (fake-agent-sdk-go) in the main composer engine picker to test timeline cards, approvals, questions, …"
+// in the language the app shows.
+func DevSandboxDesc() string { return In(i18n.Locale()).DevSandboxDesc() }
+
+// DevSandboxDesc says "Show Fake Agent (fake-agent-sdk-go) in the main composer engine picker to test timeline cards, approvals, questions, …"
+// in the language of msgs.
+func (msgs Messages) DevSandboxDesc() string {
+	return Catalog.Format(msgs.locale, "devSandboxDesc", nil)
+}
+
+// DevSandboxActiveFmt says "{count, plural, one {# Fake Agent session in workspace} other {# Fake Agent sessions in workspace}}"
+// in the language the app shows.
+func DevSandboxActiveFmt(count int) string { return In(i18n.Locale()).DevSandboxActiveFmt(count) }
+
+// DevSandboxActiveFmt says "{count, plural, one {# Fake Agent session in workspace} other {# Fake Agent sessions in workspace}}"
+// in the language of msgs.
+func (msgs Messages) DevSandboxActiveFmt(count int) string {
+	return Catalog.Format(msgs.locale, "devSandboxActiveFmt", map[string]any{"count": count})
+}
+
+// DevSandboxResetAction says "Clear sessions"
+// in the language the app shows.
+func DevSandboxResetAction() string { return In(i18n.Locale()).DevSandboxResetAction() }
+
+// DevSandboxResetAction says "Clear sessions"
+// in the language of msgs.
+func (msgs Messages) DevSandboxResetAction() string {
+	return Catalog.Format(msgs.locale, "devSandboxResetAction", nil)
+}
+
+// RemoteStatusStopped says "Stopped"
+// in the language the app shows.
+func RemoteStatusStopped() string { return In(i18n.Locale()).RemoteStatusStopped() }
+
+// RemoteStatusStopped says "Stopped"
+// in the language of msgs.
+func (msgs Messages) RemoteStatusStopped() string {
+	return Catalog.Format(msgs.locale, "remoteStatusStopped", nil)
+}
+
+// RemoteStatusSleeping says "Sleeping"
+// in the language the app shows.
+func RemoteStatusSleeping() string { return In(i18n.Locale()).RemoteStatusSleeping() }
+
+// RemoteStatusSleeping says "Sleeping"
+// in the language of msgs.
+func (msgs Messages) RemoteStatusSleeping() string {
+	return Catalog.Format(msgs.locale, "remoteStatusSleeping", nil)
+}
+
+// RemoteStatusRestarting says "Restarting…"
+// in the language the app shows.
+func RemoteStatusRestarting() string { return In(i18n.Locale()).RemoteStatusRestarting() }
+
+// RemoteStatusRestarting says "Restarting…"
+// in the language of msgs.
+func (msgs Messages) RemoteStatusRestarting() string {
+	return Catalog.Format(msgs.locale, "remoteStatusRestarting", nil)
+}
+
+// RemoteLastSeenAtFmt says "Last seen {time}"
+// in the language the app shows.
+func RemoteLastSeenAtFmt(time_ string) string { return In(i18n.Locale()).RemoteLastSeenAtFmt(time_) }
+
+// RemoteLastSeenAtFmt says "Last seen {time}"
+// in the language of msgs.
+func (msgs Messages) RemoteLastSeenAtFmt(time_ string) string {
+	return Catalog.Format(msgs.locale, "remoteLastSeenAtFmt", map[string]any{"time": time_})
+}
+
+// RemoteLastSeenMinsFmt says "{count}m ago"
+// in the language the app shows.
+func RemoteLastSeenMinsFmt(count int) string { return In(i18n.Locale()).RemoteLastSeenMinsFmt(count) }
+
+// RemoteLastSeenMinsFmt says "{count}m ago"
+// in the language of msgs.
+func (msgs Messages) RemoteLastSeenMinsFmt(count int) string {
+	return Catalog.Format(msgs.locale, "remoteLastSeenMinsFmt", map[string]any{"count": count})
+}
+
+// RemoteLastSeenHoursFmt says "{count}h ago"
+// in the language the app shows.
+func RemoteLastSeenHoursFmt(count int) string { return In(i18n.Locale()).RemoteLastSeenHoursFmt(count) }
+
+// RemoteLastSeenHoursFmt says "{count}h ago"
+// in the language of msgs.
+func (msgs Messages) RemoteLastSeenHoursFmt(count int) string {
+	return Catalog.Format(msgs.locale, "remoteLastSeenHoursFmt", map[string]any{"count": count})
+}
+
+// RemoteCheckOnline says "Check online"
+// in the language the app shows.
+func RemoteCheckOnline() string { return In(i18n.Locale()).RemoteCheckOnline() }
+
+// RemoteCheckOnline says "Check online"
+// in the language of msgs.
+func (msgs Messages) RemoteCheckOnline() string {
+	return Catalog.Format(msgs.locale, "remoteCheckOnline", nil)
+}
+
+// ChatHostStoppedBannerFmt says "{host} is stopped · Viewing cached history"
+// in the language the app shows.
+func ChatHostStoppedBannerFmt(host string) string {
+	return In(i18n.Locale()).ChatHostStoppedBannerFmt(host)
+}
+
+// ChatHostStoppedBannerFmt says "{host} is stopped · Viewing cached history"
+// in the language of msgs.
+func (msgs Messages) ChatHostStoppedBannerFmt(host string) string {
+	return Catalog.Format(msgs.locale, "chatHostStoppedBannerFmt", map[string]any{"host": host})
+}
+
+// ChatHostSleepingBannerFmt says "{host} is sleeping · Viewing cached history"
+// in the language the app shows.
+func ChatHostSleepingBannerFmt(host string) string {
+	return In(i18n.Locale()).ChatHostSleepingBannerFmt(host)
+}
+
+// ChatHostSleepingBannerFmt says "{host} is sleeping · Viewing cached history"
+// in the language of msgs.
+func (msgs Messages) ChatHostSleepingBannerFmt(host string) string {
+	return Catalog.Format(msgs.locale, "chatHostSleepingBannerFmt", map[string]any{"host": host})
+}
+
+// ChatHostOfflineBannerFmt says "{host} is offline · Viewing cached history"
+// in the language the app shows.
+func ChatHostOfflineBannerFmt(host string) string {
+	return In(i18n.Locale()).ChatHostOfflineBannerFmt(host)
+}
+
+// ChatHostOfflineBannerFmt says "{host} is offline · Viewing cached history"
+// in the language of msgs.
+func (msgs Messages) ChatHostOfflineBannerFmt(host string) string {
+	return Catalog.Format(msgs.locale, "chatHostOfflineBannerFmt", map[string]any{"host": host})
+}
+
+// ChatHostRestartingBannerFmt says "{host} is restarting…"
+// in the language the app shows.
+func ChatHostRestartingBannerFmt(host string) string {
+	return In(i18n.Locale()).ChatHostRestartingBannerFmt(host)
+}
+
+// ChatHostRestartingBannerFmt says "{host} is restarting…"
+// in the language of msgs.
+func (msgs Messages) ChatHostRestartingBannerFmt(host string) string {
+	return Catalog.Format(msgs.locale, "chatHostRestartingBannerFmt", map[string]any{"host": host})
+}
+
+// MobileSwitchOnlineGatewayFmt says "Switch to {host}"
+// in the language the app shows.
+func MobileSwitchOnlineGatewayFmt(host string) string {
+	return In(i18n.Locale()).MobileSwitchOnlineGatewayFmt(host)
+}
+
+// MobileSwitchOnlineGatewayFmt says "Switch to {host}"
+// in the language of msgs.
+func (msgs Messages) MobileSwitchOnlineGatewayFmt(host string) string {
+	return Catalog.Format(msgs.locale, "mobileSwitchOnlineGatewayFmt", map[string]any{"host": host})
 }

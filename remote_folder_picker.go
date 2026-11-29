@@ -8,7 +8,8 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/kongd"
+	"kong/internal/client/previewfs"
+	"kong/internal/kongrpc"
 	"kong/locales"
 )
 
@@ -26,7 +27,7 @@ type remoteFolderPickerState struct {
 	newFolderOpen bool
 	newFolderName string
 	selectedPath  string
-	entries       []kongd.FSEntry
+	entries       []kongrpc.FSEntry
 	truncated     bool
 	errText       string
 	gen           uint64
@@ -95,8 +96,8 @@ func (a *app) loadRemoteFolderPickerDir(targetPath string) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		var out kongd.FSListOutput
-		_, err := a.callServerNode(ctx, st.serverID, "fs.list", kongd.FSListInput{
+		var out kongrpc.FSListOutput
+		_, err := a.callServerNode(ctx, st.serverID, "fs.list", kongrpc.FSListInput{
 			Path:          cleanTarget,
 			IncludeHidden: includeHidden,
 			DirsOnly:      true,
@@ -151,7 +152,7 @@ func (a *app) createRemotePickerSubfolder() {
 	if base == "" {
 		base = "~"
 	}
-	fullPath := joinRemotePath(base, name)
+	fullPath := previewfs.JoinRemotePath(base, name)
 	st.creatingDir = true
 	st.errText = ""
 	gen := st.gen
@@ -282,7 +283,7 @@ func (a *app) renderRemotePickerDirectoryList(c *ui.Context, st *remoteFolderPic
 			})
 			return
 		}
-		var visible []kongd.FSEntry
+		var visible []kongrpc.FSEntry
 		for _, e := range st.entries {
 			if !e.IsDir {
 				continue

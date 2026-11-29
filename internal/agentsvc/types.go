@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"kong/internal/agentproto"
 )
 
 // StoreSchemaVersion is the persisted agent_store.json schema version (Schema v2 clean slate).
@@ -11,23 +13,25 @@ const StoreSchemaVersion = 2
 
 // Engine / vendor runtime identifiers.
 const (
-	EngineCodex       = "codex"
-	EngineAntigravity = "antigravity"
-	EngineClaude      = "claude"
-	EngineOpenCode    = "opencode"
-	EngineGrok        = "grok"
-	EnginePi          = "pi"
-	EngineKimi        = "kimi"
-	EngineCursor      = "cursor"
+	EngineCodex       = agentproto.EngineCodex
+	EngineAntigravity = agentproto.EngineAntigravity
+	EngineClaude      = agentproto.EngineClaude
+	EngineOpenCode    = agentproto.EngineOpenCode
+	EngineGrok        = agentproto.EngineGrok
+	EnginePi          = agentproto.EnginePi
+	EngineKimi        = agentproto.EngineKimi
+	EngineCursor      = agentproto.EngineCursor
+	EngineFake        = agentproto.EngineFake
 )
 
 // Driver family identifiers used by ProviderDriver and ExecutionProfile.Driver.
 const (
-	DriverCodex  = "codex"
-	DriverClaude = "claude"
-	DriverACP    = "acp"
-	DriverPi     = "pi"
-	DriverRemote = "remote"
+	DriverCodex  = agentproto.DriverCodex
+	DriverClaude = agentproto.DriverClaude
+	DriverACP    = agentproto.DriverACP
+	DriverPi     = agentproto.DriverPi
+	DriverRemote = agentproto.DriverRemote
+	DriverFake   = agentproto.DriverFake
 )
 
 // ExternalCLIDrivers lists managed external coding-agent CLIs in display order.
@@ -45,24 +49,7 @@ func IsExternalCLIDriver(driver string) bool {
 
 // NormalizeEngine maps raw or empty engine strings to a canonical runtime identifier.
 func NormalizeEngine(raw string) string {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case EngineAntigravity, "agy", "acp:antigravity", "acp:agy":
-		return EngineAntigravity
-	case EngineClaude, "claude:default":
-		return EngineClaude
-	case EngineOpenCode, "acp:opencode":
-		return EngineOpenCode
-	case EngineGrok, "acp:grok":
-		return EngineGrok
-	case EnginePi, "acp:pi", "pi:default":
-		return EnginePi
-	case EngineKimi, "acp:kimi":
-		return EngineKimi
-	case EngineCursor, "cursor-agent", "acp:cursor":
-		return EngineCursor
-	default:
-		return EngineCodex
-	}
+	return agentproto.NormalizeEngine(raw)
 }
 
 // DriverAndInstanceForEngine maps a logical engine name to (Driver, ProviderInstanceID).
@@ -82,6 +69,8 @@ func DriverAndInstanceForEngine(engine string) (driver, instanceID string) {
 		return DriverACP, "acp:kimi"
 	case EngineCursor:
 		return DriverACP, "acp:cursor"
+	case EngineFake:
+		return DriverFake, "fake:default"
 	default:
 		return DriverCodex, "codex:default"
 	}
@@ -96,6 +85,8 @@ func EngineForProfile(p ExecutionProfile) string {
 		return EngineClaude
 	case drv == DriverPi || strings.HasPrefix(inst, "pi:") || inst == "acp:pi":
 		return EnginePi
+	case drv == DriverFake || strings.HasPrefix(inst, "fake:"):
+		return EngineFake
 	case inst == "acp:antigravity" || inst == "acp:agy" || drv == EngineAntigravity:
 		return EngineAntigravity
 	case inst == "acp:opencode" || drv == EngineOpenCode:
@@ -120,6 +111,8 @@ func VendorFamily(p ExecutionProfile) string {
 		return DriverClaude
 	case drv == DriverPi || strings.HasPrefix(inst, "pi:"):
 		return DriverPi
+	case drv == DriverFake || strings.HasPrefix(inst, "fake:"):
+		return DriverFake
 	case drv == DriverACP || strings.HasPrefix(inst, "acp:"):
 		if idx := strings.IndexByte(inst, ':'); idx >= 0 && idx+1 < len(inst) {
 			return "acp:" + inst[idx+1:]
@@ -283,6 +276,8 @@ func NormalizeExecutionProfile(p ExecutionProfile) ExecutionProfile {
 			out.Driver = DriverACP
 		case strings.HasPrefix(low, "remote:"):
 			out.Driver = DriverRemote
+		case strings.HasPrefix(low, "fake:"):
+			out.Driver = DriverFake
 		default:
 			out.Driver = DriverCodex
 		}
@@ -291,7 +286,7 @@ func NormalizeExecutionProfile(p ExecutionProfile) ExecutionProfile {
 		out.Driver = DriverCodex
 	}
 	switch out.Driver {
-	case EngineAntigravity, EngineOpenCode, EngineGrok, EnginePi, EngineKimi, EngineCursor:
+	case EngineAntigravity, EngineOpenCode, EngineGrok, EnginePi, EngineKimi, EngineCursor, EngineFake:
 		drv, inst := DriverAndInstanceForEngine(out.Driver)
 		out.Driver = drv
 		if out.ProviderInstanceID == "" {
@@ -308,6 +303,8 @@ func NormalizeExecutionProfile(p ExecutionProfile) ExecutionProfile {
 			out.ProviderInstanceID = "acp:antigravity"
 		case DriverRemote:
 			out.ProviderInstanceID = "remote:default"
+		case DriverFake:
+			out.ProviderInstanceID = "fake:default"
 		default:
 			out.ProviderInstanceID = "codex:default"
 		}
@@ -582,6 +579,7 @@ type Session struct {
 	PendingApprovalCount         int                     `json:"pendingApprovalCount,omitempty"`
 	BackgroundTaskCount          int                     `json:"background_task_count,omitempty"`
 	BackgroundTaskStalledSinceMs int64                   `json:"background_task_stalled_since_ms,omitempty"`
+	TurnStall                    *SessionStallState      `json:"turn_stall,omitempty"`
 	BackgroundWakeupPending      bool                    `json:"background_wakeup_pending,omitempty"`
 	PinnedAt                     *int64                  `json:"pinned_at,omitempty"`
 	PinOrderKey                  string                  `json:"pin_order_key,omitempty"`
@@ -599,6 +597,33 @@ type Session struct {
 // finite background tasks, or a pending post-task wakeup handoff.
 func (s Session) HasActiveWork() bool {
 	return s.Status == "running" || s.BackgroundTaskCount > 0 || s.BackgroundWakeupPending
+}
+
+const (
+	StallKindSilentOutput   = "silent_output"
+	StallKindSingleCoreSpin = "single_core_spin"
+	StallKindIdleProcess    = "idle_process"
+	StallKindChannelSilent  = "channel_silent"
+)
+
+// SessionStallState describes an active stall warning on a running or detached session.
+type SessionStallState struct {
+	Kind        string  `json:"kind"`
+	SinceMs     int64   `json:"since_ms"`
+	WarnedAtMs  int64   `json:"warned_at_ms,omitempty"`
+	TimeoutAtMs int64   `json:"timeout_at_ms,omitempty"`
+	ProcessName string  `json:"process_name,omitempty"`
+	ProcessPID  int     `json:"process_pid,omitempty"`
+	CPUPercent  float64 `json:"cpu_percent,omitempty"`
+	Command     string  `json:"command,omitempty"`
+}
+
+func cloneSessionStallState(st *SessionStallState) *SessionStallState {
+	if st == nil {
+		return nil
+	}
+	cp := *st
+	return &cp
 }
 
 // ClearUnread clears unread state and acknowledges LastUnreadKey.

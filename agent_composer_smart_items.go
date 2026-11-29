@@ -167,11 +167,11 @@ func (a *app) buildAgentComposerSlashItems(args agentComposerTriggerArgs, q stri
 	addBuiltIn(agentSlashModel, tx.AgentSlashModelDesc(), tx.AgentSlashModelDesc())
 	addBuiltIn(agentSlashEffort, effortDesc, effortDesc)
 	addBuiltIn(agentSlashSandbox, tx.AgentSlashSandboxDesc(), tx.AgentSlashSandboxDesc())
-	if effEngine != agentsvc.EngineAntigravity {
+	if a.providerCapabilitiesForServer(slashSID, effEngine).SupportsFastMode && !isSecondaryOptionalCLIDriver(effEngine) {
 		addBuiltIn(agentSlashFast, fastDesc, fastDesc)
 	}
 	addBuiltIn(agentSlashClear, tx.AgentSlashClearDesc(), tx.AgentSlashClearDesc())
-	if hasSession && agentSupportsNativeReview(effEngine) {
+	if hasSession && a.agentSupportsNativeReviewForServer(slashSID, effEngine) {
 		addBuiltIn(agentSlashReview, tx.AgentSlashReviewDesc(), tx.AgentSlashReviewDesc())
 	}
 	if hasSession {
@@ -194,9 +194,7 @@ func (a *app) buildAgentComposerSlashItems(args agentComposerTriggerArgs, q stri
 		addBuiltIn(agentSlashOrchestrator, tx.AgentSlashOrchestratorDesc(), tx.AgentSlashOrchestratorDesc()+" orc")
 		addBuiltIn(agentSlashSwarm, tx.AgentSlashSwarmDesc(), tx.AgentSlashSwarmDesc())
 	}
-	if effEngine == agentsvc.EngineAntigravity || effEngine == agentsvc.EngineClaude {
-		defs = a.appendProviderSlashDefs(defs, slashSID, effEngine, tx)
-	}
+	defs = a.appendProviderSlashDefs(defs, slashSID, effEngine, tx)
 	if blk != nil && blk.SessionID != "" {
 		if sess, ok := a.agentFindSession(blk.SessionID); ok && sess.IsHiddenChild() {
 			kept := defs[:0]
@@ -219,6 +217,27 @@ func (a *app) appendProviderSlashDefs(
 		"compact": true, "clear": true, "new": true, "model": true, "effort": true,
 		"sandbox": true, "fast": true, "review": true, "fork": true, "btw": true,
 		"rollback": true, "goal": true, "orchestrator": true, "orc": true, "swarm": true,
+	}
+	fallbackDesc := tx.AgySlashProviderCommandDesc()
+	for _, d := range a.agent.providerStat.catalog.SlashCommands(slashSID, effEngine) {
+		cmdName := strings.TrimPrefix(strings.TrimSpace(d.Name), "/")
+		lowerCmd := strings.ToLower(cmdName)
+		if cmdName == "" || reserved[lowerCmd] {
+			continue
+		}
+		reserved[lowerCmd] = true
+		parts := make([]string, 0, 2)
+		if h := strings.TrimSpace(d.ArgumentHint); h != "" {
+			parts = append(parts, h)
+		}
+		if ds := strings.TrimSpace(d.Description); ds != "" {
+			parts = append(parts, ds)
+		}
+		dDesc := fallbackDesc
+		if len(parts) > 0 {
+			dDesc = strings.Join(parts, " — ")
+		}
+		defs = append(defs, agentSlashDef{providerSlash: cmdName, desc: dDesc, searchDesc: dDesc})
 	}
 	if effEngine == agentsvc.EngineClaude {
 		detailByCmd := make(map[string]agentsvc.ClaudeSlashCommand)
@@ -255,15 +274,17 @@ func (a *app) appendProviderSlashDefs(
 		}
 		return defs
 	}
-	cmdDesc := tx.AgySlashProviderCommandDesc()
-	for _, rawCmd := range a.antigravitySlashCommandsForServer(slashSID) {
-		cmdName := strings.TrimPrefix(strings.TrimSpace(rawCmd), "/")
-		lowerCmd := strings.ToLower(cmdName)
-		if cmdName == "" || reserved[lowerCmd] {
-			continue
+	if effEngine == agentsvc.EngineAntigravity {
+		cmdDesc := tx.AgySlashProviderCommandDesc()
+		for _, rawCmd := range a.antigravitySlashCommandsForServer(slashSID) {
+			cmdName := strings.TrimPrefix(strings.TrimSpace(rawCmd), "/")
+			lowerCmd := strings.ToLower(cmdName)
+			if cmdName == "" || reserved[lowerCmd] {
+				continue
+			}
+			reserved[lowerCmd] = true
+			defs = append(defs, agentSlashDef{providerSlash: cmdName, desc: cmdDesc, searchDesc: cmdDesc})
 		}
-		reserved[lowerCmd] = true
-		defs = append(defs, agentSlashDef{providerSlash: cmdName, desc: cmdDesc, searchDesc: cmdDesc})
 	}
 	return defs
 }

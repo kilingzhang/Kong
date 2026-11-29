@@ -19,3 +19,6 @@ func hideCmdWindow(cmd *exec.Cmd) {
 	cmd.SysProcAttr.HideWindow = true
 	cmd.SysProcAttr.CreationFlags |= createNoWindowFlag
 }
+
+// HideCmdWindow configures platform-specific window hiding on a command before execution.
+func HideCmdWindow(cmd *exec.Cmd) { hideCmdWindow(cmd) }

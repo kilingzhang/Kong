@@ -30,7 +30,7 @@ func TestClaudeComposerPickerFastModeSelectionAndBanners(t *testing.T) {
 	a.motion = int(motionOff)
 	a.setTestAgentService(h.svc)
 	a.applyAntigravityStatus(localServerID, agentsvc.AntigravityStatus{Installed: false})
-	a.applyAntigravityBinaryState(agentsvc.CodexBinaryState{Driver: agentsvc.EngineAntigravity, Installed: false})
+	a.applyAntigravityBinaryState(agentsvc.ProviderBinaryState{Driver: agentsvc.EngineAntigravity, Installed: false})
 
 	a.agent.providerStat.daemonLoaded = true
 	a.agent.providerStat.daemon = agentsvc.DaemonStatus{
@@ -187,7 +187,7 @@ func TestClaudeComposerPickerFastModeSelectionAndBanners(t *testing.T) {
 	a.applyClaudeStatus(localServerID, agentsvc.ClaudeStatus{
 		Installed: false,
 	})
-	a.applyExternalCLIBinaryState(agentsvc.CodexBinaryState{
+	a.applyExternalCLIBinaryState(agentsvc.ProviderBinaryState{
 		Driver:            agentsvc.EngineClaude,
 		Installed:         false,
 		CanInstallManaged: true,
@@ -337,7 +337,7 @@ func TestClaudeIntegrationsSettingsCard(t *testing.T) {
 				break
 			}
 		}
-		a.applyExternalCLIBinaryState(agentsvc.CodexBinaryState{
+		a.applyExternalCLIBinaryState(agentsvc.ProviderBinaryState{
 			Driver:           agentsvc.EngineClaude,
 			Installed:        true,
 			ExecutablePath:   "/Users/dev/.local/bin/claude",
@@ -455,7 +455,7 @@ func TestClaudeRealLocalCLIProbeSmoke(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
 
-	if _, err := svc.ConfigureExternalCLIBinary(ctx, agentsvc.EngineClaude, agentsvc.CodexBinaryConfig{
+	if _, err := svc.ConfigureExternalCLIBinary(ctx, agentsvc.EngineClaude, agentsvc.ProviderBinaryConfig{
 		Mode:             agentsvc.BinaryModeCustom,
 		CustomBinaryPath: binPath,
 	}); err != nil {
@@ -630,7 +630,7 @@ func TestClaudeProjectMemoryAndSessionDraftOverrides(t *testing.T) {
 			pv.pickerUI.contextWindowOverride, pv.alwaysThinkingOverride, pv.ultracodeOverride, pv.providerInstanceOverride)
 	}
 
-	// Verify agentSessionView saved* + persistedComposerDraft round-trip.
+	// Verify agentSessionView saved* + agentchat.PersistedDraft round-trip.
 	pv.draft = "hello claude"
 	sv := &agentSessionView{}
 	applyAgentPaneDraftToSession(sv, pv)

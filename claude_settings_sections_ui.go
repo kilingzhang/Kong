@@ -89,7 +89,7 @@ func (a *app) renderClaudeComposerBanner(
 	_ = tones
 }
 
-func (a *app) renderClaudeMissingBinaryBanner(c *ui.Context, p uiPalette, tx locales.Messages, blkKey string, binSt agentsvc.CodexBinaryState) {
+func (a *app) renderClaudeMissingBinaryBanner(c *ui.Context, p uiPalette, tx locales.Messages, blkKey string, binSt agentsvc.ProviderBinaryState) {
 	tone := resolvePillTone("warning", p)
 	active := codexBinaryPhaseActive(binSt.Phase)
 	msg := tx.ClaudeStatusMissingBinary()
@@ -150,32 +150,62 @@ func (a *app) renderClaudeMCPAuthBanners(c *ui.Context, p uiPalette, tx locales.
 	if len(prompts) == 0 {
 		return false
 	}
+	if sv := a.agent.sessions[sessionID]; sv != nil && len(sv.pendingRequests) > 0 {
+		if resolveAgentPendingRequestItemFallback(sv, sv.pendingRequests[0]).Kind == agentsvc.PendingRequestMcpElicitation {
+			return false
+		}
+	}
+	t := c.Theme()
+	surf := a.agentSurfaces(t, p)
+	tones := a.agentChatTones(t, p)
+	services := c.Services()
 	for _, mcpPrompt := range prompts {
 		prompt := mcpPrompt
 		pKey := blkKey + "-" + prompt.serverName
-		tone := resolvePillTone("info", p)
-		services := c.Services()
-		banner := ui.Row(c.Key("claude-mcp-auth-banner-"+pKey)).FillWidth().MinHeight(36).Padding(6, 10, 6, 12).Gap(8).AlignItems(ui.Center).MinWidth(0)
-		a.applyPillSurface(banner, c, p, 18, false)
+		banner := ui.Row(c.Key("claude-mcp-auth-banner-"+pKey)).FillWidth().MinHeight(38).
+			Padding(6, 10, 6, 12).Gap(8).Radius(12).
+			Background(surf.PopoverBg).Border(0.75, tones.CardBorder).
+			Shadow(0, 2, 10, 0, ui.RGBA(0, 0, 0, .04)).
+			AlignItems(ui.Center).MinWidth(0)
 		banner.Children(func() {
-			renderPillStatusGlyph(c, "claude-mcp-auth-glyph-"+pKey, tone.glyphKind, tone.indicatorColor, c.Theme().Dark, p, a.pillMotionDisabled(c))
+			agentMcpIcon.standardView(c, p.Accent).Shrink(0)
 			msg := tx.ClaudeBannerMCPAuthFmt(prompt.serverName)
 			if prompt.errMsg != "" {
 				msg = msg + " · " + prompt.errMsg
 			}
-			ui.Text(c, msg).FontSize(12.5).FontWeight(500).TextColor(tone.titleColor).Grow(1).MinWidth(0)
+			ui.Text(c, msg).FontSize(12.5).FontWeight(500).TextColor(p.Text).Grow(1).MinWidth(0)
 			if prompt.authURL == "" {
-				signBtn := ui.ButtonBase(c.Key("claude-mcp-signin-"+pKey)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
-					Background(p.Accent).Disabled(prompt.busy).Label(tx.ClaudeBannerMCPAuthSignIn())
+				signBtn := ui.ButtonBase(c.Key("claude-mcp-signin-"+pKey)).Height(24).Padding(0, 10).Radius(7).Center().Shrink(0).
+					Disabled(prompt.busy).Label(tx.ClaudeBannerMCPAuthSignIn())
+				signFG := p.AccentOnSolid
+				if prompt.busy {
+					signBtn.Background(p.Text.Alpha(0.07)).Border(0.5, tones.CardBorder.Alpha(0.6))
+					signFG = tones.Tertiary
+				} else if signBtn.Pressed() {
+					signBtn.Background(p.Accent.Alpha(0.84))
+				} else if signBtn.Hovered() {
+					signBtn.Background(p.Accent.Alpha(0.92))
+				} else {
+					signBtn.Background(p.Accent)
+				}
 				signBtn.Children(func() {
-					ui.Text(c, tx.ClaudeBannerMCPAuthSignIn()).FontSize(11.5).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
+					ui.Text(c, tx.ClaudeBannerMCPAuthSignIn()).FontSize(11.5).FontWeight(500).TextColor(signFG).SingleLine()
 				})
 				signBtn.OnClick(func() {
 					a.startClaudeMCPAuthForServer(sid, sessionID, prompt.serverName, services)
 				})
 
-				recBtn := ui.ButtonBase(c.Key("claude-mcp-reconnect-"+pKey)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
-					Background(p.Hover).Border(0.5, p.Border).Disabled(prompt.busy).Label(tx.ClaudeBannerMCPReconnectAction())
+				recBtn := ui.ButtonBase(c.Key("claude-mcp-reconnect-"+pKey)).Height(24).Padding(0, 10).Radius(7).Center().Shrink(0).
+					Disabled(prompt.busy).Label(tx.ClaudeBannerMCPReconnectAction())
+				recBg := p.SurfaceSubtle
+				if !prompt.busy {
+					if recBtn.Pressed() {
+						recBg = p.Pressed
+					} else if recBtn.Hovered() {
+						recBg = p.Hover
+					}
+				}
+				recBtn.Background(recBg).Border(0.5, tones.CardBorder)
 				recBtn.Children(func() {
 					ui.Text(c, tx.ClaudeBannerMCPReconnectAction()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
 				})
@@ -183,17 +213,24 @@ func (a *app) renderClaudeMCPAuthBanners(c *ui.Context, p uiPalette, tx locales.
 					a.reconnectClaudeMCPServerForServer(sid, sessionID, prompt.serverName)
 				})
 			} else {
-				openBtn := ui.ButtonBase(c.Key("claude-mcp-open-"+pKey)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
-					Background(p.Hover).Border(0.5, p.Border).Label(tx.AgyBannerOpenLinkAction())
+				openBtn := ui.ButtonBase(c.Key("claude-mcp-open-"+pKey)).Height(24).Padding(0, 10).Radius(7).Center().Shrink(0).
+					Label(tx.AgyBannerOpenLinkAction())
+				openBg := p.SurfaceSubtle
+				if openBtn.Pressed() {
+					openBg = p.Pressed
+				} else if openBtn.Hovered() {
+					openBg = p.Hover
+				}
+				openBtn.Background(openBg).Border(0.5, tones.CardBorder)
 				openBtn.Children(func() {
 					ui.Text(c, tx.AgyBannerOpenLinkAction()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
 				})
 				openBtn.OnClick(func() { services.OpenURL(prompt.authURL) })
 
 				cbIn := ui.TextInputBase(c.Key("claude-mcp-cb-"+pKey), &prompt.callbackURL).
-					Width(180).Height(24).Padding(0, 8).Radius(12).
+					Width(190).Height(24).Padding(0, 8).Radius(7).
 					FontSize(11.5).TextColor(p.Text).PlaceholderColor(p.Muted).
-					Background(p.SurfaceSubtle).Border(0.5, p.Border).
+					Background(p.SurfaceSubtle).Border(0.5, tones.CardBorder).
 					Placeholder(tx.ClaudeBannerMCPAuthCallbackPlaceholder()).
 					Label(tx.ClaudeBannerMCPAuthFinish())
 				submitCB := func() {
@@ -201,17 +238,34 @@ func (a *app) renderClaudeMCPAuthBanners(c *ui.Context, p uiPalette, tx locales.
 				}
 				cbIn.OnSubmit(submitCB)
 
-				finBtn := ui.ButtonBase(c.Key("claude-mcp-finish-"+pKey)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
-					Background(p.Accent).Disabled(prompt.busy || strings.TrimSpace(prompt.callbackURL) == "").Label(tx.ClaudeBannerMCPAuthFinish())
+				finDis := prompt.busy || strings.TrimSpace(prompt.callbackURL) == ""
+				finBtn := ui.ButtonBase(c.Key("claude-mcp-finish-"+pKey)).Height(24).Padding(0, 10).Radius(7).Center().Shrink(0).
+					Disabled(finDis).Label(tx.ClaudeBannerMCPAuthFinish())
+				finFG := p.AccentOnSolid
+				if finDis {
+					finBtn.Background(p.Text.Alpha(0.07)).Border(0.5, tones.CardBorder.Alpha(0.6))
+					finFG = tones.Tertiary
+				} else if finBtn.Pressed() {
+					finBtn.Background(p.Accent.Alpha(0.84))
+				} else if finBtn.Hovered() {
+					finBtn.Background(p.Accent.Alpha(0.92))
+				} else {
+					finBtn.Background(p.Accent)
+				}
 				finBtn.Children(func() {
-					ui.Text(c, tx.ClaudeBannerMCPAuthFinish()).FontSize(11.5).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
+					ui.Text(c, tx.ClaudeBannerMCPAuthFinish()).FontSize(11.5).FontWeight(500).TextColor(finFG).SingleLine()
 				})
 				finBtn.OnClick(submitCB)
 			}
-			disBtn := ui.ButtonBase(c.Key("claude-mcp-dismiss-"+pKey)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
-				Background(p.Hover).Border(0.5, p.Border).Label(tx.ClaudeBannerDismissAction())
+			disBtn := ui.ButtonBase(c.Key("claude-mcp-dismiss-"+pKey)).Height(24).Padding(0, 8).Radius(7).Center().Shrink(0).
+				Label(tx.ClaudeBannerDismissAction())
+			if disBtn.Pressed() {
+				disBtn.Background(p.Pressed)
+			} else if disBtn.Hovered() {
+				disBtn.Background(p.Hover)
+			}
 			disBtn.Children(func() {
-				ui.Text(c, tx.ClaudeBannerDismissAction()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
+				ui.Text(c, tx.ClaudeBannerDismissAction()).FontSize(11.5).FontWeight(500).TextColor(tones.Secondary).SingleLine()
 			})
 			disBtn.OnClick(func() {
 				delete(a.agent.providerStat.claudeSettings.mcpAuthPrompts, claudeMCPAuthPromptKey(sessionID, prompt.serverName))

@@ -14,9 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dominicnunez/codex-sdk-go/appserver"
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
-
+	"kong/internal/agentsvc"
+	"kong/internal/kongrpc"
 	"kong/internal/usagesvc"
 )
 
@@ -52,7 +51,7 @@ func TestUsageRPCsAndLiveRateLimits(t *testing.T) {
 
 	resetSec := now.Add(2 * time.Hour).Unix()
 	weekSec := now.Add(48 * time.Hour).Unix()
-	transport := &stubCodexTransport{onSend: func(_ context.Context, req protocol.Request) (protocol.Response, error) {
+	transport := &stubCodexTransport{onSend: func(_ context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
 		var result any = map[string]any{}
 		switch req.Method {
 		case "account/read":
@@ -104,14 +103,13 @@ func TestUsageRPCsAndLiveRateLimits(t *testing.T) {
 			result = map[string]any{"data": []any{}}
 		}
 		raw, err := json.Marshal(result)
-		return protocol.Response{ID: req.ID, Result: raw}, err
+		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: raw}, err
 	}}
 
-	client := protocol.NewClient(transport)
-	resolved, err := ResolveConfig(Config{
+	resolved, err := kongrpc.ResolveConfig(kongrpc.Config{
 		StateDir: filepath.Join(tmp, "state"),
-		CodexProcessFactory: func(context.Context) (*appserver.Process, string, error) {
-			return appserver.NewProcessFromClient(client), "/opt/homebrew/bin/codex", nil
+		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
+			return transport, "/opt/homebrew/bin/codex", nil
 		},
 	})
 	if err != nil {
@@ -140,7 +138,7 @@ func TestUsageRPCsAndLiveRateLimits(t *testing.T) {
 			}
 			rawIn = b
 		}
-		rawOut, apiErr := srv.dispatchMethod(ctx, peer, Principal{Kind: "peer"}, method, rawIn)
+		rawOut, apiErr := srv.dispatchMethod(ctx, peer, kongrpc.Principal{Kind: "peer"}, method, rawIn)
 		if apiErr != nil {
 			t.Fatalf("%s failed: %+v", method, apiErr)
 		}
@@ -210,7 +208,7 @@ func TestUsageRPCsAndLiveRateLimits(t *testing.T) {
 	for !gotEvent {
 		select {
 		case msgBytes := <-peer.outCh:
-			var ev EventMessage
+			var ev kongrpc.EventMessage
 			if json.Unmarshal(msgBytes, &ev) == nil && ev.Payload.Type == "account_rate_limits_updated" {
 				var acct usagesvc.ProviderAccountLimits
 				if err := json.Unmarshal(ev.Payload.Payload, &acct); err != nil {
@@ -242,7 +240,7 @@ func TestUsageRPCsAndLiveRateLimits(t *testing.T) {
 	for !gotCreditsEvent {
 		select {
 		case msgBytes := <-peer.outCh:
-			var ev EventMessage
+			var ev kongrpc.EventMessage
 			if json.Unmarshal(msgBytes, &ev) == nil && ev.Payload.Type == "account_rate_limits_updated" {
 				var acct usagesvc.ProviderAccountLimits
 				if err := json.Unmarshal(ev.Payload.Payload, &acct); err != nil {
@@ -271,7 +269,7 @@ func TestUsageRPCsAndLiveRateLimits(t *testing.T) {
 	})
 	select {
 	case msgBytes := <-peer.outCh:
-		var ev EventMessage
+		var ev kongrpc.EventMessage
 		if json.Unmarshal(msgBytes, &ev) == nil && ev.Payload.Type == "account_rate_limits_updated" {
 			t.Fatalf("unexpected duplicate account_rate_limits_updated broadcast: %s", string(msgBytes))
 		}
@@ -370,7 +368,7 @@ func TestUsageHubsSettingsAndConsumeResetCreditRPC(t *testing.T) {
 	defer hubSrv.Close()
 
 	resetSec := time.Now().UTC().Add(2 * time.Hour).Unix()
-	transport := &stubCodexTransport{onSend: func(_ context.Context, req protocol.Request) (protocol.Response, error) {
+	transport := &stubCodexTransport{onSend: func(_ context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
 		var result any = map[string]any{}
 		switch req.Method {
 		case "initialize":
@@ -401,13 +399,12 @@ func TestUsageHubsSettingsAndConsumeResetCreditRPC(t *testing.T) {
 			result = map[string]any{"data": []any{}}
 		}
 		raw, err := json.Marshal(result)
-		return protocol.Response{ID: req.ID, Result: raw}, err
+		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: raw}, err
 	}}
-	client := protocol.NewClient(transport)
-	resolved, err := ResolveConfig(Config{
+	resolved, err := kongrpc.ResolveConfig(kongrpc.Config{
 		StateDir: filepath.Join(tmp, "state"),
-		CodexProcessFactory: func(context.Context) (*appserver.Process, string, error) {
-			return appserver.NewProcessFromClient(client), "/opt/homebrew/bin/codex", nil
+		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
+			return transport, "/opt/homebrew/bin/codex", nil
 		},
 	})
 	if err != nil {
@@ -425,7 +422,7 @@ func TestUsageHubsSettingsAndConsumeResetCreditRPC(t *testing.T) {
 	call := func(method string, in any, out any) {
 		t.Helper()
 		rawIn, _ := json.Marshal(in)
-		rawOut, apiErr := srv.dispatchMethod(ctx, peer, Principal{Kind: "peer"}, method, rawIn)
+		rawOut, apiErr := srv.dispatchMethod(ctx, peer, kongrpc.Principal{Kind: "peer"}, method, rawIn)
 		if apiErr != nil {
 			t.Fatalf("%s failed: %+v", method, apiErr)
 		}
@@ -453,10 +450,9 @@ func TestUsageHubsSettingsAndConsumeResetCreditRPC(t *testing.T) {
 		t.Fatalf("expected redacted hub settings with HasKey=true, got %+v", cfg1)
 	}
 
-	var gotSettings usagesvc.UsageSettings
-	call("usage.settings.get", struct{}{}, &gotSettings)
+	gotSettings := srv.usage.Settings()
 	if !gotSettings.LimitSources["hub-1"].HasKey || gotSettings.LimitSources["hub-1"].ManagementKey != "" {
-		t.Fatalf("usage.settings.get leaked or dropped HasKey: %+v", gotSettings.LimitSources["hub-1"])
+		t.Fatalf("usage.Settings() leaked or dropped HasKey: %+v", gotSettings.LimitSources["hub-1"])
 	}
 
 	// Toggle Enabled false->true with empty ManagementKey and verify stored secret is preserved!
@@ -518,10 +514,9 @@ func TestUsageHubsSettingsAndConsumeResetCreditRPC(t *testing.T) {
 	if len(updated.LimitSources) != 0 {
 		t.Fatalf("expected hub removal, got %+v", updated.LimitSources)
 	}
-	gotSettings = usagesvc.UsageSettings{}
-	call("usage.settings.get", struct{}{}, &gotSettings)
+	gotSettings = srv.usage.Settings()
 	if len(gotSettings.LimitSources) != 0 {
-		t.Fatalf("expected hub removal on usage.settings.get, got %+v", gotSettings.LimitSources)
+		t.Fatalf("expected hub removal in usage.Settings(), got %+v", gotSettings.LimitSources)
 	}
 }
 
@@ -559,7 +554,7 @@ func TestUsageLimitsUnprobedLiveNotificationDoesNotPoisonCache(t *testing.T) {
 	var accountReadCalls, rateLimitsReadCalls int
 	omitEmailInAccountRead := false
 
-	transport := &stubCodexTransport{onSend: func(_ context.Context, req protocol.Request) (protocol.Response, error) {
+	transport := &stubCodexTransport{onSend: func(_ context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
 		var result any = map[string]any{}
 		switch req.Method {
 		case "account/read":
@@ -601,14 +596,13 @@ func TestUsageLimitsUnprobedLiveNotificationDoesNotPoisonCache(t *testing.T) {
 			result = map[string]any{"data": []any{}}
 		}
 		raw, err := json.Marshal(result)
-		return protocol.Response{ID: req.ID, Result: raw}, err
+		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: raw}, err
 	}}
 
-	client := protocol.NewClient(transport)
-	resolved, err := ResolveConfig(Config{
+	resolved, err := kongrpc.ResolveConfig(kongrpc.Config{
 		StateDir: filepath.Join(tmp, "state"),
-		CodexProcessFactory: func(context.Context) (*appserver.Process, string, error) {
-			return appserver.NewProcessFromClient(client), "/opt/homebrew/bin/codex", nil
+		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
+			return transport, "/opt/homebrew/bin/codex", nil
 		},
 	})
 	if err != nil {
@@ -649,7 +643,7 @@ func TestUsageLimitsUnprobedLiveNotificationDoesNotPoisonCache(t *testing.T) {
 	// Must NOT broadcast an unprobed anonymous codex-default snapshot.
 	select {
 	case msgBytes := <-peer.outCh:
-		var ev EventMessage
+		var ev kongrpc.EventMessage
 		if json.Unmarshal(msgBytes, &ev) == nil && ev.Payload.Type == "account_rate_limits_updated" {
 			t.Fatalf("unexpected unprobed account_rate_limits_updated broadcast: %s", string(msgBytes))
 		}
@@ -659,7 +653,7 @@ func TestUsageLimitsUnprobedLiveNotificationDoesNotPoisonCache(t *testing.T) {
 	// 2. Calling usage.limits with refresh=false MUST still perform the full probe
 	// instead of returning the unprobed notification-only snapshot with empty email/resetCredits.
 	rawIn, _ := json.Marshal(map[string]bool{"refresh": false})
-	rawOut, apiErr := srv.dispatchMethod(ctx, peer, Principal{Kind: "peer"}, "usage.limits", rawIn)
+	rawOut, apiErr := srv.dispatchMethod(ctx, peer, kongrpc.Principal{Kind: "peer"}, "usage.limits", rawIn)
 	if apiErr != nil {
 		t.Fatalf("usage.limits(refresh=false) failed: %+v", apiErr)
 	}
@@ -696,7 +690,7 @@ func TestUsageLimitsUnprobedLiveNotificationDoesNotPoisonCache(t *testing.T) {
 	for !gotBroadcast {
 		select {
 		case msgBytes := <-peer.outCh:
-			var ev EventMessage
+			var ev kongrpc.EventMessage
 			if json.Unmarshal(msgBytes, &ev) == nil && ev.Payload.Type == "account_rate_limits_updated" {
 				if err := json.Unmarshal(ev.Payload.Payload, &broadcasted); err != nil {
 					t.Fatal(err)
@@ -714,7 +708,7 @@ func TestUsageLimitsUnprobedLiveNotificationDoesNotPoisonCache(t *testing.T) {
 	// 4. Refresh when account/read omits email should fall back to local CODEX_HOME/auth.json.
 	omitEmailInAccountRead = true
 	rawInRefresh, _ := json.Marshal(map[string]bool{"refresh": true})
-	rawOut, apiErr = srv.dispatchMethod(ctx, peer, Principal{Kind: "peer"}, "usage.limits", rawInRefresh)
+	rawOut, apiErr = srv.dispatchMethod(ctx, peer, kongrpc.Principal{Kind: "peer"}, "usage.limits", rawInRefresh)
 	if apiErr != nil {
 		t.Fatalf("usage.limits(refresh=true) failed: %+v", apiErr)
 	}

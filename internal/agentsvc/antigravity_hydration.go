@@ -85,7 +85,7 @@ func (s *Service) steerAntigravityTurn(ctx context.Context, sess Session, opts S
 		select {
 		case <-ts.doneCh:
 		case <-time.After(waitGrace):
-			s.recycleAntigravityClient()
+			s.recycleAntigravityClientIf(ts.client, threadID)
 		case <-ctx.Done():
 			return Session{}, "", false, ctx.Err()
 		}
@@ -443,6 +443,18 @@ func buildTranscriptToolTurnItem(id, name string, rawArgs json.RawMessage) TurnI
 				Status:  "completed",
 			}
 		}
+	case "update_steps":
+		if entries, ok := extractAntigravityUpdateStepsPlan(rawArgs); ok {
+			if planText := formatAntigravityPlanLines(entries); planText != "" {
+				return TurnItem{
+					ID:     id,
+					Kind:   "plan",
+					Source: "checklist",
+					Text:   planText,
+					Status: "completed",
+				}
+			}
+		}
 	}
 	return TurnItem{
 		ID:      id,
@@ -467,7 +479,7 @@ func (s *Service) forkAntigravitySession(ctx context.Context, sess Session, proj
 	title := strings.TrimSpace(opts.Title)
 	titleAuto := title == ""
 	if titleAuto {
-		title = forkPlaceholderTitle(sess.Title)
+		title = ForkPlaceholderTitle(sess.Title)
 	}
 
 	srcHist := s.loadLocalHistory(localHistoryNamespaceAntigravity, sess.ID)

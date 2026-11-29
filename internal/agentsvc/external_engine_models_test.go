@@ -55,7 +55,7 @@ func TestExternalEngineModelsDiskCacheAndBinaryResolution(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := svc.ConfigureExternalCLIBinary(context.Background(), EngineCursor, CodexBinaryConfig{
+	if _, err := svc.ConfigureExternalCLIBinary(context.Background(), EngineCursor, ProviderBinaryConfig{
 		Mode:             BinaryModeCustom,
 		CustomBinaryPath: cursorBin,
 	}); err != nil {

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"kong/internal/kongrpc"
 	"log"
 	"path/filepath"
 	"strings"
@@ -35,7 +36,7 @@ func (b *blockingReleaseBackend) ReleaseInput() error {
 	return nil
 }
 
-func (b *blockingReleaseBackend) SendInput(ctx context.Context, events []RemoteHostInputEvent) error {
+func (b *blockingReleaseBackend) SendInput(ctx context.Context, events []kongrpc.RemoteHostInputEvent) error {
 	b.mu.Lock()
 	b.order = append(b.order, "input")
 	b.mu.Unlock()
@@ -59,13 +60,13 @@ func TestRemoteHostNextLeaseWaitsForPreviousNativeRelease(t *testing.T) {
 	env.addDevice("dd_a", "iPad", true, true)
 	backend := &blockingReleaseBackend{
 		fakeRemoteHostBackend: env.backend,
-		started:            make(chan struct{}),
-		unblock:            make(chan struct{}),
+		started:               make(chan struct{}),
+		unblock:               make(chan struct{}),
 	}
 	env.mgr.env.Backend = backend
 
 	a := env.desktop(env.mgr, "dd_a")
-	res := mustStart(t, env.mgr, a, RemoteHostCaptureOptions{Target: RemoteHostTarget{Kind: "display", DisplayID: 1}})
+	res := mustStart(t, env.mgr, a, kongrpc.RemoteHostCaptureOptions{Target: kongrpc.RemoteHostTarget{Kind: "display", DisplayID: 1}})
 	if err := env.mgr.AttachViewer(newViewer(env.mgr, res.SessionID, a)); err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +74,7 @@ func TestRemoteHostNextLeaseWaitsForPreviousNativeRelease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := env.mgr.SendInput(context.Background(), a, res.SessionID, leaseID, []RemoteHostInputEvent{
+	if err := env.mgr.SendInput(context.Background(), a, res.SessionID, leaseID, []kongrpc.RemoteHostInputEvent{
 		{Kind: "key_down", Key: "a"},
 	}); err != nil {
 		t.Fatal(err)
@@ -117,7 +118,7 @@ func TestRemoteHostNextLeaseWaitsForPreviousNativeRelease(t *testing.T) {
 	if !strings.HasPrefix(nextLease, "lease_") {
 		t.Fatalf("next lease = %q", nextLease)
 	}
-	if err := env.mgr.SendInput(context.Background(), a, res.SessionID, nextLease, []RemoteHostInputEvent{
+	if err := env.mgr.SendInput(context.Background(), a, res.SessionID, nextLease, []kongrpc.RemoteHostInputEvent{
 		{Kind: "key_down", Key: "b"},
 	}); err != nil {
 		t.Fatal(err)
@@ -132,7 +133,7 @@ func TestRemoteHostRawKeyCodeAndPreciseScrollInput(t *testing.T) {
 	env := newRemoteHostTestEnv(t, true)
 	env.addDevice("dd_raw", "Mac", true, true)
 	a := env.desktop(env.mgr, "dd_raw")
-	res := mustStart(t, env.mgr, a, RemoteHostCaptureOptions{Target: RemoteHostTarget{Kind: "display", DisplayID: 1}})
+	res := mustStart(t, env.mgr, a, kongrpc.RemoteHostCaptureOptions{Target: kongrpc.RemoteHostTarget{Kind: "display", DisplayID: 1}})
 	if err := env.mgr.AttachViewer(newViewer(env.mgr, res.SessionID, a)); err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +141,7 @@ func TestRemoteHostRawKeyCodeAndPreciseScrollInput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := env.mgr.SendInput(context.Background(), a, res.SessionID, leaseID, []RemoteHostInputEvent{
+	if err := env.mgr.SendInput(context.Background(), a, res.SessionID, leaseID, []kongrpc.RemoteHostInputEvent{
 		{Kind: "key_down", HasKeyCode: true, KeyCode: 55, Modifiers: []string{"cmd"}},
 		{Kind: "key_down", HasKeyCode: true, KeyCode: 49, Modifiers: []string{"cmd"}},
 		{Kind: "key_up", HasKeyCode: true, KeyCode: 49, Modifiers: []string{"cmd"}},
@@ -148,7 +149,7 @@ func TestRemoteHostRawKeyCodeAndPreciseScrollInput(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("SendInput raw keycode + precise scroll failed: %v", err)
 	}
-	if err := env.mgr.SendInput(context.Background(), a, res.SessionID, leaseID, []RemoteHostInputEvent{
+	if err := env.mgr.SendInput(context.Background(), a, res.SessionID, leaseID, []kongrpc.RemoteHostInputEvent{
 		{Kind: "key_down", HasKeyCode: true, KeyCode: 300},
 	}); err == nil {
 		t.Fatal("expected out-of-range KeyCode to be rejected")
@@ -178,7 +179,7 @@ func TestRemoteHostControlReleaseIdempotentAfterRelease(t *testing.T) {
 	env.addDevice("dd_idem", "Mac", true, true)
 	a := env.desktop(env.mgr, "dd_idem")
 	b := env.desktop(env.mgr, "dd_other")
-	res := mustStart(t, env.mgr, a, RemoteHostCaptureOptions{Target: RemoteHostTarget{Kind: "display", DisplayID: 1}})
+	res := mustStart(t, env.mgr, a, kongrpc.RemoteHostCaptureOptions{Target: kongrpc.RemoteHostTarget{Kind: "display", DisplayID: 1}})
 	if err := env.mgr.AttachViewer(newViewer(env.mgr, res.SessionID, a)); err != nil {
 		t.Fatal(err)
 	}
@@ -201,15 +202,15 @@ func TestRemoteHostControlReleaseIdempotentAfterRelease(t *testing.T) {
 
 type fakeAppsRemoteHostBackend struct {
 	*fakeRemoteHostBackend
-	apps []RemoteHostApp
+	apps []kongrpc.RemoteHostApp
 }
 
-func (f *fakeAppsRemoteHostBackend) Apps(context.Context) ([]RemoteHostApp, error) {
-	return append([]RemoteHostApp(nil), f.apps...), nil
+func (f *fakeAppsRemoteHostBackend) Apps(context.Context) ([]kongrpc.RemoteHostApp, error) {
+	return append([]kongrpc.RemoteHostApp(nil), f.apps...), nil
 }
 func (f *fakeAppsRemoteHostBackend) OpenApp(context.Context, string, string) error { return nil }
-func (f *fakeAppsRemoteHostBackend) FocusWindow(context.Context, int, uint32, uint32, bool) (RemoteHostWindowPlacement, error) {
-	return RemoteHostWindowPlacement{}, nil
+func (f *fakeAppsRemoteHostBackend) FocusWindow(context.Context, int, uint32, uint32, bool) (kongrpc.RemoteHostWindowPlacement, error) {
+	return kongrpc.RemoteHostWindowPlacement{}, nil
 }
 func (f *fakeAppsRemoteHostBackend) WindowAction(context.Context, int, uint32, string) error {
 	return nil
@@ -220,10 +221,10 @@ func TestRemoteHostSendInputFastMouseMoveUsesFastPathAndClampsCoords(t *testing.
 	env := newRemoteHostTestEnv(t, true)
 	env.addDevice("dev-fast", "Trackpad", true, true)
 	subj := env.desktop(env.mgr, "dev-fast")
-	res, err := env.mgr.StartCapture(context.Background(), subj, RemoteHostCaptureOptions{
-		Target: RemoteHostTarget{Kind: "display", DisplayID: 1},
-		Mode:   RemoteHostCaptureLive,
-		Codec:  RemoteHostCodecH264,
+	res, err := env.mgr.StartCapture(context.Background(), subj, kongrpc.RemoteHostCaptureOptions{
+		Target: kongrpc.RemoteHostTarget{Kind: "display", DisplayID: 1},
+		Mode:   kongrpc.RemoteHostCaptureLive,
+		Codec:  kongrpc.RemoteHostCodecH264,
 	})
 	if err != nil {
 		t.Fatalf("StartCapture: %v", err)
@@ -237,12 +238,12 @@ func TestRemoteHostSendInputFastMouseMoveUsesFastPathAndClampsCoords(t *testing.
 	if _, _, err := env.mgr.ControlAcquire(context.Background(), subj, res.SessionID); err != nil {
 		t.Fatalf("ControlAcquire: %v", err)
 	}
-	if err := env.mgr.SendInputFastMouseMove(context.Background(), subj, res.SessionID, RemoteHostInputEvent{
+	if err := env.mgr.SendInputFastMouseMove(context.Background(), subj, res.SessionID, kongrpc.RemoteHostInputEvent{
 		Kind: "mouse_move", X: 1.5, Y: -0.25,
 	}); err != nil {
 		t.Fatalf("SendInputFastMouseMove: %v", err)
 	}
-	if err := env.mgr.SendInputFastMouseMove(context.Background(), subj, res.SessionID, RemoteHostInputEvent{
+	if err := env.mgr.SendInputFastMouseMove(context.Background(), subj, res.SessionID, kongrpc.RemoteHostInputEvent{
 		Kind: "key_down", Key: "a",
 	}); err == nil {
 		t.Fatal("expected SendInputFastMouseMove to reject non-mouse_move event")
@@ -264,17 +265,17 @@ func TestRemoteHostAppsStripsIconsWhenIncludeIconsFalse(t *testing.T) {
 	sock := filepath.Join(stateDir, "s.sock")
 	backend := &fakeAppsRemoteHostBackend{
 		fakeRemoteHostBackend: &fakeRemoteHostBackend{},
-		apps: []RemoteHostApp{
+		apps: []kongrpc.RemoteHostApp{
 			{Name: "Notes", BundleID: "com.apple.Notes", Path: "/System/Applications/Notes.app", Running: true, PID: 77, IconPNG: []byte("png-bytes")},
 		},
 	}
-	srv, err := NewServer(Config{
+	srv, err := NewServer(kongrpc.Config{
 		StateDir:        stateDir,
 		SocketPath:      sock,
 		Endpoint:        "unix://" + sock,
 		ServerUI:        true,
 		LocalUIVerifier: fakeLocalUIVerifier{},
-		RemoteHostEnv: &RemoteHostEnvironment{
+		RemoteHostEnv: &kongrpc.RemoteHostEnvironment{
 			Clock:        newFakeClock().Now,
 			ScreenLocked: func() bool { return false },
 			SecureInput:  func() bool { return false },
@@ -290,8 +291,8 @@ func TestRemoteHostAppsStripsIconsWhenIncludeIconsFalse(t *testing.T) {
 	defer srv.Shutdown()
 
 	uid, pid := 501, 4242
-	principal := Principal{
-		Kind: "peer", Admission: AdmissionPeerCredentials, Transport: "unix",
+	principal := kongrpc.Principal{
+		Kind: "peer", Admission: kongrpc.AdmissionPeerCredentials, Transport: "unix",
 		Path: "unix", UID: &uid, PID: &pid,
 	}
 
@@ -299,7 +300,7 @@ func TestRemoteHostAppsStripsIconsWhenIncludeIconsFalse(t *testing.T) {
 	if apiErr != nil {
 		t.Fatalf("remoteHostApps(default): %+v", apiErr)
 	}
-	appsDefault := resDefault.(map[string]any)["apps"].([]RemoteHostApp)
+	appsDefault := resDefault.(map[string]any)["apps"].([]kongrpc.RemoteHostApp)
 	if len(appsDefault) != 1 || len(appsDefault[0].IconPNG) == 0 {
 		t.Fatalf("expected default remoteHostApps to preserve IconPNG, got %+v", appsDefault)
 	}
@@ -308,7 +309,7 @@ func TestRemoteHostAppsStripsIconsWhenIncludeIconsFalse(t *testing.T) {
 	if apiErr != nil {
 		t.Fatalf("remoteHostApps(include_icons=false): %+v", apiErr)
 	}
-	appsNoIcons := resNoIcons.(map[string]any)["apps"].([]RemoteHostApp)
+	appsNoIcons := resNoIcons.(map[string]any)["apps"].([]kongrpc.RemoteHostApp)
 	if len(appsNoIcons) != 1 || len(appsNoIcons[0].IconPNG) != 0 || appsNoIcons[0].BundleID != "com.apple.Notes" {
 		t.Fatalf("expected include_icons=false to strip IconPNG while preserving metadata, got %+v", appsNoIcons)
 	}

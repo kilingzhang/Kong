@@ -7,8 +7,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"kong/internal/agentsvc"
-	"kong/internal/transport/relay"
 	"kong/internal/kongdb"
+	"kong/internal/kongrpc"
+	"kong/internal/transport/relay"
 	"net/http"
 	"net/url"
 	"os"
@@ -196,24 +197,24 @@ func (p *liveActivityPusher) Close() {
 }
 
 func (s *Server) registerLiveActivityMethods() {
-	s.RegisterMethod("liveactivity.register", "Register an iOS device's ActivityKit push tokens for remote Live Activity updates.", false, func(ctx context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
-		var in LiveActivityRegisterInput
+	s.RegisterMethod("liveactivity.register", "Register an iOS device's ActivityKit push tokens for remote Live Activity updates.", false, func(ctx context.Context, _ kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
+		var in kongrpc.LiveActivityRegisterInput
 		if err := json.Unmarshal(payload, &in); err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
 		}
 		if s.transports.liveActivity == nil {
 			return map[string]bool{"ok": true}, nil
 		}
 		if err := s.transports.liveActivity.Register(in); err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
 		}
 		return map[string]bool{"ok": true}, nil
 	})
 
-	s.RegisterMethod("liveactivity.unregister", "Clear an ended Live Activity token or remove a device from APNs push updates.", false, func(ctx context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
-		var in LiveActivityUnregisterInput
+	s.RegisterMethod("liveactivity.unregister", "Clear an ended Live Activity token or remove a device from APNs push updates.", false, func(ctx context.Context, _ kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
+		var in kongrpc.LiveActivityUnregisterInput
 		if err := json.Unmarshal(payload, &in); err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
 		}
 		if s.transports.liveActivity != nil {
 			s.transports.liveActivity.Unregister(in)
@@ -221,9 +222,9 @@ func (s *Server) registerLiveActivityMethods() {
 		return map[string]bool{"ok": true}, nil
 	})
 
-	s.RegisterMethod("liveactivity.status", "Inspect registered Live Activity push devices and APNs relay delivery status.", false, func(ctx context.Context, _ Principal, _ json.RawMessage) (any, *APIError) {
+	s.RegisterMethod("liveactivity.status", "Inspect registered Live Activity push devices and APNs relay delivery status.", false, func(ctx context.Context, _ kongrpc.Principal, _ json.RawMessage) (any, *kongrpc.APIError) {
 		if s.transports.liveActivity == nil {
-			return LiveActivityStatusOutput{}, nil
+			return kongrpc.LiveActivityStatusOutput{}, nil
 		}
 		return s.transports.liveActivity.Status(), nil
 	})
@@ -265,7 +266,7 @@ func normalizeAPNSRelayEndpoint(raw string) string {
 	return u.String()
 }
 
-func (p *liveActivityPusher) Register(in LiveActivityRegisterInput) error {
+func (p *liveActivityPusher) Register(in kongrpc.LiveActivityRegisterInput) error {
 	deviceID := strings.TrimSpace(in.DeviceID)
 	if deviceID == "" || len(deviceID) > 128 {
 		return fmt.Errorf("device_id is required")
@@ -362,7 +363,7 @@ func (p *liveActivityPusher) Register(in LiveActivityRegisterInput) error {
 	return nil
 }
 
-func (p *liveActivityPusher) Unregister(in LiveActivityUnregisterInput) {
+func (p *liveActivityPusher) Unregister(in kongrpc.LiveActivityUnregisterInput) {
 	deviceID := strings.TrimSpace(in.DeviceID)
 	if deviceID == "" {
 		return
@@ -409,13 +410,13 @@ func (p *liveActivityPusher) resolveRelayLocked(rec *liveActivityDeviceRecord) (
 	if rec != nil && rec.RelayURL != "" {
 		return rec.RelayURL, rec.RelayToken
 	}
-	return normalizeAPNSRelayEndpoint(DefaultAPNSRelayURL), ""
+	return normalizeAPNSRelayEndpoint(kongrpc.DefaultAPNSRelayURL), ""
 }
 
-func (p *liveActivityPusher) Status() LiveActivityStatusOutput {
+func (p *liveActivityPusher) Status() kongrpc.LiveActivityStatusOutput {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	out := LiveActivityStatusOutput{
+	out := kongrpc.LiveActivityStatusOutput{
 		RegisteredDevices: len(p.devices),
 		LastPushAtUnix:    p.lastPushAt,
 		LastPushError:     p.lastPushErr,

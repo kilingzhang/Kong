@@ -1,8 +1,10 @@
 //go:build !ios && !android
 
-package agentsvc
+package agentsvc_test
 
 import (
+	"kong/internal/agentsvc"
+	"kong/internal/agentsvc/codex"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -13,8 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dominicnunez/codex-sdk-go/appserver"
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 )
 
 func TestCodexListAndSelectiveImportExternalThreads(t *testing.T) {
@@ -28,13 +28,11 @@ func TestCodexListAndSelectiveImportExternalThreads(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	tr := &mockTransport{}
-	client := protocol.NewClient(tr)
-	proc := appserver.NewProcessFromClient(client)
+	tr := &codexMockTransport{}
 
-	m2BaseTransportHandlers(repoDir, tr, func(ctx context.Context, req protocol.Request) (protocol.Response, bool, error) {
+	m2BaseTransportHandlers(repoDir, tr, func(ctx context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
 		if req.Method != "thread/list" {
-			return protocol.Response{}, false, nil
+			return agentsvc.MockJSONRPCResponse{}, false, nil
 		}
 		var p struct {
 			Archived *bool `json:"archived"`
@@ -45,7 +43,7 @@ func TestCodexListAndSelectiveImportExternalThreads(t *testing.T) {
 			archThread["name"] = "Archived Session"
 			archThread["updatedAt"] = int64(1730000100)
 			b, _ := json.Marshal(map[string]any{"data": []any{archThread}})
-			return protocol.Response{ID: req.ID, Result: b}, true, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, true, nil
 		}
 		thr1 := m2ThreadWire("thr-one", repoDir, []any{})
 		thr1["name"] = "Alpha Thread"
@@ -56,18 +54,19 @@ func TestCodexListAndSelectiveImportExternalThreads(t *testing.T) {
 		other := m2ThreadWire("thr-other", otherDir, []any{})
 		other["name"] = "Unrelated Repo"
 		b, _ := json.Marshal(map[string]any{"data": []any{thr1, thr2, other}})
-		return protocol.Response{ID: req.ID, Result: b}, true, nil
+		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, true, nil
 	})
 
-	svc, err := New(Options{
+	svc, err := agentsvc.New(agentsvc.Options{
 		StateDir: filepath.Join(tmp, "state"),
-		ProcessFactory: func(context.Context) (*appserver.Process, string, error) {
-			return proc, "/opt/homebrew/bin/codex", nil
+		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
+			return tr, "/opt/homebrew/bin/codex", nil
 		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	svc.RegisterDriver(codex.NewDriver(codex.Options{Service: svc}))
 	t.Cleanup(func() { _ = svc.Close() })
 
 	proj, _, err := svc.AddProject("Repo", repoDir)
@@ -104,13 +103,13 @@ func TestCodexListAndSelectiveImportExternalThreads(t *testing.T) {
 	if imported != 1 {
 		t.Fatalf("expected 1 imported thread, got %d", imported)
 	}
-	if !slices.ContainsFunc(snap.Sessions, func(s Session) bool { return s.ActiveNativeThreadID() == "thr-two" }) {
+	if !slices.ContainsFunc(snap.Sessions, func(s agentsvc.Session) bool { return s.ActiveNativeThreadID() == "thr-two" }) {
 		t.Fatalf("expected thr-two in snapshot sessions: %+v", snap.Sessions)
 	}
-	if slices.ContainsFunc(snap.Sessions, func(s Session) bool { return s.ActiveNativeThreadID() == "thr-one" }) {
+	if slices.ContainsFunc(snap.Sessions, func(s agentsvc.Session) bool { return s.ActiveNativeThreadID() == "thr-one" }) {
 		t.Fatalf("unselected thr-one should not be imported: %+v", snap.Sessions)
 	}
-	if slices.ContainsFunc(snap.ArchivedSessions, func(s Session) bool { return s.ActiveNativeThreadID() == "thr-arch" }) {
+	if slices.ContainsFunc(snap.ArchivedSessions, func(s agentsvc.Session) bool { return s.ActiveNativeThreadID() == "thr-arch" }) {
 		t.Fatalf("unselected thr-arch should not be imported: %+v", snap.ArchivedSessions)
 	}
 
@@ -148,14 +147,15 @@ func TestClaudeListAndSelectiveImportExternalThreads(t *testing.T) {
 	writeTranscript(id1, "First Claude task")
 	writeTranscript(id2, "Second Claude task")
 
-	svc, err := New(Options{StateDir: stateDir})
+	svc, err := agentsvc.New(agentsvc.Options{StateDir: stateDir})
 	if err != nil {
 		t.Fatal(err)
 	}
+	svc.RegisterDriver(codex.NewDriver(codex.Options{Service: svc}))
 	t.Cleanup(func() { _ = svc.Close() })
 
 	ctx := context.Background()
-	if _, err := svc.ConfigureClaude(ctx, ClaudeConfig{ConfigDir: claudeCfgDir}); err != nil {
+	if _, err := svc.ConfigureClaude(ctx, agentsvc.ClaudeConfig{ConfigDir: claudeCfgDir}); err != nil {
 		t.Fatalf("ConfigureClaude: %v", err)
 	}
 	proj, _, err := svc.AddProject("Claude Repo", repoDir)
@@ -178,10 +178,10 @@ func TestClaudeListAndSelectiveImportExternalThreads(t *testing.T) {
 	if imported != 1 {
 		t.Fatalf("expected 1 imported Claude session, got %d", imported)
 	}
-	if !slices.ContainsFunc(snap.Sessions, func(s Session) bool { return s.ActiveNativeThreadID() == id1 }) {
+	if !slices.ContainsFunc(snap.Sessions, func(s agentsvc.Session) bool { return s.ActiveNativeThreadID() == id1 }) {
 		t.Fatalf("expected %s to be imported", id1)
 	}
-	if slices.ContainsFunc(snap.Sessions, func(s Session) bool { return s.ActiveNativeThreadID() == id2 }) {
+	if slices.ContainsFunc(snap.Sessions, func(s agentsvc.Session) bool { return s.ActiveNativeThreadID() == id2 }) {
 		t.Fatalf("expected unselected %s not to be imported", id2)
 	}
 
@@ -220,11 +220,12 @@ func TestAntigravityListAndSelectiveImportExternalThreads(t *testing.T) {
 	writeMeta("agy-conv-1", "Antigravity One", "2026-11-19T02:00:00Z")
 	writeMeta("agy-conv-2", "Antigravity Two", "2026-11-19T03:00:00Z")
 
-	svc, err := New(Options{StateDir: stateDir})
+	svc, err := agentsvc.New(agentsvc.Options{StateDir: stateDir})
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc.kongCLI.homeDir = homeDir
+	svc.RegisterDriver(codex.NewDriver(codex.Options{Service: svc}))
+	svc.TestSetKongCLIHomeDir(homeDir)
 	t.Cleanup(func() { _ = svc.Close() })
 
 	proj, _, err := svc.AddProject("Agy Repo", repoDir)
@@ -251,10 +252,10 @@ func TestAntigravityListAndSelectiveImportExternalThreads(t *testing.T) {
 	if imported != 1 {
 		t.Fatalf("expected 1 imported Antigravity session, got %d", imported)
 	}
-	if !slices.ContainsFunc(snap.Sessions, func(s Session) bool { return s.ActiveNativeThreadID() == "agy-conv-1" }) {
+	if !slices.ContainsFunc(snap.Sessions, func(s agentsvc.Session) bool { return s.ActiveNativeThreadID() == "agy-conv-1" }) {
 		t.Fatalf("expected agy-conv-1 to be imported")
 	}
-	if slices.ContainsFunc(snap.Sessions, func(s Session) bool { return strings.TrimSpace(s.ActiveNativeThreadID()) == "agy-conv-2" }) {
+	if slices.ContainsFunc(snap.Sessions, func(s agentsvc.Session) bool { return strings.TrimSpace(s.ActiveNativeThreadID()) == "agy-conv-2" }) {
 		t.Fatalf("expected unselected agy-conv-2 not to be imported")
 	}
 
@@ -271,13 +272,13 @@ func TestAntigravityListAndSelectiveImportExternalThreads(t *testing.T) {
 }
 
 func TestExternalPathMatchingWindowsCaseInsensitive(t *testing.T) {
-	if got := canonicalPathKeyForOS(`C:\Users\dev`, "windows"); got != `c:\users\dev` {
+	if got := agentsvc.TestCanonicalPathKeyForOS(`C:\Users\dev`, "windows"); got != `c:\users\dev` {
 		t.Fatalf("expected lowercase Windows path key, got %q", got)
 	}
-	if !equalCleanPathsForOS(`F:\DeepFace`, `f:\deepface`, "windows") {
+	if !agentsvc.TestEqualCleanPathsForOS(`F:\DeepFace`, `f:\deepface`, "windows") {
 		t.Fatal("expected Windows path comparison to be case-insensitive")
 	}
-	if equalCleanPathsForOS(`/Users/dev/Repo`, `/Users/dev/repo`, "darwin") {
+	if agentsvc.TestEqualCleanPathsForOS(`/Users/dev/Repo`, `/Users/dev/repo`, "darwin") {
 		t.Fatal("expected darwin path comparison to remain case-sensitive")
 	}
 }
@@ -316,13 +317,13 @@ func TestListExternalClaudeTranscriptsHeadTailAndCache(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	sums := ListExternalClaudeTranscripts(claudeCfgDir, repoOne)
+	sums := agentsvc.ListExternalClaudeTranscripts(claudeCfgDir, repoOne)
 	if len(sums) != 1 || sums[0].SessionID != largeID || sums[0].Title != "EOF Title" || sums[0].Model != "claude-sonnet-4-6" {
 		t.Fatalf("expected head+tail scan to extract cwd, model, and EOF customTitle, got %+v", sums)
 	}
 
 	// Second call hits the stat cache cleanly.
-	cachedSums := ListExternalClaudeTranscripts(claudeCfgDir, repoOne)
+	cachedSums := agentsvc.ListExternalClaudeTranscripts(claudeCfgDir, repoOne)
 	if len(cachedSums) != 1 || cachedSums[0].Title != "EOF Title" {
 		t.Fatalf("expected cached summary on second call, got %+v", cachedSums)
 	}
@@ -340,19 +341,20 @@ func TestListExternalClaudeTranscriptsHeadTailAndCache(t *testing.T) {
 	future := time.Now().Add(2 * time.Second)
 	_ = os.Chtimes(largeFile, future, future)
 
-	updatedSums := ListExternalClaudeTranscripts(claudeCfgDir, repoOne)
+	updatedSums := agentsvc.ListExternalClaudeTranscripts(claudeCfgDir, repoOne)
 	if len(updatedSums) != 1 || updatedSums[0].Title != "Renamed EOF Title" {
 		t.Fatalf("expected cache invalidation after append, got %+v", updatedSums)
 	}
 
 	// Multi-project scan (projectID == "") should discover sessions for both tracked projects.
-	svc, err := New(Options{StateDir: stateDir})
+	svc, err := agentsvc.New(agentsvc.Options{StateDir: stateDir})
 	if err != nil {
 		t.Fatal(err)
 	}
+	svc.RegisterDriver(codex.NewDriver(codex.Options{Service: svc}))
 	t.Cleanup(func() { _ = svc.Close() })
 	ctx := context.Background()
-	if _, err := svc.ConfigureClaude(ctx, ClaudeConfig{ConfigDir: claudeCfgDir}); err != nil {
+	if _, err := svc.ConfigureClaude(ctx, agentsvc.ClaudeConfig{ConfigDir: claudeCfgDir}); err != nil {
 		t.Fatalf("ConfigureClaude: %v", err)
 	}
 	if _, _, err := svc.AddProject("RepoOne", repoOne); err != nil {
@@ -389,14 +391,15 @@ func TestClaudeSelectiveReSyncRefreshesExistingSessionInPlace(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	svc, err := New(Options{StateDir: stateDir})
+	svc, err := agentsvc.New(agentsvc.Options{StateDir: stateDir})
 	if err != nil {
 		t.Fatal(err)
 	}
+	svc.RegisterDriver(codex.NewDriver(codex.Options{Service: svc}))
 	t.Cleanup(func() { _ = svc.Close() })
 
 	ctx := context.Background()
-	if _, err := svc.ConfigureClaude(ctx, ClaudeConfig{ConfigDir: claudeCfgDir}); err != nil {
+	if _, err := svc.ConfigureClaude(ctx, agentsvc.ClaudeConfig{ConfigDir: claudeCfgDir}); err != nil {
 		t.Fatalf("ConfigureClaude: %v", err)
 	}
 	proj, _, err := svc.AddProject("Resync Repo", repoDir)

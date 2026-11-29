@@ -3,11 +3,14 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
+	"kong/internal/client/agentchat"
+	"kong/internal/client/voice"
 	"sync"
 	"time"
 )
 
 type agentProviderStatusState struct {
+	catalog                  agentchat.ProviderCatalog
 	daemon                   agentsvc.DaemonStatus
 	daemonLoaded             bool
 	daemonLoading            bool
@@ -43,7 +46,7 @@ type agentSidebarSearchState struct {
 	searchShown               string
 	searchShownQuery          string
 	projectFilterIDs          map[string]bool
-	machineFilterID           string
+	machineFilterIDs          map[string]bool
 	machineFilterPicking      bool
 	projectFilterOpen         bool
 	projectFilterQuery        string
@@ -163,7 +166,7 @@ type agentWorktreeCleanupState struct {
 }
 
 type agentCodexBinUIState struct {
-	binary                agentsvc.CodexBinaryState
+	binary                agentsvc.ProviderBinaryState
 	binaryLoaded          bool
 	binaryLoading         bool
 	binaryReqBusy         bool
@@ -192,10 +195,10 @@ type agentAgyBinUIState struct {
 
 type agentExtCLIBinUIState struct {
 	extMoreExpanded           bool
-	extBinaries               map[string]agentsvc.CodexBinaryState
+	extBinaries               map[string]agentsvc.ProviderBinaryState
 	extBinaryLoaded           map[string]bool
 	extBinaryReqBusy          map[string]bool
-	extBinariesByServer       map[string]map[string]agentsvc.CodexBinaryState
+	extBinariesByServer       map[string]map[string]agentsvc.ProviderBinaryState
 	extBinariesServerLoaded   map[string]bool
 	extBinariesServerLoading  map[string]bool
 	extBinariesServerFailedAt map[string]time.Time
@@ -215,7 +218,7 @@ type agentMediaOverlayState struct {
 	imageEditor           agentImageEditor
 	imageEditorOriginals  map[string]agentsvc.MediaInput
 	videoPreview          agentVideoPreview
-	voiceRecorderFactory  func() agentVoiceRecorder
+	voiceRecorderFactory  func() voice.Recorder
 	voice                 agentVoiceState
 	streamHaptics         mobileStreamHapticsState
 	outbox                mobileOutboxState

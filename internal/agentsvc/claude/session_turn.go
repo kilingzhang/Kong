@@ -4,9 +4,11 @@ package claude
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
+	claudeSDK "github.com/kilingzhang/claude-sdk-go/claude"
+	"github.com/kilingzhang/claude-sdk-go/protocol"
+	"github.com/kilingzhang/claude-sdk-go/settings"
 	"kong/internal/agentsvc"
 	"slices"
 	"strings"
@@ -41,8 +43,7 @@ type claudeSelectionSwitchSpec struct {
 }
 
 // SwitchSelectionInSession applies model, effort, fastMode, ultracode, contextWindow, and alwaysThinking
-// changes live when safe (matching T3 Code canApplyClaudeSelectionLive), or cleanly restarts the warm CLI
-// when required (binary upgrade, pinned custom alias change, clearing effort to default, or permission mismatch).
+// changes live when safe, or cleanly restarts the warm CLI when required.
 func (s *Session) SwitchSelectionInSession(ctx context.Context, model, effort, serviceTier, contextWindow string, alwaysThinking *bool, ultracode bool) error {
 	if ctx == nil {
 		ctx = context.Background()
@@ -54,20 +55,19 @@ func (s *Session) SwitchSelectionInSession(ctx context.Context, model, effort, s
 
 	reqModel := strings.TrimSpace(model)
 	cfg := s.driver.currentConfigForInstance(s.providerInstanceID)
-	parsedExtra := parseClaudeLaunchArgs(cfg.LaunchArgs, s.cwd)
-	routedModel := s.driver.routeModelIDForSession(ctx, s.providerInstanceID, s.cwd, parsedExtra.settingsMap, reqModel)
+	parsedExtra := settings.ParseLaunchArgs(cfg.LaunchArgs, s.cwd)
+	routedModel := s.driver.routeModelIDForSession(ctx, s.providerInstanceID, s.cwd, parsedExtra.SettingsMap, reqModel)
 	reqCW := strings.TrimSpace(contextWindow)
 	wireModel := agentsvc.ApplyClaudeContextWindowSuffix(routedModel, reqCW)
 	reqEffort := strings.TrimSpace(effort)
 	cliEffort, _ := agentsvc.NormalizeClaudeEffortForModel(reqModel, reqEffort)
-	reqTier := strings.TrimSpace(serviceTier)
 	sel := claudeSelectionSwitchSpec{
 		reqModel:       reqModel,
 		routedModel:    routedModel,
 		wireModel:      wireModel,
 		reqEffort:      reqEffort,
 		cliEffort:      cliEffort,
-		reqTier:        reqTier,
+		reqTier:        strings.TrimSpace(serviceTier),
 		reqCW:          reqCW,
 		alwaysThinking: alwaysThinking,
 		ultracode:      ultracode,
@@ -80,17 +80,17 @@ func (s *Session) SwitchSelectionInSession(ctx context.Context, model, effort, s
 	prevEffort := s.effort
 	prevCW := s.procState.startedContextWindow
 	prevOpenedPerm := s.mcp.openedPermissionMode
-	hasBg := s.runningBackgroundTaskCountLocked() > 0
+	hasBg := s.runningBackgroundTaskCountLocked() > 0 || s.hasPendingWakeupLocked(time.Now())
 	activeTurn := s.turn.activeTurnID
 	procEnv := s.procState.procEnv
 	s.mu.Unlock()
 
-	cfgDir := ResolveConfigDir(s.driver.configDirForInstance(s.providerInstanceID), procEnv)
-	bypassAvail := ResolveBypassAvailability(cfgDir, s.cwd, parsedExtra.settingsMap)
-	wantPerm, _ := RuntimeModeToClaudePermissionModeWithPolicy(s.runtimeMode, bypassAvail)
+	cfgDir := settings.ResolveConfigDir(s.driver.configDirForInstance(s.providerInstanceID), procEnv)
+	bypassAvail := settings.ResolveBypassAvailability(cfgDir, s.cwd, parsedExtra.SettingsMap)
+	wantPerm, _ := settings.RuntimeModeToPermissionModeWithPolicy(s.runtimeMode, bypassAvail)
 
-	nextPinnedAlias := PinnedCustomModelAlias(routedModel, cfg.CustomModels)
-	curBinReal := ResolveBinaryRealPath(s.driver.executablePath())
+	nextPinnedAlias := settings.PinnedCustomModelAlias(routedModel, cfg.CustomModels)
+	curBinReal := settings.ResolveBinaryRealPath(s.driver.executablePath())
 	binaryUpgraded := routedModel != "" && routedModel != prevStartedModel && prevBinReal != "" && curBinReal != "" && curBinReal != prevBinReal
 	pinnedChanged := routedModel != "" && nextPinnedAlias != prevPinnedAlias
 	clearingEffort := prevEffort != "" && strings.EqualFold(reqEffort, "default")
@@ -106,7 +106,7 @@ func (s *Session) SwitchSelectionInSession(ctx context.Context, model, effort, s
 		}
 	}
 
-	ctlCtx, cancel := context.WithTimeout(ctx, DefaultControlTimeout)
+	ctlCtx, cancel := context.WithTimeout(ctx, protocol.DefaultControlTimeout)
 	defer cancel()
 
 	if err := s.applyClaudeLiveSelectionControls(ctlCtx, proc, sel); err != nil {
@@ -178,12 +178,9 @@ func (s *Session) restartClaudeSessionForSelection(ctx context.Context, sel clau
 	return nil
 }
 
-func (s *Session) applyClaudeLiveSelectionControls(ctlCtx context.Context, proc *liveClaudeProcess, sel claudeSelectionSwitchSpec) error {
+func (s *Session) applyClaudeLiveSelectionControls(ctlCtx context.Context, proc *claudeSDK.Session, sel claudeSelectionSwitchSpec) error {
 	if sel.wireModel != "" {
-		if _, err := proc.sendControlRequest(ctlCtx, map[string]any{
-			"subtype": ControlSubtypeSetModel,
-			"model":   sel.wireModel,
-		}); err != nil {
+		if err := proc.SetModel(ctlCtx, sel.wireModel); err != nil {
 			s.invalidateStartedModel()
 			return fmt.Errorf("claude set_model failed: %w", err)
 		}
@@ -205,7 +202,6 @@ func (s *Session) applyClaudeLiveSelectionControls(ctlCtx context.Context, proc 
 			flagSettings["fastMode"] = false
 		}
 	}
-	// Keep ultracode orthogonal to fastMode (matching T3 Code ClaudeModelCatalog withUltracodeToggle).
 	if sel.ultracode {
 		flagSettings["ultracode"] = true
 	} else if curUltracode {
@@ -215,10 +211,7 @@ func (s *Session) applyClaudeLiveSelectionControls(ctlCtx context.Context, proc 
 		flagSettings["alwaysThinkingEnabled"] = *sel.alwaysThinking
 	}
 	if len(flagSettings) > 0 {
-		if _, err := proc.sendControlRequest(ctlCtx, map[string]any{
-			"subtype":  ControlSubtypeApplyFlagSettings,
-			"settings": flagSettings,
-		}); err != nil {
+		if err := proc.ApplyFlagSettings(ctlCtx, flagSettings); err != nil {
 			s.invalidateStartedModel()
 			return fmt.Errorf("claude apply_flag_settings failed: %w", err)
 		}
@@ -226,52 +219,23 @@ func (s *Session) applyClaudeLiveSelectionControls(ctlCtx context.Context, proc 
 	return nil
 }
 
-func (s *Session) verifyClaudeSettingsReadback(ctlCtx context.Context, proc *liveClaudeProcess, sel claudeSelectionSwitchSpec) error {
+func (s *Session) verifyClaudeSettingsReadback(ctlCtx context.Context, proc *claudeSDK.Session, sel claudeSelectionSwitchSpec) error {
 	if sel.reqModel == "" && sel.cliEffort == "" {
 		return nil
 	}
-	rawReadback, err := proc.sendControlRequest(ctlCtx, map[string]any{
-		"subtype": ControlSubtypeGetSettings,
-	})
-	if err != nil {
-		if !isUnsupportedControlSubtypeErr(err) {
-			s.invalidateStartedModel()
-			return fmt.Errorf("claude get_settings readback failed: %w", err)
-		}
+	err := proc.VerifySettingsReadback(ctlCtx, []string{sel.reqModel, sel.routedModel, sel.wireModel}, sel.cliEffort)
+	if err == nil {
 		return nil
 	}
-	if len(rawReadback) == 0 {
-		return nil
+	s.invalidateStartedModel()
+	var mismatchErr *protocol.SettingsReadbackMismatchError
+	if errors.As(err, &mismatchErr) {
+		return err
 	}
-	var rb settingsReadback
-	if json.Unmarshal(rawReadback, &rb) != nil {
-		return nil
-	}
-	if sel.reqModel != "" && strings.TrimSpace(rb.Effective.Model) != "" &&
-		!strings.EqualFold(strings.TrimSpace(rb.Effective.Model), sel.reqModel) &&
-		!strings.EqualFold(strings.TrimSpace(rb.Effective.Model), sel.routedModel) &&
-		!strings.EqualFold(strings.TrimSpace(rb.Effective.Model), sel.wireModel) {
-		s.invalidateStartedModel()
-		return &SettingsReadbackMismatchError{
-			Field:    "model",
-			Expected: sel.reqModel,
-			Actual:   strings.TrimSpace(rb.Effective.Model),
-		}
-	}
-	if sel.cliEffort != "" && strings.TrimSpace(rb.Effective.EffortLevel) != "" &&
-		!strings.EqualFold(strings.TrimSpace(rb.Effective.EffortLevel), sel.cliEffort) {
-		s.invalidateStartedModel()
-		return &SettingsReadbackMismatchError{
-			Field:    "effortLevel",
-			Expected: sel.cliEffort,
-			Actual:   strings.TrimSpace(rb.Effective.EffortLevel),
-		}
-	}
-	return nil
+	return fmt.Errorf("claude get_settings readback failed: %w", err)
 }
 
-// AttachMCP sends a `set_mcp_servers` control frame with `Authorization: Bearer <token>` and
-// 65m tool timeout over stdin to the warm Claude process.
+// AttachMCP sends a `set_mcp_servers` control frame with `Authorization: Bearer <token>` over stdin.
 func (s *Session) AttachMCP(ctx context.Context, endpointURL, bearerToken string) error {
 	if ctx == nil {
 		ctx = context.Background()
@@ -295,14 +259,11 @@ func (s *Session) AttachMCP(ctx context.Context, endpointURL, bearerToken string
 	return s.sendMCPServersControl(ctx, proc, ep, tok)
 }
 
-// StartTurn writes a user prompt frame to the warm persistent Claude CLI process (transparently
-// relaunching with `--resume <nativeSessionId>` if previously closed on 30m idle timeout) and
-// streams events asynchronously until the `result` frame completes the turn.
+// StartTurn writes a user prompt frame to the warm persistent Claude CLI process and streams events asynchronously.
 func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnRequest) (string, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-
 	s.recycleStaleClaudeProcBeforeTurn(req.AllowedTools, req.DisallowedTools)
 
 	proc, err := s.ensureWarmProcess(ctx)
@@ -331,8 +292,6 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 
 	drainDetachedTaskTails(tails)
 
-	// Inject prompt-level effort token (e.g. `ultrathink`) using effective session model/effort,
-	// never prepending onto slash commands (which would break `/compact`, `/review`, `/goal`, etc.).
 	if wantModel != "" {
 		effModel = wantModel
 	}
@@ -350,29 +309,18 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	})
 	s.maybeAnnounceAutoFallback(turnID)
 
-	if proc.pipes.PID > 0 {
-		sharedDescendantTracker.MarkWorking(proc.pipes.PID)
+	if proc.PID() > 0 {
+		sharedDescendantTracker.MarkWorking(proc.PID())
 	}
 
 	skillTargets := s.resolveSkillTargets(ctx)
-	userMsg := map[string]any{
-		"type": "user",
-		"uuid": promptUUID,
-		"message": map[string]any{
-			"role":    "user",
-			"content": buildClaudeUserContentWithBudget(req, skillTargets, budget, promptUUID),
-		},
-	}
-	if nativeID != "" {
-		userMsg["session_id"] = nativeID
-	}
-
-	if err := proc.writeJSONLine(userMsg); err != nil {
+	content := buildClaudeUserContentWithBudget(req, skillTargets, budget, promptUUID)
+	if err := proc.SendUserMessage(promptUUID, nativeID, "", content); err != nil {
 		if budget != nil {
 			budget.Refund(promptUUID)
 		}
-		if proc.pipes.PID > 0 {
-			sharedDescendantTracker.MarkSettled(proc.pipes.PID)
+		if proc.PID() > 0 {
+			sharedDescendantTracker.MarkSettled(proc.PID())
 		}
 		s.mu.Lock()
 		done := s.turn.activeTurnDone
@@ -394,13 +342,10 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 }
 
 func (s *Session) recycleStaleClaudeProcBeforeTurn(allowedTools, disallowedTools []string) {
-	// Match T3 Code #38528: before reusing a warm process, check if an external `claude --resume`
-	// terminal session appended unseen messages to the `.jsonl` transcript. Skip if resuming at a
-	// specific message anchor or if scheduled wakeups / background work are active.
 	s.mu.Lock()
 	hasLiveProc := s.proc != nil && s.proc.Alive()
 	existingNativeID := s.nativeThreadID
-	hasBgWork := s.runningBackgroundTaskCountLocked() > 0 || len(s.tasks.scheduledWakeups) > 0
+	hasBgWork := s.runningBackgroundTaskCountLocked() > 0 || len(s.tasks.scheduledWakeups) > 0 || s.hasPendingWakeupLocked(time.Now())
 	hasResumeAnchor := s.resumeAtTurnID != ""
 	var emittedCopy map[string]struct{}
 	if hasLiveProc && existingNativeID != "" && !hasBgWork && !hasResumeAnchor && len(s.stream.emittedMessageUUIDs) > 0 {
@@ -419,7 +364,7 @@ func (s *Session) recycleStaleClaudeProcBeforeTurn(allowedTools, disallowedTools
 	s.mu.Unlock()
 
 	if len(emittedCopy) > 0 {
-		cfgDir := ResolveConfigDir(s.driver.configDirForInstance(s.providerInstanceID), procEnvCopy)
+		cfgDir := settings.ResolveConfigDir(s.driver.configDirForInstance(s.providerInstanceID), procEnvCopy)
 		if agentsvc.TranscriptHasUnseenMessages(cfgDir, existingNativeID, emittedCopy) {
 			s.mu.Lock()
 			if s.proc != nil && s.turn.activeTurnID == "" && s.runningBackgroundTaskCountLocked() == 0 {
@@ -439,7 +384,7 @@ func (s *Session) recycleStaleClaudeProcBeforeTurn(allowedTools, disallowedTools
 		if s.driver.pluginDirs != nil {
 			wantPluginDirs = s.driver.pluginDirs(s.cwd)
 		}
-		var staleProc *liveClaudeProcess
+		var staleProc *claudeSDK.Session
 		s.mu.Lock()
 		if s.proc != nil && s.turn.activeTurnID == "" && s.runningBackgroundTaskCountLocked() == 0 &&
 			(s.procState.recycleForExtensionChange || !slices.Equal(s.procState.startedPluginDirs, wantPluginDirs)) {
@@ -457,8 +402,7 @@ func (s *Session) recycleStaleClaudeProcBeforeTurn(allowedTools, disallowedTools
 	}
 }
 
-func (s *Session) applyClaudeTurnSelectionAndPerm(ctx context.Context, proc *liveClaudeProcess, req agentsvc.ProviderTurnRequest, wantModel, wantEffort string) (*liveClaudeProcess, string, string, error) {
-	// Apply per-turn model/effort/fastMode/ultracode/contextWindow/alwaysThinking hot-switch if requested.
+func (s *Session) applyClaudeTurnSelectionAndPerm(ctx context.Context, proc *claudeSDK.Session, req agentsvc.ProviderTurnRequest, wantModel, wantEffort string) (*claudeSDK.Session, string, string, error) {
 	s.mu.Lock()
 	curModel := s.model
 	curEffort := s.effort
@@ -487,7 +431,6 @@ func (s *Session) applyClaudeTurnSelectionAndPerm(ctx context.Context, proc *liv
 		}
 	}
 
-	// Read active/opened permission modes AFTER SwitchSelectionInSession (which may have restarted the process).
 	s.mu.Lock()
 	activePerm := s.mcp.activePermissionMode
 	openedPerm := s.mcp.openedPermissionMode
@@ -495,18 +438,11 @@ func (s *Session) applyClaudeTurnSelectionAndPerm(ctx context.Context, proc *liv
 	effEffort := s.effort
 	s.mu.Unlock()
 
-	// Restore permission mode if a previous denied ExitPlanMode left Claude in plan mode.
 	if activePerm == "plan" && openedPerm != "" && openedPerm != "plan" {
-		ctlCtx, cancel := context.WithTimeout(ctx, DefaultControlTimeout)
-		_, permErr := proc.sendControlRequest(ctlCtx, map[string]any{
-			"subtype": ControlSubtypeSetPermissionMode,
-			"mode":    openedPerm,
-		})
+		ctlCtx, cancel := context.WithTimeout(ctx, protocol.DefaultControlTimeout)
+		permErr := proc.SetPermissionMode(ctlCtx, openedPerm)
 		if permErr != nil && openedPerm == "bypassPermissions" {
-			_, permErr = proc.sendControlRequest(ctlCtx, map[string]any{
-				"subtype": ControlSubtypeSetPermissionMode,
-				"mode":    "default",
-			})
+			permErr = proc.SetPermissionMode(ctlCtx, "default")
 			if permErr == nil {
 				openedPerm = "default"
 			}
@@ -522,28 +458,30 @@ func (s *Session) applyClaudeTurnSelectionAndPerm(ctx context.Context, proc *liv
 	return proc, effModel, effEffort, nil
 }
 
-func (s *Session) resetClaudeTurnStateLocked(reqTurnIDHint string) (turnID, nativeID, promptUUID string, tails []*activeTaskTail, budget *AttachmentBudget) {
+func (s *Session) resetClaudeTurnStateLocked(reqTurnIDHint string) (turnID, nativeID, promptUUID string, tails []*activeTaskTail, budget *protocol.AttachmentBudget) {
 	s.stopIdleTimerLocked()
 	s.stopRetryBudgetTimerLocked()
 	s.stopUnansweredTimerLocked()
+	s.clearPendingWakeupLocked()
 	tails = s.detachAllTaskTailsLocked()
 	turnID = strings.TrimSpace(reqTurnIDHint)
 	if turnID == "" {
 		turnID = agentsvc.NewProviderTurnID("claude-turn")
 	}
 	nativeID = s.nativeThreadID
-	promptUUID = GenerateUUIDv4()
+	promptUUID = protocol.GenerateUUIDv4()
 	s.turn.activeTurnID = turnID
 	s.turn.lastTurnID = ""
 	s.turn.activeTurnDone = make(chan struct{})
 	s.turn.activePromptUUID = promptUUID
+	s.turn.turnPromptUUIDs = map[string]struct{}{promptUUID: {}}
 	s.turn.promptStartedSeen = false
 	s.turn.steersClosed = false
 	s.turn.userInterrupted = false
 	s.turn.wasSteered = false
 	s.turn.heldResult = nil
 	s.usage.steeredSegmentUsage = claudeTurnUsageAccum{}
-	s.usage.steeredLedgerUsage = LedgerDeltaUsage{}
+	s.usage.steeredLedgerUsage = protocol.LedgerDeltaUsage{}
 	s.usage.steeredLedgerValid = true
 	s.usage.steeredFallbackText = ""
 	s.stream.emittedAssistantText = false
@@ -555,6 +493,9 @@ func (s *Session) resetClaudeTurnStateLocked(reqTurnIDHint string) (turnID, nati
 	s.stream.lastThinkingCount = 0
 	s.stream.lastThinkingText = ""
 	s.stream.lastThinkingPromoted = false
+	s.stream.streamThinkingCount = 0
+	s.stream.deferredThinkingText = ""
+	s.stream.streamPromotedThinking = ""
 	s.stream.seenAssistantUUIDs = make(map[string]struct{})
 	s.stream.streamBlocks = make(map[int]*claudeStreamBlockState)
 	s.stream.streamedThinking = false
@@ -587,7 +528,6 @@ func injectClaudePromptEffort(prompt *string, model, effort string) {
 		return
 	}
 	trimmed := strings.TrimSpace(*prompt)
-	// Never prepend prompt-level effort tokens onto slash commands (`/compact`, `/review`, `/goal`, etc.).
 	if strings.HasPrefix(trimmed, "/") {
 		return
 	}
@@ -597,9 +537,8 @@ func injectClaudePromptEffort(prompt *string, model, effort string) {
 	*prompt = promptEff + "\n\n" + *prompt
 }
 
-// SteerTurn injects an active steering user message with priority="next" into the warm
-// bidirectional stream-json process if a turn is running, moving foreground subagents to
-// the background first (matching T3 Code ClaudeAdapterV2.steerTurn), or delegates to StartTurn when idle.
+// SteerTurn injects an active steering user message with priority="next" into the warm process
+// if a turn is running, moving foreground subagents to background first, or delegates to StartTurn.
 func (s *Session) SteerTurn(ctx context.Context, req agentsvc.ProviderTurnRequest) (string, bool, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -617,7 +556,6 @@ func (s *Session) SteerTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	fgSubagents := make([]string, 0, len(s.tasks.inFlightSubagents))
 	seenToolUse := make(map[string]bool)
 	for taskID, toolUseID := range s.tasks.inFlightSubagents {
-		// Only background genuinely foreground subagents (not already in activeBgTasks).
 		if toolUseID != "" && !seenToolUse[toolUseID] {
 			if _, alreadyBg := s.tasks.activeBgTasks[taskID]; !alreadyBg {
 				seenToolUse[toolUseID] = true
@@ -632,7 +570,6 @@ func (s *Session) SteerTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 		return turnID, false, err
 	}
 
-	// Move foreground subagents to background (5s cap) so the steer reaches Claude immediately.
 	if len(fgSubagents) > 0 {
 		bgCtx, bgCancel := context.WithTimeout(ctx, 5*time.Second)
 		var wg sync.WaitGroup
@@ -640,17 +577,13 @@ func (s *Session) SteerTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 			wg.Add(1)
 			go func(tid string) {
 				defer wg.Done()
-				_, _ = proc.sendControlRequest(bgCtx, map[string]any{
-					"subtype":     ControlSubtypeBackgroundTasks,
-					"tool_use_id": tid,
-				})
+				_ = proc.BackgroundTasks(bgCtx, tid)
 			}(toolUseID)
 		}
 		wg.Wait()
 		bgCancel()
 	}
 
-	// Apply live model/effort/fastMode/ultracode selection on steer if changed.
 	wantModel := strings.TrimSpace(req.Model)
 	wantEffort := strings.TrimSpace(req.Effort)
 	wantTier := strings.TrimSpace(req.ServiceTier)
@@ -666,20 +599,13 @@ func (s *Session) SteerTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 		_ = s.SwitchSelectionInSession(ctx, wantModel, wantEffort, wantTier, wantCW, req.AlwaysThinking, wantUC)
 	}
 
-	effModel := curModel
-	if wantModel != "" {
-		effModel = wantModel
-	}
-	effEffort := curEffort
-	if wantEffort != "" {
-		effEffort = wantEffort
-	}
+	effModel := firstNonEmptyString(wantModel, curModel)
+	effEffort := firstNonEmptyString(wantEffort, curEffort)
 	injectClaudePromptEffort(&req.Prompt, effModel, effEffort)
 
 	skillTargets := s.resolveSkillTargets(ctx)
-	steerUUID := GenerateUUIDv4()
+	steerUUID := protocol.GenerateUUIDv4()
 
-	// Re-check turn state and register pending steer atomically under s.mu (preventing steersClosed race).
 	s.mu.Lock()
 	if s.turn.steersClosed || s.turn.activeTurnID != activeTurn || s.proc != proc || !proc.Alive() {
 		s.mu.Unlock()
@@ -688,26 +614,18 @@ func (s *Session) SteerTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	}
 	budget := s.usage.attachmentBudget
 	s.turn.wasSteered = true
+	if s.turn.turnPromptUUIDs == nil {
+		s.turn.turnPromptUUIDs = make(map[string]struct{})
+	}
+	s.turn.turnPromptUUIDs[steerUUID] = struct{}{}
 	s.turn.pendingSteers = append(s.turn.pendingSteers, pendingClaudeSteer{uuid: steerUUID, req: req})
 	s.mu.Unlock()
 
-	userMsg := map[string]any{
-		"type":     "user",
-		"uuid":     steerUUID,
-		"priority": "next",
-		"message": map[string]any{
-			"role":    "user",
-			"content": buildClaudeUserContentWithBudget(req, skillTargets, budget, steerUUID),
-		},
-	}
-	if nativeID != "" {
-		userMsg["session_id"] = nativeID
-	}
-	if err := proc.writeJSONLine(userMsg); err != nil {
+	content := buildClaudeUserContentWithBudget(req, skillTargets, budget, steerUUID)
+	if err := proc.SendUserMessage(steerUUID, nativeID, "next", content); err != nil {
 		if budget != nil {
 			budget.Refund(steerUUID)
 		}
-		// Remove failed steer WITHOUT calling acknowledgeSteerUUIDs (which would re-commit the refunded budget!).
 		s.removePendingSteerLockedOrUnlock(steerUUID)
 		return "", false, err
 	}
@@ -717,6 +635,7 @@ func (s *Session) SteerTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 func (s *Session) removePendingSteerLockedOrUnlock(steerUUID string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	delete(s.turn.turnPromptUUIDs, steerUUID)
 	kept := s.turn.pendingSteers[:0]
 	for _, st := range s.turn.pendingSteers {
 		if st.uuid != steerUUID {
@@ -726,25 +645,15 @@ func (s *Session) removePendingSteerLockedOrUnlock(steerUUID string) {
 	s.turn.pendingSteers = kept
 }
 
-func (s *Session) resolveSkillTargets(ctx context.Context) map[string]SkillTarget {
-	if strings.TrimSpace(s.cwd) == "" {
+func (s *Session) resolveSkillTargets(ctx context.Context) map[string]protocol.SkillTarget {
+	if strings.TrimSpace(s.cwd) == "" || s.driver == nil {
 		return nil
 	}
-	var (
-		skills []agentsvc.SkillMeta
-		err    error
-	)
-	if s.driver.skillCatalogInst != nil {
-		skills, err = s.driver.skillCatalogInst(ctx, s.providerInstanceID, s.cwd)
-	} else if s.driver.skillCatalog != nil {
-		skills, err = s.driver.skillCatalog(ctx, s.cwd)
-	} else {
-		return nil
-	}
+	skills, err := s.driver.ListSkillsForInstance(ctx, s.providerInstanceID, s.cwd)
 	if err != nil || len(skills) == 0 {
 		return nil
 	}
-	out := make(map[string]SkillTarget, len(skills)*2)
+	out := make(map[string]protocol.SkillTarget, len(skills)*2)
 	byExt := make(map[string][]agentsvc.SkillMeta)
 	var extOrder []string
 	for _, sk := range skills {
@@ -772,7 +681,7 @@ func (s *Session) resolveSkillTargets(ctx context.Context) map[string]SkillTarge
 				cmdName = "agents-skills:" + name
 			}
 		}
-		target := SkillTarget{
+		target := protocol.SkillTarget{
 			Path:               strings.TrimSpace(sk.Path),
 			UserInvocationOnly: sk.UserInvocationOnly,
 			CommandName:        cmdName,

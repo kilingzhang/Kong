@@ -8,12 +8,14 @@ import (
 	"errors"
 	"slices"
 	"strings"
+
+	"kong/internal/agentproto"
 )
 
 // CapabilitiesProvider is optionally implemented by a ProviderDriver to advertise its
 // runtime capabilities without hardcoding engine names in core session orchestration.
 type CapabilitiesProvider interface {
-	Capabilities() ProviderCapabilities
+	Capabilities() agentproto.ProviderCapabilities
 }
 
 // SessionTurnPrepHook is optionally implemented by a ProviderDriver to perform per-turn
@@ -34,14 +36,14 @@ type StatusProvider interface {
 // BinaryManagerProvider is optionally implemented by a ProviderDriver that manages
 // installing, updating, configuring, and removing its CLI runtime binary.
 type BinaryManagerProvider interface {
-	BinaryStatus(ctx context.Context) (CodexBinaryState, error)
-	ConfigureBinary(ctx context.Context, cfg CodexBinaryConfig) (CodexBinaryState, error)
-	CheckBinaryUpdates(ctx context.Context) (CodexBinaryState, error)
-	AutoCheckBinary(ctx context.Context, force bool) (CodexBinaryState, error)
-	StartBinaryInstall(ctx context.Context, opts CodexInstallOptions) (CodexBinaryState, error)
-	StartBinaryUpdate(ctx context.Context) (CodexBinaryState, error)
-	CancelBinaryOp(ctx context.Context, operationID string) (CodexBinaryState, error)
-	UninstallBinary(ctx context.Context) (CodexBinaryState, error)
+	BinaryStatus(ctx context.Context) (ProviderBinaryState, error)
+	ConfigureBinary(ctx context.Context, cfg ProviderBinaryConfig) (ProviderBinaryState, error)
+	CheckBinaryUpdates(ctx context.Context) (ProviderBinaryState, error)
+	AutoCheckBinary(ctx context.Context, force bool) (ProviderBinaryState, error)
+	StartBinaryInstall(ctx context.Context, opts ProviderInstallOptions) (ProviderBinaryState, error)
+	StartBinaryUpdate(ctx context.Context) (ProviderBinaryState, error)
+	CancelBinaryOp(ctx context.Context, operationID string) (ProviderBinaryState, error)
+	UninstallBinary(ctx context.Context) (ProviderBinaryState, error)
 }
 
 // AuthProvider is optionally implemented by a ProviderDriver with interactive login/logout flows.
@@ -129,9 +131,8 @@ type InstanceManagerProvider interface {
 }
 
 // SessionMCPController is optionally implemented by a ProviderDriver that exposes per-session
-// MCP server status, reconnect, and OAuth flows.
+// MCP reconnect and OAuth flows.
 type SessionMCPController interface {
-	MCPServerStatus(ctx context.Context, sessionID string) ([]ClaudeMCPServerStatus, error)
 	ReconnectMCPServer(ctx context.Context, sessionID, serverName string) error
 	AuthenticateMCPServer(ctx context.Context, sessionID, serverName string) (string, error)
 	SubmitMCPOAuthCallback(ctx context.Context, sessionID, serverName, callbackURL string) error
@@ -141,12 +142,6 @@ type SessionMCPController interface {
 // cancelling individual background tasks spawned inside a session.
 type BackgroundTaskController interface {
 	StopTask(ctx context.Context, sessionID, taskID string) error
-}
-
-// PermissionRuleInspector is optionally implemented by a ProviderDriver that reports
-// effective session permission rules.
-type PermissionRuleInspector interface {
-	PermissionRules(ctx context.Context, sessionID string) ([]ClaudePermissionRule, error)
 }
 
 // TextGeneratorProvider is optionally implemented by a ProviderDriver supporting one-shot
@@ -169,22 +164,20 @@ type RuntimeModeLimitsProvider interface {
 
 // CapabilitiesForDriver returns the declared ProviderCapabilities for drv, falling back to
 // safe minimal defaults when drv does not implement CapabilitiesProvider.
-func CapabilitiesForDriver(drv ProviderDriver) ProviderCapabilities {
+func CapabilitiesForDriver(drv ProviderDriver) agentproto.ProviderCapabilities {
 	if drv == nil {
-		return ProviderCapabilities{}
+		return agentproto.ProviderCapabilities{}
 	}
 	if cp, ok := drv.(CapabilitiesProvider); ok {
 		return cp.Capabilities()
 	}
-	if strings.EqualFold(strings.TrimSpace(drv.Name()), DriverClaude) {
-		return ProviderCapabilities{
-			SupportsNonDestructiveSteer:  true,
-			SupportsInSessionModelSwitch: true,
-			SupportsDynamicMCP:           true,
-			SupportsManualCompact:        true,
-		}
+	if strings.EqualFold(strings.TrimSpace(drv.Name()), DriverCodex) {
+		return agentproto.DefaultCapabilitiesForEngine(EngineCodex)
 	}
-	return ProviderCapabilities{}
+	if strings.EqualFold(strings.TrimSpace(drv.Name()), DriverClaude) {
+		return agentproto.DefaultCapabilitiesForEngine(EngineClaude)
+	}
+	return agentproto.ProviderCapabilities{}
 }
 
 // DriverForEngine resolves the registered ProviderDriver handling the logical engine slug.
@@ -246,6 +239,12 @@ func (s *Service) ProviderStatus(ctx context.Context, driver string, opts Provid
 			return sp.Status(ctx, opts)
 		}
 	}
+	if eng == EngineCodex {
+		if opts.Cached {
+			return BuildCodexProviderStatusSnapshot(s.CachedStatus(ctx)), nil
+		}
+		return BuildCodexProviderStatusSnapshot(s.Status(ctx)), nil
+	}
 	return s.externalProviderStatus(ctx, eng, false)
 }
 
@@ -256,6 +255,9 @@ func (s *Service) ProviderRefreshStatus(ctx context.Context, driver string, opts
 		if sp, ok := drv.(StatusProvider); ok {
 			return sp.RefreshStatus(ctx, opts)
 		}
+	}
+	if eng == EngineCodex {
+		return BuildCodexProviderStatusSnapshot(s.Status(ctx)), nil
 	}
 	return s.externalProviderStatus(ctx, eng, true)
 }
@@ -306,6 +308,12 @@ func (s *Service) ProviderModels(ctx context.Context, driver, instanceID string,
 		if models, err := drv.ListModels(ctx, instanceID); err == nil {
 			return models, nil
 		}
+	}
+	if eng == EngineCodex {
+		if refresh {
+			return s.Status(ctx).Models, nil
+		}
+		return s.CachedStatus(ctx).Models, nil
 	}
 	return s.ExternalEngineModels(ctx, eng, refresh)
 }
@@ -373,10 +381,10 @@ func (s *Service) ProviderRuntimeModeLimits(ctx context.Context, driver, instanc
 }
 
 // ProviderBinaryList returns binary statuses for all supported managed/external CLI runtimes.
-func (s *Service) ProviderBinaryList(ctx context.Context) map[string]CodexBinaryState {
+func (s *Service) ProviderBinaryList(ctx context.Context) map[string]ProviderBinaryState {
 	out := s.ExternalCLIRuntimesStatus(ctx)
 	if out == nil {
-		out = make(map[string]CodexBinaryState)
+		out = make(map[string]ProviderBinaryState)
 	}
 	for _, eng := range []string{EngineCodex, EngineAntigravity} {
 		if st, err := s.ProviderBinaryStatus(ctx, eng); err == nil {
@@ -387,18 +395,21 @@ func (s *Service) ProviderBinaryList(ctx context.Context) map[string]CodexBinary
 }
 
 // ProviderBinaryStatus returns the binary state for driver.
-func (s *Service) ProviderBinaryStatus(ctx context.Context, driver string) (CodexBinaryState, error) {
+func (s *Service) ProviderBinaryStatus(ctx context.Context, driver string) (ProviderBinaryState, error) {
 	eng := NormalizeEngine(driver)
 	if drv, ok := s.DriverForEngine(eng); ok {
 		if bm, ok := drv.(BinaryManagerProvider); ok {
 			return bm.BinaryStatus(ctx)
 		}
 	}
+	if eng == EngineCodex {
+		return s.ManagedProviderBinaryStatus(ctx), nil
+	}
 	return s.ExternalCLIBinaryStatus(ctx, eng)
 }
 
 // ProviderBinaryConfigure updates binary configuration for driver (or "*" for shared external CLI policy).
-func (s *Service) ProviderBinaryConfigure(ctx context.Context, driver string, cfg CodexBinaryConfig, sharedPolicy string, sharedHours float64) (any, error) {
+func (s *Service) ProviderBinaryConfigure(ctx context.Context, driver string, cfg ProviderBinaryConfig, sharedPolicy string, sharedHours float64) (any, error) {
 	trimmed := strings.TrimSpace(driver)
 	if trimmed == "" || trimmed == "*" {
 		pol := sharedPolicy
@@ -417,16 +428,22 @@ func (s *Service) ProviderBinaryConfigure(ctx context.Context, driver string, cf
 			return bm.ConfigureBinary(ctx, cfg)
 		}
 	}
+	if eng == EngineCodex {
+		return s.ConfigureManagedProviderBinary(ctx, cfg)
+	}
 	return s.ConfigureExternalCLIBinary(ctx, eng, cfg)
 }
 
 // ProviderBinaryCheckUpdates checks for binary updates for driver.
-func (s *Service) ProviderBinaryCheckUpdates(ctx context.Context, driver string) (CodexBinaryState, error) {
+func (s *Service) ProviderBinaryCheckUpdates(ctx context.Context, driver string) (ProviderBinaryState, error) {
 	eng := NormalizeEngine(driver)
 	if drv, ok := s.DriverForEngine(eng); ok {
 		if bm, ok := drv.(BinaryManagerProvider); ok {
 			return bm.CheckBinaryUpdates(ctx)
 		}
+	}
+	if eng == EngineCodex {
+		return s.CheckManagedProviderBinaryUpdates(ctx)
 	}
 	return s.CheckExternalCLIBinaryUpdates(ctx, eng)
 }
@@ -437,7 +454,7 @@ func (s *Service) ProviderBinaryAutoCheck(ctx context.Context, driver string, fo
 	if trimmed == "" || trimmed == "*" {
 		out := s.MaybeAutoCheckExternalCLIBinaries(ctx, force)
 		if out == nil {
-			out = make(map[string]CodexBinaryState)
+			out = make(map[string]ProviderBinaryState)
 		}
 		for _, eng := range []string{EngineCodex, EngineAntigravity} {
 			if drv, ok := s.DriverForEngine(eng); ok {
@@ -445,6 +462,12 @@ func (s *Service) ProviderBinaryAutoCheck(ctx context.Context, driver string, fo
 					if st, err := bm.AutoCheckBinary(ctx, force); err == nil {
 						out[eng] = st
 					}
+					continue
+				}
+			}
+			if eng == EngineCodex {
+				if st, err := s.MaybeAutoCheckManagedProviderBinary(ctx, force); err == nil {
+					out[eng] = st
 				}
 			}
 		}
@@ -456,6 +479,9 @@ func (s *Service) ProviderBinaryAutoCheck(ctx context.Context, driver string, fo
 			return bm.AutoCheckBinary(ctx, force)
 		}
 	}
+	if eng == EngineCodex {
+		return s.MaybeAutoCheckManagedProviderBinary(ctx, force)
+	}
 	m := s.MaybeAutoCheckExternalCLIBinaries(ctx, force)
 	if st, ok := m[eng]; ok {
 		return st, nil
@@ -464,45 +490,57 @@ func (s *Service) ProviderBinaryAutoCheck(ctx context.Context, driver string, fo
 }
 
 // ProviderBinaryInstall starts installing the CLI binary for driver.
-func (s *Service) ProviderBinaryInstall(ctx context.Context, driver string, opts CodexInstallOptions) (CodexBinaryState, error) {
+func (s *Service) ProviderBinaryInstall(ctx context.Context, driver string, opts ProviderInstallOptions) (ProviderBinaryState, error) {
 	eng := NormalizeEngine(driver)
 	if drv, ok := s.DriverForEngine(eng); ok {
 		if bm, ok := drv.(BinaryManagerProvider); ok {
 			return bm.StartBinaryInstall(ctx, opts)
 		}
 	}
+	if eng == EngineCodex {
+		return s.StartManagedProviderBinaryInstall(ctx, opts)
+	}
 	return s.StartExternalCLIBinaryInstall(ctx, eng)
 }
 
 // ProviderBinaryUpdate starts updating the CLI binary for driver.
-func (s *Service) ProviderBinaryUpdate(ctx context.Context, driver string) (CodexBinaryState, error) {
+func (s *Service) ProviderBinaryUpdate(ctx context.Context, driver string) (ProviderBinaryState, error) {
 	eng := NormalizeEngine(driver)
 	if drv, ok := s.DriverForEngine(eng); ok {
 		if bm, ok := drv.(BinaryManagerProvider); ok {
 			return bm.StartBinaryUpdate(ctx)
 		}
 	}
+	if eng == EngineCodex {
+		return s.StartManagedProviderBinaryUpdate(ctx)
+	}
 	return s.StartExternalCLIBinaryUpdate(ctx, eng)
 }
 
 // ProviderBinaryCancel cancels an in-flight binary install/update operation for driver.
-func (s *Service) ProviderBinaryCancel(ctx context.Context, driver, operationID string) (CodexBinaryState, error) {
+func (s *Service) ProviderBinaryCancel(ctx context.Context, driver, operationID string) (ProviderBinaryState, error) {
 	eng := NormalizeEngine(driver)
 	if drv, ok := s.DriverForEngine(eng); ok {
 		if bm, ok := drv.(BinaryManagerProvider); ok {
 			return bm.CancelBinaryOp(ctx, operationID)
 		}
 	}
+	if eng == EngineCodex {
+		return s.CancelManagedProviderBinaryInstall(ctx, operationID)
+	}
 	return s.CancelExternalCLIBinaryOp(ctx, eng, operationID)
 }
 
 // ProviderBinaryUninstall uninstalls the CLI binary for driver.
-func (s *Service) ProviderBinaryUninstall(ctx context.Context, driver string) (CodexBinaryState, error) {
+func (s *Service) ProviderBinaryUninstall(ctx context.Context, driver string) (ProviderBinaryState, error) {
 	eng := NormalizeEngine(driver)
 	if drv, ok := s.DriverForEngine(eng); ok {
 		if bm, ok := drv.(BinaryManagerProvider); ok {
 			return bm.UninstallBinary(ctx)
 		}
+	}
+	if eng == EngineCodex {
+		return s.UninstallManagedProviderBinary(ctx)
 	}
 	return s.UninstallCLIRuntime(ctx, eng)
 }
@@ -637,19 +675,6 @@ func (s *Service) ProviderInstancesSelect(ctx context.Context, driver, id string
 	return im.SelectInstance(ctx, id)
 }
 
-// ProviderMCPStatus returns session-scoped MCP server statuses.
-func (s *Service) ProviderMCPStatus(ctx context.Context, driver, sessionID string) ([]ClaudeMCPServerStatus, error) {
-	drv, ok := s.driverForSessionOrName(driver, sessionID)
-	if !ok {
-		return nil, ErrUnsupportedCapability
-	}
-	mc, ok := drv.(SessionMCPController)
-	if !ok {
-		return nil, ErrUnsupportedCapability
-	}
-	return mc.MCPServerStatus(ctx, sessionID)
-}
-
 // ProviderMCPReconnect reconnects a session-scoped MCP server.
 func (s *Service) ProviderMCPReconnect(ctx context.Context, driver, sessionID, serverName string) error {
 	drv, ok := s.driverForSessionOrName(driver, sessionID)
@@ -700,35 +725,6 @@ func (s *Service) ProviderTaskStop(ctx context.Context, driver, sessionID, taskI
 		return ErrUnsupportedCapability
 	}
 	return tc.StopTask(ctx, sessionID, taskID)
-}
-
-// ProviderPermissionsList returns effective permission rules for a session.
-func (s *Service) ProviderPermissionsList(ctx context.Context, driver, sessionID string) ([]ClaudePermissionRule, error) {
-	drv, ok := s.driverForSessionOrName(driver, sessionID)
-	if !ok {
-		return nil, ErrUnsupportedCapability
-	}
-	pi, ok := drv.(PermissionRuleInspector)
-	if !ok {
-		return nil, ErrUnsupportedCapability
-	}
-	return pi.PermissionRules(ctx, sessionID)
-}
-
-// ProviderTextGenerate runs stateless one-shot text generation through a capable driver.
-func (s *Service) ProviderTextGenerate(ctx context.Context, driver string, req ProviderTextGenRequest) (ProviderTextGenResult, error) {
-	if strings.TrimSpace(driver) == "" {
-		driver = EngineClaude
-	}
-	drv, ok := s.DriverForEngine(driver)
-	if !ok {
-		return ProviderTextGenResult{}, ErrUnsupportedCapability
-	}
-	tg, ok := drv.(TextGeneratorProvider)
-	if !ok {
-		return ProviderTextGenResult{}, ErrUnsupportedCapability
-	}
-	return tg.GenerateText(ctx, req)
 }
 
 func (s *Service) driverForSessionOrName(driver, sessionID string) (ProviderDriver, bool) {

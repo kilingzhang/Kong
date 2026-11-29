@@ -71,7 +71,7 @@ func buildMockAntigravityTarGz(t *testing.T, exeName string, body []byte, extraE
 	return raw, hex.EncodeToString(sum[:])
 }
 
-func waitForAgyPhase(t *testing.T, svc *Service, wantPhases ...string) CodexBinaryState {
+func waitForAgyPhase(t *testing.T, svc *Service, wantPhases ...string) ProviderBinaryState {
 	t.Helper()
 	deadline := time.Now().Add(8 * time.Second)
 	for time.Now().Before(deadline) {
@@ -84,7 +84,7 @@ func waitForAgyPhase(t *testing.T, svc *Service, wantPhases ...string) CodexBina
 		time.Sleep(15 * time.Millisecond)
 	}
 	t.Fatalf("timed out waiting for phase in %v, last=%+v", wantPhases, svc.AntigravityBinaryStatus(context.Background()))
-	return CodexBinaryState{}
+	return ProviderBinaryState{}
 }
 
 func TestParseOfficialAntigravityManifestValidation(t *testing.T) {
@@ -344,7 +344,7 @@ func TestAntigravityManagedLifecyclePrunesOldVersionsAndHonorsLeases(t *testing.
 	}
 
 	// 1. Install managed 1.5.10.
-	if _, err := svc.StartAntigravityBinaryInstall(context.Background(), CodexInstallOptions{}); err != nil {
+	if _, err := svc.StartAntigravityBinaryInstall(context.Background(), ProviderInstallOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	st10 := waitForAgyPhase(t, svc, BinaryPhaseSucceeded, BinaryPhaseFailed)
@@ -475,7 +475,7 @@ exit 1
 	}
 
 	// Install 1.5.10 first, then bump feed to 1.5.11: scheduled "check" must detect 1.5.11 without overwriting 1.5.10.
-	if _, err := svc.StartAntigravityBinaryInstall(context.Background(), CodexInstallOptions{}); err != nil {
+	if _, err := svc.StartAntigravityBinaryInstall(context.Background(), ProviderInstallOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	installDeadline := time.Now().Add(8 * time.Second)
@@ -514,7 +514,7 @@ exit 1
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.ConfigureAntigravityBinary(context.Background(), CodexBinaryConfig{
+	if _, err := svc.ConfigureAntigravityBinary(context.Background(), ProviderBinaryConfig{
 		Mode:               BinaryModeAuto,
 		Channel:            BinaryChannelStable,
 		UpdatePolicy:       BinaryUpdatePolicyAuto,
@@ -542,7 +542,7 @@ exit 1
 	}
 
 	// Switch to "manual" -> timer stops, bumping feed to 1.5.12 triggers 0 manifest hits.
-	if _, err := svc.ConfigureAntigravityBinary(context.Background(), CodexBinaryConfig{
+	if _, err := svc.ConfigureAntigravityBinary(context.Background(), ProviderBinaryConfig{
 		Mode:               BinaryModeAuto,
 		Channel:            BinaryChannelStable,
 		UpdatePolicy:       BinaryUpdatePolicyManual,

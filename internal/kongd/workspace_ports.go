@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"kong/internal/kongrpc"
 	"os"
 	"os/exec"
 	"path"
@@ -19,28 +20,28 @@ import (
 )
 
 func (s *Server) registerWorkspacePortMethods() {
-	s.RegisterMethod("workspace.ports.list", "Inspect listening TCP ports whose working directory belongs to a workspace root (on demand).", false, func(ctx context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
+	s.RegisterMethod("workspace.ports.list", "Inspect listening TCP ports whose working directory belongs to a workspace root (on demand).", false, func(ctx context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
 		if !canManageDevice(p) {
-			return nil, NewAPIError(ErrCodeRefused, 403, "Listing workspace ports requires an authenticated owner or paired device.")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "Listing workspace ports requires an authenticated owner or paired device.")
 		}
-		var in WorkspacePortsListInput
+		var in kongrpc.WorkspacePortsListInput
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.RootPath) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "root_path is required")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "root_path is required")
 		}
 		ports := discoverWorkspaceListeningPorts(ctx, filepath.Clean(strings.TrimSpace(in.RootPath)))
 		if ports == nil {
-			ports = []WorkspacePortEntry{}
+			ports = []kongrpc.WorkspacePortEntry{}
 		}
-		return WorkspacePortsListOutput{Ports: ports}, nil
+		return kongrpc.WorkspacePortsListOutput{Ports: ports}, nil
 	})
 
-	s.RegisterMethod("workspace.ports.stop", "Gracefully terminate a listening dev-server PID verified to belong to root_path.", true, func(ctx context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
+	s.RegisterMethod("workspace.ports.stop", "Gracefully terminate a listening dev-server PID verified to belong to root_path.", true, func(ctx context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
 		if !canManageDevice(p) {
-			return nil, NewAPIError(ErrCodeRefused, 403, "Stopping workspace processes requires an authenticated owner or paired device.")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "Stopping workspace processes requires an authenticated owner or paired device.")
 		}
-		var in WorkspacePortStopInput
+		var in kongrpc.WorkspacePortStopInput
 		if err := json.Unmarshal(payload, &in); err != nil || in.PID <= 1 || strings.TrimSpace(in.RootPath) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "pid and root_path are required")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "pid and root_path are required")
 		}
 		// Verify PID actually belongs to root_path before signaling.
 		ports := discoverWorkspaceListeningPorts(ctx, filepath.Clean(strings.TrimSpace(in.RootPath)))
@@ -52,11 +53,11 @@ func (s *Server) registerWorkspacePortMethods() {
 			}
 		}
 		if !owned {
-			return nil, NewAPIError(ErrCodeNotFound, 404, "pid is not a listening process inside root_path")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeNotFound, 404, "pid is not a listening process inside root_path")
 		}
 		proc, err := os.FindProcess(in.PID)
 		if err != nil || proc == nil {
-			return nil, NewAPIError(ErrCodeNotFound, 404, "process not found")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeNotFound, 404, "process not found")
 		}
 		if runtime.GOOS == "windows" {
 			_ = proc.Kill()
@@ -67,7 +68,7 @@ func (s *Server) registerWorkspacePortMethods() {
 	})
 }
 
-func discoverWorkspaceListeningPorts(parentCtx context.Context, workspaceRoot string) []WorkspacePortEntry {
+func discoverWorkspaceListeningPorts(parentCtx context.Context, workspaceRoot string) []kongrpc.WorkspacePortEntry {
 	if runtime.GOOS == "windows" || workspaceRoot == "" {
 		return nil
 	}
@@ -83,7 +84,7 @@ func discoverWorkspaceListeningPorts(parentCtx context.Context, workspaceRoot st
 }
 
 // discoverLsofListeningPorts uses two single batched lsof passes (zero loops).
-func discoverLsofListeningPorts(parentCtx context.Context, workspaceRoot string) []WorkspacePortEntry {
+func discoverLsofListeningPorts(parentCtx context.Context, workspaceRoot string) []kongrpc.WorkspacePortEntry {
 	lsofBin, err := exec.LookPath("lsof")
 	if err != nil {
 		return nil
@@ -169,13 +170,13 @@ func discoverLsofListeningPorts(parentCtx context.Context, workspaceRoot string)
 	}
 
 	seenPorts := make(map[int]bool)
-	var entries []WorkspacePortEntry
+	var entries []kongrpc.WorkspacePortEntry
 	for _, l := range listeners {
 		if !inWorkspace[l.pid] || seenPorts[l.port] {
 			continue
 		}
 		seenPorts[l.port] = true
-		entries = append(entries, WorkspacePortEntry{
+		entries = append(entries, kongrpc.WorkspacePortEntry{
 			PID:     l.pid,
 			Port:    l.port,
 			Command: path.Base(l.comm),
@@ -187,7 +188,7 @@ func discoverLsofListeningPorts(parentCtx context.Context, workspaceRoot string)
 
 // discoverLinuxProcListeningPorts reads /proc/net/tcp{,6} and /proc/<pid>/cwd
 // directly with zero external subprocess spawns on Linux hosts.
-func discoverLinuxProcListeningPorts(workspaceRoot string) []WorkspacePortEntry {
+func discoverLinuxProcListeningPorts(workspaceRoot string) []kongrpc.WorkspacePortEntry {
 	inodesToPort := make(map[string]int)
 	for _, procNet := range []string{"/proc/net/tcp", "/proc/net/tcp6"} {
 		raw, err := os.ReadFile(procNet)
@@ -224,7 +225,7 @@ func discoverLinuxProcListeningPorts(workspaceRoot string) []WorkspacePortEntry 
 	}
 	selfPID := os.Getpid()
 	seenPorts := make(map[int]bool)
-	var out []WorkspacePortEntry
+	var out []kongrpc.WorkspacePortEntry
 	for _, ent := range procEntries {
 		if !ent.IsDir() {
 			continue
@@ -258,7 +259,7 @@ func discoverLinuxProcListeningPorts(workspaceRoot string) []WorkspacePortEntry 
 			inode := strings.TrimSuffix(strings.TrimPrefix(target, "socket:["), "]")
 			if port, ok := inodesToPort[inode]; ok && !seenPorts[port] {
 				seenPorts[port] = true
-				out = append(out, WorkspacePortEntry{PID: pid, Port: port, Command: comm})
+				out = append(out, kongrpc.WorkspacePortEntry{PID: pid, Port: port, Command: comm})
 			}
 		}
 	}

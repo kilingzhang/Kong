@@ -31,6 +31,7 @@ import (
 
 	"kong/internal/agentsvc"
 	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"kong/internal/testpreview"
 )
 
@@ -183,7 +184,7 @@ func maybeSaveUISnapshot(t *testing.T, tt interface{ Image() *image.RGBA }, name
 	}
 }
 
-func startIsolatedTestKongd(t *testing.T) (srv *kongd.Server, cli *kongd.Client, stateDir string, cleanup func()) {
+func startIsolatedTestKongd(t *testing.T) (srv *kongd.Server, cli *kongrpc.Client, stateDir string, cleanup func()) {
 	t.Helper()
 	// Plugin fixtures execute JavaScript. Expose Node alone, even when the
 	// developer installed agent CLIs alongside it in the same bin directory.
@@ -214,7 +215,7 @@ func startIsolatedTestKongd(t *testing.T) (srv *kongd.Server, cli *kongd.Client,
 		t.Fatal(err)
 	}
 
-	srv, err = kongd.NewServer(kongd.Config{
+	srv, err = kongd.NewServer(kongrpc.Config{
 		StateDir:       stateDir,
 		DisableMCPHTTP: true,
 	}, nil)
@@ -231,8 +232,8 @@ func startIsolatedTestKongd(t *testing.T) (srv *kongd.Server, cli *kongd.Client,
 
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		c, cErr := kongd.ConnectControl(ctx, kongd.ClientOptions{
-			Config: kongd.Config{StateDir: stateDir},
+		c, cErr := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
+			Config: kongrpc.Config{StateDir: stateDir},
 		})
 		if cErr == nil {
 			cli = c
@@ -281,7 +282,7 @@ func TestIsolatedKongdDoesNotProbeHostClaude(t *testing.T) {
 	_, cli, _, cleanup := startIsolatedTestKongd(t)
 	defer cleanup()
 
-	var status agentsvc.CodexBinaryState
+	var status agentsvc.ProviderBinaryState
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if _, err := cli.Call(ctx, "provider.binary.status", map[string]string{"driver": agentsvc.EngineClaude}, &status); err != nil {
@@ -307,8 +308,8 @@ func TestExtViewBridgeDualOriginIsolationAndWebSocket(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	var instOut kongd.PluginInstallOutput
-	if _, err := cli.Call(ctx, "plugin.install", kongd.PluginInstallInput{
+	var instOut kongrpc.PluginInstallOutput
+	if _, err := cli.Call(ctx, "plugin.install", kongrpc.PluginInstallInput{
 		ID:          "artideck",
 		Source:      "artideck",
 		AutoGrant:   true,
@@ -379,8 +380,8 @@ func TestExtViewBridgeDualOriginIsolationAndWebSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var ticketOut kongd.PluginIssueViewTicketOutput
-	if _, err := cli.Call(ctx, "plugin.view_ticket", kongd.PluginIssueViewTicketInput{
+	var ticketOut kongrpc.PluginIssueViewTicketOutput
+	if _, err := cli.Call(ctx, "plugin.view_ticket", kongrpc.PluginIssueViewTicketInput{
 		PluginID:    "artideck",
 		ProjectRoot: projRoot,
 		RouteKind:   "hub",
@@ -392,12 +393,12 @@ func TestExtViewBridgeDualOriginIsolationAndWebSocket(t *testing.T) {
 	var bridge extViewBridge
 	defer bridge.ClosePlugin("")
 
-	resolveClient := func(_ string) *kongd.Client { return cli }
-	hubURLStr, err := bridge.ensureOriginURL(resolveClient, localServerID, kongd.PluginIssueViewTicketInput{PluginID: "artideck", ProjectRoot: projRoot, RouteKind: "hub", Subpath: "document/arch-spec"}, ticketOut)
+	resolveClient := func(_ string) *kongrpc.Client { return cli }
+	hubURLStr, err := bridge.ensureOriginURL(resolveClient, localServerID, kongrpc.PluginIssueViewTicketInput{PluginID: "artideck", ProjectRoot: projRoot, RouteKind: "hub", Subpath: "document/arch-spec"}, ticketOut)
 	if err != nil {
 		t.Fatalf("ensureOriginURL(hub): %v", err)
 	}
-	boardURLStr, err := bridge.ensureOriginURL(resolveClient, localServerID, kongd.PluginIssueViewTicketInput{PluginID: "artideck", ProjectRoot: projRoot, RouteKind: "board", Subpath: "canvas-1"}, ticketOut)
+	boardURLStr, err := bridge.ensureOriginURL(resolveClient, localServerID, kongrpc.PluginIssueViewTicketInput{PluginID: "artideck", ProjectRoot: projRoot, RouteKind: "board", Subpath: "canvas-1"}, ticketOut)
 	if err != nil {
 		t.Fatalf("ensureOriginURL(board): %v", err)
 	}
@@ -659,8 +660,8 @@ func TestArtideckSettingsShowRuntimeAndUpdateStatus(t *testing.T) {
 	a.settings.navigateSubpage("plugin_artideck")
 	setStatus := func(state, detail string) {
 		t.Helper()
-		ext := kongd.ExtensionStatusInfo{
-			Record: kongd.ExtensionRecord{
+		ext := kongrpc.ExtensionStatusInfo{
+			Record: kongrpc.ExtensionRecord{
 				ID:             "artideck",
 				CurrentVersion: "1.102.9+artifacts.2.4.0",
 				Enabled:        true,
@@ -670,7 +671,7 @@ func TestArtideckSettingsShowRuntimeAndUpdateStatus(t *testing.T) {
 			UpdateState:    state,
 			UpdateError:    detail,
 		}
-		a.applyExtensionsSnapshot([]kongd.ExtensionStatusInfo{ext}, nil)
+		a.applyExtensionsSnapshot([]kongrpc.ExtensionStatusInfo{ext}, nil)
 		tt.Frame()
 	}
 	mustHave := func(want ...string) {
@@ -723,27 +724,27 @@ func TestArtideckSettingsShowRuntimeAndUpdateStatus(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	ext, _ := a.installedExtensionByID("artideck")
 	ext.Record.Enabled = false
-	a.applyExtensionsSnapshot([]kongd.ExtensionStatusInfo{ext}, nil)
+	a.applyExtensionsSnapshot([]kongrpc.ExtensionStatusInfo{ext}, nil)
 	tt.Frame()
 	mustHave("Enable Artideck to check for updates")
 
 	setStatus("current", "")
 	a.server.client = cli
-	called := make(chan kongd.PluginCheckUpdateInput, 2)
+	called := make(chan kongrpc.PluginCheckUpdateInput, 2)
 	completed := make(chan func(), 2)
 	a.subsystems.extUI.dispatchMain = func(fn func()) { completed <- fn }
 	updated, _ := a.installedExtensionByID("artideck")
 	updated.UpdateState = "updated"
-	srv.RegisterMethod("plugin.check_update", "Check for an update", true, func(_ context.Context, _ kongd.Principal, payload json.RawMessage) (any, *kongd.APIError) {
-		var in kongd.PluginCheckUpdateInput
+	srv.RegisterMethod("plugin.check_update", "Check for an update", true, func(_ context.Context, _ kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
+		var in kongrpc.PluginCheckUpdateInput
 		if err := json.Unmarshal(payload, &in); err != nil {
-			return nil, kongd.NewAPIError(kongd.ErrCodeBadRequest, http.StatusBadRequest, err.Error())
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, http.StatusBadRequest, err.Error())
 		}
 		called <- in
 		return updated, nil
 	})
-	srv.RegisterMethod("plugin.catalog", "Read extension status", false, func(context.Context, kongd.Principal, json.RawMessage) (any, *kongd.APIError) {
-		return kongd.PluginCatalogOutput{Extensions: []kongd.ExtensionStatusInfo{updated}}, nil
+	srv.RegisterMethod("plugin.catalog", "Read extension status", false, func(context.Context, kongrpc.Principal, json.RawMessage) (any, *kongrpc.APIError) {
+		return kongrpc.PluginCatalogOutput{Extensions: []kongrpc.ExtensionStatusInfo{updated}}, nil
 	})
 	click(t, tt, "Check for Updates")
 	mustHave("Checking for updates…")
@@ -787,14 +788,14 @@ func TestArtideckSettingsShowRuntimeAndUpdateStatus(t *testing.T) {
 
 	// When an update changes Artideck's runtime version while a preview tab is open,
 	// applyExtensionsSnapshot must automatically reload the preview with a fresh ticket.
-	reloadedTickets := make(chan kongd.PluginIssueViewTicketInput, 1)
-	srv.RegisterMethod("plugin.view_ticket", "Issue refreshed ticket", false, func(_ context.Context, _ kongd.Principal, payload json.RawMessage) (any, *kongd.APIError) {
-		var in kongd.PluginIssueViewTicketInput
+	reloadedTickets := make(chan kongrpc.PluginIssueViewTicketInput, 1)
+	srv.RegisterMethod("plugin.view_ticket", "Issue refreshed ticket", false, func(_ context.Context, _ kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
+		var in kongrpc.PluginIssueViewTicketInput
 		if err := json.Unmarshal(payload, &in); err != nil {
-			return nil, kongd.NewAPIError(kongd.ErrCodeBadRequest, http.StatusBadRequest, err.Error())
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, http.StatusBadRequest, err.Error())
 		}
 		reloadedTickets <- in
-		return kongd.PluginIssueViewTicketOutput{Ticket: "fresh-ticket", ProjectRoot: in.ProjectRoot}, nil
+		return kongrpc.PluginIssueViewTicketOutput{Ticket: "fresh-ticket", ProjectRoot: in.ProjectRoot}, nil
 	})
 	preview := &extensionArtifactPreview{
 		serverID: localServerID,
@@ -805,19 +806,19 @@ func TestArtideckSettingsShowRuntimeAndUpdateStatus(t *testing.T) {
 			Kind:             rpKindBrowser,
 			Title:            "Artideck",
 			BrowserURL:       "http://127.0.0.1:41234/",
-			SidebarAction:    &kongd.ExtensionSidebarAction{ID: "home", Label: "Artideck", RouteKind: "hub"},
+			SidebarAction:    &kongrpc.ExtensionSidebarAction{ID: "home", Label: "Artideck", RouteKind: "hub"},
 			ExtensionPreview: preview,
 		},
 	}
 	upgraded := updated
-	upgraded.Manifest = &kongd.ExtensionManifest{
-		UI: &kongd.ExtensionUISpec{
-			SidebarActions: []kongd.ExtensionSidebarAction{{ID: "home", Label: "Artideck", RouteKind: "hub"}},
+	upgraded.Manifest = &kongrpc.ExtensionManifest{
+		UI: &kongrpc.ExtensionUISpec{
+			SidebarActions: []kongrpc.ExtensionSidebarAction{{ID: "home", Label: "Artideck", RouteKind: "hub"}},
 		},
 	}
 	upgraded.Record.CurrentVersion = "1.102.9+artifacts.2.5.0"
 	upgraded.RuntimeVersion = "2.5.0"
-	a.applyExtensionsSnapshot([]kongd.ExtensionStatusInfo{upgraded}, nil)
+	a.applyExtensionsSnapshot([]kongrpc.ExtensionStatusInfo{upgraded}, nil)
 	select {
 	case req := <-reloadedTickets:
 		if req.PluginID != "artideck" || req.SidebarActionID != "home" {
@@ -975,7 +976,7 @@ func TestAgentExtensionTimelineCardsAndRightPanelPreview(t *testing.T) {
 			}
 		}
 	}
-	a.applyExtensionsSnapshot(nil, kongd.BuiltInExtensionCatalog())
+	a.applyExtensionsSnapshot(nil, kongrpc.BuiltInExtensionCatalog())
 	for _, rp := range a.paneMaps.rightPanels {
 		for _, s := range rp.surfaces {
 			if strings.Contains(s.RelPath, "ext:artideck") {
@@ -992,7 +993,7 @@ func TestArtideckPreviewReopensExistingTab(t *testing.T) {
 	defer cleanup()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if _, err := cli.Call(ctx, "plugin.install", kongd.PluginInstallInput{ID: "artideck", AutoGrant: true, SkipPrewarm: true}, nil); err != nil {
+	if _, err := cli.Call(ctx, "plugin.install", kongrpc.PluginInstallInput{ID: "artideck", AutoGrant: true, SkipPrewarm: true}, nil); err != nil {
 		t.Fatal(err)
 	}
 	a := newApp()
@@ -1042,7 +1043,7 @@ func TestArtideckPreviewReopensExistingTab(t *testing.T) {
 func TestArtideckLegacyMarkdownOpensOnOwningServer(t *testing.T) {
 	srv, cli, _, cleanup := startIsolatedTestKongd(t)
 	defer cleanup()
-	requests := make(chan kongd.PluginIssueViewTicketInput, 4)
+	requests := make(chan kongrpc.PluginIssueViewTicketInput, 4)
 	var rejectTicket atomic.Bool
 	projectRoot := t.TempDir()
 	var projectResult struct{ Project agentsvc.Project }
@@ -1057,16 +1058,16 @@ func TestArtideckLegacyMarkdownOpensOnOwningServer(t *testing.T) {
 	}, &sessionResult); err != nil {
 		t.Fatal(err)
 	}
-	srv.RegisterMethod("plugin.view_ticket", "Test artifact preview", false, func(_ context.Context, _ kongd.Principal, raw json.RawMessage) (any, *kongd.APIError) {
-		var in kongd.PluginIssueViewTicketInput
+	srv.RegisterMethod("plugin.view_ticket", "Test artifact preview", false, func(_ context.Context, _ kongrpc.Principal, raw json.RawMessage) (any, *kongrpc.APIError) {
+		var in kongrpc.PluginIssueViewTicketInput
 		if err := json.Unmarshal(raw, &in); err != nil {
-			return nil, kongd.NewAPIError(kongd.ErrCodeBadRequest, http.StatusBadRequest, err.Error())
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, http.StatusBadRequest, err.Error())
 		}
 		requests <- in
 		if rejectTicket.Load() {
-			return nil, kongd.NewAPIError(kongd.ErrCodeClientUnavailable, http.StatusServiceUnavailable, "Test ticket temporarily unavailable")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeClientUnavailable, http.StatusServiceUnavailable, "Test ticket temporarily unavailable")
 		}
-		return kongd.PluginIssueViewTicketOutput{Ticket: "preview-ticket", ProjectRoot: projectRoot}, nil
+		return kongrpc.PluginIssueViewTicketOutput{Ticket: "preview-ticket", ProjectRoot: projectRoot}, nil
 	})
 
 	for _, desktop := range []bool{false, true} {
@@ -1169,7 +1170,7 @@ func TestArtideckLegacyMarkdownOpensOnOwningServer(t *testing.T) {
 			if tab.BrowserErr != "" || !strings.HasPrefix(tab.BrowserDraft, "the loaded page") {
 				t.Fatalf("retry navigated the live page again: %+v", tab)
 			}
-			a.applyExtensionsSnapshot(nil, kongd.BuiltInExtensionCatalog())
+			a.applyExtensionsSnapshot(nil, kongrpc.BuiltInExtensionCatalog())
 			if !page.hosted() {
 				t.Fatal("local extension snapshot closed the remote preview")
 			}
@@ -1205,12 +1206,12 @@ func TestExtensionsChangedInvalidatesClientSkillsCache(t *testing.T) {
 	a.agent.statCaches.skillsLoading[remoteProjID] = true
 
 	// Local extensions_changed clears only local project skill caches and bumps local generation.
-	snapBytes, err := json.Marshal(kongd.PluginCatalogOutput{
-		Extensions: []kongd.ExtensionStatusInfo{{
-			Record: kongd.ExtensionRecord{
+	snapBytes, err := json.Marshal(kongrpc.PluginCatalogOutput{
+		Extensions: []kongrpc.ExtensionStatusInfo{{
+			Record: kongrpc.ExtensionRecord{
 				ID:       "artideck",
 				Enabled:  true,
-				State:    kongd.ExtStateActive,
+				State:    kongrpc.ExtStateActive,
 				Settings: map[string]string{"skills_profile": "artifacts_only"},
 			},
 		}},
@@ -1258,33 +1259,33 @@ func TestWorkflowModeSwitchAppliesImmediatelyInUIAndInvalidatesSkills(t *testing
 		{Name: "artifacts", Enabled: true},
 		{Name: "brainstorming", Enabled: true},
 	}
-	ext := kongd.ExtensionStatusInfo{
-		Record: kongd.ExtensionRecord{
+	ext := kongrpc.ExtensionStatusInfo{
+		Record: kongrpc.ExtensionRecord{
 			ID:             "artideck",
 			CurrentVersion: "1.105.3-kong.1",
 			Enabled:        true,
-			State:          kongd.ExtStateActive,
+			State:          kongrpc.ExtStateActive,
 			Source:         "official_catalog",
 			Settings:       map[string]string{"skills_profile": "full_workflow"},
 		},
 		RuntimeVersion: "1.105.4",
 	}
-	a.applyExtensionsSnapshot([]kongd.ExtensionStatusInfo{ext}, nil)
+	a.applyExtensionsSnapshot([]kongrpc.ExtensionStatusInfo{ext}, nil)
 
-	configured := make(chan kongd.PluginConfigureInput, 2)
+	configured := make(chan kongrpc.PluginConfigureInput, 2)
 	completed := make(chan func(), 2)
 	a.subsystems.extUI.dispatchMain = func(fn func()) { completed <- fn }
-	srv.RegisterMethod("plugin.configure", "Configure plugin", true, func(_ context.Context, _ kongd.Principal, payload json.RawMessage) (any, *kongd.APIError) {
-		var in kongd.PluginConfigureInput
+	srv.RegisterMethod("plugin.configure", "Configure plugin", true, func(_ context.Context, _ kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
+		var in kongrpc.PluginConfigureInput
 		if err := json.Unmarshal(payload, &in); err != nil {
-			return nil, kongd.NewAPIError(kongd.ErrCodeBadRequest, http.StatusBadRequest, err.Error())
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, http.StatusBadRequest, err.Error())
 		}
 		configured <- in
 		ext.Record.Settings["skills_profile"] = in.Settings["skills_profile"]
 		return ext, nil
 	})
-	srv.RegisterMethod("plugin.catalog", "Read extension catalog", false, func(context.Context, kongd.Principal, json.RawMessage) (any, *kongd.APIError) {
-		return kongd.PluginCatalogOutput{Extensions: []kongd.ExtensionStatusInfo{ext}}, nil
+	srv.RegisterMethod("plugin.catalog", "Read extension catalog", false, func(context.Context, kongrpc.Principal, json.RawMessage) (any, *kongrpc.APIError) {
+		return kongrpc.PluginCatalogOutput{Extensions: []kongrpc.ExtensionStatusInfo{ext}}, nil
 	})
 
 	a.configureTargetExtensionSetting("artideck", "skills_profile", "artifacts_only")

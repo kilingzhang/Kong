@@ -103,7 +103,7 @@ func (s *Service) forkACPSession(ctx context.Context, sess Session, proj Project
 	title := strings.TrimSpace(opts.Title)
 	titleAuto := title == ""
 	if titleAuto {
-		title = forkPlaceholderTitle(sess.Title)
+		title = ForkPlaceholderTitle(sess.Title)
 	}
 
 	srcHist := s.loadLocalHistory(localHistoryNamespaceACP, sess.ID)
@@ -224,22 +224,27 @@ func (s *Service) tryNativeACPFork(ctx context.Context, sess Session, proj Proje
 }
 
 func (s *Service) rollbackACPSession(ctx context.Context, sess Session, numTurns uint32) (HydrateResult, error) {
-	if numTurns == 0 {
-		numTurns = 1
-	}
-	hist := s.loadLocalHistory(localHistoryNamespaceACP, sess.ID)
-	if len(hist.Turns) == 0 {
-		return s.hydrateLocalSession(ctx, sess, localHistoryNamespaceACP)
-	}
-	keep := len(hist.Turns) - int(numTurns)
-	if keep < 0 {
-		keep = 0
-	}
-	return s.applyACPRewind(ctx, sess, hist, keep)
+	return s.rollbackLocalHistorySession(ctx, sess, localHistoryNamespaceACP, numTurns)
 }
 
 func (s *Service) revertACPSession(ctx context.Context, sess Session, beforeTurnID string) (HydrateResult, error) {
-	hist := s.loadLocalHistory(localHistoryNamespaceACP, sess.ID)
+	return s.revertLocalHistorySession(ctx, sess, localHistoryNamespaceACP, "ACP", beforeTurnID)
+}
+
+func (s *Service) rollbackLocalHistorySession(ctx context.Context, sess Session, namespace string, numTurns uint32) (HydrateResult, error) {
+	if numTurns == 0 {
+		numTurns = 1
+	}
+	hist := s.loadLocalHistory(namespace, sess.ID)
+	if len(hist.Turns) == 0 {
+		return s.hydrateLocalSession(ctx, sess, namespace)
+	}
+	keep := max(0, len(hist.Turns)-int(numTurns))
+	return s.applyLocalHistoryRewind(ctx, sess, namespace, hist, keep)
+}
+
+func (s *Service) revertLocalHistorySession(ctx context.Context, sess Session, namespace, engineLabel, beforeTurnID string) (HydrateResult, error) {
+	hist := s.loadLocalHistory(namespace, sess.ID)
 	keep := -1
 	for i, t := range hist.Turns {
 		if t.TurnID == beforeTurnID {
@@ -248,14 +253,13 @@ func (s *Service) revertACPSession(ctx context.Context, sess Session, beforeTurn
 		}
 	}
 	if keep < 0 {
-		return HydrateResult{}, errors.New("turn not found in ACP session history")
+		return HydrateResult{}, errors.New("turn not found in " + engineLabel + " session history")
 	}
-	return s.applyACPRewind(ctx, sess, hist, keep)
+	return s.applyLocalHistoryRewind(ctx, sess, namespace, hist, keep)
 }
 
-func (s *Service) applyACPRewind(ctx context.Context, sess Session, hist persistedSessionHistory, keep int) (HydrateResult, error) {
+func (s *Service) applyLocalHistoryRewind(ctx context.Context, sess Session, namespace string, hist persistedSessionHistory, keep int) (HydrateResult, error) {
 	s.closeLiveProviderSession(sess.ID)
-	s.firstMessages.invalidate(sess.ID)
 	s.cancelPendingRequestsForSession(sess.ID, "cancelled")
 	s.clearActiveTurn(sess.ID)
 	s.clearSessionRuntimeMeta(sess.ID)
@@ -268,9 +272,9 @@ func (s *Service) applyACPRewind(ctx context.Context, sess Session, hist persist
 	if keep == 0 {
 		hist.TokenUsage = nil
 	}
-	s.saveLocalHistory(localHistoryNamespaceACP, sess.ID, hist)
+	s.saveLocalHistory(namespace, sess.ID, hist)
 	sess = s.commitRewoundSessionState(sess, oldThreadID, hist.Turns, len(hist.Turns))
-	return s.hydrateLocalSession(ctx, sess, localHistoryNamespaceACP)
+	return s.hydrateLocalSession(ctx, sess, namespace)
 }
 
 func (s *Service) commitRewoundSessionState(sess Session, oldThreadID string, keptTurns []HydrateTurn, messageCount int) Session {

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/kongrpc"
 )
 
 const (
@@ -19,8 +20,8 @@ const (
 	artideckUpdateTimeout      = 4 * time.Minute
 )
 
-func isManagedArtideck(rec ExtensionRecord) bool {
-	return rec.ID == "artideck" && rec.Enabled && rec.State == ExtStateActive && rec.Source == "official_catalog"
+func isManagedArtideck(rec kongrpc.ExtensionRecord) bool {
+	return rec.ID == "artideck" && rec.Enabled && rec.State == kongrpc.ExtStateActive && rec.Source == "official_catalog"
 }
 
 // RequestManualArtideckUpdate elevates the next or in-flight Artideck update check to manual
@@ -204,16 +205,15 @@ func (m *ExtensionManager) checkArtideckUpdate(ctx context.Context, agent *agent
 	}
 
 	m.setArtideckUpdateStatus("applying", "")
-	_, err = m.Install(ctx, PluginInstallInput{
+	_, err = m.installWithArtideck(ctx, kongrpc.PluginInstallInput{
 		ID: "artideck",
-		artideck: pluginArtideckInstallCtx{
-			automatic:        true,
-			artideckManual:   manual,
-			artideckForce:    force,
-			artideckRelease:  &release,
-			artideckRuntime:  &runtime,
-			artideckPrevious: &rec,
-		},
+	}, pluginArtideckInstallCtx{
+		automatic:        true,
+		artideckManual:   manual,
+		artideckForce:    force,
+		artideckRelease:  &release,
+		artideckRuntime:  &runtime,
+		artideckPrevious: &rec,
 	})
 	switch {
 	case errors.Is(err, errArtideckUpdateBusy):
@@ -296,7 +296,7 @@ func (m *ExtensionManager) tryAcquireIdleArtideck(agent *agentsvc.Service) bool 
 	return true
 }
 
-func (m *ExtensionManager) artideckUpdateCandidate(ctx context.Context, rec ExtensionRecord, _ bool) (artideckRelease, artideckRuntimeRelease, bool, error) {
+func (m *ExtensionManager) artideckUpdateCandidate(ctx context.Context, rec kongrpc.ExtensionRecord, _ bool) (artideckRelease, artideckRuntimeRelease, bool, error) {
 	release, err := m.resolveArtideckRelease(ctx, "")
 	if err != nil {
 		return artideckRelease{}, artideckRuntimeRelease{}, false, err
@@ -309,18 +309,18 @@ func (m *ExtensionManager) artideckUpdateCandidate(ctx context.Context, rec Exte
 	return release, runtime, update, err
 }
 
-func shouldUpdateArtideck(rec ExtensionRecord, bundleVersion, runtimeVersion string) (bool, error) {
+func shouldUpdateArtideck(rec kongrpc.ExtensionRecord, bundleVersion, runtimeVersion string) (bool, error) {
 	installed := rec.UpstreamVersion
 	if installed == "" {
 		installed = rec.CurrentVersion
 	}
-	bundleOrder, err := CompareExtensionVersions(bundleVersion, installed)
+	bundleOrder, err := kongrpc.CompareExtensionVersions(bundleVersion, installed)
 	if err != nil {
 		return false, fmt.Errorf("compare Artideck bundle versions: %w", err)
 	}
 	runtimeOrder := 1 // Migrate previously installed versions with no pinned runtime.
 	if rec.RuntimeVersion != "" {
-		runtimeOrder, err = CompareExtensionVersions(runtimeVersion, rec.RuntimeVersion)
+		runtimeOrder, err = kongrpc.CompareExtensionVersions(runtimeVersion, rec.RuntimeVersion)
 		if err != nil {
 			return false, fmt.Errorf("compare Artideck runtime versions: %w", err)
 		}

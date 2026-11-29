@@ -282,7 +282,10 @@ func (a *app) systemDebugAdvancedSection(c *ui.Context, p uiPalette, card ui.Col
 	hudLayoutSeg := &a.metalPerf.metalHUDLayoutSeg
 	onChange := a.preferencesChanged
 
-	settingsHeading(c, p, tx.SystemDebugAdvancedHeading(), true)
+	if isLocal {
+		a.renderDeveloperSandboxSection(c, p, card)
+	}
+	settingsHeading(c, p, tx.SystemDebugAdvancedHeading(), !isLocal)
 	settingsCard(c, card, func() {
 		settingsRow(c, p, tx.DeveloperModeTitle(), tx.DeveloperModeDesc(), func() {
 			settingsSwitchKeyed(c.Key("logs-collection-switch"), &prefs.Developer.Enabled).

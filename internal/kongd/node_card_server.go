@@ -3,13 +3,14 @@
 package kongd
 
 import (
+	"kong/internal/kongrpc"
 	"os"
 	"runtime"
 	"strings"
 	"time"
 )
 
-func (s *Server) nodeCapabilitiesLocked() *NodeCapabilities {
+func (s *Server) nodeCapabilitiesLocked() *kongrpc.NodeCapabilities {
 	hostname, _ := os.Hostname()
 	features := []string{"agent", "terminal", "fs", "p2p"}
 	var screenOK, axOK, remoteOK bool
@@ -24,7 +25,7 @@ func (s *Server) nodeCapabilitiesLocked() *NodeCapabilities {
 	}
 	isDarwin := runtime.GOOS == "darwin"
 	isUnixHost := isDarwin || runtime.GOOS == "linux"
-	return &NodeCapabilities{
+	return &kongrpc.NodeCapabilities{
 		OS:                         runtime.GOOS,
 		Arch:                       runtime.GOARCH,
 		Hostname:                   strings.TrimSpace(hostname),
@@ -41,9 +42,9 @@ func (s *Server) nodeCapabilitiesLocked() *NodeCapabilities {
 	}
 }
 
-func (s *Server) currentNodeCardLocked() NodeCard {
+func (s *Server) currentNodeCardLocked() kongrpc.NodeCard {
 	caps := s.nodeCapabilitiesLocked()
-	var capVal NodeCapabilities
+	var capVal kongrpc.NodeCapabilities
 	if caps != nil {
 		capVal = *caps
 	}
@@ -51,11 +52,11 @@ func (s *Server) currentNodeCardLocked() NodeCard {
 	var tsEndpoints []string
 	for _, a := range s.network.TailscaleAddresses {
 		if clean := strings.TrimSpace(a); clean != "" {
-			tsEndpoints = appendUniqueString(tsEndpoints, clean)
+			tsEndpoints = kongrpc.AppendUniqueString(tsEndpoints, clean)
 		}
 	}
-	if addr := strings.TrimSpace(s.network.Address); addr != "" && isLikelyTailscaleHost(addr) {
-		tsEndpoints = appendUniqueString(tsEndpoints, addr)
+	if addr := strings.TrimSpace(s.network.Address); addr != "" && kongrpc.IsLikelyTailscaleHost(addr) {
+		tsEndpoints = kongrpc.AppendUniqueString(tsEndpoints, addr)
 	}
 	tsEnabled := s.settings.TailscaleEnabled && s.settings.TailscaleMode != "off"
 
@@ -63,49 +64,80 @@ func (s *Server) currentNodeCardLocked() NodeCard {
 	if s.settings.LANEnabled {
 		for _, a := range s.network.LANAddresses {
 			if clean := strings.TrimSpace(a); clean != "" {
-				lanEndpoints = appendUniqueString(lanEndpoints, clean)
+				lanEndpoints = kongrpc.AppendUniqueString(lanEndpoints, clean)
 			}
 		}
 	}
 
 	irohRelay := strings.TrimSpace(s.network.IrohRelayURL)
 	if irohRelay == "" {
-		irohRelay = EffectiveIrohRelayDialCSV(s.settings.IrohRelays, s.settings.IrohRelayURL)
+		irohRelay = kongrpc.EffectiveIrohRelayDialCSV(s.settings.IrohRelays, s.settings.IrohRelayURL)
 	}
 	p2pEnabled := s.settings.P2PEnabled
-	var p2pInfo P2PChannelInfo
+	var p2pInfo kongrpc.P2PChannelInfo
 	if p2pEnabled {
-		p2pInfo = P2PChannelInfo{
+		p2pInfo = kongrpc.P2PChannelInfo{
 			Enabled:     true,
 			EndpointID:  strings.ToLower(strings.TrimSpace(s.network.IrohEndpointID)),
 			RelayURL:    irohRelay,
-			DirectAddrs: FilterPublishableIrohDirectAddrs(s.network.IrohDirectAddrs),
+			DirectAddrs: kongrpc.FilterPublishableIrohDirectAddrs(s.network.IrohDirectAddrs),
 		}
 	}
 
 	relayConfigured := strings.TrimSpace(s.settings.RelayURL) != "" && strings.TrimSpace(s.hostID) != ""
-	var relayInfo RelayChannelInfo
+	var relayInfo kongrpc.RelayChannelInfo
 	if relayConfigured {
-		relayInfo = RelayChannelInfo{
+		relayInfo = kongrpc.RelayChannelInfo{
 			Enabled:  true,
 			Endpoint: "relay://" + strings.TrimSpace(s.hostID),
 		}
 	}
 
-	card := NodeCard{
-		Version:      NodeCardVersion,
+	var pState kongrpc.NodePresenceState
+	var pReason string
+	var pChangedMs int64
+	if s != nil {
+		pState = s.lifecycle.presenceState
+		pReason = s.lifecycle.stopReason
+		pChangedMs = s.lifecycle.presenceChangedMs
+	}
+	if pState == "" {
+		pState = kongrpc.NodePresenceOnline
+	}
+	nowMs := time.Now().UnixMilli()
+	var heartbeatMs int64
+	if pState == kongrpc.NodePresenceOnline {
+		const heartbeatStableWindowMs = int64(5 * time.Minute / time.Millisecond)
+		if s != nil {
+			if s.meshSync.lastNodeCardHeartbeatMs == 0 ||
+				nowMs-s.meshSync.lastNodeCardHeartbeatMs >= heartbeatStableWindowMs ||
+				s.lifecycle.presenceChangedMs > s.meshSync.lastNodeCardHeartbeatMs {
+				s.meshSync.lastNodeCardHeartbeatMs = nowMs
+			}
+			heartbeatMs = s.meshSync.lastNodeCardHeartbeatMs
+		} else {
+			heartbeatMs = nowMs
+		}
+	}
+	var instanceID string
+	if s != nil {
+		instanceID = s.instanceID
+	}
+
+	card := kongrpc.NodeCard{
+		Version:      kongrpc.NodeCardVersion,
 		HostID:       s.hostID,
 		Label:        s.currentHostLabelLocked(),
-		Platform:     platformSlugForGOOS(runtime.GOOS),
+		Platform:     kongrpc.PlatformSlugForGOOS(runtime.GOOS),
 		TLSFP:        s.network.TLSFingerprint,
 		MachineSlot:  s.machineSlot,
 		Capabilities: capVal,
-		Channels: NodeChannelManifest{
-			LAN: LANChannelInfo{
+		Channels: kongrpc.NodeChannelManifest{
+			LAN: kongrpc.LANChannelInfo{
 				Enabled:   s.settings.LANEnabled,
 				Endpoints: lanEndpoints,
 			},
-			Tailscale: TailscaleChannelInfo{
+			Tailscale: kongrpc.TailscaleChannelInfo{
 				Enabled:   tsEnabled,
 				DNSName:   strings.TrimSuffix(strings.TrimSpace(s.network.DNSName), "."),
 				Endpoints: tsEndpoints,
@@ -113,10 +145,16 @@ func (s *Server) currentNodeCardLocked() NodeCard {
 			P2P:   p2pInfo,
 			Relay: relayInfo,
 		},
+		Presence: kongrpc.NodePresence{
+			State:          pState,
+			Epoch:          instanceID,
+			HeartbeatAtMs:  heartbeatMs,
+			StateChangedMs: pChangedMs,
+			Reason:         pReason,
+		},
 	}.Normalized()
 
-	nowMs := time.Now().UnixMilli()
-	digest := card.contentDigest()
+	digest := card.ContentDigest()
 	if digest != s.meshSync.lastNodeCardDigest || s.meshSync.lastNodeCardUpdatedMs == 0 {
 		if nowMs <= s.meshSync.lastNodeCardUpdatedMs {
 			nowMs = s.meshSync.lastNodeCardUpdatedMs + 1

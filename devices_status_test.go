@@ -9,7 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"kong/internal/testpreview"
 )
 
@@ -18,8 +18,8 @@ func TestRemoteHostStatusDotShowsLatencyAndPings(t *testing.T) {
 	t.Setenv("KONG_STATE_DIR", t.TempDir())
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	host := kongd.HostRecord{ID: "remote-mac", Label: "remote-mac", Endpoints: []string{"https://remote-mac.ts.test"}}
-	a.gw.hosts = []kongd.HostRecord{host}
+	host := kongrpc.HostRecord{ID: "remote-mac", Label: "remote-mac", Endpoints: []string{"https://remote-mac.ts.test"}}
+	a.gw.hosts = []kongrpc.HostRecord{host}
 	a.gw.nodes["remote-mac"] = &meshNodeState{serverConnState: serverConnState{
 		record:         host,
 		connected:      true,
@@ -69,19 +69,33 @@ func TestRemoteHostStatusDotShowsLatencyAndPings(t *testing.T) {
 	saveSnapshot(t, tt, "remote-hosts-status-dot-dark")
 	tt.SetDark(false)
 
-	// A host that drops offline turns the dot red and names the state again.
+	// A host that drops offline without auth failure turns the dot neutral muted
+	// and suppresses the red error row beneath the host card.
 	a.gw.nodes["remote-mac"].connected = false
 	a.gw.nodes["remote-mac"].lastErr = "connection refused"
 	tt.Frame()
 	if !tt.HasText("Offline") {
 		t.Fatalf("expected Offline label for a disconnected host, got %v", tt.Texts())
 	}
+	if tt.HasText("connection refused") {
+		t.Fatalf("expected non-auth offline host to hide red error row, got %v", tt.Texts())
+	}
 	offlineDot, ok := tt.AccessByRole(ui.RoleButton, "remote-mac · "+a.msg().RemoteRetry())
 	if !ok {
 		t.Fatalf("missing reconnect dot button, got %v", tt.Texts())
 	}
-	assertDotColor(t, tt, offlineDot.Bounds, uiColors(false).Danger)
+	assertDotColor(t, tt, offlineDot.Bounds, uiColors(false).Muted)
 	saveSnapshot(t, tt, "remote-hosts-status-dot-offline")
+
+	// Auth failure turns the dot red and shows the error message.
+	a.gw.nodes["remote-mac"].authFailed = true
+	a.gw.nodes["remote-mac"].lastErr = "HTTP 401 unauthorized"
+	tt.Frame()
+	if !tt.HasText("HTTP 401 unauthorized") {
+		t.Fatalf("expected auth error message visible under auth-failed host, got %v", tt.Texts())
+	}
+	assertDotColor(t, tt, offlineDot.Bounds, uiColors(false).Danger)
+	saveSnapshot(t, tt, "remote-hosts-status-dot-auth-failed")
 }
 
 func assertDotColor(t *testing.T, tt *testpreview.Tester, bounds ui.Rect, want ui.Color) {

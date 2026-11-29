@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"kong/locales"
 	"math"
 	"strconv"
@@ -45,9 +45,9 @@ type threadDetailsCtrlArgs struct {
 	root        string
 	proj        agentsvc.Project
 	hasProj     bool
-	sum         kongd.FSGitSummaryOutput
+	sum         kongrpc.FSGitSummaryOutput
 	sumLoading  bool
-	fileScripts []kongd.FSFileScriptItem
+	fileScripts []kongrpc.FSFileScriptItem
 }
 
 type threadDetailsCardVisFlags struct {
@@ -88,7 +88,7 @@ type threadDetailsCardLayoutState struct {
 	sid             string
 	root            string
 	proj            agentsvc.Project
-	sum             kongd.FSGitSummaryOutput
+	sum             kongrpc.FSGitSummaryOutput
 	sess            agentsvc.Session
 	sv              *agentSessionView
 	servers         []localDevServerEntry

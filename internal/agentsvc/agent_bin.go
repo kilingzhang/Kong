@@ -31,7 +31,7 @@ const (
 
 // pinnedCodexAssets mirrors the verified fallback release table from t3code so
 // users retain a checksum-verified offline/rate-limit fallback archive.
-var pinnedAgentAssets = map[string]CodexReleaseAsset{
+var pinnedAgentAssets = map[string]ProviderReleaseAsset{
 	"aarch64-apple-darwin": {
 		Version:      "0.166.0",
 		Target:       "aarch64-apple-darwin",
@@ -122,9 +122,9 @@ type cachedBinaryProbe struct {
 }
 
 type persistedBinaryConfig struct {
-	Config              CodexBinaryConfig  `json:"config"`
+	Config              ProviderBinaryConfig  `json:"config"`
 	CachedLatestVersion string             `json:"cached_latest_version,omitempty"`
-	CachedAsset         *CodexReleaseAsset `json:"cached_asset,omitempty"`
+	CachedAsset         *ProviderReleaseAsset `json:"cached_asset,omitempty"`
 	LastCheckedAt       int64              `json:"last_checked_at,omitempty"`
 }
 
@@ -162,7 +162,7 @@ type resolvedCandidate struct {
 	ErrorDetail    string
 }
 
-func normalizeCodexBinaryConfig(cfg CodexBinaryConfig) CodexBinaryConfig {
+func normalizeProviderBinaryConfig(cfg ProviderBinaryConfig) ProviderBinaryConfig {
 	switch strings.ToLower(strings.TrimSpace(cfg.Mode)) {
 	case BinaryModeManaged:
 		cfg.Mode = BinaryModeManaged
@@ -210,7 +210,7 @@ const (
 	binaryAutoScheduleNextInterval = binmgr.ScheduleNextInterval
 )
 
-func binaryCheckInterval(cfg CodexBinaryConfig) time.Duration {
+func binaryCheckInterval(cfg ProviderBinaryConfig) time.Duration {
 	hours := cfg.CheckIntervalHours
 	if hours <= 0 {
 		hours = DefaultBinaryCheckIntervalHours
@@ -219,14 +219,14 @@ func binaryCheckInterval(cfg CodexBinaryConfig) time.Duration {
 	return time.Duration(hours * float64(time.Hour))
 }
 
-func (s *Service) effectiveBinaryCheckInterval(cfg CodexBinaryConfig) time.Duration {
+func (s *Service) effectiveBinaryCheckInterval(cfg ProviderBinaryConfig) time.Duration {
 	if s.envProbes.binaryAutoCheckIntervalOverride > 0 {
 		return s.envProbes.binaryAutoCheckIntervalOverride
 	}
 	return binaryCheckInterval(cfg)
 }
 
-func shouldRunBackgroundBinaryChecks(cfg CodexBinaryConfig, customFeedURL string) bool {
+func shouldRunBackgroundBinaryChecks(cfg ProviderBinaryConfig, customFeedURL string) bool {
 	return binmgr.ShouldRunBackgroundChecks(cfg.UpdatePolicy, BinaryUpdatePolicyManual, customFeedURL)
 }
 
@@ -286,10 +286,10 @@ const codexBinaryConfigKey = "codex_binary_config"
 
 func (s *Service) initBinaryManager() {
 	s.codex.bin.mu.Lock()
-	s.codex.bin.cfg = normalizeCodexBinaryConfig(CodexBinaryConfig{})
+	s.codex.bin.cfg = normalizeProviderBinaryConfig(ProviderBinaryConfig{})
 	var doc persistedBinaryConfig
 	if s.readConfigJSON(codexBinaryConfigKey, &doc) {
-		s.codex.bin.cfg = normalizeCodexBinaryConfig(doc.Config)
+		s.codex.bin.cfg = normalizeProviderBinaryConfig(doc.Config)
 		s.codex.bin.cachedLatest = strings.TrimSpace(doc.CachedLatestVersion)
 		s.codex.bin.cachedAsset = doc.CachedAsset
 		s.codex.bin.lastCheckedAt = doc.LastCheckedAt
@@ -314,7 +314,7 @@ func (s *Service) rescheduleCodexAutoCheckLocked(mode binaryAutoScheduleMode) {
 		s.codex.bin.autoTimer.Stop()
 		s.codex.bin.autoTimer = nil
 	}
-	if s.closed || !s.shouldScheduleCodexAutoCheckLocked() {
+	if s.closed.Load() || !s.shouldScheduleCodexAutoCheckLocked() {
 		return
 	}
 	interval := s.effectiveBinaryCheckInterval(s.codex.bin.cfg)
@@ -324,7 +324,7 @@ func (s *Service) rescheduleCodexAutoCheckLocked(mode binaryAutoScheduleMode) {
 
 func (s *Service) runScheduledCodexAutoCheck() {
 	s.codex.bin.mu.Lock()
-	if s.closed || !s.shouldScheduleCodexAutoCheckLocked() {
+	if s.closed.Load() || !s.shouldScheduleCodexAutoCheckLocked() {
 		s.codex.bin.autoTimer = nil
 		s.codex.bin.mu.Unlock()
 		return
@@ -333,18 +333,18 @@ func (s *Service) runScheduledCodexAutoCheck() {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
-	_, _ = s.MaybeAutoCheckCodexBinary(ctx, true)
+	_, _ = s.MaybeAutoCheckManagedProviderBinary(ctx, true)
 
 	s.codex.bin.mu.Lock()
-	if !s.closed {
+	if !s.closed.Load() {
 		s.rescheduleCodexAutoCheckLocked(binaryAutoScheduleNextInterval)
 	}
 	s.codex.bin.mu.Unlock()
 }
 
-// MaybeAutoCheckCodexBinary checks for Codex CLI updates if installed and overdue (or force=true),
+// MaybeAutoCheckManagedProviderBinary checks for Codex CLI updates if installed and overdue (or force=true),
 // and starts a background update when UpdatePolicy == "auto" and no sessions are active.
-func (s *Service) MaybeAutoCheckCodexBinary(ctx context.Context, force bool) (CodexBinaryState, error) {
+func (s *Service) MaybeAutoCheckManagedProviderBinary(ctx context.Context, force bool) (ProviderBinaryState, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -355,21 +355,21 @@ func (s *Service) MaybeAutoCheckCodexBinary(ctx context.Context, force bool) (Co
 	interval := s.effectiveBinaryCheckInterval(cfg)
 	s.codex.bin.mu.Unlock()
 
-	cur := s.CodexBinaryStatus(ctx)
+	cur := s.ManagedProviderBinaryStatus(ctx)
 	if cfg.UpdatePolicy == BinaryUpdatePolicyManual || !cur.Installed || active {
 		return cur, nil
 	}
 	overdue := force || lastChecked <= 0 || time.Since(time.UnixMilli(lastChecked)) >= interval
 	if !overdue {
 		if cfg.UpdatePolicy == BinaryUpdatePolicyAuto && cur.UpdateAvailable && cur.CanUpdate && cur.ActiveSessionCount == 0 {
-			return s.StartCodexBinaryUpdate(ctx)
+			return s.StartManagedProviderBinaryUpdate(ctx)
 		}
 		return cur, nil
 	}
-	checked, err := s.CheckCodexBinaryUpdates(ctx)
+	checked, err := s.CheckManagedProviderBinaryUpdates(ctx)
 	if err == nil && cfg.UpdatePolicy == BinaryUpdatePolicyAuto &&
 		checked.Installed && checked.UpdateAvailable && checked.CanUpdate && checked.ActiveSessionCount == 0 {
-		return s.StartCodexBinaryUpdate(ctx)
+		return s.StartManagedProviderBinaryUpdate(ctx)
 	}
 	return checked, err
 }
@@ -434,9 +434,9 @@ func (s *Service) isBinaryPhaseActiveLocked() bool {
 	return isBinaryPhaseActive(s.codex.bin.phase)
 }
 
-// CodexBinaryStatus inspects the currently configured/installed Codex CLI runtime
+// ManagedProviderBinaryStatus inspects the currently configured/installed Codex CLI runtime
 // without triggering network requests or repeated idle subprocesses.
-func (s *Service) CodexBinaryStatus(ctx context.Context) CodexBinaryState {
+func (s *Service) ManagedProviderBinaryStatus(ctx context.Context) ProviderBinaryState {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -444,13 +444,13 @@ func (s *Service) CodexBinaryStatus(ctx context.Context) CodexBinaryState {
 	return st
 }
 
-// ConfigureCodexBinary updates binary resolution mode, custom binary path, release channel,
+// ConfigureManagedProviderBinary updates binary resolution mode, custom binary path, release channel,
 // or auto-update preference, and recycles an idle app-server if the active binary changed.
-func (s *Service) ConfigureCodexBinary(ctx context.Context, cfg CodexBinaryConfig) (CodexBinaryState, error) {
+func (s *Service) ConfigureManagedProviderBinary(ctx context.Context, cfg ProviderBinaryConfig) (ProviderBinaryState, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	nextCfg := normalizeCodexBinaryConfig(cfg)
+	nextCfg := normalizeProviderBinaryConfig(cfg)
 
 	s.codex.bin.mu.Lock()
 	prevCfg := s.codex.bin.cfg
@@ -484,7 +484,7 @@ func (s *Service) ConfigureCodexBinary(ctx context.Context, cfg CodexBinaryConfi
 
 	st := s.buildBinaryState(ctx)
 	if promotedToAuto && st.Installed && st.UpdateAvailable && st.CanUpdate && st.ActiveSessionCount == 0 && !isBinaryPhaseActive(st.Phase) {
-		if upSt, upErr := s.StartCodexBinaryUpdate(ctx); upErr == nil {
+		if upSt, upErr := s.StartManagedProviderBinaryUpdate(ctx); upErr == nil {
 			return upSt, nil
 		}
 	}
@@ -498,19 +498,10 @@ func (s *Service) resolveAndSyncDaemon(ctx context.Context) (string, []string, e
 
 func (s *Service) resolveAndSyncDaemonWithForce(ctx context.Context, forceRecycle bool) (string, []string, error) {
 	resBin, env, err := s.resolveRuntimeEnvironment(ctx)
-	s.codex.proc.mu.Lock()
-	proc := s.codex.proc.proc
-	curBin := s.codex.proc.codexPath
-	running := proc != nil && !s.closed
-	if running && forceRecycle {
-		s.codex.proc.forceRecycle = true
+	needRecycle := false
+	if ctrl, ok := s.codexProcessRecycleController(); ok {
+		needRecycle = ctrl.NotifyBinaryPathChanged(resBin, err != nil, forceRecycle)
 	}
-	needRecycle := running && (s.codex.proc.forceRecycle || err != nil || !sameBinaryPath(curBin, resBin))
-	if running {
-		s.codex.proc.needsRecycle = needRecycle
-	}
-	s.codex.proc.mu.Unlock()
-
 	if needRecycle {
 		_, _ = s.recycleIdleProcess("")
 	}
@@ -533,8 +524,8 @@ func sameBinaryPath(a, b string) bool {
 	return false
 }
 
-// CheckCodexBinaryUpdates queries the release feed or package manager for the newest Codex version.
-func (s *Service) CheckCodexBinaryUpdates(ctx context.Context) (CodexBinaryState, error) {
+// CheckManagedProviderBinaryUpdates queries the release feed or package manager for the newest Codex version.
+func (s *Service) CheckManagedProviderBinaryUpdates(ctx context.Context) (ProviderBinaryState, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -560,7 +551,7 @@ func (s *Service) CheckCodexBinaryUpdates(ctx context.Context) (CodexBinaryState
 
 	var (
 		latestVer string
-		asset     *CodexReleaseAsset
+		asset     *ProviderReleaseAsset
 		err       error
 	)
 
@@ -618,13 +609,13 @@ func (s *Service) CheckCodexBinaryUpdates(ctx context.Context) (CodexBinaryState
 	return st, err
 }
 
-// StartCodexBinaryInstall starts an asynchronous download, verification, and atomic activation
+// StartManagedProviderBinaryInstall starts an asynchronous download, verification, and atomic activation
 // of the Kong-managed Codex CLI runtime under <stateDir>/tools/codex.
-func (s *Service) StartCodexBinaryInstall(ctx context.Context, opts CodexInstallOptions) (CodexBinaryState, error) {
+func (s *Service) StartManagedProviderBinaryInstall(ctx context.Context, opts ProviderInstallOptions) (ProviderBinaryState, error) {
 	return s.startCodexBinaryInstall(ctx, opts, true, "")
 }
 
-func (s *Service) startCodexBinaryInstall(ctx context.Context, opts CodexInstallOptions, allowLocalReuse bool, minVersion string) (CodexBinaryState, error) {
+func (s *Service) startCodexBinaryInstall(ctx context.Context, opts ProviderInstallOptions, allowLocalReuse bool, minVersion string) (ProviderBinaryState, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -665,7 +656,7 @@ func (s *Service) startCodexBinaryInstall(ctx context.Context, opts CodexInstall
 	}
 	opID := newBinaryOpID()
 	opCtx, opCancel := context.WithCancel(context.Background())
-	var preAsset *CodexReleaseAsset
+	var preAsset *ProviderReleaseAsset
 	if s.codex.bin.phase != BinaryPhaseFailed && s.codex.bin.phase != BinaryPhaseCancelled &&
 		s.codex.bin.cachedAsset != nil && (opts.Version == "" || opts.Version == s.codex.bin.cachedAsset.Version) {
 		cp := *s.codex.bin.cachedAsset
@@ -695,12 +686,12 @@ func (s *Service) startCodexBinaryInstall(ctx context.Context, opts CodexInstall
 	return st, nil
 }
 
-// StartCodexBinaryUpdate updates the active Codex CLI runtime:
+// StartManagedProviderBinaryUpdate updates the active Codex CLI runtime:
 //   - If the active binary is Kong-managed (or mode is auto/managed with managed installed or nothing installed,
 //     or a standalone System PATH binary in auto mode), downloads and atomically switches to the latest managed release.
 //   - If a package manager (Homebrew, npm, pnpm, bun, yarn, volta, mise, vite-plus) owns the active binary and an
 //     update command was detected, executes that upgrade command and streams progress.
-func (s *Service) StartCodexBinaryUpdate(ctx context.Context) (CodexBinaryState, error) {
+func (s *Service) StartManagedProviderBinaryUpdate(ctx context.Context) (ProviderBinaryState, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -725,7 +716,7 @@ func (s *Service) StartCodexBinaryUpdate(ctx context.Context) (CodexBinaryState,
 			s.codex.bin.cachedAsset = nil
 		}
 		s.codex.bin.mu.Unlock()
-		return s.startCodexBinaryInstall(ctx, CodexInstallOptions{Reinstall: false}, false, active.VersionRaw)
+		return s.startCodexBinaryInstall(ctx, ProviderInstallOptions{Reinstall: false}, false, active.VersionRaw)
 	}
 
 	// Package-manager upgrade path (homebrew, npm, pnpm, bun, yarn, volta, mise, vite-plus)
@@ -764,12 +755,12 @@ func (s *Service) StartCodexBinaryUpdate(ctx context.Context) (CodexBinaryState,
 	if cfg.Mode == BinaryModeCustom {
 		return s.buildBinaryState(ctx), newBinaryOpError("custom_not_updatable", "Custom Codex executable cannot be updated automatically.", nil)
 	}
-	return s.startCodexBinaryInstall(ctx, CodexInstallOptions{Reinstall: false}, false, active.VersionRaw)
+	return s.startCodexBinaryInstall(ctx, ProviderInstallOptions{Reinstall: false}, false, active.VersionRaw)
 }
 
-// CancelCodexBinaryInstall cancels an in-flight download/install/update operation
+// CancelManagedProviderBinaryInstall cancels an in-flight download/install/update operation
 // matching operationID (or the current operation when operationID is empty).
-func (s *Service) CancelCodexBinaryInstall(ctx context.Context, operationID string) (CodexBinaryState, error) {
+func (s *Service) CancelManagedProviderBinaryInstall(ctx context.Context, operationID string) (ProviderBinaryState, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -799,10 +790,10 @@ func (s *Service) CancelCodexBinaryInstall(ctx context.Context, operationID stri
 	return st, nil
 }
 
-// UninstallCodexBinary removes the Kong-managed Codex runtime under <stateDir>/tools/codex
+// UninstallManagedProviderBinary removes the Kong-managed Codex runtime under <stateDir>/tools/codex
 // while keeping Codex auth and session history intact. Refuses while turns or installs are active,
 // or when custom_binary_path points inside the managed directory.
-func (s *Service) UninstallCodexBinary(ctx context.Context) (CodexBinaryState, error) {
+func (s *Service) UninstallManagedProviderBinary(ctx context.Context) (ProviderBinaryState, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}

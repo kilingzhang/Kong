@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
@@ -67,7 +66,7 @@ func TestAgentQueueSendWhileRunningSteerEditRemoveAndAutoDrain(t *testing.T) {
 		steerCalls []string
 		turnSeq    int
 	)
-	h, a, tt, _, sess, blkID := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req protocol.Request) (protocol.Response, bool, error) {
+	h, a, tt, _, sess, blkID := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
 		switch req.Method {
 		case "turn/start":
 			mu.Lock()
@@ -84,17 +83,19 @@ func TestAgentQueueSendWhileRunningSteerEditRemoveAndAutoDrain(t *testing.T) {
 					"turn":     turnObj,
 				})
 			}()
-			return protocol.Response{ID: req.ID, Result: b}, true, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, true, nil
 		case "turn/steer":
 			mu.Lock()
 			steerCalls = append(steerCalls, extractTurnInputText(req.Params))
 			mu.Unlock()
-			var p protocol.TurnSteerParams
+			var p struct {
+				ExpectedTurnID string `json:"expectedTurnId"`
+			}
 			_ = json.Unmarshal(req.Params, &p)
 			b, _ := json.Marshal(map[string]any{"turnId": p.ExpectedTurnID})
-			return protocol.Response{ID: req.ID, Result: b}, true, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, true, nil
 		}
-		return protocol.Response{}, false, nil
+		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
 	tx := a.msg()
 	pv := a.agent.ensurePaneView(blkID)
@@ -350,9 +351,9 @@ func TestAgentQueueRendersRichMessageContent(t *testing.T) {
 func TestAgentQueueReorderChangesAutomaticSendOrder(t *testing.T) {
 	started := make(chan string, 4)
 	var turnSeq atomic.Int32
-	h, a, tt, _, sess, _ := newM2AppHarness(t, func(_ *agentTestHarness, tr *testMockTransport, req protocol.Request) (protocol.Response, bool, error) {
+	h, a, tt, _, sess, _ := newM2AppHarness(t, func(_ *agentTestHarness, tr *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
 		if req.Method != "turn/start" {
-			return protocol.Response{}, false, nil
+			return agentsvc.MockJSONRPCResponse{}, false, nil
 		}
 		started <- extractTurnInputText(req.Params)
 		turn := map[string]any{"id": fmt.Sprintf("turn-reorder-%d", turnSeq.Add(1)), "status": "inProgress", "items": []any{}}
@@ -361,7 +362,7 @@ func TestAgentQueueReorderChangesAutomaticSendOrder(t *testing.T) {
 			time.Sleep(5 * time.Millisecond)
 			tr.emitNotify(context.Background(), "turn/started", map[string]any{"threadId": "thr-m2", "turn": turn})
 		}()
-		return protocol.Response{ID: req.ID, Result: b}, true, nil
+		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, true, nil
 	})
 	queue := []string{"Follow-up A", "Follow-up B", "Follow-up C"}
 	for _, prompt := range queue {
@@ -462,7 +463,7 @@ func TestAgentQueuePausesOnInterruptAndResumesWithSendNow(t *testing.T) {
 		turnStarts []string
 		turnSeq    int
 	)
-	h, a, tt, _, sess, _ := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req protocol.Request) (protocol.Response, bool, error) {
+	h, a, tt, _, sess, _ := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
 		switch req.Method {
 		case "turn/start":
 			mu.Lock()
@@ -479,7 +480,7 @@ func TestAgentQueuePausesOnInterruptAndResumesWithSendNow(t *testing.T) {
 					"turn":     turnObj,
 				})
 			}()
-			return protocol.Response{ID: req.ID, Result: b}, true, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, true, nil
 		case "turn/interrupt":
 			go func() {
 				time.Sleep(5 * time.Millisecond)
@@ -488,9 +489,9 @@ func TestAgentQueuePausesOnInterruptAndResumesWithSendNow(t *testing.T) {
 					"turn":     map[string]any{"id": "turn-pause-1", "status": "interrupted", "items": []any{}},
 				})
 			}()
-			return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, true, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, true, nil
 		}
-		return protocol.Response{}, false, nil
+		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
 	tx := a.msg()
 
@@ -564,7 +565,7 @@ func TestAgentComposerContinueAfterInterruptAndQueue(t *testing.T) {
 		turnIDs    []string
 		turnSeq    int
 	)
-	h, a, tt, _, sess, _ := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req protocol.Request) (protocol.Response, bool, error) {
+	h, a, tt, _, sess, _ := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
 		switch req.Method {
 		case "turn/start":
 			mu.Lock()
@@ -582,7 +583,7 @@ func TestAgentComposerContinueAfterInterruptAndQueue(t *testing.T) {
 					"turn":     turnObj,
 				})
 			}()
-			return protocol.Response{ID: req.ID, Result: b}, true, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, true, nil
 		case "turn/interrupt":
 			mu.Lock()
 			activeID := ""
@@ -597,9 +598,9 @@ func TestAgentComposerContinueAfterInterruptAndQueue(t *testing.T) {
 					"turn":     map[string]any{"id": id, "status": "interrupted", "items": []any{}},
 				})
 			}(activeID)
-			return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, true, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, true, nil
 		}
-		return protocol.Response{}, false, nil
+		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
 	tx := a.msg()
 
@@ -746,12 +747,12 @@ func TestAgentComposerContinueAfterInterruptAndQueue(t *testing.T) {
 }
 
 func TestAgentComposerContinueAfterFailedTurn(t *testing.T) {
-	starts := make(chan protocol.Request, 2)
-	h, a, tt, _, sess, blkID := newM2AppHarness(t, func(_ *agentTestHarness, _ *testMockTransport, req protocol.Request) (protocol.Response, bool, error) {
+	starts := make(chan agentsvc.MockJSONRPCRequest, 2)
+	h, a, tt, _, sess, blkID := newM2AppHarness(t, func(_ *agentTestHarness, _ *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
 		if req.Method == "turn/start" {
 			starts <- req
 		}
-		return protocol.Response{}, false, nil
+		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
 	<-starts // Discard the harness's initial turn request.
 	tx := a.msg()
@@ -796,7 +797,7 @@ func TestAgentComposerContinueErrorPreservesEmptyDraft(t *testing.T) {
 		mu      sync.Mutex
 		turnSeq int
 	)
-	h, a, tt, _, sess, blkID := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req protocol.Request) (protocol.Response, bool, error) {
+	h, a, tt, _, sess, blkID := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
 		switch req.Method {
 		case "turn/start":
 			mu.Lock()
@@ -804,7 +805,7 @@ func TestAgentComposerContinueErrorPreservesEmptyDraft(t *testing.T) {
 			seq := turnSeq
 			mu.Unlock()
 			if seq >= 2 {
-				return protocol.Response{}, true, fmt.Errorf("transient upstream failure")
+				return agentsvc.MockJSONRPCResponse{}, true, fmt.Errorf("transient upstream failure")
 			}
 			turnObj := map[string]any{"id": "turn-err-1", "status": "inProgress", "items": []any{}}
 			b, _ := json.Marshal(map[string]any{"turn": turnObj})
@@ -815,7 +816,7 @@ func TestAgentComposerContinueErrorPreservesEmptyDraft(t *testing.T) {
 					"turn":     turnObj,
 				})
 			}()
-			return protocol.Response{ID: req.ID, Result: b}, true, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, true, nil
 		case "turn/interrupt":
 			go func() {
 				time.Sleep(5 * time.Millisecond)
@@ -824,9 +825,9 @@ func TestAgentComposerContinueErrorPreservesEmptyDraft(t *testing.T) {
 					"turn":     map[string]any{"id": "turn-err-1", "status": "interrupted", "items": []any{}},
 				})
 			}()
-			return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, true, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, true, nil
 		}
-		return protocol.Response{}, false, nil
+		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
 	tx := a.msg()
 
@@ -867,7 +868,7 @@ func TestAgentQueueCmdEnterSteersWithoutSplittingPane(t *testing.T) {
 		steerCalls []string
 		turnSeq    int
 	)
-	h, a, tt, _, _, blkID := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req protocol.Request) (protocol.Response, bool, error) {
+	h, a, tt, _, _, blkID := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
 		switch req.Method {
 		case "turn/start":
 			mu.Lock()
@@ -883,17 +884,19 @@ func TestAgentQueueCmdEnterSteersWithoutSplittingPane(t *testing.T) {
 					"turn":     turnObj,
 				})
 			}()
-			return protocol.Response{ID: req.ID, Result: b}, true, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, true, nil
 		case "turn/steer":
 			mu.Lock()
 			steerCalls = append(steerCalls, extractTurnInputText(req.Params))
 			mu.Unlock()
-			var p protocol.TurnSteerParams
+			var p struct {
+				ExpectedTurnID string `json:"expectedTurnId"`
+			}
 			_ = json.Unmarshal(req.Params, &p)
 			b, _ := json.Marshal(map[string]any{"turnId": p.ExpectedTurnID})
-			return protocol.Response{ID: req.ID, Result: b}, true, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, true, nil
 		}
-		return protocol.Response{}, false, nil
+		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
 	tx := a.msg()
 	pv := a.agent.ensurePaneView(blkID)
@@ -1082,7 +1085,7 @@ func TestAgentQueueAndDirectCrossEngineSteer(t *testing.T) {
 		codexInterrupts int
 		turnSeq         int
 	)
-	h, a, tt, _, sess, blkID := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req protocol.Request) (protocol.Response, bool, error) {
+	h, a, tt, _, sess, blkID := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
 		switch req.Method {
 		case "turn/start":
 			mu.Lock()
@@ -1099,9 +1102,12 @@ func TestAgentQueueAndDirectCrossEngineSteer(t *testing.T) {
 					"turn":     turnObj,
 				})
 			}()
-			return protocol.Response{ID: req.ID, Result: b}, true, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, true, nil
 		case "turn/interrupt":
-			var p protocol.TurnInterruptParams
+			var p struct {
+				ThreadID string `json:"threadId"`
+				TurnID   string `json:"turnId"`
+			}
 			_ = json.Unmarshal(req.Params, &p)
 			mu.Lock()
 			codexInterrupts++
@@ -1113,9 +1119,9 @@ func TestAgentQueueAndDirectCrossEngineSteer(t *testing.T) {
 					"turn":     map[string]any{"id": p.TurnID, "status": "interrupted", "items": []any{}},
 				})
 			}()
-			return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, true, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, true, nil
 		}
-		return protocol.Response{}, false, nil
+		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
 
 	claudeDrv := &uiCrossEngineMockDriver{name: agentsvc.DriverClaude}

@@ -168,6 +168,7 @@ func (s *Service) dispatchScheduledTaskRun(ctx context.Context, task ScheduledTa
 			Prompt:          prompt,
 			ScheduledTaskID: task.ID,
 			FreshContext:    threadMode == ScheduledThreadModeFreshSession,
+			SkipTranslation: true,
 		})
 		if enqErr != nil {
 			return "", "", enqErr

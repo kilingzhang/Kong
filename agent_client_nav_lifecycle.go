@@ -1,6 +1,7 @@
 package main
 
 import (
+	"kong/internal/client/agentchat"
 	"context"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui/markdown"
@@ -663,8 +664,8 @@ func (a *app) applyBoundAtomicTurnStart(sv *agentSessionView, pv *agentPaneView,
 			optItem := req.PrebuiltOpt
 			if optItem == nil {
 				cleanMedia, cleanAtts := agentNormalizeMediaAndAttachments(req.Media, req.Attachments)
-				cleanSkills := agentCleanSkills(req.Skills)
-				cleanMentions := agentPruneMentions(req.Prompt, req.Mentions)
+				cleanSkills := agentchat.CleanSkills(req.Skills)
+				cleanMentions := agentchat.PruneMentions(req.Prompt, req.Mentions)
 				optItem = a.newOptimisticAgentUserItem(req.Prompt, strings.TrimSpace(req.Prompt), cleanAtts, cleanMedia, cleanSkills, cleanMentions)
 			}
 			if optItem.ExtensionOverlays != nil && optItem.ExtensionOverlays[translationPluginID] != nil {
@@ -709,7 +710,127 @@ func (a *app) applyBoundAtomicTurnStart(sv *agentSessionView, pv *agentPaneView,
 	a.invalidateAllWindows()
 }
 
+func claudeSettledBgTaskStopIDs(sv *agentSessionView) []string {
+	if sv == nil {
+		return nil
+	}
+	var ids []string
+	seen := make(map[string]struct{})
+	addID := func(raw string) {
+		id := strings.TrimSpace(raw)
+		if id == "" {
+			return
+		}
+		if _, dup := seen[id]; dup {
+			return
+		}
+		seen[id] = struct{}{}
+		ids = append(ids, id)
+	}
+	for _, it := range sv.items {
+		if it == nil || it.Kind != "subagent" {
+			continue
+		}
+		for _, sm := range it.Subagents {
+			if agentsvc.IsSubagentActiveStatus(sm.Status) && strings.HasPrefix(sm.SubagentID, "claude:") {
+				addID(strings.TrimPrefix(sm.SubagentID, "claude:"))
+			}
+		}
+	}
+	const bgIDMarker = "background with ID:"
+	commandMayBeBgRunning := func(it *agentRenderItem) bool {
+		if it == nil || it.Kind != "command" {
+			return false
+		}
+		if agentItemBackgroundRunning(it) {
+			return true
+		}
+		if it.Completed || (it.Status != "" && it.Status != "running") {
+			return false
+		}
+		return it.Background || strings.Contains(strings.ToLower(it.Output), strings.ToLower(bgIDMarker))
+	}
+	for i := len(sv.items) - 1; i >= 0; i-- {
+		it := sv.items[i]
+		if !commandMayBeBgRunning(it) || it.Output == "" {
+			continue
+		}
+		if idx := strings.Index(strings.ToLower(it.Output), strings.ToLower(bgIDMarker)); idx >= 0 {
+			rest := strings.TrimSpace(it.Output[idx+len(bgIDMarker):])
+			if fields := strings.Fields(rest); len(fields) > 0 {
+				tok := strings.TrimRight(fields[0], ".,)]\"'")
+				addID(tok)
+			}
+		}
+	}
+	for i := len(sv.items) - 1; i >= 0; i-- {
+		it := sv.items[i]
+		if commandMayBeBgRunning(it) {
+			addID(it.ID)
+		}
+	}
+	return ids
+}
+
 func (a *app) agentInterruptTurn(sessionID string) {
+	if sessionID == "" {
+		return
+	}
+	sid, rawSessionID := splitServerEntityID(sessionID)
+	gen := a.serverGenFor(sid)
+	var remoteBgTaskIDs []string
+	var remoteBgDriver string
+	if sid != localServerID && rawSessionID != "" {
+		if sess, ok := a.agentFindSession(sessionID); ok && sess.BackgroundTaskCount > 0 &&
+			a.providerCapabilitiesForServer(sid, sess.EffectiveEngine()).SupportsStopTask {
+			if sv := a.agent.sessions[sessionID]; sv == nil || sv.activeTurnID == "" {
+				remoteBgTaskIDs = claudeSettledBgTaskStopIDs(sv)
+				remoteBgDriver = strings.TrimSpace(sess.EffectiveEngine())
+			}
+		}
+	}
+	a.runAgentRPC(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		port := a.chatPort()
+		err := port.InterruptTurn(ctx, sid, sessionID)
+		if err == nil && len(remoteBgTaskIDs) > 0 {
+			time.Sleep(120 * time.Millisecond)
+			stillBgCh := make(chan bool, 1)
+			a.agentRunMain(func() {
+				stillBg := false
+				if a.serverGenFor(sid) == gen && a.hasControlBackendFor(sid) {
+					if cur, ok := a.agentFindSession(sessionID); ok && cur.BackgroundTaskCount > 0 {
+						stillBg = true
+					}
+				}
+				stillBgCh <- stillBg
+			})
+			var stillBg bool
+			select {
+			case stillBg = <-stillBgCh:
+			case <-time.After(1 * time.Second):
+			}
+			if stillBg {
+				for _, tid := range remoteBgTaskIDs {
+					stopCtx, stopCancel := context.WithTimeout(context.Background(), 6*time.Second)
+					_ = port.StopTask(stopCtx, sid, remoteBgDriver, rawSessionID, tid)
+					stopCancel()
+				}
+			}
+		}
+		a.agentRunMain(func() {
+			if a.serverGenFor(sid) != gen || err == nil {
+				return
+			}
+			a.agent.ensureSessionView(sessionID).setTurnError(err.Error(), "", "")
+			a.showAgentActionFailure(sessionID, err.Error())
+			a.invalidateAllWindows()
+		})
+	})
+}
+
+func (a *app) agentExtendTurnStall(sessionID string) {
 	if sessionID == "" {
 		return
 	}
@@ -718,12 +839,11 @@ func (a *app) agentInterruptTurn(sessionID string) {
 	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		_, err := a.callAgentRPC(ctx, sid, "agent.turn.interrupt", map[string]any{"session_id": sessionID}, nil)
+		err := a.chatPort().ExtendTurnStall(ctx, sid, sessionID, 30*time.Minute)
 		a.agentRunMain(func() {
 			if a.serverGenFor(sid) != gen || err == nil {
 				return
 			}
-			a.agent.ensureSessionView(sessionID).setTurnError(err.Error(), "", "")
 			a.showAgentActionFailure(sessionID, err.Error())
 			a.invalidateAllWindows()
 		})

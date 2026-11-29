@@ -20,15 +20,13 @@ func (a *app) showUpdateStatus() {
 }
 
 func (a *app) hasActiveAgentTurn() bool {
-	if a.server.status.ActiveTurns > 0 {
+	if a.localServerActiveTurns() > 0 {
 		return true
 	}
-	for _, sess := range a.agent.index.Sessions {
-		if agentSessionHasActiveWork(sess) {
-			return true
+	for id, sv := range a.agent.sessions {
+		if sid, _ := splitServerEntityID(id); sid != localServerID {
+			continue
 		}
-	}
-	for _, sv := range a.agent.sessions {
 		if sv != nil && (sv.status == "running" || sv.activeTurnID != "" || sv.isCompacting()) {
 			return true
 		}

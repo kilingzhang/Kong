@@ -5,7 +5,6 @@ import (
 	"errors"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/kongd"
 	"kong/internal/transport/sshagent"
 	"kong/internal/transport/sshconfig"
 	"kong/locales"
@@ -14,6 +13,7 @@ import (
 	"time"
 
 	"kong/internal/client/gateway"
+	"kong/internal/kongrpc"
 )
 
 const sshAgentCustomOption = "__custom__"
@@ -62,8 +62,8 @@ type remoteDiscoveryScanState struct {
 	discoverLoading  bool
 	discoverDone     bool
 	discoverGen      uint64
-	localDiscovered  []kongd.DiscoveredHost
-	discovered       []kongd.DiscoveredHost
+	localDiscovered  []kongrpc.DiscoveredHost
+	discovered       []kongrpc.DiscoveredHost
 	discoverErr      string
 	discoverTimedOut bool
 	routesExpanded   map[string]bool
@@ -71,12 +71,12 @@ type remoteDiscoveryScanState struct {
 
 type remotePinCloudModalState struct {
 	pinModalOpen          bool
-	pinModalTarget        kongd.DiscoveredHost
+	pinModalTarget        kongrpc.DiscoveredHost
 	pinModalInput         string
 	pinModalSaving        bool
 	pinModalErr           string
 	cloudImportOpen       bool
-	cloudImportTarget     kongd.DiscoveredHost
+	cloudImportTarget     kongrpc.DiscoveredHost
 	cloudImportChoices    []string
 	cloudImportSelections map[string]bool
 	cloudImportSaving     bool
@@ -102,9 +102,9 @@ func (a *app) ensureRemoteSSHProbeLoaded(force bool) {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 		defer cancel()
 		var caps sshconfig.ClientCapabilities
-		_, _ = a.callServerNode(ctx, targetSID, "ssh.config.capabilities", kongd.SSHConfigCapabilitiesInput{}, &caps)
-		var agOut kongd.SSHAgentsListOutput
-		_, _ = a.callServerNode(ctx, targetSID, "ssh.agents.list", kongd.SSHAgentsListInput{CustomPaths: extraSock}, &agOut)
+		_, _ = a.callServerNode(ctx, targetSID, "ssh.config.capabilities", kongrpc.SSHConfigCapabilitiesInput{}, &caps)
+		var agOut kongrpc.SSHAgentsListOutput
+		_, _ = a.callServerNode(ctx, targetSID, "ssh.agents.list", kongrpc.SSHAgentsListInput{CustomPaths: extraSock}, &agOut)
 		apply := func() {
 			if a.serverGenFor(targetSID) != gen {
 				st.probeLoading = false
@@ -149,7 +149,7 @@ func (a *app) handleOpenURL(rawURL string) {
 	if a.handleSessionDeepLink(rawURL) {
 		return
 	}
-	if _, err := kongd.ParsePairingCode(rawURL); err != nil {
+	if _, err := kongrpc.ParsePairingCode(rawURL); err != nil {
 		return
 	}
 	if !a.winLifecycle.runtimeReady || (a.isDesktopPlatform() && a.remoteHostStore() == nil) {
@@ -160,7 +160,7 @@ func (a *app) handleOpenURL(rawURL string) {
 }
 
 func (a *app) pairRemoteHostFromInput(raw string) {
-	bundle, err := kongd.ParsePairingCode(raw)
+	bundle, err := kongrpc.ParsePairingCode(raw)
 	if err != nil {
 		st := &a.subsystems.remoteHostsUI
 		msg := a.msg().RemoteClipboardNoPairing()
@@ -191,7 +191,7 @@ func (a *app) pairRemoteHostFromInput(raw string) {
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
-			rec, exErr := kongd.ExchangePairingBundle(ctx, bundle, label)
+			rec, exErr := kongrpc.ExchangePairingBundle(ctx, bundle, label)
 			if exErr != nil {
 				a.runHubUIUpdate(func() {
 					a.actionBlockedToast(a.msg().RemotePastePairing(), exErr.Error())
@@ -227,7 +227,7 @@ func (a *app) pairRemoteHostFromInput(raw string) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 		defer cancel()
-		out, pErr := store.PairHost(ctx, kongd.HostsPairInput{
+		out, pErr := store.PairHost(ctx, kongrpc.HostsPairInput{
 			Code:  raw,
 			Label: label,
 		})
@@ -236,12 +236,12 @@ func (a *app) pairRemoteHostFromInput(raw string) {
 				a.actionBlockedToast(a.msg().RemotePastePairing(), pErr.Error())
 				return
 			}
-			a.applyHostsListOutput(kongd.HostsListOutput{Hosts: out.Hosts, Hash: out.Hash})
+			a.applyHostsListOutput(kongrpc.HostsListOutput{Hosts: out.Hosts, Hash: out.Hash})
 		})
 	}()
 }
 
-func (a *app) openEditRemoteHostModal(rec kongd.HostRecord) {
+func (a *app) openEditRemoteHostModal(rec kongrpc.HostRecord) {
 	st := &a.subsystems.remoteHostsUI
 	st.editorOpen = true
 	st.editingID = rec.ID
@@ -301,7 +301,7 @@ func (a *app) saveRemoteHostDraft() {
 	if sshAgentVal == sshAgentCustomOption {
 		sshAgentVal = strings.TrimSpace(st.draftCustomSock)
 	}
-	rec := kongd.HostRecord{
+	rec := kongrpc.HostRecord{
 		ID:        st.editingID,
 		Label:     strings.TrimSpace(st.draftLabel),
 		Endpoints: endpoints,
@@ -362,9 +362,9 @@ func (a *app) saveRemoteHostDraft() {
 			st.editorSaving = false
 			if err != nil {
 				switch {
-				case errors.Is(err, kongd.ErrInvalidRemoteEndpoint):
+				case errors.Is(err, kongrpc.ErrInvalidRemoteEndpoint):
 					st.editorErr = a.msg().RemoteMobileInvalidEndpoint()
-				case errors.Is(err, kongd.ErrPairingRejected):
+				case errors.Is(err, kongrpc.ErrPairingRejected):
 					st.editorErr = a.msg().RemoteMobilePairingRejected()
 				default:
 					st.editorErr = err.Error()
@@ -373,7 +373,7 @@ func (a *app) saveRemoteHostDraft() {
 				return
 			}
 			st.editorOpen = false
-			a.applyHostsListOutput(kongd.HostsListOutput{
+			a.applyHostsListOutput(kongrpc.HostsListOutput{
 				Hosts: out.Hosts,
 				Hash:  out.Hash,
 			})
@@ -387,7 +387,7 @@ func (a *app) saveRemoteHostDraft() {
 	}()
 }
 
-func (a *app) toggleRemoteHostDisabled(rec kongd.HostRecord, disable bool) {
+func (a *app) toggleRemoteHostDisabled(rec kongrpc.HostRecord, disable bool) {
 	store := a.remoteHostStore()
 	if store == nil {
 		return
@@ -408,7 +408,7 @@ func (a *app) toggleRemoteHostDisabled(rec kongd.HostRecord, disable bool) {
 				a.invalidateAllWindows()
 				return
 			}
-			a.applyHostsListOutput(kongd.HostsListOutput{
+			a.applyHostsListOutput(kongrpc.HostsListOutput{
 				Hosts: out.Hosts,
 				Hash:  out.Hash,
 			})
@@ -421,7 +421,7 @@ func (a *app) toggleRemoteHostDisabled(rec kongd.HostRecord, disable bool) {
 	}()
 }
 
-func (a *app) removeRemoteHostAsync(rec kongd.HostRecord) {
+func (a *app) removeRemoteHostAsync(rec kongrpc.HostRecord) {
 	store := a.remoteHostStore()
 	if store == nil {
 		return
@@ -440,7 +440,7 @@ func (a *app) removeRemoteHostAsync(rec kongd.HostRecord) {
 				a.invalidateAllWindows()
 				return
 			}
-			a.applyHostsListOutput(kongd.HostsListOutput{
+			a.applyHostsListOutput(kongrpc.HostsListOutput{
 				Hosts: out.Hosts,
 				Hash:  out.Hash,
 			})
@@ -478,8 +478,8 @@ func (a *app) openSSHConfigImportModal() {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 		defer cancel()
-		var out kongd.SSHConfigHostsOutput
-		_, err := a.callServerNode(ctx, targetSID, "ssh.config.hosts", kongd.SSHConfigHostsInput{}, &out)
+		var out kongrpc.SSHConfigHostsOutput
+		_, err := a.callServerNode(ctx, targetSID, "ssh.config.hosts", kongrpc.SSHConfigHostsInput{}, &out)
 		apply := func() {
 			if a.serverGenFor(targetSID) != gen || !st.sshImport.importOpen {
 				return
@@ -529,16 +529,16 @@ func (a *app) importSelectedSSHHosts() {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		var lastOut kongd.HostsPutOutput
+		var lastOut kongrpc.HostsPutOutput
 		var firstErr error
 		for _, h := range chosen {
-			rec := kongd.HostRecord{
+			rec := kongrpc.HostRecord{
 				Label:     h.Alias,
 				Endpoints: []string{h.Endpoint},
 				SSHAgent:  h.IdentityAgent,
 			}
-			var out kongd.HostsPutOutput
-			if _, err := a.callServerNode(ctx, targetSID, "hosts.put", kongd.HostsPutInput{Host: rec}, &out); err != nil {
+			var out kongrpc.HostsPutOutput
+			if _, err := a.callServerNode(ctx, targetSID, "hosts.put", kongrpc.HostsPutInput{Host: rec}, &out); err != nil {
 				firstErr = err
 				break
 			}
@@ -557,7 +557,7 @@ func (a *app) importSelectedSSHHosts() {
 			}
 			st.sshImport.importOpen = false
 			if targetSID == localServerID && (len(lastOut.Hosts) > 0 || lastOut.Hash != "") {
-				a.applyHostsListOutput(kongd.HostsListOutput{
+				a.applyHostsListOutput(kongrpc.HostsListOutput{
 					Hosts: lastOut.Hosts,
 					Hash:  lastOut.Hash,
 				})
@@ -641,7 +641,7 @@ func remoteStatusDot(c *ui.Context, o remoteStatusDotOpts) ui.Element {
 	return btn
 }
 
-func hostSourceBadgeText(tx locales.Messages, rec kongd.HostRecord) string {
+func hostSourceBadgeText(tx locales.Messages, rec kongrpc.HostRecord) string {
 	return discoverySourceBadgeText(tx, rec.Source)
 }
 
@@ -701,7 +701,7 @@ func (a *app) discoverRemoteHostsWithStore(store remoteHostStore) {
 
 	go func() {
 		type discoveryResult struct {
-			out kongd.HostsDiscoverOutput
+			out kongrpc.HostsDiscoverOutput
 			err error
 		}
 		localCh := make(chan discoveryResult, 1)
@@ -723,7 +723,7 @@ func (a *app) discoverRemoteHostsWithStore(store remoteHostStore) {
 			if st.disc.discoverGen != gen {
 				return
 			}
-			hosts := kongd.MergeDiscoveredHosts(
+			hosts := kongrpc.MergeDiscoveredHosts(
 				strings.TrimSpace(a.server.status.HostID),
 				a.remoteHostsSnapshot(),
 				st.disc.localDiscovered,
@@ -816,9 +816,9 @@ func (a *app) discoverRemoteHostsWithStore(store remoteHostStore) {
 	}()
 }
 
-func (a *app) removeDiscoveredHost(d kongd.DiscoveredHost) {
+func (a *app) removeDiscoveredHost(d kongrpc.DiscoveredHost) {
 	st := &a.subsystems.remoteHostsUI
-	matches := func(item kongd.DiscoveredHost) bool {
+	matches := func(item kongrpc.DiscoveredHost) bool {
 		return (d.HostID != "" && item.HostID == d.HostID) ||
 			(d.HostID == "" && item.HostID == "" && len(d.Endpoints) > 0 && len(item.Endpoints) > 0 && item.Endpoints[0] == d.Endpoints[0])
 	}
@@ -840,7 +840,7 @@ func (a *app) removeDiscoveredHost(d kongd.DiscoveredHost) {
 	st.disc.localDiscovered = keptLocal
 }
 
-func (a *app) connectDiscoveredTailscaleHost(d kongd.DiscoveredHost) {
+func (a *app) connectDiscoveredTailscaleHost(d kongrpc.DiscoveredHost) {
 	store := a.remoteHostStore()
 	if store == nil || len(d.Endpoints) == 0 {
 		return
@@ -848,7 +848,7 @@ func (a *app) connectDiscoveredTailscaleHost(d kongd.DiscoveredHost) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		out, err := store.PutHost(ctx, kongd.HostRecord{
+		out, err := store.PutHost(ctx, kongrpc.HostRecord{
 			HostID:              d.HostID,
 			Label:               d.Label,
 			Endpoints:           slices.Clone(d.Endpoints),
@@ -865,12 +865,12 @@ func (a *app) connectDiscoveredTailscaleHost(d kongd.DiscoveredHost) {
 				return
 			}
 			a.removeDiscoveredHost(d)
-			a.applyHostsListOutput(kongd.HostsListOutput{Hosts: out.Hosts, Hash: out.Hash})
+			a.applyHostsListOutput(kongrpc.HostsListOutput{Hosts: out.Hosts, Hash: out.Hash})
 		})
 	}()
 }
 
-func (a *app) openPINPairModal(d kongd.DiscoveredHost) {
+func (a *app) openPINPairModal(d kongrpc.DiscoveredHost) {
 	st := &a.subsystems.remoteHostsUI
 	st.pinCloud.pinModalTarget = d
 	st.pinCloud.pinModalInput = ""

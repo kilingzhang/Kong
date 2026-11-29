@@ -16,7 +16,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"kong/locales"
 )
 
@@ -230,12 +230,12 @@ func TestRemoteVideoPreviewDownloadsAndCachesLocally(t *testing.T) {
 	chatID := a.ensureLayout().activeWindow().FocusedBlockID
 
 	a.server.connected = true
-	a.server.status = kongd.ServerStatus{Running: true, HostID: "mobile-client-host"}
-	rec := kongd.HostRecord{ID: "mac-host", Label: "Mac Host", Endpoints: []string{"unix://" + host.socket}}
+	a.server.status = kongrpc.ServerStatus{Running: true, HostID: "mobile-client-host"}
+	rec := kongrpc.HostRecord{ID: "mac-host", Label: "Mac Host", Endpoints: []string{"unix://" + host.socket}}
 	remoteStatus := host.status
 	remoteStatus.HostID = "remote-mac-host"
 	a.gw.mu.Lock()
-	a.gw.hosts = []kongd.HostRecord{rec}
+	a.gw.hosts = []kongrpc.HostRecord{rec}
 	a.gw.nodes["mac-host"] = &meshNodeState{serverConnState: serverConnState{
 		record:        rec,
 		client:        host.client,
@@ -361,12 +361,12 @@ func TestRemoteRichMediaPreviewsAudioPDFHTMLPlistImage(t *testing.T) {
 	chatID := a.ensureLayout().activeWindow().FocusedBlockID
 
 	a.server.connected = true
-	a.server.status = kongd.ServerStatus{Running: true, HostID: "mobile-client-host"}
-	rec := kongd.HostRecord{ID: "mac-host", Label: "Mac Host", Endpoints: []string{"unix://" + host.socket}}
+	a.server.status = kongrpc.ServerStatus{Running: true, HostID: "mobile-client-host"}
+	rec := kongrpc.HostRecord{ID: "mac-host", Label: "Mac Host", Endpoints: []string{"unix://" + host.socket}}
 	remoteStatus := host.status
 	remoteStatus.HostID = "remote-mac-host"
 	a.gw.mu.Lock()
-	a.gw.hosts = []kongd.HostRecord{rec}
+	a.gw.hosts = []kongrpc.HostRecord{rec}
 	a.gw.nodes["mac-host"] = &meshNodeState{serverConnState: serverConnState{
 		record:        rec,
 		client:        host.client,

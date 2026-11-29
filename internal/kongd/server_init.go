@@ -7,6 +7,7 @@ import (
 	"kong/internal/agentsvc"
 	"kong/internal/devicesvc"
 	"kong/internal/kongdb"
+	"kong/internal/kongrpc"
 	"kong/internal/resourcediag"
 	"kong/internal/termsvc"
 	"kong/internal/usagesvc"
@@ -18,7 +19,7 @@ import (
 
 func (s *Server) buildAgentServiceOptions(
 	db *kongdb.DB,
-	resolved Config,
+	resolved kongrpc.Config,
 	exePath string,
 	recordResource func(resourcediag.Event),
 ) agentsvc.Options {
@@ -26,18 +27,23 @@ func (s *Server) buildAgentServiceOptions(
 	if s.protection != nil {
 		markers = s.protection.markers
 	}
+	var sessionActivity func(string) (resourcediag.SessionActivity, bool)
+	if s.resources != nil {
+		sessionActivity = s.resources.SessionActivity
+	}
 	return agentsvc.Options{
-		DB:                     db,
-		ResourceEvent:          recordResource,
-		ResourceMarkers:        markers,
-		ResourceToolHelper:     exePath,
-		StateDir:               resolved.StateDir,
-		ServerSocketPath:       resolved.SocketPath,
-		ServerEndpoint:         resolved.Endpoint,
-		Version:                Version,
-		ProcessFactory:         resolved.CodexProcessFactory,
-		AntigravityConnFactory: resolved.AntigravityConnFactory,
-		ClaudeProbeFunc:        resolved.ClaudeProbe,
+		DB:                      db,
+		ResourceEvent:           recordResource,
+		ResourceMarkers:         markers,
+		ResourceToolHelper:      exePath,
+		SessionResourceActivity: sessionActivity,
+		StateDir:                resolved.StateDir,
+		ServerSocketPath:        resolved.SocketPath,
+		ServerEndpoint:          resolved.Endpoint,
+		Version:                 kongrpc.Version,
+		CodexTransportFactory:   resolved.CodexTransportFactory,
+		AntigravityConnFactory:  resolved.AntigravityConnFactory,
+		ClaudeProbeFunc:         resolved.ClaudeProbe,
 		OnIndexChanged: func(snap agentsvc.IndexSnapshot) {
 			wireSnap := agentsvc.ProjectIndexForWire(snap)
 			s.mu.Lock()
@@ -66,8 +72,8 @@ func (s *Server) buildAgentServiceOptions(
 				if len(tmp[0].ExtensionOverlays) > 0 {
 					ev.Item = &tmp[0]
 					if ev.Item.ID != "" {
-						if ov := ev.Item.ExtensionOverlays[TranslationPluginID]; ov != nil {
-							_ = s.overlays.Put(TranslationPluginID, ev.SessionID, ev.Item.ID, "", *ov)
+						if ov := ev.Item.ExtensionOverlays[kongrpc.TranslationPluginID]; ov != nil {
+							_ = s.overlays.Put(kongrpc.TranslationPluginID, ev.SessionID, ev.Item.ID, "", *ov)
 						}
 					}
 				}
@@ -90,7 +96,7 @@ func (s *Server) buildAgentServiceOptions(
 		// bundle already ships. Records carry ids, kinds, counts, and statuses
 		// only, never message text.
 		Diag: s.logDiagnostic,
-		OnBinaryStateChanged: func(st agentsvc.CodexBinaryState) {
+		OnBinaryStateChanged: func(st agentsvc.ProviderBinaryState) {
 			if st.Driver == "" {
 				st.Driver = agentsvc.EngineCodex
 			}
@@ -103,7 +109,7 @@ func (s *Server) buildAgentServiceOptions(
 			s.broadcastAllLocked("provider_status_changed", agentsvc.BuildCodexProviderStatusSnapshot(st))
 			s.mu.Unlock()
 		},
-		OnAntigravityBinaryStateChanged: func(st agentsvc.CodexBinaryState) {
+		OnAntigravityBinaryStateChanged: func(st agentsvc.ProviderBinaryState) {
 			if st.Driver == "" {
 				st.Driver = agentsvc.EngineAntigravity
 			}
@@ -121,7 +127,12 @@ func (s *Server) buildAgentServiceOptions(
 			s.broadcastAllLocked("provider_status_changed", agentsvc.BuildClaudeProviderStatusSnapshot("", st))
 			s.mu.Unlock()
 		},
-		OnExternalCLIBinaryStateChanged: func(st agentsvc.CodexBinaryState) {
+		OnProviderStatusChanged: func(snap agentsvc.ProviderStatusSnapshot) {
+			s.mu.Lock()
+			s.broadcastAllLocked("provider_status_changed", snap)
+			s.mu.Unlock()
+		},
+		OnExternalCLIBinaryStateChanged: func(st agentsvc.ProviderBinaryState) {
 			s.mu.Lock()
 			s.broadcastAllLocked("provider_binary_changed", st)
 			s.mu.Unlock()
@@ -152,7 +163,7 @@ func (s *Server) buildAgentServiceOptions(
 }
 
 func (s *Server) initUsageAndTerminalServices(
-	resolved Config,
+	resolved kongrpc.Config,
 	hostID string,
 	recordResource func(resourcediag.Event),
 ) error {
@@ -160,7 +171,7 @@ func (s *Server) initUsageAndTerminalServices(
 	usageSvc, err := usagesvc.New(usagesvc.Options{
 		StateDir:             resolved.StateDir,
 		HostID:               hostID,
-		AllowNetworkFetch:    resolved.CodexProcessFactory == nil,
+		AllowNetworkFetch:    resolved.CodexTransportFactory == nil,
 		ClaudeBinaryResolver: agentSvc.ResolveClaudeBinaryPath,
 		ClaudeConfigDirs:     agentSvc.ClaudeConfigDirs,
 		GrokBinaryResolver: func(ctx context.Context) string {
@@ -173,6 +184,9 @@ func (s *Server) initUsageAndTerminalServices(
 			list := []usagesvc.ProviderAccountLimits{agentSvc.UsageLimits(ctx, refresh)}
 			if claudeLims := agentSvc.ClaudeUsageLimitsSnapshots(); len(claudeLims) > 0 {
 				list = append(list, claudeLims...)
+			}
+			if fakeLim := agentSvc.FakeUsageLimitsSnapshot(); fakeLim != nil {
+				list = append(list, *fakeLim)
 			}
 			return list
 		},
@@ -203,7 +217,7 @@ func (s *Server) initUsageAndTerminalServices(
 	return nil
 }
 
-func (s *Server) registerCoreModulesAndDevices(db *kongdb.DB, resolved Config, logger *log.Logger) {
+func (s *Server) registerCoreModulesAndDevices(db *kongdb.DB, resolved kongrpc.Config, logger *log.Logger) {
 	agentSvc := s.agent
 	for _, mod := range []ServerModule{
 		newFuncServerModule("resource_protection", func(srv *Server) error { srv.registerResourceProtectionMethods(); return nil }, nil),
@@ -225,7 +239,11 @@ func (s *Server) registerCoreModulesAndDevices(db *kongdb.DB, resolved Config, l
 			if s.translator != nil {
 				origPrompt := prompt
 				var transformed bool
-				prompt, transformed = s.translator.BeforeTurnSend(ctx, sessionID, opts.Engine, prompt, opts.SkipTranslation)
+				var tErr error
+				prompt, transformed, tErr = s.translator.BeforeTurnSend(ctx, sessionID, opts.Engine, prompt, opts.SkipTranslation)
+				if tErr != nil {
+					return tErr
+				}
 				if transformed && strings.TrimSpace(opts.TitleSeed) == "" {
 					opts.TitleSeed = origPrompt
 				}
@@ -233,8 +251,18 @@ func (s *Server) registerCoreModulesAndDevices(db *kongdb.DB, resolved Config, l
 			_, _, err := s.agent.StartTurnWithOptions(ctx, sessionID, prompt, opts)
 			return err
 		})
+		s.agent.SetQueuedTurnPromptTransform(func(ctx context.Context, sessionID, engine, prompt string, skipTranslation bool) (string, bool, error) {
+			if s.translator == nil {
+				return prompt, false, nil
+			}
+			sentPrompt, transformed, tErr := s.translator.BeforeTurnSend(ctx, sessionID, engine, prompt, skipTranslation)
+			if tErr != nil {
+				return prompt, false, kongrpc.NewAPIError(kongrpc.ErrCodeTranslationFailed, 502, tErr.Error())
+			}
+			return sentPrompt, transformed, nil
+		})
 	}
-	s.docs.onMeshProfileUpdated = func(p MeshProfile) {
+	s.docs.onMeshProfileUpdated = func(p kongrpc.MeshProfile) {
 		if s.transports.peerHub != nil {
 			s.transports.peerHub.BroadcastMeshProfile(p)
 		}
@@ -287,7 +315,7 @@ func (s *Server) registerCoreModulesAndDevices(db *kongdb.DB, resolved Config, l
 	}
 }
 
-func (s *Server) initNetworkAndExtensions(resolved Config, logger *log.Logger) error {
+func (s *Server) initNetworkAndExtensions(resolved kongrpc.Config, logger *log.Logger) error {
 	agentSvc := s.agent
 	s.network.State = "disabled"
 	directSvc, tlsFP, err := newDirectListenerService(s)
@@ -300,7 +328,7 @@ func (s *Server) initNetworkAndExtensions(resolved Config, logger *log.Logger) e
 	s.network.TLSFingerprint = tlsFP
 	s.transports.tailnet = newTailnetService(s)
 	s.transports.pairing = newPairingService(s.cfg.StateDir)
-	remoteHostEnv := RemoteHostEnvironment{}
+	remoteHostEnv := kongrpc.RemoteHostEnvironment{}
 	if resolved.RemoteHostEnv != nil {
 		remoteHostEnv = *resolved.RemoteHostEnv
 	}
@@ -366,6 +394,6 @@ func (s *Server) initNetworkAndExtensions(resolved Config, logger *log.Logger) e
 	s.lifecycle.artideckUpdateContext, s.lifecycle.artideckUpdateCancel = context.WithCancel(context.Background())
 	agentSvc.SetExtensionBridge(extMgr)
 	s.registerExtensionMethods()
-	s.commandResults = make(map[string]CommandResult)
+	s.commandResults = make(map[string]kongrpc.CommandResult)
 	return nil
 }

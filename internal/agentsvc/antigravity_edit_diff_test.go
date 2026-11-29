@@ -231,7 +231,7 @@ func TestAntigravityPlanChecklistSubagentLiveToolsAndGoalHydrate(t *testing.T) {
 	sawSubagent := false
 	compactionStarts := 0
 	for _, ev := range events {
-		if ev.Type == "turn_plan_updated" && ev.Item != nil && ev.Item.Source == "checklist" && ev.Item.Status == "running" {
+		if ev.Type == "turn_plan_updated" && ev.Item != nil && ev.Item.Source == "checklist" && ev.Item.Status == "completed" {
 			sawPlan = true
 		}
 		if ev.Type == "subagent_updated" && ev.Item != nil && ev.Item.Kind == "subagent" && len(ev.Item.Subagents) == 1 && ev.Item.Subagents[0].Role == "Code Reviewer" {

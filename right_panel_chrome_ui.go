@@ -3,7 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 )
 
 func (a *app) renderRightPanelBlock(c *ui.Context, blk *UIBlock, opts rightPanelBlockOpts) {
@@ -22,7 +22,7 @@ func (a *app) renderRightPanelBlock(c *ui.Context, blk *UIBlock, opts rightPanel
 	if !hasProj && blk.ProjectID != "" {
 		sid, root, _, hasProj = a.agentBlockEffectiveServerAndRoot(blk)
 	}
-	var sum kongd.FSGitSummaryOutput
+	var sum kongrpc.FSGitSummaryOutput
 	if root != "" {
 		sum, _, _ = a.agentGitSummaryForServer(sid, root, "HEAD", false)
 		if sum.IsRepo && sum.HasGH {

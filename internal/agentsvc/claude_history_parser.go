@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"kong/internal/pathfmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -226,7 +227,7 @@ func ListExternalClaudeTranscripts(configDir, targetCwd string) []ExternalClaude
 		if resolved, err := filepath.EvalSymlinks(cleanTarget); err == nil {
 			cleanTarget = resolved
 		}
-		targetMainRoot = claudeMainCheckoutRoot(cleanTarget)
+		targetMainRoot = pathfmt.MainCheckoutRoot(cleanTarget)
 	}
 	projectsDir := filepath.Join(configDir, "projects")
 	projEntries, err := os.ReadDir(projectsDir)
@@ -246,7 +247,7 @@ func ListExternalClaudeTranscripts(configDir, targetCwd string) []ExternalClaude
 		if resolved, rErr := filepath.EvalSymlinks(c); rErr == nil {
 			c = resolved
 		}
-		cMain := claudeMainCheckoutRoot(c)
+		cMain := pathfmt.MainCheckoutRoot(c)
 		cwdCache[raw] = resolvedCwdEntry{clean: c, mainRoot: cMain}
 		return c, cMain
 	}

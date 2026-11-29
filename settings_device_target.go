@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"kong/internal/transport/p2p"
 	"kong/locales"
 	"runtime"
@@ -24,10 +24,10 @@ type settingsDeviceTarget struct {
 type remoteDeviceSettingsState struct {
 	serverID        string
 	srvConn         remoteDevServerConnState
-	status          kongd.ServerStatus
+	status          kongrpc.ServerStatus
 	formState       remoteDevFormState
 	lastErr         string
-	remoteHost      kongd.RemoteHostStatus
+	remoteHost      kongrpc.RemoteHostStatus
 	extCatalogState remoteDevExtensionsState
 	p2pProbing      bool
 	p2pProbe        p2p.ProbeResult
@@ -40,10 +40,10 @@ type remoteDeviceSettingsState struct {
 }
 
 type remoteDevFormState struct {
-	draft            kongd.ServerSettings
+	draft            kongrpc.ServerSettings
 	draftReady       bool
 	settingsDirty    bool
-	settingsInFlight *kongd.ServerSettings
+	settingsInFlight *kongrpc.ServerSettings
 	busy             bool
 	signingIn        bool
 	signingOut       bool
@@ -56,7 +56,7 @@ type remoteDevServerConnState struct {
 	statusLoading     bool
 	pairedLoaded      bool
 	pairedLoading     bool
-	pairedClients     []kongd.PairedClientSummary
+	pairedClients     []kongrpc.PairedClientSummary
 	remoteHostLoaded  bool
 	remoteHostLoading bool
 	remoteHostErr     string
@@ -66,18 +66,18 @@ type remoteDevCodexAgyBinsState struct {
 	codexBinaryLoaded  bool
 	codexBinaryLoading bool
 	codexBinaryBusy    bool
-	codexBinary        agentsvc.CodexBinaryState
+	codexBinary        agentsvc.ProviderBinaryState
 	agyBinaryLoaded    bool
 	agyBinaryLoading   bool
 	agyBinaryBusy      bool
-	agyBinary          agentsvc.CodexBinaryState
+	agyBinary          agentsvc.ProviderBinaryState
 }
 
 type remoteDevExtKongBinsState struct {
 	extCLILoaded       bool
 	extCLILoading      bool
 	extCLIBusy         map[string]bool
-	extCLIs            map[string]agentsvc.CodexBinaryState
+	extCLIs            map[string]agentsvc.ProviderBinaryState
 	kongCLILoaded      bool
 	kongCLILoading     bool
 	kongCLIReqBusy     bool
@@ -95,11 +95,11 @@ type remoteDevExtensionsState struct {
 	extBusyAction     string
 	extErrText        string
 	extErrID          string
-	extensions        []kongd.ExtensionStatusInfo
-	extCatalog        []kongd.OfficialCatalogEntry
+	extensions        []kongrpc.ExtensionStatusInfo
+	extCatalog        []kongrpc.OfficialCatalogEntry
 	extDoctorPluginID string
 	extDoctorHealthy  bool
-	extDoctorChecks   []kongd.PluginDoctorCheck
+	extDoctorChecks   []kongrpc.PluginDoctorCheck
 }
 
 // isNodeScopedSettingsPage reports whether the active settings page configures
@@ -130,7 +130,7 @@ func (a *app) remoteDeviceSettings(serverID string) *remoteDeviceSettingsState {
 			serverID: sid,
 			extKongBins: remoteDevExtKongBinsState{
 				extCLIBusy: make(map[string]bool),
-				extCLIs:    make(map[string]agentsvc.CodexBinaryState),
+				extCLIs:    make(map[string]agentsvc.ProviderBinaryState),
 			},
 		}
 		a.settings.remoteDevices[sid] = st
@@ -139,7 +139,7 @@ func (a *app) remoteDeviceSettings(serverID string) *remoteDeviceSettingsState {
 		st.extKongBins.extCLIBusy = make(map[string]bool)
 	}
 	if st.extKongBins.extCLIs == nil {
-		st.extKongBins.extCLIs = make(map[string]agentsvc.CodexBinaryState)
+		st.extKongBins.extCLIs = make(map[string]agentsvc.ProviderBinaryState)
 	}
 	return st
 }
@@ -360,7 +360,7 @@ func (a *app) effectiveSettingsTarget() string {
 // isCurrentSettingsDevice reports whether rec is the remote device whose
 // settings page is open, so the device list can label that row instead of
 // presenting the same device as a separately discovered one.
-func (a *app) isCurrentSettingsDevice(rec kongd.HostRecord) bool {
+func (a *app) isCurrentSettingsDevice(rec kongrpc.HostRecord) bool {
 	if a == nil {
 		return false
 	}
@@ -418,14 +418,14 @@ func (a *app) settingsTargetLabel(tx locales.Messages, targetID string) string {
 	}
 }
 
-func (a *app) mirrorRemoteExternalCLIBinary(serverID string, bin agentsvc.CodexBinaryState) {
+func (a *app) mirrorRemoteExternalCLIBinary(serverID string, bin agentsvc.ProviderBinaryState) {
 	sid := normalizeServerID(serverID)
 	if sid == localServerID || bin.Driver == "" {
 		return
 	}
 	a.ensureExtCLIMaps()
 	if a.agent.binExtB.extBinariesByServer[sid] == nil {
-		a.agent.binExtB.extBinariesByServer[sid] = make(map[string]agentsvc.CodexBinaryState)
+		a.agent.binExtB.extBinariesByServer[sid] = make(map[string]agentsvc.ProviderBinaryState)
 	}
 	a.agent.binExtB.extBinariesByServer[sid][bin.Driver] = bin
 	a.agent.binExtB.extBinariesServerLoaded[sid] = true
@@ -557,10 +557,10 @@ func (a *app) refreshRemoteDeviceStatusAsync(serverID string, force bool) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
-		var status kongd.ServerStatus
+		var status kongrpc.ServerStatus
 		_, err := a.callServerNode(ctx, serverID, "management.status", nil, &status)
 		if err != nil {
-			var pub kongd.ServerStatus
+			var pub kongrpc.ServerStatus
 			if _, pErr := a.callServerNode(ctx, serverID, "server.status", nil, &pub); pErr == nil {
 				status = pub
 				err = nil
@@ -583,7 +583,7 @@ func (a *app) refreshRemoteDeviceStatusAsync(serverID string, force bool) {
 	}()
 }
 
-func (a *app) acceptRemoteDeviceStatus(serverID string, status kongd.ServerStatus) {
+func (a *app) acceptRemoteDeviceStatus(serverID string, status kongrpc.ServerStatus) {
 	st := a.remoteDeviceSettings(serverID)
 	if st == nil {
 		return
@@ -619,7 +619,7 @@ func (a *app) refreshRemoteDevicePairedClientsAsync(serverID string, force bool)
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
 		var out struct {
-			Clients []kongd.PairedClientSummary `json:"clients"`
+			Clients []kongrpc.PairedClientSummary `json:"clients"`
 		}
 		_, err := a.callServerNode(ctx, serverID, "management.pairing.list", nil, &out)
 		a.runServerMain(func() {
@@ -650,7 +650,7 @@ func (a *app) refreshRemoteDeviceHostStatusAsync(serverID string, force bool) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 		defer cancel()
-		var status kongd.RemoteHostStatus
+		var status kongrpc.RemoteHostStatus
 		_, err := a.callServerNode(ctx, serverID, "remotehost.status", map[string]any{}, &status)
 		a.runServerMain(func() {
 			if a.serverGenFor(serverID) != gen {
@@ -685,7 +685,7 @@ func (a *app) refreshRemoteDeviceIntegrationsAsync(serverID string, force bool) 
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			var bin agentsvc.CodexBinaryState
+			var bin agentsvc.ProviderBinaryState
 			_, err := a.callServerNode(ctx, serverID, "provider.binary.status", map[string]any{"driver": agentsvc.EngineCodex}, &bin)
 			a.runOnCodexBinaryMain(func() {
 				if a.serverGenFor(serverID) != gen {
@@ -707,7 +707,7 @@ func (a *app) refreshRemoteDeviceIntegrationsAsync(serverID string, force bool) 
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			var bin agentsvc.CodexBinaryState
+			var bin agentsvc.ProviderBinaryState
 			_, err := a.callServerNode(ctx, serverID, "provider.binary.status", map[string]any{"driver": agentsvc.EngineAntigravity}, &bin)
 			a.runOnCodexBinaryMain(func() {
 				if a.serverGenFor(serverID) != gen {
@@ -729,7 +729,7 @@ func (a *app) refreshRemoteDeviceIntegrationsAsync(serverID string, force bool) 
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 			defer cancel()
-			var m map[string]agentsvc.CodexBinaryState
+			var m map[string]agentsvc.ProviderBinaryState
 			_, err := a.callServerNode(ctx, serverID, "provider.binary.list", nil, &m)
 			a.runOnCodexBinaryMain(func() {
 				if a.serverGenFor(serverID) != gen {
@@ -739,7 +739,7 @@ func (a *app) refreshRemoteDeviceIntegrationsAsync(serverID string, force bool) 
 				st.extKongBins.extCLILoading = false
 				if err == nil {
 					if m == nil {
-						m = make(map[string]agentsvc.CodexBinaryState)
+						m = make(map[string]agentsvc.ProviderBinaryState)
 					}
 					st.extKongBins.extCLIs = m
 					st.extKongBins.extCLILoaded = true
@@ -769,7 +769,7 @@ func (a *app) refreshRemoteDeviceIntegrationsAsync(serverID string, force bool) 
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 			defer cancel()
-			var out kongd.PluginCatalogOutput
+			var out kongrpc.PluginCatalogOutput
 			_, err := a.callServerNode(ctx, serverID, "plugin.catalog", nil, &out)
 			a.runServerMain(func() {
 				if a.serverGenFor(serverID) != gen {
@@ -782,7 +782,7 @@ func (a *app) refreshRemoteDeviceIntegrationsAsync(serverID string, force bool) 
 					if len(out.Catalog) > 0 {
 						st.extCatalogState.extCatalog = out.Catalog
 					} else {
-						st.extCatalogState.extCatalog = kongd.BuiltInExtensionCatalog()
+						st.extCatalogState.extCatalog = kongrpc.BuiltInExtensionCatalog()
 					}
 					st.extCatalogState.extLoaded = true
 				}

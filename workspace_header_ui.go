@@ -2,7 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"kong/locales"
 	"os"
 	"strings"
@@ -96,7 +96,7 @@ func (a *app) openAgentWorkspacePopover(c *ui.Context, blockID, subView string) 
 	pv.wsGitA.wsScriptErr = ""
 
 	sid, root, _, hasProj := a.agentBlockEffectiveServerAndRoot(blk)
-	var sum kongd.FSGitSummaryOutput
+	var sum kongrpc.FSGitSummaryOutput
 	if hasProj && root != "" {
 		sum, _, _ = a.agentGitSummaryForServer(sid, root, "HEAD", true)
 	}
@@ -164,7 +164,7 @@ func (a *app) loadWorkspacePopoverBranches(blockID string, pv *agentPaneView, si
 	}
 	pv.wsGitA.wsBranchesLoading = true
 	pv.wsGitA.wsBranchesErr = ""
-	a.fetchGitBranchesForServer(sid, root, func(out kongd.FSGitBranchesOutput, err error) {
+	a.fetchGitBranchesForServer(sid, root, func(out kongrpc.FSGitBranchesOutput, err error) {
 		cur := a.agent.panes[blockID]
 		if cur == nil {
 			return
@@ -180,7 +180,7 @@ func (a *app) loadWorkspacePopoverBranches(blockID string, pv *agentPaneView, si
 	})
 }
 
-func (a *app) prepareWorkspaceGitActionForm(blockID string, pv *agentPaneView, sid, root string, sum kongd.FSGitSummaryOutput) {
+func (a *app) prepareWorkspaceGitActionForm(blockID string, pv *agentPaneView, sid, root string, sum kongrpc.FSGitSummaryOutput) {
 	if pv == nil {
 		return
 	}
@@ -206,10 +206,10 @@ func (a *app) requestWorkspaceCommitMessage(blockID string, pv *agentPaneView, s
 		return
 	}
 	pv.wsGitB.wsGitMsgGenLoading = true
-	a.execGitActionForServer(sid, kongd.FSGitActionInput{
+	a.execGitActionForServer(sid, kongrpc.FSGitActionInput{
 		Path:   root,
 		Action: "generate_message",
-	}, func(out kongd.FSGitActionOutput, err error) {
+	}, func(out kongrpc.FSGitActionOutput, err error) {
 		cur := a.agent.panes[blockID]
 		if cur == nil {
 			return
@@ -462,118 +462,118 @@ func (a *app) renderNarrowThreadDetailsPopover(c *ui.Context, args threadDetails
 
 	phonePopoverOrSheet(c, anchor, phonePopoverSheetOpts{key: "ws-pop-sheet-" + blk.ID, open: &pv.wsGitA.workspacePopoverOpen, title: tx.WorkspaceMenuTooltip(),
 		sheetBg: surf.PopoverBg, borderCol: surf.PopoverBorder, onOpenSheet: func() { pv.compFocus.composerFocused = false }}, func(panel ui.Element, sheet bool) {
-			c.OnWindowShortcut(0, ui.KeyEscape, func() {
-				if pv.anyTDMenuOpen() {
+		c.OnWindowShortcut(0, ui.KeyEscape, func() {
+			if pv.anyTDMenuOpen() {
+				pv.closeAllTDMenus()
+				return
+			}
+			pv.wsGitA.workspacePopoverOpen = false
+		})
+		if sheet {
+			tones := a.agentChatTones(t, p)
+			btnSz := a.touchControlSize(c, 28)
+			ui.Row(c).FillWidth().Padding(0, 2, 6, 4).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
+				ui.Text(c, tx.TdTitle()).FontSize(15).FontWeight(600).TextColor(p.Text).
+					SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+				visBtn := ui.ButtonBase(c.Key("ws-sheet-vis-"+blk.ID)).Size(btnSz, btnSz).Radius(btnSz / 2).Center().Shrink(0).
+					Label(tx.TdShowInThreadDetails()).Tooltip(tx.TdShowInThreadDetails())
+				applyTouchPressScale(c, visBtn, 0.92, disableMotion)
+				visBtn.Children(func() {
+					pill := ui.Box(c).Size(36, 36).Radius(18).Center().Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder)
+					if pv.tdMenusA.tdVisibilityMenuOpen {
+						pill.Background(surf.RowSelected)
+					} else if visBtn.Pressed() {
+						pill.Background(p.Pressed)
+					} else if touchHover(c, visBtn) {
+						pill.Background(surf.RowHover)
+					}
+					pill.Children(func() { tdSlidersIcon.standardView(c, tones.Secondary) })
+				})
+				visBtn.OnClick(func() {
+					a.touchHapticSelection(c)
+					next := !pv.tdMenusA.tdVisibilityMenuOpen
 					pv.closeAllTDMenus()
-					return
+					pv.tdMenusA.tdVisibilityMenuOpen = next
+				})
+				if pv.tdMenusA.tdVisibilityMenuOpen || isPhoneWorkspace(c) {
+					a.renderThreadDetailsVisibilityPopover(c, threadDetailsCtrlArgs{p: p, tones: tones, surf: surf, tx: tx, blk: blk, pv: pv}, visBtn)
 				}
-				pv.wsGitA.workspacePopoverOpen = false
+				closeBtn := ui.ButtonBase(c.Key("ws-sheet-close-"+blk.ID)).Size(btnSz, btnSz).Radius(btnSz / 2).Center().Shrink(0).
+					Label(tx.LayoutClosePane())
+				applyTouchPressScale(c, closeBtn, 0.92, disableMotion)
+				closeBtn.Children(func() {
+					pill := ui.Box(c).Size(36, 36).Radius(18).Center().Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder)
+					if closeBtn.Pressed() {
+						pill.Background(p.Pressed)
+					} else if touchHover(c, closeBtn) {
+						pill.Background(surf.RowHover)
+					}
+					pill.Children(func() { closeIcon.standardView(c, tones.Secondary) })
+				})
+				closeBtn.OnClick(func() {
+					a.touchHapticLight(c)
+					pv.closeAllTDMenus()
+					pv.wsGitA.workspacePopoverOpen = false
+				})
 			})
-			if sheet {
+			ui.Scroll(c.Key("ws-pop-sheet-scroll-"+blk.ID)).FillWidth().Grow(1).MinHeight(0).
+				TrackScroll(&pv.tdLayout.tdCardScroll).ScrollbarAxes(false, true).Children(func() {
+				ui.Column(c).FillWidth().Padding(0, 0, max(float32(14), a.viewport.SafeBottom+8), 0).Children(func() {
+					a.renderThreadDetailsCardBody(c, threadDetailsCardArgs{t: t, p: p, tx: tx, blk: blk, pv: pv, density: tdDensityFull, inSheet: true})
+				})
+			})
+			return
+		}
+		winW, winH := c.Size()
+		top, right, bottom, left := c.SafeArea()
+		popW := threadDetailsCardWidth
+		if winW > 0 {
+			popW = min(threadDetailsCardWidth, max(240, winW-left-right-24))
+		}
+		popoverMaxH := float32(520)
+		if winH > 0 {
+			// Matches T3 Code's max-h-[min(calc(100dvh-6.5rem),calc(var(--available-height,100dvh)-1rem))]
+			// while respecting iOS/iPadOS safe areas and on-screen keyboard insets.
+			popoverMaxH = max(180, min(winH-104, winH-top-bottom-56))
+		}
+		density := resolveThreadDetailsCardDensity(popoverMaxH, pv.tdLayout.tdCardCoreFullH, pv.tdLayout.tdCardCoreCompactH)
+		panel.Width(popW).MaxHeight(popoverMaxH).Radius(16).Padding(0).Clip().
+			Background(surf.PopoverBg).Border(1, surf.PopoverBorder).
+			Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.24))
+		a.attachThreadDetailsVisibilityContextMenu(c, p, panel, "td-vis-pop-"+blk.ID, tx)
+		panel.Children(func() {
+			if a.useTouchUI(c) {
 				tones := a.agentChatTones(t, p)
 				btnSz := a.touchControlSize(c, 28)
-				ui.Row(c).FillWidth().Padding(0, 2, 6, 4).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-					ui.Text(c, tx.TdTitle()).FontSize(15).FontWeight(600).TextColor(p.Text).
+				ui.Row(c).FillWidth().Padding(6, 8, 2, 12).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
+					ui.Text(c, tx.TdTitle()).FontSize(13).FontWeight(600).TextColor(tones.Secondary).
 						SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-					visBtn := ui.ButtonBase(c.Key("ws-sheet-vis-"+blk.ID)).Size(btnSz, btnSz).Radius(btnSz / 2).Center().Shrink(0).
+					visBtn := ui.ButtonBase(c.Key("ws-pop-vis-"+blk.ID)).Size(btnSz, btnSz).Radius(8).Center().Shrink(0).
 						Label(tx.TdShowInThreadDetails()).Tooltip(tx.TdShowInThreadDetails())
-					applyTouchPressScale(c, visBtn, 0.92, disableMotion)
-					visBtn.Children(func() {
-						pill := ui.Box(c).Size(36, 36).Radius(18).Center().Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder)
-						if pv.tdMenusA.tdVisibilityMenuOpen {
-							pill.Background(surf.RowSelected)
-						} else if visBtn.Pressed() {
-							pill.Background(p.Pressed)
-						} else if touchHover(c, visBtn) {
-							pill.Background(surf.RowHover)
-						}
-						pill.Children(func() { tdSlidersIcon.standardView(c, tones.Secondary) })
-					})
+					if pv.tdMenusA.tdVisibilityMenuOpen {
+						visBtn.Background(surf.RowSelected)
+					} else if visBtn.Pressed() {
+						visBtn.Background(p.Pressed)
+					} else if visBtn.Hovered() {
+						visBtn.Background(surf.RowHover)
+					}
+					visBtn.Children(func() { tdSlidersIcon.standardView(c, tones.Secondary) })
 					visBtn.OnClick(func() {
-						a.touchHapticSelection(c)
 						next := !pv.tdMenusA.tdVisibilityMenuOpen
 						pv.closeAllTDMenus()
 						pv.tdMenusA.tdVisibilityMenuOpen = next
 					})
-					if pv.tdMenusA.tdVisibilityMenuOpen || isPhoneWorkspace(c) {
+					if pv.tdMenusA.tdVisibilityMenuOpen {
 						a.renderThreadDetailsVisibilityPopover(c, threadDetailsCtrlArgs{p: p, tones: tones, surf: surf, tx: tx, blk: blk, pv: pv}, visBtn)
 					}
-					closeBtn := ui.ButtonBase(c.Key("ws-sheet-close-"+blk.ID)).Size(btnSz, btnSz).Radius(btnSz / 2).Center().Shrink(0).
-						Label(tx.LayoutClosePane())
-					applyTouchPressScale(c, closeBtn, 0.92, disableMotion)
-					closeBtn.Children(func() {
-						pill := ui.Box(c).Size(36, 36).Radius(18).Center().Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder)
-						if closeBtn.Pressed() {
-							pill.Background(p.Pressed)
-						} else if touchHover(c, closeBtn) {
-							pill.Background(surf.RowHover)
-						}
-						pill.Children(func() { closeIcon.standardView(c, tones.Secondary) })
-					})
-					closeBtn.OnClick(func() {
-						a.touchHapticLight(c)
-						pv.closeAllTDMenus()
-						pv.wsGitA.workspacePopoverOpen = false
-					})
 				})
-				ui.Scroll(c.Key("ws-pop-sheet-scroll-"+blk.ID)).FillWidth().Grow(1).MinHeight(0).
-					TrackScroll(&pv.tdLayout.tdCardScroll).ScrollbarAxes(false, true).Children(func() {
-					ui.Column(c).FillWidth().Padding(0, 0, max(float32(14), a.viewport.SafeBottom+8), 0).Children(func() {
-						a.renderThreadDetailsCardBody(c, threadDetailsCardArgs{t: t, p: p, tx: tx, blk: blk, pv: pv, density: tdDensityFull, inSheet: true})
-					})
-				})
-				return
 			}
-			winW, winH := c.Size()
-			top, right, bottom, left := c.SafeArea()
-			popW := threadDetailsCardWidth
-			if winW > 0 {
-				popW = min(threadDetailsCardWidth, max(240, winW-left-right-24))
-			}
-			popoverMaxH := float32(520)
-			if winH > 0 {
-				// Matches T3 Code's max-h-[min(calc(100dvh-6.5rem),calc(var(--available-height,100dvh)-1rem))]
-				// while respecting iOS/iPadOS safe areas and on-screen keyboard insets.
-				popoverMaxH = max(180, min(winH-104, winH-top-bottom-56))
-			}
-			density := resolveThreadDetailsCardDensity(popoverMaxH, pv.tdLayout.tdCardCoreFullH, pv.tdLayout.tdCardCoreCompactH)
-			panel.Width(popW).MaxHeight(popoverMaxH).Radius(16).Padding(0).Clip().
-				Background(surf.PopoverBg).Border(1, surf.PopoverBorder).
-				Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.24))
-			a.attachThreadDetailsVisibilityContextMenu(c, p, panel, "td-vis-pop-"+blk.ID, tx)
-			panel.Children(func() {
-				if a.useTouchUI(c) {
-					tones := a.agentChatTones(t, p)
-					btnSz := a.touchControlSize(c, 28)
-					ui.Row(c).FillWidth().Padding(6, 8, 2, 12).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-						ui.Text(c, tx.TdTitle()).FontSize(13).FontWeight(600).TextColor(tones.Secondary).
-							SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-						visBtn := ui.ButtonBase(c.Key("ws-pop-vis-"+blk.ID)).Size(btnSz, btnSz).Radius(8).Center().Shrink(0).
-							Label(tx.TdShowInThreadDetails()).Tooltip(tx.TdShowInThreadDetails())
-						if pv.tdMenusA.tdVisibilityMenuOpen {
-							visBtn.Background(surf.RowSelected)
-						} else if visBtn.Pressed() {
-							visBtn.Background(p.Pressed)
-						} else if visBtn.Hovered() {
-							visBtn.Background(surf.RowHover)
-						}
-						visBtn.Children(func() { tdSlidersIcon.standardView(c, tones.Secondary) })
-						visBtn.OnClick(func() {
-							next := !pv.tdMenusA.tdVisibilityMenuOpen
-							pv.closeAllTDMenus()
-							pv.tdMenusA.tdVisibilityMenuOpen = next
-						})
-						if pv.tdMenusA.tdVisibilityMenuOpen {
-							a.renderThreadDetailsVisibilityPopover(c, threadDetailsCtrlArgs{p: p, tones: tones, surf: surf, tx: tx, blk: blk, pv: pv}, visBtn)
-						}
-					})
-				}
-				ui.Scroll(c.Key("td-popover-scroll-"+blk.ID)).FillWidth().MaxHeight(popoverMaxH).
-					TrackScroll(&pv.tdLayout.tdCardScroll).ScrollbarAxes(false, true).Children(func() {
-					a.renderThreadDetailsCardBody(c, threadDetailsCardArgs{t: t, p: p, tx: tx, blk: blk, pv: pv, density: density, inSheet: false})
-				})
+			ui.Scroll(c.Key("td-popover-scroll-"+blk.ID)).FillWidth().MaxHeight(popoverMaxH).
+				TrackScroll(&pv.tdLayout.tdCardScroll).ScrollbarAxes(false, true).Children(func() {
+				a.renderThreadDetailsCardBody(c, threadDetailsCardArgs{t: t, p: p, tx: tx, blk: blk, pv: pv, density: density, inSheet: false})
 			})
 		})
+	})
 }
 
 // renderResidentThreadDetailsOverlay renders the resident T3 Code ThreadDetailsCard
@@ -593,7 +593,7 @@ func (a *app) renderResidentThreadDetailsOverlay(
 	if inlineOK && pv.wsGitA.workspacePopoverOpen {
 		pv.wsGitA.workspacePopoverOpen = false
 	}
-	var sum kongd.FSGitSummaryOutput
+	var sum kongrpc.FSGitSummaryOutput
 	needSum := (inlineOK && a.prefs.Interface.ThreadDetailsOpen) || pv.tdLayout.tdCommitDialogOpen
 	if needSum && hasProj && root != "" {
 		sum, _, _ = a.agentGitSummaryForServer(sid, root, "HEAD", false)

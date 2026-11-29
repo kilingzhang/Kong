@@ -112,19 +112,20 @@ type agentComposerTriggerArgs struct {
 }
 
 type agentTurnEnqueueReq struct {
-	blockID     string
-	sessionID   string
-	prompt      string
-	engine      string
-	model       string
-	effort      string
-	sandboxMode string
-	serviceTier string
-	attachments []string
-	media       []agentsvc.MediaInput
-	skills      []agentsvc.SkillInput
-	mentions    []agentsvc.MentionInput
-	priority    bool
+	blockID         string
+	sessionID       string
+	prompt          string
+	engine          string
+	model           string
+	effort          string
+	sandboxMode     string
+	serviceTier     string
+	attachments     []string
+	media           []agentsvc.MediaInput
+	skills          []agentsvc.SkillInput
+	mentions        []agentsvc.MentionInput
+	priority        bool
+	skipTranslation bool
 }
 
 type agentUserMsgBodyArgs struct {

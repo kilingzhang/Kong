@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
@@ -850,15 +849,15 @@ func TestSubagentV2InputRenderedInCompanionPaneAndTooltip(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	h := newAgentTestHarness(t, func(_ *testMockTransport, req protocol.Request) (protocol.Response, error) {
+	h := newAgentTestHarness(t, func(_ *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
 		switch req.Method {
 		case "thread/read", "thread/resume":
 			// Mimic Codex multi-agent V2: child turns omit UserMessageThreadItem and
 			// carry only assistant/command items alongside Thread.Path rollout.
 			body := fmt.Sprintf(`{"thread":{"id":"th-probe-ui","projectId":null,"sessionId":"sess-wire-probe","cliVersion":"0.156.0","createdAt":1795027780,"updatedAt":1795027787,"cwd":%q,"path":%q,"model":"mistral/deepseek-v4-1-flash-1017","modelProvider":"openai","preview":"","source":"exec","ephemeral":false,"status":{"type":"idle"},"turns":[{"id":"turn-child-1","status":"completed","startedAt":1795027781,"items":[{"type":"commandExecution","id":"cmd-1","command":"go vet ./...","commandActions":[],"cwd":%q,"status":"completed","aggregatedOutput":"EXIT=0\n"},{"type":"agentMessage","id":"msg-1","text":"Audited routes cleanly.","phase":"final_answer"}]}]}}`, tmp, childRollout, tmp)
-			return protocol.Response{ID: req.ID, Result: []byte(body)}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: []byte(body)}, nil
 		}
-		return protocol.Response{ID: req.ID, Result: []byte(`{}`)}, nil
+		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: []byte(`{}`)}, nil
 	})
 
 	a := newApp()
@@ -1011,6 +1010,33 @@ func TestAgentTimelineTraceAndSubagentCardSpacing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	now := time.Now().UnixMilli()
+	snap.Sessions = append(snap.Sessions,
+		agentsvc.Session{
+			ID:        "sess-sub-s1",
+			ProjectID: proj.ID,
+			Title:     "Keepalive25",
+			Status:    "error",
+			Lineage:   agentsvc.SessionLineage{ParentSessionID: sess.ID, Kind: "subagent"},
+			ProviderSubagent: &agentsvc.ProviderSubagentMeta{
+				SubagentID: "codex:th-s1",
+				AgentPath:  "/root/keepalive25",
+				Status:     agentsvc.SubagentStatusFailed,
+			},
+		},
+		agentsvc.Session{
+			ID:        "sess-sub-s2",
+			ProjectID: proj.ID,
+			Title:     "Keepalive25b",
+			Status:    "interrupted",
+			Lineage:   agentsvc.SessionLineage{ParentSessionID: sess.ID, Kind: "subagent"},
+			ProviderSubagent: &agentsvc.ProviderSubagentMeta{
+				SubagentID: "codex:th-s2",
+				AgentPath:  "/root/keepalive25b",
+				Status:     agentsvc.SubagentStatusInterrupted,
+			},
+		},
+	)
 	a.applyAgentIndex(snap)
 
 	tt := testpreview.NewTester(t, a.view, 1360, 840)
@@ -1020,14 +1046,13 @@ func TestAgentTimelineTraceAndSubagentCardSpacing(t *testing.T) {
 
 	sv := a.agent.ensureSessionView(sess.ID)
 	sv.hydration.hydrated = true
-	now := time.Now().UnixMilli()
 	sv.items = []*agentRenderItem{
 		{ID: "u-1", TurnID: "turn-1", Kind: "user", Text: "Run workers", StartedAtMs: now - 12000},
 		{ID: "cmd-1", TurnID: "turn-1", Kind: "command", Command: "echo step1", Status: "completed", Completed: true, StartedAtMs: now - 11000, CompletedAtMs: now - 10000},
 		{
 			ID: "subagent:s1", TurnID: "turn-1", Kind: "subagent", Status: agentsvc.SubagentStatusFailed, StartedAtMs: now - 9000, CompletedAtMs: now - 8000,
 			Subagents: []agentsvc.SubagentStateMeta{{
-				SubagentID: "codex:th-s1", ThreadID: "th-s1", AgentPath: "/root/keepalive25",
+				SessionID: "sess-sub-s1", SubagentID: "codex:th-s1", ThreadID: "th-s1", AgentPath: "/root/keepalive25",
 				Title: "Keepalive25", Status: agentsvc.SubagentStatusFailed,
 				Message: "The model is not supported.", StartedAtMs: now - 9000, CompletedAtMs: now - 8000,
 			}},
@@ -1036,7 +1061,7 @@ func TestAgentTimelineTraceAndSubagentCardSpacing(t *testing.T) {
 		{
 			ID: "subagent:s2", TurnID: "turn-1", Kind: "subagent", Status: agentsvc.SubagentStatusInterrupted, StartedAtMs: now - 6000, CompletedAtMs: now - 5000,
 			Subagents: []agentsvc.SubagentStateMeta{{
-				SubagentID: "codex:th-s2", ThreadID: "th-s2", AgentPath: "/root/keepalive25b",
+				SessionID: "sess-sub-s2", SubagentID: "codex:th-s2", ThreadID: "th-s2", AgentPath: "/root/keepalive25b",
 				Title: "Keepalive25b", Status: agentsvc.SubagentStatusInterrupted,
 				Message: "Stopped cleanly.", StartedAtMs: now - 6000, CompletedAtMs: now - 5000,
 			}},

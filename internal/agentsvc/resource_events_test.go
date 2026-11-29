@@ -1,16 +1,16 @@
 //go:build !ios && !android
 
-package agentsvc
+package agentsvc_test
 
 import (
+	"kong/internal/agentsvc"
+	"kong/internal/agentsvc/codex"
 	"context"
 	"errors"
 	"slices"
 	"testing"
 	"time"
 
-	"github.com/dominicnunez/codex-sdk-go/appserver"
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 
 	"kong/internal/resourcediag"
 )
@@ -18,22 +18,20 @@ import (
 func TestResourceEventsFollowCodexWire(t *testing.T) {
 	ctx := context.Background()
 	repoDir := t.TempDir()
-	tr := &mockTransport{}
+	tr := &codexMockTransport{}
 	m2BaseTransportHandlers(repoDir, tr, nil)
-	client := protocol.NewClient(tr, protocol.WithHandlerErrorCallback(func(method string, err error) {
-		t.Errorf("Codex notification %s: %v", method, err)
-	}))
 	var got []resourcediag.Event
-	svc, err := New(Options{
+	svc, err := agentsvc.New(agentsvc.Options{
 		StateDir: t.TempDir(),
-		ProcessFactory: func(context.Context) (*appserver.Process, string, error) {
-			return appserver.NewProcessFromClient(client), "", nil
+		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
+			return tr, "", nil
 		},
 		ResourceEvent: func(ev resourcediag.Event) { got = append(got, ev) },
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	svc.RegisterDriver(codex.NewDriver(codex.Options{Service: svc}))
 	t.Cleanup(func() { _ = svc.Close() })
 	proj, _, err := svc.AddProject("Resource test", repoDir)
 	if err != nil {
@@ -74,10 +72,10 @@ func TestResourceEventsFollowCodexWire(t *testing.T) {
 	tr.emitNotify(ctx, "turn/completed", turn("completed"))
 
 	want := []resourcediag.Event{
-		{Kind: "turn_start", Group: EngineCodex, SessionID: sess.ID, TurnID: turnID},
-		{Kind: "tool_start", Group: EngineCodex, SessionID: sess.ID, TurnID: turnID, Tool: "command", ToolID: itemID},
-		{Kind: "tool_end", Group: EngineCodex, SessionID: sess.ID, TurnID: turnID, Tool: "command", ToolID: itemID},
-		{Kind: "turn_end", Group: EngineCodex, SessionID: sess.ID, TurnID: turnID},
+		{Kind: "turn_start", Group: agentsvc.EngineCodex, SessionID: sess.ID, TurnID: turnID},
+		{Kind: "tool_start", Group: agentsvc.EngineCodex, SessionID: sess.ID, TurnID: turnID, Tool: "command", ToolID: itemID},
+		{Kind: "tool_end", Group: agentsvc.EngineCodex, SessionID: sess.ID, TurnID: turnID, Tool: "command", ToolID: itemID},
+		{Kind: "turn_end", Group: agentsvc.EngineCodex, SessionID: sess.ID, TurnID: turnID},
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("resource events = %+v, want %+v", got, want)
@@ -88,11 +86,11 @@ func TestResourceProcessWaitEmitsOnce(t *testing.T) {
 	events := make(chan resourcediag.Event, 3)
 	exited := make(chan struct{})
 	wantErr := errors.New("fixture exit")
-	wait := TrackResourceProcess(func(ev resourcediag.Event) { events <- ev }, EngineClaude, "session", 12345, func() error {
+	wait := agentsvc.TrackResourceProcess(func(ev resourcediag.Event) { events <- ev }, agentsvc.EngineClaude, "session", 12345, func() error {
 		<-exited
 		return wantErr
 	})
-	root := resourcediag.Event{Kind: "root_start", Group: EngineClaude, SessionID: "session", PID: 12345}
+	root := resourcediag.Event{Kind: "root_start", Group: agentsvc.EngineClaude, SessionID: "session", PID: 12345}
 	if got := <-events; got != root {
 		t.Fatalf("start = %+v, want %+v", got, root)
 	}

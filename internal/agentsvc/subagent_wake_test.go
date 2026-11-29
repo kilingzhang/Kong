@@ -1,25 +1,24 @@
-package agentsvc
+package agentsvc_test
 
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/agentsvc"
 	"strings"
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 )
 
 func TestSubagentIdleWakeFailedAndGrandchildRules(t *testing.T) {
 	ctx := context.Background()
 	var mu sync.Mutex
 	var wakePrompts []string
-	var tr *mockTransport
-	var svc *Service
-	var parent Session
+	var tr *codexMockTransport
+	var svc *agentsvc.Service
+	var parent agentsvc.Session
 
-	svc, _, parent, tr, events := setupSubagentTestService(t, func(req protocol.Request) (protocol.Response, error) {
+	svc, _, parent, tr, events := setupSubagentTestService(t, func(req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
 		if req.Method == "turn/start" {
 			var p struct {
 				Input []struct {
@@ -52,46 +51,46 @@ func TestSubagentIdleWakeFailedAndGrandchildRules(t *testing.T) {
 			b, _ := json.Marshal(map[string]any{
 				"turn": map[string]any{"id": "turn-wake-fail", "status": "inProgress", "items": []any{}},
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		}
-		return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
 	})
-	svc.subagents.disableSubagentParentWake = false
+	svc.TestSubagentsDisableParentWake(false)
 
-	parent, _, _ = svc.store.UpdateSession(parent.ID, func(st *Session) {
+	parent, _, _ = svc.TestStore().UpdateSession(parent.ID, func(st *agentsvc.Session) {
 		st.Status = "idle"
 		st.TurnStartedAt = nil
 	})
-	svc.clearActiveTurn(parent.ID)
+	svc.TestClearActiveTurn(parent.ID)
 
-	directChild, _, _, err := svc.store.UpsertSubagentSession(UpsertSubagentSessionOptions{
+	directChild, _, _, err := svc.TestStore().UpsertSubagentSession(agentsvc.UpsertSubagentSessionOptions{
 		ParentSessionID: parent.ID,
 		ParentThreadID:  parent.ActiveNativeThreadID(),
 		ParentTurnID:    "turn-parent-1",
 		ThreadID:        "th-direct-fail",
 		AgentPath:       "/root/fail_worker",
-		Origin:          SubagentOriginProviderNative,
-		Status:          SubagentStatusRunning,
+		Origin:          agentsvc.SubagentOriginProviderNative,
+		Status:          agentsvc.SubagentStatusRunning,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc.registerChildThread(parent.ActiveNativeThreadID(), directChild.ActiveNativeThreadID())
+	svc.TestRegisterChildThread(parent.ActiveNativeThreadID(), directChild.ActiveNativeThreadID())
 
 	// Grandchild beneath directChild must NOT wake the root parent when idle.
-	grandChild, _, _, err := svc.store.UpsertSubagentSession(UpsertSubagentSessionOptions{
+	grandChild, _, _, err := svc.TestStore().UpsertSubagentSession(agentsvc.UpsertSubagentSessionOptions{
 		ParentSessionID: directChild.ID,
 		ParentThreadID:  directChild.ActiveNativeThreadID(),
 		ParentTurnID:    "turn-direct-1",
 		ThreadID:        "th-grandchild",
 		AgentPath:       "/root/fail_worker/leaf",
-		Origin:          SubagentOriginProviderNative,
-		Status:          SubagentStatusRunning,
+		Origin:          agentsvc.SubagentOriginProviderNative,
+		Status:          agentsvc.SubagentStatusRunning,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc.registerChildThread(directChild.ActiveNativeThreadID(), grandChild.ActiveNativeThreadID())
+	svc.TestRegisterChildThread(directChild.ActiveNativeThreadID(), grandChild.ActiveNativeThreadID())
 
 	tr.emitNotify(ctx, "turn/completed", map[string]any{
 		"threadId": "th-grandchild",
@@ -122,10 +121,10 @@ func TestSubagentIdleWakeFailedAndGrandchildRules(t *testing.T) {
 		},
 	})
 
-	evList := collectEventsUntil(events, 2*time.Second, func(ev SessionEvent) bool {
+	evList := collectEventsUntil(events, 2*time.Second, func(ev agentsvc.SessionEvent) bool {
 		return ev.SessionID == parent.ID && ev.Type == "item_started" && ev.ItemID == "um-wake-race"
 	})
-	var raceEv *SessionEvent
+	var raceEv *agentsvc.SessionEvent
 	for i := range evList {
 		if evList[i].SessionID == parent.ID && evList[i].Type == "item_started" && evList[i].ItemID == "um-wake-race" {
 			raceEv = &evList[i]
@@ -135,7 +134,7 @@ func TestSubagentIdleWakeFailedAndGrandchildRules(t *testing.T) {
 	if raceEv == nil || raceEv.Item == nil {
 		t.Fatalf("expected item_started event for concurrent wake item, got %+v", evList)
 	}
-	if raceEv.Item.Kind != TurnItemKindNotification || raceEv.Item.Source != TurnItemSourceSubagentWake || raceEv.Item.Status != SubagentStatusFailed {
+	if raceEv.Item.Kind != agentsvc.TurnItemKindNotification || raceEv.Item.Source != agentsvc.TurnItemSourceSubagentWake || raceEv.Item.Status != agentsvc.SubagentStatusFailed {
 		t.Fatalf("expected failed subagent notification item, got %+v", raceEv.Item)
 	}
 	if !strings.Contains(raceEv.Item.Text, "HTTP 502 upstream timeout") {
@@ -151,7 +150,7 @@ func TestSubagentIdleWakeHydrationAfterRestartAndLegacyFallback(t *testing.T) {
 	tmp := t.TempDir()
 
 	var wakeTurnText string
-	svc, _, parent, _, _ := setupSubagentTestService(t, func(req protocol.Request) (protocol.Response, error) {
+	svc, _, parent, _, _ := setupSubagentTestService(t, func(req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
 		if req.Method == "thread/read" {
 			b, _ := json.Marshal(map[string]any{
 				"thread": map[string]any{
@@ -191,37 +190,37 @@ func TestSubagentIdleWakeHydrationAfterRestartAndLegacyFallback(t *testing.T) {
 					"updatedAt": 1700000040, "ephemeral": false,
 				},
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		}
-		return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
 	})
 
-	persistedChild, _, _, err := svc.store.UpsertSubagentSession(UpsertSubagentSessionOptions{
+	persistedChild, _, _, err := svc.TestStore().UpsertSubagentSession(agentsvc.UpsertSubagentSessionOptions{
 		ParentSessionID: parent.ID,
 		ParentThreadID:  parent.ActiveNativeThreadID(),
 		ParentTurnID:    "turn-1",
 		ThreadID:        "th-persisted",
 		AgentPath:       "/root/token_audit",
-		Origin:          SubagentOriginProviderNative,
-		Status:          SubagentStatusCompleted,
+		Origin:          agentsvc.SubagentOriginProviderNative,
+		Status:          agentsvc.SubagentStatusCompleted,
 		Result:          "Audited token lifecycle.",
 		CompletedAtMs:   1700000018000,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, err := svc.store.SetSubagentWakeTurnID(persistedChild.ID, "turn-wake-persisted"); err != nil {
+	if _, _, _, err := svc.TestStore().SetSubagentWakeTurnID(persistedChild.ID, "turn-wake-persisted"); err != nil {
 		t.Fatal(err)
 	}
 
-	legacyChild, _, _, err := svc.store.UpsertSubagentSession(UpsertSubagentSessionOptions{
+	legacyChild, _, _, err := svc.TestStore().UpsertSubagentSession(agentsvc.UpsertSubagentSessionOptions{
 		ParentSessionID: parent.ID,
 		ParentThreadID:  parent.ActiveNativeThreadID(),
 		ParentTurnID:    "turn-1",
 		ThreadID:        "th-sync",
 		Title:           "Sync Reliability2",
-		Origin:          SubagentOriginProviderNative,
-		Status:          SubagentStatusCompleted,
+		Origin:          agentsvc.SubagentOriginProviderNative,
+		Status:          agentsvc.SubagentStatusCompleted,
 		Result:          "结论 不能。迁移全部完成后，无法补齐通知记录。",
 		CompletedAtMs:   1700000028000,
 	})
@@ -230,10 +229,7 @@ func TestSubagentIdleWakeHydrationAfterRestartAndLegacyFallback(t *testing.T) {
 	}
 
 	// Simulate daemon restart by clearing in-memory wake tracking maps.
-	svc.subagents.subagentMu.Lock()
-	svc.subagents.wakeAttrByTurn = nil
-	svc.subagents.pendingWakes = nil
-	svc.subagents.subagentMu.Unlock()
+	svc.TestResetSubagentWakeState()
 	wakeTurnText = "Any non-standard text for persisted WakeTurnID"
 
 	hyd, err := svc.HydrateSession(ctx, parent.ID)
@@ -251,7 +247,7 @@ func TestSubagentIdleWakeHydrationAfterRestartAndLegacyFallback(t *testing.T) {
 
 	// Turn 2 with persisted WakeTurnID must hydrate as Kind "notification".
 	pItem := hyd.Turns[1].Items[0]
-	if pItem.Kind != TurnItemKindNotification || pItem.Source != TurnItemSourceSubagentWake {
+	if pItem.Kind != agentsvc.TurnItemKindNotification || pItem.Source != agentsvc.TurnItemSourceSubagentWake {
 		t.Fatalf("expected persisted wake turn as notification, got %+v", pItem)
 	}
 	if len(pItem.Subagents) != 1 || pItem.Subagents[0].SessionID != persistedChild.ID {
@@ -260,7 +256,7 @@ func TestSubagentIdleWakeHydrationAfterRestartAndLegacyFallback(t *testing.T) {
 
 	// Turn 3 legacy rollout turn without WakeTurnID must normalize and link to Sync Reliability2.
 	lItem := hyd.Turns[2].Items[0]
-	if lItem.Kind != TurnItemKindNotification || lItem.Source != TurnItemSourceSubagentWake {
+	if lItem.Kind != agentsvc.TurnItemKindNotification || lItem.Source != agentsvc.TurnItemSourceSubagentWake {
 		t.Fatalf("expected legacy wake turn as notification, got %+v", lItem)
 	}
 	if len(lItem.Subagents) != 1 || lItem.Subagents[0].SessionID != legacyChild.ID {

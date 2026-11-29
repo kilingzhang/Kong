@@ -4,14 +4,14 @@ package kongd
 
 import (
 	"fmt"
+	"kong/internal/kongrpc"
 	"sort"
 	"strings"
 )
 
-func builtinMethodDocs() []MethodDoc {
-	return []MethodDoc{
+func builtinMethodDocs() []kongrpc.MethodDoc {
+	return []kongrpc.MethodDoc{
 		{Name: "server.status", Description: "Report server PID, instance_id, listeners, config generation, and caller identity."},
-		{Name: "server.version", Description: "Report server version, control protocol, and API revision range."},
 		{Name: "server.whoami", Description: "Report caller Principal credentials and server responsible path."},
 		{Name: "server.bootstrap", Description: "Fetch initial server status, agent index, extensions, and mesh state in one call."},
 		{Name: "server.stop", Description: "Stop the server cleanly (supports if_idle: true)."},
@@ -23,7 +23,6 @@ func builtinMethodDocs() []MethodDoc {
 		{Name: "provider.refresh", Description: "Force-refresh provider readiness, authentication state, and model catalog by driver slug."},
 		{Name: "provider.configure", Description: "Update provider-level configuration for a driver."},
 		{Name: "provider.models.list", Description: "List or refresh available models for any registered provider driver."},
-		{Name: "provider.skills.list", Description: "List skills visible to a provider driver and optional instance for a workspace directory."},
 		{Name: "provider.runtime_mode_limits", Description: "Inspect supported permission modes and per-directory mode limits for a provider driver."},
 		{Name: "provider.binary.list", Description: "List resolved binary status for all managed and external CLI runtimes."},
 		{Name: "provider.binary.status", Description: "Inspect resolved CLI executable, version, source, update status, and operation progress for one driver."},
@@ -44,13 +43,10 @@ func builtinMethodDocs() []MethodDoc {
 		{Name: "provider.instances.upsert", Description: "Create or update an isolated provider account instance."},
 		{Name: "provider.instances.remove", Description: "Remove an isolated provider account instance."},
 		{Name: "provider.instances.select", Description: "Select the active provider account instance."},
-		{Name: "provider.mcp.status", Description: "Inspect session-scoped MCP server status for a capable driver."},
 		{Name: "provider.mcp.reconnect", Description: "Reconnect a session-scoped MCP server for a capable driver."},
 		{Name: "provider.mcp.authenticate", Description: "Start OAuth authentication for a session-scoped MCP server."},
 		{Name: "provider.mcp.oauth_callback", Description: "Submit an OAuth callback URL for a session-scoped MCP server."},
 		{Name: "provider.task.stop", Description: "Stop a background task spawned by a session."},
-		{Name: "provider.permissions.list", Description: "List effective session permission rules for a capable driver."},
-		{Name: "provider.text.generate", Description: "Run stateless one-shot text generation through a capable driver."},
 		{Name: "kong.cli.status", Description: "Inspect whether Kong's `kong` command-line tool is linked in ~/.local/bin and on PATH."},
 		{Name: "kong.cli.install", Description: "Link Kong's `kong` command-line tool into ~/.local/bin without overwriting foreign binaries."},
 		{Name: "kong.cli.uninstall", Description: "Remove Kong's `kong` command-line symlink from user bin directories."},
@@ -70,7 +66,6 @@ func builtinMethodDocs() []MethodDoc {
 		{Name: "agent.scheduled_tasks.webhook_deliveries.delete", Description: "Delete one, selected, or all webhook delivery records for a webhook scheduled task."},
 		{Name: "agent.index.list", Description: "List active Codex workspace projects and sessions."},
 		{Name: "agent.index.archived.list", Description: "List archived agent sessions on demand."},
-		{Name: "agent.session.first_user_messages", Description: "Read the first user message for each requested session."},
 		{Name: "agent.project.add", Description: "Register a project directory path in the persistent Codex workspace index."},
 		{Name: "agent.project.pin", Description: "Pin or unpin an active Codex project."},
 		{Name: "agent.project.scripts.set", Description: "Replace the configured project scripts for an active project."},
@@ -92,6 +87,7 @@ func builtinMethodDocs() []MethodDoc {
 		{Name: "agent.session.dismiss_warning", Description: "Dismiss a warning; stable configuration warnings stay dismissed across sessions and restarts."},
 		{Name: "agent.turn.start", Description: "Start a multi-turn Codex prompt in the target session."},
 		{Name: "agent.turn.interrupt", Description: "Interrupt an active turn in the target session."},
+		{Name: "agent.turn.extend_stall", Description: "Snooze stall warning and extend the auto-stop deadline for an active turn or stalled background task."},
 		{Name: "creation.status", Description: "Inspect Creation Mode slot, toolchain, build, and creation patch status."},
 		{Name: "creation.open_session", Description: "Open the isolated creation Codex session (bootstraps local source when available)."},
 		{Name: "creation.source.setup", Description: "Download, verify, and unpack or migrate the official Kong source workspace on demand."},
@@ -108,11 +104,11 @@ func builtinMethodDocs() []MethodDoc {
 	}
 }
 
-func (s *Server) allMethodDocs() []MethodDoc {
+func (s *Server) allMethodDocs() []kongrpc.MethodDoc {
 	docs := builtinMethodDocs()
 	s.mu.Lock()
 	for name, entry := range s.goMethods {
-		docs = append(docs, MethodDoc{
+		docs = append(docs, kongrpc.MethodDoc{
 			Name:        name,
 			Description: entry.description,
 			Ordered:     entry.ordered,
@@ -123,7 +119,7 @@ func (s *Server) allMethodDocs() []MethodDoc {
 
 	for _, p := range plugins {
 		for mName, desc := range p.Methods {
-			docs = append(docs, MethodDoc{
+			docs = append(docs, kongrpc.MethodDoc{
 				Name:        p.Name + "." + mName,
 				Description: desc,
 			})
@@ -138,9 +134,9 @@ func (s *Server) buildHelpObject() map[string]any {
 	plugins := s.listPluginsLocked()
 	s.mu.Unlock()
 	return map[string]any{
-		"protocol":            ControlProtocol,
-		"api_min_revision":    MinAPIRevision,
-		"api_server_revision": CurrentAPIRevision,
+		"protocol":            kongrpc.ControlProtocol,
+		"api_min_revision":    kongrpc.MinAPIRevision,
+		"api_server_revision": kongrpc.CurrentAPIRevision,
 		"methods":             s.allMethodDocs(),
 		"plugins":             plugins,
 	}
@@ -149,7 +145,7 @@ func (s *Server) buildHelpObject() map[string]any {
 func (s *Server) renderLLMsTxt() string {
 	var b strings.Builder
 	b.WriteString("# Kong Server API Reference\n\n")
-	fmt.Fprintf(&b, "- Control WebSocket: `GET /api/control` (subprotocol `%s`, API revisions `%d..%d`)\n", ControlProtocol, MinAPIRevision, CurrentAPIRevision)
+	fmt.Fprintf(&b, "- Control WebSocket: `GET /api/control` (subprotocol `%s`, API revisions `%d..%d`)\n", kongrpc.ControlProtocol, kongrpc.MinAPIRevision, kongrpc.CurrentAPIRevision)
 	b.WriteString("- Extension Runtime: Built-in Go + Process-Level Extension Bundles\n\n")
 
 	b.WriteString("## Control Methods\n\n")

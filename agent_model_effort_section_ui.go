@@ -86,14 +86,21 @@ func (a *app) resolveModelEffortCandidates(c *ui.Context, fc *modelEffortFrameCt
 	}
 	if fc.shownModelName == "" {
 		activeEngineModels := a.modelSelectOptionsForEngine(tx, popSID, effEngine)
+		hasEmptyOpt := false
+		for _, opt := range activeEngineModels {
+			if opt.Value == "" {
+				hasEmptyOpt = true
+				break
+			}
+		}
 		fc.shownModelName = tx.AgentModelDefault()
-		if effModel == "" && effEngine != agentsvc.EngineCodex {
+		if effModel == "" && !hasEmptyOpt {
 			if defMod, ok := a.modelOptionForEngine(popSID, effEngine, ""); ok && strings.TrimSpace(defMod.DisplayName) != "" {
 				fc.shownModelName = strings.TrimSpace(defMod.DisplayName)
 			}
 		}
 		for _, opt := range activeEngineModels {
-			if opt.Value == effModel && (effModel != "" || effEngine == agentsvc.EngineCodex) {
+			if opt.Value == effModel && (effModel != "" || hasEmptyOpt) {
 				fc.shownModelName = opt.Label
 				break
 			}
@@ -228,7 +235,8 @@ func (a *app) bindModelEffortShortcuts(c *ui.Context, fc *modelEffortFrameCtx) {
 
 func (a *app) renderModelEffortFastControl(c *ui.Context, fc *modelEffortFrameCtx, btnSize float32, canFast, fastCooldown, isFast bool) {
 	p, tones, surf, tx := fc.p, fc.tones, fc.surf, fc.tx
-	if fc.effEngine != agentsvc.EngineCodex && fc.effEngine != agentsvc.EngineClaude {
+	caps := a.providerCapabilitiesForServer(fc.popSID, fc.effEngine)
+	if !caps.SupportsFastMode || isSecondaryOptionalCLIDriver(fc.effEngine) {
 		if !fc.sheet {
 			ui.Box(c).Size(btnSize, btnSize).Shrink(0)
 		}
@@ -294,16 +302,17 @@ func (a *app) renderModelEffortResetControl(c *ui.Context, fc *modelEffortFrameC
 }
 
 func (a *app) renderModelEffortClaudeToggles(c *ui.Context, fc *modelEffortFrameCtx) {
-	if fc.effEngine != agentsvc.EngineClaude {
-		return
-	}
 	p, tones, surf, tx, props, keyID := fc.p, fc.tones, fc.surf, fc.tx, fc.props, fc.keyID
 	modOpt, hasMod := a.modelOptionForEngine(fc.popSID, fc.effEngine, fc.effModel)
 	supports1M := hasMod && slices.Contains(modOpt.ContextWindows, "1m")
 	supportsThinkToggle := hasMod && modOpt.SupportsThinkingToggle
 	supportsUltra := hasMod && modOpt.SupportsUltracodeMode()
-	clSt, _ := a.claudeStatusForServer(fc.popSID)
-	hasMultiInst := len(clSt.Config.Instances) > 1 && props.onSelectProviderInstance != nil
+	var clSt agentsvc.ClaudeStatus
+	hasMultiInst := false
+	if fc.effEngine == agentsvc.EngineClaude && props.onSelectProviderInstance != nil {
+		clSt, _ = a.claudeStatusForServer(fc.popSID)
+		hasMultiInst = len(clSt.Config.Instances) > 1
+	}
 	if !supports1M && !supportsThinkToggle && !supportsUltra && !hasMultiInst {
 		return
 	}
@@ -449,7 +458,8 @@ func (a *app) renderModelEffortSection(c *ui.Context, fc *modelEffortFrameCtx, a
 	}
 	modelKey := effEngine + "|" + effModel + "|" + strconv.Itoa(len(effortOpts))
 	now := c.Now()
-	lockedByUltrathink := effEngine == agentsvc.EngineClaude && props.promptUltrathink == "body"
+	caps := a.providerCapabilitiesForServer(popSID, effEngine)
+	lockedByUltrathink := caps.SupportsPromptUltrathink && props.promptUltrathink == "body"
 	st.effortSlider.locked = lockedByUltrathink
 	if len(effortOpts) > 0 {
 		st.effortSlider.sync(modelKey, activeIdx, maxIdx, effortOpts, now, fc.disableMotion)

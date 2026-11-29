@@ -4,19 +4,20 @@ package kongd
 
 import (
 	"context"
+	"kong/internal/kongrpc"
 	"strconv"
 	"time"
 )
 
 // controlContext validates one session + lease pair for control operations.
-func (m *RemoteHostManager) controlContext(subj remoteHostSubject, sessionID, leaseID string) (*remoteHostSession, *remoteHostLease, *APIError) {
+func (m *RemoteHostManager) controlContext(subj remoteHostSubject, sessionID, leaseID string) (*remoteHostSession, *remoteHostLease, *kongrpc.APIError) {
 	if err := m.authz.Authorize(subj, remoteHostActionControl); err != nil {
 		return nil, nil, err
 	}
 	if apiErr := m.requireTrustedHelper(); apiErr != nil {
 		return nil, nil, apiErr
 	}
-	if err := m.env.securityBlock(); err != nil {
+	if err := m.env.SecurityBlock(); err != nil {
 		return nil, nil, asAPIError(err)
 	}
 	m.mu.Lock()
@@ -25,52 +26,52 @@ func (m *RemoteHostManager) controlContext(subj remoteHostSubject, sessionID, le
 	if sess == nil || sess.state != remoteHostStateConnected {
 		m.mu.Unlock()
 		m.postStateChange()
-		return nil, nil, RemoteHostAPIError(ErrCodeSessionExpired, "This session has ended.")
+		return nil, nil, kongrpc.RemoteHostAPIError(kongrpc.ErrCodeSessionExpired, "This session has ended.")
 	}
 	if subj.kind != remoteHostSubjectLocalUI && sess.owner.key != subj.key {
 		m.mu.Unlock()
 		m.postStateChange()
-		return nil, nil, RemoteHostAPIError(ErrCodeInvalidTicket, "This session belongs to another device.")
+		return nil, nil, kongrpc.RemoteHostAPIError(kongrpc.ErrCodeInvalidTicket, "This session belongs to another device.")
 	}
 	if sess.target.Kind != "display" {
 		m.mu.Unlock()
 		m.postStateChange()
-		return nil, nil, RemoteHostAPIError(ErrCodeTargetReadOnly, "Window sessions are view-only.")
+		return nil, nil, kongrpc.RemoteHostAPIError(kongrpc.ErrCodeTargetReadOnly, "Window sessions are view-only.")
 	}
 	lease := m.activeLeaseLocked(sessionID, leaseID)
 	if lease == nil {
 		m.mu.Unlock()
 		m.postStateChange()
-		return nil, nil, RemoteHostAPIError(ErrCodeControlLeaseRequired, "Acquire a control lease first.")
+		return nil, nil, kongrpc.RemoteHostAPIError(kongrpc.ErrCodeControlLeaseRequired, "Acquire a control lease first.")
 	}
 	if subj.kind != remoteHostSubjectLocalUI && lease.subject.key != subj.key {
 		m.mu.Unlock()
 		m.postStateChange()
-		return nil, nil, RemoteHostAPIError(ErrCodeControlLeaseRequired, "This control lease belongs to another device.")
+		return nil, nil, kongrpc.RemoteHostAPIError(kongrpc.ErrCodeControlLeaseRequired, "This control lease belongs to another device.")
 	}
 	if !m.indState.indicatorShown {
 		m.mu.Unlock()
 		// Indicator is best-effort; never interrupt remote control if the menu bar
 		// item cannot be shown (e.g. headless Mac or macOS UI hiccup).
-		_ = m.ensureIndicatorShown(RemoteHostIndicatorSummary{Controllers: []string{subj.label}})
+		_ = m.ensureIndicatorShown(kongrpc.RemoteHostIndicatorSummary{Controllers: []string{subj.label}})
 		m.mu.Lock()
 		m.pruneSessionsLocked()
 		sess = m.sessions[sessionID]
 		if sess == nil || sess.state != remoteHostStateConnected {
 			m.mu.Unlock()
 			m.postStateChange()
-			return nil, nil, RemoteHostAPIError(ErrCodeSessionExpired, "This session has ended.")
+			return nil, nil, kongrpc.RemoteHostAPIError(kongrpc.ErrCodeSessionExpired, "This session has ended.")
 		}
 		lease = m.activeLeaseLocked(sessionID, leaseID)
 		if lease == nil {
 			m.mu.Unlock()
 			m.postStateChange()
-			return nil, nil, RemoteHostAPIError(ErrCodeControlLeaseRequired, "Acquire a control lease first.")
+			return nil, nil, kongrpc.RemoteHostAPIError(kongrpc.ErrCodeControlLeaseRequired, "Acquire a control lease first.")
 		}
 		if subj.kind != remoteHostSubjectLocalUI && (sess.owner.key != subj.key || lease.subject.key != subj.key) {
 			m.mu.Unlock()
 			m.postStateChange()
-			return nil, nil, RemoteHostAPIError(ErrCodeControlLeaseRequired, "This control lease belongs to another device.")
+			return nil, nil, kongrpc.RemoteHostAPIError(kongrpc.ErrCodeControlLeaseRequired, "This control lease belongs to another device.")
 		}
 	}
 	m.mu.Unlock()
@@ -80,12 +81,12 @@ func (m *RemoteHostManager) controlContext(subj remoteHostSubject, sessionID, le
 // SendInputFastMouseMove injects one zero-HOL datagram pointer move for the
 // viewer's currently active control lease without JSON marshaling, session
 // pruning scans, or state broadcasts.
-func (m *RemoteHostManager) SendInputFastMouseMove(ctx context.Context, subj remoteHostSubject, sessionID string, ev RemoteHostInputEvent) error {
+func (m *RemoteHostManager) SendInputFastMouseMove(ctx context.Context, subj remoteHostSubject, sessionID string, ev kongrpc.RemoteHostInputEvent) error {
 	if ev.Kind == "" {
 		ev.Kind = "mouse_move"
 	}
 	if ev.Kind != "mouse_move" {
-		return NewAPIError(ErrCodeBadRequest, 400, "Fast pointer move requires kind=mouse_move.")
+		return kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "Fast pointer move requires kind=mouse_move.")
 	}
 	now := m.now()
 	m.mu.Lock()
@@ -107,11 +108,11 @@ func (m *RemoteHostManager) SendInputFastMouseMove(ctx context.Context, subj rem
 	if sess == nil || sess.state != remoteHostStateConnected || sess.target.Kind != "display" ||
 		!now.Before(lease.idleAt.Add(remoteHostLeaseIdle)) || !indShown {
 		m.mu.Unlock()
-		return m.SendInput(ctx, subj, sessionID, leaseID, []RemoteHostInputEvent{ev})
+		return m.SendInput(ctx, subj, sessionID, leaseID, []kongrpc.RemoteHostInputEvent{ev})
 	}
 	if subj.kind != remoteHostSubjectLocalUI && (sess.owner.key != subj.key || lease.subject.key != subj.key) {
 		m.mu.Unlock()
-		return RemoteHostAPIError(ErrCodeControlLeaseRequired, "This control lease belongs to another device.")
+		return kongrpc.RemoteHostAPIError(kongrpc.ErrCodeControlLeaseRequired, "This control lease belongs to another device.")
 	}
 	displayID := sess.target.DisplayID
 	backend := m.env.Backend
@@ -123,14 +124,14 @@ func (m *RemoteHostManager) SendInputFastMouseMove(ctx context.Context, subj rem
 	if apiErr := m.requireTrustedHelper(); apiErr != nil {
 		return apiErr
 	}
-	if err := m.env.securityBlock(); err != nil {
+	if err := m.env.SecurityBlock(); err != nil {
 		return asAPIError(err)
 	}
 	if ev.DisplayID == 0 {
 		ev.DisplayID = displayID
 	}
 	if ev.DisplayID != displayID {
-		return RemoteHostAPIError(ErrCodeTargetNotFound, "The input display does not match this session.")
+		return kongrpc.RemoteHostAPIError(kongrpc.ErrCodeTargetNotFound, "The input display does not match this session.")
 	}
 	if ev.X < 0 {
 		ev.X = 0
@@ -150,12 +151,12 @@ func (m *RemoteHostManager) SendInputFastMouseMove(ctx context.Context, subj rem
 	curSess := m.sessions[sessionID]
 	if curSess == nil || curSess.state != remoteHostStateConnected || curLease == nil || curLease.sessionID != sessionID {
 		m.mu.Unlock()
-		return RemoteHostAPIError(ErrCodeControlLeaseRequired, "This control lease is no longer active.")
+		return kongrpc.RemoteHostAPIError(kongrpc.ErrCodeControlLeaseRequired, "This control lease is no longer active.")
 	}
 	backend = m.env.Backend
 	m.mu.Unlock()
 
-	var batch [1]RemoteHostInputEvent
+	var batch [1]kongrpc.RemoteHostInputEvent
 	batch[0] = ev
 	if err := backend.SendInput(ctx, batch[:]); err != nil {
 		return err
@@ -169,7 +170,7 @@ func (m *RemoteHostManager) SendInputFastMouseMove(ctx context.Context, subj rem
 }
 
 // SendInput validates and forwards one batch of synthetic input.
-func (m *RemoteHostManager) SendInput(ctx context.Context, subj remoteHostSubject, sessionID, leaseID string, events []RemoteHostInputEvent) error {
+func (m *RemoteHostManager) SendInput(ctx context.Context, subj remoteHostSubject, sessionID, leaseID string, events []kongrpc.RemoteHostInputEvent) error {
 	sess, lease, apiErr := m.controlContext(subj, sessionID, leaseID)
 	if apiErr != nil {
 		return apiErr
@@ -178,14 +179,14 @@ func (m *RemoteHostManager) SendInput(ctx context.Context, subj remoteHostSubjec
 		return nil
 	}
 	if len(events) > 120 {
-		return NewAPIError(ErrCodeBadRequest, 400, "Too many input events in one request.")
+		return kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "Too many input events in one request.")
 	}
 	textBytes := 0
 	for i := range events {
 		textBytes += len(events[i].Text)
 	}
 	if textBytes > 48<<10 {
-		return NewAPIError(ErrCodeBadRequest, 400, "Input batch is larger than 64 KiB.")
+		return kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "Input batch is larger than 64 KiB.")
 	}
 	now := m.now()
 	m.mu.Lock()
@@ -193,7 +194,7 @@ func (m *RemoteHostManager) SendInput(ctx context.Context, subj remoteHostSubjec
 	displayID := sess.target.DisplayID
 	m.mu.Unlock()
 	if heldTooMany {
-		return NewAPIError(ErrCodeConflict, 409, "Too many held inputs.")
+		return kongrpc.NewAPIError(kongrpc.ErrCodeConflict, 409, "Too many held inputs.")
 	}
 	for i := range events {
 		e := &events[i]
@@ -203,7 +204,7 @@ func (m *RemoteHostManager) SendInput(ctx context.Context, subj remoteHostSubjec
 				e.DisplayID = displayID
 			}
 			if e.DisplayID != displayID {
-				return RemoteHostAPIError(ErrCodeTargetNotFound, "The input display does not match this session.")
+				return kongrpc.RemoteHostAPIError(kongrpc.ErrCodeTargetNotFound, "The input display does not match this session.")
 			}
 			if e.X < 0 {
 				e.X = 0
@@ -220,13 +221,13 @@ func (m *RemoteHostManager) SendInput(ctx context.Context, subj remoteHostSubjec
 				e.DisplayID = displayID
 			}
 			if e.DisplayID != displayID {
-				return RemoteHostAPIError(ErrCodeTargetNotFound, "The input display does not match this session.")
+				return kongrpc.RemoteHostAPIError(kongrpc.ErrCodeTargetNotFound, "The input display does not match this session.")
 			}
 			if e.HasKeyCode && (e.KeyCode < 0 || e.KeyCode > 255) {
-				return NewAPIError(ErrCodeBadRequest, 400, "Key code must be between 0 and 255.")
+				return kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "Key code must be between 0 and 255.")
 			}
 		default:
-			return NewAPIError(ErrCodeBadRequest, 400, "Unsupported input event kind.")
+			return kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "Unsupported input event kind.")
 		}
 	}
 	m.inputMu.Lock()
@@ -236,7 +237,7 @@ func (m *RemoteHostManager) SendInput(ctx context.Context, subj remoteHostSubjec
 	curSess := m.sessions[sessionID]
 	if curSess == nil || curSess.state != remoteHostStateConnected || curLease == nil || curLease.sessionID != sessionID {
 		m.mu.Unlock()
-		return RemoteHostAPIError(ErrCodeControlLeaseRequired, "This control lease is no longer active.")
+		return kongrpc.RemoteHostAPIError(kongrpc.ErrCodeControlLeaseRequired, "This control lease is no longer active.")
 	}
 	backend := m.env.Backend
 	m.mu.Unlock()

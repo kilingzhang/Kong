@@ -1,37 +1,33 @@
 //go:build !ios && !android
 
+// Active spec: docs/specs/scheduling-and-sessions.md
+
 package acp
 
 import (
-	"encoding/json"
-	"kong/internal/agentsvc"
 	"strings"
 	"time"
+
+	"github.com/kilingzhang/acp-sdk-go/protocol"
+	"kong/internal/agentsvc"
 )
 
-func (s *Session) handleSessionToolCallUpdate(notif sessionNotification, turnID, nativeID string) {
-	var tc struct {
-		ToolCallID string          `json:"toolCallId"`
-		Title      string          `json:"title"`
-		Kind       string          `json:"kind"`
-		Status     string          `json:"status"`
-		RawInput   json.RawMessage `json:"rawInput"`
-		RawOutput  json.RawMessage `json:"rawOutput"`
-	}
-	if json.Unmarshal(notif.Update, &tc) != nil || strings.TrimSpace(tc.ToolCallID) == "" {
+func (s *Session) handleSessionToolCallUpdate(tc protocol.ToolCallUpdate, turnID, nativeID string) {
+	toolCallID := strings.TrimSpace(tc.ToolCallID)
+	if toolCallID == "" {
 		return
 	}
 	s.flushOpenStreamItem(nativeID, turnID)
-	toolCallID := strings.TrimSpace(tc.ToolCallID)
 	status := strings.ToLower(strings.TrimSpace(tc.Status))
 	isTerminal := status == "completed" || status == "failed" || status == "error"
 
-	deltaCmd, deltaCwd := parseACPToolRawInput(tc.RawInput)
+	deltaCmd, deltaCwd := protocol.ParseToolRawInput(tc.RawInput)
+	nowMs := time.Now().UnixMilli()
+
 	s.mu.Lock()
 	if s.inFlightTools == nil {
 		s.inFlightTools = make(map[string]inFlightACPTool)
 	}
-	nowMs := time.Now().UnixMilli()
 	meta, hasMeta := s.inFlightTools[toolCallID]
 	if !hasMeta {
 		meta = inFlightACPTool{
@@ -82,7 +78,7 @@ func (s *Session) handleSessionToolCallUpdate(notif sessionNotification, turnID,
 	}
 	s.mu.Unlock()
 
-	output, stderrText, explicitExit := parseACPToolRawOutput(tc.RawOutput)
+	output, stderrText, explicitExit := protocol.ParseToolRawOutput(tc.RawOutput)
 	var exitCode *int32
 	var stderrTail string
 	evType := "item_started"
@@ -160,21 +156,7 @@ func (s *Session) handleSessionToolCallUpdate(notif sessionNotification, turnID,
 	}
 }
 
-func (s *Session) handleSessionUsageUpdate(notif sessionNotification, turnID, nativeID string) {
-	var u struct {
-		Used              int64 `json:"used"`
-		Size              int64 `json:"size"`
-		UsedTokens        int64 `json:"usedTokens"`
-		TotalTokens       int64 `json:"totalTokens"`
-		InputTokens       int64 `json:"inputTokens"`
-		OutTokens         int64 `json:"outputTokens"`
-		CachedReadTokens  int64 `json:"cachedReadTokens"`
-		CachedWriteTokens int64 `json:"cachedWriteTokens"`
-		ThoughtTokens     int64 `json:"thoughtTokens"`
-	}
-	if json.Unmarshal(notif.Update, &u) != nil {
-		return
-	}
+func (s *Session) handleSessionUsageUpdate(u protocol.UsageUpdate, turnID, nativeID string) {
 	used := u.Used
 	if used <= 0 {
 		used = u.UsedTokens
@@ -182,12 +164,12 @@ func (s *Session) handleSessionUsageUpdate(notif sessionNotification, turnID, na
 	if used <= 0 {
 		used = u.TotalTokens
 	}
-	hasBreakdown := u.InputTokens > 0 || u.OutTokens > 0 || u.CachedReadTokens > 0 || u.CachedWriteTokens > 0 || u.ThoughtTokens > 0
+	hasBreakdown := u.InputTokens > 0 || u.OutputTokens > 0 || u.CachedReadTokens > 0 || u.CachedWriteTokens > 0 || u.ThoughtTokens > 0
 	var inTok, cachedTok, outTok, reasonTok int64
 	if hasBreakdown {
-		inTok, cachedTok, outTok, reasonTok, _ = normalizeACPPromptUsage(&promptUsage{
+		inTok, cachedTok, outTok, reasonTok, _ = normalizeACPPromptUsage(&protocol.PromptUsage{
 			InputTokens:       u.InputTokens,
-			OutputTokens:      u.OutTokens,
+			OutputTokens:      u.OutputTokens,
 			CachedReadTokens:  u.CachedReadTokens,
 			CachedWriteTokens: u.CachedWriteTokens,
 			ThoughtTokens:     u.ThoughtTokens,
@@ -200,6 +182,7 @@ func (s *Session) handleSessionUsageUpdate(notif sessionNotification, turnID, na
 	if used <= 0 && u.Size <= 0 {
 		return
 	}
+
 	s.mu.Lock()
 	if u.Size > 0 {
 		s.lastContextWindow = u.Size
@@ -262,36 +245,12 @@ func (s *Session) handleSessionUsageUpdate(notif sessionNotification, turnID, na
 	}
 }
 
-func (s *Session) handleSessionPlanUpdate(notif sessionNotification, turnID, nativeID string) {
-	var upd struct {
-		Entries []struct {
-			Content  string `json:"content"`
-			Status   string `json:"status"`
-			Priority string `json:"priority"`
-		} `json:"entries"`
-	}
-	if json.Unmarshal(notif.Update, &upd) != nil || len(upd.Entries) == 0 {
+func (s *Session) handleSessionPlanUpdate(upd protocol.PlanUpdate, turnID, nativeID string) {
+	checklist := upd.FormatChecklist()
+	if checklist == "" {
 		return
 	}
 	s.flushOpenStreamItem(nativeID, turnID)
-	var lines []string
-	for _, e := range upd.Entries {
-		text := strings.TrimSpace(e.Content)
-		if text == "" {
-			continue
-		}
-		mark := "[ ]"
-		switch strings.ToLower(strings.TrimSpace(e.Status)) {
-		case "completed", "done":
-			mark = "[x]"
-		case "in_progress", "running":
-			mark = "[-]"
-		}
-		lines = append(lines, "- "+mark+" "+text)
-	}
-	if len(lines) == 0 {
-		return
-	}
 	planID := "acp-plan-" + turnID
 	if turnID == "" {
 		planID = "acp-plan"
@@ -306,7 +265,8 @@ func (s *Session) handleSessionPlanUpdate(notif sessionNotification, turnID, nat
 		Item: &agentsvc.TurnItem{
 			ID:            planID,
 			Kind:          "plan",
-			Text:          strings.Join(lines, "\n"),
+			Source:        "checklist",
+			Text:          checklist,
 			Status:        "completed",
 			StartedAtMs:   nowMs,
 			CompletedAtMs: nowMs,

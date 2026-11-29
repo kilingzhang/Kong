@@ -76,6 +76,7 @@ func agentToolGroupCounts(items []*agentRenderItem) (reads, commands, edits int)
 			} else {
 				reads++
 			}
+		case "plan":
 		default:
 			reads++
 		}
@@ -283,7 +284,8 @@ func (a *app) renderRunningTurnTrace(
 	}
 	col.Children(func() {
 		a.renderAgentTimelineGroups(c, tc, groups, forceGroupsOpen, false, 0)
-		if !anyGroupRunning && anyGroupExpanded {
+		showPostWork := !anyGroupRunning && (anyGroupExpanded || (len(groups) > 0 && groups[len(groups)-1].kind == agentTimelineAnsweredInput))
+		if showPostWork {
 			workCol := agentTraceLabelColor(t.Dark, p, false)
 			ui.Row(c.Key("trace-post-work-"+traceKey)).MinWidth(0).MaxWidthPercent(100).
 				MinHeight(workspaceControlSize(c, 26)).Padding(3, 0, 3, 0).Gap(4).AlignItems(ui.Center).Children(func() {
@@ -466,6 +468,7 @@ func (a *app) renderAgentTurnTrace(c *ui.Context, tc agentTimelineTraceCtx, sess
 	onlyText := true
 	onlySubagents := true
 	hasSchedulerEvent := false
+	hasAnsweredInput := false
 	for _, g := range groups {
 		if g.kind != agentTimelineText {
 			onlyText = false
@@ -476,8 +479,11 @@ func (a *app) renderAgentTurnTrace(c *ui.Context, tc agentTimelineTraceCtx, sess
 		if g.kind == agentTimelineSchedulerEvent {
 			hasSchedulerEvent = true
 		}
+		if g.kind == agentTimelineAnsweredInput {
+			hasAnsweredInput = true
+		}
 	}
-	if onlyText || hasSchedulerEvent {
+	if onlyText || hasSchedulerEvent || hasAnsweredInput {
 		ui.Column(c.Key("turn-trace-" + traceKey)).Gap(5).MinWidth(0).Children(func() {
 			a.renderAgentTimelineGroups(c, tc, groups, forceGroupsOpen, false, glintProg)
 		})

@@ -91,6 +91,17 @@ func (a *app) recordClaudeMCPAuthRequired(sessionID, serverName string) {
 	a.agent.providerStat.claudeSettings.mcpAuthPrompts[k] = &claudeMCPAuthPromptState{sessionID: sid, serverName: srv}
 }
 
+func (a *app) mcpDriverForSession(sessionID string) string {
+	if a != nil {
+		if sess, ok := a.agentFindSession(sessionID); ok {
+			if eff := strings.TrimSpace(sess.EffectiveEngine()); eff != "" {
+				return eff
+			}
+		}
+	}
+	return agentsvc.EngineClaude
+}
+
 func (a *app) startClaudeMCPAuthForServer(serverID, sessionID, serverName string, services ui.Services) {
 	entSID, rawSessionID := splitServerEntityID(sessionID)
 	sid := normalizeServerID(serverID)
@@ -130,6 +141,7 @@ func (a *app) startClaudeMCPAuthForServer(serverID, sessionID, serverName string
 		finish("", nil)
 		return
 	}
+	driver := a.mcpDriverForSession(sessionID)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
@@ -137,7 +149,7 @@ func (a *app) startClaudeMCPAuthForServer(serverID, sessionID, serverName string
 			AuthURL string `json:"auth_url"`
 		}
 		_, err := a.callServerNode(ctx, sid, "provider.mcp.authenticate", map[string]any{
-			"driver":      agentsvc.EngineClaude,
+			"driver":      driver,
 			"session_id":  rawSessionID,
 			"server_name": serverName,
 		}, &out)
@@ -182,11 +194,12 @@ func (a *app) submitClaudeMCPOAuthCallbackForServer(serverID, sessionID, serverN
 		finish(nil)
 		return
 	}
+	driver := a.mcpDriverForSession(sessionID)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		_, err := a.callServerNode(ctx, sid, "provider.mcp.oauth_callback", map[string]any{
-			"driver":       agentsvc.EngineClaude,
+			"driver":       driver,
 			"session_id":   rawSessionID,
 			"server_name":  serverName,
 			"callback_url": cbURL,
@@ -225,11 +238,12 @@ func (a *app) reconnectClaudeMCPServerForServer(serverID, sessionID, serverName 
 		finish(nil)
 		return
 	}
+	driver := a.mcpDriverForSession(sessionID)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		_, err := a.callServerNode(ctx, sid, "provider.mcp.reconnect", map[string]any{
-			"driver":      agentsvc.EngineClaude,
+			"driver":      driver,
 			"session_id":  rawSessionID,
 			"server_name": serverName,
 		}, nil)
@@ -246,23 +260,17 @@ func (a *app) stopClaudeTaskForSession(blockID, taskID string) {
 	if !a.hasControlBackendFor(sid) {
 		return
 	}
+	driver := agentsvc.EngineClaude
+	if sess, ok := a.agentFindSession(blk.SessionID); ok {
+		if eff := strings.TrimSpace(sess.EffectiveEngine()); eff != "" {
+			driver = eff
+		}
+	}
 	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		_, _ = a.callServerNode(ctx, sid, "provider.task.stop", map[string]any{
-			"driver":     agentsvc.EngineClaude,
-			"session_id": rawSessionID,
-			"task_id":    taskID,
-		}, nil)
+		_ = a.chatPort().StopTask(ctx, sid, driver, rawSessionID, taskID)
 	})
-}
-
-func (a *app) claudeListExternalThreads(projectID string, done func(threads []agentsvc.ExternalThreadCandidate, err error)) {
-	a.providerListExternalThreads(agentsvc.EngineClaude, projectID, true, done)
-}
-
-func (a *app) claudeSyncExternalThreads(projectID string, threadIDs []string, done func(imported int, err error)) {
-	a.providerSyncExternalThreads(agentsvc.EngineClaude, projectID, true, threadIDs, done)
 }
 
 func formatClaudeEnvText(env map[string]string) string {
@@ -373,6 +381,9 @@ func formatClaudeCompactTokenCount(tokens int64) string {
 
 func (a *app) applyClaudeStatus(serverID string, st agentsvc.ClaudeStatus) {
 	sid := normalizeServerID(serverID)
+	if a != nil {
+		a.agent.providerStat.catalog.ApplyStatusSnapshot(sid, agentsvc.BuildClaudeProviderStatusSnapshot("", st))
+	}
 	if sid == localServerID {
 		a.agent.claude = st
 		a.agent.providerStat.claudeLoaded = true

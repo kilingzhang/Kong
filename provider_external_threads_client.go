@@ -7,7 +7,7 @@ import (
 	"kong/internal/agentsvc"
 )
 
-func (a *app) providerListExternalThreads(driver, projectID string, stripServerPrefix bool, done func(threads []agentsvc.ExternalThreadCandidate, err error)) {
+func (a *app) providerListExternalThreads(driver, projectID string, done func(threads []agentsvc.ExternalThreadCandidate, err error)) {
 	finish := func(threads []agentsvc.ExternalThreadCandidate, err error) {
 		if done != nil {
 			done(threads, err)
@@ -16,15 +16,11 @@ func (a *app) providerListExternalThreads(driver, projectID string, stripServerP
 	sid := localServerID
 	rpcProjID := projectID
 	if projectID != "" {
-		var stripped string
-		sid, stripped = splitServerEntityID(projectID)
-		if stripServerPrefix {
-			rpcProjID = stripped
-		}
+		sid, rpcProjID = splitServerEntityID(projectID)
 	}
 	a.ensureServerReadyForAction(sid)
 	gen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), agentSyncOpTimeout)
 		defer cancel()
 		var out struct {
@@ -46,10 +42,10 @@ func (a *app) providerListExternalThreads(driver, projectID string, stripServerP
 			}
 			finish(out.Threads, nil)
 		})
-	}()
+	})
 }
 
-func (a *app) providerSyncExternalThreads(driver, projectID string, stripServerPrefix bool, threadIDs []string, done func(imported int, err error)) {
+func (a *app) providerSyncExternalThreads(driver, projectID string, threadIDs []string, done func(imported int, err error)) {
 	finish := func(imported int, err error) {
 		if done != nil {
 			done(imported, err)
@@ -67,15 +63,11 @@ func (a *app) providerSyncExternalThreads(driver, projectID string, stripServerP
 	sid := localServerID
 	rpcProjID := projectID
 	if projectID != "" {
-		var stripped string
-		sid, stripped = splitServerEntityID(projectID)
-		if stripServerPrefix {
-			rpcProjID = stripped
-		}
+		sid, rpcProjID = splitServerEntityID(projectID)
 	}
 	a.ensureServerReadyForAction(sid)
 	gen := a.serverGenFor(sid)
-	go func() {
+	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), agentSyncOpTimeout)
 		defer cancel()
 		var out struct {
@@ -96,11 +88,13 @@ func (a *app) providerSyncExternalThreads(driver, projectID string, stripServerP
 				complete(0, err)
 				return
 			}
-			if a.serverGenFor(sid) == gen {
-				a.recordMutationAgentIndex(sid, out.Index)
-				a.invalidateAllWindows()
+			if a.serverGenFor(sid) != gen {
+				complete(0, errors.New(a.msg().HistoryImportInterrupted()))
+				return
 			}
+			a.recordMutationAgentIndex(sid, out.Index)
+			a.invalidateAllWindows()
 			complete(out.Imported, nil)
 		})
-	}()
+	})
 }

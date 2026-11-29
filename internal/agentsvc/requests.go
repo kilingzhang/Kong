@@ -5,7 +5,6 @@ package agentsvc
 import (
 	"context"
 	"fmt"
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -59,13 +58,6 @@ var requestSeq atomic.Uint64
 
 func nextPendingRequestID() string {
 	return fmt.Sprintf("req-%d-%d", time.Now().UnixMilli(), requestSeq.Add(1))
-}
-
-func derefString(ptr *string) string {
-	if ptr == nil {
-		return ""
-	}
-	return *ptr
 }
 
 func normalizeHandlerAttribution(raw string) string {
@@ -139,6 +131,13 @@ func (s *Service) applySessionBackgroundState(sess *Session, state sessionBackgr
 	} else {
 		sess.BackgroundTaskStalledSinceMs = 0
 	}
+	if activeStall := s.stallMonitor.snapshot(sess.ID); activeStall != nil {
+		sess.TurnStall = activeStall
+	} else if state.count > 0 && state.stall != nil {
+		sess.TurnStall = cloneSessionStallState(state.stall)
+	} else {
+		sess.TurnStall = nil
+	}
 	if state.count > 0 || state.wakeupPending {
 		// Project finite background tasks and post-task wakeup handoffs as "running"
 		// across Index, Hydrate, Live Activity, and older remote/iOS clients while
@@ -188,34 +187,13 @@ func (s *Service) PendingRequests(sessionID string) []PendingRequest {
 	return out
 }
 
-func (s *Service) bindApprovalHandlers(client *protocol.Client, profile CodexProtocolProfile) {
-	handlers := protocol.ApprovalHandlers{
-		OnCommandExecutionRequestApproval: s.handleCommandExecutionApproval,
-		OnFileChangeRequestApproval:       s.handleFileChangeApproval,
-		OnPermissionsRequestApproval:      s.handlePermissionsApproval,
-		OnToolRequestUserInput:            s.handleToolRequestUserInput,
-		OnMcpServerElicitationRequest:     s.handleMcpElicitationRequest,
-		OnDynamicToolCall:                 s.handleDynamicToolCall,
-		OnChatgptAuthTokensRefresh:        s.handleChatgptAuthTokensRefresh,
-		OnAttestationGenerate:             s.handleAttestationGenerate,
-	}
-	if profile.AcceptLegacyApprovals {
-		handlers.OnExecCommandApproval = s.handleLegacyExecCommandApproval
-		handlers.OnApplyPatchApproval = s.handleLegacyApplyPatchApproval
-	}
-	client.SetApprovalHandlers(handlers)
-}
-
 func (s *Service) waitPendingRequest(
 	ctx context.Context,
 	req PendingRequest,
 	defaultResp any,
 	resolve func(RequestDecision) (any, string, error),
 ) (any, error) {
-	s.codex.proc.mu.Lock()
-	closed := s.closed
-	s.codex.proc.mu.Unlock()
-	if closed {
+	if s.closed.Load() {
 		return defaultResp, nil
 	}
 
@@ -339,31 +317,104 @@ func (s *Service) RespondRequest(ctx context.Context, sessionID, requestID strin
 	}
 	delete(s.reqs.pendingReqs, reqID)
 	attr := normalizeHandlerAttribution(decision.HandlerAttribution)
-	entry.replyCh <- requestReply{resp: wireResp, outcome: outcome}
+	req := clonePendingRequest(entry.req)
+	replyCh := entry.replyCh
 	s.reqs.reqMu.Unlock()
-	s.refreshSessionAwaitingInput(entry.req.SessionID)
-	if entry.req.SubagentSessionID != "" && entry.req.SubagentSessionID != entry.req.SessionID {
-		s.refreshSessionAwaitingInput(entry.req.SubagentSessionID)
+
+	s.refreshSessionAwaitingInput(req.SessionID)
+	if req.SubagentSessionID != "" && req.SubagentSessionID != req.SessionID {
+		s.refreshSessionAwaitingInput(req.SubagentSessionID)
 	}
-	if entry.req.Kind == PendingRequestUserInput && outcome == "answered" {
-		s.recordAnsweredInput(entry.req.SessionID, buildAnsweredInputRecord(entry.req, decision, attr))
+	if req.Kind == PendingRequestUserInput && outcome == "answered" {
+		s.recordAndEmitAnsweredInput(req, decision, attr)
 	}
-	if entry.req.ItemID != "" && entry.req.Kind != PendingRequestMcpElicitation {
-		s.recordItemApproval(firstNonEmptyString(entry.req.SubagentSessionID, entry.req.SessionID), entry.req.ItemID, outcome, attr)
+	if req.ItemID != "" && req.Kind != PendingRequestMcpElicitation {
+		s.recordItemApproval(firstNonEmptyString(req.SubagentSessionID, req.SessionID), req.ItemID, outcome, attr)
 	}
 	s.emitEvent(SessionEvent{
 		Type:               "request_resolved",
-		SessionID:          entry.req.SessionID,
-		ThreadID:           entry.req.ThreadID,
-		TurnID:             entry.req.TurnID,
-		ItemID:             entry.req.ItemID,
-		RequestID:          entry.req.ID,
-		RequestKind:        entry.req.Kind,
+		SessionID:          req.SessionID,
+		ThreadID:           req.ThreadID,
+		TurnID:             req.TurnID,
+		ItemID:             req.ItemID,
+		RequestID:          req.ID,
+		RequestKind:        req.Kind,
 		Outcome:            outcome,
 		HandlerAttribution: attr,
 	})
 	s.notifyIndexChanged(s.store.BumpRuntimeRevisionSnapshot())
+	// Unblock the provider turn only after recording and emitting the answered-input
+	// item so subsequent agent items stay strictly after the Q&A card.
+	replyCh <- requestReply{resp: wireResp, outcome: outcome}
 	return nil
+}
+
+func (s *Service) recordAndEmitAnsweredInput(req PendingRequest, decision RequestDecision, attr string) {
+	if req.TurnID == "" && req.SessionID != "" {
+		req.TurnID = s.activeTurn(req.SessionID)
+	}
+	rec := buildAnsweredInputRecord(req, decision, attr)
+	s.recordAnsweredInput(req.SessionID, rec)
+	if len(rec.Questions) == 0 {
+		return
+	}
+	answeredItem := buildAnsweredInputTurnItem(req, rec)
+	s.appendAntigravityAnsweredInputItem(req, answeredItem)
+	itemCopy := cloneTurnItem(answeredItem)
+	s.emitEvent(SessionEvent{
+		Type:      "item_completed",
+		SessionID: req.SessionID,
+		ThreadID:  req.ThreadID,
+		TurnID:    req.TurnID,
+		ItemID:    answeredItem.ID,
+		Status:    "completed",
+		Item:      &itemCopy,
+	})
+}
+
+func (s *Service) appendAntigravityAnsweredInputItem(req PendingRequest, item TurnItem) {
+	s.agy.rt.mu.Lock()
+	var ts *agyActiveTurnState
+	if req.ThreadID != "" {
+		ts = s.agy.rt.activeTurns[req.ThreadID]
+	}
+	if ts == nil && req.SessionID != "" {
+		for _, cand := range s.agy.rt.activeTurns {
+			if cand != nil && cand.sessionID == req.SessionID && (req.TurnID == "" || cand.turnID == req.TurnID) {
+				ts = cand
+				break
+			}
+		}
+	}
+	s.agy.rt.mu.Unlock()
+	if ts == nil {
+		return
+	}
+
+	var preClose *SessionEvent
+	ts.mu.Lock()
+	if ev, ok := s.closeOpenAntigravityStreamItemLocked(ts); ok {
+		preClose = &ev
+	}
+	replaced := false
+	for i := range ts.items {
+		if ts.items[i].ID == item.ID {
+			ts.items[i] = cloneTurnItem(item)
+			replaced = true
+			break
+		}
+	}
+	if !replaced {
+		ts.items = append(ts.items, cloneTurnItem(item))
+	}
+	ts.mu.Unlock()
+
+	if preClose != nil {
+		if s.batcher != nil {
+			s.batcher.FlushItem(ts.sessionID, ts.turnID, preClose.ItemID)
+		}
+		s.emitEvent(*preClose)
+	}
 }
 
 func (s *Service) cancelPendingRequestsForSession(sessionID, outcome string) {
@@ -455,246 +506,4 @@ func (s *Service) setSessionAwaitingInput(sessionID string, awaiting bool) {
 
 func (s *Service) refreshSessionAwaitingInput(sessionID string) {
 	s.setSessionAwaitingInput(sessionID, s.pendingCountForSession(sessionID) > 0)
-}
-
-func (s *Service) handleCommandExecutionApproval(ctx context.Context, params protocol.CommandExecutionRequestApprovalParams) (protocol.CommandExecutionRequestApprovalResponse, error) {
-	defaultResp := protocol.CommandExecutionRequestApprovalResponse{
-		Decision: protocol.CommandExecutionApprovalDecisionWrapper{
-			Value: protocol.CommandExecutionApprovalDecisionCancel,
-		},
-	}
-	sess, _, subagent, ok := s.resolveApprovalOwnerByThreadID(params.ThreadID)
-	if !ok {
-		return protocol.CommandExecutionRequestApprovalResponse{
-			Decision: protocol.CommandExecutionApprovalDecisionWrapper{
-				Value: protocol.CommandExecutionApprovalDecisionDecline,
-			},
-		}, nil
-	}
-
-	allowSession := params.Kind != protocol.CommandExecutionApprovalKindHumanCommand
-	req := PendingRequest{
-		Kind:              PendingRequestCommandExecution,
-		SessionID:         sess.ID,
-		ThreadID:          params.ThreadID,
-		TurnID:            s.resolveTurnIDForThread(sess, params.ThreadID, params.TurnID),
-		ItemID:            params.ItemID,
-		Reason:            derefString(params.Reason),
-		Command:           unwrapShellCommand(derefString(params.Command)),
-		Cwd:               derefString(params.Cwd),
-		AllowSessionScope: allowSession,
-	}
-	applySubagentAttribution(&req, subagent)
-	if allowSession {
-		if params.ProposedExecpolicyAmendment != nil && len(*params.ProposedExecpolicyAmendment) > 0 {
-			hasToken := false
-			for _, tok := range *params.ProposedExecpolicyAmendment {
-				if strings.TrimSpace(tok) != "" {
-					hasToken = true
-					break
-				}
-			}
-			if hasToken {
-				req.ExecpolicyAmendment = append([]string(nil), (*params.ProposedExecpolicyAmendment)...)
-			}
-		}
-		if params.ProposedNetworkPolicyAmendments != nil && len(*params.ProposedNetworkPolicyAmendments) > 0 {
-			for _, np := range *params.ProposedNetworkPolicyAmendments {
-				host := strings.TrimSpace(np.Host)
-				if host == "" {
-					continue
-				}
-				if np.Action == protocol.NetworkPolicyRuleActionAllow || req.NetworkPolicyAmendment == nil {
-					req.NetworkPolicyAmendment = &NetworkPolicyRule{
-						Action: string(np.Action),
-						Host:   host,
-					}
-					if np.Action == protocol.NetworkPolicyRuleActionAllow {
-						break
-					}
-				}
-			}
-		}
-	}
-	if params.NetworkApprovalContext != nil {
-		req.NetworkHost = params.NetworkApprovalContext.Host
-		req.NetworkProtocol = string(params.NetworkApprovalContext.Protocol)
-	}
-
-	if dec, aErr := s.evaluateSchedulerApproval(ctx, sess, ApprovalRequest{
-		TurnID:  req.TurnID,
-		ItemID:  req.ItemID,
-		Kind:    PendingRequestCommandExecution,
-		Command: req.Command,
-		Cwd:     req.Cwd,
-	}); aErr == nil {
-		switch dec.Action {
-		case ApprovalDeny:
-			return protocol.CommandExecutionRequestApprovalResponse{
-				Decision: protocol.CommandExecutionApprovalDecisionWrapper{
-					Value: protocol.CommandExecutionApprovalDecisionDecline,
-				},
-			}, nil
-		case ApprovalAllow:
-			return protocol.CommandExecutionRequestApprovalResponse{
-				Decision: protocol.CommandExecutionApprovalDecisionWrapper{
-					Value: protocol.CommandExecutionApprovalDecisionAccept,
-				},
-			}, nil
-		}
-	}
-
-	resp, err := s.waitPendingRequest(ctx, req, defaultResp, func(decision RequestDecision) (any, string, error) {
-		wireDecision, outcome, mapErr := mapCommandExecutionDecision(decision, req, allowSession)
-		if mapErr != nil {
-			return nil, "", mapErr
-		}
-		return protocol.CommandExecutionRequestApprovalResponse{
-			Decision: protocol.CommandExecutionApprovalDecisionWrapper{Value: wireDecision},
-		}, outcome, nil
-	})
-	if err != nil {
-		return defaultResp, err
-	}
-	typed, _ := resp.(protocol.CommandExecutionRequestApprovalResponse)
-	return typed, nil
-}
-
-func mapCommandExecutionDecision(decision RequestDecision, req PendingRequest, allowSession bool) (any, string, error) {
-	action := strings.TrimSpace(decision.Action)
-	grantSession := action == "acceptForSession" || (action == "accept" && strings.EqualFold(strings.TrimSpace(decision.GrantScope), "session"))
-	switch action {
-	case "accept", "acceptForSession":
-		if grantSession && allowSession {
-			return protocol.CommandExecutionApprovalDecisionAcceptForSession, "acceptedForSession", nil
-		}
-		// Codex protocol rejects acceptForSession on humanCommand approvals; coerce cleanly to one-time accept.
-		return protocol.CommandExecutionApprovalDecisionAccept, "accepted", nil
-	case "acceptWithExecpolicyAmendment":
-		if !allowSession {
-			return protocol.CommandExecutionApprovalDecisionAccept, "accepted", nil
-		}
-		if len(req.ExecpolicyAmendment) > 0 {
-			return protocol.AcceptWithExecpolicyAmendmentDecision{
-				ExecpolicyAmendment: append([]string(nil), req.ExecpolicyAmendment...),
-			}, "acceptedWithRule", nil
-		}
-		if req.NetworkPolicyAmendment != nil && strings.TrimSpace(req.NetworkPolicyAmendment.Host) != "" {
-			ruleAction := protocol.NetworkPolicyRuleAction(req.NetworkPolicyAmendment.Action)
-			if ruleAction == "" {
-				ruleAction = protocol.NetworkPolicyRuleActionAllow
-			}
-			return protocol.ApplyNetworkPolicyAmendmentDecision{
-				NetworkPolicyAmendment: protocol.NetworkPolicyAmendment{
-					Action: ruleAction,
-					Host:   strings.TrimSpace(req.NetworkPolicyAmendment.Host),
-				},
-			}, "acceptedWithRule", nil
-		}
-		return protocol.CommandExecutionApprovalDecisionAcceptForSession, "acceptedForSession", nil
-	case "applyNetworkPolicyAmendment":
-		if !allowSession {
-			return protocol.CommandExecutionApprovalDecisionAccept, "accepted", nil
-		}
-		if req.NetworkPolicyAmendment != nil && strings.TrimSpace(req.NetworkPolicyAmendment.Host) != "" {
-			ruleAction := protocol.NetworkPolicyRuleAction(req.NetworkPolicyAmendment.Action)
-			if ruleAction == "" {
-				ruleAction = protocol.NetworkPolicyRuleActionAllow
-			}
-			return protocol.ApplyNetworkPolicyAmendmentDecision{
-				NetworkPolicyAmendment: protocol.NetworkPolicyAmendment{
-					Action: ruleAction,
-					Host:   strings.TrimSpace(req.NetworkPolicyAmendment.Host),
-				},
-			}, "acceptedWithRule", nil
-		}
-		return protocol.CommandExecutionApprovalDecisionAcceptForSession, "acceptedForSession", nil
-	case "decline":
-		return protocol.CommandExecutionApprovalDecisionDecline, "declined", nil
-	case "cancel":
-		return protocol.CommandExecutionApprovalDecisionCancel, "cancelled", nil
-	default:
-		return nil, "", fmt.Errorf("invalid command approval action %q", decision.Action)
-	}
-}
-
-func (s *Service) handleFileChangeApproval(ctx context.Context, params protocol.FileChangeRequestApprovalParams) (protocol.FileChangeRequestApprovalResponse, error) {
-	defaultResp := protocol.FileChangeRequestApprovalResponse{
-		Decision: protocol.FileChangeApprovalDecisionCancel,
-	}
-	sess, _, subagent, ok := s.resolveApprovalOwnerByThreadID(params.ThreadID)
-	if !ok {
-		return protocol.FileChangeRequestApprovalResponse{
-			Decision: protocol.FileChangeApprovalDecisionDecline,
-		}, nil
-	}
-
-	effTurnID := s.resolveTurnIDForThread(sess, params.ThreadID, params.TurnID)
-	grantRoot := derefString(params.GrantRoot)
-	changes := s.lookupLiveFileChanges(sess.ID, effTurnID, params.ItemID)
-	if len(changes) == 0 && subagent != nil {
-		changes = s.lookupLiveFileChanges(subagent.ID, params.TurnID, params.ItemID)
-	}
-	req := PendingRequest{
-		Kind:              PendingRequestFileChange,
-		SessionID:         sess.ID,
-		ThreadID:          params.ThreadID,
-		TurnID:            effTurnID,
-		ItemID:            params.ItemID,
-		GrantRoot:         grantRoot,
-		Reason:            derefString(params.Reason),
-		Changes:           changes,
-		AllowSessionScope: true,
-	}
-	applySubagentAttribution(&req, subagent)
-
-	if dec, aErr := s.evaluateSchedulerApproval(ctx, sess, ApprovalRequest{
-		TurnID:  req.TurnID,
-		ItemID:  req.ItemID,
-		Kind:    PendingRequestFileChange,
-		Changes: changes,
-	}); aErr == nil {
-		switch dec.Action {
-		case ApprovalDeny:
-			return protocol.FileChangeRequestApprovalResponse{
-				Decision: protocol.FileChangeApprovalDecisionDecline,
-			}, nil
-		case ApprovalAllow:
-			return protocol.FileChangeRequestApprovalResponse{
-				Decision: protocol.FileChangeApprovalDecisionAccept,
-			}, nil
-		}
-	}
-
-	resp, err := s.waitPendingRequest(ctx, req, defaultResp, func(decision RequestDecision) (any, string, error) {
-		wireDecision, outcome, mapErr := mapFileChangeDecision(decision)
-		if mapErr != nil {
-			return nil, "", mapErr
-		}
-		return protocol.FileChangeRequestApprovalResponse{Decision: wireDecision}, outcome, nil
-	})
-	if err != nil {
-		return defaultResp, err
-	}
-	typed, _ := resp.(protocol.FileChangeRequestApprovalResponse)
-	return typed, nil
-}
-
-func mapFileChangeDecision(decision RequestDecision) (protocol.FileChangeApprovalDecision, string, error) {
-	action := strings.TrimSpace(decision.Action)
-	switch action {
-	case "accept":
-		if strings.EqualFold(strings.TrimSpace(decision.GrantScope), "session") {
-			return protocol.FileChangeApprovalDecisionAcceptForSession, "acceptedForSession", nil
-		}
-		return protocol.FileChangeApprovalDecisionAccept, "accepted", nil
-	case "acceptForSession":
-		return protocol.FileChangeApprovalDecisionAcceptForSession, "acceptedForSession", nil
-	case "decline":
-		return protocol.FileChangeApprovalDecisionDecline, "declined", nil
-	case "cancel":
-		return protocol.FileChangeApprovalDecisionCancel, "cancelled", nil
-	default:
-		return "", "", fmt.Errorf("invalid file change approval action %q", decision.Action)
-	}
 }

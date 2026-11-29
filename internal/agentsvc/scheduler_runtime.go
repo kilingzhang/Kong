@@ -7,9 +7,12 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"kong/internal/agentproto"
 )
 
 const (
@@ -35,7 +38,7 @@ type managedProviderSession struct {
 	mcpEndpoint    string
 	mcpToken       string
 	toolsSig       string
-	caps           ProviderCapabilities
+	caps           agentproto.ProviderCapabilities
 }
 
 type selectionSwitchingSession interface {
@@ -53,6 +56,7 @@ type activeTurnTracking struct {
 	steeredUsers         []TurnItem
 	activeProfile        ExecutionProfile
 	isSchedulerTurn      bool
+	isSubagentWake       bool
 	resourceDiagnosticID string
 	assistantText        strings.Builder
 	tokensUsed           int64
@@ -363,6 +367,7 @@ func (s *Service) clearTurnSlotState(sessionID string) {
 	delete(s.sched.turnEpochBySess, sessionID)
 	delete(s.sched.cycleStartedAtBySess, sessionID)
 	delete(s.sched.heldCompletionBySess, sessionID)
+	delete(s.sched.deferredBgUnreadBySess, sessionID)
 	if h := s.sched.crossEngineSteerBySess[sessionID]; h != nil {
 		delete(s.sched.crossEngineSteerBySess, sessionID)
 		h.markSettled()
@@ -466,6 +471,7 @@ type turnCompletionState struct {
 	turnStatus     string
 	terminalStatus string
 	errMsg         string
+	errActionURL   string
 	suppressUnread bool
 	skipUnread     bool
 	markSideChat   bool
@@ -497,6 +503,11 @@ func (s *Service) applyTurnCompletionState(cfg turnCompletionState, holdRunning 
 			st.TurnStartedAt = nil
 		}
 		st.LastError = cfg.errMsg
+		if cfg.errMsg != "" {
+			st.LastErrorActionURL = cfg.errActionURL
+		} else {
+			st.LastErrorActionURL = ""
+		}
 		if !cfg.skipUnread {
 			turnKey := ""
 			if cfg.turnID != "" {
@@ -610,6 +621,7 @@ func (s *Service) resolveTurnStartedAt(sessionID string, isSchedulerTurn bool, n
 	s.sched.schedMu.Lock()
 	defer s.sched.schedMu.Unlock()
 	delete(s.sched.heldCompletionBySess, sessionID)
+	delete(s.sched.deferredBgUnreadBySess, sessionID)
 	if s.sched.cycleStartedAtBySess == nil {
 		s.sched.cycleStartedAtBySess = make(map[string]int64)
 	}
@@ -632,6 +644,84 @@ func (s *Service) clearTurnCycleStartedAt(sessionID string) {
 	s.sched.schedMu.Lock()
 	delete(s.sched.cycleStartedAtBySess, sessionID)
 	s.sched.schedMu.Unlock()
+}
+
+func deferredBackgroundUnreadKey(turnID string, nowMs int64) string {
+	if tid := strings.TrimSpace(turnID); tid != "" {
+		return "turn:" + tid
+	}
+	return "bg:" + strconv.FormatInt(nowMs, 10)
+}
+
+func (s *Service) setDeferredBackgroundUnread(sessionID, turnID string) {
+	if s == nil || sessionID == "" {
+		return
+	}
+	key := deferredBackgroundUnreadKey(turnID, time.Now().UnixMilli())
+	s.sched.schedMu.Lock()
+	if s.sched.deferredBgUnreadBySess == nil {
+		s.sched.deferredBgUnreadBySess = make(map[string]string)
+	}
+	s.sched.deferredBgUnreadBySess[sessionID] = key
+	s.sched.schedMu.Unlock()
+}
+
+func (s *Service) clearDeferredBackgroundUnread(sessionID string) {
+	if s == nil || sessionID == "" {
+		return
+	}
+	s.sched.schedMu.Lock()
+	delete(s.sched.deferredBgUnreadBySess, sessionID)
+	s.sched.schedMu.Unlock()
+}
+
+func (s *Service) takeDeferredBackgroundUnread(sessionID string) string {
+	if s == nil || sessionID == "" {
+		return ""
+	}
+	s.sched.schedMu.Lock()
+	key := s.sched.deferredBgUnreadBySess[sessionID]
+	delete(s.sched.deferredBgUnreadBySess, sessionID)
+	s.sched.schedMu.Unlock()
+	return key
+}
+
+// flushDeferredBackgroundUnread marks a session unread once background tasks
+// and post-task wakeup grace finish naturally after a foreground turn deferred
+// unread notification while keeping the session in the running shelf.
+func (s *Service) flushDeferredBackgroundUnread(sessionID string) bool {
+	if s == nil || sessionID == "" {
+		return false
+	}
+	if s.hasActiveOrStartingTurn(sessionID) || s.hasHeldTurnCompletion(sessionID) ||
+		s.hasBackgroundWorkForSession(sessionID, time.Now()) || s.hasQueuedTurns(sessionID) {
+		return false
+	}
+	key := s.takeDeferredBackgroundUnread(sessionID)
+	if key == "" {
+		return false
+	}
+	nowMs := time.Now().UnixMilli()
+	_, snap, changed, err := s.store.UpdateSessionAny(sessionID, false, func(st *Session) bool {
+		if st.ArchivedAt != nil || st.SettledAt != nil || st.IsHiddenChild() || st.Status != "idle" {
+			return false
+		}
+		st.HasUnread = true
+		st.LastUnreadKey = key
+		if st.AckedUnreadKey == key {
+			st.AckedUnreadKey = ""
+		}
+		if nowMs > st.UpdatedAt {
+			st.UpdatedAt = nowMs
+		}
+		return true
+	})
+	if err != nil || !changed {
+		return false
+	}
+	s.checkpointBackgroundWork(false)
+	s.notifyIndexChanged(snap)
+	return true
 }
 
 func (s *Service) isTurnActive(sessionID string) bool {

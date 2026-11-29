@@ -1,5 +1,7 @@
 //go:build windows
 
+// Active spec: docs/specs/scheduling-and-sessions.md
+
 package codex
 
 import (

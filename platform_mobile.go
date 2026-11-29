@@ -12,7 +12,7 @@ import (
 	"github.com/egoist/mygo/plugins/permissionflow"
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 )
 
 const platformDesktop = false
@@ -89,7 +89,7 @@ func (a *app) openMobileQRScanner() {
 			a.subsystems.qrScanner.cam = cam
 			a.subsystems.qrScanner.open = true
 			a.subsystems.qrScanner.offCode = cam.OnCode(func(code string) {
-				if _, err := kongd.ParsePairingCode(code); err != nil {
+				if _, err := kongrpc.ParsePairingCode(code); err != nil {
 					return
 				}
 				a.closeMobileQRScanner()

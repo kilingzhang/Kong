@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/kongd"
 	"kong/internal/nodebridge"
 	"kong/locales"
 	"net/url"
@@ -12,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"kong/internal/kongrpc"
 	"kong/internal/pathfmt"
 )
 
@@ -380,7 +380,7 @@ func (a *app) renderRightPanelFilesSurface(c *ui.Context, rc *rightPanelRenderCt
 	})
 }
 
-func prStateBadgeColors(p uiPalette, tx locales.Messages, pr kongd.FSGitPullRequestItem) (label string, bg, fg ui.Color) {
+func prStateBadgeColors(p uiPalette, tx locales.Messages, pr kongrpc.FSGitPullRequestItem) (label string, bg, fg ui.Color) {
 	if pr.IsDraft && pr.State == "OPEN" {
 		return tx.RpPRStateDraft(), p.SurfaceSubtle, p.Muted
 	}
@@ -403,7 +403,7 @@ func (a *app) renderRightPanelSinglePRSurface(c *ui.Context, rc *rightPanelRende
 		})
 		return
 	}
-	var target *kongd.FSGitPullRequestItem
+	var target *kongrpc.FSGitPullRequestItem
 	for i := range rp.prOut.PullRequests {
 		if s.PRNumber > 0 && rp.prOut.PullRequests[i].Number == s.PRNumber {
 			target = &rp.prOut.PullRequests[i]

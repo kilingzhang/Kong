@@ -6,9 +6,25 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 
 	"kong/internal/resourcediag"
 )
+
+// StdioPipes carries in-memory or spawned stdio streams so cross-driver compliance and host tests
+// can attach deterministic NDJSON / JSON-RPC peers without importing vendor SDK transport packages.
+type StdioPipes struct {
+	PID           int
+	Stdin         io.WriteCloser
+	Stdout        io.ReadCloser
+	Stderr        io.ReadCloser
+	ServerVersion string
+	Wait          func() error
+	Kill          func() error
+}
+
+// StdioPipeFactory overrides child process pipe creation for stdio-based ProviderDrivers.
+type StdioPipeFactory func(ctx context.Context, exe string, args []string, dir string, env []string) (StdioPipes, error)
 
 // ErrUnsupportedCapability indicates an underlying provider/ACP binary does not implement
 // an optional catalog operation (e.g. skill or tool listing), avoiding fabricated empty lists.

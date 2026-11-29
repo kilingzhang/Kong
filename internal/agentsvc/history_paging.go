@@ -5,19 +5,11 @@ package agentsvc
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"sort"
 	"strings"
-	"time"
-
-	"github.com/dominicnunez/codex-sdk-go/appserver"
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 )
 
 // On-demand history paging keeps the initial hydrate inside its transport
 // budget while still letting a session reach its complete persisted history.
-// The walk uses item-less turn pages to locate the caller's oldest loaded
-// turn; only the pages that actually contain older turns are fetched in full.
 const (
 	olderTurnsBudgetBytes     = hydrateBudgetBytes
 	olderTurnsTargetTurns     = 24
@@ -27,20 +19,10 @@ const (
 	olderTurnsItemsPerTurnMax = 50
 )
 
-type olderTurnPage struct {
-	cursor string
-	ids    []string
-}
-
 // LoadOlderTurns returns up to a transport-sized page of turns that precede
 // beforeTurnID, ordered oldest to newest. Turns are trimmed from the older end
 // when the page exceeds budget so the returned block always stays adjacent to
 // the caller's loaded history.
-//
-// This is not an SDK restriction: Codex exposes paginated history through
-// thread/turns/list, and the initial hydrate already uses it. The 450 KiB
-// hydrate budget is what leaves long sessions (for example, a session whose
-// tool output runs into megabytes) showing only their newest turns.
 func (s *Service) LoadOlderTurns(ctx context.Context, sessionID, beforeTurnID string, budget int) (OlderTurnsResult, error) {
 	sess, proj, ok := s.store.FindSessionAny(sessionID)
 	if !ok {
@@ -49,239 +31,21 @@ func (s *Service) LoadOlderTurns(ctx context.Context, sessionID, beforeTurnID st
 	if older, handled := s.loadOlderLocalTurns(sess, beforeTurnID, budget); handled {
 		return older, nil
 	}
-	threadID := sess.ActiveNativeThreadID()
-	if threadID == "" || strings.TrimSpace(beforeTurnID) == "" {
+	if sess.ActiveNativeThreadID() == "" || strings.TrimSpace(beforeTurnID) == "" {
 		return OlderTurnsResult{}, nil
-	}
-	proc, _, err := s.ensureProcess(ctx)
-	if err != nil {
-		return OlderTurnsResult{}, err
-	}
-	rpcCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	rolloutPath, err := s.ensureHistoryThread(rpcCtx, proc, sess, proj)
-	if err != nil {
-		return OlderTurnsResult{}, err
 	}
 	if budget <= 0 {
 		budget = olderTurnsBudgetBytes
 	}
-
-	pages, boundaryPage, boundaryIdx, err := s.walkOlderTurnPages(rpcCtx, proc, threadID, beforeTurnID)
-	if err != nil {
-		return OlderTurnsResult{}, err
-	}
-	if boundaryPage < 0 && len(pages) > 0 {
-		liveTurns, liveActive := s.overlayLiveStreamOnHydrate(sess.ID, s.activeTurn(sess.ID), nil)
-		isLiveBoundary := beforeTurnID == liveActive
-		for _, lt := range liveTurns {
-			if lt.TurnID == beforeTurnID {
-				isLiveBoundary = true
-				break
-			}
-		}
-		if isLiveBoundary {
-			boundaryPage = len(pages) - 1
-			boundaryIdx = len(pages[boundaryPage].ids)
-		}
-	}
-	if boundaryPage < 0 {
-		// The caller's loaded history no longer matches the persisted thread
-		// (for example after a revert). Return nothing instead of looping.
+	drv, ok := s.DriverForProfile(sess.UserSelection)
+	if !ok || drv == nil {
 		return OlderTurnsResult{}, nil
 	}
-
-	order := make(map[string]int)
-	forkedSide := sess.IsSideChat() && sess.SideChat != nil && sess.SideChat.ForkedFromParent
-	for i := 0; i <= boundaryPage; i++ {
-		limit := len(pages[i].ids)
-		if i == boundaryPage {
-			limit = boundaryIdx
-		}
-		for _, turnID := range pages[i].ids[:limit] {
-			if !forkedSide || sideChatOwnsTurn(sess, turnID) {
-				order[turnID] = len(order)
-			}
-		}
-	}
-	totalOlder := len(order)
-	if totalOlder == 0 {
+	hp, ok := drv.(HistoryPageProvider)
+	if !ok {
 		return OlderTurnsResult{}, nil
 	}
-
-	// Pick the newest older turns first so a budget cut always drops the very
-	// oldest turns, never a turn in the middle of the returned block.
-	picked := make(map[string]protocol.Turn, olderTurnsTargetTurns)
-	notLoaded := protocol.TurnItemsViewNotLoaded
-	pickedCount := 0
-	for pageIdx := boundaryPage; pageIdx >= 0 && pickedCount < olderTurnsTargetTurns; pageIdx-- {
-		params := protocol.ThreadTurnsListParams{
-			ThreadID:  threadID,
-			ItemsView: &notLoaded,
-			Limit:     protocol.Ptr(olderTurnsPageLimit),
-		}
-		if pages[pageIdx].cursor != "" {
-			params.Cursor = protocol.Ptr(pages[pageIdx].cursor)
-		}
-		asc := protocol.SortDirectionAsc
-		params.SortDirection = &asc
-		resp, err := proc.Client.Thread.TurnsList(rpcCtx, params)
-		if err != nil {
-			return OlderTurnsResult{}, err
-		}
-		for i := len(resp.Data) - 1; i >= 0 && pickedCount < olderTurnsTargetTurns; i-- {
-			t := resp.Data[i]
-			if _, older := order[t.ID]; !older {
-				continue
-			}
-			if _, dup := picked[t.ID]; dup {
-				continue
-			}
-			picked[t.ID] = t
-			pickedCount++
-		}
-	}
-	if pickedCount == 0 {
-		return OlderTurnsResult{}, nil
-	}
-
-	rawTurns := make([]protocol.Turn, 0, pickedCount)
-	for id := range picked {
-		rawTurns = append(rawTurns, picked[id])
-	}
-	sort.Slice(rawTurns, func(i, j int) bool {
-		return order[rawTurns[i].ID] < order[rawTurns[j].ID]
-	})
-	for i := range rawTurns {
-		if rawTurns[i].ItemsView != protocol.TurnItemsViewFull &&
-			(rawTurns[i].ItemsView != "" || len(rawTurns[i].Items) == 0) {
-			rawTurns[i].Items = s.loadThreadTurnItems(rpcCtx, proc, threadID, rawTurns[i].ID)
-		}
-	}
-
-	turns := convertTurns(rawTurns)
-	s.enrichHydratedTurns(sessionID, threadID, rawTurns, turns)
-	s.overlayHydratedTurnMeta(sessionID, rawTurns, turns)
-	s.foldHydratedSubagentItemsWithRollout(sess, rolloutPath, rawTurns, turns)
-	turns, _ = s.hydrateSubagentInputItemsFromRollout(sess, rolloutPath, "", turns)
-	stripConversationContextFromTurns(turns, sess)
-	res := HydrateResult{Turns: turns}
-	trimHydrateResultToBudget(&res, budget)
-	if s.restoreViewedImagesFromRollout(rpcCtx, sessionID, rolloutPath, res.Turns) {
-		trimHydrateResultToBudget(&res, budget)
-	}
-	return OlderTurnsResult{
-		Turns:   res.Turns,
-		HasMore: len(res.Turns) < totalOlder,
-	}, nil
-}
-
-// walkOlderTurnPages pages through item-less turns oldest-first and reports
-// which page holds beforeTurnID and where in that page it sits.
-func (s *Service) walkOlderTurnPages(ctx context.Context, proc *appserver.Process, threadID, beforeTurnID string) ([]olderTurnPage, int, int, error) {
-	pages := make([]olderTurnPage, 0, 8)
-	cursor := ""
-	notLoaded := protocol.TurnItemsViewNotLoaded
-	asc := protocol.SortDirectionAsc
-	for page := 0; page < olderTurnsMaxWalkPages; page++ {
-		params := protocol.ThreadTurnsListParams{
-			ThreadID:      threadID,
-			ItemsView:     &notLoaded,
-			Limit:         protocol.Ptr(olderTurnsPageLimit),
-			SortDirection: &asc,
-		}
-		if cursor != "" {
-			params.Cursor = protocol.Ptr(cursor)
-		}
-		resp, err := proc.Client.Thread.TurnsList(ctx, params)
-		if err != nil {
-			return nil, -1, -1, err
-		}
-		hp := olderTurnPage{cursor: cursor}
-		boundaryIdx := -1
-		for _, t := range resp.Data {
-			hp.ids = append(hp.ids, t.ID)
-			if t.ID == beforeTurnID {
-				boundaryIdx = len(hp.ids) - 1
-				break
-			}
-		}
-		pages = append(pages, hp)
-		if boundaryIdx >= 0 {
-			return pages, len(pages) - 1, boundaryIdx, nil
-		}
-		if resp.NextCursor == nil || *resp.NextCursor == "" {
-			break
-		}
-		cursor = *resp.NextCursor
-	}
-	return pages, -1, -1, nil
-}
-
-// ensureHistoryThread guarantees the app-server has the thread loaded before
-// paginated history is requested, resuming it when needed. It returns the
-// rollout path from the same request for use by history enrichment.
-func (s *Service) ensureHistoryThread(ctx context.Context, proc *appserver.Process, sess Session, proj Project) (string, error) {
-	threadID := sess.NativeThreadIDForEngine(EngineCodex)
-	if threadID == "" {
-		return "", errors.New("no codex native thread bound")
-	}
-	if resp, err := proc.Client.Thread.Read(ctx, protocol.ThreadReadParams{ThreadID: threadID}); err == nil {
-		return derefString(resp.Thread.Path), nil
-	}
-	sandbox, _, approval := protocolSandboxConfig(sess.RuntimeMode)
-	params := protocol.ThreadResumeParams{
-		ThreadID:       threadID,
-		Cwd:            protocol.Ptr(proj.RootPath),
-		ApprovalPolicy: &approval,
-		Sandbox:        &sandbox,
-	}
-	if s.ProtocolProfile().UsePaginatedHydration {
-		params.ExcludeTurns = protocol.Ptr(true)
-	}
-	if sess.EffectiveEngine() == EngineCodex {
-		if sess.UserSelection.Model != "" {
-			params.Model = protocol.Ptr(sess.UserSelection.Model)
-		}
-		if cfg := codexResumeEffortConfig(sess.UserSelection.Effort); len(cfg) > 0 {
-			params.Config = cfg
-		}
-	}
-	resp, err := proc.Client.Thread.Resume(ctx, params)
-	if err != nil {
-		return "", err
-	}
-	s.markThreadLoaded(resp.Thread.ID)
-	return derefString(resp.Thread.Path), nil
-}
-
-// loadThreadTurnItems fetches one turn's items when a turn page omitted them.
-func (s *Service) loadThreadTurnItems(ctx context.Context, proc *appserver.Process, threadID, turnID string) []protocol.ThreadItemWrapper {
-	var items []protocol.ThreadItemWrapper
-	var cursor *string
-	asc := protocol.SortDirectionAsc
-	for page := 0; page < olderTurnsItemsPerTurnMax; page++ {
-		resp, err := proc.Client.Thread.ItemsList(ctx, protocol.ThreadItemsListParams{
-			ThreadID:      threadID,
-			TurnID:        protocol.Ptr(turnID),
-			Cursor:        cursor,
-			Limit:         protocol.Ptr(olderTurnsItemPageLimit),
-			SortDirection: &asc,
-		})
-		if err != nil {
-			return items
-		}
-		for _, entry := range resp.Data {
-			if entry.TurnID == "" || entry.TurnID == turnID {
-				items = append(items, entry.Item)
-			}
-		}
-		if resp.NextCursor == nil || *resp.NextCursor == "" {
-			break
-		}
-		cursor = resp.NextCursor
-	}
-	return items
+	return hp.LoadOlderTurns(ctx, sess, proj, beforeTurnID, budget)
 }
 
 func (s *Service) loadSingleHydratedTurn(ctx context.Context, sess Session, proj Project, turnID, itemID string, textCap, outputCap int) (HydrateTurn, bool, error) {
@@ -332,70 +96,15 @@ func (s *Service) loadSingleHydratedTurn(ctx context.Context, sess Session, proj
 	if threadID == "" {
 		return HydrateTurn{}, false, nil
 	}
-	proc, _, err := s.ensureProcess(ctx)
-	if err != nil {
-		return HydrateTurn{}, false, err
+	drv, ok := s.DriverForProfile(sess.UserSelection)
+	if !ok || drv == nil {
+		return HydrateTurn{}, false, nil
 	}
-	rpcCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	rolloutPath, err := s.ensureHistoryThread(rpcCtx, proc, sess, proj)
-	if err != nil {
-		return HydrateTurn{}, false, err
+	hp, ok := drv.(HistoryPageProvider)
+	if !ok {
+		return HydrateTurn{}, false, nil
 	}
-
-	var rawTurns []protocol.Turn
-	if cleanTurnID != "" && s.ProtocolProfile().UsePaginatedHydration {
-		items := s.loadThreadTurnItems(rpcCtx, proc, threadID, cleanTurnID)
-		if len(items) > 0 {
-			rawTurns = []protocol.Turn{{
-				ID:     cleanTurnID,
-				Status: protocol.TurnStatusCompleted,
-				Items:  items,
-			}}
-		}
-	}
-	if len(rawTurns) == 0 {
-		if fullResp, fErr := proc.Client.Thread.Read(rpcCtx, protocol.ThreadReadParams{
-			ThreadID:     threadID,
-			IncludeTurns: protocol.Ptr(true),
-		}); fErr == nil {
-			if fullResp.Thread.Path != nil && rolloutPath == "" {
-				rolloutPath = *fullResp.Thread.Path
-			}
-			for _, rt := range fullResp.Thread.Turns {
-				if cleanTurnID == "" || rt.ID == cleanTurnID {
-					rawTurns = append(rawTurns, rt)
-				}
-			}
-		}
-	}
-
-	turns := convertTurnsWithLimits(rawTurns, textCap, outputCap)
-	if len(rawTurns) > 0 {
-		s.enrichHydratedTurns(sess.ID, threadID, rawTurns, turns)
-		s.overlayHydratedTurnMeta(sess.ID, rawTurns, turns)
-		s.foldHydratedSubagentItemsWithRollout(sess, rolloutPath, rawTurns, turns)
-		hydrateCompactionItemsFromRollout(rolloutPath, turns)
-	}
-	turns, _ = s.overlayLiveStreamOnHydrate(sess.ID, "", turns)
-	turns, _ = s.hydrateSubagentInputItemsFromRollout(sess, rolloutPath, "", turns)
-	stripConversationContextFromTurns(turns, sess)
-	_ = s.restoreViewedImagesFromRollout(rpcCtx, sess.ID, rolloutPath, turns)
-
-	for _, t := range turns {
-		if cleanTurnID != "" && t.TurnID != cleanTurnID {
-			continue
-		}
-		if cleanItemID == "" {
-			return t, true, nil
-		}
-		for _, it := range t.Items {
-			if it.ID == cleanItemID {
-				return t, true, nil
-			}
-		}
-	}
-	return HydrateTurn{}, false, nil
+	return hp.LoadSingleHydratedTurn(ctx, sess, proj, cleanTurnID, cleanItemID, textCap, outputCap)
 }
 
 // LoadTurnItems returns one transport-sized page of omitted intermediate steps

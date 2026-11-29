@@ -13,7 +13,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 )
 
 func cloneAgentStrings(in []string) []string {
@@ -330,7 +330,7 @@ func (a *app) agentStateDir() string {
 			return filepath.Clean(d)
 		}
 	}
-	if d, err := kongd.DefaultStateDir(); err == nil && strings.TrimSpace(d) != "" {
+	if d, err := kongrpc.DefaultStateDir(); err == nil && strings.TrimSpace(d) != "" {
 		return filepath.Clean(d)
 	}
 	if a != nil && a.winLifecycle.runtimeReady && mygo.App != nil {

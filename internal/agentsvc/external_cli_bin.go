@@ -25,7 +25,7 @@ const (
 var strictPlainSemverRegex = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
 
 type extCLIRuntimeEntry struct {
-	Config        CodexBinaryConfig
+	Config        ProviderBinaryConfig
 	CachedLatest  string
 	LastCheckedAt int64
 	Phase         string
@@ -38,7 +38,7 @@ type extCLIRuntimeEntry struct {
 }
 
 type persistedExtCLIRuntime struct {
-	Config              CodexBinaryConfig `json:"config"`
+	Config              ProviderBinaryConfig `json:"config"`
 	CachedLatestVersion string            `json:"cached_latest_version,omitempty"`
 	LastCheckedAt       int64             `json:"last_checked_at,omitempty"`
 }
@@ -125,7 +125,7 @@ func (s *Service) initExternalCLIManager() {
 	s.extCLI.checkIntervalHrs = DefaultBinaryCheckIntervalHours
 	for _, drv := range ExternalCLIDrivers {
 		s.extCLI.runtimes[drv] = &extCLIRuntimeEntry{
-			Config: normalizeCodexBinaryConfig(CodexBinaryConfig{Mode: BinaryModeAuto}),
+			Config: normalizeProviderBinaryConfig(ProviderBinaryConfig{Mode: BinaryModeAuto}),
 			Phase:  BinaryPhaseIdle,
 		}
 	}
@@ -133,7 +133,7 @@ func (s *Service) initExternalCLIManager() {
 	var loadedProbes map[string]persistedAgyProbe
 	var doc persistedExternalCLIsDoc
 	if s.readConfigJSON(externalCLIsConfigKey, &doc) {
-		normShared := normalizeCodexBinaryConfig(CodexBinaryConfig{
+		normShared := normalizeProviderBinaryConfig(ProviderBinaryConfig{
 			UpdatePolicy:       doc.UpdatePolicy,
 			CheckIntervalHours: doc.CheckIntervalHours,
 		})
@@ -141,7 +141,7 @@ func (s *Service) initExternalCLIManager() {
 		s.extCLI.checkIntervalHrs = normShared.CheckIntervalHours
 		for _, drv := range ExternalCLIDrivers {
 			if saved, ok := doc.Runtimes[drv]; ok {
-				cfg := normalizeCodexBinaryConfig(saved.Config)
+				cfg := normalizeProviderBinaryConfig(saved.Config)
 				if cfg.Mode == BinaryModeManaged {
 					cfg.Mode = BinaryModeAuto
 				}
@@ -237,7 +237,7 @@ func (s *Service) customExternalFeedOverrideLocked() string {
 }
 
 func (s *Service) shouldScheduleExternalCLIAutoCheckLocked() bool {
-	sharedCfg := CodexBinaryConfig{
+	sharedCfg := ProviderBinaryConfig{
 		UpdatePolicy:       s.extCLI.updatePolicy,
 		CheckIntervalHours: s.extCLI.checkIntervalHrs,
 	}
@@ -259,10 +259,10 @@ func (s *Service) rescheduleExternalCLIAutoCheckLocked(mode binaryAutoScheduleMo
 		s.extCLI.autoTimer.Stop()
 		s.extCLI.autoTimer = nil
 	}
-	if s.closed || !s.shouldScheduleExternalCLIAutoCheckLocked() {
+	if s.closed.Load() || !s.shouldScheduleExternalCLIAutoCheckLocked() {
 		return
 	}
-	sharedCfg := CodexBinaryConfig{
+	sharedCfg := ProviderBinaryConfig{
 		UpdatePolicy:       s.extCLI.updatePolicy,
 		CheckIntervalHours: s.extCLI.checkIntervalHrs,
 	}
@@ -273,7 +273,7 @@ func (s *Service) rescheduleExternalCLIAutoCheckLocked(mode binaryAutoScheduleMo
 
 func (s *Service) runScheduledExternalCLIAutoCheck() {
 	s.extCLI.mu.Lock()
-	if s.closed || !s.shouldScheduleExternalCLIAutoCheckLocked() {
+	if s.closed.Load() || !s.shouldScheduleExternalCLIAutoCheckLocked() {
 		s.extCLI.autoTimer = nil
 		s.extCLI.mu.Unlock()
 		return
@@ -285,19 +285,19 @@ func (s *Service) runScheduledExternalCLIAutoCheck() {
 	_ = s.MaybeAutoCheckExternalCLIBinaries(ctx, true)
 
 	s.extCLI.mu.Lock()
-	if !s.closed {
+	if !s.closed.Load() {
 		s.rescheduleExternalCLIAutoCheckLocked(binaryAutoScheduleNextInterval)
 	}
 	s.extCLI.mu.Unlock()
 }
 
 // ExternalCLIRuntimesStatus returns the current resolved status of all managed external CLIs without network probes.
-func (s *Service) ExternalCLIRuntimesStatus(ctx context.Context) map[string]CodexBinaryState {
+func (s *Service) ExternalCLIRuntimesStatus(ctx context.Context) map[string]ProviderBinaryState {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	baseEnv, mergedPath := s.buildBaseEnvironment(ctx)
-	out := make(map[string]CodexBinaryState, len(ExternalCLIDrivers))
+	out := make(map[string]ProviderBinaryState, len(ExternalCLIDrivers))
 	s.extCLI.mu.Lock()
 	for _, drv := range ExternalCLIDrivers {
 		out[drv] = s.buildExternalCLIStateLocked(ctx, drv, baseEnv, mergedPath)
@@ -307,10 +307,10 @@ func (s *Service) ExternalCLIRuntimesStatus(ctx context.Context) map[string]Code
 }
 
 // ExternalCLIBinaryStatus returns the current resolved status for one external CLI driver.
-func (s *Service) ExternalCLIBinaryStatus(ctx context.Context, driver string) (CodexBinaryState, error) {
+func (s *Service) ExternalCLIBinaryStatus(ctx context.Context, driver string) (ProviderBinaryState, error) {
 	drv := strings.ToLower(strings.TrimSpace(driver))
 	if !IsExternalCLIDriver(drv) {
-		return CodexBinaryState{}, newBinaryOpError("unknown_driver", "Unsupported CLI runtime driver: "+driver, nil)
+		return ProviderBinaryState{}, newBinaryOpError("unknown_driver", "Unsupported CLI runtime driver: "+driver, nil)
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -323,11 +323,11 @@ func (s *Service) ExternalCLIBinaryStatus(ctx context.Context, driver string) (C
 }
 
 // ConfigureExternalCLISharedPolicy updates UpdatePolicy and CheckIntervalHours across all external CLI runtimes.
-func (s *Service) ConfigureExternalCLISharedPolicy(ctx context.Context, policy string, intervalHours float64) map[string]CodexBinaryState {
+func (s *Service) ConfigureExternalCLISharedPolicy(ctx context.Context, policy string, intervalHours float64) map[string]ProviderBinaryState {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	norm := normalizeCodexBinaryConfig(CodexBinaryConfig{
+	norm := normalizeProviderBinaryConfig(ProviderBinaryConfig{
 		UpdatePolicy:       policy,
 		CheckIntervalHours: intervalHours,
 	})
@@ -363,15 +363,15 @@ func (s *Service) ConfigureExternalCLISharedPolicy(ctx context.Context, policy s
 }
 
 // ConfigureExternalCLIBinary updates custom binary path / mode / update policy for one external CLI runtime.
-func (s *Service) ConfigureExternalCLIBinary(ctx context.Context, driver string, cfg CodexBinaryConfig) (CodexBinaryState, error) {
+func (s *Service) ConfigureExternalCLIBinary(ctx context.Context, driver string, cfg ProviderBinaryConfig) (ProviderBinaryState, error) {
 	drv := strings.ToLower(strings.TrimSpace(driver))
 	if !IsExternalCLIDriver(drv) {
-		return CodexBinaryState{}, newBinaryOpError("unknown_driver", "Unsupported CLI runtime driver: "+driver, nil)
+		return ProviderBinaryState{}, newBinaryOpError("unknown_driver", "Unsupported CLI runtime driver: "+driver, nil)
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	nextCfg := normalizeCodexBinaryConfig(cfg)
+	nextCfg := normalizeProviderBinaryConfig(cfg)
 	if nextCfg.Mode == BinaryModeManaged {
 		nextCfg.Mode = BinaryModeAuto
 	}
@@ -418,13 +418,13 @@ func (s *Service) ConfigureExternalCLIBinary(ctx context.Context, driver string,
 
 // MaybeAutoCheckExternalCLIBinaries runs overdue update checks (and idle updates when policy=="auto")
 // ONLY for external CLIs that are currently installed on the host.
-func (s *Service) MaybeAutoCheckExternalCLIBinaries(ctx context.Context, force bool) map[string]CodexBinaryState {
+func (s *Service) MaybeAutoCheckExternalCLIBinaries(ctx context.Context, force bool) map[string]ProviderBinaryState {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	s.extCLI.mu.Lock()
 	policy := s.extCLI.updatePolicy
-	interval := s.effectiveBinaryCheckInterval(CodexBinaryConfig{
+	interval := s.effectiveBinaryCheckInterval(ProviderBinaryConfig{
 		UpdatePolicy:       policy,
 		CheckIntervalHours: s.extCLI.checkIntervalHrs,
 	})
@@ -463,10 +463,10 @@ func (s *Service) MaybeAutoCheckExternalCLIBinaries(ctx context.Context, force b
 }
 
 // CheckExternalCLIBinaryUpdates queries the upstream channel or package manager for the newest release of driver.
-func (s *Service) CheckExternalCLIBinaryUpdates(ctx context.Context, driver string) (CodexBinaryState, error) {
+func (s *Service) CheckExternalCLIBinaryUpdates(ctx context.Context, driver string) (ProviderBinaryState, error) {
 	drv := strings.ToLower(strings.TrimSpace(driver))
 	if !IsExternalCLIDriver(drv) {
-		return CodexBinaryState{}, newBinaryOpError("unknown_driver", "Unsupported CLI runtime driver: "+driver, nil)
+		return ProviderBinaryState{}, newBinaryOpError("unknown_driver", "Unsupported CLI runtime driver: "+driver, nil)
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -519,10 +519,10 @@ func (s *Service) CheckExternalCLIBinaryUpdates(ctx context.Context, driver stri
 }
 
 // StartExternalCLIBinaryInstall runs the official installer or global package manager install for driver.
-func (s *Service) StartExternalCLIBinaryInstall(ctx context.Context, driver string) (CodexBinaryState, error) {
+func (s *Service) StartExternalCLIBinaryInstall(ctx context.Context, driver string) (ProviderBinaryState, error) {
 	drv := strings.ToLower(strings.TrimSpace(driver))
 	if !IsExternalCLIDriver(drv) {
-		return CodexBinaryState{}, newBinaryOpError("unknown_driver", "Unsupported CLI runtime driver: "+driver, nil)
+		return ProviderBinaryState{}, newBinaryOpError("unknown_driver", "Unsupported CLI runtime driver: "+driver, nil)
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -567,10 +567,10 @@ func (s *Service) StartExternalCLIBinaryInstall(ctx context.Context, driver stri
 }
 
 // StartExternalCLIBinaryUpdate runs the detected package-manager or built-in updater for driver.
-func (s *Service) StartExternalCLIBinaryUpdate(ctx context.Context, driver string) (CodexBinaryState, error) {
+func (s *Service) StartExternalCLIBinaryUpdate(ctx context.Context, driver string) (ProviderBinaryState, error) {
 	drv := strings.ToLower(strings.TrimSpace(driver))
 	if !IsExternalCLIDriver(drv) {
-		return CodexBinaryState{}, newBinaryOpError("unknown_driver", "Unsupported CLI runtime driver: "+driver, nil)
+		return ProviderBinaryState{}, newBinaryOpError("unknown_driver", "Unsupported CLI runtime driver: "+driver, nil)
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -630,10 +630,10 @@ func (s *Service) StartExternalCLIBinaryUpdate(ctx context.Context, driver strin
 }
 
 // CancelExternalCLIBinaryOp cancels an in-flight install or update operation for driver.
-func (s *Service) CancelExternalCLIBinaryOp(ctx context.Context, driver, operationID string) (CodexBinaryState, error) {
+func (s *Service) CancelExternalCLIBinaryOp(ctx context.Context, driver, operationID string) (ProviderBinaryState, error) {
 	drv := strings.ToLower(strings.TrimSpace(driver))
 	if !IsExternalCLIDriver(drv) {
-		return CodexBinaryState{}, newBinaryOpError("unknown_driver", "Unsupported CLI runtime driver: "+driver, nil)
+		return ProviderBinaryState{}, newBinaryOpError("unknown_driver", "Unsupported CLI runtime driver: "+driver, nil)
 	}
 	if ctx == nil {
 		ctx = context.Background()

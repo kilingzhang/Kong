@@ -319,7 +319,7 @@ func (a *app) buildSidebarSessionMenuItems(c *ui.Context, rc *sidebarRowRenderCt
 				if singleProjFiltered {
 					a.agentClearProjectFilter()
 				} else {
-					a.agentSelectProjectFilter(projID, false)
+					a.agentSetSingleProjectFilter(projID)
 				}
 			},
 		})
@@ -503,7 +503,7 @@ func (a *app) renderCompactSidebarSessionRow(c *ui.Context, row ui.Element, rc *
 	showReopen := rowHovered || btn.Focused() || a.useTouchUI(c)
 	metaFontSize := max(float32(11), m.FontSize-2)
 	compactHostLabel := ""
-	if hostLabel != "" && a.agent.sidebarSearch.machineFilterID == "" {
+	if hostLabel != "" && len(a.agent.sidebarSearch.machineFilterIDs) != 1 {
 		compactHostLabel = hostLabel
 	}
 	tsMs := max(sess.UpdatedAt, sess.CreatedAt)
@@ -801,6 +801,15 @@ func (a *app) renderSidebarRowStatusBadge(c *ui.Context, rc *sidebarRowRenderCtx
 			ui.Text(c, tx.SidebarWaiting()).
 				FontSize(metaFontSize).FontWeight(500).
 				TextColor(waitColor).SingleLine().Shrink(0)
+		})
+	} else if sessionHasActiveTurnStall(sess) {
+		stallColor := statusColors.pending
+		stallTip := formatAgentTurnStallText(tx, c.Now(), sess.TurnStall)
+		ui.Row(c.Key(keyPrefix + "turn-stall-" + sess.ID)).AlignItems(ui.Center).Gap(4).Shrink(0).Tooltip(stallTip).Children(func() {
+			ui.Box(c).Size(5, 5).Radius(2.5).Background(stallColor).Shrink(0)
+			ui.Text(c, tx.SidebarStalled()).
+				FontSize(metaFontSize).FontWeight(500).
+				TextColor(stallColor).SingleLine().Shrink(0)
 		})
 	} else if statusLabel != "" {
 		age := formatSidebarRelativeAge(tx, c.Now(), max(sess.UpdatedAt, sess.CreatedAt))

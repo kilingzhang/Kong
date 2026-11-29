@@ -343,6 +343,9 @@ func mergePrevIntoHydratedRenderItem(ri, prev *agentRenderItem, itemKind string)
 	if ri.Kind == agentsvc.TurnItemKindNotification && len(ri.Subagents) == 0 && len(prev.Subagents) > 0 {
 		ri.Subagents = cloneAgentSubagents(prev.Subagents)
 	}
+	if ri.AnsweredInput == nil && prev.AnsweredInput != nil {
+		ri.AnsweredInput = cloneAgentAnsweredInputRecord(prev.AnsweredInput)
+	}
 	if ri.Kind == "compaction" {
 		if ri.detailMeta.CompactedFromTokens <= 0 && prev.detailMeta.CompactedFromTokens > 0 {
 			ri.detailMeta.CompactedFromTokens = prev.detailMeta.CompactedFromTokens
@@ -629,6 +632,7 @@ func agentRenderItemFromHydrate(t agentsvc.HydrateTurn, it agentsvc.TurnItem, te
 		SchedulerEvent:     cloneSchedulerEventMeta(it.SchedulerEvent),
 		ArtifactCard:       it.ArtifactCard.Clone(),
 		ExtensionEvent:     it.ExtensionEvent.Clone(),
+		AnsweredInput:      cloneAgentAnsweredInputRecord(it.AnsweredInput),
 		ExtensionOverlays:  agentsvc.CloneOverlayMap(it.ExtensionOverlays),
 		detailMeta: agentRenderDetailMeta{
 			CompactedFromTokens: it.CompactedFromTokens,
@@ -730,6 +734,30 @@ func cloneSchedulerEventMeta(ev *agentsvc.SchedulerEventMeta) *agentsvc.Schedule
 		return nil
 	}
 	cp := *ev
+	return &cp
+}
+
+func cloneAgentAnsweredInputRecord(rec *agentsvc.AnsweredInputRecord) *agentsvc.AnsweredInputRecord {
+	if rec == nil {
+		return nil
+	}
+	cp := *rec
+	if len(rec.Questions) > 0 {
+		cp.Questions = make([]agentsvc.PendingQuestion, len(rec.Questions))
+		for i, q := range rec.Questions {
+			qc := q
+			if len(q.Options) > 0 {
+				qc.Options = slices.Clone(q.Options)
+			}
+			cp.Questions[i] = qc
+		}
+	}
+	if len(rec.Answers) > 0 {
+		cp.Answers = make(map[string][]string, len(rec.Answers))
+		for k, vals := range rec.Answers {
+			cp.Answers[k] = slices.Clone(vals)
+		}
+	}
 	return &cp
 }
 

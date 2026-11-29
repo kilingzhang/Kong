@@ -9,21 +9,25 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
 	"kong/internal/agentsvc"
 	"kong/internal/agentsvc/acp"
+	"kong/internal/agentsvc/antigravity"
 	"kong/internal/agentsvc/claude"
 	"kong/internal/agentsvc/codex"
 	"kong/internal/agentsvc/ctrlmcp"
+	"kong/internal/agentsvc/fake"
 	"kong/internal/agentsvc/pi"
 	"kong/internal/agentsvc/remote"
 	"kong/internal/agentsvc/sched/goal"
 	"kong/internal/agentsvc/sched/orchestrator"
 	"kong/internal/agentsvc/sched/swarm"
 	"kong/internal/agentsvc/worktree"
+	"kong/internal/kongrpc"
 )
 
 // SchedulingRuntimeOptions configures wiring concrete drivers, worktrees, ctrlmcp gateway,
@@ -117,13 +121,18 @@ func AttachSchedulingRuntime(svc *agentsvc.Service, opts SchedulingRuntimeOption
 	// Register all 7 built-in control tool handlers on ctrlmcp Gateway (preserving built-in policy defaults).
 	registerBuiltInControlTools(gw, svc, goalMod, orcMod, swarmMod)
 
-	// 4. Register concrete ProviderDrivers (codex, claude, acp, remote) plus any caller overrides.
+	// 4. Register concrete ProviderDrivers (codex, claude, acp, pi, remote, fake) plus any caller overrides.
 	kongExe := strings.TrimSpace(opts.KongExecutable)
 	if kongExe == "" {
 		kongExe, _ = os.Executable()
 	}
+	var fakeAssetsDir string
+	if strings.TrimSpace(svc.StateDir()) != "" {
+		fakeAssetsDir = filepath.Join(svc.StateDir(), "fake-demo-assets")
+	}
 	defaultDrivers := []agentsvc.ProviderDriver{
 		codex.NewDriver(codex.Options{Service: svc}),
+		antigravity.NewDriver(antigravity.Options{Service: svc}),
 		claude.NewDriver(claude.Options{
 			Service: svc,
 			ResolveExecutablePath: func() string {
@@ -139,8 +148,6 @@ func AttachSchedulingRuntime(svc *agentsvc.Service, opts SchedulingRuntimeOption
 			ResolvePromptSuggestions:       svc.PromptSuggestionsEnabled,
 			ResolveScopedLimitName:         svc.ClaudeScopedLimitName,
 			ResolveScopedLimitForInstance:  svc.ClaudeScopedLimitNameForInstance,
-			SkillCatalogProvider:           svc.ListClaudeSkills,
-			SkillCatalogForInstance:        svc.ListClaudeSkillsForInstance,
 			PluginDirsProvider:             svc.ClaudeRuntimePluginDirs,
 			ModelCatalog:                   agentsvc.BuiltInClaudeModels(),
 			OnRateLimitEvent:               svc.HandleClaudeRateLimitEvent,
@@ -153,7 +160,7 @@ func AttachSchedulingRuntime(svc *agentsvc.Service, opts SchedulingRuntimeOption
 		acp.NewDriver(acp.Options{
 			Service:              svc,
 			KongExecutable:       kongExe,
-			ClientVersion:        Version,
+			ClientVersion:        kongrpc.Version,
 			SkillCatalogProvider: svc.ListUniversalSkills,
 			ResolveExecutablePath: func(ctx context.Context, backend string) string {
 				return svc.ResolveExternalCLIBinaryPath(ctx, backend)
@@ -169,6 +176,7 @@ func AttachSchedulingRuntime(svc *agentsvc.Service, opts SchedulingRuntimeOption
 		remote.NewDriver(remote.Options{
 			Dial: opts.RemoteDialer,
 		}),
+		fake.NewDemoDriver(svc, fakeAssetsDir, 75*time.Millisecond),
 	}
 	for _, drv := range defaultDrivers {
 		if drv != nil {
@@ -738,7 +746,7 @@ func (s *Server) dialRemoteAgentHost(ctx context.Context, serverID string) (remo
 	if err != nil {
 		return nil, err
 	}
-	var found *HostRecord
+	var found *kongrpc.HostRecord
 	for i := range out.Hosts {
 		h := out.Hosts[i]
 		if h.Disabled {
@@ -757,11 +765,11 @@ func (s *Server) dialRemoteAgentHost(ctx context.Context, serverID string) (remo
 	adapter := &remoteControlClientAdapter{
 		subs: make(map[uint64]remoteEventSub),
 	}
-	endpoints := SortEndpointsByPreference(found.Endpoints)
-	var cli *Client
+	endpoints := kongrpc.SortEndpointsByPreference(found.Endpoints)
+	var cli *kongrpc.Client
 	var lastErr error
 	for _, ep := range endpoints {
-		c, dErr := ConnectControl(ctx, ClientOptions{
+		c, dErr := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
 			Endpoint:        ep,
 			HostLabel:       found.Label,
 			BearerToken:     found.Token,
@@ -796,7 +804,7 @@ type remoteEventSub struct {
 }
 
 type remoteControlClientAdapter struct {
-	client   *Client
+	client   *kongrpc.Client
 	borrowed bool
 	unsubObs func()
 	mu       sync.RWMutex
@@ -839,7 +847,7 @@ func (a *remoteControlClientAdapter) Close(ctx context.Context) error {
 	return nil
 }
 
-func (a *remoteControlClientAdapter) onEvent(ev SequencedEvent) {
+func (a *remoteControlClientAdapter) onEvent(ev kongrpc.SequencedEvent) {
 	switch ev.Type {
 	case "agent_session_event":
 		var sev agentsvc.SessionEvent

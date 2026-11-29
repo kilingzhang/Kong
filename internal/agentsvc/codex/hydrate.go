@@ -1,0 +1,502 @@
+//go:build !ios && !android
+
+// Active spec: docs/specs/scheduling-and-sessions.md
+
+package codex
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/dominicnunez/codex-sdk-go/appserver"
+	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
+
+	"kong/internal/agentsvc"
+	"kong/internal/redact"
+)
+
+type codexHydrateFetchResult struct {
+	rawTurns           []protocol.Turn
+	paginatedTruncated bool
+	paginatedPrevID    string
+	incrementalPrefix  int
+	rolloutPath        string
+	historyMode        protocol.ThreadHistoryMode
+	ephemeral          bool
+	preview            string
+	threadName         string
+}
+
+// HydrateSession reconstructs live and persisted history, runtime telemetry, and unread/goal state.
+func (d *Driver) HydrateSession(
+	ctx context.Context,
+	sess agentsvc.Session,
+	proj agentsvc.Project,
+	known []agentsvc.KnownTurnFingerprint,
+) (agentsvc.HydrateResult, error) {
+	if d.svc == nil {
+		snap, err := d.LoadPersistedTurns(ctx, sess, proj, agentsvc.HistoryLoadOptions{AllowSpawn: true})
+		if err != nil {
+			return agentsvc.HydrateResult{}, err
+		}
+		res := agentsvc.HydrateResult{
+			Session:    sess,
+			Turns:      snap.Turns,
+			TokenUsage: snap.TokenUsage,
+			TurnDiff:   snap.TurnDiff,
+		}
+		if reg := d.resolveSessionByIDOrThread(sess.ID, snap.ThreadID); reg != nil {
+			res.ActiveTurnID = reg.currentActiveTurnID()
+		}
+		return res, nil
+	}
+
+	started := time.Now()
+	sessionID := sess.ID
+	sess.PendingCount = d.svc.PendingCountForSession(sessionID)
+	preSeq, preActive := d.svc.StreamSeq(sessionID)
+	res := agentsvc.HydrateResult{
+		Session:         sess,
+		ActiveTurnID:    d.svc.ActiveTurnForSession(sessionID),
+		PendingRequests: d.svc.PendingRequests(sessionID),
+		AnsweredInputs:  d.svc.AnsweredInputsForSession(sessionID),
+		QueuedTurns:     d.svc.QueuedTurns(sessionID),
+		TokenUsage:      d.svc.TokenUsageForSession(sessionID),
+		Goal:            agentsvc.CloneGoalState(sess.Schedulers.Goal),
+		LastSeq:         preSeq,
+	}
+	threadID := sess.ActiveNativeThreadID()
+	if threadID == "" {
+		return d.svc.HydrateWithoutProviderHistory(res), nil
+	}
+
+	rpcCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+
+	fetched, err := d.fetchThreadTurnsForHydrate(rpcCtx, sess, proj, threadID, known, true)
+	if err != nil {
+		fields := map[string]any{
+			"session_id": sess.ID,
+			"thread_id":  threadID,
+			"error":      redact.Line(err.Error()),
+			"elapsed_ms": time.Since(started).Milliseconds(),
+		}
+		if agentsvc.IsNoRolloutError(err) {
+			fields["no_rollout"] = true
+			res.LastSeq, _ = d.svc.StreamSeq(sessionID)
+			d.svc.DiagEvent("agent", "thread.hydrate", fields)
+			return d.svc.HydrateWithoutProviderHistory(res), nil
+		}
+		d.svc.DiagEvent("agent", "thread.hydrate_error", fields)
+		return agentsvc.HydrateResult{}, fmt.Errorf("hydrate thread %s: %w", threadID, err)
+	}
+
+	if fetched.preview != "" && strings.TrimSpace(fetched.threadName) == "" && !res.Session.IsSideChat() && !res.Session.IsCreation() && !res.Session.TitleAuto {
+		if derived := agentsvc.DeriveSessionTitle(fetched.preview); derived != "" && strings.TrimSpace(res.Session.Title) == derived {
+			res.Session.TitleAuto = true
+			d.svc.MarkSessionTitleAuto(sessionID)
+		}
+	}
+
+	d.svc.FlushSession(sessionID)
+	turns := convertTurns(fetched.rawTurns)
+	d.enrichHydratedTurns(sessionID, threadID, fetched.rawTurns, turns)
+	d.svc.OverlayHydratedTurnMeta(sessionID, clientIDMapFromTurns(fetched.rawTurns), turns)
+	d.svc.ApplyFoldedSubagentTurns(sess, fetched.rolloutPath, turns, extractFoldedSubagentTurns(threadID, fetched.rawTurns, turns))
+	agentsvc.HydrateCompactionItemsFromRollout(fetched.rolloutPath, turns)
+	turns, res.ActiveTurnID, res.LastSeq = d.svc.OverlayLiveStreamOnHydrateWithSeq(sessionID, res.ActiveTurnID, turns, preSeq, preActive)
+	turns = d.svc.OverlayPersistedSchedulerEvents(sessionID, turns)
+	if current, _, ok := d.svc.FindSessionByID(sessionID); ok && current.ActiveNativeThreadID() == threadID {
+		res.Session = current
+	}
+	turns, res.Session = d.svc.HydrateSubagentInputItemsFromRollout(res.Session, fetched.rolloutPath, res.ActiveTurnID, turns)
+
+	paginatedTruncated := fetched.paginatedTruncated
+	paginatedPrevID := fetched.paginatedPrevID
+	hasEarlierTurns := paginatedTruncated
+	if res.Session.IsSideChat() && res.Session.SideChat != nil && res.Session.SideChat.ForkedFromParent {
+		turns = agentsvc.FilterSideChatTurns(turns, res.Session)
+		ownCount := max(res.Session.MessageCount, len(res.Session.SideChat.OwnTurnIDs))
+		paginatedTruncated = paginatedTruncated && len(turns) > 0 && len(turns) < ownCount
+		if !paginatedTruncated || !agentsvc.SideChatOwnsTurn(res.Session, paginatedPrevID) {
+			paginatedPrevID = ""
+		}
+		if !agentsvc.SideChatOwnsTurn(res.Session, res.ActiveTurnID) {
+			res.ActiveTurnID = ""
+		}
+	}
+	if res.Session.IsSideChat() {
+		sc := res.Session.EnsureSideChatState()
+		if latest := agentsvc.LatestSideChatCompletedTurn(turns); latest >= 0 {
+			sc.CompletedTurnID = turns[latest].TurnID
+		} else if !hasEarlierTurns {
+			sc.CompletedTurnID = ""
+		}
+	}
+	if res.ActiveTurnID == "" && len(turns) > 0 {
+		last := turns[len(turns)-1]
+		if last.Status == string(protocol.TurnStatusInProgress) {
+			res.ActiveTurnID = last.TurnID
+		}
+	}
+	agentsvc.StripConversationContextFromTurns(turns, res.Session)
+	res.Turns = turns
+	res.Truncated = paginatedTruncated
+	hasEarlier := paginatedTruncated
+	res.HasEarlierTurns = &hasEarlier
+	res.PreviousTurnID = paginatedPrevID
+	res.IncrementalPrefixTurns = fetched.incrementalPrefix
+	res.Session.PendingCount = d.svc.PendingCountForSession(sessionID)
+	res.PendingRequests = d.svc.PendingRequests(sessionID)
+	res.AnsweredInputs = d.svc.AnsweredInputsForSession(sessionID)
+	res.QueuedTurns = d.svc.QueuedTurns(sessionID)
+	d.svc.HydrateTokenUsageFromRollout(sessionID, fetched.rolloutPath)
+	res.TokenUsage = d.svc.TokenUsageForSession(sessionID)
+	res.TurnDiff = d.svc.TurnDiffForSession(sessionID)
+	res.Goal = agentsvc.CloneGoalState(res.Session.Schedulers.Goal)
+	res.Warnings = d.svc.WarningsForSession(sessionID)
+	res.ModelReroute = d.svc.ModelRerouteForSession(sessionID)
+	res.PromptSuggestion = d.svc.PromptSuggestionForHydrate(sessionID, res)
+	turnsBeforeTrim := len(res.Turns)
+	agentsvc.TrimHydrateResultToBudget(&res, agentsvc.HydrateBudgetBytes())
+	if d.svc.RestoreViewedImagesFromRollout(rpcCtx, sessionID, fetched.rolloutPath, res.Turns) {
+		agentsvc.TrimHydrateResultToBudget(&res, agentsvc.HydrateBudgetBytes())
+	}
+	if res.IncrementalPrefixTurns > 0 && len(res.Turns) < turnsBeforeTrim {
+		res.IncrementalPrefixTurns = 0
+	}
+	if threadID != "" {
+		d.svc.DiagEvent("agent", "thread.hydrate", agentsvc.DiagHydrateFields(sess, res, string(fetched.historyMode), fetched.ephemeral, fetched.rolloutPath, time.Since(started).Milliseconds()))
+	}
+	return res, nil
+}
+
+// LoadPersistedTurns reads converted turns from Codex app-server (best effort for multi-engine history).
+func (d *Driver) LoadPersistedTurns(ctx context.Context, sess agentsvc.Session, proj agentsvc.Project, opts agentsvc.HistoryLoadOptions) (agentsvc.HistorySnapshot, error) {
+	if d.svc == nil {
+		return d.loadStandaloneTurns(ctx, sess)
+	}
+	threadID := strings.TrimSpace(sess.NativeThreadIDForEngine(agentsvc.EngineCodex))
+	if threadID == "" {
+		return agentsvc.HistorySnapshot{}, nil
+	}
+	if _, _, ok := d.currentProc(); !ok && !opts.AllowSpawn {
+		return agentsvc.HistorySnapshot{ThreadID: threadID}, nil
+	}
+	rpcCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+
+	fetched, err := d.fetchThreadTurnsForHydrate(rpcCtx, sess, proj, threadID, nil, opts.AllowSpawn)
+	if err != nil || len(fetched.rawTurns) == 0 {
+		return agentsvc.HistorySnapshot{ThreadID: threadID}, nil
+	}
+	turns := convertTurns(fetched.rawTurns)
+	d.enrichHydratedTurns(sess.ID, threadID, fetched.rawTurns, turns)
+	d.svc.OverlayHydratedTurnMeta(sess.ID, clientIDMapFromTurns(fetched.rawTurns), turns)
+	d.svc.ApplyFoldedSubagentTurns(sess, fetched.rolloutPath, turns, extractFoldedSubagentTurns(threadID, fetched.rawTurns, turns))
+	agentsvc.HydrateCompactionItemsFromRollout(fetched.rolloutPath, turns)
+	turns, sess = d.svc.HydrateSubagentInputItemsFromRollout(sess, fetched.rolloutPath, "", turns)
+	agentsvc.StripConversationContextFromTurns(turns, sess)
+	return agentsvc.HistorySnapshot{
+		Turns:    turns,
+		ThreadID: threadID,
+	}, nil
+}
+
+func (d *Driver) loadStandaloneTurns(ctx context.Context, sess agentsvc.Session) (agentsvc.HistorySnapshot, error) {
+	threadID := strings.TrimSpace(sess.ActiveNativeThreadID())
+	reg := d.resolveSessionByIDOrThread(sess.ID, threadID)
+	if threadID == "" && reg != nil {
+		threadID = strings.TrimSpace(reg.NativeThreadID())
+	}
+	if threadID == "" {
+		return agentsvc.HistorySnapshot{}, nil
+	}
+	proc, _, _, err := d.ensureProcess(ctx)
+	if err != nil {
+		return agentsvc.HistorySnapshot{}, err
+	}
+	rpcCtx, cancel := context.WithTimeout(ctx, defaultRPCTimeout)
+	defer cancel()
+	if err := d.ensureClientReady(rpcCtx, proc); err != nil {
+		return agentsvc.HistorySnapshot{}, err
+	}
+	resp, err := proc.Client.Thread.Read(rpcCtx, protocol.ThreadReadParams{
+		ThreadID:     threadID,
+		IncludeTurns: protocol.Ptr(true),
+	})
+	if err != nil {
+		return agentsvc.HistorySnapshot{}, err
+	}
+	turns := convertProtocolTurns(resp.Thread.ID, resp.Thread.Turns, func(tid string, item protocol.ThreadItem) {
+		d.recordChildThreadsFromItem(tid, item)
+	})
+	snap := agentsvc.HistorySnapshot{
+		Turns:    turns,
+		ThreadID: resp.Thread.ID,
+	}
+	if reg != nil {
+		snap.TokenUsage, snap.TurnDiff = reg.snapshotRuntimeMeta()
+	}
+	return snap, nil
+}
+
+func (d *Driver) fetchThreadTurnsForHydrate(
+	rpcCtx context.Context,
+	sess agentsvc.Session,
+	proj agentsvc.Project,
+	threadID string,
+	known []agentsvc.KnownTurnFingerprint,
+	allowSpawn bool,
+) (codexHydrateFetchResult, error) {
+	var (
+		proc *appserver.Process
+		ok   bool
+		err  error
+	)
+	if allowSpawn {
+		proc, _, _, err = d.ensureProcess(rpcCtx)
+	} else {
+		proc, _, ok = d.currentProc()
+		if !ok {
+			err = fmt.Errorf("codex process unavailable")
+		}
+	}
+	if err != nil || proc == nil || proc.Client == nil {
+		return codexHydrateFetchResult{}, err
+	}
+	profile := d.ProtocolProfile()
+	var out codexHydrateFetchResult
+	readParams := protocol.ThreadReadParams{ThreadID: threadID}
+	if !profile.UsePaginatedHydration {
+		readParams.IncludeTurns = protocol.Ptr(true)
+	}
+	readResp, err := proc.Client.Thread.Read(rpcCtx, readParams)
+	if err != nil && !d.IsThreadLoaded(threadID) {
+		sandbox, _, approval := protocolSandboxConfig(sess.RuntimeMode)
+		resumeParams := protocol.ThreadResumeParams{
+			ThreadID:       threadID,
+			Cwd:            protocol.Ptr(proj.RootPath),
+			ApprovalPolicy: &approval,
+			Sandbox:        &sandbox,
+		}
+		if profile.UsePaginatedHydration {
+			resumeParams.ExcludeTurns = protocol.Ptr(true)
+		}
+		if sess.EffectiveEngine() == agentsvc.EngineCodex {
+			if sess.UserSelection.Model != "" {
+				resumeParams.Model = protocol.Ptr(sess.UserSelection.Model)
+			}
+			if cfg := agentsvc.CodexResumeEffortConfig(sess.UserSelection.Effort); len(cfg) > 0 {
+				resumeParams.Config = cfg
+			}
+		}
+		if resumeResp, rErr := proc.Client.Thread.Resume(rpcCtx, resumeParams); rErr == nil {
+			d.markThreadLoaded(resumeResp.Thread.ID)
+			out.rawTurns = resumeResp.Thread.Turns
+			out.historyMode = resumeResp.Thread.HistoryMode
+			out.ephemeral = resumeResp.Thread.Ephemeral
+			out.preview = resumeResp.Thread.Preview
+			out.threadName = derefStr(resumeResp.Thread.Name)
+			if resumeResp.Thread.Path != nil {
+				out.rolloutPath = *resumeResp.Thread.Path
+				agentsvc.RecordCodexRolloutPath(threadID, out.rolloutPath)
+			}
+			err = nil
+		} else {
+			err = fmt.Errorf("%v (resume: %w)", err, rErr)
+		}
+	} else if err == nil {
+		out.rawTurns = readResp.Thread.Turns
+		out.historyMode = readResp.Thread.HistoryMode
+		out.ephemeral = readResp.Thread.Ephemeral
+		out.preview = readResp.Thread.Preview
+		out.threadName = derefStr(readResp.Thread.Name)
+		if readResp.Thread.Path != nil {
+			out.rolloutPath = *readResp.Thread.Path
+			agentsvc.RecordCodexRolloutPath(threadID, out.rolloutPath)
+		}
+	}
+	if err != nil {
+		return out, err
+	}
+	if len(out.rawTurns) == 0 && profile.UsePaginatedHydration {
+		switch {
+		case !out.ephemeral && out.historyMode == protocol.ThreadHistoryModePaginated:
+			if len(known) > 0 && !sess.IsSideChat() {
+				out.rawTurns, out.paginatedTruncated, out.paginatedPrevID, out.incrementalPrefix = d.hydratePaginatedTurnsWithKnown(rpcCtx, proc, threadID, known)
+			} else {
+				out.rawTurns, out.paginatedTruncated, out.paginatedPrevID, _ = d.hydratePaginatedTurnsWithKnown(rpcCtx, proc, threadID, nil)
+			}
+		case out.ephemeral, out.historyMode == protocol.ThreadHistoryModeLegacy && (strings.TrimSpace(out.preview) != "" || out.rolloutPath != ""):
+			if fullResp, fErr := proc.Client.Thread.Read(rpcCtx, protocol.ThreadReadParams{
+				ThreadID:     threadID,
+				IncludeTurns: protocol.Ptr(true),
+			}); fErr == nil {
+				out.rawTurns = fullResp.Thread.Turns
+				if fullResp.Thread.Path != nil {
+					out.rolloutPath = *fullResp.Thread.Path
+					agentsvc.RecordCodexRolloutPath(threadID, out.rolloutPath)
+				}
+			}
+		}
+	}
+	return out, nil
+}
+
+func isSettledProtocolTurnStatus(status string) bool {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "completed", "failed", "interrupted":
+		return true
+	default:
+		return false
+	}
+}
+
+func matchPaginatedKnownTurnPrefix(newestFirst []protocol.Turn, known []agentsvc.KnownTurnFingerprint) int {
+	n := len(newestFirst)
+	if n == 0 || len(known) == 0 {
+		return 0
+	}
+	oldestID := strings.TrimSpace(newestFirst[n-1].ID)
+	if oldestID == "" {
+		return 0
+	}
+	startIdx := -1
+	for i := range known {
+		if strings.TrimSpace(known[i].TurnID) == oldestID {
+			startIdx = i
+			break
+		}
+	}
+	if startIdx < 0 {
+		return 0
+	}
+	matched := 0
+	for c := 0; c < n && startIdx+c < len(known); c++ {
+		st := newestFirst[n-1-c]
+		kt := known[startIdx+c]
+		if strings.TrimSpace(st.ID) == "" || st.ID != kt.TurnID || kt.ItemCount <= 0 {
+			break
+		}
+		status := strings.TrimSpace(string(st.Status))
+		if !isSettledProtocolTurnStatus(status) || !strings.EqualFold(status, strings.TrimSpace(kt.Status)) {
+			break
+		}
+		matched++
+	}
+	if matched == 0 {
+		return 0
+	}
+	if matched == n && startIdx+matched < len(known) {
+		return 0
+	}
+	return matched
+}
+
+func (d *Driver) hydratePaginatedTurnsWithKnown(ctx context.Context, proc *appserver.Process, threadID string, known []agentsvc.KnownTurnFingerprint) ([]protocol.Turn, bool, string, int) {
+	const (
+		pageLimit   = uint32(50)
+		maxPages    = 20
+		maxTurns    = 50
+		itemWaveMax = 4
+	)
+	fetchBudget := agentsvc.HydrateBudgetBytes() * 2
+	desc := protocol.SortDirectionDesc
+	notLoaded := protocol.TurnItemsViewNotLoaded
+	newestFirst := make([]protocol.Turn, 0, pageLimit)
+	var cursor *string
+	exhausted, stopped := false, false
+	for page := 0; page < maxPages && len(newestFirst) < maxTurns; page++ {
+		limit := min(pageLimit, uint32(maxTurns-len(newestFirst)))
+		resp, err := proc.Client.Thread.TurnsList(ctx, protocol.ThreadTurnsListParams{
+			ThreadID:      threadID,
+			Cursor:        cursor,
+			ItemsView:     &notLoaded,
+			Limit:         protocol.Ptr(limit),
+			SortDirection: &desc,
+		})
+		if err != nil {
+			break
+		}
+		for _, t := range resp.Data {
+			if len(newestFirst) >= maxTurns {
+				stopped = true
+				break
+			}
+			newestFirst = append(newestFirst, t)
+		}
+		if stopped {
+			break
+		}
+		if resp.NextCursor == nil || *resp.NextCursor == "" {
+			exhausted = true
+			break
+		}
+		cursor = resp.NextCursor
+	}
+	if len(newestFirst) == 0 {
+		return nil, false, "", 0
+	}
+	truncated := !exhausted || stopped
+	matchedKnown := matchPaginatedKnownTurnPrefix(newestFirst, known)
+	loadLimit := len(newestFirst) - matchedKnown
+	if matchedKnown > 0 && loadLimit == 0 {
+		return nil, truncated, newestFirst[0].ID, matchedKnown
+	}
+
+	kept, fetchedBytes := 0, 0
+	for waveStart := 0; waveStart < loadLimit; waveStart += itemWaveMax {
+		waveEnd := min(waveStart+itemWaveMax, loadLimit)
+		var wg sync.WaitGroup
+		for i := waveStart; i < waveEnd; i++ {
+			turn := &newestFirst[i]
+			if turn.ItemsView != protocol.TurnItemsViewFull &&
+				(turn.ItemsView != "" || len(turn.Items) == 0) {
+				if waveEnd-waveStart == 1 {
+					turn.Items = loadThreadTurnItems(ctx, proc, threadID, turn.ID)
+				} else {
+					wg.Add(1)
+					go func(dst *protocol.Turn) {
+						defer wg.Done()
+						dst.Items = loadThreadTurnItems(ctx, proc, threadID, dst.ID)
+					}(turn)
+				}
+			}
+		}
+		wg.Wait()
+		budgetHit := false
+		for i := waveStart; i < waveEnd; i++ {
+			kept = i + 1
+			if b, err := json.Marshal(&newestFirst[i]); err == nil {
+				fetchedBytes += len(b)
+			} else {
+				fetchedBytes += 4096
+			}
+			if fetchedBytes >= fetchBudget {
+				budgetHit = true
+				break
+			}
+		}
+		if budgetHit {
+			break
+		}
+	}
+	prevTurnID, incrementalPrefix := "", 0
+	if matchedKnown > 0 && kept == loadLimit {
+		prevTurnID = newestFirst[loadLimit].ID
+		incrementalPrefix = matchedKnown
+	} else if kept < len(newestFirst) {
+		truncated = true
+		prevTurnID = newestFirst[kept].ID
+	}
+	turns := make([]protocol.Turn, kept)
+	for i := 0; i < kept; i++ {
+		turns[kept-1-i] = newestFirst[i]
+	}
+	return turns, truncated, prevTurnID, incrementalPrefix
+}

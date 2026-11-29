@@ -574,20 +574,6 @@ func collectAgentListEntries(output string) []string {
 	return entries
 }
 
-func agentPlanProgress(body string) (int, int) {
-	if body == "" {
-		return 0, 0
-	}
-	_, steps := parseAgentPlanBody(body)
-	done := 0
-	for _, st := range steps {
-		if st.state == "done" {
-			done++
-		}
-	}
-	return done, len(steps)
-}
-
 func agentToolCopyActive(c *ui.Context, sv *agentSessionView, copyKey string) bool {
 	if sv == nil || copyKey == "" || sv.disclosures.copiedToolKey != copyKey {
 		return false

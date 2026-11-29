@@ -3,6 +3,7 @@ package kongd
 import (
 	"context"
 	"errors"
+	"kong/internal/kongrpc"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -47,13 +48,13 @@ func TestServerRefusesSocketOutsideItsStateDir(t *testing.T) {
 	}{
 		{"default socket", dir, filepath.Join(dir, "server.sock"), false},
 		{"custom name inside state dir", dir, filepath.Join(dir, "s.sock"), false},
-		{"short fallback", dir, filepath.Join(os.TempDir(), "kong-"+sha256Hex(dir)[:16]+".sock"), false},
+		{"short fallback", dir, filepath.Join(os.TempDir(), "kong-"+kongrpc.Sha256Hex(dir)[:16]+".sock"), false},
 		{"another state dir's socket", otherDir, filepath.Join(dir, "server.sock"), true},
 	}
 	for _, tc := range cases {
-		srv := &Server{cfg: Config{StateDir: tc.state, SocketPath: tc.socket}}
+		srv := &Server{cfg: kongrpc.Config{StateDir: tc.state, SocketPath: tc.socket}}
 		err := srv.validateSocketOwnership()
-		if tc.wantErr && !errors.Is(err, ErrForeignServer) {
+		if tc.wantErr && !errors.Is(err, kongrpc.ErrForeignServer) {
 			t.Fatalf("%s: got %v, want ErrForeignServer", tc.name, err)
 		}
 		if !tc.wantErr && err != nil {
@@ -68,14 +69,14 @@ func TestSameStateDirTreatsSymlinkedSpellingsAsOne(t *testing.T) {
 	if err := os.Symlink(dir, link); err != nil {
 		t.Skipf("symlink unavailable: %v", err)
 	}
-	if !sameStateDir(dir, link) {
+	if !kongrpc.SameStateDir(dir, link) {
 		t.Fatalf("expected %q and %q to name the same state dir", dir, link)
 	}
 	other := isolationTempDir(t, "kother-")
-	if sameStateDir(dir, other) {
+	if kongrpc.SameStateDir(dir, other) {
 		t.Fatal("expected different state dirs to stay distinct")
 	}
-	if sameStateDir(dir, "") || sameStateDir("", dir) {
+	if kongrpc.SameStateDir(dir, "") || kongrpc.SameStateDir("", dir) {
 		t.Fatal("expected an empty path to never match")
 	}
 }
@@ -98,20 +99,20 @@ func TestDaemonGuardsRefuseForeignStateDir(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cfgA := Config{StateDir: dirA, Executable: kongBin, DetachMode: "setsid"}
-	res, err := Start(context.Background(), cfgA)
+	cfgA := kongrpc.Config{StateDir: dirA, Executable: kongBin, DetachMode: "setsid"}
+	res, err := kongrpc.Start(context.Background(), cfgA)
 	if err != nil {
 		t.Fatalf("start server A: %v", err)
 	}
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_ = Stop(ctx, cfgA, StopOptions{Force: true})
+		_ = kongrpc.Stop(ctx, cfgA, kongrpc.StopOptions{Force: true})
 	})
 
 	// B points at A's socket by path only, the way an inherited
 	// KONG_SERVER_SOCK does when KONG_STATE_DIR is isolated.
-	cfgB := Config{
+	cfgB := kongrpc.Config{
 		StateDir:   dirB,
 		SocketPath: res.Status.SocketPath,
 		Endpoint:   res.Status.Endpoint,
@@ -122,18 +123,18 @@ func TestDaemonGuardsRefuseForeignStateDir(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	if _, err := Start(ctx, cfgB); !errors.Is(err, ErrForeignServer) {
+	if _, err := kongrpc.Start(ctx, cfgB); !errors.Is(err, kongrpc.ErrForeignServer) {
 		t.Fatalf("Start with a foreign state dir: got %v, want ErrForeignServer", err)
 	}
-	if err := Stop(ctx, cfgB, StopOptions{Force: true}); !errors.Is(err, ErrForeignServer) {
+	if err := kongrpc.Stop(ctx, cfgB, kongrpc.StopOptions{Force: true}); !errors.Is(err, kongrpc.ErrForeignServer) {
 		t.Fatalf("Stop with a foreign state dir: got %v, want ErrForeignServer", err)
 	}
 
-	st, err := Status(ctx, cfgA)
+	st, err := kongrpc.Status(ctx, cfgA)
 	if err != nil || !st.Running {
 		t.Fatalf("server A should still be running: status=%+v err=%v", st, err)
 	}
-	if !sameStateDir(st.StateDir, dirA) {
+	if !kongrpc.SameStateDir(st.StateDir, dirA) {
 		t.Fatalf("status should report its own state dir: got %q want %q", st.StateDir, dirA)
 	}
 }

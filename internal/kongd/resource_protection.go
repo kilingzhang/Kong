@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/kongrpc"
 	"kong/internal/resourcediag"
 )
 
@@ -141,52 +142,52 @@ func (s *Server) registerResourceProtectionMethods() {
 	if s.protection == nil {
 		return
 	}
-	register := func(name, desc string, ordered bool, h func(context.Context, json.RawMessage) (any, *APIError)) {
-		s.RegisterMethod("resource.protection."+name, desc, ordered, func(ctx context.Context, p Principal, in json.RawMessage) (any, *APIError) {
+	register := func(name, desc string, ordered bool, h func(context.Context, json.RawMessage) (any, *kongrpc.APIError)) {
+		s.RegisterMethod("resource.protection."+name, desc, ordered, func(ctx context.Context, p kongrpc.Principal, in json.RawMessage) (any, *kongrpc.APIError) {
 			if !canManageDevice(p) {
-				return nil, NewAPIError(ErrCodeRefused, 403, "Resource protection requires a local owner or paired device.")
+				return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "Resource protection requires a local owner or paired device.")
 			}
 			return h(ctx, in)
 		})
 	}
-	register("get", "Read this execution host's session budgets and tool limits.", false, func(_ context.Context, _ json.RawMessage) (any, *APIError) {
+	register("get", "Read this execution host's session budgets and tool limits.", false, func(_ context.Context, _ json.RawMessage) (any, *kongrpc.APIError) {
 		return s.protection.policies.snapshot(), nil
 	})
-	register("set", "Set this host's default, one session override, or one executable's kernel limits.", true, func(_ context.Context, in json.RawMessage) (any, *APIError) {
+	register("set", "Set this host's default, one session override, or one executable's kernel limits.", true, func(_ context.Context, in json.RawMessage) (any, *kongrpc.APIError) {
 		var edit resourcePolicyEdit
 		decoder := json.NewDecoder(bytes.NewReader(in))
 		decoder.DisallowUnknownFields()
 		if err := decoder.Decode(&edit); err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
 		}
 		doc, err := s.protection.policies.apply(edit)
 		if err != nil {
 			var pathErr *os.PathError
 			if errors.As(err, &pathErr) {
-				return nil, NewAPIError(ErrCodeInternal, 500, err.Error())
+				return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, err.Error())
 			}
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
 		}
 		return doc, nil
 	})
-	register("resume", "Recheck and release a manually paused session on its execution host.", true, func(ctx context.Context, in json.RawMessage) (any, *APIError) {
+	register("resume", "Recheck and release a manually paused session on its execution host.", true, func(ctx context.Context, in json.RawMessage) (any, *kongrpc.APIError) {
 		var req struct {
 			SessionID string `json:"session_id"`
 		}
 		if err := json.Unmarshal(in, &req); err != nil || strings.TrimSpace(req.SessionID) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "session_id is required")
 		}
 		if err := s.agent.ResumeResourcePausedSession(ctx, req.SessionID); err != nil {
-			return nil, NewAPIError(ErrCodeRefused, 409, err.Error())
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 409, err.Error())
 		}
 		return map[string]bool{"resumed": true}, nil
 	})
 }
 
-func (s *Server) resourceTerminalAdmission(id string) *APIError {
+func (s *Server) resourceTerminalAdmission(id string) *kongrpc.APIError {
 	if id != "" && s.protection != nil {
 		if session, _, ok := s.agent.FindSession(id); ok && session.ResourcePaused() {
-			return NewAPIError(ErrCodeRefused, 409, agentsvc.ErrResourcePaused.Error())
+			return kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 409, agentsvc.ErrResourcePaused.Error())
 		}
 	}
 	return nil

@@ -8,8 +8,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 )
 
 type multiEngineTurnBucket struct {
@@ -150,120 +148,23 @@ func (s *Service) loadMultiEngineTurnBuckets(
 	return buckets, tokenFallback, diffFallback
 }
 
-// LoadCodexDriverTurns loads persisted Codex turns via the unified HistoryProvider contract.
-func (s *Service) LoadCodexDriverTurns(ctx context.Context, sess Session, proj Project, opts HistoryLoadOptions) (HistorySnapshot, error) {
-	return HistorySnapshot{
-		Turns:    s.loadCodexTurnsBestEffort(ctx, sess, proj, opts.AllowSpawn),
-		ThreadID: sess.NativeThreadIDForEngine(EngineCodex),
-	}, nil
-}
-
 func (s *Service) loadCodexTurnsBestEffort(ctx context.Context, sess Session, proj Project, allowSpawn bool) []HydrateTurn {
-	threadID := sess.NativeThreadIDForEngine(EngineCodex)
-	if threadID == "" {
+	if sess.NativeThreadIDForEngine(EngineCodex) == "" {
 		return nil
 	}
-	proc, _, ok := s.currentProc()
-	if !ok || proc == nil || proc.Client == nil {
-		if !allowSpawn {
-			return nil
-		}
-		var err error
-		proc, _, err = s.ensureProcess(ctx)
-		if err != nil || proc == nil || proc.Client == nil {
-			return nil
-		}
+	drv, ok := s.DriverForEngine(EngineCodex)
+	if !ok || drv == nil {
+		return nil
 	}
-
-	rpcCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-
-	profile := s.ProtocolProfile()
-	var (
-		rawTurns    []protocol.Turn
-		rolloutPath string
-		historyMode protocol.ThreadHistoryMode
-		ephemeral   bool
-		preview     string
-	)
-	readParams := protocol.ThreadReadParams{ThreadID: threadID}
-	if !profile.UsePaginatedHydration {
-		readParams.IncludeTurns = protocol.Ptr(true)
+	hp, ok := drv.(HistoryProvider)
+	if !ok {
+		return nil
 	}
-	readResp, err := proc.Client.Thread.Read(rpcCtx, readParams)
-	if err != nil && !s.isThreadLoaded(threadID) {
-		sandbox, _, approval := protocolSandboxConfig(sess.RuntimeMode)
-		resumeParams := protocol.ThreadResumeParams{
-			ThreadID:       threadID,
-			Cwd:            protocol.Ptr(proj.RootPath),
-			ApprovalPolicy: &approval,
-			Sandbox:        &sandbox,
-		}
-		if profile.UsePaginatedHydration {
-			resumeParams.ExcludeTurns = protocol.Ptr(true)
-		}
-		if sess.EffectiveEngine() == EngineCodex {
-			if sess.UserSelection.Model != "" {
-				resumeParams.Model = protocol.Ptr(sess.UserSelection.Model)
-			}
-			if cfg := codexResumeEffortConfig(sess.UserSelection.Effort); len(cfg) > 0 {
-				resumeParams.Config = cfg
-			}
-		}
-		if resumeResp, rErr := proc.Client.Thread.Resume(rpcCtx, resumeParams); rErr == nil {
-			s.markThreadLoaded(resumeResp.Thread.ID)
-			rawTurns = resumeResp.Thread.Turns
-			historyMode = resumeResp.Thread.HistoryMode
-			ephemeral = resumeResp.Thread.Ephemeral
-			preview = resumeResp.Thread.Preview
-			if resumeResp.Thread.Path != nil {
-				rolloutPath = *resumeResp.Thread.Path
-				recordCodexRolloutPath(threadID, rolloutPath)
-			}
-			err = nil
-		}
-	} else if err == nil {
-		rawTurns = readResp.Thread.Turns
-		historyMode = readResp.Thread.HistoryMode
-		ephemeral = readResp.Thread.Ephemeral
-		preview = readResp.Thread.Preview
-		if readResp.Thread.Path != nil {
-			rolloutPath = *readResp.Thread.Path
-			recordCodexRolloutPath(threadID, rolloutPath)
-		}
-	}
+	snap, err := hp.LoadPersistedTurns(ctx, sess, proj, HistoryLoadOptions{AllowSpawn: allowSpawn})
 	if err != nil {
 		return nil
 	}
-	if len(rawTurns) == 0 && profile.UsePaginatedHydration {
-		switch {
-		case !ephemeral && historyMode == protocol.ThreadHistoryModePaginated:
-			rawTurns, _, _ = s.hydratePaginatedTurnsWithPrev(rpcCtx, proc, threadID)
-		case ephemeral || (historyMode == protocol.ThreadHistoryModeLegacy && (strings.TrimSpace(preview) != "" || rolloutPath != "")):
-			if fullResp, fErr := proc.Client.Thread.Read(rpcCtx, protocol.ThreadReadParams{
-				ThreadID:     threadID,
-				IncludeTurns: protocol.Ptr(true),
-			}); fErr == nil {
-				rawTurns = fullResp.Thread.Turns
-				if fullResp.Thread.Path != nil {
-					rolloutPath = *fullResp.Thread.Path
-					recordCodexRolloutPath(threadID, rolloutPath)
-				}
-			}
-		}
-	}
-	if len(rawTurns) == 0 {
-		return nil
-	}
-	turns := convertTurns(rawTurns)
-	s.enrichHydratedTurns(sess.ID, threadID, rawTurns, turns)
-	s.overlayHydratedTurnMeta(sess.ID, rawTurns, turns)
-	s.foldHydratedSubagentItemsWithRollout(sess, rolloutPath, rawTurns, turns)
-	hydrateCompactionItemsFromRollout(rolloutPath, turns)
-	if sess.EffectiveEngine() == EngineCodex {
-		s.hydrateTokenUsageFromRollout(sess.ID, rolloutPath)
-	}
-	return turns
+	return snap.Turns
 }
 
 type chronologicalTurnEntry struct {
@@ -468,7 +369,6 @@ type multiEngineRewindState struct {
 func (s *Service) applyMultiEngineRewind(ctx context.Context, sess Session, proj Project, allTurns []HydrateTurn, cutIdx int) (HydrateResult, error) {
 	_ = s.interruptAntigravityTurn(ctx, sess)
 	s.closeLiveProviderSession(sess.ID)
-	s.firstMessages.invalidate(sess.ID)
 	s.cancelPendingRequestsForSession(sess.ID, "cancelled")
 	s.clearActiveTurn(sess.ID)
 	s.clearSessionRuntimeMeta(sess.ID)
@@ -500,6 +400,10 @@ func (s *Service) applyMultiEngineRewind(ctx context.Context, sess Session, proj
 			s.rewindAntigravityHistoryForCut(sess, rw)
 		case eng == EngineClaude:
 			s.rewindClaudeHistoryForCut(sess, rw)
+		case eng == EngineFake:
+			if droppedAny := s.rewindLocalNamespaceHistoryForCut(sess, localHistoryNamespaceFake, EngineFake, rw); droppedAny {
+				rw.dropEngineBindings[EngineFake] = true
+			}
 		case isNonAntigravityACPEngine(eng):
 			s.rewindACPHistoryForCut(sess, eng, rw)
 		case eng == EngineCodex:
@@ -601,12 +505,8 @@ func (s *Service) rewindClaudeHistoryForCut(sess Session, rw *multiEngineRewindS
 	s.saveLocalHistory(localHistoryNamespaceClaude, sess.ID, hist)
 }
 
-func (s *Service) rewindACPHistoryForCut(sess Session, eng string, rw *multiEngineRewindState) {
-	if rw.trimmedACP {
-		return
-	}
-	rw.trimmedACP = true
-	hist := s.loadLocalHistory(localHistoryNamespaceACP, sess.ID)
+func (s *Service) rewindLocalNamespaceHistoryForCut(sess Session, namespace, eng string, rw *multiEngineRewindState) bool {
+	hist := s.loadLocalHistory(namespace, sess.ID)
 	kept := make([]HydrateTurn, 0, len(hist.Turns))
 	droppedAny := false
 	for _, t := range hist.Turns {
@@ -620,7 +520,7 @@ func (s *Service) rewindACPHistoryForCut(sess Session, eng string, rw *multiEngi
 	}
 	rw.keptTurnsByEngine[eng] = len(kept)
 	if !droppedAny {
-		return
+		return false
 	}
 	hist.Turns = kept
 	hist.ThreadID = ""
@@ -628,7 +528,18 @@ func (s *Service) rewindACPHistoryForCut(sess Session, eng string, rw *multiEngi
 	if len(kept) == 0 {
 		hist.TokenUsage = nil
 	}
-	s.saveLocalHistory(localHistoryNamespaceACP, sess.ID, hist)
+	s.saveLocalHistory(namespace, sess.ID, hist)
+	return true
+}
+
+func (s *Service) rewindACPHistoryForCut(sess Session, eng string, rw *multiEngineRewindState) {
+	if rw.trimmedACP {
+		return
+	}
+	rw.trimmedACP = true
+	if !s.rewindLocalNamespaceHistoryForCut(sess, localHistoryNamespaceACP, eng, rw) {
+		return
+	}
 	for _, e2 := range rw.engines {
 		if isNonAntigravityACPEngine(e2) {
 			rw.dropEngineBindings[e2] = true
@@ -662,27 +573,14 @@ func (s *Service) rewindCodexHistoryForCut(ctx context.Context, sess Session, pr
 		return
 	}
 	revertedNative := false
-	if proc, _, ok := s.currentProc(); ok && proc != nil && proc.Client != nil {
-		rpcCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		if s.ProtocolProfile().UseThreadRevert && firstDroppedCodexTurn != "" {
-			if revResp, rErr := proc.Client.Thread.Revert(rpcCtx, protocol.ThreadRevertParams{
-				ThreadID:     codexTID,
-				BeforeTurnID: firstDroppedCodexTurn,
-			}); rErr == nil {
-				s.markThreadLoaded(revResp.Thread.ID)
-				revertedNative = true
-			}
-		} else if rbResp, rbErr := proc.Client.Thread.Rollback(rpcCtx, protocol.ThreadRollbackParams{
-			ThreadID: codexTID,
-			NumTurns: droppedCodexCount,
-		}); rbErr == nil {
-			s.markThreadLoaded(rbResp.Thread.ID)
-			revertedNative = true
+	if drv, ok := s.DriverForEngine(EngineCodex); ok && drv != nil {
+		if rb, ok := drv.(SessionRollbackDriver); ok {
+			rpcCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			revertedNative = rb.RewindNativeThread(rpcCtx, sess, proj, firstDroppedCodexTurn, droppedCodexCount)
+			cancel()
 		}
-		cancel()
 	}
 	if !revertedNative || int(droppedCodexCount) >= len(codexTurns) {
-		s.unmarkThreadLoaded(codexTID)
 		rw.dropEngineBindings[EngineCodex] = true
 	}
 }

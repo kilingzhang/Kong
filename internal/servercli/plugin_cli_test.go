@@ -19,6 +19,7 @@ import (
 
 	"kong/internal/agentsvc"
 	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 )
 
 func runServerCLIWithIO(t *testing.T, stdinText string, args ...string) (int, string, string) {
@@ -146,7 +147,7 @@ func TestPluginCLIPackInstallDoctorDeliverEventAndUninstall(t *testing.T) {
 	}
 	defer os.RemoveAll(stateDir)
 
-	srv, err := kongd.NewServer(kongd.Config{
+	srv, err := kongd.NewServer(kongrpc.Config{
 		StateDir:       stateDir,
 		DisableMCPHTTP: true,
 	}, nil)
@@ -167,7 +168,7 @@ func TestPluginCLIPackInstallDoctorDeliverEventAndUninstall(t *testing.T) {
 
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		c, cErr := kongd.ConnectControl(ctx, kongd.ClientOptions{Config: kongd.Config{StateDir: stateDir}})
+		c, cErr := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{Config: kongrpc.Config{StateDir: stateDir}})
 		if cErr == nil {
 			c.Close(ctx)
 			break
@@ -195,7 +196,7 @@ func TestPluginCLIPackInstallDoctorDeliverEventAndUninstall(t *testing.T) {
 	if rc != 0 {
 		t.Fatalf("plugin doctor failed (rc=%d): out=%s err=%s", rc, docOut, docErr)
 	}
-	var docParsed kongd.PluginDoctorOutput
+	var docParsed kongrpc.PluginDoctorOutput
 	if err := json.Unmarshal([]byte(docOut), &docParsed); err != nil {
 		t.Fatalf("unmarshal doctor output: %v (%s)", err, docOut)
 	}

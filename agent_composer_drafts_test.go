@@ -1,6 +1,7 @@
 package main
 
 import (
+	"kong/internal/client/agentchat"
 	"context"
 	"encoding/json"
 	"os"
@@ -10,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
@@ -203,7 +203,7 @@ func TestComposerDraftsPersistAcrossSessionSwitchAndRestart(t *testing.T) {
 
 func TestComposerDraftsClearedOnSubmitSlashClearDeleteAndArchive(t *testing.T) {
 	var h *agentTestHarness
-	h = newAgentTestHarness(t, func(_ *testMockTransport, req protocol.Request) (protocol.Response, error) {
+	h = newAgentTestHarness(t, func(_ *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
 		switch req.Method {
 		case "thread/start":
 			b, _ := json.Marshal(map[string]any{
@@ -215,14 +215,14 @@ func TestComposerDraftsClearedOnSubmitSlashClearDeleteAndArchive(t *testing.T) {
 				"sandbox":           map[string]any{"type": "workspaceWrite"},
 				"thread":            mockThreadPayload("thr-clear-1", h.repoDir),
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "turn/start":
 			b, _ := json.Marshal(map[string]any{
 				"turn": map[string]any{"id": "turn-clear-1", "status": "inProgress", "items": []any{}},
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		}
-		return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
 	})
 	prefsPath := filepath.Join(t.TempDir(), "Kong", "preferences.json")
 	a := newComposerDraftPersistTestApp(t, h.svc, prefsPath)
@@ -290,7 +290,7 @@ func TestComposerDraftsClearedOnSubmitSlashClearDeleteAndArchive(t *testing.T) {
 	if pvB.draft != "" {
 		t.Fatalf("expected submitted s1 draft to stay empty after restart, got %q", pvB.draft)
 	}
-	if _, ok := b.agent.composerDrafts.entries[agentSessionDraftKey(s2.ID)]; ok {
+	if _, ok := b.agent.composerDrafts.entries[agentchat.SessionDraftKey(s2.ID)]; ok {
 		t.Fatalf("expected deleted s2 draft removed from persisted store")
 	}
 }
@@ -450,7 +450,7 @@ func TestComposerDraftsSyncToServerAndWriteZeroDiskFiles(t *testing.T) {
 		return req.Draft, nil
 	})
 	a.setTestGateway(gw)
-	a.setPersistedComposerDraft("sess:s1", persistedComposerDraft{
+	a.setPersistedComposerDraft("sess:s1", agentchat.PersistedDraft{
 		Key:       "sess:s1",
 		SessionID: "s1",
 		Draft:     "synced via server RPC",
@@ -489,10 +489,10 @@ func TestCrossNodeComposerDraftsBidirectionalKeyQualificationAndLiveSync(t *test
 	a.setTestGateway(gw)
 
 	remoteSID := qualifyServerEntityID("host:peer-b", "sess-remote-1")
-	qualifiedKey := agentSessionDraftKey(remoteSID)
+	qualifiedKey := agentchat.SessionDraftKey(remoteSID)
 
 	// 1. Outbound: remote qualified draft key strips peer prefix before calling draft.put / draft.delete on host:peer-b.
-	a.setPersistedComposerDraft(qualifiedKey, persistedComposerDraft{
+	a.setPersistedComposerDraft(qualifiedKey, agentchat.PersistedDraft{
 		Key:       qualifiedKey,
 		SessionID: remoteSID,
 		Draft:     "outbound remote draft",
@@ -501,7 +501,7 @@ func TestCrossNodeComposerDraftsBidirectionalKeyQualificationAndLiveSync(t *test
 	if sentPutNode != "host:peer-b" || sentPutKey != "sess:sess-remote-1" {
 		t.Fatalf("expected outbound draft.put to host:peer-b with unqualified key sess:sess-remote-1, got node=%q key=%q", sentPutNode, sentPutKey)
 	}
-	a.setPersistedComposerDraft(qualifiedKey, persistedComposerDraft{}, false)
+	a.setPersistedComposerDraft(qualifiedKey, agentchat.PersistedDraft{}, false)
 	a.flushComposerDraftsNow()
 	if sentDelNode != "host:peer-b" || sentDelKey != "sess:sess-remote-1" {
 		t.Fatalf("expected outbound draft.delete to host:peer-b with unqualified key sess:sess-remote-1, got node=%q key=%q", sentDelNode, sentDelKey)
@@ -598,7 +598,7 @@ func TestServerDraftChangedSelfEchoPreservesCitationCommentEditor(t *testing.T) 
 	}
 
 	// Simulate the server broadcasting draft_changed back after the 250ms draft.put flush.
-	key := agentSessionDraftKey(sess.ID)
+	key := agentchat.SessionDraftKey(sess.ID)
 	echoDraft := pv.draft
 	rawEcho, _ := json.Marshal(agentsvc.DraftEvent{
 		Action: "put",
@@ -623,7 +623,7 @@ func TestServerDraftChangedSelfEchoPreservesCitationCommentEditor(t *testing.T) 
 	// does not overwrite the newer draft or close active popups.
 	pv.citations.citationComment.draft = "keep my note"
 	pv.draft = echoDraft + "more"
-	a.setPersistedComposerDraft(key, persistedComposerDraft{
+	a.setPersistedComposerDraft(key, agentchat.PersistedDraft{
 		Key:       key,
 		SessionID: sess.ID,
 		Draft:     pv.draft,
@@ -683,7 +683,7 @@ func TestRemoteComposerDraftInFlightAndStaleBroadcastNeverRevertsCaret(t *testin
 	a.setTestGateway(gw)
 
 	remoteSID := qualifyServerEntityID("host:peer-b", "sess-remote-race")
-	qKey := agentSessionDraftKey(remoteSID)
+	qKey := agentchat.SessionDraftKey(remoteSID)
 	win := a.ensureLayout().activeWindow()
 	blk := a.ensureLayout().Blocks[win.FocusedBlockID]
 	blk.Kind = blockKindAgentChat

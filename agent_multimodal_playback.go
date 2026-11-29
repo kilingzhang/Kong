@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/audio"
 	"github.com/egoist/mygo/plugins/permissionflow"
 	"kong/internal/agentsvc"
+	"kong/internal/client/voice"
 	"os"
 	"path/filepath"
 	"strings"
@@ -283,7 +284,7 @@ func (a *app) agentVoiceLevelsAt(blockID string, now time.Time) [agentVoiceWaveB
 			var level float32
 			if svc := a.agent.mediaModals.voice.dictationSvc; svc != nil {
 				if st, err := svc.Metering(); err == nil {
-					level = agentClampUnitFloat32(float32(st.Level))
+					level = voice.ClampUnitFloat32(float32(st.Level))
 					if st.Interrupted {
 						gen := a.agent.mediaModals.voice.reqGeneration
 						bID := a.agent.mediaModals.voice.blockID
@@ -303,7 +304,7 @@ func (a *app) agentVoiceLevelsAt(blockID string, now time.Time) [agentVoiceWaveB
 	}
 	if a.agent.mediaModals.voice.lastSample.IsZero() || now.Sub(a.agent.mediaModals.voice.lastSample) >= agentVoiceSampleInterval || now.Before(a.agent.mediaModals.voice.lastSample) {
 		copy(a.agent.mediaModals.voice.levels[:agentVoiceWaveBars-1], a.agent.mediaModals.voice.levels[1:])
-		a.agent.mediaModals.voice.levels[agentVoiceWaveBars-1] = agentClampUnitFloat32(a.agent.mediaModals.voice.recorder.Level())
+		a.agent.mediaModals.voice.levels[agentVoiceWaveBars-1] = voice.ClampUnitFloat32(a.agent.mediaModals.voice.recorder.Level())
 		a.agent.mediaModals.voice.lastSample = now
 	}
 	return a.agent.mediaModals.voice.levels
@@ -359,7 +360,7 @@ func (a *app) agentToggleVoiceRecord(blockID string) {
 		return
 	}
 	if st == permissionflow.Granted {
-		a.agentStartVoiceRecordNow(blockID, newPlatformVoiceRecorder)
+		a.agentStartVoiceRecordNow(blockID, voice.NewRecorder)
 		return
 	}
 
@@ -372,7 +373,7 @@ func (a *app) agentToggleVoiceRecord(blockID string) {
 			}
 			pane := a.agent.ensurePaneView(blockID)
 			if reqErr == nil && res == permissionflow.Granted {
-				a.agentStartVoiceRecordNow(blockID, newPlatformVoiceRecorder)
+				a.agentStartVoiceRecordNow(blockID, voice.NewRecorder)
 				return
 			}
 			pane.triggerUI.micDenied = true
@@ -384,7 +385,7 @@ func (a *app) agentToggleVoiceRecord(blockID string) {
 	}()
 }
 
-func (a *app) agentStartVoiceRecordNow(blockID string, factory func() agentVoiceRecorder) {
+func (a *app) agentStartVoiceRecordNow(blockID string, factory func() voice.Recorder) {
 	if a == nil || blockID == "" {
 		return
 	}
@@ -399,7 +400,7 @@ func (a *app) agentStartVoiceRecordNow(blockID string, factory func() agentVoice
 	}
 
 	if factory == nil {
-		factory = newPlatformVoiceRecorder
+		factory = voice.NewRecorder
 	}
 	rec := factory()
 	if rec == nil {

@@ -58,20 +58,6 @@ func claudeEffortDisplayLabel(lvl string) string {
 	}
 }
 
-func unmarshalLenientJSON(raw []byte, v any) error {
-	return UnmarshalLenientJSON(raw, v)
-}
-
-func claudeHasManagedMCPConfig() bool {
-	for _, dir := range ClaudeManagedDirectories() {
-		p := filepath.Join(dir, "managed-mcp.json")
-		if info, err := os.Stat(p); err == nil && !info.IsDir() {
-			return true
-		}
-	}
-	return false
-}
-
 var claudeProbeStripVars = map[string]bool{
 	"CLAUDECODE":                      true,
 	"CLAUDE_CODE_SESSION_ID":          true,
@@ -104,12 +90,12 @@ func isDefaultClaudeConfigDir(dir, home string) bool {
 	return filepath.Clean(trimmed) == filepath.Clean(filepath.Join(home, ".claude"))
 }
 
-// buildClaudeProbeEnvWithConfigured strips leaked host ANTHROPIC_* and Claude session vars,
+// BuildClaudeProbeEnvWithConfigured strips leaked host ANTHROPIC_* and Claude session vars,
 // injects probe-isolation vars (including MISE_OFFLINE=1), honors settings.json CLAUDE_CODE_ENTRYPOINT,
 // preserves HOME and default ~/.claude Keychain behavior, and overlays explicit configuredEnv
 // (so user-configured ANTHROPIC_BASE_URL / ANTHROPIC_AUTH_TOKEN / ANTHROPIC_API_KEY / Vertex / Bedrock
 // variables are never stripped!).
-func buildClaudeProbeEnvWithConfigured(baseEnv []string, configuredEnv map[string]string, configDir, cwd string) []string {
+func BuildClaudeProbeEnvWithConfigured(baseEnv []string, configuredEnv map[string]string, configDir, cwd string) []string {
 	if baseEnv == nil {
 		baseEnv = os.Environ()
 	}
@@ -161,7 +147,7 @@ func buildClaudeProbeEnvWithConfigured(baseEnv []string, configuredEnv map[strin
 		effCfgDir = filepath.Join(home, ".claude")
 	}
 	entrypoint := "kong"
-	if sEnv := readClaudeSettingsEnvMap(effCfgDir, cwd); len(sEnv) > 0 {
+	if sEnv := readClaudeSettingsEnvFiles(claudeSettingsFiles(effCfgDir, cwd)); len(sEnv) > 0 {
 		if ep := strings.TrimSpace(sEnv["CLAUDE_CODE_ENTRYPOINT"]); ep != "" {
 			entrypoint = ep
 		}
@@ -206,36 +192,6 @@ func buildClaudeProbeEnvWithConfigured(baseEnv []string, configuredEnv map[strin
 		out = append(out, e.key+"="+e.val)
 	}
 	return out
-}
-
-func readClaudeSettingsEnvMap(configDir, cwd string) map[string]string {
-	out := make(map[string]string)
-	for _, p := range ClaudeSettingsFiles(configDir, cwd) {
-		raw, err := os.ReadFile(p)
-		if err != nil {
-			continue
-		}
-		var doc struct {
-			Env map[string]any `json:"env"`
-		}
-		if UnmarshalLenientJSON(raw, &doc) != nil {
-			continue
-		}
-		for k, rv := range doc.Env {
-			ck := strings.TrimSpace(k)
-			if ck == "" {
-				continue
-			}
-			if s, ok := StringifySettingsScalar(rv); ok {
-				out[ck] = s
-			}
-		}
-	}
-	return out
-}
-
-func claudeModelSettingsFingerprint(configDir, cwd string) string {
-	return ClaudeModelSettingsFingerprint(configDir, cwd)
 }
 
 func customClaudeEndpointOrigin(rawURL string) string {
@@ -442,8 +398,8 @@ func startClaudeProbeProcess(
 	}
 
 	// Read user + managed settings env ONLY (never untrusted project `.claude/settings.json`).
-	probeEnv := buildClaudeProbeEnvWithConfigured(baseEnv, configuredEnv, configDir, "")
-	spawnCmd, spawnArgs, usedTrampoline := buildEnvChdirTrampoline(bin, args, effCwd)
+	probeEnv := BuildClaudeProbeEnvWithConfigured(baseEnv, configuredEnv, configDir, "")
+	spawnCmd, spawnArgs, usedTrampoline := BuildEnvChdirTrampoline(bin, args, effCwd)
 	cmd := exec.CommandContext(probeCtx, spawnCmd, spawnArgs...)
 	hideCmdWindow(cmd)
 	if !usedTrampoline && effCwd != "" {
@@ -467,7 +423,7 @@ func startClaudeProbeProcess(
 		return nil, err
 	}
 
-	settingsEnv := readClaudeSettingsEnvMap(configDir, "")
+	settingsEnv := readClaudeSettingsEnvFiles(claudeSettingsFiles(configDir, ""))
 	effectiveBaseURL := strings.TrimSpace(configuredEnv["ANTHROPIC_BASE_URL"])
 	if effectiveBaseURL == "" {
 		effectiveBaseURL = strings.TrimSpace(settingsEnv["ANTHROPIC_BASE_URL"])

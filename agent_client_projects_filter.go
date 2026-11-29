@@ -474,7 +474,20 @@ func (a *app) agentIsProjectInScope(projectID string) bool {
 }
 
 func (a *app) agentIsMachineInScope(serverID string) bool {
-	return a.agent.sidebarSearch.machineFilterID == "" || a.agent.sidebarSearch.machineFilterID == serverID
+	if len(a.agent.sidebarSearch.machineFilterIDs) == 0 {
+		return true
+	}
+	return a.agent.sidebarSearch.machineFilterIDs[serverID]
+}
+
+func (a *app) agentSingleMachineFilterID() string {
+	if len(a.agent.sidebarSearch.machineFilterIDs) != 1 {
+		return ""
+	}
+	for sid := range a.agent.sidebarSearch.machineFilterIDs {
+		return sid
+	}
+	return ""
 }
 
 func agentSessionServerID(sess agentsvc.Session) string {
@@ -486,25 +499,55 @@ func agentSessionServerID(sess agentsvc.Session) string {
 }
 
 func (a *app) agentIsSessionInScope(sess agentsvc.Session) bool {
-	return a.agentIsProjectInScope(sess.ProjectID) && a.agentIsMachineInScope(agentSessionServerID(sess))
+	sid := agentSessionServerID(sess)
+	if a.isRemoteHostConfirmedOffline(sid) {
+		return false
+	}
+	return a.agentIsProjectInScope(sess.ProjectID) && a.agentIsMachineInScope(sid)
 }
 
-func (a *app) agentSelectMachineFilter(serverID string) {
-	if a.agent.sidebarSearch.machineFilterID == serverID {
-		return
-	}
-	a.agent.sidebarSearch.machineFilterID = serverID
-	a.agent.sidebarShelves.sidebarRecentSessionID = ""
+func (a *app) agentPruneOutOfScopeProjects() {
 	for projectID := range a.agent.sidebarSearch.projectFilterIDs {
 		sid, _ := splitServerEntityID(projectID)
 		if !a.agentIsMachineInScope(sid) {
 			delete(a.agent.sidebarSearch.projectFilterIDs, projectID)
 		}
 	}
+}
+
+func (a *app) agentClearMachineFilter() {
+	if len(a.agent.sidebarSearch.machineFilterIDs) == 0 {
+		return
+	}
+	clear(a.agent.sidebarSearch.machineFilterIDs)
+	a.agent.sidebarShelves.sidebarRecentSessionID = ""
 	a.agent.sidebarSearch.searchHighlightIdx = 0
 	a.agent.sidebarSearch.searchShown = ""
-	if norm := normalizeServerID(serverID); serverID != "" && norm != localServerID {
-		a.ensureModelCatalogsForServerAsync(norm)
+}
+
+func (a *app) agentToggleMachineFilter(serverID string) {
+	if serverID == "" {
+		a.agentClearMachineFilter()
+		return
+	}
+	if a.agent.sidebarSearch.machineFilterIDs == nil {
+		a.agent.sidebarSearch.machineFilterIDs = make(map[string]bool)
+	}
+	added := false
+	if a.agent.sidebarSearch.machineFilterIDs[serverID] {
+		delete(a.agent.sidebarSearch.machineFilterIDs, serverID)
+	} else {
+		a.agent.sidebarSearch.machineFilterIDs[serverID] = true
+		added = true
+	}
+	a.agent.sidebarShelves.sidebarRecentSessionID = ""
+	a.agentPruneOutOfScopeProjects()
+	a.agent.sidebarSearch.searchHighlightIdx = 0
+	a.agent.sidebarSearch.searchShown = ""
+	if added {
+		if norm := normalizeServerID(serverID); norm != localServerID {
+			a.ensureModelCatalogsForServerAsync(norm)
+		}
 	}
 }
 
@@ -524,12 +567,12 @@ func (a *app) agentClearProjectFilter() {
 
 func (a *app) agentClearSidebarFilters() {
 	a.agentClearProjectFilter()
-	a.agentSelectMachineFilter("")
+	a.agentClearMachineFilter()
 	a.agent.sidebarSearch.searchHighlightIdx = 0
 	a.agent.sidebarSearch.searchShown = ""
 }
 
-func (a *app) agentSelectProjectFilter(projectID string, multi bool) {
+func (a *app) agentToggleProjectFilter(projectID string) {
 	if projectID == virtualCreationProjectID {
 		a.agent.sidebarSearch.projectFilterOpen = false
 		a.openCreationSession(false)
@@ -544,18 +587,29 @@ func (a *app) agentSelectProjectFilter(projectID string, multi bool) {
 		a.agent.sidebarSearch.projectFilterOpen = false
 		return
 	}
-	if multi {
-		if a.agent.sidebarSearch.projectFilterIDs[projectID] {
-			delete(a.agent.sidebarSearch.projectFilterIDs, projectID)
-		} else {
-			a.agent.sidebarSearch.projectFilterIDs[projectID] = true
-		}
+	if a.agent.sidebarSearch.projectFilterIDs[projectID] {
+		delete(a.agent.sidebarSearch.projectFilterIDs, projectID)
 		return
 	}
-	if len(a.agent.sidebarSearch.projectFilterIDs) == 1 && a.agent.sidebarSearch.projectFilterIDs[projectID] {
-		clear(a.agent.sidebarSearch.projectFilterIDs)
-	} else {
-		clear(a.agent.sidebarSearch.projectFilterIDs)
+	a.agent.sidebarSearch.projectFilterIDs[projectID] = true
+	delete(a.agent.collapsedProjects, projectID)
+	if sid, _ := splitServerEntityID(projectID); sid != localServerID {
+		a.ensureModelCatalogsForServerAsync(sid)
+	}
+}
+
+func (a *app) agentSetSingleProjectFilter(projectID string) {
+	if projectID == virtualCreationProjectID {
+		a.agent.sidebarSearch.projectFilterOpen = false
+		a.openCreationSession(false)
+		return
+	}
+	a.agent.sidebarShelves.sidebarRecentSessionID = ""
+	if a.agent.sidebarSearch.projectFilterIDs == nil {
+		a.agent.sidebarSearch.projectFilterIDs = make(map[string]bool)
+	}
+	clear(a.agent.sidebarSearch.projectFilterIDs)
+	if projectID != "" {
 		a.agent.sidebarSearch.projectFilterIDs[projectID] = true
 		delete(a.agent.collapsedProjects, projectID)
 		if sid, _ := splitServerEntityID(projectID); sid != localServerID {
@@ -573,7 +627,7 @@ func (a *app) agentEnsureProjectRevealed(projectID string) {
 		a.agentClearProjectFilter()
 	}
 	if sid, _ := splitServerEntityID(projectID); !a.agentIsMachineInScope(sid) {
-		a.agentSelectMachineFilter("")
+		a.agentClearMachineFilter()
 	}
 	delete(a.agent.collapsedProjects, projectID)
 }
@@ -747,9 +801,21 @@ func (a *app) triggerShortcutNewSession() {
 		a.agentCreateSession(proj.ID, "")
 		return
 	}
-	if sid := a.agent.sidebarSearch.machineFilterID; sid != "" {
-		a.openRemoteProjectPicker(sid, "")
-		return
+	if len(a.agent.sidebarSearch.machineFilterIDs) > 0 {
+		if sid := a.agentSingleMachineFilterID(); sid != "" {
+			a.openRemoteProjectPicker(sid, "")
+			return
+		}
+		if a.agent.sidebarSearch.machineFilterIDs[localServerID] && platformDesktop {
+			a.agentOpenProjectPicker("")
+			return
+		}
+		for _, rec := range a.remoteHostsSnapshot() {
+			if a.agent.sidebarSearch.machineFilterIDs[rec.ID] {
+				a.openRemoteProjectPicker(rec.ID, "")
+				return
+			}
+		}
 	}
 	if defProj, ok := a.agentDefaultProject(); ok {
 		a.agentCreateSession(defProj.ID, "")

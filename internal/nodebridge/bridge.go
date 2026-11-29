@@ -21,11 +21,11 @@ import (
 
 	"kong/internal/devicesvc"
 	"kong/internal/extbridge"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 )
 
 // GatewayProvider resolves the single active ingress *kongd.Client.
-type GatewayProvider func() *kongd.Client
+type GatewayProvider func() *kongrpc.Client
 
 // DeviceEventLogEntry mirrors the viewer's device event log payload.
 type DeviceEventLogEntry struct {
@@ -72,9 +72,9 @@ type loopbackKey struct {
 type loopbackPortProxy struct {
 	nodeID    string
 	port      int
-	ticket    atomic.Pointer[kongd.LoopbackTicketOutput]
+	ticket    atomic.Pointer[kongrpc.LoopbackTicketOutput]
 	renewMu   sync.Mutex
-	transport kongd.ClientTransportCache
+	transport kongrpc.ClientTransportCache
 	ln        net.Listener
 	srv       *http.Server
 	baseURL   string
@@ -84,7 +84,7 @@ type deviceLoopbackProxy struct {
 	nodeID    string
 	ticket    atomic.Pointer[devicesvc.HubTicketOutput]
 	renewMu   sync.Mutex
-	transport kongd.ClientTransportCache
+	transport kongrpc.ClientTransportCache
 	ln        net.Listener
 	srv       *http.Server
 	baseURL   string // http://localhost:<port> (secure context in WKWebView)
@@ -95,7 +95,7 @@ type mediaProxyInstance struct {
 	srv       *http.Server
 	addr      string
 	token     string
-	transport kongd.ClientTransportCache
+	transport kongrpc.ClientTransportCache
 }
 
 // Bridge unifies all client-side on-demand loopback HTTP/WebSocket bridges
@@ -174,7 +174,7 @@ func normalizeNodeTarget(nodeID string) string {
 	return n
 }
 
-func isLocalToGateway(cli *kongd.Client, nodeID string) bool {
+func isLocalToGateway(cli *kongrpc.Client, nodeID string) bool {
 	norm := normalizeNodeTarget(nodeID)
 	if norm == "" {
 		return true
@@ -187,7 +187,7 @@ func isLocalToGateway(cli *kongd.Client, nodeID string) bool {
 	return false
 }
 
-func upstreamPathForClient(cli *kongd.Client, nodeID, innerPath string) string {
+func upstreamPathForClient(cli *kongrpc.Client, nodeID, innerPath string) string {
 	if isLocalToGateway(cli, nodeID) {
 		return innerPath
 	}
@@ -199,8 +199,8 @@ func upstreamPathForClient(cli *kongd.Client, nodeID, innerPath string) string {
 func (b *Bridge) EnsureExtURL(
 	gateway GatewayProvider,
 	nodeID string,
-	request kongd.PluginIssueViewTicketInput,
-	ticket kongd.PluginIssueViewTicketOutput,
+	request kongrpc.PluginIssueViewTicketInput,
+	ticket kongrpc.PluginIssueViewTicketOutput,
 ) (string, error) {
 	return b.Ext.EnsureNodeOriginURL(gateway, nodeID, request, ticket)
 }
@@ -313,8 +313,8 @@ func joinSubpath(base, subpath string) string {
 	return base + s
 }
 
-func (inst *loopbackPortProxy) ensureTicket(ctx context.Context, cli *kongd.Client) (string, error) {
-	fresh := func(t *kongd.LoopbackTicketOutput) bool {
+func (inst *loopbackPortProxy) ensureTicket(ctx context.Context, cli *kongrpc.Client) (string, error) {
+	fresh := func(t *kongrpc.LoopbackTicketOutput) bool {
 		return t != nil && t.Ticket != "" && (t.ExpiresAtMs == 0 || time.Now().Add(5*time.Second).UnixMilli() < t.ExpiresAtMs)
 	}
 	if cur := inst.ticket.Load(); fresh(cur) {
@@ -327,12 +327,12 @@ func (inst *loopbackPortProxy) ensureTicket(ctx context.Context, cli *kongd.Clie
 	}
 	tCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	var out kongd.LoopbackTicketOutput
+	var out kongrpc.LoopbackTicketOutput
 	targetNode := inst.nodeID
 	if isLocalToGateway(cli, targetNode) {
 		targetNode = ""
 	}
-	if _, err := cli.CallNode(tCtx, targetNode, "workspace.loopback_ticket", kongd.LoopbackTicketInput{Port: inst.port}, &out); err != nil {
+	if _, err := cli.CallNode(tCtx, targetNode, "workspace.loopback_ticket", kongrpc.LoopbackTicketInput{Port: inst.port}, &out); err != nil {
 		return "", err
 	}
 	if out.Ticket == "" {
@@ -342,7 +342,7 @@ func (inst *loopbackPortProxy) ensureTicket(ctx context.Context, cli *kongd.Clie
 	return out.Ticket, nil
 }
 
-func (inst *loopbackPortProxy) httpTransport(cli *kongd.Client) *http.Transport {
+func (inst *loopbackPortProxy) httpTransport(cli *kongrpc.Client) *http.Transport {
 	return inst.transport.Get(cli, 8, 8)
 }
 
@@ -393,7 +393,7 @@ func (b *Bridge) newLoopbackHandler(inst *loopbackPortProxy, gateway GatewayProv
 	})
 }
 
-func (inst *deviceLoopbackProxy) ensureTicket(ctx context.Context, cli *kongd.Client) (string, error) {
+func (inst *deviceLoopbackProxy) ensureTicket(ctx context.Context, cli *kongrpc.Client) (string, error) {
 	fresh := func(t *devicesvc.HubTicketOutput) bool {
 		return t != nil && t.Ticket != "" && (t.ExpiresAtMs == 0 || time.Now().Add(15*time.Second).UnixMilli() < t.ExpiresAtMs)
 	}
@@ -422,7 +422,7 @@ func (inst *deviceLoopbackProxy) ensureTicket(ctx context.Context, cli *kongd.Cl
 	return out.Ticket, nil
 }
 
-func (inst *deviceLoopbackProxy) httpTransport(cli *kongd.Client) *http.Transport {
+func (inst *deviceLoopbackProxy) httpTransport(cli *kongrpc.Client) *http.Transport {
 	return inst.transport.Get(cli, 12, 0)
 }
 
@@ -505,8 +505,8 @@ func (b *Bridge) newDeviceHandler(inst *deviceLoopbackProxy, gateway GatewayProv
 	})
 }
 
-func proxyClientWebSocket(w http.ResponseWriter, r *http.Request, cli *kongd.Client, upPath, rawQuery, ticketHeader, ticket string) {
-	kongd.ProxyRawWebSocket(w, r, kongd.RawWebSocketProxyOptions{
+func proxyClientWebSocket(w http.ResponseWriter, r *http.Request, cli *kongrpc.Client, upPath, rawQuery, ticketHeader, ticket string) {
+	kongrpc.ProxyRawWebSocket(w, r, kongrpc.RawWebSocketProxyOptions{
 		Dial:           cli.DialRaw,
 		DialTimeout:    8 * time.Second,
 		DialErrMsg:     "gateway dial failed",
@@ -523,7 +523,7 @@ func proxyClientWebSocket(w http.ResponseWriter, r *http.Request, cli *kongd.Cli
 	})
 }
 
-func (m *mediaProxyInstance) httpTransport(cli *kongd.Client) *http.Transport {
+func (m *mediaProxyInstance) httpTransport(cli *kongrpc.Client) *http.Transport {
 	return m.transport.Get(cli, 8, 0)
 }
 

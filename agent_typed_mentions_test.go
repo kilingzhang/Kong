@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
@@ -59,7 +58,7 @@ func TestAgentMergeTypedFileMentions(t *testing.T) {
 
 func TestAgentTypedFileReferenceReachesTurnInput(t *testing.T) {
 	turnInputs := make(chan []any, 4)
-	h, a, tt, proj, sess, _ := newM2AppHarness(t, func(_ *agentTestHarness, _ *testMockTransport, req protocol.Request) (protocol.Response, bool, error) {
+	h, a, tt, proj, sess, _ := newM2AppHarness(t, func(_ *agentTestHarness, _ *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
 		if req.Method == "turn/start" {
 			var raw map[string]any
 			_ = json.Unmarshal(req.Params, &raw)
@@ -67,7 +66,7 @@ func TestAgentTypedFileReferenceReachesTurnInput(t *testing.T) {
 				turnInputs <- inputs
 			}
 		}
-		return protocol.Response{}, false, nil
+		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
 
 	rel := "docs/specs/2026-11-19-host-permissions-and-shared-desktop.md"

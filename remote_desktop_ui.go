@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"kong/internal/remoteview"
 	"kong/locales"
 	"strings"
@@ -46,7 +46,7 @@ const (
 // remoteDesktopFrame is one media frame handed from the reader goroutine to
 // the main thread, where the hardware decoder displays it.
 type remoteDesktopFrame struct {
-	codec     kongd.RemoteHostCodec
+	codec     kongrpc.RemoteHostCodec
 	configure bool
 	width     int
 	height    int
@@ -71,20 +71,20 @@ type remoteDesktopState struct {
 	endpoints      []string
 	phase          remoteDesktopPhase
 	detail         string
-	status         kongd.RemoteHostStatus
-	client         *kongd.Client
-	stream         *kongd.RemoteHostStream
+	status         kongrpc.RemoteHostStatus
+	client         *kongrpc.Client
+	stream         *kongrpc.RemoteHostStream
 	decoder        rdDecoderSurfaceState
 	svc            remoteview.Service
 	surface        remoteview.Surface
-	displays       []kongd.RemoteHostDisplay
-	displayModes   []kongd.RemoteHostDisplayMode
+	displays       []kongrpc.RemoteHostDisplay
+	displayModes   []kongrpc.RemoteHostDisplayMode
 	displayModesID uint32
-	windows        []kongd.RemoteHostWindow
-	target         kongd.RemoteHostTarget
+	windows        []kongrpc.RemoteHostWindow
+	target         kongrpc.RemoteHostTarget
 	sessionID      string
 	leaseID        string
-	codec          kongd.RemoteHostCodec
+	codec          kongrpc.RemoteHostCodec
 	quality        string
 	pin            string
 	code           string
@@ -130,7 +130,7 @@ func (st *remoteDesktopState) syncTelemetryFlags() {
 	st.softKB.telemetryFlags.Store(bits)
 }
 
-func closeRemoteHostStreamAsync(stream *kongd.RemoteHostStream) {
+func closeRemoteHostStreamAsync(stream *kongrpc.RemoteHostStream) {
 	if stream == nil {
 		return
 	}
@@ -139,7 +139,7 @@ func closeRemoteHostStreamAsync(stream *kongd.RemoteHostStream) {
 	}()
 }
 
-func closeKongClientAsync(client *kongd.Client) {
+func closeKongClientAsync(client *kongrpc.Client) {
 	if client == nil {
 		return
 	}
@@ -252,18 +252,18 @@ func (st *remoteDesktopState) teardownLocalWith(closeClient bool) {
 }
 
 func remoteDesktopPhaseForError(err error) (remoteDesktopPhase, string) {
-	var apiErr *kongd.APIError
+	var apiErr *kongrpc.APIError
 	if errors.As(err, &apiErr) {
 		switch apiErr.Code {
-		case kongd.ErrCodeRemoteHostUnsupported:
+		case kongrpc.ErrCodeRemoteHostUnsupported:
 			return remoteDesktopUnsupported, apiErr.Message
-		case kongd.ErrCodePermissionRequired, kongd.ErrCodePermissionDenied:
+		case kongrpc.ErrCodePermissionRequired, kongrpc.ErrCodePermissionDenied:
 			return remoteDesktopPermissionNeeded, apiErr.Message
-		case kongd.ErrCodePermissionNeedsRestart:
+		case kongrpc.ErrCodePermissionNeedsRestart:
 			return remoteDesktopNeedsRestart, apiErr.Message
-		case kongd.ErrCodeRemoteDisabled:
+		case kongrpc.ErrCodeRemoteDisabled:
 			return remoteDesktopRemoteDisabled, apiErr.Message
-		case kongd.ErrCodeDesktopIdentityRequired, kongd.ErrCodeInvalidTicket:
+		case kongrpc.ErrCodeDesktopIdentityRequired, kongrpc.ErrCodeInvalidTicket:
 			return remoteDesktopNeedsPairing, apiErr.Message
 		}
 	}
@@ -331,8 +331,8 @@ func (a *app) remoteDesktopWindow() *mygo.Window {
 	return nil
 }
 
-func (a *app) enabledRemoteHosts() []kongd.HostRecord {
-	var out []kongd.HostRecord
+func (a *app) enabledRemoteHosts() []kongrpc.HostRecord {
+	var out []kongrpc.HostRecord
 	seenID := make(map[string]bool)
 	seenHostID := make(map[string]bool)
 	if ingress, ok := a.mobileIngressRemoteDesktopHost(); ok {
@@ -359,9 +359,9 @@ func (a *app) enabledRemoteHosts() []kongd.HostRecord {
 	return out
 }
 
-func (a *app) sessionRemoteDesktopHost(blk *UIBlock) (kongd.HostRecord, bool) {
+func (a *app) sessionRemoteDesktopHost(blk *UIBlock) (kongrpc.HostRecord, bool) {
 	if a == nil || blk == nil {
-		return kongd.HostRecord{}, false
+		return kongrpc.HostRecord{}, false
 	}
 	sid, _, _, _ := a.agentBlockEffectiveServerAndRoot(blk)
 	sid = normalizeServerID(sid)
@@ -376,7 +376,7 @@ func (a *app) sessionRemoteDesktopHost(blk *UIBlock) (kongd.HostRecord, bool) {
 			return a.enrichRemoteDesktopHostRecord(rec), true
 		}
 	}
-	return kongd.HostRecord{}, false
+	return kongrpc.HostRecord{}, false
 }
 
 func (a *app) canQuickOpenRemoteDesktop(blk *UIBlock) bool {
@@ -546,7 +546,7 @@ func (a *app) openRemoteDesktopForBlock(blk *UIBlock) {
 	}
 }
 
-func (a *app) openRemoteDesktopHost(rec kongd.HostRecord) {
+func (a *app) openRemoteDesktopHost(rec kongrpc.HostRecord) {
 	if a.isDesktopPlatform() {
 		if anchorID := a.remoteDesktopWorkspaceAnchorBlockID(); anchorID != "" {
 			if a.settings.inWindowOpen {
@@ -564,7 +564,7 @@ func (a *app) openRemoteDesktopHost(rec kongd.HostRecord) {
 	a.openRemoteDesktopHostInWindow(rec, inSettings)
 }
 
-func (a *app) openRemoteDesktopHostEmbedded(rec kongd.HostRecord, anchorBlockID string) string {
+func (a *app) openRemoteDesktopHostEmbedded(rec kongrpc.HostRecord, anchorBlockID string) string {
 	rpID := a.ensureWorkspaceRightPanelOpen(anchorBlockID)
 	if rpID == "" {
 		a.openRemoteDesktopHostInWindow(rec, false)
@@ -686,6 +686,6 @@ func (a *app) dockRemoteDesktopToRightPanel() {
 	a.invalidateAllWindows()
 }
 
-func (a *app) openRemoteDesktopHostInWindow(rec kongd.HostRecord, inSettings bool) {
+func (a *app) openRemoteDesktopHostInWindow(rec kongrpc.HostRecord, inSettings bool) {
 	a.startRemoteDesktopHostSession(rec, inSettings, "", "", true)
 }

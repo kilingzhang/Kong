@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -46,7 +47,7 @@ func newClaudeRefreshTestService(t *testing.T, script string, probe ClaudeProbeF
 	config, err := json.Marshal(persistedExternalCLIsDoc{
 		UpdatePolicy: BinaryUpdatePolicyManual,
 		Runtimes: map[string]persistedExtCLIRuntime{
-			EngineClaude: {Config: CodexBinaryConfig{Mode: BinaryModeCustom, CustomBinaryPath: bin}},
+			EngineClaude: {Config: ProviderBinaryConfig{Mode: BinaryModeCustom, CustomBinaryPath: bin}},
 		},
 	})
 	if err != nil {
@@ -367,58 +368,6 @@ func TestClaudeProbeClassificationModelsAndEffortCaps(t *testing.T) {
 	}
 }
 
-func TestDiscoverClaudeSkills(t *testing.T) {
-	cfgDir := t.TempDir()
-	cwd := t.TempDir()
-
-	// User skill under <configDir>/skills/release/SKILL.md.
-	userSkillDir := filepath.Join(cfgDir, "skills", "release")
-	if err := os.MkdirAll(userSkillDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(userSkillDir, "SKILL.md"), []byte(`---
-name: release
-description: Cut a tagged release
-user-invocable: true
-disable-model-invocation: yes
-argument-hint: "[--beta]"
----
-Run release checks.
-`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	// Project command under <cwd>/.claude/commands/audit.md.
-	cmdDir := filepath.Join(cwd, ".claude", "commands")
-	if err := os.MkdirAll(cmdDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(cmdDir, "audit.md"), []byte(`---
-description: Audit dependencies
----
-Check go.mod.
-`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	skills := DiscoverClaudeSkills(cfgDir, cwd)
-	byName := make(map[string]SkillMeta, len(skills))
-	for _, sk := range skills {
-		byName[sk.Name] = sk
-	}
-	rel, ok := byName["release"]
-	if !ok {
-		t.Fatalf("expected release skill in %+v", skills)
-	}
-	if rel.Description != "Cut a tagged release" || rel.Scope != "user" {
-		t.Fatalf("unexpected release skill metadata: %+v", rel)
-	}
-	aud, ok := byName["audit"]
-	if !ok || aud.Scope != "project" {
-		t.Fatalf("expected project audit command in %+v", skills)
-	}
-}
-
 func TestClaudeTranscriptHistoryAndResumeSessionAt(t *testing.T) {
 	cfgDir := t.TempDir()
 	projSlug := filepath.Join(cfgDir, "projects", "-tmp-demo")
@@ -666,7 +615,7 @@ func TestClaudeServiceRuntimeHydrateForkRollbackAndSync(t *testing.T) {
 		t.Fatalf("expected ConfigDir %q, got %q", claudeCfgDir, st.Config.ConfigDir)
 	}
 	// Inject binary path via external CLI config override so ResolveClaudeBinaryPath finds fakeBin.
-	_, err = svc.ConfigureExternalCLIBinary(ctx, EngineClaude, CodexBinaryConfig{Mode: BinaryModeCustom, CustomBinaryPath: fakeBin})
+	_, err = svc.ConfigureExternalCLIBinary(ctx, EngineClaude, ProviderBinaryConfig{Mode: BinaryModeCustom, CustomBinaryPath: fakeBin})
 	if err != nil {
 		t.Fatalf("ConfigureExternalCLIBinary: %v", err)
 	}
@@ -812,7 +761,7 @@ func TestClaudeUsageProbeRateLimitEventAndModelRoutes(t *testing.T) {
 	if err := os.WriteFile(fakeTitleBin, []byte("#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo '2.1.329 (Claude Code)'; exit 0; fi\necho '{\"result\":\"WebSocket Reconnect Backoff\",\"is_error\":false}'\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.ConfigureExternalCLIBinary(context.Background(), EngineClaude, CodexBinaryConfig{Mode: BinaryModeCustom, CustomBinaryPath: fakeTitleBin}); err != nil {
+	if _, err := svc.ConfigureExternalCLIBinary(context.Background(), EngineClaude, ProviderBinaryConfig{Mode: BinaryModeCustom, CustomBinaryPath: fakeTitleBin}); err != nil {
 		t.Fatal(err)
 	}
 	proj, _, err := svc.AddProject("TitleProj", t.TempDir())
@@ -929,7 +878,7 @@ func TestClaudeInstancesTextGenUpgradeAdvisoryAndEnvTrampoline(t *testing.T) {
 
 	// 2. Unix env -C trampoline wraps cwd when available.
 	cwd := t.TempDir()
-	cmdName, cmdArgs, usedTrampoline := buildEnvChdirTrampoline("/usr/local/bin/claude", []string{"--version"}, cwd)
+	cmdName, cmdArgs, usedTrampoline := BuildEnvChdirTrampoline("/usr/local/bin/claude", []string{"--version"}, cwd)
 	if usedTrampoline {
 		if !strings.HasSuffix(cmdName, "/env") || len(cmdArgs) < 5 || cmdArgs[0] != "-C" || cmdArgs[1] != cwd || cmdArgs[2] != "--" || cmdArgs[3] != "/usr/local/bin/claude" {
 			t.Fatalf("unexpected env -C trampoline: %q %v", cmdName, cmdArgs)
@@ -943,7 +892,11 @@ func TestClaudeInstancesTextGenUpgradeAdvisoryAndEnvTrampoline(t *testing.T) {
 	}
 	defer svc.Close()
 
-	workDir := filepath.Join(t.TempDir(), "claude-work")
+	workBase := t.TempDir()
+	if resolved, err := filepath.EvalSymlinks(workBase); err == nil && resolved != "" {
+		workBase = resolved
+	}
+	workDir := filepath.Join(workBase, "claude-work")
 	st, err := svc.UpsertClaudeInstance(context.Background(), ClaudeAccountInstance{
 		Name:      "Work",
 		ConfigDir: workDir,
@@ -972,73 +925,236 @@ func TestClaudeInstancesTextGenUpgradeAdvisoryAndEnvTrampoline(t *testing.T) {
 	if err != nil || len(st.Config.Instances) != 1 {
 		t.Fatalf("RemoveClaudeInstance(work): st=%+v err=%v", st.Config, err)
 	}
+}
 
-	// 4. GenerateClaudeText: branch/commit/pr structured output + retry without --no-session-persistence.
-	fakeBin := filepath.Join(t.TempDir(), "claude")
-	script := `#!/bin/sh
-if [ "$1" = "--version" ]; then echo '2.0.60 (Claude Code)'; exit 0; fi
-has_nsp=0
-schema=""
-prev=""
-for arg in "$@"; do
-  if [ "$arg" = "--no-session-persistence" ]; then has_nsp=1; fi
-  if [ "$prev" = "--json-schema" ]; then schema="$arg"; fi
-  prev="$arg"
-done
-if [ "$has_nsp" = "1" ]; then
-  echo "error: unknown option '--no-session-persistence'" >&2
-  exit 1
-fi
-case "$schema" in
-  *branch_name*)
-    echo '{"structured_output":{"branch_name":"feat/claude-textgen"},"is_error":false}'
-    ;;
-  *subject*)
-    echo '{"structured_output":{"subject":"feat(claude): add reusable text generator","body":"Adds branch, commit, and PR generation."},"is_error":false}'
-    ;;
-  *description*)
-    printf '%s\n' '{"structured_output":{"title":"Add reusable Claude text generator","description":"## Summary\n- Supports branch, commit, and PR generation."},"is_error":false}'
-    ;;
-  *)
-    echo '{"result":"Fallback Title","is_error":false}'
-    ;;
-esac
-`
-	if err := os.WriteFile(fakeBin, []byte(script), 0o755); err != nil {
+type claudeForkTestDriver struct {
+	fakeUnifiedDriver
+	opened  []ProviderSessionConfig
+	nextSeq int
+}
+
+func (d *claudeForkTestDriver) OpenSession(_ context.Context, cfg ProviderSessionConfig) (ProviderSession, error) {
+	d.mu.Lock()
+	d.opened = append(d.opened, cfg)
+	d.nextSeq++
+	threadID := firstNonEmptyString(cfg.ResumeNativeThreadID, "claude-thread")
+	if cfg.ForkFromNativeThreadID != "" {
+		threadID = fmt.Sprintf("claude-forked-%d", d.nextSeq)
+	}
+	d.mu.Unlock()
+	return &claudeForkTestSession{
+		fakeUnifiedSession: fakeUnifiedSession{
+			driver:  &d.fakeUnifiedDriver,
+			cfg:     cfg,
+			thread:  threadID,
+			alive:   true,
+			onEvent: cfg.OnEvent,
+		},
+	}, nil
+}
+
+type claudeForkTestSession struct {
+	fakeUnifiedSession
+	bgRunning bool
+}
+
+func (s *claudeForkTestSession) HasRunningBackgroundTasks() bool {
+	return s.bgRunning
+}
+
+func TestForkClaudeSessionWhileActivePreservesLiveSession(t *testing.T) {
+	for _, k := range []string{"KONG_SERVER_SOCK", "KONG_SERVER", "KONG_STATE_DIR"} {
+		t.Setenv(k, "")
+	}
+	cfgDir := t.TempDir()
+	projDir := t.TempDir()
+	srcNativeID := "claude-live-busy-1"
+	transcriptDir := filepath.Join(cfgDir, "projects", "test-proj")
+	if err := os.MkdirAll(transcriptDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.ConfigureExternalCLIBinary(context.Background(), EngineClaude, CodexBinaryConfig{Mode: BinaryModeCustom, CustomBinaryPath: fakeBin}); err != nil {
+	transcriptLines := strings.Join([]string{
+		`{"type":"user","uuid":"u1","parentUuid":"","sessionId":"` + srcNativeID + `","cwd":"` + projDir + `","message":{"role":"user","content":"Turn 1"}}`,
+		`{"type":"assistant","uuid":"a1","parentUuid":"u1","sessionId":"` + srcNativeID + `","message":{"role":"assistant","content":[{"type":"text","text":"Reply 1"}]}}`,
+		`{"type":"user","uuid":"u2","parentUuid":"a1","sessionId":"` + srcNativeID + `","cwd":"` + projDir + `","message":{"role":"user","content":"Turn 2"}}`,
+		`{"type":"assistant","uuid":"a2","parentUuid":"u2","sessionId":"` + srcNativeID + `","message":{"role":"assistant","content":[{"type":"text","text":"Reply 2"}]}}`,
+		// Simulate an in-progress Turn 3 with a pending tool_use block that has no tool_result yet.
+		`{"type":"user","uuid":"u3","parentUuid":"a2","sessionId":"` + srcNativeID + `","cwd":"` + projDir + `","message":{"role":"user","content":"Turn 3 in progress"}}`,
+		`{"type":"assistant","uuid":"a3-pending","parentUuid":"u3","sessionId":"` + srcNativeID + `","message":{"role":"assistant","content":[{"type":"tool_use","id":"tool-3","name":"Bash","input":{"command":"sleep 60"}}]}}`,
+	}, "\n") + "\n"
+	transcriptPath := filepath.Join(transcriptDir, srcNativeID+".jsonl")
+	if err := os.WriteFile(transcriptPath, []byte(transcriptLines), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
-	branchRes, err := svc.GenerateClaudeText(context.Background(), ClaudeTextGenRequest{
-		Kind:              ClaudeTextGenKindBranch,
-		Cwd:               cwd,
-		Prompt:            "Add reusable Claude text generator",
-		IncludeJSONSchema: true,
-	})
-	if err != nil || branchRes.BranchName != "feat/claude-textgen" {
-		t.Fatalf("GenerateClaudeText(branch): res=%+v err=%v", branchRes, err)
+	drv := &claudeForkTestDriver{fakeUnifiedDriver: fakeUnifiedDriver{driverName: DriverClaude}}
+	svc, err := New(Options{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+	svc.RegisterDriver(drv)
+	if _, err := svc.ConfigureClaude(context.Background(), ClaudeConfig{ConfigDir: cfgDir}); err != nil {
+		t.Fatal(err)
 	}
 
-	commitRes, err := svc.GenerateClaudeText(context.Background(), ClaudeTextGenRequest{
-		Kind:              ClaudeTextGenKindCommit,
-		Cwd:               cwd,
-		Prompt:            "Summarize staged changes",
-		AllowGitInspect:   true,
-		IncludeJSONSchema: true,
+	proj, _, err := svc.AddProject("BusyProj", projDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+		ProjectID: proj.ID,
+		Engine:    EngineClaude,
+		Title:     "Busy Claude Session",
 	})
-	if err != nil || commitRes.Subject != "feat(claude): add reusable text generator" || !strings.Contains(commitRes.Body, "PR generation") {
-		t.Fatalf("GenerateClaudeText(commit): res=%+v err=%v", commitRes, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, _, err = svc.store.UpdateSession(sess.ID, func(st *Session) {
+		st.Status = "running"
+		st.SetActiveNativeThreadID(srcNativeID)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.saveLocalHistory(localHistoryNamespaceClaude, sess.ID, persistedSessionHistory{
+		SessionID: sess.ID,
+		ThreadID:  srcNativeID,
+		Turns: []HydrateTurn{
+			{TurnID: "turn-1", Status: "completed", Items: []TurnItem{{ID: "u1", Kind: "user", Text: "Turn 1"}, {ID: "a1", Kind: "assistant", Text: "Reply 1"}}},
+			{TurnID: "turn-2", Status: "completed", Items: []TurnItem{{ID: "u2", Kind: "user", Text: "Turn 2"}, {ID: "a2", Kind: "assistant", Text: "Reply 2"}}},
+		},
+	})
+
+	liveSess := &claudeForkTestSession{
+		fakeUnifiedSession: fakeUnifiedSession{
+			driver: &drv.fakeUnifiedDriver,
+			thread: srcNativeID,
+			alive:  true,
+		},
+		bgRunning: true,
+	}
+	svc.providers.providerMu.Lock()
+	svc.providers.providerSessions[sess.ID] = &managedProviderSession{driverName: DriverClaude, ps: liveSess}
+	svc.providers.providerMu.Unlock()
+	svc.setActiveTurn(sess.ID, "turn-3")
+
+	// 1. Forking from an earlier completed turn while turn-3 + background task are active.
+	forkedHist, _, err := svc.ForkSession(context.Background(), ForkSessionOptions{
+		SessionID:  sess.ID,
+		LastTurnID: "turn-1",
+	})
+	if err != nil {
+		t.Fatalf("ForkSession(LastTurnID=turn-1) while active failed: %v", err)
+	}
+	if !liveSess.Alive() {
+		t.Fatal("expected live source Claude session to remain alive during fork")
+	}
+	if forkedHist.ActiveNativeThreadID() != "claude-forked-1" {
+		t.Fatalf("expected forked native thread ID claude-forked-1, got %q", forkedHist.ActiveNativeThreadID())
+	}
+	if len(drv.opened) != 1 || drv.opened[0].ForkFromNativeThreadID != srcNativeID || drv.opened[0].ResumeAtTurnID != "a1" {
+		t.Fatalf("unexpected OpenSession config for historical fork: %+v", drv.opened)
+	}
+	if hist := svc.loadLocalHistory(localHistoryNamespaceClaude, forkedHist.ID); len(hist.Turns) != 1 || hist.Turns[0].TurnID != "turn-1" {
+		t.Fatalf("expected forked history to keep only turn-1, got %+v", hist.Turns)
 	}
 
-	prRes, err := svc.GenerateClaudeText(context.Background(), ClaudeTextGenRequest{
-		Kind:              ClaudeTextGenKindPR,
-		Cwd:               cwd,
-		Prompt:            "Draft pull request",
-		IncludeJSONSchema: true,
+	// 2. Forking from head while turn-3 + background task are active anchors at last completed turn (a2), never a3-pending.
+	forkedHead, _, err := svc.ForkSession(context.Background(), ForkSessionOptions{
+		SessionID: sess.ID,
 	})
-	if err != nil || prRes.Title != "Add reusable Claude text generator" || !strings.Contains(prRes.Description, "## Summary") {
-		t.Fatalf("GenerateClaudeText(pr): res=%+v err=%v", prRes, err)
+	if err != nil {
+		t.Fatalf("ForkSession(head) while active failed: %v", err)
+	}
+	if !liveSess.Alive() {
+		t.Fatal("expected live source Claude session to remain alive during head fork")
+	}
+	if len(drv.opened) != 2 || drv.opened[1].ResumeAtTurnID != "a2" {
+		t.Fatalf("expected head fork while busy to anchor at a2, got %+v", drv.opened)
+	}
+	if forkedHead.PendingHandoff != nil {
+		t.Fatalf("expected native fork without fallback handoff, got %+v", forkedHead.PendingHandoff)
+	}
+
+	// 3. When a turn is active but no transcript anchor is available, skip native fork and preserve context via PendingHandoff.
+	if err := os.Remove(transcriptPath); err != nil {
+		t.Fatal(err)
+	}
+	forkedFallback, _, err := svc.ForkSession(context.Background(), ForkSessionOptions{
+		SessionID: sess.ID,
+	})
+	if err != nil {
+		t.Fatalf("ForkSession(fallback) while active failed: %v", err)
+	}
+	if !liveSess.Alive() {
+		t.Fatal("expected live source Claude session to remain alive on fallback fork")
+	}
+	if len(drv.opened) != 2 {
+		t.Fatalf("expected native fork to be skipped without completed-turn anchor while turn is active, got %d opens", len(drv.opened))
+	}
+	if forkedFallback.PendingHandoff == nil || forkedFallback.PendingHandoff.Strategy != "full_thread_summary" {
+		t.Fatalf("expected PendingHandoff full_thread_summary fallback, got %+v", forkedFallback.PendingHandoff)
+	}
+
+	// 4. When turn is idle and only a background task is running, native fork still runs without closing liveSess.
+	svc.clearActiveTurn(sess.ID)
+	_, _, err = svc.store.UpdateSession(sess.ID, func(st *Session) { st.Status = "idle" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	forkedBgOnly, _, err := svc.ForkSession(context.Background(), ForkSessionOptions{
+		SessionID: sess.ID,
+	})
+	if err != nil {
+		t.Fatalf("ForkSession(bg-only) failed: %v", err)
+	}
+	if !liveSess.Alive() {
+		t.Fatal("expected live source Claude session to remain alive during background-only fork")
+	}
+	if len(drv.opened) != 3 || forkedBgOnly.ActiveNativeThreadID() != "claude-forked-3" {
+		t.Fatalf("expected native fork on bg-only idle turn, opens=%d tid=%q", len(drv.opened), forkedBgOnly.ActiveNativeThreadID())
+	}
+}
+
+func TestReadClaudeTranscriptTurnsPlans(t *testing.T) {
+	cfgDir := writeClaudeTranscriptForTest(t, "sess-plans",
+		`{"type":"user","uuid":"u1","cwd":"/tmp/repo","message":{"role":"user","content":"Plan and track"}}`,
+		`{"type":"assistant","uuid":"a1","parentUuid":"u1","message":{"role":"assistant","content":[`+
+			`{"type":"tool_use","id":"tu-todo","name":"TodoWrite","input":{"todos":[{"content":"Audit","status":"completed"},{"content":"Patch","status":"in_progress"},{"content":"Verify","status":"pending"},{"content":"Drop","status":"cancelled"}]}},`+
+			`{"type":"tool_use","id":"tu-tc","name":"TaskCreate","input":{"subject":"Internal task"}},`+
+			`{"type":"tool_use","id":"tu-exit","name":"ExitPlanMode","input":{"plan":"# Migration Plan\n\n1. Update schema"}}`+
+			`]}}`,
+		`{"type":"user","uuid":"u2","parentUuid":"a1","message":{"role":"user","content":[`+
+			`{"type":"tool_result","tool_use_id":"tu-todo","content":"ok"},`+
+			`{"type":"tool_result","tool_use_id":"tu-exit","is_error":true,"content":"Waiting for user approval"}`+
+			`]}}`,
+	)
+
+	turns, _ := ReadClaudeTranscriptTurns(cfgDir, "sess-plans")
+	if len(turns) != 1 {
+		t.Fatalf("expected 1 turn, got %+v", turns)
+	}
+	var todoItem, exitItem *TurnItem
+	for i := range turns[0].Items {
+		it := &turns[0].Items[i]
+		if it.Kind == "mcp_tool" {
+			t.Fatalf("unexpected raw mcp_tool item for TodoWrite/TaskCreate/ExitPlanMode: %+v", *it)
+		}
+		switch it.ID {
+		case "tu-todo":
+			todoItem = it
+		case "tu-exit":
+			exitItem = it
+		}
+	}
+	if todoItem == nil || todoItem.Kind != "plan" || todoItem.Source != "checklist" || todoItem.Status != "completed" {
+		t.Fatalf("unexpected TodoWrite item: %+v", todoItem)
+	}
+	if !strings.Contains(todoItem.Text, "- [x] Audit") || !strings.Contains(todoItem.Text, "- [-] Patch") || !strings.Contains(todoItem.Text, "- [ ] Verify") || strings.Contains(todoItem.Text, "Drop") {
+		t.Fatalf("unexpected TodoWrite markdown: %q", todoItem.Text)
+	}
+	if exitItem == nil || exitItem.Kind != "plan" || exitItem.Source != "proposed" || exitItem.Status != "completed" || !exitItem.HasDetail {
+		t.Fatalf("unexpected ExitPlanMode item (must stay completed despite tool_result is_error): %+v", exitItem)
 	}
 }

@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"time"
 )
 
@@ -17,11 +17,11 @@ func remoteDesktopKeyUpName(name string) string {
 	return name
 }
 
-func remoteDesktopReleaseEvents(mods map[string]bool, displayID uint32) []kongd.RemoteHostInputEvent {
-	events := make([]kongd.RemoteHostInputEvent, 0, len(mods))
+func remoteDesktopReleaseEvents(mods map[string]bool, displayID uint32) []kongrpc.RemoteHostInputEvent {
+	events := make([]kongrpc.RemoteHostInputEvent, 0, len(mods))
 	for _, name := range []string{"cmd", "ctrl", "alt", "shift"} {
 		if mods[name] {
-			events = append(events, kongd.RemoteHostInputEvent{
+			events = append(events, kongrpc.RemoteHostInputEvent{
 				Kind: "key_up", DisplayID: displayID, Key: remoteDesktopKeyUpName(name),
 			})
 		}
@@ -29,7 +29,7 @@ func remoteDesktopReleaseEvents(mods map[string]bool, displayID uint32) []kongd.
 	return events
 }
 
-func releaseRemoteKeys(client *kongd.Client, sessionID, leaseID string, mods map[string]bool, displayID uint32) {
+func releaseRemoteKeys(client *kongrpc.Client, sessionID, leaseID string, mods map[string]bool, displayID uint32) {
 	events := remoteDesktopReleaseEvents(mods, displayID)
 	for name := range mods {
 		delete(mods, name)
@@ -46,7 +46,7 @@ func releaseRemoteKeys(client *kongd.Client, sessionID, leaseID string, mods map
 	}()
 }
 
-func (a *app) sendRemoteDesktopInput(events []kongd.RemoteHostInputEvent) {
+func (a *app) sendRemoteDesktopInput(events []kongrpc.RemoteHostInputEvent) {
 	st := a.remoteDesktopState()
 	if len(events) == 0 || st.leaseID == "" {
 		return
@@ -264,7 +264,7 @@ func (a *app) remoteDesktopTapModifier(id, keyName string, now time.Time) {
 		delete(st.softKB.modLocked, id)
 		delete(st.softKB.modifiers, id)
 		delete(st.softKB.modLastTap, id)
-		a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{{
+		a.sendRemoteDesktopInput([]kongrpc.RemoteHostInputEvent{{
 			Kind: "key_up", DisplayID: st.target.DisplayID, Key: keyName,
 			Modifiers: remoteDesktopEventModifiers(st, 0),
 		}})
@@ -278,7 +278,7 @@ func (a *app) remoteDesktopTapModifier(id, keyName string, now time.Time) {
 		}
 		delete(st.softKB.modifiers, id)
 		delete(st.softKB.modLastTap, id)
-		a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{{
+		a.sendRemoteDesktopInput([]kongrpc.RemoteHostInputEvent{{
 			Kind: "key_up", DisplayID: st.target.DisplayID, Key: keyName,
 			Modifiers: remoteDesktopEventModifiers(st, 0),
 		}})
@@ -286,7 +286,7 @@ func (a *app) remoteDesktopTapModifier(id, keyName string, now time.Time) {
 	}
 	st.softKB.modifiers[id] = true
 	st.softKB.modLastTap[id] = now
-	a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{{
+	a.sendRemoteDesktopInput([]kongrpc.RemoteHostInputEvent{{
 		Kind: "key_down", DisplayID: st.target.DisplayID, Key: keyName,
 		Modifiers: remoteDesktopEventModifiers(st, 0),
 	}})
@@ -313,7 +313,7 @@ func (a *app) remoteDesktopModifierPressDown(id, keyName string, now time.Time) 
 	if !st.softKB.modifiers[id] {
 		st.softKB.modHolding[id] = true
 		st.softKB.modifiers[id] = true
-		a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{{
+		a.sendRemoteDesktopInput([]kongrpc.RemoteHostInputEvent{{
 			Kind: "key_down", DisplayID: st.target.DisplayID, Key: keyName,
 			Modifiers: remoteDesktopEventModifiers(st, 0),
 		}})
@@ -337,7 +337,7 @@ func (a *app) remoteDesktopModifierPressUp(id, keyName string, now time.Time) {
 		delete(st.softKB.modLocked, id)
 		delete(st.softKB.modifiers, id)
 		delete(st.softKB.modLastTap, id)
-		a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{{
+		a.sendRemoteDesktopInput([]kongrpc.RemoteHostInputEvent{{
 			Kind: "key_up", DisplayID: st.target.DisplayID, Key: keyName,
 			Modifiers: remoteDesktopEventModifiers(st, 0),
 		}})
@@ -362,12 +362,12 @@ func (a *app) remoteDesktopConsumeStickyModifiers() {
 	if len(st.softKB.modifiers) == 0 {
 		return
 	}
-	var ups []kongd.RemoteHostInputEvent
+	var ups []kongrpc.RemoteHostInputEvent
 	for _, name := range []string{"cmd", "ctrl", "alt", "shift"} {
 		if st.softKB.modifiers[name] && !st.softKB.modLocked[name] {
 			delete(st.softKB.modifiers, name)
 			delete(st.softKB.modLastTap, name)
-			ups = append(ups, kongd.RemoteHostInputEvent{
+			ups = append(ups, kongrpc.RemoteHostInputEvent{
 				Kind: "key_up", DisplayID: st.target.DisplayID, Key: remoteDesktopKeyUpName(name),
 			})
 		}

@@ -485,6 +485,7 @@ func answeredInputsFromView(sv *agentSessionView) []agentsvc.AnsweredInputRecord
 		out = append(out, agentsvc.AnsweredInputRecord{
 			ID:        id,
 			TurnID:    rec.TurnID,
+			ItemID:    rec.ItemID,
 			AtMs:      atMs,
 			Questions: qsCopy,
 			Answers:   ansCopy,
@@ -545,6 +546,7 @@ func turnItemFromRenderItem(ri *agentRenderItem) agentsvc.TurnItem {
 		SchedulerEvent:      cloneSchedulerEventMeta(ri.SchedulerEvent),
 		ArtifactCard:        ri.ArtifactCard.Clone(),
 		ExtensionEvent:      ri.ExtensionEvent.Clone(),
+		AnsweredInput:       cloneAgentAnsweredInputRecord(ri.AnsweredInput),
 		ExtensionOverlays:   agentsvc.CloneOverlayMap(ri.ExtensionOverlays),
 	}
 }

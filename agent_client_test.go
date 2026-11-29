@@ -1,6 +1,7 @@
 package main
 
 import (
+	"kong/internal/client/agentchat"
 	"kong/internal/agentsvc"
 )
 
@@ -19,7 +20,7 @@ func (a *app) agentStartTurnWithOptions(sessionID, blockID, prompt, model, effor
 	if pv := a.agent.panes[blockID]; pv != nil {
 		media = cloneAgentMedia(pv.media)
 		skills = cloneAgentSkills(pv.selectedSkills)
-		mentions = agentPruneMentions(prompt, pv.mentions)
+		mentions = agentchat.PruneMentions(prompt, pv.mentions)
 	}
 	a.agentSubmitTurn(sessionID, blockID, prompt, model, effort, sandboxMode, serviceTier, attachments, media, skills, mentions)
 }

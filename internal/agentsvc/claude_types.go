@@ -169,15 +169,6 @@ type ClaudeMCPServerStatus struct {
 	Scope  string `json:"scope,omitempty"`
 }
 
-// ClaudePermissionRule describes one effective permission rule returned by `list_permission_rules`.
-type ClaudePermissionRule struct {
-	Rule        string `json:"rule"`
-	Behavior    string `json:"behavior,omitempty"` // "allow" | "deny" | "ask"
-	Source      string `json:"source,omitempty"`   // "userSettings" | "projectSettings" | "localSettings" | "policySettings" | ...
-	ToolName    string `json:"tool_name,omitempty"`
-	NotInEffect bool   `json:"not_in_effect,omitempty"`
-}
-
 // ClaudeTextGenKind selects the structured text generation task for Claude Code CLI.
 const (
 	ClaudeTextGenKindTitle  = "title"

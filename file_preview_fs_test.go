@@ -11,6 +11,7 @@ import (
 
 	"kong/internal/client/previewfs"
 	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 )
 
 // mappedPreviewFS stands in for a remote host's filesystem by serving a real
@@ -139,14 +140,14 @@ func TestSkillPreviewScansThePreviewFileSystem(t *testing.T) {
 // random host identity differs from the app's local one and previews route
 // through it the way a remote host is served.
 type previewTestHost struct {
-	client *kongd.Client
-	status kongd.ServerStatus
+	client *kongrpc.Client
+	status kongrpc.ServerStatus
 	socket string
 }
 
 func startPreviewTestHost(t *testing.T) previewTestHost {
 	t.Helper()
-	cfg, err := kongd.ResolveConfig(kongd.Config{StateDir: t.TempDir()})
+	cfg, err := kongrpc.ResolveConfig(kongrpc.Config{StateDir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,12 +165,12 @@ func startPreviewTestHost(t *testing.T) previewTestHost {
 
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		if st, pErr := kongd.ProbeStatus(ctx, cfg.SocketPath); pErr == nil && st.Running {
+		if st, pErr := kongrpc.ProbeStatus(ctx, cfg.SocketPath); pErr == nil && st.Running {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
-	client, boot, err := kongd.Connect(context.Background(), kongd.ClientOptions{
+	client, boot, err := kongrpc.Connect(context.Background(), kongrpc.ClientOptions{
 		Config:      cfg,
 		ClientLabel: "test-preview-host",
 		AutoStart:   false,

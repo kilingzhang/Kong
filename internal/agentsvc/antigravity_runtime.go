@@ -26,7 +26,7 @@ const (
 var (
 	// Match T3 Code AntigravityAdapterV2: Antigravity can leave a prompt open without updates;
 	// long tools and pending approvals pause this inactivity watchdog.
-	agyPromptInactivityTimeout                 = 15 * time.Minute
+	agyPromptInactivityTimeout                 = 45 * time.Minute
 	agyPromptInactivityCheckInterval           = 15 * time.Second
 	agyOutOfTurnPostAnswerSettleDelay          = 2 * time.Second
 	agyOutOfTurnNoAnswerSettleDelay            = 30 * time.Second
@@ -40,8 +40,8 @@ var (
 	agyDetachedSubagentBackoffInterval         = 4 * time.Second
 	agyDetachedSubagentSpawnGrace              = 15 * time.Second
 	agyDetachedSubagentWaitingGrace            = 4 * time.Second
-	agyDetachedCommandStallWarnAfter           = 5 * time.Minute
-	agyDetachedCommandStallTimeout             = 15 * time.Minute
+	agyDetachedCommandStallWarnAfter           = 10 * time.Minute
+	agyDetachedCommandStallTimeout             = 60 * time.Minute
 	agyDetachedCommandMaxDuration              = 2 * time.Hour
 	agyPromptCancelGrace                       = 5 * time.Second
 	agyAutoResumeBackoff                       = 1 * time.Second
@@ -62,6 +62,7 @@ type sessionBackgroundState struct {
 	count          int
 	stalledSinceMs int64
 	wakeupPending  bool
+	stall          *SessionStallState
 }
 
 type agyDetachedToolRef struct {
@@ -77,7 +78,9 @@ type agyDetachedToolRef struct {
 	asyncSubagent  bool
 	startedAt      time.Time
 	lastOutputAt   time.Time
+	extendedUntil  time.Time
 	stalledSinceMs int64
+	stallState     *SessionStallState
 	item           TurnItem
 	cachedEdit     *agyCachedEditDiff
 	tailCancel     context.CancelFunc
@@ -319,30 +322,6 @@ func (s *Service) antigravityClientForThreadLocked(threadID string) *agyACPClien
 	return s.agy.rt.restrictedClient
 }
 
-func (s *Service) antigravityClientHasWorkLocked(target *agyACPClient, now time.Time) bool {
-	if target == nil {
-		return false
-	}
-	for _, ts := range s.agy.rt.activeTurns {
-		if ts != nil && (ts.client == target || ts.client == nil) {
-			return true
-		}
-	}
-	for _, byTool := range s.agy.rt.detachedTools {
-		for _, ref := range byTool {
-			if ref != nil && !ref.isDaemon && (ref.client == target || ref.client == nil) {
-				return true
-			}
-		}
-	}
-	for _, meta := range s.agy.rt.loadedSessions {
-		if (meta.client == target || meta.client == nil) && meta.pendingWakeupSessionID != "" && now.Before(meta.pendingWakeupUntil) {
-			return true
-		}
-	}
-	return false
-}
-
 func (s *Service) detachAntigravityClientLocked(target *agyACPClient) (abortOutOfTurn []*agyActiveTurnState, detachedThreads []string) {
 	if target == nil {
 		return nil, nil
@@ -466,7 +445,15 @@ func (s *Service) finishExpiredAntigravityWakeups(sessionIDs []string) {
 		s.agy.rt.mu.Unlock()
 	}()
 	s.clearIdleAntigravityCycles(sessionIDs)
-	s.notifyBackgroundWorkChanged()
+	flushedAll := len(sessionIDs) > 0
+	for _, sid := range sessionIDs {
+		if !s.flushDeferredBackgroundUnread(sid) {
+			flushedAll = false
+		}
+	}
+	if !flushedAll {
+		s.notifyBackgroundWorkChanged()
+	}
 }
 
 func (s *Service) reconcileAntigravityPendingWakeups(now time.Time, checks []agyPendingWakeupCheck, onActive func(sessionID string)) {
@@ -668,10 +655,7 @@ func (s *Service) watchAntigravityPendingWakeup(threadID, sessionID string, wake
 		timer := time.NewTimer(wait)
 		<-timer.C
 
-		s.codex.proc.mu.Lock()
-		closed := s.closed
-		s.codex.proc.mu.Unlock()
-		if closed {
+		if s.closed.Load() {
 			return
 		}
 
@@ -881,7 +865,7 @@ func (s *Service) addAntigravityActiveSessions(seen map[string]struct{}, now tim
 }
 
 func (s *Service) hasBackgroundWorkForSession(sessionID string, now time.Time) bool {
-	if s.providerBackgroundTaskCount(sessionID) > 0 {
+	if pst := s.providerBackgroundState(sessionID); pst.count > 0 || pst.wakeupPending {
 		return true
 	}
 	return s.hasAntigravityBackgroundWorkForSession(sessionID, now)

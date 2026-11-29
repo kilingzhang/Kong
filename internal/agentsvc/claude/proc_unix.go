@@ -3,46 +3,13 @@
 package claude
 
 import (
-	"errors"
-	"os/exec"
 	"strconv"
 	"sync"
 	"syscall"
 	"time"
 
-	"kong/internal/agentsvc"
 	"kong/internal/resourcediag"
 )
-
-func setProcessGroup(cmd *exec.Cmd) {
-	agentsvc.SetProcessGroup(cmd)
-}
-
-// KillProcessGroupTree sends SIGTERM followed by SIGKILL to the dedicated process group `-pgid`
-// so Claude and every child tool/MCP process spawned under it are completely terminated.
-func KillProcessGroupTree(pgid int) {
-	if pgid <= 1 {
-		return
-	}
-	_ = syscall.Kill(-pgid, syscall.SIGTERM)
-	deadline := time.Now().Add(250 * time.Millisecond)
-	for time.Now().Before(deadline) {
-		if err := syscall.Kill(-pgid, 0); errors.Is(err, syscall.ESRCH) {
-			return
-		}
-		time.Sleep(15 * time.Millisecond)
-	}
-	_ = syscall.Kill(-pgid, syscall.SIGKILL)
-}
-
-//archlint:keep cross-platform OS process-liveness helper invoked by driver_test.go
-func isProcessAlive(pid int) bool {
-	if pid <= 0 {
-		return false
-	}
-	err := syscall.Kill(pid, 0)
-	return err == nil || errors.Is(err, syscall.EPERM)
-}
 
 // --- Shared macOS Process-Table Descendant Tracker (#37585, #41174) ---
 // Polls `ps -A -o pid=,ppid=,pgid=,lstart=` at most once per second ONLY while at least one
@@ -62,11 +29,11 @@ type procIdentity struct {
 }
 
 type claudeDescendantTracker struct {
-	mu           sync.Mutex
-	activeRoots  map[int]int                  // rootPID -> active work refcount
-	tracked      map[int]map[procIdentity]int // rootPID -> seen escaped (pid, lstart) -> pgid
-	polling      bool
-	stopPollCh   chan struct{}
+	mu          sync.Mutex
+	activeRoots map[int]int                  // rootPID -> active work refcount
+	tracked     map[int]map[procIdentity]int // rootPID -> seen escaped (pid, lstart) -> pgid
+	polling     bool
+	stopPollCh  chan struct{}
 }
 
 var sharedDescendantTracker = &claudeDescendantTracker{

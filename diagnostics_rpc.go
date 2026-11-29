@@ -10,10 +10,10 @@ import (
 	"os"
 	"syscall"
 
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 )
 
-func (a *app) recordControlFailure(serverID string, f kongd.ClientFailure) {
+func (a *app) recordControlFailure(serverID string, f kongrpc.ClientFailure) {
 	if !a.diag.enabled.Load() || errors.Is(f.Err, context.Canceled) {
 		return
 	}
@@ -42,15 +42,15 @@ func diagnosticErrorFields(err error) map[string]any {
 	// Error text can include a proxy response, file content, or an RPC
 	// payload echoed by a provider. Record its structured classification.
 	fields := make(map[string]any)
-	var apiErr *kongd.APIError
-	var closeErr *kongd.WSCloseError
+	var apiErr *kongrpc.APIError
+	var closeErr *kongrpc.WSCloseError
 	var statusErr interface{ HTTPStatus() int }
 	var netErr net.Error
 	var syntaxErr *json.SyntaxError
 	var typeErr *json.UnmarshalTypeError
 	switch {
 	case errors.As(err, &apiErr):
-		fields["code"] = kongd.ControlDiagnosticErrorCode(apiErr.Code)
+		fields["code"] = kongrpc.ControlDiagnosticErrorCode(apiErr.Code)
 		fields["status"] = apiErr.Status
 	case errors.As(err, &closeErr):
 		fields["close_code"] = closeErr.Code

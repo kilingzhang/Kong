@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"kong/locales"
 	"slices"
 	"strings"
@@ -31,7 +31,7 @@ func (a *app) submitPINPairing() {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 		defer cancel()
-		out, err := store.PairHost(ctx, kongd.HostsPairInput{
+		out, err := store.PairHost(ctx, kongrpc.HostsPairInput{
 			Endpoint:            target.Endpoints[0],
 			TLSFingerprint:      target.TLSFingerprint,
 			PIN:                 digits,
@@ -52,20 +52,20 @@ func (a *app) submitPINPairing() {
 			st.pinCloud.pinModalInput = ""
 			st.pinCloud.pinModalErr = ""
 			a.removeDiscoveredHost(target)
-			a.applyHostsListOutput(kongd.HostsListOutput{Hosts: out.Hosts, Hash: out.Hash})
+			a.applyHostsListOutput(kongrpc.HostsListOutput{Hosts: out.Hosts, Hash: out.Hash})
 		})
 	}()
 }
 
-func cloudImportTransportChoices(target kongd.DiscoveredHost, selected []string) []string {
+func cloudImportTransportChoices(target kongrpc.DiscoveredHost, selected []string) []string {
 	transports := make([]string, 0, len(target.Endpoints)+len(selected))
 	for _, endpoint := range target.Endpoints {
-		transport := kongd.TransportForEndpoint(endpoint)
+		transport := kongrpc.TransportForEndpoint(endpoint)
 		if !slices.Contains(transports, transport) {
 			transports = append(transports, transport)
 		}
 	}
-	for _, transport := range kongd.NormalizeTransportSelections(selected) {
+	for _, transport := range kongrpc.NormalizeTransportSelections(selected) {
 		if !slices.Contains(transports, transport) {
 			transports = append(transports, transport)
 		}
@@ -73,7 +73,7 @@ func cloudImportTransportChoices(target kongd.DiscoveredHost, selected []string)
 	return transports
 }
 
-func (a *app) openCloudImportDialog(target kongd.DiscoveredHost) {
+func (a *app) openCloudImportDialog(target kongrpc.DiscoveredHost) {
 	st := &a.subsystems.remoteHostsUI
 	st.pinCloud.cloudImportTarget = target
 	st.pinCloud.cloudImportChoices = cloudImportTransportChoices(target, nil)
@@ -87,8 +87,8 @@ func (a *app) openCloudImportDialog(target kongd.DiscoveredHost) {
 	a.invalidateAllWindows()
 }
 
-func (a *app) openCloudMethodEditor(rec kongd.HostRecord) {
-	target := kongd.DiscoveredHost{
+func (a *app) openCloudMethodEditor(rec kongrpc.HostRecord) {
+	target := kongrpc.DiscoveredHost{
 		HostID:         rec.HostID,
 		Label:          rec.Label,
 		Endpoints:      slices.Clone(rec.Endpoints),
@@ -120,7 +120,7 @@ func (a *app) openCloudMethodEditor(rec kongd.HostRecord) {
 	}
 	a.openCloudImportDialog(target)
 	a.subsystems.remoteHostsUI.pinCloud.cloudImportSelections = make(map[string]bool)
-	selected := kongd.NormalizeTransportSelections(rec.TransportSelections)
+	selected := kongrpc.NormalizeTransportSelections(rec.TransportSelections)
 	a.subsystems.remoteHostsUI.pinCloud.cloudImportChoices = cloudImportTransportChoices(target, selected)
 	if len(selected) == 0 {
 		for _, transport := range a.subsystems.remoteHostsUI.pinCloud.cloudImportChoices {
@@ -151,14 +151,14 @@ func (a *app) submitCloudImport() {
 		a.invalidateAllWindows()
 		return
 	}
-	endpoints := kongd.EndpointsForTransports(st.pinCloud.cloudImportTarget.Endpoints, selected)
+	endpoints := kongrpc.EndpointsForTransports(st.pinCloud.cloudImportTarget.Endpoints, selected)
 	editing := strings.TrimSpace(st.pinCloud.cloudImportTarget.RecordID) != ""
 	if len(endpoints) == 0 && !editing {
 		st.pinCloud.cloudImportErr = a.msg().DiscoverImportNoTransport()
 		a.invalidateAllWindows()
 		return
 	}
-	rec := kongd.HostRecord{}
+	rec := kongrpc.HostRecord{}
 	if editing {
 		for _, existing := range a.remoteHostsSnapshot() {
 			if existing.ID == st.pinCloud.cloudImportTarget.RecordID {
@@ -172,7 +172,7 @@ func (a *app) submitCloudImport() {
 			return
 		}
 	} else {
-		rec = kongd.HostRecord{
+		rec = kongrpc.HostRecord{
 			Label:           st.pinCloud.cloudImportTarget.Label,
 			HostID:          st.pinCloud.cloudImportTarget.HostID,
 			TLSFingerprint:  st.pinCloud.cloudImportTarget.TLSFingerprint,
@@ -183,7 +183,7 @@ func (a *app) submitCloudImport() {
 			RegistryManaged: true,
 		}
 	}
-	rec.Endpoints = kongd.SortEndpointsByPreference(endpoints)
+	rec.Endpoints = kongrpc.SortEndpointsByPreference(endpoints)
 	rec.TransportSelections = selected
 	if rec.Source == "" {
 		rec.Source = "icloud"
@@ -206,7 +206,7 @@ func (a *app) submitCloudImport() {
 			if !editing {
 				a.removeDiscoveredHost(st.pinCloud.cloudImportTarget)
 			}
-			a.applyHostsListOutput(kongd.HostsListOutput{Hosts: out.Hosts, Hash: out.Hash})
+			a.applyHostsListOutput(kongrpc.HostsListOutput{Hosts: out.Hosts, Hash: out.Hash})
 		})
 	}()
 }
@@ -280,7 +280,7 @@ func (a *app) cloudImportDialog(c *ui.Context, p uiPalette) {
 	})
 }
 
-func (a *app) moveHostEndpoint(rec kongd.HostRecord, idx, delta int) {
+func (a *app) moveHostEndpoint(rec kongrpc.HostRecord, idx, delta int) {
 	store := a.remoteHostStore()
 	target := idx + delta
 	if store == nil || rec.Source == "declarative" || idx < 0 || idx >= len(rec.Endpoints) || target < 0 || target >= len(rec.Endpoints) {
@@ -299,7 +299,7 @@ func (a *app) moveHostEndpoint(rec kongd.HostRecord, idx, delta int) {
 				a.invalidateAllWindows()
 				return
 			}
-			a.applyHostsListOutput(kongd.HostsListOutput{Hosts: out.Hosts, Hash: out.Hash})
+			a.applyHostsListOutput(kongrpc.HostsListOutput{Hosts: out.Hosts, Hash: out.Hash})
 		})
 	}()
 }
@@ -505,19 +505,19 @@ func (a *app) remoteHostsSettings(c *ui.Context, p uiPalette, card ui.Color) {
 
 func remoteChannelSkipReasonText(tx locales.Messages, reason string) string {
 	switch strings.TrimSpace(reason) {
-	case kongd.SkipDisabledOnPeer:
+	case kongrpc.SkipDisabledOnPeer:
 		return tx.RemoteChannelSkipDisabledOnPeer()
-	case kongd.SkipNoLocalLAN:
+	case kongrpc.SkipNoLocalLAN:
 		return tx.RemoteChannelSkipNoLocalLAN()
-	case kongd.SkipLANPathCooldown:
+	case kongrpc.SkipLANPathCooldown:
 		return tx.RemoteChannelSkipLANPathCooldown()
-	case kongd.SkipLocalTailscaleOff:
+	case kongrpc.SkipLocalTailscaleOff:
 		return tx.RemoteChannelSkipLocalTailscaleOff()
-	case kongd.SkipMissingRelaySecret:
+	case kongrpc.SkipMissingRelaySecret:
 		return tx.RemoteChannelSkipMissingRelaySecret()
-	case kongd.SkipClientUnsupported:
+	case kongrpc.SkipClientUnsupported:
 		return tx.RemoteChannelSkipClientUnsupported()
-	case kongd.SkipNoNetwork:
+	case kongrpc.SkipNoNetwork:
 		return tx.RemoteChannelSkipNoNetwork()
 	default:
 		return strings.TrimSpace(reason)
@@ -527,15 +527,15 @@ func remoteChannelSkipReasonText(tx locales.Messages, reason string) string {
 func normalizeRouteChannelKey(transport string) string {
 	switch strings.ToLower(strings.TrimSpace(transport)) {
 	case "lan", "direct":
-		return kongd.ChannelLAN
+		return kongrpc.ChannelLAN
 	case "tailscale", "tsnet":
-		return kongd.ChannelTailscale
+		return kongrpc.ChannelTailscale
 	case "p2p", "iroh":
-		return kongd.ChannelP2P
+		return kongrpc.ChannelP2P
 	case "relay":
-		return kongd.ChannelRelay
+		return kongrpc.ChannelRelay
 	case "ssh":
-		return kongd.ChannelSSH
+		return kongrpc.ChannelSSH
 	default:
 		return strings.ToLower(strings.TrimSpace(transport))
 	}

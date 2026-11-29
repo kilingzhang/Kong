@@ -1,6 +1,8 @@
-package agentsvc
+package agentsvc_test
 
 import (
+	"kong/internal/agentsvc"
+	"kong/internal/agentsvc/codex"
 	"bytes"
 	"context"
 	"encoding/base64"
@@ -12,8 +14,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dominicnunez/codex-sdk-go/appserver"
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 )
 
 func TestViewedImageHistoryRecoversMissingOriginal(t *testing.T) {
@@ -42,7 +42,7 @@ func TestViewedImageHistoryRecoversMissingOriginal(t *testing.T) {
 	}
 	writeOutput := func(id, imageURL string) {
 		writeRecord(map[string]any{"type": "function_call_output", "call_id": id, "output": []any{
-			map[string]string{"type": "input_text", "text": strings.Repeat("x", rolloutScanChunkSize)},
+			map[string]string{"type": "input_text", "text": strings.Repeat("x", agentsvc.TestRolloutScanChunkSize)},
 			map[string]string{"type": "input_image", "image_url": imageURL},
 		}})
 	}
@@ -73,8 +73,8 @@ func TestViewedImageHistoryRecoversMissingOriginal(t *testing.T) {
 	const threadID = "image-history-thread"
 	thread := m2ThreadWire(threadID, tmp, turns)
 	thread["path"] = rolloutPath
-	tr := &mockTransport{}
-	m2BaseTransportHandlers(tmp, tr, func(_ context.Context, req protocol.Request) (protocol.Response, bool, error) {
+	tr := &codexMockTransport{}
+	m2BaseTransportHandlers(tmp, tr, func(_ context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
 		var result any
 		switch req.Method {
 		case "thread/read":
@@ -82,18 +82,18 @@ func TestViewedImageHistoryRecoversMissingOriginal(t *testing.T) {
 		case "thread/turns/list":
 			result = map[string]any{"data": turns}
 		default:
-			return protocol.Response{}, false, nil
+			return agentsvc.MockJSONRPCResponse{}, false, nil
 		}
 		wire, err := json.Marshal(result)
-		return protocol.Response{ID: req.ID, Result: wire}, true, err
+		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: wire}, true, err
 	})
-	proc := appserver.NewProcessFromClient(protocol.NewClient(tr))
-	svc, err := New(Options{StateDir: stateDir, ProcessFactory: func(context.Context) (*appserver.Process, string, error) {
-		return proc, "/opt/homebrew/bin/codex", nil
+	svc, err := agentsvc.New(agentsvc.Options{StateDir: stateDir, CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
+		return tr, "/opt/homebrew/bin/codex", nil
 	}})
 	if err != nil {
 		t.Fatal(err)
 	}
+	svc.RegisterDriver(codex.NewDriver(codex.Options{Service: svc}))
 	t.Cleanup(func() { _ = svc.Close() })
 	proj, _, err := svc.AddProject("Image history", tmp)
 	if err != nil {
@@ -103,13 +103,13 @@ func TestViewedImageHistoryRecoversMissingOriginal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.store.UpdateSession(sess.ID, func(st *Session) {
+	if _, _, err := svc.TestStore().UpdateSession(sess.ID, func(st *agentsvc.Session) {
 		st.SetActiveNativeThreadID(threadID)
 	}); err != nil {
 		t.Fatal(err)
 	}
 
-	check := func(t *testing.T, got []HydrateTurn, response any) {
+	check := func(t *testing.T, got []agentsvc.HydrateTurn, response any) {
 		t.Helper()
 		if len(got) == 0 || got[0].TurnID != "older" || len(got[0].Items) != 3 {
 			t.Fatalf("unexpected history: %+v", got)
@@ -119,8 +119,8 @@ func TestViewedImageHistoryRecoversMissingOriginal(t *testing.T) {
 			t.Fatalf("missing restored image: %+v", item)
 		}
 		media := item.Media[0]
-		if media.Kind != MediaKindLocalImage || media.Name != "screenshot.png" || media.URL != "" ||
-			filepath.Dir(media.Path) != filepath.Join(stateDir, "pasted-images", cleanSessionMediaKey(sess.ID)) {
+		if media.Kind != agentsvc.MediaKindLocalImage || media.Name != "screenshot.png" || media.URL != "" ||
+			filepath.Dir(media.Path) != filepath.Join(stateDir, "pasted-images", agentsvc.TestCleanSessionMediaKey(sess.ID)) {
 			t.Fatalf("unexpected image media: %+v", media)
 		}
 		data, err := os.ReadFile(media.Path)

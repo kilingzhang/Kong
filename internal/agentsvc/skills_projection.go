@@ -8,11 +8,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"time"
 	"unicode"
-
-	"github.com/dominicnunez/codex-sdk-go/appserver"
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 
 	"kong/internal/customizations"
 )
@@ -65,7 +61,7 @@ func (s *Service) userHomeDir() string {
 	if s != nil && strings.TrimSpace(s.kongCLI.homeDir) != "" {
 		return filepath.Clean(strings.TrimSpace(s.kongCLI.homeDir))
 	}
-	if s != nil && (s.envProbes.purePATHOnly || s.codex.proc.processFactory != nil || s.agy.rt.connFactory != nil) {
+	if s != nil && (s.envProbes.purePATHOnly || s.codex.transportFactory != nil || s.agy.rt.connFactory != nil) {
 		return ""
 	}
 	return strings.TrimSpace(osUserHomeDir())
@@ -175,78 +171,62 @@ func (s *Service) CodexExtensionSkillRoots(cwd string) []string {
 
 // CodexPerCwdExtraRoots constructs `SkillsListExtraRootsForCwd` entries for `skills/list`
 // so per-project `skills_profile` overrides stay strictly isolated per cwd.
-func (s *Service) CodexPerCwdExtraRoots(cwd string) []protocol.SkillsListExtraRootsForCwd {
-	cleanCwd := strings.TrimSpace(cwd)
-	if cleanCwd == "" {
-		return nil
-	}
-	absCwd, err := filepath.Abs(cleanCwd)
-	if err != nil {
-		return nil
-	}
-	roots := s.CodexExtensionSkillRoots(absCwd)
-	if len(roots) == 0 {
-		return nil
-	}
-	return []protocol.SkillsListExtraRootsForCwd{{
-		Cwd:            filepath.Clean(absCwd),
-		ExtraUserRoots: roots,
-	}}
-}
-
 // SyncCodexExtensionSkillRoots pushes active extension skill roots to the live Codex app-server
-// via `skills/extraRoots/set`, dirty-checked so unchanged or empty-initial roots send 0 RPCs.
+// via SkillRootsSyncDriver, dirty-checked in the driver so unchanged or empty-initial roots send 0 RPCs.
 func (s *Service) SyncCodexExtensionSkillRoots(ctx context.Context, cwd string) {
 	if s == nil {
 		return
 	}
-	proc, _, ok := s.currentProc()
-	if !ok || proc == nil || proc.Client == nil {
+	drv, ok := s.DriverForEngine(EngineCodex)
+	if !ok || drv == nil {
 		return
 	}
-	s.syncCodexExtensionSkillRootsOnProc(ctx, proc, s.CodexExtensionSkillRoots(cwd))
+	syncer, ok := drv.(SkillRootsSyncDriver)
+	if !ok || syncer == nil {
+		return
+	}
+	syncer.SyncExtensionSkillRoots(ctx, s.CodexExtensionSkillRoots(cwd))
 }
 
-func (s *Service) syncCodexExtensionSkillRootsOnProc(ctx context.Context, proc *appserver.Process, roots []string) {
-	if s == nil || proc == nil || proc.Client == nil {
-		return
+// MergeUnionSkillsWithUniversal combines Codex-returned skills with workspace .gemini/skills, universal .agents/skills, and extensions.
+func (s *Service) MergeUnionSkillsWithUniversal(proj Project, initial []SkillMeta, includeRepoGemini bool) []SkillMeta {
+	var repoGeminiSkills []SkillMeta
+	if includeRepoGemini {
+		repoGeminiSkills = listSkillDirectory(filepath.Join(proj.RootPath, ".gemini", "skills"), "repo")
 	}
-	s.codex.proc.mu.Lock()
-	if s.codex.proc.proc != proc {
-		s.codex.proc.mu.Unlock()
-		return
+	out := make([]SkillMeta, 0, len(initial)+len(repoGeminiSkills)+8)
+	seenNames := make(map[string]bool, len(initial))
+	for _, sk := range initial {
+		seenNames[sk.Name] = true
+		out = append(out, sk)
 	}
-	if len(roots) == 0 && !s.codex.proc.extraSkillRootsSet {
-		s.codex.proc.mu.Unlock()
-		return
+	for _, lsk := range repoGeminiSkills {
+		if !seenNames[lsk.Name] {
+			seenNames[lsk.Name] = true
+			out = append(out, lsk)
+		}
 	}
-	if s.codex.proc.extraSkillRootsSet && slices.Equal(s.codex.proc.extraSkillRoots, roots) {
-		s.codex.proc.mu.Unlock()
-		return
+	for _, usk := range s.ListUniversalAgentsSkills(proj.RootPath) {
+		if !seenNames[usk.Name] {
+			seenNames[usk.Name] = true
+			out = append(out, usk)
+		}
 	}
-	s.codex.proc.mu.Unlock()
-
-	if ctx == nil {
-		ctx = context.Background()
+	for _, esk := range s.ExtensionSkillsForProject(proj.ID, proj.RootPath) {
+		if !seenNames[esk.Name] {
+			seenNames[esk.Name] = true
+			out = append(out, esk)
+			continue
+		}
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(esk.Scope)), "extension:") {
+			for i := range out {
+				if strings.EqualFold(out[i].Name, esk.Name) && !strings.HasPrefix(strings.ToLower(out[i].Scope), "extension:") {
+					out[i].Scope = esk.Scope
+				}
+			}
+		}
 	}
-	rpcCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	sendRoots := roots
-	if sendRoots == nil {
-		sendRoots = []string{}
-	}
-	if _, err := proc.Client.Skills.SetExtraRoots(rpcCtx, protocol.SkillsExtraRootsSetParams{
-		ExtraRoots: sendRoots,
-	}); err != nil {
-		return
-	}
-
-	s.codex.proc.mu.Lock()
-	if s.codex.proc.proc == proc {
-		s.codex.proc.extraSkillRoots = slices.Clone(roots)
-		s.codex.proc.extraSkillRootsSet = len(roots) > 0
-	}
-	s.codex.proc.mu.Unlock()
+	return out
 }
 
 // ClaudeRuntimePluginDirs returns all synthesized `--plugin-dir` paths for Claude CLI sessions

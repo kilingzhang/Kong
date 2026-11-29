@@ -13,20 +13,21 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/kongrpc"
 )
 
-func (s *Server) handleFSGitInfo(ctx context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
-	var in FSGitInfoInput
+func (s *Server) handleFSGitInfo(ctx context.Context, _ kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
+	var in kongrpc.FSGitInfoInput
 	if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.Path) == "" {
-		return nil, NewAPIError(ErrCodeBadRequest, 400, "path is required")
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "path is required")
 	}
 	targetPath, _, err := resolveFSPath(in.Path)
 	if err != nil {
-		return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
 	}
 	st, err := os.Stat(targetPath)
 	if err != nil {
-		return FSGitInfoOutput{IsRepo: false}, nil
+		return kongrpc.FSGitInfoOutput{IsRepo: false}, nil
 	}
 	dir := targetPath
 	if !st.IsDir() {
@@ -34,7 +35,7 @@ func (s *Server) handleFSGitInfo(ctx context.Context, _ Principal, payload json.
 	}
 	if in.BranchOnly {
 		root, branch, isRepo := resolveGitBranchFast(dir)
-		return FSGitInfoOutput{
+		return kongrpc.FSGitInfoOutput{
 			IsRepo: isRepo,
 			Root:   root,
 			Branch: branch,
@@ -42,18 +43,18 @@ func (s *Server) handleFSGitInfo(ctx context.Context, _ Principal, payload json.
 	}
 	topRaw, _, err := runBoundedGit(ctx, dir, "rev-parse", "--show-toplevel")
 	if err != nil {
-		return FSGitInfoOutput{IsRepo: false}, nil
+		return kongrpc.FSGitInfoOutput{IsRepo: false}, nil
 	}
 	root := strings.TrimSpace(string(topRaw))
 	if root == "" {
-		return FSGitInfoOutput{IsRepo: false}, nil
+		return kongrpc.FSGitInfoOutput{IsRepo: false}, nil
 	}
 	porcelain, _, err := runBoundedGit(ctx, root, "status", "--porcelain=v1", "-b", "-uall")
 	if err != nil {
-		return FSGitInfoOutput{IsRepo: true, Root: root}, nil
+		return kongrpc.FSGitInfoOutput{IsRepo: true, Root: root}, nil
 	}
 	branch, files := parseGitStatusPorcelain(string(porcelain))
-	return FSGitInfoOutput{
+	return kongrpc.FSGitInfoOutput{
 		IsRepo: true,
 		Root:   root,
 		Branch: branch,
@@ -61,74 +62,74 @@ func (s *Server) handleFSGitInfo(ctx context.Context, _ Principal, payload json.
 	}, nil
 }
 
-func (s *Server) handleFSGitDiff(ctx context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
-	var in FSGitDiffInput
+func (s *Server) handleFSGitDiff(ctx context.Context, _ kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
+	var in kongrpc.FSGitDiffInput
 	if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.Path) == "" {
-		return nil, NewAPIError(ErrCodeBadRequest, 400, "path is required")
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "path is required")
 	}
 	targetPath, _, err := resolveFSPath(in.Path)
 	if err != nil {
-		return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
 	}
 	in.Path = targetPath
 	out, err := GitDiff(ctx, in)
 	if err != nil {
-		return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
 	}
 	return out, nil
 }
 
-func (s *Server) handleFSGitSummary(ctx context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
-	var in FSGitSummaryInput
+func (s *Server) handleFSGitSummary(ctx context.Context, _ kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
+	var in kongrpc.FSGitSummaryInput
 	if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.Path) == "" {
-		return nil, NewAPIError(ErrCodeBadRequest, 400, "path is required")
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "path is required")
 	}
 	targetPath, _, err := resolveFSPath(in.Path)
 	if err != nil {
-		return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
 	}
 	out, err := GitSummary(ctx, targetPath, in.BaseRef)
 	if err != nil {
-		return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
 	}
 	return out, nil
 }
 
-func (s *Server) handleFSGitBranches(ctx context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
-	var in FSGitBranchesInput
+func (s *Server) handleFSGitBranches(ctx context.Context, _ kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
+	var in kongrpc.FSGitBranchesInput
 	if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.Path) == "" {
-		return nil, NewAPIError(ErrCodeBadRequest, 400, "path is required")
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "path is required")
 	}
 	targetPath, _, err := resolveFSPath(in.Path)
 	if err != nil {
-		return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
 	}
 	out, err := GitBranches(ctx, targetPath)
 	if err != nil {
-		return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
 	}
 	return out, nil
 }
 
-func (s *Server) handleFSGitCheckoutPR(ctx context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
-	var in FSGitCheckoutPRInput
+func (s *Server) handleFSGitCheckoutPR(ctx context.Context, _ kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
+	var in kongrpc.FSGitCheckoutPRInput
 	if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.Path) == "" || strings.TrimSpace(in.PRRef) == "" {
-		return nil, NewAPIError(ErrCodeBadRequest, 400, "path and pr_ref are required")
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "path and pr_ref are required")
 	}
 	targetPath, _, err := resolveFSPath(in.Path)
 	if err != nil {
-		return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
 	}
 	if sid := strings.TrimSpace(in.SessionID); sid != "" && s.agent != nil {
 		if sess, _, ok := s.agent.FindSession(sid); ok && sess.HasActiveWork() {
-			return nil, NewAPIError(ErrCodeConflict, 409, "cannot switch session to PR worktree while a turn is running")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeConflict, 409, "cannot switch session to PR worktree while a turn is running")
 		}
 	}
 	if !in.CreateWorktree {
 		if apiErr := s.assertCheckoutIdle(ctx, targetPath); apiErr != nil {
 			return nil, apiErr
 		}
-	} else if prNum, ok := ParsePRReference(in.PRRef); ok {
+	} else if prNum, ok := kongrpc.ParsePRReference(in.PRRef); ok {
 		if root, _, isRepo := findGitRepoRoot(ctx, targetPath); isRepo {
 			if existingWT := mapWorktreesByBranch(ctx, root)[fmt.Sprintf("pr/%d", prNum)]; existingWT != "" {
 				if apiErr := s.assertCheckoutIdle(ctx, existingWT); apiErr != nil {
@@ -144,7 +145,7 @@ func (s *Server) handleFSGitCheckoutPR(ctx context.Context, _ Principal, payload
 	}
 	out, err := GitCheckoutPR(ctx, in, wtMgr)
 	if err != nil {
-		return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
 	}
 	if sid := strings.TrimSpace(in.SessionID); sid != "" && s.agent != nil && out.WorktreePath != "" {
 		wt := out.WorktreePath
@@ -157,35 +158,35 @@ func (s *Server) handleFSGitCheckoutPR(ctx context.Context, _ Principal, payload
 	return out, nil
 }
 
-func (s *Server) handleFSGitAction(ctx context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
-	var in FSGitActionInput
+func (s *Server) handleFSGitAction(ctx context.Context, _ kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
+	var in kongrpc.FSGitActionInput
 	if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.Path) == "" {
-		return nil, NewAPIError(ErrCodeBadRequest, 400, "path is required")
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "path is required")
 	}
 	targetPath, _, err := resolveFSPath(in.Path)
 	if err != nil {
-		return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
 	}
 	in.Path = targetPath
 	out, err := GitAction(ctx, in, nil)
 	if err != nil {
-		return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
 	}
 	return out, nil
 }
 
-func (s *Server) handleFSGitPRs(ctx context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
-	var in FSGitPullRequestsInput
+func (s *Server) handleFSGitPRs(ctx context.Context, _ kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
+	var in kongrpc.FSGitPullRequestsInput
 	if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.Path) == "" {
-		return nil, NewAPIError(ErrCodeBadRequest, 400, "path is required")
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "path is required")
 	}
 	targetPath, _, err := resolveFSPath(in.Path)
 	if err != nil {
-		return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
 	}
 	out, err := GitPullRequests(ctx, targetPath)
 	if err != nil {
-		return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
 	}
 	if s.agent != nil && out.CurrentPR != nil && strings.EqualFold(out.CurrentPR.State, "MERGED") && strings.TrimSpace(out.CurrentPR.HeadRefName) != "" {
 		go func(headBranch, dir string) {
@@ -201,39 +202,39 @@ func (s *Server) handleFSGitPRs(ctx context.Context, _ Principal, payload json.R
 	return out, nil
 }
 
-func (s *Server) handleFSUploadAttachment(_ context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
-	var in FSUploadAttachmentInput
+func (s *Server) handleFSUploadAttachment(_ context.Context, _ kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
+	var in kongrpc.FSUploadAttachmentInput
 	if err := json.Unmarshal(payload, &in); err != nil {
-		return nil, NewAPIError(ErrCodeBadRequest, 400, "invalid fs.upload_attachment payload")
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "invalid fs.upload_attachment payload")
 	}
 	if in.Offset < 0 {
-		return nil, NewAPIError(ErrCodeBadRequest, 400, "offset must be >= 0")
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "offset must be >= 0")
 	}
 	rawBytes, err := base64.StdEncoding.DecodeString(strings.TrimSpace(in.DataB64))
 	if err != nil {
-		return nil, NewAPIError(ErrCodeBadRequest, 400, "invalid base64 data")
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "invalid base64 data")
 	}
-	if len(rawBytes) > maxUploadChunkBytes {
-		return nil, NewAPIError(ErrCodeTooLarge, 413, fmt.Sprintf("chunk exceeds %d bytes", maxUploadChunkBytes))
+	if len(rawBytes) > kongrpc.MaxUploadChunkBytes {
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeTooLarge, 413, fmt.Sprintf("chunk exceeds %d bytes", kongrpc.MaxUploadChunkBytes))
 	}
-	if in.Offset+int64(len(rawBytes)) > maxUploadTotalBytes {
-		return nil, NewAPIError(ErrCodeTooLarge, 413, fmt.Sprintf("attachment exceeds %d MiB limit", maxUploadTotalBytes>>20))
+	if in.Offset+int64(len(rawBytes)) > kongrpc.MaxUploadTotalBytes {
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeTooLarge, 413, fmt.Sprintf("attachment exceeds %d MiB limit", kongrpc.MaxUploadTotalBytes>>20))
 	}
 
 	uploadID := strings.TrimSpace(in.UploadID)
 	if uploadID == "" {
 		if in.Offset != 0 {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "upload_id is required when offset > 0")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "upload_id is required when offset > 0")
 		}
 		uploadID = time.Now().UTC().Format("20060102") + randomHex(12)
 	} else if !isHexUploadID(uploadID) {
-		return nil, NewAPIError(ErrCodeBadRequest, 400, "invalid upload_id")
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "invalid upload_id")
 	}
 
 	dayBucket := uploadID[:8]
 	uploadsDir := filepath.Join(s.cfg.StateDir, "uploads", dayBucket)
 	if err := os.MkdirAll(uploadsDir, 0700); err != nil {
-		return nil, NewAPIError(ErrCodeInternal, 500, err.Error())
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, err.Error())
 	}
 	safeName := sanitizeUploadFilename(in.Filename)
 	dstPath := filepath.Join(uploadsDir, uploadID+"-"+safeName)
@@ -244,27 +245,27 @@ func (s *Server) handleFSUploadAttachment(_ context.Context, _ Principal, payloa
 	} else {
 		st, stErr := os.Stat(dstPath)
 		if stErr != nil {
-			return nil, NewAPIError(ErrCodeNotFound, 404, "upload session not found")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeNotFound, 404, "upload session not found")
 		}
 		if st.Size() != in.Offset {
-			return nil, NewAPIError(ErrCodeConflict, 409, fmt.Sprintf("offset mismatch: expected %d, got %d", st.Size(), in.Offset))
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeConflict, 409, fmt.Sprintf("offset mismatch: expected %d, got %d", st.Size(), in.Offset))
 		}
 		f, err = os.OpenFile(dstPath, os.O_APPEND|os.O_WRONLY, 0600)
 	}
 	if err != nil {
-		return nil, NewAPIError(ErrCodeInternal, 500, err.Error())
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, err.Error())
 	}
 	_, writeErr := f.Write(rawBytes)
 	closeErr := f.Close()
 	if writeErr != nil {
-		return nil, NewAPIError(ErrCodeInternal, 500, writeErr.Error())
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, writeErr.Error())
 	}
 	if closeErr != nil {
-		return nil, NewAPIError(ErrCodeInternal, 500, closeErr.Error())
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, closeErr.Error())
 	}
 
 	totalSize := in.Offset + int64(len(rawBytes))
-	return FSUploadAttachmentOutput{
+	return kongrpc.FSUploadAttachmentOutput{
 		UploadID:  uploadID,
 		Path:      dstPath,
 		Size:      totalSize,
@@ -272,17 +273,17 @@ func (s *Server) handleFSUploadAttachment(_ context.Context, _ Principal, payloa
 	}, nil
 }
 
-func (s *Server) handleFSMkdir(_ context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
-	var in FSMkdirInput
+func (s *Server) handleFSMkdir(_ context.Context, _ kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
+	var in kongrpc.FSMkdirInput
 	if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.Path) == "" {
-		return nil, NewAPIError(ErrCodeBadRequest, 400, "path is required")
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "path is required")
 	}
 	targetPath, _, err := resolveFSPath(in.Path)
 	if err != nil {
-		return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
 	}
 	if err := os.MkdirAll(targetPath, 0755); err != nil {
-		return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
 	}
 	return map[string]any{"path": targetPath, "created": true}, nil
 }

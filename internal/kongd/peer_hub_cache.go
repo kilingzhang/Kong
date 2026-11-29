@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/kongrpc"
 )
 
 const (
@@ -44,7 +45,7 @@ func peerIndexCacheKey(recordID string) string {
 // applyBootstrapIndexLocked reconciles a peer's cached AgentIndex with a freshly
 // received server.bootstrap response (unchanged skip, delta catch-up, or full
 // snapshot). Caller must hold p.mu.
-func (p *peerEntry) applyBootstrapIndexLocked(boot BootstrapOutput) (needsResync bool) {
+func (p *peerEntry) applyBootstrapIndexLocked(boot kongrpc.BootstrapOutput) (needsResync bool) {
 	if inst := strings.TrimSpace(boot.ServerStatus.InstanceID); inst != "" {
 		if p.idx.lastInstanceID != "" && p.idx.lastInstanceID != inst {
 			p.idx.deltaRing.reset(0)
@@ -83,8 +84,8 @@ func (p *peerEntry) applyBootstrapIndexLocked(boot BootstrapOutput) (needsResync
 // populateSummaryAgentIndexLocked fills summary's AgentIndex (or compact deltas /
 // AgentIndexUnchanged) according to the requesting client's KnownPeerRevisions.
 // Caller must hold p.mu.
-func (p *peerEntry) populateSummaryAgentIndexLocked(summary *MeshNodeSummary, knownPeers map[string]PeerIndexCursor, omitArchived bool) {
-	var cursor PeerIndexCursor
+func (p *peerEntry) populateSummaryAgentIndexLocked(summary *kongrpc.MeshNodeSummary, knownPeers map[string]kongrpc.PeerIndexCursor, omitArchived bool) {
+	var cursor kongrpc.PeerIndexCursor
 	if len(knownPeers) > 0 {
 		if c, ok := knownPeers[p.record.ID]; ok {
 			cursor = c

@@ -11,8 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
-
 	"kong/internal/redact"
 	"kong/internal/resourcediag"
 	"kong/locales"
@@ -276,16 +274,16 @@ func (s *Service) verifyResourceThreadResumable(ctx context.Context, sess Sessio
 	defer cancel()
 	switch r.Engine {
 	case EngineCodex:
-		proc, _, err := s.ensureProcess(ctx)
-		if err != nil {
-			return err
+		drv, ok := s.DriverForEngine(EngineCodex)
+		if !ok || drv == nil {
+			return errors.New("codex driver unavailable")
+		}
+		ra, ok := drv.(ResourceAbortDriver)
+		if !ok {
+			return ErrUnsupportedCapability
 		}
 		proj.RootPath = s.resolveSessionCwd(sess, proj)
-		_, _, _, err = s.ensureThreadForSessionWithMCP(ctx, codexThreadEnsureParams{
-			proc: proc, sess: sess, proj: proj, model: sess.UserSelection.Model, effort: sess.UserSelection.Effort,
-			runtimeMode: sess.RuntimeMode, keepExistingDevInstr: true,
-		})
-		return err
+		return ra.VerifyThreadResumable(ctx, sess, proj)
 	case EngineAntigravity:
 		mode := NormalizeRuntimeMode(sess.RuntimeMode)
 		client, err := s.ensureAntigravityClientForMode(ctx, proj.RootPath, mode == RuntimeModeFullAccess && allSchedulersNil(&sess))
@@ -403,33 +401,19 @@ func (s *Service) interruptResourceSession(ctx context.Context, r *ResourceProte
 	if r.Engine == EngineAntigravity {
 		return s.interruptAntigravityResourceSession(ctx, sessionID, threadID, r.Event.TurnID)
 	}
-	if r.Engine != EngineCodex || s.hasExternalLiveProviderSession(sessionID) {
+	drv, ok := s.DriverForEngine(r.Engine)
+	if !ok || drv == nil {
 		return errors.New("session-scoped resource interruption unavailable for this provider")
 	}
-	turnID, starting := s.activeOrRequestInterrupt(sessionID)
+	abortDrv, ok := drv.(ResourceAbortDriver)
+	if !ok || abortDrv == nil {
+		return errors.New("session-scoped resource interruption unavailable for this provider")
+	}
+	turnID, _ := s.activeOrRequestInterrupt(sessionID)
 	if threadID == "" || (r.Event.TurnID != "" && turnID != "" && r.Event.TurnID != turnID) {
 		return errors.New("resource event does not identify the active thread and turn")
 	}
-	proc, _, live := s.currentProc()
-	if !live {
-		if turnID != "" || starting {
-			return errors.New("active Codex turn has no live connection")
-		}
-		return nil
-	}
-	if turnID != "" {
-		s.markAncestorTurnInterrupted(threadID, turnID)
-		if _, err := proc.Client.Turn.Interrupt(ctx, protocol.TurnInterruptParams{ThreadID: threadID, TurnID: turnID}); err != nil {
-			return err
-		}
-	}
-	if err := s.waitForResourceTurnStop(ctx, sessionID); err != nil {
-		return err
-	}
-	if !s.isThreadLoaded(threadID) {
-		return nil
-	}
-	return proc.Client.Thread.CleanBackgroundTerminals(ctx, protocol.ThreadBackgroundTerminalsCleanParams{ThreadID: threadID})
+	return abortDrv.AbortSessionResources(ctx, sessionID, threadID, turnID)
 }
 
 func (s *Service) interruptAntigravityResourceSession(ctx context.Context, sessionID, threadID, exceededTurnID string) error {
@@ -518,14 +502,20 @@ func (s *Service) launchResourceDiagnostic(ctx context.Context, sess Session, pr
 	s.beginTurnTracking(sess.ID, prompt, profile, true, r.ID)
 	switch r.Engine {
 	case EngineCodex:
+		drv, ok := s.DriverForEngine(EngineCodex)
+		if !ok || drv == nil {
+			return sess, "", ErrUnsupportedCapability
+		}
 		plan := TurnPlan{IsSchedulerTurn: true, RuntimeModeOverride: RuntimeModeReadOnly}
-		return s.startCodexTurn(ctx, codexTurnStartInput{
+		return s.startProviderDriverTurn(ctx, providerDriverTurnInput{
+			drv:                 drv,
 			sess:                sess,
 			proj:                proj,
 			cwd:                 s.resolveSessionCwd(sess, proj),
 			prompt:              prompt,
 			opts:                opts,
 			plan:                plan,
+			decision:            TransitionDecision{Kind: TransitionReuse, ResumeNativeThreadID: r.ThreadID},
 			effProfile:          profile,
 			effRuntime:          RuntimeModeReadOnly,
 			isScheduledOverride: true,
@@ -582,7 +572,7 @@ func resourceDiagnosticApproved(id, answer string) bool {
 
 func resourceDiagnosticAnswer(items []TurnItem) string {
 	for _, item := range slices.Backward(items) {
-		if item.Kind == "assistant" && (item.Phase == "" || item.Phase == string(protocol.MessagePhaseFinalAnswer)) {
+		if item.Kind == "assistant" && (item.Phase == "" || item.Phase == "final_answer") {
 			return item.Text
 		}
 	}
@@ -595,7 +585,7 @@ func (s *Service) liveResourceDiagnosticAnswer(sessionID, turnID string) string 
 	if state := s.streams.streamBySession[sessionID]; state != nil {
 		for _, key := range slices.Backward(state.liveOrder) {
 			item := state.liveItems[key]
-			if item != nil && item.turnID == turnID && item.item.Kind == "assistant" && item.item.Status == "completed" && item.item.Phase == string(protocol.MessagePhaseFinalAnswer) {
+			if item != nil && item.turnID == turnID && item.item.Kind == "assistant" && item.item.Status == "completed" && item.item.Phase == "final_answer" {
 				return item.item.Text
 			}
 		}

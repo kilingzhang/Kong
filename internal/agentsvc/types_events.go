@@ -9,13 +9,23 @@ import (
 // Canonical TurnItem kind and source identifiers emitted across streaming and hydration.
 const (
 	TurnItemKindNotification   = "notification"
+	TurnItemKindAnsweredInput  = "answered_input"
 	TurnItemSourceSubagentWake = "subagent_wake"
 )
+
+// AnsweredInputTurnItemID returns the canonical TurnItem.ID for an answered PendingRequestUserInput card.
+func AnsweredInputTurnItemID(requestID string) string {
+	id := strings.TrimSpace(requestID)
+	if id == "" {
+		return ""
+	}
+	return "answered-input:" + id
+}
 
 // TurnItem is one rendered message, thought, tool step, notification, or scheduler_event card inside a hydrated turn.
 type TurnItem struct {
 	ID                  string                      `json:"id"`
-	Kind                string                      `json:"kind"` // "user", "notification", "thought", "commentary", "assistant", "command", "file_change", "mcp_tool", "web_search", "plan", "image_view", "collab", "subagent", "compaction", "scheduler_event"
+	Kind                string                      `json:"kind"` // "user", "notification", "answered_input", "thought", "commentary", "assistant", "command", "file_change", "mcp_tool", "web_search", "plan", "image_view", "collab", "subagent", "compaction", "scheduler_event"
 	Phase               string                      `json:"phase,omitempty"`
 	Source              string                      `json:"source,omitempty"`
 	ProcessID           string                      `json:"process_id,omitempty"`
@@ -44,6 +54,7 @@ type TurnItem struct {
 	SchedulerEvent      *SchedulerEventMeta         `json:"scheduler_event,omitempty"`
 	ArtifactCard        *ArtifactCardMeta           `json:"artifact_card,omitempty"`
 	ExtensionEvent      *ExtensionEventMeta         `json:"extension_event,omitempty"`
+	AnsweredInput       *AnsweredInputRecord        `json:"answered_input,omitempty"`
 	ExtensionOverlays   map[string]*TurnItemOverlay `json:"extension_overlays,omitempty"`
 	ApprovalOutcome     string                      `json:"approvalOutcome,omitempty"`
 	HandlerAttribution  string                      `json:"handlerAttribution,omitempty"`
@@ -270,20 +281,20 @@ type SessionEvent struct {
 	RawEvent                json.RawMessage     `json:"rawEvent,omitempty"`
 }
 
-// CodexBinaryMode values select how Kong resolves external CLI binaries.
+// BinaryMode values select how Kong resolves external CLI binaries.
 const (
 	BinaryModeAuto    = "auto"
 	BinaryModeManaged = "managed"
 	BinaryModeCustom  = "custom"
 )
 
-// CodexBinaryChannel selects the release stream used when checking for updates.
+// BinaryChannel selects the release stream used when checking for updates.
 const (
 	BinaryChannelStable = "stable"
 	BinaryChannelBeta   = "beta"
 )
 
-// CodexBinaryPhase values describe the active lifecycle state of CLI binary operations.
+// BinaryPhase values describe the active lifecycle state of CLI binary operations.
 const (
 	BinaryPhaseIdle        = "idle"
 	BinaryPhaseChecking    = "checking"
@@ -297,7 +308,7 @@ const (
 	BinaryPhaseCancelled   = "cancelled"
 )
 
-// CodexBinarySource values identify who installed or provides the active CLI binary.
+// BinarySource values identify who installed or provides the active CLI binary.
 const (
 	BinarySourceManaged  = "managed"
 	BinarySourceHomebrew = "homebrew"
@@ -321,8 +332,8 @@ const (
 	MaxBinaryCheckIntervalHours     = 24
 )
 
-// CodexBinaryConfig persists user-configured CLI binary selection and update preferences.
-type CodexBinaryConfig struct {
+// ProviderBinaryConfig persists user-configured CLI binary selection and update preferences.
+type ProviderBinaryConfig struct {
 	Mode               string  `json:"mode"` // "auto", "managed", "custom"
 	CustomBinaryPath   string  `json:"custom_binary_path,omitempty"`
 	Channel            string  `json:"channel"` // "stable", "beta"
@@ -331,8 +342,8 @@ type CodexBinaryConfig struct {
 	CheckIntervalHours float64 `json:"check_interval_hours,omitempty"` // 1..24, default 1
 }
 
-// CodexReleaseAsset describes a downloadable Codex package release archive for a host target.
-type CodexReleaseAsset struct {
+// ProviderReleaseAsset describes a downloadable Codex package release archive for a host target.
+type ProviderReleaseAsset struct {
 	Version      string `json:"version"`
 	Target       string `json:"target"`
 	URL          string `json:"url"`
@@ -352,8 +363,8 @@ type AntigravityReleaseAsset struct {
 	ExecutableName string `json:"executable_name,omitempty"` // "antigravity" or "agy.exe"
 }
 
-// CodexInstallOptions configures an on-demand managed Codex CLI installation.
-type CodexInstallOptions struct {
+// ProviderInstallOptions configures an on-demand managed Codex CLI installation.
+type ProviderInstallOptions struct {
 	Version   string `json:"version,omitempty"`
 	Reinstall bool   `json:"reinstall,omitempty"`
 }
@@ -364,12 +375,12 @@ const (
 	ExternalCLIAuthUnauthenticated = "unauthenticated"
 )
 
-// CodexBinaryState reports resolved binary metadata, compatibility, updates, and operation progress.
+// ProviderBinaryState reports resolved binary metadata, compatibility, updates, and operation progress.
 //
 //archlint:allow ARCH-STATE flat JSON-RPC binary status wire payload
-type CodexBinaryState struct {
+type ProviderBinaryState struct {
 	Driver                string            `json:"driver"` // "codex"
-	Config                CodexBinaryConfig `json:"config"`
+	Config                ProviderBinaryConfig `json:"config"`
 	Installed             bool              `json:"installed"`
 	ExecutablePath        string            `json:"executable_path,omitempty"`
 	RealExecutablePath    string            `json:"real_executable_path,omitempty"`

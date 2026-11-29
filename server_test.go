@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/skip2/go-qrcode"
 	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"kong/internal/testpreview"
 )
 
@@ -23,7 +24,7 @@ func TestTrayMenuReflectsServerConnectionState(t *testing.T) {
 	}
 
 	a.server.connected = true
-	a.server.status = kongd.ServerStatus{Running: true, PID: 4242, InstanceID: "abcdef123456"}
+	a.server.status = kongrpc.ServerStatus{Running: true, PID: 4242, InstanceID: "abcdef123456"}
 	m = a.trayMenu()
 	if item := m.ItemByID("tray-server-stop"); item == nil || item.Click == nil {
 		t.Fatal("missing tray-server-stop item when connected")
@@ -39,7 +40,7 @@ func TestSettingsServerCardAndSidebarStatus(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.server.connected = true
 	a.server.connLife.adopted = true
-	a.server.status = kongd.ServerStatus{
+	a.server.status = kongrpc.ServerStatus{
 		Running:     true,
 		PID:         9876,
 		InstanceID:  "inst-1234567890",
@@ -64,7 +65,7 @@ func TestSettingsServerCardAndSidebarStatus(t *testing.T) {
 }
 
 func TestAppPingSyncsWithInProcessServer(t *testing.T) {
-	cfg, err := kongd.ResolveConfig(kongd.Config{StateDir: t.TempDir()})
+	cfg, err := kongrpc.ResolveConfig(kongrpc.Config{StateDir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,13 +80,13 @@ func TestAppPingSyncsWithInProcessServer(t *testing.T) {
 
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		if st, err := kongd.ProbeStatus(ctx, cfg.SocketPath); err == nil && st.Running {
+		if st, err := kongrpc.ProbeStatus(ctx, cfg.SocketPath); err == nil && st.Running {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
 
-	c1, boot1, err := kongd.Connect(ctx, kongd.ClientOptions{
+	c1, boot1, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
 		Config:      cfg,
 		ClientLabel: "app-1",
 		AutoStart:   false,
@@ -101,7 +102,7 @@ func TestAppPingSyncsWithInProcessServer(t *testing.T) {
 
 	a.disconnectServerClient()
 
-	c2, boot2, err := kongd.Connect(ctx, kongd.ClientOptions{
+	c2, boot2, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
 		Config:      cfg,
 		ClientLabel: "app-2",
 		AutoStart:   false,
@@ -121,22 +122,22 @@ func TestAppPingSyncsWithInProcessServer(t *testing.T) {
 func TestServerCommandsRequirePermissionAndAllowlistedAction(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	a := newApp()
-	if err := a.executeServerCommand(kongd.ClientCommand{Action: "sidebar.toggle"}); err == nil {
+	if err := a.executeServerCommand(kongrpc.ClientCommand{Action: "sidebar.toggle"}); err == nil {
 		t.Fatal("command accepted without permission")
 	}
 	a.prefs.Server.RemoteControl = true
-	for _, cmd := range []kongd.ClientCommand{{Action: "shell.exec"}, {Action: "sidebar.toggle", Argument: "unexpected"}, {Action: "workspace.navigate", Argument: "invalid"}} {
+	for _, cmd := range []kongrpc.ClientCommand{{Action: "shell.exec"}, {Action: "sidebar.toggle", Argument: "unexpected"}, {Action: "workspace.navigate", Argument: "invalid"}} {
 		if err := a.executeServerCommand(cmd); err == nil {
 			t.Fatalf("unsupported command accepted: %+v", cmd)
 		}
 	}
-	if err := a.executeServerCommand(kongd.ClientCommand{Action: "workspace.navigate", Argument: sectionAppearance}); err != nil {
+	if err := a.executeServerCommand(kongrpc.ClientCommand{Action: "workspace.navigate", Argument: sectionAppearance}); err != nil {
 		t.Fatal(err)
 	}
 	if a.section != sectionAppearance {
 		t.Fatal("navigation was not applied")
 	}
-	if err := a.executeServerCommand(kongd.ClientCommand{Action: "sidebar.toggle"}); err != nil {
+	if err := a.executeServerCommand(kongrpc.ClientCommand{Action: "sidebar.toggle"}); err != nil {
 		t.Fatal(err)
 	}
 	if !a.collapsed {
@@ -146,7 +147,7 @@ func TestServerCommandsRequirePermissionAndAllowlistedAction(t *testing.T) {
 
 func TestServerStatusRefreshPreservesUnsubmittedText(t *testing.T) {
 	a := newApp()
-	st := kongd.ServerStatus{Settings: kongd.ServerSettings{Hostname: "saved", ControlURL: "https://controlplane.tailscale.com"}}
+	st := kongrpc.ServerStatus{Settings: kongrpc.ServerSettings{Hostname: "saved", ControlURL: "https://controlplane.tailscale.com"}}
 	a.acceptServerStatus(st)
 	a.server.prefsSync.draft.Hostname = "editing"
 	a.acceptServerStatus(st)
@@ -168,7 +169,7 @@ func TestServerTaggedNodeDisablesAccountRestriction(t *testing.T) {
 	a.server.prefsSync.draft.TailscaleMode = "tsnet"
 	a.server.status.Settings.TailscaleEnabled = true
 	a.server.status.Settings.TailscaleMode = "tsnet"
-	a.server.status.Network = kongd.NetworkStatus{SignedIn: true, LoginName: "test@example.com", Tags: []string{"tag:server"}}
+	a.server.status.Network = kongrpc.NetworkStatus{SignedIn: true, LoginName: "test@example.com", Tags: []string{"tag:server"}}
 	tt := testpreview.NewTester(t, func(c *ui.Context) {
 		ui.Column(c).Fill().Children(func() { a.devicesSettings(c, uiColors(false), ui.Hex("#eae6ef")) })
 	}, 680, 1500)
@@ -187,11 +188,11 @@ func TestServerSmallMTUWarningNamesInterfacesAndRecommendedMTU(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.server.connected = true
-	a.server.status.Network = kongd.NetworkStatus{
+	a.server.status.Network = kongrpc.NetworkStatus{
 		SmallMTUWarning:     true,
 		SmallMTURequired:    1360,
 		SmallMTURecommended: 1200,
-		SmallMTUInterfaces:  []kongd.SmallMTUInterface{{Name: "eth0", MTU: 1280}},
+		SmallMTUInterfaces:  []kongrpc.SmallMTUInterface{{Name: "eth0", MTU: 1280}},
 	}
 	render := func() *testpreview.Tester {
 		return testpreview.NewTester(t, func(c *ui.Context) {
@@ -300,7 +301,7 @@ func TestServerTextFieldsCommitOnFocusLossAndKeepDirtyDraft(t *testing.T) {
 			a.prefs.Interface.Language = "en"
 			a.server.connected = true
 			a.settings.navigateSubpage("network_advanced")
-			st := kongd.ServerStatus{Settings: kongd.ServerSettings{TailscaleEnabled: true, TailscaleMode: "tsnet", Hostname: "saved-host", ControlURL: "https://controlplane.tailscale.com"}}
+			st := kongrpc.ServerStatus{Settings: kongrpc.ServerSettings{TailscaleEnabled: true, TailscaleMode: "tsnet", Hostname: "saved-host", ControlURL: "https://controlplane.tailscale.com"}}
 			a.acceptServerStatus(st)
 			tt := testpreview.NewTester(t, func(c *ui.Context) {
 				ui.Column(c).Fill().Children(func() { a.devicesSettings(c, uiColors(false), ui.Hex("#eae6ef")) })
@@ -332,7 +333,7 @@ func TestServerFieldUnmountCommitsAndUnchangedBlurDoesNotSubmit(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.server.connected = true
 	a.settings.navigateSubpage("network_advanced")
-	st := kongd.ServerStatus{Settings: kongd.ServerSettings{TailscaleEnabled: true, TailscaleMode: "tsnet", Hostname: "saved-host", ControlURL: "https://controlplane.tailscale.com"}}
+	st := kongrpc.ServerStatus{Settings: kongrpc.ServerSettings{TailscaleEnabled: true, TailscaleMode: "tsnet", Hostname: "saved-host", ControlURL: "https://controlplane.tailscale.com"}}
 	a.acceptServerStatus(st)
 	shown := true
 	tt := testpreview.NewTester(t, func(c *ui.Context) {
@@ -359,7 +360,7 @@ func TestServerFieldUnmountCommitsAndUnchangedBlurDoesNotSubmit(t *testing.T) {
 
 func TestServerRepeatedCommitMatchesInFlightSnapshot(t *testing.T) {
 	a := newApp()
-	a.server.prefsSync.draft = kongd.ServerSettings{Hostname: "in-flight"}
+	a.server.prefsSync.draft = kongrpc.ServerSettings{Hostname: "in-flight"}
 	snapshot := a.server.prefsSync.draft
 	a.server.prefsSync.settingsInFlight = &snapshot
 	a.applyServerSettings()
@@ -395,7 +396,7 @@ func TestServerHostnameCommitsWhenWindowLosesFocus(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.server.connected = true
 	a.settings.navigateSubpage("network_advanced")
-	a.acceptServerStatus(kongd.ServerStatus{Settings: kongd.ServerSettings{TailscaleEnabled: true, TailscaleMode: "tsnet", Hostname: "saved-host", ControlURL: "https://controlplane.tailscale.com"}})
+	a.acceptServerStatus(kongrpc.ServerStatus{Settings: kongrpc.ServerSettings{TailscaleEnabled: true, TailscaleMode: "tsnet", Hostname: "saved-host", ControlURL: "https://controlplane.tailscale.com"}})
 	tt := testpreview.NewTester(t, func(c *ui.Context) {
 		ui.Column(c).Fill().Children(func() { a.devicesSettings(c, uiColors(false), ui.Hex("#eae6ef")) })
 	}, 680, 1500)
@@ -416,7 +417,7 @@ func TestServerFieldWidthsAdaptToSettingsWindow(t *testing.T) {
 			a.server.connected = true
 			a.settings.navigate(settingsCategoryIndex("devices"))
 			a.settings.navigateSubpage("network_advanced")
-			a.acceptServerStatus(kongd.ServerStatus{Running: true, Version: kongd.Version, APIRevision: kongd.APIRevision, Settings: kongd.ServerSettings{TailscaleEnabled: true, TailscaleMode: "tsnet", Hostname: "kong-test", ControlURL: "https://controlplane.tailscale.com"}})
+			a.acceptServerStatus(kongrpc.ServerStatus{Running: true, Version: kongrpc.Version, APIRevision: kongrpc.APIRevision, Settings: kongrpc.ServerSettings{TailscaleEnabled: true, TailscaleMode: "tsnet", Hostname: "kong-test", ControlURL: "https://controlplane.tailscale.com"}})
 			tt := testpreview.NewTester(t, a.settingsView, width, 2000)
 			field, ok := tt.AccessByRole(ui.RoleTextField, "Preferred Hostname")
 			if !ok {
@@ -434,7 +435,7 @@ func TestServerVersionPopoverCompactGeometryAndDismissal(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.server.connected = true
-	a.acceptServerStatus(kongd.ServerStatus{Running: true, Version: "0.0.9-fixture", APIRevision: 2})
+	a.acceptServerStatus(kongrpc.ServerStatus{Running: true, Version: "0.0.9-fixture", APIRevision: 2})
 	a.settings.navigate(settingsCategoryIndex("devices"))
 	tt := testpreview.NewTester(t, a.settingsView, 893, 572)
 	if err := tt.Click("Server Information"); err != nil {
@@ -482,7 +483,7 @@ func TestServerVersionPopoverCompactGeometryAndDismissal(t *testing.T) {
 		}
 		lastY = row.Bounds.Y
 	}
-	if !tt.HasText("0.0.9-fixture") || !tt.HasText(kongd.Version) || !tt.HasText("2") {
+	if !tt.HasText("0.0.9-fixture") || !tt.HasText(kongrpc.Version) || !tt.HasText("2") {
 		t.Fatal("actual server version values missing")
 	}
 	if tt.HasText("Kong Server keeps running when you close Kong.") {
@@ -511,7 +512,7 @@ func TestStoppedServerRejectsLateRunningStatus(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.server.connLife.stopRequested = true
 	a.server.connected = false
-	a.acceptServerStatus(kongd.ServerStatus{Running: true, PID: 1234, ClientCount: 1})
+	a.acceptServerStatus(kongrpc.ServerStatus{Running: true, PID: 1234, ClientCount: 1})
 	a.settings.navigate(settingsCategoryIndex("devices"))
 	tt := testpreview.NewTester(t, a.settingsView, 893, 572)
 	if a.server.status.Running || !tt.HasText("Stopped") || !tt.HasText("Start Server") || tt.HasText("Disconnected") {
@@ -589,9 +590,9 @@ func TestTailscaleSignInSheetAndEnrollmentStates(t *testing.T) {
 
 	// Server running, signed out on default Tailscale control plane.
 	a.server.connected = true
-	a.acceptServerStatus(kongd.ServerStatus{
+	a.acceptServerStatus(kongrpc.ServerStatus{
 		Running: true,
-		Settings: kongd.ServerSettings{
+		Settings: kongrpc.ServerSettings{
 			TailscaleEnabled: true,
 			TailscaleMode:    "tsnet",
 			Hostname:         "office-mac",
@@ -715,9 +716,9 @@ func TestTailscaleSignInSheetAndEnrollmentStates(t *testing.T) {
 
 	// Verify signed-in untagged state: single ACL switch updates both RestrictAccount and AllowTailnetMembers,
 	// and Serve=false renders "Not serving over Tailscale."
-	a.acceptServerStatus(kongd.ServerStatus{
+	a.acceptServerStatus(kongrpc.ServerStatus{
 		Running: true,
-		Settings: kongd.ServerSettings{
+		Settings: kongrpc.ServerSettings{
 			TailscaleEnabled:    true,
 			TailscaleMode:       "tsnet",
 			Hostname:            "office-mac",
@@ -726,7 +727,7 @@ func TestTailscaleSignInSheetAndEnrollmentStates(t *testing.T) {
 			AllowTailnetMembers: false,
 			ControlURL:          "https://hs.example.net",
 		},
-		Network: kongd.NetworkStatus{
+		Network: kongrpc.NetworkStatus{
 			SignedIn:  true,
 			LoginName: "alice@example.com",
 			DNSName:   "office-mac-1.ts.example.net",
@@ -797,7 +798,7 @@ func TestServerPairingPopoverCentersCopyAndQR(t *testing.T) {
 		t.Fatal(err)
 	}
 	expiresAt := time.Now().Add(5 * time.Minute)
-	a.server.pairModal.pairing = kongd.PairingInfo{Code: "kong://pair?b=test", PIN: "123456", ExpiresAt: expiresAt}
+	a.server.pairModal.pairing = kongrpc.PairingInfo{Code: "kong://pair?b=test", PIN: "123456", ExpiresAt: expiresAt}
 	a.server.pairModal.qr = ui.NewBitmap(code.Image(448))
 	a.server.pairModal.pairOpen = true
 

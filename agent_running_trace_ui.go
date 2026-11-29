@@ -203,7 +203,7 @@ func (a *app) renderAgentMinimalRunningTrace(c *ui.Context, args agentMinimalTra
 	var allWorkItems []*agentRenderItem
 	seenNonScheduler := false
 	for i, g := range groups {
-		if g.kind == agentTimelineSchedulerEvent {
+		if g.kind == agentTimelineSchedulerEvent || g.kind == agentTimelineAnsweredInput {
 			if !seenNonScheduler {
 				leadingSchedulerEvents = append(leadingSchedulerEvents, g)
 			} else {
@@ -228,6 +228,11 @@ func (a *app) renderAgentMinimalRunningTrace(c *ui.Context, args agentMinimalTra
 			}
 			continue
 		}
+		if g.kind == agentTimelineTools && len(g.items) == 1 && g.items[0] != nil && g.items[0].Kind == "plan" {
+			seenNonScheduler = true
+			inlineTextGroups = append(inlineTextGroups, g)
+			continue
+		}
 		seenNonScheduler = true
 		allWorkItems = append(allWorkItems, g.items...)
 	}
@@ -240,7 +245,7 @@ func (a *app) renderAgentMinimalRunningTrace(c *ui.Context, args agentMinimalTra
 	var activeTool *agentRenderItem
 	for i := len(allWorkItems) - 1; i >= 0; i-- {
 		it := allWorkItems[i]
-		if it != nil && it.Kind != "thought" && (!it.Completed || it.Status == "running") && !agentItemBackgroundRunning(it) {
+		if it != nil && it.Kind != "thought" && !(it.Kind == "plan" && it.Source != "proposed") && (!it.Completed || it.Status == "running") && !agentItemBackgroundRunning(it) {
 			activeTool = it
 			break
 		}
@@ -278,8 +283,11 @@ func (a *app) renderAgentMinimalRunningTrace(c *ui.Context, args agentMinimalTra
 		if elapsedMs > sv.disclosures.traceLiveElapsedMs[traceKey] {
 			sv.disclosures.traceLiveElapsedMs[traceKey] = elapsedMs
 		}
-		if seg.turnID != "" && seg.turnID != traceKey && elapsedMs > sv.disclosures.traceLiveElapsedMs[seg.turnID] {
-			sv.disclosures.traceLiveElapsedMs[seg.turnID] = elapsedMs
+		if seg.turnID != "" {
+			turnKey := "turn:" + seg.turnID
+			if elapsedMs > sv.disclosures.traceLiveElapsedMs[turnKey] {
+				sv.disclosures.traceLiveElapsedMs[turnKey] = elapsedMs
+			}
 		}
 	}
 
@@ -400,6 +408,7 @@ func (a *app) renderAgentMinimalWorkGroup(
 	ephShimmer := true
 	showLiveTimer := false
 	showPostWorkWorking := false
+	showingLiveThought := false
 	switch {
 	case activeTool != nil:
 		if current := agentToolStepLabel(tx, projectRoot, activeTool); strings.TrimSpace(current) != "" {
@@ -409,10 +418,20 @@ func (a *app) renderAgentMinimalWorkGroup(
 	case len(liveThoughtItems) > 0:
 		activeID := agentItemKey(liveThoughtItems[len(liveThoughtItems)-1])
 		thinkRawMs := agentLiveThinkingRawElapsedMs(c, ephGs, activeID, liveThoughtItems)
-		if thinkRawMs < 1000 {
-			ephLabel = tx.AgentThinkingBare()
+		if thinkRawMs < 1000 && workStats.toolCount > 0 {
+			if thinkRawMs > 0 && !c.WindowHidden() {
+				c.After(time.Duration(1000-thinkRawMs) * time.Millisecond)
+			}
+			ephLabel = agentToolGroupSummary(tx, projectRoot, allWorkItems)
+			ephShimmer = !ephExpanded
+			showPostWorkWorking = ephExpanded
 		} else {
-			ephLabel = tx.AgentThinkingFor(formatAgentWorkDuration(thinkRawMs))
+			showingLiveThought = true
+			if thinkRawMs < 1000 {
+				ephLabel = tx.AgentThinkingBare()
+			} else {
+				ephLabel = tx.AgentThinkingFor(formatAgentWorkDuration(thinkRawMs))
+			}
 		}
 	case workStats.toolCount > 0:
 		ephLabel = agentToolGroupSummary(tx, projectRoot, allWorkItems)
@@ -459,7 +478,7 @@ func (a *app) renderAgentMinimalWorkGroup(
 					ui.Text(c, formatAgentWorkDuration(elapsedMs)).FontSize(traceFont).
 						TextColor(metaCol).FontFeatures("tnum").SingleLine().Shrink(0).Padding(0, 0, 0, 3)
 				}
-				if !ephExpanded && workStats.hasFailed {
+				if !ephExpanded && workStats.hasFailed && !showingLiveThought {
 					failBadge := tx.AgentToolFailed()
 					if workStats.failedCount == 1 && workStats.failedExitCode != nil {
 						failBadge = tx.AgentToolExitCode(strconv.Itoa(int(*workStats.failedExitCode)))
@@ -538,7 +557,7 @@ func inspectAgentWorkGroup(items []*agentRenderItem) agentWorkGroupStats {
 		}
 		st.toolCount++
 		st.lastTool = it
-		if !it.Completed || it.Status == "running" {
+		if !(it.Kind == "plan" && it.Source != "proposed") && (!it.Completed || it.Status == "running") {
 			st.activeTool = it
 		}
 		if it.Status == "failed" || (it.ExitCode != nil && *it.ExitCode != 0) {

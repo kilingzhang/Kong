@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"kong/internal/kongrpc"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,7 +17,7 @@ import (
 	"time"
 )
 
-func (m *ExtensionManager) stopExtensionProcessesMode(ctx context.Context, id string, mf *ExtensionManifest, force bool) (int, error) {
+func (m *ExtensionManager) stopExtensionProcessesMode(ctx context.Context, id string, mf *kongrpc.ExtensionManifest, force bool) (int, error) {
 	nodeBin, _, _ := m.ProbeNodeRuntime(ctx)
 	curBundle := m.currentBundleDir(id)
 	var gracefulErr error
@@ -30,7 +31,7 @@ func (m *ExtensionManager) stopExtensionProcessesMode(ctx context.Context, id st
 		if fileExists(stopBin) {
 			sCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 			cmd := exec.CommandContext(sCtx, stopBin, mf.Service.StopCommand[1:]...)
-			hideCmdWindow(cmd)
+			kongrpc.HideCmdWindow(cmd)
 			cmd.Env = m.isolatedExtensionEnv(id, curBundle, nodeBin, "", "", "timeline_card_only")
 			stopErr := cmd.Run()
 			cancel()
@@ -89,7 +90,7 @@ func (m *ExtensionManager) stopExtensionProcessesMode(ctx context.Context, id st
 	for pid := range pidSet {
 		if isPIDAlive(pid) {
 			livePIDs = append(livePIDs, pid)
-			signalExtProcessGroup(pid)
+			kongrpc.SignalExtProcessGroup(pid)
 		}
 	}
 	if len(livePIDs) > 0 {
@@ -110,7 +111,7 @@ func (m *ExtensionManager) stopExtensionProcessesMode(ctx context.Context, id st
 		killedAny := false
 		for _, pid := range livePIDs {
 			if isPIDAlive(pid) {
-				killExtProcessGroup(pid)
+				kongrpc.KillExtProcessGroup(pid)
 				killedAny = true
 			}
 		}
@@ -168,7 +169,7 @@ func isPIDAlive(pid int) bool {
 	if pid <= 1 {
 		return false
 	}
-	return processAlive(pid)
+	return kongrpc.ProcessAlive(pid)
 }
 
 func (m *ExtensionManager) isolatedExtensionEnv(id, bundleDir, nodeBin, sessionID, projectRoot, openMode string) []string {
@@ -220,18 +221,18 @@ func (m *ExtensionManager) isolatedExtensionEnv(id, bundleDir, nodeBin, sessionI
 }
 
 // Doctor runs self-diagnostics across one or all installed extensions.
-func (m *ExtensionManager) Doctor(ctx context.Context, targetID string) PluginDoctorOutput {
+func (m *ExtensionManager) Doctor(ctx context.Context, targetID string) kongrpc.PluginDoctorOutput {
 	nodeBin, nodeVer, nodeOK := m.ProbeNodeRuntime(ctx)
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
-	var checks []PluginDoctorCheck
+	var checks []kongrpc.PluginDoctorCheck
 	healthy := true
 	add := func(pid, name string, ok bool, detail string) {
 		if !ok {
 			healthy = false
 		}
-		checks = append(checks, PluginDoctorCheck{PluginID: pid, Name: name, OK: ok, Detail: detail})
+		checks = append(checks, kongrpc.PluginDoctorCheck{PluginID: pid, Name: name, OK: ok, Detail: detail})
 	}
 
 	for id, rec := range m.index.Items {
@@ -272,11 +273,11 @@ func (m *ExtensionManager) Doctor(ctx context.Context, targetID string) PluginDo
 			}
 		}
 	}
-	return PluginDoctorOutput{Healthy: healthy, Checks: checks}
+	return kongrpc.PluginDoctorOutput{Healthy: healthy, Checks: checks}
 }
 
 // Logs reads bounded recent extension log output.
-func (m *ExtensionManager) Logs(id string, maxBytes int) (PluginLogsOutput, error) {
+func (m *ExtensionManager) Logs(id string, maxBytes int) (kongrpc.PluginLogsOutput, error) {
 	id = strings.TrimSpace(id)
 	if maxBytes <= 0 || maxBytes > 256<<10 {
 		maxBytes = 64 << 10
@@ -284,15 +285,15 @@ func (m *ExtensionManager) Logs(id string, maxBytes int) (PluginLogsOutput, erro
 	logPath := m.extensionLogPath(id)
 	raw, err := os.ReadFile(logPath)
 	if errors.Is(err, os.ErrNotExist) {
-		return PluginLogsOutput{ID: id, Content: ""}, nil
+		return kongrpc.PluginLogsOutput{ID: id, Content: ""}, nil
 	}
 	if err != nil {
-		return PluginLogsOutput{}, err
+		return kongrpc.PluginLogsOutput{}, err
 	}
 	if len(raw) > maxBytes {
 		raw = raw[len(raw)-maxBytes:]
 	}
-	return PluginLogsOutput{ID: id, Content: string(raw)}, nil
+	return kongrpc.PluginLogsOutput{ID: id, Content: string(raw)}, nil
 }
 
 func (m *ExtensionManager) extensionLogPath(id string) string {
@@ -302,7 +303,7 @@ func (m *ExtensionManager) extensionLogPath(id string) string {
 func (m *ExtensionManager) appendExtensionLog(id, line string) {
 	logPath := m.extensionLogPath(id)
 	_ = os.MkdirAll(filepath.Dir(logPath), 0700)
-	rotateServerLogWithLimits(logPath, maxExtLogFileBytes, maxExtLogFiles, maxExtLogFileBytes*maxExtLogFiles)
+	kongrpc.RotateServerLogWithLimits(logPath, maxExtLogFileBytes, maxExtLogFiles, maxExtLogFileBytes*maxExtLogFiles)
 	f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
 	if err != nil {
 		return
@@ -312,9 +313,9 @@ func (m *ExtensionManager) appendExtensionLog(id, line string) {
 }
 
 // IssueViewTicket mints a plugin-scoped view ticket (never sharing kongd's main control cookie).
-func (m *ExtensionManager) IssueViewTicket(in PluginIssueViewTicketInput, p Principal) (PluginIssueViewTicketOutput, error) {
+func (m *ExtensionManager) IssueViewTicket(in kongrpc.PluginIssueViewTicketInput, p kongrpc.Principal) (kongrpc.PluginIssueViewTicketOutput, error) {
 	if in.SidebarActionID != "" {
-		return PluginIssueViewTicketOutput{}, errors.New("sidebar actions require a registered action ticket")
+		return kongrpc.PluginIssueViewTicketOutput{}, errors.New("sidebar actions require a registered action ticket")
 	}
 	id := strings.TrimSpace(in.PluginID)
 	release := m.acquirePluginUseRLock(id)
@@ -323,13 +324,13 @@ func (m *ExtensionManager) IssueViewTicket(in PluginIssueViewTicketInput, p Prin
 	defer m.mu.RUnlock()
 	rec, ok := m.index.Items[id]
 	if !ok || !rec.Enabled {
-		return PluginIssueViewTicketOutput{}, fmt.Errorf("extension %q is not active", id)
+		return kongrpc.PluginIssueViewTicketOutput{}, fmt.Errorf("extension %q is not active", id)
 	}
 	return m.issueViewTicket(id, in, p), nil
 }
 
 // issueViewTicket requires m.mu to be held while the active extension is checked and the ticket is stored.
-func (m *ExtensionManager) issueViewTicket(id string, in PluginIssueViewTicketInput, p Principal) PluginIssueViewTicketOutput {
+func (m *ExtensionManager) issueViewTicket(id string, in kongrpc.PluginIssueViewTicketInput, p kongrpc.Principal) kongrpc.PluginIssueViewTicketOutput {
 	tok := randomHex(24)
 	exp := time.Now().Add(extViewTicketTTL)
 	projectRoot := strings.TrimSpace(in.ProjectRoot)
@@ -357,7 +358,7 @@ func (m *ExtensionManager) issueViewTicket(id string, in PluginIssueViewTicketIn
 	if strings.EqualFold(in.RouteKind, "board") || strings.EqualFold(in.RouteKind, "artboard") {
 		target = boardPrefix + sub
 	}
-	return PluginIssueViewTicketOutput{
+	return kongrpc.PluginIssueViewTicketOutput{
 		PluginID:    id,
 		ProjectRoot: projectRoot,
 		Ticket:      tok,

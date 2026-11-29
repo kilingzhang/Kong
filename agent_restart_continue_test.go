@@ -6,19 +6,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
 	"kong/internal/testpreview"
 )
 
 func TestAgentAutoContinueRestartedSessionsSendsLocalizedContinueOnce(t *testing.T) {
-	starts := make(chan protocol.Request, 4)
-	_, a, _, _, sess, _ := newM2AppHarness(t, func(_ *agentTestHarness, _ *testMockTransport, req protocol.Request) (protocol.Response, bool, error) {
+	starts := make(chan agentsvc.MockJSONRPCRequest, 4)
+	_, a, _, _, sess, _ := newM2AppHarness(t, func(_ *agentTestHarness, _ *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
 		if req.Method == "turn/start" {
 			starts <- req
 		}
-		return protocol.Response{}, false, nil
+		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
 	drainInitialAgentTurn(t, starts)
 
@@ -40,7 +39,7 @@ func TestAgentAutoContinueRestartedSessionsSendsLocalizedContinueOnce(t *testing
 	}
 	a.agentAutoContinueRestartedSessions(localServerID)
 
-	var req protocol.Request
+	var req agentsvc.MockJSONRPCRequest
 	select {
 	case req = <-starts:
 	case <-time.After(2 * time.Second):
@@ -61,12 +60,12 @@ func TestAgentAutoContinueRestartedSessionsSendsLocalizedContinueOnce(t *testing
 }
 
 func TestAgentAutoContinueRestartedSessionsHonorsSetting(t *testing.T) {
-	starts := make(chan protocol.Request, 2)
-	_, a, _, _, sess, _ := newM2AppHarness(t, func(_ *agentTestHarness, _ *testMockTransport, req protocol.Request) (protocol.Response, bool, error) {
+	starts := make(chan agentsvc.MockJSONRPCRequest, 2)
+	_, a, _, _, sess, _ := newM2AppHarness(t, func(_ *agentTestHarness, _ *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
 		if req.Method == "turn/start" {
 			starts <- req
 		}
-		return protocol.Response{}, false, nil
+		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
 	drainInitialAgentTurn(t, starts)
 	snap := a.agent.index
@@ -188,7 +187,7 @@ func TestInterfaceAutoContinueRestartedSessionsSetting(t *testing.T) {
 	}
 }
 
-func drainInitialAgentTurn(t *testing.T, starts <-chan protocol.Request) {
+func drainInitialAgentTurn(t *testing.T, starts <-chan agentsvc.MockJSONRPCRequest) {
 	t.Helper()
 	select {
 	case <-starts:

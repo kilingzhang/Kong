@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"strings"
 	"time"
 )
@@ -17,8 +17,8 @@ const (
 
 type extensionUIState struct {
 	loaded             bool
-	extensions         []kongd.ExtensionStatusInfo
-	catalog            []kongd.OfficialCatalogEntry
+	extensions         []kongrpc.ExtensionStatusInfo
+	catalog            []kongrpc.OfficialCatalogEntry
 	busyID             string
 	busyAction         string
 	configureSeq       uint64
@@ -27,7 +27,7 @@ type extensionUIState struct {
 	confirmUninstallID string
 	doctorPluginID     string
 	doctorHealthy      bool
-	doctorChecks       []kongd.PluginDoctorCheck
+	doctorChecks       []kongrpc.PluginDoctorCheck
 	bridge             extViewBridge
 	mobilePreview      *rightPanelSurface
 	inlineArtideck     inlineArtideckState
@@ -47,7 +47,7 @@ func (a *app) postExtUIUpdate(fn func()) {
 	a.postHubUIUpdate(fn)
 }
 
-func (a *app) applyExtensionsSnapshot(extensions []kongd.ExtensionStatusInfo, catalog []kongd.OfficialCatalogEntry) {
+func (a *app) applyExtensionsSnapshot(extensions []kongrpc.ExtensionStatusInfo, catalog []kongrpc.OfficialCatalogEntry) {
 	var prevVersions map[string][2]string
 	if a.subsystems.extUI.loaded {
 		prevVersions = make(map[string][2]string, len(a.subsystems.extUI.extensions))
@@ -58,12 +58,12 @@ func (a *app) applyExtensionsSnapshot(extensions []kongd.ExtensionStatusInfo, ca
 		}
 	}
 	a.subsystems.extUI.loaded = true
-	a.subsystems.extUI.extensions = append([]kongd.ExtensionStatusInfo(nil), extensions...)
+	a.subsystems.extUI.extensions = append([]kongrpc.ExtensionStatusInfo(nil), extensions...)
 	a.reconcileExtensionActionWindows()
 	if len(catalog) > 0 {
-		a.subsystems.extUI.catalog = append([]kongd.OfficialCatalogEntry(nil), catalog...)
+		a.subsystems.extUI.catalog = append([]kongrpc.OfficialCatalogEntry(nil), catalog...)
 	} else if len(a.subsystems.extUI.catalog) == 0 {
-		a.subsystems.extUI.catalog = kongd.BuiltInExtensionCatalog()
+		a.subsystems.extUI.catalog = kongrpc.BuiltInExtensionCatalog()
 	}
 
 	// If an extension was disabled or uninstalled, tear down its local loopback view origins & open WebView tabs.
@@ -149,7 +149,7 @@ func (a *app) reloadExtensionPreviews(serverID, pluginID string) {
 }
 
 func (a *app) handleExtensionsChangedEvent(raw json.RawMessage) {
-	var snap kongd.PluginCatalogOutput
+	var snap kongrpc.PluginCatalogOutput
 	if json.Unmarshal(raw, &snap) != nil {
 		return
 	}
@@ -160,13 +160,13 @@ func (a *app) handleExtensionsChangedEvent(raw json.RawMessage) {
 	a.invalidateAgentSkillsForServer(localServerID)
 }
 
-func (a *app) installedExtensionByID(id string) (kongd.ExtensionStatusInfo, bool) {
+func (a *app) installedExtensionByID(id string) (kongrpc.ExtensionStatusInfo, bool) {
 	for _, ext := range a.subsystems.extUI.extensions {
 		if ext.Record.ID == id {
 			return ext, true
 		}
 	}
-	return kongd.ExtensionStatusInfo{}, false
+	return kongrpc.ExtensionStatusInfo{}, false
 }
 
 func (a *app) refreshExtensionCatalogAsync() {
@@ -177,7 +177,7 @@ func (a *app) refreshExtensionCatalogAsync() {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		var out kongd.PluginCatalogOutput
+		var out kongrpc.PluginCatalogOutput
 		if _, err := gw.CallNode(ctx, "", "plugin.catalog", nil, &out); err != nil {
 			return
 		}
@@ -209,7 +209,7 @@ func (a *app) runExtensionRPC(pluginID, action string, timeout time.Duration, fn
 		defer cancel()
 		caller := appNodeCaller{a: a, sid: localServerID}
 		applyUI, err := fn(ctx, caller)
-		var snap kongd.PluginCatalogOutput
+		var snap kongrpc.PluginCatalogOutput
 		_, _ = caller.Call(ctx, "plugin.catalog", nil, &snap)
 
 		a.postExtUIUpdate(func() {
@@ -234,7 +234,7 @@ func (a *app) runExtensionRPC(pluginID, action string, timeout time.Duration, fn
 }
 
 func (a *app) setCachedExtensionSetting(serverID, pluginID, key, value string) {
-	apply := func(list []kongd.ExtensionStatusInfo) {
+	apply := func(list []kongrpc.ExtensionStatusInfo) {
 		for i := range list {
 			if list[i].Record.ID != pluginID {
 				continue
@@ -276,13 +276,13 @@ func (a *app) configureTargetExtensionSetting(pluginID, key, value string) {
 	}
 	a.invalidateAllWindows()
 
-	callOne := func(ctx context.Context, sid string) (kongd.PluginCatalogOutput, error) {
-		var out kongd.ExtensionStatusInfo
-		_, err := a.callServerNode(ctx, sid, "plugin.configure", kongd.PluginConfigureInput{
+	callOne := func(ctx context.Context, sid string) (kongrpc.PluginCatalogOutput, error) {
+		var out kongrpc.ExtensionStatusInfo
+		_, err := a.callServerNode(ctx, sid, "plugin.configure", kongrpc.PluginConfigureInput{
 			ID:       pluginID,
 			Settings: map[string]string{key: value},
 		}, &out)
-		var snap kongd.PluginCatalogOutput
+		var snap kongrpc.PluginCatalogOutput
 		_, _ = a.callServerNode(ctx, sid, "plugin.catalog", nil, &snap)
 		return snap, err
 	}
@@ -481,7 +481,7 @@ func (a *app) releaseExtensionViewOrigin(rawURL string) {
 }
 
 func (a *app) openAgentArtideckArtifactLink(blockID, serverID, dest string) bool {
-	kind, slug, ok := kongd.ParseArtideckArtifactURL(dest)
+	kind, slug, ok := kongrpc.ParseArtideckArtifactURL(dest)
 	if !ok {
 		return false
 	}
@@ -564,11 +564,11 @@ func (a *app) loadExtensionArtifactPreview(preview *extensionArtifactPreview, ta
 		tab.BrowserErr = ""
 		a.invalidateExtensionSurface(tab)
 	}
-	request := kongd.PluginIssueViewTicketInput{
+	request := kongrpc.PluginIssueViewTicketInput{
 		PluginID: card.PluginID, ProjectRoot: card.ProjectRoot, SessionID: card.SessionID, RouteKind: "hub",
 	}
 	if tab != nil && tab.SidebarAction != nil {
-		request = kongd.PluginIssueViewTicketInput{PluginID: card.PluginID, SidebarActionID: tab.SidebarAction.ID}
+		request = kongrpc.PluginIssueViewTicketInput{PluginID: card.PluginID, SidebarActionID: tab.SidebarAction.ID}
 	} else if card.Kind != "library" {
 		request.Subpath = card.Kind + "/" + card.Slug
 	}
@@ -579,7 +579,7 @@ func (a *app) loadExtensionArtifactPreview(preview *extensionArtifactPreview, ta
 	}
 	go func() {
 		defer cancel()
-		var ticketOut kongd.PluginIssueViewTicketOutput
+		var ticketOut kongrpc.PluginIssueViewTicketOutput
 		_, err := a.callServerNode(ctx, serverID, "plugin.view_ticket", request, &ticketOut)
 		a.postExtUIUpdate(func() {
 			if tab != nil && tab.ExtensionPreview != preview {

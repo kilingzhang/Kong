@@ -247,7 +247,7 @@ exit 0
 	}
 	defer svc.Close()
 
-	st := svc.CodexBinaryStatus(context.Background())
+	st := svc.ManagedProviderBinaryStatus(context.Background())
 	if !st.Installed || st.Source != BinarySourceHomebrew || !st.CanRemove {
 		t.Fatalf("unexpected Codex Homebrew state: %+v", st)
 	}

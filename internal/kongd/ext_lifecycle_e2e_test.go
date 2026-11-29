@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/kongrpc"
 )
 
 func buildMockUpstreamArtideckTarball(t *testing.T, version string, nativeHook ...bool) []byte {
@@ -161,7 +162,7 @@ func TestExtensionBundleFullLifecycleHooksMonitorProxyAndZeroResidueUninstall(t 
 	}
 	defer os.RemoveAll(stateDir)
 
-	srv, err := NewServer(Config{
+	srv, err := NewServer(kongrpc.Config{
 		StateDir:       stateDir,
 		DisableMCPHTTP: true,
 	}, nil)
@@ -181,10 +182,10 @@ func TestExtensionBundleFullLifecycleHooksMonitorProxyAndZeroResidueUninstall(t 
 	}()
 
 	// Wait until socket is ready.
-	var cl *Client
+	var cl *kongrpc.Client
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		c, cErr := ConnectControl(ctx, ClientOptions{Config: Config{StateDir: stateDir}})
+		c, cErr := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{Config: kongrpc.Config{StateDir: stateDir}})
 		if cErr == nil {
 			cl = c
 			break
@@ -197,8 +198,8 @@ func TestExtensionBundleFullLifecycleHooksMonitorProxyAndZeroResidueUninstall(t 
 	defer cl.Close(ctx)
 
 	// 1. Install Artideck from official catalog.
-	var installOut PluginInstallOutput
-	if _, err := cl.Call(ctx, "plugin.install", PluginInstallInput{
+	var installOut kongrpc.PluginInstallOutput
+	if _, err := cl.Call(ctx, "plugin.install", kongrpc.PluginInstallInput{
 		ID:          "artideck",
 		Source:      "artideck",
 		Version:     "1.102.9",
@@ -271,11 +272,11 @@ func TestExtensionBundleFullLifecycleHooksMonitorProxyAndZeroResidueUninstall(t 
 	}
 
 	// Switch project override to artifacts_only -> brainstorming & using-ryugi must hide immediately!
-	var cfgOut ExtensionStatusInfo
-	if _, err := cl.Call(ctx, "plugin.configure", PluginConfigureInput{
+	var cfgOut kongrpc.ExtensionStatusInfo
+	if _, err := cl.Call(ctx, "plugin.configure", kongrpc.PluginConfigureInput{
 		ID:        "artideck",
 		ProjectID: proj.ID,
-		ProjectOverride: &ExtensionProjectOverride{
+		ProjectOverride: &kongrpc.ExtensionProjectOverride{
 			Settings: map[string]string{"skills_profile": "artifacts_only"},
 		},
 	}, &cfgOut); err != nil {
@@ -290,7 +291,7 @@ func TestExtensionBundleFullLifecycleHooksMonitorProxyAndZeroResidueUninstall(t 
 		t.Fatalf("expected only artifacts skill in artifacts_only mode, got: %+v", claudeSkillsAfter)
 	}
 	// Clear project override back to full_workflow.
-	_, _ = cl.Call(ctx, "plugin.configure", PluginConfigureInput{
+	_, _ = cl.Call(ctx, "plugin.configure", kongrpc.PluginConfigureInput{
 		ID:           "artideck",
 		ProjectID:    proj.ID,
 		ClearProject: true,
@@ -348,7 +349,7 @@ func TestExtensionBundleFullLifecycleHooksMonitorProxyAndZeroResidueUninstall(t 
 
 	// Switching workflow mode mid-session (full_workflow -> artifacts_only -> full_workflow) must take effect
 	// immediately on the very next turn of the existing session (and emit each transition notice once).
-	if _, err := cl.Call(ctx, "plugin.configure", PluginConfigureInput{
+	if _, err := cl.Call(ctx, "plugin.configure", kongrpc.PluginConfigureInput{
 		ID:       "artideck",
 		Settings: map[string]string{"skills_profile": "artifacts_only"},
 	}, &cfgOut); err != nil {
@@ -383,7 +384,7 @@ func TestExtensionBundleFullLifecycleHooksMonitorProxyAndZeroResidueUninstall(t 
 		t.Fatalf("expected zero duplicate blocks on second artifacts_only turn, got: %+v (err=%v)", blocksSwitchOffRepeat, err)
 	}
 	// Switching back to full_workflow must immediately re-inject using-ryugi bootstrap on the next turn.
-	if _, err := cl.Call(ctx, "plugin.configure", PluginConfigureInput{
+	if _, err := cl.Call(ctx, "plugin.configure", kongrpc.PluginConfigureInput{
 		ID:       "artideck",
 		Settings: map[string]string{"skills_profile": "full_workflow"},
 	}, &cfgOut); err != nil {
@@ -417,8 +418,8 @@ func TestExtensionBundleFullLifecycleHooksMonitorProxyAndZeroResidueUninstall(t 
 		t.Fatalf("expected HTTP 403 without view ticket, got %d", unauthResp.StatusCode)
 	}
 
-	var ticketOut PluginIssueViewTicketOutput
-	if _, err := cl.Call(ctx, "plugin.view_ticket", PluginIssueViewTicketInput{
+	var ticketOut kongrpc.PluginIssueViewTicketOutput
+	if _, err := cl.Call(ctx, "plugin.view_ticket", kongrpc.PluginIssueViewTicketInput{
 		PluginID:    "artideck",
 		ProjectRoot: projDir,
 		RouteKind:   "hub",
@@ -438,7 +439,7 @@ func TestExtensionBundleFullLifecycleHooksMonitorProxyAndZeroResidueUninstall(t 
 
 	// 5. Test Protocol v1 deliver_event + exit-code-10 unsubscribe contract on archived sessions!
 	var delivOut agentsvc.DeliverExtensionEventOutput
-	if _, err := cl.Call(ctx, "plugin.deliver_event", PluginDeliverEventRPCInput{
+	if _, err := cl.Call(ctx, "plugin.deliver_event", kongrpc.PluginDeliverEventRPCInput{
 		PluginID: "artideck",
 		Event: agentsvc.DeliverExtensionEventInput{
 			Protocol:    1,
@@ -457,8 +458,8 @@ func TestExtensionBundleFullLifecycleHooksMonitorProxyAndZeroResidueUninstall(t 
 	}
 
 	// 6. Test Upgrade to 1.103.0 and verify previous version directory is pruned cleanly.
-	var upgOut PluginInstallOutput
-	if _, err := cl.Call(ctx, "plugin.upgrade", PluginInstallInput{
+	var upgOut kongrpc.PluginInstallOutput
+	if _, err := cl.Call(ctx, "plugin.upgrade", kongrpc.PluginInstallInput{
 		ID:          "artideck",
 		Source:      "artideck",
 		Version:     "1.103.0",
@@ -479,7 +480,7 @@ func TestExtensionBundleFullLifecycleHooksMonitorProxyAndZeroResidueUninstall(t 
 	} else {
 		sleepCmd = exec.Command("sleep", "60")
 	}
-	setExtProcessGroup(sleepCmd)
+	kongrpc.SetExtProcessGroup(sleepCmd)
 	if err := sleepCmd.Start(); err != nil {
 		t.Fatalf("start dummy watcher: %v", err)
 	}
@@ -490,8 +491,8 @@ func TestExtensionBundleFullLifecycleHooksMonitorProxyAndZeroResidueUninstall(t 
 	_ = os.MkdirAll(workerLockDir, 0700)
 	_ = os.WriteFile(filepath.Join(workerLockDir, sess.ID+".json"), []byte(fmt.Sprintf(`{"pid":%d}`, watcherPID)), 0600)
 
-	var uninstOut PluginUninstallOutput
-	if _, err := cl.Call(ctx, "plugin.uninstall", PluginUninstallInput{
+	var uninstOut kongrpc.PluginUninstallOutput
+	if _, err := cl.Call(ctx, "plugin.uninstall", kongrpc.PluginUninstallInput{
 		ID:    "artideck",
 		Purge: true,
 	}, &uninstOut); err != nil {
@@ -501,7 +502,7 @@ func TestExtensionBundleFullLifecycleHooksMonitorProxyAndZeroResidueUninstall(t 
 		t.Fatalf("unexpected uninstall output: %+v", uninstOut)
 	}
 	if isPIDAlive(watcherPID) {
-		killExtProcessGroup(watcherPID)
+		kongrpc.KillExtProcessGroup(watcherPID)
 		t.Fatalf("expected watcher PID %d to be terminated on uninstall", watcherPID)
 	}
 	if fileExists(artideckShim) || fileExists(filepath.Join(stateDir, "bin", "adeck")) || fileExists(filepath.Join(stateDir, "bin", "ryugi")) {

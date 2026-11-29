@@ -4,6 +4,7 @@ import (
 	"context"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
+	"kong/internal/client/agentchat"
 	"math"
 	"strings"
 )
@@ -42,11 +43,10 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 		}
 		if sess.ID != "" && !sv.hydration.hydrated && !sv.hydration.attachInFlight && a.isInlineTestGateway() {
 			ownerSID, _ := splitServerEntityID(sess.ID)
-			var hyd agentsvc.HydrateResult
-			if _, err := a.callAgentRPC(context.Background(), ownerSID, "agent.session.attach", map[string]any{
-				"session_id": sess.ID,
-				"hydrate":    true,
-			}, &hyd); err == nil {
+			if hyd, _, err := a.chatPort().AttachSession(context.Background(), ownerSID, agentchat.AttachRequest{
+				SessionID: sess.ID,
+				Hydrate:   true,
+			}); err == nil {
 				a.applyAgentHydrateResult(hyd)
 			}
 		}

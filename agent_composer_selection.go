@@ -178,12 +178,12 @@ func (a *app) applyComposerSelectionFromProject(pv *agentPaneView, projectID str
 	var ultracode *bool
 	if engine != "" && engine != agentsvc.EngineCodex {
 		engineModels := a.modelsForEngine(sid, engine)
-		if len(engineModels) == 0 {
+			if len(engineModels) == 0 {
 			// Preserve remembered selection before catalog loads or while signed out,
 			// matching Codex behavior and T3 Code provider model preservation.
 			model = strings.TrimSpace(sel.Model)
 			effort = strings.TrimSpace(sel.Effort)
-			if engine == agentsvc.EngineClaude {
+			if a.providerCapabilitiesForServer(sid, engine).SupportsPromptUltrathink {
 				ctxWindow = strings.TrimSpace(sel.ContextWindow)
 				alwaysThinking = cloneBoolPtr(sel.AlwaysThinking)
 				if sel.Ultracode {
@@ -210,7 +210,8 @@ func (a *app) applyComposerSelectionFromProject(pv *agentPaneView, projectID str
 					}
 				}
 			}
-			if engine == agentsvc.EngineClaude {
+			if a.providerCapabilitiesForServer(sid, engine).SupportsPromptUltrathink ||
+				(hasMod && (slices.Contains(modOpt.ContextWindows, "1m") || modOpt.SupportsThinkingToggle || modOpt.SupportsUltracodeMode())) {
 				providerInstanceID = strings.TrimSpace(sel.ProviderInstanceID)
 				if sel.ContextWindow != "" && (!hasMod || slices.Contains(modOpt.ContextWindows, "1m")) {
 					ctxWindow = strings.TrimSpace(sel.ContextWindow)
@@ -271,6 +272,7 @@ func (a *app) agentRememberComposerSelection(blk *UIBlock, pv *agentPaneView) {
 			return
 		}
 		projectID = sess.ProjectID
+		sid, _ := splitServerEntityID(projectID)
 		sessEngine := sess.EffectiveEngine()
 		if engine == "" {
 			engine = sessEngine
@@ -282,7 +284,8 @@ func (a *app) agentRememberComposerSelection(blk *UIBlock, pv *agentPaneView) {
 			if effort == "" {
 				effort = sess.UserSelection.Effort
 			}
-			if sessEngine == agentsvc.EngineClaude {
+			if a.providerCapabilitiesForServer(sid, sessEngine).SupportsPromptUltrathink ||
+				(sess.UserSelection.ContextWindow != "" || sess.UserSelection.AlwaysThinking != nil || sess.UserSelection.Ultracode) {
 				if ctxWindow == "" {
 					ctxWindow = sess.UserSelection.ContextWindow
 				}
@@ -332,8 +335,7 @@ func (a *app) agentValidComposerModelForServer(serverID, model string) string {
 		return model
 	}
 	sid := normalizeServerID(serverID)
-	st, loaded := a.codexStatusForServer(sid)
-	if !loaded || len(st.Models) == 0 {
+	if len(a.modelsForEngine(sid, agentsvc.EngineCodex)) == 0 {
 		return model
 	}
 	if _, ok := a.modelOptionForEngine(sid, agentsvc.EngineCodex, model); ok {
@@ -348,8 +350,7 @@ func (a *app) agentValidComposerEffortForServer(serverID, model, effort string) 
 		return effort
 	}
 	sid := normalizeServerID(serverID)
-	st, loaded := a.codexStatusForServer(sid)
-	if !loaded || len(st.Models) == 0 {
+	if len(a.modelsForEngine(sid, agentsvc.EngineCodex)) == 0 {
 		return effort
 	}
 	for _, opt := range a.effortSelectOptionsForEngine(a.msg(), sid, agentsvc.EngineCodex, model) {

@@ -14,6 +14,7 @@ type agentDeckUIState struct {
 	snap              agentsvc.PendingRequest
 	snapQueueLen      int
 	uiSnap            agentsvc.PendingRequest
+	uiSnapQueueLen    int
 	lastQReqID        string
 	lastQIdx          int
 	qStepDir          int
@@ -32,6 +33,7 @@ type agentDeckUIState struct {
 	otherInputHandle  ui.Handle
 	wantFocusOther    bool
 	lastGroupBounds   ui.Rect
+	dockedCardBounds  ui.Rect
 	primaryBtnBounds  ui.Rect
 	burstAt           time.Time
 	burstDXFromRight  float32
@@ -264,25 +266,44 @@ func agentTrayFieldSurface(el ui.Element, dark bool, p uiPalette, tones agentTon
 	el.Background(bg).Border(0.5, tones.CardBorder)
 }
 
+func agentRenderReturnKeycap(c *ui.Context, dark bool, p uiPalette, tones agentTones, enabled bool) {
+	if usesTouchControls(c) {
+		return
+	}
+	ink := tones.Tertiary
+	bg := p.Text.Alpha(0.055)
+	if dark {
+		bg = ui.RGB(255, 255, 255).Alpha(0.085)
+	}
+	if enabled {
+		ink = p.AccentOnSolid.Alpha(0.94)
+		bg = p.AccentOnSolid.Alpha(0.22)
+	}
+	capBox := ui.Box(c).Size(18, 16).Radius(4).Center().Shrink(0).Background(bg)
+	if !enabled {
+		capBox.Border(0.5, tones.CardBorder.Alpha(0.65))
+	}
+	capBox.DrawOver(func(pt *ui.Painter, r ui.Rect) {
+		// Crisp integer-aligned vector return glyph (down stem + left arrow + chevron).
+		ox := float32(math.Round(float64(r.X + (r.W-9)*0.5)))
+		oy := float32(math.Round(float64(r.Y + (r.H-8)*0.5)))
+		pt.Fill(ui.Rect{X: ox + 7, Y: oy + 1, W: 1.5, H: 4.5}, ink, 0)
+		pt.Fill(ui.Rect{X: ox + 2, Y: oy + 4.5, W: 6.5, H: 1.5}, ink, 0)
+		pt.Fill(ui.Rect{X: ox + 2.5, Y: oy + 3, W: 1.5, H: 1.5}, ink, 0)
+		pt.Fill(ui.Rect{X: ox + 2.5, Y: oy + 6, W: 1.5, H: 1.5}, ink, 0)
+		pt.Fill(ui.Rect{X: ox + 1, Y: oy + 4.5, W: 1.5, H: 1.5}, ink, 0)
+	})
+}
+
 func agentRenderKeycap(c *ui.Context, dark bool, p uiPalette, tones agentTones, glyph string, onPrimary bool) {
 	if usesTouchControls(c) {
 		return
 	}
-	capBox := ui.Box(c).Height(16).Padding(0, 4.5).Radius(4).Center().Shrink(0)
 	if onPrimary {
-		ink := p.AccentOnSolid.Alpha(0.94)
-		capBox.Width(18).Padding(0, 0).Background(p.AccentOnSolid.Alpha(0.22)).DrawOver(func(pt *ui.Painter, r ui.Rect) {
-			// Crisp integer-aligned vector return glyph (down stem + left arrow + chevron).
-			ox := float32(math.Round(float64(r.X + (r.W-9)*0.5)))
-			oy := float32(math.Round(float64(r.Y + (r.H-8)*0.5)))
-			pt.Fill(ui.Rect{X: ox + 7, Y: oy + 1, W: 1.5, H: 4.5}, ink, 0)
-			pt.Fill(ui.Rect{X: ox + 2, Y: oy + 4.5, W: 6.5, H: 1.5}, ink, 0)
-			pt.Fill(ui.Rect{X: ox + 2.5, Y: oy + 3, W: 1.5, H: 1.5}, ink, 0)
-			pt.Fill(ui.Rect{X: ox + 2.5, Y: oy + 6, W: 1.5, H: 1.5}, ink, 0)
-			pt.Fill(ui.Rect{X: ox + 1, Y: oy + 4.5, W: 1.5, H: 1.5}, ink, 0)
-		})
+		agentRenderReturnKeycap(c, dark, p, tones, true)
 		return
 	}
+	capBox := ui.Box(c).Height(16).Padding(0, 4.5).Radius(4).Center().Shrink(0)
 	bg := p.Text.Alpha(0.055)
 	if dark {
 		bg = ui.RGB(255, 255, 255).Alpha(0.085)
@@ -576,6 +597,11 @@ func resolveAgentPendingRequestItemFallback(sv *agentSessionView, req agentsvc.P
 	return req
 }
 
+func isDockedInteractiveRequest(req agentsvc.PendingRequest) bool {
+	return (req.Kind == agentsvc.PendingRequestUserInput && len(req.Questions) > 0) ||
+		req.Kind == agentsvc.PendingRequestMcpElicitation
+}
+
 // renderCodexPendingRequestDeck renders the interactive approval, user-input,
 // or MCP elicitation deck directly above the session composer card.
 func (a *app) renderAgentPendingRequestDeck(c *ui.Context, args agentComposerDeckArgs) {
@@ -588,9 +614,9 @@ func (a *app) renderAgentPendingRequestDeck(c *ui.Context, args agentComposerDec
 	userInputDocked := false
 	if hasPending {
 		topReq := resolveAgentPendingRequestItemFallback(sv, sv.pendingRequests[0])
-		if topReq.Kind == agentsvc.PendingRequestUserInput && len(topReq.Questions) > 0 {
-			// User-input requests render in their own docked card above the composer;
-			// keep the inner composer deck collapsed without wiping draft answers.
+		if isDockedInteractiveRequest(topReq) {
+			// User-input and MCP elicitation requests render in their own docked card
+			// above the composer; keep the inner composer deck collapsed without wiping draft answers.
 			userInputDocked = true
 			hasPending = false
 		}
@@ -731,7 +757,7 @@ func (a *app) bindAgentPendingRequestShortcuts(
 	}
 	declineAction := func() {
 		act := "decline"
-		if req.Kind == agentsvc.PendingRequestUserInput {
+		if req.Kind == agentsvc.PendingRequestUserInput || (req.Kind == agentsvc.PendingRequestMcpElicitation && len(req.ElicitationFields) > 0) {
 			act = "cancel"
 		}
 		a.agentRespondRequest(sessionID, req.ID, agentsvc.RequestDecision{

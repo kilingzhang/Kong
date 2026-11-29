@@ -21,6 +21,7 @@ type appWindowLifecycleState struct {
 	desktopWin      *mygo.Window
 	fullScreen      bool
 	windowMinimized bool
+	windowUnfocused bool
 	windowChrome    windowchrome.Service
 }
 
@@ -100,6 +101,7 @@ type appFeatureSubsystems struct {
 	extUI              extensionUIState
 	deviceUI           deviceUIState
 	translation        translationPluginRuntime
+	speech             speechRuntime
 	uiDispatch         uiMainDispatchState
 	sshPrompts         sshPromptCenter
 	remotePicker       remoteFolderPickerState

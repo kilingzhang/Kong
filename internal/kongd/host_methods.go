@@ -5,6 +5,7 @@ package kongd
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/kongrpc"
 	"strings"
 	"sync"
 	"time"
@@ -15,19 +16,19 @@ const (
 	hostDiscoveryTailscaleBudget = 6500 * time.Millisecond
 )
 
-func canMutateHosts(p Principal) bool {
+func canMutateHosts(p kongrpc.Principal) bool {
 	return canManageDevice(p)
 }
 
-func filterSelfHostRecords(records []HostRecord, selfHostID string) []HostRecord {
+func filterSelfHostRecords(records []kongrpc.HostRecord, selfHostID string) []kongrpc.HostRecord {
 	selfID := strings.TrimSpace(selfHostID)
 	if len(records) == 0 {
-		return []HostRecord{}
+		return []kongrpc.HostRecord{}
 	}
 	if selfID == "" {
 		return records
 	}
-	filtered := make([]HostRecord, 0, len(records))
+	filtered := make([]kongrpc.HostRecord, 0, len(records))
 	for _, r := range records {
 		if hid := strings.TrimSpace(r.HostID); hid != "" && strings.EqualFold(hid, selfID) {
 			continue
@@ -37,8 +38,8 @@ func filterSelfHostRecords(records []HostRecord, selfHostID string) []HostRecord
 	return filtered
 }
 
-func (s *Server) broadcastHostsChanged(listOut HostsListOutput) {
-	publicList := HostsListOutput{
+func (s *Server) broadcastHostsChanged(listOut kongrpc.HostsListOutput) {
+	publicList := kongrpc.HostsListOutput{
 		Hosts:       redactHostsForCaller(filterSelfHostRecords(listOut.Hosts, s.hostID), false),
 		Hash:        listOut.Hash,
 		Diagnostics: listOut.Diagnostics,
@@ -52,32 +53,32 @@ func (s *Server) broadcastHostsChanged(listOut HostsListOutput) {
 }
 
 func (s *Server) registerHostMethods() {
-	s.RegisterMethod("hosts.list", "List configured remote Kong hosts from the overlay directory.", false, func(_ context.Context, p Principal, _ json.RawMessage) (any, *APIError) {
+	s.RegisterMethod("hosts.list", "List configured remote Kong hosts from the overlay directory.", false, func(_ context.Context, p kongrpc.Principal, _ json.RawMessage) (any, *kongrpc.APIError) {
 		out, err := s.transports.hosts.list(sameUserManagement(p))
 		if err != nil {
-			return nil, NewAPIError(ErrCodeInternal, 500, err.Error())
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, err.Error())
 		}
 		out.Hosts = filterSelfHostRecords(out.Hosts, s.hostID)
 		return out, nil
 	})
 
-	s.RegisterMethod("hosts.put", "Add or update a remote host record in the overlay directory.", true, func(_ context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
+	s.RegisterMethod("hosts.put", "Add or update a remote host record in the overlay directory.", true, func(_ context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
 		if !canMutateHosts(p) {
-			return nil, NewAPIError(ErrCodeRefused, 403, "Modifying the host directory requires a local owner or paired device.")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "Modifying the host directory requires a local owner or paired device.")
 		}
-		var wrapper HostsPutInput
-		var record HostRecord
+		var wrapper kongrpc.HostsPutInput
+		var record kongrpc.HostRecord
 		if err := json.Unmarshal(payload, &wrapper); err == nil && (wrapper.Host.Label != "" || len(wrapper.Host.Endpoints) > 0) {
 			record = wrapper.Host
 		} else if err := json.Unmarshal(payload, &record); err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "invalid host record payload")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "invalid host record payload")
 		}
 		if hid := strings.TrimSpace(record.HostID); hid != "" && s.hostID != "" && strings.EqualFold(hid, strings.TrimSpace(s.hostID)) {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "cannot add the local server as a remote host")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "cannot add the local server as a remote host")
 		}
 		saved, listOut, changed, err := s.transports.hosts.put(record, sameUserManagement(p))
 		if err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
 		}
 		if saved.HostID != "" {
 			s.clearTailscaleOptOut(saved.HostID)
@@ -88,7 +89,7 @@ func (s *Server) registerHostMethods() {
 		if changed {
 			s.broadcastHostsChanged(listOut)
 		}
-		return HostsPutOutput{
+		return kongrpc.HostsPutOutput{
 			Host:    saved,
 			Hosts:   filterSelfHostRecords(listOut.Hosts, s.hostID),
 			Hash:    listOut.Hash,
@@ -96,13 +97,13 @@ func (s *Server) registerHostMethods() {
 		}, nil
 	})
 
-	s.RegisterMethod("hosts.remove", "Remove a remote host record (or tombstone a declarative entry).", true, func(_ context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
+	s.RegisterMethod("hosts.remove", "Remove a remote host record (or tombstone a declarative entry).", true, func(_ context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
 		if !canMutateHosts(p) {
-			return nil, NewAPIError(ErrCodeRefused, 403, "Modifying the host directory requires a local owner or paired device.")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "Modifying the host directory requires a local owner or paired device.")
 		}
-		var in HostsRemoveInput
+		var in kongrpc.HostsRemoveInput
 		if err := json.Unmarshal(payload, &in); err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "invalid hosts.remove payload")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "invalid hosts.remove payload")
 		}
 		var removedTailscaleHostID string
 		var removedICloudHostID string
@@ -129,7 +130,7 @@ func (s *Server) registerHostMethods() {
 		}
 		removed, listOut, changed, err := s.transports.hosts.remove(in.ID, in.Label, sameUserManagement(p))
 		if err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
 		}
 		if removed && removedTailscaleHostID != "" {
 			s.addTailscaleOptOut(removedTailscaleHostID)
@@ -143,35 +144,35 @@ func (s *Server) registerHostMethods() {
 		if changed {
 			s.broadcastHostsChanged(listOut)
 		}
-		return HostsRemoveOutput{
+		return kongrpc.HostsRemoveOutput{
 			Removed: removed,
 			Hosts:   filterSelfHostRecords(listOut.Hosts, s.hostID),
 			Hash:    listOut.Hash,
 		}, nil
 	})
 
-	s.RegisterMethod("hosts.pair", "Exchange a v2 pairing code or 6-digit LAN PIN and save the remote host record.", true, func(ctx context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
+	s.RegisterMethod("hosts.pair", "Exchange a v2 pairing code or 6-digit LAN PIN and save the remote host record.", true, func(ctx context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
 		if !canMutateHosts(p) {
-			return nil, NewAPIError(ErrCodeRefused, 403, "Pairing a host requires a local owner or paired device.")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "Pairing a host requires a local owner or paired device.")
 		}
-		var in HostsPairInput
+		var in kongrpc.HostsPairInput
 		if err := json.Unmarshal(payload, &in); err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "invalid hosts.pair payload")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "invalid hosts.pair payload")
 		}
 		s.mu.Lock()
 		defaultLabel := s.currentHostLabelLocked()
 		s.mu.Unlock()
 
-		rec, err := executeHostsPairInput(ctx, in, defaultLabel)
+		rec, err := kongrpc.ExecuteHostsPairInput(ctx, in, defaultLabel)
 		if err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
 		}
 		if hid := strings.TrimSpace(rec.HostID); hid != "" && s.hostID != "" && strings.EqualFold(hid, strings.TrimSpace(s.hostID)) {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "cannot pair the local server with itself")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "cannot pair the local server with itself")
 		}
 		saved, listOut, changed, err := s.transports.hosts.put(rec, sameUserManagement(p))
 		if err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
 		}
 		if saved.HostID != "" {
 			s.clearTailscaleOptOut(saved.HostID)
@@ -182,7 +183,7 @@ func (s *Server) registerHostMethods() {
 		if changed {
 			s.broadcastHostsChanged(listOut)
 		}
-		return HostsPutOutput{
+		return kongrpc.HostsPutOutput{
 			Host:    saved,
 			Hosts:   filterSelfHostRecords(listOut.Hosts, s.hostID),
 			Hash:    listOut.Hash,
@@ -190,9 +191,9 @@ func (s *Server) registerHostMethods() {
 		}, nil
 	})
 
-	s.RegisterMethod("hosts.discover", "Discover reachable Kong servers on the local network and same-account Tailscale tailnet.", false, func(ctx context.Context, p Principal, _ json.RawMessage) (any, *APIError) {
+	s.RegisterMethod("hosts.discover", "Discover reachable Kong servers on the local network and same-account Tailscale tailnet.", false, func(ctx context.Context, p kongrpc.Principal, _ json.RawMessage) (any, *kongrpc.APIError) {
 		if !canMutateHosts(p) {
-			return nil, NewAPIError(ErrCodeRefused, 403, "Discovering hosts requires a local owner or paired device.")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "Discovering hosts requires a local owner or paired device.")
 		}
 		lanCtx, cancelLAN := context.WithTimeout(ctx, hostDiscoveryLANBudget)
 		defer cancelLAN()
@@ -201,8 +202,8 @@ func (s *Server) registerHostMethods() {
 
 		var (
 			wg      sync.WaitGroup
-			lanList []DiscoveredHost
-			tsList  []DiscoveredHost
+			lanList []kongrpc.DiscoveredHost
+			tsList  []kongrpc.DiscoveredHost
 		)
 		wg.Add(2)
 		go func() {
@@ -219,14 +220,14 @@ func (s *Server) registerHostMethods() {
 		}()
 		wg.Wait()
 
-		var saved []HostRecord
+		var saved []kongrpc.HostRecord
 		if listed, err := s.transports.hosts.list(sameUserManagement(p)); err == nil {
 			saved = listed.Hosts
 		}
-		hosts := mergeAndFilterDiscoveredHosts(s.hostID, saved, tsList, lanList)
+		hosts := kongrpc.MergeAndFilterDiscoveredHosts(s.hostID, saved, tsList, lanList)
 		if hosts == nil {
-			hosts = []DiscoveredHost{}
+			hosts = []kongrpc.DiscoveredHost{}
 		}
-		return HostsDiscoverOutput{Hosts: hosts}, nil
+		return kongrpc.HostsDiscoverOutput{Hosts: hosts}, nil
 	})
 }

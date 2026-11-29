@@ -1,0 +1,206 @@
+//go:build !ios && !android
+
+// Active spec: docs/specs/scheduling-and-sessions.md
+package agentsvc
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+)
+
+// HostManagedTurnSession marks an embedded ProviderSession whose turn lifecycle is driven
+// directly by Service's in-process runtime (currently Antigravity ACP) rather than
+// Service's shared persistAndDispatchDriverTurn / handleDriverSessionEvent pipeline.
+type HostManagedTurnSession interface {
+	UsesHostManagedTurnLifecycle() bool
+}
+
+func usesHostManagedTurnLifecycle(ps ProviderSession) bool {
+	if ps == nil {
+		return false
+	}
+	hm, ok := ps.(HostManagedTurnSession)
+	return ok && hm.UsesHostManagedTurnLifecycle()
+}
+
+// ThreadSampleRequest configures a side-effect-free thread/sample text request on a driver.
+type ThreadSampleRequest struct {
+	RequestID      string
+	SessionID      string
+	ThreadID       string
+	ExpectedTurnID string
+	Prompt         string
+	Effort         string
+	Cwd            string
+	Model          string
+}
+
+// ThreadSampleResult holds the decoded result from SamplingDriver.SampleThreadText.
+type ThreadSampleResult struct {
+	ResponseID   string
+	SourceTurnID string
+	Text         string
+}
+
+// SubagentThreadHeader carries vendor-free metadata read from a child subagent thread.
+type SubagentThreadHeader struct {
+	ThreadID       string
+	ParentThreadID string
+	Name           string
+	Path           string
+	AgentPath      string
+	Role           string
+	Nickname       string
+	Model          string
+	Effort         string
+	Status         string
+	ModelProvider  string
+}
+
+// CodexRateLimitWindowData carries raw quota window values from a provider account probe.
+type CodexRateLimitWindowData struct {
+	WindowDurationMins int64
+	UsedPercent        float64
+	ResetsAt           *int64
+}
+
+// CodexRateLimitCreditsData carries raw credits balance fields from a rate-limit snapshot.
+type CodexRateLimitCreditsData struct {
+	HasCredits bool
+	Unlimited  bool
+	Balance    string
+}
+
+// CodexResetCreditsData carries reset-credit availability and expiry timestamps.
+type CodexResetCreditsData struct {
+	AvailableCount int
+	NextExpiresAt  *int64
+}
+
+// CodexRateLimitsData transports vendor-free Codex quota/account snapshot data to Service.
+type CodexRateLimitsData struct {
+	DriverID                   string
+	Probed                     bool
+	HasSnapshot                bool
+	CheckedAt                  time.Time
+	AuthMode                   string
+	AccountID                  string
+	Email                      string
+	WorkspaceName              string
+	PlanType                   string
+	Primary                    *CodexRateLimitWindowData
+	Secondary                  *CodexRateLimitWindowData
+	IndividualRemainingPercent *float64
+	IndividualResetsAt         *int64
+	Credits                    *CodexRateLimitCreditsData
+	ResetCredits               *CodexResetCreditsData
+	SubscriptionSharing        bool
+	Error                      string
+}
+
+// DaemonStatusProvider exposes shared daemon process health, cached status, and protocol profile.
+type DaemonStatusProvider interface {
+	DaemonStatus(ctx context.Context) DaemonStatus
+	CachedDaemonStatus() DaemonStatus
+	ProtocolProfile() CodexProtocolProfile
+	EnsureProcessReady(ctx context.Context) error
+	IsThreadLoaded(threadID string) bool
+}
+
+// ProcessRecycleController coordinates binary upgrade recycle checks with a driver's shared process.
+type ProcessRecycleController interface {
+	RunningProcessInfo() (running bool, binPath string, forceRecycle bool)
+	NotifyBinaryPathChanged(binPath string, resolveFailed, forceRecycle bool) bool
+	RecycleIdleProcess(onlyIfInside string) (recycled bool, deferred bool)
+	HasPendingRecycle() bool
+}
+
+// HistoryPageProvider supplies paginated older turns and single-turn detail hydration.
+type HistoryPageProvider interface {
+	LoadOlderTurns(ctx context.Context, sess Session, proj Project, beforeTurnID string, budget int) (OlderTurnsResult, error)
+	LoadSingleHydratedTurn(ctx context.Context, sess Session, proj Project, turnID, itemID string, textCap, outputCap int) (HydrateTurn, bool, error)
+}
+
+// SessionRollbackDriver rewinds upstream thread turns by count or target turn ID.
+type SessionRollbackDriver interface {
+	RollbackSession(ctx context.Context, sess Session, proj Project, numTurns uint32) (HydrateResult, error)
+	RevertSession(ctx context.Context, sess Session, proj Project, beforeTurnID string) (HydrateResult, error)
+	RewindNativeThread(ctx context.Context, sess Session, proj Project, beforeTurnID string, numTurns uint32) bool
+}
+
+// WorkspaceFileSearcher executes native driver workspace fuzzy file search.
+type WorkspaceFileSearcher interface {
+	SearchFiles(ctx context.Context, roots []string, query string, limit int) ([]FuzzyFileHit, error)
+}
+
+// SkillRootsSyncDriver synchronizes active extension skill directories with a live driver process.
+type SkillRootsSyncDriver interface {
+	SyncExtensionSkillRoots(ctx context.Context, roots []string)
+}
+
+// SkillsReloadProvider lists per-project or union skills with explicit reload control.
+type SkillsReloadProvider interface {
+	ListProjectSkillsReload(ctx context.Context, cwd string, forceReload bool) ([]SkillMeta, error)
+	ListUnionProjectSkills(ctx context.Context, proj Project, forceReload bool) ([]SkillMeta, error)
+}
+
+// SamplingDriver executes and cancels side-effect-free thread text sampling (titles, prompt suggestions, handoffs).
+type SamplingDriver interface {
+	SampleThreadText(ctx context.Context, req ThreadSampleRequest) (ThreadSampleResult, error)
+	CancelThreadSample(reqID string)
+	LatestCompletedTurnID(ctx context.Context, sess Session, proj Project) (string, error)
+}
+
+// SessionLifecycleObserver mirrors session rename, archive, unarchive, and deletion upstream on supported drivers.
+type SessionLifecycleObserver interface {
+	OnSessionRenamed(ctx context.Context, sess Session, title string)
+	OnSessionArchived(ctx context.Context, sess Session)
+	OnSessionUnarchived(ctx context.Context, sess Session)
+	OnSessionDeleted(ctx context.Context, sess Session)
+}
+
+// SubagentTurnController interrupts child subagent turns and fetches subagent thread headers.
+type SubagentTurnController interface {
+	InterruptChildThreadTurn(ctx context.Context, threadID, turnID string) error
+	ReadSubagentThreadHeader(ctx context.Context, childThreadID string) (SubagentThreadHeader, bool)
+}
+
+// ResourceAbortDriver aborts an overloaded session's active turn, background terminals, and verifies resumability.
+type ResourceAbortDriver interface {
+	AbortSessionResources(ctx context.Context, sessionID, threadID, turnID string) error
+	VerifyThreadResumable(ctx context.Context, sess Session, proj Project) error
+}
+
+// AccountRateLimitsProvider probes account rate limits and redeems reset credits without leaking SDK types.
+type AccountRateLimitsProvider interface {
+	ProbeAccountRateLimits(ctx context.Context, refresh bool) CodexRateLimitsData
+	ConsumeResetCredit(ctx context.Context, requestID string) (string, error)
+}
+
+// RolloutPathResolver resolves the live JSONL rollout file path for a native thread ID.
+type RolloutPathResolver interface {
+	ResolveThreadRolloutPath(ctx context.Context, threadID string) (string, bool)
+}
+
+// CompactionHistoryDriver injects synthetic Responses API compaction items upstream.
+type CompactionHistoryDriver interface {
+	InjectCompactionItems(ctx context.Context, threadID string, items []json.RawMessage) error
+}
+
+// ThreadGoalDriver manages session goal persistence/sync on native driver threads.
+type ThreadGoalDriver interface {
+	GetThreadGoal(ctx context.Context, sess Session) (*GoalState, error)
+	SetThreadGoal(ctx context.Context, sess Session, proj Project, opts ThreadGoalSetOptions) (*GoalState, string, error)
+	ClearThreadGoal(ctx context.Context, sess Session) error
+}
+
+// ThreadItemInjector appends raw Responses API items upstream onto a driver thread.
+type ThreadItemInjector interface {
+	InjectThreadItems(ctx context.Context, sess Session, proj Project, items []json.RawMessage) (string, error)
+}
+
+// ReviewStarter launches a native inline code review turn on a session thread.
+type ReviewStarter interface {
+	StartReview(ctx context.Context, sess Session, proj Project, opts ReviewStartOptions) (Session, string, error)
+}

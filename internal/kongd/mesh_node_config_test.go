@@ -12,14 +12,15 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/kongrpc"
 )
 
 func TestMeshProfileAndNodeConfigRPCAuthDirtyCheckAndSecrets(t *testing.T) {
 	ctx := context.Background()
-	srv, cli := startIsolatedKongdForConfigTest(t, Config{})
+	srv, cli := startIsolatedKongdForConfigTest(t, kongrpc.Config{})
 
 	// Anonymous callers must be refused on all config/draft/layout endpoints.
-	anon := Principal{Kind: "anonymous", Admission: AdmissionAnonymous, Transport: "tcp"}
+	anon := kongrpc.Principal{Kind: "anonymous", Admission: kongrpc.AdmissionAnonymous, Transport: "tcp"}
 	for _, method := range []string{
 		"config.mesh.get", "config.mesh.set",
 		"config.node.get", "config.node.set",
@@ -31,10 +32,10 @@ func TestMeshProfileAndNodeConfigRPCAuthDirtyCheckAndSecrets(t *testing.T) {
 		}
 	}
 
-	events := make(chan SequencedEvent, 32)
-	subCli, err := ConnectControl(ctx, ClientOptions{
+	events := make(chan kongrpc.SequencedEvent, 32)
+	subCli, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
 		Endpoint: srv.cfg.Endpoint,
-		OnEvent: func(ev SequencedEvent) {
+		OnEvent: func(ev kongrpc.SequencedEvent) {
 			select {
 			case events <- ev:
 			default:
@@ -47,7 +48,7 @@ func TestMeshProfileAndNodeConfigRPCAuthDirtyCheckAndSecrets(t *testing.T) {
 	defer subCli.Close(ctx)
 
 	// 1. MeshProfile update + dirty-check + live locale/archive side effects.
-	var initial MeshProfile
+	var initial kongrpc.MeshProfile
 	if _, err := cli.Call(ctx, "config.mesh.get", nil, &initial); err != nil {
 		t.Fatalf("config.mesh.get: %v", err)
 	}
@@ -58,12 +59,12 @@ func TestMeshProfileAndNodeConfigRPCAuthDirtyCheckAndSecrets(t *testing.T) {
 	updated.Interface.FavoriteModels = []string{"codex:should-not-replicate"}
 	updated.Archive.AutoArchiveSettledAfter = "7d"
 	updated.Translation.ReadingMode = "chinese"
-	updated.Themes.Custom = []MeshCustomTheme{
+	updated.Themes.Custom = []kongrpc.MeshCustomTheme{
 		{ID: "my-custom", Data: json.RawMessage(`{"id":"my-custom","name":"My Custom"}`)},
 	}
 
-	var saved1 MeshProfile
-	if _, err := cli.Call(ctx, "config.mesh.set", MeshProfileSetInput{Profile: updated}, &saved1); err != nil {
+	var saved1 kongrpc.MeshProfile
+	if _, err := cli.Call(ctx, "config.mesh.set", kongrpc.MeshProfileSetInput{Profile: updated}, &saved1); err != nil {
 		t.Fatalf("config.mesh.set: %v", err)
 	}
 	if saved1.Revision != initial.Revision+1 {
@@ -80,8 +81,8 @@ func TestMeshProfileAndNodeConfigRPCAuthDirtyCheckAndSecrets(t *testing.T) {
 	waitForEventType(t, events, "mesh_profile_changed")
 
 	// Identical update must be a no-op (no revision bump, no broadcast).
-	var saved2 MeshProfile
-	if _, err := cli.Call(ctx, "config.mesh.set", MeshProfileSetInput{Profile: saved1}, &saved2); err != nil {
+	var saved2 kongrpc.MeshProfile
+	if _, err := cli.Call(ctx, "config.mesh.set", kongrpc.MeshProfileSetInput{Profile: saved1}, &saved2); err != nil {
 		t.Fatalf("no-op config.mesh.set: %v", err)
 	}
 	if saved2.Revision != saved1.Revision {
@@ -100,7 +101,7 @@ func TestMeshProfileAndNodeConfigRPCAuthDirtyCheckAndSecrets(t *testing.T) {
 	}
 
 	// 2. NodeConfig update + secret redaction + per-device onboarding persistence.
-	var nodeInit NodeConfig
+	var nodeInit kongrpc.NodeConfig
 	if _, err := cli.Call(ctx, "config.node.get", nil, &nodeInit); err != nil {
 		t.Fatalf("config.node.get: %v", err)
 	}
@@ -114,8 +115,8 @@ func TestMeshProfileAndNodeConfigRPCAuthDirtyCheckAndSecrets(t *testing.T) {
 	nodeNext.Translation.APIKey = "sk-super-secret-value"
 	nodeNext.Translation.AllowMeshBorrow = true
 
-	var nodeSaved NodeConfig
-	if _, err := cli.Call(ctx, "config.node.set", NodeConfigSetInput{Config: nodeNext}, &nodeSaved); err != nil {
+	var nodeSaved kongrpc.NodeConfig
+	if _, err := cli.Call(ctx, "config.node.set", kongrpc.NodeConfigSetInput{Config: nodeNext}, &nodeSaved); err != nil {
 		t.Fatalf("config.node.set: %v", err)
 	}
 	if len(nodeSaved.Integrations.FavoriteModels) != 1 || nodeSaved.Integrations.FavoriteModels[0] != "codex:gpt-5.4" {
@@ -150,8 +151,8 @@ func TestMeshProfileAndNodeConfigRPCAuthDirtyCheckAndSecrets(t *testing.T) {
 	nodeClear := nodeSaved
 	nodeClear.OnboardingCompleted = false
 	nodeClear.Translation.ClearAPIKey = true
-	var nodeCleared NodeConfig
-	if _, err := cli.Call(ctx, "config.node.set", NodeConfigSetInput{Config: nodeClear}, &nodeCleared); err != nil {
+	var nodeCleared kongrpc.NodeConfig
+	if _, err := cli.Call(ctx, "config.node.set", kongrpc.NodeConfigSetInput{Config: nodeClear}, &nodeCleared); err != nil {
 		t.Fatalf("clear api key: %v", err)
 	}
 	if nodeCleared.Translation.HasAPIKey || srv.TranslationAPIKey() != "" {
@@ -195,8 +196,8 @@ func TestMeshProfileAndNodeConfigRPCAuthDirtyCheckAndSecrets(t *testing.T) {
 		t.Fatalf("expected identical draft.put changed=false")
 	}
 
-	var layoutSaved WorkspaceLayoutDocument
-	if _, err := cli.Call(ctx, "workspace.layout.put", WorkspaceLayoutPutInput{
+	var layoutSaved kongrpc.WorkspaceLayoutDocument
+	if _, err := cli.Call(ctx, "workspace.layout.put", kongrpc.WorkspaceLayoutPutInput{
 		Layout: json.RawMessage(`{"activeWindowID":"w-1","windows":[{"id":"w-1"}]}`),
 	}, &layoutSaved); err != nil {
 		t.Fatalf("workspace.layout.put: %v", err)
@@ -206,8 +207,8 @@ func TestMeshProfileAndNodeConfigRPCAuthDirtyCheckAndSecrets(t *testing.T) {
 	}
 
 	// Bootstrap must include MeshProfile, NodeConfig, WorkspaceLayout, and Drafts.
-	var boot BootstrapOutput
-	if _, err := cli.Call(ctx, "server.bootstrap", BootstrapInput{}, &boot); err != nil {
+	var boot kongrpc.BootstrapOutput
+	if _, err := cli.Call(ctx, "server.bootstrap", kongrpc.BootstrapInput{}, &boot); err != nil {
 		t.Fatalf("server.bootstrap: %v", err)
 	}
 	if boot.MeshProfile == nil || boot.MeshProfile.Interface.Language != "zh-Hans" {
@@ -225,27 +226,27 @@ func TestMeshProfileAndNodeConfigRPCAuthDirtyCheckAndSecrets(t *testing.T) {
 }
 
 func TestMergeMeshProfilesDeterministicLWWAndThemeUnion(t *testing.T) {
-	a := DefaultMeshProfile()
+	a := kongrpc.DefaultMeshProfile()
 	a.Revision = 2
 	a.UpdatedAtUnixMs = 1000
 	a.OriginHostID = "host-a"
 	a.Interface.Scheme = 1
-	a.Themes.Custom = []MeshCustomTheme{
+	a.Themes.Custom = []kongrpc.MeshCustomTheme{
 		{ID: "theme-a", Data: json.RawMessage(`{"id":"theme-a"}`)},
 		{ID: "theme-del", Data: json.RawMessage(`{"id":"theme-del"}`)},
 	}
 
-	b := DefaultMeshProfile()
+	b := kongrpc.DefaultMeshProfile()
 	b.Revision = 3
 	b.UpdatedAtUnixMs = 2000
 	b.OriginHostID = "host-b"
 	b.Interface.Scheme = 2
-	b.Themes.Custom = []MeshCustomTheme{
+	b.Themes.Custom = []kongrpc.MeshCustomTheme{
 		{ID: "theme-b", Data: json.RawMessage(`{"id":"theme-b"}`)},
 	}
 	b.Themes.DeletedIDs = map[string]int64{"theme-del": 1900}
 
-	merged, changed := MergeMeshProfiles(a, b)
+	merged, changed := kongrpc.MergeMeshProfiles(a, b)
 	if !changed {
 		t.Fatalf("expected changed=true")
 	}
@@ -262,20 +263,20 @@ func TestMergeMeshProfilesDeterministicLWWAndThemeUnion(t *testing.T) {
 
 	// A peer with an older timestamp MUST NOT overwrite a newer local edit even if the
 	// peer accumulated a higher local Revision counter while disconnected.
-	newerLocal := DefaultMeshProfile()
+	newerLocal := kongrpc.DefaultMeshProfile()
 	newerLocal.Revision = 12
 	newerLocal.UpdatedAtUnixMs = 5000
 	newerLocal.OriginHostID = "host-a"
 	newerLocal.Translation.Enabled = true
 	newerLocal.Translation.SessionOverrides = map[string]bool{"sess-1": true}
 
-	staleHighRevPeer := DefaultMeshProfile()
+	staleHighRevPeer := kongrpc.DefaultMeshProfile()
 	staleHighRevPeer.Revision = 250
 	staleHighRevPeer.UpdatedAtUnixMs = 3000
 	staleHighRevPeer.OriginHostID = "host-b"
 	staleHighRevPeer.Translation.Enabled = true // previously synced without session_overrides
 
-	merged2, changed2 := MergeMeshProfiles(newerLocal, staleHighRevPeer)
+	merged2, changed2 := kongrpc.MergeMeshProfiles(newerLocal, staleHighRevPeer)
 	if !changed2 {
 		t.Fatal("expected changed2=true when advancing Lamport revision ceiling")
 	}
@@ -289,9 +290,9 @@ func TestMergeMeshProfilesDeterministicLWWAndThemeUnion(t *testing.T) {
 
 func TestConfigMeshSetReconcilesStaleClientWithoutResettingTranslation(t *testing.T) {
 	ctx := context.Background()
-	srv, cli := startIsolatedKongdForConfigTest(t, Config{})
+	srv, cli := startIsolatedKongdForConfigTest(t, kongrpc.Config{})
 
-	var base MeshProfile
+	var base kongrpc.MeshProfile
 	if _, err := cli.Call(ctx, "config.mesh.get", nil, &base); err != nil {
 		t.Fatalf("config.mesh.get: %v", err)
 	}
@@ -301,16 +302,16 @@ func TestConfigMeshSetReconcilesStaleClientWithoutResettingTranslation(t *testin
 	fromDeviceA.Translation.Enabled = true
 	fromDeviceA.Translation.AgentOverrides = map[string]bool{"claude": true}
 	fromDeviceA.Translation.SessionOverrides = map[string]bool{"sess-keep": true}
-	var afterA MeshProfile
-	if _, err := cli.Call(ctx, "config.mesh.set", MeshProfileSetInput{Profile: fromDeviceA, Base: &base}, &afterA); err != nil {
+	var afterA kongrpc.MeshProfile
+	if _, err := cli.Call(ctx, "config.mesh.set", kongrpc.MeshProfileSetInput{Profile: fromDeviceA, Base: &base}, &afterA); err != nil {
 		t.Fatalf("Device A config.mesh.set: %v", err)
 	}
 
 	// Device B wakes up still holding `base` (where Translation was off) and changes only Composer.LastProjectID.
 	fromDeviceB := base
 	fromDeviceB.Composer.LastProjectID = "proj-mobile"
-	var afterB MeshProfile
-	if _, err := cli.Call(ctx, "config.mesh.set", MeshProfileSetInput{Profile: fromDeviceB, Base: &base}, &afterB); err != nil {
+	var afterB kongrpc.MeshProfile
+	if _, err := cli.Call(ctx, "config.mesh.set", kongrpc.MeshProfileSetInput{Profile: fromDeviceB, Base: &base}, &afterB); err != nil {
 		t.Fatalf("Device B config.mesh.set: %v", err)
 	}
 	if !afterB.Translation.Enabled || !afterB.Translation.AgentOverrides["claude"] || !afterB.Translation.SessionOverrides["sess-keep"] {
@@ -326,7 +327,7 @@ func TestConfigMeshSetReconcilesStaleClientWithoutResettingTranslation(t *testin
 
 func TestSingleSQLiteDatabaseCreatesZeroScatteredStateFiles(t *testing.T) {
 	stateDir := t.TempDir()
-	srv, err := NewServer(Config{
+	srv, err := NewServer(kongrpc.Config{
 		StateDir:       stateDir,
 		DisableMCPHTTP: true,
 	}, nil)
@@ -362,7 +363,7 @@ func TestSingleSQLiteDatabaseCreatesZeroScatteredStateFiles(t *testing.T) {
 	}
 
 	// Reboot against the same StateDir and confirm full state recovery from kong.db.
-	srv2, err := NewServer(Config{
+	srv2, err := NewServer(kongrpc.Config{
 		StateDir:       stateDir,
 		DisableMCPHTTP: true,
 	}, nil)
@@ -389,12 +390,12 @@ func TestSingleSQLiteDatabaseCreatesZeroScatteredStateFiles(t *testing.T) {
 func TestNodeConfigOneTimeOnboardingMigrationRespectsHostOwnership(t *testing.T) {
 	// 1. Legacy mesh_profile authored by THIS host adopts OnboardingCompleted=true into local NodeConfig.
 	stateOwn := t.TempDir()
-	srvOwn, err := NewServer(Config{StateDir: stateOwn, DisableMCPHTTP: true}, nil)
+	srvOwn, err := NewServer(kongrpc.Config{StateDir: stateOwn, DisableMCPHTTP: true}, nil)
 	if err != nil {
 		t.Fatalf("NewServer own: %v", err)
 	}
 	ownHostID := srvOwn.hostID
-	legacyOwn := DefaultMeshProfile()
+	legacyOwn := kongrpc.DefaultMeshProfile()
 	legacyOwn.Revision = 5
 	legacyOwn.OriginHostID = ownHostID
 	legacyOwn.Interface.OnboardingCompleted = true
@@ -417,11 +418,11 @@ func TestNodeConfigOneTimeOnboardingMigrationRespectsHostOwnership(t *testing.T)
 
 	// 2. Legacy mesh_profile authored by ANOTHER peer must NOT mark this host onboarded or adopt peer favorites.
 	statePeer := t.TempDir()
-	srvPeer, err := NewServer(Config{StateDir: statePeer, DisableMCPHTTP: true}, nil)
+	srvPeer, err := NewServer(kongrpc.Config{StateDir: statePeer, DisableMCPHTTP: true}, nil)
 	if err != nil {
 		t.Fatalf("NewServer peer: %v", err)
 	}
-	legacyPeer := DefaultMeshProfile()
+	legacyPeer := kongrpc.DefaultMeshProfile()
 	legacyPeer.Revision = 9
 	legacyPeer.OriginHostID = "hostid:some-other-device"
 	legacyPeer.Interface.OnboardingCompleted = true
@@ -443,13 +444,13 @@ func TestNodeConfigOneTimeOnboardingMigrationRespectsHostOwnership(t *testing.T)
 	_ = srvPeer.db.Close()
 }
 
-func startIsolatedKongdForConfigTest(t *testing.T, extra Config) (*Server, *Client) {
+func startIsolatedKongdForConfigTest(t *testing.T, extra kongrpc.Config) (*Server, *kongrpc.Client) {
 	t.Helper()
 	srv, _, dir := startPhase1TestServer(t, extra)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	cli, err := ConnectControl(ctx, ClientOptions{
-		Config: Config{
+	cli, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
+		Config: kongrpc.Config{
 			StateDir:   dir,
 			SocketPath: filepath.Join(dir, "s.sock"),
 			Endpoint:   "unix://" + filepath.Join(dir, "s.sock"),
@@ -462,7 +463,7 @@ func startIsolatedKongdForConfigTest(t *testing.T, extra Config) (*Server, *Clie
 	return srv, cli
 }
 
-func waitForEventType(t *testing.T, ch <-chan SequencedEvent, want string) SequencedEvent {
+func waitForEventType(t *testing.T, ch <-chan kongrpc.SequencedEvent, want string) kongrpc.SequencedEvent {
 	t.Helper()
 	deadline := time.After(3 * time.Second)
 	for {

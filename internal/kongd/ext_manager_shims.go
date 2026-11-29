@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"kong/internal/kongrpc"
 	"os"
 	"path/filepath"
 	"slices"
@@ -49,13 +50,13 @@ func (m *ExtensionManager) extensionEventDeliveryCommand(pluginID string) []stri
 
 func (m *ExtensionManager) extensionLocalServer() string {
 	if m.cfg.SocketPath != "" {
-		return UnixEndpoint(m.cfg.SocketPath)
+		return kongrpc.UnixEndpoint(m.cfg.SocketPath)
 	}
 	return "local"
 }
 
 // materializeExtensionRuntimeLocked writes <StateDir>/bin shims, __kong_ext_open, and hosts.json.
-func (m *ExtensionManager) materializeExtensionRuntimeLocked(id string, rec ExtensionRecord, mf ExtensionManifest) error {
+func (m *ExtensionManager) materializeExtensionRuntimeLocked(id string, rec kongrpc.ExtensionRecord, mf kongrpc.ExtensionManifest) error {
 	dataDir := m.pluginDataDir(id)
 	for _, sub := range []string{"", "data", "cache", "server", "logs"} {
 		if err := os.MkdirAll(filepath.Join(dataDir, sub), 0700); err != nil {
@@ -105,14 +106,14 @@ func (m *ExtensionManager) materializeExtensionRuntimeLocked(id string, rec Exte
 	}
 
 	// Write <StateDir>/bin/<cmd> shims for CLI commands declared in manifest.
-	if slices.Contains(rec.GrantedPermissions, ExtPermCLIPath) {
+	if slices.Contains(rec.GrantedPermissions, kongrpc.ExtPermCLIPath) {
 		openMode := rec.EffectiveSetting("", "open_mode", "timeline_card_only")
 		curBundle := m.currentBundleDir(id)
 		for _, cliSpec := range mf.CLI {
 			targetBin := filepath.Join(curBundle, filepath.FromSlash(cliSpec.Path))
 			for _, cmdName := range append([]string{cliSpec.Name}, cliSpec.Aliases...) {
 				cmdName = strings.TrimSpace(cmdName)
-				if cmdName == "" || IsReservedCLICommand(cmdName) {
+				if cmdName == "" || kongrpc.IsReservedCLICommand(cmdName) {
 					continue
 				}
 				shimPath := filepath.Join(binDir, cmdName)
@@ -198,7 +199,7 @@ func renderArtideckHookHelperScript(kongLauncher, stateDir, serverEndpoint, hook
 	}, "\n")
 }
 
-func (m *ExtensionManager) removePluginShimsLocked(id string, mf *ExtensionManifest) {
+func (m *ExtensionManager) removePluginShimsLocked(id string, mf *kongrpc.ExtensionManifest) {
 	binDir := filepath.Join(m.cfg.StateDir, "bin")
 	marker := extShimMarkerPrefix + id
 	if mf != nil {
@@ -239,11 +240,11 @@ func (m *ExtensionManager) rebuildClaudeViewsLocked() error {
 	}
 	keepDirs := make(map[string]bool)
 	for id, rec := range m.index.Items {
-		if !rec.Enabled || rec.State != ExtStateActive {
+		if !rec.Enabled || rec.State != kongrpc.ExtStateActive {
 			continue
 		}
 		mf := m.manifests[id]
-		if mf == nil || mf.Skills == nil || !slices.Contains(rec.GrantedPermissions, ExtPermSkillsRegister) {
+		if mf == nil || mf.Skills == nil || !slices.Contains(rec.GrantedPermissions, kongrpc.ExtPermSkillsRegister) {
 			continue
 		}
 		skillsSrc := filepath.Join(m.currentBundleDir(id), filepath.FromSlash(mf.Skills.Root))
@@ -253,7 +254,7 @@ func (m *ExtensionManager) rebuildClaudeViewsLocked() error {
 		}
 		profiles := mf.Skills.Profiles
 		if len(profiles) == 0 {
-			profiles = map[string]ExtensionSkillProfile{
+			profiles = map[string]kongrpc.ExtensionSkillProfile{
 				"default": {Include: []string{"*"}},
 			}
 		}
@@ -316,7 +317,7 @@ func (m *ExtensionManager) rebuildClaudeViewsLocked() error {
 }
 
 // SetEnabled enables or disables an installed extension atomically.
-func (m *ExtensionManager) SetEnabled(ctx context.Context, id string, enabled bool) (ExtensionStatusInfo, error) {
+func (m *ExtensionManager) SetEnabled(ctx context.Context, id string, enabled bool) (kongrpc.ExtensionStatusInfo, error) {
 	m.nodeProbe.lifecycleMu.Lock()
 	defer m.nodeProbe.lifecycleMu.Unlock()
 	id = strings.TrimSpace(id)
@@ -324,7 +325,7 @@ func (m *ExtensionManager) SetEnabled(ctx context.Context, id string, enabled bo
 	rec, ok := m.index.Items[id]
 	if !ok {
 		m.mu.Unlock()
-		return ExtensionStatusInfo{}, fmt.Errorf("extension %q is not installed", id)
+		return kongrpc.ExtensionStatusInfo{}, fmt.Errorf("extension %q is not installed", id)
 	}
 	mf := m.manifests[id]
 	m.mu.Unlock()
@@ -338,7 +339,7 @@ func (m *ExtensionManager) SetEnabled(ctx context.Context, id string, enabled bo
 	rec, ok = m.index.Items[id]
 	if !ok {
 		m.mu.Unlock()
-		return ExtensionStatusInfo{}, fmt.Errorf("extension %q is not installed", id)
+		return kongrpc.ExtensionStatusInfo{}, fmt.Errorf("extension %q is not installed", id)
 	}
 	rec.Enabled = enabled
 	rec.UpdatedAt = time.Now().UTC()
@@ -347,18 +348,18 @@ func (m *ExtensionManager) SetEnabled(ctx context.Context, id string, enabled bo
 			loaded, lErr := readAndValidateManifest(m.currentBundleDir(id))
 			if lErr != nil {
 				m.mu.Unlock()
-				return ExtensionStatusInfo{}, lErr
+				return kongrpc.ExtensionStatusInfo{}, lErr
 			}
 			mf = &loaded
 			m.manifests[id] = mf
 		}
-		rec.State = ExtStateActive
+		rec.State = kongrpc.ExtStateActive
 		if err := m.materializeExtensionRuntimeLocked(id, rec, *mf); err != nil {
 			m.mu.Unlock()
-			return ExtensionStatusInfo{}, err
+			return kongrpc.ExtensionStatusInfo{}, err
 		}
 	} else {
-		rec.State = ExtStateInstalledDisabled
+		rec.State = kongrpc.ExtStateInstalledDisabled
 		m.removePluginShimsLocked(id, mf)
 		m.revokeViewTicketsForPlugin(id)
 	}
@@ -367,7 +368,7 @@ func (m *ExtensionManager) SetEnabled(ctx context.Context, id string, enabled bo
 	_ = m.rebuildClaudeViewsLocked()
 	if err := m.saveIndexLocked(); err != nil {
 		m.mu.Unlock()
-		return ExtensionStatusInfo{}, err
+		return kongrpc.ExtensionStatusInfo{}, err
 	}
 	info := m.statusInfoLocked(id, rec, nodeOK, nodeVer)
 	m.mu.Unlock()
@@ -377,7 +378,7 @@ func (m *ExtensionManager) SetEnabled(ctx context.Context, id string, enabled bo
 }
 
 // Configure updates global settings or project-level overrides for an installed extension.
-func (m *ExtensionManager) Configure(ctx context.Context, in PluginConfigureInput) (ExtensionStatusInfo, error) {
+func (m *ExtensionManager) Configure(ctx context.Context, in kongrpc.PluginConfigureInput) (kongrpc.ExtensionStatusInfo, error) {
 	m.nodeProbe.lifecycleMu.Lock()
 	defer m.nodeProbe.lifecycleMu.Unlock()
 	id := strings.TrimSpace(in.ID)
@@ -387,7 +388,7 @@ func (m *ExtensionManager) Configure(ctx context.Context, in PluginConfigureInpu
 	rec, ok := m.index.Items[id]
 	if !ok {
 		m.mu.Unlock()
-		return ExtensionStatusInfo{}, fmt.Errorf("extension %q is not installed", id)
+		return kongrpc.ExtensionStatusInfo{}, fmt.Errorf("extension %q is not installed", id)
 	}
 	mf := m.manifests[id]
 	if len(in.Settings) > 0 {
@@ -400,7 +401,7 @@ func (m *ExtensionManager) Configure(ctx context.Context, in PluginConfigureInpu
 	}
 	if pid := strings.TrimSpace(in.ProjectID); pid != "" {
 		if rec.ProjectOverrides == nil {
-			rec.ProjectOverrides = make(map[string]ExtensionProjectOverride)
+			rec.ProjectOverrides = make(map[string]kongrpc.ExtensionProjectOverride)
 		}
 		if in.ClearProject {
 			delete(rec.ProjectOverrides, pid)
@@ -416,7 +417,7 @@ func (m *ExtensionManager) Configure(ctx context.Context, in PluginConfigureInpu
 	_ = m.rebuildClaudeViewsLocked()
 	if err := m.saveIndexLocked(); err != nil {
 		m.mu.Unlock()
-		return ExtensionStatusInfo{}, err
+		return kongrpc.ExtensionStatusInfo{}, err
 	}
 	info := m.statusInfoLocked(id, rec, nodeOK, nodeVer)
 	m.mu.Unlock()
@@ -427,7 +428,7 @@ func (m *ExtensionManager) Configure(ctx context.Context, in PluginConfigureInpu
 
 // Uninstall performs the strict 5-step zero-residue teardown:
 // fence traffic -> unmount shims/skills/views -> stop Hub & watcher PGIDs -> wipe bundle (+ data on purge).
-func (m *ExtensionManager) Uninstall(ctx context.Context, in PluginUninstallInput) (PluginUninstallOutput, error) {
+func (m *ExtensionManager) Uninstall(ctx context.Context, in kongrpc.PluginUninstallInput) (kongrpc.PluginUninstallOutput, error) {
 	m.nodeProbe.lifecycleMu.Lock()
 	defer m.nodeProbe.lifecycleMu.Unlock()
 	id := strings.TrimSpace(in.ID)
@@ -435,11 +436,11 @@ func (m *ExtensionManager) Uninstall(ctx context.Context, in PluginUninstallInpu
 	rec, ok := m.index.Items[id]
 	if !ok {
 		m.mu.Unlock()
-		return PluginUninstallOutput{}, fmt.Errorf("extension %q is not installed", id)
+		return kongrpc.PluginUninstallOutput{}, fmt.Errorf("extension %q is not installed", id)
 	}
 	mf := m.manifests[id]
 	rec.Enabled = false
-	rec.State = ExtStateDeactivating
+	rec.State = kongrpc.ExtStateDeactivating
 	m.index.Items[id] = rec
 	m.refreshActiveFlagLocked()
 	m.removePluginShimsLocked(id, mf)
@@ -482,7 +483,7 @@ func (m *ExtensionManager) Uninstall(ctx context.Context, in PluginUninstallInpu
 	if mf != nil && mf.Hooks != nil && mf.Hooks.ProjectGitignore != nil {
 		note = fmt.Sprintf("Project-local %s/ directories belong to your repositories and were left untouched.", mf.Hooks.ProjectGitignore.Dir)
 	}
-	return PluginUninstallOutput{
+	return kongrpc.PluginUninstallOutput{
 		ID:                id,
 		Removed:           true,
 		PurgedData:        purged,
@@ -499,7 +500,7 @@ func (m *ExtensionManager) ShutdownAll(ctx context.Context) {
 	m.extensionSocketTransport.CloseIdleConnections()
 	m.mu.RLock()
 	ids := make([]string, 0, len(m.index.Items))
-	mfs := make(map[string]*ExtensionManifest, len(m.manifests))
+	mfs := make(map[string]*kongrpc.ExtensionManifest, len(m.manifests))
 	for id := range m.index.Items {
 		ids = append(ids, id)
 		mfs[id] = m.manifests[id]
@@ -511,6 +512,6 @@ func (m *ExtensionManager) ShutdownAll(ctx context.Context) {
 	}
 }
 
-func (m *ExtensionManager) stopExtensionProcesses(ctx context.Context, id string, mf *ExtensionManifest) (int, error) {
+func (m *ExtensionManager) stopExtensionProcesses(ctx context.Context, id string, mf *kongrpc.ExtensionManifest) (int, error) {
 	return m.stopExtensionProcessesMode(ctx, id, mf, false)
 }

@@ -2,7 +2,6 @@ package main
 
 import (
 	"slices"
-	"strings"
 	"testing"
 
 	"kong/internal/agentsvc"
@@ -172,8 +171,8 @@ func TestAntigravityUIAlignmentSlashCompactEffortModalityAndSendBlock(t *testing
 	if !slices.Contains(tt.Texts(), "Allows shell commands without prompting for this thread.") {
 		t.Fatalf("expected approval security warning row to render, texts=%v", tt.Texts())
 	}
-	if label := agentToolStepLabel(tx, h.repoDir, sv.items[1]); strings.Contains(strings.ToLower(label), "proposed") {
-		t.Fatalf("expected checklist plan title rather than proposed plan, got %q", label)
+	if label := agentToolStepLabel(tx, h.repoDir, sv.items[1]); label != "Tasks 1/2 · Apply patch" {
+		t.Fatalf("expected T3-aligned checklist label %q, got %q", "Tasks 1/2 · Apply patch", label)
 	}
 
 	// 7. Antigravity subagent resolution and engine fallback work without Codex hardcoding.
@@ -198,7 +197,7 @@ func TestAntigravityUIAlignmentSlashCompactEffortModalityAndSendBlock(t *testing
 		t.Fatalf("expected agentResolveSubagentSession to match antigravity child session, ok=%v resolved=%+v", ok, resolved)
 	}
 
-	// 8. turn_plan_updated preserves running status until completed.
+	// 8. turn_plan_updated settles immediately, updates task progress, isolates from tool groups, and extracts proposed plan title.
 	a.applyAgentSessionEvent(agentsvc.SessionEvent{
 		Type:      "turn_plan_updated",
 		SessionID: sess.ID,
@@ -215,8 +214,11 @@ func TestAntigravityUIAlignmentSlashCompactEffortModalityAndSendBlock(t *testing
 		},
 	})
 	planItem := sv.itemByID["t2-plan"]
-	if planItem == nil || planItem.Completed || planItem.Status != "running" || planItem.Source != "checklist" {
-		t.Fatalf("expected running checklist plan item, got %+v", planItem)
+	if planItem == nil || !planItem.Completed || planItem.Status != "completed" || planItem.Source != "checklist" {
+		t.Fatalf("expected checklist turn_plan_updated to settle immediately, got %+v", planItem)
+	}
+	if label := agentToolStepLabel(tx, h.repoDir, planItem); label != "Tasks 0/1 · Running step" {
+		t.Fatalf("expected running step checklist label, got %q", label)
 	}
 	a.applyAgentSessionEvent(agentsvc.SessionEvent{
 		Type:      "turn_plan_updated",
@@ -235,6 +237,27 @@ func TestAntigravityUIAlignmentSlashCompactEffortModalityAndSendBlock(t *testing
 	})
 	if !planItem.Completed || planItem.Status != "completed" {
 		t.Fatalf("expected completed checklist plan item, got %+v", planItem)
+	}
+	if label := agentToolStepLabel(tx, h.repoDir, planItem); label != "Tasks 1/1" {
+		t.Fatalf("expected all-done checklist label %q, got %q", "Tasks 1/1", label)
+	}
+	groups := buildAgentTimelineGroups([]*agentRenderItem{
+		{ID: "c1", TurnID: "t2", Kind: "command", Completed: true, Status: "completed", Command: "pwd"},
+		planItem,
+		{ID: "c2", TurnID: "t2", Kind: "command", Completed: true, Status: "completed", Command: "ls"},
+	})
+	if len(groups) != 3 || len(groups[1].items) != 1 || groups[1].items[0] != planItem || groups[1].running {
+		t.Fatalf("expected checklist plan to split into its own non-running group, got %+v", groups)
+	}
+	proposed := &agentRenderItem{
+		ID: "p-prop", TurnID: "t2", Kind: "plan", Source: "proposed", Completed: true, Status: "completed",
+		Text: "# Rollout Plan\n\n## Summary\n\n1. Step one",
+	}
+	if got := agentToolStepLabel(tx, h.repoDir, proposed); got != "Rollout Plan" {
+		t.Fatalf("expected proposed plan heading %q, got %q", "Rollout Plan", got)
+	}
+	if stripped := stripDisplayedPlanMarkdown(proposed.Text); stripped != "1. Step one" {
+		t.Fatalf("expected stripped proposed plan body %q, got %q", "1. Step one", stripped)
 	}
 
 	// 9. Antigravity remembered model & effort are preserved when signed out / catalog empty.

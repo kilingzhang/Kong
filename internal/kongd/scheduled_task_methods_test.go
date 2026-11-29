@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/kongrpc"
 )
 
 func TestScheduledTaskRPCAndWebhookHTTP(t *testing.T) {
@@ -24,12 +25,12 @@ func TestScheduledTaskRPCAndWebhookHTTP(t *testing.T) {
 
 	stateDir := t.TempDir()
 	repoDir := t.TempDir()
-	cfg := Config{
+	cfg := kongrpc.Config{
 		StateDir:       stateDir,
 		SocketPath:     filepath.Join(stateDir, "kong.sock"),
 		DisableMCPHTTP: true,
 	}
-	resolved, err := ResolveConfig(cfg)
+	resolved, err := kongrpc.ResolveConfig(cfg)
 	if err != nil {
 		t.Fatalf("ResolveConfig: %v", err)
 	}
@@ -55,11 +56,11 @@ func TestScheduledTaskRPCAndWebhookHTTP(t *testing.T) {
 		evMu   sync.Mutex
 		events []agentsvc.ScheduledTaskListResult
 	)
-	cl, _, err := Connect(ctx, ClientOptions{
+	cl, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
 		Config:      resolved,
 		ClientLabel: "sched-test-client",
 		AutoStart:   false,
-		OnEvent: func(ev SequencedEvent) {
+		OnEvent: func(ev kongrpc.SequencedEvent) {
 			if ev.Type == "agent_scheduled_tasks_changed" {
 				var res agentsvc.ScheduledTaskListResult
 				if json.Unmarshal(ev.Data, &res) == nil {

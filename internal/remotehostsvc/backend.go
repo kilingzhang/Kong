@@ -10,10 +10,10 @@ import (
 	"sync"
 	"time"
 
-	"kong/internal/kongd"
 	"kong/internal/remotehost"
 
 	"github.com/egoist/mygo/native"
+	"kong/internal/kongrpc"
 )
 
 type backend struct {
@@ -38,15 +38,15 @@ type encodeOutput struct {
 
 type subscriber struct {
 	id            string
-	video         chan kongd.RemoteHostFrame
-	audio         chan kongd.RemoteHostFrame
+	video         chan kongrpc.RemoteHostFrame
+	audio         chan kongrpc.RemoteHostFrame
 	done          chan struct{}
 	needsKeyframe bool
 }
 
-var _ kongd.RemoteHostBackend = (*backend)(nil)
+var _ kongrpc.RemoteHostBackend = (*backend)(nil)
 
-func New() (kongd.RemoteHostBackend, error) {
+func New() (kongrpc.RemoteHostBackend, error) {
 	service, err := remotehost.New()
 	if err != nil {
 		return nil, backendError(err)
@@ -59,50 +59,50 @@ func newBackend(service remotehost.Service) *backend {
 	return &backend{service: service, outputs: make(map[remotehost.CaptureOptions]*encodeOutput)}
 }
 
-func (b *backend) Info(ctx context.Context) (kongd.RemoteHostInfo, error) {
+func (b *backend) Info(ctx context.Context) (kongrpc.RemoteHostInfo, error) {
 	info, err := b.service.Info(ctx)
-	return kongd.RemoteHostInfo(info), backendError(err)
+	return kongrpc.RemoteHostInfo(info), backendError(err)
 }
 
-func (b *backend) Displays(ctx context.Context) ([]kongd.RemoteHostDisplay, error) {
+func (b *backend) Displays(ctx context.Context) ([]kongrpc.RemoteHostDisplay, error) {
 	displays, err := b.service.Displays(ctx)
-	result := make([]kongd.RemoteHostDisplay, 0, len(displays))
+	result := make([]kongrpc.RemoteHostDisplay, 0, len(displays))
 	for _, display := range displays {
-		result = append(result, kongd.RemoteHostDisplay(display))
+		result = append(result, kongrpc.RemoteHostDisplay(display))
 	}
 	return result, backendError(err)
 }
 
-func (b *backend) Windows(ctx context.Context) ([]kongd.RemoteHostWindow, error) {
+func (b *backend) Windows(ctx context.Context) ([]kongrpc.RemoteHostWindow, error) {
 	windows, err := b.service.Windows(ctx)
-	result := make([]kongd.RemoteHostWindow, 0, len(windows))
+	result := make([]kongrpc.RemoteHostWindow, 0, len(windows))
 	for _, window := range windows {
-		result = append(result, kongd.RemoteHostWindow(window))
+		result = append(result, kongrpc.RemoteHostWindow(window))
 	}
 	return result, backendError(err)
 }
 
-func (b *backend) Capture(ctx context.Context, encoderID string, opts kongd.RemoteHostCaptureOptions) iter.Seq2[kongd.RemoteHostFrame, error] {
+func (b *backend) Capture(ctx context.Context, encoderID string, opts kongrpc.RemoteHostCaptureOptions) iter.Seq2[kongrpc.RemoteHostFrame, error] {
 	options := remotehost.CaptureOptions{
 		Target: remotehost.CaptureTarget(opts.Target), Mode: remotehost.CaptureMode(opts.Mode), Codec: remotehost.Codec(opts.Codec),
 		MaxWidth: opts.MaxWidth, MaxHeight: opts.MaxHeight, FPS: opts.FPS, Quality: opts.Quality,
 		ShowCursor: opts.ShowCursor, ExcludeKong: opts.ExcludeKong, Preset: opts.Preset,
 		CaptureAudio: opts.CaptureAudio, HDR: opts.HDR, Chroma444: opts.Chroma444,
 	}
-	return func(yield func(kongd.RemoteHostFrame, error) bool) {
+	return func(yield func(kongrpc.RemoteHostFrame, error) bool) {
 		if ctx.Err() != nil {
 			return
 		}
 		sub := &subscriber{
 			id:            encoderID,
-			video:         make(chan kongd.RemoteHostFrame, 6),
-			audio:         make(chan kongd.RemoteHostFrame, 8),
+			video:         make(chan kongrpc.RemoteHostFrame, 6),
+			audio:         make(chan kongrpc.RemoteHostFrame, 8),
 			done:          make(chan struct{}),
 			needsKeyframe: true,
 		}
 		out, err := b.subscribe(options, sub)
 		if err != nil {
-			yield(kongd.RemoteHostFrame{}, err)
+			yield(kongrpc.RemoteHostFrame{}, err)
 			return
 		}
 		defer b.unsubscribe(options, out, sub)
@@ -160,7 +160,7 @@ func (b *backend) Capture(ctx context.Context, encoderID string, opts kongd.Remo
 					return
 				}
 				if out.terminal != nil {
-					yield(kongd.RemoteHostFrame{}, out.terminal)
+					yield(kongrpc.RemoteHostFrame{}, out.terminal)
 				}
 				return
 			}
@@ -209,8 +209,8 @@ func (b *backend) runOutput(ctx context.Context, opts remotehost.CaptureOptions,
 			terminal = backendError(err)
 			break
 		}
-		value := kongd.RemoteHostFrame{
-			Data: frame.Data, Codec: kongd.RemoteHostCodec(frame.Codec), Keyframe: frame.Keyframe,
+		value := kongrpc.RemoteHostFrame{
+			Data: frame.Data, Codec: kongrpc.RemoteHostCodec(frame.Codec), Keyframe: frame.Keyframe,
 			Width: frame.Width, Height: frame.Height, PTSMicros: frame.PTSMicros, AVCC: frame.AVCC,
 		}
 		needIDR := false
@@ -251,7 +251,7 @@ func (b *backend) runOutput(ctx context.Context, opts remotehost.CaptureOptions,
 	}
 }
 
-func (s *subscriber) offer(frame kongd.RemoteHostFrame) (needIDR bool) {
+func (s *subscriber) offer(frame kongrpc.RemoteHostFrame) (needIDR bool) {
 	if frame.Codec.IsAudio() {
 		select {
 		case s.audio <- frame:
@@ -352,7 +352,7 @@ func (b *backend) VerifyPeerProcess(ctx context.Context, pid int, bundleID, team
 	return ok, backendError(err)
 }
 
-func (b *backend) SendInput(ctx context.Context, events []kongd.RemoteHostInputEvent) error {
+func (b *backend) SendInput(ctx context.Context, events []kongrpc.RemoteHostInputEvent) error {
 	input := make([]remotehost.InputEvent, 0, len(events))
 	for _, event := range events {
 		input = append(input, remotehost.InputEvent(event))
@@ -362,9 +362,9 @@ func (b *backend) SendInput(ctx context.Context, events []kongd.RemoteHostInputE
 
 func (b *backend) ReleaseInput() error { return backendError(b.service.ReleaseInput()) }
 
-func (b *backend) GetClipboard(ctx context.Context, lastChangeCount int64) (kongd.RemoteHostClipboardSnapshot, error) {
+func (b *backend) GetClipboard(ctx context.Context, lastChangeCount int64) (kongrpc.RemoteHostClipboardSnapshot, error) {
 	snap, err := b.service.GetClipboard(ctx, lastChangeCount)
-	return kongd.RemoteHostClipboardSnapshot(snap), backendError(err)
+	return kongrpc.RemoteHostClipboardSnapshot(snap), backendError(err)
 }
 
 func (b *backend) SetClipboard(ctx context.Context, text string) error {
@@ -380,16 +380,16 @@ func (b *backend) CursorShape(ctx context.Context) (string, error) {
 	return shape, backendError(err)
 }
 
-func (b *backend) CursorState(ctx context.Context, displayID uint32) (kongd.RemoteHostCursorState, error) {
+func (b *backend) CursorState(ctx context.Context, displayID uint32) (kongrpc.RemoteHostCursorState, error) {
 	st, err := b.service.CursorState(ctx, displayID)
-	return kongd.RemoteHostCursorState(st), backendError(err)
+	return kongrpc.RemoteHostCursorState(st), backendError(err)
 }
 
-func (b *backend) DisplayModes(ctx context.Context, displayID uint32) ([]kongd.RemoteHostDisplayMode, error) {
+func (b *backend) DisplayModes(ctx context.Context, displayID uint32) ([]kongrpc.RemoteHostDisplayMode, error) {
 	modes, err := b.service.DisplayModes(ctx, displayID)
-	out := make([]kongd.RemoteHostDisplayMode, 0, len(modes))
+	out := make([]kongrpc.RemoteHostDisplayMode, 0, len(modes))
 	for _, m := range modes {
-		out = append(out, kongd.RemoteHostDisplayMode(m))
+		out = append(out, kongrpc.RemoteHostDisplayMode(m))
 	}
 	return out, backendError(err)
 }
@@ -402,20 +402,20 @@ func (b *backend) RestoreDisplayModes(ctx context.Context) error {
 	return backendError(b.service.RestoreDisplayModes(ctx))
 }
 
-func (b *backend) EnsureVirtualDisplay(ctx context.Context, width, height int, hidpi bool) (kongd.RemoteHostDisplay, error) {
+func (b *backend) EnsureVirtualDisplay(ctx context.Context, width, height int, hidpi bool) (kongrpc.RemoteHostDisplay, error) {
 	disp, err := b.service.EnsureVirtualDisplay(ctx, width, height, hidpi)
-	return kongd.RemoteHostDisplay(disp), backendError(err)
+	return kongrpc.RemoteHostDisplay(disp), backendError(err)
 }
 
 func (b *backend) DestroyVirtualDisplay(ctx context.Context) error {
 	return backendError(b.service.DestroyVirtualDisplay(ctx))
 }
 
-func (b *backend) Apps(ctx context.Context) ([]kongd.RemoteHostApp, error) {
+func (b *backend) Apps(ctx context.Context) ([]kongrpc.RemoteHostApp, error) {
 	apps, err := b.service.Apps(ctx)
-	out := make([]kongd.RemoteHostApp, 0, len(apps))
+	out := make([]kongrpc.RemoteHostApp, 0, len(apps))
 	for _, a := range apps {
-		out = append(out, kongd.RemoteHostApp(a))
+		out = append(out, kongrpc.RemoteHostApp(a))
 	}
 	return out, backendError(err)
 }
@@ -424,9 +424,9 @@ func (b *backend) OpenApp(ctx context.Context, bundleID, path string) error {
 	return backendError(b.service.OpenApp(ctx, bundleID, path))
 }
 
-func (b *backend) FocusWindow(ctx context.Context, pid int, windowID, displayID uint32, fit bool) (kongd.RemoteHostWindowPlacement, error) {
+func (b *backend) FocusWindow(ctx context.Context, pid int, windowID, displayID uint32, fit bool) (kongrpc.RemoteHostWindowPlacement, error) {
 	placed, err := b.service.FocusWindow(ctx, pid, windowID, displayID, fit)
-	return kongd.RemoteHostWindowPlacement(placed), backendError(err)
+	return kongrpc.RemoteHostWindowPlacement(placed), backendError(err)
 }
 
 func (b *backend) WindowAction(ctx context.Context, pid int, windowID uint32, action string) error {
@@ -491,22 +491,22 @@ func backendError(err error) error {
 	var nativeError *native.Error
 	if errors.As(err, &nativeError) {
 		switch nativeError.Code {
-		case kongd.ErrCodePermissionRequired:
-			return kongd.RemoteHostAPIError(nativeError.Code, "Kong Server needs the corresponding macOS privacy permission.")
-		case kongd.ErrCodePermissionDenied:
-			return kongd.RemoteHostAPIError(nativeError.Code, "macOS denied screen capture.")
-		case kongd.ErrCodeScreenLocked:
-			return kongd.RemoteHostAPIError(nativeError.Code, "The interactive desktop is unavailable or locked.")
-		case kongd.ErrCodeSecureInputActive:
-			return kongd.RemoteHostAPIError(nativeError.Code, "macOS secure input is active.")
-		case kongd.ErrCodeTargetReadOnly:
-			return kongd.RemoteHostAPIError(nativeError.Code, "The target is protected or does not accept this action.")
-		case kongd.ErrCodeTargetNotFound:
-			return kongd.RemoteHostAPIError(nativeError.Code, "The desktop target is no longer available.")
+		case kongrpc.ErrCodePermissionRequired:
+			return kongrpc.RemoteHostAPIError(nativeError.Code, "Kong Server needs the corresponding macOS privacy permission.")
+		case kongrpc.ErrCodePermissionDenied:
+			return kongrpc.RemoteHostAPIError(nativeError.Code, "macOS denied screen capture.")
+		case kongrpc.ErrCodeScreenLocked:
+			return kongrpc.RemoteHostAPIError(nativeError.Code, "The interactive desktop is unavailable or locked.")
+		case kongrpc.ErrCodeSecureInputActive:
+			return kongrpc.RemoteHostAPIError(nativeError.Code, "macOS secure input is active.")
+		case kongrpc.ErrCodeTargetReadOnly:
+			return kongrpc.RemoteHostAPIError(nativeError.Code, "The target is protected or does not accept this action.")
+		case kongrpc.ErrCodeTargetNotFound:
+			return kongrpc.RemoteHostAPIError(nativeError.Code, "The desktop target is no longer available.")
 		}
 	}
 	if errors.Is(err, errors.ErrUnsupported) {
-		return kongd.RemoteHostAPIError(kongd.ErrCodeRemoteHostUnsupported, "Native remote host is unavailable.")
+		return kongrpc.RemoteHostAPIError(kongrpc.ErrCodeRemoteHostUnsupported, "Native remote host is unavailable.")
 	}
 	return err
 }

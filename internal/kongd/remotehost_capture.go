@@ -5,6 +5,7 @@ package kongd
 import (
 	"context"
 	"errors"
+	"kong/internal/kongrpc"
 	"sort"
 	"strings"
 	"time"
@@ -12,23 +13,23 @@ import (
 
 // StartCapture creates one viewer session. Resources are attached only when a
 // media connection passes its second authentication.
-func (m *RemoteHostManager) StartCapture(ctx context.Context, subj remoteHostSubject, req RemoteHostCaptureOptions) (RemoteHostStartResult, error) {
+func (m *RemoteHostManager) StartCapture(ctx context.Context, subj remoteHostSubject, req kongrpc.RemoteHostCaptureOptions) (kongrpc.RemoteHostStartResult, error) {
 	if err := m.authz.Authorize(subj, remoteHostActionCapture); err != nil {
-		return RemoteHostStartResult{}, err
+		return kongrpc.RemoteHostStartResult{}, err
 	}
 	if apiErr := m.requireTrustedHelper(); apiErr != nil {
-		return RemoteHostStartResult{}, apiErr
+		return kongrpc.RemoteHostStartResult{}, apiErr
 	}
 	if err := m.requireViewPolicy(subj); err != nil {
-		return RemoteHostStartResult{}, err
+		return kongrpc.RemoteHostStartResult{}, err
 	}
-	if st := m.permissionState(RemoteHostPermissionScreenRecording); st != RemoteHostPermissionGranted {
-		return RemoteHostStartResult{}, RemoteHostAPIError(ErrCodePermissionRequired, "Screen recording is not granted to Kong Server.")
+	if st := m.permissionState(kongrpc.RemoteHostPermissionScreenRecording); st != kongrpc.RemoteHostPermissionGranted {
+		return kongrpc.RemoteHostStartResult{}, kongrpc.RemoteHostAPIError(kongrpc.ErrCodePermissionRequired, "Screen recording is not granted to Kong Server.")
 	}
-	if err := m.env.securityBlock(); err != nil {
-		return RemoteHostStartResult{}, err
+	if err := m.env.SecurityBlock(); err != nil {
+		return kongrpc.RemoteHostStartResult{}, err
 	}
-	if m.env.screenLocked() {
+	if m.env.IsScreenLocked() {
 		m.mu.Lock()
 		autoUnlock := m.settings.AutoUnlockEnabled
 		m.mu.Unlock()
@@ -40,13 +41,13 @@ func (m *RemoteHostManager) StartCapture(ctx context.Context, subj remoteHostSub
 	}
 	req.Target.Kind = strings.ToLower(strings.TrimSpace(req.Target.Kind))
 	if req.Target.Kind != "display" && req.Target.Kind != "window" {
-		return RemoteHostStartResult{}, NewAPIError(ErrCodeBadRequest, 400, "target.kind must be display or window")
+		return kongrpc.RemoteHostStartResult{}, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "target.kind must be display or window")
 	}
 	if req.Target.Kind == "display" && req.Target.DisplayID == 0 {
-		return RemoteHostStartResult{}, NewAPIError(ErrCodeBadRequest, 400, "target.display_id is required")
+		return kongrpc.RemoteHostStartResult{}, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "target.display_id is required")
 	}
 	if req.Target.Kind == "window" && req.Target.WindowID == 0 {
-		return RemoteHostStartResult{}, NewAPIError(ErrCodeBadRequest, 400, "target.window_id is required")
+		return kongrpc.RemoteHostStartResult{}, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "target.window_id is required")
 	}
 	preset := remoteHostResolvePreset(req.Preset, req.Mode, req.Codec)
 	req = remoteHostClampCapture(preset, req)
@@ -87,7 +88,7 @@ func (m *RemoteHostManager) StartCapture(ctx context.Context, subj remoteHostSub
 	if owned >= remoteHostMaxPerSubject || total >= remoteHostMaxSessions {
 		m.mu.Unlock()
 		m.postStateChange()
-		return RemoteHostStartResult{}, RemoteHostAPIError(ErrCodeSessionLimit, "Too many active host sessions.")
+		return kongrpc.RemoteHostStartResult{}, kongrpc.RemoteHostAPIError(kongrpc.ErrCodeSessionLimit, "Too many active host sessions.")
 	}
 	reused := false
 	for _, existing := range m.sessions {
@@ -114,11 +115,11 @@ func (m *RemoteHostManager) StartCapture(ctx context.Context, subj remoteHostSub
 		expiresAt:    now.Add(remoteHostPendingTTL),
 	}
 	m.sessions[session.id] = session
-	m.audit.Write(RemoteHostAuditRecord{
+	m.audit.Write(kongrpc.RemoteHostAuditRecord{
 		Event: "capture.start", PrincipalKind: subj.kind, DesktopDeviceID: subj.pairedClientID,
 		SessionID: session.id, Target: req.Target.Key(), Result: "pending",
 	})
-	out := RemoteHostStartResult{
+	out := kongrpc.RemoteHostStartResult{
 		SessionID: session.id,
 		Ticket:    m.tickets.issue(session.id, subj.key, subj.pairedClientID, subj.authzVersion, now, remoteHostPendingTTL),
 		TTLSec:    int(remoteHostPendingTTL / time.Second),
@@ -141,15 +142,15 @@ func (m *RemoteHostManager) StopCapture(subj remoteHostSubject, sessionID string
 	s := m.sessions[sessionID]
 	if s == nil || s.state == remoteHostStateClosed {
 		m.mu.Unlock()
-		return RemoteHostAPIError(ErrCodeSessionExpired, "This session has ended.")
+		return kongrpc.RemoteHostAPIError(kongrpc.ErrCodeSessionExpired, "This session has ended.")
 	}
 	if subj.kind != remoteHostSubjectLocalUI && s.owner.key != subj.key {
 		m.mu.Unlock()
-		return RemoteHostAPIError(ErrCodeInvalidTicket, "This session belongs to another device.")
+		return kongrpc.RemoteHostAPIError(kongrpc.ErrCodeInvalidTicket, "This session belongs to another device.")
 	}
 	wasRemote := s.owner.isPairedDevice()
 	m.closeSessionLocked(s, "stopped")
-	m.audit.Write(RemoteHostAuditRecord{
+	m.audit.Write(kongrpc.RemoteHostAuditRecord{
 		Event: "capture.stop", PrincipalKind: subj.kind, DesktopDeviceID: subj.pairedClientID,
 		SessionID: sessionID, Result: "ok",
 	})
@@ -160,13 +161,13 @@ func (m *RemoteHostManager) StopCapture(subj remoteHostSubject, sessionID string
 }
 
 // CaptureList lists sessions visible to the subject.
-func (m *RemoteHostManager) CaptureList(subj remoteHostSubject) ([]RemoteHostSessionSummary, error) {
+func (m *RemoteHostManager) CaptureList(subj remoteHostSubject) ([]kongrpc.RemoteHostSessionSummary, error) {
 	if err := m.authz.Authorize(subj, remoteHostActionEnumerate); err != nil {
 		return nil, err
 	}
 	m.mu.Lock()
 	m.pruneSessionsLocked()
-	out := make([]RemoteHostSessionSummary, 0, len(m.sessions))
+	out := make([]kongrpc.RemoteHostSessionSummary, 0, len(m.sessions))
 	for _, s := range m.sessions {
 		if subj.kind != remoteHostSubjectLocalUI && s.owner.key != subj.key {
 			continue
@@ -182,12 +183,12 @@ func (m *RemoteHostManager) CaptureList(subj remoteHostSubject) ([]RemoteHostSes
 	return out, nil
 }
 
-func remoteHostSessionSummary(s *remoteHostSession) RemoteHostSessionSummary {
+func remoteHostSessionSummary(s *remoteHostSession) kongrpc.RemoteHostSessionSummary {
 	viewers := 0
 	if s.viewer != nil {
 		viewers = 1
 	}
-	return RemoteHostSessionSummary{
+	return kongrpc.RemoteHostSessionSummary{
 		ID: s.id, Mode: s.mode, Target: s.target, Owner: s.owner.label, Viewers: viewers,
 		Codec: s.codec, Width: s.width, Height: s.height, FPS: s.fps,
 		StartedAt: s.createdAt, LastActivity: s.lastActivity,
@@ -204,21 +205,21 @@ func (m *RemoteHostManager) IssueTicket(subj remoteHostSubject, sessionID string
 	s := m.sessions[sessionID]
 	if s == nil || s.state == remoteHostStateClosed {
 		m.mu.Unlock()
-		return "", 0, RemoteHostAPIError(ErrCodeSessionExpired, "This session has ended.")
+		return "", 0, kongrpc.RemoteHostAPIError(kongrpc.ErrCodeSessionExpired, "This session has ended.")
 	}
 	if s.owner.key != subj.key {
 		m.mu.Unlock()
-		return "", 0, RemoteHostAPIError(ErrCodeInvalidTicket, "This session belongs to another device.")
+		return "", 0, kongrpc.RemoteHostAPIError(kongrpc.ErrCodeInvalidTicket, "This session belongs to another device.")
 	}
 	if s.state == remoteHostStateConnected {
 		m.mu.Unlock()
-		return "", 0, RemoteHostAPIError(ErrCodeControlLeaseConflict, "This session already has a media connection.")
+		return "", 0, kongrpc.RemoteHostAPIError(kongrpc.ErrCodeControlLeaseConflict, "This session already has a media connection.")
 	}
 	if !now.Before(s.expiresAt) {
 		m.closeSessionLocked(s, "expired")
 		m.mu.Unlock()
 		m.postStateChange()
-		return "", 0, RemoteHostAPIError(ErrCodeSessionExpired, "This session has ended.")
+		return "", 0, kongrpc.RemoteHostAPIError(kongrpc.ErrCodeSessionExpired, "This session has ended.")
 	}
 	tok := m.tickets.issue(s.id, subj.key, subj.pairedClientID, subj.authzVersion, now, remoteHostPendingTTL)
 	m.mu.Unlock()
@@ -228,7 +229,7 @@ func (m *RemoteHostManager) IssueTicket(subj remoteHostSubject, sessionID string
 // ConsumeTicket validates and consumes one media ticket for a session.
 func (m *RemoteHostManager) ConsumeTicket(sessionID, ticket string, subj remoteHostSubject) error {
 	if !m.tickets.consume(ticket, sessionID, subj.key, subj.pairedClientID, subj.authzVersion, m.now()) {
-		return RemoteHostAPIError(ErrCodeInvalidTicket, "The media ticket is invalid or expired.")
+		return kongrpc.RemoteHostAPIError(kongrpc.ErrCodeInvalidTicket, "The media ticket is invalid or expired.")
 	}
 	return nil
 }
@@ -241,19 +242,19 @@ func (m *RemoteHostManager) AttachViewer(s *remoteHostViewer) error {
 	sess := m.sessions[s.sessionID]
 	if sess == nil || sess.state == remoteHostStateClosed {
 		m.mu.Unlock()
-		return RemoteHostAPIError(ErrCodeSessionExpired, "This session has ended.")
+		return kongrpc.RemoteHostAPIError(kongrpc.ErrCodeSessionExpired, "This session has ended.")
 	}
 	if sess.viewer != nil {
 		m.mu.Unlock()
-		return RemoteHostAPIError(ErrCodeControlLeaseConflict, "This session already has a media connection.")
+		return kongrpc.RemoteHostAPIError(kongrpc.ErrCodeControlLeaseConflict, "This session already has a media connection.")
 	}
 	if !sess.expiresAt.IsZero() && !now.Before(sess.expiresAt) {
 		m.closeSessionLocked(sess, "expired")
 		m.mu.Unlock()
 		m.postStateChange()
-		return RemoteHostAPIError(ErrCodeSessionExpired, "This session has ended.")
+		return kongrpc.RemoteHostAPIError(kongrpc.ErrCodeSessionExpired, "This session has ended.")
 	}
-	if err := m.env.securityBlock(); err != nil {
+	if err := m.env.SecurityBlock(); err != nil {
 		m.closeSessionLocked(sess, "security")
 		m.mu.Unlock()
 		m.postStateChange()
@@ -264,25 +265,25 @@ func (m *RemoteHostManager) AttachViewer(s *remoteHostViewer) error {
 		m.mu.Unlock()
 		// Menu bar indicator is best-effort; never drop a remote viewer if the
 		// local menu bar UI is unavailable or busy.
-		_ = m.ensureIndicatorShown(RemoteHostIndicatorSummary{Viewers: []string{ownerLabel}})
+		_ = m.ensureIndicatorShown(kongrpc.RemoteHostIndicatorSummary{Viewers: []string{ownerLabel}})
 		m.mu.Lock()
 		sess = m.sessions[s.sessionID]
 		if sess == nil || sess.state == remoteHostStateClosed {
 			m.mu.Unlock()
 			m.syncIndicator()
-			return RemoteHostAPIError(ErrCodeSessionExpired, "This session has ended.")
+			return kongrpc.RemoteHostAPIError(kongrpc.ErrCodeSessionExpired, "This session has ended.")
 		}
 		if sess.viewer != nil {
 			m.mu.Unlock()
-			return RemoteHostAPIError(ErrCodeControlLeaseConflict, "This session already has a media connection.")
+			return kongrpc.RemoteHostAPIError(kongrpc.ErrCodeControlLeaseConflict, "This session already has a media connection.")
 		}
 		if !sess.expiresAt.IsZero() && !m.now().Before(sess.expiresAt) {
 			m.closeSessionLocked(sess, "expired")
 			m.mu.Unlock()
 			m.postStateChange()
-			return RemoteHostAPIError(ErrCodeSessionExpired, "This session has ended.")
+			return kongrpc.RemoteHostAPIError(kongrpc.ErrCodeSessionExpired, "This session has ended.")
 		}
-		if err := m.env.securityBlock(); err != nil {
+		if err := m.env.SecurityBlock(); err != nil {
 			m.closeSessionLocked(sess, "security")
 			m.mu.Unlock()
 			m.postStateChange()
@@ -317,7 +318,7 @@ func (m *RemoteHostManager) AttachViewer(s *remoteHostViewer) error {
 	} else if sess.codec.IsVideo() {
 		needKeyframe = true
 	}
-	m.audit.Write(RemoteHostAuditRecord{
+	m.audit.Write(kongrpc.RemoteHostAuditRecord{
 		Event: "stream.attach", PrincipalKind: sess.owner.kind, DesktopDeviceID: sess.owner.pairedClientID,
 		SessionID: sess.id, Target: sess.target.Key(), Result: "ok",
 	})
@@ -346,14 +347,14 @@ func (m *RemoteHostManager) DetachViewer(s *remoteHostViewer) {
 	sess.viewer = nil
 	m.releaseLeaseForSessionLocked(sess, "disconnected")
 	m.dropViewerEncoderLocked(sess, viewer)
-	if sess.mode == RemoteHostCaptureSnapshot {
+	if sess.mode == kongrpc.RemoteHostCaptureSnapshot {
 		sess.state = remoteHostStateClosed
 		delete(m.sessions, sess.id)
 	} else {
 		sess.state = remoteHostStateReconnecting
 		sess.expiresAt = m.now().Add(remoteHostReconnectGrace)
 	}
-	wasRemote := sess.owner.isPairedDevice() && sess.mode != RemoteHostCaptureSnapshot
+	wasRemote := sess.owner.isPairedDevice() && sess.mode != kongrpc.RemoteHostCaptureSnapshot
 	m.mu.Unlock()
 	m.postStateChange()
 	m.maybeAutoLockOnDisconnect(wasRemote)
@@ -455,11 +456,11 @@ func (m *RemoteHostManager) Reap() {
 	}
 }
 
-func remoteHostCaptureErrorIsHard(err error) (*APIError, bool) {
-	var apiErr *APIError
+func remoteHostCaptureErrorIsHard(err error) (*kongrpc.APIError, bool) {
+	var apiErr *kongrpc.APIError
 	if errors.As(err, &apiErr) {
 		switch apiErr.Code {
-		case ErrCodePermissionRequired, ErrCodePermissionDenied, ErrCodeRemoteHostUnsupported:
+		case kongrpc.ErrCodePermissionRequired, kongrpc.ErrCodePermissionDenied, kongrpc.ErrCodeRemoteHostUnsupported:
 			return apiErr, true
 		}
 	}
@@ -519,14 +520,14 @@ func (m *RemoteHostManager) runCapture(ctx context.Context, enc *remoteHostEncod
 		if ctx.Err() != nil {
 			return
 		}
-		if enc.opts.Mode == RemoteHostCaptureSnapshot {
+		if enc.opts.Mode == kongrpc.RemoteHostCaptureSnapshot {
 			if captureErr != nil {
 				m.mu.Lock()
 				for v := range enc.subs {
 					if hardErr, ok := remoteHostCaptureErrorIsHard(captureErr); ok {
 						v.SendError(hardErr)
 					} else {
-						v.SendError(RemoteHostAPIError(ErrCodeTargetNotFound, captureErr.Error()))
+						v.SendError(kongrpc.RemoteHostAPIError(kongrpc.ErrCodeTargetNotFound, captureErr.Error()))
 					}
 				}
 				m.mu.Unlock()
@@ -572,12 +573,12 @@ func (m *RemoteHostManager) runCapture(ctx context.Context, enc *remoteHostEncod
 }
 
 // EncoderConfig returns the current codec configuration for a session.
-func (m *RemoteHostManager) EncoderConfig(sessionID string) (RemoteHostStreamConfigMessage, bool) {
+func (m *RemoteHostManager) EncoderConfig(sessionID string) (kongrpc.RemoteHostStreamConfigMessage, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	sess := m.sessions[sessionID]
 	if sess == nil {
-		return RemoteHostStreamConfigMessage{}, false
+		return kongrpc.RemoteHostStreamConfigMessage{}, false
 	}
 	width, height := sess.width, sess.height
 	var avcc []byte
@@ -589,7 +590,7 @@ func (m *RemoteHostManager) EncoderConfig(sessionID string) (RemoteHostStreamCon
 			avcc = enc.avcc
 		}
 	}
-	cfg := NewRemoteHostStreamConfig(sessionID, sess.codec, width, height, sess.fps, avcc, "")
+	cfg := kongrpc.NewRemoteHostStreamConfig(sessionID, sess.codec, width, height, sess.fps, avcc, "")
 	return cfg, true
 }
 
@@ -599,7 +600,7 @@ func (m *RemoteHostManager) RequestKeyframe(ctx context.Context, sessionID strin
 	sess := m.sessions[sessionID]
 	if sess == nil {
 		m.mu.Unlock()
-		return RemoteHostAPIError(ErrCodeSessionExpired, "This session has ended.")
+		return kongrpc.RemoteHostAPIError(kongrpc.ErrCodeSessionExpired, "This session has ended.")
 	}
 	key := sess.encoderKey
 	m.mu.Unlock()
@@ -610,11 +611,11 @@ func (m *RemoteHostManager) RequestKeyframe(ctx context.Context, sessionID strin
 // bandwidth estimation. When multiple viewers share an encoder, the lowest
 // active viewer budget wins so slower links are never overwhelmed.
 func (m *RemoteHostManager) SetBitrate(ctx context.Context, sessionID string, bps int) error {
-	if bps < remoteHostRelayBitrateMinBps {
-		bps = remoteHostRelayBitrateMinBps
+	if bps < kongrpc.RemoteHostRelayBitrateMinBps {
+		bps = kongrpc.RemoteHostRelayBitrateMinBps
 	}
-	if bps > remoteHostBitrateMaxBps {
-		bps = remoteHostBitrateMaxBps
+	if bps > kongrpc.RemoteHostBitrateMaxBps {
+		bps = kongrpc.RemoteHostBitrateMaxBps
 	}
 	m.mu.Lock()
 	sess := m.sessions[sessionID]
@@ -661,21 +662,21 @@ func (m *RemoteHostManager) SetBitrate(ctx context.Context, sessionID string, bp
 
 // GetClipboard reads the host pasteboard text for an authenticated viewer
 // session when the host pasteboard changeCount has advanced.
-func (m *RemoteHostManager) GetClipboard(ctx context.Context, subj remoteHostSubject, sessionID string, lastChangeCount int64) (RemoteHostClipboardSnapshot, error) {
-	if err := m.env.securityBlock(); err != nil {
-		return RemoteHostClipboardSnapshot{}, err
+func (m *RemoteHostManager) GetClipboard(ctx context.Context, subj remoteHostSubject, sessionID string, lastChangeCount int64) (kongrpc.RemoteHostClipboardSnapshot, error) {
+	if err := m.env.SecurityBlock(); err != nil {
+		return kongrpc.RemoteHostClipboardSnapshot{}, err
 	}
 	m.mu.Lock()
 	sess := m.sessions[sessionID]
 	if sess == nil || sess.state != remoteHostStateConnected || sess.viewer == nil || sess.owner.key != subj.key {
 		m.mu.Unlock()
-		return RemoteHostClipboardSnapshot{}, RemoteHostAPIError(ErrCodeSessionExpired, "This session is not connected.")
+		return kongrpc.RemoteHostClipboardSnapshot{}, kongrpc.RemoteHostAPIError(kongrpc.ErrCodeSessionExpired, "This session is not connected.")
 	}
 	backend := m.env.Backend
 	m.mu.Unlock()
 	cb, ok := backend.(remoteHostClipboardBackend)
 	if !ok {
-		return RemoteHostClipboardSnapshot{}, nil
+		return kongrpc.RemoteHostClipboardSnapshot{}, nil
 	}
 	return cb.GetClipboard(ctx, lastChangeCount)
 }
@@ -686,18 +687,18 @@ func (m *RemoteHostManager) SetClipboard(ctx context.Context, subj remoteHostSub
 	if err := m.authz.Authorize(subj, remoteHostActionControl); err != nil {
 		return err
 	}
-	if err := m.env.securityBlock(); err != nil {
+	if err := m.env.SecurityBlock(); err != nil {
 		return err
 	}
 	m.mu.Lock()
 	lease := m.activeLeaseLocked(sessionID, leaseID)
 	if lease == nil || lease.subject.key != subj.key {
 		m.mu.Unlock()
-		return RemoteHostAPIError(ErrCodeControlLeaseRequired, "Take control before sending clipboard text.")
+		return kongrpc.RemoteHostAPIError(kongrpc.ErrCodeControlLeaseRequired, "Take control before sending clipboard text.")
 	}
 	lease.idleAt = m.now()
 	backend := m.env.Backend
-	m.audit.Write(RemoteHostAuditRecord{
+	m.audit.Write(kongrpc.RemoteHostAuditRecord{
 		Event: "clipboard.set", PrincipalKind: subj.kind, DesktopDeviceID: subj.pairedClientID,
 		SessionID: sessionID, Result: "ok",
 	})
@@ -718,21 +719,21 @@ func (m *RemoteHostManager) SetClipboardImage(ctx context.Context, subj remoteHo
 	if err := m.authz.Authorize(subj, remoteHostActionControl); err != nil {
 		return err
 	}
-	if err := m.env.securityBlock(); err != nil {
+	if err := m.env.SecurityBlock(); err != nil {
 		return err
 	}
 	if len(png) == 0 || len(png) > 4<<20 {
-		return NewAPIError(ErrCodeBadRequest, 400, "Clipboard image must be between 1 byte and 4 MiB.")
+		return kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "Clipboard image must be between 1 byte and 4 MiB.")
 	}
 	m.mu.Lock()
 	lease := m.activeLeaseLocked(sessionID, leaseID)
 	if lease == nil || lease.subject.key != subj.key {
 		m.mu.Unlock()
-		return RemoteHostAPIError(ErrCodeControlLeaseRequired, "Take control before sending clipboard image.")
+		return kongrpc.RemoteHostAPIError(kongrpc.ErrCodeControlLeaseRequired, "Take control before sending clipboard image.")
 	}
 	lease.idleAt = m.now()
 	backend := m.env.Backend
-	m.audit.Write(RemoteHostAuditRecord{
+	m.audit.Write(kongrpc.RemoteHostAuditRecord{
 		Event: "clipboard.set_image", PrincipalKind: subj.kind, DesktopDeviceID: subj.pairedClientID,
 		SessionID: sessionID, Result: "ok",
 	})
@@ -763,12 +764,12 @@ func (m *RemoteHostManager) CursorShape(ctx context.Context, sessionID string) (
 
 // CursorState returns the normalized host cursor shape and 0..1 coordinates on
 // the session's display.
-func (m *RemoteHostManager) CursorState(ctx context.Context, sessionID string) (RemoteHostCursorState, error) {
+func (m *RemoteHostManager) CursorState(ctx context.Context, sessionID string) (kongrpc.RemoteHostCursorState, error) {
 	m.mu.Lock()
 	sess := m.sessions[sessionID]
 	if sess == nil || sess.state != remoteHostStateConnected || sess.viewer == nil {
 		m.mu.Unlock()
-		return RemoteHostCursorState{}, nil
+		return kongrpc.RemoteHostCursorState{}, nil
 	}
 	displayID := sess.target.DisplayID
 	backend := m.env.Backend
@@ -778,7 +779,7 @@ func (m *RemoteHostManager) CursorState(ctx context.Context, sessionID string) (
 	}
 	if cb, ok := backend.(remoteHostCursorBackend); ok {
 		shape, err := cb.CursorShape(ctx)
-		return RemoteHostCursorState{Shape: shape}, err
+		return kongrpc.RemoteHostCursorState{Shape: shape}, err
 	}
-	return RemoteHostCursorState{}, nil
+	return kongrpc.RemoteHostCursorState{}, nil
 }

@@ -10,6 +10,7 @@ import (
 	"kong/internal/devicesvc"
 	_ "kong/internal/fdlimit"
 	"kong/internal/kongdb"
+	"kong/internal/kongrpc"
 	"kong/internal/resourcediag"
 	"kong/internal/termsvc"
 	"kong/internal/usagesvc"
@@ -80,15 +81,15 @@ type ctxKeyPrincipal struct{}
 
 type shutdownAfterResponseKey struct{}
 
-func principalFromContext(ctx context.Context) Principal {
-	if p, ok := ctx.Value(ctxKeyPrincipal{}).(Principal); ok {
+func principalFromContext(ctx context.Context) kongrpc.Principal {
+	if p, ok := ctx.Value(ctxKeyPrincipal{}).(kongrpc.Principal); ok {
 		return p
 	}
-	return Principal{Kind: "anonymous", Transport: "unknown", Display: "anonymous"}
+	return kongrpc.Principal{Kind: "anonymous", Transport: "unknown", Display: "anonymous"}
 }
 
 // MethodHandler handles a custom Go RPC method registered on Server.
-type MethodHandler func(ctx context.Context, p Principal, payload json.RawMessage) (any, *APIError)
+type MethodHandler func(ctx context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError)
 
 type goMethodEntry struct {
 	description string
@@ -100,8 +101,8 @@ type clientState struct {
 	RemoteControl  bool
 	ID             string
 	ReconnectToken string
-	Principal      Principal
-	Info           *ClientSelfInfo
+	Principal      kongrpc.Principal
+	Info           *kongrpc.ClientSelfInfo
 	ActiveConn     *controlConn
 	DisconnectedAt time.Time
 }
@@ -112,14 +113,14 @@ type orderedWork struct {
 }
 
 type controlRequest struct {
-	RequestMessage
+	kongrpc.RequestMessage
 	admittedAt time.Time
 }
 
 type controlConn struct {
-	ws        *WSConn
+	ws        *kongrpc.WSConn
 	rev       int
-	principal Principal
+	principal kongrpc.Principal
 	client    *clientState
 	logger    *log.Logger
 	features  map[string]bool
@@ -136,7 +137,7 @@ type controlConn struct {
 	doneCh          chan struct{}
 }
 
-func newControlConn(ws *WSConn, rev int, p Principal, cl *clientState, features ...string) *controlConn {
+func newControlConn(ws *kongrpc.WSConn, rev int, p kongrpc.Principal, cl *clientState, features ...string) *controlConn {
 	var featMap map[string]bool
 	if len(features) > 0 {
 		featMap = make(map[string]bool, len(features))
@@ -172,7 +173,7 @@ func (cc *controlConn) enqueueFramesLocked(frames [][]byte) (string, bool) {
 	// chunks exceed MaxEventBacklog, while still enforcing MaxEventBacklog when
 	// frames are already piling up on a stalled consumer.
 	allowSingleOversized := len(frames) > 1 && cc.backlogBytes == 0
-	if !allowSingleOversized && cc.backlogBytes+totalBytes > MaxEventBacklog {
+	if !allowSingleOversized && cc.backlogBytes+totalBytes > kongrpc.MaxEventBacklog {
 		return "outbound_backlog_bytes", false
 	}
 	if len(cc.outCh)+len(frames) > cap(cc.outCh) {
@@ -202,10 +203,10 @@ func (cc *controlConn) enqueueNodeEvent(nodeID, evType string, rawPayload json.R
 		return
 	}
 	cc.seq++
-	msg := EventMessage{
+	msg := kongrpc.EventMessage{
 		Type: "event",
 		Seq:  cc.seq,
-		Payload: ControlEvent{
+		Payload: kongrpc.ControlEvent{
 			Type:    evType,
 			NodeID:  nodeID,
 			Payload: rawPayload,
@@ -217,17 +218,17 @@ func (cc *controlConn) enqueueNodeEvent(nodeID, evType string, rawPayload json.R
 		return
 	}
 	var frames [][]byte
-	if len(encoded) > MaxMessageBytes {
-		if cc.supportsFeature(FeatureChunkedMessages) && len(encoded) <= MaxChunkedMessageBytes {
+	if len(encoded) > kongrpc.MaxMessageBytes {
+		if cc.supportsFeature(kongrpc.FeatureChunkedMessages) && len(encoded) <= kongrpc.MaxChunkedMessageBytes {
 			cc.chunkSeq++
 			chunkID := fmt.Sprintf("ev-%d", cc.chunkSeq)
-			chunked, cErr := encodeChunkedFrames(chunkID, encoded)
+			chunked, cErr := kongrpc.EncodeChunkedFrames(chunkID, encoded)
 			if cErr != nil {
 				cc.closed = true
 				pending := len(cc.inflight)
 				cc.mu.Unlock()
-				cc.logConnectionFailure("event_enqueue", "event_too_large", WSCloseMessageTooBig, pending)
-				_ = cc.ws.CloseWithStatus(WSCloseMessageTooBig, "event exceeds message limit")
+				cc.logConnectionFailure("event_enqueue", "event_too_large", kongrpc.WSCloseMessageTooBig, pending)
+				_ = cc.ws.CloseWithStatus(kongrpc.WSCloseMessageTooBig, "event exceeds message limit")
 				return
 			}
 			frames = chunked
@@ -235,8 +236,8 @@ func (cc *controlConn) enqueueNodeEvent(nodeID, evType string, rawPayload json.R
 			cc.closed = true
 			pending := len(cc.inflight)
 			cc.mu.Unlock()
-			cc.logConnectionFailure("event_enqueue", "event_too_large", WSCloseMessageTooBig, pending)
-			_ = cc.ws.CloseWithStatus(WSCloseMessageTooBig, "event exceeds message limit")
+			cc.logConnectionFailure("event_enqueue", "event_too_large", kongrpc.WSCloseMessageTooBig, pending)
+			_ = cc.ws.CloseWithStatus(kongrpc.WSCloseMessageTooBig, "event exceeds message limit")
 			return
 		}
 	} else {
@@ -246,38 +247,38 @@ func (cc *controlConn) enqueueNodeEvent(nodeID, evType string, rawPayload json.R
 		cc.closed = true
 		pending := len(cc.inflight)
 		cc.mu.Unlock()
-		cc.logConnectionFailure("event_enqueue", reason, WSClosePolicyViolation, pending)
-		_ = cc.ws.CloseWithStatus(WSClosePolicyViolation, "event backlog exceeded")
+		cc.logConnectionFailure("event_enqueue", reason, kongrpc.WSClosePolicyViolation, pending)
+		_ = cc.ws.CloseWithStatus(kongrpc.WSClosePolicyViolation, "event backlog exceeded")
 		return
 	}
 	cc.mu.Unlock()
 }
 
-func (s *Server) sendResponse(cc *controlConn, req controlRequest, resp ResponseMessage) {
+func (s *Server) sendResponse(cc *controlConn, req controlRequest, resp kongrpc.ResponseMessage) {
 	encoded, err := json.Marshal(resp)
 	if err != nil {
-		s.logRequestFailure(cc, req, "response_encode", "invalid_response", ErrCodeInternal, http.StatusInternalServerError)
+		s.logRequestFailure(cc, req, "response_encode", "invalid_response", kongrpc.ErrCodeInternal, http.StatusInternalServerError)
 		return
 	}
 	var frames [][]byte
-	if len(encoded) > MaxMessageBytes {
-		if cc.supportsFeature(FeatureChunkedMessages) && len(encoded) <= MaxChunkedMessageBytes {
+	if len(encoded) > kongrpc.MaxMessageBytes {
+		if cc.supportsFeature(kongrpc.FeatureChunkedMessages) && len(encoded) <= kongrpc.MaxChunkedMessageBytes {
 			cc.mu.Lock()
 			cc.chunkSeq++
 			chunkID := fmt.Sprintf("resp-%d", cc.chunkSeq)
 			cc.mu.Unlock()
-			chunked, cErr := encodeChunkedFrames(chunkID, encoded)
+			chunked, cErr := kongrpc.EncodeChunkedFrames(chunkID, encoded)
 			if cErr == nil {
 				frames = chunked
 			}
 		}
 		if frames == nil {
-			s.logRequestFailure(cc, req, "response_encode", "response_too_large", ErrCodeTooLarge, http.StatusRequestEntityTooLarge)
-			resp = ResponseMessage{
+			s.logRequestFailure(cc, req, "response_encode", "response_too_large", kongrpc.ErrCodeTooLarge, http.StatusRequestEntityTooLarge)
+			resp = kongrpc.ResponseMessage{
 				Type:  "response",
 				ID:    resp.ID,
 				Seq:   resp.Seq,
-				Error: NewAPIError(ErrCodeTooLarge, 413, "response exceeds max_message_bytes"),
+				Error: kongrpc.NewAPIError(kongrpc.ErrCodeTooLarge, 413, "response exceeds max_message_bytes"),
 			}
 			encoded, _ = json.Marshal(resp)
 			frames = [][]byte{encoded}
@@ -293,8 +294,8 @@ func (s *Server) sendResponse(cc *controlConn, req controlRequest, resp Response
 	if reason, ok := cc.enqueueFramesLocked(frames); !ok {
 		cc.closed = true
 		cc.mu.Unlock()
-		s.logRequestFailure(cc, req, "response_enqueue", reason, ErrCodeClientUnavailable, 0)
-		_ = cc.ws.CloseWithStatus(WSClosePolicyViolation, "event backlog exceeded")
+		s.logRequestFailure(cc, req, "response_enqueue", reason, kongrpc.ErrCodeClientUnavailable, 0)
+		_ = cc.ws.CloseWithStatus(kongrpc.WSClosePolicyViolation, "event backlog exceeded")
 		return
 	}
 	cc.mu.Unlock()
@@ -305,16 +306,16 @@ type Server struct {
 	resources       *resourcediag.Recorder
 	protection      *hostResourceProtection
 	managementMu    sync.Mutex
-	settings        ServerSettings
-	network         NetworkStatus
+	settings        kongrpc.ServerSettings
+	network         kongrpc.NetworkStatus
 	transports      networkTransportRuntime
 	remoteHost      *RemoteHostManager
 	extMgr          *ExtensionManager
 	overlays        *OverlayStore
 	translator      *translatePlugin
 	db              *kongdb.DB
-	commandResults  map[string]CommandResult
-	cfg             Config
+	commandResults  map[string]kongrpc.CommandResult
+	cfg             kongrpc.Config
 	hostID          string
 	machineSlot     string
 	instanceID      string
@@ -328,7 +329,7 @@ type Server struct {
 	configGen       uint64
 	goMethods       map[string]goMethodEntry
 	modules         []ServerModule
-	listeners       []ListenerInfo
+	listeners       []kongrpc.ListenerInfo
 	clients         map[string]*clientState
 	tokens          map[string]string // reconnectToken -> clientID
 	pendingPerforms map[string]pendingPerformEntry
@@ -339,14 +340,14 @@ type Server struct {
 	terms           *termsvc.Service
 	devices         *devicesvc.Service
 	docs            configDocStore
-	meshProfile     MeshProfile
-	nodeConfig      NodeConfig
+	meshProfile     kongrpc.MeshProfile
+	nodeConfig      kongrpc.NodeConfig
 	creation        creationRuntime
 	lifecycle       serverLifecycleState
 }
 
-func NewServer(cfg Config, logger *log.Logger) (*Server, error) {
-	resolved, err := ResolveConfig(cfg)
+func NewServer(cfg kongrpc.Config, logger *log.Logger) (*Server, error) {
+	resolved, err := kongrpc.ResolveConfig(cfg)
 	if err != nil {
 		return nil, err
 	}

@@ -13,14 +13,13 @@ import (
 
 	"github.com/egoist/mygo"
 
-	"kong/internal/kongd"
-
 	"kong/internal/client/gateway"
+	"kong/internal/kongrpc"
 )
 
 type mobileConnectedSession struct {
 	cli  gateway.Client
-	boot kongd.BootstrapOutput
+	boot kongrpc.BootstrapOutput
 	gw   gateway.BootstrapGateway
 }
 
@@ -43,11 +42,11 @@ func (a *app) startServerRuntime() {
 	}
 }
 
-func (a *app) mobileLocalNetSnapshot(ctx context.Context) kongd.LocalNetSnapshot {
+func (a *app) mobileLocalNetSnapshot(ctx context.Context) kongrpc.LocalNetSnapshot {
 	if svc := a.ensureAppleCloudService(); svc != nil {
 		if np, ok := svc.(cloudNetSnapshotProvider); ok {
 			if st, err := np.CurrentNetwork(ctx); err == nil {
-				return kongd.LocalNetSnapshot{
+				return kongrpc.LocalNetSnapshot{
 					HasAnyNetwork:  st.HasAnyNetwork,
 					HasLAN:         st.HasLAN,
 					TailscaleReady: st.TailscaleReady,
@@ -56,7 +55,7 @@ func (a *app) mobileLocalNetSnapshot(ctx context.Context) kongd.LocalNetSnapshot
 			}
 		}
 	}
-	return kongd.DetectLocalNetSnapshot()
+	return kongrpc.DetectLocalNetSnapshot()
 }
 
 // startOrUpdateMobileHostConnector binds a disciplined HostConnector strictly to
@@ -87,7 +86,7 @@ func (a *app) startOrUpdateMobileHostConnector(manualRetry bool) {
 
 		a.gw.mu.Lock()
 		prevID := a.gw.connectorGatewayID
-		prevHC, _ := a.gw.mobileConnector.(*kongd.HostConnector[*mobileConnectedSession])
+		prevHC, _ := a.gw.mobileConnector.(*kongrpc.HostConnector[*mobileConnectedSession])
 		if prevHC != nil && strings.EqualFold(prevID, gw.ID) {
 			a.gw.mu.Unlock()
 			prevHC.UpdateInput(gateway.DialInputForBootstrapGateway(gw), manualRetry || !gw.AuthFailed)
@@ -109,8 +108,8 @@ func (a *app) startOrUpdateMobileHostConnector(manualRetry bool) {
 			a.invalidateAllWindows()
 		})
 
-		var hc *kongd.HostConnector[*mobileConnectedSession]
-		hc = kongd.NewHostConnector(kongd.HostConnectorConfig[*mobileConnectedSession]{
+		var hc *kongrpc.HostConnector[*mobileConnectedSession]
+		hc = kongrpc.NewHostConnector(kongrpc.HostConnectorConfig[*mobileConnectedSession]{
 			InitialInput: gateway.DialInputForBootstrapGateway(gw),
 			MeasureRTT: func(sess *mobileConnectedSession) (int, bool) {
 				if sess == nil || sess.cli == nil {
@@ -131,7 +130,7 @@ func (a *app) startOrUpdateMobileHostConnector(manualRetry bool) {
 					_ = s.cli.Close(context.Background())
 				}
 			},
-			OnConnected: func(out kongd.HostDialOutcome[*mobileConnectedSession], _ bool) {
+			OnConnected: func(out kongrpc.HostDialOutcome[*mobileConnectedSession], _ bool) {
 				sess := out.Conn
 				if sess == nil || sess.cli == nil {
 					return
@@ -145,46 +144,80 @@ func (a *app) startOrUpdateMobileHostConnector(manualRetry bool) {
 					a.gw.mu.Lock()
 					a.gw.switching = false
 					a.gw.switchErr = ""
+					a.gw.ingressPresence = hostPresenceView{
+						state:      kongrpc.NodePresenceOnline,
+						lastSeenMs: time.Now().UnixMilli(),
+					}
 					a.gw.mu.Unlock()
 					a.applyConnectedGateway(sess.cli, sess.boot, updated.ID, updated.Label, classifyEndpointTransport(out.Endpoint), int64(out.RTTMs))
 				})
 			},
-			OnDisconnected: func(dErr error, _ []kongd.ChannelStatus) {
+			OnDisconnected: func(dErr error, _ []kongrpc.ChannelStatus) {
+				pState, pReason, pSeenMs, pDormant := hc.PresenceSnapshot()
 				a.postHubUIUpdate(func() {
 					if a.allowQuit {
 						return
 					}
 					a.server.connected = false
-					a.server.connLife.lost = true
-					if dErr != nil {
+					a.server.connLife.lost = pState != kongrpc.NodePresenceStopped && pState != kongrpc.NodePresenceSleeping
+					a.gw.mu.Lock()
+					a.gw.ingressPresence = hostPresenceView{
+						state:      pState,
+						reason:     pReason,
+						lastSeenMs: pSeenMs,
+						dormant:    pDormant,
+					}
+					a.gw.mu.Unlock()
+					if pState == kongrpc.NodePresenceStopped || pState == kongrpc.NodePresenceSleeping {
+						a.server.lastErr = ""
+					} else if dErr != nil {
 						a.server.lastErr = dErr.Error()
 					}
 					a.onAgentServerDisconnected()
 					a.onTerminalServerDisconnected()
+					a.syncMobileKeepAlive()
 					a.invalidateAllWindows()
 				})
 			},
-			OnStateChanged: func(state kongd.HostState, _ []kongd.ChannelStatus, lastErr string) {
+			OnStateChanged: func(state kongrpc.HostState, _ []kongrpc.ChannelStatus, lastErr string) {
+				pState, pReason, pSeenMs, pDormant := hc.PresenceSnapshot()
 				a.postHubUIUpdate(func() {
-					a.server.connecting = state == kongd.HostStateDialing
-					if state == kongd.HostStateAuthFailed || state == kongd.HostStateBackoffWait {
-						a.gw.mu.Lock()
+					a.server.connecting = state == kongrpc.HostStateDialing
+					a.gw.mu.Lock()
+					a.gw.ingressPresence = hostPresenceView{
+						state:      pState,
+						reason:     pReason,
+						lastSeenMs: pSeenMs,
+						dormant:    pDormant,
+					}
+					switch state {
+					case kongrpc.HostStateOffline:
+						a.gw.switching = false
+						a.gw.switchErr = ""
+						a.server.lastErr = ""
+					case kongrpc.HostStateAuthFailed:
 						a.gw.switching = false
 						if lastErr != "" {
 							a.gw.switchErr = lastErr
+							a.server.lastErr = lastErr
 						}
-						a.gw.mu.Unlock()
+					case kongrpc.HostStateBackoffWait:
+						a.gw.switching = false
 						if lastErr != "" {
 							a.server.lastErr = lastErr
 						}
 					}
+					a.gw.mu.Unlock()
+					if state == kongrpc.HostStateOffline || state == kongrpc.HostStateAuthFailed {
+						a.syncMobileKeepAlive()
+					}
 					a.invalidateAllWindows()
 				})
 			},
-			OnRefreshAuth: func(rCtx context.Context) (kongd.HostDialInput, bool) {
+			OnRefreshAuth: func(rCtx context.Context) (kongrpc.HostDialInput, bool) {
 				refreshed, rOK := gateway.ResolveSelectedBootstrapGateway(rCtx, store, a.fetchICloudPeerHosts)
 				if !rOK || refreshed.Token == gw.Token {
-					return kongd.HostDialInput{}, false
+					return kongrpc.HostDialInput{}, false
 				}
 				gw = refreshed
 				return gateway.DialInputForBootstrapGateway(refreshed), true
@@ -209,7 +242,7 @@ func (a *app) dialMobileBootstrapEndpoint(
 	ep string,
 	store *gateway.BootstrapGatewayStore,
 	gw gateway.BootstrapGateway,
-	hcPtr **kongd.HostConnector[*mobileConnectedSession],
+	hcPtr **kongrpc.HostConnector[*mobileConnectedSession],
 ) (*mobileConnectedSession, error) {
 	curGW := gw
 	for _, item := range store.List() {
@@ -218,7 +251,7 @@ func (a *app) dialMobileBootstrapEndpoint(
 			break
 		}
 	}
-	rec := kongd.HostRecord{
+	rec := kongrpc.HostRecord{
 		ID:              curGW.ID,
 		HostID:          curGW.HostID,
 		Label:           curGW.Label,
@@ -233,8 +266,8 @@ func (a *app) dialMobileBootstrapEndpoint(
 	knownRev := a.gw.localAgentIndex.Revision
 	a.gw.mu.RUnlock()
 	knownInst := strings.TrimSpace(a.server.status.InstanceID)
-	var dialedCli atomic.Pointer[kongd.Client]
-	cli, err := kongd.ConnectControl(dCtx, kongd.ClientOptions{
+	var dialedCli atomic.Pointer[kongrpc.Client]
+	cli, err := kongrpc.ConnectControl(dCtx, kongrpc.ClientOptions{
 		Endpoint:        ep,
 		BearerToken:     rec.Token,
 		RelayURL:        rec.RelayURL,
@@ -243,7 +276,7 @@ func (a *app) dialMobileBootstrapEndpoint(
 		IrohDirectAddrs: slices.Clone(rec.IrohDirectAddrs),
 		ClientLabel:     a.remoteClientLabel(),
 		AgentIndexDelta: true,
-		Bootstrap: kongd.ClientBootstrapOptions{
+		Bootstrap: kongrpc.ClientBootstrapOptions{
 			OmitArchived:       true,
 			OmitMutationIndex:  true,
 			KnownIndexRevision: knownRev,
@@ -252,7 +285,7 @@ func (a *app) dialMobileBootstrapEndpoint(
 		},
 		ClientKind: "app",
 		P2PDial:    a.hostTransportDialer(rec, ep),
-		OnEvent: func(ev kongd.SequencedEvent) {
+		OnEvent: func(ev kongrpc.SequencedEvent) {
 			a.handleGatewaySequencedEvent(a.server.gen, ev)
 		},
 		OnRTT: func(rttMs int) {
@@ -296,7 +329,7 @@ func (a *app) notifyMobileSessionLost(err error) {
 		return
 	}
 	a.gw.mu.RLock()
-	hc, _ := a.gw.mobileConnector.(*kongd.HostConnector[*mobileConnectedSession])
+	hc, _ := a.gw.mobileConnector.(*kongrpc.HostConnector[*mobileConnectedSession])
 	a.gw.mu.RUnlock()
 	if hc != nil {
 		hc.NotifySessionLost(err)
@@ -309,12 +342,50 @@ func (a *app) triggerMobileAutoConnectIfNeeded() {
 	if a == nil || a.allowQuit || a.server.connected || a.server.connecting {
 		return
 	}
+	a.gw.mu.RLock()
+	hasConnector := a.gw.mobileConnector != nil
+	a.gw.mu.RUnlock()
+	if hasConnector {
+		return
+	}
 	a.startOrUpdateMobileHostConnector(false)
 }
 
-func (*app) isTestAutoQuit() bool                   { return false }
-func (*app) applyDesktopServerPolicy(*kongd.Config) {}
-func (*app) stopIsolatedServerIfIdle()              {}
+func (a *app) notifyMobileIngressPresence(state kongrpc.NodePresenceState, reason, epoch string, changedAtMs int64) {
+	if a == nil || a.allowQuit {
+		return
+	}
+	a.gw.mu.RLock()
+	hc, _ := a.gw.mobileConnector.(*kongrpc.HostConnector[*mobileConnectedSession])
+	a.gw.mu.RUnlock()
+	if hc != nil {
+		hc.NotifyRemotePresence(state, reason, epoch, changedAtMs)
+	}
+}
+
+func (a *app) updateMobileConnectorFromBootstrapStore() {
+	if a == nil || a.allowQuit {
+		return
+	}
+	a.gw.mu.RLock()
+	hc, _ := a.gw.mobileConnector.(*kongrpc.HostConnector[*mobileConnectedSession])
+	store := a.gw.bootstrapStore
+	connID := a.gw.connectorGatewayID
+	a.gw.mu.RUnlock()
+	if hc == nil || store == nil || strings.TrimSpace(connID) == "" {
+		return
+	}
+	for _, g := range store.List() {
+		if strings.EqualFold(g.ID, connID) || (g.HostID != "" && strings.EqualFold(g.HostID, connID)) {
+			hc.UpdateInput(gateway.DialInputForBootstrapGateway(g), !g.AuthFailed)
+			return
+		}
+	}
+}
+
+func (*app) isTestAutoQuit() bool                     { return false }
+func (*app) applyDesktopServerPolicy(*kongrpc.Config) {}
+func (*app) stopIsolatedServerIfIdle()                {}
 
 func (a *app) remoteHostStore() remoteHostStore {
 	if cli := a.activeKongdClient(); cli != nil {

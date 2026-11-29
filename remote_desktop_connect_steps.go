@@ -5,18 +5,18 @@ import (
 	"sync"
 	"time"
 
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 )
 
-func remoteDesktopProbeHostCapabilities(ctx context.Context, client *kongd.Client) (kongd.RemoteHostStatus, []kongd.RemoteHostDisplay, remoteDesktopPhase, string, bool) {
+func remoteDesktopProbeHostCapabilities(ctx context.Context, client *kongrpc.Client) (kongrpc.RemoteHostStatus, []kongrpc.RemoteHostDisplay, remoteDesktopPhase, string, bool) {
 	// Fetch status and displays in parallel (1 RTT instead of 2), and defer
 	// expensive SCShareableContent window enumeration to the background once
 	// the primary display stream is already launching.
 	var (
-		status    kongd.RemoteHostStatus
+		status    kongrpc.RemoteHostStatus
 		statusErr error
 		displays  struct {
-			Displays []kongd.RemoteHostDisplay `json:"displays"`
+			Displays []kongrpc.RemoteHostDisplay `json:"displays"`
 		}
 		displaysErr error
 		bootWG      sync.WaitGroup
@@ -46,13 +46,13 @@ func remoteDesktopProbeHostCapabilities(ctx context.Context, client *kongd.Clien
 	if status.NeedsRestart {
 		return status, nil, remoteDesktopNeedsRestart, "", false
 	}
-	if status.ScreenRecording != kongd.RemoteHostPermissionGranted {
+	if status.ScreenRecording != kongrpc.RemoteHostPermissionGranted {
 		return status, nil, remoteDesktopPermissionNeeded, "", false
 	}
 	return status, displays.Displays, 0, "", true
 }
 
-func (a *app) remoteDesktopApplyConnectedHostState(gen uint64, client *kongd.Client, status kongd.RemoteHostStatus, displays []kongd.RemoteHostDisplay, windows []kongd.RemoteHostWindow, defaultTarget kongd.RemoteHostTarget) {
+func (a *app) remoteDesktopApplyConnectedHostState(gen uint64, client *kongrpc.Client, status kongrpc.RemoteHostStatus, displays []kongrpc.RemoteHostDisplay, windows []kongrpc.RemoteHostWindow, defaultTarget kongrpc.RemoteHostTarget) {
 	a.remoteDesktopApply(gen, func(st *remoteDesktopState) {
 		st.client = client
 		st.status = status
@@ -107,7 +107,7 @@ func (a *app) remoteDesktopApplyConnectedHostState(gen uint64, client *kongd.Cli
 			wCtx, wCancel := context.WithTimeout(context.Background(), 8*time.Second)
 			defer wCancel()
 			var bgWins struct {
-				Windows []kongd.RemoteHostWindow `json:"windows"`
+				Windows []kongrpc.RemoteHostWindow `json:"windows"`
 			}
 			if _, wErr := client.Call(wCtx, "remotehost.windows", map[string]any{"on_screen_only": false}, &bgWins); wErr == nil {
 				a.remoteDesktopApply(gen, func(st *remoteDesktopState) {

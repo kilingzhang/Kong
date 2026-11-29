@@ -3,6 +3,7 @@
 package agentsvc
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -43,6 +44,11 @@ func (s *Service) resolveRuntimeEnvironment(ctx context.Context) (string, []stri
 	}
 	env := prependPackageEnvDirs(baseEnv, active.ExecutablePath, active.RealPath)
 	return active.ExecutablePath, env, nil
+}
+
+// BuildBaseEnvironment returns the merged child environment and PATH for tool invocations.
+func (s *Service) BuildBaseEnvironment(ctx context.Context) (env []string, mergedPath string) {
+	return s.buildBaseEnvironment(ctx)
 }
 
 func (s *Service) buildBaseEnvironment(ctx context.Context) (env []string, mergedPath string) {
@@ -255,7 +261,7 @@ func (s *Service) customCandidate(ctx context.Context, rawPath string, baseEnv [
 	}
 }
 
-func pickActiveCandidate(cfg CodexBinaryConfig, managed, local, custom resolvedCandidate) resolvedCandidate {
+func pickActiveCandidate(cfg ProviderBinaryConfig, managed, local, custom resolvedCandidate) resolvedCandidate {
 	switch cfg.Mode {
 	case BinaryModeCustom:
 		return custom
@@ -276,6 +282,32 @@ func pickActiveCandidate(cfg CodexBinaryConfig, managed, local, custom resolvedC
 		}
 		return resolvedCandidate{}
 	}
+}
+
+// ProbeCodexCLI runs `<binPath> --version` once with a short timeout to determine the CLI semver.
+func ProbeCodexCLI(ctx context.Context, binPath string, env []string) Semver {
+	cleanPath := strings.TrimSpace(binPath)
+	if cleanPath == "" {
+		return Semver{}
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+
+	cmd := exec.CommandContext(probeCtx, cleanPath, "--version")
+	HideCmdWindow(cmd)
+	if len(env) > 0 {
+		cmd.Env = env
+	}
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	if err := cmd.Run(); err != nil {
+		return Semver{}
+	}
+	return ParseCodexServerVersion("", out.String())
 }
 
 func (s *Service) probeBinaryVersionCached(ctx context.Context, binPath string, env []string) Semver {
@@ -303,7 +335,7 @@ func (s *Service) probeBinaryCached(ctx context.Context, binPath string, env []s
 
 	sv := cached.Version
 	if !ok {
-		sv = ProbeBinaryVersion(ctx, binPath, env)
+		sv = ProbeCodexCLI(ctx, binPath, env)
 	}
 	helpChecked := cached.HelpChecked
 	helpOK := cached.HelpOK
@@ -504,7 +536,7 @@ func (s *Service) broadcastCurrentBinaryState(ctx context.Context) {
 	s.maybeBroadcastBinaryState(st)
 }
 
-func (s *Service) maybeBroadcastBinaryState(st CodexBinaryState) {
+func (s *Service) maybeBroadcastBinaryState(st ProviderBinaryState) {
 	if s.codex.bin.onStateChanged == nil {
 		return
 	}
@@ -526,14 +558,14 @@ func (s *Service) maybeBroadcastBinaryState(st CodexBinaryState) {
 	}
 }
 
-func (s *Service) buildBinaryState(ctx context.Context) CodexBinaryState {
+func (s *Service) buildBinaryState(ctx context.Context) ProviderBinaryState {
 	s.codex.bin.mu.Lock()
 	defer s.codex.bin.mu.Unlock()
 	return s.buildBinaryStateLocked(ctx)
 }
 
-func (s *Service) buildBinaryStateLocked(ctx context.Context) CodexBinaryState {
-	cfg := normalizeCodexBinaryConfig(s.codex.bin.cfg)
+func (s *Service) buildBinaryStateLocked(ctx context.Context) ProviderBinaryState {
+	cfg := normalizeProviderBinaryConfig(s.codex.bin.cfg)
 	baseEnv, mergedPath := s.buildBaseEnvironment(ctx)
 	managedCand := s.resolveManagedCandidate(ctx, baseEnv, false)
 	localCand := s.resolveLocalCandidate(ctx, mergedPath, baseEnv, false)
@@ -548,11 +580,12 @@ func (s *Service) buildBinaryStateLocked(ctx context.Context) CodexBinaryState {
 		}
 	}
 
-	s.codex.proc.mu.Lock()
-	daemonRunning := s.codex.proc.proc != nil && !s.closed
-	daemonBin := s.codex.proc.codexPath
-	daemonForceRecycle := s.codex.proc.forceRecycle
-	s.codex.proc.mu.Unlock()
+	var daemonRunning, daemonForceRecycle bool
+	var daemonBin string
+	if ctrl, ok := s.codexProcessRecycleController(); ok {
+		daemonRunning, daemonBin, daemonForceRecycle = ctrl.RunningProcessInfo()
+	}
+	daemonRunning = daemonRunning && !s.closed.Load()
 
 	restartReq := false
 	if daemonRunning && (daemonForceRecycle || (daemonBin != "" && active.Valid && !sameBinaryPath(daemonBin, active.ExecutablePath))) {
@@ -605,7 +638,7 @@ func (s *Service) buildBinaryStateLocked(ctx context.Context) CodexBinaryState {
 		removePlan = removalPlanForResolvedCandidate(EngineCodex, active, baseEnv, mergedPath)
 	}
 
-	return CodexBinaryState{
+	return ProviderBinaryState{
 		Driver:                EngineCodex,
 		Config:                cfg,
 		Installed:             active.Valid,
@@ -683,74 +716,59 @@ func (s *Service) activeTurnCountForEngine(engine string) int {
 	return count
 }
 
+func (s *Service) codexProcessRecycleController() (ProcessRecycleController, bool) {
+	if s == nil {
+		return nil, false
+	}
+	drv, ok := s.DriverForEngine(EngineCodex)
+	if !ok || drv == nil {
+		return nil, false
+	}
+	ctrl, ok := drv.(ProcessRecycleController)
+	return ctrl, ok && ctrl != nil
+}
+
 func (s *Service) recycleIdleProcess(onlyIfInside string) (recycled bool, deferred bool) {
 	if s.activeTurnCount() > 0 {
 		return false, true
 	}
-	s.codex.proc.mu.Lock()
-	proc := s.codex.proc.proc
-	binPath := s.codex.proc.codexPath
-	if proc == nil || s.closed {
-		s.codex.proc.mu.Unlock()
+	if s.closed.Load() {
 		return false, false
 	}
-	if onlyIfInside != "" {
-		absInside, _ := filepath.Abs(onlyIfInside)
-		absBin, _ := filepath.Abs(binPath)
-		realInside := absInside
-		if r, err := filepath.EvalSymlinks(absInside); err == nil {
-			realInside = r
-		}
-		realBin := absBin
-		if r, err := filepath.EvalSymlinks(absBin); err == nil {
-			realBin = r
-		}
-		if !isPathInsideDir(absBin, absInside) && !isPathInsideDir(realBin, realInside) {
-			s.codex.proc.mu.Unlock()
-			return false, false
-		}
+	ctrl, ok := s.codexProcessRecycleController()
+	if !ok {
+		return false, false
 	}
-	unsubs := s.codex.proc.unsubs
-	s.codex.proc.proc = nil
-	s.codex.proc.needsRecycle = false
-	s.codex.proc.forceRecycle = false
-	s.codex.proc.codexPath = ""
-	s.codex.proc.unsubs = nil
-	s.codex.proc.loadedThreads = make(map[string]bool)
-	s.codex.proc.mu.Unlock()
-
-	for _, unsub := range unsubs {
-		if unsub != nil {
-			unsub()
-		}
+	recycled, deferred = ctrl.RecycleIdleProcess(onlyIfInside)
+	if recycled {
+		s.invalidateSkillsCache()
+		s.clearCachedCodexModels()
+		s.clearCodexRateLimits()
+		s.maybeBroadcastBinaryState(s.buildBinaryState(context.Background()))
 	}
-	s.invalidateSkillsCache()
-	_ = proc.Close()
-	return true, false
+	return recycled, deferred
 }
 
 func (s *Service) hasPendingDaemonRecycle() bool {
-	if s == nil {
+	if s == nil || s.closed.Load() {
 		return false
 	}
-	s.codex.proc.mu.Lock()
-	pending := s.codex.proc.proc != nil && !s.closed && (s.codex.proc.needsRecycle || s.codex.proc.forceRecycle)
-	s.codex.proc.mu.Unlock()
-	return pending
+	ctrl, ok := s.codexProcessRecycleController()
+	return ok && ctrl.HasPendingRecycle()
 }
 
 func (s *Service) maybeRecycleDeferredDaemon() bool {
 	if !s.hasPendingDaemonRecycle() || s.activeTurnCount() > 0 {
 		return false
 	}
-	s.codex.proc.mu.Lock()
-	force := s.codex.proc.forceRecycle
-	s.codex.proc.mu.Unlock()
-
+	ctrl, ok := s.codexProcessRecycleController()
+	if !ok {
+		return false
+	}
+	_, _, force := ctrl.RunningProcessInfo()
 	_, _, _ = s.resolveAndSyncDaemonWithForce(context.Background(), force)
-	s.codex.proc.mu.Lock()
-	recycled := s.codex.proc.proc == nil && !s.closed
-	s.codex.proc.mu.Unlock()
+	running, _, _ := ctrl.RunningProcessInfo()
+	recycled := !running && !s.closed.Load()
 	s.maybeBroadcastBinaryState(s.buildBinaryState(context.Background()))
 	return recycled
 }

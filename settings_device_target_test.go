@@ -24,6 +24,7 @@ import (
 	"kong/internal/testpreview"
 
 	"kong/internal/client/gateway"
+	"kong/internal/kongrpc"
 )
 
 func saveSettingsRedesignPNG(t *testing.T, img image.Image, name string) {
@@ -54,11 +55,11 @@ func TestSettingsTwoSectionSidebarAndDeviceSwitcher(t *testing.T) {
 	a.prefs.Interface.Motion = int(motionOff)
 	a.motion = int(motionOff)
 	a.server.connected = true
-	a.server.status = kongd.ServerStatus{
+	a.server.status = kongrpc.ServerStatus{
 		Running:     true,
-		Version:     kongd.Version,
-		APIRevision: kongd.APIRevision,
-		Settings: kongd.ServerSettings{
+		Version:     kongrpc.Version,
+		APIRevision: kongrpc.APIRevision,
+		Settings: kongrpc.ServerSettings{
 			LANEnabled:       true,
 			P2PEnabled:       true,
 			TailscaleEnabled: true,
@@ -73,7 +74,7 @@ func TestSettingsTwoSectionSidebarAndDeviceSwitcher(t *testing.T) {
 
 	// Seed two connected remote hosts in the hub.
 	a.gw.mu.Lock()
-	a.gw.hosts = []kongd.HostRecord{
+	a.gw.hosts = []kongrpc.HostRecord{
 		{ID: "mac-studio", Label: "Mac Studio", Endpoints: []string{"https://192.168.1.50:8421"}},
 		{ID: "macbook-air", Label: "MacBook Air", Endpoints: []string{"p2p://endpoint-air"}},
 	}
@@ -81,18 +82,18 @@ func TestSettingsTwoSectionSidebarAndDeviceSwitcher(t *testing.T) {
 		record:        a.gw.hosts[0],
 		connected:     true,
 		transportKind: "lan",
-		status: kongd.ServerStatus{
+		status: kongrpc.ServerStatus{
 			Running: true,
-			Version: kongd.Version,
+			Version: kongrpc.Version,
 		},
 	}}
 	a.gw.nodes["macbook-air"] = &meshNodeState{serverConnState: serverConnState{
 		record:        a.gw.hosts[1],
 		connected:     true,
 		transportKind: "p2p",
-		status: kongd.ServerStatus{
+		status: kongrpc.ServerStatus{
 			Running: true,
-			Version: kongd.Version,
+			Version: kongrpc.Version,
 		},
 	}}
 	a.gw.mu.Unlock()
@@ -101,31 +102,31 @@ func TestSettingsTwoSectionSidebarAndDeviceSwitcher(t *testing.T) {
 	studioSt := a.remoteDeviceSettings("mac-studio")
 	studioSt.srvConn.statusLoaded = true
 	studioSt.formState.draftReady = true
-	studioSt.status = kongd.ServerStatus{
+	studioSt.status = kongrpc.ServerStatus{
 		Running: true,
-		Version: kongd.Version,
-		Settings: kongd.ServerSettings{
+		Version: kongrpc.Version,
+		Settings: kongrpc.ServerSettings{
 			LANEnabled:       true,
 			P2PEnabled:       true,
 			TailscaleEnabled: false,
 			TailscaleMode:    "off",
 			Hostname:         "mac-studio",
 		},
-		Network: kongd.NetworkStatus{
+		Network: kongrpc.NetworkStatus{
 			LANAddresses: []string{"https://192.168.1.50:8421"},
 		},
 	}
 	studioSt.formState.draft = studioSt.status.Settings
 	studioSt.srvConn.remoteHostLoaded = true
-	studioSt.remoteHost = kongd.RemoteHostStatus{
-		ScreenRecording:       kongd.RemoteHostPermissionGranted,
-		Accessibility:         kongd.RemoteHostPermissionDenied,
+	studioSt.remoteHost = kongrpc.RemoteHostStatus{
+		ScreenRecording:       kongrpc.RemoteHostPermissionGranted,
+		Accessibility:         kongrpc.RemoteHostPermissionDenied,
 		KeepAwake:             true,
 		AutoUnlockEnabled:     true,
 		AutoUnlockPasswordSet: true,
 	}
 	studioSt.codexAgyBins.codexBinaryLoaded = true
-	studioSt.codexAgyBins.codexBinary = agentsvc.CodexBinaryState{
+	studioSt.codexAgyBins.codexBinary = agentsvc.ProviderBinaryState{
 		Driver:           agentsvc.EngineCodex,
 		Installed:        true,
 		InstalledVersion: "0.99.0-studio",
@@ -250,7 +251,7 @@ func TestRemoteDisconnectRiskGuard(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.gw.mu.Lock()
-	a.gw.hosts = []kongd.HostRecord{
+	a.gw.hosts = []kongrpc.HostRecord{
 		{ID: "mac-studio", Label: "Mac Studio", Endpoints: []string{"https://192.168.1.50:8421"}},
 	}
 	a.gw.nodes["mac-studio"] = &meshNodeState{serverConnState: serverConnState{
@@ -263,7 +264,7 @@ func TestRemoteDisconnectRiskGuard(t *testing.T) {
 	st := a.remoteDeviceSettings("mac-studio")
 	st.srvConn.statusLoaded = true
 	st.formState.draftReady = true
-	st.status.Settings = kongd.ServerSettings{
+	st.status.Settings = kongrpc.ServerSettings{
 		LANEnabled: true,
 		P2PEnabled: true,
 		Hostname:   "mac-studio",
@@ -286,7 +287,7 @@ func TestRemoteDisconnectRiskGuard(t *testing.T) {
 
 	// Turning off P2P while connected over LAN is safe (no disconnect guard).
 	a.server.confirmModal.confirmOpen = false
-	risky, _ := a.remoteSettingDisconnectRisk("mac-studio", st.status.Settings, kongd.ServerSettings{
+	risky, _ := a.remoteSettingDisconnectRisk("mac-studio", st.status.Settings, kongrpc.ServerSettings{
 		LANEnabled: true,
 		P2PEnabled: false,
 		Hostname:   "mac-studio",
@@ -299,10 +300,10 @@ func TestRemoteDisconnectRiskGuard(t *testing.T) {
 func TestRemoteDeviceConfigAndGlobalSyncEndToEnd(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 
-	startIsolated := func(name string, extraTCP bool) (*kongd.Server, *kongd.Client, string) {
+	startIsolated := func(name string, extraTCP bool) (*kongd.Server, *kongrpc.Client, string) {
 		t.Helper()
 		dir := t.TempDir()
-		seedDeviceSettings(t, dir, kongd.ServerSettings{
+		seedDeviceSettings(t, dir, kongrpc.ServerSettings{
 			LANEnabled:       false,
 			P2PEnabled:       false,
 			TailscaleEnabled: false,
@@ -312,7 +313,7 @@ func TestRemoteDeviceConfigAndGlobalSyncEndToEnd(t *testing.T) {
 			Hostname:         name,
 			ControlURL:       "https://controlplane.tailscale.com",
 		})
-		cfg := kongd.Config{StateDir: dir}
+		cfg := kongrpc.Config{StateDir: dir}
 		if extraTCP {
 			cfg.ExtraListeners = []string{"tcp://127.0.0.1:0"}
 		}
@@ -326,9 +327,9 @@ func TestRemoteDeviceConfigAndGlobalSyncEndToEnd(t *testing.T) {
 
 		connectCtx, connectCancel := context.WithTimeout(context.Background(), 6*time.Second)
 		defer connectCancel()
-		var cli *kongd.Client
+		var cli *kongrpc.Client
 		for i := 0; i < 60; i++ {
-			c, _, cErr := kongd.Connect(connectCtx, kongd.ClientOptions{Config: kongd.Config{StateDir: dir}})
+			c, _, cErr := kongrpc.Connect(connectCtx, kongrpc.ClientOptions{Config: kongrpc.Config{StateDir: dir}})
 			if cErr == nil {
 				cli = c
 				break
@@ -375,7 +376,7 @@ func TestRemoteDeviceConfigAndGlobalSyncEndToEnd(t *testing.T) {
 	}
 	// Pair device-b into device-a's PeerHub so the stateless client talks ONLY to
 	// single ingress gateway cliA and routes all device-b RPCs through A -> B mesh.
-	putOut, err := cliA.PutHost(ctx, kongd.HostRecord{
+	putOut, err := cliA.PutHost(ctx, kongrpc.HostRecord{
 		ID:        "host:device-b",
 		HostID:    stB.HostID,
 		Label:     "Device B",
@@ -389,7 +390,7 @@ func TestRemoteDeviceConfigAndGlobalSyncEndToEnd(t *testing.T) {
 	peerDeadline := time.Now().Add(8 * time.Second)
 	peerOnline := false
 	for time.Now().Before(peerDeadline) {
-		var list kongd.MeshNodesListOutput
+		var list kongrpc.MeshNodesListOutput
 		if _, err := cliA.Call(ctx, "mesh.nodes.list", struct{}{}, &list); err == nil {
 			for _, n := range list.Nodes {
 				if n.ID == peerID && n.Online {
@@ -421,9 +422,9 @@ func TestRemoteDeviceConfigAndGlobalSyncEndToEnd(t *testing.T) {
 	a.server.prefsSync.draftReady = true
 
 	a.gw.mu.Lock()
-	a.gw.hosts = []kongd.HostRecord{putOut.Host}
+	a.gw.hosts = []kongrpc.HostRecord{putOut.Host}
 	a.gw.nodes[peerID] = &meshNodeState{
-		Summary: kongd.MeshNodeSummary{ID: peerID, HostID: stB.HostID, Label: "Device B", Online: true},
+		Summary: kongrpc.MeshNodeSummary{ID: peerID, HostID: stB.HostID, Label: "Device B", Online: true},
 		serverConnState: serverConnState{
 			record:        putOut.Host,
 			connected:     true,
@@ -456,7 +457,7 @@ func TestRemoteDeviceConfigAndGlobalSyncEndToEnd(t *testing.T) {
 	// 2. Personal preferences (including Archive & PromptSuggestions) live in MeshProfile (synced mesh-wide via config.mesh.set).
 	a.persistSettings = true
 	a.setActiveGateway(gateway.WrapKongdClient(cliA), localServerID, "Mac A", "local", 0)
-	var initMP kongd.MeshProfile
+	var initMP kongrpc.MeshProfile
 	if _, err := cliA.Call(ctx, "config.mesh.get", struct{}{}, &initMP); err != nil {
 		t.Fatalf("config.mesh.get on A: %v", err)
 	}
@@ -469,7 +470,7 @@ func TestRemoteDeviceConfigAndGlobalSyncEndToEnd(t *testing.T) {
 	a.preferencesChanged()
 
 	deadline = time.Now().Add(5 * time.Second)
-	var mpA kongd.MeshProfile
+	var mpA kongrpc.MeshProfile
 	for time.Now().Before(deadline) {
 		if _, err := cliA.Call(ctx, "config.mesh.get", struct{}{}, &mpA); err == nil &&
 			mpA.Interface.Scheme == 2 && mpA.Terminal.FontSize == 17 && mpA.Notifications.Position == 2 &&
@@ -524,7 +525,7 @@ func TestMobileSettingsAllowsIntegrationsForConnectedMac(t *testing.T) {
 
 	// Once a remote Mac is connected, mobile defaults to targeting it and shows its integrations!
 	a.gw.mu.Lock()
-	a.gw.hosts = []kongd.HostRecord{{ID: "office-mac", Label: "Office Mac", Endpoints: []string{"p2p://office"}}}
+	a.gw.hosts = []kongrpc.HostRecord{{ID: "office-mac", Label: "Office Mac", Endpoints: []string{"p2p://office"}}}
 	a.gw.nodes["office-mac"] = &meshNodeState{serverConnState: serverConnState{
 		record:        a.gw.hosts[0],
 		connected:     true,
@@ -533,7 +534,7 @@ func TestMobileSettingsAllowsIntegrationsForConnectedMac(t *testing.T) {
 	a.gw.mu.Unlock()
 	officeSt := a.remoteDeviceSettings("office-mac")
 	officeSt.codexAgyBins.codexBinaryLoaded = true
-	officeSt.codexAgyBins.codexBinary = agentsvc.CodexBinaryState{
+	officeSt.codexAgyBins.codexBinary = agentsvc.ProviderBinaryState{
 		Driver:           agentsvc.EngineCodex,
 		Installed:        true,
 		InstalledVersion: "0.98.0-office",
@@ -602,7 +603,7 @@ func TestRemoteDeviceCodexSystemPathUpdateEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(remoteDir) })
-	seedDeviceSettings(t, remoteDir, kongd.ServerSettings{
+	seedDeviceSettings(t, remoteDir, kongrpc.ServerSettings{
 		LANEnabled:       false,
 		P2PEnabled:       false,
 		TailscaleEnabled: false,
@@ -612,7 +613,7 @@ func TestRemoteDeviceCodexSystemPathUpdateEndToEnd(t *testing.T) {
 		Hostname:         "dev-remote",
 		ControlURL:       "https://controlplane.tailscale.com",
 	})
-	srv, err := kongd.NewServer(kongd.Config{
+	srv, err := kongd.NewServer(kongrpc.Config{
 		StateDir:       remoteDir,
 		DisableMCPHTTP: true,
 		ExtraListeners: []string{"tcp://127.0.0.1:0"},
@@ -626,9 +627,9 @@ func TestRemoteDeviceCodexSystemPathUpdateEndToEnd(t *testing.T) {
 
 	connectCtx, cancelConnect := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancelConnect()
-	var localRemoteCli *kongd.Client
+	var localRemoteCli *kongrpc.Client
 	for range 60 {
-		c, _, cErr := kongd.Connect(connectCtx, kongd.ClientOptions{Config: kongd.Config{StateDir: remoteDir}})
+		c, _, cErr := kongrpc.Connect(connectCtx, kongrpc.ClientOptions{Config: kongrpc.Config{StateDir: remoteDir}})
 		if cErr == nil {
 			localRemoteCli = c
 			break
@@ -698,11 +699,11 @@ func TestRemoteDeviceCodexSystemPathUpdateEndToEnd(t *testing.T) {
 	}
 	a.agent.binCodex.binaryDispatchMain = enqueue
 
-	remoteCli, err := kongd.ConnectControl(ctx, kongd.ClientOptions{
-		Config:      kongd.Config{StateDir: t.TempDir()},
+	remoteCli, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
+		Config:      kongrpc.Config{StateDir: t.TempDir()},
 		Endpoint:    tcpEP,
 		BearerToken: tok,
-		OnEvent: func(ev kongd.SequencedEvent) {
+		OnEvent: func(ev kongrpc.SequencedEvent) {
 			e := ev
 			enqueue(func() {
 				a.handleMeshNodeEvent("dev-remote", e)
@@ -715,7 +716,7 @@ func TestRemoteDeviceCodexSystemPathUpdateEndToEnd(t *testing.T) {
 	defer remoteCli.Close(context.Background())
 
 	a.gw.mu.Lock()
-	a.gw.hosts = []kongd.HostRecord{{ID: "dev-remote", Label: "dev-remote", Endpoints: []string{tcpEP}}}
+	a.gw.hosts = []kongrpc.HostRecord{{ID: "dev-remote", Label: "dev-remote", Endpoints: []string{tcpEP}}}
 	a.gw.nodes["dev-remote"] = &meshNodeState{serverConnState: serverConnState{
 		record:        a.gw.hosts[0],
 		client:        remoteCli,
@@ -731,9 +732,9 @@ func TestRemoteDeviceCodexSystemPathUpdateEndToEnd(t *testing.T) {
 	remSt.extCatalogState.profilesLoaded = true
 	remSt.extCatalogState.extLoaded = true
 	remSt.codexAgyBins.agyBinaryLoaded = true
-	remSt.codexAgyBins.agyBinary = agentsvc.CodexBinaryState{Driver: agentsvc.EngineAntigravity, Phase: agentsvc.BinaryPhaseIdle}
+	remSt.codexAgyBins.agyBinary = agentsvc.ProviderBinaryState{Driver: agentsvc.EngineAntigravity, Phase: agentsvc.BinaryPhaseIdle}
 	remSt.extKongBins.extCLILoaded = true
-	remSt.extKongBins.extCLIs = map[string]agentsvc.CodexBinaryState{
+	remSt.extKongBins.extCLIs = map[string]agentsvc.ProviderBinaryState{
 		agentsvc.EngineClaude: {Driver: agentsvc.EngineClaude, Phase: agentsvc.BinaryPhaseIdle},
 	}
 	a.applyCodexStatus("dev-remote", agentsvc.DaemonStatus{Models: []agentsvc.ModelOption{{ID: "gpt-5", DisplayName: "GPT-5"}}})
@@ -786,8 +787,8 @@ func TestRemoteDeviceCodexSystemPathUpdateEndToEnd(t *testing.T) {
 	// 4. Verify stale RPC response does not overwrite a newer terminal state and RPC errors are surfaced.
 	r := a.remoteDeviceSettings("dev-remote")
 	if shouldApplyBinaryRPCState(
-		agentsvc.CodexBinaryState{Driver: agentsvc.EngineCodex, OperationID: "op-1", Phase: agentsvc.BinaryPhaseSucceeded},
-		agentsvc.CodexBinaryState{Driver: agentsvc.EngineCodex, OperationID: "op-1", Phase: agentsvc.BinaryPhaseDownloading},
+		agentsvc.ProviderBinaryState{Driver: agentsvc.EngineCodex, OperationID: "op-1", Phase: agentsvc.BinaryPhaseSucceeded},
+		agentsvc.ProviderBinaryState{Driver: agentsvc.EngineCodex, OperationID: "op-1", Phase: agentsvc.BinaryPhaseDownloading},
 	) {
 		t.Fatal("stale active RPC response must not overwrite terminal state")
 	}
@@ -831,22 +832,22 @@ func TestMobileSettingsIngressServerNoFakeLocalAndNoDuplicateGateway(t *testing.
 	a.gw.bootstrapStore = store
 	a.gw.mu.Unlock()
 	a.server.connected = true
-	a.server.status = kongd.ServerStatus{
+	a.server.status = kongrpc.ServerStatus{
 		Running:   true,
 		HostID:    "hostid-dev",
 		HostLabel: "kong-dev",
-		Version:   kongd.Version,
+		Version:   kongrpc.Version,
 	}
 
 	a.gw.mu.Lock()
-	a.gw.hosts = []kongd.HostRecord{
+	a.gw.hosts = []kongrpc.HostRecord{
 		{ID: "peer-remote", HostID: "hostid-remote", Label: "dev-remote", Endpoints: []string{"https://kong-dev-remote.ts.net"}},
 		{ID: "peer-lab", HostID: "hostid-lab", Label: "lab-pc-01", Endpoints: []string{"p2p://node-lab"}},
 	}
 	a.gw.nodes["peer-remote"] = &meshNodeState{serverConnState: serverConnState{record: a.gw.hosts[0], connected: true, transportKind: "tailscale", rttMs: 55}}
 	a.gw.nodes["peer-lab"] = &meshNodeState{serverConnState: serverConnState{record: a.gw.hosts[1], connected: true, transportKind: "p2p", rttMs: 80}}
 	a.gw.mu.Unlock()
-	a.applyMeshNodesSnapshot([]kongd.MeshNodeSummary{
+	a.applyMeshNodesSnapshot([]kongrpc.MeshNodeSummary{
 		{ID: "self", HostID: "hostid-dev", Label: "kong-dev", IsIngress: true, Online: true, Direct: true, ActiveRoute: "ingress"},
 		{ID: "peer-remote", HostID: "hostid-remote", Label: "dev-remote", Online: true, Direct: true, ActiveRoute: "tailscale", RTTMs: 55, Endpoints: []string{"https://kong-dev-remote.ts.net"}},
 		{ID: "peer-lab", HostID: "hostid-lab", Label: "lab-pc-01", Online: true, Direct: true, ActiveRoute: "p2p", RTTMs: 80, Endpoints: []string{"p2p://node-lab"}},
@@ -951,15 +952,15 @@ func TestDesktopRendersServerMeshNodesDirectly(t *testing.T) {
 	gw := newFakeGateway("hostid-remote")
 	a.setActiveGateway(gw, localServerID, "dev-remote", "local", 0)
 	a.server.connected = true
-	a.acceptServerStatus(kongd.ServerStatus{
+	a.acceptServerStatus(kongrpc.ServerStatus{
 		Running:   true,
 		HostID:    "hostid-remote",
 		HostLabel: "kong-dev-remote",
-		Version:   kongd.Version,
+		Version:   kongrpc.Version,
 	})
 
 	// Server delivers the authoritative MeshNodes list directly.
-	a.applyMeshNodesSnapshot([]kongd.MeshNodeSummary{
+	a.applyMeshNodesSnapshot([]kongrpc.MeshNodeSummary{
 		{ID: "self", HostID: "hostid-remote", Label: "kong-dev-remote", IsIngress: true, IsLocalMachine: true, Online: true, Direct: true, ActiveRoute: "ingress"},
 		{ID: "host:peer-dev", HostID: "hostid-dev", Label: "kong-dev", Online: true, Direct: true, ActiveRoute: "tailscale", Endpoints: []string{"https://kong-dev.ts.net"}},
 		{ID: "host:peer-lab", HostID: "hostid-lab", Label: "kong-lab-pc-01", Online: true, Direct: true, ActiveRoute: "lan", Endpoints: []string{"https://10.0.0.231:8421"}},
@@ -992,14 +993,14 @@ func TestMobileSettingsHeaderNodePillPopoverBelowAndNoDuplicateBar(t *testing.T)
 	a.motion = int(motionOff)
 
 	gw := newFakeGateway("hostid-dev")
-	a.applyConnectedGateway(gw, kongd.BootstrapOutput{
-		ServerStatus: kongd.ServerStatus{
+	a.applyConnectedGateway(gw, kongrpc.BootstrapOutput{
+		ServerStatus: kongrpc.ServerStatus{
 			Running:   true,
 			HostID:    "hostid-dev",
 			HostLabel: "kong-dev",
-			Version:   kongd.Version,
+			Version:   kongrpc.Version,
 		},
-		MeshNodes: []kongd.MeshNodeSummary{
+		MeshNodes: []kongrpc.MeshNodeSummary{
 			{ID: "self", HostID: "hostid-dev", Label: "kong-dev", IsIngress: true, Online: true, Direct: true, ActiveRoute: "ingress"},
 			{ID: "peer-remote", HostID: "hostid-remote", Label: "dev-remote", Online: true, Direct: true, ActiveRoute: "p2p", RTTMs: 42, Endpoints: []string{"p2p://node-remote"}},
 		},
@@ -1061,16 +1062,16 @@ func TestRemoteNodeKongCLIVisibleAndInstallRoutesToRemote(t *testing.T) {
 	var statusNode string
 	var mu sync.Mutex
 	fg := newFakeGateway("host:local-dev")
-	remoteCaps := kongd.NodeCapabilities{OS: "darwin", Arch: "arm64", SupportsKongCLI: true}
-	fg.SetBootstrap(kongd.BootstrapOutput{
-		ServerStatus: kongd.ServerStatus{
+	remoteCaps := kongrpc.NodeCapabilities{OS: "darwin", Arch: "arm64", SupportsKongCLI: true}
+	fg.SetBootstrap(kongrpc.BootstrapOutput{
+		ServerStatus: kongrpc.ServerStatus{
 			Running:      true,
 			HostID:       "host:local-dev",
 			HostLabel:    "kong-dev",
-			Version:      kongd.Version,
+			Version:      kongrpc.Version,
 			Capabilities: &remoteCaps,
 		},
-		MeshNodes: []kongd.MeshNodeSummary{
+		MeshNodes: []kongrpc.MeshNodeSummary{
 			{ID: "self", HostID: "host:local-dev", Label: "kong-dev", IsIngress: true, IsLocalMachine: true, Online: true, Direct: true, ActiveRoute: "ingress", Capabilities: &remoteCaps},
 			{ID: "peer-remote", HostID: "host:dev-remote", Label: "dev-remote", Online: true, Direct: true, ActiveRoute: "tailscale", Capabilities: &remoteCaps},
 		},
@@ -1093,9 +1094,9 @@ func TestRemoteNodeKongCLIVisibleAndInstallRoutesToRemote(t *testing.T) {
 	})
 	a.setTestGateway(fg)
 	a.gw.mu.Lock()
-	a.gw.hosts = []kongd.HostRecord{{ID: "peer-remote", HostID: "host:dev-remote", Label: "dev-remote", Endpoints: []string{"https://dev-remote.ts.net"}}}
+	a.gw.hosts = []kongrpc.HostRecord{{ID: "peer-remote", HostID: "host:dev-remote", Label: "dev-remote", Endpoints: []string{"https://dev-remote.ts.net"}}}
 	a.gw.nodes["peer-remote"].connected = true
-	a.gw.nodes["peer-remote"].status = kongd.ServerStatus{Running: true, Capabilities: &remoteCaps}
+	a.gw.nodes["peer-remote"].status = kongrpc.ServerStatus{Running: true, Capabilities: &remoteCaps}
 	a.gw.mu.Unlock()
 
 	a.selectSettingsTargetDevice("peer-remote")

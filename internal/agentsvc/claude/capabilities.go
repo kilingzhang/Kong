@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 )
 
@@ -21,21 +22,13 @@ var (
 	_ agentsvc.InstanceManagerProvider   = (*Driver)(nil)
 	_ agentsvc.SessionMCPController      = (*Driver)(nil)
 	_ agentsvc.BackgroundTaskController  = (*Driver)(nil)
-	_ agentsvc.PermissionRuleInspector   = (*Driver)(nil)
 	_ agentsvc.TextGeneratorProvider     = (*Driver)(nil)
 	_ agentsvc.SkillsForInstanceProvider = (*Driver)(nil)
 )
 
 // Capabilities advertises Claude Code stream-json runtime capabilities.
-func (d *Driver) Capabilities() agentsvc.ProviderCapabilities {
-	return agentsvc.ProviderCapabilities{
-		SupportsNonDestructiveSteer:  true,
-		SupportsInSessionModelSwitch: true,
-		SupportsDynamicMCP:           true,
-		SupportsNativeFork:           false,
-		SupportsManualCompact:        true,
-		DriverManagedTurnLifecycle:   false,
-	}
+func (d *Driver) Capabilities() agentproto.ProviderCapabilities {
+	return agentproto.DefaultCapabilitiesForEngine(agentsvc.EngineClaude)
 }
 
 // BeforeTurnPrepare cancels any pending idle compaction timer and fills ResumeAtTurnID
@@ -199,13 +192,6 @@ func (d *Driver) SelectInstance(ctx context.Context, id string) (agentsvc.Provid
 	return agentsvc.BuildClaudeProviderStatusSnapshot("", st), err
 }
 
-func (d *Driver) MCPServerStatus(ctx context.Context, sessionID string) ([]agentsvc.ClaudeMCPServerStatus, error) {
-	if d.svc == nil {
-		return nil, agentsvc.ErrUnsupportedCapability
-	}
-	return d.svc.ClaudeMCPServerStatus(ctx, sessionID)
-}
-
 func (d *Driver) ReconnectMCPServer(ctx context.Context, sessionID, serverName string) error {
 	if d.svc == nil {
 		return agentsvc.ErrUnsupportedCapability
@@ -234,26 +220,15 @@ func (d *Driver) StopTask(ctx context.Context, sessionID, taskID string) error {
 	return d.svc.StopClaudeTask(ctx, sessionID, taskID)
 }
 
-func (d *Driver) PermissionRules(ctx context.Context, sessionID string) ([]agentsvc.ClaudePermissionRule, error) {
-	if d.svc == nil {
-		return nil, agentsvc.ErrUnsupportedCapability
-	}
-	return d.svc.ClaudePermissionRules(ctx, sessionID)
-}
-
-func (d *Driver) GenerateText(ctx context.Context, req agentsvc.ProviderTextGenRequest) (agentsvc.ProviderTextGenResult, error) {
-	if d.svc == nil {
-		return agentsvc.ProviderTextGenResult{}, agentsvc.ErrUnsupportedCapability
-	}
-	return d.svc.GenerateClaudeText(ctx, req)
-}
-
 func (d *Driver) ListSkillsForInstance(ctx context.Context, instanceID, cwd string) ([]agentsvc.SkillMeta, error) {
-	if d.svc != nil {
-		return d.svc.ListClaudeSkillsForInstance(ctx, instanceID, cwd)
-	}
 	if d.skillCatalogInst != nil {
 		return d.skillCatalogInst(ctx, instanceID, cwd)
+	}
+	if d.skillCatalog != nil {
+		return d.skillCatalog(ctx, cwd)
+	}
+	if d.svc != nil {
+		return listDriverSkillsForInstance(d.svc, instanceID, cwd), nil
 	}
 	return d.ListSkills(ctx, cwd)
 }

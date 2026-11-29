@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"kong/internal/mobilekeepalive"
 )
 
@@ -76,6 +76,16 @@ func (a *app) mobileKeepAliveSnapshot() mobilekeepalive.Status {
 	a.subsystems.mobileKeepAlive.mu.Lock()
 	defer a.subsystems.mobileKeepAlive.mu.Unlock()
 	return a.subsystems.mobileKeepAlive.lastStatus
+}
+
+func (a *app) isMobileInBackground() bool {
+	if a == nil {
+		return false
+	}
+	a.subsystems.mobileKeepAlive.mu.Lock()
+	bg := a.subsystems.mobileKeepAlive.inBackground
+	a.subsystems.mobileKeepAlive.mu.Unlock()
+	return bg
 }
 
 // startDesktopWakeRecovery registers OS power resume and network-change hooks
@@ -285,7 +295,13 @@ func (a *app) handleMobileKeepAliveStatus(st mobilekeepalive.Status) {
 	}
 
 	switch st.LastEvent {
-	case "foreground", "audio_resumed":
+	case "foreground":
+		a.onMobileConnectionWake("keepalive_" + st.LastEvent)
+		a.runHubUIUpdate(func() {
+			a.markVisibleActiveSessionRead()
+			a.invalidateAllWindows()
+		})
+	case "audio_resumed":
 		a.onMobileConnectionWake("keepalive_" + st.LastEvent)
 	}
 }
@@ -313,6 +329,10 @@ func (a *app) onMobilePowerResume() {
 	a.subsystems.mobileKeepAlive.mu.Unlock()
 	a.syncMobileKeepAlive()
 	a.onMobileConnectionWake("power_resume")
+	a.runHubUIUpdate(func() {
+		a.markVisibleActiveSessionRead()
+		a.invalidateAllWindows()
+	})
 }
 
 func (a *app) onMobileNetworkChanged(st mygo.NetworkStatus) {
@@ -426,7 +446,7 @@ func (a *app) onMobileConnectionWake(reason string) {
 
 	a.verifyAndRecoverRemoteHosts(reason)
 	if reason == "network_changed" || reason == "power_resume" {
-		kongd.NotifyIrohClientNetworkChanged()
+		kongrpc.NotifyIrohClientNetworkChanged()
 		a.notifyNetworkPathChanged()
 	}
 	a.drainMobileOutboxForAllConnected()
@@ -440,6 +460,9 @@ func (a *app) verifyAndRecoverRemoteHosts(reason string) {
 	}
 	cli := a.activeKongdClient()
 	if cli == nil {
+		if !a.isDesktopPlatform() {
+			a.triggerCloudMeshSync()
+		}
 		a.notifyNetworkPathChanged()
 		return
 	}

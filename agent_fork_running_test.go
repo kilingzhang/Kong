@@ -7,8 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 	"github.com/egoist/mygo/ui"
+
+	"kong/internal/agentsvc"
 )
 
 func TestAgentTurnCanForkExcludesOnlyActiveTurn(t *testing.T) {
@@ -59,17 +60,22 @@ func TestAgentTurnCanForkExcludesOnlyActiveTurn(t *testing.T) {
 	}
 }
 
+type mockThreadForkParams struct {
+	ThreadID   string  `json:"threadId"`
+	LastTurnID *string `json:"lastTurnId,omitempty"`
+}
+
 func TestAgentRunningSessionKeepsForkOnCompletedTurns(t *testing.T) {
 	var (
 		mu     sync.Mutex
-		forks  []protocol.ThreadForkParams
-		forkCh = make(chan protocol.ThreadForkParams, 1)
+		forks  []mockThreadForkParams
+		forkCh = make(chan mockThreadForkParams, 1)
 	)
-	_, a, tt, _, sess, _ := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req protocol.Request) (protocol.Response, bool, error) {
+	_, a, tt, _, sess, _ := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
 		if req.Method != "thread/fork" {
-			return protocol.Response{}, false, nil
+			return agentsvc.MockJSONRPCResponse{}, false, nil
 		}
-		var in protocol.ThreadForkParams
+		var in mockThreadForkParams
 		_ = json.Unmarshal(req.Params, &in)
 		mu.Lock()
 		forks = append(forks, in)
@@ -84,7 +90,7 @@ func TestAgentRunningSessionKeepsForkOnCompletedTurns(t *testing.T) {
 			"sandbox":           map[string]any{"type": "workspaceWrite"},
 			"thread":            mockThreadPayload("thr-fork-running", h.repoDir),
 		})
-		return protocol.Response{ID: req.ID, Result: b}, true, nil
+		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, true, nil
 	})
 	tx := a.msg()
 	sv := a.agent.ensureSessionView(sess.ID)
@@ -149,7 +155,7 @@ func TestAgentRunningSessionKeepsForkOnCompletedTurns(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		mu.Lock()
-		calls := append([]protocol.ThreadForkParams(nil), forks...)
+		calls := append([]mockThreadForkParams(nil), forks...)
 		mu.Unlock()
 		t.Fatalf("timed out waiting for thread/fork, calls=%+v", calls)
 	}

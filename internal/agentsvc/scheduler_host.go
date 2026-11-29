@@ -9,8 +9,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/dominicnunez/codex-sdk-go/appserver"
 )
 
 const (
@@ -812,24 +810,4 @@ func (s *Service) Worktrees() WorktreeManager {
 	mgr := s.hooks.worktreeMgr
 	s.hooks.hookMu.RUnlock()
 	return mgr
-}
-
-// EnsureCodexProcess returns the shared on-demand codex app-server process, spawning it if needed.
-func (s *Service) EnsureCodexProcess(ctx context.Context) (*appserver.Process, error) {
-	proc, _, err := s.ensureProcess(ctx)
-	return proc, err
-}
-
-// ListCodexModels lists models exposed by the shared codex app-server process.
-func (s *Service) ListCodexModels(ctx context.Context) ([]ModelOption, error) {
-	proc, _, err := s.ensureProcess(ctx)
-	if err != nil {
-		return nil, err
-	}
-	models, err := listAllModels(ctx, proc.Client)
-	if err != nil {
-		return nil, err
-	}
-	s.setCachedCodexModels(models)
-	return models, nil
 }

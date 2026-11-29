@@ -1,0 +1,204 @@
+// Active spec: docs/specs/scheduling-and-sessions.md
+package agentchat
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+
+	"kong/internal/agentsvc"
+	"kong/internal/client/gateway"
+)
+
+// StartTurnRequest describes the UI's intent to begin an agent turn on a session.
+type StartTurnRequest struct {
+	SessionID       string                     `json:"session_id"`
+	Prompt          string                     `json:"prompt"`
+	Engine          string                     `json:"engine,omitempty"`
+	Model           string                     `json:"model,omitempty"`
+	ReasoningEffort string                     `json:"reasoning_effort,omitempty"`
+	RuntimeMode     string                     `json:"runtime_mode,omitempty"`
+	ServiceTier     string                     `json:"service_tier,omitempty"`
+	ContextWindow   string                     `json:"context_window,omitempty"`
+	AlwaysThinking  *bool                      `json:"always_thinking,omitempty"`
+	Ultracode       bool                       `json:"ultracode,omitempty"`
+	ProfileOverride *agentsvc.ExecutionProfile `json:"profile_override,omitempty"`
+	Handoff         *agentsvc.HandoffBundle    `json:"handoff,omitempty"`
+	Attachments     []string                   `json:"attachments,omitempty"`
+	Media           []agentsvc.MediaInput      `json:"media,omitempty"`
+	Skills          []agentsvc.SkillInput      `json:"skills,omitempty"`
+	Mentions        []agentsvc.MentionInput    `json:"mentions,omitempty"`
+	ExtraContext    string                     `json:"extra_context,omitempty"`
+	SkipTranslation bool                       `json:"skip_translation,omitempty"`
+}
+
+// StartTurnResult reports the updated session and assigned turn ID returned by the backend.
+type StartTurnResult struct {
+	Session agentsvc.Session `json:"session"`
+	TurnID  string           `json:"turn_id"`
+}
+
+// AttachRequest configures an attach/hydrate RPC against a conversation session.
+type AttachRequest struct {
+	SessionID   string                          `json:"session_id"`
+	Hydrate     bool                            `json:"hydrate"`
+	AfterSeq    uint64                          `json:"after_seq,omitempty"`
+	HasAfterSeq bool                            `json:"-"`
+	BatchReplay bool                            `json:"batch_replay,omitempty"`
+	KnownTurns  []agentsvc.KnownTurnFingerprint `json:"known_turns,omitempty"`
+}
+
+// SteerTurnResult reports the updated session, active turn ID, and steer acceptance flag.
+type SteerTurnResult struct {
+	Session agentsvc.Session `json:"session"`
+	TurnID  string           `json:"turn_id"`
+	Steered *bool            `json:"steered,omitempty"`
+}
+
+// Port defines the narrow conversational command boundary between Kong's UI layer
+// and any session backend (real gateway RPCs or in-memory test harnesses).
+type Port interface {
+	AttachSession(ctx context.Context, serverID string, req AttachRequest) (agentsvc.HydrateResult, uint64, error)
+	StartTurn(ctx context.Context, serverID string, req StartTurnRequest) (StartTurnResult, uint64, error)
+	EnqueueOrSteerTurn(ctx context.Context, serverID string, req agentsvc.StartTurnOptions) (agentsvc.EnqueueTurnResult, uint64, error)
+	SteerTurn(ctx context.Context, serverID string, req agentsvc.StartTurnOptions) (SteerTurnResult, uint64, error)
+	InterruptTurn(ctx context.Context, serverID, sessionID string) error
+	ExtendTurnStall(ctx context.Context, serverID, sessionID string, duration time.Duration) error
+	RespondRequest(ctx context.Context, serverID, sessionID, requestID string, dec agentsvc.RequestDecision) error
+	CompactSession(ctx context.Context, serverID, sessionID string) error
+	StopTask(ctx context.Context, serverID, driver, sessionID, taskID string) error
+}
+
+// RPCCaller executes a control RPC targeting a server ID and returns the generation/sequence token.
+type RPCCaller interface {
+	Call(ctx context.Context, serverID, method string, params, out any) (uint64, error)
+}
+
+type gatewayCaller struct {
+	client gateway.Client
+}
+
+func (g gatewayCaller) Call(ctx context.Context, serverID, method string, params, out any) (uint64, error) {
+	if g.client == nil {
+		return 0, errors.New("gateway port is disconnected")
+	}
+	nodeID := NormalizeServerID(serverID)
+	if nodeID == localServerID {
+		nodeID = ""
+	} else if hid := strings.TrimSpace(g.client.HostID()); hid != "" && strings.EqualFold(hid, nodeID) {
+		nodeID = ""
+	}
+	return g.client.CallNode(ctx, nodeID, method, params, out)
+}
+
+// GatewayPort implements Port on top of an RPCCaller transport.
+type GatewayPort struct {
+	caller RPCCaller
+}
+
+// NewPort wraps caller as a narrow conversational Port.
+func NewPort(caller RPCCaller) *GatewayPort {
+	return &GatewayPort{caller: caller}
+}
+
+// NewGatewayPort wraps gw as a narrow conversational Port.
+func NewGatewayPort(gw gateway.Client) *GatewayPort {
+	return NewPort(gatewayCaller{client: gw})
+}
+
+func (p *GatewayPort) call(ctx context.Context, serverID, method string, params, out any) (uint64, error) {
+	if p == nil || p.caller == nil {
+		return 0, errors.New("gateway port is disconnected")
+	}
+	return p.caller.Call(ctx, NormalizeServerID(serverID), method, params, out)
+}
+
+func (p *GatewayPort) AttachSession(ctx context.Context, serverID string, req AttachRequest) (agentsvc.HydrateResult, uint64, error) {
+	params := map[string]any{
+		"session_id": req.SessionID,
+		"hydrate":    req.Hydrate,
+	}
+	if req.HasAfterSeq {
+		params["after_seq"] = req.AfterSeq
+		if req.BatchReplay {
+			params["batch_replay"] = true
+		}
+	}
+	if len(req.KnownTurns) > 0 {
+		params["known_turns"] = req.KnownTurns
+	}
+	var res agentsvc.HydrateResult
+	gen, err := p.call(ctx, serverID, "agent.session.attach", params, &res)
+	return res, gen, err
+}
+
+func (p *GatewayPort) StartTurn(ctx context.Context, serverID string, req StartTurnRequest) (StartTurnResult, uint64, error) {
+	var out StartTurnResult
+	gen, err := p.call(ctx, serverID, "agent.turn.start", req, &out)
+	return out, gen, err
+}
+
+func (p *GatewayPort) EnqueueOrSteerTurn(ctx context.Context, serverID string, req agentsvc.StartTurnOptions) (agentsvc.EnqueueTurnResult, uint64, error) {
+	var out agentsvc.EnqueueTurnResult
+	gen, err := p.call(ctx, serverID, "agent.turn.enqueue", req, &out)
+	return out, gen, err
+}
+
+func (p *GatewayPort) SteerTurn(ctx context.Context, serverID string, req agentsvc.StartTurnOptions) (SteerTurnResult, uint64, error) {
+	var out SteerTurnResult
+	gen, err := p.call(ctx, serverID, "agent.turn.steer", req, &out)
+	return out, gen, err
+}
+
+func (p *GatewayPort) InterruptTurn(ctx context.Context, serverID, sessionID string) error {
+	_, err := p.call(ctx, serverID, "agent.turn.interrupt", map[string]any{
+		"session_id": sessionID,
+	}, nil)
+	return err
+}
+
+func (p *GatewayPort) ExtendTurnStall(ctx context.Context, serverID, sessionID string, duration time.Duration) error {
+	params := map[string]any{
+		"session_id": sessionID,
+	}
+	if duration >= time.Second {
+		params["duration_seconds"] = int(duration / time.Second)
+	}
+	_, err := p.call(ctx, serverID, "agent.turn.extend_stall", params, nil)
+	return err
+}
+
+func (p *GatewayPort) RespondRequest(ctx context.Context, serverID, sessionID, requestID string, dec agentsvc.RequestDecision) error {
+	_, err := p.call(ctx, serverID, "agent.request.respond", map[string]any{
+		"session_id": sessionID,
+		"request_id": requestID,
+		"decision":   dec,
+	}, nil)
+	return err
+}
+
+func (p *GatewayPort) CompactSession(ctx context.Context, serverID, sessionID string) error {
+	_, err := p.call(ctx, serverID, "agent.session.compact", map[string]any{
+		"session_id": sessionID,
+	}, nil)
+	return err
+}
+
+func (p *GatewayPort) StopTask(ctx context.Context, serverID, driver, sessionID, taskID string) error {
+	sid := NormalizeServerID(serverID)
+	rawSessionID := sessionID
+	if strings.HasPrefix(sessionID, "@") {
+		if slash := strings.IndexByte(sessionID, '/'); slash > 1 {
+			if NormalizeServerID(sessionID[1:slash]) == sid && sessionID[slash+1:] != "" {
+				rawSessionID = sessionID[slash+1:]
+			}
+		}
+	}
+	_, err := p.call(ctx, sid, "provider.task.stop", map[string]any{
+		"driver":     driver,
+		"session_id": rawSessionID,
+		"task_id":    taskID,
+	}, nil)
+	return err
+}

@@ -5,8 +5,9 @@ import (
 	"fmt"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/client/hostsys"
 	"kong/internal/creation"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"log"
 	"math"
 	"os"
@@ -302,7 +303,7 @@ func (a *app) clearCreationBootSentinel() {
 	if a.subsystems.launchOpts.Canary {
 		return
 	}
-	cfg, err := kongd.ResolveConfig(kongd.Config{StateDir: a.server.cfg.StateDir})
+	cfg, err := kongrpc.ResolveConfig(kongrpc.Config{StateDir: a.server.cfg.StateDir})
 	if err != nil || cfg.StateDir == "" {
 		return
 	}
@@ -335,9 +336,6 @@ func (a *app) writeCanaryReportAndQuit() {
 }
 
 func runMain(args []string, baseOpts LaunchOptions) int {
-	if handled, code := handleServerCLI(args); handled {
-		return code
-	}
 	opts := parseLaunchOptions(args, baseOpts)
 	if opts.Canary && opts.CanaryUserDataDir == "" {
 		if tmp, err := os.MkdirTemp("", "kong-canary-userdata-*"); err == nil {
@@ -387,7 +385,7 @@ func runMain(args []string, baseOpts LaunchOptions) int {
 		mygo.Theme.OnUpdated(func() {
 			a.updateAppIcon()
 		})
-		observeSystemAppearance(func() {
+		hostsys.ObserveSystemAppearance(func() {
 			mygo.RunOnMain(func() {
 				a.updateAppIcon()
 			})

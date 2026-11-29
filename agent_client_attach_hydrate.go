@@ -5,7 +5,8 @@ import (
 	"errors"
 	"github.com/egoist/mygo"
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
+	"kong/internal/client/agentchat"
+	"kong/internal/kongrpc"
 	"strings"
 	"time"
 )
@@ -13,6 +14,9 @@ import (
 func (a *app) applyAntigravityStatus(serverID string, st agentsvc.AntigravityStatus) {
 	sid := normalizeServerID(serverID)
 	now := time.Now()
+	if a != nil {
+		a.agent.providerStat.catalog.ApplyStatusSnapshot(sid, agentsvc.BuildAntigravityProviderStatusSnapshot(st))
+	}
 	if sid == localServerID {
 		a.agent.providerStat.antigravity = st
 		a.agent.providerStat.antigravityLoaded = true
@@ -292,11 +296,10 @@ func (a *app) syncAgentAttachments() {
 			}
 			a.agent.attached[sid] = true
 			if !sv.hydration.hydrated || sv.hydration.needsHydrate {
-				var hyd agentsvc.HydrateResult
-				if _, err := a.callAgentRPC(context.Background(), ownerSID, "agent.session.attach", map[string]any{
-					"session_id": sid,
-					"hydrate":    true,
-				}, &hyd); err == nil {
+				if hyd, _, err := a.chatPort().AttachSession(context.Background(), ownerSID, agentchat.AttachRequest{
+					SessionID: sid,
+					Hydrate:   true,
+				}); err == nil {
 					a.applyAgentHydrateResult(hyd)
 				} else {
 					sv.hydration.hydrateError = true
@@ -460,19 +463,14 @@ func (a *app) agentAttachSession(sessionID string, hydrate bool) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), agentAttachTimeoutForServer(ownerSID))
 		defer cancel()
-		var res agentsvc.HydrateResult
-		reqParams := map[string]any{
-			"session_id": sessionID,
-			"hydrate":    hydrate,
-		}
-		if hasAfterSeq {
-			reqParams["after_seq"] = afterSeq
-			reqParams["batch_replay"] = true
-		}
-		if len(knownTurns) > 0 {
-			reqParams["known_turns"] = knownTurns
-		}
-		_, rpcGen, err := a.callAgentRPCWithGeneration(ctx, ownerSID, "agent.session.attach", reqParams, &res)
+		res, rpcGen, err := a.chatPort().AttachSession(ctx, ownerSID, agentchat.AttachRequest{
+			SessionID:   sessionID,
+			Hydrate:     hydrate,
+			AfterSeq:    afterSeq,
+			HasAfterSeq: hasAfterSeq,
+			BatchReplay: hasAfterSeq,
+			KnownTurns:  knownTurns,
+		})
 		a.postHubUIUpdate(func() {
 			view := a.agent.ensureSessionView(sessionID)
 			if view.hydration.attachOp != op {
@@ -550,7 +548,7 @@ func (a *app) agentAttachSession(sessionID string, hydrate bool) {
 }
 
 func isPermanentAgentAttachError(err error) bool {
-	var apiErr *kongd.APIError
+	var apiErr *kongrpc.APIError
 	if errors.As(err, &apiErr) {
 		return apiErr.Status == 400 || apiErr.Status == 404
 	}
@@ -732,11 +730,10 @@ func (a *app) agentForceRefreshSession(sessionID string) {
 			"session_id": sessionID,
 		}, &res)
 		if err != nil && agentErrIsMethodNotFound(err) {
-			res = agentsvc.HydrateResult{}
-			_, rpcGen, err = a.callAgentRPCWithGeneration(ctx, ownerSID, "agent.session.attach", map[string]any{
-				"session_id": sessionID,
-				"hydrate":    true,
-			}, &res)
+			res, rpcGen, err = a.chatPort().AttachSession(ctx, ownerSID, agentchat.AttachRequest{
+				SessionID: sessionID,
+				Hydrate:   true,
+			})
 		}
 		a.postHubUIUpdate(func() {
 			view := a.agent.ensureSessionView(sessionID)

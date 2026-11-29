@@ -9,7 +9,6 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 	"io"
 	"kong/internal/client/previewfs"
-	"kong/internal/kongd"
 	"kong/internal/previewfmt"
 	"os"
 	"path/filepath"
@@ -18,8 +17,30 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"kong/internal/kongrpc"
 	"kong/internal/pathfmt"
 )
+
+var filePreviewGitCache = previewfs.NewGitCache()
+
+func (a *app) previewNodeCaller(serverID string) previewfs.CallFunc {
+	return func(ctx context.Context, method string, in any, out any) error {
+		_, err := a.callServerNode(ctx, serverID, method, in, out)
+		return err
+	}
+}
+
+func (a *app) loadGitFileInfoForServer(serverID, targetPath string, modTime time.Time) previewfs.GitFileInfo {
+	if targetPath == "" {
+		return previewfs.GitFileInfo{}
+	}
+	key := qualifyServerEntityID(serverID, filepath.Clean(targetPath))
+	return previewfs.LoadGitFileInfo(filePreviewGitCache, a.previewNodeCaller(serverID), key, targetPath, modTime)
+}
+
+func (a *app) filePreviewGitDiffForServer(serverID string, info previewfs.GitFileInfo, targetPath string) (string, string, error) {
+	return previewfs.LoadGitDiff(a.previewNodeCaller(serverID), info, targetPath)
+}
 
 func (a *app) attachRemoteFilePreviewGit(serverID, path string, modTime time.Time, res fileLoadResult) fileLoadResult {
 	if !modTime.IsZero() {
@@ -28,7 +49,7 @@ func (a *app) attachRemoteFilePreviewGit(serverID, path string, modTime time.Tim
 	return res
 }
 
-func (a *app) loadRemoteMediaPreviewData(parentCtx context.Context, serverID, path string, st kongd.FSStatOutput, modTime time.Time) (fileLoadResult, bool) {
+func (a *app) loadRemoteMediaPreviewData(parentCtx context.Context, serverID, path string, st kongrpc.FSStatOutput, modTime time.Time) (fileLoadResult, bool) {
 	if isVideoPreviewExt(path) {
 		if a.winLifecycle.runtimeReady {
 			if streamURL := a.remoteMediaStreamURL(serverID, path); streamURL != "" {
@@ -129,7 +150,7 @@ func (a *app) loadRemoteMediaPreviewData(parentCtx context.Context, serverID, pa
 	return fileLoadResult{}, false
 }
 
-func (a *app) loadRemotePlistPreviewData(parentCtx context.Context, serverID, path string, st kongd.FSStatOutput, modTime time.Time) (fileLoadResult, bool) {
+func (a *app) loadRemotePlistPreviewData(parentCtx context.Context, serverID, path string, st kongrpc.FSStatOutput, modTime time.Time) (fileLoadResult, bool) {
 	if !(previewfmt.IsPlistPath(path) && st.Size <= filePreviewMaxBytes && platformDesktop) {
 		return fileLoadResult{}, false
 	}
@@ -170,8 +191,8 @@ func (a *app) loadFilePreviewDataRemote(parentCtx context.Context, serverID, pat
 	ctx, cancel := context.WithTimeout(parentCtx, 10*time.Second)
 	defer cancel()
 
-	var st kongd.FSStatOutput
-	_, err := a.callServerNode(ctx, serverID, "fs.stat", kongd.FSStatInput{Path: path}, &st)
+	var st kongrpc.FSStatOutput
+	_, err := a.callServerNode(ctx, serverID, "fs.stat", kongrpc.FSStatInput{Path: path}, &st)
 	if err != nil {
 		return fileLoadResult{kind: fileKindError, errText: err.Error()}
 	}

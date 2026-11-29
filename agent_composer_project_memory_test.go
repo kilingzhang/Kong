@@ -9,7 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 )
 
 func TestComposerProjectSelectionMemory(t *testing.T) {
@@ -269,8 +269,8 @@ func TestNewSessionProjectRemembersLastSelectionAndDefaultsToLocal(t *testing.T)
 	a.setTestGateway(gw)
 	a.motion = int(motionOff)
 
-	host := kongd.HostRecord{ID: "lab-pc-01", Label: "lab-pc-01"}
-	a.gw.hosts = []kongd.HostRecord{host}
+	host := kongrpc.HostRecord{ID: "lab-pc-01", Label: "lab-pc-01"}
+	a.gw.hosts = []kongrpc.HostRecord{host}
 	a.gw.nodes[host.ID] = &meshNodeState{serverConnState: serverConnState{record: host, connected: true}}
 
 	remoteSnap := agentsvc.IndexSnapshot{
@@ -341,7 +341,7 @@ func TestNewSessionProjectRemembersLastSelectionAndDefaultsToLocal(t *testing.T)
 	if b.settingsDifferFromDefaults() {
 		t.Fatal("composer last project memory should not count as modified settings")
 	}
-	b.gw.hosts = []kongd.HostRecord{host}
+	b.gw.hosts = []kongrpc.HostRecord{host}
 	b.gw.nodes[host.ID] = &meshNodeState{serverConnState: serverConnState{record: host, connected: true}}
 	b.recordLocalAgentIndex(localSnap)
 	if b.agent.sidebarSearch.selectedProjectID != "proj-kong" {

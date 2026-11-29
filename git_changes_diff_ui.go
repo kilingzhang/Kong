@@ -3,10 +3,10 @@ package main
 import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/kongd"
 	"path/filepath"
 	"strconv"
 
+	"kong/internal/kongrpc"
 	"kong/internal/pathfmt"
 )
 
@@ -30,7 +30,7 @@ func (a *app) renderGitChangesDiffBody(c *ui.Context, container ui.Element, rc *
 	wl, blk, gp := rc.wl, rc.blk, rc.gp
 	sideBySide, disableMotion := rc.sideBySide, rc.disableMotion
 	container.Grow(1).MinWidth(0).MinHeight(0).Fill().Children(func() {
-		var selFile kongd.FSGitFileChange
+		var selFile kongrpc.FSGitFileChange
 		hasSel := false
 		for _, f := range gp.summary.Files {
 			if f.Path == gp.selectedPath {
@@ -172,7 +172,7 @@ func (a *app) renderGitChangesDiffBody(c *ui.Context, container ui.Element, rc *
 func (a *app) renderGitChangesDiffViewport(
 	c *ui.Context,
 	rc *gitChangesRenderCtx,
-	selFile kongd.FSGitFileChange,
+	selFile kongrpc.FSGitFileChange,
 	data *patchPreviewData,
 	reviewScope string,
 	maxDiffLine int,
@@ -323,7 +323,7 @@ func (a *app) renderGitChangesDiffGutter(c *ui.Context, rc *gitChangesRenderCtx,
 	reviewScope, monoFont := ga.reviewScope, ga.monoFont
 	r, rowIdx, lineNum, maxDiffLine, side := ga.row, ga.rowIdx, ga.lineNum, ga.maxDiffLine, ga.side
 	touchDiff, inReviewRange := ga.touchDiff, ga.inReviewRange
-	selFile := kongd.FSGitFileChange{Path: ga.filePath}
+	selFile := kongrpc.FSGitFileChange{Path: ga.filePath}
 	f := struct{ HasHunks bool }{HasHunks: ga.hasHunks}
 	if f.HasHunks {
 		if lineNum > 0 {

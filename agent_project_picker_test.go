@@ -11,7 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"kong/internal/testpreview"
 )
 
@@ -63,7 +63,7 @@ func setupMultiHostProjectPickerTestApp(t *testing.T, lang string) (*app, *agent
 	}
 	a.recordLocalAgentIndex(agentsvc.IndexSnapshot{Projects: localProjects})
 
-	hosts := []kongd.HostRecord{
+	hosts := []kongrpc.HostRecord{
 		{ID: "build-pc", Label: "build-pc"},
 		{ID: "dev-remote", Label: "dev-remote"},
 		{ID: "game", Label: "game"},
@@ -355,9 +355,9 @@ func TestComposerProjectPickerSingleHostAndPhoneSheet(t *testing.T) {
 	ma.setLanguage("zh-Hans")
 	ma.motion = int(motionOff)
 	mtx := ma.msg()
-	remote := kongd.HostRecord{ID: "gpu-box", Label: "GPU Box"}
+	remote := kongrpc.HostRecord{ID: "gpu-box", Label: "GPU Box"}
 	ma.gw.mu.Lock()
-	ma.gw.hosts = []kongd.HostRecord{remote}
+	ma.gw.hosts = []kongrpc.HostRecord{remote}
 	ma.gw.nodes[remote.ID] = &meshNodeState{serverConnState: serverConnState{record: remote, connected: true}}
 	ma.gw.mu.Unlock()
 	ma.recordLocalAgentIndex(ma.agent.index)

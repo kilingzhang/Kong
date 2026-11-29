@@ -44,9 +44,9 @@ type antigravityState struct {
 
 type antigravityBinaryState struct {
 	releaseFeedURL       string
-	onBinaryStateChanged func(CodexBinaryState)
+	onBinaryStateChanged func(ProviderBinaryState)
 	mu                   sync.Mutex
-	cfg                  CodexBinaryConfig
+	cfg                  ProviderBinaryConfig
 	cachedLatest         string
 	cachedAsset          *AntigravityReleaseAsset
 	lastCheckedAt        int64

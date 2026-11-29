@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 	"kong/internal/agentsvc"
 )
 
@@ -17,8 +16,8 @@ func TestWireInspectorSplitPaneAndSnapshots(t *testing.T) {
 	t.Setenv("KONG_SERVER", "")
 	t.Setenv("KONG_STATE_DIR", "")
 
-	h, a, tt, _, sess, blkID := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req protocol.Request) (protocol.Response, bool, error) {
-		return protocol.Response{}, false, nil
+	h, a, tt, _, sess, blkID := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
+		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
 	_ = h
 
@@ -365,8 +364,8 @@ func TestAgentContextPopoverModelFilterAndCost(t *testing.T) {
 	t.Setenv("KONG_SERVER", "")
 	t.Setenv("KONG_STATE_DIR", "")
 
-	_, a, tt, _, sess, blkID := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req protocol.Request) (protocol.Response, bool, error) {
-		return protocol.Response{}, false, nil
+	_, a, tt, _, sess, blkID := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
+		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
 	a.motion = int(motionOff)
 
@@ -571,8 +570,8 @@ func TestWireInspectorStrategyComparisonSnapshots(t *testing.T) {
 	t.Setenv("KONG_SERVER", "")
 	t.Setenv("KONG_STATE_DIR", "")
 
-	_, a, tt, _, sess, blkID := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req protocol.Request) (protocol.Response, bool, error) {
-		return protocol.Response{}, false, nil
+	_, a, tt, _, sess, blkID := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
+		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
 	a.motion = int(motionOff)
 

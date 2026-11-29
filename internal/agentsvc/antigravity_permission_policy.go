@@ -307,10 +307,13 @@ func extractAntigravityUpdateStepsPlan(rawInput json.RawMessage) ([]agyPlanEntry
 		}
 		status := "pending"
 		if s, ok := st.Status.(string); ok {
-			if s == "done" {
+			switch strings.ToLower(strings.TrimSpace(s)) {
+			case "cancelled", "canceled", "skipped":
+				continue
+			case "done", "completed":
 				status = "completed"
-			} else if strings.TrimSpace(s) != "" {
-				status = s
+			case "in_progress", "inprogress", "running":
+				status = "in_progress"
 			}
 		}
 		entries = append(entries, agyPlanEntry{

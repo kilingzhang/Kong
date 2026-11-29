@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"kong/internal/agentsvc"
+	"kong/internal/kongrpc"
 	"net/http"
 	"os"
 	"os/exec"
@@ -23,11 +24,15 @@ import (
 
 // Install installs or upgrades an Extension Bundle atomically from the official catalog,
 // a signed release archive/URL, or (when allowLocal is true) a local directory or archive.
-func (m *ExtensionManager) Install(ctx context.Context, in PluginInstallInput) (PluginInstallOutput, error) {
+func (m *ExtensionManager) Install(ctx context.Context, in kongrpc.PluginInstallInput) (kongrpc.PluginInstallOutput, error) {
+	return m.installWithArtideck(ctx, in, pluginArtideckInstallCtx{})
+}
+
+func (m *ExtensionManager) installWithArtideck(ctx context.Context, in kongrpc.PluginInstallInput, artideckCtx pluginArtideckInstallCtx) (kongrpc.PluginInstallOutput, error) {
 	m.nodeProbe.lifecycleMu.Lock()
 	defer m.nodeProbe.lifecycleMu.Unlock()
 	if err := ctx.Err(); err != nil {
-		return PluginInstallOutput{}, err
+		return kongrpc.PluginInstallOutput{}, err
 	}
 	source := strings.TrimSpace(in.Source)
 	targetID := agentsvc.CanonicalArtideckPluginID(strings.TrimSpace(in.ID))
@@ -35,26 +40,26 @@ func (m *ExtensionManager) Install(ctx context.Context, in PluginInstallInput) (
 		source = targetID
 	}
 	if source == "" {
-		return PluginInstallOutput{}, errors.New("plugin id or source is required")
+		return kongrpc.PluginInstallOutput{}, errors.New("plugin id or source is required")
 	}
 
 	if err := os.MkdirAll(m.cfg.ExtensionsStagingDir(), 0700); err != nil {
-		return PluginInstallOutput{}, err
+		return kongrpc.PluginInstallOutput{}, err
 	}
 	stageDir, err := os.MkdirTemp(m.cfg.ExtensionsStagingDir(), "stage-*")
 	if err != nil {
-		return PluginInstallOutput{}, err
+		return kongrpc.PluginInstallOutput{}, err
 	}
 	defer func() { _ = os.RemoveAll(stageDir) }()
 
 	unpackDir := filepath.Join(stageDir, "bundle")
 	if err := os.MkdirAll(unpackDir, 0755); err != nil {
-		return PluginInstallOutput{}, err
+		return kongrpc.PluginInstallOutput{}, err
 	}
 
 	// Determine existing version if already installed (for downgrade check & permission diff).
 	m.mu.RLock()
-	var prevRec *ExtensionRecord
+	var prevRec *kongrpc.ExtensionRecord
 	if targetID != "" {
 		if existing, ok := m.index.Items[targetID]; ok {
 			cp := existing
@@ -62,18 +67,18 @@ func (m *ExtensionManager) Install(ctx context.Context, in PluginInstallInput) (
 		}
 	}
 	m.mu.RUnlock()
-	if old := in.artideck.artideckPrevious; old != nil && (prevRec == nil || !prevRec.Enabled ||
+	if old := artideckCtx.artideckPrevious; old != nil && (prevRec == nil || !prevRec.Enabled ||
 		prevRec.Source != "official_catalog" || prevRec.CurrentVersion != old.CurrentVersion ||
 		prevRec.RuntimeVersion != old.RuntimeVersion || !prevRec.UpdatedAt.Equal(old.UpdatedAt)) {
-		return PluginInstallOutput{}, errArtideckUpdateSuperseded
+		return kongrpc.PluginInstallOutput{}, errArtideckUpdateSuperseded
 	}
 
 	req := extInstallStageReq{
-		targetID: targetID, source: source, stageDir: stageDir, unpackDir: unpackDir, in: in, prevRec: prevRec,
+		targetID: targetID, source: source, stageDir: stageDir, unpackDir: unpackDir, in: in, artideck: artideckCtx, prevRec: prevRec,
 	}
 	staged, err := m.stageInstallSource(ctx, req)
 	if err != nil {
-		return PluginInstallOutput{}, err
+		return kongrpc.PluginInstallOutput{}, err
 	}
 	req.prevRec = staged.prevRec
 
@@ -82,7 +87,7 @@ func (m *ExtensionManager) Install(ctx context.Context, in PluginInstallInput) (
 		defer release()
 	}
 	if err != nil {
-		return PluginInstallOutput{}, err
+		return kongrpc.PluginInstallOutput{}, err
 	}
 	if early != nil {
 		return *early, nil
@@ -98,7 +103,7 @@ func (m *ExtensionManager) prewarmArtideckArtifacts(ctx context.Context, bundleD
 	pCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(pCtx, nodeBin, launcher, "--version", "--format", "json")
-	hideCmdWindow(cmd)
+	kongrpc.HideCmdWindow(cmd)
 	cmd.Env = m.isolatedExtensionEnv("artideck", bundleDir, nodeBin, "", "", "timeline_card_only")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -115,7 +120,7 @@ func (m *ExtensionManager) pruneOldVersionsLocked(id string, keep, versions []st
 	}
 }
 
-func (m *ExtensionManager) checkCommandCollisions(cand ExtensionManifest) error {
+func (m *ExtensionManager) checkCommandCollisions(cand kongrpc.ExtensionManifest) error {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	wantCmds := make(map[string]bool)
@@ -143,46 +148,46 @@ func (m *ExtensionManager) checkCommandCollisions(cand ExtensionManifest) error 
 func (m *ExtensionManager) stageSignedArchiveSource(
 	ctx context.Context,
 	archiveURL, wantID, stageDir, unpackDir string,
-	prevRec *ExtensionRecord,
+	prevRec *kongrpc.ExtensionRecord,
 	allowDowngrade bool,
-) (ExtensionManifest, error) {
+) (kongrpc.ExtensionManifest, error) {
 	archPath := filepath.Join(stageDir, "bundle.tar.gz")
 	if err := m.downloadBoundedFile(ctx, archiveURL, archPath, maxExtensionArchiveBytes); err != nil {
-		return ExtensionManifest{}, fmt.Errorf("download extension archive: %w", err)
+		return kongrpc.ExtensionManifest{}, fmt.Errorf("download extension archive: %w", err)
 	}
 	attPath := filepath.Join(stageDir, "bundle.attestation.json")
 	if err := m.downloadBoundedFile(ctx, archiveURL+".attestation.json", attPath, 1<<20); err != nil {
-		return ExtensionManifest{}, fmt.Errorf("download release-attestation.json: %w", err)
+		return kongrpc.ExtensionManifest{}, fmt.Errorf("download release-attestation.json: %w", err)
 	}
 	return m.stageLocalSignedArchive(archPath, attPath, wantID, unpackDir, prevRec, allowDowngrade)
 }
 
 func (m *ExtensionManager) stageLocalSignedArchive(
 	archPath, attPath, wantID, unpackDir string,
-	prevRec *ExtensionRecord,
+	prevRec *kongrpc.ExtensionRecord,
 	allowDowngrade bool,
-) (ExtensionManifest, error) {
+) (kongrpc.ExtensionManifest, error) {
 	attRaw, err := os.ReadFile(attPath)
 	if err != nil {
-		return ExtensionManifest{}, fmt.Errorf("read attestation: %w", err)
+		return kongrpc.ExtensionManifest{}, fmt.Errorf("read attestation: %w", err)
 	}
-	var att ReleaseAttestation
+	var att kongrpc.ReleaseAttestation
 	if err := json.Unmarshal(attRaw, &att); err != nil {
-		return ExtensionManifest{}, fmt.Errorf("decode attestation: %w", err)
+		return kongrpc.ExtensionManifest{}, fmt.Errorf("decode attestation: %w", err)
 	}
 	st, err := os.Stat(archPath)
 	if err != nil {
-		return ExtensionManifest{}, err
+		return kongrpc.ExtensionManifest{}, err
 	}
 	sumHex, err := sha256FileHex(archPath)
 	if err != nil {
-		return ExtensionManifest{}, err
+		return kongrpc.ExtensionManifest{}, err
 	}
 	curVer := ""
 	if prevRec != nil {
 		curVer = prevRec.CurrentVersion
 	}
-	if err := VerifyReleaseAttestation(ReleaseAttestationVerifyInput{
+	if err := kongrpc.VerifyReleaseAttestation(kongrpc.ReleaseAttestationVerifyInput{
 		Attestation:    att,
 		Policy:         m.trustPolicy,
 		WantPluginID:   wantID,
@@ -193,23 +198,23 @@ func (m *ExtensionManager) stageLocalSignedArchive(
 		CurrentVersion: curVer,
 		AllowDowngrade: allowDowngrade,
 	}); err != nil {
-		return ExtensionManifest{}, err
+		return kongrpc.ExtensionManifest{}, err
 	}
 	f, err := os.Open(archPath)
 	if err != nil {
-		return ExtensionManifest{}, err
+		return kongrpc.ExtensionManifest{}, err
 	}
 	err = extractTarGzSafe(f, unpackDir, false)
 	_ = f.Close()
 	if err != nil {
-		return ExtensionManifest{}, err
+		return kongrpc.ExtensionManifest{}, err
 	}
 	mf, err := readAndValidateManifest(unpackDir)
 	if err != nil {
-		return ExtensionManifest{}, err
+		return kongrpc.ExtensionManifest{}, err
 	}
 	if mf.ID != att.PluginID || mf.Version != att.Version {
-		return ExtensionManifest{}, fmt.Errorf("manifest (%s@%s) does not match signed attestation (%s@%s)", mf.ID, mf.Version, att.PluginID, att.Version)
+		return kongrpc.ExtensionManifest{}, fmt.Errorf("manifest (%s@%s) does not match signed attestation (%s@%s)", mf.ID, mf.Version, att.PluginID, att.Version)
 	}
 	return mf, nil
 }
@@ -291,39 +296,39 @@ func (m *ExtensionManager) resolveArtideckRelease(ctx context.Context, wantVersi
 
 func (m *ExtensionManager) stageOfficialArtideckFromGitHub(
 	ctx context.Context, release artideckRelease, stageDir, unpackDir string,
-) (ExtensionManifest, string, error) {
+) (kongrpc.ExtensionManifest, string, error) {
 	upVer := release.Version
 	if minSafe := m.trustPolicy.MinSafeVersions["artideck"]; minSafe != "" && upVer != "" {
-		if cmp, cErr := CompareExtensionVersions(upVer, minSafe); cErr == nil && cmp < 0 {
-			return ExtensionManifest{}, "", fmt.Errorf("upstream artideck %s is below minimum safe version %s", upVer, minSafe)
+		if cmp, cErr := kongrpc.CompareExtensionVersions(upVer, minSafe); cErr == nil && cmp < 0 {
+			return kongrpc.ExtensionManifest{}, "", fmt.Errorf("upstream artideck %s is below minimum safe version %s", upVer, minSafe)
 		}
 	}
 
 	tarPath := filepath.Join(stageDir, "artideck-upstream.tar.gz")
 	if err := m.downloadBoundedFile(ctx, release.TarballURL, tarPath, maxExtensionArchiveBytes); err != nil {
-		return ExtensionManifest{}, "", fmt.Errorf("download upstream Innei/artideck tarball: %w", err)
+		return kongrpc.ExtensionManifest{}, "", fmt.Errorf("download upstream Innei/artideck tarball: %w", err)
 	}
 	tf, err := os.Open(tarPath)
 	if err != nil {
-		return ExtensionManifest{}, "", err
+		return kongrpc.ExtensionManifest{}, "", err
 	}
 	// GitHub tarballs wrap files inside a single top-level "<owner>-<repo>-<sha>/" directory.
 	err = extractTarGzSafe(tf, unpackDir, true)
 	_ = tf.Close()
 	if err != nil {
-		return ExtensionManifest{}, "", err
+		return kongrpc.ExtensionManifest{}, "", err
 	}
 	if upstreamArtideckBundleVersion(unpackDir) != upVer {
-		return ExtensionManifest{}, "", errors.New("Artideck source archive version does not match the release")
+		return kongrpc.ExtensionManifest{}, "", errors.New("Artideck source archive version does not match the release")
 	}
 
 	mf, err := ApplyArtideckOverlay(unpackDir, upVer)
 	if err != nil {
-		return ExtensionManifest{}, "", err
+		return kongrpc.ExtensionManifest{}, "", err
 	}
 	if fileExists(filepath.Join(unpackDir, "skills", "artifacts", "app", "hook-bin.sh")) {
 		if err := m.stageArtideckNativeHook(ctx, release, unpackDir); err != nil {
-			return ExtensionManifest{}, "", err
+			return kongrpc.ExtensionManifest{}, "", err
 		}
 		for i := range mf.Hooks.Subscriptions {
 			sub := &mf.Hooks.Subscriptions[i]
@@ -332,7 +337,7 @@ func (m *ExtensionManager) stageOfficialArtideckFromGitHub(
 			}
 		}
 		if err := writeArtideckPairManifest(unpackDir, mf); err != nil {
-			return ExtensionManifest{}, "", err
+			return kongrpc.ExtensionManifest{}, "", err
 		}
 	}
 

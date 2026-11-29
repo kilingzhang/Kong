@@ -16,7 +16,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"kong/internal/liveactivity"
 	"kong/locales"
 )
@@ -36,11 +36,11 @@ type mobileLiveActivityState struct {
 	deviceID               string
 	lastPushToken          liveactivity.PushTokenEvent
 	lastStartToken         liveactivity.PushTokenEvent
-	syncedByServer         map[string]string        // serverID -> last synced signature
-	unsupportedClients     map[string]*kongd.Client // serverID -> client that returned 404 method_not_found
+	syncedByServer         map[string]string          // serverID -> last synced signature
+	unsupportedClients     map[string]*kongrpc.Client // serverID -> client that returned 404 method_not_found
 	onPushToken            func(liveactivity.PushTokenEvent)
-	testRegisterHook       func(serverID string, in kongd.LiveActivityRegisterInput) error
-	testUnregisterHook     func(serverID string, in kongd.LiveActivityUnregisterInput) error
+	testRegisterHook       func(serverID string, in kongrpc.LiveActivityRegisterInput) error
+	testUnregisterHook     func(serverID string, in kongrpc.LiveActivityUnregisterInput) error
 	pendingSessionDeepLink string
 }
 
@@ -324,7 +324,7 @@ func (a *app) mobileLiveActivityIsMultiHost() bool {
 	return len(seen) > 1
 }
 
-func (a *app) buildLiveActivityRegisterInputForServer(serverID string, multiHost bool) (kongd.LiveActivityRegisterInput, string, bool) {
+func (a *app) buildLiveActivityRegisterInputForServer(serverID string, multiHost bool) (kongrpc.LiveActivityRegisterInput, string, bool) {
 	a.subsystems.mobileLiveActivity.mu.Lock()
 	upd := a.subsystems.mobileLiveActivity.lastPushToken
 	start := a.subsystems.mobileLiveActivity.lastStartToken
@@ -341,7 +341,7 @@ func (a *app) buildLiveActivityRegisterInputForServer(serverID string, multiHost
 		startTok = strings.ToLower(strings.TrimSpace(start.TokenHex))
 	}
 	if pushTok == "" && startTok == "" {
-		return kongd.LiveActivityRegisterInput{}, "", false
+		return kongrpc.LiveActivityRegisterInput{}, "", false
 	}
 	env := upd.Environment
 	if env == "" {
@@ -353,7 +353,7 @@ func (a *app) buildLiveActivityRegisterInputForServer(serverID string, multiHost
 	locale := a.mobileLiveActivityLocaleTag()
 	relayURL := strings.TrimSpace(os.Getenv("KONG_APNS_RELAY_URL"))
 	if relayURL == "" {
-		relayURL = strings.TrimSpace(kongd.DefaultAPNSRelayURL)
+		relayURL = strings.TrimSpace(kongrpc.DefaultAPNSRelayURL)
 	}
 	relayTok := strings.TrimSpace(os.Getenv("KONG_APNS_RELAY_TOKEN"))
 	sid := normalizeServerID(serverID)
@@ -384,7 +384,7 @@ func (a *app) buildLiveActivityRegisterInputForServer(serverID string, multiHost
 	if wireServerID == localServerID {
 		wireServerID = ""
 	}
-	in := kongd.LiveActivityRegisterInput{
+	in := kongrpc.LiveActivityRegisterInput{
 		DeviceID:         a.mobileLiveActivityDeviceID(),
 		ActivityID:       actID,
 		PushToken:        pushTok,
@@ -419,7 +419,7 @@ func (a *app) resetLiveActivitySyncState() {
 	}
 	a.subsystems.mobileLiveActivity.mu.Lock()
 	a.subsystems.mobileLiveActivity.syncedByServer = make(map[string]string)
-	a.subsystems.mobileLiveActivity.unsupportedClients = make(map[string]*kongd.Client)
+	a.subsystems.mobileLiveActivity.unsupportedClients = make(map[string]*kongrpc.Client)
 	a.subsystems.mobileLiveActivity.mu.Unlock()
 }
 
@@ -499,11 +499,11 @@ func (a *app) syncLiveActivityTokensToServer(serverID string) {
 		defer cancel()
 		_, err := a.callServerNode(ctx, sid, "liveactivity.register", in, nil)
 		if err != nil {
-			isUnsupported := strings.Contains(err.Error(), kongd.ErrCodeMethodNotFound) || strings.Contains(err.Error(), "(404)")
+			isUnsupported := strings.Contains(err.Error(), kongrpc.ErrCodeMethodNotFound) || strings.Contains(err.Error(), "(404)")
 			a.subsystems.mobileLiveActivity.mu.Lock()
 			if isUnsupported && cl != nil {
 				if a.subsystems.mobileLiveActivity.unsupportedClients == nil {
-					a.subsystems.mobileLiveActivity.unsupportedClients = make(map[string]*kongd.Client)
+					a.subsystems.mobileLiveActivity.unsupportedClients = make(map[string]*kongrpc.Client)
 				}
 				a.subsystems.mobileLiveActivity.unsupportedClients[sid] = cl
 			} else if a.subsystems.mobileLiveActivity.syncedByServer[sid] == sig {
@@ -524,7 +524,7 @@ func (a *app) unregisterLiveActivityOnAllServers(activityID string) {
 	if a == nil {
 		return
 	}
-	in := kongd.LiveActivityUnregisterInput{
+	in := kongrpc.LiveActivityUnregisterInput{
 		DeviceID:   a.mobileLiveActivityDeviceID(),
 		ActivityID: strings.TrimSpace(activityID),
 	}

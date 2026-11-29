@@ -13,7 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 )
 
 func TestCompactSidebarOverlay(t *testing.T) {
@@ -571,7 +571,7 @@ func TestPhoneWorkspaceOptimizations(t *testing.T) {
 	a.settings.inWindowOpen = false
 
 	// 4. Deep link kong://pair?b=... queuing & clipboard pairing validation.
-	deepLink, err := kongd.EncodePairingCode(kongd.PairingBundle{
+	deepLink, err := kongrpc.EncodePairingCode(kongrpc.PairingBundle{
 		Version:   2,
 		Label:     "Mac Studio",
 		Endpoints: []string{"https://mac-studio.tail.ts.net:9480"},

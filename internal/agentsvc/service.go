@@ -6,8 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/dominicnunez/codex-sdk-go/appserver"
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 	_ "kong/internal/fdlimit"
 	"kong/internal/kongdb"
 	"kong/internal/resourcediag"
@@ -17,6 +15,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -50,13 +49,14 @@ type Options struct {
 	OnSessionArchived               func(sessionID string)
 	OnSessionEvent                  func(SessionEvent)
 	OnTitleEvent                    func(TitleEvent)
-	OnBinaryStateChanged            func(CodexBinaryState)
+	OnBinaryStateChanged            func(ProviderBinaryState)
 	OnCodexStatusChanged            func(DaemonStatus)
-	OnAntigravityBinaryStateChanged func(CodexBinaryState)
+	OnAntigravityBinaryStateChanged func(ProviderBinaryState)
 	OnAntigravityStatusChanged      func(AntigravityStatus)
 	OnClaudeStatusChanged           func(ClaudeStatus)
+	OnProviderStatusChanged         func(ProviderStatusSnapshot)
 	ClaudeProbeFunc                 ClaudeProbeFunc
-	OnExternalCLIBinaryStateChanged func(CodexBinaryState)
+	OnExternalCLIBinaryStateChanged func(ProviderBinaryState)
 	OnKongCLIStateChanged           func(KongCLICommandState)
 	OnRateLimitsUpdated             func(usagesvc.ProviderAccountLimits)
 	OnScheduledTasksChanged         func(ScheduledTaskListResult)
@@ -68,6 +68,8 @@ type Options struct {
 	ResourceMarkers *resourcediag.SessionMarkers
 	// ResourceToolHelper points to the Kong CLI for short-lived native helpers.
 	ResourceToolHelper string
+	// SessionResourceActivity returns recent verified process-tree telemetry for a session.
+	SessionResourceActivity func(sessionID string) (resourcediag.SessionActivity, bool)
 
 	// Diag receives low-noise records about hydration and turn outcomes so a
 	// field report can explain sessions that render empty. Fields must never
@@ -84,8 +86,8 @@ type Options struct {
 	BinaryAutoCheckIntervalOverride time.Duration
 	HTTPClient                      *http.Client
 	PurePATHOnly                    bool
-	// ProcessFactory overrides spawning `codex app-server` (primarily for unit tests).
-	ProcessFactory func(ctx context.Context) (*appserver.Process, string, error)
+	// CodexTransportFactory overrides spawning `codex app-server` (primarily for unit tests).
+	CodexTransportFactory CodexMockTransportFactory
 	// AntigravityConnFactory overrides spawning `agy acp` (primarily for deterministic unit/UI tests).
 	AntigravityConnFactory AntigravityConnFactory
 	// Optional multi-engine drivers, HookChain, MCPGateway, and WorktreeManager wired by kongd.
@@ -135,14 +137,14 @@ type Service struct {
 	resourceToolHelper string
 	resourceActionsMu  sync.RWMutex
 	resourceActions    ResourceProtectionActions
+	stallMonitor       *turnStallMonitor
 	locale             func() string
-	firstMessages      firstUserMessageCache
 	bgSearch           bgSearchRecoveryState
-	closed             bool
+	closed             atomic.Bool
 	serverSocketPath   string
 	serverEndpoint     string
 	envProbes          serviceProbeState
-	codex              codexRuntimeState
+	codex              codexHostState
 	agy                antigravityState
 	claude             claudeRuntimeState
 	extCLI             extCLIRuntimeState
@@ -197,7 +199,6 @@ func New(opts Options) (*Service, error) {
 		dismissedWarnings[key] = true
 	}
 	configuredVer := strings.TrimSpace(opts.ServerVersion)
-	initialProfile := BuildProtocolProfile(ParseCodexServerVersion("", configuredVer))
 	svc := &Service{
 		db:                 db,
 		store:              store,
@@ -212,7 +213,7 @@ func New(opts Options) (*Service, error) {
 		locale:             opts.Locale,
 		serverSocketPath:   strings.TrimSpace(opts.ServerSocketPath),
 		serverEndpoint:     strings.TrimSpace(opts.ServerEndpoint),
-		codex:              newCodexRuntimeState(opts, configuredVer, initialProfile),
+		codex:              newCodexHostState(opts, configuredVer),
 		agy:                newAntigravityState(opts),
 		claude:             newClaudeRuntimeState(opts),
 		extCLI:             newExtCLIRuntimeState(opts),
@@ -226,6 +227,7 @@ func New(opts Options) (*Service, error) {
 			onSessionArchived:       opts.OnSessionArchived,
 			onSessionEvent:          opts.OnSessionEvent,
 			onTitleEvent:            opts.OnTitleEvent,
+			onProviderStatusChanged: opts.OnProviderStatusChanged,
 			onDraftChanged:          opts.OnDraftChanged,
 			onRateLimitsUpdated:     opts.OnRateLimitsUpdated,
 			onScheduledTasksChanged: opts.OnScheduledTasksChanged,
@@ -312,8 +314,6 @@ func New(opts Options) (*Service, error) {
 	})
 	svc.sched.schedCtx, svc.sched.schedCancel = context.WithCancel(context.Background())
 	svc.restoreProtectedQueues()
-	svc.hooks.drivers[DriverCodex] = newBuiltinCodexDriver(svc)
-	svc.hooks.drivers[DriverAntigravity] = NewAntigravityDriver(svc)
 	for name, drv := range opts.Drivers {
 		if drv == nil {
 			continue
@@ -332,6 +332,7 @@ func New(opts Options) (*Service, error) {
 	svc.batcher = NewDeltaBatcher(func(ev SessionEvent) {
 		svc.deliverSessionEvent(ev)
 	})
+	svc.stallMonitor = newTurnStallMonitor(svc, opts.SessionResourceActivity)
 	svc.initBinaryManager()
 	svc.initCodexModelsCache()
 	svc.initAntigravityBinaryManager()
@@ -517,16 +518,14 @@ func (s *Service) RenameSession(ctx context.Context, sessionID, title string) (S
 		return Session{}, IndexSnapshot{}, err
 	}
 	threadID := sess.ActiveNativeThreadID()
-	if threadID != "" && sess.EffectiveEngine() == EngineCodex {
-		if proc, _, ok := s.currentProc(); ok {
-			rpcCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-			_, _ = proc.Client.Thread.SetName(rpcCtx, protocol.ThreadSetNameParams{
-				ThreadID: threadID,
-				Name:     cleanTitle,
-			})
-			cancel()
+	if threadID != "" {
+		if drv, ok := s.DriverForProfile(sess.UserSelection); ok && drv != nil {
+			if obs, ok := drv.(SessionLifecycleObserver); ok {
+				obs.OnSessionRenamed(ctx, sess, cleanTitle)
+			}
 		}
-	} else if sess.EffectiveEngine() == EngineClaude {
+	}
+	if sess.EffectiveEngine() == EngineClaude {
 		type claudeRenameSession interface {
 			RenameSession(ctx context.Context, title string) error
 		}
@@ -595,6 +594,7 @@ func (s *Service) ArchiveSession(ctx context.Context, sessionID string) (IndexSn
 	}
 	s.clearSessionRuntimeMeta(sessionID)
 	s.clearSessionExtraRuntime(sessionID)
+	s.stallMonitor.untrack(sessionID)
 	s.clearSessionStreamState(sessionID)
 	s.cleanupSessionMediaDir(sessionID)
 	s.envProbes.toolEnvMu.Lock()
@@ -605,13 +605,11 @@ func (s *Service) ArchiveSession(ctx context.Context, sessionID string) (IndexSn
 	}
 	if sess.EffectiveEngine() == EngineAntigravity {
 		s.cleanupAntigravitySessionRuntime(ctx, sessionID, sess.ActiveNativeThreadID())
-	} else if threadID := sess.ActiveNativeThreadID(); threadID != "" && sess.EffectiveEngine() == EngineCodex {
-		if proc, _, ok := s.currentProc(); ok {
-			rpcCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-			_, _ = proc.Client.Thread.Archive(rpcCtx, protocol.ThreadArchiveParams{
-				ThreadID: threadID,
-			})
-			cancel()
+	} else if sess.ActiveNativeThreadID() != "" {
+		if drv, ok := s.DriverForProfile(sess.UserSelection); ok && drv != nil {
+			if obs, ok := drv.(SessionLifecycleObserver); ok {
+				obs.OnSessionArchived(ctx, sess)
+			}
 		}
 	}
 	if s.resourceMarkers != nil {
@@ -628,12 +626,12 @@ func (s *Service) ArchiveSession(ctx context.Context, sessionID string) (IndexSn
 
 // ProtocolProfile returns the negotiated Codex app-server protocol profile.
 func (s *Service) ProtocolProfile() CodexProtocolProfile {
-	s.codex.proc.mu.Lock()
-	defer s.codex.proc.mu.Unlock()
-	if s.codex.proc.serverProfile.Mode == "" {
-		return BuildProtocolProfile(ParseCodexServerVersion("", s.codex.proc.configuredServerVersion))
+	if drv, ok := s.DriverForEngine(EngineCodex); ok && drv != nil {
+		if ds, ok := drv.(DaemonStatusProvider); ok {
+			return ds.ProtocolProfile()
+		}
 	}
-	return s.codex.proc.serverProfile
+	return BuildProtocolProfile(ParseCodexServerVersion("", s.codex.configuredServerVersion))
 }
 
 // CachedStatus returns a zero-subprocess Codex status snapshot from in-memory
@@ -641,29 +639,25 @@ func (s *Service) ProtocolProfile() CodexProtocolProfile {
 // without waiting for codex app-server cold startup.
 func (s *Service) CachedStatus(ctx context.Context) DaemonStatus {
 	_ = ctx
-	s.codex.proc.mu.Lock()
-	running := s.codex.proc.proc != nil
-	binPath := s.codex.proc.codexPath
-	profile := s.codex.proc.serverProfile
-	s.codex.proc.mu.Unlock()
-
+	if drv, ok := s.DriverForEngine(EngineCodex); ok && drv != nil {
+		if ds, ok := drv.(DaemonStatusProvider); ok {
+			return ds.CachedDaemonStatus()
+		}
+	}
 	s.codex.catalog.mu.RLock()
-	models := cloneModelOptions(s.codex.catalog.cachedModels)
+	models := CloneModelOptions(s.codex.catalog.cachedModels)
 	acct := s.codex.catalog.cachedAccount
 	cachedPath := s.codex.catalog.cachedBinPath
 	cachedVer := s.codex.catalog.cachedVersion
 	s.codex.catalog.mu.RUnlock()
-
-	if binPath == "" {
-		binPath = cachedPath
-	}
+	profile := s.ProtocolProfile()
 	ver := profile.Version.Raw
 	if ver == "" {
 		ver = cachedVer
 	}
 	return DaemonStatus{
-		Running:       running,
-		CodexPath:     binPath,
+		Running:       false,
+		CodexPath:     cachedPath,
 		ServerVersion: ver,
 		ProtocolMode:  profile.Mode,
 		Account:       acct,
@@ -673,50 +667,14 @@ func (s *Service) CachedStatus(ctx context.Context) DaemonStatus {
 
 // Status reports shared Codex app-server health, account info, and available models.
 func (s *Service) Status(ctx context.Context) DaemonStatus {
-	proc, binPath, err := s.ensureProcess(ctx)
-	if err != nil {
-		s.codex.catalog.mu.RLock()
-		cachedModels := cloneModelOptions(s.codex.catalog.cachedModels)
-		cachedAcct := s.codex.catalog.cachedAccount
-		s.codex.catalog.mu.RUnlock()
-		return DaemonStatus{
-			Running:   false,
-			CodexPath: binPath,
-			Account:   cachedAcct,
-			Models:    cachedModels,
-			Error:     err.Error(),
+	if drv, ok := s.DriverForEngine(EngineCodex); ok && drv != nil {
+		if ds, ok := drv.(DaemonStatusProvider); ok {
+			return ds.DaemonStatus(ctx)
 		}
 	}
-	profile := s.ProtocolProfile()
-	status := DaemonStatus{
-		Running:       true,
-		CodexPath:     binPath,
-		ServerVersion: profile.Version.Raw,
-		ProtocolMode:  profile.Mode,
-	}
-
-	rpcCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-
-	if acctResp, err := proc.Client.Account.Get(rpcCtx, protocol.GetAccountParams{}); err == nil {
-		status.Account = summarizeAccount(acctResp)
-	} else {
-		s.codex.catalog.mu.RLock()
-		status.Account = s.codex.catalog.cachedAccount
-		s.codex.catalog.mu.RUnlock()
-	}
-	models, err := listAllModels(rpcCtx, proc.Client)
-	if err != nil && status.Error == "" {
-		status.Error = err.Error()
-		s.codex.catalog.mu.RLock()
-		models = cloneModelOptions(s.codex.catalog.cachedModels)
-		s.codex.catalog.mu.RUnlock()
-	} else if err == nil {
-		s.recordCodexStatusCache(status.CodexPath, status.ServerVersion, status.Account, models)
-	}
-	status.Models = models
-	s.maybeBroadcastCodexStatus(status)
-	return status
+	st := s.CachedStatus(ctx)
+	st.Error = "codex driver unavailable"
+	return st
 }
 
 func codexResumeEffortConfig(effort string) json.RawMessage {
@@ -852,17 +810,6 @@ func (s *Service) resetThreadToolConfigs() {
 	s.envProbes.toolEnvMu.Lock()
 	s.envProbes.toolConfigBySession = make(map[string]string)
 	s.envProbes.toolEnvMu.Unlock()
-}
-
-func protocolSandboxConfig(mode string) (protocol.SandboxMode, protocol.SandboxPolicy, protocol.AskForApproval) {
-	switch NormalizeRuntimeMode(mode) {
-	case RuntimeModeReadOnly:
-		return protocol.SandboxModeReadOnly, protocol.SandboxPolicyReadOnly{}, protocol.AskForApproval(protocol.ApprovalPolicyOnRequest)
-	case RuntimeModeWorkspaceWrite:
-		return protocol.SandboxModeWorkspaceWrite, protocol.SandboxPolicyWorkspaceWrite{}, protocol.AskForApproval(protocol.ApprovalPolicyOnRequest)
-	default:
-		return protocol.SandboxModeDangerFullAccess, protocol.SandboxPolicyDangerFullAccess{}, protocol.AskForApproval(protocol.ApprovalPolicyNever)
-	}
 }
 
 // StartTurn ensures a backing Codex thread exists/resumes, records prompt defaults, and starts a turn.

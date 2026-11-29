@@ -727,34 +727,111 @@ func (st *claudeTranscriptParseState) applyAssistantRecord(rec claudeTranscriptL
 				Status:        "completed",
 			})
 		case "tool_use":
-			kind := "mcp_tool"
-			cmdStr := ""
-			switch strings.ToLower(blk.Name) {
-			case "bash":
-				kind = "command"
-				var in struct {
-					Command string `json:"command"`
-				}
-				if json.Unmarshal(blk.Input, &in) == nil {
-					cmdStr = in.Command
-				}
-			case "edit", "write", "multiedit", "notebookedit":
-				kind = "file_change"
-			case "websearch", "webfetch":
-				kind = "web_search"
-			}
 			toolID := firstNonEmptyString(blk.ID, fmt.Sprintf("%s-tool-%d", st.curTurn.TurnID, st.itemSeq))
-			st.toolIndex[toolID] = len(st.curTurn.Items)
-			st.curTurn.Items = append(st.curTurn.Items, TurnItem{
-				ID:          toolID,
-				Kind:        kind,
-				ToolName:    blk.Name,
-				Command:     cmdStr,
-				StartedAtMs: tsMs,
-				Status:      "completed",
-			})
+			item, emit, trackResult := buildClaudeTranscriptToolItem(toolID, blk.Name, blk.Input, tsMs)
+			if !emit {
+				continue
+			}
+			if trackResult {
+				st.toolIndex[toolID] = len(st.curTurn.Items)
+			}
+			st.curTurn.Items = append(st.curTurn.Items, item)
 		}
 	}
+}
+
+func buildClaudeTranscriptToolItem(toolID, blkName string, rawInput json.RawMessage, tsMs int64) (item TurnItem, emit bool, trackResult bool) {
+	switch strings.ToLower(strings.TrimSpace(blkName)) {
+	case "todowrite":
+		var in struct {
+			Todos []struct {
+				Content string `json:"content"`
+				Status  string `json:"status"`
+			} `json:"todos"`
+		}
+		if json.Unmarshal(rawInput, &in) != nil || len(in.Todos) == 0 {
+			return TurnItem{}, false, false
+		}
+		var lines []string
+		for _, td := range in.Todos {
+			c := strings.TrimSpace(td.Content)
+			if c == "" {
+				continue
+			}
+			mark := "[ ]"
+			switch strings.ToLower(strings.TrimSpace(td.Status)) {
+			case "cancelled", "canceled", "skipped":
+				continue
+			case "completed", "done":
+				mark = "[x]"
+			case "in_progress", "inprogress", "running":
+				mark = "[-]"
+			}
+			lines = append(lines, "- "+mark+" "+c)
+		}
+		if len(lines) == 0 {
+			return TurnItem{}, false, false
+		}
+		return TurnItem{
+			ID:            toolID,
+			Kind:          "plan",
+			Source:        "checklist",
+			Text:          strings.Join(lines, "\n"),
+			StartedAtMs:   tsMs,
+			CompletedAtMs: tsMs,
+			Status:        "completed",
+		}, true, false
+	case "exitplanmode":
+		var in struct {
+			Plan     string `json:"plan"`
+			Markdown string `json:"markdown"`
+			Content  string `json:"content"`
+		}
+		if json.Unmarshal(rawInput, &in) != nil {
+			return TurnItem{}, false, false
+		}
+		planMD := firstNonEmptyString(in.Plan, in.Markdown, in.Content)
+		if planMD == "" {
+			return TurnItem{}, false, false
+		}
+		return TurnItem{
+			ID:            toolID,
+			Kind:          "plan",
+			Source:        "proposed",
+			Text:          planMD,
+			StartedAtMs:   tsMs,
+			CompletedAtMs: tsMs,
+			Status:        "completed",
+			HasDetail:     true,
+		}, true, false
+	case "taskcreate", "taskupdate", "tasklist":
+		return TurnItem{}, false, false
+	}
+
+	kind := "mcp_tool"
+	cmdStr := ""
+	switch strings.ToLower(blkName) {
+	case "bash":
+		kind = "command"
+		var in struct {
+			Command string `json:"command"`
+		}
+		if json.Unmarshal(rawInput, &in) == nil {
+			cmdStr = in.Command
+		}
+	case "edit", "write", "multiedit", "notebookedit":
+		kind = "file_change"
+	case "websearch", "webfetch":
+		kind = "web_search"
+	}
+	return TurnItem{
+		ID:          toolID,
+		Kind:        kind,
+		ToolName:    blkName,
+		Command:     cmdStr,
+		StartedAtMs: tsMs,
+		Status:      "completed",
+	}, true, true
 }
 
 // ReadClaudeTranscriptTurns reconstructs chronological Kong HydrateTurns from a native

@@ -88,7 +88,7 @@ func TestConfigSearchDescribeAndGet(t *testing.T) {
 	}
 
 	meta, ok := defaultConfigMetaRegistry.Describe("interface.language")
-	if !ok || meta.Risk != SettingRiskSafe || meta.Apply != SettingApplyLive {
+	if !ok || meta.Risk != configmeta.RiskSafe || meta.Apply != configmeta.ApplyLive {
 		t.Fatalf("unexpected metadata for interface.language: ok=%v meta=%+v", ok, meta)
 	}
 	if _, ok := defaultConfigMetaRegistry.Describe("does.not.exist"); ok {
@@ -125,7 +125,7 @@ func TestConfigRelatedResolvesDependencies(t *testing.T) {
 	if !ok {
 		t.Fatal("expected metadata for interface.glassPanes")
 	}
-	deps, ok := related["dependsOn"].([]SettingMeta)
+	deps, ok := related["dependsOn"].([]configmeta.SettingMeta)
 	if !ok || len(deps) == 0 {
 		t.Fatalf("expected resolved dependencies, got %+v", related["dependsOn"])
 	}
@@ -139,7 +139,7 @@ func TestConfigMetadataJSON(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var list []SettingMeta
+	var list []configmeta.SettingMeta
 	if err := json.Unmarshal(raw, &list); err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +150,7 @@ func TestConfigMetadataJSON(t *testing.T) {
 
 func TestWriteConfigMetaSnapshot(t *testing.T) {
 	stateDir := t.TempDir()
-	if err := writeConfigMetaSnapshot(stateDir); err != nil {
+	if err := defaultConfigMetaRegistry.WriteSnapshot(stateDir); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(stateDir, "creation", "config-meta.json")
@@ -159,9 +159,9 @@ func TestWriteConfigMetaSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	var snapshot struct {
-		V        int            `json:"v"`
-		Compact  map[string]any `json:"compact"`
-		Settings []SettingMeta  `json:"settings"`
+		V        int                      `json:"v"`
+		Compact  map[string]any           `json:"compact"`
+		Settings []configmeta.SettingMeta `json:"settings"`
 	}
 	if err := json.Unmarshal(raw, &snapshot); err != nil {
 		t.Fatal(err)

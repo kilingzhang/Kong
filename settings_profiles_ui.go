@@ -167,45 +167,27 @@ func profileScopeForDriver(driver, providerInstance string) string {
 	return profileEngineIconKey(driver, providerInstance)
 }
 
+var fallbackProfileModelLabels = map[string]string{
+	"gpt-5.4":             "GPT-5.4",
+	"gpt-5.3-codex-spark": "GPT-5.3 Codex Spark",
+	"claude-opus-4-6":     "Claude Opus 4.6",
+	"claude-sonnet-4-6":   "Claude Sonnet 4.6",
+	"claude-haiku-4-5":    "Claude Haiku 4.5",
+}
+
 func (a *app) profileModelDisplayName(tx locales.Messages, driver, providerInstance, model string) string {
 	cur := strings.TrimSpace(model)
 	eng := profileEngineIconKey(driver, providerInstance)
 	sid := a.settingsPreviewServerID()
-	switch eng {
-	case agentsvc.EngineCodex:
-		for _, opt := range a.modelSelectOptionsForEngine(tx, sid, agentsvc.EngineCodex) {
-			if opt.Value == cur && cur != "" {
-				return opt.Label
-			}
-		}
-		switch cur {
-		case "gpt-5.4":
-			return "GPT-5.4"
-		case "gpt-5.3-codex-spark":
-			return "GPT-5.3 Codex Spark"
-		}
-	case agentsvc.EngineClaude:
-		for _, opt := range a.modelSelectOptionsForEngine(tx, sid, agentsvc.EngineClaude) {
-			if opt.Value == cur && cur != "" {
-				return opt.Label
-			}
-		}
-		switch cur {
-		case "claude-opus-4-6":
-			return "Claude Opus 4.6"
-		case "claude-sonnet-4-6":
-			return "Claude Sonnet 4.6"
-		case "claude-haiku-4-5":
-			return "Claude Haiku 4.5"
-		}
-	default:
-		for _, opt := range a.modelSelectOptionsForEngine(tx, sid, eng) {
-			if opt.Value == cur && cur != "" {
-				return opt.Label
-			}
-		}
-	}
 	if cur != "" {
+		for _, opt := range a.modelSelectOptionsForEngine(tx, sid, eng) {
+			if opt.Value == cur {
+				return opt.Label
+			}
+		}
+		if lbl, ok := fallbackProfileModelLabels[cur]; ok {
+			return lbl
+		}
 		return cur
 	}
 	return tx.AgentModelDefault()
@@ -217,7 +199,7 @@ func (a *app) profileEffortOptions(tx locales.Messages, driver, providerInstance
 	if opts := a.effortSelectOptionsForEngine(tx, sid, eng, model); len(opts) > 0 {
 		return opts
 	}
-	if eng == agentsvc.EngineClaude {
+	if a.providerCapabilitiesForServer(sid, eng).SupportsPromptUltrathink {
 		return []selectOption{
 			{Value: "low", Label: agentEffortLabel(tx, "low")},
 			{Value: "medium", Label: agentEffortLabel(tx, "medium")},
@@ -238,23 +220,15 @@ func (a *app) profileRecommendedEffort(driver, providerInstance, model string) s
 	if def := a.defaultEffortForEngineModel(sid, eng, model); def != "" {
 		return def
 	}
-	if eng == agentsvc.EngineClaude {
+	if a.providerCapabilitiesForServer(sid, eng).SupportsPromptUltrathink {
 		return "high"
 	}
 	return "medium"
 }
 
 func (a *app) profileSupportsFast(driver, model string) bool {
-	drv := strings.ToLower(strings.TrimSpace(driver))
 	sid := a.settingsPreviewServerID()
-	switch drv {
-	case agentsvc.DriverCodex:
-		return a.modelSupportsFastForEngine(sid, agentsvc.EngineCodex, model)
-	case agentsvc.DriverClaude:
-		return a.modelSupportsFastForEngine(sid, agentsvc.EngineClaude, model)
-	default:
-		return false
-	}
+	return a.modelSupportsFastForEngine(sid, profileEngineIconKey(driver, ""), model)
 }
 
 func profileDriverProviderForEngine(engine string) (driver, providerID string) {
@@ -407,9 +381,10 @@ func (a *app) renderProfileModelEffortPill(
 	}
 	effortLbl := agentEffortLabel(tx, shownEffort)
 	isFast := strings.EqualFold(prof.ServiceTier, "fast") && a.profileSupportsFast(prof.Driver, prof.Model)
-	isClaude := profileEngineIconKey(prof.Driver, prof.ProviderInstanceID) == agentsvc.EngineClaude
-	is1M := isClaude && strings.EqualFold(strings.TrimSpace(prof.ContextWindow), "1m")
-	isUltra := isClaude && prof.Ultracode
+	eng := profileEngineIconKey(prof.Driver, prof.ProviderInstanceID)
+	supportsUltrathink := a.providerCapabilitiesForServer(a.settingsPreviewServerID(), eng).SupportsPromptUltrathink
+	is1M := supportsUltrathink && strings.EqualFold(strings.TrimSpace(prof.ContextWindow), "1m")
+	isUltra := supportsUltrathink && prof.Ultracode
 
 	pill := a.renderSettingsModelEffortPill(c, t, p, tones, tx, settingsModelEffortPillOpts{
 		key:         "profile-me-pill-" + keyID,
@@ -489,19 +464,19 @@ func (a *app) renderProfileModelEffortPopover(c *ui.Context, anchor ui.Element, 
 			effortSlider:   &ps.pickerSlider,
 		},
 		agentModelsFn: func(engine string) []composerModelRowItem {
-			if engine != agentsvc.DriverClaude {
+			if !a.providerCapabilitiesForServer(previewSID, engine).SupportsPromptUltrathink || engine == agentsvc.EngineFake {
 				return nil
 			}
-			if live := a.modelsForEngine(previewSID, agentsvc.EngineClaude); len(live) > 0 {
+			if live := a.modelsForEngine(previewSID, engine); len(live) > 0 {
 				return nil
 			}
-			lbl := tx.SchedProfilesDriverClaude()
-			ic := engineBrandIcon("claude")
+			lbl := a.engineDisplayLabel(tx, engine)
+			ic := engineBrandIcon(engine)
 			builtIn := agentsvc.BuiltInClaudeModels()
 			out := make([]composerModelRowItem, 0, len(builtIn))
 			for _, m := range builtIn {
 				out = append(out, composerModelRowItem{
-					Engine:     agentsvc.DriverClaude,
+					Engine:     engine,
 					AgentLabel: lbl,
 					AgentIcon:  ic,
 					Value:      m.Model,

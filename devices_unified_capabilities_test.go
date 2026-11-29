@@ -7,7 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 )
 
 func TestUnifiedSettingsNodeCapabilitiesAndMeshProfileParity(t *testing.T) {
@@ -24,7 +24,7 @@ func TestUnifiedSettingsNodeCapabilitiesAndMeshProfileParity(t *testing.T) {
 	a.compactNavB.platformDesktopOverride = &mobileFlag
 	defer func() { a.compactNavB.platformDesktopOverride = nil }()
 
-	macCaps := kongd.NodeCapabilities{
+	macCaps := kongrpc.NodeCapabilities{
 		OS:                         "darwin",
 		Arch:                       "arm64",
 		Hostname:                   "mac-studio",
@@ -35,7 +35,7 @@ func TestUnifiedSettingsNodeCapabilitiesAndMeshProfileParity(t *testing.T) {
 		SupportsKongCLI:            true,
 		SupportsCreationMode:       true,
 	}
-	linuxCaps := kongd.NodeCapabilities{
+	linuxCaps := kongrpc.NodeCapabilities{
 		OS:                         "linux",
 		Arch:                       "amd64",
 		Hostname:                   "linux-gpu",
@@ -54,7 +54,7 @@ func TestUnifiedSettingsNodeCapabilitiesAndMeshProfileParity(t *testing.T) {
 	a.gw.activeGatewayLabel = "Mac Studio"
 	a.gw.activeGatewayRoute = "lan"
 	a.gw.nodes["self"] = &meshNodeState{
-		Summary: kongd.MeshNodeSummary{
+		Summary: kongrpc.MeshNodeSummary{
 			ID:           "self",
 			HostID:       "hostid:mac-studio",
 			Label:        "Mac Studio",
@@ -64,7 +64,7 @@ func TestUnifiedSettingsNodeCapabilitiesAndMeshProfileParity(t *testing.T) {
 		},
 	}
 	a.gw.nodes["host:linux-gpu"] = &meshNodeState{
-		Summary: kongd.MeshNodeSummary{
+		Summary: kongrpc.MeshNodeSummary{
 			ID:           "host:linux-gpu",
 			HostID:       "hostid:linux-gpu",
 			Label:        "Linux GPU",
@@ -75,7 +75,7 @@ func TestUnifiedSettingsNodeCapabilitiesAndMeshProfileParity(t *testing.T) {
 	}
 	a.gw.mu.Unlock()
 	a.server.connected = true
-	a.server.status = kongd.ServerStatus{
+	a.server.status = kongrpc.ServerStatus{
 		Running:      true,
 		HostID:       "hostid:mac-studio",
 		HostLabel:    "Mac Studio",
@@ -151,8 +151,8 @@ func TestUnifiedSettingsNodeCapabilitiesAndMeshProfileParity(t *testing.T) {
 	// 7. Switch target node to Linux GPU (SupportsRemoteDesktop=false, SupportsCreationMode=false):
 	//    Shared Desktop and Creation Mode hide automatically!
 	a.gw.mu.Lock()
-	a.gw.hosts = []kongd.HostRecord{{ID: "host:linux-gpu", HostID: "hostid:linux-gpu", Label: "Linux GPU", Endpoints: []string{"ssh://dev@10.0.0.9"}}}
-	a.gw.nodes["host:linux-gpu"] = &meshNodeState{serverConnState: serverConnState{connected: true, status: kongd.ServerStatus{Capabilities: &linuxCaps}}}
+	a.gw.hosts = []kongrpc.HostRecord{{ID: "host:linux-gpu", HostID: "hostid:linux-gpu", Label: "Linux GPU", Endpoints: []string{"ssh://dev@10.0.0.9"}}}
+	a.gw.nodes["host:linux-gpu"] = &meshNodeState{serverConnState: serverConnState{connected: true, status: kongrpc.ServerStatus{Capabilities: &linuxCaps}}}
 	a.gw.mu.Unlock()
 	a.settings.targetServerID = "host:linux-gpu"
 	a.settings.subpage = ""
@@ -175,13 +175,13 @@ func TestUnifiedDevicesChannelHealthAndTailscaleGating(t *testing.T) {
 	a.prefs.Interface.Motion = int(motionOff)
 	a.motion = int(motionOff)
 
-	noTSCaps := kongd.NodeCapabilities{
+	noTSCaps := kongrpc.NodeCapabilities{
 		OS:                  "linux",
 		Arch:                "amd64",
 		SupportsSSHOutbound: true,
 		SupportsTailscale:   false,
 	}
-	withTSCaps := kongd.NodeCapabilities{
+	withTSCaps := kongrpc.NodeCapabilities{
 		OS:                  "darwin",
 		Arch:                "arm64",
 		SupportsSSHOutbound: true,
@@ -189,15 +189,15 @@ func TestUnifiedDevicesChannelHealthAndTailscaleGating(t *testing.T) {
 	}
 
 	fg := newFakeGateway("host:mac-ingress")
-	fg.SetBootstrap(kongd.BootstrapOutput{
-		ServerStatus: kongd.ServerStatus{
+	fg.SetBootstrap(kongrpc.BootstrapOutput{
+		ServerStatus: kongrpc.ServerStatus{
 			Running:      true,
 			HostID:       "host:mac-ingress",
 			HostLabel:    "Mac Ingress",
-			Version:      kongd.Version,
+			Version:      kongrpc.Version,
 			Capabilities: &withTSCaps,
 		},
-		MeshNodes: []kongd.MeshNodeSummary{
+		MeshNodes: []kongrpc.MeshNodeSummary{
 			{
 				ID:             "host:mac-ingress",
 				HostID:         "host:mac-ingress",
@@ -216,10 +216,10 @@ func TestUnifiedDevicesChannelHealthAndTailscaleGating(t *testing.T) {
 				RTTMs:        24,
 				Endpoints:    []string{"https://192.168.1.99:8421", "p2p://office-node"},
 				Capabilities: &withTSCaps,
-				ChannelStatuses: []kongd.ChannelStatus{
-					{Channel: kongd.ChannelLAN, Enabled: true, Eligible: false, SkippedReason: kongd.SkipLANPathCooldown},
-					{Channel: kongd.ChannelP2P, Enabled: true, Eligible: true, Active: true, RTTMs: 24},
-					{Channel: kongd.ChannelTailscale, Enabled: false, Eligible: false, SkippedReason: kongd.SkipDisabledOnPeer},
+				ChannelStatuses: []kongrpc.ChannelStatus{
+					{Channel: kongrpc.ChannelLAN, Enabled: true, Eligible: false, SkippedReason: kongrpc.SkipLANPathCooldown},
+					{Channel: kongrpc.ChannelP2P, Enabled: true, Eligible: true, Active: true, RTTMs: 24},
+					{Channel: kongrpc.ChannelTailscale, Enabled: false, Eligible: false, SkippedReason: kongrpc.SkipDisabledOnPeer},
 				},
 			},
 			{
@@ -234,8 +234,8 @@ func TestUnifiedDevicesChannelHealthAndTailscaleGating(t *testing.T) {
 		},
 	})
 	a.setTestGateway(fg)
-	a.applyHostsListOutput(kongd.HostsListOutput{
-		Hosts: []kongd.HostRecord{
+	a.applyHostsListOutput(kongrpc.HostsListOutput{
+		Hosts: []kongrpc.HostRecord{
 			{ID: "peer:office-mac", HostID: "host:office-mac", Label: "Office Mac", Endpoints: []string{"https://192.168.1.99:8421", "p2p://office-node"}},
 			{ID: "peer:linux-no-ts", HostID: "host:linux-no-ts", Label: "Linux Box", Endpoints: []string{"https://10.0.0.5:8421"}},
 		},

@@ -6,16 +6,17 @@ import (
 	"context"
 	"encoding/json"
 
+	"kong/internal/kongrpc"
 	"kong/internal/transport/sshagent"
 	"kong/internal/transport/sshconfig"
 )
 
 func (s *Server) registerSSHMethods() {
-	s.RegisterMethod("ssh.agents.list", "Probe local and third-party SSH agent sockets on demand.", false, func(ctx context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
+	s.RegisterMethod("ssh.agents.list", "Probe local and third-party SSH agent sockets on demand.", false, func(ctx context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
 		if !canManageDevice(p) {
-			return nil, NewAPIError(ErrCodeRefused, 403, "Inspecting SSH agents requires an authenticated device.")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "Inspecting SSH agents requires an authenticated device.")
 		}
-		var in SSHAgentsListInput
+		var in kongrpc.SSHAgentsListInput
 		if len(payload) > 0 {
 			_ = json.Unmarshal(payload, &in)
 		}
@@ -23,32 +24,32 @@ func (s *Server) registerSSHMethods() {
 		if agents == nil {
 			agents = []sshagent.AgentInfo{}
 		}
-		return SSHAgentsListOutput{Agents: agents}, nil
+		return kongrpc.SSHAgentsListOutput{Agents: agents}, nil
 	})
 
-	s.RegisterMethod("ssh.config.hosts", "Discover concrete SSH host aliases from ~/.ssh/config and Include files.", false, func(ctx context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
+	s.RegisterMethod("ssh.config.hosts", "Discover concrete SSH host aliases from ~/.ssh/config and Include files.", false, func(ctx context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
 		if !canManageDevice(p) {
-			return nil, NewAPIError(ErrCodeRefused, 403, "Inspecting ~/.ssh/config requires an authenticated device.")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "Inspecting ~/.ssh/config requires an authenticated device.")
 		}
-		var in SSHConfigHostsInput
+		var in kongrpc.SSHConfigHostsInput
 		if len(payload) > 0 {
 			_ = json.Unmarshal(payload, &in)
 		}
 		hosts, err := sshconfig.DiscoverHosts(ctx, in.ConfigPath)
 		if err != nil {
-			return nil, NewAPIError(ErrCodeInternal, 500, err.Error())
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, err.Error())
 		}
 		if hosts == nil {
 			hosts = []sshconfig.DiscoveredHost{}
 		}
-		return SSHConfigHostsOutput{Hosts: hosts}, nil
+		return kongrpc.SSHConfigHostsOutput{Hosts: hosts}, nil
 	})
 
-	s.RegisterMethod("ssh.config.capabilities", "Detect local OpenSSH client version, SetEnv support, and TERM guard state.", false, func(ctx context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
+	s.RegisterMethod("ssh.config.capabilities", "Detect local OpenSSH client version, SetEnv support, and TERM guard state.", false, func(ctx context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
 		if !canManageDevice(p) {
-			return nil, NewAPIError(ErrCodeRefused, 403, "Inspecting OpenSSH capabilities requires an authenticated device.")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "Inspecting OpenSSH capabilities requires an authenticated device.")
 		}
-		var in SSHConfigCapabilitiesInput
+		var in kongrpc.SSHConfigCapabilitiesInput
 		if len(payload) > 0 {
 			_ = json.Unmarshal(payload, &in)
 		}
@@ -56,20 +57,20 @@ func (s *Server) registerSSHMethods() {
 		return caps, nil
 	})
 
-	s.RegisterMethod("ssh.config.set_term_guard", "Enable or disable the opt-in TERM=xterm-256color guard in ~/.ssh/config.", true, func(ctx context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
+	s.RegisterMethod("ssh.config.set_term_guard", "Enable or disable the opt-in TERM=xterm-256color guard in ~/.ssh/config.", true, func(ctx context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
 		if !canManageDevice(p) {
-			return nil, NewAPIError(ErrCodeRefused, 403, "Modifying ~/.ssh/config requires an authenticated device.")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "Modifying ~/.ssh/config requires an authenticated device.")
 		}
-		var in SSHSetTermGuardInput
+		var in kongrpc.SSHSetTermGuardInput
 		if err := json.Unmarshal(payload, &in); err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "invalid ssh.config.set_term_guard payload")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "invalid ssh.config.set_term_guard payload")
 		}
 		caps := sshconfig.DetectClientCapabilities(ctx, in.ConfigPath)
 		if in.Enabled && caps.Available && !caps.SupportsSetEnv {
-			return nil, NewAPIError(ErrCodeRefused, 400, "Local OpenSSH client is older than 7.8 and does not support SetEnv.")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 400, "Local OpenSSH client is older than 7.8 and does not support SetEnv.")
 		}
 		if err := sshconfig.SetTermFallbackGuard(in.ConfigPath, in.Enabled); err != nil {
-			return nil, NewAPIError(ErrCodeInternal, 500, err.Error())
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, err.Error())
 		}
 		return sshconfig.DetectClientCapabilities(ctx, in.ConfigPath), nil
 	})

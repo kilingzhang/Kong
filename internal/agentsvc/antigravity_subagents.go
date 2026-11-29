@@ -173,13 +173,15 @@ func (s *Service) commitAntigravityDetachedUpdate(in agyDetachedUpdateCommitArgs
 			}
 			if hadProgress {
 				curRef.lastOutputAt = time.Now()
-				if curRef.stalledSinceMs != 0 {
+				if curRef.stalledSinceMs != 0 || curRef.stallState != nil {
 					curRef.stalledSinceMs = 0
+					curRef.stallState = nil
 					bgCountChanged = true
 				}
 			}
 			if !wasDaemon && curRef.isDaemon {
 				curRef.stalledSinceMs = 0
+				curRef.stallState = nil
 				bgCountChanged = true
 			}
 			if in.newCachedEdit != nil {
@@ -252,10 +254,12 @@ func (s *Service) commitAntigravityDetachedUpdate(in agyDetachedUpdateCommitArgs
 	if armedPendingWakeup && !promotedOutOfTurn {
 		s.ensureAntigravityPendingWakeupWatcher(in.sessionID)
 	}
+	flushedUnread := false
 	if !armedPendingWakeup && !hasRemainingNonDaemonBg && activeOutOfTurn == nil && bgCountChanged {
 		s.clearIdleAntigravityCycles([]string{in.sessionID})
+		flushedUnread = s.flushDeferredBackgroundUnread(in.sessionID)
 	}
-	if bgCountChanged && !promotedOutOfTurn {
+	if bgCountChanged && !promotedOutOfTurn && !flushedUnread {
 		s.notifyBackgroundWorkChanged()
 	}
 	if activeOutOfTurn != nil {
@@ -355,6 +359,22 @@ func (s *Service) settleAntigravityDetachedTools(threadID, status string) {
 	for _, ref := range refs {
 		if ref.tailCancel != nil {
 			ref.tailCancel()
+		}
+	}
+	if status == "interrupted" {
+		clearedSess := make(map[string]struct{}, len(refs)+1)
+		for _, ref := range refs {
+			if ref != nil && ref.sessionID != "" {
+				if _, seen := clearedSess[ref.sessionID]; !seen {
+					clearedSess[ref.sessionID] = struct{}{}
+					s.clearDeferredBackgroundUnread(ref.sessionID)
+				}
+			}
+		}
+		if sess, _, ok := s.store.FindSessionByThreadID(tid); ok {
+			if _, seen := clearedSess[sess.ID]; !seen {
+				s.clearDeferredBackgroundUnread(sess.ID)
+			}
 		}
 	}
 	if hadNonDaemon {
@@ -520,10 +540,14 @@ func (s *Service) timeoutAntigravityDetachedTool(ref *agyDetachedToolRef, reason
 	})
 	ref.emitMu.Unlock()
 
+	flushedUnread := false
 	if !otherFiniteOnSession && sessionID != "" {
 		s.clearIdleAntigravityCycles([]string{sessionID})
+		flushedUnread = s.flushDeferredBackgroundUnread(sessionID)
 	}
-	s.notifyBackgroundWorkChanged()
+	if !flushedUnread {
+		s.notifyBackgroundWorkChanged()
+	}
 
 	if !otherFiniteOnThread && curClient != nil {
 		_ = curClient.SessionCancel(tid)
@@ -682,8 +706,9 @@ func (s *Service) readAntigravityDetachedLogChunk(st *agyDetachedLogTailState) (
 		st.ref.lastOutputAt = outputAt
 	} else {
 		st.ref.lastOutputAt = now
-		if st.ref.stalledSinceMs != 0 {
+		if st.ref.stalledSinceMs != 0 || st.ref.stallState != nil {
 			st.ref.stalledSinceMs = 0
+			st.ref.stallState = nil
 			clearedStall = true
 		}
 	}
@@ -730,8 +755,10 @@ func (s *Service) pollAntigravityDetachedLogOnce(st *agyDetachedLogTailState) (b
 	}
 
 	now := time.Now()
-	var startedAt, lastOutputAt time.Time
+	var startedAt, lastOutputAt, extendedUntil time.Time
 	var wasStalled bool
+	var prevStall *SessionStallState
+	var cmdTitle string
 	s.agy.rt.mu.Lock()
 	if s.agy.rt.detachedTools[st.threadID] == nil || s.agy.rt.detachedTools[st.threadID][st.toolCallID] != st.ref {
 		s.agy.rt.mu.Unlock()
@@ -749,39 +776,110 @@ func (s *Service) pollAntigravityDetachedLogOnce(st *agyDetachedLogTailState) (b
 	}
 	startedAt = st.ref.startedAt
 	lastOutputAt = st.ref.lastOutputAt
+	extendedUntil = st.ref.extendedUntil
 	wasStalled = st.ref.stalledSinceMs != 0
+	prevStall = cloneSessionStallState(st.ref.stallState)
+	cmdTitle = strings.TrimSpace(firstNonEmptyString(st.ref.item.Command, st.ref.item.Text))
 	s.agy.rt.mu.Unlock()
 
-	silentFor := now.Sub(lastOutputAt)
-	totalElapsed := now.Sub(startedAt)
+	return s.evaluateAntigravityDetachedLogStall(agyDetachedLogStallInput{
+		st:            st,
+		now:           now,
+		startedAt:     startedAt,
+		lastOutputAt:  lastOutputAt,
+		extendedUntil: extendedUntil,
+		wasStalled:    wasStalled,
+		prevStall:     prevStall,
+		cmdTitle:      cmdTitle,
+		readNewBytes:  readNewBytes,
+	})
+}
 
-	if stallTimeout := agyDetachedCommandStallTimeout; stallTimeout > 0 && silentFor >= stallTimeout {
-		s.timeoutAntigravityDetachedTool(st.ref, fmt.Sprintf("Background command timed out after %v without output.", stallTimeout))
-		return false, wantInterval
-	}
+type agyDetachedLogStallInput struct {
+	st            *agyDetachedLogTailState
+	now           time.Time
+	startedAt     time.Time
+	lastOutputAt  time.Time
+	extendedUntil time.Time
+	wasStalled    bool
+	prevStall     *SessionStallState
+	cmdTitle      string
+	readNewBytes  bool
+}
+
+func (s *Service) evaluateAntigravityDetachedLogStall(in agyDetachedLogStallInput) (bool, time.Duration) {
+	st, now, startedAt, lastOutputAt, extendedUntil := in.st, in.now, in.startedAt, in.lastOutputAt, in.extendedUntil
+	wasStalled, prevStall, cmdTitle, readNewBytes := in.wasStalled, in.prevStall, in.cmdTitle, in.readNewBytes
+	wantInterval := st.interval
+	totalElapsed := now.Sub(startedAt)
 	if maxDur := agyDetachedCommandMaxDuration; maxDur > 0 && totalElapsed >= maxDur {
 		s.timeoutAntigravityDetachedTool(st.ref, fmt.Sprintf("Background command timed out after %v.", maxDur))
 		return false, wantInterval
 	}
-
-	if warnAfter := agyDetachedCommandStallWarnAfter; warnAfter > 0 && silentFor >= warnAfter && !readNewBytes {
-		becameStalled := false
-		if !wasStalled {
+	if !extendedUntil.IsZero() && now.Before(extendedUntil) {
+		if wasStalled || prevStall != nil {
+			cleared := false
 			s.agy.rt.mu.Lock()
-			if s.agy.rt.detachedTools[st.threadID] != nil && s.agy.rt.detachedTools[st.threadID][st.toolCallID] == st.ref && !st.ref.isDaemon && st.ref.stalledSinceMs == 0 {
-				st.ref.stalledSinceMs = lastOutputAt.UnixMilli()
-				becameStalled = true
+			if s.agy.rt.detachedTools[st.threadID] != nil && s.agy.rt.detachedTools[st.threadID][st.toolCallID] == st.ref &&
+				(st.ref.stalledSinceMs != 0 || st.ref.stallState != nil) {
+				st.ref.stalledSinceMs = 0
+				st.ref.stallState = nil
+				cleared = true
 			}
 			s.agy.rt.mu.Unlock()
+			if cleared {
+				s.notifyIndexChanged(s.store.BumpRuntimeRevisionSnapshot())
+			}
 		}
-		if becameStalled {
+		return true, wantInterval
+	}
+
+	act, actOK := s.sessionResourceActivity(st.sessionID)
+	warnAfter, stallTimeout, stallKind := detachedStallPolicy(act, actOK)
+	silentFor := now.Sub(lastOutputAt)
+
+	if stallTimeout > 0 && silentFor >= stallTimeout {
+		reason := formatDetachedStallTimeoutReason(buildSessionStallState(stallKind, lastOutputAt, now, lastOutputAt.Add(stallTimeout), cmdTitle, act, actOK), stallTimeout)
+		s.emitSchedulerEvent(st.sessionID, newID("stall"), SchedulerEventMeta{
+			Module:      "turn_stall",
+			EventKind:   "stall_timeout",
+			TargetTurnID: st.turnID,
+			ReasonCode:  stallKind,
+			Title:       "Auto-stopped stalled background task",
+			Detail:      reason,
+			CreatedAtMs: now.UnixMilli(),
+		})
+		s.timeoutAntigravityDetachedTool(st.ref, reason)
+		return false, wantInterval
+	}
+
+	if warnAfter > 0 && silentFor >= warnAfter && !readNewBytes {
+		var timeoutAt time.Time
+		if stallTimeout > 0 {
+			timeoutAt = lastOutputAt.Add(stallTimeout)
+		}
+		nextStall := buildSessionStallState(stallKind, lastOutputAt, now, timeoutAt, cmdTitle, act, actOK)
+		changed := false
+		s.agy.rt.mu.Lock()
+		if s.agy.rt.detachedTools[st.threadID] != nil && s.agy.rt.detachedTools[st.threadID][st.toolCallID] == st.ref && !st.ref.isDaemon {
+			if st.ref.stalledSinceMs == 0 {
+				st.ref.stalledSinceMs = lastOutputAt.UnixMilli()
+				changed = true
+			}
+			if !equalSessionStallState(st.ref.stallState, nextStall) {
+				st.ref.stallState = nextStall
+				changed = true
+			}
+		}
+		s.agy.rt.mu.Unlock()
+		if changed {
 			s.notifyIndexChanged(s.store.BumpRuntimeRevisionSnapshot())
 		}
 		if backoff := agyDetachedLogTailBackoffInterval; backoff > st.interval {
 			wantInterval = backoff
 		}
 	}
-	if stallTimeout := agyDetachedCommandStallTimeout; stallTimeout > 0 {
+	if stallTimeout > 0 {
 		if rem := stallTimeout - silentFor; rem > 0 && rem < wantInterval {
 			wantInterval = max(rem, 10*time.Millisecond)
 		}

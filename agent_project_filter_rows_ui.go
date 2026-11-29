@@ -71,10 +71,22 @@ func (a *app) styleDesktopProjectFilterPanel(
 
 }
 
+func renderFilterMultiSelectBox(c *ui.Context, p uiPalette, tones agentTones, selected bool) {
+	box := ui.Box(c).Size(15, 15).Radius(4).Shrink(0).Center()
+	if selected {
+		box.Background(p.Accent).Border(0.5, p.Accent)
+		box.Children(func() {
+			checkIcon.standardView(c, p.AccentOnSolid)
+		})
+	} else {
+		box.Background(p.Text.Alpha(0.03)).Border(1, tones.Tertiary.Alpha(0.45))
+	}
+}
+
 func (a *app) renderProjectFilterSearchInputRow(
 	c *ui.Context, fc projectFilterPopoverCtx,
 	projectsInScope func(string) []agentsvc.Project,
-	runHighlightAction func([]agentsvc.Project, int, bool) bool,
+	runHighlightAction func([]agentsvc.Project, int) bool,
 ) {
 	t, p, tones, surf, m, tx := fc.t, fc.p, fc.tones, fc.surf, fc.m, fc.tx
 	filtered, sheet, disableMotion := fc.filtered, fc.sheet, fc.disableMotion
@@ -135,7 +147,7 @@ func (a *app) renderProjectFilterSearchInputRow(
 				if idx < 0 && strings.TrimSpace(curQ) != "" && len(curFiltered) > 0 {
 					idx = 1
 				}
-				return runHighlightAction(curFiltered, idx, k.Mods&ui.Shift != 0)
+				return runHighlightAction(curFiltered, idx)
 			case ui.KeyEscape:
 				a.agent.sidebarSearch.projectFilterOpen = false
 				return true
@@ -235,7 +247,7 @@ func (a *app) renderProjectFilterScrollList(c *ui.Context, fc projectFilterPopov
 			})
 			allBtn.OnClick(func() {
 				a.touchHapticSelection(c)
-				a.agentSelectProjectFilter("", false)
+				a.agentToggleProjectFilter("")
 			})
 
 			if len(filtered) == 0 {
@@ -407,7 +419,7 @@ func (a *app) renderProjectFilterSingleProjectRow(
 			rowTip = tx.CreationSidebarTooltip()
 		}
 		projLabel := a.projectDisplayName(tx, proj)
-		if a.agent.sidebarSearch.machineFilterID == "" && a.hasRemoteHosts() && !isVirtualCreation {
+		if len(a.agent.sidebarSearch.machineFilterIDs) != 1 && a.hasRemoteHosts() && !isVirtualCreation {
 			projLabel = a.serverLabel(projSID) + " · " + projLabel
 		}
 		rowBtn := ui.ButtonBase(c.Key("filter-proj-"+proj.ID)).FillHeight().Grow(1).MinWidth(0).
@@ -435,15 +447,14 @@ func (a *app) renderProjectFilterSingleProjectRow(
 				ui.Box(c).Width(pinSize + 2).Height(1).Shrink(0)
 			}
 			ui.Box(c).Size(16, 16).Center().Shrink(0).Children(func() {
-				if inScope {
-					agentCheckIcon.standardView(c, p.Accent)
+				if !isVirtualCreation {
+					renderFilterMultiSelectBox(c, p, tones, inScope)
 				}
 			})
 		})
 		rowBtn.OnClick(func() {
 			a.touchHapticSelection(c)
-			multi := rowBtn.ClickModifiers()&ui.Shift != 0
-			a.agentSelectProjectFilter(proj.ID, multi)
+			a.agentToggleProjectFilter(proj.ID)
 		})
 
 		if showPin {
@@ -451,10 +462,7 @@ func (a *app) renderProjectFilterSingleProjectRow(
 			if pinned {
 				pinLbl = tx.AgentUnpinProject()
 			}
-			pinRight := float32(8)
-			if inScope {
-				pinRight = 28
-			}
+			pinRight := float32(34)
 			pb := ui.ButtonBase(c.Key("filter-pin-"+proj.ID)).
 				Absolute().Right(pinRight).Top((rowH-pinSize)/2).Size(pinSize, pinSize).Radius(6).Center().
 				Label(pinLbl).Tooltip(pinLbl)

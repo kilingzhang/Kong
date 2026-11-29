@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/kongrpc"
 )
 
 func TestClaudeRPCEndpointsAndStatusBroadcast(t *testing.T) {
@@ -41,7 +42,7 @@ func TestClaudeRPCEndpointsAndStatusBroadcast(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	resolved, err := ResolveConfig(Config{
+	resolved, err := kongrpc.ResolveConfig(kongrpc.Config{
 		StateDir: stateDir,
 		ClaudeProbe: func(_ context.Context, binPath, cfgDir string, _ []string) (agentsvc.ClaudeCapabilitiesProbe, error) {
 			return agentsvc.ClaudeCapabilitiesProbe{
@@ -117,7 +118,7 @@ func TestClaudeRPCEndpointsAndStatusBroadcast(t *testing.T) {
 	}
 
 	// Point external Claude CLI binary at fakeBin.
-	_, err = srv.agent.ConfigureExternalCLIBinary(ctx, agentsvc.EngineClaude, agentsvc.CodexBinaryConfig{
+	_, err = srv.agent.ConfigureExternalCLIBinary(ctx, agentsvc.EngineClaude, agentsvc.ProviderBinaryConfig{
 		Mode:             agentsvc.BinaryModeCustom,
 		CustomBinaryPath: fakeBin,
 	})
@@ -176,7 +177,7 @@ func TestClaudeRPCEndpointsAndStatusBroadcast(t *testing.T) {
 		t.Fatalf("unexpected sync_external response: %+v", syncRes)
 	}
 
-	// 6. Multi-instance RPCs (provider.instances.upsert / select / remove) & provider.text.generate.
+	// 6. Multi-instance RPCs (provider.instances.upsert / select / remove).
 	workDir := filepath.Join(t.TempDir(), "claude-work-rpc")
 	upRaw := call("provider.instances.upsert", map[string]any{
 		"driver": agentsvc.EngineClaude,
@@ -198,18 +199,6 @@ func TestClaudeRPCEndpointsAndStatusBroadcast(t *testing.T) {
 	remSt := decodeClaude(remRaw, "provider.instances.remove")
 	if len(remSt.Config.Instances) != 1 {
 		t.Fatalf("unexpected remove result: %+v", remSt.Config)
-	}
-
-	genRaw := call("provider.text.generate", map[string]any{
-		"driver":              agentsvc.EngineClaude,
-		"kind":                "branch",
-		"cwd":                 repoDir,
-		"prompt":              "Fix RPC branch naming",
-		"include_json_schema": true,
-	})
-	var genRes agentsvc.ClaudeTextGenResult
-	if err := json.Unmarshal(genRaw, &genRes); err != nil || genRes.BranchName != "fix/rpc-branch" {
-		t.Fatalf("unexpected provider.text.generate result: %+v err=%v", genRes, err)
 	}
 
 	// 7. Verify provider_status_changed broadcast arrived on peer.

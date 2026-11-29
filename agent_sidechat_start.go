@@ -1,6 +1,7 @@
 package main
 
 import (
+	"kong/internal/client/agentchat"
 	"context"
 	"errors"
 	"math"
@@ -204,21 +205,21 @@ func (a *app) agentCreateSideChatAndStartTurn(req agentSideChatTurnReq) {
 	parent, ok := a.agentFindSession(blk.OwnerSessionID)
 	if !ok || parent.ArchivedAt != nil {
 		cleanMedia, cleanAtts := agentNormalizeMediaAndAttachments(media, atts)
-		restoreAgentFailedDraft(pv, a.userOriginalPromptForSent("", blockID, prompt), cleanAtts, cleanMedia, agentCleanSkills(skills), agentPruneMentions(prompt, mentions))
+		restoreAgentFailedDraft(pv, a.userOriginalPromptForSent("", blockID, prompt), cleanAtts, cleanMedia, agentchat.CleanSkills(skills), agentchat.PruneMentions(prompt, mentions))
 		a.actionBlockedToast(tx.AgentSideChatFleeting(), tx.AgentSideChatParentMissing())
 		a.invalidateAllWindows()
 		return
 	}
 	if reason := a.agentSideChatDisabledReasonForSession(tx, parent, true); reason != "" {
 		cleanMedia, cleanAtts := agentNormalizeMediaAndAttachments(media, atts)
-		restoreAgentFailedDraft(pv, a.userOriginalPromptForSent("", blockID, prompt), cleanAtts, cleanMedia, agentCleanSkills(skills), agentPruneMentions(prompt, mentions))
+		restoreAgentFailedDraft(pv, a.userOriginalPromptForSent("", blockID, prompt), cleanAtts, cleanMedia, agentchat.CleanSkills(skills), agentchat.PruneMentions(prompt, mentions))
 		a.actionBlockedToast(tx.AgentSideChatFleeting(), reason)
 		a.invalidateAllWindows()
 		return
 	}
 	cleanMedia, cleanAtts := agentNormalizeMediaAndAttachments(media, atts)
-	cleanSkills := agentCleanSkills(skills)
-	cleanMentions := agentPruneMentions(prompt, mentions)
+	cleanSkills := agentchat.CleanSkills(skills)
+	cleanMentions := agentchat.PruneMentions(prompt, mentions)
 	optItem := a.newOptimisticAgentUserItem(prompt, strings.TrimSpace(prompt), cleanAtts, cleanMedia, cleanSkills, cleanMentions)
 	a.attachAndPersistPendingUserOverlay("", blockID, prompt, optItem)
 

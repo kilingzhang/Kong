@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"kong/internal/kongdb"
+	"kong/internal/kongrpc"
 	"math/big"
 	"net/http"
 	"net/url"
@@ -32,7 +33,7 @@ func requestPrincipal(r *http.Request) string {
 	}
 	p := principalFromContext(r.Context())
 	switch p.Kind {
-	case PrincipalKindExternal, "paired_bearer", "tailscale_owner", "tailscale_identified":
+	case kongrpc.PrincipalKindExternal, "paired_bearer", "tailscale_owner", "tailscale_identified":
 		if p.PairedClientID != "" {
 			return p.PairedClientID
 		}
@@ -231,48 +232,48 @@ func (p *pairingService) clearChallengeLocked() {
 }
 
 //archlint:keep platform-specific helper invoked by package tests
-func (p *pairingService) create(card HostCard) (PairingInfo, error) {
+func (p *pairingService) create(card kongrpc.HostCard) (kongrpc.PairingInfo, error) {
 	return p.createWithNodeCard(card, nil)
 }
 
-func (p *pairingService) createWithNodeCard(card HostCard, nodeCard *NodeCard) (PairingInfo, error) {
+func (p *pairingService) createWithNodeCard(card kongrpc.HostCard, nodeCard *kongrpc.NodeCard) (kongrpc.PairingInfo, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.loadErr != nil {
-		return PairingInfo{}, p.loadErr
+		return kongrpc.PairingInfo{}, p.loadErr
 	}
 	var clean []string
 	for _, ep := range card.Endpoints {
 		ep = strings.TrimSpace(ep)
-		if irohID, _, ok := ParseP2PTarget(ep); ok && irohID != "" {
-			clean = appendUniqueString(clean, FormatIrohP2PEndpoint(irohID))
+		if irohID, _, ok := kongrpc.ParseP2PTarget(ep); ok && irohID != "" {
+			clean = kongrpc.AppendUniqueString(clean, kongrpc.FormatIrohP2PEndpoint(irohID))
 			continue
 		}
 		u, err := url.Parse(ep)
 		if err != nil || u.Scheme != "https" || u.Host == "" {
 			continue
 		}
-		if ValidateRemoteEndpoint(ep) != nil {
+		if kongrpc.ValidateRemoteEndpoint(ep) != nil {
 			continue
 		}
-		clean = appendUniqueString(clean, ep)
+		clean = kongrpc.AppendUniqueString(clean, ep)
 	}
-	clean = SortEndpointsByPreference(clean)
+	clean = kongrpc.SortEndpointsByPreference(clean)
 	if len(clean) == 0 {
-		return PairingInfo{}, errors.New("A secure remote address is not available yet.")
+		return kongrpc.PairingInfo{}, errors.New("A secure remote address is not available yet.")
 	}
 	pin, err := randomPIN6()
 	if err != nil {
-		return PairingInfo{}, err
+		return kongrpc.PairingInfo{}, err
 	}
 	nonce := randomHex(32)
-	fp, _ := NormalizeTLSFingerprint(card.TLSFingerprint)
-	var cardCopy *NodeCard
+	fp, _ := kongrpc.NormalizeTLSFingerprint(card.TLSFingerprint)
+	var cardCopy *kongrpc.NodeCard
 	if nodeCard != nil {
 		nc := nodeCard.Normalized()
 		cardCopy = &nc
 	}
-	bundle := PairingBundle{
+	bundle := kongrpc.PairingBundle{
 		Version:         2,
 		Card:            cardCopy,
 		HostID:          strings.TrimSpace(card.HostID),
@@ -281,18 +282,18 @@ func (p *pairingService) createWithNodeCard(card HostCard, nodeCard *NodeCard) (
 		TLSFP:           fp,
 		Token:           nonce,
 		IrohRelayURL:    strings.TrimSpace(card.IrohRelayURL),
-		IrohDirectAddrs: uniqueTrimmedStrings(card.IrohDirectAddrs),
+		IrohDirectAddrs: kongrpc.UniqueTrimmedStrings(card.IrohDirectAddrs),
 	}
-	code, err := EncodePairingCode(bundle)
+	code, err := kongrpc.EncodePairingCode(bundle)
 	if err != nil {
-		return PairingInfo{}, err
+		return kongrpc.PairingInfo{}, err
 	}
 	p.nonceHash = secretHash(nonce)
 	p.pinHash = secretHash(pin)
 	p.pinFailures = 0
 	p.expires = time.Now().Add(10 * time.Minute)
 	p.purpose = ""
-	return PairingInfo{
+	return kongrpc.PairingInfo{
 		Code:      code,
 		PIN:       pin,
 		Bundle:    bundle,
@@ -302,7 +303,7 @@ func (p *pairingService) createWithNodeCard(card HostCard, nodeCard *NodeCard) (
 
 func normalizePairingPurpose(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "", PairingPurposeGeneral:
+	case "", kongrpc.PairingPurposeGeneral:
 		return ""
 	default:
 		return "invalid"
@@ -351,7 +352,7 @@ func truncatePairedLabel(raw string) string {
 	return strings.TrimSpace(b.String())
 }
 
-func observedPairedDeviceLabel(info *ClientSelfInfo) string {
+func observedPairedDeviceLabel(info *kongrpc.ClientSelfInfo) string {
 	if info == nil || strings.EqualFold(strings.TrimSpace(info.Kind), "mesh_peer") {
 		return ""
 	}
@@ -362,14 +363,14 @@ func observedPairedDeviceLabel(info *ClientSelfInfo) string {
 	return lbl
 }
 
-func (p *pairingService) issueCredentialLocked(label, purpose, desktopDeviceID, icloudPeerID string, defaultRemoteView bool) (string, PairedClientSummary, error) {
+func (p *pairingService) issueCredentialLocked(label, purpose, desktopDeviceID, icloudPeerID string, defaultRemoteView bool) (string, kongrpc.PairedClientSummary, error) {
 	if len(label) > 128 {
-		return "", PairedClientSummary{}, errors.New("Client label is too long.")
+		return "", kongrpc.PairedClientSummary{}, errors.New("Client label is too long.")
 	}
 	token := randomHex(32)
 	hash := secretHash(token)
 	if len(p.credentials) >= 128 {
-		return "", PairedClientSummary{}, errors.New("Too many paired clients.")
+		return "", kongrpc.PairedClientSummary{}, errors.New("Too many paired clients.")
 	}
 	kind := "paired"
 	if strings.TrimSpace(icloudPeerID) != "" || defaultRemoteView {
@@ -398,13 +399,13 @@ func (p *pairingService) issueCredentialLocked(label, purpose, desktopDeviceID, 
 	}
 	if err := p.persistCredentialsLocked(plainMap); err != nil {
 		delete(p.credentials, hash)
-		return "", PairedClientSummary{}, err
+		return "", kongrpc.PairedClientSummary{}, err
 	}
 	return token, summaryFromCredential(cred), nil
 }
 
-func summaryFromCredential(c pairedCredential) PairedClientSummary {
-	return PairedClientSummary{
+func summaryFromCredential(c pairedCredential) kongrpc.PairedClientSummary {
+	return kongrpc.PairedClientSummary{
 		ID:                 c.ID,
 		Label:              c.Label,
 		Kind:               c.Kind,
@@ -419,11 +420,11 @@ func summaryFromCredential(c pairedCredential) PairedClientSummary {
 	}
 }
 
-func (p *pairingService) mint(label string) (string, PairedClientSummary, error) {
+func (p *pairingService) mint(label string) (string, kongrpc.PairedClientSummary, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.loadErr != nil {
-		return "", PairedClientSummary{}, p.loadErr
+		return "", kongrpc.PairedClientSummary{}, p.loadErr
 	}
 	return p.issueCredentialLocked(label, "", "", "", false)
 }
@@ -441,19 +442,19 @@ func (p *pairingService) pruneLegacyICloudPeersLocked() bool {
 
 // ensureSharedICloudToken returns or mints the shared kind='icloud' credential for same-account CloudKit peers,
 // reading token_plaintext from paired_devices across restarts when existingID still matches.
-func (p *pairingService) ensureSharedICloudToken(label, existingID string) (string, PairedClientSummary, bool, error) {
+func (p *pairingService) ensureSharedICloudToken(label, existingID string) (string, kongrpc.PairedClientSummary, bool, error) {
 	label = strings.TrimSpace(label)
 	if label == "" {
 		label = "iCloud Mesh"
 	}
 	if len(label) > 128 {
-		return "", PairedClientSummary{}, false, errors.New("Client label is too long.")
+		return "", kongrpc.PairedClientSummary{}, false, errors.New("Client label is too long.")
 	}
 	existingID = strings.TrimSpace(existingID)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.loadErr != nil {
-		return "", PairedClientSummary{}, false, p.loadErr
+		return "", kongrpc.PairedClientSummary{}, false, p.loadErr
 	}
 	if existingID != "" && p.db != nil {
 		if rows, err := p.db.ListPairedDevices(); err == nil {
@@ -475,7 +476,7 @@ func (p *pairingService) ensureSharedICloudToken(label, existingID string) (stri
 			}
 		}
 	}
-	token, summary, err := p.issueCredentialLocked(label, PairingPurposeGeneral, "", "", true)
+	token, summary, err := p.issueCredentialLocked(label, kongrpc.PairingPurposeGeneral, "", "", true)
 	if err == nil && p.pruneLegacyICloudPeersLocked() {
 		_ = p.persistCredentialsLocked(map[string]string{summary.ID: token})
 	}
@@ -487,48 +488,48 @@ func (p *pairingService) ensureSharedICloudToken(label, existingID string) (stri
 // control while remaining individually toggleable and revocable on the host.
 //
 //archlint:keep platform-specific helper invoked by package tests
-func (p *pairingService) ensureICloudMesh(label, existingID string) (string, PairedClientSummary, bool, error) {
+func (p *pairingService) ensureICloudMesh(label, existingID string) (string, kongrpc.PairedClientSummary, bool, error) {
 	label = strings.TrimSpace(label)
 	if label == "" {
 		label = "iCloud Mesh"
 	}
 	if len(label) > 128 {
-		return "", PairedClientSummary{}, false, errors.New("Client label is too long.")
+		return "", kongrpc.PairedClientSummary{}, false, errors.New("Client label is too long.")
 	}
 	existingID = strings.TrimSpace(existingID)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.loadErr != nil {
-		return "", PairedClientSummary{}, false, p.loadErr
+		return "", kongrpc.PairedClientSummary{}, false, p.loadErr
 	}
 	if existingID != "" {
 		for _, c := range p.credentials {
 			if c.ID != existingID {
 				continue
 			}
-			if c.Purpose == "" || c.Purpose == PairingPurposeGeneral {
+			if c.Purpose == "" || c.Purpose == kongrpc.PairingPurposeGeneral {
 				return "", summaryFromCredential(c), false, nil
 			}
 			break
 		}
 	}
-	token, summary, err := p.issueCredentialLocked(label, PairingPurposeGeneral, "", "", true)
+	token, summary, err := p.issueCredentialLocked(label, kongrpc.PairingPurposeGeneral, "", "", true)
 	return token, summary, true, err
 }
 
 // updateLabelIfGeneric replaces a placeholder label (or refreshes a bound
 // iCloud peer's name) when the paired device connects and reports its real
 // device name in WebSocket hello.
-func (p *pairingService) updateLabelIfGeneric(id, label string) (PairedClientSummary, bool, error) {
+func (p *pairingService) updateLabelIfGeneric(id, label string) (kongrpc.PairedClientSummary, bool, error) {
 	id = strings.TrimSpace(id)
 	label = truncatePairedLabel(label)
 	if id == "" || isGenericPairedClientLabel(label) || isInternalPeerLabel(label) {
-		return PairedClientSummary{}, false, nil
+		return kongrpc.PairedClientSummary{}, false, nil
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.loadErr != nil {
-		return PairedClientSummary{}, false, p.loadErr
+		return kongrpc.PairedClientSummary{}, false, p.loadErr
 	}
 	for h, c := range p.credentials {
 		if c.ID != id {
@@ -548,11 +549,11 @@ func (p *pairingService) updateLabelIfGeneric(id, label string) (PairedClientSum
 		p.credentials[h] = c
 		if err := p.persistCredentialsLocked(nil); err != nil {
 			p.credentials[h] = prev
-			return PairedClientSummary{}, false, err
+			return kongrpc.PairedClientSummary{}, false, err
 		}
 		return summaryFromCredential(c), true, nil
 	}
-	return PairedClientSummary{}, false, nil
+	return kongrpc.PairedClientSummary{}, false, nil
 }
 
 func (p *pairingService) revokeAllICloud() ([]string, error) {
@@ -582,30 +583,30 @@ func (p *pairingService) revokeAllICloud() ([]string, error) {
 	return ids, nil
 }
 
-func (p *pairingService) exchangeSummary(secret, label, purpose string) (string, PairedClientSummary, error) {
+func (p *pairingService) exchangeSummary(secret, label, purpose string) (string, kongrpc.PairedClientSummary, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.loadErr != nil {
-		return "", PairedClientSummary{}, p.loadErr
+		return "", kongrpc.PairedClientSummary{}, p.loadErr
 	}
 	want := normalizePairingPurpose(purpose)
 	if want == "invalid" {
-		return "", PairedClientSummary{}, errors.New("Unsupported pairing purpose.")
+		return "", kongrpc.PairedClientSummary{}, errors.New("Unsupported pairing purpose.")
 	}
 	secret = strings.TrimSpace(secret)
 	if (p.nonceHash == "" && p.pinHash == "") || time.Now().After(p.expires) {
 		p.clearChallengeLocked()
-		return "", PairedClientSummary{}, errors.New("The pairing code is invalid or expired.")
+		return "", kongrpc.PairedClientSummary{}, errors.New("The pairing code is invalid or expired.")
 	}
 	// Both sides must agree on the purpose. A desktop invitation cannot be
 	// redeemed as a general credential (which old clients would store as a
 	// generic HostRecord.Token), and a general invitation cannot be upgraded.
 	if want != p.purpose {
-		return "", PairedClientSummary{}, errors.New("This pairing invitation is for a different kind of client.")
+		return "", kongrpc.PairedClientSummary{}, errors.New("This pairing invitation is for a different kind of client.")
 	}
 	h := secretHash(secret)
-	nonceMatch := p.nonceHash != "" && validPairingSecret(secret) && h == p.nonceHash
-	pinMatch := p.pinHash != "" && validPairingPIN(secret) && h == p.pinHash
+	nonceMatch := p.nonceHash != "" && kongrpc.ValidPairingSecret(secret) && h == p.nonceHash
+	pinMatch := p.pinHash != "" && kongrpc.ValidPairingPIN(secret) && h == p.pinHash
 	if !nonceMatch && !pinMatch {
 		if p.pinHash != "" {
 			p.pinFailures++
@@ -613,11 +614,11 @@ func (p *pairingService) exchangeSummary(secret, label, purpose string) (string,
 				p.clearChallengeLocked()
 			}
 		}
-		return "", PairedClientSummary{}, errors.New("The pairing code is invalid or expired.")
+		return "", kongrpc.PairedClientSummary{}, errors.New("The pairing code is invalid or expired.")
 	}
 	token, summary, err := p.issueCredentialLocked(label, p.purpose, "", "", false)
 	if err != nil {
-		return "", PairedClientSummary{}, err
+		return "", kongrpc.PairedClientSummary{}, err
 	}
 	p.clearChallengeLocked()
 	return token, summary, nil
@@ -665,13 +666,13 @@ func (p *pairingService) markAuthenticated(token string) (pairedCredential, bool
 	return cred, true
 }
 
-func (p *pairingService) list() ([]PairedClientSummary, error) {
+func (p *pairingService) list() ([]kongrpc.PairedClientSummary, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.loadErr != nil {
 		return nil, p.loadErr
 	}
-	out := make([]PairedClientSummary, 0, len(p.credentials))
+	out := make([]kongrpc.PairedClientSummary, 0, len(p.credentials))
 	for _, c := range p.credentials {
 		out = append(out, summaryFromCredential(c))
 	}
@@ -690,10 +691,10 @@ func (p *pairingService) list() ([]PairedClientSummary, error) {
 
 // pairedCredentialByID returns the paired client matching this credential ID
 // (or legacy desktop_device_id), if it still exists.
-func (p *pairingService) pairedCredentialByID(id string) (PairedClientSummary, bool) {
+func (p *pairingService) pairedCredentialByID(id string) (kongrpc.PairedClientSummary, bool) {
 	id = strings.TrimSpace(id)
 	if id == "" {
-		return PairedClientSummary{}, false
+		return kongrpc.PairedClientSummary{}, false
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -702,5 +703,5 @@ func (p *pairingService) pairedCredentialByID(id string) (PairedClientSummary, b
 			return summaryFromCredential(c), true
 		}
 	}
-	return PairedClientSummary{}, false
+	return kongrpc.PairedClientSummary{}, false
 }

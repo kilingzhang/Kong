@@ -10,9 +10,10 @@ import (
 	"kong/internal/agentinspect"
 	"kong/internal/creation"
 	"kong/internal/kongd"
-	"kong/internal/transport/sshaskpass"
+	"kong/internal/kongrpc"
 	"kong/internal/remotehostsvc"
 	"kong/internal/serverui"
+	"kong/internal/transport/sshaskpass"
 	"log"
 	"os"
 	"strings"
@@ -134,25 +135,25 @@ func effectiveServerSelector(stateDir, explicitSelector string) string {
 		return ""
 	}
 	envSrv := strings.TrimSpace(os.Getenv("KONG_SERVER"))
-	if !kongd.ShouldUseEnvServerSelector(envSrv) {
+	if !kongrpc.ShouldUseEnvServerSelector(envSrv) {
 		return ""
 	}
 	return envSrv
 }
 
-func buildClientOptionsForCandidate(resolvedLocal kongd.Config, selector string, cand kongd.HostCandidate) (kongd.ClientOptions, error) {
+func buildClientOptionsForCandidate(resolvedLocal kongrpc.Config, selector string, cand kongd.HostCandidate) (kongrpc.ClientOptions, error) {
 	endpoint := strings.TrimSpace(cand.Endpoint)
 	if endpoint == "" {
 		endpoint = selector
 	}
 	isLocalUnix := strings.HasPrefix(endpoint, "unix://")
-	cfg := kongd.Config{
+	cfg := kongrpc.Config{
 		StateDir: resolvedLocal.StateDir,
 		Endpoint: endpoint,
 		StageBin: isLocalUnix && endpoint == resolvedLocal.Endpoint,
 	}
 	if isLocalUnix {
-		if sockPath, pErr := kongd.ParseUnixEndpoint(endpoint); pErr == nil {
+		if sockPath, pErr := kongrpc.ParseUnixEndpoint(endpoint); pErr == nil {
 			cfg.SocketPath = sockPath
 		}
 	}
@@ -160,7 +161,7 @@ func buildClientOptionsForCandidate(resolvedLocal kongd.Config, selector string,
 	if strings.HasPrefix(endpoint, "ssh://") {
 		askpass = cliTTYAskpassHandler()
 	}
-	opts := kongd.ClientOptions{
+	opts := kongrpc.ClientOptions{
 		Config:          cfg,
 		Endpoint:        endpoint,
 		HostLabel:       selector,
@@ -186,14 +187,14 @@ func isLocalServerSelector(stateDir, selector string) bool {
 	return ok && strings.EqualFold(localHID, s)
 }
 
-func resolveClientCandidates(stateDir, serverSelector string) ([]kongd.ClientOptions, error) {
-	resolvedLocal, err := kongd.ResolveConfig(kongd.Config{StateDir: stateDir, StageBin: true})
+func resolveClientCandidates(stateDir, serverSelector string) ([]kongrpc.ClientOptions, error) {
+	resolvedLocal, err := kongrpc.ResolveConfig(kongrpc.Config{StateDir: stateDir, StageBin: true})
 	if err != nil {
 		return nil, err
 	}
 	selector := effectiveServerSelector(stateDir, serverSelector)
 	if isLocalServerSelector(resolvedLocal.StateDir, selector) {
-		return []kongd.ClientOptions{{
+		return []kongrpc.ClientOptions{{
 			Config:      resolvedLocal,
 			Endpoint:    resolvedLocal.Endpoint,
 			ClientLabel: "kong-cli",
@@ -208,7 +209,7 @@ func resolveClientCandidates(stateDir, serverSelector string) ([]kongd.ClientOpt
 	if len(candidates) == 0 {
 		candidates = []kongd.HostCandidate{{Endpoint: selector}}
 	}
-	out := make([]kongd.ClientOptions, 0, len(candidates))
+	out := make([]kongrpc.ClientOptions, 0, len(candidates))
 	var firstErr error
 	for _, cand := range candidates {
 		opts, cErr := buildClientOptionsForCandidate(resolvedLocal, selector, cand)
@@ -229,19 +230,19 @@ func resolveClientCandidates(stateDir, serverSelector string) ([]kongd.ClientOpt
 	return out, nil
 }
 
-func resolveClientOptions(stateDir, serverSelector string) (kongd.ClientOptions, error) {
+func resolveClientOptions(stateDir, serverSelector string) (kongrpc.ClientOptions, error) {
 	candidates, err := resolveClientCandidates(stateDir, serverSelector)
 	if err != nil {
-		return kongd.ClientOptions{}, err
+		return kongrpc.ClientOptions{}, err
 	}
 	return candidates[0], nil
 }
 
 // connectControlCandidates dials each resolved candidate in preference order
 // (LAN -> Tailscale -> Iroh P2P -> Relay -> SSH) and returns the first live control client.
-func connectControlCandidates(ctx context.Context, candidates []kongd.ClientOptions) (*kongd.Client, kongd.ClientOptions, error) {
+func connectControlCandidates(ctx context.Context, candidates []kongrpc.ClientOptions) (*kongrpc.Client, kongrpc.ClientOptions, error) {
 	if len(candidates) == 0 {
-		return nil, kongd.ClientOptions{}, fmt.Errorf("no target endpoints configured")
+		return nil, kongrpc.ClientOptions{}, fmt.Errorf("no target endpoints configured")
 	}
 	var lastErr error
 	for i, opts := range candidates {
@@ -256,7 +257,7 @@ func connectControlCandidates(ctx context.Context, candidates []kongd.ClientOpti
 			}
 			attCtx, cancel = context.WithTimeout(ctx, perTimeout)
 		}
-		c, err := kongd.ConnectControl(attCtx, opts)
+		c, err := kongrpc.ConnectControl(attCtx, opts)
 		if cancel != nil {
 			cancel()
 		}
@@ -329,7 +330,7 @@ func runServerCommand(args []string) int {
 		return 2
 	}
 
-	cfg := kongd.Config{
+	cfg := kongrpc.Config{
 		StateDir:                *stateDir,
 		ExtraListeners:          extra,
 		WebSocketOriginPatterns: originPatterns,
@@ -339,7 +340,7 @@ func runServerCommand(args []string) int {
 		RemoteHostFactory:       remotehostsvc.New,
 	}
 	if *listen != "" {
-		sockPath, err := kongd.ParseUnixEndpoint(*listen)
+		sockPath, err := kongrpc.ParseUnixEndpoint(*listen)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "invalid --listen %q: %v\n", *listen, err)
 			return 2
@@ -369,7 +370,7 @@ func runServerCommand(args []string) int {
 	}
 	if *ui {
 		cfg.ServerUI = true
-		cfg.RemoteHostEnv = &kongd.RemoteHostEnvironment{
+		cfg.RemoteHostEnv = &kongrpc.RemoteHostEnvironment{
 			Indicator: serverui.NewIndicator(uiOptions),
 			Confirmer: serverui.Confirmer{},
 			ScreenLocked: func() bool {
@@ -429,21 +430,21 @@ func runServerCommand(args []string) int {
 	return 0
 }
 
-func parseStartServerArgs(args []string) (kongd.Config, bool, int) {
+func parseStartServerArgs(args []string) (kongrpc.Config, bool, int) {
 	fs := flag.NewFlagSet("server start", flag.ContinueOnError)
 	stateDir := fs.String("state-dir", "", "persistent state directory")
 	exitEmpty := fs.Bool("exit-empty", false, "exit when all clients disconnect")
 	jsonOut := fs.Bool("json", false, "output JSON")
 	if err := fs.Parse(args); err != nil {
-		return kongd.Config{}, false, 2
+		return kongrpc.Config{}, false, 2
 	}
-	return kongd.Config{
+	return kongrpc.Config{
 		StateDir:  *stateDir,
 		StageBin:  true,
 		ExitEmpty: *exitEmpty,
 		// The user's own daemon self-heals after crashes; isolated
 		// state dirs (tests, experiments) stay plain processes.
-		KeepAlive: !kongd.IsIsolatedStateDir(*stateDir),
+		KeepAlive: !kongrpc.IsIsolatedStateDir(*stateDir),
 	}, *jsonOut, 0
 }
 
@@ -455,7 +456,7 @@ func startServerCommand(args []string) int {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	res, err := kongd.Start(ctx, cfg)
+	res, err := kongrpc.Start(ctx, cfg)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "start failed: %v\n", err)
 		return 1
@@ -494,7 +495,7 @@ func statusServerCommand(target cliTarget, args []string) int {
 		c, opts, err := connectControlCandidates(ctx, candidates)
 		if err != nil {
 			if *jsonOut {
-				_ = json.NewEncoder(os.Stdout).Encode(kongd.ServerStatus{Running: false, Endpoint: opts.Endpoint})
+				_ = json.NewEncoder(os.Stdout).Encode(kongrpc.ServerStatus{Running: false, Endpoint: opts.Endpoint})
 			} else {
 				fmt.Printf("Kong remote server unreachable (%s): %v\n", opts.Endpoint, err)
 			}
@@ -515,7 +516,7 @@ func statusServerCommand(target cliTarget, args []string) int {
 		return 0
 	}
 
-	st, err := kongd.Status(ctx, kongd.Config{StateDir: *stateDir})
+	st, err := kongrpc.Status(ctx, kongrpc.Config{StateDir: *stateDir})
 	if *jsonOut {
 		_ = json.NewEncoder(os.Stdout).Encode(st)
 		if err != nil {
@@ -651,7 +652,7 @@ func p2pRelaysCommand(target cliTarget, args []string) int {
 		fmt.Fprintf(os.Stderr, "server status failed: %v\n", err)
 		return 1
 	}
-	relays, _, err := kongd.NormalizeCustomIrohRelays(st.Settings.IrohRelays, st.Settings.IrohRelayURL)
+	relays, _, err := kongrpc.NormalizeCustomIrohRelays(st.Settings.IrohRelays, st.Settings.IrohRelayURL)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "normalize relays: %v\n", err)
 		return 1
@@ -666,7 +667,7 @@ func p2pRelaysCommand(target cliTarget, args []string) int {
 	}
 	relays = nextRelays
 
-	norm, csv, nErr := kongd.NormalizeCustomIrohRelays(relays, "")
+	norm, csv, nErr := kongrpc.NormalizeCustomIrohRelays(relays, "")
 	if nErr != nil {
 		fmt.Fprintf(os.Stderr, "validate relays: %v\n", nErr)
 		return 1
@@ -694,7 +695,7 @@ func p2pRelaysCommand(target cliTarget, args []string) int {
 	return 0
 }
 
-func printP2PRelaysList(relays []kongd.CustomIrohRelay, disableDefaultRelays, jsonOut bool) int {
+func printP2PRelaysList(relays []kongrpc.CustomIrohRelay, disableDefaultRelays, jsonOut bool) int {
 	if jsonOut {
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
@@ -715,7 +716,7 @@ func printP2PRelaysList(relays []kongd.CustomIrohRelay, disableDefaultRelays, js
 		}
 		label := r.Name
 		if label == "" {
-			label = kongd.FormatIrohRelayHost(r.URL)
+			label = kongrpc.FormatIrohRelayHost(r.URL)
 		}
 		tokBadge := ""
 		if strings.TrimSpace(r.Token) != "" {
@@ -727,14 +728,14 @@ func printP2PRelaysList(relays []kongd.CustomIrohRelay, disableDefaultRelays, js
 	return 0
 }
 
-func applyP2PRelayAction(action string, pos []string, nameFlag, tokenFlag string, relays []kongd.CustomIrohRelay, st *kongd.ServerStatus) ([]kongd.CustomIrohRelay, int) {
+func applyP2PRelayAction(action string, pos []string, nameFlag, tokenFlag string, relays []kongrpc.CustomIrohRelay, st *kongrpc.ServerStatus) ([]kongrpc.CustomIrohRelay, int) {
 	switch action {
 	case "add":
 		if len(pos) == 0 {
 			fmt.Fprintln(os.Stderr, "usage: kong server p2p relays add [--name <alias>] [--token <secret>] <https://relay:port/>")
 			return nil, 2
 		}
-		normURL, vErr := kongd.ValidateIrohRelayURL(pos[0])
+		normURL, vErr := kongrpc.ValidateIrohRelayURL(pos[0])
 		if vErr != nil {
 			fmt.Fprintf(os.Stderr, "invalid relay URL: %v\n", vErr)
 			return nil, 2
@@ -743,7 +744,7 @@ func applyP2PRelayAction(action string, pos []string, nameFlag, tokenFlag string
 		token := strings.TrimSpace(tokenFlag)
 		updated := false
 		for i := range relays {
-			if kongd.FormatIrohRelayHost(relays[i].URL) == kongd.FormatIrohRelayHost(normURL) {
+			if kongrpc.FormatIrohRelayHost(relays[i].URL) == kongrpc.FormatIrohRelayHost(normURL) {
 				relays[i].URL = normURL
 				if name != "" {
 					relays[i].Name = name
@@ -757,7 +758,7 @@ func applyP2PRelayAction(action string, pos []string, nameFlag, tokenFlag string
 			}
 		}
 		if !updated {
-			relays = append(relays, kongd.CustomIrohRelay{Name: name, URL: normURL, Token: token, Enabled: true})
+			relays = append(relays, kongrpc.CustomIrohRelay{Name: name, URL: normURL, Token: token, Enabled: true})
 		}
 	case "remove", "rm", "delete":
 		if len(pos) == 0 {
@@ -765,10 +766,10 @@ func applyP2PRelayAction(action string, pos []string, nameFlag, tokenFlag string
 			return nil, 2
 		}
 		targetKey := strings.TrimSpace(pos[0])
-		next := make([]kongd.CustomIrohRelay, 0, len(relays))
+		next := make([]kongrpc.CustomIrohRelay, 0, len(relays))
 		for _, r := range relays {
 			if r.ID == targetKey || strings.EqualFold(r.Name, targetKey) || r.URL == targetKey ||
-				kongd.FormatIrohRelayHost(r.URL) == kongd.FormatIrohRelayHost(targetKey) {
+				kongrpc.FormatIrohRelayHost(r.URL) == kongrpc.FormatIrohRelayHost(targetKey) {
 				continue
 			}
 			next = append(next, r)
@@ -787,7 +788,7 @@ func applyP2PRelayAction(action string, pos []string, nameFlag, tokenFlag string
 		found := false
 		for i := range relays {
 			if relays[i].ID == targetKey || strings.EqualFold(relays[i].Name, targetKey) || relays[i].URL == targetKey ||
-				kongd.FormatIrohRelayHost(relays[i].URL) == kongd.FormatIrohRelayHost(targetKey) {
+				kongrpc.FormatIrohRelayHost(relays[i].URL) == kongrpc.FormatIrohRelayHost(targetKey) {
 				relays[i].Enabled = want
 				found = true
 			}

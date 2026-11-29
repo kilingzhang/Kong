@@ -6,29 +6,53 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/kilingzhang/claude-sdk-go/protocol"
 	"kong/internal/agentsvc"
 	"slices"
 	"strings"
 	"time"
 )
 
-func (s *Session) finalizeResultFrame(line []byte, releasingHeld bool) {
-	var res claudeResultFrame
-	if json.Unmarshal(line, &res) != nil {
+func (s *Session) finalizeResultFrame(res *protocol.ResultFrame, releasingHeld bool) {
+	if res == nil {
 		return
 	}
-
-	curLedger, reportedWindows := ParseModelLedger(res.ModelUsage)
+	curLedger, reportedWindows := protocol.ParseModelLedger(res.ModelUsage)
 	tr := strings.ToLower(strings.TrimSpace(res.TerminalReason))
 
-	if res.NumTurns != nil && *res.NumTurns == 0 {
+	if res.HasEchoedUUID() {
 		s.mu.Lock()
-		activePrompt := s.turn.activePromptUUID
-		hasActive := s.turn.activeTurnID != ""
+		mismatch := s.turn.activeTurnID != "" && s.turn.activePromptUUID != "" &&
+			!s.claudeResultMatchesActiveTurnLocked(res)
 		s.mu.Unlock()
-		if hasActive && activePrompt != "" && res.UserMessageUUID != "" && res.UserMessageUUID != activePrompt {
+		if mismatch {
 			return
 		}
+	}
+
+	if res.Origin != nil && strings.TrimSpace(res.Origin.Kind) != "" {
+		s.mu.Lock()
+		preStartOrigin := s.turn.activeTurnID != "" &&
+			s.turn.activePromptUUID != "" &&
+			s.turn.promptEchoMode == "acknowledged" &&
+			!s.turn.promptStartedSeen &&
+			!s.claudeResultMatchesActiveTurnLocked(res)
+		if preStartOrigin {
+			if len(reportedWindows) > 0 {
+				if s.usage.contextWindows == nil {
+					s.usage.contextWindows = make(map[string]int64, len(reportedWindows))
+				}
+				for m, cw := range reportedWindows {
+					s.usage.contextWindows[m] = cw
+				}
+			}
+			if curLedger != nil {
+				s.usage.modelLedger = curLedger
+			}
+			s.mu.Unlock()
+			return
+		}
+		s.mu.Unlock()
 	}
 
 	s.mu.Lock()
@@ -43,64 +67,99 @@ func (s *Session) finalizeResultFrame(line []byte, releasingHeld bool) {
 			s.usage.contextWindows[m] = cw
 		}
 	}
-	ledgerDelta := ComputeLedgerDelta(s.usage.modelLedger, curLedger)
+	ledgerDelta := protocol.ComputeLedgerDelta(s.usage.modelLedger, curLedger)
 	if ledgerDelta != nil || curLedger != nil {
 		s.usage.modelLedger = curLedger
 	}
 
 	if !s.turn.userInterrupted && s.turn.wasSteered && (tr == "aborted_streaming" || tr == "aborted_tools") {
-		s.finishSteeredAbortedSegmentLocked(&res, ledgerDelta)
+		s.finishSteeredAbortedSegmentLocked(res, ledgerDelta)
 		return
 	}
 
-	hasEchoedUUID := strings.TrimSpace(res.UserMessageUUID) != "" || len(res.UserMessageUUIDs) > 0
 	isCleanSuccess := !res.IsError && (res.Subtype == "" || res.Subtype == "success") && (tr == "" || tr == "completed")
-	if !releasingHeld && isCleanSuccess && len(s.turn.pendingSteers) > 0 && hasEchoedUUID && len(s.turn.heldResult) == 0 {
-		s.turn.heldResult = append([]byte(nil), line...)
+	if !releasingHeld && isCleanSuccess && len(s.turn.pendingSteers) > 0 && res.HasEchoedUUID() && s.turn.heldResult == nil {
+		cp := *res
+		s.turn.heldResult = &cp
 		s.mu.Unlock()
 		return
 	}
 
+	if s.turn.activeTurnID == "" {
+		hasPayload := res.IsError || len(res.Errors) > 0 || strings.TrimSpace(res.Result) != "" || (res.Subtype != "" && res.Subtype != "success")
+		if !hasPayload {
+			wasWakeup := s.clearPendingWakeupLocked()
+			nativeID := s.nativeThreadID
+			bgCount := s.runningBackgroundTaskCountLocked()
+			s.mu.Unlock()
+			if wasWakeup {
+				s.emitEvent(agentsvc.SessionEvent{
+					Type:                    "background_tasks_changed",
+					SessionID:               s.sessionID,
+					ThreadID:                nativeID,
+					BackgroundTaskCount:     bgCount,
+					BackgroundWakeupPending: false,
+				})
+				s.armIdleTimer()
+			}
+			return
+		}
+		s.mu.Unlock()
+		s.ensureAutonomousTurn()
+		s.mu.Lock()
+	}
+
+	deferredThinking := s.stream.deferredThinkingText
+	s.stream.deferredThinkingText = ""
 	snap := s.snapshotAndResetTurnResultStateLocked(reportedWindows)
-	if snap.proc != nil && snap.proc.pipes.PID > 0 {
-		sharedDescendantTracker.MarkSettled(snap.proc.pipes.PID)
+	if snap.proc != nil && snap.proc.PID() > 0 {
+		sharedDescendantTracker.MarkSettled(snap.proc.PID())
 	}
 	drainDetachedTaskTails(snap.tails)
 	s.emitOpenCompactionResult(&snap, res.IsError)
 
-	status, errMsg, resetAt := resolveClaudeResultTurnStatus(&res, tr, snap.rejectedBuckets)
+	status, errMsg, resetAt := resolveClaudeResultTurnStatus(res, tr, snap.rejectedBuckets)
+	if strings.TrimSpace(deferredThinking) != "" {
+		s.streamTextChunk(snap.nativeID, snap.turnID, "thought", "reasoning_text_delta", deferredThinking)
+	}
 	if status == "completed" {
 		s.flushOpenStreamItem(snap.nativeID, snap.turnID)
 	} else {
 		s.flushOpenStreamItemWithStatus(snap.nativeID, snap.turnID, "interrupted")
 	}
 
-	s.maybeEmitFallbackResultAssistant(&res, &snap, status)
+	s.maybeEmitFallbackResultAssistant(res, &snap, status)
 	if strings.EqualFold(strings.TrimSpace(res.LocalCommand), "rename") && s.driver.onSessionTitleChanged != nil {
-		if title := extractClaudeRenameResultTitle(res.Result); title != "" {
+		if title := res.ExtractRenameTitle(); title != "" {
 			s.driver.onSessionTitleChanged(s.sessionID, title)
 		}
 	}
 
-	s.finalizeClaudeResultUsage(&res, &snap, ledgerDelta)
+	s.finalizeClaudeResultUsage(res, &snap, ledgerDelta)
 	s.finishClaudeResultTurnAndSteers(&snap, status, errMsg, resetAt)
 }
 
-func extractClaudeRenameResultTitle(result string) string {
-	trimmed := strings.TrimSpace(result)
-	if trimmed == "" {
-		return ""
+func (s *Session) claudeResultMatchesActiveTurnLocked(res *protocol.ResultFrame) bool {
+	matches := func(raw string) bool {
+		u := strings.TrimSpace(raw)
+		if u == "" {
+			return false
+		}
+		if u == s.turn.activePromptUUID {
+			return true
+		}
+		_, ok := s.turn.turnPromptUUIDs[u]
+		return ok
 	}
-	for _, prefix := range []string{"Session renamed to:", "Renamed session to:", "Session renamed to "} {
-		if idx := strings.Index(trimmed, prefix); idx >= 0 {
-			cand := strings.TrimSpace(trimmed[idx+len(prefix):])
-			cand = strings.Trim(cand, `"'`+"`")
-			if cand != "" {
-				return cand
-			}
+	if matches(res.UserMessageUUID) {
+		return true
+	}
+	for _, u := range res.UserMessageUUIDs {
+		if matches(u) {
+			return true
 		}
 	}
-	return ""
+	return false
 }
 
 func (s *Session) streamTextChunk(nativeID, turnID, itemKind, deltaType, delta string) {
@@ -210,43 +269,44 @@ func (s *Session) acknowledgeSteerUUIDs(uuids ...string) {
 	s.turn.pendingSteers = kept
 }
 
-func (s *Session) handleRateLimitEvent(line []byte) {
-	if s.driver.onRateLimitEventInst != nil {
-		s.driver.onRateLimitEventInst(s.providerInstanceID, append(json.RawMessage(nil), line...))
-	} else if s.driver.onRateLimitEvent != nil {
-		s.driver.onRateLimitEvent(append(json.RawMessage(nil), line...))
+func (s *Session) handleRateLimitEvent(ev protocol.RateLimitEvent) {
+	if len(ev.MetaData.Raw) > 0 {
+		if s.driver.onRateLimitEventInst != nil {
+			s.driver.onRateLimitEventInst(s.providerInstanceID, append(json.RawMessage(nil), ev.MetaData.Raw...))
+		} else if s.driver.onRateLimitEvent != nil {
+			s.driver.onRateLimitEvent(append(json.RawMessage(nil), ev.MetaData.Raw...))
+		}
 	}
-	var ev struct {
-		RateLimitInfo *struct {
-			Status         string   `json:"status"`
-			RateLimitType  string   `json:"rateLimitType"`
-			ResetsAt       *float64 `json:"resetsAt"`
-			OverageStatus  string   `json:"overageStatus"`
-			IsUsingOverage bool     `json:"isUsingOverage"`
-			OverageInUse   bool     `json:"overageInUse"`
-		} `json:"rate_limit_info"`
+	s.handleRateLimitInfo(ev.RateLimitInfo)
+}
+
+func (s *Session) handleAssistantRateLimitJSON(rawInfo json.RawMessage) {
+	wrapped, _ := json.Marshal(map[string]json.RawMessage{"rate_limit_info": rawInfo})
+	if len(wrapped) > 0 {
+		if s.driver.onRateLimitEventInst != nil {
+			s.driver.onRateLimitEventInst(s.providerInstanceID, append(json.RawMessage(nil), wrapped...))
+		} else if s.driver.onRateLimitEvent != nil {
+			s.driver.onRateLimitEvent(append(json.RawMessage(nil), wrapped...))
+		}
 	}
-	if json.Unmarshal(line, &ev) != nil || ev.RateLimitInfo == nil {
+	var info protocol.RateLimitInfo
+	if json.Unmarshal(rawInfo, &info) == nil {
+		s.handleRateLimitInfo(&info)
+	}
+}
+
+func (s *Session) handleRateLimitInfo(info *protocol.RateLimitInfo) {
+	if info == nil {
 		return
 	}
-	info := ev.RateLimitInfo
-	limitType := strings.TrimSpace(info.RateLimitType)
-	if limitType == "" {
-		limitType = "unknown"
-	}
-	overageAllowed := info.OverageStatus == "allowed" || info.OverageStatus == "allowed_warning" ||
-		info.IsUsingOverage || info.OverageInUse
-	if info.Status != "rejected" || overageAllowed {
-		// Clear rejected bucket when allowed/warning/overage resumes (matching T3 Code:11066-11079).
+	limitType := info.EffectiveLimitType()
+	if info.Status != "rejected" || info.IsOverageAllowed() {
 		s.mu.Lock()
 		delete(s.turn.rejectedRateLimits, limitType)
 		s.mu.Unlock()
 		return
 	}
-	var resetsAtUnix int64
-	if info.ResetsAt != nil && *info.ResetsAt > 0 {
-		resetsAtUnix = int64(*info.ResetsAt)
-	}
+	resetsAtUnix := info.ResetsAtUnix()
 	key := fmt.Sprintf("%s:%d", limitType, resetsAtUnix)
 
 	s.mu.Lock()
@@ -272,64 +332,13 @@ func (s *Session) handleRateLimitEvent(line []byte) {
 	} else if s.driver.resolveScopedLim != nil {
 		scopedName = s.driver.resolveScopedLim()
 	}
-	notice := describeClaudeUsageLimitNotice(limitType, resetsAtUnix, scopedName, time.Now())
 	s.emitEvent(agentsvc.SessionEvent{
 		Type:      "warning",
 		SessionID: s.sessionID,
 		ThreadID:  nativeID,
 		TurnID:    turnID,
-		Text:      notice,
+		Text:      protocol.FormatUsageLimitNotice(limitType, resetsAtUnix, scopedName, time.Now()),
 	})
-}
-
-func describeClaudeUsageLimitNotice(limitType string, resetsAtUnix int64, scopedName string, now time.Time) string {
-	label := "Claude usage limit"
-	switch limitType {
-	case "five_hour":
-		label = "Claude 5-hour session limit"
-	case "seven_day":
-		label = "Claude weekly limit"
-	case "seven_day_overage_included":
-		if strings.TrimSpace(scopedName) != "" {
-			label = fmt.Sprintf("Claude weekly %s limit", strings.TrimSpace(scopedName))
-		} else {
-			label = "Claude weekly model limit"
-		}
-	}
-	if resetsAtUnix > 0 {
-		rem := time.Unix(resetsAtUnix, 0).Sub(now)
-		if rem > time.Minute {
-			hours := int(rem.Hours())
-			mins := int(rem.Minutes()) % 60
-			if hours >= 24 {
-				days := hours / 24
-				remHours := hours % 24
-				return fmt.Sprintf("%s reached · resets in %dd %dh. Waiting for window to reopen (or press Stop).", label, days, remHours)
-			}
-			if hours > 0 {
-				return fmt.Sprintf("%s reached · resets in %dh %dm. Waiting for window to reopen (or press Stop).", label, hours, mins)
-			}
-			return fmt.Sprintf("%s reached · resets in %dm. Waiting for window to reopen (or press Stop).", label, mins)
-		}
-	}
-	return fmt.Sprintf("%s reached. Waiting for window to reopen (or press Stop).", label)
-}
-
-func isClaudeToolResultBlockType(blockType string) bool {
-	switch strings.TrimSpace(blockType) {
-	case "tool_result",
-		"mcp_tool_result",
-		"web_search_tool_result",
-		"web_fetch_tool_result",
-		"code_execution_tool_result",
-		"bash_code_execution_tool_result",
-		"text_editor_code_execution_tool_result",
-		"advisor_tool_result",
-		"tool_search_tool_result":
-		return true
-	default:
-		return false
-	}
 }
 
 type claudeResultUsageCommit struct {
@@ -347,7 +356,7 @@ type claudeResultUsageCommit struct {
 	totalIn        int64
 	totalOut       int64
 	turnTotal      int64
-	iterations     []claudeUsageIteration
+	iterations     []protocol.UsageIteration
 	rawIn          int64
 	rawOut         int64
 	rawCacheRead   int64
@@ -405,13 +414,11 @@ func (s *Session) commitAndEmitResultTokenUsage(p claudeResultUsageCommit) {
 		return
 	}
 
-	// Compaction / reset results with no following step keep bare occupancy (`LastTurnTotalTokens`)
-	// without fabricating cache/input/output breakdowns; otherwise take the latest single step.
 	var lastIn, lastCached, lastOut, lastReason, lastTotal int64
 	if hasCompactionTokens {
 		lastTotal = compactionTokens
-	} else if hasClaudeMessageIteration(p.iterations) {
-		lastIn, lastCached, lastOut = extractClaudeContextTokens(p.iterations, p.rawIn, p.cacheCreateTok, p.rawCacheRead, p.rawOut)
+	} else if protocol.HasMessageIteration(p.iterations) {
+		lastIn, lastCached, lastOut = protocol.ExtractContextTokens(p.iterations, p.rawIn, p.cacheCreateTok, p.rawCacheRead, p.rawOut)
 		lastReason = min(lastOut, p.reasoningTok)
 		lastTotal = lastIn + lastOut
 	} else if stepSnap != nil && stepSnap.LastInputTokens > 0 {

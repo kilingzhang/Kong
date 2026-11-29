@@ -343,6 +343,7 @@ func (a *app) bindInWindowSettingsSwipeDismiss(c *ui.Context, backdrop, panel ui
 		a.compactNavB.settingsBackOffset = ui.Point{}
 		s.inWindowOpen = false
 		a.cancelShortcutRecording()
+		a.markVisibleActiveSessionRead()
 		backdrop.Background(ui.RGBA(0, 0, 0, 0)).Transition(ui.ElementTransition{Duration: -1})
 		panel.Opacity(0).Transition(ui.ElementTransition{Duration: -1})
 		a.touchHapticLight(c)
@@ -474,6 +475,7 @@ func (a *app) renderInWindowSettingsHeader(c *ui.Context, col ui.Element, opts i
 			settingsHeaderActionButton(c, "settings-done", p, tx.SettingsDone()).OnClick(func() {
 				s.inWindowOpen = false
 				a.cancelShortcutRecording()
+				a.markVisibleActiveSessionRead()
 			})
 		}
 	})
@@ -531,6 +533,7 @@ func (a *app) renderInWindowSettings(c *ui.Context, p uiPalette) {
 	})
 	if dialog.Dismissed() {
 		a.cancelShortcutRecording()
+		a.markVisibleActiveSessionRead()
 	}
 	a.renderSettingsOverlays(c, p)
 }

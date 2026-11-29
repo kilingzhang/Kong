@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"kong/internal/termsvc"
 )
 
@@ -33,18 +34,18 @@ type meshBundleArchive struct {
 }
 
 type meshHostPushResult struct {
-	HostLabel            string               `json:"host_label"`
-	HostID               string               `json:"host_id,omitempty"`
-	Endpoint             string               `json:"endpoint,omitempty"`
-	Status               string               `json:"status"` // "updated" | "up_to_date" | "skipped" | "error"
-	BytesUploaded        int64                `json:"bytes_uploaded,omitempty"`
-	DurationMs           int64                `json:"duration_ms,omitempty"`
-	Install              *updateInstallResult `json:"install,omitempty"`
-	RemoteSourceSHA256   string               `json:"remote_source_sha256,omitempty"`
-	RemoteServerDomain   string               `json:"remote_server_domain,omitempty"`
-	RemoteActiveTurns    int                  `json:"remote_active_turns,omitempty"`
-	Error                string               `json:"error,omitempty"`
-	Note                 string               `json:"note,omitempty"`
+	HostLabel          string               `json:"host_label"`
+	HostID             string               `json:"host_id,omitempty"`
+	Endpoint           string               `json:"endpoint,omitempty"`
+	Status             string               `json:"status"` // "updated" | "up_to_date" | "skipped" | "error"
+	BytesUploaded      int64                `json:"bytes_uploaded,omitempty"`
+	DurationMs         int64                `json:"duration_ms,omitempty"`
+	Install            *updateInstallResult `json:"install,omitempty"`
+	RemoteSourceSHA256 string               `json:"remote_source_sha256,omitempty"`
+	RemoteServerDomain string               `json:"remote_server_domain,omitempty"`
+	RemoteActiveTurns  int                  `json:"remote_active_turns,omitempty"`
+	Error              string               `json:"error,omitempty"`
+	Note               string               `json:"note,omitempty"`
 }
 
 type meshPushReport struct {
@@ -90,7 +91,7 @@ func updatePushCommand(target cliTarget, args []string) int {
 		return 2
 	}
 
-	resolvedLocal, err := kongd.ResolveConfig(kongd.Config{StateDir: strings.TrimSpace(*stateDir)})
+	resolvedLocal, err := kongrpc.ResolveConfig(kongrpc.Config{StateDir: strings.TrimSpace(*stateDir)})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "update push: resolve local config: %v\n", err)
 		return 1
@@ -358,8 +359,8 @@ func pushBundleToMeshHost(opts meshPushTargetOptions) meshHostPushResult {
 		return finish(res)
 	}
 	var (
-		client *kongd.Client
-		chosen kongd.ClientOptions
+		client *kongrpc.Client
+		chosen kongrpc.ClientOptions
 	)
 	for attempt := 0; attempt < 2; attempt++ {
 		dialCtx, cancelDial := context.WithTimeout(context.Background(), 20*time.Second)
@@ -414,7 +415,7 @@ func pushBundleToMeshHost(opts meshPushTargetOptions) meshHostPushResult {
 	// Idempotent pre-check: inspect remote Info.plist KongSourceSHA256 before uploading ~70 MiB.
 	if !opts.Force && opts.Archive.SourceSHA256 != "" {
 		readCtx, cancelRead := context.WithTimeout(context.Background(), 8*time.Second)
-		plistOut, rErr := client.FSRead(readCtx, kongd.FSReadInput{
+		plistOut, rErr := client.FSRead(readCtx, kongrpc.FSReadInput{
 			Path:  filepath.Join(targetApp, "Contents", "Info.plist"),
 			Limit: 128 << 10,
 		})
@@ -473,8 +474,8 @@ func pushBundleToMeshHost(opts meshPushTargetOptions) meshHostPushResult {
 
 	// Read structured result or error log from remote host.
 	readCtx, cancelRead := context.WithTimeout(context.Background(), 10*time.Second)
-	resFile, resErr := client.FSRead(readCtx, kongd.FSReadInput{Path: resultPath, Limit: 64 << 10})
-	errFile, _ := client.FSRead(readCtx, kongd.FSReadInput{Path: errPath, Limit: 64 << 10})
+	resFile, resErr := client.FSRead(readCtx, kongrpc.FSReadInput{Path: resultPath, Limit: 64 << 10})
+	errFile, _ := client.FSRead(readCtx, kongrpc.FSReadInput{Path: errPath, Limit: 64 << 10})
 	cancelRead()
 
 	// Best-effort remove tiny result/err files asynchronously.
@@ -506,7 +507,7 @@ func pushBundleToMeshHost(opts meshPushTargetOptions) meshHostPushResult {
 	return finish(res)
 }
 
-func looksLikeMacOSHost(st kongd.ServerStatus) bool {
+func looksLikeMacOSHost(st kongrpc.ServerStatus) bool {
 	if strings.Contains(st.ResponsiblePath, ".app/") {
 		return true
 	}
@@ -597,7 +598,7 @@ fi
 	)
 }
 
-func runRemoteEphemeralCommand(client *kongd.Client, shellScript string, timeout time.Duration) (int, error) {
+func runRemoteEphemeralCommand(client *kongrpc.Client, shellScript string, timeout time.Duration) (int, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 

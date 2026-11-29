@@ -97,7 +97,7 @@ func BuiltInClaudeModels() []ModelOption {
 
 	var base []ModelOption
 	if overlay != nil && len(overlay.Models) > 0 {
-		base = cloneModelOptions(overlay.Models)
+		base = CloneModelOptions(overlay.Models)
 	} else {
 		base = bundledClaudeCatalogModels()
 	}
@@ -333,7 +333,7 @@ func bundledClaudeSonnetAndHaikuModels(effortsWithUltracode, effortsSonnet5, eff
 	}
 }
 
-func cloneModelOptions(in []ModelOption) []ModelOption {
+func CloneModelOptions(in []ModelOption) []ModelOption {
 	if len(in) == 0 {
 		return nil
 	}

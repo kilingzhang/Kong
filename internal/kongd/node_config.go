@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"kong/internal/kongrpc"
 	"kong/internal/translate"
 )
 
@@ -69,7 +70,7 @@ func (s *Server) SetTranslationAPIKey(key string) error {
 	return s.saveNodeSecretsLocked(sec)
 }
 
-func (s *Server) loadNodeConfigLocked() NodeConfig {
+func (s *Server) loadNodeConfigLocked() kongrpc.NodeConfig {
 	if s.docs.nodeConfigLoaded {
 		return s.nodeConfig
 	}
@@ -78,12 +79,12 @@ func (s *Server) loadNodeConfigLocked() NodeConfig {
 	if s.settings.Hostname != "" {
 		defNet = s.settings
 	}
-	cfg := DefaultNodeConfig(defNet)
+	cfg := kongrpc.DefaultNodeConfig(defNet)
 	if s.db != nil {
 		if _, ok, err := s.db.GetConfigJSON(nodeConfigKey, &cfg); err == nil && ok {
-			NormalizeNodeConfig(&cfg)
+			kongrpc.NormalizeNodeConfig(&cfg)
 		} else {
-			cfg = DefaultNodeConfig(defNet)
+			cfg = kongrpc.DefaultNodeConfig(defNet)
 		}
 		// One-time adoption: if this host previously recorded onboarding completion
 		// or favorite models in its own MeshProfile before they moved to machine-local
@@ -106,7 +107,7 @@ func (s *Server) loadNodeConfigLocked() NodeConfig {
 					}
 					if len(cfg.Integrations.FavoriteModels) == 0 && len(rawMesh.Interface.FavoriteModels) > 0 {
 						cfg.Integrations.FavoriteModels = append([]string(nil), rawMesh.Interface.FavoriteModels...)
-						NormalizeNodeConfig(&cfg)
+						kongrpc.NormalizeNodeConfig(&cfg)
 						if len(cfg.Integrations.FavoriteModels) > 0 {
 							adopted = true
 							adoptedFavs = true
@@ -121,10 +122,10 @@ func (s *Server) loadNodeConfigLocked() NodeConfig {
 						}
 						_ = s.saveNodeConfigLocked(cfg)
 						if adoptedFavs {
-							var rawMP MeshProfile
+							var rawMP kongrpc.MeshProfile
 							if _, mpOK, mpErr := s.db.GetConfigJSON(meshProfileConfigKey, &rawMP); mpErr == nil && mpOK {
 								rawMP.Interface.FavoriteModels = nil
-								NormalizeMeshProfile(&rawMP)
+								kongrpc.NormalizeMeshProfile(&rawMP)
 								rev := rawMP.Revision
 								if rev == 0 {
 									rev = 1
@@ -147,8 +148,8 @@ func (s *Server) loadNodeConfigLocked() NodeConfig {
 	return s.nodeConfig
 }
 
-func (s *Server) saveNodeConfigLocked(cfg NodeConfig) error {
-	NormalizeNodeConfig(&cfg)
+func (s *Server) saveNodeConfigLocked(cfg kongrpc.NodeConfig) error {
+	kongrpc.NormalizeNodeConfig(&cfg)
 	cfg.Network.AuthKey = ""
 	cfg.Translation.APIKey = ""
 	cfg.Translation.ClearAPIKey = false
@@ -170,7 +171,7 @@ func (s *Server) saveNodeConfigLocked(cfg NodeConfig) error {
 
 // RedactedNodeConfig returns this node's NodeConfig with HasAPIKey populated
 // and write-only secrets cleared.
-func (s *Server) RedactedNodeConfig() NodeConfig {
+func (s *Server) RedactedNodeConfig() kongrpc.NodeConfig {
 	s.docs.configMu.Lock()
 	defer s.docs.configMu.Unlock()
 	cfg := s.loadNodeConfigLocked()
@@ -182,7 +183,7 @@ func (s *Server) RedactedNodeConfig() NodeConfig {
 	return cfg
 }
 
-func (s *Server) currentNetworkSettingsSnapshot() ServerSettings {
+func (s *Server) currentNetworkSettingsSnapshot() kongrpc.ServerSettings {
 	s.mu.Lock()
 	st := s.settings
 	s.mu.Unlock()
@@ -192,7 +193,7 @@ func (s *Server) currentNetworkSettingsSnapshot() ServerSettings {
 	return st
 }
 
-func nodeConfigContentEqual(a, b NodeConfig) bool {
+func nodeConfigContentEqual(a, b kongrpc.NodeConfig) bool {
 	a.Revision, b.Revision = 0, 0
 	a.UpdatedAtUnixMs, b.UpdatedAtUnixMs = 0, 0
 	a.Network.AuthKey, b.Network.AuthKey = "", ""
@@ -203,12 +204,12 @@ func nodeConfigContentEqual(a, b NodeConfig) bool {
 	return errA == nil && errB == nil && bytes.Equal(ab, bb)
 }
 
-func (s *Server) updateNodeConfig(ctx context.Context, incoming NodeConfig) (NodeConfig, *APIError) {
+func (s *Server) updateNodeConfig(ctx context.Context, incoming kongrpc.NodeConfig) (kongrpc.NodeConfig, *kongrpc.APIError) {
 	// Validate translation base URL when provided.
 	if rawURL := strings.TrimSpace(incoming.Translation.BaseURL); rawURL != "" {
 		normURL, err := translate.ValidateBaseURL(rawURL)
 		if err != nil {
-			return NodeConfig{}, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+			return kongrpc.NodeConfig{}, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
 		}
 		incoming.Translation.BaseURL = normURL
 	}
@@ -224,9 +225,9 @@ func (s *Server) updateNodeConfig(ctx context.Context, incoming NodeConfig) (Nod
 		}
 		incoming.Network.AuthKey = ""
 		if err := validateServerSettings(incoming.Network); err != nil {
-			return NodeConfig{}, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+			return kongrpc.NodeConfig{}, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
 		}
-		if relays, csv, err := NormalizeCustomIrohRelays(incoming.Network.IrohRelays, incoming.Network.IrohRelayURL); err == nil {
+		if relays, csv, err := kongrpc.NormalizeCustomIrohRelays(incoming.Network.IrohRelays, incoming.Network.IrohRelayURL); err == nil {
 			incoming.Network.IrohRelays = relays
 			incoming.Network.IrohRelayURL = csv
 		}
@@ -236,7 +237,7 @@ func (s *Server) updateNodeConfig(ctx context.Context, incoming NodeConfig) (Nod
 	clearAPIKey := incoming.Translation.ClearAPIKey
 	incoming.Translation.APIKey = ""
 	incoming.Translation.ClearAPIKey = false
-	NormalizeNodeConfig(&incoming)
+	kongrpc.NormalizeNodeConfig(&incoming)
 
 	s.docs.configMu.Lock()
 	cur := s.loadNodeConfigLocked()
@@ -251,7 +252,7 @@ func (s *Server) updateNodeConfig(ctx context.Context, incoming NodeConfig) (Nod
 			sec.TranslationAPIKey = ""
 			if err := s.saveNodeSecretsLocked(sec); err != nil {
 				s.docs.configMu.Unlock()
-				return NodeConfig{}, NewAPIError(ErrCodeInternal, 500, err.Error())
+				return kongrpc.NodeConfig{}, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, err.Error())
 			}
 			secretChanged = true
 		}
@@ -261,7 +262,7 @@ func (s *Server) updateNodeConfig(ctx context.Context, incoming NodeConfig) (Nod
 			sec.TranslationAPIKey = newAPIKey
 			if err := s.saveNodeSecretsLocked(sec); err != nil {
 				s.docs.configMu.Unlock()
-				return NodeConfig{}, NewAPIError(ErrCodeInternal, 500, err.Error())
+				return kongrpc.NodeConfig{}, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, err.Error())
 			}
 			secretChanged = true
 		}
@@ -275,7 +276,7 @@ func (s *Server) updateNodeConfig(ctx context.Context, incoming NodeConfig) (Nod
 	incoming.UpdatedAtUnixMs = time.Now().UnixMilli()
 	if err := s.saveNodeConfigLocked(incoming); err != nil {
 		s.docs.configMu.Unlock()
-		return NodeConfig{}, NewAPIError(ErrCodeInternal, 500, err.Error())
+		return kongrpc.NodeConfig{}, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, err.Error())
 	}
 	s.docs.configMu.Unlock()
 
@@ -315,7 +316,7 @@ func (s *Server) updateNodeConfig(ctx context.Context, incoming NodeConfig) (Nod
 
 // saveNetworkSettings persists host network settings exclusively into
 // node_config (returning the saved NodeConfig so callers avoid duplicate writes).
-func (s *Server) saveNetworkSettings(v ServerSettings) (NodeConfig, bool, error) {
+func (s *Server) saveNetworkSettings(v kongrpc.ServerSettings) (kongrpc.NodeConfig, bool, error) {
 	s.docs.configMu.Lock()
 	defer s.docs.configMu.Unlock()
 	cur := s.loadNodeConfigLocked()
@@ -327,7 +328,7 @@ func (s *Server) saveNetworkSettings(v ServerSettings) (NodeConfig, bool, error)
 	cur.Revision++
 	cur.UpdatedAtUnixMs = time.Now().UnixMilli()
 	if err := s.saveNodeConfigLocked(cur); err != nil {
-		return NodeConfig{}, false, err
+		return kongrpc.NodeConfig{}, false, err
 	}
 	return cur, true, nil
 }

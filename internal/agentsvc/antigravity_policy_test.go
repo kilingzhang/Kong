@@ -170,8 +170,8 @@ func TestAntigravityUpdateStepsChecklistAndSwarmSubagent(t *testing.T) {
 		toolIdxByID: make(map[string]int),
 	}
 
-	// #41923: update_steps becomes turn_plan_updated without creating any tool item.
-	updateStart := json.RawMessage(`{"sessionUpdate":"tool_call","toolCallId":"call-plan-1","title":"Run update_steps","kind":"other","rawInput":{"steps":[{"title":"Audit code","status":"done"},{"title":"Run tests","status":"in_progress"}]}}`)
+	// #41923: update_steps becomes turn_plan_updated without creating any tool item, and skips cancelled/skipped steps.
+	updateStart := json.RawMessage(`{"sessionUpdate":"tool_call","toolCallId":"call-plan-1","title":"Run update_steps","kind":"other","rawInput":{"steps":[{"title":"Audit code","status":"done"},{"title":"Run tests","status":"in_progress"},{"title":"Drop skipped","status":"skipped"},{"title":"Drop cancelled","status":"cancelled"}]}}`)
 	updateFollow := json.RawMessage(`{"sessionUpdate":"tool_call_update","toolCallId":"call-plan-1","status":"completed"}`)
 	svc.handleAntigravityToolUpdate(ts, updateStart)
 	svc.handleAntigravityToolUpdate(ts, updateFollow)
@@ -179,19 +179,26 @@ func TestAntigravityUpdateStepsChecklistAndSwarmSubagent(t *testing.T) {
 	ts.mu.Lock()
 	itemsCopy := append([]TurnItem(nil), ts.items...)
 	ts.mu.Unlock()
-	if len(itemsCopy) != 1 || itemsCopy[0].Kind != "plan" || !strings.Contains(itemsCopy[0].Text, "- [x] Audit code") || !strings.Contains(itemsCopy[0].Text, "- [-] Run tests") {
-		t.Fatalf("expected only plan item from update_steps, got %+v", itemsCopy)
+	if len(itemsCopy) != 1 || itemsCopy[0].Kind != "plan" || itemsCopy[0].Status != "completed" ||
+		!strings.Contains(itemsCopy[0].Text, "- [x] Audit code") || !strings.Contains(itemsCopy[0].Text, "- [-] Run tests") ||
+		strings.Contains(itemsCopy[0].Text, "Drop skipped") || strings.Contains(itemsCopy[0].Text, "Drop cancelled") {
+		t.Fatalf("expected only settled checklist plan item from update_steps, got %+v", itemsCopy)
 	}
 	evMu.Lock()
 	hasPlanEvent := false
 	for _, ev := range events {
-		if ev.Type == "turn_plan_updated" && strings.Contains(ev.Text, "- [x] Audit code") {
+		if ev.Type == "turn_plan_updated" && ev.Status == "completed" && strings.Contains(ev.Text, "- [x] Audit code") {
 			hasPlanEvent = true
 		}
 	}
 	evMu.Unlock()
 	if !hasPlanEvent {
-		t.Fatalf("expected turn_plan_updated event, got %+v", events)
+		t.Fatalf("expected settled turn_plan_updated event, got %+v", events)
+	}
+	hydratedPlan := buildTranscriptToolTurnItem("tc-plan-hyd", "update_steps", json.RawMessage(`{"steps":[{"title":"Inspect","status":"done"},{"title":"Verify","status":"in_progress"},{"title":"Skip me","status":"skipped"}]}`))
+	if hydratedPlan.Kind != "plan" || hydratedPlan.Source != "checklist" || hydratedPlan.Status != "completed" ||
+		!strings.Contains(hydratedPlan.Text, "- [x] Inspect") || !strings.Contains(hydratedPlan.Text, "- [-] Verify") || strings.Contains(hydratedPlan.Text, "Skip me") {
+		t.Fatalf("unexpected hydrated update_steps plan item: %+v", hydratedPlan)
 	}
 
 	// #42649: swarm action=add creates subagent item + readable swarm board actions + killed/parked settlement.
@@ -358,7 +365,8 @@ func TestAntigravityThinkingLevelsTextAttachmentsAndDriverCaps(t *testing.T) {
 		Method: AntigravityAuthGeminiAPIKey,
 		APIKey: "test-key",
 	})
-	drv := NewAntigravityDriver(svc)
+	rawDrv, _ := svc.Driver(DriverAntigravity)
+	drv := rawDrv.(CapabilitiesProvider)
 	if drv.Capabilities().SupportsManualCompact {
 		t.Fatal("expected SupportsManualCompact=false before /compact is advertised")
 	}
@@ -411,7 +419,7 @@ func TestAntigravityThinkingLevelsTextAttachmentsAndDriverCaps(t *testing.T) {
 	if cancels != 0 {
 		t.Fatalf("expected non-destructive steer not to send session/cancel, got %d cancels", cancels)
 	}
-	if err := drv.CompactSession(context.Background(), mustFindSession(svc, sess.ID), proj); err != nil {
+	if err := rawDrv.(CompactableDriver).CompactSession(context.Background(), mustFindSession(svc, sess.ID), proj); err != nil {
 		t.Fatalf("CompactSession with advertised /compact failed: %v", err)
 	}
 }
@@ -426,7 +434,7 @@ func TestAntigravityRefreshModelsConcreteSetupError(t *testing.T) {
 	})
 	// Force binary resolution failure without connFactory -> must return concrete error & populate status.Error (#42475).
 	svc.agy.rt.connFactory = nil
-	if _, cfgErr := svc.ConfigureAntigravityBinary(ctx, CodexBinaryConfig{
+	if _, cfgErr := svc.ConfigureAntigravityBinary(ctx, ProviderBinaryConfig{
 		Mode:             BinaryModeCustom,
 		CustomBinaryPath: "/nonexistent/agy/binary-42475",
 	}); cfgErr != nil {

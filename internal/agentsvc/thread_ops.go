@@ -6,54 +6,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/dominicnunez/codex-sdk-go/appserver"
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 	"os"
 	"strings"
 	"time"
 )
 
-func (s *Service) ensureSessionLoadedProc(ctx context.Context, proc *appserver.Process, sess Session, proj Project) error {
-	threadID := sess.ActiveNativeThreadID()
-	if threadID == "" {
-		return errors.New("session has no underlying codex thread")
-	}
-	if s.isThreadLoaded(threadID) {
-		return nil
-	}
-	effRuntime := NormalizeRuntimeMode(sess.RuntimeMode)
-	sandbox, _, approval := protocolSandboxConfig(effRuntime)
-	var devInstr *string
-	if sess.IsCreation() {
-		instr := BuildCreationDeveloperInstructions(s.stateDir, proj.RootPath, os.Getenv("KONG_CREATION_HELPERS_DIR"))
-		devInstr = &instr
-	}
-	resumeParams := protocol.ThreadResumeParams{
-		ThreadID:              threadID,
-		Cwd:                   protocol.Ptr(proj.RootPath),
-		DeveloperInstructions: devInstr,
-		ApprovalPolicy:        &approval,
-		Sandbox:               &sandbox,
-	}
-	if s.ProtocolProfile().UsePaginatedHydration {
-		resumeParams.ExcludeTurns = protocol.Ptr(true)
-	}
-	if sess.UserSelection.Model != "" {
-		resumeParams.Model = protocol.Ptr(sess.UserSelection.Model)
-	}
-	if cfg := codexResumeEffortConfig(sess.UserSelection.Effort); len(cfg) > 0 {
-		resumeParams.Config = cfg
-	}
-	resp, err := proc.Client.Thread.Resume(ctx, resumeParams)
-	if err != nil {
-		return err
-	}
-	s.markThreadLoaded(resp.Thread.ID)
-	return nil
-}
-
-// ForkSession forks an existing session's Codex thread into a new session linked via Lineage.ForkedFromID.
-func forkPlaceholderTitle(base string) string {
+// ForkPlaceholderTitle formats a provisional title for a newly forked session.
+func ForkPlaceholderTitle(base string) string {
 	base = strings.TrimSpace(base)
 	switch {
 	case base == "":
@@ -65,6 +24,7 @@ func forkPlaceholderTitle(base string) string {
 	}
 }
 
+// ForkSession forks an existing session into a new session linked via Lineage.ForkedFromID.
 func (s *Service) ForkSession(ctx context.Context, opts ForkSessionOptions) (Session, IndexSnapshot, error) {
 	sess, proj, ok := s.store.FindSessionAny(strings.TrimSpace(opts.SessionID))
 	if !ok {
@@ -91,187 +51,32 @@ func (s *Service) ForkSession(ctx context.Context, opts ForkSessionOptions) (Ses
 			return s.forkACPSession(ctx, sess, proj, opts)
 		}
 	}
-	return s.forkCodexSession(ctx, sess, proj, opts)
-}
-
-// ForkCodexDriverSession forks a Codex session via the unified SessionForkDriver contract.
-func (s *Service) ForkCodexDriverSession(ctx context.Context, sess Session, proj Project, opts ForkSessionOptions) (Session, IndexSnapshot, error) {
-	return s.forkCodexSession(ctx, sess, proj, opts)
-}
-
-func (s *Service) forkCodexSession(ctx context.Context, sess Session, proj Project, opts ForkSessionOptions) (Session, IndexSnapshot, error) {
-
-	effModel := strings.TrimSpace(opts.Model)
-	if effModel == "" {
-		effModel = sess.UserSelection.Model
-	}
-	effEffort := strings.TrimSpace(opts.ReasoningEffort)
-	if effEffort == "" {
-		effEffort = sess.UserSelection.Effort
-	}
-	effRuntime := NormalizeRuntimeMode(firstNonEmptyString(opts.RuntimeMode, sess.RuntimeMode))
-	sandboxMode, _, approval := protocolSandboxConfig(effRuntime)
-
-	newThreadID := ""
-	upstreamTitle := ""
-	srcThreadID := sess.NativeThreadIDForEngine(EngineCodex)
-	if srcThreadID != "" {
-		proc, _, err := s.ensureProcess(ctx)
+	if sess.ActiveNativeThreadID() == "" {
+		effModel := strings.TrimSpace(opts.Model)
+		if effModel == "" {
+			effModel = sess.UserSelection.Model
+		}
+		effEffort := strings.TrimSpace(opts.ReasoningEffort)
+		if effEffort == "" {
+			effEffort = sess.UserSelection.Effort
+		}
+		effRuntime := NormalizeRuntimeMode(firstNonEmptyString(opts.RuntimeMode, sess.RuntimeMode))
+		title := strings.TrimSpace(opts.Title)
+		titleAuto := title == ""
+		if titleAuto {
+			title = ForkPlaceholderTitle(sess.Title)
+		}
+		forked, snap, err := s.store.CreateForkedSession(sess, "", title, effModel, effEffort, effRuntime, titleAuto)
 		if err != nil {
 			return Session{}, IndexSnapshot{}, err
 		}
-		rpcCtx, cancel := context.WithTimeout(ctx, turnRPCWaitTimeout)
-		defer cancel()
-
-		_ = s.ensureSessionLoadedProc(rpcCtx, proc, sess, proj)
-		params := protocol.ThreadForkParams{
-			ThreadID:       srcThreadID,
-			Cwd:            protocol.Ptr(proj.RootPath),
-			ApprovalPolicy: &approval,
-			Sandbox:        &sandboxMode,
-		}
-		if effModel != "" {
-			params.Model = protocol.Ptr(effModel)
-		}
-		// The new Kong session is allocated after the native fork returns.
-		// Its first turn attaches its own marker, never the source marker.
-		if shellEnv := s.sessionToolEnvironment(sess.ID); len(shellEnv) > 0 {
-			if cfg := buildCodexThreadConfigWithShellEnv("", "", "", shellEnv); len(cfg) > 0 {
-				params.Config = cfg
-			}
-		}
-		if lastTurn := strings.TrimSpace(opts.LastTurnID); lastTurn != "" {
-			params.LastTurnID = protocol.Ptr(lastTurn)
-		}
-		if opts.ExcludeTurns {
-			params.ExcludeTurns = protocol.Ptr(true)
-		}
-		if sess.IsCreation() {
-			instr := BuildCreationDeveloperInstructions(s.stateDir, proj.RootPath, os.Getenv("KONG_CREATION_HELPERS_DIR"))
-			params.DeveloperInstructions = &instr
-		}
-		resp, err := proc.Client.Thread.Fork(rpcCtx, params)
-		if err != nil {
-			return Session{}, IndexSnapshot{}, err
-		}
-		newThreadID = resp.Thread.ID
-		s.markThreadLoaded(newThreadID)
-		if effModel == "" && resp.Model != "" {
-			effModel = resp.Model
-		}
-		if effEffort == "" && resp.ReasoningEffort != nil {
-			effEffort = string(*resp.ReasoningEffort)
-		}
-		if resp.Thread.Name != nil {
-			upstreamTitle = strings.TrimSpace(*resp.Thread.Name)
-		}
+		s.notifyIndexChanged(snap)
+		return forked, s.withPendingCounts(snap), nil
 	}
-
-	title := strings.TrimSpace(opts.Title)
-	titleAuto := title == ""
-	if titleAuto {
-		base := strings.TrimSpace(upstreamTitle)
-		if base == "" {
-			base = strings.TrimSpace(sess.Title)
-		}
-		title = forkPlaceholderTitle(base)
-	}
-
-	forked, snap, err := s.store.CreateForkedSession(sess, newThreadID, title, effModel, effEffort, effRuntime, titleAuto)
-	if err != nil {
-		return Session{}, IndexSnapshot{}, err
-	}
-	// A placeholder fork title stays local until it is generated; naming the
-	// upstream thread here would mark it as a real title and block generation.
-	if newThreadID != "" && title != "" && title != upstreamTitle && !titleAuto {
-		if proc, _, ok := s.currentProc(); ok {
-			nameCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-			_, _ = proc.Client.Thread.SetName(nameCtx, protocol.ThreadSetNameParams{
-				ThreadID: newThreadID,
-				Name:     title,
-			})
-			cancel()
-		}
-	}
-	s.notifyIndexChanged(snap)
-	return forked, s.withPendingCounts(snap), nil
+	return Session{}, IndexSnapshot{}, ErrUnsupportedCapability
 }
 
-func (s *Service) resolveBeforeTurnIDForRollback(ctx context.Context, proc *appserver.Process, threadID string, numTurns uint32) (string, int, error) {
-	if numTurns == 0 {
-		numTurns = 1
-	}
-	dirDesc := protocol.SortDirectionDesc
-	viewSummary := protocol.TurnItemsViewSummary
-	limit := uint32(50)
-	if needed := numTurns + 5; needed > limit {
-		limit = needed
-	}
-
-	var descTurns []protocol.Turn
-	var cursor *string
-	for page := 0; page < 20; page++ {
-		params := protocol.ThreadTurnsListParams{
-			ThreadID:      threadID,
-			Cursor:        cursor,
-			ItemsView:     &viewSummary,
-			Limit:         &limit,
-			SortDirection: &dirDesc,
-		}
-		resp, err := proc.Client.Thread.TurnsList(ctx, params)
-		if err != nil {
-			if page == 0 {
-				if isNoRolloutError(err) {
-					return "", 0, nil
-				}
-				// Ephemeral threads and legacy-persisted threads do not support thread/turns/list in v2;
-				// inspect metadata first before deciding whether thread/read(includeTurns: true) applies.
-				if metaResp, mErr := proc.Client.Thread.Read(ctx, protocol.ThreadReadParams{
-					ThreadID: threadID,
-				}); mErr == nil && (metaResp.Thread.Ephemeral || metaResp.Thread.HistoryMode == protocol.ThreadHistoryModeLegacy) {
-					fullResp, rErr := proc.Client.Thread.Read(ctx, protocol.ThreadReadParams{
-						ThreadID:     threadID,
-						IncludeTurns: protocol.Ptr(true),
-					})
-					if rErr != nil {
-						if isNoRolloutError(rErr) {
-							return "", 0, nil
-						}
-						return "", -1, rErr
-					}
-					n := len(fullResp.Thread.Turns)
-					if n == 0 {
-						return "", 0, nil
-					}
-					idx := n - int(numTurns)
-					if idx < 0 {
-						idx = 0
-					}
-					return strings.TrimSpace(fullResp.Thread.Turns[idx].ID), n, nil
-				}
-				return "", -1, err
-			}
-			break
-		}
-		descTurns = append(descTurns, resp.Data...)
-		if uint32(len(descTurns)) >= numTurns || resp.NextCursor == nil || strings.TrimSpace(*resp.NextCursor) == "" {
-			break
-		}
-		cursor = resp.NextCursor
-	}
-	if len(descTurns) == 0 {
-		return "", 0, nil
-	}
-	idx := int(numTurns) - 1
-	if idx >= len(descTurns) {
-		idx = len(descTurns) - 1
-	}
-	return strings.TrimSpace(descTurns[idx].ID), len(descTurns), nil
-}
-
-// RollbackSession rolls back a thread by numTurns turns using v2 thread/revert
-// (or legacy thread/rollback when explicitly connected to a < 0.115.0 server)
-// and returns the rehydrated session snapshot.
+// RollbackSession rolls back a thread by numTurns turns and returns the rehydrated session snapshot.
 func (s *Service) RollbackSession(ctx context.Context, sessionID string, numTurns uint32) (HydrateResult, error) {
 	if numTurns == 0 {
 		numTurns = 1
@@ -289,55 +94,24 @@ func (s *Service) RollbackSession(ctx context.Context, sessionID string, numTurn
 	if sess.EffectiveEngine() == EngineClaude {
 		return s.rollbackClaudeSession(ctx, sess, numTurns)
 	}
+	if sess.EffectiveEngine() == EngineFake {
+		return s.rollbackLocalHistorySession(ctx, sess, localHistoryNamespaceFake, numTurns)
+	}
 	if s.isGenericACPSession(sess) {
 		return s.rollbackACPSession(ctx, sess, numTurns)
 	}
-	threadID := sess.ActiveNativeThreadID()
-	if threadID == "" {
+	if sess.ActiveNativeThreadID() == "" {
 		return HydrateResult{}, errors.New("session has no thread history to roll back")
 	}
-	proc, _, err := s.ensureProcess(ctx)
-	if err != nil {
-		return HydrateResult{}, err
+	drv, ok := s.DriverForProfile(sess.UserSelection)
+	if !ok || drv == nil {
+		return HydrateResult{}, ErrUnsupportedCapability
 	}
-	rpcCtx, cancel := context.WithTimeout(ctx, turnRPCWaitTimeout)
-	defer cancel()
-	if err := s.ensureSessionLoadedProc(rpcCtx, proc, sess, proj); err != nil {
-		return HydrateResult{}, err
+	rb, ok := drv.(SessionRollbackDriver)
+	if !ok {
+		return HydrateResult{}, ErrUnsupportedCapability
 	}
-
-	profile := s.ProtocolProfile()
-	if !profile.UseThreadRevert {
-		resp, err := proc.Client.Thread.Rollback(rpcCtx, protocol.ThreadRollbackParams{
-			ThreadID: threadID,
-			NumTurns: numTurns,
-		})
-		if err != nil {
-			return HydrateResult{}, err
-		}
-		s.markThreadLoaded(resp.Thread.ID)
-		return s.finishSessionRewind(ctx, sess, resp.Thread)
-	}
-
-	beforeTurnID, totalTurns, lookupErr := s.resolveBeforeTurnIDForRollback(rpcCtx, proc, threadID, numTurns)
-	if lookupErr != nil {
-		return HydrateResult{}, lookupErr
-	}
-	if totalTurns == 0 {
-		return s.HydrateSession(ctx, sess.ID)
-	}
-	if beforeTurnID == "" {
-		return HydrateResult{}, errors.New("unable to resolve turn id for thread/revert")
-	}
-	revResp, err := proc.Client.Thread.Revert(rpcCtx, protocol.ThreadRevertParams{
-		ThreadID:     threadID,
-		BeforeTurnID: beforeTurnID,
-	})
-	if err != nil {
-		return HydrateResult{}, err
-	}
-	s.markThreadLoaded(revResp.Thread.ID)
-	return s.finishSessionRewind(ctx, sess, revResp.Thread)
+	return rb.RollbackSession(ctx, sess, proj, numTurns)
 }
 
 // RevertSession reverts thread history before beforeTurnID and returns the rehydrated snapshot.
@@ -359,68 +133,37 @@ func (s *Service) RevertSession(ctx context.Context, sessionID, beforeTurnID str
 	if sess.EffectiveEngine() == EngineClaude {
 		return s.revertClaudeSession(ctx, sess, cleanTurn)
 	}
+	if sess.EffectiveEngine() == EngineFake {
+		return s.revertLocalHistorySession(ctx, sess, localHistoryNamespaceFake, "Fake Agent", cleanTurn)
+	}
 	if s.isGenericACPSession(sess) {
 		return s.revertACPSession(ctx, sess, cleanTurn)
 	}
-	threadID := sess.ActiveNativeThreadID()
-	if threadID == "" {
+	if sess.ActiveNativeThreadID() == "" {
 		return HydrateResult{}, errors.New("session has no thread history to revert")
 	}
-	proc, _, err := s.ensureProcess(ctx)
-	if err != nil {
-		return HydrateResult{}, err
+	drv, ok := s.DriverForProfile(sess.UserSelection)
+	if !ok || drv == nil {
+		return HydrateResult{}, ErrUnsupportedCapability
 	}
-	rpcCtx, cancel := context.WithTimeout(ctx, turnRPCWaitTimeout)
-	defer cancel()
-	if err := s.ensureSessionLoadedProc(rpcCtx, proc, sess, proj); err != nil {
-		return HydrateResult{}, err
+	rb, ok := drv.(SessionRollbackDriver)
+	if !ok {
+		return HydrateResult{}, ErrUnsupportedCapability
 	}
-
-	profile := s.ProtocolProfile()
-	if !profile.UseThreadRevert {
-		numTurns := uint32(1)
-		if readResp, rErr := proc.Client.Thread.Read(rpcCtx, protocol.ThreadReadParams{
-			ThreadID:     threadID,
-			IncludeTurns: protocol.Ptr(true),
-		}); rErr == nil {
-			for i, trn := range readResp.Thread.Turns {
-				if trn.ID == cleanTurn {
-					numTurns = uint32(len(readResp.Thread.Turns) - i)
-					break
-				}
-			}
-		}
-		rbResp, rbErr := proc.Client.Thread.Rollback(rpcCtx, protocol.ThreadRollbackParams{
-			ThreadID: threadID,
-			NumTurns: numTurns,
-		})
-		if rbErr != nil {
-			return HydrateResult{}, rbErr
-		}
-		s.markThreadLoaded(rbResp.Thread.ID)
-		return s.finishSessionRewind(ctx, sess, rbResp.Thread)
-	}
-
-	resp, err := proc.Client.Thread.Revert(rpcCtx, protocol.ThreadRevertParams{
-		ThreadID:     threadID,
-		BeforeTurnID: cleanTurn,
-	})
-	if err != nil {
-		return HydrateResult{}, err
-	}
-	s.markThreadLoaded(resp.Thread.ID)
-	return s.finishSessionRewind(ctx, sess, resp.Thread)
+	return rb.RevertSession(ctx, sess, proj, cleanTurn)
 }
 
-func (s *Service) finishSessionRewind(ctx context.Context, sess Session, th protocol.Thread) (HydrateResult, error) {
-	s.firstMessages.invalidate(sess.ID)
+// FinishSessionRewind resets local runtime state after an upstream rewind and rehydrates the session.
+func (s *Service) FinishSessionRewind(ctx context.Context, sess Session, nextStatus string) (HydrateResult, error) {
 	s.cancelPendingRequestsForSession(sess.ID, "cancelled")
 	s.clearActiveTurn(sess.ID)
 	s.clearSessionRuntimeMeta(sess.ID)
 	s.clearSessionTurnDiff(sess.ID)
 	s.invalidatePromptSuggestion(sess.ID)
 
-	nextStatus := threadStatusToSessionStatus(th.Status.Value)
+	if nextStatus == "" {
+		nextStatus = "idle"
+	}
 	if _, snap, _, err := s.store.UpdateSessionAny(sess.ID, true, func(st *Session) bool {
 		st.Status = nextStatus
 		st.TurnStartedAt = nil
@@ -445,21 +188,16 @@ func (s *Service) UnarchiveSession(ctx context.Context, sessionID string) (Sessi
 			return Session{}, IndexSnapshot{}, err
 		}
 	}
-	sess, _, ok := s.store.FindSessionAny(sessionID)
-	if !ok {
+	if _, _, ok := s.store.FindSessionAny(sessionID); !ok {
 		return Session{}, IndexSnapshot{}, ErrSessionNotFound
 	}
 	restored, snap, err := s.store.UnarchiveSession(sessionID)
 	if err != nil {
 		return Session{}, IndexSnapshot{}, err
 	}
-	if tid := sess.ActiveNativeThreadID(); tid != "" && sess.EffectiveEngine() == EngineCodex {
-		if proc, _, ok := s.currentProc(); ok {
-			rpcCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-			if _, uErr := proc.Client.Thread.Unarchive(rpcCtx, protocol.ThreadUnarchiveParams{ThreadID: tid}); uErr == nil {
-				s.markThreadLoaded(tid)
-			}
-			cancel()
+	if drv, ok := s.DriverForProfile(restored.UserSelection); ok && drv != nil {
+		if obs, ok := drv.(SessionLifecycleObserver); ok {
+			obs.OnSessionUnarchived(ctx, restored)
 		}
 	}
 	s.notifyIndexChanged(snap)
@@ -507,7 +245,6 @@ func (s *Service) DeleteSession(ctx context.Context, sessionID string) (IndexSna
 	if s.resourceMarkers != nil {
 		s.resourceMarkers.ForgetSession(sessionID)
 	}
-	s.firstMessages.invalidate(sessionID)
 	engines := sess.DistinctProviderEngines()
 	if len(engines) == 0 {
 		engines = []string{sess.EffectiveEngine()}
@@ -525,19 +262,9 @@ func (s *Service) DeleteSession(ctx context.Context, sessionID string) (IndexSna
 				s.deleteLocalHistory(localHistoryNamespaceACP, sess.ID)
 			}
 		case eng == EngineCodex:
-			for _, pt := range sess.ProviderThreads {
-				if !strings.EqualFold(strings.TrimSpace(pt.Driver), DriverCodex) {
-					continue
-				}
-				tid := strings.TrimSpace(pt.NativeThreadID)
-				if tid == "" {
-					continue
-				}
-				s.unmarkThreadLoaded(tid)
-				if proc, _, ok := s.currentProc(); ok {
-					rpcCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-					_, _ = proc.Client.Thread.Delete(rpcCtx, protocol.ThreadDeleteParams{ThreadID: tid})
-					cancel()
+			if drv, ok := s.DriverForEngine(EngineCodex); ok && drv != nil {
+				if obs, ok := drv.(SessionLifecycleObserver); ok {
+					obs.OnSessionDeleted(ctx, sess)
 				}
 			}
 		}

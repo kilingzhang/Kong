@@ -11,7 +11,8 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 	"io"
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
+	"kong/internal/client/previewfs"
+	"kong/internal/kongrpc"
 	"kong/locales"
 	"os"
 	"path/filepath"
@@ -493,7 +494,7 @@ type fileLoadResult struct {
 	imgHash        [32]byte
 	hasImgHash     bool
 	tokens         int
-	git            gitFileInfo
+	git            previewfs.GitFileInfo
 	jsonl          *jsonlPreviewData
 	notebook       *notebookPreviewData
 	patch          *patchPreviewData
@@ -520,8 +521,8 @@ func (a *app) readNodeFileBytes(ctx context.Context, serverID, path string, maxB
 		if rem < int64(reqLimit) {
 			reqLimit = int(rem)
 		}
-		var out kongd.FSReadOutput
-		_, rErr := a.callServerNode(ctx, serverID, "fs.read", kongd.FSReadInput{
+		var out kongrpc.FSReadOutput
+		_, rErr := a.callServerNode(ctx, serverID, "fs.read", kongrpc.FSReadInput{
 			Path:   path,
 			Offset: offset,
 			Limit:  reqLimit,
@@ -606,8 +607,8 @@ func (a *app) streamNodeFileViaFSRead(ctx context.Context, serverID, path string
 		if rem < int64(reqLimit) {
 			reqLimit = int(rem)
 		}
-		var out kongd.FSReadOutput
-		_, err := a.callServerNode(ctx, serverID, "fs.read", kongd.FSReadInput{
+		var out kongrpc.FSReadOutput
+		_, err := a.callServerNode(ctx, serverID, "fs.read", kongrpc.FSReadInput{
 			Path:   path,
 			Offset: offset,
 			Limit:  reqLimit,
@@ -768,7 +769,7 @@ func (a *app) fetchNodeMediaToCache(ctx context.Context, serverID, remotePath st
 		cw := &cappedMediaWriter{dst: tmpFile, limit: maxBytes}
 		_, dlErr = gwCli.DownloadNodeFileStream(dlCtx, a.targetNodeID(serverID), remotePath, cw)
 	} else {
-		dlErr = kongd.ErrNotConnected
+		dlErr = kongrpc.ErrNotConnected
 	}
 	if dlErr != nil {
 		if dlCtx.Err() != nil {

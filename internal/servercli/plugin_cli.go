@@ -17,6 +17,7 @@ import (
 
 	"kong/internal/agentsvc"
 	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 )
 
 func dispatchPluginSubcommands(target cliTarget, args []string) int {
@@ -44,7 +45,7 @@ func dispatchPluginSubcommands(target cliTarget, args []string) int {
 		if err := fs.Parse(args[1:]); err != nil {
 			return 2
 		}
-		var in kongd.PluginDoctorInput
+		var in kongrpc.PluginDoctorInput
 		if fs.NArg() > 0 {
 			in.ID = fs.Arg(0)
 		}
@@ -58,7 +59,7 @@ func dispatchPluginSubcommands(target cliTarget, args []string) int {
 			fmt.Fprintln(os.Stderr, "Usage: Kong plugin logs [--bytes N] <plugin-id>")
 			return 2
 		}
-		return callControlWithTarget(*stateDir, *serverFlag, "plugin.logs", kongd.PluginLogsInput{ID: fs.Arg(0), MaxBytes: *maxBytes})
+		return callControlWithTarget(*stateDir, *serverFlag, "plugin.logs", kongrpc.PluginLogsInput{ID: fs.Arg(0), MaxBytes: *maxBytes})
 	case "install", "upgrade":
 		method := "plugin." + args[0]
 		fs := flag.NewFlagSet("plugin "+args[0], flag.ContinueOnError)
@@ -73,7 +74,7 @@ func dispatchPluginSubcommands(target cliTarget, args []string) int {
 			fmt.Fprintf(os.Stderr, "Usage: Kong plugin %s [--version VER] [--allow-local] [--allow-downgrade] <id-or-source>\n", args[0])
 			return 2
 		}
-		in := kongd.PluginInstallInput{
+		in := kongrpc.PluginInstallInput{
 			Source:         fs.Arg(0),
 			Version:        *version,
 			AllowLocal:     *allowLocal,
@@ -95,7 +96,7 @@ func dispatchPluginSubcommands(target cliTarget, args []string) int {
 			fmt.Fprintln(os.Stderr, "Usage: Kong plugin uninstall [--purge=true|false] <plugin-id>")
 			return 2
 		}
-		raw, _ := json.Marshal(kongd.PluginUninstallInput{ID: fs.Arg(0), Purge: *purge})
+		raw, _ := json.Marshal(kongrpc.PluginUninstallInput{ID: fs.Arg(0), Purge: *purge})
 		return callControlWithTargetLong(*stateDir, *serverFlag, "plugin.uninstall", raw, 30*time.Second)
 	case "configure":
 		fs := flag.NewFlagSet("plugin configure", flag.ContinueOnError)
@@ -117,13 +118,13 @@ func dispatchPluginSubcommands(target cliTarget, args []string) int {
 		if *openMode != "" {
 			settings["open_mode"] = *openMode
 		}
-		in := kongd.PluginConfigureInput{
+		in := kongrpc.PluginConfigureInput{
 			ID:           fs.Arg(0),
 			ProjectID:    *projectID,
 			ClearProject: *clearProj,
 		}
 		if *projectID != "" && !*clearProj {
-			ov := &kongd.ExtensionProjectOverride{Settings: settings}
+			ov := &kongrpc.ExtensionProjectOverride{Settings: settings}
 			if *enabledFlag != "" {
 				v := strings.EqualFold(*enabledFlag, "true") || *enabledFlag == "1"
 				ov.Enabled = &v
@@ -175,12 +176,12 @@ func callControlWithTargetLong(stateDir, serverSel, method string, payload json.
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	if opts.AutoStart {
-		if _, err := kongd.Start(ctx, opts.Config); err != nil {
+		if _, err := kongrpc.Start(ctx, opts.Config); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 1
 		}
 	}
-	c, err := kongd.ConnectControl(ctx, opts)
+	c, err := kongrpc.ConnectControl(ctx, opts)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
@@ -243,7 +244,7 @@ func runPluginDeliverEventCLI(target cliTarget, args []string) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	c, err := kongd.ConnectControl(ctx, opts)
+	c, err := kongrpc.ConnectControl(ctx, opts)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
@@ -251,7 +252,7 @@ func runPluginDeliverEventCLI(target cliTarget, args []string) int {
 	defer c.Close(ctx)
 
 	var out agentsvc.DeliverExtensionEventOutput
-	_, err = c.Call(ctx, "plugin.deliver_event", kongd.PluginDeliverEventRPCInput{
+	_, err = c.Call(ctx, "plugin.deliver_event", kongrpc.PluginDeliverEventRPCInput{
 		PluginID: *pluginID,
 		Event:    ev,
 	}, &out)
@@ -421,7 +422,7 @@ func runPluginNotifyArtifactCLI(target cliTarget, args []string) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	c, err := kongd.ConnectControl(ctx, opts)
+	c, err := kongrpc.ConnectControl(ctx, opts)
 	if err != nil {
 		return 0
 	}
@@ -444,7 +445,7 @@ func runPluginNotifyURLCLI(target cliTarget, args []string) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	c, err := kongd.ConnectControl(ctx, opts)
+	c, err := kongrpc.ConnectControl(ctx, opts)
 	if err != nil {
 		return 0
 	}

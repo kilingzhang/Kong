@@ -1,10 +1,11 @@
 package main
 
 import (
+	"kong/internal/client/agentchat"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"kong/locales"
 	"time"
 )
@@ -27,6 +28,7 @@ type paneScrollAnchorState struct {
 	disclosureAnchorFrames   int
 	lastRenderedScrollY      float32
 	scrollMoving             bool
+	streamRevealFrames       uint8
 }
 
 type paneCreatingSessionState struct {
@@ -130,7 +132,7 @@ type paneWorkspaceBranchState struct {
 	workspacePopoverView     string // "", "env", "open_in", "script_form", "branches", "git_menu", "git_action"
 	wsEnvQuery               string
 	wsBranchQuery            string
-	wsBranches               []kongd.FSGitBranchItem
+	wsBranches               []kongrpc.FSGitBranchItem
 	wsBranchesLoading        bool
 	wsBranchesErr            string
 	wsBranchesRoot           string
@@ -223,12 +225,16 @@ type paneMarkdownLayoutCache struct {
 	traceMdOptsDark       *markdown.Options
 	cardMdOptsLight       *markdown.Options
 	cardMdOptsDark        *markdown.Options
+	bilingualMdOpts       [2]*markdown.Options
+	bilingualTraceMdOpts  [2]*markdown.Options
 	mdOptsKeyLight        agentMdOptsKey
 	mdOptsKeyDark         agentMdOptsKey
 	traceMdOptsKeyLight   agentMdOptsKey
 	traceMdOptsKeyDark    agentMdOptsKey
 	cardMdOptsKeyLight    agentMdOptsKey
 	cardMdOptsKeyDark     agentMdOptsKey
+	bilingualMdKeys       [2]agentMdOptsKey
+	bilingualTraceMdKeys  [2]agentMdOptsKey
 	mdFrameServices       ui.Services
 	mdFrameTx             locales.Messages
 	codeLinkCacheRoot     string
@@ -267,5 +273,5 @@ type paneCitationState struct {
 	citationCommentHandle     ui.Handle
 	composerCitationRects     []ui.Rect
 	draftRestoredKey          string
-	lastSyncedDraft           composerDraftSnapshot
+	lastSyncedDraft           agentchat.DraftSnapshot
 }

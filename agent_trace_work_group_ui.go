@@ -9,6 +9,7 @@ import (
 	"kong/locales"
 	"strconv"
 	"strings"
+	"time"
 )
 
 func agentAnyItemDetailTruncated(items []*agentRenderItem) *agentRenderItem {
@@ -157,12 +158,13 @@ func (a *app) renderAgentThoughtDisclosure(
 							mdOpts.Reveal = agentInstantReveal
 						}
 						thMd := workbench.RenderMarkdown(c, body, mdOpts, true)
-						if pv != nil && !markdown.Revealed(thMd) {
+						if pv != nil && !noteChatStreamReveal(pv, thMd) {
 							pv.creating.streamingActive = true
 						}
 						mdOpts.Reveal = reveal
 					} else {
-						workbench.RenderMarkdown(c, body, mdOpts, false)
+						thMd := workbench.RenderMarkdown(c, body, mdOpts, false)
+						noteChatStreamReveal(pv, thMd)
 					}
 				}
 				if truncItem != nil {
@@ -249,13 +251,20 @@ func (a *app) renderAgentTimelineGroup(c *ui.Context, tc agentTimelineTraceCtx, 
 		disableMotion := a.agentMotionDisabled(c)
 		commCol.Children(func() {
 			if body != "" {
-				workbench.RenderMarkdown(c, body, mdOpts, false)
+				if _, _, isBilingual := a.bilingualTranslationOverlayText(first); isBilingual {
+					a.renderAgentBilingualMarkdown(c, agentBilingualMarkdownArgs{
+						t: t, p: p, tones: tones, pv: pv,
+						keyPrefix: "comm-bi-" + g.key, item: first, renderText: body, mdOpts: mdOpts, trace: true,
+					})
+				} else {
+					workbench.RenderMarkdown(c, body, mdOpts, false)
+				}
 			}
 			if first != nil && first.detailMeta.DetailTruncated {
 				a.renderAgentItemPullStatus(c, agentItemPullStatusArgs{t: t, p: p, tones: tones, tx: tx, sessionID: sessID, sv: sv, item: first, key: "commentary-pull-" + g.key})
 			}
 			if first != nil {
-				a.renderAssistantTranslationOverlay(c, assistantTranslationOverlayArgs{t: t, p: p, tones: tones, tx: tx, pv: pv, blockID: blockID, sv: sv, item: first, mdOpts: mdOpts})
+				a.renderAssistantTranslationOverlay(c, assistantTranslationOverlayArgs{t: t, p: p, tones: tones, tx: tx, pv: pv, blockID: blockID, sv: sv, item: first})
 				if commHovered {
 					a.renderHoverTranslateActionButton(c, hoverTranslateBtnArgs{tones: tones, p: p, tx: tx, sessID: sessID, engine: engine, sv: sv, item: first, disableMotion: disableMotion})
 				}
@@ -278,6 +287,23 @@ func (a *app) renderAgentTimelineGroup(c *ui.Context, tc agentTimelineTraceCtx, 
 			default:
 				a.renderAgentSchedulerEventCard(c, agentSchedulerEventCardArgs{t: t, p: p, tones: tones, tx: tx, sv: sv, blockID: blockID, item: g.items[0]})
 			}
+		}
+		return
+	case agentTimelineAnsweredInput:
+		if len(g.items) > 0 && g.items[0] != nil && g.items[0].AnsweredInput != nil {
+			rec := g.items[0].AnsweredInput
+			cardID := firstNonEmpty(rec.ID, strings.TrimPrefix(g.items[0].ID, "answered-input:"), g.key)
+			var at time.Time
+			if rec.AtMs > 0 {
+				at = time.UnixMilli(rec.AtMs)
+			}
+			a.renderAgentAnsweredInputCard(c, p, tones, tx, cardID, agentAnsweredUserInput{
+				Questions: rec.Questions,
+				Answers:   rec.Answers,
+				At:        at,
+				TurnID:    firstNonEmpty(rec.TurnID, g.items[0].TurnID),
+				ItemID:    rec.ItemID,
+			})
 		}
 		return
 	case agentTimelineTools:
@@ -312,6 +338,7 @@ func (a *app) renderAgentTimelineToolsGroup(c *ui.Context, tc agentTimelineTrace
 		expanded := agentResolveGroupExpanded(gs, forceOpen || anyChildExpanded)
 		label := agentToolGroupSummary(tx, projectRoot, g.items)
 		groupShimmer := false
+		showingLiveThought := false
 		var groupLiveMs int64
 		if g.running {
 			switch {
@@ -331,10 +358,17 @@ func (a *app) renderAgentTimelineToolsGroup(c *ui.Context, tc agentTimelineTrace
 				}
 			case st.runningTailThought != nil:
 				rawMs := agentLiveThinkingRawElapsedMs(c, gs, agentItemKey(st.runningTailThought), []*agentRenderItem{st.runningTailThought})
-				if rawMs < 1000 {
-					label = tx.AgentThinkingBare()
+				if rawMs < 1000 && st.toolCount > 0 {
+					if rawMs > 0 && !c.WindowHidden() {
+						c.After(time.Duration(1000-rawMs) * time.Millisecond)
+					}
 				} else {
-					label = tx.AgentThinkingFor(formatAgentWorkDuration(rawMs))
+					showingLiveThought = true
+					if rawMs < 1000 {
+						label = tx.AgentThinkingBare()
+					} else {
+						label = tx.AgentThinkingFor(formatAgentWorkDuration(rawMs))
+					}
 				}
 				groupShimmer = true
 			}
@@ -365,7 +399,7 @@ func (a *app) renderAgentTimelineToolsGroup(c *ui.Context, tc agentTimelineTrace
 				}
 				applyTouchPressScale(c, row, 0.985, disableMotion)
 				row.Children(func() {
-					if !expanded && st.hasFailed {
+					if !expanded && st.hasFailed && !showingLiveThought {
 						agentTraceStatusGutter(c).Children(func() {
 							ui.Box(c).Size(4.5, 4.5).Radius(2.25).Background(p.Danger)
 						})
@@ -382,7 +416,7 @@ func (a *app) renderAgentTimelineToolsGroup(c *ui.Context, tc agentTimelineTrace
 						ui.Text(c, formatAgentWorkDuration(groupLiveMs)).FontSize(traceFont).
 							TextColor(metaCol).FontFeatures("tnum").SingleLine().Shrink(0).Padding(0, 0, 0, 3)
 					}
-					if !expanded && st.hasFailed {
+					if !expanded && st.hasFailed && !showingLiveThought {
 						failBadge := tx.AgentToolFailed()
 						if st.failedCount == 1 && st.failedExitCode != nil {
 							failBadge = tx.AgentToolExitCode(strconv.Itoa(int(*st.failedExitCode)))
@@ -415,6 +449,17 @@ func (a *app) renderAgentTimelineToolsGroup(c *ui.Context, tc agentTimelineTrace
 				a.renderAgentTimelineBody(c, tc, agentTimelineBodySpec{stateKey: stateKey, prog: rowProg, expanded: expanded}, func() {
 					a.renderAgentWorkItemsChronological(c, tc, mdOpts, g.items, forceOpen, 0)
 				})
+			} else if !expanded && rowProg <= 0.005 {
+				bg := agentBackgroundRunningItems(g.items)
+				deliv := agentGroupCollapsedDeliverableItems(g.items)
+				if len(bg) > 0 || len(deliv) > 0 {
+					for _, it := range bg {
+						a.renderAgentTraceToolStep(c, agentTraceToolStepArgs{t: t, p: p, tones: tc.tones, tx: tx, traceMdOpts: mdOpts, pv: pv, blockID: blockID, sv: sv, projectRoot: projectRoot, item: it, showStepTimer: true})
+					}
+					for _, it := range deliv {
+						a.renderAgentTraceToolStep(c, agentTraceToolStepArgs{t: t, p: p, tones: tc.tones, tx: tx, traceMdOpts: mdOpts, pv: pv, blockID: blockID, sv: sv, projectRoot: projectRoot, item: it, showStepTimer: true})
+					}
+				}
 			}
 		})
 }
@@ -638,7 +683,7 @@ func (a *app) renderAgentTraceToolStep(c *ui.Context, args agentTraceToolStepArg
 	}
 	label, _ := agentToolStepLabelParts(tx, projectRoot, item)
 	hasDetail := agentToolStepHasDetail(item)
-	running := !item.Completed || item.Status == "running"
+	running := (!item.Completed || item.Status == "running") && !(item.Kind == "plan" && item.Source != "proposed")
 	background := running && item.Kind == "command" && item.Background
 	failed := item.Status != "interrupted" && (item.Status == "failed" || (item.ExitCode != nil && *item.ExitCode != 0))
 
@@ -747,6 +792,8 @@ func (a *app) renderAgentTraceToolStepHeader(c *ui.Context, args agentTraceToolS
 			metaColor := agentTraceMetaColor(t.Dark, p, activeRow)
 			if running && !background {
 				renderAgentTimelineLoader(c, a.agentBlockSessionID(blockID), stepFont, t.Dark, p, disableMotion)
+			} else if item.Kind == "plan" {
+				agentPlanIcon.drawView(c, 13.5, metaColor, 0, false).Shrink(0)
 			}
 			renderAgentMorphLabel(c, "step-label-"+itemKey, label, stepFont, labelColor,
 				agentShimmerStyle(t.Dark, p, labelColor, running, disableMotion)).MinWidth(0).Shrink(1)

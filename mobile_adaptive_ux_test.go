@@ -20,11 +20,10 @@ import (
 	"time"
 
 	"github.com/charmbracelet/x/vt"
-	"github.com/dominicnunez/codex-sdk-go/appserver"
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
+	"kong/internal/agentsvc/codex"
 )
 
 func newMobileAdaptiveTestApp(t *testing.T, desktop bool) (*app, *agentsvc.Service, agentsvc.Project, agentsvc.Session, *UIBlock, *agentSessionView) {
@@ -36,7 +35,7 @@ func newMobileAdaptiveTestApp(t *testing.T, desktop bool) (*app, *agentsvc.Servi
 	a.compactNavB.platformDesktopOverride = &d
 	projDir := t.TempDir()
 	tr := &testMockTransport{}
-	tr.onSend = func(_ context.Context, req protocol.Request) (protocol.Response, error) {
+	tr.onSend = func(_ context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
 		switch req.Method {
 		case "account/read":
 			b, _ := json.Marshal(map[string]any{
@@ -47,7 +46,7 @@ func newMobileAdaptiveTestApp(t *testing.T, desktop bool) (*app, *agentsvc.Servi
 					"planType": "plus",
 				},
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "model/list":
 			b, _ := json.Marshal(map[string]any{
 				"data": []any{
@@ -67,7 +66,7 @@ func newMobileAdaptiveTestApp(t *testing.T, desktop bool) (*app, *agentsvc.Servi
 					},
 				},
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "thread/start", "thread/resume":
 			b, _ := json.Marshal(map[string]any{
 				"approvalPolicy":    "on-request",
@@ -78,7 +77,7 @@ func newMobileAdaptiveTestApp(t *testing.T, desktop bool) (*app, *agentsvc.Servi
 				"sandbox":           map[string]any{"type": "workspaceWrite"},
 				"thread":            mockThreadPayload("thr-mobile", projDir),
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "turn/start":
 			b, _ := json.Marshal(map[string]any{
 				"turn": map[string]any{
@@ -87,25 +86,28 @@ func newMobileAdaptiveTestApp(t *testing.T, desktop bool) (*app, *agentsvc.Servi
 					"items":  []any{},
 				},
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "turn/steer":
 			b, _ := json.Marshal(map[string]any{"turnId": "turn-mobile"})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		}
-		return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
 	}
-	client := protocol.NewClient(tr)
-	proc := appserver.NewProcessFromClient(client)
 	svc, err := agentsvc.New(agentsvc.Options{
 		StateDir: t.TempDir(),
-		ProcessFactory: func(context.Context) (*appserver.Process, string, error) {
-			return proc, "/usr/local/bin/codex", nil
+		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
+			return tr, "/usr/local/bin/codex", nil
 		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = svc.Close() })
+	drv := codex.NewDriver(codex.Options{Service: svc})
+	svc.RegisterDriver(drv)
+	if err := drv.EnsureProcessReady(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	a.setTestAgentService(svc)
 
 	proj, _, err := svc.AddProject("KongAdaptive", projDir)

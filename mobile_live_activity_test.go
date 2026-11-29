@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"kong/internal/liveactivity"
 )
 
@@ -181,7 +181,7 @@ func TestMobileLiveActivityPriorityDirtyCheckAndSessionDeepLink(t *testing.T) {
 	// 7. Push token sync to connected remote kongd hosts (start + update + dirty-check + unregister).
 	var (
 		regMu   sync.Mutex
-		regLog  []kongd.LiveActivityRegisterInput
+		regLog  []kongrpc.LiveActivityRegisterInput
 		unregCt int
 	)
 	a.agent.stateDir = t.TempDir()
@@ -191,13 +191,13 @@ func TestMobileLiveActivityPriorityDirtyCheckAndSessionDeepLink(t *testing.T) {
 	}
 	a.gw.nodes["mac-studio"] = &meshNodeState{serverConnState: serverConnState{connected: true}}
 	a.gw.mu.Unlock()
-	a.subsystems.mobileLiveActivity.testRegisterHook = func(sid string, in kongd.LiveActivityRegisterInput) error {
+	a.subsystems.mobileLiveActivity.testRegisterHook = func(sid string, in kongrpc.LiveActivityRegisterInput) error {
 		regMu.Lock()
 		regLog = append(regLog, in)
 		regMu.Unlock()
 		return nil
 	}
-	a.subsystems.mobileLiveActivity.testUnregisterHook = func(sid string, in kongd.LiveActivityUnregisterInput) error {
+	a.subsystems.mobileLiveActivity.testUnregisterHook = func(sid string, in kongrpc.LiveActivityUnregisterInput) error {
 		regMu.Lock()
 		unregCt++
 		regMu.Unlock()
@@ -303,7 +303,7 @@ func TestMobileLiveActivityRegistersIngressGatewayAndPeers(t *testing.T) {
 	a.gw.activeGatewayLabel = "Mac Studio"
 	a.gw.nodes = map[string]*meshNodeState{
 		"self": {
-			Summary: kongd.MeshNodeSummary{
+			Summary: kongrpc.MeshNodeSummary{
 				ID:        "self",
 				HostID:    "host-mac-ingress",
 				Label:     "Mac Studio",
@@ -317,20 +317,20 @@ func TestMobileLiveActivityRegistersIngressGatewayAndPeers(t *testing.T) {
 
 	type regCall struct {
 		sid string
-		in  kongd.LiveActivityRegisterInput
+		in  kongrpc.LiveActivityRegisterInput
 	}
 	var (
 		mu     sync.Mutex
 		regs   []regCall
 		unregs []string
 	)
-	a.subsystems.mobileLiveActivity.testRegisterHook = func(sid string, in kongd.LiveActivityRegisterInput) error {
+	a.subsystems.mobileLiveActivity.testRegisterHook = func(sid string, in kongrpc.LiveActivityRegisterInput) error {
 		mu.Lock()
 		regs = append(regs, regCall{sid: sid, in: in})
 		mu.Unlock()
 		return nil
 	}
-	a.subsystems.mobileLiveActivity.testUnregisterHook = func(sid string, _ kongd.LiveActivityUnregisterInput) error {
+	a.subsystems.mobileLiveActivity.testUnregisterHook = func(sid string, _ kongrpc.LiveActivityUnregisterInput) error {
 		mu.Lock()
 		unregs = append(unregs, sid)
 		mu.Unlock()
@@ -369,7 +369,7 @@ func TestMobileLiveActivityRegistersIngressGatewayAndPeers(t *testing.T) {
 	// Adding an online peer flips MultiHost=true and registers both ingress and peer.
 	a.gw.mu.Lock()
 	a.gw.nodes["peer-linux"] = &meshNodeState{
-		Summary:         kongd.MeshNodeSummary{ID: "peer-linux", HostID: "host-linux", Label: "Linux Box", Online: true},
+		Summary:         kongrpc.MeshNodeSummary{ID: "peer-linux", HostID: "host-linux", Label: "Linux Box", Online: true},
 		inMesh:          true,
 		serverConnState: serverConnState{connected: true},
 	}

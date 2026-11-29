@@ -43,12 +43,20 @@ type historyImportAgent struct {
 	label func(locales.Messages) string
 }
 
-// historyImportAgents lists the sources the importer can read. Adding an agent
-// here also requires matching branches in historyImportLoadFor and historyImportRunFor.
+// historyImportAgents lists the external session sources supported by Settings import.
 var historyImportAgents = []historyImportAgent{
 	{id: "codex", label: func(tx locales.Messages) string { return tx.HistoryImportAgentCodex() }},
 	{id: "claude", label: func(tx locales.Messages) string { return tx.HistoryImportAgentClaude() }},
 	{id: "antigravity", label: func(tx locales.Messages) string { return tx.HistoryImportAgentAntigravity() }},
+}
+
+func isSupportedHistoryImportAgent(agentID string) bool {
+	for _, agent := range historyImportAgents {
+		if agent.id == agentID {
+			return true
+		}
+	}
+	return false
 }
 
 func historyImportAgentOptions(tx locales.Messages) []selectOption {
@@ -556,7 +564,7 @@ func (a *app) historyImportSelectionChangedFor(serverID string) {
 
 func (a *app) historyImportLoadFor(serverID string) {
 	st := a.historyImportStateFor(serverID)
-	if st.pending || st.projectID == "" || (st.agent != "codex" && st.agent != "claude" && st.agent != "antigravity") {
+	if st.pending || st.projectID == "" || !isSupportedHistoryImportAgent(st.agent) {
 		return
 	}
 	if !a.historyImportReady(st.projectID) {
@@ -605,19 +613,12 @@ func (a *app) historyImportLoadFor(serverID string) {
 		a.invalidateAllWindows()
 	}
 
-	switch agent {
-	case "antigravity":
-		a.antigravityListExternalThreads(projectID, onLoaded)
-	case "claude":
-		a.claudeListExternalThreads(projectID, onLoaded)
-	default:
-		a.agentListExternalThreads(projectID, onLoaded)
-	}
+	a.providerListExternalThreads(agent, projectID, onLoaded)
 }
 
 func (a *app) historyImportRunFor(serverID string) {
 	st := a.historyImportStateFor(serverID)
-	if st.pending || st.projectID == "" || (st.agent != "codex" && st.agent != "claude" && st.agent != "antigravity") {
+	if st.pending || st.projectID == "" || !isSupportedHistoryImportAgent(st.agent) {
 		return
 	}
 	if !a.historyImportReady(st.projectID) {
@@ -663,12 +664,5 @@ func (a *app) historyImportRunFor(serverID string) {
 		}
 		a.invalidateAllWindows()
 	}
-	switch agent {
-	case "antigravity":
-		a.antigravitySyncExternalThreads(projectID, selectedIDs, onDone)
-	case "claude":
-		a.claudeSyncExternalThreads(projectID, selectedIDs, onDone)
-	default:
-		a.agentSyncExternalThreads(projectID, selectedIDs, onDone)
-	}
+	a.providerSyncExternalThreads(agent, projectID, selectedIDs, onDone)
 }

@@ -12,11 +12,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
 	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"kong/internal/testpreview"
 )
 
@@ -52,7 +52,7 @@ func TestPromptSuggestionExperimentalSettings(t *testing.T) {
 	a.motion = int(motionOff)
 	a.setTestAgentService(h.svc)
 	a.agent.binCodex.binaryLoaded = true
-	a.agent.binCodex.binary = agentsvc.CodexBinaryState{
+	a.agent.binCodex.binary = agentsvc.ProviderBinaryState{
 		Driver:           agentsvc.EngineCodex,
 		Installed:        true,
 		InstalledVersion: "0.164.0",
@@ -131,11 +131,11 @@ func TestPromptSuggestionComposerInteractionsAndMotionOff(t *testing.T) {
 		turnStarts int
 	)
 	var h *agentTestHarness
-	h = newAgentTestHarness(t, func(_ *testMockTransport, req protocol.Request) (protocol.Response, error) {
+	h = newAgentTestHarness(t, func(_ *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
 		switch req.Method {
 		case "initialize":
 			b, _ := json.Marshal(map[string]any{"userAgent": "codex-cli/0.165.0"})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "thread/start":
 			b, _ := json.Marshal(map[string]any{
 				"approvalPolicy":    "on-request",
@@ -146,7 +146,7 @@ func TestPromptSuggestionComposerInteractionsAndMotionOff(t *testing.T) {
 				"sandbox":           map[string]any{"type": "workspaceWrite"},
 				"thread":            mockThreadPayload("thr-ps-1", h.repoDir),
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "turn/start":
 			mu.Lock()
 			turnStarts++
@@ -154,9 +154,9 @@ func TestPromptSuggestionComposerInteractionsAndMotionOff(t *testing.T) {
 			b, _ := json.Marshal(map[string]any{
 				"turn": map[string]any{"id": "turn-6", "status": "inProgress", "items": []any{}},
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		}
-		return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
 	})
 	a := newApp()
 	a.agent.cosmosSeedOverride = 0x51a7f00d
@@ -414,10 +414,10 @@ func TestMinimalStreamExperimentalSettings(t *testing.T) {
 	}
 }
 
-func promptSuggestionTestLocalServer(t *testing.T) (context.Context, *kongd.Client) {
+func promptSuggestionTestLocalServer(t *testing.T) (context.Context, *kongrpc.Client) {
 	t.Helper()
 	stateDir := t.TempDir()
-	cfg, err := kongd.ResolveConfig(kongd.Config{StateDir: stateDir, SocketPath: filepath.Join(stateDir, "local.sock")})
+	cfg, err := kongrpc.ResolveConfig(kongrpc.Config{StateDir: stateDir, SocketPath: filepath.Join(stateDir, "local.sock")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -439,7 +439,7 @@ func promptSuggestionTestLocalServer(t *testing.T) (context.Context, *kongd.Clie
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
-	cl, _, err := kongd.Connect(ctx, kongd.ClientOptions{
+	cl, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
 		Config:      cfg,
 		ClientLabel: "prompt-suggestion-ui-test",
 		AutoStart:   false,
@@ -500,7 +500,7 @@ func TestPromptSuggestionConnectDoesNotPushLocalPreferences(t *testing.T) {
 	_, cl := promptSuggestionTestLocalServer(t)
 
 	prevFetch := agentExperimentalStatusFetch
-	agentExperimentalStatusFetch = func(context.Context, *kongd.Client) (agentsvc.ExperimentalState, error) {
+	agentExperimentalStatusFetch = func(context.Context, *kongrpc.Client) (agentsvc.ExperimentalState, error) {
 		return agentsvc.ExperimentalState{}, context.DeadlineExceeded
 	}
 	t.Cleanup(func() { agentExperimentalStatusFetch = prevFetch })
@@ -537,7 +537,7 @@ func TestPromptSuggestionStaleStatusPullDoesNotRevertToggle(t *testing.T) {
 	release := make(chan struct{})
 	fetchStarted := make(chan struct{})
 	prevFetch := agentExperimentalStatusFetch
-	agentExperimentalStatusFetch = func(ctx context.Context, client *kongd.Client) (agentsvc.ExperimentalState, error) {
+	agentExperimentalStatusFetch = func(ctx context.Context, client *kongrpc.Client) (agentsvc.ExperimentalState, error) {
 		close(fetchStarted)
 		<-release
 		return agentsvc.ExperimentalState{Config: agentsvc.ExperimentalConfig{PromptSuggestions: false}}, nil

@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -99,7 +100,8 @@ func Open(dbPath string) (*DB, error) {
 		_ = f.Close()
 	}
 
-	sqlDB, err := sql.Open("sqlite", absPath)
+	dsn := buildSQLiteDSN(absPath)
+	sqlDB, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("kongdb: open sqlite %s: %w", absPath, err)
 	}
@@ -121,18 +123,21 @@ func Open(dbPath string) (*DB, error) {
 	return &DB{core: core}, nil
 }
 
+func buildSQLiteDSN(absPath string) string {
+	u := url.URL{
+		Scheme: "file",
+		Path:   filepath.ToSlash(absPath),
+		RawQuery: strings.Join([]string{
+			"_pragma=busy_timeout(5000)",
+			"_pragma=journal_mode(WAL)",
+			"_pragma=synchronous(NORMAL)",
+			"_pragma=foreign_keys(1)",
+		}, "&"),
+	}
+	return u.String()
+}
+
 func initConnectionPragmasAndSchema(sqlDB *sql.DB) error {
-	pragmas := []string{
-		"PRAGMA journal_mode = WAL;",
-		"PRAGMA synchronous = NORMAL;",
-		"PRAGMA foreign_keys = ON;",
-		"PRAGMA busy_timeout = 5000;",
-	}
-	for _, p := range pragmas {
-		if _, err := sqlDB.Exec(p); err != nil {
-			return fmt.Errorf("kongdb: apply %s: %w", strings.TrimSpace(p), err)
-		}
-	}
 	tx, err := sqlDB.Begin()
 	if err != nil {
 		return fmt.Errorf("kongdb: begin schema tx: %w", err)
@@ -220,9 +225,6 @@ func (db *DB) withWriteTx(fn func(tx *sql.Tx) error) error {
 		return errors.New("kongdb: forced write failure")
 	}
 
-	if _, err := db.core.sqlDB.Exec("PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;"); err != nil {
-		return err
-	}
 	tx, err := db.core.sqlDB.Begin()
 	if err != nil {
 		return err

@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dominicnunez/codex-sdk-go/appserver"
 	"golang.org/x/sys/unix"
 
 	"kong/internal/agentsvc"
+	"kong/internal/kongrpc"
 	"kong/internal/resourcediag"
 	"kong/internal/termsvc"
 )
@@ -63,16 +63,16 @@ func TestSessionResourceRPCRegistrationAndAdmission(t *testing.T) {
 		if !ok {
 			t.Fatalf("method %s missing", name)
 		}
-		if _, e := m.handler(context.Background(), Principal{Admission: AdmissionAnonymous}, nil); e == nil || e.Status != 403 {
+		if _, e := m.handler(context.Background(), kongrpc.Principal{Admission: kongrpc.AdmissionAnonymous}, nil); e == nil || e.Status != 403 {
 			t.Fatalf("%s accepted anonymous: %v", name, e)
 		}
 	}
 }
 
-func isolatedResourceConfig(t *testing.T) Config {
+func isolatedResourceConfig(t *testing.T) kongrpc.Config {
 	t.Helper()
 	t.Setenv("PATH", "/bin:/usr/bin")
-	return Config{CodexProcessFactory: func(context.Context) (*appserver.Process, string, error) {
+	return kongrpc.Config{CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
 		return nil, "", fmt.Errorf("no test provider")
 	}, ClaudeProbe: func(context.Context, string, string, []string) (agentsvc.ClaudeCapabilitiesProbe, error) {
 		return agentsvc.ClaudeCapabilitiesProbe{}, fmt.Errorf("no test provider")
@@ -105,7 +105,7 @@ func testSessionIsolation(t *testing.T, budget resourceBudget, command []string)
 	if err != nil {
 		t.Fatal(err)
 	}
-	owner := Principal{Transport: "internal"}
+	owner := kongrpc.Principal{Transport: "internal"}
 	var edit resourcePolicyEdit
 	edit.SessionID = a.ID
 	edit.Limits = &budget
@@ -347,7 +347,7 @@ func TestSessionResourceSettingsDisableLiveHook(t *testing.T) {
 	guard := filepath.Join(dir, "enabled")
 	invoke := func(body string) {
 		t.Helper()
-		_, e := srv.goMethods["resource.protection.set"].handler(t.Context(), Principal{Transport: "internal"}, json.RawMessage(body))
+		_, e := srv.goMethods["resource.protection.set"].handler(t.Context(), kongrpc.Principal{Transport: "internal"}, json.RawMessage(body))
 		if e != nil {
 			t.Fatal(e)
 		}

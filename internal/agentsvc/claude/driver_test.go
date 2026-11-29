@@ -18,15 +18,18 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kilingzhang/claude-sdk-go/protocol"
+	"github.com/kilingzhang/claude-sdk-go/settings"
+	"github.com/kilingzhang/claude-sdk-go/transport"
 	"kong/internal/agentsvc"
 )
 
 type fakeClaudeCLI struct {
 	mu                 sync.Mutex
-	spawns             []LaunchSpec
+	spawns             []transport.LaunchSpec
 	controlRequests    []map[string]any
 	userMessages       []map[string]any
-	controlResponses   []controlResponsePayload
+	controlResponses   []protocol.ControlResponsePayload
 	currentModel       string
 	currentEffort      string
 	mismatchEffort     string
@@ -38,7 +41,7 @@ type fakeClaudeCLI struct {
 	liveCount          atomic.Int32
 }
 
-func (f *fakeClaudeCLI) factory(_ context.Context, spec LaunchSpec) (ProcessPipes, error) {
+func (f *fakeClaudeCLI) factory(_ context.Context, spec transport.LaunchSpec) (transport.ProcessPipes, error) {
 	f.mu.Lock()
 	f.spawns = append(f.spawns, spec)
 	f.nextSessionSeq++
@@ -66,7 +69,7 @@ func (f *fakeClaudeCLI) factory(_ context.Context, spec LaunchSpec) (ProcessPipe
 		f.serve(serverIn, serverOut, sessionID)
 	}()
 
-	return ProcessPipes{
+	return transport.ProcessPipes{
 		Stdin:  clientOut,
 		Stdout: clientIn,
 		Stderr: io.NopCloser(strings.NewReader("")),
@@ -96,7 +99,7 @@ func (f *fakeClaudeCLI) serve(in io.ReadCloser, out io.WriteCloser, sessionID st
 		writeMu.Unlock()
 	}
 
-	canUseToolReplyCh := make(chan controlResponsePayload, 4)
+	canUseToolReplyCh := make(chan protocol.ControlResponsePayload, 4)
 
 	sc := bufio.NewScanner(in)
 	sc.Buffer(make([]byte, 0, 16*1024), 1024*1024)
@@ -108,7 +111,7 @@ func (f *fakeClaudeCLI) serve(in io.ReadCloser, out io.WriteCloser, sessionID st
 		frameType, _ := raw["type"].(string)
 		switch frameType {
 		case "control_response":
-			var env controlResponseEnvelope
+			var env protocol.ControlResponseEnvelope
 			if json.Unmarshal(sc.Bytes(), &env) == nil {
 				f.mu.Lock()
 				f.controlResponses = append(f.controlResponses, env.Response)
@@ -131,7 +134,7 @@ func (f *fakeClaudeCLI) serve(in io.ReadCloser, out io.WriteCloser, sessionID st
 			f.mu.Unlock()
 
 			switch subtype {
-			case ControlSubtypeInitialize:
+			case protocol.ControlSubtypeInitialize:
 				send(map[string]any{
 					"type": "control_response",
 					"response": map[string]any{
@@ -152,7 +155,7 @@ func (f *fakeClaudeCLI) serve(in io.ReadCloser, out io.WriteCloser, sessionID st
 					"session_id": sessionID,
 				})
 
-			case ControlSubtypeMCPSetServers:
+			case protocol.ControlSubtypeMCPSetServers:
 				if rejectMCP {
 					send(map[string]any{
 						"type": "control_response",
@@ -173,7 +176,7 @@ func (f *fakeClaudeCLI) serve(in io.ReadCloser, out io.WriteCloser, sessionID st
 					},
 				})
 
-			case ControlSubtypeSetMCPServers:
+			case protocol.ControlSubtypeSetMCPServers:
 				send(map[string]any{
 					"type": "control_response",
 					"response": map[string]any{
@@ -183,7 +186,7 @@ func (f *fakeClaudeCLI) serve(in io.ReadCloser, out io.WriteCloser, sessionID st
 					},
 				})
 
-			case ControlSubtypeSetModel:
+			case protocol.ControlSubtypeSetModel:
 				m, _ := reqObj["model"].(string)
 				f.mu.Lock()
 				f.currentModel = m
@@ -197,7 +200,7 @@ func (f *fakeClaudeCLI) serve(in io.ReadCloser, out io.WriteCloser, sessionID st
 					},
 				})
 
-			case ControlSubtypeApplyFlagSettings:
+			case protocol.ControlSubtypeApplyFlagSettings:
 				if settings, ok := reqObj["settings"].(map[string]any); ok {
 					if eff, ok := settings["effortLevel"].(string); ok {
 						f.mu.Lock()
@@ -214,7 +217,7 @@ func (f *fakeClaudeCLI) serve(in io.ReadCloser, out io.WriteCloser, sessionID st
 					},
 				})
 
-			case ControlSubtypeGetSettings:
+			case protocol.ControlSubtypeGetSettings:
 				f.mu.Lock()
 				eff := f.currentEffort
 				if mismatchEff != "" {
@@ -237,7 +240,7 @@ func (f *fakeClaudeCLI) serve(in io.ReadCloser, out io.WriteCloser, sessionID st
 					},
 				})
 
-			case ControlSubtypeInterrupt:
+			case protocol.ControlSubtypeInterrupt:
 				send(map[string]any{
 					"type": "control_response",
 					"response": map[string]any{
@@ -341,12 +344,13 @@ func TestBuildCleanEnvironmentScrubbingAndConfigDirIsolation(t *testing.T) {
 		"ANTHROPIC_API_KEY=sk-ant-leaked",
 		"ANTHROPIC_CUSTOM_FOO=bar",
 	}
-	for _, v := range InheritedHostSessionVars {
+	for _, v := range settings.InheritedHostSessionVars {
 		base = append(base, v+"=host-value")
 	}
 
-	env := BuildCleanEnvironment(EnvOptions{
-		ConfigDir: "/var/lib/kong/claude-work",
+	env := settings.BuildCleanEnvironment(settings.EnvOptions{
+		Entrypoint: ClaudeEntrypointValue,
+		ConfigDir:  "/var/lib/kong/claude-work",
 		ConfiguredEnv: map[string]string{
 			"ANTHROPIC_BASE_URL": "https://configured.internal",
 			"HOME":               "/should-never-override-home",
@@ -372,7 +376,7 @@ func TestBuildCleanEnvironmentScrubbingAndConfigDirIsolation(t *testing.T) {
 	if envMap["KEEP_ME"] != "yes" {
 		t.Fatalf("KEEP_ME missing: %v", envMap)
 	}
-	for _, stripped := range InheritedHostSessionVars {
+	for _, stripped := range settings.InheritedHostSessionVars {
 		if val, exists := envMap[stripped]; exists {
 			t.Fatalf("inherited host var %s was not stripped (value=%q)", stripped, val)
 		}
@@ -448,11 +452,11 @@ func TestClaudeLaunchFlagsMCPHandshakeAndHotSwitchReadback(t *testing.T) {
 	fake.mu.Lock()
 	var sawMCPFallback bool
 	for _, ctl := range fake.controlRequests {
-		if ctl["subtype"] == ControlSubtypeSetMCPServers {
+		if ctl["subtype"] == protocol.ControlSubtypeSetMCPServers {
 			servers, _ := ctl["servers"].(map[string]any)
 			kongSrv, _ := servers["kong"].(map[string]any)
 			headers, _ := kongSrv["headers"].(map[string]any)
-			if headers["Authorization"] == "Bearer secret-bearer-token-99" && kongSrv["timeout"] == float64(DefaultMCPToolTimeoutMs) {
+			if headers["Authorization"] == "Bearer secret-bearer-token-99" && kongSrv["timeout"] == float64(protocol.DefaultMCPToolTimeoutMs) {
 				sawMCPFallback = true
 			}
 		}
@@ -475,15 +479,15 @@ func TestClaudeLaunchFlagsMCPHandshakeAndHotSwitchReadback(t *testing.T) {
 	var sawSetModel, sawApplyFlag, sawGetSettings bool
 	for _, ctl := range fake.controlRequests {
 		switch ctl["subtype"] {
-		case ControlSubtypeSetModel:
+		case protocol.ControlSubtypeSetModel:
 			if ctl["model"] == "claude-sonnet-4-6" {
 				sawSetModel = true
 			}
-		case ControlSubtypeApplyFlagSettings:
+		case protocol.ControlSubtypeApplyFlagSettings:
 			if settings, ok := ctl["settings"].(map[string]any); ok && settings["effortLevel"] == "medium" {
 				sawApplyFlag = true
 			}
-		case ControlSubtypeGetSettings:
+		case protocol.ControlSubtypeGetSettings:
 			sawGetSettings = true
 		}
 	}
@@ -498,7 +502,7 @@ func TestClaudeLaunchFlagsMCPHandshakeAndHotSwitchReadback(t *testing.T) {
 	fake.mismatchEffort = "low"
 	fake.mu.Unlock()
 	err = sess.SwitchModelInSession(context.Background(), "", "max", "")
-	var mismatchErr *SettingsReadbackMismatchError
+	var mismatchErr *protocol.SettingsReadbackMismatchError
 	if !errors.As(err, &mismatchErr) {
 		t.Fatalf("expected SettingsReadbackMismatchError, got %v", err)
 	}
@@ -721,7 +725,7 @@ func TestClaudeProcessGroupTreeTeardownOnClose(t *testing.T) {
 	}
 	// Spawn a real shell process group that creates a child `sleep 30`, prints the child's PID,
 	// and verify KillProcessGroupTree / Close tears down the entire group with zero survivors.
-	pipes, err := SpawnProcessGroup(context.Background(), LaunchSpec{
+	pipes, err := transport.SpawnProcessGroup(context.Background(), transport.LaunchSpec{
 		ExecutablePath: "/bin/sh",
 		Args:           []string{"-c", "sleep 30 & echo $!; wait"},
 	})
@@ -744,7 +748,7 @@ func TestClaudeProcessGroupTreeTeardownOnClose(t *testing.T) {
 	}
 
 	// Confirm child is alive before teardown.
-	if !isProcessAlive(childPID) {
+	if !transport.IsProcessAlive(childPID) {
 		t.Fatalf("expected grandchild sleep PID %d to be alive before teardown", childPID)
 	}
 
@@ -755,7 +759,7 @@ func TestClaudeProcessGroupTreeTeardownOnClose(t *testing.T) {
 	// Grandchild must be dead.
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if !isProcessAlive(childPID) {
+		if !transport.IsProcessAlive(childPID) {
 			return
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -854,14 +858,14 @@ func TestClaudeStreamingHandoffAndInterrupt(t *testing.T) {
 	}
 
 	// Verify ParseAskUserQuestions helper.
-	qs := ParseAskUserQuestions(json.RawMessage(`{"questions":[{"id":"q1","header":"Deploy","question":"Ship?","multiSelect":false,"options":[{"label":"Yes","description":"Ship now"}]}]}`))
+	qs := protocol.ParseAskUserQuestions(json.RawMessage(`{"questions":[{"id":"q1","header":"Deploy","question":"Ship?","multiSelect":false,"options":[{"label":"Yes","description":"Ship now"}]}]}`))
 	if len(qs) != 1 || qs[0].ID != "q1" || len(qs[0].Options) != 1 || qs[0].Options[0].Label != "Yes" {
 		t.Fatalf("ParseAskUserQuestions = %+v", qs)
 	}
 }
 
 func TestClaudeToolResultCompletionAndMultiStepNonStreamedBlocks(t *testing.T) {
-	factory := func(_ context.Context, _ LaunchSpec) (ProcessPipes, error) {
+	factory := func(_ context.Context, _ transport.LaunchSpec) (transport.ProcessPipes, error) {
 		clientIn, serverOut := io.Pipe()
 		serverIn, clientOut := io.Pipe()
 
@@ -984,7 +988,7 @@ func TestClaudeToolResultCompletionAndMultiStepNonStreamedBlocks(t *testing.T) {
 			}
 		}()
 
-		return ProcessPipes{
+		return transport.ProcessPipes{
 			Stdin:  clientOut,
 			Stdout: clientIn,
 			Stderr: io.NopCloser(strings.NewReader("")),
@@ -1089,7 +1093,7 @@ func TestClaudeMultiStepTokenUsagePreservesContextWindowAndAccumulatesTurns(t *t
 	var usages []*agentsvc.TokenUsageSnapshot
 	turnDone := make(chan string, 4)
 
-	factory := func(_ context.Context, _ LaunchSpec) (ProcessPipes, error) {
+	factory := func(_ context.Context, _ transport.LaunchSpec) (transport.ProcessPipes, error) {
 		clientIn, serverOut := io.Pipe()
 		serverIn, clientOut := io.Pipe()
 		send := func(v any) {
@@ -1231,7 +1235,7 @@ func TestClaudeMultiStepTokenUsagePreservesContextWindowAndAccumulatesTurns(t *t
 				}
 			}
 		}()
-		return ProcessPipes{
+		return transport.ProcessPipes{
 			Stdin:  clientOut,
 			Stdout: clientIn,
 			Stderr: io.NopCloser(strings.NewReader("")),
@@ -1409,7 +1413,7 @@ func TestClaudeRecycleOnExtensionWorkflowModeSwitch(t *testing.T) {
 
 func TestClaudeStepSpeedTimingEventsAndFallback(t *testing.T) {
 	var turnNum int
-	factory := func(_ context.Context, _ LaunchSpec) (ProcessPipes, error) {
+	factory := func(_ context.Context, _ transport.LaunchSpec) (transport.ProcessPipes, error) {
 		serverIn, clientOut := io.Pipe()
 		clientIn, serverOut := io.Pipe()
 		go func() {
@@ -1544,7 +1548,7 @@ func TestClaudeStepSpeedTimingEventsAndFallback(t *testing.T) {
 				}
 			}
 		}()
-		return ProcessPipes{
+		return transport.ProcessPipes{
 			Stdin:  clientOut,
 			Stdout: clientIn,
 			Stderr: io.NopCloser(strings.NewReader("")),
@@ -1646,7 +1650,7 @@ func TestClaudeStepSpeedTimingEventsAndFallback(t *testing.T) {
 }
 
 func TestClaudeCompactPreservesPostTokensAndContextWindowSwitch(t *testing.T) {
-	factory := func(_ context.Context, _ LaunchSpec) (ProcessPipes, error) {
+	factory := func(_ context.Context, _ transport.LaunchSpec) (transport.ProcessPipes, error) {
 		serverIn, clientOut := io.Pipe()
 		clientIn, serverOut := io.Pipe()
 		go func() {
@@ -1669,7 +1673,7 @@ func TestClaudeCompactPreservesPostTokensAndContextWindowSwitch(t *testing.T) {
 					reqID, _ := msg["request_id"].(string)
 					sub, _ := msg["request"].(map[string]any)["subtype"].(string)
 					switch sub {
-					case ControlSubtypeInitialize:
+					case protocol.ControlSubtypeInitialize:
 						send(map[string]any{
 							"type": "control_response",
 							"response": map[string]any{
@@ -1678,7 +1682,7 @@ func TestClaudeCompactPreservesPostTokensAndContextWindowSwitch(t *testing.T) {
 								"response":   map[string]any{"models": []any{}},
 							},
 						})
-					case ControlSubtypeGetSettings:
+					case protocol.ControlSubtypeGetSettings:
 						send(map[string]any{
 							"type": "control_response",
 							"response": map[string]any{
@@ -1689,7 +1693,7 @@ func TestClaudeCompactPreservesPostTokensAndContextWindowSwitch(t *testing.T) {
 						})
 					default:
 						send(map[string]any{
-							"type": "control_response",
+							"type":     "control_response",
 							"response": map[string]any{"subtype": "success", "request_id": reqID, "response": map[string]any{}},
 						})
 					}
@@ -1715,7 +1719,7 @@ func TestClaudeCompactPreservesPostTokensAndContextWindowSwitch(t *testing.T) {
 				}
 			}
 		}()
-		return ProcessPipes{
+		return transport.ProcessPipes{
 			Stdin:  clientOut,
 			Stdout: clientIn,
 			Stderr: io.NopCloser(strings.NewReader("")),

@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
@@ -235,8 +234,13 @@ func TestSidebarSearchKeyboardAndFilterScope(t *testing.T) {
 	betaBtn, _ := findInPopup(tt, ui.RoleButton, "Beta Docs")
 	tt.ClickAt(betaBtn.X+betaBtn.W/2, betaBtn.Y+betaBtn.H/2)
 	tt.Frame()
+	if !a.agent.sidebarSearch.projectFilterOpen {
+		t.Fatal("clicking a project in filter popover should keep popover open for multi-select")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
 	if a.agent.sidebarSearch.projectFilterOpen {
-		t.Fatal("single-clicking project in filter popover should close popover")
+		t.Fatal("Escape should close filter popover")
 	}
 	if len(a.agent.sidebarSearch.projectFilterIDs) != 1 || !a.agent.sidebarSearch.projectFilterIDs[env.proj2.ID] {
 		t.Fatalf("expected filter scoped to proj2, got %+v", a.agent.sidebarSearch.projectFilterIDs)
@@ -271,26 +275,32 @@ func TestSidebarSearchKeyboardAndFilterScope(t *testing.T) {
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
 
-	// 5. Shift+click multi-project selection in filter popover shows count badge and Reset to All Projects clears it.
+	// 5. Direct-click multi-project selection in filter popover toggles projects in place and Reset to All Projects clears it.
 	click(t, tt, m.SidebarProjectFilter())
 	tt.Frame()
 	alphaPop, ok := findInPopup(tt, ui.RoleButton, "Alpha Repo")
 	if !ok {
 		t.Fatal("missing Alpha Repo in filter popover")
 	}
-	tt.ClickAtWith(ui.Shift, alphaPop.X+alphaPop.W/2, alphaPop.Y+alphaPop.H/2)
+	tt.ClickAt(alphaPop.X+alphaPop.W/2, alphaPop.Y+alphaPop.H/2)
 	tt.Frame()
 	if !a.agent.sidebarSearch.projectFilterOpen {
-		t.Fatal("Shift+click multi-select should keep filter popover open")
+		t.Fatal("clicking project row should keep filter popover open for multi-select")
 	}
 	betaPop, _ := findInPopup(tt, ui.RoleButton, "Beta Docs")
-	tt.ClickAtWith(ui.Shift, betaPop.X+betaPop.W/2, betaPop.Y+betaPop.H/2)
+	tt.ClickAt(betaPop.X+betaPop.W/2, betaPop.Y+betaPop.H/2)
 	tt.Frame()
 	if len(a.agent.sidebarSearch.projectFilterIDs) != 2 {
 		t.Fatalf("expected 2 selected projects in multi-filter, got %d", len(a.agent.sidebarSearch.projectFilterIDs))
 	}
 	if _, ok := tt.Find(m.SidebarProjectFilterMulti("2")); !ok {
 		t.Fatal("expected multi-project filter button label count=2")
+	}
+	// Clicking an already-selected project toggles it off without closing the popover.
+	tt.ClickAt(alphaPop.X+alphaPop.W/2, alphaPop.Y+alphaPop.H/2)
+	tt.Frame()
+	if !a.agent.sidebarSearch.projectFilterOpen || len(a.agent.sidebarSearch.projectFilterIDs) != 1 || !a.agent.sidebarSearch.projectFilterIDs[env.proj2.ID] {
+		t.Fatalf("expected toggling Alpha Repo off to leave only Beta Docs selected, open=%v ids=%+v", a.agent.sidebarSearch.projectFilterOpen, a.agent.sidebarSearch.projectFilterIDs)
 	}
 	allBtn, ok := findInPopup(tt, ui.RoleButton, m.SidebarAllProjects())
 	if !ok {
@@ -307,7 +317,7 @@ func TestSidebarSearchKeyboardAndFilterScope(t *testing.T) {
 	tt.Frame()
 	a.bindActivePaneToSession(env.s3.ID) // Beta Docs
 	tt.Frame()
-	a.agentSelectProjectFilter(env.proj2.ID, false) // Hide Alpha Repo
+	a.agentSetSingleProjectFilter(env.proj2.ID) // Hide Alpha Repo
 	tt.Frame()
 	if tt.HasText("Fix Sidebar Search") {
 		t.Fatal("expected Alpha Repo session filtered out before history back")
@@ -404,7 +414,7 @@ func TestSidebarHeaderProjectRowAlignment(t *testing.T) {
 
 	// 3. Single-project scope keeps 28x28 bounds and centers the monogram inside the filter button.
 	filterBtn := findHeaderEl(ui.RoleButton, a.msg().SidebarProjectFilter())
-	a.agentSelectProjectFilter(env.proj1.ID, false)
+	a.agentSetSingleProjectFilter(env.proj1.ID)
 	tt.Frame()
 	scopedBtn := findHeaderEl(ui.RoleButton, a.msg().SidebarProjectFilterActive(env.proj1.Name))
 	if math.Abs(float64(scopedBtn.X-filterBtn.X)) > 0.5 || math.Abs(float64(scopedBtn.W-filterBtn.W)) > 0.5 || math.Abs(float64(scopedBtn.H-filterBtn.H)) > 0.5 {
@@ -424,7 +434,7 @@ func TestSidebarHeaderProjectRowAlignment(t *testing.T) {
 	}
 
 	// 4. Multi-project scope keeps 28x28 bounds and displays stacked monograms for both selected projects.
-	a.agentSelectProjectFilter(env.proj2.ID, true)
+	a.agentToggleProjectFilter(env.proj2.ID)
 	tt.Frame()
 	multiBtn := findHeaderEl(ui.RoleButton, a.msg().SidebarProjectFilterMulti("2"))
 	if math.Abs(float64(multiBtn.W-28)) > 0.5 || math.Abs(float64(multiBtn.H-28)) > 0.5 {
@@ -591,7 +601,7 @@ func TestSidebarHeaderNewSessionAndPickerPopover(t *testing.T) {
 
 	// 3. Single-project scope -> plain click opens draft directly in that scoped project without creating a session.
 	a.bindActivePaneToSession(env.s1.ID)
-	a.agentSelectProjectFilter(env.proj2.ID, false)
+	a.agentSetSingleProjectFilter(env.proj2.ID)
 	tt.Frame()
 	beforeCount = len(a.agent.index.Sessions)
 	tt.ClickAt(hdrNew.X+hdrNew.W/2, hdrNew.Y+hdrNew.H/2)
@@ -1367,28 +1377,35 @@ func TestProjectFilterPopoverRedesignPolishAndInvariants(t *testing.T) {
 	tt.Frame()
 	assertWidthMatches("widened-sidebar-310")
 
-	// 4. Keyboard navigation: auto-focused search, type "Beta" + Enter selects Beta Docs and closes popover.
+	// 4. Keyboard navigation: auto-focused search, type "Beta" + Enter toggles Beta Docs and keeps popover open.
 	tt.Type("Beta")
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if a.agent.sidebarSearch.projectFilterOpen {
-		t.Fatal("expected Enter on matching filtered project to close popover")
+	if !a.agent.sidebarSearch.projectFilterOpen {
+		t.Fatal("expected Enter on matching filtered project to keep popover open for multi-select")
 	}
 	if len(a.agent.sidebarSearch.projectFilterIDs) != 1 || !a.agent.sidebarSearch.projectFilterIDs[env.proj2.ID] {
 		t.Fatalf("expected typing 'Beta' + Enter to select Beta Docs (%s), got %+v", env.proj2.ID, a.agent.sidebarSearch.projectFilterIDs)
 	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if a.agent.sidebarSearch.projectFilterOpen {
+		t.Fatal("expected Escape to close project filter popover")
+	}
 
-	// Reopen, ArrowDown highlights All Projects (0), ArrowDown highlights first project Alpha Repo (1), Enter switches filter.
+	// Reopen, ArrowDown highlights All Projects (0), ArrowDown highlights first project Alpha Repo (1), Enter adds Alpha Repo.
 	click(t, tt, m.SidebarProjectFilterActive("Beta Docs"))
 	tt.Frame()
 	tt.Key(0, ui.KeyDown) // idx 0: All Projects
 	tt.Key(0, ui.KeyDown) // idx 1: Alpha Repo
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if a.agent.sidebarSearch.projectFilterOpen || len(a.agent.sidebarSearch.projectFilterIDs) != 1 || !a.agent.sidebarSearch.projectFilterIDs[env.proj1.ID] {
-		t.Fatalf("expected ArrowDown x2 + Enter to select Alpha Repo (%s), open=%v ids=%+v", env.proj1.ID, a.agent.sidebarSearch.projectFilterOpen, a.agent.sidebarSearch.projectFilterIDs)
+	if !a.agent.sidebarSearch.projectFilterOpen || len(a.agent.sidebarSearch.projectFilterIDs) != 2 || !a.agent.sidebarSearch.projectFilterIDs[env.proj1.ID] || !a.agent.sidebarSearch.projectFilterIDs[env.proj2.ID] {
+		t.Fatalf("expected ArrowDown x2 + Enter to add Alpha Repo alongside Beta Docs, open=%v ids=%+v", a.agent.sidebarSearch.projectFilterOpen, a.agent.sidebarSearch.projectFilterIDs)
 	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
 
 	// 5. Animation Off & ReduceMotion open in 1 frame with no pending entrance animation.
 	for _, tc := range []struct {
@@ -1770,7 +1787,7 @@ func TestSidebarNavigationRenderSnapshots(t *testing.T) {
 	a.setLanguage("zh-Hans")
 	a.prefs.Interface.Scheme = 2
 	tt.SetDark(true)
-	a.agentSelectProjectFilter(env.proj1.ID, false)
+	a.agentSetSingleProjectFilter(env.proj1.ID)
 	tt.Frame()
 	click(t, tt, a.msg().SidebarProjectFilterActive(env.proj1.Name))
 	tt.Advance(200 * time.Millisecond)
@@ -2062,7 +2079,7 @@ func TestSidebarUnreadToggleAndLifecycle(t *testing.T) {
 	var threadSeq atomic.Int64
 	var turnSeq atomic.Int64
 	var h *agentTestHarness
-	h = newAgentTestHarness(t, func(_ *testMockTransport, req protocol.Request) (protocol.Response, error) {
+	h = newAgentTestHarness(t, func(_ *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
 		switch req.Method {
 		case "thread/start":
 			tid := fmt.Sprintf("thr-unread-%d", threadSeq.Add(1))
@@ -2080,15 +2097,15 @@ func TestSidebarUnreadToggleAndLifecycle(t *testing.T) {
 					"updatedAt": 1700000000, "ephemeral": false,
 				},
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "turn/start":
 			turnID := fmt.Sprintf("turn-unread-%d", turnSeq.Add(1))
 			b, _ := json.Marshal(map[string]any{
 				"turn": map[string]any{"id": turnID, "status": "inProgress", "items": []any{}},
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		default:
-			return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
 		}
 	})
 
@@ -2322,6 +2339,20 @@ func TestSidebarUnreadToggleAndLifecycle(t *testing.T) {
 	if cur, ok := a.agentFindSession(s1.ID); !ok || cur.HasUnread {
 		t.Fatalf("expected clicking s1 to clear unread, got %+v", cur)
 	}
+	// While the window is minimized, finishing a turn on the active session must preserve HasUnread until restored.
+	a.winLifecycle.windowMinimized = true
+	a.setAgentSessionStatus(s1.ID, "running", "")
+	a.setAgentSessionStatus(s1.ID, "idle", "")
+	a.markVisibleActiveSessionRead()
+	if cur, ok := a.agentFindSession(s1.ID); !ok || !cur.HasUnread {
+		t.Fatalf("expected minimized window not to auto-clear unread on active s1, got %+v", cur)
+	}
+	a.winLifecycle.windowMinimized = false
+	a.markVisibleActiveSessionRead()
+	pumpWithAdvance(h, a, tt, 30*time.Millisecond)
+	if cur, ok := a.agentFindSession(s1.ID); !ok || cur.HasUnread {
+		t.Fatalf("expected restoring window to clear unread on active s1, got %+v", cur)
+	}
 
 	// 5. Right-click inactive >24h session -> Mark as Unread -> surfaces to Recents without mutating UpdatedAt;
 	//    Mark as Read returns it to Older.
@@ -2427,4 +2458,120 @@ func TestSidebarUnreadToggleAndLifecycle(t *testing.T) {
 	if btn, ok := findSidebarButton(ttOld, settledOld.Title); !ok || btn.H == 0 {
 		t.Fatalf("expected reopened unread session visible in Recents, texts=%v", ttOld.Texts())
 	}
+}
+
+func TestSidebarAutoReadVisibilityGuards(t *testing.T) {
+	env := setupSidebarTestWorkspace(t, "zh-Hans")
+	a, tt, svc := env.a, env.tt, env.svc
+	s1, s2 := env.s1, env.s2
+	a.subsystems.cloudMesh.syncing = true // prevent real iCloud network sync in onMobilePowerResume
+	t.Cleanup(func() { a.subsystems.cloudMesh.syncing = false })
+
+	markUnreadFromServer := func(id string) {
+		t.Helper()
+		_, snap, err := svc.SetSessionUnread(id, true)
+		if err != nil {
+			t.Fatalf("SetSessionUnread(%s, true): %v", id, err)
+		}
+		a.applyAgentIndex(snap)
+	}
+	assertUnread := func(label, id string, want bool) {
+		t.Helper()
+		cur, ok := a.agentFindSession(id)
+		if !ok || cur.HasUnread != want {
+			t.Fatalf("%s: expected client %s HasUnread=%v, got ok=%v sess=%+v", label, id, want, ok, cur)
+		}
+		srvSess, _, sOK := svc.FindSession(id)
+		if !sOK || srvSess.HasUnread != want {
+			t.Fatalf("%s: expected server %s HasUnread=%v, got ok=%v sess=%+v", label, id, want, sOK, srvSess)
+		}
+	}
+	assertLocalUnreadAfterTurn := func(label, id string, want bool) {
+		t.Helper()
+		a.setAgentSessionStatus(id, "running", "")
+		a.setAgentSessionStatus(id, "idle", "")
+		if cur, ok := a.agentFindSession(id); !ok || cur.HasUnread != want {
+			t.Fatalf("%s: expected local %s HasUnread=%v after turn, got ok=%v sess=%+v", label, id, want, ok, cur)
+		}
+	}
+
+	// 1. Mobile background keeps unread until foreground power resume.
+	mobile := false
+	desktop := true
+	a.compactNavB.platformDesktopOverride = &mobile
+	tt.SetSize(390, 844)
+	tt.Frame()
+	a.enterPhoneThreadView()
+	a.onMobilePowerSuspend()
+	assertLocalUnreadAfterTurn("mobile background turn", s1.ID, true)
+	markUnreadFromServer(s1.ID)
+	assertUnread("mobile background index", s1.ID, true)
+	a.onMobilePowerResume()
+	tt.Frame()
+	assertUnread("mobile power resume", s1.ID, false)
+
+	// 2. Phone Session List keeps s1 unread even when s2 is opened, and clears when s1 is opened.
+	a.returnToPhoneSessionList(nil)
+	tt.Frame()
+	assertLocalUnreadAfterTurn("phone session list turn", s1.ID, true)
+	markUnreadFromServer(s1.ID)
+	assertUnread("phone session list index", s1.ID, true)
+	a.enterPhoneThreadView()
+	a.bindActivePaneToSession(s2.ID)
+	tt.Frame()
+	assertUnread("opening s2 preserves s1 unread", s1.ID, true)
+	a.returnToPhoneSessionList(nil)
+	a.enterPhoneThreadView()
+	a.bindActivePaneToSession(s1.ID)
+	tt.Frame()
+	assertUnread("opening s1 clears unread", s1.ID, false)
+
+	// 3. Overlays (in-window Remote Desktop, Settings, Usage, compact sidebar) block auto-read until closed.
+	rd := a.remoteDesktopState()
+	rd.open = true
+	assertLocalUnreadAfterTurn("mobile RD overlay turn", s1.ID, true)
+	markUnreadFromServer(s1.ID)
+	assertUnread("mobile RD overlay index", s1.ID, true)
+	a.closeRemoteDesktop(false)
+	assertUnread("closing RD clears unread", s1.ID, false)
+
+	a.settings.inWindowOpen = true
+	markUnreadFromServer(s1.ID)
+	assertUnread("in-window settings", s1.ID, true)
+	a.settings.inWindowOpen = false
+	a.markVisibleActiveSessionRead()
+	assertUnread("closing settings clears unread", s1.ID, false)
+
+	a.openUsage()
+	markUnreadFromServer(s1.ID)
+	assertUnread("usage overlay", s1.ID, true)
+	a.closeUsage()
+	assertUnread("closing usage clears unread", s1.ID, false)
+
+	tt.SetSize(760, 844)
+	tt.Frame()
+	a.compactNavA.compactSidebarOpen = true
+	markUnreadFromServer(s1.ID)
+	assertUnread("compact sidebar drawer open", s1.ID, true)
+	a.toggleSidebar()
+	assertUnread("closing compact sidebar clears unread", s1.ID, false)
+
+	// Embedded desktop Remote Desktop in Right Panel keeps main chat visible and permits auto-read.
+	a.compactNavB.platformDesktopOverride = &desktop
+	tt.SetSize(1280, 840)
+	tt.Frame()
+	rd.open = true
+	rd.connMeta.embeddedRPBlockID = "rp-1"
+	markUnreadFromServer(s1.ID)
+	assertUnread("embedded desktop RD allows auto-read", s1.ID, false)
+	rd.reset()
+
+	// 4. Unfocused desktop window blocks auto-read until focused again.
+	a.winLifecycle.windowUnfocused = true
+	assertLocalUnreadAfterTurn("desktop unfocused turn", s1.ID, true)
+	markUnreadFromServer(s1.ID)
+	assertUnread("desktop unfocused index", s1.ID, true)
+	a.winLifecycle.windowUnfocused = false
+	a.markVisibleActiveSessionRead()
+	assertUnread("desktop refocused clears unread", s1.ID, false)
 }

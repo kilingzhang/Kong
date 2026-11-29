@@ -5,13 +5,13 @@ package acp
 import (
 	"context"
 
+	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 )
 
 // Capabilities reports runtime capabilities for standard ACP stdio backends.
-func (d *Driver) Capabilities() agentsvc.ProviderCapabilities {
-	return agentsvc.ProviderCapabilities{
-		SupportsNonDestructiveSteer:  false,
+func (d *Driver) Capabilities() agentproto.ProviderCapabilities {
+	return agentproto.ProviderCapabilities{
 		SupportsInSessionModelSwitch: true,
 		SupportsDynamicMCP:           true,
 	}

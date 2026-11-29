@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"kong/internal/testpreview"
 )
 
@@ -17,7 +17,7 @@ func TestTrayPanelRootZoningAndGeometry(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.server.connected = true
-	a.server.status = kongd.ServerStatus{Running: true, Version: kongd.Version, APIRevision: 2}
+	a.server.status = kongrpc.ServerStatus{Running: true, Version: kongrpc.Version, APIRevision: 2}
 	tt := testpreview.NewTester(t, a.trayPanelView, trayPanelWidth, trayPanelRootHeight)
 
 	for _, want := range []struct {
@@ -155,11 +155,11 @@ func TestTrayPanelSubmenuZoningAndLocalization(t *testing.T) {
 
 			// 1. Submenu contains ONLY server-scoped items, never Open Kong, with clean ellipsis & zero question marks.
 			a.server.connected = true
-			a.server.status = kongd.ServerStatus{
+			a.server.status = kongrpc.ServerStatus{
 				Running:    true,
-				Version:    kongd.Version,
+				Version:    kongrpc.Version,
 				SocketPath: "/tmp/kong-test/server.sock",
-				Network:    kongd.NetworkStatus{Address: "macbook.tail1234.ts.net"},
+				Network:    kongrpc.NetworkStatus{Address: "macbook.tail1234.ts.net"},
 			}
 			subTT := testpreview.NewTester(t, a.trayServerSubmenuView, traySubmenuWidth, traySubmenuHeight)
 			if subTT.HasText(tc.openKong) {
@@ -185,7 +185,7 @@ func TestTrayPanelSubmenuZoningAndLocalization(t *testing.T) {
 
 			// 2. When stopped without endpoints, disabled items (0:Local, 1:Remote, 2:Pair, 4:Restart) are skipped by KeyDown.
 			a.server.connected = false
-			a.server.status = kongd.ServerStatus{}
+			a.server.status = kongrpc.ServerStatus{}
 			a.subsystems.trayPanel.subOpen = true
 			a.subsystems.trayPanel.subKeyboard = true
 			a.subsystems.trayPanel.subSelected = a.firstEnabledSubmenuIndex()
@@ -240,7 +240,7 @@ func TestTrayPanelLocalEndpointUsesHomeAbbreviation(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.motion = int(motionOff)
 	a.server.connected = true
-	a.server.status = kongd.ServerStatus{Running: true, SocketPath: sock}
+	a.server.status = kongrpc.ServerStatus{Running: true, SocketPath: sock}
 
 	subTT := testpreview.NewTester(t, a.trayServerSubmenuView, traySubmenuWidth, traySubmenuHeight)
 	if !subTT.HasText("~/Library/Application Support/Kong/server.sock") {
@@ -382,11 +382,11 @@ func TestTrayPanelCopyFeedbackAndTimers(t *testing.T) {
 
 	// 2. Local Endpoint and Remote Address in Server submenu copy in place without closing submenu.
 	a.server.connected = true
-	a.server.status = kongd.ServerStatus{
+	a.server.status = kongrpc.ServerStatus{
 		Running:    true,
-		Version:    kongd.Version,
+		Version:    kongrpc.Version,
 		SocketPath: "/tmp/kong-test/server.sock",
-		Network:    kongd.NetworkStatus{Address: "kong-mini.tail1234.ts.net"},
+		Network:    kongrpc.NetworkStatus{Address: "kong-mini.tail1234.ts.net"},
 	}
 	a.subsystems.trayPanel.subOpen = true
 	subTT := testpreview.NewTester(t, a.trayServerSubmenuView, traySubmenuWidth, traySubmenuHeight)
@@ -447,10 +447,10 @@ func TestTrayPanelMotionOffAndReduceMotion(t *testing.T) {
 	b.prefs.Interface.Language = "en"
 	b.motion = int(motionNatural)
 	b.server.connected = true
-	b.server.status = kongd.ServerStatus{
+	b.server.status = kongrpc.ServerStatus{
 		Running:    true,
 		SocketPath: "/tmp/kong-test/server.sock",
-		Network:    kongd.NetworkStatus{Address: "macbook.tail1234.ts.net"},
+		Network:    kongrpc.NetworkStatus{Address: "macbook.tail1234.ts.net"},
 	}
 	subTT := ui.NewTesterWith(b.trayServerSubmenuView, traySubmenuWidth, traySubmenuHeight, ui.TesterOptions{
 		Preferences: ui.Preferences{ReduceMotion: true},
@@ -495,13 +495,13 @@ func TestTrayPanelRenderArtifacts(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.server.connected = true
-	a.server.status = kongd.ServerStatus{
+	a.server.status = kongrpc.ServerStatus{
 		Running:     true,
-		Version:     kongd.Version,
+		Version:     kongrpc.Version,
 		APIRevision: 2,
 		StartedAt:   time.Now().Add(-24 * time.Minute),
 		SocketPath:  "/tmp/office-mac/server.sock",
-		Network:     kongd.NetworkStatus{Address: "macbook.tail1234.ts.net"},
+		Network:     kongrpc.NetworkStatus{Address: "macbook.tail1234.ts.net"},
 	}
 	rootTT := ui.NewTester(a.trayPanelView, trayPanelWidth, trayPanelRootHeight)
 	save("tray-root-en-light", rootTT)
@@ -522,12 +522,12 @@ func TestTrayPanelRenderArtifacts(t *testing.T) {
 	b := newApp()
 	b.prefs.Interface.Language = "zh-Hans"
 	b.server.connected = true
-	b.server.status = kongd.ServerStatus{
+	b.server.status = kongrpc.ServerStatus{
 		Running:     true,
-		Version:     kongd.Version,
+		Version:     kongrpc.Version,
 		APIRevision: 2,
 		SocketPath:  "/tmp/office-mac/server.sock",
-		Network:     kongd.NetworkStatus{Address: "macbook.tail1234.ts.net"},
+		Network:     kongrpc.NetworkStatus{Address: "macbook.tail1234.ts.net"},
 	}
 	subTT := ui.NewTester(b.trayServerSubmenuView, traySubmenuWidth, traySubmenuHeight)
 	subTT.Advance(220 * time.Millisecond)
@@ -546,7 +546,7 @@ func TestTrayPanelRenderArtifacts(t *testing.T) {
 	b.prefs.Interface.Scheme = 2
 	subTT.SetDark(true)
 	b.server.connected = false
-	b.server.status = kongd.ServerStatus{}
+	b.server.status = kongrpc.ServerStatus{}
 	subTT.Move(24, 150)
 	subTT.Advance(200 * time.Millisecond)
 	save("tray-submenu-zh-dark-stopped", subTT)

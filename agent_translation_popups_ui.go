@@ -4,7 +4,6 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
 	"kong/internal/translate"
-	"kong/internal/workbench"
 	"kong/locales"
 	"strconv"
 	"strings"
@@ -224,8 +223,8 @@ func (a *app) renderHoverTranslateActionButton(c *ui.Context, args hoverTranslat
 // loading/error retry controls, and collapsible expressions card beneath an assistant
 // or commentary message.
 func (a *app) renderAssistantTranslationOverlay(c *ui.Context, args assistantTranslationOverlayArgs) {
-	t, p, tones, tx, pv, blockID, sv, item, mdOpts :=
-		args.t, args.p, args.tones, args.tx, args.pv, args.blockID, args.sv, args.item, args.mdOpts
+	t, p, tones, tx, pv, blockID, sv, item :=
+		args.t, args.p, args.tones, args.tx, args.pv, args.blockID, args.sv, args.item
 	if a == nil || item == nil || !a.prefs.Translation.Enabled || !item.Completed || item.Status == "running" {
 		return
 	}
@@ -248,17 +247,6 @@ func (a *app) renderAssistantTranslationOverlay(c *ui.Context, args assistantTra
 
 	if ov.Status == "translating" {
 		if mode != translationModeEnglish {
-			streamText := strings.TrimSpace(ov.ReadingText)
-			if streamText == "" {
-				streamText = strings.TrimSpace(ov.Translated)
-			}
-			if streamText != "" && mode == translationModeBilingual {
-				ui.Column(c.Key("tr-stream-"+itemKey)).FillWidth().MinWidth(0).Padding(8, 0, 2, 0).Gap(6).Children(func() {
-					ui.Box(c).FillWidth().Height(0.5).Background(tones.CardBorder.Alpha(0.55))
-					ui.Text(c, tx.ChatTransTranslationHeading()).FontSize(11.5).FontWeight(500).TextColor(tones.Tertiary).SingleLine()
-					workbench.RenderMarkdown(c, streamText, mdOpts, true)
-				})
-			}
 			ui.Row(c.Key("tr-loading-"+itemKey)).FillWidth().Padding(6, 0, 2, 0).Gap(6).AlignItems(ui.Center).Children(func() {
 				renderPixelOrbitSpinner(c, 11, t.Dark, p, a.motion == int(motionOff) || c.Preferences().ReduceMotion)
 				ui.Text(c, tx.ChatTransTranslating()).FontSize(11.5).TextColor(tones.Tertiary).SingleLine().Grow(1).MinWidth(0)
@@ -295,32 +283,6 @@ func (a *app) renderAssistantTranslationOverlay(c *ui.Context, args assistantTra
 			})
 		})
 		return
-	}
-
-	if ov.Status == "ready" && mode == translationModeBilingual {
-		bodyText := strings.TrimSpace(ov.ReadingText)
-		if bodyText == "" {
-			bodyText = strings.TrimSpace(ov.Translated)
-		}
-		if bodyText != "" {
-			trCol := ui.Column(c.Key("tr-bilingual-"+itemKey)).FillWidth().MinWidth(0).Padding(8, 0, 2, 0).Gap(6)
-			trCol.Children(func() {
-				ui.Box(c).FillWidth().Height(0.5).Background(tones.CardBorder.Alpha(0.55))
-				ui.Text(c, tx.ChatTransTranslationHeading()).FontSize(11.5).FontWeight(500).TextColor(tones.Tertiary).SingleLine()
-				trMdEl := workbench.RenderMarkdown(c, bodyText, mdOpts, false)
-				if pv != nil && item.Kind == "assistant" {
-					if pv.citations.citationMessageIDs == nil {
-						pv.citations.citationMessageIDs = make(map[uint64]string)
-					}
-					pv.citations.citationMessageIDs[trMdEl.ID()] = item.ID
-					if pv.citations.citationMessageElementIDs == nil {
-						pv.citations.citationMessageElementIDs = make(map[string][]uint64)
-					}
-					pv.citations.citationMessageElementIDs[item.ID] = append(pv.citations.citationMessageElementIDs[item.ID], trMdEl.ID())
-					a.renderAgentCitationHighlight(c, p, pv, item.ID, trMdEl.ID(), trCol)
-				}
-			})
-		}
 	}
 
 	if ov.Status == "ready" && a.prefs.Translation.LearningEnabled && len(ov.Phrases) > 0 {
@@ -474,6 +436,97 @@ func (a *app) renderSelectionTranslationPopup(c *ui.Context, host ui.Element, ar
 	})
 }
 
+func (a *app) renderSelectionTranslationPopupHeader(c *ui.Context, args selectionTranslationPopupWithArgs, dirBadge string) {
+	p, tones, tx, keyID, pop, dismiss := args.p, args.tones, args.tx, args.keyID, args.pop, args.dismiss
+	ui.Row(c.Key("sel-tr-hdr-" + keyID)).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+		globeIcon.standardView(c, p.Accent)
+		ui.Text(c, tx.ExtTransName()).FontSize(12.5).FontWeight(600).TextColor(p.Text).SingleLine()
+		ui.Box(c).Padding(1, 6).Radius(5).Background(p.Accent.Alpha(0.12)).Shrink(0).Children(func() {
+			ui.Text(c, dirBadge).FontSize(10.5).FontWeight(500).TextColor(p.Accent).SingleLine()
+		})
+		ui.Box(c).Grow(1)
+		speakText := pop.sourceText
+		speakLang := "en-US"
+		if pop.direction == "zh_to_en" {
+			if pop.loading {
+				speakText = ""
+			} else {
+				speakText = pop.translation
+			}
+		}
+		if hasSpeakableText(speakText) {
+			speaking := a.isSpeakingText(speakText)
+			speakTip := tx.ChatSelectionSpeak()
+			speakBg := p.SurfaceSubtle
+			speakBorder := tones.CardBorder
+			speakFg := tones.Secondary
+			if speaking {
+				speakTip = tx.ChatSelectionStopSpeakingTip()
+				speakBg = p.AccentContainer
+				speakBorder = p.Accent.Alpha(0.30)
+				speakFg = p.AccentOnContainer
+			}
+			speakBtn := ui.ButtonBase(c.Key("sel-tr-speak-"+keyID)).
+				Size(24, 24).Radius(6).Center().Shrink(0).
+				Background(speakBg).Border(0.5, speakBorder).
+				Label(speakTip).Tooltip(speakTip)
+			if !speaking {
+				if speakBtn.Pressed() {
+					speakBtn.Background(p.Pressed)
+				} else if speakBtn.Hovered() {
+					speakBtn.Background(p.Hover)
+				}
+			}
+			speakBtn.Children(func() {
+				if speaking {
+					speakerMutedIcon.standardView(c, speakFg)
+				} else {
+					speakerLoudIcon.standardView(c, speakFg)
+				}
+			})
+			speakBtn.OnClick(func() {
+				a.toggleSpeakText(c, speakText, speakLang)
+			})
+		}
+		if !pop.loading && pop.translation != "" {
+			copied := !pop.copiedUntil.IsZero() && c.Now().Before(pop.copiedUntil)
+			copyLbl := tx.ServerCopy()
+			if copied {
+				copyLbl = tx.ServerCopied()
+			}
+			copyBtn := ui.ButtonBase(c.Key("sel-tr-copy-"+keyID)).
+				Height(24).Padding(0, 8).Radius(6).Gap(4).Center().Shrink(0).
+				Background(p.SurfaceSubtle).Border(0.5, tones.CardBorder).
+				Label(copyLbl).Tooltip(copyLbl)
+			copyBtn.Children(func() {
+				if copied {
+					checkIcon.standardView(c, p.Accent)
+				} else {
+					copyIcon.standardView(c, tones.Secondary)
+				}
+				ui.Text(c, copyLbl).FontSize(11).TextColor(tones.Secondary).SingleLine()
+			})
+			copyBtn.OnClick(func() {
+				c.Services().WriteClipboard(pop.translation)
+				pop.copiedUntil = c.Now().Add(1800 * time.Millisecond)
+				a.invalidateAllWindows()
+			})
+		}
+		closeBtn := ui.ButtonBase(c.Key("sel-tr-close-"+keyID)).
+			Size(24, 24).Radius(6).Center().Shrink(0).
+			Label(tx.UsageClose()).Tooltip(tx.UsageClose())
+		if closeBtn.Pressed() {
+			closeBtn.Background(p.Pressed)
+		} else if closeBtn.Hovered() {
+			closeBtn.Background(p.Hover)
+		}
+		closeBtn.Children(func() {
+			closeIcon.standardView(c, tones.Secondary)
+		})
+		closeBtn.OnClick(dismiss)
+	})
+}
+
 func (a *app) renderSelectionTranslationPopupWith(c *ui.Context, host ui.Element, args selectionTranslationPopupWithArgs) {
 	t, p, tones, tx, keyID, pop, dismiss, retry :=
 		args.t, args.p, args.tones, args.tx, args.keyID, args.pop, args.dismiss, args.retry
@@ -490,51 +543,7 @@ func (a *app) renderSelectionTranslationPopupWith(c *ui.Context, host ui.Element
 	}
 
 	renderBody := func() {
-		// Header: globe + plugin name + direction pill + Copy + Close
-		ui.Row(c.Key("sel-tr-hdr-" + keyID)).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-			globeIcon.standardView(c, p.Accent)
-			ui.Text(c, tx.ExtTransName()).FontSize(12.5).FontWeight(600).TextColor(p.Text).SingleLine()
-			ui.Box(c).Padding(1, 6).Radius(5).Background(p.Accent.Alpha(0.12)).Shrink(0).Children(func() {
-				ui.Text(c, dirBadge).FontSize(10.5).FontWeight(500).TextColor(p.Accent).SingleLine()
-			})
-			ui.Box(c).Grow(1)
-			if !pop.loading && pop.translation != "" {
-				copied := !pop.copiedUntil.IsZero() && c.Now().Before(pop.copiedUntil)
-				copyLbl := tx.ServerCopy()
-				if copied {
-					copyLbl = tx.ServerCopied()
-				}
-				copyBtn := ui.ButtonBase(c.Key("sel-tr-copy-"+keyID)).
-					Height(24).Padding(0, 8).Radius(6).Gap(4).Center().Shrink(0).
-					Background(p.SurfaceSubtle).Border(0.5, tones.CardBorder).
-					Label(copyLbl).Tooltip(copyLbl)
-				copyBtn.Children(func() {
-					if copied {
-						checkIcon.standardView(c, p.Accent)
-					} else {
-						copyIcon.standardView(c, tones.Secondary)
-					}
-					ui.Text(c, copyLbl).FontSize(11).TextColor(tones.Secondary).SingleLine()
-				})
-				copyBtn.OnClick(func() {
-					c.Services().WriteClipboard(pop.translation)
-					pop.copiedUntil = c.Now().Add(1800 * time.Millisecond)
-					a.invalidateAllWindows()
-				})
-			}
-			closeBtn := ui.ButtonBase(c.Key("sel-tr-close-"+keyID)).
-				Size(24, 24).Radius(6).Center().Shrink(0).
-				Label(tx.UsageClose()).Tooltip(tx.UsageClose())
-			if closeBtn.Pressed() {
-				closeBtn.Background(p.Pressed)
-			} else if closeBtn.Hovered() {
-				closeBtn.Background(p.Hover)
-			}
-			closeBtn.Children(func() {
-				closeIcon.standardView(c, tones.Secondary)
-			})
-			closeBtn.OnClick(dismiss)
-		})
+		a.renderSelectionTranslationPopupHeader(c, args, dirBadge)
 
 		// Selected source excerpt
 		ui.Row(c.Key("sel-tr-src-"+keyID)).FillWidth().Padding(6, 8).Radius(7).

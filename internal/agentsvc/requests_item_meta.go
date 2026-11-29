@@ -6,35 +6,18 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 	"io"
 	"os"
 	"strings"
 	"time"
 )
 
-func (s *Service) recordTokenUsage(threadID string, usage protocol.ThreadTokenUsage) {
+func (s *Service) recordTokenUsageSnapshot(threadID string, snap TokenUsageSnapshot) {
 	sess, _, ok := s.store.FindSessionByThreadID(threadID)
 	if !ok {
 		return
 	}
 	model := resolveSpeedModel(sess.UserSelection.Model, nil)
-	snap := TokenUsageSnapshot{
-		TotalTokens:               usage.Total.TotalTokens,
-		InputTokens:               usage.Total.InputTokens,
-		CachedInputTokens:         usage.Total.CachedInputTokens,
-		OutputTokens:              usage.Total.OutputTokens,
-		ReasoningOutputTokens:     usage.Total.ReasoningOutputTokens,
-		LastTurnTotalTokens:       usage.Last.TotalTokens,
-		LastInputTokens:           usage.Last.InputTokens,
-		LastCachedInputTokens:     usage.Last.CachedInputTokens,
-		LastOutputTokens:          usage.Last.OutputTokens,
-		LastReasoningOutputTokens: usage.Last.ReasoningOutputTokens,
-	}
-	if usage.ModelContextWindow != nil {
-		v := *usage.ModelContextWindow
-		snap.ModelContextWindow = &v
-	}
 
 	s.tokens.tokenMu.Lock()
 	prev, hasPrev := s.tokens.tokenUsageBySession[sess.ID]
@@ -493,14 +476,6 @@ func (s *Service) clearSessionRuntimeMeta(sessionID string) {
 	s.streams.itemMetaMu.Unlock()
 }
 
-func userMessageClientID(raw protocol.ThreadItem) string {
-	u, ok := raw.(*protocol.UserMessageThreadItem)
-	if !ok || u == nil || u.ClientID == nil {
-		return ""
-	}
-	return *u.ClientID
-}
-
 func (s *Service) isSteeredClientID(sessionID, clientID string) bool {
 	if sessionID == "" || clientID == "" {
 		return false
@@ -515,19 +490,9 @@ func (s *Service) isSteeredClientID(sessionID, clientID string) bool {
 	return false
 }
 
-func (s *Service) overlayHydratedTurnMeta(sessionID string, rawTurns []protocol.Turn, turns []HydrateTurn) {
+func (s *Service) overlayHydratedTurnMetaByClientID(sessionID string, clientIDByItemID map[string]string, turns []HydrateTurn) {
 	if sessionID == "" || len(turns) == 0 {
 		return
-	}
-	clientIDByItemID := make(map[string]string)
-	for _, rt := range rawTurns {
-		for _, w := range rt.Items {
-			if cid := userMessageClientID(w.Value); cid != "" {
-				if id := threadItemID(w.Value); id != "" {
-					clientIDByItemID[id] = cid
-				}
-			}
-		}
 	}
 	for i := range turns {
 		turnID := turns[i].TurnID

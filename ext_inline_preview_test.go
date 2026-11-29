@@ -9,7 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 )
 
 func TestInlineArtideckPreviewDisclosureAndRetry(t *testing.T) {
@@ -138,7 +138,7 @@ func TestInlineArtideckPreviewCacheScopeAndOpaqueAlias(t *testing.T) {
 		t.Fatal("preview page leaked between sessions")
 	}
 	for _, page := range []*inlineArtideckPreview{first, second} {
-		u, err := a.subsystems.extUI.bridge.ensureOriginURL(a.serverClientFor, localServerID, kongd.PluginIssueViewTicketInput{PluginID: card.PluginID, ProjectRoot: root, RouteKind: "hub", Subpath: "document/" + card.Slug}, kongd.PluginIssueViewTicketOutput{Ticket: "ticket"})
+		u, err := a.subsystems.extUI.bridge.ensureOriginURL(a.serverClientFor, localServerID, kongrpc.PluginIssueViewTicketInput{PluginID: card.PluginID, ProjectRoot: root, RouteKind: "hub", Subpath: "document/" + card.Slug}, kongrpc.PluginIssueViewTicketOutput{Ticket: "ticket"})
 		if err != nil {
 			t.Fatal(err)
 		}

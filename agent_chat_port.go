@@ -1,0 +1,29 @@
+package main
+
+import (
+	"context"
+
+	"kong/internal/client/agentchat"
+)
+
+func (a *app) chatPort() agentchat.Port {
+	return agentchat.NewPort(appRPCCaller{app: a})
+}
+
+type appRPCCaller struct {
+	app *app
+}
+
+func (c appRPCCaller) Call(ctx context.Context, serverID, method string, params, out any) (uint64, error) {
+	sid := normalizeServerID(serverID)
+	switch method {
+	case "agent.session.attach", "agent.turn.start", "agent.turn.enqueue", "agent.turn.steer":
+		_, gen, err := c.app.callAgentRPCWithGeneration(ctx, sid, method, params, out)
+		return gen, err
+	case "provider.task.stop":
+		return c.app.callServerNode(ctx, sid, method, params, out)
+	default:
+		_, err := c.app.callAgentRPC(ctx, sid, method, params, out)
+		return 0, err
+	}
+}

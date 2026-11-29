@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
@@ -59,7 +58,7 @@ func (a *app) readAgentMemorySources(card *agentMemoryCitationCard, serverID str
 		} else if serverID == localServerID && !a.winLifecycle.runtimeReady {
 			sources = agentsvc.ReadMemoryCitationSources(ctx, entries)
 		}
-		mygo.RunOnMain(func() {
+		a.postHubUIUpdate(func() {
 			if card.open && card.read == read {
 				read.sources = sources
 				read.done = true

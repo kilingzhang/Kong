@@ -525,7 +525,7 @@ type sharedMCPAttachment struct {
 	toolsSig string
 }
 
-func visibleToolsSignature(tools []ToolDescriptor) string {
+func VisibleToolsSignature(tools []ToolDescriptor) string {
 	if len(tools) == 0 {
 		return ""
 	}
@@ -546,12 +546,12 @@ func (s *Service) recordSessionMCPToken(sessionID, endpoint, token string) {
 	if sid == "" || ep == "" || tok == "" {
 		return
 	}
-	s.codex.proc.mu.Lock()
-	if s.codex.proc.sessionMCPTokenBySess == nil {
-		s.codex.proc.sessionMCPTokenBySess = make(map[string]sharedMCPToken)
+	s.codex.mcp.mu.Lock()
+	if s.codex.mcp.tokenBySession == nil {
+		s.codex.mcp.tokenBySession = make(map[string]sharedMCPToken)
 	}
-	s.codex.proc.sessionMCPTokenBySess[sid] = sharedMCPToken{endpoint: ep, token: tok}
-	s.codex.proc.mu.Unlock()
+	s.codex.mcp.tokenBySession[sid] = sharedMCPToken{endpoint: ep, token: tok}
+	s.codex.mcp.mu.Unlock()
 }
 
 func (s *Service) recordSharedMCPAttachment(sessionID, threadID, endpoint, token, toolsSig string) {
@@ -562,21 +562,21 @@ func (s *Service) recordSharedMCPAttachment(sessionID, threadID, endpoint, token
 	if sid == "" || tid == "" || ep == "" || tok == "" {
 		return
 	}
-	s.codex.proc.mu.Lock()
-	if s.codex.proc.sharedMCPBySession == nil {
-		s.codex.proc.sharedMCPBySession = make(map[sharedMCPThreadKey]sharedMCPAttachment)
+	s.codex.mcp.mu.Lock()
+	if s.codex.mcp.sharedBySession == nil {
+		s.codex.mcp.sharedBySession = make(map[sharedMCPThreadKey]sharedMCPAttachment)
 	}
-	s.codex.proc.sharedMCPBySession[sharedMCPThreadKey{sessionID: sid, threadID: tid}] = sharedMCPAttachment{
+	s.codex.mcp.sharedBySession[sharedMCPThreadKey{sessionID: sid, threadID: tid}] = sharedMCPAttachment{
 		endpoint: ep,
 		token:    tok,
 		threadID: tid,
 		toolsSig: strings.TrimSpace(toolsSig),
 	}
-	if s.codex.proc.sessionMCPTokenBySess == nil {
-		s.codex.proc.sessionMCPTokenBySess = make(map[string]sharedMCPToken)
+	if s.codex.mcp.tokenBySession == nil {
+		s.codex.mcp.tokenBySession = make(map[string]sharedMCPToken)
 	}
-	s.codex.proc.sessionMCPTokenBySess[sid] = sharedMCPToken{endpoint: ep, token: tok}
-	s.codex.proc.mu.Unlock()
+	s.codex.mcp.tokenBySession[sid] = sharedMCPToken{endpoint: ep, token: tok}
+	s.codex.mcp.mu.Unlock()
 }
 
 func (s *Service) clearSharedMCPAttachment(sessionID string) {
@@ -584,14 +584,14 @@ func (s *Service) clearSharedMCPAttachment(sessionID string) {
 	if sid == "" {
 		return
 	}
-	s.codex.proc.mu.Lock()
-	for k := range s.codex.proc.sharedMCPBySession {
+	s.codex.mcp.mu.Lock()
+	for k := range s.codex.mcp.sharedBySession {
 		if k.sessionID == sid {
-			delete(s.codex.proc.sharedMCPBySession, k)
+			delete(s.codex.mcp.sharedBySession, k)
 		}
 	}
-	delete(s.codex.proc.sessionMCPTokenBySess, sid)
-	s.codex.proc.mu.Unlock()
+	delete(s.codex.mcp.tokenBySession, sid)
+	s.codex.mcp.mu.Unlock()
 }
 
 func (s *Service) isSharedMCPAttached(sessionID, threadID, endpoint, token, toolsSig string) bool {
@@ -600,9 +600,9 @@ func (s *Service) isSharedMCPAttached(sessionID, threadID, endpoint, token, tool
 	if sid == "" {
 		return true
 	}
-	s.codex.proc.mu.Lock()
-	att, ok := s.codex.proc.sharedMCPBySession[sharedMCPThreadKey{sessionID: sid, threadID: tid}]
-	s.codex.proc.mu.Unlock()
+	s.codex.mcp.mu.Lock()
+	att, ok := s.codex.mcp.sharedBySession[sharedMCPThreadKey{sessionID: sid, threadID: tid}]
+	s.codex.mcp.mu.Unlock()
 	if strings.TrimSpace(endpoint) == "" {
 		return !ok
 	}
@@ -701,13 +701,6 @@ func (s *Service) HasActiveTurn(sessionID string) bool {
 	return s.isTurnActive(sessionID)
 }
 
-func (s *Service) hasExternalLiveProviderSession(sessionID string) bool {
-	s.providers.providerMu.Lock()
-	managed := s.providers.providerSessions[sessionID]
-	s.providers.providerMu.Unlock()
-	return managed != nil && managed.ps != nil && managed.ps.Alive() && !managed.caps.DriverManagedTurnLifecycle
-}
-
 type mcpSessionToucher interface {
 	TouchSession(sessionID string)
 }
@@ -729,9 +722,9 @@ func (s *Service) liveAttachedMCP(sessionID string) (endpoint, token string, ok 
 	if ps != nil && ps.Alive() {
 		return endpoint, token, true
 	}
-	s.codex.proc.mu.Lock()
-	tok, tokOK := s.codex.proc.sessionMCPTokenBySess[strings.TrimSpace(sessionID)]
-	s.codex.proc.mu.Unlock()
+	s.codex.mcp.mu.Lock()
+	tok, tokOK := s.codex.mcp.tokenBySession[strings.TrimSpace(sessionID)]
+	s.codex.mcp.mu.Unlock()
 	if tokOK && tok.endpoint != "" && tok.token != "" {
 		return tok.endpoint, tok.token, true
 	}
@@ -784,17 +777,19 @@ func (s *Service) liveSessionSnapshot(sessionID string, sess Session) LiveSessio
 		drv := strings.ToLower(strings.TrimSpace(activeBinding.Driver))
 		switch drv {
 		case DriverCodex:
-			if s.isThreadLoaded(tid) {
-				return LiveSessionSnapshot{
-					Active:             true,
-					Driver:             activeBinding.Driver,
-					ProviderInstanceID: activeBinding.ProviderInstanceID,
-					ServerID:           activeBinding.ServerID,
-					NativeThreadID:     tid,
-					RuntimeMode:        NormalizeRuntimeMode(sess.RuntimeMode),
-					Model:              sess.UserSelection.Model,
-					Effort:             sess.UserSelection.Effort,
-					ServiceTier:        sess.UserSelection.ServiceTier,
+			if codexDrv, ok := s.DriverForEngine(EngineCodex); ok && codexDrv != nil {
+				if ds, ok := codexDrv.(DaemonStatusProvider); ok && ds.IsThreadLoaded(tid) {
+					return LiveSessionSnapshot{
+						Active:             true,
+						Driver:             activeBinding.Driver,
+						ProviderInstanceID: activeBinding.ProviderInstanceID,
+						ServerID:           activeBinding.ServerID,
+						NativeThreadID:     tid,
+						RuntimeMode:        NormalizeRuntimeMode(sess.RuntimeMode),
+						Model:              sess.UserSelection.Model,
+						Effort:             sess.UserSelection.Effort,
+						ServiceTier:        sess.UserSelection.ServiceTier,
+					}
 				}
 			}
 		case DriverACP:

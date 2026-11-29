@@ -1,42 +1,40 @@
-package agentsvc
+package agentsvc_test
 
 import (
 	"context"
 	"encoding/json"
-	"os"
+	"kong/internal/agentsvc"
+	"kong/internal/agentsvc/codex"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/dominicnunez/codex-sdk-go/appserver"
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 )
 
 func setupSubagentTestService(
 	t *testing.T,
-	onSend func(req protocol.Request) (protocol.Response, error),
-) (*Service, Project, Session, *mockTransport, chan SessionEvent) {
+	onSend func(req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error),
+) (*agentsvc.Service, agentsvc.Project, agentsvc.Session, *codexMockTransport, chan agentsvc.SessionEvent) {
 	t.Helper()
-	events := make(chan SessionEvent, 128)
-	var tr *mockTransport
+	events := make(chan agentsvc.SessionEvent, 128)
+	var tr *codexMockTransport
 	tmp := t.TempDir()
-	tr = &mockTransport{
-		onSend: func(_ context.Context, req protocol.Request) (protocol.Response, error) {
+	tr = &codexMockTransport{
+		onSend: func(_ context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
 			switch req.Method {
 			case "account/read":
 				b, _ := json.Marshal(map[string]any{
 					"requiresOpenaiAuth": false,
 					"account":            map[string]any{"type": "chatgpt", "email": "dev@example.com", "planType": "plus"},
 				})
-				return protocol.Response{ID: req.ID, Result: b}, nil
+				return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 			case "model/list":
 				b, _ := json.Marshal(map[string]any{"data": []any{map[string]any{
 					"id": "gpt-5.4", "model": "gpt-5.4", "displayName": "GPT-5.4", "isDefault": true,
 					"defaultReasoningEffort": "medium",
 				}}})
-				return protocol.Response{ID: req.ID, Result: b}, nil
+				return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 			case "thread/resume":
 				b, _ := json.Marshal(map[string]any{
 					"approvalPolicy": "on-request", "approvalsReviewer": "user",
@@ -49,35 +47,36 @@ func setupSubagentTestService(
 						"updatedAt": 1700000000, "ephemeral": false,
 					},
 				})
-				return protocol.Response{ID: req.ID, Result: b}, nil
+				return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 			}
 			if onSend != nil {
 				return onSend(req)
 			}
-			return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
 		},
 	}
-	proc := appserver.NewProcessFromClient(protocol.NewClient(tr))
-	svc, err := New(Options{
+	svc, err := agentsvc.New(agentsvc.Options{
 		StateDir:      filepath.Join(tmp, "state"),
 		ServerVersion: "0.156.0",
-		OnSessionEvent: func(ev SessionEvent) {
+		OnSessionEvent: func(ev agentsvc.SessionEvent) {
 			select {
 			case events <- ev:
 			default:
 			}
 		},
-		ProcessFactory: func(context.Context) (*appserver.Process, string, error) {
-			return proc, "/usr/local/bin/codex", nil
+		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
+			return tr, "/usr/local/bin/codex", nil
 		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	drv := codex.NewDriver(codex.Options{Service: svc})
+	svc.RegisterDriver(drv)
 	t.Cleanup(func() { _ = svc.Close() })
-	svc.subagents.disableSubagentParentWake = true
+	svc.TestSubagentsDisableParentWake(true)
 
-	if _, _, err := svc.ensureProcess(context.Background()); err != nil {
+	if err := drv.EnsureProcessReady(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	proj, _, err := svc.AddProject("SubagentTest", tmp)
@@ -88,7 +87,7 @@ func setupSubagentTestService(
 	if err != nil {
 		t.Fatal(err)
 	}
-	parent, _, err = svc.store.UpdateSession(parent.ID, func(st *Session) {
+	parent, _, err = svc.TestStore().UpdateSession(parent.ID, func(st *agentsvc.Session) {
 		st.SetActiveNativeThreadID("th-root")
 		st.Status = "running"
 	})
@@ -98,10 +97,10 @@ func setupSubagentTestService(
 	return svc, proj, parent, tr, events
 }
 
-func collectEventsUntil(events <-chan SessionEvent, wait time.Duration, stop func(SessionEvent) bool) []SessionEvent {
+func collectEventsUntil(events <-chan agentsvc.SessionEvent, wait time.Duration, stop func(agentsvc.SessionEvent) bool) []agentsvc.SessionEvent {
 	deadline := time.NewTimer(wait)
 	defer deadline.Stop()
-	var out []SessionEvent
+	var out []agentsvc.SessionEvent
 	for {
 		select {
 		case ev := <-events:
@@ -116,16 +115,16 @@ func collectEventsUntil(events <-chan SessionEvent, wait time.Duration, stop fun
 }
 
 func TestSubagentFormattingHelpers(t *testing.T) {
-	if got := FormatSubagentDisplayTitle("/root/shared_markup_entry", "", "", "th-1"); got != "Shared Markup Entry" {
+	if got := agentsvc.FormatSubagentDisplayTitle("/root/shared_markup_entry", "", "", "th-1"); got != "Shared Markup Entry" {
 		t.Fatalf("unexpected title from agentPath: %q", got)
 	}
-	if got := FormatSubagentDisplayTitle("/root", "code_reviewer", "", "th-2"); got != "Code Reviewer" {
+	if got := agentsvc.FormatSubagentDisplayTitle("/root", "code_reviewer", "", "th-2"); got != "Code Reviewer" {
 		t.Fatalf("unexpected title from role: %q", got)
 	}
-	if got := FormatSubagentDisplayTitle("/root", "", "/root", "thread_abcdef"); got != "Agent abcdef" {
+	if got := agentsvc.FormatSubagentDisplayTitle("/root", "", "/root", "thread_abcdef"); got != "Agent abcdef" {
 		t.Fatalf("unexpected fallback title: %q", got)
 	}
-	preview := CleanSubagentResultPreview("## Summary\n- **Updated** `codex_ui.go` cleanly\n\nNext line here", 40)
+	preview := agentsvc.CleanSubagentResultPreview("## Summary\n- **Updated** `codex_ui.go` cleanly\n\nNext line here", 40)
 	if !strings.HasPrefix(preview, "Summary Updated codex_ui.go") || !strings.HasSuffix(preview, "...") {
 		t.Fatalf("unexpected cleaned preview: %q", preview)
 	}
@@ -133,7 +132,7 @@ func TestSubagentFormattingHelpers(t *testing.T) {
 
 func TestSubagentCanonicalDedupNoiseAndProgress(t *testing.T) {
 	ctx := context.Background()
-	svc, _, parent, tr, events := setupSubagentTestService(t, func(req protocol.Request) (protocol.Response, error) {
+	svc, _, parent, tr, events := setupSubagentTestService(t, func(req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
 		if req.Method == "thread/read" {
 			b, _ := json.Marshal(map[string]any{
 				"thread": map[string]any{
@@ -150,9 +149,9 @@ func TestSubagentCanonicalDedupNoiseAndProgress(t *testing.T) {
 					"status":          map[string]any{"type": "active", "activeFlags": []string{}},
 				},
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		}
-		return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
 	})
 
 	tr.emitNotify(ctx, "turn/started", map[string]any{
@@ -301,11 +300,11 @@ func TestSubagentCanonicalDedupNoiseAndProgress(t *testing.T) {
 	// Wait briefly for backfill + child completion events.
 	collected := collectEventsUntil(events, 350*time.Millisecond, nil)
 
-	childSess, _, ok := svc.store.FindSessionByThreadID("th-alpha")
+	childSess, _, ok := svc.TestStore().FindSessionByThreadID("th-alpha")
 	if !ok || !childSess.IsSubagent() || childSess.Lineage.ParentSessionID != parent.ID {
 		t.Fatalf("expected stored hidden child session, got ok=%v sess=%+v", ok, childSess)
 	}
-	if childSess.ProviderSubagent == nil || childSess.ProviderSubagent.Status != SubagentStatusCompleted {
+	if childSess.ProviderSubagent == nil || childSess.ProviderSubagent.Status != agentsvc.SubagentStatusCompleted {
 		t.Fatalf("expected settled-state guard to preserve completed, got %+v", childSess.ProviderSubagent)
 	}
 	if childSess.HasUnread {
@@ -318,12 +317,12 @@ func TestSubagentCanonicalDedupNoiseAndProgress(t *testing.T) {
 	if _, _, err := svc.StartTurn(ctx, childSess.ID, "hello", "", ""); err == nil {
 		t.Fatal("expected provider-native StartTurn rejection")
 	}
-	if _, err := svc.EnqueueTurn(ctx, StartTurnOptions{SessionID: childSess.ID, Prompt: "hello"}); err == nil {
+	if _, err := svc.EnqueueTurn(ctx, agentsvc.StartTurnOptions{SessionID: childSess.ID, Prompt: "hello"}); err == nil {
 		t.Fatal("expected provider-native EnqueueTurn rejection")
 	}
 
 	parentItemStarted := 0
-	var lastParentSubagent SessionEvent
+	var lastParentSubagent agentsvc.SessionEvent
 	var childCmdEvents int
 	for _, ev := range collected {
 		if ev.SessionID == parent.ID {
@@ -350,7 +349,7 @@ func TestSubagentCanonicalDedupNoiseAndProgress(t *testing.T) {
 	if childCmdEvents == 0 {
 		t.Fatal("expected child command item to route to child session")
 	}
-	if lastParentSubagent.Item == nil || lastParentSubagent.Status != SubagentStatusCompleted {
+	if lastParentSubagent.Item == nil || lastParentSubagent.Status != agentsvc.SubagentStatusCompleted {
 		t.Fatalf("expected completed subagent_updated on parent, got %+v", lastParentSubagent)
 	}
 }
@@ -359,15 +358,18 @@ func TestSubagentApprovalBubblingAndCascadeInterrupt(t *testing.T) {
 	ctx := context.Background()
 	var mu sync.Mutex
 	var interrupted []string
-	svc, _, parent, tr, events := setupSubagentTestService(t, func(req protocol.Request) (protocol.Response, error) {
+	svc, _, parent, tr, events := setupSubagentTestService(t, func(req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
 		if req.Method == "turn/interrupt" {
-			var p protocol.TurnInterruptParams
+			var p struct {
+				ThreadID string `json:"threadId"`
+				TurnID   string `json:"turnId"`
+			}
 			_ = json.Unmarshal(req.Params, &p)
 			mu.Lock()
 			interrupted = append(interrupted, p.ThreadID+":"+p.TurnID)
 			mu.Unlock()
 		}
-		return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
 	})
 
 	tr.emitNotify(ctx, "turn/started", map[string]any{
@@ -392,12 +394,12 @@ func TestSubagentApprovalBubblingAndCascadeInterrupt(t *testing.T) {
 		"turn":     map[string]any{"id": "turn-beta-1", "status": "inProgress", "items": []any{}},
 	})
 
-	childSess, _, ok := svc.store.FindSessionByThreadID("th-beta")
+	childSess, _, ok := svc.TestStore().FindSessionByThreadID("th-beta")
 	if !ok {
 		t.Fatal("missing th-beta session")
 	}
 
-	reqDone := make(chan protocol.Response, 1)
+	reqDone := make(chan agentsvc.MockJSONRPCResponse, 1)
 	go func() {
 		resp, _ := tr.sendServerRequest(ctx, "req-1", "item/commandExecution/requestApproval", map[string]any{
 			"kind":        "command",
@@ -410,7 +412,7 @@ func TestSubagentApprovalBubblingAndCascadeInterrupt(t *testing.T) {
 		reqDone <- resp
 	}()
 
-	var opened PendingRequest
+	var opened agentsvc.PendingRequest
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		reqs := svc.PendingRequests(parent.ID)
@@ -427,18 +429,18 @@ func TestSubagentApprovalBubblingAndCascadeInterrupt(t *testing.T) {
 		t.Fatalf("unexpected subagent attribution: %+v", opened)
 	}
 	// While pending, child subagent must reflect "waiting".
-	waitingSess, _, _ := svc.store.FindSession(childSess.ID)
-	if waitingSess.ProviderSubagent == nil || waitingSess.ProviderSubagent.Status != SubagentStatusWaiting {
+	waitingSess, _, _ := svc.TestStore().FindSession(childSess.ID)
+	if waitingSess.ProviderSubagent == nil || waitingSess.ProviderSubagent.Status != agentsvc.SubagentStatusWaiting {
 		t.Fatalf("expected child SubagentStatus=waiting, got %+v", waitingSess.ProviderSubagent)
 	}
 
 	// Answer approval -> child returns to running.
-	if err := svc.RespondRequest(ctx, parent.ID, opened.ID, RequestDecision{Action: "accept"}); err != nil {
+	if err := svc.RespondRequest(ctx, parent.ID, opened.ID, agentsvc.RequestDecision{Action: "accept"}); err != nil {
 		t.Fatal(err)
 	}
 	<-reqDone
-	resumedSess, _, _ := svc.store.FindSession(childSess.ID)
-	if resumedSess.ProviderSubagent == nil || resumedSess.ProviderSubagent.Status != SubagentStatusRunning {
+	resumedSess, _, _ := svc.TestStore().FindSession(childSess.ID)
+	if resumedSess.ProviderSubagent == nil || resumedSess.ProviderSubagent.Status != agentsvc.SubagentStatusRunning {
 		t.Fatalf("expected child SubagentStatus=running after approval, got %+v", resumedSess.ProviderSubagent)
 	}
 
@@ -466,7 +468,7 @@ func TestSubagentIdleParentWake(t *testing.T) {
 	ctx := context.Background()
 	var mu sync.Mutex
 	var wakePrompts []string
-	svc, _, parent, tr, events := setupSubagentTestService(t, func(req protocol.Request) (protocol.Response, error) {
+	svc, _, parent, tr, events := setupSubagentTestService(t, func(req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
 		if req.Method == "turn/start" {
 			var p struct {
 				Input []struct {
@@ -484,31 +486,31 @@ func TestSubagentIdleParentWake(t *testing.T) {
 			b, _ := json.Marshal(map[string]any{
 				"turn": map[string]any{"id": "turn-wake", "status": "inProgress", "items": []any{}},
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		}
-		return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
 	})
-	svc.subagents.disableSubagentParentWake = false
+	svc.TestSubagentsDisableParentWake(false)
 
-	parent, _, _ = svc.store.UpdateSession(parent.ID, func(st *Session) {
+	parent, _, _ = svc.TestStore().UpdateSession(parent.ID, func(st *agentsvc.Session) {
 		st.Status = "idle"
 		st.TurnStartedAt = nil
 	})
-	svc.clearActiveTurn(parent.ID)
+	svc.TestClearActiveTurn(parent.ID)
 
-	child, _, _, err := svc.store.UpsertSubagentSession(UpsertSubagentSessionOptions{
+	child, _, _, err := svc.TestStore().UpsertSubagentSession(agentsvc.UpsertSubagentSessionOptions{
 		ParentSessionID: parent.ID,
 		ParentThreadID:  parent.ActiveNativeThreadID(),
 		ParentTurnID:    "turn-parent-done",
 		ThreadID:        "th-wake-child",
 		AgentPath:       "/root/wake_worker",
-		Origin:          SubagentOriginProviderNative,
-		Status:          SubagentStatusRunning,
+		Origin:          agentsvc.SubagentOriginProviderNative,
+		Status:          agentsvc.SubagentStatusRunning,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc.registerChildThread(parent.ActiveNativeThreadID(), child.ActiveNativeThreadID())
+	svc.TestRegisterChildThread(parent.ActiveNativeThreadID(), child.ActiveNativeThreadID())
 
 	tr.emitNotify(ctx, "turn/completed", map[string]any{
 		"threadId": "th-wake-child",
@@ -538,7 +540,7 @@ func TestSubagentIdleParentWake(t *testing.T) {
 		t.Fatalf("expected 1 wake turn on idle parent, got %v", gotPrompts)
 	}
 	// WakeTurnID must be persisted on the child session.
-	updatedChild, _, ok := svc.store.FindSessionAny(child.ID)
+	updatedChild, _, ok := svc.TestStore().FindSessionAny(child.ID)
 	if !ok || updatedChild.ProviderSubagent == nil || updatedChild.ProviderSubagent.WakeTurnID != "turn-wake" {
 		t.Fatalf("expected WakeTurnID=turn-wake persisted on child, got %+v", updatedChild.ProviderSubagent)
 	}
@@ -556,10 +558,10 @@ func TestSubagentIdleParentWake(t *testing.T) {
 			},
 		},
 	})
-	evList := collectEventsUntil(events, 500*time.Millisecond, func(ev SessionEvent) bool {
+	evList := collectEventsUntil(events, 500*time.Millisecond, func(ev agentsvc.SessionEvent) bool {
 		return ev.SessionID == parent.ID && ev.Type == "item_started" && ev.ItemID == "um-wake-1"
 	})
-	var startNotif *SessionEvent
+	var startNotif *agentsvc.SessionEvent
 	for i := range evList {
 		if evList[i].SessionID == parent.ID && evList[i].Type == "item_started" && evList[i].ItemID == "um-wake-1" {
 			startNotif = &evList[i]
@@ -569,7 +571,7 @@ func TestSubagentIdleParentWake(t *testing.T) {
 	if startNotif == nil || startNotif.Item == nil {
 		t.Fatalf("expected item_started event for wake item, got %+v", evList)
 	}
-	if startNotif.Item.Kind != TurnItemKindNotification || startNotif.Item.Source != TurnItemSourceSubagentWake || startNotif.Item.Status != SubagentStatusCompleted {
+	if startNotif.Item.Kind != agentsvc.TurnItemKindNotification || startNotif.Item.Source != agentsvc.TurnItemSourceSubagentWake || startNotif.Item.Status != agentsvc.SubagentStatusCompleted {
 		t.Fatalf("expected notification turn item, got %+v", startNotif.Item)
 	}
 	if len(startNotif.Item.Subagents) != 1 || startNotif.Item.Subagents[0].SessionID != child.ID {
@@ -580,262 +582,3 @@ func TestSubagentIdleParentWake(t *testing.T) {
 	}
 }
 
-func TestSubagentHydrateFoldingSyncFilteringAndCascadeDelete(t *testing.T) {
-	ctx := context.Background()
-	svc, proj, parent, _, _ := setupSubagentTestService(t, nil)
-
-	rawTurns := []protocol.Turn{{
-		ID:     "t-hyd",
-		Status: protocol.TurnStatusCompleted,
-		Items: []protocol.ThreadItemWrapper{
-			{Value: &protocol.SubAgentActivityThreadItem{
-				ID:            "noise-root",
-				AgentPath:     "/root",
-				AgentThreadID: parent.ActiveNativeThreadID(),
-				Kind:          protocol.SubAgentActivityKindInteracted,
-			}},
-			{Value: &protocol.SubAgentActivityThreadItem{
-				ID:            "act-g-1",
-				AgentPath:     "/root/palette_check",
-				AgentThreadID: "th-gamma",
-				Kind:          protocol.SubAgentActivityKindStarted,
-				StartedAtMs:   protocol.Ptr(int64(1000)),
-			}},
-			{Value: &protocol.CollabAgentToolCallThreadItem{
-				ID:                "spawn-g-1",
-				Tool:              protocol.CollabAgentToolSpawnAgent,
-				Status:            protocol.CollabAgentToolCallStatusCompleted,
-				SenderThreadId:    parent.ActiveNativeThreadID(),
-				ReceiverThreadIds: []string{"th-gamma"},
-				Model:             protocol.Ptr("gpt-5.4"),
-				AgentsStates: map[string]protocol.CollabAgentState{
-					"th-gamma": {Status: protocol.CollabAgentStatusCompleted, Message: protocol.Ptr("Verified palette contrast.")},
-				},
-				CompletedAtMs: protocol.Ptr(int64(5000)),
-			}},
-			{Value: &protocol.CollabAgentToolCallThreadItem{
-				ID:                "wait-g-1",
-				Tool:              protocol.CollabAgentToolWait,
-				Status:            protocol.CollabAgentToolCallStatusCompleted,
-				SenderThreadId:    parent.ActiveNativeThreadID(),
-				ReceiverThreadIds: []string{"th-gamma"},
-			}},
-		},
-	}}
-	turns := convertTurns(rawTurns)
-	svc.foldHydratedSubagentItems(parent, rawTurns, turns)
-	if len(turns[0].Items) != 1 || turns[0].Items[0].Kind != "subagent" || turns[0].Items[0].ID != "subagent:th-gamma" {
-		t.Fatalf("expected 1 canonical folded subagent item, got %+v", turns[0].Items)
-	}
-	if turns[0].Items[0].DurationMs != 4000 || !strings.Contains(turns[0].Items[0].Text, "Verified palette contrast.") {
-		t.Fatalf("unexpected folded subagent fields: %+v", turns[0].Items[0])
-	}
-
-	// Archive / Unarchive / Delete must cascade to subagent children; ImportExternalThread rejects IsSubagent.
-	child, _, ok := svc.store.FindSessionByThreadID("th-gamma")
-	if !ok {
-		t.Fatal("expected foldHydratedSubagentItems to upsert child session")
-	}
-	if _, changed, err := svc.store.ImportExternalThread(proj.ID, ThreadImportRecord{
-		ThreadID:       "th-orphan-sub",
-		ParentThreadID: "th-missing-parent",
-		IsSubagent:     true,
-		Title:          "Orphan Subagent",
-	}); err != nil || changed {
-		t.Fatalf("expected subagent ImportExternalThread skip, got changed=%v err=%v", changed, err)
-	}
-	if _, err := svc.ArchiveSession(ctx, parent.ID); err != nil {
-		t.Fatal(err)
-	}
-	if archChild, _, found := svc.store.FindSessionAny(child.ID); !found || archChild.ArchivedAt == nil {
-		t.Fatalf("expected child archived with parent: %+v", archChild)
-	}
-	if _, _, err := svc.UnarchiveSession(ctx, parent.ID); err != nil {
-		t.Fatal(err)
-	}
-	if restoredChild, _, found := svc.store.FindSession(child.ID); !found || restoredChild.ArchivedAt != nil {
-		t.Fatalf("expected child unarchived with parent: %+v", restoredChild)
-	}
-	if _, err := svc.DeleteSession(ctx, parent.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, found := svc.store.FindSessionAny(child.ID); found {
-		t.Fatal("expected child deleted with parent")
-	}
-}
-
-func containsStr(list []string, target string) bool {
-	for _, s := range list {
-		if s == target {
-			return true
-		}
-	}
-	return false
-}
-
-func TestSubagentV2RolloutInputHydrationAndEnvelopeStripping(t *testing.T) {
-	ctx := context.Background()
-	tmp := t.TempDir()
-	parentRollout := filepath.Join(tmp, "rollout-parent.jsonl")
-	childRollout := filepath.Join(tmp, "rollout-child.jsonl")
-	v1Rollout := filepath.Join(tmp, "rollout-v1.jsonl")
-
-	parentLines := strings.Join([]string{
-		`{"timestamp":"2026-11-18T18:49:40.000Z","type":"response_item","payload":{"type":"function_call","name":"spawn_agent","namespace":"collaboration","call_id":"act-v2-1","arguments":"{\"task_name\":\"probe_check\",\"message\":\"Inspect V2 routes and exit.\"}"}}`,
-		`{"timestamp":"2026-11-18T18:49:42.000Z","type":"response_item","payload":{"type":"function_call","name":"spawn_agent","namespace":"collaboration","call_id":"act-enc-1","arguments":"{\"task_name\":\"enc_worker\",\"message\":\"gAAAAABq_RwdiMnXobXNYrHprUZxVAk--8fMIyN6IXie6LgQeGeQhNk1234567890\"}"}}`,
-	}, "\n") + "\n"
-	if err := os.WriteFile(parentRollout, []byte(parentLines), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	childLines := strings.Join([]string{
-		`{"timestamp":"2026-11-18T18:49:41.000Z","type":"turn_context","payload":{"turn_id":"turn-c-1"}}`,
-		`{"timestamp":"2026-11-18T18:49:41.500Z","type":"response_item","payload":{"type":"agent_message","id":"amsg-final-ignore","author":"/root/probe_check","recipient":"/root","content":[{"type":"input_text","text":"Message Type: FINAL_ANSWER\nTask name: /root\nSender: /root/probe_check\nPayload:\nChild outbound answer should be ignored."}],"internal_chat_message_metadata_passthrough":{"turn_id":"turn-c-1","create_time":1795027781.5}}}`,
-		`{"timestamp":"2026-11-18T18:49:41.600Z","type":"response_item","payload":{"type":"agent_message","id":"amsg-enc-ignore","author":"/root","recipient":"/root/probe_check","content":[{"type":"input_text","text":"Message Type: MESSAGE\nTask name: /root/probe_check\nSender: /root\nPayload:\n"},{"type":"encrypted_content","encrypted_content":"gAAAAABq_Rxeo0"}],"internal_chat_message_metadata_passthrough":{"turn_id":"turn-c-1","create_time":1795027781.6}}}`,
-		`{"timestamp":"2026-11-18T18:49:41.725Z","type":"response_item","payload":{"type":"agent_message","id":"amsg-task-1","author":"/root","recipient":"/root/probe_check","content":[{"type":"input_text","text":"Message Type: NEW_TASK\nTask name: /root/probe_check\nSender: /root\nPayload:\nInspect V2 routes and exit."}],"internal_chat_message_metadata_passthrough":{"turn_id":"turn-c-1","create_time":1795027781.725}}}`,
-		`{"timestamp":"2026-11-18T18:49:50.100Z","type":"response_item","payload":{"type":"agent_message","id":"amsg-task-2","author":"/root","recipient":"/root/probe_check","content":[{"type":"input_text","text":"Message Type: FOLLOWUP_TASK\nTask name: /root/probe_check\nSender: /root\nPayload:\nAlso run vet once."}],"internal_chat_message_metadata_passthrough":{"turn_id":"turn-c-2","create_time":1795027790.100}}}`,
-	}, "\n") + "\n"
-	if err := os.WriteFile(childRollout, []byte(childLines), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(v1Rollout, []byte(strings.Join([]string{
-		`{"timestamp":"2026-11-18T18:49:41.725Z","type":"response_item","payload":{"type":"agent_message","id":"amsg-v1-dup","author":"/root","recipient":"/root/v1_worker","content":[{"type":"input_text","text":"Message Type: NEW_TASK\nTask name: /root/v1_worker\nSender: /root\nPayload:\nExact V1 prompt."}],"internal_chat_message_metadata_passthrough":{"turn_id":"turn-v1-1","create_time":1795027781.725}}}`,
-	}, "\n")+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	svc, _, parent, _, _ := setupSubagentTestService(t, func(req protocol.Request) (protocol.Response, error) {
-		var p struct {
-			ThreadID string `json:"threadId"`
-		}
-		_ = json.Unmarshal(req.Params, &p)
-		switch req.Method {
-		case "thread/read":
-			makeThread := func(id, path string, turns []any) map[string]any {
-				return map[string]any{
-					"id": id, "projectId": nil, "sessionId": "sess-" + id, "cliVersion": "0.156.0",
-					"createdAt": 1795027780, "updatedAt": 1795027792, "cwd": tmp, "path": path,
-					"modelProvider": "openai", "preview": "", "source": "exec", "ephemeral": false,
-					"status": map[string]any{"type": "idle"}, "turns": turns,
-				}
-			}
-			switch p.ThreadID {
-			case "th-v2-child":
-				b, _ := json.Marshal(map[string]any{
-					"thread": makeThread("th-v2-child", childRollout, []any{
-						map[string]any{
-							"id": "turn-c-1", "status": "completed", "startedAt": 1795027781,
-							"items": []any{map[string]any{"type": "agentMessage", "id": "m-1", "text": "V2 done.", "phase": "final_answer"}},
-						},
-						map[string]any{
-							"id": "turn-c-2", "status": "completed", "startedAt": 1795027790,
-							"items": []any{map[string]any{"type": "agentMessage", "id": "m-2", "text": "Vet ok.", "phase": "final_answer"}},
-						},
-					}),
-				})
-				return protocol.Response{ID: req.ID, Result: b}, nil
-			case "th-v1-child":
-				b, _ := json.Marshal(map[string]any{
-					"thread": makeThread("th-v1-child", v1Rollout, []any{
-						map[string]any{
-							"id": "turn-v1-1", "status": "completed", "startedAt": 1795027781,
-							"items": []any{
-								map[string]any{"type": "userMessage", "id": "um-v1-1", "content": []any{map[string]any{"type": "text", "text": "Exact V1 prompt."}}},
-								map[string]any{"type": "agentMessage", "id": "m-v1-1", "text": "V1 done.", "phase": "final_answer"},
-							},
-						},
-					}),
-				})
-				return protocol.Response{ID: req.ID, Result: b}, nil
-			case "th-fallback-child":
-				b, _ := json.Marshal(map[string]any{
-					"thread": makeThread("th-fallback-child", filepath.Join(tmp, "missing-rollout.jsonl"), []any{
-						map[string]any{
-							"id": "turn-fb-1", "status": "completed", "startedAt": 1795027781,
-							"items": []any{map[string]any{"type": "agentMessage", "id": "m-fb-1", "text": "Fallback done.", "phase": "final_answer"}},
-						},
-					}),
-				})
-				return protocol.Response{ID: req.ID, Result: b}, nil
-			}
-		}
-		return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
-	})
-	defer svc.Close()
-
-	// 1. Parent rollout spawn_agent extracts plaintext prompt and drops Fernet ciphertext.
-	rawParentTurns := []protocol.Turn{{
-		ID:     "t-parent-1",
-		Status: protocol.TurnStatusCompleted,
-		Items: []protocol.ThreadItemWrapper{
-			{Value: &protocol.SubAgentActivityThreadItem{ID: "act-v2-1", AgentPath: "/root/probe_check", AgentThreadID: "th-v2-child", Kind: protocol.SubAgentActivityKindStarted}},
-			{Value: &protocol.SubAgentActivityThreadItem{ID: "subagent-completed-turn-c-1", AgentPath: "/root/probe_check", AgentThreadID: "th-v2-child", Kind: protocol.SubAgentActivityKindCompleted}},
-			{Value: &protocol.SubAgentActivityThreadItem{ID: "act-enc-1", AgentPath: "/root/enc_worker", AgentThreadID: "th-enc-child", Kind: protocol.SubAgentActivityKindStarted}},
-		},
-	}}
-	parentTurns := convertTurns(rawParentTurns)
-	svc.foldHydratedSubagentItemsWithRollout(parent, parentRollout, rawParentTurns, parentTurns)
-	if len(parentTurns[0].Items) != 2 {
-		t.Fatalf("expected 2 canonical subagent items, got %+v", parentTurns[0].Items)
-	}
-	v2Sess, _, ok := svc.store.FindSessionByThreadID("th-v2-child")
-	if !ok || v2Sess.ProviderSubagent == nil || v2Sess.ProviderSubagent.Prompt != "Inspect V2 routes and exit." {
-		t.Fatalf("expected persisted plaintext SubagentPrompt from parent spawn_agent, got ok=%v sess=%+v", ok, v2Sess)
-	}
-	encSess, _, ok := svc.store.FindSessionByThreadID("th-enc-child")
-	if !ok || encSess.ProviderSubagent == nil || encSess.ProviderSubagent.Prompt != "" {
-		t.Fatalf("expected encrypted ZDR spawn_agent message stripped to empty prompt, got %+v", encSess)
-	}
-
-	// 2. Child V2 hydration injects stripped NEW_TASK and FOLLOWUP_TASK in turn order.
-	hydV2, err := svc.HydrateSession(ctx, v2Sess.ID)
-	if err != nil {
-		t.Fatalf("HydrateSession V2 child: %v", err)
-	}
-	if len(hydV2.Turns) != 2 || len(hydV2.Turns[0].Items) != 2 || len(hydV2.Turns[1].Items) != 2 {
-		t.Fatalf("unexpected V2 hydrated turns structure: %+v", hydV2.Turns)
-	}
-	if hydV2.Turns[0].Items[0].Kind != "user" || hydV2.Turns[0].Items[0].Text != "Inspect V2 routes and exit." {
-		t.Fatalf("unexpected turn 1 input item: %+v", hydV2.Turns[0].Items[0])
-	}
-	if hydV2.Turns[1].Items[0].Kind != "user" || hydV2.Turns[1].Items[0].Text != "Also run vet once." {
-		t.Fatalf("unexpected turn 2 followup input item: %+v", hydV2.Turns[1].Items[0])
-	}
-
-	// 3. V1 child session with existing UserMessageThreadItem must not duplicate input.
-	v1Sess, _, _, err := svc.store.UpsertSubagentSession(UpsertSubagentSessionOptions{
-		ParentSessionID: parent.ID,
-		ParentThreadID:  parent.ActiveNativeThreadID(),
-		ThreadID:        "th-v1-child",
-		AgentPath:       "/root/v1_worker",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	hydV1, err := svc.HydrateSession(ctx, v1Sess.ID)
-	if err != nil {
-		t.Fatalf("HydrateSession V1 child: %v", err)
-	}
-	if len(hydV1.Turns) != 1 || len(hydV1.Turns[0].Items) != 2 || hydV1.Turns[0].Items[0].Kind != "user" {
-		t.Fatalf("expected 1 user item without duplication on V1 child, got %+v", hydV1.Turns)
-	}
-
-	// 4. Absent rollout falls back to persisted SubagentPrompt without error.
-	fbSess, _, _, err := svc.store.UpsertSubagentSession(UpsertSubagentSessionOptions{
-		ParentSessionID: parent.ID,
-		ParentThreadID:  parent.ActiveNativeThreadID(),
-		ThreadID:        "th-fallback-child",
-		AgentPath:       "/root/fallback_worker",
-		Prompt:          "Persisted fallback prompt.",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	hydFB, err := svc.HydrateSession(ctx, fbSess.ID)
-	if err != nil {
-		t.Fatalf("HydrateSession fallback child: %v", err)
-	}
-	if len(hydFB.Turns) != 1 || len(hydFB.Turns[0].Items) != 2 || hydFB.Turns[0].Items[0].Kind != "user" || hydFB.Turns[0].Items[0].Text != "Persisted fallback prompt." {
-		t.Fatalf("expected SubagentPrompt fallback user item, got %+v", hydFB.Turns)
-	}
-}

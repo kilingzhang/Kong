@@ -18,9 +18,9 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
 
 	"kong/internal/client/gateway"
+	"kong/internal/kongrpc"
 )
 
 func encodeSolidTestPNG(t *testing.T, w, h int, c color.RGBA) []byte {
@@ -452,7 +452,7 @@ func TestRemoteMarkdownImagesAcrossHostSwitchAndReconnect(t *testing.T) {
 	a.server.status = localBoot.ServerStatus
 	a.setActiveGateway(gateway.WrapKongdClient(localClient), localServerID, "Local", "local", 0)
 
-	hostARec := kongd.HostRecord{ID: "host:host-a", Label: "117"}
+	hostARec := kongrpc.HostRecord{ID: "host:host-a", Label: "117"}
 
 	sessA := agentsvc.Session{ID: "sess-a", ProjectID: "proj-a", Title: "Host A Session"}
 	projA := agentsvc.Project{ID: "proj-a", Name: "Kong", RootPath: sharedProjectRoot}
@@ -460,18 +460,18 @@ func TestRemoteMarkdownImagesAcrossHostSwitchAndReconnect(t *testing.T) {
 	projB := agentsvc.Project{ID: "proj-b", Name: "Kong", RootPath: sharedProjectRoot}
 
 	a.gw.mu.Lock()
-	a.gw.hosts = []kongd.HostRecord{hostARec, hostBRec}
+	a.gw.hosts = []kongrpc.HostRecord{hostARec, hostBRec}
 	a.gw.nodes[hostARec.ID] = &meshNodeState{serverConnState: serverConnState{
 		record:    hostARec,
 		connected: false,
-		status:    kongd.ServerStatus{HostID: "remote-117-host"},
+		status:    kongrpc.ServerStatus{HostID: "remote-117-host"},
 		agentIndex: qualifyAgentIndex(hostARec.ID, agentsvc.IndexSnapshot{
 			Projects: []agentsvc.Project{projA},
 			Sessions: []agentsvc.Session{sessA},
 		}),
 	}}
 	a.gw.nodes[hostBID] = &meshNodeState{
-		Summary: kongd.MeshNodeSummary{ID: hostBRec.ID, HostID: hostBStatus.HostID, Label: "dev", Online: true},
+		Summary: kongrpc.MeshNodeSummary{ID: hostBRec.ID, HostID: hostBStatus.HostID, Label: "dev", Online: true},
 		serverConnState: serverConnState{
 			record:        hostBRec,
 			connected:     true,
@@ -484,7 +484,7 @@ func TestRemoteMarkdownImagesAcrossHostSwitchAndReconnect(t *testing.T) {
 		},
 	}
 	if nodeA := a.gw.nodes[hostARec.ID]; nodeA != nil {
-		nodeA.Summary = kongd.MeshNodeSummary{ID: hostARec.ID, HostID: "remote-117-host", Label: "117", Online: false}
+		nodeA.Summary = kongrpc.MeshNodeSummary{ID: hostARec.ID, HostID: "remote-117-host", Label: "117", Online: false}
 	}
 	a.gw.mu.Unlock()
 	a.rebuildMergedAgentIndex()

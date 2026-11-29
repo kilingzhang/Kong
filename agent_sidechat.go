@@ -1,6 +1,7 @@
 package main
 
 import (
+	"kong/internal/client/agentchat"
 	"context"
 	"math"
 	"slices"
@@ -224,7 +225,7 @@ func (a *app) agentStartSideChatInternal(parentBlockID, rawCommand, prompt strin
 		if proj, ok := a.agentPaneProject(blk); ok {
 			mergedMentions = agentMergeTypedFileMentions(prompt, proj.RootPath, mergedMentions)
 		}
-		mentions = agentPruneMentions(prompt, mergedMentions)
+		mentions = agentchat.PruneMentions(prompt, mergedMentions)
 		if strings.TrimSpace(prompt) == "" && len(media) == 0 && len(atts) == 0 && len(skills) > 0 {
 			prompt = agentPrepareSubmitText(pv, "")
 		}

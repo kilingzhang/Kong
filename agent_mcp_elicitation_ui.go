@@ -538,105 +538,278 @@ func buildAgentMcpFormAnswers(req agentsvc.PendingRequest, pv *agentPaneView) ma
 	return out
 }
 
-func (a *app) renderAgentMcpElicitationBody(c *ui.Context, rc agentReqRenderCtx) {
-	tones, tx, pv, st, req := rc.Tones, rc.Tx, rc.Pane, rc.Deck, rc.Req
+type agentMcpCardArgs struct {
+	t             *ui.Theme
+	p             uiPalette
+	tones         agentTones
+	tx            locales.Messages
+	blk           *UIBlock
+	pv            *agentPaneView
+	st            *agentDeckUIState
+	req           agentsvc.PendingRequest
+	queueLen      int
+	disableMotion bool
+	closing       bool
+}
+
+func (a *app) renderAgentMcpElicitationCard(c *ui.Context, args agentMcpCardArgs) {
+	t, p, tones, tx, blk, pv, st, req, queueLen, disableMotion, closing :=
+		args.t, args.p, args.tones, args.tx, args.blk, args.pv, args.st, args.req, args.queueLen, args.disableMotion, args.closing
+	surf := a.agentSurfaces(t, p)
+	sessionID := firstNonEmpty(req.SessionID, blk.SessionID)
+	submitting := closing || pv.reqDeck.reqSubmitting || (a.agent.reqInFlight != nil && a.agent.reqInFlight[req.ID])
+	rc := agentReqRenderCtx{
+		Theme:         t,
+		Palette:       p,
+		Tones:         tones,
+		Surface:       surf,
+		Tx:            tx,
+		Block:         blk,
+		Pane:          pv,
+		Deck:          st,
+		Req:           req,
+		SessionID:     sessionID,
+		Submitting:    submitting,
+		DisableMotion: disableMotion,
+	}
+
 	isForm := len(req.ElicitationFields) > 0
 	if isForm {
 		seedAgentMcpFormDefaults(req, pv)
 	}
 	formValid := !isForm || isAgentMcpFormValid(tx, req, pv)
 
-	ui.Column(c.Key("req-mcp-body")).FillWidth().Padding(5, 14, 10, 14).Gap(7).MinWidth(0).Children(func() {
-		if strings.TrimSpace(req.Reason) != "" {
-			ui.Text(c, strings.TrimSpace(req.Reason)).FontSize(12).TextColor(tones.Secondary).FillWidth().MinWidth(0)
-		}
-		a.renderAgentMcpURLRow(c, rc)
+	card := ui.Column(c.Key("inline-mcp-elicit-"+req.ID)).FillWidth().MinWidth(0).
+		Padding(12, 14, 12, 14).Gap(10).Radius(16).
+		Background(surf.PopoverBg).Border(0.75, tones.CardBorder).
+		Shadow(0, 4, 18, 0, ui.RGBA(0, 0, 0, .07)).
+		Focusable().Role(ui.RoleRegion).Label(tx.AgentReqMcpTitle())
+	card.Children(func() {
+		a.renderAgentMcpElicitationHeader(c, rc, queueLen)
 		if isForm {
-			sc := ui.Scroll(c.Key("mcp-form-scroll-"+req.ID)).FillWidth().MaxHeight(232).
+			ui.Box(c).Height(0.5).FillWidth().Background(tones.CardBorder)
+			scrollMaxH := float32(340)
+			if _, winH := c.Size(); winH > 0 {
+				scrollMaxH = min(340, max(210, winH*0.46))
+			}
+			if a.viewport.DockedComposer && a.viewport.IsCompactOrShort() {
+				scrollMaxH = 180
+				if a.viewport.KeyboardOpen {
+					scrollMaxH = 132
+				}
+			}
+			sc := ui.Scroll(c.Key("mcp-form-scroll-"+req.ID)).FillWidth().MaxHeight(scrollMaxH).
 				TrackScroll(st.scrollForQuestions(req.ID+"-mcp")).ScrollbarAxes(false, true).
 				ScrollbarStyle(agentReqScrollbarStyle(tones)).MinWidth(0)
 			sc.Children(func() {
-				ui.Column(c.Key("mcp-form-fields-"+req.ID)).FillWidth().Gap(9).Padding(0, 2, 0, 0).MinWidth(0).Children(func() {
+				ui.Column(c.Key("mcp-form-fields-"+req.ID)).FillWidth().Gap(12).Padding(2, 8, 4, 0).MinWidth(0).Children(func() {
 					for _, f := range req.ElicitationFields {
 						a.renderAgentMcpField(c, rc, f)
 					}
 				})
 			})
 		}
-		a.renderAgentMcpElicitationFooter(c, rc, isForm, formValid)
+		ui.Box(c).Height(0.5).FillWidth().Background(tones.CardBorder)
+		a.renderAgentMcpElicitationFooter(c, rc, isForm, formValid, closing)
+	})
+	if !closing {
+		a.bindAgentPendingRequestShortcuts(c, blk, pv, st, req, card, false)
+	}
+}
+
+func (a *app) renderAgentMcpElicitationHeader(c *ui.Context, rc agentReqRenderCtx, queueLen int) {
+	p, tones, tx, blk, req := rc.Palette, rc.Tones, rc.Tx, rc.Block, rc.Req
+	hasSubagent := req.SubagentSessionID != "" || strings.TrimSpace(req.SubagentTitle) != ""
+	serverName := strings.TrimSpace(req.ServerName)
+	reason := strings.TrimSpace(req.Reason)
+	rawURL := strings.TrimSpace(req.ElicitationURL)
+
+	ui.Column(c.Key("req-mcp-hdr-block-"+req.ID)).FillWidth().Gap(5).MinWidth(0).Children(func() {
+		ui.Row(c.Key("req-mcp-hdr-"+req.ID)).FillWidth().MinHeight(24).Gap(8).AlignItems(ui.Center).Wrap().MinWidth(0).Children(func() {
+			ui.Row(c.Key("req-mcp-title-"+req.ID)).Gap(7).AlignItems(ui.Center).Grow(1).Shrink(1).MinWidth(120).Children(func() {
+				agentMcpIcon.standardView(c, p.Accent).Shrink(0)
+				ui.Text(c, tx.AgentReqMcpTitle()).FontSize(14).FontWeight(600).TextColor(p.Text).
+					SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
+			})
+			if hasSubagent || serverName != "" || req.ForwardedToDispatcher || queueLen > 1 {
+				ui.Row(c.Key("req-mcp-badges-"+req.ID)).Gap(6).AlignItems(ui.Center).Wrap().Shrink(0).Children(func() {
+					if hasSubagent {
+						subTitle := firstNonEmptyString(strings.TrimSpace(req.SubagentTitle), tx.AgentSubagentLabel())
+						badgeText := tx.AgentSubagentAttributionBadge(subTitle)
+						if req.SubagentSessionID != "" {
+							btn := ui.ButtonBase(c.Key("inline-mcp-subagent-"+req.ID)).Height(20).Padding(0, 7).
+								Radius(99).Center().Label(badgeText).Tooltip(tx.AgentSubagentOpenHint()).
+								Background(p.Accent.Alpha(0.12)).Border(0.5, p.Accent.Alpha(0.28))
+							if btn.Hovered() {
+								btn.Background(p.Accent.Alpha(0.20))
+							}
+							btn.Children(func() {
+								ui.Text(c, badgeText).FontSize(10.5).FontWeight(500).TextColor(p.Accent).SingleLine()
+							})
+							btn.OnClick(func() {
+								a.agentOpenSubagentPane(req.SubagentSessionID, blk.ID)
+								c.Services().Invalidate()
+							})
+						} else {
+							agentReqPillBadge(c, p.Accent.Alpha(0.12), p.Accent.Alpha(0.28), p.Accent, badgeText, false)
+						}
+					}
+					if serverName != "" {
+						ui.Box(c).Padding(2, 8).Radius(6).Background(p.SurfaceSubtle).Border(0.5, tones.CardBorder).Shrink(0).Children(func() {
+							ui.Text(c, serverName).FontSize(11).FontWeight(500).TextColor(tones.Secondary).SingleLine()
+						})
+					}
+					if req.ForwardedToDispatcher {
+						agentReqPillBadge(c, p.InfoContainer, p.Info.Alpha(0.28), p.InfoOnContainer, tx.AgentReqForwardedDispatcher(), false)
+					}
+					if queueLen > 1 {
+						agentReqPillBadge(c, rc.Surface.SegmentTrackBg, tones.CardBorder, tones.Secondary, tx.AgentReqQueueBadge(1, queueLen), true)
+					}
+				})
+			}
+		})
+		if reason != "" {
+			ui.Text(c, reason).FontSize(12.5).TextColor(tones.Secondary).FillWidth().MinWidth(0)
+		}
+		if rawURL != "" {
+			a.renderAgentMcpURLRow(c, rc)
+		}
 	})
 }
 
-func (a *app) renderAgentMcpElicitationFooter(c *ui.Context, rc agentReqRenderCtx, isForm, formValid bool) {
+func (a *app) renderAgentMcpElicitationFooter(c *ui.Context, rc agentReqRenderCtx, isForm, formValid, closing bool) {
 	dark, p, tones, surf, tx, pv, st, req, sessionID, submitting, disableMotion :=
 		rc.dark(), rc.Palette, rc.Tones, rc.Surface, rc.Tx, rc.Pane, rc.Deck, rc.Req, rc.SessionID, rc.Submitting, rc.DisableMotion
 	primaryLabel := tx.AgentReqAllowOnce()
 	if isForm {
 		primaryLabel = tx.AgentReqSubmit()
 	}
-	ui.Row(c.Key("req-mcp-actions")).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
-		ui.Row(c.Key("req-mcp-left")).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-			decBtn := agentReqActionButton(c, agentReqButtonOpts{
-				Palette: p, Tones: tones, Surface: surf,
-				Key: "mcp-decline", Label: tx.AgentReqDecline(),
-				Danger: true, Disabled: submitting, DisableMotion: disableMotion,
-				OnClick: func() {
-					a.agentRespondRequest(sessionID, req.ID, agentsvc.RequestDecision{
-						Action:             "decline",
-						HandlerAttribution: "user",
-					})
-				},
-			}).Margin(0, 0, 0, -7)
+	btnH := a.touchControlSize(c, 28)
+	ui.Row(c.Key("req-mcp-actions")).FillWidth().Wrap().Gap(8).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+		if isForm {
+			cancelBtn := ui.ButtonBase(c.Key("mcp-cancel")).Height(btnH).Padding(0, 10).Radius(8).
+				Gap(5).Center().Shrink(0).Label(tx.AgentReqCancel()).Disabled(submitting)
+			if !submitting {
+				if cancelBtn.Pressed() {
+					cancelBtn.Background(p.Pressed)
+				} else if touchHover(c, cancelBtn) {
+					cancelBtn.Background(p.Hover)
+				}
+				applyTouchPressScale(c, cancelBtn, 0.95, disableMotion)
+			}
+			cancelBtn.Children(func() {
+				ui.Text(c, tx.AgentReqCancel()).FontSize(12.5).FontWeight(500).TextColor(tones.Secondary).SingleLine()
+				agentRenderKeycap(c, dark, p, tones, "Esc", false)
+			})
+			cancelBtn.OnClick(func() {
+				if submitting {
+					return
+				}
+				playTouchHapticLight(c)
+				a.agentRespondRequest(sessionID, req.ID, agentsvc.RequestDecision{
+					Action:             "cancel",
+					HandlerAttribution: "user",
+				})
+			})
+		} else {
+			decBtn := ui.ButtonBase(c.Key("mcp-decline")).Height(btnH).Padding(0, 10).Radius(8).
+				Gap(5).Center().Shrink(0).Label(tx.AgentReqDecline()).Disabled(submitting)
+			if !submitting {
+				if decBtn.Pressed() {
+					decBtn.Background(p.DangerContainer)
+				} else if touchHover(c, decBtn) {
+					decBtn.Background(p.DangerContainer.Alpha(0.68))
+				}
+				applyTouchPressScale(c, decBtn, 0.95, disableMotion)
+			}
 			decBtn.Children(func() {
 				fg := tones.Secondary
 				if !submitting && (decBtn.Hovered() || decBtn.Pressed()) {
 					fg = p.DangerOnContainer
 				}
-				ui.Text(c, tx.AgentReqDecline()).FontSize(12).FontWeight(500).TextColor(fg).SingleLine()
+				ui.Text(c, tx.AgentReqDecline()).FontSize(12.5).FontWeight(500).TextColor(fg).SingleLine()
 				agentRenderKeycap(c, dark, p, tones, "Esc", false)
 			})
-
-			cancelBtn := agentReqGhostButton(c, agentReqButtonOpts{
-				Palette: p, Surface: surf,
-				Key: "mcp-cancel", Label: tx.AgentReqCancel(),
-				Disabled: submitting, DisableMotion: disableMotion,
-				OnClick: func() {
-					a.agentRespondRequest(sessionID, req.ID, agentsvc.RequestDecision{
-						Action:             "cancel",
-						HandlerAttribution: "user",
-					})
-				},
+			decBtn.OnClick(func() {
+				if submitting {
+					return
+				}
+				playTouchHapticWarning(c)
+				a.agentRespondRequest(sessionID, req.ID, agentsvc.RequestDecision{
+					Action:             "decline",
+					HandlerAttribution: "user",
+				})
 			})
-			cancelBtn.Children(func() {
-				ui.Text(c, tx.AgentReqCancel()).FontSize(12).FontWeight(500).TextColor(tones.Secondary).SingleLine()
-			})
-		})
+		}
 
-		ui.Box(c).Grow(1).MinWidth(4)
-
-		if !isForm && req.AllowSessionScope {
-			sessBtn := agentReqGhostButton(c, agentReqButtonOpts{
-				Palette: p, Surface: surf,
-				Key: "mcp-allow-session", Label: tx.AgentReqAllowSession(),
-				Disabled: submitting, DisableMotion: disableMotion,
-				OnClick: func() {
+		ui.Row(c.Key("req-mcp-right")).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
+			if !isForm && req.AllowSessionScope {
+				sessBtn := ui.ButtonBase(c.Key("mcp-allow-session")).Height(btnH).Padding(0, 10).Radius(8).
+					Center().Shrink(0).Label(tx.AgentReqAllowSession()).Disabled(submitting)
+				bg := p.SurfaceSubtle
+				if !submitting {
+					if sessBtn.Pressed() {
+						bg = p.Pressed
+					} else if touchHover(c, sessBtn) {
+						bg = surf.RowHover
+					}
+					applyTouchPressScale(c, sessBtn, 0.96, disableMotion)
+				}
+				sessBtn.Background(bg).Border(0.5, tones.CardBorder)
+				sessBtn.Children(func() {
+					ui.Text(c, tx.AgentReqAllowSession()).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine()
+				})
+				sessBtn.OnClick(func() {
+					if submitting {
+						return
+					}
+					playTouchHapticSelection(c)
 					st.triggerBurst(c, disableMotion)
 					a.agentRespondRequest(sessionID, req.ID, agentsvc.RequestDecision{
 						Action:             "acceptForSession",
 						HandlerAttribution: "user",
 					})
-				},
-			})
-			sessBtn.Children(func() {
-				ui.Text(c, tx.AgentReqAllowSession()).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine()
-			})
-		}
+				})
+			}
 
-		allowBtn := agentReqActionButton(c, agentReqButtonOpts{
-			Palette: p, Tones: tones, Surface: surf,
-			Key: "mcp-allow", Label: primaryLabel,
-			Primary: true, Disabled: submitting || !formValid, DisableMotion: disableMotion,
-			OnClick: func() {
+			enabled := !submitting && formValid
+			allowBtn := ui.ButtonBase(c.Key("mcp-allow")).Height(btnH).Padding(0, 14).Radius(8).
+				Gap(6).Center().Shrink(0).Label(primaryLabel).Disabled(!enabled)
+			labelColor := p.AccentOnSolid
+			if !enabled {
+				disBg := p.Text.Alpha(0.07)
+				if dark {
+					disBg = ui.RGB(255, 255, 255).Alpha(0.09)
+				}
+				allowBtn.Background(disBg).Border(0.5, tones.CardBorder.Alpha(0.6))
+				labelColor = tones.Tertiary
+			} else {
+				allowBtn.InsetShadow(0, 1, 0, 0, ui.RGBA(255, 255, 255, 0.24))
+				if allowBtn.Pressed() {
+					allowBtn.Background(p.Accent.Alpha(0.84))
+				} else if touchHover(c, allowBtn) {
+					allowBtn.Background(p.Accent.Alpha(0.92))
+				} else {
+					allowBtn.Background(p.Accent)
+				}
+				if allowBtn.Pressed() && !disableMotion {
+					allowBtn.Scale(0.96, 0.96)
+				}
+			}
+			allowBtn.Draw(func(_ *ui.Painter, r ui.Rect) {
+				if st != nil && !closing {
+					st.primaryBtnBounds = r
+				}
+			})
+			allowBtn.Children(func() {
+				ui.Text(c, primaryLabel).FontSize(12.5).FontWeight(600).TextColor(labelColor).SingleLine()
+				agentRenderReturnKeycap(c, dark, p, tones, enabled)
+			})
+			allowBtn.OnClick(func() {
+				if !enabled {
+					return
+				}
+				playTouchHapticSuccess(c)
 				var answers map[string][]string
 				if isForm {
 					answers = buildAgentMcpFormAnswers(req, pv)
@@ -647,16 +820,7 @@ func (a *app) renderAgentMcpElicitationFooter(c *ui.Context, rc agentReqRenderCt
 					Answers:            answers,
 					HandlerAttribution: "user",
 				})
-			},
-		})
-		allowBtn.Draw(func(_ *ui.Painter, r ui.Rect) {
-			if st != nil && !st.anim.animatingOut {
-				st.primaryBtnBounds = r
-			}
-		})
-		allowBtn.Children(func() {
-			ui.Text(c, primaryLabel).FontSize(12).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
-			agentRenderKeycap(c, dark, p, tones, "↩", true)
+			})
 		})
 	})
 }

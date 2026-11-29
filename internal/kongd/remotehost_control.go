@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"kong/internal/kongrpc"
 	"sort"
 	"strconv"
 	"strings"
@@ -13,11 +14,11 @@ import (
 )
 
 // DisplayModes lists selectable display modes for one host display.
-func (m *RemoteHostManager) DisplayModes(ctx context.Context, subj remoteHostSubject, displayID uint32) ([]RemoteHostDisplayMode, error) {
+func (m *RemoteHostManager) DisplayModes(ctx context.Context, subj remoteHostSubject, displayID uint32) ([]kongrpc.RemoteHostDisplayMode, error) {
 	if err := m.authz.Authorize(subj, remoteHostActionEnumerate); err != nil {
 		return nil, err
 	}
-	if err := m.env.securityBlock(); err != nil {
+	if err := m.env.SecurityBlock(); err != nil {
 		return nil, err
 	}
 	m.mu.Lock()
@@ -25,7 +26,7 @@ func (m *RemoteHostManager) DisplayModes(ctx context.Context, subj remoteHostSub
 	m.mu.Unlock()
 	cb, ok := backend.(remoteHostDisplayModeBackend)
 	if !ok {
-		return []RemoteHostDisplayMode{}, nil
+		return []kongrpc.RemoteHostDisplayMode{}, nil
 	}
 	return cb.DisplayModes(ctx, displayID)
 }
@@ -37,7 +38,7 @@ func (m *RemoteHostManager) SetDisplayMode(ctx context.Context, subj remoteHostS
 	if err := m.authz.Authorize(subj, remoteHostActionControl); err != nil {
 		return err
 	}
-	if err := m.env.securityBlock(); err != nil {
+	if err := m.env.SecurityBlock(); err != nil {
 		return err
 	}
 	m.mu.Lock()
@@ -45,7 +46,7 @@ func (m *RemoteHostManager) SetDisplayMode(ctx context.Context, subj remoteHostS
 	m.mu.Unlock()
 	cb, ok := backend.(remoteHostDisplayModeBackend)
 	if !ok {
-		return RemoteHostAPIError(ErrCodeRemoteHostUnsupported, "Display mode switching is unavailable.")
+		return kongrpc.RemoteHostAPIError(kongrpc.ErrCodeRemoteHostUnsupported, "Display mode switching is unavailable.")
 	}
 	return cb.SetDisplayMode(ctx, displayID, width, height, hidpi)
 }
@@ -68,23 +69,23 @@ func (m *RemoteHostManager) RestoreDisplayModes(ctx context.Context, subj remote
 
 // EnsureVirtualDisplay creates or resizes Kong's session-scoped virtual display
 // to match the viewer's viewport aspect ratio and HiDPI density.
-func (m *RemoteHostManager) EnsureVirtualDisplay(ctx context.Context, subj remoteHostSubject, width, height int, hidpi bool) (RemoteHostDisplay, error) {
+func (m *RemoteHostManager) EnsureVirtualDisplay(ctx context.Context, subj remoteHostSubject, width, height int, hidpi bool) (kongrpc.RemoteHostDisplay, error) {
 	if err := m.authz.Authorize(subj, remoteHostActionControl); err != nil {
-		return RemoteHostDisplay{}, err
+		return kongrpc.RemoteHostDisplay{}, err
 	}
-	if err := m.env.securityBlock(); err != nil {
-		return RemoteHostDisplay{}, err
+	if err := m.env.SecurityBlock(); err != nil {
+		return kongrpc.RemoteHostDisplay{}, err
 	}
 	m.mu.Lock()
 	backend := m.env.Backend
 	m.mu.Unlock()
 	vb, ok := backend.(remoteHostVirtualDisplayBackend)
 	if !ok {
-		return RemoteHostDisplay{}, RemoteHostAPIError(ErrCodeRemoteHostUnsupported, "Virtual displays are unavailable on this host.")
+		return kongrpc.RemoteHostDisplay{}, kongrpc.RemoteHostAPIError(kongrpc.ErrCodeRemoteHostUnsupported, "Virtual displays are unavailable on this host.")
 	}
 	disp, err := vb.EnsureVirtualDisplay(ctx, width, height, hidpi)
 	if err != nil {
-		return RemoteHostDisplay{}, err
+		return kongrpc.RemoteHostDisplay{}, err
 	}
 	m.mu.Lock()
 	m.virtualDisplayID = disp.ID
@@ -112,7 +113,7 @@ func (m *RemoteHostManager) DestroyVirtualDisplay(ctx context.Context, subj remo
 	return vb.DestroyVirtualDisplay(ctx)
 }
 
-func (m *RemoteHostManager) Apps(ctx context.Context, subj remoteHostSubject) ([]RemoteHostApp, error) {
+func (m *RemoteHostManager) Apps(ctx context.Context, subj remoteHostSubject) ([]kongrpc.RemoteHostApp, error) {
 	if err := m.authz.Authorize(subj, remoteHostActionEnumerate); err != nil {
 		return nil, err
 	}
@@ -121,7 +122,7 @@ func (m *RemoteHostManager) Apps(ctx context.Context, subj remoteHostSubject) ([
 	m.mu.Unlock()
 	wb, ok := backend.(remoteHostAppWorkspaceBackend)
 	if !ok {
-		return []RemoteHostApp{}, nil
+		return []kongrpc.RemoteHostApp{}, nil
 	}
 	return wb.Apps(ctx)
 }
@@ -130,7 +131,7 @@ func (m *RemoteHostManager) OpenApp(ctx context.Context, subj remoteHostSubject,
 	if err := m.authz.Authorize(subj, remoteHostActionControl); err != nil {
 		return err
 	}
-	if err := m.env.securityBlock(); err != nil {
+	if err := m.env.SecurityBlock(); err != nil {
 		return err
 	}
 	m.mu.Lock()
@@ -138,24 +139,24 @@ func (m *RemoteHostManager) OpenApp(ctx context.Context, subj remoteHostSubject,
 	m.mu.Unlock()
 	wb, ok := backend.(remoteHostAppWorkspaceBackend)
 	if !ok {
-		return RemoteHostAPIError(ErrCodeRemoteHostUnsupported, "App workspace control is unavailable on this host.")
+		return kongrpc.RemoteHostAPIError(kongrpc.ErrCodeRemoteHostUnsupported, "App workspace control is unavailable on this host.")
 	}
 	return wb.OpenApp(ctx, bundleID, path)
 }
 
-func (m *RemoteHostManager) FocusWindow(ctx context.Context, subj remoteHostSubject, pid int, windowID, displayID uint32, fit bool) (RemoteHostWindowPlacement, error) {
+func (m *RemoteHostManager) FocusWindow(ctx context.Context, subj remoteHostSubject, pid int, windowID, displayID uint32, fit bool) (kongrpc.RemoteHostWindowPlacement, error) {
 	if err := m.authz.Authorize(subj, remoteHostActionControl); err != nil {
-		return RemoteHostWindowPlacement{}, err
+		return kongrpc.RemoteHostWindowPlacement{}, err
 	}
-	if err := m.env.securityBlock(); err != nil {
-		return RemoteHostWindowPlacement{}, err
+	if err := m.env.SecurityBlock(); err != nil {
+		return kongrpc.RemoteHostWindowPlacement{}, err
 	}
 	m.mu.Lock()
 	backend := m.env.Backend
 	m.mu.Unlock()
 	wb, ok := backend.(remoteHostAppWorkspaceBackend)
 	if !ok {
-		return RemoteHostWindowPlacement{}, RemoteHostAPIError(ErrCodeRemoteHostUnsupported, "Window placement is unavailable on this host.")
+		return kongrpc.RemoteHostWindowPlacement{}, kongrpc.RemoteHostAPIError(kongrpc.ErrCodeRemoteHostUnsupported, "Window placement is unavailable on this host.")
 	}
 	return wb.FocusWindow(ctx, pid, windowID, displayID, fit)
 }
@@ -164,7 +165,7 @@ func (m *RemoteHostManager) WindowAction(ctx context.Context, subj remoteHostSub
 	if err := m.authz.Authorize(subj, remoteHostActionControl); err != nil {
 		return err
 	}
-	if err := m.env.securityBlock(); err != nil {
+	if err := m.env.SecurityBlock(); err != nil {
 		return err
 	}
 	m.mu.Lock()
@@ -172,7 +173,7 @@ func (m *RemoteHostManager) WindowAction(ctx context.Context, subj remoteHostSub
 	m.mu.Unlock()
 	wb, ok := backend.(remoteHostAppWorkspaceBackend)
 	if !ok {
-		return RemoteHostAPIError(ErrCodeRemoteHostUnsupported, "Window actions are unavailable on this host.")
+		return kongrpc.RemoteHostAPIError(kongrpc.ErrCodeRemoteHostUnsupported, "Window actions are unavailable on this host.")
 	}
 	return wb.WindowAction(ctx, pid, windowID, action)
 }
@@ -181,7 +182,7 @@ func (m *RemoteHostManager) WindowSnapshot(ctx context.Context, subj remoteHostS
 	if err := m.authz.Authorize(subj, remoteHostActionControl); err != nil {
 		return nil, err
 	}
-	if err := m.env.securityBlock(); err != nil {
+	if err := m.env.SecurityBlock(); err != nil {
 		return nil, err
 	}
 	m.mu.Lock()
@@ -189,7 +190,7 @@ func (m *RemoteHostManager) WindowSnapshot(ctx context.Context, subj remoteHostS
 	m.mu.Unlock()
 	sb, ok := backend.(remoteHostWindowSnapshotBackend)
 	if !ok {
-		return nil, RemoteHostAPIError(ErrCodeRemoteHostUnsupported, "Window snapshots are unavailable on this host.")
+		return nil, kongrpc.RemoteHostAPIError(kongrpc.ErrCodeRemoteHostUnsupported, "Window snapshots are unavailable on this host.")
 	}
 	return sb.WindowSnapshot(ctx, windowID)
 }
@@ -247,14 +248,14 @@ func (m *RemoteHostManager) ValidateControlLease(subj remoteHostSubject, session
 	if err := m.authz.Authorize(subj, remoteHostActionControl); err != nil {
 		return err
 	}
-	if err := m.env.securityBlock(); err != nil {
+	if err := m.env.SecurityBlock(); err != nil {
 		return err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	lease := m.activeLeaseLocked(sessionID, leaseID)
 	if lease == nil || lease.subject.key != subj.key {
-		return RemoteHostAPIError(ErrCodeControlLeaseRequired, "Take control before transferring files.")
+		return kongrpc.RemoteHostAPIError(kongrpc.ErrCodeControlLeaseRequired, "Take control before transferring files.")
 	}
 	lease.idleAt = m.now()
 	return nil
@@ -271,10 +272,10 @@ func (m *RemoteHostManager) ControlAcquire(ctx context.Context, subj remoteHostS
 	if apiErr := m.requireTrustedHelper(); apiErr != nil {
 		return "", 0, apiErr
 	}
-	if st := m.permissionState(RemoteHostPermissionAccessibility); st != RemoteHostPermissionGranted {
-		return "", 0, RemoteHostAPIError(ErrCodePermissionRequired, "Accessibility is not granted to Kong Server.")
+	if st := m.permissionState(kongrpc.RemoteHostPermissionAccessibility); st != kongrpc.RemoteHostPermissionGranted {
+		return "", 0, kongrpc.RemoteHostAPIError(kongrpc.ErrCodePermissionRequired, "Accessibility is not granted to Kong Server.")
 	}
-	if err := m.env.securityBlock(); err != nil {
+	if err := m.env.SecurityBlock(); err != nil {
 		return "", 0, err
 	}
 	now := m.now()
@@ -284,17 +285,17 @@ func (m *RemoteHostManager) ControlAcquire(ctx context.Context, subj remoteHostS
 	if sess == nil || sess.state != remoteHostStateConnected || sess.viewer == nil {
 		m.mu.Unlock()
 		m.postStateChange()
-		return "", 0, RemoteHostAPIError(ErrCodeControlLeaseRequired, "Open a connected display session first.")
+		return "", 0, kongrpc.RemoteHostAPIError(kongrpc.ErrCodeControlLeaseRequired, "Open a connected display session first.")
 	}
 	if sess.owner.key != subj.key {
 		m.mu.Unlock()
 		m.postStateChange()
-		return "", 0, RemoteHostAPIError(ErrCodeInvalidTicket, "This session belongs to another device.")
+		return "", 0, kongrpc.RemoteHostAPIError(kongrpc.ErrCodeInvalidTicket, "This session belongs to another device.")
 	}
 	if sess.target.Kind != "display" {
 		m.mu.Unlock()
 		m.postStateChange()
-		return "", 0, RemoteHostAPIError(ErrCodeTargetReadOnly, "Window sessions are view-only.")
+		return "", 0, kongrpc.RemoteHostAPIError(kongrpc.ErrCodeTargetReadOnly, "Window sessions are view-only.")
 	}
 	if sess.leaseID != "" {
 		if lease := m.leases[sess.leaseID]; lease != nil {
@@ -309,13 +310,13 @@ func (m *RemoteHostManager) ControlAcquire(ctx context.Context, subj remoteHostS
 		if other.sessionID != sessionID {
 			m.mu.Unlock()
 			m.postStateChange()
-			return "", 0, RemoteHostAPIError(ErrCodeControlLeaseConflict, "Another client is controlling this Mac.")
+			return "", 0, kongrpc.RemoteHostAPIError(kongrpc.ErrCodeControlLeaseConflict, "Another client is controlling this Mac.")
 		}
 	}
 	if !m.indState.indicatorShown {
 		m.mu.Unlock()
 		// Menu bar indicator is best-effort; never block control if unavailable.
-		_ = m.ensureIndicatorShown(RemoteHostIndicatorSummary{Controllers: []string{subj.label}})
+		_ = m.ensureIndicatorShown(kongrpc.RemoteHostIndicatorSummary{Controllers: []string{subj.label}})
 		m.mu.Lock()
 		now = m.now()
 		m.pruneSessionsLocked()
@@ -323,32 +324,32 @@ func (m *RemoteHostManager) ControlAcquire(ctx context.Context, subj remoteHostS
 		if sess == nil || sess.state != remoteHostStateConnected || sess.viewer == nil {
 			m.mu.Unlock()
 			m.postStateChange()
-			return "", 0, RemoteHostAPIError(ErrCodeControlLeaseRequired, "Open a connected display session first.")
+			return "", 0, kongrpc.RemoteHostAPIError(kongrpc.ErrCodeControlLeaseRequired, "Open a connected display session first.")
 		}
 		if sess.owner.key != subj.key {
 			m.mu.Unlock()
 			m.postStateChange()
-			return "", 0, RemoteHostAPIError(ErrCodeInvalidTicket, "This session belongs to another device.")
+			return "", 0, kongrpc.RemoteHostAPIError(kongrpc.ErrCodeInvalidTicket, "This session belongs to another device.")
 		}
 		for _, other := range m.leases {
 			if other.sessionID != sessionID {
 				m.mu.Unlock()
 				m.postStateChange()
-				return "", 0, RemoteHostAPIError(ErrCodeControlLeaseConflict, "Another client is controlling this Mac.")
+				return "", 0, kongrpc.RemoteHostAPIError(kongrpc.ErrCodeControlLeaseConflict, "Another client is controlling this Mac.")
 			}
 		}
 	}
 	if m.leaseFile != nil {
 		m.mu.Unlock()
 		m.postStateChange()
-		return "", 0, RemoteHostAPIError(ErrCodeControlLeaseConflict, "Another client is controlling this Mac.")
+		return "", 0, kongrpc.RemoteHostAPIError(kongrpc.ErrCodeControlLeaseConflict, "Another client is controlling this Mac.")
 	}
 	{
 		lock, err := acquireRemoteHostControlLock(now)
 		if err != nil {
 			m.mu.Unlock()
 			m.postStateChange()
-			return "", 0, RemoteHostAPIError(ErrCodeControlLeaseConflict, "Another client is controlling this Mac.")
+			return "", 0, kongrpc.RemoteHostAPIError(kongrpc.ErrCodeControlLeaseConflict, "Another client is controlling this Mac.")
 		}
 		m.leaseFile = lock
 	}
@@ -364,7 +365,7 @@ func (m *RemoteHostManager) ControlAcquire(ctx context.Context, subj remoteHostS
 	}
 	m.leases[lease.id] = lease
 	sess.leaseID = lease.id
-	m.audit.Write(RemoteHostAuditRecord{
+	m.audit.Write(kongrpc.RemoteHostAuditRecord{
 		Event: "control.acquire", PrincipalKind: subj.kind, DesktopDeviceID: subj.pairedClientID,
 		SessionID: sessionID, Target: sess.target.Key(), Result: "ok",
 	})
@@ -387,11 +388,11 @@ func (m *RemoteHostManager) ControlRelease(subj remoteHostSubject, sessionID, le
 		if idempotent {
 			return nil
 		}
-		return RemoteHostAPIError(ErrCodeControlLeaseRequired, "This control lease is not active.")
+		return kongrpc.RemoteHostAPIError(kongrpc.ErrCodeControlLeaseRequired, "This control lease is not active.")
 	}
 	if subj.kind != remoteHostSubjectLocalUI && lease.subject.key != subj.key {
 		m.mu.Unlock()
-		return RemoteHostAPIError(ErrCodeControlLeaseRequired, "This control lease belongs to another device.")
+		return kongrpc.RemoteHostAPIError(kongrpc.ErrCodeControlLeaseRequired, "This control lease belongs to another device.")
 	}
 	m.releaseLeaseLocked(lease, "released")
 	m.mu.Unlock()
@@ -423,7 +424,7 @@ func (m *RemoteHostManager) releaseLeaseLocked(lease *remoteHostLease, reason st
 		m.leaseFile.Release()
 		m.leaseFile = nil
 	}
-	m.audit.Write(RemoteHostAuditRecord{
+	m.audit.Write(kongrpc.RemoteHostAuditRecord{
 		Event: "control.release", PrincipalKind: lease.subject.kind, DesktopDeviceID: lease.subject.pairedClientID,
 		SessionID: lease.sessionID, Result: reason,
 	})
@@ -469,19 +470,19 @@ func (m *RemoteHostManager) flushInputReleases() {
 		_ = releaser.ReleaseInput()
 		return
 	}
-	var events []RemoteHostInputEvent
+	var events []kongrpc.RemoteHostInputEvent
 	for _, item := range pending {
 		for _, key := range item.keys {
 			if strings.HasPrefix(key, "kc:") {
 				if code, err := strconv.Atoi(strings.TrimPrefix(key, "kc:")); err == nil {
-					events = append(events, RemoteHostInputEvent{Kind: "key_up", DisplayID: item.displayID, HasKeyCode: true, KeyCode: code})
+					events = append(events, kongrpc.RemoteHostInputEvent{Kind: "key_up", DisplayID: item.displayID, HasKeyCode: true, KeyCode: code})
 					continue
 				}
 			}
-			events = append(events, RemoteHostInputEvent{Kind: "key_up", DisplayID: item.displayID, Key: key})
+			events = append(events, kongrpc.RemoteHostInputEvent{Kind: "key_up", DisplayID: item.displayID, Key: key})
 		}
 		for _, button := range item.buttons {
-			events = append(events, RemoteHostInputEvent{Kind: "mouse_up", DisplayID: item.displayID, Button: button})
+			events = append(events, kongrpc.RemoteHostInputEvent{Kind: "mouse_up", DisplayID: item.displayID, Button: button})
 		}
 	}
 	if len(events) > 0 {
@@ -524,7 +525,7 @@ func (m *RemoteHostManager) TouchLease(sessionID, leaseID string) {
 
 // --- indicator ---
 
-func (m *RemoteHostManager) ensureIndicatorShown(fallback RemoteHostIndicatorSummary) error {
+func (m *RemoteHostManager) ensureIndicatorShown(fallback kongrpc.RemoteHostIndicatorSummary) error {
 	m.indState.indicatorMu.Lock()
 	defer m.indState.indicatorMu.Unlock()
 	m.mu.Lock()
@@ -533,7 +534,7 @@ func (m *RemoteHostManager) ensureIndicatorShown(fallback RemoteHostIndicatorSum
 	summary := m.indicatorSummaryLocked()
 	m.mu.Unlock()
 	if ind == nil {
-		return RemoteHostAPIError(ErrCodeIndicatorUnavailable, "The sharing indicator is not available.")
+		return kongrpc.RemoteHostAPIError(kongrpc.ErrCodeIndicatorUnavailable, "The sharing indicator is not available.")
 	}
 	if shown {
 		return nil
@@ -549,7 +550,7 @@ func (m *RemoteHostManager) ensureIndicatorShown(fallback RemoteHostIndicatorSum
 		m.indState.indicatorReady = false
 		m.indState.indicatorShown = false
 		m.mu.Unlock()
-		return RemoteHostAPIError(ErrCodeIndicatorUnavailable, "The sharing indicator could not be shown.")
+		return kongrpc.RemoteHostAPIError(kongrpc.ErrCodeIndicatorUnavailable, "The sharing indicator could not be shown.")
 	}
 	m.indState.indicatorReady = true
 	m.indState.indicatorShown = true
@@ -598,7 +599,7 @@ func (m *RemoteHostManager) syncIndicator() {
 
 // remoteHostIndicatorKey builds a stable key for one indicator summary so equal
 // state never redraws the menu bar.
-func remoteHostIndicatorKey(summary RemoteHostIndicatorSummary) string {
+func remoteHostIndicatorKey(summary kongrpc.RemoteHostIndicatorSummary) string {
 	viewers := append([]string(nil), summary.Viewers...)
 	controllers := append([]string(nil), summary.Controllers...)
 	sort.Strings(viewers)
@@ -606,8 +607,8 @@ func remoteHostIndicatorKey(summary RemoteHostIndicatorSummary) string {
 	return strings.Join(viewers, "\x00") + "\x01" + strings.Join(controllers, "\x00")
 }
 
-func (m *RemoteHostManager) indicatorSummaryLocked() RemoteHostIndicatorSummary {
-	var summary RemoteHostIndicatorSummary
+func (m *RemoteHostManager) indicatorSummaryLocked() kongrpc.RemoteHostIndicatorSummary {
+	var summary kongrpc.RemoteHostIndicatorSummary
 	for _, s := range m.sessions {
 		if s.viewer == nil {
 			continue
@@ -631,7 +632,7 @@ func (m *RemoteHostManager) InvalidateIndicator() {
 }
 
 // SetIndicatorReady installs the result reported by the UI layer.
-func (m *RemoteHostManager) SetIndicatorReady(ready bool, indicator RemoteHostIndicator) {
+func (m *RemoteHostManager) SetIndicatorReady(ready bool, indicator kongrpc.RemoteHostIndicator) {
 	m.mu.Lock()
 	if indicator != nil {
 		m.env.Indicator = indicator
@@ -667,7 +668,7 @@ func (m *RemoteHostManager) Busy() (streams int, leases int) {
 // any other subject.
 func (m *RemoteHostManager) StopAll(subj remoteHostSubject) error {
 	if subj.kind == remoteHostSubjectUnverified {
-		return RemoteHostAPIError(ErrCodeDesktopIdentityRequired, "A verified identity is required.")
+		return kongrpc.RemoteHostAPIError(kongrpc.ErrCodeDesktopIdentityRequired, "A verified identity is required.")
 	}
 	isGlobal := subj.kind == remoteHostSubjectLocalUI
 	m.mu.Lock()
@@ -711,24 +712,24 @@ func (m *RemoteHostManager) Close() {
 
 // --- settings & audit ---
 
-func (m *RemoteHostManager) Settings() RemoteHostSettings {
+func (m *RemoteHostManager) Settings() kongrpc.RemoteHostSettings {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.settings
 }
 
 // SetSettings applies local policy. Only a local UI subject may call it.
-func (m *RemoteHostManager) SetSettings(subj remoteHostSubject, in RemoteHostSettings) error {
+func (m *RemoteHostManager) SetSettings(subj remoteHostSubject, in kongrpc.RemoteHostSettings) error {
 	if err := m.authz.Authorize(subj, remoteHostActionAdmin); err != nil {
 		return err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if in.MaxSessionMinutes < 0 || in.MaxSessionMinutes > 24*60 {
-		return NewAPIError(ErrCodeBadRequest, 400, "max_session_minutes is out of range")
+		return kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "max_session_minutes is out of range")
 	}
 	if in.AuditRetentionDays < 0 || in.AuditRetentionDays > 365 {
-		return NewAPIError(ErrCodeBadRequest, 400, "audit_retention_days is out of range")
+		return kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "audit_retention_days is out of range")
 	}
 	if in.MaxSessionMinutes == 0 {
 		in.MaxSessionMinutes = remoteHostDefaultMinute
@@ -739,14 +740,14 @@ func (m *RemoteHostManager) SetSettings(subj remoteHostSubject, in RemoteHostSet
 	in.PromptedIdentities = m.settings.PromptedIdentities
 	m.settings = in
 	if err := m.saveSettingsLocked(); err != nil {
-		return NewAPIError(ErrCodeInternal, 500, err.Error())
+		return kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, err.Error())
 	}
 	m.audit.setRetentionDays(in.AuditRetentionDays)
 	return nil
 }
 
 // RecordPrompt remembers that this signed identity was asked for a permission.
-func (m *RemoteHostManager) RecordPrompt(identity string, p RemoteHostPermission) {
+func (m *RemoteHostManager) RecordPrompt(identity string, p kongrpc.RemoteHostPermission) {
 	identity = strings.TrimSpace(identity)
 	if identity == "" {
 		return
@@ -754,10 +755,10 @@ func (m *RemoteHostManager) RecordPrompt(identity string, p RemoteHostPermission
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.settings.PromptedIdentities == nil {
-		m.settings.PromptedIdentities = make(map[string]RemoteHostPromptInfo)
+		m.settings.PromptedIdentities = make(map[string]kongrpc.RemoteHostPromptInfo)
 	}
 	info := m.settings.PromptedIdentities[identity]
-	if p == RemoteHostPermissionScreenRecording {
+	if p == kongrpc.RemoteHostPermissionScreenRecording {
 		info.ScreenRecording = true
 	} else {
 		info.Accessibility = true
@@ -768,7 +769,7 @@ func (m *RemoteHostManager) RecordPrompt(identity string, p RemoteHostPermission
 }
 
 // AuditRecords returns recent audit lines, newest first.
-func (m *RemoteHostManager) AuditRecords(subj remoteHostSubject, limit int) ([]RemoteHostAuditRecord, error) {
+func (m *RemoteHostManager) AuditRecords(subj remoteHostSubject, limit int) ([]kongrpc.RemoteHostAuditRecord, error) {
 	if err := m.authz.Authorize(subj, remoteHostActionAdmin); err != nil {
 		return nil, err
 	}
@@ -779,7 +780,7 @@ func (m *RemoteHostManager) AuditRecords(subj remoteHostSubject, limit int) ([]R
 }
 
 // Audit writes one record on behalf of the manager.
-func (m *RemoteHostManager) Audit(rec RemoteHostAuditRecord) {
+func (m *RemoteHostManager) Audit(rec kongrpc.RemoteHostAuditRecord) {
 	m.audit.Write(rec)
 }
 
@@ -796,7 +797,7 @@ func (m *RemoteHostManager) serverBundleIdentity() string {
 			return info.BundleID + "@" + info.TeamID
 		}
 	}
-	return ServerBundleID
+	return kongrpc.ServerBundleID
 }
 
 var _ = fmt.Sprintf

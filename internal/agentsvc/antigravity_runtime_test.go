@@ -505,6 +505,10 @@ func strconvQuote(s string) string {
 }
 
 func setupIsolatedAntigravityService(t *testing.T, peer *mockACPPeer, onEvent func(SessionEvent)) (*Service, string) {
+	return setupIsolatedAntigravityServiceWithIndex(t, peer, onEvent, nil)
+}
+
+func setupIsolatedAntigravityServiceWithIndex(t *testing.T, peer *mockACPPeer, onEvent func(SessionEvent), onIndex func(IndexSnapshot)) (*Service, string) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell mock")
@@ -526,9 +530,13 @@ func setupIsolatedAntigravityService(t *testing.T, peer *mockACPPeer, onEvent fu
 		PurePATHOnly:           true,
 		AntigravityConnFactory: peer.factory(),
 		OnSessionEvent:         onEvent,
+		OnIndexChanged:         onIndex,
 	})
 	if err != nil {
 		t.Fatalf("codexsvc.New: %v", err)
+	}
+	if RegisterTestAntigravityDriver != nil {
+		RegisterTestAntigravityDriver(svc)
 	}
 	t.Cleanup(func() { _ = svc.Close() })
 	return svc, stateDir
@@ -987,7 +995,7 @@ func TestAntigravityStreamingInterleavingApprovalsQuestionsAndHistory(t *testing
 	}
 
 	// Verify HydrateSession preserves exact chronological order:
-	// user -> thought #1 -> command -> file_change -> thought #2 -> assistant (6 items, 2 separate thoughts!)
+	// user -> thought #1 -> command -> file_change -> answered_input (x2) -> thought #2 -> assistant (8 items, 2 separate thoughts!)
 	hyd, err := svc.HydrateSession(ctx, sess.ID)
 	if err != nil {
 		t.Fatalf("HydrateSession: %v", err)
@@ -996,7 +1004,7 @@ func TestAntigravityStreamingInterleavingApprovalsQuestionsAndHistory(t *testing
 		t.Fatalf("unexpected hydrated turns: %+v", hyd.Turns)
 	}
 	items := hyd.Turns[0].Items
-	wantKinds := []string{"user", "thought", "command", "file_change", "thought", "assistant"}
+	wantKinds := []string{"user", "thought", "command", "file_change", TurnItemKindAnsweredInput, TurnItemKindAnsweredInput, "thought", "assistant"}
 	if len(items) != len(wantKinds) {
 		t.Fatalf("hydrated item kinds = %v (len %d), want %v", itemKinds(items), len(items), wantKinds)
 	}
@@ -1004,6 +1012,12 @@ func TestAntigravityStreamingInterleavingApprovalsQuestionsAndHistory(t *testing
 		if items[i].Kind != wk {
 			t.Fatalf("item[%d].Kind = %q, want %q (all=%v)", i, items[i].Kind, wk, itemKinds(items))
 		}
+	}
+	if items[4].AnsweredInput == nil || !slices.Contains(items[4].AnsweredInput.Answers["interaction_001"], "Yes, proceed") {
+		t.Fatalf("expected interaction_001 answered_input at items[4], got %+v", items[4].AnsweredInput)
+	}
+	if items[5].AnsweredInput == nil || !slices.Contains(items[5].AnsweredInput.Answers["select_0"], "eu-central1-custom") {
+		t.Fatalf("expected select_0 answered_input at items[5], got %+v", items[5].AnsweredInput)
 	}
 	if !strings.Contains(hyd.TurnDiff, "-	println(\"old\")") || !strings.Contains(hyd.TurnDiff, "+	println(\"new\")") {
 		t.Fatalf("expected unified diff in HydrateResult.TurnDiff, got:\n%s", hyd.TurnDiff)
@@ -1502,6 +1516,9 @@ func TestAntigravitySystemPromptAndMCPParityWithT3Code(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if RegisterTestAntigravityDriver != nil {
+		RegisterTestAntigravityDriver(svc)
 	}
 	t.Cleanup(func() { _ = svc.Close() })
 	ctx := context.Background()
@@ -2124,6 +2141,9 @@ func TestAntigravityTurnObservesStepsSettlesSchedulerAndPreservesUserSelection(t
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if RegisterTestAntigravityDriver != nil {
+		RegisterTestAntigravityDriver(svc)
 	}
 	t.Cleanup(func() { _ = svc.Close() })
 	ctx := context.Background()
@@ -2780,6 +2800,9 @@ func TestAntigravityContinueImmediatelyAfterServiceRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if RegisterTestAntigravityDriver != nil {
+		RegisterTestAntigravityDriver(restarted)
+	}
 	defer restarted.Close()
 	recovered, _, ok := restarted.FindSession(session.ID)
 	if !ok || recovered.Status != "interrupted" || !recovered.InterruptedByRestart || recovered.LastError != "" {
@@ -3210,11 +3233,6 @@ func TestAntigravityMidTurnHydrateDoesNotDuplicateUserMessageOrLeakEnvelope(t *t
 	// Disk history must remain empty while Turn 1 is still active (no mid-turn poisoning).
 	if histMid := svc.loadLocalHistory(localHistoryNamespaceAntigravity, sess.ID); len(histMid.Turns) != 0 {
 		t.Fatalf("expected 0 persisted turns while Turn 1 still running, got %d", len(histMid.Turns))
-	}
-	// FirstUserMessages during Turn 1 must also return clean user text (not raw XML envelope).
-	curSess, _, _ := svc.store.FindSession(sess.ID)
-	if firstItem, _ := svc.firstLocalUserMessage(curSess); firstItem == nil || firstItem.Text != wantPrompt {
-		t.Fatalf("expected clean firstLocalUserMessage mid-turn, got %+v", firstItem)
 	}
 
 	// Finish Turn 1 and confirm exactly 1 clean turn persisted on disk.
@@ -5115,16 +5133,6 @@ func TestAntigravityDetachedToolSettlePromotesBusyWakeupWithoutIdleDrop(t *testi
 		inspectAntigravityConversationBusyFn = prevBusyFn
 	}()
 
-	ctx := context.Background()
-	peer := newMockACPPeer(t)
-	svc, _ := setupIsolatedAntigravityService(t, peer, nil)
-	if _, err := svc.ConfigureAntigravityAuth(ctx, AntigravityAuthConfig{
-		Method: AntigravityAuthGeminiAPIKey,
-		APIKey: "AIzaSyNoFlickerTest",
-	}); err != nil {
-		t.Fatalf("ConfigureAntigravityAuth: %v", err)
-	}
-
 	type indexState struct {
 		status string
 		bg     int
@@ -5134,8 +5142,9 @@ func TestAntigravityDetachedToolSettlePromotesBusyWakeupWithoutIdleDrop(t *testi
 	var states []indexState
 	var recording atomic.Bool
 
-	svc.codex.proc.mu.Lock()
-	svc.callbacks.onIndexChanged = func(snap IndexSnapshot) {
+	ctx := context.Background()
+	peer := newMockACPPeer(t)
+	svc, _ := setupIsolatedAntigravityServiceWithIndex(t, peer, nil, func(snap IndexSnapshot) {
 		if !recording.Load() {
 			return
 		}
@@ -5148,8 +5157,13 @@ func TestAntigravityDetachedToolSettlePromotesBusyWakeupWithoutIdleDrop(t *testi
 			})
 			statesMu.Unlock()
 		}
+	})
+	if _, err := svc.ConfigureAntigravityAuth(ctx, AntigravityAuthConfig{
+		Method: AntigravityAuthGeminiAPIKey,
+		APIKey: "AIzaSyNoFlickerTest",
+	}); err != nil {
+		t.Fatalf("ConfigureAntigravityAuth: %v", err)
 	}
-	svc.codex.proc.mu.Unlock()
 
 	var peerConn *mockACPPeerConn
 	var threadID string
@@ -5299,16 +5313,6 @@ func TestAntigravityDetachedToolSettleDelayedDBBusyNeverDropsActiveWork(t *testi
 		inspectAntigravityConversationBusyFn = prevBusyFn
 	}()
 
-	ctx := context.Background()
-	peer := newMockACPPeer(t)
-	svc, _ := setupIsolatedAntigravityService(t, peer, nil)
-	if _, err := svc.ConfigureAntigravityAuth(ctx, AntigravityAuthConfig{
-		Method: AntigravityAuthGeminiAPIKey,
-		APIKey: "AIzaSyDelayedWakeupTest",
-	}); err != nil {
-		t.Fatalf("ConfigureAntigravityAuth: %v", err)
-	}
-
 	type indexState struct {
 		status        string
 		bg            int
@@ -5321,8 +5325,9 @@ func TestAntigravityDetachedToolSettleDelayedDBBusyNeverDropsActiveWork(t *testi
 	var watchCleared atomic.Bool
 	clearedCh := make(chan struct{}, 1)
 
-	svc.codex.proc.mu.Lock()
-	svc.callbacks.onIndexChanged = func(snap IndexSnapshot) {
+	ctx := context.Background()
+	peer := newMockACPPeer(t)
+	svc, _ := setupIsolatedAntigravityServiceWithIndex(t, peer, nil, func(snap IndexSnapshot) {
 		for _, s := range snap.Sessions {
 			if recording.Load() {
 				statesMu.Lock()
@@ -5341,8 +5346,13 @@ func TestAntigravityDetachedToolSettleDelayedDBBusyNeverDropsActiveWork(t *testi
 				}
 			}
 		}
+	})
+	if _, err := svc.ConfigureAntigravityAuth(ctx, AntigravityAuthConfig{
+		Method: AntigravityAuthGeminiAPIKey,
+		APIKey: "AIzaSyDelayedWakeupTest",
+	}); err != nil {
+		t.Fatalf("ConfigureAntigravityAuth: %v", err)
 	}
-	svc.codex.proc.mu.Unlock()
 
 	var peerConn *mockACPPeerConn
 	var threadID string
@@ -7418,5 +7428,384 @@ func TestAntigravityBackgroundTaskPreservedAcrossTurnErrorAndDBTaskDetails(t *te
 	waitStatus("idle")
 	if idx := svc.Index(); len(idx.Sessions) != 1 || idx.Sessions[0].BackgroundTaskCount != 1 {
 		t.Fatalf("expected BackgroundTaskCount=1 via DB running task_details fallback, got %+v", idx.Sessions)
+	}
+}
+
+func TestAntigravityInactivityTimeoutDoesNotRecycleSharedClientWithOtherActiveTurn(t *testing.T) {
+	prevTimeout := agyPromptInactivityTimeout
+	prevInterval := agyPromptInactivityCheckInterval
+	agyPromptInactivityTimeout = 120 * time.Millisecond
+	agyPromptInactivityCheckInterval = 20 * time.Millisecond
+	defer func() {
+		agyPromptInactivityTimeout = prevTimeout
+		agyPromptInactivityCheckInterval = prevInterval
+	}()
+
+	ctx := context.Background()
+	peer := newMockACPPeer(t)
+	svc, _ := setupIsolatedAntigravityService(t, peer, nil)
+	if _, err := svc.ConfigureAntigravityAuth(ctx, AntigravityAuthConfig{
+		Method: AntigravityAuthGeminiAPIKey,
+		APIKey: "AIzaSySharedClientIsolationTest",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var mu sync.Mutex
+	var connA1, connB, connA2 *mockACPPeerConn
+	sessionATurned := 0
+	bDoneCh := make(chan struct{})
+	peer.mu.Lock()
+	peer.promptHandler = func(c *mockACPPeerConn, sessionID string, blocks []map[string]any) (string, error) {
+		var text string
+		for _, b := range blocks {
+			if s, ok := b["text"].(string); ok {
+				text += s
+			}
+		}
+		if strings.Contains(text, "session-B") {
+			mu.Lock()
+			connB = c
+			mu.Unlock()
+			c.sendUpdate(sessionID, map[string]any{
+				"sessionUpdate": "tool_call",
+				"toolCallId":    "call_b_work",
+				"title":         "working",
+				"kind":          "execute",
+				"status":        "in_progress",
+			})
+			time.Sleep(320 * time.Millisecond)
+			c.sendUpdate(sessionID, map[string]any{
+				"sessionUpdate": "tool_call_update",
+				"toolCallId":    "call_b_work",
+				"status":        "completed",
+				"kind":          "execute",
+			})
+			c.sendUpdate(sessionID, map[string]any{
+				"sessionUpdate": "agent_message_chunk",
+				"content":       map[string]any{"type": "text", "text": "Session B finished cleanly."},
+			})
+			close(bDoneCh)
+			return "end_turn", nil
+		}
+		mu.Lock()
+		sessionATurned++
+		turnIdx := sessionATurned
+		if turnIdx == 1 {
+			connA1 = c
+		} else {
+			connA2 = c
+		}
+		mu.Unlock()
+		if turnIdx == 1 {
+			// Wedge session A until the inactivity watchdog cancels it while B is still running.
+			time.Sleep(600 * time.Millisecond)
+			return "end_turn", nil
+		}
+		c.sendUpdate(sessionID, map[string]any{
+			"sessionUpdate": "agent_message_chunk",
+			"content":       map[string]any{"type": "text", "text": "Session A resumed cleanly."},
+		})
+		return "end_turn", nil
+	}
+	peer.mu.Unlock()
+
+	proj, _, err := svc.AddProject("SharedClientRepo", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessA, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{ProjectID: proj.ID, Engine: EngineAntigravity})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessB, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{ProjectID: proj.ID, Engine: EngineAntigravity})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, _, err := svc.StartTurnWithOptions(ctx, sessB.ID, "session-B work", TurnOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.StartTurnWithOptions(ctx, sessA.ID, "session-A wedge", TurnOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	waitStatus := func(sid, want string) Session {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			cur, _, _ := svc.store.FindSession(sid)
+			if cur.Status == want {
+				return cur
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		cur, _, _ := svc.store.FindSession(sid)
+		t.Fatalf("session %s timed out waiting for status %q, got %q (err=%q)", sid, want, cur.Status, cur.LastError)
+		return Session{}
+	}
+
+	curA1 := waitStatus(sessA.ID, "error")
+	if !strings.Contains(curA1.LastError, "timed out") {
+		t.Fatalf("expected session A inactivity timeout, got %q", curA1.LastError)
+	}
+	curB := waitStatus(sessB.ID, "idle")
+	if curB.LastError != "" {
+		t.Fatalf("expected session B to survive session A timeout without error, got %q", curB.LastError)
+	}
+	<-bDoneCh
+
+	// Follow-up turn on session A should resume cleanly on the still-healthy shared ACP client.
+	if _, _, err := svc.StartTurnWithOptions(ctx, sessA.ID, "session-A retry", TurnOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	curA2 := waitStatus(sessA.ID, "idle")
+	if curA2.LastError != "" {
+		t.Fatalf("expected session A retry to succeed, got %q", curA2.LastError)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if connA1 == nil || connB == nil || connA2 == nil {
+		t.Fatalf("expected non-nil connections: connA1=%v connB=%v connA2=%v", connA1, connB, connA2)
+	}
+	if connA1 != connB || connA2 != connB {
+		t.Fatalf("expected shared client to stay alive across single-session timeout (connA1=%p connB=%p connA2=%p)", connA1, connB, connA2)
+	}
+}
+
+func TestAntigravityInTurnBackgroundCommandPausesInactivityWatchdog(t *testing.T) {
+	prevTimeout := agyPromptInactivityTimeout
+	prevInterval := agyPromptInactivityCheckInterval
+	prevMaxDur := agyDetachedCommandMaxDuration
+	agyPromptInactivityTimeout = 120 * time.Millisecond
+	agyPromptInactivityCheckInterval = 20 * time.Millisecond
+	agyDetachedCommandMaxDuration = 10 * time.Second
+	defer func() {
+		agyPromptInactivityTimeout = prevTimeout
+		agyPromptInactivityCheckInterval = prevInterval
+		agyDetachedCommandMaxDuration = prevMaxDur
+	}()
+
+	ctx := context.Background()
+	peer := newMockACPPeer(t)
+	svc, _ := setupIsolatedAntigravityService(t, peer, nil)
+	if _, err := svc.ConfigureAntigravityAuth(ctx, AntigravityAuthConfig{
+		Method: AntigravityAuthGeminiAPIKey,
+		APIKey: "AIzaSyBgCommandWatchdogTest",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	turnNum := 0
+	peer.mu.Lock()
+	peer.promptHandler = func(c *mockACPPeerConn, sessionID string, _ []map[string]any) (string, error) {
+		turnNum++
+		if turnNum == 1 {
+			// Non-daemon background command followed by an assistant waiting message while
+			// session/prompt stays open past agyPromptInactivityTimeout: must NOT time out.
+			c.sendUpdate(sessionID, map[string]any{
+				"sessionUpdate": "tool_call",
+				"toolCallId":    "call_bg_download",
+				"title":         "curl large archive",
+				"kind":          "execute",
+				"status":        "in_progress",
+				"rawInput":      map[string]any{"CommandLine": "curl -O release.zip"},
+			})
+			c.sendUpdate(sessionID, map[string]any{
+				"sessionUpdate": "agent_message_chunk",
+				"content":       map[string]any{"type": "text", "text": "Waiting for background download to finish."},
+			})
+			time.Sleep(260 * time.Millisecond)
+			c.sendUpdate(sessionID, map[string]any{
+				"sessionUpdate": "tool_call_update",
+				"toolCallId":    "call_bg_download",
+				"status":        "completed",
+				"kind":          "execute",
+			})
+			return "end_turn", nil
+		}
+		// Daemon command followed by an assistant message while session/prompt wedges: MUST time out.
+		c.sendUpdate(sessionID, map[string]any{
+			"sessionUpdate": "tool_call",
+			"toolCallId":    "call_bg_daemon",
+			"title":         "dev server",
+			"kind":          "execute",
+			"status":        "in_progress",
+			"rawInput":      map[string]any{"CommandLine": "npm run dev", "IsDaemon": true},
+		})
+		c.sendUpdate(sessionID, map[string]any{
+			"sessionUpdate": "agent_message_chunk",
+			"content":       map[string]any{"type": "text", "text": "Started dev server."},
+		})
+		time.Sleep(500 * time.Millisecond)
+		return "end_turn", nil
+	}
+	peer.mu.Unlock()
+
+	proj, _, err := svc.AddProject("BgWatchdogRepo", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{ProjectID: proj.ID, Engine: EngineAntigravity})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	waitStatus := func(want string) Session {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			cur, _, _ := svc.store.FindSession(sess.ID)
+			if cur.Status == want {
+				return cur
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		cur, _, _ := svc.store.FindSession(sess.ID)
+		t.Fatalf("timed out waiting for status %q, got %q (err=%q)", want, cur.Status, cur.LastError)
+		return Session{}
+	}
+
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "download archive", TurnOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	cur1 := waitStatus("idle")
+	if cur1.LastError != "" {
+		t.Fatalf("expected non-daemon in-turn background command to pause inactivity watchdog, got %q", cur1.LastError)
+	}
+
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "start daemon", TurnOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	cur2 := waitStatus("error")
+	if !strings.Contains(cur2.LastError, "timed out") {
+		t.Fatalf("expected wedged prompt with only daemon command to time out, got %q", cur2.LastError)
+	}
+}
+
+func TestAntigravityGhostLoadedSessionMetaForcesResumeAfterClientDisconnect(t *testing.T) {
+	ctx := context.Background()
+	peer := newMockACPPeer(t)
+	svc, _ := setupIsolatedAntigravityService(t, peer, nil)
+	if _, err := svc.ConfigureAntigravityAuth(ctx, AntigravityAuthConfig{
+		Method: AntigravityAuthGeminiAPIKey,
+		APIKey: "AIzaSyGhostLoadedSessionTest",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var mu sync.Mutex
+	var conn1 *mockACPPeerConn
+	resumedOnConn := make(map[*mockACPPeerConn]int)
+	forceEvictOnce := true
+	peer.mu.Lock()
+	peer.loadHandler = func(c *mockACPPeerConn, _ string) {
+		mu.Lock()
+		resumedOnConn[c]++
+		mu.Unlock()
+	}
+	peer.promptHandler = func(c *mockACPPeerConn, sessionID string, _ []map[string]any) (string, error) {
+		mu.Lock()
+		if conn1 == nil {
+			conn1 = c
+		}
+		isConn2 := c != conn1
+		resumed := resumedOnConn[c]
+		mu.Unlock()
+		if isConn2 && resumed == 0 {
+			return "", &agyRPCError{Code: -32000, Message: "Session not found: " + sessionID}
+		}
+		if isConn2 && resumed == 1 {
+			mu.Lock()
+			doEvict := forceEvictOnce
+			if doEvict {
+				forceEvictOnce = false
+			}
+			mu.Unlock()
+			if doEvict {
+				// Simulate server-side session eviction on Turn 2 after resume so Turn 3
+				// verifies that Session not found evicts loadedSessions[threadID].
+				return "", &agyRPCError{Code: -32000, Message: "Session not found: " + sessionID}
+			}
+		}
+		c.sendUpdate(sessionID, map[string]any{
+			"sessionUpdate": "agent_message_chunk",
+			"content":       map[string]any{"type": "text", "text": "ok"},
+		})
+		return "end_turn", nil
+	}
+	peer.mu.Unlock()
+
+	proj, _, err := svc.AddProject("GhostLoadedRepo", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{ProjectID: proj.ID, Engine: EngineAntigravity})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	waitStatus := func(want string) Session {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			cur, _, _ := svc.store.FindSession(sess.ID)
+			if cur.Status == want {
+				return cur
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		cur, _, _ := svc.store.FindSession(sess.ID)
+		t.Fatalf("timed out waiting for status %q, got %q (err=%q)", want, cur.Status, cur.LastError)
+		return Session{}
+	}
+
+	// Turn 1 establishes threadID on conn 1.
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "turn 1", TurnOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	cur1 := waitStatus("idle")
+	threadID := cur1.ActiveNativeThreadID()
+	if threadID == "" {
+		t.Fatal("expected threadID after turn 1")
+	}
+
+	// Recycle client (simulating ACP disconnect) and write a ghost loadedSessions entry with client == nil
+	// (the exact state left behind by recordAntigravityTurnDetachedAndWakeup / interruptAntigravityTurn).
+	svc.recycleAntigravityClient()
+	svc.agy.rt.mu.Lock()
+	if svc.agy.rt.loadedSessions == nil {
+		svc.agy.rt.loadedSessions = make(map[string]agyLoadedSessionMeta)
+	}
+	svc.agy.rt.loadedSessions[threadID] = agyLoadedSessionMeta{lastKnownStepIdx: 42}
+	svc.agy.rt.mu.Unlock()
+
+	// Turn 2 must NOT treat client == nil as loadedOnTarget; it must call session/resume on conn 2.
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "turn 2", TurnOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	cur2 := waitStatus("error")
+	if !strings.Contains(cur2.LastError, "Session not found") {
+		t.Fatalf("expected simulated server-side eviction error on turn 2 after resume, got %q", cur2.LastError)
+	}
+
+	// Turn 3 must recover automatically because Session not found evicted loadedSessions[threadID].
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "turn 3", TurnOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	cur3 := waitStatus("idle")
+	if cur3.LastError != "" {
+		t.Fatalf("expected turn 3 to re-resume and succeed after Session not found eviction, got %q", cur3.LastError)
+	}
+	mu.Lock()
+	totalResumes := 0
+	for c, n := range resumedOnConn {
+		if c != conn1 {
+			totalResumes += n
+		}
+	}
+	mu.Unlock()
+	if totalResumes != 2 {
+		t.Fatalf("expected 2 session/resume calls on conn 2 (ghost meta + post-Session-not-found recovery), got %d", totalResumes)
 	}
 }

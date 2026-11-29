@@ -2,11 +2,11 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
-	"kong/internal/kongd"
 	"kong/locales"
 	"strconv"
 	"strings"
 
+	"kong/internal/kongrpc"
 	"kong/internal/pathfmt"
 )
 
@@ -20,7 +20,7 @@ type threadDetailsCommitModalArgs struct {
 	pv    *agentPaneView
 	sid   string
 	root  string
-	sum   kongd.FSGitSummaryOutput
+	sum   kongrpc.FSGitSummaryOutput
 }
 
 func (a *app) buildThreadDetailsCommitRunner(
@@ -37,7 +37,7 @@ func (a *app) buildThreadDetailsCommitRunner(
 		}
 		pv.wsGitB.wsGitBusy = true
 		pv.wsGitB.wsGitErr = ""
-		in := kongd.FSGitActionInput{
+		in := kongrpc.FSGitActionInput{
 			Path:          root,
 			Action:        mode,
 			Message:       strings.TrimSpace(pv.wsGitB.wsGitMsg),
@@ -51,7 +51,7 @@ func (a *app) buildThreadDetailsCommitRunner(
 		} else {
 			in.StageAll = true
 		}
-		a.execGitActionForServer(sid, in, func(out kongd.FSGitActionOutput, err error) {
+		a.execGitActionForServer(sid, in, func(out kongrpc.FSGitActionOutput, err error) {
 			cur := a.agent.panes[blk.ID]
 			if cur == nil {
 				return

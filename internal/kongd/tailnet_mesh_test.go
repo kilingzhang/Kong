@@ -12,24 +12,25 @@ import (
 	"time"
 
 	"kong/internal/applecloud"
+	"kong/internal/kongrpc"
 )
 
 func TestReconcileTailscalePeersSurvivesICloudSyncAndPreservesNonTailscaleHosts(t *testing.T) {
 	s := managementServer(t)
 
 	// 1. Seed an existing iCloud peer so we verify Tailscale discovery never overwrites it.
-	icloudCard := NodeCard{
-		Version: NodeCardVersion,
+	icloudCard := kongrpc.NodeCard{
+		Version: kongrpc.NodeCardVersion,
 		HostID:  "hostid:dev-remote",
 		Label:   "kong-dev-remote",
 		TLSFP:   "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-		Channels: NodeChannelManifest{
-			Tailscale: TailscaleChannelInfo{
+		Channels: kongrpc.NodeChannelManifest{
+			Tailscale: kongrpc.TailscaleChannelInfo{
 				Enabled:   true,
 				DNSName:   "dev-remote.ts.example.net",
 				Endpoints: []string{"https://dev-remote.ts.example.net"},
 			},
-			P2P: P2PChannelInfo{
+			P2P: kongrpc.P2PChannelInfo{
 				Enabled:    true,
 				EndpointID: "ac4095fd2b0cd3e7e1cf7437a01756f15ba86d772e435e4b257734908ed25b4b",
 			},
@@ -45,7 +46,7 @@ func TestReconcileTailscalePeersSurvivesICloudSyncAndPreservesNonTailscaleHosts(
 	}
 
 	// 2. Auto-mesh a Windows Tailscale peer (dev-magic) alongside the already-known iCloud peer.
-	discovered := []DiscoveredHost{
+	discovered := []kongrpc.DiscoveredHost{
 		{
 			HostID:         "hostid:dev-remote",
 			Label:          "dev-remote",
@@ -82,7 +83,7 @@ func TestReconcileTailscalePeersSurvivesICloudSyncAndPreservesNonTailscaleHosts(
 	if len(listed.Hosts) != 2 {
 		t.Fatalf("expected 2 hosts (iCloud + Tailscale), got %+v", listed.Hosts)
 	}
-	var magic, remote *HostRecord
+	var magic, remote *kongrpc.HostRecord
 	for i := range listed.Hosts {
 		switch listed.Hosts[i].HostID {
 		case "hostid:dev-magic":
@@ -102,28 +103,28 @@ func TestReconcileTailscalePeersSurvivesICloudSyncAndPreservesNonTailscaleHosts(
 	}
 
 	// 4. Applying bootstrap NodeCard from a tokenless Tailscale peer must NOT inject LAN/P2P channels.
-	bootCard := NodeCard{
-		Version:  NodeCardVersion,
+	bootCard := kongrpc.NodeCard{
+		Version:  kongrpc.NodeCardVersion,
 		HostID:   "hostid:dev-magic",
 		Label:    "kong-build-pc",
 		Platform: "windows",
 		TLSFP:    magic.TLSFingerprint,
-		Capabilities: NodeCapabilities{
+		Capabilities: kongrpc.NodeCapabilities{
 			OS:       "windows",
 			Arch:     "amd64",
 			Hostname: "build-pc",
 		},
-		Channels: NodeChannelManifest{
-			LAN: LANChannelInfo{
+		Channels: kongrpc.NodeChannelManifest{
+			LAN: kongrpc.LANChannelInfo{
 				Enabled:   true,
 				Endpoints: []string{"https://192.168.199.169:8421"},
 			},
-			Tailscale: TailscaleChannelInfo{
+			Tailscale: kongrpc.TailscaleChannelInfo{
 				Enabled:   true,
 				DNSName:   "dev-magic.ts.example.net",
 				Endpoints: []string{"https://dev-magic.ts.example.net", "https://100.64.0.5:8421"},
 			},
-			P2P: P2PChannelInfo{
+			P2P: kongrpc.P2PChannelInfo{
 				Enabled:    true,
 				EndpointID: "d92a48bafada51aae20c327c061112582df1760722ebc16c6567cba490d17582",
 			},
@@ -177,9 +178,9 @@ func TestTailscaleAutoMeshSyncAndOptOutLifecycle(t *testing.T) {
 
 	var calls atomic.Int32
 	fake := s.transports.tailnet.(*fakeTailnet)
-	fake.discoverPeers = func(context.Context) ([]DiscoveredHost, error) {
+	fake.discoverPeers = func(context.Context) ([]kongrpc.DiscoveredHost, error) {
 		calls.Add(1)
-		return []DiscoveredHost{{
+		return []kongrpc.DiscoveredHost{{
 			HostID:         "hostid:dev-magic",
 			Label:          "kong-build-pc",
 			Endpoints:      []string{"https://100.64.0.5:8421"},
@@ -211,8 +212,8 @@ func TestTailscaleAutoMeshSyncAndOptOutLifecycle(t *testing.T) {
 	removeFn := s.goMethods["hosts.remove"].handler
 	putFn := s.goMethods["hosts.put"].handler
 	s.mu.Unlock()
-	rmPayload, _ := json.Marshal(HostsRemoveInput{ID: listed.Hosts[0].ID})
-	if _, apiErr := removeFn(ctx, Principal{Kind: "internal", Transport: "internal"}, rmPayload); apiErr != nil {
+	rmPayload, _ := json.Marshal(kongrpc.HostsRemoveInput{ID: listed.Hosts[0].ID})
+	if _, apiErr := removeFn(ctx, kongrpc.Principal{Kind: "internal", Transport: "internal"}, rmPayload); apiErr != nil {
 		t.Fatalf("hosts.remove: %v", apiErr)
 	}
 	if err := s.syncTailscaleAutoMeshNow(ctx); err != nil {
@@ -224,14 +225,14 @@ func TestTailscaleAutoMeshSyncAndOptOutLifecycle(t *testing.T) {
 	}
 
 	// Manually re-adding via hosts.put clears opt-out.
-	putPayload, _ := json.Marshal(HostsPutInput{Host: HostRecord{
+	putPayload, _ := json.Marshal(kongrpc.HostsPutInput{Host: kongrpc.HostRecord{
 		HostID:          "hostid:dev-magic",
 		Label:           "kong-build-pc",
 		Endpoints:       []string{"https://100.64.0.5:8421"},
 		Source:          "tailscale",
 		RegistryManaged: true,
 	}})
-	if _, apiErr := putFn(ctx, Principal{Kind: "internal", Transport: "internal"}, putPayload); apiErr != nil {
+	if _, apiErr := putFn(ctx, kongrpc.Principal{Kind: "internal", Transport: "internal"}, putPayload); apiErr != nil {
 		t.Fatalf("hosts.put: %v", apiErr)
 	}
 	if optOut := s.tailscaleOptOutSet(); optOut["hostid:dev-magic"] {
@@ -247,12 +248,12 @@ func TestInboundTailscaleMeshPeerWakesAutoMesh(t *testing.T) {
 
 	done := make(chan struct{}, 1)
 	fake := s.transports.tailnet.(*fakeTailnet)
-	fake.discoverPeers = func(context.Context) ([]DiscoveredHost, error) {
+	fake.discoverPeers = func(context.Context) ([]kongrpc.DiscoveredHost, error) {
 		select {
 		case done <- struct{}{}:
 		default:
 		}
-		return []DiscoveredHost{{
+		return []kongrpc.DiscoveredHost{{
 			HostID:         "hostid:inbound-magic",
 			Label:          "dev-magic",
 			Endpoints:      []string{"https://100.64.0.5:8421"},
@@ -272,8 +273,8 @@ func TestInboundTailscaleMeshPeerWakesAutoMesh(t *testing.T) {
 	defer s.stopTailscaleAutoMesh()
 
 	s.maybeWakeTailscaleAutoMeshForInboundPeer(
-		Principal{Kind: PrincipalKindExternal, Admission: AdmissionTailscale, Transport: "tsnet"},
-		&ClientSelfInfo{Kind: "mesh_peer", Label: "kongd-peer:hostid:inbound-magic"},
+		kongrpc.Principal{Kind: kongrpc.PrincipalKindExternal, Admission: kongrpc.AdmissionTailscale, Transport: "tsnet"},
+		&kongrpc.ClientSelfInfo{Kind: "mesh_peer", Label: "kongd-peer:hostid:inbound-magic"},
 	)
 
 	select {

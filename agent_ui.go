@@ -721,8 +721,8 @@ func (a *app) sidebarBucketsSignature() uint64 {
 	mix(uint64(a.agent.index.Revision))
 	mix(uint64(len(a.agent.index.Sessions)))
 	mix(uint64(len(a.agent.sidebarSearch.projectFilterIDs)))
-	mixStr(a.agent.sidebarSearch.machineFilterID)
-	// Order-independent hash for projectFilterIDs map.
+	mix(uint64(len(a.agent.sidebarSearch.machineFilterIDs)))
+	// Order-independent hash for projectFilterIDs and machineFilterIDs maps.
 	var filterXOR uint64
 	for pid := range a.agent.sidebarSearch.projectFilterIDs {
 		var ph uint64 = 14695981039346656037
@@ -733,6 +733,17 @@ func (a *app) sidebarBucketsSignature() uint64 {
 		filterXOR ^= ph
 	}
 	mix(filterXOR)
+	var machineXOR uint64
+	for sid := range a.agent.sidebarSearch.machineFilterIDs {
+		var sh uint64 = 14695981039346656037
+		for i := 0; i < len(sid); i++ {
+			sh ^= uint64(sid[i])
+			sh *= 1099511628211
+		}
+		machineXOR ^= sh
+	}
+	mix(machineXOR)
+	mix(a.confirmedOfflineRemoteHostsHash())
 	for i := range a.agent.index.Sessions {
 		s := &a.agent.index.Sessions[i]
 		mixStr(s.ID)
@@ -771,6 +782,14 @@ func (a *app) sidebarBucketsSignature() uint64 {
 		if s.TurnStartedAt != nil {
 			flags |= 64
 			mix(uint64(*s.TurnStartedAt))
+		}
+		if s.TurnStall != nil {
+			flags |= 128
+			mixStr(s.TurnStall.Kind)
+			mix(uint64(s.TurnStall.SinceMs))
+			mix(uint64(s.TurnStall.ProcessPID))
+			mix(uint64(int(s.TurnStall.CPUPercent)))
+			mixStr(s.TurnStall.Command)
 		}
 		mix(flags)
 		if sv := a.agent.sessions[s.ID]; sv != nil {

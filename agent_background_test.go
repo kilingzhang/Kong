@@ -13,7 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 )
 
 func TestAgentMarkBackgroundRunningTools(t *testing.T) {
@@ -831,7 +831,7 @@ func TestMobileFastAttachClearsStaleActiveTurnForBackgroundTasksBanner(t *testin
 
 func TestSameRevisionNonEmptyAgentIndexDeltaAndBackingSync(t *testing.T) {
 	a := newApp()
-	a.server.cfg = kongd.Config{StateDir: t.TempDir()}
+	a.server.cfg = kongrpc.Config{StateDir: t.TempDir()}
 	defer a.shutdownRemoteHub()
 
 	// 1. Local same-revision non-empty delta (older server compat) must apply.
@@ -867,9 +867,9 @@ func TestSameRevisionNonEmptyAgentIndexDeltaAndBackingSync(t *testing.T) {
 	// 2. Remote mesh same-revision non-empty delta + backing host sync + goal clearing.
 	const sid = "host:remote-bg"
 	a.gw.nodes[sid] = &meshNodeState{serverConnState: serverConnState{
-		record:     kongd.HostRecord{ID: sid, Label: "Remote"},
-		connected:  true,
-		gen:        1,
+		record:    kongrpc.HostRecord{ID: sid, Label: "Remote"},
+		connected: true,
+		gen:       1,
 		agentIndex: qualifyAgentIndex(sid, agentsvc.IndexSnapshot{
 			Revision: 7,
 			Projects: []agentsvc.Project{{ID: "p-rem", Name: "Rem", RootPath: "/srv/rem"}},
@@ -902,7 +902,7 @@ func TestSameRevisionNonEmptyAgentIndexDeltaAndBackingSync(t *testing.T) {
 			BackgroundTaskStalledSinceMs: 999,
 		}},
 	})
-	a.handleMeshNodeEvent(sid, kongd.SequencedEvent{Seq: 1, Type: "agent_index_delta", Data: remoteDeltaRaw})
+	a.handleMeshNodeEvent(sid, kongrpc.SequencedEvent{Seq: 1, Type: "agent_index_delta", Data: remoteDeltaRaw})
 	if cur, ok := a.agentFindSession(qRemID); !ok || cur.BackgroundTaskCount != 1 || cur.BackgroundTaskStalledSinceMs != 999 {
 		t.Fatalf("expected remote same-revision delta to update BackgroundTaskCount=1, got %+v", cur)
 	}
@@ -922,5 +922,124 @@ func TestSameRevisionNonEmptyAgentIndexDeltaAndBackingSync(t *testing.T) {
 	a.rebuildMergedAgentIndex()
 	if cur, ok := a.agentFindSession(qRemID); !ok || cur.PendingCount != 2 || cur.PendingApprovalCount != 1 || cur.Title != "Renamed Live" {
 		t.Fatalf("expected PendingCount/Title preserved across rebuildMergedAgentIndex, got %+v", cur)
+	}
+}
+
+func TestAgentBackgroundTaskBannerStopInterruptsSettledBackgroundTask(t *testing.T) {
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.agent.sidebarShelves.workingExpanded = true
+	gw := a.setTestAgentService(h.svc)
+	proj, _, err := h.svc.AddProject("bg-banner-stop", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, snap, err := h.svc.CreateSession(proj.ID, "Settled BG Stop", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	setBg := func(count int) {
+		for i := range snap.Sessions {
+			if snap.Sessions[i].ID == sess.ID {
+				snap.Sessions[i].MessageCount = 1
+				snap.Sessions[i].BackgroundTaskCount = count
+				if count > 0 {
+					snap.Sessions[i].Status = "running"
+				} else {
+					snap.Sessions[i].Status = "idle"
+				}
+			}
+		}
+		a.recordLocalAgentIndex(snap)
+		a.applyAgentIndex(snap)
+		a.invalidateAllWindows()
+	}
+
+	var interruptedIDs []string
+	gw.Handle("agent.turn.interrupt", func(ctx context.Context, _ string, raw json.RawMessage) (any, error) {
+		var in struct {
+			SessionID string `json:"session_id"`
+		}
+		_ = json.Unmarshal(raw, &in)
+		interruptedIDs = append(interruptedIDs, in.SessionID)
+		if in.SessionID == sess.ID {
+			if err := h.svc.InterruptTurn(ctx, in.SessionID); err != nil {
+				return nil, err
+			}
+			setBg(0)
+		}
+		return map[string]any{"ok": true}, nil
+	})
+
+	tt := newTester(t, a)
+	a.bindActivePaneToSession(sess.ID)
+	setBg(1)
+	sv := a.agent.ensureSessionView(sess.ID)
+	sv.hydration.hydrated = true
+	sv.status = "idle"
+	sv.items = []*agentRenderItem{{
+		ID: "u-1", TurnID: "t1", Kind: "user", Text: "check", Status: "completed", Completed: true,
+	}}
+	tt.Frame()
+	if !tt.HasText("1 background task running") {
+		t.Fatalf("expected background task banner before stop, texts=%v", tt.Texts())
+	}
+	click(t, tt, "Stop")
+	tt.Frame()
+	if len(interruptedIDs) != 1 || interruptedIDs[0] != sess.ID {
+		t.Fatalf("expected agent.turn.interrupt for %q, got %+v", sess.ID, interruptedIDs)
+	}
+	if tt.HasText("1 background task running") {
+		t.Fatalf("expected background task banner cleared after Stop, texts=%v", tt.Texts())
+	}
+
+	// Remote v0.2.39 compatibility: when agent.turn.interrupt leaves BackgroundTaskCount > 0
+	// on a remote Claude session, agentInterruptTurn falls back to provider.task.stop.
+	const remSID = "host:win-legacy"
+	a.gw.nodes[remSID] = &meshNodeState{serverConnState: serverConnState{
+		record:    kongrpc.HostRecord{ID: remSID, Label: "Win"},
+		connected: true,
+		gen:       1,
+		agentIndex: qualifyAgentIndex(remSID, agentsvc.IndexSnapshot{
+			Revision: 1,
+			Projects: []agentsvc.Project{{ID: "p-win", Name: "Win", RootPath: `C:\repo`}},
+			Sessions: []agentsvc.Session{{
+				ID: "s-win", ProjectID: "p-win", Status: "running", BackgroundTaskCount: 1,
+				UserSelection: agentsvc.ExecutionProfile{Driver: agentsvc.EngineClaude},
+			}},
+		}),
+	}}
+	a.rebuildMergedAgentIndex()
+	qRem := qualifyServerEntityID(remSID, "s-win")
+	remSV := a.agent.ensureSessionView(qRem)
+	remSV.latestTurnID = "t-ps"
+	remSV.items = []*agentRenderItem{
+		{
+			ID: "toolu_done_fg", TurnID: "t-ps", Kind: "command",
+			Completed: true, Status: "completed", Output: "ok",
+		},
+		{
+			ID: "toolu_done_bg", TurnID: "t-prev", Kind: "command",
+			Background: true, Completed: true, Status: "completed",
+			Output: "Command running in background with ID: bg_old_1. Output written.",
+		},
+		{
+			ID: "toolu_ps", TurnID: "t-ps", Kind: "command",
+			Output: "Command running in background with ID: bg_ps_9. Output written.",
+		},
+	}
+	var stoppedTasks []string
+	gw.Handle("provider.task.stop", func(_ context.Context, _ string, raw json.RawMessage) (any, error) {
+		var in struct {
+			TaskID string `json:"task_id"`
+		}
+		_ = json.Unmarshal(raw, &in)
+		stoppedTasks = append(stoppedTasks, in.TaskID)
+		return map[string]any{"ok": true}, nil
+	})
+	a.agentInterruptTurn(qRem)
+	if len(stoppedTasks) != 2 || stoppedTasks[0] != "bg_ps_9" || stoppedTasks[1] != "toolu_ps" {
+		t.Fatalf("expected provider.task.stop fallback [bg_ps_9 toolu_ps], got %+v", stoppedTasks)
 	}
 }

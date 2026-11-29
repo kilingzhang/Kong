@@ -5,7 +5,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/markdown"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"kong/locales"
 	"path/filepath"
 	"strconv"
@@ -168,7 +168,7 @@ func (fp *filePreviewPane) markdownViewOptionsFor(c *ui.Context, t *ui.Theme, a 
 	if baseDir != "" {
 		rootForRel = baseDir
 	}
-	var localClient *kongd.Client
+	var localClient *kongrpc.Client
 	if connected {
 		localClient = a.activeKongdClient()
 	}

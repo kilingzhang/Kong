@@ -160,7 +160,6 @@ type agentSubagentRowElemArgs struct {
 	targetID   string
 	canOpen    bool
 	isWorkflow bool
-	shrinkStop bool
 	minHeight  float32
 }
 
@@ -170,14 +169,11 @@ func (a *app) buildAgentSubagentRowElement(c *ui.Context, args agentSubagentRowE
 		if args.isWorkflow {
 			openHint = args.tx.AgentWorkflowOpenHint()
 		}
-		btn := ui.ButtonBase(c.Key(args.rowKey)).MaxWidthPercent(100).MinWidth(0).
+		btn := ui.ButtonBase(c.Key(args.rowKey)).MaxWidthPercent(100).MinWidth(0).Shrink(1).
 			MinHeight(args.minHeight).Radius(7).Padding(3, 8, 3, 6).Margin(0, 0, 0, -6).
 			Gap(4).AlignItems(ui.Center).Justify(ui.Start).
 			Label(args.title + " · " + args.statusText).
 			Description(openHint)
-		if args.shrinkStop {
-			btn.Shrink(1)
-		}
 		if btn.Pressed() {
 			btn.Background(args.p.Pressed)
 			pressed = true
@@ -195,12 +191,9 @@ func (a *app) buildAgentSubagentRowElement(c *ui.Context, args agentSubagentRowE
 		})
 		return btn, hovered, pressed
 	}
-	row := ui.Row(c.Key(args.rowKey)).MaxWidthPercent(100).MinWidth(0).
+	row := ui.Row(c.Key(args.rowKey)).MaxWidthPercent(100).MinWidth(0).Shrink(1).
 		MinHeight(args.minHeight).Radius(7).Padding(3, 8, 3, 6).Margin(0, 0, 0, -6).
 		Gap(4).AlignItems(ui.Center).Justify(ui.Start)
-	if args.shrinkStop {
-		row.Shrink(1)
-	}
 	return row, false, false
 }
 

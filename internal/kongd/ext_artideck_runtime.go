@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"kong/internal/kongrpc"
 	"net"
 	"net/http"
 	"os"
@@ -142,7 +143,7 @@ func artideckBundleRuntimeVersion(bundleDir string) string {
 	return version
 }
 
-func (m *ExtensionManager) pinLegacyArtideck(old ExtensionRecord) error {
+func (m *ExtensionManager) pinLegacyArtideck(old kongrpc.ExtensionRecord) error {
 	bundleDir := m.versionBundleDir(old.ID, old.CurrentVersion)
 	if artideckBundleRuntimeVersion(bundleDir) != "" {
 		return nil
@@ -217,7 +218,8 @@ func pinArtideckRuntime(bundleDir, runtimeDir, version string) error {
 	return nil
 }
 
-func (m *ExtensionManager) prepareArtideckPair(ctx context.Context, mf ExtensionManifest, bundleDir, stageDir, nodeBin string, old *ExtensionRecord, in PluginInstallInput) (ExtensionManifest, string, bool, error) {
+func (m *ExtensionManager) prepareArtideckPair(ctx context.Context, mf kongrpc.ExtensionManifest, nodeBin string, req extInstallStageReq) (kongrpc.ExtensionManifest, string, bool, error) {
+	bundleDir, stageDir, old, in, artideckCtx := req.unpackDir, req.stageDir, req.prevRec, req.in, req.artideck
 	if !fileExists(filepath.Join(bundleDir, artideckNativeHookPath)) {
 		for _, rel := range []string{"hooks/selection-context.cjs", "hooks/flush-artifacts.cjs", "skills/artifacts/app/cmd-comment-watch.cjs"} {
 			if !fileExists(filepath.Join(bundleDir, filepath.FromSlash(rel))) {
@@ -225,7 +227,7 @@ func (m *ExtensionManager) prepareArtideckPair(ctx context.Context, mf Extension
 			}
 		}
 	}
-	release := in.artideck.artideckRuntime
+	release := artideckCtx.artideckRuntime
 	if release == nil {
 		resolved, err := m.latestArtideckRuntime(ctx)
 		if err != nil {
@@ -234,7 +236,7 @@ func (m *ExtensionManager) prepareArtideckPair(ctx context.Context, mf Extension
 		release = &resolved
 	}
 	if old != nil && !in.AllowDowngrade && old.RuntimeVersion != "" {
-		cmp, err := CompareExtensionVersions(release.Version, old.RuntimeVersion)
+		cmp, err := kongrpc.CompareExtensionVersions(release.Version, old.RuntimeVersion)
 		if err != nil || cmp < 0 {
 			return mf, "", false, fmt.Errorf("refusing Artideck runtime downgrade from %s to %s", old.RuntimeVersion, release.Version)
 		}
@@ -256,7 +258,7 @@ func (m *ExtensionManager) prepareArtideckPair(ctx context.Context, mf Extension
 	return mf, release.Version, false, nil
 }
 
-func writeArtideckPairManifest(bundleDir string, mf ExtensionManifest) error {
+func writeArtideckPairManifest(bundleDir string, mf kongrpc.ExtensionManifest) error {
 	manifest, err := json.MarshalIndent(mf, "", "  ")
 	if err != nil {
 		return err
@@ -367,7 +369,7 @@ func (m *ExtensionManager) verifyArtideckPair(ctx context.Context, bundleDir, no
 	}
 	if hook := filepath.Join(bundleDir, artideckNativeHookPath); fileExists(hook) {
 		cmd := exec.CommandContext(probeCtx, hook, "--version")
-		hideCmdWindow(cmd)
+		kongrpc.HideCmdWindow(cmd)
 		cmd.Dir, cmd.Env = tempRoot, env
 		out, err := cmd.Output()
 		if err != nil || !validArtideckNativeHookVersionOutput(string(out)) {
@@ -378,7 +380,7 @@ func (m *ExtensionManager) verifyArtideckPair(ctx context.Context, bundleDir, no
 	launcher := filepath.Join(bundleDir, "skills", "artifacts", "app", "ryugi.cjs")
 	run := func(commandCtx context.Context, command string, args ...string) (json.RawMessage, error) {
 		cmd := exec.CommandContext(commandCtx, nodeBin, append([]string{launcher}, append(args, "--format", "json")...)...)
-		hideCmdWindow(cmd)
+		kongrpc.HideCmdWindow(cmd)
 		cmd.Dir = tempRoot
 		cmd.Env = env
 		raw, err := cmd.Output()

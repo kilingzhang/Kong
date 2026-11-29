@@ -3,7 +3,7 @@
 package claude
 
 import (
-	"context"
+	"github.com/kilingzhang/claude-sdk-go/protocol"
 	"kong/internal/agentsvc"
 	"sync"
 	"time"
@@ -41,14 +41,14 @@ type claudeTurnExecState struct {
 	lastTurnID         string
 	activeTurnDone     chan struct{}
 	activePromptUUID   string
+	turnPromptUUIDs    map[string]struct{}
 	promptEchoMode     string // "" | "acknowledged" | "early" | "result_only"
 	promptStartedSeen  bool
 	steersClosed       bool
 	userInterrupted    bool
 	wasSteered         bool
-	heldResult         []byte
+	heldResult         *protocol.ResultFrame
 	pendingSteers      []pendingClaudeSteer
-	pendingCancelMap   map[string]context.CancelFunc
 	unansweredTimer    *time.Timer
 	retryBudgetErr     string
 	retryBudgetTimer   *time.Timer
@@ -64,7 +64,10 @@ type claudeStreamDecodeState struct {
 	lastThinkingCount    int
 	lastThinkingText     string
 	lastThinkingPromoted bool
-	seenAssistantUUIDs   map[string]struct{}
+	streamThinkingCount    int
+	deferredThinkingText   string
+	streamPromotedThinking string
+	seenAssistantUUIDs     map[string]struct{}
 	emittedMessageUUIDs  map[string]struct{}
 	streamBlocks         map[int]*claudeStreamBlockState
 	streamedThinking     bool
@@ -79,8 +82,7 @@ type claudeTaskTrackerState struct {
 	inFlightTools           map[string]inFlightClaudeTool
 	pendingSubagentLaunches map[string]pendingClaudeSubagentLaunch
 	taskTails               map[string]*activeTaskTail
-	taskList                map[string]*claudeTaskItem
-	taskListOrder           []string
+	taskChecklist           protocol.TaskChecklistState
 	inFlightSubagents       map[string]string                // taskID -> toolUseID (foreground + background subagents)
 	toolUseToTaskID         map[string]string                // toolUseID -> taskID (subagents + background tasks)
 	subagents               map[string]*claudeSubagentRecord // taskID -> session-scoped subagent card metadata
@@ -90,6 +92,9 @@ type claudeTaskTrackerState struct {
 	monitorTasks            map[string]bool
 	scheduledWakeups        map[string]bool
 	stopTaskWaiters         map[string]chan struct{}
+	pendingWakeupUntil      time.Time
+	pendingWakeupTimer      *time.Timer
+	pendingWakeupGen        uint64
 	turnStepCount           int
 	turnHasSubagents        bool
 	turnRootModels          map[string]bool
@@ -97,10 +102,10 @@ type claudeTaskTrackerState struct {
 
 type claudeUsageLedgerState struct {
 	steeredSegmentUsage claudeTurnUsageAccum
-	steeredLedgerUsage  LedgerDeltaUsage
+	steeredLedgerUsage  protocol.LedgerDeltaUsage
 	steeredLedgerValid  bool
 	steeredFallbackText string
-	modelLedger         ModelLedger
+	modelLedger         protocol.ModelLedger
 	contextWindows      map[string]int64
 	lastTurnUsage       *agentsvc.TokenUsageSnapshot
 	curMsgID            string
@@ -112,7 +117,7 @@ type claudeUsageLedgerState struct {
 	hasCompactionTokens bool
 	promptCacheTTLMs    int64
 	cumUsage            agentsvc.TokenUsageSnapshot
-	attachmentBudget    *AttachmentBudget
+	attachmentBudget    *protocol.AttachmentBudget
 	stepStartedAt       time.Time
 	stepMeasured        bool
 	turnMeasuredSteps   int

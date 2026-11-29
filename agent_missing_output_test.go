@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
@@ -251,7 +250,7 @@ func TestAgentTurnCompletedBackfillsMissedFinalAnswerItem(t *testing.T) {
 func TestAgentDetachedSessionRehydratesCompletedTurnOnReselect(t *testing.T) {
 	turn2Completed := false
 	var h *agentTestHarness
-	h = newAgentTestHarness(t, func(_ *testMockTransport, req protocol.Request) (protocol.Response, error) {
+	h = newAgentTestHarness(t, func(_ *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
 		switch req.Method {
 		case "thread/list":
 			thrA := mockThreadPayload("thr-a", h.repoDir)
@@ -259,7 +258,7 @@ func TestAgentDetachedSessionRehydratesCompletedTurnOnReselect(t *testing.T) {
 			thrB := mockThreadPayload("thr-b", h.repoDir)
 			thrB["name"] = "Session B"
 			b, _ := json.Marshal(map[string]any{"data": []any{thrA, thrB}})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "thread/read":
 			var p struct {
 				ThreadID string `json:"threadId"`
@@ -314,9 +313,9 @@ func TestAgentDetachedSessionRehydratesCompletedTurnOnReselect(t *testing.T) {
 				thr["turns"] = turns
 			}
 			b, _ := json.Marshal(map[string]any{"thread": thr})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		}
-		return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
 	})
 
 	a := newApp()
@@ -375,19 +374,19 @@ func TestHydratePaginatedTurnsFetchesNewestTurnBeyond4000Items(t *testing.T) {
 	const totalTurns = 42
 	latestTurnID := fmt.Sprintf("turn-%02d", totalTurns)
 	var h *agentTestHarness
-	h = newAgentTestHarness(t, func(_ *testMockTransport, req protocol.Request) (protocol.Response, error) {
+	h = newAgentTestHarness(t, func(_ *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
 		switch req.Method {
 		case "thread/list":
 			thr := mockThreadPayload("thr-long", h.repoDir)
 			thr["name"] = "Long Thread"
 			b, _ := json.Marshal(map[string]any{"data": []any{thr}})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "thread/read":
 			thr := mockThreadPayload("thr-long", h.repoDir)
 			thr["historyMode"] = "paginated"
 			thr["turns"] = []any{}
 			b, _ := json.Marshal(map[string]any{"thread": thr})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "thread/turns/list":
 			var in struct {
 				SortDirection *string `json:"sortDirection"`
@@ -409,7 +408,7 @@ func TestHydratePaginatedTurnsFetchesNewestTurnBeyond4000Items(t *testing.T) {
 				})
 			}
 			b, _ := json.Marshal(map[string]any{"data": turns})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "thread/items/list":
 			var p struct {
 				TurnID *string `json:"turnId"`
@@ -443,7 +442,7 @@ func TestHydratePaginatedTurnsFetchesNewestTurnBeyond4000Items(t *testing.T) {
 						},
 					},
 				})
-				return protocol.Response{ID: req.ID, Result: b}, nil
+				return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 			}
 			// Unfiltered ascending scan: 45 pages of 100 items across early turns (exceeding the 40-page cap).
 			page := 0
@@ -470,9 +469,9 @@ func TestHydratePaginatedTurnsFetchesNewestTurnBeyond4000Items(t *testing.T) {
 				"data":       entries,
 				"nextCursor": nextCursor,
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		}
-		return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
 	})
 
 	proj, _, err := h.svc.AddProject("long-repo", h.repoDir)

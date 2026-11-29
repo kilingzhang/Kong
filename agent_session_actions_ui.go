@@ -2,11 +2,11 @@ package main
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/client/agentchat"
 	"kong/locales"
 
 	"github.com/egoist/mygo/plugins/sfsymbols"
@@ -181,15 +181,11 @@ func (a *app) agentRehydrateSessionWithReset(sessionID string, resetBeforeApply 
 	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		var hyd agentsvc.HydrateResult
-		reqParams := map[string]any{
-			"session_id": sessionID,
-			"hydrate":    true,
-		}
-		if len(knownTurns) > 0 {
-			reqParams["known_turns"] = knownTurns
-		}
-		_, err := a.callAgentRPC(ctx, sid, "agent.session.attach", reqParams, &hyd)
+		hyd, _, err := a.chatPort().AttachSession(ctx, sid, agentchat.AttachRequest{
+			SessionID:  sessionID,
+			Hydrate:    true,
+			KnownTurns: knownTurns,
+		})
 		a.runOnCodexBinaryMain(func() {
 			if a.serverGenFor(sid) != gen || err != nil {
 				return
@@ -692,94 +688,6 @@ func (a *app) agentToggleSessionUnread(sessionID string) {
 	}
 }
 
-func (a *app) agentListExternalThreads(projectID string, done func(threads []agentsvc.ExternalThreadCandidate, err error)) {
-	finish := func(threads []agentsvc.ExternalThreadCandidate, err error) {
-		if done != nil {
-			done(threads, err)
-		}
-	}
-	sid := localServerID
-	if projectID != "" {
-		sid, _ = splitServerEntityID(projectID)
-	}
-	a.ensureServerReadyForAction(sid)
-	gen := a.serverGenFor(sid)
-	a.runAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), agentSyncOpTimeout)
-		defer cancel()
-		var out struct {
-			Threads []agentsvc.ExternalThreadCandidate `json:"threads"`
-		}
-		_, err := a.callAgentRPC(ctx, sid, "agent.threads.list_external", map[string]any{
-			"project_id":       projectID,
-			"include_archived": true,
-		}, &out)
-		a.agentRunOnMain(func() {
-			if err != nil {
-				finish(nil, err)
-				return
-			}
-			if a.serverGenFor(sid) != gen {
-				finish(nil, errors.New(a.msg().HistoryImportInterrupted()))
-				return
-			}
-			finish(out.Threads, nil)
-		})
-	})
-}
-
-func (a *app) agentSyncExternalThreads(projectID string, threadIDs []string, done func(imported int, err error)) {
-	finish := func(imported int, err error) {
-		if done != nil {
-			done(imported, err)
-		}
-	}
-	opKey := agentPendingOpKey(agentPendingSync, projectID)
-	if opKey != "" && !a.beginAgentPendingOp(opKey, agentSyncOpTimeout, "") {
-		finish(0, errors.New(a.msg().HistoryImportBusy()))
-		return
-	}
-	complete := func(imported int, err error) {
-		a.finishAgentPendingOp(opKey)
-		finish(imported, err)
-	}
-	sid := localServerID
-	if projectID != "" {
-		sid, _ = splitServerEntityID(projectID)
-	}
-	a.ensureServerReadyForAction(sid)
-	gen := a.serverGenFor(sid)
-	a.runAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), agentSyncOpTimeout)
-		defer cancel()
-		var out struct {
-			Imported int                     `json:"imported"`
-			Index    *agentsvc.IndexSnapshot `json:"index,omitempty"`
-		}
-		params := map[string]any{
-			"project_id":       projectID,
-			"include_archived": true,
-		}
-		if threadIDs != nil {
-			params["thread_ids"] = threadIDs
-		}
-		_, err := a.callAgentRPC(ctx, sid, "agent.threads.sync", params, &out)
-		a.agentRunOnMain(func() {
-			if err != nil {
-				complete(0, err)
-				return
-			}
-			if a.serverGenFor(sid) != gen {
-				complete(0, errors.New(a.msg().HistoryImportInterrupted()))
-				return
-			}
-			a.recordMutationAgentIndex(sid, out.Index)
-			a.invalidateAllWindows()
-			complete(out.Imported, nil)
-		})
-	})
-}
-
 func (a *app) agentStartReview(sessionID string, opts agentsvc.ReviewStartOptions, onDone func(error)) {
 	if sessionID == "" {
 		return
@@ -908,9 +816,7 @@ func (a *app) agentCompactSession(sessionID string) {
 	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 		defer cancel()
-		_, err := a.callAgentRPC(ctx, sid, "agent.session.compact", map[string]any{
-			"session_id": sessionID,
-		}, nil)
+		err := a.chatPort().CompactSession(ctx, sid, sessionID)
 		a.agentRunMain(func() {
 			if a.serverGenFor(sid) != gen {
 				return

@@ -86,6 +86,23 @@ var (
 		"shouldHydrateExternalAntigravityTranscript":   true,
 		"dedupeAntigravityTranscriptShadowTurns":       true,
 		"trimTrailingClaudeNativeTurnsMatchingUserItems": true,
+		"DriverManagedTurnLifecycle":                   true,
+		"hasExternalLiveProviderSession":               true,
+		"StartCodexDriverTurn":                         true,
+		"SteerCodexDriverTurn":                         true,
+		"InterruptCodexDriverTurn":                     true,
+		"builtinCodexDriver":                           true,
+		"builtinCodexSession":                          true,
+		"builtinAntigravityDriver":                     true,
+		"builtinAntigravitySession":                    true,
+		"CodexBinaryStatus":                            true,
+		"ConfigureCodexBinary":                         true,
+		"CheckCodexBinaryUpdates":                      true,
+		"MaybeAutoCheckCodexBinary":                    true,
+		"StartCodexBinaryInstall":                      true,
+		"StartCodexBinaryUpdate":                       true,
+		"CancelCodexBinaryInstall":                     true,
+		"UninstallCodexBinary":                         true,
 	}
 
 	legacyProviderRPCPrefixes = []string{
@@ -471,6 +488,7 @@ func checkFileInvariants(pp *parsedPkg, pf *parsedFile, violations *[]Violation)
 			),
 		})
 	}
+	checkVendorSDKImports(pp.relDir, pf, violations)
 	if pf.isTest {
 		return
 	}

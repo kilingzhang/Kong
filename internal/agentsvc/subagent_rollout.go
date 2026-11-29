@@ -7,43 +7,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 	"os"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 )
-
-func collectCollabChildIDs(it *protocol.CollabAgentToolCallThreadItem, parentThreadID, sessionThreadID string) []string {
-	if it == nil {
-		return nil
-	}
-	seen := make(map[string]bool, len(it.ReceiverThreadIds)+len(it.AgentsStates))
-	var out []string
-	add := func(id string) {
-		id = strings.TrimSpace(id)
-		if id == "" || id == parentThreadID || id == sessionThreadID || seen[id] {
-			return
-		}
-		seen[id] = true
-		out = append(out, id)
-	}
-	for _, id := range it.ReceiverThreadIds {
-		add(id)
-	}
-	if len(it.AgentsStates) > 0 {
-		keys := make([]string, 0, len(it.AgentsStates))
-		for id := range it.AgentsStates {
-			keys = append(keys, id)
-		}
-		sort.Strings(keys)
-		for _, id := range keys {
-			add(id)
-		}
-	}
-	return out
-}
 
 type rolloutSubagentInputRecord struct {
 	id       string
@@ -337,38 +305,13 @@ func insertPrimaryUserItem(items []TurnItem, item TurnItem) []TurnItem {
 	return slices.Insert(items, insertAt, item)
 }
 
-func (s *Service) readSubagentThreadHeader(ctx context.Context, childThreadID string) (th protocol.Thread, explicitModel, explicitEffort string, ok bool) {
-	proc, _, curOK := s.currentProc()
-	if !curOK || proc == nil || proc.Client == nil {
-		return protocol.Thread{}, "", "", false
+func (s *Service) readSubagentThreadHeader(ctx context.Context, childThreadID string) (SubagentThreadHeader, bool) {
+	drv, _ := s.DriverForEngine(EngineCodex)
+	ctrl, ok := drv.(SubagentTurnController)
+	if !ok || ctrl == nil {
+		return SubagentThreadHeader{}, false
 	}
-	readResp, err := proc.Client.Thread.Read(ctx, protocol.ThreadReadParams{
-		ThreadID:     childThreadID,
-		IncludeTurns: protocol.Ptr(false),
-	})
-	if err == nil {
-		th = readResp.Thread
-		explicitModel = strings.TrimSpace(derefString(th.Model))
-		if th.ReasoningEffort != nil {
-			explicitEffort = string(*th.ReasoningEffort)
-		}
-		return th, explicitModel, explicitEffort, true
-	}
-	resumeResp, rErr := proc.Client.Thread.Resume(ctx, protocol.ThreadResumeParams{
-		ThreadID:     childThreadID,
-		ExcludeTurns: protocol.Ptr(true),
-	})
-	if rErr != nil {
-		return protocol.Thread{}, "", "", false
-	}
-	th = resumeResp.Thread
-	explicitModel = firstNonEmptyString(strings.TrimSpace(resumeResp.Model), strings.TrimSpace(derefString(th.Model)))
-	if resumeResp.ReasoningEffort != nil {
-		explicitEffort = string(*resumeResp.ReasoningEffort)
-	} else if th.ReasoningEffort != nil {
-		explicitEffort = string(*th.ReasoningEffort)
-	}
-	return th, explicitModel, explicitEffort, true
+	return ctrl.ReadSubagentThreadHeader(ctx, childThreadID)
 }
 
 func (s *Service) emitChildTurnInputItemIfMissing(sessionID, threadID string, rec rolloutSubagentInputRecord) {
@@ -443,18 +386,17 @@ func (s *Service) backfillChildTurnInput(sessionID, childThreadID, turnID string
 	ctx, cancel := context.WithTimeout(context.Background(), subagentMetaReadTimeout)
 	defer cancel()
 
-	th, _, _, ok := s.readSubagentThreadHeader(ctx, childThreadID)
-	if !ok || th.Path == nil || strings.TrimSpace(*th.Path) == "" {
+	hdr, ok := s.readSubagentThreadHeader(ctx, childThreadID)
+	if !ok || strings.TrimSpace(hdr.Path) == "" {
 		return
 	}
-	rolloutPath := strings.TrimSpace(*th.Path)
+	rolloutPath := strings.TrimSpace(hdr.Path)
 	childSess, _, found := s.store.FindSession(sessionID)
 	if !found || !childSess.IsSubagent() {
 		return
 	}
 	childSM := subMetaVal(childSess)
-	agentPath, _, _ := extractSubagentMetaFromThread(th)
-	targetPath := firstNonEmptyString(agentPath, childSM.AgentPath)
+	targetPath := firstNonEmptyString(hdr.AgentPath, childSM.AgentPath)
 	recs := readRolloutSubagentInputRecords(rolloutPath, targetPath)
 	matched := matchingRolloutTurnInputs(recs, turnID)
 	if len(matched) == 0 {
@@ -533,9 +475,9 @@ func (s *Service) hydrateSubagentInputItemsFromRollout(sess Session, rolloutPath
 				}
 			}
 			if turnIdx < 0 {
-				st := string(protocol.TurnStatusCompleted)
+				st := "completed"
 				if targetTurnID == activeTurnID {
-					st = string(protocol.TurnStatusInProgress)
+					st = "inProgress"
 				}
 				turns = append(turns, HydrateTurn{
 					TurnID: targetTurnID,
@@ -560,9 +502,9 @@ func (s *Service) hydrateSubagentInputItemsFromRollout(sess Session, rolloutPath
 
 	if fallbackPrompt := cleanSubagentPromptText(sm.Prompt); fallbackPrompt != "" {
 		if len(turns) == 0 {
-			st := string(protocol.TurnStatusCompleted)
+			st := "completed"
 			if activeTurnID != "" {
-				st = string(protocol.TurnStatusInProgress)
+				st = "inProgress"
 			}
 			turns = append(turns, HydrateTurn{
 				TurnID: firstNonEmptyString(activeTurnID, "subagent-turn-"+sess.ID),
@@ -616,7 +558,7 @@ func (s *Service) backfillSubagentThreadMeta(childThreadID string) {
 	ctx, cancel := context.WithTimeout(context.Background(), subagentMetaReadTimeout)
 	defer cancel()
 
-	th, explicitModel, explicitEffort, ok := s.readSubagentThreadHeader(ctx, childThreadID)
+	hdr, ok := s.readSubagentThreadHeader(ctx, childThreadID)
 	if !ok {
 		return
 	}
@@ -626,19 +568,19 @@ func (s *Service) backfillSubagentThreadMeta(childThreadID string) {
 		return
 	}
 	childSM := subMetaVal(childSess)
-	agentPath, role, nickname := extractSubagentMetaFromThread(th)
+	agentPath, role, nickname := hdr.AgentPath, hdr.Role, hdr.Nickname
+	explicitModel, explicitEffort := hdr.Model, hdr.Effort
 	resolvedRole := firstNonEmptyString(role, nickname)
 	targetPath := firstNonEmptyString(agentPath, childSM.AgentPath)
 	title := ""
-	if name := strings.TrimSpace(derefString(th.Name)); name != "" {
+	if name := strings.TrimSpace(hdr.Name); name != "" {
 		title = name
 	} else if agentPath != "" || resolvedRole != "" {
 		title = FormatSubagentDisplayTitle(agentPath, resolvedRole, childSess.Title, childThreadID)
 	}
 
 	var recs []rolloutSubagentInputRecord
-	if th.Path != nil && strings.TrimSpace(*th.Path) != "" {
-		rolloutPath := strings.TrimSpace(*th.Path)
+	if rolloutPath := strings.TrimSpace(hdr.Path); rolloutPath != "" {
 		recs = readRolloutSubagentInputRecords(rolloutPath, targetPath)
 		if len(recs) == 0 && IsSubagentActiveStatus(childSM.Status) {
 			select {

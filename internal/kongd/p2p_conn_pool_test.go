@@ -15,6 +15,7 @@ import (
 	"kong/internal/irohp2p"
 
 	"github.com/egoist/mygo/native"
+	"kong/internal/kongrpc"
 )
 
 type poolTestIrohConn struct {
@@ -148,7 +149,7 @@ func TestIrohConnPoolReuseAndHandleLifecyclePreservesInboundStreams(t *testing.T
 
 	// Outbound DialOrReuse MUST reuse the promoted inbound connection with 0 ep.Connect calls.
 	ep := &poolTestEndpoint{}
-	res, err := pool.DialOrReuse(ctx, ep, ctx, streamLn, IrohDialOptions{EndpointID: remoteID})
+	res, err := pool.DialOrReuse(ctx, ep, ctx, streamLn, kongrpc.IrohDialOptions{EndpointID: remoteID})
 	if err != nil {
 		t.Fatalf("DialOrReuse: %v", err)
 	}
@@ -195,7 +196,7 @@ func TestIrohConnPoolGlareResolutionAndStaleReplacement(t *testing.T) {
 				return outRaw, nil
 			},
 		}
-		if _, err := pool.DialOrReuse(ctx, ep, ctx, streamLn, IrohDialOptions{EndpointID: idHigh}); err != nil {
+		if _, err := pool.DialOrReuse(ctx, ep, ctx, streamLn, kongrpc.IrohDialOptions{EndpointID: idHigh}); err != nil {
 			t.Fatalf("DialOrReuse: %v", err)
 		}
 
@@ -226,7 +227,7 @@ func TestIrohConnPoolGlareResolutionAndStaleReplacement(t *testing.T) {
 				return outRaw, nil
 			},
 		}
-		if _, err := pool.DialOrReuse(ctx, ep, ctx, streamLn, IrohDialOptions{EndpointID: idLow}); err != nil {
+		if _, err := pool.DialOrReuse(ctx, ep, ctx, streamLn, kongrpc.IrohDialOptions{EndpointID: idLow}); err != nil {
 			t.Fatalf("DialOrReuse: %v", err)
 		}
 
@@ -258,7 +259,7 @@ func TestIrohConnPoolGlareResolutionAndStaleReplacement(t *testing.T) {
 				return outRaw, nil
 			},
 		}
-		if _, err := pool.DialOrReuse(ctx, ep, ctx, streamLn, IrohDialOptions{EndpointID: idHigh}); err != nil {
+		if _, err := pool.DialOrReuse(ctx, ep, ctx, streamLn, kongrpc.IrohDialOptions{EndpointID: idHigh}); err != nil {
 			t.Fatalf("DialOrReuse: %v", err)
 		}
 		time.Sleep(35 * time.Millisecond)
@@ -303,17 +304,17 @@ func TestIrohConnPoolSingleflightsConcurrentOutboundDials(t *testing.T) {
 	}
 
 	var wg sync.WaitGroup
-	results := make([]P2PDialResult, 2)
+	results := make([]kongrpc.P2PDialResult, 2)
 	errs := make([]error, 2)
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		results[0], errs[0] = pool.DialOrReuse(ctx, ep, ctx, streamLn, IrohDialOptions{EndpointID: remoteID})
+		results[0], errs[0] = pool.DialOrReuse(ctx, ep, ctx, streamLn, kongrpc.IrohDialOptions{EndpointID: remoteID})
 	}()
 	<-started
 	go func() {
 		defer wg.Done()
-		results[1], errs[1] = pool.DialOrReuse(ctx, ep, ctx, streamLn, IrohDialOptions{EndpointID: remoteID})
+		results[1], errs[1] = pool.DialOrReuse(ctx, ep, ctx, streamLn, kongrpc.IrohDialOptions{EndpointID: remoteID})
 	}()
 	time.Sleep(30 * time.Millisecond)
 	close(release)
@@ -340,9 +341,9 @@ func TestIrohP2PBidirectionalSingleConnectionBetweenPeerHubs(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	startP2PServer := func(label string) (*Server, *Client, string, []string) {
+	startP2PServer := func(label string) (*Server, *kongrpc.Client, string, []string) {
 		dir := t.TempDir()
-		srv, err := NewServer(Config{
+		srv, err := NewServer(kongrpc.Config{
 			StateDir:                dir,
 			IrohP2PEnabled:          true,
 			IrohDisableDefaultRelay: true,
@@ -359,11 +360,11 @@ func TestIrohP2PBidirectionalSingleConnectionBetweenPeerHubs(t *testing.T) {
 			<-doneCh
 		})
 
-		var cli *Client
-		var boot BootstrapOutput
+		var cli *kongrpc.Client
+		var boot kongrpc.BootstrapOutput
 		for i := 0; i < 60; i++ {
-			cli, boot, err = Connect(ctx, ClientOptions{
-				Config: Config{StateDir: dir},
+			cli, boot, err = kongrpc.Connect(ctx, kongrpc.ClientOptions{
+				Config: kongrpc.Config{StateDir: dir},
 			})
 			if err == nil {
 				break
@@ -376,7 +377,7 @@ func TestIrohP2PBidirectionalSingleConnectionBetweenPeerHubs(t *testing.T) {
 		t.Cleanup(func() { cli.Close(context.Background()) })
 
 		irohID := boot.ServerStatus.Network.IrohEndpointID
-		if !IsIrohEndpointID(irohID) {
+		if !kongrpc.IsIrohEndpointID(irohID) {
 			t.Fatalf("server %s missing IrohEndpointID: %q", label, irohID)
 		}
 		addrs := localTestIrohDirectAddrs(srv.transports.p2p.IrohInfo().DirectAddrs)
@@ -415,12 +416,12 @@ func TestIrohP2PBidirectionalSingleConnectionBetweenPeerHubs(t *testing.T) {
 	}
 
 	// 1. Add B on A -> A dials B over P2P.
-	if _, err := cliA.CallRaw(ctx, "hosts.put", HostsPutInput{
-		Host: HostRecord{
+	if _, err := cliA.CallRaw(ctx, "hosts.put", kongrpc.HostsPutInput{
+		Host: kongrpc.HostRecord{
 			ID:              "host:node-b",
 			HostID:          srvB.hostID,
 			Label:           "Node B",
-			Endpoints:       []string{FormatIrohP2PEndpoint(irohB)},
+			Endpoints:       []string{kongrpc.FormatIrohP2PEndpoint(irohB)},
 			IrohDirectAddrs: addrsB,
 			Token:           tokBforA,
 		},
@@ -442,12 +443,12 @@ func TestIrohP2PBidirectionalSingleConnectionBetweenPeerHubs(t *testing.T) {
 	}
 
 	// 2. Add A on B -> B MUST reuse A's existing QUIC connection (total 1 conn on both A and B!).
-	if _, err := cliB.CallRaw(ctx, "hosts.put", HostsPutInput{
-		Host: HostRecord{
+	if _, err := cliB.CallRaw(ctx, "hosts.put", kongrpc.HostsPutInput{
+		Host: kongrpc.HostRecord{
 			ID:              "host:node-a",
 			HostID:          srvA.hostID,
 			Label:           "Node A",
-			Endpoints:       []string{FormatIrohP2PEndpoint(irohA)},
+			Endpoints:       []string{kongrpc.FormatIrohP2PEndpoint(irohA)},
 			IrohDirectAddrs: addrsA,
 			Token:           tokAforB,
 		},
@@ -502,12 +503,12 @@ func TestIrohP2PBidirectionalSingleConnectionBetweenPeerHubs(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("appEP.Start: %v", err)
 	}
-	appCli, _, err := Connect(ctx, ClientOptions{
-		Endpoint:    FormatIrohP2PEndpoint(irohB),
+	appCli, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
+		Endpoint:    kongrpc.FormatIrohP2PEndpoint(irohB),
 		BearerToken: tokAppForB,
 		ClientKind:  "app",
-		P2PDial: func(dCtx context.Context) (P2PDialResult, error) {
-			return DialIrohP2P(dCtx, appEP, IrohDialOptions{
+		P2PDial: func(dCtx context.Context) (kongrpc.P2PDialResult, error) {
+			return kongrpc.DialIrohP2P(dCtx, appEP, kongrpc.IrohDialOptions{
 				EndpointID:  irohB,
 				DirectAddrs: addrsB,
 			})
@@ -527,7 +528,7 @@ func TestIrohP2PBidirectionalSingleConnectionBetweenPeerHubs(t *testing.T) {
 	appCli.Close(context.Background())
 
 	// 5. Removing B from A (closing A's outbound Client) MUST keep B -> A alive on the shared QUIC conn!
-	if _, err := cliA.CallRaw(ctx, "hosts.remove", HostsRemoveInput{ID: "host:node-b"}); err != nil {
+	if _, err := cliA.CallRaw(ctx, "hosts.remove", kongrpc.HostsRemoveInput{ID: "host:node-b"}); err != nil {
 		t.Fatalf("A hosts.remove B: %v", err)
 	}
 	time.Sleep(100 * time.Millisecond)
@@ -548,9 +549,9 @@ func TestIrohP2PSimultaneousMutualGlareConvergesToSingleConnection(t *testing.T)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	startP2PServer := func(label string) (*Server, *Client, string, []string) {
+	startP2PServer := func(label string) (*Server, *kongrpc.Client, string, []string) {
 		dir := t.TempDir()
-		srv, err := NewServer(Config{
+		srv, err := NewServer(kongrpc.Config{
 			StateDir:                dir,
 			IrohP2PEnabled:          true,
 			IrohDisableDefaultRelay: true,
@@ -567,11 +568,11 @@ func TestIrohP2PSimultaneousMutualGlareConvergesToSingleConnection(t *testing.T)
 			<-doneCh
 		})
 
-		var cli *Client
-		var boot BootstrapOutput
+		var cli *kongrpc.Client
+		var boot kongrpc.BootstrapOutput
 		for i := 0; i < 60; i++ {
-			cli, boot, err = Connect(ctx, ClientOptions{
-				Config: Config{StateDir: dir},
+			cli, boot, err = kongrpc.Connect(ctx, kongrpc.ClientOptions{
+				Config: kongrpc.Config{StateDir: dir},
 			})
 			if err == nil {
 				break
@@ -602,12 +603,12 @@ func TestIrohP2PSimultaneousMutualGlareConvergesToSingleConnection(t *testing.T)
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		_, _ = cliA.CallRaw(ctx, "hosts.put", HostsPutInput{
-			Host: HostRecord{
+		_, _ = cliA.CallRaw(ctx, "hosts.put", kongrpc.HostsPutInput{
+			Host: kongrpc.HostRecord{
 				ID:              "host:node-b",
 				HostID:          srvB.hostID,
 				Label:           "Glare B",
-				Endpoints:       []string{FormatIrohP2PEndpoint(irohB)},
+				Endpoints:       []string{kongrpc.FormatIrohP2PEndpoint(irohB)},
 				IrohDirectAddrs: addrsB,
 				Token:           tokBforA,
 			},
@@ -615,12 +616,12 @@ func TestIrohP2PSimultaneousMutualGlareConvergesToSingleConnection(t *testing.T)
 	}()
 	go func() {
 		defer wg.Done()
-		_, _ = cliB.CallRaw(ctx, "hosts.put", HostsPutInput{
-			Host: HostRecord{
+		_, _ = cliB.CallRaw(ctx, "hosts.put", kongrpc.HostsPutInput{
+			Host: kongrpc.HostRecord{
 				ID:              "host:node-a",
 				HostID:          srvA.hostID,
 				Label:           "Glare A",
-				Endpoints:       []string{FormatIrohP2PEndpoint(irohA)},
+				Endpoints:       []string{kongrpc.FormatIrohP2PEndpoint(irohA)},
 				IrohDirectAddrs: addrsA,
 				Token:           tokAforB,
 			},

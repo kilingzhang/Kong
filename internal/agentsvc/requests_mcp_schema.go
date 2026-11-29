@@ -5,7 +5,6 @@ package agentsvc
 import (
 	"bytes"
 	"encoding/json"
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 	"io"
 	"math"
 	"sort"
@@ -13,16 +12,17 @@ import (
 	"strings"
 )
 
-func parseMcpElicitationFields(mode protocol.McpServerElicitationMode, std *protocol.McpElicitationSchema, openAIRaw json.RawMessage) []ElicitationField {
+// ParseMCPElicitationFields extracts UI form fields from a standard MCP elicitation schema or raw OpenAI schema.
+func ParseMCPElicitationFields(mode string, stdProps map[string]any, stdRequired []string, openAIRaw json.RawMessage) []ElicitationField {
 	var (
 		props        map[string]any
 		requiredList []string
 		orderedKeys  []string
 	)
 
-	if std != nil && len(std.Properties) > 0 {
-		props = std.Properties
-		requiredList = append([]string(nil), std.Required...)
+	if len(stdProps) > 0 {
+		props = stdProps
+		requiredList = append([]string(nil), stdRequired...)
 	} else if trimmed := bytes.TrimSpace(openAIRaw); len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
 		dec := json.NewDecoder(bytes.NewReader(trimmed))
 		dec.UseNumber()
@@ -393,6 +393,11 @@ func schemaScalarString(fieldType string, v any) (string, bool) {
 	default:
 		return "", false
 	}
+}
+
+// CoerceMCPElicitationContent converts UI answers into MCP form elicitation field values.
+func CoerceMCPElicitationContent(fields []ElicitationField, answers map[string][]string) map[string]any {
+	return coerceMcpElicitationContent(fields, answers)
 }
 
 func coerceMcpElicitationContent(fields []ElicitationField, answers map[string][]string) map[string]any {

@@ -2,7 +2,6 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/agentsvc"
 	"kong/locales"
 )
@@ -38,7 +37,6 @@ type assistantTranslationOverlayArgs struct {
 	blockID string
 	sv      *agentSessionView
 	item    *agentRenderItem
-	mdOpts  *markdown.Options
 }
 
 type translationExpressionsCardArgs struct {

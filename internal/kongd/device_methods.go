@@ -10,6 +10,7 @@ import (
 	"kong/internal/agentsvc"
 	"kong/internal/agentsvc/ctrlmcp"
 	"kong/internal/devicesvc"
+	"kong/internal/kongrpc"
 )
 
 func (s *Server) registerDeviceMethods() {
@@ -17,20 +18,20 @@ func (s *Server) registerDeviceMethods() {
 		return
 	}
 
-	s.RegisterMethod("device.state", "Return current mobile simulator/emulator device service state", false, func(_ context.Context, _ Principal, _ json.RawMessage) (any, *APIError) {
+	s.RegisterMethod("device.state", "Return current mobile simulator/emulator device service state", false, func(_ context.Context, _ kongrpc.Principal, _ json.RawMessage) (any, *kongrpc.APIError) {
 		return s.devices.State(), nil
 	})
 
-	s.RegisterMethod("device.configure", "Configure device hub, agent device access, and onboarding completion", true, func(ctx context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
+	s.RegisterMethod("device.configure", "Configure device hub, agent device access, and onboarding completion", true, func(ctx context.Context, _ kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
 		var in devicesvc.ConfigureInput
 		if len(payload) > 0 {
 			if err := json.Unmarshal(payload, &in); err != nil {
-				return nil, &APIError{Code: "bad_request", Message: "invalid device.configure payload: " + err.Error()}
+				return nil, &kongrpc.APIError{Code: "bad_request", Message: "invalid device.configure payload: " + err.Error()}
 			}
 		}
 		st, err := s.devices.Configure(ctx, in)
 		if err != nil {
-			return nil, &APIError{Code: "device_error", Message: err.Error()}
+			return nil, &kongrpc.APIError{Code: "device_error", Message: err.Error()}
 		}
 		if s.sched != nil && s.sched.Gateway != nil {
 			s.sched.Gateway.SetDeviceEligible(func(sess *agentsvc.Session) bool {
@@ -40,120 +41,120 @@ func (s *Server) registerDeviceMethods() {
 		return st, nil
 	})
 
-	s.RegisterMethod("device.list", "Refresh device list, inspect tool versions, update a tool, or retry a host", false, func(ctx context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
+	s.RegisterMethod("device.list", "Refresh device list, inspect tool versions, update a tool, or retry a host", false, func(ctx context.Context, _ kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
 		var in devicesvc.ListInput
 		if len(payload) > 0 {
 			if err := json.Unmarshal(payload, &in); err != nil {
-				return nil, &APIError{Code: "bad_request", Message: "invalid device.list payload: " + err.Error()}
+				return nil, &kongrpc.APIError{Code: "bad_request", Message: "invalid device.list payload: " + err.Error()}
 			}
 		}
 		st, err := s.devices.List(ctx, in)
 		if err != nil {
-			return nil, &APIError{Code: "device_error", Message: err.Error()}
+			return nil, &kongrpc.APIError{Code: "device_error", Message: err.Error()}
 		}
 		return st, nil
 	})
 
-	s.RegisterMethod("device.open", "Boot/attach a simulator or emulator and open a device session for a thread", false, func(ctx context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
+	s.RegisterMethod("device.open", "Boot/attach a simulator or emulator and open a device session for a thread", false, func(ctx context.Context, _ kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
 		var in devicesvc.OpenInput
 		if err := json.Unmarshal(payload, &in); err != nil {
-			return nil, &APIError{Code: "bad_request", Message: "invalid device.open payload: " + err.Error()}
+			return nil, &kongrpc.APIError{Code: "bad_request", Message: "invalid device.open payload: " + err.Error()}
 		}
 		if strings.TrimSpace(in.DeviceID) == "" || strings.TrimSpace(string(in.Platform)) == "" {
-			return nil, &APIError{Code: "bad_request", Message: "deviceId and platform are required"}
+			return nil, &kongrpc.APIError{Code: "bad_request", Message: "deviceId and platform are required"}
 		}
 		sess, err := s.devices.Open(ctx, in)
 		if err != nil {
-			return nil, &APIError{Code: "device_error", Message: err.Error()}
+			return nil, &kongrpc.APIError{Code: "device_error", Message: err.Error()}
 		}
 		return sess, nil
 	})
 
-	s.RegisterMethod("device.close", "Close one or all device sessions for a thread (optionally shutting down)", false, func(ctx context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
+	s.RegisterMethod("device.close", "Close one or all device sessions for a thread (optionally shutting down)", false, func(ctx context.Context, _ kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
 		var in devicesvc.CloseInput
 		if err := json.Unmarshal(payload, &in); err != nil {
-			return nil, &APIError{Code: "bad_request", Message: "invalid device.close payload: " + err.Error()}
+			return nil, &kongrpc.APIError{Code: "bad_request", Message: "invalid device.close payload: " + err.Error()}
 		}
 		if err := s.devices.Close(ctx, in); err != nil {
-			return nil, &APIError{Code: "device_error", Message: err.Error()}
+			return nil, &kongrpc.APIError{Code: "device_error", Message: err.Error()}
 		}
 		return map[string]any{"ok": true}, nil
 	})
 
-	s.RegisterMethod("device.shutdown", "Shut down a running simulator or emulator", false, func(ctx context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
+	s.RegisterMethod("device.shutdown", "Shut down a running simulator or emulator", false, func(ctx context.Context, _ kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
 		var in devicesvc.ShutdownInput
 		if err := json.Unmarshal(payload, &in); err != nil {
-			return nil, &APIError{Code: "bad_request", Message: "invalid device.shutdown payload: " + err.Error()}
+			return nil, &kongrpc.APIError{Code: "bad_request", Message: "invalid device.shutdown payload: " + err.Error()}
 		}
 		if err := s.devices.Shutdown(ctx, in); err != nil {
-			return nil, &APIError{Code: "device_error", Message: err.Error()}
+			return nil, &kongrpc.APIError{Code: "device_error", Message: err.Error()}
 		}
 		return map[string]any{"ok": true}, nil
 	})
 
-	s.RegisterMethod("device.detail", "Read live device settings and foreground app", false, func(ctx context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
+	s.RegisterMethod("device.detail", "Read live device settings and foreground app", false, func(ctx context.Context, _ kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
 		var in devicesvc.DetailInput
 		if err := json.Unmarshal(payload, &in); err != nil {
-			return nil, &APIError{Code: "bad_request", Message: "invalid device.detail payload: " + err.Error()}
+			return nil, &kongrpc.APIError{Code: "bad_request", Message: "invalid device.detail payload: " + err.Error()}
 		}
 		out, err := s.devices.Detail(ctx, in)
 		if err != nil {
-			return nil, &APIError{Code: "device_error", Message: err.Error()}
+			return nil, &kongrpc.APIError{Code: "device_error", Message: err.Error()}
 		}
 		return out, nil
 	})
 
-	s.RegisterMethod("device.action", "Execute a typed device action and return updated device detail", false, func(ctx context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
+	s.RegisterMethod("device.action", "Execute a typed device action and return updated device detail", false, func(ctx context.Context, _ kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
 		var in devicesvc.ActionInput
 		if err := json.Unmarshal(payload, &in); err != nil {
-			return nil, &APIError{Code: "bad_request", Message: "invalid device.action payload: " + err.Error()}
+			return nil, &kongrpc.APIError{Code: "bad_request", Message: "invalid device.action payload: " + err.Error()}
 		}
 		out, err := s.devices.Action(ctx, in)
 		if err != nil {
-			return nil, &APIError{Code: "device_error", Message: err.Error()}
+			return nil, &kongrpc.APIError{Code: "device_error", Message: err.Error()}
 		}
 		return out, nil
 	})
 
-	s.RegisterMethod("device.screenshot", "Capture a PNG screenshot from a running simulator or emulator", false, func(ctx context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
+	s.RegisterMethod("device.screenshot", "Capture a PNG screenshot from a running simulator or emulator", false, func(ctx context.Context, _ kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
 		var in devicesvc.ScreenshotInput
 		if err := json.Unmarshal(payload, &in); err != nil {
-			return nil, &APIError{Code: "bad_request", Message: "invalid device.screenshot payload: " + err.Error()}
+			return nil, &kongrpc.APIError{Code: "bad_request", Message: "invalid device.screenshot payload: " + err.Error()}
 		}
 		out, err := s.devices.Screenshot(ctx, in)
 		if err != nil {
-			return nil, &APIError{Code: "device_error", Message: err.Error()}
+			return nil, &kongrpc.APIError{Code: "device_error", Message: err.Error()}
 		}
 		return out, nil
 	})
 
-	s.RegisterMethod("device.hub_ticket", "Issue a short-lived ticket for /api/device-hub/* streaming and input", false, func(_ context.Context, _ Principal, _ json.RawMessage) (any, *APIError) {
+	s.RegisterMethod("device.hub_ticket", "Issue a short-lived ticket for /api/device-hub/* streaming and input", false, func(_ context.Context, _ kongrpc.Principal, _ json.RawMessage) (any, *kongrpc.APIError) {
 		if s.transports.deviceTickets == nil {
-			return nil, &APIError{Code: "unavailable", Message: "device ticket store unavailable"}
+			return nil, &kongrpc.APIError{Code: "unavailable", Message: "device ticket store unavailable"}
 		}
 		return s.transports.deviceTickets.issue(), nil
 	})
 
-	s.RegisterMethod("device.ssh_hosts.test", "Probe an SSH device host without installing tools", false, func(ctx context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
+	s.RegisterMethod("device.ssh_hosts.test", "Probe an SSH device host without installing tools", false, func(ctx context.Context, _ kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
 		var cfg devicesvc.SSHHostConfig
 		if err := json.Unmarshal(payload, &cfg); err != nil {
-			return nil, &APIError{Code: "bad_request", Message: "invalid SSH host config: " + err.Error()}
+			return nil, &kongrpc.APIError{Code: "bad_request", Message: "invalid SSH host config: " + err.Error()}
 		}
 		sum, err := s.devices.TestSSHHost(ctx, cfg)
 		if err != nil {
-			return nil, &APIError{Code: "device_error", Message: err.Error()}
+			return nil, &kongrpc.APIError{Code: "device_error", Message: err.Error()}
 		}
 		return sum, nil
 	})
 
-	s.RegisterMethod("device.ssh_hosts.save", "Save configured SSH device hosts", true, func(ctx context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
+	s.RegisterMethod("device.ssh_hosts.save", "Save configured SSH device hosts", true, func(ctx context.Context, _ kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
 		var in devicesvc.SaveSSHHostsInput
 		if err := json.Unmarshal(payload, &in); err != nil {
-			return nil, &APIError{Code: "bad_request", Message: "invalid SSH hosts payload: " + err.Error()}
+			return nil, &kongrpc.APIError{Code: "bad_request", Message: "invalid SSH hosts payload: " + err.Error()}
 		}
 		st, err := s.devices.SaveSSHHosts(ctx, in.Hosts)
 		if err != nil {
-			return nil, &APIError{Code: "device_error", Message: err.Error()}
+			return nil, &kongrpc.APIError{Code: "device_error", Message: err.Error()}
 		}
 		return st, nil
 	})

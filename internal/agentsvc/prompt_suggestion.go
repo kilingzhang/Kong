@@ -4,13 +4,9 @@ package agentsvc
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
-
-	"github.com/dominicnunez/codex-sdk-go/appserver"
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 )
 
 const (
@@ -26,19 +22,6 @@ type inFlightPromptSample struct {
 	turnID string
 	reqID  string
 	cancel context.CancelFunc
-}
-
-type threadSampleParams struct {
-	ThreadID       string `json:"threadId"`
-	ExpectedTurnID string `json:"expectedTurnId"`
-	Prompt         string `json:"prompt"`
-	Effort         string `json:"effort,omitempty"`
-}
-
-type threadSampleResponse struct {
-	ResponseID   string  `json:"responseId"`
-	SourceTurnID string  `json:"sourceTurnId"`
-	Text         *string `json:"text,omitempty"`
 }
 
 func (s *Service) initExperimentalConfig() {
@@ -100,13 +83,22 @@ func (s *Service) SetPromptSuggestionsEnabled(enabled bool) {
 	s.finishCancelPromptSamples(cancels)
 }
 
+func (s *Service) isFakeEngineSession(sessionID string) bool {
+	if s == nil || sessionID == "" {
+		return false
+	}
+	sess, _, ok := s.store.FindSession(sessionID)
+	return ok && sess.EffectiveEngine() == EngineFake
+}
+
 func (s *Service) promptSuggestionForSession(sessionID string) *PromptSuggestion {
 	if sessionID == "" {
 		return nil
 	}
+	isFake := s.isFakeEngineSession(sessionID)
 	s.turnRT.runtimeMu.Lock()
 	defer s.turnRT.runtimeMu.Unlock()
-	if !s.turnRT.experimentalCfg.PromptSuggestions {
+	if !s.turnRT.experimentalCfg.PromptSuggestions && !isFake {
 		return nil
 	}
 	ps, ok := s.turnRT.promptSuggestions[sessionID]
@@ -159,10 +151,11 @@ func (s *Service) recordDriverPromptSuggestion(sessionID, turnID, text string) b
 	if !ok || sess.IsCreation() || sess.ArchivedAt != nil || sess.IsSubagent() {
 		return false
 	}
+	isFake := sess.EffectiveEngine() == EngineFake
 	activeOrHeld := s.hasHeldTurnCompletion(sessionID) || s.hasQueuedTurns(sessionID) || s.hasBackgroundWorkForSession(sessionID, time.Now()) || sess.Status != "idle"
 
 	s.turnRT.runtimeMu.Lock()
-	if !s.turnRT.experimentalCfg.PromptSuggestions {
+	if !s.turnRT.experimentalCfg.PromptSuggestions && !isFake {
 		s.turnRT.runtimeMu.Unlock()
 		return false
 	}
@@ -188,8 +181,9 @@ func (s *Service) emitPendingDriverPromptSuggestion(sessionID, turnID, threadID 
 	if s == nil || sessionID == "" {
 		return
 	}
+	isFake := s.isFakeEngineSession(sessionID)
 	s.turnRT.runtimeMu.Lock()
-	if !s.turnRT.experimentalCfg.PromptSuggestions {
+	if !s.turnRT.experimentalCfg.PromptSuggestions && !isFake {
 		delete(s.turnRT.pendingDriverSugg, sessionID)
 		s.turnRT.runtimeMu.Unlock()
 		return
@@ -259,6 +253,18 @@ func (s *Service) takeAllPromptSamplesLocked(clearStored bool) []cancelPromptSam
 	return out
 }
 
+func (s *Service) codexSamplingDriver() (SamplingDriver, bool) {
+	if s == nil {
+		return nil, false
+	}
+	drv, ok := s.DriverForEngine(EngineCodex)
+	if !ok || drv == nil {
+		return nil, false
+	}
+	sd, ok := drv.(SamplingDriver)
+	return sd, ok && sd != nil
+}
+
 func (s *Service) finishCancelPromptSample(job cancelPromptSampleJob) {
 	if job.cancel != nil {
 		job.cancel()
@@ -266,48 +272,27 @@ func (s *Service) finishCancelPromptSample(job cancelPromptSampleJob) {
 	if job.reqID == "" {
 		return
 	}
-	proc, _, ok := s.currentProc()
-	profile := s.ProtocolProfile()
-	if !ok || proc == nil || !profile.SupportsPromptSuggestion {
+	sd, ok := s.codexSamplingDriver()
+	if !ok || !s.ProtocolProfile().SupportsPromptSuggestion {
 		return
 	}
-	go s.sendSampleCancel(proc, job.reqID)
+	go sd.CancelThreadSample(job.reqID)
 }
 
 func (s *Service) finishCancelPromptSamples(jobs []cancelPromptSampleJob) {
 	if len(jobs) == 0 {
 		return
 	}
-	proc, _, ok := s.currentProc()
-	profile := s.ProtocolProfile()
+	sd, ok := s.codexSamplingDriver()
+	supported := ok && s.ProtocolProfile().SupportsPromptSuggestion
 	for _, job := range jobs {
 		if job.cancel != nil {
 			job.cancel()
 		}
-		if job.reqID != "" && ok && proc != nil && profile.SupportsPromptSuggestion {
-			go s.sendSampleCancel(proc, job.reqID)
+		if job.reqID != "" && supported {
+			go sd.CancelThreadSample(job.reqID)
 		}
 	}
-}
-
-func (s *Service) sendSampleCancel(proc *appserver.Process, reqID string) {
-	if proc == nil || proc.Client == nil || reqID == "" {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), promptSampleCancelTimeout)
-	defer cancel()
-	params, err := json.Marshal(struct {
-		RequestID string `json:"requestId"`
-	}{RequestID: reqID})
-	if err != nil {
-		return
-	}
-	_, _ = proc.Client.Send(ctx, protocol.Request{
-		JSONRPC: "2.0",
-		ID:      protocol.RequestID{Value: fmt.Sprintf("kong-sample-cancel-%d", s.turnRT.sampleSeq.Add(1))},
-		Method:  "thread/sample/cancel",
-		Params:  params,
-	})
 }
 
 func (s *Service) invalidatePromptSuggestion(sessionID string) {
@@ -334,9 +319,8 @@ func (s *Service) maybeSamplePromptSuggestion(sess Session, threadID, turnID str
 	if s.hasHeldTurnCompletion(sess.ID) || s.hasQueuedTurns(sess.ID) || s.hasBackgroundWorkForSession(sess.ID, time.Now()) {
 		return
 	}
-	proc, _, ok := s.currentProc()
-	profile := s.ProtocolProfile()
-	if !ok || proc == nil || proc.Client == nil || !profile.SupportsPromptSuggestion {
+	sd, ok := s.codexSamplingDriver()
+	if !ok || !s.ProtocolProfile().SupportsPromptSuggestion {
 		return
 	}
 
@@ -363,42 +347,25 @@ func (s *Service) maybeSamplePromptSuggestion(sess Session, threadID, turnID str
 
 	s.finishCancelPromptSample(prevJob)
 
-	paramsBytes, err := json.Marshal(threadSampleParams{
-		ThreadID:       threadID,
-		ExpectedTurnID: turnID,
-		Prompt:         PromptSuggestionPrompt,
-		Effort:         "low",
-	})
-	if err != nil {
-		s.turnRT.runtimeMu.Lock()
-		if s.turnRT.inFlightSamples[sess.ID] == entry {
-			delete(s.turnRT.inFlightSamples, sess.ID)
-		}
-		s.turnRT.runtimeMu.Unlock()
-		cancel()
-		return
-	}
-
 	go func() {
 		defer cancel()
-		resp, err := proc.Client.Send(sampleCtx, protocol.Request{
-			JSONRPC: "2.0",
-			ID:      protocol.RequestID{Value: reqID},
-			Method:  "thread/sample",
-			Params:  paramsBytes,
+		res, err := sd.SampleThreadText(sampleCtx, ThreadSampleRequest{
+			RequestID:      reqID,
+			SessionID:      sess.ID,
+			ThreadID:       threadID,
+			ExpectedTurnID: turnID,
+			Prompt:         PromptSuggestionPrompt,
+			Effort:         "low",
 		})
 
 		var clean string
 		var mismatch bool
-		if err == nil && len(resp.Result) > 0 {
-			var decoded threadSampleResponse
-			if json.Unmarshal(resp.Result, &decoded) == nil {
-				if decoded.SourceTurnID != "" && decoded.SourceTurnID != turnID {
-					mismatch = true
-				}
-				if !mismatch && decoded.Text != nil {
-					clean = strings.TrimSpace(*decoded.Text)
-				}
+		if err == nil {
+			if res.SourceTurnID != "" && res.SourceTurnID != turnID {
+				mismatch = true
+			}
+			if !mismatch {
+				clean = strings.TrimSpace(res.Text)
 			}
 		}
 
@@ -441,24 +408,15 @@ func (s *Service) maybeSamplePromptSuggestion(sess Session, threadID, turnID str
 	}()
 }
 
-func (s *Service) applyServerPredictionUpdated(n protocol.ThreadPredictionUpdatedNotification) {
-	if n.ThreadID == "" || n.SourceTurnID == "" || n.Result.Value == nil {
+func (s *Service) applyServerPredictionText(threadID, sourceTurnID, rawText string) {
+	if threadID == "" || sourceTurnID == "" {
 		return
 	}
-	var rawText *string
-	if res, ok := n.Result.Value.(*protocol.CompletedThreadPredictionResult); ok && res != nil {
-		rawText = res.Text
-	} else {
-		return
-	}
-	if rawText == nil {
-		return
-	}
-	clean := strings.TrimSpace(*rawText)
+	clean := strings.TrimSpace(rawText)
 	if clean == "" {
 		return
 	}
-	sess, _, ok := s.store.FindSessionByThreadID(n.ThreadID)
+	sess, _, ok := s.store.FindSessionByThreadID(threadID)
 	if !ok || sess.IsCreation() || sess.ArchivedAt != nil {
 		return
 	}
@@ -474,7 +432,7 @@ func (s *Service) applyServerPredictionUpdated(n protocol.ThreadPredictionUpdate
 			s.turnRT.promptSuggestions = make(map[string]PromptSuggestion)
 		}
 		s.turnRT.promptSuggestions[sess.ID] = PromptSuggestion{
-			TurnID: n.SourceTurnID,
+			TurnID: sourceTurnID,
 			Text:   clean,
 		}
 		stored = true
@@ -488,8 +446,8 @@ func (s *Service) applyServerPredictionUpdated(n protocol.ThreadPredictionUpdate
 	s.emitEvent(SessionEvent{
 		Type:      "prompt_suggestion",
 		SessionID: sess.ID,
-		ThreadID:  n.ThreadID,
-		TurnID:    n.SourceTurnID,
+		ThreadID:  threadID,
+		TurnID:    sourceTurnID,
 		Text:      clean,
 	})
 }

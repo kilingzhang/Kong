@@ -3,7 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"strings"
 	"time"
 )
@@ -111,6 +111,7 @@ type agentRenderItem struct {
 	SchedulerEvent     *agentsvc.SchedulerEventMeta
 	ArtifactCard       *agentsvc.ArtifactCardMeta
 	ExtensionEvent     *agentsvc.ExtensionEventMeta
+	AnsweredInput      *agentsvc.AnsweredInputRecord
 	ExtensionOverlays  map[string]*agentsvc.TurnItemOverlay
 	ApprovalOutcome    string
 	HandlerAttribution string
@@ -145,9 +146,9 @@ type agentPendingItemApproval struct {
 }
 
 type agentSessionView struct {
-	artideckReviewItems  map[string]*agentRenderItem
-	latestArtideckReview *agentRenderItem
-	items                []*agentRenderItem
+	artideckReviewItems     map[string]*agentRenderItem
+	latestArtideckReview    *agentRenderItem
+	items                   []*agentRenderItem
 	itemByID                map[string]*agentRenderItem
 	itemByTurnAndID         map[string]*agentRenderItem
 	lastSeq                 uint64
@@ -308,7 +309,7 @@ type agentGitBranchEntry struct {
 }
 
 type agentGitSummaryEntry struct {
-	summary     kongd.FSGitSummaryOutput
+	summary     kongrpc.FSGitSummaryOutput
 	checkedAt   time.Time
 	nextCheckAt time.Time
 	failCount   int
@@ -423,7 +424,7 @@ type agentFrontendState struct {
 	localOptimistic      int
 	cosmosSeedOverride   uint64
 	binCodex             agentCodexBinUIState
-	agyBinary            agentsvc.CodexBinaryState
+	agyBinary            agentsvc.ProviderBinaryState
 	binExtA              agentAgyBinUIState
 	binExtB              agentExtCLIBinUIState
 	kongCLI              agentsvc.KongCLICommandState
@@ -452,6 +453,7 @@ func newAgentFrontendState() agentFrontendState {
 		prefetchActive:       make(map[string]bool),
 		sidebarSearch: agentSidebarSearchState{
 			projectFilterIDs: make(map[string]bool),
+			machineFilterIDs: make(map[string]bool),
 		},
 		paletteNav: agentPaletteNavState{
 			navIndex: -1,
@@ -469,10 +471,10 @@ func newAgentFrontendState() agentFrontendState {
 			audioMetaCache:          make(map[string]agentAudioMeta),
 		},
 		binExtB: agentExtCLIBinUIState{
-			extBinaries:               make(map[string]agentsvc.CodexBinaryState),
+			extBinaries:               make(map[string]agentsvc.ProviderBinaryState),
 			extBinaryLoaded:           make(map[string]bool),
 			extBinaryReqBusy:          make(map[string]bool),
-			extBinariesByServer:       make(map[string]map[string]agentsvc.CodexBinaryState),
+			extBinariesByServer:       make(map[string]map[string]agentsvc.ProviderBinaryState),
 			extBinariesServerLoaded:   make(map[string]bool),
 			extBinariesServerLoading:  make(map[string]bool),
 			extBinariesServerFailedAt: make(map[string]time.Time),

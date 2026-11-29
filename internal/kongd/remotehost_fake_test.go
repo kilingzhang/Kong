@@ -5,6 +5,7 @@ package kongd
 import (
 	"context"
 	"iter"
+	"kong/internal/kongrpc"
 	"sync"
 	"testing"
 	"time"
@@ -12,36 +13,36 @@ import (
 
 type fakeRemoteHostBackend struct {
 	mu        sync.Mutex
-	displays  []RemoteHostDisplay
-	windows   []RemoteHostWindow
+	displays  []kongrpc.RemoteHostDisplay
+	windows   []kongrpc.RemoteHostWindow
 	captures  int
 	stops     int
-	inputs    []RemoteHostInputEvent
+	inputs    []kongrpc.RemoteHostInputEvent
 	keyframes int
 }
 
-func (f *fakeRemoteHostBackend) Info(context.Context) (RemoteHostInfo, error) {
-	return RemoteHostInfo{
-		Platform: "darwin", BundleID: ServerBundleID, BundlePath: "/Applications/Kong Server.app",
+func (f *fakeRemoteHostBackend) Info(context.Context) (kongrpc.RemoteHostInfo, error) {
+	return kongrpc.RemoteHostInfo{
+		Platform: "darwin", BundleID: kongrpc.ServerBundleID, BundlePath: "/Applications/Kong Server.app",
 		TeamID: "SD58V5WA54", CDHash: "abc", ProcessID: 42,
 	}, nil
 }
 
-func (f *fakeRemoteHostBackend) Displays(context.Context) ([]RemoteHostDisplay, error) {
+func (f *fakeRemoteHostBackend) Displays(context.Context) ([]kongrpc.RemoteHostDisplay, error) {
 	return f.displays, nil
 }
 
-func (f *fakeRemoteHostBackend) Windows(context.Context) ([]RemoteHostWindow, error) {
+func (f *fakeRemoteHostBackend) Windows(context.Context) ([]kongrpc.RemoteHostWindow, error) {
 	return f.windows, nil
 }
 
-func (f *fakeRemoteHostBackend) Capture(ctx context.Context, _ string, _ RemoteHostCaptureOptions) iter.Seq2[RemoteHostFrame, error] {
+func (f *fakeRemoteHostBackend) Capture(ctx context.Context, _ string, _ kongrpc.RemoteHostCaptureOptions) iter.Seq2[kongrpc.RemoteHostFrame, error] {
 	f.mu.Lock()
 	f.captures++
 	f.mu.Unlock()
-	return func(yield func(RemoteHostFrame, error) bool) {
-		if !yield(RemoteHostFrame{
-			Data: []byte{0xff, 0xd8, 0xff, 0xd9}, Codec: RemoteHostCodecJPEG,
+	return func(yield func(kongrpc.RemoteHostFrame, error) bool) {
+		if !yield(kongrpc.RemoteHostFrame{
+			Data: []byte{0xff, 0xd8, 0xff, 0xd9}, Codec: kongrpc.RemoteHostCodecJPEG,
 			Keyframe: true, Width: 100, Height: 50,
 		}, nil) {
 			return
@@ -60,7 +61,7 @@ func (f *fakeRemoteHostBackend) RequestKeyframe(context.Context, string) error {
 	return nil
 }
 
-func (f *fakeRemoteHostBackend) SendInput(_ context.Context, events []RemoteHostInputEvent) error {
+func (f *fakeRemoteHostBackend) SendInput(_ context.Context, events []kongrpc.RemoteHostInputEvent) error {
 	f.mu.Lock()
 	f.inputs = append(f.inputs, events...)
 	f.mu.Unlock()
@@ -71,40 +72,40 @@ func (f *fakeRemoteHostBackend) Close() error { return nil }
 
 type fakePermissionChecker struct{ granted bool }
 
-func (f fakePermissionChecker) Check(RemoteHostPermission) (RemoteHostPermissionState, error) {
+func (f fakePermissionChecker) Check(kongrpc.RemoteHostPermission) (kongrpc.RemoteHostPermissionState, error) {
 	if f.granted {
-		return RemoteHostPermissionGranted, nil
+		return kongrpc.RemoteHostPermissionGranted, nil
 	}
-	return RemoteHostPermissionDenied, nil
+	return kongrpc.RemoteHostPermissionDenied, nil
 }
-func (f fakePermissionChecker) Request(context.Context, RemoteHostPermission) (RemoteHostPermissionState, error) {
+func (f fakePermissionChecker) Request(context.Context, kongrpc.RemoteHostPermission) (kongrpc.RemoteHostPermissionState, error) {
 	return f.Check("")
 }
-func (f fakePermissionChecker) Guide(context.Context, RemoteHostPermission) (RemoteHostPermissionState, error) {
+func (f fakePermissionChecker) Guide(context.Context, kongrpc.RemoteHostPermission) (kongrpc.RemoteHostPermissionState, error) {
 	return f.Check("")
 }
-func (f fakePermissionChecker) OpenSettings(RemoteHostPermission) error { return nil }
+func (f fakePermissionChecker) OpenSettings(kongrpc.RemoteHostPermission) error { return nil }
 
 type fakeIndicator struct {
 	mu      sync.Mutex
 	fail    bool
 	shown   int
 	hidden  int
-	summary RemoteHostIndicatorSummary
+	summary kongrpc.RemoteHostIndicatorSummary
 }
 
-func (f *fakeIndicator) Show(_ context.Context, s RemoteHostIndicatorSummary) error {
+func (f *fakeIndicator) Show(_ context.Context, s kongrpc.RemoteHostIndicatorSummary) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.fail {
-		return RemoteHostAPIError(ErrCodeIndicatorUnavailable, "no menu bar")
+		return kongrpc.RemoteHostAPIError(kongrpc.ErrCodeIndicatorUnavailable, "no menu bar")
 	}
 	f.shown++
 	f.summary = s
 	return nil
 }
 
-func (f *fakeIndicator) Update(s RemoteHostIndicatorSummary) {
+func (f *fakeIndicator) Update(s kongrpc.RemoteHostIndicatorSummary) {
 	f.mu.Lock()
 	f.summary = s
 	f.mu.Unlock()
@@ -144,24 +145,24 @@ func (c *fakeClock) Advance(d time.Duration) {
 }
 
 type remoteHostTestEnv struct {
-	mgr      *RemoteHostManager
-	backend  *fakeRemoteHostBackend
+	mgr       *RemoteHostManager
+	backend   *fakeRemoteHostBackend
 	indicator *fakeIndicator
-	clock    *fakeClock
-	devices  map[string]PairedClientSummary
-	secure   bool
-	locked   bool
+	clock     *fakeClock
+	devices   map[string]kongrpc.PairedClientSummary
+	secure    bool
+	locked    bool
 }
 
 func newRemoteHostTestEnv(t *testing.T, granted bool) *remoteHostTestEnv {
 	t.Helper()
 	clock := newFakeClock()
 	backend := &fakeRemoteHostBackend{
-		displays: []RemoteHostDisplay{{ID: 1, Width: 1728, Height: 1117, Scale: 2, IsMain: true}},
-		windows:  []RemoteHostWindow{{ID: 9, PID: 77, AppName: "Notes", BundleID: "com.apple.Notes", IsOnScreen: true}},
+		displays: []kongrpc.RemoteHostDisplay{{ID: 1, Width: 1728, Height: 1117, Scale: 2, IsMain: true}},
+		windows:  []kongrpc.RemoteHostWindow{{ID: 9, PID: 77, AppName: "Notes", BundleID: "com.apple.Notes", IsOnScreen: true}},
 	}
 	indicator := &fakeIndicator{}
-	env := &remoteHostTestEnv{backend: backend, indicator: indicator, clock: clock, devices: map[string]PairedClientSummary{}}
+	env := &remoteHostTestEnv{backend: backend, indicator: indicator, clock: clock, devices: map[string]kongrpc.PairedClientSummary{}}
 	env.mgr = newRemoteHostTestManager(t, env, granted)
 	return env
 }
@@ -172,7 +173,7 @@ func newRemoteHostTestManager(t *testing.T, env *remoteHostTestEnv, granted bool
 		StateDir:  t.TempDir(),
 		ServerDir: t.TempDir(),
 		ServerUI:  true,
-		Env: RemoteHostEnvironment{
+		Env: kongrpc.RemoteHostEnvironment{
 			Clock:        env.clock.Now,
 			ScreenLocked: func() bool { return env.locked },
 			SecureInput:  func() bool { return env.secure },
@@ -182,7 +183,7 @@ func newRemoteHostTestManager(t *testing.T, env *remoteHostTestEnv, granted bool
 			Permissions:  fakePermissionChecker{granted: granted},
 		},
 		LocalUIVerifier: fakeLocalUIVerifier{},
-		DeviceLookup: func(id string) (PairedClientSummary, bool) {
+		DeviceLookup: func(id string) (kongrpc.PairedClientSummary, bool) {
 			c, ok := env.devices[id]
 			return c, ok
 		},
@@ -199,16 +200,16 @@ type fakeLocalUIVerifier struct{}
 func (fakeLocalUIVerifier) VerifyLocalUI(pid int) bool { return pid == 4242 }
 
 func (e *remoteHostTestEnv) localUI(m *RemoteHostManager) remoteHostSubject {
-	return m.Subject(Principal{Kind: "peer", Admission: AdmissionPeerCredentials, Transport: "unix", Path: "unix", UID: intPtr(501), PID: intPtr(4242)})
+	return m.Subject(kongrpc.Principal{Kind: "peer", Admission: kongrpc.AdmissionPeerCredentials, Transport: "unix", Path: "unix", UID: intPtr(501), PID: intPtr(4242)})
 }
 
 func (e *remoteHostTestEnv) desktop(m *RemoteHostManager, deviceID string) remoteHostSubject {
-	return m.Subject(Principal{Kind: "paired_bearer", Admission: AdmissionPairedBearer, Transport: "tsnet", Path: "tailscale", PairedClientID: deviceID})
+	return m.Subject(kongrpc.Principal{Kind: "paired_bearer", Admission: kongrpc.AdmissionPairedBearer, Transport: "tsnet", Path: "tailscale", PairedClientID: deviceID})
 }
 
 func (e *remoteHostTestEnv) addDevice(deviceID, label string, view, control bool) {
-	e.devices[deviceID] = PairedClientSummary{
-		ID: deviceID, Label: label, Purpose: PairingPurposeGeneral,
+	e.devices[deviceID] = kongrpc.PairedClientSummary{
+		ID: deviceID, Label: label, Purpose: kongrpc.PairingPurposeGeneral,
 		HostScreenView: view, HostDesktopControl: control, AuthzVersion: 3,
 	}
 }

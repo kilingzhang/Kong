@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"kong/locales"
 	"net/url"
 	"strings"
@@ -553,7 +553,7 @@ func (a *app) signOutTailscale() {
 	a.server.tsSignIn.signingOut = true
 	a.server.lastErrScope = serverErrScopeTailscale
 	gen := a.server.gen
-	a.runServerOperation(func(ctx context.Context, client *kongd.Client) error {
+	a.runServerOperation(func(ctx context.Context, client *kongrpc.Client) error {
 		err := client.Logout(ctx)
 		a.runServerMain(func() {
 			if a.server.gen == gen {
@@ -576,7 +576,7 @@ func (a *app) retryTailscaleServe() {
 	submitted.Serve = true
 	s.prefsSync.draft = submitted
 	gen := s.gen
-	a.runServerOperation(func(ctx context.Context, client *kongd.Client) error {
+	a.runServerOperation(func(ctx context.Context, client *kongrpc.Client) error {
 		st, err := client.UpdateSettings(ctx, submitted)
 		if err == nil {
 			a.runServerMain(func() {

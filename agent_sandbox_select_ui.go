@@ -69,7 +69,7 @@ func (a *app) ensureRuntimeModeLimitsAsync(serverID, engine, cwd string) {
 		return
 	}
 	norm := agentsvc.NormalizeEngine(engine)
-	if norm != agentsvc.EngineClaude && norm != agentsvc.EngineAntigravity {
+	if !a.providerCapabilitiesForServer(serverID, norm).SupportsRuntimeModeLimits {
 		return
 	}
 	sid := normalizeServerID(serverID)
@@ -133,15 +133,12 @@ func (a *app) sandboxModesAndLimitsFor(tx locales.Messages, serverID, engine, cw
 
 	supportsAuto := eff == agentsvc.RuntimeModeAuto
 	if !supportsAuto {
+		catModes := a.supportedRuntimeModesForServer(serverID, norm)
 		switch {
-		case hasCached && len(supported) > 0:
+		case hasCached && len(supported) > 0 && a.providerCapabilitiesForServer(serverID, norm).SupportsRuntimeModeLimits:
 			supportsAuto = slices.Contains(supported, agentsvc.RuntimeModeAuto)
-		case norm == agentsvc.EngineClaude:
-			supportsAuto = true
-		case norm == agentsvc.EngineAntigravity:
-			if agySt, ok := a.antigravityStatusForServer(serverID); ok {
-				supportsAuto = slices.Contains(agySt.SupportedRuntimeModes, agentsvc.RuntimeModeAuto)
-			}
+		case len(catModes) > 0:
+			supportsAuto = slices.Contains(catModes, agentsvc.RuntimeModeAuto)
 		}
 	}
 

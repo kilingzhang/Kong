@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"kong/internal/kongrpc"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,14 +22,14 @@ import (
 
 // BuildArtideckOverlayManifest constructs the official Kong ExtensionManifest for an upstream Innei/artideck version.
 // All upstream skills/*/SKILL.md files and LICENSE + Exhibit B remain untouched.
-func BuildArtideckOverlayManifest(upstreamVersion string) ExtensionManifest {
+func BuildArtideckOverlayManifest(upstreamVersion string) kongrpc.ExtensionManifest {
 	up := strings.TrimPrefix(strings.TrimSpace(upstreamVersion), "v")
 	ver := up
 	if !strings.Contains(ver, "-kong.") {
 		ver = up + "-kong.1"
 	}
-	return ExtensionManifest{
-		SchemaVersion:   ExtensionSchemaVersion,
+	return kongrpc.ExtensionManifest{
+		SchemaVersion:   kongrpc.ExtensionSchemaVersion,
 		Mechanism:       "plugin",
 		Surfaces:        []string{"agent", "server", "web"},
 		Runtime:         "bundle",
@@ -37,15 +38,15 @@ func BuildArtideckOverlayManifest(upstreamVersion string) ExtensionManifest {
 		Description:     "Interactive artifacts (Artboard, Document, Whiteboard, HTML, Slides, Verify, Storyboard) and engineering workflows by Innei, deeply integrated for Kong.",
 		Version:         ver,
 		UpstreamVersion: up,
-		Publisher: ExtensionPublisher{
+		Publisher: kongrpc.ExtensionPublisher{
 			ID:           "kong-integrations",
 			Name:         "Kong Official Integration (Upstream Author: Innei)",
 			UpstreamName: "Innei",
-			TrustTier:    ExtTrustOfficial,
+			TrustTier:    kongrpc.ExtTrustOfficial,
 			Homepage:     "https://github.com/Innei/artideck",
 			License:      "Artideck-1.1 AND MIT",
 		},
-		Compatibility: ExtensionCompatibility{
+		Compatibility: kongrpc.ExtensionCompatibility{
 			MinKongVersion: "0.2.0",
 			MinAPIRevision: 1,
 			OS:             []string{"darwin", "linux"},
@@ -54,7 +55,7 @@ func BuildArtideckOverlayManifest(upstreamVersion string) ExtensionManifest {
 				"node": ">=20.0.0",
 			},
 		},
-		CLI: []ExtensionCLISpec{
+		CLI: []kongrpc.ExtensionCLISpec{
 			{
 				Name:        "artideck",
 				Aliases:     []string{"adeck", "ryugi"},
@@ -62,11 +63,11 @@ func BuildArtideckOverlayManifest(upstreamVersion string) ExtensionManifest {
 				Description: "Artideck interactive artifacts and review workflow CLI",
 			},
 		},
-		Skills: &ExtensionSkillsSpec{
+		Skills: &kongrpc.ExtensionSkillsSpec{
 			Root:           "skills",
 			BootstrapSkill: "skills/using-ryugi/SKILL.md",
 			ToolMapping:    "kong/kong-tools.md",
-			Profiles: map[string]ExtensionSkillProfile{
+			Profiles: map[string]kongrpc.ExtensionSkillProfile{
 				"full_workflow": {
 					Label:           "Full Workflow (All 10 Skills)",
 					Include:         []string{"*"},
@@ -80,10 +81,10 @@ func BuildArtideckOverlayManifest(upstreamVersion string) ExtensionManifest {
 			},
 			DefaultProfile: "full_workflow",
 		},
-		MCP: &ExtensionMCPSpec{
+		MCP: &kongrpc.ExtensionMCPSpec{
 			Enabled: false,
 		},
-		Service: &ExtensionServiceSpec{
+		Service: &kongrpc.ExtensionServiceSpec{
 			Mode:             "external_state_file",
 			ProjectStateFile: ".ryugi/artifacts/.state/server-info",
 			StopCommand:      []string{"kong/artideck-wrapper.sh", "stop"},
@@ -92,14 +93,14 @@ func BuildArtideckOverlayManifest(upstreamVersion string) ExtensionManifest {
 				"artboard": "/ext/artideck/board/",
 			},
 		},
-		Hooks: &ExtensionHooksSpec{
+		Hooks: &kongrpc.ExtensionHooksSpec{
 			Driver:              "artideck_native_bridge",
 			ProjectActiveMarker: ".ryugi/artifacts/.state/server-info",
-			ProjectGitignore: &ExtensionGitignoreSpec{
+			ProjectGitignore: &kongrpc.ExtensionGitignoreSpec{
 				Dir:   ".ryugi",
 				Rules: []string{"*", "!.gitignore"},
 			},
-			Subscriptions: []ExtensionHookSub{
+			Subscriptions: []kongrpc.ExtensionHookSub{
 				{
 					Event:       "session_bootstrap",
 					Mode:        "sync",
@@ -135,7 +136,7 @@ func BuildArtideckOverlayManifest(upstreamVersion string) ExtensionManifest {
 				},
 			},
 		},
-		Monitors: []ExtensionMonitorSpec{
+		Monitors: []kongrpc.ExtensionMonitorSpec{
 			{
 				ID:          "artifact-comments",
 				Driver:      "in_process_socket",
@@ -143,14 +144,14 @@ func BuildArtideckOverlayManifest(upstreamVersion string) ExtensionManifest {
 				Description: "Delivers Artideck comments, artboard choices, and document answers to the owning Kong session over the local Hub Unix socket",
 			},
 		},
-		UI: &ExtensionUISpec{
+		UI: &kongrpc.ExtensionUISpec{
 			DefaultSurface:         "right_panel_webview",
 			SandboxUntrustedFrames: true,
 			TimelineCardTypes:      []string{"artifact_ready", "artifact_review_submitted"},
-			SettingsSchema:         BuiltInExtensionCatalog()[0].SettingsSchema,
-			SidebarActions:         []ExtensionSidebarAction{artideckSidebarHomeAction},
+			SettingsSchema:         kongrpc.BuiltInExtensionCatalog()[0].SettingsSchema,
+			SidebarActions:         []kongrpc.ExtensionSidebarAction{artideckSidebarHomeAction},
 		},
-		Permissions: BuiltInExtensionCatalog()[0].RequestedPermissions,
+		Permissions: kongrpc.BuiltInExtensionCatalog()[0].RequestedPermissions,
 	}
 }
 
@@ -306,44 +307,44 @@ The ` + "`artideck`" + ` CLI is already installed on your ` + "`PATH`" + ` and i
 
 // ApplyArtideckOverlay writes Kong's official plugin.json, kong/artideck-wrapper.sh, and kong/kong-tools.md
 // onto an unpacked upstream Innei/artideck directory without modifying any upstream skill or license file.
-func ApplyArtideckOverlay(bundleDir, upstreamVersion string) (ExtensionManifest, error) {
+func ApplyArtideckOverlay(bundleDir, upstreamVersion string) (kongrpc.ExtensionManifest, error) {
 	if _, err := os.Stat(filepath.Join(bundleDir, "skills", "using-ryugi", "SKILL.md")); err != nil {
-		return ExtensionManifest{}, fmt.Errorf("upstream artideck skills/using-ryugi/SKILL.md not found: %w", err)
+		return kongrpc.ExtensionManifest{}, fmt.Errorf("upstream artideck skills/using-ryugi/SKILL.md not found: %w", err)
 	}
 	if _, err := os.Stat(filepath.Join(bundleDir, "LICENSE")); err != nil {
-		return ExtensionManifest{}, fmt.Errorf("upstream artideck LICENSE file is required for attribution compliance: %w", err)
+		return kongrpc.ExtensionManifest{}, fmt.Errorf("upstream artideck LICENSE file is required for attribution compliance: %w", err)
 	}
 
 	if strings.TrimSpace(upstreamVersion) == "" {
 		upstreamVersion = upstreamArtideckBundleVersion(bundleDir)
 	}
 	if strings.TrimSpace(upstreamVersion) == "" {
-		return ExtensionManifest{}, errors.New("upstream Artideck version was not found")
+		return kongrpc.ExtensionManifest{}, errors.New("upstream Artideck version was not found")
 	}
 
 	mf := BuildArtideckOverlayManifest(upstreamVersion)
 	if err := mf.Validate(); err != nil {
-		return ExtensionManifest{}, err
+		return kongrpc.ExtensionManifest{}, err
 	}
 
 	kongDir := filepath.Join(bundleDir, "kong")
 	if err := os.MkdirAll(kongDir, 0755); err != nil {
-		return ExtensionManifest{}, err
+		return kongrpc.ExtensionManifest{}, err
 	}
 	wrapperPath := filepath.Join(kongDir, "artideck-wrapper.sh")
 	if err := os.WriteFile(wrapperPath, []byte(RenderArtideckWrapperScript()), 0755); err != nil {
-		return ExtensionManifest{}, err
+		return kongrpc.ExtensionManifest{}, err
 	}
 	toolsPath := filepath.Join(kongDir, "kong-tools.md")
 	if err := os.WriteFile(toolsPath, []byte(RenderArtideckKongToolsMD()), 0644); err != nil {
-		return ExtensionManifest{}, err
+		return kongrpc.ExtensionManifest{}, err
 	}
 	mfBytes, err := json.MarshalIndent(mf, "", "  ")
 	if err != nil {
-		return ExtensionManifest{}, err
+		return kongrpc.ExtensionManifest{}, err
 	}
 	if err := os.WriteFile(filepath.Join(bundleDir, "plugin.json"), append(mfBytes, '\n'), 0644); err != nil {
-		return ExtensionManifest{}, err
+		return kongrpc.ExtensionManifest{}, err
 	}
 	return mf, nil
 }
@@ -368,17 +369,17 @@ func BuildSignedExtensionArchive(
 	srcDir, outDir, keyID string,
 	priv ed25519.PrivateKey,
 	targetOS, targetArch string,
-) (archivePath string, attPath string, att ReleaseAttestation, err error) {
+) (archivePath string, attPath string, att kongrpc.ReleaseAttestation, err error) {
 	mfRaw, err := os.ReadFile(filepath.Join(srcDir, "plugin.json"))
 	if err != nil {
-		return "", "", ReleaseAttestation{}, fmt.Errorf("read plugin.json in %s: %w", srcDir, err)
+		return "", "", kongrpc.ReleaseAttestation{}, fmt.Errorf("read plugin.json in %s: %w", srcDir, err)
 	}
-	var mf ExtensionManifest
+	var mf kongrpc.ExtensionManifest
 	if err := json.Unmarshal(mfRaw, &mf); err != nil {
-		return "", "", ReleaseAttestation{}, fmt.Errorf("parse plugin.json: %w", err)
+		return "", "", kongrpc.ReleaseAttestation{}, fmt.Errorf("parse plugin.json: %w", err)
 	}
 	if err := mf.Validate(); err != nil {
-		return "", "", ReleaseAttestation{}, err
+		return "", "", kongrpc.ReleaseAttestation{}, err
 	}
 	if strings.TrimSpace(targetOS) == "" {
 		targetOS = "any"
@@ -387,14 +388,14 @@ func BuildSignedExtensionArchive(
 		targetArch = "any"
 	}
 	if err := os.MkdirAll(outDir, 0755); err != nil {
-		return "", "", ReleaseAttestation{}, err
+		return "", "", kongrpc.ReleaseAttestation{}, err
 	}
 
 	archiveName := fmt.Sprintf("%s-%s-%s-%s.tar.gz", mf.ID, mf.Version, targetOS, targetArch)
 	archivePath = filepath.Join(outDir, archiveName)
 	f, err := os.Create(archivePath)
 	if err != nil {
-		return "", "", ReleaseAttestation{}, err
+		return "", "", kongrpc.ReleaseAttestation{}, err
 	}
 	hasher := sha256.New()
 	mw := io.MultiWriter(f, hasher)
@@ -452,27 +453,27 @@ func BuildSignedExtensionArchive(
 		_ = gzw.Close()
 		_ = f.Close()
 		_ = os.Remove(archivePath)
-		return "", "", ReleaseAttestation{}, walkErr
+		return "", "", kongrpc.ReleaseAttestation{}, walkErr
 	}
 	if err := tw.Close(); err != nil {
 		_ = gzw.Close()
 		_ = f.Close()
-		return "", "", ReleaseAttestation{}, err
+		return "", "", kongrpc.ReleaseAttestation{}, err
 	}
 	if err := gzw.Close(); err != nil {
 		_ = f.Close()
-		return "", "", ReleaseAttestation{}, err
+		return "", "", kongrpc.ReleaseAttestation{}, err
 	}
 	if err := f.Close(); err != nil {
-		return "", "", ReleaseAttestation{}, err
+		return "", "", kongrpc.ReleaseAttestation{}, err
 	}
 	st, err := os.Stat(archivePath)
 	if err != nil {
-		return "", "", ReleaseAttestation{}, err
+		return "", "", kongrpc.ReleaseAttestation{}, err
 	}
 
-	att = ReleaseAttestation{
-		SchemaVersion:  ExtensionSchemaVersion,
+	att = kongrpc.ReleaseAttestation{
+		SchemaVersion:  kongrpc.ExtensionSchemaVersion,
 		KeyID:          keyID,
 		PluginID:       mf.ID,
 		Version:        mf.Version,
@@ -485,17 +486,17 @@ func BuildSignedExtensionArchive(
 		PublishedAt:    time.Now().UTC().Format(time.RFC3339),
 	}
 	if len(priv) == ed25519.PrivateKeySize {
-		if err := SignAttestation(&att, priv); err != nil {
-			return "", "", ReleaseAttestation{}, err
+		if err := kongrpc.SignAttestation(&att, priv); err != nil {
+			return "", "", kongrpc.ReleaseAttestation{}, err
 		}
 	}
 	attBytes, err := json.MarshalIndent(att, "", "  ")
 	if err != nil {
-		return "", "", ReleaseAttestation{}, err
+		return "", "", kongrpc.ReleaseAttestation{}, err
 	}
 	attPath = archivePath + ".attestation.json"
 	if err := os.WriteFile(attPath, append(attBytes, '\n'), 0644); err != nil {
-		return "", "", ReleaseAttestation{}, err
+		return "", "", kongrpc.ReleaseAttestation{}, err
 	}
 	return archivePath, attPath, att, nil
 }

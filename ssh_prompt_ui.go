@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"kong/internal/client/hostsys"
 	"kong/internal/transport/sshaskpass"
 
 	"kong/internal/pathfmt"
@@ -219,7 +220,7 @@ func (a *app) removeOffendingHostKeyAsync(entry *sshPromptEntry) {
 			args = append([]string{"-f", khFile}, args...)
 		}
 		cmd := exec.CommandContext(ctx, "ssh-keygen", args...)
-		hideCmdWindow(cmd)
+		hostsys.HideCmdWindow(cmd)
 		out, err := cmd.CombinedOutput()
 		done := func() {
 			a.subsystems.sshPrompts.mu.Lock()

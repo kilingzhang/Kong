@@ -23,37 +23,43 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dominicnunez/codex-sdk-go/appserver"
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
-
 	"kong/internal/agentsvc"
+	"kong/internal/kongrpc"
 	"kong/internal/termsvc"
 )
 
-type stubCodexTransport struct {
-	mu       sync.Mutex
-	notifyFn protocol.NotificationHandler
-	reqFn    protocol.RequestHandler
-	onSend   func(ctx context.Context, req protocol.Request) (protocol.Response, error)
+type testWireUserInput struct {
+	Type   string `json:"type"`
+	Path   string `json:"path,omitempty"`
+	Detail string `json:"detail,omitempty"`
 }
 
-func (m *stubCodexTransport) Send(ctx context.Context, req protocol.Request) (protocol.Response, error) {
+type stubCodexTransport struct {
+	mu       sync.Mutex
+	notifyFn agentsvc.MockJSONRPCNotificationHandler
+	reqFn    agentsvc.MockJSONRPCRequestHandler
+	onSend   func(ctx context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error)
+}
+
+func (m *stubCodexTransport) Send(ctx context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
 	m.mu.Lock()
 	fn := m.onSend
 	m.mu.Unlock()
 	if fn == nil {
-		return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
 	}
 	return fn(ctx, req)
 }
 
-func (m *stubCodexTransport) Notify(context.Context, protocol.Notification) error { return nil }
-func (m *stubCodexTransport) OnRequest(h protocol.RequestHandler) {
+func (m *stubCodexTransport) Notify(context.Context, agentsvc.MockJSONRPCNotification) error {
+	return nil
+}
+func (m *stubCodexTransport) OnRequest(h agentsvc.MockJSONRPCRequestHandler) {
 	m.mu.Lock()
 	m.reqFn = h
 	m.mu.Unlock()
 }
-func (m *stubCodexTransport) OnNotify(h protocol.NotificationHandler) {
+func (m *stubCodexTransport) OnNotify(h agentsvc.MockJSONRPCNotificationHandler) {
 	m.mu.Lock()
 	m.notifyFn = h
 	m.mu.Unlock()
@@ -68,17 +74,17 @@ func (m *stubCodexTransport) emitNotify(ctx context.Context, method string, para
 		return
 	}
 	raw, _ := json.Marshal(params)
-	fn(ctx, protocol.Notification{JSONRPC: "2.0", Method: method, Params: raw})
+	fn(ctx, agentsvc.MockJSONRPCNotification{JSONRPC: "2.0", Method: method, Params: raw})
 }
 
-func (m *stubCodexTransport) sendServerRequest(ctx context.Context, id any, method string, params any) (protocol.Response, error) {
+func (m *stubCodexTransport) sendServerRequest(ctx context.Context, id any, method string, params any) (agentsvc.MockJSONRPCResponse, error) {
 	m.mu.Lock()
 	fn := m.reqFn
 	m.mu.Unlock()
 	raw, _ := json.Marshal(params)
-	return fn(ctx, protocol.Request{
+	return fn(ctx, agentsvc.MockJSONRPCRequest{
 		JSONRPC: "2.0",
-		ID:      protocol.RequestID{Value: id},
+		ID:      agentsvc.MockJSONRPCID{Value: id},
 		Method:  method,
 		Params:  raw,
 	})
@@ -98,7 +104,7 @@ func TestAgentSideChatRPCsAndSessionDeleteCascade(t *testing.T) {
 			map[string]any{"type": "agentMessage", "id": "side-reply", "text": "The input is missing."},
 		},
 	}
-	transport := &stubCodexTransport{onSend: func(_ context.Context, req protocol.Request) (protocol.Response, error) {
+	transport := &stubCodexTransport{onSend: func(_ context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
 		thread := map[string]any{
 			"id": "side-thread", "cwd": repoDir, "modelProvider": "openai", "source": "exec",
 			"cliVersion": "1.0.0", "status": map[string]any{"type": "idle"}, "turns": []any{},
@@ -124,12 +130,12 @@ func TestAgentSideChatRPCsAndSessionDeleteCascade(t *testing.T) {
 			result = map[string]any{"thread": thread}
 		}
 		body, err := json.Marshal(result)
-		return protocol.Response{ID: req.ID, Result: body}, err
+		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: body}, err
 	}}
-	resolved, err := ResolveConfig(Config{
+	resolved, err := kongrpc.ResolveConfig(kongrpc.Config{
 		StateDir: t.TempDir(),
-		CodexProcessFactory: func(context.Context) (*appserver.Process, string, error) {
-			return appserver.NewProcessFromClient(protocol.NewClient(transport)), "/opt/homebrew/bin/codex", nil
+		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
+			return transport, "/opt/homebrew/bin/codex", nil
 		},
 	})
 	if err != nil {
@@ -150,7 +156,7 @@ func TestAgentSideChatRPCsAndSessionDeleteCascade(t *testing.T) {
 		t.Fatal(err)
 	}
 	peer := &controlConn{outCh: make(chan []byte, 16)}
-	call := func(method, key, id string, out any) *APIError {
+	call := func(method, key, id string, out any) *kongrpc.APIError {
 		t.Helper()
 		payload, err := json.Marshal(map[string]string{key: id})
 		if err != nil {
@@ -183,11 +189,11 @@ func TestAgentSideChatRPCsAndSessionDeleteCascade(t *testing.T) {
 		}
 		return side
 	}
-	if apiErr := call("agent.sidechat.create", "parent_session_id", "missing", nil); apiErr == nil || apiErr.Code != ErrCodeNotFound {
+	if apiErr := call("agent.sidechat.create", "parent_session_id", "missing", nil); apiErr == nil || apiErr.Code != kongrpc.ErrCodeNotFound {
 		t.Fatalf("create with missing parent returned %v", apiErr)
 	}
 	side := createSide()
-	if apiErr := call("agent.sidechat.merge_back", "session_id", side.ID, nil); apiErr == nil || apiErr.Code != ErrCodeBadRequest {
+	if apiErr := call("agent.sidechat.merge_back", "session_id", side.ID, nil); apiErr == nil || apiErr.Code != kongrpc.ErrCodeBadRequest {
 		t.Fatalf("merge-back of unstarted side chat returned %v", apiErr)
 	}
 
@@ -287,8 +293,6 @@ func TestAgentWebSocketSubscriptionIsolationAndLifecycle(t *testing.T) {
 	}
 
 	tr := &stubCodexTransport{}
-	client := protocol.NewClient(tr)
-	proc := appserver.NewProcessFromClient(client)
 
 	var (
 		threadMu   sync.Mutex
@@ -312,14 +316,14 @@ func TestAgentWebSocketSubscriptionIsolationAndLifecycle(t *testing.T) {
 		}
 	}
 
-	tr.onSend = func(ctx context.Context, req protocol.Request) (protocol.Response, error) {
+	tr.onSend = func(ctx context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
 		switch req.Method {
 		case "account/read":
 			b, _ := json.Marshal(map[string]any{"requiresOpenaiAuth": false})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "model/list":
 			b, _ := json.Marshal(map[string]any{"data": []any{}})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "thread/start":
 			threadMu.Lock()
 			nextThread++
@@ -337,7 +341,7 @@ func TestAgentWebSocketSubscriptionIsolationAndLifecycle(t *testing.T) {
 				"sandbox":           map[string]any{"type": "workspaceWrite"},
 				"thread":            mockThreadWire(tid, []any{}),
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "turn/start":
 			var in struct {
 				ThreadID string `json:"threadId"`
@@ -377,7 +381,7 @@ func TestAgentWebSocketSubscriptionIsolationAndLifecycle(t *testing.T) {
 					})
 				}
 			}(in.ThreadID, turnID)
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "turn/interrupt":
 			var in struct {
 				ThreadID string `json:"threadId"`
@@ -388,7 +392,7 @@ func TestAgentWebSocketSubscriptionIsolationAndLifecycle(t *testing.T) {
 				"threadId": in.ThreadID,
 				"turn":     map[string]any{"id": in.TurnID, "status": "interrupted", "durationMs": 50, "items": []any{}},
 			})
-			return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
 		case "thread/read":
 			b, _ := json.Marshal(map[string]any{
 				"thread": mockThreadWire("thr-A", []any{
@@ -401,16 +405,16 @@ func TestAgentWebSocketSubscriptionIsolationAndLifecycle(t *testing.T) {
 					},
 				}),
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		default:
-			return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
 		}
 	}
 
-	resolved, err := ResolveConfig(Config{
+	resolved, err := kongrpc.ResolveConfig(kongrpc.Config{
 		StateDir: stateDir,
-		CodexProcessFactory: func(context.Context) (*appserver.Process, string, error) {
-			return proc, "/opt/homebrew/bin/codex", nil
+		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
+			return tr, "/opt/homebrew/bin/codex", nil
 		},
 	})
 	if err != nil {
@@ -452,11 +456,11 @@ func TestAgentWebSocketSubscriptionIsolationAndLifecycle(t *testing.T) {
 		c2Index  int
 	)
 
-	c1, boot1, err := Connect(ctx, ClientOptions{
+	c1, boot1, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
 		Config:      resolved,
 		ClientLabel: "ui-1",
 		AutoStart:   false,
-		OnEvent: func(ev SequencedEvent) {
+		OnEvent: func(ev kongrpc.SequencedEvent) {
 			switch ev.Type {
 			case "agent_index_changed":
 				c1Mu.Lock()
@@ -477,11 +481,11 @@ func TestAgentWebSocketSubscriptionIsolationAndLifecycle(t *testing.T) {
 	}
 	defer c1.Close(ctx)
 
-	c2, _, err := Connect(ctx, ClientOptions{
+	c2, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
 		Config:      resolved,
 		ClientLabel: "ui-2",
 		AutoStart:   false,
-		OnEvent: func(ev SequencedEvent) {
+		OnEvent: func(ev kongrpc.SequencedEvent) {
 			switch ev.Type {
 			case "agent_index_changed":
 				c2Mu.Lock()
@@ -751,8 +755,6 @@ func TestAgentM2WebSocketRPCs(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(repoDir, "README.md"), []byte("# Test"), 0o644)
 
 	tr := &stubCodexTransport{}
-	client := protocol.NewClient(tr)
-	proc := appserver.NewProcessFromClient(client)
 
 	var (
 		rpcMu        sync.Mutex
@@ -780,14 +782,14 @@ func TestAgentM2WebSocketRPCs(t *testing.T) {
 		}
 	}
 
-	tr.onSend = func(ctx context.Context, req protocol.Request) (protocol.Response, error) {
+	tr.onSend = func(ctx context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
 		switch req.Method {
 		case "account/read":
 			b, _ := json.Marshal(map[string]any{"requiresOpenaiAuth": false})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "model/list":
 			b, _ := json.Marshal(map[string]any{"data": []any{}})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "thread/start":
 			b, _ := json.Marshal(map[string]any{
 				"approvalPolicy":    "on-request",
@@ -798,7 +800,7 @@ func TestAgentM2WebSocketRPCs(t *testing.T) {
 				"sandbox":           map[string]any{"type": "workspaceWrite"},
 				"thread":            mockThreadWire("thr-m2-ws", []any{}),
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "turn/start":
 			rpcMu.Lock()
 			startCalls++
@@ -806,15 +808,18 @@ func TestAgentM2WebSocketRPCs(t *testing.T) {
 			b, _ := json.Marshal(map[string]any{
 				"turn": map[string]any{"id": "turn-ws-1", "status": "inProgress", "items": []any{}},
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "turn/steer":
-			var p protocol.TurnSteerParams
+			var p struct {
+				ExpectedTurnID string              `json:"expectedTurnId"`
+				Input          []testWireUserInput `json:"input"`
+			}
 			_ = json.Unmarshal(req.Params, &p)
 			rpcMu.Lock()
 			steerCalls++
 			rpcMu.Unlock()
 			b, _ := json.Marshal(map[string]any{"turnId": p.ExpectedTurnID})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "fuzzyFileSearch":
 			b, _ := json.Marshal(map[string]any{
 				"files": []any{
@@ -828,7 +833,7 @@ func TestAgentM2WebSocketRPCs(t *testing.T) {
 					},
 				},
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "skills/list":
 			rpcMu.Lock()
 			skillsCalls++
@@ -850,24 +855,24 @@ func TestAgentM2WebSocketRPCs(t *testing.T) {
 					},
 				},
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "thread/compact/start":
 			rpcMu.Lock()
 			compactCalls++
 			rpcMu.Unlock()
-			return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
 		case "thread/read":
 			b, _ := json.Marshal(map[string]any{"thread": mockThreadWire("thr-m2-ws", []any{})})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		default:
-			return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
 		}
 	}
 
-	resolved, err := ResolveConfig(Config{
+	resolved, err := kongrpc.ResolveConfig(kongrpc.Config{
 		StateDir: stateDir,
-		CodexProcessFactory: func(context.Context) (*appserver.Process, string, error) {
-			return proc, "/opt/homebrew/bin/codex", nil
+		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
+			return tr, "/opt/homebrew/bin/codex", nil
 		},
 	})
 	if err != nil {
@@ -903,11 +908,11 @@ func TestAgentM2WebSocketRPCs(t *testing.T) {
 		evMu   sync.Mutex
 		events []agentsvc.SessionEvent
 	)
-	cl, _, err := Connect(ctx, ClientOptions{
+	cl, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
 		Config:      resolved,
 		ClientLabel: "m2-ws-ui",
 		AutoStart:   false,
-		OnEvent: func(ev SequencedEvent) {
+		OnEvent: func(ev kongrpc.SequencedEvent) {
 			if ev.Type == "agent_session_event" {
 				var sev agentsvc.SessionEvent
 				if json.Unmarshal(ev.Data, &sev) == nil {
@@ -970,7 +975,7 @@ func TestAgentM2WebSocketRPCs(t *testing.T) {
 	}
 
 	// 3. Server approval request -> request_opened -> codex.request.respond -> request_resolved.
-	appCh := make(chan protocol.Response, 1)
+	appCh := make(chan agentsvc.MockJSONRPCResponse, 1)
 	appErrCh := make(chan error, 1)
 	go func() {
 		r, rErr := tr.sendServerRequest(ctx, 501, "item/commandExecution/requestApproval", map[string]any{
@@ -1037,8 +1042,10 @@ func TestAgentM2WebSocketRPCs(t *testing.T) {
 	case rErr := <-appErrCh:
 		t.Fatalf("server request failed: %v", rErr)
 	case r := <-appCh:
-		var dec protocol.CommandExecutionRequestApprovalResponse
-		if err := json.Unmarshal(r.Result, &dec); err != nil || dec.Decision.Value != protocol.CommandExecutionApprovalDecisionAccept {
+		var dec struct {
+			Decision string `json:"decision"`
+		}
+		if err := json.Unmarshal(r.Result, &dec); err != nil || dec.Decision != "accept" {
 			t.Fatalf("unexpected approval wire result %s err=%v", r.Result, err)
 		}
 	case <-time.After(2 * time.Second):
@@ -1145,13 +1152,16 @@ func TestAgentM2MultimodalWebSocketRPCs(t *testing.T) {
 	_ = os.WriteFile(svgPath, []byte("<svg/>"), 0o644)
 
 	tr := &stubCodexTransport{}
-	client := protocol.NewClient(tr)
-	proc := appserver.NewProcessFromClient(client)
 
 	var (
 		rpcMu      sync.Mutex
-		turnStarts []protocol.TurnStartParams
-		turnSteers []protocol.TurnSteerParams
+		turnStarts []struct {
+			Input []testWireUserInput `json:"input"`
+		}
+		turnSteers []struct {
+			ExpectedTurnID string              `json:"expectedTurnId"`
+			Input          []testWireUserInput `json:"input"`
+		}
 	)
 	mockThreadWire := func(id string) map[string]any {
 		return map[string]any{
@@ -1171,11 +1181,11 @@ func TestAgentM2MultimodalWebSocketRPCs(t *testing.T) {
 		}
 	}
 
-	tr.onSend = func(ctx context.Context, req protocol.Request) (protocol.Response, error) {
+	tr.onSend = func(ctx context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
 		switch req.Method {
 		case "account/read":
 			b, _ := json.Marshal(map[string]any{"requiresOpenaiAuth": false})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "model/list":
 			b, _ := json.Marshal(map[string]any{
 				"data": []any{
@@ -1202,7 +1212,7 @@ func TestAgentM2MultimodalWebSocketRPCs(t *testing.T) {
 					},
 				},
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "thread/start":
 			b, _ := json.Marshal(map[string]any{
 				"approvalPolicy":    "on-request",
@@ -1213,9 +1223,11 @@ func TestAgentM2MultimodalWebSocketRPCs(t *testing.T) {
 				"sandbox":           map[string]any{"type": "workspaceWrite"},
 				"thread":            mockThreadWire("thr-mm-ws"),
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "turn/start":
-			var p protocol.TurnStartParams
+			var p struct {
+				Input []testWireUserInput `json:"input"`
+			}
 			_ = json.Unmarshal(req.Params, &p)
 			rpcMu.Lock()
 			turnStarts = append(turnStarts, p)
@@ -1223,24 +1235,27 @@ func TestAgentM2MultimodalWebSocketRPCs(t *testing.T) {
 			b, _ := json.Marshal(map[string]any{
 				"turn": map[string]any{"id": "turn-mm-ws-1", "status": "inProgress", "items": []any{}},
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "turn/steer":
-			var p protocol.TurnSteerParams
+			var p struct {
+				ExpectedTurnID string              `json:"expectedTurnId"`
+				Input          []testWireUserInput `json:"input"`
+			}
 			_ = json.Unmarshal(req.Params, &p)
 			rpcMu.Lock()
 			turnSteers = append(turnSteers, p)
 			rpcMu.Unlock()
 			b, _ := json.Marshal(map[string]any{"turnId": p.ExpectedTurnID})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		default:
-			return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
 		}
 	}
 
-	resolved, err := ResolveConfig(Config{
+	resolved, err := kongrpc.ResolveConfig(kongrpc.Config{
 		StateDir: stateDir,
-		CodexProcessFactory: func(context.Context) (*appserver.Process, string, error) {
-			return proc, "/opt/homebrew/bin/codex", nil
+		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
+			return tr, "/opt/homebrew/bin/codex", nil
 		},
 	})
 	if err != nil {
@@ -1276,11 +1291,11 @@ func TestAgentM2MultimodalWebSocketRPCs(t *testing.T) {
 		evMu   sync.Mutex
 		events []agentsvc.SessionEvent
 	)
-	cl, _, err := Connect(ctx, ClientOptions{
+	cl, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
 		Config:      resolved,
 		ClientLabel: "mm-ws-ui",
 		AutoStart:   false,
-		OnEvent: func(ev SequencedEvent) {
+		OnEvent: func(ev kongrpc.SequencedEvent) {
 			if ev.Type == "agent_session_event" {
 				var sev agentsvc.SessionEvent
 				if json.Unmarshal(ev.Data, &sev) == nil {
@@ -1348,11 +1363,11 @@ func TestAgentM2MultimodalWebSocketRPCs(t *testing.T) {
 		rpcMu.Unlock()
 		t.Fatalf("expected 5 wire UserInputs on agent.turn.start, got %+v", turnStarts)
 	}
-	if li, ok := turnStarts[0].Input[0].(*protocol.LocalImageUserInput); !ok || li.Detail == nil || *li.Detail != protocol.ImageDetailHigh {
+	if li := turnStarts[0].Input[0]; li.Type != "localImage" || li.Detail != "high" {
 		rpcMu.Unlock()
 		t.Fatalf("unexpected turnStarts[0].Input[0]: %+v", turnStarts[0].Input[0])
 	}
-	if mn, ok := turnStarts[0].Input[4].(*protocol.MentionUserInput); !ok || mn.Path != svgPath {
+	if mn := turnStarts[0].Input[4]; mn.Type != "mention" || mn.Path != svgPath {
 		rpcMu.Unlock()
 		t.Fatalf("expected MentionUserInput for .svg, got %+v", turnStarts[0].Input[4])
 	}
@@ -1376,7 +1391,7 @@ func TestAgentM2MultimodalWebSocketRPCs(t *testing.T) {
 		rpcMu.Unlock()
 		t.Fatalf("expected 1 wire UserInput on agent.turn.steer, got %+v", turnSteers)
 	}
-	if la, ok := turnSteers[0].Input[0].(*protocol.LocalAudioUserInput); !ok || la.Path != audPath {
+	if la := turnSteers[0].Input[0]; la.Type != "localAudio" || la.Path != audPath {
 		rpcMu.Unlock()
 		t.Fatalf("unexpected turnSteers[0].Input[0]: %+v", turnSteers[0].Input[0])
 	}
@@ -1477,8 +1492,8 @@ func TestCodexBinaryRPCsAndEvents(t *testing.T) {
 
 	stateDir := t.TempDir()
 	sockPath := filepath.Join(stateDir, "srv.sock")
-	cfg := Config{StateDir: stateDir, SocketPath: sockPath}
-	resolved, err := ResolveConfig(cfg)
+	cfg := kongrpc.Config{StateDir: stateDir, SocketPath: sockPath}
+	resolved, err := kongrpc.ResolveConfig(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1505,15 +1520,15 @@ func TestCodexBinaryRPCsAndEvents(t *testing.T) {
 
 	var (
 		evMu   sync.Mutex
-		events []agentsvc.CodexBinaryState
+		events []agentsvc.ProviderBinaryState
 	)
-	cl, _, err := Connect(ctx, ClientOptions{
+	cl, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
 		Config:      resolved,
 		ClientLabel: "bin-rpc-test",
 		AutoStart:   false,
-		OnEvent: func(ev SequencedEvent) {
+		OnEvent: func(ev kongrpc.SequencedEvent) {
 			if ev.Type == "provider_binary_changed" {
-				var st agentsvc.CodexBinaryState
+				var st agentsvc.ProviderBinaryState
 				if json.Unmarshal(ev.Data, &st) == nil && st.Driver == agentsvc.EngineCodex {
 					evMu.Lock()
 					events = append(events, st)
@@ -1527,7 +1542,7 @@ func TestCodexBinaryRPCsAndEvents(t *testing.T) {
 	}
 	defer cl.Close(ctx)
 
-	var st agentsvc.CodexBinaryState
+	var st agentsvc.ProviderBinaryState
 	if _, err := cl.Call(ctx, "provider.binary.status", map[string]any{"driver": agentsvc.EngineCodex}, &st); err != nil {
 		t.Fatalf("provider.binary.status: %v", err)
 	}
@@ -1562,7 +1577,7 @@ func TestCodexBinaryRPCsAndEvents(t *testing.T) {
 
 	if _, err := cl.Call(ctx, "provider.binary.configure", map[string]any{
 		"driver": agentsvc.EngineCodex,
-		"config": agentsvc.CodexBinaryConfig{
+		"config": agentsvc.ProviderBinaryConfig{
 			Mode:              agentsvc.BinaryModeManaged,
 			Channel:           agentsvc.BinaryChannelStable,
 			AutoUpdateEngines: true,
@@ -1616,16 +1631,14 @@ func TestAgentExperimentalPromptSuggestionsRPC(t *testing.T) {
 		}
 	}
 
-	mockFactory := func(context.Context) (*appserver.Process, string, error) {
+	mockFactory := func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
 		tr := &stubCodexTransport{}
-		client := protocol.NewClient(tr)
-		proc := appserver.NewProcessFromClient(client)
-		tr.onSend = func(_ context.Context, req protocol.Request) (protocol.Response, error) {
+		tr.onSend = func(_ context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
 			switch req.Method {
 			case "account/read":
-				return protocol.Response{ID: req.ID, Result: json.RawMessage(`{"requiresOpenaiAuth":false}`)}, nil
+				return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{"requiresOpenaiAuth":false}`)}, nil
 			case "model/list":
-				return protocol.Response{ID: req.ID, Result: json.RawMessage(`{"data":[]}`)}, nil
+				return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{"data":[]}`)}, nil
 			case "thread/start":
 				b, _ := json.Marshal(map[string]any{
 					"approvalPolicy":    "on-request",
@@ -1636,38 +1649,38 @@ func TestAgentExperimentalPromptSuggestionsRPC(t *testing.T) {
 					"sandbox":           map[string]any{"type": "workspaceWrite"},
 					"thread":            mockThreadWire("thr-exp-1"),
 				})
-				return protocol.Response{ID: req.ID, Result: b}, nil
+				return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 			case "turn/start":
 				b, _ := json.Marshal(map[string]any{
 					"turn": map[string]any{"id": "turn-exp-1", "status": "inProgress", "items": []any{}},
 				})
 				go func() {
 					time.Sleep(15 * time.Millisecond)
-					tr.emitNotify(context.Background(), protocol.NotifyTurnCompleted, map[string]any{
+					tr.emitNotify(context.Background(), "turn/completed", map[string]any{
 						"threadId": "thr-exp-1",
 						"turn":     map[string]any{"id": "turn-exp-1", "status": "completed", "items": []any{}},
 					})
 				}()
-				return protocol.Response{ID: req.ID, Result: b}, nil
+				return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 			case "thread/sample":
 				b, _ := json.Marshal(map[string]any{
 					"responseId":   "resp-exp-1",
 					"sourceTurnId": "turn-exp-1",
 					"text":         "Check the build output next",
 				})
-				return protocol.Response{ID: req.ID, Result: b}, nil
+				return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 			default:
-				return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+				return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
 			}
 		}
-		return proc, "mock-codex", nil
+		return tr, "mock-codex", nil
 	}
 
 	stateDir := t.TempDir()
-	resolved, err := ResolveConfig(Config{
-		StateDir:            stateDir,
-		SocketPath:          filepath.Join(stateDir, "exp.sock"),
-		CodexProcessFactory: mockFactory,
+	resolved, err := kongrpc.ResolveConfig(kongrpc.Config{
+		StateDir:              stateDir,
+		SocketPath:            filepath.Join(stateDir, "exp.sock"),
+		CodexTransportFactory: mockFactory,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1698,11 +1711,11 @@ func TestAgentExperimentalPromptSuggestionsRPC(t *testing.T) {
 		sessEvents  []agentsvc.SessionEvent
 		suggestionC = make(chan agentsvc.SessionEvent, 4)
 	)
-	cl, _, err := Connect(ctx, ClientOptions{
+	cl, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
 		Config:      resolved,
 		ClientLabel: "exp-rpc-test",
 		AutoStart:   false,
-		OnEvent: func(ev SequencedEvent) {
+		OnEvent: func(ev kongrpc.SequencedEvent) {
 			switch ev.Type {
 			case "agent_experimental_changed":
 				var st agentsvc.ExperimentalState
@@ -1823,7 +1836,7 @@ func TestAgentExperimentalConfigureRequiresLocalPeer(t *testing.T) {
 	defer cancel()
 
 	stateDir := t.TempDir()
-	resolved, err := ResolveConfig(Config{StateDir: stateDir, SocketPath: filepath.Join(stateDir, "exp-guard.sock")})
+	resolved, err := kongrpc.ResolveConfig(kongrpc.Config{StateDir: stateDir, SocketPath: filepath.Join(stateDir, "exp-guard.sock")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1852,11 +1865,11 @@ func TestAgentExperimentalConfigureRequiresLocalPeer(t *testing.T) {
 		mu     sync.Mutex
 		events int
 	)
-	cl, _, err := Connect(ctx, ClientOptions{
+	cl, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
 		Config:      resolved,
 		ClientLabel: "exp-guard-test",
 		AutoStart:   false,
-		OnEvent: func(ev SequencedEvent) {
+		OnEvent: func(ev kongrpc.SequencedEvent) {
 			if ev.Type == "agent_experimental_changed" {
 				mu.Lock()
 				events++
@@ -1870,10 +1883,10 @@ func TestAgentExperimentalConfigureRequiresLocalPeer(t *testing.T) {
 	defer cl.Close(ctx)
 
 	uid := os.Getuid()
-	local := &controlConn{principal: Principal{Kind: "peer", Transport: "unix", UID: &uid}}
-	untrusted := &controlConn{principal: Principal{Kind: "anonymous", Transport: "tcp"}}
-	paired := &controlConn{principal: Principal{Kind: PrincipalKindExternal, Admission: AdmissionPairedBearer, PairedClientID: "paired-test-client", Transport: "tsnet"}}
-	configure := func(cc *controlConn, enabled bool) (agentsvc.ExperimentalState, *APIError) {
+	local := &controlConn{principal: kongrpc.Principal{Kind: "peer", Transport: "unix", UID: &uid}}
+	untrusted := &controlConn{principal: kongrpc.Principal{Kind: "anonymous", Transport: "tcp"}}
+	paired := &controlConn{principal: kongrpc.Principal{Kind: kongrpc.PrincipalKindExternal, Admission: kongrpc.AdmissionPairedBearer, PairedClientID: "paired-test-client", Transport: "tsnet"}}
+	configure := func(cc *controlConn, enabled bool) (agentsvc.ExperimentalState, *kongrpc.APIError) {
 		t.Helper()
 		payload, err := json.Marshal(agentsvc.ExperimentalConfig{PromptSuggestions: enabled})
 		if err != nil {
@@ -1895,7 +1908,7 @@ func TestAgentExperimentalConfigureRequiresLocalPeer(t *testing.T) {
 		return events
 	}
 
-	if _, apiErr := configure(untrusted, true); apiErr == nil || apiErr.Code != ErrCodeRefused || apiErr.Status != 403 {
+	if _, apiErr := configure(untrusted, true); apiErr == nil || apiErr.Code != kongrpc.ErrCodeRefused || apiErr.Status != 403 {
 		t.Fatalf("expected untrusted configure to be refused with 403, got %+v", apiErr)
 	}
 	if server.agent.ExperimentalStatus().Config.PromptSuggestions {
@@ -1956,10 +1969,12 @@ func TestAgentArchivePolicyRPCBroadcastAndImmediateSweep(t *testing.T) {
 
 	stateDir := t.TempDir()
 	repoDir := t.TempDir()
-	resolved, err := ResolveConfig(Config{
-		StateDir:            stateDir,
-		SocketPath:          filepath.Join(stateDir, "archive-policy.sock"),
-		CodexProcessFactory: func(context.Context) (*appserver.Process, string, error) { return nil, "", fmt.Errorf("unused") },
+	resolved, err := kongrpc.ResolveConfig(kongrpc.Config{
+		StateDir:   stateDir,
+		SocketPath: filepath.Join(stateDir, "archive-policy.sock"),
+		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
+			return nil, "", fmt.Errorf("unused")
+		},
 	})
 	if err != nil {
 		t.Fatalf("ResolveConfig: %v", err)
@@ -1988,11 +2003,11 @@ func TestAgentArchivePolicyRPCBroadcastAndImmediateSweep(t *testing.T) {
 		evMu   sync.Mutex
 		events []agentsvc.ArchivePolicyConfig
 	)
-	cl, _, err := Connect(ctx, ClientOptions{
+	cl, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
 		Config:      resolved,
 		ClientLabel: "archive-policy-client",
 		AutoStart:   false,
-		OnEvent: func(ev SequencedEvent) {
+		OnEvent: func(ev kongrpc.SequencedEvent) {
 			if ev.Type == "agent_archive_policy_changed" {
 				var cfg agentsvc.ArchivePolicyConfig
 				if json.Unmarshal(ev.Data, &cfg) == nil {
@@ -2074,16 +2089,14 @@ func TestAgentSessionCreateAttachAndBatchedAfterSeqZeroReplay(t *testing.T) {
 		threadReadCalls int
 	)
 
-	mockFactory := func(context.Context) (*appserver.Process, string, error) {
+	mockFactory := func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
 		tr := &stubCodexTransport{}
-		client := protocol.NewClient(tr)
-		proc := appserver.NewProcessFromClient(client)
-		tr.onSend = func(_ context.Context, req protocol.Request) (protocol.Response, error) {
+		tr.onSend = func(_ context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
 			switch req.Method {
 			case "account/read":
-				return protocol.Response{ID: req.ID, Result: json.RawMessage(`{"requiresOpenaiAuth":false}`)}, nil
+				return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{"requiresOpenaiAuth":false}`)}, nil
 			case "model/list":
-				return protocol.Response{ID: req.ID, Result: json.RawMessage(`{"data":[]}`)}, nil
+				return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{"data":[]}`)}, nil
 			case "thread/read":
 				mu.Lock()
 				threadReadCalls++
@@ -2105,7 +2118,7 @@ func TestAgentSessionCreateAttachAndBatchedAfterSeqZeroReplay(t *testing.T) {
 						"ephemeral":     false,
 					},
 				})
-				return protocol.Response{ID: req.ID, Result: b}, nil
+				return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 			case "thread/start":
 				b, _ := json.Marshal(map[string]any{
 					"approvalPolicy":    "on-request",
@@ -2130,41 +2143,41 @@ func TestAgentSessionCreateAttachAndBatchedAfterSeqZeroReplay(t *testing.T) {
 						"ephemeral":     false,
 					},
 				})
-				return protocol.Response{ID: req.ID, Result: b}, nil
+				return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 			case "turn/start":
 				b, _ := json.Marshal(map[string]any{
 					"turn": map[string]any{"id": "turn-fast-1", "status": "inProgress", "items": []any{}},
 				})
 				go func() {
 					time.Sleep(10 * time.Millisecond)
-					tr.emitNotify(context.Background(), protocol.NotifyItemStarted, map[string]any{
+					tr.emitNotify(context.Background(), "item/started", map[string]any{
 						"threadId": "thr-fast-1",
 						"turnId":   "turn-fast-1",
 						"item":     map[string]any{"id": "msg-fast-1", "type": "agentMessage", "text": "Instant reply"},
 					})
-					tr.emitNotify(context.Background(), protocol.NotifyItemCompleted, map[string]any{
+					tr.emitNotify(context.Background(), "item/completed", map[string]any{
 						"threadId": "thr-fast-1",
 						"turnId":   "turn-fast-1",
 						"item":     map[string]any{"id": "msg-fast-1", "type": "agentMessage", "text": "Instant reply"},
 					})
-					tr.emitNotify(context.Background(), protocol.NotifyTurnCompleted, map[string]any{
+					tr.emitNotify(context.Background(), "turn/completed", map[string]any{
 						"threadId": "thr-fast-1",
 						"turn":     map[string]any{"id": "turn-fast-1", "status": "completed", "items": []any{}},
 					})
 				}()
-				return protocol.Response{ID: req.ID, Result: b}, nil
+				return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 			default:
-				return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+				return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
 			}
 		}
-		return proc, "mock-codex", nil
+		return tr, "mock-codex", nil
 	}
 
 	stateDir := t.TempDir()
-	resolved, err := ResolveConfig(Config{
-		StateDir:            stateDir,
-		SocketPath:          filepath.Join(stateDir, "fast.sock"),
-		CodexProcessFactory: mockFactory,
+	resolved, err := kongrpc.ResolveConfig(kongrpc.Config{
+		StateDir:              stateDir,
+		SocketPath:            filepath.Join(stateDir, "fast.sock"),
+		CodexTransportFactory: mockFactory,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -2196,11 +2209,11 @@ func TestAgentSessionCreateAttachAndBatchedAfterSeqZeroReplay(t *testing.T) {
 		batchEvents []agentsvc.SessionEvent
 		turnDoneC   = make(chan struct{}, 2)
 	)
-	cl, _, err := Connect(ctx, ClientOptions{
+	cl, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
 		Config:      resolved,
 		ClientLabel: "fast-attach-test",
 		AutoStart:   false,
-		OnEvent: func(ev SequencedEvent) {
+		OnEvent: func(ev kongrpc.SequencedEvent) {
 			switch ev.Type {
 			case "agent_session_event":
 				var sev agentsvc.SessionEvent
@@ -2342,22 +2355,20 @@ func TestAgentSessionCreateWithInitialTurnAtomicAndRollback(t *testing.T) {
 		turnStarts      int
 	)
 
-	mockFactory := func(context.Context) (*appserver.Process, string, error) {
+	mockFactory := func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
 		tr := &stubCodexTransport{}
-		client := protocol.NewClient(tr)
-		proc := appserver.NewProcessFromClient(client)
-		tr.onSend = func(_ context.Context, req protocol.Request) (protocol.Response, error) {
+		tr.onSend = func(_ context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
 			switch req.Method {
 			case "account/read":
-				return protocol.Response{ID: req.ID, Result: json.RawMessage(`{"requiresOpenaiAuth":false}`)}, nil
+				return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{"requiresOpenaiAuth":false}`)}, nil
 			case "model/list":
-				return protocol.Response{ID: req.ID, Result: json.RawMessage(`{"data":[]}`)}, nil
+				return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{"data":[]}`)}, nil
 			case "thread/start":
 				mu.Lock()
 				shouldFail := failThreadStart
 				mu.Unlock()
 				if shouldFail {
-					return protocol.Response{}, errors.New("provider unavailable")
+					return agentsvc.MockJSONRPCResponse{}, errors.New("provider unavailable")
 				}
 				b, _ := json.Marshal(map[string]any{
 					"approvalPolicy":    "on-request",
@@ -2382,7 +2393,7 @@ func TestAgentSessionCreateWithInitialTurnAtomicAndRollback(t *testing.T) {
 						"ephemeral":     false,
 					},
 				})
-				return protocol.Response{ID: req.ID, Result: b}, nil
+				return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 			case "turn/start":
 				mu.Lock()
 				turnStarts++
@@ -2390,19 +2401,19 @@ func TestAgentSessionCreateWithInitialTurnAtomicAndRollback(t *testing.T) {
 				b, _ := json.Marshal(map[string]any{
 					"turn": map[string]any{"id": "turn-atomic-1", "status": "inProgress", "items": []any{}},
 				})
-				return protocol.Response{ID: req.ID, Result: b}, nil
+				return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 			default:
-				return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+				return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
 			}
 		}
-		return proc, "mock-codex", nil
+		return tr, "mock-codex", nil
 	}
 
 	stateDir := t.TempDir()
-	resolved, err := ResolveConfig(Config{
-		StateDir:            stateDir,
-		SocketPath:          filepath.Join(stateDir, "atomic.sock"),
-		CodexProcessFactory: mockFactory,
+	resolved, err := kongrpc.ResolveConfig(kongrpc.Config{
+		StateDir:              stateDir,
+		SocketPath:            filepath.Join(stateDir, "atomic.sock"),
+		CodexTransportFactory: mockFactory,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -2427,7 +2438,7 @@ func TestAgentSessionCreateWithInitialTurnAtomicAndRollback(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	cl, _, err := Connect(ctx, ClientOptions{
+	cl, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
 		Config:      resolved,
 		ClientLabel: "atomic-create-test",
 		AutoStart:   false,
@@ -2519,16 +2530,14 @@ func TestAgentSessionRefreshRPC(t *testing.T) {
 		extraTurn bool
 	)
 
-	mockFactory := func(context.Context) (*appserver.Process, string, error) {
+	mockFactory := func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
 		tr := &stubCodexTransport{}
-		client := protocol.NewClient(tr)
-		proc := appserver.NewProcessFromClient(client)
-		tr.onSend = func(_ context.Context, req protocol.Request) (protocol.Response, error) {
+		tr.onSend = func(_ context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
 			switch req.Method {
 			case "account/read":
-				return protocol.Response{ID: req.ID, Result: json.RawMessage(`{"requiresOpenaiAuth":false}`)}, nil
+				return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{"requiresOpenaiAuth":false}`)}, nil
 			case "model/list":
-				return protocol.Response{ID: req.ID, Result: json.RawMessage(`{"data":[]}`)}, nil
+				return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{"data":[]}`)}, nil
 			case "thread/start":
 				b, _ := json.Marshal(map[string]any{
 					"approvalPolicy":    "on-request",
@@ -2553,12 +2562,12 @@ func TestAgentSessionRefreshRPC(t *testing.T) {
 						"ephemeral":     false,
 					},
 				})
-				return protocol.Response{ID: req.ID, Result: b}, nil
+				return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 			case "turn/start":
 				b, _ := json.Marshal(map[string]any{
 					"turn": map[string]any{"id": "turn-1", "status": "completed", "items": []any{}},
 				})
-				return protocol.Response{ID: req.ID, Result: b}, nil
+				return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 			case "thread/read":
 				mu.Lock()
 				readCount++
@@ -2602,19 +2611,19 @@ func TestAgentSessionRefreshRPC(t *testing.T) {
 						"ephemeral":     false,
 					},
 				})
-				return protocol.Response{ID: req.ID, Result: b}, nil
+				return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 			default:
-				return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+				return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
 			}
 		}
-		return proc, "mock-codex", nil
+		return tr, "mock-codex", nil
 	}
 
 	stateDir := t.TempDir()
-	resolved, err := ResolveConfig(Config{
-		StateDir:            stateDir,
-		SocketPath:          filepath.Join(stateDir, "refresh.sock"),
-		CodexProcessFactory: mockFactory,
+	resolved, err := kongrpc.ResolveConfig(kongrpc.Config{
+		StateDir:              stateDir,
+		SocketPath:            filepath.Join(stateDir, "refresh.sock"),
+		CodexTransportFactory: mockFactory,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -2639,7 +2648,7 @@ func TestAgentSessionRefreshRPC(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	cl, _, err := Connect(ctx, ClientOptions{
+	cl, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
 		Config:      resolved,
 		ClientLabel: "refresh-test",
 		AutoStart:   false,
@@ -2650,7 +2659,7 @@ func TestAgentSessionRefreshRPC(t *testing.T) {
 	defer cl.Close(ctx)
 
 	// 1. Validation: missing session_id -> 400; unknown session_id -> 404.
-	var apiErr *APIError
+	var apiErr *kongrpc.APIError
 	if _, err := cl.Call(ctx, "agent.session.refresh", map[string]any{}, nil); !errors.As(err, &apiErr) || apiErr.Status != 400 {
 		t.Fatalf("expected 400 for empty session_id, got %v", err)
 	}
@@ -2702,5 +2711,56 @@ func TestAgentSessionRefreshRPC(t *testing.T) {
 	mu.Unlock()
 	if gotReads < 2 {
 		t.Fatalf("expected at least 2 fresh thread/read calls, got %d", gotReads)
+	}
+}
+
+func TestAgentTurnExtendStallRPC(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	srv, _, dir := startPhase1TestServer(t, isolatedResourceConfig(t))
+	sock := filepath.Join(dir, "s.sock")
+	cl, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
+		Config: kongrpc.Config{
+			StateDir:   dir,
+			SocketPath: sock,
+			Endpoint:   "unix://" + sock,
+		},
+		ClientLabel: "extend-stall-rpc-test",
+		AutoStart:   false,
+	})
+	if err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	defer cl.Close(ctx)
+
+	var apiErr *kongrpc.APIError
+	if _, err := cl.Call(ctx, "agent.turn.extend_stall", map[string]any{}, nil); !errors.As(err, &apiErr) || apiErr.Status != 400 {
+		t.Fatalf("expected 400 for empty session_id, got %v", err)
+	}
+	if _, err := cl.Call(ctx, "agent.turn.extend_stall", map[string]any{"session_id": "missing-session"}, nil); !errors.As(err, &apiErr) || apiErr.Status != 404 {
+		t.Fatalf("expected 404 for unknown session_id, got %v", err)
+	}
+
+	proj, _, err := srv.agent.AddProject("Extend Stall", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, _, err := srv.agent.CreateSession(proj.ID, "Stall RPC", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var okResp struct {
+		OK bool `json:"ok"`
+	}
+	if _, err := cl.Call(ctx, "agent.turn.extend_stall", map[string]any{
+		"session_id":       sess.ID,
+		"duration_seconds": 1800,
+	}, &okResp); err != nil {
+		t.Fatalf("agent.turn.extend_stall: %v", err)
+	}
+	if !okResp.OK {
+		t.Fatalf("expected ok=true, got %+v", okResp)
 	}
 }

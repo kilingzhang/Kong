@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"kong/internal/kongrpc"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,7 +22,7 @@ func isPreLoginAgentInstalled() bool {
 
 func resolvePreLoginBinaryPath(serverDir, bundlePath string) (string, error) {
 	if sd := strings.TrimSpace(serverDir); sd != "" {
-		stable := filepath.Join(sd, serverHelperAppName, "Contents", "MacOS", "kong")
+		stable := filepath.Join(sd, kongrpc.ServerHelperAppName, "Contents", "MacOS", "kong")
 		if info, err := os.Stat(stable); err == nil && !info.IsDir() {
 			return stable, nil
 		}
@@ -44,14 +45,14 @@ func renderPreLoginPlistFile(binPath, stateDir string) (string, error) {
 	if strings.TrimSpace(stateDir) != "" {
 		args = append(args, "--state-dir", strings.TrimSpace(stateDir))
 	}
-	job := launchdJob{
+	job := kongrpc.LaunchdJob{
 		Label:                       "app.kong.server.prelogin",
 		ProgramArguments:            args,
 		AssociatedBundleIdentifiers: []string{"app.kong", "app.kong.server"},
 		LimitLoadToSessionTypes:     []string{"LoginWindow"},
 		KeepAlive:                   true,
 	}
-	plistData, err := job.plist()
+	plistData, err := job.Plist()
 	if err != nil {
 		return "", err
 	}
@@ -155,7 +156,7 @@ func runAdminShellScript(ctx context.Context, shellCmd string) error {
 	if err != nil {
 		msg := strings.TrimSpace(string(out))
 		if strings.Contains(strings.ToLower(msg), "canceled") || strings.Contains(msg, "-128") {
-			return RemoteHostAPIError(ErrCodeLocalActionRequired, "Administrator authorization was canceled.")
+			return kongrpc.RemoteHostAPIError(kongrpc.ErrCodeLocalActionRequired, "Administrator authorization was canceled.")
 		}
 		if msg != "" {
 			return errors.New(msg)

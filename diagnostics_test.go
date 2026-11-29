@@ -1,6 +1,7 @@
 package main
 
 import (
+	"kong/internal/kongrpc"
 	"kong/internal/redact"
 )
 
@@ -21,7 +22,6 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
 	"kong/internal/resourcediag"
 	"kong/internal/testpreview"
 	"kong/locales"
@@ -183,10 +183,10 @@ func TestControlRPCDiagnosticOmitsRawError(t *testing.T) {
 	a.diag.logFile = logFile
 	a.diag.enabled.Store(true)
 	const rawError = "provider error contains request content"
-	a.recordControlFailure(localServerID, kongd.ClientFailure{
+	a.recordControlFailure(localServerID, kongrpc.ClientFailure{
 		Method: "agent.sidechat.create", Stage: "response_error",
 		RequestID: "17", ClientID: "client-42", Duration: time.Second,
-		Err: kongd.NewAPIError(kongd.ErrCodeBadRequest, 400, rawError),
+		Err: kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, rawError),
 	})
 	data, err := os.ReadFile(logFile.Name())
 	if err != nil {
@@ -199,7 +199,7 @@ func TestControlRPCDiagnosticOmitsRawError(t *testing.T) {
 	if event["category"] != "control_rpc" || event["event"] != "request_failed" ||
 		event["method"] != "agent.sidechat.create" || event["stage"] != "response_error" ||
 		event["request_id"] != "17" || event["client_id"] != "client-42" ||
-		event["code"] != kongd.ErrCodeBadRequest || event["status"] != float64(400) {
+		event["code"] != kongrpc.ErrCodeBadRequest || event["status"] != float64(400) {
 		t.Fatalf("missing RPC fields: %+v", event)
 	}
 	if strings.Contains(string(data), rawError) {
@@ -339,7 +339,7 @@ func TestDiagnosticLoggingGateCollectionAndBundleExport(t *testing.T) {
 
 	// Seed realistic state files, server log, crash reports, and sensitive session data to verify redaction.
 	a.prefs.Terminal.CustomShell = filepath.Join(fakeHome, "bin", "zsh")
-	cfg, _ := kongd.ResolveConfig(kongd.Config{StateDir: stateDir})
+	cfg, _ := kongrpc.ResolveConfig(kongrpc.Config{StateDir: stateDir})
 	if err := os.MkdirAll(filepath.Dir(cfg.LogPath()), 0700); err != nil {
 		t.Fatal(err)
 	}

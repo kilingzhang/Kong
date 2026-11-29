@@ -3,6 +3,7 @@
 package kongd
 
 import (
+	"kong/internal/kongrpc"
 	"os"
 	"path/filepath"
 	"strings"
@@ -38,9 +39,9 @@ func acquireRemoteHostControlLock(_ time.Time) (*osFileLock, error) {
 		return nil, err
 	}
 	var ol syscall.Overlapped
-	r1, _, e1 := procLockFileEx.Call(
+	r1, _, e1 := kongrpc.ProcLockFileEx.Call(
 		f.Fd(),
-		uintptr(lockfileExclusiveLock|lockfileFailImmediately),
+		uintptr(kongrpc.LockfileExclusiveLock|kongrpc.LockfileFailImmediately),
 		0,
 		1,
 		0,
@@ -59,7 +60,7 @@ func (l *osFileLock) Release() {
 		return
 	}
 	var ol syscall.Overlapped
-	_, _, _ = procUnlockFileEx.Call(
+	_, _, _ = kongrpc.ProcUnlockFileEx.Call(
 		l.file.Fd(),
 		0,
 		1,

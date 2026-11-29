@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 
 	"kong/internal/agentsvc"
 )
@@ -18,9 +17,9 @@ import (
 // A forked session shows a "Forked from <source>" system line at the top of its
 // timeline, and clicking the source title returns to the source session.
 func TestAgentForkContextBannerNavigatesToSource(t *testing.T) {
-	h, a, tt, _, sess, blkID := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req protocol.Request) (protocol.Response, bool, error) {
+	h, a, tt, _, sess, blkID := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
 		if req.Method != "thread/fork" {
-			return protocol.Response{}, false, nil
+			return agentsvc.MockJSONRPCResponse{}, false, nil
 		}
 		b, _ := json.Marshal(map[string]any{
 			"approvalPolicy":    "on-request",
@@ -31,7 +30,7 @@ func TestAgentForkContextBannerNavigatesToSource(t *testing.T) {
 			"sandbox":           map[string]any{"type": "workspaceWrite"},
 			"thread":            mockThreadPayload("thr-fork-origin", h.repoDir),
 		})
-		return protocol.Response{ID: req.ID, Result: b}, true, nil
+		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, true, nil
 	})
 	tx := a.msg()
 	savePNG := func(name string) {

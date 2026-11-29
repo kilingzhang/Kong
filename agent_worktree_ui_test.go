@@ -8,7 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"kong/locales"
 )
 
@@ -37,7 +37,7 @@ func TestComposerWorktreeModeAndBasePickerUI(t *testing.T) {
 
 	blk := &UIBlock{ID: "blk-wt-1", ProjectID: proj.ID}
 	pv := a.agent.ensurePaneView(blk.ID)
-	pv.wsGitA.wsBranches = []kongd.FSGitBranchItem{
+	pv.wsGitA.wsBranches = []kongrpc.FSGitBranchItem{
 		{Name: "main", Current: true},
 		{Name: "develop"},
 		{Name: "origin/main", Remote: true},

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"kong/internal/kongdb"
+	"kong/internal/kongrpc"
 )
 
 func ensureNodeIdentity(db *kongdb.DB) (kongdb.NodeIdentity, tls.Certificate, error) {
@@ -37,13 +38,13 @@ func ensureNodeIdentity(db *kongdb.DB) (kongdb.NodeIdentity, tls.Certificate, er
 	var cert tls.Certificate
 	var fp string
 	if row.TLSCertPEM != "" && row.TLSKeyPEM != "" {
-		if parsedCert, parsedFP, pErr := parseTLSCertificateWithFP([]byte(row.TLSCertPEM), []byte(row.TLSKeyPEM)); pErr == nil {
+		if parsedCert, parsedFP, pErr := kongrpc.ParseTLSCertificateWithFP([]byte(row.TLSCertPEM), []byte(row.TLSKeyPEM)); pErr == nil {
 			cert = parsedCert
 			fp = parsedFP
 		}
 	}
 	if fp == "" {
-		certPEM, keyPEM, newCert, newFP, gErr := generateMeshTLSKeyPair()
+		certPEM, keyPEM, newCert, newFP, gErr := kongrpc.GenerateMeshTLSKeyPair()
 		if gErr != nil {
 			return kongdb.NodeIdentity{}, tls.Certificate{}, gErr
 		}
@@ -104,7 +105,7 @@ func isValidHostID(id string) bool {
 // without creating a new database or mutating state.
 func LocalHostID(stateDir string) (string, bool) {
 	if strings.TrimSpace(stateDir) == "" {
-		resolved, err := DefaultStateDir()
+		resolved, err := kongrpc.DefaultStateDir()
 		if err != nil {
 			return "", false
 		}

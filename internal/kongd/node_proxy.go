@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"kong/internal/kongrpc"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -37,7 +38,7 @@ func newLoopbackTicketStore() *loopbackTicketStore {
 	return &loopbackTicketStore{tickets: make(map[string]loopbackTicketEntry)}
 }
 
-func (s *loopbackTicketStore) issue(port int) LoopbackTicketOutput {
+func (s *loopbackTicketStore) issue(port int) kongrpc.LoopbackTicketOutput {
 	var raw [24]byte
 	_, _ = rand.Read(raw[:])
 	tok := hex.EncodeToString(raw[:])
@@ -51,7 +52,7 @@ func (s *loopbackTicketStore) issue(port int) LoopbackTicketOutput {
 	}
 	s.tickets[tok] = loopbackTicketEntry{port: port, expiresAt: exp}
 	s.mu.Unlock()
-	return LoopbackTicketOutput{
+	return kongrpc.LoopbackTicketOutput{
 		Ticket:      tok,
 		Port:        port,
 		ExpiresAtMs: exp.UnixMilli(),
@@ -103,19 +104,19 @@ func (s *Server) isOwnListeningPort(port int) bool {
 }
 
 func (s *Server) registerNodeProxyMethods() {
-	s.RegisterMethod("workspace.loopback_ticket", "Issue a short-lived capability ticket to proxy HTTP/WebSocket traffic to one loopback TCP port on this host.", false, func(_ context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
+	s.RegisterMethod("workspace.loopback_ticket", "Issue a short-lived capability ticket to proxy HTTP/WebSocket traffic to one loopback TCP port on this host.", false, func(_ context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
 		if !canManageDevice(p) {
-			return nil, NewAPIError(ErrCodeRefused, 403, "Issuing a loopback preview ticket requires an authenticated owner or paired device.")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "Issuing a loopback preview ticket requires an authenticated owner or paired device.")
 		}
-		var in LoopbackTicketInput
+		var in kongrpc.LoopbackTicketInput
 		if err := json.Unmarshal(payload, &in); err != nil || in.Port < 1 || in.Port > 65535 {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "port must be between 1 and 65535")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "port must be between 1 and 65535")
 		}
 		if s.isOwnListeningPort(in.Port) {
-			return nil, NewAPIError(ErrCodeRefused, 403, "refusing to bridge kong server control port")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "refusing to bridge kong server control port")
 		}
 		if s.transports.loopbackTickets == nil {
-			return nil, NewAPIError(ErrCodeInternal, 500, "loopback ticket store unavailable")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, "loopback ticket store unavailable")
 		}
 		return s.transports.loopbackTickets.issue(in.Port), nil
 	})
@@ -330,7 +331,7 @@ func forwardRawWebSocket(
 	upstreamHost, upstreamPath, rawQuery string,
 	prepareHeaders func(http.Header),
 ) {
-	ProxyRawWebSocket(w, r, RawWebSocketProxyOptions{
+	kongrpc.ProxyRawWebSocket(w, r, kongrpc.RawWebSocketProxyOptions{
 		Dial:           dial,
 		DialTimeout:    8 * time.Second,
 		DialErrMsg:     "upstream websocket dial failed",

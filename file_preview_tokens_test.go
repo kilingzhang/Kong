@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 )
 
 func TestEstimateTextTokensAndFormat(t *testing.T) {
@@ -89,13 +89,13 @@ func TestGitFileInfoAndDiff(t *testing.T) {
 	a := newApp()
 	gw := newFakeGateway("host:git-node")
 	gw.Handle("fs.git_info", func(_ context.Context, _ string, _ json.RawMessage) (any, error) {
-		return kongd.FSGitInfoOutput{IsRepo: true, Root: dir, Files: map[string]string{"note.md": "M", "new.txt": "?"}}, nil
+		return kongrpc.FSGitInfoOutput{IsRepo: true, Root: dir, Files: map[string]string{"note.md": "M", "new.txt": "?"}}, nil
 	})
 	gw.Handle("fs.git_diff", func(_ context.Context, _ string, _ json.RawMessage) (any, error) {
-		return kongd.FSGitDiffOutput{Diff: "+two\n"}, nil
+		return kongrpc.FSGitDiffOutput{Diff: "+two\n"}, nil
 	})
 	gw.Handle("fs.read", func(_ context.Context, _ string, _ json.RawMessage) (any, error) {
-		return kongd.FSReadOutput{Content: "fresh\n"}, nil
+		return kongrpc.FSReadOutput{Content: "fresh\n"}, nil
 	})
 	a.setTestGateway(gw)
 

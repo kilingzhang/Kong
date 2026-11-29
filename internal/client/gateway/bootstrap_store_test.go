@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 )
 
 type memBootstrapSecrets struct {
@@ -93,9 +94,9 @@ func TestMobileIngressFixedSelectionNeverAutoJumpsToAnotherHostOnOffline(t *test
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	startNode := func() (*kongd.Server, *kongd.Client, string, func()) {
+	startNode := func() (*kongd.Server, *kongrpc.Client, string, func()) {
 		dir := t.TempDir()
-		srv, err := kongd.NewServer(kongd.Config{
+		srv, err := kongd.NewServer(kongrpc.Config{
 			StateDir:       dir,
 			ExtraListeners: []string{"tcp://127.0.0.1:0"},
 		}, log.New(io.Discard, "", 0))
@@ -115,11 +116,11 @@ func TestMobileIngressFixedSelectionNeverAutoJumpsToAnotherHostOnOffline(t *test
 		}
 		t.Cleanup(stop)
 
-		var cli *kongd.Client
+		var cli *kongrpc.Client
 		deadline := time.Now().Add(5 * time.Second)
 		for time.Now().Before(deadline) {
-			c, cErr := kongd.ConnectControl(ctx, kongd.ClientOptions{
-				Config: kongd.Config{StateDir: dir},
+			c, cErr := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
+				Config: kongrpc.Config{StateDir: dir},
 			})
 			if cErr == nil {
 				cli = c
@@ -132,7 +133,7 @@ func TestMobileIngressFixedSelectionNeverAutoJumpsToAnotherHostOnOffline(t *test
 		}
 		t.Cleanup(func() { cli.Close(context.Background()) })
 
-		var st kongd.ServerStatus
+		var st kongrpc.ServerStatus
 		if _, err := cli.Call(ctx, "server.status", struct{}{}, &st); err != nil {
 			t.Fatalf("server.status: %v", err)
 		}

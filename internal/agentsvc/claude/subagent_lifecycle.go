@@ -4,12 +4,14 @@ package claude
 
 import (
 	"encoding/json"
+	"github.com/kilingzhang/claude-sdk-go/protocol"
+	"github.com/kilingzhang/claude-sdk-go/settings"
 	"kong/internal/agentsvc"
 	"strings"
 	"time"
 )
 
-func (s *Session) recordPendingClaudeSubagentLaunch(turnID string, blk claudeAssistantContentBlock) {
+func (s *Session) recordPendingClaudeSubagentLaunch(turnID string, blk protocol.ContentBlock) {
 	id := strings.TrimSpace(blk.ID)
 	if id == "" {
 		return
@@ -42,7 +44,7 @@ func (s *Session) recordPendingClaudeSubagentLaunch(turnID string, blk claudeAss
 	s.mu.Unlock()
 }
 
-func (s *Session) registerClaudeSubagentStart(turnID, nativeID, effToolUseID string, isForked bool, ts taskStartedFramePayload) {
+func (s *Session) registerClaudeSubagentStart(turnID, nativeID, effToolUseID string, isForked bool, ts protocol.TaskStartedFrame) {
 	taskID := strings.TrimSpace(ts.TaskID)
 	if taskID == "" {
 		return
@@ -145,7 +147,7 @@ func (s *Session) registerClaudeSubagentStart(turnID, nativeID, effToolUseID str
 		}
 	}
 	if sub.taskType == "local_workflow" {
-		sub.workflow = MergeStructuredWorkflowProgress(sub.workflow, sub.workflowName, pending.runHandles, nil, nil)
+		sub.workflow = mergeWorkflowProgress(sub.workflow, sub.workflowName, pending.runHandles, nil, nil)
 	}
 	var initItems []agentsvc.TurnItem
 	if openText := firstNonEmptyString(sub.prompt, sub.title); openText != "" {
@@ -183,7 +185,7 @@ func (s *Session) registerClaudeSubagentStart(turnID, nativeID, effToolUseID str
 	s.emitClaudeSubagentSnapshot(snapTurn, snapNative, snapItem)
 }
 
-func (s *Session) onClaudeSubagentAssistantFrame(parentID, msgUUID, msgModel string, content []claudeAssistantContentBlock, fallbackTurnID string) (string, bool) {
+func (s *Session) onClaudeSubagentAssistantFrame(parentID, msgUUID, msgModel string, content []protocol.ContentBlock, fallbackTurnID string) (string, bool) {
 	pid := strings.TrimSpace(parentID)
 	if pid == "" {
 		return fallbackTurnID, false
@@ -222,18 +224,11 @@ func (s *Session) onClaudeSubagentAssistantFrame(parentID, msgUUID, msgModel str
 		}
 		metaChanged = true
 	}
-	entry := claudeTranscriptEntry{
+	entry := settings.TranscriptEntry{
 		Type:      "assistant",
 		UUID:      strings.TrimSpace(msgUUID),
 		Timestamp: time.Now().UTC().Format(time.RFC3339Nano),
-		Message: &struct {
-			ID         string          `json:"id,omitempty"`
-			Model      string          `json:"model,omitempty"`
-			Effort     string          `json:"effort,omitempty"`
-			Speed      string          `json:"speed,omitempty"`
-			StopReason string          `json:"stop_reason,omitempty"`
-			Content    json.RawMessage `json:"content,omitempty"`
-		}{
+		Message: &settings.TranscriptMessage{
 			Model:   cleanModel,
 			Content: rawContent,
 		},
@@ -281,17 +276,10 @@ func (s *Session) onClaudeSubagentUserToolResultFrame(parentID string, rawConten
 	if sub.projector == nil {
 		sub.projector = newClaudeTranscriptProjector()
 	}
-	entry := claudeTranscriptEntry{
+	entry := settings.TranscriptEntry{
 		Type:      "user",
 		Timestamp: time.Now().UTC().Format(time.RFC3339Nano),
-		Message: &struct {
-			ID         string          `json:"id,omitempty"`
-			Model      string          `json:"model,omitempty"`
-			Effort     string          `json:"effort,omitempty"`
-			Speed      string          `json:"speed,omitempty"`
-			StopReason string          `json:"stop_reason,omitempty"`
-			Content    json.RawMessage `json:"content,omitempty"`
-		}{
+		Message: &settings.TranscriptMessage{
 			Content: rawContent,
 		},
 		ToolUseResult:  rawToolUseResult,
@@ -310,7 +298,7 @@ func (s *Session) onClaudeSubagentUserToolResultFrame(parentID string, rawConten
 	}
 }
 
-func (s *Session) onClaudeTaskProgressSubagent(tp taskProgressFramePayload, nativeID, fallbackTurnID string) (string, bool) {
+func (s *Session) onClaudeTaskProgressSubagent(tp protocol.TaskProgressFrame, nativeID, fallbackTurnID string) (string, bool) {
 	tid := strings.TrimSpace(tp.TaskID)
 	tuID := strings.TrimSpace(tp.ToolUseID)
 	cleanDesc := strings.TrimSpace(tp.Description)
@@ -361,7 +349,7 @@ func (s *Session) onClaudeTaskProgressSubagent(tp taskProgressFramePayload, nati
 		if hasWorkflow && sub.taskType == "" {
 			sub.taskType = "local_workflow"
 		}
-		nextWF := MergeStructuredWorkflowProgress(sub.workflow, sub.workflowName, nil, tp.WorkflowProgress, tp.Usage)
+		nextWF := mergeWorkflowProgress(sub.workflow, sub.workflowName, nil, tp.WorkflowProgress, tp.Usage)
 		if !nextWF.Equal(sub.workflow) {
 			sub.workflow = nextWF
 			changed = true
@@ -395,23 +383,24 @@ func (s *Session) onClaudeTaskProgressSubagent(tp taskProgressFramePayload, nati
 	return effTurn, true
 }
 
-func (s *Session) onClaudeWorkflowRunHandles(toolUseID string, handles *agentsvc.SubagentWorkflowRunHandles) {
+func (s *Session) onClaudeWorkflowRunHandles(toolUseID string, handles *protocol.WorkflowRunHandles) {
 	if handles == nil || strings.TrimSpace(toolUseID) == "" {
 		return
 	}
+	agentHandles := workflowHandlesFromProtocol(handles)
 	tuID := strings.TrimSpace(toolUseID)
 	s.mu.Lock()
 	sub, _ := s.resolveClaudeSubagentTurnLocked("", tuID, "")
 	if sub == nil {
 		if pending, ok := s.tasks.pendingSubagentLaunches[tuID]; ok {
-			pending.runHandles = handles.Clone()
+			pending.runHandles = agentHandles.Clone()
 			s.tasks.pendingSubagentLaunches[tuID] = pending
 		}
 		s.mu.Unlock()
 		return
 	}
 	sub.taskType = "local_workflow"
-	sub.workflow = MergeStructuredWorkflowProgress(sub.workflow, sub.workflowName, handles, nil, nil)
+	sub.workflow = mergeWorkflowProgress(sub.workflow, sub.workflowName, agentHandles, nil, nil)
 	snapTurn, snapNative, snapItem := cloneClaudeSubagentSnapshot(sub, firstNonEmptyString(sub.status, agentsvc.SubagentStatusRunning))
 	realTaskID := sub.taskID
 	hasMembers := sub.workflow != nil && len(sub.workflow.Agents) > 0
@@ -457,14 +446,14 @@ func (s *Session) settleAndSyncClaudeSubagentRecord(in claudeTaskNotificationInp
 
 	var txModel, txReply, txPath string
 	if !subIsWorkflow && (needTranscriptProject || subModel == "" || (subIsForked && subLastReply == "")) {
-		txPath = locateClaudeSubagentTranscriptPath(procEnv, fallbackCfgDir, cwd, sessNative, tid, subOutFile)
+		txPath = settings.LocateSubagentTranscriptPath(procEnv, fallbackCfgDir, cwd, sessNative, tid, subOutFile)
 		if txPath != "" {
-			txModel, txReply = readClaudeSubagentTranscriptMeta(txPath)
+			txModel, txReply = settings.ReadSubagentTranscriptMeta(txPath)
 		}
 	}
 
 	nowMs := time.Now().UnixMilli()
-	normStatus := normalizeClaudeTaskNotificationStatus(in.RawStatus)
+	normStatus := protocol.NormalizeTaskNotificationStatus(in.RawStatus)
 	cleanSummary := strings.TrimSpace(in.Summary)
 
 	s.mu.Lock()
@@ -505,7 +494,7 @@ func (s *Session) settleAndSyncClaudeSubagentRecord(in claudeTaskNotificationInp
 	}
 	completedAtMs := sub.completedAtMs
 	if sub.taskType == "local_workflow" || (sub.workflow != nil && in.Usage != nil) {
-		sub.workflow = MergeStructuredWorkflowProgress(sub.workflow, sub.workflowName, nil, nil, in.Usage)
+		sub.workflow = mergeWorkflowProgress(sub.workflow, sub.workflowName, nil, nil, in.Usage)
 	}
 	if sub.projector == nil {
 		sub.projector = newClaudeTranscriptProjector()
@@ -632,8 +621,8 @@ func (s *Session) onClaudeSubagentToolResultSettle(toolUseID string, isError boo
 	if isError {
 		status = "failed"
 	}
-	summary := firstNonEmptyString(strings.TrimSpace(extractClaudeToolContent(rawContent)), func() string {
-		so, se, _ := parseClaudeToolUseResult(rawToolUseResult)
+	summary := firstNonEmptyString(strings.TrimSpace(protocol.ExtractToolContentText(rawContent)), func() string {
+		so, se, _ := protocol.ParseToolUseResultIO(rawToolUseResult)
 		return firstNonEmptyString(so, se)
 	}())
 	s.settleAndSyncClaudeSubagentRecord(claudeTaskNotificationInput{

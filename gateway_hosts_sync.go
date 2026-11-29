@@ -7,16 +7,16 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 )
 
-func (a *app) currentKnownPeerRevisions() map[string]kongd.PeerIndexCursor {
+func (a *app) currentKnownPeerRevisions() map[string]kongrpc.PeerIndexCursor {
 	if a == nil {
 		return nil
 	}
 	a.gw.mu.RLock()
 	defer a.gw.mu.RUnlock()
-	var out map[string]kongd.PeerIndexCursor
+	var out map[string]kongrpc.PeerIndexCursor
 	for id, st := range a.gw.nodes {
 		if st == nil || st.Summary.IsIngress {
 			continue
@@ -27,9 +27,9 @@ func (a *app) currentKnownPeerRevisions() map[string]kongd.PeerIndexCursor {
 			continue
 		}
 		if out == nil {
-			out = make(map[string]kongd.PeerIndexCursor)
+			out = make(map[string]kongrpc.PeerIndexCursor)
 		}
-		out[id] = kongd.PeerIndexCursor{InstanceID: inst, Revision: rev}
+		out[id] = kongrpc.PeerIndexCursor{InstanceID: inst, Revision: rev}
 	}
 	return out
 }
@@ -59,14 +59,14 @@ func (a *app) syncRemoteHostsFromLocalServer() {
 		}()
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 		defer cancel()
-		var out kongd.HostsListOutput
+		var out kongrpc.HostsListOutput
 		if _, err := a.callServerNode(ctx, localServerID, "hosts.list", nil, &out); err == nil {
 			a.postHubUIUpdate(func() {
 				a.applyHostsListOutput(out)
 			})
 		}
-		var meshOut kongd.MeshNodesListOutput
-		if _, err := a.callServerNode(ctx, localServerID, "mesh.nodes.list", kongd.MeshNodesListInput{StatusOnly: true}, &meshOut); err == nil && len(meshOut.Nodes) > 0 {
+		var meshOut kongrpc.MeshNodesListOutput
+		if _, err := a.callServerNode(ctx, localServerID, "mesh.nodes.list", kongrpc.MeshNodesListInput{StatusOnly: true}, &meshOut); err == nil && len(meshOut.Nodes) > 0 {
 			a.postHubUIUpdate(func() {
 				a.applyMeshNodesSnapshot(meshOut.Nodes)
 				a.invalidateAllWindows()
@@ -77,11 +77,11 @@ func (a *app) syncRemoteHostsFromLocalServer() {
 
 // applyMeshNodesSnapshot ingests peer summaries from mesh.nodes.list or
 // mesh_nodes_changed events and refreshes remote session indices.
-func (a *app) applyMeshNodesSnapshot(nodes []kongd.MeshNodeSummary) {
+func (a *app) applyMeshNodesSnapshot(nodes []kongrpc.MeshNodeSummary) {
 	a.applyMeshNodesSnapshotWithOptions(nodes, false)
 }
 
-func (a *app) applyMeshNodesSnapshotWithOptions(nodes []kongd.MeshNodeSummary, deferAttach bool) {
+func (a *app) applyMeshNodesSnapshotWithOptions(nodes []kongrpc.MeshNodeSummary, deferAttach bool) {
 	if a == nil {
 		return
 	}
@@ -133,14 +133,21 @@ func (a *app) applyMeshNodesSnapshotWithOptions(nodes []kongd.MeshNodeSummary, d
 		st.inMesh = true
 		if summary.NodeConfig != nil {
 			cp := *summary.NodeConfig
-			kongd.NormalizeNodeConfig(&cp)
+			kongrpc.NormalizeNodeConfig(&cp)
 			st.NodeConfig = &cp
 			if a.gw.nodeConfigs == nil {
-				a.gw.nodeConfigs = make(map[string]kongd.NodeConfig)
+				a.gw.nodeConfigs = make(map[string]kongrpc.NodeConfig)
 			}
 			a.gw.nodeConfigs[id] = cp
 		}
-		if !summary.IsIngress {
+		if summary.IsIngress {
+			a.gw.ingressPresence = hostPresenceView{
+				state:      summary.PresenceState,
+				reason:     summary.PresenceReason,
+				lastSeenMs: summary.LastSeenAtMs,
+				dormant:    summary.Dormant,
+			}
+		} else {
 			if st.record.ID == "" {
 				st.record.ID = id
 			}
@@ -161,6 +168,12 @@ func (a *app) applyMeshNodesSnapshotWithOptions(nodes []kongd.MeshNodeSummary, d
 			st.rttMs = int64(summary.RTTMs)
 			st.disconnectCount = summary.DisconnectCount
 			st.lastDisconnectReason = summary.LastDisconnectReason
+			st.presence = hostPresenceView{
+				state:      summary.PresenceState,
+				reason:     summary.PresenceReason,
+				lastSeenMs: summary.LastSeenAtMs,
+				dormant:    summary.Dormant,
+			}
 			st.lastErr = summary.LastError
 			if wasConnected && !summary.Online {
 				st.gen++
@@ -249,7 +262,7 @@ func (a *app) applyMeshNodesSnapshotWithOptions(nodes []kongd.MeshNodeSummary, d
 // and aggregated MeshNodes returned by server.bootstrap. It defers remote
 // session attachment because the caller immediately reconciles attachments in
 // one pass via onAgentServerConnected / reconcileAgentServerConnected.
-func (a *app) applyBootstrapSnapshot(boot kongd.BootstrapOutput) {
+func (a *app) applyBootstrapSnapshot(boot kongrpc.BootstrapOutput) {
 	if a == nil {
 		return
 	}
@@ -270,4 +283,60 @@ func (a *app) applyBootstrapSnapshot(boot kongd.BootstrapOutput) {
 	if len(boot.Drafts) > 0 {
 		a.applyServerDraftsSnapshot(localServerID, boot.Drafts)
 	}
+}
+
+func isMeshNodeConfirmedOffline(id string, st *meshNodeState) bool {
+	if st == nil || st.Summary.IsIngress {
+		return false
+	}
+	sid := normalizeServerID(id)
+	if sid == "" || sid == localServerID {
+		return false
+	}
+	if st.connected || st.connecting || st.installing {
+		return false
+	}
+	if st.presence.state == kongrpc.NodePresenceRestarting {
+		return false
+	}
+	if st.record.Disabled || st.authFailed || st.record.AuthFailed {
+		return true
+	}
+	return st.presence.dormant || kongrpc.IsDormantPresenceState(st.presence.state)
+}
+
+func (a *app) isRemoteHostConfirmedOffline(serverID string) bool {
+	if a == nil {
+		return false
+	}
+	sid := normalizeServerID(serverID)
+	if sid == "" || sid == localServerID {
+		return false
+	}
+	a.gw.mu.RLock()
+	st := a.gw.nodes[sid]
+	offline := isMeshNodeConfirmedOffline(sid, st)
+	a.gw.mu.RUnlock()
+	return offline
+}
+
+func (a *app) confirmedOfflineRemoteHostsHash() uint64 {
+	if a == nil {
+		return 0
+	}
+	var out uint64
+	a.gw.mu.RLock()
+	for id, st := range a.gw.nodes {
+		if !isMeshNodeConfirmedOffline(id, st) {
+			continue
+		}
+		var nh uint64 = 14695981039346656037
+		for i := 0; i < len(id); i++ {
+			nh ^= uint64(id[i])
+			nh *= 1099511628211
+		}
+		out ^= nh
+	}
+	a.gw.mu.RUnlock()
+	return out
 }

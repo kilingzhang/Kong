@@ -3,9 +3,10 @@ package main
 import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"kong/locales"
 	"strings"
+	"time"
 )
 
 type remoteHostRowStatusMeta struct {
@@ -19,12 +20,12 @@ type remoteHostRowStatusMeta struct {
 func (a *app) resolveRemoteHostRowStatus(
 	tx locales.Messages,
 	p uiPalette,
-	hostRec kongd.HostRecord,
+	hostRec kongrpc.HostRecord,
 	conn serverConnState,
 ) remoteHostRowStatusMeta {
-	dotColor := p.Danger
+	dotColor := remotePresenceMutedDotColor(p)
 	pulsing := false
-	statusLabel := tx.RemoteStatusOffline()
+	statusLabel := remoteOfflineStatusLabel(tx, time.Now(), conn.presence)
 	switch {
 	case hostRec.RegistryManaged && len(hostRec.Endpoints) == 0:
 		dotColor = p.Warning
@@ -36,6 +37,10 @@ func (a *app) resolveRemoteHostRowStatus(
 		dotColor = p.Warning
 		pulsing = true
 		statusLabel = tx.RemoteStatusInstalling()
+	case conn.presence.state == kongrpc.NodePresenceRestarting:
+		dotColor = p.Warning
+		pulsing = true
+		statusLabel = tx.RemoteStatusRestarting()
 	case conn.connecting:
 		dotColor = p.Warning
 		pulsing = true
@@ -57,8 +62,6 @@ func (a *app) resolveRemoteHostRowStatus(
 	case hostRec.Source == "icloud" && strings.TrimSpace(hostRec.Token) == "":
 		dotColor = p.Warning
 		statusLabel = tx.RemoteStatusWaitingKeychain()
-	case conn.lastErr != "":
-		dotColor = p.Danger
 	}
 	if conn.pinging {
 		pulsing = true
@@ -213,7 +216,7 @@ func (a *app) renderRemoteHostRow(
 	p uiPalette,
 	card ui.Color,
 	trackColor ui.Color,
-	hostRec kongd.HostRecord,
+	hostRec kongrpc.HostRecord,
 ) {
 	t := c.Theme()
 	tx := a.tx(c)
@@ -362,7 +365,7 @@ func (a *app) renderRemoteHostRow(
 		if len(hostRec.Endpoints) > 0 || len(conn.channelStatuses) > 0 {
 			a.renderRemoteHostRoutes(c, p, card, hostRec, conn)
 		}
-		if conn.lastErr != "" && !hostRec.Disabled {
+		if conn.lastErr != "" && !hostRec.Disabled && (hostRec.AuthFailed || conn.authFailed) {
 			serverErrorRow(c, "remote-host-err-"+hostRec.ID, p, tx, conn.lastErr, func() {
 				a.gw.mu.Lock()
 				if cur := a.gw.nodes[hostRec.ID]; cur != nil {

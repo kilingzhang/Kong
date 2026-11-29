@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"kong/internal/transport/sshagent"
 	"kong/internal/transport/sshaskpass"
 	"kong/internal/transport/sshconfig"
@@ -294,7 +295,7 @@ Host *
 
 	// Verify local RPC works for local_owner and refuses paired_client / anonymous over TCP.
 	stateDir := shortTempDir(t, "kssh-rpc-")
-	srv, err := kongd.NewServer(kongd.Config{
+	srv, err := kongd.NewServer(kongrpc.Config{
 		StateDir:       stateDir,
 		SocketPath:     filepath.Join(stateDir, "s.sock"),
 		Endpoint:       "unix://" + filepath.Join(stateDir, "s.sock"),
@@ -309,8 +310,8 @@ Host *
 	go func() { _ = srv.Run(srvCtx) }()
 	waitForSocket(t, filepath.Join(stateDir, "s.sock"))
 
-	localCli, err := kongd.ConnectControl(ctx, kongd.ClientOptions{
-		Config:   kongd.Config{StateDir: stateDir},
+	localCli, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
+		Config:   kongrpc.Config{StateDir: stateDir},
 		Endpoint: "unix://" + filepath.Join(stateDir, "s.sock"),
 	})
 	if err != nil {
@@ -337,8 +338,8 @@ Host *
 			tcpEndpoint = ln.Endpoint
 		}
 	}
-	remoteCli, err := kongd.ConnectControl(ctx, kongd.ClientOptions{
-		Config:   kongd.Config{StateDir: stateDir},
+	remoteCli, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
+		Config:   kongrpc.Config{StateDir: stateDir},
 		Endpoint: tcpEndpoint,
 	})
 	if err != nil {
@@ -579,9 +580,9 @@ func TestSSHTunnelForwardAndZeroReauthStdioAndInstall(t *testing.T) {
 
 		sshEndpoint := fmt.Sprintf("ssh://%s@127.0.0.1:%d", curUser.Username, portFwd)
 
-		// 1. Connect via kongd.Client over `ssh://` using native `-O forward -L` AND interactive SSH_ASKPASS!
-		cliFwd, bootFwd, err := kongd.Connect(ctx, kongd.ClientOptions{
-			Config:         kongd.Config{StateDir: shortTempDir(t, "klst-")},
+		// 1. Connect via kongrpc.Client over `ssh://` using native `-O forward -L` AND interactive SSH_ASKPASS!
+		cliFwd, bootFwd, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
+			Config:         kongrpc.Config{StateDir: shortTempDir(t, "klst-")},
 			Endpoint:       sshEndpoint,
 			HostLabel:      "local-sshd-fwd",
 			AskpassHandler: askpassHandler,
@@ -673,8 +674,8 @@ func TestSSHTunnelForwardAndZeroReauthStdioAndInstall(t *testing.T) {
 				}
 			}
 			sshEndpointStdio := fmt.Sprintf("ssh://%s@127.0.0.1:%d", curUser.Username, portNoStream)
-			cliStdio, _, err := kongd.Connect(ctx, kongd.ClientOptions{
-				Config:         kongd.Config{StateDir: shortTempDir(t, "klst2-")},
+			cliStdio, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
+				Config:         kongrpc.Config{StateDir: shortTempDir(t, "klst2-")},
 				Endpoint:       sshEndpointStdio,
 				HostLabel:      "local-sshd-stdio",
 				AskpassHandler: askpassCounted,
@@ -864,7 +865,7 @@ func killServerByRuntimeRecord(stateDir string) {
 		if !ent.IsDir() {
 			continue
 		}
-		rec, err := kongd.ReadRuntimeRecord(filepath.Join(serversDir, ent.Name(), "runtime.json"))
+		rec, err := kongrpc.ReadRuntimeRecord(filepath.Join(serversDir, ent.Name(), "runtime.json"))
 		if err != nil || rec.PID <= 0 {
 			continue
 		}

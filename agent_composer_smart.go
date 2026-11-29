@@ -392,7 +392,7 @@ func (a *app) acceptAgentComposerPopupItem(c *ui.Context, args agentComposerTrig
 			a.clearPersistedComposerDraftForPane(blk, pv)
 		case agentSlashReview:
 			pv.triggerUI.pendingTextReplace = &agentPendingReplace{Start: 0, End: math.MaxInt, Text: ""}
-			if blk != nil && blk.SessionID != "" && agentSupportsNativeReview(effEngine) {
+			if blk != nil && blk.SessionID != "" && a.agentSupportsNativeReviewForServer(slashSID, effEngine) {
 				a.agentOpenReviewPopover(pv, c.Now())
 			}
 		case agentSlashFork:

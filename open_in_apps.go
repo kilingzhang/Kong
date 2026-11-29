@@ -5,6 +5,7 @@ import (
 
 	"github.com/egoist/mygo/plugins/sfsymbols"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/client/openapp"
 )
 
 type openInAppOption struct {
@@ -45,8 +46,33 @@ var (
 	}
 )
 
+func openInAppIcon(kind openapp.IconKind) iconRef {
+	switch kind {
+	case openapp.IconCursor:
+		return cursorBrandIcon
+	case openapp.IconAntigravity:
+		return antigravityBrandIcon
+	case openapp.IconTerminal:
+		return terminalIcon
+	case openapp.IconEditor:
+		return openInEditorIcon
+	default:
+		return openInFinderIcon
+	}
+}
+
 func (a *app) resolvedOpenInApps() []openInAppOption {
-	return installedOpenInApps()
+	raw := openapp.Installed()
+	out := make([]openInAppOption, len(raw))
+	for i, item := range raw {
+		out[i] = openInAppOption{
+			ID:      item.ID,
+			Name:    item.Name,
+			AppPath: item.AppPath,
+			Icon:    openInAppIcon(item.IconKind),
+		}
+	}
+	return out
 }
 
 func (a *app) selectedOpenInApp() openInAppOption {
@@ -67,5 +93,5 @@ func (a *app) launchOpenInApp(appID, dirPath string) error {
 	if a != nil && a.paneMaps.openInAppHook != nil {
 		return a.paneMaps.openInAppHook(appID, dirPath)
 	}
-	return openPathInExternalApp(appID, dirPath)
+	return openapp.OpenPath(appID, dirPath)
 }

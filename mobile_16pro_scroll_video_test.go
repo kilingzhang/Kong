@@ -13,7 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 )
 
 func seed16ProLongContentApp(t *testing.T) (*app, agentsvc.Project, agentsvc.Session, *UIBlock, *agentSessionView) {
@@ -287,16 +287,16 @@ func TestRecord16ProScrollAndDragVideos(t *testing.T) {
 			}
 			if diffSubID != "" {
 				gp := a.ensureGitChangesPane(diffSubID)
-				var files []kongd.FSGitFileChange
+				var files []kongrpc.FSGitFileChange
 				for i := 1; i <= 16; i++ {
-					files = append(files, kongd.FSGitFileChange{
+					files = append(files, kongrpc.FSGitFileChange{
 						Path:      fmt.Sprintf("internal/scroll/module_%02d_controller.go", i),
 						Status:    "M",
 						Additions: 14 + i,
 						Deletions: 3,
 					})
 				}
-				gp.summary = kongd.FSGitSummaryOutput{IsRepo: true, Branch: "main", Files: files}
+				gp.summary = kongrpc.FSGitSummaryOutput{IsRepo: true, Branch: "main", Files: files}
 				gp.selectedPath = files[0].Path
 				gp.hasLoaded = true
 				gp.summaryLoading = false

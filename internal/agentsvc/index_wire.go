@@ -59,6 +59,13 @@ func truncateWireUTF8Bytes(s string, maxBytes int) string {
 // Orchestrator.ActivePlan and ProviderSubagent text).
 func StripInternalSessionFields(sess Session) Session {
 	out := sess
+	if sess.TurnStall != nil {
+		st := *sess.TurnStall
+		if len(st.Command) > 120 {
+			st.Command = truncateWireUTF8Bytes(st.Command, 120)
+		}
+		out.TurnStall = &st
+	}
 	if r := sess.ResourceProtection; r != nil {
 		cp := *r
 		cp.Queue = nil

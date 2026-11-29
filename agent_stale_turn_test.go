@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 )
 
 func TestAgentIndexSettlesStaleRunningTurnHeader(t *testing.T) {
@@ -369,7 +369,7 @@ func TestAgentAttachBatchReplayFIFOOrderingWithStalledMainThread(t *testing.T) {
 	a.agent.attached[sid] = true
 
 	gw := newFakeGateway(localServerID)
-	gw.onEvent = func(ev kongd.SequencedEvent) {
+	gw.onEvent = func(ev kongrpc.SequencedEvent) {
 		a.handleGatewaySequencedEvent(a.server.gen, ev)
 	}
 	attachDone := make(chan struct{})
@@ -558,7 +558,7 @@ func TestAgentSessionEventsBatchPreservesIndexAndAttachReconcilesStatus(t *testi
 	rawRemote, _ := json.Marshal([]agentsvc.SessionEvent{
 		{Seq: 10, Type: "turn_started", SessionID: remoteRawID, TurnID: "t-hist"},
 	})
-	a.handleMeshNodeEvent(remoteNode, kongd.SequencedEvent{Type: "agent_session_events_batch", Data: rawRemote})
+	a.handleMeshNodeEvent(remoteNode, kongrpc.SequencedEvent{Type: "agent_session_events_batch", Data: rawRemote})
 	if s, ok := a.agentFindSession(remoteID); !ok || s.Status != "idle" || s.HasActiveWork() {
 		t.Fatalf("remote batch replay corrupted index status: %+v", s)
 	}

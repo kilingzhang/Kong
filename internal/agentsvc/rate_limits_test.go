@@ -1,15 +1,15 @@
 //go:build !ios && !android
 
-package agentsvc
+package agentsvc_test
 
 import (
+	"kong/internal/agentsvc"
+	"kong/internal/agentsvc/codex"
 	"context"
 	"encoding/json"
 	"testing"
 	"time"
 
-	"github.com/dominicnunez/codex-sdk-go/appserver"
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 )
 
 func TestUsageLimitsRetriesTransientTransportError(t *testing.T) {
@@ -20,28 +20,27 @@ func TestUsageLimitsRetriesTransientTransportError(t *testing.T) {
 	now := time.Now().UTC()
 	weekSec := now.Add(3*24*time.Hour + 10*time.Hour).Unix()
 
-	newSvc := func(t *testing.T, onSend func(context.Context, protocol.Request) (protocol.Response, error)) *Service {
+	newSvc := func(t *testing.T, onSend func(context.Context, agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error)) *agentsvc.Service {
 		t.Helper()
-		tr := &mockTransport{onSend: onSend}
-		client := protocol.NewClient(tr)
-		proc := appserver.NewProcessFromClient(client)
-		svc, err := New(Options{
+		tr := &codexMockTransport{onSend: onSend}
+		svc, err := agentsvc.New(agentsvc.Options{
 			StateDir:      t.TempDir(),
 			ServerVersion: "0.172.0",
-			ProcessFactory: func(context.Context) (*appserver.Process, string, error) {
-				return proc, "mock-codex", nil
+			CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
+				return tr, "mock-codex", nil
 			},
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
+		svc.RegisterDriver(codex.NewDriver(codex.Options{Service: svc}))
 		t.Cleanup(func() { _ = svc.Close() })
 		return svc
 	}
 
 	t.Run("retries once on transient reqwest error and succeeds", func(t *testing.T) {
 		var rateLimitsCalls int
-		svc := newSvc(t, func(_ context.Context, req protocol.Request) (protocol.Response, error) {
+		svc := newSvc(t, func(_ context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
 			var result any = map[string]any{}
 			switch req.Method {
 			case "account/read":
@@ -56,9 +55,9 @@ func TestUsageLimitsRetriesTransientTransportError(t *testing.T) {
 			case "account/rateLimits/read":
 				rateLimitsCalls++
 				if rateLimitsCalls == 1 {
-					return protocol.Response{
+					return agentsvc.MockJSONRPCResponse{
 						ID: req.ID,
-						Error: &protocol.Error{
+						Error: &agentsvc.MockJSONRPCError{
 							Code:    -32603,
 							Message: "failed to fetch codex rate limits: error sending request for url (https://chatgpt.com/backend-api/wham/usage)",
 						},
@@ -86,7 +85,7 @@ func TestUsageLimitsRetriesTransientTransportError(t *testing.T) {
 				}
 			}
 			raw, err := json.Marshal(result)
-			return protocol.Response{ID: req.ID, Result: raw}, err
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: raw}, err
 		})
 
 		got := svc.UsageLimits(context.Background(), true)
@@ -109,7 +108,7 @@ func TestUsageLimitsRetriesTransientTransportError(t *testing.T) {
 
 	t.Run("does not retry non-transient auth error", func(t *testing.T) {
 		var rateLimitsCalls int
-		svc := newSvc(t, func(_ context.Context, req protocol.Request) (protocol.Response, error) {
+		svc := newSvc(t, func(_ context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
 			var result any = map[string]any{}
 			switch req.Method {
 			case "account/read":
@@ -123,16 +122,16 @@ func TestUsageLimitsRetriesTransientTransportError(t *testing.T) {
 				}
 			case "account/rateLimits/read":
 				rateLimitsCalls++
-				return protocol.Response{
+				return agentsvc.MockJSONRPCResponse{
 					ID: req.ID,
-					Error: &protocol.Error{
+					Error: &agentsvc.MockJSONRPCError{
 						Code:    -32603,
 						Message: "chatgpt authentication required to read rate limits",
 					},
 				}, nil
 			}
 			raw, err := json.Marshal(result)
-			return protocol.Response{ID: req.ID, Result: raw}, err
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: raw}, err
 		})
 
 		got := svc.UsageLimits(context.Background(), true)

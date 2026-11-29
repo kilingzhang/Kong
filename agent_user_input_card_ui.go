@@ -11,18 +11,73 @@ import (
 	"time"
 )
 
+func markAnsweredInputItemSeen(seen map[string]bool, it *agentRenderItem) {
+	if seen == nil || it == nil {
+		return
+	}
+	if it.AnsweredInput != nil && it.AnsweredInput.ID != "" {
+		seen[it.AnsweredInput.ID] = true
+	}
+	if trimmed := strings.TrimPrefix(it.ID, "answered-input:"); trimmed != "" && trimmed != it.ID {
+		seen[trimmed] = true
+	}
+}
+
+func maskAgentAnsweredUserInput(questions []agentsvc.PendingQuestion, answers map[string][]string) ([]agentsvc.PendingQuestion, map[string][]string) {
+	qsCopy := make([]agentsvc.PendingQuestion, len(questions))
+	secretByID := make(map[string]bool, len(questions))
+	for i, q := range questions {
+		qc := q
+		if len(q.Options) > 0 {
+			qc.Options = slices.Clone(q.Options)
+		}
+		qsCopy[i] = qc
+		if q.IsSecret {
+			secretByID[q.ID] = true
+		}
+	}
+	var masked map[string][]string
+	if len(answers) > 0 {
+		masked = make(map[string][]string, len(answers))
+		for qid, vals := range answers {
+			if secretByID[qid] {
+				for _, v := range vals {
+					if strings.TrimSpace(v) != "" {
+						masked[qid] = []string{"••••••"}
+						break
+					}
+				}
+				continue
+			}
+			var clean []string
+			for _, v := range vals {
+				if s := strings.TrimSpace(v); s != "" {
+					clean = append(clean, s)
+				}
+			}
+			if len(clean) > 0 {
+				masked[qid] = clean
+			}
+		}
+	}
+	return qsCopy, masked
+}
+
 func agentRecordAnsweredUserInput(sv *agentSessionView, req agentsvc.PendingRequest, answers map[string][]string, now time.Time) {
 	if sv == nil {
 		return
 	}
+	turnID := firstNonEmpty(req.TurnID, sv.activeTurnID)
+	qsCopy, masked := maskAgentAnsweredUserInput(req.Questions, answers)
 	if sv.disclosures.answeredUserInputs == nil {
 		sv.disclosures.answeredUserInputs = make(map[string]agentAnsweredUserInput)
 	}
 	sv.disclosures.answeredUserInputs[req.ID] = agentAnsweredUserInput{
-		Questions: req.Questions,
-		Answers:   answers,
+		Questions: qsCopy,
+		Answers:   masked,
 		At:        now,
-		TurnID:    req.TurnID,
+		TurnID:    turnID,
+		ItemID:    req.ItemID,
 	}
 	if len(sv.disclosures.answeredUserInputs) > 64 {
 		oldestID := ""
@@ -35,11 +90,61 @@ func agentRecordAnsweredUserInput(sv *agentSessionView, req agentsvc.PendingRequ
 		}
 		delete(sv.disclosures.answeredUserInputs, oldestID)
 	}
+	if turnID != "" && len(qsCopy) > 0 {
+		if itemID := agentsvc.AnsweredInputTurnItemID(req.ID); itemID != "" {
+			atMs := now.UnixMilli()
+			if now.IsZero() || atMs <= 0 {
+				atMs = time.Now().UnixMilli()
+			}
+			startedAtMs := atMs
+			if req.CreatedAt > 0 {
+				startedAtMs = req.CreatedAt
+			}
+			recCopy := agentsvc.AnsweredInputRecord{
+				ID:        req.ID,
+				TurnID:    turnID,
+				ItemID:    req.ItemID,
+				AtMs:      atMs,
+				Questions: qsCopy,
+				Answers:   masked,
+			}
+			if existing := sv.lookupRenderItem(turnID, itemID); existing != nil {
+				existing.Kind = agentsvc.TurnItemKindAnsweredInput
+				existing.Status = "completed"
+				existing.Completed = true
+				existing.CompletedAtMs = atMs
+				existing.AnsweredInput = cloneAgentAnsweredInputRecord(&recCopy)
+			} else {
+				ri := &agentRenderItem{
+					ID:            itemID,
+					TurnID:        turnID,
+					Kind:          agentsvc.TurnItemKindAnsweredInput,
+					Status:        "completed",
+					StartedAtMs:   startedAtMs,
+					CompletedAtMs: atMs,
+					Completed:     true,
+					AnsweredInput: cloneAgentAnsweredInputRecord(&recCopy),
+				}
+				insIdx := len(sv.items)
+				if req.ItemID != "" {
+					for i, it := range sv.items {
+						if it != nil && it.ID == req.ItemID && (it.TurnID == "" || it.TurnID == turnID) {
+							insIdx = i + 1
+							break
+						}
+					}
+				}
+				sv.items = slices.Insert(sv.items, insIdx, ri)
+				sv.indexRenderItem(ri)
+			}
+		}
+	}
+	sv.contentSeq++
 }
 
-// renderAgentDockedUserInput docks the active user-input question card directly
-// above the composer so it stays anchored and interactive without scrolling
-// away in the transcript.
+// renderAgentDockedUserInput docks the active user-input question card or
+// MCP elicitation card directly above the composer so it stays anchored and
+// interactive without scrolling away in the transcript.
 func (a *app) renderAgentDockedUserInput(c *ui.Context, args agentComposerDeckArgs) {
 	t, p, tones, tx, blk, pv, sv := args.t, args.p, args.tones, args.tx, args.blk, args.pv, args.sv
 	if a == nil || blk == nil || pv == nil {
@@ -48,11 +153,13 @@ func (a *app) renderAgentDockedUserInput(c *ui.Context, args agentComposerDeckAr
 	disableMotion := a.agentMotionDisabled(c) || c.Instant()
 	var activeReq agentsvc.PendingRequest
 	hasUserInput := false
+	queueLen := 0
 	if sv != nil && len(sv.pendingRequests) > 0 {
 		topReq := resolveAgentPendingRequestItemFallback(sv, sv.pendingRequests[0])
-		if topReq.Kind == agentsvc.PendingRequestUserInput && len(topReq.Questions) > 0 {
+		if isDockedInteractiveRequest(topReq) {
 			activeReq = topReq
 			hasUserInput = true
+			queueLen = len(sv.pendingRequests)
 		}
 	}
 
@@ -65,9 +172,11 @@ func (a *app) renderAgentDockedUserInput(c *ui.Context, args agentComposerDeckAr
 		if disableMotion || st.uiSnap.ID == "" {
 			st.anim.uiSeenClosed = true
 			st.uiSnap = agentsvc.PendingRequest{}
+			st.uiSnapQueueLen = 0
 			st.anim.uiAnimatingOut = false
 			st.anim.uiOpenPrimed = false
 			st.anim.uiLastH = 0
+			st.dockedCardBounds = ui.Rect{}
 			return
 		}
 		st.anim.uiAnimatingOut = true
@@ -77,6 +186,14 @@ func (a *app) renderAgentDockedUserInput(c *ui.Context, args agentComposerDeckAr
 		deck.Children(func() {
 			inner = ui.Column(c.Key("user-input-deck-inner-" + blk.ID)).FillWidth().MinWidth(0).Shrink(0)
 			inner.Children(func() {
+				if st.uiSnap.Kind == agentsvc.PendingRequestMcpElicitation {
+					a.renderAgentMcpElicitationCard(c, agentMcpCardArgs{
+						t: t, p: p, tones: tones, tx: tx,
+						blk: blk, pv: pv, st: st,
+						req: st.uiSnap, queueLen: st.uiSnapQueueLen, disableMotion: true, closing: true,
+					})
+					return
+				}
 				a.renderAgentUserInputCard(c, agentUserInputCardArgs{
 					t: t, p: p, tones: tones, tx: tx,
 					blk: blk, pv: pv, sv: sv, st: st,
@@ -92,9 +209,12 @@ func (a *app) renderAgentDockedUserInput(c *ui.Context, args agentComposerDeckAr
 			deck.ClipY().Height(0).Opacity(0).IgnoreInput(true)
 			st.anim.uiSeenClosed = true
 			st.uiSnap = agentsvc.PendingRequest{}
+			st.uiSnapQueueLen = 0
 			st.anim.uiAnimatingOut = false
 			st.anim.uiOpenPrimed = false
 			st.anim.uiLastH = 0
+			st.dockedCardBounds = ui.Rect{}
+			st.primaryBtnBounds = ui.Rect{}
 			c.Invalidate()
 			return
 		}
@@ -106,11 +226,18 @@ func (a *app) renderAgentDockedUserInput(c *ui.Context, args agentComposerDeckAr
 		pv.clearRequestDraft()
 		pv.reqDeck.reqActiveID = activeReq.ID
 		pv.reqDeck.reqSubmitting = a.agent.reqInFlight != nil && a.agent.reqInFlight[activeReq.ID]
+		seedAgentMcpFormDefaults(activeReq, pv)
 	}
 	st.anim.uiAnimatingOut = false
 	st.uiSnap = cloneAgentPendingRequest(activeReq)
+	st.uiSnapQueueLen = queueLen
 
 	deck := ui.Column(c.Key("user-input-deck-" + blk.ID)).FillWidth().MinWidth(0).Shrink(0)
+	deck.Draw(func(_ *ui.Painter, r ui.Rect) {
+		if st != nil {
+			st.dockedCardBounds = r
+		}
+	})
 	var prog float32
 	if disableMotion {
 		st.anim.uiOpenPrimed = true
@@ -129,6 +256,14 @@ func (a *app) renderAgentDockedUserInput(c *ui.Context, args agentComposerDeckAr
 	deck.Children(func() {
 		inner = ui.Column(c.Key("user-input-deck-inner-" + blk.ID)).FillWidth().MinWidth(0).Shrink(0)
 		inner.Children(func() {
+			if activeReq.Kind == agentsvc.PendingRequestMcpElicitation {
+				a.renderAgentMcpElicitationCard(c, agentMcpCardArgs{
+					t: t, p: p, tones: tones, tx: tx,
+					blk: blk, pv: pv, st: st,
+					req: activeReq, queueLen: queueLen, disableMotion: disableMotion,
+				})
+				return
+			}
 			a.renderAgentUserInputCard(c, agentUserInputCardArgs{
 				t: t, p: p, tones: tones, tx: tx,
 				blk: blk, pv: pv, sv: sv, st: st,
@@ -686,9 +821,59 @@ func (a *app) renderAgentUserInputCard(c *ui.Context, args agentUserInputCardArg
 	}
 }
 
-// renderCodexAnsweredUserInputs renders the completed question cards under the
-// turn that produced them. The card stays in the timeline after the request is
-// answered, matching the source app's "Asked N questions" treatment.
+func (a *app) renderAgentAnsweredInputCard(c *ui.Context, p uiPalette, tones agentTones, tx locales.Messages, id string, rec agentAnsweredUserInput) {
+	ui.Column(c.Key("answered-input-" + id)).FillWidth().MinWidth(0).Padding(2, 0, 2, 0).Children(func() {
+		card := ui.Column(c).FillWidth().MinWidth(0).Radius(12).
+			Border(0.75, tones.CardBorder).Background(tones.CardBg).Clip()
+		card.Children(func() {
+			hdr := ui.Row(c.Key("answered-input-hdr-"+id)).FillWidth().
+				Padding(6, 10, 6, 10).Gap(6).AlignItems(ui.Center).MinWidth(0)
+			hdr.Children(func() {
+				infoIcon.standardView(c, tones.Secondary).Shrink(0)
+				ui.Text(c, tx.AgentAskedQuestions(len(rec.Questions))).FontSize(12).
+					TextColor(tones.Secondary).SingleLine()
+			})
+			for i, q := range rec.Questions {
+				if i > 0 {
+					ui.Box(c).Height(0.5).FillWidth().Background(tones.CardBorder)
+				}
+				entry := ui.Column(c.Key("answered-input-entry-"+id+"-"+strconv.Itoa(i))).
+					FillWidth().Padding(6, 10, 6, 10).Gap(3).MinWidth(0)
+				entry.Children(func() {
+					if question := strings.TrimSpace(q.Question); question != "" {
+						ui.Text(c, question).FontSize(12).TextColor(tones.Secondary).
+							FillWidth().MinWidth(0).MaxLines(2).Ellipsis("…")
+					}
+					answers := rec.Answers[q.ID]
+					switch {
+					case q.IsSecret:
+						ui.Text(c, "••••••").FontSize(14).TextColor(p.Text).SingleLine()
+					case len(answers) == 0:
+						ui.Text(c, tx.AgentSkipped()).FontSize(14).TextColor(tones.Tertiary).SingleLine()
+					default:
+						ui.Text(c, strings.Join(answers, ", ")).FontSize(14).TextColor(p.Text).
+							FillWidth().MinWidth(0).MaxLines(3).Ellipsis("…")
+						for _, ans := range answers {
+							for _, opt := range q.Options {
+								if opt.Label == ans && strings.TrimSpace(opt.Preview) != "" {
+									ui.Box(c).FillWidth().Padding(4, 7).Margin(2, 0, 0, 0).Radius(6).
+										Background(p.SurfaceSubtle).Border(0.5, tones.CardBorder).Children(func() {
+										ui.Text(c, strings.TrimSpace(opt.Preview)).Font(a.monoFontFamily()).FontSize(11).TextColor(tones.Secondary).
+											FillWidth().MinWidth(0).MaxLines(4).Ellipsis("…")
+									})
+									break
+								}
+							}
+						}
+					}
+				})
+			}
+		})
+	})
+}
+
+// renderAgentAnsweredUserInputs renders any remaining answered question cards
+// that were not attached to a visible turn segment.
 func (a *app) renderAgentAnsweredUserInputs(c *ui.Context, p uiPalette, tones agentTones, tx locales.Messages, sv *agentSessionView, turnID string, seen map[string]bool) {
 	if sv == nil || len(sv.disclosures.answeredUserInputs) == 0 {
 		return
@@ -715,54 +900,6 @@ func (a *app) renderAgentAnsweredUserInputs(c *ui.Context, p uiPalette, tones ag
 	})
 	for _, item := range records {
 		seen[item.id] = true
-		rec := item.rec
-		ui.Column(c.Key("answered-input-" + item.id)).FillWidth().MinWidth(0).Children(func() {
-			card := ui.Column(c).FillWidth().MinWidth(0).Radius(12).
-				Border(0.75, tones.CardBorder).Background(tones.CardBg).Clip()
-			card.Children(func() {
-				hdr := ui.Row(c.Key("answered-input-hdr-"+item.id)).FillWidth().
-					Padding(6, 10, 6, 10).Gap(6).AlignItems(ui.Center).MinWidth(0)
-				hdr.Children(func() {
-					infoIcon.standardView(c, tones.Secondary).Shrink(0)
-					ui.Text(c, tx.AgentAskedQuestions(len(rec.Questions))).FontSize(12).
-						TextColor(tones.Secondary).SingleLine()
-				})
-				for i, q := range rec.Questions {
-					if i > 0 {
-						ui.Box(c).Height(0.5).FillWidth().Background(tones.CardBorder)
-					}
-					entry := ui.Column(c.Key("answered-input-entry-"+item.id+"-"+strconv.Itoa(i))).
-						FillWidth().Padding(6, 10, 6, 10).Gap(3).MinWidth(0)
-					entry.Children(func() {
-						if question := strings.TrimSpace(q.Question); question != "" {
-							ui.Text(c, question).FontSize(12).TextColor(tones.Secondary).
-								FillWidth().MinWidth(0).MaxLines(2).Ellipsis("…")
-						}
-						answers := rec.Answers[q.ID]
-						switch {
-						case q.IsSecret:
-							ui.Text(c, "••••••").FontSize(14).TextColor(p.Text).SingleLine()
-						case len(answers) == 0:
-							ui.Text(c, tx.AgentSkipped()).FontSize(14).TextColor(tones.Tertiary).SingleLine()
-						default:
-							ui.Text(c, strings.Join(answers, ", ")).FontSize(14).TextColor(p.Text).
-								FillWidth().MinWidth(0).MaxLines(3).Ellipsis("…")
-							for _, ans := range answers {
-								for _, opt := range q.Options {
-									if opt.Label == ans && strings.TrimSpace(opt.Preview) != "" {
-										ui.Box(c).FillWidth().Padding(4, 7).Margin(2, 0, 0, 0).Radius(6).
-											Background(p.SurfaceSubtle).Border(0.5, tones.CardBorder).Children(func() {
-											ui.Text(c, strings.TrimSpace(opt.Preview)).Font(a.monoFontFamily()).FontSize(11).TextColor(tones.Secondary).
-												FillWidth().MinWidth(0).MaxLines(4).Ellipsis("…")
-										})
-										break
-									}
-								}
-							}
-						}
-					})
-				}
-			})
-		})
+		a.renderAgentAnsweredInputCard(c, p, tones, tx, item.id, item.rec)
 	}
 }

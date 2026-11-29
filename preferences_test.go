@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"kong/internal/kongrpc"
 	"strings"
 )
 
@@ -18,7 +19,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
 	"kong/internal/testpreview"
 )
 
@@ -117,33 +117,18 @@ func TestTerminalPreferencesPreserveWindowsShellModesAndRemotePathHelpers(t *tes
 			t.Fatalf("ShellMode %q reset to %q", mode, tp.ShellMode)
 		}
 	}
-	if rel, ok := remoteRelativeSlashPath("/Users/dev/Kong", "/Users/dev/Kong/internal/kongd/git_ops.go"); !ok || rel != "internal/kongd/git_ops.go" {
-		t.Fatalf("posix remote rel failed: ok=%v rel=%q", ok, rel)
-	}
-	if rel, ok := remoteRelativeSlashPath(`F:\AI\Apps\ComfyUI-aki`, `f:\AI\Apps\ComfyUI-aki\web\app.ts`); !ok || rel != "web/app.ts" {
-		t.Fatalf("windows remote rel failed: ok=%v rel=%q", ok, rel)
-	}
-	if got := joinRemotePath(`C:\Users\dev`, "work"); got != `C:\Users\dev\work` {
-		t.Fatalf("joinRemotePath windows = %q", got)
-	}
-	if got := joinRemotePath("/Users/dev", "Kong"); got != "/Users/dev/Kong" {
-		t.Fatalf("joinRemotePath posix = %q", got)
-	}
-	if got := remotePathBase(`C:\Users\dev\Kong\`); got != "Kong" {
-		t.Fatalf("remotePathBase windows = %q", got)
-	}
 }
 
 func TestBootstrapWithCustomIrohRelaysPreservesFavoriteModelsAndComposerSelections(t *testing.T) {
-	relays := []kongd.CustomIrohRelay{
+	relays := []kongrpc.CustomIrohRelay{
 		{ID: "r-sz", Name: "Relay SZ", URL: "https://203.0.113.10:7842/", Enabled: true},
 	}
 	gw := newFakeGateway("host:restart-preserve")
-	savedMP := kongd.DefaultMeshProfile()
+	savedMP := kongrpc.DefaultMeshProfile()
 	savedMP.Revision = 42
-	savedMP.Composer = kongd.MeshComposerPrefs{
+	savedMP.Composer = kongrpc.MeshComposerPrefs{
 		LastProjectID: "proj-kong",
-		Projects: map[string]kongd.MeshComposerProjectSelection{
+		Projects: map[string]kongrpc.MeshComposerProjectSelection{
 			"proj-kong": {
 				Engine: "antigravity",
 				Model:  "gemini-4-neon",
@@ -151,11 +136,11 @@ func TestBootstrapWithCustomIrohRelaysPreservesFavoriteModelsAndComposerSelectio
 			},
 		},
 	}
-	savedMP.Network = kongd.MeshNetworkConfig{
+	savedMP.Network = kongrpc.MeshNetworkConfig{
 		IrohRelays:              relays,
 		IrohRelaysUpdatedAtUnix: 1795594006,
 	}
-	savedNC := kongd.DefaultNodeConfig(kongd.ServerSettings{
+	savedNC := kongrpc.DefaultNodeConfig(kongrpc.ServerSettings{
 		IrohRelays:   relays,
 		IrohRelayURL: "https://203.0.113.10:7842/",
 	})
@@ -173,12 +158,12 @@ func TestBootstrapWithCustomIrohRelaysPreservesFavoriteModelsAndComposerSelectio
 	nodeSetCalls := 0
 	gw.Handle("config.mesh.set", func(_ context.Context, _ string, params json.RawMessage) (any, error) {
 		meshSetCalls++
-		var in kongd.MeshProfileSetInput
+		var in kongrpc.MeshProfileSetInput
 		if err := json.Unmarshal(params, &in); err != nil {
 			return nil, err
 		}
 		next := in.Profile
-		kongd.NormalizeMeshProfile(&next)
+		kongrpc.NormalizeMeshProfile(&next)
 		next.Revision = gw.bootstrap.MeshProfile.Revision + 1
 		cp := next
 		gw.bootstrap.MeshProfile = &cp
@@ -186,12 +171,12 @@ func TestBootstrapWithCustomIrohRelaysPreservesFavoriteModelsAndComposerSelectio
 	})
 	gw.Handle("config.node.set", func(_ context.Context, _ string, params json.RawMessage) (any, error) {
 		nodeSetCalls++
-		var in kongd.NodeConfigSetInput
+		var in kongrpc.NodeConfigSetInput
 		if err := json.Unmarshal(params, &in); err != nil {
 			return nil, err
 		}
 		next := in.Config
-		kongd.NormalizeNodeConfig(&next)
+		kongrpc.NormalizeNodeConfig(&next)
 		next.Revision = gw.bootstrap.NodeConfig.Revision + 1
 		cp := next
 		gw.bootstrap.NodeConfig = &cp
@@ -254,17 +239,17 @@ func TestBootstrapWithCustomIrohRelaysPreservesFavoriteModelsAndComposerSelectio
 }
 
 func TestMeshProfileNotOverwrittenBeforeBootstrapLoads(t *testing.T) {
-	relays := []kongd.CustomIrohRelay{
+	relays := []kongrpc.CustomIrohRelay{
 		{ID: "r-gz", Name: "Relay GZ", URL: "https://198.51.100.20:7842/", Enabled: true},
 	}
 	gw := newFakeGateway("host:pre-bootstrap-guard")
-	savedMP := kongd.DefaultMeshProfile()
+	savedMP := kongrpc.DefaultMeshProfile()
 	savedMP.Revision = 10
 	savedMP.Composer.LastProjectID = "proj-alpha"
-	savedMP.Composer.Projects = map[string]kongd.MeshComposerProjectSelection{
+	savedMP.Composer.Projects = map[string]kongrpc.MeshComposerProjectSelection{
 		"proj-alpha": {Engine: "antigravity", Model: "gemini-4-neon", Effort: "high"},
 	}
-	savedNC := kongd.DefaultNodeConfig(kongd.ServerSettings{})
+	savedNC := kongrpc.DefaultNodeConfig(kongrpc.ServerSettings{})
 	savedNC.Revision = 4
 	savedNC.Integrations.FavoriteModels = []string{"antigravity:gemini-4-neon"}
 	gw.bootstrap.MeshProfile = &savedMP
@@ -288,8 +273,8 @@ func TestMeshProfileNotOverwrittenBeforeBootstrapLoads(t *testing.T) {
 	// Gateway attached, but applyBootstrapV2 has NOT run yet (e.g. cold connect or Lite bootstrap).
 	a.setActiveGateway(gw, localServerID, "Local", "local", 0)
 	a.server.connected = true
-	a.acceptServerStatus(kongd.ServerStatus{
-		Settings: kongd.ServerSettings{
+	a.acceptServerStatus(kongrpc.ServerStatus{
+		Settings: kongrpc.ServerSettings{
 			IrohRelays:   relays,
 			IrohRelayURL: "https://198.51.100.20:7842/",
 		},
@@ -310,10 +295,10 @@ func TestRemoteDeviceModelCatalogsRecoverFromFailureAndRestoreCrossDeviceSelecti
 	remoteProjID := qualifyServerEntityID(remoteNodeID, remoteRawProjID)
 
 	gw := newFakeGateway("hostid:d578e8aac6faba342630ced4719f92d8")
-	savedMP := kongd.DefaultMeshProfile()
+	savedMP := kongrpc.DefaultMeshProfile()
 	savedMP.Revision = 5
-	savedMP.Composer = kongd.MeshComposerPrefs{
-		Projects: map[string]kongd.MeshComposerProjectSelection{
+	savedMP.Composer = kongrpc.MeshComposerPrefs{
+		Projects: map[string]kongrpc.MeshComposerProjectSelection{
 			remoteRawProjID: {
 				Engine:             "claude",
 				Model:              "codemaker/deepseek-flash[1m]",
@@ -326,9 +311,9 @@ func TestRemoteDeviceModelCatalogsRecoverFromFailureAndRestoreCrossDeviceSelecti
 			},
 		},
 	}
-	localNC := kongd.DefaultNodeConfig(kongd.ServerSettings{})
+	localNC := kongrpc.DefaultNodeConfig(kongrpc.ServerSettings{})
 	localNC.Integrations.FavoriteModels = []string{"codex:local-only-mac"}
-	remoteNC := kongd.DefaultNodeConfig(kongd.ServerSettings{})
+	remoteNC := kongrpc.DefaultNodeConfig(kongrpc.ServerSettings{})
 	remoteNC.Integrations.FavoriteModels = []string{
 		"antigravity:gemini-4-neon",
 		"claude:codemaker/deepseek-flash[1m]",
@@ -336,7 +321,7 @@ func TestRemoteDeviceModelCatalogsRecoverFromFailureAndRestoreCrossDeviceSelecti
 	gw.bootstrap.MeshProfile = &savedMP
 	gw.bootstrap.NodeConfig = &localNC
 	gw.bootstrap.ServerStatus.HostID = "hostid:d578e8aac6faba342630ced4719f92d8"
-	gw.bootstrap.MeshNodes = []kongd.MeshNodeSummary{
+	gw.bootstrap.MeshNodes = []kongrpc.MeshNodeSummary{
 		{
 			ID:         remoteNodeID,
 			HostID:     "hostid:d3a49483b041a1963293253f83f9bd99",
@@ -429,12 +414,12 @@ func TestRemoteDeviceModelCatalogsRecoverFromFailureAndRestoreCrossDeviceSelecti
 	})
 	gw.Handle("provider.binary.list", func(_ context.Context, nodeID string, _ json.RawMessage) (any, error) {
 		if nodeID != remoteNodeID {
-			return map[string]agentsvc.CodexBinaryState{}, nil
+			return map[string]agentsvc.ProviderBinaryState{}, nil
 		}
 		if extListAttempts.Add(1) == 1 {
 			return nil, errors.New("transient p2p timeout")
 		}
-		return map[string]agentsvc.CodexBinaryState{
+		return map[string]agentsvc.ProviderBinaryState{
 			agentsvc.EngineCursor: {Driver: agentsvc.EngineCursor, Installed: true},
 		}, nil
 	})

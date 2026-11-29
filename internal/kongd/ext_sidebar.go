@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"kong/internal/agentsvc"
+	"kong/internal/kongrpc"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -23,11 +24,11 @@ import (
 	"time"
 )
 
-var artideckSidebarHomeAction = ExtensionSidebarAction{
+var artideckSidebarHomeAction = kongrpc.ExtensionSidebarAction{
 	ID: "home", Label: "Artideck", Icon: "artideck", RouteKind: "hub",
 }
 
-func extensionSidebarActions(rec ExtensionRecord, manifest *ExtensionManifest) []ExtensionSidebarAction {
+func extensionSidebarActions(rec kongrpc.ExtensionRecord, manifest *kongrpc.ExtensionManifest) []kongrpc.ExtensionSidebarAction {
 	if manifest == nil {
 		return nil
 	}
@@ -36,18 +37,18 @@ func extensionSidebarActions(rec ExtensionRecord, manifest *ExtensionManifest) [
 	}
 	// Older official Artideck bundles did not declare the home action.
 	if rec.ID == "artideck" && rec.Source == "official_catalog" {
-		return []ExtensionSidebarAction{artideckSidebarHomeAction}
+		return []kongrpc.ExtensionSidebarAction{artideckSidebarHomeAction}
 	}
 	return nil
 }
 
-func (m *ExtensionManager) issueSidebarViewTicket(ctx context.Context, in PluginIssueViewTicketInput, principal Principal) (PluginIssueViewTicketOutput, *APIError) {
-	var empty PluginIssueViewTicketOutput
+func (m *ExtensionManager) issueSidebarViewTicket(ctx context.Context, in kongrpc.PluginIssueViewTicketInput, principal kongrpc.Principal) (kongrpc.PluginIssueViewTicketOutput, *kongrpc.APIError) {
+	var empty kongrpc.PluginIssueViewTicketOutput
 	if !sameUserManagement(principal) && principal.Transport != "internal" {
-		return empty, NewAPIError(ErrCodeRefused, 403, "Extension homepages require a local Kong session.")
+		return empty, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "Extension homepages require a local Kong session.")
 	}
 	if in.ProjectRoot != "" || in.SessionID != "" || in.RouteKind != "" || in.Subpath != "" {
-		return empty, NewAPIError(ErrCodeBadRequest, 400, "A sidebar action cannot override the declared page or workspace.")
+		return empty, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "A sidebar action cannot override the declared page or workspace.")
 	}
 	id := agentsvc.CanonicalArtideckPluginID(in.PluginID)
 	if id == "artideck" {
@@ -56,21 +57,21 @@ func (m *ExtensionManager) issueSidebarViewTicket(ctx context.Context, in Plugin
 		release := m.acquirePluginUseRLock(id)
 		defer release()
 	}
-	resolve := func() (ExtensionSidebarAction, ExtensionRecord, *APIError) {
+	resolve := func() (kongrpc.ExtensionSidebarAction, kongrpc.ExtensionRecord, *kongrpc.APIError) {
 		rec := m.index.Items[id]
 		manifest := m.manifests[id]
-		if !rec.Enabled || !slices.Contains(rec.GrantedPermissions, ExtPermServiceLocalHTTP) {
-			return ExtensionSidebarAction{}, rec, NewAPIError(ErrCodeRefused, 403, "The extension is inactive or has not been granted local HTTP access.")
+		if !rec.Enabled || !slices.Contains(rec.GrantedPermissions, kongrpc.ExtPermServiceLocalHTTP) {
+			return kongrpc.ExtensionSidebarAction{}, rec, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "The extension is inactive or has not been granted local HTTP access.")
 		}
 		for _, action := range extensionSidebarActions(rec, manifest) {
 			if action.ID == in.SidebarActionID {
 				if id != "artideck" && !hasExtensionSocketRoute(manifest, id, action.RouteKind) {
-					return ExtensionSidebarAction{}, rec, NewAPIError(ErrCodeBadRequest, 400, "The extension has no local service for this sidebar action.")
+					return kongrpc.ExtensionSidebarAction{}, rec, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "The extension has no local service for this sidebar action.")
 				}
 				return action, rec, nil
 			}
 		}
-		return ExtensionSidebarAction{}, rec, NewAPIError(ErrCodeNotFound, 404, "The extension has not registered this sidebar action.")
+		return kongrpc.ExtensionSidebarAction{}, rec, kongrpc.NewAPIError(kongrpc.ErrCodeNotFound, 404, "The extension has not registered this sidebar action.")
 	}
 	if id == "artideck" {
 		m.mu.RLock()
@@ -80,7 +81,7 @@ func (m *ExtensionManager) issueSidebarViewTicket(ctx context.Context, in Plugin
 			return empty, apiErr
 		}
 		if err := m.prepareArtideckSidebarHome(ctx, rec); err != nil {
-			return empty, NewAPIError(ErrCodeClientUnavailable, 503, err.Error())
+			return empty, kongrpc.NewAPIError(kongrpc.ErrCodeClientUnavailable, 503, err.Error())
 		}
 	}
 	m.mu.RLock()
@@ -93,7 +94,7 @@ func (m *ExtensionManager) issueSidebarViewTicket(ctx context.Context, in Plugin
 	return m.issueViewTicket(id, in, principal), nil
 }
 
-func (m *ExtensionManager) prepareArtideckSidebarHome(ctx context.Context, rec ExtensionRecord) error {
+func (m *ExtensionManager) prepareArtideckSidebarHome(ctx context.Context, rec kongrpc.ExtensionRecord) error {
 	m.artideck.previewMu.Lock()
 	defer m.artideck.previewMu.Unlock()
 	if err := ctx.Err(); err != nil {
@@ -119,11 +120,11 @@ func (m *ExtensionManager) prepareArtideckSidebarHome(ctx context.Context, rec E
 	}
 	bundle := m.currentBundleDir("artideck")
 	appDir := filepath.Join(bundle, "skills", "artifacts", "app")
-	if !fileExists(filepath.Join(appDir, "cli.cjs")) && !slices.Contains(rec.GrantedPermissions, ExtPermNetworkNPMRegistry) {
+	if !fileExists(filepath.Join(appDir, "cli.cjs")) && !slices.Contains(rec.GrantedPermissions, kongrpc.ExtPermNetworkNPMRegistry) {
 		return errors.New("the Artideck launcher requires permission to access the npm registry")
 	}
 	cmd := exec.CommandContext(ctx, node, filepath.Join(appDir, "ryugi.cjs"), "start", "--background", "--no-open", "--host", "127.0.0.1")
-	hideCmdWindow(cmd)
+	kongrpc.HideCmdWindow(cmd)
 	cmd.Dir = bootstrap
 	cmd.Env = slices.DeleteFunc(m.isolatedExtensionEnv("artideck", bundle, node, "", bootstrap, "timeline_card_only"), func(entry string) bool {
 		return strings.HasPrefix(entry, "KONG_SESSION_ID=")
@@ -207,7 +208,7 @@ func (m *ExtensionManager) filterArtideckHomeProjects(resp *http.Response) error
 	return nil
 }
 
-func hasExtensionSocketRoute(manifest *ExtensionManifest, id, route string) bool {
+func hasExtensionSocketRoute(manifest *kongrpc.ExtensionManifest, id, route string) bool {
 	return manifest != nil && manifest.Service != nil && manifest.Service.Mode == "managed_unix" &&
 		manifest.Service.ProxyRoutes[route] == "/ext/"+id+"/"+route+"/"
 }
@@ -217,7 +218,7 @@ func (m *ExtensionManager) newExtensionSocketTransport() *http.Transport {
 		DialContext: func(ctx context.Context, _, address string) (net.Conn, error) {
 			host, _, err := net.SplitHostPort(address)
 			route, id, valid := strings.Cut(host, ".")
-			if err != nil || !valid || (route != "hub" && route != "board") || !extIDPattern.MatchString(id) {
+			if err != nil || !valid || (route != "hub" && route != "board") || !kongrpc.ExtIDPattern.MatchString(id) {
 				return nil, errors.New("invalid extension socket route")
 			}
 			dialer := net.Dialer{Timeout: 2 * time.Second}
@@ -240,7 +241,7 @@ func (m *ExtensionManager) newExtensionSocketTransport() *http.Transport {
 func (m *ExtensionManager) proxyExtensionSocket(w http.ResponseWriter, r *http.Request, id, routeKind, restPath string) {
 	m.mu.RLock()
 	rec, manifest := m.index.Items[id], m.manifests[id]
-	allowed := rec.Enabled && slices.Contains(rec.GrantedPermissions, ExtPermServiceLocalHTTP) &&
+	allowed := rec.Enabled && slices.Contains(rec.GrantedPermissions, kongrpc.ExtPermServiceLocalHTTP) &&
 		hasExtensionSocketRoute(manifest, id, routeKind)
 	m.mu.RUnlock()
 	if !allowed {

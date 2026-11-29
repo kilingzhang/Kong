@@ -14,7 +14,7 @@ import (
 	"kong/internal/testpreview"
 )
 
-func saveNotificationTestPNG(t *testing.T, dir, name string, tt *ui.Tester) {
+func saveNotificationTestPNG(t *testing.T, dir, name string, tt *testpreview.Tester) {
 	t.Helper()
 	if dir == "" {
 		return
@@ -209,14 +209,12 @@ func TestAgentSubagentNotificationTimelineAndClick(t *testing.T) {
 	}
 
 	// Render dark theme snapshot as well.
-	a.prefs.Interface.Theme = "dark"
-	tt.SetTheme(resolveTheme("dark"))
+	tt.SetDark(true)
 	tt.Frame()
 	saveNotificationTestPNG(t, renderDir, "subagent-notif-02-dark.png", tt)
 
 	// Restore light theme and click notification row to verify companion pane opens subPopo.
-	a.prefs.Interface.Theme = "light"
-	tt.SetTheme(resolveTheme("light"))
+	tt.SetDark(false)
 	tt.Frame()
 	tt.ClickAt(popoLoc.X+popoLoc.W/2, popoLoc.Y+popoLoc.H/2)
 	tt.Advance(250 * time.Millisecond)
@@ -224,7 +222,7 @@ func TestAgentSubagentNotificationTimelineAndClick(t *testing.T) {
 	saveNotificationTestPNG(t, renderDir, "subagent-notif-03-clicked-split.png", tt)
 
 	win := a.ensureLayout().activeWindow()
-	compBlk := a.agentCompanionBlockInWindow(win, parentBlkID)
+	compBlk := a.findCompanionSplitInWindow(win, parentBlkID, parent.ID)
 	if compBlk == nil || compBlk.SessionID != subPopo.ID {
 		t.Fatalf("expected clicking notification row to open subSync companion pane (%q), got %+v", subPopo.ID, compBlk)
 	}

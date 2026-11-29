@@ -298,7 +298,7 @@ func (a *app) renderFilePreviewModeSwitch(c *ui.Context, args filePreviewInspect
 }
 
 func (a *app) renderFilePreviewGitPill(c *ui.Context, p uiPalette, tx locales.Messages, blockID string, fp *filePreviewPane) {
-	if !fp.git.dirty() {
+	if !fp.git.Dirty() {
 		return
 	}
 	gitLabel := tx.FilePreviewGitModified()

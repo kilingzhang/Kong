@@ -15,6 +15,7 @@ import (
 	"kong/internal/testpreview"
 
 	"kong/internal/client/gateway"
+	"kong/internal/kongrpc"
 )
 
 func TestSessionResourceComposerAndTimeline(t *testing.T) {
@@ -50,12 +51,12 @@ func TestResourceProtectionContinueTargetsSessionOwnerWithoutReplay(t *testing.T
 	calls := make(chan callRecord, 12)
 	observe := func(srv *kongd.Server, host string) {
 		for _, method := range []string{"resource.protection.resume", "agent.turn.start", "agent.turn.enqueue", "agent.turn.steer", "agent.turn.queue.steer"} {
-			srv.RegisterMethod(method, "Record composer RPC in tests", true, func(_ context.Context, _ kongd.Principal, raw json.RawMessage) (any, *kongd.APIError) {
+			srv.RegisterMethod(method, "Record composer RPC in tests", true, func(_ context.Context, _ kongrpc.Principal, raw json.RawMessage) (any, *kongrpc.APIError) {
 				var params struct {
 					SessionID string `json:"session_id"`
 				}
 				if err := json.Unmarshal(raw, &params); err != nil {
-					return nil, kongd.NewAPIError(kongd.ErrCodeBadRequest, 400, err.Error())
+					return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
 				}
 				calls <- callRecord{host, method, params.SessionID}
 				return map[string]bool{"resumed": true}, nil
@@ -71,11 +72,11 @@ func TestResourceProtectionContinueTargetsSessionOwnerWithoutReplay(t *testing.T
 	a.motion = int(motionOff)
 	a.server.client, a.server.connected, a.server.status = localClient, true, localBoot.ServerStatus
 	a.setActiveGateway(gateway.WrapKongdClient(localClient), localServerID, "Local", "local", 0)
-	a.gw.hosts = []kongd.HostRecord{record}
+	a.gw.hosts = []kongrpc.HostRecord{record}
 	a.gw.nodes[host] = &meshNodeState{serverConnState: serverConnState{record: record, connected: true, status: ownerStatus, gen: 1}}
 	a.gw.mu.Lock()
 	a.gw.nodes[host] = &meshNodeState{
-		Summary: kongd.MeshNodeSummary{ID: record.ID, HostID: ownerStatus.HostID, Label: "Execution Mac", Online: true},
+		Summary: kongrpc.MeshNodeSummary{ID: record.ID, HostID: ownerStatus.HostID, Label: "Execution Mac", Online: true},
 	}
 	a.gw.mu.Unlock()
 

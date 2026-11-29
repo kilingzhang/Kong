@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
 	"kong/internal/testpreview"
@@ -126,7 +125,7 @@ func TestThemeSurfacesUnifiedComposerModelEffortPopover(t *testing.T) {
 		gotEffort string
 	)
 	var h *agentTestHarness
-	h = newAgentTestHarness(t, func(tr *testMockTransport, req protocol.Request) (protocol.Response, error) {
+	h = newAgentTestHarness(t, func(tr *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
 		switch req.Method {
 		case "thread/start":
 			b, _ := json.Marshal(map[string]any{
@@ -138,7 +137,7 @@ func TestThemeSurfacesUnifiedComposerModelEffortPopover(t *testing.T) {
 				"sandbox":           map[string]any{"type": "workspaceWrite"},
 				"thread":            mockThreadPayload("thr-wc", h.repoDir),
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "turn/start":
 			var p struct {
 				Model  string `json:"model"`
@@ -174,9 +173,9 @@ func TestThemeSurfacesUnifiedComposerModelEffortPopover(t *testing.T) {
 			b, _ := json.Marshal(map[string]any{
 				"turn": map[string]any{"id": "turn-wc", "status": "inProgress", "items": []any{}},
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		}
-		return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
 	})
 	if err := os.MkdirAll(filepath.Join(h.repoDir, ".git"), 0o755); err != nil {
 		t.Fatal(err)
@@ -766,7 +765,7 @@ func TestThemeSurfacesModelPickerFavoritesFastAttachmentsAndTrace(t *testing.T) 
 		gotInputs      []capturedInput
 	)
 	var h *agentTestHarness
-	h = newAgentTestHarness(t, func(tr *testMockTransport, req protocol.Request) (protocol.Response, error) {
+	h = newAgentTestHarness(t, func(tr *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
 		switch req.Method {
 		case "thread/start":
 			b, _ := json.Marshal(map[string]any{
@@ -778,7 +777,7 @@ func TestThemeSurfacesModelPickerFavoritesFastAttachmentsAndTrace(t *testing.T) 
 				"sandbox":           map[string]any{"type": "workspaceWrite"},
 				"thread":            mockThreadPayload("thr-full", h.repoDir),
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "turn/start":
 			var p struct {
 				ServiceTier string          `json:"serviceTier"`
@@ -841,9 +840,9 @@ func TestThemeSurfacesModelPickerFavoritesFastAttachmentsAndTrace(t *testing.T) 
 			b, _ := json.Marshal(map[string]any{
 				"turn": map[string]any{"id": "turn-full", "status": "inProgress", "items": []any{}},
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		}
-		return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
 	})
 
 	a := newApp()

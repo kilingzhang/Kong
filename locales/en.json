@@ -496,7 +496,7 @@
   "resourceProtectionSettingsSaved": "Budget saved.",
   "searchKeywordsGeneral": "general language display english chinese follow system app icon dock menu bar launch startup screensaver aquarium idle update updates auto-update automatic check beta prerelease release version changelog notifications position area volume sound library badge sounds permission tailscale alerts shortcuts keyboard hotkey keybinding",
   "searchKeywordsAppearance": "appearance themes color scheme light dark auto glass classic material density comfortable compact scale zoom text size font family monospace line height content width column typography starlight mist obsidian dusk pixel cosmos nebula warm clay terracotta import custom animation snappy natural overdrive off",
-  "searchKeywordsAdvanced": "system advanced developer developer mode creation creation mode creative workshop item collection vanilla modify kong source hot reload custom build patch labs experimental layout guides metal hud fps gpu logs diagnostics diagnostic bundle export debug copy clear feedback bug crash report reset restore default defaults factory settings configuration preferences erase",
+  "searchKeywordsAdvanced": "system advanced developer developer mode creation creation mode creative workshop item collection vanilla modify kong source hot reload custom build patch labs experimental layout guides metal hud fps gpu logs diagnostics diagnostic bundle export debug copy clear feedback bug crash report reset restore default defaults factory settings configuration preferences erase ui sandbox fake sdk chat playground",
   "searchKeywordsScheduledTasks": "scheduled tasks schedule automation cron interval fixed time daily weekdays once webhook trigger prompt recurring run now deliveries filter replay coalesce signature",
   "layoutTabPrefix": "Window {index}",
   "@layoutTabPrefix": {
@@ -858,6 +858,32 @@
     }
   },
   "agentToolPlan": "Updated plan",
+  "agentToolPlanBadge": "Plan",
+  "agentToolTasksCurrent": "Tasks {done}/{total} · {current}",
+  "@agentToolTasksCurrent": {
+    "placeholders": {
+      "done": {
+        "type": "String"
+      },
+      "total": {
+        "type": "String"
+      },
+      "current": {
+        "type": "String"
+      }
+    }
+  },
+  "agentToolTasksDone": "Tasks {done}/{total}",
+  "@agentToolTasksDone": {
+    "placeholders": {
+      "done": {
+        "type": "String"
+      },
+      "total": {
+        "type": "String"
+      }
+    }
+  },
   "agentToolSubagent": "Agent: {name}",
   "@agentToolSubagent": {
     "placeholders": {
@@ -969,7 +995,6 @@
     }
   },
   "agentToolRunningWebSearchDefault": "Searching web",
-  "agentToolRunningPlan": "Updating plan",
   "agentToolExitCode": "exit {code}",
   "@agentToolExitCode": {
     "placeholders": {
@@ -996,17 +1021,6 @@
   "agentToolDiffAdded": "Added",
   "agentToolDiffDeleted": "Deleted",
   "agentToolDiffMoved": "Moved",
-  "agentToolPlanProgress": "{done}/{total} done",
-  "@agentToolPlanProgress": {
-    "placeholders": {
-      "done": {
-        "type": "String"
-      },
-      "total": {
-        "type": "String"
-      }
-    }
-  },
   "agentToolMatchCount": "{count, plural, one {# match} other {# matches}}",
   "@agentToolMatchCount": {
     "placeholders": {
@@ -1327,6 +1341,7 @@
   "filePreviewMermaidUnsupported": "This diagram type is not supported yet.",
   "sidebarWorkingShelf": "Working",
   "sidebarWaiting": "Waiting",
+  "sidebarStalled": "Stalled",
   "sidebarPinnedShelf": "Pinned",
   "sidebarRecentsShelf": "Recents",
   "sidebarScheduledShelf": "Scheduled",
@@ -1546,6 +1561,7 @@
   "agentReqViewDiff": "View diff",
   "agentReqOtherOption": "Other…",
   "agentReqOtherPlaceholder": "Type a custom answer…",
+  "agentReqFieldPlaceholder": "Enter value…",
   "agentReqSecretPlaceholder": "Enter secret value…",
   "agentReqOpenURL": "Open link",
   "agentReqForwardedDispatcher": "Forwarded to Dispatcher",
@@ -1582,6 +1598,65 @@
       }
     }
   },
+  "agentTurnStallSilentOutput": "No output for {duration}",
+  "@agentTurnStallSilentOutput": {
+    "placeholders": {
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
+  "agentTurnStallSilentOutputCmd": "No output for {duration} · {command}",
+  "@agentTurnStallSilentOutputCmd": {
+    "placeholders": {
+      "duration": {
+        "type": "String"
+      },
+      "command": {
+        "type": "String"
+      }
+    }
+  },
+  "agentTurnStallChannelSilent": "No response from agent for {duration}",
+  "@agentTurnStallChannelSilent": {
+    "placeholders": {
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
+  "agentTurnStallSingleCoreSpin": "{process} (PID {pid}) stuck at {cpu}% CPU with no output for {duration}",
+  "@agentTurnStallSingleCoreSpin": {
+    "placeholders": {
+      "process": {
+        "type": "String"
+      },
+      "pid": {
+        "type": "String"
+      },
+      "cpu": {
+        "type": "int"
+      },
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
+  "agentTurnStallIdleProcess": "{process} (PID {pid}) idle with no output for {duration}",
+  "@agentTurnStallIdleProcess": {
+    "placeholders": {
+      "process": {
+        "type": "String"
+      },
+      "pid": {
+        "type": "String"
+      },
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
+  "agentTurnStallContinueButton": "Keep waiting (+30m)",
   "agentReqAttrByUser": "by you",
   "agentReqAttrByDispatcher": "by Dispatcher",
   "agentSidebarPendingBadge": "{count} pending",
@@ -4564,6 +4639,22 @@
       }
     }
   },
+  "sidebarMachineFilterMulti": "Filtered by {count} machines",
+  "@sidebarMachineFilterMulti": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "sidebarFilterMachineCount": "{count, plural, one {# machine} other {# machines}}",
+  "@sidebarFilterMachineCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "sidebarFilterProjectCount": "{count, plural, one {# project} other {# projects}}",
   "@sidebarFilterProjectCount": {
     "placeholders": {
@@ -6251,7 +6342,6 @@
   },
   "chatTransRetry": "Retry Translation",
   "chatTransSkipAndSend": "Send Original",
-  "chatTransTranslationHeading": "Translation",
   "chatTransEnglishPrefix": "EN",
   "chatTransExpressionsFmt": "Expressions · {count}",
   "@chatTransExpressionsFmt": {
@@ -6262,6 +6352,9 @@
     }
   },
   "chatTransActionTranslate": "Translate",
+  "chatSelectionSpeak": "Speak",
+  "chatSelectionStopSpeaking": "Stop",
+  "chatSelectionStopSpeakingTip": "Stop speaking",
   "extTransReferenceRepo": "GitHub (kilingzhang/phrase)",
   "wtModeLocal": "Current checkout",
   "wtModeNew": "New worktree",
@@ -7025,7 +7118,7 @@
   "devicesNetworkAdvancedHint": "LAN · P2P · Relays · Tailscale",
   "systemLogsAndResetHeading": "Logs & System",
   "systemDebugRowTitle": "Developer & debug tools",
-  "systemDebugRowHint": "Logging · Layout guides · Metal HUD",
+  "systemDebugRowHint": "Logging · Sandbox mode · Layout guides · Metal HUD",
   "gatewayIngressTitle": "Active Ingress Gateway",
   "gatewayIngressDetailFmt": "{route} · {rtt} ms",
   "@gatewayIngressDetailFmt": {
@@ -7077,6 +7170,87 @@
   "projectPickerAll": "All",
   "projectPickerEmptyHost": "No projects on {host} yet",
   "@projectPickerEmptyHost": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "composerEngineFake": "Fake Agent",
+  "devSandboxHeading": "Sandbox mode",
+  "devSandboxTitle": "Enable Fake Agent in composer",
+  "devSandboxDesc": "Show Fake Agent (fake-agent-sdk-go) in the main composer engine picker to test timeline cards, approvals, questions, subagents, MCP forms, citations, and streaming through the standard client and server pipeline.",
+  "devSandboxActiveFmt": "{count, plural, one {# Fake Agent session in workspace} other {# Fake Agent sessions in workspace}}",
+  "@devSandboxActiveFmt": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "devSandboxResetAction": "Clear sessions",
+  "remoteStatusStopped": "Stopped",
+  "remoteStatusSleeping": "Sleeping",
+  "remoteStatusRestarting": "Restarting…",
+  "remoteLastSeenAtFmt": "Last seen {time}",
+  "@remoteLastSeenAtFmt": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "remoteLastSeenMinsFmt": "{count}m ago",
+  "@remoteLastSeenMinsFmt": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "remoteLastSeenHoursFmt": "{count}h ago",
+  "@remoteLastSeenHoursFmt": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "remoteCheckOnline": "Check online",
+  "chatHostStoppedBannerFmt": "{host} is stopped · Viewing cached history",
+  "@chatHostStoppedBannerFmt": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "chatHostSleepingBannerFmt": "{host} is sleeping · Viewing cached history",
+  "@chatHostSleepingBannerFmt": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "chatHostOfflineBannerFmt": "{host} is offline · Viewing cached history",
+  "@chatHostOfflineBannerFmt": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "chatHostRestartingBannerFmt": "{host} is restarting…",
+  "@chatHostRestartingBannerFmt": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "mobileSwitchOnlineGatewayFmt": "Switch to {host}",
+  "@mobileSwitchOnlineGatewayFmt": {
     "placeholders": {
       "host": {
         "type": "String"

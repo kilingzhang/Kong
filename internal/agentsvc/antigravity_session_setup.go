@@ -599,7 +599,7 @@ func (s *Service) recordAntigravitySupportedModesLocked(availModes []string) boo
 // and prevents resumed/live session overrides from overwriting catalog defaults (#41699, #42931).
 func mergeAntigravityModelCatalog(existing, discovered []ModelOption, cfgOpts []agyConfigOption, authoritative bool) []ModelOption {
 	if len(discovered) == 0 {
-		return cloneModelOptions(existing)
+		return CloneModelOptions(existing)
 	}
 	prevByID := make(map[string]ModelOption, len(existing))
 	for _, m := range existing {

@@ -9,7 +9,8 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/kongd"
+	"kong/internal/client/hostsys"
+	"kong/internal/kongrpc"
 )
 
 // appServerDomain returns the server source domain embedded in this app
@@ -53,7 +54,7 @@ func bundleServerDomain(plistPath string) string {
 // noteServerUpdateStatus reconciles this app's server build with the running
 // server and drives the graceful update policy: an idle server restarts on its
 // own, a busy one asks first, and a UI-only update leaves it untouched.
-func (a *app) noteServerUpdateStatus(st kongd.ServerStatus) {
+func (a *app) noteServerUpdateStatus(st kongrpc.ServerStatus) {
 	s := &a.server
 	local := strings.TrimSpace(a.appServerDomain())
 	running := strings.TrimSpace(st.ServerDomain)
@@ -142,19 +143,18 @@ const (
 	serverUpdateAsk
 )
 
-// serverUpdateTurns returns how much a restart would interrupt: running turns
-// plus an active desktop share. The server's ActiveTurns is authoritative; the
-// client session list is only trusted once the index has arrived, because
-// before that it is empty. A live screen share counts as one busy unit so the
-// update asks instead of silently cutting it.
+// serverUpdateTurns returns how much a restart would interrupt on the local
+// device: local running turns plus an active desktop share. The server's
+// ActiveTurns is used during cold start before the local index arrives; once
+// local index updates flow in, ActiveTurns stays synchronized with the live
+// local session count so completed turns never remain latched. A live screen
+// share counts as one busy unit so the update asks instead of silently cutting
+// it.
 func (a *app) serverUpdateTurns() (int, bool) {
-	active := a.server.status.ActiveTurns
-	if active == 0 && !a.agent.indexLoaded {
+	if a.server.status.ActiveTurns == 0 && !a.agent.indexLoaded {
 		return 0, false
 	}
-	if running := a.runningSessionCount(); running > active {
-		active = running
-	}
+	active := a.localServerActiveTurns()
 	if a.server.status.ScreenViewers > 0 || a.server.status.ControlLeases > 0 {
 		active++
 	}
@@ -263,12 +263,14 @@ func (a *app) openServerUpdatePrompt() {
 	s.domainUpd.updatePrompted = true
 	s.domainUpd.updateManual = false
 	s.domainUpd.updatePromptOpen = true
+	a.refreshServerStatus()
 	a.invalidateAllWindows()
 }
 
 var (
-	relaunchQuitFn     = func() { mygo.App.Quit() }
-	relaunchFallbackFn = func() { mygo.App.Relaunch() }
+	relaunchQuitFn            = func() { mygo.App.Quit() }
+	relaunchFallbackFn        = func() { mygo.App.Relaunch() }
+	relaunchInstalledBundleFn = hostsys.RelaunchInstalledBundleAfterExit
 )
 
 // relaunchForInstall restarts the app into the bundle that was just installed
@@ -276,7 +278,7 @@ var (
 func (a *app) relaunchForInstall() {
 	a.stopUpdaterRuntime()
 	a.allowQuit = true
-	if relaunchInstalledBundleAfterExit() {
+	if relaunchInstalledBundleFn() {
 		relaunchQuitFn()
 		return
 	}
@@ -293,7 +295,11 @@ func (a *app) serverUpdateOverlay(c *ui.Context, p uiPalette) {
 	tx := a.tx(c)
 	t := c.Theme()
 	_, _, _, _, _, _, _, popupColor := settingsSurfacesFor(t)
-	detail := tx.ServerUpdateDetailFmt(max(s.status.ActiveTurns, a.runningSessionCount()))
+	active := a.localServerActiveTurns()
+	detail := tx.ServerUpdatePendingDetail()
+	if active > 0 {
+		detail = tx.ServerUpdateDetailFmt(active)
+	}
 	if n := s.status.ScreenViewers; n > 0 {
 		detail = tx.ServerStopDetailSharing(n)
 	} else if n := s.status.ControlLeases; n > 0 {

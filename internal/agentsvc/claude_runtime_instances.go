@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"kong/internal/pathfmt"
 	"kong/internal/usagesvc"
 	"maps"
 	"os"
@@ -21,19 +22,13 @@ func resolveClaudeConfigDir(configDir string) string {
 		if strings.HasPrefix(cfgDir, "~/") && home != "" {
 			cfgDir = filepath.Join(home, cfgDir[2:])
 		}
-		if abs, err := filepath.Abs(cfgDir); err == nil {
-			return abs
-		}
-		return cfgDir
+		return pathfmt.CanonicalHomePath(cfgDir)
 	}
 	if envDir := strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR")); envDir != "" {
-		if abs, err := filepath.Abs(envDir); err == nil {
-			return abs
-		}
-		return envDir
+		return pathfmt.CanonicalHomePath(envDir)
 	}
 	if home != "" {
-		return filepath.Join(home, ".claude")
+		return pathfmt.CanonicalHomePath(filepath.Join(home, ".claude"))
 	}
 	return ""
 }
@@ -338,6 +333,7 @@ func (s *Service) RequeueClaudeUnreadSteer(sessionID string, req ProviderTurnReq
 			Media:           req.Media,
 			Skills:          req.Skills,
 			Mentions:        req.Mentions,
+			SkipTranslation: true,
 		})
 	}()
 }
@@ -345,6 +341,13 @@ func (s *Service) RequeueClaudeUnreadSteer(sessionID string, req ProviderTurnReq
 // GenerateClaudeSessionTitle runs a lightweight non-persistent Claude CLI text-generation call
 // to generate a concise title for a Claude Code session (matching T3 Code ClaudeTextGeneration).
 func (s *Service) GenerateClaudeSessionTitle(ctx context.Context, sess Session, regenerate bool) (string, error) {
+	drv, ok := s.DriverForEngine(EngineClaude)
+	if !ok {
+		return "", ErrUnsupportedCapability
+	}
+	if _, ok := drv.(TextGeneratorProvider); !ok {
+		return "", ErrUnsupportedCapability
+	}
 	binPath := s.ResolveClaudeBinaryPath(ctx)
 	if binPath == "" {
 		return "", errors.New("Claude Code CLI (`claude`) is not installed")
@@ -361,7 +364,7 @@ func (s *Service) GenerateClaudeSessionTitle(ctx context.Context, sess Session, 
 				if remaining <= 0 {
 					break
 				}
-				txt := truncateUTF8Runes(strings.TrimSpace(it.Text), min(1200, remaining))
+				txt := TruncateUTF8Runes(strings.TrimSpace(it.Text), min(1200, remaining))
 				part := strings.ToUpper(it.Kind) + ": " + txt
 				snippetParts = append(snippetParts, part)
 				totalChars += len(part)
@@ -385,28 +388,54 @@ func (s *Service) GenerateClaudeSessionTitle(ctx context.Context, sess Session, 
 	if err != nil {
 		return "", err
 	}
-	return sanitizeGeneratedSessionTitle(res.Title), nil
+	return SanitizeGeneratedSessionTitle(res.Title), nil
 }
 
-type claudePermissionRulesSession interface {
-	ListPermissionRules(ctx context.Context) ([]ClaudePermissionRule, error)
+// IsClaudeTextOnlyModel reports whether model previously rejected image attachments.
+func (s *Service) IsClaudeTextOnlyModel(model string) bool {
+	if s == nil {
+		return false
+	}
+	key := strings.ToLower(strings.TrimSpace(model))
+	if key == "" {
+		return false
+	}
+	s.claude.mu.Lock()
+	defer s.claude.mu.Unlock()
+	return s.claude.textOnlyModels != nil && s.claude.textOnlyModels[key]
 }
 
-// ClaudePermissionRules queries effective Claude Code permission rules on an active session.
-func (s *Service) ClaudePermissionRules(ctx context.Context, sessionID string) ([]ClaudePermissionRule, error) {
-	ps := s.activeProviderSession(sessionID)
-	if ps == nil {
-		return nil, errors.New("Claude session has no active process")
+// MarkClaudeTextOnlyModel caches that model rejects image attachments so future passes skip images.
+func (s *Service) MarkClaudeTextOnlyModel(model string) {
+	if s == nil {
+		return
 	}
-	permSess, ok := ps.(claudePermissionRulesSession)
-	if !ok {
-		return nil, ErrUnsupportedCapability
+	key := strings.ToLower(strings.TrimSpace(model))
+	if key == "" {
+		return
 	}
-	return permSess.ListPermissionRules(ctx)
+	s.claude.mu.Lock()
+	if s.claude.textOnlyModels == nil {
+		s.claude.textOnlyModels = make(map[string]bool)
+	}
+	s.claude.textOnlyModels[key] = true
+	s.claude.mu.Unlock()
+}
+
+// GenerateClaudeText runs a one-shot non-persistent Claude text-generation pass via the registered Claude driver.
+func (s *Service) GenerateClaudeText(ctx context.Context, req ClaudeTextGenRequest) (ClaudeTextGenResult, error) {
+	if s == nil {
+		return ClaudeTextGenResult{}, errors.New("claude text generator unavailable")
+	}
+	if drv, ok := s.DriverForEngine(EngineClaude); ok {
+		if tg, ok := drv.(TextGeneratorProvider); ok {
+			return tg.GenerateText(ctx, req)
+		}
+	}
+	return ClaudeTextGenResult{}, errors.New("claude driver with text generation capability is not registered")
 }
 
 type claudeMCPOAuthSession interface {
-	MCPServerStatus(ctx context.Context) ([]ClaudeMCPServerStatus, error)
 	ReconnectMCPServer(ctx context.Context, serverName string) error
 	AuthenticateMCPServer(ctx context.Context, serverName string) (string, error)
 	SubmitMCPOAuthCallback(ctx context.Context, serverName, callbackURL string) error
@@ -428,49 +457,54 @@ type backgroundTaskCountSession interface {
 	RunningBackgroundTaskCount() int
 }
 
-func (s *Service) providerBackgroundTaskCountsBySession() map[string]int {
+type backgroundWakeupPendingSession interface {
+	HasPendingBackgroundWakeup() bool
+}
+
+func providerSessionBackgroundState(ps ProviderSession) sessionBackgroundState {
+	if ps == nil {
+		return sessionBackgroundState{}
+	}
+	var st sessionBackgroundState
+	if cs, ok := ps.(backgroundTaskCountSession); ok {
+		st.count = cs.RunningBackgroundTaskCount()
+	} else if guard, ok := ps.(backgroundTaskGuardSession); ok && guard.HasRunningBackgroundTasks() {
+		st.count = 1
+	}
+	if wp, ok := ps.(backgroundWakeupPendingSession); ok && wp.HasPendingBackgroundWakeup() {
+		st.wakeupPending = true
+	}
+	return st
+}
+
+func (s *Service) providerBackgroundStatesBySession() map[string]sessionBackgroundState {
 	s.providers.providerMu.Lock()
 	defer s.providers.providerMu.Unlock()
 	if len(s.providers.providerSessions) == 0 {
 		return nil
 	}
-	var counts map[string]int
+	var states map[string]sessionBackgroundState
 	for sid, managed := range s.providers.providerSessions {
 		if managed == nil || managed.ps == nil || sid == "" {
 			continue
 		}
-		var n int
-		if cs, ok := managed.ps.(backgroundTaskCountSession); ok {
-			n = cs.RunningBackgroundTaskCount()
-		} else if guard, ok := managed.ps.(backgroundTaskGuardSession); ok && guard.HasRunningBackgroundTasks() {
-			n = 1
-		}
-		if n > 0 {
-			if counts == nil {
-				counts = make(map[string]int, 2)
+		st := providerSessionBackgroundState(managed.ps)
+		if st.count > 0 || st.wakeupPending {
+			if states == nil {
+				states = make(map[string]sessionBackgroundState, 2)
 			}
-			counts[sid] = n
+			states[sid] = st
 		}
 	}
-	return counts
+	return states
 }
 
-func (s *Service) providerBackgroundTaskCount(sessionID string) int {
+func (s *Service) providerBackgroundState(sessionID string) sessionBackgroundState {
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
-		return 0
+		return sessionBackgroundState{}
 	}
-	ps := s.activeProviderSession(sid)
-	if ps == nil {
-		return 0
-	}
-	if cs, ok := ps.(backgroundTaskCountSession); ok {
-		return cs.RunningBackgroundTaskCount()
-	}
-	if guard, ok := ps.(backgroundTaskGuardSession); ok && guard.HasRunningBackgroundTasks() {
-		return 1
-	}
-	return 0
+	return providerSessionBackgroundState(s.activeProviderSession(sid))
 }
 
 func (s *Service) activeProviderSession(sessionID string) ProviderSession {
@@ -480,19 +514,6 @@ func (s *Service) activeProviderSession(sessionID string) ProviderSession {
 		return m.ps
 	}
 	return nil
-}
-
-// ClaudeMCPServerStatus queries external MCP server authentication status on an active Claude session.
-func (s *Service) ClaudeMCPServerStatus(ctx context.Context, sessionID string) ([]ClaudeMCPServerStatus, error) {
-	ps := s.activeProviderSession(sessionID)
-	if ps == nil {
-		return nil, errors.New("Claude session has no active process")
-	}
-	mcpSess, ok := ps.(claudeMCPOAuthSession)
-	if !ok {
-		return nil, ErrUnsupportedCapability
-	}
-	return mcpSess.MCPServerStatus(ctx)
 }
 
 // AuthenticateClaudeMCPServer starts OAuth sign-in for an external MCP server on an active Claude session.

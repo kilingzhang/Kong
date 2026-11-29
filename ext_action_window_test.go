@@ -7,11 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 )
 
 func TestExtensionActionWindowStaysWindowed(t *testing.T) {
-	opts := extensionActionWindowOptions("artideck", kongd.ExtensionSidebarAction{ID: "home", Label: "Artideck"})
+	opts := extensionActionWindowOptions("artideck", kongrpc.ExtensionSidebarAction{ID: "home", Label: "Artideck"})
 	if !opts.DisableFullScreen {
 		t.Fatal("extension action window must disable fullscreen and remain windowed like Settings")
 	}
@@ -32,17 +32,17 @@ func TestExtensionActionWindowStaysWindowed(t *testing.T) {
 func TestExtensionActionWindowLifecycle(t *testing.T) {
 	srv, cli, _, cleanup := startIsolatedTestKongd(t)
 	defer cleanup()
-	requests := make(chan kongd.PluginIssueViewTicketInput, 4)
-	action := kongd.ExtensionSidebarAction{ID: "dashboard", Label: "Project tools", RouteKind: "hub", Subpath: "overview"}
+	requests := make(chan kongrpc.PluginIssueViewTicketInput, 4)
+	action := kongrpc.ExtensionSidebarAction{ID: "dashboard", Label: "Project tools", RouteKind: "hub", Subpath: "overview"}
 	const plugin = "project-tools"
-	want := kongd.PluginIssueViewTicketInput{PluginID: plugin, SidebarActionID: action.ID}
-	srv.RegisterMethod("plugin.view_ticket", "Issue test action ticket", false, func(_ context.Context, _ kongd.Principal, raw json.RawMessage) (any, *kongd.APIError) {
-		var request kongd.PluginIssueViewTicketInput
+	want := kongrpc.PluginIssueViewTicketInput{PluginID: plugin, SidebarActionID: action.ID}
+	srv.RegisterMethod("plugin.view_ticket", "Issue test action ticket", false, func(_ context.Context, _ kongrpc.Principal, raw json.RawMessage) (any, *kongrpc.APIError) {
+		var request kongrpc.PluginIssueViewTicketInput
 		if err := json.Unmarshal(raw, &request); err != nil {
 			t.Error(err)
 		}
 		requests <- request
-		return kongd.PluginIssueViewTicketOutput{
+		return kongrpc.PluginIssueViewTicketOutput{
 			Ticket: "test-ticket", TargetPath: "/ext/project-tools/hub/overview", ExpiresAtMs: time.Now().UnixMilli(),
 		}, nil
 	})
@@ -53,10 +53,10 @@ func TestExtensionActionWindowLifecycle(t *testing.T) {
 	a.subsystems.extUI.dispatchMain = func(f func()) { updates <- f }
 	t.Cleanup(func() { a.subsystems.extUI.bridge.ClosePlugin("") })
 	apply := func(enabled bool) {
-		a.applyExtensionsSnapshot([]kongd.ExtensionStatusInfo{{
-			Record: kongd.ExtensionRecord{ID: plugin, Enabled: enabled},
-			Manifest: &kongd.ExtensionManifest{UI: &kongd.ExtensionUISpec{
-				SidebarActions: []kongd.ExtensionSidebarAction{action},
+		a.applyExtensionsSnapshot([]kongrpc.ExtensionStatusInfo{{
+			Record: kongrpc.ExtensionRecord{ID: plugin, Enabled: enabled},
+			Manifest: &kongrpc.ExtensionManifest{UI: &kongrpc.ExtensionUISpec{
+				SidebarActions: []kongrpc.ExtensionSidebarAction{action},
 			}},
 		}}, nil)
 	}

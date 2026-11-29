@@ -17,12 +17,13 @@ import (
 	"github.com/egoist/mygo/plugins/terminal"
 
 	"kong/internal/agentsvc"
+	"kong/internal/kongrpc"
 	"kong/internal/termsvc"
 )
 
-func startInProcessServer(t *testing.T, extraTCP bool, allowAnon bool) (*Server, Config, context.CancelFunc, <-chan error, <-chan struct{}) {
+func startInProcessServer(t *testing.T, extraTCP bool, allowAnon bool) (*Server, kongrpc.Config, context.CancelFunc, <-chan error, <-chan struct{}) {
 	t.Helper()
-	cfg := Config{
+	cfg := kongrpc.Config{
 		StateDir:       t.TempDir(),
 		AllowAnonymous: allowAnon,
 	}
@@ -35,7 +36,7 @@ func startInProcessServer(t *testing.T, extraTCP bool, allowAnon bool) (*Server,
 		_ = ln.Close()
 		cfg.ExtraListeners = []string{"tcp://" + addr}
 	}
-	resolved, err := ResolveConfig(cfg)
+	resolved, err := kongrpc.ResolveConfig(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +55,7 @@ func startInProcessServer(t *testing.T, extraTCP bool, allowAnon bool) (*Server,
 	deadline := time.Now().Add(4 * time.Second)
 	for time.Now().Before(deadline) {
 		pCtx, pCancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-		st, pErr := ProbeStatus(pCtx, resolved.SocketPath)
+		st, pErr := kongrpc.ProbeStatus(pCtx, resolved.SocketPath)
 		pCancel()
 		if pErr == nil && st.Running {
 			t.Cleanup(func() {
@@ -70,7 +71,7 @@ func startInProcessServer(t *testing.T, extraTCP bool, allowAnon bool) (*Server,
 	}
 	cancel()
 	t.Fatal("in-process server did not become ready")
-	return nil, Config{}, nil, nil, nil
+	return nil, kongrpc.Config{}, nil, nil, nil
 }
 
 func waitCond(t *testing.T, timeout time.Duration, desc string, fn func() bool) {
@@ -95,10 +96,10 @@ func TestTerminalRPCsStreamBootstrapAndCloseCode(t *testing.T) {
 		indexCount int
 		events     []termsvc.Event
 	)
-	c1, _, err := Connect(ctx, ClientOptions{
+	c1, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
 		Config:      cfg,
 		ClientLabel: "term-client-1",
-		OnEvent: func(ev SequencedEvent) {
+		OnEvent: func(ev kongrpc.SequencedEvent) {
 			evMu.Lock()
 			defer evMu.Unlock()
 			switch ev.Type {
@@ -138,7 +139,7 @@ func TestTerminalRPCsStreamBootstrapAndCloseCode(t *testing.T) {
 	}
 
 	// Second client connecting sees created terminal in BootstrapOutput.Terminals!
-	c2, boot2, err := Connect(ctx, ClientOptions{
+	c2, boot2, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
 		Config:      cfg,
 		ClientLabel: "term-client-2",
 	})
@@ -284,7 +285,7 @@ func TestTerminalRPCsStreamBootstrapAndCloseCode(t *testing.T) {
 	}
 
 	// Open a raw second stream and verify closing terminal sends WSCloseBlockClosed (4000).
-	wsRaw, err := dialWebSocket(ctx, c1.dialTransport, "/api/data?terminal_id="+created.ID, TerminalDataSubprotocol)
+	wsRaw, err := kongrpc.DialWebSocketWithOptions(ctx, c1.DialRaw, "/api/data?terminal_id="+created.ID, kongrpc.WsDialOptions{Host: "localhost", Subprotocol: kongrpc.TerminalDataSubprotocol})
 	if err != nil {
 		t.Fatalf("dial raw data WS: %v", err)
 	}
@@ -309,8 +310,8 @@ func TestTerminalRPCsStreamBootstrapAndCloseCode(t *testing.T) {
 	}()
 	select {
 	case rErr := <-readErrCh:
-		var wsErr *WSCloseError
-		if !errors.As(rErr, &wsErr) || wsErr.Code != WSCloseBlockClosed {
+		var wsErr *kongrpc.WSCloseError
+		if !errors.As(rErr, &wsErr) || wsErr.Code != kongrpc.WSCloseBlockClosed {
 			t.Fatalf("expected WSCloseBlockClosed (4000), got %v", rErr)
 		}
 	case <-time.After(4 * time.Second):
@@ -330,7 +331,7 @@ func TestDataWSAdmissionAndTeardown(t *testing.T) {
 
 	// Anonymous TCP principal must be rejected with 403 on /api/data just like /api/control.
 	req := httptest.NewRequest(http.MethodGet, "/api/data?terminal_id=t1", nil)
-	req = req.WithContext(context.WithValue(req.Context(), ctxKeyPrincipal{}, Principal{
+	req = req.WithContext(context.WithValue(req.Context(), ctxKeyPrincipal{}, kongrpc.Principal{
 		Kind:      "anonymous",
 		Transport: "tcp",
 		Display:   "127.0.0.1:1234",
@@ -343,7 +344,7 @@ func TestDataWSAdmissionAndTeardown(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	c, err := ConnectControl(ctx, ClientOptions{Config: cfg, ClientLabel: "teardown-test"})
+	c, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{Config: cfg, ClientLabel: "teardown-test"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -374,7 +375,7 @@ func TestDialMissingTerminalReturnsBlockClosed(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	c, err := ConnectControl(ctx, ClientOptions{Config: cfg, ClientLabel: "missing-term"})
+	c, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{Config: cfg, ClientLabel: "missing-term"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -388,8 +389,8 @@ func TestDialMissingTerminalReturnsBlockClosed(t *testing.T) {
 
 	buf := make([]byte, 64)
 	_, rErr := stream.Read(buf)
-	var wsErr *WSCloseError
-	if !errors.As(rErr, &wsErr) || wsErr.Code != WSCloseBlockClosed {
+	var wsErr *kongrpc.WSCloseError
+	if !errors.As(rErr, &wsErr) || wsErr.Code != kongrpc.WSCloseBlockClosed {
 		t.Fatalf("expected WSCloseBlockClosed (4000) for missing terminal, got %v", rErr)
 	}
 }
@@ -399,7 +400,7 @@ func TestTerminalBindSessionBootstrapSettleAndArchiveCleanup(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	c1, _, err := Connect(ctx, ClientOptions{Config: cfg, ClientLabel: "term-bind-1"})
+	c1, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{Config: cfg, ClientLabel: "term-bind-1"})
 	if err != nil {
 		t.Fatalf("Connect c1: %v", err)
 	}
@@ -462,7 +463,7 @@ func TestTerminalBindSessionBootstrapSettleAndArchiveCleanup(t *testing.T) {
 		t.Fatalf("create termC: %v", err)
 	}
 
-	c2, boot2, err := Connect(ctx, ClientOptions{Config: cfg, ClientLabel: "term-bind-2"})
+	c2, boot2, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{Config: cfg, ClientLabel: "term-bind-2"})
 	if err != nil {
 		t.Fatalf("Connect c2: %v", err)
 	}

@@ -1,6 +1,8 @@
-package agentsvc
+package agentsvc_test
 
 import (
+	"kong/internal/agentsvc"
+	"kong/internal/agentsvc/codex"
 	"context"
 	"encoding/json"
 	"os"
@@ -10,24 +12,20 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dominicnunez/codex-sdk-go/appserver"
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 )
 
 // newTitleEventHarness builds a service whose app-server answers title samples
 // with sampleReply, and records the title events it reports.
-func newTitleEventHarness(t *testing.T, sampleReply func(ctx context.Context, req protocol.Request, params threadSampleParams) (protocol.Response, bool, error)) (*Service, string, func() []TitleEvent) {
+func newTitleEventHarness(t *testing.T, sampleReply func(ctx context.Context, req agentsvc.MockJSONRPCRequest, params threadSampleParams) (agentsvc.MockJSONRPCResponse, bool, error)) (*agentsvc.Service, string, func() []agentsvc.TitleEvent) {
 	t.Helper()
 	tmp := t.TempDir()
 	repoDir := filepath.Join(tmp, "repo")
 	if err := os.MkdirAll(repoDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	tr := &mockTransport{}
-	client := protocol.NewClient(tr)
-	proc := appserver.NewProcessFromClient(client)
+	tr := &codexMockTransport{}
 
-	m2BaseTransportHandlers(repoDir, tr, func(ctx context.Context, req protocol.Request) (protocol.Response, bool, error) {
+	m2BaseTransportHandlers(repoDir, tr, func(ctx context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
 		switch req.Method {
 		case "thread/turns/list":
 			b, _ := json.Marshal(map[string]any{
@@ -35,28 +33,28 @@ func newTitleEventHarness(t *testing.T, sampleReply func(ctx context.Context, re
 					map[string]any{"id": "turn-1", "status": "completed", "items": []any{}},
 				},
 			})
-			return protocol.Response{ID: req.ID, Result: b}, true, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, true, nil
 		case "thread/sample":
 			var p threadSampleParams
 			_ = json.Unmarshal(req.Params, &p)
 			return sampleReply(ctx, req, p)
 		case "thread/name/set":
-			return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, true, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, true, nil
 		}
-		return protocol.Response{}, false, nil
+		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
 
 	var (
 		mu     sync.Mutex
-		events []TitleEvent
+		events []agentsvc.TitleEvent
 	)
-	svc, err := New(Options{
+	svc, err := agentsvc.New(agentsvc.Options{
 		StateDir:      tmp,
 		ServerVersion: "0.169.0",
-		ProcessFactory: func(context.Context) (*appserver.Process, string, error) {
-			return proc, "mock-codex", nil
+		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
+			return tr, "mock-codex", nil
 		},
-		OnTitleEvent: func(ev TitleEvent) {
+		OnTitleEvent: func(ev agentsvc.TitleEvent) {
 			mu.Lock()
 			events = append(events, ev)
 			mu.Unlock()
@@ -65,21 +63,23 @@ func newTitleEventHarness(t *testing.T, sampleReply func(ctx context.Context, re
 	if err != nil {
 		t.Fatal(err)
 	}
+	drv := codex.NewDriver(codex.Options{Service: svc})
+	svc.RegisterDriver(drv)
 	t.Cleanup(func() { _ = svc.Close() })
-	if _, _, err := svc.ensureProcess(context.Background()); err != nil {
+	if err := drv.EnsureProcessReady(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	takeEvents := func() []TitleEvent {
+	takeEvents := func() []agentsvc.TitleEvent {
 		mu.Lock()
 		defer mu.Unlock()
-		out := append([]TitleEvent(nil), events...)
+		out := append([]agentsvc.TitleEvent(nil), events...)
 		events = nil
 		return out
 	}
 	return svc, repoDir, takeEvents
 }
 
-func seedThreadSession(t *testing.T, svc *Service, repoDir, title string) Session {
+func seedThreadSession(t *testing.T, svc *agentsvc.Service, repoDir, title string) agentsvc.Session {
 	t.Helper()
 	proj, _, err := svc.AddProject("Repo", repoDir)
 	if err != nil {
@@ -89,16 +89,15 @@ func seedThreadSession(t *testing.T, svc *Service, repoDir, title string) Sessio
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.store.UpdateSession(sess.ID, func(st *Session) {
+	if _, _, err := svc.TestStore().UpdateSession(sess.ID, func(st *agentsvc.Session) {
 		st.SetActiveNativeThreadID("thr-title")
 	}); err != nil {
 		t.Fatal(err)
 	}
-	svc.markThreadLoaded("thr-title")
 	return sess
 }
 
-func waitTitleEvent(t *testing.T, take func() []TitleEvent, wantStatus string) TitleEvent {
+func waitTitleEvent(t *testing.T, take func() []agentsvc.TitleEvent, wantStatus string) agentsvc.TitleEvent {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
@@ -110,7 +109,7 @@ func waitTitleEvent(t *testing.T, take func() []TitleEvent, wantStatus string) T
 		time.Sleep(20 * time.Millisecond)
 	}
 	t.Fatalf("timed out waiting for a %q title event", wantStatus)
-	return TitleEvent{}
+	return agentsvc.TitleEvent{}
 }
 
 func TestRegenerateSessionTitleCapsPreviousTitleInPrompt(t *testing.T) {
@@ -118,7 +117,7 @@ func TestRegenerateSessionTitleCapsPreviousTitleInPrompt(t *testing.T) {
 		mu     sync.Mutex
 		prompt string
 	)
-	svc, repoDir, takeEvents := newTitleEventHarness(t, func(_ context.Context, req protocol.Request, p threadSampleParams) (protocol.Response, bool, error) {
+	svc, repoDir, takeEvents := newTitleEventHarness(t, func(_ context.Context, req agentsvc.MockJSONRPCRequest, p threadSampleParams) (agentsvc.MockJSONRPCResponse, bool, error) {
 		mu.Lock()
 		prompt = p.Prompt
 		mu.Unlock()
@@ -127,7 +126,7 @@ func TestRegenerateSessionTitleCapsPreviousTitleInPrompt(t *testing.T) {
 			"sourceTurnId": p.ExpectedTurnID,
 			"text":         "新的标题",
 		})
-		return protocol.Response{ID: req.ID, Result: b}, true, nil
+		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, true, nil
 	})
 
 	longTitle := strings.Repeat("很长的旧标题", 500)
@@ -135,7 +134,7 @@ func TestRegenerateSessionTitleCapsPreviousTitleInPrompt(t *testing.T) {
 	if _, _, err := svc.RegenerateSessionTitle(context.Background(), sess.ID); err != nil {
 		t.Fatal(err)
 	}
-	waitTitleEvent(t, takeEvents, TitleStatusUpdated)
+	waitTitleEvent(t, takeEvents, agentsvc.TitleStatusUpdated)
 
 	mu.Lock()
 	got := prompt
@@ -155,16 +154,16 @@ func TestRegenerateSessionTitleCapsPreviousTitleInPrompt(t *testing.T) {
 }
 
 func TestManualTitleFailureReportsEvent(t *testing.T) {
-	svc, repoDir, takeEvents := newTitleEventHarness(t, func(_ context.Context, req protocol.Request, _ threadSampleParams) (protocol.Response, bool, error) {
-		return protocol.Response{ID: req.ID, Error: &protocol.Error{Code: -32000, Message: "sample failed"}}, true, nil
+	svc, repoDir, takeEvents := newTitleEventHarness(t, func(_ context.Context, req agentsvc.MockJSONRPCRequest, _ threadSampleParams) (agentsvc.MockJSONRPCResponse, bool, error) {
+		return agentsvc.MockJSONRPCResponse{ID: req.ID, Error: &agentsvc.MockJSONRPCError{Code: -32000, Message: "sample failed"}}, true, nil
 	})
 
 	sess := seedThreadSession(t, svc, repoDir, "旧标题")
 	if _, _, err := svc.RegenerateSessionTitle(context.Background(), sess.ID); err != nil {
 		t.Fatal(err)
 	}
-	ev := waitTitleEvent(t, takeEvents, TitleStatusFailed)
-	if ev.SessionID != sess.ID || ev.Kind != TitleEventSingle {
+	ev := waitTitleEvent(t, takeEvents, agentsvc.TitleStatusFailed)
+	if ev.SessionID != sess.ID || ev.Kind != agentsvc.TitleEventSingle {
 		t.Fatalf("unexpected event: %+v", ev)
 	}
 	if !strings.Contains(ev.Error, "sample failed") {
@@ -176,20 +175,20 @@ func TestManualTitleFailureReportsEvent(t *testing.T) {
 }
 
 func TestManualTitleUnchangedReportsEvent(t *testing.T) {
-	svc, repoDir, takeEvents := newTitleEventHarness(t, func(_ context.Context, req protocol.Request, p threadSampleParams) (protocol.Response, bool, error) {
+	svc, repoDir, takeEvents := newTitleEventHarness(t, func(_ context.Context, req agentsvc.MockJSONRPCRequest, p threadSampleParams) (agentsvc.MockJSONRPCResponse, bool, error) {
 		b, _ := json.Marshal(map[string]any{
 			"responseId":   "title-1",
 			"sourceTurnId": p.ExpectedTurnID,
 			"text":         "旧标题",
 		})
-		return protocol.Response{ID: req.ID, Result: b}, true, nil
+		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, true, nil
 	})
 
 	sess := seedThreadSession(t, svc, repoDir, "旧标题")
 	if _, _, err := svc.RegenerateSessionTitle(context.Background(), sess.ID); err != nil {
 		t.Fatal(err)
 	}
-	ev := waitTitleEvent(t, takeEvents, TitleStatusUnchanged)
+	ev := waitTitleEvent(t, takeEvents, agentsvc.TitleStatusUnchanged)
 	if ev.SessionID != sess.ID {
 		t.Fatalf("unexpected event: %+v", ev)
 	}

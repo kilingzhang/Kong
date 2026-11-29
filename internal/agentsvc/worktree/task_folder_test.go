@@ -50,21 +50,11 @@ func TestTaskFolderMultiRepoPlanCreateRenameRestoreRemove(t *testing.T) {
 	subDir := filepath.Join(repoA, "submod")
 	initTaskFolderGitRepo(t, repoA)
 	initTaskFolderGitRepo(t, repoB)
-
-	// Simulate a git submodule inside repoA (.git file pointing to ../.git/modules/submod) — must be excluded by discovery!
 	if err := os.MkdirAll(subDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(subDir, ".git"), []byte("gitdir: ../.git/modules/submod\n"), 0o644); err != nil {
 		t.Fatal(err)
-	}
-
-	discovered, err := DiscoverNonSubmoduleRepos(projectRoot)
-	if err != nil {
-		t.Fatalf("DiscoverNonSubmoduleRepos: %v", err)
-	}
-	if len(discovered) != 2 {
-		t.Fatalf("expected exactly 2 non-submodule repos (api, web), got %v", discovered)
 	}
 
 	wtBase := filepath.Join(t.TempDir(), "worktrees")

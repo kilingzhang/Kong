@@ -6,7 +6,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"slices"
 	"strings"
 	"time"
 )
@@ -22,8 +21,12 @@ func (s *Service) handleDriverSessionEvent(sessionID string, ev SessionEvent) {
 	switch ev.Type {
 	case "turn_started":
 		if ev.TurnID != "" {
-			s.onNotificationTurnStarted(sessionID, ev.TurnID)
-			s.setTurnTrackingID(sessionID, ev.TurnID)
+			if !s.hasActiveOrStartingTurn(sessionID) {
+				s.promoteOutOfTurnDriverTurnStart(sessionID, ev.TurnID)
+			} else {
+				s.onNotificationTurnStarted(sessionID, ev.TurnID)
+				s.setTurnTrackingID(sessionID, ev.TurnID)
+			}
 		}
 		s.emitEvent(ev)
 		return
@@ -39,7 +42,7 @@ func (s *Service) handleDriverSessionEvent(sessionID string, ev SessionEvent) {
 		s.batcher.Add(ev)
 		return
 
-	case "reasoning_summary_delta", "reasoning_text_delta":
+	case "reasoning_summary_delta", "reasoning_text_delta", "reasoning_summary_part":
 		s.batcher.Add(ev)
 		return
 
@@ -140,13 +143,22 @@ func (s *Service) handleDriverSessionEvent(sessionID string, ev SessionEvent) {
 		return
 
 	case "background_tasks_changed":
-		if ev.BackgroundTaskCount <= 0 && !s.hasActiveOrStartingTurn(sessionID) && !s.hasHeldTurnCompletion(sessionID) && !s.hasBackgroundWorkForSession(sessionID, time.Now()) {
+		bgIdle := ev.BackgroundTaskCount <= 0 && !ev.BackgroundWakeupPending &&
+			!s.hasActiveOrStartingTurn(sessionID) && !s.hasHeldTurnCompletion(sessionID) &&
+			!s.hasBackgroundWorkForSession(sessionID, time.Now())
+		if bgIdle {
 			s.clearTurnCycleStartedAt(sessionID)
+			if s.hasQueuedTurns(sessionID) {
+				s.clearDeferredBackgroundUnread(sessionID)
+				s.notifyBackgroundWorkChanged()
+				go s.drainNextQueuedTurn(sessionID)
+				return
+			}
+			if s.flushDeferredBackgroundUnread(sessionID) {
+				return
+			}
 		}
 		s.notifyBackgroundWorkChanged()
-		if ev.BackgroundTaskCount <= 0 && !s.hasActiveOrStartingTurn(sessionID) && !s.hasHeldTurnCompletion(sessionID) && !s.hasBackgroundWorkForSession(sessionID, time.Now()) && s.hasQueuedTurns(sessionID) {
-			go s.drainNextQueuedTurn(sessionID)
-		}
 		return
 
 	case "prompt_suggestion":
@@ -170,6 +182,38 @@ func (s *Service) handleDriverSessionEvent(sessionID string, ev SessionEvent) {
 
 	default:
 		s.emitEvent(ev)
+	}
+}
+
+// promoteOutOfTurnDriverTurnStart promotes an autonomous wakeup turn started directly by a
+// persistent ProviderSession (e.g. Claude Code waking up after a background task or scheduled
+// wakeup completes) into full running session state so Index, Hydrate, Stop, Steer, and local
+// history persistence stay synchronized.
+func (s *Service) promoteOutOfTurnDriverTurnStart(sessionID, turnID string) {
+	sess, _, ok := s.store.FindSession(sessionID)
+	if !ok || sess.ResourcePaused() {
+		s.onNotificationTurnStarted(sessionID, turnID)
+		s.setTurnTrackingID(sessionID, turnID)
+		return
+	}
+	nowMs := time.Now().UnixMilli()
+	turnStartedAt := s.resolveTurnStartedAt(sessionID, true, nowMs)
+	s.markTurnSlotActive(sessionID)
+	s.startOutOfTurnRuntime(sessionID, turnID)
+	s.clearHeldTurnCompletion(sessionID)
+	s.beginTurnTracking(sessionID, "", sess.UserSelection.Clone(), true)
+	s.setTurnTrackingID(sessionID, turnID)
+	s.setTurnTrackingUserInput(sessionID, nil, nil, nil, nil, turnStartedAt)
+	if _, snap, uErr := s.store.UpdateSession(sessionID, func(st *Session) {
+		st.Status = "running"
+		st.InterruptedByRestart = false
+		st.AwaitingInput = false
+		st.TurnStartedAt = &turnStartedAt
+		st.SettledAt = nil
+		st.LastError = ""
+		st.LastErrorActionURL = ""
+	}); uErr == nil {
+		s.notifyIndexChanged(s.withPendingCounts(snap))
 	}
 }
 
@@ -204,7 +248,18 @@ func (s *Service) finishDriverTurn(sessionID string, ev SessionEvent) {
 	}
 
 	errMsg := strings.TrimSpace(ev.Error)
-	tr := s.takeTurnTracking(sessionID)
+	tr := s.takeTurnTrackingForCompletion(sessionID, ev.TurnID)
+	if stallKind, stallReason, ok := s.stallMonitor.consumeTimeoutReason(sessionID, ev.TurnID); ok {
+		status = "failed"
+		nextStatus = "error"
+		errMsg = stallReason
+		if tr == nil {
+			tr = &activeTurnTracking{}
+		}
+		if stallKind == StallKindChannelSilent {
+			tr.isTransientFault = true
+		}
+	}
 	if errMsg == "" && tr != nil {
 		errMsg = strings.TrimSpace(tr.lastError)
 	}
@@ -215,15 +270,24 @@ func (s *Service) finishDriverTurn(sessionID string, ev SessionEvent) {
 	}
 	bgState := s.backgroundTaskStateForSession(sessionID)
 	hasBgWork := status == "completed" && (bgState.count > 0 || bgState.wakeupPending)
-	willDrainQueue := !hasBgWork && s.hasQueuedTurns(sessionID) &&
+	resourcePaused := !s.resourceTurnAllowed(sessionID, "")
+	willDrainQueue := (!sess.IsSubagent() || !sess.IsProviderNativeSubagent()) &&
+		!hasBgWork && !resourcePaused && s.hasQueuedTurns(sessionID) &&
 		(status == "completed" || (status == "interrupted" && s.hasQueuedPriorityTurn(sessionID)))
 
 	outcome := s.buildTurnOutcome(sessionID, ev.TurnID, status, errMsg, durMs, tr, sess)
+	if outcome.AssistantText == "" {
+		for _, item := range ev.TurnItems {
+			if item.Kind == "assistant" && item.Text != "" {
+				outcome.AssistantText = item.Text
+			}
+		}
+	}
 	promptToRetry := ""
 	if tr != nil {
 		promptToRetry = tr.prompt
 	}
-	schedHandlesPostTurn := !hasBgWork && s.HookChain() != nil && (!allSchedulersNil(&sess) || outcome.IsRateLimited || outcome.IsTransientFault)
+	schedHandlesPostTurn := !resourcePaused && !hasBgWork && s.HookChain() != nil && (!allSchedulersNil(&sess) || outcome.IsRateLimited || outcome.IsTransientFault)
 	if !hasBgWork && !schedHandlesPostTurn {
 		s.clearTurnCycleStartedAt(sessionID)
 	}
@@ -235,18 +299,45 @@ func (s *Service) finishDriverTurn(sessionID string, ev SessionEvent) {
 	// Persist the completed turn before marking the session idle so callers
 	// observing Status=="idle" immediately see the turn in HydrateSession.
 	s.persistProviderTurnSnapshot(sessionID, sess, ev, tr)
+	if hasBgWork && !willDrainQueue && status != "interrupted" && !sess.IsHiddenChild() {
+		s.setDeferredBackgroundUnread(sessionID, ev.TurnID)
+	} else {
+		s.clearDeferredBackgroundUnread(sessionID)
+	}
 	holdRunning := s.beginPostTurnSettlement(turnCompletionState{
 		sessionID:      sessionID,
 		turnID:         ev.TurnID,
 		turnStatus:     status,
 		terminalStatus: nextStatus,
 		errMsg:         errMsg,
+		errActionURL:   strings.TrimSpace(ev.VerificationURL),
 		suppressUnread: status == "interrupted" || willDrainQueue || hasBgWork || sess.IsHiddenChild(),
 		markSideChat:   status == "completed",
 	}, willDrainQueue, schedHandlesPostTurn)
+	if hasBgWork && !holdRunning && !s.hasBackgroundWorkForSession(sessionID, time.Now()) {
+		s.flushDeferredBackgroundUnread(sessionID)
+	}
 
+	var resourceAnswer string
+	if (resourcePaused || !s.resourceTurnAllowed(sessionID, "")) && tr != nil && tr.resourceDiagnosticID != "" {
+		resourceAnswer = resourceDiagnosticAnswer(ev.TurnItems)
+		if resourceAnswer == "" {
+			resourceAnswer = s.liveResourceDiagnosticAnswer(sessionID, ev.TurnID)
+		}
+	}
 	ev.WillContinue = holdRunning || hasBgWork
 	s.emitEvent(ev)
+	if resourcePaused || !s.resourceTurnAllowed(sessionID, "") {
+		if tr != nil && tr.resourceDiagnosticID != "" {
+			outcome.Status = status
+			outcome.AssistantText = resourceAnswer
+			go s.completeResourceDiagnostic(sessionID, ev.ThreadID, tr.resourceDiagnosticID, outcome)
+		}
+		return
+	}
+	if sess.IsSubagent() {
+		s.handleChildTurnCompleted(sess, status, ev.TurnItems, errMsg)
+	}
 	if s.notifyCrossEngineSteerSettled(sessionID) {
 		s.invalidatePromptSuggestion(sessionID)
 		return
@@ -311,10 +402,7 @@ func (s *Service) buildTurnOutcome(
 }
 
 func (s *Service) scheduleTurnSettled(sessionID string, outcome TurnOutcome, retryPrompt string, willDrainQueue bool) {
-	s.codex.proc.mu.Lock()
-	closed := s.closed
-	s.codex.proc.mu.Unlock()
-	if closed {
+	if s.closed.Load() {
 		return
 	}
 
@@ -363,88 +451,22 @@ func (s *Service) runTurnSettled(sessionID string, settledEpoch uint64, outcome 
 
 	// Zero overhead on default single-model direct chat unless P1 fault recovery applies.
 	if hc := s.HookChain(); hc != nil && (!allSchedulersNil(&sess) || outcome.IsRateLimited || outcome.IsTransientFault) {
-		sessCopy := cloneSession(sess)
-		action, err := hc.RunOnTurnSettled(ctx, &sessCopy, outcome)
-		if err != nil {
-			s.diagEvent("agent", "scheduler.settled_error", map[string]any{
-				"session_id": sessionID,
-				"error":      err.Error(),
-			})
-		} else {
-			if action.TimelineEvent != nil && !moduleEmitsOwnSettledEvent(action.TimelineEvent.Module) {
-				s.EmitSchedulerEvent(sessionID, *action.TimelineEvent)
-			}
-			switch action.Kind {
-			case SettledContinueTurn, SettledRetryWithFailover:
-				// Never starve user-queued follow-up guidance (or queued /goal commands) behind
-				// a generic Goal Guard continuation: draining the user's queued turn next keeps
-				// <goal_contract> active via BeforeTurnStart while honoring the user's message.
-				if action.Kind == SettledContinueTurn && action.Tier == TierStopGuard && action.GuardKey == "goal" &&
-					(willDrainQueue || s.hasQueuedTurns(sessionID)) {
-					willDrainQueue = true
-					break
-				}
-				nextEpoch, reserved := s.tryReserveTurnSlot(sessionID, settledEpoch, true)
-				if !reserved {
-					// Another turn won admission while OnTurnSettled was evaluating; do not duplicate.
-					return
-				}
-				if s.incSchedulerLoopCount(sessionID) > s.maxSchedulerContinuations() {
-					s.releaseTurnSlotIfEpoch(sessionID, nextEpoch)
-					s.clearTurnCycleStartedAt(sessionID)
-					detail := fmt.Sprintf("Stopped after %d consecutive automatic turns.", s.maxSchedulerContinuations())
-					s.EmitSchedulerEvent(sessionID, SchedulerEventMeta{
-						Module:       "kernel",
-						EventKind:    "loop_guard",
-						Title:        "Scheduler continuation loop limit reached",
-						Detail:       detail,
-						TargetTurnID: outcome.TurnID,
-						CreatedAtMs:  time.Now().UnixMilli(),
-					})
-					s.pauseActiveGoalOnKernelStop(sessionID, "Goal paused: continuation limit reached", detail)
-					s.releaseHeldTurnCompletion(sessionID, settledEpoch, true, "", "")
-					return
-				}
-				nextPrompt := strings.TrimSpace(action.NextPrompt)
-				if nextPrompt == "" {
-					nextPrompt = strings.TrimSpace(retryPrompt)
-				}
-				if nextPrompt == "" {
-					nextPrompt = "Continue executing the active task."
-				}
-				nextOpts := TurnOptions{
-					RuntimeMode:     sess.RuntimeMode,
-					ProfileOverride: action.ProfileOverride,
-					Handoff:         action.Handoff,
-					AppendContext:   action.AppendContext,
-					UserTurnContext: action.UserTurnContext,
-					IsSchedulerTurn: true,
-				}
-				if _, _, startErr := s.executeScheduledOrDirectTurnWithEpoch(ctx, sessionID, nextPrompt, nextOpts, nextEpoch); startErr != nil {
-					s.clearTurnCycleStartedAt(sessionID)
-					s.diagEvent("agent", "scheduler.continue_failed", map[string]any{
-						"session_id": sessionID,
-						"kind":       string(action.Kind),
-						"error":      startErr.Error(),
-					})
-					s.pauseActiveGoalOnKernelStop(sessionID, "Goal paused: continuation failed", startErr.Error())
-					s.releaseHeldTurnCompletion(sessionID, settledEpoch, true, "error", startErr.Error())
-				}
-				return
-
-			case SettledDeferredToSwarm:
-				// Coordinator sleeps cleanly at zero token cost while Swarm workers remain in flight.
-				s.clearTurnCycleStartedAt(sessionID)
-				s.releaseHeldTurnCompletion(sessionID, settledEpoch, true, "", "")
-				return
-			}
+		handled, updatedDrain := s.runSettledHookContinuation(ctx, hc, sess, settledEpoch, outcome, retryPrompt, willDrainQueue)
+		if handled {
+			return
 		}
+		willDrainQueue = updatedDrain
 	}
 
+	restoreItems := s.takePendingContextRestoreItems(sessionID)
 	if s.sessionTurnEpoch(sessionID) == settledEpoch && !s.isTurnActive(sessionID) {
 		if s.HasPendingExtensionInbox(sessionID) {
 			nextEpoch, reserved := s.tryReserveTurnSlot(sessionID, settledEpoch, true)
 			if reserved {
+				if len(restoreItems) > 0 {
+					s.restoreCompactedDeveloperContext(sessionID, sess.ActiveNativeThreadID(), restoreItems)
+					restoreItems = nil
+				}
 				nextOpts := TurnOptions{
 					RuntimeMode:          sess.RuntimeMode,
 					IsSchedulerTurn:      true,
@@ -469,10 +491,16 @@ func (s *Service) runTurnSettled(sessionID string, settledEpoch uint64, outcome 
 			titleStarted := s.maybeGenerateSessionTitle(sess, threadID, outcome.TurnID)
 			if willDrainQueue && ctx.Err() == nil && s.sessionTurnEpoch(sessionID) == settledEpoch && !s.isTurnActive(sessionID) {
 				s.invalidatePromptSuggestion(sessionID)
+				if len(restoreItems) > 0 {
+					s.restoreCompactedDeveloperContext(sessionID, threadID, restoreItems)
+				}
 				s.drainNextQueuedTurn(sessionID)
 				return
 			}
 			s.releaseHeldTurnCompletion(sessionID, settledEpoch, true, "", "")
+			if len(restoreItems) > 0 {
+				go s.restoreCompactedDeveloperContext(sessionID, threadID, restoreItems)
+			}
 			if !willDrainQueue {
 				s.emitPendingDriverPromptSuggestion(sessionID, outcome.TurnID, threadID)
 				if !titleStarted {
@@ -482,16 +510,28 @@ func (s *Service) runTurnSettled(sessionID string, settledEpoch uint64, outcome 
 			return
 		}
 		if willDrainQueue && ctx.Err() == nil && s.sessionTurnEpoch(sessionID) == settledEpoch && !s.isTurnActive(sessionID) {
+			if len(restoreItems) > 0 {
+				s.restoreCompactedDeveloperContext(sessionID, threadID, restoreItems)
+			}
 			s.drainNextQueuedTurn(sessionID)
 			return
 		}
 		s.invalidatePromptSuggestion(sessionID)
+		if len(restoreItems) > 0 {
+			go s.restoreCompactedDeveloperContext(sessionID, threadID, restoreItems)
+		}
 		s.releaseHeldTurnCompletion(sessionID, settledEpoch, true, "", "")
 		return
 	}
 	if willDrainQueue && ctx.Err() == nil && s.sessionTurnEpoch(sessionID) == settledEpoch && !s.isTurnActive(sessionID) {
+		if len(restoreItems) > 0 {
+			s.restoreCompactedDeveloperContext(sessionID, sess.ActiveNativeThreadID(), restoreItems)
+		}
 		s.drainNextQueuedTurn(sessionID)
 		return
+	}
+	if len(restoreItems) > 0 {
+		go s.restoreCompactedDeveloperContext(sessionID, sess.ActiveNativeThreadID(), restoreItems)
 	}
 	s.releaseHeldTurnCompletion(sessionID, settledEpoch, true, "", "")
 }
@@ -525,30 +565,91 @@ func classifyFaultError(errText string) (isRateLimited bool, isTransient bool) {
 	return false, false
 }
 
-func buildScheduledPrompt(prompt string, plan TurnPlan, handoff *HandoffBundle) string {
-	var parts []string
-	if handoff != nil {
-		parts = append(parts, FormatHandoffContext(*handoff))
+func (s *Service) runSettledHookContinuation(
+	ctx context.Context,
+	hc HookChain,
+	sess Session,
+	settledEpoch uint64,
+	outcome TurnOutcome,
+	retryPrompt string,
+	willDrainQueue bool,
+) (bool, bool) {
+	sessionID := sess.ID
+	sessCopy := cloneSession(sess)
+	action, err := hc.RunOnTurnSettled(ctx, &sessCopy, outcome)
+	if err != nil {
+		s.diagEvent("agent", "scheduler.settled_error", map[string]any{
+			"session_id": sessionID,
+			"error":      err.Error(),
+		})
+		return false, willDrainQueue
 	}
-	if len(plan.AppendContext) > 0 {
-		var ctxBlocks []string
-		for _, blk := range plan.AppendContext {
-			if t := strings.TrimSpace(blk); t != "" && !slices.Contains(ctxBlocks, t) {
-				ctxBlocks = append(ctxBlocks, t)
-			}
+	if action.TimelineEvent != nil && !moduleEmitsOwnSettledEvent(action.TimelineEvent.Module) {
+		s.EmitSchedulerEvent(sessionID, *action.TimelineEvent)
+	}
+	switch action.Kind {
+	case SettledContinueTurn, SettledRetryWithFailover:
+		// Never starve user-queued follow-up guidance (or queued /goal commands) behind
+		// a generic Goal Guard continuation: draining the user's queued turn next keeps
+		// <goal_contract> active via BeforeTurnStart while honoring the user's message.
+		if action.Kind == SettledContinueTurn && action.Tier == TierStopGuard && action.GuardKey == "goal" &&
+			(willDrainQueue || s.hasQueuedTurns(sessionID)) {
+			return false, true
 		}
-		if len(ctxBlocks) > 0 {
-			parts = append(parts, schedulerContextOpenTag+"\n"+strings.Join(ctxBlocks, "\n\n")+"\n"+schedulerContextCloseTag)
+		nextEpoch, reserved := s.tryReserveTurnSlot(sessionID, settledEpoch, true)
+		if !reserved {
+			return true, willDrainQueue
 		}
+		if s.incSchedulerLoopCount(sessionID) > s.maxSchedulerContinuations() {
+			s.releaseTurnSlotIfEpoch(sessionID, nextEpoch)
+			s.clearTurnCycleStartedAt(sessionID)
+			detail := fmt.Sprintf("Stopped after %d consecutive automatic turns.", s.maxSchedulerContinuations())
+			s.EmitSchedulerEvent(sessionID, SchedulerEventMeta{
+				Module:       "kernel",
+				EventKind:    "loop_guard",
+				Title:        "Scheduler continuation loop limit reached",
+				Detail:       detail,
+				TargetTurnID: outcome.TurnID,
+				CreatedAtMs:  time.Now().UnixMilli(),
+			})
+			s.pauseActiveGoalOnKernelStop(sessionID, "Goal paused: continuation limit reached", detail)
+			s.releaseHeldTurnCompletion(sessionID, settledEpoch, true, "", "")
+			return true, willDrainQueue
+		}
+		nextPrompt := strings.TrimSpace(action.NextPrompt)
+		if nextPrompt == "" {
+			nextPrompt = strings.TrimSpace(retryPrompt)
+		}
+		if nextPrompt == "" {
+			nextPrompt = "Continue executing the active task."
+		}
+		nextOpts := TurnOptions{
+			RuntimeMode:     sess.RuntimeMode,
+			ProfileOverride: action.ProfileOverride,
+			Handoff:         action.Handoff,
+			AppendContext:   action.AppendContext,
+			UserTurnContext: action.UserTurnContext,
+			IsSchedulerTurn: true,
+		}
+		if _, _, startErr := s.executeScheduledOrDirectTurnWithEpoch(ctx, sessionID, nextPrompt, nextOpts, nextEpoch); startErr != nil {
+			s.clearTurnCycleStartedAt(sessionID)
+			s.diagEvent("agent", "scheduler.continue_failed", map[string]any{
+				"session_id": sessionID,
+				"kind":       string(action.Kind),
+				"error":      startErr.Error(),
+			})
+			s.pauseActiveGoalOnKernelStop(sessionID, "Goal paused: continuation failed", startErr.Error())
+			s.releaseHeldTurnCompletion(sessionID, settledEpoch, true, "error", startErr.Error())
+		}
+		return true, willDrainQueue
+
+	case SettledDeferredToSwarm:
+		// Coordinator sleeps cleanly at zero token cost while Swarm workers remain in flight.
+		s.clearTurnCycleStartedAt(sessionID)
+		s.releaseHeldTurnCompletion(sessionID, settledEpoch, true, "", "")
+		return true, willDrainQueue
 	}
-	userText := prompt
-	if prefix := strings.TrimSpace(plan.PromptPrefix); prefix != "" {
-		userText = prefix + "\n\n" + userText
-	}
-	if len(parts) == 0 {
-		return userText
-	}
-	return strings.Join(parts, "\n\n") + conversationContextSeparator + userText
+	return false, willDrainQueue
 }
 
 func (s *Service) hasLiveProviderSession(sessionID string) bool {
@@ -587,13 +688,24 @@ func (s *Service) interruptLiveProviderSession(ctx context.Context, sessionID st
 	if managed == nil || managed.ps == nil {
 		return false, nil
 	}
-	if managed.caps.DriverManagedTurnLifecycle {
+	if usesHostManagedTurnLifecycle(managed.ps) {
+		s.clearDeferredBackgroundUnread(sessionID)
 		return true, managed.ps.InterruptTurn(ctx, "")
 	}
+	s.clearDeferredBackgroundUnread(sessionID)
 	turnID, queued := s.activeOrRequestInterrupt(sessionID)
 	s.cancelPendingRequestsForSession(sessionID, "cancelled")
-	if queued || turnID == "" {
+	if queued {
 		return true, nil
+	}
+	if turnID == "" {
+		bgSt := providerSessionBackgroundState(managed.ps)
+		hasBg := bgSt.count > 0 || bgSt.wakeupPending
+		isRemote := strings.EqualFold(strings.TrimSpace(managed.ps.Driver()), DriverRemote)
+		if !hasBg && !isRemote {
+			return true, nil
+		}
+		return true, managed.ps.InterruptTurn(ctx, "")
 	}
 	return true, managed.ps.InterruptTurn(ctx, turnID)
 }
@@ -606,21 +718,20 @@ func (s *Service) steerLiveProviderSession(ctx context.Context, sess Session, op
 		model       string
 		effort      string
 		serviceTier string
-		caps        ProviderCapabilities
 	)
 	if managed != nil {
 		ps = managed.ps
 		model = managed.model
 		effort = managed.effort
 		serviceTier = managed.serviceTier
-		caps = managed.caps
 	}
 	s.providers.providerMu.Unlock()
 	if ps == nil || !ps.Alive() {
 		return Session{}, "", false, false, nil
 	}
 	expectedTurnID := s.activeTurn(sess.ID)
-	if !caps.DriverManagedTurnLifecycle && (sess.Status != "running" || expectedTurnID == "") {
+	hostManaged := usesHostManagedTurnLifecycle(ps)
+	if !hostManaged && (sess.Status != "running" || expectedTurnID == "") {
 		return Session{}, "", false, false, nil
 	}
 	cleanAttachments, cleanMedia := normalizeMediaAndAttachments(opts.Attachments, opts.Media)
@@ -651,10 +762,14 @@ func (s *Service) steerLiveProviderSession(ctx context.Context, sess Session, op
 	if err != nil {
 		return Session{}, "", false, true, err
 	}
+	if !hostManaged && !steered && strings.TrimSpace(turnID) == "" {
+		s.clearActiveTurnIfMatch(sess.ID, expectedTurnID)
+		return Session{}, "", false, false, nil
+	}
 	if turnID == "" {
 		turnID = expectedTurnID
 	}
-	if caps.DriverManagedTurnLifecycle {
+	if hostManaged {
 		if latest, _, ok := s.store.FindSession(sess.ID); ok {
 			sess = latest
 		}

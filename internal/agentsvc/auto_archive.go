@@ -101,10 +101,7 @@ func (s *Service) canAutoArchiveSettledSession(sessionID string, cutoffMs int64)
 }
 
 func (s *Service) isClosed() bool {
-	s.codex.proc.mu.Lock()
-	closed := s.closed
-	s.codex.proc.mu.Unlock()
-	return closed
+	return s == nil || s.closed.Load()
 }
 
 // SweepExpiredSettledSessions archives settled sessions whose SettledAt is at or past

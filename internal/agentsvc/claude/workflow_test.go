@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kilingzhang/claude-sdk-go/protocol"
+	"github.com/kilingzhang/claude-sdk-go/transport"
 	"kong/internal/agentsvc"
 )
 
@@ -25,7 +27,7 @@ type wfTestFakeProc struct {
 	written []string
 }
 
-func (f *wfTestFakeProc) factory(_ context.Context, _ LaunchSpec) (ProcessPipes, error) {
+func (f *wfTestFakeProc) factory(_ context.Context, _ transport.LaunchSpec) (transport.ProcessPipes, error) {
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
 	errR, errW := io.Pipe()
@@ -58,9 +60,9 @@ func (f *wfTestFakeProc) factory(_ context.Context, _ LaunchSpec) (ProcessPipes,
 				}
 				_ = json.Unmarshal(env.Request, &req)
 				respPayload := map[string]any{"ok": true}
-				if req.Subtype == ControlSubtypeInitialize {
+				if req.Subtype == protocol.ControlSubtypeInitialize {
 					respPayload = map[string]any{"session_id": "claude-wf-sess-1"}
-				} else if req.Subtype == ControlSubtypeMCPServerStatus {
+				} else if req.Subtype == protocol.ControlSubtypeMCPServerStatus {
 					respPayload = map[string]any{"mcpServers": []map[string]any{}}
 				}
 				f.emit(map[string]any{
@@ -75,7 +77,7 @@ func (f *wfTestFakeProc) factory(_ context.Context, _ LaunchSpec) (ProcessPipes,
 		}
 	}()
 
-	return ProcessPipes{
+	return transport.ProcessPipes{
 		PID:    88888,
 		Stdin:  inW,
 		Stdout: outR,
@@ -133,30 +135,30 @@ func waitForCondition(t *testing.T, timeout time.Duration, desc string, fn func(
 
 func TestClaudeWorkflowRunHandlesAndSettleHelpers(t *testing.T) {
 	rawWF := json.RawMessage(`{"taskType":"local_workflow","runId":"run-1","transcriptDir":"/tmp/tx","scriptPath":"/tmp/s.js"}`)
-	handles := ParseWorkflowRunHandles(rawWF)
+	handles := protocol.ParseWorkflowRunHandles(rawWF)
 	if handles == nil || handles.RunID != "run-1" || handles.TranscriptDir != "/tmp/tx" || handles.ScriptPath != "/tmp/s.js" {
 		t.Fatalf("unexpected ParseWorkflowRunHandles result: %+v", handles)
 	}
-	if ParseWorkflowRunHandles(json.RawMessage(`{"taskType":"local_agent","runId":"r"}`)) != nil {
+	if protocol.ParseWorkflowRunHandles(json.RawMessage(`{"taskType":"local_agent","runId":"r"}`)) != nil {
 		t.Fatal("non-workflow taskType must return nil RunHandles")
 	}
 
-	if !IsClaudeSubagentAsyncLaunchAck(json.RawMessage(`{"isAsync":true,"status":"async_launched"}`), nil) {
+	if !protocol.IsSubagentAsyncLaunchAck(json.RawMessage(`{"isAsync":true,"status":"async_launched"}`), nil) {
 		t.Fatal("expected isAsync launch ACK detection")
 	}
-	if !IsClaudeSubagentAsyncLaunchAck(nil, json.RawMessage(`"Async agent launched successfully. agentId: a1"`)) {
+	if !protocol.IsSubagentAsyncLaunchAck(nil, json.RawMessage(`"Async agent launched successfully. agentId: a1"`)) {
 		t.Fatal("expected async launch text detection")
 	}
-	if ClaudeToolResultSettlesSubagent(false, rawWF, nil) {
+	if protocol.ToolResultSettlesSubagent(false, rawWF, nil) {
 		t.Fatal("local_workflow handle ACK must not settle subagent")
 	}
-	if ClaudeToolResultSettlesSubagent(false, json.RawMessage(`{"status":"async_launched"}`), nil) {
+	if protocol.ToolResultSettlesSubagent(false, json.RawMessage(`{"status":"async_launched"}`), nil) {
 		t.Fatal("async_launched ACK must not settle subagent")
 	}
-	if !ClaudeToolResultSettlesSubagent(false, nil, json.RawMessage(`"Final subagent answer."`)) {
+	if !protocol.ToolResultSettlesSubagent(false, nil, json.RawMessage(`"Final subagent answer."`)) {
 		t.Fatal("synchronous final text must settle subagent")
 	}
-	if !ClaudeToolResultSettlesSubagent(true, json.RawMessage(`{"status":"async_launched"}`), nil) {
+	if !protocol.ToolResultSettlesSubagent(true, json.RawMessage(`{"status":"async_launched"}`), nil) {
 		t.Fatal("error tool_result must always settle subagent")
 	}
 }

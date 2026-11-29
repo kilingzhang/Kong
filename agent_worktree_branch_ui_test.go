@@ -6,7 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"kong/locales"
 )
 
@@ -33,13 +33,13 @@ func TestBranchPickerWorktreeBadgesReuseAndPRCheckoutUI(t *testing.T) {
 	pv := a.agent.ensurePaneView(blk.ID)
 	pv.tdMenusA.tdBranchMenuOpen = true
 	pv.wsGitA.wsBranchesRoot = proj.RootPath
-	pv.wsGitA.wsBranches = []kongd.FSGitBranchItem{
+	pv.wsGitA.wsBranches = []kongrpc.FSGitBranchItem{
 		{Name: "main", Current: true, IsDefault: true, WorktreePath: "/tmp/repo"},
 		{Name: "feat/other-wt", WorktreePath: "/tmp/wt/kong/feat-other"},
 		{Name: "origin/release", Remote: true},
 	}
 
-	sum := kongd.FSGitSummaryOutput{IsRepo: true, Branch: "main", DefaultBranch: "main"}
+	sum := kongrpc.FSGitSummaryOutput{IsRepo: true, Branch: "main", DefaultBranch: "main"}
 
 	tt := ui.NewTester(func(c *ui.Context) {
 		theme := c.Theme()

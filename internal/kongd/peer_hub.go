@@ -5,6 +5,7 @@ package kongd
 import (
 	"context"
 	"kong/internal/agentsvc"
+	"kong/internal/kongrpc"
 	"kong/internal/termsvc"
 	"slices"
 	"strings"
@@ -18,15 +19,15 @@ type peerRemoteAttachKey struct {
 }
 
 type peerConnectedSession struct {
-	cli  *Client
-	boot BootstrapOutput
+	cli  *kongrpc.Client
+	boot kongrpc.BootstrapOutput
 }
 
 type peerEntry struct {
-	record               HostRecord
+	record               kongrpc.HostRecord
 	mu                   sync.RWMutex
-	connector            *HostConnector[*peerConnectedSession]
-	client               *Client
+	connector            *kongrpc.HostConnector[*peerConnectedSession]
+	client               *kongrpc.Client
 	online               bool
 	connecting           bool
 	activeRoute          string
@@ -40,22 +41,30 @@ type peerEntry struct {
 	lastError            string
 	lastDialedToken      string
 	lastDialedFP         string
-	channelStatuses      []ChannelStatus
+	channelStatuses      []kongrpc.ChannelStatus
 	hostID               string
 	label                string
 	caps                 peerCapabilityFlags
 	idx                  peerIndexSyncState
+	presence             peerPresenceState
 	terminals            []termsvc.SessionInfo
 	drafts               map[string]agentsvc.ComposerDraft
-	nodeConfig           *NodeConfig
-	extensions           []ExtensionStatusInfo
-	proxyTransport       ClientTransportCache
+	nodeConfig           *kongrpc.NodeConfig
+	extensions           []kongrpc.ExtensionStatusInfo
+	proxyTransport       kongrpc.ClientTransportCache
 	closed               bool
 }
 
+type peerPresenceState struct {
+	state      kongrpc.NodePresenceState
+	reason     string
+	lastSeenMs int64
+	dormant    bool
+}
+
 type peerCapabilityFlags struct {
-	capabilities   *NodeCapabilities
-	card           *NodeCard
+	capabilities   *kongrpc.NodeCapabilities
+	card           *kongrpc.NodeCard
 	translateReady bool
 	allowBorrow    bool
 	selfLoop       bool
@@ -71,7 +80,7 @@ type peerHub struct {
 	started          bool
 	ctx              context.Context
 	cancel           context.CancelFunc
-	localNetFn       func(ctx context.Context) LocalNetSnapshot
+	localNetFn       func(ctx context.Context) kongrpc.LocalNetSnapshot
 	peers            map[string]*peerEntry // recordID -> peerEntry
 	remoteSubs       map[peerRemoteAttachKey]map[*controlConn]struct{}
 	connRemoteSub    map[*controlConn]map[peerRemoteAttachKey]struct{}
@@ -166,7 +175,7 @@ func (h *peerHub) closePeer(p *peerEntry) {
 	p.proxyTransport.Close()
 }
 
-// NotifyNetworkChanged wakes all peer connectors when the host OS network path changes.
+// NotifyNetworkChanged wakes eligible peer connectors when the host OS network path changes.
 func (h *peerHub) NotifyNetworkChanged() {
 	if h == nil {
 		return
@@ -187,9 +196,31 @@ func (h *peerHub) NotifyNetworkChanged() {
 	}
 }
 
-func dialInputFromHostRecord(rec HostRecord) HostDialInput {
-	card := NodeCardFromHostRecord(rec)
-	return HostDialInput{
+// SetLocalSleeping pauses or unpauses all peer connectors when the local host
+// enters or exits system sleep.
+func (h *peerHub) SetLocalSleeping(sleeping bool) {
+	if h == nil {
+		return
+	}
+	h.mu.RLock()
+	peers := make([]*peerEntry, 0, len(h.peers))
+	for _, p := range h.peers {
+		peers = append(peers, p)
+	}
+	h.mu.RUnlock()
+	for _, p := range peers {
+		p.mu.RLock()
+		conn := p.connector
+		p.mu.RUnlock()
+		if conn != nil {
+			conn.SetPaused(sleeping)
+		}
+	}
+}
+
+func dialInputFromHostRecord(rec kongrpc.HostRecord) kongrpc.HostDialInput {
+	card := kongrpc.NodeCardFromHostRecord(rec)
+	return kongrpc.HostDialInput{
 		Card:         card,
 		RawEndpoints: slices.Clone(rec.Endpoints),
 		SSHEndpoint:  sshEndpointFromRecord(rec),
@@ -216,7 +247,7 @@ func (h *peerHub) Reconcile() {
 	}
 	parentCtx := h.ctx
 
-	desired := make(map[string]HostRecord, len(out.Hosts))
+	desired := make(map[string]kongrpc.HostRecord, len(out.Hosts))
 	var staleSelfIDs []string
 	for _, rec := range out.Hosts {
 		if rec.HostID != "" && strings.EqualFold(strings.TrimSpace(rec.HostID), strings.TrimSpace(h.server.hostID)) {
@@ -242,6 +273,8 @@ func (h *peerHub) Reconcile() {
 			continue
 		}
 		p.mu.Lock()
+		cardChanged := !nodeCardEqualIgnoringHeartbeat(p.record.Card, rec.Card)
+		hbAdvanced := !p.online && cardHeartbeatAtMs(rec.Card) > cardHeartbeatAtMs(p.record.Card)
 		credOrCardChanged := !slices.Equal(p.record.Endpoints, rec.Endpoints) ||
 			p.record.Token != rec.Token ||
 			p.record.RelayURL != rec.RelayURL ||
@@ -251,24 +284,31 @@ func (h *peerHub) Reconcile() {
 			p.record.SSHAgent != rec.SSHAgent ||
 			p.record.AuthFailed != rec.AuthFailed ||
 			p.record.Label != rec.Label ||
-			!nodeCardEqual(p.record.Card, rec.Card)
+			cardChanged ||
+			hbAdvanced
 		if credOrCardChanged {
 			p.record = rec
 			p.authFailed = rec.AuthFailed
 			p.authError = rec.AuthError
-			nc := NodeCardFromHostRecord(rec)
+			nc := kongrpc.NodeCardFromHostRecord(rec)
 			p.caps.card = &nc
 			toUpdate = append(toUpdate, p)
+		} else if cardHeartbeatAtMs(rec.Card) > cardHeartbeatAtMs(p.record.Card) {
+			p.record = rec
+			nc := kongrpc.NodeCardFromHostRecord(rec)
+			p.caps.card = &nc
 		}
 		p.mu.Unlock()
 	}
 
 	var toStart []*peerEntry
+	now := time.Now()
 	for id, rec := range desired {
 		if _, exists := h.peers[id]; exists {
 			continue
 		}
-		nc := NodeCardFromHostRecord(rec)
+		nc := kongrpc.NodeCardFromHostRecord(rec)
+		effState, lastSeenMs, reason := nc.EffectivePresence(now)
 		p := &peerEntry{
 			record:     rec,
 			hostID:     rec.HostID,
@@ -277,6 +317,12 @@ func (h *peerHub) Reconcile() {
 			authError:  rec.AuthError,
 			caps: peerCapabilityFlags{
 				card: &nc,
+			},
+			presence: peerPresenceState{
+				state:      effState,
+				reason:     reason,
+				lastSeenMs: lastSeenMs,
+				dormant:    kongrpc.IsDormantPresenceState(effState),
 			},
 		}
 		h.peers[id] = p
@@ -317,18 +363,18 @@ func (h *peerHub) startPeerConnector(parent context.Context, p *peerEntry) {
 	p.mu.RUnlock()
 
 	source := peerSourceForHostRecord(rec)
-	var connector *HostConnector[*peerConnectedSession]
-	connector = NewHostConnector(HostConnectorConfig[*peerConnectedSession]{
+	var connector *kongrpc.HostConnector[*peerConnectedSession]
+	connector = kongrpc.NewHostConnector(kongrpc.HostConnectorConfig[*peerConnectedSession]{
 		InitialInput: dialInputFromHostRecord(rec),
 		Source:       source,
-		LocalNet: func(ctx context.Context) LocalNetSnapshot {
+		LocalNet: func(ctx context.Context) kongrpc.LocalNetSnapshot {
 			h.mu.RLock()
 			fn := h.localNetFn
 			h.mu.RUnlock()
 			if fn != nil {
 				return fn(ctx)
 			}
-			snap := DetectLocalNetSnapshot()
+			snap := kongrpc.DetectLocalNetSnapshot()
 			if h.server != nil && h.server.tailnetReady() {
 				snap.TailscaleReady = true
 				snap.HasAnyNetwork = true
@@ -349,16 +395,16 @@ func (h *peerHub) startPeerConnector(parent context.Context, p *peerEntry) {
 				sess.cli.Close(context.Background())
 			}
 		},
-		OnConnected: func(out HostDialOutcome[*peerConnectedSession], upgraded bool) {
+		OnConnected: func(out kongrpc.HostDialOutcome[*peerConnectedSession], upgraded bool) {
 			h.handlePeerConnectedOutcome(parent, p, connector, out, upgraded)
 		},
-		OnDisconnected: func(dErr error, statuses []ChannelStatus) {
+		OnDisconnected: func(dErr error, statuses []kongrpc.ChannelStatus) {
 			h.handlePeerDisconnectedOutcome(p, dErr, statuses)
 		},
-		OnStateChanged: func(state HostState, statuses []ChannelStatus, lastErr string) {
+		OnStateChanged: func(state kongrpc.HostState, statuses []kongrpc.ChannelStatus, lastErr string) {
 			h.handlePeerStateChanged(p, state, statuses, lastErr)
 		},
-		OnRefreshAuth: func(ctx context.Context) (HostDialInput, bool) {
+		OnRefreshAuth: func(ctx context.Context) (kongrpc.HostDialInput, bool) {
 			return h.refreshPeerAuth(ctx, p)
 		},
 		OnAuthFailed: func(authErr string) {
@@ -367,10 +413,7 @@ func (h *peerHub) startPeerConnector(parent context.Context, p *peerEntry) {
 	})
 
 	if initiallyAuthFailed {
-		connector.mu.Lock()
-		connector.authFailed = true
-		connector.authErr = initialAuthErr
-		connector.mu.Unlock()
+		connector.SetInitialAuthFailure(initialAuthErr)
 	}
 
 	p.mu.Lock()
@@ -384,7 +427,7 @@ func (h *peerHub) startPeerConnector(parent context.Context, p *peerEntry) {
 	connector.Start(parent)
 }
 
-func (h *peerHub) handlePeerConnectedOutcome(parent context.Context, p *peerEntry, connector *HostConnector[*peerConnectedSession], out HostDialOutcome[*peerConnectedSession], upgraded bool) {
+func (h *peerHub) handlePeerConnectedOutcome(parent context.Context, p *peerEntry, connector *kongrpc.HostConnector[*peerConnectedSession], out kongrpc.HostDialOutcome[*peerConnectedSession], upgraded bool) {
 	sess := out.Conn
 	if sess == nil || sess.cli == nil {
 		return
@@ -413,7 +456,7 @@ func (h *peerHub) handlePeerConnectedOutcome(parent context.Context, p *peerEntr
 		return
 	}
 
-	var prevCli *Client
+	var prevCli *kongrpc.Client
 	p.mu.Lock()
 	if p.closed {
 		p.mu.Unlock()
@@ -426,7 +469,7 @@ func (h *peerHub) handlePeerConnectedOutcome(parent context.Context, p *peerEntr
 	p.connecting = false
 	p.activeRoute = out.Channel
 	if p.activeRoute == "" {
-		p.activeRoute = TransportForEndpoint(out.Endpoint)
+		p.activeRoute = kongrpc.TransportForEndpoint(out.Endpoint)
 	}
 	p.activeEndpoint = out.Endpoint
 	p.irohPathKind = ""
@@ -439,6 +482,11 @@ func (h *peerHub) handlePeerConnectedOutcome(parent context.Context, p *peerEntr
 	p.authFailed = false
 	p.authError = ""
 	p.lastError = ""
+	p.presence = peerPresenceState{
+		state:      kongrpc.NodePresenceOnline,
+		lastSeenMs: time.Now().UnixMilli(),
+		dormant:    false,
+	}
 	p.channelStatuses = slices.Clone(out.Statuses)
 	if boot.ServerStatus.HostID != "" {
 		p.hostID = boot.ServerStatus.HostID
@@ -446,7 +494,7 @@ func (h *peerHub) handlePeerConnectedOutcome(parent context.Context, p *peerEntr
 	if boot.ServerStatus.HostLabel != "" {
 		p.label = boot.ServerStatus.HostLabel
 	}
-	var bootCard *NodeCard
+	var bootCard *kongrpc.NodeCard
 	if boot.ServerStatus.NodeCard != nil {
 		nc := boot.ServerStatus.NodeCard.Normalized()
 		p.caps.card = &nc
@@ -497,15 +545,37 @@ func (h *peerHub) handlePeerConnectedOutcome(parent context.Context, p *peerEntr
 	h.broadcastMeshNodesChanged()
 }
 
-func (h *peerHub) handlePeerDisconnectedOutcome(p *peerEntry, dErr error, statuses []ChannelStatus) {
-	var staleCli *Client
+func (h *peerHub) handlePeerDisconnectedOutcome(p *peerEntry, dErr error, statuses []kongrpc.ChannelStatus) {
+	var staleCli *kongrpc.Client
+	p.mu.RLock()
+	conn := p.connector
+	p.mu.RUnlock()
+	var pState kongrpc.NodePresenceState
+	var pReason string
+	var pSeenMs int64
+	var pDormant bool
+	if conn != nil {
+		pState, pReason, pSeenMs, pDormant = conn.PresenceSnapshot()
+	}
+
 	p.mu.Lock()
 	staleCli = p.client
 	p.client = nil
 	p.online = false
 	p.connecting = false
 	p.disconnectCount++
-	if dErr != nil {
+	if conn != nil {
+		p.presence = peerPresenceState{
+			state:      pState,
+			reason:     pReason,
+			lastSeenMs: pSeenMs,
+			dormant:    pDormant,
+		}
+	}
+	if pState == kongrpc.NodePresenceStopped || pState == kongrpc.NodePresenceSleeping {
+		p.lastError = ""
+		p.lastDisconnectReason = pReason
+	} else if dErr != nil {
 		p.lastError = dErr.Error()
 		p.lastDisconnectReason = dErr.Error()
 	}
@@ -520,17 +590,38 @@ func (h *peerHub) handlePeerDisconnectedOutcome(p *peerEntry, dErr error, status
 	h.broadcastMeshNodesChanged()
 }
 
-func (h *peerHub) handlePeerStateChanged(p *peerEntry, state HostState, statuses []ChannelStatus, lastErr string) {
+func (h *peerHub) handlePeerStateChanged(p *peerEntry, state kongrpc.HostState, statuses []kongrpc.ChannelStatus, lastErr string) {
+	p.mu.RLock()
+	conn := p.connector
+	p.mu.RUnlock()
+	var pState kongrpc.NodePresenceState
+	var pReason string
+	var pSeenMs int64
+	var pDormant bool
+	if conn != nil {
+		pState, pReason, pSeenMs, pDormant = conn.PresenceSnapshot()
+	}
+
 	p.mu.Lock()
-	p.connecting = state == HostStateDialing
-	if state != HostStateConnected {
+	p.connecting = state == kongrpc.HostStateDialing
+	if state != kongrpc.HostStateConnected {
 		p.online = false
 	}
-	if lastErr != "" {
+	if conn != nil {
+		p.presence = peerPresenceState{
+			state:      pState,
+			reason:     pReason,
+			lastSeenMs: pSeenMs,
+			dormant:    pDormant,
+		}
+	}
+	if state == kongrpc.HostStateOffline && (pState == kongrpc.NodePresenceStopped || pState == kongrpc.NodePresenceSleeping) {
+		p.lastError = ""
+	} else if lastErr != "" {
 		p.lastError = lastErr
 	}
 	if len(statuses) > 0 {
-		if state == HostStateConnected {
+		if state == kongrpc.HostStateConnected {
 			for _, st := range statuses {
 				if st.Active && st.RTTMs > 0 {
 					p.rttMs = st.RTTMs
@@ -544,15 +635,15 @@ func (h *peerHub) handlePeerStateChanged(p *peerEntry, state HostState, statuses
 	h.scheduleMeshNodesChanged()
 }
 
-func (h *peerHub) syncMeshProfileWithPeer(ctx context.Context, cli *Client) {
+func (h *peerHub) syncMeshProfileWithPeer(ctx context.Context, cli *kongrpc.Client) {
 	if h == nil || h.server == nil || cli == nil {
 		return
 	}
 	syncCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
 	localProf := h.server.MeshProfileSnapshot()
-	var out MeshProfileSyncOutput
-	if _, err := cli.Call(syncCtx, "mesh.profile.sync", MeshProfileSyncInput{
+	var out kongrpc.MeshProfileSyncOutput
+	if _, err := cli.Call(syncCtx, "mesh.profile.sync", kongrpc.MeshProfileSyncInput{
 		Profile:   localProf,
 		Forwarded: true,
 	}, &out); err != nil {
@@ -563,12 +654,12 @@ func (h *peerHub) syncMeshProfileWithPeer(ctx context.Context, cli *Client) {
 
 // BroadcastMeshProfile asynchronously pushes a locally updated MeshProfile to
 // all online direct peers (single hop: Forwarded=true prevents rebroadcast storms).
-func (h *peerHub) BroadcastMeshProfile(profile MeshProfile) {
+func (h *peerHub) BroadcastMeshProfile(profile kongrpc.MeshProfile) {
 	if h == nil || h.server == nil {
 		return
 	}
 	h.mu.RLock()
-	var targets []*Client
+	var targets []*kongrpc.Client
 	for _, p := range h.peers {
 		p.mu.RLock()
 		if p.online && p.client != nil {
@@ -579,11 +670,11 @@ func (h *peerHub) BroadcastMeshProfile(profile MeshProfile) {
 	h.mu.RUnlock()
 
 	for _, cli := range targets {
-		go func(c *Client) {
+		go func(c *kongrpc.Client) {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			var out MeshProfileSyncOutput
-			if _, err := c.Call(ctx, "mesh.profile.sync", MeshProfileSyncInput{
+			var out kongrpc.MeshProfileSyncOutput
+			if _, err := c.Call(ctx, "mesh.profile.sync", kongrpc.MeshProfileSyncInput{
 				Profile:   profile,
 				Forwarded: true,
 			}, &out); err == nil {

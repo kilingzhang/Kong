@@ -17,7 +17,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 
@@ -25,17 +24,17 @@ import (
 	"kong/internal/testpreview"
 )
 
-func emitM2ServerRequest(tr *testMockTransport, id any, method string, params any) (protocol.Response, error) {
+func emitM2ServerRequest(tr *testMockTransport, id any, method string, params any) (agentsvc.MockJSONRPCResponse, error) {
 	tr.mu.Lock()
 	fn := tr.reqFn
 	tr.mu.Unlock()
 	if fn == nil {
-		return protocol.Response{}, fmt.Errorf("mock transport reqFn is nil")
+		return agentsvc.MockJSONRPCResponse{}, fmt.Errorf("mock transport reqFn is nil")
 	}
 	raw, _ := json.Marshal(params)
-	return fn(context.Background(), protocol.Request{
+	return fn(context.Background(), agentsvc.MockJSONRPCRequest{
 		JSONRPC: "2.0",
-		ID:      protocol.RequestID{Value: id},
+		ID:      agentsvc.MockJSONRPCID{Value: id},
 		Method:  method,
 		Params:  raw,
 	})
@@ -80,12 +79,12 @@ func requireButtonByAccessOrText(t *testing.T, tt *testpreview.Tester, label str
 	return ui.Rect{}
 }
 
-func m2BaseSendHandler(h *agentTestHarness, custom func(h *agentTestHarness, tr *testMockTransport, req protocol.Request) (protocol.Response, bool, error)) func(tr *testMockTransport, req protocol.Request) (protocol.Response, error) {
+func m2BaseSendHandler(h *agentTestHarness, custom func(h *agentTestHarness, tr *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error)) func(tr *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
 	var (
 		mu      sync.Mutex
 		turnSeq int
 	)
-	return func(tr *testMockTransport, req protocol.Request) (protocol.Response, error) {
+	return func(tr *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
 		if custom != nil {
 			if resp, handled, err := custom(h, tr, req); handled {
 				return resp, err
@@ -102,7 +101,7 @@ func m2BaseSendHandler(h *agentTestHarness, custom func(h *agentTestHarness, tr 
 				"sandbox":           map[string]any{"type": "workspaceWrite"},
 				"thread":            mockThreadPayload("thr-m2", h.repoDir),
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "turn/start":
 			mu.Lock()
 			turnSeq++
@@ -119,14 +118,14 @@ func m2BaseSendHandler(h *agentTestHarness, custom func(h *agentTestHarness, tr 
 					"turn":     turnObj,
 				})
 			}()
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "thread/read":
 			b, _ := json.Marshal(map[string]any{
 				"thread": mockThreadPayload("thr-m2", h.repoDir),
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		default:
-			return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
 		}
 	}
 }
@@ -175,10 +174,10 @@ func waitForEventMatching(t *testing.T, h *agentTestHarness, a *app, tt *testpre
 	return agentsvc.SessionEvent{}
 }
 
-func newM2AppHarness(t *testing.T, custom func(h *agentTestHarness, tr *testMockTransport, req protocol.Request) (protocol.Response, bool, error)) (*agentTestHarness, *app, *testpreview.Tester, agentsvc.Project, agentsvc.Session, string) {
+func newM2AppHarness(t *testing.T, custom func(h *agentTestHarness, tr *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error)) (*agentTestHarness, *app, *testpreview.Tester, agentsvc.Project, agentsvc.Session, string) {
 	t.Helper()
 	var h *agentTestHarness
-	h = newAgentTestHarness(t, func(tr *testMockTransport, req protocol.Request) (protocol.Response, error) {
+	h = newAgentTestHarness(t, func(tr *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
 		return m2BaseSendHandler(h, custom)(tr, req)
 	})
 	a := newApp()
@@ -247,7 +246,7 @@ func TestAgentM2ApprovalsAndUserInputDeckAndAttribution(t *testing.T) {
 		mu    sync.Mutex
 		turns []any
 	)
-	h, a, tt, _, sess, blkID := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req protocol.Request) (protocol.Response, bool, error) {
+	h, a, tt, _, sess, blkID := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
 		if req.Method == "thread/read" {
 			mu.Lock()
 			cp := append([]any(nil), turns...)
@@ -260,16 +259,16 @@ func TestAgentM2ApprovalsAndUserInputDeckAndAttribution(t *testing.T) {
 					"status": map[string]any{"type": "idle"},
 				},
 			})
-			return protocol.Response{ID: req.ID, Result: b}, true, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, true, nil
 		}
-		return protocol.Response{}, false, nil
+		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
 	_ = os.WriteFile(filepath.Join(h.repoDir, "README.md"), []byte("# Original\nline 2\n"), 0o644)
 	_ = os.WriteFile(filepath.Join(h.repoDir, "old.go"), []byte("package main\nfunc oldFn() {}\n"), 0o644)
 
 	tx := a.msg()
 	type rpcResp struct {
-		resp protocol.Response
+		resp agentsvc.MockJSONRPCResponse
 		err  error
 	}
 
@@ -333,12 +332,14 @@ func TestAgentM2ApprovalsAndUserInputDeckAndAttribution(t *testing.T) {
 	if resCmd.err != nil {
 		t.Fatal(resCmd.err)
 	}
-	var cmdDec protocol.CommandExecutionRequestApprovalResponse
+	var cmdDec struct {
+		Decision string `json:"decision"`
+	}
 	if err := json.Unmarshal(resCmd.resp.Result, &cmdDec); err != nil {
 		t.Fatal(err)
 	}
-	if cmdDec.Decision.Value != protocol.CommandExecutionApprovalDecisionAccept {
-		t.Fatalf("expected accept decision on Allow once click, got %#v", cmdDec.Decision.Value)
+	if cmdDec.Decision != "accept" {
+		t.Fatalf("expected accept decision on Allow once click, got %#v", cmdDec.Decision)
 	}
 	evResolved := waitForEventMatching(t, h, a, tt, func(ev agentsvc.SessionEvent) bool {
 		return ev.Type == "request_resolved" && ev.RequestID == reqCmd.ID
@@ -509,7 +510,9 @@ func TestAgentM2ApprovalsAndUserInputDeckAndAttribution(t *testing.T) {
 		if resPerm.err != nil {
 			t.Fatal(resPerm.err)
 		}
-		var permDec protocol.PermissionsRequestApprovalResponse
+		var permDec struct {
+			Scope *string `json:"scope"`
+		}
 		if err := json.Unmarshal(resPerm.resp.Result, &permDec); err != nil {
 			t.Fatal(err)
 		}
@@ -648,7 +651,11 @@ func TestAgentM2ApprovalsAndUserInputDeckAndAttribution(t *testing.T) {
 	if resUI.err != nil {
 		t.Fatal(resUI.err)
 	}
-	var uiDec protocol.ToolRequestUserInputResponse
+	var uiDec struct {
+		Answers map[string]struct {
+			Answers []string `json:"answers"`
+		} `json:"answers"`
+	}
 	if err := json.Unmarshal(resUI.resp.Result, &uiDec); err != nil {
 		t.Fatal(err)
 	}
@@ -703,11 +710,13 @@ func TestAgentM2ApprovalsAndUserInputDeckAndAttribution(t *testing.T) {
 	if resMCP.err != nil {
 		t.Fatal(resMCP.err)
 	}
-	var mcpDec protocol.McpServerElicitationRequestResponse
+	var mcpDec struct {
+		Action string `json:"action"`
+	}
 	if err := json.Unmarshal(resMCP.resp.Result, &mcpDec); err != nil {
 		t.Fatal(err)
 	}
-	if mcpDec.Action != protocol.McpServerElicitationActionAccept {
+	if mcpDec.Action != "accept" {
 		t.Fatalf("expected MCP accept action, got %v", mcpDec.Action)
 	}
 	waitForEventMatching(t, h, a, tt, func(ev agentsvc.SessionEvent) bool {
@@ -854,8 +863,9 @@ func TestAgentM2DeckDisclosureMotionOffAndReduceMotion(t *testing.T) {
 		t.Fatalf("expected immediate inline question card on frame 0 under motionOff, texts=%v", tt.Texts())
 	}
 	inRectOpenOff, _ := tt.Find(inputLabel)
-	// Composer sits below composer-deck in a bottom-anchored composer-wrap, so composer bottom stays anchored.
-	if math.Abs(float64((inRectOpenOff.Y+inRectOpenOff.H)-(inRectClosed.Y+inRectClosed.H))) > 1.5 {
+	// Composer sits below composer-deck in a bottom-anchored composer-wrap; while a request deck is open,
+	// composer-body uses compact vertical padding/gap (12/10 + 6 vs 26/22 + 10), shifting the input bottom down by 16px.
+	if math.Abs(float64((inRectOpenOff.Y+inRectOpenOff.H)-(inRectClosed.Y+inRectClosed.H))-16) > 1.5 {
 		t.Fatalf("expected bottom-anchored composer during deck open: before=%+v after=%+v", inRectClosed, inRectOpenOff)
 	}
 	if hdrOpenOff.Y >= inRectOpenOff.Y {
@@ -889,7 +899,7 @@ func TestAgentM2DeckDisclosureMotionOffAndReduceMotion(t *testing.T) {
 	tt.Advance(24 * time.Millisecond)
 	tt.Frame()
 	inAnim, _ := tt.Find(inputLabel)
-	if math.Abs(float64((inAnim.Y+inAnim.H)-(inRectClosed.Y+inRectClosed.H))) > 1.5 {
+	if math.Abs(float64((inAnim.Y+inAnim.H)-(inRectClosed.Y+inRectClosed.H))-16) > 1.5 {
 		t.Fatalf("expected composer bottom fixed while deck animates open: before=%+v anim=%+v", inRectClosed, inAnim)
 	}
 	tt.Advance(320 * time.Millisecond)
@@ -932,21 +942,24 @@ func TestAgentM2DeckDisclosureMotionOffAndReduceMotion(t *testing.T) {
 // ============================================================================
 
 func TestAgentM2MidTurnSteerTimelineAndTrackScroll(t *testing.T) {
+	type mockTurnSteerParams struct {
+		ExpectedTurnID string `json:"expectedTurnId"`
+	}
 	var (
 		mu         sync.Mutex
-		steerCalls []protocol.TurnSteerParams
+		steerCalls []mockTurnSteerParams
 	)
-	h, a, tt, _, sess, blkID := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req protocol.Request) (protocol.Response, bool, error) {
+	h, a, tt, _, sess, blkID := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
 		if req.Method == "turn/steer" {
-			var p protocol.TurnSteerParams
+			var p mockTurnSteerParams
 			_ = json.Unmarshal(req.Params, &p)
 			mu.Lock()
 			steerCalls = append(steerCalls, p)
 			mu.Unlock()
 			b, _ := json.Marshal(map[string]any{"turnId": p.ExpectedTurnID})
-			return protocol.Response{ID: req.ID, Result: b}, true, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, true, nil
 		}
-		return protocol.Response{}, false, nil
+		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
 	tx := a.msg()
 	pv := a.agent.ensurePaneView(blkID)
@@ -1199,10 +1212,12 @@ func TestAgentM2SmartComposerPasteDropContextRingPolishAndNarrowI18n(t *testing.
 		turnCalls      int
 		startedInputs  [][]any
 	)
-	h, a, tt, _, sess, blkID := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req protocol.Request) (protocol.Response, bool, error) {
+	h, a, tt, _, sess, blkID := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
 		switch req.Method {
 		case "fuzzyFileSearch":
-			var p protocol.FuzzyFileSearchParams
+			var p struct {
+				Query string `json:"query"`
+			}
 			_ = json.Unmarshal(req.Params, &p)
 			mu.Lock()
 			lastSearchQ = p.Query
@@ -1227,7 +1242,7 @@ func TestAgentM2SmartComposerPasteDropContextRingPolishAndNarrowI18n(t *testing.
 					},
 				},
 			})
-			return protocol.Response{ID: req.ID, Result: b}, true, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, true, nil
 		case "skills/list":
 			b, _ := json.Marshal(map[string]any{
 				"data": []any{
@@ -1247,7 +1262,7 @@ func TestAgentM2SmartComposerPasteDropContextRingPolishAndNarrowI18n(t *testing.
 					},
 				},
 			})
-			return protocol.Response{ID: req.ID, Result: b}, true, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, true, nil
 		case "thread/compact/start":
 			var raw map[string]any
 			_ = json.Unmarshal(req.Params, &raw)
@@ -1288,12 +1303,12 @@ func TestAgentM2SmartComposerPasteDropContextRingPolishAndNarrowI18n(t *testing.
 					},
 				})
 			}()
-			return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, true, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, true, nil
 		case "turn/interrupt":
 			mu.Lock()
 			interruptCalls++
 			mu.Unlock()
-			return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, true, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, true, nil
 		case "turn/start":
 			var raw map[string]any
 			_ = json.Unmarshal(req.Params, &raw)
@@ -1317,9 +1332,9 @@ func TestAgentM2SmartComposerPasteDropContextRingPolishAndNarrowI18n(t *testing.
 					"turn":     turnObj,
 				})
 			}()
-			return protocol.Response{ID: req.ID, Result: b}, true, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, true, nil
 		}
-		return protocol.Response{}, false, nil
+		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
 	_ = os.WriteFile(filepath.Join(h.repoDir, "codex_composer_smart.go"), []byte("package main\n"), 0o644)
 	_ = os.WriteFile(filepath.Join(h.repoDir, "codex_ui.go"), []byte("package main\n"), 0o644)
@@ -1991,7 +2006,7 @@ func TestAgentM2RenderArtifacts(t *testing.T) {
 		return outPath
 	}
 
-	h, a, tt, _, sess, blkID := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req protocol.Request) (protocol.Response, bool, error) {
+	h, a, tt, _, sess, blkID := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
 		switch req.Method {
 		case "fuzzyFileSearch":
 			b, _ := json.Marshal(map[string]any{
@@ -2000,7 +2015,7 @@ func TestAgentM2RenderArtifacts(t *testing.T) {
 					map[string]any{"root": h.repoDir, "path": "codex_composer_smart.go", "file_name": "codex_composer_smart.go", "score": 90, "indices": []int{0, 1, 2, 3, 4}, "match_type": "file"},
 				},
 			})
-			return protocol.Response{ID: req.ID, Result: b}, true, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, true, nil
 		case "skills/list":
 			b, _ := json.Marshal(map[string]any{
 				"data": []any{
@@ -2013,9 +2028,9 @@ func TestAgentM2RenderArtifacts(t *testing.T) {
 					},
 				},
 			})
-			return protocol.Response{ID: req.ID, Result: b}, true, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, true, nil
 		}
-		return protocol.Response{}, false, nil
+		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
 	tt.SetSize(1160, 760)
 	pv := a.agent.ensurePaneView(blkID)
@@ -2373,7 +2388,7 @@ func TestAgentM2OptionalTailItems(t *testing.T) {
 	sv := a.agent.sessions[sess.ID]
 
 	type rpcResp struct {
-		resp protocol.Response
+		resp agentsvc.MockJSONRPCResponse
 		err  error
 	}
 
@@ -2401,13 +2416,18 @@ func TestAgentM2OptionalTailItems(t *testing.T) {
 	if resRule.err != nil {
 		t.Fatal(resRule.err)
 	}
-	var decRule protocol.CommandExecutionRequestApprovalResponse
+	var decRule struct {
+		Decision struct {
+			AcceptWithExecpolicyAmendment *struct {
+				ExecpolicyAmendment []string `json:"execpolicy_amendment"`
+			} `json:"acceptWithExecpolicyAmendment"`
+		} `json:"decision"`
+	}
 	if err := json.Unmarshal(resRule.resp.Result, &decRule); err != nil {
 		t.Fatal(err)
 	}
-	amendDec, ok := decRule.Decision.Value.(protocol.AcceptWithExecpolicyAmendmentDecision)
-	if !ok || !slices.Equal(amendDec.ExecpolicyAmendment, []string{"go", "test", "./..."}) {
-		t.Fatalf("expected AcceptWithExecpolicyAmendmentDecision on click, got %#v (%s)", decRule.Decision.Value, string(resRule.resp.Result))
+	if decRule.Decision.AcceptWithExecpolicyAmendment == nil || !slices.Equal(decRule.Decision.AcceptWithExecpolicyAmendment.ExecpolicyAmendment, []string{"go", "test", "./..."}) {
+		t.Fatalf("expected AcceptWithExecpolicyAmendmentDecision on click, got %#v (%s)", decRule.Decision, string(resRule.resp.Result))
 	}
 	waitForEventMatching(t, h, a, tt, func(ev agentsvc.SessionEvent) bool {
 		return ev.Type == "request_resolved" && ev.RequestID == reqRule.ID
@@ -2481,13 +2501,21 @@ func TestAgentM2OptionalTailItems(t *testing.T) {
 	if resNet.err != nil {
 		t.Fatal(resNet.err)
 	}
-	var decNet protocol.CommandExecutionRequestApprovalResponse
+	var decNet struct {
+		Decision struct {
+			ApplyNetworkPolicyAmendment *struct {
+				NetworkPolicyAmendment struct {
+					Action string `json:"action"`
+					Host   string `json:"host"`
+				} `json:"network_policy_amendment"`
+			} `json:"applyNetworkPolicyAmendment"`
+		} `json:"decision"`
+	}
 	if err := json.Unmarshal(resNet.resp.Result, &decNet); err != nil {
 		t.Fatal(err)
 	}
-	netRuleDec, ok := decNet.Decision.Value.(protocol.ApplyNetworkPolicyAmendmentDecision)
-	if !ok || netRuleDec.NetworkPolicyAmendment.Host != "pkg.go.dev" {
-		t.Fatalf("expected ApplyNetworkPolicyAmendmentDecision, got %#v", decNet.Decision.Value)
+	if decNet.Decision.ApplyNetworkPolicyAmendment == nil || decNet.Decision.ApplyNetworkPolicyAmendment.NetworkPolicyAmendment.Host != "pkg.go.dev" {
+		t.Fatalf("expected ApplyNetworkPolicyAmendmentDecision, got %#v", decNet.Decision)
 	}
 	waitForEventMatching(t, h, a, tt, func(ev agentsvc.SessionEvent) bool {
 		return ev.Type == "request_resolved" && ev.RequestID == reqNet.ID

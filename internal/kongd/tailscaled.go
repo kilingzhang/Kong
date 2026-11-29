@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 
+	"kong/internal/kongrpc"
 	"tailscale.com/client/local"
 	"tailscale.com/ipn"
 	"tailscale.com/net/tstun"
@@ -96,7 +97,7 @@ func smallMTURecommendedMTU(small []net.Interface) int {
 }
 
 // detectSmallMTU reports the offending links and the suggested tunnel MTU.
-func detectSmallMTU() ([]SmallMTUInterface, int, int, error) {
+func detectSmallMTU() ([]kongrpc.SmallMTUInterface, int, int, error) {
 	ifaces, err := net.Interfaces()
 	if err != nil {
 		return nil, 0, 0, err
@@ -109,15 +110,15 @@ func detectSmallMTU() ([]SmallMTUInterface, int, int, error) {
 	if len(small) == 0 {
 		return nil, 0, 0, nil
 	}
-	out := make([]SmallMTUInterface, 0, len(small))
+	out := make([]kongrpc.SmallMTUInterface, 0, len(small))
 	for _, iface := range small {
-		out = append(out, SmallMTUInterface{Name: iface.Name, MTU: iface.MTU})
+		out = append(out, kongrpc.SmallMTUInterface{Name: iface.Name, MTU: iface.MTU})
 	}
 	return out, needed, smallMTURecommendedMTU(small), nil
 }
 
 // smallMTUMessage states why the links are too small and how to fix it.
-func smallMTUMessage(small []SmallMTUInterface, required, recommended int) string {
+func smallMTUMessage(small []kongrpc.SmallMTUInterface, required, recommended int) string {
 	names := make([]string, 0, len(small))
 	for _, iface := range small {
 		names = append(names, fmt.Sprintf("%s (MTU %d)", iface.Name, iface.MTU))
@@ -136,11 +137,11 @@ func smallMTUMessage(small []SmallMTUInterface, required, recommended int) strin
 // `tailnet://` listener strictly via host `tailscaled` WhoIs(remoteAddr).
 // HTTP identity headers (`Tailscale-User-*`) are intentionally ignored so a
 // remote peer can never spoof identity headers over TCP.
-func AuthorizeHostTailscaledTCP(ctx context.Context, s *Server, remoteAddr string) (Principal, error) {
+func AuthorizeHostTailscaledTCP(ctx context.Context, s *Server, remoteAddr string) (kongrpc.Principal, error) {
 	lc := newHostTailscaleClient(s.cfg.TailscaledSocket)
 	who, err := lc.WhoIs(ctx, remoteAddr)
 	if err != nil {
-		return Principal{}, errors.New("Cannot verify tailnet identity.")
+		return kongrpc.Principal{}, errors.New("Cannot verify tailnet identity.")
 	}
 	s.mu.Lock()
 	restrict := s.settings.RestrictAccount
@@ -150,7 +151,7 @@ func AuthorizeHostTailscaledTCP(ctx context.Context, s *Server, remoteAddr strin
 	st, err := lc.StatusWithoutPeers(ctx)
 	if err != nil || st == nil || st.Self == nil {
 		if restrict {
-			return Principal{}, errors.New("Cannot verify server identity.")
+			return kongrpc.Principal{}, errors.New("Cannot verify server identity.")
 		}
 	}
 	return classifyTailscaleCaller(who, st, remoteAddr, "tailnet", "tailnet", restrict, allowMembers)
@@ -158,9 +159,9 @@ func AuthorizeHostTailscaledTCP(ctx context.Context, s *Server, remoteAddr strin
 
 // AuthorizeTailnetServeUnix authenticates a request arriving over a `0600`
 // same-UID `tailnet-serve://unix/<path>` Unix domain socket behind `tailscale serve`.
-func AuthorizeTailnetServeUnix(ctx context.Context, s *Server, r *http.Request, connPeer Principal) (Principal, error) {
+func AuthorizeTailnetServeUnix(ctx context.Context, s *Server, r *http.Request, connPeer kongrpc.Principal) (kongrpc.Principal, error) {
 	if connPeer.Kind != "peer" || connPeer.UID == nil || *connPeer.UID != os.Getuid() {
-		return Principal{}, errors.New("tailnet-serve requires a same-user Unix peer.")
+		return kongrpc.Principal{}, errors.New("tailnet-serve requires a same-user Unix peer.")
 	}
 
 	login := strings.TrimSpace(r.Header.Get("Tailscale-User-Login"))
@@ -173,9 +174,9 @@ func AuthorizeTailnetServeUnix(ctx context.Context, s *Server, r *http.Request, 
 	}
 
 	if login == "" {
-		return Principal{
+		return kongrpc.Principal{
 			Kind:       "anonymous",
-			Admission:  AdmissionAnonymous,
+			Admission:  kongrpc.AdmissionAnonymous,
 			Transport:  "tailnet-serve",
 			Path:       "tailnet-serve",
 			Display:    display,
@@ -201,9 +202,9 @@ func AuthorizeTailnetServeUnix(ctx context.Context, s *Server, r *http.Request, 
 	}
 
 	if !serverTagged && ownerLogin != "" && strings.EqualFold(login, ownerLogin) {
-		return Principal{
-			Kind:         PrincipalKindExternal,
-			Admission:    AdmissionTailscale,
+		return kongrpc.Principal{
+			Kind:         kongrpc.PrincipalKindExternal,
+			Admission:    kongrpc.AdmissionTailscale,
 			Transport:    "tailnet-serve",
 			Path:         "tailnet-serve",
 			Display:      display,
@@ -214,15 +215,15 @@ func AuthorizeTailnetServeUnix(ctx context.Context, s *Server, r *http.Request, 
 
 	if restrict && !serverTagged {
 		if ownerLogin == "" {
-			return Principal{}, errors.New("Cannot verify server identity.")
+			return kongrpc.Principal{}, errors.New("Cannot verify server identity.")
 		}
-		return Principal{}, errors.New("This client belongs to another account.")
+		return kongrpc.Principal{}, errors.New("This client belongs to another account.")
 	}
 
 	if allowMembers {
-		return Principal{
-			Kind:         PrincipalKindExternal,
-			Admission:    AdmissionTailscale,
+		return kongrpc.Principal{
+			Kind:         kongrpc.PrincipalKindExternal,
+			Admission:    kongrpc.AdmissionTailscale,
 			Transport:    "tailnet-serve",
 			Path:         "tailnet-serve",
 			Display:      display,
@@ -231,9 +232,9 @@ func AuthorizeTailnetServeUnix(ctx context.Context, s *Server, r *http.Request, 
 		}, nil
 	}
 
-	return Principal{
+	return kongrpc.Principal{
 		Kind:         "anonymous",
-		Admission:    AdmissionAnonymous,
+		Admission:    kongrpc.AdmissionAnonymous,
 		Transport:    "tailnet-serve",
 		Path:         "tailnet-serve",
 		Display:      display,

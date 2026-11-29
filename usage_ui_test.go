@@ -17,7 +17,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"kong/internal/usagesvc"
 )
 
@@ -622,9 +622,9 @@ func TestUsagePriceDialogDefaultsToLocalTarget(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.server.connected = true
-	remote := kongd.HostRecord{ID: "gpu-box", Label: "GPU Box", Endpoints: []string{"ssh://dev@gpu-box"}}
+	remote := kongrpc.HostRecord{ID: "gpu-box", Label: "GPU Box", Endpoints: []string{"ssh://dev@gpu-box"}}
 	a.gw.mu.Lock()
-	a.gw.hosts = []kongd.HostRecord{remote}
+	a.gw.hosts = []kongrpc.HostRecord{remote}
 	a.gw.nodes[remote.ID] = &meshNodeState{serverConnState: serverConnState{record: remote, connected: true, transportKind: "ssh"}}
 	a.gw.mu.Unlock()
 
@@ -651,7 +651,7 @@ func TestUsageLocalFallbackAndAntigravityLabels(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	tx := a.msg()
-	if !isUsageMethodNotFound(&kongd.APIError{Code: kongd.ErrCodeMethodNotFound, Status: 404, Message: `unknown method "usage.limits"`}) {
+	if !isUsageMethodNotFound(&kongrpc.APIError{Code: kongrpc.ErrCodeMethodNotFound, Status: 404, Message: `unknown method "usage.limits"`}) {
 		t.Fatal("expected APIError method_not_found to match")
 	}
 	if isUsageMethodNotFound(fmt.Errorf("connection refused")) {
@@ -1041,7 +1041,7 @@ func TestUsageLimitsMultiHostDedupPopoverAndOrphanEventGuard(t *testing.T) {
 	resetAt := now.Add(4*24*time.Hour + 23*time.Hour).Format(time.RFC3339)
 
 	a.gw.mu.Lock()
-	a.gw.hosts = []kongd.HostRecord{{ID: "lab-host", Label: "lab-pc-01"}}
+	a.gw.hosts = []kongrpc.HostRecord{{ID: "lab-host", Label: "lab-pc-01"}}
 	a.gw.mu.Unlock()
 
 	// Orphan unprobed anonymous codex-default event on remote host must be ignored instead of creating a ghost bar.

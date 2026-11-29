@@ -5,7 +5,7 @@ import (
 	"encoding/base64"
 
 	"kong/internal/client/gateway"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 )
 
 // FS reads files beside a previewed file strictly through the owning Kong Server
@@ -45,7 +45,7 @@ type NodeFS struct {
 	Ctx     context.Context
 	Gateway gateway.Client
 	NodeID  string
-	Client  *kongd.Client // optional direct client for legacy unit tests
+	Client  *kongrpc.Client // optional direct client for legacy unit tests
 }
 
 func (r NodeFS) call(method string, in any, out any) error {
@@ -65,8 +65,8 @@ func (r NodeFS) call(method string, in any, out any) error {
 }
 
 func (r NodeFS) Stat(path string) (Info, error) {
-	var st kongd.FSStatOutput
-	if err := r.call("fs.stat", kongd.FSStatInput{Path: path}, &st); err != nil {
+	var st kongrpc.FSStatOutput
+	if err := r.call("fs.stat", kongrpc.FSStatInput{Path: path}, &st); err != nil {
 		return Info{}, err
 	}
 	if !st.Exists || st.BrokenSymlink {
@@ -76,8 +76,8 @@ func (r NodeFS) Stat(path string) (Info, error) {
 }
 
 func (r NodeFS) ReadDir(dir string) ([]Entry, error) {
-	var out kongd.FSListOutput
-	if err := r.call("fs.list", kongd.FSListInput{Path: dir}, &out); err != nil {
+	var out kongrpc.FSListOutput
+	if err := r.call("fs.list", kongrpc.FSListInput{Path: dir}, &out); err != nil {
 		return nil, err
 	}
 	entries := make([]Entry, 0, len(out.Entries))
@@ -93,8 +93,8 @@ func (r NodeFS) ReadDir(dir string) ([]Entry, error) {
 }
 
 func (r NodeFS) ReadFile(path string, maxBytes int64) ([]byte, error) {
-	var out kongd.FSReadOutput
-	if err := r.call("fs.read", kongd.FSReadInput{Path: path, Limit: int(maxBytes)}, &out); err != nil {
+	var out kongrpc.FSReadOutput
+	if err := r.call("fs.read", kongrpc.FSReadInput{Path: path, Limit: int(maxBytes)}, &out); err != nil {
 		return nil, err
 	}
 	if out.Encoding == "base64" {

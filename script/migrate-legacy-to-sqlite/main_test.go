@@ -18,8 +18,8 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
 	"kong/internal/kongdb"
+	"kong/internal/kongrpc"
 )
 
 func generateTestCert(t *testing.T) ([]byte, []byte, string) {
@@ -48,12 +48,12 @@ func generateTestCert(t *testing.T) ([]byte, []byte, string) {
 	}
 	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
-	return certPEM, keyPEM, kongd.SPKIFingerprint(leaf)
+	return certPEM, keyPEM, kongrpc.SPKIFingerprint(leaf)
 }
 
 func TestMigrateLegacyToSQLiteRoundTrip(t *testing.T) {
 	dir := t.TempDir()
-	cfg, err := kongd.ResolveConfig(kongd.Config{StateDir: dir})
+	cfg, err := kongrpc.ResolveConfig(kongrpc.Config{StateDir: dir})
 	if err != nil {
 		t.Fatal(err)
 	}

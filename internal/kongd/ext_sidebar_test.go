@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"kong/internal/kongrpc"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -16,7 +17,7 @@ import (
 	"testing"
 )
 
-func issueSidebarTicketForTest(t *testing.T, srv *Server, principal Principal, in PluginIssueViewTicketInput) (PluginIssueViewTicketOutput, *APIError) {
+func issueSidebarTicketForTest(t *testing.T, srv *Server, principal kongrpc.Principal, in kongrpc.PluginIssueViewTicketInput) (kongrpc.PluginIssueViewTicketOutput, *kongrpc.APIError) {
 	t.Helper()
 	request, err := json.Marshal(in)
 	if err != nil {
@@ -24,9 +25,9 @@ func issueSidebarTicketForTest(t *testing.T, srv *Server, principal Principal, i
 	}
 	raw, apiErr := srv.dispatchMethod(context.Background(), nil, principal, "plugin.view_ticket", request)
 	if apiErr != nil {
-		return PluginIssueViewTicketOutput{}, apiErr
+		return kongrpc.PluginIssueViewTicketOutput{}, apiErr
 	}
-	var out PluginIssueViewTicketOutput
+	var out kongrpc.PluginIssueViewTicketOutput
 	if err := json.Unmarshal(raw, &out); err != nil {
 		t.Fatalf("decode ticket response: %v", err)
 	}
@@ -34,26 +35,26 @@ func issueSidebarTicketForTest(t *testing.T, srv *Server, principal Principal, i
 }
 
 func TestExtensionSidebarActionUsesOwnUnixService(t *testing.T) {
-	srv, err := NewServer(Config{StateDir: t.TempDir(), DisableMCPHTTP: true, AllowAnonymous: true}, nil)
+	srv, err := NewServer(kongrpc.Config{StateDir: t.TempDir(), DisableMCPHTTP: true, AllowAnonymous: true}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(srv.Shutdown)
 	const pluginID = "example.sidebar"
 	const home = "/ext/" + pluginID + "/hub/"
-	manifest := &ExtensionManifest{
+	manifest := &kongrpc.ExtensionManifest{
 		ID: pluginID,
-		Service: &ExtensionServiceSpec{
+		Service: &kongrpc.ExtensionServiceSpec{
 			Mode:        "managed_unix",
 			ProxyRoutes: map[string]string{"hub": home},
 		},
-		UI: &ExtensionUISpec{SidebarActions: []ExtensionSidebarAction{
+		UI: &kongrpc.ExtensionUISpec{SidebarActions: []kongrpc.ExtensionSidebarAction{
 			{ID: "home", Label: "Example", RouteKind: "hub", Subpath: "library/"},
 		}},
 	}
 	m := srv.extMgr
 	m.mu.Lock()
-	m.index.Items[pluginID] = ExtensionRecord{ID: pluginID, Enabled: true, State: ExtStateActive, GrantedPermissions: []string{ExtPermServiceLocalHTTP}}
+	m.index.Items[pluginID] = kongrpc.ExtensionRecord{ID: pluginID, Enabled: true, State: kongrpc.ExtStateActive, GrantedPermissions: []string{kongrpc.ExtPermServiceLocalHTTP}}
 	m.manifests[pluginID] = manifest
 	m.mu.Unlock()
 	dir := m.pluginRuntimeSocketDir(pluginID)
@@ -75,8 +76,8 @@ func TestExtensionSidebarActionUsesOwnUnixService(t *testing.T) {
 	go func() { _ = backend.Serve(listener) }()
 	t.Cleanup(func() { _ = backend.Close() })
 
-	request := PluginIssueViewTicketInput{PluginID: pluginID, SidebarActionID: "home"}
-	owner := Principal{Kind: "internal", Transport: "internal"}
+	request := kongrpc.PluginIssueViewTicketInput{PluginID: pluginID, SidebarActionID: "home"}
+	owner := kongrpc.Principal{Kind: "internal", Transport: "internal"}
 	ticket, apiErr := issueSidebarTicketForTest(t, srv, owner, request)
 	if apiErr != nil || ticket.TargetPath != home+"library/" || ticket.ProjectRoot != "" || ticket.Ticket == "" {
 		t.Fatalf("unexpected homepage ticket: %+v, %v", ticket, apiErr)
@@ -96,17 +97,17 @@ func TestExtensionSidebarActionUsesOwnUnixService(t *testing.T) {
 	if got := get("/ext/artideck/hub/", ticket.Ticket); got.Code != http.StatusForbidden {
 		t.Fatalf("cross-extension ticket succeeded: HTTP %d", got.Code)
 	}
-	artifact, err := m.IssueViewTicket(PluginIssueViewTicketInput{PluginID: pluginID}, owner)
+	artifact, err := m.IssueViewTicket(kongrpc.PluginIssueViewTicketInput{PluginID: pluginID}, owner)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := get(ticket.TargetPath, artifact.Ticket); got.Code != http.StatusNotFound {
 		t.Fatalf("unregistered view ticket reached the standalone service: HTTP %d", got.Code)
 	}
-	if _, err := issueSidebarTicketForTest(t, srv, Principal{Kind: "anonymous"}, request); err == nil || err.Status != http.StatusForbidden {
+	if _, err := issueSidebarTicketForTest(t, srv, kongrpc.Principal{Kind: "anonymous"}, request); err == nil || err.Status != http.StatusForbidden {
 		t.Fatalf("anonymous sidebar ticket was admitted: %v", err)
 	}
-	if _, err := issueSidebarTicketForTest(t, srv, Principal{Kind: "paired", Transport: "p2p", Admission: AdmissionPairedBearer}, request); err == nil || err.Status != http.StatusForbidden {
+	if _, err := issueSidebarTicketForTest(t, srv, kongrpc.Principal{Kind: "paired", Transport: "p2p", Admission: kongrpc.AdmissionPairedBearer}, request); err == nil || err.Status != http.StatusForbidden {
 		t.Fatalf("remote sidebar ticket was admitted: %v", err)
 	}
 	request.Subpath = "override"
@@ -116,7 +117,7 @@ func TestExtensionSidebarActionUsesOwnUnixService(t *testing.T) {
 }
 
 func TestArtideckSidebarActionStartsManagedHubWithoutProject(t *testing.T) {
-	srv, err := NewServer(Config{StateDir: t.TempDir(), DisableMCPHTTP: true}, nil)
+	srv, err := NewServer(kongrpc.Config{StateDir: t.TempDir(), DisableMCPHTTP: true}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +132,7 @@ func TestArtideckSidebarActionStartsManagedHubWithoutProject(t *testing.T) {
 	}
 	manifest.UI.SidebarActions = nil // Previously installed official bundle.
 	m.mu.Lock()
-	m.index.Items["artideck"] = ExtensionRecord{ID: "artideck", Source: "official_catalog", Enabled: true, State: ExtStateActive, GrantedPermissions: []string{ExtPermServiceLocalHTTP}}
+	m.index.Items["artideck"] = kongrpc.ExtensionRecord{ID: "artideck", Source: "official_catalog", Enabled: true, State: kongrpc.ExtStateActive, GrantedPermissions: []string{kongrpc.ExtPermServiceLocalHTTP}}
 	m.manifests["artideck"] = &manifest
 	m.mu.Unlock()
 
@@ -211,7 +212,7 @@ fs.writeFileSync(path.join(process.env.RYUGI_SERVER_HOME, 'projects.json'), JSON
 				t.Fatal(err)
 			}
 		}
-		ticket, apiErr := issueSidebarTicketForTest(t, srv, Principal{Kind: "internal", Transport: "internal"}, PluginIssueViewTicketInput{
+		ticket, apiErr := issueSidebarTicketForTest(t, srv, kongrpc.Principal{Kind: "internal", Transport: "internal"}, kongrpc.PluginIssueViewTicketInput{
 			PluginID: "artideck", SidebarActionID: "home",
 		})
 		if apiErr != nil || ticket.ProjectRoot != "" || ticket.TargetPath != "/ext/artideck/hub/" || ticket.Ticket == "" {

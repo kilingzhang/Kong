@@ -89,7 +89,8 @@ func collectUnreferencedRPCs(pkgs []*parsedPkg) []RPCCandidate {
 			if pf.isTest || pf.generated {
 				continue
 			}
-			if !inKongd {
+			isDispatchOrHelp := inKongd && (strings.Contains(pf.baseName, "_methods") || pf.baseName == "help.go" || pf.baseName == "translate_plugin_rpc.go")
+			if !isDispatchOrHelp {
 				ast.Inspect(pf.astFile, func(n ast.Node) bool {
 					lit, ok := n.(*ast.BasicLit)
 					if !ok || lit.Kind != token.STRING {
@@ -100,32 +101,44 @@ func collectUnreferencedRPCs(pkgs []*parsedPkg) []RPCCandidate {
 					}
 					return true
 				})
-				continue
+				if !inKongd {
+					continue
+				}
 			}
-			if !strings.HasSuffix(pf.baseName, "_methods.go") {
+			if !inKongd {
 				continue
 			}
 			ast.Inspect(pf.astFile, func(n ast.Node) bool {
-				cc, ok := n.(*ast.CaseClause)
+				sw, ok := n.(*ast.SwitchStmt)
 				if !ok {
 					return true
 				}
-				for _, expr := range cc.List {
-					lit, ok := expr.(*ast.BasicLit)
-					if !ok || lit.Kind != token.STRING {
+				tagIdent, ok := sw.Tag.(*ast.Ident)
+				if !ok || tagIdent.Name != "method" || sw.Body == nil {
+					return true
+				}
+				for _, stmt := range sw.Body.List {
+					cc, ok := stmt.(*ast.CaseClause)
+					if !ok {
 						continue
 					}
-					unq, err := strconv.Unquote(lit.Value)
-					if err != nil || !isLikelyRPCMethodName(unq) || seenDefined[unq] {
-						continue
+					for _, expr := range cc.List {
+						lit, ok := expr.(*ast.BasicLit)
+						if !ok || lit.Kind != token.STRING {
+							continue
+						}
+						unq, err := strconv.Unquote(lit.Value)
+						if err != nil || !isLikelyRPCMethodName(unq) || seenDefined[unq] {
+							continue
+						}
+						seenDefined[unq] = true
+						pos := pf.fset.Position(lit.Pos())
+						defined = append(defined, RPCCandidate{
+							File:   pf.relPath,
+							Line:   pos.Line,
+							Method: unq,
+						})
 					}
-					seenDefined[unq] = true
-					pos := pf.fset.Position(lit.Pos())
-					defined = append(defined, RPCCandidate{
-						File:   pf.relPath,
-						Line:   pos.Line,
-						Method: unq,
-					})
 				}
 				return true
 			})

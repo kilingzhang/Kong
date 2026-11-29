@@ -14,7 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 )
 
 func advanceAndFrame(tt *ui.Tester, step time.Duration, frames int) {
@@ -279,10 +279,10 @@ func TestMobileBottomSheetSpringLifecycleAndNativePickers(t *testing.T) {
 	gp := a.ensureGitChangesPane(gcBlk.ID)
 	gp.hasLoaded = true
 	gp.rootPath = proj.RootPath
-	gp.summary = kongd.FSGitSummaryOutput{
+	gp.summary = kongrpc.FSGitSummaryOutput{
 		IsRepo: true,
 		Branch: "main",
-		Files: []kongd.FSGitFileChange{
+		Files: []kongrpc.FSGitFileChange{
 			{Path: "mobile.go", Status: "M", Additions: 24, Deletions: 5},
 			{Path: "gestures.go", Status: "A", Additions: 80, Deletions: 0},
 		},
@@ -1066,13 +1066,13 @@ func mobileSheetSpring() ui.Animation {
 	gp := a.ensureGitChangesPane(gcID)
 	gp.hasLoaded = true
 	gp.rootPath = proj.RootPath
-	gp.summary = kongd.FSGitSummaryOutput{
+	gp.summary = kongrpc.FSGitSummaryOutput{
 		IsRepo:         true,
 		Branch:         "main",
 		ChangedFiles:   2,
 		TotalAdditions: 104,
 		TotalDeletions: 5,
-		Files: []kongd.FSGitFileChange{
+		Files: []kongrpc.FSGitFileChange{
 			{Path: "gestures_mobile.go", Status: "M", Additions: 84, Deletions: 5},
 			{Path: "mobile/sheet.go", Status: "A", Additions: 20, Deletions: 0},
 		},

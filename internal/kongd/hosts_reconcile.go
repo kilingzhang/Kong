@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"kong/internal/applecloud"
 	"kong/internal/irohp2p"
+	"kong/internal/kongrpc"
 	"kong/internal/transport/relay"
 	"slices"
 	"sort"
@@ -13,16 +14,16 @@ import (
 	"time"
 )
 
-func (hs *hostStore) applyNodeCard(card NodeCard) (bool, HostsListOutput) {
+func (hs *hostStore) applyNodeCard(card kongrpc.NodeCard) (bool, kongrpc.HostsListOutput) {
 	norm := card.Normalized()
 	if norm.HostID == "" {
-		return false, HostsListOutput{}
+		return false, kongrpc.HostsListOutput{}
 	}
 	hs.mu.Lock()
 	defer hs.mu.Unlock()
 	records, err := hs.loadRecordsLocked()
 	if err != nil {
-		return false, HostsListOutput{}
+		return false, kongrpc.HostsListOutput{}
 	}
 	idx := -1
 	for i, r := range records {
@@ -32,29 +33,29 @@ func (hs *hostStore) applyNodeCard(card NodeCard) (bool, HostsListOutput) {
 		}
 	}
 	if idx < 0 {
-		return false, HostsListOutput{}
+		return false, kongrpc.HostsListOutput{}
 	}
 	rec := records[idx]
 	if rec.Card != nil && norm.UpdatedAtMs > 0 && rec.Card.UpdatedAtMs > norm.UpdatedAtMs {
-		return false, HostsListOutput{}
+		return false, kongrpc.HostsListOutput{}
 	}
 	if strings.TrimSpace(rec.Token) == "" && strings.EqualFold(strings.TrimSpace(rec.Source), "tailscale") {
 		// Tokenless Tailscale auto-mesh peers authenticate via Tailscale WhoIs.
 		// Never inject LAN/P2P/Relay channels that require a paired bearer token,
 		// and preserve verified Tailscale endpoint priority ahead of newly advertised ones.
 		tsCard := norm
-		tsCard.Channels.LAN = LANChannelInfo{}
-		tsCard.Channels.P2P = P2PChannelInfo{}
-		tsCard.Channels.Relay = RelayChannelInfo{}
+		tsCard.Channels.LAN = kongrpc.LANChannelInfo{}
+		tsCard.Channels.P2P = kongrpc.P2PChannelInfo{}
+		tsCard.Channels.Relay = kongrpc.RelayChannelInfo{}
 		mergedTS := make([]string, 0, len(rec.Endpoints)+len(norm.Channels.Tailscale.Endpoints))
 		for _, ep := range rec.Endpoints {
-			if TransportForEndpoint(ep) == "tailscale" {
-				mergedTS = appendUniqueString(mergedTS, ep)
+			if kongrpc.TransportForEndpoint(ep) == "tailscale" {
+				mergedTS = kongrpc.AppendUniqueString(mergedTS, ep)
 			}
 		}
 		for _, ep := range norm.Channels.Tailscale.Endpoints {
-			if TransportForEndpoint(ep) == "tailscale" {
-				mergedTS = appendUniqueString(mergedTS, ep)
+			if kongrpc.TransportForEndpoint(ep) == "tailscale" {
+				mergedTS = kongrpc.AppendUniqueString(mergedTS, ep)
 			}
 		}
 		tsCard.Channels.Tailscale.Enabled = len(mergedTS) > 0
@@ -83,18 +84,18 @@ func (hs *hostStore) applyNodeCard(card NodeCard) (bool, HostsListOutput) {
 	rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 	records[idx] = rec
 	if err := hs.saveRecordsLocked(records); err != nil {
-		return false, HostsListOutput{}
+		return false, kongrpc.HostsListOutput{}
 	}
 	publicHash := computeHostsHash(redactHostsForCaller(records, false))
 	changed := publicHash != hs.lastHash
 	hs.lastHash = publicHash
-	return changed, HostsListOutput{
+	return changed, kongrpc.HostsListOutput{
 		Hosts: redactHostsForCaller(records, false),
 		Hash:  publicHash,
 	}
 }
 
-func uniqueICloudPeerLabel(desired string, hostID string, existing []HostRecord, skipID string) string {
+func uniqueICloudPeerLabel(desired string, hostID string, existing []kongrpc.HostRecord, skipID string) string {
 	base := strings.TrimSpace(desired)
 	if base == "" || strings.EqualFold(base, "local") {
 		base = strings.TrimSpace(hostID)
@@ -127,18 +128,18 @@ func uniqueICloudPeerLabel(desired string, hostID string, existing []HostRecord,
 	return fmt.Sprintf("%s (%s)", base, randomHex(4))
 }
 
-func (hs *hostStore) reconcileICloudPeers(entries []applecloud.CloudNodeEntry, selfHostID string, optedOut map[string]bool) (bool, HostsListOutput) {
+func (hs *hostStore) reconcileICloudPeers(entries []applecloud.CloudNodeEntry, selfHostID string, optedOut map[string]bool) (bool, kongrpc.HostsListOutput) {
 	hs.mu.Lock()
 	defer hs.mu.Unlock()
 
 	existing, err := hs.loadRecordsLocked()
 	if err != nil {
-		return false, HostsListOutput{}
+		return false, kongrpc.HostsListOutput{}
 	}
 	prevAllHash := computeHostsHash(existing)
 
-	kept := make([]HostRecord, 0, len(existing)+len(entries))
-	existingICloudByHost := make(map[string]HostRecord)
+	kept := make([]kongrpc.HostRecord, 0, len(existing)+len(entries))
+	existingICloudByHost := make(map[string]kongrpc.HostRecord)
 	for _, r := range existing {
 		if peerSourceForHostRecord(r) == "icloud" {
 			if hid := strings.TrimSpace(r.HostID); hid != "" {
@@ -161,7 +162,7 @@ func (hs *hostStore) reconcileICloudPeers(entries []applecloud.CloudNodeEntry, s
 		if optedOut != nil && optedOut[hidLower] {
 			continue
 		}
-		var card NodeCard
+		var card kongrpc.NodeCard
 		if err := json.Unmarshal([]byte(entry.NodeCardJSON), &card); err != nil {
 			continue
 		}
@@ -172,8 +173,8 @@ func (hs *hostStore) reconcileICloudPeers(entries []applecloud.CloudNodeEntry, s
 		if card.TLSFP == "" {
 			continue
 		}
-		if card.Channels.P2P.Enabled && IsIrohEndpointID(card.Channels.P2P.EndpointID) && len(card.Channels.P2P.DirectAddrs) > 0 {
-			AddSharedIrohPeerAddr(irohp2p.PeerAddr{
+		if card.Channels.P2P.Enabled && kongrpc.IsIrohEndpointID(card.Channels.P2P.EndpointID) && len(card.Channels.P2P.DirectAddrs) > 0 {
+			kongrpc.AddSharedIrohPeerAddr(irohp2p.PeerAddr{
 				EndpointID:  card.Channels.P2P.EndpointID,
 				RelayURL:    card.Channels.P2P.RelayURL,
 				DirectAddrs: slices.Clone(card.Channels.P2P.DirectAddrs),
@@ -201,7 +202,7 @@ func (hs *hostStore) reconcileICloudPeers(entries []applecloud.CloudNodeEntry, s
 			authErr = prev.AuthError
 		}
 		cardCopy := card
-		rec := HostRecord{
+		rec := kongrpc.HostRecord{
 			ID:              id,
 			HostID:          card.HostID,
 			Label:           label,
@@ -233,41 +234,65 @@ func (hs *hostStore) reconcileICloudPeers(entries []applecloud.CloudNodeEntry, s
 
 	nextAllHash := computeHostsHash(kept)
 	if nextAllHash == prevAllHash {
+		if icloudHeartbeatAdvanced(existingICloudByHost, kept) {
+			_ = hs.saveRecordsLocked(kept)
+		}
 		publicHash := computeHostsHash(redactHostsForCaller(kept, false))
-		return false, HostsListOutput{
+		return false, kongrpc.HostsListOutput{
 			Hosts: redactHostsForCaller(kept, false),
 			Hash:  publicHash,
 		}
 	}
 	if err := hs.saveRecordsLocked(kept); err != nil {
-		return false, HostsListOutput{}
+		return false, kongrpc.HostsListOutput{}
 	}
 	publicHash := computeHostsHash(redactHostsForCaller(kept, false))
 	hs.lastHash = publicHash
-	return true, HostsListOutput{
+	return true, kongrpc.HostsListOutput{
 		Hosts: redactHostsForCaller(kept, false),
 		Hash:  publicHash,
 	}
 }
 
-func (hs *hostStore) clearICloudPeers() (bool, HostsListOutput) {
+func icloudHeartbeatAdvanced(prevByHost map[string]kongrpc.HostRecord, next []kongrpc.HostRecord) bool {
+	const minPersistDeltaMs = int64(4 * time.Minute / time.Millisecond)
+	for _, r := range next {
+		if peerSourceForHostRecord(r) != "icloud" || r.Card == nil {
+			continue
+		}
+		nextHB := r.Card.Presence.HeartbeatAtMs
+		if nextHB <= 0 {
+			continue
+		}
+		prev, ok := prevByHost[strings.ToLower(strings.TrimSpace(r.HostID))]
+		if !ok || prev.Card == nil || prev.Card.Presence.HeartbeatAtMs <= 0 {
+			return true
+		}
+		if nextHB-prev.Card.Presence.HeartbeatAtMs >= minPersistDeltaMs {
+			return true
+		}
+	}
+	return false
+}
+
+func (hs *hostStore) clearICloudPeers() (bool, kongrpc.HostsListOutput) {
 	return hs.reconcileICloudPeers(nil, "", nil)
 }
 
-func isTailscaleAutoMeshRecord(r HostRecord) bool {
+func isTailscaleAutoMeshRecord(r kongrpc.HostRecord) bool {
 	return strings.EqualFold(strings.TrimSpace(r.Source), "tailscale") && r.RegistryManaged
 }
 
-func (hs *hostStore) reconcileTailscalePeers(discovered []DiscoveredHost, selfHostID string, optedOut map[string]bool) (bool, HostsListOutput) {
+func (hs *hostStore) reconcileTailscalePeers(discovered []kongrpc.DiscoveredHost, selfHostID string, optedOut map[string]bool) (bool, kongrpc.HostsListOutput) {
 	if len(discovered) == 0 {
-		return false, HostsListOutput{}
+		return false, kongrpc.HostsListOutput{}
 	}
 	hs.mu.Lock()
 	defer hs.mu.Unlock()
 
 	existing, err := hs.loadRecordsLocked()
 	if err != nil {
-		return false, HostsListOutput{}
+		return false, kongrpc.HostsListOutput{}
 	}
 	prevAllHash := computeHostsHash(existing)
 
@@ -293,14 +318,14 @@ func (hs *hostStore) reconcileTailscalePeers(discovered []DiscoveredHost, selfHo
 		tsEndpoints := make([]string, 0, len(raw.Endpoints))
 		for _, ep := range raw.Endpoints {
 			ep = strings.TrimSpace(ep)
-			if ep != "" && validateEndpointScheme(ep) == nil && TransportForEndpoint(ep) == "tailscale" {
-				tsEndpoints = appendUniqueString(tsEndpoints, ep)
+			if ep != "" && validateEndpointScheme(ep) == nil && kongrpc.TransportForEndpoint(ep) == "tailscale" {
+				tsEndpoints = kongrpc.AppendUniqueString(tsEndpoints, ep)
 			}
 		}
 		if len(tsEndpoints) == 0 {
 			continue
 		}
-		fp, _ := NormalizeTLSFingerprint(raw.TLSFingerprint)
+		fp, _ := kongrpc.NormalizeTLSFingerprint(raw.TLSFingerprint)
 
 		if idx, exists := idxByHost[hidLower]; exists {
 			prev := existing[idx]
@@ -324,14 +349,14 @@ func (hs *hostStore) reconcileTailscalePeers(discovered []DiscoveredHost, selfHo
 				next.AuthFailed = false
 				next.AuthError = ""
 			}
-			var prevCaps NodeCapabilities
+			var prevCaps kongrpc.NodeCapabilities
 			var prevPlatform string
 			if prev.Card != nil {
 				prevCaps = prev.Card.Capabilities
 				prevPlatform = prev.Card.Platform
 			}
 			next.Card = nil
-			nc := NodeCardFromHostRecord(next)
+			nc := kongrpc.NodeCardFromHostRecord(next)
 			if prevCaps.OS != "" || len(prevCaps.Features) > 0 || prevCaps.Hostname != "" {
 				nc.Capabilities = prevCaps
 			}
@@ -347,7 +372,7 @@ func (hs *hostStore) reconcileTailscalePeers(discovered []DiscoveredHost, selfHo
 
 		id := "host:ts-" + strings.TrimPrefix(hid, "hostid:")
 		label := uniqueICloudPeerLabel(raw.Label, hid, existing, id)
-		rec := HostRecord{
+		rec := kongrpc.HostRecord{
 			ID:              id,
 			HostID:          hid,
 			Label:           label,
@@ -357,7 +382,7 @@ func (hs *hostStore) reconcileTailscalePeers(discovered []DiscoveredHost, selfHo
 			RegistryManaged: true,
 			UpdatedAt:       nowRFC,
 		}
-		nc := NodeCardFromHostRecord(rec)
+		nc := kongrpc.NodeCardFromHostRecord(rec)
 		rec.Card = &nc
 		idxByHost[hidLower] = len(existing)
 		existing = append(existing, rec)
@@ -375,33 +400,33 @@ func (hs *hostStore) reconcileTailscalePeers(discovered []DiscoveredHost, selfHo
 	nextAllHash := computeHostsHash(existing)
 	if nextAllHash == prevAllHash {
 		publicHash := computeHostsHash(redactHostsForCaller(existing, false))
-		return false, HostsListOutput{
+		return false, kongrpc.HostsListOutput{
 			Hosts: redactHostsForCaller(existing, false),
 			Hash:  publicHash,
 		}
 	}
 	if err := hs.saveRecordsLocked(existing); err != nil {
-		return false, HostsListOutput{}
+		return false, kongrpc.HostsListOutput{}
 	}
 	publicHash := computeHostsHash(redactHostsForCaller(existing, false))
 	hs.lastHash = publicHash
-	return true, HostsListOutput{
+	return true, kongrpc.HostsListOutput{
 		Hosts: redactHostsForCaller(existing, false),
 		Hash:  publicHash,
 	}
 }
 
-func (hs *hostStore) clearTailscalePeers() (bool, HostsListOutput) {
+func (hs *hostStore) clearTailscalePeers() (bool, kongrpc.HostsListOutput) {
 	hs.mu.Lock()
 	defer hs.mu.Unlock()
 
 	existing, err := hs.loadRecordsLocked()
 	if err != nil {
-		return false, HostsListOutput{}
+		return false, kongrpc.HostsListOutput{}
 	}
 	prevAllHash := computeHostsHash(existing)
 
-	kept := make([]HostRecord, 0, len(existing))
+	kept := make([]kongrpc.HostRecord, 0, len(existing))
 	for _, r := range existing {
 		if isTailscaleAutoMeshRecord(r) && strings.TrimSpace(r.Token) == "" {
 			continue
@@ -411,38 +436,38 @@ func (hs *hostStore) clearTailscalePeers() (bool, HostsListOutput) {
 	nextAllHash := computeHostsHash(kept)
 	if nextAllHash == prevAllHash {
 		publicHash := computeHostsHash(redactHostsForCaller(kept, false))
-		return false, HostsListOutput{
+		return false, kongrpc.HostsListOutput{
 			Hosts: redactHostsForCaller(kept, false),
 			Hash:  publicHash,
 		}
 	}
 	if err := hs.saveRecordsLocked(kept); err != nil {
-		return false, HostsListOutput{}
+		return false, kongrpc.HostsListOutput{}
 	}
 	publicHash := computeHostsHash(redactHostsForCaller(kept, false))
 	hs.lastHash = publicHash
-	return true, HostsListOutput{
+	return true, kongrpc.HostsListOutput{
 		Hosts: redactHostsForCaller(kept, false),
 		Hash:  publicHash,
 	}
 }
 
-func (hs *hostStore) remove(id, label string, includeSecrets bool) (bool, HostsListOutput, bool, error) {
+func (hs *hostStore) remove(id, label string, includeSecrets bool) (bool, kongrpc.HostsListOutput, bool, error) {
 	hs.mu.Lock()
 	defer hs.mu.Unlock()
 
 	id = strings.TrimSpace(id)
 	label = strings.TrimSpace(label)
 	if id == "" && label == "" {
-		return false, HostsListOutput{}, false, errors.New("id or label is required")
+		return false, kongrpc.HostsListOutput{}, false, errors.New("id or label is required")
 	}
 
 	records, err := hs.loadRecordsLocked()
 	if err != nil {
-		return false, HostsListOutput{}, false, err
+		return false, kongrpc.HostsListOutput{}, false, err
 	}
 
-	var target *HostRecord
+	var target *kongrpc.HostRecord
 	for i := range records {
 		r := &records[i]
 		if (id != "" && r.ID == id) || (label != "" && strings.EqualFold(r.Label, label)) {
@@ -452,13 +477,13 @@ func (hs *hostStore) remove(id, label string, includeSecrets bool) (bool, HostsL
 	}
 	if target == nil {
 		publicHash := computeHostsHash(redactHostsForCaller(records, false))
-		return false, HostsListOutput{
+		return false, kongrpc.HostsListOutput{
 			Hosts: redactHostsForCaller(records, includeSecrets),
 			Hash:  publicHash,
 		}, false, nil
 	}
 
-	nextRecords := make([]HostRecord, 0, len(records))
+	nextRecords := make([]kongrpc.HostRecord, 0, len(records))
 	var removedIDs []string
 	for _, r := range records {
 		if r.ID == target.ID || strings.EqualFold(r.Label, target.Label) {
@@ -468,31 +493,31 @@ func (hs *hostStore) remove(id, label string, includeSecrets bool) (bool, HostsL
 		nextRecords = append(nextRecords, r)
 	}
 	if err := hs.deleteRecordLocked(removedIDs); err != nil {
-		return false, HostsListOutput{}, false, err
+		return false, kongrpc.HostsListOutput{}, false, err
 	}
 
 	publicHash := computeHostsHash(redactHostsForCaller(nextRecords, false))
 	changed := publicHash != hs.lastHash
 	hs.lastHash = publicHash
 
-	return true, HostsListOutput{
+	return true, kongrpc.HostsListOutput{
 		Hosts: redactHostsForCaller(nextRecords, includeSecrets),
 		Hash:  publicHash,
 	}, changed, nil
 }
 
 // PutHostRecordInStateDir inserts or updates a HostRecord in <StateDir>/kong.db.
-func PutHostRecordInStateDir(stateDir string, rec HostRecord) (HostRecord, error) {
+func PutHostRecordInStateDir(stateDir string, rec kongrpc.HostRecord) (kongrpc.HostRecord, error) {
 	hs := newHostStore(stateDir)
 	saved, _, _, err := hs.put(rec, true)
 	return saved, err
 }
 
 // LoadEffectiveHostRecords loads host records from <StateDir>/kong.db.
-func LoadEffectiveHostRecords(stateDir string, includeSecrets bool) ([]HostRecord, error) {
+func LoadEffectiveHostRecords(stateDir string, includeSecrets bool) ([]kongrpc.HostRecord, error) {
 	if stateDir == "" {
 		var err error
-		stateDir, err = DefaultStateDir()
+		stateDir, err = kongrpc.DefaultStateDir()
 		if err != nil {
 			return nil, err
 		}
@@ -508,27 +533,27 @@ func LoadEffectiveHostRecords(stateDir string, includeSecrets bool) ([]HostRecor
 // LookupHostRecord finds a configured remote host by ID, HostID, or
 // case-insensitive label in <StateDir>/kong.db. Explicit URL selectors and
 // "local" return found=false without error.
-func LookupHostRecord(stateDir, selector string) (HostRecord, bool, error) {
+func LookupHostRecord(stateDir, selector string) (kongrpc.HostRecord, bool, error) {
 	selector = strings.TrimSpace(selector)
 	if selector == "" || strings.EqualFold(selector, "local") {
-		return HostRecord{}, false, nil
+		return kongrpc.HostRecord{}, false, nil
 	}
 	for _, prefix := range []string{"unix://", "tcp://", "ws://", "wss://", "http://", "https://", "p2p://", "relay://", "ssh://"} {
 		if strings.HasPrefix(selector, prefix) {
-			return HostRecord{}, false, nil
+			return kongrpc.HostRecord{}, false, nil
 		}
 	}
 	if stateDir == "" {
 		var err error
-		stateDir, err = DefaultStateDir()
+		stateDir, err = kongrpc.DefaultStateDir()
 		if err != nil {
-			return HostRecord{}, false, err
+			return kongrpc.HostRecord{}, false, err
 		}
 	}
 	hs := newHostStore(stateDir)
 	out, err := hs.list(true)
 	if err != nil {
-		return HostRecord{}, false, err
+		return kongrpc.HostRecord{}, false, err
 	}
 	for _, h := range out.Hosts {
 		if h.ID == selector || strings.EqualFold(h.Label, selector) ||
@@ -536,7 +561,7 @@ func LookupHostRecord(stateDir, selector string) (HostRecord, bool, error) {
 			return h, true, nil
 		}
 	}
-	return HostRecord{}, false, nil
+	return kongrpc.HostRecord{}, false, nil
 }
 
 // HostCandidate describes one resolved transport endpoint for a host selector.
@@ -574,20 +599,20 @@ func ResolveHostCandidates(stateDir, selector string) ([]HostCandidate, error) {
 	var rawEndpoints []string
 	if len(h.TransportSelections) == 1 && h.TransportSelections[0] == "p2p" {
 		for _, candidate := range h.Endpoints {
-			if _, _, ok := ParseP2PTarget(candidate); ok {
+			if _, _, ok := kongrpc.ParseP2PTarget(candidate); ok {
 				rawEndpoints = append(rawEndpoints, strings.TrimSpace(candidate))
 			}
 		}
 		if len(rawEndpoints) == 0 && strings.TrimSpace(h.HostID) != "" {
-			rawEndpoints = append(rawEndpoints, FormatP2PEndpoint(h.HostID))
+			rawEndpoints = append(rawEndpoints, kongrpc.FormatP2PEndpoint(h.HostID))
 		}
 	} else {
-		rawEndpoints = SortEndpointsByPreference(h.Endpoints)
+		rawEndpoints = kongrpc.SortEndpointsByPreference(h.Endpoints)
 	}
 	if len(rawEndpoints) == 0 {
 		return nil, fmt.Errorf("host %q has no configured endpoints", h.Label)
 	}
-	fp, _ := NormalizeTLSFingerprint(h.TLSFingerprint)
+	fp, _ := kongrpc.NormalizeTLSFingerprint(h.TLSFingerprint)
 	out := make([]HostCandidate, 0, len(rawEndpoints))
 	for _, ep := range rawEndpoints {
 		out = append(out, HostCandidate{
@@ -612,27 +637,4 @@ func ResolveHostSelector(stateDir, selector string) (endpoint string, token stri
 		return "", "", "", err
 	}
 	return candidates[0].Endpoint, candidates[0].Token, candidates[0].SSHAgent, nil
-}
-
-func uniqueTrimmedStrings(values []string) []string {
-	if len(values) == 0 {
-		return nil
-	}
-	out := make([]string, 0, len(values))
-	seen := make(map[string]struct{}, len(values))
-	for _, raw := range values {
-		value := strings.TrimSpace(raw)
-		if value == "" {
-			continue
-		}
-		if _, ok := seen[value]; ok {
-			continue
-		}
-		seen[value] = struct{}{}
-		out = append(out, value)
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
 }

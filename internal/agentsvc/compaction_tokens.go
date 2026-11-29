@@ -13,8 +13,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
-
 	"kong/internal/redact"
 )
 
@@ -188,17 +186,6 @@ func (s *Service) takeRunningCompactionItems(sessionID, turnID string) []string 
 	return out
 }
 
-func compactionTerminalStatusFromTurn(st protocol.TurnStatus) string {
-	switch st {
-	case protocol.TurnStatusFailed:
-		return "failed"
-	case protocol.TurnStatusInterrupted:
-		return "interrupted"
-	default:
-		return "completed"
-	}
-}
-
 // settleAbortedCompactionItems settles any ContextCompaction items that started
 // in (sessionID, turnID) without receiving item/completed before the turn ended
 // (codex-rs skips emit_turn_item_completed when compaction fails or aborts).
@@ -352,16 +339,21 @@ func (s *Service) restoreCompactedDeveloperContext(sessionID, threadID string, i
 	if sessionID == "" || threadID == "" || len(items) == 0 {
 		return
 	}
-	proc, _, ok := s.currentProc()
-	if !ok || proc == nil || proc.Client == nil {
+	sess, _, ok := s.store.FindSessionAny(sessionID)
+	var drv ProviderDriver
+	if ok {
+		drv, _ = s.DriverForProfile(sess.UserSelection)
+	}
+	if drv == nil {
+		drv, _ = s.DriverForEngine(EngineCodex)
+	}
+	cd, ok := drv.(CompactionHistoryDriver)
+	if !ok || cd == nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if _, err := proc.Client.Thread.InjectItems(ctx, protocol.ThreadInjectItemsParams{
-		ThreadID: threadID,
-		Items:    items,
-	}); err != nil {
+	if err := cd.InjectCompactionItems(ctx, threadID, items); err != nil {
 		s.diagEvent("agent", "compaction.context_restore_failed", map[string]any{
 			"session_id": sessionID,
 			"thread_id":  threadID,

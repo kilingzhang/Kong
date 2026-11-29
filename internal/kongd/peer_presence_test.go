@@ -1,0 +1,213 @@
+//go:build !ios && !android
+
+package kongd
+
+import (
+	"context"
+	"net"
+	"strings"
+	"testing"
+	"time"
+
+	"golang.org/x/net/dns/dnsmessage"
+	"kong/internal/kongrpc"
+)
+
+func TestPeerPresenceGracefulStopSleepRestartAndInboundWake(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	zone := newInMemoryMeshZone()
+	clientA := zone.client("apple-acct-presence")
+	clientB := zone.client("apple-acct-presence")
+
+	dirA := t.TempDir()
+	dirB := t.TempDir()
+
+	startB := func() (*Server, context.CancelFunc, <-chan error) {
+		srvB, err := NewServer(kongrpc.Config{
+			StateDir:         dirB,
+			DirectListenAddr: "127.0.0.1:0",
+			ExtraListeners:   []string{"tcp://127.0.0.1:0"},
+		}, nil)
+		if err != nil {
+			t.Fatalf("NewServer B: %v", err)
+		}
+		srvB.meshSync.meshBackend = clientB
+		srvB.mu.Lock()
+		srvB.settings.Hostname = "macbook-presence"
+		srvB.mu.Unlock()
+
+		bCtx, stopB := context.WithCancel(ctx)
+		doneB := make(chan error, 1)
+		go func() { doneB <- srvB.Run(bCtx) }()
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			if st, sErr := kongrpc.Status(ctx, srvB.cfg); sErr == nil && st.Running {
+				return srvB, stopB, doneB
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		t.Fatal("server B did not start in time")
+		return nil, nil, nil
+	}
+
+	srvA, err := NewServer(kongrpc.Config{
+		StateDir:         dirA,
+		DirectListenAddr: "127.0.0.1:0",
+		ExtraListeners:   []string{"tcp://127.0.0.1:0"},
+	}, nil)
+	if err != nil {
+		t.Fatalf("NewServer A: %v", err)
+	}
+	srvA.meshSync.meshBackend = clientA
+	srvA.mu.Lock()
+	srvA.settings.Hostname = "studio-presence"
+	srvA.mu.Unlock()
+
+	aCtx, stopA := context.WithCancel(ctx)
+	doneA := make(chan error, 1)
+	go func() { doneA <- srvA.Run(aCtx) }()
+	defer func() {
+		stopA()
+		<-doneA
+	}()
+
+	srvB, stopB, doneB := startB()
+	defer func() {
+		if stopB != nil {
+			stopB()
+			<-doneB
+		}
+	}()
+
+	aDeadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(aDeadline) {
+		if st, sErr := kongrpc.Status(ctx, srvA.cfg); sErr == nil && st.Running {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	cliA, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
+		Config: kongrpc.Config{
+			StateDir:   dirA,
+			SocketPath: srvA.cfg.SocketPath,
+			Endpoint:   "unix://" + srvA.cfg.SocketPath,
+		},
+	})
+	if err != nil {
+		t.Fatalf("connect local A: %v", err)
+	}
+	defer cliA.Close(context.Background())
+
+	if _, _, err := srvB.agent.AddProject("ProjPresence", t.TempDir()); err != nil {
+		t.Fatalf("add project B: %v", err)
+	}
+
+	waitSummary := func(wantOnline bool, wantState kongrpc.NodePresenceState, wantDormant bool) kongrpc.MeshNodeSummary {
+		t.Helper()
+		deadline := time.Now().Add(6 * time.Second)
+		for time.Now().Before(deadline) {
+			var out kongrpc.MeshNodesListOutput
+			if _, err := cliA.Call(ctx, "mesh.nodes.list", nil, &out); err == nil {
+				for _, n := range out.Nodes {
+					if n.HostID == srvB.hostID &&
+						n.Online == wantOnline &&
+						n.PresenceState == wantState &&
+						n.Dormant == wantDormant {
+						return n
+					}
+				}
+			}
+			time.Sleep(30 * time.Millisecond)
+		}
+		var out kongrpc.MeshNodesListOutput
+		_, _ = cliA.Call(ctx, "mesh.nodes.list", nil, &out)
+		t.Fatalf("timed out waiting for peer B online=%v state=%q dormant=%v in %+v", wantOnline, wantState, wantDormant, out.Nodes)
+		return kongrpc.MeshNodeSummary{}
+	}
+
+	// 1. Both servers auto-mesh over iCloud and report online presence.
+	waitSummary(true, kongrpc.NodePresenceOnline, false)
+
+	// 2. Host sleep marks peer B sleeping + dormant immediately with zero probes, then wake restores online.
+	srvB.SetPowerSleeping(true)
+	waitSummary(false, kongrpc.NodePresenceSleeping, true)
+	srvB.SetPowerSleeping(false)
+	waitSummary(true, kongrpc.NodePresenceOnline, false)
+
+	// 3. Clean Shutdown publishes stopped NodeCard to CloudKit and stops A from probing, preserving cached projects.
+	srvB.Shutdown()
+	<-doneB
+	stopB = nil
+
+	stoppedSummary := waitSummary(false, kongrpc.NodePresenceStopped, true)
+	if stoppedSummary.LastError != "" {
+		t.Fatalf("expected clean stopped host to clear scary LastError, got %q", stoppedSummary.LastError)
+	}
+	if len(stoppedSummary.AgentIndex.Projects) == 0 {
+		t.Fatal("expected offline stopped peer to retain cached projects")
+	}
+	zone.mu.Lock()
+	cloudB := zone.byScope["apple-acct-presence"][srvB.hostID]
+	zone.mu.Unlock()
+	if !strings.Contains(cloudB.NodeCardJSON, `"state":"stopped"`) {
+		t.Fatalf("expected stopped state published to CloudKit on shutdown, got %s", cloudB.NodeCardJSON)
+	}
+
+	// 4. Restarting B from disk wakes dormant A via CloudKit new epoch + inbound reverse connection!
+	srvB, stopB, doneB = startB()
+	waitSummary(true, kongrpc.NodePresenceOnline, false)
+
+	// 5. ShutdownWithReason(StopReasonRestarting) transitions A to restarting (non-dormant) until B recovers.
+	srvB.ShutdownWithReason(kongrpc.StopReasonRestarting)
+	<-doneB
+	stopB = nil
+	waitSummary(false, kongrpc.NodePresenceRestarting, false)
+	srvB, stopB, doneB = startB()
+	waitSummary(true, kongrpc.NodePresenceOnline, false)
+}
+
+func TestMDNSGoodbyeSetsZeroTTL(t *testing.T) {
+	pkt, err := buildMDNSGoodbye(MDNSAdvertisement{
+		HostID: "hostid:goodbye-1",
+		Label:  "Studio",
+		Port:   8421,
+	}, []net.IP{net.IPv4(192, 168, 1, 10)})
+	if err != nil {
+		t.Fatalf("buildMDNSGoodbye: %v", err)
+	}
+	var p dnsmessage.Parser
+	if _, err := p.Start(pkt); err != nil {
+		t.Fatalf("Parser.Start: %v", err)
+	}
+	_ = p.SkipAllQuestions()
+	for {
+		hdr, err := p.AnswerHeader()
+		if err == dnsmessage.ErrSectionDone {
+			break
+		}
+		if err != nil {
+			t.Fatalf("AnswerHeader: %v", err)
+		}
+		if hdr.TTL != 0 {
+			t.Fatalf("expected goodbye answer TTL=0, got %d", hdr.TTL)
+		}
+		_ = p.SkipAnswer()
+	}
+	_ = p.SkipAllAuthorities()
+	for {
+		hdr, err := p.AdditionalHeader()
+		if err == dnsmessage.ErrSectionDone {
+			break
+		}
+		if err != nil {
+			t.Fatalf("AdditionalHeader: %v", err)
+		}
+		if hdr.TTL != 0 {
+			t.Fatalf("expected goodbye additional TTL=0, got %d", hdr.TTL)
+		}
+		_ = p.SkipAdditional()
+	}
+}

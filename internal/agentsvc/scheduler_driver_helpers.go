@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"kong/internal/agentproto"
 )
 
 type driverTurnPreparedInput struct {
@@ -22,7 +24,7 @@ type driverTurnPreparedInput struct {
 func (s *Service) acquireManagedProviderSession(
 	ctx context.Context,
 	in providerDriverTurnInput,
-	caps ProviderCapabilities,
+	caps agentproto.ProviderCapabilities,
 	toolsSig string,
 	existing *managedProviderSession,
 ) (*managedProviderSession, error) {
@@ -75,7 +77,10 @@ func (s *Service) acquireManagedProviderSession(
 		if localProvider {
 			cfg.ResourceEvent = s.resourceEvent
 		}
-		if effProfile.AppendPrompt != "" {
+		if caps.SupportsDeveloperInstructions {
+			devInstr, _ := s.composeCodexDeveloperInstructions(sess, in.proj, in.plan, effProfile)
+			cfg.DeveloperInstructions = devInstr
+		} else if effProfile.AppendPrompt != "" {
 			cfg.DeveloperInstructions = effProfile.AppendPrompt
 		}
 		ps, openErr := drv.OpenSession(s.serviceRunCtx(), cfg)
@@ -287,37 +292,70 @@ func (s *Service) persistAndDispatchDriverTurn(
 	updated.PendingCount = s.pendingCountForSession(sessionID)
 	s.notifyIndexChanged(s.withPendingCounts(snap))
 
-	s.beginTurnTracking(sessionID, prompt, effProfile, opts.IsSchedulerTurn)
+	s.beginTurnTracking(sessionID, prompt, effProfile, opts.IsSchedulerTurn, opts.resourceDiagnosticID)
 	s.setTurnTrackingUserInput(sessionID, cleanInput.attachments, cleanInput.media, cleanInput.skills, cleanInput.mentions, turnStartedAt)
+	s.setTurnTrackingSubagentWake(sessionID, cleanInput.isSubagentWake)
 
+	caps := CapabilitiesForDriver(in.drv)
+	appendCtx := append(slices.Clone(plan.AppendContext), plan.UserTurnContext...)
+	var userTurnCtx []string
+	if caps.SupportsDeveloperInstructions {
+		appendCtx = slices.Clone(plan.AppendContext)
+		userTurnCtx = slices.Clone(plan.UserTurnContext)
+	}
+	var profOverride *ExecutionProfile
+	if plan.ProfileOverride != nil {
+		cp := plan.ProfileOverride.Clone()
+		profOverride = &cp
+	}
 	turnReq := ProviderTurnRequest{
-		SessionID:      sessionID,
-		Prompt:         prep.reqPrompt,
-		Model:          effProfile.Model,
-		Effort:         effProfile.Effort,
-		ServiceTier:    effProfile.ServiceTier,
-		ContextWindow:  firstNonEmptyString(opts.ContextWindow, effProfile.ContextWindow),
-		AlwaysThinking: firstNonNilBool(opts.AlwaysThinking, effProfile.AlwaysThinking),
-		Ultracode:      opts.Ultracode || effProfile.Ultracode,
-		RuntimeMode:    effRuntime,
-		DeveloperInstr: effProfile.AppendPrompt,
-		AppendContext:  append(slices.Clone(plan.AppendContext), plan.UserTurnContext...),
-		Handoff:        handoff,
-		Attachments:    cleanInput.attachments,
-		Media:          cleanInput.media,
-		Skills:         cleanInput.skills,
-		Mentions:       cleanInput.mentions,
-		AllowedTools:   slices.Clone(plan.AllowedTools),
+		SessionID:            sessionID,
+		Prompt:               prep.reqPrompt,
+		RawPrompt:            prompt,
+		TitleSeed:            firstNonEmptyString(opts.TitleSeed, opts.titleSeed),
+		Model:                effProfile.Model,
+		Effort:               effProfile.Effort,
+		ServiceTier:          firstNonEmptyString(effProfile.ServiceTier, opts.ServiceTier),
+		ContextWindow:        firstNonEmptyString(opts.ContextWindow, effProfile.ContextWindow),
+		AlwaysThinking:       firstNonNilBool(opts.AlwaysThinking, effProfile.AlwaysThinking),
+		Ultracode:            opts.Ultracode || effProfile.Ultracode,
+		RuntimeMode:          effRuntime,
+		RuntimeModeOverride:  plan.RuntimeModeOverride,
+		DeveloperInstr:       effProfile.AppendPrompt,
+		AppendPrompt:         effProfile.AppendPrompt,
+		PromptPrefix:         plan.PromptPrefix,
+		AppendContext:        appendCtx,
+		UserTurnContext:      userTurnCtx,
+		Handoff:              handoff,
+		Attachments:          cleanInput.attachments,
+		Media:                cleanInput.media,
+		Skills:               cleanInput.skills,
+		Mentions:             cleanInput.mentions,
+		AllowedTools:         slices.Clone(plan.AllowedTools),
+		Profile:              effProfile.Clone(),
+		ProfileOverride:      profOverride,
+		IsSchedulerTurn:      opts.IsSchedulerTurn,
+		IsScheduledOverride:  isScheduledOverride,
+		ResourceDiagnosticID: opts.resourceDiagnosticID,
+		MCPEndpointURL:       in.mcpEndpoint,
+		MCPBearerToken:       in.mcpToken,
+		ToolsSignature:       managed.toolsSig,
 	}
 
-	pending := s.beginTurnStart(sessionID)
+	pending := s.beginTurnStart(sessionID, opts.resourceDiagnosticID)
 	if pending == nil {
 		return Session{}, "", ErrResourcePaused
 	}
 	turnID, startErr := managed.ps.StartTurn(ctx, turnReq)
 	if startErr != nil {
+		if opts.resourceDiagnosticID == "" && !s.resourceTurnAllowed(sessionID, "") {
+			startErr = errors.Join(startErr, errResourceTurnStartUnconfirmed, s.markResourceTurnStartUnconfirmed(sessionID))
+		}
 		s.abortTurnStart(sessionID, pending)
 		s.releaseTurnSlot(sessionID)
+		if opts.resourceDiagnosticID != "" || errors.Is(startErr, errResourceTurnStartUnconfirmed) || !s.resourceTurnAllowed(sessionID, "") {
+			return Session{}, "", startErr
+		}
 		return s.handleSynchronousStartError(ctx, sessionID, prompt, effProfile, opts.IsSchedulerTurn, startErr)
 	}
 
@@ -335,7 +373,7 @@ func (s *Service) persistAndDispatchDriverTurn(
 	s.emitProviderTurnUserItem(cleanInput)
 
 	isSlashCmd := isNativeSlashCommandPrompt(prep.reqPrompt)
-	_, turnSnap, err := s.store.UpdateSession(sessionID, func(st *Session) {
+	finalSess, turnSnap, err := s.store.UpdateSession(sessionID, func(st *Session) {
 		st.MessageCount++
 		if !isSlashCmd && handoff != nil {
 			st.PendingHandoff = nil
@@ -377,6 +415,8 @@ func (s *Service) persistAndDispatchDriverTurn(
 		}
 	})
 	if err == nil {
+		finalSess.PendingCount = s.pendingCountForSession(sessionID)
+		updated = finalSess
 		s.notifyIndexChanged(s.withPendingCounts(turnSnap))
 	}
 

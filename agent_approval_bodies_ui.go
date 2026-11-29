@@ -39,8 +39,6 @@ func (a *app) renderAgentPendingRequestCard(
 		hdrTitle = tx.AgentReqPermissionsTitle()
 	case agentsvc.PendingRequestUserInput:
 		hdrTitle = tx.AgentReqUserInputTitle()
-	case agentsvc.PendingRequestMcpElicitation:
-		hdrTitle = tx.AgentReqMcpTitle()
 	case agentsvc.PendingRequestDynamicToolCall:
 		hdrTitle = tx.AgentReqDynamicToolTitle()
 	}
@@ -99,7 +97,6 @@ func (a *app) renderAgentPendingRequestCard(
 			})
 			hasSubagent := req.SubagentSessionID != "" || strings.TrimSpace(req.SubagentTitle) != ""
 			hasBadges := hasSubagent ||
-				(req.Kind == agentsvc.PendingRequestMcpElicitation && strings.TrimSpace(req.ServerName) != "") ||
 				(req.Kind == agentsvc.PendingRequestDynamicToolCall && strings.TrimSpace(req.ToolNamespace) != "") ||
 				activeQHeader != "" || req.ForwardedToDispatcher || showQStep || queueLen > 1
 			if hasBadges {
@@ -124,9 +121,6 @@ func (a *app) renderAgentPendingRequestCard(
 						} else {
 							agentReqPillBadge(c, p.Accent.Alpha(0.12), p.Accent.Alpha(0.28), p.Accent, badgeText, false)
 						}
-					}
-					if req.Kind == agentsvc.PendingRequestMcpElicitation && strings.TrimSpace(req.ServerName) != "" {
-						agentReqPillBadge(c, surf.SegmentTrackBg, tones.CardBorder, tones.Secondary, req.ServerName, false)
 					}
 					if req.Kind == agentsvc.PendingRequestDynamicToolCall && strings.TrimSpace(req.ToolNamespace) != "" {
 						agentReqPillBadge(c, surf.SegmentTrackBg, tones.CardBorder, tones.Secondary, req.ToolNamespace, false)
@@ -157,8 +151,6 @@ func (a *app) renderAgentPendingRequestCard(
 			a.renderAgentPermissionsApprovalBody(c, rc)
 		case agentsvc.PendingRequestUserInput:
 			a.renderAgentUserInputBody(c, rc)
-		case agentsvc.PendingRequestMcpElicitation:
-			a.renderAgentMcpElicitationBody(c, rc)
 		case agentsvc.PendingRequestDynamicToolCall:
 			a.renderAgentDynamicToolCallBody(c, rc)
 		}

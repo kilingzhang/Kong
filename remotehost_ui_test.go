@@ -19,6 +19,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"kong/internal/remoteview"
 )
 
@@ -75,9 +76,9 @@ func TestRemoteDesktopPanelStates(t *testing.T) {
 			name: "display can take control",
 			setup: func(st *remoteDesktopState) {
 				st.phase = remoteDesktopStreaming
-				st.target = kongd.RemoteHostTarget{Kind: "display", DisplayID: 1}
+				st.target = kongrpc.RemoteHostTarget{Kind: "display", DisplayID: 1}
 				st.decoder.frameW, st.decoder.frameH = 1440, 900
-				st.displays = []kongd.RemoteHostDisplay{{ID: 1, Name: "Built-in"}}
+				st.displays = []kongrpc.RemoteHostDisplay{{ID: 1, Name: "Built-in"}}
 			},
 			expect: []string{"Take control", "Built-in"},
 		},
@@ -85,8 +86,8 @@ func TestRemoteDesktopPanelStates(t *testing.T) {
 			name: "window is view only",
 			setup: func(st *remoteDesktopState) {
 				st.phase = remoteDesktopStreaming
-				st.target = kongd.RemoteHostTarget{Kind: "window", WindowID: 9, PID: 42}
-				st.windows = []kongd.RemoteHostWindow{{ID: 9, PID: 42, AppName: "Notes", Title: "Draft"}}
+				st.target = kongrpc.RemoteHostTarget{Kind: "window", WindowID: 9, PID: 42}
+				st.windows = []kongrpc.RemoteHostWindow{{ID: 9, PID: 42, AppName: "Notes", Title: "Draft"}}
 			},
 			expect: []string{"View only", "Notes · Draft"},
 			absent: []string{"Take control"},
@@ -95,7 +96,7 @@ func TestRemoteDesktopPanelStates(t *testing.T) {
 			name: "control lease conflict",
 			setup: func(st *remoteDesktopState) {
 				st.phase = remoteDesktopStreaming
-				st.target = kongd.RemoteHostTarget{Kind: "display", DisplayID: 1}
+				st.target = kongrpc.RemoteHostTarget{Kind: "display", DisplayID: 1}
 				st.detail = "control_lease_conflict"
 			},
 			expect: []string{"Another device is controlling that Mac."},
@@ -104,7 +105,7 @@ func TestRemoteDesktopPanelStates(t *testing.T) {
 			name: "holding control shows control pill and command menu",
 			setup: func(st *remoteDesktopState) {
 				st.phase = remoteDesktopStreaming
-				st.target = kongd.RemoteHostTarget{Kind: "display", DisplayID: 1}
+				st.target = kongrpc.RemoteHostTarget{Kind: "display", DisplayID: 1}
 				st.leaseID = "lease_1"
 				st.menusA.cmdMenuOpen = true
 			},
@@ -145,7 +146,7 @@ func TestRemoteDesktopPanelStates(t *testing.T) {
 
 func TestRemoteHostDeviceControlsShowSwitchesForAnyPairedDevice(t *testing.T) {
 	a := newRemoteHostUITestApp(t)
-	device := kongd.PairedClientSummary{ID: "pc_1", Label: "Paired iPad"}
+	device := kongrpc.PairedClientSummary{ID: "pc_1", Label: "Paired iPad"}
 	tt := ui.NewTester(func(c *ui.Context) {
 		a.remoteHostDeviceControls(c, uiColors(false), device)
 	}, 420, 200)
@@ -157,7 +158,7 @@ func TestRemoteHostDeviceControlsShowSwitchesForAnyPairedDevice(t *testing.T) {
 
 func TestRemoteHostDeviceControlsDesktopSwitches(t *testing.T) {
 	a := newRemoteHostUITestApp(t)
-	device := kongd.PairedClientSummary{
+	device := kongrpc.PairedClientSummary{
 		ID:                 "pc_2",
 		Label:              "iPad",
 		HostScreenView:     true,
@@ -219,7 +220,7 @@ func TestPauseRemoteDesktopClearsSessionSynchronously(t *testing.T) {
 	st.phase = remoteDesktopStreaming
 	st.sessionID = "session-old"
 	st.leaseID = "lease-old"
-	st.target = kongd.RemoteHostTarget{Kind: "display", DisplayID: 1}
+	st.target = kongrpc.RemoteHostTarget{Kind: "display", DisplayID: 1}
 	a.pauseRemoteDesktop(true)
 	if st.sessionID != "" {
 		t.Fatalf("session id survived pause: %q", st.sessionID)
@@ -291,8 +292,8 @@ func TestRemoteHostPermissionRowsExposeOneActionEach(t *testing.T) {
 	a := newRemoteHostUITestApp(t)
 	a.server.connected = true
 	a.remoteHost.loaded = true
-	a.remoteHost.status.ScreenRecording = kongd.RemoteHostPermissionDenied
-	a.remoteHost.status.Accessibility = kongd.RemoteHostPermissionDenied
+	a.remoteHost.status.ScreenRecording = kongrpc.RemoteHostPermissionDenied
+	a.remoteHost.status.Accessibility = kongrpc.RemoteHostPermissionDenied
 	p := uiColors(false)
 	render := func() *ui.Tester {
 		return ui.NewTester(func(c *ui.Context) {
@@ -311,7 +312,7 @@ func TestRemoteHostPermissionRowsExposeOneActionEach(t *testing.T) {
 		t.Fatalf("denied rows show %d Open Settings labels, want none; texts=%v", got, texts)
 	}
 
-	a.remoteHost.status.ScreenRecording = kongd.RemoteHostPermissionGranted
+	a.remoteHost.status.ScreenRecording = kongrpc.RemoteHostPermissionGranted
 	tt = render()
 	tt.Frame()
 	texts = tt.Texts()
@@ -407,7 +408,7 @@ func saveRemoteHostSnapshot(t *testing.T, tt *ui.Tester, name string) {
 
 func TestRemoteDesktopSessionQuickEntryAndHostPicker(t *testing.T) {
 	a := newRemoteHostUITestApp(t)
-	a.gw.hosts = []kongd.HostRecord{
+	a.gw.hosts = []kongrpc.HostRecord{
 		{ID: "host:studio", HostID: "hostid:studio", Label: "Studio Mac", Endpoints: []string{"p2p://studio"}},
 		{ID: "host:mini", HostID: "hostid:mini", Label: "Mac mini", Endpoints: []string{"p2p://mini"}},
 	}
@@ -532,16 +533,16 @@ func TestRemoteDesktopMobileFullScreenStageAndKeyboard(t *testing.T) {
 	stD.phase = remoteDesktopStreaming
 	stD.sessionID = "rhs_desk"
 	stD.leaseID = "lease_desk"
-	stD.codec = kongd.RemoteHostCodecHEVC
+	stD.codec = kongrpc.RemoteHostCodecHEVC
 	stD.decoder.measuredFPS = 60
 	stD.decoder.transportName = "iroh_rtp"
 	stD.quality = rdQualityHigh
-	stD.target = kongd.RemoteHostTarget{Kind: "display", DisplayID: 1}
-	stD.displays = []kongd.RemoteHostDisplay{
+	stD.target = kongrpc.RemoteHostTarget{Kind: "display", DisplayID: 1}
+	stD.displays = []kongrpc.RemoteHostDisplay{
 		{ID: 1, Name: "Kuycon P32U", Width: 1920, Height: 1080},
 		{ID: 2, Name: "Built-in Retina", Width: 1728, Height: 1117},
 	}
-	stD.windows = []kongd.RemoteHostWindow{
+	stD.windows = []kongrpc.RemoteHostWindow{
 		{ID: 101, PID: 50, AppName: "Cursor", Title: "Kong — remote_desktop_ui.go"},
 		{ID: 102, PID: 51, AppName: "Safari", Title: "Apple Developer Documentation"},
 	}
@@ -616,13 +617,13 @@ func TestRemoteDesktopMobileFullScreenStageAndKeyboard(t *testing.T) {
 	st.phase = remoteDesktopStreaming
 	st.sessionID = "rhs_mobile"
 	st.leaseID = "lease_mobile"
-	st.codec = kongd.RemoteHostCodecHEVC
+	st.codec = kongrpc.RemoteHostCodecHEVC
 	st.decoder.measuredFPS = 60
 	st.decoder.transportName = "iroh_rtp"
 	st.quality = rdQualityHigh
 	st.appLib.viewMode = rdViewModeDesktop
-	st.target = kongd.RemoteHostTarget{Kind: "display", DisplayID: 1}
-	st.displays = []kongd.RemoteHostDisplay{
+	st.target = kongrpc.RemoteHostTarget{Kind: "display", DisplayID: 1}
+	st.displays = []kongrpc.RemoteHostDisplay{
 		{ID: 1, Name: "Kuycon P32U", Width: 1920, Height: 1080},
 		{ID: 2, Name: "Built-in Retina", Width: 1728, Height: 1117},
 	}
@@ -743,16 +744,16 @@ func TestRemoteDesktopScaleAndThreeStateModifiersAndDockMode(t *testing.T) {
 	}
 
 	// 4. Clean window title formatting (never emit leading or trailing '·').
-	if got := remoteDesktopWindowLabel(kongd.RemoteHostWindow{Title: "StatusIndicator"}, "Fallback"); got != "StatusIndicator" {
+	if got := remoteDesktopWindowLabel(kongrpc.RemoteHostWindow{Title: "StatusIndicator"}, "Fallback"); got != "StatusIndicator" {
 		t.Fatalf("empty AppName = %q, want StatusIndicator", got)
 	}
-	if got := remoteDesktopWindowLabel(kongd.RemoteHostWindow{AppName: "Finder"}, "Fallback"); got != "Finder" {
+	if got := remoteDesktopWindowLabel(kongrpc.RemoteHostWindow{AppName: "Finder"}, "Fallback"); got != "Finder" {
 		t.Fatalf("empty Title = %q, want Finder", got)
 	}
-	if got := remoteDesktopWindowLabel(kongd.RemoteHostWindow{AppName: "Finder", Title: "Users"}, "Fallback"); got != "Finder · Users" {
+	if got := remoteDesktopWindowLabel(kongrpc.RemoteHostWindow{AppName: "Finder", Title: "Users"}, "Fallback"); got != "Finder · Users" {
 		t.Fatalf("both set = %q, want Finder · Users", got)
 	}
-	if got := remoteDesktopWindowLabel(kongd.RemoteHostWindow{AppName: "Notes", Title: "Notes"}, "Fallback"); got != "Notes" {
+	if got := remoteDesktopWindowLabel(kongrpc.RemoteHostWindow{AppName: "Notes", Title: "Notes"}, "Fallback"); got != "Notes" {
 		t.Fatalf("duplicate title = %q, want Notes", got)
 	}
 }
@@ -775,10 +776,10 @@ func TestRemoteDesktopCanvasInputDoesNotUseExpiredElement(t *testing.T) {
 	st.phase = remoteDesktopStreaming
 	st.sessionID = "rhs_1"
 	st.leaseID = "lease_1"
-	st.codec = kongd.RemoteHostCodecHEVC
+	st.codec = kongrpc.RemoteHostCodecHEVC
 	st.surface = fakeRemoteSurface{h: 1}
-	st.stream = &kongd.RemoteHostStream{}
-	st.target = kongd.RemoteHostTarget{Kind: "display", DisplayID: 1}
+	st.stream = &kongrpc.RemoteHostStream{}
+	st.target = kongrpc.RemoteHostTarget{Kind: "display", DisplayID: 1}
 	st.decoder.frameW, st.decoder.frameH = 1920, 1080
 	st.softKB.modifiers = map[string]bool{}
 
@@ -862,7 +863,7 @@ func TestRemoteDesktopFullParityHUDAndFourStateModifiersAndPrefs(t *testing.T) {
 	st.phase = remoteDesktopStreaming
 	st.sessionID = "rhs_full"
 	st.leaseID = "lease_full"
-	st.codec = kongd.RemoteHostCodecHEVC
+	st.codec = kongrpc.RemoteHostCodecHEVC
 	st.avDisplay.hdrEnabled = true
 	st.avDisplay.audioEnabled = true
 	st.decoder.frameW, st.decoder.frameH = 2560, 1440
@@ -874,9 +875,9 @@ func TestRemoteDesktopFullParityHUDAndFourStateModifiersAndPrefs(t *testing.T) {
 	st.viewportHUD.frameDrops = 1
 	st.viewportHUD.stutters = 2
 	st.viewportHUD.stutterTimeline = []float64{16, 16, 17, 65, 16, 18, 92, 16}
-	st.target = kongd.RemoteHostTarget{Kind: "display", DisplayID: 1}
-	st.displays = []kongd.RemoteHostDisplay{{ID: 1, Name: "Studio Display", Width: 2560, Height: 1440}}
-	st.displayModes = []kongd.RemoteHostDisplayMode{
+	st.target = kongrpc.RemoteHostTarget{Kind: "display", DisplayID: 1}
+	st.displays = []kongrpc.RemoteHostDisplay{{ID: 1, Name: "Studio Display", Width: 2560, Height: 1440}}
+	st.displayModes = []kongrpc.RemoteHostDisplayMode{
 		{Width: 2560, Height: 1440, HiDPI: true, RefreshRate: 60, Current: true},
 		{Width: 1920, Height: 1080, HiDPI: true, RefreshRate: 60},
 	}
@@ -949,8 +950,8 @@ func TestRemoteDesktopRouteAFeatures(t *testing.T) {
 	// 3. Desktop Info Popover & Target Popover render HEVC 4:4:4 and Adaptive Virtual Display.
 	st.open = true
 	st.phase = remoteDesktopStreaming
-	st.target = kongd.RemoteHostTarget{Kind: "display", DisplayID: 1}
-	st.displays = []kongd.RemoteHostDisplay{{ID: 1, Name: "Built-in", Width: 1728, Height: 1117, IsMain: true}}
+	st.target = kongrpc.RemoteHostTarget{Kind: "display", DisplayID: 1}
+	st.displays = []kongrpc.RemoteHostDisplay{{ID: 1, Name: "Built-in", Width: 1728, Height: 1117, IsMain: true}}
 	st.status.RemoteDesktopControl = true
 	st.status.AccessibilityReady = true
 	st.leaseID = "lease-1"
@@ -994,7 +995,7 @@ func TestRemoteDesktopRouteAFeatures(t *testing.T) {
 func TestRemoteDesktopEmbeddedInRightPanelSplit(t *testing.T) {
 	a := newRemoteHostUITestApp(t)
 	a.setLanguage("zh-Hans")
-	a.gw.hosts = []kongd.HostRecord{
+	a.gw.hosts = []kongrpc.HostRecord{
 		{ID: "host:studio", HostID: "hostid:studio", Label: "Studio Mac", Endpoints: []string{"p2p://studio"}},
 		{ID: "host:mini", HostID: "hostid:mini", Label: "Mac mini", Endpoints: []string{"p2p://mini"}},
 	}
@@ -1026,13 +1027,13 @@ func TestRemoteDesktopEmbeddedInRightPanelSplit(t *testing.T) {
 	// Simulate live streaming state with a rendered remote frame (bump gen so async connect doesn't overwrite).
 	st.gen++
 	st.phase = remoteDesktopStreaming
-	st.codec = kongd.RemoteHostCodecHEVC
+	st.codec = kongrpc.RemoteHostCodecHEVC
 	st.decoder.streamFPS = 60
 	st.decoder.measuredFPS = 60
 	st.decoder.frameW, st.decoder.frameH = 1920, 1080
 	st.decoder.jpeg = makeMockRemoteMacScreen(960, 540)
-	st.displays = []kongd.RemoteHostDisplay{{ID: 1, Name: "Studio Display", Width: 1920, Height: 1080, IsMain: true}}
-	st.target = kongd.RemoteHostTarget{Kind: "display", DisplayID: 1}
+	st.displays = []kongrpc.RemoteHostDisplay{{ID: 1, Name: "Studio Display", Width: 1920, Height: 1080, IsMain: true}}
+	st.target = kongrpc.RemoteHostTarget{Kind: "display", DisplayID: 1}
 	st.status.RemoteDesktopControl = true
 	st.status.AccessibilityReady = true
 	st.leaseID = "lease-embedded"
@@ -1201,14 +1202,14 @@ func TestRemoteDesktopAwaitingFirstFrameAndPauseClosesService(t *testing.T) {
 	st.phase = remoteDesktopStreaming
 	st.sessionID = "rhs_wait"
 	st.leaseID = "lease_wait"
-	st.codec = kongd.RemoteHostCodecHEVC
+	st.codec = kongrpc.RemoteHostCodecHEVC
 	st.decoder.streamFPS = 60
 	st.svc = svc
 	st.surface = svc.surf
 	st.decoder.svcVisible = true
-	st.stream = &kongd.RemoteHostStream{}
-	st.target = kongd.RemoteHostTarget{Kind: "display", DisplayID: 1}
-	st.displays = []kongd.RemoteHostDisplay{{ID: 1, Name: "DELL P2422H", Width: 1920, Height: 1080}}
+	st.stream = &kongrpc.RemoteHostStream{}
+	st.target = kongrpc.RemoteHostTarget{Kind: "display", DisplayID: 1}
+	st.displays = []kongrpc.RemoteHostDisplay{{ID: 1, Name: "DELL P2422H", Width: 1920, Height: 1080}}
 	st.softKB.modifiers = map[string]bool{}
 
 	tt := ui.NewTester(func(c *ui.Context) {
@@ -1227,7 +1228,7 @@ func TestRemoteDesktopAwaitingFirstFrameAndPauseClosesService(t *testing.T) {
 
 	// Pre-AVCC frame must NOT mark decoderConfigured or hasDecodedFrame.
 	confOK, decOK := a.applyRemoteDesktopFrame(st, nil, nil, remoteDesktopFrame{
-		codec: kongd.RemoteHostCodecHEVC, configure: true, width: 1920, height: 1080, data: []byte{1, 2, 3}, keyframe: true,
+		codec: kongrpc.RemoteHostCodecHEVC, configure: true, width: 1920, height: 1080, data: []byte{1, 2, 3}, keyframe: true,
 	})
 	if confOK || decOK || st.decoder.decoderConfigured || st.decoder.hasDecodedFrame || svc.configured != 0 {
 		t.Fatalf("pre-AVCC frame must not configure or decode: confOK=%v decOK=%v cfg=%v has=%v configured=%d",
@@ -1237,7 +1238,7 @@ func TestRemoteDesktopAwaitingFirstFrameAndPauseClosesService(t *testing.T) {
 	// Valid AVCC with ErrKeyframeRequired configures decoder but keeps hasDecodedFrame=false.
 	svc.decodeErr = remoteview.ErrKeyframeRequired
 	confOK, decOK = a.applyRemoteDesktopFrame(st, nil, nil, remoteDesktopFrame{
-		codec: kongd.RemoteHostCodecHEVC, configure: true, width: 1920, height: 1080, avcc: []byte{1, 2, 3, 4}, data: []byte{9}, keyframe: false,
+		codec: kongrpc.RemoteHostCodecHEVC, configure: true, width: 1920, height: 1080, avcc: []byte{1, 2, 3, 4}, data: []byte{9}, keyframe: false,
 	})
 	if !confOK || decOK || !st.decoder.decoderConfigured || st.decoder.hasDecodedFrame {
 		t.Fatalf("keyframe-required decode must keep hasDecodedFrame=false: confOK=%v decOK=%v cfg=%v has=%v",
@@ -1247,7 +1248,7 @@ func TestRemoteDesktopAwaitingFirstFrameAndPauseClosesService(t *testing.T) {
 	// First decoded IDR clears awaiting overlay and allows FPS display.
 	svc.decodeErr = nil
 	confOK, decOK = a.applyRemoteDesktopFrame(st, nil, nil, remoteDesktopFrame{
-		codec: kongd.RemoteHostCodecHEVC, data: []byte{10, 20}, keyframe: true, pts: 1000,
+		codec: kongrpc.RemoteHostCodecHEVC, data: []byte{10, 20}, keyframe: true, pts: 1000,
 	})
 	if !confOK || !decOK || !st.decoder.hasDecodedFrame || svc.decoded != 1 {
 		t.Fatalf("first decoded IDR should mark hasDecodedFrame=true: confOK=%v decOK=%v has=%v decoded=%d",
@@ -1273,7 +1274,7 @@ func TestRemoteDesktopAwaitingFirstFrameAndPauseClosesService(t *testing.T) {
 
 func TestCloseRemoteDesktopTeardownKeepsClientAliveForNotifyThenClosesAsync(t *testing.T) {
 	dir := t.TempDir()
-	srv, err := kongd.NewServer(kongd.Config{
+	srv, err := kongd.NewServer(kongrpc.Config{
 		StateDir:         dir,
 		DirectListenAddr: "127.0.0.1:0",
 	}, log.New(io.Discard, "", 0))
@@ -1288,12 +1289,12 @@ func TestCloseRemoteDesktopTeardownKeepsClientAliveForNotifyThenClosesAsync(t *t
 		<-srvDone
 	})
 
-	dial := func() *kongd.Client {
+	dial := func() *kongrpc.Client {
 		var lastErr error
 		deadline := time.Now().Add(3 * time.Second)
 		for time.Now().Before(deadline) {
-			cli, _, cErr := kongd.Connect(srvCtx, kongd.ClientOptions{
-				Config:    kongd.Config{StateDir: dir},
+			cli, _, cErr := kongrpc.Connect(srvCtx, kongrpc.ClientOptions{
+				Config:    kongrpc.Config{StateDir: dir},
 				AutoStart: false,
 			})
 			if cErr == nil {
@@ -1355,7 +1356,7 @@ func TestCloseRemoteDesktopTeardownKeepsClientAliveForNotifyThenClosesAsync(t *t
 }
 
 func TestRemoteDesktopHighRefreshRateOptionsAndPrefs(t *testing.T) {
-	target := kongd.RemoteHostTarget{Kind: "display", DisplayID: 1}
+	target := kongrpc.RemoteHostTarget{Kind: "display", DisplayID: 1}
 
 	// Default (0) maps to 120 FPS on High and Balanced; Low stays at 30 FPS.
 	if got := remoteDesktopCaptureOptionsForQuality(nil, target, rdQualityHigh, 0, false); got.FPS != 120 || got.Preset != "high" {

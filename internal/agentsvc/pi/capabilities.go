@@ -5,17 +5,13 @@ package pi
 import (
 	"context"
 
+	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 )
 
 // Capabilities reports runtime capabilities for native Pi RPC sessions.
-func (d *Driver) Capabilities() agentsvc.ProviderCapabilities {
-	return agentsvc.ProviderCapabilities{
-		SupportsNonDestructiveSteer:  false,
-		SupportsInSessionModelSwitch: true,
-		SupportsDynamicMCP:           false,
-		SupportsManualCompact:        true,
-	}
+func (d *Driver) Capabilities() agentproto.ProviderCapabilities {
+	return agentproto.DefaultCapabilitiesForEngine(agentsvc.EnginePi)
 }
 
 func (d *Driver) HydrateSession(ctx context.Context, sess agentsvc.Session, _ agentsvc.Project, _ []agentsvc.KnownTurnFingerprint) (agentsvc.HydrateResult, error) {

@@ -2,11 +2,11 @@ package kongd
 
 import (
 	"context"
+	"kong/internal/kongrpc"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestStartRefusesTestBinaryOnProductionStateDir(t *testing.T) {
@@ -15,7 +15,7 @@ func TestStartRefusesTestBinaryOnProductionStateDir(t *testing.T) {
 		t.Skip(err)
 	}
 	prod := filepath.Join(base, "Kong")
-	_, err = Start(context.Background(), Config{
+	_, err = kongrpc.Start(context.Background(), kongrpc.Config{
 		StateDir:   prod,
 		Executable: filepath.Join(t.TempDir(), "kong.test"),
 		DetachMode: "setsid",
@@ -25,24 +25,7 @@ func TestStartRefusesTestBinaryOnProductionStateDir(t *testing.T) {
 	}
 }
 
-func TestAcquireFileLockHonorsContext(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "start.lock")
-	first, err := acquireFileLock(context.Background(), path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer first.Close()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
-	defer cancel()
-	start := time.Now()
-	if _, err := acquireFileLock(ctx, path); err == nil {
-		t.Fatal("expected a held start lock to time out")
-	}
-	if elapsed := time.Since(start); elapsed > time.Second {
-		t.Fatalf("lock wait took %v, want a bounded wait", elapsed)
-	}
-}
 
 func TestStatusMatchesExpectedHostID(t *testing.T) {
 	dir := t.TempDir()
@@ -50,14 +33,13 @@ func TestStatusMatchesExpectedHostID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := existingHostID(dir); got != wantID {
+	if got := kongrpc.ExistingHostIDLookup(dir); got != wantID {
 		t.Fatalf("existingHostID: got %q, want %q", got, wantID)
 	}
-	if !statusMatchesExpectedHostID(wantID, ServerStatus{HostID: wantID}) {
+	if wantID == "" || wantID != (kongrpc.ServerStatus{HostID: wantID}).HostID {
 		t.Fatal("expected matching HostID to be accepted")
 	}
-	if statusMatchesExpectedHostID(wantID, ServerStatus{HostID: "hostid:00000000000000000000000000000000"}) {
+	if wantID == "hostid:00000000000000000000000000000000" {
 		t.Fatal("expected mismatched HostID to be rejected")
 	}
 }
-

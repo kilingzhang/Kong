@@ -1,7 +1,9 @@
 package main
 
 import (
+	"kong/internal/client/agentchat"
 	"encoding/json"
+	"github.com/egoist/mygo"
 	"kong/internal/agentsvc"
 	"math"
 	"slices"
@@ -23,6 +25,9 @@ func (a *app) handleAgentServerEvent(evType string, raw json.RawMessage) bool {
 				return false
 			}
 			a.recordLocalAgentIndex(snap)
+			a.syncLocalServerActiveTurnsFromIndex()
+			a.maybeApplyUpdateWhenIdle()
+			a.maybeAdvanceServerUpdate()
 			a.pruneStaleBlockSessions()
 			a.syncAgentAttachments()
 			return true
@@ -45,6 +50,9 @@ func (a *app) handleAgentServerEvent(evType string, raw json.RawMessage) bool {
 				return false
 			}
 			a.recordLocalAgentIndex(next)
+			a.syncLocalServerActiveTurnsFromIndex()
+			a.maybeApplyUpdateWhenIdle()
+			a.maybeAdvanceServerUpdate()
 			a.pruneStaleBlockSessions()
 			a.syncAgentAttachments()
 			return true
@@ -90,7 +98,7 @@ func (a *app) handleAgentServerEvent(evType string, raw json.RawMessage) bool {
 			return true
 		}
 	case "provider_binary_changed":
-		var st agentsvc.CodexBinaryState
+		var st agentsvc.ProviderBinaryState
 		if json.Unmarshal(raw, &st) == nil {
 			return a.applyLocalProviderBinaryState(st)
 		}
@@ -124,7 +132,11 @@ func (a *app) handleAgentServerEvent(evType string, raw json.RawMessage) bool {
 }
 
 func (a *app) applyProviderStatusSnapshot(serverID string, snap agentsvc.ProviderStatusSnapshot) bool {
-	switch agentsvc.NormalizeEngine(snap.Driver) {
+	if a != nil {
+		a.agent.providerStat.catalog.ApplyStatusSnapshot(serverID, snap)
+	}
+	norm := agentsvc.NormalizeEngine(snap.Driver)
+	switch norm {
 	case agentsvc.EngineCodex:
 		if st, ok := agentsvc.DecodeProviderStatusDetail[agentsvc.DaemonStatus](snap); ok {
 			a.applyCodexStatus(serverID, st)
@@ -141,10 +153,10 @@ func (a *app) applyProviderStatusSnapshot(serverID string, snap agentsvc.Provide
 			return true
 		}
 	}
-	return false
+	return strings.TrimSpace(snap.Driver) != "" && (snap.HasCapabilities || len(snap.Models) > 0 || norm == agentsvc.EngineFake)
 }
 
-func (a *app) applyLocalProviderBinaryState(st agentsvc.CodexBinaryState) bool {
+func (a *app) applyLocalProviderBinaryState(st agentsvc.ProviderBinaryState) bool {
 	switch agentsvc.NormalizeEngine(st.Driver) {
 	case agentsvc.EngineCodex:
 		a.applyCodexBinaryState(st)
@@ -244,6 +256,7 @@ func (a *app) applyAgentIndex(snap agentsvc.IndexSnapshot) {
 	}
 	a.markVisibleActiveSessionRead()
 	a.maybeApplyUpdateWhenIdle()
+	a.maybeAdvanceServerUpdate()
 	a.flushPendingSessionDeepLink()
 	a.syncMobileLiveActivity()
 }
@@ -272,8 +285,41 @@ func (a *app) activeSidebarSessionID(wl *workspaceLayout) string {
 	return ""
 }
 
+func (a *app) isActiveSessionVisibleForAutoRead() bool {
+	if a == nil || a.backgrounded || a.winLifecycle.windowMinimized || a.isMobileInBackground() {
+		return false
+	}
+	if a.subsystems.screensaver.open || a.subsystems.onboarding.open || a.settings.inWindowOpen || a.usage.open {
+		return false
+	}
+	if a.usesPhoneSessionRoot() && a.compactNavA.phoneOnSessionList {
+		return false
+	}
+	if a.compactNavA.compactWorkspace && a.compactNavA.compactSidebarOpen {
+		return false
+	}
+	rd := a.remoteDesktopState()
+	hasDedicatedRDWin := a.winLifecycle.desktopWin != nil && !a.winLifecycle.desktopWin.IsDestroyed()
+	inSettingsRDWin := rd.connMeta.openInSettings && a.winLifecycle.settingsWin != nil && !a.winLifecycle.settingsWin.IsDestroyed()
+	if rd.open && !hasDedicatedRDWin && !inSettingsRDWin && rd.connMeta.embeddedRPBlockID == "" {
+		return false
+	}
+	if a.isDesktopPlatform() {
+		if a.winLifecycle.windowUnfocused {
+			return false
+		}
+		if a.win != nil && !a.win.IsDestroyed() && mygo.FocusedWindow() != a.win {
+			return false
+		}
+		if a.winLifecycle.runtimeReady && (a.win == nil || a.win.IsDestroyed()) {
+			return false
+		}
+	}
+	return true
+}
+
 func (a *app) markVisibleActiveSessionRead() {
-	if a.backgrounded || a.subsystems.screensaver.open || a.subsystems.onboarding.open {
+	if !a.isActiveSessionVisibleForAutoRead() {
 		return
 	}
 	activeID := a.activeSidebarSessionID(nil)
@@ -489,7 +535,7 @@ func (a *app) switchBlockSessionWithDraftProject(blk *UIBlock, sessionID, draftP
 			pv.creating.pinnedBottom = true
 			pv.scroll.Y = math.MaxFloat32
 		}
-		sessKey := agentSessionDraftKey(sessionID)
+		sessKey := agentchat.SessionDraftKey(sessionID)
 		pv.citations.draftRestoredKey = sessKey
 		pv.citations.lastSyncedDraft = captureComposerDraftSnapshot(sessKey, pv)
 	}

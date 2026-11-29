@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/kongrpc"
 )
 
 // artideckRuntimeState encapsulates Artideck-specific concurrency locks, update status,
@@ -54,8 +55,8 @@ func newArtideckExtensionDriver(mgr *ExtensionManager) *artideckExtensionDriver 
 
 func (d *artideckExtensionDriver) ID() string { return "artideck" }
 
-func (d *artideckExtensionDriver) AgentEnv(rec ExtensionRecord) map[string]string {
-	if !rec.Enabled || rec.State != ExtStateActive {
+func (d *artideckExtensionDriver) AgentEnv(rec kongrpc.ExtensionRecord) map[string]string {
+	if !rec.Enabled || rec.State != kongrpc.ExtStateActive {
 		return nil
 	}
 	dataDir := d.mgr.pluginDataDir("artideck")
@@ -70,7 +71,7 @@ func (d *artideckExtensionDriver) AgentEnv(rec ExtensionRecord) map[string]strin
 	}
 }
 
-func (d *artideckExtensionDriver) OnReconcile(curDir string, rec *ExtensionRecord, mf *ExtensionManifest) bool {
+func (d *artideckExtensionDriver) OnReconcile(curDir string, rec *kongrpc.ExtensionRecord, mf *kongrpc.ExtensionManifest) bool {
 	mutated := upgradeLegacyArtideckArtifactsProfile(curDir, mf)
 	if artideckBundleRuntimeVersion(curDir) == "" && rec.CurrentVersion != "" {
 		_ = d.mgr.pinLegacyArtideck(*rec)
@@ -95,21 +96,21 @@ func (d *artideckExtensionDriver) OnReconcile(curDir string, rec *ExtensionRecor
 	return mutated
 }
 
-func (d *artideckExtensionDriver) OnBeforeTurn(_ context.Context, rec ExtensionRecord, _ ExtensionManifest, bundleDir, projRoot string, in agentsvc.ExtensionBeforeTurnInput) {
+func (d *artideckExtensionDriver) OnBeforeTurn(_ context.Context, rec kongrpc.ExtensionRecord, _ kongrpc.ExtensionManifest, bundleDir, projRoot string, in agentsvc.ExtensionBeforeTurnInput) {
 	if projRoot == "" {
 		return
 	}
 	ownedRefs := d.mgr.sessionArtifactRefs(in.SessionID, "artideck")
 	// Upstream hooks/session-start starts the local Hub silently when a project has
 	// published cloud docs (.ryugi/config.json) so cloud comments can reach the session.
-	if slices.Contains(rec.GrantedPermissions, ExtPermServiceLocalHTTP) &&
+	if slices.Contains(rec.GrantedPermissions, kongrpc.ExtPermServiceLocalHTTP) &&
 		fileExists(filepath.Join(projRoot, ".ryugi", "config.json")) &&
 		!fileExists(filepath.Join(projRoot, ".ryugi", "artifacts", ".state", "server-info")) {
 		d.maybeStartCloudProject(projRoot, bundleDir, rec, in.SessionID)
 	}
 	// Report turn start to an already-active Artideck Hub for sessions owning artifacts (0 subprocesses).
 	if len(ownedRefs) > 0 &&
-		slices.Contains(rec.GrantedPermissions, ExtPermHookObserveSteps) &&
+		slices.Contains(rec.GrantedPermissions, kongrpc.ExtPermHookObserveSteps) &&
 		fileExists(filepath.Join(projRoot, ".ryugi", "artifacts", ".state", "server-info")) {
 		go d.mgr.postArtideckAgentEvent(projRoot, map[string]any{
 			"host":    "kong",
@@ -134,8 +135,8 @@ func (d *artideckExtensionDriver) RewriteOutputText(text, bundleDir string) stri
 	return rewriteArtideckLauncherCommand(text, bundleDir)
 }
 
-func (d *artideckExtensionDriver) OnStepObserved(rec ExtensionRecord, projRoot string, in agentsvc.ExtensionStepInput) {
-	if !slices.Contains(rec.GrantedPermissions, ExtPermHookObserveSteps) {
+func (d *artideckExtensionDriver) OnStepObserved(rec kongrpc.ExtensionRecord, projRoot string, in agentsvc.ExtensionStepInput) {
+	if !slices.Contains(rec.GrantedPermissions, kongrpc.ExtPermHookObserveSteps) {
 		return
 	}
 	if len(in.Step.Changes) == 0 && len(d.mgr.sessionArtifactRefs(in.SessionID, "artideck")) == 0 {
@@ -160,7 +161,7 @@ func (d *artideckExtensionDriver) OnStepObserved(rec ExtensionRecord, projRoot s
 	})
 }
 
-func (d *artideckExtensionDriver) OnApprovalRequest(_ ExtensionRecord, projRoot string, in agentsvc.ExtensionApprovalInput) {
+func (d *artideckExtensionDriver) OnApprovalRequest(_ kongrpc.ExtensionRecord, projRoot string, in agentsvc.ExtensionApprovalInput) {
 	if len(d.mgr.sessionArtifactRefs(in.SessionID, "artideck")) == 0 {
 		return
 	}
@@ -173,7 +174,7 @@ func (d *artideckExtensionDriver) OnApprovalRequest(_ ExtensionRecord, projRoot 
 	})
 }
 
-func (d *artideckExtensionDriver) OnTurnSettled(_ ExtensionRecord, mf *ExtensionManifest, projRoot string, in agentsvc.ExtensionSettledInput) {
+func (d *artideckExtensionDriver) OnTurnSettled(_ kongrpc.ExtensionRecord, mf *kongrpc.ExtensionManifest, projRoot string, in agentsvc.ExtensionSettledInput) {
 	if mf == nil || len(d.mgr.sessionArtifactRefs(in.SessionID, "artideck")) == 0 {
 		return
 	}
@@ -198,7 +199,7 @@ func (d *artideckExtensionDriver) OnTurnSettled(_ ExtensionRecord, mf *Extension
 	}()
 }
 
-func (d *artideckExtensionDriver) maybeStartCloudProject(projRoot, bundleDir string, rec ExtensionRecord, sessionID string) {
+func (d *artideckExtensionDriver) maybeStartCloudProject(projRoot, bundleDir string, rec kongrpc.ExtensionRecord, sessionID string) {
 	cleanRoot := filepath.Clean(strings.TrimSpace(projRoot))
 	if cleanRoot == "" || cleanRoot == "." {
 		return
@@ -229,7 +230,7 @@ func (d *artideckExtensionDriver) maybeStartCloudProject(projRoot, bundleDir str
 		defer cancel()
 		nodeBin, _, _ := d.mgr.ProbeNodeRuntime(ctx)
 		cmd := exec.CommandContext(ctx, hookBin, "start", cleanRoot)
-		hideCmdWindow(cmd)
+		kongrpc.HideCmdWindow(cmd)
 		cmd.Dir = cleanRoot
 		openMode := rec.EffectiveSetting("", "open_mode", "timeline_card_only")
 		env := d.mgr.isolatedExtensionEnv("artideck", bundleDir, nodeBin, sessionID, cleanRoot, openMode)
@@ -534,7 +535,7 @@ func readArtideckServerInfoVerified(projectRoot string) (hubURL *url.URL, boardU
 	return nil, nil, "", errors.New("artideck server-info not found or inactive")
 }
 
-func (m *ExtensionManager) resolveArtideckPreview(in PluginIssueViewTicketInput, allowUnregistered bool) (agentsvc.Session, agentsvc.Project, string, bool) {
+func (m *ExtensionManager) resolveArtideckPreview(in kongrpc.PluginIssueViewTicketInput, allowUnregistered bool) (agentsvc.Session, agentsvc.Project, string, bool) {
 	sessionID := strings.TrimSpace(in.SessionID)
 	projectRoot := strings.TrimSpace(in.ProjectRoot)
 	if m.agent != nil {
@@ -586,8 +587,8 @@ func (m *ExtensionManager) prepareArtideckPreview(ctx context.Context, session a
 	rec := m.index.Items["artideck"]
 	m.mu.RUnlock()
 	if !rec.EffectiveEnabledForProject(project.ID) ||
-		!slices.Contains(rec.GrantedPermissions, ExtPermServiceLocalHTTP) ||
-		!slices.Contains(rec.GrantedPermissions, ExtPermFSProjectDotDirPfx+".ryugi") {
+		!slices.Contains(rec.GrantedPermissions, kongrpc.ExtPermServiceLocalHTTP) ||
+		!slices.Contains(rec.GrantedPermissions, kongrpc.ExtPermFSProjectDotDirPfx+".ryugi") {
 		return nil
 	}
 	m.artideck.previewMu.Lock()
@@ -602,12 +603,12 @@ func (m *ExtensionManager) prepareArtideckPreview(ctx context.Context, session a
 		}
 		bundleDir := m.currentBundleDir("artideck")
 		appDir := filepath.Join(bundleDir, "skills", "artifacts", "app")
-		if !fileExists(filepath.Join(appDir, "cli.cjs")) && !slices.Contains(rec.GrantedPermissions, ExtPermNetworkNPMRegistry) {
+		if !fileExists(filepath.Join(appDir, "cli.cjs")) && !slices.Contains(rec.GrantedPermissions, kongrpc.ExtPermNetworkNPMRegistry) {
 			return errors.New("the Artideck launcher requires permission to access the npm registry")
 		}
 		launcher := filepath.Join(appDir, "ryugi.cjs")
 		cmd := exec.CommandContext(ctx, node, launcher, "start", "--background", "--no-open")
-		hideCmdWindow(cmd)
+		kongrpc.HideCmdWindow(cmd)
 		cmd.Dir = projectRoot
 		cmd.Env = m.isolatedExtensionEnv("artideck", bundleDir, node, session.ID, projectRoot, "timeline_card_only")
 		if err := cmd.Run(); err != nil {
@@ -618,7 +619,7 @@ func (m *ExtensionManager) prepareArtideckPreview(ctx context.Context, session a
 		}
 	}
 	if session.ArchivedAt == nil && session.Status != "archived" {
-		if slices.Contains(rec.GrantedPermissions, ExtPermSessionReviewWake) {
+		if slices.Contains(rec.GrantedPermissions, kongrpc.ExtPermSessionReviewWake) {
 			if artifact := agentsvc.ResolveArtideckReviewRef(projectRoot, subpath); artifact != "" {
 				if err := m.subscribeArtideckReview(ctx, session.ID, projectRoot, artifact); err != nil {
 					return err

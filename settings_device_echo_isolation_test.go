@@ -8,7 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"kong/internal/testpreview"
 )
 
@@ -29,28 +29,28 @@ func seedTwoMachineSettingsApp(t *testing.T) (*app, *remoteDeviceSettingsState) 
 	a.prefs.Translation.BaseURL = "https://local-translate.example/v1"
 	a.prefs.Translation.Model = "local-translate-model"
 	a.gw.mu.Lock()
-	a.gw.nodeConfigs[localServerID] = kongd.NodeConfig{
+	a.gw.nodeConfigs[localServerID] = kongrpc.NodeConfig{
 		Version: 2,
-		Integrations: kongd.NodeIntegrationsConfig{
+		Integrations: kongrpc.NodeIntegrationsConfig{
 			FavoriteModels: []string{
 				"codex:local-codex-model",
 				"claude:local-claude-model",
 			},
 		},
-		Translation: kongd.NodeTranslationServiceConfig{
+		Translation: kongrpc.NodeTranslationServiceConfig{
 			Enabled: true,
 			BaseURL: "https://local-translate.example/v1",
 			Model:   "local-translate-model",
 		},
 	}
-	a.gw.nodeConfigs["dev-host"] = kongd.NodeConfig{
+	a.gw.nodeConfigs["dev-host"] = kongrpc.NodeConfig{
 		Version: 2,
-		Integrations: kongd.NodeIntegrationsConfig{
+		Integrations: kongrpc.NodeIntegrationsConfig{
 			FavoriteModels: []string{
 				"claude:dev-claude-model",
 			},
 		},
-		Translation: kongd.NodeTranslationServiceConfig{
+		Translation: kongrpc.NodeTranslationServiceConfig{
 			Enabled: true,
 			BaseURL: "https://dev-translate.example/v1",
 			Model:   "dev-translate-model",
@@ -59,10 +59,10 @@ func seedTwoMachineSettingsApp(t *testing.T) (*app, *remoteDeviceSettingsState) 
 	a.gw.mu.Unlock()
 
 	a.server.connected = true
-	a.server.status = kongd.ServerStatus{
+	a.server.status = kongrpc.ServerStatus{
 		Running:     true,
 		Version:     "0.1.0-local",
-		APIRevision: kongd.APIRevision,
+		APIRevision: kongrpc.APIRevision,
 	}
 
 	a.agent.providerStat.daemonLoaded = true
@@ -94,7 +94,7 @@ func seedTwoMachineSettingsApp(t *testing.T) (*app, *remoteDeviceSettingsState) 
 		},
 	})
 	a.agent.binCodex.binaryLoaded = true
-	a.agent.binCodex.binary = agentsvc.CodexBinaryState{
+	a.agent.binCodex.binary = agentsvc.ProviderBinaryState{
 		Driver:           agentsvc.EngineCodex,
 		Installed:        true,
 		InstalledVersion: "0.100.0", // intentionally older than 0.165.0 to expose local footnote leak
@@ -125,14 +125,14 @@ func seedTwoMachineSettingsApp(t *testing.T) (*app, *remoteDeviceSettingsState) 
 
 	// Remote "dev" host
 	a.gw.mu.Lock()
-	a.gw.hosts = []kongd.HostRecord{
+	a.gw.hosts = []kongrpc.HostRecord{
 		{ID: "dev-host", Label: "dev", Endpoints: []string{"https://10.0.0.2:8421"}},
 	}
 	a.gw.nodes["dev-host"] = &meshNodeState{serverConnState: serverConnState{
 		record:        a.gw.hosts[0],
 		connected:     true,
 		transportKind: "lan",
-		status: kongd.ServerStatus{
+		status: kongrpc.ServerStatus{
 			Running: true,
 			Version: "0.9.9-dev",
 		},
@@ -180,9 +180,9 @@ func seedTwoMachineSettingsApp(t *testing.T) (*app, *remoteDeviceSettingsState) 
 	devSt := a.remoteDeviceSettings("dev-host")
 	devSt.srvConn.statusLoaded = true
 	devSt.formState.draftReady = true
-	devSt.status = kongd.ServerStatus{Running: true, Version: "0.9.9-dev"}
+	devSt.status = kongrpc.ServerStatus{Running: true, Version: "0.9.9-dev"}
 	devSt.codexAgyBins.codexBinaryLoaded = true
-	devSt.codexAgyBins.codexBinary = agentsvc.CodexBinaryState{
+	devSt.codexAgyBins.codexBinary = agentsvc.ProviderBinaryState{
 		Driver:           agentsvc.EngineCodex,
 		Installed:        true,
 		InstalledVersion: "0.200.0", // newer than 0.165.0
@@ -421,7 +421,7 @@ func TestSettingsAllTabsCrossMachineEchoIsolation(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Scheme = 2 // Local is Dark
 	a.prefs.Interface.ShellTheme = "Use theme"
-	a.server.prefsSync.draft.IrohRelays = []kongd.CustomIrohRelay{
+	a.server.prefsSync.draft.IrohRelays = []kongrpc.CustomIrohRelay{
 		{ID: "r-local", Name: "Local Relay", URL: "https://local-relay.example", Enabled: true},
 	}
 	localCustom := newImportedTheme("Local Custom Dark")
@@ -429,7 +429,7 @@ func TestSettingsAllTabsCrossMachineEchoIsolation(t *testing.T) {
 	localCustom.Appearance = "dark"
 	a.prefs.Themes.Custom = []AppTheme{localCustom}
 
-	devSt.formState.draft.IrohRelays = []kongd.CustomIrohRelay{
+	devSt.formState.draft.IrohRelays = []kongrpc.CustomIrohRelay{
 		{ID: "r-dev", Name: "Dev Relay", URL: "https://dev-relay.example", Enabled: true},
 	}
 	// 1. Navigate to a node-scoped category (Devices) and verify settingsError is scoped per device.
@@ -482,9 +482,9 @@ func TestSettingsAllTabsCrossMachineEchoIsolation(t *testing.T) {
 	a.subsystems.translation.draftsInitialized = false
 	a.ensureTranslationSettingsDrafts("dev-host", &a.prefs)
 	a.gw.mu.Lock()
-	a.gw.nodeConfigs["dev-host"] = kongd.NodeConfig{
+	a.gw.nodeConfigs["dev-host"] = kongrpc.NodeConfig{
 		Version: 2,
-		Translation: kongd.NodeTranslationServiceConfig{
+		Translation: kongrpc.NodeTranslationServiceConfig{
 			Enabled: true,
 			BaseURL: "https://dev-async.example/v1",
 			Model:   "dev-async-model",
@@ -617,7 +617,7 @@ func TestModelPickerSWRFavoritesAndLoadingState(t *testing.T) {
 	}
 
 	// 4. Remote provider_status_changed push must update dev-host without touching local.
-	a.handleMeshNodeEvent("dev-host", kongd.SequencedEvent{
+	a.handleMeshNodeEvent("dev-host", kongrpc.SequencedEvent{
 		Type: "provider_status_changed",
 		Data: []byte(`{"driver":"codex","running":true,"detail":{"running":true,"codex_path":"/srv/bin/codex-v2","models":[{"model":"dev-codex-v2","display_name":"Dev Codex V2","is_default":true}]}}`),
 	})

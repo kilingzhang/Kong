@@ -8,10 +8,18 @@ import "sync"
 // codex app-server reports warnings and fatal provider errors there, and the
 // process exits before anything else captures them. The buffer is bounded so a
 // chatty child can never grow the server's memory or logs without limit.
+// StderrTail aliases stderrTail for driver subpackages capturing child stderr.
+type StderrTail = stderrTail
+
 type stderrTail struct {
 	mu  sync.Mutex
 	buf []byte
 	max int
+}
+
+// NewStderrTail allocates a bounded circular stderr buffer.
+func NewStderrTail(max int) *StderrTail {
+	return newStderrTail(max)
 }
 
 func newStderrTail(max int) *stderrTail {

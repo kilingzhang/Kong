@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
-	"kong/internal/agentsvc/worktree"
+	"kong/internal/kongrpc"
 	"kong/internal/termsvc"
 )
 
@@ -110,33 +110,21 @@ func (s *Server) wireWorktreeRuntime() {
 	agentsvc.NewWorktreeCleanupService(s.agent).ScheduleNextCleanup()
 }
 
-func (s *Server) dispatchWorktreeAgentMethod(ctx context.Context, method string, payload json.RawMessage) (json.RawMessage, *APIError) {
+func (s *Server) dispatchWorktreeAgentMethod(ctx context.Context, method string, payload json.RawMessage) (json.RawMessage, *kongrpc.APIError) {
 	if s.agent == nil {
-		return nil, NewAPIError(ErrCodeInternal, 500, "agent service unavailable")
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, "agent service unavailable")
 	}
 	switch method {
-	case "agent.worktree.setup.get":
-		var in struct {
-			SessionID string `json:"session_id"`
-		}
-		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
-		}
-		return marshalResp(map[string]any{
-			"session_id": strings.TrimSpace(in.SessionID),
-			"snapshot":   s.agent.WorktreeSetupSnapshot(in.SessionID),
-		})
-
 	case "agent.worktree.setup.cancel":
 		var in struct {
 			SessionID string `json:"session_id"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "session_id is required")
 		}
 		res, err := s.agent.CancelWorktreeSetup(ctx, in.SessionID)
 		if err != nil {
-			return nil, NewAPIError(ErrCodeConflict, 409, err.Error())
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeConflict, 409, err.Error())
 		}
 		return marshalResp(res)
 
@@ -145,10 +133,10 @@ func (s *Server) dispatchWorktreeAgentMethod(ctx context.Context, method string,
 			SessionID string `json:"session_id"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "session_id is required")
 		}
 		if err := s.agent.SwitchSetupToLocal(ctx, in.SessionID); err != nil {
-			return nil, NewAPIError(ErrCodeConflict, 409, err.Error())
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeConflict, 409, err.Error())
 		}
 		return marshalResp(map[string]any{"ok": true, "session_id": strings.TrimSpace(in.SessionID)})
 
@@ -157,10 +145,10 @@ func (s *Server) dispatchWorktreeAgentMethod(ctx context.Context, method string,
 			SessionID string `json:"session_id"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "session_id is required")
 		}
 		if err := s.agent.RetryWorktreeSetup(ctx, in.SessionID); err != nil {
-			return nil, NewAPIError(ErrCodeConflict, 409, err.Error())
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeConflict, 409, err.Error())
 		}
 		return marshalResp(map[string]any{"ok": true, "session_id": strings.TrimSpace(in.SessionID)})
 
@@ -169,28 +157,12 @@ func (s *Server) dispatchWorktreeAgentMethod(ctx context.Context, method string,
 			SessionID string `json:"session_id"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "session_id is required")
 		}
 		if err := s.agent.ContinueAfterSetupFailure(ctx, in.SessionID); err != nil {
-			return nil, NewAPIError(ErrCodeConflict, 409, err.Error())
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeConflict, 409, err.Error())
 		}
 		return marshalResp(map[string]any{"ok": true, "session_id": strings.TrimSpace(in.SessionID)})
-
-	case "agent.worktree.occupants":
-		var in struct {
-			WorktreePath     string `json:"worktree_path"`
-			ExcludeSidechats bool   `json:"exclude_sidechats"`
-		}
-		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.WorktreePath) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "worktree_path is required")
-		}
-		cleaner := agentsvc.NewWorktreeCleanupService(s.agent)
-		ids := cleaner.OccupantSessionIDs(in.WorktreePath, in.ExcludeSidechats)
-		return marshalResp(map[string]any{
-			"worktree_path": strings.TrimSpace(in.WorktreePath),
-			"session_ids":   ids,
-			"count":         len(ids),
-		})
 
 	case "agent.worktree.rebind":
 		var in struct {
@@ -199,10 +171,10 @@ func (s *Server) dispatchWorktreeAgentMethod(ctx context.Context, method string,
 			Branch       string `json:"branch"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" || strings.TrimSpace(in.WorktreePath) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id and worktree_path are required")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "session_id and worktree_path are required")
 		}
 		if sess, _, ok := s.agent.FindSession(in.SessionID); ok && sess.HasActiveWork() {
-			return nil, NewAPIError(ErrCodeConflict, 409, "cannot switch worktree while a turn is running")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeConflict, 409, "cannot switch worktree while a turn is running")
 		}
 		wt := strings.TrimSpace(in.WorktreePath)
 		br := strings.TrimSpace(in.Branch)
@@ -223,52 +195,12 @@ func (s *Server) dispatchWorktreeAgentMethod(ctx context.Context, method string,
 			"index":   snap,
 		})
 
-	case "agent.worktree.repos.discover":
-		var in struct {
-			ProjectID string `json:"project_id"`
-		}
-		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ProjectID) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "project_id is required")
-		}
-		proj, ok := s.agent.FindProject(in.ProjectID)
-		if !ok {
-			return nil, NewAPIError(ErrCodeNotFound, 404, agentsvc.ErrProjectNotFound.Error())
-		}
-		discovered, err := worktree.DiscoverNonSubmoduleRepos(proj.RootPath)
-		if err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
-		}
-		return marshalResp(map[string]any{
-			"project_id":              proj.ID,
-			"discovered":              discovered,
-			"tracked_repos":           proj.TrackedRepos,
-			"worktree_layout_command": proj.WorktreeLayoutCommand,
-		})
-
-	case "agent.worktree.project_config.set":
-		var in struct {
-			ProjectID             string   `json:"project_id"`
-			TrackedRepos          []string `json:"tracked_repos"`
-			WorktreeLayoutCommand string   `json:"worktree_layout_command"`
-		}
-		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ProjectID) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "project_id is required")
-		}
-		proj, snap, err := s.agent.SetProjectWorktreeConfig(in.ProjectID, in.TrackedRepos, in.WorktreeLayoutCommand)
-		if err != nil {
-			return nil, mapAgentError(err)
-		}
-		return marshalResp(map[string]any{
-			"project": proj,
-			"index":   snap,
-		})
-
 	default:
-		return nil, NewAPIError(ErrCodeMethodNotFound, 404, fmt.Sprintf("unknown method %q", method))
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeMethodNotFound, 404, fmt.Sprintf("unknown method %q", method))
 	}
 }
 
-func (s *Server) assertCheckoutIdle(ctx context.Context, path string) *APIError {
+func (s *Server) assertCheckoutIdle(ctx context.Context, path string) *kongrpc.APIError {
 	if s.agent == nil {
 		return nil
 	}
@@ -281,22 +213,22 @@ func (s *Server) assertCheckoutIdle(ctx context.Context, path string) *APIError 
 		if label == "" {
 			label = busy.ID
 		}
-		return NewAPIError(ErrCodeConflict, 409, fmt.Sprintf("cannot switch branch while session %q has an active turn in this checkout", label))
+		return kongrpc.NewAPIError(kongrpc.ErrCodeConflict, 409, fmt.Sprintf("cannot switch branch while session %q has an active turn in this checkout", label))
 	}
 	return nil
 }
 
 func (s *Server) registerWorktreeMethods() {
-	s.RegisterMethod("worktree.settings.get", "Fetch global and per-project Git worktree settings.", false, func(_ context.Context, _ Principal, _ json.RawMessage) (any, *APIError) {
+	s.RegisterMethod("worktree.settings.get", "Fetch global and per-project Git worktree settings.", false, func(_ context.Context, _ kongrpc.Principal, _ json.RawMessage) (any, *kongrpc.APIError) {
 		if s.agent == nil {
-			return nil, NewAPIError(ErrCodeInternal, 500, "agent service unavailable")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, "agent service unavailable")
 		}
 		return s.agent.WorktreeSettings(), nil
 	})
 
-	s.RegisterMethod("worktree.settings.update", "Persist global and per-project Git worktree settings.", false, func(_ context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
+	s.RegisterMethod("worktree.settings.update", "Persist global and per-project Git worktree settings.", false, func(_ context.Context, _ kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
 		if s.agent == nil {
-			return nil, NewAPIError(ErrCodeInternal, 500, "agent service unavailable")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, "agent service unavailable")
 		}
 		var wrapped struct {
 			Settings *agentsvc.WorktreeSettings `json:"settings"`
@@ -305,11 +237,11 @@ func (s *Server) registerWorktreeMethods() {
 		if err := json.Unmarshal(payload, &wrapped); err == nil && wrapped.Settings != nil {
 			next = *wrapped.Settings
 		} else if err := json.Unmarshal(payload, &next); err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
 		}
 		updated, err := s.agent.UpdateWorktreeSettings(next)
 		if err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
 		}
 		s.mu.Lock()
 		s.broadcastAllLocked("worktree_settings_changed", updated)
@@ -318,9 +250,9 @@ func (s *Server) registerWorktreeMethods() {
 		return updated, nil
 	})
 
-	s.RegisterMethod("worktree.cleanup.run", "Run a Git worktree cleanup sweep according to configured retention and dirty-file rules.", true, func(ctx context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
+	s.RegisterMethod("worktree.cleanup.run", "Run a Git worktree cleanup sweep according to configured retention and dirty-file rules.", true, func(ctx context.Context, _ kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
 		if s.agent == nil {
-			return nil, NewAPIError(ErrCodeInternal, 500, "agent service unavailable")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, "agent service unavailable")
 		}
 		var in struct {
 			ProjectID string `json:"project_id"`
@@ -328,7 +260,7 @@ func (s *Server) registerWorktreeMethods() {
 		}
 		if len(payload) > 0 {
 			if err := json.Unmarshal(payload, &in); err != nil {
-				return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+				return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
 			}
 		}
 		cleaner := agentsvc.NewWorktreeCleanupService(s.agent)
@@ -338,9 +270,9 @@ func (s *Server) registerWorktreeMethods() {
 		}), nil
 	})
 
-	s.RegisterMethod("worktree.remove", "Remove a linked Git worktree directory safely.", true, func(ctx context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
+	s.RegisterMethod("worktree.remove", "Remove a linked Git worktree directory safely.", true, func(ctx context.Context, _ kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
 		if s.agent == nil {
-			return nil, NewAPIError(ErrCodeInternal, 500, "agent service unavailable")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, "agent service unavailable")
 		}
 		var in struct {
 			WorktreePath string `json:"worktree_path"`
@@ -348,11 +280,11 @@ func (s *Server) registerWorktreeMethods() {
 			Force        bool   `json:"force"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.WorktreePath) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "worktree_path is required")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "worktree_path is required")
 		}
 		cleaner := agentsvc.NewWorktreeCleanupService(s.agent)
 		if err := cleaner.RemoveWorktree(ctx, in.WorktreePath, in.ProjectRoot, in.Force); err != nil {
-			return nil, NewAPIError(ErrCodeConflict, 409, err.Error())
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeConflict, 409, err.Error())
 		}
 		return map[string]any{"ok": true, "worktree_path": strings.TrimSpace(in.WorktreePath)}, nil
 	})

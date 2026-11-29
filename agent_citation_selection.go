@@ -88,6 +88,7 @@ func (a *app) ensureDefaultChatSelectionActions() {
 	a.subsystems.extUI.selectionActions.providers = append(a.subsystems.extUI.selectionActions.providers,
 		builtInCiteSelectionAction,
 		builtInTranslateSelectionAction,
+		builtInSpeakSelectionAction,
 	)
 }
 

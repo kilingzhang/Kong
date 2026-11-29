@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"kong/internal/kongrpc"
 	"net"
 	"net/http"
 	"sort"
@@ -41,7 +42,7 @@ func newDirectListenerService(s *Server) (*directListenerService, string, error)
 	if s.db != nil {
 		_, cert, err = ensureNodeIdentity(s.db)
 		if err == nil {
-			fp = SPKIFingerprint(cert.Leaf)
+			fp = kongrpc.SPKIFingerprint(cert.Leaf)
 		}
 	} else {
 		cert, fp, err = loadOrCreateMeshTLS(s.cfg.StateDir)
@@ -83,7 +84,7 @@ func (d *directListenerService) Reconcile(wantLAN, wantTailscaled bool) (int, er
 	// Never implicitly bind 0.0.0.0 inside Go test binaries unless explicitly requested,
 	// avoiding macOS firewall dialogs and port collisions across parallel tests.
 	explicitAddr := strings.TrimSpace(d.owner.cfg.DirectListenAddr)
-	if isTestBinary() && explicitAddr == "" {
+	if kongrpc.IsTestBinary() && explicitAddr == "" {
 		return d.port, nil
 	}
 	if d.ln != nil {
@@ -176,7 +177,7 @@ func (d *directListenerService) Close() {
 	d.mu.Unlock()
 }
 
-func (s *Server) authorizeDirectRequest(r *http.Request) (Principal, error) {
+func (s *Server) authorizeDirectRequest(r *http.Request) (kongrpc.Principal, error) {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		host = r.RemoteAddr
@@ -189,20 +190,20 @@ func (s *Server) authorizeDirectRequest(r *http.Request) (Principal, error) {
 			return p, nil
 		}
 		if r.URL.Path == "/api/pair/exchange" || strings.HasPrefix(r.URL.Path, "/api/hooks/") {
-			return Principal{
+			return kongrpc.Principal{
 				Kind:       "anonymous",
-				Admission:  AdmissionAnonymous,
+				Admission:  kongrpc.AdmissionAnonymous,
 				Transport:  "tailnet",
 				Path:       "tailnet",
 				Display:    "tailnet-pair",
 				RemoteAddr: r.RemoteAddr,
 			}, nil
 		}
-		return Principal{}, wErr
+		return kongrpc.Principal{}, wErr
 	}
-	return Principal{
+	return kongrpc.Principal{
 		Kind:       "anonymous",
-		Admission:  AdmissionAnonymous,
+		Admission:  kongrpc.AdmissionAnonymous,
 		Transport:  "lan",
 		Path:       "lan",
 		Display:    "lan",
@@ -254,7 +255,7 @@ func enumerateLANIPv4s() []net.IP {
 		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 || iface.Flags&net.FlagPointToPoint != 0 {
 			continue
 		}
-		if isVirtualOrNonLANInterface(iface.Name) {
+		if kongrpc.IsVirtualOrNonLANInterface(iface.Name) {
 			continue
 		}
 		ifAddrs, err := iface.Addrs()
@@ -269,7 +270,7 @@ func enumerateLANIPv4s() []net.IP {
 			case *net.IPAddr:
 				ip = v.IP
 			}
-			if !isPrivateLANIPv4(ip) || isVirtualBridgeIPv4(ip) {
+			if !isPrivateLANIPv4(ip) || kongrpc.IsVirtualBridgeIPv4(ip) {
 				continue
 			}
 			ip4 := ip.To4()

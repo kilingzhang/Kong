@@ -26,8 +26,8 @@ func testPixelPalette() Palette {
 
 func TestSessionLoaderLibraryRegistryAndDeterministicSelection(t *testing.T) {
 	loaders := SessionLoaders()
-	if len(loaders) != 11 {
-		t.Fatalf("expected 11 session loaders (orbit + 10 matrix), got %d", len(loaders))
+	if len(loaders) != 16 {
+		t.Fatalf("expected 16 session loaders (orbit + 15 matrix), got %d", len(loaders))
 	}
 	seen := make(map[LoaderKind]bool)
 	seenNames := make(map[string]bool)
@@ -54,6 +54,11 @@ func TestSessionLoaderLibraryRegistryAndDeterministicSelection(t *testing.T) {
 		LoaderMatrixArrow,
 		LoaderMatrixFigure8,
 		LoaderMatrixGlider,
+		LoaderMatrixConstellation,
+		LoaderMatrixRadar,
+		LoaderMatrixTranslate,
+		LoaderMatrixSort,
+		LoaderMatrixLaunch,
 	}
 	for _, want := range wantAll {
 		if !seen[want] {
@@ -76,17 +81,51 @@ func TestSessionLoaderLibraryRegistryAndDeterministicSelection(t *testing.T) {
 		}
 	}
 
-	// Distinct session IDs distribute uniformly across every loader in the library.
+	// Primary loader (LoaderOrbit) keeps a fixed 1/3 probability while the
+	// remaining 2/3 distributes uniformly across the other loaders.
 	counts := make(map[LoaderKind]int, len(loaders))
-	totalSessions := len(loaders) * 100
+	const totalSessions = 4500
 	for i := 0; i < totalSessions; i++ {
 		kind := SessionLoaderForID(fmt.Sprintf("sess-%04d", i))
 		counts[kind]++
 	}
-	for _, kind := range loaders {
-		// Expect roughly 100 each out of len(loaders)*100; allow generous chi-square headroom.
-		if counts[kind] < 60 || counts[kind] > 140 {
+	if counts[loaders[0]] < 1350 || counts[loaders[0]] > 1650 {
+		t.Fatalf("primary loader %v count = %d/%d, want ~1500 (1/3)", loaders[0], counts[loaders[0]], totalSessions)
+	}
+	for _, kind := range loaders[1:] {
+		// Expect ~200 each (2/45 of 4500); allow generous chi-square headroom.
+		if counts[kind] < 140 || counts[kind] > 260 {
 			t.Fatalf("skewed distribution for %v: got %d/%d (all=%v)", kind, counts[kind], totalSessions, counts)
+		}
+	}
+}
+
+func TestSessionLoaderPrimaryStaysOneThirdAtAnyLibrarySize(t *testing.T) {
+	const total = 9000
+	for _, n := range []int{2, 4, 16, 31, 100} {
+		lib := make([]LoaderKind, n)
+		for i := 0; i < n; i++ {
+			lib[i] = LoaderKind(i)
+		}
+		counts := make([]int, n)
+		for i := 0; i < total; i++ {
+			x := sessionHash64(fmt.Sprintf("scale-%d-sess-%04d", n, i))
+			picked := selectSessionLoader(x, lib)
+			counts[int(picked)]++
+		}
+		if counts[0] < 2730 || counts[0] > 3270 {
+			t.Fatalf("n=%d: primary loader count = %d/%d, want ~3000 (1/3)", n, counts[0], total)
+		}
+		expEach := float64(total) * (2.0 / 3.0) / float64(n-1)
+		maxDev := max(28.0, expEach*0.25)
+		for idx := 1; idx < n; idx++ {
+			diff := float64(counts[idx]) - expEach
+			if diff < 0 {
+				diff = -diff
+			}
+			if diff > maxDev {
+				t.Fatalf("n=%d idx=%d: count = %d, want %.1f±%.1f", n, idx, counts[idx], expEach, maxDev)
+			}
 		}
 	}
 }
@@ -282,6 +321,102 @@ func TestNewMatrixLoadersGeometryAndDynamics(t *testing.T) {
 			if m0[r][c] != m4[(r+1)%7][(c+1)%7] {
 				t.Fatalf("glider generation 4 did not translate (+1,+1) at (%d,%d)", c, r)
 			}
+		}
+	}
+}
+
+func TestActivityMatrixLoadersGeometryAndDynamics(t *testing.T) {
+	// Constellation keeps hubs lit, outer corner (0,0) dim, and animates across time.
+	c1, _, _, _ := matrixConstellationLevels(420)
+	c2, _, _, _ := matrixConstellationLevels(780)
+	for _, hub := range constellationHubs {
+		if c1[hub[1]][hub[0]] < 0.30 {
+			t.Fatalf("constellation hub (%d,%d) should be lit, got %.3f", hub[0], hub[1], c1[hub[1]][hub[0]])
+		}
+	}
+	if c1[0][0] >= 0.15 {
+		t.Fatalf("constellation corner (0,0) should stay dim, got %.3f", c1[0][0])
+	}
+	if c1 == c2 {
+		t.Fatalf("constellation levels should change across time")
+	}
+
+	// Radar sweeps clockwise around center (3,3) and ignites target blips on pass.
+	rTop, _, _, _ := matrixRadarLevels(0)
+	if rTop[3][3] < 0.65 || rTop[1][3] <= rTop[5][3] {
+		t.Fatalf("radar at t=0 should light center (%.3f) and top beam (%.3f > %.3f)", rTop[3][3], rTop[1][3], rTop[5][3])
+	}
+	rRight, _, _, _ := matrixRadarLevels(438)
+	if rRight[3][5] <= rRight[3][1] {
+		t.Fatalf("radar at quarter period should point right: right=%.3f left=%.3f", rRight[3][5], rRight[3][1])
+	}
+	rBot, _, _, _ := matrixRadarLevels(875)
+	if rBot[5][3] <= rBot[1][3] {
+		t.Fatalf("radar at half period should point down: bot=%.3f top=%.3f", rBot[5][3], rBot[1][3])
+	}
+	rBlip, _, _, _ := matrixRadarLevels(340)
+	if rBlip[2][5] < 0.80 {
+		t.Fatalf("radar blip (5,2) should glow brightly right after sweep pass, got %.3f", rBlip[2][5])
+	}
+
+	// Translate holds "A", sweeps vertical laser beam across all rows, then holds "文".
+	tHoldA, _, _, _ := matrixTranslateLevels(100)
+	if tHoldA[4][3] < 0.60 || tHoldA[1][0] != 0 {
+		t.Fatalf("translate hold A mismatch: crossbar=%.3f (0,1)=%.3f", tHoldA[4][3], tHoldA[1][0])
+	}
+	tWipe, _, _, _ := matrixTranslateLevels(735)
+	for row := 0; row < 7; row++ {
+		if tWipe[row][3] <= 0.85 {
+			t.Fatalf("translate mid-wipe should light laser column 3 at row %d, got %.3f", row, tWipe[row][3])
+		}
+	}
+	tHoldWen, _, _, _ := matrixTranslateLevels(1400)
+	if tHoldWen[1][0] < 0.60 || tHoldWen[1][6] < 0.60 || tHoldWen[4][3] < 0.60 || tHoldWen[4][1] != 0 {
+		t.Fatalf("translate hold 文 mismatch: (0,1)=%.3f (6,1)=%.3f (3,4)=%.3f (1,4)=%.3f",
+			tHoldWen[1][0], tHoldWen[1][6], tHoldWen[4][3], tHoldWen[4][1])
+	}
+
+	// Sort traces authentic adjacent out-of-order Bubble Sort swaps ending at [1..7].
+	wantInit := [7]int{5, 2, 7, 1, 6, 3, 4}
+	wantSorted := [7]int{1, 2, 3, 4, 5, 6, 7}
+	if sortStates[0] != wantInit {
+		t.Fatalf("sort initial state = %v, want %v", sortStates[0], wantInit)
+	}
+	for i, idx := range sortSwapIndices {
+		if sortStates[i][idx] <= sortStates[i][idx+1] {
+			t.Fatalf("sort step %d swaps already-ordered pair at %d: %v", i, idx, sortStates[i])
+		}
+	}
+	if sortStates[len(sortStates)-1] != wantSorted {
+		t.Fatalf("sort final state = %v, want %v", sortStates[len(sortStates)-1], wantSorted)
+	}
+	sSwap, _, _, _ := matrixSortLevels(60)
+	if sSwap[6][0] <= 0.90 || sSwap[6][1] <= 0.90 || sSwap[6][4] >= 0.70 {
+		t.Fatalf("sort active pair should glow white-hot over inactive col: c0=%.3f c1=%.3f c4=%.3f",
+			sSwap[6][0], sSwap[6][1], sSwap[6][4])
+	}
+	sSweep, _, _, _ := matrixSortLevels(2100)
+	if sSweep[0][6] <= 0.40 || sSweep[0][0] != 0 {
+		t.Fatalf("sort verification sweep should reach top at col 6 (%.3f) with col 0 top 0 (%.3f)",
+			sSweep[0][6], sSweep[0][0])
+	}
+
+	// Launch keeps launchpad lit while payload rises from lower center to upper sky, then rests.
+	lEarly, _, _, _ := matrixLaunchLevels(520)
+	lLate, _, _, _ := matrixLaunchLevels(1150)
+	lRest, _, _, _ := matrixLaunchLevels(1600)
+	if lEarly[6][3] < 0.30 || lEarly[4][3] <= lEarly[0][3] {
+		t.Fatalf("launch early ascent mismatch: pad=%.3f lower=%.3f top=%.3f", lEarly[6][3], lEarly[4][3], lEarly[0][3])
+	}
+	if lLate[6][3] < 0.30 || lLate[1][3] <= lLate[4][3] {
+		t.Fatalf("launch late ascent mismatch: pad=%.3f upper=%.3f lower=%.3f", lLate[6][3], lLate[1][3], lLate[4][3])
+	}
+	if lRest[6][3] <= 0.30 {
+		t.Fatalf("launch rest pad should stay lit, got %.3f", lRest[6][3])
+	}
+	for row := 0; row <= 3; row++ {
+		if lRest[row][3] != 0 {
+			t.Fatalf("launch rest sky row %d col 3 should be 0, got %.3f", row, lRest[row][3])
 		}
 	}
 }

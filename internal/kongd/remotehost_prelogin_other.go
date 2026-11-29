@@ -26,7 +26,3 @@ func uninstallPreLoginLaunchAgent(context.Context) error {
 func openScreenSharingSettings() error {
 	return errors.ErrUnsupported
 }
-
-func RenderPreLoginLaunchAgentPlist(string, string, string) ([]byte, error) {
-	return nil, errors.ErrUnsupported
-}

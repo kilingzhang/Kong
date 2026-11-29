@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 )
 
 func normalizeAllPreferences(p *Preferences) {
@@ -32,7 +32,7 @@ func normalizeAllPreferences(p *Preferences) {
 	p.Translation.normalize()
 }
 
-func meshStatusNotifToPref(m kongd.MeshStatusNotificationConfig) statusNotificationPreferences {
+func meshStatusNotifToPref(m kongrpc.MeshStatusNotificationConfig) statusNotificationPreferences {
 	return statusNotificationPreferences{
 		Enabled:   m.Enabled,
 		Tabs:      m.Tabs,
@@ -43,8 +43,8 @@ func meshStatusNotifToPref(m kongd.MeshStatusNotificationConfig) statusNotificat
 	}
 }
 
-func prefStatusNotifToMesh(p statusNotificationPreferences) kongd.MeshStatusNotificationConfig {
-	return kongd.MeshStatusNotificationConfig{
+func prefStatusNotifToMesh(p statusNotificationPreferences) kongrpc.MeshStatusNotificationConfig {
+	return kongrpc.MeshStatusNotificationConfig{
 		Enabled:   p.Enabled,
 		Tabs:      p.Tabs,
 		System:    p.System,
@@ -54,7 +54,7 @@ func prefStatusNotifToMesh(p statusNotificationPreferences) kongd.MeshStatusNoti
 	}
 }
 
-func applyMeshInterfaceToPrefs(dst *Preferences, src kongd.MeshInterfaceConfig) {
+func applyMeshInterfaceToPrefs(dst *Preferences, src kongrpc.MeshInterfaceConfig) {
 	onboardingCompleted := dst.Interface.OnboardingCompleted
 	favoriteModels := append([]string(nil), dst.Interface.FavoriteModels...)
 
@@ -113,7 +113,7 @@ func applyMeshInterfaceToPrefs(dst *Preferences, src kongd.MeshInterfaceConfig) 
 	}
 }
 
-func applyMeshAuxiliaryToPrefs(dst *Preferences, mp kongd.MeshProfile) {
+func applyMeshAuxiliaryToPrefs(dst *Preferences, mp kongrpc.MeshProfile) {
 	// Preserve machine-local ShellMode/CustomShell (sourced from NodeConfig).
 	dst.Terminal.ExitBehavior = mp.Terminal.ExitBehavior
 	dst.Terminal.FontFamily = mp.Terminal.FontFamily
@@ -135,6 +135,7 @@ func applyMeshAuxiliaryToPrefs(dst *Preferences, mp kongd.MeshProfile) {
 	dst.Updates.IntervalHours = mp.Updates.IntervalHours
 
 	dst.Developer.Enabled = mp.Developer.Enabled
+	dst.Developer.FakeAgentSandbox = mp.Developer.FakeAgentSandbox
 	dst.Developer.PromptSuggestions = mp.Developer.PromptSuggestions
 	dst.Developer.MinimalStream = mp.Developer.MinimalStream
 	dst.Developer.LayoutGuides = mp.Developer.LayoutGuides
@@ -190,7 +191,7 @@ func applyMeshAuxiliaryToPrefs(dst *Preferences, mp kongd.MeshProfile) {
 	}
 
 	if mp.Network.IrohRelaysUpdatedAtUnix > 0 || len(mp.Network.IrohRelays) > 0 || mp.Network.IrohDisableDefaultRelays {
-		dst.Network.IrohRelays = append([]kongd.CustomIrohRelay(nil), mp.Network.IrohRelays...)
+		dst.Network.IrohRelays = append([]kongrpc.CustomIrohRelay(nil), mp.Network.IrohRelays...)
 		dst.Network.IrohDisableDefaultRelays = mp.Network.IrohDisableDefaultRelays
 		dst.Network.IrohRelaysUpdatedAtUnix = mp.Network.IrohRelaysUpdatedAtUnix
 	}
@@ -198,11 +199,11 @@ func applyMeshAuxiliaryToPrefs(dst *Preferences, mp kongd.MeshProfile) {
 
 // applyMeshProfileToPrefs projects the authoritative server-owned MeshProfile
 // onto Kong's in-memory UI Preferences struct without touching local disk.
-func applyMeshProfileToPrefs(dst *Preferences, mp kongd.MeshProfile) {
+func applyMeshProfileToPrefs(dst *Preferences, mp kongrpc.MeshProfile) {
 	if dst == nil {
 		return
 	}
-	kongd.NormalizeMeshProfile(&mp)
+	kongrpc.NormalizeMeshProfile(&mp)
 	applyMeshInterfaceToPrefs(dst, mp.Interface)
 
 	customThemes := make([]AppTheme, 0, len(mp.Themes.Custom))
@@ -261,8 +262,8 @@ func applyMeshProfileToPrefs(dst *Preferences, mp kongd.MeshProfile) {
 	normalizeAllPreferences(dst)
 }
 
-func interfacePrefsToMeshConfig(src interfacePreferences) kongd.MeshInterfaceConfig {
-	return kongd.MeshInterfaceConfig{
+func interfacePrefsToMeshConfig(src interfacePreferences) kongrpc.MeshInterfaceConfig {
+	return kongrpc.MeshInterfaceConfig{
 		Language:                      src.Language,
 		Scheme:                        src.Scheme,
 		Material:                      src.Material,
@@ -315,8 +316,8 @@ func interfacePrefsToMeshConfig(src interfacePreferences) kongd.MeshInterfaceCon
 	}
 }
 
-func auxiliaryPrefsToMeshProfile(p Preferences, out *kongd.MeshProfile) {
-	out.Terminal = kongd.MeshTerminalConfig{
+func auxiliaryPrefsToMeshProfile(p Preferences, out *kongrpc.MeshProfile) {
+	out.Terminal = kongrpc.MeshTerminalConfig{
 		ExitBehavior: p.Terminal.ExitBehavior,
 		FontFamily:   p.Terminal.FontFamily,
 		FontSize:     p.Terminal.FontSize,
@@ -332,13 +333,14 @@ func auxiliaryPrefsToMeshProfile(p Preferences, out *kongd.MeshProfile) {
 		ScrollSpeed:  p.Terminal.ScrollSpeed,
 		MinContrast:  p.Terminal.MinContrast,
 	}
-	out.Updates = kongd.MeshUpdatesConfig{
+	out.Updates = kongrpc.MeshUpdatesConfig{
 		Automation:    p.Updates.Automation,
 		Channel:       p.Updates.Channel,
 		IntervalHours: p.Updates.IntervalHours,
 	}
-	out.Developer = kongd.MeshDeveloperConfig{
+	out.Developer = kongrpc.MeshDeveloperConfig{
 		Enabled:           p.Developer.Enabled,
+		FakeAgentSandbox:  p.Developer.FakeAgentSandbox,
 		PromptSuggestions: p.Developer.PromptSuggestions,
 		MinimalStream:     p.Developer.MinimalStream,
 		LayoutGuides:      p.Developer.LayoutGuides,
@@ -346,25 +348,25 @@ func auxiliaryPrefsToMeshProfile(p Preferences, out *kongd.MeshProfile) {
 		MetalHUDLayout:    p.Developer.MetalHUDLayout,
 		MetalHUDScale:     p.Developer.MetalHUDScale,
 	}
-	out.Usage = kongd.MeshUsageConfig{
+	out.Usage = kongrpc.MeshUsageConfig{
 		Metric:          p.Usage.Metric,
 		WindowDays:      p.Usage.WindowDays,
 		BreakdownTab:    p.Usage.BreakdownTab,
 		HiddenProviders: append([]string(nil), p.Usage.HiddenProviders...),
 	}
-	qis := make([]kongd.MeshRDQuickInput, 0, len(p.RemoteDesktop.QuickInputs))
+	qis := make([]kongrpc.MeshRDQuickInput, 0, len(p.RemoteDesktop.QuickInputs))
 	for _, qi := range p.RemoteDesktop.QuickInputs {
-		qis = append(qis, kongd.MeshRDQuickInput{ID: qi.ID, Label: qi.Label, Text: qi.Text})
+		qis = append(qis, kongrpc.MeshRDQuickInput{ID: qi.ID, Label: qi.Label, Text: qi.Text})
 	}
-	out.RemoteDesktop = kongd.MeshRemoteDesktopConfig{
+	out.RemoteDesktop = kongrpc.MeshRemoteDesktopConfig{
 		QuickInputs:   qis,
 		HiddenToolbar: append([]string(nil), p.RemoteDesktop.HiddenToolbar...),
 		MaxFPS:        p.RemoteDesktop.MaxFPS,
 	}
-	out.Archive = kongd.MeshArchiveConfig{
+	out.Archive = kongrpc.MeshArchiveConfig{
 		AutoArchiveSettledAfter: p.Archive.AutoArchiveSettledAfter,
 	}
-	out.Translation = kongd.MeshTranslationPrefs{
+	out.Translation = kongrpc.MeshTranslationPrefs{
 		Enabled:          p.Translation.Enabled,
 		DefaultEnabled:   p.Translation.DefaultEnabled,
 		SourceLang:       p.Translation.SourceLang,
@@ -375,13 +377,13 @@ func auxiliaryPrefsToMeshProfile(p Preferences, out *kongd.MeshProfile) {
 		AgentOverrides:   maps.Clone(p.Translation.AgentOverrides),
 		SessionOverrides: maps.Clone(p.Translation.SessionOverrides),
 	}
-	out.Composer = kongd.MeshComposerPrefs{
+	out.Composer = kongrpc.MeshComposerPrefs{
 		LastProjectID: p.Composer.LastProjectID,
 	}
 	if len(p.Composer.Projects) > 0 {
-		out.Composer.Projects = make(map[string]kongd.MeshComposerProjectSelection, len(p.Composer.Projects))
+		out.Composer.Projects = make(map[string]kongrpc.MeshComposerProjectSelection, len(p.Composer.Projects))
 		for pid, sel := range p.Composer.Projects {
-			out.Composer.Projects[pid] = kongd.MeshComposerProjectSelection{
+			out.Composer.Projects[pid] = kongrpc.MeshComposerProjectSelection{
 				Engine:             sel.Engine,
 				Model:              sel.Model,
 				Effort:             sel.Effort,
@@ -392,8 +394,8 @@ func auxiliaryPrefsToMeshProfile(p Preferences, out *kongd.MeshProfile) {
 			}
 		}
 	}
-	out.Network = kongd.MeshNetworkConfig{
-		IrohRelays:               append([]kongd.CustomIrohRelay(nil), p.Network.IrohRelays...),
+	out.Network = kongrpc.MeshNetworkConfig{
+		IrohRelays:               append([]kongrpc.CustomIrohRelay(nil), p.Network.IrohRelays...),
 		IrohDisableDefaultRelays: p.Network.IrohDisableDefaultRelays,
 		IrohRelaysUpdatedAtUnix:  p.Network.IrohRelaysUpdatedAtUnix,
 	}
@@ -401,7 +403,7 @@ func auxiliaryPrefsToMeshProfile(p Preferences, out *kongd.MeshProfile) {
 
 // prefsToMeshProfile extracts ONLY personal, machine-independent fields from
 // Preferences into a kongd.MeshProfile for config.mesh.set.
-func prefsToMeshProfile(p Preferences, base kongd.MeshProfile) kongd.MeshProfile {
+func prefsToMeshProfile(p Preferences, base kongrpc.MeshProfile) kongrpc.MeshProfile {
 	normalizeAllPreferences(&p)
 	out := base
 	if out.Version == 0 {
@@ -409,13 +411,13 @@ func prefsToMeshProfile(p Preferences, base kongd.MeshProfile) kongd.MeshProfile
 	}
 	out.Interface = interfacePrefsToMeshConfig(p.Interface)
 
-	custom := make([]kongd.MeshCustomTheme, 0, len(p.Themes.Custom))
+	custom := make([]kongrpc.MeshCustomTheme, 0, len(p.Themes.Custom))
 	for _, th := range p.Themes.Custom {
 		if raw, err := json.Marshal(th); err == nil {
-			custom = append(custom, kongd.MeshCustomTheme{ID: th.ID, Data: raw})
+			custom = append(custom, kongrpc.MeshCustomTheme{ID: th.ID, Data: raw})
 		}
 	}
-	out.Themes = kongd.MeshThemesConfig{
+	out.Themes = kongrpc.MeshThemesConfig{
 		LightExtended: p.Themes.LightExtended,
 		DarkExtended:  p.Themes.DarkExtended,
 		LightID:       p.Themes.LightID,
@@ -424,17 +426,17 @@ func prefsToMeshProfile(p Preferences, base kongd.MeshProfile) kongd.MeshProfile
 		DeletedIDs:    maps.Clone(base.Themes.DeletedIDs),
 	}
 
-	fb := make([]kongd.MeshShortcutBinding, 0, len(p.Shortcuts.FileBindings))
+	fb := make([]kongrpc.MeshShortcutBinding, 0, len(p.Shortcuts.FileBindings))
 	for _, b := range p.Shortcuts.FileBindings {
-		fb = append(fb, kongd.MeshShortcutBinding{Action: b.Action, Key: b.Key})
+		fb = append(fb, kongrpc.MeshShortcutBinding{Action: b.Action, Key: b.Key})
 	}
-	out.Shortcuts = kongd.MeshShortcutsConfig{
+	out.Shortcuts = kongrpc.MeshShortcutsConfig{
 		Recorded:     maps.Clone(p.Shortcuts.Recorded),
 		Order:        append([]string(nil), p.Shortcuts.Order...),
 		FileBindings: fb,
 	}
 
-	out.Notifications = kongd.MeshNotificationsConfig{
+	out.Notifications = kongrpc.MeshNotificationsConfig{
 		Position:          p.Notifications.Position,
 		Tabs:              p.Notifications.Tabs,
 		System:            p.Notifications.System,
@@ -452,11 +454,11 @@ func prefsToMeshProfile(p Preferences, base kongd.MeshProfile) kongd.MeshProfile
 	}
 
 	auxiliaryPrefsToMeshProfile(p, &out)
-	kongd.NormalizeMeshProfile(&out)
+	kongrpc.NormalizeMeshProfile(&out)
 	return out
 }
 
-func meshProfilesVisuallyEqual(a, b kongd.MeshProfile) bool {
+func meshProfilesVisuallyEqual(a, b kongrpc.MeshProfile) bool {
 	a.Revision, b.Revision = 0, 0
 	a.UpdatedAtUnixMs, b.UpdatedAtUnixMs = 0, 0
 	a.OriginHostID, b.OriginHostID = "", ""
@@ -506,7 +508,7 @@ func (a *app) pushMeshProfileToGatewayAsync() {
 		a.gw.mu.Unlock()
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 		defer cancel()
-		var out kongd.MeshProfile
+		var out kongrpc.MeshProfile
 		if _, err := gw.CallNode(ctx, "", "config.mesh.set", map[string]any{"profile": next, "base": reqBase}, &out); err != nil {
 			return
 		}
@@ -553,11 +555,11 @@ func (a *app) pushMeshProfileToGatewayAsync() {
 			a.gw.mu.Unlock()
 
 			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-			var out kongd.MeshProfile
+			var out kongrpc.MeshProfile
 			_, err := curGW.CallNode(ctx, "", "config.mesh.set", map[string]any{"profile": profile, "base": reqBase}, &out)
 			cancel()
 
-			var syncOut *kongd.MeshProfile
+			var syncOut *kongrpc.MeshProfile
 			a.gw.mu.Lock()
 			if err == nil {
 				if out.Revision >= a.gw.serverMeshProfile.Revision {
@@ -590,7 +592,7 @@ func (a *app) pushMeshProfileToGatewayAsync() {
 }
 
 // pushNodeConfigToGatewayAsync updates machine-local NodeConfig on target nodeID.
-func (a *app) pushNodeConfigToGatewayAsync(nodeID string, nc kongd.NodeConfig, apiKey *string, clearAPIKey bool, onDone func(kongd.NodeConfig, error)) {
+func (a *app) pushNodeConfigToGatewayAsync(nodeID string, nc kongrpc.NodeConfig, apiKey *string, clearAPIKey bool, onDone func(kongrpc.NodeConfig, error)) {
 	if a == nil {
 		return
 	}
@@ -612,7 +614,7 @@ func (a *app) pushNodeConfigToGatewayAsync(nodeID string, nc kongd.NodeConfig, a
 	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
-		var out kongd.NodeConfig
+		var out kongrpc.NodeConfig
 		_, err := gw.CallNode(ctx, target, "config.node.set", payload, &out)
 		if err == nil {
 			if len(nc.Integrations.FavoriteModels) > 0 && len(out.Integrations.FavoriteModels) == 0 {
@@ -639,7 +641,7 @@ func (a *app) pushNodeConfigToGatewayAsync(nodeID string, nc kongd.NodeConfig, a
 }
 
 // fetchNodeConfigAsync fetches authoritative NodeConfig for target nodeID via config.node.get.
-func (a *app) fetchNodeConfigAsync(nodeID string, onDone func(kongd.NodeConfig, error)) {
+func (a *app) fetchNodeConfigAsync(nodeID string, onDone func(kongrpc.NodeConfig, error)) {
 	if a == nil {
 		return
 	}
@@ -651,7 +653,7 @@ func (a *app) fetchNodeConfigAsync(nodeID string, onDone func(kongd.NodeConfig, 
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 		defer cancel()
-		var out kongd.NodeConfig
+		var out kongrpc.NodeConfig
 		_, err := gw.CallNode(ctx, target, "config.node.get", struct{}{}, &out)
 		if err == nil {
 			a.storeNodeConfig(nodeID, out)
@@ -677,11 +679,11 @@ func (a *app) fetchNodeConfigAsync(nodeID string, onDone func(kongd.NodeConfig, 
 // applyServerMeshProfileLive projects an authoritative MeshProfile pushed by
 // the server (via server.bootstrap or mesh_profile_changed) onto live UI state
 // without echoing another config.mesh.set back to the server.
-func (a *app) applyServerMeshProfileLive(mp kongd.MeshProfile) {
+func (a *app) applyServerMeshProfileLive(mp kongrpc.MeshProfile) {
 	if a == nil {
 		return
 	}
-	kongd.NormalizeMeshProfile(&mp)
+	kongrpc.NormalizeMeshProfile(&mp)
 	a.gw.mu.Lock()
 	if mp.Revision > a.gw.serverMeshProfile.Revision || !a.gw.meshProfileLoaded {
 		a.gw.serverMeshProfile = mp
@@ -731,7 +733,7 @@ func (a *app) ensureNodeConfigLoadedAsync(serverID string, force bool) {
 			return
 		}
 	}
-	a.fetchNodeConfigAsync(sid, func(_ kongd.NodeConfig, err error) {
+	a.fetchNodeConfigAsync(sid, func(_ kongrpc.NodeConfig, err error) {
 		if err != nil {
 			return
 		}

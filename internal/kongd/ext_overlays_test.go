@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"kong/internal/agentsvc"
+	"kong/internal/kongrpc"
 )
 
 func TestOverlayStorePersistHydrateForkDeleteAndLRU(t *testing.T) {
@@ -112,7 +113,7 @@ func TestOverlayStorePersistHydrateForkDeleteAndLRU(t *testing.T) {
 }
 
 func TestBuiltInTranslationCatalogAndManifestValidation(t *testing.T) {
-	cat := BuiltInExtensionCatalog()
+	cat := kongrpc.BuiltInExtensionCatalog()
 	var found bool
 	for _, entry := range cat {
 		if entry.ID == "translation" {
@@ -126,15 +127,15 @@ func TestBuiltInTranslationCatalogAndManifestValidation(t *testing.T) {
 		t.Fatalf("expected translation entry in BuiltInExtensionCatalog, got %+v", cat)
 	}
 
-	mf := ExtensionManifest{
-		SchemaVersion: ExtensionSchemaVersion,
+	mf := kongrpc.ExtensionManifest{
+		SchemaVersion: kongrpc.ExtensionSchemaVersion,
 		Mechanism:     "plugin",
 		Runtime:       "builtin",
 		ID:            "translation",
 		Name:          "Phrase Translate",
 		Version:       "1.0.0",
-		Publisher:     ExtensionPublisher{Name: "Kong", TrustTier: ExtTrustOfficial},
-		Permissions:   []string{ExtPermChatBeforeSend, ExtPermChatItemOverlay},
+		Publisher:     kongrpc.ExtensionPublisher{Name: "Kong", TrustTier: kongrpc.ExtTrustOfficial},
+		Permissions:   []string{kongrpc.ExtPermChatBeforeSend, kongrpc.ExtPermChatItemOverlay},
 	}
 	if err := mf.Validate(); err != nil {
 		t.Fatalf("expected builtin manifest to validate, got %v", err)
@@ -162,7 +163,7 @@ func TestTurnExtraContextAndOverlayPutRPC(t *testing.T) {
 	srv := newTestOverlayRPCServer(t)
 
 	// Exercise plugin.overlay.put over server dispatch.
-	in := PluginOverlayPutInput{
+	in := kongrpc.PluginOverlayPutInput{
 		PluginID:    "translation",
 		SessionID:   "sess-rpc",
 		ItemID:      "item-1",
@@ -179,7 +180,7 @@ func TestTurnExtraContextAndOverlayPutRPC(t *testing.T) {
 	if !ok {
 		t.Fatal("expected plugin.overlay.put to be registered")
 	}
-	res, apiErr := entry.handler(context.Background(), Principal{Transport: "internal"}, payload)
+	res, apiErr := entry.handler(context.Background(), kongrpc.Principal{Transport: "internal"}, payload)
 	if apiErr != nil {
 		t.Fatalf("plugin.overlay.put failed: %v", apiErr)
 	}

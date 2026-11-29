@@ -4,17 +4,17 @@ import (
 	"context"
 	"errors"
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
 	"kong/locales"
 	"strings"
 	"time"
 
+	"kong/internal/kongrpc"
 	"kong/internal/pathfmt"
 )
 
 func (a *app) ensureExtCLIMaps() {
 	if a.agent.binExtB.extBinaries == nil {
-		a.agent.binExtB.extBinaries = make(map[string]agentsvc.CodexBinaryState)
+		a.agent.binExtB.extBinaries = make(map[string]agentsvc.ProviderBinaryState)
 	}
 	if a.agent.binExtB.extBinaryLoaded == nil {
 		a.agent.binExtB.extBinaryLoaded = make(map[string]bool)
@@ -23,7 +23,7 @@ func (a *app) ensureExtCLIMaps() {
 		a.agent.binExtB.extBinaryReqBusy = make(map[string]bool)
 	}
 	if a.agent.binExtB.extBinariesByServer == nil {
-		a.agent.binExtB.extBinariesByServer = make(map[string]map[string]agentsvc.CodexBinaryState)
+		a.agent.binExtB.extBinariesByServer = make(map[string]map[string]agentsvc.ProviderBinaryState)
 	}
 	if a.agent.binExtB.extBinariesServerLoaded == nil {
 		a.agent.binExtB.extBinariesServerLoaded = make(map[string]bool)
@@ -67,7 +67,7 @@ func (a *app) customPathPrefForExtDriver(driver string) string {
 	}
 }
 
-func (a *app) currentExternalCLIBinaryState(driver string) agentsvc.CodexBinaryState {
+func (a *app) currentExternalCLIBinaryState(driver string) agentsvc.ProviderBinaryState {
 	a.ensureExtCLIMaps()
 	if a.agent.binExtB.extBinaryLoaded[driver] {
 		return a.agent.binExtB.extBinaries[driver]
@@ -77,9 +77,9 @@ func (a *app) currentExternalCLIBinaryState(driver string) agentsvc.CodexBinaryS
 	if customPath != "" {
 		mode = agentsvc.BinaryModeCustom
 	}
-	return agentsvc.CodexBinaryState{
+	return agentsvc.ProviderBinaryState{
 		Driver: driver,
-		Config: agentsvc.CodexBinaryConfig{
+		Config: agentsvc.ProviderBinaryConfig{
 			Mode:               mode,
 			CustomBinaryPath:   customPath,
 			Channel:            agentsvc.BinaryChannelStable,
@@ -91,7 +91,7 @@ func (a *app) currentExternalCLIBinaryState(driver string) agentsvc.CodexBinaryS
 	}
 }
 
-func (a *app) applyExternalCLIBinaryState(st agentsvc.CodexBinaryState) {
+func (a *app) applyExternalCLIBinaryState(st agentsvc.ProviderBinaryState) {
 	if st.Driver == "" {
 		return
 	}
@@ -100,7 +100,7 @@ func (a *app) applyExternalCLIBinaryState(st agentsvc.CodexBinaryState) {
 	a.agent.binExtB.extBinaryLoaded[st.Driver] = true
 }
 
-func (a *app) applyCLIRuntimeBinaryState(st agentsvc.CodexBinaryState) {
+func (a *app) applyCLIRuntimeBinaryState(st agentsvc.ProviderBinaryState) {
 	switch st.Driver {
 	case agentsvc.EngineCodex:
 		a.applyCodexBinaryState(st)
@@ -111,7 +111,7 @@ func (a *app) applyCLIRuntimeBinaryState(st agentsvc.CodexBinaryState) {
 	}
 }
 
-func (a *app) currentCLIRuntimeBinaryState(driver string) agentsvc.CodexBinaryState {
+func (a *app) currentCLIRuntimeBinaryState(driver string) agentsvc.ProviderBinaryState {
 	switch driver {
 	case agentsvc.EngineCodex:
 		return a.currentCodexBinaryState()
@@ -137,7 +137,7 @@ func (a *app) setCLIRuntimeReqBusy(driver string, busy bool) {
 
 const extBinariesRetryCooldown = 5 * time.Second
 
-func (a *app) externalCLIBinaryStateForServer(serverID, driver string) (agentsvc.CodexBinaryState, bool) {
+func (a *app) externalCLIBinaryStateForServer(serverID, driver string) (agentsvc.ProviderBinaryState, bool) {
 	a.ensureExtCLIMaps()
 	sid := normalizeServerID(serverID)
 	drv := agentsvc.NormalizeEngine(driver)
@@ -156,7 +156,7 @@ func (a *app) externalCLIBinaryStateForServer(serverID, driver string) (agentsvc
 	if !a.agent.binExtB.extBinariesServerLoaded[sid] && !a.agent.binExtB.extBinariesServerLoading[sid] && !failedRecently {
 		a.refreshExternalCLIBinariesForServerAsync(sid)
 	}
-	return agentsvc.CodexBinaryState{Driver: drv, Phase: agentsvc.BinaryPhaseIdle}, a.agent.binExtB.extBinariesServerLoaded[sid]
+	return agentsvc.ProviderBinaryState{Driver: drv, Phase: agentsvc.BinaryPhaseIdle}, a.agent.binExtB.extBinariesServerLoaded[sid]
 }
 
 func (a *app) refreshExternalCLIBinariesForServerAsync(serverID string) {
@@ -177,7 +177,7 @@ func (a *app) refreshExternalCLIBinariesForServerAsync(serverID string) {
 	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		var m map[string]agentsvc.CodexBinaryState
+		var m map[string]agentsvc.ProviderBinaryState
 		_, err := a.callServerNode(ctx, sid, "provider.binary.list", nil, &m)
 		a.runOnCodexBinaryMain(func() {
 			a.ensureExtCLIMaps()
@@ -292,7 +292,7 @@ func (a *app) refreshExternalEngineModelsAsync(serverID, engine string, refresh 
 	}()
 }
 
-func (a *app) applyExternalCLIRuntimesMap(m map[string]agentsvc.CodexBinaryState) {
+func (a *app) applyExternalCLIRuntimesMap(m map[string]agentsvc.ProviderBinaryState) {
 	if st, ok := m[agentsvc.EngineCodex]; ok {
 		a.applyCodexBinaryState(st)
 	}
@@ -316,7 +316,7 @@ func (a *app) refreshExternalCLIBinariesAsync() {
 	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		var m map[string]agentsvc.CodexBinaryState
+		var m map[string]agentsvc.ProviderBinaryState
 		_, err := a.callServerNode(ctx, localServerID, "provider.binary.list", nil, &m)
 		a.runOnCodexBinaryMain(func() {
 			if a.server.gen != gen {
@@ -344,7 +344,7 @@ func (a *app) configureExternalCLISharedPolicy(policy string, intervalHours floa
 	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		var m map[string]agentsvc.CodexBinaryState
+		var m map[string]agentsvc.ProviderBinaryState
 		_, err := a.callServerNode(ctx, localServerID, "provider.binary.configure", payload, &m)
 		a.runOnCodexBinaryMain(func() {
 			if a.server.gen != gen {
@@ -369,9 +369,9 @@ func (a *app) runExternalCLIBinaryRPC(driver, method string, payload any, timeou
 	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
-		var st agentsvc.CodexBinaryState
+		var st agentsvc.ProviderBinaryState
 		_, err := a.callServerNode(ctx, localServerID, method, payload, &st)
-		var refreshed agentsvc.CodexBinaryState
+		var refreshed agentsvc.ProviderBinaryState
 		var refreshedOK bool
 		if err != nil {
 			refCtx, refCancel := context.WithTimeout(context.Background(), 8*time.Second)
@@ -420,7 +420,7 @@ func apiErrorMessage(err error) string {
 	if err == nil {
 		return ""
 	}
-	var apiErr *kongd.APIError
+	var apiErr *kongrpc.APIError
 	if errors.As(err, &apiErr) && strings.TrimSpace(apiErr.Message) != "" {
 		return strings.TrimSpace(apiErr.Message)
 	}
@@ -638,7 +638,7 @@ func (a *app) cancelAntigravityBinaryInstallAsync() {
 }
 
 func (a *app) confirmAntigravityBinaryUninstall() {
-	var st agentsvc.CodexBinaryState
+	var st agentsvc.ProviderBinaryState
 	if previewSID := a.settingsPreviewServerID(); previewSID != localServerID {
 		if r := a.remoteDeviceSettings(previewSID); r != nil {
 			st = r.codexAgyBins.agyBinary
@@ -658,7 +658,7 @@ type cliRuntimeRowSpec struct {
 	keyPrefix          string
 	icon               iconRef
 	title              string
-	state              agentsvc.CodexBinaryState
+	state              agentsvc.ProviderBinaryState
 	reqBusy            bool
 	loading            bool
 	installLabel       string

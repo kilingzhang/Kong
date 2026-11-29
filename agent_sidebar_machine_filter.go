@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 
+	"kong/internal/kongrpc"
 	"kong/locales"
 )
 
@@ -15,16 +16,26 @@ var sidebarMachineIcon = iconRef{
 	)),
 }
 
+func (a *app) sidebarMachineScopeSummary(tx locales.Messages) (string, bool) {
+	count := len(a.agent.sidebarSearch.machineFilterIDs)
+	if count == 0 {
+		return tx.SidebarAllMachines(), false
+	}
+	if count == 1 {
+		sid := a.agentSingleMachineFilterID()
+		if sid == localServerID && a.isDesktopPlatform() {
+			return tx.HostLocalLabel(), true
+		}
+		return a.serverLabel(sid), true
+	}
+	return tx.SidebarFilterMachineCount(count), true
+}
+
 func (a *app) renderSidebarMachineScope(c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, m UIMetrics, tx locales.Messages) {
 	surf := a.agentSurfaces(t, p)
-	value := tx.SidebarAllMachines()
+	value, filtered := a.sidebarMachineScopeSummary(tx)
 	tone := tones.Secondary
-	if sid := a.agent.sidebarSearch.machineFilterID; sid != "" {
-		if sid == localServerID && a.isDesktopPlatform() {
-			value = tx.HostLocalLabel()
-		} else {
-			value = a.serverLabel(sid)
-		}
+	if filtered {
 		tone = p.Accent
 	}
 	btn := ui.ButtonBase(c.Key("sidebar-machine-scope")).FillWidth().Height(workspaceControlSize(c, 30)).
@@ -50,6 +61,8 @@ func (a *app) renderSidebarMachineScope(c *ui.Context, t *ui.Theme, p uiPalette,
 
 func (a *app) renderSidebarMachineChoices(c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, m UIMetrics, tx locales.Messages) {
 	surf := a.agentSurfaces(t, p)
+	activePill := p.Accent.Mix(surf.PopoverBg, 0.88)
+	summary, filtered := a.sidebarMachineScopeSummary(tx)
 	returnToProjects := func() {
 		a.agent.sidebarSearch.machineFilterPicking = false
 		a.agent.sidebarSearch.projectFilterPendingFocus = true
@@ -64,7 +77,11 @@ func (a *app) renderSidebarMachineChoices(c *ui.Context, t *ui.Theme, p uiPalett
 	}
 	back.Children(func() {
 		navBackIcon.standardView(c, tones.Secondary).Shrink(0)
-		ui.Text(c, tx.SidebarMachines()).FontSize(max(12, m.FontSize-0.5)).FontWeight(500).TextColor(p.Text).SingleLine()
+		ui.Text(c, tx.SidebarMachines()).FontSize(max(12, m.FontSize-0.5)).FontWeight(500).TextColor(p.Text).SingleLine().Shrink(0)
+		if filtered {
+			ui.Text(c, summary).FontSize(max(11.5, m.FontSize-1)).TextColor(p.Accent).
+				Grow(1).MinWidth(0).TextAlign(ui.End).SingleLine().Ellipsis("…")
+		}
 	})
 	back.OnClick(returnToProjects)
 
@@ -72,36 +89,55 @@ func (a *app) renderSidebarMachineChoices(c *ui.Context, t *ui.Theme, p uiPalett
 	ui.Scroll(c.Key("sidebar-machine-scroll")).Grow(1).MinHeight(0).Children(func() {
 		ui.Column(c).Gap(2).Children(func() {
 			option := func(id, name, status string) {
-				selected := a.agent.sidebarSearch.machineFilterID == id
+				isAll := id == ""
+				selected := len(a.agent.sidebarSearch.machineFilterIDs) == 0
+				if !isAll {
+					selected = a.agent.sidebarSearch.machineFilterIDs[id]
+				}
 				btn := ui.ButtonBase(c.Key("sidebar-machine-"+id)).FillWidth().Height(workspaceControlSize(c, 30)).
 					Radius(7).Padding(0, 8).Gap(8).AlignItems(ui.Center).Justify(ui.Start).Label(name).AccessSelected(selected)
 				switch {
 				case btn.Pressed():
 					btn.Background(p.Pressed)
-				case selected:
+				case selected && isAll:
 					btn.Background(surf.RowSelected)
+				case selected:
+					btn.Background(activePill)
 				case btn.Hovered():
 					btn.Background(surf.RowHover)
 				}
 				btn.Children(func() {
 					sidebarMachineIcon.standardView(c, tones.Secondary).Shrink(0)
-					ui.Text(c, name).FontSize(max(12, m.FontSize-0.5)).TextColor(p.Text).
+					lbl := ui.Text(c, name).FontSize(max(12, m.FontSize-0.5)).TextColor(p.Text).
 						Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+					if selected {
+						lbl.FontWeight(500)
+					}
 					if status != "" {
 						ui.Text(c, status).FontSize(max(11, m.FontSize-2)).TextColor(tones.Tertiary).SingleLine().Shrink(0)
 					}
 					ui.Box(c).Size(16, 16).Center().Shrink(0).Children(func() {
-						if selected {
-							agentCheckIcon.standardView(c, p.Accent)
+						if isAll {
+							if selected {
+								agentCheckIcon.standardView(c, p.Accent)
+							}
+						} else {
+							renderFilterMultiSelectBox(c, p, tones, selected)
 						}
 					})
 				})
 				btn.OnClick(func() {
-					if !selected {
-						a.agent.resetProjectFilterSearch()
+					a.touchHapticSelection(c)
+					if isAll {
+						if !selected {
+							a.agent.resetProjectFilterSearch()
+						}
+						a.agentClearMachineFilter()
+						returnToProjects()
+						return
 					}
-					a.agentSelectMachineFilter(id)
-					returnToProjects()
+					a.agent.resetProjectFilterSearch()
+					a.agentToggleMachineFilter(id)
 				})
 			}
 			option("", tx.SidebarAllMachines(), "")
@@ -109,10 +145,15 @@ func (a *app) renderSidebarMachineChoices(c *ui.Context, t *ui.Theme, p uiPalett
 				option(localServerID, tx.HostLocalLabel(), "")
 			} else if a.hasIngressGatewayTarget() {
 				status := ""
+				a.gw.mu.RLock()
+				ingressState := a.gw.ingressPresence.state
+				a.gw.mu.RUnlock()
 				if a.server.connecting {
 					status = tx.SidebarConnecting()
+				} else if !a.server.connected && ingressState == kongrpc.NodePresenceRestarting {
+					status = tx.RemoteStatusRestarting()
 				} else if !a.server.connected {
-					status = tx.RemoteStatusOffline()
+					status = remotePresenceShortStatusLabel(tx, ingressState)
 				}
 				option(localServerID, a.serverLabel(localServerID), status)
 			}
@@ -122,10 +163,12 @@ func (a *app) renderSidebarMachineChoices(c *ui.Context, t *ui.Theme, p uiPalett
 				switch {
 				case rec.Disabled:
 					status = tx.RemoteStatusDisabled()
+				case !conn.connected && conn.presence.state == kongrpc.NodePresenceRestarting:
+					status = tx.RemoteStatusRestarting()
 				case conn.connecting:
 					status = tx.SidebarConnecting()
 				case !conn.connected:
-					status = tx.RemoteStatusOffline()
+					status = remotePresenceShortStatusLabel(tx, conn.presence.state)
 				}
 				option(rec.ID, a.serverLabel(rec.ID), status)
 			}

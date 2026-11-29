@@ -1,15 +1,18 @@
 //go:build !ios && !android
 
+// Active spec: docs/specs/scheduling-and-sessions.md
+
 package acp
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
-	"kong/internal/agentsvc"
-	"slices"
 	"strings"
 	"time"
+
+	"github.com/kilingzhang/acp-sdk-go/protocol"
+	"kong/internal/agentsvc"
 )
 
 // StartTurn sends an ACP `session/prompt` request and streams updates via OnEvent/OnStep.
@@ -26,9 +29,7 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 		s.mu.Unlock()
 		return "", errors.New("acp session already has an active turn")
 	}
-	curModel := s.model
-	curEffort := s.effort
-	curTier := s.serviceTier
+	curModel, curEffort, curTier := s.model, s.effort, s.serviceTier
 	s.mu.Unlock()
 
 	wantModel := strings.TrimSpace(req.Model)
@@ -99,12 +100,7 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 		Status:    "running",
 	})
 
-	caps := acpPromptCaps{
-		Image:           client.initRes.AgentCapabilities.PromptCapabilities.Image,
-		Audio:           client.initRes.AgentCapabilities.PromptCapabilities.Audio,
-		EmbeddedContext: client.initRes.AgentCapabilities.PromptCapabilities.EmbeddedContext,
-	}
-	blocks := buildACPPromptBlocks(req, includeDevInstr, caps)
+	blocks := buildACPPromptBlocks(req, includeDevInstr, client.PromptCapabilities())
 	sentCh := make(chan error, 1)
 
 	go func() {
@@ -122,12 +118,8 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 			s.armIdleTimer()
 		}()
 
-		var res promptResult
 		sent := false
-		err := client.callWithSentHook(turnCtx, "session/prompt", map[string]any{
-			"sessionId": nativeID,
-			"prompt":    blocks,
-		}, &res, func() {
+		res, err := client.Prompt(turnCtx, nativeID, blocks, func() {
 			sent = true
 			sentCh <- nil
 		})
@@ -135,13 +127,7 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 			sentCh <- err
 		}
 
-		// Ensure all session/update notifications queued before session/prompt returned
-		// have been delivered to OnEvent before closing the open item and completing the turn.
-		client.DrainNotifications()
-
-		// Close any open streaming thought/assistant item before emitting turn_completed.
 		s.flushOpenStreamItem(nativeID, turnID)
-
 		s.finalizeTurnResult(nativeID, turnID, res, err)
 	}()
 
@@ -157,7 +143,7 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	}
 }
 
-func (s *Session) finalizeTurnResult(nativeID, turnID string, res promptResult, err error) {
+func (s *Session) finalizeTurnResult(nativeID, turnID string, res protocol.PromptResult, err error) {
 	if res.Usage != nil && (res.Usage.InputTokens > 0 || res.Usage.OutputTokens > 0 || res.Usage.CachedReadTokens > 0 || res.Usage.TotalTokens > 0) {
 		s.recordPromptUsage(nativeID, turnID, res.Usage)
 		s.mu.Lock()
@@ -229,7 +215,8 @@ func (s *Session) SteerTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	return turnID, err == nil, err
 }
 
-// InterruptTurn sends an ACP `session/cancel` notification and cancels the active turn context.
+// InterruptTurn sends an ACP `session/cancel` notification; if the session has no active turn
+// or cancel returns an error, it falls back to canceling the active context.
 func (s *Session) InterruptTurn(_ context.Context, _ string) error {
 	s.mu.Lock()
 	client := s.client
@@ -239,7 +226,7 @@ func (s *Session) InterruptTurn(_ context.Context, _ string) error {
 
 	var notifyErr error
 	if client != nil && nativeID != "" {
-		notifyErr = client.Notify("session/cancel", map[string]any{"sessionId": nativeID})
+		notifyErr = client.Cancel(nativeID)
 	}
 	if cancel != nil {
 		cancel()
@@ -247,8 +234,7 @@ func (s *Session) InterruptTurn(_ context.Context, _ string) error {
 	return notifyErr
 }
 
-// ForkSession invokes ACP `session/fork`, returning agentsvc.ErrUnsupportedCapability if unsupported
-// or when the backend did not negotiate sessionCapabilities.fork.
+// ForkSession invokes ACP `session/fork` for the current session head.
 func (s *Session) ForkSession(ctx context.Context, opts agentsvc.ProviderForkOptions) (string, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -263,7 +249,6 @@ func (s *Session) ForkSession(ctx context.Context, opts agentsvc.ProviderForkOpt
 		s.mu.Unlock()
 		return "", agentsvc.ErrUnsupportedCapability
 	}
-	// Match T3 Code AcpAdapterV2.forkThread: standard ACP session/fork only forks the current session head.
 	if strings.TrimSpace(opts.LastTurnID) != "" {
 		s.mu.Unlock()
 		return "", agentsvc.ErrUnsupportedCapability
@@ -279,16 +264,9 @@ func (s *Session) ForkSession(ctx context.Context, opts agentsvc.ProviderForkOpt
 	servers := s.currentMCPServersLocked()
 	s.mu.Unlock()
 
-	rpcCtx, cancel := context.WithTimeout(ctx, defaultRPCTimeout)
-	defer cancel()
-	var res sessionResult
-	err := client.Call(rpcCtx, "session/fork", map[string]any{
-		"sessionId":  srcID,
-		"cwd":        cwd,
-		"mcpServers": servers,
-	}, &res)
+	res, err := client.ForkSession(ctx, srcID, cwd, servers)
 	if err != nil {
-		if isMethodNotFound(err) {
+		if protocol.IsMethodNotFound(err) {
 			return "", agentsvc.ErrUnsupportedCapability
 		}
 		return "", err
@@ -315,7 +293,7 @@ func (s *Session) Close() error {
 	}
 	if client != nil && nativeID != "" && client.Alive() {
 		closeCtx, closeCancel := context.WithTimeout(context.Background(), 2*time.Second)
-		_ = client.Call(closeCtx, "session/close", map[string]any{"sessionId": nativeID}, nil)
+		_ = client.CloseSession(closeCtx, nativeID)
 		closeCancel()
 	}
 
@@ -340,7 +318,7 @@ func (s *Session) handleDisconnected(_ error) {
 	}
 }
 
-func (s *Session) handleElicitationRequest(ctx context.Context, req elicitationRequest) (any, error) {
+func (s *Session) handleElicitationRequest(ctx context.Context, req protocol.ElicitationRequest) (any, error) {
 	if s.onApproval == nil {
 		return map[string]any{"action": "decline"}, nil
 	}
@@ -364,7 +342,7 @@ func (s *Session) handleElicitationRequest(ctx context.Context, req elicitationR
 		promptMsg = "Additional input requested"
 	}
 
-	questions := buildElicitationQuestions(qID, promptMsg, req.RequestedSchema)
+	questions := protocol.BuildElicitationQuestions(qID, promptMsg, req.RequestedSchema)
 	argsRaw, _ := json.Marshal(map[string]any{"questions": questions})
 
 	dec, err := s.onApproval(ctx, agentsvc.ApprovalRequest{
@@ -380,74 +358,10 @@ func (s *Session) handleElicitationRequest(ctx context.Context, req elicitationR
 	if err != nil {
 		return map[string]any{"action": "cancel"}, nil
 	}
-	action := strings.ToLower(strings.TrimSpace(dec.Action))
-	switch action {
-	case "decline", "deny", "reject":
-		return map[string]any{"action": "decline"}, nil
-	case "cancel":
-		return map[string]any{"action": "cancel"}, nil
-	}
-	content := make(map[string]any, len(dec.Answers))
-	for k, vals := range dec.Answers {
-		if len(vals) == 1 {
-			content[k] = vals[0]
-		} else if len(vals) > 1 {
-			content[k] = vals
-		}
-	}
-	return map[string]any{
-		"action":  "accept",
-		"content": content,
-	}, nil
+	return protocol.BuildElicitationResponse(dec.Action, dec.Answers), nil
 }
 
-func buildElicitationQuestions(defaultID, message string, schemaRaw json.RawMessage) []map[string]any {
-	var schema struct {
-		Properties map[string]struct {
-			Title       string   `json:"title"`
-			Description string   `json:"description"`
-			Enum        []string `json:"enum"`
-		} `json:"properties"`
-	}
-	if len(schemaRaw) > 0 && json.Unmarshal(schemaRaw, &schema) == nil && len(schema.Properties) > 0 {
-		keys := make([]string, 0, len(schema.Properties))
-		for k := range schema.Properties {
-			keys = append(keys, k)
-		}
-		slices.Sort(keys)
-		out := make([]map[string]any, 0, len(keys))
-		for _, k := range keys {
-			prop := schema.Properties[k]
-			header := strings.TrimSpace(prop.Title)
-			if header == "" {
-				header = k
-			}
-			qText := strings.TrimSpace(prop.Description)
-			if qText == "" {
-				qText = message
-			}
-			opts := make([]map[string]string, 0, len(prop.Enum))
-			for _, v := range prop.Enum {
-				opts = append(opts, map[string]string{"label": v})
-			}
-			out = append(out, map[string]any{
-				"id":       k,
-				"header":   header,
-				"question": qText,
-				"options":  opts,
-			})
-		}
-		return out
-	}
-	return []map[string]any{{
-		"id":       defaultID,
-		"header":   "Input",
-		"question": message,
-		"options":  []map[string]string{},
-	}}
-}
-
-func (s *Session) handlePermissionRequest(ctx context.Context, req permissionRequest) (any, error) {
+func (s *Session) handlePermissionRequest(ctx context.Context, req protocol.PermissionRequest) (any, error) {
 	toolName := strings.TrimSpace(req.ToolCall.Title)
 	if toolName == "" {
 		toolName = strings.TrimSpace(req.ToolCall.Kind)
@@ -483,11 +397,14 @@ func (s *Session) handlePermissionRequest(ctx context.Context, req permissionReq
 		if err != nil {
 			return map[string]any{"outcome": map[string]any{"outcome": "cancelled"}}, nil
 		}
-		return mapDecisionToACPPermission(dec, req.Options), nil
+		return protocol.BuildPermissionOutcome(protocol.PermissionDecision{
+			Action:  dec.Action,
+			Answers: dec.Answers,
+		}, req.Options), nil
 	}
 
 	if s.runtimeMode == agentsvc.RuntimeModeFullAccess && !isUserInput {
-		if optID := pickACPOptionByKind(req.Options, "allow_always", "allow_once"); optID != "" {
+		if optID := protocol.PickOptionByKind(req.Options, "allow_always", "allow_once"); optID != "" {
 			return map[string]any{
 				"outcome": map[string]any{
 					"outcome":  "selected",
@@ -499,139 +416,43 @@ func (s *Session) handlePermissionRequest(ctx context.Context, req permissionReq
 	return map[string]any{"outcome": map[string]any{"outcome": "cancelled"}}, nil
 }
 
-func mapDecisionToACPPermission(dec agentsvc.RequestDecision, options []permissionOption) map[string]any {
-	action := strings.ToLower(strings.TrimSpace(dec.Action))
-	wrap := func(outcome map[string]any) map[string]any {
-		res := map[string]any{"outcome": outcome}
-		if len(dec.Answers) > 0 {
-			res["_meta"] = map[string]any{"answers": dec.Answers}
-		}
-		return res
-	}
-	switch action {
-	case "allow", "accept", "approve", "allow_once", "answered":
-		if optID := pickACPOptionByKind(options, "allow_once", "allow_always"); optID != "" {
-			return wrap(map[string]any{"outcome": "selected", "optionId": optID})
-		}
-		if len(dec.Answers) > 0 && len(options) > 0 && strings.TrimSpace(options[0].OptionID) != "" {
-			return wrap(map[string]any{"outcome": "selected", "optionId": strings.TrimSpace(options[0].OptionID)})
-		}
-	case "allow_session", "accept_session", "allow_always":
-		if optID := pickACPOptionByKind(options, "allow_always", "allow_once"); optID != "" {
-			return wrap(map[string]any{"outcome": "selected", "optionId": optID})
-		}
-	case "deny", "decline", "reject":
-		if optID := pickACPOptionByKind(options, "reject_once", "reject_always"); optID != "" {
-			return wrap(map[string]any{"outcome": "selected", "optionId": optID})
-		}
-	}
-	return wrap(map[string]any{"outcome": "cancelled"})
-}
-
-func pickACPOptionByKind(options []permissionOption, kinds ...string) string {
-	for _, want := range kinds {
-		for _, opt := range options {
-			if strings.EqualFold(strings.TrimSpace(opt.Kind), want) && strings.TrimSpace(opt.OptionID) != "" {
-				return opt.OptionID
-			}
-		}
-	}
-	return ""
-}
-
-func (s *Session) handleSessionUpdate(notif sessionNotification) {
-	var head struct {
-		SessionUpdate string `json:"sessionUpdate"`
-	}
-	if json.Unmarshal(notif.Update, &head) != nil {
-		return
-	}
-
+func (s *Session) handleSessionUpdate(ev protocol.SessionUpdateEvent) {
 	s.mu.Lock()
 	turnID := s.activeTurnID
 	nativeID := s.nativeThreadID
 	s.mu.Unlock()
 
-	switch head.SessionUpdate {
-	case "agent_thought_chunk":
-		var chunk struct {
-			Content struct {
-				Text string `json:"text"`
-			} `json:"content"`
+	switch u := ev.(type) {
+	case protocol.ThoughtChunkUpdate:
+		if u.Text != "" {
+			s.streamTextChunk(nativeID, turnID, "thought", "reasoning_text_delta", u.Text)
 		}
-		if json.Unmarshal(notif.Update, &chunk) != nil || chunk.Content.Text == "" {
-			return
+	case protocol.MessageChunkUpdate:
+		if u.Text != "" {
+			s.streamTextChunk(nativeID, turnID, "assistant", "agent_delta", u.Text)
 		}
-		s.streamTextChunk(nativeID, turnID, "thought", "reasoning_text_delta", chunk.Content.Text)
-
-	case "agent_message_chunk":
-		var chunk struct {
-			Content struct {
-				Text string `json:"text"`
-			} `json:"content"`
-		}
-		if json.Unmarshal(notif.Update, &chunk) != nil || chunk.Content.Text == "" {
-			return
-		}
-		s.streamTextChunk(nativeID, turnID, "assistant", "agent_delta", chunk.Content.Text)
-
-	case "tool_call", "tool_call_update":
-		s.handleSessionToolCallUpdate(notif, turnID, nativeID)
-
-	case "usage_update":
-		s.handleSessionUsageUpdate(notif, turnID, nativeID)
-
-	case "config_option_update":
-		var upd struct {
-			ConfigOptions []configOption `json:"configOptions"`
-		}
-		if json.Unmarshal(notif.Update, &upd) == nil && len(upd.ConfigOptions) > 0 {
+	case protocol.ToolCallUpdate:
+		s.handleSessionToolCallUpdate(u, turnID, nativeID)
+	case protocol.UsageUpdate:
+		s.handleSessionUsageUpdate(u, turnID, nativeID)
+	case protocol.ConfigOptionUpdate:
+		if len(u.ConfigOptions) > 0 {
 			s.mu.Lock()
-			s.applyConfigOptionsLocked(upd.ConfigOptions)
+			s.applyConfigOptionsLocked(u.ConfigOptions)
 			s.mu.Unlock()
 		}
-
-	case "current_mode_update":
-		var upd struct {
-			CurrentModeID string `json:"currentModeId"`
-			ModeID        string `json:"modeId"`
+	case protocol.CurrentModeUpdate:
+		if mode := strings.TrimSpace(u.ModeID); mode != "" {
+			s.mu.Lock()
+			s.currentMode = mode
+			s.mu.Unlock()
 		}
-		if json.Unmarshal(notif.Update, &upd) == nil {
-			mode := strings.TrimSpace(upd.CurrentModeID)
-			if mode == "" {
-				mode = strings.TrimSpace(upd.ModeID)
-			}
-			if mode != "" {
-				s.mu.Lock()
-				s.currentMode = mode
-				s.mu.Unlock()
-			}
-		}
-
-	case "available_commands_update":
-		var upd struct {
-			AvailableCommands []struct {
-				Name string `json:"name"`
-			} `json:"availableCommands"`
-		}
-		if json.Unmarshal(notif.Update, &upd) == nil {
-			cmds := make([]string, 0, len(upd.AvailableCommands))
-			seen := make(map[string]bool, len(upd.AvailableCommands))
-			for _, cmd := range upd.AvailableCommands {
-				name := strings.TrimPrefix(strings.TrimSpace(cmd.Name), "/")
-				if name == "" || seen[name] {
-					continue
-				}
-				seen[name] = true
-				cmds = append(cmds, "/"+name)
-			}
-			s.driver.mu.Lock()
-			s.driver.discoveredCommands[s.providerInstanceID] = cmds
-			s.driver.discoveredCommands["acp:"+s.backend] = cmds
-			s.driver.mu.Unlock()
-		}
-
-	case "plan":
-		s.handleSessionPlanUpdate(notif, turnID, nativeID)
+	case protocol.AvailableCommandsUpdate:
+		s.driver.mu.Lock()
+		s.driver.discoveredCommands[s.providerInstanceID] = u.Commands
+		s.driver.discoveredCommands["acp:"+s.backend] = u.Commands
+		s.driver.mu.Unlock()
+	case protocol.PlanUpdate:
+		s.handleSessionPlanUpdate(u, turnID, nativeID)
 	}
 }

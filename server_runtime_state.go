@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"kong/internal/transport/p2p"
 	"time"
 )
@@ -22,11 +22,11 @@ type srvConfirmDialogState struct {
 }
 
 type srvSettingsSyncState struct {
-	draft             kongd.ServerSettings
+	draft             kongrpc.ServerSettings
 	draftReady        bool
 	settingsDirty     bool
 	settingsQueued    bool
-	settingsInFlight  *kongd.ServerSettings
+	settingsInFlight  *kongrpc.ServerSettings
 	clientQueued      bool
 	clientInFlight    *serverClientPreferences
 	clientSynced      serverClientPreferences
@@ -37,7 +37,7 @@ type srvPairingModalState struct {
 	infoOpen            bool
 	pairOpen            bool
 	pairTargetServerID  string
-	pairing             kongd.PairingInfo
+	pairing             kongrpc.PairingInfo
 	qr                  *ui.Bitmap
 	pairedConfirmClient string
 	pairCopyTokenUntil  time.Time

@@ -13,8 +13,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
 
+	"kong/internal/kongrpc"
 	"kong/internal/pathfmt"
 )
 
@@ -167,12 +167,12 @@ func (a *app) readExplorerDirRemote(serverID, dir string) *explorerDirData {
 	data := &explorerDirData{}
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancel()
-	in := kongd.FSListInput{
+	in := kongrpc.FSListInput{
 		Path:          dir,
 		IncludeHidden: true,
 		DirsOnly:      false,
 	}
-	var out kongd.FSListOutput
+	var out kongrpc.FSListOutput
 	if _, err := a.callServerNode(ctx, serverID, "fs.list", in, &out); err != nil {
 		data.Err = err.Error()
 		return data

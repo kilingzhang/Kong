@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"github.com/egoist/mygo"
+	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"kong/locales"
 	"slices"
@@ -107,17 +108,92 @@ func (a *app) codexModelsForServer(serverID string) []agentsvc.ModelOption {
 	return nil
 }
 
-func (a *app) modelsForEngine(serverID, engine string) []agentsvc.ModelOption {
-	switch norm := agentsvc.NormalizeEngine(engine); norm {
-	case agentsvc.EngineAntigravity:
-		return a.antigravityModelsForServer(serverID)
-	case agentsvc.EngineClaude:
-		return a.claudeModelsForServer(serverID)
-	case agentsvc.EngineCodex:
-		return a.codexModelsForServer(serverID)
-	default:
-		return a.externalEngineModelsForServer(serverID, norm)
+func (a *app) providerSlashCommandsForServer(serverID, engine string) []string {
+	if a == nil {
+		return nil
 	}
+	sid := normalizeServerID(serverID)
+	norm := agentproto.NormalizeEngine(engine)
+	var cmds []string
+	for _, cmd := range a.agent.providerStat.catalog.SlashCommands(sid, norm) {
+		if name := strings.TrimSpace(cmd.Name); name != "" {
+			cmds = append(cmds, name)
+		}
+	}
+	if norm == agentsvc.EngineAntigravity {
+		cmds = append(cmds, a.antigravitySlashCommandsForServer(sid)...)
+	}
+	return cmds
+}
+
+func (a *app) providerCapabilitiesForServer(serverID, engine string) agentproto.ProviderCapabilities {
+	norm := agentproto.NormalizeEngine(engine)
+	if a == nil {
+		return agentproto.DefaultCapabilitiesForEngine(norm)
+	}
+	sid := normalizeServerID(serverID)
+	caps := a.agent.providerStat.catalog.Capabilities(sid, norm)
+	for _, cmd := range a.providerSlashCommandsForServer(sid, norm) {
+		name := strings.TrimPrefix(strings.TrimSpace(cmd), "/")
+		if idx := strings.IndexAny(name, " \t"); idx >= 0 {
+			name = name[:idx]
+		}
+		if strings.EqualFold(strings.TrimSpace(name), "compact") {
+			caps.SupportsManualCompact = true
+			break
+		}
+	}
+	return caps
+}
+
+func (a *app) modelsForEngine(serverID, engine string) []agentsvc.ModelOption {
+	norm := agentsvc.NormalizeEngine(engine)
+	switch norm {
+	case agentsvc.EngineAntigravity:
+		if models := a.antigravityModelsForServer(serverID); len(models) > 0 {
+			return models
+		}
+	case agentsvc.EngineClaude:
+		if models := a.claudeModelsForServer(serverID); len(models) > 0 {
+			return models
+		}
+	case agentsvc.EngineCodex:
+		if models := a.codexModelsForServer(serverID); len(models) > 0 {
+			return models
+		}
+	case agentsvc.EngineFake:
+		return a.agent.providerStat.catalog.Models(serverID, norm)
+	default:
+		if models := a.externalEngineModelsForServer(serverID, norm); len(models) > 0 {
+			return models
+		}
+	}
+	return a.agent.providerStat.catalog.Models(serverID, norm)
+}
+
+func (a *app) supportedRuntimeModesForServer(serverID, engine string) []string {
+	norm := agentsvc.NormalizeEngine(engine)
+	if a == nil {
+		return nil
+	}
+	if modes := a.agent.providerStat.catalog.SupportedRuntimeModes(serverID, norm); len(modes) > 0 {
+		return modes
+	}
+	if norm == agentsvc.EngineAntigravity {
+		if agySt, ok := a.antigravityStatusForServer(serverID); ok && len(agySt.SupportedRuntimeModes) > 0 {
+			return agySt.SupportedRuntimeModes
+		}
+		return nil
+	}
+	if a.providerCapabilitiesForServer(serverID, norm).SupportsPromptUltrathink && norm != agentsvc.EngineFake {
+		return []string{
+			agentsvc.RuntimeModeFullAccess,
+			agentsvc.RuntimeModeAuto,
+			agentsvc.RuntimeModeWorkspaceWrite,
+			agentsvc.RuntimeModeReadOnly,
+		}
+	}
+	return nil
 }
 
 func (a *app) modelSelectOptionsForEngine(tx locales.Messages, serverID, engine string) []selectOption {
@@ -137,26 +213,7 @@ func (a *app) modelSelectOptionsForEngine(tx locales.Messages, serverID, engine 
 func (a *app) modelOptionForEngine(serverID, engine, modelID string) (agentsvc.ModelOption, bool) {
 	norm := agentsvc.NormalizeEngine(engine)
 	models := a.modelsForEngine(serverID, norm)
-	if norm == agentsvc.EngineCodex {
-		return agentsvc.FindModelOption(models, modelID)
-	}
-	if len(models) == 0 {
-		return agentsvc.ModelOption{}, false
-	}
-	if strings.TrimSpace(modelID) == "" {
-		for _, m := range models {
-			if m.IsDefault {
-				return m, true
-			}
-		}
-		return models[0], true
-	}
-	for _, m := range models {
-		if m.Model == modelID || m.ID == modelID {
-			return m, true
-		}
-	}
-	return agentsvc.ModelOption{}, false
+	return agentsvc.FindModelOption(models, modelID)
 }
 
 func (a *app) defaultEffortForEngineModel(serverID, engine, modelID string) string {
@@ -246,36 +303,12 @@ func (a *app) modelModalitiesForEngine(serverID, engine, modelID string) []strin
 	return []string{"text", "image"}
 }
 
-func agentSupportsManualCompaction(engine string) bool {
-	switch agentsvc.NormalizeEngine(engine) {
-	case agentsvc.EngineCodex, agentsvc.EngineClaude, agentsvc.EnginePi:
-		return true
-	default:
-		return false
-	}
-}
-
 func (a *app) agentSupportsManualCompactionForServer(serverID, engine string) bool {
-	if agentSupportsManualCompaction(engine) {
-		return true
-	}
-	if agentsvc.NormalizeEngine(engine) != agentsvc.EngineAntigravity || a == nil {
-		return false
-	}
-	for _, cmd := range a.antigravitySlashCommandsForServer(serverID) {
-		name := strings.TrimPrefix(strings.TrimSpace(cmd), "/")
-		if idx := strings.IndexAny(name, " \t"); idx >= 0 {
-			name = name[:idx]
-		}
-		if strings.EqualFold(strings.TrimSpace(name), "compact") {
-			return true
-		}
-	}
-	return false
+	return a.providerCapabilitiesForServer(serverID, engine).SupportsManualCompact
 }
 
-func agentSupportsNativeReview(engine string) bool {
-	return agentsvc.NormalizeEngine(engine) == agentsvc.EngineCodex
+func (a *app) agentSupportsNativeReviewForServer(serverID, engine string) bool {
+	return a.providerCapabilitiesForServer(serverID, engine).SupportsNativeReview
 }
 
 func (a *app) antigravitySlashCommandsForServer(serverID string) []string {
@@ -375,7 +408,7 @@ func (a *app) agentApplyModelOverrideForEngine(tx locales.Messages, serverID, en
 
 func (a *app) modelSupportsFastForEngine(serverID, engine, modelID string) bool {
 	norm := agentsvc.NormalizeEngine(engine)
-	if norm == agentsvc.EngineAntigravity || isSecondaryOptionalCLIDriver(norm) {
+	if isSecondaryOptionalCLIDriver(norm) || !a.providerCapabilitiesForServer(serverID, norm).SupportsFastMode {
 		return false
 	}
 	if m, ok := a.modelOptionForEngine(serverID, norm, modelID); ok {
@@ -459,14 +492,6 @@ func (a *app) runAntigravityAuthRPCForServer(serverID, method string, payload an
 	})
 }
 
-func (a *app) antigravityListExternalThreads(projectID string, done func(threads []agentsvc.ExternalThreadCandidate, err error)) {
-	a.providerListExternalThreads(agentsvc.EngineAntigravity, projectID, false, done)
-}
-
-func (a *app) antigravitySyncExternalThreads(projectID string, threadIDs []string, done func(imported int, err error)) {
-	a.providerSyncExternalThreads(agentsvc.EngineAntigravity, projectID, false, threadIDs, done)
-}
-
 const (
 	composerScopeFavorites      = "favorites"
 	composerScopeOrchestration  = "orchestration"
@@ -530,9 +555,19 @@ func (a *app) engineDisplayLabel(tx locales.Messages, engine string) string {
 		return tx.ComposerEngineGrok()
 	case "kimi":
 		return tx.ComposerEngineKimi()
+	case agentsvc.EngineFake:
+		return tx.ComposerEngineFake()
 	default:
 		return tx.ComposerEngineCodex()
 	}
+}
+
+func (a *app) fakeAgentSandboxEnabledForServer(serverID string) bool {
+	if a == nil || !a.prefs.Developer.FakeAgentSandbox {
+		return false
+	}
+	sid := normalizeServerID(serverID)
+	return sid == localServerID || a.hasControlBackendFor(sid)
 }
 
 // engineInstalledStatusForServer reports whether engine is installed on serverID,
@@ -540,6 +575,16 @@ func (a *app) engineDisplayLabel(tx locales.Messages, engine string) string {
 func (a *app) engineInstalledStatusForServer(serverID, engine string) (installed bool, known bool) {
 	sid := normalizeServerID(serverID)
 	norm := agentsvc.NormalizeEngine(engine)
+	if norm == agentsvc.EngineFake {
+		if !a.fakeAgentSandboxEnabledForServer(sid) {
+			return false, true
+		}
+		if snap, ok := a.agent.providerStat.catalog.Snapshot(sid, norm); ok {
+			return snap.Installed || len(snap.Models) > 0 || snap.HasCapabilities, true
+		}
+		has := sid == localServerID || a.hasControlBackendFor(sid)
+		return has, has
+	}
 	switch norm {
 	case agentsvc.EngineCodex:
 		if sid == localServerID {
@@ -689,6 +734,14 @@ func (a *app) availableComposerAgents(tx locales.Messages, serverID string) []co
 				Installed: true,
 			})
 		}
+	}
+	if fakeInstalled, _ := a.engineInstalledStatusForServer(sid, agentsvc.EngineFake); fakeInstalled {
+		out = append(out, composerAgentSpec{
+			ID:        agentsvc.EngineFake,
+			Label:     tx.ComposerEngineFake(),
+			Icon:      engineBrandIcon(agentsvc.EngineFake),
+			Installed: true,
+		})
 	}
 	if len(out) == 0 {
 		out = append(out, composerAgentSpec{

@@ -5,14 +5,15 @@ import (
 	"fmt"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/kongd"
+	"kong/internal/client/previewfs"
+	"kong/internal/kongrpc"
 	"kong/internal/transport/sshconfig"
 	"kong/locales"
 	"strings"
 	"time"
 )
 
-func (a *app) renderRemoteHostRoutes(c *ui.Context, p uiPalette, card ui.Color, hostRec kongd.HostRecord, conn serverConnState) {
+func (a *app) renderRemoteHostRoutes(c *ui.Context, p uiPalette, card ui.Color, hostRec kongrpc.HostRecord, conn serverConnState) {
 	tx := a.tx(c)
 	t := c.Theme()
 	st := &a.subsystems.remoteHostsUI
@@ -476,7 +477,7 @@ func (a *app) addRemoteProjectForBlock(serverID, remotePath, bindBlockID string)
 	if !a.hasControlBackendFor(sid) {
 		return
 	}
-	baseName := remotePathBase(cleanPath)
+	baseName := previewfs.RemotePathBase(cleanPath)
 	if baseName == "" || baseName == "." || baseName == "/" {
 		baseName = cleanPath
 	}

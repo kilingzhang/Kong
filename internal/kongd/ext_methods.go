@@ -9,9 +9,10 @@ import (
 	"strings"
 
 	"kong/internal/agentsvc"
+	"kong/internal/kongrpc"
 )
 
-func canManageExtensions(p Principal) bool {
+func canManageExtensions(p kongrpc.Principal) bool {
 	return canManageDevice(p)
 }
 
@@ -23,9 +24,9 @@ func (s *Server) registerExtensionMethods() {
 }
 
 func (s *Server) registerExtensionCatalogMethods() {
-	s.RegisterMethod("plugin.catalog", "List installed extension bundles and the official integration catalog", false, func(ctx context.Context, _ Principal, _ json.RawMessage) (any, *APIError) {
+	s.RegisterMethod("plugin.catalog", "List installed extension bundles and the official integration catalog", false, func(ctx context.Context, _ kongrpc.Principal, _ json.RawMessage) (any, *kongrpc.APIError) {
 		if s.extMgr == nil {
-			return PluginCatalogOutput{Catalog: BuiltInExtensionCatalog()}, nil
+			return kongrpc.PluginCatalogOutput{Catalog: kongrpc.BuiltInExtensionCatalog()}, nil
 		}
 		out := s.extMgr.CatalogSnapshot(ctx)
 		s.mu.Lock()
@@ -34,37 +35,37 @@ func (s *Server) registerExtensionCatalogMethods() {
 		return out, nil
 	})
 
-	s.RegisterMethod("plugin.status", "Inspect detailed status for one installed extension bundle", false, func(ctx context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
+	s.RegisterMethod("plugin.status", "Inspect detailed status for one installed extension bundle", false, func(ctx context.Context, _ kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
 		var in struct {
 			ID string `json:"id"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ID) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "id is required")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "id is required")
 		}
 		st, err := s.extMgr.Status(ctx, in.ID)
 		if err != nil {
-			return nil, NewAPIError(ErrCodeNotFound, 404, err.Error())
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeNotFound, 404, err.Error())
 		}
 		return st, nil
 	})
 
-	s.RegisterMethod("plugin.check_update", "Check for and apply an official Artideck update (optionally forcing a runtime restart)", false, func(ctx context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
+	s.RegisterMethod("plugin.check_update", "Check for and apply an official Artideck update (optionally forcing a runtime restart)", false, func(ctx context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
 		if !canManageExtensions(p) {
-			return nil, NewAPIError(ErrCodeRefused, 403, "Checking for extension updates requires an owner or local peer session.")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "Checking for extension updates requires an owner or local peer session.")
 		}
-		var in PluginCheckUpdateInput
+		var in kongrpc.PluginCheckUpdateInput
 		if err := json.Unmarshal(payload, &in); err != nil || agentsvc.CanonicalArtideckPluginID(in.ID) != "artideck" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "id must be artideck")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "id must be artideck")
 		}
 		status, err := s.extMgr.Status(ctx, "artideck")
 		if err != nil {
-			return nil, NewAPIError(ErrCodeNotFound, 404, err.Error())
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeNotFound, 404, err.Error())
 		}
 		if !isManagedArtideck(status.Record) {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "Update checks require enabled Artideck from the official catalog.")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "Update checks require enabled Artideck from the official catalog.")
 		}
 		if s.lifecycle.artideckUpdateContext.Err() != nil {
-			return nil, NewAPIError(ErrCodeClientUnavailable, 503, "Extension update worker is shutting down.")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeClientUnavailable, 503, "Extension update worker is shutting down.")
 		}
 		nextState, nextErr, trigger := s.extMgr.beginArtideckUpdateRequest(in.Force)
 		if trigger {
@@ -80,140 +81,140 @@ func (s *Server) registerExtensionCatalogMethods() {
 		return status, nil
 	})
 
-	s.RegisterMethod("plugin.doctor", "Run diagnostic checks on installed extension bundles", false, func(ctx context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
-		var in PluginDoctorInput
+	s.RegisterMethod("plugin.doctor", "Run diagnostic checks on installed extension bundles", false, func(ctx context.Context, _ kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
+		var in kongrpc.PluginDoctorInput
 		if len(payload) > 0 {
 			_ = json.Unmarshal(payload, &in)
 		}
 		return s.extMgr.Doctor(ctx, strings.TrimSpace(in.ID)), nil
 	})
 
-	s.RegisterMethod("plugin.logs", "Read recent logs for an installed extension bundle", false, func(_ context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
+	s.RegisterMethod("plugin.logs", "Read recent logs for an installed extension bundle", false, func(_ context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
 		if !canManageExtensions(p) {
-			return nil, NewAPIError(ErrCodeRefused, 403, "Reading extension logs requires an owner or local peer session.")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "Reading extension logs requires an owner or local peer session.")
 		}
-		var in PluginLogsInput
+		var in kongrpc.PluginLogsInput
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ID) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "id is required")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "id is required")
 		}
 		out, err := s.extMgr.Logs(in.ID, in.MaxBytes)
 		if err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
 		}
 		return out, nil
 	})
 }
 
 func (s *Server) registerExtensionLifecycleMethods() {
-	s.RegisterMethod("plugin.install", "Install an official or signed extension bundle", true, func(ctx context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
+	s.RegisterMethod("plugin.install", "Install an official or signed extension bundle", true, func(ctx context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
 		if !canManageExtensions(p) {
-			return nil, NewAPIError(ErrCodeRefused, 403, "Installing extensions requires an owner or local peer session.")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "Installing extensions requires an owner or local peer session.")
 		}
-		var in PluginInstallInput
+		var in kongrpc.PluginInstallInput
 		if err := json.Unmarshal(payload, &in); err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
 		}
 		if in.AllowLocal && !sameUserManagement(p) && p.Transport != "internal" {
-			return nil, NewAPIError(ErrCodeRefused, 403, "--allow-local requires a same-user local Unix socket connection.")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "--allow-local requires a same-user local Unix socket connection.")
 		}
 		out, err := s.extMgr.Install(ctx, in)
 		if err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
 		}
 		return out, nil
 	})
 
-	s.RegisterMethod("plugin.upgrade", "Upgrade an installed extension bundle to a newer version", true, func(ctx context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
+	s.RegisterMethod("plugin.upgrade", "Upgrade an installed extension bundle to a newer version", true, func(ctx context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
 		if !canManageExtensions(p) {
-			return nil, NewAPIError(ErrCodeRefused, 403, "Upgrading extensions requires an owner or local peer session.")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "Upgrading extensions requires an owner or local peer session.")
 		}
-		var in PluginInstallInput
+		var in kongrpc.PluginInstallInput
 		if err := json.Unmarshal(payload, &in); err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
 		}
 		if in.AllowLocal && !sameUserManagement(p) && p.Transport != "internal" {
-			return nil, NewAPIError(ErrCodeRefused, 403, "--allow-local requires a same-user local Unix socket connection.")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "--allow-local requires a same-user local Unix socket connection.")
 		}
 		out, err := s.extMgr.Install(ctx, in)
 		if err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
 		}
 		return out, nil
 	})
 
-	s.RegisterMethod("plugin.enable", "Enable an installed extension bundle", true, func(ctx context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
+	s.RegisterMethod("plugin.enable", "Enable an installed extension bundle", true, func(ctx context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
 		if !canManageExtensions(p) {
-			return nil, NewAPIError(ErrCodeRefused, 403, "Managing extensions requires an owner or local peer session.")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "Managing extensions requires an owner or local peer session.")
 		}
 		var in struct {
 			ID string `json:"id"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ID) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "id is required")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "id is required")
 		}
 		out, err := s.extMgr.SetEnabled(ctx, in.ID, true)
 		if err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
 		}
 		return out, nil
 	})
 
-	s.RegisterMethod("plugin.disable", "Disable an installed extension bundle", true, func(ctx context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
+	s.RegisterMethod("plugin.disable", "Disable an installed extension bundle", true, func(ctx context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
 		if !canManageExtensions(p) {
-			return nil, NewAPIError(ErrCodeRefused, 403, "Managing extensions requires an owner or local peer session.")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "Managing extensions requires an owner or local peer session.")
 		}
 		var in struct {
 			ID string `json:"id"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ID) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "id is required")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "id is required")
 		}
 		out, err := s.extMgr.SetEnabled(ctx, in.ID, false)
 		if err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
 		}
 		return out, nil
 	})
 
-	s.RegisterMethod("plugin.configure", "Update global settings or project overrides for an extension bundle", true, func(ctx context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
+	s.RegisterMethod("plugin.configure", "Update global settings or project overrides for an extension bundle", true, func(ctx context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
 		if !canManageExtensions(p) {
-			return nil, NewAPIError(ErrCodeRefused, 403, "Configuring extensions requires an owner or local peer session.")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "Configuring extensions requires an owner or local peer session.")
 		}
-		var in PluginConfigureInput
+		var in kongrpc.PluginConfigureInput
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ID) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "id is required")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "id is required")
 		}
 		out, err := s.extMgr.Configure(ctx, in)
 		if err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
 		}
 		return out, nil
 	})
 
-	s.RegisterMethod("plugin.uninstall", "Stop all processes and uninstall an extension bundle cleanly", true, func(ctx context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
+	s.RegisterMethod("plugin.uninstall", "Stop all processes and uninstall an extension bundle cleanly", true, func(ctx context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
 		if !canManageExtensions(p) {
-			return nil, NewAPIError(ErrCodeRefused, 403, "Uninstalling extensions requires an owner or local peer session.")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "Uninstalling extensions requires an owner or local peer session.")
 		}
-		var in PluginUninstallInput
+		var in kongrpc.PluginUninstallInput
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ID) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "id is required")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "id is required")
 		}
 		out, err := s.extMgr.Uninstall(ctx, in)
 		if err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
 		}
 		return out, nil
 	})
 }
 
 func (s *Server) registerExtensionRuntimeMethods() {
-	s.RegisterMethod("plugin.view_ticket", "Issue a short-lived isolated view ticket for /ext/<plugin-id>/*", false, func(ctx context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
+	s.RegisterMethod("plugin.view_ticket", "Issue a short-lived isolated view ticket for /ext/<plugin-id>/*", false, func(ctx context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
 		if p.Kind == "anonymous" && !s.cfg.AllowAnonymous {
-			return nil, NewAPIError(ErrCodeRefused, 403, "Authentication required.")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "Authentication required.")
 		}
-		var in PluginIssueViewTicketInput
+		var in kongrpc.PluginIssueViewTicketInput
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.PluginID) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "plugin_id is required")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "plugin_id is required")
 		}
 		in.PluginID = agentsvc.CanonicalArtideckPluginID(in.PluginID)
 		if in.SidebarActionID != "" {
@@ -226,29 +227,29 @@ func (s *Server) registerExtensionRuntimeMethods() {
 		if in.PluginID == "artideck" && p.Kind != "anonymous" {
 			session, project, projectRoot, allowed := s.extMgr.resolveArtideckPreview(in, sameUserManagement(p) || p.Transport == "internal")
 			if !allowed {
-				return nil, NewAPIError(ErrCodeRefused, 403, "The artifact workspace must belong to the requested session or a registered project.")
+				return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "The artifact workspace must belong to the requested session or a registered project.")
 			}
 			in.ProjectRoot = projectRoot
 			if session.ID != "" {
 				if err := s.extMgr.prepareArtideckPreview(ctx, session, project, projectRoot, in.Subpath); err != nil {
-					return nil, NewAPIError(ErrCodeClientUnavailable, 503, err.Error())
+					return nil, kongrpc.NewAPIError(kongrpc.ErrCodeClientUnavailable, 503, err.Error())
 				}
 			}
 		}
 		out, err := s.extMgr.IssueViewTicket(in, p)
 		if err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
 		}
 		return out, nil
 	})
 
-	s.RegisterMethod("plugin.deliver_event", "Deliver an external review/comment event from an active extension monitor", true, func(ctx context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
+	s.RegisterMethod("plugin.deliver_event", "Deliver an external review/comment event from an active extension monitor", true, func(ctx context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
 		if !sameUserManagement(p) && p.Transport != "internal" {
-			return nil, NewAPIError(ErrCodeRefused, 403, "plugin.deliver_event requires a local Unix peer.")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "plugin.deliver_event requires a local Unix peer.")
 		}
-		var in PluginDeliverEventRPCInput
+		var in kongrpc.PluginDeliverEventRPCInput
 		if err := json.Unmarshal(payload, &in); err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
 		}
 		pid := agentsvc.CanonicalArtideckPluginID(in.PluginID)
 		if pid == "" {
@@ -259,38 +260,38 @@ func (s *Server) registerExtensionRuntimeMethods() {
 		}
 		in.Event.PluginID = pid
 		if s.extMgr == nil {
-			return nil, NewAPIError(ErrCodeNotSupported, 501, "extension manager unavailable")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeNotSupported, 501, "extension manager unavailable")
 		}
 		release := s.extMgr.acquirePluginUseRLock(pid)
 		defer release()
 		out, err := s.extMgr.DeliverEvent(ctx, s.agent, in.Event)
 		if err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
 		}
 		return out, nil
 	})
 
-	s.RegisterMethod("plugin.notify_artifact", "Record an artifact timeline card from an extension CLI or URL interceptor", true, func(ctx context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
+	s.RegisterMethod("plugin.notify_artifact", "Record an artifact timeline card from an extension CLI or URL interceptor", true, func(ctx context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
 		if !sameUserManagement(p) && p.Transport != "internal" {
-			return nil, NewAPIError(ErrCodeRefused, 403, "plugin.notify_artifact requires a local Unix peer.")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "plugin.notify_artifact requires a local Unix peer.")
 		}
 		var in agentsvc.NotifyArtifactInput
 		if err := json.Unmarshal(payload, &in); err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
 		}
 		if s.extMgr == nil || s.agent == nil {
 			return agentsvc.NotifyArtifactOutput{}, nil
 		}
 		out, err := s.extMgr.NotifyArtifact(ctx, s.agent, in)
 		if err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
 		}
 		return out, nil
 	})
 
-	s.RegisterMethod("plugin.notify_url", "Capture an intercepted browser URL from __kong_ext_open into a timeline card", true, func(ctx context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
+	s.RegisterMethod("plugin.notify_url", "Capture an intercepted browser URL from __kong_ext_open into a timeline card", true, func(ctx context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
 		if !sameUserManagement(p) && p.Transport != "internal" {
-			return nil, NewAPIError(ErrCodeRefused, 403, "plugin.notify_url requires a local Unix peer.")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "plugin.notify_url requires a local Unix peer.")
 		}
 		var in struct {
 			URL              string `json:"url"`
@@ -299,9 +300,9 @@ func (s *Server) registerExtensionRuntimeMethods() {
 			ProjectRoot      string `json:"project_root,omitempty"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
 		}
-		kind, slug, ok := parseArtideckArtifactURL(in.URL, true)
+		kind, slug, ok := kongrpc.ParseArtideckArtifactURLInternal(in.URL, true)
 		if !ok {
 			return map[string]any{"captured": false}, nil
 		}
@@ -327,13 +328,13 @@ func (s *Server) registerExtensionRuntimeMethods() {
 }
 
 func (s *Server) registerExtensionOverlayMethods() {
-	s.RegisterMethod("plugin.overlay.put", "Store a non-polluting display overlay for a session TurnItem and broadcast to attached clients", true, func(_ context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
+	s.RegisterMethod("plugin.overlay.put", "Store a non-polluting display overlay for a session TurnItem and broadcast to attached clients", true, func(_ context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
 		if !canManageExtensions(p) {
-			return nil, NewAPIError(ErrCodeRefused, 403, "Storing plugin overlays requires an owner or paired client session.")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "Storing plugin overlays requires an owner or paired client session.")
 		}
-		var in PluginOverlayPutInput
+		var in kongrpc.PluginOverlayPutInput
 		if err := json.Unmarshal(payload, &in); err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
 		}
 		pid := strings.TrimSpace(in.PluginID)
 		if pid == "" {
@@ -341,12 +342,12 @@ func (s *Server) registerExtensionOverlayMethods() {
 		}
 		in.Overlay.PluginID = pid
 		if s.overlays == nil {
-			return nil, NewAPIError(ErrCodeNotSupported, 501, "overlay store unavailable")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeNotSupported, 501, "overlay store unavailable")
 		}
 		sid := strings.TrimSpace(in.SessionID)
 		if s.agent != nil && sid != "" {
 			if _, _, ok := s.agent.FindSession(sid); !ok {
-				return PluginOverlayPutOutput{
+				return kongrpc.PluginOverlayPutOutput{
 					Stored:    false,
 					PluginID:  pid,
 					SessionID: sid,
@@ -355,7 +356,7 @@ func (s *Server) registerExtensionOverlayMethods() {
 			}
 		}
 		if err := s.overlays.Put(pid, sid, in.ItemID, in.ContentHash, in.Overlay); err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
 		}
 		s.emitAgentSessionEvent(agentsvc.SessionEvent{
 			SessionID: sid,
@@ -363,7 +364,7 @@ func (s *Server) registerExtensionOverlayMethods() {
 			Type:      agentsvc.SessionEventExtensionOverlay,
 			Overlay:   in.Overlay.Clone(),
 		})
-		return PluginOverlayPutOutput{
+		return kongrpc.PluginOverlayPutOutput{
 			Stored:    true,
 			PluginID:  pid,
 			SessionID: sid,
@@ -372,22 +373,22 @@ func (s *Server) registerExtensionOverlayMethods() {
 		}, nil
 	})
 
-	s.RegisterMethod("plugin.overlay.get", "Look up a cached plugin overlay by content hash across sessions", true, func(_ context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
+	s.RegisterMethod("plugin.overlay.get", "Look up a cached plugin overlay by content hash across sessions", true, func(_ context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
 		if !canManageExtensions(p) {
-			return nil, NewAPIError(ErrCodeRefused, 403, "Reading plugin overlays requires an owner or paired client session.")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "Reading plugin overlays requires an owner or paired client session.")
 		}
-		var in PluginOverlayGetInput
+		var in kongrpc.PluginOverlayGetInput
 		if err := json.Unmarshal(payload, &in); err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
 		}
 		if s.overlays == nil {
-			return PluginOverlayGetOutput{Found: false}, nil
+			return kongrpc.PluginOverlayGetOutput{Found: false}, nil
 		}
 		ov, ok := s.overlays.LookupByContentHash(in.PluginID, in.ContentHash)
 		if !ok {
-			return PluginOverlayGetOutput{Found: false}, nil
+			return kongrpc.PluginOverlayGetOutput{Found: false}, nil
 		}
-		return PluginOverlayGetOutput{
+		return kongrpc.PluginOverlayGetOutput{
 			Found:   true,
 			Overlay: ov.Clone(),
 		}, nil

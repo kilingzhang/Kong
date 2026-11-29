@@ -641,6 +641,7 @@ func (a *app) renderCompactSidebar(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 					a.compactNavB.compactDrawerCloseOffset = ui.Point{}
 					a.compactNavA.compactDrawerDragMode = compactDrawerDragIdle
 					shell.Jump("compact-drawer", 0)
+					a.markVisibleActiveSessionRead()
 					a.touchHapticLight(c)
 					c.Invalidate()
 					return
@@ -671,6 +672,7 @@ func (a *app) renderCompactSidebar(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 			(haveKey && a.prefs.Shortcuts.executableWinner(keys) == "client.sidebar.toggle" && backdrop.OverlayShortcut(mods, key)) {
 			a.compactNavA.compactSidebarOpen = false
 			a.compactNavA.compactDrawerDragMode = compactDrawerDragIdle
+			a.markVisibleActiveSessionRead()
 		}
 		backdrop.Children(func() {
 			ui.ButtonBase(c.Key("compact-sidebar-mask")).Absolute().Top(0).Right(0).Bottom(0).
@@ -679,6 +681,7 @@ func (a *app) renderCompactSidebar(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 					a.touchHapticLight(c)
 					a.compactNavA.compactSidebarOpen = false
 					a.compactNavA.compactDrawerDragMode = compactDrawerDragIdle
+					a.markVisibleActiveSessionRead()
 				})
 			_, surface, _, _ := a.mainSurfaces(t, p)
 			if surface.A < 255 {

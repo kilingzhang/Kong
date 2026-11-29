@@ -6,8 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"kong/internal/transport/relay"
 	"kong/internal/kongdb"
+	"kong/internal/kongrpc"
+	"kong/internal/transport/relay"
 	"net/url"
 	"slices"
 	"sort"
@@ -15,60 +16,6 @@ import (
 	"sync"
 	"time"
 )
-
-// HostRecord describes a configured remote Kong host in the server-authoritative overlay directory.
-type HostRecord struct {
-	ID                             string    `json:"id"`
-	Label                          string    `json:"label"`
-	Endpoints                      []string  `json:"endpoints"`
-	HostID                         string    `json:"host_id,omitempty"`
-	TLSFingerprint                 string    `json:"tls_fingerprint,omitempty"`
-	Icon                           string    `json:"icon,omitempty"`
-	SSHAgent                       string    `json:"ssh_agent,omitempty"`
-	Token                          string    `json:"token,omitempty"`
-	RelayURL                       string    `json:"relay_url,omitempty"`
-	IrohRelayURL                   string    `json:"iroh_relay_url,omitempty"`
-	IrohDirectAddrs                []string  `json:"iroh_direct_addrs,omitempty"`
-	Disabled                       bool      `json:"disabled,omitempty"`
-	AuthFailed                     bool      `json:"auth_failed,omitempty"`
-	AuthError                      string    `json:"auth_error,omitempty"`
-	Card                           *NodeCard `json:"card,omitempty"`
-	Source                         string    `json:"source,omitempty"`
-	UpdatedAt                      string    `json:"updated_at,omitempty"`
-	RegistryManaged                bool      `json:"registry_managed,omitempty"`
-	RegistryAccount                string    `json:"registry_account,omitempty"`
-	RegistryCredentialVersion      string    `json:"registry_credential_version,omitempty"`
-	RegistryCredentialIssuedAtUnix int64     `json:"registry_credential_issued_at_unix,omitempty"`
-	TransportSelections            []string  `json:"transport_selections,omitempty"`
-}
-
-type HostsListOutput struct {
-	Hosts       []HostRecord `json:"hosts"`
-	Hash        string       `json:"hash"`
-	Diagnostics []string     `json:"diagnostics,omitempty"`
-}
-
-type HostsPutInput struct {
-	Host HostRecord `json:"host"`
-}
-
-type HostsPutOutput struct {
-	Host    HostRecord   `json:"host"`
-	Hosts   []HostRecord `json:"hosts"`
-	Hash    string       `json:"hash"`
-	Changed bool         `json:"changed,omitempty"`
-}
-
-type HostsRemoveInput struct {
-	ID    string `json:"id,omitempty"`
-	Label string `json:"label,omitempty"`
-}
-
-type HostsRemoveOutput struct {
-	Removed bool         `json:"removed"`
-	Hosts   []HostRecord `json:"hosts"`
-	Hash    string       `json:"hash"`
-}
 
 type hostStore struct {
 	mu       sync.Mutex
@@ -115,10 +62,10 @@ func validateEndpointScheme(ep string) error {
 				return fmt.Errorf("endpoint %q is missing target address", ep)
 			}
 			if prefix == "p2p://" || prefix == "relay://" {
-				if _, ok := ParseP2PEndpoint(ep); !ok && prefix == "p2p://" {
+				if _, ok := kongrpc.ParseP2PEndpoint(ep); !ok && prefix == "p2p://" {
 					return fmt.Errorf("invalid P2P endpoint %q", ep)
 				}
-				if _, ok := ParseRelayEndpoint(ep); !ok && prefix == "relay://" {
+				if _, ok := kongrpc.ParseRelayEndpoint(ep); !ok && prefix == "relay://" {
 					return fmt.Errorf("invalid relay endpoint %q", ep)
 				}
 				return nil
@@ -135,7 +82,7 @@ func validateEndpointScheme(ep string) error {
 	return fmt.Errorf("unsupported endpoint scheme in %q (expected unix://, tcp://, ws://, wss://, http://, https://, p2p://, relay://, or ssh://)", ep)
 }
 
-func normalizeHostRecord(in HostRecord, defaultSource string) (HostRecord, error) {
+func normalizeHostRecord(in kongrpc.HostRecord, defaultSource string) (kongrpc.HostRecord, error) {
 	out := in
 	out.ID = strings.TrimSpace(out.ID)
 	if strings.EqualFold(out.ID, "local") {
@@ -185,7 +132,7 @@ func normalizeHostRecord(in HostRecord, defaultSource string) (HostRecord, error
 	out.Endpoints = cleanEndpoints
 	out.HostID = strings.TrimSpace(out.HostID)
 	if fp := strings.TrimSpace(out.TLSFingerprint); fp != "" {
-		normFP, ok := NormalizeTLSFingerprint(fp)
+		normFP, ok := kongrpc.NormalizeTLSFingerprint(fp)
 		if !ok {
 			return out, errors.New("invalid tls_fingerprint")
 		}
@@ -198,7 +145,7 @@ func normalizeHostRecord(in HostRecord, defaultSource string) (HostRecord, error
 	out.Token = strings.TrimSpace(out.Token)
 	out.RelayURL = strings.TrimSpace(out.RelayURL)
 	out.IrohRelayURL = strings.TrimSpace(out.IrohRelayURL)
-	out.IrohDirectAddrs = uniqueTrimmedStrings(out.IrohDirectAddrs)
+	out.IrohDirectAddrs = kongrpc.UniqueTrimmedStrings(out.IrohDirectAddrs)
 	out.RegistryAccount = strings.TrimSpace(out.RegistryAccount)
 	out.RegistryCredentialVersion = strings.TrimSpace(out.RegistryCredentialVersion)
 	if out.RegistryCredentialIssuedAtUnix < 0 {
@@ -210,7 +157,7 @@ func normalizeHostRecord(in HostRecord, defaultSource string) (HostRecord, error
 			return out, errors.New("relay_url must be a valid kong-relay:// URL")
 		}
 	}
-	out.TransportSelections = NormalizeTransportSelections(out.TransportSelections)
+	out.TransportSelections = kongrpc.NormalizeTransportSelections(out.TransportSelections)
 	if out.Source == "" {
 		out.Source = defaultSource
 	}
@@ -220,7 +167,7 @@ func normalizeHostRecord(in HostRecord, defaultSource string) (HostRecord, error
 	return out, nil
 }
 
-func peerSourceForHostRecord(r HostRecord) string {
+func peerSourceForHostRecord(r kongrpc.HostRecord) string {
 	src := strings.ToLower(strings.TrimSpace(r.Source))
 	if src == "icloud" || (src == "" && r.RegistryManaged) {
 		return "icloud"
@@ -233,7 +180,7 @@ func peerSourceForHostRecord(r HostRecord) string {
 	return "paired"
 }
 
-func sshEndpointFromRecord(r HostRecord) string {
+func sshEndpointFromRecord(r kongrpc.HostRecord) string {
 	for _, ep := range r.Endpoints {
 		if clean := strings.TrimSpace(ep); strings.HasPrefix(clean, "ssh://") {
 			return clean
@@ -242,7 +189,7 @@ func sshEndpointFromRecord(r HostRecord) string {
 	return ""
 }
 
-func (hs *hostStore) loadRecordsLocked() ([]HostRecord, error) {
+func (hs *hostStore) loadRecordsLocked() ([]kongrpc.HostRecord, error) {
 	db, cleanup, err := hs.openDBLocked()
 	if err != nil {
 		return nil, err
@@ -256,9 +203,9 @@ func (hs *hostStore) loadRecordsLocked() ([]HostRecord, error) {
 	if err != nil {
 		return nil, err
 	}
-	records := make([]HostRecord, 0, len(rows))
+	records := make([]kongrpc.HostRecord, 0, len(rows))
 	for _, row := range rows {
-		var r HostRecord
+		var r kongrpc.HostRecord
 		if strings.TrimSpace(row.NodeCardJSON) != "" && row.NodeCardJSON != "{}" {
 			_ = json.Unmarshal([]byte(row.NodeCardJSON), &r)
 		}
@@ -283,7 +230,7 @@ func (hs *hostStore) loadRecordsLocked() ([]HostRecord, error) {
 		r.AuthFailed = row.AuthFailed
 		r.AuthError = row.AuthError
 		if r.Card == nil && row.Source != "ssh" {
-			nc := NodeCardFromHostRecord(r)
+			nc := kongrpc.NodeCardFromHostRecord(r)
 			r.Card = &nc
 		}
 		if r.Source == "" {
@@ -306,12 +253,12 @@ func (hs *hostStore) loadRecordsLocked() ([]HostRecord, error) {
 	return records, nil
 }
 
-func peerNodeRowFromHostRecord(r HostRecord, nowMs int64) (kongdb.PeerNodeRow, error) {
+func peerNodeRowFromHostRecord(r kongrpc.HostRecord, nowMs int64) (kongdb.PeerNodeRow, error) {
 	publicCopy := r
 	publicCopy.Token = ""
 	publicCopy.RelayURL = ""
 	if peerSourceForHostRecord(r) != "ssh" {
-		nc := NodeCardFromHostRecord(r)
+		nc := kongrpc.NodeCardFromHostRecord(r)
 		publicCopy.Card = &nc
 	}
 	cardBytes, err := json.Marshal(publicCopy)
@@ -340,7 +287,7 @@ func peerNodeRowFromHostRecord(r HostRecord, nowMs int64) (kongdb.PeerNodeRow, e
 	}, nil
 }
 
-func (hs *hostStore) saveRecordsLocked(records []HostRecord) error {
+func (hs *hostStore) saveRecordsLocked(records []kongrpc.HostRecord) error {
 	db, cleanup, err := hs.openDBLocked()
 	if err != nil {
 		return err
@@ -362,7 +309,7 @@ func (hs *hostStore) saveRecordsLocked(records []HostRecord) error {
 	return db.ReplacePeerNodes(rows)
 }
 
-func (hs *hostStore) upsertRecordLocked(r HostRecord) error {
+func (hs *hostStore) upsertRecordLocked(r kongrpc.HostRecord) error {
 	db, cleanup, err := hs.openDBLocked()
 	if err != nil {
 		return err
@@ -412,13 +359,18 @@ func (hs *hostStore) setAuthFailureRowsLocked(ids []string, authFailed bool, aut
 	return nil
 }
 
-func computeHostsHash(records []HostRecord) string {
-	// UpdatedAt changes on every write, including a no-op put. Excluding it
-	// keeps the public hash stable so clients get hosts_changed only when the
-	// visible host directory actually changed.
-	canonical := make([]HostRecord, len(records))
+func computeHostsHash(records []kongrpc.HostRecord) string {
+	// UpdatedAt and routine online HeartbeatAtMs refresh on periodic ticks.
+	// Excluding them keeps the public hash stable so clients get hosts_changed
+	// only when visible coordinates or presence state actually change.
+	canonical := make([]kongrpc.HostRecord, len(records))
 	for i, r := range records {
 		r.UpdatedAt = ""
+		if r.Card != nil {
+			cp := *r.Card
+			cp.Presence.HeartbeatAtMs = 0
+			r.Card = &cp
+		}
 		canonical[i] = r
 	}
 	h := sha256.New()
@@ -427,8 +379,8 @@ func computeHostsHash(records []HostRecord) string {
 	return hex.EncodeToString(h.Sum(nil))[:24]
 }
 
-func redactHostsForCaller(records []HostRecord, includeSecrets bool) []HostRecord {
-	out := make([]HostRecord, len(records))
+func redactHostsForCaller(records []kongrpc.HostRecord, includeSecrets bool) []kongrpc.HostRecord {
+	out := make([]kongrpc.HostRecord, len(records))
 	for i, r := range records {
 		r.Endpoints = slices.Clone(r.Endpoints)
 		if !includeSecrets {
@@ -440,30 +392,30 @@ func redactHostsForCaller(records []HostRecord, includeSecrets bool) []HostRecor
 	return out
 }
 
-func (hs *hostStore) list(includeSecrets bool) (HostsListOutput, error) {
+func (hs *hostStore) list(includeSecrets bool) (kongrpc.HostsListOutput, error) {
 	hs.mu.Lock()
 	defer hs.mu.Unlock()
 	records, err := hs.loadRecordsLocked()
 	if err != nil {
-		return HostsListOutput{}, err
+		return kongrpc.HostsListOutput{}, err
 	}
 	hash := computeHostsHash(redactHostsForCaller(records, false))
-	return HostsListOutput{
+	return kongrpc.HostsListOutput{
 		Hosts: redactHostsForCaller(records, includeSecrets),
 		Hash:  hash,
 	}, nil
 }
 
-func (hs *hostStore) setAuthFailure(id string, authFailed bool, authErr string) (HostsListOutput, bool, error) {
+func (hs *hostStore) setAuthFailure(id string, authFailed bool, authErr string) (kongrpc.HostsListOutput, bool, error) {
 	return hs.setAuthFailureForToken(id, "", authFailed, authErr)
 }
 
-func (hs *hostStore) setAuthFailureForToken(id, expectedToken string, authFailed bool, authErr string) (HostsListOutput, bool, error) {
+func (hs *hostStore) setAuthFailureForToken(id, expectedToken string, authFailed bool, authErr string) (kongrpc.HostsListOutput, bool, error) {
 	hs.mu.Lock()
 	defer hs.mu.Unlock()
 	records, err := hs.loadRecordsLocked()
 	if err != nil {
-		return HostsListOutput{}, false, err
+		return kongrpc.HostsListOutput{}, false, err
 	}
 	changed := false
 	now := time.Now().UTC()
@@ -484,29 +436,29 @@ func (hs *hostStore) setAuthFailureForToken(id, expectedToken string, authFailed
 	}
 	if changed {
 		if err := hs.setAuthFailureRowsLocked(updatedIDs, authFailed, authErr, now.UnixMilli()); err != nil {
-			return HostsListOutput{}, false, err
+			return kongrpc.HostsListOutput{}, false, err
 		}
 	}
 	pub := redactHostsForCaller(records, false)
 	hash := computeHostsHash(pub)
 	hs.lastHash = hash
-	return HostsListOutput{Hosts: pub, Hash: hash}, changed, nil
+	return kongrpc.HostsListOutput{Hosts: pub, Hash: hash}, changed, nil
 }
 
-func (hs *hostStore) put(in HostRecord, includeSecrets bool) (HostRecord, HostsListOutput, bool, error) {
+func (hs *hostStore) put(in kongrpc.HostRecord, includeSecrets bool) (kongrpc.HostRecord, kongrpc.HostsListOutput, bool, error) {
 	hs.mu.Lock()
 	defer hs.mu.Unlock()
 
 	existingRecords, err := hs.loadRecordsLocked()
 	if err != nil {
-		return HostRecord{}, HostsListOutput{}, false, err
+		return kongrpc.HostRecord{}, kongrpc.HostsListOutput{}, false, err
 	}
 
 	trimmedID := strings.TrimSpace(in.ID)
 	trimmedHostID := strings.TrimSpace(in.HostID)
 	trimmedLabel := strings.ToLower(strings.TrimSpace(in.Label))
 
-	mergeMatchedRecord := func(ex HostRecord, mergeEndpoints bool) {
+	mergeMatchedRecord := func(ex kongrpc.HostRecord, mergeEndpoints bool) {
 		in.ID = ex.ID
 		if in.HostID == "" && ex.HostID != "" {
 			in.HostID = ex.HostID
@@ -519,13 +471,13 @@ func (hs *hostStore) put(in HostRecord, includeSecrets bool) (HostRecord, HostsL
 		}
 		incomingFP := ""
 		if fp := strings.TrimSpace(in.TLSFingerprint); fp != "" {
-			if normalized, ok := NormalizeTLSFingerprint(fp); ok {
+			if normalized, ok := kongrpc.NormalizeTLSFingerprint(fp); ok {
 				incomingFP = normalized
 			}
 		}
 		existingFP := ""
 		if fp := strings.TrimSpace(ex.TLSFingerprint); fp != "" {
-			if normalized, ok := NormalizeTLSFingerprint(fp); ok {
+			if normalized, ok := kongrpc.NormalizeTLSFingerprint(fp); ok {
 				existingFP = normalized
 			}
 		}
@@ -568,7 +520,7 @@ func (hs *hostStore) put(in HostRecord, includeSecrets bool) (HostRecord, HostsL
 			var combined []string
 			for _, ep := range in.Endpoints {
 				if ep = strings.TrimSpace(ep); ep != "" {
-					combined = appendUniqueString(combined, ep)
+					combined = kongrpc.AppendUniqueString(combined, ep)
 				}
 			}
 			for _, ep := range ex.Endpoints {
@@ -576,7 +528,7 @@ func (hs *hostStore) put(in HostRecord, includeSecrets bool) (HostRecord, HostsL
 					break
 				}
 				if ep = strings.TrimSpace(ep); ep != "" {
-					combined = appendUniqueString(combined, ep)
+					combined = kongrpc.AppendUniqueString(combined, ep)
 				}
 			}
 			in.Endpoints = combined
@@ -620,12 +572,12 @@ func (hs *hostStore) put(in HostRecord, includeSecrets bool) (HostRecord, HostsL
 	in.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 	norm, err := normalizeHostRecord(in, "user")
 	if err != nil {
-		return HostRecord{}, HostsListOutput{}, false, err
+		return kongrpc.HostRecord{}, kongrpc.HostsListOutput{}, false, err
 	}
 
 	for _, ex := range existingRecords {
 		if strings.EqualFold(ex.Label, norm.Label) && ex.ID != norm.ID {
-			return HostRecord{}, HostsListOutput{}, false, fmt.Errorf("a host with label %q already exists", norm.Label)
+			return kongrpc.HostRecord{}, kongrpc.HostsListOutput{}, false, fmt.Errorf("a host with label %q already exists", norm.Label)
 		}
 	}
 
@@ -649,7 +601,7 @@ func (hs *hostStore) put(in HostRecord, includeSecrets bool) (HostRecord, HostsL
 		return existingRecords[i].ID < existingRecords[j].ID
 	})
 	if err := hs.upsertRecordLocked(norm); err != nil {
-		return HostRecord{}, HostsListOutput{}, false, err
+		return kongrpc.HostRecord{}, kongrpc.HostsListOutput{}, false, err
 	}
 
 	publicHash := computeHostsHash(redactHostsForCaller(existingRecords, false))
@@ -661,7 +613,7 @@ func (hs *hostStore) put(in HostRecord, includeSecrets bool) (HostRecord, HostsL
 		retHost.Token = ""
 		retHost.RelayURL = ""
 	}
-	return retHost, HostsListOutput{
+	return retHost, kongrpc.HostsListOutput{
 		Hosts: redactHostsForCaller(existingRecords, includeSecrets),
 		Hash:  publicHash,
 	}, changed, nil

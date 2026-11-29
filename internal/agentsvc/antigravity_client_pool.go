@@ -17,11 +17,11 @@ import (
 
 func (s *Service) backgroundTaskStatesBySession() map[string]sessionBackgroundState {
 	var states map[string]sessionBackgroundState
-	if provCounts := s.providerBackgroundTaskCountsBySession(); len(provCounts) > 0 {
-		states = make(map[string]sessionBackgroundState, len(provCounts))
-		for sid, n := range provCounts {
-			if n > 0 {
-				states[sid] = sessionBackgroundState{count: n}
+	if provStates := s.providerBackgroundStatesBySession(); len(provStates) > 0 {
+		states = make(map[string]sessionBackgroundState, len(provStates))
+		for sid, pst := range provStates {
+			if pst.count > 0 || pst.wakeupPending {
+				states[sid] = pst
 			}
 		}
 	}
@@ -41,6 +41,7 @@ func (s *Service) backgroundTaskStatesBySession() map[string]sessionBackgroundSt
 				if ref.stalledSinceMs > 0 && (st.stalledSinceMs == 0 || ref.stalledSinceMs < st.stalledSinceMs) {
 					st.stalledSinceMs = ref.stalledSinceMs
 				}
+				st.stall = pickEarlierSessionStall(st.stall, ref.stallState)
 				states[ref.sessionID] = st
 			}
 		}
@@ -64,8 +65,9 @@ func (s *Service) backgroundTaskStateForSession(sessionID string) sessionBackgro
 		return sessionBackgroundState{}
 	}
 	var st sessionBackgroundState
-	if provCount := s.providerBackgroundTaskCount(sessionID); provCount > 0 {
-		st.count += provCount
+	if pst := s.providerBackgroundState(sessionID); pst.count > 0 || pst.wakeupPending {
+		st.count += pst.count
+		st.wakeupPending = st.wakeupPending || pst.wakeupPending
 	}
 	s.agy.rt.mu.Lock()
 	defer s.agy.rt.mu.Unlock()
@@ -79,6 +81,7 @@ func (s *Service) backgroundTaskStateForSession(sessionID string) sessionBackgro
 				if ref.stalledSinceMs > 0 && (st.stalledSinceMs == 0 || ref.stalledSinceMs < st.stalledSinceMs) {
 					st.stalledSinceMs = ref.stalledSinceMs
 				}
+				st.stall = pickEarlierSessionStall(st.stall, ref.stallState)
 			}
 		}
 	}
@@ -446,20 +449,41 @@ func isSafeAntigravityThreadID(threadID string) bool {
 	return tid != "" && !strings.ContainsAny(tid, `/\`) && !strings.Contains(tid, "..")
 }
 
-func (s *Service) recycleAntigravityClientIf(target *agyACPClient) {
+func (s *Service) recycleAntigravityClientIf(target *agyACPClient, excludeThreadID string) {
 	if target == nil {
 		return
 	}
 	var abortOutOfTurn []*agyActiveTurnState
 	var detachedThreads []string
-	var matched bool
+	var matched, busyWithOthers, closeExcluded bool
 	s.agy.rt.mu.Lock()
 	if s.agy.rt.client == target || s.agy.rt.restrictedClient == target {
 		matched = true
-		abortOutOfTurn, detachedThreads = s.detachAntigravityClientLocked(target)
+		if s.antigravityClientHasOtherWorkLocked(target, excludeThreadID, time.Now()) {
+			busyWithOthers = true
+			if excludeThreadID != "" {
+				if meta, ok := s.agy.rt.loadedSessions[excludeThreadID]; ok && (meta.client == target || meta.client == nil) {
+					closeExcluded = meta.client == target
+					delete(s.agy.rt.loadedSessions, excludeThreadID)
+				}
+			}
+		} else {
+			abortOutOfTurn, detachedThreads = s.detachAntigravityClientLocked(target)
+		}
 	}
 	s.agy.rt.mu.Unlock()
 	if !matched {
+		return
+	}
+	if busyWithOthers {
+		s.diagEvent("antigravity", "client.recycle_skipped_busy", map[string]any{
+			"thread_id": excludeThreadID,
+		})
+		if closeExcluded {
+			closeCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_ = target.SessionClose(closeCtx, excludeThreadID)
+			cancel()
+		}
 		return
 	}
 	for _, ts := range abortOutOfTurn {

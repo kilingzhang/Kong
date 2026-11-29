@@ -41,7 +41,7 @@ func (s *Service) startProviderDriverTurn(ctx context.Context, in providerDriver
 	s.providers.providerMu.Unlock()
 
 	caps := CapabilitiesForDriver(in.drv)
-	toolsSig := visibleToolsSignature(in.visibleTools)
+	toolsSig := VisibleToolsSignature(in.visibleTools)
 	managed, err := s.acquireManagedProviderSession(ctx, in, caps, toolsSig, existing)
 	if err != nil {
 		s.releaseTurnSlot(sessionID)
@@ -59,7 +59,7 @@ func (s *Service) startProviderDriverTurn(ctx context.Context, in providerDriver
 	s.providers.providerSessions[sessionID] = managed
 	s.providers.providerMu.Unlock()
 
-	if caps.DriverManagedTurnLifecycle {
+	if usesHostManagedTurnLifecycle(managed.ps) {
 		lifecycleIn := managedLifecycleTurnInput{
 			ps: managed.ps, sess: in.sess, prompt: in.prompt, opts: in.opts, plan: in.plan,
 			effProfile: in.effProfile, handoff: in.handoff, cleanAttachments: cleanAttachments,
@@ -70,15 +70,19 @@ func (s *Service) startProviderDriverTurn(ctx context.Context, in providerDriver
 		return s.startManagedLifecycleProviderTurn(ctx, lifecycleIn)
 	}
 
+	if latest, _, ok := s.store.FindSession(sessionID); ok {
+		in.sess = latest
+	}
 	sess, prep := s.prepareDriverTurnPromptAndTitle(ctx, in.sess, in.prompt, in.opts, in.plan, cleanAttachments, cleanMedia)
 	in.sess = sess
 	return s.persistAndDispatchDriverTurn(ctx, in, managed, prep, providerUserItemInput{
-		sessionID:   sessionID,
-		prompt:      in.prompt,
-		attachments: cleanAttachments,
-		media:       cleanMedia,
-		skills:      cleanSkills,
-		mentions:    cleanMentions,
+		sessionID:      sessionID,
+		prompt:         in.prompt,
+		attachments:    cleanAttachments,
+		media:          cleanMedia,
+		skills:         cleanSkills,
+		mentions:       cleanMentions,
+		isSubagentWake: in.opts.subagentWake != nil,
 	})
 }
 
@@ -156,6 +160,17 @@ func (s *Service) beginTurnTracking(sessionID, prompt string, profile ExecutionP
 	}
 	if len(diagnosisIDs) > 0 {
 		s.sched.turnTrackBySess[sessionID].resourceDiagnosticID = diagnosisIDs[0]
+	}
+	s.sched.schedMu.Unlock()
+}
+
+func (s *Service) setTurnTrackingSubagentWake(sessionID string, isWake bool) {
+	if !isWake {
+		return
+	}
+	s.sched.schedMu.Lock()
+	if tr := s.sched.turnTrackBySess[sessionID]; tr != nil {
+		tr.isSubagentWake = true
 	}
 	s.sched.schedMu.Unlock()
 }
@@ -376,9 +391,12 @@ func (s *Service) handleDriverApproval(ctx context.Context, sessionID string, re
 				schemaRaw = elic.RequestedSnk
 			}
 			if len(schemaRaw) > 0 {
-				pendingReq.ElicitationFields = parseMcpElicitationFields("", nil, schemaRaw)
+				pendingReq.ElicitationFields = ParseMCPElicitationFields("", nil, nil, schemaRaw)
 			}
 		}
+	}
+	if len(req.Changes) > 0 {
+		pendingReq.Changes = append([]FileChangeMeta(nil), req.Changes...)
 	}
 	if kind == PendingRequestFileChange && len(req.Arguments) > 0 {
 		var fc struct {
@@ -400,12 +418,13 @@ func (s *Service) handleDriverApproval(ctx context.Context, sessionID string, re
 	defaultResp := RequestDecision{Action: "cancel"}
 	rawResp, err := s.waitPendingRequest(ctx, pendingReq, defaultResp, func(decision RequestDecision) (any, string, error) {
 		outcome := strings.TrimSpace(decision.Action)
-		if outcome == "" {
-			if isUserInput {
+		if isUserInput {
+			switch strings.ToLower(outcome) {
+			case "", "accept", "answer", "answered":
 				outcome = "answered"
-			} else {
-				outcome = "accepted"
 			}
+		} else if outcome == "" {
+			outcome = "accepted"
 		}
 		return decision, outcome, nil
 	})

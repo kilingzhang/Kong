@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"kong/locales"
 	"math"
 	"strings"
@@ -308,7 +308,7 @@ func (a *app) remoteDesktopEnsureAppModeVirtualDisplayAsync(gen uint64) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		var out struct {
-			Display kongd.RemoteHostDisplay `json:"display"`
+			Display kongrpc.RemoteHostDisplay `json:"display"`
 		}
 		_, err := client.Call(ctx, "remotehost.display.virtual.ensure", map[string]any{
 			"width": w, "height": h, "hidpi": true,
@@ -342,7 +342,7 @@ func (a *app) remoteDesktopEnsureAppModeVirtualDisplayAsync(gen uint64) {
 				cur.displays = append(cur.displays, out.Display)
 			}
 			if cur.target.Kind != "display" || cur.target.DisplayID != out.Display.ID || cur.stream == nil {
-				a.startRemoteDesktopTarget(kongd.RemoteHostTarget{Kind: "display", DisplayID: out.Display.ID}, false)
+				a.startRemoteDesktopTarget(kongrpc.RemoteHostTarget{Kind: "display", DisplayID: out.Display.ID}, false)
 			}
 		})
 	}()
@@ -435,7 +435,7 @@ func (a *app) remoteDesktopEnsureAppLibraryRefreshLoop() {
 		verifyTick := 0
 		for range ticker.C {
 			action := ""
-			var client *kongd.Client
+			var client *kongrpc.Client
 			a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
 				if !cur.open || cur.client == nil || !a.remoteDesktopIsAppMode(cur) {
 					cur.appLib.appRefreshRunning = false
@@ -488,14 +488,14 @@ func (a *app) remoteDesktopEnsureAppLibraryRefreshLoop() {
 // remoteDesktopVerifyPlacedWindow implements Snug Desk.verify + Desk.followReplacement:
 // checks if the placed window was closed/minimized outside Kong and either follows
 // a newly opened replacement window for the same PID or returns to App Library.
-func (a *app) remoteDesktopVerifyPlacedWindow(gen uint64, client *kongd.Client) {
+func (a *app) remoteDesktopVerifyPlacedWindow(gen uint64, client *kongrpc.Client) {
 	if client == nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	var winOut struct {
-		Windows []kongd.RemoteHostWindow `json:"windows"`
+		Windows []kongrpc.RemoteHostWindow `json:"windows"`
 	}
 	if _, err := client.Call(ctx, "remotehost.windows", map[string]any{"on_screen_only": false}, &winOut); err != nil {
 		return
@@ -581,7 +581,7 @@ func (a *app) remoteDesktopVerifyPlacedWindow(gen uint64, client *kongd.Client) 
 	})
 }
 
-func rdWindowsEqual(a, b []kongd.RemoteHostWindow) bool {
+func rdWindowsEqual(a, b []kongrpc.RemoteHostWindow) bool {
 	if len(a) != len(b) {
 		return false
 	}
@@ -593,7 +593,7 @@ func rdWindowsEqual(a, b []kongd.RemoteHostWindow) bool {
 	return true
 }
 
-func rdAppsEqual(a, b []kongd.RemoteHostApp) bool {
+func rdAppsEqual(a, b []kongrpc.RemoteHostApp) bool {
 	if len(a) != len(b) {
 		return false
 	}
@@ -648,10 +648,10 @@ func (a *app) remoteDesktopRefreshAppLibrary() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
 		var winOut struct {
-			Windows []kongd.RemoteHostWindow `json:"windows"`
+			Windows []kongrpc.RemoteHostWindow `json:"windows"`
 		}
 		var appOut struct {
-			Apps []kongd.RemoteHostApp `json:"apps"`
+			Apps []kongrpc.RemoteHostApp `json:"apps"`
 		}
 		var winErr, appErr error
 		var wg sync.WaitGroup

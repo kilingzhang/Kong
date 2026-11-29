@@ -12,6 +12,7 @@ const (
 	localHistoryNamespaceAntigravity = "antigravity"
 	localHistoryNamespaceClaude      = "claude"
 	localHistoryNamespaceACP         = "acp"
+	localHistoryNamespaceFake        = "fake"
 )
 
 // persistedSessionHistory is the unified SQLite-backed history record shared by every
@@ -65,6 +66,8 @@ func localHistoryNamespaceForEngine(engine string) (string, bool) {
 		return localHistoryNamespaceAntigravity, true
 	case EngineClaude:
 		return localHistoryNamespaceClaude, true
+	case EngineFake:
+		return localHistoryNamespaceFake, true
 	default:
 		if isNonAntigravityACPEngine(engine) {
 			return localHistoryNamespaceACP, true
@@ -79,6 +82,8 @@ func (s *Service) localHistoryNamespaceForSession(sess Session) (string, bool) {
 		return localHistoryNamespaceAntigravity, true
 	case sess.EffectiveEngine() == EngineClaude:
 		return localHistoryNamespaceClaude, true
+	case sess.EffectiveEngine() == EngineFake:
+		return localHistoryNamespaceFake, true
 	case s.isGenericACPSession(sess):
 		return localHistoryNamespaceACP, true
 	default:

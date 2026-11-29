@@ -1,6 +1,7 @@
 package main
 
 import (
+	"kong/internal/client/agentchat"
 	"context"
 	"fmt"
 	"github.com/egoist/mygo/ui"
@@ -221,8 +222,8 @@ func (a *app) agentEnqueueTurnWithEngine(req agentTurnEnqueueReq) {
 		req.blockID, req.sessionID, req.prompt, req.engine, req.model, req.effort, req.sandboxMode, req.serviceTier, req.attachments, req.media, req.skills, req.mentions, req.priority
 	trimmed := strings.TrimSpace(prompt)
 	cleanMedia, atts := agentNormalizeMediaAndAttachments(media, attachments)
-	cleanSkills := agentCleanSkills(skills)
-	cleanMentions := agentPruneMentions(prompt, mentions)
+	cleanSkills := agentchat.CleanSkills(skills)
+	cleanMentions := agentchat.PruneMentions(prompt, mentions)
 	engine = strings.TrimSpace(engine)
 	if sessionID == "" || (trimmed == "" && len(cleanMedia) == 0 && len(atts) == 0 && len(cleanSkills) == 0 && len(cleanMentions) == 0) {
 		return
@@ -265,10 +266,10 @@ func (a *app) agentEnqueueTurnWithEngine(req agentTurnEnqueueReq) {
 		if blk := a.ensureLayout().Blocks[blockID]; blk != nil {
 			a.clearPersistedComposerDraftForPane(blk, pv)
 		} else {
-			a.clearPersistedComposerDraftByKey(agentSessionDraftKey(sessionID))
+			a.clearPersistedComposerDraftByKey(agentchat.SessionDraftKey(sessionID))
 		}
 	} else {
-		a.clearPersistedComposerDraftByKey(agentSessionDraftKey(sessionID))
+		a.clearPersistedComposerDraftByKey(agentchat.SessionDraftKey(sessionID))
 	}
 	a.invalidateAllWindows()
 
@@ -291,6 +292,7 @@ func (a *app) agentEnqueueTurnWithEngine(req agentTurnEnqueueReq) {
 		Mentions:        cleanMentions,
 		Priority:        priority,
 		ExtraContext:    queueExtraCtx,
+		SkipTranslation: req.skipTranslation,
 	}
 
 	queueEventSeq := sv.schedUI.queueEventSeq
@@ -314,8 +316,7 @@ func (a *app) agentEnqueueTurnWithEngine(req agentTurnEnqueueReq) {
 			if pendingAction != "remove" && pendingAction != "edit" {
 				a.restoreAgentTurnDraftOnError(sessionID, blockID, prompt, atts, cleanMedia, cleanSkills, cleanMentions)
 			}
-			sv.setTurnError(a.formatAppError(err), "", "")
-			sv.contentSeq++
+			a.recordFollowUpSendError(sv, blockID, prompt, false, err)
 			a.invalidateAllWindows()
 			return
 		}
@@ -357,7 +358,7 @@ func (a *app) agentEnqueueTurnWithEngine(req agentTurnEnqueueReq) {
 			wireOpts.Attachments = wireAtts
 			wireOpts.Media = wireMedia
 			var sentGen uint64
-			_, sentGen, err = a.callAgentRPCWithGeneration(ctx, sid, "agent.turn.enqueue", wireOpts, &res)
+			res, sentGen, err = a.chatPort().EnqueueOrSteerTurn(ctx, sid, wireOpts)
 			if sid != localServerID {
 				gen = sentGen
 			}

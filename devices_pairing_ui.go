@@ -6,12 +6,12 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/skip2/go-qrcode"
-	"kong/internal/kongd"
 	"kong/locales"
 	"strconv"
 	"strings"
 	"time"
 
+	"kong/internal/kongrpc"
 	"kong/internal/pathfmt"
 )
 
@@ -136,13 +136,16 @@ func (a *app) renderActiveIngressGatewaySection(c *ui.Context, p uiPalette, card
 	a.gw.mu.RLock()
 	switching := a.gw.switching
 	switchErr := a.gw.switchErr
+	ingressPres := a.gw.ingressPresence
 	a.gw.mu.RUnlock()
 
-	dotColor := p.Danger
+	dotColor := remotePresenceMutedDotColor(p)
+	pulsing := false
 	detail := tx.GatewayIngressDisconnected()
 	switch {
 	case switching:
 		dotColor = p.Warning
+		pulsing = true
 		detail = tx.GatewayIngressSwitching()
 	case connected && (route == "" || route == "local"):
 		dotColor = p.Success
@@ -158,21 +161,60 @@ func (a *app) renderActiveIngressGatewaySection(c *ui.Context, p uiPalette, card
 		} else {
 			detail = routeLabel
 		}
+	case ingressPres.state == kongrpc.NodePresenceRestarting || a.server.connecting:
+		dotColor = p.Warning
+		pulsing = true
+		if ingressPres.state == kongrpc.NodePresenceRestarting {
+			detail = tx.RemoteStatusRestarting()
+		} else {
+			detail = tx.SidebarConnecting()
+		}
+	case switchErr != "":
+		dotColor = p.Danger
+		detail = tx.GatewayIngressDisconnected()
+	case a.hasIngressGatewayTarget():
+		detail = remoteOfflineStatusLabel(tx, time.Now(), ingressPres)
 	}
 
 	opts := a.ingressGatewayCandidates(tx)
 	settingsHeading(c, p, tx.GatewayIngressTitle(), first)
 	settingsCard(c, card, func() {
-		ui.Row(c.Key("active-ingress-gateway-row")).FillWidth().Padding(10, 0).Gap(10).AlignItems(ui.Center).Children(func() {
-			renderPixelStateDot(c, 8, dotColor, dotColor.Mix(ui.Hex("#ffffff"), 0.28), switching, a.agentMotionDisabled(c))
-			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				title := label
-				if !connected && !switching {
-					title = tx.GatewayIngressTitle()
-				}
-				ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…")
-				ui.Text(c, detail).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…")
+		renderSummary := func() {
+			info := ui.Row(c.Key("active-ingress-gateway-info")).MinWidth(0).Gap(10).AlignItems(ui.Center)
+			if a.isDesktopPlatform() {
+				info.Grow(1)
+			} else {
+				info.FillWidth()
+			}
+			info.Children(func() {
+				renderPixelStateDot(c, 8, dotColor, dotColor.Mix(ui.Hex("#ffffff"), 0.28), pulsing, a.agentMotionDisabled(c)).Shrink(0)
+				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+					title := label
+					if title == "" && !connected && !switching {
+						title = tx.GatewayIngressTitle()
+					}
+					ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…")
+					ui.Text(c, detail).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…")
+				})
 			})
+		}
+		renderActions := func() {
+			if !connected && !switching && a.hasIngressGatewayTarget() {
+				if altOnline, hasAltOnline := a.findAlternativeOnlineMobileGateway(); hasAltOnline {
+					settingsPrimaryButton(c, "ingress-gateway-switch-online", p, tx.MobileSwitchOnlineGatewayFmt(displayHostLabel(altOnline.Label))).
+						OnClick(func() {
+							a.touchHapticSelection(c)
+							a.switchIngressGatewayAsync(altOnline.ID)
+						})
+				}
+				if !a.server.connecting && ingressPres.state != kongrpc.NodePresenceRestarting {
+					settingsButton(c, "ingress-gateway-retry", p, tx.RemoteRetry()).
+						OnClick(func() {
+							a.touchHapticSelection(c)
+							a.startOrUpdateMobileHostConnector(true)
+						})
+				}
+			}
 			if len(opts) > 1 {
 				btnLabel := tx.GatewayIngressSwitch()
 				if switching {
@@ -232,7 +274,19 @@ func (a *app) renderActiveIngressGatewaySection(c *ui.Context, p uiPalette, card
 						AttachTo(btn, ui.AnchorBottomEnd, ui.AnchorTopEnd).AttachEdgeMargin(6)
 				}
 			}
-		})
+		}
+
+		if a.isDesktopPlatform() {
+			ui.Row(c.Key("active-ingress-gateway-row")).FillWidth().Padding(10, 0).Gap(10).AlignItems(ui.Center).Children(func() {
+				renderSummary()
+				ui.Row(c.Key("active-ingress-gateway-actions")).Gap(6).AlignItems(ui.Center).Shrink(0).Children(renderActions)
+			})
+		} else {
+			ui.Column(c.Key("active-ingress-gateway-row")).FillWidth().Padding(10, 0).Gap(10).AlignItems(ui.Start).Children(func() {
+				renderSummary()
+				ui.Row(c.Key("active-ingress-gateway-actions")).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).Children(renderActions)
+			})
+		}
 		if switchErr != "" {
 			settingsRule(c, p)
 			serverErrorRow(c, "ingress-gateway-err", p, tx, switchErr, func() {
@@ -293,7 +347,7 @@ func (a *app) mobileDeviceStatusSection(c *ui.Context, p uiPalette, card ui.Colo
 		// Cross-Network P2P (Iroh) readiness
 		settingsRule(c, p)
 		p2pDetail := tx.ServerP2PDeviceReady()
-		if info, active := kongd.SharedIrohClientStatus(); active && info.RelayURL != "" {
+		if info, active := kongrpc.SharedIrohClientStatus(); active && info.RelayURL != "" {
 			p2pDetail = tx.ServerP2PRelayFmt(a.formatIrohRelayDisplay(info.RelayURL))
 		}
 		settingsRow(c, p, tx.ServerP2PDirect(), p2pDetail, func() {
@@ -325,7 +379,7 @@ func (a *app) createServerPairing() {
 	gen := a.server.gen
 	a.server.pairModal.pairedConfirmClient = ""
 	a.server.lastErrScope = serverErrScopeServer
-	a.runServerOperation(func(ctx context.Context, client *kongd.Client) error {
+	a.runServerOperation(func(ctx context.Context, client *kongrpc.Client) error {
 		pair, err := client.CreatePairing(ctx)
 		if err != nil {
 			return err
@@ -401,7 +455,7 @@ func (a *app) cancelServerPairing() {
 		return
 	}
 	a.server.lastErrScope = serverErrScopeServer
-	a.runServerOperation(func(ctx context.Context, client *kongd.Client) error { return client.CancelPairing(ctx) })
+	a.runServerOperation(func(ctx context.Context, client *kongrpc.Client) error { return client.CancelPairing(ctx) })
 }
 
 func formatSixDigitPIN(pin string) string {
@@ -544,6 +598,22 @@ func (a *app) runningSessionCount() int {
 	return n
 }
 
+// localServerActiveTurns returns the number of active sessions on the local
+// device that a local Kong Server stop/restart would interrupt.
+func (a *app) localServerActiveTurns() int {
+	return max(a.runningSessionCount(), a.server.status.ActiveTurns)
+}
+
+// syncLocalServerActiveTurnsFromIndex reconciles the cached ServerStatus
+// ActiveTurns snapshot with the live local session index after post-bootstrap
+// local session updates, preventing completed turns from staying latched.
+func (a *app) syncLocalServerActiveTurnsFromIndex() {
+	if !a.agent.indexLoaded {
+		return
+	}
+	a.server.status.ActiveTurns = a.runningSessionCount()
+}
+
 // serverStopDetail warns how many live sessions the stop will interrupt.
 func (a *app) serverStopDetail() string {
 	tx := a.msg()
@@ -553,7 +623,7 @@ func (a *app) serverStopDetail() string {
 	if n := a.server.status.ControlLeases; n > 0 {
 		return tx.ServerStopDetailSharing(n)
 	}
-	if n := max(a.runningSessionCount(), a.server.status.ActiveTurns); n > 0 {
+	if n := a.localServerActiveTurns(); n > 0 {
 		return tx.ServerStopDetailActive(n)
 	}
 	return tx.ServerStopDetail()
@@ -561,11 +631,13 @@ func (a *app) serverStopDetail() string {
 
 func (a *app) confirmStopServer() {
 	tx := a.msg()
+	a.refreshServerStatus()
 	a.confirmServerAction(tx.ServerStopTitle(), a.serverStopDetail(), tx.ServerStopConfirm(), a.stopServerAsync)
 }
 
 func (a *app) confirmRestartServer() {
 	tx := a.msg()
+	a.refreshServerStatus()
 	a.confirmServerAction(tx.ServerRestartTitle(), a.serverStopDetail(), tx.ServerRestartConfirm(), a.restartServerAsync)
 }
 

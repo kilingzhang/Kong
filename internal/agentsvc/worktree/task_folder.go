@@ -77,60 +77,6 @@ func NewTaskFolderManager() *TaskFolderManager {
 	return &TaskFolderManager{}
 }
 
-// DiscoverNonSubmoduleRepos walks projectRoot to find nested Git repositories while
-// excluding Git submodules (whose .git file points inside .git/modules/).
-func DiscoverNonSubmoduleRepos(projectRoot string) ([]string, error) {
-	root := filepath.Clean(strings.TrimSpace(projectRoot))
-	if root == "" {
-		return nil, errors.New("project root is required")
-	}
-	var repos []string
-	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return nil
-		}
-		if !d.IsDir() {
-			return nil
-		}
-		base := d.Name()
-		if p != root && (base == ".git" || base == "node_modules" || base == "vendor" || base == ".next" || base == "dist" || base == "build" || strings.HasPrefix(base, ".")) {
-			return filepath.SkipDir
-		}
-		gitMarker := filepath.Join(p, ".git")
-		info, stErr := os.Stat(gitMarker)
-		if stErr == nil {
-			if info.IsDir() {
-				repos = append(repos, p)
-				if p != root {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			// .git is a file: exclude Git submodules (gitdir pointing inside .git/modules/).
-			raw, rErr := os.ReadFile(gitMarker)
-			if rErr == nil {
-				line := strings.TrimSpace(string(raw))
-				if strings.HasPrefix(line, "gitdir:") {
-					target := filepath.ToSlash(strings.TrimSpace(strings.TrimPrefix(line, "gitdir:")))
-					if strings.Contains(target, "/.git/modules/") || strings.HasPrefix(target, ".git/modules/") {
-						return filepath.SkipDir
-					}
-					repos = append(repos, p)
-					if p != root {
-						return filepath.SkipDir
-					}
-				}
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	sort.Strings(repos)
-	return repos, nil
-}
-
 // Plan computes the common ancestor AnchorRoot across ProjectRoot + Repositories and
 // allocates a deterministic TaskFolderRoot mirroring each repository's relative path.
 func (m *TaskFolderManager) Plan(opts TaskFolderPlanOptions) (TaskFolderPlan, error) {

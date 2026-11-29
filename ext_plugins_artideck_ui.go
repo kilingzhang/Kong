@@ -6,7 +6,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"kong/locales"
 	"strings"
 	"time"
@@ -14,10 +14,10 @@ import (
 
 func (a *app) extensionBundlesCatalogState() (
 	previewSID string,
-	catalog []kongd.OfficialCatalogEntry,
-	installedList []kongd.ExtensionStatusInfo,
+	catalog []kongrpc.OfficialCatalogEntry,
+	installedList []kongrpc.ExtensionStatusInfo,
 	busyID, busyAction, errPluginID, errText, doctorPluginID string,
-	doctorChecks []kongd.PluginDoctorCheck,
+	doctorChecks []kongrpc.PluginDoctorCheck,
 ) {
 	previewSID = a.settingsPreviewServerID()
 	if previewSID == localServerID {
@@ -40,7 +40,7 @@ func (a *app) extensionBundlesCatalogState() (
 		doctorChecks = r.extCatalogState.extDoctorChecks
 	}
 	if len(catalog) == 0 {
-		catalog = kongd.BuiltInExtensionCatalog()
+		catalog = kongrpc.BuiltInExtensionCatalog()
 	}
 	return
 }
@@ -51,13 +51,13 @@ func (a *app) extensionBundlesSummaryRows(c *ui.Context, p uiPalette) {
 	tx := a.tx(c)
 	t := c.Theme()
 	_, catalog, installedList, busyID, busyAction, errPluginID, errText, _, _ := a.extensionBundlesCatalogState()
-	findInstalled := func(id string) (kongd.ExtensionStatusInfo, bool) {
+	findInstalled := func(id string) (kongrpc.ExtensionStatusInfo, bool) {
 		for _, ext := range installedList {
 			if ext.Record.ID == id {
 				return ext, true
 			}
 		}
-		return kongd.ExtensionStatusInfo{}, false
+		return kongrpc.ExtensionStatusInfo{}, false
 	}
 
 	for idx, entry := range catalog {
@@ -104,8 +104,8 @@ func (a *app) extensionBundlesSummaryRows(c *ui.Context, p uiPalette) {
 						instBtn.OnClick(func() {
 							id := entry.ID
 							a.runTargetExtensionRPC(id, "install", 120*time.Second, func(ctx context.Context, cli nodeCallClient) (func(), error) {
-								var out kongd.PluginInstallOutput
-								_, err := cli.Call(ctx, "plugin.install", kongd.PluginInstallInput{
+								var out kongrpc.PluginInstallOutput
+								_, err := cli.Call(ctx, "plugin.install", kongrpc.PluginInstallInput{
 									ID:        id,
 									Source:    id,
 									AutoGrant: true,
@@ -123,7 +123,7 @@ func (a *app) extensionBundlesSummaryRows(c *ui.Context, p uiPalette) {
 								method = "plugin.enable"
 							}
 							a.runTargetExtensionRPC(id, method, 20*time.Second, func(ctx context.Context, cli nodeCallClient) (func(), error) {
-								var out kongd.ExtensionStatusInfo
+								var out kongrpc.ExtensionStatusInfo
 								_, err := cli.Call(ctx, method, map[string]string{"id": id}, &out)
 								return nil, err
 							})
@@ -152,16 +152,16 @@ func (a *app) artideckPluginSubpage(c *ui.Context, p uiPalette, card ui.Color) {
 	tx := a.tx(c)
 	t := c.Theme()
 	previewSID, catalog, installedList, busyID, busyAction, errPluginID, errText, doctorPluginID, doctorChecks := a.extensionBundlesCatalogState()
-	findInstalled := func(id string) (kongd.ExtensionStatusInfo, bool) {
+	findInstalled := func(id string) (kongrpc.ExtensionStatusInfo, bool) {
 		for _, ext := range installedList {
 			if ext.Record.ID == id {
 				return ext, true
 			}
 		}
-		return kongd.ExtensionStatusInfo{}, false
+		return kongrpc.ExtensionStatusInfo{}, false
 	}
 
-	var entry kongd.OfficialCatalogEntry
+	var entry kongrpc.OfficialCatalogEntry
 	found := false
 	for _, cat := range catalog {
 		if cat.ID == "artideck" {
@@ -213,8 +213,8 @@ func (a *app) artideckPluginSubpage(c *ui.Context, p uiPalette, card ui.Color) {
 					instBtn.OnClick(func() {
 						id := entry.ID
 						a.runTargetExtensionRPC(id, "install", 120*time.Second, func(ctx context.Context, cli nodeCallClient) (func(), error) {
-							var out kongd.PluginInstallOutput
-							_, err := cli.Call(ctx, "plugin.install", kongd.PluginInstallInput{
+							var out kongrpc.PluginInstallOutput
+							_, err := cli.Call(ctx, "plugin.install", kongrpc.PluginInstallInput{
 								ID:        id,
 								Source:    id,
 								AutoGrant: true,
@@ -232,7 +232,7 @@ func (a *app) artideckPluginSubpage(c *ui.Context, p uiPalette, card ui.Color) {
 							method = "plugin.enable"
 						}
 						a.runTargetExtensionRPC(id, method, 20*time.Second, func(ctx context.Context, cli nodeCallClient) (func(), error) {
-							var out kongd.ExtensionStatusInfo
+							var out kongrpc.ExtensionStatusInfo
 							_, err := cli.Call(ctx, method, map[string]string{"id": id}, &out)
 							return nil, err
 						})
@@ -267,8 +267,8 @@ func (a *app) artideckPluginSubpage(c *ui.Context, p uiPalette, card ui.Color) {
 							id := entry.ID
 							a.subsystems.extUI.confirmUninstallID = ""
 							a.runTargetExtensionRPC(id, "uninstall", 30*time.Second, func(ctx context.Context, cli nodeCallClient) (func(), error) {
-								var out kongd.PluginUninstallOutput
-								_, err := cli.Call(ctx, "plugin.uninstall", kongd.PluginUninstallInput{
+								var out kongrpc.PluginUninstallOutput
+								_, err := cli.Call(ctx, "plugin.uninstall", kongrpc.PluginUninstallInput{
 									ID:    id,
 									Purge: true,
 								}, &out)
@@ -302,11 +302,11 @@ func (a *app) artideckPluginSubpage(c *ui.Context, p uiPalette, card ui.Color) {
 }
 
 type artideckAdvancedCardState struct {
-	entry          kongd.OfficialCatalogEntry
-	installed      kongd.ExtensionStatusInfo
+	entry          kongrpc.OfficialCatalogEntry
+	installed      kongrpc.ExtensionStatusInfo
 	previewSID     string
 	doctorPluginID string
-	doctorChecks   []kongd.PluginDoctorCheck
+	doctorChecks   []kongrpc.PluginDoctorCheck
 }
 
 func (a *app) artideckPluginAdvancedCard(c *ui.Context, p uiPalette, card ui.Color, st artideckAdvancedCardState) {
@@ -367,8 +367,8 @@ func (a *app) artideckPluginAdvancedCard(c *ui.Context, p uiPalette, card ui.Col
 					id := entry.ID
 					targetSID := previewSID
 					a.runTargetExtensionRPC(id, "doctor", 10*time.Second, func(ctx context.Context, cli nodeCallClient) (func(), error) {
-						var out kongd.PluginDoctorOutput
-						_, err := cli.Call(ctx, "plugin.doctor", kongd.PluginDoctorInput{ID: id}, &out)
+						var out kongrpc.PluginDoctorOutput
+						_, err := cli.Call(ctx, "plugin.doctor", kongrpc.PluginDoctorInput{ID: id}, &out)
 						if err != nil {
 							return nil, err
 						}
@@ -406,7 +406,7 @@ func (a *app) artideckPluginAdvancedCard(c *ui.Context, p uiPalette, card ui.Col
 	})
 }
 
-func (a *app) artideckUpdateSettingsRow(c *ui.Context, p uiPalette, installed kongd.ExtensionStatusInfo, busy, manualCheck, forceUpdating bool) {
+func (a *app) artideckUpdateSettingsRow(c *ui.Context, p uiPalette, installed kongrpc.ExtensionStatusInfo, busy, manualCheck, forceUpdating bool) {
 	tx := a.tx(c)
 	state := installed.UpdateState
 	if forceUpdating && state != "applying" {
@@ -439,8 +439,8 @@ func (a *app) artideckUpdateSettingsRow(c *ui.Context, p uiPalette, installed ko
 	}
 	triggerUpdate := func(action string, force bool) {
 		a.runTargetExtensionRPC(installed.Record.ID, action, 120*time.Second, func(ctx context.Context, cli nodeCallClient) (func(), error) {
-			var out kongd.ExtensionStatusInfo
-			_, err := cli.Call(ctx, "plugin.check_update", kongd.PluginCheckUpdateInput{
+			var out kongrpc.ExtensionStatusInfo
+			_, err := cli.Call(ctx, "plugin.check_update", kongrpc.PluginCheckUpdateInput{
 				ID:    installed.Record.ID,
 				Force: force,
 			}, &out)

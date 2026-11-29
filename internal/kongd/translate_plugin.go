@@ -13,6 +13,7 @@ import (
 
 	"kong/internal/agentsvc"
 	"kong/internal/citation"
+	"kong/internal/kongrpc"
 	"kong/internal/translate"
 )
 
@@ -144,14 +145,16 @@ func (tp *translatePlugin) cacheResolvedModel(baseURL, explicitModel, resolved s
 	tp.mu.Unlock()
 }
 
-// BeforeTurnSend runs synchronously on the target server before submitting a
-// user turn/enqueue/steer to the underlying agent driver. When translation is
-// enabled and the input qualifies, it translates the prompt to target language
-// (local service first, mesh-borrow fallback, graceful pass-through if no
-// translation backend exists in the mesh) and persists the user overlay.
-func (tp *translatePlugin) BeforeTurnSend(ctx context.Context, sessionID, engine, prompt string, skip bool) (sentPrompt string, transformed bool) {
+// BeforeTurnSend runs synchronously on the target server right before submitting
+// a user turn or steer (including queued turns when dispatched or steered) to
+// the underlying agent driver. When translation is enabled and the input
+// qualifies, it translates the prompt to target language (local service first,
+// mesh-borrow fallback) and persists the user overlay. If translation fails
+// while enabled and !skip, it fails closed and returns an error so the caller
+// does not send untranslated text unexpectedly.
+func (tp *translatePlugin) BeforeTurnSend(ctx context.Context, sessionID, engine, prompt string, skip bool) (sentPrompt string, transformed bool, err error) {
 	if tp == nil || tp.server == nil || skip || strings.TrimSpace(prompt) == "" {
-		return prompt, false
+		return prompt, false, nil
 	}
 	if engine == "" && tp.server.agent != nil {
 		if sess, _, ok := tp.server.agent.FindSession(sessionID); ok {
@@ -159,7 +162,7 @@ func (tp *translatePlugin) BeforeTurnSend(ctx context.Context, sessionID, engine
 		}
 	}
 	if !tp.enabledFor(sessionID, engine) {
-		return prompt, false
+		return prompt, false, nil
 	}
 
 	mp := tp.server.MeshProfileSnapshot().Translation
@@ -173,24 +176,25 @@ func (tp *translatePlugin) BeforeTurnSend(ctx context.Context, sessionID, engine
 	var sentEN, provKey string
 	if hasCitations {
 		var ok bool
-		sentEN, provKey, ok = tp.translateCitationPrompt(ctx, nc.Enabled, mp.LearningEnabled, body, entries)
+		sentEN, provKey, ok, err = tp.translateCitationPrompt(ctx, nc.Enabled, mp.LearningEnabled, body, entries)
+		if err != nil {
+			return prompt, false, err
+		}
 		if !ok {
-			return prompt, false
+			return prompt, false, nil
 		}
 	} else {
 		if !translate.ShouldTranslateInput(prompt) {
-			return prompt, false
+			return prompt, false, nil
 		}
-		var err error
 		sentEN, provKey, err = tp.translateSingleSegment(ctx, nc.Enabled, mp.LearningEnabled, translate.BatchSegment{Text: prompt}, "")
 		if err != nil {
-			// Graceful degradation: never block sending a user turn when all gateways are offline.
-			return prompt, false
+			return prompt, false, err
 		}
 	}
 
 	ov := agentsvc.TurnItemOverlay{
-		PluginID:     TranslationPluginID,
+		PluginID:     kongrpc.TranslationPluginID,
 		Kind:         "user_translation",
 		Status:       "ready",
 		SourceLang:   mp.SourceLang,
@@ -202,7 +206,7 @@ func (tp *translatePlugin) BeforeTurnSend(ctx context.Context, sessionID, engine
 	}
 	contentHash := translate.ContentHash(provKey, "zh->en", strings.TrimSpace(sentEN))
 	tp.persistAndBroadcastOverlay(sessionID, "", contentHash, ov)
-	return sentEN, true
+	return sentEN, true, nil
 }
 
 func (tp *translatePlugin) translateCitationPrompt(
@@ -210,7 +214,7 @@ func (tp *translatePlugin) translateCitationPrompt(
 	localEnabled, learning bool,
 	body string,
 	entries []citation.ProviderEntry,
-) (string, string, bool) {
+) (string, string, bool, error) {
 	needBody := translate.ShouldTranslateInput(body)
 	needText := make([]bool, len(entries))
 	needComment := make([]bool, len(entries))
@@ -226,11 +230,11 @@ func (tp *translatePlugin) translateCitationPrompt(
 		}
 	}
 	if !anyNeed {
-		return "", "", false
+		return "", "", false, nil
 	}
 
 	if cachedOut, cachedPK, ok := tp.tryFullCachedCitationPrompt(body, entries, needBody, needText, needComment); ok {
-		return cachedOut, cachedPK, true
+		return cachedOut, cachedPK, true, nil
 	}
 
 	var provKey string
@@ -263,7 +267,7 @@ func (tp *translatePlugin) translateCitationPrompt(
 		}
 		outs, pk, err := tp.translateSegmentsWithFallback(ctx, localEnabled, learning, segs, contextHint)
 		if err != nil {
-			return "", "", false
+			return "", "", false, err
 		}
 		if pk != "" {
 			provKey = pk
@@ -278,7 +282,7 @@ func (tp *translatePlugin) translateCitationPrompt(
 		if err != nil {
 			// Keep body/comment translations even if an oversize quote fails; only abort if nothing translated yet.
 			if provKey == "" {
-				return "", "", false
+				return "", "", false, err
 			}
 			continue
 		}
@@ -288,7 +292,7 @@ func (tp *translatePlugin) translateCitationPrompt(
 		}
 	}
 
-	return finalizeCitationProviderPayload(newBody, entries), provKey, true
+	return finalizeCitationProviderPayload(newBody, entries), provKey, true, nil
 }
 
 func (tp *translatePlugin) translateSingleSegment(
@@ -365,7 +369,7 @@ func (tp *translatePlugin) translateSegments(
 			packed = translate.PackBatchForEnglish(segs)
 			fallbackText = packed.Masked.Text
 		}
-		peerRes, bErr := tp.invokeBorrow(ctx, MeshTranslateInvokeInput{
+		peerRes, bErr := tp.invokeBorrow(ctx, kongrpc.MeshTranslateInvokeInput{
 			Op:          "to_english",
 			Text:        fallbackText,
 			Batch:       segs,
@@ -418,19 +422,19 @@ func (tp *translatePlugin) translateBatchLocal(
 	return outs, translate.ProviderKey(base, resolvedModel, learning), resolvedModel, nil
 }
 
-func (tp *translatePlugin) invokeBorrow(ctx context.Context, in MeshTranslateInvokeInput) (MeshTranslateInvokeOutput, error) {
+func (tp *translatePlugin) invokeBorrow(ctx context.Context, in kongrpc.MeshTranslateInvokeInput) (kongrpc.MeshTranslateInvokeOutput, error) {
 	if tp == nil || tp.server == nil || tp.server.transports.peerHub == nil {
-		return MeshTranslateInvokeOutput{}, errors.New("peer hub unavailable")
+		return kongrpc.MeshTranslateInvokeOutput{}, errors.New("peer hub unavailable")
 	}
 	_, cli, ok := tp.server.transports.peerHub.FindTranslationBorrowPeer()
 	if !ok || cli == nil {
-		return MeshTranslateInvokeOutput{}, errors.New("no mesh peer available for translation")
+		return kongrpc.MeshTranslateInvokeOutput{}, errors.New("no mesh peer available for translation")
 	}
 	bCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	var out MeshTranslateInvokeOutput
+	var out kongrpc.MeshTranslateInvokeOutput
 	if _, err := cli.Call(bCtx, "mesh.translate.invoke", in, &out); err != nil {
-		return MeshTranslateInvokeOutput{}, err
+		return kongrpc.MeshTranslateInvokeOutput{}, err
 	}
 	return out, nil
 }
@@ -485,7 +489,7 @@ func (tp *translatePlugin) translateAssistantItem(sessionID, itemID, text string
 	if !force {
 		if cached, ok := tp.lookupAnalyzeChinese(srcText, mp.LearningEnabled); ok {
 			ov := agentsvc.TurnItemOverlay{
-				PluginID:    TranslationPluginID,
+				PluginID:    kongrpc.TranslationPluginID,
 				Kind:        "assistant_translation",
 				Status:      "ready",
 				SourceLang:  mp.TargetLang,
@@ -541,7 +545,7 @@ func (tp *translatePlugin) translateAssistantItem(sessionID, itemID, text string
 
 		// Emit transient translating indicator to attached clients.
 		tp.emitFlightOverlay(flight, sid, iid, agentsvc.TurnItemOverlay{
-			PluginID:    TranslationPluginID,
+			PluginID:    kongrpc.TranslationPluginID,
 			Kind:        "assistant_translation",
 			Status:      "translating",
 			SourceLang:  mp.TargetLang,
@@ -553,25 +557,30 @@ func (tp *translatePlugin) translateAssistantItem(sessionID, itemID, text string
 		var contentHash string
 		var resolvedModel string
 		var done bool
+		var lastErr error
 		stopRequested := func() bool { return tp.flightCanceled(flight) }
 
 		if nc.Enabled {
-			if localOv, hash, model, err := tp.analyzeAssistantLocal(ctx, sid, iid, srcText, mp, force, flight); err == nil {
+			localOv, hash, model, lErr := tp.analyzeAssistantLocal(ctx, sid, iid, srcText, mp, force, flight)
+			if lErr == nil {
 				ov = localOv
 				contentHash = hash
 				resolvedModel = model
 				done = true
+			} else {
+				lastErr = lErr
 			}
 		}
 		if !done && !stopRequested() && tp.server.transports.peerHub != nil {
-			if peerRes, err := tp.invokeBorrow(ctx, MeshTranslateInvokeInput{
+			peerRes, bErr := tp.invokeBorrow(ctx, kongrpc.MeshTranslateInvokeInput{
 				Op:       "analyze_chinese",
 				Text:     srcText,
 				Learning: mp.LearningEnabled,
 				Force:    force,
-			}); err == nil && strings.TrimSpace(peerRes.Translated) != "" {
+			})
+			if bErr == nil && strings.TrimSpace(peerRes.Translated) != "" {
 				ov = agentsvc.TurnItemOverlay{
-					PluginID:    TranslationPluginID,
+					PluginID:    kongrpc.TranslationPluginID,
 					Kind:        "assistant_translation",
 					Status:      "ready",
 					SourceLang:  mp.TargetLang,
@@ -585,6 +594,8 @@ func (tp *translatePlugin) translateAssistantItem(sessionID, itemID, text string
 				contentHash = translate.ContentHash(peerRes.ProviderKey, "en->zh", srcText)
 				resolvedModel = peerRes.Model
 				done = true
+			} else if lastErr == nil && bErr != nil {
+				lastErr = bErr
 			}
 		}
 
@@ -593,11 +604,15 @@ func (tp *translatePlugin) translateAssistantItem(sessionID, itemID, text string
 			return
 		}
 		if !done {
-			tp.emitFlightOverlay(flight, sid, iid, agentsvc.TurnItemOverlay{
-				PluginID:    TranslationPluginID,
+			errMsg := "no translation backend available on this node or mesh"
+			if lastErr != nil && strings.TrimSpace(lastErr.Error()) != "" {
+				errMsg = strings.TrimSpace(lastErr.Error())
+			}
+			tp.finishFlight(flight, sid, iid, "", agentsvc.TurnItemOverlay{
+				PluginID:    kongrpc.TranslationPluginID,
 				Kind:        "assistant_translation",
 				Status:      "error",
-				Error:       "no translation backend available on this node or mesh",
+				Error:       errMsg,
 				UpdatedAtMs: time.Now().UnixMilli(),
 			})
 			return
@@ -661,7 +676,7 @@ func (tp *translatePlugin) CancelAssistantItem(sessionID, itemID string) bool {
 	}
 	flight.canceled = true
 	tp.broadcastOverlayOnly(sid, iid, agentsvc.TurnItemOverlay{
-		PluginID:    TranslationPluginID,
+		PluginID:    kongrpc.TranslationPluginID,
 		Kind:        "assistant_translation",
 		Status:      "canceled",
 		UpdatedAtMs: time.Now().UnixMilli(),
@@ -685,7 +700,7 @@ func (tp *translatePlugin) flightCanceled(flight *translationFlight) bool {
 func (tp *translatePlugin) analyzeAssistantLocal(
 	ctx context.Context,
 	sessionID, itemID, srcText string,
-	mp MeshTranslationPrefs,
+	mp kongrpc.MeshTranslationPrefs,
 	force bool,
 	flight *translationFlight,
 ) (agentsvc.TurnItemOverlay, string, string, error) {
@@ -700,7 +715,7 @@ func (tp *translatePlugin) analyzeAssistantLocal(
 	contentHash := translate.ContentHash(provKey, "en->zh", srcText)
 
 	if !force && tp.server.overlays != nil {
-		if cached, ok := tp.server.overlays.LookupByContentHash(TranslationPluginID, contentHash); ok && cached.Status == "ready" {
+		if cached, ok := tp.server.overlays.LookupByContentHash(kongrpc.TranslationPluginID, contentHash); ok && cached.Status == "ready" {
 			cached.UpdatedAtMs = time.Now().UnixMilli()
 			tp.storeAnalyzeChinese(srcText, mp.LearningEnabled, cached.Translated, cached.ReadingText, cached.Phrases, cached.ProviderKey, resolvedModel)
 			return cached, contentHash, resolvedModel, nil
@@ -715,7 +730,7 @@ func (tp *translatePlugin) analyzeAssistantLocal(
 		}
 		lastFlush = now
 		tp.emitFlightOverlay(flight, sessionID, itemID, agentsvc.TurnItemOverlay{
-			PluginID:    TranslationPluginID,
+			PluginID:    kongrpc.TranslationPluginID,
 			Kind:        "assistant_translation",
 			Status:      "translating",
 			SourceLang:  mp.TargetLang,
@@ -739,7 +754,7 @@ func (tp *translatePlugin) analyzeAssistantLocal(
 		})
 	}
 	return agentsvc.TurnItemOverlay{
-		PluginID:    TranslationPluginID,
+		PluginID:    kongrpc.TranslationPluginID,
 		Kind:        "assistant_translation",
 		Status:      "ready",
 		SourceLang:  mp.TargetLang,
@@ -772,7 +787,7 @@ func (tp *translatePlugin) persistAndBroadcastOverlay(sessionID, itemID, content
 		return
 	}
 	if tp.server.overlays != nil {
-		_ = tp.server.overlays.Put(TranslationPluginID, sessionID, itemID, contentHash, ov)
+		_ = tp.server.overlays.Put(kongrpc.TranslationPluginID, sessionID, itemID, contentHash, ov)
 	}
 	tp.broadcastOverlayOnly(sessionID, itemID, ov)
 }

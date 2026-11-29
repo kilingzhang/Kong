@@ -11,6 +11,7 @@ type archLayer int
 const (
 	layerFoundation archLayer = iota
 	layerDomain
+	layerWire
 	layerDriver
 	layerServer
 	layerClient
@@ -34,8 +35,9 @@ var foundationAllowedEdges = map[string]map[string]bool{
 }
 
 var foundationZeroLeaves = map[string]bool{
-	"internal/kongproto": true,
-	"locales":            true,
+	"internal/agentproto": true,
+	"internal/kongproto":  true,
+	"locales":             true,
 }
 
 var foundationUIPkgs = map[string]bool{
@@ -82,9 +84,11 @@ var domainPkgs = map[string]bool{
 
 var driverPkgs = map[string]bool{
 	"internal/agentsvc/acp":                true,
+	"internal/agentsvc/antigravity":        true,
 	"internal/agentsvc/claude":             true,
 	"internal/agentsvc/codex":              true,
 	"internal/agentsvc/ctrlmcp":            true,
+	"internal/agentsvc/fake":               true,
 	"internal/agentsvc/pi":                 true,
 	"internal/agentsvc/remote":             true,
 	"internal/agentsvc/sched/goal":         true,
@@ -95,10 +99,38 @@ var driverPkgs = map[string]bool{
 
 var serverAdapterPkgs = map[string]bool{
 	"internal/agentinspect":  true,
-	"internal/extbridge":     true,
-	"internal/nodebridge":    true,
 	"internal/remotehostsvc": true,
 	"internal/serverui":      true,
+}
+
+// IsServerDomainPackage reports whether pkgRel (repo-relative Go package path,
+// e.g. "internal/kongd", "internal/kongdb", "cmd/kong", "locales") participates
+// in the ./cmd/kong server binary build closure.
+func IsServerDomainPackage(pkgRel string) bool {
+	pkgRel = strings.Trim(strings.TrimSpace(pkgRel), "/")
+	if pkgRel == "" || pkgRel == "." {
+		return false
+	}
+	if strings.HasPrefix(pkgRel, "cmd/kong-host") || strings.HasPrefix(pkgRel, "script/") {
+		return false
+	}
+	switch pkgRel {
+	case "internal/configmeta",
+		"internal/liveactivity",
+		"internal/mobilekeepalive",
+		"internal/mobilevoice",
+		"internal/notices",
+		"internal/speech":
+		return false
+	}
+	role, ok := classifyPackage(pkgRel)
+	if !ok {
+		return false
+	}
+	if role.uiOnly || role.layer == layerClient {
+		return false
+	}
+	return true
 }
 
 func classifyPackage(pkgRel string) (pkgRole, bool) {
@@ -117,13 +149,15 @@ func classifyPackage(pkgRel string) (pkgRole, bool) {
 		return pkgRole{layer: layerFoundation, name: "L0 Foundation"}, true
 	case domainPkgs[pkgRel]:
 		return pkgRole{layer: layerDomain, name: "L1 Domain Core"}, true
+	case pkgRel == "internal/kongrpc":
+		return pkgRole{layer: layerWire, name: "L1-Wire Control Protocol & Client"}, true
 	case driverPkgs[pkgRel]:
 		return pkgRole{layer: layerDriver, name: "L2 Pluggable Driver"}, true
 	case pkgRel == "internal/kongd":
 		return pkgRole{layer: layerServer, name: "L3-Server Daemon (kongd)", isDaemon: true}, true
 	case serverAdapterPkgs[pkgRel]:
 		return pkgRole{layer: layerServer, name: "L3-Server Host Adapter"}, true
-	case pkgRel == "internal/clientcache" || strings.HasPrefix(pkgRel, "internal/client/"):
+	case pkgRel == "internal/clientcache" || pkgRel == "internal/extbridge" || pkgRel == "internal/nodebridge" || strings.HasPrefix(pkgRel, "internal/client/"):
 		return pkgRole{layer: layerClient, name: "L3-Client SDK & State"}, true
 	default:
 		return pkgRole{}, false
@@ -155,6 +189,54 @@ func checkPkgClassification(pp *parsedPkg) *Violation {
 			pp.relDir,
 		),
 	}
+}
+
+func checkVendorSDKImports(pkgDir string, pf *parsedFile, violations *[]Violation) {
+	if pf == nil || pf.astFile == nil {
+		return
+	}
+	for _, imp := range pf.astFile.Imports {
+		impPath := strings.Trim(imp.Path.Value, `"`)
+		pos := pf.fset.Position(imp.Pos())
+		var badMsg, badRem string
+		switch {
+		case hasImportPrefix(impPath, "github.com/dominicnunez/codex-sdk-go"):
+			if pkgDir != "internal/agentsvc/codex" && pkgDir != "script/record-codex-replay" {
+				badMsg = fmt.Sprintf("厂商 SDK 隔离违规：%s 禁止导入 %q", pf.relPath, impPath)
+				badRem = "codex-sdk-go 仅允许在 internal/agentsvc/codex 与 script/record-codex-replay 中导入；请通过 internal/agentsvc 抽象接口或 MockJSONRPCTransport 交互。"
+			}
+		case hasImportPrefix(impPath, "github.com/kilingzhang/claude-sdk-go"):
+			if pkgDir != "internal/agentsvc/claude" && pkgDir != "script/record-claude-replay" {
+				badMsg = fmt.Sprintf("厂商 SDK 隔离违规：%s 禁止导入 %q", pf.relPath, impPath)
+				badRem = "claude-sdk-go 仅允许在 internal/agentsvc/claude 与 script/record-claude-replay 中导入；请通过 internal/agentsvc 抽象接口交互。"
+			}
+		case hasImportPrefix(impPath, "github.com/kilingzhang/acp-sdk-go"):
+			if pkgDir != "internal/agentsvc/acp" && pkgDir != "internal/agentsvc/antigravity" && pkgDir != "script/record-acp-replay" {
+				badMsg = fmt.Sprintf("厂商 SDK 隔离违规：%s 禁止导入 %q", pf.relPath, impPath)
+				badRem = "acp-sdk-go 仅允许在 internal/agentsvc/acp、internal/agentsvc/antigravity 与 script/record-acp-replay 中导入；请通过 internal/agentsvc 抽象接口交互。"
+			}
+		case hasImportPrefix(impPath, "github.com/kilingzhang/fake-agent-sdk-go"):
+			if pkgDir != "internal/agentsvc/fake" && !(pf.isTest && pkgDir == ".") {
+				badMsg = fmt.Sprintf("厂商 SDK 隔离违规：%s 禁止导入 %q", pf.relPath, impPath)
+				badRem = "fake-agent-sdk-go 在生产代码中仅允许在 internal/agentsvc/fake 中导入（根目录纯 UI *_test.go 可用于 FakeChatHarness 测试）。"
+			}
+		}
+		if badMsg != "" {
+			*violations = append(*violations, Violation{
+				File:        pf.relPath,
+				Line:        pos.Line,
+				Col:         pos.Column,
+				Code:        CodeLayer,
+				Summary:     badMsg,
+				Rule:        "厂商 SDK（codex-sdk-go、claude-sdk-go、acp-sdk-go、fake-agent-sdk-go）只能由配对驱动包与录制脚本直接引用，核心服务与测试均不得越权导入。",
+				Remediation: badRem,
+			})
+		}
+	}
+}
+
+func hasImportPrefix(impPath, root string) bool {
+	return impPath == root || strings.HasPrefix(impPath, root+"/")
 }
 
 func checkFileLayering(pkgDir string, pf *parsedFile, violations *[]Violation) {
@@ -269,6 +351,17 @@ func validateLayerEdge(srcPkg string, src pkgRole, dstPkg string, dst pkgRole) (
 		return fmt.Sprintf("L1 领域层越界：%s (%s) 禁止导入 %s (%s)", srcPkg, src.name, dstPkg, dst.name),
 			fmt.Sprintf("L1 领域包仅可依赖 L0 基础原语（同域之间默认隔离）；请通过 L1 接口或 L3 组装层协作，勿直接导入 %s。", dstPkg), true
 
+	case layerWire:
+		if dstPkg == "internal/kongdb" {
+			return fmt.Sprintf("L1-Wire 协议客户端包 %s 禁止导入服务端数据库 internal/kongdb", srcPkg),
+				"控制面协议与客户端传输包不得依赖服务端数据库；数据库查询请通过服务端钩子注册。", true
+		}
+		if dst.layer == layerFoundation || dst.layer == layerDomain {
+			return "", "", false
+		}
+		return fmt.Sprintf("L1-Wire 协议层越界：%s 禁止导入 %s (%s)", srcPkg, dstPkg, dst.name),
+			fmt.Sprintf("internal/kongrpc 仅可依赖 L0（kongdb 除外）与 L1 领域契约，严禁导入驱动或服务端/客户端实现 %s。", dstPkg), true
+
 	case layerDriver:
 		if dst.layer == layerFoundation || dstPkg == "internal/agentsvc" {
 			return "", "", false
@@ -310,11 +403,11 @@ func validateClientEdge(srcPkg, dstPkg string, dst pkgRole) (string, string, boo
 		return fmt.Sprintf("L3-Client 客户端分支 %s 禁止导入服务端数据库包 internal/kongdb", srcPkg),
 			"客户端本地持久化请使用 internal/clientcache 或 OS Keychain（mygo.Secrets），业务数据库仅归属服务端。", true
 	}
-	if dst.layer == layerFoundation || dst.layer == layerDomain || dst.layer == layerClient || dstPkg == "internal/kongd" {
+	if dst.layer == layerFoundation || dst.layer == layerDomain || dst.layer == layerWire || dst.layer == layerClient {
 		return "", "", false
 	}
 	return fmt.Sprintf("L3-Client 分支隔离违规：%s 禁止导入 %s (%s)", srcPkg, dstPkg, dst.name),
-		fmt.Sprintf("客户端层仅可依赖 L0（kongdb 除外）、L1 契约模型、同分支 L3-Client 或 kongd 网关协议客户端，严禁引入 %s。", dstPkg), true
+		fmt.Sprintf("客户端层仅可依赖 L0（kongdb 除外）、L1 契约模型、L1-Wire (internal/kongrpc) 或同分支 L3-Client，严禁引入 %s。", dstPkg), true
 }
 
 func validateEntryEdge(srcPkg string, src pkgRole, dstPkg string, dst pkgRole) (string, string, bool) {
@@ -337,6 +430,14 @@ func validateEntryEdge(srcPkg string, src pkgRole, dstPkg string, dst pkgRole) (
 	if dstPkg == "internal/kongdb" {
 		return "L4 UI 入口（main）禁止直接导入服务端数据库 internal/kongdb",
 			"UI 必须通过 L3-Client 网关或 internal/clientcache 访问数据，不得直连服务端 SQLite。", true
+	}
+	if dstPkg == "internal/kongd" {
+		return "L4 UI 入口（main）禁止直接导入服务端守护进程包 internal/kongd",
+			"UI 必须通过 internal/kongrpc 与 internal/client/gateway 交互，不得链入 kongd 服务端实现。", true
+	}
+	if dst.isCLI {
+		return fmt.Sprintf("L4 UI 入口（main）禁止导入 CLI 入口包 %s", dstPkg),
+			"CLI 逻辑统一经由 ./cmd/kong 执行，UI 入口不得导入 internal/servercli。", true
 	}
 	if dst.layer == layerDriver {
 		return fmt.Sprintf("L4 UI 入口（main）禁止跨层直连服务端驱动 %s", dstPkg),

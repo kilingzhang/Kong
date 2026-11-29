@@ -22,6 +22,7 @@ import (
 	"kong/internal/testpreview"
 
 	"kong/internal/client/gateway"
+	"kong/internal/kongrpc"
 )
 
 type wireMockProviderDriver struct {
@@ -77,50 +78,50 @@ func (d *wireMockProviderDriver) Configure(ctx context.Context, _ json.RawMessag
 	return d.Status(ctx, agentsvc.ProviderStatusOptions{})
 }
 
-func (d *wireMockProviderDriver) BinaryStatus(context.Context) (agentsvc.CodexBinaryState, error) {
+func (d *wireMockProviderDriver) BinaryStatus(context.Context) (agentsvc.ProviderBinaryState, error) {
 	switch agentsvc.NormalizeEngine(d.name) {
 	case agentsvc.EngineCodex:
-		return agentsvc.CodexBinaryState{
+		return agentsvc.ProviderBinaryState{
 			Driver:    agentsvc.EngineCodex,
 			Installed: strings.TrimSpace(d.codexStatus.CodexPath) != "" || len(d.codexStatus.Models) > 0,
 			Phase:     agentsvc.BinaryPhaseIdle,
 		}, nil
 	case agentsvc.EngineAntigravity:
-		return agentsvc.CodexBinaryState{
+		return agentsvc.ProviderBinaryState{
 			Driver:    agentsvc.EngineAntigravity,
 			Installed: d.agyStatus.Installed,
 			Phase:     agentsvc.BinaryPhaseIdle,
 		}, nil
 	default:
-		return agentsvc.CodexBinaryState{Driver: d.name, Phase: agentsvc.BinaryPhaseIdle}, nil
+		return agentsvc.ProviderBinaryState{Driver: d.name, Phase: agentsvc.BinaryPhaseIdle}, nil
 	}
 }
 
-func (d *wireMockProviderDriver) ConfigureBinary(ctx context.Context, _ agentsvc.CodexBinaryConfig) (agentsvc.CodexBinaryState, error) {
+func (d *wireMockProviderDriver) ConfigureBinary(ctx context.Context, _ agentsvc.ProviderBinaryConfig) (agentsvc.ProviderBinaryState, error) {
 	return d.BinaryStatus(ctx)
 }
 
-func (d *wireMockProviderDriver) CheckBinaryUpdates(ctx context.Context) (agentsvc.CodexBinaryState, error) {
+func (d *wireMockProviderDriver) CheckBinaryUpdates(ctx context.Context) (agentsvc.ProviderBinaryState, error) {
 	return d.BinaryStatus(ctx)
 }
 
-func (d *wireMockProviderDriver) AutoCheckBinary(ctx context.Context, _ bool) (agentsvc.CodexBinaryState, error) {
+func (d *wireMockProviderDriver) AutoCheckBinary(ctx context.Context, _ bool) (agentsvc.ProviderBinaryState, error) {
 	return d.BinaryStatus(ctx)
 }
 
-func (d *wireMockProviderDriver) StartBinaryInstall(ctx context.Context, _ agentsvc.CodexInstallOptions) (agentsvc.CodexBinaryState, error) {
+func (d *wireMockProviderDriver) StartBinaryInstall(ctx context.Context, _ agentsvc.ProviderInstallOptions) (agentsvc.ProviderBinaryState, error) {
 	return d.BinaryStatus(ctx)
 }
 
-func (d *wireMockProviderDriver) StartBinaryUpdate(ctx context.Context) (agentsvc.CodexBinaryState, error) {
+func (d *wireMockProviderDriver) StartBinaryUpdate(ctx context.Context) (agentsvc.ProviderBinaryState, error) {
 	return d.BinaryStatus(ctx)
 }
 
-func (d *wireMockProviderDriver) CancelBinaryOp(ctx context.Context, _ string) (agentsvc.CodexBinaryState, error) {
+func (d *wireMockProviderDriver) CancelBinaryOp(ctx context.Context, _ string) (agentsvc.ProviderBinaryState, error) {
 	return d.BinaryStatus(ctx)
 }
 
-func (d *wireMockProviderDriver) UninstallBinary(ctx context.Context) (agentsvc.CodexBinaryState, error) {
+func (d *wireMockProviderDriver) UninstallBinary(ctx context.Context) (agentsvc.ProviderBinaryState, error) {
 	return d.BinaryStatus(ctx)
 }
 
@@ -155,7 +156,7 @@ func (r *wireRecordingGatewayClient) hasCall(nodeID, method string) bool {
 
 func startWireModelPickerTestServer(
 	t *testing.T, hostname string, drivers map[string]agentsvc.ProviderDriver,
-) (*kongd.Server, *kongd.Client, string, string) {
+) (*kongd.Server, *kongrpc.Client, string, string) {
 	t.Helper()
 	dir, err := os.MkdirTemp("/tmp", "kng2srv-*")
 	if err != nil {
@@ -163,7 +164,7 @@ func startWireModelPickerTestServer(
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 
-	seedDeviceSettings(t, dir, kongd.ServerSettings{
+	seedDeviceSettings(t, dir, kongrpc.ServerSettings{
 		LANEnabled:       false,
 		P2PEnabled:       false,
 		TailscaleEnabled: false,
@@ -173,7 +174,7 @@ func startWireModelPickerTestServer(
 		ControlURL:       "https://controlplane.tailscale.com",
 	})
 	sockPath := filepath.Join(dir, "s.sock")
-	srv, err := kongd.NewServer(kongd.Config{
+	srv, err := kongd.NewServer(kongrpc.Config{
 		StateDir:       dir,
 		SocketPath:     sockPath,
 		Endpoint:       "unix://" + sockPath,
@@ -190,10 +191,10 @@ func startWireModelPickerTestServer(
 
 	connectCtx, cancelConnect := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancelConnect()
-	var cli *kongd.Client
+	var cli *kongrpc.Client
 	for range 80 {
-		c, cErr := kongd.ConnectControl(connectCtx, kongd.ClientOptions{
-			Config: kongd.Config{
+		c, cErr := kongrpc.ConnectControl(connectCtx, kongrpc.ClientOptions{
+			Config: kongrpc.Config{
 				StateDir:   dir,
 				SocketPath: sockPath,
 				Endpoint:   "unix://" + sockPath,
@@ -217,7 +218,7 @@ func startWireModelPickerTestServer(
 		<-doneSrv
 	})
 
-	var st kongd.ServerStatus
+	var st kongrpc.ServerStatus
 	if _, err := cli.Call(connectCtx, "server.status", nil, &st); err != nil {
 		t.Fatalf("server.status(%s): %v", hostname, err)
 	}
@@ -404,13 +405,13 @@ func TestRealTwoServerRemoteModelPickerAndFavoritesIsolation(t *testing.T) {
 	localNC := srvLocal.RedactedNodeConfig()
 	localNC.OnboardingCompleted = true
 	localNC.Integrations.FavoriteModels = slices.Clone(localFavs)
-	if _, err := cliLocal.Call(ctx, "config.node.set", kongd.NodeConfigSetInput{Config: localNC}, nil); err != nil {
+	if _, err := cliLocal.Call(ctx, "config.node.set", kongrpc.NodeConfigSetInput{Config: localNC}, nil); err != nil {
 		t.Fatalf("local config.node.set: %v", err)
 	}
 	magicNC := srvMagic.RedactedNodeConfig()
 	magicNC.OnboardingCompleted = true
 	magicNC.Integrations.FavoriteModels = slices.Clone(magicInitFavs)
-	if _, err := cliMagic.Call(ctx, "config.node.set", kongd.NodeConfigSetInput{Config: magicNC}, nil); err != nil {
+	if _, err := cliMagic.Call(ctx, "config.node.set", kongrpc.NodeConfigSetInput{Config: magicNC}, nil); err != nil {
 		t.Fatalf("magic config.node.set: %v", err)
 	}
 
@@ -438,8 +439,8 @@ func TestRealTwoServerRemoteModelPickerAndFavoritesIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("MintPairedClient: %v", err)
 	}
-	if _, err := cliLocal.CallRaw(ctx, "hosts.put", kongd.HostsPutInput{
-		Host: kongd.HostRecord{
+	if _, err := cliLocal.CallRaw(ctx, "hosts.put", kongrpc.HostsPutInput{
+		Host: kongrpc.HostRecord{
 			ID:        magicNodeID,
 			Label:     "build-pc",
 			Endpoints: []string{tcpMagic},
@@ -452,7 +453,7 @@ func TestRealTwoServerRemoteModelPickerAndFavoritesIsolation(t *testing.T) {
 	deadline := time.Now().Add(8 * time.Second)
 	magicOnline := false
 	for time.Now().Before(deadline) {
-		var list kongd.MeshNodesListOutput
+		var list kongrpc.MeshNodesListOutput
 		if _, err := cliLocal.Call(ctx, "mesh.nodes.list", nil, &list); err == nil {
 			for _, n := range list.Nodes {
 				if n.ID == magicNodeID && n.Online && len(n.AgentIndex.Projects) > 0 {
@@ -467,7 +468,7 @@ func TestRealTwoServerRemoteModelPickerAndFavoritesIsolation(t *testing.T) {
 		time.Sleep(30 * time.Millisecond)
 	}
 	if !magicOnline {
-		var finalList kongd.MeshNodesListOutput
+		var finalList kongrpc.MeshNodesListOutput
 		_, _ = cliLocal.Call(ctx, "mesh.nodes.list", nil, &finalList)
 		raw, _ := json.Marshal(finalList)
 		t.Fatalf("build-pc did not come online with DeepFace project in srvLocal PeerHub; nodes=%s", string(raw))
@@ -476,7 +477,7 @@ func TestRealTwoServerRemoteModelPickerAndFavoritesIsolation(t *testing.T) {
 	// Verify MeshProfile sync does NOT cross-contaminate NodeConfig.Integrations.FavoriteModels.
 	mp := srvLocal.MeshProfileSnapshot()
 	mp.Interface.FontSize = 15
-	if _, err := cliLocal.Call(ctx, "config.mesh.set", kongd.MeshProfileSetInput{Profile: mp}, nil); err != nil {
+	if _, err := cliLocal.Call(ctx, "config.mesh.set", kongrpc.MeshProfileSetInput{Profile: mp}, nil); err != nil {
 		t.Fatalf("config.mesh.set: %v", err)
 	}
 	if got := srvMagic.RedactedNodeConfig().Integrations.FavoriteModels; !slices.Equal(got, magicInitFavs) {
@@ -491,13 +492,13 @@ func TestRealTwoServerRemoteModelPickerAndFavoritesIsolation(t *testing.T) {
 	a.motion = int(motionOff)
 	a.server.gen = 1
 	uiSock := filepath.Join(dirLocal, "s.sock")
-	uiCli, err := kongd.ConnectControl(ctx, kongd.ClientOptions{
-		Config: kongd.Config{
+	uiCli, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
+		Config: kongrpc.Config{
 			StateDir:   dirLocal,
 			SocketPath: uiSock,
 			Endpoint:   "unix://" + uiSock,
 		},
-		OnEvent: func(ev kongd.SequencedEvent) {
+		OnEvent: func(ev kongrpc.SequencedEvent) {
 			a.handleGatewaySequencedEvent(1, ev)
 		},
 	})

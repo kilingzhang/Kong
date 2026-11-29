@@ -1,6 +1,7 @@
 package main
 
 import (
+	"kong/internal/client/agentchat"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
 	"kong/internal/usagesvc"
@@ -222,7 +223,7 @@ func formatAgentReconnectNotice(tx locales.Messages, sv *agentSessionView) strin
 	if sv.hydration.retryAttempt > 0 && sv.hydration.retryMax > 0 {
 		return tx.AgentReconnectingProgressFmt(strconv.Itoa(sv.hydration.retryAttempt), strconv.Itoa(sv.hydration.retryMax))
 	}
-	if _, _, detail, isReconnect := parseAgentReconnectProgress(sv.hydration.retryNotice); isReconnect {
+	if _, _, detail, isReconnect := agentchat.ParseReconnectProgress(sv.hydration.retryNotice); isReconnect {
 		if detail == "" {
 			return tx.AgentReconnectingGeneric()
 		}

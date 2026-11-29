@@ -1,6 +1,8 @@
-package agentsvc
+package agentsvc_test
 
 import (
+	"kong/internal/agentsvc"
+	"kong/internal/agentsvc/codex"
 	"context"
 	"encoding/json"
 	"os"
@@ -9,23 +11,21 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dominicnunez/codex-sdk-go/appserver"
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 )
 
 type promptSuggestionTestEnv struct {
-	svc      *Service
-	tr       *mockTransport
+	svc      *agentsvc.Service
+	tr       *codexMockTransport
 	stateDir string
 	repoDir  string
-	eventsCh chan SessionEvent
+	eventsCh chan agentsvc.SessionEvent
 }
 
 func newPromptSuggestionTestEnv(
 	t *testing.T,
 	serverVersion string,
-	onEvent func(SessionEvent),
-	handler func(repoDir string, ctx context.Context, req protocol.Request) (protocol.Response, bool, error),
+	onEvent func(agentsvc.SessionEvent),
+	handler func(repoDir string, ctx context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error),
 ) promptSuggestionTestEnv {
 	t.Helper()
 	tmp := t.TempDir()
@@ -33,35 +33,34 @@ func newPromptSuggestionTestEnv(
 	if err := os.MkdirAll(repoDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	tr := &mockTransport{}
-	client := protocol.NewClient(tr)
-	proc := appserver.NewProcessFromClient(client)
-	var extra func(context.Context, protocol.Request) (protocol.Response, bool, error)
+	tr := &codexMockTransport{}
+	var extra func(context.Context, agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error)
 	if handler != nil {
-		extra = func(ctx context.Context, req protocol.Request) (protocol.Response, bool, error) {
+		extra = func(ctx context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
 			return handler(repoDir, ctx, req)
 		}
 	}
 	m2BaseTransportHandlers(repoDir, tr, extra)
 
-	var eventsCh chan SessionEvent
+	var eventsCh chan agentsvc.SessionEvent
 	if onEvent == nil {
-		eventsCh = make(chan SessionEvent, 32)
-		onEvent = func(ev SessionEvent) {
+		eventsCh = make(chan agentsvc.SessionEvent, 32)
+		onEvent = func(ev agentsvc.SessionEvent) {
 			eventsCh <- ev
 		}
 	}
-	svc, err := New(Options{
+	svc, err := agentsvc.New(agentsvc.Options{
 		StateDir:       tmp,
 		ServerVersion:  serverVersion,
 		OnSessionEvent: onEvent,
-		ProcessFactory: func(context.Context) (*appserver.Process, string, error) {
-			return proc, "mock-codex", nil
+		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
+			return tr, "mock-codex", nil
 		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	svc.RegisterDriver(codex.NewDriver(codex.Options{Service: svc}))
 	t.Cleanup(func() { _ = svc.Close() })
 	return promptSuggestionTestEnv{svc: svc, tr: tr, stateDir: tmp, repoDir: repoDir, eventsCh: eventsCh}
 }
@@ -74,15 +73,15 @@ func TestPromptSuggestionSamplingAndGating(t *testing.T) {
 			mu          sync.Mutex
 			sampleCalls int
 		)
-		env := newPromptSuggestionTestEnv(t, "0.169.0", nil, func(_ string, ctx context.Context, req protocol.Request) (protocol.Response, bool, error) {
+		env := newPromptSuggestionTestEnv(t, "0.169.0", nil, func(_ string, ctx context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
 			if req.Method == "thread/sample" {
 				mu.Lock()
 				sampleCalls++
 				mu.Unlock()
 				b, _ := json.Marshal(map[string]any{"responseId": "r1", "sourceTurnId": "turn-m2-1", "text": "Run tests"})
-				return protocol.Response{ID: req.ID, Result: b}, true, nil
+				return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, true, nil
 			}
-			return protocol.Response{}, false, nil
+			return agentsvc.MockJSONRPCResponse{}, false, nil
 		})
 		svc, tr, repoDir := env.svc, env.tr, env.repoDir
 
@@ -100,7 +99,7 @@ func TestPromptSuggestionSamplingAndGating(t *testing.T) {
 		if _, _, err := svc.StartTurn(ctx, sess.ID, "hello", "", ""); err != nil {
 			t.Fatal(err)
 		}
-		tr.emitNotify(ctx, protocol.NotifyTurnCompleted, map[string]any{
+		tr.emitNotify(ctx, "turn/completed", map[string]any{
 			"threadId": "thr-m2",
 			"turn":     map[string]any{"id": "turn-m2-1", "status": "completed", "items": []any{}},
 		})
@@ -120,7 +119,7 @@ func TestPromptSuggestionSamplingAndGating(t *testing.T) {
 			sampleReqs []threadSampleParams
 			reqIDs     []any
 		)
-		env := newPromptSuggestionTestEnv(t, "0.169.0", nil, func(repoDir string, ctx context.Context, req protocol.Request) (protocol.Response, bool, error) {
+		env := newPromptSuggestionTestEnv(t, "0.169.0", nil, func(repoDir string, ctx context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
 			switch req.Method {
 			case "thread/sample":
 				var p threadSampleParams
@@ -134,7 +133,7 @@ func TestPromptSuggestionSamplingAndGating(t *testing.T) {
 					"sourceTurnId": p.ExpectedTurnID,
 					"text":         "  Run go test ./... and inspect failures  ",
 				})
-				return protocol.Response{ID: req.ID, Result: b}, true, nil
+				return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, true, nil
 			case "thread/read":
 				b, _ := json.Marshal(map[string]any{
 					"thread": m2ThreadWire("thr-m2", repoDir, []any{
@@ -145,13 +144,13 @@ func TestPromptSuggestionSamplingAndGating(t *testing.T) {
 						},
 					}),
 				})
-				return protocol.Response{ID: req.ID, Result: b}, true, nil
+				return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, true, nil
 			}
-			return protocol.Response{}, false, nil
+			return agentsvc.MockJSONRPCResponse{}, false, nil
 		})
 		svc, tr, tmp, repoDir, eventsCh := env.svc, env.tr, env.stateDir, env.repoDir, env.eventsCh
 
-		st := svc.ConfigureExperimental(ExperimentalConfig{PromptSuggestions: true})
+		st := svc.ConfigureExperimental(agentsvc.ExperimentalConfig{PromptSuggestions: true})
 		if !st.Config.PromptSuggestions || !st.SupportsPromptSuggestion {
 			t.Fatalf("unexpected experimental status: %+v", st)
 		}
@@ -167,12 +166,12 @@ func TestPromptSuggestionSamplingAndGating(t *testing.T) {
 		if _, _, err := svc.StartTurn(ctx, sess.ID, "explain codebase", "", ""); err != nil {
 			t.Fatal(err)
 		}
-		tr.emitNotify(ctx, protocol.NotifyTurnCompleted, map[string]any{
+		tr.emitNotify(ctx, "turn/completed", map[string]any{
 			"threadId": "thr-m2",
 			"turn":     map[string]any{"id": "turn-m2-1", "status": "completed", "items": []any{}},
 		})
 
-		ev := batch1SessionEventWait(t, eventsCh, func(ev SessionEvent) bool {
+		ev := batch1SessionEventWait(t, eventsCh, func(ev agentsvc.SessionEvent) bool {
 			return ev.Type == "prompt_suggestion"
 		})
 		if ev.TurnID != "turn-m2-1" || ev.Text != "Run go test ./... and inspect failures" {
@@ -186,7 +185,7 @@ func TestPromptSuggestionSamplingAndGating(t *testing.T) {
 		if len(gotReqs) != 1 {
 			t.Fatalf("expected 1 thread/sample call, got %d", len(gotReqs))
 		}
-		if gotReqs[0].ThreadID != "thr-m2" || gotReqs[0].ExpectedTurnID != "turn-m2-1" || gotReqs[0].Effort != "low" || gotReqs[0].Prompt != PromptSuggestionPrompt {
+		if gotReqs[0].ThreadID != "thr-m2" || gotReqs[0].ExpectedTurnID != "turn-m2-1" || gotReqs[0].Effort != "low" || gotReqs[0].Prompt != agentsvc.PromptSuggestionPrompt {
 			t.Fatalf("unexpected thread/sample params: %+v", gotReqs[0])
 		}
 		if idStr, ok := gotIDs[0].(string); !ok || idStr == "" {
@@ -202,10 +201,11 @@ func TestPromptSuggestionSamplingAndGating(t *testing.T) {
 		}
 
 		// Re-initializing Service reads persisted experimental config from stateDir.
-		svc2, err := New(Options{StateDir: tmp})
+		svc2, err := agentsvc.New(agentsvc.Options{StateDir: tmp})
 		if err != nil {
 			t.Fatal(err)
 		}
+		svc2.RegisterDriver(codex.NewDriver(codex.Options{Service: svc2}))
 		defer svc2.Close()
 		if !svc2.PromptSuggestionsEnabled() {
 			t.Fatal("expected persisted experimental config reloaded on startup")
@@ -217,17 +217,17 @@ func TestPromptSuggestionSamplingAndGating(t *testing.T) {
 			mu          sync.Mutex
 			sampleCalls int
 		)
-		env := newPromptSuggestionTestEnv(t, "0.164.0", nil, func(_ string, ctx context.Context, req protocol.Request) (protocol.Response, bool, error) {
+		env := newPromptSuggestionTestEnv(t, "0.164.0", nil, func(_ string, ctx context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
 			if req.Method == "thread/sample" {
 				mu.Lock()
 				sampleCalls++
 				mu.Unlock()
 			}
-			return protocol.Response{}, false, nil
+			return agentsvc.MockJSONRPCResponse{}, false, nil
 		})
 		svc, tr, repoDir := env.svc, env.tr, env.repoDir
 
-		st := svc.ConfigureExperimental(ExperimentalConfig{PromptSuggestions: true})
+		st := svc.ConfigureExperimental(agentsvc.ExperimentalConfig{PromptSuggestions: true})
 		if st.SupportsPromptSuggestion {
 			t.Fatalf("expected SupportsPromptSuggestion=false for 0.164.0")
 		}
@@ -242,7 +242,7 @@ func TestPromptSuggestionSamplingAndGating(t *testing.T) {
 		if _, _, err := svc.StartTurn(ctx, sess.ID, "hello", "", ""); err != nil {
 			t.Fatal(err)
 		}
-		tr.emitNotify(ctx, protocol.NotifyTurnCompleted, map[string]any{
+		tr.emitNotify(ctx, "turn/completed", map[string]any{
 			"threadId": "thr-m2",
 			"turn":     map[string]any{"id": "turn-m2-1", "status": "completed", "items": []any{}},
 		})
@@ -261,18 +261,18 @@ func TestPromptSuggestionSamplingAndGating(t *testing.T) {
 			mu          sync.Mutex
 			sampleCalls int
 		)
-		env := newPromptSuggestionTestEnv(t, "0.169.0", nil, func(_ string, ctx context.Context, req protocol.Request) (protocol.Response, bool, error) {
+		env := newPromptSuggestionTestEnv(t, "0.169.0", nil, func(_ string, ctx context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
 			if req.Method == "thread/sample" {
 				mu.Lock()
 				sampleCalls++
 				mu.Unlock()
 			}
-			return protocol.Response{}, false, nil
+			return agentsvc.MockJSONRPCResponse{}, false, nil
 		})
 		svc, tr, repoDir := env.svc, env.tr, env.repoDir
 
 		svc.SetPromptSuggestionsEnabled(true)
-		proj, _, err := svc.store.EnsureCreationProject(CreationProjectName, repoDir)
+		proj, _, err := svc.TestStore().EnsureCreationProject(agentsvc.CreationProjectName, repoDir)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -286,7 +286,7 @@ func TestPromptSuggestionSamplingAndGating(t *testing.T) {
 		if _, _, err := svc.StartTurn(ctx, sess.ID, "patch app", "", ""); err != nil {
 			t.Fatal(err)
 		}
-		tr.emitNotify(ctx, protocol.NotifyTurnCompleted, map[string]any{
+		tr.emitNotify(ctx, "turn/completed", map[string]any{
 			"threadId": "thr-m2",
 			"turn":     map[string]any{"id": "turn-m2-1", "status": "completed", "items": []any{}},
 		})
@@ -305,7 +305,7 @@ func TestPromptSuggestionSamplingAndGating(t *testing.T) {
 		releaseSample := make(chan struct{})
 		cancelCh := make(chan string, 1)
 
-		env := newPromptSuggestionTestEnv(t, "0.169.0", nil, func(_ string, ctx context.Context, req protocol.Request) (protocol.Response, bool, error) {
+		env := newPromptSuggestionTestEnv(t, "0.169.0", nil, func(_ string, ctx context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
 			switch req.Method {
 			case "thread/sample":
 				select {
@@ -315,10 +315,10 @@ func TestPromptSuggestionSamplingAndGating(t *testing.T) {
 				select {
 				case <-releaseSample:
 				case <-ctx.Done():
-					return protocol.Response{}, true, ctx.Err()
+					return agentsvc.MockJSONRPCResponse{}, true, ctx.Err()
 				}
 				b, _ := json.Marshal(map[string]any{"responseId": "r-stale", "sourceTurnId": "turn-m2-1", "text": "Stale suggestion"})
-				return protocol.Response{ID: req.ID, Result: b}, true, nil
+				return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, true, nil
 			case "thread/sample/cancel":
 				var p struct {
 					RequestID string `json:"requestId"`
@@ -328,9 +328,9 @@ func TestPromptSuggestionSamplingAndGating(t *testing.T) {
 				case cancelCh <- p.RequestID:
 				default:
 				}
-				return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, true, nil
+				return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, true, nil
 			}
-			return protocol.Response{}, false, nil
+			return agentsvc.MockJSONRPCResponse{}, false, nil
 		})
 		svc, tr, repoDir, eventsCh := env.svc, env.tr, env.repoDir, env.eventsCh
 
@@ -346,7 +346,7 @@ func TestPromptSuggestionSamplingAndGating(t *testing.T) {
 		if _, _, err := svc.StartTurn(ctx, sess.ID, "turn 1", "", ""); err != nil {
 			t.Fatal(err)
 		}
-		tr.emitNotify(ctx, protocol.NotifyTurnCompleted, map[string]any{
+		tr.emitNotify(ctx, "turn/completed", map[string]any{
 			"threadId": "thr-m2",
 			"turn":     map[string]any{"id": "turn-m2-1", "status": "completed", "items": []any{}},
 		})
@@ -396,11 +396,11 @@ func TestPromptSuggestionSamplingAndGating(t *testing.T) {
 		if _, _, err := svc.StartTurn(ctx, sess.ID, "turn 1", "", ""); err != nil {
 			t.Fatal(err)
 		}
-		tr.emitNotify(ctx, protocol.NotifyTurnCompleted, map[string]any{
+		tr.emitNotify(ctx, "turn/completed", map[string]any{
 			"threadId": "thr-m2",
 			"turn":     map[string]any{"id": "turn-m2-1", "status": "completed", "items": []any{}},
 		})
-		tr.emitNotify(ctx, protocol.NotifyThreadPredictionUpdated, map[string]any{
+		tr.emitNotify(ctx, "thread/prediction/updated", map[string]any{
 			"threadId":     "thr-m2",
 			"sourceTurnId": "turn-m2-1",
 			"result": map[string]any{
@@ -409,7 +409,7 @@ func TestPromptSuggestionSamplingAndGating(t *testing.T) {
 			},
 		})
 
-		ev := batch1SessionEventWait(t, eventsCh, func(ev SessionEvent) bool {
+		ev := batch1SessionEventWait(t, eventsCh, func(ev agentsvc.SessionEvent) bool {
 			return ev.Type == "prompt_suggestion"
 		})
 		if ev.TurnID != "turn-m2-1" || ev.Text != "Commit the changes and open a PR" {
@@ -419,8 +419,8 @@ func TestPromptSuggestionSamplingAndGating(t *testing.T) {
 
 	t.Run("driver prompt_suggestion before and after turn completion persists for hydrate and attach", func(t *testing.T) {
 		var mu sync.Mutex
-		var events []SessionEvent
-		env := newPromptSuggestionTestEnv(t, "0.169.0", func(ev SessionEvent) {
+		var events []agentsvc.SessionEvent
+		env := newPromptSuggestionTestEnv(t, "0.169.0", func(ev agentsvc.SessionEvent) {
 			mu.Lock()
 			events = append(events, ev)
 			mu.Unlock()
@@ -432,23 +432,23 @@ func TestPromptSuggestionSamplingAndGating(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+		sess, _, err := svc.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
 			ProjectID: proj.ID,
 			Title:     "Claude Session",
-			Engine:    EngineClaude,
+			Engine:    agentsvc.EngineClaude,
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
 
 		// 1. Driver emits prompt_suggestion BEFORE turn_completed while activeTurnBySession is set.
-		p := svc.beginTurnStart(sess.ID)
-		svc.finishTurnStart(sess.ID, p, "claude-turn-1")
-		svc.handleDriverSessionEvent(sess.ID, SessionEvent{
+		p := svc.TestBeginTurnStart(sess.ID, "")
+		svc.TestFinishTurnStart(sess.ID, p, "claude-turn-1")
+		svc.TestHandleDriverSessionEvent(sess.ID, agentsvc.SessionEvent{
 			Type:   "turn_started",
 			TurnID: "claude-turn-1",
 		})
-		svc.handleDriverSessionEvent(sess.ID, SessionEvent{
+		svc.TestHandleDriverSessionEvent(sess.ID, agentsvc.SessionEvent{
 			Type:   "prompt_suggestion",
 			TurnID: "claude-turn-1",
 			Text:   "Run focused Claude tests",
@@ -462,7 +462,7 @@ func TestPromptSuggestionSamplingAndGating(t *testing.T) {
 		}
 		mu.Unlock()
 
-		svc.handleDriverSessionEvent(sess.ID, SessionEvent{
+		svc.TestHandleDriverSessionEvent(sess.ID, agentsvc.SessionEvent{
 			Type:   "turn_completed",
 			TurnID: "claude-turn-1",
 			Status: "completed",
@@ -500,7 +500,7 @@ func TestPromptSuggestionSamplingAndGating(t *testing.T) {
 		}
 
 		// Calling maybeSamplePromptSuggestion on a non-Codex session must not wipe the suggestion.
-		svc.maybeSamplePromptSuggestion(sess, "claude-native-1", "claude-turn-1")
+		svc.TestMaybeSamplePromptSuggestion(sess, "claude-native-1", "claude-turn-1")
 
 		if ps := svc.PromptSuggestionForAttach(sess.ID); ps == nil || ps.TurnID != "claude-turn-1" || ps.Text != "Run focused Claude tests" {
 			t.Fatalf("expected PromptSuggestionForAttach for Claude, got %+v", ps)
@@ -514,7 +514,7 @@ func TestPromptSuggestionSamplingAndGating(t *testing.T) {
 		}
 
 		// 2. Driver emits updated prompt_suggestion AFTER turn_completed while idle.
-		svc.handleDriverSessionEvent(sess.ID, SessionEvent{
+		svc.TestHandleDriverSessionEvent(sess.ID, agentsvc.SessionEvent{
 			Type:   "prompt_suggestion",
 			TurnID: "claude-turn-1",
 			Text:   "Inspect git diff",

@@ -15,6 +15,7 @@ import (
 
 	"kong/internal/applecloud"
 	"kong/internal/kongdb"
+	"kong/internal/kongrpc"
 )
 
 type meshNetworkWatcher interface {
@@ -35,16 +36,20 @@ type meshRegistrar struct {
 	applyRemotePeers func([]applecloud.CloudNodeEntry)
 	revokeForAccount func(context.Context, string) error
 	onNetworkChanged func()
+	onSystemSleep    func()
+	onSystemWake     func()
+	onSystemPowerOff func()
 	logf             func(string, ...any)
 	now              func() time.Time
 	heartbeat        time.Duration
 	opTimeout        time.Duration
 	retryBackoff     func(int) time.Duration
 
-	wake    chan struct{}
-	syncReq chan chan error
-	cancel  context.CancelFunc
-	done    chan struct{}
+	wake       chan struct{}
+	syncReq    chan chan error
+	publishReq chan chan error
+	cancel     context.CancelFunc
+	done       chan struct{}
 
 	published        bool
 	lastPublishedSig string
@@ -96,6 +101,7 @@ func newMeshRegistrar(
 		retryBackoff:     defaultMeshRetryBackoff,
 		wake:             make(chan struct{}, 1),
 		syncReq:          make(chan chan error, 4),
+		publishReq:       make(chan chan error, 2),
 		done:             make(chan struct{}),
 	}
 }
@@ -112,6 +118,7 @@ func (r *meshRegistrar) start(parent context.Context) {
 func (r *meshRegistrar) watchNetwork(ctx context.Context, watcher meshNetworkWatcher) {
 	var netDebounce *time.Timer
 	var ckDebounce *time.Timer
+	var wakeDebounce *time.Timer
 	defer func() {
 		if netDebounce != nil {
 			netDebounce.Stop()
@@ -119,12 +126,36 @@ func (r *meshRegistrar) watchNetwork(ctx context.Context, watcher meshNetworkWat
 		if ckDebounce != nil {
 			ckDebounce.Stop()
 		}
+		if wakeDebounce != nil {
+			wakeDebounce.Stop()
+		}
 	}()
 	for sig, err := range watcher.WatchNetwork(ctx) {
 		if ctx.Err() != nil || err != nil {
 			return
 		}
-		if sig == "icloud-ck-change" {
+		switch sig {
+		case "os-will-sleep":
+			if r.onSystemSleep != nil {
+				go r.onSystemSleep()
+			}
+			continue
+		case "os-will-poweroff":
+			if r.onSystemPowerOff != nil {
+				go r.onSystemPowerOff()
+			}
+			continue
+		case "os-did-wake":
+			if wakeDebounce != nil {
+				wakeDebounce.Stop()
+			}
+			wakeDebounce = time.AfterFunc(300*time.Millisecond, func() {
+				if ctx.Err() == nil && r.onSystemWake != nil {
+					r.onSystemWake()
+				}
+			})
+			continue
+		case "icloud-ck-change":
 			if ckDebounce != nil {
 				ckDebounce.Stop()
 			}
@@ -262,6 +293,11 @@ func (r *meshRegistrar) run(ctx context.Context) {
 			_ = runCycle(true)
 		case <-r.wake:
 			_ = runCycle(true)
+		case reply := <-r.publishReq:
+			opCtx, cancel := r.opContext(ctx)
+			err := r.publishOnly(opCtx)
+			cancel()
+			reply <- err
 		case reply := <-r.syncReq:
 			waiters := []chan error{reply}
 			for {
@@ -377,7 +413,7 @@ func (r *meshRegistrar) pruneSupersededSelfEntries(
 	if len(peers) == 0 {
 		return peers
 	}
-	var selfCard NodeCard
+	var selfCard kongrpc.NodeCard
 	if err := json.Unmarshal([]byte(selfEntry.NodeCardJSON), &selfCard); err != nil {
 		return peers
 	}
@@ -394,12 +430,12 @@ func (r *meshRegistrar) pruneSupersededSelfEntries(
 
 	filtered := make([]applecloud.CloudNodeEntry, 0, len(peers))
 	for _, peer := range peers {
-		var peerCard NodeCard
+		var peerCard kongrpc.NodeCard
 		if err := json.Unmarshal([]byte(peer.NodeCardJSON), &peerCard); err == nil {
 			if peerCard.HostID == "" {
 				peerCard.HostID = strings.TrimSpace(peer.HostID)
 			}
-			if IsSupersededSelfNodeCard(selfCard, peerCard, peer.UpdatedAtMs) {
+			if kongrpc.IsSupersededSelfNodeCard(selfCard, peerCard, peer.UpdatedAtMs) {
 				targetID := strings.TrimSpace(peer.HostID)
 				if targetID == "" {
 					targetID = strings.TrimSpace(peerCard.HostID)
@@ -430,15 +466,15 @@ func shouldDisableRealAppleCloudFor(testBinary, exitEmpty bool, stateDir string)
 		return false
 	}
 	return exitEmpty ||
-		IsIsolatedStateDir(stateDir) ||
+		kongrpc.IsIsolatedStateDir(stateDir) ||
 		strings.TrimSpace(os.Getenv("MYGO_AUTOMATION")) != ""
 }
 
 func (s *Server) shouldDisableRealAppleCloud() bool {
 	if s == nil {
-		return shouldDisableRealAppleCloudFor(isTestBinary(), false, "")
+		return shouldDisableRealAppleCloudFor(kongrpc.IsTestBinary(), false, "")
 	}
-	return shouldDisableRealAppleCloudFor(isTestBinary(), s.cfg.ExitEmpty, s.cfg.StateDir)
+	return shouldDisableRealAppleCloudFor(kongrpc.IsTestBinary(), s.cfg.ExitEmpty, s.cfg.StateDir)
 }
 
 func (s *Server) startMeshRegistrar(ctx context.Context) {
@@ -468,6 +504,9 @@ func (s *Server) startMeshRegistrar(ctx context.Context) {
 		s.revokeMeshCredentialForAccount,
 	)
 	registrar.onNetworkChanged = s.onOSNetworkChanged
+	registrar.onSystemSleep = func() { s.SetPowerSleeping(true) }
+	registrar.onSystemWake = func() { s.SetPowerSleeping(false) }
+	registrar.onSystemPowerOff = func() { s.ShutdownWithReason(kongrpc.StopReasonShutdown) }
 	if s.logger != nil {
 		registrar.logf = s.logger.Printf
 	}
@@ -486,7 +525,7 @@ func (s *Server) stopMeshRegistrar() {
 	s.meshSync.meshRegistrar = nil
 	s.mu.Unlock()
 	if registrar != nil {
-		registrar.stop()
+		registrar.stopWithPresence()
 	}
 }
 
@@ -505,18 +544,22 @@ func (s *Server) buildCloudNodeEntry(ctx context.Context, accountScope string) (
 	relaySecret := strings.TrimSpace(s.settings.RelayURL)
 	s.mu.Unlock()
 
+	if card.Presence.State == kongrpc.NodePresenceOnline {
+		card.Presence.HeartbeatAtMs = time.Now().UnixMilli()
+	}
 	cardBytes, err := json.Marshal(card)
 	if err != nil {
 		return applecloud.CloudNodeEntry{}, "", err
 	}
+	updatedMs := max(card.UpdatedAtMs, max(card.Presence.HeartbeatAtMs, card.Presence.StateChangedMs))
 	entry := applecloud.CloudNodeEntry{
 		HostID:       s.hostID,
 		NodeCardJSON: string(cardBytes),
 		AccessToken:  token,
 		RelaySecret:  relaySecret,
-		UpdatedAtMs:  card.UpdatedAtMs,
+		UpdatedAtMs:  updatedMs,
 	}
-	sig := card.contentDigest() + "|" + secretHash(token) + "|" + secretHash(relaySecret)
+	sig := card.ContentDigest() + "|" + secretHash(token) + "|" + secretHash(relaySecret)
 	return entry, sig, nil
 }
 
@@ -530,6 +573,8 @@ func (s *Server) applyICloudRemotePeers(entries []applecloud.CloudNodeEntry) {
 	changed, listOut := s.transports.hosts.reconcileICloudPeers(entries, s.hostID, optedOut)
 	if changed {
 		s.broadcastHostsChanged(listOut)
+	} else if len(entries) > 0 && s.transports.peerHub != nil {
+		go s.transports.peerHub.Reconcile()
 	}
 }
 
@@ -682,30 +727,30 @@ func (s *Server) ensureICloudMeshCredential(
 	label string,
 	existingID string,
 	accountScope string,
-) (string, PairedClientSummary, bool, error) {
+) (string, kongrpc.PairedClientSummary, bool, error) {
 	s.meshSync.meshSecretMu.Lock()
 	defer s.meshSync.meshSecretMu.Unlock()
 
 	currentScope, err := s.currentAppleCloudAccountScope(ctx)
 	if err != nil {
-		return "", PairedClientSummary{}, false, err
+		return "", kongrpc.PairedClientSummary{}, false, err
 	}
 	requestedScope := strings.TrimSpace(accountScope)
 	if requestedScope != "" && requestedScope != currentScope {
-		return "", PairedClientSummary{}, false, errors.New("requested iCloud account scope is stale")
+		return "", kongrpc.PairedClientSummary{}, false, errors.New("requested iCloud account scope is stale")
 	}
 	accountScope = currentScope
 	if accountScope == "" {
-		return "", PairedClientSummary{}, false, errors.New("iCloud account scope is unavailable")
+		return "", kongrpc.PairedClientSummary{}, false, errors.New("iCloud account scope is unavailable")
 	}
 
 	var idRow, hasIDRow = s.loadNodeIdentityRow()
 	if hasIDRow && strings.TrimSpace(idRow.ICloudAccountScope) != "" && strings.TrimSpace(idRow.ICloudAccountScope) != accountScope {
 		if err := s.revokeStoredICloudTokenLocked(idRow.ICloudTokenID); err != nil {
-			return "", PairedClientSummary{}, false, err
+			return "", kongrpc.PairedClientSummary{}, false, err
 		}
 		if err := s.revokeAllICloudTokensLocked(); err != nil {
-			return "", PairedClientSummary{}, false, err
+			return "", kongrpc.PairedClientSummary{}, false, err
 		}
 		idRow.ICloudAccountScope = ""
 		idRow.ICloudTokenID = ""
@@ -723,7 +768,7 @@ func (s *Server) ensureICloudMeshCredential(
 	}
 	token, summary, changed, err := s.transports.pairing.ensureSharedICloudToken(label, lookupID)
 	if err != nil {
-		return "", PairedClientSummary{}, false, err
+		return "", kongrpc.PairedClientSummary{}, false, err
 	}
 	if token == "" {
 		return "", summary, false, errors.New("iCloud Mesh credential token is unavailable")

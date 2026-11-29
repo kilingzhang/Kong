@@ -99,26 +99,202 @@ type agentPlanStep struct {
 	label string
 }
 
+func stripPlanStepListPrefix(s string) string {
+	if len(s) >= 2 && (s[0] == '-' || s[0] == '*' || s[0] == '+') && (s[1] == ' ' || s[1] == '\t') {
+		return strings.TrimSpace(s[2:])
+	}
+	digits := 0
+	for digits < len(s) && s[digits] >= '0' && s[digits] <= '9' {
+		digits++
+	}
+	if digits > 0 && digits+1 < len(s) && (s[digits] == '.' || s[digits] == ')') && (s[digits+1] == ' ' || s[digits+1] == '\t') {
+		return strings.TrimSpace(s[digits+2:])
+	}
+	return s
+}
+
 func parseAgentPlanBody(body string) (notes string, steps []agentPlanStep) {
 	var noteLines []string
+	markers := []struct {
+		prefix string
+		state  string
+	}{
+		{"[x] ", "done"},
+		{"[X] ", "done"},
+		{"[-] ", "doing"},
+		{"[›] ", "doing"},
+		{"[>] ", "doing"},
+		{"[~] ", "doing"},
+		{"[ ] ", "todo"},
+	}
 	for _, raw := range agentSplitLines(body) {
-		trimmed := strings.TrimSpace(raw)
-		cleaned := trimmed
-		if strings.HasPrefix(cleaned, "- ") || strings.HasPrefix(cleaned, "* ") {
-			cleaned = strings.TrimSpace(cleaned[2:])
+		cleaned := stripPlanStepListPrefix(strings.TrimSpace(raw))
+		matched := false
+		for _, m := range markers {
+			if rest, ok := strings.CutPrefix(cleaned, m.prefix); ok {
+				steps = append(steps, agentPlanStep{state: m.state, label: strings.TrimSpace(rest)})
+				matched = true
+				break
+			}
 		}
-		switch {
-		case strings.HasPrefix(cleaned, "[x] ") || strings.HasPrefix(cleaned, "[X] "):
-			steps = append(steps, agentPlanStep{state: "done", label: strings.TrimSpace(cleaned[4:])})
-		case strings.HasPrefix(cleaned, "[›] ") || strings.HasPrefix(cleaned, "[>] "):
-			steps = append(steps, agentPlanStep{state: "doing", label: strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(cleaned, "[›] "), "[>] "))})
-		case strings.HasPrefix(cleaned, "[ ] "):
-			steps = append(steps, agentPlanStep{state: "todo", label: strings.TrimSpace(cleaned[4:])})
-		default:
+		if !matched {
 			noteLines = append(noteLines, raw)
 		}
 	}
 	return strings.TrimSpace(strings.Join(noteLines, "\n")), steps
+}
+
+func agentChecklistSummary(body string) (done, total int, current string) {
+	if strings.TrimSpace(body) == "" {
+		return 0, 0, ""
+	}
+	_, steps := parseAgentPlanBody(body)
+	total = len(steps)
+	firstTodo := ""
+	for _, st := range steps {
+		switch st.state {
+		case "done":
+			done++
+		case "doing":
+			if current == "" {
+				current = firstSingleLine(st.label)
+			}
+		case "todo":
+			if firstTodo == "" {
+				firstTodo = firstSingleLine(st.label)
+			}
+		}
+	}
+	if current == "" {
+		current = firstTodo
+	}
+	return done, total, current
+}
+
+func matchMarkdownFenceLine(line string) (marker, info string, ok bool) {
+	i := 0
+	for i < len(line) && i < 3 && line[i] == ' ' {
+		i++
+	}
+	if i >= len(line) || (line[i] != '`' && line[i] != '~') {
+		return "", "", false
+	}
+	ch := line[i]
+	start := i
+	for i < len(line) && line[i] == ch {
+		i++
+	}
+	if i-start < 3 {
+		return "", "", false
+	}
+	return line[start:i], line[i:], true
+}
+
+func parseMarkdownHeadingLine(line string) (text string, empty bool, ok bool) {
+	i := 0
+	for i < len(line) && i < 3 && line[i] == ' ' {
+		i++
+	}
+	hashes := 0
+	for i+hashes < len(line) && hashes < 7 && line[i+hashes] == '#' {
+		hashes++
+	}
+	if hashes < 1 || hashes > 6 {
+		return "", false, false
+	}
+	pos := i + hashes
+	if pos == len(line) {
+		return "", true, true
+	}
+	if line[pos] != ' ' && line[pos] != '\t' {
+		return "", false, false
+	}
+	rest := strings.TrimSpace(line[pos:])
+	return rest, rest == "", true
+}
+
+func proposedPlanTitle(planMarkdown string) string {
+	fence := ""
+	for _, raw := range agentSplitLines(planMarkdown) {
+		marker, info, isFence := matchMarkdownFenceLine(raw)
+		if fence != "" {
+			if isFence && marker[0] == fence[0] && len(marker) >= len(fence) && strings.TrimSpace(info) == "" {
+				fence = ""
+			}
+			continue
+		}
+		if isFence && (marker[0] != '`' || !strings.ContainsRune(info, '`')) {
+			fence = marker
+			continue
+		}
+		if heading, empty, ok := parseMarkdownHeadingLine(raw); ok && !empty {
+			return heading
+		}
+	}
+	return ""
+}
+
+func stripDisplayedPlanMarkdown(planMarkdown string) string {
+	trimmed := strings.TrimRight(planMarkdown, " \t\r\n")
+	if trimmed == "" {
+		return ""
+	}
+	lines := strings.Split(trimmed, "\n")
+	for i := range lines {
+		lines[i] = strings.TrimRight(lines[i], "\r")
+	}
+	start := 0
+	for start < len(lines) {
+		if strings.TrimSpace(lines[start]) == "" {
+			start++
+			continue
+		}
+		if _, empty, ok := parseMarkdownHeadingLine(lines[start]); ok && empty {
+			start++
+			continue
+		}
+		break
+	}
+	if start < len(lines) {
+		if _, empty, ok := parseMarkdownHeadingLine(lines[start]); ok && !empty {
+			start++
+		}
+	}
+	for start < len(lines) && strings.TrimSpace(lines[start]) == "" {
+		start++
+	}
+	if start < len(lines) {
+		if heading, empty, ok := parseMarkdownHeadingLine(lines[start]); ok && !empty && strings.EqualFold(heading, "summary") {
+			start++
+			for start < len(lines) && strings.TrimSpace(lines[start]) == "" {
+				start++
+			}
+		}
+	}
+	return strings.TrimSpace(strings.Join(lines[start:], "\n"))
+}
+
+func agentPlanStepLabel(tx locales.Messages, item *agentRenderItem) string {
+	if item == nil {
+		return tx.AgentToolPlan()
+	}
+	if item.Source == "proposed" {
+		if title := proposedPlanTitle(item.Text); title != "" {
+			return title
+		}
+		if !item.Completed || item.Status == "running" {
+			return tx.AgentToolRunningProposedPlan()
+		}
+		return tx.AgentToolProposedPlan()
+	}
+	done, total, current := agentChecklistSummary(item.Text)
+	if total > 0 && current != "" {
+		return tx.AgentToolTasksCurrent(strconv.Itoa(done), strconv.Itoa(total), current)
+	}
+	if total > 0 {
+		return tx.AgentToolTasksDone(strconv.Itoa(done), strconv.Itoa(total))
+	}
+	return tx.AgentToolPlan()
 }
 
 func (a *app) prepareAgentPlanCard(
@@ -136,14 +312,20 @@ func (a *app) prepareAgentPlanCard(
 	}
 	notes, steps := parseAgentPlanBody(body)
 	if item.Source == "proposed" || len(steps) == 0 {
-		rawLines := agentSplitLines(body)
+		displayed := body
+		if item.Source == "proposed" && proposedPlanTitle(body) != "" {
+			if stripped := stripDisplayedPlanMarkdown(body); stripped != "" {
+				displayed = stripped
+			}
+		}
+		rawLines := agentSplitLines(displayed)
 		hasMore := len(rawLines) > 10
 		hidden := 0
 		if hasMore {
 			hidden = len(rawLines) - 7
 		}
 		renderBody := func(fullView bool) {
-			shown := body
+			shown := displayed
 			if hasMore && !fullView {
 				shown = strings.Join(rawLines[:7], "\n") + "\n\n…"
 			}
@@ -189,7 +371,9 @@ func (a *app) prepareAgentPlanCard(
 						case "done":
 							agentSettleCheckIcon.standardView(c, p.Success.Mix(tones.Secondary, 0.15))
 						case "doing":
-							agentPlanRunIcon.standardView(c, p.Accent)
+							ui.Box(c).Size(10, 10).Radius(5).Border(1.3, p.Accent).Center().Children(func() {
+								ui.Box(c).Size(4, 4).Radius(2).Background(p.Accent)
+							})
 						default:
 							ui.Box(c).Size(10, 10).Radius(5).Border(1.1, tones.Tertiary.Alpha(0.85))
 						}

@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"kong/locales"
 	"slices"
 	"strings"
@@ -78,9 +78,9 @@ func (a *app) runTargetBinaryRPC(driver, method string, payload any, timeout tim
 			})
 			return fmt.Errorf("offline")
 		}
-		var out agentsvc.CodexBinaryState
+		var out agentsvc.ProviderBinaryState
 		_, err := a.callServerNode(ctx, sid, method, payload, &out)
-		var refreshed agentsvc.CodexBinaryState
+		var refreshed agentsvc.ProviderBinaryState
 		var refreshedOK bool
 		if err != nil {
 			refCtx, refCancel := context.WithTimeout(context.Background(), 8*time.Second)
@@ -137,7 +137,7 @@ func (a *app) runTargetBinaryRPC(driver, method string, payload any, timeout tim
 					}
 				default:
 					if st.extKongBins.extCLIs == nil {
-						st.extKongBins.extCLIs = make(map[string]agentsvc.CodexBinaryState)
+						st.extKongBins.extCLIs = make(map[string]agentsvc.ProviderBinaryState)
 					}
 					cur := st.extKongBins.extCLIs[driver]
 					if err == nil {
@@ -202,12 +202,12 @@ func (a *app) resetRemoteRuntimePolicies(serverID string) {
 func (a *app) configureRemoteRuntimePolicies(remoteIDs []string, policy string, intervalHours float64, resetBinaryMode bool) {
 	autoUpdate := policy == agentsvc.BinaryUpdatePolicyAuto
 	type binCfgSnapshot struct {
-		codex agentsvc.CodexBinaryConfig
-		agy   agentsvc.CodexBinaryConfig
+		codex agentsvc.ProviderBinaryConfig
+		agy   agentsvc.ProviderBinaryConfig
 	}
 	snaps := make(map[string]binCfgSnapshot, len(remoteIDs))
 	for _, sid := range remoteIDs {
-		codexCfg := agentsvc.CodexBinaryConfig{
+		codexCfg := agentsvc.ProviderBinaryConfig{
 			Mode:               agentsvc.BinaryModeAuto,
 			Channel:            agentsvc.BinaryChannelStable,
 			AutoUpdateEngines:  autoUpdate,
@@ -241,13 +241,13 @@ func (a *app) configureRemoteRuntimePolicies(remoteIDs []string, policy string, 
 			return fmt.Errorf("offline")
 		}
 		snap := snaps[sid]
-		var cOut agentsvc.CodexBinaryState
+		var cOut agentsvc.ProviderBinaryState
 		if _, err := a.callServerNode(ctx, sid, "provider.binary.configure", map[string]any{"driver": agentsvc.EngineCodex, "config": snap.codex}, &cOut); err != nil {
 			return err
 		}
-		var aOut agentsvc.CodexBinaryState
+		var aOut agentsvc.ProviderBinaryState
 		_, _ = a.callServerNode(ctx, sid, "provider.binary.configure", map[string]any{"driver": agentsvc.EngineAntigravity, "config": snap.agy}, &aOut)
-		var extMap map[string]agentsvc.CodexBinaryState
+		var extMap map[string]agentsvc.ProviderBinaryState
 		_, _ = a.callServerNode(ctx, sid, "provider.binary.configure", map[string]any{
 			"driver":               "*",
 			"update_policy":        policy,
@@ -331,7 +331,7 @@ func (a *app) runTargetExtensionRPC(pluginID, action string, timeout time.Durati
 			}
 			caller := appNodeCaller{a: a, sid: localServerID}
 			applyUI, err := fn(ctx, caller)
-			var snap kongd.PluginCatalogOutput
+			var snap kongrpc.PluginCatalogOutput
 			_, _ = caller.Call(ctx, "plugin.catalog", nil, &snap)
 			a.runServerMain(func() {
 				if len(snap.Catalog) > 0 || len(snap.Extensions) > 0 {
@@ -361,7 +361,7 @@ func (a *app) runTargetExtensionRPC(pluginID, action string, timeout time.Durati
 		}
 		caller := appNodeCaller{a: a, sid: sid}
 		applyUI, err := fn(ctx, caller)
-		var snap kongd.PluginCatalogOutput
+		var snap kongrpc.PluginCatalogOutput
 		_, _ = caller.Call(ctx, "plugin.catalog", nil, &snap)
 		a.runServerMain(func() {
 			if st := a.remoteDeviceSettings(sid); st != nil {
@@ -575,29 +575,29 @@ func (a *app) renderRemoteNodeSharedDesktopSubpage(c *ui.Context, p uiPalette, c
 
 	settingsHeading(c, p, tx.SettingsRemoteSharingHeading(devLabel), true)
 	settingsCard(c, card, func() {
-		permRow := func(perm string, state kongd.RemoteHostPermissionState) {
+		permRow := func(perm string, state kongrpc.RemoteHostPermissionState) {
 			title := rhText("ScreenRecording")
-			if perm == string(kongd.RemoteHostPermissionAccessibility) {
+			if perm == string(kongrpc.RemoteHostPermissionAccessibility) {
 				title = rhText("Accessibility")
 			}
 			detail := rhText("NotGranted")
 			switch state {
-			case kongd.RemoteHostPermissionGranted:
+			case kongrpc.RemoteHostPermissionGranted:
 				detail = rhText("Granted")
-			case kongd.RemoteHostPermissionDenied:
+			case kongrpc.RemoteHostPermissionDenied:
 				detail = rhText("Denied")
-			case kongd.RemoteHostPermissionUnsupported:
+			case kongrpc.RemoteHostPermissionUnsupported:
 				detail = rhText("Unsupported")
 			}
 			settingsRow(c, p, title, detail, func() {
-				if state != kongd.RemoteHostPermissionGranted {
+				if state != kongrpc.RemoteHostPermissionGranted {
 					ui.Text(c, tx.SettingsTargetLocalMacOnly(devLabel)).FontSize(11.5).TextColor(p.Muted)
 				}
 			})
 		}
-		permRow(string(kongd.RemoteHostPermissionScreenRecording), st.remoteHost.ScreenRecording)
+		permRow(string(kongrpc.RemoteHostPermissionScreenRecording), st.remoteHost.ScreenRecording)
 		settingsRule(c, p)
-		permRow(string(kongd.RemoteHostPermissionAccessibility), st.remoteHost.Accessibility)
+		permRow(string(kongrpc.RemoteHostPermissionAccessibility), st.remoteHost.Accessibility)
 		settingsRule(c, p)
 		shareDetail := rhText("NotSharing")
 		if st.remoteHost.ActiveSessions > 0 {
@@ -616,7 +616,7 @@ func (a *app) renderRemoteNodeSharedDesktopSubpage(c *ui.Context, p uiPalette, c
 				Disabled(disabled || st.extCatalogState.remoteHostBusy).
 				OnChange(func() {
 					v := keepAwake
-					a.remoteServerConfigureUnlock(serverID, kongd.RemoteHostUnlockConfig{KeepAwake: &v})
+					a.remoteServerConfigureUnlock(serverID, kongrpc.RemoteHostUnlockConfig{KeepAwake: &v})
 				})
 		})
 		settingsRule(c, p)
@@ -635,7 +635,7 @@ func (a *app) renderRemoteNodeSharedDesktopSubpage(c *ui.Context, p uiPalette, c
 				Disabled(disabled || st.extCatalogState.remoteHostBusy || !st.remoteHost.AutoUnlockPasswordSet).
 				OnChange(func() {
 					v := autoUnlock
-					a.remoteServerConfigureUnlock(serverID, kongd.RemoteHostUnlockConfig{AutoUnlockEnabled: &v})
+					a.remoteServerConfigureUnlock(serverID, kongrpc.RemoteHostUnlockConfig{AutoUnlockEnabled: &v})
 				})
 		})
 		settingsRule(c, p)
@@ -646,7 +646,7 @@ func (a *app) renderRemoteNodeSharedDesktopSubpage(c *ui.Context, p uiPalette, c
 				Disabled(disabled || st.extCatalogState.remoteHostBusy).
 				OnChange(func() {
 					v := autoLock
-					a.remoteServerConfigureUnlock(serverID, kongd.RemoteHostUnlockConfig{AutoLockOnDisconnect: &v})
+					a.remoteServerConfigureUnlock(serverID, kongrpc.RemoteHostUnlockConfig{AutoLockOnDisconnect: &v})
 				})
 		})
 		if st.srvConn.remoteHostErr != "" {

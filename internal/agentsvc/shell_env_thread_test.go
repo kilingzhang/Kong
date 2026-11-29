@@ -1,6 +1,8 @@
-package agentsvc
+package agentsvc_test
 
 import (
+	"kong/internal/agentsvc"
+	"kong/internal/agentsvc/codex"
 	"context"
 	"encoding/json"
 	"os"
@@ -8,8 +10,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/dominicnunez/codex-sdk-go/appserver"
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 )
 
 type threadShellEnvCapture struct {
@@ -33,14 +33,14 @@ func shellEnvSetFromParams(raw json.RawMessage) map[string]string {
 	return params.Config.ShellEnvironmentPolicy.Set
 }
 
-func (c *threadShellEnvCapture) onSend(req protocol.Request) (protocol.Response, error) {
+func (c *threadShellEnvCapture) onSend(req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
 	switch req.Method {
 	case "account/read":
 		b, _ := json.Marshal(map[string]any{"requiresOpenaiAuth": false})
-		return protocol.Response{ID: req.ID, Result: b}, nil
+		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 	case "model/list":
 		b, _ := json.Marshal(map[string]any{"data": []any{}})
-		return protocol.Response{ID: req.ID, Result: b}, nil
+		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 	case "thread/start", "thread/resume":
 		set := shellEnvSetFromParams(req.Params)
 		c.mu.Lock()
@@ -64,12 +64,12 @@ func (c *threadShellEnvCapture) onSend(req protocol.Request) (protocol.Response,
 				"updatedAt": 1700000000, "ephemeral": false,
 			},
 		})
-		return protocol.Response{ID: req.ID, Result: b}, nil
+		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 	case "turn/start":
 		b, _ := json.Marshal(map[string]any{"turn": map[string]any{"id": "turn-shell-env", "status": "inProgress", "items": []any{}}})
-		return protocol.Response{ID: req.ID, Result: b}, nil
+		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 	}
-	return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+	return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
 }
 
 func (c *threadShellEnvCapture) snapshot() (starts, resumes []map[string]string) {
@@ -89,21 +89,21 @@ func TestSessionToolEnvTravelsWithEachAgentThread(t *testing.T) {
 		t.Fatal(err)
 	}
 	capture := &threadShellEnvCapture{}
-	tr := &mockTransport{onSend: func(_ context.Context, req protocol.Request) (protocol.Response, error) {
+	tr := &codexMockTransport{onSend: func(_ context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
 		return capture.onSend(req)
 	}}
-	proc := appserver.NewProcessFromClient(protocol.NewClient(tr))
-	svc, err := New(Options{
+	svc, err := agentsvc.New(agentsvc.Options{
 		StateDir:         filepath.Join(tmp, "state"),
 		ServerSocketPath: filepath.Join(tmp, "state", "server.sock"),
 		ServerEndpoint:   "unix://" + filepath.Join(tmp, "state", "server.sock"),
-		ProcessFactory: func(context.Context) (*appserver.Process, string, error) {
-			return proc, "/usr/local/bin/codex", nil
+		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
+			return tr, "/usr/local/bin/codex", nil
 		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	svc.RegisterDriver(codex.NewDriver(codex.Options{Service: svc}))
 	t.Cleanup(func() { _ = svc.Close() })
 	proj, _, err := svc.AddProject("Shell env", repoDir)
 	if err != nil {
@@ -113,7 +113,7 @@ func TestSessionToolEnvTravelsWithEachAgentThread(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.StartTurnWithOptions(context.Background(), sess.ID, "first", TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(context.Background(), sess.ID, "first", agentsvc.TurnOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	starts, resumes := capture.snapshot()
@@ -142,7 +142,7 @@ func TestSessionToolEnvTravelsWithEachAgentThread(t *testing.T) {
 	}
 
 	// A second turn with the same tool env reuses the loaded thread.
-	if _, _, err := svc.StartTurnWithOptions(context.Background(), sess.ID, "second", TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(context.Background(), sess.ID, "second", agentsvc.TurnOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	starts, resumes = capture.snapshot()

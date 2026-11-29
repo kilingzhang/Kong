@@ -12,10 +12,10 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
 	"kong/internal/termsvc"
 
 	"kong/internal/client/gateway"
+	"kong/internal/kongrpc"
 )
 
 func qualifyAgentIndex(serverID string, snap agentsvc.IndexSnapshot) agentsvc.IndexSnapshot {
@@ -96,12 +96,15 @@ func (a *app) resyncAgentIndexAsync(serverID string) {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 		var snap agentsvc.IndexSnapshot
-		if _, err := a.callAgentRPC(ctx, sid, "agent.index.list", kongd.AgentIndexListInput{OmitArchived: true}, &snap); err != nil {
+		if _, err := a.callAgentRPC(ctx, sid, "agent.index.list", kongrpc.AgentIndexListInput{OmitArchived: true}, &snap); err != nil {
 			return
 		}
 		a.postHubUIUpdate(func() {
 			if sid == localServerID {
 				a.recordLocalAgentIndex(snap)
+				a.syncLocalServerActiveTurnsFromIndex()
+				a.maybeApplyUpdateWhenIdle()
+				a.maybeAdvanceServerUpdate()
 				a.pruneStaleBlockSessions()
 				a.syncAgentAttachments()
 			} else {
@@ -708,7 +711,6 @@ func (a *app) rebuildMergedAgentIndex() {
 		merged.ArchivedSessions = append(merged.ArchivedSessions, idx.ArchivedSessions...)
 	}
 	a.gw.mu.RUnlock()
-
 	a.applyAgentIndex(merged)
 }
 

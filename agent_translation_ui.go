@@ -4,7 +4,7 @@ import (
 	"context"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"kong/internal/translate"
 	"kong/locales"
 	"strconv"
@@ -162,7 +162,7 @@ func (a *app) renderTranslationSummaryRow(c *ui.Context, p uiPalette) {
 // and AllowMeshBorrow bind directly to the selected mesh node's NodeConfig.
 type translationSettingsCardState struct {
 	target        string
-	nodeTrans     kongd.NodeTranslationServiceConfig
+	nodeTrans     kongrpc.NodeTranslationServiceConfig
 	hasKey        bool
 	keyErr        string
 	models        []string
@@ -257,7 +257,7 @@ func (a *app) renderTranslationSettingsMainCard(c *ui.Context, p uiPalette, _ ui
 					a.subsystems.translation.testProbe.models = nil
 					a.subsystems.translation.testProbe.modelsErr = ""
 					a.subsystems.translation.mu.Unlock()
-					a.commitNodeTranslationConfig(target, func(nt *kongd.NodeTranslationServiceConfig) {
+					a.commitNodeTranslationConfig(target, func(nt *kongrpc.NodeTranslationServiceConfig) {
 						nt.BaseURL = next
 						nt.Enabled = true
 					})
@@ -276,7 +276,7 @@ func (a *app) renderTranslationSettingsMainCard(c *ui.Context, p uiPalette, _ ui
 			borrowVal := nodeTrans.AllowMeshBorrow
 			sw := settingsSwitchKeyed(c.Key("ext-trans-allow-borrow-sw"), &borrowVal).Label(tx.ExtTransAllowMeshBorrowLabel())
 			sw.OnChange(func() {
-				a.commitNodeTranslationConfig(target, func(nt *kongd.NodeTranslationServiceConfig) {
+				a.commitNodeTranslationConfig(target, func(nt *kongrpc.NodeTranslationServiceConfig) {
 					nt.AllowMeshBorrow = borrowVal
 				})
 				a.invalidateAllWindows()
@@ -332,7 +332,7 @@ func (a *app) renderTranslationSettingsModelRow(c *ui.Context, p uiPalette, tx l
 				sel.OnChange(func() {
 					chosen := strings.TrimSpace(selVal)
 					a.subsystems.translation.modelDraft = chosen
-					a.commitNodeTranslationConfig(st.target, func(nt *kongd.NodeTranslationServiceConfig) {
+					a.commitNodeTranslationConfig(st.target, func(nt *kongrpc.NodeTranslationServiceConfig) {
 						nt.Model = chosen
 						nt.Enabled = true
 					})
@@ -507,7 +507,7 @@ func (a *app) refreshTranslationCacheStatsAsync() {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		var out kongd.TranslationCacheStatsOutput
+		var out kongrpc.TranslationCacheStatsOutput
 		_, err := a.callNode(ctx, target, "plugin.translation.cache.stats", nil, &out)
 		a.postTranslationUIUpdate(func() {
 			a.subsystems.translation.mu.Lock()
@@ -550,7 +550,7 @@ func (a *app) clearTranslationCacheAsync() {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		var out kongd.TranslationCacheClearOutput
+		var out kongrpc.TranslationCacheClearOutput
 		_, err := a.callNode(ctx, target, "plugin.translation.cache.clear", nil, &out)
 		a.postTranslationUIUpdate(func() {
 			a.subsystems.translation.mu.Lock()
@@ -764,6 +764,31 @@ func (a *app) renderTranslationAgentsMultiSelect(c *ui.Context, t *ui.Theme, p u
 // renderComposerTranslationErrorBar renders ONLY the inline fail-closed error bar
 // directly above the chat composer when an input translation fails, keeping resting
 // composer height completely clean (the controls live in renderTranslationSideOrb).
+func (a *app) recordComposerTranslationSendFailure(blockID, prompt string, steerNow bool, errMsg string) {
+	if a == nil || blockID == "" {
+		return
+	}
+	pv := a.agent.ensurePaneView(blockID)
+	pv.transUI.transErr = strings.TrimSpace(errMsg)
+	pv.transUI.transFailedDraft = prompt
+	pv.transUI.transFailedSteer = steerNow
+}
+
+func (a *app) recordFollowUpSendError(sv *agentSessionView, blockID, prompt string, steerNow bool, err error) {
+	if msg, isTransErr := translationSendErrorMessage(err); isTransErr {
+		if sv != nil {
+			sv.clearTurnError()
+			sv.contentSeq++
+		}
+		a.recordComposerTranslationSendFailure(blockID, prompt, steerNow, msg)
+		return
+	}
+	if sv != nil {
+		sv.setTurnError(a.formatAppError(err), "", "")
+		sv.contentSeq++
+	}
+}
+
 func (a *app) renderComposerTranslationErrorBar(c *ui.Context, p uiPalette, tones agentTones, tx locales.Messages, blk *UIBlock, pv *agentPaneView) {
 	if a == nil || blk == nil || pv == nil || !a.prefs.Translation.Enabled || pv.transUI.transErr == "" {
 		return

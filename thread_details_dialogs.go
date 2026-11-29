@@ -8,8 +8,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
 
+	"kong/internal/kongrpc"
 	"kong/internal/pathfmt"
 )
 
@@ -68,8 +68,8 @@ func (a *app) cachedLocalDevServers(chatBlk *UIBlock) []localDevServerEntry {
 	a.paneMaps.localServersCache.rootKey = cacheKey
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-		var out kongd.WorkspacePortsListOutput
-		_, err := a.callNode(ctx, sid, "workspace.ports.list", kongd.WorkspacePortsListInput{RootPath: cleanRoot}, &out)
+		var out kongrpc.WorkspacePortsListOutput
+		_, err := a.callNode(ctx, sid, "workspace.ports.list", kongrpc.WorkspacePortsListInput{RootPath: cleanRoot}, &out)
 		cancel()
 		var found []localDevServerEntry
 		if err == nil {
@@ -114,7 +114,7 @@ func (a *app) stopWorkspaceDevServer(chatBlk *UIBlock, pid int) {
 	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-		_, _, _ = a.callNodeRaw(ctx, sid, "workspace.ports.stop", kongd.WorkspacePortStopInput{
+		_, _, _ = a.callNodeRaw(ctx, sid, "workspace.ports.stop", kongrpc.WorkspacePortStopInput{
 			RootPath: cleanRoot,
 			PID:      pid,
 		})
@@ -153,7 +153,7 @@ func (a *app) openThreadDetailsScriptModal(pv *agentPaneView, editScript *agents
 	a.invalidateAllWindows()
 }
 
-func (a *app) openThreadDetailsCommitModal(blockID string, pv *agentPaneView, mode string, sid, root string, sum kongd.FSGitSummaryOutput) {
+func (a *app) openThreadDetailsCommitModal(blockID string, pv *agentPaneView, mode string, sid, root string, sum kongrpc.FSGitSummaryOutput) {
 	if pv == nil {
 		return
 	}

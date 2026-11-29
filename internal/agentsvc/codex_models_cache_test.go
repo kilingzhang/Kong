@@ -24,7 +24,7 @@ func TestCodexStatusDiskCacheAndDirtyCheckedBroadcast(t *testing.T) {
 	models1 := []ModelOption{
 		{Model: "gpt-5.4", DisplayName: "GPT-5.4", IsDefault: true, SupportedEfforts: []string{"low", "medium", "high"}},
 	}
-	svc1.recordCodexStatusCache("/usr/local/bin/codex", "0.200.0", AccountStatus{SignedIn: true, AccountLabel: "dev@example.test"}, models1)
+	svc1.RecordCodexStatusCache("/usr/local/bin/codex", "0.200.0", AccountStatus{SignedIn: true, AccountLabel: "dev@example.test"}, models1)
 
 	st1 := DaemonStatus{
 		Running:       true,
@@ -33,16 +33,16 @@ func TestCodexStatusDiskCacheAndDirtyCheckedBroadcast(t *testing.T) {
 		Account:       AccountStatus{SignedIn: true, AccountLabel: "dev@example.test"},
 		Models:        models1,
 	}
-	svc1.maybeBroadcastCodexStatus(st1)
-	svc1.maybeBroadcastCodexStatus(st1) // identical snapshot must be dirty-checked (0 extra broadcasts)
+	svc1.MaybeBroadcastCodexStatus(st1)
+	svc1.MaybeBroadcastCodexStatus(st1) // identical snapshot must be dirty-checked (0 extra broadcasts)
 	if got := broadcasts.Load(); got != 1 {
 		t.Fatalf("broadcasts after identical snapshot = %d, want 1", got)
 	}
 
-	models2 := append(cloneModelOptions(models1), ModelOption{Model: "gpt-5.4-pro", DisplayName: "GPT-5.4 Pro"})
+	models2 := append(CloneModelOptions(models1), ModelOption{Model: "gpt-5.4-pro", DisplayName: "GPT-5.4 Pro"})
 	st2 := st1
 	st2.Models = models2
-	svc1.maybeBroadcastCodexStatus(st2)
+	svc1.MaybeBroadcastCodexStatus(st2)
 	if got := broadcasts.Load(); got != 2 {
 		t.Fatalf("broadcasts after changed model list = %d, want 2", got)
 	}

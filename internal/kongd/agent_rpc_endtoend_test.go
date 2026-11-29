@@ -10,10 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dominicnunez/codex-sdk-go/appserver"
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
-
 	"kong/internal/agentsvc"
+	"kong/internal/kongrpc"
 )
 
 func TestBatch1AgentRPCMethodsEndToEnd(t *testing.T) {
@@ -24,8 +22,6 @@ func TestBatch1AgentRPCMethodsEndToEnd(t *testing.T) {
 	}
 
 	tr := &stubCodexTransport{}
-	client := protocol.NewClient(tr)
-	proc := appserver.NewProcessFromClient(client)
 
 	mockThread := func(id string) map[string]any {
 		return map[string]any{
@@ -45,14 +41,14 @@ func TestBatch1AgentRPCMethodsEndToEnd(t *testing.T) {
 		}
 	}
 
-	tr.onSend = func(ctx context.Context, req protocol.Request) (protocol.Response, error) {
+	tr.onSend = func(ctx context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
 		switch req.Method {
 		case "account/read":
 			b, _ := json.Marshal(map[string]any{"requiresOpenaiAuth": false})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "model/list":
 			b, _ := json.Marshal(map[string]any{"data": []any{}})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "thread/start":
 			b, _ := json.Marshal(map[string]any{
 				"approvalPolicy":    "on-request",
@@ -63,15 +59,15 @@ func TestBatch1AgentRPCMethodsEndToEnd(t *testing.T) {
 				"sandbox":           map[string]any{"type": "workspaceWrite"},
 				"thread":            mockThread("thr-rpc-1"),
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "turn/start":
 			b, _ := json.Marshal(map[string]any{
 				"turn": map[string]any{"id": "turn-rpc-1", "status": "inProgress", "items": []any{}},
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "thread/read":
 			b, _ := json.Marshal(map[string]any{"thread": mockThread("thr-rpc-1")})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "thread/resume":
 			b, _ := json.Marshal(map[string]any{
 				"approvalPolicy":    "on-request",
@@ -82,7 +78,7 @@ func TestBatch1AgentRPCMethodsEndToEnd(t *testing.T) {
 				"sandbox":           map[string]any{"type": "workspaceWrite"},
 				"thread":            mockThread("thr-rpc-1"),
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "thread/fork":
 			b, _ := json.Marshal(map[string]any{
 				"approvalPolicy":    "on-request",
@@ -93,18 +89,18 @@ func TestBatch1AgentRPCMethodsEndToEnd(t *testing.T) {
 				"sandbox":           map[string]any{"type": "workspaceWrite"},
 				"thread":            mockThread("thr-rpc-fork"),
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "thread/rollback", "thread/revert", "thread/metadata/update":
 			b, _ := json.Marshal(map[string]any{"thread": mockThread("thr-rpc-1")})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "thread/loaded/list":
 			b, _ := json.Marshal(map[string]any{"data": []string{"thr-rpc-1"}})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "thread/list", "thread/turns/list":
 			b, _ := json.Marshal(map[string]any{"data": []any{}})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "thread/items/list":
-			return protocol.Response{ID: req.ID, Result: json.RawMessage(`{"data":[{"turnId":"turn-rpc-1","item":{"type":"userMessage","id":"first","content":[{"type":"text","text":"hi"}]}}]}`)}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{"data":[{"turnId":"turn-rpc-1","item":{"type":"userMessage","id":"first","content":[{"type":"text","text":"hi"}]}}]}`)}, nil
 		case "thread/goal/set", "thread/goal/get":
 			b, _ := json.Marshal(map[string]any{
 				"goal": map[string]any{
@@ -117,37 +113,37 @@ func TestBatch1AgentRPCMethodsEndToEnd(t *testing.T) {
 					"updatedAt":       1700000200,
 				},
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "thread/goal/clear":
 			b, _ := json.Marshal(map[string]any{"cleared": true})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "thread/attachment/add":
 			b, _ := json.Marshal(map[string]any{
 				"attachment": map[string]any{"attachmentType": "note", "createdAt": 1, "id": "a1", "identityKey": "k1", "payload": map[string]any{"n": 1}},
 				"outcome":    "created",
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "thread/attachment/list", "thread/attachmentOwner/list":
 			b, _ := json.Marshal(map[string]any{"data": []any{}})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "thread/unsubscribe":
 			b, _ := json.Marshal(map[string]any{"status": "unsubscribed"})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "review/start":
 			b, _ := json.Marshal(map[string]any{
 				"reviewThreadId": "thr-rpc-1",
 				"turn":           map[string]any{"id": "turn-rev-rpc", "status": "inProgress", "items": []any{}},
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		default:
-			return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
 		}
 	}
 
-	resolved, err := ResolveConfig(Config{
+	resolved, err := kongrpc.ResolveConfig(kongrpc.Config{
 		StateDir: stateDir,
-		CodexProcessFactory: func(context.Context) (*appserver.Process, string, error) {
-			return proc, "/opt/homebrew/bin/codex", nil
+		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
+			return tr, "/opt/homebrew/bin/codex", nil
 		},
 	})
 	if err != nil {
@@ -177,7 +173,7 @@ func TestBatch1AgentRPCMethodsEndToEnd(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	c, _, err := Connect(ctx, ClientOptions{
+	c, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
 		Config:      resolved,
 		ClientLabel: "batch1-rpc",
 		AutoStart:   false,
@@ -220,16 +216,8 @@ func TestBatch1AgentRPCMethodsEndToEnd(t *testing.T) {
 	if _, err := c.Call(ctx, "agent.session.create", map[string]any{"project_id": projOut.Project.ID, "title": "Base"}, &sessOut); err != nil {
 		t.Fatalf("agent.session.create: %v", err)
 	}
-	previews, err := c.AgentFirstUserMessages(ctx, []string{sessOut.Session.ID})
-	if item, ok := previews[sessOut.Session.ID]; err != nil || !ok || item != nil {
-		t.Fatalf("new session preview: %+v, %v", previews, err)
-	}
 	if _, err := c.Call(ctx, "agent.turn.start", map[string]any{"session_id": sessOut.Session.ID, "prompt": "hi"}, nil); err != nil {
 		t.Fatalf("agent.turn.start: %v", err)
-	}
-	previews, err = c.AgentFirstUserMessages(ctx, []string{sessOut.Session.ID})
-	if item := previews[sessOut.Session.ID]; err != nil || item == nil || item.Text != "hi" {
-		t.Fatalf("started session preview: %+v, %v", previews, err)
 	}
 
 	var forkOut struct {

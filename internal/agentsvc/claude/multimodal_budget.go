@@ -4,18 +4,13 @@ package claude
 
 import (
 	"encoding/base64"
-	"encoding/json"
 	"fmt"
+	"github.com/kilingzhang/claude-sdk-go/protocol"
 	"io"
 	"kong/internal/agentsvc"
-	"math"
-	"mime"
 	"os"
 	"path/filepath"
-	"regexp"
-	"strconv"
 	"strings"
-	"time"
 )
 
 func readBoundedFile(path string, maxBytes int64) ([]byte, error) {
@@ -34,17 +29,13 @@ func readBoundedFile(path string, maxBytes int64) ([]byte, error) {
 	return data, nil
 }
 
-// buildClaudeUserContentWithBudget constructs the `message.content` value for Claude stream-json
-// user frames: reserves text + images BEFORE PDFs against the session-wide 28 MiB / 100-page budget,
-// extracts Office/Notebook .txt sidecars, always includes saved path references, appends file refs
-// before skill dispatch, and places media blocks before text (matching T3 Code ClaudeAdapterV2).
 type claudeImageCandidate struct {
 	path string
 	mime string
 }
 
 type claudeAttachmentCollector struct {
-	budget           *AttachmentBudget
+	budget           *protocol.AttachmentBudget
 	reservationKey   string
 	totalBase64Bytes int64
 	mediaBlocks      []map[string]any
@@ -60,20 +51,20 @@ func (c *claudeAttachmentCollector) appendImage(path, explicitMime string) bool 
 	if err != nil || info.IsDir() || info.Size() <= 0 {
 		return false
 	}
-	estB64 := base64EncodedBlockBytes(info.Size())
-	if c.totalBase64Bytes+estB64 > claudeMaxAttachmentBase64Bytes {
+	estB64 := protocol.Base64EncodedBlockBytes(info.Size())
+	if c.totalBase64Bytes+estB64 > protocol.MaxAttachmentBase64Bytes {
 		return false
 	}
-	mt := normalizeClaudeImageMime(explicitMime, clean)
+	mt := protocol.NormalizeImageMime(explicitMime, clean)
 	if mt == "" {
 		return false
 	}
-	data, err := readBoundedFile(clean, claudeMaxAttachmentBase64Bytes)
+	data, err := readBoundedFile(clean, protocol.MaxAttachmentBase64Bytes)
 	if err != nil || len(data) == 0 {
 		return false
 	}
-	actualB64 := base64EncodedBlockBytes(int64(len(data)))
-	if c.totalBase64Bytes+actualB64 > claudeMaxAttachmentBase64Bytes {
+	actualB64 := protocol.Base64EncodedBlockBytes(int64(len(data)))
+	if c.totalBase64Bytes+actualB64 > protocol.MaxAttachmentBase64Bytes {
 		return false
 	}
 	if c.budget != nil && !c.budget.ReserveBytes(c.reservationKey, actualB64) {
@@ -97,29 +88,29 @@ func (c *claudeAttachmentCollector) appendPDF(path string) bool {
 		return false
 	}
 	info, err := os.Stat(clean)
-	if err != nil || info.IsDir() || info.Size() <= 0 || info.Size() > claudeMaxPDFBytes {
+	if err != nil || info.IsDir() || info.Size() <= 0 || info.Size() > protocol.MaxPDFBytes {
 		return false
 	}
-	estB64 := base64EncodedBlockBytes(info.Size())
-	if c.totalBase64Bytes+estB64 > claudeMaxAttachmentBase64Bytes {
+	estB64 := protocol.Base64EncodedBlockBytes(info.Size())
+	if c.totalBase64Bytes+estB64 > protocol.MaxAttachmentBase64Bytes {
 		return false
 	}
-	data, err := readBoundedFile(clean, claudeMaxPDFBytes)
+	data, err := readBoundedFile(clean, protocol.MaxPDFBytes)
 	if err != nil || len(data) == 0 {
 		return false
 	}
-	pages, okPages := EstimateClaudePDFPages(data)
+	pages, okPages := protocol.EstimatePDFPages(data)
 	if !okPages || pages <= 0 {
 		return false
 	}
-	actualB64 := base64EncodedBlockBytes(int64(len(data)))
-	if c.totalBase64Bytes+actualB64 > claudeMaxAttachmentBase64Bytes {
+	actualB64 := protocol.Base64EncodedBlockBytes(int64(len(data)))
+	if c.totalBase64Bytes+actualB64 > protocol.MaxAttachmentBase64Bytes {
 		return false
 	}
 	if c.budget != nil && !c.budget.ReservePDF(c.reservationKey, pages, actualB64) {
 		return false
 	}
-	if c.budget == nil && pages > claudeMaxSessionPDFPages {
+	if c.budget == nil && pages > protocol.MaxSessionPDFPages {
 		return false
 	}
 	c.totalBase64Bytes += actualB64
@@ -134,14 +125,13 @@ func (c *claudeAttachmentCollector) appendPDF(path string) bool {
 	return true
 }
 
-func buildClaudeUserContentWithBudget(req agentsvc.ProviderTurnRequest, skillTargets map[string]SkillTarget, budget *AttachmentBudget, reservationKey string) any {
+func buildClaudeUserContentWithBudget(req agentsvc.ProviderTurnRequest, skillTargets map[string]protocol.SkillTarget, budget *protocol.AttachmentBudget, reservationKey string) any {
 	baseText, mentionsFrom := buildClaudePromptTextWithOffset(req)
 	collector := claudeAttachmentCollector{
 		budget:         budget,
 		reservationKey: reservationKey,
 	}
 
-	// Reserve prompt text bytes in session budget first.
 	textBytes := int64(len(baseText))
 	if textBytes > 0 {
 		collector.totalBase64Bytes += textBytes
@@ -153,7 +143,6 @@ func buildClaudeUserContentWithBudget(req agentsvc.ProviderTurnRequest, skillTar
 	imageCandidates, pdfCandidates, otherFileCandidates, urlRefs := collectClaudeAttachmentCandidates(req)
 	collector.fileRefs = append(collector.fileRefs, urlRefs...)
 
-	// Pass 1: Process all images before PDFs so PDFs never crowd out images.
 	for _, img := range imageCandidates {
 		if collector.appendImage(img.path, img.mime) {
 			collector.fileRefs = append(collector.fileRefs, fmt.Sprintf("[Attached image is saved at: %s]", img.path))
@@ -161,7 +150,6 @@ func buildClaudeUserContentWithBudget(req agentsvc.ProviderTurnRequest, skillTar
 			collector.fileRefs = append(collector.fileRefs, img.path)
 		}
 	}
-	// Pass 2: Process PDFs with remaining budget.
 	for _, pdfPath := range pdfCandidates {
 		if collector.appendPDF(pdfPath) {
 			collector.fileRefs = append(collector.fileRefs, fmt.Sprintf("[Attached PDF is saved at: %s]", pdfPath))
@@ -169,9 +157,8 @@ func buildClaudeUserContentWithBudget(req agentsvc.ProviderTurnRequest, skillTar
 			collector.fileRefs = append(collector.fileRefs, pdfPath)
 		}
 	}
-	// Pass 3: Process other files + extract Office/Notebook .txt sidecars when supported.
 	for _, fp := range otherFileCandidates {
-		if sidecar := ExtractDocumentTextSidecar(fp); sidecar != "" {
+		if sidecar := protocol.ExtractDocumentTextSidecar(fp); sidecar != "" {
 			collector.fileRefs = append(collector.fileRefs, fmt.Sprintf("%s (extracted text saved at: %s)", fp, sidecar))
 		} else {
 			collector.fileRefs = append(collector.fileRefs, fp)
@@ -215,7 +202,7 @@ func collectClaudeAttachmentCandidates(req agentsvc.ProviderTurnRequest) (imageC
 			continue
 		}
 		seenPaths[p] = true
-		if normalizeClaudeImageMime("", p) != "" {
+		if protocol.NormalizeImageMime("", p) != "" {
 			imageCandidates = append(imageCandidates, claudeImageCandidate{path: p})
 		} else if strings.EqualFold(filepath.Ext(p), ".pdf") {
 			pdfCandidates = append(pdfCandidates, p)
@@ -226,11 +213,11 @@ func collectClaudeAttachmentCandidates(req agentsvc.ProviderTurnRequest) (imageC
 	return imageCandidates, pdfCandidates, otherFileCandidates, fileRefs
 }
 
-func mergeClaudeSkillTargetsForTurn(skillTargets map[string]SkillTarget, reqSkills []agentsvc.SkillInput, baseText string, mentionsFrom int) (map[string]SkillTarget, string) {
+func mergeClaudeSkillTargetsForTurn(skillTargets map[string]protocol.SkillTarget, reqSkills []agentsvc.SkillInput, baseText string, mentionsFrom int) (map[string]protocol.SkillTarget, string) {
 	if len(reqSkills) == 0 {
 		return skillTargets, baseText
 	}
-	merged := make(map[string]SkillTarget, len(skillTargets)+len(reqSkills))
+	merged := make(map[string]protocol.SkillTarget, len(skillTargets)+len(reqSkills))
 	for k, v := range skillTargets {
 		merged[k] = v
 	}
@@ -242,10 +229,10 @@ func mergeClaudeSkillTargetsForTurn(skillTargets map[string]SkillTarget, reqSkil
 		}
 		pth := strings.TrimSpace(sk.Path)
 		if existing, exists := merged[name]; !exists {
-			merged[name] = SkillTarget{
+			merged[name] = protocol.SkillTarget{
 				Path:               pth,
 				UserInvocationOnly: sk.UserInvocationOnly,
-				CommandName:        inferClaudePluginCommandName(name, pth),
+				CommandName:        protocol.InferPluginCommandName(name, pth),
 			}
 		} else {
 			if sk.UserInvocationOnly && !existing.UserInvocationOnly {
@@ -255,16 +242,16 @@ func mergeClaudeSkillTargetsForTurn(skillTargets map[string]SkillTarget, reqSkil
 				existing.Path = pth
 			}
 			if existing.CommandName == "" {
-				existing.CommandName = inferClaudePluginCommandName(name, existing.Path)
+				existing.CommandName = protocol.InferPluginCommandName(name, existing.Path)
 			}
 			merged[name] = existing
 		}
 		chipNames = append(chipNames, name)
 	}
-	return merged, injectUnmentionedClaudeChipSkills(baseText, mentionsFrom, chipNames, merged)
+	return merged, protocol.InjectUnmentionedChipSkills(baseText, mentionsFrom, chipNames, merged)
 }
 
-func assembleClaudeUserContent(baseText string, mentionsFrom int, reqSkills []agentsvc.SkillInput, skillTargets map[string]SkillTarget, mediaBlocks []map[string]any, fileRefs []string) any {
+func assembleClaudeUserContent(baseText string, mentionsFrom int, reqSkills []agentsvc.SkillInput, skillTargets map[string]protocol.SkillTarget, mediaBlocks []map[string]any, fileRefs []string) any {
 	var fileRefBlock string
 	if len(fileRefs) > 0 {
 		var refBuf strings.Builder
@@ -279,7 +266,7 @@ func assembleClaudeUserContent(baseText string, mentionsFrom int, reqSkills []ag
 
 	skillTargets, baseText = mergeClaudeSkillTargetsForTurn(skillTargets, reqSkills, baseText, mentionsFrom)
 
-	dispatch := PlanSkillDispatchFrom(baseText, mentionsFrom, skillTargets)
+	dispatch := protocol.PlanSkillDispatchFrom(baseText, mentionsFrom, skillTargets)
 	if fileRefBlock != "" {
 		if dispatch != nil {
 			if dispatch.LeadingText != "" {
@@ -303,7 +290,6 @@ func assembleClaudeUserContent(baseText string, mentionsFrom int, reqSkills []ag
 		return baseText
 	}
 
-	// Place media blocks BEFORE text blocks (matching T3 Code ClaudeAdapterV2:3445-3473).
 	blocks := make([]map[string]any, 0, len(mediaBlocks)+2)
 	blocks = append(blocks, mediaBlocks...)
 	if dispatch != nil {
@@ -317,326 +303,4 @@ func assembleClaudeUserContent(baseText string, mentionsFrom int, reqSkills []ag
 		blocks = append(blocks, map[string]any{"type": "text", "text": baseText})
 	}
 	return blocks
-}
-
-func normalizeClaudeImageMime(explicit, path string) string {
-	mt := strings.ToLower(strings.TrimSpace(explicit))
-	if mt == "" {
-		mt = strings.ToLower(strings.TrimSpace(mime.TypeByExtension(filepath.Ext(path))))
-	}
-	if idx := strings.IndexByte(mt, ';'); idx >= 0 {
-		mt = strings.TrimSpace(mt[:idx])
-	}
-	switch mt {
-	case "image/png", "image/jpeg", "image/gif", "image/webp":
-		return mt
-	case "image/jpg":
-		return "image/jpeg"
-	default:
-		return ""
-	}
-}
-
-// ModelLedgerEntry captures cumulative token totals for one model inside one Claude CLI process.
-type ModelLedgerEntry struct {
-	Input         int64
-	Output        int64
-	ContextWindow int64
-}
-
-// ModelLedger maps model ID -> cumulative process-wide token usage from SDK result.modelUsage.
-type ModelLedger map[string]ModelLedgerEntry
-
-// LedgerDeltaUsage holds the process-wide incremental token growth between two result frames.
-type LedgerDeltaUsage struct {
-	InputTokens  int64
-	OutputTokens int64
-}
-
-// ParseModelLedger decodes `result.modelUsage` from a Claude stream-json result frame.
-func ParseModelLedger(raw json.RawMessage) (ModelLedger, map[string]int64) {
-	if len(raw) == 0 {
-		return nil, nil
-	}
-	var decoded map[string]struct {
-		InputTokens              *float64 `json:"inputTokens"`
-		OutputTokens             *float64 `json:"outputTokens"`
-		CacheReadInputTokens     *float64 `json:"cacheReadInputTokens"`
-		CacheCreationInputTokens *float64 `json:"cacheCreationInputTokens"`
-		ContextWindow            *float64 `json:"contextWindow"`
-	}
-	if json.Unmarshal(raw, &decoded) != nil || len(decoded) == 0 {
-		return nil, nil
-	}
-	ledger := make(ModelLedger, len(decoded))
-	windows := make(map[string]int64, len(decoded))
-	validLedger := true
-	for model, entry := range decoded {
-		if cw, ok := finiteNonNegativeInt64(entry.ContextWindow); ok && cw > 0 {
-			windows[model] = cw
-		}
-		inTok, okIn := finiteNonNegativeInt64(entry.InputTokens)
-		outTok, okOut := finiteNonNegativeInt64(entry.OutputTokens)
-		if !okIn || !okOut {
-			validLedger = false
-			continue
-		}
-		cacheRead, _ := finiteNonNegativeInt64(entry.CacheReadInputTokens)
-		cacheWrite, _ := finiteNonNegativeInt64(entry.CacheCreationInputTokens)
-		cw, _ := finiteNonNegativeInt64(entry.ContextWindow)
-		ledger[model] = ModelLedgerEntry{
-			Input:         inTok + cacheRead + cacheWrite,
-			Output:        outTok,
-			ContextWindow: cw,
-		}
-	}
-	if !validLedger || len(ledger) == 0 {
-		return nil, windows
-	}
-	return ledger, windows
-}
-
-// ComputeLedgerDelta returns the positive token growth between previous and current ledgers.
-// Matches T3 Code's claudeLedgerDelta: requires explicit non-nil prev baseline (initialized to
-// an empty map at process start) and returns nil if any counter decreased or inputs are nil.
-func ComputeLedgerDelta(prev, cur ModelLedger) *LedgerDeltaUsage {
-	if prev == nil || cur == nil {
-		return nil
-	}
-	var inDelta, outDelta int64
-	for model, before := range prev {
-		after, ok := cur[model]
-		if !ok || after.Input < before.Input || after.Output < before.Output {
-			return nil
-		}
-	}
-	for model, after := range cur {
-		before := prev[model]
-		inDelta += after.Input - before.Input
-		outDelta += after.Output - before.Output
-	}
-	return &LedgerDeltaUsage{
-		InputTokens:  inDelta,
-		OutputTokens: outDelta,
-	}
-}
-
-func finiteNonNegativeInt64(v *float64) (int64, bool) {
-	if v == nil || math.IsNaN(*v) || math.IsInf(*v, 0) || *v < 0 {
-		return 0, false
-	}
-	return int64(math.Round(*v)), true
-}
-
-var (
-	gateway503CooldownRE      = regexp.MustCompile(`^API Error: 503 \[[^\]\r\n]+\] \[429\]: \{"type":"error","error":\{"type":"rate_limit_error",[^\r\n]*\} \(reset after (?:(\d+)h ?)?(?:(\d+)m ?)?(?:(\d+)s)?\)`)
-	gatewayCLIProxyOuter429RE = regexp.MustCompile(`\(reset after (?:(\d+)h ?)?(?:(\d+)m ?)?(?:(\d+)s)?\)\s*$`)
-	gateway429CooldownRE      = regexp.MustCompile(`\(reset after (?:(\d+)h ?)?(?:(\d+)m ?)?(?:(\d+)s)?\)`)
-	claudeContextFullText     = "Claude stopped: the prompt exceeds the model's context window. Run /compact or start a new thread."
-)
-
-func parseGatewayCooldownResetAt(re *regexp.Regexp, resultText string, now time.Time) string {
-	m := re.FindStringSubmatch(strings.TrimSpace(resultText))
-	if len(m) < 4 {
-		return ""
-	}
-	var secs int64
-	if m[1] != "" {
-		if h, err := strconv.ParseInt(m[1], 10, 64); err == nil {
-			secs += h * 3600
-		}
-	}
-	if m[2] != "" {
-		if mn, err := strconv.ParseInt(m[2], 10, 64); err == nil {
-			secs += mn * 60
-		}
-	}
-	if m[3] != "" {
-		if s, err := strconv.ParseInt(m[3], 10, 64); err == nil {
-			secs += s
-		}
-	}
-	if secs <= 0 {
-		return ""
-	}
-	return now.UTC().Add(time.Duration(secs) * time.Second).Format(time.RFC3339)
-}
-
-// truncateUTF8Runes trims s to at most maxRunes Unicode code points without splitting multi-byte UTF-8 (#40075).
-func truncateUTF8Runes(s string, maxRunes int) string {
-	if maxRunes <= 0 {
-		return ""
-	}
-	runes := []rune(s)
-	if len(runes) <= maxRunes {
-		return s
-	}
-	return string(runes[:maxRunes])
-}
-
-// DetectClaudeRootRefusal checks stderr for Claude CLI's root/sudo `--dangerously-skip-permissions` refusal.
-func DetectClaudeRootRefusal(stderr string) bool {
-	return strings.Contains(stderr, ClaudeRootRefusalMarker)
-}
-
-// DetectClaudeConversationMissing checks stderr/result for missing resume conversation ID errors.
-func DetectClaudeConversationMissing(msg string) bool {
-	return strings.Contains(msg, ClaudeConversationMissingError)
-}
-
-// FormatTurnError formats a clear user-facing error for Claude result errors and startup exits.
-func FormatTurnError(subtype, resultText string, errList []string, terminalReason string) (status string, msg string) {
-	status, msg, _ = FormatTurnErrorDetailed(subtype, resultText, errList, terminalReason, 0, time.Now())
-	return status, msg
-}
-
-func formatClaudeErrorTerminalReason(tr, trimmedResult string) (string, bool) {
-	switch tr {
-	case "api_error":
-		if strings.HasPrefix(trimmedResult, "API Error:") {
-			return truncateUTF8Runes(trimmedResult, 500), true
-		}
-		return "Claude gave up after repeated API errors.", true
-	case "malformed_tool_use_exhausted":
-		return "Claude gave up after repeated malformed tool calls.", true
-	case "budget_exhausted":
-		return "Claude stopped: the turn's token budget was exhausted.", true
-	case "structured_output_retry_exhausted":
-		return "Claude could not produce the requested structured output.", true
-	case "tool_deferred_unavailable":
-		return "Claude could not resume a deferred tool call: the tool is no longer available.", true
-	case "turn_setup_failed":
-		return "Claude could not start the turn.", true
-	case "blocking_limit", "prompt_too_long":
-		return claudeContextFullText, true
-	case "rapid_refill_breaker", "compaction_refill_too_fast":
-		return "Claude stopped: the context refilled too quickly after compaction.", true
-	case "image_error":
-		return "Claude stopped: an image in the conversation could not be processed.", true
-	case "model_error":
-		return "Claude stopped: the model returned an error.", true
-	default:
-		return "", false
-	}
-}
-
-// FormatTurnErrorDetailed mirrors T3 Code ClaudeAdapterV2's full terminal_reason, 429/529/403,
-// CLIProxyAPI outer gateway cooldown parsing (#37692, #39695), UTF-8-safe truncation (#40075),
-// and [ede_diagnostic] filtering.
-func FormatTurnErrorDetailed(
-	subtype, resultText string,
-	errList []string,
-	terminalReason string,
-	apiErrorStatus int,
-	receivedAt time.Time,
-) (status string, msg string, resetAt string) {
-	tr := strings.ToLower(strings.TrimSpace(terminalReason))
-	if tr == "aborted_tools" || tr == "aborted_streaming" {
-		return "interrupted", "", ""
-	}
-	trimmedResult := strings.TrimSpace(resultText)
-	if receivedAt.IsZero() {
-		receivedAt = time.Now()
-	}
-
-	// Match T3 Code ClaudeAdapterV2:12445-12447: on 403 permission denial, preserve Claude's actual
-	// API error text rather than mislabeling it as an authentication failure (re-signing in cannot fix 403).
-	if apiErrorStatus == 403 && trimmedResult != "" {
-		return "failed", truncateUTF8Runes(trimmedResult, 500), ""
-	}
-	// Detect API proxy rewriting Claude Code version on 400 error (matching T3 Code claudeRewrittenVersion).
-	if apiErrorStatus == 400 && strings.Contains(strings.ToLower(trimmedResult), "claude-code") && strings.Contains(strings.ToLower(trimmedResult), "version") {
-		return "failed", truncateUTF8Runes(trimmedResult, 500), ""
-	}
-
-	// Gateway 503 wrapping upstream 429 cooldown.
-	if apiErrorStatus == 503 && tr == "api_error" {
-		if ra := parseGatewayCooldownResetAt(gateway503CooldownRE, trimmedResult, receivedAt); ra != "" {
-			return "failed", "Claude API rate limit reached. Try again later.", ra
-		}
-	}
-	if apiErrorStatus == 529 {
-		return "failed", "Claude API is overloaded (529). Try again shortly.", ""
-	}
-	if apiErrorStatus == 429 {
-		ra := ""
-		if strings.HasPrefix(trimmedResult, "API Error: Request rejected (429) · All credentials for model ") {
-			// Match T3 Code #37692: for CLIProxyAPI outer 429, ONLY parse the trailing outer cooldown;
-			// never fall back to a nested upstream `(reset after ...)` inside the body.
-			ra = parseGatewayCooldownResetAt(gatewayCLIProxyOuter429RE, trimmedResult, receivedAt)
-		} else if strings.HasPrefix(trimmedResult, "API Error:") {
-			ra = parseGatewayCooldownResetAt(gateway429CooldownRE, trimmedResult, receivedAt)
-		}
-		return "failed", "Claude API rate limit reached. Try again later.", ra
-	}
-
-	if msg, ok := formatClaudeErrorTerminalReason(tr, trimmedResult); ok {
-		return "failed", msg, ""
-	}
-
-	sub := strings.ToLower(strings.TrimSpace(subtype))
-	if strings.Contains(sub, "interrupt") {
-		return "interrupted", "", ""
-	}
-	var parts []string
-	for _, e := range errList {
-		t := strings.TrimSpace(e)
-		if t == "" || strings.HasPrefix(t, "[ede_diagnostic]") {
-			continue
-		}
-		parts = append(parts, t)
-	}
-	if len(parts) > 0 {
-		joined := strings.Join(parts, "; ")
-		if strings.Contains(strings.ToLower(joined), "interrupt") {
-			return "interrupted", "", ""
-		}
-		if strings.Contains(strings.ToLower(joined), "cancel") {
-			return "cancelled", "", ""
-		}
-		return "failed", truncateUTF8Runes(joined, 500), ""
-	}
-	if trimmedResult != "" {
-		if strings.Contains(strings.ToLower(trimmedResult), "interrupt") {
-			return "interrupted", "", ""
-		}
-		return "failed", truncateUTF8Runes(trimmedResult, 500), ""
-	}
-	if sub != "" && sub != "success" {
-		return "failed", fmt.Sprintf("claude turn failed: %s", subtype), ""
-	}
-	return "failed", "claude turn failed", ""
-}
-
-// --- Structured Workflow Progress State Machine (Matching T3 Code claudeWorkflowProgress.ts) ---
-
-type WorkflowProgressEntry struct {
-	Type           string `json:"type"`
-	ID             string `json:"id,omitempty"`
-	AgentID        string `json:"agentId,omitempty"`
-	Index          *int   `json:"index,omitempty"`
-	PhaseIndex     *int   `json:"phaseIndex,omitempty"`
-	Title          string `json:"title,omitempty"`
-	Label          string `json:"label,omitempty"`
-	State          string `json:"state,omitempty"`
-	PhaseTitle     string `json:"phaseTitle,omitempty"`
-	Model          string `json:"model,omitempty"`
-	Attempt        int    `json:"attempt,omitempty"`
-	ToolCalls      int    `json:"toolCalls,omitempty"`
-	Tokens         int64  `json:"tokens,omitempty"`
-	TotalTokens    int64  `json:"totalTokens,omitempty"`
-	DurationMs     int64  `json:"durationMs,omitempty"`
-	QueuedAt       *int64 `json:"queuedAt,omitempty"`
-	StartedAt      *int64 `json:"startedAt,omitempty"`
-	LastProgressAt *int64 `json:"lastProgressAt,omitempty"`
-	CompletedAt    *int64 `json:"completedAt,omitempty"`
-	PromptPreview  string `json:"promptPreview,omitempty"`
-	ResultPreview  string `json:"resultPreview,omitempty"`
-}
-
-func (e WorkflowProgressEntry) effectiveTokens() int64 {
-	if e.Tokens > 0 {
-		return e.Tokens
-	}
-	return e.TotalTokens
 }

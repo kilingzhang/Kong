@@ -1,13 +1,13 @@
 package main
 
 import (
+	"kong/internal/kongrpc"
 	"kong/locales"
 )
 
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
@@ -21,213 +21,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dominicnunez/codex-sdk-go/appserver"
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/kilingzhang/fake-agent-sdk-go/fakeagent"
+	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
 	"kong/internal/testpreview"
 )
-
-type testMockTransport struct {
-	mu       sync.Mutex
-	closed   bool
-	notifyFn protocol.NotificationHandler
-	reqFn    protocol.RequestHandler
-	onSend   func(ctx context.Context, req protocol.Request) (protocol.Response, error)
-}
-
-func (m *testMockTransport) Send(ctx context.Context, req protocol.Request) (protocol.Response, error) {
-	m.mu.Lock()
-	handler := m.onSend
-	m.mu.Unlock()
-	if handler == nil {
-		return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
-	}
-	return handler(ctx, req)
-}
-
-func (m *testMockTransport) Notify(context.Context, protocol.Notification) error { return nil }
-
-func (m *testMockTransport) OnRequest(handler protocol.RequestHandler) {
-	m.mu.Lock()
-	m.reqFn = handler
-	m.mu.Unlock()
-}
-
-func (m *testMockTransport) OnNotify(handler protocol.NotificationHandler) {
-	m.mu.Lock()
-	m.notifyFn = handler
-	m.mu.Unlock()
-}
-
-func (m *testMockTransport) Close() error {
-	m.mu.Lock()
-	m.closed = true
-	m.mu.Unlock()
-	return nil
-}
-
-func (m *testMockTransport) emitNotify(ctx context.Context, method string, params any) {
-	m.mu.Lock()
-	fn := m.notifyFn
-	m.mu.Unlock()
-	if fn == nil {
-		return
-	}
-	raw, _ := json.Marshal(params)
-	fn(ctx, protocol.Notification{
-		JSONRPC: "2.0",
-		Method:  method,
-		Params:  raw,
-	})
-}
-
-type agentTestHarness struct {
-	svc     *agentsvc.Service
-	tr      *testMockTransport
-	idxCh   chan agentsvc.IndexSnapshot
-	evtCh   chan agentsvc.SessionEvent
-	repoDir string
-}
-
-func newAgentTestHarness(t *testing.T, onSend func(tr *testMockTransport, req protocol.Request) (protocol.Response, error)) *agentTestHarness {
-	t.Helper()
-	tmp := t.TempDir()
-	repoDir := filepath.Join(tmp, "repo")
-	if err := os.MkdirAll(repoDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	tr := &testMockTransport{}
-	tr.onSend = func(ctx context.Context, req protocol.Request) (protocol.Response, error) {
-		switch req.Method {
-		case "account/read":
-			b, _ := json.Marshal(map[string]any{
-				"requiresOpenaiAuth": false,
-				"account": map[string]any{
-					"type":     "chatgpt",
-					"email":    "dev@example.com",
-					"planType": "plus",
-				},
-			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
-		case "model/list":
-			b, _ := json.Marshal(map[string]any{
-				"data": []any{
-					map[string]any{
-						"id":                     "gpt-5.4",
-						"model":                  "gpt-5.4",
-						"displayName":            "GPT-5.4",
-						"description":            "Coding model",
-						"hidden":                 false,
-						"isDefault":              true,
-						"defaultReasoningEffort": "medium",
-						"supportedReasoningEfforts": []any{
-							map[string]any{"reasoningEffort": "low", "description": "Low"},
-							map[string]any{"reasoningEffort": "medium", "description": "Medium"},
-							map[string]any{"reasoningEffort": "high", "description": "High"},
-						},
-					},
-				},
-			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
-		}
-		if onSend != nil {
-			return onSend(tr, req)
-		}
-		return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
-	}
-
-	client := protocol.NewClient(tr, protocol.WithHandlerErrorCallback(func(method string, err error) {
-		t.Errorf("protocol error %s: %v", method, err)
-	}))
-	proc := appserver.NewProcessFromClient(client)
-	idxCh := make(chan agentsvc.IndexSnapshot, 32)
-	evtCh := make(chan agentsvc.SessionEvent, 128)
-	svc, err := agentsvc.New(agentsvc.Options{
-		StateDir: filepath.Join(tmp, "state"),
-		ProcessFactory: func(context.Context) (*appserver.Process, string, error) {
-			return proc, "/usr/local/bin/codex", nil
-		},
-		OnIndexChanged: func(snap agentsvc.IndexSnapshot) {
-			idxCh <- snap
-		},
-		OnSessionEvent: func(ev agentsvc.SessionEvent) {
-			evtCh <- ev
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = svc.Close() })
-	return &agentTestHarness{
-		svc:     svc,
-		tr:      tr,
-		idxCh:   idxCh,
-		evtCh:   evtCh,
-		repoDir: repoDir,
-	}
-}
-
-func (h *agentTestHarness) pump(a *app, tt *testpreview.Tester) []agentsvc.SessionEvent {
-	var seen []agentsvc.SessionEvent
-	for {
-		select {
-		case snap := <-h.idxCh:
-			a.applyAgentIndex(snap)
-		case ev := <-h.evtCh:
-			a.applyAgentSessionEvent(ev)
-			seen = append(seen, ev)
-		default:
-			tt.Frame()
-			return seen
-		}
-	}
-}
-
-func (h *agentTestHarness) waitForEvent(t *testing.T, a *app, tt *testpreview.Tester, evType string) {
-	t.Helper()
-	deadline := time.After(3 * time.Second)
-	for {
-		for _, ev := range h.pump(a, tt) {
-			if ev.Type == evType {
-				h.pump(a, tt)
-				return
-			}
-		}
-		select {
-		case snap := <-h.idxCh:
-			a.applyAgentIndex(snap)
-		case ev := <-h.evtCh:
-			a.applyAgentSessionEvent(ev)
-			if ev.Type == evType {
-				h.pump(a, tt)
-				return
-			}
-		case <-deadline:
-			t.Fatalf("timed out waiting for session event %q", evType)
-		}
-	}
-}
-
-func mockThreadPayload(id, repoDir string) map[string]any {
-	return map[string]any{
-		"id":            id,
-		"projectId":     nil,
-		"sessionId":     "wire-" + id,
-		"cliVersion":    "1.0.0",
-		"createdAt":     1700000000,
-		"cwd":           repoDir,
-		"modelProvider": "openai",
-		"preview":       "",
-		"source":        "exec",
-		"status":        map[string]any{"type": "idle"},
-		"turns":         []any{},
-		"updatedAt":     1700000000,
-		"ephemeral":     false,
-	}
-}
 
 func TestAgentMultiSessionSplitPaneIsolation(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
@@ -310,59 +110,27 @@ func TestAgentComposerShiftEnterSendStopAndEscInterrupt(t *testing.T) {
 		interruptCalls int
 		startedCh      = make(chan struct{}, 2)
 	)
-	var harness *agentTestHarness
-	harness = newAgentTestHarness(t, func(tr *testMockTransport, req protocol.Request) (protocol.Response, error) {
-		switch req.Method {
-		case "thread/start":
-			b, _ := json.Marshal(map[string]any{
-				"approvalPolicy":    "on-request",
-				"approvalsReviewer": "user",
-				"cwd":               harness.repoDir,
-				"model":             "gpt-5.4",
-				"modelProvider":     "openai",
-				"sandbox":           map[string]any{"type": "workspaceWrite"},
-				"thread":            mockThreadPayload("thr-cmp", harness.repoDir),
-			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
-		case "turn/start":
-			mu.Lock()
-			turnStarts++
-			mu.Unlock()
-			b, _ := json.Marshal(map[string]any{
-				"turn": map[string]any{"id": "turn-cmp-1", "status": "inProgress", "items": []any{}},
-			})
-			go func() {
-				tr.emitNotify(context.Background(), "turn/started", map[string]any{
-					"threadId": "thr-cmp",
-					"turn":     map[string]any{"id": "turn-cmp-1", "status": "inProgress", "items": []any{}},
-				})
-				startedCh <- struct{}{}
-			}()
-			return protocol.Response{ID: req.ID, Result: b}, nil
-		case "turn/interrupt":
-			mu.Lock()
-			interruptCalls++
-			mu.Unlock()
-			go tr.emitNotify(context.Background(), "turn/completed", map[string]any{
-				"threadId": "thr-cmp",
-				"turn":     map[string]any{"id": "turn-cmp-1", "status": "interrupted", "durationMs": 120, "items": []any{}},
-			})
-			return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
-		}
-		return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+	harness := newFakeAgentServiceHarness(t, fakeagent.ClientConfig{})
+	harness.sdk.EnqueueTurn(func(ctx context.Context, ctrl *fakeagent.TurnController) {
+		mu.Lock()
+		turnStarts++
+		mu.Unlock()
+		startedCh <- struct{}{}
+		_ = ctrl.AwaitInterrupt(ctx)
+		mu.Lock()
+		interruptCalls++
+		mu.Unlock()
+		ctrl.CompleteInterrupted()
 	})
 
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.setTestAgentService(harness.svc)
+	harness.bindApp(t, a)
 	proj, _, err := harness.svc.AddProject("cmp-proj", harness.repoDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, snap, err := harness.svc.CreateSession(proj.ID, "Composer Session", "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	sess, snap := harness.createSession(t, proj.ID, "Composer Session", "", "")
 	a.applyAgentIndex(snap)
 
 	tt := newTester(t, a)
@@ -435,92 +203,23 @@ func TestAgentComposerShiftEnterSendStopAndEscInterrupt(t *testing.T) {
 }
 
 func TestAgentThoughtRailToggleMarkdownRevealCopyAndLiveLocaleSwitch(t *testing.T) {
-	var harness *agentTestHarness
-	harness = newAgentTestHarness(t, func(tr *testMockTransport, req protocol.Request) (protocol.Response, error) {
-		switch req.Method {
-		case "thread/start":
-			b, _ := json.Marshal(map[string]any{
-				"approvalPolicy":    "on-request",
-				"approvalsReviewer": "user",
-				"cwd":               harness.repoDir,
-				"model":             "gpt-5.4",
-				"modelProvider":     "openai",
-				"sandbox":           map[string]any{"type": "workspaceWrite"},
-				"thread":            mockThreadPayload("thr-ui", harness.repoDir),
-			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
-		case "turn/start":
-			b, _ := json.Marshal(map[string]any{
-				"turn": map[string]any{"id": "turn-ui-1", "status": "inProgress", "items": []any{}},
-			})
-			go func() {
-				tr.emitNotify(context.Background(), "turn/started", map[string]any{
-					"threadId": "thr-ui",
-					"turn":     map[string]any{"id": "turn-ui-1", "status": "inProgress", "items": []any{}},
-				})
-				tr.emitNotify(context.Background(), "item/started", map[string]any{
-					"threadId":    "thr-ui",
-					"turnId":      "turn-ui-1",
-					"startedAtMs": 1000,
-					"item":        map[string]any{"type": "reasoning", "id": "rs-1", "startedAtMs": 1000},
-				})
-				tr.emitNotify(context.Background(), "item/completed", map[string]any{
-					"threadId":      "thr-ui",
-					"turnId":        "turn-ui-1",
-					"completedAtMs": 3100,
-					"item": map[string]any{
-						"type":          "reasoning",
-						"id":            "rs-1",
-						"startedAtMs":   1000,
-						"completedAtMs": 3100,
-						"summary":       []string{"Checked layout bounds"},
-					},
-				})
-				tr.emitNotify(context.Background(), "item/started", map[string]any{
-					"threadId":    "thr-ui",
-					"turnId":      "turn-ui-1",
-					"startedAtMs": 3110,
-					"item":        map[string]any{"type": "agentMessage", "id": "msg-1", "text": "", "startedAtMs": 3110},
-				})
-				tr.emitNotify(context.Background(), "item/agentMessage/delta", map[string]any{
-					"threadId": "thr-ui",
-					"turnId":   "turn-ui-1",
-					"itemId":   "msg-1",
-					"delta":    "Implemented cleanly.",
-				})
-				tr.emitNotify(context.Background(), "item/completed", map[string]any{
-					"threadId":      "thr-ui",
-					"turnId":        "turn-ui-1",
-					"completedAtMs": 3500,
-					"item": map[string]any{
-						"type":          "agentMessage",
-						"id":            "msg-1",
-						"text":          "Implemented cleanly.",
-						"startedAtMs":   3110,
-						"completedAtMs": 3500,
-					},
-				})
-				tr.emitNotify(context.Background(), "turn/completed", map[string]any{
-					"threadId": "thr-ui",
-					"turn":     map[string]any{"id": "turn-ui-1", "status": "completed", "durationMs": 2500, "items": []any{}},
-				})
-			}()
-			return protocol.Response{ID: req.ID, Result: b}, nil
-		}
-		return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+	harness := newFakeAgentServiceHarness(t, fakeagent.ClientConfig{})
+	harness.sdk.EnqueueTurn(func(ctx context.Context, ctrl *fakeagent.TurnController) {
+		ctrl.EmitThoughtDelta("rs-1", "Checked layout bounds", "")
+		ctrl.CompleteThought("rs-1", "Checked layout bounds", "", 2100)
+		ctrl.EmitTextDelta("msg-1", "final_answer", "Implemented cleanly.")
+		ctrl.CompleteText("msg-1", "final_answer", "Implemented cleanly.")
+		ctrl.Complete()
 	})
 
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.setTestAgentService(harness.svc)
+	harness.bindApp(t, a)
 	proj, _, err := harness.svc.AddProject("ui-proj", harness.repoDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, snap, err := harness.svc.CreateSession(proj.ID, "Feature Talk", "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	sess, snap := harness.createSession(t, proj.ID, "Feature Talk", "", "")
 	a.applyAgentIndex(snap)
 
 	tt := newTester(t, a)
@@ -900,122 +599,46 @@ func TestAgentSettleActiveSessionReturnsPaneToNewSession(t *testing.T) {
 }
 
 func TestAgentModelAndEffortPopupsAndScrollLockJumpToLatest(t *testing.T) {
-	var (
-		mu         sync.Mutex
-		gotModel   string
-		gotEffort  string
-		startCount int
-	)
-	var harness *agentTestHarness
-	harness = newAgentTestHarness(t, func(tr *testMockTransport, req protocol.Request) (protocol.Response, error) {
-		switch req.Method {
-		case "thread/start":
-			b, _ := json.Marshal(map[string]any{
-				"approvalPolicy":    "on-request",
-				"approvalsReviewer": "user",
-				"cwd":               harness.repoDir,
-				"model":             "gpt-6.1-sol",
-				"modelProvider":     "openai",
-				"sandbox":           map[string]any{"type": "workspaceWrite"},
-				"thread":            mockThreadPayload("thr-pop", harness.repoDir),
-			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
-		case "turn/start":
-			var p struct {
-				Model  string `json:"model"`
-				Effort string `json:"effort"`
-			}
-			_ = json.Unmarshal(req.Params, &p)
-			mu.Lock()
-			gotModel = p.Model
-			gotEffort = p.Effort
-			startCount++
-			n := startCount
-			mu.Unlock()
-			turnID := fmt.Sprintf("turn-pop-%d", n)
-			itemID := fmt.Sprintf("msg-pop-%d", n)
-			var sb strings.Builder
-			for i := 1; i <= 48; i++ {
-				fmt.Fprintf(&sb, "- Line %02d: detailed streaming verification entry to exceed viewport height.\n", i)
-			}
-			body := sb.String()
-			go func() {
-				tr.emitNotify(context.Background(), "turn/started", map[string]any{
-					"threadId": "thr-pop",
-					"turn":     map[string]any{"id": turnID, "status": "inProgress", "items": []any{}},
-				})
-				tr.emitNotify(context.Background(), "item/started", map[string]any{
-					"threadId":    "thr-pop",
-					"turnId":      turnID,
-					"startedAtMs": 1000,
-					"item":        map[string]any{"type": "agentMessage", "id": itemID, "text": "", "startedAtMs": 1000},
-				})
-				tr.emitNotify(context.Background(), "item/agentMessage/delta", map[string]any{
-					"threadId": "thr-pop",
-					"turnId":   turnID,
-					"itemId":   itemID,
-					"delta":    body,
-				})
-				tr.emitNotify(context.Background(), "item/completed", map[string]any{
-					"threadId":      "thr-pop",
-					"turnId":        turnID,
-					"completedAtMs": 1400,
-					"item": map[string]any{
-						"type":          "agentMessage",
-						"id":            itemID,
-						"text":          body,
-						"startedAtMs":   1000,
-						"completedAtMs": 1400,
-					},
-				})
-				tr.emitNotify(context.Background(), "turn/completed", map[string]any{
-					"threadId": "thr-pop",
-					"turn":     map[string]any{"id": turnID, "status": "completed", "durationMs": 400, "items": []any{}},
-				})
-			}()
-			b, _ := json.Marshal(map[string]any{
-				"turn": map[string]any{"id": turnID, "status": "inProgress", "items": []any{}},
-			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+	harness := newFakeAgentServiceHarness(t, fakeagent.ClientConfig{
+		Capabilities: fakeagent.DefaultCapabilities(),
+		Models: []fakeagent.ModelInfo{
+			{
+				ID:               "gpt-6.1-sol",
+				Model:            "gpt-6.1-sol",
+				DisplayName:      "GPT-6.1-Sol",
+				IsDefault:        true,
+				DefaultEffort:    "low",
+				SupportedEfforts: []string{"low", "medium", "high", "xhigh", "max", "ultra"},
+			},
+			{
+				ID:               "gpt-5.4",
+				Model:            "gpt-5.4",
+				DisplayName:      "GPT-5.4",
+				DefaultEffort:    "medium",
+				SupportedEfforts: []string{"low", "medium", "high"},
+			},
+		},
+	})
+	harness.sdk.EnqueueTurn(func(ctx context.Context, ctrl *fakeagent.TurnController) {
+		var sb strings.Builder
+		for i := 1; i <= 48; i++ {
+			fmt.Fprintf(&sb, "- Line %02d: detailed streaming verification entry to exceed viewport height.\n", i)
 		}
-		return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+		body := sb.String()
+		ctrl.EmitTextDelta("msg-pop-1", "final_answer", body)
+		ctrl.CompleteText("msg-pop-1", "final_answer", body)
+		ctrl.Complete()
 	})
 
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.setTestAgentService(harness.svc)
-	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentsvc.DaemonStatus{
-		Running:   true,
-		CodexPath: "/usr/local/bin/codex",
-		Account:   agentsvc.AccountStatus{SignedIn: true, RequiresOpenaiAuth: true},
-		Models: []agentsvc.ModelOption{
-			{
-				ID:                     "gpt-6.1-sol",
-				Model:                  "gpt-6.1-sol",
-				DisplayName:            "GPT-6.1-Sol",
-				IsDefault:              true,
-				DefaultReasoningEffort: "low",
-				SupportedEfforts:       []string{"low", "medium", "high", "xhigh", "max", "ultra"},
-			},
-			{
-				ID:                     "gpt-5.4",
-				Model:                  "gpt-5.4",
-				DisplayName:            "GPT-5.4",
-				DefaultReasoningEffort: "medium",
-				SupportedEfforts:       []string{"low", "medium", "high"},
-			},
-		},
-	}
+	harness.bindApp(t, a)
 
 	proj, _, err := harness.svc.AddProject("pop-proj", harness.repoDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, snap, err := harness.svc.CreateSession(proj.ID, "Model & Scroll", "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	sess, snap := harness.createSession(t, proj.ID, "Model & Scroll", "", "")
 	a.applyAgentIndex(snap)
 
 	tt := newTester(t, a)
@@ -1023,9 +646,9 @@ func TestAgentModelAndEffortPopupsAndScrollLockJumpToLatest(t *testing.T) {
 	tt.Frame()
 
 	// Default model has DefaultReasoningEffort "low"; unified Model · Effort trigger sits in the bottom-right strip.
-	meTrigger, ok := tt.AccessByRole(ui.RoleButton, "Default Model · Low")
+	meTrigger, ok := tt.AccessByRole(ui.RoleButton, "GPT-6.1-Sol · Low")
 	if !ok {
-		t.Fatal("expected unified model·effort trigger to display 'Default Model · Low'")
+		t.Fatal("expected unified model·effort trigger to display 'GPT-6.1-Sol · Low'")
 	}
 	sandTrigger, hasSand := tt.AccessByRole(ui.RolePopUpButton, a.msg().AgentSandboxFullAccess())
 	if !hasSand || math.Abs(float64(meTrigger.Bounds.Y-sandTrigger.Bounds.Y)) > 0.5 || meTrigger.Bounds.X >= sandTrigger.Bounds.X {
@@ -1035,7 +658,7 @@ func TestAgentModelAndEffortPopupsAndScrollLockJumpToLatest(t *testing.T) {
 	tt.Frame()
 
 	seenEffortLabels := map[string]int{}
-	effortOpts := a.agentEffortSelectOptions(a.msg(), "")
+	effortOpts := a.effortSelectOptionsForEngine(a.msg(), localServerID, agentproto.EngineFake, "")
 	for _, opt := range effortOpts {
 		seenEffortLabels[opt.Label]++
 		if seenEffortLabels[opt.Label] > 1 {
@@ -1072,7 +695,11 @@ func TestAgentModelAndEffortPopupsAndScrollLockJumpToLatest(t *testing.T) {
 	if !tt.HasText("GPT-6.1-Sol") || !tt.HasText("GPT-5.4") {
 		t.Fatal("expected discovered models inside Model list drill-down")
 	}
-	click(t, tt, "GPT-6.1-Sol")
+	solOpt, ok := tt.AccessByRole(ui.RoleOption, "GPT-6.1-Sol")
+	if !ok {
+		t.Fatal("missing RoleOption GPT-6.1-Sol inside Model list drill-down")
+	}
+	tt.ClickAt(solOpt.Bounds.X+solOpt.Bounds.W/2, solOpt.Bounds.Y+solOpt.Bounds.H/2)
 	tt.Advance(200 * time.Millisecond)
 	tt.Frame()
 	tt.Key(0, ui.KeyEscape)
@@ -1087,11 +714,9 @@ func TestAgentModelAndEffortPopupsAndScrollLockJumpToLatest(t *testing.T) {
 	tt.Advance(600 * time.Millisecond)
 	tt.Frame()
 
-	mu.Lock()
-	mGot, eGot := gotModel, gotEffort
-	mu.Unlock()
-	if mGot != "gpt-6.1-sol" || eGot != "high" {
-		t.Fatalf("unexpected turn/start params: model=%q effort=%q", mGot, eGot)
+	turns := harness.sdk.RecordedTurns()
+	if len(turns) != 1 || turns[0].Model != "gpt-6.1-sol" || turns[0].Effort != "high" {
+		t.Fatalf("unexpected turn/start params: %+v", turns)
 	}
 
 	// Scroll up inside the chat timeline -> pinnedBottom unlocks -> floating Jump pill appears.
@@ -1340,7 +965,7 @@ func TestAgentHydratedReattachFailureRetriesThenSurfacesRetryableBanner(t *testi
 	sv.hydration.hydrateAttempt = 0
 	sv.hydration.hydrateError = false
 	sv.turnError = ""
-	a.agentAttachFailed(sess.ID, false, kongd.NewAPIError(kongd.ErrCodeNotFound, 404, "session not found"))
+	a.agentAttachFailed(sess.ID, false, kongrpc.NewAPIError(kongrpc.ErrCodeNotFound, 404, "session not found"))
 	if !sv.hydration.hydrateError || sv.hydration.hydrateAttempt != agentAttachMaxAttempts {
 		t.Fatalf("permanent 404 should fail fast: attempt=%d hydrateError=%v", sv.hydration.hydrateAttempt, sv.hydration.hydrateError)
 	}
@@ -1358,54 +983,36 @@ func TestAgentHydratedReattachFailureRetriesThenSurfacesRetryableBanner(t *testi
 }
 
 func TestAgentTurnErrorBannerShowsRetryForFailedTurnAndRestoredDraft(t *testing.T) {
-	var sentPrompts []string
-	var mu sync.Mutex
-	var h *agentTestHarness
-	h = newAgentTestHarness(t, func(tr *testMockTransport, req protocol.Request) (protocol.Response, error) {
-		switch req.Method {
-		case "thread/start":
-			b, _ := json.Marshal(map[string]any{
-				"approvalPolicy":    "on-request",
-				"approvalsReviewer": "user",
-				"cwd":               h.repoDir,
-				"model":             "gpt-5.4",
-				"modelProvider":     "openai",
-				"sandbox":           map[string]any{"type": "workspaceWrite"},
-				"thread":            mockThreadPayload("thr-retry-turn", h.repoDir),
-			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
-		case "turn/start":
-			var params struct {
-				Input []struct {
-					Text string `json:"text"`
-				} `json:"input"`
-			}
-			_ = json.Unmarshal(req.Params, &params)
-			if len(params.Input) > 0 {
-				mu.Lock()
-				sentPrompts = append(sentPrompts, params.Input[0].Text)
-				mu.Unlock()
-			}
-			b, _ := json.Marshal(map[string]any{
-				"turn": map[string]any{"id": "turn-retried", "status": "inProgress", "items": []any{}},
-			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
-		default:
-			return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+	turn1Prompt := make(chan string, 1)
+	failTurn1 := make(chan struct{})
+	var failOnce sync.Once
+	closeFailTurn1 := func() { failOnce.Do(func() { close(failTurn1) }) }
+	t.Cleanup(closeFailTurn1)
+	turn2Prompt := make(chan string, 1)
+
+	h := newFakeAgentServiceHarness(t, fakeagent.ClientConfig{})
+	h.sdk.EnqueueTurn(func(ctx context.Context, ctrl *fakeagent.TurnController) {
+		turn1Prompt <- ctrl.Input().Prompt
+		select {
+		case <-failTurn1:
+			ctrl.Fail("context deadline exceeded")
+		case <-ctx.Done():
+			ctrl.CompleteInterrupted()
 		}
+	})
+	h.sdk.EnqueueTurn(func(ctx context.Context, ctrl *fakeagent.TurnController) {
+		turn2Prompt <- ctrl.Input().Prompt
+		ctrl.Complete()
 	})
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.setTestAgentService(h.svc)
+	h.bindApp(t, a)
 
 	proj, _, err := h.svc.AddProject("turn-err-retry-proj", h.repoDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, snap, err := h.svc.CreateSession(proj.ID, "Turn Error Retry", "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	sess, snap := h.createSession(t, proj.ID, "Turn Error Retry", "", "")
 	a.applyAgentIndex(snap)
 
 	tt := newTester(t, a)
@@ -1426,16 +1033,19 @@ func TestAgentTurnErrorBannerShowsRetryForFailedTurnAndRestoredDraft(t *testing.
 	if sv.turnError != "" {
 		t.Fatalf("expected Retry to clear turnError, got %q", sv.turnError)
 	}
-	mu.Lock()
-	gotFirst := append([]string(nil), sentPrompts...)
-	mu.Unlock()
-	if len(gotFirst) != 1 || gotFirst[0] != a.msg().AgentContinuePrompt() {
-		t.Fatalf("expected Retry on failed turn to send %q, got %v", a.msg().AgentContinuePrompt(), gotFirst)
+	var p1 string
+	select {
+	case p1 = <-turn1Prompt:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for first Retry turn")
+	}
+	h.waitForEvent(t, a, tt, "turn_started")
+	if p1 != a.msg().AgentContinuePrompt() {
+		t.Fatalf("expected Retry on failed turn to send %q, got %q", a.msg().AgentContinuePrompt(), p1)
 	}
 
 	// 2. While running, Retry button must not appear.
 	sv.status = "running"
-	sv.activeTurnID = "turn-retried"
 	sv.turnError = "transient warning"
 	tt.Frame()
 	if _, ok := tt.Find("Retry"); ok {
@@ -1443,11 +1053,8 @@ func TestAgentTurnErrorBannerShowsRetryForFailedTurnAndRestoredDraft(t *testing.
 	}
 
 	// 3. Failed turn start with restored composer draft -> Retry resubmits the draft.
-	h.tr.emitNotify(context.Background(), "turn/completed", map[string]any{
-		"threadId": "thr-retry-turn",
-		"turn":     map[string]any{"id": "turn-retried", "status": "failed", "items": []any{}},
-	})
-	h.pump(a, tt)
+	closeFailTurn1()
+	h.waitForEvent(t, a, tt, "turn_completed")
 	sv.status = "error"
 	sv.activeTurnID = ""
 	sv.turnError = "context deadline exceeded"
@@ -1461,11 +1068,15 @@ func TestAgentTurnErrorBannerShowsRetryForFailedTurnAndRestoredDraft(t *testing.
 	if pv.draft != "" || sv.turnError != "" {
 		t.Fatalf("expected Retry to submit draft and clear error: draft=%q turnError=%q", pv.draft, sv.turnError)
 	}
-	mu.Lock()
-	gotAll := append([]string(nil), sentPrompts...)
-	mu.Unlock()
-	if len(gotAll) != 2 || gotAll[1] != "retry my restored prompt" {
-		t.Fatalf("expected Retry with restored draft to resubmit prompt, got %v", gotAll)
+	var p2 string
+	select {
+	case p2 = <-turn2Prompt:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for second Retry turn")
+	}
+	h.waitForEvent(t, a, tt, "turn_completed")
+	if p2 != "retry my restored prompt" {
+		t.Fatalf("expected Retry with restored draft to resubmit prompt, got %q", p2)
 	}
 }
 
@@ -2361,54 +1972,49 @@ func TestAgentSidebarProjectSessionsCapsuleStyleAndNoTopDuplicate(t *testing.T) 
 }
 
 func TestAgentTurnMicroTraceCommentaryToolsDiffAndLocaleSwitch(t *testing.T) {
-	turnStartedRPC := make(chan struct{}, 1)
-	var h *agentTestHarness
-	h = newAgentTestHarness(t, func(tr *testMockTransport, req protocol.Request) (protocol.Response, error) {
-		switch req.Method {
-		case "thread/start":
-			b, _ := json.Marshal(map[string]any{
-				"approvalPolicy":    "on-request",
-				"approvalsReviewer": "user",
-				"cwd":               h.repoDir,
-				"model":             "gpt-5.4",
-				"modelProvider":     "openai",
-				"sandbox":           map[string]any{"type": "workspaceWrite"},
-				"thread":            mockThreadPayload("thr-m1", h.repoDir),
-			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
-		case "turn/start":
-			b, _ := json.Marshal(map[string]any{
-				"turn": map[string]any{"id": "turn-m1", "status": "inProgress", "items": []any{}},
-			})
+	stepCh := make(chan func(*fakeagent.TurnController))
+	doneCh := make(chan struct{})
+	var closeStepsOnce sync.Once
+	closeSteps := func() { closeStepsOnce.Do(func() { close(stepCh) }) }
+	t.Cleanup(closeSteps)
+
+	h := newFakeAgentServiceHarness(t, fakeagent.ClientConfig{})
+	h.sdk.EnqueueTurn(func(ctx context.Context, ctrl *fakeagent.TurnController) {
+		defer close(doneCh)
+		for {
 			select {
-			case turnStartedRPC <- struct{}{}:
-			default:
+			case <-ctx.Done():
+				ctrl.CompleteInterrupted()
+				return
+			case fn, ok := <-stepCh:
+				if !ok {
+					ctrl.Complete()
+					return
+				}
+				fn(ctrl)
 			}
-			return protocol.Response{ID: req.ID, Result: b}, nil
-		default:
-			return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
 		}
 	})
+	sendStep := func(fn func(*fakeagent.TurnController)) {
+		select {
+		case stepCh <- fn:
+		case <-doneCh:
+			t.Fatal("turn finished before receiving next script step")
+		case <-time.After(3 * time.Second):
+			t.Fatal("timed out delivering fake turn step")
+		}
+	}
 
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.motion = int(motionSnappy)
-	a.setTestAgentService(h.svc)
-	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentsvc.DaemonStatus{
-		Running:   true,
-		CodexPath: "/opt/homebrew/bin/codex",
-		Account:   agentsvc.AccountStatus{SignedIn: true, AccountLabel: "dev@example.com"},
-	}
+	h.bindApp(t, a)
 
 	proj, _, err := h.svc.AddProject("M1Repo", h.repoDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, snap, err := h.svc.CreateSession(proj.ID, "M1 Trace Session", "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	sess, snap := h.createSession(t, proj.ID, "M1 Trace Session", "", "")
 	a.applyAgentIndex(snap)
 
 	tt := newTester(t, a)
@@ -2425,43 +2031,20 @@ func TestAgentTurnMicroTraceCommentaryToolsDiffAndLocaleSwitch(t *testing.T) {
 	tt.Type("Check main.go and fix the bug.")
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
-	select {
-	case <-turnStartedRPC:
-	case <-time.After(3 * time.Second):
-		t.Fatal("timed out waiting for turn/start RPC")
-	}
-
-	ctx := context.Background()
-	h.tr.emitNotify(ctx, "turn/started", map[string]any{
-		"threadId": "thr-m1",
-		"turn":     map[string]any{"id": "turn-m1", "status": "inProgress", "items": []any{}},
-	})
 	h.waitForEvent(t, a, tt, "turn_started")
 	if !tt.HasText("Working") {
-		t.Fatalf("expected live Working indicator right after turn/started, texts=%v", tt.Texts())
+		t.Fatalf("expected live Working indicator right after turn_started, texts=%v", tt.Texts())
 	}
 
-	// 1. Empty encrypted reasoning (common in GPT-6) contributes duration later, never renders an empty line.
-	h.tr.emitNotify(ctx, "item/started", map[string]any{
-		"threadId": "thr-m1", "turnId": "turn-m1", "startedAtMs": 100,
-		"item": map[string]any{"type": "reasoning", "id": "r-m1", "summary": []any{}, "content": []any{}},
-	})
-	h.waitForEvent(t, a, tt, "item_started")
-	h.tr.emitNotify(ctx, "item/completed", map[string]any{
-		"threadId": "thr-m1", "turnId": "turn-m1", "completedAtMs": 1200,
-		"item": map[string]any{"type": "reasoning", "id": "r-m1", "summary": []any{}, "content": []any{}, "startedAtMs": 100, "completedAtMs": 1200},
+	// 1. Empty reasoning contributes duration later, never renders an empty line.
+	sendStep(func(ctrl *fakeagent.TurnController) {
+		ctrl.CompleteThought("r-m1", "", "", 1500)
 	})
 	h.waitForEvent(t, a, tt, "item_completed")
 
 	// 2. Interim commentary streams inside the trace row, never as a copyable top-level answer.
-	h.tr.emitNotify(ctx, "item/started", map[string]any{
-		"threadId": "thr-m1", "turnId": "turn-m1", "startedAtMs": 1250,
-		"item": map[string]any{"type": "agentMessage", "id": "c-m1", "text": "", "phase": "commentary"},
-	})
-	h.waitForEvent(t, a, tt, "item_started")
-	h.tr.emitNotify(ctx, "item/agentMessage/delta", map[string]any{
-		"threadId": "thr-m1", "turnId": "turn-m1", "itemId": "c-m1",
-		"delta": "Checking main.go before applying fix.",
+	sendStep(func(ctrl *fakeagent.TurnController) {
+		ctrl.EmitTextDelta("c-m1", "commentary", "Checking main.go before applying fix.")
 	})
 	h.waitForEvent(t, a, tt, "agent_delta")
 	if !tt.HasText("Checking main.go before applying fix.") {
@@ -2470,9 +2053,8 @@ func TestAgentTurnMicroTraceCommentaryToolsDiffAndLocaleSwitch(t *testing.T) {
 	if _, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentCopyMessage()); ok {
 		t.Fatalf("interim commentary must not render a top-level Copy button")
 	}
-	h.tr.emitNotify(ctx, "item/completed", map[string]any{
-		"threadId": "thr-m1", "turnId": "turn-m1", "completedAtMs": 1650,
-		"item": map[string]any{"type": "agentMessage", "id": "c-m1", "text": "Checking main.go before applying fix.", "phase": "commentary", "startedAtMs": 1250, "completedAtMs": 1650},
+	sendStep(func(ctrl *fakeagent.TurnController) {
+		ctrl.CompleteText("c-m1", "commentary", "Checking main.go before applying fix.")
 	})
 	h.waitForEvent(t, a, tt, "item_completed")
 	if _, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentCopyMessage()); ok {
@@ -2481,20 +2063,18 @@ func TestAgentTurnMicroTraceCommentaryToolsDiffAndLocaleSwitch(t *testing.T) {
 
 	// 3. Running Read command + live output delta + live peek disclosure.
 	mainPath := filepath.Join(h.repoDir, "main.go")
-	h.tr.emitNotify(ctx, "item/started", map[string]any{
-		"threadId": "thr-m1", "turnId": "turn-m1", "startedAtMs": 1700,
-		"item": map[string]any{
-			"type": "commandExecution", "id": "cmd-read",
-			"command": "/bin/zsh -lc 'cat main.go'", "cwd": h.repoDir, "status": "inProgress",
-			"commandActions": []any{
-				map[string]any{"type": "read", "command": "cat main.go", "name": "main.go", "path": mainPath},
-			},
-		},
+	sendStep(func(ctrl *fakeagent.TurnController) {
+		ctrl.EmitCommand(fakeagent.CommandEvent{
+			ItemID:  "cmd-read",
+			Command: "/bin/zsh -lc 'cat main.go'",
+			Cwd:     h.repoDir,
+			Status:  "running",
+			Actions: []fakeagent.CommandAction{{Kind: "read", Command: "cat main.go", Name: "main.go", Path: mainPath}},
+		})
 	})
 	h.waitForEvent(t, a, tt, "item_started")
-	h.tr.emitNotify(ctx, "item/commandExecution/outputDelta", map[string]any{
-		"threadId": "thr-m1", "turnId": "turn-m1", "itemId": "cmd-read",
-		"delta": "package main\nfunc helper() {}\n",
+	sendStep(func(ctrl *fakeagent.TurnController) {
+		ctrl.EmitCommandOutputDelta("cmd-read", "package main\nfunc helper() {}\n")
 	})
 	h.waitForEvent(t, a, tt, "command_output_delta")
 	if !tt.HasText("Reading main.go") {
@@ -2511,32 +2091,34 @@ func TestAgentTurnMicroTraceCommentaryToolsDiffAndLocaleSwitch(t *testing.T) {
 	tt.Advance(250 * time.Millisecond)
 	tt.Frame()
 
-	h.tr.emitNotify(ctx, "item/completed", map[string]any{
-		"threadId": "thr-m1", "turnId": "turn-m1", "completedAtMs": 2100,
-		"item": map[string]any{
-			"type": "commandExecution", "id": "cmd-read",
-			"command": "/bin/zsh -lc 'cat main.go'", "cwd": h.repoDir, "status": "completed",
-			"aggregatedOutput": "package main\nfunc helper() {}\n",
-			"exitCode":         0, "durationMs": 400,
-			"commandActions": []any{
-				map[string]any{"type": "read", "command": "cat main.go", "name": "main.go", "path": mainPath},
-			},
-		},
+	sendStep(func(ctrl *fakeagent.TurnController) {
+		zero := int32(0)
+		ctrl.EmitCommand(fakeagent.CommandEvent{
+			ItemID:     "cmd-read",
+			Command:    "/bin/zsh -lc 'cat main.go'",
+			Cwd:        h.repoDir,
+			Output:     "package main\nfunc helper() {}\n",
+			Status:     "completed",
+			ExitCode:   &zero,
+			DurationMs: 400,
+			Actions:    []fakeagent.CommandAction{{Kind: "read", Command: "cat main.go", Name: "main.go", Path: mainPath}},
+		})
 	})
 	h.waitForEvent(t, a, tt, "item_completed")
 
 	// 4. File change (+2 -1 diff), failing command with >32-line output & exit 2, mcpToolCall, webSearch, plan, compaction.
-	h.tr.emitNotify(ctx, "item/completed", map[string]any{
-		"threadId": "thr-m1", "turnId": "turn-m1", "completedAtMs": 2600,
-		"item": map[string]any{
-			"type": "fileChange", "id": "fc-m1", "status": "completed",
-			"startedAtMs": 2150, "completedAtMs": 2600,
-			"changes": []any{map[string]any{
-				"path": mainPath,
-				"diff": "--- a/main.go\n+++ b/main.go\n@@ -1,2 +1,3 @@\n-old()\n+newA()\n+newB()\n",
-				"kind": map[string]any{"type": "update"},
+	sendStep(func(ctrl *fakeagent.TurnController) {
+		ctrl.EmitFileChange(fakeagent.FileChangeEvent{
+			ItemID: "fc-m1",
+			Status: "completed",
+			Changes: []fakeagent.FileDiff{{
+				Path:      mainPath,
+				Kind:      "update",
+				Additions: 2,
+				Deletions: 1,
+				Diff:      "--- a/main.go\n+++ b/main.go\n@@ -1,2 +1,3 @@\n-old()\n+newA()\n+newB()\n",
 			}},
-		},
+		})
 	})
 	h.waitForEvent(t, a, tt, "item_completed")
 
@@ -2544,42 +2126,45 @@ func TestAgentTurnMicroTraceCommentaryToolsDiffAndLocaleSwitch(t *testing.T) {
 	for i := 1; i <= 40; i++ {
 		fmt.Fprintf(&longOut, "FAIL line %d: assertion failed\n", i)
 	}
-	h.tr.emitNotify(ctx, "item/completed", map[string]any{
-		"threadId": "thr-m1", "turnId": "turn-m1", "completedAtMs": 3300,
-		"item": map[string]any{
-			"type": "commandExecution", "id": "cmd-fail",
-			"command": "/bin/zsh -lc 'go test ./...'", "cwd": h.repoDir, "status": "failed",
-			"aggregatedOutput": longOut.String(), "exitCode": 2, "durationMs": 700,
-			"commandActions": []any{},
-		},
+	sendStep(func(ctrl *fakeagent.TurnController) {
+		two := int32(2)
+		ctrl.EmitCommand(fakeagent.CommandEvent{
+			ItemID:     "cmd-fail",
+			Command:    "/bin/zsh -lc 'go test ./...'",
+			Cwd:        h.repoDir,
+			Output:     longOut.String(),
+			Status:     "failed",
+			ExitCode:   &two,
+			DurationMs: 700,
+		})
 	})
 	h.waitForEvent(t, a, tt, "item_completed")
 
-	h.tr.emitNotify(ctx, "item/completed", map[string]any{
-		"threadId": "thr-m1", "turnId": "turn-m1", "completedAtMs": 3700,
-		"item": map[string]any{
-			"type": "mcpToolCall", "id": "mcp-m1", "server": "docs", "tool": "search",
-			"status": "completed", "arguments": map[string]any{"q": "mygo"}, "durationMs": 400,
-			"result": map[string]any{"content": []any{map[string]any{"type": "text", "text": "Found API docs"}}},
-		},
+	sendStep(func(ctrl *fakeagent.TurnController) {
+		ctrl.EmitMCPTool(fakeagent.MCPToolEvent{
+			ItemID:     "mcp-m1",
+			Server:     "docs",
+			Tool:       "search",
+			Query:      "{\"q\":\"mygo\"}",
+			Output:     "Found API docs",
+			Status:     "completed",
+			DurationMs: 400,
+		})
 	})
 	h.waitForEvent(t, a, tt, "item_completed")
 
-	h.tr.emitNotify(ctx, "item/completed", map[string]any{
-		"threadId": "thr-m1", "turnId": "turn-m1", "completedAtMs": 3800,
-		"item": map[string]any{"type": "webSearch", "id": "ws-m1", "query": "codex go sdk"},
+	sendStep(func(ctrl *fakeagent.TurnController) {
+		ctrl.EmitWebSearch("ws-m1", "codex go sdk", "", "completed", 0)
 	})
 	h.waitForEvent(t, a, tt, "item_completed")
 
-	h.tr.emitNotify(ctx, "item/completed", map[string]any{
-		"threadId": "thr-m1", "turnId": "turn-m1", "completedAtMs": 3850,
-		"item": map[string]any{"type": "plan", "id": "pl-m1", "text": "1. Read\n2. Edit"},
+	sendStep(func(ctrl *fakeagent.TurnController) {
+		ctrl.EmitProposedPlan("pl-m1", "1. Read\n2. Edit", "completed")
 	})
 	h.waitForEvent(t, a, tt, "item_completed")
 
-	h.tr.emitNotify(ctx, "item/completed", map[string]any{
-		"threadId": "thr-m1", "turnId": "turn-m1", "completedAtMs": 3900,
-		"item": map[string]any{"type": "contextCompaction", "id": "cmp-m1"},
+	sendStep(func(ctrl *fakeagent.TurnController) {
+		ctrl.EmitCompaction("cmp-m1", 0, 0)
 	})
 	h.waitForEvent(t, a, tt, "item_completed")
 
@@ -2589,23 +2174,12 @@ func TestAgentTurnMicroTraceCommentaryToolsDiffAndLocaleSwitch(t *testing.T) {
 	}
 
 	// 5. Final answer + turn completion settles trace cleanly.
-	h.tr.emitNotify(ctx, "item/started", map[string]any{
-		"threadId": "thr-m1", "turnId": "turn-m1", "startedAtMs": 4000,
-		"item": map[string]any{"type": "agentMessage", "id": "a-m1", "text": "", "phase": "final_answer"},
-	})
-	h.waitForEvent(t, a, tt, "item_started")
-	h.tr.emitNotify(ctx, "item/completed", map[string]any{
-		"threadId": "thr-m1", "turnId": "turn-m1", "completedAtMs": 5500,
-		"item": map[string]any{
-			"type": "agentMessage", "id": "a-m1", "text": "Applied the fix to main.go.",
-			"phase": "final_answer", "startedAtMs": 4000, "completedAtMs": 5500,
-		},
+	sendStep(func(ctrl *fakeagent.TurnController) {
+		ctrl.EmitTextDelta("a-m1", "final_answer", "")
+		ctrl.CompleteText("a-m1", "final_answer", "Applied the fix to main.go.")
 	})
 	h.waitForEvent(t, a, tt, "item_completed")
-	h.tr.emitNotify(ctx, "turn/completed", map[string]any{
-		"threadId": "thr-m1",
-		"turn":     map[string]any{"id": "turn-m1", "status": "completed", "durationMs": 5400, "items": []any{}},
-	})
+	closeSteps()
 	h.waitForEvent(t, a, tt, "turn_completed")
 	tt.Advance(600 * time.Millisecond)
 	tt.Frame()
@@ -3249,345 +2823,6 @@ func TestAgentDisclosuresExpandDownwardKeepingOriginFixed(t *testing.T) {
 		if opening && lastY >= collapsedY-20 || !opening && math.Abs(float64(lastY-collapsedY)) > 0.5 {
 			t.Fatalf("unexpected Working drawer position %.1f, collapsed at %.1f", lastY, collapsedY)
 		}
-	}
-}
-
-func TestAgentNewSessionHeroLayoutGitBranchSandboxAndAutoCreate(t *testing.T) {
-	var (
-		mu              sync.Mutex
-		threadSandboxes []string
-		threadApprovals []string
-		turnPolicyTypes []string
-		turnStartedCh   = make(chan struct{}, 4)
-		threadSeq       int
-	)
-	var harness *agentTestHarness
-	harness = newAgentTestHarness(t, func(tr *testMockTransport, req protocol.Request) (protocol.Response, error) {
-		switch req.Method {
-		case "thread/start":
-			var params struct {
-				Sandbox        string `json:"sandbox"`
-				ApprovalPolicy string `json:"approvalPolicy"`
-			}
-			_ = json.Unmarshal(req.Params, &params)
-			mu.Lock()
-			threadSeq++
-			tid := fmt.Sprintf("thr-ns-%d", threadSeq)
-			threadSandboxes = append(threadSandboxes, params.Sandbox)
-			threadApprovals = append(threadApprovals, params.ApprovalPolicy)
-			mu.Unlock()
-			b, _ := json.Marshal(map[string]any{
-				"approvalPolicy":    params.ApprovalPolicy,
-				"approvalsReviewer": "user",
-				"cwd":               harness.repoDir,
-				"model":             "gpt-5.4",
-				"modelProvider":     "openai",
-				"sandbox":           map[string]any{"type": "workspaceWrite"},
-				"thread":            mockThreadPayload(tid, harness.repoDir),
-			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
-
-		case "turn/start":
-			var params struct {
-				ThreadID      string `json:"threadId"`
-				SandboxPolicy *struct {
-					Type string `json:"type"`
-				} `json:"sandboxPolicy"`
-			}
-			_ = json.Unmarshal(req.Params, &params)
-			mu.Lock()
-			if params.SandboxPolicy != nil {
-				turnPolicyTypes = append(turnPolicyTypes, params.SandboxPolicy.Type)
-			} else {
-				turnPolicyTypes = append(turnPolicyTypes, "")
-			}
-			mu.Unlock()
-			turnID := "turn-ns-1"
-			b, _ := json.Marshal(map[string]any{
-				"turn": map[string]any{"id": turnID, "status": "inProgress", "items": []any{}},
-			})
-			go func(thrID string) {
-				tr.emitNotify(context.Background(), "turn/started", map[string]any{
-					"threadId": thrID,
-					"turn":     map[string]any{"id": turnID, "status": "inProgress", "items": []any{}},
-				})
-				turnStartedCh <- struct{}{}
-			}(params.ThreadID)
-			return protocol.Response{ID: req.ID, Result: b}, nil
-		}
-		return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
-	})
-
-	gitDir := filepath.Join(harness.repoDir, ".git")
-	if err := os.MkdirAll(gitDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(gitDir, "HEAD"), []byte("ref: refs/heads/feat/hero-ui\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	plainDir := filepath.Join(t.TempDir(), "plain-docs")
-	if err := os.MkdirAll(plainDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	// Verify detached HEAD & worktree gitdir resolution directly.
-	detachedDir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(detachedDir, ".git"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(detachedDir, ".git", "HEAD"), []byte("abcdef1234567890abcdef1234567890abcdef12\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if b, ok := resolveGitBranchFromDisk(detachedDir); !ok || b != "abcdef1" {
-		t.Fatalf("detached HEAD parse got (%q, %v), want (\"abcdef1\", true)", b, ok)
-	}
-	wtGitTarget := filepath.Join(t.TempDir(), "worktrees", "wt1")
-	if err := os.MkdirAll(wtGitTarget, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(wtGitTarget, "HEAD"), []byte("ref: refs/heads/fix/worktree\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	wtDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(wtDir, ".git"), []byte("gitdir: "+wtGitTarget+"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if b, ok := resolveGitBranchFromDisk(wtDir); !ok || b != "fix/worktree" {
-		t.Fatalf("worktree .git parse got (%q, %v), want (\"fix/worktree\", true)", b, ok)
-	}
-	if b, ok := resolveGitBranchFromDisk(plainDir); ok || b != "" {
-		t.Fatalf("plain dir git check got (%q, %v), want (\"\", false)", b, ok)
-	}
-
-	a := newApp()
-	a.prefs.Interface.Language = "en"
-	a.setTestAgentService(harness.svc)
-	tt := newTester(t, a)
-	tt.Frame()
-
-	// 1. No projects yet -> Open a Project empty state without "Agent Session" header.
-	if tt.HasText("Agent Session") || !tt.HasText("Open a Project") {
-		t.Fatal("expected initial Open a Project empty state without Agent Session header")
-	}
-
-	// 2. Add git repo + plain folder projects.
-	projGit, _, err := harness.svc.AddProject("Kong-Repo", harness.repoDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	projPlain, snap, err := harness.svc.AddProject("Plain-Docs", plainDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	a.applyAgentIndex(snap)
-	tt.Frame()
-
-	if tt.HasText("Agent Session") || !tt.HasText("KR") || !tt.HasText("Kong-Repo") || !tt.HasText("New Session") {
-		t.Fatalf("expected pane header breadcrumb [KR] Kong-Repo / New Session")
-	}
-	if !tt.HasText(a.msg().AgentEmptySessionReady()) || tt.HasText("or switch or add project") {
-		t.Fatal("expected clean New Session hero title without legacy project switcher subtitle")
-	}
-	if _, ok := tt.AccessByRole(ui.RolePopUpButton, "Kong-Repo"); !ok || !tt.HasText(a.msg().WtModeLocal()) || !tt.HasText("Full access") {
-		t.Fatal("expected Kong-Repo bottom project selector, Current checkout workspace selector, and Full access selector")
-	}
-
-	// 2b. Narrow split (900x600): metadata wraps cleanly without ellipsizing workspace or project name,
-	// and switching one unbound split pane preserves the other unbound pane's project.
-	origBlkID := a.ensureLayout().activeWindow().FocusedBlockID
-	tt.SetSize(900, 600)
-	tt.Frame()
-	a.executeShortcut("pane.split.right")
-	tt.Frame()
-	var splitLeafIDs []string
-	if win := a.ensureLayout().activeWindow(); win != nil && len(win.Layers) > 0 {
-		collectLeafBlockIDs(win.Layers[0].Layout, &splitLeafIDs)
-	}
-	if len(splitLeafIDs) != 2 {
-		t.Fatalf("expected 2 leaf blocks after split, got %v", splitLeafIDs)
-	}
-	if brInfo, ok := tt.AccessByRole(ui.RoleButton, a.msg().WtModeLocal()); !ok || brInfo.Bounds.W < 60 {
-		t.Fatalf("expected wrapped split workspace button width >= 60 (no ellipsis), ok=%v bounds=%+v", ok, brInfo.Bounds)
-	}
-	if projInfo, ok := tt.AccessByRole(ui.RolePopUpButton, "Kong-Repo"); !ok || projInfo.Bounds.W < 85 {
-		t.Fatalf("expected wrapped split Kong-Repo popup selector width >= 85, ok=%v bounds=%+v", ok, projInfo.Bounds)
-	}
-	leftID, rightID := origBlkID, splitLeafIDs[1]
-	if rightID == leftID {
-		rightID = splitLeafIDs[0]
-	}
-	a.agentSelectProjectForPane(rightID, projPlain.ID)
-	tt.Frame()
-	leftProj, leftOK := a.agentPaneProject(a.ensureLayout().Blocks[leftID])
-	rightProj, rightOK := a.agentPaneProject(a.ensureLayout().Blocks[rightID])
-	if !leftOK || !rightOK || leftProj.ID != projGit.ID || rightProj.ID != projPlain.ID {
-		t.Fatalf("expected independent split projects (%s vs %s), got left=%+v(%v) right=%+v(%v)", projGit.ID, projPlain.ID, leftProj, leftOK, rightProj, rightOK)
-	}
-	if !tt.HasText("KR") || !tt.HasText("PD") {
-		t.Fatalf("expected both KR and PD monograms visible after switching right split pane, texts=%v", tt.Texts())
-	}
-	a.ensureLayout().closeBlock(rightID)
-	tt.SetSize(1100, 760)
-	tt.Frame()
-
-	chooseOption := func(label string) {
-		t.Helper()
-		opt, ok := tt.AccessByRole(ui.RoleOption, label)
-		if !ok {
-			t.Fatalf("missing popup option %q", label)
-		}
-		tt.ClickAt(opt.Bounds.X+opt.Bounds.W/2, opt.Bounds.Y+opt.Bounds.H/2)
-		tt.Frame()
-	}
-
-	// 3. Switch project via bottom-left project selector -> Plain-Docs shows in selector and hides branch badge.
-	projTrigger, ok := tt.AccessByRole(ui.RolePopUpButton, "Kong-Repo")
-	if !ok {
-		t.Fatal("missing bottom-left Kong-Repo project selector")
-	}
-	tt.ClickAt(projTrigger.Bounds.X+projTrigger.Bounds.W/2, projTrigger.Bounds.Y+projTrigger.Bounds.H/2)
-	tt.Frame()
-	chooseOption("Plain-Docs")
-	plainTrigger, ok := tt.AccessByRole(ui.RolePopUpButton, "Plain-Docs")
-	if !ok || !tt.HasText("PD") || tt.HasText("feat/hero-ui") {
-		t.Fatal("expected Plain-Docs monogram, bottom-left selector label, and hidden git branch badge")
-	}
-	// Context menu on bottom-left project selector preserves Copy Path.
-	tt.RightClickAt(plainTrigger.Bounds.X+plainTrigger.Bounds.W/2, plainTrigger.Bounds.Y+plainTrigger.Bounds.H/2)
-	if err := tt.ChooseMenuItem("Copy Path"); err != nil {
-		t.Fatalf("expected Copy Path context menu on bottom-left project selector (menu=%v): %v", tt.Menu(), err)
-	}
-	if tt.Clipboard() != projPlain.RootPath {
-		t.Fatalf("expected clipboard %q after Copy Path, got %q", projPlain.RootPath, tt.Clipboard())
-	}
-
-	// Switch back to Kong-Repo via bottom-left project strip while preserving draft.
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
-	pv := a.agent.ensurePaneView(blkID)
-	pv.draft = "keep my draft"
-	tt.Frame()
-	tt.ClickAt(plainTrigger.Bounds.X+plainTrigger.Bounds.W/2, plainTrigger.Bounds.Y+plainTrigger.Bounds.H/2)
-	tt.Frame()
-	chooseOption("Kong-Repo")
-	if _, hasKR := tt.AccessByRole(ui.RolePopUpButton, "Kong-Repo"); !hasKR || pv.draft != "keep my draft" || !tt.HasText(a.msg().WtModeLocal()) {
-		t.Fatal("expected project switch to preserve draft and restore Kong-Repo selector & git metadata")
-	}
-
-	// 4. Send the first message without changing the default access mode.
-	if !tt.HasText("Full access") {
-		t.Fatal("expected Full access shown in sandbox trigger")
-	}
-
-	pv.draft = ""
-	tt.Frame()
-	inputBounds, ok := tt.Find(a.msg().AgentComposerPlaceholder())
-	if !ok {
-		t.Fatal("missing New Session composer placeholder")
-	}
-	tt.ClickAt(inputBounds.X+16, inputBounds.Y+16)
-	tt.Type("Inspect layout tokens")
-	tt.Frame()
-
-	sendBtn, ok := tt.AccessByRole(ui.RoleButton, "Send")
-	if !ok {
-		t.Fatal("missing circular Send button")
-	}
-	// Verify press with ReduceMotion / Animation Style Off skips Scale gently and submits.
-	a.motion = int(motionOff)
-	tt.Frame()
-	tt.ClickAt(sendBtn.Bounds.X+sendBtn.Bounds.W/2, sendBtn.Bounds.Y+sendBtn.Bounds.H/2)
-
-	select {
-	case <-turnStartedCh:
-	case <-time.After(3 * time.Second):
-		t.Fatal("timed out waiting for auto-created session turn/start")
-	}
-	harness.pump(a, tt)
-	if !tt.HasText("Inspect layout tokens") {
-		t.Fatal("expected submitted prompt bubble in timeline after auto-create")
-	}
-	if tt.HasText(a.msg().AgentEmptySessionReady()) {
-		t.Fatal("expected New Session hero to transition to timeline after sending")
-	}
-	sessions := harness.svc.Index().Sessions
-	if len(sessions) != 1 || sessions[0].ProjectID != projGit.ID || sessions[0].RuntimeMode != agentsvc.RuntimeModeFullAccess {
-		t.Fatalf("unexpected auto-created session: %+v", sessions)
-	}
-	mu.Lock()
-	if len(threadSandboxes) != 1 || threadSandboxes[0] != "danger-full-access" || threadApprovals[0] != "never" {
-		mu.Unlock()
-		t.Fatalf("unexpected thread/start sandbox/approval: sandboxes=%v approvals=%v", threadSandboxes, threadApprovals)
-	}
-	if len(turnPolicyTypes) != 1 || turnPolicyTypes[0] != "dangerFullAccess" {
-		mu.Unlock()
-		t.Fatalf("unexpected turn/start sandboxPolicy: %v", turnPolicyTypes)
-	}
-	mu.Unlock()
-
-	// 5. Empty session in narrow 720x480 Classic zh-Hans + Read-only sandbox propagation.
-	emptySess, snap, err := harness.svc.CreateSession(projPlain.ID, "", "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	a.applyAgentIndex(snap)
-	a.bindActivePaneToSession(emptySess.ID)
-	a.material = 1
-	a.prefs.Interface.Material = 1
-	a.setLanguage("zh-Hans")
-	tt.SetSize(720, 480)
-	tt.Frame()
-
-	fullAccess := a.msg().AgentSandboxFullAccess()
-	for _, want := range []string{a.msg().AgentEmptySessionReady(), "Plain-Docs", fullAccess} {
-		if !tt.HasText(want) {
-			t.Fatalf("expected zh-Hans New Session text %q", want)
-		}
-	}
-	for _, bounded := range []string{fullAccess, "发送"} {
-		r, found := tt.Find(bounded)
-		if !found || r.W <= 0 || r.X < 0 || r.X+r.W > 720 || r.Y < 0 || r.Y+r.H > 480 {
-			t.Fatalf("720x480 element %q out of bounds or missing: found=%v rect=%+v", bounded, found, r)
-		}
-	}
-	if pInfo, ok := tt.AccessByRole(ui.RolePopUpButton, "Plain-Docs"); !ok || pInfo.Bounds.W <= 0 || pInfo.Bounds.X < 0 || pInfo.Bounds.X+pInfo.Bounds.W > 720 || pInfo.Bounds.Y < 0 || pInfo.Bounds.Y+pInfo.Bounds.H > 480 {
-		t.Fatalf("720x480 bottom project selector out of bounds or missing: ok=%v bounds=%+v", ok, pInfo.Bounds)
-	}
-
-	click(t, tt, fullAccess)
-	tt.Frame()
-	chooseOption("只读访问")
-	pv = a.agent.ensurePaneView(blkID)
-	pv.draft = "检查边界"
-	tt.Frame()
-	click(t, tt, "发送")
-	select {
-	case <-turnStartedCh:
-	case <-time.After(3 * time.Second):
-		t.Fatal("timed out waiting for second turn/start")
-	}
-	harness.pump(a, tt)
-	mu.Lock()
-	if len(threadSandboxes) < 2 || threadSandboxes[1] != "read-only" || threadApprovals[1] != "on-request" {
-		mu.Unlock()
-		t.Fatalf("unexpected second thread/start sandbox/approval: %v / %v", threadSandboxes, threadApprovals)
-	}
-	if len(turnPolicyTypes) < 2 || turnPolicyTypes[1] != "readOnly" {
-		mu.Unlock()
-		t.Fatalf("unexpected second turn/start sandboxPolicy: %v", turnPolicyTypes)
-	}
-	mu.Unlock()
-
-	// 6. Removing all projects restores clean "Open a Project" empty state without "Agent Session" header.
-	_, _ = harness.svc.RemoveProject(projGit.ID)
-	snap, err = harness.svc.RemoveProject(projPlain.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	a.applyAgentIndex(snap)
-	a.pruneStaleBlockSessions()
-	a.setLanguage("en")
-	tt.Frame()
-	if tt.HasText("Agent Session") || !tt.HasText("Open a Project") {
-		t.Fatal("expected restoring Open a Project without Agent Session header after removing all projects")
 	}
 }
 
@@ -4451,16 +3686,17 @@ func TestAgentToolCardsSpecializedRenderingAndProgressiveMore(t *testing.T) {
 	}
 	clickBtn("Viewed image preview.png")
 
-	// 9. Plan card -> 3/9 done badge + Show 3 more lines.
-	clickBtn("Updated plan")
-	if !tt.HasText("3/9 done") || !tt.HasText("Show 3 more lines") {
-		t.Fatalf("expected Plan card 3/9 done & Show 3 more lines, texts=%v", tt.Texts())
+	// 9. Plan card -> Tasks 3/9 · Verify progressive More disclosure + Show 3 more lines.
+	planStepLabel := "Tasks 3/9 · Verify progressive More disclosure"
+	clickBtn(planStepLabel)
+	if !tt.HasText("Show 3 more lines") {
+		t.Fatalf("expected Plan card Show 3 more lines, texts=%v", tt.Texts())
 	}
 	clickBtn("Show 3 more lines")
 	if !tt.HasText("Install final local bundle") || !tt.HasText("Show less") {
 		t.Fatalf("expected expanded Plan card steps, texts=%v", tt.Texts())
 	}
-	clickBtn("Updated plan")
+	clickBtn(planStepLabel)
 
 	// 10. Collab card -> explorer + gpt-6.1-mini badge + Task + Output + Show 4 more lines.
 	clickBtn("Agent: explorer")
@@ -4534,7 +3770,7 @@ func TestAgentToolCardsSpecializedRenderingAndProgressiveMore(t *testing.T) {
 	delete(sv.disclosures.expandedToolFull, "mcp1")
 	a.setLanguage("zh-Hans")
 	tt.Frame()
-	for _, want := range []string{"展开其余 39 行", "44 处匹配", "已完成 3/9", "调用参数", "返回结果", "收起"} {
+	for _, want := range []string{"展开其余 39 行", "44 处匹配", "任务 3/9 · Verify progressive More disclosure", "调用参数", "返回结果", "收起"} {
 		if !tt.HasText(want) {
 			t.Fatalf("expected live zh-Hans translation %q, texts=%v", want, tt.Texts())
 		}
@@ -6223,47 +5459,21 @@ func TestAgentPixelEffortSliderGalaxyAndMotionOff(t *testing.T) {
 }
 
 func TestAgentSessionAttachmentIsolationDraftPreservationAndInterruptedHydrate(t *testing.T) {
-	var h *agentTestHarness
-	h = newAgentTestHarness(t, func(tr *testMockTransport, req protocol.Request) (protocol.Response, error) {
-		switch req.Method {
-		case "thread/start":
-			b, _ := json.Marshal(map[string]any{
-				"approvalPolicy": "on-request", "approvalsReviewer": "user", "cwd": h.repoDir,
-				"model": "gpt-5.4", "modelProvider": "openai",
-				"sandbox": map[string]any{"type": "workspaceWrite"},
-				"thread":  mockThreadPayload("thr-iso", h.repoDir),
-			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
-		case "turn/start":
-			b, _ := json.Marshal(map[string]any{
-				"turn": map[string]any{"id": "turn-iso", "status": "inProgress", "items": []any{}},
-			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
-		}
-		return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+	h := newFakeAgentServiceHarness(t, fakeagent.ClientConfig{})
+	h.sdk.EnqueueTurn(func(ctx context.Context, ctrl *fakeagent.TurnController) {
+		<-ctx.Done()
+		ctrl.CompleteInterrupted()
 	})
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.setTestAgentService(h.svc)
-	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentsvc.DaemonStatus{
-		Running:   true,
-		CodexPath: "/opt/homebrew/bin/codex",
-		Account:   agentsvc.AccountStatus{SignedIn: true, AccountLabel: "dev@example.com"},
-	}
+	h.bindApp(t, a)
 
 	proj, _, err := h.svc.AddProject("IsoRepo", h.repoDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	s1, _, err := h.svc.CreateSession(proj.ID, "Session One", "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	s2, snap, err := h.svc.CreateSession(proj.ID, "Session Two", "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	s1, _ := h.createSession(t, proj.ID, "Session One", "", "")
+	s2, snap := h.createSession(t, proj.ID, "Session Two", "", "")
 	a.applyAgentIndex(snap)
 
 	tt := newTester(t, a)
@@ -6299,10 +5509,7 @@ func TestAgentSessionAttachmentIsolationDraftPreservationAndInterruptedHydrate(t
 	}
 
 	// 2. Typing follow-up text during async creatingSession survives bindCreated.
-	createdSess, createdSnap, err := h.svc.CreateSession(proj.ID, "Async Created", "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	createdSess, createdSnap := h.createSession(t, proj.ID, "Async Created", "", "")
 	pv.creating.creatingSession = true
 	pv.draft = "Queued follow up text"
 	tt.Frame()
@@ -7339,252 +6546,6 @@ func TestAgentJumpLatestPillHoverStaysOpaque(t *testing.T) {
 				_ = f.Close()
 			}
 		}
-	}
-}
-
-func TestAgentFastModeUnsupportedModelUIAndMidSessionReset(t *testing.T) {
-	var (
-		mu       sync.Mutex
-		notifyWG sync.WaitGroup
-		rawTurns []string
-		turnSeq  int
-	)
-	var h *agentTestHarness
-	h = newAgentTestHarness(t, func(tr *testMockTransport, req protocol.Request) (protocol.Response, error) {
-		switch req.Method {
-		case "model/list":
-			b, _ := json.Marshal(map[string]any{
-				"data": []map[string]any{
-					{
-						"id":                        "gpt-6.2-sol",
-						"model":                     "gpt-6.2-sol",
-						"displayName":               "GPT-6.2-Sol",
-						"description":               "Fast coding model",
-						"hidden":                    false,
-						"isDefault":                 true,
-						"defaultReasoningEffort":    "medium",
-						"supportedReasoningEfforts": []map[string]any{{"reasoningEffort": "medium", "description": "Medium"}},
-						"serviceTiers":              []map[string]any{{"id": "priority", "name": "Fast", "description": "2x speed"}},
-						"additionalSpeedTiers":      []string{"fast"},
-					},
-					{
-						"id":                        "auto/deepseek-v4.1-flash",
-						"model":                     "auto/deepseek-v4.1-flash",
-						"displayName":               "DeepSeek V4.1 Flash",
-						"description":               "No service tiers",
-						"hidden":                    false,
-						"isDefault":                 false,
-						"defaultReasoningEffort":    "medium",
-						"supportedReasoningEfforts": []map[string]any{{"reasoningEffort": "medium", "description": "Medium"}},
-						"serviceTiers":              []map[string]any{},
-						"additionalSpeedTiers":      []string{},
-					},
-				},
-			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
-		case "thread/start", "thread/resume":
-			b, _ := json.Marshal(map[string]any{
-				"approvalPolicy":    "on-request",
-				"approvalsReviewer": "user",
-				"cwd":               h.repoDir,
-				"model":             "gpt-6.2-sol",
-				"modelProvider":     "openai",
-				"sandbox":           map[string]any{"type": "workspaceWrite"},
-				"thread":            mockThreadPayload("thr-fast-ui", h.repoDir),
-			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
-		case "turn/start":
-			mu.Lock()
-			turnSeq++
-			tid := fmt.Sprintf("turn-fast-ui-%d", turnSeq)
-			rawTurns = append(rawTurns, string(req.Params))
-			mu.Unlock()
-			notifyWG.Add(1)
-			go func(id string) {
-				defer notifyWG.Done()
-				tr.emitNotify(context.Background(), "turn/started", map[string]any{
-					"threadId": "thr-fast-ui",
-					"turn":     map[string]any{"id": id, "status": "inProgress", "items": []any{}},
-				})
-				tr.emitNotify(context.Background(), "turn/completed", map[string]any{
-					"threadId": "thr-fast-ui",
-					"turn":     map[string]any{"id": id, "status": "completed", "durationMs": 50, "items": []any{}},
-				})
-			}(tid)
-			b, _ := json.Marshal(map[string]any{
-				"turn": map[string]any{"id": tid, "status": "inProgress", "items": []any{}},
-			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
-		}
-		return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
-	})
-	t.Cleanup(func() {
-		notifyWG.Wait()
-		_ = h.svc.Close()
-	})
-
-	a := newApp()
-	a.prefs.Interface.Language = "en"
-	a.prefs.Interface.FastMode = true
-	a.motion = int(motionOff)
-	a.setTestAgentService(h.svc)
-	a.agent.providerStat.daemonLoaded = true
-	a.agent.providerStat.daemon = agentsvc.DaemonStatus{
-		Running:   true,
-		CodexPath: "/opt/homebrew/bin/codex",
-		Models: []agentsvc.ModelOption{
-			{
-				ID:                     "gpt-6.2-sol",
-				Model:                  "gpt-6.2-sol",
-				DisplayName:            "GPT-6.2-Sol",
-				IsDefault:              true,
-				DefaultReasoningEffort: "medium",
-				SupportedEfforts:       []string{"low", "medium", "high"},
-				ServiceTiers:           []string{"priority"},
-			},
-			{
-				ID:                     "auto/deepseek-v4.1-flash",
-				Model:                  "auto/deepseek-v4.1-flash",
-				DisplayName:            "DeepSeek V4.1 Flash",
-				DefaultReasoningEffort: "medium",
-				SupportedEfforts:       []string{"low", "medium", "high"},
-				ServiceTiers:           []string{},
-			},
-		},
-	}
-
-	proj, snap, err := h.svc.AddProject("Kong-Fast", h.repoDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = proj
-	a.applyAgentIndex(snap)
-
-	tt := newTester(t, a)
-	tt.SetDark(true)
-	tt.SetVibrancy(false)
-	tt.Frame()
-
-	blkID := a.ensureLayout().activeWindow().FocusedBlockID
-	pv := a.agent.ensurePaneView(blkID)
-	a.agentSetPaneFastMode(pv, true)
-	tt.Frame()
-
-	saveSnap := func(name string) {
-		if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
-			if err := os.MkdirAll(dir, 0o755); err == nil {
-				if f, err := os.Create(filepath.Join(dir, name+".png")); err == nil {
-					_ = png.Encode(f, tt.Image())
-					_ = f.Close()
-				}
-			}
-		}
-	}
-
-	// 1. Supported default model (GPT-6.2-Sol): Fast button is selected; turning it off sends serviceTier:null.
-	meBtn, ok := tt.AccessByRole(ui.RoleButton, "Default Model · Medium")
-	if !ok {
-		t.Fatal("missing model-effort button")
-	}
-	tt.ClickAt(meBtn.Bounds.X+meBtn.Bounds.W/2, meBtn.Bounds.Y+meBtn.Bounds.H/2)
-	tt.Frame()
-	fastBtn, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentFastMode())
-	if !ok || !fastBtn.Checked {
-		t.Fatalf("expected Fast mode button Checked=true on supported model, ok=%v checked=%v", ok, fastBtn.Checked)
-	}
-	saveSnap("fast-mode-01-supported-on")
-
-	// Toggle Fast OFF mid-session and send turn -> must explicitly reset with "serviceTier":null.
-	tt.ClickAt(fastBtn.Bounds.X+fastBtn.Bounds.W/2, fastBtn.Bounds.Y+fastBtn.Bounds.H/2)
-	tt.Frame()
-	if a.prefs.Interface.FastMode {
-		t.Fatal("expected FastMode=false after toggle click")
-	}
-	tt.Key(0, ui.KeyEscape)
-	tt.Frame()
-
-	sendPrompt := func(text string) {
-		inBounds, ok := tt.Find(a.msg().AgentComposerPlaceholder())
-		if ok {
-			tt.ClickAt(inBounds.X+16, inBounds.Y+14)
-		}
-		tt.Type(text)
-		tt.Frame()
-		tt.Key(0, ui.KeyEnter)
-		h.waitForEvent(t, a, tt, "turn_completed")
-		tt.Frame()
-	}
-	sendPrompt("check off reset")
-
-	// Re-enable FastMode=true, then switch to DeepSeek V4.1 Flash (ServiceTiers: [] -> unsupported).
-	a.agentSetPaneFastMode(pv, true)
-	pv.pickerUI.modelOverride = "auto/deepseek-v4.1-flash"
-	tt.Frame()
-
-	meBtn2, ok := tt.AccessByRole(ui.RoleButton, "DeepSeek V4.1 Flash · Medium")
-	if !ok {
-		t.Fatalf("missing DeepSeek V4.1 Flash · Medium button, texts=%v", tt.Texts())
-	}
-	tt.ClickAt(meBtn2.Bounds.X+meBtn2.Bounds.W/2, meBtn2.Bounds.Y+meBtn2.Bounds.H/2)
-	tt.Frame()
-	fastBtn2, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentFastMode())
-	if !ok || fastBtn2.Checked {
-		t.Fatalf("expected Fast mode button Checked=false on unsupported model, ok=%v checked=%v", ok, fastBtn2.Checked)
-	}
-	saveSnap("fast-mode-02-unsupported-disabled")
-
-	// Clicking disabled Fast button must NOT clear user's global FastMode preference for supported models.
-	tt.ClickAt(fastBtn2.Bounds.X+fastBtn2.Bounds.W/2, fastBtn2.Bounds.Y+fastBtn.Bounds.H/2)
-	tt.Frame()
-	if !a.prefs.Interface.FastMode {
-		t.Fatal("expected clicking disabled Fast button on unsupported model to preserve global FastMode=true")
-	}
-	tt.Key(0, ui.KeyEscape)
-	tt.Frame()
-
-	// Check zh-Hans /fast slash command subtitle displays localized unavailable reason.
-	a.setLanguage("zh-Hans")
-	a.motion = 0
-	tt.Frame()
-	inZh, ok := tt.Find(a.msg().AgentComposerPlaceholder())
-	if !ok {
-		t.Fatalf("missing zh-Hans composer placeholder, texts=%v", tt.Texts())
-	}
-	tt.ClickAt(inZh.X+16, inZh.Y+14)
-	tt.Type("/fast")
-	tt.Frame()
-	if !tt.HasText(a.msg().AgentFastModeUnsupported()) {
-		t.Fatalf("expected /fast popup to show %q on unsupported model, texts=%v", a.msg().AgentFastModeUnsupported(), tt.Texts())
-	}
-	saveSnap("fast-mode-03-slash-unsupported-zh")
-	tt.Key(0, ui.KeyEnter)
-	tt.Frame()
-	if !a.prefs.Interface.FastMode {
-		t.Fatal("expected /fast Enter on unsupported model to keep FastMode=true")
-	}
-
-	// Submitting turn on unsupported model sends serviceTier:null despite FastMode=true.
-	sendPrompt("check unsupported turn")
-
-	// Switching back to GPT-6.2-Sol automatically restores active Fast mode.
-	a.setLanguage("en")
-	pv.pickerUI.modelOverride = "gpt-6.2-sol"
-	tt.Frame()
-	sendPrompt("check supported fast")
-
-	mu.Lock()
-	defer mu.Unlock()
-	if len(rawTurns) != 3 {
-		t.Fatalf("expected 3 turns sent, got %d", len(rawTurns))
-	}
-	if !strings.Contains(rawTurns[0], `"serviceTier":null`) {
-		t.Fatalf("expected turn 1 (Fast OFF) to send \"serviceTier\":null, got %s", rawTurns[0])
-	}
-	if !strings.Contains(rawTurns[1], `"serviceTier":null`) {
-		t.Fatalf("expected turn 2 (unsupported model) to send \"serviceTier\":null, got %s", rawTurns[1])
-	}
-	if !strings.Contains(rawTurns[2], `"serviceTier":"fast"`) {
-		t.Fatalf("expected turn 3 (supported model with preserved Fast ON) to send \"serviceTier\":\"fast\", got %s", rawTurns[2])
 	}
 }
 

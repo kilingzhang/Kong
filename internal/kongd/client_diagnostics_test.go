@@ -4,6 +4,7 @@ package kongd
 
 import (
 	"context"
+	"kong/internal/kongrpc"
 	"reflect"
 	"testing"
 	"time"
@@ -13,10 +14,10 @@ func TestControlRPCClientDiagnostics(t *testing.T) {
 	cfg := startTestDaemon(t, t.TempDir())
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	failures := make(chan ClientFailure, 8)
-	c, err := ConnectControl(ctx, ClientOptions{
+	failures := make(chan kongrpc.ClientFailure, 8)
+	c, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
 		Config: cfg, AutoStart: true,
-		OnFailure: func(f ClientFailure) { failures <- f },
+		OnFailure: func(f kongrpc.ClientFailure) { failures <- f },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -58,6 +59,6 @@ func TestControlRPCClientDiagnostics(t *testing.T) {
 }
 
 func TestClientCloseNilSafe(t *testing.T) {
-	var c *Client
+	var c *kongrpc.Client
 	c.Close(context.Background())
 }

@@ -46,7 +46,7 @@ func codexBinSourceLabel(tx locales.Messages, source string) string {
 	}
 }
 
-func codexBinStatusDotColor(p uiPalette, st agentsvc.CodexBinaryState) ui.Color {
+func codexBinStatusDotColor(p uiPalette, st agentsvc.ProviderBinaryState) ui.Color {
 	switch {
 	case st.ErrorKind != "" && st.ErrorKind != "cancelled" && !st.Installed:
 		return p.Danger
@@ -61,7 +61,7 @@ func codexBinStatusDotColor(p uiPalette, st agentsvc.CodexBinaryState) ui.Color 
 	}
 }
 
-func codexBinStatusSummary(tx locales.Messages, st agentsvc.CodexBinaryState) string {
+func codexBinStatusSummary(tx locales.Messages, st agentsvc.ProviderBinaryState) string {
 	switch st.Phase {
 	case agentsvc.BinaryPhaseChecking:
 		return tx.CodexBinStatusChecking()
@@ -97,7 +97,7 @@ func codexBinStatusSummary(tx locales.Messages, st agentsvc.CodexBinaryState) st
 	return tx.CodexBinStatusReadyFmt(st.InstalledVersion)
 }
 
-func codexBinErrorMessage(tx locales.Messages, st agentsvc.CodexBinaryState) string {
+func codexBinErrorMessage(tx locales.Messages, st agentsvc.ProviderBinaryState) string {
 	switch st.ErrorKind {
 	case "":
 		return ""
@@ -133,7 +133,7 @@ func codexBinErrorMessage(tx locales.Messages, st agentsvc.CodexBinaryState) str
 	}
 }
 
-func extCliStatusSummary(tx locales.Messages, title string, st agentsvc.CodexBinaryState) string {
+func extCliStatusSummary(tx locales.Messages, title string, st agentsvc.ProviderBinaryState) string {
 	switch st.Phase {
 	case agentsvc.BinaryPhaseChecking:
 		return tx.ExtCliStatusCheckingFmt(title)
@@ -155,7 +155,7 @@ func extCliStatusSummary(tx locales.Messages, title string, st agentsvc.CodexBin
 	return tx.CodexBinStatusReadyFmt(st.InstalledVersion)
 }
 
-func extCliErrorMessage(tx locales.Messages, title string, st agentsvc.CodexBinaryState) string {
+func extCliErrorMessage(tx locales.Messages, title string, st agentsvc.ProviderBinaryState) string {
 	switch st.ErrorKind {
 	case "install_unavailable":
 		return tx.ExtCliErrInstallUnavailFmt(st.ErrorDetail)
@@ -166,7 +166,7 @@ func extCliErrorMessage(tx locales.Messages, title string, st agentsvc.CodexBina
 	}
 }
 
-func agyBinStatusSummary(tx locales.Messages, st agentsvc.CodexBinaryState) string {
+func agyBinStatusSummary(tx locales.Messages, st agentsvc.ProviderBinaryState) string {
 	switch st.Phase {
 	case agentsvc.BinaryPhaseChecking:
 		return tx.AgyBinStatusChecking()
@@ -199,7 +199,7 @@ func agyBinStatusSummary(tx locales.Messages, st agentsvc.CodexBinaryState) stri
 	return tx.CodexBinStatusReadyFmt(st.InstalledVersion)
 }
 
-func agyBinErrorMessage(tx locales.Messages, st agentsvc.CodexBinaryState) string {
+func agyBinErrorMessage(tx locales.Messages, st agentsvc.ProviderBinaryState) string {
 	switch st.ErrorKind {
 	case "":
 		return ""

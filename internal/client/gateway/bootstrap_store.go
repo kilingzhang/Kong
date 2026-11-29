@@ -14,7 +14,7 @@ import (
 	"github.com/egoist/mygo"
 
 	"kong/internal/applecloud"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 )
 
 const (
@@ -31,21 +31,21 @@ type BootstrapSecretStore interface {
 
 // BootstrapGateway holds minimal dial coordinates + NodeCard for one mobile ingress Kong Server.
 type BootstrapGateway struct {
-	ID              string          `json:"id"`
-	HostID          string          `json:"host_id,omitempty"`
-	Label           string          `json:"label,omitempty"`
-	Endpoints       []string        `json:"endpoints,omitempty"`
-	TLSFingerprint  string          `json:"tls_fingerprint,omitempty"`
-	IrohRelayURL    string          `json:"iroh_relay_url,omitempty"`
-	IrohDirectAddrs []string        `json:"iroh_direct_addrs,omitempty"`
-	Card            *kongd.NodeCard `json:"card,omitempty"`
-	Source          string          `json:"source,omitempty"` // "paired" | "icloud" | "manual"
-	Preferred       bool            `json:"preferred,omitempty"`
-	AuthFailed      bool            `json:"auth_failed,omitempty"`
-	AuthError       string          `json:"auth_error,omitempty"`
-	LastConnected   int64           `json:"last_connected_ms,omitempty"`
-	Token           string          `json:"-"` // stored in OS Keychain
-	RelayURL        string          `json:"-"` // stored in OS Keychain alongside Token
+	ID              string            `json:"id"`
+	HostID          string            `json:"host_id,omitempty"`
+	Label           string            `json:"label,omitempty"`
+	Endpoints       []string          `json:"endpoints,omitempty"`
+	TLSFingerprint  string            `json:"tls_fingerprint,omitempty"`
+	IrohRelayURL    string            `json:"iroh_relay_url,omitempty"`
+	IrohDirectAddrs []string          `json:"iroh_direct_addrs,omitempty"`
+	Card            *kongrpc.NodeCard `json:"card,omitempty"`
+	Source          string            `json:"source,omitempty"` // "paired" | "icloud" | "manual"
+	Preferred       bool              `json:"preferred,omitempty"`
+	AuthFailed      bool              `json:"auth_failed,omitempty"`
+	AuthError       string            `json:"auth_error,omitempty"`
+	LastConnected   int64             `json:"last_connected_ms,omitempty"`
+	Token           string            `json:"-"` // stored in OS Keychain
+	RelayURL        string            `json:"-"` // stored in OS Keychain alongside Token
 }
 
 type bootstrapGatewaysFile struct {
@@ -360,11 +360,11 @@ func MigrateLegacyMobileFiles(userDataDir string, store *BootstrapGatewayStore) 
 	legacyHostsPath := filepath.Join(dir, "hosts.json")
 	if raw, err := os.ReadFile(legacyHostsPath); err == nil {
 		var legacy struct {
-			Records []kongd.HostRecord `json:"records"`
-			Hosts   []kongd.HostRecord `json:"hosts"`
+			Records []kongrpc.HostRecord `json:"records"`
+			Hosts   []kongrpc.HostRecord `json:"hosts"`
 		}
 		if err := json.Unmarshal(raw, &legacy); err == nil && store != nil {
-			all := append(append([]kongd.HostRecord(nil), legacy.Records...), legacy.Hosts...)
+			all := append(append([]kongrpc.HostRecord(nil), legacy.Records...), legacy.Hosts...)
 			dialable := 0
 			for _, h := range all {
 				if h.Disabled {
@@ -419,12 +419,12 @@ func MigrateLegacyMobileFiles(userDataDir string, store *BootstrapGatewayStore) 
 }
 
 // DialInputForBootstrapGateway builds HostDialInput for one BootstrapGateway.
-func DialInputForBootstrapGateway(gw BootstrapGateway) kongd.HostDialInput {
-	var card kongd.NodeCard
+func DialInputForBootstrapGateway(gw BootstrapGateway) kongrpc.HostDialInput {
+	var card kongrpc.NodeCard
 	if gw.Card != nil {
 		card = gw.Card.Normalized()
 	} else {
-		card = kongd.NodeCardFromHostRecord(kongd.HostRecord{
+		card = kongrpc.NodeCardFromHostRecord(kongrpc.HostRecord{
 			ID:              gw.ID,
 			HostID:          gw.HostID,
 			Label:           gw.Label,
@@ -435,7 +435,7 @@ func DialInputForBootstrapGateway(gw BootstrapGateway) kongd.HostDialInput {
 			RelayURL:        gw.RelayURL,
 		})
 	}
-	return kongd.HostDialInput{
+	return kongrpc.HostDialInput{
 		Card:         card,
 		RawEndpoints: slices.Clone(gw.Endpoints),
 		RelaySecret:  strings.TrimSpace(gw.RelayURL),
@@ -457,7 +457,7 @@ func ResolveSelectedBootstrapGateway(
 			if tok == "" {
 				continue
 			}
-			var card kongd.NodeCard
+			var card kongrpc.NodeCard
 			if json.Unmarshal([]byte(entry.NodeCardJSON), &card) != nil {
 				continue
 			}
@@ -531,12 +531,12 @@ func DialSingleBootstrapGateway(
 	ctx context.Context,
 	gw BootstrapGateway,
 	store *BootstrapGatewayStore,
-	localNet func(ctx context.Context) kongd.LocalNetSnapshot,
+	localNet func(ctx context.Context) kongrpc.LocalNetSnapshot,
 	dialFn func(ctx context.Context, gw BootstrapGateway, channel, endpoint string) (Client, error),
 ) (Client, string, int64, error) {
 	if dialFn == nil {
 		dialFn = func(dCtx context.Context, g BootstrapGateway, _, ep string) (Client, error) {
-			cli, err := kongd.ConnectControl(dCtx, kongd.ClientOptions{
+			cli, err := kongrpc.ConnectControl(dCtx, kongrpc.ClientOptions{
 				Endpoint:        ep,
 				BearerToken:     g.Token,
 				RelayURL:        g.RelayURL,
@@ -552,7 +552,7 @@ func DialSingleBootstrapGateway(
 			return WrapKongdClient(cli), nil
 		}
 	}
-	hc := kongd.NewHostConnector(kongd.HostConnectorConfig[Client]{
+	hc := kongrpc.NewHostConnector(kongrpc.HostConnectorConfig[Client]{
 		InitialInput: DialInputForBootstrapGateway(gw),
 		Source:       gw.Source,
 		LocalNet:     localNet,

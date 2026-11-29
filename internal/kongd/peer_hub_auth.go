@@ -5,6 +5,7 @@ package kongd
 import (
 	"context"
 	"fmt"
+	"kong/internal/kongrpc"
 	"net"
 	"strings"
 	"time"
@@ -23,17 +24,17 @@ func (h *peerHub) dialPeerSession(ctx context.Context, p *peerEntry, channel, en
 	}
 	p.mu.Unlock()
 	var tailnetDial func(ctx context.Context, network, addr string) (net.Conn, error)
-	if channel == ChannelTailscale && h.server != nil {
+	if channel == kongrpc.ChannelTailscale && h.server != nil {
 		tailnetDial = h.server.embeddedTailnetDialFunc()
 	}
-	directAddrs := FilterDialableIrohDirectAddrs(curRec.IrohDirectAddrs)
-	var p2pDial func(ctx context.Context) (P2PDialResult, error)
-	if channel == ChannelP2P && h.server != nil && h.server.transports.p2p != nil {
-		if irohID, _, ok := ParseP2PTarget(endpoint); ok && irohID != "" {
+	directAddrs := kongrpc.FilterDialableIrohDirectAddrs(curRec.IrohDirectAddrs)
+	var p2pDial func(ctx context.Context) (kongrpc.P2PDialResult, error)
+	if channel == kongrpc.ChannelP2P && h.server != nil && h.server.transports.p2p != nil {
+		if irohID, _, ok := kongrpc.ParseP2PTarget(endpoint); ok && irohID != "" {
 			relayHint := strings.TrimSpace(curRec.IrohRelayURL)
 			p2pSvc := h.server.transports.p2p
-			p2pDial = func(dCtx context.Context) (P2PDialResult, error) {
-				return p2pSvc.DialPeer(dCtx, IrohDialOptions{
+			p2pDial = func(dCtx context.Context) (kongrpc.P2PDialResult, error) {
+				return p2pSvc.DialPeer(dCtx, kongrpc.IrohDialOptions{
 					EndpointID:  irohID,
 					RelayURL:    relayHint,
 					DirectAddrs: directAddrs,
@@ -41,8 +42,8 @@ func (h *peerHub) dialPeerSession(ctx context.Context, p *peerEntry, channel, en
 			}
 		}
 	}
-	var sessCli *Client
-	cli, err := ConnectControl(ctx, ClientOptions{
+	var sessCli *kongrpc.Client
+	cli, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
 		Endpoint:        endpoint,
 		HostLabel:       curRec.Label,
 		SSHAgent:        curRec.SSHAgent,
@@ -56,7 +57,7 @@ func (h *peerHub) dialPeerSession(ctx context.Context, p *peerEntry, channel, en
 		ClientLabel:     "kongd-peer:" + h.server.hostID,
 		ClientKind:      "mesh_peer",
 		AgentIndexDelta: true,
-		OnEvent: func(ev SequencedEvent) {
+		OnEvent: func(ev kongrpc.SequencedEvent) {
 			h.handlePeerEvent(p, ev)
 		},
 		OnRTT: func(rttMs int) {
@@ -83,8 +84,8 @@ func (h *peerHub) dialPeerSession(ctx context.Context, p *peerEntry, channel, en
 	sessCli = cli
 
 	bootCtx, bootCancel := context.WithTimeout(ctx, 10*time.Second)
-	var boot BootstrapOutput
-	_, bootErr := cli.Call(bootCtx, "server.bootstrap", BootstrapInput{
+	var boot kongrpc.BootstrapOutput
+	_, bootErr := cli.Call(bootCtx, "server.bootstrap", kongrpc.BootstrapInput{
 		WantDataTickets:    false,
 		PeerOnly:           true,
 		OmitArchived:       true,
@@ -153,7 +154,7 @@ func (h *peerHub) RetryPeer(target string) {
 	h.broadcastMeshNodesChanged()
 }
 
-func (h *peerHub) refreshPeerAuth(ctx context.Context, p *peerEntry) (HostDialInput, bool) {
+func (h *peerHub) refreshPeerAuth(ctx context.Context, p *peerEntry) (kongrpc.HostDialInput, bool) {
 	p.mu.RLock()
 	wantID := p.record.ID
 	dialedTok := p.lastDialedToken
@@ -173,12 +174,12 @@ func (h *peerHub) refreshPeerAuth(ctx context.Context, p *peerEntry) (HostDialIn
 		return dialInputFromHostRecord(curRec), true
 	}
 	if h.server.meshSync.meshRegistrar == nil {
-		return HostDialInput{}, false
+		return kongrpc.HostDialInput{}, false
 	}
 	_ = h.server.meshSync.meshRegistrar.syncNow(ctx)
 	out, err := h.server.transports.hosts.list(true)
 	if err != nil {
-		return HostDialInput{}, false
+		return kongrpc.HostDialInput{}, false
 	}
 	for _, updated := range out.Hosts {
 		if updated.ID == wantID && (updated.Token != dialedTok || updated.TLSFingerprint != dialedFP) {
@@ -192,7 +193,7 @@ func (h *peerHub) refreshPeerAuth(ctx context.Context, p *peerEntry) (HostDialIn
 			return dialInputFromHostRecord(updated), true
 		}
 	}
-	return HostDialInput{}, false
+	return kongrpc.HostDialInput{}, false
 }
 
 func (h *peerHub) handlePeerAuthFailed(p *peerEntry, authErr string) {
@@ -230,11 +231,11 @@ func (h *peerHub) NotifyPeerP2PReady(remoteEndpointID string) {
 		return
 	}
 	wantID := strings.ToLower(strings.TrimSpace(remoteEndpointID))
-	if !IsIrohEndpointID(wantID) {
+	if !kongrpc.IsIrohEndpointID(wantID) {
 		return
 	}
 	h.mu.RLock()
-	var wake []*HostConnector[*peerConnectedSession]
+	var wake []*kongrpc.HostConnector[*peerConnectedSession]
 	for _, p := range h.peers {
 		p.mu.RLock()
 		match := false
@@ -243,7 +244,7 @@ func (h *peerHub) NotifyPeerP2PReady(remoteEndpointID string) {
 		}
 		if !match {
 			for _, ep := range p.record.Endpoints {
-				if id, _, ok := ParseP2PTarget(ep); ok && strings.EqualFold(id, wantID) {
+				if id, _, ok := kongrpc.ParseP2PTarget(ep); ok && strings.EqualFold(id, wantID) {
 					match = true
 					break
 				}
@@ -259,4 +260,129 @@ func (h *peerHub) NotifyPeerP2PReady(remoteEndpointID string) {
 	for _, conn := range wake {
 		conn.WakeIfDisconnected()
 	}
+}
+
+// ProbePeerOnce performs a single on-demand probe for one uncertain offline peer
+// without waking explicitly stopped or sleeping hosts.
+func (h *peerHub) ProbePeerOnce(target string) {
+	if h == nil {
+		return
+	}
+	cleanTarget := strings.TrimSpace(target)
+	if cleanTarget == "" {
+		return
+	}
+	h.mu.RLock()
+	var conns []*kongrpc.HostConnector[*peerConnectedSession]
+	for _, p := range h.peers {
+		p.mu.RLock()
+		isMatch := p.record.ID == cleanTarget ||
+			(p.hostID != "" && strings.EqualFold(p.hostID, cleanTarget)) ||
+			(p.record.HostID != "" && strings.EqualFold(p.record.HostID, cleanTarget)) ||
+			strings.EqualFold(p.record.Label, cleanTarget)
+		conn := p.connector
+		p.mu.RUnlock()
+		if isMatch && conn != nil {
+			conns = append(conns, conn)
+		}
+	}
+	h.mu.RUnlock()
+	for _, conn := range conns {
+		conn.ProbeOnceIfOffline()
+	}
+}
+
+// NotifyPeerInboundConnected wakes any dormant peer connector matching an inbound
+// authenticated mesh_peer HostID across LAN, Tailscale, P2P, Relay, or SSH.
+func (h *peerHub) NotifyPeerInboundConnected(peerHostID string) {
+	if h == nil {
+		return
+	}
+	wantID := strings.TrimSpace(peerHostID)
+	if wantID == "" {
+		return
+	}
+	h.mu.RLock()
+	var wake []*kongrpc.HostConnector[*peerConnectedSession]
+	for _, p := range h.peers {
+		p.mu.RLock()
+		match := strings.EqualFold(strings.TrimSpace(p.hostID), wantID) ||
+			strings.EqualFold(strings.TrimSpace(p.record.HostID), wantID)
+		conn := p.connector
+		p.mu.RUnlock()
+		if match && conn != nil {
+			wake = append(wake, conn)
+		}
+	}
+	h.mu.RUnlock()
+	for _, conn := range wake {
+		conn.WakeFromPeerSignal("")
+	}
+}
+
+// NotifyTailscalePeerOnline wakes any dormant peer connector whose Tailscale DNS name
+// or IP addresses match a peer that just transitioned online in Tailscale.
+func (h *peerHub) NotifyTailscalePeerOnline(dnsName string, ips []string) {
+	if h == nil {
+		return
+	}
+	cleanDNS := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(dnsName)), ".")
+	ipSet := make(map[string]struct{}, len(ips))
+	for _, ip := range ips {
+		if trimmed := strings.TrimSpace(ip); trimmed != "" {
+			ipSet[trimmed] = struct{}{}
+		}
+	}
+	if cleanDNS == "" && len(ipSet) == 0 {
+		return
+	}
+	h.mu.RLock()
+	var wake []*kongrpc.HostConnector[*peerConnectedSession]
+	for _, p := range h.peers {
+		p.mu.RLock()
+		match := false
+		if cleanDNS != "" && p.caps.card != nil &&
+			strings.TrimSuffix(strings.ToLower(strings.TrimSpace(p.caps.card.Channels.Tailscale.DNSName)), ".") == cleanDNS {
+			match = true
+		}
+		if !match {
+			for _, ep := range p.record.Endpoints {
+				if host := tailscaleEndpointHost(ep); host != "" {
+					if cleanDNS != "" && strings.EqualFold(host, cleanDNS) {
+						match = true
+						break
+					}
+					if _, ok := ipSet[host]; ok {
+						match = true
+						break
+					}
+				}
+			}
+		}
+		conn := p.connector
+		p.mu.RUnlock()
+		if match && conn != nil {
+			wake = append(wake, conn)
+		}
+	}
+	h.mu.RUnlock()
+	for _, conn := range wake {
+		conn.WakeFromPeerSignal("")
+	}
+}
+
+func tailscaleEndpointHost(ep string) string {
+	trimmed := strings.TrimSpace(ep)
+	idx := strings.Index(trimmed, "://")
+	if idx < 0 {
+		return ""
+	}
+	rest := trimmed[idx+3:]
+	if slash := strings.IndexByte(rest, '/'); slash >= 0 {
+		rest = rest[:slash]
+	}
+	if host, _, err := net.SplitHostPort(rest); err == nil {
+		return strings.TrimSuffix(strings.Trim(host, "[]"), ".")
+	}
+	return strings.TrimSuffix(strings.Trim(rest, "[]"), ".")
 }

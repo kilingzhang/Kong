@@ -3,6 +3,7 @@
 package kongd
 
 import (
+	"kong/internal/kongrpc"
 	"bufio"
 	"bytes"
 	"context"
@@ -259,7 +260,7 @@ func (s *Server) handleDeviceHubHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func proxyRawWebSocket(w http.ResponseWriter, r *http.Request, upstreamURL *url.URL, hubPath, rawQuery string) {
-	ProxyRawWebSocket(w, r, RawWebSocketProxyOptions{
+	kongrpc.ProxyRawWebSocket(w, r, kongrpc.RawWebSocketProxyOptions{
 		Dial: func(ctx context.Context) (net.Conn, error) {
 			var d net.Dialer
 			return d.DialContext(ctx, "tcp", upstreamURL.Host)

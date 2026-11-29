@@ -16,6 +16,7 @@ import (
 
 	"kong/internal/agentsvc"
 	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 )
 
 func TestAgentMultiAnswerAndPostAnswerDeliverablesNeverSwallowFinalAnswer(t *testing.T) {
@@ -619,7 +620,11 @@ func TestCodexDeliverablesProtocolMappingsAndAnsweredInputsAnchorCleanly(t *test
 		}
 	}
 
-	// Verify TurnID == "" answered input renders AFTER Turn 2 rather than hijacking Turn 1.
+	// Verify TurnID == "" answered input renders AFTER Turn 2, while turn-1 scoped card renders ABOVE Turn 1's final answer.
+	ans1Node, ok := tt.Find("Completed turn one review.")
+	if !ok {
+		t.Fatalf("missing turn-1 final answer; texts=%v", tt.Texts())
+	}
 	u2Node, ok := tt.Find("Draft a plan only")
 	if !ok {
 		t.Fatalf("missing turn-2 user prompt; texts=%v", tt.Texts())
@@ -632,9 +637,9 @@ func TestCodexDeliverablesProtocolMappingsAndAnsweredInputsAnchorCleanly(t *test
 	if !ok {
 		t.Fatalf("missing unscoped answered input card")
 	}
-	if !(t1AnsCard.Y < u2Node.Y && unscopedCard.Y > u2Node.Y) {
-		t.Fatalf("expected t1 card above turn-2 user bubble and unscoped card below turn-2: t1Y=%.1f u2Y=%.1f unscopedY=%.1f",
-			t1AnsCard.Y, u2Node.Y, unscopedCard.Y)
+	if !(t1AnsCard.Y < ans1Node.Y && t1AnsCard.Y < u2Node.Y && unscopedCard.Y > u2Node.Y) {
+		t.Fatalf("expected t1 card above turn-1 answer and turn-2 user bubble, and unscoped card below turn-2: t1Y=%.1f ans1Y=%.1f u2Y=%.1f unscopedY=%.1f",
+			t1AnsCard.Y, ans1Node.Y, u2Node.Y, unscopedCard.Y)
 	}
 
 	// Also unit-check localized step labels for open_page, find_in_page, and hook items.
@@ -778,8 +783,8 @@ func TestAgentReconnectPreservesLastSeqWithinSameServerEpochAndResetsOnRestart(t
 	remoteSV.lastSeq = 77
 
 	started := time.Date(2026, 11, 17, 10, 0, 0, 0, time.UTC)
-	epoch1 := kongd.ServerStatus{InstanceID: "inst-1", PID: 1001, StartedAt: started}
-	epoch2 := kongd.ServerStatus{InstanceID: "inst-2", PID: 2002, StartedAt: started.Add(time.Minute)}
+	epoch1 := kongrpc.ServerStatus{InstanceID: "inst-1", PID: 1001, StartedAt: started}
+	epoch2 := kongrpc.ServerStatus{InstanceID: "inst-2", PID: 2002, StartedAt: started.Add(time.Minute)}
 	if !sameKongdProcessEpoch(epoch1, epoch1) {
 		t.Fatal("expected identical InstanceID to match epoch")
 	}
@@ -868,7 +873,7 @@ func TestAgentNewSessionSubmitRendersOptimisticTimelineOnFrameZero(t *testing.T)
 	createRelease := make(chan struct{})
 	createStarted := make(chan struct{}, 1)
 
-	cfg, err := kongd.ResolveConfig(kongd.Config{StateDir: localState})
+	cfg, err := kongrpc.ResolveConfig(kongrpc.Config{StateDir: localState})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -895,13 +900,13 @@ func TestAgentNewSessionSubmitRendersOptimisticTimelineOnFrameZero(t *testing.T)
 
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		if st, pErr := kongd.ProbeStatus(ctx, cfg.SocketPath); pErr == nil && st.Running {
+		if st, pErr := kongrpc.ProbeStatus(ctx, cfg.SocketPath); pErr == nil && st.Running {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	cl, boot, err := kongd.Connect(ctx, kongd.ClientOptions{
+	cl, boot, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
 		Config:      cfg,
 		ClientLabel: "test-frame0-new-sess",
 		AutoStart:   false,
@@ -1023,7 +1028,7 @@ func TestAgentRemoteAttachmentDeduplicationExperimentalSyncAndImageThumb(t *test
 	remoteState := t.TempDir()
 	t.Setenv("KONG_STATE_DIR", localState)
 
-	cfg, err := kongd.ResolveConfig(kongd.Config{StateDir: remoteState})
+	cfg, err := kongrpc.ResolveConfig(kongrpc.Config{StateDir: remoteState})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1042,13 +1047,13 @@ func TestAgentRemoteAttachmentDeduplicationExperimentalSyncAndImageThumb(t *test
 
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		if st, pErr := kongd.ProbeStatus(ctx, cfg.SocketPath); pErr == nil && st.Running {
+		if st, pErr := kongrpc.ProbeStatus(ctx, cfg.SocketPath); pErr == nil && st.Running {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
 
-	remoteClient, boot, err := kongd.Connect(ctx, kongd.ClientOptions{
+	remoteClient, boot, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
 		Config:      cfg,
 		ClientLabel: "test-remote-sync",
 		AutoStart:   false,
@@ -1061,12 +1066,12 @@ func TestAgentRemoteAttachmentDeduplicationExperimentalSyncAndImageThumb(t *test
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.server.connected = true
-	a.server.status = kongd.ServerStatus{Running: true, HostID: "local-mac-host"}
-	rec := kongd.HostRecord{ID: "gpu-box", Label: "GPU Box", Endpoints: []string{"unix://" + cfg.SocketPath}}
+	a.server.status = kongrpc.ServerStatus{Running: true, HostID: "local-mac-host"}
+	rec := kongrpc.HostRecord{ID: "gpu-box", Label: "GPU Box", Endpoints: []string{"unix://" + cfg.SocketPath}}
 	remoteStatus := boot.ServerStatus
 	remoteStatus.HostID = "remote-linux-host"
 	a.gw.mu.Lock()
-	a.gw.hosts = []kongd.HostRecord{rec}
+	a.gw.hosts = []kongrpc.HostRecord{rec}
 	a.gw.nodes["gpu-box"] = &meshNodeState{serverConnState: serverConnState{
 		record:        rec,
 		client:        remoteClient,
@@ -1288,5 +1293,140 @@ func TestBindCreatedSessionWithAtomicInitialTurnAvoidsDuplicateSendAndDuplicateU
 	)
 	if len(sv2.items) != 1 || sv2.items[0].ID != "srv-user-1" {
 		t.Fatalf("expected existing server user item preserved without duplicate optimistic row, got %+v", sv2.items)
+	}
+}
+
+func TestAnsweredUserInputTimelineChronologicalPlacement(t *testing.T) {
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.motion = int(motionOff)
+	a.setTestAgentService(h.svc)
+
+	proj, _, err := h.svc.AddProject("ask-timeline-repo", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, snap, err := h.svc.CreateSession(proj.ID, "Ask Timeline Chronology", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+
+	tt := newTester(t, a)
+	tt.SetSize(1100, 900)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	a.bindActivePaneToSession(sess.ID)
+	tx := a.msg()
+
+	// 1. Multi-step interleaving + Claude AskUserQuestion deduplication:
+	//    cmd1 -> raw AskUserQuestion mcp_tool (deduped) + answered_input -> cmd2 -> final answer.
+	a.applyAgentHydrateResult(agentsvc.HydrateResult{
+		Session: sess,
+		LastSeq: 10,
+		Turns: []agentsvc.HydrateTurn{{
+			TurnID: "turn-interleave",
+			Status: "completed",
+			Items: []agentsvc.TurnItem{
+				{ID: "u-int", Kind: "user", Status: "completed", Text: "Deploy with confirmation"},
+				{ID: "cmd-before", Kind: "command", Status: "completed", Command: "echo pre-check", Output: "ok"},
+				{ID: "toolu_ask_1", Kind: "mcp_tool", ToolName: "AskUserQuestion", Status: "completed"},
+				{
+					ID:     agentsvc.AnsweredInputTurnItemID("req-int-1"),
+					Kind:   agentsvc.TurnItemKindAnsweredInput,
+					Status: "completed",
+					AnsweredInput: &agentsvc.AnsweredInputRecord{
+						ID:        "req-int-1",
+						TurnID:    "turn-interleave",
+						ItemID:    "toolu_ask_1",
+						Questions: []agentsvc.PendingQuestion{{ID: "q1", Question: "Confirm target env?"}},
+						Answers:   map[string][]string{"q1": {"Staging cluster"}},
+					},
+				},
+				{ID: "cmd-after", Kind: "command", Status: "completed", Command: "echo post-deploy", Output: "done"},
+				{ID: "ans-int", Kind: "assistant", Phase: "final_answer", Status: "completed", Text: "Deployment finished on Staging."},
+			},
+		}},
+	})
+	tt.Frame()
+
+	if tt.HasText(tx.AgentToolMcpCall("AskUserQuestion")) {
+		t.Fatalf("expected raw AskUserQuestion mcp_tool step suppressed when covered by answered_input, texts=%v", tt.Texts())
+	}
+	cmd1Node, ok1 := tt.Find("Ran echo pre-check")
+	cardNode, ok2 := tt.Find("Staging cluster")
+	cmd2Node, ok3 := tt.Find("Ran echo post-deploy")
+	ansNode, ok4 := tt.Find("Deployment finished on Staging.")
+	if !ok1 || !ok2 || !ok3 || !ok4 {
+		t.Fatalf("missing interleaved nodes (cmd1=%v card=%v cmd2=%v ans=%v), texts=%v", ok1, ok2, ok3, ok4, tt.Texts())
+	}
+	if !(cmd1Node.Y < cardNode.Y && cardNode.Y < cmd2Node.Y && cmd2Node.Y < ansNode.Y) {
+		t.Fatalf("expected cmd1 < card < cmd2 < answer, got cmd1Y=%.1f cardY=%.1f cmd2Y=%.1f ansY=%.1f",
+			cmd1Node.Y, cardNode.Y, cmd2Node.Y, ansNode.Y)
+	}
+	count := 0
+	for _, s := range tt.Texts() {
+		if s == "Staging cluster" {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("expected single answered card, found %d", count)
+	}
+
+	// 2. MinimalStream mode: live running turn keeps answered card inline above live working tool.
+	a.prefs.Developer.MinimalStream = true
+	sv := a.agent.ensureSessionView(sess.ID)
+	sv.activeTurnID = "turn-min-live"
+	sv.status = "running"
+	sv.disclosures.answeredUserInputs = nil
+	sv.items = []*agentRenderItem{
+		{ID: "u-min", TurnID: "turn-min-live", Kind: "user", Completed: true, Status: "completed", Text: "Run minimal flow"},
+		{ID: "th-min", TurnID: "turn-min-live", Kind: "thought", Completed: true, Status: "completed", ThoughtText: "Thinking before question."},
+		{
+			ID:        agentsvc.AnsweredInputTurnItemID("req-min-1"),
+			TurnID:    "turn-min-live",
+			Kind:      agentsvc.TurnItemKindAnsweredInput,
+			Completed: true,
+			Status:    "completed",
+			AnsweredInput: &agentsvc.AnsweredInputRecord{
+				ID:        "req-min-1",
+				TurnID:    "turn-min-live",
+				Questions: []agentsvc.PendingQuestion{{ID: "q1", Question: "Minimal mode choice?"}},
+				Answers:   map[string][]string{"q1": {"Full preset"}},
+			},
+		},
+		{ID: "cmd-live", TurnID: "turn-min-live", Kind: "command", Completed: false, Status: "running", Command: "go test ./...", StartedAtMs: tt.Now().UnixMilli()},
+	}
+	sv.rebuildItemIndexes()
+	sv.contentSeq++
+	tt.Frame()
+
+	liveCard, okCard := tt.Find("Full preset")
+	liveCmd, okLive := tt.Find(tx.AgentToolRunningCommand("go test ./..."))
+	if !okCard || !okLive {
+		t.Fatalf("expected answered card and live command in MinimalStream mode (card=%v live=%v), texts=%v", okCard, okLive, tt.Texts())
+	}
+	if !(liveCard.Y < liveCmd.Y) {
+		t.Fatalf("expected answered card above live running tool in MinimalStream mode, got cardY=%.1f liveY=%.1f", liveCard.Y, liveCmd.Y)
+	}
+
+	// Settle MinimalStream turn with final answer -> card stays above final answer.
+	sv.activeTurnID = ""
+	sv.status = "idle"
+	sv.items[3].Completed = true
+	sv.items[3].Status = "completed"
+	sv.items = append(sv.items, &agentRenderItem{
+		ID: "ans-min", TurnID: "turn-min-live", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed",
+		Text: "Minimal turn settled.",
+	})
+	sv.rebuildItemIndexes()
+	sv.contentSeq++
+	tt.Frame()
+
+	settledCard, okCard := tt.Find("Full preset")
+	settledAns, okAns := tt.Find("Minimal turn settled.")
+	if !okCard || !okAns || !(settledCard.Y < settledAns.Y) {
+		t.Fatalf("expected settled MinimalStream card above final answer, card=%v(%.1f) ans=%v(%.1f)", okCard, settledCard.Y, okAns, settledAns.Y)
 	}
 }

@@ -247,7 +247,7 @@ func inspectKongdStringLit(pf *parsedFile, node *ast.BasicLit, violations *[]Vio
 			Code:        CodeDriverBypass,
 			Summary:     fmt.Sprintf("禁止使用按引擎拆分的旧推送事件 %q", unq),
 			Rule:        "所有引擎状态与二进制推送事件必须统一使用 `provider_status_changed` / `provider_binary_changed`（docs/specs/scheduling-and-sessions.md）。",
-			Remediation: "请改用统一事件名 `provider_status_changed`（ProviderStatusSnapshot）或 `provider_binary_changed`（CodexBinaryState）。",
+			Remediation: "请改用统一事件名 `provider_status_changed`（ProviderStatusSnapshot）或 `provider_binary_changed`（ProviderBinaryState）。",
 		})
 		return
 	}

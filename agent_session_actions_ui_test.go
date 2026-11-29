@@ -18,14 +18,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dominicnunez/codex-sdk-go/appserver"
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
 	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"kong/internal/testpreview"
 )
+
+type mockThreadRevertParams struct {
+	ThreadID     string `json:"threadId"`
+	BeforeTurnID string `json:"beforeTurnId"`
+}
 
 func TestAgentBatch1SlashReviewGoalForkRollbackAndDiffPreview(t *testing.T) {
 	var (
@@ -34,12 +38,12 @@ func TestAgentBatch1SlashReviewGoalForkRollbackAndDiffPreview(t *testing.T) {
 		goalObjective   string
 		goalStatus      string
 		forkCount       int
-		revertCalls     []protocol.ThreadRevertParams
+		revertCalls     []mockThreadRevertParams
 		revertedThreads = map[string]bool{}
 		revertFail      bool
 		goalFail        bool
 	)
-	h, a, tt, proj, sess, blkID := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req protocol.Request) (protocol.Response, bool, error) {
+	h, a, tt, proj, sess, blkID := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
 		switch req.Method {
 		case "review/start":
 			var raw map[string]any
@@ -51,7 +55,7 @@ func TestAgentBatch1SlashReviewGoalForkRollbackAndDiffPreview(t *testing.T) {
 				"reviewThreadId": "thr-m2",
 				"turn":           map[string]any{"id": "turn-rev-ui", "status": "inProgress", "items": []any{}},
 			})
-			return protocol.Response{ID: req.ID, Result: b}, true, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, true, nil
 
 		case "thread/goal/get":
 			mu.Lock()
@@ -60,7 +64,7 @@ func TestAgentBatch1SlashReviewGoalForkRollbackAndDiffPreview(t *testing.T) {
 			mu.Unlock()
 			if objective == "" {
 				b, _ := json.Marshal(map[string]any{"goal": nil})
-				return protocol.Response{ID: req.ID, Result: b}, true, nil
+				return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, true, nil
 			}
 			b, _ := json.Marshal(map[string]any{
 				"goal": map[string]any{
@@ -73,7 +77,7 @@ func TestAgentBatch1SlashReviewGoalForkRollbackAndDiffPreview(t *testing.T) {
 					"updatedAt":       1700000200,
 				},
 			})
-			return protocol.Response{ID: req.ID, Result: b}, true, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, true, nil
 
 		case "thread/goal/set":
 			var p struct {
@@ -95,7 +99,7 @@ func TestAgentBatch1SlashReviewGoalForkRollbackAndDiffPreview(t *testing.T) {
 			status := goalStatus
 			mu.Unlock()
 			if fail {
-				return protocol.Response{ID: req.ID, Error: &protocol.Error{Code: -32000, Message: "goal save failed: upstream timeout"}}, true, nil
+				return agentsvc.MockJSONRPCResponse{ID: req.ID, Error: &agentsvc.MockJSONRPCError{Code: -32000, Message: "goal save failed: upstream timeout"}}, true, nil
 			}
 			b, _ := json.Marshal(map[string]any{
 				"goal": map[string]any{
@@ -108,7 +112,7 @@ func TestAgentBatch1SlashReviewGoalForkRollbackAndDiffPreview(t *testing.T) {
 					"updatedAt":       1700000200,
 				},
 			})
-			return protocol.Response{ID: req.ID, Result: b}, true, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, true, nil
 
 		case "thread/goal/clear":
 			mu.Lock()
@@ -116,7 +120,7 @@ func TestAgentBatch1SlashReviewGoalForkRollbackAndDiffPreview(t *testing.T) {
 			goalStatus = ""
 			mu.Unlock()
 			b, _ := json.Marshal(map[string]any{"cleared": true})
-			return protocol.Response{ID: req.ID, Result: b}, true, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, true, nil
 
 		case "thread/fork":
 			mu.Lock()
@@ -146,12 +150,12 @@ func TestAgentBatch1SlashReviewGoalForkRollbackAndDiffPreview(t *testing.T) {
 					return th
 				}(),
 			})
-			return protocol.Response{ID: req.ID, Result: b}, true, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, true, nil
 
 		case "thread/rollback":
-			return protocol.Response{
+			return agentsvc.MockJSONRPCResponse{
 				ID:    req.ID,
-				Error: &protocol.Error{Code: -32600, Message: "Invalid request: unknown variant `thread/rollback`"},
+				Error: &agentsvc.MockJSONRPCError{Code: -32600, Message: "Invalid request: unknown variant `thread/rollback`"},
 			}, true, nil
 
 		case "thread/turns/list":
@@ -174,10 +178,10 @@ func TestAgentBatch1SlashReviewGoalForkRollbackAndDiffPreview(t *testing.T) {
 				}
 			}
 			b, _ := json.Marshal(map[string]any{"data": data})
-			return protocol.Response{ID: req.ID, Result: b}, true, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, true, nil
 
 		case "thread/revert":
-			var in protocol.ThreadRevertParams
+			var in mockThreadRevertParams
 			_ = json.Unmarshal(req.Params, &in)
 			mu.Lock()
 			fail := revertFail
@@ -187,12 +191,12 @@ func TestAgentBatch1SlashReviewGoalForkRollbackAndDiffPreview(t *testing.T) {
 			}
 			mu.Unlock()
 			if fail {
-				return protocol.Response{ID: req.ID, Error: &protocol.Error{Code: -32000, Message: "revert failed: upstream timeout"}}, true, nil
+				return agentsvc.MockJSONRPCResponse{ID: req.ID, Error: &agentsvc.MockJSONRPCError{Code: -32000, Message: "revert failed: upstream timeout"}}, true, nil
 			}
 			b, _ := json.Marshal(map[string]any{
 				"thread": mockThreadPayload(in.ThreadID, h.repoDir),
 			})
-			return protocol.Response{ID: req.ID, Result: b}, true, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, true, nil
 
 		case "thread/read":
 			var in struct {
@@ -240,10 +244,10 @@ func TestAgentBatch1SlashReviewGoalForkRollbackAndDiffPreview(t *testing.T) {
 					},
 				}
 				b, _ := json.Marshal(map[string]any{"thread": th})
-				return protocol.Response{ID: req.ID, Result: b}, true, nil
+				return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, true, nil
 			}
 		}
-		return protocol.Response{}, false, nil
+		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
 	_ = proj
 	savePNG := func(name string) {
@@ -466,7 +470,7 @@ func TestAgentBatch1SlashReviewGoalForkRollbackAndDiffPreview(t *testing.T) {
 		t.Fatalf("expected Resume to activate the goal, got %+v", sv.goal)
 	}
 	completeTurnAndSettle(sv.activeTurnID, 100)
-	a.agentSubmitPrompt(blkID, "/goal clear")
+	a.agentSubmitPrompt(blkID, "/goal clear", false)
 	waitGoalCond(func() bool { return sv.goal == nil })
 	if sv.goal != nil {
 		t.Fatalf("expected /goal clear to remove the native goal, got %+v", sv.goal)
@@ -476,7 +480,7 @@ func TestAgentBatch1SlashReviewGoalForkRollbackAndDiffPreview(t *testing.T) {
 	mu.Lock()
 	goalFail = true
 	mu.Unlock()
-	a.agentSubmitPrompt(blkID, "/goal Rejected objective")
+	a.agentSubmitPrompt(blkID, "/goal Rejected objective", false)
 	waitGoalCond(func() bool { return strings.TrimSpace(sv.turnError) != "" })
 	mu.Lock()
 	goalFail = false
@@ -704,7 +708,7 @@ func TestAgentBatch1SlashReviewGoalForkRollbackAndDiffPreview(t *testing.T) {
 	tt.ClickAt(confirmR.X+confirmR.W/2, confirmR.Y+confirmR.H/2)
 	tt.Frame()
 	mu.Lock()
-	revs := append([]protocol.ThreadRevertParams(nil), revertCalls...)
+	revs := append([]mockThreadRevertParams(nil), revertCalls...)
 	mu.Unlock()
 	if len(revs) != 1 || !strings.HasPrefix(revs[0].ThreadID, "thr-fork-") || revs[0].BeforeTurnID != "turn-m2-1" {
 		t.Fatalf("expected footer rollback to call thread/revert for thr-fork-* before turn-m2-1, got %+v", revs)
@@ -746,7 +750,7 @@ func TestAgentBatch1SlashReviewGoalForkRollbackAndDiffPreview(t *testing.T) {
 		tt.Frame()
 	}
 	mu.Lock()
-	revs = append([]protocol.ThreadRevertParams(nil), revertCalls...)
+	revs = append([]mockThreadRevertParams(nil), revertCalls...)
 	mu.Unlock()
 	if len(revs) != 2 || revs[1].ThreadID != "thr-m2" || revs[1].BeforeTurnID != "turn-m2-1" {
 		t.Fatalf("expected /rollback slash command to call thread/revert for thr-m2 before turn-m2-1, got %+v", revs)
@@ -770,7 +774,7 @@ func TestAgentBatch1ItemsInterleavingDynamicToolSidebarAndTrackScroll(t *testing
 		thrMu     sync.Mutex
 		threadSeq int
 	)
-	h, a, tt, proj, sess, blkID := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req protocol.Request) (protocol.Response, bool, error) {
+	h, a, tt, proj, sess, blkID := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
 		switch req.Method {
 		case "thread/start":
 			thrMu.Lock()
@@ -788,7 +792,7 @@ func TestAgentBatch1ItemsInterleavingDynamicToolSidebarAndTrackScroll(t *testing
 					"sandbox":           map[string]any{"type": "workspaceWrite"},
 					"thread":            mockThreadPayload(tid, h.repoDir),
 				})
-				return protocol.Response{ID: req.ID, Result: b}, true, nil
+				return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, true, nil
 			}
 		case "turn/start":
 			var in struct {
@@ -798,10 +802,10 @@ func TestAgentBatch1ItemsInterleavingDynamicToolSidebarAndTrackScroll(t *testing
 			if in.ThreadID != "thr-m2" {
 				turnObj := map[string]any{"id": "turn-" + in.ThreadID, "status": "completed", "items": []any{}}
 				b, _ := json.Marshal(map[string]any{"turn": turnObj})
-				return protocol.Response{ID: req.ID, Result: b}, true, nil
+				return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, true, nil
 			}
 		}
-		return protocol.Response{}, false, nil
+		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
 	tx := a.msg()
 	pv := a.agent.ensurePaneView(blkID)
@@ -926,7 +930,7 @@ func TestAgentBatch1ItemsInterleavingDynamicToolSidebarAndTrackScroll(t *testing
 
 	// 2. Interactive DynamicToolCall approval card -> fill output & click Return output.
 	sv.status = "running"
-	respCh := make(chan protocol.Response, 1)
+	respCh := make(chan agentsvc.MockJSONRPCResponse, 1)
 	go func() {
 		r, _ := emitM2ServerRequest(h.tr, "dyn-ui-app", "item/tool/call", map[string]any{
 			"callId":    "call-ui",
@@ -1070,8 +1074,8 @@ func TestAgentBatch1RenderArtifacts(t *testing.T) {
 		}
 	}
 
-	h, a, tt, proj, sess, blkID := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req protocol.Request) (protocol.Response, bool, error) {
-		return protocol.Response{}, false, nil
+	h, a, tt, proj, sess, blkID := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
+		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
 	tt.SetSize(1200, 780)
 	pv := a.agent.ensurePaneView(blkID)
@@ -1147,8 +1151,6 @@ func TestAgentRemoteRollbackNeverFlashesNewSessionPane(t *testing.T) {
 	}
 
 	tr := &testMockTransport{}
-	client := protocol.NewClient(tr)
-	proc := appserver.NewProcessFromClient(client)
 
 	var (
 		mu              sync.Mutex
@@ -1194,17 +1196,17 @@ func TestAgentRemoteRollbackNeverFlashesNewSessionPane(t *testing.T) {
 		return out
 	}
 
-	tr.onSend = func(ctx context.Context, req protocol.Request) (protocol.Response, error) {
+	tr.onSend = func(ctx context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
 		switch req.Method {
 		case "account/read":
 			b, _ := json.Marshal(map[string]any{"requiresOpenaiAuth": false})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "model/list":
 			b, _ := json.Marshal(map[string]any{"data": []any{}})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "skills/list":
 			b, _ := json.Marshal(map[string]any{"data": []any{map[string]any{"cwd": repoDir, "errors": []any{}, "skills": []any{}}}})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "thread/start", "thread/resume":
 			mu.Lock()
 			turns := snapshotTurnsLocked()
@@ -1218,7 +1220,7 @@ func TestAgentRemoteRollbackNeverFlashesNewSessionPane(t *testing.T) {
 				"sandbox":           map[string]any{"type": "workspaceWrite"},
 				"thread":            makeThread("thr-rb-remote", turns),
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "turn/start":
 			var in struct {
 				Input []struct {
@@ -1266,7 +1268,7 @@ func TestAgentRemoteRollbackNeverFlashesNewSessionPane(t *testing.T) {
 					"turn":     map[string]any{"id": id, "status": "completed", "durationMs": 80, "items": []any{}},
 				})
 			}(tid, reply, turnSeq)
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "thread/turns/list":
 			mu.Lock()
 			desc := make([]any, 0, len(turnOrder))
@@ -1275,9 +1277,9 @@ func TestAgentRemoteRollbackNeverFlashesNewSessionPane(t *testing.T) {
 			}
 			mu.Unlock()
 			b, _ := json.Marshal(map[string]any{"data": desc})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "thread/revert":
-			var in protocol.ThreadRevertParams
+			var in mockThreadRevertParams
 			_ = json.Unmarshal(req.Params, &in)
 			mu.Lock()
 			if idx := slices.Index(turnOrder, in.BeforeTurnID); idx >= 0 {
@@ -1292,7 +1294,7 @@ func TestAgentRemoteRollbackNeverFlashesNewSessionPane(t *testing.T) {
 			b, _ := json.Marshal(map[string]any{
 				"thread": makeThread(in.ThreadID, turns),
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "thread/read":
 			mu.Lock()
 			delay := revertDelayRead
@@ -1305,16 +1307,16 @@ func TestAgentRemoteRollbackNeverFlashesNewSessionPane(t *testing.T) {
 			turns := snapshotTurnsLocked()
 			mu.Unlock()
 			b, _ := json.Marshal(map[string]any{"thread": makeThread("thr-rb-remote", turns)})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		default:
-			return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
 		}
 	}
 
-	resolved, err := kongd.ResolveConfig(kongd.Config{
+	resolved, err := kongrpc.ResolveConfig(kongrpc.Config{
 		StateDir: filepath.Join(tmp, "state"),
-		CodexProcessFactory: func(context.Context) (*appserver.Process, string, error) {
-			return proc, mockCodexBin, nil
+		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
+			return tr, mockCodexBin, nil
 		},
 	})
 	if err != nil {
@@ -1372,11 +1374,11 @@ func TestAgentRemoteRollbackNeverFlashesNewSessionPane(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	cl, boot, err := kongd.Connect(ctx, kongd.ClientOptions{
+	cl, boot, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
 		Config:      resolved,
 		ClientLabel: "ui-rollback-test",
 		AutoStart:   false,
-		OnEvent: func(ev kongd.SequencedEvent) {
+		OnEvent: func(ev kongrpc.SequencedEvent) {
 			switch ev.Type {
 			case "agent_index_changed", "agent_session_event", "agent_session_events_batch", "provider_binary_changed", "agent_experimental_changed":
 				evCopy := ev

@@ -65,3 +65,69 @@ func badDispatch(m string) string {
 		t.Fatalf("expected driver bypass + legacy RPC + legacy event violations, got bypass=%v rpc=%v event=%v (all=%+v)", gotBypass, gotRPC, gotEvent, viols)
 	}
 }
+
+func TestVendorSDKImportIsolationAndRetiredLifecycleFlags(t *testing.T) {
+	root := t.TempDir()
+	mustWrite := func(rel, src string) {
+		t.Helper()
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	mustWrite("go.mod", "module kong\n\ngo 1.24\n")
+	mustWrite("internal/agentsvc/bad_sdk.go", `package agentsvc
+import _ "github.com/dominicnunez/codex-sdk-go/appserver/protocol"
+var DriverManagedTurnLifecycle bool
+func badLifecycle() bool {
+	return DriverManagedTurnLifecycle
+}
+func badLegacyCall() {
+	CodexBinaryStatus()
+}
+func CodexBinaryStatus() {}
+`)
+	mustWrite("internal/agentsvc/bad_sdk_test.go", `package agentsvc_test
+import _ "github.com/dominicnunez/codex-sdk-go/appserver/protocol"
+`)
+	mustWrite("internal/agentsvc/codex/ok_sdk.go", `package codex
+import _ "github.com/dominicnunez/codex-sdk-go/appserver/protocol"
+func OkExport() {}
+`)
+	mustWrite("bad_fake_prod.go", `package main
+import _ "github.com/kilingzhang/fake-agent-sdk-go/fakeagent"
+`)
+	mustWrite("good_fake_ui_test.go", `package main
+import _ "github.com/kilingzhang/fake-agent-sdk-go/fakeagent"
+`)
+
+	viols, err := CheckRepo(Options{RootDir: root})
+	if err != nil {
+		t.Fatalf("CheckRepo: %v", err)
+	}
+	var gotBadProdSDK, gotBadTestSDK, gotBadFakeProd, gotRetiredFlag, gotRetiredBinary bool
+	for _, v := range viols {
+		switch {
+		case v.File == "internal/agentsvc/bad_sdk.go" && v.Code == CodeLayer:
+			gotBadProdSDK = true
+		case v.File == "internal/agentsvc/bad_sdk_test.go" && v.Code == CodeLayer:
+			gotBadTestSDK = true
+		case v.File == "bad_fake_prod.go" && v.Code == CodeLayer:
+			gotBadFakeProd = true
+		case v.File == "internal/agentsvc/bad_sdk.go" && v.Code == CodeDriverBypass && v.Line == 5:
+			gotRetiredFlag = true
+		case v.File == "internal/agentsvc/bad_sdk.go" && v.Code == CodeDriverBypass && v.Line == 8:
+			gotRetiredBinary = true
+		case (v.File == "internal/agentsvc/codex/ok_sdk.go" || v.File == "good_fake_ui_test.go") && v.Code == CodeLayer:
+			t.Fatalf("unexpected layer violation on allowlisted SDK file %s: %+v", v.File, v)
+		}
+	}
+	if !gotBadProdSDK || !gotBadTestSDK || !gotBadFakeProd || !gotRetiredFlag || !gotRetiredBinary {
+		t.Fatalf("missing expected SDK/bypass violations: prodSDK=%v testSDK=%v fakeProd=%v retired=%v retiredBinary=%v (all=%+v)",
+			gotBadProdSDK, gotBadTestSDK, gotBadFakeProd, gotRetiredFlag, gotRetiredBinary, viols)
+	}
+}

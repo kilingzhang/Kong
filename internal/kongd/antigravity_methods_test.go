@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/kongrpc"
 )
 
 func buildRPCMockAntigravityArchive(t *testing.T, version string) ([]byte, string) {
@@ -82,7 +83,7 @@ func TestAntigravityBinaryManagementRPC(t *testing.T) {
 
 	stateDir := t.TempDir()
 	sockPath := filepath.Join(stateDir, "srv.sock")
-	resolved, err := ResolveConfig(Config{StateDir: stateDir, SocketPath: sockPath})
+	resolved, err := kongrpc.ResolveConfig(kongrpc.Config{StateDir: stateDir, SocketPath: sockPath})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,15 +110,15 @@ func TestAntigravityBinaryManagementRPC(t *testing.T) {
 
 	var (
 		evMu   sync.Mutex
-		events []agentsvc.CodexBinaryState
+		events []agentsvc.ProviderBinaryState
 	)
-	cl, _, err := Connect(ctx, ClientOptions{
+	cl, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
 		Config:      resolved,
 		ClientLabel: "agy-bin-rpc-test",
 		AutoStart:   false,
-		OnEvent: func(ev SequencedEvent) {
+		OnEvent: func(ev kongrpc.SequencedEvent) {
 			if ev.Type == "provider_binary_changed" {
-				var st agentsvc.CodexBinaryState
+				var st agentsvc.ProviderBinaryState
 				if json.Unmarshal(ev.Data, &st) == nil && st.Driver == agentsvc.EngineAntigravity {
 					evMu.Lock()
 					events = append(events, st)
@@ -131,7 +132,7 @@ func TestAntigravityBinaryManagementRPC(t *testing.T) {
 	}
 	defer cl.Close(ctx)
 
-	var st agentsvc.CodexBinaryState
+	var st agentsvc.ProviderBinaryState
 	if _, err := cl.Call(ctx, "provider.binary.status", map[string]any{"driver": agentsvc.EngineAntigravity}, &st); err != nil {
 		t.Fatalf("provider.binary.status: %v", err)
 	}
@@ -295,7 +296,7 @@ func TestAntigravityRuntimeAuthModelsAndSessionRPC(t *testing.T) {
 		}, nil
 	}
 
-	resolved, err := ResolveConfig(Config{
+	resolved, err := kongrpc.ResolveConfig(kongrpc.Config{
 		StateDir:               stateDir,
 		SocketPath:             sockPath,
 		AntigravityConnFactory: connFactory,
@@ -328,11 +329,11 @@ func TestAntigravityRuntimeAuthModelsAndSessionRPC(t *testing.T) {
 		evMu         sync.Mutex
 		statusEvents []agentsvc.AntigravityStatus
 	)
-	cl, _, err := Connect(ctx, ClientOptions{
+	cl, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
 		Config:      resolved,
 		ClientLabel: "agy-runtime-rpc-test",
 		AutoStart:   false,
-		OnEvent: func(ev SequencedEvent) {
+		OnEvent: func(ev kongrpc.SequencedEvent) {
 			if ev.Type == "provider_status_changed" {
 				var snap agentsvc.ProviderStatusSnapshot
 				if json.Unmarshal(ev.Data, &snap) == nil && snap.Driver == agentsvc.EngineAntigravity {

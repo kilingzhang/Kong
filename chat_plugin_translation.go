@@ -10,7 +10,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 )
 
 const translationPluginID = "translation"
@@ -93,9 +93,27 @@ func (e translationSendError) Error() string {
 
 func (e translationSendError) Unwrap() error { return e.err }
 
-func isTranslationSendError(err error) bool {
+func translationSendErrorMessage(err error) (string, bool) {
+	if err == nil {
+		return "", false
+	}
+	var apiErr *kongrpc.APIError
+	if errors.As(err, &apiErr) && apiErr != nil && apiErr.Code == kongrpc.ErrCodeTranslationFailed {
+		if msg := strings.TrimSpace(apiErr.Message); msg != "" {
+			return msg, true
+		}
+		return "translation failed", true
+	}
 	var te translationSendError
-	return errors.As(err, &te)
+	if errors.As(err, &te) {
+		return strings.TrimSpace(te.Error()), true
+	}
+	return "", false
+}
+
+func isTranslationSendError(err error) bool {
+	_, ok := translationSendErrorMessage(err)
+	return ok
 }
 
 type chatBeforeSendInput struct {
@@ -303,7 +321,7 @@ func (a *app) inheritTranslationSessionOverride(parentSessionID, childSessionID 
 // commitNodeTranslationConfig mutates and persists target node's local
 // translation backend settings (BaseURL, Model, AllowMeshBorrow) via config.node.set
 // without leaking machine-local endpoints into MeshProfile or other nodes.
-func (a *app) commitNodeTranslationConfig(target string, mutate func(*kongd.NodeTranslationServiceConfig)) {
+func (a *app) commitNodeTranslationConfig(target string, mutate func(*kongrpc.NodeTranslationServiceConfig)) {
 	if a == nil || mutate == nil {
 		return
 	}
@@ -331,7 +349,7 @@ func (a *app) loadTranslationAPIKeyAsync() {
 		a.subsystems.translation.mu.Unlock()
 		return
 	}
-	a.fetchNodeConfigAsync(target, func(nc kongd.NodeConfig, err error) {
+	a.fetchNodeConfigAsync(target, func(nc kongrpc.NodeConfig, err error) {
 		a.subsystems.translation.mu.Lock()
 		if err == nil {
 			a.subsystems.translation.hasAPIKey = nc.Translation.HasAPIKey
@@ -368,7 +386,7 @@ func (a *app) saveTranslationAPIKeyAsync(raw string) {
 		keyPtr = &val
 		nc.Translation.Enabled = true
 	}
-	a.pushNodeConfigToGatewayAsync(target, nc, keyPtr, clearKey, func(out kongd.NodeConfig, err error) {
+	a.pushNodeConfigToGatewayAsync(target, nc, keyPtr, clearKey, func(out kongrpc.NodeConfig, err error) {
 		a.subsystems.translation.mu.Lock()
 		if err != nil {
 			a.subsystems.translation.apiKeyErr = err.Error()
@@ -403,8 +421,8 @@ func (a *app) refreshTranslationModelsAsync() {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
-		var out kongd.TranslationModelsOutput
-		_, err := a.callNode(ctx, target, "plugin.translation.models", kongd.TranslationModelsInput{
+		var out kongrpc.TranslationModelsOutput
+		_, err := a.callNode(ctx, target, "plugin.translation.models", kongrpc.TranslationModelsInput{
 			BaseURL: overrideBase,
 			APIKey:  overrideKey,
 		}, &out)
@@ -450,8 +468,8 @@ func (a *app) testTranslationConnectionAsync() {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		var out kongd.TranslationTestOutput
-		_, err := a.callNode(ctx, target, "plugin.translation.test", kongd.TranslationTestInput{
+		var out kongrpc.TranslationTestOutput
+		_, err := a.callNode(ctx, target, "plugin.translation.test", kongrpc.TranslationTestInput{
 			BaseURL: overrideBase,
 			Model:   overrideModel,
 			APIKey:  overrideKey,
@@ -481,7 +499,8 @@ func (a *app) testTranslationConnectionAsync() {
 }
 
 // runChatBeforeSendTranslation is a pure pass-through on the stateless client:
-// kongd's translatePlugin executes input translation server-side in agent.turn.start / enqueue / steer.
+// kongd's translatePlugin executes input translation server-side in agent.turn.start / steer
+// and when queued turns are dispatched or steered.
 func (a *app) runChatBeforeSendTranslation(_ context.Context, in chatBeforeSendInput) (chatBeforeSendResult, error) {
 	return chatBeforeSendResult{SentPrompt: in.Prompt}, nil
 }
@@ -596,7 +615,7 @@ func (a *app) requestItemTranslation(sessionID, _ string, sv *agentSessionView, 
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		var ov agentsvc.TurnItemOverlay
-		_, err := a.callNode(ctx, ownerSID, "plugin.translation.retranslate_item", kongd.TranslationRetranslateInput{
+		_, err := a.callNode(ctx, ownerSID, "plugin.translation.retranslate_item", kongrpc.TranslationRetranslateInput{
 			SessionID: rawSessionID,
 			ItemID:    itemID,
 			Text:      text,
@@ -653,8 +672,8 @@ func (a *app) stopItemTranslation(sessionID string, item *agentRenderItem) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		var out kongd.TranslationCancelOutput
-		_, _ = a.callNode(ctx, ownerSID, "plugin.translation.cancel_item", kongd.TranslationCancelInput{
+		var out kongrpc.TranslationCancelOutput
+		_, _ = a.callNode(ctx, ownerSID, "plugin.translation.cancel_item", kongrpc.TranslationCancelInput{
 			SessionID: rawSessionID,
 			ItemID:    itemID,
 		}, &out)
@@ -740,21 +759,6 @@ func (a *app) applyAgentExtensionOverlayEvent(sv *agentSessionView, ev agentsvc.
 	target.ExtensionOverlays[pid] = ev.Overlay.Clone()
 	sv.contentSeq++
 	a.scheduleClientCacheSaveSession(ev.SessionID)
-}
-
-func (a *app) isTranslationBeforeSendCandidate(blk *UIBlock, pv *agentPaneView, _ string) bool {
-	if a == nil || blk == nil || !a.prefs.Translation.Enabled {
-		return false
-	}
-	if blk.SessionID != "" {
-		if sess, ok := a.agentFindSession(blk.SessionID); ok {
-			if sess.IsProviderNativeSubagent() || sess.IsSwarmChild() {
-				return false
-			}
-		}
-	}
-	eng := a.effectivePaneEngine(blk, pv)
-	return a.translationEnabledFor(blk.SessionID, eng)
 }
 
 type agentTranslationSelectionPopup struct {
@@ -926,15 +930,15 @@ func (a *app) runSelectionTranslation(
 	}
 	go func() {
 		defer cancel()
-		var out kongd.MeshTranslateInvokeOutput
-		req := kongd.MeshTranslateInvokeInput{
+		var out kongrpc.MeshTranslateInvokeOutput
+		req := kongrpc.MeshTranslateInvokeInput{
 			Op:       op,
 			Text:     text,
 			Learning: learning,
 		}
 		_, err := a.callNode(ctx, targetNodeID, "plugin.translation.translate", req, &out)
 		if err != nil && ctx.Err() == nil && a.targetNodeID(targetNodeID) != "" {
-			var fallbackOut kongd.MeshTranslateInvokeOutput
+			var fallbackOut kongrpc.MeshTranslateInvokeOutput
 			if _, fbErr := a.callNode(ctx, "", "plugin.translation.translate", req, &fallbackOut); fbErr == nil {
 				out = fallbackOut
 				err = nil

@@ -182,13 +182,13 @@ func (a *app) resetAllSettingsForTarget(target string, now time.Time) {
 	// The running service keeps its own copy of the Codex binary config, and
 	// syncs it back into preferences, so a reset has to reach it as well.
 	if integrationsChanged && a.hasControlBackendFor(localServerID) {
-		a.configureCodexBinaryConfig(agentsvc.CodexBinaryConfig{
+		a.configureCodexBinaryConfig(agentsvc.ProviderBinaryConfig{
 			Mode:               agentsvc.BinaryModeAuto,
 			Channel:            agentsvc.BinaryChannelStable,
 			UpdatePolicy:       agentsvc.BinaryUpdatePolicyCheck,
 			CheckIntervalHours: agentsvc.DefaultBinaryCheckIntervalHours,
 		})
-		a.configureAntigravityBinaryConfig(agentsvc.CodexBinaryConfig{
+		a.configureAntigravityBinaryConfig(agentsvc.ProviderBinaryConfig{
 			Mode:               agentsvc.BinaryModeAuto,
 			Channel:            agentsvc.BinaryChannelStable,
 			UpdatePolicy:       agentsvc.BinaryUpdatePolicyCheck,

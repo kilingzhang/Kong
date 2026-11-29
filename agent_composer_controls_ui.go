@@ -767,6 +767,8 @@ func (a *app) renderAgentUnifiedComposerCardContents(
 		inputBody.Padding(4+6*fc.composerMorph, 4+8*fc.composerMorph, 4+4*fc.composerMorph, 4+8*fc.composerMorph).Gap(4 * fc.composerMorph)
 	} else if touchTargets {
 		inputBody.Padding(10, 12, 8, 12).Gap(4)
+	} else if fc.hasPendingReq {
+		inputBody.Padding(12, 14, 10, 14).Gap(6)
 	}
 	inputBody.ObserveInput(func(ev ui.InputEvent) {
 		if ev.Kind == ui.InputPointerDown && ev.Button == 0 {

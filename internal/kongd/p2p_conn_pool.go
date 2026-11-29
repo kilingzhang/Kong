@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"kong/internal/irohp2p"
+	"kong/internal/kongrpc"
 	"kong/internal/transport/p2p"
 )
 
@@ -36,7 +37,7 @@ type inflightPeerDial struct {
 type pooledIrohConn struct {
 	pool      *irohConnPool
 	raw       irohp2p.Conn
-	hub       *irohDatagramHub
+	hub       *kongrpc.IrohDatagramHub
 	localID   string
 	remoteID  string
 	initiator bool
@@ -85,7 +86,7 @@ func (p *irohConnPool) TrackInbound(raw irohp2p.Conn, remoteID string) *pooledIr
 	entry := &pooledIrohConn{
 		pool:      p,
 		raw:       raw,
-		hub:       newIrohDatagramHub(raw),
+		hub:       kongrpc.NewIrohDatagramHub(raw),
 		localID:   p.localID,
 		remoteID:  normRemote,
 		initiator: false,
@@ -116,11 +117,11 @@ func (p *irohConnPool) serveEntry(ctx context.Context, entry *pooledIrohConn, st
 			return
 		}
 		p.incInboundStream(entry)
-		sc := &irohStreamConn{
+		sc := &kongrpc.IrohStreamConn{
 			Conn:   irohp2p.NewStreamConn(st, entry.localID, entry.remoteID),
-			hub:    entry.hub,
-			pooled: entry,
-			onClose: func() {
+			Hub:    entry.hub,
+			Pooled: entry,
+			OnClose: func() {
 				p.decInboundStream(entry)
 			},
 		}
@@ -246,7 +247,7 @@ func (p *irohConnPool) preferOutboundOverInbound(remoteID string) bool {
 // Returns promoted=true when entry is now the active pooled connection for its
 // remote peer.
 func (p *irohConnPool) PromoteInbound(entry *pooledIrohConn) (promoted bool) {
-	if p == nil || entry == nil || !IsIrohEndpointID(entry.remoteID) {
+	if p == nil || entry == nil || !kongrpc.IsIrohEndpointID(entry.remoteID) {
 		return false
 	}
 	if p.localID != "" && entry.remoteID == p.localID {
@@ -315,14 +316,14 @@ func (p *irohConnPool) DialOrReuse(
 	ep irohp2p.Endpoint,
 	acceptCtx context.Context,
 	streamLn *streamListener,
-	opts IrohDialOptions,
-) (P2PDialResult, error) {
+	opts kongrpc.IrohDialOptions,
+) (kongrpc.P2PDialResult, error) {
 	targetID := strings.ToLower(strings.TrimSpace(opts.EndpointID))
-	if !IsIrohEndpointID(targetID) {
-		return P2PDialResult{}, fmt.Errorf("invalid iroh endpoint id %q", opts.EndpointID)
+	if !kongrpc.IsIrohEndpointID(targetID) {
+		return kongrpc.P2PDialResult{}, fmt.Errorf("invalid iroh endpoint id %q", opts.EndpointID)
 	}
 	if p == nil || ep == nil || streamLn == nil {
-		return P2PDialResult{}, net.ErrClosed
+		return kongrpc.P2PDialResult{}, net.ErrClosed
 	}
 
 	peerAddr := irohp2p.PeerAddr{
@@ -338,12 +339,12 @@ func (p *irohConnPool) DialOrReuse(
 		p.mu.Lock()
 		if p.closed {
 			p.mu.Unlock()
-			return P2PDialResult{}, net.ErrClosed
+			return kongrpc.P2PDialResult{}, net.ErrClosed
 		}
 		if existing := p.byPeer[targetID]; existing != nil && !existing.dead {
 			p.incOutboundRefLocked(existing)
 			p.mu.Unlock()
-			return P2PDialResult{
+			return kongrpc.P2PDialResult{
 				IrohConn:      newPooledIrohConnHandle(existing),
 				IrohLocalID:   p.localID,
 				IrohRemoteID:  targetID,
@@ -362,12 +363,12 @@ func (p *irohConnPool) DialOrReuse(
 					hasPeer := p.byPeer[targetID] != nil && !p.byPeer[targetID].dead
 					p.mu.Unlock()
 					if !hasPeer {
-						return P2PDialResult{}, flight.err
+						return kongrpc.P2PDialResult{}, flight.err
 					}
 				}
 				continue
 			case <-ctx.Done():
-				return P2PDialResult{}, ctx.Err()
+				return kongrpc.P2PDialResult{}, ctx.Err()
 			}
 		}
 		flight := &inflightPeerDial{done: make(chan struct{})}
@@ -384,13 +385,13 @@ func (p *irohConnPool) DialOrReuse(
 			flight.err = err
 			close(flight.done)
 			p.mu.Unlock()
-			return P2PDialResult{}, err
+			return kongrpc.P2PDialResult{}, err
 		}
 
 		newEntry := &pooledIrohConn{
 			pool:         p,
 			raw:          rawConn,
-			hub:          newIrohDatagramHub(rawConn),
+			hub:          kongrpc.NewIrohDatagramHub(rawConn),
 			localID:      p.localID,
 			remoteID:     targetID,
 			initiator:    true,
@@ -440,7 +441,7 @@ func (p *irohConnPool) DialOrReuse(
 
 		if poolClosed {
 			closePooledRaw(newEntry)
-			return P2PDialResult{}, net.ErrClosed
+			return kongrpc.P2PDialResult{}, net.ErrClosed
 		}
 		if startServer {
 			go p.serveEntry(acceptCtx, newEntry, streamLn, nil)
@@ -448,7 +449,7 @@ func (p *irohConnPool) DialOrReuse(
 		if toClose != nil {
 			closePooledRaw(toClose)
 		}
-		return P2PDialResult{
+		return kongrpc.P2PDialResult{
 			IrohConn:      newPooledIrohConnHandle(winner),
 			IrohLocalID:   p.localID,
 			IrohRemoteID:  targetID,

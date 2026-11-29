@@ -10,7 +10,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"kong/internal/usagesvc"
 	"kong/locales"
 )
@@ -120,11 +120,11 @@ func isUsageMethodNotFound(err error) bool {
 	if err == nil {
 		return false
 	}
-	var apiErr *kongd.APIError
-	if errors.As(err, &apiErr) && apiErr != nil && apiErr.Code == kongd.ErrCodeMethodNotFound {
+	var apiErr *kongrpc.APIError
+	if errors.As(err, &apiErr) && apiErr != nil && apiErr.Code == kongrpc.ErrCodeMethodNotFound {
 		return true
 	}
-	return strings.Contains(strings.ToLower(err.Error()), kongd.ErrCodeMethodNotFound)
+	return strings.Contains(strings.ToLower(err.Error()), kongrpc.ErrCodeMethodNotFound)
 }
 
 func (a *app) callUsageRPC(ctx context.Context, hostID, method string, params, out any) error {
@@ -164,6 +164,7 @@ func (a *app) closeUsage() {
 	a.usage.chartHoverIdx = -1
 	a.compactNavB.usageRefresh.Refreshing = false
 	a.compactNavB.usageDismissOffset = ui.Point{}
+	a.markVisibleActiveSessionRead()
 	a.invalidateAllWindows()
 }
 

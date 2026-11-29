@@ -6,31 +6,12 @@ import (
 	"bytes"
 	"encoding/base64"
 	"fmt"
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 	"hash/fnv"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 )
-
-// lookupLiveItemPhaseAndKind returns the known Phase and Kind for an active item so agent_delta preserves commentary/final_answer identity.
-func (s *Service) lookupLiveItemPhaseAndKind(sessionID, turnID, itemID string) (phase, kind string) {
-	if sessionID == "" || itemID == "" {
-		return "", ""
-	}
-	s.streams.streamMu.Lock()
-	defer s.streams.streamMu.Unlock()
-	st := s.streams.streamBySession[sessionID]
-	if st == nil {
-		return "", ""
-	}
-	if li := st.liveItems[streamItemMapKey(turnID, itemID)]; li != nil {
-		return li.item.Phase, li.item.Kind
-	}
-	return "", ""
-}
 
 func (s *Service) overlayLiveStreamOnHydrate(sessionID, activeTurnID string, turns []HydrateTurn) ([]HydrateTurn, string) {
 	out, active, _ := s.overlayLiveStreamOnHydrateWithSeq(sessionID, activeTurnID, turns, 0, activeTurnID)
@@ -93,22 +74,7 @@ func (s *Service) overlayLiveStreamOnHydrateWithSeq(sessionID, activeTurnID stri
 		}
 	}
 
-	for i := range turns {
-		tid := turns[i].TurnID
-		if p, ok := plans[tid]; ok && p.ID != "" {
-			found := false
-			for j := range turns[i].Items {
-				if turns[i].Items[j].ID == p.ID {
-					turns[i].Items[j] = p
-					found = true
-					break
-				}
-			}
-			if !found {
-				turns[i].Items = insertChecklistPlanItem(turns[i].Items, p)
-			}
-		}
-	}
+	overlayTurnPlanItems(turns, plans)
 
 	if effActive == "" || len(liveForActive) == 0 {
 		return turns, effActive, resultSeq
@@ -124,7 +90,7 @@ func (s *Service) overlayLiveStreamOnHydrateWithSeq(sessionID, activeTurnID stri
 	if turnIdx < 0 {
 		turns = append(turns, HydrateTurn{
 			TurnID:      effActive,
-			Status:      string(protocol.TurnStatusInProgress),
+			Status:      "inProgress",
 			StartedAtMs: liveTurnStartMs,
 		})
 		turnIdx = len(turns) - 1
@@ -132,7 +98,31 @@ func (s *Service) overlayLiveStreamOnHydrateWithSeq(sessionID, activeTurnID stri
 		turns[turnIdx].StartedAtMs = liveTurnStartMs
 	}
 
-	ht := &turns[turnIdx]
+	mergeLiveStreamTurnItems(&turns[turnIdx], liveForActive)
+	return turns, effActive, resultSeq
+}
+
+func overlayTurnPlanItems(turns []HydrateTurn, plans map[string]TurnItem) {
+	for i := range turns {
+		p, ok := plans[turns[i].TurnID]
+		if !ok || p.ID == "" {
+			continue
+		}
+		found := false
+		for j := range turns[i].Items {
+			if turns[i].Items[j].ID == p.ID {
+				turns[i].Items[j] = p
+				found = true
+				break
+			}
+		}
+		if !found {
+			turns[i].Items = insertChecklistPlanItem(turns[i].Items, p)
+		}
+	}
+}
+
+func mergeLiveStreamTurnItems(ht *HydrateTurn, liveForActive []TurnItem) {
 	idxByID := make(map[string]int, len(ht.Items))
 	for i := range ht.Items {
 		if ht.Items[i].ID != "" {
@@ -140,6 +130,7 @@ func (s *Service) overlayLiveStreamOnHydrateWithSeq(sessionID, activeTurnID stri
 		}
 	}
 	matchedSteerIdx := make(map[int]bool)
+	turnInProgress := ht.Status == "inProgress"
 	for _, live := range liveForActive {
 		idx, exists := idxByID[live.ID]
 		if !exists && live.Kind == "user" && strings.HasPrefix(live.ID, "steer-") {
@@ -156,54 +147,10 @@ func (s *Service) overlayLiveStreamOnHydrateWithSeq(sessionID, activeTurnID stri
 			}
 		}
 		if exists {
-			cur := &ht.Items[idx]
-			if len(live.Text) > len(cur.Text) {
-				cur.Text = live.Text
-			}
-			if len(live.ThoughtSummary) > len(cur.ThoughtSummary) {
-				cur.ThoughtSummary = live.ThoughtSummary
-			}
-			if len(live.ThoughtText) > len(cur.ThoughtText) {
-				cur.ThoughtText = live.ThoughtText
-			}
-			if len(live.Output) > len(cur.Output) {
-				cur.Output = live.Output
-			}
-			if len(cur.Changes) == 0 && len(live.Changes) > 0 {
-				cur.Changes = append([]FileChangeMeta(nil), live.Changes...)
-			}
-			if len(cur.Mentions) == 0 && len(live.Mentions) > 0 {
-				cur.Mentions = append([]MentionInput(nil), live.Mentions...)
-			}
-			if cur.Phase == "" && live.Phase != "" {
-				cur.Phase = live.Phase
-			}
-			if cur.Source == "" && live.Source != "" {
-				cur.Source = live.Source
-			}
-			if cur.Kind == "subagent" {
-				if len(live.Subagents) > 0 {
-					cloned := make([]SubagentStateMeta, len(live.Subagents))
-					for i, sub := range live.Subagents {
-						sub.Workflow = sub.Workflow.Clone()
-						cloned[i] = sub
-					}
-					cur.Subagents = cloned
-				}
-				if live.Status != "" {
-					cur.Status = live.Status
-				}
-				if live.CompletedAtMs > 0 {
-					cur.CompletedAtMs = live.CompletedAtMs
-				}
-				if live.DurationMs > 0 {
-					cur.DurationMs = live.DurationMs
-				}
-			}
-			if ht.Status == string(protocol.TurnStatusInProgress) && live.Status == "running" {
-				cur.Status = "running"
-			}
-		} else if live.Kind == "user" && live.Phase != "steer" {
+			mergeExistingLiveStreamItem(&ht.Items[idx], live, turnInProgress)
+			continue
+		}
+		if live.Kind == "user" && live.Phase != "steer" {
 			if existingIdx := findMatchingTurnUserItemWithInput(ht.Items, live); existingIdx >= 0 {
 				idxByID[live.ID] = existingIdx
 			} else {
@@ -215,19 +162,71 @@ func (s *Service) overlayLiveStreamOnHydrateWithSeq(sessionID, activeTurnID stri
 					}
 				}
 			}
-		} else {
-			idxByID[live.ID] = len(ht.Items)
-			ht.Items = append(ht.Items, live)
+			continue
+		}
+		idxByID[live.ID] = len(ht.Items)
+		ht.Items = append(ht.Items, live)
+	}
+}
+
+func mergeExistingLiveStreamItem(cur *TurnItem, live TurnItem, turnInProgress bool) {
+	if len(live.Text) > len(cur.Text) {
+		cur.Text = live.Text
+	}
+	if len(live.ThoughtSummary) > len(cur.ThoughtSummary) {
+		cur.ThoughtSummary = live.ThoughtSummary
+	}
+	if len(live.ThoughtText) > len(cur.ThoughtText) {
+		cur.ThoughtText = live.ThoughtText
+	}
+	if len(live.Output) > len(cur.Output) {
+		cur.Output = live.Output
+	}
+	if len(cur.Changes) == 0 && len(live.Changes) > 0 {
+		cur.Changes = append([]FileChangeMeta(nil), live.Changes...)
+	}
+	if len(cur.Mentions) == 0 && len(live.Mentions) > 0 {
+		cur.Mentions = append([]MentionInput(nil), live.Mentions...)
+	}
+	if cur.Phase == "" && live.Phase != "" {
+		cur.Phase = live.Phase
+	}
+	if cur.Source == "" && live.Source != "" {
+		cur.Source = live.Source
+	}
+	if cur.Kind == "subagent" {
+		if len(live.Subagents) > 0 {
+			cloned := make([]SubagentStateMeta, len(live.Subagents))
+			for i, sub := range live.Subagents {
+				sub.Workflow = sub.Workflow.Clone()
+				cloned[i] = sub
+			}
+			cur.Subagents = cloned
+		}
+		if live.Status != "" {
+			cur.Status = live.Status
+		}
+		if live.CompletedAtMs > 0 {
+			cur.CompletedAtMs = live.CompletedAtMs
+		}
+		if live.DurationMs > 0 {
+			cur.DurationMs = live.DurationMs
 		}
 	}
-	return turns, effActive, resultSeq
+	if turnInProgress && live.Status == "running" {
+		cur.Status = "running"
+	}
+	if cur.AnsweredInput == nil && live.AnsweredInput != nil {
+		recCopy := cloneAnsweredInputRecord(*live.AnsweredInput)
+		cur.AnsweredInput = &recCopy
+	}
 }
 
 func insertChecklistPlanItem(items []TurnItem, plan TurnItem) []TurnItem {
 	// Place turn/plan/updated checklist before the trailing final assistant answer if one exists,
 	// so it never trails the final answer or breaks segment extraction.
 	insertAt := len(items)
-	if insertAt > 0 && items[insertAt-1].Kind == "assistant" && items[insertAt-1].Phase != string(protocol.MessagePhaseCommentary) {
+	if insertAt > 0 && items[insertAt-1].Kind == "assistant" && items[insertAt-1].Phase != "commentary" {
 		insertAt--
 	}
 	out := make([]TurnItem, 0, len(items)+1)
@@ -238,37 +237,6 @@ func insertChecklistPlanItem(items []TurnItem, plan TurnItem) []TurnItem {
 }
 
 // --- Subagent Thread -> Parent Session Routing ---
-
-func extractParentThreadFromThread(th protocol.Thread) string {
-	if th.ParentThreadID != nil && strings.TrimSpace(*th.ParentThreadID) != "" {
-		return strings.TrimSpace(*th.ParentThreadID)
-	}
-	if sub, ok := th.Source.Value.(*protocol.SessionSourceSubAgent); ok && sub != nil {
-		if sp, ok := sub.SubAgent.(*protocol.SubAgentSourceThreadSpawn); ok && sp != nil {
-			if p := strings.TrimSpace(sp.ThreadSpawn.ParentThreadID); p != "" {
-				return p
-			}
-		}
-		if spVal, ok := sub.SubAgent.(protocol.SubAgentSourceThreadSpawn); ok {
-			if p := strings.TrimSpace(spVal.ThreadSpawn.ParentThreadID); p != "" {
-				return p
-			}
-		}
-	}
-	if subVal, ok := th.Source.Value.(protocol.SessionSourceSubAgent); ok {
-		if sp, ok := subVal.SubAgent.(*protocol.SubAgentSourceThreadSpawn); ok && sp != nil {
-			if p := strings.TrimSpace(sp.ThreadSpawn.ParentThreadID); p != "" {
-				return p
-			}
-		}
-		if spVal, ok := subVal.SubAgent.(protocol.SubAgentSourceThreadSpawn); ok {
-			if p := strings.TrimSpace(spVal.ThreadSpawn.ParentThreadID); p != "" {
-				return p
-			}
-		}
-	}
-	return ""
-}
 
 func (s *Service) registerChildThread(parentThreadID, childThreadID string) {
 	parent := strings.TrimSpace(parentThreadID)
@@ -315,80 +283,6 @@ func (s *Service) resolveTurnIDForThread(sess Session, rawThreadID, rawTurnID st
 		return active
 	}
 	return rawTurnID
-}
-
-func extractSubagentStates(it *protocol.CollabAgentToolCallThreadItem) []SubagentStateMeta {
-	if it == nil {
-		return nil
-	}
-	seen := make(map[string]SubagentStateMeta, len(it.AgentsStates)+len(it.ReceiverThreadIds))
-	order := make([]string, 0, len(it.AgentsStates)+len(it.ReceiverThreadIds))
-	for _, rcv := range it.ReceiverThreadIds {
-		id := strings.TrimSpace(rcv)
-		if id == "" {
-			continue
-		}
-		if _, ok := seen[id]; !ok {
-			seen[id] = SubagentStateMeta{ThreadID: id, Status: "running"}
-			order = append(order, id)
-		}
-	}
-	if len(it.AgentsStates) > 0 {
-		extra := make([]string, 0, len(it.AgentsStates))
-		for k := range it.AgentsStates {
-			id := strings.TrimSpace(k)
-			if id == "" {
-				continue
-			}
-			if _, ok := seen[id]; !ok {
-				extra = append(extra, id)
-			}
-		}
-		sort.Strings(extra)
-		order = append(order, extra...)
-		for k, st := range it.AgentsStates {
-			id := strings.TrimSpace(k)
-			if id == "" {
-				continue
-			}
-			seen[id] = SubagentStateMeta{
-				ThreadID: id,
-				Status:   string(st.Status),
-				Message:  strings.TrimSpace(derefString(st.Message)),
-			}
-		}
-	}
-	if len(order) == 0 {
-		return nil
-	}
-	out := make([]SubagentStateMeta, 0, len(order))
-	for _, id := range order {
-		out = append(out, seen[id])
-	}
-	return out
-}
-
-func (s *Service) noteSubagentLinksFromItem(threadID string, raw protocol.ThreadItem) {
-	switch it := raw.(type) {
-	case *protocol.CollabAgentToolCallThreadItem:
-		if it == nil {
-			return
-		}
-		parent := strings.TrimSpace(it.SenderThreadId)
-		if parent == "" {
-			parent = strings.TrimSpace(threadID)
-		}
-		for _, rcv := range it.ReceiverThreadIds {
-			s.registerChildThread(parent, rcv)
-		}
-		for agentID := range it.AgentsStates {
-			s.registerChildThread(parent, agentID)
-		}
-	case *protocol.SubAgentActivityThreadItem:
-		if it != nil {
-			s.registerChildThread(threadID, it.AgentThreadID)
-		}
-	}
 }
 
 // --- Inline Base64 ImageGeneration Materialization ---
@@ -520,26 +414,22 @@ func (s *Service) storeSessionMedia(sessionID, source, itemID, ext string, data 
 	return targetPath, true
 }
 
-func (s *Service) enrichSessionThreadItem(sessionID, threadID string, raw protocol.ThreadItem, ti *TurnItem) {
-	if ti == nil {
+// ApplyImageGenHydrateMedia materializes an inline base64 image generation result into session media.
+func (s *Service) ApplyImageGenHydrateMedia(sessionID, itemID, rawResult string, ti *TurnItem) {
+	if ti == nil || len(ti.Media) > 0 || rawResult == "" {
 		return
 	}
-	s.noteSubagentLinksFromItem(threadID, raw)
-	if img, ok := raw.(*protocol.ImageGenerationThreadItem); ok && img != nil {
-		if len(ti.Media) == 0 && img.Result != nil && *img.Result != "" {
-			if saved, ok := s.materializeInlineImage(sessionID, "generated", img.ID, *img.Result); ok {
-				ti.Media = []MediaInput{{
-					Kind: MediaKindLocalImage,
-					Path: saved,
-					Name: filepath.Base(saved),
-				}}
-				if ti.Query == "" {
-					ti.Query = saved
-				}
-				if ti.Status != "failed" {
-					ti.Output = ""
-				}
-			}
+	if saved, ok := s.materializeInlineImage(sessionID, "generated", itemID, rawResult); ok {
+		ti.Media = []MediaInput{{
+			Kind: MediaKindLocalImage,
+			Path: saved,
+			Name: filepath.Base(saved),
+		}}
+		if ti.Query == "" {
+			ti.Query = saved
+		}
+		if ti.Status != "failed" {
+			ti.Output = ""
 		}
 	}
 }
@@ -602,6 +492,22 @@ func buildAnsweredInputRecord(req PendingRequest, decision RequestDecision, attr
 		HandlerAttribution: attribution,
 	}
 	return cloneAnsweredInputRecord(rec)
+}
+
+func buildAnsweredInputTurnItem(req PendingRequest, rec AnsweredInputRecord) TurnItem {
+	recCopy := cloneAnsweredInputRecord(rec)
+	startedAtMs := recCopy.AtMs
+	if req.CreatedAt > 0 {
+		startedAtMs = req.CreatedAt
+	}
+	return TurnItem{
+		ID:            AnsweredInputTurnItemID(recCopy.ID),
+		Kind:          TurnItemKindAnsweredInput,
+		Status:        "completed",
+		StartedAtMs:   startedAtMs,
+		CompletedAtMs: recCopy.AtMs,
+		AnsweredInput: &recCopy,
+	}
 }
 
 func (s *Service) recordAnsweredInput(sessionID string, rec AnsweredInputRecord) {

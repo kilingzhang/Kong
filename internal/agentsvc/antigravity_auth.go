@@ -131,7 +131,7 @@ func (s *Service) saveAntigravityModelsCacheLocked(serverVer string) {
 	rec := persistedAntigravityModelsCache{
 		AuthMethod:            NormalizeAntigravityAuthMethod(s.agy.auth.persisted.Method),
 		ServerVersion:         serverVer,
-		Models:                cloneModelOptions(s.agy.rt.cachedModels),
+		Models:                CloneModelOptions(s.agy.rt.cachedModels),
 		SlashCommands:         append([]string(nil), s.agy.rt.slashCommands...),
 		SupportedRuntimeModes: modesCopy,
 		UpdatedAt:             time.Now().UnixMilli(),
@@ -523,7 +523,7 @@ func (s *Service) AntigravityStatus(ctx context.Context) AntigravityStatus {
 	var slash []string
 	var supportedModes []string
 	if installed && acct.SignedIn {
-		models = cloneModelOptions(s.agy.rt.cachedModels)
+		models = CloneModelOptions(s.agy.rt.cachedModels)
 		slash = append([]string(nil), s.agy.rt.slashCommands...)
 		supportedModes = append([]string(nil), s.agy.rt.supportedRuntimeModes[authCfg.Method]...)
 	}

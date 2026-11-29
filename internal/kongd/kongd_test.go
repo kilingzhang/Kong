@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"kong/internal/kongrpc"
 	"log"
 	"os"
 	"os/exec"
@@ -31,8 +32,8 @@ func TestMain(m *testing.M) {
 		fs.Var(&extra, "extra-listen", "")
 		_ = fs.Parse(os.Args[3:])
 
-		sockPath, _ := ParseUnixEndpoint(*listen)
-		srv, err := NewServer(Config{
+		sockPath, _ := kongrpc.ParseUnixEndpoint(*listen)
+		srv, err := NewServer(kongrpc.Config{
 			StateDir:       *stateDir,
 			SocketPath:     sockPath,
 			Endpoint:       *listen,
@@ -63,13 +64,13 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-func startTestDaemon(t *testing.T, stateDir string) Config {
+func startTestDaemon(t *testing.T, stateDir string) kongrpc.Config {
 	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	resolved, err := ResolveConfig(Config{
+	resolved, err := kongrpc.ResolveConfig(kongrpc.Config{
 		StateDir:   stateDir,
 		Executable: exe,
 		DetachMode: "setsid",
@@ -80,7 +81,7 @@ func startTestDaemon(t *testing.T, stateDir string) Config {
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 		defer cancel()
-		_ = Stop(ctx, resolved, StopOptions{})
+		_ = kongrpc.Stop(ctx, resolved, kongrpc.StopOptions{})
 	})
 	return resolved
 }
@@ -91,7 +92,7 @@ func TestDaemonAdoptionAndSharedStateSync(t *testing.T) {
 	defer cancel()
 
 	// 1. Client 1 starts daemon via kong.control.v1 WebSocket + server.bootstrap.
-	c1, boot1, err := Connect(ctx, ClientOptions{
+	c1, boot1, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
 		Config:      resolved,
 		ClientLabel: "client-1",
 		AutoStart:   true,
@@ -108,13 +109,13 @@ func TestDaemonAdoptionAndSharedStateSync(t *testing.T) {
 
 	// 2. Client 1 closes cleanly (1000). Daemon stays alive; Start() adopts it.
 	c1.Close(ctx)
-	startRes, err := Start(ctx, resolved)
+	startRes, err := kongrpc.Start(ctx, resolved)
 	if err != nil || !startRes.Adopted || startRes.Started {
 		t.Fatalf("expected idempotent adoption, got %+v err=%v", startRes, err)
 	}
 
 	// 3. Client 2 connects to the adopted daemon and sees the same instance_id.
-	c2, boot2, err := Connect(ctx, ClientOptions{
+	c2, boot2, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
 		Config:      resolved,
 		ClientLabel: "client-2",
 		AutoStart:   false,
@@ -134,14 +135,14 @@ func TestReconnectTokenCausalSeqAndReverseRPC(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	var events []SequencedEvent
-	c1, boot1, err := Connect(ctx, ClientOptions{
+	var events []kongrpc.SequencedEvent
+	c1, boot1, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
 		Config:      resolved,
 		ClientLabel: "ui-app",
 		ClientKind:  "app",
 		Actions:     []string{"toggle_sidebar"},
 		AutoStart:   true,
-		OnEvent: func(ev SequencedEvent) {
+		OnEvent: func(ev kongrpc.SequencedEvent) {
 			events = append(events, ev)
 		},
 		OnPerform: func(_ context.Context, action string, args json.RawMessage) (any, error) {
@@ -170,7 +171,7 @@ func TestReconnectTokenCausalSeqAndReverseRPC(t *testing.T) {
 	}
 
 	// Second CLI client invokes Reverse RPC `client.perform` on c1!
-	c2, err := ConnectControl(ctx, ClientOptions{
+	c2, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
 		Config:      resolved,
 		ClientLabel: "cli-caller",
 		ClientKind:  "cli",
@@ -183,7 +184,7 @@ func TestReconnectTokenCausalSeqAndReverseRPC(t *testing.T) {
 	var perfRes struct {
 		Collapsed bool `json:"collapsed"`
 	}
-	seq, err := c2.Call(ctx, "client.perform", ClientPerformInput{
+	seq, err := c2.Call(ctx, "client.perform", kongrpc.ClientPerformInput{
 		ClientID: boot1.ClientID,
 		Action:   "toggle_sidebar",
 		Args:     json.RawMessage(`{"source":"cli"}`),
@@ -195,14 +196,14 @@ func TestReconnectTokenCausalSeqAndReverseRPC(t *testing.T) {
 		t.Fatalf("unexpected reverse RPC result: %+v (seq=%d)", perfRes, seq)
 	}
 
-	if err := Stop(ctx, resolved, StopOptions{IfIdle: true}); err == nil {
+	if err := kongrpc.Stop(ctx, resolved, kongrpc.StopOptions{IfIdle: true}); err == nil {
 		t.Fatal("expected Stop(if_idle=true) to refuse while clients are connected")
 	}
 }
 
 func TestGoMethodRegistry(t *testing.T) {
 	stateDir := t.TempDir()
-	cfg, err := ResolveConfig(Config{StateDir: stateDir})
+	cfg, err := kongrpc.ResolveConfig(kongrpc.Config{StateDir: stateDir})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +211,7 @@ func TestGoMethodRegistry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv.RegisterMethod("go.echo", "Native Go demo RPC method", false, func(_ context.Context, _ Principal, raw json.RawMessage) (any, *APIError) {
+	srv.RegisterMethod("go.echo", "Native Go demo RPC method", false, func(_ context.Context, _ kongrpc.Principal, raw json.RawMessage) (any, *kongrpc.APIError) {
 		var in map[string]any
 		_ = json.Unmarshal(raw, &in)
 		return map[string]any{"echo": in, "runtime": "go"}, nil
@@ -223,7 +224,7 @@ func TestGoMethodRegistry(t *testing.T) {
 
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		if st, pErr := ProbeStatus(srvCtx, cfg.SocketPath); pErr == nil && st.Running {
+		if st, pErr := kongrpc.ProbeStatus(srvCtx, cfg.SocketPath); pErr == nil && st.Running {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)
@@ -232,7 +233,7 @@ func TestGoMethodRegistry(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	c, boot, err := Connect(ctx, ClientOptions{
+	c, boot, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
 		Config:      cfg,
 		ClientLabel: "go-method-tester",
 		AutoStart:   false,
@@ -265,14 +266,14 @@ func TestGoMethodRegistry(t *testing.T) {
 
 func TestDetachedChildSurvivesSpawningClientProcessExit(t *testing.T) {
 	if os.Getenv("KONG_TEST_SPAWN_HELPER") == "1" {
-		cfg := Config{
+		cfg := kongrpc.Config{
 			StateDir:   os.Getenv("KONG_STATE_DIR"),
 			Executable: os.Args[0],
 			DetachMode: "setsid",
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		c, boot, err := Connect(ctx, ClientOptions{Config: cfg, ClientLabel: "spawner", AutoStart: true})
+		c, boot, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{Config: cfg, ClientLabel: "spawner", AutoStart: true})
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "helper connect failed: %v\n", err)
 			os.Exit(2)
@@ -299,7 +300,7 @@ func TestDetachedChildSurvivesSpawningClientProcessExit(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	c, boot, err := Connect(ctx, ClientOptions{
+	c, boot, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
 		Config:      resolved,
 		ClientLabel: "next-client",
 		AutoStart:   false,
@@ -319,7 +320,7 @@ func TestBidirectionalCompatTranslator(t *testing.T) {
 	defer cancel()
 
 	// 1. A current rev-2 client auto-starts the daemon, negotiates CurrentAPIRevision, and sees mesh routing.
-	cNew, err := ConnectControl(ctx, ClientOptions{
+	cNew, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
 		Config:      resolved,
 		ClientLabel: "modern-rev2-client",
 		AutoStart:   true,
@@ -328,11 +329,11 @@ func TestBidirectionalCompatTranslator(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer cNew.Close(ctx)
-	if cNew.NegotiatedRevision() != CurrentAPIRevision {
-		t.Fatalf("expected negotiated revision %d, got %d", CurrentAPIRevision, cNew.NegotiatedRevision())
+	if cNew.NegotiatedRevision() != kongrpc.CurrentAPIRevision {
+		t.Fatalf("expected negotiated revision %d, got %d", kongrpc.CurrentAPIRevision, cNew.NegotiatedRevision())
 	}
-	if !cNew.SupportsFeature(FeatureMeshRouting) {
-		t.Fatalf("expected server welcome to advertise %q", FeatureMeshRouting)
+	if !cNew.SupportsFeature(kongrpc.FeatureMeshRouting) {
+		t.Fatalf("expected server welcome to advertise %q", kongrpc.FeatureMeshRouting)
 	}
 	rawStatus, err := cNew.CallRaw(ctx, "server.status", nil)
 	if err != nil || !strings.Contains(string(rawStatus), `"listeners"`) {
@@ -344,7 +345,7 @@ func TestBidirectionalCompatTranslator(t *testing.T) {
 
 	// 2. Legacy revision-0/1 clients are rejected cleanly on handshake (MinAPIRevision == CurrentAPIRevision == 2).
 	rev0 := 0
-	if _, err := ConnectControl(ctx, ClientOptions{
+	if _, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
 		Config:      resolved,
 		ClientLabel: "legacy-rev0-client",
 		APIRevision: &rev0,
@@ -355,7 +356,7 @@ func TestBidirectionalCompatTranslator(t *testing.T) {
 	// 3. A future client requiring api_min_revision: 99 must be rejected on handshake (1008).
 	min99 := 99
 	rev99 := 99
-	if _, err := ConnectControl(ctx, ClientOptions{
+	if _, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
 		Config:         resolved,
 		APIRevision:    &rev99,
 		APIMinRevision: &min99,
@@ -371,7 +372,7 @@ func TestControlConnEventStreamDoesNotLeakBacklogBytes(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(stateDir) })
 
-	resolved, err := ResolveConfig(Config{StateDir: stateDir})
+	resolved, err := kongrpc.ResolveConfig(kongrpc.Config{StateDir: stateDir})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -391,19 +392,19 @@ func TestControlConnEventStreamDoesNotLeakBacklogBytes(t *testing.T) {
 
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		if st, err := ProbeStatus(context.Background(), resolved.SocketPath); err == nil && st.Running {
+		if st, err := kongrpc.ProbeStatus(context.Background(), resolved.SocketPath); err == nil && st.Running {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
 
-	evCh := make(chan SequencedEvent, 256)
+	evCh := make(chan kongrpc.SequencedEvent, 256)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	c, _, err := Connect(ctx, ClientOptions{
+	c, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
 		Config:      resolved,
 		ClientLabel: "backlog-stream-reader",
-		OnEvent: func(ev SequencedEvent) {
+		OnEvent: func(ev kongrpc.SequencedEvent) {
 			evCh <- ev
 		},
 	})
@@ -439,7 +440,7 @@ func TestControlConnEventStreamDoesNotLeakBacklogBytes(t *testing.T) {
 		t.Fatalf("expected 128 events, got %d", received)
 	}
 
-	var status ServerStatus
+	var status kongrpc.ServerStatus
 	if _, err := c.Call(ctx, "server.status", nil, &status); err != nil {
 		t.Fatalf("expected connection healthy after >12 MiB stream, got %v", err)
 	}
@@ -473,10 +474,10 @@ func TestControlConnEventStreamDoesNotLeakBacklogBytes(t *testing.T) {
 	}
 }
 
-func startInProcessExitEmptyServer(t *testing.T, overrides exitEmptyTiming) (Config, <-chan error) {
+func startInProcessExitEmptyServer(t *testing.T, overrides exitEmptyTiming) (kongrpc.Config, <-chan error) {
 	t.Helper()
 	t.Setenv(EnvRemoteHostLockDir, t.TempDir())
-	cfg, err := ResolveConfig(Config{
+	cfg, err := kongrpc.ResolveConfig(kongrpc.Config{
 		StateDir:  t.TempDir(),
 		ExitEmpty: true,
 	})
@@ -495,13 +496,13 @@ func startInProcessExitEmptyServer(t *testing.T, overrides exitEmptyTiming) (Con
 
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		if st, err := ProbeStatus(ctx, cfg.SocketPath); err == nil && st.Running {
+		if st, err := kongrpc.ProbeStatus(ctx, cfg.SocketPath); err == nil && st.Running {
 			return cfg, done
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
 	t.Fatalf("timed out waiting for in-process ExitEmpty server")
-	return Config{}, nil
+	return kongrpc.Config{}, nil
 }
 
 func TestServerExitEmptyLifecycle(t *testing.T) {
@@ -528,11 +529,11 @@ func TestServerExitEmptyLifecycle(t *testing.T) {
 		cfg, done := startInProcessExitEmptyServer(t, fast)
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		c1, _, err := Connect(ctx, ClientOptions{Config: cfg, ClientLabel: "e2e-1", AutoStart: false})
+		c1, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{Config: cfg, ClientLabel: "e2e-1", AutoStart: false})
 		if err != nil {
 			t.Fatal(err)
 		}
-		c2, _, err := Connect(ctx, ClientOptions{Config: cfg, ClientLabel: "e2e-2", AutoStart: false})
+		c2, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{Config: cfg, ClientLabel: "e2e-2", AutoStart: false})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -557,7 +558,7 @@ func TestServerExitEmptyLifecycle(t *testing.T) {
 		cfg, done := startInProcessExitEmptyServer(t, fast)
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		c, _, err := Connect(ctx, ClientOptions{Config: cfg, ClientLabel: "e2e-kill", AutoStart: false})
+		c, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{Config: cfg, ClientLabel: "e2e-kill", AutoStart: false})
 		if err != nil {
 			t.Fatal(err)
 		}

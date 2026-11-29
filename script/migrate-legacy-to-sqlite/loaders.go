@@ -7,8 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
 	"kong/internal/kongdb"
+	"kong/internal/kongrpc"
 	"os"
 	"path/filepath"
 	"sort"
@@ -26,8 +26,8 @@ func loadLegacyPeerNodes(stateDir string, nowMs int64) ([]kongdb.PeerNodeRow, st
 		return nil, "", nil, err
 	}
 	var doc struct {
-		Version int                `json:"version"`
-		Records []kongd.HostRecord `json:"records"`
+		Version int                  `json:"version"`
+		Records []kongrpc.HostRecord `json:"records"`
 	}
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return nil, "", nil, fmt.Errorf("parse %s: %w", hostsPath, err)
@@ -42,7 +42,7 @@ func loadLegacyPeerNodes(stateDir string, nowMs int64) ([]kongdb.PeerNodeRow, st
 		publicCopy.Token = ""
 		publicCopy.RelayURL = ""
 		if src != "ssh" {
-			nc := kongd.NodeCardFromHostRecord(r)
+			nc := kongrpc.NodeCardFromHostRecord(r)
 			publicCopy.Card = &nc
 		}
 		cardBytes, mErr := json.Marshal(publicCopy)
@@ -601,9 +601,9 @@ func loadLegacyConfigs(stateDir, serverDir, hostID string, nowMs int64) ([]kongd
 	if !hasNodeConfig && serverDir != "" {
 		settingsPath := filepath.Join(serverDir, "settings.json")
 		if raw, err := os.ReadFile(settingsPath); err == nil {
-			var legacySettings kongd.ServerSettings
+			var legacySettings kongrpc.ServerSettings
 			if json.Unmarshal(raw, &legacySettings) == nil {
-				nc := kongd.DefaultNodeConfig(legacySettings)
+				nc := kongrpc.DefaultNodeConfig(legacySettings)
 				if encoded, mErr := json.Marshal(nc); mErr == nil {
 					rows = append(rows, kongdb.ConfigRow{
 						Key:          "node_config",

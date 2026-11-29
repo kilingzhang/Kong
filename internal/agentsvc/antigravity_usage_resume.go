@@ -26,10 +26,7 @@ func (s *Service) prepareAntigravityAutoResume(ctx context.Context, ts *agyActiv
 		return "", false
 	}
 
-	s.codex.proc.mu.Lock()
-	closed := s.closed
-	s.codex.proc.mu.Unlock()
-	if closed {
+	if s.closed.Load() {
 		ts.preInspectedChecked = true
 		ts.preInspectedOutcome = outcome
 		return "", false

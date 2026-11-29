@@ -12,6 +12,7 @@ import (
 
 	"golang.org/x/net/dns/dnsmessage"
 	"golang.org/x/net/ipv4"
+	"kong/internal/kongrpc"
 )
 
 const (
@@ -77,6 +78,14 @@ func packMDNSDirectAddrs(addrs []string, maxLen int) string {
 }
 
 func buildMDNSResponse(adv MDNSAdvertisement, ips []net.IP) ([]byte, error) {
+	return buildMDNSResponseWithTTL(adv, ips, 120)
+}
+
+func buildMDNSGoodbye(adv MDNSAdvertisement, ips []net.IP) ([]byte, error) {
+	return buildMDNSResponseWithTTL(adv, ips, 0)
+}
+
+func buildMDNSResponseWithTTL(adv MDNSAdvertisement, ips []net.IP, ttl uint32) ([]byte, error) {
 	if adv.Port <= 0 || len(ips) == 0 {
 		return nil, nil
 	}
@@ -121,7 +130,7 @@ func buildMDNSResponse(adv MDNSAdvertisement, ips []net.IP) ([]byte, error) {
 		Name:  svc,
 		Type:  dnsmessage.TypePTR,
 		Class: dnsmessage.ClassINET,
-		TTL:   120,
+		TTL:   ttl,
 	}, dnsmessage.PTRResource{PTR: instName}); err != nil {
 		return nil, err
 	}
@@ -133,7 +142,7 @@ func buildMDNSResponse(adv MDNSAdvertisement, ips []net.IP) ([]byte, error) {
 		Name:  instName,
 		Type:  dnsmessage.TypeSRV,
 		Class: dnsmessage.ClassINET,
-		TTL:   120,
+		TTL:   ttl,
 	}, dnsmessage.SRVResource{
 		Port:   uint16(adv.Port),
 		Target: hostName,
@@ -148,14 +157,14 @@ func buildMDNSResponse(adv MDNSAdvertisement, ips []net.IP) ([]byte, error) {
 	if lbl := strings.TrimSpace(adv.Label); lbl != "" {
 		txts = append(txts, "lbl="+truncateUTF8Bytes(lbl, 120))
 	}
-	if fp, ok := NormalizeTLSFingerprint(adv.TLSFingerprint); ok {
+	if fp, ok := kongrpc.NormalizeTLSFingerprint(adv.TLSFingerprint); ok {
 		txts = append(txts, "fp="+fp)
 	}
-	if iid := strings.ToLower(strings.TrimSpace(adv.IrohEndpointID)); IsIrohEndpointID(iid) {
+	if iid := strings.ToLower(strings.TrimSpace(adv.IrohEndpointID)); kongrpc.IsIrohEndpointID(iid) {
 		txts = append(txts, "iid="+iid)
 	}
 	if len(adv.IrohDirectAddrs) > 0 {
-		uniqueAddrs := uniqueTrimmedStrings(adv.IrohDirectAddrs)
+		uniqueAddrs := kongrpc.UniqueTrimmedStrings(adv.IrohDirectAddrs)
 		if joined := packMDNSDirectAddrs(uniqueAddrs, 220); joined != "" {
 			txts = append(txts, "ida="+joined)
 		}
@@ -164,7 +173,7 @@ func buildMDNSResponse(adv MDNSAdvertisement, ips []net.IP) ([]byte, error) {
 		Name:  instName,
 		Type:  dnsmessage.TypeTXT,
 		Class: dnsmessage.ClassINET,
-		TTL:   120,
+		TTL:   ttl,
 	}, dnsmessage.TXTResource{TXT: txts}); err != nil {
 		return nil, err
 	}
@@ -178,7 +187,7 @@ func buildMDNSResponse(adv MDNSAdvertisement, ips []net.IP) ([]byte, error) {
 			Name:  hostName,
 			Type:  dnsmessage.TypeA,
 			Class: dnsmessage.ClassINET,
-			TTL:   120,
+			TTL:   ttl,
 		}, dnsmessage.AResource{A: [4]byte{ip4[0], ip4[1], ip4[2], ip4[3]}}); err != nil {
 			return nil, err
 		}
@@ -216,26 +225,6 @@ func truncateUTF8Bytes(s string, maxBytes int) string {
 	return out
 }
 
-func isVirtualOrNonLANInterface(name string) bool {
-	n := strings.ToLower(strings.TrimSpace(name))
-	if n == "" {
-		return true
-	}
-	for _, prefix := range []string{
-		"lo", "utun", "ipsec", "gif", "stf",
-		"bridge", "vmenet", "vethernet", "anpi", "ap", "awdl", "llw", "feth", "pktap", "xhc", "p2p",
-		"docker", "br-", "veth", "virbr", "vmnet", "vmware", "vboxnet", "virtualbox", "podman", "hyper-v",
-		"cni", "flannel", "cali", "cilium", "kube",
-		"tailscale", "wg", "wireguard", "wintun", "zt", "tun", "tap", "ppp", "colima", "orb",
-		"isatap", "teredo", "npcap",
-	} {
-		if strings.HasPrefix(n, prefix) {
-			return true
-		}
-	}
-	return false
-}
-
 func interfaceHasIPv4(ifi net.Interface) bool {
 	addrs, err := ifi.Addrs()
 	if err != nil {
@@ -266,7 +255,7 @@ func mdnsMulticastInterfaces() []net.Interface {
 		if ifi.Flags&net.FlagUp == 0 ||
 			ifi.Flags&net.FlagMulticast == 0 ||
 			ifi.Flags&(net.FlagLoopback|net.FlagPointToPoint) != 0 ||
-			isVirtualOrNonLANInterface(ifi.Name) ||
+			kongrpc.IsVirtualOrNonLANInterface(ifi.Name) ||
 			!interfaceHasIPv4(ifi) {
 			continue
 		}
@@ -277,10 +266,10 @@ func mdnsMulticastInterfaces() []net.Interface {
 
 // DiscoverLANHosts sends a single on-demand _kong._tcp.local. mDNS query and collects replies until ctx ends.
 // When customAddr is empty inside a Go test binary, it returns nil without hitting the real LAN.
-func DiscoverLANHosts(ctx context.Context, customAddr string) ([]DiscoveredHost, error) {
+func DiscoverLANHosts(ctx context.Context, customAddr string) ([]kongrpc.DiscoveredHost, error) {
 	target := strings.TrimSpace(customAddr)
 	if target == "" {
-		if isTestBinary() {
+		if kongrpc.IsTestBinary() {
 			return nil, nil
 		}
 		target = mdnsMulticastAddr
@@ -394,8 +383,8 @@ func aggregateDiscoveredLANHosts(
 	txts map[string]map[string]string,
 	aMap map[string][]string,
 	srcIPByInstance map[string]string,
-) []DiscoveredHost {
-	byKey := make(map[string]*DiscoveredHost)
+) []kongrpc.DiscoveredHost {
+	byKey := make(map[string]*kongrpc.DiscoveredHost)
 	for inst := range ptrs {
 		kv := txts[inst]
 		srv := srvs[inst]
@@ -421,16 +410,16 @@ func aggregateDiscoveredLANHosts(
 			lbl = strings.TrimSuffix(inst, "."+mdnsServiceName)
 			lbl = strings.TrimSuffix(lbl, ".")
 		}
-		fp, _ := NormalizeTLSFingerprint(kv["fp"])
+		fp, _ := kongrpc.NormalizeTLSFingerprint(kv["fp"])
 		iid := strings.ToLower(strings.TrimSpace(kv["iid"]))
-		if !IsIrohEndpointID(iid) {
+		if !kongrpc.IsIrohEndpointID(iid) {
 			iid = ""
 		}
 		var ida []string
 		if rawIDA := strings.TrimSpace(kv["ida"]); rawIDA != "" {
 			for _, part := range strings.Split(rawIDA, ",") {
 				if addr := strings.TrimSpace(part); addr != "" {
-					ida = appendUniqueString(ida, addr)
+					ida = kongrpc.AppendUniqueString(ida, addr)
 				}
 			}
 		}
@@ -441,7 +430,7 @@ func aggregateDiscoveredLANHosts(
 		}
 		rec, exists := byKey[key]
 		if !exists {
-			rec = &DiscoveredHost{
+			rec = &kongrpc.DiscoveredHost{
 				HostID:          hid,
 				Label:           lbl,
 				TLSFingerprint:  fp,
@@ -462,19 +451,19 @@ func aggregateDiscoveredLANHosts(
 				rec.IrohEndpointID = iid
 			}
 			for _, addr := range ida {
-				rec.IrohDirectAddrs = appendUniqueString(rec.IrohDirectAddrs, addr)
+				rec.IrohDirectAddrs = kongrpc.AppendUniqueString(rec.IrohDirectAddrs, addr)
 			}
 		}
 		for _, ip := range ips {
 			ep := "https://" + net.JoinHostPort(ip, strconv.Itoa(port))
-			rec.Endpoints = appendUniqueString(rec.Endpoints, ep)
+			rec.Endpoints = kongrpc.AppendUniqueString(rec.Endpoints, ep)
 		}
 		if iid != "" {
-			rec.Endpoints = appendUniqueString(rec.Endpoints, FormatIrohP2PEndpoint(iid))
+			rec.Endpoints = kongrpc.AppendUniqueString(rec.Endpoints, kongrpc.FormatIrohP2PEndpoint(iid))
 		}
 	}
 
-	out := make([]DiscoveredHost, 0, len(byKey))
+	out := make([]kongrpc.DiscoveredHost, 0, len(byKey))
 	for _, rec := range byKey {
 		sort.Strings(rec.Endpoints)
 		out = append(out, *rec)
@@ -564,7 +553,7 @@ func parseMDNSResponsePacket(
 					return
 				}
 				ip := net.IPv4(a.A[0], a.A[1], a.A[2], a.A[3]).String()
-				aMap[name] = appendUniqueString(aMap[name], ip)
+				aMap[name] = kongrpc.AppendUniqueString(aMap[name], ip)
 			default:
 				if err := p.SkipAnswer(); err != nil {
 					return
@@ -576,13 +565,4 @@ func parseMDNSResponsePacket(
 	consumeSection(p.AnswerHeader)
 	_ = p.SkipAllAuthorities()
 	consumeSection(func() (dnsmessage.ResourceHeader, error) { return p.AdditionalHeader() })
-}
-
-func appendUniqueString(list []string, item string) []string {
-	for _, existing := range list {
-		if existing == item {
-			return list
-		}
-	}
-	return append(list, item)
 }

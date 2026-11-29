@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"kong/internal/kongrpc"
 	"net"
 	"net/http"
 	"strings"
@@ -19,10 +20,10 @@ func (s *Server) handleControlWS(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
-	setIrohStreamPriorityFromContext(r.Context(), irohStreamPriorityControl)
+	kongrpc.SetIrohStreamPriorityFromContext(r.Context(), kongrpc.IrohStreamPriorityControl)
 
-	ws, err := upgradeWebSocketWithOptions(w, r, wsUpgradeOptions{
-		AllowedSubprotocols: []string{ControlProtocol},
+	ws, err := kongrpc.UpgradeWebSocketWithOptions(w, r, kongrpc.WsUpgradeOptions{
+		AllowedSubprotocols: []string{kongrpc.ControlProtocol},
 		AllowedOrigins:      s.cfg.WebSocketOriginPatterns,
 		Principal:           p,
 	})
@@ -31,9 +32,9 @@ func (s *Server) handleControlWS(w http.ResponseWriter, r *http.Request) {
 		s.logControlHandshakeFailure(p, "upgrade", reason, status, 0)
 		return
 	}
-	if ws.Subprotocol() != ControlProtocol {
-		s.logControlHandshakeFailure(p, "upgrade", "control_subprotocol_required", 0, WSCloseProtocolError)
-		_ = ws.CloseWithStatus(WSCloseProtocolError, "subprotocol kong.control.v1 required")
+	if ws.Subprotocol() != kongrpc.ControlProtocol {
+		s.logControlHandshakeFailure(p, "upgrade", "control_subprotocol_required", 0, kongrpc.WSCloseProtocolError)
+		_ = ws.CloseWithStatus(kongrpc.WSCloseProtocolError, "subprotocol kong.control.v1 required")
 		return
 	}
 
@@ -46,31 +47,31 @@ func (s *Server) handleControlWS(w http.ResponseWriter, r *http.Request) {
 		_ = ws.ForceClose()
 		return
 	}
-	if op != wsOpText {
-		s.logControlHandshakeFailure(p, "hello_decode", "text_required", 0, WSCloseUnsupportedData)
-		_ = ws.CloseWithStatus(WSCloseUnsupportedData, "protocol error")
+	if op != kongrpc.WsOpText {
+		s.logControlHandshakeFailure(p, "hello_decode", "text_required", 0, kongrpc.WSCloseUnsupportedData)
+		_ = ws.CloseWithStatus(kongrpc.WSCloseUnsupportedData, "protocol error")
 		return
 	}
 
-	var hello HelloMessage
-	if err := json.Unmarshal(rawHello, &hello); err != nil || hello.Type != "hello" || hello.Protocol != ControlProtocol {
-		s.logControlHandshakeFailure(p, "hello_decode", "invalid_hello", 0, WSCloseProtocolError)
-		_ = ws.CloseWithStatus(WSCloseProtocolError, "protocol error")
+	var hello kongrpc.HelloMessage
+	if err := json.Unmarshal(rawHello, &hello); err != nil || hello.Type != "hello" || hello.Protocol != kongrpc.ControlProtocol {
+		s.logControlHandshakeFailure(p, "hello_decode", "invalid_hello", 0, kongrpc.WSCloseProtocolError)
+		_ = ws.CloseWithStatus(kongrpc.WSCloseProtocolError, "protocol error")
 		return
 	}
 
 	// Control protocol revision negotiation (single current revision, no downgrade graph).
 	rev, err := negotiateAPIRevision(hello)
 	if err != nil {
-		s.logControlHandshakeFailure(p, "negotiate", "incompatible_api_revision", 0, WSClosePolicyViolation)
-		_ = ws.CloseWithStatus(WSClosePolicyViolation, err.Error())
+		s.logControlHandshakeFailure(p, "negotiate", "incompatible_api_revision", 0, kongrpc.WSClosePolicyViolation)
+		_ = ws.CloseWithStatus(kongrpc.WSClosePolicyViolation, err.Error())
 		return
 	}
 
 	s.mu.Lock()
 	if s.lifecycle.stopping {
 		s.mu.Unlock()
-		_ = ws.CloseWithStatus(WSCloseGoingAway, "server shutting down")
+		_ = ws.CloseWithStatus(kongrpc.WSCloseGoingAway, "server shutting down")
 		return
 	}
 
@@ -118,22 +119,22 @@ func (s *Server) handleControlWS(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 
 	if oldConn != nil && oldConn != cc {
-		_ = oldConn.ws.CloseWithStatus(WSCloseGoingAway, "replaced by reconnect")
+		_ = oldConn.ws.CloseWithStatus(kongrpc.WSCloseGoingAway, "replaced by reconnect")
 	}
 
-	welcome := WelcomeMessage{
+	welcome := kongrpc.WelcomeMessage{
 		Type:     "welcome",
-		Protocol: ControlProtocol,
-		Limits:   ConnectionLimits{MaxMessageBytes: MaxMessageBytes},
-		Client: &WelcomeClient{
+		Protocol: kongrpc.ControlProtocol,
+		Limits:   kongrpc.ConnectionLimits{MaxMessageBytes: kongrpc.MaxMessageBytes},
+		Client: &kongrpc.WelcomeClient{
 			ID:             cl.ID,
 			ReconnectToken: newTok,
 			Resumed:        resumed,
 		},
 		Features:          s.welcomeFeatures(),
 		APIRevision:       rev,
-		APIServerRevision: CurrentAPIRevision,
-		APIMinRevision:    MinAPIRevision,
+		APIServerRevision: kongrpc.CurrentAPIRevision,
+		APIMinRevision:    kongrpc.MinAPIRevision,
 	}
 	welcomeBytes, _ := json.Marshal(welcome)
 	if err := ws.WriteText(welcomeBytes); err != nil {
@@ -165,10 +166,15 @@ func (s *Server) handleControlWS(w http.ResponseWriter, r *http.Request) {
 
 	if hello.ClientInfo != nil &&
 		strings.EqualFold(strings.TrimSpace(hello.ClientInfo.Kind), "mesh_peer") &&
-		cc.supportsFeature(FeatureP2PBidirectional) &&
-		s.transports.p2p != nil {
-		if remoteID, promoted := s.transports.p2p.PromoteInboundPeer(r.Context()); promoted && s.transports.peerHub != nil {
-			s.transports.peerHub.NotifyPeerP2PReady(remoteID)
+		s.transports.peerHub != nil {
+		peerHostID := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(hello.ClientInfo.Label), "kongd-peer:"))
+		if peerHostID != "" {
+			s.transports.peerHub.NotifyPeerInboundConnected(peerHostID)
+		}
+		if cc.supportsFeature(kongrpc.FeatureP2PBidirectional) && s.transports.p2p != nil {
+			if remoteID, promoted := s.transports.p2p.PromoteInboundPeer(r.Context()); promoted {
+				s.transports.peerHub.NotifyPeerP2PReady(remoteID)
+			}
 		}
 	}
 
@@ -182,15 +188,15 @@ func (s *Server) welcomeFeatures() []string {
 	features := []string{
 		"extension_bundles", "reverse_rpc",
 		"permessage_deflate", "data_tickets", "hosts_overlay", "workspace_fs",
-		FeatureChunkedMessages, FeatureAgentIndexDelta, FeatureOmitMutationIndex, FeatureMeshRouting,
+		kongrpc.FeatureChunkedMessages, kongrpc.FeatureAgentIndexDelta, kongrpc.FeatureOmitMutationIndex, kongrpc.FeatureMeshRouting,
 	}
 	if s.remoteHost != nil {
-		features = append(features, FeatureRemoteHostV1, FeatureRemoteHostPermissionsV1)
+		features = append(features, kongrpc.FeatureRemoteHostV1, kongrpc.FeatureRemoteHostPermissionsV1)
 	}
 	if s.remoteHost != nil && s.remoteHost.NativeAvailable() {
 		features = append(features,
-			FeatureRemoteHostStreamV1, FeatureRemoteHostInputV1,
-			FeatureRemoteHostHEVCV1, FeatureRemoteHostIrohRTPV1)
+			kongrpc.FeatureRemoteHostStreamV1, kongrpc.FeatureRemoteHostInputV1,
+			kongrpc.FeatureRemoteHostHEVCV1, kongrpc.FeatureRemoteHostIrohRTPV1)
 	}
 	return features
 }
@@ -270,8 +276,8 @@ func (s *Server) serveControlConn(cc *controlConn) {
 						if consecutiveTimeouts < maxConsecutiveTimeouts {
 							continue
 						}
-						cc.logConnectionFailureOnce("keepalive_pong", "timeout", WSCloseGoingAway)
-						_ = cc.ws.CloseWithStatus(WSCloseGoingAway, "keepalive timeout")
+						cc.logConnectionFailureOnce("keepalive_pong", "timeout", kongrpc.WSCloseGoingAway)
+						_ = cc.ws.CloseWithStatus(kongrpc.WSCloseGoingAway, "keepalive timeout")
 					} else if !errors.Is(err, net.ErrClosed) && !errors.Is(err, context.Canceled) {
 						reason, closeCode := controlTransportFailure(err)
 						cc.logConnectionFailureOnce("keepalive_ping", reason, closeCode)
@@ -284,21 +290,21 @@ func (s *Server) serveControlConn(cc *controlConn) {
 	}()
 
 	cleanClose := false
-	var reqReassembler chunkReassembler
+	var reqReassembler kongrpc.ChunkReassembler
 	for {
 		op, raw, err := cc.ws.ReadMessage()
 		if err != nil {
-			var ce *WSCloseError
-			if errors.As(err, &ce) && ce.Code == WSCloseNormal {
+			var ce *kongrpc.WSCloseError
+			if errors.As(err, &ce) && ce.Code == kongrpc.WSCloseNormal {
 				cleanClose = true
 			} else {
 				cc.logReadFailure(err)
 			}
 			break
 		}
-		if op != wsOpText {
-			cc.logConnectionFailureOnce("request_decode", "text_required", WSCloseUnsupportedData)
-			_ = cc.ws.CloseWithStatus(WSCloseUnsupportedData, "protocol error")
+		if op != kongrpc.WsOpText {
+			cc.logConnectionFailureOnce("request_decode", "text_required", kongrpc.WSCloseUnsupportedData)
+			_ = cc.ws.CloseWithStatus(kongrpc.WSCloseUnsupportedData, "protocol error")
 			break
 		}
 
@@ -306,22 +312,22 @@ func (s *Server) serveControlConn(cc *controlConn) {
 			Type string `json:"type"`
 		}
 		if err := json.Unmarshal(raw, &peek); err != nil {
-			cc.logConnectionFailureOnce("request_decode", "invalid_request", WSCloseProtocolError)
-			_ = cc.ws.CloseWithStatus(WSCloseProtocolError, "protocol error")
+			cc.logConnectionFailureOnce("request_decode", "invalid_request", kongrpc.WSCloseProtocolError)
+			_ = cc.ws.CloseWithStatus(kongrpc.WSCloseProtocolError, "protocol error")
 			break
 		}
 		if peek.Type == "chunk" {
-			var chunk ChunkMessage
+			var chunk kongrpc.ChunkMessage
 			if err := json.Unmarshal(raw, &chunk); err != nil {
-				cc.logConnectionFailureOnce("request_decode", "invalid_chunk", WSCloseProtocolError)
-				_ = cc.ws.CloseWithStatus(WSCloseProtocolError, "protocol error")
+				cc.logConnectionFailureOnce("request_decode", "invalid_chunk", kongrpc.WSCloseProtocolError)
+				_ = cc.ws.CloseWithStatus(kongrpc.WSCloseProtocolError, "protocol error")
 				break
 			}
-			assembled, ready, aErr := reqReassembler.add(chunk)
+			assembled, ready, aErr := reqReassembler.Add(chunk)
 			if aErr != nil {
-				closeCode := WSCloseProtocolError
-				if errors.Is(aErr, errChunkedMessageTooLarge) {
-					closeCode = WSCloseMessageTooBig
+				closeCode := kongrpc.WSCloseProtocolError
+				if errors.Is(aErr, kongrpc.ErrChunkedMessageTooLarge) {
+					closeCode = kongrpc.WSCloseMessageTooBig
 				}
 				cc.logConnectionFailureOnce("request_decode", "chunk_reassemble", closeCode)
 				_ = cc.ws.CloseWithStatus(closeCode, aErr.Error())
@@ -335,16 +341,16 @@ func (s *Server) serveControlConn(cc *controlConn) {
 
 		var req controlRequest
 		if err := json.Unmarshal(raw, &req.RequestMessage); err != nil || req.Type != "request" || req.ID == "" || req.Method == "" {
-			cc.logConnectionFailureOnce("request_decode", "invalid_request", WSCloseProtocolError)
-			_ = cc.ws.CloseWithStatus(WSCloseProtocolError, "protocol error")
+			cc.logConnectionFailureOnce("request_decode", "invalid_request", kongrpc.WSCloseProtocolError)
+			_ = cc.ws.CloseWithStatus(kongrpc.WSCloseProtocolError, "protocol error")
 			break
 		}
 
 		cc.mu.Lock()
 		if _, dup := cc.inflight[req.ID]; dup {
 			cc.mu.Unlock()
-			s.logRequestFailure(cc, req, "request_admission", "duplicate_request_id", ErrCodeConflict, 0)
-			_ = cc.ws.CloseWithStatus(WSCloseProtocolError, "duplicate request id")
+			s.logRequestFailure(cc, req, "request_admission", "duplicate_request_id", kongrpc.ErrCodeConflict, 0)
+			_ = cc.ws.CloseWithStatus(kongrpc.WSCloseProtocolError, "duplicate request id")
 			break
 		}
 		cc.inflight[req.ID] = struct{}{}
@@ -396,7 +402,7 @@ func (s *Server) onControlConnExit(cc *controlConn, cleanClose bool) {
 		s.removeClientLocked(cl)
 	} else {
 		cl.DisconnectedAt = time.Now()
-		s.broadcastAllLocked("client_changed", ClientSummary{
+		s.broadcastAllLocked("client_changed", kongrpc.ClientSummary{
 			ClientID:  cl.ID,
 			Connected: cl.ActiveConn != nil,
 			Info:      cl.Info,
@@ -458,7 +464,7 @@ func (s *Server) executeRequest(ctx context.Context, cc *controlConn, req contro
 	payload := req.Payload
 
 	var resPayload json.RawMessage
-	var apiErr *APIError
+	var apiErr *kongrpc.APIError
 	if !s.IsLocalNodeID(req.NodeID) {
 		forwardReq := req.RequestMessage
 		forwardReq.Payload = payload
@@ -473,7 +479,7 @@ func (s *Server) executeRequest(ctx context.Context, cc *controlConn, req contro
 			reason = "connection_canceled"
 		}
 		s.logRequestFailure(cc, req, "dispatch", reason, apiErr.Code, apiErr.Status)
-		s.sendResponse(cc, req, ResponseMessage{
+		s.sendResponse(cc, req, kongrpc.ResponseMessage{
 			Type:  "response",
 			ID:    req.ID,
 			Seq:   watermark,
@@ -486,7 +492,7 @@ func (s *Server) executeRequest(ctx context.Context, cc *controlConn, req contro
 	} else {
 		resPayload = stripRedundantIndexForDeltaConn(cc, req.RequestMessage, resPayload)
 	}
-	s.sendResponse(cc, req, ResponseMessage{
+	s.sendResponse(cc, req, kongrpc.ResponseMessage{
 		Type:    "response",
 		ID:      req.ID,
 		Seq:     watermark,
@@ -499,7 +505,7 @@ func (s *Server) executeRequest(ctx context.Context, cc *controlConn, req contro
 
 // negotiateAPIRevision enforces the supported control protocol revision range
 // [MinAPIRevision, CurrentAPIRevision] without a multi-step downgrade graph.
-func negotiateAPIRevision(hello HelloMessage) (int, error) {
+func negotiateAPIRevision(hello kongrpc.HelloMessage) (int, error) {
 	clientMax := 0
 	if hello.APIRevision != nil {
 		clientMax = *hello.APIRevision
@@ -511,16 +517,16 @@ func negotiateAPIRevision(hello HelloMessage) (int, error) {
 	if clientMin < 0 || clientMax < clientMin {
 		return 0, fmt.Errorf("invalid API revision range [%d..%d]", clientMin, clientMax)
 	}
-	if clientMax < MinAPIRevision {
-		return 0, fmt.Errorf("no common API revision: client speaks %d..%d, server requires >= %d (update client)", clientMin, clientMax, MinAPIRevision)
+	if clientMax < kongrpc.MinAPIRevision {
+		return 0, fmt.Errorf("no common API revision: client speaks %d..%d, server requires >= %d (update client)", clientMin, clientMax, kongrpc.MinAPIRevision)
 	}
-	if clientMin > CurrentAPIRevision {
-		return 0, fmt.Errorf("no common API revision: client requires >= %d, server speaks %d..%d (update server)", clientMin, MinAPIRevision, CurrentAPIRevision)
+	if clientMin > kongrpc.CurrentAPIRevision {
+		return 0, fmt.Errorf("no common API revision: client requires >= %d, server speaks %d..%d (update server)", clientMin, kongrpc.MinAPIRevision, kongrpc.CurrentAPIRevision)
 	}
-	if clientMax < CurrentAPIRevision {
+	if clientMax < kongrpc.CurrentAPIRevision {
 		return clientMax, nil
 	}
-	return CurrentAPIRevision, nil
+	return kongrpc.CurrentAPIRevision, nil
 }
 
 // flushOutgoing preserves the final stopping event before a normal shutdown close.

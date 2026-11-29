@@ -24,8 +24,8 @@ func (s *Service) runManagedInstallWorker(
 	opCtx context.Context,
 	opID string,
 	channel string,
-	opts CodexInstallOptions,
-	preAsset *CodexReleaseAsset,
+	opts ProviderInstallOptions,
+	preAsset *ProviderReleaseAsset,
 	managedRoot string,
 	minVersion string,
 ) {
@@ -181,7 +181,7 @@ func (s *Service) runManagedInstallWorker(
 	s.finishManagedInstallSuccess(opID, asset, managedRoot, baseEnv)
 }
 
-func (s *Service) finishManagedInstallSuccess(opID string, asset *CodexReleaseAsset, managedRoot string, baseEnv []string) {
+func (s *Service) finishManagedInstallSuccess(opID string, asset *ProviderReleaseAsset, managedRoot string, baseEnv []string) {
 	s.invalidateProbeCacheUnder(managedRoot)
 
 	s.codex.bin.mu.Lock()
@@ -320,7 +320,7 @@ func (s *Service) setBinaryPhase(opID, phase, progressLine string) {
 	s.maybeBroadcastBinaryState(st)
 }
 
-func (s *Service) downloadAndVerifyAsset(ctx context.Context, opID string, asset *CodexReleaseAsset, archivePath string) error {
+func (s *Service) downloadAndVerifyAsset(ctx context.Context, opID string, asset *ProviderReleaseAsset, archivePath string) error {
 	err := binmgr.DownloadAndVerify(ctx, binmgr.DownloadSpec{
 		Label:            "Codex",
 		URL:              asset.URL,
@@ -493,11 +493,11 @@ type githubReleaseJSON struct {
 type customReleaseFeedJSON struct {
 	Version    string                       `json:"version"`
 	Prerelease bool                         `json:"prerelease"`
-	Assets     map[string]CodexReleaseAsset `json:"assets"`
+	Assets     map[string]ProviderReleaseAsset `json:"assets"`
 	Releases   []customReleaseFeedJSON      `json:"releases,omitempty"`
 }
 
-func (s *Service) fetchLatestCodexRelease(ctx context.Context, channel string) (*CodexReleaseAsset, error) {
+func (s *Service) fetchLatestCodexRelease(ctx context.Context, channel string) (*ProviderReleaseAsset, error) {
 	target := agentHostTarget()
 	if target == "" {
 		return nil, newBinaryOpError("unsupported_platform", fmt.Sprintf("Unsupported OS/arch %s/%s.", runtime.GOOS, runtime.GOARCH), nil)
@@ -553,12 +553,12 @@ func (s *Service) fetchLatestCodexRelease(ctx context.Context, channel string) (
 	return nil, newBinaryOpError("check_failed", fmt.Sprintf("No matching Codex package asset found for %s.", target), nil)
 }
 
-func pinnedFallbackAsset(target string) (CodexReleaseAsset, bool) {
+func pinnedFallbackAsset(target string) (ProviderReleaseAsset, bool) {
 	asset, ok := pinnedAgentAssets[target]
 	return asset, ok
 }
 
-func parseReleaseFeedPayload(body []byte, target, channel string) (*CodexReleaseAsset, bool) {
+func parseReleaseFeedPayload(body []byte, target, channel string) (*ProviderReleaseAsset, bool) {
 	trimmed := bytes.TrimSpace(body)
 	if len(trimmed) == 0 {
 		return nil, false
@@ -613,7 +613,7 @@ func parseReleaseFeedPayload(body []byte, target, channel string) (*CodexRelease
 	return nil, false
 }
 
-func assetFromCustomRelease(rel customReleaseFeedJSON, target string) (*CodexReleaseAsset, bool) {
+func assetFromCustomRelease(rel customReleaseFeedJSON, target string) (*ProviderReleaseAsset, bool) {
 	if asset, ok := rel.Assets[target]; ok && strings.TrimSpace(asset.URL) != "" {
 		if asset.Version == "" {
 			asset.Version = strings.TrimSpace(rel.Version)
@@ -626,7 +626,7 @@ func assetFromCustomRelease(rel customReleaseFeedJSON, target string) (*CodexRel
 	return nil, false
 }
 
-func assetFromGitHubRelease(rel githubReleaseJSON, target string) (*CodexReleaseAsset, bool) {
+func assetFromGitHubRelease(rel githubReleaseJSON, target string) (*ProviderReleaseAsset, bool) {
 	ver := parseReleaseVersionFromTag(rel.TagName)
 	if ver == "" {
 		ver = parseReleaseVersionFromTag(rel.Name)
@@ -639,7 +639,7 @@ func assetFromGitHubRelease(rel githubReleaseJSON, target string) (*CodexRelease
 		if item.Name != wantName || strings.TrimSpace(item.BrowserDownloadURL) == "" {
 			continue
 		}
-		return &CodexReleaseAsset{
+		return &ProviderReleaseAsset{
 			Version:      ver,
 			Target:       target,
 			URL:          item.BrowserDownloadURL,

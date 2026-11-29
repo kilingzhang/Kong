@@ -1,6 +1,7 @@
 package main
 
 import (
+	"kong/internal/client/agentchat"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,15 +12,15 @@ import (
 
 	"kong/internal/agentsvc"
 	"kong/internal/client/gateway"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"kong/locales"
 )
 
 // meshNodeState is the single unified client-side view of one Kong Server node
 // in the mesh (including its PeerHub summary, NodeConfig, and UI runtime state).
 type meshNodeState struct {
-	Summary    kongd.MeshNodeSummary
-	NodeConfig *kongd.NodeConfig
+	Summary    kongrpc.MeshNodeSummary
+	NodeConfig *kongrpc.NodeConfig
 	inMesh     bool
 	serverConnState
 }
@@ -33,24 +34,25 @@ type gatewayRuntime struct {
 	activeGatewayLabel string
 	activeGatewayRoute string
 	activeGatewayRTTMs int64
+	ingressPresence    hostPresenceView
 	switchMenuOpen     bool
 	switching          bool
 	switchErr          string
-	meshProfile        kongd.MeshProfile
-	serverMeshProfile  kongd.MeshProfile
+	meshProfile        kongrpc.MeshProfile
+	serverMeshProfile  kongrpc.MeshProfile
 	meshProfileLoaded  bool
 	meshProfilePushing bool
 	meshProfilePending bool
-	nodeConfigs        map[string]kongd.NodeConfig
+	nodeConfigs        map[string]kongrpc.NodeConfig
 	nodes              map[string]*meshNodeState
-	hosts              []kongd.HostRecord
+	hosts              []kongrpc.HostRecord
 	hostsHash          string
 	hostsDiags         []string
 	hostsSyncState     uint8 // 0=idle, 1=in-flight, 2=in-flight+pending
 	localAgentIndex    agentsvc.IndexSnapshot
 	archivedLoaded     map[string]bool
 	archivedLoading    map[string]bool
-	pairedClients      []kongd.PairedClientSummary
+	pairedClients      []kongrpc.PairedClientSummary
 	bootstrapStore     *gateway.BootstrapGatewayStore
 	mobileConnector    any
 	connectorGatewayID string
@@ -59,7 +61,7 @@ type gatewayRuntime struct {
 
 func newGatewayRuntime() gatewayRuntime {
 	return gatewayRuntime{
-		nodeConfigs: make(map[string]kongd.NodeConfig),
+		nodeConfigs: make(map[string]kongrpc.NodeConfig),
 		nodes:       make(map[string]*meshNodeState),
 	}
 }
@@ -96,7 +98,7 @@ func (a *app) gateway() gateway.Client {
 
 // activeKongdClient returns the underlying *kongd.Client of the single active
 // ingress gateway for NodeWebBridge / terminal data stream dialing.
-func (a *app) activeKongdClient() *kongd.Client {
+func (a *app) activeKongdClient() *kongrpc.Client {
 	if gw := a.gateway(); gw != nil {
 		return gw.RawClient()
 	}
@@ -113,7 +115,7 @@ func (a *app) setActiveGateway(gw gateway.Client, gatewayID, label, route string
 	if nextID != "" && a.gw.activeGatewayID != "" && nextID != a.gw.activeGatewayID {
 		a.gw.meshProfileLoaded = false
 		a.gw.meshProfilePending = false
-		a.gw.serverMeshProfile = kongd.MeshProfile{}
+		a.gw.serverMeshProfile = kongrpc.MeshProfile{}
 	}
 	a.gw.client = gw
 	a.gw.activeGatewayID = nextID
@@ -220,7 +222,7 @@ func (a *app) eventServerID(nodeID string) string {
 
 // applyConnectedGateway attaches a connected single-gateway client (local desktop
 // unix socket or remote/mobile paired gateway) and hydrates its full mesh state.
-func (a *app) applyConnectedGateway(gw gateway.Client, boot kongd.BootstrapOutput, gatewayID, label, route string, rttMs int64) {
+func (a *app) applyConnectedGateway(gw gateway.Client, boot kongrpc.BootstrapOutput, gatewayID, label, route string, rttMs int64) {
 	if a == nil || gw == nil {
 		return
 	}
@@ -246,7 +248,7 @@ func (a *app) applyConnectedGateway(gw gateway.Client, boot kongd.BootstrapOutpu
 	a.onAgentServerConnected(a.resolveBootstrapAgentIndex(boot), sameEpoch)
 	a.onTerminalServerConnected(boot.Terminals)
 	if len(boot.Hosts) > 0 {
-		a.applyHostsListOutput(kongd.HostsListOutput{Hosts: boot.Hosts})
+		a.applyHostsListOutput(kongrpc.HostsListOutput{Hosts: boot.Hosts})
 	} else if len(boot.MeshNodes) == 0 {
 		a.syncRemoteHostsFromLocalServer()
 	}
@@ -266,7 +268,7 @@ func (a *app) applyConnectedGateway(gw gateway.Client, boot kongd.BootstrapOutpu
 // kongd replaces the underlying controlConn and drops all prior session and
 // peerHub subscriptions on the old connection, so agent sessions and terminals
 // must be re-attached on the resumed socket.
-func (a *app) applyFastResumedGateway(cli *kongd.Client, boot kongd.BootstrapOutput) {
+func (a *app) applyFastResumedGateway(cli *kongrpc.Client, boot kongrpc.BootstrapOutput) {
 	if a == nil {
 		return
 	}
@@ -286,7 +288,7 @@ func (a *app) applyFastResumedGateway(cli *kongd.Client, boot kongd.BootstrapOut
 	a.reconcileAgentServerConnected(a.resolveBootstrapAgentIndex(boot), sameEpoch, !sameEpoch)
 	a.onTerminalServerConnected(boot.Terminals)
 	if len(boot.Hosts) > 0 {
-		a.applyHostsListOutput(kongd.HostsListOutput{Hosts: boot.Hosts})
+		a.applyHostsListOutput(kongrpc.HostsListOutput{Hosts: boot.Hosts})
 	} else if len(boot.MeshNodes) == 0 {
 		a.syncRemoteHostsFromLocalServer()
 	}
@@ -309,7 +311,7 @@ func (a *app) refreshIngressPairedClientsAsync() {
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 		defer cancel()
 		var out struct {
-			Clients []kongd.PairedClientSummary `json:"clients"`
+			Clients []kongrpc.PairedClientSummary `json:"clients"`
 		}
 		if _, err := a.callServerNode(ctx, localServerID, "management.pairing.list", nil, &out); err != nil {
 			return
@@ -319,7 +321,7 @@ func (a *app) refreshIngressPairedClientsAsync() {
 				return
 			}
 			a.gw.mu.Lock()
-			a.gw.pairedClients = append([]kongd.PairedClientSummary(nil), out.Clients...)
+			a.gw.pairedClients = append([]kongrpc.PairedClientSummary(nil), out.Clients...)
 			a.gw.mu.Unlock()
 			a.invalidateAllWindows()
 		})
@@ -340,6 +342,9 @@ func (a *app) activeGatewaySummary() (id, label, route string, rttMs int64, conn
 	a.gw.mu.RUnlock()
 	if cli != nil {
 		connected = cli.Connected()
+		if !a.isDesktopPlatform() && !a.server.connected {
+			connected = false
+		}
 	} else {
 		connected = a.server.connected
 	}
@@ -407,7 +412,7 @@ func (a *app) ingressGatewayDisplayLabel() string {
 	return ""
 }
 
-func (a *app) hasDialableEndpointsForNode(n kongd.MeshNodeSummary) bool {
+func (a *app) hasDialableEndpointsForNode(n kongrpc.MeshNodeSummary) bool {
 	if len(dialableEndpoints(n.Endpoints)) > 0 {
 		return true
 	}
@@ -532,8 +537,8 @@ func (a *app) ingressGatewayCandidates(tx locales.Messages) []ingressGatewayOpti
 	return opts
 }
 
-func (a *app) lookupBootstrapGatewayForSwitch(targetID string) (gateway.BootstrapGateway, kongd.HostRecord, bool) {
-	var hostRec kongd.HostRecord
+func (a *app) lookupBootstrapGatewayForSwitch(targetID string) (gateway.BootstrapGateway, kongrpc.HostRecord, bool) {
+	var hostRec kongrpc.HostRecord
 	hasHost := false
 	for _, h := range a.remoteHostsSnapshot() {
 		if h.ID == targetID || (h.HostID != "" && strings.EqualFold(h.HostID, targetID)) {
@@ -542,7 +547,7 @@ func (a *app) lookupBootstrapGatewayForSwitch(targetID string) (gateway.Bootstra
 			break
 		}
 	}
-	var meshNode kongd.MeshNodeSummary
+	var meshNode kongrpc.MeshNodeSummary
 	hasMesh := false
 	for _, n := range a.meshNodesSnapshot() {
 		if n.ID == targetID || (n.HostID != "" && strings.EqualFold(n.HostID, targetID)) {
@@ -586,7 +591,7 @@ func (a *app) lookupBootstrapGatewayForSwitch(targetID string) (gateway.Bootstra
 			IrohDirectAddrs: append([]string(nil), meshNode.IrohDirectAddrs...),
 		}, hostRec, true
 	}
-	return gateway.BootstrapGateway{}, kongd.HostRecord{}, false
+	return gateway.BootstrapGateway{}, kongrpc.HostRecord{}, false
 }
 
 // switchIngressGatewayAsync pins mobile's fixed selected ingress gateway to targetID
@@ -674,12 +679,12 @@ func (a *app) isLocalMachineNode(nodeID string) bool {
 }
 
 // meshNodesSnapshot returns a deterministic sorted snapshot of all known mesh nodes.
-func (a *app) meshNodesSnapshot() []kongd.MeshNodeSummary {
+func (a *app) meshNodesSnapshot() []kongrpc.MeshNodeSummary {
 	if a == nil {
 		return nil
 	}
 	a.gw.mu.RLock()
-	out := make([]kongd.MeshNodeSummary, 0, len(a.gw.nodes))
+	out := make([]kongrpc.MeshNodeSummary, 0, len(a.gw.nodes))
 	for _, st := range a.gw.nodes {
 		if st != nil && st.inMesh {
 			out = append(out, st.Summary)
@@ -699,9 +704,9 @@ func (a *app) meshNodesSnapshot() []kongd.MeshNodeSummary {
 }
 
 // nodeConfigFor returns the cached NodeConfig for nodeID (or defaults if not yet fetched).
-func (a *app) nodeConfigFor(nodeID string) (kongd.NodeConfig, bool) {
+func (a *app) nodeConfigFor(nodeID string) (kongrpc.NodeConfig, bool) {
 	if a == nil {
-		return kongd.DefaultNodeConfig(kongd.ServerSettings{}), false
+		return kongrpc.DefaultNodeConfig(kongrpc.ServerSettings{}), false
 	}
 	key := a.targetNodeID(nodeID)
 	if key == "" {
@@ -716,12 +721,12 @@ func (a *app) nodeConfigFor(nodeID string) (kongd.NodeConfig, bool) {
 	nc, ok := a.gw.nodeConfigs[key]
 	a.gw.mu.RUnlock()
 	if !ok {
-		return kongd.DefaultNodeConfig(kongd.ServerSettings{}), false
+		return kongrpc.DefaultNodeConfig(kongrpc.ServerSettings{}), false
 	}
 	return nc, true
 }
 
-func (a *app) storeNodeConfig(nodeID string, nc kongd.NodeConfig) {
+func (a *app) storeNodeConfig(nodeID string, nc kongrpc.NodeConfig) {
 	if a == nil {
 		return
 	}
@@ -738,10 +743,10 @@ func (a *app) storeNodeConfig(nodeID string, nc kongd.NodeConfig) {
 			}
 		}
 	}
-	kongd.NormalizeNodeConfig(&nc)
+	kongrpc.NormalizeNodeConfig(&nc)
 	a.gw.mu.Lock()
 	if a.gw.nodeConfigs == nil {
-		a.gw.nodeConfigs = make(map[string]kongd.NodeConfig)
+		a.gw.nodeConfigs = make(map[string]kongrpc.NodeConfig)
 	}
 	a.gw.nodeConfigs[key] = nc
 	if st := a.gw.nodes[key]; st != nil {
@@ -761,7 +766,7 @@ func (a *app) applyServerDraftsSnapshot(serverID string, drafts map[string]agent
 	defer st.writeMu.Unlock()
 	st.loaded = true
 	if st.entries == nil {
-		st.entries = make(map[string]persistedComposerDraft, len(drafts))
+		st.entries = make(map[string]agentchat.PersistedDraft, len(drafts))
 	}
 	for k, d := range drafts {
 		qKey := qualifyComposerDraftKey(sid, k)
@@ -784,7 +789,7 @@ func (a *app) applyServerDraftsSnapshot(serverID string, drafts map[string]agent
 		if sid != localServerID && qProj != "" {
 			qProj = qualifyServerEntityID(sid, qProj)
 		}
-		st.entries[qKey] = persistedComposerDraft{
+		st.entries[qKey] = agentchat.PersistedDraft{
 			Key:                      qKey,
 			SessionID:                qSess,
 			ProjectID:                qProj,
@@ -819,7 +824,7 @@ func (a *app) remoteMediaStreamURL(serverID, remotePath string) string {
 	if a == nil {
 		return ""
 	}
-	provider := func() *kongd.Client {
+	provider := func() *kongrpc.Client {
 		if cli := a.activeKongdClient(); cli != nil {
 			return cli
 		}
@@ -834,7 +839,7 @@ func (a *app) handleServerOverlayUpdatedEvent(nodeID string, raw json.RawMessage
 	if a == nil || len(raw) == 0 {
 		return
 	}
-	var ev kongd.SessionOverlayUpdatedEvent
+	var ev kongrpc.SessionOverlayUpdatedEvent
 	if err := json.Unmarshal(raw, &ev); err != nil || ev.SessionID == "" {
 		return
 	}

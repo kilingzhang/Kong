@@ -2,8 +2,8 @@
 
 package remotehostsvc
 
-import "kong/internal/kongd"
+import "kong/internal/kongrpc"
 
-func New() (kongd.RemoteHostBackend, error) {
-	return nil, kongd.RemoteHostAPIError(kongd.ErrCodeRemoteHostUnsupported, "Remote host requires macOS.")
+func New() (kongrpc.RemoteHostBackend, error) {
+	return nil, kongrpc.RemoteHostAPIError(kongrpc.ErrCodeRemoteHostUnsupported, "Remote host requires macOS.")
 }

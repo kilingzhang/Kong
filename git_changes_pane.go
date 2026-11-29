@@ -2,7 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"strings"
 )
 
@@ -21,13 +21,13 @@ type gitChangesPane struct {
 	baseRef         string
 	basePickerVal   string
 	baseSheetOpen   bool
-	summary         kongd.FSGitSummaryOutput
+	summary         kongrpc.FSGitSummaryOutput
 	summaryLoading  bool
 	summaryErr      string
 	hasLoaded       bool
 	selectedPath    string
 	fileDiffs       map[string]*gitChangesFileDiffCache
-	branches        []kongd.FSGitBranchItem
+	branches        []kongrpc.FSGitBranchItem
 	branchesLoading bool
 	branchesRoot    string
 	splitDrag       gitChangesSplitState
@@ -100,7 +100,7 @@ func (a *app) refreshGitChangesPane(blockID string, force bool) {
 		gp.summaryErr = ""
 	}
 	if gp.rootPath == "" {
-		gp.summary = kongd.FSGitSummaryOutput{}
+		gp.summary = kongrpc.FSGitSummaryOutput{}
 		gp.hasLoaded = true
 		gp.summaryLoading = false
 		return
@@ -125,7 +125,7 @@ func (a *app) refreshGitChangesPane(blockID string, force bool) {
 		targetRoot := gp.rootPath
 		targetSID := gp.serverID
 		reqGen := gp.gen
-		a.fetchGitBranchesForServer(targetSID, targetRoot, func(out kongd.FSGitBranchesOutput, err error) {
+		a.fetchGitBranchesForServer(targetSID, targetRoot, func(out kongrpc.FSGitBranchesOutput, err error) {
 			cur := a.paneMaps.gitChanges[blockID]
 			if cur == nil || cur.gen != reqGen {
 				return
@@ -194,12 +194,12 @@ func (a *app) ensureGitChangesFileDiff(blockID string, gp *gitChangesPane, relPa
 		baseRef = "HEAD"
 	}
 	reqGen := gp.gen
-	a.fetchGitDiffForServer(targetSID, kongd.FSGitDiffInput{
+	a.fetchGitDiffForServer(targetSID, kongrpc.FSGitDiffInput{
 		Path:             targetRoot,
 		File:             relPath,
 		BaseRef:          baseRef,
 		IncludeUntracked: isUntracked,
-	}, func(out kongd.FSGitDiffOutput, err error) {
+	}, func(out kongrpc.FSGitDiffOutput, err error) {
 		cur := a.paneMaps.gitChanges[blockID]
 		if cur == nil || cur.gen != reqGen {
 			return

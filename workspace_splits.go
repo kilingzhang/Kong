@@ -14,9 +14,19 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"kong/locales"
 )
+
+type localGitTestOps struct {
+	summary  func(ctx context.Context, root, baseRef string) (kongrpc.FSGitSummaryOutput, error)
+	branches func(ctx context.Context, root string) (kongrpc.FSGitBranchesOutput, error)
+	checkout func(ctx context.Context, in kongrpc.FSGitCheckoutInput) (kongrpc.FSGitCheckoutOutput, error)
+	action   func(ctx context.Context, in kongrpc.FSGitActionInput) (kongrpc.FSGitActionOutput, error)
+	diff     func(ctx context.Context, in kongrpc.FSGitDiffInput) (kongrpc.FSGitDiffOutput, error)
+}
+
+var testLocalGitOps *localGitTestOps
 
 const (
 	gitSummaryCacheTTL       = 5 * time.Second
@@ -372,10 +382,10 @@ func (a *app) refreshGitStateAfterTurn(sessionID string) {
 	}
 }
 
-func (a *app) agentGitSummaryForServer(serverID, rootPath, baseRef string, force bool) (kongd.FSGitSummaryOutput, bool, string) {
+func (a *app) agentGitSummaryForServer(serverID, rootPath, baseRef string, force bool) (kongrpc.FSGitSummaryOutput, bool, string) {
 	cleanRoot := strings.TrimSpace(rootPath)
 	if cleanRoot == "" {
-		return kongd.FSGitSummaryOutput{}, false, ""
+		return kongrpc.FSGitSummaryOutput{}, false, ""
 	}
 	sid := normalizeServerID(serverID)
 	base := strings.TrimSpace(baseRef)
@@ -401,8 +411,8 @@ func (a *app) agentGitSummaryForServer(serverID, rootPath, baseRef string, force
 			return entry.summary, entry.loading, entry.err
 		}
 	}
-	if !a.winLifecycle.runtimeReady && !remoteFS && !a.hasControlBackendFor(sid) {
-		out, err := kongd.GitSummary(context.Background(), cleanRoot, base)
+	if !a.winLifecycle.runtimeReady && !remoteFS && !a.hasControlBackendFor(sid) && testLocalGitOps != nil && testLocalGitOps.summary != nil {
+		out, err := testLocalGitOps.summary(context.Background(), cleanRoot, base)
 		errMsg := ""
 		if err != nil {
 			errMsg = err.Error()
@@ -419,7 +429,7 @@ func (a *app) agentGitSummaryForServer(serverID, rootPath, baseRef string, force
 		if entry != nil {
 			return entry.summary, false, entry.err
 		}
-		return kongd.FSGitSummaryOutput{}, false, "host disconnected"
+		return kongrpc.FSGitSummaryOutput{}, false, "host disconnected"
 	}
 	if entry == nil {
 		entry = &agentGitSummaryEntry{}
@@ -437,10 +447,10 @@ func (a *app) agentGitSummaryForServer(serverID, rootPath, baseRef string, force
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), timeout)
 			defer cancel()
-			var out kongd.FSGitSummaryOutput
+			var out kongrpc.FSGitSummaryOutput
 			var err error
 			if a.hasControlBackendFor(sid) {
-				_, err = a.callServerNode(ctx, sid, "fs.git_summary", kongd.FSGitSummaryInput{Path: cleanRoot, BaseRef: base}, &out)
+				_, err = a.callServerNode(ctx, sid, "fs.git_summary", kongrpc.FSGitSummaryInput{Path: cleanRoot, BaseRef: base}, &out)
 			} else {
 				err = errors.New("host disconnected")
 			}
@@ -516,18 +526,18 @@ func (a *app) agentGitSummaryForServer(serverID, rootPath, baseRef string, force
 	return entry.summary, entry.loading, entry.err
 }
 
-func (a *app) fetchGitBranchesForServer(serverID, rootPath string, done func(kongd.FSGitBranchesOutput, error)) {
+func (a *app) fetchGitBranchesForServer(serverID, rootPath string, done func(kongrpc.FSGitBranchesOutput, error)) {
 	cleanRoot := strings.TrimSpace(rootPath)
 	if cleanRoot == "" {
 		if done != nil {
-			done(kongd.FSGitBranchesOutput{}, errors.New("project directory is empty"))
+			done(kongrpc.FSGitBranchesOutput{}, errors.New("project directory is empty"))
 		}
 		return
 	}
 	sid := normalizeServerID(serverID)
 	remoteFS := a.usesGatewayFS(sid)
-	if !a.winLifecycle.runtimeReady && !remoteFS && !a.hasControlBackendFor(sid) {
-		out, err := kongd.GitBranches(context.Background(), cleanRoot)
+	if !a.winLifecycle.runtimeReady && !remoteFS && !a.hasControlBackendFor(sid) && testLocalGitOps != nil && testLocalGitOps.branches != nil {
+		out, err := testLocalGitOps.branches(context.Background(), cleanRoot)
 		if done != nil {
 			done(out, err)
 		}
@@ -537,10 +547,10 @@ func (a *app) fetchGitBranchesForServer(serverID, rootPath string, done func(kon
 	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
-		var out kongd.FSGitBranchesOutput
+		var out kongrpc.FSGitBranchesOutput
 		var err error
 		if a.hasControlBackendFor(sid) {
-			_, err = a.callServerNode(ctx, sid, "fs.git_branches", kongd.FSGitBranchesInput{Path: cleanRoot}, &out)
+			_, err = a.callServerNode(ctx, sid, "fs.git_branches", kongrpc.FSGitBranchesInput{Path: cleanRoot}, &out)
 		} else {
 			err = errors.New("host disconnected")
 		}
@@ -555,11 +565,11 @@ func (a *app) fetchGitBranchesForServer(serverID, rootPath string, done func(kon
 	})
 }
 
-func (a *app) checkoutGitBranchForServer(serverID string, in kongd.FSGitCheckoutInput, done func(kongd.FSGitCheckoutOutput, error)) {
+func (a *app) checkoutGitBranchForServer(serverID string, in kongrpc.FSGitCheckoutInput, done func(kongrpc.FSGitCheckoutOutput, error)) {
 	sid := normalizeServerID(serverID)
 	remoteFS := a.usesGatewayFS(sid)
-	if !a.winLifecycle.runtimeReady && !remoteFS && !a.hasControlBackendFor(sid) {
-		out, err := kongd.GitCheckout(context.Background(), in)
+	if !a.winLifecycle.runtimeReady && !remoteFS && !a.hasControlBackendFor(sid) && testLocalGitOps != nil && testLocalGitOps.checkout != nil {
+		out, err := testLocalGitOps.checkout(context.Background(), in)
 		if err == nil {
 			a.invalidateGitStateForRepo(sid, in.Path)
 		}
@@ -572,7 +582,7 @@ func (a *app) checkoutGitBranchForServer(serverID string, in kongd.FSGitCheckout
 	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 22*time.Second)
 		defer cancel()
-		var out kongd.FSGitCheckoutOutput
+		var out kongrpc.FSGitCheckoutOutput
 		var err error
 		if a.hasControlBackendFor(sid) {
 			_, err = a.callServerNode(ctx, sid, "fs.git_checkout", in, &out)
@@ -593,12 +603,12 @@ func (a *app) checkoutGitBranchForServer(serverID string, in kongd.FSGitCheckout
 	})
 }
 
-func (a *app) execGitActionForServer(serverID string, in kongd.FSGitActionInput, done func(kongd.FSGitActionOutput, error)) {
+func (a *app) execGitActionForServer(serverID string, in kongrpc.FSGitActionInput, done func(kongrpc.FSGitActionOutput, error)) {
 	sid := normalizeServerID(serverID)
 	remoteFS := a.usesGatewayFS(sid)
 	shouldInvalidate := in.Action != "generate_message"
-	if !a.winLifecycle.runtimeReady && !remoteFS && !a.hasControlBackendFor(sid) {
-		out, err := kongd.GitAction(context.Background(), in, nil)
+	if !a.winLifecycle.runtimeReady && !remoteFS && !a.hasControlBackendFor(sid) && testLocalGitOps != nil && testLocalGitOps.action != nil {
+		out, err := testLocalGitOps.action(context.Background(), in)
 		if err == nil && shouldInvalidate {
 			a.invalidateGitStateForRepo(sid, in.Path)
 		}
@@ -611,7 +621,7 @@ func (a *app) execGitActionForServer(serverID string, in kongd.FSGitActionInput,
 	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Second)
 		defer cancel()
-		var out kongd.FSGitActionOutput
+		var out kongrpc.FSGitActionOutput
 		var err error
 		if a.hasControlBackendFor(sid) {
 			_, err = a.callServerNode(ctx, sid, "fs.git_action", in, &out)
@@ -632,11 +642,11 @@ func (a *app) execGitActionForServer(serverID string, in kongd.FSGitActionInput,
 	})
 }
 
-func (a *app) fetchGitDiffForServer(serverID string, in kongd.FSGitDiffInput, done func(kongd.FSGitDiffOutput, error)) {
+func (a *app) fetchGitDiffForServer(serverID string, in kongrpc.FSGitDiffInput, done func(kongrpc.FSGitDiffOutput, error)) {
 	sid := normalizeServerID(serverID)
 	remoteFS := a.usesGatewayFS(sid)
-	if !a.winLifecycle.runtimeReady && !remoteFS && !a.hasControlBackendFor(sid) {
-		out, err := kongd.GitDiff(context.Background(), in)
+	if !a.winLifecycle.runtimeReady && !remoteFS && !a.hasControlBackendFor(sid) && testLocalGitOps != nil && testLocalGitOps.diff != nil {
+		out, err := testLocalGitOps.diff(context.Background(), in)
 		if done != nil {
 			done(out, err)
 		}
@@ -646,7 +656,7 @@ func (a *app) fetchGitDiffForServer(serverID string, in kongd.FSGitDiffInput, do
 	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
-		var out kongd.FSGitDiffOutput
+		var out kongrpc.FSGitDiffOutput
 		var err error
 		if a.hasControlBackendFor(sid) {
 			_, err = a.callServerNode(ctx, sid, "fs.git_diff", in, &out)
@@ -764,7 +774,7 @@ func (a *app) attachAgentHeaderContextMenu(c *ui.Context, hdr ui.Element, args a
 	a.attachAdaptiveContextMenu(c, p, hdr, "hdr-actions-"+blk.ID, tx.LayoutPaneActions(), items)
 }
 
-func (a *app) toastGitActionSuccess(out kongd.FSGitActionOutput, tx locales.Messages) {
+func (a *app) toastGitActionSuccess(out kongrpc.FSGitActionOutput, tx locales.Messages) {
 	if a == nil {
 		return
 	}

@@ -108,8 +108,19 @@ func (r *mdnsResponder) Close() {
 	}
 	r.closed = true
 	pc := r.pc
+	adv := r.adv
+	custom := r.customListen
 	r.mu.Unlock()
 	if pc != nil {
+		if !custom && adv.Port > 0 {
+			ips := adv.IPv4s
+			if len(ips) == 0 {
+				ips = enumerateLANIPv4s()
+			}
+			if pkt, err := buildMDNSGoodbye(adv, ips); err == nil && len(pkt) > 0 {
+				_, _ = pc.WriteTo(pkt, &net.UDPAddr{IP: net.IPv4(224, 0, 0, 251), Port: 5353})
+			}
+		}
 		_ = pc.Close()
 	}
 	<-r.done

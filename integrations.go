@@ -301,7 +301,7 @@ func (a *app) sessionsBehaviorAdvancedSection(c *ui.Context, p uiPalette, card u
 				OnChange(onChange)
 		})
 	})
-	var codexSt agentsvc.CodexBinaryState
+	var codexSt agentsvc.ProviderBinaryState
 	if target == localServerID {
 		codexSt = a.currentCodexBinaryState()
 	} else if r := a.remoteDeviceSettings(target); r != nil && r.codexAgyBins.codexBinaryLoaded {

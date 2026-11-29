@@ -9,8 +9,6 @@ import (
 	"io"
 	"os"
 	"syscall"
-
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 )
 
 func (s *Service) diagOperationFailure(event, stage string, sess Session, err error) {
@@ -27,7 +25,7 @@ func (s *Service) diagOperationFailure(event, stage string, sess Session, err er
 	if tid := sess.ActiveNativeThreadID(); tid != "" {
 		fields["thread_id"] = tid
 	}
-	var rpcErr *protocol.RPCError
+	var rpcErr interface{ Code() int64 }
 	switch {
 	case errors.As(err, &rpcErr):
 		fields["upstream_rpc_code"] = rpcErr.Code()

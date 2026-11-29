@@ -5,7 +5,6 @@ package agentsvc
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
@@ -42,6 +41,20 @@ func isUnifiedDiffText(clean, kind string) bool {
 		}
 	}
 	return nonEmpty > 0
+}
+
+func countDiffLines(diff string) (add, del int) {
+	if diff == "" {
+		return 0, 0
+	}
+	for _, line := range strings.Split(diff, "\n") {
+		if strings.HasPrefix(line, "+") && !strings.HasPrefix(line, "+++") {
+			add++
+		} else if strings.HasPrefix(line, "-") && !strings.HasPrefix(line, "---") {
+			del++
+		}
+	}
+	return add, del
 }
 
 func normalizeFileChangeDiff(kind, raw string, rawIsPlainContent bool) (normalized string, add, del int) {
@@ -115,8 +128,9 @@ func truncateUTF8Bytes(s string, maxBytes int) string {
 	return strings.TrimRight(s[:cut], " \t\r\n") + "\n…"
 }
 
-func unwrapShellCommand(cmd string) string {
-	return UnwrapShellCommand(cmd)
+// UnwrapShellArgv unwraps a shell command slice (e.g. ["/bin/zsh", "-lc", "..."]).
+func UnwrapShellArgv(argv []string) string {
+	return unwrapShellArgv(argv)
 }
 
 func unwrapShellArgv(argv []string) string {
@@ -134,6 +148,11 @@ func unwrapShellArgv(argv []string) string {
 		}
 	}
 	return UnwrapShellCommand(strings.Join(argv, " "))
+}
+
+// IsNoRolloutError reports whether err indicates the Codex rollout file is not yet materialized.
+func IsNoRolloutError(err error) bool {
+	return isNoRolloutError(err)
 }
 
 func isNoRolloutError(err error) bool {
@@ -475,49 +494,6 @@ func trimHydrateTurnsToBudget(sess Session, activeTurnID string, turns []Hydrate
 	return res.Turns, res.Truncated
 }
 
-func joinUserInputs(inputs []protocol.UserInput) string {
-	var parts []string
-	for _, in := range inputs {
-		if v, ok := in.(*protocol.TextUserInput); ok && v != nil && v.Text != "" {
-			parts = append(parts, v.Text)
-		}
-	}
-	return strings.Join(parts, "\n")
-}
-
-func threadItemID(item protocol.ThreadItem) string {
-	switch it := item.(type) {
-	case *protocol.UserMessageThreadItem:
-		return it.ID
-	case *protocol.ReasoningThreadItem:
-		return it.ID
-	case *protocol.AgentMessageThreadItem:
-		return it.ID
-	case *protocol.CommandExecutionThreadItem:
-		return it.ID
-	case *protocol.FileChangeThreadItem:
-		return it.ID
-	case *protocol.PlanThreadItem:
-		return it.ID
-	case *protocol.McpToolCallThreadItem:
-		return it.ID
-	case *protocol.DynamicToolCallThreadItem:
-		return it.ID
-	case *protocol.WebSearchThreadItem:
-		return it.ID
-	case *protocol.ImageViewThreadItem:
-		return it.ID
-	case *protocol.CollabAgentToolCallThreadItem:
-		return it.ID
-	case *protocol.SubAgentActivityThreadItem:
-		return it.ID
-	case *protocol.ContextCompactionThreadItem:
-		return it.ID
-	default:
-		return extraThreadItemID(item)
-	}
-}
-
 func joinNonEmpty(parts []string, sep string) string {
 	filtered := parts[:0:0]
 	for _, p := range parts {
@@ -535,17 +511,19 @@ func durationFromMsPtrs(startMs, endMs *int64) int64 {
 	return *endMs - *startMs
 }
 
-func mapTurnStatusToSessionStatus(status protocol.TurnStatus) string {
-	switch status {
-	case protocol.TurnStatusInterrupted:
-		return "interrupted"
-	case protocol.TurnStatusFailed:
-		return "error"
-	case protocol.TurnStatusInProgress:
-		return "running"
-	default:
-		return "idle"
-	}
+// TrimHydrateResultToBudget caps res within byte budget (0 drops turn budget checks).
+func TrimHydrateResultToBudget(res *HydrateResult, budget int) {
+	trimHydrateResultToBudget(res, budget)
+}
+
+// TrimHydrateTurnsToBudget trims turns within byte budget, returning the sliced turns and truncation flag.
+func TrimHydrateTurnsToBudget(sess Session, activeTurnID string, turns []HydrateTurn, budget int) ([]HydrateTurn, bool) {
+	return trimHydrateTurnsToBudget(sess, activeTurnID, turns, budget)
+}
+
+// DeriveSessionTitle extracts a normalized placeholder title from a user prompt.
+func DeriveSessionTitle(prompt string) string {
+	return deriveSessionTitle(prompt)
 }
 
 func deriveSessionTitle(prompt string) string {

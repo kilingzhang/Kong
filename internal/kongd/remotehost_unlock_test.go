@@ -10,6 +10,7 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"io"
+	"kong/internal/kongrpc"
 	"math/big"
 	"net"
 	"strings"
@@ -230,7 +231,7 @@ func TestRemoteHostAutoUnlockViaRFBAndFallbackAndKeepAwake(t *testing.T) {
 	// View-only remote devices must never configure unlock credentials or keep-awake.
 	enable := true
 	pw := secret
-	if _, err := env.mgr.ConfigureUnlock(context.Background(), viewOnly, RemoteHostUnlockConfig{
+	if _, err := env.mgr.ConfigureUnlock(context.Background(), viewOnly, kongrpc.RemoteHostUnlockConfig{
 		AutoUnlockEnabled: &enable,
 		KeepAwake:         &enable,
 		Password:          &pw,
@@ -239,7 +240,7 @@ func TestRemoteHostAutoUnlockViaRFBAndFallbackAndKeepAwake(t *testing.T) {
 	}
 
 	// Local UI (or paired controller) configures Auto-Unlock + Auto-Lock + Keep-Awake + Keychain password.
-	st, err := env.mgr.ConfigureUnlock(context.Background(), local, RemoteHostUnlockConfig{
+	st, err := env.mgr.ConfigureUnlock(context.Background(), local, kongrpc.RemoteHostUnlockConfig{
 		AutoUnlockEnabled:    &enable,
 		AutoLockOnDisconnect: &enable,
 		KeepAwake:            &enable,
@@ -288,9 +289,9 @@ func TestRemoteHostAutoUnlockViaRFBAndFallbackAndKeepAwake(t *testing.T) {
 	env.mgr.unlockState.unlockRFBAddr = addr
 	env.mgr.mu.Unlock()
 
-	if _, err := env.mgr.StartCapture(context.Background(), remote, RemoteHostCaptureOptions{
-		Target: RemoteHostTarget{Kind: "display", DisplayID: 1},
-		Mode:   RemoteHostCaptureLive, Codec: RemoteHostCodecH264,
+	if _, err := env.mgr.StartCapture(context.Background(), remote, kongrpc.RemoteHostCaptureOptions{
+		Target: kongrpc.RemoteHostTarget{Kind: "display", DisplayID: 1},
+		Mode:   kongrpc.RemoteHostCaptureLive, Codec: kongrpc.RemoteHostCodecH264,
 	}); err != nil {
 		t.Fatalf("StartCapture on locked Mac: %v", err)
 	}
@@ -317,14 +318,14 @@ func TestRemoteHostAutoUnlockViaRFBAndFallbackAndKeepAwake(t *testing.T) {
 
 	// Paired controller can also unlock with an explicit one-time password + save=true (UU Remote flow).
 	disable := false
-	_, _ = env.mgr.ConfigureUnlock(context.Background(), local, RemoteHostUnlockConfig{
+	_, _ = env.mgr.ConfigureUnlock(context.Background(), local, kongrpc.RemoteHostUnlockConfig{
 		AutoUnlockEnabled: &disable,
 		ClearPassword:     true,
 	})
 	lockMu.Lock()
 	locked = true
 	lockMu.Unlock()
-	res2, err := env.mgr.TryAutoUnlockWithRequest(context.Background(), remote, RemoteHostUnlockRequest{
+	res2, err := env.mgr.TryAutoUnlockWithRequest(context.Background(), remote, kongrpc.RemoteHostUnlockRequest{
 		Password: secret,
 		Save:     true,
 	})
@@ -336,9 +337,9 @@ func TestRemoteHostAutoUnlockViaRFBAndFallbackAndKeepAwake(t *testing.T) {
 	}
 
 	// Stopping the last remote session locks the Mac when AutoLockOnDisconnect is enabled.
-	sRes := mustStart(t, env.mgr, remote, RemoteHostCaptureOptions{
-		Target: RemoteHostTarget{Kind: "display", DisplayID: 1},
-		Mode:   RemoteHostCaptureLive, Codec: RemoteHostCodecH264,
+	sRes := mustStart(t, env.mgr, remote, kongrpc.RemoteHostCaptureOptions{
+		Target: kongrpc.RemoteHostTarget{Kind: "display", DisplayID: 1},
+		Mode:   kongrpc.RemoteHostCaptureLive, Codec: kongrpc.RemoteHostCodecH264,
 	})
 	if err := env.mgr.StopCapture(remote, sRes.SessionID); err != nil {
 		t.Fatalf("StopCapture: %v", err)
@@ -351,7 +352,7 @@ func TestRemoteHostAutoUnlockViaRFBAndFallbackAndKeepAwake(t *testing.T) {
 	}
 
 	// Clearing password removes it from Keychain and cache.
-	st, err = env.mgr.ConfigureUnlock(context.Background(), local, RemoteHostUnlockConfig{
+	st, err = env.mgr.ConfigureUnlock(context.Background(), local, kongrpc.RemoteHostUnlockConfig{
 		KeepAwake:            &disable,
 		AutoLockOnDisconnect: &disable,
 		ClearPassword:        true,

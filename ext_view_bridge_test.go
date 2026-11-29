@@ -20,7 +20,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 )
 
 func TestExtViewBridgeForwardsAppAcceptLanguage(t *testing.T) {
@@ -38,8 +38,8 @@ func TestExtViewBridgeForwardsAppAcceptLanguage(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	var instOut kongd.PluginInstallOutput
-	if _, err := cli.Call(ctx, "plugin.install", kongd.PluginInstallInput{
+	var instOut kongrpc.PluginInstallOutput
+	if _, err := cli.Call(ctx, "plugin.install", kongrpc.PluginInstallInput{
 		ID:          "artideck",
 		Source:      "artideck",
 		AutoGrant:   true,
@@ -70,8 +70,8 @@ func TestExtViewBridgeForwardsAppAcceptLanguage(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var ticketOut kongd.PluginIssueViewTicketOutput
-	if _, err := cli.Call(ctx, "plugin.view_ticket", kongd.PluginIssueViewTicketInput{
+	var ticketOut kongrpc.PluginIssueViewTicketOutput
+	if _, err := cli.Call(ctx, "plugin.view_ticket", kongrpc.PluginIssueViewTicketInput{
 		PluginID:    "artideck",
 		ProjectRoot: projRoot,
 		RouteKind:   "hub",
@@ -85,9 +85,9 @@ func TestExtViewBridgeForwardsAppAcceptLanguage(t *testing.T) {
 	bridge.SetLocale("zh-Hans")
 
 	hubURLStr, err := bridge.ensureOriginURL(
-		func(string) *kongd.Client { return cli },
+		func(string) *kongrpc.Client { return cli },
 		localServerID,
-		kongd.PluginIssueViewTicketInput{PluginID: "artideck", ProjectRoot: projRoot, RouteKind: "hub", Subpath: "document/locale-check"},
+		kongrpc.PluginIssueViewTicketInput{PluginID: "artideck", ProjectRoot: projRoot, RouteKind: "hub", Subpath: "document/locale-check"},
 		ticketOut,
 	)
 	if err != nil {
@@ -228,8 +228,8 @@ func TestExtViewBridgeGzipAndPooledTransport(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	var instOut kongd.PluginInstallOutput
-	if _, err := cli.Call(ctx, "plugin.install", kongd.PluginInstallInput{
+	var instOut kongrpc.PluginInstallOutput
+	if _, err := cli.Call(ctx, "plugin.install", kongrpc.PluginInstallInput{
 		ID:          "artideck",
 		Source:      "artideck",
 		AutoGrant:   true,
@@ -256,8 +256,8 @@ func TestExtViewBridgeGzipAndPooledTransport(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var ticketOut kongd.PluginIssueViewTicketOutput
-	if _, err := cli.Call(ctx, "plugin.view_ticket", kongd.PluginIssueViewTicketInput{
+	var ticketOut kongrpc.PluginIssueViewTicketOutput
+	if _, err := cli.Call(ctx, "plugin.view_ticket", kongrpc.PluginIssueViewTicketInput{
 		PluginID:    "artideck",
 		ProjectRoot: projRoot,
 		RouteKind:   "hub",
@@ -269,9 +269,9 @@ func TestExtViewBridgeGzipAndPooledTransport(t *testing.T) {
 	var bridge extViewBridge
 	defer bridge.ClosePlugin("")
 	jsURL, err := bridge.ensureOriginURL(
-		func(string) *kongd.Client { return cli },
+		func(string) *kongrpc.Client { return cli },
 		localServerID,
-		kongd.PluginIssueViewTicketInput{PluginID: "artideck", ProjectRoot: projRoot, RouteKind: "hub", Subpath: "assets/editor.js"},
+		kongrpc.PluginIssueViewTicketInput{PluginID: "artideck", ProjectRoot: projRoot, RouteKind: "hub", Subpath: "assets/editor.js"},
 		ticketOut,
 	)
 	if err != nil {
@@ -329,8 +329,8 @@ func TestExtViewBridgeGzipAndPooledTransport(t *testing.T) {
 }
 
 func (b *extViewBridge) ensureOriginURL(
-	resolveClient func(serverID string) *kongd.Client,
-	serverID string, request kongd.PluginIssueViewTicketInput, ticket kongd.PluginIssueViewTicketOutput,
+	resolveClient func(serverID string) *kongrpc.Client,
+	serverID string, request kongrpc.PluginIssueViewTicketInput, ticket kongrpc.PluginIssueViewTicketOutput,
 ) (string, error) {
 	return b.Bridge.EnsureOriginURL(resolveClient, serverID, request, ticket)
 }

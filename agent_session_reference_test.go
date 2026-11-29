@@ -7,11 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 )
 
 func TestAgentSessionReferenceKeepsRemoteIdentity(t *testing.T) {
@@ -45,11 +44,11 @@ func TestAgentSessionReferenceKeepsRemoteIdentity(t *testing.T) {
 
 func TestAgentSessionCardDragReferencesSourceInQueuedTurn(t *testing.T) {
 	started := make(chan string, 2)
-	h, a, tt, proj, target, blockID := newM2AppHarness(t, func(_ *agentTestHarness, _ *testMockTransport, req protocol.Request) (protocol.Response, bool, error) {
+	h, a, tt, proj, target, blockID := newM2AppHarness(t, func(_ *agentTestHarness, _ *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
 		if req.Method == "turn/start" {
 			started <- extractTurnInputText(req.Params)
 		}
-		return protocol.Response{}, false, nil
+		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
 	source, snap, err := h.svc.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
 		ProjectID: proj.ID, Title: "Source design review", Engine: agentsvc.EngineAntigravity,
@@ -150,14 +149,14 @@ func TestAgentSessionReferenceCanonicalHostIDAndCrossHostResolve(t *testing.T) {
 	a.server.status.HostID = localHostID
 	a.gw.nodes = map[string]*meshNodeState{
 		"host:peer-b": {
-			Summary: kongd.MeshNodeSummary{
+			Summary: kongrpc.MeshNodeSummary{
 				ID:     "host:peer-b",
 				HostID: peerBHostID,
 			},
 			inMesh: true,
 		},
 	}
-	a.gw.hosts = []kongd.HostRecord{
+	a.gw.hosts = []kongrpc.HostRecord{
 		{
 			ID:     "host:user-c",
 			HostID: userCHostID,
@@ -238,8 +237,8 @@ func TestAgentSessionReferenceCanonicalHostIDAndCrossHostResolve(t *testing.T) {
 
 func TestAgentSessionCardDragEmitsCanonicalHostIDAndClickFocuses(t *testing.T) {
 	const localHostID = "hostid:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	h, a, tt, proj, _, blockID := newM2AppHarness(t, func(_ *agentTestHarness, _ *testMockTransport, _ protocol.Request) (protocol.Response, bool, error) {
-		return protocol.Response{}, false, nil
+	h, a, tt, proj, _, blockID := newM2AppHarness(t, func(_ *agentTestHarness, _ *testMockTransport, _ agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
+		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
 	a.server.status.HostID = localHostID
 

@@ -14,6 +14,7 @@ import (
 	"kong/internal/agentsvc"
 	"kong/internal/citation"
 	"kong/internal/kongdb"
+	"kong/internal/kongrpc"
 	"kong/internal/translate"
 )
 
@@ -406,17 +407,17 @@ func (tp *translatePlugin) storeSegmentsToEnglish(
 	}
 }
 
-func (tp *translatePlugin) lookupInvokeCache(in MeshTranslateInvokeInput) (MeshTranslateInvokeOutput, bool) {
+func (tp *translatePlugin) lookupInvokeCache(in kongrpc.MeshTranslateInvokeInput) (kongrpc.MeshTranslateInvokeOutput, bool) {
 	if tp == nil || tp.cache == nil {
-		return MeshTranslateInvokeOutput{}, false
+		return kongrpc.MeshTranslateInvokeOutput{}, false
 	}
 	switch in.Op {
 	case "analyze_chinese":
 		ent, ok := tp.lookupAnalyzeChinese(in.Text, in.Learning)
 		if !ok {
-			return MeshTranslateInvokeOutput{}, false
+			return kongrpc.MeshTranslateInvokeOutput{}, false
 		}
-		return MeshTranslateInvokeOutput{
+		return kongrpc.MeshTranslateInvokeOutput{
 			Translated:  ent.Translated,
 			ReadingText: ent.ReadingText,
 			Phrases:     ent.Phrases,
@@ -428,13 +429,13 @@ func (tp *translatePlugin) lookupInvokeCache(in MeshTranslateInvokeInput) (MeshT
 		if len(in.Batch) > 0 {
 			outs, pk, model, ok := tp.lookupSegmentsToEnglish(in.Batch, in.ContextHint)
 			if !ok {
-				return MeshTranslateInvokeOutput{}, false
+				return kongrpc.MeshTranslateInvokeOutput{}, false
 			}
 			first := ""
 			if len(outs) > 0 {
 				first = outs[0]
 			}
-			return MeshTranslateInvokeOutput{
+			return kongrpc.MeshTranslateInvokeOutput{
 				Translated:      first,
 				BatchTranslated: outs,
 				ProviderKey:     pk,
@@ -444,20 +445,20 @@ func (tp *translatePlugin) lookupInvokeCache(in MeshTranslateInvokeInput) (MeshT
 		}
 		outs, pk, model, ok := tp.lookupSegmentsToEnglish([]translate.BatchSegment{{Text: in.Text}}, in.ContextHint)
 		if !ok || len(outs) != 1 {
-			return MeshTranslateInvokeOutput{}, false
+			return kongrpc.MeshTranslateInvokeOutput{}, false
 		}
-		return MeshTranslateInvokeOutput{
+		return kongrpc.MeshTranslateInvokeOutput{
 			Translated:  outs[0],
 			ProviderKey: pk,
 			Model:       model,
 			Cached:      true,
 		}, true
 	default:
-		return MeshTranslateInvokeOutput{}, false
+		return kongrpc.MeshTranslateInvokeOutput{}, false
 	}
 }
 
-func (tp *translatePlugin) storeInvokeCache(in MeshTranslateInvokeInput, out MeshTranslateInvokeOutput) {
+func (tp *translatePlugin) storeInvokeCache(in kongrpc.MeshTranslateInvokeInput, out kongrpc.MeshTranslateInvokeOutput) {
 	if tp == nil || tp.cache == nil {
 		return
 	}

@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"kong/internal/kongrpc"
 	"net/http"
 	"strconv"
 	"strings"
@@ -25,7 +26,7 @@ func remoteHostClipboardImageDigest(raw []byte) string {
 
 type remoteHostFastMove struct {
 	seq uint32
-	ev  RemoteHostInputEvent
+	ev  kongrpc.RemoteHostInputEvent
 }
 
 // remoteHostViewer is one media connection for one viewer session.
@@ -33,11 +34,11 @@ type remoteHostViewer struct {
 	mgr             *RemoteHostManager
 	sessionID       string
 	subject         remoteHostSubject
-	ws              *WSConn
+	ws              *kongrpc.WSConn
 	wsWriteMu       sync.Mutex
-	rtp             *remoteHostRTPSender
-	q               chan RemoteHostFrame
-	audioQ          chan RemoteHostFrame
+	rtp             *kongrpc.RemoteHostRTPSender
+	q               chan kongrpc.RemoteHostFrame
+	audioQ          chan kongrpc.RemoteHostFrame
 	closed          chan struct{}
 	once            sync.Once
 	mu              sync.Mutex
@@ -63,14 +64,14 @@ type viewerFastMoveQueue struct {
 	fastMoveCh  chan remoteHostFastMove
 }
 
-func newRemoteHostViewer(mgr *RemoteHostManager, sessionID string, subj remoteHostSubject, ws *WSConn) *remoteHostViewer {
+func newRemoteHostViewer(mgr *RemoteHostManager, sessionID string, subj remoteHostSubject, ws *kongrpc.WSConn) *remoteHostViewer {
 	return &remoteHostViewer{
 		mgr:           mgr,
 		sessionID:     sessionID,
 		subject:       subj,
 		ws:            ws,
-		q:             make(chan RemoteHostFrame, remoteHostStreamQueueFrames),
-		audioQ:        make(chan RemoteHostFrame, 16),
+		q:             make(chan kongrpc.RemoteHostFrame, remoteHostStreamQueueFrames),
+		audioQ:        make(chan kongrpc.RemoteHostFrame, 16),
 		closed:        make(chan struct{}),
 		lastClipCount: -1,
 	}
@@ -104,7 +105,7 @@ func (v *remoteHostViewer) writePing() error {
 }
 
 // SendFrame enqueues one frame without ever blocking capture.
-func (v *remoteHostViewer) SendFrame(frame RemoteHostFrame) {
+func (v *remoteHostViewer) SendFrame(frame kongrpc.RemoteHostFrame) {
 	select {
 	case <-v.closed:
 		return
@@ -199,7 +200,7 @@ func (v *remoteHostViewer) requestKeyframe() {
 }
 
 // SendError tells the client why the stream stopped.
-func (v *remoteHostViewer) SendError(apiErr *APIError) {
+func (v *remoteHostViewer) SendError(apiErr *kongrpc.APIError) {
 	if apiErr == nil || v.ws == nil {
 		return
 	}
@@ -233,11 +234,11 @@ func (v *remoteHostViewer) Close(reason string) {
 		}
 		payload, _ := json.Marshal(map[string]string{"type": "stream.end", "session_id": v.sessionID, "reason": reason})
 		_ = v.writeText(payload)
-		_ = v.ws.CloseWithStatus(WSCloseNormal, "session ended")
+		_ = v.ws.CloseWithStatus(kongrpc.WSCloseNormal, "session ended")
 	})
 }
 
-func (v *remoteHostViewer) writeLoop(cfg RemoteHostStreamConfigMessage) {
+func (v *remoteHostViewer) writeLoop(cfg kongrpc.RemoteHostStreamConfigMessage) {
 	defer v.Close("write_failed")
 	raw, _ := json.Marshal(cfg)
 	if err := v.writeText(raw); err != nil {
@@ -253,11 +254,11 @@ func (v *remoteHostViewer) writeLoop(cfg RemoteHostStreamConfigMessage) {
 
 	// Run cursor and clipboard polling on a dedicated goroutine so host MainActor
 	// RPCs never stall video frame transmission or overflow the video queue.
-	if RemoteHostCodec(cfg.Codec).IsVideo() {
+	if kongrpc.RemoteHostCodec(cfg.Codec).IsVideo() {
 		go v.metaLoop()
 	}
 
-	sendVideo := func(frame RemoteHostFrame) bool {
+	sendVideo := func(frame kongrpc.RemoteHostFrame) bool {
 		v.mu.Lock()
 		v.qBytes -= int64(len(frame.Data))
 		v.frameID++
@@ -279,7 +280,7 @@ func (v *remoteHostViewer) writeLoop(cfg RemoteHostStreamConfigMessage) {
 			}
 			return true
 		}
-		chunks, err := SplitRemoteHostFrame(RemoteHostFrameSpec{
+		chunks, err := kongrpc.SplitRemoteHostFrame(kongrpc.RemoteHostFrameSpec{
 			SessionID: v.sessionID,
 			FrameID:   frameID,
 			Codec:     frame.Codec,
@@ -289,7 +290,7 @@ func (v *remoteHostViewer) writeLoop(cfg RemoteHostStreamConfigMessage) {
 			PTSMicros: frame.PTSMicros,
 		}, frame.Data)
 		if err != nil {
-			v.SendError(RemoteHostAPIError(ErrCodeTargetNotFound, "The frame could not be encoded for this connection."))
+			v.SendError(kongrpc.RemoteHostAPIError(kongrpc.ErrCodeTargetNotFound, "The frame could not be encoded for this connection."))
 			return false
 		}
 		for _, chunk := range chunks {
@@ -297,9 +298,9 @@ func (v *remoteHostViewer) writeLoop(cfg RemoteHostStreamConfigMessage) {
 				return false
 			}
 		}
-		if frame.Codec == RemoteHostCodecJPEG {
+		if frame.Codec == kongrpc.RemoteHostCodecJPEG {
 			// Snapshot sessions deliver exactly one frame.
-			if sess := v.mgr.session(v.sessionID); sess != nil && sess.mode == RemoteHostCaptureSnapshot {
+			if sess := v.mgr.session(v.sessionID); sess != nil && sess.mode == kongrpc.RemoteHostCaptureSnapshot {
 				return false
 			}
 		}
@@ -334,7 +335,7 @@ func (v *remoteHostViewer) writeLoop(cfg RemoteHostStreamConfigMessage) {
 			v.frameID++
 			frameID := v.frameID
 			v.mu.Unlock()
-			chunks, err := SplitRemoteHostFrame(RemoteHostFrameSpec{
+			chunks, err := kongrpc.SplitRemoteHostFrame(kongrpc.RemoteHostFrameSpec{
 				SessionID: v.sessionID,
 				FrameID:   frameID,
 				Codec:     aFrame.Codec,
@@ -467,9 +468,9 @@ func (v *remoteHostViewer) metaLoop() {
 // a keyframe finally supplies a decoder configuration or the encoded size
 // changes. The returned config is always written before the frame it belongs
 // to, preserving any negotiated media transport metadata.
-func remoteHostNextStreamConfig(last RemoteHostStreamConfigMessage, sessionID string, frame RemoteHostFrame) (RemoteHostStreamConfigMessage, bool) {
+func remoteHostNextStreamConfig(last kongrpc.RemoteHostStreamConfigMessage, sessionID string, frame kongrpc.RemoteHostFrame) (kongrpc.RemoteHostStreamConfigMessage, bool) {
 	if !frame.Codec.IsVideo() {
-		return RemoteHostStreamConfigMessage{}, false
+		return kongrpc.RemoteHostStreamConfigMessage{}, false
 	}
 	avccB64 := last.AVCC
 	if len(frame.AVCC) > 0 {
@@ -478,7 +479,7 @@ func remoteHostNextStreamConfig(last RemoteHostStreamConfigMessage, sessionID st
 	if avccB64 == "" {
 		// No decoder configuration yet: sending frames early is harmless, the
 		// client drops them until the first keyframe brings one.
-		return RemoteHostStreamConfigMessage{}, false
+		return kongrpc.RemoteHostStreamConfigMessage{}, false
 	}
 	w, h := frame.Width, frame.Height
 	if w <= 0 {
@@ -488,7 +489,7 @@ func remoteHostNextStreamConfig(last RemoteHostStreamConfigMessage, sessionID st
 		h = last.Height
 	}
 	if avccB64 == last.AVCC && w == last.Width && h == last.Height && string(frame.Codec) == last.Codec {
-		return RemoteHostStreamConfigMessage{}, false
+		return kongrpc.RemoteHostStreamConfigMessage{}, false
 	}
 	next := last
 	next.Type = "stream.config"
@@ -513,18 +514,18 @@ func (v *remoteHostViewer) readLoop() {
 		if err != nil {
 			return
 		}
-		if op != wsOpText {
+		if op != kongrpc.WsOpText {
 			continue
 		}
 		var msg struct {
-			Type        string                 `json:"type"`
-			SessionID   string                 `json:"session_id"`
-			LeaseID     string                 `json:"lease_id"`
-			Seq         int64                  `json:"seq"`
-			T           int64                  `json:"t"`
-			Text        string                 `json:"text"`
-			ImagePNGB64 string                 `json:"image_png_b64"`
-			Events      []RemoteHostInputEvent `json:"events"`
+			Type        string                         `json:"type"`
+			SessionID   string                         `json:"session_id"`
+			LeaseID     string                         `json:"lease_id"`
+			Seq         int64                          `json:"seq"`
+			T           int64                          `json:"t"`
+			Text        string                         `json:"text"`
+			ImagePNGB64 string                         `json:"image_png_b64"`
+			Events      []kongrpc.RemoteHostInputEvent `json:"events"`
 		}
 		if json.Unmarshal(payload, &msg) != nil {
 			continue
@@ -554,7 +555,7 @@ func (v *remoteHostViewer) readLoop() {
 					err := v.mgr.SetClipboardImage(ctx, v.subject, v.sessionID, msg.LeaseID, rawImg)
 					cancel()
 					if err != nil {
-						if apiErr, ok := err.(*APIError); ok && apiErr.Code == ErrCodeControlLeaseRequired {
+						if apiErr, ok := err.(*kongrpc.APIError); ok && apiErr.Code == kongrpc.ErrCodeControlLeaseRequired {
 							v.SendControlReleased(msg.LeaseID, "expired")
 						}
 					}
@@ -568,8 +569,8 @@ func (v *remoteHostViewer) readLoop() {
 			err := v.mgr.SetClipboard(ctx, v.subject, v.sessionID, msg.LeaseID, msg.Text)
 			cancel()
 			if err != nil {
-				if apiErr, ok := err.(*APIError); ok {
-					if apiErr.Code == ErrCodeControlLeaseRequired {
+				if apiErr, ok := err.(*kongrpc.APIError); ok {
+					if apiErr.Code == kongrpc.ErrCodeControlLeaseRequired {
 						v.SendControlReleased(msg.LeaseID, "expired")
 					} else if remoteHostInputErrorIsFatal(apiErr.Code) {
 						v.SendError(apiErr)
@@ -641,11 +642,11 @@ func (v *remoteHostViewer) readLoop() {
 					v.lastInputErrLog = time.Now()
 				}
 				v.mu.Unlock()
-				if apiErr, ok := err.(*APIError); ok {
+				if apiErr, ok := err.(*kongrpc.APIError); ok {
 					if shouldLog && v.mgr.logger != nil {
 						v.mgr.logger.Printf("input rejected: session=%s code=%s message=%s", v.sessionID, apiErr.Code, apiErr.Message)
 					}
-					if apiErr.Code == ErrCodeControlLeaseRequired {
+					if apiErr.Code == kongrpc.ErrCodeControlLeaseRequired {
 						v.SendControlReleased(msg.LeaseID, "expired")
 					} else if remoteHostInputErrorIsFatal(apiErr.Code) {
 						v.SendError(apiErr)
@@ -662,7 +663,7 @@ func (v *remoteHostViewer) readLoop() {
 // transient per-event input rejections, which must never tear down the video stream.
 func remoteHostInputErrorIsFatal(code string) bool {
 	switch code {
-	case ErrCodeRemoteDisabled, ErrCodeDesktopIdentityRequired, ErrCodeSessionExpired, ErrCodeInvalidTicket:
+	case kongrpc.ErrCodeRemoteDisabled, kongrpc.ErrCodeDesktopIdentityRequired, kongrpc.ErrCodeSessionExpired, kongrpc.ErrCodeInvalidTicket:
 		return true
 	default:
 		return false
@@ -697,9 +698,9 @@ func (s *Server) handleHostStream(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
-	setIrohStreamPriorityFromContext(r.Context(), irohStreamPriorityInteractive)
-	ws, err := upgradeWebSocketWithOptions(w, r, wsUpgradeOptions{
-		AllowedSubprotocols: []string{RemoteHostProtocol},
+	kongrpc.SetIrohStreamPriorityFromContext(r.Context(), kongrpc.IrohStreamPriorityInteractive)
+	ws, err := kongrpc.UpgradeWebSocketWithOptions(w, r, kongrpc.WsUpgradeOptions{
+		AllowedSubprotocols: []string{kongrpc.RemoteHostProtocol},
 		AllowedOrigins:      s.cfg.WebSocketOriginPatterns,
 		Principal:           principalFromContext(r.Context()),
 		DisableCompression:  true,
@@ -707,20 +708,20 @@ func (s *Server) handleHostStream(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	if ws.Subprotocol() != RemoteHostProtocol {
-		_ = ws.CloseWithStatus(WSCloseProtocolError, "subprotocol kong.remotehost.v1 required")
+	if ws.Subprotocol() != kongrpc.RemoteHostProtocol {
+		_ = ws.CloseWithStatus(kongrpc.WSCloseProtocolError, "subprotocol kong.remotehost.v1 required")
 		return
 	}
 	viewer := newRemoteHostViewer(mgr, sessionID, subj, ws)
 	if err := mgr.AttachViewer(viewer); err != nil {
-		viewer.SendError(err.(*APIError))
-		_ = ws.CloseWithStatus(WSClosePolicyViolation, "remotehost session rejected")
+		viewer.SendError(err.(*kongrpc.APIError))
+		_ = ws.CloseWithStatus(kongrpc.WSClosePolicyViolation, "remotehost session rejected")
 		return
 	}
 	cfg, _ := mgr.EncoderConfig(sessionID)
-	if wantIrohRTP && RemoteHostCodec(cfg.Codec).IsVideo() {
-		if hub := irohDatagramHubFromContext(r.Context()); hub != nil {
-			if maxPayload := hub.MaxPayloadSize(); maxPayload >= remoteHostRTPMinDatagramMTU {
+	if wantIrohRTP && kongrpc.RemoteHostCodec(cfg.Codec).IsVideo() {
+		if hub := kongrpc.IrohDatagramHubFromContext(r.Context()); hub != nil {
+			if maxPayload := hub.MaxPayloadSize(); maxPayload >= kongrpc.RemoteHostRTPMinDatagramMTU {
 				isRelay := false
 				if pi, ok := hub.PathInfo(); ok {
 					isRelay = pi.PathKind == "relay" || pi.RTTMs >= 100
@@ -747,9 +748,9 @@ func (s *Server) handleHostStream(w http.ResponseWriter, r *http.Request) {
 						}
 					}
 				}()
-				rtpSender, rErr := newRemoteHostRTPSender(remoteHostRTPSenderConfig{
+				rtpSender, rErr := kongrpc.NewRemoteHostRTPSender(kongrpc.RemoteHostRTPSenderConfig{
 					SessionID:  sessionID,
-					Codec:      RemoteHostCodec(cfg.Codec),
+					Codec:      kongrpc.RemoteHostCodec(cfg.Codec),
 					Hub:        hub,
 					SessionTag: clientSessionTag,
 					MaxPayload: maxPayload,
@@ -761,7 +762,7 @@ func (s *Server) handleHostStream(w http.ResponseWriter, r *http.Request) {
 						_ = mgr.SetBitrate(ctx, sessionID, bps)
 					},
 					OnInput: func(payload []byte) {
-						seq, ev, ok := decodeFastMouseMoveDatagram(payload)
+						seq, ev, ok := kongrpc.DecodeFastMouseMoveDatagram(payload)
 						if !ok {
 							return
 						}
@@ -787,9 +788,9 @@ func (s *Server) handleHostStream(w http.ResponseWriter, r *http.Request) {
 				if rErr == nil {
 					viewer.rtp = rtpSender
 					cfg.Transport = "iroh_rtp"
-					cfg.SessionTag = rtpSender.sessionTag
-					cfg.SSRC = rtpSender.ssrc
-					cfg.PayloadType = rtpSender.pt
+					cfg.SessionTag = rtpSender.SessionTag()
+					cfg.SSRC = rtpSender.SSRC()
+					cfg.PayloadType = rtpSender.PayloadType()
 					cfg.MaxDatagram = maxPayload
 				}
 			}
@@ -801,11 +802,11 @@ func (s *Server) handleHostStream(w http.ResponseWriter, r *http.Request) {
 }
 
 func writeAPIError(w http.ResponseWriter, err error) {
-	if apiErr, ok := err.(*APIError); ok {
+	if apiErr, ok := err.(*kongrpc.APIError); ok {
 		writeJSON(w, apiErr.Status, map[string]any{
 			"code": apiErr.Code, "message": apiErr.Message,
 		})
 		return
 	}
-	writeJSON(w, 500, map[string]any{"code": ErrCodeInternal, "message": err.Error()})
+	writeJSON(w, 500, map[string]any{"code": kongrpc.ErrCodeInternal, "message": err.Error()})
 }

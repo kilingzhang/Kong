@@ -3,50 +3,23 @@
 package claude
 
 import (
-	"encoding/json"
 	"fmt"
+	claudeSDK "github.com/kilingzhang/claude-sdk-go/claude"
+	"github.com/kilingzhang/claude-sdk-go/protocol"
 	"kong/internal/agentsvc"
 	"slices"
 	"strings"
 	"time"
 )
 
-type claudeResultFrameUsage struct {
-	InputTokens              *int64                 `json:"input_tokens"`
-	CacheCreationInputTokens int64                  `json:"cache_creation_input_tokens"`
-	CacheReadInputTokens     int64                  `json:"cache_read_input_tokens"`
-	OutputTokens             *int64                 `json:"output_tokens"`
-	Iterations               []claudeUsageIteration `json:"iterations,omitempty"`
-	OutputTokensDetails      *struct {
-		ThinkingTokens int64 `json:"thinking_tokens"`
-	} `json:"output_tokens_details,omitempty"`
-}
-
-type claudeResultFrame struct {
-	Subtype          string                  `json:"subtype"`
-	IsError          bool                    `json:"is_error"`
-	Result           string                  `json:"result"`
-	Errors           []string                `json:"errors"`
-	TerminalReason   string                  `json:"terminal_reason,omitempty"`
-	APIErrorStatus   int                     `json:"api_error_status,omitempty"`
-	LocalCommand     string                  `json:"local_command,omitempty"`
-	NumTurns         *int                    `json:"num_turns,omitempty"`
-	DurationAPIMs    int64                   `json:"duration_api_ms,omitempty"`
-	SessionID        string                  `json:"session_id"`
-	UserMessageUUID  string                  `json:"user_message_uuid,omitempty"`
-	UserMessageUUIDs []string                `json:"user_message_uuids,omitempty"`
-	ModelUsage       json.RawMessage         `json:"modelUsage,omitempty"`
-	Usage            *claudeResultFrameUsage `json:"usage"`
-}
-
 type claudeResultTurnSnapshot struct {
 	ctxWindow           *int64
 	turnID              string
 	nativeID            string
 	doneCh              chan struct{}
-	proc                *liveClaudeProcess
+	proc                *claudeSDK.Session
 	priorSegUsage       claudeTurnUsageAccum
-	priorLedgerUsage    LedgerDeltaUsage
+	priorLedgerUsage    protocol.LedgerDeltaUsage
 	priorFallbackText   string
 	openCompactID       string
 	echoMode            string
@@ -61,7 +34,7 @@ type claudeResultTurnSnapshot struct {
 	hadCompactionTokens bool
 }
 
-func (s *Session) finishSteeredAbortedSegmentLocked(res *claudeResultFrame, ledgerDelta *LedgerDeltaUsage) {
+func (s *Session) finishSteeredAbortedSegmentLocked(res *protocol.ResultFrame, ledgerDelta *protocol.LedgerDeltaUsage) {
 	if res.Usage != nil {
 		var inRaw, outRaw int64
 		if res.Usage.InputTokens != nil {
@@ -144,13 +117,17 @@ func (s *Session) snapshotAndResetTurnResultStateLocked(reportedWindows map[stri
 	s.turn.activeTurnID = ""
 	s.turn.activeTurnDone = nil
 	s.turn.activePromptUUID = ""
+	s.turn.turnPromptUUIDs = nil
+	s.stream.streamThinkingCount = 0
+	s.stream.deferredThinkingText = ""
+	s.stream.streamPromotedThinking = ""
 	s.turn.promptStartedSeen = false
 	s.turn.steersClosed = true
 	s.turn.userInterrupted = false
 	s.turn.wasSteered = false
 	s.turn.heldResult = nil
 	s.usage.steeredSegmentUsage = claudeTurnUsageAccum{}
-	s.usage.steeredLedgerUsage = LedgerDeltaUsage{}
+	s.usage.steeredLedgerUsage = protocol.LedgerDeltaUsage{}
 	s.usage.steeredLedgerValid = true
 	s.usage.steeredFallbackText = ""
 	s.stream.emittedAssistantText = false
@@ -199,7 +176,7 @@ func (s *Session) emitOpenCompactionResult(snap *claudeResultTurnSnapshot, isErr
 	})
 }
 
-func resolveClaudeResultTurnStatus(res *claudeResultFrame, tr string, rejectedBuckets map[string]int64) (string, string, string) {
+func resolveClaudeResultTurnStatus(res *protocol.ResultFrame, tr string, rejectedBuckets map[string]int64) (string, string, string) {
 	status := "completed"
 	errMsg := ""
 	resetAt := ""
@@ -210,13 +187,13 @@ func resolveClaudeResultTurnStatus(res *claudeResultFrame, tr string, rejectedBu
 			maxBucketReset = ts
 		}
 	}
-	_, trIsError := formatClaudeErrorTerminalReason(tr, strings.TrimSpace(res.Result))
+	_, trIsError := protocol.FormatErrorTerminalReason(tr, strings.TrimSpace(res.Result))
 	needsErr := tr == "aborted_tools" || tr == "aborted_streaming" || trIsError ||
 		res.IsError || res.APIErrorStatus == 429 || res.APIErrorStatus == 529 || res.APIErrorStatus == 403 ||
 		(res.Subtype != "" && res.Subtype != "success") ||
 		(usageLimited && strings.EqualFold(strings.TrimSpace(res.LocalCommand), "compact"))
 	if needsErr {
-		status, errMsg, resetAt = FormatTurnErrorDetailed(res.Subtype, res.Result, res.Errors, res.TerminalReason, res.APIErrorStatus, time.Now())
+		status, errMsg, resetAt = protocol.FormatTurnErrorDetailed(res.Subtype, res.Result, res.Errors, res.TerminalReason, res.APIErrorStatus, time.Now())
 		if usageLimited && errMsg == "" {
 			status = "failed"
 			errMsg = "Claude API rate limit reached. Try again later."
@@ -232,7 +209,7 @@ func resolveClaudeResultTurnStatus(res *claudeResultFrame, tr string, rejectedBu
 	}
 	if status == "failed" {
 		for _, e := range res.Errors {
-			if DetectClaudeConversationMissing(e) {
+			if protocol.DetectConversationMissing(e) {
 				errMsg = e
 				break
 			}
@@ -241,7 +218,7 @@ func resolveClaudeResultTurnStatus(res *claudeResultFrame, tr string, rejectedBu
 	return status, errMsg, resetAt
 }
 
-func (s *Session) maybeEmitFallbackResultAssistant(res *claudeResultFrame, snap *claudeResultTurnSnapshot, status string) {
+func (s *Session) maybeEmitFallbackResultAssistant(res *protocol.ResultFrame, snap *claudeResultTurnSnapshot, status string) {
 	if status != "completed" || snap.emittedText {
 		return
 	}
@@ -279,7 +256,7 @@ func (s *Session) maybeEmitFallbackResultAssistant(res *claudeResultFrame, snap 
 	})
 }
 
-func (s *Session) finalizeClaudeResultUsage(res *claudeResultFrame, snap *claudeResultTurnSnapshot, ledgerDelta *LedgerDeltaUsage) {
+func (s *Session) finalizeClaudeResultUsage(res *protocol.ResultFrame, snap *claudeResultTurnSnapshot, ledgerDelta *protocol.LedgerDeltaUsage) {
 	priorSegUsage := snap.priorSegUsage
 	priorLedgerUsage := snap.priorLedgerUsage
 	priorLedgerValid := snap.priorLedgerValid
@@ -290,7 +267,7 @@ func (s *Session) finalizeClaudeResultUsage(res *claudeResultFrame, snap *claude
 	if res.Usage != nil || ledgerDelta != nil || priorSegUsage.InputTokens > 0 || priorSegUsage.OutputTokens > 0 || hadCompactionTokens {
 		var inTok, cachedTok, cacheCreateTok, outTok, reasoningTok int64
 		var rawIn, rawOut, rawCacheRead int64
-		var iterations []claudeUsageIteration
+		var iterations []protocol.UsageIteration
 		usageStatus := "complete"
 		if res.Usage != nil {
 			if res.Usage.InputTokens == nil || res.Usage.OutputTokens == nil {
@@ -318,11 +295,8 @@ func (s *Session) finalizeClaudeResultUsage(res *claudeResultFrame, snap *claude
 		cachedTok += priorSegUsage.CachedTokens
 		outTok += priorSegUsage.OutputTokens
 		reasoningTok += priorSegUsage.ReasoningTokens
-		// Clamp thinking tokens ONCE against summed output tokens (T3 Code ClaudeTurnTokenUsage:39-48).
 		reasoningTok = min(outTok, reasoningTok)
 
-		// Include subagent + compaction work captured by process-wide modelUsage ledger delta,
-		// propagating nil if any steered segment had an invalid/backwards ledger delta.
 		totalIn := inTok
 		totalOut := outTok
 		var otherUsage *agentsvc.TokenUsagePair
@@ -370,21 +344,21 @@ func (s *Session) finalizeClaudeResultUsage(res *claudeResultFrame, snap *claude
 			hasSubagents:   hasSubagents,
 			rootModels:     rootModels,
 		})
-	} else {
-		s.mu.Lock()
-		s.usage.curMsgID = ""
-		s.usage.curMsgStepCounted = false
-		s.usage.curMsgUsage = nil
-		s.usage.lastStepUsage = nil
-		s.tasks.turnStepCount = 0
-		s.usage.turnStepCum = agentsvc.TokenUsageSnapshot{}
-		s.usage.compactionTokens = 0
-		s.usage.hasCompactionTokens = false
-		s.usage.stepStartedAt = time.Time{}
-		s.usage.stepMeasured = false
-		s.usage.turnMeasuredSteps = 0
-		s.mu.Unlock()
+		return
 	}
+	s.mu.Lock()
+	s.usage.curMsgID = ""
+	s.usage.curMsgStepCounted = false
+	s.usage.curMsgUsage = nil
+	s.usage.lastStepUsage = nil
+	s.tasks.turnStepCount = 0
+	s.usage.turnStepCum = agentsvc.TokenUsageSnapshot{}
+	s.usage.compactionTokens = 0
+	s.usage.hasCompactionTokens = false
+	s.usage.stepStartedAt = time.Time{}
+	s.usage.stepMeasured = false
+	s.usage.turnMeasuredSteps = 0
+	s.mu.Unlock()
 }
 
 func (s *Session) finishClaudeResultTurnAndSteers(snap *claudeResultTurnSnapshot, status, errMsg, resetAt string) {

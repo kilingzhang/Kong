@@ -9,7 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 )
 
 const (
@@ -338,7 +338,7 @@ func (a *app) triggerSidebarPullRefresh() {
 			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 			defer cancel()
 			var snap agentsvc.IndexSnapshot
-			if _, err := a.callAgentRPC(ctx, t.sid, "agent.index.list", kongd.AgentIndexListInput{OmitArchived: true}, &snap); err == nil {
+			if _, err := a.callAgentRPC(ctx, t.sid, "agent.index.list", kongrpc.AgentIndexListInput{OmitArchived: true}, &snap); err == nil {
 				mu.Lock()
 				results = append(results, refreshResult{sid: t.sid, gen: t.gen, snap: snap})
 				mu.Unlock()

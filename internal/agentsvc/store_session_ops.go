@@ -282,47 +282,6 @@ func (s *Store) SetSessionSettled(sessionID string, settled bool) (Session, Inde
 	return cloneSession(s.sessions[idx]), s.snapshotLocked(), nil
 }
 
-// SetProjectWorktreeConfig persists multi-repo TrackedRepos and optional custom WorktreeLayoutCommand on projectID.
-func (s *Store) SetProjectWorktreeConfig(projectID string, trackedRepos []string, layoutCmd string) (Project, IndexSnapshot, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closed {
-		return Project{}, IndexSnapshot{}, ErrStoreClosed
-	}
-	pid := strings.TrimSpace(projectID)
-	idx := -1
-	for i := range s.projects {
-		if s.projects[i].ID == pid {
-			idx = i
-			break
-		}
-	}
-	if idx < 0 {
-		return Project{}, IndexSnapshot{}, ErrProjectNotFound
-	}
-	prev := cloneProject(s.projects[idx])
-	clean := make([]string, 0, len(trackedRepos))
-	seen := make(map[string]bool, len(trackedRepos))
-	for _, r := range trackedRepos {
-		t := strings.TrimSpace(r)
-		if t == "" || seen[t] {
-			continue
-		}
-		seen[t] = true
-		clean = append(clean, t)
-	}
-	s.projects[idx].TrackedRepos = clean
-	s.projects[idx].WorktreeLayoutCommand = strings.TrimSpace(layoutCmd)
-	s.projects[idx].UpdatedAt = s.now().UnixMilli()
-	s.revision++
-	if err := s.saveLocked(); err != nil {
-		s.projects[idx] = prev
-		s.revision--
-		return Project{}, IndexSnapshot{}, err
-	}
-	return cloneProject(s.projects[idx]), s.snapshotLocked(), nil
-}
-
 // SetSessionScheduledTaskID marks an active session with the originating scheduled task ID.
 func (s *Store) SetSessionScheduledTaskID(sessionID, taskID string) (IndexSnapshot, bool, error) {
 	taskID = strings.TrimSpace(taskID)

@@ -3,18 +3,18 @@
 package claude
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
-	"kong/internal/agentsvc"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
+
+	"kong/internal/agentsvc"
+
+	"github.com/kilingzhang/claude-sdk-go/protocol"
+	"github.com/kilingzhang/claude-sdk-go/settings"
+	"github.com/kilingzhang/claude-sdk-go/transport"
 )
 
 var (
@@ -47,7 +47,8 @@ type Options struct {
 	MCPRegistrationTimeout         time.Duration                          // Defaults to DefaultMCPRegistrationTimeout.
 	MCPToolTimeoutMs               int                                    // Defaults to DefaultMCPToolTimeoutMs (65m).
 	InterruptGrace                 time.Duration                          // Defaults to DefaultInterruptGrace.
-	ProcessFactory                 ProcessFactory                         // Optional process factory override for deterministic NDJSON replay tests.
+	ProcessFactory                 transport.ProcessFactory               // Optional process factory override for deterministic NDJSON replay tests.
+	StdioFactory                   agentsvc.StdioPipeFactory              // Optional vendor-agnostic pipe factory for cross-driver compliance tests.
 	ModelCatalog                   []agentsvc.ModelOption                 // Optional static/discovered model list.
 	SkillCatalogProvider           func(ctx context.Context, cwd string) ([]agentsvc.SkillMeta, error)
 	SkillCatalogForInstance        func(ctx context.Context, providerInstanceID, cwd string) ([]agentsvc.SkillMeta, error)
@@ -86,7 +87,7 @@ type Driver struct {
 	mcpRegTimeout           time.Duration
 	mcpTimeoutMs            int
 	interruptWait           time.Duration
-	factory                 ProcessFactory
+	factory                 transport.ProcessFactory
 	modelCatalog            []agentsvc.ModelOption
 	skillCatalog            func(ctx context.Context, cwd string) ([]agentsvc.SkillMeta, error)
 	skillCatalogInst        func(ctx context.Context, providerInstanceID, cwd string) ([]agentsvc.SkillMeta, error)
@@ -110,27 +111,44 @@ type Driver struct {
 func NewDriver(opts Options) *Driver {
 	idle := opts.IdleTimeout
 	if idle <= 0 {
-		idle = DefaultIdleTimeout
+		idle = protocol.DefaultIdleTimeout
 	}
 	boot := opts.BootTimeout
 	if boot <= 0 {
-		boot = DefaultBootTimeout
+		boot = protocol.DefaultBootTimeout
 	}
 	mcpReg := opts.MCPRegistrationTimeout
 	if mcpReg <= 0 {
-		mcpReg = DefaultMCPRegistrationTimeout
+		mcpReg = protocol.DefaultMCPRegistrationTimeout
 	}
 	mcpMs := opts.MCPToolTimeoutMs
 	if mcpMs <= 0 {
-		mcpMs = DefaultMCPToolTimeoutMs
+		mcpMs = protocol.DefaultMCPToolTimeoutMs
 	}
 	intrGrace := opts.InterruptGrace
 	if intrGrace <= 0 {
-		intrGrace = DefaultInterruptGrace
+		intrGrace = protocol.DefaultInterruptGrace
 	}
 	factory := opts.ProcessFactory
+	if factory == nil && opts.StdioFactory != nil {
+		stdioFactory := opts.StdioFactory
+		factory = func(ctx context.Context, spec transport.LaunchSpec) (transport.ProcessPipes, error) {
+			pipes, err := stdioFactory(ctx, spec.ExecutablePath, spec.Args, spec.Dir, spec.Env)
+			if err != nil {
+				return transport.ProcessPipes{}, err
+			}
+			return transport.ProcessPipes{
+				PID:    pipes.PID,
+				Stdin:  pipes.Stdin,
+				Stdout: pipes.Stdout,
+				Stderr: pipes.Stderr,
+				Wait:   pipes.Wait,
+				Kill:   pipes.Kill,
+			}, nil
+		}
+	}
 	if factory == nil {
-		factory = SpawnProcessGroup
+		factory = transport.SpawnProcessGroup
 	}
 	cfgDirs := make(map[string]string, len(opts.ConfigDirs))
 	for k, v := range opts.ConfigDirs {
@@ -230,7 +248,7 @@ func (d *Driver) routeModelIDForSession(ctx context.Context, providerInstanceID,
 	}
 	// Honor ClaudeCodeModelRoutes safety guard: skip global probe routes if launchSettings
 	// override model settings or if the turn cwd's settings fingerprint differs from the probe's.
-	if HasLaunchSettingsModelOverride(launchSettings) {
+	if settings.HasLaunchSettingsModelOverride(launchSettings) {
 		return trimmed
 	}
 	if d.waitForFirstProbe != nil {
@@ -241,8 +259,8 @@ func (d *Driver) routeModelIDForSession(ctx context.Context, providerInstanceID,
 	}
 	if d.resolveProbeFP != nil && strings.TrimSpace(cwd) != "" {
 		if probeFP := strings.TrimSpace(d.resolveProbeFP(providerInstanceID)); probeFP != "" {
-			cfgDir := ResolveConfigDir(d.configDirForInstance(providerInstanceID), d.baseEnv)
-			if cwdFP := ModelSettingsFingerprint(cfgDir, cwd, launchSettings); cwdFP != "" && cwdFP != probeFP {
+			cfgDir := settings.ResolveConfigDir(d.configDirForInstance(providerInstanceID), d.baseEnv)
+			if cwdFP := settings.ModelSettingsFingerprint(cfgDir, cwd, launchSettings); cwdFP != "" && cwdFP != probeFP {
 				return trimmed
 			}
 		}
@@ -279,7 +297,8 @@ func (d *Driver) envForSession(providerInstanceID, cwd string, defaultOverrides 
 	for k, v := range d.instanceEnv[providerInstanceID] {
 		mergedEnv[k] = v
 	}
-	return BuildCleanEnvironment(EnvOptions{
+	return settings.BuildCleanEnvironment(settings.EnvOptions{
+		Entrypoint:       ClaudeEntrypointValue,
 		ConfigDir:        cfgDir,
 		Cwd:              cwd,
 		ConfiguredEnv:    mergedEnv,
@@ -387,17 +406,20 @@ func (d *Driver) ListModels(_ context.Context, providerInstanceID string) ([]age
 	return nil, agentsvc.ErrUnsupportedCapability
 }
 
-// ListSkills returns Claude skills from an injected provider, or agentsvc.ErrUnsupportedCapability if unavailable.
+// ListSkills returns Claude skills discovered on host for cwd, or from an injected provider when set.
 func (d *Driver) ListSkills(ctx context.Context, cwd string) ([]agentsvc.SkillMeta, error) {
 	if d.skillCatalog != nil {
 		return d.skillCatalog(ctx, cwd)
+	}
+	if d.svc != nil {
+		return d.ListSkillsForInstance(ctx, "", cwd)
 	}
 	return nil, agentsvc.ErrUnsupportedCapability
 }
 
 // RuntimeModeLimits reports Claude's supported runtime modes and per-directory mode limits.
 func (d *Driver) RuntimeModeLimits(_ context.Context, instanceID, cwd string) (agentsvc.RuntimeModeLimitsResponse, error) {
-	cfgDir := ResolveConfigDir(d.configDirForInstance(instanceID), d.baseEnv)
+	cfgDir := settings.ResolveConfigDir(d.configDirForInstance(instanceID), d.baseEnv)
 	cfg := d.currentConfigForInstance(instanceID)
 	limits := ResolveRuntimeModeLimits(cfgDir, strings.TrimSpace(cwd), cfg.LaunchArgs)
 	return agentsvc.RuntimeModeLimitsResponse{
@@ -515,273 +537,4 @@ func (d *Driver) Close() error {
 		}
 	}
 	return firstErr
-}
-
-type pendingControlCall struct {
-	ch chan controlCallReply
-}
-
-type controlCallReply struct {
-	response json.RawMessage
-	err      error
-}
-
-type liveClaudeProcess struct {
-	pipes      ProcessPipes
-	stderrTail *ringTailBuffer
-
-	writeMu sync.Mutex
-
-	mu      sync.Mutex
-	exited  bool
-	exitErr error
-	pending map[string]*pendingControlCall
-	reqSeq  atomic.Int64
-	doneCh  chan struct{}
-	reqCtx  context.Context
-	reqStop context.CancelFunc
-
-	onLine func(line []byte)
-	onExit func(proc *liveClaudeProcess, err error)
-}
-
-func startLiveProcess(
-	ctx context.Context,
-	factory ProcessFactory,
-	spec LaunchSpec,
-	onLine func([]byte),
-	onExit func(*liveClaudeProcess, error),
-) (*liveClaudeProcess, error) {
-	pipes, err := factory(ctx, spec)
-	if err != nil {
-		return nil, err
-	}
-	reqCtx, reqStop := context.WithCancel(context.Background())
-	p := &liveClaudeProcess{
-		pipes:      pipes,
-		stderrTail: newRingTailBuffer(8 * 1024),
-		pending:    make(map[string]*pendingControlCall),
-		doneCh:     make(chan struct{}),
-		reqCtx:     reqCtx,
-		reqStop:    reqStop,
-		onLine:     onLine,
-		onExit:     onExit,
-	}
-	go p.readStderrLoop()
-	go p.readStdoutLoop()
-	return p, nil
-}
-
-func (p *liveClaudeProcess) Alive() bool {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return !p.exited
-}
-
-func (p *liveClaudeProcess) readStderrLoop() {
-	if p.pipes.Stderr == nil {
-		return
-	}
-	defer func() { _ = p.pipes.Stderr.Close() }()
-	sc := bufio.NewScanner(p.pipes.Stderr)
-	sc.Buffer(make([]byte, 0, 16*1024), 256*1024)
-	for sc.Scan() {
-		_, _ = p.stderrTail.Write([]byte(sc.Text() + "\n"))
-	}
-}
-
-func (p *liveClaudeProcess) readStdoutLoop() {
-	var exitErr error
-	defer func() {
-		if p.pipes.Wait != nil {
-			if wErr := p.pipes.Wait(); wErr != nil && exitErr == nil {
-				exitErr = wErr
-			}
-		}
-		p.failAllPending(exitErr)
-		close(p.doneCh)
-		if p.onExit != nil {
-			p.onExit(p, exitErr)
-		}
-	}()
-
-	if p.pipes.Stdout == nil {
-		exitErr = io.EOF
-		return
-	}
-	reader := bufio.NewReaderSize(p.pipes.Stdout, 64*1024)
-	for {
-		lineBytes, err := readBoundedNDJSONLine(reader, maxStreamJSONLineBytes)
-		trimmed := bytes.TrimSpace(lineBytes)
-		if len(trimmed) > 0 {
-			p.dispatchStdoutLine(trimmed)
-		}
-		if err != nil {
-			exitErr = err
-			return
-		}
-	}
-}
-
-func (p *liveClaudeProcess) dispatchStdoutLine(line []byte) {
-	if line[0] != '{' {
-		return
-	}
-	var head struct {
-		Type string `json:"type"`
-	}
-	if json.Unmarshal(line, &head) != nil {
-		return
-	}
-	if head.Type == "control_response" {
-		var env controlResponseEnvelope
-		if json.Unmarshal(line, &env) == nil && env.Response.RequestID != "" {
-			p.mu.Lock()
-			pend := p.pending[env.Response.RequestID]
-			delete(p.pending, env.Response.RequestID)
-			p.mu.Unlock()
-			if pend != nil {
-				if env.Response.Subtype == "error" {
-					msg := strings.TrimSpace(env.Response.Error)
-					if msg == "" {
-						msg = "claude control request failed"
-					}
-					pend.ch <- controlCallReply{err: errors.New(msg)}
-				} else {
-					pend.ch <- controlCallReply{response: env.Response.Response}
-				}
-			}
-			return
-		}
-	}
-	if p.onLine != nil {
-		p.onLine(line)
-	}
-}
-
-func (p *liveClaudeProcess) writeJSONLine(msg any) error {
-	raw, err := json.Marshal(msg)
-	if err != nil {
-		return err
-	}
-	raw = append(raw, '\n')
-	p.writeMu.Lock()
-	defer p.writeMu.Unlock()
-	if p.pipes.Stdin == nil {
-		return io.ErrClosedPipe
-	}
-	_, err = p.pipes.Stdin.Write(raw)
-	return err
-}
-
-func (p *liveClaudeProcess) sendControlRequest(ctx context.Context, request map[string]any) (json.RawMessage, error) {
-	reqID := fmt.Sprintf("kong-ctl-%d", p.reqSeq.Add(1))
-	pend := &pendingControlCall{ch: make(chan controlCallReply, 1)}
-
-	p.mu.Lock()
-	if p.exited {
-		err := p.exitErr
-		p.mu.Unlock()
-		if err == nil {
-			err = errors.New("claude process exited")
-		}
-		return nil, err
-	}
-	p.pending[reqID] = pend
-	p.mu.Unlock()
-
-	err := p.writeJSONLine(map[string]any{
-		"type":       "control_request",
-		"request_id": reqID,
-		"request":    request,
-	})
-	if err != nil {
-		p.mu.Lock()
-		delete(p.pending, reqID)
-		p.mu.Unlock()
-		return nil, err
-	}
-
-	select {
-	case rep := <-pend.ch:
-		return rep.response, rep.err
-	case <-ctx.Done():
-		p.mu.Lock()
-		delete(p.pending, reqID)
-		p.mu.Unlock()
-		return nil, ctx.Err()
-	}
-}
-
-func (p *liveClaudeProcess) sendControlResponse(requestID string, response any, errMsg string) error {
-	payload := map[string]any{
-		"request_id": requestID,
-	}
-	if errMsg != "" {
-		payload["subtype"] = "error"
-		payload["error"] = errMsg
-	} else {
-		payload["subtype"] = "success"
-		payload["response"] = response
-	}
-	return p.writeJSONLine(map[string]any{
-		"type":     "control_response",
-		"response": payload,
-	})
-}
-
-func (p *liveClaudeProcess) failAllPending(err error) {
-	if err == nil || errors.Is(err, io.EOF) {
-		tail := p.stderrTail.String()
-		if tail != "" {
-			err = fmt.Errorf("claude process exited: %s", tail)
-		} else {
-			err = errors.New("claude process exited")
-		}
-	}
-	p.mu.Lock()
-	p.exited = true
-	if p.exitErr == nil {
-		p.exitErr = err
-	}
-	pending := p.pending
-	p.pending = make(map[string]*pendingControlCall)
-	p.mu.Unlock()
-
-	p.reqStop()
-	for _, pend := range pending {
-		pend.ch <- controlCallReply{err: err}
-	}
-}
-
-func (p *liveClaudeProcess) Close() error {
-	p.mu.Lock()
-	alreadyExited := p.exited
-	p.mu.Unlock()
-
-	p.reqStop()
-	p.writeMu.Lock()
-	if p.pipes.Stdin != nil {
-		_ = p.pipes.Stdin.Close()
-	}
-	p.writeMu.Unlock()
-
-	if !alreadyExited {
-		select {
-		case <-p.doneCh:
-			if p.pipes.Kill != nil {
-				_ = p.pipes.Kill()
-			}
-			return nil
-		case <-time.After(300 * time.Millisecond):
-		}
-	}
-	if p.pipes.Kill != nil {
-		_ = p.pipes.Kill()
-	}
-	select {
-	case <-p.doneCh:
-	case <-time.After(2 * time.Second):
-	}
-	return nil
 }

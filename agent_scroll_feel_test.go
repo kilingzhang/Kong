@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/agentsvc"
+	"kong/internal/testpreview"
 )
 
 func seedLongScrollSession(t *testing.T, a *app, sessID, repoDir string, turns int) (*agentSessionView, *agentPaneView) {
@@ -544,4 +546,347 @@ func TestScrollFeelSystemScrollbarPreferences(t *testing.T) {
 	if pv.scroll.Y > pv.scroll.MaxY*0.2 {
 		t.Fatalf("expected ScrollbarClickJumps top track click to jump near top, got Y=%v MaxY=%v", pv.scroll.Y, pv.scroll.MaxY)
 	}
+}
+
+func runScrollFeelBilingualStreamCheck(t *testing.T) {
+	t.Helper()
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.motion = int(motionNatural)
+	a.prefs.Interface.Motion = int(motionNatural)
+	a.prefs.Translation.Enabled = true
+	a.prefs.Translation.ReadingMode = translationModeBilingual
+	a.setTestAgentService(h.svc)
+
+	proj, _, err := h.svc.AddProject("Bilingual-Stream-Scroll", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, snap, err := h.svc.CreateSession(proj.ID, "Bilingual reveal pin check", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+
+	tt := newTester(t, a)
+	tt.SetSize(402, 874)
+	tt.SetPreferences(ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: false, TextScale: 1})
+	a.bindActivePaneToSession(sess.ID)
+
+	sv := a.agent.ensureSessionView(sess.ID)
+	sv.hydration.hydrated = true
+	sv.status = "idle"
+	enBody := strings.Join([]string{
+		"1. First architectural note explains why input event loops, layout passes, and frame presentation must agree on viewport bounds across every animation tick.",
+		"2. Second detail covers markdown word-by-word reveal pacing, paragraph alignment, and line wrapping inside narrow phone screens during live translation.",
+		"3. Third note describes how offscreen block height grows before reaching the visible viewport when early list items wrap onto additional Chinese lines.",
+		"4. Fourth point tracks layout calculation versus paint invalidation timing so newly revealed characters do not lag one vsync behind MaxY.",
+		"5. Fifth item explains bilingual alignment between English source blocks and Chinese translation subtext rails across numbered list entries.",
+		"6. Sixth point verifies that mobile touch scrolling and fling momentum are never cancelled by automatic bottom-pinning updates.",
+		"7. Seventh item covers idle convergence so frame callbacks drop completely to zero once markdown reveal and fade timers complete.",
+		"8. Eighth point summarizes dirty checking so idle frames produce zero spurious redraws once reveal finishes cleanly.",
+		"ANCHOR_BOTTOM_LINE: Memory synchronization stays anchored after all paragraphs wrap.",
+	}, "\n\n")
+	asst := &agentRenderItem{
+		ID: "a-bi-stream", uiKey: "a-bi-stream", TurnID: "t-bi-stream",
+		Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed",
+		Text: enBody,
+	}
+	sv.items = []*agentRenderItem{
+		{ID: "u-bi-stream", uiKey: "u-bi-stream", TurnID: "t-bi-stream", Kind: "user", Completed: true, Status: "completed", Text: "Explain translation layout stability across long mobile replies."},
+		asst,
+	}
+	for _, it := range sv.items {
+		sv.indexRenderItem(it)
+	}
+	sv.contentSeq++
+	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	pv := a.agent.ensurePaneView(blkID)
+	pv.creating.pinnedBottom = true
+	pv.scroll.Y = 1e9
+	tt.Frame()
+	tt.Frame()
+	if !a.viewport.DockedComposer || pv.scroll.MaxY <= 60 {
+		t.Fatalf("expected mobile docked composer with overflowing content, docked=%v maxY=%.1f", a.viewport.DockedComposer, pv.scroll.MaxY)
+	}
+
+	zhChunks := []string{
+		"1. 第一条架构说明阐述了为什么输入事件循环、布局阶段以及帧提交必须在每一个动画时钟周期内保持视口边界完全一致，否则滚动位置会出现滞后与回弹。",
+		"\n\n2. 第二条细节涵盖了逐词渐显节奏、段落对齐方式以及在窄屏手机视图中开启实时双语对照翻译时连续换行导致的高度增长现象。",
+		"\n\n3. 第三条说明了当较早的列表项在视口上方发生换行并增加整行高度时，即使当前会话内容版本号未变，滚动条也必须在同一帧内贴底。",
+		"\n\n4. 第四点追踪了布局阶段与绘制阶段的时序差异，避免文字渐显换行后视口先向下跳变一行再在下一帧突然回弹的闪烁问题。\n\n5. 第五条解释了英文原段落与中文双语引用条在列表中的逐块对齐规则。\n\n6. 第六条确认触摸拖拽和惯性滑动不会被自动贴底误伤。\n\n7. 第七条说明渐显结束后空闲帧完全静止。\n\n8. 第八点总结了脏检查策略，确保全部文字渐显完成后恢复静止。\n\n底部锚点段落：内存同步在所有段落换行后依然保持稳定对齐。",
+	}
+	nonSeqWrapGrows := 0
+	prevMaxY := pv.scroll.MaxY
+	var prevAnchorY float32
+	hasPrevAnchor := false
+	accum := ""
+	for cIdx, chunk := range zhChunks {
+		accum += chunk
+		a.applyAgentExtensionOverlayEvent(sv, agentsvc.SessionEvent{
+			SessionID: sess.ID, ItemID: asst.ID, Type: agentsvc.SessionEventExtensionOverlay,
+			Overlay: &agentsvc.TurnItemOverlay{
+				PluginID: translationPluginID, Kind: "assistant_translation",
+				Status: "translating", Translated: accum, ReadingText: accum,
+			},
+		})
+		for f := 0; f < 18; f++ {
+			seqUpdated := f == 0
+			if f > 0 {
+				tt.Advance(16 * time.Millisecond)
+			}
+			tt.Frame()
+			if dist := pv.scroll.MaxY - pv.scroll.Y; dist > 0.5 {
+				t.Fatalf("chunk %d frame %d: scroll lagged behind MaxY by %.2fpt (Y=%.2f MaxY=%.2f)", cIdx, f, dist, pv.scroll.Y, pv.scroll.MaxY)
+			}
+			if !seqUpdated && pv.scroll.MaxY > prevMaxY+1 {
+				nonSeqWrapGrows++
+			}
+			prevMaxY = pv.scroll.MaxY
+			if anchor, ok := findAccessContaining(tt, "ANCHOR_BOTTOM_LINE"); ok {
+				if hasPrevAnchor && anchor.Bounds.Y-prevAnchorY > 1.5 {
+					t.Fatalf("chunk %d frame %d: bottom anchor jumped down by %.2fpt (%.2f -> %.2f)", cIdx, f, anchor.Bounds.Y-prevAnchorY, prevAnchorY, anchor.Bounds.Y)
+				}
+				prevAnchorY, hasPrevAnchor = anchor.Bounds.Y, true
+			}
+		}
+	}
+	if nonSeqWrapGrows < 2 {
+		t.Fatalf("expected >= 2 non-contentSeq reveal height grows during bilingual stream, got %d", nonSeqWrapGrows)
+	}
+	a.applyAgentExtensionOverlayEvent(sv, agentsvc.SessionEvent{
+		SessionID: sess.ID, ItemID: asst.ID, Type: agentsvc.SessionEventExtensionOverlay,
+		Overlay: &agentsvc.TurnItemOverlay{
+			PluginID: translationPluginID, Kind: "assistant_translation",
+			Status: "ready", Translated: accum, ReadingText: accum,
+		},
+	})
+	for range 30 {
+		tt.Advance(16 * time.Millisecond)
+		tt.Frame()
+	}
+	if pv.scrollAnchor.streamRevealFrames != 0 {
+		t.Fatalf("expected streamRevealFrames=0 after reveal finishes, got %d", pv.scrollAnchor.streamRevealFrames)
+	}
+	if !pv.creating.pinnedBottom || pv.scrollAnchor.scrollMoving {
+		t.Fatalf("expected calm pinned idle state after stream settles (pinned=%v moving=%v)", pv.creating.pinnedBottom, pv.scrollAnchor.scrollMoving)
+	}
+}
+
+func runScrollFeelAssistantStreamCheck(t *testing.T) {
+	t.Helper()
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.motion = int(motionNatural)
+	a.prefs.Interface.Motion = int(motionNatural)
+	a.setTestAgentService(h.svc)
+	proj, _, err := h.svc.AddProject("Asst-Stream-Scroll", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, snap, err := h.svc.CreateSession(proj.ID, "Assistant reveal pin check", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+
+	tt := newTester(t, a)
+	tt.SetSize(1120, 760)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: false, TextScale: 1})
+	a.bindActivePaneToSession(sess.ID)
+	sv, pv := seedLongScrollSession(t, a, sess.ID, h.repoDir, 10)
+	// Exceed desktop turnCol MinHeight(stageH) before streaming chunks so every wrapped line grows MaxY.
+	seedProse := strings.Repeat("Opening context exceeds the desktop active turn stage minimum height so subsequent streamed wraps grow MaxY immediately. ", 16)
+	live := &agentRenderItem{
+		ID: "a-live-stream", uiKey: "a-live-stream", TurnID: "turn-live",
+		Kind: "assistant", Phase: "final_answer", Completed: false, Status: "running",
+		Text: strings.Join([]string{seedProse, seedProse, seedProse}, "\n\n"),
+	}
+	sv.status = "running"
+	sv.activeTurnID = "turn-live"
+	sv.items = append(sv.items,
+		&agentRenderItem{ID: "u-live", uiKey: "u-live", TurnID: "turn-live", Kind: "user", Completed: true, Status: "completed", Text: "Stream a multi-line reply"},
+		live,
+	)
+	for _, it := range sv.items[len(sv.items)-2:] {
+		sv.indexRenderItem(it)
+	}
+	sv.contentSeq++
+	pv.creating.pinnedBottom = true
+	pv.scroll.Y = 1e9
+	for range 30 {
+		tt.Advance(16 * time.Millisecond)
+		tt.Frame()
+	}
+
+	chunks := []string{
+		"\n\nParagraph one adds substantial prose across the width of the chat pane so word-by-word reveal crosses multiple wrapped lines on intermediate animation ticks without new server events arriving. " + strings.Repeat("Additional detail words keep progressive reveal wrapping line after line during playback. ", 6),
+		"\n\nParagraph two continues adding explanatory text so we observe repeated layout height expansions during pure client reveal ticks while staying glued to the bottom edge. " + strings.Repeat("Extra explanatory prose wraps across several lines while staying pinned cleanly at the bottom. ", 6),
+	}
+	nonSeqWrapGrows := 0
+	prevMaxY := pv.scroll.MaxY
+	for cIdx, ch := range chunks {
+		live.Text += ch
+		sv.contentSeq++
+		for f := 0; f < 16; f++ {
+			if f > 0 {
+				tt.Advance(16 * time.Millisecond)
+			}
+			tt.Frame()
+			if dist := pv.scroll.MaxY - pv.scroll.Y; dist > 0.5 {
+				t.Fatalf("assistant chunk %d frame %d: scroll lagged behind MaxY by %.2fpt (Y=%.2f MaxY=%.2f)", cIdx, f, dist, pv.scroll.Y, pv.scroll.MaxY)
+			}
+			if f > 0 && pv.scroll.MaxY > prevMaxY+1 {
+				nonSeqWrapGrows++
+			}
+			prevMaxY = pv.scroll.MaxY
+		}
+	}
+	if nonSeqWrapGrows < 2 {
+		t.Fatalf("expected >= 2 non-contentSeq reveal height grows during assistant stream, got %d", nonSeqWrapGrows)
+	}
+	live.Completed = true
+	live.Status = "completed"
+	sv.status = "idle"
+	sv.activeTurnID = ""
+	sv.contentSeq++
+	for range 30 {
+		tt.Advance(16 * time.Millisecond)
+		tt.Frame()
+	}
+	if pv.scrollAnchor.streamRevealFrames != 0 || pv.scrollAnchor.scrollMoving {
+		t.Fatalf("expected settled idle state after assistant stream (revealFrames=%d moving=%v)", pv.scrollAnchor.streamRevealFrames, pv.scrollAnchor.scrollMoving)
+	}
+}
+
+func pumpRevealBurstForUnpinTest(tt *testpreview.Tester, pv *agentPaneView, sv *agentSessionView, live *agentRenderItem, line string) {
+	live.Text += line
+	sv.contentSeq++
+	tt.Frame()
+	if pv.scrollAnchor.streamRevealFrames == 0 {
+		// Ensure the first frame leaves buffered reveal work pending.
+		live.Text += "\n\nExtra buffered paragraph with many words to keep markdown reveal active across frames while testing input unpinning behavior."
+		sv.contentSeq++
+		tt.Frame()
+	}
+}
+
+func runScrollFeelUnpinDuringActiveRevealCheck(t *testing.T) {
+	t.Helper()
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.motion = int(motionNatural)
+	a.prefs.Interface.Motion = int(motionNatural)
+	a.setTestAgentService(h.svc)
+	proj, _, err := h.svc.AddProject("Reveal-Unpin", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, snap, err := h.svc.CreateSession(proj.ID, "Unpin during reveal", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+
+	tt := newTester(t, a)
+	tt.SetSize(1120, 760)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: false, TextScale: 1})
+	a.bindActivePaneToSession(sess.ID)
+	sv, pv := seedLongScrollSession(t, a, sess.ID, h.repoDir, 16)
+	live := &agentRenderItem{
+		ID: "a-unpin-stream", uiKey: "a-unpin-stream", TurnID: "turn-unpin",
+		Kind: "assistant", Phase: "final_answer", Completed: false, Status: "running",
+		Text: "Starting active reveal.",
+	}
+	sv.status = "running"
+	sv.activeTurnID = "turn-unpin"
+	sv.items = append(sv.items, live)
+	sv.indexRenderItem(live)
+	sv.contentSeq++
+	pv.creating.pinnedBottom = true
+	pv.scroll.Y = 1e9
+	tt.Frame()
+	tt.Frame()
+
+	vp := pv.mdLayout.chatViewportBounds
+	cx, cy := vp.X+vp.W*0.5, vp.Y+vp.H*0.45
+
+	// 1. Mouse wheel up during active reveal unpins and resists snap-back on reveal frames.
+	pumpRevealBurstForUnpinTest(tt, pv, sv, live, "\n\nStreaming wheel burst with enough extra tokens to wrap multiple lines during glide and keep streamRevealFrames non-zero.")
+	if pv.scrollAnchor.streamRevealFrames == 0 {
+		t.Fatal("expected active streamRevealFrames before wheel unpin")
+	}
+	tt.Move(cx, cy)
+	tt.Wheel(cx, cy, 0, -140)
+	tt.Advance(220 * time.Millisecond)
+	for range 5 {
+		tt.Advance(16 * time.Millisecond)
+		tt.Frame()
+	}
+	if pv.creating.pinnedBottom || pv.scroll.Y >= pv.scroll.MaxY-40 {
+		t.Fatalf("wheel up during reveal failed to stay unpinned: pinned=%v Y=%.1f MaxY=%.1f", pv.creating.pinnedBottom, pv.scroll.Y, pv.scroll.MaxY)
+	}
+	tt.Wheel(cx, cy, 0, 500)
+	tt.Advance(260 * time.Millisecond)
+	if !pv.creating.pinnedBottom {
+		t.Fatalf("wheel down did not re-pin (Y=%.1f MaxY=%.1f)", pv.scroll.Y, pv.scroll.MaxY)
+	}
+
+	// 2. Phased trackpad swipe up during active reveal unpins cleanly.
+	pumpRevealBurstForUnpinTest(tt, pv, sv, live, "\n\nStreaming trackpad burst with many words so progressive reveal stays active while swiping away from bottom.")
+	tt.ScrollPhase(cx, cy, 0, 0, ui.ScrollPhaseBegan, ui.ScrollPhaseNone)
+	for range 5 {
+		tt.ScrollPhase(cx, cy, 0, -14, ui.ScrollPhaseChanged, ui.ScrollPhaseNone)
+	}
+	tt.ScrollPhase(cx, cy, 0, 0, ui.ScrollPhaseEnded, ui.ScrollPhaseNone)
+	tt.ScrollPhase(cx, cy, 0, 0, ui.ScrollPhaseNone, ui.ScrollPhaseEnded)
+	for range 5 {
+		tt.Advance(16 * time.Millisecond)
+		tt.Frame()
+	}
+	if pv.creating.pinnedBottom || pv.scroll.Y >= pv.scroll.MaxY-20 {
+		t.Fatalf("trackpad swipe up during reveal failed to stay unpinned: pinned=%v Y=%.1f MaxY=%.1f", pv.creating.pinnedBottom, pv.scroll.Y, pv.scroll.MaxY)
+	}
+	tt.ScrollPhase(cx, cy, 0, 260, ui.ScrollPhaseBegan, ui.ScrollPhaseNone)
+	tt.ScrollPhase(cx, cy, 0, 0, ui.ScrollPhaseEnded, ui.ScrollPhaseNone)
+	tt.ScrollPhase(cx, cy, 0, 0, ui.ScrollPhaseNone, ui.ScrollPhaseEnded)
+	tt.Frame()
+	if !pv.creating.pinnedBottom {
+		t.Fatalf("trackpad swipe down did not re-pin (Y=%.1f MaxY=%.1f)", pv.scroll.Y, pv.scroll.MaxY)
+	}
+
+	// 3. Scrollbar thumb drag up during active reveal unpins cleanly.
+	pumpRevealBurstForUnpinTest(tt, pv, sv, live, "\n\nStreaming thumb drag burst with enough words to keep markdown reveal ticks active during drag.")
+	inR, ok := tt.Find(a.msg().AgentComposerPlaceholder())
+	if !ok {
+		t.Fatal("expected composer placeholder")
+	}
+	barX := vp.X + vp.W - 7
+	thumbY := inR.Y - 36
+	tt.Move(barX, thumbY)
+	tt.Frame()
+	tt.Press(barX, thumbY)
+	tt.Frame()
+	tt.Move(barX, thumbY-110)
+	tt.Frame()
+	tt.Release(barX, thumbY-110)
+	for range 5 {
+		tt.Advance(16 * time.Millisecond)
+		tt.Frame()
+	}
+	if pv.creating.pinnedBottom || pv.scroll.Y >= pv.scroll.MaxY-50 {
+		t.Fatalf("scrollbar drag up during reveal failed to stay unpinned: pinned=%v Y=%.1f MaxY=%.1f", pv.creating.pinnedBottom, pv.scroll.Y, pv.scroll.MaxY)
+	}
+}
+
+func TestScrollFeelStreamingRevealDoesNotBounceOrBlockUnpin(t *testing.T) {
+	t.Run("bilingual_translation_stream", runScrollFeelBilingualStreamCheck)
+	t.Run("assistant_markdown_stream", runScrollFeelAssistantStreamCheck)
+	t.Run("three_inputs_unpin_during_active_reveal", runScrollFeelUnpinDuringActiveRevealCheck)
 }

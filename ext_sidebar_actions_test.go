@@ -5,7 +5,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 )
 
 func TestSidebarExtensionActions(t *testing.T) {
@@ -41,9 +41,9 @@ func TestSidebarExtensionActions(t *testing.T) {
 	}
 	assertAbsent("Artideck")
 
-	artideck := kongd.ExtensionSidebarAction{ID: "home", Label: "Artideck", Icon: "artideck", RouteKind: "hub"}
-	other := kongd.ExtensionSidebarAction{ID: "home", Label: "Release Notes", Icon: "unknown.fixture", RouteKind: "hub", Subpath: "releases"}
-	extensions := []kongd.ExtensionStatusInfo{
+	artideck := kongrpc.ExtensionSidebarAction{ID: "home", Label: "Artideck", Icon: "artideck", RouteKind: "hub"}
+	other := kongrpc.ExtensionSidebarAction{ID: "home", Label: "Release Notes", Icon: "unknown.fixture", RouteKind: "hub", Subpath: "releases"}
+	extensions := []kongrpc.ExtensionStatusInfo{
 		sidebarActionTestExtension("artideck", true, artideck),
 		sidebarActionTestExtension("release-notes", true, other),
 	}
@@ -100,11 +100,11 @@ func TestSidebarExtensionActions(t *testing.T) {
 	a.sidebarWidth = 220
 	a.subsystems.updater.phase = updatePhaseAvailable
 	a.subsystems.updater.availableVersion = "0.2.3"
-	moreActions := []kongd.ExtensionSidebarAction{other}
+	moreActions := []kongrpc.ExtensionSidebarAction{other}
 	for _, label := range []string{"Builds", "Requests", "Reports", "History"} {
-		moreActions = append(moreActions, kongd.ExtensionSidebarAction{ID: label, Label: label, RouteKind: "hub"})
+		moreActions = append(moreActions, kongrpc.ExtensionSidebarAction{ID: label, Label: label, RouteKind: "hub"})
 	}
-	a.applyExtensionsSnapshot([]kongd.ExtensionStatusInfo{sidebarActionTestExtension("release-notes", true, moreActions...)}, nil)
+	a.applyExtensionsSnapshot([]kongrpc.ExtensionStatusInfo{sidebarActionTestExtension("release-notes", true, moreActions...)}, nil)
 	tt.Frame()
 	toggle := getButton("Toggle Appearance").Bounds
 	update := getButton("Kong 0.2.3 available — Click to download").Bounds
@@ -124,11 +124,11 @@ func TestSidebarExtensionActions(t *testing.T) {
 	}
 }
 
-func sidebarActionTestExtension(id string, enabled bool, actions ...kongd.ExtensionSidebarAction) kongd.ExtensionStatusInfo {
-	return kongd.ExtensionStatusInfo{
-		Record: kongd.ExtensionRecord{ID: id, Enabled: enabled},
-		Manifest: &kongd.ExtensionManifest{
-			ID: id, UI: &kongd.ExtensionUISpec{SidebarActions: actions},
+func sidebarActionTestExtension(id string, enabled bool, actions ...kongrpc.ExtensionSidebarAction) kongrpc.ExtensionStatusInfo {
+	return kongrpc.ExtensionStatusInfo{
+		Record: kongrpc.ExtensionRecord{ID: id, Enabled: enabled},
+		Manifest: &kongrpc.ExtensionManifest{
+			ID: id, UI: &kongrpc.ExtensionUISpec{SidebarActions: actions},
 		},
 	}
 }

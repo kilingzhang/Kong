@@ -4,6 +4,7 @@ import (
 	"strconv"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/client/voice"
 )
 
 type phoneActionSheetOpenKey struct{ key string }
@@ -186,7 +187,7 @@ func (a *app) bindMobileAttachmentPickerSheet(c *ui.Context, p uiPalette, btn ui
 			run:   func() { a.agentOpenAttachmentPicker(blockID) },
 		},
 	}
-	if agentVoiceSupported() {
+	if voice.Supported() {
 		voiceIc := agentAudioWaveIcon
 		items = append(items, phoneActionSheetItem{
 			label:    tx.AgentVoiceAudioNote(),

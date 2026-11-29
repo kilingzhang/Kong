@@ -14,11 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dominicnunez/codex-sdk-go/appserver"
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
-
 	"kong/internal/agentsvc"
 	"kong/internal/creation"
+	"kong/internal/kongrpc"
 )
 
 func writeMiniRepoFiles(t *testing.T, dir string, files map[string]string) {
@@ -68,13 +66,11 @@ func TestCreationMethodsOpenToggleExportAndUpgradeMigration(t *testing.T) {
 	}
 
 	tr := &stubCodexTransport{}
-	client := protocol.NewClient(tr)
-	proc := appserver.NewProcessFromClient(client)
 
-	cfg, err := ResolveConfig(Config{
+	cfg, err := kongrpc.ResolveConfig(kongrpc.Config{
 		StateDir: stateDir,
-		CodexProcessFactory: func(context.Context) (*appserver.Process, string, error) {
-			return proc, "/usr/local/bin/codex", nil
+		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
+			return tr, "/usr/local/bin/codex", nil
 		},
 	})
 	if err != nil {
@@ -109,11 +105,11 @@ func TestCreationMethodsOpenToggleExportAndUpgradeMigration(t *testing.T) {
 	)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	c, _, err := Connect(ctx, ClientOptions{
+	c, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
 		Config:      cfg,
 		ClientLabel: "creation-test",
 		AutoStart:   false,
-		OnEvent: func(ev SequencedEvent) {
+		OnEvent: func(ev kongrpc.SequencedEvent) {
 			if ev.Type == "creation_changed" {
 				var snap creation.StatusSnapshot
 				if json.Unmarshal(ev.Data, &snap) == nil {
@@ -146,8 +142,8 @@ func TestCreationMethodsOpenToggleExportAndUpgradeMigration(t *testing.T) {
 
 	// 2. creation.open_session unpacks src.tar.zst and creates isolated creation session.
 	var openRes struct {
-		Project agentsvc.Project       `json:"project"`
-		Session agentsvc.Session       `json:"session"`
+		Project agentsvc.Project        `json:"project"`
+		Session agentsvc.Session        `json:"session"`
 		Status  creation.StatusSnapshot `json:"status"`
 	}
 	if _, err := c.Call(ctx, "creation.open_session", map[string]any{}, &openRes); err != nil {
@@ -182,7 +178,7 @@ func TestCreationMethodsOpenToggleExportAndUpgradeMigration(t *testing.T) {
 	// 4. Toggle fConf off & back on via RPC + export sanitized contribution patch.
 	var toggleRes struct {
 		Feature     creation.FeaturePatch   `json:"feature"`
-		AllDisabled bool                   `json:"all_disabled"`
+		AllDisabled bool                    `json:"all_disabled"`
 		Status      creation.StatusSnapshot `json:"status"`
 	}
 	if _, err := c.Call(ctx, "creation.feature.toggle", map[string]any{"feature_id": fConf.ID, "enabled": false}, &toggleRes); err != nil {
@@ -254,7 +250,7 @@ func TestCreationBundleInfoReanchorsMovedBundleAndOpenSessionBootstrapsDirectly(
 		t.Fatal(err)
 	}
 
-	cfg, err := ResolveConfig(Config{StateDir: stateDir})
+	cfg, err := kongrpc.ResolveConfig(kongrpc.Config{StateDir: stateDir})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -318,15 +314,15 @@ func TestCreationBundleInfoReanchorsMovedBundleAndOpenSessionBootstrapsDirectly(
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	c, _, err := Connect(ctx, ClientOptions{Config: cfg, ClientLabel: "open-direct-test", AutoStart: false})
+	c, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{Config: cfg, ClientLabel: "open-direct-test", AutoStart: false})
 	if err != nil {
 		t.Fatalf("Connect: %v", err)
 	}
 	defer c.Close(context.Background())
 
 	var openRes struct {
-		Project agentsvc.Project       `json:"project"`
-		Session agentsvc.Session       `json:"session"`
+		Project agentsvc.Project        `json:"project"`
+		Session agentsvc.Session        `json:"session"`
 		Status  creation.StatusSnapshot `json:"status"`
 	}
 	if _, err := c.Call(ctx, "creation.open_session", map[string]any{
@@ -379,7 +375,7 @@ func TestCreationOnDemandSourceDownloadAndNonBlockingOpen(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	cfg, err := ResolveConfig(Config{StateDir: stateDir})
+	cfg, err := kongrpc.ResolveConfig(kongrpc.Config{StateDir: stateDir})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -404,7 +400,7 @@ func TestCreationOnDemandSourceDownloadAndNonBlockingOpen(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	c, _, err := Connect(ctx, ClientOptions{Config: cfg, ClientLabel: "ondemand-src-test", AutoStart: false})
+	c, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{Config: cfg, ClientLabel: "ondemand-src-test", AutoStart: false})
 	if err != nil {
 		t.Fatalf("Connect: %v", err)
 	}
@@ -412,8 +408,8 @@ func TestCreationOnDemandSourceDownloadAndNonBlockingOpen(t *testing.T) {
 
 	// 1. Slim open_session without any bundled src.tar.zst must open immediately with RepoReady=false.
 	var openRes struct {
-		Project agentsvc.Project       `json:"project"`
-		Session agentsvc.Session       `json:"session"`
+		Project agentsvc.Project        `json:"project"`
+		Session agentsvc.Session        `json:"session"`
 		Status  creation.StatusSnapshot `json:"status"`
 	}
 	if _, err := c.Call(ctx, "creation.open_session", map[string]any{
@@ -509,11 +505,10 @@ func TestCreationVersionSaveRenameCheckoutStageAndDeleteRPCs(t *testing.T) {
 	}
 
 	tr := &stubCodexTransport{}
-	proc := appserver.NewProcessFromClient(protocol.NewClient(tr))
-	cfg, err := ResolveConfig(Config{
+	cfg, err := kongrpc.ResolveConfig(kongrpc.Config{
 		StateDir: stateDir,
-		CodexProcessFactory: func(context.Context) (*appserver.Process, string, error) {
-			return proc, "/usr/local/bin/codex", nil
+		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
+			return tr, "/usr/local/bin/codex", nil
 		},
 	})
 	if err != nil {
@@ -540,7 +535,7 @@ func TestCreationVersionSaveRenameCheckoutStageAndDeleteRPCs(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	c, _, err := Connect(ctx, ClientOptions{Config: cfg, ClientLabel: "versions-rpc-test", AutoStart: false})
+	c, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{Config: cfg, ClientLabel: "versions-rpc-test", AutoStart: false})
 	if err != nil {
 		t.Fatalf("Connect: %v", err)
 	}
@@ -628,7 +623,7 @@ func TestCreationVersionSaveRenameCheckoutStageAndDeleteRPCs(t *testing.T) {
 
 	// 3. Checkout Factory ("factory") via RPC -> resets repo while runtime remains slot-a.
 	var checkoutOut struct {
-		Session agentsvc.Session       `json:"session"`
+		Session agentsvc.Session        `json:"session"`
 		Status  creation.StatusSnapshot `json:"status"`
 	}
 	if _, err := c.Call(ctx, "creation.version.checkout", map[string]any{
@@ -647,8 +642,8 @@ func TestCreationVersionSaveRenameCheckoutStageAndDeleteRPCs(t *testing.T) {
 
 	// 4. Stage saved version back to pending/ via creation.version.stage_activate.
 	var stageOut struct {
-		ReadyForHotswap bool                   `json:"ready_for_hotswap"`
-		Rebuilding      bool                   `json:"rebuilding"`
+		ReadyForHotswap bool                    `json:"ready_for_hotswap"`
+		Rebuilding      bool                    `json:"rebuilding"`
 		Status          creation.StatusSnapshot `json:"status"`
 	}
 	if _, err := c.Call(ctx, "creation.version.stage_activate", map[string]any{
@@ -693,7 +688,7 @@ func TestCreationStatusRefreshesWorktreeDirtyViaFastCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cfg, err := ResolveConfig(Config{StateDir: stateDir})
+	cfg, err := kongrpc.ResolveConfig(kongrpc.Config{StateDir: stateDir})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -721,7 +716,7 @@ func TestCreationStatusRefreshesWorktreeDirtyViaFastCheck(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	c, _, err := Connect(ctx, ClientOptions{
+	c, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
 		Config:      cfg,
 		ClientLabel: "creation-dirty-test",
 		AutoStart:   false,

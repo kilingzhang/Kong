@@ -128,7 +128,6 @@ type agentSessionTurnCache struct {
 	turnStartMsCache        map[string]int64
 	turnStepSumMsCache      map[string]int64
 	turnHasSteerCache       map[string]bool
-	turnHasFinalCache       map[string]bool
 	turnRelayChainCache     map[string][]string
 	turnRealUserCache       map[string]bool
 	turnTrailingRootID      string
@@ -137,6 +136,7 @@ type agentSessionTurnCache struct {
 	cachedTurnsFirst        *agentRenderItem
 	cachedTurnsLast         *agentRenderItem
 	cachedTurnsActiveID     string
+	cachedTurnsAnsweredLen  int
 	cachedDisplayTurns      [][]agentTurnSegment
 	cachedTurnLabels        []string
 	cachedTraceSeq          uint64

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"kong/internal/agentsvc"
+	"kong/internal/kongrpc"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -72,7 +73,7 @@ func runGitWithTimeout(ctx context.Context, timeout time.Duration, dir, stdinTex
 	fullArgs = append(fullArgs, "--no-optional-locks", "-C", dir)
 	fullArgs = append(fullArgs, args...)
 	cmd := exec.CommandContext(runCtx, gitBin, fullArgs...)
-	hideCmdWindow(cmd)
+	kongrpc.HideCmdWindow(cmd)
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
 	if stdinText != "" {
 		cmd.Stdin = strings.NewReader(stdinText)
@@ -159,7 +160,7 @@ type parsedGitPorcelain struct {
 	upstream string
 	ahead    int
 	behind   int
-	files    []FSGitFileChange
+	files    []kongrpc.FSGitFileChange
 }
 
 func parseGitStatusPorcelainV2Z(raw []byte) parsedGitPorcelain {
@@ -205,7 +206,7 @@ func parseGitStatusPorcelainV2Z(raw []byte) parsedGitPorcelain {
 			xy := fields[1]
 			path := filepath.ToSlash(fields[8])
 			st, staged, unstaged := classifyPorcelainXY(xy)
-			res.files = append(res.files, FSGitFileChange{
+			res.files = append(res.files, kongrpc.FSGitFileChange{
 				Path:     path,
 				Status:   st,
 				Staged:   staged,
@@ -227,7 +228,7 @@ func parseGitStatusPorcelainV2Z(raw []byte) parsedGitPorcelain {
 			if st == "M" && strings.HasPrefix(fields[8], "R") {
 				st = "R"
 			}
-			res.files = append(res.files, FSGitFileChange{
+			res.files = append(res.files, kongrpc.FSGitFileChange{
 				Path:     path,
 				OldPath:  origPath,
 				Status:   st,
@@ -239,7 +240,7 @@ func parseGitStatusPorcelainV2Z(raw []byte) parsedGitPorcelain {
 			if len(fields) < 11 {
 				continue
 			}
-			res.files = append(res.files, FSGitFileChange{
+			res.files = append(res.files, kongrpc.FSGitFileChange{
 				Path:     filepath.ToSlash(fields[10]),
 				Status:   "C",
 				Staged:   true,
@@ -248,7 +249,7 @@ func parseGitStatusPorcelainV2Z(raw []byte) parsedGitPorcelain {
 		case strings.HasPrefix(tok, "? "):
 			path := filepath.ToSlash(tok[2:])
 			if path != "" {
-				res.files = append(res.files, FSGitFileChange{
+				res.files = append(res.files, kongrpc.FSGitFileChange{
 					Path:     path,
 					Status:   "U",
 					Unstaged: true,
@@ -367,15 +368,15 @@ func resolveEffectiveDiffBase(ctx context.Context, root, requestedBase string, u
 }
 
 // GitSummary returns branch, ahead/behind, per-file status/numstat, and total line delta for a repo.
-func GitSummary(ctx context.Context, workspacePath, baseRef string) (FSGitSummaryOutput, error) {
+func GitSummary(ctx context.Context, workspacePath, baseRef string) (kongrpc.FSGitSummaryOutput, error) {
 	cleanDir, dirErr := resolveGitWorkspaceDir(workspacePath)
-	var fileScripts []FSFileScriptItem
+	var fileScripts []kongrpc.FSFileScriptItem
 	if dirErr == nil {
 		fileScripts = DiscoverWorkspaceFileScripts(cleanDir)
 	}
 	root, _, ok := findGitRepoRoot(ctx, workspacePath)
 	if !ok {
-		return FSGitSummaryOutput{IsRepo: false, FileScripts: fileScripts}, nil
+		return kongrpc.FSGitSummaryOutput{IsRepo: false, FileScripts: fileScripts}, nil
 	}
 	if len(fileScripts) == 0 && root != "" && root != cleanDir {
 		fileScripts = DiscoverWorkspaceFileScripts(root)
@@ -383,7 +384,7 @@ func GitSummary(ctx context.Context, workspacePath, baseRef string) (FSGitSummar
 
 	porcelain, _, err := runBoundedGit(ctx, root, "status", "--porcelain=v2", "--branch", "-uall", "-z")
 	if err != nil {
-		return FSGitSummaryOutput{IsRepo: true, Root: root, FileScripts: fileScripts}, nil
+		return kongrpc.FSGitSummaryOutput{IsRepo: true, Root: root, FileScripts: fileScripts}, nil
 	}
 	st := parseGitStatusPorcelainV2Z(porcelain)
 	defBranch := detectGitDefaultBranch(ctx, root, st.branch)
@@ -406,8 +407,8 @@ func GitSummary(ctx context.Context, workspacePath, baseRef string) (FSGitSummar
 		}
 	}
 
-	filesByPath := make(map[string]*FSGitFileChange, len(st.files))
-	files := make([]FSGitFileChange, 0, len(st.files))
+	filesByPath := make(map[string]*kongrpc.FSGitFileChange, len(st.files))
+	files := make([]kongrpc.FSGitFileChange, 0, len(st.files))
 	untrackedInspected := 0
 
 	for _, f := range st.files {
@@ -458,7 +459,7 @@ func GitSummary(ctx context.Context, workspacePath, baseRef string) (FSGitSummar
 					status = "R"
 				}
 				ns := numstats[p]
-				fc := FSGitFileChange{
+				fc := kongrpc.FSGitFileChange{
 					Path:      p,
 					OldPath:   oldP,
 					Status:    status,
@@ -495,7 +496,7 @@ func GitSummary(ctx context.Context, workspacePath, baseRef string) (FSGitSummar
 		}
 	}
 
-	return FSGitSummaryOutput{
+	return kongrpc.FSGitSummaryOutput{
 		IsRepo:         true,
 		Root:           root,
 		Branch:         branchLabel,
@@ -517,10 +518,10 @@ func GitSummary(ctx context.Context, workspacePath, baseRef string) (FSGitSummar
 }
 
 // GitBranches lists local and remote branches sorted by most recent commit.
-func GitBranches(ctx context.Context, workspacePath string) (FSGitBranchesOutput, error) {
+func GitBranches(ctx context.Context, workspacePath string) (kongrpc.FSGitBranchesOutput, error) {
 	root, _, ok := findGitRepoRoot(ctx, workspacePath)
 	if !ok {
-		return FSGitBranchesOutput{IsRepo: false}, nil
+		return kongrpc.FSGitBranchesOutput{IsRepo: false}, nil
 	}
 	curOut, _, _ := runGitWithTimeout(ctx, 2*time.Second, root, "", "branch", "--show-current")
 	current := strings.TrimSpace(curOut)
@@ -531,10 +532,10 @@ func GitBranches(ctx context.Context, workspacePath string) (FSGitBranchesOutput
 		"--format=%(refname:short)%09%(HEAD)%09%(upstream:short)%09%(committerdate:unix)%09%(refname)%09%(contents:subject)",
 		"refs/heads", "refs/remotes")
 	if err != nil {
-		return FSGitBranchesOutput{IsRepo: true, Root: root, Current: current}, nil
+		return kongrpc.FSGitBranchesOutput{IsRepo: true, Root: root, Current: current}, nil
 	}
 
-	var branches []FSGitBranchItem
+	var branches []kongrpc.FSGitBranchItem
 	for _, line := range strings.Split(string(raw), "\n") {
 		if line == "" {
 			continue
@@ -561,7 +562,7 @@ func GitBranches(ctx context.Context, workspacePath string) (FSGitBranchesOutput
 			wtPath = wtByBranch[name]
 			isDef = defaultBranch != "" && name == defaultBranch
 		}
-		branches = append(branches, FSGitBranchItem{
+		branches = append(branches, kongrpc.FSGitBranchItem{
 			Name:         name,
 			Current:      isCurr,
 			Remote:       isRemote,
@@ -572,7 +573,7 @@ func GitBranches(ctx context.Context, workspacePath string) (FSGitBranchesOutput
 			UpdatedAt:    ts,
 		})
 	}
-	return FSGitBranchesOutput{
+	return kongrpc.FSGitBranchesOutput{
 		IsRepo:   true,
 		Root:     root,
 		Current:  current,
@@ -610,14 +611,14 @@ func mapWorktreesByBranch(ctx context.Context, root string) map[string]string {
 
 // GitCheckoutPR fetches a pull request ref and checks it out into a reused or new worktree
 // (or directly in the repo if CreateWorktree is false).
-func GitCheckoutPR(ctx context.Context, in FSGitCheckoutPRInput, wtMgr agentsvc.WorktreeManager) (FSGitCheckoutPROutput, error) {
+func GitCheckoutPR(ctx context.Context, in kongrpc.FSGitCheckoutPRInput, wtMgr agentsvc.WorktreeManager) (kongrpc.FSGitCheckoutPROutput, error) {
 	root, _, ok := findGitRepoRoot(ctx, in.Path)
 	if !ok {
-		return FSGitCheckoutPROutput{}, errors.New("not a git repository")
+		return kongrpc.FSGitCheckoutPROutput{}, errors.New("not a git repository")
 	}
-	prNum, ok := ParsePRReference(in.PRRef)
+	prNum, ok := kongrpc.ParsePRReference(in.PRRef)
 	if !ok {
-		return FSGitCheckoutPROutput{}, fmt.Errorf("invalid pull request reference %q", in.PRRef)
+		return kongrpc.FSGitCheckoutPROutput{}, fmt.Errorf("invalid pull request reference %q", in.PRRef)
 	}
 	branch := fmt.Sprintf("pr/%d", prNum)
 	remoteRef := fmt.Sprintf("refs/remotes/origin/pr/%d", prNum)
@@ -630,7 +631,7 @@ func GitCheckoutPR(ctx context.Context, in FSGitCheckoutPRInput, wtMgr agentsvc.
 			if msg == "" {
 				msg = err.Error()
 			}
-			return FSGitCheckoutPROutput{}, fmt.Errorf("fetch PR #%d: %s", prNum, msg)
+			return kongrpc.FSGitCheckoutPROutput{}, fmt.Errorf("fetch PR #%d: %s", prNum, msg)
 		}
 	}
 
@@ -639,9 +640,9 @@ func GitCheckoutPR(ctx context.Context, in FSGitCheckoutPRInput, wtMgr agentsvc.
 	if existingWT, exists := wtByBranch[branch]; exists && existingWT != "" {
 		refreshed, err := safeRefreshWorktreeToRef(ctx, existingWT, branch, remoteRef)
 		if err != nil {
-			return FSGitCheckoutPROutput{}, err
+			return kongrpc.FSGitCheckoutPROutput{}, err
 		}
-		return FSGitCheckoutPROutput{
+		return kongrpc.FSGitCheckoutPROutput{
 			PRNumber:     prNum,
 			Branch:       branch,
 			WorktreePath: existingWT,
@@ -652,9 +653,9 @@ func GitCheckoutPR(ctx context.Context, in FSGitCheckoutPRInput, wtMgr agentsvc.
 
 	if !in.CreateWorktree {
 		if _, stderr, err := runGitWithTimeout(ctx, 20*time.Second, root, "", "checkout", "-B", branch, remoteRef); err != nil {
-			return FSGitCheckoutPROutput{}, fmt.Errorf("checkout PR #%d: %s", prNum, strings.TrimSpace(stderr))
+			return kongrpc.FSGitCheckoutPROutput{}, fmt.Errorf("checkout PR #%d: %s", prNum, strings.TrimSpace(stderr))
 		}
-		return FSGitCheckoutPROutput{
+		return kongrpc.FSGitCheckoutPROutput{
 			PRNumber:     prNum,
 			Branch:       branch,
 			WorktreePath: root,
@@ -672,16 +673,16 @@ func GitCheckoutPR(ctx context.Context, in FSGitCheckoutPRInput, wtMgr agentsvc.
 			UseBranchHashPath: true,
 		})
 		if err != nil {
-			return FSGitCheckoutPROutput{}, err
+			return kongrpc.FSGitCheckoutPROutput{}, err
 		}
-		return FSGitCheckoutPROutput{
+		return kongrpc.FSGitCheckoutPROutput{
 			PRNumber:     prNum,
 			Branch:       lease.Branch,
 			WorktreePath: lease.Path,
 		}, nil
 	}
 
-	return FSGitCheckoutPROutput{}, errors.New("worktree manager is unavailable")
+	return kongrpc.FSGitCheckoutPROutput{}, errors.New("worktree manager is unavailable")
 }
 
 // safeRefreshWorktreeToRef tries fast-forward merge first; if diverged, verifies the worktree
@@ -711,14 +712,14 @@ func safeRefreshWorktreeToRef(ctx context.Context, wtPath, branch, targetRef str
 }
 
 // GitCheckout switches to an existing branch or creates a new branch in the repository.
-func GitCheckout(ctx context.Context, in FSGitCheckoutInput) (FSGitCheckoutOutput, error) {
+func GitCheckout(ctx context.Context, in kongrpc.FSGitCheckoutInput) (kongrpc.FSGitCheckoutOutput, error) {
 	root, _, ok := findGitRepoRoot(ctx, in.Path)
 	if !ok {
-		return FSGitCheckoutOutput{}, errors.New("not a git repository")
+		return kongrpc.FSGitCheckoutOutput{}, errors.New("not a git repository")
 	}
 	branch := strings.TrimSpace(in.Branch)
 	if branch == "" {
-		return FSGitCheckoutOutput{}, errors.New("branch name is required")
+		return kongrpc.FSGitCheckoutOutput{}, errors.New("branch name is required")
 	}
 	targetCheck := branch
 	if !in.Create && strings.Contains(branch, "/") {
@@ -731,9 +732,9 @@ func GitCheckout(ctx context.Context, in FSGitCheckoutInput) (FSGitCheckoutOutpu
 	}
 	if _, stderr, err := runGitWithTimeout(ctx, 2*time.Second, root, "", "check-ref-format", "--branch", targetCheck); err != nil {
 		if stderr != "" {
-			return FSGitCheckoutOutput{}, errors.New(stderr)
+			return kongrpc.FSGitCheckoutOutput{}, errors.New(stderr)
 		}
-		return FSGitCheckoutOutput{}, fmt.Errorf("invalid branch name: %s", branch)
+		return kongrpc.FSGitCheckoutOutput{}, fmt.Errorf("invalid branch name: %s", branch)
 	}
 
 	var args []string
@@ -762,7 +763,7 @@ func GitCheckout(ctx context.Context, in FSGitCheckoutInput) (FSGitCheckoutOutpu
 		if msg == "" {
 			msg = err.Error()
 		}
-		return FSGitCheckoutOutput{}, errors.New(msg)
+		return kongrpc.FSGitCheckoutOutput{}, errors.New(msg)
 	}
 	curOut, _, _ := runGitWithTimeout(ctx, 2*time.Second, root, "", "branch", "--show-current")
 	finalBranch := strings.TrimSpace(curOut)
@@ -773,14 +774,14 @@ func GitCheckout(ctx context.Context, in FSGitCheckoutInput) (FSGitCheckoutOutpu
 	if outMsg == "" {
 		outMsg = strings.TrimSpace(stderr)
 	}
-	return FSGitCheckoutOutput{Branch: finalBranch, Output: outMsg}, nil
+	return kongrpc.FSGitCheckoutOutput{Branch: finalBranch, Output: outMsg}, nil
 }
 
 // GitDiff returns unified diff for a workspace or file, optionally against a BaseRef or synthesizing untracked files.
-func GitDiff(ctx context.Context, in FSGitDiffInput) (FSGitDiffOutput, error) {
+func GitDiff(ctx context.Context, in kongrpc.FSGitDiffInput) (kongrpc.FSGitDiffOutput, error) {
 	root, targetPath, ok := findGitRepoRoot(ctx, in.Path)
 	if !ok {
-		return FSGitDiffOutput{IsRepo: false}, nil
+		return kongrpc.FSGitDiffOutput{IsRepo: false}, nil
 	}
 
 	relFile := strings.TrimSpace(in.File)
@@ -814,7 +815,7 @@ func GitDiff(ctx context.Context, in FSGitDiffInput) (FSGitDiffOutput, error) {
 		if relFile != "" && in.IncludeUntracked && !in.Staged {
 			if _, _, err := runGitWithTimeout(ctx, 2*time.Second, root, "", "ls-files", "--error-unmatch", "--", relFile); err != nil {
 				if synth, synthOK := synthesizeUntrackedUnifiedDiff(root, relFile); synthOK {
-					return FSGitDiffOutput{
+					return kongrpc.FSGitDiffOutput{
 						IsRepo: true,
 						Root:   root,
 						Diff:   synth,
@@ -848,9 +849,9 @@ func GitDiff(ctx context.Context, in FSGitDiffInput) (FSGitDiffOutput, error) {
 
 	diffBytes, truncated, err := runBoundedGit(ctx, root, args...)
 	if err != nil {
-		return FSGitDiffOutput{}, err
+		return kongrpc.FSGitDiffOutput{}, err
 	}
-	return FSGitDiffOutput{
+	return kongrpc.FSGitDiffOutput{
 		IsRepo:    true,
 		Root:      root,
 		Diff:      string(diffBytes),

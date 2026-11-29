@@ -5,7 +5,7 @@ package agentsvc
 import (
 	"context"
 	"fmt"
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
+	"kong/internal/agentproto"
 	"golang.org/x/image/bmp"
 	"golang.org/x/image/tiff"
 	"hash/fnv"
@@ -377,31 +377,8 @@ func (s *Service) prepareSessionMediaForSend(sessionID string, media []MediaInpu
 	return out
 }
 
-func ptrProtocolDetail(raw string) *protocol.ImageDetail {
-	switch NormalizeImageDetail(raw) {
-	case ImageDetailAuto:
-		d := protocol.ImageDetailAuto
-		return &d
-	case ImageDetailLow:
-		d := protocol.ImageDetailLow
-		return &d
-	case ImageDetailHigh:
-		d := protocol.ImageDetailHigh
-		return &d
-	case ImageDetailOriginal:
-		d := protocol.ImageDetailOriginal
-		return &d
-	default:
-		return nil
-	}
-}
-
-func ptrNonEmptyString(raw string) *string {
-	if raw == "" {
-		return nil
-	}
-	v := raw
-	return &v
+func FirstNonEmptyString(vals ...string) string {
+	return firstNonEmptyString(vals...)
 }
 
 func firstNonEmptyString(vals ...string) string {
@@ -411,6 +388,20 @@ func firstNonEmptyString(vals ...string) string {
 		}
 	}
 	return ""
+}
+
+func TruncateUTF8Runes(s string, maxRunes int) string {
+	if maxRunes <= 0 {
+		return ""
+	}
+	runes := []rune(s)
+	if len(runes) <= maxRunes {
+		return s
+	}
+	if maxRunes <= 3 {
+		return string(runes[:maxRunes])
+	}
+	return strings.TrimSpace(string(runes[:maxRunes-3])) + "..."
 }
 
 func normalizeSkillInputs(raw []SkillInput) []SkillInput {
@@ -449,82 +440,6 @@ func normalizeMentionInputs(raw []MentionInput) []MentionInput {
 		out = append(out, MentionInput{Name: name, Path: pth})
 	}
 	return out
-}
-
-func buildTurnInputs(prompt string, media []MediaInput, skills []SkillInput, mentions []MentionInput) []protocol.UserInput {
-	trimmedPrompt := strings.TrimSpace(prompt)
-	inputs := make([]protocol.UserInput, 0, 1+len(media)+len(skills)+len(mentions))
-	if trimmedPrompt != "" {
-		inputs = append(inputs, &protocol.TextUserInput{Text: prompt})
-	}
-	emittedMentionPaths := make(map[string]struct{})
-	for _, raw := range media {
-		m, ok := normalizeSingleMediaInput(raw)
-		if !ok {
-			continue
-		}
-		switch m.Kind {
-		case MediaKindLocalImage:
-			inputs = append(inputs, &protocol.LocalImageUserInput{
-				Path:   m.Path,
-				Detail: ptrProtocolDetail(m.Detail),
-			})
-		case MediaKindImage:
-			inputs = append(inputs, &protocol.ImageUserInput{
-				URL:    ptrNonEmptyString(m.URL),
-				FileID: ptrNonEmptyString(m.FileID),
-				Detail: ptrProtocolDetail(m.Detail),
-			})
-		case MediaKindLocalAudio:
-			inputs = append(inputs, &protocol.LocalAudioUserInput{
-				Path: m.Path,
-			})
-		case MediaKindAudio:
-			inputs = append(inputs, &protocol.AudioUserInput{
-				URL:    ptrNonEmptyString(m.URL),
-				FileID: ptrNonEmptyString(m.FileID),
-			})
-		case MediaKindFile:
-			name := m.Name
-			if name == "" && m.Path != "" {
-				name = baseNamePreservingURI(m.Path)
-			}
-			if m.Path != "" {
-				emittedMentionPaths[m.Path] = struct{}{}
-			}
-			inputs = append(inputs, &protocol.MentionUserInput{
-				Name: name,
-				Path: m.Path,
-			})
-		}
-	}
-	for _, mn := range mentions {
-		pth := cleanPathPreservingURI(mn.Path)
-		if pth != "" {
-			if _, exists := emittedMentionPaths[pth]; exists {
-				continue
-			}
-			emittedMentionPaths[pth] = struct{}{}
-		}
-		name := strings.TrimSpace(mn.Name)
-		if name == "" && pth != "" {
-			name = baseNamePreservingURI(pth)
-		}
-		if name == "" && pth == "" {
-			continue
-		}
-		inputs = append(inputs, &protocol.MentionUserInput{
-			Name: name,
-			Path: pth,
-		})
-	}
-	for _, sk := range skills {
-		inputs = append(inputs, &protocol.SkillUserInput{
-			Name: sk.Name,
-			Path: sk.Path,
-		})
-	}
-	return inputs
 }
 
 // orchestratorExecuteSteerDirective wraps a mid-execution user steer prompt with an immediate
@@ -575,7 +490,7 @@ func (s *Service) InjectInternalSteer(ctx context.Context, sessionID, text strin
 		model       string
 		effort      string
 		serviceTier string
-		caps        ProviderCapabilities
+		caps        agentproto.ProviderCapabilities
 	)
 	if managed != nil {
 		ps = managed.ps

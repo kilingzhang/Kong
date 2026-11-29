@@ -2,7 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentsvc"
+	"kong/internal/client/voice"
 	"kong/internal/pixelart"
 	"kong/internal/workbench"
 	"kong/locales"
@@ -77,7 +77,7 @@ func (a *app) renderComposerToolbarRow(c *ui.Context, fc *composerRenderCtx, pop
 			})
 		}
 
-		if agentVoiceSupported() || a.agentVoiceDictationSupported() {
+		if voice.Supported() || a.agentVoiceDictationSupported() {
 			voiceLbl := tx.AgentVoiceRecord()
 			if !a.isDesktopPlatform() {
 				voiceLbl = a.agentMobileVoiceLabel(tx)
@@ -231,7 +231,7 @@ func (a *app) renderComposerInputRow(
 		})
 
 		if fc.vpFlags.compactCapsuleInline {
-			if agentVoiceSupported() || a.agentVoiceDictationSupported() {
+			if voice.Supported() || a.agentVoiceDictationSupported() {
 				voiceLbl := tx.AgentVoiceRecord()
 				if !a.isDesktopPlatform() {
 					voiceLbl = a.agentMobileVoiceLabel(tx)
@@ -326,15 +326,27 @@ func (a *app) renderAgentUnifiedComposer(c *ui.Context, args agentUnifiedCompose
 	if sv != nil && len(sv.pendingRequests) > 0 {
 		group.Draw(func(_ *ui.Painter, r ui.Rect) {
 			if st := getAgentDeckUIState(a, blk.ID, false); st != nil {
+				if d := st.dockedCardBounds; d.W > 0 && d.H > 0 {
+					minX := min(r.X, d.X)
+					minY := min(r.Y, d.Y)
+					maxX := max(r.X+r.W, d.X+d.W)
+					maxY := max(r.Y+r.H, d.Y+d.H)
+					r = ui.Rect{X: minX, Y: minY, W: maxX - minX, H: maxY - minY}
+				}
 				st.lastGroupBounds = r
 			}
 		})
 	}
 	a.drawAgentApprovalSparkBurst(c, t, p, blk.ID, group, disableMotion)
 	effEngine := a.effectivePaneEngine(blk, pv)
+	effSID := a.blockWorkspaceServerID(blk)
+	if proj.ID != "" && (blk == nil || blk.SessionID == "" || effSID == localServerID) {
+		effSID, _ = splitServerEntityID(proj.ID)
+	}
+	effCaps := a.providerCapabilitiesForServer(effSID, effEngine)
 	ultraPromptMode := "none"
 	ultraActive := false
-	if effEngine == agentsvc.EngineClaude {
+	if effCaps.SupportsPromptUltrathink {
 		ultraPromptMode = readPromptUltrathink(pv.draft)
 		ultraActive = strings.EqualFold(strings.TrimSpace(shownEffort), "ultrathink") || ultraPromptMode != "none"
 	}
@@ -378,7 +390,7 @@ func (a *app) renderAgentUnifiedComposer(c *ui.Context, args agentUnifiedCompose
 
 		a.renderAgentComposerTriggerPopup(c, card, agentComposerTriggerPopupArgs{t: t, p: p, tones: tones, tx: tx, blk: blk, pv: pv, proj: proj, effModel: effModel, shownEffort: shownEffort, effSandbox: effSandbox, local: fc.local, trig: trig, items: trigItems})
 		if !isDraft && blk != nil && blk.SessionID != "" {
-			if sess, ok := a.agentFindSession(blk.SessionID); ok && agentSupportsNativeReview(sess.EffectiveEngine()) {
+			if sess, ok := a.agentFindSession(blk.SessionID); ok && a.agentSupportsNativeReviewForServer(effSID, sess.EffectiveEngine()) {
 				a.renderAgentReviewPopover(c, agentComposerDeckArgs{
 					t: t, p: p, tones: tones, m: uiMetrics(a.density == 1), tx: tx, pv: pv, sess: sess,
 				}, card)
@@ -439,7 +451,7 @@ func (a *app) renderComposerModelEffortControl(c *ui.Context, args composerModel
 				break
 			}
 		}
-	} else if effEngine == agentsvc.EngineAntigravity || effEngine == agentsvc.EngineClaude {
+	} else if !a.providerCapabilitiesForServer(metaSID, effEngine).SupportsDeveloperInstructions {
 		if defMod, ok := a.modelOptionForEngine(metaSID, effEngine, ""); ok && strings.TrimSpace(defMod.DisplayName) != "" {
 			modelLabel = strings.TrimSpace(defMod.DisplayName)
 		}
@@ -486,7 +498,7 @@ func (a *app) renderComposerModelEffortControl(c *ui.Context, args composerModel
 	}
 	activeOrchID, _ := a.activePaneOrchestration(blk, pv, sv)
 	orchActive := activeOrchID != ""
-	ultraActive := effEngine == agentsvc.EngineClaude && (strings.EqualFold(strings.TrimSpace(shownEffort), "ultrathink") || readPromptUltrathink(pv.draft) != "none")
+	ultraActive := a.providerCapabilitiesForServer(metaSID, effEngine).SupportsPromptUltrathink && (strings.EqualFold(strings.TrimSpace(shownEffort), "ultrathink") || readPromptUltrathink(pv.draft) != "none")
 	meBtn := ui.ButtonBase(c.Key("composer-model-effort-"+blk.ID)).
 		Height(args.metaCtrlH).Padding(0, mePadX).Radius(6).Gap(meGap).MinWidth(workspaceControlSize(c, 0)).Shrink(1).AlignItems(ui.Center)
 	if orchActive {
@@ -802,7 +814,7 @@ func (a *app) renderAgentModelEffortPopover(c *ui.Context, anchor ui.Element, ar
 	activeOrchID, _ := a.activePaneOrchestration(blk, pv, sv)
 	ctxWin, alwaysThink, ultra, provInstID := a.agentResolvePaneClaudeExtras(blk, pv)
 	promptUltrathink := ""
-	if effEngine == agentsvc.EngineClaude {
+	if a.providerCapabilitiesForServer(popSID, effEngine).SupportsPromptUltrathink {
 		promptUltrathink = readPromptUltrathink(pv.draft)
 	}
 

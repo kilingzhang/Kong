@@ -302,15 +302,6 @@ type IndexSnapshot struct {
 	Revision         uint64             `json:"revision"`
 }
 
-// FirstUserMessagesBatchLimit bounds the number of sessions in a preview request.
-const FirstUserMessagesBatchLimit = 16
-
-// FirstUserMessagesResult contains previews keyed by session ID. A nil entry
-// means the session has no user message. Missing entries can be retried.
-type FirstUserMessagesResult struct {
-	Items map[string]*TurnItem `json:"items"`
-}
-
 // ModelOption describes an available provider model and its reasoning efforts.
 type ModelOption struct {
 	ID                     string            `json:"id"`

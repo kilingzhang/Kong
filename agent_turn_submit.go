@@ -9,25 +9,27 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/client/agentchat"
 )
 
 type agentTurnSubmitRequest struct {
-	SessionID     string
-	ProjectID     string
-	BlockID       string
-	Prompt        string
-	Engine        string
-	Model         string
-	Effort        string
-	SandboxMode   string
-	ServiceTier   string
-	Attachments   []string
-	Media         []agentsvc.MediaInput
-	Skills        []agentsvc.SkillInput
-	Mentions      []agentsvc.MentionInput
-	PrebuiltOpt   *agentRenderItem
-	PreserveDraft bool
-	OnStart       func(error)
+	SessionID       string
+	ProjectID       string
+	BlockID         string
+	Prompt          string
+	Engine          string
+	Model           string
+	Effort          string
+	SandboxMode     string
+	ServiceTier     string
+	Attachments     []string
+	Media           []agentsvc.MediaInput
+	Skills          []agentsvc.SkillInput
+	Mentions        []agentsvc.MentionInput
+	PrebuiltOpt     *agentRenderItem
+	PreserveDraft   bool
+	SkipTranslation bool
+	OnStart         func(error)
 }
 
 type agentCreatedSessionBind struct {
@@ -60,8 +62,8 @@ func (a *app) submitAgentTurn(req agentTurnSubmitRequest) {
 	trimmed := strings.TrimSpace(prompt)
 	providerPrompt := expandAssistantCitationsForProvider(a.canonicalizeSessionReferences(prompt))
 	cleanMedia, atts := agentNormalizeMediaAndAttachments(req.Media, req.Attachments)
-	cleanSkills := agentCleanSkills(req.Skills)
-	cleanMentions := agentPruneMentions(prompt, req.Mentions)
+	cleanSkills := agentchat.CleanSkills(req.Skills)
+	cleanMentions := agentchat.PruneMentions(prompt, req.Mentions)
 	engine := strings.TrimSpace(req.Engine)
 	req.Engine = engine
 	if sessionID == "" || (trimmed == "" && len(cleanMedia) == 0 && len(atts) == 0 && len(cleanSkills) == 0 && len(cleanMentions) == 0) {
@@ -80,6 +82,7 @@ func (a *app) submitAgentTurn(req agentTurnSubmitRequest) {
 			blockID: blockID, sessionID: sessionID, prompt: prompt, engine: engine,
 			model: req.Model, effort: req.Effort, sandboxMode: req.SandboxMode, serviceTier: req.ServiceTier,
 			attachments: atts, media: cleanMedia, skills: cleanSkills, mentions: cleanMentions,
+			skipTranslation: req.SkipTranslation,
 		})
 		return
 	}
@@ -144,37 +147,33 @@ func (a *app) submitAgentTurn(req agentTurnSubmitRequest) {
 		stageCancel()
 		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 		defer cancel()
-		var out struct {
-			Session agentsvc.Session `json:"session"`
-			TurnID  string           `json:"turn_id"`
-		}
+		var out agentchat.StartTurnResult
 		err := stageErr
 		if err == nil {
-			params := map[string]any{
-				"session_id": req.SessionID,
-				"prompt":     providerPrompt,
+			runtimeMode := ""
+			if req.SandboxMode != "" {
+				runtimeMode = agentsvc.NormalizeRuntimeMode(req.SandboxMode)
 			}
-			applyCreateTurnSelectionFields(params, req, ctxWindow, alwaysThinking, ultracode)
-			if req.Engine != "" {
-				params["engine"] = req.Engine
-			}
-			if len(wireAtts) > 0 {
-				params["attachments"] = wireAtts
-			}
-			if len(wireMedia) > 0 {
-				params["media"] = wireMedia
-			}
-			if len(cleanSkills) > 0 {
-				params["skills"] = cleanSkills
-			}
-			if len(cleanMentions) > 0 {
-				params["mentions"] = cleanMentions
-			}
-			if extraCtx != "" {
-				params["extra_context"] = extraCtx
+			startReq := agentchat.StartTurnRequest{
+				SessionID:       req.SessionID,
+				Prompt:          providerPrompt,
+				Engine:          req.Engine,
+				Model:           req.Model,
+				ReasoningEffort: req.Effort,
+				RuntimeMode:     runtimeMode,
+				ServiceTier:     req.ServiceTier,
+				ContextWindow:   ctxWindow,
+				AlwaysThinking:  alwaysThinking,
+				Ultracode:       ultracode,
+				Attachments:     wireAtts,
+				Media:           wireMedia,
+				Skills:          cleanSkills,
+				Mentions:        cleanMentions,
+				ExtraContext:    extraCtx,
+				SkipTranslation: req.SkipTranslation,
 			}
 			var sentGen uint64
-			_, sentGen, err = a.callAgentRPCWithGeneration(ctx, sid, "agent.turn.start", params, &out)
+			out, sentGen, err = a.chatPort().StartTurn(ctx, sid, startReq)
 			if sid != localServerID {
 				gen = sentGen
 			}
@@ -218,7 +217,7 @@ func (a *app) finishSubmittedTurnOnMain(o submittedTurnOutcome) {
 			a.invalidateAllWindows()
 			return
 		}
-		if a.mobileOutboxEnabled() && req.OnStart == nil && isMobileOutboxRetryableNetErr(o.err) {
+		if a.mobileOutboxEnabled() && req.OnStart == nil && !isTranslationSendError(o.err) && isMobileOutboxRetryableNetErr(o.err) {
 			removeUnacceptedOptimisticAgentItem(sv, o.optID)
 			sv.clearTurnError()
 			sv.status = "idle"
@@ -227,11 +226,23 @@ func (a *app) finishSubmittedTurnOnMain(o submittedTurnOutcome) {
 				sessionID: sessionID, blockID: blockID, prompt: prompt, engine: req.Engine,
 				model: req.Model, effort: req.Effort, sandboxMode: req.SandboxMode, serviceTier: req.ServiceTier,
 				attachments: o.atts, media: o.cleanMedia, skills: o.cleanSkills, mentions: o.cleanMentions,
+				skipTranslation: req.SkipTranslation,
 			})
 			return
 		}
 		if removeUnacceptedOptimisticAgentItem(sv, o.optID) && !req.PreserveDraft {
 			a.restoreAgentTurnDraftOnError(sessionID, blockID, prompt, o.atts, o.cleanMedia, o.cleanSkills, o.cleanMentions)
+		}
+		if msg, isTransErr := translationSendErrorMessage(o.err); isTransErr {
+			sv.clearTurnError()
+			sv.status = "idle"
+			sv.contentSeq++
+			a.setAgentSessionStatus(sessionID, "idle", "")
+			if !req.PreserveDraft {
+				a.recordComposerTranslationSendFailure(blockID, prompt, false, msg)
+			}
+			a.invalidateAllWindows()
+			return
 		}
 		sv.setTurnError(a.formatAppError(o.err), "", "")
 		sv.status = "error"
@@ -284,8 +295,8 @@ func (a *app) createAndSubmitAgentTurn(req agentTurnSubmitRequest) {
 	projectID, blockID, prompt := req.ProjectID, req.BlockID, req.Prompt
 	trimmed := strings.TrimSpace(prompt)
 	cleanMedia, atts := agentNormalizeMediaAndAttachments(req.Media, req.Attachments)
-	cleanSkills := agentCleanSkills(req.Skills)
-	cleanMentions := agentPruneMentions(prompt, req.Mentions)
+	cleanSkills := agentchat.CleanSkills(req.Skills)
+	cleanMentions := agentchat.PruneMentions(prompt, req.Mentions)
 	if projectID == "" || (trimmed == "" && len(cleanMedia) == 0 && len(atts) == 0 && len(cleanSkills) == 0 && len(cleanMentions) == 0) {
 		return
 	}
@@ -306,7 +317,7 @@ func (a *app) createAndSubmitAgentTurn(req agentTurnSubmitRequest) {
 		pv.mentions = nil
 		pv.resetComposerTransientState()
 	}
-	a.clearPersistedComposerDraftByKey(agentUnboundDraftKey(projectID))
+	a.clearPersistedComposerDraftByKey(agentchat.UnboundDraftKey(projectID))
 	effEngine := a.effectivePaneEngine(blk, pv)
 	delete(a.agent.collapsedProjects, projectID)
 	initTitle := derivePromptSessionTitle(trimmed)
@@ -323,7 +334,7 @@ func (a *app) createAndSubmitAgentTurn(req agentTurnSubmitRequest) {
 		}
 		var tmp agentPaneView
 		restoreAgentFailedDraft(&tmp, prompt, atts, cleanMedia, cleanSkills, cleanMentions)
-		key := agentUnboundDraftKey(projectID)
+		key := agentchat.UnboundDraftKey(projectID)
 		if entry, ok := buildPersistedComposerDraftFromPane(key, "", projectID, &tmp, a.composerDraftsNow().UnixMilli()); ok {
 			if a.setPersistedComposerDraft(key, entry, true) {
 				a.flushComposerDraftsNow()
@@ -466,6 +477,9 @@ func (a *app) runCreateSessionAndTurnRPC(plan createSessionTurnPlan) {
 			if extraCtx != "" {
 				initialTurn["extra_context"] = extraCtx
 			}
+			if req.SkipTranslation {
+				initialTurn["skip_translation"] = true
+			}
 			params["initial_turn"] = initialTurn
 		}
 		var sentGen uint64
@@ -485,8 +499,12 @@ func (a *app) runCreateSessionAndTurnRPC(plan createSessionTurnPlan) {
 		}
 		handedOpt := plan.clearCreatingPane()
 		if err != nil {
-			a.agent.providerStat.daemonErr = a.formatAppError(err)
 			plan.restoreOnError()
+			if msg, isTransErr := translationSendErrorMessage(err); isTransErr {
+				a.recordComposerTranslationSendFailure(req.BlockID, req.Prompt, false, msg)
+			} else {
+				a.agent.providerStat.daemonErr = a.formatAppError(err)
+			}
 			a.invalidateAllWindows()
 			return
 		}
@@ -540,8 +558,8 @@ func (a *app) agentSteerTurnWithOptions(req agentTurnEnqueueReq) {
 	trimmed := strings.TrimSpace(prompt)
 	providerPrompt := expandAssistantCitationsForProvider(a.canonicalizeSessionReferences(prompt))
 	cleanMedia, atts := agentNormalizeMediaAndAttachments(media, attachments)
-	cleanSkills := agentCleanSkills(skills)
-	cleanMentions := agentPruneMentions(prompt, mentions)
+	cleanSkills := agentchat.CleanSkills(skills)
+	cleanMentions := agentchat.PruneMentions(prompt, mentions)
 	if sessionID == "" || (trimmed == "" && len(cleanMedia) == 0 && len(atts) == 0 && len(cleanSkills) == 0 && len(cleanMentions) == 0) {
 		return
 	}
@@ -613,10 +631,10 @@ func (a *app) agentSteerTurnWithOptions(req agentTurnEnqueueReq) {
 		if blk := a.ensureLayout().Blocks[blockID]; blk != nil {
 			a.clearPersistedComposerDraftForPane(blk, pv)
 		} else {
-			a.clearPersistedComposerDraftByKey(agentSessionDraftKey(sessionID))
+			a.clearPersistedComposerDraftByKey(agentchat.SessionDraftKey(sessionID))
 		}
 	} else {
-		a.clearPersistedComposerDraftByKey(agentSessionDraftKey(sessionID))
+		a.clearPersistedComposerDraftByKey(agentchat.SessionDraftKey(sessionID))
 	}
 	a.invalidateAllWindows()
 
@@ -636,27 +654,7 @@ func (a *app) agentSteerTurnWithOptions(req agentTurnEnqueueReq) {
 		Media:           cleanMedia,
 		Skills:          cleanSkills,
 		Mentions:        cleanMentions,
-	}
-
-	reconcileSteerFallback := func(turnID string, steered bool) {
-		if turnID != "" && !sv.isTurnSettled(turnID) {
-			sv.activeTurnID = turnID
-		}
-		it := findAgentItemByOptKey(sv, optID)
-		if it == nil {
-			return
-		}
-		oldTurnID := it.TurnID
-		if !steered && it.Phase == "steer" {
-			it.Phase = ""
-			sv.contentSeq++
-		}
-		if turnID != "" && it.TurnID != turnID {
-			sv.unindexRenderItemID(oldTurnID, it.ID)
-			it.TurnID = turnID
-			sv.indexRenderItem(it)
-			sv.contentSeq++
-		}
+		SkipTranslation: req.skipTranslation,
 	}
 
 	sid, _ := splitServerEntityID(sessionID)
@@ -668,18 +666,14 @@ func (a *app) agentSteerTurnWithOptions(req agentTurnEnqueueReq) {
 		stageCancel()
 		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 		defer cancel()
-		var out struct {
-			Session agentsvc.Session `json:"session"`
-			TurnID  string           `json:"turn_id"`
-			Steered *bool            `json:"steered"`
-		}
+		var out agentchat.SteerTurnResult
 		err := stageErr
 		if err == nil {
 			wireOpts := opts
 			wireOpts.Attachments = wireAtts
 			wireOpts.Media = wireMedia
 			var sentGen uint64
-			_, sentGen, err = a.callAgentRPCWithGeneration(ctx, sid, "agent.turn.steer", wireOpts, &out)
+			out, sentGen, err = a.chatPort().SteerTurn(ctx, sid, wireOpts)
 			if sid != localServerID {
 				gen = sentGen
 			}
@@ -697,8 +691,7 @@ func (a *app) agentSteerTurnWithOptions(req agentTurnEnqueueReq) {
 				if removeUnacceptedOptimisticAgentItem(sv, optID) {
 					a.restoreAgentTurnDraftOnError(sessionID, blockID, prompt, atts, cleanMedia, cleanSkills, cleanMentions)
 				}
-				sv.setTurnError(a.formatAppError(err), "", "")
-				sv.contentSeq++
+				a.recordFollowUpSendError(sv, blockID, prompt, true, err)
 			} else {
 				if out.Session.Status != "" {
 					sv.status = out.Session.Status
@@ -708,11 +701,35 @@ func (a *app) agentSteerTurnWithOptions(req agentTurnEnqueueReq) {
 				if out.Steered != nil {
 					steered = *out.Steered
 				}
-				reconcileSteerFallback(out.TurnID, steered)
+				sv.reconcileSteerItem(optID, out.TurnID, steered)
 			}
 			a.invalidateAllWindows()
 		})
 	})
+}
+
+func (sv *agentSessionView) reconcileSteerItem(optID, turnID string, steered bool) {
+	if sv == nil {
+		return
+	}
+	if turnID != "" && !sv.isTurnSettled(turnID) {
+		sv.activeTurnID = turnID
+	}
+	it := findAgentItemByOptKey(sv, optID)
+	if it == nil {
+		return
+	}
+	oldTurnID := it.TurnID
+	if !steered && it.Phase == "steer" {
+		it.Phase = ""
+		sv.contentSeq++
+	}
+	if turnID != "" && it.TurnID != turnID {
+		sv.unindexRenderItemID(oldTurnID, it.ID)
+		it.TurnID = turnID
+		sv.indexRenderItem(it)
+		sv.contentSeq++
+	}
 }
 
 func (a *app) agentRespondRequest(sessionID, requestID string, decision agentsvc.RequestDecision) {
@@ -774,11 +791,7 @@ func (a *app) agentRespondRequest(sessionID, requestID string, decision agentsvc
 	a.runAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		_, err := a.callAgentRPC(ctx, sid, "agent.request.respond", map[string]any{
-			"session_id": sessionID,
-			"request_id": requestID,
-			"decision":   decision,
-		}, nil)
+		err := a.chatPort().RespondRequest(ctx, sid, sessionID, requestID, decision)
 		a.agentRunMain(func() {
 			if a.serverGenFor(sid) != gen {
 				return

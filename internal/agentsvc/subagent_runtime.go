@@ -5,7 +5,6 @@ package agentsvc
 import (
 	"bytes"
 	"encoding/json"
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 	"strings"
 	"time"
 )
@@ -44,18 +43,6 @@ func subagentCanonicalItemID(childThreadID string) string {
 	return subagentItemIDPrefix + strings.TrimSpace(childThreadID)
 }
 
-func isSubagentThreadSource(th protocol.Thread) bool {
-	if th.ParentThreadID != nil && strings.TrimSpace(*th.ParentThreadID) != "" {
-		return true
-	}
-	switch th.Source.Value.(type) {
-	case *protocol.SessionSourceSubAgent, protocol.SessionSourceSubAgent:
-		return true
-	default:
-		return false
-	}
-}
-
 func localHistoryTurnsEqual(a, b []HydrateTurn) bool {
 	if len(a) == 0 && len(b) == 0 {
 		return true
@@ -65,21 +52,27 @@ func localHistoryTurnsEqual(a, b []HydrateTurn) bool {
 	return ea == nil && eb == nil && bytes.Equal(ra, rb)
 }
 
-// SyncSubagentChildTranscript persists a Claude subagent or workflow member's projected turns
+// SyncSubagentChildTranscript persists a provider subagent or workflow member's projected turns
 // to local SQLite history when changed and emits live SessionEvents for open panes.
 func (s *Service) SyncSubagentChildTranscript(childSessionID string, turns []HydrateTurn, liveEvents []SessionEvent) {
 	sid := strings.TrimSpace(childSessionID)
 	if s == nil || sid == "" {
 		return
 	}
-	doc := s.loadLocalHistory(localHistoryNamespaceClaude, sid)
+	ns := localHistoryNamespaceClaude
+	if sess, _, ok := s.store.FindSessionAny(sid); ok {
+		if resolved, has := s.localHistoryNamespaceForSession(sess); has && resolved != localHistoryNamespaceAntigravity {
+			ns = resolved
+		}
+	}
+	doc := s.loadLocalHistory(ns, sid)
 	if !localHistoryTurnsEqual(doc.Turns, turns) {
 		cloned := make([]HydrateTurn, len(turns))
 		for i, t := range turns {
 			cloned[i] = cloneTurnForBudget(t)
 		}
 		doc.Turns = cloned
-		s.saveLocalHistory(localHistoryNamespaceClaude, sid, doc)
+		s.saveLocalHistory(ns, sid, doc)
 	}
 	for _, ev := range liveEvents {
 		ev.SessionID = sid
@@ -157,72 +150,6 @@ func (s *Service) persistUpdatedSubagentTurnItem(sessionID, turnID string, item 
 	}
 	doc.Turns[turnIdx].Items = items
 	s.saveLocalHistory(ns, sid, doc)
-}
-
-func extractSubagentMetaFromThread(th protocol.Thread) (agentPath, role, nickname string) {
-	role = strings.TrimSpace(derefString(th.AgentRole))
-	nickname = strings.TrimSpace(derefString(th.AgentNickname))
-	extractSpawn := func(sub protocol.SubAgentSource) {
-		switch sp := sub.(type) {
-		case *protocol.SubAgentSourceThreadSpawn:
-			if sp != nil {
-				agentPath = firstNonEmptyString(agentPath, strings.TrimSpace(derefString(sp.ThreadSpawn.AgentPath)))
-				role = firstNonEmptyString(role, strings.TrimSpace(derefString(sp.ThreadSpawn.AgentRole)))
-				nickname = firstNonEmptyString(nickname, strings.TrimSpace(derefString(sp.ThreadSpawn.AgentNickname)))
-			}
-		case protocol.SubAgentSourceThreadSpawn:
-			agentPath = firstNonEmptyString(agentPath, strings.TrimSpace(derefString(sp.ThreadSpawn.AgentPath)))
-			role = firstNonEmptyString(role, strings.TrimSpace(derefString(sp.ThreadSpawn.AgentRole)))
-			nickname = firstNonEmptyString(nickname, strings.TrimSpace(derefString(sp.ThreadSpawn.AgentNickname)))
-		}
-	}
-	switch src := th.Source.Value.(type) {
-	case *protocol.SessionSourceSubAgent:
-		if src != nil {
-			extractSpawn(src.SubAgent)
-		}
-	case protocol.SessionSourceSubAgent:
-		extractSpawn(src.SubAgent)
-	}
-	return agentPath, role, nickname
-}
-
-func subagentStatusFromThreadStatus(ts protocol.ThreadStatus) string {
-	switch v := ts.(type) {
-	case *protocol.ThreadStatusActive:
-		return SubagentStatusRunning
-	case protocol.ThreadStatusActive:
-		_ = v
-		return SubagentStatusRunning
-	case *protocol.ThreadStatusSystemError:
-		return SubagentStatusFailed
-	case protocol.ThreadStatusSystemError:
-		return SubagentStatusFailed
-	default:
-		return SubagentStatusCompleted
-	}
-}
-
-func mapCollabAgentStatusToSubagent(st protocol.CollabAgentStatus, currentStatus string) string {
-	switch st {
-	case protocol.CollabAgentStatusPendingInit:
-		return SubagentStatusSpawning
-	case protocol.CollabAgentStatusRunning:
-		return SubagentStatusRunning
-	case protocol.CollabAgentStatusCompleted:
-		return SubagentStatusCompleted
-	case protocol.CollabAgentStatusInterrupted:
-		return SubagentStatusInterrupted
-	case protocol.CollabAgentStatusErrored, protocol.CollabAgentStatusNotFound:
-		return SubagentStatusFailed
-	case protocol.CollabAgentStatusShutdown:
-		if currentStatus == SubagentStatusCompleted || currentStatus == SubagentStatusFailed {
-			return currentStatus
-		}
-		return SubagentStatusInterrupted
-	default:
-		return ""
-	}
 }
 
 func derefInt64Ptr(ptr *int64) int64 {
@@ -690,127 +617,5 @@ func (s *Service) syncSubagentAndEmit(p subagentSyncParams) {
 			Text:       tiCopy.Text,
 			Item:       &tiCopy,
 		})
-	}
-}
-
-func (s *Service) handleParentSubagentWireItem(sess Session, threadID, turnID string, raw protocol.ThreadItem) bool {
-	if raw == nil {
-		return false
-	}
-	sessTID := sess.ActiveNativeThreadID()
-	switch it := raw.(type) {
-	case *protocol.SubAgentActivityThreadItem:
-		if it == nil {
-			return true
-		}
-		agentPath := strings.TrimSpace(it.AgentPath)
-		childTID := strings.TrimSpace(it.AgentThreadID)
-		if it.Kind == protocol.SubAgentActivityKindInteracted || isRootAgentPath(agentPath) || childTID == "" || childTID == threadID || childTID == sessTID {
-			return true
-		}
-		var subStatus string
-		createMissing := false
-		switch it.Kind {
-		case protocol.SubAgentActivityKindStarted:
-			subStatus = SubagentStatusRunning
-			createMissing = true
-		case protocol.SubAgentActivityKindCompleted:
-			subStatus = SubagentStatusCompleted
-		case protocol.SubAgentActivityKindInterrupted:
-			subStatus = SubagentStatusInterrupted
-		}
-		model := strings.TrimSpace(derefString(it.Model))
-		effort := ""
-		if it.ReasoningEffort != nil {
-			effort = string(*it.ReasoningEffort)
-		}
-		s.syncSubagentAndEmit(subagentSyncParams{
-			parentSess:     sess,
-			parentThreadID: threadID,
-			parentTurnID:   turnID,
-			childThreadID:  childTID,
-			agentPath:      agentPath,
-			status:         subStatus,
-			model:          model,
-			modelExplicit:  model != "",
-			effort:         effort,
-			startedAtMs:    derefInt64Ptr(it.StartedAtMs),
-			completedAtMs:  derefInt64Ptr(it.CompletedAtMs),
-			createMissing:  createMissing,
-		})
-		return true
-
-	case *protocol.CollabAgentToolCallThreadItem:
-		if it == nil {
-			return true
-		}
-		senderTID := firstNonEmptyString(strings.TrimSpace(it.SenderThreadId), threadID)
-		childIDs := collectCollabChildIDs(it, senderTID, sessTID)
-		if len(childIDs) == 0 {
-			return true
-		}
-		isSpawn := it.Tool == protocol.CollabAgentToolSpawnAgent
-		prompt := strings.TrimSpace(derefString(it.Prompt))
-		model := strings.TrimSpace(derefString(it.Model))
-		effort := ""
-		if it.ReasoningEffort != nil {
-			effort = string(*it.ReasoningEffort)
-		}
-		for _, childTID := range childIDs {
-			existing, _, _ := s.store.FindSessionByThreadIDAny(childTID)
-			existingSM := subMetaVal(existing)
-			state, hasState := it.AgentsStates[childTID]
-			var subStatus string
-			if hasState {
-				subStatus = mapCollabAgentStatusToSubagent(state.Status, existingSM.Status)
-			} else if isSpawn {
-				switch it.Status {
-				case protocol.CollabAgentToolCallStatusFailed:
-					subStatus = SubagentStatusFailed
-				case protocol.CollabAgentToolCallStatusInterrupted:
-					subStatus = SubagentStatusInterrupted
-				default:
-					subStatus = SubagentStatusSpawning
-				}
-			} else {
-				switch it.Tool {
-				case protocol.CollabAgentToolCloseAgent:
-					if it.Status == protocol.CollabAgentToolCallStatusCompleted && existingSM.Status != "" && !IsSubagentSettledStatus(existingSM.Status) {
-						subStatus = SubagentStatusInterrupted
-					}
-				case protocol.CollabAgentToolInterruptAgent:
-					if it.Status == protocol.CollabAgentToolCallStatusCompleted {
-						subStatus = SubagentStatusInterrupted
-					}
-				}
-			}
-			var resultMsg string
-			if hasState && state.Message != nil {
-				resultMsg = strings.TrimSpace(*state.Message)
-			}
-			completedMs := derefInt64Ptr(it.CompletedAtMs)
-			if !IsSubagentSettledStatus(subStatus) {
-				completedMs = 0
-			}
-			s.syncSubagentAndEmit(subagentSyncParams{
-				parentSess:     sess,
-				parentThreadID: senderTID,
-				parentTurnID:   turnID,
-				childThreadID:  childTID,
-				status:         subStatus,
-				model:          model,
-				modelExplicit:  model != "",
-				effort:         effort,
-				prompt:         prompt,
-				result:         resultMsg,
-				startedAtMs:    derefInt64Ptr(it.StartedAtMs),
-				completedAtMs:  completedMs,
-				createMissing:  isSpawn,
-			})
-		}
-		return true
-
-	default:
-		return false
 	}
 }

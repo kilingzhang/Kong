@@ -130,6 +130,7 @@ func (a *app) stopScreensaver(now time.Time) {
 	}
 	a.subsystems.screensaver.lastMoveWaveAt = time.Time{}
 	a.syncScreensaverMenus()
+	a.markVisibleActiveSessionRead()
 	a.refreshMain()
 }
 

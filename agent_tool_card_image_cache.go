@@ -9,7 +9,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"os"
 	"path/filepath"
 	"strings"
@@ -134,9 +134,9 @@ func isKongdNotFoundErr(err error) bool {
 	if err == nil {
 		return false
 	}
-	var apiErr *kongd.APIError
+	var apiErr *kongrpc.APIError
 	if errors.As(err, &apiErr) {
-		return apiErr.Status == 404 || apiErr.Code == kongd.ErrCodeNotFound
+		return apiErr.Status == 404 || apiErr.Code == kongrpc.ErrCodeNotFound
 	}
 	return false
 }
@@ -162,7 +162,7 @@ func (a *app) readNodeImageBytes(serverID, path string, maxBytes int64) (data []
 
 func (a *app) readNodeImagePreviewBytes(serverID, path string, maxBytes int64, preferPreview bool) (remoteImageFetchResult, error) {
 	if !a.hasControlBackendFor(serverID) {
-		return remoteImageFetchResult{transientErr: true}, kongd.ErrNotConnected
+		return remoteImageFetchResult{transientErr: true}, kongrpc.ErrNotConnected
 	}
 	remoteImageFetchSem <- struct{}{}
 	defer func() { <-remoteImageFetchSem }()

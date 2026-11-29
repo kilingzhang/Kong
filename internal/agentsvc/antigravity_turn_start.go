@@ -366,8 +366,9 @@ func (s *Service) runAntigravityPromptGoroutine(
 					return
 				case <-ticker.C:
 					// Match T3 Code promptInactivityPaused: pause watchdog while waiting on
-					// approvals/elicitations or while any foreground tool/subagent is open.
-					if s.pendingCountForSession(ts.sessionID) > 0 || ts.hasOpenForegroundTools() {
+					// approvals/elicitations, any open foreground tool/subagent, or a finite
+					// non-daemon background tool still executing inside this open session/prompt.
+					if s.pendingCountForSession(ts.sessionID) > 0 || ts.hasOpenForegroundTools() || ts.hasOpenActiveBackgroundTools(time.Now()) {
 						ts.touchActivity()
 						continue
 					}
@@ -426,4 +427,27 @@ func antigravityAutoResumePrompt(outcome *usagesvc.AntigravityTurnErrorOutcome, 
 		return "continue"
 	}
 	return ""
+}
+
+func (ts *agyActiveTurnState) hasOpenActiveBackgroundTools(now time.Time) bool {
+	if ts == nil {
+		return false
+	}
+	maxDur := agyDetachedCommandMaxDuration
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	for i := len(ts.items) - 1; i >= 0; i-- {
+		it := ts.items[i]
+		if !isAntigravityDetachableBackgroundItem(it) || ts.toolIsDaemonByID[it.ID] {
+			continue
+		}
+		if maxDur > 0 {
+			startedAt := time.UnixMilli(firstNonZeroInt64(it.StartedAtMs, ts.startedAtMs))
+			if !startedAt.IsZero() && now.Sub(startedAt) >= maxDur {
+				continue
+			}
+		}
+		return true
+	}
+	return false
 }

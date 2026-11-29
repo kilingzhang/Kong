@@ -5,11 +5,12 @@ package kongd
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/kongrpc"
 )
 
-func (s *Server) dispatchCLIRuntimeMethod(ctx context.Context, _ *controlConn, method string, _ json.RawMessage) (json.RawMessage, *APIError) {
+func (s *Server) dispatchCLIRuntimeMethod(ctx context.Context, _ *controlConn, method string, _ json.RawMessage) (json.RawMessage, *kongrpc.APIError) {
 	if s.agent == nil {
-		return nil, NewAPIError(ErrCodeInternal, 500, "runtime service unavailable")
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, "runtime service unavailable")
 	}
 
 	switch method {
@@ -38,6 +39,6 @@ func (s *Server) dispatchCLIRuntimeMethod(ctx context.Context, _ *controlConn, m
 		return marshalResp(st)
 
 	default:
-		return nil, NewAPIError(ErrCodeMethodNotFound, 404, "unknown kong cli method: "+method)
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeMethodNotFound, 404, "unknown kong cli method: "+method)
 	}
 }

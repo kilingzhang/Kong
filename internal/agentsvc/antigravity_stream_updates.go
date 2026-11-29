@@ -258,37 +258,37 @@ type agyRawToolUpdate struct {
 	Meta map[string]any `json:"_meta,omitempty"`
 }
 
-func (s *Service) applyAntigravityPlanEntries(ts *agyActiveTurnState, entries []agyPlanEntry) {
-	if ts == nil || len(entries) == 0 {
-		return
-	}
+func formatAntigravityPlanLines(entries []agyPlanEntry) string {
 	var lines []string
-	allCompleted := true
 	for _, e := range entries {
 		c := strings.TrimSpace(e.Content)
 		if c == "" {
 			continue
 		}
-		switch e.Status {
-		case "completed":
+		switch strings.ToLower(strings.TrimSpace(e.Status)) {
+		case "cancelled", "canceled", "skipped":
+			continue
+		case "completed", "done":
 			lines = append(lines, "- [x] "+c)
-		case "in_progress":
-			allCompleted = false
+		case "in_progress", "inprogress", "running":
 			lines = append(lines, "- [-] "+c)
 		default:
-			allCompleted = false
 			lines = append(lines, "- [ ] "+c)
 		}
 	}
-	if len(lines) == 0 {
+	return strings.Join(lines, "\n")
+}
+
+func (s *Service) applyAntigravityPlanEntries(ts *agyActiveTurnState, entries []agyPlanEntry) {
+	if ts == nil || len(entries) == 0 {
 		return
 	}
-	planText := strings.Join(lines, "\n")
-	planID := ts.turnID + "-plan"
-	planStatus := "running"
-	if allCompleted {
-		planStatus = "completed"
+	planText := formatAntigravityPlanLines(entries)
+	if planText == "" {
+		return
 	}
+	planID := ts.turnID + "-plan"
+	planStatus := "completed"
 
 	ts.mu.Lock()
 	var preClose *SessionEvent

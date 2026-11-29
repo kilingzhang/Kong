@@ -88,6 +88,24 @@ codesign_with_retry() {
   done
 }
 
+mygo_build_with_retry() {
+  local attempt=1
+  local max_attempts=5
+  local delay=2
+  while true; do
+    if "$@"; then
+      return 0
+    fi
+    if [ "$attempt" -ge "$max_attempts" ]; then
+      return 1
+    fi
+    echo "warning: mygo build failed (attempt ${attempt}/${max_attempts}), retrying in ${delay}s..." >&2
+    sleep "$delay"
+    attempt=$((attempt + 1))
+    delay=$((delay + 2))
+  done
+}
+
 if [ -z "$SIGN_ID" ] || [ "$SIGN_ID" = "-" ]; then
   echo "error: formal Developer ID signing identity is required (ad-hoc '-' is forbidden)" >&2
   exit 1
@@ -172,9 +190,9 @@ fi
 # release builds (--release) leave it out unless MYGO_INSPECTOR is explicitly set.
 if [ "$SKIP_BASE_BUILD" -eq 0 ]; then
   if [ "$RELEASE_BUILD" -eq 1 ] && [ -z "${MYGO_INSPECTOR:-}" ]; then
-    go tool mygo build -skip-dmg -sign "$SIGN_ID"
+    mygo_build_with_retry go tool mygo build -skip-dmg -sign "$SIGN_ID"
   else
-    MYGO_INSPECTOR="${MYGO_INSPECTOR:-1}" go tool mygo build -skip-dmg -sign "$SIGN_ID"
+    MYGO_INSPECTOR="${MYGO_INSPECTOR:-1}" mygo_build_with_retry go tool mygo build -skip-dmg -sign "$SIGN_ID"
   fi
 elif [ ! -d "$REPO_ROOT/build/darwin-arm64/Kong.app" ]; then
   echo "error: --skip-base-build requires an existing $REPO_ROOT/build/darwin-arm64/Kong.app" >&2

@@ -217,6 +217,9 @@ func (a *app) setLanguage(tag string) {
 	if a.winLifecycle.runtimeReady && !isGoTestProcess() {
 		mygo.App.SetLocale(tag)
 	}
+	if a.prefs.Developer.FakeAgentSandbox {
+		a.refreshFakeProviderStatusForServerAsync(localServerID)
+	}
 	a.refreshLocalizedChrome()
 }
 

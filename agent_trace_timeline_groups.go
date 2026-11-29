@@ -1,8 +1,10 @@
 package main
 
 import (
+	"cmp"
 	"kong/internal/agentsvc"
 	"kong/locales"
+	"slices"
 	"strings"
 )
 
@@ -12,16 +14,18 @@ func (sv *agentSessionView) cachedDisplayTurnsFor(activeTurnID string, resource 
 	}
 	diagnosis := currentAgentResourceDiagnosis(resource)
 	first, last := agentItemsBoundary(sv.items)
+	answeredLen := len(sv.disclosures.answeredUserInputs)
 	if sv.turnCache.cachedTurnsSeq == sv.contentSeq &&
 		sv.turnCache.cachedTurnsLen == len(sv.items) &&
 		sv.turnCache.cachedTurnsFirst == first &&
 		sv.turnCache.cachedTurnsLast == last &&
 		sv.turnCache.cachedTurnsActiveID == activeTurnID &&
+		sv.turnCache.cachedTurnsAnsweredLen == answeredLen &&
 		sv.turnCache.cachedResourceDiagnosis == diagnosis &&
 		sv.turnCache.cachedDisplayTurns != nil {
 		return sv.turnCache.cachedDisplayTurns
 	}
-	items := projectResourceDiagnosticAnswers(sv.projectArtideckReviews(), diagnosis)
+	items := sv.projectAnsweredUserInputs(projectResourceDiagnosticAnswers(sv.projectArtideckReviews(), diagnosis))
 	turns := groupAgentDisplayTurns(groupAgentTurnSegments(items, activeTurnID))
 	labels := make([]string, len(turns))
 	for i, turn := range turns {
@@ -32,10 +36,139 @@ func (sv *agentSessionView) cachedDisplayTurnsFor(activeTurnID string, resource 
 	sv.turnCache.cachedTurnsFirst = first
 	sv.turnCache.cachedTurnsLast = last
 	sv.turnCache.cachedTurnsActiveID = activeTurnID
+	sv.turnCache.cachedTurnsAnsweredLen = answeredLen
 	sv.turnCache.cachedResourceDiagnosis = diagnosis
 	sv.turnCache.cachedDisplayTurns = turns
 	sv.turnCache.cachedTurnLabels = labels
 	return turns
+}
+
+func (sv *agentSessionView) projectAnsweredUserInputs(items []*agentRenderItem) []*agentRenderItem {
+	if sv == nil || len(sv.disclosures.answeredUserInputs) == 0 || len(items) == 0 {
+		return items
+	}
+	existingIDs := make(map[string]bool)
+	presentTurnIDs := make(map[string]bool)
+	for _, it := range items {
+		if it == nil {
+			continue
+		}
+		if it.TurnID != "" {
+			presentTurnIDs[it.TurnID] = true
+		}
+		if it.Kind == agentsvc.TurnItemKindAnsweredInput {
+			markAnsweredInputItemSeen(existingIDs, it)
+		}
+	}
+	type pendingRec struct {
+		id  string
+		rec agentAnsweredUserInput
+	}
+	var missing []pendingRec
+	for id, rec := range sv.disclosures.answeredUserInputs {
+		if existingIDs[id] || rec.TurnID == "" || !presentTurnIDs[rec.TurnID] || len(rec.Questions) == 0 {
+			continue
+		}
+		missing = append(missing, pendingRec{id: id, rec: rec})
+	}
+	if len(missing) == 0 {
+		return items
+	}
+	slices.SortStableFunc(missing, func(a, b pendingRec) int {
+		if !a.rec.At.Equal(b.rec.At) {
+			if a.rec.At.Before(b.rec.At) {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Compare(a.id, b.id)
+	})
+
+	out := slices.Clone(items)
+	for _, entry := range missing {
+		rec := entry.rec
+		qsCopy, masked := maskAgentAnsweredUserInput(rec.Questions, rec.Answers)
+		var atMs int64
+		if !rec.At.IsZero() {
+			atMs = rec.At.UnixMilli()
+		}
+		synth := &agentRenderItem{
+			ID:            agentsvc.AnsweredInputTurnItemID(entry.id),
+			TurnID:        rec.TurnID,
+			Kind:          agentsvc.TurnItemKindAnsweredInput,
+			Status:        "completed",
+			StartedAtMs:   atMs,
+			CompletedAtMs: atMs,
+			Completed:     true,
+			AnsweredInput: &agentsvc.AnsweredInputRecord{
+				ID:        entry.id,
+				TurnID:    rec.TurnID,
+				ItemID:    rec.ItemID,
+				AtMs:      atMs,
+				Questions: qsCopy,
+				Answers:   masked,
+			},
+		}
+		out = insertProjectedAnsweredInputItem(out, synth, rec)
+	}
+	return out
+}
+
+func insertProjectedAnsweredInputItem(items []*agentRenderItem, synth *agentRenderItem, rec agentAnsweredUserInput) []*agentRenderItem {
+	start, end := -1, -1
+	for i, it := range items {
+		if it != nil && it.TurnID == rec.TurnID {
+			if start < 0 {
+				start = i
+			}
+			end = i + 1
+		}
+	}
+	if start < 0 {
+		return append(items, synth)
+	}
+	insertFloor := start
+	for insertFloor < end && items[insertFloor] != nil && items[insertFloor].Kind == "user" {
+		insertFloor++
+	}
+	insIdx := -1
+	if rec.ItemID != "" {
+		for i := start; i < end; i++ {
+			if items[i] != nil && items[i].ID == rec.ItemID {
+				insIdx = max(insertFloor, i+1)
+				break
+			}
+		}
+	}
+	if insIdx < 0 && !rec.At.IsZero() {
+		if atMs := rec.At.UnixMilli(); atMs > 0 {
+			for i := insertFloor; i < end; i++ {
+				it := items[i]
+				if it == nil {
+					continue
+				}
+				itemTS := it.CompletedAtMs
+				if itemTS <= 0 {
+					itemTS = it.StartedAtMs
+				}
+				if itemTS > 0 && itemTS > atMs {
+					insIdx = i
+					break
+				}
+			}
+		}
+	}
+	if insIdx < 0 {
+		insIdx = end
+		for i := insertFloor; i < end; i++ {
+			it := items[i]
+			if it != nil && it.Kind == "assistant" && it.Phase != "commentary" {
+				insIdx = i
+				break
+			}
+		}
+	}
+	return slices.Insert(items, insIdx, synth)
 }
 
 func (sv *agentSessionView) ensureTraceCache(activeTurnID string) {
@@ -92,7 +225,7 @@ func (sv *agentSessionView) cachedTimelineGroupsFor(traceKey string, seg agentTu
 				case agentTimelineTools:
 					stillRunning := false
 					for _, it := range groups[i].items {
-						if it != nil && it.Kind != "thought" && (!it.Completed || it.Status == "running") {
+						if it != nil && it.Kind != "thought" && !(it.Kind == "plan" && it.Source != "proposed") && (!it.Completed || it.Status == "running") {
 							stillRunning = true
 							break
 						}
@@ -146,6 +279,7 @@ func analyzeAgentTurnTrace(sv *agentSessionView, seg agentTurnSegment) agentTurn
 		// Background commands keep running after their turn; they must not keep
 		// the whole trace in its live layout once the turn has settled.
 		itemRunning := (!it.Completed || it.Status == "running") &&
+			!(it.Kind == "plan" && it.Source != "proposed") &&
 			!(answerReady && it.Kind == "thought") &&
 			!agentItemBackgroundRunning(it)
 		if itemRunning {
@@ -193,20 +327,79 @@ func agentBackgroundRunningItems(items []*agentRenderItem) []*agentRenderItem {
 	return out
 }
 
-func agentTurnHasFinalAnswer(sv *agentSessionView, turnID string) bool {
-	if sv == nil || turnID == "" {
+func agentSubTurnHasFinalAnswer(sv *agentSessionView, turnID string, planItem *agentRenderItem) bool {
+	if sv == nil || planItem == nil {
 		return false
 	}
-	if sv.useMetaCache() {
-		sv.ensureTurnMetaCache()
-		return sv.turnCache.turnHasFinalCache[turnID]
+	planIdx := -1
+	for i, it := range sv.items {
+		if it == planItem {
+			planIdx = i
+			break
+		}
+		if planIdx < 0 && planItem.ID != "" && it != nil && it.ID == planItem.ID {
+			planIdx = i
+		}
 	}
-	for _, it := range sv.items {
-		if it != nil && it.TurnID == turnID && it.Kind == "assistant" && it.Phase != "commentary" && strings.TrimSpace(it.Text) != "" {
+	if planIdx < 0 {
+		return false
+	}
+	isFinalAssistant := func(it *agentRenderItem) bool {
+		return (turnID == "" || it.TurnID == turnID) &&
+			it.Kind == "assistant" && it.Phase != "commentary" && strings.TrimSpace(it.Text) != ""
+	}
+	for i := planIdx - 1; i >= 0; i-- {
+		it := sv.items[i]
+		if it == nil {
+			continue
+		}
+		if it.Kind == "user" || (turnID != "" && it.TurnID != "" && it.TurnID != turnID) {
+			break
+		}
+		if isFinalAssistant(it) {
+			return true
+		}
+	}
+	for i := planIdx + 1; i < len(sv.items); i++ {
+		it := sv.items[i]
+		if it == nil {
+			continue
+		}
+		if it.Kind == "user" || (turnID != "" && it.TurnID != "" && it.TurnID != turnID) {
+			break
+		}
+		if isFinalAssistant(it) {
 			return true
 		}
 	}
 	return false
+}
+
+func agentGroupCollapsedDeliverableItems(items []*agentRenderItem) []*agentRenderItem {
+	var out []*agentRenderItem
+	for _, it := range items {
+		if it == nil || agentItemBackgroundRunning(it) {
+			continue
+		}
+		if !it.Completed || it.Status == "running" {
+			continue
+		}
+		switch it.Kind {
+		case "image_gen":
+			if len(it.Media) > 0 || strings.TrimSpace(it.Output) != "" {
+				out = append(out, it)
+			}
+		case "review_exited":
+			if agentTraceItemHasBody(it) {
+				out = append(out, it)
+			}
+		case "command":
+			if it.Source == "user_shell" || it.Source == "userShell" {
+				out = append(out, it)
+			}
+		}
+	}
+	return out
 }
 
 // codexCollapsedDeliverableItems returns completed deliverable steps that must
@@ -214,7 +407,6 @@ func agentTurnHasFinalAnswer(sv *agentSessionView, turnID string) bool {
 // disappearing into the trace disclosure.
 func agentCollapsedDeliverableItems(sv *agentSessionView, seg agentTurnSegment) []*agentRenderItem {
 	var out []*agentRenderItem
-	allowProposedPlan := seg.answerItem == nil && !agentTurnHasFinalAnswer(sv, seg.turnID)
 	for _, it := range seg.traceItems {
 		if it == nil || agentItemBackgroundRunning(it) {
 			continue
@@ -237,7 +429,8 @@ func agentCollapsedDeliverableItems(sv *agentSessionView, seg agentTurnSegment) 
 				out = append(out, it)
 			}
 		case "plan":
-			if allowProposedPlan && it.Source == "proposed" && strings.TrimSpace(it.Text) != "" {
+			if seg.answerItem == nil && !seg.isPostAnswerTail && it.Source == "proposed" &&
+				strings.TrimSpace(it.Text) != "" && !agentSubTurnHasFinalAnswer(sv, seg.turnID, it) {
 				out = append(out, it)
 			}
 		}
@@ -290,6 +483,21 @@ func agentTraceSummaryLabel(tx locales.Messages, items []*agentRenderItem) strin
 // thinking block when no tools occurred in that span), so short intermediate
 // thoughts never split a multi-step tool phase into noisy alternating rows.
 func buildAgentTimelineGroups(items []*agentRenderItem) []agentTimelineGroup {
+	var coveredAskItemIDs map[string]bool
+	for _, it := range items {
+		if it == nil || it.Kind != agentsvc.TurnItemKindAnsweredInput || it.AnsweredInput == nil {
+			continue
+		}
+		if coveredAskItemIDs == nil {
+			coveredAskItemIDs = make(map[string]bool, 4)
+		}
+		if it.AnsweredInput.ItemID != "" {
+			coveredAskItemIDs[it.AnsweredInput.ItemID] = true
+		}
+		if it.AnsweredInput.ID != "" {
+			coveredAskItemIDs[it.AnsweredInput.ID] = true
+		}
+	}
 	var groups []agentTimelineGroup
 	var span []*agentRenderItem
 	var subagentSpan []*agentRenderItem
@@ -297,68 +505,14 @@ func buildAgentTimelineGroups(items []*agentRenderItem) []agentTimelineGroup {
 		if len(subagentSpan) == 0 {
 			return
 		}
-		batch := make([]*agentRenderItem, len(subagentSpan))
-		copy(batch, subagentSpan)
-		running := false
-		var minStart, maxEnd, maxDur int64
-		for _, it := range batch {
-			if agentsvc.IsSubagentActiveStatus(it.Status) || !it.Completed {
-				running = true
-			}
-			if it.StartedAtMs > 0 && (minStart == 0 || it.StartedAtMs < minStart) {
-				minStart = it.StartedAtMs
-			}
-			if it.CompletedAtMs > maxEnd {
-				maxEnd = it.CompletedAtMs
-			}
-			if it.DurationMs > maxDur {
-				maxDur = it.DurationMs
-			}
-		}
-		durMs := maxDur
-		if minStart > 0 && maxEnd > minStart {
-			durMs = maxEnd - minStart
-		}
-		groups = append(groups, agentTimelineGroup{
-			kind:       agentTimelineSubagents,
-			key:        agentItemKey(batch[0]),
-			items:      batch,
-			running:    running,
-			durationMs: durMs,
-		})
+		groups = append(groups, buildTimelineSubagentGroup(subagentSpan))
 		subagentSpan = subagentSpan[:0]
 	}
 	flushSpan := func() {
 		if len(span) == 0 {
 			return
 		}
-		toolCount := 0
-		running := false
-		var durationMs int64
-		for _, it := range span {
-			if it.Kind != "thought" {
-				toolCount++
-			}
-			if !it.Completed || it.Status == "running" {
-				running = true
-			}
-			if it.DurationMs > 0 {
-				durationMs += it.DurationMs
-			}
-		}
-		kind := agentTimelineThinking
-		if toolCount > 0 {
-			kind = agentTimelineTools
-		}
-		batch := make([]*agentRenderItem, len(span))
-		copy(batch, span)
-		groups = append(groups, agentTimelineGroup{
-			kind:       kind,
-			key:        agentItemKey(batch[0]),
-			items:      batch,
-			running:    running,
-			durationMs: durationMs,
-		})
+		groups = append(groups, buildTimelineWorkGroup(span))
 		span = span[:0]
 	}
 	appendText := func(it *agentRenderItem) {
@@ -414,11 +568,42 @@ func buildAgentTimelineGroups(items []*agentRenderItem) []agentTimelineGroup {
 				running:    false,
 				durationMs: it.DurationMs,
 			})
+		case agentsvc.TurnItemKindAnsweredInput:
+			if it.AnsweredInput == nil || len(it.AnsweredInput.Questions) == 0 {
+				continue
+			}
+			flushSpan()
+			flushSubagents()
+			groups = append(groups, agentTimelineGroup{
+				kind:       agentTimelineAnsweredInput,
+				key:        agentItemKey(it),
+				items:      []*agentRenderItem{it},
+				running:    false,
+				durationMs: it.DurationMs,
+			})
+		case "plan":
+			if strings.TrimSpace(it.Text) == "" && !it.detailMeta.DetailTruncated {
+				continue
+			}
+			flushSpan()
+			flushSubagents()
+			planRunning := it.Source == "proposed" && (!it.Completed || it.Status == "running")
+			groups = append(groups, agentTimelineGroup{
+				kind:       agentTimelineTools,
+				key:        agentItemKey(it),
+				items:      []*agentRenderItem{it},
+				running:    planRunning,
+				durationMs: it.DurationMs,
+			})
 		case "user_input", "userInput":
 			// The answered question card is the canonical representation; the
 			// raw tool item may contain a secret answer and must never render.
 			continue
 		default:
+			if it.Kind == "mcp_tool" && strings.EqualFold(strings.TrimSpace(it.ToolName), "AskUserQuestion") &&
+				it.ID != "" && coveredAskItemIDs[it.ID] {
+				continue
+			}
 			if agentIsToolTraceItem(it) {
 				flushSubagents()
 				span = append(span, it)
@@ -429,6 +614,73 @@ func buildAgentTimelineGroups(items []*agentRenderItem) []agentTimelineGroup {
 	}
 	flushSpan()
 	flushSubagents()
+	settleSupersededThinkingGroups(groups)
+	return groups
+}
+
+func buildTimelineSubagentGroup(subagentSpan []*agentRenderItem) agentTimelineGroup {
+	batch := make([]*agentRenderItem, len(subagentSpan))
+	copy(batch, subagentSpan)
+	running := false
+	var minStart, maxEnd, maxDur int64
+	for _, it := range batch {
+		if agentsvc.IsSubagentActiveStatus(it.Status) || !it.Completed {
+			running = true
+		}
+		if it.StartedAtMs > 0 && (minStart == 0 || it.StartedAtMs < minStart) {
+			minStart = it.StartedAtMs
+		}
+		if it.CompletedAtMs > maxEnd {
+			maxEnd = it.CompletedAtMs
+		}
+		if it.DurationMs > maxDur {
+			maxDur = it.DurationMs
+		}
+	}
+	durMs := maxDur
+	if minStart > 0 && maxEnd > minStart {
+		durMs = maxEnd - minStart
+	}
+	return agentTimelineGroup{
+		kind:       agentTimelineSubagents,
+		key:        agentItemKey(batch[0]),
+		items:      batch,
+		running:    running,
+		durationMs: durMs,
+	}
+}
+
+func buildTimelineWorkGroup(span []*agentRenderItem) agentTimelineGroup {
+	toolCount := 0
+	running := false
+	var durationMs int64
+	for _, it := range span {
+		if it.Kind != "thought" {
+			toolCount++
+		}
+		if !(it.Kind == "plan" && it.Source != "proposed") && (!it.Completed || it.Status == "running") {
+			running = true
+		}
+		if it.DurationMs > 0 {
+			durationMs += it.DurationMs
+		}
+	}
+	kind := agentTimelineThinking
+	if toolCount > 0 {
+		kind = agentTimelineTools
+	}
+	batch := make([]*agentRenderItem, len(span))
+	copy(batch, span)
+	return agentTimelineGroup{
+		kind:       kind,
+		key:        agentItemKey(batch[0]),
+		items:      batch,
+		running:    running,
+		durationMs: durationMs,
+	}
+}
+
+func settleSupersededThinkingGroups(groups []agentTimelineGroup) {
 	// Thinking can only be live at the head of the turn, and only a later step
 	// that has itself finished proves the model moved past it. At that point a
 	// still-running thought means its item_completed notification was lost, so
@@ -455,7 +707,7 @@ func buildAgentTimelineGroups(items []*agentRenderItem) []agentTimelineGroup {
 		}
 		liveTool := false
 		for _, it := range groups[i].items {
-			if it.Kind == "thought" {
+			if it.Kind == "thought" || (it.Kind == "plan" && it.Source != "proposed") {
 				continue
 			}
 			if !it.Completed || it.Status == "running" {
@@ -467,7 +719,6 @@ func buildAgentTimelineGroups(items []*agentRenderItem) []agentTimelineGroup {
 			groups[i].running = false
 		}
 	}
-	return groups
 }
 
 func (sv *agentSessionView) timelineGroupState(key string) *agentTimelineGroupState {

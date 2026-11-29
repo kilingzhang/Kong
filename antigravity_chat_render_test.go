@@ -98,6 +98,23 @@ func TestRenderAntigravityAskCard(t *testing.T) {
 	tt.Frame()
 	writeRender(t, dir, "ag-ask-card-answered.png", tt)
 
+	sv.items = append(sv.items,
+		&agentRenderItem{
+			ID: "th-ask-timeline", TurnID: "t1", Kind: "thought", Completed: true, Status: "completed",
+			DurationMs: 1200, ThoughtText: "Preparing deployment targets.",
+		},
+		&agentRenderItem{
+			ID: "ans-ask-timeline", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed",
+			Text: "Deployment target updated to **Staging** with your secret stored.",
+		},
+	)
+	sv.contentSeq++
+	tt.Frame()
+	tt.Advance(260 * time.Millisecond)
+	tt.Frame()
+	writeRender(t, dir, "ag-ask-card-timeline.png", tt)
+
+	sv.items = sv.items[:1]
 	sv.disclosures.answeredUserInputs = nil
 	sv.pendingRequests = []agentsvc.PendingRequest{{
 		ID:        "req-ask-multi",

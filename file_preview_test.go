@@ -2,6 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui/markdown"
+	"kong/internal/kongrpc"
 )
 
 import (
@@ -955,10 +956,10 @@ func TestRemoteAgentInlineCodeFileLinkOpensRightSplit(t *testing.T) {
 	a.prefs.Interface.Language = "zh-Hans"
 	a.prefs.Interface.Scheme = 1
 	a.server.connected = true
-	a.server.status = kongd.ServerStatus{Running: true, HostID: "local-host"}
+	a.server.status = kongrpc.ServerStatus{Running: true, HostID: "local-host"}
 
-	hostARec := kongd.HostRecord{ID: "host-a", Label: "offline-box"}
-	hostBRec := kongd.HostRecord{ID: "gpu-box", Label: "lab-pc-01", Endpoints: []string{"unix://" + host.socket}}
+	hostARec := kongrpc.HostRecord{ID: "host-a", Label: "offline-box"}
+	hostBRec := kongrpc.HostRecord{ID: "gpu-box", Label: "lab-pc-01", Endpoints: []string{"unix://" + host.socket}}
 	remoteStatus := host.status
 	remoteStatus.HostID = "remote-gpu-host"
 
@@ -968,11 +969,11 @@ func TestRemoteAgentInlineCodeFileLinkOpensRightSplit(t *testing.T) {
 	sessB := agentsvc.Session{ID: "sess-b", ProjectID: "proj-b", Title: "Remote session"}
 
 	a.gw.mu.Lock()
-	a.gw.hosts = []kongd.HostRecord{hostARec, hostBRec}
+	a.gw.hosts = []kongrpc.HostRecord{hostARec, hostBRec}
 	a.gw.nodes["host-a"] = &meshNodeState{serverConnState: serverConnState{
 		record:    hostARec,
 		connected: false,
-		status:    kongd.ServerStatus{HostID: "remote-a-host"},
+		status:    kongrpc.ServerStatus{HostID: "remote-a-host"},
 		agentIndex: qualifyAgentIndex("host-a", agentsvc.IndexSnapshot{
 			Projects: []agentsvc.Project{projA},
 			Sessions: []agentsvc.Session{sessA},
@@ -1064,7 +1065,7 @@ func TestRemoteAgentCodeLinkStatRespectsBackoffAndCachesBadRequest(t *testing.T)
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	t.Setenv("KONG_STATE_DIR", t.TempDir())
 
-	cfg, err := kongd.ResolveConfig(kongd.Config{StateDir: t.TempDir()})
+	cfg, err := kongrpc.ResolveConfig(kongrpc.Config{StateDir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1073,17 +1074,17 @@ func TestRemoteAgentCodeLinkStatRespectsBackoffAndCachesBadRequest(t *testing.T)
 		t.Fatal(err)
 	}
 	var statCalls atomic.Int32
-	srv.RegisterMethod("fs.stat", "test stat", false, func(_ context.Context, _ kongd.Principal, payload json.RawMessage) (any, *kongd.APIError) {
-		var in kongd.FSStatInput
+	srv.RegisterMethod("fs.stat", "test stat", false, func(_ context.Context, _ kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
+		var in kongrpc.FSStatInput
 		_ = json.Unmarshal(payload, &in)
 		statCalls.Add(1)
 		switch in.Path {
 		case "/bad-path":
-			return nil, kongd.NewAPIError("bad_request", 400, "invalid stat path")
+			return nil, kongrpc.NewAPIError("bad_request", 400, "invalid stat path")
 		case "/transient-err":
-			return nil, kongd.NewAPIError("internal_error", 500, "temporary stat failure")
+			return nil, kongrpc.NewAPIError("internal_error", 500, "temporary stat failure")
 		default:
-			return kongd.FSStatOutput{Path: in.Path, Exists: true, Kind: "file"}, nil
+			return kongrpc.FSStatOutput{Path: in.Path, Exists: true, Kind: "file"}, nil
 		}
 	})
 
@@ -1096,12 +1097,12 @@ func TestRemoteAgentCodeLinkStatRespectsBackoffAndCachesBadRequest(t *testing.T)
 	})
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		if st, pErr := kongd.ProbeStatus(ctx, cfg.SocketPath); pErr == nil && st.Running {
+		if st, pErr := kongrpc.ProbeStatus(ctx, cfg.SocketPath); pErr == nil && st.Running {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
-	cli, boot, err := kongd.Connect(context.Background(), kongd.ClientOptions{
+	cli, boot, err := kongrpc.Connect(context.Background(), kongrpc.ClientOptions{
 		Config:      cfg,
 		ClientLabel: "stat-backoff-test",
 		AutoStart:   false,
@@ -1113,12 +1114,12 @@ func TestRemoteAgentCodeLinkStatRespectsBackoffAndCachesBadRequest(t *testing.T)
 
 	a := newApp()
 	a.server.connected = true
-	a.server.status = kongd.ServerStatus{Running: true, HostID: "local-host"}
+	a.server.status = kongrpc.ServerStatus{Running: true, HostID: "local-host"}
 	remoteStatus := boot.ServerStatus
 	remoteStatus.HostID = "remote-stat-host"
-	hostRec := kongd.HostRecord{ID: "gpu-box", Label: "gpu-box", Endpoints: []string{"unix://" + cfg.SocketPath}}
+	hostRec := kongrpc.HostRecord{ID: "gpu-box", Label: "gpu-box", Endpoints: []string{"unix://" + cfg.SocketPath}}
 	a.gw.mu.Lock()
-	a.gw.hosts = []kongd.HostRecord{hostRec}
+	a.gw.hosts = []kongrpc.HostRecord{hostRec}
 	a.gw.nodes["gpu-box"] = &meshNodeState{serverConnState: serverConnState{
 		record:        hostRec,
 		client:        cli,

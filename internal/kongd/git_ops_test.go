@@ -4,6 +4,7 @@ package kongd
 
 import (
 	"context"
+	"kong/internal/kongrpc"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -83,7 +84,7 @@ func TestGitSummaryBranchesCheckoutDiffAndActions(t *testing.T) {
 	}
 
 	// Untracked file unified diff synthesis.
-	uDiff, err := GitDiff(ctx, FSGitDiffInput{
+	uDiff, err := GitDiff(ctx, kongrpc.FSGitDiffInput{
 		Path:             repoDir,
 		File:             "notes.txt",
 		BaseRef:          "HEAD",
@@ -97,11 +98,11 @@ func TestGitSummaryBranchesCheckoutDiffAndActions(t *testing.T) {
 	}
 
 	// Generate deterministic commit message, commit & push to bare remote.
-	genOut, err := GitAction(ctx, FSGitActionInput{Path: repoDir, Action: "generate_message"}, nil)
+	genOut, err := GitAction(ctx, kongrpc.FSGitActionInput{Path: repoDir, Action: "generate_message"}, nil)
 	if err != nil || strings.TrimSpace(genOut.GeneratedMessage) == "" {
 		t.Fatalf("expected generated commit message, got out=%+v err=%v", genOut, err)
 	}
-	pushOut, err := GitAction(ctx, FSGitActionInput{
+	pushOut, err := GitAction(ctx, kongrpc.FSGitActionInput{
 		Path:     repoDir,
 		Action:   "commit_push",
 		Message:  "feat: add notes and update readme",
@@ -127,14 +128,14 @@ func TestGitSummaryBranchesCheckoutDiffAndActions(t *testing.T) {
 	}
 
 	// Create branch, edit on branch, verify base comparison against main, then switch back.
-	coOut, err := GitCheckout(ctx, FSGitCheckoutInput{Path: repoDir, Branch: "feat/demo", Create: true})
+	coOut, err := GitCheckout(ctx, kongrpc.FSGitCheckoutInput{Path: repoDir, Branch: "feat/demo", Create: true})
 	if err != nil || coOut.Branch != "feat/demo" {
 		t.Fatalf("checkout create failed: out=%+v err=%v", coOut, err)
 	}
 	if err := os.WriteFile(filepath.Join(repoDir, "feature.go"), []byte("package main\nfunc demo() {}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := GitAction(ctx, FSGitActionInput{
+	if _, err := GitAction(ctx, kongrpc.FSGitActionInput{
 		Path:     repoDir,
 		Action:   "commit",
 		Message:  "feat: add demo",
@@ -156,7 +157,7 @@ func TestGitSummaryBranchesCheckoutDiffAndActions(t *testing.T) {
 		t.Fatalf("unexpected branches output: %+v err=%v", brList, err)
 	}
 
-	if _, err := GitCheckout(ctx, FSGitCheckoutInput{Path: repoDir, Branch: "main"}); err != nil {
+	if _, err := GitCheckout(ctx, kongrpc.FSGitCheckoutInput{Path: repoDir, Branch: "main"}); err != nil {
 		t.Fatalf("checkout back to main failed: %v", err)
 	}
 }
@@ -171,7 +172,7 @@ func TestGitAndProjectScriptsRPCRoundTrip(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	client, _, err := Connect(ctx, ClientOptions{
+	client, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
 		Config:      resolved,
 		ClientLabel: "git-rpc-test",
 		AutoStart:   true,
@@ -181,12 +182,12 @@ func TestGitAndProjectScriptsRPCRoundTrip(t *testing.T) {
 	}
 	defer client.Close(ctx)
 
-	sum, err := client.FSGitSummary(ctx, FSGitSummaryInput{Path: repoDir, BaseRef: "HEAD"})
+	sum, err := client.FSGitSummary(ctx, kongrpc.FSGitSummaryInput{Path: repoDir, BaseRef: "HEAD"})
 	if err != nil || !sum.IsRepo || sum.ChangedFiles != 1 || sum.TotalAdditions != 1 {
 		t.Fatalf("FSGitSummary mismatch: sum=%+v err=%v", sum, err)
 	}
 
-	diff, err := client.FSGitDiff(ctx, FSGitDiffInput{Path: repoDir, File: "rpc.txt", BaseRef: "HEAD", IncludeUntracked: true})
+	diff, err := client.FSGitDiff(ctx, kongrpc.FSGitDiffInput{Path: repoDir, File: "rpc.txt", BaseRef: "HEAD", IncludeUntracked: true})
 	if err != nil || !strings.Contains(diff.Diff, "+hello rpc") {
 		t.Fatalf("FSGitDiff mismatch: diff=%+v err=%v", diff, err)
 	}
@@ -196,12 +197,12 @@ func TestGitAndProjectScriptsRPCRoundTrip(t *testing.T) {
 		t.Fatalf("FSGitBranches mismatch: branches=%+v err=%v", branches, err)
 	}
 
-	co, err := client.FSGitCheckout(ctx, FSGitCheckoutInput{Path: repoDir, Branch: "feat/rpc", Create: true})
+	co, err := client.FSGitCheckout(ctx, kongrpc.FSGitCheckoutInput{Path: repoDir, Branch: "feat/rpc", Create: true})
 	if err != nil || co.Branch != "feat/rpc" {
 		t.Fatalf("FSGitCheckout mismatch: co=%+v err=%v", co, err)
 	}
 
-	act, err := client.FSGitAction(ctx, FSGitActionInput{
+	act, err := client.FSGitAction(ctx, kongrpc.FSGitActionInput{
 		Path:     repoDir,
 		Action:   "commit_push",
 		Message:  "feat: rpc test commit",
@@ -244,7 +245,7 @@ func TestGitSelectiveFilesAutoMessageFeatureBranchAndFileScripts(t *testing.T) {
 	}
 
 	// Selective commit on a new feature branch with empty message (auto-generated).
-	act, err := GitAction(ctx, FSGitActionInput{
+	act, err := GitAction(ctx, kongrpc.FSGitActionInput{
 		Path:          repoDir,
 		Action:        "commit",
 		Message:       "",

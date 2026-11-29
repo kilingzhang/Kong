@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"kong/internal/agentsvc"
+	"kong/internal/kongrpc"
 	"log"
 	"net/http"
 	"os"
@@ -30,27 +31,27 @@ const (
 	extShimMarkerPrefix       = "# Written by Kong Extension Manager: plugin="
 	extOpenHelperName         = "__kong_ext_open"
 	extArtideckHookHelperName = "__kong_artideck_hook"
-	maxExtensionArchiveBytes = 256 << 20 // 256 MiB max download/archive size
-	maxExtractedBundleBytes  = 512 << 20 // 512 MiB max extracted bundle size
-	maxExtractedBundleFiles  = 12000
-	extViewTicketTTL         = 10 * time.Minute
-	maxExtLogFileBytes       = 5 << 20
-	maxExtLogFiles           = 2
+	maxExtensionArchiveBytes  = 256 << 20 // 256 MiB max download/archive size
+	maxExtractedBundleBytes   = 512 << 20 // 512 MiB max extracted bundle size
+	maxExtractedBundleFiles   = 12000
+	extViewTicketTTL          = 10 * time.Minute
+	maxExtLogFileBytes        = 5 << 20
+	maxExtLogFiles            = 2
 )
 
 type extViewTicketEntry struct {
 	pluginID      string
 	projectRoot   string
 	sidebarAction bool
-	principal     Principal
+	principal     kongrpc.Principal
 	expiresAt     time.Time
 }
 
 // ExtensionManagerOptions configures ExtensionManager for a kongd instance.
 type ExtensionManagerOptions struct {
-	Config          Config
+	Config          kongrpc.Config
 	Logger          *log.Logger
-	TrustPolicy     *ExtensionTrustPolicy
+	TrustPolicy     *kongrpc.ExtensionTrustPolicy
 	HTTPClient      *http.Client
 	MergedPathFunc  func() string
 	OnChanged       func()
@@ -62,9 +63,9 @@ type ExtensionManagerOptions struct {
 // rollback, <StateDir>/bin shim generation, Claude skill-only view projection,
 // isolated environment wiring, process-group cleanup, and /ext/* view tickets.
 type ExtensionManager struct {
-	cfg                      Config
+	cfg                      kongrpc.Config
 	logger                   *log.Logger
-	trustPolicy              ExtensionTrustPolicy
+	trustPolicy              kongrpc.ExtensionTrustPolicy
 	httpClient               *http.Client
 	mergedPathFn             func() string
 	onChanged                func()
@@ -74,8 +75,8 @@ type ExtensionManager struct {
 	nodeProbe                extLifecycleProbeState
 	artideck                 artideckRuntimeState
 	mu                       sync.RWMutex
-	index                    ExtensionsIndex
-	manifests                map[string]*ExtensionManifest
+	index                    kongrpc.ExtensionsIndex
+	manifests                map[string]*kongrpc.ExtensionManifest
 	tracked                  map[string][]int // pluginID -> tracked helper/watcher PIDs
 	ticketMu                 sync.Mutex
 	tickets                  map[string]extViewTicketEntry
@@ -107,7 +108,7 @@ func NewExtensionManager(opts ExtensionManagerOptions) (*ExtensionManager, error
 	if logger == nil {
 		logger = log.New(io.Discard, "", 0)
 	}
-	policy := DefaultExtensionTrustPolicy()
+	policy := kongrpc.DefaultExtensionTrustPolicy()
 	if opts.TrustPolicy != nil {
 		policy = *opts.TrustPolicy
 	}
@@ -124,11 +125,11 @@ func NewExtensionManager(opts ExtensionManagerOptions) (*ExtensionManager, error
 		onChanged:       opts.OnChanged,
 		onSkillsChanged: opts.OnSkillsChanged,
 		agent:           opts.Agent,
-		index: ExtensionsIndex{
-			SchemaVersion: ExtensionSchemaVersion,
-			Items:         make(map[string]ExtensionRecord),
+		index: kongrpc.ExtensionsIndex{
+			SchemaVersion: kongrpc.ExtensionSchemaVersion,
+			Items:         make(map[string]kongrpc.ExtensionRecord),
 		},
-		manifests: make(map[string]*ExtensionManifest),
+		manifests: make(map[string]*kongrpc.ExtensionManifest),
 		tracked:   make(map[string][]int),
 		tickets:   make(map[string]extViewTicketEntry),
 		artideck:  artideckRuntimeState{watch: newArtideckWatchHub()},
@@ -177,13 +178,13 @@ func (m *ExtensionManager) ReconcileOnStartup() error {
 	defer m.mu.Unlock()
 
 	if raw, err := os.ReadFile(m.cfg.WorkshopExtensionsIndexPath()); err == nil {
-		var loaded ExtensionsIndex
+		var loaded kongrpc.ExtensionsIndex
 		if json.Unmarshal(raw, &loaded) == nil && loaded.Items != nil {
 			m.index = loaded
 		}
 	}
 	if m.index.Items == nil {
-		m.index.Items = make(map[string]ExtensionRecord)
+		m.index.Items = make(map[string]kongrpc.ExtensionRecord)
 	}
 	m.migrateLegacyRyugiInstallLocked()
 
@@ -201,7 +202,7 @@ func (m *ExtensionManager) ReconcileOnStartup() error {
 		mf, err := readAndValidateManifest(curDir)
 		if err != nil {
 			rec.Enabled = false
-			rec.State = ExtStateFailed
+			rec.State = kongrpc.ExtStateFailed
 			rec.LastError = err.Error()
 			m.index.Items[id] = rec
 			continue
@@ -215,10 +216,10 @@ func (m *ExtensionManager) ReconcileOnStartup() error {
 		}
 		m.manifests[id] = &mf
 		if rec.Enabled {
-			rec.State = ExtStateActive
+			rec.State = kongrpc.ExtStateActive
 			_ = m.materializeExtensionRuntimeLocked(id, rec, mf)
 		} else {
-			rec.State = ExtStateInstalledDisabled
+			rec.State = kongrpc.ExtStateInstalledDisabled
 			m.removePluginShimsLocked(id, &mf)
 		}
 		m.index.Items[id] = rec
@@ -323,7 +324,7 @@ func (m *ExtensionManager) migrateLegacyRyugiInstallLocked() {
 // upgradeLegacyArtideckArtifactsProfile aligns previously installed Artideck manifests whose
 // artifacts_only profile only included ["artifacts"] with upstream's ["artifacts", "interface-craft"]
 // whenever the installed bundle contains skills/interface-craft/SKILL.md.
-func upgradeLegacyArtideckArtifactsProfile(bundleDir string, mf *ExtensionManifest) bool {
+func upgradeLegacyArtideckArtifactsProfile(bundleDir string, mf *kongrpc.ExtensionManifest) bool {
 	if mf == nil || mf.Skills == nil || len(mf.Skills.Profiles) == 0 {
 		return false
 	}
@@ -342,7 +343,7 @@ func upgradeLegacyArtideckArtifactsProfile(bundleDir string, mf *ExtensionManife
 func (m *ExtensionManager) refreshActiveFlagLocked() {
 	active := false
 	for _, rec := range m.index.Items {
-		if rec.Enabled && rec.State == ExtStateActive {
+		if rec.Enabled && rec.State == kongrpc.ExtStateActive {
 			active = true
 			break
 		}
@@ -382,7 +383,7 @@ func (m *ExtensionManager) saveIndexLocked() error {
 	if err := os.MkdirAll(filepath.Dir(idxPath), 0700); err != nil {
 		return err
 	}
-	m.index.SchemaVersion = ExtensionSchemaVersion
+	m.index.SchemaVersion = kongrpc.ExtensionSchemaVersion
 	m.index.UpdatedAt = time.Now().UTC()
 	raw, err := json.MarshalIndent(m.index, "", "  ")
 	if err != nil {
@@ -441,17 +442,17 @@ func atomicSymlink(target, linkPath string) error {
 	return nil
 }
 
-func readAndValidateManifest(dir string) (ExtensionManifest, error) {
+func readAndValidateManifest(dir string) (kongrpc.ExtensionManifest, error) {
 	raw, err := os.ReadFile(filepath.Join(dir, "plugin.json"))
 	if err != nil {
-		return ExtensionManifest{}, fmt.Errorf("read plugin.json: %w", err)
+		return kongrpc.ExtensionManifest{}, fmt.Errorf("read plugin.json: %w", err)
 	}
-	var mf ExtensionManifest
+	var mf kongrpc.ExtensionManifest
 	if err := json.Unmarshal(raw, &mf); err != nil {
-		return ExtensionManifest{}, fmt.Errorf("decode plugin.json: %w", err)
+		return kongrpc.ExtensionManifest{}, fmt.Errorf("decode plugin.json: %w", err)
 	}
 	if err := mf.Validate(); err != nil {
-		return ExtensionManifest{}, err
+		return kongrpc.ExtensionManifest{}, err
 	}
 	return mf, nil
 }
@@ -546,14 +547,14 @@ func (m *ExtensionManager) probeNodeRuntimeUncached(ctx context.Context) (binPat
 		}
 		pCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		cmd := exec.CommandContext(pCtx, cand, "--version")
-		hideCmdWindow(cmd)
+		kongrpc.HideCmdWindow(cmd)
 		out, cErr := cmd.Output()
 		cancel()
 		if cErr != nil {
 			continue
 		}
 		ver := strings.TrimSpace(string(out))
-		if tup, pErr := parseLooseSemverTuple(ver); pErr == nil && tup.major >= 20 {
+		if tup, pErr := kongrpc.ParseLooseSemverTuple(ver); pErr == nil && tup.Major >= 20 {
 			return cand, strings.TrimPrefix(ver, "v"), true
 		}
 	}
@@ -561,16 +562,16 @@ func (m *ExtensionManager) probeNodeRuntimeUncached(ctx context.Context) (binPat
 }
 
 // CatalogSnapshot returns installed extensions alongside Kong's official extension catalog.
-func (m *ExtensionManager) CatalogSnapshot(ctx context.Context) PluginCatalogOutput {
+func (m *ExtensionManager) CatalogSnapshot(ctx context.Context) kongrpc.PluginCatalogOutput {
 	nodeBin, nodeVer, nodeOK := m.ProbeNodeRuntime(ctx)
 	_ = nodeBin
 
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
-	out := PluginCatalogOutput{
-		Extensions: make([]ExtensionStatusInfo, 0, len(m.index.Items)),
-		Catalog:    BuiltInExtensionCatalog(),
+	out := kongrpc.PluginCatalogOutput{
+		Extensions: make([]kongrpc.ExtensionStatusInfo, 0, len(m.index.Items)),
+		Catalog:    kongrpc.BuiltInExtensionCatalog(),
 	}
 	ids := make([]string, 0, len(m.index.Items))
 	for id := range m.index.Items {
@@ -585,17 +586,17 @@ func (m *ExtensionManager) CatalogSnapshot(ctx context.Context) PluginCatalogOut
 }
 
 // ListAsPluginInfos projects installed bundle extensions into PluginInfo entries for BootstrapOutput / plugin.list.
-func (m *ExtensionManager) ListAsPluginInfos() []PluginInfo {
+func (m *ExtensionManager) ListAsPluginInfos() []kongrpc.PluginInfo {
 	if m == nil {
 		return nil
 	}
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
-	out := make([]PluginInfo, 0, len(m.index.Items))
+	out := make([]kongrpc.PluginInfo, 0, len(m.index.Items))
 	for id, rec := range m.index.Items {
 		en := rec.Enabled
-		out = append(out, PluginInfo{
+		out = append(out, kongrpc.PluginInfo{
 			ID:             id,
 			Name:           rec.Name,
 			Runtime:        "bundle",
@@ -612,9 +613,9 @@ func (m *ExtensionManager) ListAsPluginInfos() []PluginInfo {
 	return out
 }
 
-func (m *ExtensionManager) statusInfoLocked(id string, rec ExtensionRecord, nodeOK bool, nodeVer string) ExtensionStatusInfo {
-	var mfCopy *ExtensionManifest
-	var schema []ExtensionSettingField
+func (m *ExtensionManager) statusInfoLocked(id string, rec kongrpc.ExtensionRecord, nodeOK bool, nodeVer string) kongrpc.ExtensionStatusInfo {
+	var mfCopy *kongrpc.ExtensionManifest
+	var schema []kongrpc.ExtensionSettingField
 	if mf := m.manifests[id]; mf != nil {
 		cp := *mf
 		mfCopy = &cp
@@ -622,7 +623,7 @@ func (m *ExtensionManager) statusInfoLocked(id string, rec ExtensionRecord, node
 			schema = slices.Clone(cp.UI.SettingsSchema)
 		}
 		if actions := extensionSidebarActions(rec, mf); len(actions) > 0 {
-			ui := ExtensionUISpec{}
+			ui := kongrpc.ExtensionUISpec{}
 			if cp.UI != nil {
 				ui = *cp.UI
 			}
@@ -631,7 +632,7 @@ func (m *ExtensionManager) statusInfoLocked(id string, rec ExtensionRecord, node
 		}
 	}
 	watchers := m.countActiveWatchersLocked(id)
-	out := ExtensionStatusInfo{
+	out := kongrpc.ExtensionStatusInfo{
 		Record:         rec,
 		Manifest:       mfCopy,
 		ServiceRunning: len(m.tracked[id]) > 0,
@@ -699,13 +700,13 @@ func (m *ExtensionManager) countActiveWatchersLocked(id string) int {
 }
 
 // Status returns detailed status for a single installed extension.
-func (m *ExtensionManager) Status(ctx context.Context, id string) (ExtensionStatusInfo, error) {
+func (m *ExtensionManager) Status(ctx context.Context, id string) (kongrpc.ExtensionStatusInfo, error) {
 	_, nodeVer, nodeOK := m.ProbeNodeRuntime(ctx)
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	rec, ok := m.index.Items[strings.TrimSpace(id)]
 	if !ok {
-		return ExtensionStatusInfo{}, fmt.Errorf("extension %q is not installed", id)
+		return kongrpc.ExtensionStatusInfo{}, fmt.Errorf("extension %q is not installed", id)
 	}
 	return m.statusInfoLocked(rec.ID, rec, nodeOK, nodeVer), nil
 }

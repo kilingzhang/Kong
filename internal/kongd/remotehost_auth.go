@@ -3,6 +3,7 @@
 package kongd
 
 import (
+	"kong/internal/kongrpc"
 	"strings"
 	"time"
 )
@@ -50,10 +51,10 @@ func (remoteHostDenyAllLocalUI) VerifyLocalUI(int) bool { return false }
 // remoteHostAuthorizer resolves callers and enforces remote-host permissions.
 type remoteHostAuthorizer struct {
 	manager  *RemoteHostManager
-	verifier RemoteHostLocalUIVerifier
+	verifier kongrpc.RemoteHostLocalUIVerifier
 }
 
-func newRemoteHostAuthorizer(manager *RemoteHostManager, verifier RemoteHostLocalUIVerifier) *remoteHostAuthorizer {
+func newRemoteHostAuthorizer(manager *RemoteHostManager, verifier kongrpc.RemoteHostLocalUIVerifier) *remoteHostAuthorizer {
 	if verifier == nil {
 		verifier = remoteHostDenyAllLocalUI{}
 	}
@@ -61,7 +62,7 @@ func newRemoteHostAuthorizer(manager *RemoteHostManager, verifier RemoteHostLoca
 }
 
 // Subject classifies an already-admission-checked principal.
-func (a *remoteHostAuthorizer) Subject(p Principal, _ time.Time) remoteHostSubject {
+func (a *remoteHostAuthorizer) Subject(p kongrpc.Principal, _ time.Time) remoteHostSubject {
 	if id := strings.TrimSpace(p.PairedClientID); id != "" {
 		subj := remoteHostSubject{
 			kind:           remoteHostSubjectPairedDevice,
@@ -86,7 +87,7 @@ func (a *remoteHostAuthorizer) Subject(p Principal, _ time.Time) remoteHostSubje
 }
 
 // Authorize checks whether subj may perform action.
-func (a *remoteHostAuthorizer) Authorize(subj remoteHostSubject, action remoteHostAction) *APIError {
+func (a *remoteHostAuthorizer) Authorize(subj remoteHostSubject, action remoteHostAction) *kongrpc.APIError {
 	if action == remoteHostActionStatus {
 		// Any admitted caller may read the passive host status summary.
 		return nil
@@ -96,20 +97,20 @@ func (a *remoteHostAuthorizer) Authorize(subj remoteHostSubject, action remoteHo
 		return nil
 	case remoteHostSubjectPairedDevice:
 		if action == remoteHostActionAdmin || action == remoteHostActionStopAll {
-			return RemoteHostAPIError(ErrCodeLocalActionRequired, "Do this on the Mac running Kong Server.")
+			return kongrpc.RemoteHostAPIError(kongrpc.ErrCodeLocalActionRequired, "Do this on the Mac running Kong Server.")
 		}
 		cred, ok := a.manager.deviceCredential(subj.pairedClientID)
 		if !ok || cred.ID == "" {
-			return RemoteHostAPIError(ErrCodeDesktopIdentityRequired, "This device is not paired.")
+			return kongrpc.RemoteHostAPIError(kongrpc.ErrCodeDesktopIdentityRequired, "This device is not paired.")
 		}
 		if !cred.HostScreenView {
-			return RemoteHostAPIError(ErrCodeRemoteDisabled, "Screen viewing is not allowed for this device.")
+			return kongrpc.RemoteHostAPIError(kongrpc.ErrCodeRemoteDisabled, "Screen viewing is not allowed for this device.")
 		}
 		if action == remoteHostActionControl && !cred.HostDesktopControl {
-			return RemoteHostAPIError(ErrCodeRemoteDisabled, "Desktop control is not allowed for this device.")
+			return kongrpc.RemoteHostAPIError(kongrpc.ErrCodeRemoteDisabled, "Desktop control is not allowed for this device.")
 		}
 		return nil
 	default:
-		return RemoteHostAPIError(ErrCodeDesktopIdentityRequired, "A paired device identity is required.")
+		return kongrpc.RemoteHostAPIError(kongrpc.ErrCodeDesktopIdentityRequired, "A paired device identity is required.")
 	}
 }

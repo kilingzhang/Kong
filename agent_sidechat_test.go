@@ -1,6 +1,7 @@
 package main
 
 import (
+	"kong/internal/client/agentchat"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,7 +12,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
@@ -168,7 +168,7 @@ func TestSideChatPaneRendersToolbar(t *testing.T) {
 func TestSideChatForkButtonCreatesStandaloneSession(t *testing.T) {
 	const sideThread, forkThread, turnID = "thr-side", "thr-standalone-fork", "turn-side"
 	var h *agentTestHarness
-	h = newAgentTestHarness(t, func(_ *testMockTransport, req protocol.Request) (protocol.Response, error) {
+	h = newAgentTestHarness(t, func(_ *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
 		var result any
 		switch req.Method {
 		case "thread/start", "thread/fork":
@@ -179,10 +179,10 @@ func TestSideChatForkButtonCreatesStandaloneSession(t *testing.T) {
 					LastTurnID string `json:"lastTurnId"`
 				}
 				if err := json.Unmarshal(req.Params, &params); err != nil {
-					return protocol.Response{}, err
+					return agentsvc.MockJSONRPCResponse{}, err
 				}
 				if params.ThreadID != sideThread || params.LastTurnID != turnID {
-					return protocol.Response{}, fmt.Errorf("unexpected fork params: %s", req.Params)
+					return agentsvc.MockJSONRPCResponse{}, fmt.Errorf("unexpected fork params: %s", req.Params)
 				}
 				threadID = forkThread
 			}
@@ -199,7 +199,7 @@ func TestSideChatForkButtonCreatesStandaloneSession(t *testing.T) {
 			result = struct{}{}
 		}
 		body, err := json.Marshal(result)
-		return protocol.Response{ID: req.ID, Result: body}, err
+		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: body}, err
 	})
 	proj, _, err := h.svc.AddProject("Side chat", h.repoDir)
 	if err != nil {
@@ -378,7 +378,7 @@ func testSlashBtwStart(t *testing.T, reject bool) {
 	var parentPane *agentPaneView
 	var draftAtTurnStart string
 	var h *agentTestHarness
-	h = newAgentTestHarness(t, func(_ *testMockTransport, req protocol.Request) (protocol.Response, error) {
+	h = newAgentTestHarness(t, func(_ *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
 		switch req.Method {
 		case "thread/start":
 			b, _ := json.Marshal(map[string]any{
@@ -392,16 +392,16 @@ func testSlashBtwStart(t *testing.T, reject bool) {
 					"updatedAt": 1700000000, "ephemeral": false,
 				},
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "turn/start":
 			draftAtTurnStart = parentPane.draft
 			if reject {
-				return protocol.Response{}, errors.New("first side chat turn rejected")
+				return agentsvc.MockJSONRPCResponse{}, errors.New("first side chat turn rejected")
 			}
 			b, _ := json.Marshal(map[string]any{"turn": map[string]any{"id": "turn-side-ui", "status": "inProgress", "items": []any{}}})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		}
-		return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
 	})
 	a := newApp()
 	a.prefs.Interface.Language = "en"
@@ -767,13 +767,25 @@ func TestArchivedSideChatIsHidden(t *testing.T) {
 	}
 }
 
+type mockTurnInput struct {
+	Type string `json:"type"`
+	Text string `json:"text"`
+	Name string `json:"name"`
+	Path string `json:"path"`
+}
+
+type mockTurnStartParams struct {
+	ThreadID string          `json:"threadId"`
+	Input    []mockTurnInput `json:"input"`
+}
+
 func TestSideChatComposerCommandForwardsContextAndCitations(t *testing.T) {
 	var (
 		h            *agentTestHarness
-		turnRequests []protocol.TurnStartParams
+		turnRequests []mockTurnStartParams
 		rejectNext   bool
 	)
-	h = newAgentTestHarness(t, func(_ *testMockTransport, req protocol.Request) (protocol.Response, error) {
+	h = newAgentTestHarness(t, func(_ *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
 		switch req.Method {
 		case "thread/start":
 			b, _ := json.Marshal(map[string]any{
@@ -787,22 +799,22 @@ func TestSideChatComposerCommandForwardsContextAndCitations(t *testing.T) {
 					"updatedAt": 1700000000, "ephemeral": false,
 				},
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "turn/start":
-			var params protocol.TurnStartParams
+			var params mockTurnStartParams
 			if err := json.Unmarshal(req.Params, &params); err != nil {
 				t.Fatalf("unmarshal turn/start params: %v", err)
 			}
 			if rejectNext {
-				return protocol.Response{}, errors.New("rejected side chat turn")
+				return agentsvc.MockJSONRPCResponse{}, errors.New("rejected side chat turn")
 			}
 			turnRequests = append(turnRequests, params)
 			b, _ := json.Marshal(map[string]any{
 				"turn": map[string]any{"id": fmt.Sprintf("turn-side-ctx-%d", len(turnRequests)), "status": "inProgress", "items": []any{}},
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		}
-		return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
 	})
 	a := newApp()
 	a.prefs.Interface.Language = "en"
@@ -860,16 +872,16 @@ func TestSideChatComposerCommandForwardsContextAndCitations(t *testing.T) {
 		t.Fatalf("expected 1 turn/start request, got %d", len(turnRequests))
 	}
 	var gotText string
-	var gotSkill protocol.SkillUserInput
+	var gotSkill mockTurnInput
 	var gotMentions []string
 	for _, inp := range turnRequests[0].Input {
-		switch v := inp.(type) {
-		case *protocol.TextUserInput:
-			gotText = v.Text
-		case *protocol.SkillUserInput:
-			gotSkill = *v
-		case *protocol.MentionUserInput:
-			gotMentions = append(gotMentions, v.Path)
+		switch inp.Type {
+		case "text":
+			gotText = inp.Text
+		case "skill":
+			gotSkill = inp
+		case "mention":
+			gotMentions = append(gotMentions, inp.Path)
 		}
 	}
 	wantPrompt := "why is @main.go slow? " + serializeAssistantCitation(cit)
@@ -1168,10 +1180,10 @@ func TestDraftSideChatDoesNotCreateSessionUntilFirstMessage(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	var (
 		rejectNext   bool
-		turnRequests []protocol.TurnStartParams
+		turnRequests []mockTurnStartParams
 	)
 	var h *agentTestHarness
-	h = newAgentTestHarness(t, func(_ *testMockTransport, req protocol.Request) (protocol.Response, error) {
+	h = newAgentTestHarness(t, func(_ *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
 		switch req.Method {
 		case "thread/start":
 			b, _ := json.Marshal(map[string]any{
@@ -1185,18 +1197,18 @@ func TestDraftSideChatDoesNotCreateSessionUntilFirstMessage(t *testing.T) {
 					"updatedAt": 1700000000, "ephemeral": false,
 				},
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "turn/start":
 			if rejectNext {
-				return protocol.Response{}, errors.New("rejected first turn")
+				return agentsvc.MockJSONRPCResponse{}, errors.New("rejected first turn")
 			}
-			var params protocol.TurnStartParams
+			var params mockTurnStartParams
 			_ = json.Unmarshal(req.Params, &params)
 			turnRequests = append(turnRequests, params)
 			b, _ := json.Marshal(map[string]any{"turn": map[string]any{"id": "turn-draft-side", "status": "inProgress", "items": []any{}}})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		}
-		return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
 	})
 	a := newApp()
 	a.prefs.Interface.Language = "en"
@@ -1266,7 +1278,7 @@ func TestDraftSideChatDoesNotCreateSessionUntilFirstMessage(t *testing.T) {
 	subPV := a.agent.ensurePaneView(subBlk.ID)
 	subPV.draft = "Unsent fleeting question"
 	a.syncComposerDraftForPane(subBlk, subPV)
-	if _, leaked := a.agent.composerDrafts.entries[agentUnboundDraftKey(proj.ID)]; leaked {
+	if _, leaked := a.agent.composerDrafts.entries[agentchat.UnboundDraftKey(proj.ID)]; leaked {
 		t.Fatal("draft fleeting side chat leaked into the project's unbound New Session draft")
 	}
 

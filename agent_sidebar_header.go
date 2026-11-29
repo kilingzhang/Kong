@@ -405,13 +405,22 @@ func (a *app) renderSidebarHeaderActionButtons(c *ui.Context, headerRow ui.Eleme
 			} else if len(a.agent.sidebarSearch.projectFilterIDs) > 0 {
 				filterLabel = tx.SidebarProjectFilterMulti(strconv.Itoa(len(a.agent.sidebarSearch.projectFilterIDs)))
 			}
-			machineFiltered := a.agent.sidebarSearch.machineFilterID != ""
+			machineCount := len(a.agent.sidebarSearch.machineFilterIDs)
+			machineFiltered := machineCount > 0
 			if machineFiltered {
-				machine := a.serverLabel(a.agent.sidebarSearch.machineFilterID)
-				if len(a.agent.sidebarSearch.projectFilterIDs) == 0 {
-					filterLabel = tx.SidebarMachineFilterActive(machine)
+				if machineCount == 1 {
+					machine := a.serverLabel(a.agentSingleMachineFilterID())
+					if len(a.agent.sidebarSearch.projectFilterIDs) == 0 {
+						filterLabel = tx.SidebarMachineFilterActive(machine)
+					} else {
+						filterLabel += " · " + machine
+					}
 				} else {
-					filterLabel += " · " + machine
+					if len(a.agent.sidebarSearch.projectFilterIDs) == 0 {
+						filterLabel = tx.SidebarMachineFilterMulti(strconv.Itoa(machineCount))
+					} else {
+						filterLabel += " · " + tx.SidebarFilterMachineCount(machineCount)
+					}
 				}
 			}
 
@@ -549,8 +558,11 @@ func (a *app) renderAgentSidebarHeader(c *ui.Context, t *ui.Theme, p uiPalette, 
 
 func (a *app) renderSidebarFilterScopeChip(c *ui.Context, p uiPalette, sideTones agentSidebarTones, m UIMetrics, tx locales.Messages, projects []agentsvc.Project) {
 	var scope []string
-	if machine := a.agent.sidebarSearch.machineFilterID; machine != "" {
-		scope = append(scope, a.serverLabel(machine))
+	switch count := len(a.agent.sidebarSearch.machineFilterIDs); {
+	case count == 1:
+		scope = append(scope, a.serverLabel(a.agentSingleMachineFilterID()))
+	case count > 1:
+		scope = append(scope, tx.SidebarFilterMachineCount(count))
 	}
 	switch count := len(a.agent.sidebarSearch.projectFilterIDs); {
 	case count == 1 && len(projects) == 1:

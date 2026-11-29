@@ -8,7 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"kong/locales"
 )
 
@@ -181,7 +181,7 @@ func (a *app) renderDesktopCommandHostSecurity(c *ui.Context, ch rdChromePalette
 				})
 				a.rdPopActionBtn(c, "rd-sec-autounlock-off", ch, rhText("AutoUnlockDisable"), st.unlockUI.unlockBusy, func() {
 					off := false
-					a.remoteDesktopToggleHostSecurity(kongd.RemoteHostUnlockConfig{AutoUnlockEnabled: &off})
+					a.remoteDesktopToggleHostSecurity(kongrpc.RemoteHostUnlockConfig{AutoUnlockEnabled: &off})
 				})
 			}
 		})
@@ -193,7 +193,7 @@ func (a *app) renderDesktopCommandHostSecurity(c *ui.Context, ch rdChromePalette
 				Disabled(st.unlockUI.unlockBusy).
 				OnChange(func() {
 					v := autoLock
-					a.remoteDesktopToggleHostSecurity(kongd.RemoteHostUnlockConfig{AutoLockOnDisconnect: &v})
+					a.remoteDesktopToggleHostSecurity(kongrpc.RemoteHostUnlockConfig{AutoLockOnDisconnect: &v})
 				})
 		})
 		// 3. Keep Mac awake toggle.
@@ -204,7 +204,7 @@ func (a *app) renderDesktopCommandHostSecurity(c *ui.Context, ch rdChromePalette
 				Disabled(st.unlockUI.unlockBusy).
 				OnChange(func() {
 					v := keepAwake
-					a.remoteDesktopToggleHostSecurity(kongd.RemoteHostUnlockConfig{KeepAwake: &v})
+					a.remoteDesktopToggleHostSecurity(kongrpc.RemoteHostUnlockConfig{KeepAwake: &v})
 				})
 		})
 	})

@@ -21,6 +21,7 @@ import (
 	"kong/internal/testpreview"
 
 	"kong/internal/client/gateway"
+	"kong/internal/kongrpc"
 )
 
 type fakeMobileKeepAliveService struct {
@@ -304,7 +305,7 @@ func TestMobileResumeDetectsZombieAndFastResumesWithToken(t *testing.T) {
 	tcpAddr := tmpLn.Addr().String()
 	_ = tmpLn.Close()
 
-	srv, err := kongd.NewServer(kongd.Config{
+	srv, err := kongd.NewServer(kongrpc.Config{
 		StateDir:       stateDir,
 		SocketPath:     sockPath,
 		Endpoint:       "unix://" + sockPath,
@@ -348,8 +349,8 @@ func TestMobileResumeDetectsZombieAndFastResumesWithToken(t *testing.T) {
 		a.shutdownRemoteHub()
 	})
 
-	cli, boot, err := kongd.Connect(context.Background(), kongd.ClientOptions{
-		Config: kongd.Config{
+	cli, boot, err := kongrpc.Connect(context.Background(), kongrpc.ClientOptions{
+		Config: kongrpc.Config{
 			StateDir: stateDir,
 			Endpoint: "ws://" + proxy.Addr(),
 		},
@@ -412,7 +413,7 @@ func TestMobileFastResumeReattachesActiveSessionAndReplaysEvents(t *testing.T) {
 	tcpAddr := tmpLn.Addr().String()
 	_ = tmpLn.Close()
 
-	srv, err := kongd.NewServer(kongd.Config{
+	srv, err := kongd.NewServer(kongrpc.Config{
 		StateDir:       stateDir,
 		SocketPath:     sockPath,
 		Endpoint:       "unix://" + sockPath,
@@ -501,7 +502,7 @@ func TestMobileFastResumeReattachesActiveSessionAndReplaysEvents(t *testing.T) {
 
 	var evMu sync.Mutex
 	var seenTitles []string
-	recordEvent := func(ev kongd.SequencedEvent) {
+	recordEvent := func(ev kongrpc.SequencedEvent) {
 		switch ev.Type {
 		case "agent_session_event":
 			var sev agentsvc.SessionEvent
@@ -535,14 +536,14 @@ func TestMobileFastResumeReattachesActiveSessionAndReplaysEvents(t *testing.T) {
 	}
 
 	const initialGen uint64 = 1
-	cli, boot, err := kongd.Connect(context.Background(), kongd.ClientOptions{
-		Config: kongd.Config{
+	cli, boot, err := kongrpc.Connect(context.Background(), kongrpc.ClientOptions{
+		Config: kongrpc.Config{
 			StateDir: stateDir,
 			Endpoint: "ws://" + proxy.Addr(),
 		},
 		ClientLabel: "test-mobile-fast-resume-attach",
 		AutoStart:   false,
-		OnEvent: func(ev kongd.SequencedEvent) {
+		OnEvent: func(ev kongrpc.SequencedEvent) {
 			recordEvent(ev)
 			a.handleGatewaySequencedEvent(initialGen, ev)
 		},

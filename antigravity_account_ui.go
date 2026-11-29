@@ -212,6 +212,18 @@ func (a *app) renderRuntimeSetupBanners(
 		a.renderClaudeComposerBanner(c, p, tones, tx, blk, sid)
 		return
 	}
+	if blk != nil && blk.SessionID != "" && a.providerCapabilitiesForServer(sid, normEngine).SupportsMCPOAuth {
+		blkKey := "draft"
+		if blk.ID != "" {
+			blkKey = blk.ID
+		}
+		if a.renderClaudeMCPAuthBanners(c, p, tx, sid, blkKey, blk.SessionID) {
+			return
+		}
+	}
+	if normEngine == agentsvc.EngineFake {
+		return
+	}
 	if isSecondaryOptionalCLIDriver(normEngine) {
 		st, loaded := a.externalCLIBinaryStateForServer(sid, normEngine)
 		if loaded && st.Installed && st.AuthStatus == agentsvc.ExternalCLIAuthUnauthenticated {

@@ -4,6 +4,7 @@ package kongd
 
 import (
 	"context"
+	"kong/internal/kongrpc"
 	"sync/atomic"
 	"testing"
 )
@@ -16,7 +17,7 @@ type fakePeerVerifierBackend struct {
 
 func (b *fakePeerVerifierBackend) VerifyPeerProcess(_ context.Context, pid int, bundleID, teamID string) (bool, error) {
 	b.calls.Add(1)
-	if bundleID != kongAppBundleID || teamID != expectedKongTeamID() {
+	if bundleID != kongrpc.KongAppBundleID || teamID != kongrpc.ExpectedKongTeamID() {
 		return false, nil
 	}
 	return b.allow[pid], nil
@@ -25,7 +26,7 @@ func (b *fakePeerVerifierBackend) VerifyPeerProcess(_ context.Context, pid int, 
 func TestRemoteHostLocalUIVerifierUsesInProcessBackendAndCaches(t *testing.T) {
 	backend := &fakePeerVerifierBackend{
 		fakeRemoteHostBackend: &fakeRemoteHostBackend{},
-		allow:              map[int]bool{4242: true},
+		allow:                 map[int]bool{4242: true},
 	}
 	v := newRemoteHostLocalUIVerifier(backend)
 

@@ -91,9 +91,10 @@ func (a *app) renderAgentSessionRow(c *ui.Context, spec agentSidebarSessionRowSp
 	}
 	singleProjFiltered := hasProj && len(a.agent.sidebarSearch.projectFilterIDs) == 1 && a.agent.sidebarSearch.projectFilterIDs[proj.ID]
 	stalledBackground := sess.BackgroundTaskCount > 0 && sess.BackgroundTaskStalledSinceMs > 0
-	activelyRunning := !stalledBackground && sess.HasActiveWork()
+	stalledTurn := sessionHasActiveTurnStall(sess)
+	activelyRunning := !stalledBackground && !stalledTurn && sess.HasActiveWork()
 	waitingBackground := stalledBackground
-	turnRunning := activelyRunning || waitingBackground
+	turnRunning := activelyRunning || waitingBackground || stalledTurn
 	a.scheduleSidebarRowTimer(c, sess, activelyRunning, waitingBackground)
 
 	titleLineH := max(float32(18), m.FontSize+5)
@@ -168,7 +169,14 @@ func (a *app) scheduleSidebarRowTimer(c *ui.Context, sess agentsvc.Session, acti
 			}
 			c.After(rem)
 		}
-	} else if waitingBackground && sess.BackgroundTaskStalledSinceMs > 0 {
+	} else if (waitingBackground && sess.BackgroundTaskStalledSinceMs > 0) || sessionHasActiveTurnStall(sess) {
 		c.After(time.Minute)
 	}
+}
+
+func sessionHasActiveTurnStall(sess agentsvc.Session) bool {
+	return !(sess.BackgroundTaskCount > 0 && sess.BackgroundTaskStalledSinceMs > 0) &&
+		sess.HasActiveWork() &&
+		sess.TurnStall != nil &&
+		sess.TurnStall.SinceMs > 0
 }

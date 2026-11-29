@@ -3,7 +3,7 @@ package main
 import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"kong/locales"
 	"strconv"
 	"strings"
@@ -475,9 +475,9 @@ func (a *app) renderRDDebugHUD(c *ui.Context, ch rdChromePalette, tx locales.Mes
 	if codec == "" {
 		codec = "—"
 	}
-	if st.avDisplay.hdrEnabled && st.codec == kongd.RemoteHostCodecHEVC {
+	if st.avDisplay.hdrEnabled && st.codec == kongrpc.RemoteHostCodecHEVC {
 		codec += " HDR"
-	} else if st.avDisplay.chroma444Enabled && st.codec == kongd.RemoteHostCodecHEVC {
+	} else if st.avDisplay.chroma444Enabled && st.codec == kongrpc.RemoteHostCodecHEVC {
 		codec += " 4:4:4"
 	}
 	res := "—"

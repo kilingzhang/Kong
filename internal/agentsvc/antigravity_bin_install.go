@@ -32,7 +32,7 @@ type agyInstallStageSpec struct {
 func (s *Service) runAntigravityInstallWorker(
 	opCtx context.Context,
 	opID string,
-	opts CodexInstallOptions,
+	opts ProviderInstallOptions,
 	preAsset *AntigravityReleaseAsset,
 	managedRoot string,
 	inPlaceRealPath string,
@@ -140,7 +140,7 @@ func (s *Service) failAntigravityInstallWorker(opCtx context.Context, opID strin
 	s.maybeBroadcastAntigravityBinaryState(st)
 }
 
-func (s *Service) prepareAntigravityInstallAsset(opCtx context.Context, opID string, opts CodexInstallOptions, preAsset *AntigravityReleaseAsset) (*AntigravityReleaseAsset, error) {
+func (s *Service) prepareAntigravityInstallAsset(opCtx context.Context, opID string, opts ProviderInstallOptions, preAsset *AntigravityReleaseAsset) (*AntigravityReleaseAsset, error) {
 	asset := preAsset
 	if asset == nil || (opts.Version != "" && asset.Version != opts.Version) {
 		fetched, err := s.fetchLatestAntigravityRelease(opCtx)

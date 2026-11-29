@@ -5,13 +5,13 @@ import (
 	"encoding/json"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/kongd"
 	"kong/internal/usagesvc"
 	"strings"
 	"sync"
 	"time"
 
 	"kong/internal/client/gateway"
+	"kong/internal/kongrpc"
 )
 
 type serverClientPreferences struct {
@@ -28,21 +28,21 @@ type serverRuntime struct {
 	pairModal    srvPairingModalState
 	p2pDiag      srvP2PDiagState
 	tsSignIn     srvTailscaleSignInState
-	state        kongd.StateSnapshot
-	plugins      []kongd.PluginInfo
-	cfg          kongd.Config
-	client       *kongd.Client
+	state        kongrpc.StateSnapshot
+	plugins      []kongrpc.PluginInfo
+	cfg          kongrpc.Config
+	client       *kongrpc.Client
 	connecting   bool
 	connected    bool
 	connLife     srvConnLifecycleState
-	status       kongd.ServerStatus
+	status       kongrpc.ServerStatus
 	clientID     string
 	lastErr      string
 	lastErrScope string
 	gen          uint64
 	connectMu    sync.Mutex
 	connectCh    chan struct{}
-	waitClient   *kongd.Client
+	waitClient   *kongrpc.Client
 	domainUpd    srvDomainUpdateState
 }
 
@@ -86,7 +86,7 @@ func (a *app) beginLocalConnectWait() {
 	a.server.connectMu.Unlock()
 }
 
-func (a *app) finishLocalConnectWait(client *kongd.Client) {
+func (a *app) finishLocalConnectWait(client *kongrpc.Client) {
 	a.server.connectMu.Lock()
 	a.server.waitClient = client
 	if a.server.connectCh != nil {
@@ -96,7 +96,7 @@ func (a *app) finishLocalConnectWait(client *kongd.Client) {
 	a.server.connectMu.Unlock()
 }
 
-func (a *app) awaitLocalConnectClient(ctx context.Context) (*kongd.Client, error) {
+func (a *app) awaitLocalConnectClient(ctx context.Context) (*kongrpc.Client, error) {
 	a.server.connectMu.Lock()
 	if a.server.connectCh == nil {
 		a.server.connectMu.Unlock()
@@ -145,7 +145,7 @@ func (a *app) scheduleExternalServerRestartProbes(gen uint64) {
 				cfg := a.server.cfg
 				go func() {
 					pCtx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-					st, err := kongd.Status(pCtx, cfg)
+					st, err := kongrpc.Status(pCtx, cfg)
 					cancel()
 					if err != nil || !st.Running {
 						return
@@ -216,12 +216,12 @@ func (a *app) connectServerAsync() {
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
 
-		client, boot, err := kongd.Connect(ctx, kongd.ClientOptions{
+		client, boot, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
 			Config:          cfg,
 			ClientLabel:     label,
 			RemoteControl:   remoteControl,
 			AgentIndexDelta: true,
-			Bootstrap: kongd.ClientBootstrapOptions{
+			Bootstrap: kongrpc.ClientBootstrapOptions{
 				OmitArchived:       true,
 				OmitMutationIndex:  true,
 				KnownIndexRevision: knownRev,
@@ -231,13 +231,13 @@ func (a *app) connectServerAsync() {
 			AutoStart:  true,
 			ClientKind: "app",
 			Actions:    []string{"open_settings", "open_main_window", "toggle_sidebar"},
-			OnFailure: func(f kongd.ClientFailure) {
+			OnFailure: func(f kongrpc.ClientFailure) {
 				a.recordControlFailure(localServerID, f)
 			},
 			OnPerform: func(ctx context.Context, action string, args json.RawMessage) (any, error) {
 				return a.handleClientPerformRequest(ctx, action, args)
 			},
-			OnEvent: func(ev kongd.SequencedEvent) {
+			OnEvent: func(ev kongrpc.SequencedEvent) {
 				a.handleGatewaySequencedEvent(gen, ev)
 			},
 			OnDisconnect: func(dErr error) {
@@ -320,14 +320,14 @@ func (a *app) connectServerAsync() {
 			a.onAgentServerConnected(a.resolveBootstrapAgentIndex(boot), sameEpoch)
 			a.onTerminalServerConnected(boot.Terminals)
 			if len(boot.Hosts) > 0 {
-				a.applyHostsListOutput(kongd.HostsListOutput{Hosts: boot.Hosts})
+				a.applyHostsListOutput(kongrpc.HostsListOutput{Hosts: boot.Hosts})
 			} else if len(boot.MeshNodes) == 0 {
 				a.syncRemoteHostsFromLocalServer()
 			}
 			a.refreshCreationStatus()
-			if resolved, resolveErr := kongd.ResolveConfig(kongd.Config{StateDir: a.server.cfg.StateDir}); resolveErr == nil {
+			if resolved, resolveErr := kongrpc.ResolveConfig(kongrpc.Config{StateDir: a.server.cfg.StateDir}); resolveErr == nil {
 				go func(stateDir string) {
-					if metaErr := writeConfigMetaSnapshot(stateDir); metaErr != nil {
+					if metaErr := defaultConfigMetaRegistry.WriteSnapshot(stateDir); metaErr != nil {
 						a.recordDiag("config", "metadata_snapshot_failed", map[string]any{"error": metaErr.Error()})
 					}
 				}(resolved.StateDir)
@@ -340,7 +340,7 @@ func (a *app) connectServerAsync() {
 	}()
 }
 
-func (a *app) handleGatewaySequencedEvent(gen uint64, ev kongd.SequencedEvent) {
+func (a *app) handleGatewaySequencedEvent(gen uint64, ev kongrpc.SequencedEvent) {
 	a.postHubUIUpdate(func() {
 		if a.server.gen != gen {
 			return
@@ -353,31 +353,18 @@ func (a *app) handleGatewaySequencedEvent(gen uint64, ev kongd.SequencedEvent) {
 			return
 		}
 		if ev.Type == "remote_command" {
-			var cmd kongd.ClientCommand
+			var cmd kongrpc.ClientCommand
 			if json.Unmarshal(ev.Data, &cmd) == nil {
 				a.handleServerCommand(cmd)
 			}
 			return
 		}
 		if ev.Type == "server_stopping" {
-			externalStop := !a.server.confirmModal.stopping && !a.server.connLife.stopRequested
-			a.server.statusSeq++
-			a.server.pollSeq++
-			a.server.confirmModal.refreshing = false
-			a.server.connLife.stopRequested = true
-			a.stopLocalServerSupervisor()
-			a.server.connected = false
-			a.server.connLife.lost = false
-			a.server.status.Running = false
-			a.server.status.ClientCount = 0
-			a.server.status.PID = 0
-			a.onAgentServerDisconnected()
-			a.onTerminalServerDisconnected()
-			if externalStop && !a.allowQuit {
-				a.scheduleExternalServerRestartProbes(gen)
-			}
-			a.invalidateAllWindows()
-			a.syncTrayMenu()
+			a.handleGatewayStoppingEvent(gen, ev.Data)
+			return
+		}
+		if ev.Type == "server_presence_changed" {
+			a.handleGatewayPresenceEvent(ev.Data)
 			return
 		}
 		if ev.Type == "server_settings_changed" || ev.Type == "network_changed" || ev.Type == "client_changed" {
@@ -399,12 +386,12 @@ func (a *app) handleGatewaySequencedEvent(gen uint64, ev kongd.SequencedEvent) {
 		case "device_state_changed":
 			a.handleDeviceStateChangedEvent(localServerID, ev.Data)
 		case "mesh_profile_changed":
-			var mp kongd.MeshProfile
+			var mp kongrpc.MeshProfile
 			if json.Unmarshal(ev.Data, &mp) == nil {
 				a.applyServerMeshProfileLive(mp)
 			}
 		case "node_config_changed":
-			var nc kongd.NodeConfig
+			var nc kongrpc.NodeConfig
 			if json.Unmarshal(ev.Data, &nc) == nil {
 				a.storeNodeConfig(ev.NodeID, nc)
 				if a.eventServerID(ev.NodeID) == localServerID {
@@ -415,7 +402,7 @@ func (a *app) handleGatewaySequencedEvent(gen uint64, ev kongd.SequencedEvent) {
 				}
 			}
 		case "mesh_nodes_changed":
-			var list kongd.MeshNodesListOutput
+			var list kongrpc.MeshNodesListOutput
 			if json.Unmarshal(ev.Data, &list) == nil {
 				a.applyMeshNodesSnapshot(list.Nodes)
 			}
@@ -424,7 +411,7 @@ func (a *app) handleGatewaySequencedEvent(gen uint64, ev kongd.SequencedEvent) {
 		case "session_overlay_updated":
 			a.handleServerOverlayUpdatedEvent(ev.NodeID, ev.Data)
 		case "hosts_changed":
-			var out kongd.HostsListOutput
+			var out kongrpc.HostsListOutput
 			if len(ev.Data) > 0 && json.Unmarshal(ev.Data, &out) == nil && (out.Hash != "" || len(out.Hosts) > 0) {
 				a.applyHostsListOutput(out)
 			} else {
@@ -433,7 +420,7 @@ func (a *app) handleGatewaySequencedEvent(gen uint64, ev kongd.SequencedEvent) {
 		case "pairing_changed", "paired_client_changed":
 			a.refreshIngressPairedClientsAsync()
 			var pEv struct {
-				PairedClient kongd.PairedClientSummary `json:"paired_client"`
+				PairedClient kongrpc.PairedClientSummary `json:"paired_client"`
 			}
 			if json.Unmarshal(ev.Data, &pEv) == nil && pEv.PairedClient.ID != "" &&
 				a.server.pairModal.pairOpen &&
@@ -470,7 +457,92 @@ func (a *app) handleGatewaySequencedEvent(gen uint64, ev kongd.SequencedEvent) {
 	})
 }
 
-func sameKongdProcessEpoch(prev, next kongd.ServerStatus) bool {
+func (a *app) handleGatewayStoppingEvent(gen uint64, data json.RawMessage) {
+	var stopEv kongrpc.ServerStoppingEvent
+	_ = json.Unmarshal(data, &stopEv)
+	if !a.isDesktopPlatform() {
+		state := stopEv.State
+		if state == "" {
+			if strings.EqualFold(strings.TrimSpace(stopEv.Reason), kongrpc.StopReasonRestarting) {
+				state = kongrpc.NodePresenceRestarting
+			} else {
+				state = kongrpc.NodePresenceStopped
+			}
+		}
+		changedMs := stopEv.ChangedAtMs
+		if changedMs == 0 {
+			changedMs = time.Now().UnixMilli()
+		}
+		a.gw.mu.Lock()
+		a.gw.ingressPresence = hostPresenceView{
+			state:      state,
+			reason:     strings.TrimSpace(stopEv.Reason),
+			lastSeenMs: changedMs,
+			dormant:    kongrpc.IsDormantPresenceState(state),
+		}
+		a.gw.switchErr = ""
+		a.gw.mu.Unlock()
+		a.server.statusSeq++
+		a.server.pollSeq++
+		a.server.connected = false
+		a.server.connecting = state == kongrpc.NodePresenceRestarting
+		a.server.connLife.lost = false
+		a.server.lastErr = ""
+		a.server.status.Running = false
+		a.server.status.ClientCount = 0
+		a.server.status.PID = 0
+		a.onAgentServerDisconnected()
+		a.onTerminalServerDisconnected()
+		a.notifyMobileIngressPresence(state, stopEv.Reason, stopEv.Epoch, changedMs)
+		a.invalidateAllWindows()
+		return
+	}
+	externalStop := !a.server.confirmModal.stopping && !a.server.connLife.stopRequested
+	a.server.statusSeq++
+	a.server.pollSeq++
+	a.server.confirmModal.refreshing = false
+	a.server.connLife.stopRequested = true
+	a.stopLocalServerSupervisor()
+	a.server.connected = false
+	a.server.connLife.lost = false
+	a.server.status.Running = false
+	a.server.status.ClientCount = 0
+	a.server.status.PID = 0
+	a.onAgentServerDisconnected()
+	a.onTerminalServerDisconnected()
+	if externalStop && !a.allowQuit {
+		a.scheduleExternalServerRestartProbes(gen)
+	}
+	a.invalidateAllWindows()
+	a.syncTrayMenu()
+}
+
+func (a *app) handleGatewayPresenceEvent(data json.RawMessage) {
+	if a.isDesktopPlatform() {
+		return
+	}
+	var presEv kongrpc.ServerPresenceEvent
+	if json.Unmarshal(data, &presEv) != nil || presEv.State == "" {
+		return
+	}
+	changedMs := presEv.ChangedAtMs
+	if changedMs == 0 {
+		changedMs = time.Now().UnixMilli()
+	}
+	a.gw.mu.Lock()
+	a.gw.ingressPresence = hostPresenceView{
+		state:      presEv.State,
+		reason:     strings.TrimSpace(presEv.Reason),
+		lastSeenMs: changedMs,
+		dormant:    kongrpc.IsDormantPresenceState(presEv.State),
+	}
+	a.gw.switchErr = ""
+	a.gw.mu.Unlock()
+	a.notifyMobileIngressPresence(presEv.State, presEv.Reason, presEv.Epoch, changedMs)
+	a.invalidateAllWindows()
+}
+
+func sameKongdProcessEpoch(prev, next kongrpc.ServerStatus) bool {
 	if prev.InstanceID != "" || next.InstanceID != "" {
 		return prev.InstanceID != "" && prev.InstanceID == next.InstanceID
 	}

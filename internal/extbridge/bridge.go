@@ -13,30 +13,30 @@ import (
 	"sync/atomic"
 	"time"
 
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 )
 
 const localServerID = "local"
 
 type viewAccess struct {
-	request kongd.PluginIssueViewTicketInput
-	ticket  kongd.PluginIssueViewTicketOutput
+	request kongrpc.PluginIssueViewTicketInput
+	ticket  kongrpc.PluginIssueViewTicketOutput
 }
 
 type loopbackInstance struct {
-	serverID     string
-	nodeID       string // non-empty when routed through a single ingress gateway to a target node
-	gatewayMode  bool
-	pluginID     string
+	serverID    string
+	nodeID      string // non-empty when routed through a single ingress gateway to a target node
+	gatewayMode bool
+	pluginID    string
 	access      atomic.Pointer[viewAccess]
 	renewMu     sync.Mutex
-	transport   kongd.ClientTransportCache
+	transport   kongrpc.ClientTransportCache
 	hubLn       net.Listener
-	boardLn      net.Listener
-	hubSrv       *http.Server
-	boardSrv     *http.Server
-	hubBaseURL   string
-	boardURL     string
+	boardLn     net.Listener
+	hubSrv      *http.Server
+	boardSrv    *http.Server
+	hubBaseURL  string
+	boardURL    string
 }
 
 // Bridge manages on-demand loopback HTTP/WebSocket origins (127.0.0.1:<port>)
@@ -150,7 +150,7 @@ func (b *Bridge) InstanceCount() int {
 	return len(b.instances)
 }
 
-func (b *Bridge) RenewTicketForTest(key [3]string, ctx context.Context, cli *kongd.Client) (string, error) {
+func (b *Bridge) RenewTicketForTest(key [3]string, ctx context.Context, cli *kongrpc.Client) (string, error) {
 	b.mu.Lock()
 	inst := b.instances[key]
 	b.mu.Unlock()
@@ -186,7 +186,7 @@ func (b *Bridge) ExpireTicketForTest(key [3]string, ticket string, expiresAtMs i
 	inst.access.Store(&expired)
 }
 
-func (b *Bridge) HTTPTransportForTest(key [3]string, cli *kongd.Client) *http.Transport {
+func (b *Bridge) HTTPTransportForTest(key [3]string, cli *kongrpc.Client) *http.Transport {
 	b.mu.Lock()
 	inst := b.instances[key]
 	b.mu.Unlock()
@@ -197,8 +197,8 @@ func (b *Bridge) HTTPTransportForTest(key [3]string, cli *kongd.Client) *http.Tr
 }
 
 func (b *Bridge) EnsureOriginURL(
-	resolveClient func(serverID string) *kongd.Client,
-	serverID string, request kongd.PluginIssueViewTicketInput, ticket kongd.PluginIssueViewTicketOutput,
+	resolveClient func(serverID string) *kongrpc.Client,
+	serverID string, request kongrpc.PluginIssueViewTicketInput, ticket kongrpc.PluginIssueViewTicketOutput,
 ) (string, error) {
 	return b.ensureOriginURLInternal(resolveClient, serverID, "", false, request, ticket)
 }
@@ -206,8 +206,8 @@ func (b *Bridge) EnsureOriginURL(
 // EnsureNodeOriginURL routes extension previews for any mesh nodeID through a
 // single ingress gateway connection while preserving dual Hub/Board Origin isolation.
 func (b *Bridge) EnsureNodeOriginURL(
-	gateway func() *kongd.Client,
-	nodeID string, request kongd.PluginIssueViewTicketInput, ticket kongd.PluginIssueViewTicketOutput,
+	gateway func() *kongrpc.Client,
+	nodeID string, request kongrpc.PluginIssueViewTicketInput, ticket kongrpc.PluginIssueViewTicketOutput,
 ) (string, error) {
 	normNode := strings.TrimSpace(nodeID)
 	if strings.EqualFold(normNode, "local") || strings.EqualFold(normNode, "self") {
@@ -217,7 +217,7 @@ func (b *Bridge) EnsureNodeOriginURL(
 	if sid == "" {
 		sid = localServerID
 	}
-	return b.ensureOriginURLInternal(func(string) *kongd.Client {
+	return b.ensureOriginURLInternal(func(string) *kongrpc.Client {
 		if gateway == nil {
 			return nil
 		}
@@ -226,9 +226,9 @@ func (b *Bridge) EnsureNodeOriginURL(
 }
 
 func (b *Bridge) ensureOriginURLInternal(
-	resolveClient func(serverID string) *kongd.Client,
+	resolveClient func(serverID string) *kongrpc.Client,
 	serverID, nodeID string, gatewayMode bool,
-	request kongd.PluginIssueViewTicketInput, ticket kongd.PluginIssueViewTicketOutput,
+	request kongrpc.PluginIssueViewTicketInput, ticket kongrpc.PluginIssueViewTicketOutput,
 ) (string, error) {
 	if serverID == "" {
 		serverID = localServerID
@@ -301,7 +301,7 @@ func (b *Bridge) ensureOriginURLInternal(
 // Renew on actual HTTP traffic so an idle review can submit without reloading
 // its WebView. Parallel asset requests share the renewal. The original request,
 // including a POST, is sent upstream exactly once.
-func (inst *loopbackInstance) ticketForRequest(ctx context.Context, cli *kongd.Client) (string, error) {
+func (inst *loopbackInstance) ticketForRequest(ctx context.Context, cli *kongrpc.Client) (string, error) {
 	fresh := func(access *viewAccess) bool {
 		return access.ticket.ExpiresAtMs == 0 || time.Now().Add(5*time.Second).UnixMilli() < access.ticket.ExpiresAtMs
 	}
@@ -316,7 +316,7 @@ func (inst *loopbackInstance) ticketForRequest(ctx context.Context, cli *kongd.C
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	var ticket kongd.PluginIssueViewTicketOutput
+	var ticket kongrpc.PluginIssueViewTicketOutput
 	if inst.gatewayMode && inst.nodeID != "" {
 		if _, err := cli.CallNode(ctx, inst.nodeID, "plugin.view_ticket", access.request, &ticket); err != nil {
 			return "", err
@@ -337,7 +337,7 @@ func (inst *loopbackInstance) ticketForRequest(ctx context.Context, cli *kongd.C
 // httpTransport reuses a small keep-alive connection pool for this server client
 // so module-heavy Artideck views (75+ ES chunks + 7.7 MB document editor) do not
 // open a fresh P2P/SSH/TLS connection per asset.
-func (inst *loopbackInstance) httpTransport(cli *kongd.Client) *http.Transport {
+func (inst *loopbackInstance) httpTransport(cli *kongrpc.Client) *http.Transport {
 	return inst.transport.Get(cli, 8, 8)
 }
 
@@ -352,7 +352,7 @@ func (inst *loopbackInstance) targetURL(routeKind, subpath string) string {
 func (b *Bridge) newOriginHandler(
 	inst *loopbackInstance,
 	routeKind string,
-	resolveClient func(serverID string) *kongd.Client,
+	resolveClient func(serverID string) *kongrpc.Client,
 ) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cleanPath := path.Clean(r.URL.Path)
@@ -426,10 +426,10 @@ func (b *Bridge) newOriginHandler(
 func forwardWebSocket(
 	w http.ResponseWriter,
 	r *http.Request,
-	cli *kongd.Client,
+	cli *kongrpc.Client,
 	extPath, rawQuery, ticket, acceptLang string,
 ) {
-	kongd.ProxyRawWebSocket(w, r, kongd.RawWebSocketProxyOptions{
+	kongrpc.ProxyRawWebSocket(w, r, kongrpc.RawWebSocketProxyOptions{
 		Dial:         cli.DialRaw,
 		DialTimeout:  5 * time.Second,
 		DialErrMsg:   "dial remote kongd failed",

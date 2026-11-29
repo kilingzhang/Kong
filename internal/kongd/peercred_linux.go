@@ -7,9 +7,10 @@ import (
 	"net"
 
 	"golang.org/x/sys/unix"
+	"kong/internal/kongrpc"
 )
 
-func identifyConn(conn net.Conn, transport string) Principal {
+func identifyConn(conn net.Conn, transport string) kongrpc.Principal {
 	if uc, ok := conn.(*net.UnixConn); ok {
 		if raw, err := uc.SyscallConn(); err == nil {
 			var uid, gid, pid int
@@ -23,9 +24,9 @@ func identifyConn(conn net.Conn, transport string) Principal {
 				}
 			})
 			if gotCred {
-				p := Principal{
+				p := kongrpc.Principal{
 					Kind:      "peer",
-					Admission: AdmissionPeerCredentials,
+					Admission: kongrpc.AdmissionPeerCredentials,
 					Transport: "unix",
 					Path:      "unix",
 					Display:   fmt.Sprintf("uid %d", uid),
@@ -43,9 +44,9 @@ func identifyConn(conn net.Conn, transport string) Principal {
 	if conn.RemoteAddr() != nil {
 		addr = conn.RemoteAddr().String()
 	}
-	return Principal{
+	return kongrpc.Principal{
 		Kind:       "anonymous",
-		Admission:  AdmissionAnonymous,
+		Admission:  kongrpc.AdmissionAnonymous,
 		Transport:  transport,
 		Path:       transport,
 		Display:    "anonymous",

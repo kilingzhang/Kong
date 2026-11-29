@@ -273,14 +273,24 @@ type nearCap struct {
 func main() {
 	var nc nearCap
 	_ = nc
-	_ = kongd.Dispatch("demo.used_rpc")
+	_ = kongd.Dispatch("demo.used_rpc", "turn.failed")
 }
+`,
+		"internal/kongd/client_demo.go": `package kongd
+
+func CallInternal() string { return "demo.client_used_rpc" }
 `,
 		"internal/kongd/demo_methods.go": `package kongd
 
-func Dispatch(method string) string {
+func Dispatch(method, evType string) string {
+	switch evType {
+	case "turn.failed":
+		return "event"
+	}
 	switch method {
 	case "demo.used_rpc":
+		return "ok"
+	case "demo.client_used_rpc":
 		return "ok"
 	case "demo.orphan_rpc":
 		return "unused"

@@ -7,7 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"kong/locales"
 )
 
@@ -32,7 +32,7 @@ func (a *app) pairRemoteDesktopPIN() {
 	}
 	if endpoint == "" {
 		for _, ep := range st.endpoints {
-			if kongd.EndpointCarriesEncryption(ep) {
+			if kongrpc.EndpointCarriesEncryption(ep) {
 				endpoint = strings.TrimSpace(ep)
 				break
 			}
@@ -43,8 +43,8 @@ func (a *app) pairRemoteDesktopPIN() {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		pairedRec, err := kongd.ExchangePairingPIN(ctx, endpoint, fingerprint, pin, a.remoteClientLabel())
-		var rec kongd.HostRecord
+		pairedRec, err := kongrpc.ExchangePairingPIN(ctx, endpoint, fingerprint, pin, a.remoteClientLabel())
+		var rec kongrpc.HostRecord
 		if err == nil {
 			rec = a.remoteHostRecord(recordID)
 			rec.Token = pairedRec.Token
@@ -82,7 +82,7 @@ func (a *app) pairRemoteDesktopCode() {
 	if st.connMeta.pairingBusy || strings.TrimSpace(st.code) == "" {
 		return
 	}
-	bundle, err := kongd.ParsePairingCode(st.code)
+	bundle, err := kongrpc.ParsePairingCode(st.code)
 	if err != nil {
 		st.errText = err.Error()
 		a.invalidateAllWindows()
@@ -97,8 +97,8 @@ func (a *app) pairRemoteDesktopCode() {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		pairedRec, err := kongd.ExchangePairingBundle(ctx, bundle, a.remoteClientLabel())
-		var rec kongd.HostRecord
+		pairedRec, err := kongrpc.ExchangePairingBundle(ctx, bundle, a.remoteClientLabel())
+		var rec kongrpc.HostRecord
 		if err == nil {
 			rec = a.remoteHostRecord(recordID)
 			rec.Token = pairedRec.Token
@@ -128,7 +128,7 @@ func (a *app) pairRemoteDesktopCode() {
 	}()
 }
 
-func (a *app) remoteHostRecord(hostID string) kongd.HostRecord {
+func (a *app) remoteHostRecord(hostID string) kongrpc.HostRecord {
 	want := strings.TrimSpace(hostID)
 	if ingress, ok := a.mobileIngressRemoteDesktopHost(); ok {
 		if (want != "" && strings.EqualFold(strings.TrimSpace(ingress.HostID), want)) ||
@@ -141,7 +141,7 @@ func (a *app) remoteHostRecord(hostID string) kongd.HostRecord {
 			return a.enrichRemoteDesktopHostRecord(rec)
 		}
 	}
-	return a.enrichRemoteDesktopHostRecord(kongd.HostRecord{HostID: hostID, ID: hostID})
+	return a.enrichRemoteDesktopHostRecord(kongrpc.HostRecord{HostID: hostID, ID: hostID})
 }
 
 func (a *app) renderRDPairingStage(c *ui.Context, ch rdChromePalette, tx locales.Messages, closePanel func()) {

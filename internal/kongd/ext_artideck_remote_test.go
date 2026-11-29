@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"kong/internal/kongrpc"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -20,7 +21,7 @@ import (
 
 func TestArtideckPreviewOverAuthenticatedRemoteGateway(t *testing.T) {
 	t.Setenv("CLAUDE_USAGE_LIMITS_DISABLE", "1")
-	srv, _, stateDir := startPhase1TestServer(t, Config{
+	srv, _, stateDir := startPhase1TestServer(t, kongrpc.Config{
 		DisableMCPHTTP:   true,
 		DirectListenAddr: "127.0.0.1:0",
 	})
@@ -40,9 +41,9 @@ func TestArtideckPreviewOverAuthenticatedRemoteGateway(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv.extMgr.mu.Lock()
-	srv.extMgr.index.Items["artideck"] = ExtensionRecord{
-		ID: "artideck", Enabled: true, State: ExtStateActive,
-		GrantedPermissions: []string{ExtPermServiceLocalHTTP, ExtPermFSProjectDotDirPfx + ".ryugi", ExtPermSessionReviewWake},
+	srv.extMgr.index.Items["artideck"] = kongrpc.ExtensionRecord{
+		ID: "artideck", Enabled: true, State: kongrpc.ExtStateActive,
+		GrantedPermissions: []string{kongrpc.ExtPermServiceLocalHTTP, kongrpc.ExtPermFSProjectDotDirPfx + ".ryugi", kongrpc.ExtPermSessionReviewWake},
 	}
 	srv.extMgr.mu.Unlock()
 
@@ -71,7 +72,7 @@ func TestArtideckPreviewOverAuthenticatedRemoteGateway(t *testing.T) {
 		case "/document/remote-plan", "/document/aBcd249pX8":
 			fmt.Fprint(w, "remote worktree document")
 		case "/ws":
-			ws, err := upgradeWebSocket(w, r, nil, Principal{})
+			ws, err := kongrpc.UpgradeWebSocketWithOptions(w, r, kongrpc.WsUpgradeOptions{})
 			if err == nil {
 				defer ws.ForceClose()
 				if _, message, err := ws.ReadMessage(); err == nil {
@@ -106,19 +107,19 @@ func TestArtideckPreviewOverAuthenticatedRemoteGateway(t *testing.T) {
 	srv.mu.Unlock()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	cli, err := ConnectControl(ctx, ClientOptions{
-		Config: Config{StateDir: stateDir}, Endpoint: lanEP, TLSFingerprint: fp, BearerToken: token,
+	cli, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
+		Config: kongrpc.Config{StateDir: stateDir}, Endpoint: lanEP, TLSFingerprint: fp, BearerToken: token,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer cli.Close(ctx)
 
-	input := PluginIssueViewTicketInput{
+	input := kongrpc.PluginIssueViewTicketInput{
 		PluginID: "artideck", SessionID: session.ID, ProjectRoot: t.TempDir(),
 		RouteKind: "hub", Subpath: "document/aBcd249pX8",
 	}
-	var ticket PluginIssueViewTicketOutput
+	var ticket kongrpc.PluginIssueViewTicketOutput
 	if _, err := cli.Call(ctx, "plugin.view_ticket", input, &ticket); err == nil {
 		t.Fatal("remote ticket accepted an unrelated project root")
 	}
@@ -167,7 +168,7 @@ func TestArtideckPreviewOverAuthenticatedRemoteGateway(t *testing.T) {
 	}
 	cli.PrepareExtensionHTTPRequest(request)
 	request.Header.Set("X-Kong-Ext-Ticket", ticket.Ticket)
-	ws, err := dialWebSocketWithOptions(ctx, cli.DialRaw, wsPath, wsDialOptions{Host: request.Host, Headers: request.Header})
+	ws, err := kongrpc.DialWebSocketWithOptions(ctx, cli.DialRaw, wsPath, kongrpc.WsDialOptions{Host: request.Host, Headers: request.Header})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -5,6 +5,7 @@ package kongd
 import (
 	"context"
 	"errors"
+	"kong/internal/kongrpc"
 	"net"
 	"net/http"
 	"os"
@@ -31,7 +32,7 @@ type tailnetService struct {
 	owner           *Server
 	node            *tsnet.Server
 	client          *local.Client
-	settings        ServerSettings
+	settings        kongrpc.ServerSettings
 	lastStatus      *ipnstate.Status
 	lastMode        string
 	cancel          context.CancelFunc
@@ -41,6 +42,7 @@ type tailnetService struct {
 	closed          bool
 	directKick      atomic.Bool
 	peerSnapKey     string
+	peerOnline      map[string]bool
 }
 
 const (
@@ -53,15 +55,15 @@ const (
 var (
 	smallMTUCacheMu    sync.Mutex
 	smallMTUCacheAt    time.Time
-	smallMTUCacheLinks []SmallMTUInterface
+	smallMTUCacheLinks []kongrpc.SmallMTUInterface
 	smallMTUCacheReq   int
 	smallMTUCacheRec   int
 )
 
-func detectSmallMTUCached() ([]SmallMTUInterface, int, int) {
+func detectSmallMTUCached() ([]kongrpc.SmallMTUInterface, int, int) {
 	smallMTUCacheMu.Lock()
 	if !smallMTUCacheAt.IsZero() && time.Since(smallMTUCacheAt) < smallMTUCacheTTL {
-		links := append([]SmallMTUInterface(nil), smallMTUCacheLinks...)
+		links := append([]kongrpc.SmallMTUInterface(nil), smallMTUCacheLinks...)
 		req, rec := smallMTUCacheReq, smallMTUCacheRec
 		smallMTUCacheMu.Unlock()
 		return links, req, rec
@@ -71,7 +73,7 @@ func detectSmallMTUCached() ([]SmallMTUInterface, int, int) {
 	links, req, rec, _ := detectSmallMTU()
 	smallMTUCacheMu.Lock()
 	smallMTUCacheAt = time.Now()
-	smallMTUCacheLinks = append([]SmallMTUInterface(nil), links...)
+	smallMTUCacheLinks = append([]kongrpc.SmallMTUInterface(nil), links...)
 	smallMTUCacheReq = req
 	smallMTUCacheRec = rec
 	smallMTUCacheMu.Unlock()
@@ -93,7 +95,7 @@ func newTailnetService(s *Server) *tailnetService { return &tailnetService{owner
 
 func tailscaleSupportedOnBuild() bool { return true }
 
-func (t *tailnetService) publish(v NetworkStatus) {
+func (t *tailnetService) publish(v kongrpc.NetworkStatus) {
 	t.owner.mu.Lock()
 	if t.owner.transports.direct != nil {
 		v.TLSFingerprint = t.owner.network.TLSFingerprint
@@ -119,10 +121,10 @@ func (t *tailnetService) publish(v NetworkStatus) {
 	}
 	needDirectKick := v.ActiveTailscaleMode == "tailscaled" && v.State == "connected" &&
 		t.owner.transports.direct != nil && directPort == 0 &&
-		(t.owner.cfg.DirectListenAddr != "" || !isTestBinary())
+		(t.owner.cfg.DirectListenAddr != "" || !kongrpc.IsTestBinary())
 	prevConnected := t.owner.network.State == "connected"
 	settingsNormalized := false
-	var normalizedSettings ServerSettings
+	var normalizedSettings kongrpc.ServerSettings
 	if len(v.Tags) > 0 && t.owner.settings.RestrictAccount && !t.owner.settings.AllowTailnetMembers {
 		// Tagged nodes have no personal owner account; Tailnet ACL policy governs access.
 		t.owner.settings.RestrictAccount = false
@@ -141,7 +143,7 @@ func (t *tailnetService) publish(v NetworkStatus) {
 	peerHubRef := t.owner.transports.peerHub
 	t.owner.mu.Unlock()
 	if settingsNormalized {
-		go func(next ServerSettings) {
+		go func(next kongrpc.ServerSettings) {
 			_, _, _ = t.owner.saveNetworkSettings(next)
 		}(normalizedSettings)
 	}
@@ -252,6 +254,48 @@ func (t *tailnetService) updatePeerSnapshotLocked(st *ipnstate.Status) bool {
 	key, _ := tailscalePeerSnapshotKey(st, restrict, allowMembers)
 	changed := key != "" && key != t.peerSnapKey
 	t.peerSnapKey = key
+
+	type tailnetOnlinePeer struct {
+		dnsName string
+		ips     []string
+	}
+	var cameOnline []tailnetOnlinePeer
+	if st != nil && st.Self != nil && st.BackendState == "Running" {
+		if t.peerOnline == nil {
+			t.peerOnline = make(map[string]bool, len(st.Peer))
+		}
+		nextOnline := make(map[string]bool, len(st.Peer))
+		for _, peer := range st.Peer {
+			if peer == nil || peer.ID == st.Self.ID || peer.ShareeNode {
+				continue
+			}
+			pid := string(peer.ID)
+			nextOnline[pid] = peer.Online
+			if peer.Online && !t.peerOnline[pid] {
+				var ips []string
+				for _, ip := range peer.TailscaleIPs {
+					if ip.IsValid() {
+						ips = append(ips, ip.String())
+					}
+				}
+				cameOnline = append(cameOnline, tailnetOnlinePeer{
+					dnsName: strings.TrimSuffix(peer.DNSName, "."),
+					ips:     ips,
+				})
+			}
+		}
+		t.peerOnline = nextOnline
+	} else {
+		t.peerOnline = nil
+	}
+	if len(cameOnline) > 0 && t.owner != nil && t.owner.transports.peerHub != nil {
+		hub := t.owner.transports.peerHub
+		go func() {
+			for _, p := range cameOnline {
+				hub.NotifyTailscalePeerOnline(p.dnsName, p.ips)
+			}
+		}()
+	}
 	return changed
 }
 
@@ -304,10 +348,10 @@ func tailnetStateDir(serverDir, controlURL string) string {
 	if norm == "" || strings.EqualFold(norm, "https://controlplane.tailscale.com") {
 		return filepath.Join(serverDir, "tailnet")
 	}
-	return filepath.Join(serverDir, "tailnet-"+sha256Hex(strings.ToLower(norm))[:12])
+	return filepath.Join(serverDir, "tailnet-"+kongrpc.Sha256Hex(strings.ToLower(norm))[:12])
 }
 
-func (t *tailnetService) Apply(ctx context.Context, v ServerSettings) error {
+func (t *tailnetService) Apply(ctx context.Context, v kongrpc.ServerSettings) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -322,7 +366,7 @@ func (t *tailnetService) Apply(ctx context.Context, v ServerSettings) error {
 		t.settings = v
 		t.lastMode = "off"
 		t.lastStatus = nil
-		t.publish(NetworkStatus{State: "disabled", ActiveTailscaleMode: "off"})
+		t.publish(kongrpc.NetworkStatus{State: "disabled", ActiveTailscaleMode: "off"})
 		return nil
 	}
 	if v.TailscaleMode == "auto" || v.TailscaleMode == "tailscaled" {
@@ -334,9 +378,9 @@ func (t *tailnetService) Apply(ctx context.Context, v ServerSettings) error {
 		t.lastStatus = nil
 
 		hasSavedBuiltIn := hasSavedTailnetState(t.owner.cfg.ServerDir(), v.ControlURL) || strings.TrimSpace(v.AuthKey) != ""
-		if v.TailscaleMode == "auto" && isTestBinary() && strings.TrimSpace(t.owner.cfg.TailscaledSocket) == "" {
+		if v.TailscaleMode == "auto" && kongrpc.IsTestBinary() && strings.TrimSpace(t.owner.cfg.TailscaledSocket) == "" {
 			if !hasSavedBuiltIn {
-				t.publish(NetworkStatus{State: "signed-out", ActiveTailscaleMode: "auto"})
+				t.publish(kongrpc.NetworkStatus{State: "signed-out", ActiveTailscaleMode: "auto"})
 				return nil
 			}
 		} else {
@@ -369,9 +413,9 @@ func (t *tailnetService) Apply(ctx context.Context, v ServerSettings) error {
 					t.publish(t.reconcileHostTailscaledLocked(st, v.TailscaleMode))
 				} else if err != nil {
 					t.warnSmallMTU()
-					t.publish(NetworkStatus{State: "error", ActiveTailscaleMode: "tailscaled", Error: err.Error()})
+					t.publish(kongrpc.NetworkStatus{State: "error", ActiveTailscaleMode: "tailscaled", Error: err.Error()})
 				} else {
-					t.publish(NetworkStatus{State: "starting", ActiveTailscaleMode: "tailscaled"})
+					t.publish(kongrpc.NetworkStatus{State: "starting", ActiveTailscaleMode: "tailscaled"})
 				}
 				go t.monitorHostTailscaled(runCtx, lc, v.TailscaleMode, t.done)
 				return nil
@@ -382,7 +426,7 @@ func (t *tailnetService) Apply(ctx context.Context, v ServerSettings) error {
 				runCtx, cancel := context.WithCancel(context.Background())
 				t.cancel = cancel
 				t.done = make(chan struct{})
-				t.publish(NetworkStatus{State: "signed-out", ActiveTailscaleMode: "auto"})
+				t.publish(kongrpc.NetworkStatus{State: "signed-out", ActiveTailscaleMode: "auto"})
 				go t.monitorHostTailscaled(runCtx, lc, "auto", t.done)
 				return nil
 			}
@@ -435,7 +479,7 @@ func (t *tailnetService) Apply(ctx context.Context, v ServerSettings) error {
 	runCtx, cancel := context.WithCancel(context.Background())
 	t.cancel = cancel
 	t.done = make(chan struct{})
-	t.publish(NetworkStatus{State: "starting"})
+	t.publish(kongrpc.NetworkStatus{State: "starting"})
 	go t.monitor(runCtx, node, lc, t.done)
 	return nil
 }
@@ -453,25 +497,25 @@ func (t *tailnetService) buildTailscaleAddresses(st *ipnstate.Status, includeDir
 		if directPort > 0 && st.Self != nil {
 			for _, ip := range st.Self.TailscaleIPs {
 				if ip.IsValid() && ip.Is4() {
-					addrs = appendUniqueString(addrs, "https://"+net.JoinHostPort(ip.String(), strconv.Itoa(directPort)))
+					addrs = kongrpc.AppendUniqueString(addrs, "https://"+net.JoinHostPort(ip.String(), strconv.Itoa(directPort)))
 				}
 			}
 			for _, ip := range st.Self.TailscaleIPs {
 				if ip.IsValid() && ip.Is6() {
-					addrs = appendUniqueString(addrs, "https://"+net.JoinHostPort(ip.String(), strconv.Itoa(directPort)))
+					addrs = kongrpc.AppendUniqueString(addrs, "https://"+net.JoinHostPort(ip.String(), strconv.Itoa(directPort)))
 				}
 			}
 		}
 	}
 	for _, cd := range st.CertDomains {
 		if d := strings.TrimSpace(cd); d != "" {
-			addrs = appendUniqueString(addrs, "https://"+d)
+			addrs = kongrpc.AppendUniqueString(addrs, "https://"+d)
 		}
 	}
 	return addrs
 }
 
-func (t *tailnetService) reconcileHostTailscaledLocked(st *ipnstate.Status, mode string) NetworkStatus {
+func (t *tailnetService) reconcileHostTailscaledLocked(st *ipnstate.Status, mode string) kongrpc.NetworkStatus {
 	n := networkStatus(st)
 	if st.BackendState == "Running" && st.HaveNodeKey {
 		n.State = "connected"
@@ -575,10 +619,10 @@ func (t *tailnetService) monitorHostTailscaled(ctx context.Context, lc *local.Cl
 		}
 		if err != nil {
 			if mode == "auto" {
-				t.publish(NetworkStatus{State: "signed-out", ActiveTailscaleMode: "auto"})
+				t.publish(kongrpc.NetworkStatus{State: "signed-out", ActiveTailscaleMode: "auto"})
 				wait = 15 * time.Second
 			} else {
-				t.publish(NetworkStatus{State: "error", ActiveTailscaleMode: "tailscaled", Error: err.Error()})
+				t.publish(kongrpc.NetworkStatus{State: "error", ActiveTailscaleMode: "tailscaled", Error: err.Error()})
 				wait = 2 * time.Second
 			}
 		} else if t.mu.TryLock() {

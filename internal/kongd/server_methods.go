@@ -12,32 +12,33 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/kongrpc"
 	"kong/internal/termsvc"
 )
 
 type pendingPerformEntry struct {
 	target *controlConn
-	ch     chan ClientReplyInput
+	ch     chan kongrpc.ClientReplyInput
 }
 
 // stopBlockedLocked reports why server.stop must be refused unless the caller
 // already confirmed the interruption. The remoteHost check is re-read here, after
 // the caller's first probe, so a share that started in between still wins.
-func (s *Server) stopBlockedLocked(force bool) *APIError {
+func (s *Server) stopBlockedLocked(force bool) *kongrpc.APIError {
 	if force {
 		return nil
 	}
 	if turns := s.activeTurnCountLocked(); turns > 0 {
-		return NewAPIError(ErrCodeConflict, 409, fmt.Sprintf("server has %d active turn(s); stopping requires confirmation (force)", turns))
+		return kongrpc.NewAPIError(kongrpc.ErrCodeConflict, 409, fmt.Sprintf("server has %d active turn(s); stopping requires confirmation (force)", turns))
 	}
 	if streams, leases := s.remoteHost.Busy(); streams > 0 || leases > 0 {
-		return NewAPIError(ErrCodeConflict, 409, fmt.Sprintf("server is sharing the desktop (%d screen session(s), %d control lease(s)); stopping requires confirmation (force)", streams, leases))
+		return kongrpc.NewAPIError(kongrpc.ErrCodeConflict, 409, fmt.Sprintf("server is sharing the desktop (%d screen session(s), %d control lease(s)); stopping requires confirmation (force)", streams, leases))
 	}
 	return nil
 }
 
-func (s *Server) statusLocked(caller *Principal) ServerStatus {
-	var youCopy *Principal
+func (s *Server) statusLocked(caller *kongrpc.Principal) kongrpc.ServerStatus {
+	var youCopy *kongrpc.Principal
 	if caller != nil {
 		cp := *caller
 		youCopy = &cp
@@ -45,8 +46,8 @@ func (s *Server) statusLocked(caller *Principal) ServerStatus {
 	viewers, leases := s.remoteHost.Busy()
 	card := s.currentNodeCardLocked()
 	caps := card.Capabilities
-	return ServerStatus{
-		APIRevision:     CurrentAPIRevision,
+	return kongrpc.ServerStatus{
+		APIRevision:     kongrpc.CurrentAPIRevision,
 		HostID:          s.hostID,
 		HostLabel:       s.currentHostLabelLocked(),
 		Settings:        s.settings,
@@ -55,7 +56,7 @@ func (s *Server) statusLocked(caller *Principal) ServerStatus {
 		Running:         true,
 		PID:             os.Getpid(),
 		InstanceID:      s.instanceID,
-		Version:         Version,
+		Version:         kongrpc.Version,
 		ResponsiblePath: s.responsiblePath,
 		Endpoint:        s.cfg.Endpoint,
 		SocketPath:      s.cfg.SocketPath,
@@ -64,7 +65,7 @@ func (s *Server) statusLocked(caller *Principal) ServerStatus {
 		UptimeSec:       int64(time.Since(s.startedAt).Seconds()),
 		ExitEmpty:       s.cfg.ExitEmpty,
 		ClientCount:     len(s.clients),
-		Config: ConfigSummary{
+		Config: kongrpc.ConfigSummary{
 			Generation:  s.configGen,
 			PluginCount: len(s.listPluginsLocked()),
 		},
@@ -87,8 +88,8 @@ func (s *Server) activeTurnCountLocked() int {
 	return s.agent.ActiveTurnCount()
 }
 
-func (s *Server) clientSummaryLocked(cl *clientState) ClientSummary {
-	return ClientSummary{
+func (s *Server) clientSummaryLocked(cl *clientState) kongrpc.ClientSummary {
+	return kongrpc.ClientSummary{
 		ClientID:  cl.ID,
 		Connected: cl.ActiveConn != nil,
 		Info:      cl.Info,
@@ -180,7 +181,7 @@ func (s *Server) broadcastAgentIndexLocked(wireSnap agentsvc.IndexSnapshot) {
 		if cc == nil {
 			continue
 		}
-		if hasDelta && cc.supportsFeature(FeatureAgentIndexDelta) {
+		if hasDelta && cc.supportsFeature(kongrpc.FeatureAgentIndexDelta) {
 			if rawDelta == nil {
 				rawDelta, _ = json.Marshal(delta)
 			}
@@ -194,7 +195,7 @@ func (s *Server) broadcastAgentIndexLocked(wireSnap agentsvc.IndexSnapshot) {
 	}
 }
 
-func marshalResp(v any) (json.RawMessage, *APIError) {
+func marshalResp(v any) (json.RawMessage, *kongrpc.APIError) {
 	switch tv := v.(type) {
 	case agentsvc.IndexSnapshot:
 		v = agentsvc.ProjectIndexForWire(tv)
@@ -225,7 +226,7 @@ func marshalResp(v any) (json.RawMessage, *APIError) {
 			cp.Session = agentsvc.StripInternalSessionFields(cp.Session)
 			v = &cp
 		}
-	case BootstrapOutput:
+	case kongrpc.BootstrapOutput:
 		if !tv.AgentIndexUnchanged {
 			tv.AgentIndex = agentsvc.ProjectIndexForWire(tv.AgentIndex)
 		}
@@ -256,13 +257,13 @@ func marshalResp(v any) (json.RawMessage, *APIError) {
 	}
 	b, err := json.Marshal(v)
 	if err != nil {
-		return nil, NewAPIError(ErrCodeInternal, 500, err.Error())
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, err.Error())
 	}
 	return json.RawMessage(b), nil
 }
 
-func (s *Server) handleServerBootstrap(ctx context.Context, cc *controlConn, p Principal, payload json.RawMessage) (json.RawMessage, *APIError) {
-	var in BootstrapInput
+func (s *Server) handleServerBootstrap(ctx context.Context, cc *controlConn, p kongrpc.Principal, payload json.RawMessage) (json.RawMessage, *kongrpc.APIError) {
+	var in kongrpc.BootstrapInput
 	if len(payload) > 0 {
 		_ = json.Unmarshal(payload, &in)
 	}
@@ -281,8 +282,8 @@ func (s *Server) handleServerBootstrap(ctx context.Context, cc *controlConn, p P
 			}
 		}
 	}
-	var hosts []HostRecord
-	var extSnap PluginCatalogOutput
+	var hosts []kongrpc.HostRecord
+	var extSnap kongrpc.PluginCatalogOutput
 	if !in.Lite {
 		if !isMeshPeer && s.transports.hosts != nil {
 			if hOut, hErr := s.transports.hosts.list(sameUserManagement(p)); hErr == nil {
@@ -292,7 +293,7 @@ func (s *Server) handleServerBootstrap(ctx context.Context, cc *controlConn, p P
 		if s.extMgr != nil {
 			extSnap = s.extMgr.CatalogSnapshot(ctx)
 		} else {
-			extSnap.Catalog = BuiltInExtensionCatalog()
+			extSnap.Catalog = kongrpc.BuiltInExtensionCatalog()
 		}
 	}
 	agentIndex := s.agent.Index()
@@ -317,10 +318,10 @@ func (s *Server) handleServerBootstrap(ctx context.Context, cc *controlConn, p P
 		agentIndex.ArchivedSessions = nil
 	}
 	var drafts map[string]agentsvc.ComposerDraft
-	var meshProf *MeshProfile
-	var nodeCfg *NodeConfig
-	var wsLayout *WorkspaceLayoutDocument
-	var meshNodes []MeshNodeSummary
+	var meshProf *kongrpc.MeshProfile
+	var nodeCfg *kongrpc.NodeConfig
+	var wsLayout *kongrpc.WorkspaceLayoutDocument
+	var meshNodes []kongrpc.MeshNodeSummary
 	if !in.Lite {
 		nc := s.RedactedNodeConfig()
 		nodeCfg = &nc
@@ -342,7 +343,7 @@ func (s *Server) handleServerBootstrap(ctx context.Context, cc *controlConn, p P
 	if cc != nil && cc.client != nil {
 		clientID = cc.client.ID
 	}
-	out := BootstrapOutput{
+	out := kongrpc.BootstrapOutput{
 		ClientID:            clientID,
 		ServerStatus:        s.statusLocked(&p),
 		AgentIndex:          agentIndex,
@@ -368,7 +369,7 @@ func (s *Server) handleServerBootstrap(ctx context.Context, cc *controlConn, p P
 	return marshalResp(out)
 }
 
-func (s *Server) dispatchMethod(ctx context.Context, cc *controlConn, p Principal, method string, payload json.RawMessage) (json.RawMessage, *APIError) {
+func (s *Server) dispatchMethod(ctx context.Context, cc *controlConn, p kongrpc.Principal, method string, payload json.RawMessage) (json.RawMessage, *kongrpc.APIError) {
 	if strings.HasPrefix(method, "management.") {
 		return s.dispatchManagement(ctx, cc, p, method, payload)
 	}
@@ -380,20 +381,12 @@ func (s *Server) dispatchMethod(ctx context.Context, cc *controlConn, p Principa
 		s.mu.Unlock()
 		return marshalResp(st)
 
-	case "server.version":
-		return marshalResp(VersionInfo{
-			Version:        Version,
-			ControlProto:   ControlProtocol,
-			APIMinRevision: MinAPIRevision,
-			APIMaxRevision: CurrentAPIRevision,
-		})
-
 	case "server.whoami":
 		respPath := ""
 		if sameUserManagement(p) || p.Transport == "internal" {
 			respPath = s.responsiblePath
 		}
-		return marshalResp(WhoAmIOutput{
+		return marshalResp(kongrpc.WhoAmIOutput{
 			You:             p,
 			HostID:          s.hostID,
 			ServerUID:       os.Getuid(),
@@ -406,17 +399,22 @@ func (s *Server) dispatchMethod(ctx context.Context, cc *controlConn, p Principa
 
 	case "server.stop":
 		if !sameUserManagement(p) && p.Transport != "internal" {
-			return nil, NewAPIError(ErrCodeRefused, 403, "server.stop requires a same-user Unix peer.")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "server.stop requires a same-user Unix peer.")
 		}
 		var in struct {
 			IfIdle bool `json:"if_idle"`
 			// Force marks a stop the user already confirmed. Without it a
 			// server with running turns refuses to go down, so no script or
 			// stray caller can silently cut live sessions.
-			Force bool `json:"force"`
+			Force  bool   `json:"force"`
+			Reason string `json:"reason,omitempty"`
 		}
 		if len(payload) > 0 {
 			_ = json.Unmarshal(payload, &in)
+		}
+		reason := strings.ToLower(strings.TrimSpace(in.Reason))
+		if reason == "" {
+			reason = kongrpc.StopReasonStopping
 		}
 		s.mu.Lock()
 		if apiErr := s.stopBlockedLocked(in.Force); apiErr != nil {
@@ -439,9 +437,16 @@ func (s *Server) dispatchMethod(ctx context.Context, cc *controlConn, p Principa
 			}
 			if active > 0 {
 				s.mu.Unlock()
-				return nil, NewAPIError(ErrCodeConflict, 409, fmt.Sprintf("server is busy (%d other active clients)", active))
+				return nil, kongrpc.NewAPIError(kongrpc.ErrCodeConflict, 409, fmt.Sprintf("server is busy (%d other active clients)", active))
 			}
 		}
+		s.lifecycle.stopReason = reason
+		if reason == kongrpc.StopReasonRestarting {
+			s.lifecycle.presenceState = kongrpc.NodePresenceRestarting
+		} else {
+			s.lifecycle.presenceState = kongrpc.NodePresenceStopped
+		}
+		s.lifecycle.presenceChangedMs = time.Now().UnixMilli()
 		s.mu.Unlock()
 		if flag, ok := ctx.Value(shutdownAfterResponseKey{}).(*bool); ok {
 			*flag = true
@@ -500,13 +505,13 @@ func (s *Server) dispatchMethod(ctx context.Context, cc *controlConn, p Principa
 		return marshalResp(res)
 	}
 
-	return nil, NewAPIError(ErrCodeMethodNotFound, 404, fmt.Sprintf("unknown method %q", method))
+	return nil, kongrpc.NewAPIError(kongrpc.ErrCodeMethodNotFound, 404, fmt.Sprintf("unknown method %q", method))
 }
 
-func (s *Server) handleClientPerform(ctx context.Context, cc *controlConn, p Principal, payload json.RawMessage) (json.RawMessage, *APIError) {
-	var in ClientPerformInput
+func (s *Server) handleClientPerform(ctx context.Context, cc *controlConn, p kongrpc.Principal, payload json.RawMessage) (json.RawMessage, *kongrpc.APIError) {
+	var in kongrpc.ClientPerformInput
 	if err := json.Unmarshal(payload, &in); err != nil || in.Action == "" {
-		return nil, NewAPIError(ErrCodeBadRequest, 400, "action is required")
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "action is required")
 	}
 
 	s.mu.Lock()
@@ -542,31 +547,31 @@ func (s *Server) handleClientPerform(ctx context.Context, cc *controlConn, p Pri
 	}
 	if target == nil {
 		s.mu.Unlock()
-		return nil, NewAPIError(ErrCodeNotFound, 404, "target client not found")
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeNotFound, 404, "target client not found")
 	}
 	if target.ActiveConn == nil {
 		s.mu.Unlock()
-		return nil, NewAPIError(ErrCodeClientUnavailable, 409, "target client is disconnected")
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeClientUnavailable, 409, "target client is disconnected")
 	}
 	isSelfCall := cc != nil && cc.client == target
 	if !isSelfCall && !sameUserManagement(p) && p.Transport != "internal" && !target.RemoteControl {
 		s.mu.Unlock()
-		return nil, NewAPIError(ErrCodeRefused, 403, "Remote Control is disabled in the target client.")
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "Remote Control is disabled in the target client.")
 	}
 
 	reqID := "perform:" + randomHex(12)
-	replyCh := make(chan ClientReplyInput, 1)
+	replyCh := make(chan kongrpc.ClientReplyInput, 1)
 	targetConn := target.ActiveConn
 	s.pendingPerforms[reqID] = pendingPerformEntry{
 		target: targetConn,
 		ch:     replyCh,
 	}
 
-	var requester ClientSummary
+	var requester kongrpc.ClientSummary
 	if cc != nil && cc.client != nil {
 		requester = s.clientSummaryLocked(cc.client)
 	} else {
-		requester = ClientSummary{ClientID: "server", Connected: true, Principal: p}
+		requester = kongrpc.ClientSummary{ClientID: "server", Connected: true, Principal: p}
 	}
 	s.mu.Unlock()
 
@@ -576,7 +581,7 @@ func (s *Server) handleClientPerform(ctx context.Context, cc *controlConn, p Pri
 		s.mu.Unlock()
 	}()
 
-	evBytes, _ := json.Marshal(ClientPerformEvent{
+	evBytes, _ := json.Marshal(kongrpc.ClientPerformEvent{
 		RequestID: reqID,
 		Action:    in.Action,
 		Args:      in.Args,
@@ -590,30 +595,30 @@ func (s *Server) handleClientPerform(ctx context.Context, cc *controlConn, p Pri
 	select {
 	case reply := <-replyCh:
 		if reply.Error != "" {
-			return nil, NewAPIError(ErrCodeRefused, 403, reply.Error)
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, reply.Error)
 		}
 		if len(reply.Result) == 0 {
 			return json.RawMessage(`{"ok":true}`), nil
 		}
 		return reply.Result, nil
 	case <-waitCtx.Done():
-		return nil, NewAPIError(ErrCodeTimeout, 504, "timed out waiting for client.reply")
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeTimeout, 504, "timed out waiting for client.reply")
 	}
 }
 
-func (s *Server) handleClientReply(cc *controlConn, payload json.RawMessage) (json.RawMessage, *APIError) {
-	var in ClientReplyInput
+func (s *Server) handleClientReply(cc *controlConn, payload json.RawMessage) (json.RawMessage, *kongrpc.APIError) {
+	var in kongrpc.ClientReplyInput
 	if err := json.Unmarshal(payload, &in); err != nil || in.RequestID == "" {
-		return nil, NewAPIError(ErrCodeBadRequest, 400, "request_id is required")
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "request_id is required")
 	}
 	s.mu.Lock()
 	entry, ok := s.pendingPerforms[in.RequestID]
 	s.mu.Unlock()
 	if !ok {
-		return nil, NewAPIError(ErrCodeNotFound, 404, "no pending perform request with that id")
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeNotFound, 404, "no pending perform request with that id")
 	}
 	if entry.target == nil || cc == nil || entry.target != cc {
-		return nil, NewAPIError(ErrCodeRefused, 403, "cannot reply to another client's perform request")
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "cannot reply to another client's perform request")
 	}
 	select {
 	case entry.ch <- in:

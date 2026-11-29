@@ -13,7 +13,8 @@ import (
 	_ "github.com/egoist/mygo/audio/mp4"
 	_ "github.com/egoist/mygo/audio/vorbis"
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
+	"kong/internal/client/voice"
+	"kong/internal/kongrpc"
 	"kong/internal/mobilevoice"
 	"os"
 	"path/filepath"
@@ -74,16 +75,6 @@ type voiceDraftSnapshot struct {
 
 var agentTempFileSeq atomic.Uint64
 
-// codexVoiceRecorder captures microphone audio into a WAV file.
-type agentVoiceRecorder interface {
-	Start(outWAVPath string) error
-	Stop() (durationMs int64, err error)
-	Cancel() error
-	Level() float32 // normalized smoothed RMS [0..1]
-	Elapsed() time.Duration
-	Recording() bool
-}
-
 // codexAudioMeta holds cached metadata probed for a local audio file or data URI.
 type agentAudioMeta struct {
 	Duration   time.Duration
@@ -110,7 +101,7 @@ type agentAudioPlaybackState struct {
 type agentVoiceState struct {
 	blockID                 string
 	outPath                 string
-	recorder                agentVoiceRecorder
+	recorder                voice.Recorder
 	levels                  [agentVoiceWaveBars]float32
 	lastSample              time.Time
 	reqGeneration           uint64
@@ -164,16 +155,6 @@ func agentIsRasterImagePath(p string) bool {
 
 func agentIsAudioPath(p string) bool {
 	return agentsvc.IsAudioAttachmentExt(p)
-}
-
-func agentClampUnitFloat32(v float32) float32 {
-	if v < 0 {
-		return 0
-	}
-	if v > 1 {
-		return 1
-	}
-	return v
 }
 
 func decodeAgentDataURI(raw string) (mimeType string, ext string, isImage bool, isAudio bool, data []byte, ok bool) {
@@ -498,8 +479,8 @@ func (a *app) agentToggleAudioPlaybackForServer(serverID, pathOrURI string) {
 	fetchAndPlay := func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
-		var st kongd.FSStatOutput
-		_, err := a.callServerNode(ctx, sid, "fs.stat", kongd.FSStatInput{Path: source}, &st)
+		var st kongrpc.FSStatOutput
+		_, err := a.callServerNode(ctx, sid, "fs.stat", kongrpc.FSStatInput{Path: source}, &st)
 		var localPath string
 		if err == nil {
 			if !st.Exists || st.IsDir {

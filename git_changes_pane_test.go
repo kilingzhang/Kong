@@ -12,7 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 )
 
 func setupGitChangesTestApp(t *testing.T, fileCount int) (*app, *UIBlock, *gitChangesPane) {
@@ -44,7 +44,7 @@ func setupGitChangesTestApp(t *testing.T, fileCount int) (*app, *UIBlock, *gitCh
 	}
 	wl.Blocks[blk.ID] = blk
 
-	files := make([]kongd.FSGitFileChange, 0, fileCount)
+	files := make([]kongrpc.FSGitFileChange, 0, fileCount)
 	for i := 0; i < fileCount; i++ {
 		name := fmt.Sprintf("pkg/file_%02d.go", i)
 		status := "M"
@@ -52,7 +52,7 @@ func setupGitChangesTestApp(t *testing.T, fileCount int) (*app, *UIBlock, *gitCh
 			name = ".cua-xcode-cloud/after-permissions.jpg"
 			status = "U"
 		}
-		files = append(files, kongd.FSGitFileChange{
+		files = append(files, kongrpc.FSGitFileChange{
 			Path:      name,
 			Status:    status,
 			Additions: (i + 1) * 5,
@@ -66,7 +66,7 @@ func setupGitChangesTestApp(t *testing.T, fileCount int) (*app, *UIBlock, *gitCh
 	gp.rootPath = root
 	gp.baseRef = "HEAD"
 	gp.hasLoaded = true
-	gp.summary = kongd.FSGitSummaryOutput{
+	gp.summary = kongrpc.FSGitSummaryOutput{
 		IsRepo:         true,
 		Root:           root,
 		EffectiveBase:  "HEAD",
@@ -352,9 +352,9 @@ func TestGitChangesFileListCompactAndSingleFileResizeBounds(t *testing.T) {
 
 func TestGitChangesBaseBranchSelectPopupScrolls(t *testing.T) {
 	a, blk, gp := setupGitChangesTestApp(t, 2)
-	gp.branches = make([]kongd.FSGitBranchItem, 0, 24)
+	gp.branches = make([]kongrpc.FSGitBranchItem, 0, 24)
 	for i := 0; i < 24; i++ {
-		gp.branches = append(gp.branches, kongd.FSGitBranchItem{Name: fmt.Sprintf("feature/branch-%02d", i)})
+		gp.branches = append(gp.branches, kongrpc.FSGitBranchItem{Name: fmt.Sprintf("feature/branch-%02d", i)})
 	}
 
 	const winW, paneW, paneH = 900, 420, 640

@@ -17,8 +17,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kilingzhang/claude-sdk-go/protocol"
+	"github.com/kilingzhang/claude-sdk-go/settings"
+	"github.com/kilingzhang/claude-sdk-go/transport"
 	"kong/internal/agentsvc"
 )
+
+func buildClaudeUserContent(req agentsvc.ProviderTurnRequest, skillTargets map[string]protocol.SkillTarget) any {
+	return buildClaudeUserContentWithBudget(req, skillTargets, nil, "")
+}
 
 func TestPlanSkillDispatchAndMultimodalContent(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -32,30 +39,30 @@ func TestPlanSkillDispatchAndMultimodalContent(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	skills := map[string]SkillTarget{
+	skills := map[string]protocol.SkillTarget{
 		"review": {Path: "/skills/review/SKILL.md", UserInvocationOnly: false},
 		"deploy": {Path: "/skills/deploy/SKILL.md", UserInvocationOnly: true},
 	}
 
 	// Trailing $skill mention splits into leading text + trailing /skill block.
-	plan := PlanSkillDispatch("Please check main.go $review --strict", skills)
+	plan := protocol.PlanSkillDispatch("Please check main.go $review --strict", skills)
 	if plan == nil || !strings.Contains(plan.LeadingText, "Please check main.go") || plan.CommandText != "/review --strict" {
 		t.Fatalf("unexpected trailing skill dispatch: %+v", plan)
 	}
 
 	// Earlier user-invocation-only skill gets path annotation while last $skill becomes trailing command.
-	planTwo := PlanSkillDispatch("Use $deploy first then $review --strict", skills)
+	planTwo := protocol.PlanSkillDispatch("Use $deploy first then $review --strict", skills)
 	if planTwo == nil || !strings.Contains(planTwo.LeadingText, "/skills/deploy/SKILL.md") || planTwo.CommandText != "/review --strict" {
 		t.Fatalf("expected user-invocation-only path hint, got: %+v", planTwo)
 	}
 
 	// Extension shorthand $artideck rewrites to plugin-namespaced /artideck:artifacts, and popup chip req.Skills
 	// without inline $ in Prompt still dispatches /artideck:artifacts on Claude wire.
-	skillsWithArtideck := map[string]SkillTarget{
+	skillsWithArtideck := map[string]protocol.SkillTarget{
 		"artideck":  {Path: "/tmp/extensions/artideck/current/skills/artifacts/SKILL.md", CommandName: "artideck:artifacts"},
 		"artifacts": {Path: "/tmp/extensions/artideck/current/skills/artifacts/SKILL.md", CommandName: "artideck:artifacts"},
 	}
-	planArtideck := PlanSkillDispatch("$artideck 画一个架构页", skillsWithArtideck)
+	planArtideck := protocol.PlanSkillDispatch("$artideck 画一个架构页", skillsWithArtideck)
 	if planArtideck == nil || planArtideck.CommandText != "/artideck:artifacts 画一个架构页" {
 		t.Fatalf("expected $artideck -> /artideck:artifacts, got %+v", planArtideck)
 	}
@@ -123,12 +130,12 @@ func TestModelLedgerDeltaAndFormatTurnError(t *testing.T) {
 		"claude-opus-4-6": {"inputTokens": 1500, "outputTokens": 350, "cacheReadInputTokens": 500, "cacheCreationInputTokens": 100, "contextWindow": 200000},
 		"claude-haiku-4-5": {"inputTokens": 400, "outputTokens": 100, "contextWindow": 200000}
 	}`)
-	ledger1, ctxWins := ParseModelLedger(raw1)
+	ledger1, ctxWins := protocol.ParseModelLedger(raw1)
 	if ctxWins["claude-opus-4-6"] != 200000 {
 		t.Fatalf("expected context window 200000, got %+v", ctxWins)
 	}
-	ledger2, _ := ParseModelLedger(raw2)
-	delta := ComputeLedgerDelta(ledger1, ledger2)
+	ledger2, _ := protocol.ParseModelLedger(raw2)
+	delta := protocol.ComputeLedgerDelta(ledger1, ledger2)
 	if delta == nil {
 		t.Fatal("expected non-nil delta")
 	}
@@ -136,11 +143,11 @@ func TestModelLedgerDeltaAndFormatTurnError(t *testing.T) {
 		t.Fatalf("unexpected ledger delta (expected Input=500+200+50=750, Output=150): %+v", delta)
 	}
 
-	status, msg := FormatTurnError("error_during_execution", "", nil, "aborted_tools")
+	status, msg := protocol.FormatTurnError("error_during_execution", "", nil, "aborted_tools")
 	if status != "interrupted" {
 		t.Fatalf("expected interrupted for aborted_tools, got status=%q msg=%q", status, msg)
 	}
-	status, msg = FormatTurnError("error_during_execution", "", nil, "prompt_too_long")
+	status, msg = protocol.FormatTurnError("error_during_execution", "", nil, "prompt_too_long")
 	if status != "failed" || !strings.Contains(strings.ToLower(msg), "context") {
 		t.Fatalf("expected context error for prompt_too_long, got status=%q msg=%q", status, msg)
 	}
@@ -164,7 +171,7 @@ func TestTailTaskOutputLiveStreamAndFinalFlush(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		TailTaskOutput(ctx, root, sessionID, taskID, func(chunk string) {
+		transport.TailTaskOutput(ctx, root, sessionID, taskID, func(chunk string) {
 			mu.Lock()
 			chunks = append(chunks, chunk)
 			mu.Unlock()
@@ -215,7 +222,7 @@ func TestBuildPermissionResponseAndBypassPolicy(t *testing.T) {
 	suggestions := []map[string]any{
 		{"type": "addRules", "rules": []map[string]any{{"toolName": "Bash"}}},
 	}
-	resp := BuildPermissionResponse("Bash", "toolu_1", map[string]any{"command": "ls"}, suggestions, agentsvc.RequestDecision{
+	resp := protocol.BuildPermissionResponse("Bash", "toolu_1", map[string]any{"command": "ls"}, suggestions, protocol.PermissionDecision{
 		Action:     "acceptForSession",
 		GrantScope: "session",
 	})
@@ -230,7 +237,7 @@ func TestBuildPermissionResponseAndBypassPolicy(t *testing.T) {
 	}
 
 	// Cancel sets interrupt: true.
-	cancelResp := BuildPermissionResponse("Bash", "toolu_2", nil, nil, agentsvc.RequestDecision{
+	cancelResp := protocol.BuildPermissionResponse("Bash", "toolu_2", nil, nil, protocol.PermissionDecision{
 		Action:  "cancel",
 		Answers: map[string][]string{"feedback": {"Stop now"}},
 	})
@@ -239,10 +246,10 @@ func TestBuildPermissionResponseAndBypassPolicy(t *testing.T) {
 	}
 
 	// Dangerous rm guard detection.
-	if !IsDangerousRemovalDecisionReason("Dangerous removal of /tmp/foo") {
+	if !protocol.IsDangerousRemovalDecisionReason("Dangerous removal of /tmp/foo") {
 		t.Fatal("expected dangerous removal reason to be flagged")
 	}
-	if IsDangerousRemovalDecisionReason("Reading file contents") {
+	if protocol.IsDangerousRemovalDecisionReason("Reading file contents") {
 		t.Fatal("unexpected dangerous removal flag for safe reason")
 	}
 
@@ -251,19 +258,19 @@ func TestBuildPermissionResponseAndBypassPolicy(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(cfgDir, "settings.json"), []byte(`{"permissions":{"disableBypassPermissionsMode":"disable"}}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	avail := ResolveBypassAvailability(cfgDir, t.TempDir())
+	avail := settings.ResolveBypassAvailability(cfgDir, t.TempDir())
 	if !avail.BypassDisabled || avail.AutoDisabled {
 		t.Fatalf("expected bypass disabled / auto enabled, got %+v", avail)
 	}
-	mode, dangerous := RuntimeModeToClaudePermissionModeWithPolicy(agentsvc.RuntimeModeFullAccess, avail)
+	mode, dangerous := settings.RuntimeModeToPermissionModeWithPolicy(agentsvc.RuntimeModeFullAccess, avail)
 	if mode != "auto" || dangerous {
 		t.Fatalf("expected fallback to auto (dangerous=false) when bypass is disabled, got mode=%q dangerous=%v", mode, dangerous)
 	}
 	if err := os.WriteFile(filepath.Join(cfgDir, "settings.json"), []byte(`{"permissions":{"disableBypassPermissionsMode":"disable","disableAutoMode":"disable"}}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	avail2 := ResolveBypassAvailability(cfgDir, t.TempDir())
-	mode2, dangerous2 := RuntimeModeToClaudePermissionModeWithPolicy(agentsvc.RuntimeModeFullAccess, avail2)
+	avail2 := settings.ResolveBypassAvailability(cfgDir, t.TempDir())
+	mode2, dangerous2 := settings.RuntimeModeToPermissionModeWithPolicy(agentsvc.RuntimeModeFullAccess, avail2)
 	if mode2 != "default" || dangerous2 {
 		t.Fatalf("expected fallback to default (dangerous=false) when both bypass and auto are disabled, got mode=%q dangerous=%v", mode2, dangerous2)
 	}
@@ -273,13 +280,13 @@ func TestDriverExitPlanModeSteerCompactionAndLedger(t *testing.T) {
 	var (
 		mu            sync.Mutex
 		controlReqs   []map[string]any
-		controlResps  []controlResponsePayload
+		controlResps  []protocol.ControlResponsePayload
 		userMsgs      []map[string]any
 		events        []agentsvc.SessionEvent
 		rateLimitHits int
 	)
 
-	factory := func(_ context.Context, spec LaunchSpec) (ProcessPipes, error) {
+	factory := func(_ context.Context, spec transport.LaunchSpec) (transport.ProcessPipes, error) {
 		clientIn, serverOut := io.Pipe()
 		serverIn, clientOut := io.Pipe()
 		var wg sync.WaitGroup
@@ -296,7 +303,7 @@ func TestDriverExitPlanModeSteerCompactionAndLedger(t *testing.T) {
 				_, _ = serverOut.Write(raw)
 				writeMu.Unlock()
 			}
-			canUseReply := make(chan controlResponsePayload, 4)
+			canUseReply := make(chan protocol.ControlResponsePayload, 4)
 			sc := bufio.NewScanner(serverIn)
 			sc.Buffer(make([]byte, 0, 16*1024), 1024*1024)
 			turnNum := 0
@@ -307,7 +314,7 @@ func TestDriverExitPlanModeSteerCompactionAndLedger(t *testing.T) {
 				}
 				switch raw["type"] {
 				case "control_response":
-					var env controlResponseEnvelope
+					var env protocol.ControlResponseEnvelope
 					if json.Unmarshal(sc.Bytes(), &env) == nil {
 						mu.Lock()
 						controlResps = append(controlResps, env.Response)
@@ -325,7 +332,7 @@ func TestDriverExitPlanModeSteerCompactionAndLedger(t *testing.T) {
 					controlReqs = append(controlReqs, reqObj)
 					mu.Unlock()
 					switch subtype {
-					case ControlSubtypeInitialize:
+					case protocol.ControlSubtypeInitialize:
 						send(map[string]any{
 							"type": "control_response",
 							"response": map[string]any{
@@ -395,6 +402,41 @@ func TestDriverExitPlanModeSteerCompactionAndLedger(t *testing.T) {
 							})
 							<-canUseReply
 
+							send(map[string]any{
+								"type": "assistant",
+								"uuid": "asst-todo-1",
+								"message": map[string]any{
+									"id":    "msg-todo-1",
+									"role":  "assistant",
+									"model": "claude-sonnet-4-6",
+									"content": []map[string]any{
+										{
+											"type": "tool_use",
+											"id":   "toolu_todo_1",
+											"name": "TodoWrite",
+											"input": map[string]any{
+												"todos": []map[string]any{
+													{"content": "Inspect code", "status": "completed"},
+													{"content": "Write tests", "status": "in_progress"},
+												},
+											},
+										},
+									},
+								},
+							})
+							send(map[string]any{
+								"type": "user",
+								"message": map[string]any{
+									"content": []map[string]any{
+										{
+											"type":        "tool_result",
+											"tool_use_id": "toolu_todo_1",
+											"content":     "Todos have been modified successfully",
+										},
+									},
+								},
+							})
+
 							// Register a foreground Agent task so SteerTurn triggers background_tasks.
 							send(map[string]any{
 								"type":        "system",
@@ -436,7 +478,7 @@ func TestDriverExitPlanModeSteerCompactionAndLedger(t *testing.T) {
 				}
 			}
 		}()
-		return ProcessPipes{
+		return transport.ProcessPipes{
 			Stdin:  clientOut,
 			Stdout: clientIn,
 			Stderr: io.NopCloser(strings.NewReader("")),
@@ -536,10 +578,16 @@ func TestDriverExitPlanModeSteerCompactionAndLedger(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 
-	var sawPlanItem, sawCompactionStarted, sawCompactionDone, sawSuggestion, sawLedgerWindow bool
+	var sawPlanItem, sawTodoChecklist, sawTodoMCPTool, sawCompactionStarted, sawCompactionDone, sawSuggestion, sawLedgerWindow bool
 	for _, ev := range events {
-		if ev.Type == "item_completed" && ev.Item != nil && ev.Item.Kind == "plan" && strings.Contains(ev.Item.Text, "Add tests") {
+		if ev.Type == "item_completed" && ev.Item != nil && ev.Item.Kind == "plan" && ev.Item.Source == "proposed" && strings.Contains(ev.Item.Text, "Add tests") {
 			sawPlanItem = true
+		}
+		if (ev.Type == "turn_plan_updated" || ev.Type == "item_completed") && ev.Item != nil && ev.Item.Kind == "plan" && ev.Item.Source == "checklist" && ev.Item.Status == "completed" && strings.Contains(ev.Item.Text, "Inspect code") && strings.Contains(ev.Item.Text, "Write tests") {
+			sawTodoChecklist = true
+		}
+		if ev.Item != nil && ev.Item.Kind == "mcp_tool" && strings.EqualFold(ev.Item.ToolName, "TodoWrite") {
+			sawTodoMCPTool = true
 		}
 		if ev.Type == "item_started" && ev.Item != nil && ev.Item.Kind == "compaction" {
 			sawCompactionStarted = true
@@ -554,9 +602,9 @@ func TestDriverExitPlanModeSteerCompactionAndLedger(t *testing.T) {
 			sawLedgerWindow = true
 		}
 	}
-	if !sawPlanItem || !sawCompactionStarted || !sawCompactionDone || !sawSuggestion || !sawLedgerWindow || rateLimitHits == 0 {
-		t.Fatalf("missing expected parity events: plan=%v compactStart=%v compactDone=%v suggestion=%v ledger=%v rateLimits=%d",
-			sawPlanItem, sawCompactionStarted, sawCompactionDone, sawSuggestion, sawLedgerWindow, rateLimitHits)
+	if !sawPlanItem || !sawTodoChecklist || sawTodoMCPTool || !sawCompactionStarted || !sawCompactionDone || !sawSuggestion || !sawLedgerWindow || rateLimitHits == 0 {
+		t.Fatalf("missing expected parity events: plan=%v todoChecklist=%v todoMCP=%v compactStart=%v compactDone=%v suggestion=%v ledger=%v rateLimits=%d",
+			sawPlanItem, sawTodoChecklist, sawTodoMCPTool, sawCompactionStarted, sawCompactionDone, sawSuggestion, sawLedgerWindow, rateLimitHits)
 	}
 
 	// Verify ExitPlanMode and dangerous rm both returned deny control_responses.
@@ -587,11 +635,11 @@ func TestDriverExitPlanModeSteerCompactionAndLedger(t *testing.T) {
 	var sawBgTasks, sawSetPermMode, sawRename bool
 	for _, req := range controlReqs {
 		switch req["subtype"] {
-		case ControlSubtypeBackgroundTasks:
+		case protocol.ControlSubtypeBackgroundTasks:
 			sawBgTasks = true
-		case ControlSubtypeSetPermissionMode:
+		case protocol.ControlSubtypeSetPermissionMode:
 			sawSetPermMode = true
-		case ControlSubtypeRenameSession:
+		case protocol.ControlSubtypeRenameSession:
 			if req["title"] == "Parity Test Session" {
 				sawRename = true
 			}
@@ -608,7 +656,7 @@ func TestLaunchSpecAutoCompactThinkingDisplayAndLaunchArgs(t *testing.T) {
 	if err := os.WriteFile(promptFile, []byte("Follow repo style.\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	spec := BuildLaunchSpec(LaunchParams{
+	spec := buildClaudeLaunchSpec(settings.LaunchParams{
 		ExecutablePath:    "/usr/local/bin/claude",
 		Cwd:               tmpDir,
 		Model:             "claude-opus-4-6",
@@ -634,12 +682,12 @@ func TestLaunchSpecAutoCompactThinkingDisplayAndLaunchArgs(t *testing.T) {
 func TestFormatTurnErrorDetailedAllReasonsAndCooldowns(t *testing.T) {
 	now := time.Date(2026, 11, 21, 10, 0, 0, 0, time.UTC)
 
-	st, msg, _ := FormatTurnErrorDetailed("success", "", nil, "", 529, now)
+	st, msg, _ := protocol.FormatTurnErrorDetailed("success", "", nil, "", 529, now)
 	if st != "failed" || !strings.Contains(msg, "529") {
 		t.Fatalf("expected 529 overload error, got st=%q msg=%q", st, msg)
 	}
 
-	st, msg, resetAt := FormatTurnErrorDetailed(
+	st, msg, resetAt := protocol.FormatTurnErrorDetailed(
 		"success",
 		`API Error: 503 [gateway] [429]: {"type":"error","error":{"type":"rate_limit_error","message":"limit"}} (reset after 1h 30m 0s)`,
 		nil,
@@ -662,7 +710,7 @@ func TestFormatTurnErrorDetailedAllReasonsAndCooldowns(t *testing.T) {
 		"image_error":                       "image",
 		"model_error":                       "model returned an error",
 	} {
-		s, m, _ := FormatTurnErrorDetailed("success", "", nil, reason, 0, now)
+		s, m, _ := protocol.FormatTurnErrorDetailed("success", "", nil, reason, 0, now)
 		if s != "failed" || !strings.Contains(strings.ToLower(m), wantSubstr) {
 			t.Errorf("reason=%q -> st=%q msg=%q, want %q", reason, s, m, wantSubstr)
 		}
@@ -676,7 +724,7 @@ func TestDriverRateLimitNoticeTaskProgressExtendedToolsUnreadSteerAndMCPOAuth(t 
 		unreadSteers []agentsvc.ProviderTurnRequest
 	)
 
-	factory := func(_ context.Context, _ LaunchSpec) (ProcessPipes, error) {
+	factory := func(_ context.Context, _ transport.LaunchSpec) (transport.ProcessPipes, error) {
 		clientIn, serverOut := io.Pipe()
 		serverIn, clientOut := io.Pipe()
 		var wg sync.WaitGroup
@@ -706,7 +754,7 @@ func TestDriverRateLimitNoticeTaskProgressExtendedToolsUnreadSteerAndMCPOAuth(t 
 					reqObj, _ := raw["request"].(map[string]any)
 					subtype, _ := reqObj["subtype"].(string)
 					switch subtype {
-					case ControlSubtypeInitialize:
+					case protocol.ControlSubtypeInitialize:
 						send(map[string]any{
 							"type": "control_response",
 							"response": map[string]any{
@@ -715,7 +763,7 @@ func TestDriverRateLimitNoticeTaskProgressExtendedToolsUnreadSteerAndMCPOAuth(t 
 								"response":   map[string]any{"session_id": "claude-p0-1"},
 							},
 						})
-					case ControlSubtypeMCPServerStatus:
+					case protocol.ControlSubtypeMCPServerStatus:
 						send(map[string]any{
 							"type": "control_response",
 							"response": map[string]any{
@@ -724,7 +772,7 @@ func TestDriverRateLimitNoticeTaskProgressExtendedToolsUnreadSteerAndMCPOAuth(t 
 								"response":   []map[string]any{{"name": "linear", "status": "needs-auth"}},
 							},
 						})
-					case ControlSubtypeMCPAuthenticate:
+					case protocol.ControlSubtypeMCPAuthenticate:
 						send(map[string]any{
 							"type": "control_response",
 							"response": map[string]any{
@@ -803,7 +851,7 @@ func TestDriverRateLimitNoticeTaskProgressExtendedToolsUnreadSteerAndMCPOAuth(t 
 				}
 			}
 		}()
-		return ProcessPipes{
+		return transport.ProcessPipes{
 			Stdin:  clientOut,
 			Stdout: clientIn,
 			Stderr: io.NopCloser(strings.NewReader("")),
@@ -845,7 +893,7 @@ func TestDriverRateLimitNoticeTaskProgressExtendedToolsUnreadSteerAndMCPOAuth(t 
 
 	// Exercise MCP OAuth control helpers.
 	cs := sess.(*Session)
-	servers, err := cs.MCPServerStatus(ctx)
+	servers, err := cs.proc.MCPServerStatus(ctx)
 	if err != nil || len(servers) != 1 || servers[0].Name != "linear" || servers[0].Status != "needs-auth" {
 		t.Fatalf("unexpected MCPServerStatus: servers=%+v err=%v", servers, err)
 	}
@@ -908,7 +956,7 @@ func TestDriverStopTaskBackgroundGuardAutoMCPAuthAndCrashSteerRecovery(t *testin
 		killServer     func()
 	)
 
-	factory := func(_ context.Context, _ LaunchSpec) (ProcessPipes, error) {
+	factory := func(_ context.Context, _ transport.LaunchSpec) (transport.ProcessPipes, error) {
 		clientIn, serverOut := io.Pipe()
 		serverIn, clientOut := io.Pipe()
 		var wg sync.WaitGroup
@@ -942,7 +990,7 @@ func TestDriverStopTaskBackgroundGuardAutoMCPAuthAndCrashSteerRecovery(t *testin
 					reqObj, _ := raw["request"].(map[string]any)
 					subtype, _ := reqObj["subtype"].(string)
 					switch subtype {
-					case ControlSubtypeInitialize:
+					case protocol.ControlSubtypeInitialize:
 						send(map[string]any{
 							"type": "control_response",
 							"response": map[string]any{
@@ -951,7 +999,7 @@ func TestDriverStopTaskBackgroundGuardAutoMCPAuthAndCrashSteerRecovery(t *testin
 								"response":   map[string]any{"session_id": "claude-gap5"},
 							},
 						})
-					case ControlSubtypeMCPServerStatus:
+					case protocol.ControlSubtypeMCPServerStatus:
 						send(map[string]any{
 							"type": "control_response",
 							"response": map[string]any{
@@ -960,7 +1008,7 @@ func TestDriverStopTaskBackgroundGuardAutoMCPAuthAndCrashSteerRecovery(t *testin
 								"response":   []map[string]any{{"name": "kong", "status": "connected"}, {"name": "notion", "status": "needs-auth"}},
 							},
 						})
-					case ControlSubtypeStopTask:
+					case protocol.ControlSubtypeStopTask:
 						tid, _ := reqObj["task_id"].(string)
 						mu.Lock()
 						stoppedTaskIDs = append(stoppedTaskIDs, tid)
@@ -1006,7 +1054,7 @@ func TestDriverStopTaskBackgroundGuardAutoMCPAuthAndCrashSteerRecovery(t *testin
 				}
 			}
 		}()
-		return ProcessPipes{
+		return transport.ProcessPipes{
 			Stdin:  clientOut,
 			Stdout: clientIn,
 			Stderr: io.NopCloser(strings.NewReader("")),
@@ -1099,15 +1147,15 @@ func TestDriverStopTaskBackgroundGuardAutoMCPAuthAndCrashSteerRecovery(t *testin
 	}
 }
 
-func TestCustomModelAliasPinningPerInstanceAndPermissionRules(t *testing.T) {
+func TestCustomModelAliasPinningPerInstance(t *testing.T) {
 	// 1. Custom model alias pinning only activates when model is explicitly in CustomModels.
-	if alias := PinnedCustomModelAlias("sonnet", nil); alias != "" {
+	if alias := settings.PinnedCustomModelAlias("sonnet", nil); alias != "" {
 		t.Fatalf("expected no pinning when not in CustomModels, got %q", alias)
 	}
-	if alias := PinnedCustomModelAlias("sonnet", []string{"sonnet"}); alias != "sonnet" {
+	if alias := settings.PinnedCustomModelAlias("sonnet", []string{"sonnet"}); alias != "sonnet" {
 		t.Fatalf("expected pinned alias 'sonnet', got %q", alias)
 	}
-	spec := BuildLaunchSpec(LaunchParams{
+	spec := buildClaudeLaunchSpec(settings.LaunchParams{
 		ExecutablePath: "/usr/local/bin/claude",
 		Cwd:            t.TempDir(),
 		Model:          "sonnet",
@@ -1133,9 +1181,9 @@ func TestCustomModelAliasPinningPerInstanceAndPermissionRules(t *testing.T) {
 		t.Fatalf("expected ANTHROPIC_DEFAULT_SONNET_MODEL=sonnet, got %+v", parsedSettings.Env)
 	}
 
-	// 2. Per-instance ResolveConfigForInstance + Session.ListPermissionRules.
-	var capturedSpec LaunchSpec
-	factory := func(_ context.Context, s LaunchSpec) (ProcessPipes, error) {
+	// 2. Per-instance ResolveConfigForInstance launch env isolation.
+	var capturedSpec transport.LaunchSpec
+	factory := func(_ context.Context, s transport.LaunchSpec) (transport.ProcessPipes, error) {
 		capturedSpec = s
 		clientIn, serverOut := io.Pipe()
 		serverIn, clientOut := io.Pipe()
@@ -1161,7 +1209,7 @@ func TestCustomModelAliasPinningPerInstanceAndPermissionRules(t *testing.T) {
 					reqObj, _ := raw["request"].(map[string]any)
 					subtype, _ := reqObj["subtype"].(string)
 					switch subtype {
-					case ControlSubtypeInitialize:
+					case protocol.ControlSubtypeInitialize:
 						send(map[string]any{
 							"type": "control_response",
 							"response": map[string]any{
@@ -1171,19 +1219,6 @@ func TestCustomModelAliasPinningPerInstanceAndPermissionRules(t *testing.T) {
 							},
 						})
 						send(map[string]any{"type": "system", "subtype": "init", "session_id": "claude-inst-1"})
-					case ControlSubtypeListPermissionRules:
-						send(map[string]any{
-							"type": "control_response",
-							"response": map[string]any{
-								"subtype":    "success",
-								"request_id": reqID,
-								"response": map[string]any{
-									"rules": []map[string]any{
-										{"toolName": "Bash", "ruleContent": "git status", "behavior": "allow", "source": "userSettings"},
-									},
-								},
-							},
-						})
 					default:
 						send(map[string]any{
 							"type": "control_response",
@@ -1197,7 +1232,7 @@ func TestCustomModelAliasPinningPerInstanceAndPermissionRules(t *testing.T) {
 				}
 			}
 		}()
-		return ProcessPipes{
+		return transport.ProcessPipes{
 			Stdin:  clientOut,
 			Stdout: clientIn,
 			Stderr: io.NopCloser(strings.NewReader("")),
@@ -1246,19 +1281,11 @@ func TestCustomModelAliasPinningPerInstanceAndPermissionRules(t *testing.T) {
 	if envMap["CLAUDE_CONFIG_DIR"] != workDir || envMap["KONG_INSTANCE_TAG"] != "work" {
 		t.Fatalf("expected isolated work instance env, got %+v", envMap)
 	}
-
-	rules, err := sess.(*Session).ListPermissionRules(ctx)
-	if err != nil {
-		t.Fatalf("ListPermissionRules: %v", err)
-	}
-	if len(rules) != 1 || rules[0].ToolName != "Bash" || rules[0].Rule != "git status" || rules[0].Behavior != "allow" {
-		t.Fatalf("unexpected permission rules: %+v", rules)
-	}
 }
 
 func TestClaudeRuntimeModeAutoLimitsApprovalAndFallback(t *testing.T) {
 	// 1. RuntimeModeAuto maps directly to Claude --permission-mode auto unless disableAutoMode blocks it.
-	if mode, skip := RuntimeModeToClaudePermissionMode(agentsvc.RuntimeModeAuto); mode != "auto" || skip {
+	if mode, skip := settings.RuntimeModeToPermissionMode(agentsvc.RuntimeModeAuto); mode != "auto" || skip {
 		t.Fatalf("RuntimeModeAuto = (%q, %v), want (\"auto\", false)", mode, skip)
 	}
 	userDir := t.TempDir()
@@ -1281,23 +1308,23 @@ func TestClaudeRuntimeModeAutoLimitsApprovalAndFallback(t *testing.T) {
 	if len(limitsUser) != 1 || limitsUser[0].Source != agentsvc.RuntimeModeLimitUserSettings {
 		t.Fatalf("expected user-settings to outrank project-settings, got %+v", limitsUser)
 	}
-	// Launch --settings disable reports "settings" when no other source disables auto mode.
+	// Launch --settings disable reports "user-settings" when no broader managed source disables auto mode (matching T3 Code #43162).
 	otherProj := t.TempDir()
 	limitsLaunch := ResolveRuntimeModeLimits(t.TempDir(), otherProj, `--settings '{"disableAutoMode":"disable"}'`)
-	if len(limitsLaunch) != 1 || limitsLaunch[0].Mode != agentsvc.RuntimeModeAuto || limitsLaunch[0].Source != agentsvc.RuntimeModeLimitSettings {
-		t.Fatalf("expected launch --settings source, got %+v", limitsLaunch)
+	if len(limitsLaunch) != 1 || limitsLaunch[0].Mode != agentsvc.RuntimeModeAuto || limitsLaunch[0].Source != agentsvc.RuntimeModeLimitUserSettings {
+		t.Fatalf("expected launch --settings user-settings source, got %+v", limitsLaunch)
 	}
 
 	// 2. When Claude runs in auto mode and asks via can_use_tool, BypassOverride must be true (not auto-approved!)
 	// and if Claude falls back from auto to default on init, a one-time warning is emitted.
 	var (
-		mu             sync.Mutex
-		approvalReqs   []agentsvc.ApprovalRequest
-		events         []agentsvc.SessionEvent
-		turnDone       = make(chan string, 2)
-		capturedSpecs  []LaunchSpec
+		mu            sync.Mutex
+		approvalReqs  []agentsvc.ApprovalRequest
+		events        []agentsvc.SessionEvent
+		turnDone      = make(chan string, 2)
+		capturedSpecs []transport.LaunchSpec
 	)
-	factory := func(_ context.Context, s LaunchSpec) (ProcessPipes, error) {
+	factory := func(_ context.Context, s transport.LaunchSpec) (transport.ProcessPipes, error) {
 		mu.Lock()
 		capturedSpecs = append(capturedSpecs, s)
 		mu.Unlock()
@@ -1317,7 +1344,7 @@ func TestClaudeRuntimeModeAutoLimitsApprovalAndFallback(t *testing.T) {
 				_, _ = serverOut.Write(raw)
 				writeMu.Unlock()
 			}
-			canUseCh := make(chan controlResponsePayload, 2)
+			canUseCh := make(chan protocol.ControlResponsePayload, 2)
 			sc := bufio.NewScanner(serverIn)
 			for sc.Scan() {
 				var raw map[string]any
@@ -1328,7 +1355,7 @@ func TestClaudeRuntimeModeAutoLimitsApprovalAndFallback(t *testing.T) {
 				case "control_request":
 					reqID, _ := raw["request_id"].(string)
 					reqObj, _ := raw["request"].(map[string]any)
-					if reqObj["subtype"] == ControlSubtypeInitialize {
+					if reqObj["subtype"] == protocol.ControlSubtypeInitialize {
 						send(map[string]any{
 							"type": "control_response",
 							"response": map[string]any{
@@ -1348,7 +1375,7 @@ func TestClaudeRuntimeModeAutoLimitsApprovalAndFallback(t *testing.T) {
 						})
 					}
 				case "control_response":
-					var env controlResponseEnvelope
+					var env protocol.ControlResponseEnvelope
 					if json.Unmarshal(sc.Bytes(), &env) == nil {
 						canUseCh <- env.Response
 					}
@@ -1366,7 +1393,7 @@ func TestClaudeRuntimeModeAutoLimitsApprovalAndFallback(t *testing.T) {
 							"type":       "control_request",
 							"request_id": "req-auto-bash",
 							"request": map[string]any{
-								"subtype":     ControlSubtypeCanUseTool,
+								"subtype":     protocol.ControlSubtypeCanUseTool,
 								"tool_name":   "Bash",
 								"tool_use_id": "toolu-auto-bash",
 								"input":       map[string]any{"command": "rm -rf /tmp/x"},
@@ -1386,7 +1413,7 @@ func TestClaudeRuntimeModeAutoLimitsApprovalAndFallback(t *testing.T) {
 				}
 			}
 		}()
-		return ProcessPipes{
+		return transport.ProcessPipes{
 			Stdin:  clientOut,
 			Stdout: clientIn,
 			Stderr: io.NopCloser(strings.NewReader("")),
@@ -1396,9 +1423,9 @@ func TestClaudeRuntimeModeAutoLimitsApprovalAndFallback(t *testing.T) {
 	}
 
 	drv := NewDriver(Options{
-		ExecutablePath: "/usr/local/bin/claude",
+		ExecutablePath:   "/usr/local/bin/claude",
 		DefaultConfigDir: t.TempDir(),
-		ProcessFactory: factory,
+		ProcessFactory:   factory,
 	})
 	defer drv.Close()
 
@@ -1464,7 +1491,7 @@ func TestClaudeRuntimeModeAutoLimitsApprovalAndFallback(t *testing.T) {
 	cs.mu.Lock()
 	cs.mcp.activePermissionMode = "auto"
 	cs.mu.Unlock()
-	cs.evaluateCanUseTool(ctx, "t-auto", canUseToolPayload{
+	cs.evaluateCanUseTool(ctx, "t-auto", protocol.CanUseToolRequest{
 		ToolName:  "Bash",
 		ToolUseID: "toolu-auto-override",
 		Input:     json.RawMessage(`{"command":"ls"}`),

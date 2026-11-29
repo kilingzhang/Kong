@@ -1,6 +1,7 @@
 package kongd
 
 import (
+	"kong/internal/kongrpc"
 	"slices"
 	"testing"
 )
@@ -13,7 +14,7 @@ func TestResolveHostSelectorUsesP2PHostIdentity(t *testing.T) {
 		token  = "host-scoped-token"
 		label  = "p2p-peer"
 	)
-	saved, _, _, err := hs.put(HostRecord{
+	saved, _, _, err := hs.put(kongrpc.HostRecord{
 		HostID:              hostID,
 		Label:               label,
 		Endpoints:           []string{"https://peer.example:8421"},
@@ -38,7 +39,7 @@ func TestResolveHostSelectorUsesP2PHostIdentity(t *testing.T) {
 func TestHostStorePreservesUserEditsAgainstAutoSync(t *testing.T) {
 	hs := newHostStore(t.TempDir())
 
-	seeded, _, _, err := hs.put(HostRecord{
+	seeded, _, _, err := hs.put(kongrpc.HostRecord{
 		HostID:    "peer-game",
 		Label:     "kong-game",
 		Endpoints: []string{"https://10.0.0.231:8421"},
@@ -51,7 +52,7 @@ func TestHostStorePreservesUserEditsAgainstAutoSync(t *testing.T) {
 	}
 
 	// Editing by ID the way Settings does: no source, no host id, new label.
-	edited, _, _, err := hs.put(HostRecord{
+	edited, _, _, err := hs.put(kongrpc.HostRecord{
 		ID:        seeded.ID,
 		Label:     "game",
 		Endpoints: []string{"https://10.0.0.231:8421"},
@@ -74,7 +75,7 @@ func TestHostStorePreservesUserEditsAgainstAutoSync(t *testing.T) {
 	}
 
 	// A background iCloud upsert only knows HostID and the remote label.
-	synced, _, _, err := hs.put(HostRecord{
+	synced, _, _, err := hs.put(kongrpc.HostRecord{
 		HostID:    "peer-game",
 		Label:     "kong-game",
 		Endpoints: []string{"https://10.0.0.231:8421", "https://game.tail.ts.net"},
@@ -118,14 +119,14 @@ func TestHostStoreManualPutPreservesUserSource(t *testing.T) {
 	dir := t.TempDir()
 	hs := newHostStore(dir)
 
-	seeded, _, _, err := hs.put(HostRecord{
+	seeded, _, _, err := hs.put(kongrpc.HostRecord{
 		Label:     "GPU Rig",
 		Endpoints: []string{"https://gpu.tail.ts.net"},
 	}, true)
 	if err != nil {
 		t.Fatalf("seed put: %v", err)
 	}
-	saved, _, _, err := hs.put(HostRecord{
+	saved, _, _, err := hs.put(kongrpc.HostRecord{
 		ID:        seeded.ID,
 		Label:     "Renamed GPU",
 		Endpoints: []string{"https://gpu.tail.ts.net"},
@@ -139,7 +140,7 @@ func TestHostStoreManualPutPreservesUserSource(t *testing.T) {
 }
 
 func TestFilterSelfHostRecords(t *testing.T) {
-	in := []HostRecord{
+	in := []kongrpc.HostRecord{
 		{ID: "host:self", HostID: "hostid:abc", Label: "dev-remote"},
 		{ID: "host:peer", HostID: "hostid:def", Label: "dev"},
 		{ID: "host:noid", Label: "lab-pc-01"},

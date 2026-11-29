@@ -7,19 +7,20 @@ import (
 	"encoding/json"
 	"time"
 
+	"kong/internal/kongrpc"
 	"kong/internal/transport/p2p"
 )
 
 func (s *Server) registerP2PMethods() {
-	s.RegisterMethod("p2p.probe", "Refresh the local Iroh P2P endpoint reachability and relay status.", false, func(ctx context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
+	s.RegisterMethod("p2p.probe", "Refresh the local Iroh P2P endpoint reachability and relay status.", false, func(ctx context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
 		isLocal := isPrincipalLocal(p)
 		if !canManageDevice(p) {
-			return nil, NewAPIError(ErrCodeRefused, 403, "p2p.probe requires a local or paired peer.")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "p2p.probe requires a local or paired peer.")
 		}
-		var in P2PProbeInput
+		var in kongrpc.P2PProbeInput
 		if len(payload) > 0 && string(payload) != "null" {
 			if err := json.Unmarshal(payload, &in); err != nil {
-				return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+				return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
 			}
 		}
 		if s.transports.p2p == nil {

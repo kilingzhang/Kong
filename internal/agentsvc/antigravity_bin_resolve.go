@@ -331,7 +331,7 @@ func (s *Service) customAntigravityCandidate(ctx context.Context, rawPath string
 
 // pickAntigravityActiveCandidate enforces the single-copy takeover rule:
 // when an external `agy` installation exists on PATH, Kong adopts it directly instead of keeping a second copy.
-func pickAntigravityActiveCandidate(cfg CodexBinaryConfig, managed, local, custom resolvedCandidate) resolvedCandidate {
+func pickAntigravityActiveCandidate(cfg ProviderBinaryConfig, managed, local, custom resolvedCandidate) resolvedCandidate {
 	if cfg.Mode == BinaryModeCustom {
 		return custom
 	}
@@ -530,7 +530,7 @@ func (s *Service) broadcastCurrentAntigravityBinaryState(ctx context.Context) {
 	s.maybeBroadcastAntigravityBinaryState(st)
 }
 
-func (s *Service) maybeBroadcastAntigravityBinaryState(st CodexBinaryState) {
+func (s *Service) maybeBroadcastAntigravityBinaryState(st ProviderBinaryState) {
 	if s.agy.bin.onBinaryStateChanged == nil {
 		return
 	}
@@ -553,7 +553,7 @@ func (s *Service) maybeBroadcastAntigravityBinaryState(st CodexBinaryState) {
 	}
 }
 
-func (s *Service) buildAntigravityBinaryState(ctx context.Context) CodexBinaryState {
+func (s *Service) buildAntigravityBinaryState(ctx context.Context) ProviderBinaryState {
 	s.agy.bin.mu.Lock()
 	probesBefore := s.agy.bin.probeCount.Load()
 	st := s.buildAntigravityBinaryStateLocked(ctx)
@@ -564,8 +564,8 @@ func (s *Service) buildAntigravityBinaryState(ctx context.Context) CodexBinarySt
 	return st
 }
 
-func (s *Service) buildAntigravityBinaryStateLocked(ctx context.Context) CodexBinaryState {
-	cfg := normalizeCodexBinaryConfig(s.agy.bin.cfg)
+func (s *Service) buildAntigravityBinaryStateLocked(ctx context.Context) ProviderBinaryState {
+	cfg := normalizeProviderBinaryConfig(s.agy.bin.cfg)
 	baseEnv, mergedPath := s.buildBaseEnvironment(ctx)
 	localCand := s.resolveAntigravityLocalCandidate(ctx, mergedPath, baseEnv)
 	if localCand.Valid {
@@ -628,7 +628,7 @@ func (s *Service) buildAntigravityBinaryStateLocked(ctx context.Context) CodexBi
 		removePlan = removalPlanForResolvedCandidate(EngineAntigravity, active, baseEnv, mergedPath)
 	}
 
-	return CodexBinaryState{
+	return ProviderBinaryState{
 		Driver:                EngineAntigravity,
 		Config:                cfg,
 		Installed:             active.Valid,

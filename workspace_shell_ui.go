@@ -551,12 +551,22 @@ func (a *app) ensureMainWindow() *mygo.Window {
 	}
 	a.winLifecycle.fullScreen = w.IsFullScreen()
 	a.winLifecycle.windowMinimized = w.IsMinimized()
+	a.winLifecycle.windowUnfocused = !w.IsFocused()
+	w.OnBlur(func() {
+		a.winLifecycle.windowUnfocused = true
+	})
+	w.OnFocus(func() {
+		a.winLifecycle.windowUnfocused = false
+		a.markVisibleActiveSessionRead()
+		w.Invalidate()
+	})
 	w.OnMinimize(func() {
 		a.winLifecycle.windowMinimized = true
 		w.Invalidate()
 	})
 	w.OnRestore(func() {
 		a.winLifecycle.windowMinimized = false
+		a.markVisibleActiveSessionRead()
 		w.Invalidate()
 	})
 	w.OnEnterFullScreen(func() {
@@ -583,6 +593,7 @@ func (a *app) ensureMainWindow() *mygo.Window {
 			a.closeMobileExtensionPreview()
 			a.closeAllInlineArtideck()
 			a.winLifecycle.windowMinimized = false
+			a.winLifecycle.windowUnfocused = false
 			a.winLifecycle.appliedVibrancy = ""
 		}
 	})
@@ -592,6 +603,7 @@ func (a *app) ensureMainWindow() *mygo.Window {
 func (a *app) openMainWindow() {
 	a.backgrounded = false
 	a.winLifecycle.windowMinimized = false
+	a.winLifecycle.windowUnfocused = false
 	a.updateDockVisibility()
 	w := a.ensureMainWindow()
 	w.Show()

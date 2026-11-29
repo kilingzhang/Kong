@@ -5,7 +5,6 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
 	"math"
-	"strings"
 	"time"
 )
 
@@ -121,7 +120,6 @@ func (sv *agentSessionView) ensureTurnMetaCache() {
 		sv.turnCache.turnStartMsCache = make(map[string]int64, 32)
 		sv.turnCache.turnStepSumMsCache = make(map[string]int64, 32)
 		sv.turnCache.turnHasSteerCache = make(map[string]bool, 8)
-		sv.turnCache.turnHasFinalCache = make(map[string]bool, 32)
 		sv.turnCache.turnRelayChainCache = make(map[string][]string, 32)
 		sv.turnCache.turnRealUserCache = make(map[string]bool, 32)
 	} else {
@@ -130,7 +128,6 @@ func (sv *agentSessionView) ensureTurnMetaCache() {
 		clear(sv.turnCache.turnStartMsCache)
 		clear(sv.turnCache.turnStepSumMsCache)
 		clear(sv.turnCache.turnHasSteerCache)
-		clear(sv.turnCache.turnHasFinalCache)
 		clear(sv.turnCache.turnRelayChainCache)
 		clear(sv.turnCache.turnRealUserCache)
 	}
@@ -181,11 +178,9 @@ func (sv *agentSessionView) ensureTurnMetaCache() {
 				}
 			}
 		} else {
-			if it.Kind == "assistant" && it.Phase != "commentary" && strings.TrimSpace(it.Text) != "" {
-				sv.turnCache.turnHasFinalCache[tid] = true
-			}
 			if activeRootTurnID != "" && it.Kind != "compaction" && it.Kind != "scheduler_event" &&
-				it.Kind != agentsvc.TurnItemKindExtensionArtifact && it.Kind != agentsvc.TurnItemKindExtensionEvent && !activeSeen[tid] {
+				it.Kind != agentsvc.TurnItemKindExtensionArtifact && it.Kind != agentsvc.TurnItemKindExtensionEvent &&
+				it.Kind != agentsvc.TurnItemKindAnsweredInput && !activeSeen[tid] {
 				activeSeen[tid] = true
 				activeChain = append(activeChain, tid)
 			}
@@ -254,7 +249,8 @@ func agentRelayTurnChainFor(sv *agentSessionView, item *agentRenderItem) ([]stri
 			break
 		}
 		if it.TurnID != "" && it.Kind != "compaction" && it.Kind != "scheduler_event" &&
-			it.Kind != agentsvc.TurnItemKindExtensionArtifact && it.Kind != agentsvc.TurnItemKindExtensionEvent && !seen[it.TurnID] {
+			it.Kind != agentsvc.TurnItemKindExtensionArtifact && it.Kind != agentsvc.TurnItemKindExtensionEvent &&
+			it.Kind != agentsvc.TurnItemKindAnsweredInput && !seen[it.TurnID] {
 			seen[it.TurnID] = true
 			chain = append(chain, it.TurnID)
 		}
@@ -295,6 +291,9 @@ func agentSingleTurnWorkedMs(sv *agentSessionView, turnID string) int64 {
 				best += it.DurationMs
 			}
 		}
+	}
+	if liveMs := sv.disclosures.traceLiveElapsedMs["turn:"+turnID]; liveMs > best {
+		best = liveMs
 	}
 	if liveMs := sv.disclosures.traceLiveElapsedMs[turnID]; liveMs > best {
 		best = liveMs

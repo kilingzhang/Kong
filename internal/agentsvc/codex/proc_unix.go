@@ -1,5 +1,7 @@
 //go:build !windows && !ios && !android
 
+// Active spec: docs/specs/scheduling-and-sessions.md
+
 package codex
 
 import (

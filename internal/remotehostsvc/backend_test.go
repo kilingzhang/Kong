@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"kong/internal/kongrpc"
 	"kong/internal/remotehost"
-	"kong/internal/kongd"
 )
 
 type fakeService struct {
@@ -48,8 +48,8 @@ func TestEncoderRefcounts(t *testing.T) {
 	t.Cleanup(func() { _ = b.Close() })
 	ctx := t.Context()
 	opts := remotehost.CaptureOptions{Mode: remotehost.CaptureLive, Codec: remotehost.CodecJPEG, Preset: "standard"}
-	sub1 := &subscriber{id: "viewer-a", video: make(chan kongd.RemoteHostFrame, 1), done: make(chan struct{})}
-	sub2 := &subscriber{id: "viewer-b", video: make(chan kongd.RemoteHostFrame, 1), done: make(chan struct{})}
+	sub1 := &subscriber{id: "viewer-a", video: make(chan kongrpc.RemoteHostFrame, 1), done: make(chan struct{})}
+	sub2 := &subscriber{id: "viewer-b", video: make(chan kongrpc.RemoteHostFrame, 1), done: make(chan struct{})}
 	out, err := b.subscribe(opts, sub1)
 	if err != nil {
 		t.Fatal(err)
@@ -70,7 +70,7 @@ func TestEncoderRefcounts(t *testing.T) {
 	}
 	high := opts
 	high.Preset = "high"
-	sub3 := &subscriber{id: "viewer-c", video: make(chan kongd.RemoteHostFrame, 1), done: make(chan struct{})}
+	sub3 := &subscriber{id: "viewer-c", video: make(chan kongrpc.RemoteHostFrame, 1), done: make(chan struct{})}
 	other, err := b.subscribe(high, sub3)
 	if err != nil || other == out {
 		t.Fatalf("distinct preset did not create an encoder: %v", err)
@@ -107,7 +107,7 @@ func TestCaptureIteratorStopsWhenConsumerBreaks(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
 	gotFrame := false
-	for _, err := range b.Capture(ctx, "viewer", kongd.RemoteHostCaptureOptions{Codec: kongd.RemoteHostCodecJPEG}) {
+	for _, err := range b.Capture(ctx, "viewer", kongrpc.RemoteHostCaptureOptions{Codec: kongrpc.RemoteHostCodecJPEG}) {
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -164,7 +164,7 @@ func TestVideoSubscriberOverflowRequestsKeyframe(t *testing.T) {
 
 	opts := remotehost.CaptureOptions{Mode: remotehost.CaptureLive, Codec: remotehost.CodecHEVC, Preset: "high"}
 	// 1-slot channel that we intentionally do not drain so the 2nd frame overflows.
-	sub := &subscriber{id: "slow-viewer", video: make(chan kongd.RemoteHostFrame, 1), done: make(chan struct{}), needsKeyframe: true}
+	sub := &subscriber{id: "slow-viewer", video: make(chan kongrpc.RemoteHostFrame, 1), done: make(chan struct{}), needsKeyframe: true}
 	out, err := b.subscribe(opts, sub)
 	if err != nil {
 		t.Fatal(err)

@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
 	"kong/internal/testpreview"
@@ -389,7 +388,7 @@ func TestGalacticPixelSpritesMotionAndTurnGlint(t *testing.T) {
 
 func TestGalacticPixelComposerSendSparksAndPopover(t *testing.T) {
 	var h *agentTestHarness
-	h = newAgentTestHarness(t, func(tr *testMockTransport, req protocol.Request) (protocol.Response, error) {
+	h = newAgentTestHarness(t, func(tr *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
 		switch req.Method {
 		case "thread/start":
 			b, _ := json.Marshal(map[string]any{
@@ -397,14 +396,14 @@ func TestGalacticPixelComposerSendSparksAndPopover(t *testing.T) {
 				"cwd":            h.repoDir,
 				"thread":         mockThreadPayload("thr-gp", h.repoDir),
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "turn/start":
 			b, _ := json.Marshal(map[string]any{
 				"turn": map[string]any{"id": "turn-gp", "status": "completed", "items": []any{}},
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		default:
-			return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
 		}
 	})
 

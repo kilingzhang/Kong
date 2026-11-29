@@ -5,6 +5,7 @@ package kongd
 import (
 	"fmt"
 	"io"
+	"kong/internal/kongrpc"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -102,10 +103,10 @@ func (s *Server) handleFSUploadBinary(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	remainingCap := maxUploadTotalBytes - reqOffset
+	remainingCap := kongrpc.MaxUploadTotalBytes - reqOffset
 	if remainingCap < 0 {
 		_ = f.Close()
-		http.Error(w, fmt.Sprintf("attachment exceeds %d MiB limit", maxUploadTotalBytes>>20), http.StatusRequestEntityTooLarge)
+		http.Error(w, fmt.Sprintf("attachment exceeds %d MiB limit", kongrpc.MaxUploadTotalBytes>>20), http.StatusRequestEntityTooLarge)
 		return
 	}
 	limited := io.LimitReader(r.Body, remainingCap+1)
@@ -123,9 +124,9 @@ func (s *Server) handleFSUploadBinary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	totalSize := reqOffset + n
-	if totalSize > maxUploadTotalBytes {
+	if totalSize > kongrpc.MaxUploadTotalBytes {
 		_ = os.Remove(tmpPath)
-		http.Error(w, fmt.Sprintf("attachment exceeds %d MiB limit", maxUploadTotalBytes>>20), http.StatusRequestEntityTooLarge)
+		http.Error(w, fmt.Sprintf("attachment exceeds %d MiB limit", kongrpc.MaxUploadTotalBytes>>20), http.StatusRequestEntityTooLarge)
 		return
 	}
 	outPath := tmpPath
@@ -137,7 +138,7 @@ func (s *Server) handleFSUploadBinary(w http.ResponseWriter, r *http.Request) {
 		}
 		outPath = dstPath
 	}
-	writeJSON(w, http.StatusOK, FSUploadAttachmentOutput{
+	writeJSON(w, http.StatusOK, kongrpc.FSUploadAttachmentOutput{
 		UploadID:  uploadID,
 		Path:      outPath,
 		Size:      totalSize,

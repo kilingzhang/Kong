@@ -16,6 +16,7 @@ import (
 
 	"kong/internal/agentsvc"
 	"kong/internal/kongdb"
+	"kong/internal/kongrpc"
 )
 
 const (
@@ -29,11 +30,11 @@ type overlayContentEntry struct {
 }
 
 type pluginOverlayDiskState struct {
-	SchemaVersion int                                   `json:"schema_version"`
-	Contents      map[string]overlayContentEntry        `json:"contents"`
-	Sessions      map[string]map[string]string          `json:"sessions"`                 // sessionID -> itemID -> contentHash
-	UserTexts     map[string]map[string]string          `json:"user_texts,omitempty"`     // sessionID -> sentTextHash -> contentHash
-	UpdatedAtMs   int64                                 `json:"updated_at_ms,omitempty"`
+	SchemaVersion int                            `json:"schema_version"`
+	Contents      map[string]overlayContentEntry `json:"contents"`
+	Sessions      map[string]map[string]string   `json:"sessions"`             // sessionID -> itemID -> contentHash
+	UserTexts     map[string]map[string]string   `json:"user_texts,omitempty"` // sessionID -> sentTextHash -> contentHash
+	UpdatedAtMs   int64                          `json:"updated_at_ms,omitempty"`
 }
 
 const overlayPluginStateItemID = "__plugin_state__"
@@ -83,7 +84,7 @@ func NewOverlayStore(dir string, maxEntries int) (*OverlayStore, error) {
 	}
 	if rows, lErr := db.ListAllTurnOverlays(); lErr == nil {
 		for _, r := range rows {
-			if r.ItemID != overlayPluginStateItemID || !extIDPattern.MatchString(r.ScopeID) {
+			if r.ItemID != overlayPluginStateItemID || !kongrpc.ExtIDPattern.MatchString(r.ScopeID) {
 				continue
 			}
 			var parsed pluginOverlayDiskState
@@ -117,7 +118,7 @@ func (s *OverlayStore) Put(pluginID, sessionID, itemID, contentHash string, ov a
 	pid := strings.TrimSpace(pluginID)
 	sid := strings.TrimSpace(sessionID)
 	iid := strings.TrimSpace(itemID)
-	if !extIDPattern.MatchString(pid) {
+	if !kongrpc.ExtIDPattern.MatchString(pid) {
 		return fmt.Errorf("invalid plugin_id %q", pluginID)
 	}
 	if sid == "" {

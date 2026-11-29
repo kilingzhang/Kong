@@ -6,14 +6,14 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"kong/locales"
 )
 
 type remoteHostUIState struct {
 	loaded          bool
 	loading         bool
-	status          kongd.RemoteHostStatus
+	status          kongrpc.RemoteHostStatus
 	lastErr         string
 	busyPerm        string
 	unlockBusy      bool
@@ -37,7 +37,7 @@ func (a *app) ensureRemoteHostStatus(force bool) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 		defer cancel()
-		var status kongd.RemoteHostStatus
+		var status kongrpc.RemoteHostStatus
 		_, err := a.callServerNode(ctx, localServerID, "remotehost.status", map[string]any{}, &status)
 		apply := func() {
 			st.loading = false
@@ -118,7 +118,7 @@ func (a *app) remoteHostStopAll() {
 	}()
 }
 
-func (a *app) remoteHostConfigureUnlock(cfg kongd.RemoteHostUnlockConfig, clearDraft bool) {
+func (a *app) remoteHostConfigureUnlock(cfg kongrpc.RemoteHostUnlockConfig, clearDraft bool) {
 	st := &a.remoteHost
 	if st.unlockBusy || !a.hasControlBackendFor(localServerID) {
 		return
@@ -134,7 +134,7 @@ func (a *app) remoteHostConfigureUnlock(cfg kongd.RemoteHostUnlockConfig, clearD
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
-		var status kongd.RemoteHostStatus
+		var status kongrpc.RemoteHostStatus
 		_, err := a.callServerNode(ctx, localServerID, "remotehost.unlock.configure", cfg, &status)
 		apply := func() {
 			if a.server.gen != gen {
@@ -213,29 +213,29 @@ func (a *app) remoteHostSettingsSection(c *ui.Context, p uiPalette, card ui.Colo
 	}
 	settingsHeading(c, p, text("HostHeading"), first)
 	settingsCard(c, card, func() {
-		row := func(perm string, state kongd.RemoteHostPermissionState) {
+		row := func(perm string, state kongrpc.RemoteHostPermissionState) {
 			title := text("ScreenRecording")
-			if perm == string(kongd.RemoteHostPermissionAccessibility) {
+			if perm == string(kongrpc.RemoteHostPermissionAccessibility) {
 				title = text("Accessibility")
 			}
 			detail := text("NotGranted")
 			switch state {
-			case kongd.RemoteHostPermissionGranted:
+			case kongrpc.RemoteHostPermissionGranted:
 				detail = text("Granted")
-			case kongd.RemoteHostPermissionDenied:
+			case kongrpc.RemoteHostPermissionDenied:
 				detail = text("Denied")
-			case kongd.RemoteHostPermissionUnsupported:
+			case kongrpc.RemoteHostPermissionUnsupported:
 				detail = text("Unsupported")
 			}
 			settingsRow(c, p, title, detail, func() {
 				if !isLocalShell {
-					if state != kongd.RemoteHostPermissionGranted {
+					if state != kongrpc.RemoteHostPermissionGranted {
 						devLabel := firstNonEmptyString(a.ingressGatewayDisplayLabel(), a.localDeviceName())
 						ui.Text(c, tx.SettingsTargetLocalMacOnly(devLabel)).FontSize(11.5).TextColor(p.Muted)
 					}
 					return
 				}
-				if state == kongd.RemoteHostPermissionGranted {
+				if state == kongrpc.RemoteHostPermissionGranted {
 					settingsButton(c, "remotehost-"+perm+"-settings", p, text("OpenSettings")).
 						Disabled(permDisabled).
 						OnClick(func() { a.remoteHostPermissionAction(perm, "settings") })
@@ -246,9 +246,9 @@ func (a *app) remoteHostSettingsSection(c *ui.Context, p uiPalette, card ui.Colo
 					OnClick(func() { a.remoteHostPermissionAction(perm, "request") })
 			})
 		}
-		row(string(kongd.RemoteHostPermissionScreenRecording), st.status.ScreenRecording)
+		row(string(kongrpc.RemoteHostPermissionScreenRecording), st.status.ScreenRecording)
 		settingsRule(c, p)
-		row(string(kongd.RemoteHostPermissionAccessibility), st.status.Accessibility)
+		row(string(kongrpc.RemoteHostPermissionAccessibility), st.status.Accessibility)
 		settingsRule(c, p)
 		shareDetail := text("NotSharing")
 		if st.status.ActiveSessions > 0 {
@@ -270,7 +270,7 @@ func (a *app) remoteHostSettingsSection(c *ui.Context, p uiPalette, card ui.Colo
 				Disabled(unlockDisabled).
 				OnChange(func() {
 					v := keepAwake
-					a.remoteHostConfigureUnlock(kongd.RemoteHostUnlockConfig{KeepAwake: &v}, false)
+					a.remoteHostConfigureUnlock(kongrpc.RemoteHostUnlockConfig{KeepAwake: &v}, false)
 				})
 		})
 		settingsRule(c, p)
@@ -313,7 +313,7 @@ func (a *app) remoteHostSettingsSection(c *ui.Context, p uiPalette, card ui.Colo
 						off := false
 						st.unlockEditing = false
 						st.unlockPassDraft = ""
-						a.remoteHostConfigureUnlock(kongd.RemoteHostUnlockConfig{AutoUnlockEnabled: &off}, false)
+						a.remoteHostConfigureUnlock(kongrpc.RemoteHostUnlockConfig{AutoUnlockEnabled: &off}, false)
 					})
 			})
 		})
@@ -324,7 +324,7 @@ func (a *app) remoteHostSettingsSection(c *ui.Context, p uiPalette, card ui.Colo
 				Disabled(unlockDisabled).
 				OnChange(func() {
 					v := autoLock
-					a.remoteHostConfigureUnlock(kongd.RemoteHostUnlockConfig{AutoLockOnDisconnect: &v}, false)
+					a.remoteHostConfigureUnlock(kongrpc.RemoteHostUnlockConfig{AutoLockOnDisconnect: &v}, false)
 				})
 		})
 		if st.lastErr != "" {
@@ -359,7 +359,7 @@ func (a *app) remoteHostUnlockPasswordModal(c *ui.Context, p uiPalette) {
 		}
 		pw := st.unlockPassDraft
 		on := true
-		a.remoteHostConfigureUnlock(kongd.RemoteHostUnlockConfig{
+		a.remoteHostConfigureUnlock(kongrpc.RemoteHostUnlockConfig{
 			AutoUnlockEnabled: &on,
 			Password:          &pw,
 		}, true)
@@ -410,7 +410,7 @@ func (a *app) remoteHostUnlockPasswordModal(c *ui.Context, p uiPalette) {
 						Disabled(disabled).
 						OnClick(func() {
 							off := false
-							a.remoteHostConfigureUnlock(kongd.RemoteHostUnlockConfig{
+							a.remoteHostConfigureUnlock(kongrpc.RemoteHostUnlockConfig{
 								AutoUnlockEnabled: &off,
 								ClearPassword:     true,
 							}, true)
@@ -432,7 +432,7 @@ func (a *app) remoteHostUnlockPasswordModal(c *ui.Context, p uiPalette) {
 
 // remoteHostDeviceControls renders the per-device view/control switches for any
 // paired device.
-func (a *app) remoteHostDeviceControls(c *ui.Context, p uiPalette, device kongd.PairedClientSummary) {
+func (a *app) remoteHostDeviceControls(c *ui.Context, p uiPalette, device kongrpc.PairedClientSummary) {
 	text := func(key string) string {
 		return locales.Catalog.Format(a.effectiveLocale(c), "remoteHost"+key, nil)
 	}

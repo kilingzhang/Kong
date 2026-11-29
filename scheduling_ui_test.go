@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
 	"kong/internal/testpreview"
@@ -60,8 +59,8 @@ func saveUITesterRenderSnapshot(t *testing.T, ut *ui.Tester, name string) {
 }
 
 func TestSchedulingUIDefaultSingleModelUnchanged(t *testing.T) {
-	h, a, tt, _, sess, blkID := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req protocol.Request) (protocol.Response, bool, error) {
-		return protocol.Response{}, false, nil
+	h, a, tt, _, sess, blkID := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
+		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
 	_ = h
 	tt.SetSize(1200, 760)
@@ -178,8 +177,8 @@ func TestProfilesSettingsUI(t *testing.T) {
 }
 
 func TestOrchestratorUIAndSchedulerEventCards(t *testing.T) {
-	h, a, tt, _, sess, blkID := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req protocol.Request) (protocol.Response, bool, error) {
-		return protocol.Response{}, false, nil
+	h, a, tt, _, sess, blkID := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
+		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
 	_ = h
 	tt.SetSize(1200, 780)
@@ -464,8 +463,8 @@ func TestOrchestratorUIAndSchedulerEventCards(t *testing.T) {
 }
 
 func TestOrchestratorSteerReminderRendersDirectlyBelowSteerMessage(t *testing.T) {
-	h, a, tt, _, sess, _ := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req protocol.Request) (protocol.Response, bool, error) {
-		return protocol.Response{}, false, nil
+	h, a, tt, _, sess, _ := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
+		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
 	_ = h
 	tt.SetSize(1080, 720)
@@ -523,8 +522,8 @@ func TestOrchestratorSteerReminderRendersDirectlyBelowSteerMessage(t *testing.T)
 }
 
 func TestGoalUICrossEngine(t *testing.T) {
-	h, a, tt, _, sess, blkID := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req protocol.Request) (protocol.Response, bool, error) {
-		return protocol.Response{}, false, nil
+	h, a, tt, _, sess, blkID := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
+		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
 	_ = h
 	tt.SetSize(1160, 720)
@@ -820,8 +819,8 @@ func TestGoalLifecycleVideo(t *testing.T) {
 		t.Fatalf("ffmpeg required: %v", err)
 	}
 
-	h, a, tt, _, sess, _ := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req protocol.Request) (protocol.Response, bool, error) {
-		return protocol.Response{}, false, nil
+	h, a, tt, _, sess, _ := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
+		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
 	_ = h
 
@@ -1029,8 +1028,8 @@ func TestGoalLifecycleVideo(t *testing.T) {
 }
 
 func TestSwarmBoardSplitTrackScrollAndSlider(t *testing.T) {
-	h, a, tt, proj, sess, blkID := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req protocol.Request) (protocol.Response, bool, error) {
-		return protocol.Response{}, false, nil
+	h, a, tt, proj, sess, blkID := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
+		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
 	_ = h
 	tt.SetSize(1280, 800)
@@ -1255,8 +1254,8 @@ func TestSwarmBoardSplitTrackScrollAndSlider(t *testing.T) {
 }
 
 func TestSchedulingUIAnimationStyleOffZeroTimers(t *testing.T) {
-	h, a, tt, _, sess, _ := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req protocol.Request) (protocol.Response, bool, error) {
-		return protocol.Response{}, false, nil
+	h, a, tt, _, sess, _ := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
+		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
 	_ = h
 	tt.SetSize(1280, 800)
@@ -1314,8 +1313,8 @@ func TestSchedulingUIAnimationStyleOffZeroTimers(t *testing.T) {
 }
 
 func TestOrchestratorLiveSyncAndActiveSlotOverrides(t *testing.T) {
-	h, a, tt, proj, sess, blkID := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req protocol.Request) (protocol.Response, bool, error) {
-		return protocol.Response{}, false, nil
+	h, a, tt, proj, sess, blkID := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
+		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
 	_ = h
 	tt.SetSize(1200, 760)

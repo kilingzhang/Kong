@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/kongrpc"
 	"kong/internal/termsvc"
 )
 
@@ -73,15 +74,15 @@ func (h *peerHub) scheduleMeshNodesChanged() {
 // stripRedundantIndexForDeltaConn removes the redundant full "index" snapshot from
 // mutation RPC responses when the caller explicitly opted into FeatureOmitMutationIndex
 // (or forwarded the opt-in across a mesh hop) alongside FeatureAgentIndexDelta.
-func stripRedundantIndexForDeltaConn(cc *controlConn, req RequestMessage, raw json.RawMessage) json.RawMessage {
-	if cc == nil || !cc.supportsFeature(FeatureAgentIndexDelta) || len(raw) < 64 {
+func stripRedundantIndexForDeltaConn(cc *controlConn, req kongrpc.RequestMessage, raw json.RawMessage) json.RawMessage {
+	if cc == nil || !cc.supportsFeature(kongrpc.FeatureAgentIndexDelta) || len(raw) < 64 {
 		return raw
 	}
 	if req.Forwarded {
 		if !req.OmitIndex {
 			return raw
 		}
-	} else if !cc.supportsFeature(FeatureOmitMutationIndex) {
+	} else if !cc.supportsFeature(kongrpc.FeatureOmitMutationIndex) {
 		return raw
 	}
 	if req.Method == "agent.index.list" || req.Method == "server.bootstrap" {
@@ -106,8 +107,8 @@ func stripRedundantIndexForDeltaConn(cc *controlConn, req RequestMessage, raw js
 	return json.RawMessage(slim)
 }
 
-func stripMeshNodeHeavyData(nodes []MeshNodeSummary) []MeshNodeSummary {
-	out := make([]MeshNodeSummary, len(nodes))
+func stripMeshNodeHeavyData(nodes []kongrpc.MeshNodeSummary) []kongrpc.MeshNodeSummary {
+	out := make([]kongrpc.MeshNodeSummary, len(nodes))
 	for i, n := range nodes {
 		n.AgentIndex = agentsvc.IndexSnapshot{}
 		n.Terminals = nil
@@ -148,7 +149,7 @@ func (h *peerHub) broadcastMeshNodesChanged() {
 	remoteNodes := stripMeshNodeHeavyData(h.meshNodesSnapshot(false, false, false, nil, false))
 	var remoteRaw, localRaw json.RawMessage
 	if hasRemote {
-		remoteRaw, _ = json.Marshal(MeshNodesListOutput{
+		remoteRaw, _ = json.Marshal(kongrpc.MeshNodesListOutput{
 			IngressHostID: h.server.hostID,
 			Nodes:         remoteNodes,
 		})
@@ -158,7 +159,7 @@ func (h *peerHub) broadcastMeshNodesChanged() {
 		if len(localNodes) > 0 && localNodes[0].IsIngress {
 			localNodes[0].IsLocalMachine = true
 		}
-		localRaw, _ = json.Marshal(MeshNodesListOutput{
+		localRaw, _ = json.Marshal(kongrpc.MeshNodesListOutput{
 			IngressHostID: h.server.hostID,
 			Nodes:         localNodes,
 		})
@@ -198,7 +199,7 @@ func (h *peerHub) broadcastMeshNodesChanged() {
 // broadcastPeerConnectedSnapshot emits targeted index/terminal updates for a single
 // peer that just came online so connected UI clients refresh that peer's sidebar data
 // without re-sending every other peer's AgentIndex in mesh_nodes_changed.
-func (h *peerHub) broadcastPeerConnectedSnapshot(nodeID string, boot BootstrapOutput) {
+func (h *peerHub) broadcastPeerConnectedSnapshot(nodeID string, boot kongrpc.BootstrapOutput) {
 	if h == nil || h.server == nil || nodeID == "" {
 		return
 	}
@@ -260,7 +261,7 @@ func (h *peerHub) recordRemoteSubSeq(nodeID, sessionID string, seq uint64) {
 // sessions do not stall OnConnected serially; on route upgrades where UI clients do
 // not observe an offline transition, passing after_seq + batch_replay recovers any
 // events emitted during the socket swap window.
-func (h *peerHub) reattachPeerSubscriptions(ctx context.Context, p *peerEntry, cli *Client, upgraded bool) {
+func (h *peerHub) reattachPeerSubscriptions(ctx context.Context, p *peerEntry, cli *kongrpc.Client, upgraded bool) {
 	p.mu.RLock()
 	recID := p.record.ID
 	p.mu.RUnlock()

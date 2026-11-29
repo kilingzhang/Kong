@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/kongrpc"
 	"kong/internal/transport/relay"
 )
 
@@ -84,14 +85,14 @@ func TestKongdLiveActivityPusherEndToEndViaAPNSRelay(t *testing.T) {
 	relayHTTP := httptest.NewServer(relaySrv.Handler())
 	defer relayHTTP.Close()
 
-	resolved, err := ResolveConfig(Config{StateDir: t.TempDir()})
+	resolved, err := kongrpc.ResolveConfig(kongrpc.Config{StateDir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
 	srv := &Server{
 		cfg:    resolved,
 		logger: log.New(io.Discard, "", 0),
-		settings: ServerSettings{
+		settings: kongrpc.ServerSettings{
 			APNSRelayURL:   relayHTTP.URL,
 			APNSRelayToken: "e2e-relay-tok",
 		},
@@ -103,7 +104,7 @@ func TestKongdLiveActivityPusherEndToEndViaAPNSRelay(t *testing.T) {
 	updateTok := strings.Repeat("22", 32)
 
 	// 1. Register iPhone push-to-start token (zh-Hans) before any session starts.
-	if err := pusher.Register(LiveActivityRegisterInput{
+	if err := pusher.Register(kongrpc.LiveActivityRegisterInput{
 		DeviceID:         "iphone-1",
 		PushToStartToken: startTok,
 		Environment:      "production",
@@ -142,7 +143,7 @@ func TestKongdLiveActivityPusherEndToEndViaAPNSRelay(t *testing.T) {
 	}
 
 	// 3. iPhone registers active activityPushToken and approval arrives -> sends event="update".
-	if err := pusher.Register(LiveActivityRegisterInput{
+	if err := pusher.Register(kongrpc.LiveActivityRegisterInput{
 		DeviceID:    "iphone-1",
 		ActivityID:  "act-1",
 		PushToken:   updateTok,
@@ -284,14 +285,14 @@ func TestKongdLiveActivityPriorityRetryMultiHostAndRequestOpened(t *testing.T) {
 	relayHTTP := httptest.NewServer(relaySrv.Handler())
 	defer relayHTTP.Close()
 
-	resolved, err := ResolveConfig(Config{StateDir: t.TempDir()})
+	resolved, err := kongrpc.ResolveConfig(kongrpc.Config{StateDir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
 	srv := &Server{
 		cfg:    resolved,
 		logger: log.New(io.Discard, "", 0),
-		settings: ServerSettings{
+		settings: kongrpc.ServerSettings{
 			APNSRelayURL: relayHTTP.URL,
 		},
 	}
@@ -300,7 +301,7 @@ func TestKongdLiveActivityPriorityRetryMultiHostAndRequestOpened(t *testing.T) {
 	defer pusher.Close()
 
 	updateTok := strings.Repeat("33", 32)
-	if err := pusher.Register(LiveActivityRegisterInput{
+	if err := pusher.Register(kongrpc.LiveActivityRegisterInput{
 		DeviceID:    "iphone-multi",
 		ActivityID:  "act-multi",
 		PushToken:   updateTok,
@@ -488,14 +489,14 @@ func TestKongdLiveActivityFailedSessionClearsOnReadAndSettle(t *testing.T) {
 	relayHTTP := httptest.NewServer(relaySrv.Handler())
 	defer relayHTTP.Close()
 
-	resolved, err := ResolveConfig(Config{StateDir: t.TempDir()})
+	resolved, err := kongrpc.ResolveConfig(kongrpc.Config{StateDir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
 	srv := &Server{
 		cfg:    resolved,
 		logger: log.New(io.Discard, "", 0),
-		settings: ServerSettings{
+		settings: kongrpc.ServerSettings{
 			APNSRelayURL: relayHTTP.URL,
 		},
 	}
@@ -505,7 +506,7 @@ func TestKongdLiveActivityFailedSessionClearsOnReadAndSettle(t *testing.T) {
 	defer pusher.Close()
 
 	updateTok := strings.Repeat("44", 32)
-	if err := pusher.Register(LiveActivityRegisterInput{
+	if err := pusher.Register(kongrpc.LiveActivityRegisterInput{
 		DeviceID:    "iphone-single",
 		ActivityID:  "act-single",
 		PushToken:   updateTok,

@@ -10,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/client/hostsys"
 	"kong/locales"
 )
 
@@ -513,11 +514,17 @@ func (a *app) toggleSidebar() {
 	if a.usesPhoneSessionRoot() {
 		a.compactNavA.phoneOnSessionList = !a.compactNavA.phoneOnSessionList
 		a.compactNavB.phoneRootPopOffset = ui.Point{}
+		if !a.compactNavA.phoneOnSessionList {
+			a.markVisibleActiveSessionRead()
+		}
 		a.refreshMain()
 		return
 	}
 	if a.compactNavA.compactWorkspace {
 		a.compactNavA.compactSidebarOpen = !a.compactNavA.compactSidebarOpen
+		if !a.compactNavA.compactSidebarOpen {
+			a.markVisibleActiveSessionRead()
+		}
 		a.refreshMain()
 		return
 	}
@@ -552,7 +559,7 @@ func (a *app) sidebarWindowWidth(width int) int {
 // refreshSystemAppearance separates the host appearance from the in-app
 // Light/Dark override used for native materials and controls.
 func (a *app) refreshSystemAppearance() bool {
-	dark := systemAppearanceIsDark()
+	dark := hostsys.SystemAppearanceIsDark()
 	changed := a.winLifecycle.systemDark != dark
 	a.winLifecycle.systemDark = dark
 	return changed

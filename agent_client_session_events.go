@@ -1,6 +1,7 @@
 package main
 
 import (
+	"kong/internal/client/agentchat"
 	"fmt"
 	"kong/internal/agentsvc"
 	"strings"
@@ -20,10 +21,14 @@ func (a *app) applyAgentSessionEvent(ev agentsvc.SessionEvent) {
 		sv.hydration.diskCacheOnly = false
 	}
 	sv.cacheDirty = true
-	if agentModelStepKind(ev.Status) && (ev.Type == "item_started" || ev.Type == "item_completed") {
+	evStepKind := ev.Status
+	if (evStepKind == "" || evStepKind == "completed" || evStepKind == "running") && ev.Item != nil && ev.Item.Kind != "" {
+		evStepKind = ev.Item.Kind
+	}
+	if agentModelStepKind(evStepKind) && (ev.Type == "item_started" || ev.Type == "item_completed") {
 		a.recordAgentRunningToolsDiag(sv, ev)
 		markAgentBackgroundRunningTools(sv, ev.TurnID)
-	} else if ev.Type == "turn_plan_updated" {
+	} else if ev.Type == "turn_plan_updated" || ev.Type == "agent_delta" || ev.Type == "reasoning_text_delta" || ev.Type == "reasoning_summary_delta" {
 		markAgentBackgroundRunningTools(sv, ev.TurnID)
 	}
 	if a.applyAgentImmediateControlEvent(sv, ev) {
@@ -181,7 +186,7 @@ func (a *app) applyAgentImmediateControlEvent(sv *agentSessionView, ev agentsvc.
 		}
 		return true
 	case "prompt_suggestion":
-		if a.prefs.Developer.PromptSuggestions {
+		if a.promptSuggestionsEnabledForSession(ev.SessionID) {
 			txt := strings.TrimSpace(ev.Text)
 			tid := strings.TrimSpace(ev.TurnID)
 			sess, hasSess := a.agentFindSession(ev.SessionID)
@@ -477,7 +482,7 @@ func (a *app) applyAgentStreamDeltaEvent(sv *agentSessionView, ev agentsvc.Sessi
 		} else if ev.Status != "" {
 			planStatus = ev.Status
 		}
-		if planStatus == "running" || planStatus == "inProgress" || planStatus == "pending" {
+		if ri.Source == "proposed" && (planStatus == "running" || planStatus == "inProgress" || planStatus == "pending") {
 			ri.Completed = false
 			ri.Status = "running"
 		} else {
@@ -700,7 +705,7 @@ func (sv *agentSessionView) isTurnSettled(turnID string) bool {
 
 func (a *app) applyAgentErrorEvent(sv *agentSessionView, ev agentsvc.SessionEvent) {
 	if ev.Error != "" {
-		attempt, maxAttempts, _, isReconnect := parseAgentReconnectProgress(ev.Error)
+		attempt, maxAttempts, _, isReconnect := agentchat.ParseReconnectProgress(ev.Error)
 		if ev.RetryAttempt > 0 {
 			attempt = ev.RetryAttempt
 		}

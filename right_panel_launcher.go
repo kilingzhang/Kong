@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"kong/locales"
 	"path/filepath"
 	"strings"
@@ -268,8 +268,8 @@ func (a *app) ensureRightPanelPRs(rpID string, rp *rightPanelPane, serverID, roo
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 9*time.Second)
 		defer cancel()
-		var out kongd.FSGitPullRequestsOutput
-		_, err := a.callServerNode(ctx, sid, "fs.git_prs", kongd.FSGitPullRequestsInput{Path: cleanRoot}, &out)
+		var out kongrpc.FSGitPullRequestsOutput
+		_, err := a.callServerNode(ctx, sid, "fs.git_prs", kongrpc.FSGitPullRequestsInput{Path: cleanRoot}, &out)
 		mygo.RunOnMain(func() {
 			cur := a.paneMaps.rightPanels[rpID]
 			if cur == nil || cur.prRootPath != cleanRoot {
@@ -353,7 +353,7 @@ type rpLauncherOption struct {
 	run            func()
 }
 
-func (a *app) buildRightPanelLauncherOptions(tx locales.Messages, rpID string, rp *rightPanelPane, ownerChat *UIBlock, sum kongd.FSGitSummaryOutput, hasProj bool, root string) []rpLauncherOption {
+func (a *app) buildRightPanelLauncherOptions(tx locales.Messages, rpID string, rp *rightPanelPane, ownerChat *UIBlock, sum kongrpc.FSGitSummaryOutput, hasProj bool, root string) []rpLauncherOption {
 	anchorID := rpID
 	if ownerChat != nil {
 		anchorID = ownerChat.ID

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"kong/internal/agentsvc"
 	"kong/internal/creation"
+	"kong/internal/kongrpc"
 	"math"
 	"os"
 	"path/filepath"
@@ -15,11 +16,11 @@ import (
 	"time"
 )
 
-func (s *Server) startCreationBuildAsync(title, promptSummary, featureID, testPkg string, skipTests bool) (creation.StatusSnapshot, *APIError) {
+func (s *Server) startCreationBuildAsync(title, promptSummary, featureID, testPkg string, skipTests bool) (creation.StatusSnapshot, *kongrpc.APIError) {
 	s.creation.mu.Lock()
 	if s.creation.buildRunning {
 		s.creation.mu.Unlock()
-		return creation.StatusSnapshot{}, NewAPIError(ErrCodeConflict, 409, "a creation build is already in progress")
+		return creation.StatusSnapshot{}, kongrpc.NewAPIError(kongrpc.ErrCodeConflict, 409, "a creation build is already in progress")
 	}
 	b := s.loadBundleInfoLocked()
 	bCtx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
@@ -149,10 +150,10 @@ func (s *Server) startCreationBuildAsync(title, promptSummary, featureID, testPk
 	return snap, nil
 }
 
-func (s *Server) dispatchCreationMethod(ctx context.Context, p Principal, method string, payload json.RawMessage) (json.RawMessage, *APIError) {
+func (s *Server) dispatchCreationMethod(ctx context.Context, p kongrpc.Principal, method string, payload json.RawMessage) (json.RawMessage, *kongrpc.APIError) {
 	isLocalOwner := sameUserManagement(p) || p.Transport == "internal"
 	if method != "creation.status" && !isLocalOwner {
-		return nil, NewAPIError(ErrCodeRefused, 403, "Creation Mode mutations require a same-user Unix peer.")
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "Creation Mode mutations require a same-user Unix peer.")
 	}
 	switch method {
 	case "creation.status":
@@ -182,18 +183,18 @@ func (s *Server) dispatchCreationMethod(ctx context.Context, p Principal, method
 	case "creation.migration.adapt":
 		return s.handleCreationMigrationAdapt(ctx, payload)
 	default:
-		return nil, NewAPIError(ErrCodeMethodNotFound, 404, fmt.Sprintf("unknown method %q", method))
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeMethodNotFound, 404, fmt.Sprintf("unknown method %q", method))
 	}
 }
 
-func (s *Server) handleCreationStatus(ctx context.Context, isLocalOwner bool, payload json.RawMessage) (json.RawMessage, *APIError) {
+func (s *Server) handleCreationStatus(ctx context.Context, isLocalOwner bool, payload json.RawMessage) (json.RawMessage, *kongrpc.APIError) {
 	var in creationBundleInfo
 	if len(payload) > 0 && string(payload) != "{}" {
 		if !isLocalOwner {
-			return nil, NewAPIError(ErrCodeRefused, 403, "Updating creation bundle metadata requires a same-user Unix peer.")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "Updating creation bundle metadata requires a same-user Unix peer.")
 		}
 		if err := json.Unmarshal(payload, &in); err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "invalid creation.status payload")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "invalid creation.status payload")
 		}
 		_, _ = s.updateCreationBundleInfo(in)
 	}
@@ -205,7 +206,7 @@ func (s *Server) handleCreationStatus(ctx context.Context, isLocalOwner bool, pa
 	return marshalResp(snap)
 }
 
-func (s *Server) handleCreationOpenSession(ctx context.Context, payload json.RawMessage) (json.RawMessage, *APIError) {
+func (s *Server) handleCreationOpenSession(ctx context.Context, payload json.RawMessage) (json.RawMessage, *kongrpc.APIError) {
 	var in struct {
 		creationBundleInfo
 		Title     string `json:"title"`
@@ -214,15 +215,15 @@ func (s *Server) handleCreationOpenSession(ctx context.Context, payload json.Raw
 	}
 	if len(payload) > 0 && string(payload) != "{}" {
 		if err := json.Unmarshal(payload, &in); err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "invalid creation.open_session payload")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "invalid creation.open_session payload")
 		}
 		_, _ = s.updateCreationBundleInfo(in.creationBundleInfo)
 	}
 	if s.agent == nil {
-		return nil, NewAPIError(ErrCodeInternal, 500, "codex service unavailable")
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, "codex service unavailable")
 	}
 	if _, err := s.ensureCreationRepoOpenReady(ctx); err != nil {
-		return nil, NewAPIError(ErrCodeConflict, 409, err.Error())
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeConflict, 409, err.Error())
 	}
 	title := strings.TrimSpace(in.Title)
 	proj, sess, idx, err := s.agent.EnsureCreationSession(agentsvc.CreationProjectName, creation.RepoDir(s.cfg.StateDir), title, in.New || in.CreateNew)
@@ -239,14 +240,14 @@ func (s *Server) handleCreationOpenSession(ctx context.Context, payload json.Raw
 	})
 }
 
-func (s *Server) handleCreationSourceSetup(payload json.RawMessage) (json.RawMessage, *APIError) {
+func (s *Server) handleCreationSourceSetup(payload json.RawMessage) (json.RawMessage, *kongrpc.APIError) {
 	var in struct {
 		creationBundleInfo
 		Force bool `json:"force"`
 	}
 	if len(payload) > 0 && string(payload) != "{}" {
 		if err := json.Unmarshal(payload, &in); err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "invalid creation.source.setup payload")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "invalid creation.source.setup payload")
 		}
 		_, _ = s.updateCreationBundleInfo(in.creationBundleInfo)
 	}
@@ -312,18 +313,18 @@ func (s *Server) handleCreationSourceSetup(payload json.RawMessage) (json.RawMes
 	})
 }
 
-func (s *Server) handleCreationToolchainSetup(payload json.RawMessage) (json.RawMessage, *APIError) {
+func (s *Server) handleCreationToolchainSetup(payload json.RawMessage) (json.RawMessage, *kongrpc.APIError) {
 	var in creationBundleInfo
 	if len(payload) > 0 && string(payload) != "{}" {
 		if err := json.Unmarshal(payload, &in); err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "invalid creation.toolchain.setup payload")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "invalid creation.toolchain.setup payload")
 		}
 		_, _ = s.updateCreationBundleInfo(in)
 	}
 	s.creation.mu.Lock()
 	if s.creation.install.toolchainInstalling {
 		s.creation.mu.Unlock()
-		return nil, NewAPIError(ErrCodeConflict, 409, "toolchain installation is already in progress")
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeConflict, 409, "toolchain installation is already in progress")
 	}
 	tcCtx, cancel := context.WithCancel(context.Background())
 	s.creation.install.toolchainInstalling = true
@@ -405,7 +406,7 @@ func (s *Server) runCreationToolchainSetupWorker(tcCtx context.Context, cancel c
 	s.maybeBroadcastCreationChanged()
 }
 
-func (s *Server) handleCreationBuild(ctx context.Context, payload json.RawMessage) (json.RawMessage, *APIError) {
+func (s *Server) handleCreationBuild(ctx context.Context, payload json.RawMessage) (json.RawMessage, *kongrpc.APIError) {
 	var in struct {
 		Title         string `json:"title"`
 		PromptSummary string `json:"prompt_summary"`
@@ -415,11 +416,11 @@ func (s *Server) handleCreationBuild(ctx context.Context, payload json.RawMessag
 	}
 	if len(payload) > 0 && string(payload) != "{}" {
 		if err := json.Unmarshal(payload, &in); err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "invalid creation.build payload")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "invalid creation.build payload")
 		}
 	}
 	if _, err := s.ensureCreationRepoBootstrapped(ctx); err != nil {
-		return nil, NewAPIError(ErrCodeConflict, 409, err.Error())
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeConflict, 409, err.Error())
 	}
 	snap, apiErr := s.startCreationBuildAsync(in.Title, in.PromptSummary, in.FeatureID, in.TestPkg, in.SkipTests)
 	if apiErr != nil {
@@ -431,17 +432,17 @@ func (s *Server) handleCreationBuild(ctx context.Context, payload json.RawMessag
 	})
 }
 
-func (s *Server) handleCreationFeatureToggle(payload json.RawMessage) (json.RawMessage, *APIError) {
+func (s *Server) handleCreationFeatureToggle(payload json.RawMessage) (json.RawMessage, *kongrpc.APIError) {
 	var in struct {
 		FeatureID string `json:"feature_id"`
 		Enabled   bool   `json:"enabled"`
 	}
 	if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.FeatureID) == "" {
-		return nil, NewAPIError(ErrCodeBadRequest, 400, "feature_id is required")
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "feature_id is required")
 	}
 	fp, err := creation.ToggleFeature(s.cfg.StateDir, strings.TrimSpace(in.FeatureID), in.Enabled)
 	if err != nil {
-		return nil, NewAPIError(ErrCodeConflict, 409, err.Error())
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeConflict, 409, err.Error())
 	}
 	_ = os.RemoveAll(creation.SlotDir(s.cfg.StateDir, creation.SlotPending))
 	s.refreshWorktreeDirty()
@@ -460,7 +461,7 @@ func (s *Server) handleCreationFeatureToggle(payload json.RawMessage) (json.RawM
 	})
 }
 
-func (s *Server) handleCreationVersionSave(payload json.RawMessage) (json.RawMessage, *APIError) {
+func (s *Server) handleCreationVersionSave(payload json.RawMessage) (json.RawMessage, *kongrpc.APIError) {
 	var in struct {
 		Name          string `json:"name"`
 		Description   string `json:"description"`
@@ -471,7 +472,7 @@ func (s *Server) handleCreationVersionSave(payload json.RawMessage) (json.RawMes
 	}
 	if len(payload) > 0 && string(payload) != "{}" {
 		if err := json.Unmarshal(payload, &in); err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "invalid creation.version.save payload")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "invalid creation.version.save payload")
 		}
 	}
 	saved, err := creation.SaveVersion(s.cfg.StateDir, creation.SaveVersionRequest{
@@ -483,7 +484,7 @@ func (s *Server) handleCreationVersionSave(payload json.RawMessage) (json.RawMes
 		SetWorking:    in.SetWorking,
 	})
 	if err != nil {
-		return nil, NewAPIError(ErrCodeConflict, 409, err.Error())
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeConflict, 409, err.Error())
 	}
 	if activeState, aErr := creation.ReadActiveSlotState(s.cfg.StateDir); aErr == nil &&
 		(activeState.ActiveSlot == creation.SlotA || activeState.ActiveSlot == creation.SlotB) &&
@@ -497,17 +498,17 @@ func (s *Server) handleCreationVersionSave(payload json.RawMessage) (json.RawMes
 	})
 }
 
-func (s *Server) handleCreationVersionRename(payload json.RawMessage) (json.RawMessage, *APIError) {
+func (s *Server) handleCreationVersionRename(payload json.RawMessage) (json.RawMessage, *kongrpc.APIError) {
 	var in struct {
 		VersionID string `json:"version_id"`
 		Name      string `json:"name"`
 	}
 	if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.VersionID) == "" || strings.TrimSpace(in.Name) == "" {
-		return nil, NewAPIError(ErrCodeBadRequest, 400, "version_id and name are required")
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "version_id and name are required")
 	}
 	v, err := creation.RenameSavedVersion(s.cfg.StateDir, in.VersionID, in.Name)
 	if err != nil {
-		return nil, NewAPIError(ErrCodeConflict, 409, err.Error())
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeConflict, 409, err.Error())
 	}
 	snap := s.maybeBroadcastCreationChanged()
 	return marshalResp(map[string]any{
@@ -516,15 +517,15 @@ func (s *Server) handleCreationVersionRename(payload json.RawMessage) (json.RawM
 	})
 }
 
-func (s *Server) handleCreationVersionDelete(payload json.RawMessage) (json.RawMessage, *APIError) {
+func (s *Server) handleCreationVersionDelete(payload json.RawMessage) (json.RawMessage, *kongrpc.APIError) {
 	var in struct {
 		VersionID string `json:"version_id"`
 	}
 	if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.VersionID) == "" {
-		return nil, NewAPIError(ErrCodeBadRequest, 400, "version_id is required")
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "version_id is required")
 	}
 	if err := creation.DeleteSavedVersion(s.cfg.StateDir, in.VersionID); err != nil {
-		return nil, NewAPIError(ErrCodeConflict, 409, err.Error())
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeConflict, 409, err.Error())
 	}
 	s.refreshWorktreeDirty()
 	snap := s.maybeBroadcastCreationChanged()
@@ -533,7 +534,7 @@ func (s *Server) handleCreationVersionDelete(payload json.RawMessage) (json.RawM
 	})
 }
 
-func (s *Server) handleCreationVersionCheckout(ctx context.Context, payload json.RawMessage) (json.RawMessage, *APIError) {
+func (s *Server) handleCreationVersionCheckout(ctx context.Context, payload json.RawMessage) (json.RawMessage, *kongrpc.APIError) {
 	var in struct {
 		creationBundleInfo
 		VersionID   string `json:"version_id"`
@@ -542,7 +543,7 @@ func (s *Server) handleCreationVersionCheckout(ctx context.Context, payload json
 	}
 	if len(payload) > 0 && string(payload) != "{}" {
 		if err := json.Unmarshal(payload, &in); err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "invalid creation.version.checkout payload")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "invalid creation.version.checkout payload")
 		}
 		_, _ = s.updateCreationBundleInfo(in.creationBundleInfo)
 	}
@@ -550,16 +551,16 @@ func (s *Server) handleCreationVersionCheckout(ctx context.Context, payload json
 	running := s.creation.buildRunning
 	s.creation.mu.Unlock()
 	if running {
-		return nil, NewAPIError(ErrCodeConflict, 409, "cannot switch workspace version while a build is in progress")
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeConflict, 409, "cannot switch workspace version while a build is in progress")
 	}
 	if _, err := creation.LoadActiveBaseline(s.cfg.StateDir); err != nil {
 		if _, bErr := s.ensureCreationRepoOpenReady(ctx); bErr != nil {
-			return nil, NewAPIError(ErrCodeConflict, 409, bErr.Error())
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeConflict, 409, bErr.Error())
 		}
 	}
 	ver, err := creation.CheckoutSavedVersion(s.cfg.StateDir, in.VersionID)
 	if err != nil {
-		return nil, NewAPIError(ErrCodeConflict, 409, err.Error())
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeConflict, 409, err.Error())
 	}
 	s.creation.mu.Lock()
 	s.creation.buildError = ""
@@ -596,7 +597,7 @@ func (s *Server) handleCreationVersionCheckout(ctx context.Context, payload json
 	return marshalResp(resp)
 }
 
-func (s *Server) handleCreationVersionStageActivate(ctx context.Context, payload json.RawMessage) (json.RawMessage, *APIError) {
+func (s *Server) handleCreationVersionStageActivate(ctx context.Context, payload json.RawMessage) (json.RawMessage, *kongrpc.APIError) {
 	var in struct {
 		creationBundleInfo
 		VersionID string `json:"version_id"`
@@ -604,7 +605,7 @@ func (s *Server) handleCreationVersionStageActivate(ctx context.Context, payload
 		SkipTests bool   `json:"skip_tests"`
 	}
 	if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.VersionID) == "" {
-		return nil, NewAPIError(ErrCodeBadRequest, 400, "version_id is required")
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "version_id is required")
 	}
 	_, _ = s.updateCreationBundleInfo(in.creationBundleInfo)
 	s.creation.mu.Lock()
@@ -612,11 +613,11 @@ func (s *Server) handleCreationVersionStageActivate(ctx context.Context, payload
 	b := s.loadBundleInfoLocked()
 	s.creation.mu.Unlock()
 	if running {
-		return nil, NewAPIError(ErrCodeConflict, 409, "a creation build is already in progress")
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeConflict, 409, "a creation build is already in progress")
 	}
 	receipt, needsRebuild, err := creation.StageSavedVersionToPending(s.cfg.StateDir, in.VersionID, b.BundleVersion, b.BundleSrcSHA256)
 	if err != nil {
-		return nil, NewAPIError(ErrCodeConflict, 409, err.Error())
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeConflict, 409, err.Error())
 	}
 	if !needsRebuild && receipt != nil {
 		snap := s.maybeBroadcastCreationChanged()
@@ -631,12 +632,12 @@ func (s *Server) handleCreationVersionStageActivate(ctx context.Context, payload
 	}
 	if _, err := creation.LoadActiveBaseline(s.cfg.StateDir); err != nil {
 		if _, bErr := s.ensureCreationRepoBootstrapped(ctx); bErr != nil {
-			return nil, NewAPIError(ErrCodeConflict, 409, bErr.Error())
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeConflict, 409, bErr.Error())
 		}
 	}
 	checkedOut, err := creation.CheckoutSavedVersion(s.cfg.StateDir, in.VersionID)
 	if err != nil {
-		return nil, NewAPIError(ErrCodeConflict, 409, err.Error())
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeConflict, 409, err.Error())
 	}
 	s.refreshWorktreeDirty()
 	title := ""
@@ -655,38 +656,38 @@ func (s *Server) handleCreationVersionStageActivate(ctx context.Context, payload
 	})
 }
 
-func (s *Server) handleCreationFeatureExportPatch(payload json.RawMessage) (json.RawMessage, *APIError) {
+func (s *Server) handleCreationFeatureExportPatch(payload json.RawMessage) (json.RawMessage, *kongrpc.APIError) {
 	var in struct {
 		FeatureID string `json:"feature_id"`
 		DestDir   string `json:"dest_dir"`
 	}
 	if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.FeatureID) == "" {
-		return nil, NewAPIError(ErrCodeBadRequest, 400, "feature_id is required")
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "feature_id is required")
 	}
 	res, err := creation.ExportContributionBundle(s.cfg.StateDir, strings.TrimSpace(in.FeatureID), strings.TrimSpace(in.DestDir))
 	if err != nil {
-		return nil, NewAPIError(ErrCodeConflict, 409, err.Error())
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeConflict, 409, err.Error())
 	}
 	return marshalResp(res)
 }
 
-func (s *Server) handleCreationMigrationAdapt(ctx context.Context, payload json.RawMessage) (json.RawMessage, *APIError) {
+func (s *Server) handleCreationMigrationAdapt(ctx context.Context, payload json.RawMessage) (json.RawMessage, *kongrpc.APIError) {
 	var in struct {
 		FeatureID string `json:"feature_id"`
 		AutoSend  bool   `json:"auto_send"`
 	}
 	if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.FeatureID) == "" {
-		return nil, NewAPIError(ErrCodeBadRequest, 400, "feature_id is required")
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "feature_id is required")
 	}
 	var fp creation.FeaturePatch
 	if err := creation.ReadJSONFile(creation.FeaturePath(s.cfg.StateDir, strings.TrimSpace(in.FeatureID)), &fp); err != nil {
-		return nil, NewAPIError(ErrCodeNotFound, 404, fmt.Sprintf("feature %q not found", in.FeatureID))
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeNotFound, 404, fmt.Sprintf("feature %q not found", in.FeatureID))
 	}
 	if s.agent == nil {
-		return nil, NewAPIError(ErrCodeInternal, 500, "codex service unavailable")
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, "codex service unavailable")
 	}
 	if _, err := s.ensureCreationRepoBootstrapped(ctx); err != nil {
-		return nil, NewAPIError(ErrCodeConflict, 409, err.Error())
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeConflict, 409, err.Error())
 	}
 	proj, sess, idx, err := s.agent.EnsureCreationSession(agentsvc.CreationProjectName, creation.RepoDir(s.cfg.StateDir), agentsvc.CreationProjectName, false)
 	if err != nil {

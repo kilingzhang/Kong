@@ -252,7 +252,7 @@ func TestAntigravityComposerEngineSwitchAndBanners(t *testing.T) {
 	// State A: Missing binary banner.
 	a.agent.providerStat.antigravity.Installed = false
 	a.agent.providerStat.antigravity.BinaryPath = ""
-	a.applyAntigravityBinaryState(agentsvc.CodexBinaryState{Driver: agentsvc.EngineAntigravity, CanInstallManaged: true})
+	a.applyAntigravityBinaryState(agentsvc.ProviderBinaryState{Driver: agentsvc.EngineAntigravity, CanInstallManaged: true})
 	tt.Frame()
 	if !tt.HasText("Antigravity CLI (agy) is not installed.") || !tt.HasText("Install Antigravity") {
 		t.Fatalf("expected missing Antigravity binary banner, texts=%v", tt.Texts())

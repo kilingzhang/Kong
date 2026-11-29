@@ -72,6 +72,7 @@ type schedCoordinatorState struct {
 	turnActiveBySess     map[string]bool
 	cycleStartedAtBySess   map[string]int64
 	heldCompletionBySess   map[string]heldTurnCompletion
+	deferredBgUnreadBySess map[string]string
 	crossEngineSteerBySess map[string]*crossEngineSteerHandoff
 	schedLoopCount         map[string]int
 	schedCtx             context.Context
@@ -86,6 +87,7 @@ type tokenTelemetryState struct {
 	tokenUsageBySession       map[string]TokenUsageSnapshot
 	speedBySession            map[string]*sessionSpeedTracker
 	preCompactTokensBySession map[string]int64
+	fakeLimits                *usagesvc.ProviderAccountLimits
 	turnSpeedMu               sync.Mutex
 	turnSpeedByKey            map[turnKey]usagesvc.Speed
 }
@@ -107,6 +109,7 @@ type turnQueueState struct {
 	queuedBySession   map[string][]QueuedTurn
 	queuedMetaByID    map[string]TurnOptions
 	drainingBySession map[string]bool
+	beforeSend        QueuedTurnPromptTransform
 }
 
 type subagentRuntimeState struct {
@@ -164,6 +167,7 @@ type serviceEventCallbacks struct {
 	onSessionArchived       func(sessionID string)
 	onSessionEvent          func(SessionEvent)
 	onTitleEvent            func(TitleEvent)
+	onProviderStatusChanged func(ProviderStatusSnapshot)
 	onRateLimitsUpdated     func(usagesvc.ProviderAccountLimits)
 	onScheduledTasksChanged func(ScheduledTaskListResult)
 	onDraftChanged          func(DraftEvent)

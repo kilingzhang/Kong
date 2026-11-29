@@ -49,7 +49,6 @@ func (s *Service) applyAntigravityRewind(ctx context.Context, sess Session, hist
 		keptMessageCount = keep
 	}
 	s.saveLocalHistory(localHistoryNamespaceAntigravity, sess.ID, hist)
-	s.firstMessages.invalidate(sess.ID)
 
 	if oldThreadID != "" {
 		var cancels []context.CancelFunc
@@ -83,7 +82,7 @@ type matchedAntigravityParent struct {
 }
 
 func (s *Service) collectExternalAntigravityThreads(snap IndexSnapshot, projectID string) ([]matchedAntigravityParent, []usagesvc.AntigravityConversationSummary, error) {
-	projByPath, _, err := externalTargetProjectsByPath(snap, projectID)
+	projByPath, _, err := ExternalTargetProjectsByPath(snap, projectID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -106,7 +105,7 @@ func (s *Service) collectExternalAntigravityThreads(snap IndexSnapshot, projectI
 		}
 		var matchedProj *Project
 		for _, wp := range sum.WorkspacePaths {
-			if p, ok := lookupExternalProjectByCwd(projByPath, wp); ok {
+			if p, ok := LookupExternalProjectByCwd(projByPath, wp); ok {
 				pCopy := p
 				matchedProj = &pCopy
 				break
@@ -154,7 +153,7 @@ func (s *Service) ListExternalAntigravityThreads(ctx context.Context, projectID 
 			AlreadyImported: existing[cid],
 		})
 	}
-	sortExternalThreadCandidates(out)
+	SortExternalThreadCandidates(out)
 	return out, nil
 }
 
@@ -170,9 +169,9 @@ func (s *Service) SyncExternalAntigravityThreadsSelected(ctx context.Context, pr
 	_ = includeArchived
 
 	snap := s.store.Snapshot()
-	filterSet, filtered := threadIDFilterSet(threadIDs)
+	filterSet, filtered := ThreadIDFilterSet(threadIDs)
 	if filtered && len(filterSet) == 0 {
-		if _, _, err := externalTargetProjectsByPath(snap, projectID); err != nil {
+		if _, _, err := ExternalTargetProjectsByPath(snap, projectID); err != nil {
 			return 0, IndexSnapshot{}, err
 		}
 		return 0, s.Index(), nil

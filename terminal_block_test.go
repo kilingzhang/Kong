@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
 	"kong/internal/kongd"
@@ -21,12 +20,13 @@ import (
 	"kong/internal/testpreview"
 
 	"kong/internal/client/gateway"
+	"kong/internal/kongrpc"
 )
 
 // startIsolatedTestKongdWithShell starts an isolated kongd instance suitable for
 // PTY terminal and PeerHub mesh tests (scrubbing daily-instance env vars and
 // Claude Code without stripping /bin:/usr/bin needed by /bin/sh and /bin/zsh).
-func startIsolatedTestKongdWithShell(t *testing.T, extraListeners []string, onEvent func(kongd.SequencedEvent)) (*kongd.Server, *kongd.Client, kongd.BootstrapOutput, string) {
+func startIsolatedTestKongdWithShell(t *testing.T, extraListeners []string, onEvent func(kongrpc.SequencedEvent)) (*kongd.Server, *kongrpc.Client, kongrpc.BootstrapOutput, string) {
 	t.Helper()
 	t.Setenv("KONG_STATE_DIR", "")
 	t.Setenv("KONG_SERVER_SOCK", "")
@@ -39,7 +39,7 @@ func startIsolatedTestKongdWithShell(t *testing.T, extraListeners []string, onEv
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := kongd.Config{
+	cfg := kongrpc.Config{
 		StateDir:       stateDir,
 		DisableMCPHTTP: true,
 		ExtraListeners: extraListeners,
@@ -56,13 +56,13 @@ func startIsolatedTestKongdWithShell(t *testing.T, extraListeners []string, onEv
 	}()
 
 	var (
-		cli  *kongd.Client
-		boot kongd.BootstrapOutput
+		cli  *kongrpc.Client
+		boot kongrpc.BootstrapOutput
 	)
 	deadline := time.Now().Add(6 * time.Second)
 	for time.Now().Before(deadline) {
-		c, b, cErr := kongd.Connect(runCtx, kongd.ClientOptions{
-			Config:          kongd.Config{StateDir: stateDir},
+		c, b, cErr := kongrpc.Connect(runCtx, kongrpc.ClientOptions{
+			Config:          kongrpc.Config{StateDir: stateDir},
 			ClientLabel:     "test-terminal",
 			WantDataTickets: true,
 			AutoStart:       false,
@@ -99,7 +99,7 @@ func startIsolatedTestKongdWithShell(t *testing.T, extraListeners []string, onEv
 
 // attachTestTerminalKongd attaches an isolated real kongd backend to a so
 // stateless-client terminal tests exercise real PTY creation & data streams.
-func attachTestTerminalKongd(t *testing.T, a *app) (*kongd.Server, *kongd.Client, string) {
+func attachTestTerminalKongd(t *testing.T, a *app) (*kongd.Server, *kongrpc.Client, string) {
 	t.Helper()
 	srv, cli, boot, stateDir := startIsolatedTestKongdWithShell(t, nil, nil)
 	if fg, ok := a.gateway().(*FakeGateway); ok {
@@ -119,7 +119,7 @@ func attachTestTerminalKongd(t *testing.T, a *app) (*kongd.Server, *kongd.Client
 
 // peerTestKongdNodes pairs remoteCli into localCli's PeerHub over loopback TCP
 // and waits until localCli's mesh.nodes.list reports peerID online.
-func peerTestKongdNodes(t *testing.T, localCli, remoteCli *kongd.Client, peerID, label string) (kongd.HostRecord, kongd.ServerStatus) {
+func peerTestKongdNodes(t *testing.T, localCli, remoteCli *kongrpc.Client, peerID, label string) (kongrpc.HostRecord, kongrpc.ServerStatus) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -141,7 +141,7 @@ func peerTestKongdNodes(t *testing.T, localCli, remoteCli *kongd.Client, peerID,
 	if tcpEP == "" {
 		t.Fatalf("remote kongd %q missing tcp listener", peerID)
 	}
-	putOut, err := localCli.PutHost(ctx, kongd.HostRecord{
+	putOut, err := localCli.PutHost(ctx, kongrpc.HostRecord{
 		ID:        peerID,
 		HostID:    st.HostID,
 		Label:     label,
@@ -153,7 +153,7 @@ func peerTestKongdNodes(t *testing.T, localCli, remoteCli *kongd.Client, peerID,
 	}
 	deadline := time.Now().Add(8 * time.Second)
 	for time.Now().Before(deadline) {
-		var list kongd.MeshNodesListOutput
+		var list kongrpc.MeshNodesListOutput
 		if _, err := localCli.Call(ctx, "mesh.nodes.list", struct{}{}, &list); err == nil {
 			for _, n := range list.Nodes {
 				if n.ID == putOut.Host.ID && n.Online {
@@ -164,7 +164,7 @@ func peerTestKongdNodes(t *testing.T, localCli, remoteCli *kongd.Client, peerID,
 		time.Sleep(30 * time.Millisecond)
 	}
 	t.Fatalf("timed out waiting for peer %q to come online in PeerHub", putOut.Host.ID)
-	return kongd.HostRecord{}, kongd.ServerStatus{}
+	return kongrpc.HostRecord{}, kongrpc.ServerStatus{}
 }
 
 func waitTerminalContains(t *testing.T, tt *testpreview.Tester, v *terminalBlockView, needle string) {
@@ -880,7 +880,7 @@ func TestTerminalFollowsAgentSessionSwitchAndRestoresSplitAndFloatLayout(t *test
 func TestTerminalDraftPromotionSettleAndArchiveLifecycle(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	var h *agentTestHarness
-	h = newAgentTestHarness(t, func(_ *testMockTransport, req protocol.Request) (protocol.Response, error) {
+	h = newAgentTestHarness(t, func(_ *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
 		switch req.Method {
 		case "thread/start":
 			b, _ := json.Marshal(map[string]any{
@@ -889,14 +889,14 @@ func TestTerminalDraftPromotionSettleAndArchiveLifecycle(t *testing.T) {
 				"sandbox": map[string]any{"type": "workspaceWrite"},
 				"thread":  mockThreadPayload("thr-term-promo", h.repoDir),
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "turn/start":
 			b, _ := json.Marshal(map[string]any{
 				"turn": map[string]any{"id": "turn-term-promo", "status": "inProgress", "items": []any{}},
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		}
-		return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
 	})
 	a := newApp()
 	defer a.shutdownTerminals()

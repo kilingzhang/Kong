@@ -280,6 +280,12 @@ func (a *app) renderAgentAssistantBody(c *ui.Context, args agentCitationCardArgs
 		}
 	}
 	if len(standalone) == 0 {
+		if _, _, isBilingual := a.bilingualTranslationOverlayText(item); isBilingual {
+			return a.renderAgentBilingualMarkdown(c, agentBilingualMarkdownArgs{
+				t: t, p: p, tones: tones, pv: pv,
+				keyPrefix: "msg-bi-" + agentItemKey(item), item: item, renderText: renderText, mdOpts: mdOpts,
+			}), false
+		}
 		return workbench.RenderMarkdown(c, renderText, mdOpts, streamingChinese), true
 	}
 	body := ui.Column(c.Key("msg-body-" + agentItemKey(item))).FillWidth().MinWidth(0).Gap(8)

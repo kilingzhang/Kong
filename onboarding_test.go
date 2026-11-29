@@ -10,11 +10,11 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
 	"kong/internal/testpreview"
 	"kong/locales"
 
 	"kong/internal/client/gateway"
+	"kong/internal/kongrpc"
 )
 
 func imageDiffCount(a, b image.Image) int {
@@ -149,7 +149,7 @@ func TestOnboardingFirstLaunchAndPersistence(t *testing.T) {
 		t.Fatal("completed onboarding should not auto-open on subsequent launch")
 	}
 
-	remoteMP := kongd.DefaultMeshProfile()
+	remoteMP := kongrpc.DefaultMeshProfile()
 	remoteMP.Revision = 999
 	remoteMP.OriginHostID = "host:remote-peer"
 	remoteMP.Interface.SidebarWidth = 312
@@ -198,7 +198,7 @@ func TestOnboardingStateIsolatedPerDevice(t *testing.T) {
 	}
 
 	// Remote node_config_changed event from desktop B must not affect desktop A.
-	deskA.handleGatewaySequencedEvent(deskA.server.gen, kongd.SequencedEvent{
+	deskA.handleGatewaySequencedEvent(deskA.server.gen, kongrpc.SequencedEvent{
 		Type:   "node_config_changed",
 		NodeID: "host:desktop-b",
 		Data:   []byte(`{"version":2,"onboarding_completed":false}`),

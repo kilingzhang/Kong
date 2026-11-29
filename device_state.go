@@ -15,10 +15,10 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/devicesvc"
-	"kong/internal/kongd"
 	"kong/internal/nodebridge"
 
 	"kong/internal/client/viewerhtml"
+	"kong/internal/kongrpc"
 )
 
 type (
@@ -696,7 +696,7 @@ func (a *app) ensureDeviceWebView(win *mygo.Window, o ensureDeviceWebViewOpts) *
 	}
 	a.ensureDeviceUIState(target.ServerID)
 	wantURL, err := a.nodeBridge.EnsureDeviceViewerURL(
-		func() *kongd.Client {
+		func() *kongrpc.Client {
 			return a.activeKongdClient()
 		},
 		nodebridge.DeviceViewerParams{

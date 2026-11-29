@@ -1,6 +1,8 @@
-package agentsvc
+package agentsvc_test
 
 import (
+	"kong/internal/agentsvc"
+	"kong/internal/agentsvc/codex"
 	"context"
 	"encoding/json"
 	"os"
@@ -9,8 +11,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/dominicnunez/codex-sdk-go/appserver"
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 )
 
 func TestCreationRolePersistenceAndDeveloperInstructions(t *testing.T) {
@@ -25,23 +25,21 @@ func TestCreationRolePersistenceAndDeveloperInstructions(t *testing.T) {
 		capturedInstr   []string
 		capturedMethods []string
 	)
-	tr := &mockTransport{}
-	client := protocol.NewClient(tr)
-	proc := appserver.NewProcessFromClient(client)
-	tr.onSend = func(ctx context.Context, req protocol.Request) (protocol.Response, error) {
+	tr := &codexMockTransport{}
+	tr.onSend = func(ctx context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
 		mu.Lock()
 		capturedMethods = append(capturedMethods, req.Method)
 		mu.Unlock()
 		switch req.Method {
 		case "account/read":
 			b, _ := json.Marshal(map[string]any{"requiresOpenaiAuth": false})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "model/list":
 			b, _ := json.Marshal(map[string]any{"data": []any{map[string]any{
 				"id": "gpt-5.4", "model": "gpt-5.4", "displayName": "GPT-5.4", "isDefault": true,
 				"defaultReasoningEffort": "medium",
 			}}})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "thread/start", "thread/resume":
 			var p struct {
 				DeveloperInstructions string `json:"developerInstructions"`
@@ -68,40 +66,41 @@ func TestCreationRolePersistenceAndDeveloperInstructions(t *testing.T) {
 					"status": map[string]any{"type": "idle"}, "turns": []any{}, "updatedAt": 1700000000, "ephemeral": false,
 				},
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "turn/start":
 			b, _ := json.Marshal(map[string]any{
 				"turn": map[string]any{"id": "turn-1", "status": "inProgress", "items": []any{}},
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		}
-		return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
 	}
 
-	svc, err := New(Options{
+	svc, err := agentsvc.New(agentsvc.Options{
 		StateDir: stateDir,
-		ProcessFactory: func(ctx context.Context) (*appserver.Process, string, error) {
-			return proc, "/usr/local/bin/codex", nil
+		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
+			return tr, "/usr/local/bin/codex", nil
 		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	svc.RegisterDriver(codex.NewDriver(codex.Options{Service: svc}))
 	defer svc.Close()
 
-	proj, sess, _, err := svc.EnsureCreationSession(CreationProjectName, repoDir, "Creation Mode", false)
+	proj, sess, _, err := svc.EnsureCreationSession(agentsvc.CreationProjectName, repoDir, "Creation Mode", false)
 	if err != nil {
 		t.Fatalf("EnsureCreationSession: %v", err)
 	}
-	if !proj.IsCreation() || !sess.IsCreation() || proj.Name != CreationProjectName {
-		t.Fatalf("expected IsCreation project (%q) & session, got proj=%+v sess=%+v", CreationProjectName, proj, sess)
+	if !proj.IsCreation() || !sess.IsCreation() || proj.Name != agentsvc.CreationProjectName {
+		t.Fatalf("expected IsCreation project (%q) & session, got proj=%+v sess=%+v", agentsvc.CreationProjectName, proj, sess)
 	}
-	if sess.RuntimeMode != RuntimeModeFullAccess {
+	if sess.RuntimeMode != agentsvc.RuntimeModeFullAccess {
 		t.Fatalf("new Creation Mode session runtime mode = %q, want full access", sess.RuntimeMode)
 	}
 
 	// Reusing without createNew returns the exact same session.
-	_, sessAgain, _, err := svc.EnsureCreationSession(CreationProjectName, repoDir, "Creation Mode", false)
+	_, sessAgain, _, err := svc.EnsureCreationSession(agentsvc.CreationProjectName, repoDir, "Creation Mode", false)
 	if err != nil || sessAgain.ID != sess.ID {
 		t.Fatalf("expected session reuse, got %q vs %q (err=%v)", sessAgain.ID, sess.ID, err)
 	}
@@ -155,7 +154,7 @@ func TestCreationRolePersistenceAndDeveloperInstructions(t *testing.T) {
 	}
 
 	// Reload store from disk and verify project Meta + session Role survived.
-	reloaded, err := NewStore(filepath.Join(stateDir, "agent_store.json"))
+	reloaded, err := agentsvc.NewStore(filepath.Join(stateDir, "agent_store.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

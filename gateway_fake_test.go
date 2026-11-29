@@ -14,6 +14,7 @@ import (
 
 	"kong/internal/agentsvc"
 	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 )
 
 // FakeGatewayCall records one RPC sent by the stateless UI client to GatewayClient.
@@ -34,29 +35,29 @@ type FakeGateway struct {
 	endpoint    string
 	connected   bool
 	seq         uint64
-	bootstrap   kongd.BootstrapOutput
+	bootstrap   kongrpc.BootstrapOutput
 	handlers    map[string]FakeGatewayHandler
 	nodeHandler map[string]map[string]FakeGatewayHandler
 	fallback    func(ctx context.Context, nodeID, method string, params json.RawMessage) (any, error)
-	termClient  *kongd.Client
+	termClient  *kongrpc.Client
 	calls       []FakeGatewayCall
-	onEvent     func(kongd.SequencedEvent)
+	onEvent     func(kongrpc.SequencedEvent)
 }
 
 func newFakeGateway(hostID string) *FakeGateway {
 	if strings.TrimSpace(hostID) == "" {
 		hostID = "host:fake-gateway"
 	}
-	mp := kongd.DefaultMeshProfile()
-	nc := kongd.DefaultNodeConfig(kongd.ServerSettings{})
+	mp := kongrpc.DefaultMeshProfile()
+	nc := kongrpc.DefaultNodeConfig(kongrpc.ServerSettings{})
 	return &FakeGateway{
 		hostID:      hostID,
 		endpoint:    "fake://" + hostID,
 		connected:   true,
 		handlers:    make(map[string]FakeGatewayHandler),
 		nodeHandler: make(map[string]map[string]FakeGatewayHandler),
-		bootstrap: kongd.BootstrapOutput{
-			ServerStatus: kongd.ServerStatus{
+		bootstrap: kongrpc.BootstrapOutput{
+			ServerStatus: kongrpc.ServerStatus{
 				Running: true,
 				HostID:  hostID,
 			},
@@ -81,7 +82,7 @@ func (f *FakeGateway) HandleNode(nodeID, method string, fn FakeGatewayHandler) {
 	f.mu.Unlock()
 }
 
-func (f *FakeGateway) SetBootstrap(boot kongd.BootstrapOutput) {
+func (f *FakeGateway) SetBootstrap(boot kongrpc.BootstrapOutput) {
 	f.mu.Lock()
 	f.bootstrap = boot
 	f.mu.Unlock()
@@ -111,7 +112,7 @@ func (f *FakeGateway) EmitEvent(nodeID, eventType string, payload any) {
 	raw, _ := json.Marshal(payload)
 	f.mu.Lock()
 	f.seq++
-	ev := kongd.SequencedEvent{
+	ev := kongrpc.SequencedEvent{
 		Type:   eventType,
 		NodeID: nodeID,
 		Seq:    f.seq,
@@ -195,22 +196,22 @@ func (f *FakeGateway) CallNodeRaw(ctx context.Context, nodeID, method string, pa
 		switch method {
 		case "config.mesh.get":
 			f.mu.Lock()
-			var mp kongd.MeshProfile
+			var mp kongrpc.MeshProfile
 			if f.bootstrap.MeshProfile != nil {
 				mp = *f.bootstrap.MeshProfile
 			} else {
-				mp = kongd.DefaultMeshProfile()
+				mp = kongrpc.DefaultMeshProfile()
 			}
 			f.mu.Unlock()
 			b, _ := json.Marshal(mp)
 			return json.RawMessage(b), seq, nil
 		case "config.mesh.set":
-			var in kongd.MeshProfileSetInput
+			var in kongrpc.MeshProfileSetInput
 			if err := json.Unmarshal(rawParams, &in); err != nil {
 				return nil, seq, err
 			}
 			next := in.Profile
-			kongd.NormalizeMeshProfile(&next)
+			kongrpc.NormalizeMeshProfile(&next)
 			f.mu.Lock()
 			var prevRev uint64
 			if f.bootstrap.MeshProfile != nil {
@@ -224,7 +225,7 @@ func (f *FakeGateway) CallNodeRaw(ctx context.Context, nodeID, method string, pa
 			return json.RawMessage(b), seq, nil
 		case "config.node.get":
 			f.mu.Lock()
-			nc := kongd.DefaultNodeConfig(kongd.ServerSettings{})
+			nc := kongrpc.DefaultNodeConfig(kongrpc.ServerSettings{})
 			isRemote := nodeID != "" && !strings.EqualFold(nodeID, localServerID) && !strings.EqualFold(nodeID, "self") && !strings.EqualFold(nodeID, f.hostID)
 			if isRemote {
 				for _, mn := range f.bootstrap.MeshNodes {
@@ -242,12 +243,12 @@ func (f *FakeGateway) CallNodeRaw(ctx context.Context, nodeID, method string, pa
 			b, _ := json.Marshal(nc)
 			return json.RawMessage(b), seq, nil
 		case "config.node.set":
-			var in kongd.NodeConfigSetInput
+			var in kongrpc.NodeConfigSetInput
 			if err := json.Unmarshal(rawParams, &in); err != nil {
 				return nil, seq, err
 			}
 			next := in.Config
-			kongd.NormalizeNodeConfig(&next)
+			kongrpc.NormalizeNodeConfig(&next)
 			f.mu.Lock()
 			isRemote := nodeID != "" && !strings.EqualFold(nodeID, localServerID) && !strings.EqualFold(nodeID, "self") && !strings.EqualFold(nodeID, f.hostID)
 			if isRemote {
@@ -299,11 +300,11 @@ func (f *FakeGateway) CallNodeRaw(ctx context.Context, nodeID, method string, pa
 	return json.RawMessage(b), seq, nil
 }
 
-func (f *FakeGateway) Bootstrap(ctx context.Context) (kongd.BootstrapOutput, error) {
+func (f *FakeGateway) Bootstrap(ctx context.Context) (kongrpc.BootstrapOutput, error) {
 	f.mu.Lock()
 	if !f.connected {
 		f.mu.Unlock()
-		return kongd.BootstrapOutput{}, errors.New("fake gateway disconnected")
+		return kongrpc.BootstrapOutput{}, errors.New("fake gateway disconnected")
 	}
 	boot := f.bootstrap
 	f.mu.Unlock()
@@ -316,7 +317,7 @@ func (f *FakeGateway) DialRaw(context.Context) (net.Conn, error) {
 
 func (f *FakeGateway) PrepareExtensionHTTPRequest(*http.Request) {}
 func (f *FakeGateway) isInlineTestDouble() bool                  { return true }
-func (f *FakeGateway) RawClient() *kongd.Client {
+func (f *FakeGateway) RawClient() *kongrpc.Client {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.termClient
@@ -373,13 +374,15 @@ func (a *app) setTestAgentService(svc *agentsvc.Service) *FakeGateway {
 	a.prefs = savedPrefs
 	a.motion = savedMotion
 	a.gw.mu.Lock()
-	a.gw.meshProfile = prefsToMeshProfile(a.prefs, kongd.DefaultMeshProfile())
+	a.gw.meshProfile = prefsToMeshProfile(a.prefs, kongrpc.DefaultMeshProfile())
 	a.gw.meshProfileLoaded = true
 	a.gw.mu.Unlock()
 	a.applyAgentIndex(svc.Index())
 	a.applyCodexStatus(localServerID, svc.Status(context.Background()))
 	a.applyAntigravityStatus(localServerID, svc.AntigravityStatus(context.Background()))
-	a.applyCodexBinaryState(svc.CodexBinaryStatus(context.Background()))
+	if cBin, err := svc.ProviderBinaryStatus(context.Background(), agentsvc.EngineCodex); err == nil {
+		a.applyCodexBinaryState(cBin)
+	}
 	a.applyAntigravityBinaryState(svc.AntigravityBinaryStatus(context.Background()))
 	a.applyExternalCLIRuntimesMap(svc.ExternalCLIRuntimesStatus(context.Background()))
 	a.applyKongCLIState(svc.KongCLIStatus(context.Background()))

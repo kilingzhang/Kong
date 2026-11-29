@@ -11,7 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 )
 
 func TestStatelessClientTranslationDelegatesAllExecutionToServerGateway(t *testing.T) {
@@ -22,19 +22,19 @@ func TestStatelessClientTranslationDelegatesAllExecutionToServerGateway(t *testi
 
 	gw := newFakeGateway("host:mac-a")
 	gw.Handle("plugin.translation.models", func(_ context.Context, _ string, _ json.RawMessage) (any, error) {
-		return kongd.TranslationModelsOutput{
+		return kongrpc.TranslationModelsOutput{
 			Models:            []string{"magpie-translate", "qwen-mt"},
 			AutoResolvedModel: "magpie-translate",
 		}, nil
 	})
 	gw.Handle("plugin.translation.test", func(_ context.Context, _ string, _ json.RawMessage) (any, error) {
-		return kongd.TranslationTestOutput{
+		return kongrpc.TranslationTestOutput{
 			OK:    true,
 			Model: "magpie-translate",
 		}, nil
 	})
 	gw.Handle("plugin.translation.retranslate_item", func(_ context.Context, _ string, params json.RawMessage) (any, error) {
-		var in kongd.TranslationRetranslateInput
+		var in kongrpc.TranslationRetranslateInput
 		_ = json.Unmarshal(params, &in)
 		return agentsvc.TurnItemOverlay{
 			PluginID:     translationPluginID,
@@ -48,8 +48,8 @@ func TestStatelessClientTranslationDelegatesAllExecutionToServerGateway(t *testi
 	var savedAPIKey string
 	gw.Handle("config.node.set", func(_ context.Context, _ string, params json.RawMessage) (any, error) {
 		var req struct {
-			Config kongd.NodeConfig `json:"config"`
-			APIKey string           `json:"translation_api_key"`
+			Config kongrpc.NodeConfig `json:"config"`
+			APIKey string             `json:"translation_api_key"`
 		}
 		_ = json.Unmarshal(params, &req)
 		savedAPIKey = req.APIKey
@@ -99,7 +99,7 @@ func TestStatelessClientTranslationDelegatesAllExecutionToServerGateway(t *testi
 	// 3. Server-broadcast session_overlay_updated updates rendered session items cleanly.
 	sv := a.agent.ensureSessionView("sess-1")
 	sv.items = []*agentRenderItem{{ID: "item-1", Kind: "assistant", Text: "Build succeeded."}}
-	rawEv, _ := json.Marshal(kongd.SessionOverlayUpdatedEvent{
+	rawEv, _ := json.Marshal(kongrpc.SessionOverlayUpdatedEvent{
 		SessionID: "sess-1",
 		ItemID:    "item-1",
 		Overlay: agentsvc.TurnItemOverlay{
@@ -139,7 +139,7 @@ func TestTranslationQueuedRetranslateAndOptimisticUserBubbleAlignment(t *testing
 	var gotForce bool
 	gw := newFakeGateway("host:mac-a")
 	gw.Handle("plugin.translation.retranslate_item", func(_ context.Context, _ string, params json.RawMessage) (any, error) {
-		var in kongd.TranslationRetranslateInput
+		var in kongrpc.TranslationRetranslateInput
 		_ = json.Unmarshal(params, &in)
 		gotForce = in.Force
 		return map[string]any{"queued": true}, nil
@@ -248,7 +248,7 @@ func TestTranslationQueuedRetranslateAndOptimisticUserBubbleAlignment(t *testing
 		Completed:  true,
 		optimistic: true,
 	}}
-	rawUserOv, _ := json.Marshal(kongd.SessionOverlayUpdatedEvent{
+	rawUserOv, _ := json.Marshal(kongrpc.SessionOverlayUpdatedEvent{
 		SessionID: "sess-align-2",
 		ItemID:    "",
 		Overlay: agentsvc.TurnItemOverlay{
@@ -322,13 +322,13 @@ func TestSelectionTranslationRoutesToSessionOwnerAndFallsBackToIngress(t *testin
 			return nil, errors.New("no translation backend available on this node or mesh")
 		}
 		if nodeID == "host:dev" {
-			return kongd.MeshTranslateInvokeOutput{
+			return kongrpc.MeshTranslateInvokeOutput{
 				Translated:     "架构（来自 dev）",
 				ReadingText:    "架构（来自 dev）",
 				ProviderNodeID: "host:dev",
 			}, nil
 		}
-		return kongd.MeshTranslateInvokeOutput{
+		return kongrpc.MeshTranslateInvokeOutput{
 			Translated:     "架构（来自入口回退）",
 			ReadingText:    "架构（来自入口回退）",
 			ProviderNodeID: "host:laptop",
@@ -391,15 +391,15 @@ func TestTranslationOverlayOrderingAndStop(t *testing.T) {
 	a.prefs.Translation.Enabled = true
 
 	var mu sync.Mutex
-	var cancelInputs []kongd.TranslationCancelInput
+	var cancelInputs []kongrpc.TranslationCancelInput
 	gw := newFakeGateway("host:mac-a")
 	gw.Handle("plugin.translation.cancel_item", func(_ context.Context, _ string, params json.RawMessage) (any, error) {
-		var in kongd.TranslationCancelInput
+		var in kongrpc.TranslationCancelInput
 		_ = json.Unmarshal(params, &in)
 		mu.Lock()
 		cancelInputs = append(cancelInputs, in)
 		mu.Unlock()
-		return kongd.TranslationCancelOutput{Canceled: true}, nil
+		return kongrpc.TranslationCancelOutput{Canceled: true}, nil
 	})
 	a.setTestGateway(gw)
 
@@ -466,7 +466,7 @@ func TestTranslationOverlayOrderingAndStop(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	mu.Lock()
-	got := append([]kongd.TranslationCancelInput(nil), cancelInputs...)
+	got := append([]kongrpc.TranslationCancelInput(nil), cancelInputs...)
 	mu.Unlock()
 	if len(got) != 1 || got[0].ItemID != "item-1" || got[0].SessionID != "sess-1" {
 		t.Fatalf("expected one cancel RPC for item-1, got %+v", got)
@@ -486,7 +486,7 @@ func TestHoverTranslateActionUsesCacheAndAppliesImmediateResult(t *testing.T) {
 	)
 	gw := newFakeGateway("host:mac-cache")
 	gw.Handle("plugin.translation.retranslate_item", func(_ context.Context, _ string, params json.RawMessage) (any, error) {
-		var in kongd.TranslationRetranslateInput
+		var in kongrpc.TranslationRetranslateInput
 		_ = json.Unmarshal(params, &in)
 		mu.Lock()
 		gotForce = in.Force

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"iter"
+	"kong/internal/kongrpc"
 	"log"
 	"strconv"
 	"strings"
@@ -18,36 +19,12 @@ type RemoteHostManagerOptions struct {
 	StateDir  string
 	ServerDir string
 	ServerUI  bool
-	Env       RemoteHostEnvironment
+	Env       kongrpc.RemoteHostEnvironment
 	Logger    *log.Logger
 	// LocalUIVerifier authenticates the signed Kong.app UI on a Unix peer.
-	LocalUIVerifier RemoteHostLocalUIVerifier
+	LocalUIVerifier kongrpc.RemoteHostLocalUIVerifier
 	// DeviceLookup resolves the current desktop credential for a device ID.
-	DeviceLookup func(string) (PairedClientSummary, bool)
-}
-
-// remoteHostNow normalizes the injectable clock.
-func (e *RemoteHostEnvironment) now() time.Time {
-	if e != nil && e.Clock != nil {
-		return e.Clock()
-	}
-	return time.Now()
-}
-
-func (e *RemoteHostEnvironment) screenLocked() bool {
-	return e != nil && e.ScreenLocked != nil && e.ScreenLocked()
-}
-
-func (e *RemoteHostEnvironment) secureInput() bool {
-	return e != nil && e.SecureInput != nil && e.SecureInput()
-}
-
-// RemoteHostSecurityState reports why capture or input must stop right now.
-// Neither macOS Secure Event Input nor screen lock/sleep interrupts an active
-// paired remote-desktop session, so the user can always view, wake, and unlock
-// their Mac remotely.
-func (e *RemoteHostEnvironment) securityBlock() *APIError {
-	return nil
+	DeviceLookup func(string) (kongrpc.PairedClientSummary, bool)
 }
 
 // remoteHostPreset is a named quality tier from spec §13.4.
@@ -56,34 +33,34 @@ type remoteHostPreset struct {
 	MaxWidth  int
 	MaxHeight int
 	FPS       int
-	Codec     RemoteHostCodec
+	Codec     kongrpc.RemoteHostCodec
 }
 
 var remoteHostPresets = map[string]remoteHostPreset{
-	"thumbnail": {Name: "thumbnail", MaxWidth: 480, MaxHeight: 480, FPS: 2, Codec: RemoteHostCodecJPEG},
-	"snapshot":  {Name: "snapshot", MaxWidth: 2048, MaxHeight: 2048, FPS: 1, Codec: RemoteHostCodecJPEG},
-	"standard":  {Name: "standard", MaxWidth: 1920, MaxHeight: 1920, FPS: 144, Codec: RemoteHostCodecH264},
-	"high":      {Name: "high", MaxWidth: 2560, MaxHeight: 2560, FPS: 144, Codec: RemoteHostCodecHEVC},
+	"thumbnail": {Name: "thumbnail", MaxWidth: 480, MaxHeight: 480, FPS: 2, Codec: kongrpc.RemoteHostCodecJPEG},
+	"snapshot":  {Name: "snapshot", MaxWidth: 2048, MaxHeight: 2048, FPS: 1, Codec: kongrpc.RemoteHostCodecJPEG},
+	"standard":  {Name: "standard", MaxWidth: 1920, MaxHeight: 1920, FPS: 144, Codec: kongrpc.RemoteHostCodecH264},
+	"high":      {Name: "high", MaxWidth: 2560, MaxHeight: 2560, FPS: 144, Codec: kongrpc.RemoteHostCodecHEVC},
 }
 
 // remoteHostResolvePreset picks a tier from an explicit name or the requested mode.
-func remoteHostResolvePreset(name string, mode RemoteHostCaptureMode, codec RemoteHostCodec) remoteHostPreset {
+func remoteHostResolvePreset(name string, mode kongrpc.RemoteHostCaptureMode, codec kongrpc.RemoteHostCodec) remoteHostPreset {
 	if p, ok := remoteHostPresets[strings.ToLower(strings.TrimSpace(name))]; ok {
 		return p
 	}
-	if mode == RemoteHostCaptureSnapshot || codec == RemoteHostCodecJPEG {
+	if mode == kongrpc.RemoteHostCaptureSnapshot || codec == kongrpc.RemoteHostCodecJPEG {
 		return remoteHostPresets["snapshot"]
 	}
 	return remoteHostPresets["standard"]
 }
 
 // remoteHostClampCapture converts a request into the effective configuration.
-func remoteHostClampCapture(preset remoteHostPreset, opts RemoteHostCaptureOptions) RemoteHostCaptureOptions {
+func remoteHostClampCapture(preset remoteHostPreset, opts kongrpc.RemoteHostCaptureOptions) kongrpc.RemoteHostCaptureOptions {
 	out := opts
 	if out.Codec == "" {
 		out.Codec = preset.Codec
 	}
-	if out.Codec != RemoteHostCodecJPEG && !out.Codec.IsVideo() {
+	if out.Codec != kongrpc.RemoteHostCodecJPEG && !out.Codec.IsVideo() {
 		out.Codec = preset.Codec
 	}
 	if out.MaxWidth <= 0 || out.MaxWidth > preset.MaxWidth {
@@ -96,12 +73,12 @@ func remoteHostClampCapture(preset remoteHostPreset, opts RemoteHostCaptureOptio
 		out.FPS = preset.FPS
 	}
 	if out.Mode == "" {
-		out.Mode = RemoteHostCaptureLive
+		out.Mode = kongrpc.RemoteHostCaptureLive
 	}
 	if out.Quality <= 0 || out.Quality > 1 {
 		out.Quality = 0.8
 	}
-	if out.Mode == RemoteHostCaptureSnapshot {
+	if out.Mode == kongrpc.RemoteHostCaptureSnapshot {
 		out.FPS = 1
 	}
 	return out
@@ -109,7 +86,7 @@ func remoteHostClampCapture(preset remoteHostPreset, opts RemoteHostCaptureOptio
 
 // remoteHostEncoderKey is the deterministic sharing key for capture and encode
 // resources. Two viewers with the same key share one native pipeline.
-func remoteHostEncoderKey(opts RemoteHostCaptureOptions) string {
+func remoteHostEncoderKey(opts kongrpc.RemoteHostCaptureOptions) string {
 	return strings.Join([]string{
 		opts.Target.Key(),
 		string(opts.Mode),
@@ -139,7 +116,7 @@ var remoteHostProtectedBundleIDs = map[string]struct{}{
 	"com.apple.systempreferences": {},
 	"com.apple.systemsettings":    {},
 	"com.apple.loginwindow":       {},
-	ServerBundleID:                {},
+	kongrpc.ServerBundleID:        {},
 }
 
 var remoteHostProtectedAppNames = map[string]struct{}{
@@ -160,24 +137,24 @@ func remoteHostProtectedTarget(bundleID, appName string) bool {
 // remoteHostUnsupportedBackend reports that no native implementation is present.
 type remoteHostUnsupportedBackend struct{}
 
-func (remoteHostUnsupportedBackend) Info(context.Context) (RemoteHostInfo, error) {
-	return RemoteHostInfo{}, errors.New("remotehost: no native backend")
+func (remoteHostUnsupportedBackend) Info(context.Context) (kongrpc.RemoteHostInfo, error) {
+	return kongrpc.RemoteHostInfo{}, errors.New("remotehost: no native backend")
 }
-func (remoteHostUnsupportedBackend) Displays(context.Context) ([]RemoteHostDisplay, error) {
+func (remoteHostUnsupportedBackend) Displays(context.Context) ([]kongrpc.RemoteHostDisplay, error) {
 	return nil, errors.New("remotehost: no native backend")
 }
-func (remoteHostUnsupportedBackend) Windows(context.Context) ([]RemoteHostWindow, error) {
+func (remoteHostUnsupportedBackend) Windows(context.Context) ([]kongrpc.RemoteHostWindow, error) {
 	return nil, errors.New("remotehost: no native backend")
 }
-func (remoteHostUnsupportedBackend) Capture(context.Context, string, RemoteHostCaptureOptions) iter.Seq2[RemoteHostFrame, error] {
-	return func(yield func(RemoteHostFrame, error) bool) {
-		yield(RemoteHostFrame{}, errors.New("remotehost: no native backend"))
+func (remoteHostUnsupportedBackend) Capture(context.Context, string, kongrpc.RemoteHostCaptureOptions) iter.Seq2[kongrpc.RemoteHostFrame, error] {
+	return func(yield func(kongrpc.RemoteHostFrame, error) bool) {
+		yield(kongrpc.RemoteHostFrame{}, errors.New("remotehost: no native backend"))
 	}
 }
 func (remoteHostUnsupportedBackend) RequestKeyframe(context.Context, string) error {
 	return errors.New("remotehost: no native backend")
 }
-func (remoteHostUnsupportedBackend) SendInput(context.Context, []RemoteHostInputEvent) error {
+func (remoteHostUnsupportedBackend) SendInput(context.Context, []kongrpc.RemoteHostInputEvent) error {
 	return errors.New("remotehost: no native backend")
 }
 func (remoteHostUnsupportedBackend) Close() error { return nil }
@@ -186,40 +163,40 @@ func (remoteHostUnsupportedBackend) Close() error { return nil }
 // (used on non-macOS and headless builds).
 type remoteHostUnsupportedPermissions struct{}
 
-func (remoteHostUnsupportedPermissions) Check(RemoteHostPermission) (RemoteHostPermissionState, error) {
-	return RemoteHostPermissionUnsupported, nil
+func (remoteHostUnsupportedPermissions) Check(kongrpc.RemoteHostPermission) (kongrpc.RemoteHostPermissionState, error) {
+	return kongrpc.RemoteHostPermissionUnsupported, nil
 }
-func (remoteHostUnsupportedPermissions) Request(context.Context, RemoteHostPermission) (RemoteHostPermissionState, error) {
-	return RemoteHostPermissionUnsupported, nil
+func (remoteHostUnsupportedPermissions) Request(context.Context, kongrpc.RemoteHostPermission) (kongrpc.RemoteHostPermissionState, error) {
+	return kongrpc.RemoteHostPermissionUnsupported, nil
 }
-func (remoteHostUnsupportedPermissions) Guide(context.Context, RemoteHostPermission) (RemoteHostPermissionState, error) {
-	return RemoteHostPermissionUnsupported, nil
+func (remoteHostUnsupportedPermissions) Guide(context.Context, kongrpc.RemoteHostPermission) (kongrpc.RemoteHostPermissionState, error) {
+	return kongrpc.RemoteHostPermissionUnsupported, nil
 }
-func (remoteHostUnsupportedPermissions) OpenSettings(RemoteHostPermission) error {
+func (remoteHostUnsupportedPermissions) OpenSettings(kongrpc.RemoteHostPermission) error {
 	return errors.New("remotehost: permissions are unsupported on this platform")
 }
 
 // remoteHostNoopIndicator reports that no on-screen indicator is available.
 type remoteHostNoopIndicator struct{}
 
-func (remoteHostNoopIndicator) Show(context.Context, RemoteHostIndicatorSummary) error {
+func (remoteHostNoopIndicator) Show(context.Context, kongrpc.RemoteHostIndicatorSummary) error {
 	return errors.New("remotehost: sharing indicator unavailable")
 }
-func (remoteHostNoopIndicator) Update(RemoteHostIndicatorSummary) {}
-func (remoteHostNoopIndicator) Hide()                             {}
+func (remoteHostNoopIndicator) Update(kongrpc.RemoteHostIndicatorSummary) {}
+func (remoteHostNoopIndicator) Hide()                                     {}
 
 // RemoteHostManager holds the remote-host state for one server instance.
 type RemoteHostManager struct {
 	stateDir  string
 	serverDir string
 	serverUI  bool
-	env       RemoteHostEnvironment
+	env       kongrpc.RemoteHostEnvironment
 	logger    *log.Logger
 	audit     *remoteHostAuditLog
 	indState  remoteHostIndicatorState
 	inputMu   sync.Mutex
 	mu        sync.Mutex
-	settings  RemoteHostSettings
+	settings  kongrpc.RemoteHostSettings
 	sessions  map[string]*remoteHostSession
 	encoders  map[string]*remoteHostEncoder
 	leases    map[string]*remoteHostLease
@@ -227,7 +204,7 @@ type RemoteHostManager struct {
 	authz     *remoteHostAuthorizer
 	// leaseFile is the cross-endpoint exclusive control lock.
 	leaseFile               *osFileLock
-	deviceLookup            func(string) (PairedClientSummary, bool)
+	deviceLookup            func(string) (kongrpc.PairedClientSummary, bool)
 	closed                  bool
 	securityWatchCancel     context.CancelFunc
 	pendingInputReleases    []remoteHostPendingInputRelease
@@ -263,7 +240,7 @@ type remoteHostTrustPermState struct {
 	// the system prompt, the passive recheck and any drag card, so a second
 	// click can never stack a prompt or a duplicate card.
 	permFlowMu  sync.Mutex
-	permFlowing map[RemoteHostPermission]bool
+	permFlowing map[kongrpc.RemoteHostPermission]bool
 }
 
 type remoteHostUnlockState struct {

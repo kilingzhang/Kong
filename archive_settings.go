@@ -8,11 +8,11 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"kong/locales"
 )
 
-func (a *app) resolveBootstrapAgentIndex(boot kongd.BootstrapOutput) agentsvc.IndexSnapshot {
+func (a *app) resolveBootstrapAgentIndex(boot kongrpc.BootstrapOutput) agentsvc.IndexSnapshot {
 	if boot.AgentIndexUnchanged {
 		a.gw.mu.RLock()
 		cached := a.gw.localAgentIndex

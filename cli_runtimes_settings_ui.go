@@ -91,7 +91,7 @@ func (a *app) kongCLISettingsRow(c *ui.Context, p uiPalette) bool {
 func (a *app) externalCLIRowSpec(tx locales.Messages, driver string) cliRuntimeRowSpec {
 	a.ensureExtCLIMaps()
 	previewSID := a.settingsPreviewServerID()
-	var st agentsvc.CodexBinaryState
+	var st agentsvc.ProviderBinaryState
 	var reqBusy, loading bool
 	if previewSID == localServerID {
 		st = a.currentExternalCLIBinaryState(driver)
@@ -188,13 +188,13 @@ func isSecondaryOptionalCLIDriver(driver string) bool {
 	}
 }
 
-func shouldAutoShowSecondaryCLI(st agentsvc.CodexBinaryState) bool {
+func shouldAutoShowSecondaryCLI(st agentsvc.ProviderBinaryState) bool {
 	return st.Installed || codexBinaryPhaseActive(st.Phase) || st.ErrorKind != ""
 }
 
 func (a *app) codexCLIRowSpec(tx locales.Messages) cliRuntimeRowSpec {
 	previewSID := a.settingsPreviewServerID()
-	var agentSt agentsvc.CodexBinaryState
+	var agentSt agentsvc.ProviderBinaryState
 	var agentBusy, agentLoading bool
 	if previewSID == localServerID {
 		agentSt = a.currentCodexBinaryState()
@@ -235,7 +235,7 @@ func (a *app) codexCLIRowSpec(tx locales.Messages) cliRuntimeRowSpec {
 
 func (a *app) agyCLIRowSpec(tx locales.Messages) cliRuntimeRowSpec {
 	previewSID := a.settingsPreviewServerID()
-	var agySt agentsvc.CodexBinaryState
+	var agySt agentsvc.ProviderBinaryState
 	var agyBusy, agyLoading bool
 	if previewSID == localServerID {
 		agySt = a.currentAntigravityBinaryState()

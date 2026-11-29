@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 )
 
 func TestEnsureLocalServerConfigKeepsLegacyEndpoint(t *testing.T) {
@@ -20,12 +21,12 @@ func TestEnsureLocalServerConfigKeepsLegacyEndpoint(t *testing.T) {
 	t.Setenv("HOME", fakeHome)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(fakeHome, "Library", "Application Support"))
 	t.Setenv("KONG_STATE_DIR", "")
-	stateDir, err := kongd.ProductionStateDir()
+	stateDir, err := kongrpc.ProductionStateDir()
 	if err != nil {
 		t.Fatal(err)
 	}
 	legacyEndpoint := "unix:///Users/oldhome/Library/Application%20Support/Kong/server.sock"
-	cfg, err := kongd.ResolveConfig(kongd.Config{
+	cfg, err := kongrpc.ResolveConfig(kongrpc.Config{
 		StateDir:   stateDir,
 		Endpoint:   legacyEndpoint,
 		SocketPath: filepath.Join(stateDir, "server.sock"),
@@ -36,7 +37,7 @@ func TestEnsureLocalServerConfigKeepsLegacyEndpoint(t *testing.T) {
 	if err := os.MkdirAll(cfg.ServerDir(), 0700); err != nil {
 		t.Fatal(err)
 	}
-	runtimeData, err := json.Marshal(kongd.RuntimeRecord{
+	runtimeData, err := json.Marshal(kongrpc.RuntimeRecord{
 		Endpoint:  legacyEndpoint,
 		PID:       4242,
 		StartedAt: "2026-11-20T06:00:00Z",
@@ -104,7 +105,7 @@ func TestEnsureLocalServerConfigIsolatesTestStateDir(t *testing.T) {
 
 func TestStopIsolatedServerIfIdleRespectsOtherClients(t *testing.T) {
 	t.Setenv(kongd.EnvRemoteHostLockDir, t.TempDir())
-	cfg, err := kongd.ResolveConfig(kongd.Config{
+	cfg, err := kongrpc.ResolveConfig(kongrpc.Config{
 		StateDir:  t.TempDir(),
 		ExitEmpty: true,
 	})
@@ -122,17 +123,17 @@ func TestStopIsolatedServerIfIdleRespectsOtherClients(t *testing.T) {
 
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		if st, err := kongd.ProbeStatus(ctx, cfg.SocketPath); err == nil && st.Running {
+		if st, err := kongrpc.ProbeStatus(ctx, cfg.SocketPath); err == nil && st.Running {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
 
-	c1, boot1, err := kongd.Connect(ctx, kongd.ClientOptions{Config: cfg, ClientLabel: "app-1", AutoStart: false})
+	c1, boot1, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{Config: cfg, ClientLabel: "app-1", AutoStart: false})
 	if err != nil {
 		t.Fatal(err)
 	}
-	c2, _, err := kongd.Connect(ctx, kongd.ClientOptions{Config: cfg, ClientLabel: "app-2", AutoStart: false})
+	c2, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{Config: cfg, ClientLabel: "app-2", AutoStart: false})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +155,7 @@ func TestStopIsolatedServerIfIdleRespectsOtherClients(t *testing.T) {
 	c2.Close(ctx)
 	waitDeadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(waitDeadline) {
-		if st, err := kongd.ProbeStatus(ctx, cfg.SocketPath); err == nil && st.ClientCount == 1 {
+		if st, err := kongrpc.ProbeStatus(ctx, cfg.SocketPath); err == nil && st.ClientCount == 1 {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)

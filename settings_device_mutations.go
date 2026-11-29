@@ -6,7 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/skip2/go-qrcode"
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"kong/internal/transport/p2p"
 	"strings"
 	"sync"
@@ -15,7 +15,7 @@ import (
 
 // handleRemoteDeviceSettingsEvent keeps cached remote device settings fresh on
 // live server push events without polling.
-func (a *app) handleRemoteDeviceSettingsEvent(serverID string, ev kongd.SequencedEvent) bool {
+func (a *app) handleRemoteDeviceSettingsEvent(serverID string, ev kongrpc.SequencedEvent) bool {
 	if a.settings.remoteDevices == nil {
 		return false
 	}
@@ -31,7 +31,7 @@ func (a *app) handleRemoteDeviceSettingsEvent(serverID string, ev kongd.Sequence
 		return true
 	case "pairing_changed", "paired_client_changed":
 		var pEv struct {
-			PairedClient kongd.PairedClientSummary `json:"paired_client"`
+			PairedClient kongrpc.PairedClientSummary `json:"paired_client"`
 		}
 		if json.Unmarshal(ev.Data, &pEv) == nil && pEv.PairedClient.ID != "" &&
 			a.server.pairModal.pairOpen && a.server.pairModal.pairTargetServerID == serverID &&
@@ -48,7 +48,7 @@ func (a *app) handleRemoteDeviceSettingsEvent(serverID string, ev kongd.Sequence
 		}
 		return true
 	case "provider_binary_changed":
-		var bin agentsvc.CodexBinaryState
+		var bin agentsvc.ProviderBinaryState
 		if json.Unmarshal(ev.Data, &bin) == nil && bin.Driver != "" {
 			switch agentsvc.NormalizeEngine(bin.Driver) {
 			case agentsvc.EngineCodex:
@@ -57,7 +57,7 @@ func (a *app) handleRemoteDeviceSettingsEvent(serverID string, ev kongd.Sequence
 				a.applyRemoteAntigravityBinaryState(serverID, st, bin)
 			default:
 				if st.extKongBins.extCLIs == nil {
-					st.extKongBins.extCLIs = make(map[string]agentsvc.CodexBinaryState)
+					st.extKongBins.extCLIs = make(map[string]agentsvc.ProviderBinaryState)
 				}
 				st.extKongBins.extCLIs[bin.Driver] = bin
 				st.extKongBins.extCLILoaded = true
@@ -66,7 +66,7 @@ func (a *app) handleRemoteDeviceSettingsEvent(serverID string, ev kongd.Sequence
 			return true
 		}
 	case "extensions_changed":
-		var snap kongd.PluginCatalogOutput
+		var snap kongrpc.PluginCatalogOutput
 		if json.Unmarshal(ev.Data, &snap) == nil {
 			st.extCatalogState.extensions = snap.Extensions
 			if len(snap.Catalog) > 0 {
@@ -90,13 +90,13 @@ func (a *app) handleRemoteDeviceSettingsEvent(serverID string, ev kongd.Sequence
 			return true
 		}
 	case "node_config_changed":
-		var nc kongd.NodeConfig
+		var nc kongrpc.NodeConfig
 		if json.Unmarshal(ev.Data, &nc) == nil {
 			a.storeNodeConfig(serverID, nc)
 			return true
 		}
 	case "mesh_profile_changed":
-		var mp kongd.MeshProfile
+		var mp kongrpc.MeshProfile
 		if json.Unmarshal(ev.Data, &mp) == nil {
 			a.applyServerMeshProfileLive(mp)
 			return true
@@ -115,7 +115,7 @@ func (a *app) remoteActiveTransportForGuard(serverID string) string {
 	return a.hostTransportKind(conn.record, conn)
 }
 
-func (a *app) remoteSettingDisconnectRisk(serverID string, cur, next kongd.ServerSettings) (risky bool, transport string) {
+func (a *app) remoteSettingDisconnectRisk(serverID string, cur, next kongrpc.ServerSettings) (risky bool, transport string) {
 	tk := a.remoteActiveTransportForGuard(serverID)
 	switch tk {
 	case "lan", "tcp", "https":
@@ -155,7 +155,7 @@ func (a *app) confirmRemoteDisconnectAction(serverID, transport string, customDe
 	a.invalidateAllWindows()
 }
 
-func (a *app) applyRemoteServerSettings(serverID string, next kongd.ServerSettings, confirmed bool) {
+func (a *app) applyRemoteServerSettings(serverID string, next kongrpc.ServerSettings, confirmed bool) {
 	st := a.remoteDeviceSettings(serverID)
 	if st == nil {
 		return
@@ -183,7 +183,7 @@ func (a *app) applyRemoteServerSettings(serverID string, next kongd.ServerSettin
 		return
 	}
 	submitted := next
-	submitted.IrohRelays = append([]kongd.CustomIrohRelay(nil), next.IrohRelays...)
+	submitted.IrohRelays = append([]kongrpc.CustomIrohRelay(nil), next.IrohRelays...)
 	st.formState.busy = true
 	st.lastErr = ""
 	st.formState.settingsInFlight = &submitted
@@ -193,7 +193,7 @@ func (a *app) applyRemoteServerSettings(serverID string, next kongd.ServerSettin
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		var updated kongd.ServerStatus
+		var updated kongrpc.ServerStatus
 		_, err := a.callServerNode(ctx, serverID, "management.settings.update", submitted, &updated)
 		a.runServerMain(func() {
 			if a.serverGenFor(serverID) != gen {
@@ -240,7 +240,7 @@ func (a *app) remoteServerLoginTailscale(serverID string) {
 		if err == nil && authURL != "" {
 			_ = a.openServerExternalURL(authURL)
 		}
-		var latest kongd.ServerStatus
+		var latest kongrpc.ServerStatus
 		_, stErr := a.callServerNode(ctx, serverID, "management.status", nil, &latest)
 		a.runServerMain(func() {
 			if a.serverGenFor(serverID) != gen {
@@ -287,7 +287,7 @@ func (a *app) remoteServerLogoutTailscale(serverID string, confirmed bool) {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		_, err := a.callServerNode(ctx, serverID, "management.network.logout", nil, nil)
-		var latest kongd.ServerStatus
+		var latest kongrpc.ServerStatus
 		_, stErr := a.callServerNode(ctx, serverID, "management.status", nil, &latest)
 		a.runServerMain(func() {
 			if a.serverGenFor(serverID) != gen {
@@ -319,7 +319,7 @@ func (a *app) remoteServerCreatePairing(serverID string) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		var pair kongd.PairingInfo
+		var pair kongrpc.PairingInfo
 		_, err := a.callServerNode(ctx, serverID, "management.pairing.create", nil, &pair)
 		var bitmap *ui.Bitmap
 		if err == nil {
@@ -374,8 +374,8 @@ func (a *app) remoteServerRevokePairedClient(serverID, pairedID string, confirme
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		var out struct {
-			Revoked bool                        `json:"revoked"`
-			Clients []kongd.PairedClientSummary `json:"clients"`
+			Revoked bool                          `json:"revoked"`
+			Clients []kongrpc.PairedClientSummary `json:"clients"`
 		}
 		_, err := a.callServerNode(ctx, serverID, "management.pairing.revoke", map[string]string{"id": pairedID}, &out)
 		a.runServerMain(func() {
@@ -414,7 +414,7 @@ func (a *app) remoteServerSetDevicePermissions(serverID, clientID string, view, 
 			"host_desktop_control": control,
 		}, nil)
 		var listOut struct {
-			Clients []kongd.PairedClientSummary `json:"clients"`
+			Clients []kongrpc.PairedClientSummary `json:"clients"`
 		}
 		var listErr error
 		if err == nil {
@@ -438,7 +438,7 @@ func (a *app) remoteServerSetDevicePermissions(serverID, clientID string, view, 
 	}()
 }
 
-func (a *app) remoteServerConfigureUnlock(serverID string, cfg kongd.RemoteHostUnlockConfig) {
+func (a *app) remoteServerConfigureUnlock(serverID string, cfg kongrpc.RemoteHostUnlockConfig) {
 	st := a.remoteDeviceSettings(serverID)
 	if st == nil || !a.hasControlBackendFor(serverID) || st.extCatalogState.remoteHostBusy {
 		return
@@ -450,7 +450,7 @@ func (a *app) remoteServerConfigureUnlock(serverID string, cfg kongd.RemoteHostU
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		var status kongd.RemoteHostStatus
+		var status kongrpc.RemoteHostStatus
 		_, err := a.callServerNode(ctx, serverID, "remotehost.unlock.configure", cfg, &status)
 		a.runServerMain(func() {
 			if a.serverGenFor(serverID) != gen {
@@ -509,7 +509,7 @@ func (a *app) remoteServerProbeP2P(serverID string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		var res p2p.ProbeResult
-		_, err := a.callServerNode(ctx, serverID, "p2p.probe", kongd.P2PProbeInput{Force: true}, &res)
+		_, err := a.callServerNode(ctx, serverID, "p2p.probe", kongrpc.P2PProbeInput{Force: true}, &res)
 		a.runServerMain(func() {
 			if a.serverGenFor(serverID) != gen {
 				st.p2pProbing = false
@@ -550,7 +550,7 @@ func (a *app) fanOutDeviceMutationTimeout(serverIDs []string, timeout time.Durat
 	}()
 }
 
-func (a *app) applyRemoteCodexBinaryState(serverID string, st *remoteDeviceSettingsState, bin agentsvc.CodexBinaryState) {
+func (a *app) applyRemoteCodexBinaryState(serverID string, st *remoteDeviceSettingsState, bin agentsvc.ProviderBinaryState) {
 	if st == nil || bin.Driver == "" {
 		return
 	}
@@ -566,7 +566,7 @@ func (a *app) applyRemoteCodexBinaryState(serverID string, st *remoteDeviceSetti
 	}
 }
 
-func (a *app) applyRemoteAntigravityBinaryState(serverID string, st *remoteDeviceSettingsState, bin agentsvc.CodexBinaryState) {
+func (a *app) applyRemoteAntigravityBinaryState(serverID string, st *remoteDeviceSettingsState, bin agentsvc.ProviderBinaryState) {
 	if st == nil || bin.Driver == "" {
 		return
 	}

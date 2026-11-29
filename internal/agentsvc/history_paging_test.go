@@ -1,32 +1,30 @@
-package agentsvc
+package agentsvc_test
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"kong/internal/agentsvc"
+	"kong/internal/agentsvc/codex"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"testing"
-
-	"github.com/dominicnunez/codex-sdk-go/appserver"
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 )
 
 type historyPageTransport struct {
-	mockTransport
+	codexMockTransport
 	turnIDs []string
 }
 
 func newHistoryPageTransport(turnIDs []string) *historyPageTransport {
 	tr := &historyPageTransport{turnIDs: turnIDs}
-	tr.mockTransport.onSend = tr.handle
+	tr.codexMockTransport.onSend = tr.handle
 	return tr
 }
 
-func (h *historyPageTransport) handle(ctx context.Context, req protocol.Request) (protocol.Response, error) {
+func (h *historyPageTransport) handle(ctx context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
 	switch req.Method {
 	case "thread/read":
 		b, _ := json.Marshal(map[string]any{
@@ -37,7 +35,7 @@ func (h *historyPageTransport) handle(ctx context.Context, req protocol.Request)
 				"updatedAt": 1700000000, "ephemeral": false, "turns": []any{},
 			},
 		})
-		return protocol.Response{ID: req.ID, Result: b}, nil
+		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 	case "thread/turns/list":
 		var in struct {
 			Cursor        string `json:"cursor"`
@@ -46,16 +44,16 @@ func (h *historyPageTransport) handle(ctx context.Context, req protocol.Request)
 			SortDirection string `json:"sortDirection"`
 		}
 		if err := json.Unmarshal(req.Params, &in); err != nil {
-			return protocol.Response{}, err
+			return agentsvc.MockJSONRPCResponse{}, err
 		}
 		if in.SortDirection == "desc" {
-			return protocol.Response{}, fmt.Errorf("unexpected desc request")
+			return agentsvc.MockJSONRPCResponse{}, fmt.Errorf("unexpected desc request")
 		}
 		start := 0
 		if in.Cursor != "" {
 			v, err := strconv.Atoi(in.Cursor)
 			if err != nil {
-				return protocol.Response{}, err
+				return agentsvc.MockJSONRPCResponse{}, err
 			}
 			start = v
 		}
@@ -91,16 +89,16 @@ func (h *historyPageTransport) handle(ctx context.Context, req protocol.Request)
 			resp["nextCursor"] = fmt.Sprintf("%d", end)
 		}
 		b, _ := json.Marshal(resp)
-		return protocol.Response{ID: req.ID, Result: b}, nil
+		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 	case "thread/items/list":
 		var in struct {
 			TurnID string `json:"turnId"`
 		}
 		if err := json.Unmarshal(req.Params, &in); err != nil {
-			return protocol.Response{}, err
+			return agentsvc.MockJSONRPCResponse{}, err
 		}
 		if in.TurnID == "" {
-			return protocol.Response{}, fmt.Errorf("expected a turnId filter")
+			return agentsvc.MockJSONRPCResponse{}, fmt.Errorf("expected a turnId filter")
 		}
 		b, _ := json.Marshal(map[string]any{
 			"data": []any{
@@ -120,12 +118,12 @@ func (h *historyPageTransport) handle(ctx context.Context, req protocol.Request)
 				},
 			},
 		})
-		return protocol.Response{ID: req.ID, Result: b}, nil
+		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 	}
-	return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+	return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
 }
 
-func newHistoryPagingService(t *testing.T, turnIDs []string) (*Service, string) {
+func newHistoryPagingService(t *testing.T, turnIDs []string) (*agentsvc.Service, string) {
 	t.Helper()
 	tmp := t.TempDir()
 	repoDir := filepath.Join(tmp, "repo")
@@ -133,17 +131,16 @@ func newHistoryPagingService(t *testing.T, turnIDs []string) (*Service, string) 
 		t.Fatal(err)
 	}
 	tr := newHistoryPageTransport(turnIDs)
-	client := protocol.NewClient(tr)
-	proc := appserver.NewProcessFromClient(client)
-	svc, err := New(Options{
+	svc, err := agentsvc.New(agentsvc.Options{
 		StateDir: filepath.Join(tmp, "state"),
-		ProcessFactory: func(context.Context) (*appserver.Process, string, error) {
-			return proc, "/opt/homebrew/bin/codex", nil
+		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
+			return tr, "/opt/homebrew/bin/codex", nil
 		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	svc.RegisterDriver(codex.NewDriver(codex.Options{Service: svc}))
 	t.Cleanup(func() { _ = svc.Close() })
 	proj, _, err := svc.AddProject("PagingRepo", repoDir)
 	if err != nil {
@@ -153,7 +150,7 @@ func newHistoryPagingService(t *testing.T, turnIDs []string) (*Service, string) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.store.UpdateSession(sess.ID, func(s *Session) {
+	if _, _, err := svc.TestStore().UpdateSession(sess.ID, func(s *agentsvc.Session) {
 		s.SetActiveNativeThreadID("thr-page")
 	}); err != nil {
 		t.Fatal(err)
@@ -211,7 +208,7 @@ func TestLoadOlderTurnsUnknownBoundaryReturnsNothing(t *testing.T) {
 	}
 }
 
-func turnIDs(turns []HydrateTurn) []string {
+func turnIDs(turns []agentsvc.HydrateTurn) []string {
 	out := make([]string, len(turns))
 	for i, t := range turns {
 		out[i] = t.TurnID
@@ -219,160 +216,17 @@ func turnIDs(turns []HydrateTurn) []string {
 	return out
 }
 
-type hydratePageTransport struct {
-	mockTransport
-	turnIDs    []string
-	turnsCalls []protocol.ThreadTurnsListParams
-	itemCalls  atomic.Int64
-}
-
-func (h *hydratePageTransport) handle(_ context.Context, req protocol.Request) (protocol.Response, error) {
-	switch req.Method {
-	case "thread/turns/list":
-		var in struct {
-			Cursor        string `json:"cursor"`
-			ItemsView     string `json:"itemsView"`
-			SortDirection string `json:"sortDirection"`
-			Limit         uint32 `json:"limit"`
-		}
-		if err := json.Unmarshal(req.Params, &in); err != nil {
-			return protocol.Response{}, err
-		}
-		h.turnsCalls = append(h.turnsCalls, protocol.ThreadTurnsListParams{
-			ItemsView:     (*protocol.TurnItemsView)(&in.ItemsView),
-			SortDirection: (*protocol.SortDirection)(&in.SortDirection),
-			Limit:         &in.Limit,
-		})
-		if in.SortDirection != "desc" || in.ItemsView != "notLoaded" {
-			return protocol.Response{}, fmt.Errorf("paginated hydrate requested direction=%q view=%q", in.SortDirection, in.ItemsView)
-		}
-		start := 0
-		if in.Cursor != "" {
-			v, err := strconv.Atoi(in.Cursor)
-			if err != nil {
-				return protocol.Response{}, err
-			}
-			start = v
-		}
-		limit := int(in.Limit)
-		if limit <= 0 {
-			limit = 50
-		}
-		end := min(start+limit, len(h.turnIDs))
-		data := make([]any, 0, end-start)
-		for _, id := range h.turnIDs[start:end] {
-			data = append(data, map[string]any{
-				"id": id, "status": "completed", "itemsView": "notLoaded", "items": []any{},
-			})
-		}
-		resp := map[string]any{"data": data}
-		if end < len(h.turnIDs) {
-			resp["nextCursor"] = fmt.Sprintf("%d", end)
-		}
-		b, _ := json.Marshal(resp)
-		return protocol.Response{ID: req.ID, Result: b}, nil
-	case "thread/items/list":
-		var in struct {
-			TurnID string `json:"turnId"`
-		}
-		if err := json.Unmarshal(req.Params, &in); err != nil {
-			return protocol.Response{}, err
-		}
-		if in.TurnID == "" {
-			return protocol.Response{}, fmt.Errorf("expected a turnId filter")
-		}
-		h.itemCalls.Add(1)
-		b, _ := json.Marshal(map[string]any{
-			"data": []any{
-				map[string]any{
-					"turnId": in.TurnID,
-					"item": map[string]any{
-						"type": "userMessage", "id": "u-" + in.TurnID,
-						"content": []any{map[string]any{"type": "text", "text": "prompt " + in.TurnID}},
-					},
-				},
-				map[string]any{
-					"turnId": in.TurnID,
-					"item": map[string]any{
-						"type": "agentMessage", "id": "a-" + in.TurnID,
-						"text": "answer " + in.TurnID + " " + strings.Repeat("z", 120*1024),
-					},
-				},
-			},
-		})
-		return protocol.Response{ID: req.ID, Result: b}, nil
-	}
-	return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
-}
-
-func newHydratePageService(t *testing.T, tr *hydratePageTransport) (*Service, *appserver.Process) {
-	t.Helper()
-	tmp := t.TempDir()
-	tr.mockTransport.onSend = tr.handle
-	client := protocol.NewClient(tr)
-	proc := appserver.NewProcessFromClient(client)
-	svc, err := New(Options{
-		StateDir: filepath.Join(tmp, "state"),
-		ProcessFactory: func(context.Context) (*appserver.Process, string, error) {
-			return proc, "/opt/homebrew/bin/codex", nil
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = svc.Close() })
-	return svc, proc
-}
-
-func TestHydratePaginatedTurnsPagesNewestFirstWithoutFullView(t *testing.T) {
-	ids := make([]string, 60)
-	for i := range ids {
-		ids[i] = fmt.Sprintf("turn-%02d", i)
-	}
-	tr := &hydratePageTransport{turnIDs: ids}
-	svc, proc := newHydratePageService(t, tr)
-
-	turns, truncated, _ := svc.hydratePaginatedTurnsWithPrev(context.Background(), proc, "thr-page")
-	if !truncated {
-		t.Fatal("expected older history to remain after a bounded initial hydrate")
-	}
-	if len(turns) == 0 || len(turns) >= len(ids) {
-		t.Fatalf("expected a bounded newest page, got %d turns", len(turns))
-	}
-	if turns[len(turns)-1].ID != "turn-00" {
-		t.Fatalf("expected the newest turn at the end of the chronological slice, got %s", turns[len(turns)-1].ID)
-	}
-	for _, turn := range turns {
-		if len(turn.Items) != 2 {
-			t.Fatalf("turn %s lost items: %+v", turn.ID, turn.Items)
-		}
-	}
-	if len(tr.turnsCalls) != 1 {
-		t.Fatalf("expected one bounded turns page, got %d", len(tr.turnsCalls))
-	}
-	call := tr.turnsCalls[0]
-	if call.SortDirection == nil || *call.SortDirection != protocol.SortDirectionDesc {
-		t.Fatalf("expected descending turns page, got %+v", call.SortDirection)
-	}
-	if call.ItemsView == nil || *call.ItemsView != protocol.TurnItemsViewNotLoaded {
-		t.Fatalf("expected notLoaded turns view, got %+v", call.ItemsView)
-	}
-	if got := int(tr.itemCalls.Load()); got != len(turns) {
-		t.Fatalf("expected one items page per hydrated turn, got %d for %d turns", got, len(turns))
-	}
-}
-
 func TestTrimSingleLargeTurnPreservesFullProseAndCompactions(t *testing.T) {
 	wantUser := "Clean up the workspace and translate anything that can be translated."
 	wantAnswer := "**Repository status**\n- `main` has no commits yet: 0 commits.\n- No commit or branch was created. Personal submodule entries were cleared, and `.git/modules/example` no longer exists.\n\n" +
 		strings.Repeat("- Completed module cleanup and regression verification.\n", 60)
 
-	items := make([]TurnItem, 0, 740)
-	items = append(items, TurnItem{ID: "u-3", Kind: "user", Text: wantUser, Status: "completed"})
+	items := make([]agentsvc.TurnItem, 0, 740)
+	items = append(items, agentsvc.TurnItem{ID: "u-3", Kind: "user", Text: wantUser, Status: "completed"})
 	for i := range 730 {
 		switch {
 		case i == 120 || i == 380 || i == 610:
-			items = append(items, TurnItem{
+			items = append(items, agentsvc.TurnItem{
 				ID:                  fmt.Sprintf("cmp-%d", i),
 				Kind:                "compaction",
 				Status:              "completed",
@@ -381,7 +235,7 @@ func TestTrimSingleLargeTurnPreservesFullProseAndCompactions(t *testing.T) {
 				DurationMs:          53000,
 			})
 		case i%3 == 0:
-			items = append(items, TurnItem{
+			items = append(items, agentsvc.TurnItem{
 				ID:             fmt.Sprintf("th-%03d", i),
 				Kind:           "thought",
 				ThoughtSummary: "Checking repository references and test fixtures.",
@@ -390,10 +244,10 @@ func TestTrimSingleLargeTurnPreservesFullProseAndCompactions(t *testing.T) {
 				Status:         "completed",
 			})
 		case i%7 == 0:
-			items = append(items, TurnItem{
+			items = append(items, agentsvc.TurnItem{
 				ID:   fmt.Sprintf("fc-%03d", i),
 				Kind: "file_change",
-				Changes: []FileChangeMeta{{
+				Changes: []agentsvc.FileChangeMeta{{
 					Path:      fmt.Sprintf("internal/pkg/file_%03d.go", i),
 					Kind:      "update",
 					Additions: 14,
@@ -403,7 +257,7 @@ func TestTrimSingleLargeTurnPreservesFullProseAndCompactions(t *testing.T) {
 				Status: "completed",
 			})
 		default:
-			items = append(items, TurnItem{
+			items = append(items, agentsvc.TurnItem{
 				ID:         fmt.Sprintf("cmd-%03d", i),
 				Kind:       "command",
 				Command:    fmt.Sprintf("go test ./internal/pkg_%03d", i),
@@ -413,25 +267,25 @@ func TestTrimSingleLargeTurnPreservesFullProseAndCompactions(t *testing.T) {
 			})
 		}
 	}
-	items = append(items, TurnItem{ID: "a-3", Kind: "assistant", Text: wantAnswer, Status: "completed"})
+	items = append(items, agentsvc.TurnItem{ID: "a-3", Kind: "assistant", Text: wantAnswer, Status: "completed"})
 
-	res := HydrateResult{
-		Session: Session{ID: "sess-heavy", Status: "idle"},
-		Turns: []HydrateTurn{{
+	res := agentsvc.HydrateResult{
+		Session: agentsvc.Session{ID: "sess-heavy", Status: "idle"},
+		Turns: []agentsvc.HydrateTurn{{
 			TurnID:     "turn-heavy",
 			Status:     "completed",
 			DurationMs: 4072330,
 			Items:      items,
 		}},
 	}
-	trimHydrateResultToBudget(&res, olderTurnsBudgetBytes)
+	agentsvc.TestTrimHydrateResultToBudget(&res, agentsvc.TestOlderTurnsBudgetBytes)
 
 	encoded, err := json.Marshal(res)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(encoded) > olderTurnsBudgetBytes {
-		t.Fatalf("trimmed turn = %d bytes, want <= %d", len(encoded), olderTurnsBudgetBytes)
+	if len(encoded) > agentsvc.TestOlderTurnsBudgetBytes {
+		t.Fatalf("trimmed turn = %d bytes, want <= %d", len(encoded), agentsvc.TestOlderTurnsBudgetBytes)
 	}
 	gotTurn := res.Turns[0]
 	if gotTurn.ItemsTruncated || gotTurn.OmittedItems != 0 {
@@ -501,8 +355,8 @@ func TestLoadTurnItemsAndItemDetailPullRecovery(t *testing.T) {
 		"type": "agentMessage", "id": "a-1", "text": fullAnswer,
 	})
 
-	tr := &mockTransport{}
-	tr.onSend = func(_ context.Context, req protocol.Request) (protocol.Response, error) {
+	tr := &codexMockTransport{}
+	tr.onSend = func(_ context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
 		switch req.Method {
 		case "thread/read":
 			var in struct {
@@ -521,36 +375,35 @@ func TestLoadTurnItemsAndItemDetailPullRecovery(t *testing.T) {
 					"updatedAt": 1700000000, "ephemeral": false, "turns": turns,
 				},
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "thread/turns/list":
 			b, _ := json.Marshal(map[string]any{
 				"data": []any{
 					map[string]any{"id": "turn-pull", "status": "completed", "itemsView": "notLoaded", "items": []any{}},
 				},
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "thread/items/list":
 			entries := make([]any, 0, len(rawItems))
 			for _, it := range rawItems {
 				entries = append(entries, map[string]any{"turnId": "turn-pull", "item": it})
 			}
 			b, _ := json.Marshal(map[string]any{"data": entries})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		}
-		return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
 	}
 
-	client := protocol.NewClient(tr)
-	proc := appserver.NewProcessFromClient(client)
-	svc, err := New(Options{
+	svc, err := agentsvc.New(agentsvc.Options{
 		StateDir: filepath.Join(tmp, "state"),
-		ProcessFactory: func(context.Context) (*appserver.Process, string, error) {
-			return proc, "/opt/homebrew/bin/codex", nil
+		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
+			return tr, "/opt/homebrew/bin/codex", nil
 		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	svc.RegisterDriver(codex.NewDriver(codex.Options{Service: svc}))
 	t.Cleanup(func() { _ = svc.Close() })
 
 	proj, _, err := svc.AddProject("PullRepo", repoDir)
@@ -561,7 +414,7 @@ func TestLoadTurnItemsAndItemDetailPullRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.store.UpdateSession(sess.ID, func(s *Session) {
+	if _, _, err := svc.TestStore().UpdateSession(sess.ID, func(s *agentsvc.Session) {
 		s.SetActiveNativeThreadID("thr-pull")
 	}); err != nil {
 		t.Fatal(err)
@@ -590,7 +443,7 @@ func TestLoadTurnItemsAndItemDetailPullRecovery(t *testing.T) {
 		}
 		offset = chunk.NextOffset
 	}
-	var pulledAns TurnItem
+	var pulledAns agentsvc.TurnItem
 	if err := json.Unmarshal(assembled, &pulledAns); err != nil {
 		t.Fatalf("unmarshal pulled answer: %v", err)
 	}
@@ -603,7 +456,7 @@ func TestLoadTurnItemsAndItemDetailPullRecovery(t *testing.T) {
 	if err != nil || cmdChunk.HasMore {
 		t.Fatalf("LoadItemDetail(cmd-00): err=%v hasMore=%v", err, cmdChunk.HasMore)
 	}
-	var pulledCmd TurnItem
+	var pulledCmd agentsvc.TurnItem
 	if err := json.Unmarshal(cmdChunk.Chunk, &pulledCmd); err != nil {
 		t.Fatal(err)
 	}
@@ -612,14 +465,14 @@ func TestLoadTurnItemsAndItemDetailPullRecovery(t *testing.T) {
 	}
 
 	// 4. LoadTurnItems pages omitted middle steps in exact chronological order under a tight budget.
-	tight := HydrateResult{
+	tight := agentsvc.HydrateResult{
 		Session: sess,
-		Turns:   []HydrateTurn{cloneTurnForBudget(hyd.Turns[0])},
+		Turns:   []agentsvc.HydrateTurn{agentsvc.TestCloneTurnForBudget(hyd.Turns[0])},
 	}
 	// Replace oversized answer with normal prose so tight budget exercises Phase 2 middle-step omission.
 	tight.Turns[0].Items[len(tight.Turns[0].Items)-1].Text = "Final short summary."
 	tight.Turns[0].Items[len(tight.Turns[0].Items)-1].DetailTruncated = false
-	trimHydrateResultToBudget(&tight, 3*1024)
+	agentsvc.TestTrimHydrateResultToBudget(&tight, 3*1024)
 	if !tight.Turns[0].ItemsTruncated || tight.Turns[0].OmittedItems <= 0 || tight.Turns[0].OmittedBefore == "" {
 		t.Fatalf("expected middle steps omitted under 3 KiB budget, got %+v", tight.Turns[0])
 	}
@@ -666,12 +519,13 @@ func TestLoadOlderTurnsAcrossInFlightLiveTurnBoundary(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	svc, err := New(Options{
+	svc, err := agentsvc.New(agentsvc.Options{
 		StateDir: filepath.Join(tmp, "state"),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	svc.RegisterDriver(codex.NewDriver(codex.Options{Service: svc}))
 	t.Cleanup(func() { _ = svc.Close() })
 
 	proj, _, err := svc.AddProject("LiveBoundaryRepo", repoDir)
@@ -682,21 +536,21 @@ func TestLoadOlderTurnsAcrossInFlightLiveTurnBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.store.UpdateSession(sess.ID, func(s *Session) {
-		s.UserSelection = NewUserSelectionProfile(EngineAntigravity, "gemini-4-carbon", "", "")
+	if _, _, err := svc.TestStore().UpdateSession(sess.ID, func(s *agentsvc.Session) {
+		s.UserSelection = agentsvc.NewUserSelectionProfile(agentsvc.EngineAntigravity, "gemini-4-carbon", "", "")
 		s.SetActiveNativeThreadID("agy-thread-live-boundary")
 	}); err != nil {
 		t.Fatal(err)
 	}
 
-	svc.saveLocalHistory(localHistoryNamespaceAntigravity, sess.ID, persistedSessionHistory{
+	svc.TestSaveLocalHistory(agentsvc.TestLocalHistoryNamespaceAntigravity, sess.ID, agentsvc.TestPersistedSessionHistory{
 		SessionID: sess.ID,
 		ThreadID:  "agy-thread-live-boundary",
-		Turns: []HydrateTurn{
+		Turns: []agentsvc.HydrateTurn{
 			{
 				TurnID: "turn-1",
 				Status: "completed",
-				Items: []TurnItem{
+				Items: []agentsvc.TurnItem{
 					{ID: "u-1", Kind: "user", Text: "first question"},
 					{ID: "a-1", Kind: "assistant", Text: "first answer"},
 				},
@@ -704,7 +558,7 @@ func TestLoadOlderTurnsAcrossInFlightLiveTurnBoundary(t *testing.T) {
 			{
 				TurnID: "turn-2",
 				Status: "completed",
-				Items: []TurnItem{
+				Items: []agentsvc.TurnItem{
 					{ID: "u-2", Kind: "user", Text: "second question"},
 					{ID: "a-2", Kind: "assistant", Text: "second answer"},
 				},
@@ -713,25 +567,14 @@ func TestLoadOlderTurnsAcrossInFlightLiveTurnBoundary(t *testing.T) {
 	})
 
 	liveTurnID := "turn-live-3"
-	svc.streams.streamMu.Lock()
-	svc.streams.streamBySession[sess.ID] = &sessionStreamState{
-		activeTurnID: liveTurnID,
-		liveOrder:    []string{liveTurnID + "\x00cmd-live"},
-		liveItems: map[string]*liveStreamItem{
-			liveTurnID + "\x00cmd-live": {
-				turnID: liveTurnID,
-				item: TurnItem{
-					ID:      "cmd-live",
-					Kind:    "command",
-					Command: "go test ./...",
-					Output:  strings.Repeat("output line\n", 50000),
-					Status:  "running",
-				},
-			},
-		},
-	}
-	svc.streams.streamMu.Unlock()
-	svc.setActiveTurn(sess.ID, liveTurnID)
+	svc.TestInjectStreamState(sess.ID, liveTurnID, "cmd-live", agentsvc.TurnItem{
+		ID:      "cmd-live",
+		Kind:    "command",
+		Command: "go test ./...",
+		Output:  strings.Repeat("output line\n", 50000),
+		Status:  "running",
+	})
+	svc.TestSetActiveTurn(sess.ID, liveTurnID)
 
 	hyd, err := svc.HydrateSession(context.Background(), sess.ID)
 	if err != nil {

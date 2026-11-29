@@ -6,7 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"kong/locales"
 	"strings"
 	"time"
@@ -135,7 +135,7 @@ func (a *app) configureAgentMarkdownLinks(c *ui.Context, opts *markdown.Options,
 		m.EditItems()
 	}
 	if pv != nil {
-		var localClient *kongd.Client
+		var localClient *kongrpc.Client
 		if sid == localServerID && a.server.connected {
 			localClient = a.activeKongdClient()
 		}
@@ -528,10 +528,10 @@ func (a *app) agentDismissPromptSuggestion(sessionID, turnID string) {
 }
 
 func (a *app) agentOfferedPromptSuggestion(blk *UIBlock, pv *agentPaneView, sv *agentSessionView, running, isDraft bool) string {
-	if a == nil || !a.prefs.Developer.PromptSuggestions || isDraft || running {
+	if a == nil || isDraft || running || blk == nil || blk.SessionID == "" || pv == nil || sv == nil {
 		return ""
 	}
-	if blk == nil || blk.SessionID == "" || pv == nil || sv == nil {
+	if !a.promptSuggestionsEnabledForSession(blk.SessionID) {
 		return ""
 	}
 	if pv.creating.creatingSession || a.agentVoiceIsActive(blk.ID) {
@@ -571,7 +571,7 @@ func (a *app) applyAgentHydratePromptSuggestion(sv *agentSessionView, res agents
 	if sv == nil {
 		return false
 	}
-	if !a.prefs.Developer.PromptSuggestions {
+	if !a.promptSuggestionsEnabledForSession(res.Session.ID) {
 		if sv.promptSuggestion != nil {
 			sv.promptSuggestion = nil
 			return true
@@ -652,7 +652,7 @@ func (a *app) syncAgentExperimentalSettings() {
 
 // agentExperimentalStatusFetch is swapped in tests to make the pull-on-connect
 // race deterministic; it always targets the local server client.
-var agentExperimentalStatusFetch = func(ctx context.Context, client *kongd.Client) (agentsvc.ExperimentalState, error) {
+var agentExperimentalStatusFetch = func(ctx context.Context, client *kongrpc.Client) (agentsvc.ExperimentalState, error) {
 	var st agentsvc.ExperimentalState
 	_, err := client.Call(ctx, "agent.experimental.status", nil, &st)
 	return st, err
@@ -728,7 +728,7 @@ func (a *app) syncAgentArchivePolicySettings() {
 		var out agentsvc.ArchivePolicyConfig
 		if _, err := a.callServerNode(ctx, localServerID, "agent.archive_policy.configure", cfg, &out); err == nil {
 			var idx agentsvc.IndexSnapshot
-			if _, idxErr := a.callServerNode(ctx, localServerID, "agent.index.list", kongd.AgentIndexListInput{OmitArchived: true}, &idx); idxErr == nil {
+			if _, idxErr := a.callServerNode(ctx, localServerID, "agent.index.list", kongrpc.AgentIndexListInput{OmitArchived: true}, &idx); idxErr == nil {
 				a.agentRunMain(func() {
 					a.recordLocalAgentIndex(idx)
 					a.pruneStaleBlockSessions()
@@ -739,7 +739,7 @@ func (a *app) syncAgentArchivePolicySettings() {
 	})
 }
 
-var agentArchivePolicyFetch = func(ctx context.Context, client *kongd.Client) (agentsvc.ArchivePolicyConfig, error) {
+var agentArchivePolicyFetch = func(ctx context.Context, client *kongrpc.Client) (agentsvc.ArchivePolicyConfig, error) {
 	var cfg agentsvc.ArchivePolicyConfig
 	_, err := client.Call(ctx, "agent.archive_policy.status", nil, &cfg)
 	return cfg, err

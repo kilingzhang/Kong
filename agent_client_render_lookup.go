@@ -364,7 +364,7 @@ func (a *app) setAgentSessionStatus(sessionID, status, lastError string) {
 		return
 	}
 	nowMs := time.Now().UnixMilli()
-	visibleActive := !a.backgrounded && !a.subsystems.screensaver.open && !a.subsystems.onboarding.open && a.activeSidebarSessionID(nil) == sessionID
+	visibleActive := a.isActiveSessionVisibleForAutoRead() && a.activeSidebarSessionID(nil) == sessionID
 	hasPendingBg := false
 	updateStatus := func(sessions []agentsvc.Session, track bool) {
 		for i := range sessions {
@@ -411,12 +411,18 @@ func (a *app) setAgentSessionStatus(sessionID, status, lastError string) {
 		updateStatus(st.agentIndex.Sessions, false)
 	}
 	a.gw.mu.Unlock()
+	if ownerSID == localServerID {
+		a.syncLocalServerActiveTurnsFromIndex()
+	}
 	if status != "running" && !hasPendingBg {
 		if sv := a.agent.sessions[sessionID]; sv != nil {
 			sv.workingNotified = false
 		}
 		a.clearActivityIfPresent(agentWorkingActivityID(sessionID))
 		a.maybeApplyUpdateWhenIdle()
+		if ownerSID == localServerID {
+			a.maybeAdvanceServerUpdate()
+		}
 	}
 	a.syncMobileLiveActivity()
 }
@@ -460,11 +466,24 @@ func (a *app) setAgentSessionBackgroundState(sessionID string, count int, wakeup
 		}
 		return true
 	})
+	if ownerSID, _ := splitServerEntityID(sessionID); ownerSID == localServerID {
+		a.syncLocalServerActiveTurnsFromIndex()
+		if count == 0 && !wakeupPending {
+			a.maybeAdvanceServerUpdate()
+		}
+	}
 }
 
 // reconcileAgentSessionRuntimeStatus aligns the merged and backing host index
 // entries with an authoritative attach/hydrate session snapshot so sidebar and
 // composer active-work indicators never stay stuck on stale running state.
+func equalAgentTurnStall(a, b *agentsvc.SessionStallState) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
 func (a *app) reconcileAgentSessionRuntimeStatus(sessionID string, authoritative agentsvc.Session) bool {
 	if sessionID == "" || authoritative.Status == "" {
 		return false
@@ -504,6 +523,15 @@ func (a *app) reconcileAgentSessionRuntimeStatus(sessionID string, authoritative
 				s.BackgroundTaskStalledSinceMs = authoritative.BackgroundTaskStalledSinceMs
 				changed = true
 			}
+			if !equalAgentTurnStall(s.TurnStall, authoritative.TurnStall) {
+				if authoritative.TurnStall == nil {
+					s.TurnStall = nil
+				} else {
+					cp := *authoritative.TurnStall
+					s.TurnStall = &cp
+				}
+				changed = true
+			}
 			if s.PendingCount != authoritative.PendingCount {
 				s.PendingCount = authoritative.PendingCount
 				changed = true
@@ -536,12 +564,18 @@ func (a *app) reconcileAgentSessionRuntimeStatus(sessionID string, authoritative
 		update(st.agentIndex.Sessions, false)
 	}
 	a.gw.mu.Unlock()
+	if ownerSID == localServerID {
+		a.syncLocalServerActiveTurnsFromIndex()
+	}
 	if wasActive && !authoritative.HasActiveWork() {
 		if sv := a.agent.sessions[sessionID]; sv != nil {
 			sv.workingNotified = false
 		}
 		a.clearActivityIfPresent(agentWorkingActivityID(sessionID))
 		a.maybeApplyUpdateWhenIdle()
+		if ownerSID == localServerID {
+			a.maybeAdvanceServerUpdate()
+		}
 		a.syncMobileLiveActivity()
 	}
 	return changed

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"kong/internal/kongrpc"
 	"strings"
 )
 
@@ -26,7 +27,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
 	"kong/internal/testpreview"
 	"kong/locales"
 )
@@ -237,13 +237,13 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 		ReleaseFeedURL:            srv.URL + "/feed",
 		AntigravityReleaseFeedURL: srv.URL + "/agy-feed",
 		PurePATHOnly:              true,
-		OnBinaryStateChanged: func(st agentsvc.CodexBinaryState) {
+		OnBinaryStateChanged: func(st agentsvc.ProviderBinaryState) {
 			cp := st
 			enqueue(func() {
 				a.applyCodexBinaryState(cp)
 			})
 		},
-		OnAntigravityBinaryStateChanged: func(st agentsvc.CodexBinaryState) {
+		OnAntigravityBinaryStateChanged: func(st agentsvc.ProviderBinaryState) {
 			cp := st
 			enqueue(func() {
 				a.applyAntigravityBinaryState(cp)
@@ -319,7 +319,7 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 	})
 
 	// 4. Verify external Homebrew install exposes package-manager uninstall with the exact command.
-	a.applyCodexBinaryState(agentsvc.CodexBinaryState{
+	a.applyCodexBinaryState(agentsvc.ProviderBinaryState{
 		Driver:            agentsvc.EngineCodex,
 		Installed:         true,
 		ExecutablePath:    "/opt/homebrew/bin/codex",
@@ -358,7 +358,7 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 	tt.Frame()
 
 	// Restore real managed Codex state and test Uninstall confirmation modal & clean uninstall.
-	a.applyCodexBinaryState(svc.CodexBinaryStatus(context.Background()))
+	a.applyCodexBinaryState(svc.ManagedProviderBinaryStatus(context.Background()))
 	drain()
 	tt.Frame()
 	click(t, tt, "Uninstall")
@@ -496,10 +496,10 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 	if got := svc.AntigravityBinaryStatus(context.Background()).Config; got.UpdatePolicy != agentsvc.BinaryUpdatePolicyAuto || got.CheckIntervalHours != 3 || !got.AutoUpdateEngines {
 		t.Fatalf("expected Antigravity config synced to auto / 3h, got %+v", got)
 	}
-	if got := svc.CodexBinaryStatus(context.Background()).Config; got.UpdatePolicy != agentsvc.BinaryUpdatePolicyAuto || got.CheckIntervalHours != 3 || !got.AutoUpdateEngines {
+	if got := svc.ManagedProviderBinaryStatus(context.Background()).Config; got.UpdatePolicy != agentsvc.BinaryUpdatePolicyAuto || got.CheckIntervalHours != 3 || !got.AutoUpdateEngines {
 		t.Fatalf("expected Codex config synced to auto / 3h, got %+v", got)
 	}
-	a.applyAntigravityBinaryState(agentsvc.CodexBinaryState{
+	a.applyAntigravityBinaryState(agentsvc.ProviderBinaryState{
 		Driver:    agentsvc.EngineAntigravity,
 		Phase:     agentsvc.BinaryPhaseFailed,
 		ErrorKind: "ipv6_required",
@@ -508,7 +508,7 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 	if !tt.HasText("IPv6") {
 		t.Fatal("expected localized IPv6 diagnostic error in zh-Hans")
 	}
-	a.applyAntigravityBinaryState(agentsvc.CodexBinaryState{
+	a.applyAntigravityBinaryState(agentsvc.ProviderBinaryState{
 		Driver:    agentsvc.EngineAntigravity,
 		Phase:     agentsvc.BinaryPhaseFailed,
 		ErrorKind: "large_page_kernel",
@@ -534,7 +534,7 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 	if tt.FramePending() {
 		t.Fatal("expected zero pending frames when idle under Animation Style: Off")
 	}
-	a.applyAntigravityBinaryState(agentsvc.CodexBinaryState{
+	a.applyAntigravityBinaryState(agentsvc.ProviderBinaryState{
 		Driver:          agentsvc.EngineAntigravity,
 		Phase:           agentsvc.BinaryPhaseDownloading,
 		OperationID:     "agy-op-motion-off",
@@ -636,7 +636,7 @@ func TestCodexBinarySettingsRenderArtifacts(t *testing.T) {
 	a.setTestGateway(newFakeGateway(""))
 	a.prefs.Interface.Language = "zh-Hans"
 	a.settings.navigate(settingsCategoryIndex("agents"))
-	a.applyCodexBinaryState(agentsvc.CodexBinaryState{
+	a.applyCodexBinaryState(agentsvc.ProviderBinaryState{
 		Driver:            agentsvc.EngineCodex,
 		Installed:         true,
 		ExecutablePath:    "/opt/homebrew/bin/codex",
@@ -647,7 +647,7 @@ func TestCodexBinarySettingsRenderArtifacts(t *testing.T) {
 		CanInstallManaged: true,
 		Phase:             agentsvc.BinaryPhaseIdle,
 	})
-	a.applyAntigravityBinaryState(agentsvc.CodexBinaryState{
+	a.applyAntigravityBinaryState(agentsvc.ProviderBinaryState{
 		Driver:            agentsvc.EngineAntigravity,
 		Installed:         true,
 		ExecutablePath:    "/Users/example/.local/bin/agy",
@@ -665,7 +665,7 @@ func TestCodexBinarySettingsRenderArtifacts(t *testing.T) {
 
 	// 2. Light EN managed installs (Codex update available + Antigravity managed ready).
 	a.prefs.Interface.Language = "en"
-	a.applyCodexBinaryState(agentsvc.CodexBinaryState{
+	a.applyCodexBinaryState(agentsvc.ProviderBinaryState{
 		Driver:            agentsvc.EngineCodex,
 		Installed:         true,
 		ExecutablePath:    "/Users/example/Library/Application Support/Kong/tools/codex/0.169.0/bin/codex",
@@ -681,9 +681,9 @@ func TestCodexBinarySettingsRenderArtifacts(t *testing.T) {
 		CanUpdate:         true,
 		CanRemoveManaged:  true,
 		Phase:             agentsvc.BinaryPhaseIdle,
-		Config:            agentsvc.CodexBinaryConfig{Mode: agentsvc.BinaryModeManaged, Channel: agentsvc.BinaryChannelStable},
+		Config:            agentsvc.ProviderBinaryConfig{Mode: agentsvc.BinaryModeManaged, Channel: agentsvc.BinaryChannelStable},
 	})
-	a.applyAntigravityBinaryState(agentsvc.CodexBinaryState{
+	a.applyAntigravityBinaryState(agentsvc.ProviderBinaryState{
 		Driver:            agentsvc.EngineAntigravity,
 		Installed:         true,
 		ExecutablePath:    "/Users/example/Library/Application Support/Kong/tools/antigravity/1.5.11/antigravity",
@@ -697,14 +697,14 @@ func TestCodexBinarySettingsRenderArtifacts(t *testing.T) {
 		CanUpdate:         true,
 		CanRemoveManaged:  true,
 		Phase:             agentsvc.BinaryPhaseIdle,
-		Config:            agentsvc.CodexBinaryConfig{Mode: agentsvc.BinaryModeAuto, Channel: agentsvc.BinaryChannelStable},
+		Config:            agentsvc.ProviderBinaryConfig{Mode: agentsvc.BinaryModeAuto, Channel: agentsvc.BinaryChannelStable},
 	})
 	save("codex-bin-light-en-installed.png", tt)
 
 	// 3. Dark EN Antigravity downloading progress bar alongside ready Codex.
 	a.prefs.Interface.Scheme = 2
 	tt.SetDark(true)
-	a.applyCodexBinaryState(agentsvc.CodexBinaryState{
+	a.applyCodexBinaryState(agentsvc.ProviderBinaryState{
 		Driver:            agentsvc.EngineCodex,
 		Installed:         true,
 		ExecutablePath:    "/opt/homebrew/bin/codex",
@@ -715,7 +715,7 @@ func TestCodexBinarySettingsRenderArtifacts(t *testing.T) {
 		CanInstallManaged: true,
 		Phase:             agentsvc.BinaryPhaseIdle,
 	})
-	a.applyAntigravityBinaryState(agentsvc.CodexBinaryState{
+	a.applyAntigravityBinaryState(agentsvc.ProviderBinaryState{
 		Driver:            agentsvc.EngineAntigravity,
 		CanInstallManaged: true,
 		Phase:             agentsvc.BinaryPhaseDownloading,
@@ -723,7 +723,7 @@ func TestCodexBinarySettingsRenderArtifacts(t *testing.T) {
 		TargetVersion:     "1.5.11",
 		DownloadedBytes:   88_400_000,
 		TotalBytes:        226_000_000,
-		Config:            agentsvc.CodexBinaryConfig{Mode: agentsvc.BinaryModeAuto, Channel: agentsvc.BinaryChannelStable},
+		Config:            agentsvc.ProviderBinaryConfig{Mode: agentsvc.BinaryModeAuto, Channel: agentsvc.BinaryChannelStable},
 	})
 	save("codex-bin-dark-en-downloading.png", tt)
 
@@ -731,13 +731,13 @@ func TestCodexBinarySettingsRenderArtifacts(t *testing.T) {
 	a.prefs.Interface.Scheme = 1
 	a.prefs.Interface.Language = "zh-Hans"
 	tt.SetDark(false)
-	a.applyCodexBinaryState(agentsvc.CodexBinaryState{
+	a.applyCodexBinaryState(agentsvc.ProviderBinaryState{
 		Driver:            agentsvc.EngineCodex,
 		Installed:         false,
 		CanInstallManaged: true,
 		Phase:             agentsvc.BinaryPhaseIdle,
 	})
-	a.applyAntigravityBinaryState(agentsvc.CodexBinaryState{
+	a.applyAntigravityBinaryState(agentsvc.ProviderBinaryState{
 		Driver:            agentsvc.EngineAntigravity,
 		Installed:         false,
 		CanInstallManaged: true,
@@ -751,7 +751,7 @@ func TestCodexBinarySettingsRenderArtifacts(t *testing.T) {
 		InstalledPath: "/Users/example/.local/bin/kong",
 		OnPath:        true,
 	})
-	a.applyCodexBinaryState(agentsvc.CodexBinaryState{
+	a.applyCodexBinaryState(agentsvc.ProviderBinaryState{
 		Driver:           agentsvc.EngineCodex,
 		Installed:        true,
 		Source:           agentsvc.BinarySourceHomebrew,
@@ -759,7 +759,7 @@ func TestCodexBinarySettingsRenderArtifacts(t *testing.T) {
 		Compatibility:    "supported",
 		Phase:            agentsvc.BinaryPhaseIdle,
 	})
-	a.applyAntigravityBinaryState(agentsvc.CodexBinaryState{
+	a.applyAntigravityBinaryState(agentsvc.ProviderBinaryState{
 		Driver:           agentsvc.EngineAntigravity,
 		Installed:        true,
 		Source:           agentsvc.BinarySourceManaged,
@@ -768,7 +768,7 @@ func TestCodexBinarySettingsRenderArtifacts(t *testing.T) {
 		CanRemoveManaged: true,
 		Phase:            agentsvc.BinaryPhaseIdle,
 	})
-	a.applyExternalCLIBinaryState(agentsvc.CodexBinaryState{
+	a.applyExternalCLIBinaryState(agentsvc.ProviderBinaryState{
 		Driver:           agentsvc.EngineClaude,
 		Installed:        true,
 		Source:           agentsvc.BinarySourceNative,
@@ -779,13 +779,13 @@ func TestCodexBinarySettingsRenderArtifacts(t *testing.T) {
 		Compatibility:    "supported",
 		Phase:            agentsvc.BinaryPhaseIdle,
 	})
-	a.applyExternalCLIBinaryState(agentsvc.CodexBinaryState{
+	a.applyExternalCLIBinaryState(agentsvc.ProviderBinaryState{
 		Driver:            agentsvc.EngineOpenCode,
 		Installed:         false,
 		CanInstallManaged: true,
 		Phase:             agentsvc.BinaryPhaseIdle,
 	})
-	a.applyExternalCLIBinaryState(agentsvc.CodexBinaryState{
+	a.applyExternalCLIBinaryState(agentsvc.ProviderBinaryState{
 		Driver:           agentsvc.EnginePi,
 		Installed:        true,
 		Source:           agentsvc.BinarySourceNpm,
@@ -872,7 +872,7 @@ func TestKongCLIAndExternalCLIRuntimesUISettings(t *testing.T) {
 			agentsvc.EngineGrok:     {"/bin/sh", grokInstaller},
 			agentsvc.EnginePi:       {"/bin/sh", piInstaller},
 		},
-		OnExternalCLIBinaryStateChanged: func(st agentsvc.CodexBinaryState) {
+		OnExternalCLIBinaryStateChanged: func(st agentsvc.ProviderBinaryState) {
 			enqueue(func() { a.applyExternalCLIBinaryState(st) })
 		},
 		OnKongCLIStateChanged: func(st agentsvc.KongCLICommandState) {
@@ -1130,7 +1130,7 @@ func TestKongCLIAndExternalCLIRuntimesUISettings(t *testing.T) {
 
 	// 7. Verify external CLI active phase status copy names the target CLI (never bleeds "Codex CLI") and respects Motion Off.
 	a.motion = int(motionOff)
-	a.applyExternalCLIBinaryState(agentsvc.CodexBinaryState{
+	a.applyExternalCLIBinaryState(agentsvc.ProviderBinaryState{
 		Driver:    agentsvc.EngineClaude,
 		Installed: true,
 		Source:    agentsvc.BinarySourceNative,
@@ -1158,7 +1158,7 @@ func TestKongCLIAndExternalCLIRuntimesUISettings(t *testing.T) {
 		{agentsvc.EngineCursor, "2026.07.09"},
 		{agentsvc.EngineKimi, "0.9.1"},
 	} {
-		a.applyExternalCLIBinaryState(agentsvc.CodexBinaryState{
+		a.applyExternalCLIBinaryState(agentsvc.ProviderBinaryState{
 			Driver:           extra.driver,
 			Installed:        true,
 			Source:           agentsvc.BinarySourceNative,
@@ -1174,7 +1174,7 @@ func TestKongCLIAndExternalCLIRuntimesUISettings(t *testing.T) {
 }
 
 func TestKongCLIErrorLocalizationAndAPIErrorStripping(t *testing.T) {
-	if got := apiErrorMessage(kongd.NewAPIError(kongd.ErrCodeBadRequest, 400, "Custom detail")); got != "Custom detail" {
+	if got := apiErrorMessage(kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "Custom detail")); got != "Custom detail" {
 		t.Fatalf("expected apiErrorMessage to strip code/status prefix, got %q", got)
 	}
 

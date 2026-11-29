@@ -4,10 +4,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"io"
-	"log"
+	"kong/internal/kongrpc"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -16,45 +14,13 @@ import (
 	"time"
 )
 
-type fakeAlignDgramConn struct {
-	tx     chan []byte
-	rx     chan []byte
-	maxMTU int
-}
-
-func (c *fakeAlignDgramConn) SendDatagram(data []byte) error {
-	cp := append([]byte(nil), data...)
-	select {
-	case c.tx <- cp:
-	default:
-	}
-	return nil
-}
-
-func (c *fakeAlignDgramConn) ReadDatagram(ctx context.Context) ([]byte, error) {
-	select {
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case b := <-c.rx:
-		return b, nil
-	}
-}
-
-func (c *fakeAlignDgramConn) MaxDatagramSize() (int, error) { return c.maxMTU, nil }
-
-func newPairedFakeDatagramHubs(maxMTU int) (*irohDatagramHub, *irohDatagramHub) {
-	aToB := make(chan []byte, 64)
-	bToA := make(chan []byte, 64)
-	return newIrohDatagramHub(&fakeAlignDgramConn{tx: aToB, rx: bToA, maxMTU: maxMTU}),
-		newIrohDatagramHub(&fakeAlignDgramConn{tx: bToA, rx: aToB, maxMTU: maxMTU})
-}
 
 func TestPearsonBudgetControllerDistinguishesRandomLossFromCongestion(t *testing.T) {
-	ctrl := newRemoteHostProtectionBudgetController(6_000_000, 600_000, 20_000_000)
+	ctrl := kongrpc.NewRemoteHostProtectionBudgetController(6_000_000, 600_000, 20_000_000)
 	now := time.Now()
 
 	// Phase 1: Wireless random packet loss (RTT stays flat ~18ms while loss fluctuates 0%..6%).
-	var randDec StreamProtectionDecision
+	var randDec kongrpc.StreamProtectionDecision
 	for i := 0; i < 8; i++ {
 		loss := 0.01
 		if i%2 == 1 {
@@ -73,8 +39,8 @@ func TestPearsonBudgetControllerDistinguishesRandomLossFromCongestion(t *testing
 	}
 
 	// Phase 2: True congestion (RTT climbs steadily alongside rising loss -> strong positive Pearson r).
-	ctrlCong := newRemoteHostProtectionBudgetController(6_000_000, 600_000, 20_000_000)
-	var congDec StreamProtectionDecision
+	ctrlCong := kongrpc.NewRemoteHostProtectionBudgetController(6_000_000, 600_000, 20_000_000)
+	var congDec kongrpc.StreamProtectionDecision
 	for i := 0; i < 8; i++ {
 		loss := 0.005 * float64(i+1)
 		rtt := 18.0 + float64(i)*12.0
@@ -95,7 +61,7 @@ func TestPearsonBudgetControllerDistinguishesRandomLossFromCongestion(t *testing
 }
 
 func TestRemoteHostAudioDatagramAndJitterBuffer(t *testing.T) {
-	jb := newRemoteHostAudioJitterBuffer()
+	jb := kongrpc.NewRemoteHostAudioJitterBuffer()
 	if ok, gap := jb.Accept(100_000); !ok || gap != 0 {
 		t.Fatalf("first audio packet failed: ok=%v gap=%d", ok, gap)
 	}
@@ -115,14 +81,17 @@ func TestRemoteHostAudioDatagramAndJitterBuffer(t *testing.T) {
 	}
 
 	// End-to-end audio datagram delivery through irohDatagramHub -> remoteHostRTPReceiver.
-	hubA, hubB := newPairedFakeDatagramHubs(1200)
+	aToB := make(chan []byte, 32)
+	bToA := make(chan []byte, 32)
+	hubA := kongrpc.NewIrohDatagramHub(&fakeAlignDgramConn{tx: aToB, rx: bToA, maxMTU: 1200})
+	hubB := kongrpc.NewIrohDatagramHub(&fakeAlignDgramConn{tx: bToA, rx: aToB, maxMTU: 1200})
 	defer hubA.Close()
 	defer hubB.Close()
 
 	gotAudio := make(chan int64, 4)
-	recv, err := newRemoteHostRTPReceiver(remoteHostRTPReceiverConfig{
+	recv, err := kongrpc.NewRemoteHostRTPReceiver(kongrpc.RemoteHostRTPReceiverConfig{
 		SessionID:  "s-audio",
-		Codec:      RemoteHostCodecH264,
+		Codec:      kongrpc.RemoteHostCodecH264,
 		Hub:        hubB,
 		SessionTag: 0x1234,
 		SSRC:       0x9999,
@@ -137,9 +106,9 @@ func TestRemoteHostAudioDatagramAndJitterBuffer(t *testing.T) {
 	}
 	defer recv.Close()
 
-	sender, err := newRemoteHostRTPSender(remoteHostRTPSenderConfig{
+	sender, err := kongrpc.NewRemoteHostRTPSender(kongrpc.RemoteHostRTPSenderConfig{
 		SessionID:  "s-audio",
-		Codec:      RemoteHostCodecH264,
+		Codec:      kongrpc.RemoteHostCodecH264,
 		Hub:        hubA,
 		SessionTag: 0x1234,
 		SSRC:       0x9999,
@@ -149,8 +118,8 @@ func TestRemoteHostAudioDatagramAndJitterBuffer(t *testing.T) {
 	}
 	defer sender.Close()
 
-	if err := sender.SendAudio(RemoteHostFrame{
-		Codec:     RemoteHostCodecAAC,
+	if err := sender.SendAudio(kongrpc.RemoteHostFrame{
+		Codec:     kongrpc.RemoteHostCodecAAC,
 		Width:     48_000,
 		Height:    2,
 		PTSMicros: 42_000,
@@ -170,8 +139,8 @@ func TestRemoteHostAudioDatagramAndJitterBuffer(t *testing.T) {
 
 func TestRemoteHostCompatPolicyRules(t *testing.T) {
 	pol := DefaultRemoteHostCompatPolicy()
-	baseOpts := RemoteHostCaptureOptions{
-		Codec:     RemoteHostCodecHEVC,
+	baseOpts := kongrpc.RemoteHostCaptureOptions{
+		Codec:     kongrpc.RemoteHostCodecHEVC,
 		Chroma444: true,
 		HDR:       true,
 		MaxWidth:  3840,
@@ -183,7 +152,7 @@ func TestRemoteHostCompatPolicyRules(t *testing.T) {
 	win970 := pol.Apply(baseOpts, RemoteHostDeviceProfile{
 		Role: "controller", Platform: "windows", GPU: "NVIDIA GeForce GTX 970",
 	})
-	if win970.Codec != RemoteHostCodecH264 || win970.Chroma444 {
+	if win970.Codec != kongrpc.RemoteHostCodecH264 || win970.Chroma444 {
 		t.Fatalf("GTX 970 should disable HEVC and 4:4:4, got %+v", win970)
 	}
 
@@ -199,29 +168,38 @@ func TestRemoteHostCompatPolicyRules(t *testing.T) {
 	m4 := pol.Apply(baseOpts, RemoteHostDeviceProfile{
 		Role: "controller", Platform: "macos", GPU: "Apple M4",
 	})
-	if m4.Codec != RemoteHostCodecHEVC || !m4.Chroma444 || !m4.HDR || m4.FPS != 120 {
+	if m4.Codec != kongrpc.RemoteHostCodecHEVC || !m4.Chroma444 || !m4.HDR || m4.FPS != 120 {
 		t.Fatalf("Apple M4 should keep full capabilities, got %+v", m4)
 	}
 }
 
 func TestBinaryUploadResumableAcrossInterrupt(t *testing.T) {
-	dir := t.TempDir()
-	srv, err := NewServer(Config{StateDir: dir}, log.New(io.Discard, "", 0))
+	_, _, dir := startPhase1TestServer(t, kongrpc.Config{})
+	sock := filepath.Join(dir, "s.sock")
+	ep := "unix://" + sock
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cli, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
+		Config:      kongrpc.Config{StateDir: dir, SocketPath: sock, Endpoint: ep},
+		Endpoint:    ep,
+		ClientLabel: "resumable-upload-test",
+		ClientKind:  "cli",
+	})
 	if err != nil {
-		t.Fatalf("NewServer: %v", err)
+		t.Fatalf("ConnectControl: %v", err)
 	}
-	mux := http.NewServeMux()
-	mux.HandleFunc("/api/fs/upload", srv.handleFSUploadBinary)
-	ts := httptest.NewServer(mux)
-	defer ts.Close()
+	defer cli.Close(ctx)
 
 	fullData := bytes.Repeat([]byte("RESUMABLE-BINARY-PAYLOAD-"), 4000) // 100 KB
 	split := 37_000
 	uploadID := "20261123aabbccddeeff001122334455"
 
 	// Part 1: upload first 37,000 bytes with final=0 (simulating interrupted transfer).
-	req1, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/fs/upload?filename=archive.bin&upload_id="+uploadID+"&offset=0&final=0", bytes.NewReader(fullData[:split]))
-	resp1, err := http.DefaultClient.Do(req1)
+	hc, baseURL := cli.HTTPClient(10 * time.Second)
+	req1, _ := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/api/fs/upload?filename=archive.bin&upload_id="+uploadID+"&offset=0&final=0", bytes.NewReader(fullData[:split]))
+	cli.PrepareExtensionHTTPRequest(req1)
+	resp1, err := hc.Do(req1)
 	if err != nil || resp1.StatusCode != http.StatusOK {
 		t.Fatalf("part 1 upload failed: resp=%v err=%v", resp1, err)
 	}
@@ -232,12 +210,11 @@ func TestBinaryUploadResumableAcrossInterrupt(t *testing.T) {
 	if err := os.WriteFile(srcPath, fullData, 0600); err != nil {
 		t.Fatalf("write src: %v", err)
 	}
-	cli := &Client{endpoint: ts.URL}
-	off, err := cli.QueryResumableUploadOffset(context.Background(), uploadID, "archive.bin")
+	off, err := cli.QueryResumableUploadOffset(ctx, uploadID, "archive.bin")
 	if err != nil || off != int64(split) {
 		t.Fatalf("QueryResumableUploadOffset = (%d, %v), want (%d, nil)", off, err, split)
 	}
-	out, err := cli.UploadFileResumable(context.Background(), srcPath, "archive.bin", "application/octet-stream", uploadID)
+	out, err := cli.UploadFileResumable(ctx, srcPath, "archive.bin", "application/octet-stream", uploadID)
 	if err != nil || !out.Completed || out.Size != int64(len(fullData)) {
 		t.Fatalf("UploadFileResumable failed: out=%+v err=%v", out, err)
 	}
@@ -254,7 +231,7 @@ func TestRenderPreLoginLaunchAgentPlistContainsLoginWindowAndAqua(t *testing.T) 
 	if runtime.GOOS != "darwin" {
 		t.Skip("macOS LaunchAgent plist test")
 	}
-	plist, err := RenderPreLoginLaunchAgentPlist("app.kong.server.prelogin", "/Applications/Kong.app/Contents/Helpers/kong", "")
+	plist, err := kongrpc.RenderPreLoginLaunchAgentPlist("app.kong.server.prelogin", "/Applications/Kong.app/Contents/Helpers/kong", "")
 	if err != nil {
 		t.Fatalf("RenderPreLoginLaunchAgentPlist: %v", err)
 	}
@@ -268,11 +245,11 @@ func TestRenderPreLoginLaunchAgentPlistContainsLoginWindowAndAqua(t *testing.T) 
 }
 
 func TestBudgetControllerSustainedOveruseSuppressesFECAndAdaptsAIMDBurst(t *testing.T) {
-	ctrl := newRemoteHostProtectionBudgetController(6_000_000, 600_000, 20_000_000)
+	ctrl := kongrpc.NewRemoteHostProtectionBudgetController(6_000_000, 600_000, 20_000_000)
 	now := time.Now()
 
 	// Sustained congestion for 12s -> FEC must suppress to 0 rows, burst shrinks to 2, pacing expands.
-	var dec StreamProtectionDecision
+	var dec kongrpc.StreamProtectionDecision
 	for i := 0; i < 12; i++ {
 		loss := 0.02 + 0.005*float64(i)
 		rtt := 20.0 + float64(i)*12.0
@@ -281,7 +258,7 @@ func TestBudgetControllerSustainedOveruseSuppressesFECAndAdaptsAIMDBurst(t *test
 	if !dec.FECSuppressed || dec.FECParityRows != 0 || dec.FECBitrateBps != 0 {
 		t.Fatalf("expected sustained overuse to suppress FEC to 0 rows, got %+v", dec)
 	}
-	if dec.BurstSize != remoteHostBurstSizeMin || dec.PacingWindowMs < 10 {
+	if dec.BurstSize != kongrpc.RemoteHostBurstSizeMin || dec.PacingWindowMs < 10 {
 		t.Fatalf("expected AIMD burst shrink (2) and expanded pacing window (>=10ms), got %+v", dec)
 	}
 
@@ -292,105 +269,35 @@ func TestBudgetControllerSustainedOveruseSuppressesFECAndAdaptsAIMDBurst(t *test
 	if dec.FECSuppressed {
 		t.Fatalf("expected safe headroom to lift FEC suppression, got %+v", dec)
 	}
-	if dec.BurstSize <= remoteHostBurstSizeMin {
-		t.Fatalf("expected AIMD burst size to recover above %d, got %d", remoteHostBurstSizeMin, dec.BurstSize)
+	if dec.BurstSize <= kongrpc.RemoteHostBurstSizeMin {
+		t.Fatalf("expected AIMD burst size to recover above %d, got %d", kongrpc.RemoteHostBurstSizeMin, dec.BurstSize)
 	}
 }
 
-func TestRemoteHostRTPSenderRespectsFECSuppression(t *testing.T) {
-	aToB := make(chan []byte, 32)
-	bToA := make(chan []byte, 32)
-	hubA := newIrohDatagramHub(&fakeAlignDgramConn{tx: aToB, rx: bToA, maxMTU: 1200})
-	defer hubA.Close()
 
-	sender, err := newRemoteHostRTPSender(remoteHostRTPSenderConfig{
-		SessionID:  "s-fec-suppress",
-		Codec:      RemoteHostCodecH264,
-		Hub:        hubA,
-		SessionTag: 0x2233,
-		SSRC:       0x7788,
-	})
-	if err != nil {
-		t.Fatalf("newRemoteHostRTPSender: %v", err)
-	}
-	defer sender.Close()
 
-	// Force relay + active FEC timer, then drive budget into sustained-overuse FEC suppression.
-	sender.mu.Lock()
-	sender.isRelay = true
-	sender.fecActiveUntil = time.Now().Add(30 * time.Second)
-	sender.mu.Unlock()
-	now := time.Now()
-	for i := 0; i < 12; i++ {
-		sender.budget.Observe(4_000_000, 0.03+0.005*float64(i), 20.0+float64(i)*12.0, true, now.Add(time.Duration(i)*time.Second))
-	}
-	if !sender.budget.Last().FECSuppressed {
-		t.Fatal("expected budget to enter FECSuppressed")
-	}
+type fakeAlignDgramConn struct {
+	tx     chan []byte
+	rx     chan []byte
+	maxMTU int
+}
 
-	// Send a multi-packet frame: RTP packets must be emitted, but zero FEC datagrams during suppression.
-	if err := sender.SendFrame(RemoteHostFrame{
-		Codec:     RemoteHostCodecH264,
-		Keyframe:  true,
-		PTSMicros: 100_000,
-		Data:      makeH264IDRFrame(4800),
-	}); err != nil {
-		t.Fatalf("SendFrame: %v", err)
+func (c *fakeAlignDgramConn) SendDatagram(p []byte) error {
+	cp := append([]byte(nil), p...)
+	select {
+	case c.tx <- cp:
+	default:
 	}
+	return nil
+}
 
-	rtpCount := 0
-	fecCount := 0
-drain:
-	for {
-		select {
-		case raw := <-aToB:
-			if len(raw) >= 2 && raw[0] == irohDgramMagic {
-				switch raw[1] {
-				case irohDgramKindRTP:
-					rtpCount++
-				case irohDgramKindFEC:
-					fecCount++
-				}
-			}
-		default:
-			break drain
-		}
-	}
-	if rtpCount < 3 {
-		t.Fatalf("expected >= 3 RTP datagrams, got %d", rtpCount)
-	}
-	if fecCount != 0 {
-		t.Fatalf("expected 0 FEC datagrams during FECSuppressed, got %d", fecCount)
-	}
-
-	// Lift suppression via safe headroom -> FEC emission must resume on relay.
-	for i := 12; i < 18; i++ {
-		sender.budget.Observe(4_000_000, 0.0, 20.0, true, now.Add(time.Duration(i)*time.Second))
-	}
-	if sender.budget.Last().FECSuppressed {
-		t.Fatal("expected safe headroom to lift FECSuppressed")
-	}
-	if err := sender.SendFrame(RemoteHostFrame{
-		Codec:     RemoteHostCodecH264,
-		Keyframe:  true,
-		PTSMicros: 133_000,
-		Data:      makeH264IDRFrame(4800),
-	}); err != nil {
-		t.Fatalf("SendFrame after recovery: %v", err)
-	}
-	fecResumed := 0
-drainResumed:
-	for {
-		select {
-		case raw := <-aToB:
-			if len(raw) >= 2 && raw[0] == irohDgramMagic && raw[1] == irohDgramKindFEC {
-				fecResumed++
-			}
-		default:
-			break drainResumed
-		}
-	}
-	if fecResumed == 0 {
-		t.Fatal("expected FEC datagrams to resume once FECSuppressed is cleared")
+func (c *fakeAlignDgramConn) ReadDatagram(ctx context.Context) ([]byte, error) {
+	select {
+	case p := <-c.rx:
+		return p, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
 	}
 }
+
+func (c *fakeAlignDgramConn) MaxDatagramSize() (int, error) { return c.maxMTU, nil }

@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"strings"
 
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 )
 
 // LocalServerID identifies the active local macOS server entity in client UI state.
@@ -21,10 +21,10 @@ const LocalServerID = "local"
 type Client interface {
 	CallNode(ctx context.Context, nodeID, method string, params any, out any) (uint64, error)
 	CallNodeRaw(ctx context.Context, nodeID, method string, params any) (json.RawMessage, uint64, error)
-	Bootstrap(ctx context.Context) (kongd.BootstrapOutput, error)
+	Bootstrap(ctx context.Context) (kongrpc.BootstrapOutput, error)
 	DialRaw(ctx context.Context) (net.Conn, error)
 	PrepareExtensionHTTPRequest(req *http.Request)
-	RawClient() *kongd.Client
+	RawClient() *kongrpc.Client
 	HostID() string
 	Endpoint() string
 	Connected() bool
@@ -33,11 +33,11 @@ type Client interface {
 }
 
 type realGatewayClient struct {
-	cli *kongd.Client
+	cli *kongrpc.Client
 }
 
 // WrapKongdClient adapts a live *kongd.Client to Client.
-func WrapKongdClient(cli *kongd.Client) Client {
+func WrapKongdClient(cli *kongrpc.Client) Client {
 	if cli == nil {
 		return nil
 	}
@@ -69,13 +69,13 @@ func (g *realGatewayClient) CallNodeRaw(ctx context.Context, nodeID, method stri
 	return g.cli.CallNodeRaw(ctx, g.normalizeTargetNode(nodeID), method, params)
 }
 
-func (g *realGatewayClient) Bootstrap(ctx context.Context) (kongd.BootstrapOutput, error) {
+func (g *realGatewayClient) Bootstrap(ctx context.Context) (kongrpc.BootstrapOutput, error) {
 	if g == nil || g.cli == nil {
-		return kongd.BootstrapOutput{}, errors.New("gateway is not connected")
+		return kongrpc.BootstrapOutput{}, errors.New("gateway is not connected")
 	}
 	out, _, err := g.cli.Bootstrap(ctx)
 	if err != nil {
-		return kongd.BootstrapOutput{}, err
+		return kongrpc.BootstrapOutput{}, err
 	}
 	return out, nil
 }
@@ -94,7 +94,7 @@ func (g *realGatewayClient) PrepareExtensionHTTPRequest(req *http.Request) {
 	g.cli.PrepareExtensionHTTPRequest(req)
 }
 
-func (g *realGatewayClient) RawClient() *kongd.Client {
+func (g *realGatewayClient) RawClient() *kongrpc.Client {
 	if g == nil {
 		return nil
 	}

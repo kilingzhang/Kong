@@ -688,6 +688,31 @@ final class AppleCloudService: Service {
                 continuation.yield("icloud-ck-change")
             }
 
+            #if os(macOS)
+            let wsCenter = NSWorkspace.shared.notificationCenter
+            let sleepObserver = wsCenter.addObserver(
+                forName: NSWorkspace.willSleepNotification,
+                object: nil,
+                queue: nil
+            ) { _ in
+                continuation.yield("os-will-sleep")
+            }
+            let wakeObserver = wsCenter.addObserver(
+                forName: NSWorkspace.didWakeNotification,
+                object: nil,
+                queue: nil
+            ) { _ in
+                continuation.yield("os-did-wake")
+            }
+            let powerOffObserver = wsCenter.addObserver(
+                forName: NSWorkspace.willPowerOffNotification,
+                object: nil,
+                queue: nil
+            ) { _ in
+                continuation.yield("os-will-poweroff")
+            }
+            #endif
+
             continuation.onTermination = { _ in
                 monitor.cancel()
                 ckPushTask?.cancel()
@@ -695,6 +720,11 @@ final class AppleCloudService: Service {
                     NotificationCenter.default.removeObserver(obs)
                 }
                 NotificationCenter.default.removeObserver(acctObserver)
+                #if os(macOS)
+                wsCenter.removeObserver(sleepObserver)
+                wsCenter.removeObserver(wakeObserver)
+                wsCenter.removeObserver(powerOffObserver)
+                #endif
             }
             monitor.start(queue: queue)
         }

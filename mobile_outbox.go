@@ -188,12 +188,13 @@ func (a *app) enqueueMobileOutboxWithEngine(req agentTurnEnqueueReq) mobileOutbo
 		Effort:      effort,
 		SandboxMode: sandboxMode,
 		ServiceTier: serviceTier,
-		Attachments: cloneAgentStrings(atts),
-		Media:       cloneAgentMedia(media),
-		Skills:      cloneAgentSkills(skills),
-		Mentions:    cloneAgentMentions(mentions),
-		CreatedAtMs: time.Now().UnixMilli(),
-		State:       mobileOutboxStateQueued,
+		Attachments:     cloneAgentStrings(atts),
+		Media:           cloneAgentMedia(media),
+		Skills:          cloneAgentSkills(skills),
+		Mentions:        cloneAgentMentions(mentions),
+		CreatedAtMs:     time.Now().UnixMilli(),
+		State:           mobileOutboxStateQueued,
+		SkipTranslation: req.skipTranslation,
 	}
 	a.agent.mediaModals.outbox.entries = append(a.agent.mediaModals.outbox.entries, entry)
 	a.saveMobileOutbox()
@@ -399,20 +400,21 @@ func (a *app) dispatchMobileOutboxEntry(entry mobileOutboxEntry) {
 
 	dispatchOutbox := func(sendPrompt string) {
 		a.submitAgentTurn(agentTurnSubmitRequest{
-			SessionID:     entry.SessionID,
-			BlockID:       entry.BlockID,
-			Prompt:        sendPrompt,
-			Engine:        entry.Engine,
-			Model:         entry.Model,
-			Effort:        entry.Effort,
-			SandboxMode:   entry.SandboxMode,
-			ServiceTier:   entry.ServiceTier,
-			Attachments:   entry.Attachments,
-			Media:         entry.Media,
-			Skills:        entry.Skills,
-			Mentions:      entry.Mentions,
-			PreserveDraft: true,
-			OnStart:       onResult,
+			SessionID:       entry.SessionID,
+			BlockID:         entry.BlockID,
+			Prompt:          sendPrompt,
+			Engine:          entry.Engine,
+			Model:           entry.Model,
+			Effort:          entry.Effort,
+			SandboxMode:     entry.SandboxMode,
+			ServiceTier:     entry.ServiceTier,
+			Attachments:     entry.Attachments,
+			Media:           entry.Media,
+			Skills:          entry.Skills,
+			Mentions:        entry.Mentions,
+			PreserveDraft:   true,
+			SkipTranslation: entry.SkipTranslation,
+			OnStart:         onResult,
 		})
 	}
 	if !entry.SkipTranslation && a.translationEnabledFor(entry.SessionID, entry.Engine) {

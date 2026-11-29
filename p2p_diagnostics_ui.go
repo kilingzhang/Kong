@@ -10,7 +10,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"kong/internal/transport/p2p"
 	"kong/locales"
 )
@@ -93,15 +93,15 @@ func (a *app) runP2PDiagnosticsAsync() {
 		return
 	}
 	relays, disableDef := a.personalIrohRelaysSnapshot()
-	customRelay := kongd.EffectiveIrohRelayCSV(relays, a.server.prefsSync.draft.IrohRelayURL)
+	customRelay := kongrpc.EffectiveIrohRelayCSV(relays, a.server.prefsSync.draft.IrohRelayURL)
 	a.server.p2pDiag.p2pProbing = true
 	a.invalidateAllWindows()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		info, _ := kongd.SharedIrohClientStatus()
-		probes := kongd.ProbeIrohRelays(ctx, customRelay, disableDef, "")
-		pubAddrs, fakeIP := kongd.ClassifyIrohDirectAddrs(info.DirectAddrs)
+		info, _ := kongrpc.SharedIrohClientStatus()
+		probes := kongrpc.ProbeIrohRelays(ctx, customRelay, disableDef, "")
+		pubAddrs, fakeIP := kongrpc.ClassifyIrohDirectAddrs(info.DirectAddrs)
 		for _, pr := range probes {
 			if pr.FakeIP {
 				fakeIP = true
@@ -119,7 +119,7 @@ func (a *app) runP2PDiagnosticsAsync() {
 			HasPublicAddr:     hasPublic,
 			FakeIPTUNDetected: fakeIP,
 			HolePunchReady:    hasPublic,
-			Warnings:          kongd.BuildP2PProbeWarnings(info.RelayConnected, hasPublic, fakeIP, info.RelayURL, probes),
+			Warnings:          kongrpc.BuildP2PProbeWarnings(info.RelayConnected, hasPublic, fakeIP, info.RelayURL, probes),
 			RelayProbes:       probes,
 			ProbedAt:          time.Now().UTC(),
 		}
@@ -147,12 +147,12 @@ func p2pRelayHostLabel(raw string) string {
 	return strings.TrimSuffix(trimmed, ".")
 }
 
-func hostHasP2PRoute(rec kongd.HostRecord, conn serverConnState) bool {
+func hostHasP2PRoute(rec kongrpc.HostRecord, conn serverConnState) bool {
 	if strings.EqualFold(conn.transportKind, "p2p") {
 		return true
 	}
 	for _, ep := range rec.Endpoints {
-		if _, _, ok := kongd.ParseP2PTarget(ep); ok {
+		if _, _, ok := kongrpc.ParseP2PTarget(ep); ok {
 			return true
 		}
 	}
@@ -179,7 +179,7 @@ func (a *app) effectiveP2PProbeSnapshot() p2p.ProbeResult {
 		res.DirectAddrs = append([]string(nil), n.IrohDirectAddrs...)
 	}
 	if len(res.PublicAddrs) == 0 && len(res.DirectAddrs) > 0 {
-		pub, fake := kongd.ClassifyIrohDirectAddrs(res.DirectAddrs)
+		pub, fake := kongrpc.ClassifyIrohDirectAddrs(res.DirectAddrs)
 		res.PublicAddrs = pub
 		res.HasPublicAddr = len(pub) > 0
 		res.HolePunchReady = res.HasPublicAddr
@@ -195,7 +195,7 @@ func (a *app) effectiveP2PProbeSnapshot() p2p.ProbeResult {
 		res.FakeIPTUNDetected = true
 	}
 	if len(res.Warnings) == 0 && (res.IrohEndpointID != "" || len(res.RelayProbes) > 0) {
-		res.Warnings = kongd.BuildP2PProbeWarnings(res.RelayConnected, res.HasPublicAddr, res.FakeIPTUNDetected, res.IrohRelayURL, res.RelayProbes)
+		res.Warnings = kongrpc.BuildP2PProbeWarnings(res.RelayConnected, res.HasPublicAddr, res.FakeIPTUNDetected, res.IrohRelayURL, res.RelayProbes)
 	}
 	return res
 }
@@ -295,7 +295,7 @@ func (a *app) formatP2PDiagnosticsReport(probe p2p.ProbeResult) string {
 				state = "connected"
 			}
 		}
-		peerPub, peerFake := kongd.ClassifyIrohDirectAddrs(rec.IrohDirectAddrs)
+		peerPub, peerFake := kongrpc.ClassifyIrohDirectAddrs(rec.IrohDirectAddrs)
 		line := fmt.Sprintf("  - %s: state=%s rtt=%dms relay=%s peer_public=%d peer_fake_ip=%t disconnects=%d",
 			displayHostLabel(rec.Label), state, conn.rttMs, p2pRelayHostLabel(rec.IrohRelayURL), len(peerPub), peerFake, conn.disconnectCount)
 		if conn.lastDisconnectReason != "" {
@@ -412,13 +412,13 @@ func (a *app) renderP2PDiagRelaysSection(c *ui.Context, dc p2pDiagDialogCtx) {
 				ui.Text(c, tx.ServerP2PDiagNoProbes()).FontSize(12).TextColor(p.Muted)
 				return
 			}
-			activeHost := strings.ToLower(kongd.FormatIrohRelayHost(probe.IrohRelayURL))
+			activeHost := strings.ToLower(kongrpc.FormatIrohRelayHost(probe.IrohRelayURL))
 			for idx, pr := range probe.RelayProbes {
 				if idx > 0 {
 					ui.Box(c).FillWidth().Height(1).Background(t.Text.Alpha(.07))
 				}
-				host := kongd.FormatIrohRelayHost(pr.URL)
-				customMatch, isCustom := kongd.MatchCustomIrohRelay(pr.URL, personalRelays)
+				host := kongrpc.FormatIrohRelayHost(pr.URL)
+				customMatch, isCustom := kongrpc.MatchCustomIrohRelay(pr.URL, personalRelays)
 				displayLabel := host
 				if isCustom && strings.TrimSpace(customMatch.Name) != "" {
 					displayLabel = strings.TrimSpace(customMatch.Name)
@@ -486,7 +486,7 @@ func (a *app) renderP2PDiagPeersSection(c *ui.Context, dc p2pDiagDialogCtx) {
 	t, p, tx := dc.t, dc.p, dc.tx
 	s := &a.server
 	hosts := a.remoteHostsSnapshot()
-	var p2pHosts []kongd.HostRecord
+	var p2pHosts []kongrpc.HostRecord
 	for _, rec := range hosts {
 		conn, _ := a.remoteConnSnapshot(rec.ID)
 		if hostHasP2PRoute(rec, conn) {
@@ -519,7 +519,7 @@ func (a *app) renderP2PDiagPeersSection(c *ui.Context, dc p2pDiagDialogCtx) {
 				if conn.connected && conn.rttMs > 0 {
 					rttStr = fmt.Sprintf("%d ms", conn.rttMs)
 				}
-				peerPub, peerFake := kongd.ClassifyIrohDirectAddrs(rec.IrohDirectAddrs)
+				peerPub, peerFake := kongrpc.ClassifyIrohDirectAddrs(rec.IrohDirectAddrs)
 				var details []string
 				remoteProbe, hasRemoteProbe := s.p2pDiag.remoteP2PProbes[rec.ID]
 				relayHint := rec.IrohRelayURL

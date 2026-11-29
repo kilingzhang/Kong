@@ -2,7 +2,7 @@ package main
 
 import (
 	"errors"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"kong/internal/remoteview"
 	"sync/atomic"
 	"time"
@@ -10,8 +10,8 @@ import (
 
 type rdReadLoopHandle struct {
 	gen            uint64
-	client         *kongd.Client
-	stream         *kongd.RemoteHostStream
+	client         *kongrpc.Client
+	stream         *kongrpc.RemoteHostStream
 	activeSvcPtr   *atomic.Pointer[remoteview.Service]
 	telemetryFlags *atomic.Uint32
 	snapshot       bool
@@ -153,7 +153,7 @@ func (a *app) startRDTelemetryTicker(h rdReadLoopHandle, loopDone <-chan struct{
 	}()
 }
 
-func startRDDecodeWorker(stream *kongd.RemoteHostStream, keyframeMisses *atomic.Int32) (chan rdDecodeJob, <-chan struct{}) {
+func startRDDecodeWorker(stream *kongrpc.RemoteHostStream, keyframeMisses *atomic.Int32) (chan rdDecodeJob, <-chan struct{}) {
 	decodeQ := make(chan rdDecodeJob, 4)
 	decodeDone := make(chan struct{})
 	go func() {
@@ -228,7 +228,7 @@ func (a *app) handleRDStreamReadError(h rdReadLoopHandle, err error) {
 		st.switching = false
 		st.clearVideoSurface()
 		st.decoder.jpeg = nil
-		if !errors.Is(err, kongd.ErrRemoteHostStreamEnded) {
+		if !errors.Is(err, kongrpc.ErrRemoteHostStreamEnded) {
 			st.detail = err.Error()
 		} else {
 			st.detail = ""
@@ -239,7 +239,7 @@ func (a *app) handleRDStreamReadError(h rdReadLoopHandle, err error) {
 func enqueueRDFastPathDecode(
 	svc remoteview.Service,
 	decodeQ chan rdDecodeJob,
-	stream *kongd.RemoteHostStream,
+	stream *kongrpc.RemoteHostStream,
 	out remoteDesktopFrame,
 	readerDropWaitIDR *bool,
 ) {
@@ -287,7 +287,7 @@ sendJob:
 func (a *app) applyRDSlowPathFrame(
 	h rdReadLoopHandle,
 	out remoteDesktopFrame,
-	codec kongd.RemoteHostCodec,
+	codec kongrpc.RemoteHostCodec,
 	keyframeMisses *atomic.Int32,
 	svcConfigured *bool,
 ) {
@@ -313,7 +313,7 @@ func (a *app) applyRDSlowPathFrame(
 	if res.configured && res.decoded {
 		*svcConfigured = true
 		keyframeMisses.Store(0)
-	} else if !res.decoded && codec != kongd.RemoteHostCodecJPEG {
+	} else if !res.decoded && codec != kongrpc.RemoteHostCodecJPEG {
 		if keyframeMisses.Add(1) >= 2 {
 			go func() { _ = h.stream.RequestKeyframeReliable() }()
 		}

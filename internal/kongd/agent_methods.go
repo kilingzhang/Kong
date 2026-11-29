@@ -7,18 +7,19 @@ import (
 	"encoding/json"
 	"fmt"
 	"kong/internal/agentsvc"
+	"kong/internal/kongrpc"
 	"kong/internal/termsvc"
 	"strings"
 	"time"
 )
 
-var errAgentMethodUnhandled = &APIError{Code: "__unhandled__"}
+var errAgentMethodUnhandled = &kongrpc.APIError{Code: "__unhandled__"}
 
-func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, method string, payload json.RawMessage) (json.RawMessage, *APIError) {
+func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, method string, payload json.RawMessage) (json.RawMessage, *kongrpc.APIError) {
 	if s.agent == nil {
-		return nil, NewAPIError(ErrCodeInternal, 500, "codex service unavailable")
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, "codex service unavailable")
 	}
-	var principal Principal
+	var principal kongrpc.Principal
 	if cc != nil {
 		principal = cc.principal
 	}
@@ -30,48 +31,64 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 		return s.dispatchWorktreeAgentMethod(ctx, method, payload)
 	}
 
-	handlers := []func() (json.RawMessage, *APIError){
-		func() (json.RawMessage, *APIError) {
+	handlers := []func() (json.RawMessage, *kongrpc.APIError){
+		func() (json.RawMessage, *kongrpc.APIError) {
 			return s.dispatchAgentConfigProjectMethod(ctx, principal, method, payload)
 		},
-		func() (json.RawMessage, *APIError) { return s.dispatchAgentSessionMetaMethod(ctx, cc, method, payload) },
-		func() (json.RawMessage, *APIError) {
+		func() (json.RawMessage, *kongrpc.APIError) {
+			return s.dispatchAgentSessionMetaMethod(ctx, cc, method, payload)
+		},
+		func() (json.RawMessage, *kongrpc.APIError) {
 			return s.dispatchAgentSessionHydrateMethod(ctx, cc, method, payload)
 		},
-		func() (json.RawMessage, *APIError) {
+		func() (json.RawMessage, *kongrpc.APIError) {
 			return s.dispatchAgentSessionInspectMethod(ctx, cc, method, payload)
 		},
-		func() (json.RawMessage, *APIError) { return s.dispatchAgentTurnQueueMethod(ctx, method, payload) },
-		func() (json.RawMessage, *APIError) { return s.dispatchAgentTurnControlMethod(ctx, method, payload) },
-		func() (json.RawMessage, *APIError) { return s.dispatchAgentSidechatForkMethod(ctx, method, payload) },
-		func() (json.RawMessage, *APIError) { return s.dispatchAgentSessionMutationMethod(ctx, method, payload) },
-		func() (json.RawMessage, *APIError) { return s.dispatchAgentThreadsProfileMethod(ctx, method, payload) },
-		func() (json.RawMessage, *APIError) { return s.dispatchAgentGoalMethod(ctx, method, payload) },
-		func() (json.RawMessage, *APIError) { return s.dispatchAgentOrchestratorMethod(method, payload) },
-		func() (json.RawMessage, *APIError) { return s.dispatchAgentSwarmLifecycleMethod(ctx, method, payload) },
-		func() (json.RawMessage, *APIError) { return s.dispatchAgentSwarmBoardMethod(ctx, method, payload) },
+		func() (json.RawMessage, *kongrpc.APIError) {
+			return s.dispatchAgentTurnQueueMethod(ctx, method, payload)
+		},
+		func() (json.RawMessage, *kongrpc.APIError) {
+			return s.dispatchAgentTurnControlMethod(ctx, method, payload)
+		},
+		func() (json.RawMessage, *kongrpc.APIError) {
+			return s.dispatchAgentSidechatForkMethod(ctx, method, payload)
+		},
+		func() (json.RawMessage, *kongrpc.APIError) {
+			return s.dispatchAgentSessionMutationMethod(ctx, method, payload)
+		},
+		func() (json.RawMessage, *kongrpc.APIError) {
+			return s.dispatchAgentThreadsProfileMethod(ctx, method, payload)
+		},
+		func() (json.RawMessage, *kongrpc.APIError) { return s.dispatchAgentGoalMethod(ctx, method, payload) },
+		func() (json.RawMessage, *kongrpc.APIError) { return s.dispatchAgentOrchestratorMethod(method, payload) },
+		func() (json.RawMessage, *kongrpc.APIError) {
+			return s.dispatchAgentSwarmLifecycleMethod(ctx, method, payload)
+		},
+		func() (json.RawMessage, *kongrpc.APIError) {
+			return s.dispatchAgentSwarmBoardMethod(ctx, method, payload)
+		},
 	}
 	for _, h := range handlers {
 		if res, apiErr := h(); apiErr != errAgentMethodUnhandled {
 			return res, apiErr
 		}
 	}
-	return nil, NewAPIError(ErrCodeMethodNotFound, 404, fmt.Sprintf("unknown method %q", method))
+	return nil, kongrpc.NewAPIError(kongrpc.ErrCodeMethodNotFound, 404, fmt.Sprintf("unknown method %q", method))
 }
 
-func (s *Server) dispatchAgentConfigProjectMethod(ctx context.Context, principal Principal, method string, payload json.RawMessage) (json.RawMessage, *APIError) {
+func (s *Server) dispatchAgentConfigProjectMethod(ctx context.Context, principal kongrpc.Principal, method string, payload json.RawMessage) (json.RawMessage, *kongrpc.APIError) {
 	switch method {
 	case "agent.experimental.status":
 		return marshalResp(s.agent.ExperimentalStatus())
 
 	case "agent.experimental.configure":
 		if !canManageDevice(principal) {
-			return nil, NewAPIError(ErrCodeRefused, 403, "agent.experimental.configure requires a local owner or paired device.")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "agent.experimental.configure requires a local owner or paired device.")
 		}
 		var in agentsvc.ExperimentalConfig
 		if len(payload) > 0 {
 			if err := json.Unmarshal(payload, &in); err != nil {
-				return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+				return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
 			}
 		}
 		prev := s.agent.ExperimentalStatus().Config
@@ -90,7 +107,7 @@ func (s *Server) dispatchAgentConfigProjectMethod(ctx context.Context, principal
 		var in agentsvc.ArchivePolicyConfig
 		if len(payload) > 0 {
 			if err := json.Unmarshal(payload, &in); err != nil {
-				return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+				return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
 			}
 		}
 		prev := s.agent.ArchivePolicy()
@@ -104,13 +121,15 @@ func (s *Server) dispatchAgentConfigProjectMethod(ctx context.Context, principal
 
 	case "agent.memory_citations.read":
 		var entries []agentsvc.MemoryCitationEntryMeta
-		if err := json.Unmarshal(payload, &entries); err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		if len(payload) > 0 {
+			if err := json.Unmarshal(payload, &entries); err != nil {
+				return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
+			}
 		}
-		return marshalResp(agentsvc.ReadMemoryCitationSources(ctx, entries))
+		return marshalResp(s.agent.ReadMemoryCitationSources(ctx, entries))
 
 	case "agent.index.list":
-		var in AgentIndexListInput
+		var in kongrpc.AgentIndexListInput
 		if len(payload) > 0 && string(payload) != "null" {
 			_ = json.Unmarshal(payload, &in)
 		}
@@ -127,15 +146,6 @@ func (s *Server) dispatchAgentConfigProjectMethod(ctx context.Context, principal
 			"archived_sessions": wire.ArchivedSessions,
 		})
 
-	case "agent.session.first_user_messages":
-		var in struct {
-			SessionIDs []string `json:"session_ids"`
-		}
-		if err := json.Unmarshal(payload, &in); err != nil || len(in.SessionIDs) == 0 || len(in.SessionIDs) > agentsvc.FirstUserMessagesBatchLimit {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, fmt.Sprintf("session_ids must contain 1 to %d IDs", agentsvc.FirstUserMessagesBatchLimit))
-		}
-		return marshalResp(s.agent.FirstUserMessages(ctx, in.SessionIDs))
-
 	case "agent.project.add":
 		var in struct {
 			Name     string `json:"name"`
@@ -143,7 +153,7 @@ func (s *Server) dispatchAgentConfigProjectMethod(ctx context.Context, principal
 		}
 		if len(payload) > 0 {
 			if err := json.Unmarshal(payload, &in); err != nil {
-				return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+				return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
 			}
 		}
 		proj, snap, err := s.agent.AddProject(in.Name, in.RootPath)
@@ -160,7 +170,7 @@ func (s *Server) dispatchAgentConfigProjectMethod(ctx context.Context, principal
 			ProjectID string `json:"project_id"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ProjectID) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "project_id is required")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "project_id is required")
 		}
 		snap, err := s.agent.RemoveProject(in.ProjectID)
 		if err != nil {
@@ -189,7 +199,7 @@ func (s *Server) dispatchAgentConfigProjectMethod(ctx context.Context, principal
 			Pinned    bool   `json:"pinned"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ProjectID) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "project_id is required")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "project_id is required")
 		}
 		proj, snap, err := s.agent.SetProjectPinned(in.ProjectID, in.Pinned)
 		if err != nil {
@@ -206,7 +216,7 @@ func (s *Server) dispatchAgentConfigProjectMethod(ctx context.Context, principal
 			Scripts   []agentsvc.ProjectScript `json:"scripts"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ProjectID) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "project_id is required")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "project_id is required")
 		}
 		proj, snap, err := s.agent.SetProjectScripts(in.ProjectID, in.Scripts)
 		if err != nil {
@@ -262,10 +272,10 @@ type agentSessionCreatePayload struct {
 	InitialTurn       *agentSessionInitialTurnPayload `json:"initial_turn"`
 }
 
-func (s *Server) handleAgentSessionCreate(ctx context.Context, cc *controlConn, payload json.RawMessage) (json.RawMessage, *APIError) {
+func (s *Server) handleAgentSessionCreate(ctx context.Context, cc *controlConn, payload json.RawMessage) (json.RawMessage, *kongrpc.APIError) {
 	var in agentSessionCreatePayload
 	if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ProjectID) == "" {
-		return nil, NewAPIError(ErrCodeBadRequest, 400, "project_id is required")
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "project_id is required")
 	}
 	createOpts := agentsvc.CreateSessionOptions{
 		ProjectID:       in.ProjectID,
@@ -344,7 +354,7 @@ func (s *Server) handleAgentSessionCreate(ctx context.Context, cc *controlConn, 
 	return s.handleAgentSessionDirectCreate(ctx, cc, in, createOpts)
 }
 
-func (s *Server) handleAgentSessionDirectCreate(ctx context.Context, cc *controlConn, in agentSessionCreatePayload, createOpts agentsvc.CreateSessionOptions) (json.RawMessage, *APIError) {
+func (s *Server) handleAgentSessionDirectCreate(ctx context.Context, cc *controlConn, in agentSessionCreatePayload, createOpts agentsvc.CreateSessionOptions) (json.RawMessage, *kongrpc.APIError) {
 	sess, snap, err := s.agent.CreateSessionWithOptions(createOpts)
 	if err != nil {
 		return nil, mapAgentError(err)
@@ -377,7 +387,7 @@ func (s *Server) handleAgentSessionDirectCreate(ctx context.Context, cc *control
 		}
 		if err := s.ensureSessionWorkspaceReady(ctx, sess.ID); err != nil {
 			rollbackEmptySession()
-			return nil, NewAPIError(ErrCodeConflict, 409, err.Error())
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeConflict, 409, err.Error())
 		}
 		initTurnOpts := agentsvc.TurnOptions{
 			Engine:          in.InitialTurn.Engine,
@@ -405,7 +415,12 @@ func (s *Server) handleAgentSessionDirectCreate(ctx context.Context, cc *control
 				effEngine = strings.TrimSpace(in.Engine)
 			}
 			var transformed bool
-			initPrompt, transformed = s.translator.BeforeTurnSend(ctx, sess.ID, effEngine, initPrompt, in.InitialTurn.SkipTranslation)
+			var tErr error
+			initPrompt, transformed, tErr = s.translator.BeforeTurnSend(ctx, sess.ID, effEngine, initPrompt, in.InitialTurn.SkipTranslation)
+			if tErr != nil {
+				rollbackEmptySession()
+				return nil, kongrpc.NewAPIError(kongrpc.ErrCodeTranslationFailed, 502, tErr.Error())
+			}
 			if transformed && strings.TrimSpace(initTurnOpts.TitleSeed) == "" {
 				initTurnOpts.TitleSeed = in.InitialTurn.Prompt
 			}
@@ -423,7 +438,7 @@ func (s *Server) handleAgentSessionDirectCreate(ctx context.Context, cc *control
 	return marshalResp(resp)
 }
 
-func (s *Server) dispatchAgentSessionMetaMethod(ctx context.Context, cc *controlConn, method string, payload json.RawMessage) (json.RawMessage, *APIError) {
+func (s *Server) dispatchAgentSessionMetaMethod(ctx context.Context, cc *controlConn, method string, payload json.RawMessage) (json.RawMessage, *kongrpc.APIError) {
 	switch method {
 	case "agent.session.create":
 		return s.handleAgentSessionCreate(ctx, cc, payload)
@@ -434,7 +449,7 @@ func (s *Server) dispatchAgentSessionMetaMethod(ctx context.Context, cc *control
 			Title     string `json:"title"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "session_id is required")
 		}
 		sess, snap, err := s.agent.RenameSession(ctx, in.SessionID, in.Title)
 		if err != nil {
@@ -450,7 +465,7 @@ func (s *Server) dispatchAgentSessionMetaMethod(ctx context.Context, cc *control
 			SessionID string `json:"session_id"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "session_id is required")
 		}
 		sess, snap, err := s.agent.RegenerateSessionTitle(ctx, in.SessionID)
 		if err != nil {
@@ -466,7 +481,7 @@ func (s *Server) dispatchAgentSessionMetaMethod(ctx context.Context, cc *control
 			SessionID string `json:"session_id"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "session_id is required")
 		}
 		snap, err := s.agent.ArchiveSession(ctx, in.SessionID)
 		if err != nil {
@@ -487,7 +502,7 @@ func (s *Server) dispatchAgentSessionMetaMethod(ctx context.Context, cc *control
 			Pinned    bool   `json:"pinned"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "session_id is required")
 		}
 		sess, snap, err := s.agent.SetSessionPinned(in.SessionID, in.Pinned)
 		if err != nil {
@@ -504,7 +519,7 @@ func (s *Server) dispatchAgentSessionMetaMethod(ctx context.Context, cc *control
 			Settled   bool   `json:"settled"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "session_id is required")
 		}
 		sess, snap, err := s.agent.SetSessionSettled(in.SessionID, in.Settled)
 		if err != nil {
@@ -525,7 +540,7 @@ func (s *Server) dispatchAgentSessionMetaMethod(ctx context.Context, cc *control
 			OmitIndex bool   `json:"omit_index,omitempty"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "session_id is required")
 		}
 		sess, snap, err := s.agent.SetSessionUnread(in.SessionID, in.Unread)
 		if err != nil {
@@ -545,7 +560,7 @@ func (s *Server) dispatchAgentSessionMetaMethod(ctx context.Context, cc *control
 			Delta     int    `json:"delta"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "session_id is required")
 		}
 		sess, snap, err := s.agent.MovePinnedSession(in.SessionID, in.Delta)
 		if err != nil {
@@ -597,7 +612,7 @@ func (s *Server) hydrateSessionWithOverlaysAndKnownTurns(
 	return s.agent.HydrateSessionWithKnownTurnsAndOverlays(ctx, sessionID, known, skipPaginatedPrefix, hydrateOverlays)
 }
 
-func (s *Server) dispatchAgentSessionHydrateMethod(ctx context.Context, cc *controlConn, method string, payload json.RawMessage) (json.RawMessage, *APIError) {
+func (s *Server) dispatchAgentSessionHydrateMethod(ctx context.Context, cc *controlConn, method string, payload json.RawMessage) (json.RawMessage, *kongrpc.APIError) {
 	switch method {
 	case "agent.session.attach":
 		var in struct {
@@ -608,13 +623,13 @@ func (s *Server) dispatchAgentSessionHydrateMethod(ctx context.Context, cc *cont
 			KnownTurns  []agentsvc.KnownTurnFingerprint `json:"known_turns,omitempty"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "session_id is required")
 		}
 		sess, found := s.findActiveSession(in.SessionID)
 		if !found {
-			return nil, NewAPIError(ErrCodeNotFound, 404, agentsvc.ErrSessionNotFound.Error())
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeNotFound, 404, agentsvc.ErrSessionNotFound.Error())
 		}
-		if !in.Hydrate {
+		if !in.Hydrate && !overlayStoreHasNewerThanKnown(s.overlays, in.SessionID, in.KnownTurns) {
 			var goalCopy *agentsvc.GoalState
 			if sess.Schedulers.Goal != nil {
 				goalCopy = sess.Schedulers.Goal.Clone()
@@ -681,10 +696,10 @@ func (s *Server) dispatchAgentSessionHydrateMethod(ctx context.Context, cc *cont
 			KnownTurns []agentsvc.KnownTurnFingerprint `json:"known_turns,omitempty"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "session_id is required")
 		}
 		if _, found := s.findActiveSession(in.SessionID); !found {
-			return nil, NewAPIError(ErrCodeNotFound, 404, agentsvc.ErrSessionNotFound.Error())
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeNotFound, 404, agentsvc.ErrSessionNotFound.Error())
 		}
 		if cc != nil {
 			s.attachAgentSession(cc, in.SessionID)
@@ -702,7 +717,7 @@ func (s *Server) dispatchAgentSessionHydrateMethod(ctx context.Context, cc *cont
 			BudgetBytes  int    `json:"budget_bytes"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "session_id is required")
 		}
 		resp, err := s.agent.LoadOlderTurns(ctx, in.SessionID, in.BeforeTurnID, in.BudgetBytes)
 		if err != nil {
@@ -717,7 +732,7 @@ func (s *Server) dispatchAgentSessionHydrateMethod(ctx context.Context, cc *cont
 	}
 }
 
-func (s *Server) dispatchAgentSessionInspectMethod(ctx context.Context, cc *controlConn, method string, payload json.RawMessage) (json.RawMessage, *APIError) {
+func (s *Server) dispatchAgentSessionInspectMethod(ctx context.Context, cc *controlConn, method string, payload json.RawMessage) (json.RawMessage, *kongrpc.APIError) {
 	switch method {
 	case "agent.session.turn_items":
 		var in struct {
@@ -727,7 +742,7 @@ func (s *Server) dispatchAgentSessionInspectMethod(ctx context.Context, cc *cont
 			BudgetBytes  int    `json:"budget_bytes"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" || strings.TrimSpace(in.TurnID) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id and turn_id are required")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "session_id and turn_id are required")
 		}
 		resp, err := s.agent.LoadTurnItems(ctx, in.SessionID, in.TurnID, in.BeforeItemID, in.BudgetBytes)
 		if err != nil {
@@ -747,7 +762,7 @@ func (s *Server) dispatchAgentSessionInspectMethod(ctx context.Context, cc *cont
 			MaxBytes  int    `json:"max_bytes"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" || strings.TrimSpace(in.ItemID) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id and item_id are required")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "session_id and item_id are required")
 		}
 		resp, err := s.agent.LoadItemDetail(ctx, in.SessionID, in.TurnID, in.ItemID, in.Offset, in.MaxBytes)
 		if err != nil {
@@ -762,7 +777,7 @@ func (s *Server) dispatchAgentSessionInspectMethod(ctx context.Context, cc *cont
 			Limit       int    `json:"limit"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "session_id is required")
 		}
 		resp, err := s.agent.LoadCodexWireTrace(ctx, in.SessionID, in.AfterOffset, in.Limit)
 		if err != nil {
@@ -776,7 +791,7 @@ func (s *Server) dispatchAgentSessionInspectMethod(ctx context.Context, cc *cont
 			TurnIndex int    `json:"turn_index"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "session_id is required")
 		}
 		resp, err := s.agent.LoadCodexWireTraceTurn(ctx, in.SessionID, in.TurnIndex)
 		if err != nil {
@@ -790,7 +805,7 @@ func (s *Server) dispatchAgentSessionInspectMethod(ctx context.Context, cc *cont
 		}
 		if len(payload) > 0 {
 			if err := json.Unmarshal(payload, &in); err != nil {
-				return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+				return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
 			}
 		}
 		if cc != nil {

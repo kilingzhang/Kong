@@ -12,8 +12,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 )
 
 const sideChatContextMaxChars = 8000
@@ -197,7 +195,7 @@ func mergeBackTargetError(parent Session, sourceID string) error {
 
 func latestSideChatCompletedTurn(turns []HydrateTurn) int {
 	for index := len(turns) - 1; index >= 0; index-- {
-		if turns[index].Status == string(protocol.TurnStatusCompleted) {
+		if turns[index].Status == "completed" {
 			return index
 		}
 	}

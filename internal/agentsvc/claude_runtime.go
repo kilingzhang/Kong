@@ -345,7 +345,7 @@ func cloneClaudeStatus(st ClaudeStatus) ClaudeStatus {
 	out := st
 	out.Config = cloneClaudeConfig(st.Config)
 	if len(st.Models) > 0 {
-		out.Models = cloneModelOptions(st.Models)
+		out.Models = CloneModelOptions(st.Models)
 	}
 	if len(st.ModelRoutes) > 0 {
 		out.ModelRoutes = maps.Clone(st.ModelRoutes)
@@ -366,7 +366,7 @@ func cloneClaudeStatus(st ClaudeStatus) ClaudeStatus {
 		out.EffortCapSources = append([]ClaudeSettingsEffortSource(nil), st.EffortCapSources...)
 	}
 	if len(st.ProbedBaseModels) > 0 {
-		out.ProbedBaseModels = cloneModelOptions(st.ProbedBaseModels)
+		out.ProbedBaseModels = CloneModelOptions(st.ProbedBaseModels)
 	}
 	if st.UsageLimits != nil {
 		cpLim := *st.UsageLimits
@@ -423,7 +423,7 @@ func (s *Service) ClaudeStatusForInstance(ctx context.Context, instanceID string
 	return s.claudeStatusForInstanceLocked(instID, binSt, pluginDirs)
 }
 
-func (s *Service) claudeStatusForInstanceLocked(instID string, binSt CodexBinaryState, pluginDirs []string) ClaudeStatus {
+func (s *Service) claudeStatusForInstanceLocked(instID string, binSt ProviderBinaryState, pluginDirs []string) ClaudeStatus {
 	binPath := strings.TrimSpace(binSt.ExecutablePath)
 	version := strings.TrimSpace(binSt.InstalledVersion)
 
@@ -607,7 +607,7 @@ type claudeProbeFailureContext struct {
 	binPath    string
 	version    string
 	cfg        ClaudeConfig
-	binSt      CodexBinaryState
+	binSt      ProviderBinaryState
 	pluginDirs []string
 	refresh    *claudeStatusRefresh
 }
@@ -664,7 +664,7 @@ func (s *Service) refreshClaudeStatusOnce(ctx context.Context, instID string, re
 		err   error
 	)
 	if probeFn != nil {
-		probeEnv := buildClaudeProbeEnvWithConfigured(baseEnv, cfg.Env, cfgDir, s.stateDir)
+		probeEnv := BuildClaudeProbeEnvWithConfigured(baseEnv, cfg.Env, cfgDir, s.stateDir)
 		probe, err = probeFn(ctx, binPath, cfgDir, probeEnv)
 	} else {
 		probe, err = probeClaudeCapabilitiesWithOptions(ctx, binPath, cfgDir, s.stateDir, baseEnv, cfg.Env, pluginDirs)
@@ -724,7 +724,7 @@ func (s *Service) handleClaudeProbeFailure(ctx context.Context, fail claudeProbe
 	return ClaudeStatus{Installed: true, BinaryPath: fail.binPath, Version: fail.version, Error: err.Error()}, err
 }
 
-func buildClaudeStatusFromProbe(probe ClaudeCapabilitiesProbe, binSt CodexBinaryState, cfg ClaudeConfig, binPath, version string, now time.Time) ClaudeStatus {
+func buildClaudeStatusFromProbe(probe ClaudeCapabilitiesProbe, binSt ProviderBinaryState, cfg ClaudeConfig, binPath, version string, now time.Time) ClaudeStatus {
 	authStatus, acct, planLabel := classifyClaudeAuth(probe)
 	effVersion := firstNonEmptyString(probe.Version, version)
 	models := mergeClaudeModelsForVersion(probe.Models, cfg.CustomModels, effVersion, probe.GlobalMaxEffort, probe.EffortCaps, probe.EffortCapSources...)

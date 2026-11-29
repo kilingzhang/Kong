@@ -2,6 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo"
+	"kong/internal/kongrpc"
 )
 
 import (
@@ -19,7 +20,6 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
 	"kong/internal/citation"
-	"kong/internal/kongd"
 	"kong/internal/testpreview"
 	"kong/locales"
 )
@@ -532,7 +532,7 @@ func TestTranslationUISettingsCard(t *testing.T) {
 	a.subsystems.translation.draftsTargetID = localServerID
 	a.subsystems.translation.testProbe.models = []string{"auto/deepseek-v4.1-flash", "gpt-4o-mini"}
 	a.subsystems.translation.autoResolvedModel = "auto/deepseek-v4.1-flash"
-	a.subsystems.extUI.catalog = kongd.BuiltInExtensionCatalog()
+	a.subsystems.extUI.catalog = kongrpc.BuiltInExtensionCatalog()
 	tx := a.msg()
 
 	tt := ui.NewTester(func(c *ui.Context) {
@@ -797,18 +797,33 @@ func TestTranslationUIComposerSubmitPreservesDraftOnFailClosed(t *testing.T) {
 	a.prefs.Translation.BaseURL = "http://127.0.0.1:1/v1"
 	a.prefs.Translation.Model = "m1"
 
-	// Server-hosted translation fails closed on unreachable local translation gateway:
-	// the gateway rejects agent.turn.enqueue / agent.turn.start with an error, and
-	// the stateless client must preserve the user's unsent draft.
+	// Server-hosted translation fails closed with ErrCodeTranslationFailed when translation
+	// gateway hits quota/offline: agent.turn.* rejects without starting a turn, preserves
+	// the user's unsent draft, lights up the composer error bar with Retry + Send Original,
+	// and clicking Send Original forwards skip_translation: true.
+	var startSkipFlags []bool
 	if fg, ok := a.gateway().(*FakeGateway); ok {
 		failTrans := func(_ context.Context, _ string, _ json.RawMessage) (any, error) {
-			return nil, fmt.Errorf("translation gateway unreachable: dial tcp 127.0.0.1:1: connection refused")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeTranslationFailed, 502, "HTTP 429: usage limit reached")
 		}
 		fg.Handle("agent.turn.enqueue", failTrans)
-		fg.Handle("agent.turn.start", failTrans)
+		fg.Handle("agent.turn.start", func(_ context.Context, _ string, raw json.RawMessage) (any, error) {
+			var in struct {
+				SkipTranslation bool `json:"skip_translation"`
+			}
+			_ = json.Unmarshal(raw, &in)
+			startSkipFlags = append(startSkipFlags, in.SkipTranslation)
+			if !in.SkipTranslation {
+				return nil, kongrpc.NewAPIError(kongrpc.ErrCodeTranslationFailed, 502, "HTTP 429: usage limit reached")
+			}
+			return map[string]any{
+				"session": sess,
+				"turn_id": "t-skip-ok",
+			}, nil
+		})
 	}
 
-	// 1. Running session -> Queue button click preserves draft on fail-closed error.
+	// 1. Running session -> Queue button click preserves draft on fail-closed error and shows error bar.
 	pv := a.agent.ensurePaneView(blkID)
 	pv.draft = "这段运行中草稿在翻译失败时绝不能被清空"
 	tt.Frame()
@@ -819,8 +834,12 @@ func TestTranslationUIComposerSubmitPreservesDraftOnFailClosed(t *testing.T) {
 	if pv.draft != "这段运行中草稿在翻译失败时绝不能被清空" {
 		t.Fatalf("expected pv.draft preserved after Queue fail-closed submit, got %q", pv.draft)
 	}
+	if !strings.Contains(pv.transUI.transErr, "HTTP 429: usage limit reached") {
+		t.Fatalf("expected pv.transUI.transErr populated after Queue fail-closed submit, got %q", pv.transUI.transErr)
+	}
 
-	// 2. Idle session -> Send button click preserves draft on fail-closed error.
+	// 2. Idle session -> Send button click preserves draft, keeps status idle (not session turnError),
+	// renders Retry + Send Original, and Send Original sends skip_translation=true.
 	sv := a.agent.ensureSessionView(sess.ID)
 	sv.status = "idle"
 	a.setAgentSessionStatus(sess.ID, "idle", "")
@@ -833,6 +852,22 @@ func TestTranslationUIComposerSubmitPreservesDraftOnFailClosed(t *testing.T) {
 	tt.Frame()
 	if pv.draft != "这段空闲草稿在翻译失败时绝不能被清空" {
 		t.Fatalf("expected pv.draft preserved after Send fail-closed submit, got %q", pv.draft)
+	}
+	if sv.turnError != "" || sv.status != "idle" {
+		t.Fatalf("expected translation failure not to populate generic session turnError or leave error status, got status=%q err=%q", sv.status, sv.turnError)
+	}
+	if !strings.Contains(strings.Join(tt.Texts(), "\n"), "HTTP 429: usage limit reached") {
+		t.Fatalf("expected composer translation error bar to render error reason, texts=%v", tt.Texts())
+	}
+	if err := tt.Click(a.msg().ChatTransSkipAndSend()); err != nil {
+		t.Fatalf("click Send Original button: %v (texts=%v)", err, tt.Texts())
+	}
+	tt.Frame()
+	if len(startSkipFlags) != 2 || startSkipFlags[0] || !startSkipFlags[1] {
+		t.Fatalf("expected skip_translation sequence [false, true], got %v", startSkipFlags)
+	}
+	if pv.transUI.transErr != "" || pv.draft != "" {
+		t.Fatalf("expected composer error and draft cleared after Send Original, transErr=%q draft=%q", pv.transUI.transErr, pv.draft)
 	}
 }
 
@@ -1051,12 +1086,12 @@ func TestSelectionToolbarPluginRegistryAndTranslateAction(t *testing.T) {
 	_, a, tt, _, sess, blkID := newM2AppHarness(t, nil)
 	gw := newFakeGateway("host:tr-sel")
 	gw.Handle("plugin.translation.translate", func(_ context.Context, _ string, params json.RawMessage) (any, error) {
-		var in kongd.MeshTranslateInvokeInput
+		var in kongrpc.MeshTranslateInvokeInput
 		_ = json.Unmarshal(params, &in)
 		if in.Op == "to_english" {
-			return kongd.MeshTranslateInvokeOutput{Translated: "Fix the nil pointer check in main.go"}, nil
+			return kongrpc.MeshTranslateInvokeOutput{Translated: "Fix the nil pointer check in main.go"}, nil
 		}
-		return kongd.MeshTranslateInvokeOutput{
+		return kongrpc.MeshTranslateInvokeOutput{
 			Translated:  "我明白了，你想要一个人也能有团队协作的感觉。",
 			ReadingText: "我明白了，你想要一个人也能有团队协作的感觉。",
 			Phrases: []agentsvc.TranslationPhrase{
@@ -1236,7 +1271,7 @@ func TestTranslationHoverButtonSendsForceFalseAndAdvancedCacheRowClears(t *testi
 		hoverCalls int
 	)
 	a.gw.client.(*FakeGateway).Handle("plugin.translation.retranslate_item", func(_ context.Context, _ string, params json.RawMessage) (any, error) {
-		var in kongd.TranslationRetranslateInput
+		var in kongrpc.TranslationRetranslateInput
 		_ = json.Unmarshal(params, &in)
 		mu.Lock()
 		gotForce = in.Force
@@ -1311,7 +1346,7 @@ func TestTranslationHoverButtonSendsForceFalseAndAdvancedCacheRowClears(t *testi
 		cacheMu.Lock()
 		n := cachedCount
 		cacheMu.Unlock()
-		return kongd.TranslationCacheStatsOutput{Entries: n}, nil
+		return kongrpc.TranslationCacheStatsOutput{Entries: n}, nil
 	})
 	gw2.Handle("plugin.translation.cache.clear", func(_ context.Context, _ string, _ json.RawMessage) (any, error) {
 		cacheMu.Lock()
@@ -1319,7 +1354,7 @@ func TestTranslationHoverButtonSendsForceFalseAndAdvancedCacheRowClears(t *testi
 		cachedCount = 0
 		clearedCount++
 		cacheMu.Unlock()
-		return kongd.TranslationCacheClearOutput{Cleared: n}, nil
+		return kongrpc.TranslationCacheClearOutput{Cleared: n}, nil
 	})
 	a2.setTestGateway(gw2)
 	a2.prefs.Interface.Language = "zh-Hans"
@@ -1512,7 +1547,7 @@ func TestSelectionTranslationCancelsRPCOnDismiss(t *testing.T) {
 		if cur == 1 {
 			select {
 			case <-releaseFirst:
-				return kongd.MeshTranslateInvokeOutput{
+				return kongrpc.MeshTranslateInvokeOutput{
 					Translated:  "资源超限诊断：缓存未及时释放。",
 					ReadingText: "资源超限诊断：缓存未及时释放。",
 				}, nil

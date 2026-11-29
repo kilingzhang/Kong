@@ -35,6 +35,16 @@ const (
 	LoaderMatrixFigure8
 	// LoaderMatrixGlider is a 7x7 LED matrix running Conway's Game of Life glider on a toroidal grid.
 	LoaderMatrixGlider
+	// LoaderMatrixConstellation is a 7x7 LED matrix with a 6-node neural constellation and traveling pulses.
+	LoaderMatrixConstellation
+	// LoaderMatrixRadar is a 7x7 LED matrix with a clockwise radar sweep beam lighting target blips.
+	LoaderMatrixRadar
+	// LoaderMatrixTranslate is a 7x7 LED matrix with a vertical scanline wiping between "A" and "文".
+	LoaderMatrixTranslate
+	// LoaderMatrixSort is a 7x7 LED matrix sorting a 7-column bar chart with active comparison pairs.
+	LoaderMatrixSort
+	// LoaderMatrixLaunch is a 7x7 LED matrix with a launchpad base and vertical rocket liftoff.
+	LoaderMatrixLaunch
 
 	loaderKindCount
 )
@@ -56,6 +66,11 @@ var sessionLoaderLibrary = []LoaderKind{
 	LoaderMatrixArrow,
 	LoaderMatrixFigure8,
 	LoaderMatrixGlider,
+	LoaderMatrixConstellation,
+	LoaderMatrixRadar,
+	LoaderMatrixTranslate,
+	LoaderMatrixSort,
+	LoaderMatrixLaunch,
 }
 
 // SessionLoaders returns all loading animations available to the session event stream.
@@ -90,29 +105,57 @@ func (k LoaderKind) String() string {
 		return "matrix-figure8"
 	case LoaderMatrixGlider:
 		return "matrix-glider"
+	case LoaderMatrixConstellation:
+		return "matrix-constellation"
+	case LoaderMatrixRadar:
+		return "matrix-radar"
+	case LoaderMatrixTranslate:
+		return "matrix-translate"
+	case LoaderMatrixSort:
+		return "matrix-sort"
+	case LoaderMatrixLaunch:
+		return "matrix-launch"
 	default:
 		return "orbit"
 	}
 }
 
 // SessionLoaderForID deterministically selects a loader from the session
-// loading library for sessionID: fixed for a given session, uniformly
-// randomized across distinct sessions.
+// loading library for sessionID: fixed for a given session, keeping
+// sessionLoaderLibrary[0] (LoaderOrbit) at a fixed 1/3 probability regardless of
+// library size while distributing the remaining 2/3 uniformly across the rest.
 func SessionLoaderForID(sessionID string) LoaderKind {
 	if sessionID == "" || len(sessionLoaderLibrary) == 0 {
 		return LoaderOrbit
 	}
+	return selectSessionLoader(sessionHash64(sessionID), sessionLoaderLibrary)
+}
+
+func sessionHash64(sessionID string) uint64 {
 	h := fnv.New64a()
 	_, _ = h.Write([]byte(sessionID))
 	// SplitMix64 avalanche finalizer so sequential or prefix-sharing session IDs
-	// distribute uniformly across the library instead of clumping.
+	// distribute uniformly instead of clumping.
 	x := h.Sum64()
 	x ^= x >> 30
 	x *= 0xbf58476d1ce4e5b9
 	x ^= x >> 27
 	x *= 0x94d049bb133111eb
 	x ^= x >> 31
-	return sessionLoaderLibrary[int(x%uint64(len(sessionLoaderLibrary)))]
+	return x
+}
+
+func selectSessionLoader(x uint64, library []LoaderKind) LoaderKind {
+	if len(library) == 0 {
+		return LoaderOrbit
+	}
+	if len(library) == 1 || x%3 == 0 {
+		return library[0]
+	}
+	// Divide out the mod-3 residue before indexing the remaining loaders so
+	// multiples of 3 in len(library)-1 never introduce zero-weight buckets.
+	rest := library[1:]
+	return rest[int((x/3)%uint64(len(rest)))]
 }
 
 // RenderLoader renders the specified animation from Kong's loading library.
@@ -138,6 +181,16 @@ func RenderLoader(c *ui.Context, kind LoaderKind, size float32, dark bool, p Pal
 		return RenderMatrixFigure8Loader(c, size, dark, p, disableMotion)
 	case LoaderMatrixGlider:
 		return RenderMatrixGliderLoader(c, size, dark, p, disableMotion)
+	case LoaderMatrixConstellation:
+		return RenderMatrixConstellationLoader(c, size, dark, p, disableMotion)
+	case LoaderMatrixRadar:
+		return RenderMatrixRadarLoader(c, size, dark, p, disableMotion)
+	case LoaderMatrixTranslate:
+		return RenderMatrixTranslateLoader(c, size, dark, p, disableMotion)
+	case LoaderMatrixSort:
+		return RenderMatrixSortLoader(c, size, dark, p, disableMotion)
+	case LoaderMatrixLaunch:
+		return RenderMatrixLaunchLoader(c, size, dark, p, disableMotion)
 	default:
 		return RenderOrbitSpinner(c, size, dark, p, disableMotion)
 	}

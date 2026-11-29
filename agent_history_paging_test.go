@@ -9,10 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
-
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 )
 
 func TestAgentOlderTurnsPrependAndControlState(t *testing.T) {
@@ -90,10 +88,10 @@ func TestAgentOlderTurnsPrependAndControlState(t *testing.T) {
 }
 
 func TestAgentErrIsMethodNotFound(t *testing.T) {
-	if !agentErrIsMethodNotFound(&kongd.APIError{Code: kongd.ErrCodeMethodNotFound, Status: 404, Message: "unknown method"}) {
+	if !agentErrIsMethodNotFound(&kongrpc.APIError{Code: kongrpc.ErrCodeMethodNotFound, Status: 404, Message: "unknown method"}) {
 		t.Fatal("expected the structured method_not_found error to be detected")
 	}
-	if agentErrIsMethodNotFound(&kongd.APIError{Code: kongd.ErrCodeTimeout, Status: 504}) {
+	if agentErrIsMethodNotFound(&kongrpc.APIError{Code: kongrpc.ErrCodeTimeout, Status: 504}) {
 		t.Fatal("a timeout must stay a normal error")
 	}
 	if agentErrIsMethodNotFound(errors.New("unknown method")) {
@@ -173,19 +171,19 @@ func TestAgentPullFallbackAutoRecoversProseToolStepsAndOmittedSteps(t *testing.T
 	fullCmdOutput := "PASS: TestCodexPullFallback Verified Output Line 1\nPASS: Line 2"
 
 	var h *agentTestHarness
-	h = newAgentTestHarness(t, func(_ *testMockTransport, req protocol.Request) (protocol.Response, error) {
+	h = newAgentTestHarness(t, func(_ *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
 		switch req.Method {
 		case "thread/list":
 			thr := mockThreadPayload("thr-ui-pull", h.repoDir)
 			thr["name"] = "Repository status review"
 			b, _ := json.Marshal(map[string]any{"data": []any{thr}})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "thread/read":
 			thr := mockThreadPayload("thr-ui-pull", h.repoDir)
 			thr["historyMode"] = "paginated"
 			thr["turns"] = []any{}
 			b, _ := json.Marshal(map[string]any{"thread": thr})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "thread/items/list":
 			b, _ := json.Marshal(map[string]any{
 				"data": []any{
@@ -220,9 +218,9 @@ func TestAgentPullFallbackAutoRecoversProseToolStepsAndOmittedSteps(t *testing.T
 					},
 				},
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		}
-		return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
 	})
 
 	a := newApp()

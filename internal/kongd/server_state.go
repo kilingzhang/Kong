@@ -5,6 +5,7 @@ package kongd
 import (
 	"context"
 	"kong/internal/agentsvc"
+	"kong/internal/kongrpc"
 	"net/http"
 	"sync"
 	"time"
@@ -36,12 +37,13 @@ type meshOptOutState struct {
 }
 
 type meshSyncState struct {
-	meshBackend           meshRegistrarBackend
-	meshRegistrar         *meshRegistrar
-	tailscaleMesh         *tailscaleMeshSync
-	lastNodeCardDigest    string
-	lastNodeCardUpdatedMs int64
-	meshSecretMu          sync.Mutex
+	meshBackend             meshRegistrarBackend
+	meshRegistrar           *meshRegistrar
+	tailscaleMesh           *tailscaleMeshSync
+	lastNodeCardDigest      string
+	lastNodeCardUpdatedMs   int64
+	lastNodeCardHeartbeatMs int64
+	meshSecretMu            sync.Mutex
 }
 
 type configDocStore struct {
@@ -51,8 +53,8 @@ type configDocStore struct {
 	nodeSecretsLoaded     bool
 	nodeSecrets           nodeSecretsFile
 	workspaceLayoutLoaded bool
-	workspaceLayout       WorkspaceLayoutDocument
-	onMeshProfileUpdated  func(MeshProfile)
+	workspaceLayout       kongrpc.WorkspaceLayoutDocument
+	onMeshProfileUpdated  func(kongrpc.MeshProfile)
 }
 
 type agentSubscriptionState struct {
@@ -68,13 +70,16 @@ type agentSubscriptionState struct {
 }
 
 type serverLifecycleState struct {
-	stopping            bool
-	shutdownCh          chan struct{}
-	stopOnce            sync.Once
-	sawClient           bool
-	emptySince          time.Time
-	listenStartedAt     time.Time
-	exitEmptyOverrides  exitEmptyTiming
+	stopping               bool
+	shutdownCh             chan struct{}
+	stopOnce               sync.Once
+	sawClient              bool
+	emptySince             time.Time
+	listenStartedAt        time.Time
+	exitEmptyOverrides     exitEmptyTiming
+	stopReason             string
+	presenceState          kongrpc.NodePresenceState
+	presenceChangedMs      int64
 	artideckUpdateRequests chan struct{}
 	artideckIdleSignals    chan struct{}
 	artideckUpdateContext  context.Context

@@ -10,6 +10,35 @@ import (
 	"time"
 )
 
+// QueuedTurnPromptTransform transforms a queued prompt right when it leaves the
+// queue to be dispatched or steered to a provider.
+type QueuedTurnPromptTransform func(ctx context.Context, sessionID, engine, prompt string, skipTranslation bool) (sentPrompt string, transformed bool, err error)
+
+// SetQueuedTurnPromptTransform registers an optional prompt transformer invoked
+// only when a queued turn is actually dispatched or steered (not while waiting
+// in the queue).
+func (s *Service) SetQueuedTurnPromptTransform(fn QueuedTurnPromptTransform) {
+	if s == nil {
+		return
+	}
+	s.queue.queueMu.Lock()
+	s.queue.beforeSend = fn
+	s.queue.queueMu.Unlock()
+}
+
+func (s *Service) transformQueuedTurnPrompt(ctx context.Context, sessionID, engine, prompt string, skip bool) (string, bool, error) {
+	if s == nil || skip {
+		return prompt, false, nil
+	}
+	s.queue.queueMu.Lock()
+	fn := s.queue.beforeSend
+	s.queue.queueMu.Unlock()
+	if fn == nil {
+		return prompt, false, nil
+	}
+	return fn(ctx, sessionID, engine, prompt, skip)
+}
+
 func (qt QueuedTurn) toTurnOptions() TurnOptions {
 	opts := TurnOptions{
 		Engine:          qt.Engine,
@@ -23,6 +52,7 @@ func (qt QueuedTurn) toTurnOptions() TurnOptions {
 		Mentions:        slices.Clone(qt.Mentions),
 		ScheduledTaskID: qt.ScheduledTaskID,
 		FreshContext:    qt.FreshContext,
+		SkipTranslation: qt.SkipTranslation,
 	}
 	if extra := strings.TrimSpace(qt.ExtraContext); extra != "" {
 		opts.UserTurnContext = append(opts.UserTurnContext, extra)
@@ -47,6 +77,7 @@ func (qt QueuedTurn) toStartTurnOptions(sessionID string) StartTurnOptions {
 		ScheduledTaskID: qt.ScheduledTaskID,
 		FreshContext:    qt.FreshContext,
 		ExtraContext:    qt.ExtraContext,
+		SkipTranslation: qt.SkipTranslation,
 	}
 }
 
@@ -126,11 +157,12 @@ func (s *Service) enqueueSchedulerWakeTurn(sessionID, prompt string, opts TurnOp
 		return ErrSessionNotFound
 	}
 	qt := QueuedTurn{
-		ID:          newID("qturn"),
-		CreatedAtMs: time.Now().UnixMilli(),
-		Prompt:      prompt,
-		RuntimeMode: strings.TrimSpace(opts.RuntimeMode),
-		Priority:    true,
+		ID:              newID("qturn"),
+		CreatedAtMs:     time.Now().UnixMilli(),
+		Prompt:          prompt,
+		RuntimeMode:     strings.TrimSpace(opts.RuntimeMode),
+		Priority:        true,
+		SkipTranslation: true,
 	}
 	s.queue.queueMu.Lock()
 	if !s.resourceTurnAllowed(sessionID, "") {
@@ -238,11 +270,19 @@ func (s *Service) EnqueueTurn(ctx context.Context, opts StartTurnOptions) (Enque
 			Mentions:        cleanMentions,
 			ScheduledTaskID: opts.ScheduledTaskID,
 			FreshContext:    opts.FreshContext,
+			SkipTranslation: opts.SkipTranslation,
 		}
 		if extra := strings.TrimSpace(opts.ExtraContext); extra != "" {
 			turnOpts.UserTurnContext = append(turnOpts.UserTurnContext, extra)
 		}
-		startedSess, turnID, err := s.StartTurnWithOptions(ctx, sessionID, opts.Prompt, turnOpts)
+		sentPrompt, transformed, tErr := s.transformQueuedTurnPrompt(ctx, sessionID, opts.Engine, opts.Prompt, opts.SkipTranslation)
+		if tErr != nil {
+			return EnqueueTurnResult{}, tErr
+		}
+		if transformed && strings.TrimSpace(turnOpts.TitleSeed) == "" {
+			turnOpts.TitleSeed = opts.Prompt
+		}
+		startedSess, turnID, err := s.StartTurnWithOptions(ctx, sessionID, sentPrompt, turnOpts)
 		if err != nil && !errors.Is(err, ErrResourcePaused) {
 			return EnqueueTurnResult{}, err
 		}
@@ -274,6 +314,7 @@ func (s *Service) EnqueueTurn(ctx context.Context, opts StartTurnOptions) (Enque
 		ScheduledTaskID: strings.TrimSpace(opts.ScheduledTaskID),
 		FreshContext:    opts.FreshContext,
 		ExtraContext:    strings.TrimSpace(opts.ExtraContext),
+		SkipTranslation: opts.SkipTranslation,
 	}
 	next := append(slices.Clone(s.queue.queuedBySession[sessionID]), qt)
 	if qt.Priority {
@@ -453,7 +494,15 @@ func (s *Service) SteerQueuedTurn(ctx context.Context, sessionID, queueID string
 		ThreadID:  sess.ActiveNativeThreadID(),
 	})
 
-	updatedSess, turnID, steered, err := s.SteerTurnDetailed(ctx, qt.toStartTurnOptions(sessionID))
+	steerOpts := qt.toStartTurnOptions(sessionID)
+	sentPrompt, _, err := s.transformQueuedTurnPrompt(ctx, sessionID, steerOpts.Engine, steerOpts.Prompt, steerOpts.SkipTranslation)
+	var updatedSess Session
+	var turnID string
+	var steered bool
+	if err == nil {
+		steerOpts.Prompt = sentPrompt
+		updatedSess, turnID, steered, err = s.SteerTurnDetailed(ctx, steerOpts)
+	}
 	if err != nil {
 		s.queue.queueMu.Lock()
 		if s.queue.queuedBySession == nil {
@@ -570,7 +619,20 @@ func (s *Service) drainNextQueuedTurn(sessionID string) {
 	if hasMeta {
 		turnOpts = metaOpts
 	}
-	_, turnID, err := s.StartTurnWithOptions(context.Background(), sessionID, qt.Prompt, turnOpts)
+	sentPrompt := qt.Prompt
+	skipTrans := qt.SkipTranslation || turnOpts.SkipTranslation || turnOpts.IsSchedulerTurn
+	var err error
+	if !skipTrans {
+		var transformed bool
+		sentPrompt, transformed, err = s.transformQueuedTurnPrompt(context.Background(), sessionID, turnOpts.Engine, qt.Prompt, false)
+		if err == nil && transformed && strings.TrimSpace(turnOpts.TitleSeed) == "" {
+			turnOpts.TitleSeed = qt.Prompt
+		}
+	}
+	var turnID string
+	if err == nil {
+		_, turnID, err = s.StartTurnWithOptions(context.Background(), sessionID, sentPrompt, turnOpts)
+	}
 	if err != nil {
 		command := ParseGoalCommand(
 			qt.Prompt,

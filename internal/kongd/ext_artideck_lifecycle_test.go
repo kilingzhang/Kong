@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/kongrpc"
 )
 
 func TestArtideckArtifactsProfileUpgradeCompactionBootstrapAndLifecycleEvents(t *testing.T) {
@@ -63,9 +64,9 @@ func TestArtideckArtifactsProfileUpgradeCompactionBootstrapAndLifecycleEvents(t 
 	if err := os.MkdirAll(filepath.Dir(idxPath), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	idx := ExtensionsIndex{
-		SchemaVersion: ExtensionSchemaVersion,
-		Items: map[string]ExtensionRecord{
+	idx := kongrpc.ExtensionsIndex{
+		SchemaVersion: kongrpc.ExtensionSchemaVersion,
+		Items: map[string]kongrpc.ExtensionRecord{
 			"artideck": {
 				ID:                 "artideck",
 				Mechanism:          "plugin",
@@ -73,8 +74,8 @@ func TestArtideckArtifactsProfileUpgradeCompactionBootstrapAndLifecycleEvents(t 
 				Name:               "Artideck",
 				CurrentVersion:     bundleVer,
 				Enabled:            true,
-				State:              ExtStateActive,
-				GrantedPermissions: BuiltInExtensionCatalog()[0].RequestedPermissions,
+				State:              kongrpc.ExtStateActive,
+				GrantedPermissions: kongrpc.BuiltInExtensionCatalog()[0].RequestedPermissions,
 				Settings: map[string]string{
 					"skills_profile": "artifacts_only",
 				},
@@ -86,7 +87,7 @@ func TestArtideckArtifactsProfileUpgradeCompactionBootstrapAndLifecycleEvents(t 
 		t.Fatal(err)
 	}
 
-	srv, err := NewServer(Config{StateDir: stateDir, DisableMCPHTTP: true}, nil)
+	srv, err := NewServer(kongrpc.Config{StateDir: stateDir, DisableMCPHTTP: true}, nil)
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
 	}
@@ -123,7 +124,7 @@ func TestArtideckArtifactsProfileUpgradeCompactionBootstrapAndLifecycleEvents(t 
 	}
 
 	// 2. Compaction must clear bootstrap state so full_workflow re-injects using-ryugi after compaction.
-	if _, err := srv.extMgr.Configure(context.Background(), PluginConfigureInput{
+	if _, err := srv.extMgr.Configure(context.Background(), kongrpc.PluginConfigureInput{
 		ID:       "artideck",
 		Settings: map[string]string{"skills_profile": "full_workflow"},
 	}); err != nil {
@@ -299,9 +300,9 @@ func TestArtideckReconcileMigratesLegacyRyugiInstall(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(idxPath), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	idx := ExtensionsIndex{
-		SchemaVersion: ExtensionSchemaVersion,
-		Items: map[string]ExtensionRecord{
+	idx := kongrpc.ExtensionsIndex{
+		SchemaVersion: kongrpc.ExtensionSchemaVersion,
+		Items: map[string]kongrpc.ExtensionRecord{
 			"ryugi": {
 				ID:                 "ryugi",
 				Mechanism:          "plugin",
@@ -312,8 +313,8 @@ func TestArtideckReconcileMigratesLegacyRyugiInstall(t *testing.T) {
 				RuntimeVersion:     upVer,
 				Source:             "official_catalog",
 				Enabled:            true,
-				State:              ExtStateActive,
-				GrantedPermissions: BuiltInExtensionCatalog()[0].RequestedPermissions,
+				State:              kongrpc.ExtStateActive,
+				GrantedPermissions: kongrpc.BuiltInExtensionCatalog()[0].RequestedPermissions,
 				Settings: map[string]string{
 					"open_mode":      "right_panel",
 					"skills_profile": "artifacts_only",
@@ -326,7 +327,7 @@ func TestArtideckReconcileMigratesLegacyRyugiInstall(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	srv, err := NewServer(Config{StateDir: stateDir, DisableMCPHTTP: true}, nil)
+	srv, err := NewServer(kongrpc.Config{StateDir: stateDir, DisableMCPHTTP: true}, nil)
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
 	}

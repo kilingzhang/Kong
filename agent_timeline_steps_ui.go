@@ -2,7 +2,6 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/agentsvc"
 	"kong/locales"
 	"math"
@@ -16,7 +15,7 @@ import (
 const agentStopTaskConfirmTimeout = 4 * time.Second
 
 // agentCanStopBackgroundTask reports whether the pane's session engine supports
-// stopping an individual background task (currently Claude Code via stop_task).
+// stopping an individual background task.
 func (a *app) agentCanStopBackgroundTask(blockID string) bool {
 	if a == nil {
 		return false
@@ -26,7 +25,14 @@ func (a *app) agentCanStopBackgroundTask(blockID string) bool {
 		return false
 	}
 	sess, ok := a.agentFindSession(blk.SessionID)
-	return ok && sess.EffectiveEngine() == agentsvc.EngineClaude
+	if !ok {
+		return false
+	}
+	sid := a.blockWorkspaceServerID(blk)
+	if sid == localServerID && sess.ProjectID != "" {
+		sid, _ = splitServerEntityID(sess.ProjectID)
+	}
+	return a.providerCapabilitiesForServer(sid, sess.EffectiveEngine()).SupportsStopTask
 }
 
 // agentStopTaskConfirming tracks the inline two-step stop confirmation window
@@ -156,11 +162,14 @@ func (a *app) renderAgentAssistantItem(c *ui.Context, args agentAssistantItemArg
 		pv.mdLayout.itemBounds[item.ID] = msgCol.Bounds()
 	}
 	msgCol.Children(func() {
+		if pv != nil && pv.citations.citationMessageElementIDs != nil {
+			pv.citations.citationMessageElementIDs[item.ID] = pv.citations.citationMessageElementIDs[item.ID][:0]
+		}
 		mdEl, streaming := a.renderAgentAssistantBody(c, agentCitationCardArgs{
 			t: t, p: p, tones: tones, tx: tx, pv: pv,
 			blockID: blockID, projectRoot: projectRoot, item: item, mdOpts: mdOpts,
 		})
-		if pv != nil {
+		if pv != nil && len(pv.citations.citationMessageElementIDs[item.ID]) == 0 {
 			if pv.citations.citationMessageIDs == nil {
 				pv.citations.citationMessageIDs = make(map[uint64]string)
 			}
@@ -173,7 +182,7 @@ func (a *app) renderAgentAssistantItem(c *ui.Context, args agentAssistantItemArg
 		}
 		revealed := true
 		if streaming {
-			revealed = markdown.Revealed(mdEl)
+			revealed = noteChatStreamReveal(pv, mdEl)
 		}
 		if pv != nil && (!item.Completed || item.Status == "running" || !revealed) {
 			pv.creating.streamingActive = true
@@ -185,7 +194,7 @@ func (a *app) renderAgentAssistantItem(c *ui.Context, args agentAssistantItemArg
 			}
 			a.renderAgentItemPullStatus(c, agentItemPullStatusArgs{t: t, p: p, tones: tones, tx: tx, sessionID: sessID, sv: sv, item: item, key: "assistant-pull-" + itemKey})
 		}
-		a.renderAssistantTranslationOverlay(c, assistantTranslationOverlayArgs{t: t, p: p, tones: tones, tx: tx, pv: pv, blockID: blockID, sv: sv, item: item, mdOpts: mdOpts})
+		a.renderAssistantTranslationOverlay(c, assistantTranslationOverlayArgs{t: t, p: p, tones: tones, tx: tx, pv: pv, blockID: blockID, sv: sv, item: item})
 
 		// Only the terminal assistant message of a turn owns the footer. When
 		// one turn includes several final answers, repeating Copy/Fork/Ended
@@ -433,6 +442,8 @@ func (a *app) renderAgentComposer(c *ui.Context, args agentComposerPaneArgs) {
 			}
 			if sess.ID != "" && sess.BackgroundTaskCount > 0 && (sv == nil || sv.activeTurnID == "") {
 				a.renderAgentBackgroundTasksBanner(c, t, p, tx, blk.ID, sess)
+			} else if sessionHasActiveTurnStall(sess) && sess.ID != "" {
+				a.renderAgentTurnStallBanner(c, t, p, tx, blk.ID, sess)
 			}
 			a.renderAgentMergeBackNotice(c, p, tones, tx, blk, sess)
 			if sess.ID != "" {
@@ -484,18 +495,75 @@ func (a *app) renderAgentBackgroundTasksBanner(c *ui.Context, t *ui.Theme, p uiP
 			renderPixelOrbitSpinner(c, 12, t.Dark, sidebarStatusSpritePalette(statusColors.running), a.agentMotionDisabled(c))
 		}
 		ui.Text(c, bannerText).FontSize(12).FontWeight(500).TextColor(textColor).Grow(1).MinWidth(0)
-		btn := ui.ButtonBase(c.Key("bg-tasks-stop-"+blkID)).Height(workspaceControlSize(c, 24)).Padding(0, 10).Radius(12).Center().Shrink(0).
-			Label(tx.AgentStop())
-		if btn.Hovered() {
-			btn.Background(p.Hover)
+		if stalled {
+			a.renderAgentBannerActionButton(c, p, "bg-tasks-continue-"+blkID, tx.AgentTurnStallContinueButton(), textColor, func() {
+				a.agentExtendTurnStall(sess.ID)
+			})
 		}
-		btn.Children(func() {
-			ui.Text(c, tx.AgentStop()).FontSize(11.5).FontWeight(500).TextColor(textColor).SingleLine()
-		})
-		if btn.Clicked() {
+		a.renderAgentBannerActionButton(c, p, "bg-tasks-stop-"+blkID, tx.AgentStop(), textColor, func() {
 			a.agentInterruptTurn(sess.ID)
-		}
+		})
 	})
+}
+
+func (a *app) renderAgentTurnStallBanner(c *ui.Context, t *ui.Theme, p uiPalette, tx locales.Messages, blkID string, sess agentsvc.Session) {
+	if !c.WindowHidden() {
+		c.After(time.Minute)
+	}
+	statusColors := sidebarSessionStatusColors(t.Dark)
+	textColor := p.WarningOnContainer
+	bannerText := formatAgentTurnStallText(tx, c.Now(), sess.TurnStall)
+	row := ui.Row(c.Key("turn-stall-banner-"+blkID)).FillWidth().MinHeight(36).Padding(6, 10).Gap(8).
+		AlignItems(ui.Center).Radius(10).
+		Background(p.WarningContainer.Alpha(0.82)).Border(0.5, p.Warning.Alpha(0.35))
+	row.Children(func() {
+		ui.Box(c).Size(7, 7).Radius(3.5).Background(statusColors.pending).Shrink(0)
+		ui.Text(c, bannerText).FontSize(12).FontWeight(500).TextColor(textColor).Grow(1).MinWidth(0)
+		a.renderAgentBannerActionButton(c, p, "turn-stall-continue-"+blkID, tx.AgentTurnStallContinueButton(), textColor, func() {
+			a.agentExtendTurnStall(sess.ID)
+		})
+		a.renderAgentBannerActionButton(c, p, "turn-stall-stop-"+blkID, tx.AgentStop(), textColor, func() {
+			a.agentInterruptTurn(sess.ID)
+		})
+	})
+}
+
+func (a *app) renderAgentBannerActionButton(c *ui.Context, p uiPalette, key, label string, textColor ui.Color, onClick func()) {
+	btn := ui.ButtonBase(c.Key(key)).Height(workspaceControlSize(c, 24)).Padding(0, 10).Radius(12).Center().Shrink(0).
+		Label(label)
+	if btn.Hovered() {
+		btn.Background(p.Hover)
+	}
+	btn.Children(func() {
+		ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(textColor).SingleLine()
+	})
+	if btn.Clicked() {
+		onClick()
+	}
+}
+
+func formatAgentTurnStallText(tx locales.Messages, now time.Time, st *agentsvc.SessionStallState) string {
+	if st == nil || st.SinceMs <= 0 {
+		return ""
+	}
+	silentFor := max(time.Minute, now.Sub(time.UnixMilli(st.SinceMs)))
+	dur := formatSidebarDuration(tx, silentFor)
+	switch st.Kind {
+	case agentsvc.StallKindSingleCoreSpin:
+		if st.ProcessName != "" && st.ProcessPID > 0 {
+			return tx.AgentTurnStallSingleCoreSpin(st.ProcessName, strconv.Itoa(st.ProcessPID), int(math.Round(st.CPUPercent)), dur)
+		}
+	case agentsvc.StallKindIdleProcess:
+		if st.ProcessName != "" && st.ProcessPID > 0 {
+			return tx.AgentTurnStallIdleProcess(st.ProcessName, strconv.Itoa(st.ProcessPID), dur)
+		}
+	case agentsvc.StallKindChannelSilent:
+		return tx.AgentTurnStallChannelSilent(dur)
+	}
+	if cmd := strings.TrimSpace(st.Command); cmd != "" {
+		return tx.AgentTurnStallSilentOutputCmd(dur, cmd)
+	}
+	return tx.AgentTurnStallSilentOutput(dur)
 }
 
 const composerCursorDwell = 65 * time.Millisecond

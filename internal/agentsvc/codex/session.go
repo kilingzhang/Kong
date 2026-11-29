@@ -1,0 +1,693 @@
+//go:build !ios && !android
+
+// Active spec: docs/specs/scheduling-and-sessions.md
+
+package codex
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/dominicnunez/codex-sdk-go/appserver"
+	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
+
+	"kong/internal/agentsvc"
+)
+
+type liveItemTrack struct {
+	phase        string
+	kind         string
+	changes      []agentsvc.FileChangeMeta
+	contentIndex int64
+	hasReasoning bool
+}
+
+// Session implements agentsvc.ProviderSession over a Codex native thread.
+type Session struct {
+	driver             *Driver
+	mu                 sync.Mutex
+	sessionID          string
+	providerInstanceID string
+	serverID           string
+	nativeThreadID     string
+	cwd                string
+	runtimeMode        string
+	model              string
+	effort             string
+	serviceTier        string
+	developerInstr     string
+	mcpEndpointURL     string
+	mcpBearerToken     string
+	toolsSig           string
+	activeTurnID       string
+	rootPID            int
+	baselineDescendant map[int]bool
+	alive              bool
+	onEvent            func(agentsvc.SessionEvent)
+	onStep             func(agentsvc.StepEvent)
+	onApproval         func(context.Context, agentsvc.ApprovalRequest) (agentsvc.RequestDecision, error)
+	liveItems          map[string]*liveItemTrack
+	tokenUsage         *agentsvc.TokenUsageSnapshot
+	turnDiff           string
+}
+
+func (s *Session) Driver() string             { return agentsvc.DriverCodex }
+func (s *Session) ProviderInstanceID() string { return s.providerInstanceID }
+func (s *Session) ServerID() string           { return s.serverID }
+func (s *Session) NativeThreadID() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.nativeThreadID != "" {
+		return s.nativeThreadID
+	}
+	if s.driver != nil && s.driver.svc != nil && s.sessionID != "" {
+		if sess, _, ok := s.driver.svc.FindSessionByID(s.sessionID); ok {
+			if tid := sess.NativeThreadIDForEngine(agentsvc.EngineCodex); tid != "" {
+				return tid
+			}
+		}
+	}
+	return ""
+}
+func (s *Session) Cwd() string         { return s.cwd }
+func (s *Session) RuntimeMode() string { return s.runtimeMode }
+
+func (s *Session) CurrentModel() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.model
+}
+
+func (s *Session) CurrentEffort() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.effort
+}
+
+func (s *Session) Alive() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.alive
+}
+
+func (s *Session) currentActiveTurnID() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.activeTurnID
+}
+
+func (s *Session) clearActiveTurn() {
+	s.mu.Lock()
+	s.activeTurnID = ""
+	s.baselineDescendant = nil
+	s.mu.Unlock()
+}
+
+// SwitchModelInSession performs a zero-restart hot switch; updated fields apply on the next TurnStartParams.
+func (s *Session) SwitchModelInSession(_ context.Context, model, effort, serviceTier string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.alive {
+		return errors.New("codex session closed")
+	}
+	if trimmed := strings.TrimSpace(model); trimmed != "" {
+		s.model = trimmed
+	}
+	if trimmed := strings.TrimSpace(effort); trimmed != "" {
+		s.effort = trimmed
+	}
+	if trimmed := strings.TrimSpace(serviceTier); trimmed != "" {
+		s.serviceTier = trimmed
+	}
+	return nil
+}
+
+// AttachMCP updates the session's control gateway endpoint and bearer token.
+func (s *Session) AttachMCP(_ context.Context, endpointURL, bearerToken string) error {
+	s.mu.Lock()
+	s.mcpEndpointURL = strings.TrimSpace(endpointURL)
+	s.mcpBearerToken = strings.TrimSpace(bearerToken)
+	s.mu.Unlock()
+	return nil
+}
+
+// StartTurn ensures the backing Codex thread is prepared and dispatches turn/start.
+func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnRequest) (string, error) {
+	proc, _, rootPID, err := s.driver.ensureProcess(ctx)
+	if err != nil {
+		return "", err
+	}
+	rpcCtx, cancel := context.WithTimeout(ctx, defaultRPCTimeout)
+	defer cancel()
+
+	s.mu.Lock()
+	if !s.alive {
+		s.mu.Unlock()
+		return "", errors.New("codex session closed")
+	}
+	effRootPID := s.rootPID
+	if rootPID > 1 {
+		effRootPID = rootPID
+		s.rootPID = rootPID
+	}
+	effMode := s.runtimeMode
+	if strings.TrimSpace(req.RuntimeModeOverride) != "" {
+		effMode = agentsvc.NormalizeRuntimeMode(req.RuntimeModeOverride)
+	} else if strings.TrimSpace(req.RuntimeMode) != "" {
+		effMode = agentsvc.NormalizeRuntimeMode(req.RuntimeMode)
+		s.runtimeMode = effMode
+	}
+	effModel := firstNonEmpty(req.Model, s.model)
+	effEffort := firstNonEmpty(req.Effort, s.effort)
+	effTier := firstNonEmpty(req.ServiceTier, s.serviceTier)
+	if effModel != "" {
+		s.model = effModel
+	}
+	if effEffort != "" {
+		s.effort = effEffort
+	}
+	if effTier != "" {
+		s.serviceTier = effTier
+	}
+	if strings.TrimSpace(req.MCPEndpointURL) != "" {
+		s.mcpEndpointURL = strings.TrimSpace(req.MCPEndpointURL)
+		s.mcpBearerToken = strings.TrimSpace(req.MCPBearerToken)
+	}
+	if strings.TrimSpace(req.ToolsSignature) != "" {
+		s.toolsSig = strings.TrimSpace(req.ToolsSignature)
+	}
+	mcpURL, mcpToken, toolsSig := s.mcpEndpointURL, s.mcpBearerToken, s.toolsSig
+	threadID := s.nativeThreadID
+	cwd := s.cwd
+	sid := s.sessionID
+	s.mu.Unlock()
+
+	if s.driver.svc != nil && sid != "" {
+		var resolvedModel, resolvedEffort string
+		threadID, resolvedModel, resolvedEffort, err = s.prepareHostThread(rpcCtx, prepareHostThreadOptions{
+			proc:      proc,
+			req:       req,
+			effModel:  effModel,
+			effEffort: effEffort,
+			effMode:   effMode,
+			mcpURL:    mcpURL,
+			mcpToken:  mcpToken,
+			toolsSig:  toolsSig,
+		})
+		if err != nil {
+			return "", err
+		}
+		if effModel == "" && resolvedModel != "" {
+			effModel = resolvedModel
+		}
+		if effEffort == "" && resolvedEffort != "" {
+			effEffort = resolvedEffort
+		}
+		if latest, _, ok := s.driver.svc.FindSessionByID(sid); ok {
+			if cwd == "" {
+				cwd = latest.WorktreePath
+			}
+			if latest.NativeThreadIDForEngine(agentsvc.EngineCodex) != threadID {
+				_, _, _ = s.driver.svc.UpdateSessionAny(sid, false, func(st *agentsvc.Session) bool {
+					st.BindProviderThread(agentsvc.DriverCodex, s.providerInstanceID, s.serverID, threadID, time.Now().UnixMilli())
+					return true
+				})
+			}
+		}
+		s.mu.Lock()
+		s.nativeThreadID = threadID
+		s.mu.Unlock()
+		s.driver.registerSession(s)
+	} else {
+		if err := s.driver.ensureClientReady(rpcCtx, proc); err != nil {
+			return "", err
+		}
+	}
+
+	var baseline map[int]bool
+	if effRootPID > 1 && s.driver.psFn != nil {
+		if table, psErr := s.driver.psFn(ctx); psErr == nil {
+			baseline = DescendantPIDSet(table, effRootPID)
+		}
+	}
+
+	params, promptText, appliedFast := s.buildTurnStartParams(rpcCtx, turnStartParamsInput{
+		proc:      proc,
+		req:       req,
+		threadID:  threadID,
+		cwd:       cwd,
+		effModel:  effModel,
+		effEffort: effEffort,
+		effTier:   effTier,
+		effMode:   effMode,
+	})
+	if s.driver.svc != nil && sid != "" {
+		s.driver.svc.RecordCodexWireRPC(sid, threadID, "turn/start", effModel, effEffort, "turn/start", promptText)
+	}
+	resp, err := proc.Client.Turn.Start(rpcCtx, params)
+	if err != nil {
+		if s.driver.svc != nil && sid != "" {
+			if sess, _, ok := s.driver.svc.FindSessionByID(sid); ok {
+				s.driver.svc.DiagOperationFailure("turn.start_failed", "turn/start", sess, err)
+			}
+		}
+		return "", err
+	}
+	s.mu.Lock()
+	s.activeTurnID = resp.Turn.ID
+	s.baselineDescendant = baseline
+	s.mu.Unlock()
+
+	if s.driver.svc != nil && sid != "" {
+		if appliedFast {
+			s.driver.svc.RecordTurnSpeedTier(sid, resp.Turn.ID, "fast")
+		} else if params.ServiceTier.Present {
+			s.driver.svc.RecordTurnSpeedTier(sid, resp.Turn.ID, "standard")
+		}
+	}
+	return resp.Turn.ID, nil
+}
+
+type prepareHostThreadOptions struct {
+	proc      *appserver.Process
+	req       agentsvc.ProviderTurnRequest
+	effModel  string
+	effEffort string
+	effMode   string
+	mcpURL    string
+	mcpToken  string
+	toolsSig  string
+}
+
+type turnStartParamsInput struct {
+	proc      *appserver.Process
+	req       agentsvc.ProviderTurnRequest
+	threadID  string
+	cwd       string
+	effModel  string
+	effEffort string
+	effTier   string
+	effMode   string
+}
+
+func (s *Session) prepareHostThread(rpcCtx context.Context, opts prepareHostThreadOptions) (string, string, string, error) {
+	sess, proj, ok := s.driver.svc.FindSessionByID(s.sessionID)
+	if !ok {
+		return "", "", "", agentsvc.ErrSessionNotFound
+	}
+	proj.RootPath = firstNonEmpty(s.cwd, s.driver.svc.ResolveSessionCwd(sess, proj))
+	plan := agentsvc.TurnPlan{
+		ProfileOverride:     opts.req.ProfileOverride,
+		RuntimeModeOverride: opts.req.RuntimeModeOverride,
+		PromptPrefix:        opts.req.PromptPrefix,
+		AppendContext:       slices.Clone(opts.req.AppendContext),
+		UserTurnContext:     slices.Clone(opts.req.UserTurnContext),
+		AllowedTools:        slices.Clone(opts.req.AllowedTools),
+		IsSchedulerTurn:     opts.req.IsSchedulerTurn,
+	}
+	devInstr, hasScheduled := s.driver.svc.ComposeCodexDeveloperInstructions(sess, proj, plan, opts.req.Profile)
+	keepExistingDevInstr := !hasScheduled && hasActiveSchedulerReusingDevInstr(sess)
+	threadID, resolvedModel, resolvedEffort, err := s.driver.ensureThreadForSessionWithMCP(rpcCtx, codexThreadEnsureParams{
+		proc:                 opts.proc,
+		sess:                 sess,
+		proj:                 proj,
+		model:                opts.effModel,
+		effort:               opts.effEffort,
+		runtimeMode:          opts.effMode,
+		mcpEndpoint:          opts.mcpURL,
+		mcpToken:             opts.mcpToken,
+		toolsSig:             opts.toolsSig,
+		devInstr:             devInstr,
+		keepExistingDevInstr: keepExistingDevInstr,
+	})
+	if err != nil {
+		return "", "", "", err
+	}
+	if opts.req.ResourceDiagnosticID != "" && sess.ActiveNativeThreadID() != "" && threadID != sess.ActiveNativeThreadID() {
+		return "", "", "", errors.New("Codex resumed a different native thread")
+	}
+	return threadID, resolvedModel, resolvedEffort, nil
+}
+
+func (s *Session) buildTurnStartParams(rpcCtx context.Context, in turnStartParamsInput) (protocol.TurnStartParams, string, bool) {
+	_, sandboxPolicy, approvalPolicy := ProtocolPoliciesForRuntimeMode(in.effMode)
+	summaryMode := protocol.ReasoningSummaryModeAuto
+	promptText := buildTurnPrompt(in.req)
+	params := protocol.TurnStartParams{
+		ThreadID:       in.threadID,
+		ApprovalPolicy: &approvalPolicy,
+		SandboxPolicy:  &sandboxPolicy,
+		Summary:        &protocol.ReasoningSummaryWrapper{Value: summaryMode},
+		Input:          buildTurnInputs(promptText, in.req.Media, in.req.Skills, in.req.Mentions),
+	}
+	if in.cwd != "" {
+		params.Cwd = protocol.Ptr(in.cwd)
+	}
+	if in.effModel != "" {
+		params.Model = protocol.Ptr(in.effModel)
+	}
+	if re := normalizeCodexEffort(in.effEffort); re != nil {
+		params.Effort = re
+	}
+	appliedFast := false
+	switch strings.ToLower(strings.TrimSpace(in.effTier)) {
+	case string(protocol.ServiceTierFast), "priority":
+		if s.driver.agentModelSupportsFast(rpcCtx, in.proc, in.effModel) {
+			st := protocol.ServiceTierFast
+			params.ServiceTier = protocol.OptionalNullable[protocol.ServiceTier]{Present: true, Value: &st}
+			appliedFast = true
+		} else {
+			params.ServiceTier = protocol.OptionalNullable[protocol.ServiceTier]{Present: true}
+		}
+	case "default", "standard", "none":
+		params.ServiceTier = protocol.OptionalNullable[protocol.ServiceTier]{Present: true}
+	}
+	return params, promptText, appliedFast
+}
+
+// SteerTurn steers an active turn via Turn.Steer (falling back to idle when the turn is no longer active).
+func (s *Session) SteerTurn(ctx context.Context, req agentsvc.ProviderTurnRequest) (string, bool, error) {
+	s.mu.Lock()
+	expectedTurnID := strings.TrimSpace(req.TurnIDHint)
+	if expectedTurnID == "" {
+		expectedTurnID = s.activeTurnID
+	}
+	threadID := s.nativeThreadID
+	sid := s.sessionID
+	s.mu.Unlock()
+	if s.driver.svc != nil && sid != "" {
+		if expectedTurnID == "" {
+			expectedTurnID = s.driver.svc.ActiveTurnForSession(sid)
+		}
+		if threadID == "" {
+			if sess, _, ok := s.driver.svc.FindSessionByID(sid); ok {
+				threadID = sess.ActiveNativeThreadID()
+			}
+		}
+	}
+
+	rawPrompt := firstNonEmpty(req.RawPrompt, req.Prompt)
+	isInternalSteer := strings.HasPrefix(strings.TrimSpace(rawPrompt), "<kong_scheduler_context>") &&
+		len(req.Media) == 0 && len(req.Attachments) == 0 && len(req.Skills) == 0 && len(req.Mentions) == 0
+
+	if expectedTurnID == "" || threadID == "" {
+		if s.driver.svc != nil {
+			return "", false, nil
+		}
+		turnID, err := s.StartTurn(ctx, req)
+		return turnID, false, err
+	}
+
+	proc, _, _, err := s.driver.ensureProcess(ctx)
+	if err != nil {
+		return "", false, err
+	}
+	rpcCtx, cancel := context.WithTimeout(ctx, defaultRPCTimeout)
+	defer cancel()
+	if s.driver.svc == nil {
+		if err := dEnsureClientReady(s.driver, rpcCtx, proc); err != nil {
+			return "", false, err
+		}
+	}
+
+	wirePrompt := buildTurnPrompt(req)
+	clientMsgID := randomClientID()
+	if isInternalSteer {
+		clientMsgID = agentsvc.NewEntityID("internal-steer")
+	}
+	if s.driver.svc != nil && sid != "" {
+		if isInternalSteer {
+			s.driver.svc.RecordSteeredTurnMarker(agentsvc.SteeredTurnMarkerInput{
+				SessionID: sid,
+				TurnID:    expectedTurnID,
+				ClientID:  clientMsgID,
+			})
+		} else {
+			s.driver.svc.RecordSteeredTurnMarker(agentsvc.SteeredTurnMarkerInput{
+				SessionID:   sid,
+				TurnID:      expectedTurnID,
+				ClientID:    clientMsgID,
+				Prompt:      rawPrompt,
+				Attachments: req.Attachments,
+				Media:       req.Media,
+				Skills:      req.Skills,
+				Mentions:    req.Mentions,
+			})
+		}
+		label := "turn/steer"
+		if isInternalSteer {
+			label = "turn/steer (internal)"
+		}
+		s.driver.svc.RecordCodexWireRPC(sid, threadID, "turn/steer", firstNonEmpty(req.Model, s.CurrentModel()), firstNonEmpty(req.Effort, s.CurrentEffort()), label, wirePrompt)
+	}
+
+	resp, err := proc.Client.Turn.Steer(rpcCtx, protocol.TurnSteerParams{
+		ThreadID:            threadID,
+		ExpectedTurnID:      expectedTurnID,
+		Input:               buildTurnInputs(wirePrompt, req.Media, req.Skills, req.Mentions),
+		ClientUserMessageID: protocol.Ptr(clientMsgID),
+	})
+	if err != nil {
+		if s.driver.svc != nil && sid != "" {
+			s.driver.svc.RemoveSteeredTurnMarker(sid, clientMsgID)
+			if isInactiveTurnError(err) {
+				return "", false, nil
+			}
+		}
+		return "", false, err
+	}
+	turnID := firstNonEmpty(resp.TurnID, expectedTurnID)
+	if s.driver.svc != nil && sid != "" && turnID != expectedTurnID {
+		s.driver.svc.UpdateSteeredTurnMarkerTurnID(sid, clientMsgID, turnID)
+	}
+	if s.driver.svc != nil && sid != "" {
+		s.driver.svc.FlushTurn(sid, expectedTurnID)
+		if turnID != "" && turnID != expectedTurnID {
+			s.driver.svc.FlushTurn(sid, turnID)
+		}
+	}
+	s.mu.Lock()
+	s.activeTurnID = turnID
+	s.mu.Unlock()
+	return turnID, true, nil
+}
+
+// InterruptTurn interrupts the active Codex turn, notifies subagents, and reaps new test descendants.
+func (s *Session) InterruptTurn(ctx context.Context, turnID string) error {
+	s.mu.Lock()
+	effTurnID := strings.TrimSpace(turnID)
+	if effTurnID == "" {
+		effTurnID = s.activeTurnID
+	}
+	threadID := s.nativeThreadID
+	sid := s.sessionID
+	rootPID := s.rootPID
+	baseline := s.baselineDescendant
+	s.activeTurnID = ""
+	s.baselineDescendant = nil
+	s.mu.Unlock()
+
+	if s.driver.svc != nil && sid != "" {
+		if threadID == "" {
+			if sess, _, ok := s.driver.svc.FindSessionByID(sid); ok {
+				threadID = sess.ActiveNativeThreadID()
+			}
+		}
+		if effTurnID == "" {
+			effTurnID = s.driver.svc.ActiveTurnForSession(sid)
+		}
+		if threadID != "" {
+			s.driver.svc.MarkAncestorTurnInterrupted(threadID, effTurnID)
+		}
+		s.driver.svc.InterruptSubagentDescendants(ctx, sid)
+	}
+
+	proc, _, liveRootPID, err := s.driver.ensureProcess(ctx)
+	if err != nil {
+		return err
+	}
+	if liveRootPID > 1 {
+		rootPID = liveRootPID
+	}
+
+	var interruptErr error
+	if threadID != "" && effTurnID != "" {
+		rpcCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		_, interruptErr = proc.Client.Turn.Interrupt(rpcCtx, protocol.TurnInterruptParams{
+			ThreadID: threadID,
+			TurnID:   effTurnID,
+		})
+		cancel()
+	}
+	if rootPID > 1 && s.driver.psFn != nil && s.driver.killFn != nil {
+		_, _ = ReapNewDescendants(ctx, rootPID, baseline, s.driver.psFn, s.driver.killFn)
+	}
+	return interruptErr
+}
+
+// ForkSession forks an existing Codex native thread.
+func (s *Session) ForkSession(ctx context.Context, opts agentsvc.ProviderForkOptions) (string, error) {
+	proc, _, _, err := s.driver.ensureProcess(ctx)
+	if err != nil {
+		return "", err
+	}
+	rpcCtx, cancel := context.WithTimeout(ctx, defaultRPCTimeout)
+	defer cancel()
+	if err := s.driver.ensureClientReady(rpcCtx, proc); err != nil {
+		return "", err
+	}
+	srcThreadID := firstNonEmpty(strings.TrimSpace(opts.SourceNativeThreadID), s.NativeThreadID())
+	mode := firstNonEmpty(strings.TrimSpace(opts.RuntimeMode), s.runtimeMode)
+	sandboxMode, _, approvalPolicy := ProtocolPoliciesForRuntimeMode(mode)
+	params := protocol.ThreadForkParams{
+		ThreadID:       srcThreadID,
+		ApprovalPolicy: &approvalPolicy,
+		Sandbox:        &sandboxMode,
+	}
+	if strings.TrimSpace(opts.Cwd) != "" {
+		params.Cwd = protocol.Ptr(strings.TrimSpace(opts.Cwd))
+	}
+	if strings.TrimSpace(opts.Model) != "" {
+		params.Model = protocol.Ptr(strings.TrimSpace(opts.Model))
+	}
+	if cfgJSON := ResumeEffortConfigJSON(opts.Effort); len(cfgJSON) > 0 {
+		params.Config = cfgJSON
+	}
+	resp, err := proc.Client.Thread.Fork(rpcCtx, params)
+	if err != nil {
+		return "", err
+	}
+	s.driver.markThreadLoaded(resp.Thread.ID)
+	return resp.Thread.ID, nil
+}
+
+// Close marks the logical Codex session closed while keeping the shared app-server warm for siblings.
+func (s *Session) Close() error {
+	s.mu.Lock()
+	s.alive = false
+	s.activeTurnID = ""
+	s.baselineDescendant = nil
+	s.mu.Unlock()
+	return nil
+}
+
+// ProtocolPoliciesForRuntimeMode maps Kong's canonical RuntimeMode to Codex protocol sandbox and approval policies.
+func ProtocolPoliciesForRuntimeMode(mode string) (protocol.SandboxMode, protocol.SandboxPolicy, protocol.AskForApproval) {
+	sandboxStr, approvalStr := agentsvc.RuntimeModeToCodexPolicies(mode)
+	var approval protocol.AskForApproval
+	if approvalStr == "never" {
+		approval = protocol.AskForApproval(protocol.ApprovalPolicyNever)
+	} else {
+		approval = protocol.AskForApproval(protocol.ApprovalPolicyOnRequest)
+	}
+	switch sandboxStr {
+	case "read-only":
+		return protocol.SandboxModeReadOnly, protocol.SandboxPolicyReadOnly{}, approval
+	case "workspace-write":
+		return protocol.SandboxModeWorkspaceWrite, protocol.SandboxPolicyWorkspaceWrite{}, approval
+	default:
+		return protocol.SandboxModeDangerFullAccess, protocol.SandboxPolicyDangerFullAccess{}, approval
+	}
+}
+
+// ResumeEffortConfigJSON builds the Config override passed on ThreadResumeParams / ThreadStartParams.
+func ResumeEffortConfigJSON(effort string) json.RawMessage {
+	clean := strings.TrimSpace(effort)
+	if clean == "" {
+		return nil
+	}
+	raw, err := json.Marshal(map[string]any{"model_reasoning_effort": clean})
+	if err != nil {
+		return nil
+	}
+	return raw
+}
+
+func hasActiveSchedulerReusingDevInstr(sess agentsvc.Session) bool {
+	if sess.Schedulers.Orchestrator != nil && sess.Schedulers.Orchestrator.Enabled {
+		return true
+	}
+	if sess.Schedulers.Goal != nil && strings.EqualFold(strings.TrimSpace(sess.Schedulers.Goal.Status), "active") {
+		return true
+	}
+	if sess.Schedulers.Swarm != nil && strings.TrimSpace(sess.Schedulers.Swarm.SwarmID) != "" {
+		return true
+	}
+	return false
+}
+
+func dEnsureClientReady(d *Driver, ctx context.Context, proc *appserver.Process) error {
+	return d.ensureClientReady(ctx, proc)
+}
+
+func isInactiveTurnError(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	var rpcErr *protocol.RPCError
+	msg := strings.ToLower(err.Error())
+	if errors.As(err, &rpcErr) {
+		msg = strings.ToLower(rpcErr.Message())
+	}
+	for _, needle := range []string{
+		"inactive",
+		"no active turn",
+		"not running",
+		"not in progress",
+		"already completed",
+		"already finished",
+		"already ended",
+		"turn finished",
+		"turn completed",
+		"expectedturnid",
+		"expected turn",
+		"turn mismatch",
+		"turn not found",
+	} {
+		if strings.Contains(msg, needle) {
+			return true
+		}
+	}
+	return false
+}
+
+func buildTurnPrompt(req agentsvc.ProviderTurnRequest) string {
+	var parts []string
+	if req.Handoff != nil {
+		if h := strings.TrimSpace(agentsvc.FormatHandoffContext(*req.Handoff)); h != "" {
+			parts = append(parts, h)
+		}
+	}
+	for _, extra := range req.UserTurnContext {
+		trimmed := strings.TrimSpace(extra)
+		if trimmed == "" {
+			continue
+		}
+		if !strings.Contains(trimmed, "<kong_scheduler_context>") {
+			trimmed = "<kong_scheduler_context>\n" + trimmed + "\n</kong_scheduler_context>"
+		}
+		parts = append(parts, trimmed)
+	}
+	if extra := strings.TrimSpace(req.ExtraContext); extra != "" {
+		if !strings.Contains(extra, "<kong_scheduler_context>") {
+			extra = "<kong_scheduler_context>\n" + extra + "\n</kong_scheduler_context>"
+		}
+		parts = append(parts, extra)
+	}
+	prompt := firstNonEmpty(req.Prompt, req.RawPrompt)
+	parts = append(parts, prompt)
+	return strings.Join(parts, "\n\n")
+}
+
+func randomClientID() string {
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	return "steer-" + hex.EncodeToString(b[:])
+}

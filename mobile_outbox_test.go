@@ -21,7 +21,7 @@ func TestMobileOfflineOutboxPersistenceOptimisticUIAndReconnectDrain(t *testing.
 	// including when cached session status is still "running" and with attachments.
 	pvInit := a.agent.ensurePaneView(blk.ID)
 	pvInit.attachments = []string{"/tmp/demo/plan.go"}
-	a.agentSubmitPrompt(blk.ID, "Offline queued prompt 1")
+	a.agentSubmitPrompt(blk.ID, "Offline queued prompt 1", false)
 	sv := a.agent.ensureSessionView(sess.ID)
 	sv.status = "running"
 	a.agentSubmitOrSteerMode(blk.ID, "Offline queued prompt 2", false)
@@ -129,7 +129,7 @@ func TestMobileOutboxRendersOnFreshEmptySessionWithoutHeroFallback(t *testing.T)
 	sv.hydration.retryNotice = ""
 	sv.truncated = false
 
-	a.agentSubmitPrompt(blk.ID, "我希望输入的图片支持编辑功能")
+	a.agentSubmitPrompt(blk.ID, "我希望输入的图片支持编辑功能", false)
 	if got := len(a.mobileOutboxEntriesForSession(sess.ID)); got != 1 {
 		t.Fatalf("expected 1 outbox entry on empty session, got %d", got)
 	}

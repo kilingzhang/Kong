@@ -63,6 +63,7 @@ type Recorder struct {
 	roots           map[int]Event
 	rebindings      map[Identity]bool
 	ownership       ownershipSnapshot
+	sessionActivity map[string]SessionActivity
 	turns           map[turnKey]bool
 	ended           map[turnKey]bool
 	pending         []timedEvent
@@ -336,6 +337,7 @@ func (t *recorderTimer) stop() {
 type recorderRunState struct {
 	history          sampleHistory
 	monitor          protectionMonitor
+	activity         activityTracker
 	swap             hostSwapHistory
 	retained         map[int]Process
 	requests         []recheckRequest
@@ -566,6 +568,7 @@ func (r *Recorder) executeRecorderSamplePass(st *recorderRunState, in recorderSa
 	moreDiscovery := r.discoveryPasses > 0
 	if err != nil {
 		r.ownership = ownershipSnapshot{}
+		r.sessionActivity = nil
 	} else if request.withTable && in.getLimits != nil {
 		discardChangedOwnership(data.Processes, in.roots, liveRoots, r.rebindings)
 		r.ownership = newOwnershipSnapshot(now, data.Processes)
@@ -582,10 +585,17 @@ func (r *Recorder) executeRecorderSamplePass(st *recorderRunState, in recorderSa
 	}
 	st.baseline = false
 	if err == nil {
+		var actSnap map[string]SessionActivity
 		if request.withTable {
 			st.retained = retainProcesses(data, enabled)
 			r.forgetExitedRoots(liveRoots, data.Live, in.roots)
+			actSnap = st.activity.update(now, data)
+		} else {
+			st.activity.invalidate()
 		}
+		r.mu.Lock()
+		r.sessionActivity = actSnap
+		r.mu.Unlock()
 		var readings map[string]sessionReading
 		if in.getLimits != nil && request.withTable {
 			var exceeded []Exceedance
@@ -623,6 +633,7 @@ func (r *Recorder) executeRecorderSamplePass(st *recorderRunState, in recorderSa
 		}
 	} else {
 		st.monitor.invalidate()
+		st.activity.invalidate()
 		st.swap = hostSwapHistory{}
 		if enabled {
 			// A failed table read cannot show that a child exited.
@@ -655,6 +666,24 @@ func (r *Recorder) executeRecorderSamplePass(st *recorderRunState, in recorderSa
 	case enabled && in.activeOrSettling:
 		st.nextSample = now.Add(activeInterval)
 	}
+}
+
+// SessionActivity returns the latest verified process-activity snapshot for sessionID
+// when a recent process table sample is available.
+func (r *Recorder) SessionActivity(sessionID string) (SessionActivity, bool) {
+	if r == nil || sessionID == "" {
+		return SessionActivity{}, false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed || len(r.sessionActivity) == 0 {
+		return SessionActivity{}, false
+	}
+	act, ok := r.sessionActivity[sessionID]
+	if !ok || !saneInterval(time.Now(), act.SampledAt, maxActivityInterval) {
+		return SessionActivity{}, false
+	}
+	return act, true
 }
 
 func addDiagnosticRoot(roots map[int]Event, pid int, group string) {

@@ -5,8 +5,9 @@ import (
 	"fmt"
 	"github.com/egoist/mygo"
 	"kong/internal/agentsvc"
+	"kong/internal/client/hostsys"
 	"kong/internal/creation"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"os"
 	"strconv"
 	"strings"
@@ -477,7 +478,7 @@ func (a *app) switchCreationSlotWithVersion(targetSlot, buildID, versionID, reas
 		ctx, cancel := context.WithTimeout(context.Background(), 2500*time.Millisecond)
 		// Switching builds is an explicit user action that restarts the
 		// server into the new slot, so the interruption is already confirmed.
-		_ = kongd.Stop(ctx, a.server.cfg, kongd.StopOptions{Force: true})
+		_ = kongrpc.Stop(ctx, a.server.cfg, kongrpc.StopOptions{Force: true})
 		cancel()
 		serverStopped = true
 	}
@@ -499,7 +500,7 @@ func (a *app) switchCreationSlotWithVersion(targetSlot, buildID, versionID, reas
 	if meta.HostBinary == "" {
 		return a.msgErrorNoBundleHost()
 	}
-	if err := spawnCreationRespawn(os.Getpid(), meta.HostBinary, args, env); err != nil {
+	if err := hostsys.SpawnCreationRespawn(os.Getpid(), meta.HostBinary, args, env); err != nil {
 		return err
 	}
 	a.allowQuit = true

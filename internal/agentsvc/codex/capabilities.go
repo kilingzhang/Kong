@@ -1,24 +1,23 @@
 //go:build !ios && !android
 
+// Active spec: docs/specs/scheduling-and-sessions.md
+
 package codex
 
 import (
 	"context"
 	"encoding/json"
+	"strings"
 
+	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
+
+	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 )
 
 // Capabilities declares Codex runtime capabilities so core session orchestration never switches on engine names.
-func (d *Driver) Capabilities() agentsvc.ProviderCapabilities {
-	return agentsvc.ProviderCapabilities{
-		SupportsNonDestructiveSteer:  true,
-		SupportsInSessionModelSwitch: true,
-		SupportsDynamicMCP:           true,
-		SupportsNativeFork:           true,
-		SupportsManualCompact:        true,
-		DriverManagedTurnLifecycle:   d != nil && d.svc != nil,
-	}
+func (d *Driver) Capabilities() agentproto.ProviderCapabilities {
+	return agentproto.DefaultCapabilitiesForEngine(agentsvc.EngineCodex)
 }
 
 func (d *Driver) Status(ctx context.Context, opts agentsvc.ProviderStatusOptions) (agentsvc.ProviderStatusSnapshot, error) {
@@ -42,100 +41,102 @@ func (d *Driver) Configure(_ context.Context, _ json.RawMessage) (agentsvc.Provi
 	return agentsvc.ProviderStatusSnapshot{}, agentsvc.ErrUnsupportedCapability
 }
 
-func (d *Driver) BinaryStatus(ctx context.Context) (agentsvc.CodexBinaryState, error) {
+func (d *Driver) BinaryStatus(ctx context.Context) (agentsvc.ProviderBinaryState, error) {
 	if d.svc == nil {
-		return agentsvc.CodexBinaryState{}, agentsvc.ErrUnsupportedCapability
+		return agentsvc.ProviderBinaryState{}, agentsvc.ErrUnsupportedCapability
 	}
-	return d.svc.CodexBinaryStatus(ctx), nil
+	return d.svc.ManagedProviderBinaryStatus(ctx), nil
 }
 
-func (d *Driver) ConfigureBinary(ctx context.Context, cfg agentsvc.CodexBinaryConfig) (agentsvc.CodexBinaryState, error) {
+func (d *Driver) ConfigureBinary(ctx context.Context, cfg agentsvc.ProviderBinaryConfig) (agentsvc.ProviderBinaryState, error) {
 	if d.svc == nil {
-		return agentsvc.CodexBinaryState{}, agentsvc.ErrUnsupportedCapability
+		return agentsvc.ProviderBinaryState{}, agentsvc.ErrUnsupportedCapability
 	}
-	return d.svc.ConfigureCodexBinary(ctx, cfg)
+	return d.svc.ConfigureManagedProviderBinary(ctx, cfg)
 }
 
-func (d *Driver) CheckBinaryUpdates(ctx context.Context) (agentsvc.CodexBinaryState, error) {
+func (d *Driver) CheckBinaryUpdates(ctx context.Context) (agentsvc.ProviderBinaryState, error) {
 	if d.svc == nil {
-		return agentsvc.CodexBinaryState{}, agentsvc.ErrUnsupportedCapability
+		return agentsvc.ProviderBinaryState{}, agentsvc.ErrUnsupportedCapability
 	}
-	return d.svc.CheckCodexBinaryUpdates(ctx)
+	return d.svc.CheckManagedProviderBinaryUpdates(ctx)
 }
 
-func (d *Driver) AutoCheckBinary(ctx context.Context, force bool) (agentsvc.CodexBinaryState, error) {
+func (d *Driver) AutoCheckBinary(ctx context.Context, force bool) (agentsvc.ProviderBinaryState, error) {
 	if d.svc == nil {
-		return agentsvc.CodexBinaryState{}, agentsvc.ErrUnsupportedCapability
+		return agentsvc.ProviderBinaryState{}, agentsvc.ErrUnsupportedCapability
 	}
-	return d.svc.MaybeAutoCheckCodexBinary(ctx, force)
+	return d.svc.MaybeAutoCheckManagedProviderBinary(ctx, force)
 }
 
-func (d *Driver) StartBinaryInstall(ctx context.Context, opts agentsvc.CodexInstallOptions) (agentsvc.CodexBinaryState, error) {
+func (d *Driver) StartBinaryInstall(ctx context.Context, opts agentsvc.ProviderInstallOptions) (agentsvc.ProviderBinaryState, error) {
 	if d.svc == nil {
-		return agentsvc.CodexBinaryState{}, agentsvc.ErrUnsupportedCapability
+		return agentsvc.ProviderBinaryState{}, agentsvc.ErrUnsupportedCapability
 	}
-	return d.svc.StartCodexBinaryInstall(ctx, opts)
+	return d.svc.StartManagedProviderBinaryInstall(ctx, opts)
 }
 
-func (d *Driver) StartBinaryUpdate(ctx context.Context) (agentsvc.CodexBinaryState, error) {
+func (d *Driver) StartBinaryUpdate(ctx context.Context) (agentsvc.ProviderBinaryState, error) {
 	if d.svc == nil {
-		return agentsvc.CodexBinaryState{}, agentsvc.ErrUnsupportedCapability
+		return agentsvc.ProviderBinaryState{}, agentsvc.ErrUnsupportedCapability
 	}
-	return d.svc.StartCodexBinaryUpdate(ctx)
+	return d.svc.StartManagedProviderBinaryUpdate(ctx)
 }
 
-func (d *Driver) CancelBinaryOp(ctx context.Context, operationID string) (agentsvc.CodexBinaryState, error) {
+func (d *Driver) CancelBinaryOp(ctx context.Context, operationID string) (agentsvc.ProviderBinaryState, error) {
 	if d.svc == nil {
-		return agentsvc.CodexBinaryState{}, agentsvc.ErrUnsupportedCapability
+		return agentsvc.ProviderBinaryState{}, agentsvc.ErrUnsupportedCapability
 	}
-	return d.svc.CancelCodexBinaryInstall(ctx, operationID)
+	return d.svc.CancelManagedProviderBinaryInstall(ctx, operationID)
 }
 
-func (d *Driver) UninstallBinary(ctx context.Context) (agentsvc.CodexBinaryState, error) {
+func (d *Driver) UninstallBinary(ctx context.Context) (agentsvc.ProviderBinaryState, error) {
 	if d.svc == nil {
-		return agentsvc.CodexBinaryState{}, agentsvc.ErrUnsupportedCapability
+		return agentsvc.ProviderBinaryState{}, agentsvc.ErrUnsupportedCapability
 	}
 	return d.svc.UninstallCLIRuntime(ctx, agentsvc.EngineCodex)
 }
 
-func (d *Driver) HydrateSession(ctx context.Context, sess agentsvc.Session, proj agentsvc.Project, known []agentsvc.KnownTurnFingerprint) (agentsvc.HydrateResult, error) {
-	if d.svc == nil {
-		return agentsvc.HydrateResult{}, agentsvc.ErrUnsupportedCapability
-	}
-	return d.svc.HydrateCodexDriverSession(ctx, sess, proj, known)
-}
-
-func (d *Driver) LoadPersistedTurns(ctx context.Context, sess agentsvc.Session, proj agentsvc.Project, opts agentsvc.HistoryLoadOptions) (agentsvc.HistorySnapshot, error) {
-	if d.svc == nil {
-		return agentsvc.HistorySnapshot{}, agentsvc.ErrUnsupportedCapability
-	}
-	return d.svc.LoadCodexDriverTurns(ctx, sess, proj, opts)
-}
-
-func (d *Driver) ForkSession(ctx context.Context, sess agentsvc.Session, proj agentsvc.Project, opts agentsvc.ForkSessionOptions) (agentsvc.Session, agentsvc.IndexSnapshot, error) {
-	if d.svc == nil {
-		return agentsvc.Session{}, agentsvc.IndexSnapshot{}, agentsvc.ErrUnsupportedCapability
-	}
-	return d.svc.ForkCodexDriverSession(ctx, sess, proj, opts)
-}
-
-func (d *Driver) SampleHandoff(ctx context.Context, req agentsvc.ProviderHandoffRequest) (string, error) {
-	if d.svc == nil {
-		return "", agentsvc.ErrUnsupportedCapability
-	}
-	return d.svc.SampleCodexDriverHandoff(ctx, req)
-}
-
-func (d *Driver) CompactSession(ctx context.Context, sess agentsvc.Session, proj agentsvc.Project) error {
-	if d.svc == nil {
-		return agentsvc.ErrUnsupportedCapability
-	}
-	return d.svc.CompactCodexDriverSession(ctx, sess, proj)
-}
-
+// InterruptSession interrupts an active turn for sess across both parent and native subagent descendants.
 func (d *Driver) InterruptSession(ctx context.Context, sess agentsvc.Session) error {
 	if d.svc == nil {
+		if reg := d.resolveSessionByIDOrThread(sess.ID, sess.ActiveNativeThreadID()); reg != nil {
+			return reg.InterruptTurn(ctx, "")
+		}
 		return nil
 	}
-	return d.svc.InterruptCodexDriverTurn(ctx, sess.ID)
+	activeTurn := d.svc.ActiveTurnForSession(sess.ID)
+	threadID := sess.ActiveNativeThreadID()
+	if threadID != "" {
+		d.svc.MarkAncestorTurnInterrupted(threadID, activeTurn)
+	}
+	d.svc.CancelPendingRequestsForSession(sess.ID, "cancelled")
+	turnID, queued := d.svc.ActiveOrRequestInterrupt(sess.ID)
+	d.svc.InterruptSubagentDescendants(ctx, sess.ID)
+	if reg := d.resolveSessionByIDOrThread(sess.ID, threadID); reg != nil {
+		reg.clearActiveTurn()
+	}
+	if queued || threadID == "" || turnID == "" {
+		return nil
+	}
+	proc, _, ok := d.currentProc()
+	if !ok || proc == nil || proc.Client == nil {
+		return nil
+	}
+	_, err := proc.Client.Turn.Interrupt(ctx, protocol.TurnInterruptParams{
+		ThreadID: threadID,
+		TurnID:   turnID,
+	})
+	return err
+}
+
+func normalizedTurnStatus(st protocol.TurnStatus) string {
+	switch strings.ToLower(strings.TrimSpace(string(st))) {
+	case "failed":
+		return "failed"
+	case "interrupted":
+		return "interrupted"
+	default:
+		return "completed"
+	}
 }

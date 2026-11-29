@@ -8,7 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 )
 
 func TestMobileInlineDiffReviewAnnotationsAndComposerInjection(t *testing.T) {
@@ -40,13 +40,13 @@ func TestMobileInlineDiffReviewAnnotationsAndComposerInjection(t *testing.T) {
 	gp.rootPath = proj.RootPath
 	gp.hasLoaded = true
 	gp.selectedPath = "mobile_app.go"
-	gp.summary = kongd.FSGitSummaryOutput{
+	gp.summary = kongrpc.FSGitSummaryOutput{
 		IsRepo:         true,
 		Root:           proj.RootPath,
 		ChangedFiles:   1,
 		TotalAdditions: 2,
 		TotalDeletions: 1,
-		Files: []kongd.FSGitFileChange{
+		Files: []kongrpc.FSGitFileChange{
 			{Path: "mobile_app.go", Status: "M", Additions: 2, Deletions: 1},
 		},
 	}

@@ -6,11 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"github.com/egoist/mygo"
-	"kong/internal/kongd"
 	"reflect"
+	"strings"
 	"time"
 
 	"kong/internal/client/gateway"
+	"kong/internal/kongrpc"
 )
 
 func (a *app) reconnectLoop(gen uint64) {
@@ -69,7 +70,7 @@ func (a *app) reconnectLoop(gen uint64) {
 				a.onAgentServerConnected(a.resolveBootstrapAgentIndex(boot), sameEpoch)
 				a.onTerminalServerConnected(boot.Terminals)
 				if len(boot.Hosts) > 0 {
-					a.applyHostsListOutput(kongd.HostsListOutput{Hosts: boot.Hosts})
+					a.applyHostsListOutput(kongrpc.HostsListOutput{Hosts: boot.Hosts})
 				} else if len(boot.MeshNodes) == 0 {
 					a.syncRemoteHostsFromLocalServer()
 				}
@@ -115,13 +116,17 @@ func (a *app) stopServerAsyncWithForce(force bool) {
 	if old != nil {
 		go old.Close(context.Background())
 	}
+	stopReason := kongrpc.StopReasonStopping
+	if a.server.confirmModal.restartRequested || autoUpdate || a.server.domainUpd.updateRestarting {
+		stopReason = kongrpc.StopReasonRestarting
+	}
 	a.invalidateAllWindows()
 	a.syncTrayMenu()
 
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		err := kongd.Stop(ctx, cfg, kongd.StopOptions{Force: force})
+		err := kongrpc.Stop(ctx, cfg, kongrpc.StopOptions{Force: force, Reason: stopReason})
 		mygo.RunOnMain(func() {
 			if a.server.gen != gen {
 				return
@@ -132,11 +137,13 @@ func (a *app) stopServerAsyncWithForce(force bool) {
 				// The update was armed for an idle server. A conflict means
 				// work appeared between the status poll and the stop, so keep
 				// the update pending and let the idle watcher try again.
-				var apiErr *kongd.APIError
-				if autoUpdate && errors.As(err, &apiErr) && apiErr.Code == kongd.ErrCodeConflict {
+				var apiErr *kongrpc.APIError
+				if autoUpdate && errors.As(err, &apiErr) && apiErr.Code == kongrpc.ErrCodeConflict {
+					a.server.connLife.stopRequested = false
 					a.server.domainUpd.updateRestarting = false
 					a.server.domainUpd.updateRestartAt = time.Time{}
 					a.server.lastErr = ""
+					a.connectServerAsync()
 					a.invalidateAllWindows()
 					a.syncTrayMenu()
 					return
@@ -195,7 +202,7 @@ func (a *app) clearActivityIfPresent(id string) {
 	}
 }
 
-func (a *app) observeTailscaleNotifications(wasObserved bool, prev, next kongd.NetworkStatus, settings kongd.ServerSettings) {
+func (a *app) observeTailscaleNotifications(wasObserved bool, prev, next kongrpc.NetworkStatus, settings kongrpc.ServerSettings) {
 	tx := a.msg()
 	enabled := settings.TailscaleEnabled && settings.TailscaleMode != "off"
 
@@ -243,7 +250,7 @@ func (a *app) observeTailscaleNotifications(wasObserved bool, prev, next kongd.N
 	}
 }
 
-func (a *app) acceptServerStatus(st kongd.ServerStatus) {
+func (a *app) acceptServerStatus(st kongrpc.ServerStatus) {
 	if a.server.connLife.stopRequested && !a.server.connected {
 		return
 	}
@@ -255,8 +262,8 @@ func (a *app) acceptServerStatus(st kongd.ServerStatus) {
 	a.server.status = st
 	if changed {
 		a.adoptServerIrohRelaysIfPrefsEmpty(st.Settings)
-		effCSV := kongd.EffectiveIrohRelayDialCSV(st.Settings.IrohRelays, st.Settings.IrohRelayURL)
-		kongd.SetSharedIrohClientOptions(effCSV, st.Settings.IrohDisablePublicDiscovery, st.Settings.IrohDisableDefaultRelays)
+		effCSV := kongrpc.EffectiveIrohRelayDialCSV(st.Settings.IrohRelays, st.Settings.IrohRelayURL)
+		kongrpc.SetSharedIrohClientOptions(effCSV, st.Settings.IrohDisablePublicDiscovery, st.Settings.IrohDisableDefaultRelays)
 	}
 	if st.Network.SignedIn {
 		a.server.tsSignIn.signingIn = false
@@ -422,7 +429,7 @@ func (a *app) superviseLocalServer() {
 	a.server.connLife.superviseTimer = timer
 }
 
-func (a *app) runServerOperation(work func(context.Context, *kongd.Client) error) {
+func (a *app) runServerOperation(work func(context.Context, *kongrpc.Client) error) {
 	client := a.activeKongdClient()
 	if a.server.confirmModal.busy || client == nil {
 		return
@@ -478,7 +485,7 @@ func (a *app) flushServerEdits() {
 	if a.server.prefsSync.settingsQueued {
 		a.server.prefsSync.settingsQueued = false
 		submitted := a.server.prefsSync.draft
-		submitted.IrohRelays = append([]kongd.CustomIrohRelay(nil), submitted.IrohRelays...)
+		submitted.IrohRelays = append([]kongrpc.CustomIrohRelay(nil), submitted.IrohRelays...)
 		if submitted.Equal(a.server.status.Settings) {
 			a.server.prefsSync.settingsDirty = false
 			a.flushServerEdits()
@@ -486,7 +493,7 @@ func (a *app) flushServerEdits() {
 		}
 		a.server.prefsSync.settingsInFlight = &submitted
 		gen := a.server.gen
-		a.runServerOperation(func(ctx context.Context, client *kongd.Client) error {
+		a.runServerOperation(func(ctx context.Context, client *kongrpc.Client) error {
 			st, err := client.UpdateSettings(ctx, submitted)
 			mygo.RunOnMain(func() {
 				if a.server.gen != gen {
@@ -514,7 +521,7 @@ func (a *app) flushServerEdits() {
 		}
 		a.server.prefsSync.clientInFlight = &submitted
 		gen := a.server.gen
-		a.runServerOperation(func(ctx context.Context, client *kongd.Client) error {
+		a.runServerOperation(func(ctx context.Context, client *kongrpc.Client) error {
 			st, err := client.UpdateClientPreferences(ctx, submitted.ClientLabel, submitted.RemoteControl)
 			mygo.RunOnMain(func() {
 				if a.server.gen != gen {
@@ -530,7 +537,7 @@ func (a *app) flushServerEdits() {
 	}
 }
 
-func (a *app) executeServerCommand(cmd kongd.ClientCommand) error {
+func (a *app) executeServerCommand(cmd kongrpc.ClientCommand) error {
 	if !a.prefs.Server.RemoteControl {
 		return errors.New("Remote Control is disabled")
 	}
@@ -558,7 +565,7 @@ func (a *app) executeServerCommand(cmd kongd.ClientCommand) error {
 	return nil
 }
 
-func (a *app) handleServerCommand(cmd kongd.ClientCommand) {
+func (a *app) handleServerCommand(cmd kongrpc.ClientCommand) {
 	if cmd.TargetID != a.server.clientID {
 		return
 	}
@@ -584,7 +591,7 @@ func (a *app) handleServerCommand(cmd kongd.ClientCommand) {
 }
 
 // applyServerState is retained as a no-op while in-flight gateway_client.go edits settle.
-func (a *app) applyServerState(_ kongd.StateSnapshot) {}
+func (a *app) applyServerState(_ kongrpc.StateSnapshot) {}
 
 // handleClientPerformRequest handles trusted local reverse RPC on the UI thread.
 func (a *app) handleClientPerformRequest(ctx context.Context, action string, _ json.RawMessage) (any, error) {
@@ -655,4 +662,12 @@ func (a *app) probeP2PAsync() {
 			a.invalidateAllWindows()
 		})
 	}()
+}
+
+func (a *app) hostTransportDialer(rec kongrpc.HostRecord, ep string) func(context.Context) (kongrpc.P2PDialResult, error) {
+	dir := strings.TrimSpace(a.server.cfg.StateDir)
+	if dir == "" {
+		dir = strings.TrimSpace(clientDataDir())
+	}
+	return gateway.HostTransportDialer(dir, rec, ep)
 }

@@ -9,7 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"kong/internal/testpreview"
 )
 
@@ -26,18 +26,18 @@ func TestGroup6SettingsTwoTierScopeTranslationBorrowAndIngressStrip(t *testing.T
 	var savedNodeCalls int
 
 	fg := newFakeGateway("host:mac-a")
-	fg.SetBootstrap(kongd.BootstrapOutput{
-		ServerStatus: kongd.ServerStatus{
+	fg.SetBootstrap(kongrpc.BootstrapOutput{
+		ServerStatus: kongrpc.ServerStatus{
 			Running: true,
 			HostID:  "host:mac-a",
-			Version: kongd.Version,
+			Version: kongrpc.Version,
 		},
-		MeshNodes: []kongd.MeshNodeSummary{
+		MeshNodes: []kongrpc.MeshNodeSummary{
 			{ID: "host:mac-a", Label: "Mac A", Online: true, IsIngress: true},
 			{ID: "mac-studio", Label: "Mac Studio", Online: true, ActiveRoute: "lan", RTTMs: 12},
 		},
 	})
-	studioNC := kongd.DefaultNodeConfig(kongd.ServerSettings{})
+	studioNC := kongrpc.DefaultNodeConfig(kongrpc.ServerSettings{})
 	studioNC.Translation.BaseURL = "http://127.0.0.1:3425/v1"
 	studioNC.Translation.AllowMeshBorrow = false
 
@@ -47,7 +47,7 @@ func TestGroup6SettingsTwoTierScopeTranslationBorrowAndIngressStrip(t *testing.T
 		return studioNC, nil
 	})
 	fg.HandleNode("mac-studio", "config.node.set", func(_ context.Context, nodeID string, params json.RawMessage) (any, error) {
-		var in kongd.NodeConfigSetInput
+		var in kongrpc.NodeConfigSetInput
 		if err := json.Unmarshal(params, &in); err != nil {
 			return nil, err
 		}
@@ -111,7 +111,7 @@ func TestGroup6SettingsTwoTierScopeTranslationBorrowAndIngressStrip(t *testing.T
 	// 3. Mobile Active Ingress Gateway status strip & explicit switcher popover (no Auto racing).
 	mobileDesktop := false
 	a.compactNavB.platformDesktopOverride = &mobileDesktop
-	a.applyMeshNodesSnapshot([]kongd.MeshNodeSummary{
+	a.applyMeshNodesSnapshot([]kongrpc.MeshNodeSummary{
 		{ID: "mac-studio", HostID: "mac-studio", Label: "Mac Studio", Online: true, IsIngress: true, ActiveRoute: "lan", RTTMs: 12, Endpoints: []string{"https://192.168.1.50:8421"}},
 		{ID: "host:mac-a", HostID: "mac-a", Label: "Mac A", Online: true, ActiveRoute: "lan", Endpoints: []string{"https://192.168.1.51:8421"}},
 	})

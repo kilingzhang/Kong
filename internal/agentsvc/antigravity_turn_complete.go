@@ -52,7 +52,11 @@ func (s *Service) classifyAntigravityTurnOutcome(
 	case res.inactivityTimedOut:
 		res.turnStatus = "failed"
 		res.sessionStatus = "error"
-		res.errMsg = fmt.Sprintf("Antigravity turn timed out after %v of inactivity.", agyPromptInactivityTimeout)
+		if _, customReason, ok := s.stallMonitor.consumeTimeoutReason(ts.sessionID, ts.turnID); ok && customReason != "" {
+			res.errMsg = customReason
+		} else {
+			res.errMsg = fmt.Sprintf("Antigravity turn timed out after %v of inactivity.", agyPromptInactivityTimeout)
+		}
 	case promptRes.StopReason == "cancelled" || errors.Is(promptErr, context.Canceled):
 		res.turnStatus = "interrupted"
 		res.sessionStatus = "interrupted"
@@ -69,6 +73,12 @@ func (s *Service) classifyAntigravityTurnOutcome(
 				_ = os.Remove(cacheToRemove)
 			}
 			s.maybeBroadcastAntigravityStatus(context.Background())
+		} else if isAntigravitySessionNotFoundError(promptErr) && ts.threadID != "" {
+			s.agy.rt.mu.Lock()
+			if meta, ok := s.agy.rt.loadedSessions[ts.threadID]; ok && (meta.client == ts.client || meta.client == nil) {
+				delete(s.agy.rt.loadedSessions, ts.threadID)
+			}
+			s.agy.rt.mu.Unlock()
 		}
 	default:
 		if !superseded {
@@ -333,12 +343,20 @@ func (s *Service) completeAntigravityTurn(ts *agyActiveTurnState, promptRes agyP
 		if !(hasBgWork && preserveBackground) && !schedHandlesPostTurn {
 			s.clearTurnCycleStartedAt(ts.sessionID)
 		}
+		if persistTurn && hasBgWork && !willDrainQueue && turnStatus != "interrupted" && !sess.IsHiddenChild() {
+			s.setDeferredBackgroundUnread(ts.sessionID, ts.turnID)
+		} else {
+			s.clearDeferredBackgroundUnread(ts.sessionID)
+		}
 		holdRunning = s.beginPostTurnSettlement(turnCompletionState{
 			sessionID: ts.sessionID, turnID: ts.turnID, turnStatus: turnStatus,
 			terminalStatus: sessionStatus, errMsg: errMsg,
 			suppressUnread: turnStatus == "interrupted" || willDrainQueue || hasBgWork || sess.IsHiddenChild(),
 			skipUnread: !persistTurn, markSideChat: persistTurn && turnStatus == "completed",
 		}, willDrainQueue, schedHandlesPostTurn)
+		if persistTurn && hasBgWork && !holdRunning && !s.hasBackgroundWorkForSession(ts.sessionID, time.Now()) {
+			s.flushDeferredBackgroundUnread(ts.sessionID)
+		}
 	}
 	var verURL string
 	if inspectedOutcome != nil && errMsg != "" {
@@ -418,9 +436,10 @@ func (s *Service) dispatchAntigravityPostTurn(args antigravityPostTurnArgs) {
 	}
 
 	if args.inactivityTimedOut && ts.client != nil {
-		// Recycle a wedged agy child process before scheduling post-turn continuations
-		// (such as Goal transient-fault recovery or Failover) so the next turn starts on a fresh client.
-		s.recycleAntigravityClientIf(ts.client)
+		// Recycle a wedged agy child process when idle before scheduling post-turn continuations
+		// (such as Goal transient-fault recovery or Failover) so the next turn starts cleanly
+		// without terminating unrelated sessions sharing the same ACP process.
+		s.recycleAntigravityClientIf(ts.client, ts.threadID)
 	}
 	if s.notifyCrossEngineSteerSettled(ts.sessionID) {
 		s.invalidatePromptSuggestion(ts.sessionID)
@@ -588,10 +607,7 @@ func (s *Service) ensureAntigravityOutOfTurnState(threadID string) *agyActiveTur
 	if tid == "" {
 		return nil
 	}
-	s.codex.proc.mu.Lock()
-	closed := s.closed
-	s.codex.proc.mu.Unlock()
-	if closed {
+	if s.closed.Load() {
 		return nil
 	}
 

@@ -57,6 +57,7 @@ const (
 	ErrCodeRevisionTooLow    = "revision_too_low"
 	ErrCodeTimeout           = "timeout"
 	ErrCodeInternal          = "internal"
+	ErrCodeTranslationFailed = "translation_failed"
 )
 
 // PrincipalTier classifies post-admission business permissions into strictly two tiers.

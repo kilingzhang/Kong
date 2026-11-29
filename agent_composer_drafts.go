@@ -1,16 +1,13 @@
 package main
 
 import (
-	"maps"
-	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
 
-	"kong/internal/agentsvc"
+	"kong/internal/client/agentchat"
 )
 
 const (
@@ -18,60 +15,9 @@ const (
 	composerDraftFlushDebounce = 250 * time.Millisecond
 )
 
-type persistedComposerDraft struct {
-	Key                      string                  `json:"key"`
-	SessionID                string                  `json:"sessionId,omitempty"`
-	ProjectID                string                  `json:"projectId,omitempty"`
-	Draft                    string                  `json:"draft,omitempty"`
-	EngineOverride           string                  `json:"engineOverride,omitempty"`
-	ModelOverride            string                  `json:"modelOverride,omitempty"`
-	EffortOverride           string                  `json:"effortOverride,omitempty"`
-	SandboxOverride          string                  `json:"sandboxOverride,omitempty"`
-	ContextWindowOverride    string                  `json:"contextWindowOverride,omitempty"`
-	AlwaysThinkingOverride   *bool                   `json:"alwaysThinkingOverride,omitempty"`
-	UltracodeOverride        *bool                   `json:"ultracodeOverride,omitempty"`
-	ProviderInstanceOverride string                  `json:"providerInstanceOverride,omitempty"`
-	Attachments              []string                `json:"attachments,omitempty"`
-	Media                    []agentsvc.MediaInput   `json:"media,omitempty"`
-	SelectedSkills           []agentsvc.SkillInput   `json:"selectedSkills,omitempty"`
-	Mentions                 []agentsvc.MentionInput `json:"mentions,omitempty"`
-	ReqActiveID              string                  `json:"reqActiveId,omitempty"`
-	ReqQuestionIdx           int                     `json:"reqQuestionIdx,omitempty"`
-	ReqScopeSession          bool                    `json:"reqScopeSession,omitempty"`
-	ReqDraftAnswers          map[string][]string     `json:"reqDraftAnswers,omitempty"`
-	ReqOtherSelected         map[string]bool         `json:"reqOtherSelected,omitempty"`
-	ReqOtherText             map[string]string       `json:"reqOtherText,omitempty"`
-	ReqMultiSelect           map[string]bool         `json:"reqMultiSelect,omitempty"`
-	UpdatedAtMs              int64                   `json:"updatedAtMs,omitempty"`
-}
-
-type composerDraftSnapshot struct {
-	key                      string
-	draft                    string
-	engineOverride           string
-	modelOverride            string
-	effortOverride           string
-	sandboxOverride          string
-	contextWindowOverride    string
-	alwaysThinkingOverride   *bool
-	ultracodeOverride        *bool
-	providerInstanceOverride string
-	attachments              []string
-	media                    []agentsvc.MediaInput
-	selectedSkills           []agentsvc.SkillInput
-	mentions                 []agentsvc.MentionInput
-	reqActiveID              string
-	reqQuestionIdx           int
-	reqScopeSession          bool
-	reqDraftAnswers          map[string][]string
-	reqOtherSelected         map[string]bool
-	reqOtherText             map[string]string
-	reqMultiSelect           map[string]bool
-}
-
 type composerDraftsState struct {
 	loaded         bool
-	entries        map[string]persistedComposerDraft
+	entries        map[string]agentchat.PersistedDraft
 	pendingKeys    map[string]bool  // keys waiting to be flushed (true=put, false=delete)
 	inFlightKeys   map[string]int   // in-flight RPC mutation count per qualified key
 	lastLocalAtMs  map[string]int64 // strictly monotonic local write timestamp per qualified key
@@ -81,22 +27,6 @@ type composerDraftsState struct {
 	timer          *time.Timer
 	writeMu        sync.Mutex
 	nowFn          func() time.Time
-}
-
-func agentSessionDraftKey(sessionID string) string {
-	sid := strings.TrimSpace(sessionID)
-	if sid == "" {
-		return ""
-	}
-	return "sess:" + sid
-}
-
-func agentUnboundDraftKey(projectID string) string {
-	pid := strings.TrimSpace(projectID)
-	if pid == "" {
-		return "draft:_default"
-	}
-	return "draft:" + pid
 }
 
 func (a *app) composerDraftsNow() time.Time {
@@ -112,7 +42,7 @@ func ensureComposerDraftsLoadedLocked(st *composerDraftsState) {
 	}
 	st.loaded = true
 	if st.entries == nil {
-		st.entries = make(map[string]persistedComposerDraft)
+		st.entries = make(map[string]agentchat.PersistedDraft)
 	}
 	if st.pendingKeys == nil {
 		st.pendingKeys = make(map[string]bool)
@@ -125,39 +55,19 @@ func ensureComposerDraftsLoadedLocked(st *composerDraftsState) {
 	}
 }
 
-func (a *app) getPersistedComposerDraft(key string) (persistedComposerDraft, bool) {
+func (a *app) getPersistedComposerDraft(key string) (agentchat.PersistedDraft, bool) {
 	if a == nil || key == "" {
-		return persistedComposerDraft{}, false
+		return agentchat.PersistedDraft{}, false
 	}
 	st := &a.agent.composerDrafts
 	st.writeMu.Lock()
 	ensureComposerDraftsLoadedLocked(st)
 	d, ok := st.entries[key]
 	if ok {
-		d = clonePersistedComposerDraft(d)
+		d = agentchat.CloneDraft(d)
 	}
 	st.writeMu.Unlock()
 	return d, ok
-}
-
-func clonePersistedComposerDraft(d persistedComposerDraft) persistedComposerDraft {
-	out := d
-	out.Attachments = cloneAgentStrings(d.Attachments)
-	out.Media = cloneAgentMedia(d.Media)
-	out.SelectedSkills = cloneAgentSkills(d.SelectedSkills)
-	out.Mentions = cloneAgentMentions(d.Mentions)
-	out.ReqDraftAnswers = cloneAgentStringSliceMap(d.ReqDraftAnswers)
-	out.ReqOtherSelected = cloneAgentBoolMap(d.ReqOtherSelected)
-	out.ReqOtherText = cloneAgentStringMap(d.ReqOtherText)
-	out.ReqMultiSelect = cloneAgentBoolMap(d.ReqMultiSelect)
-	return out
-}
-
-func persistedComposerDraftHasRequestContent(d persistedComposerDraft) bool {
-	return len(d.ReqDraftAnswers) > 0 ||
-		len(d.ReqOtherSelected) > 0 ||
-		len(d.ReqOtherText) > 0 ||
-		len(d.ReqMultiSelect) > 0
 }
 
 func agentPaneHasRequestDraft(pv *agentPaneView) bool {
@@ -182,140 +92,40 @@ func agentPaneHasPersistableDraft(pv *agentPaneView) bool {
 		agentPaneHasRequestDraft(pv)
 }
 
-func captureComposerDraftSnapshot(key string, pv *agentPaneView) composerDraftSnapshot {
+func captureComposerDraftSnapshot(key string, pv *agentPaneView) agentchat.DraftSnapshot {
 	if pv == nil {
-		return composerDraftSnapshot{key: key}
+		return agentchat.DraftSnapshot{Key: key}
 	}
-	return composerDraftSnapshot{
-		key:                      key,
-		draft:                    pv.draft,
-		engineOverride:           pv.pickerUI.engineOverride,
-		modelOverride:            pv.pickerUI.modelOverride,
-		effortOverride:           pv.pickerUI.effortOverride,
-		sandboxOverride:          pv.pickerUI.sandboxOverride,
-		contextWindowOverride:    pv.pickerUI.contextWindowOverride,
-		alwaysThinkingOverride:   cloneBoolPtr(pv.alwaysThinkingOverride),
-		ultracodeOverride:        cloneBoolPtr(pv.ultracodeOverride),
-		providerInstanceOverride: pv.providerInstanceOverride,
-		attachments:              cloneAgentStrings(pv.attachments),
-		media:                    cloneAgentMedia(pv.media),
-		selectedSkills:           cloneAgentSkills(pv.selectedSkills),
-		mentions:                 cloneAgentMentions(pv.mentions),
-		reqActiveID:              pv.reqDeck.reqActiveID,
-		reqQuestionIdx:           pv.reqDeck.reqQuestionIdx,
-		reqScopeSession:          pv.reqDeck.reqScopeSession,
-		reqDraftAnswers:          cloneAgentStringSliceMap(pv.reqDeck.reqDraftAnswers),
-		reqOtherSelected:         cloneAgentBoolMap(pv.reqDeck.reqOtherSelected),
-		reqOtherText:             cloneAgentStringMap(pv.reqDeck.reqOtherText),
-		reqMultiSelect:           cloneAgentBoolMap(pv.reqDeck.reqMultiSelect),
+	return agentchat.DraftSnapshot{
+		Key:                      key,
+		Draft:                    pv.draft,
+		EngineOverride:           pv.pickerUI.engineOverride,
+		ModelOverride:            pv.pickerUI.modelOverride,
+		EffortOverride:           pv.pickerUI.effortOverride,
+		SandboxOverride:          pv.pickerUI.sandboxOverride,
+		ContextWindowOverride:    pv.pickerUI.contextWindowOverride,
+		AlwaysThinkingOverride:   cloneBoolPtr(pv.alwaysThinkingOverride),
+		UltracodeOverride:        cloneBoolPtr(pv.ultracodeOverride),
+		ProviderInstanceOverride: pv.providerInstanceOverride,
+		Attachments:              cloneAgentStrings(pv.attachments),
+		Media:                    cloneAgentMedia(pv.media),
+		SelectedSkills:           cloneAgentSkills(pv.selectedSkills),
+		Mentions:                 cloneAgentMentions(pv.mentions),
+		ReqActiveID:              pv.reqDeck.reqActiveID,
+		ReqQuestionIdx:           pv.reqDeck.reqQuestionIdx,
+		ReqScopeSession:          pv.reqDeck.reqScopeSession,
+		ReqDraftAnswers:          cloneAgentStringSliceMap(pv.reqDeck.reqDraftAnswers),
+		ReqOtherSelected:         cloneAgentBoolMap(pv.reqDeck.reqOtherSelected),
+		ReqOtherText:             cloneAgentStringMap(pv.reqDeck.reqOtherText),
+		ReqMultiSelect:           cloneAgentBoolMap(pv.reqDeck.reqMultiSelect),
 	}
 }
 
-func composerDraftSnapshotsEqual(a, b composerDraftSnapshot) bool {
-	if a.key != b.key ||
-		a.draft != b.draft ||
-		a.engineOverride != b.engineOverride ||
-		a.modelOverride != b.modelOverride ||
-		a.effortOverride != b.effortOverride ||
-		a.sandboxOverride != b.sandboxOverride ||
-		a.contextWindowOverride != b.contextWindowOverride ||
-		!boolPtrEqual(a.alwaysThinkingOverride, b.alwaysThinkingOverride) ||
-		!boolPtrEqual(a.ultracodeOverride, b.ultracodeOverride) ||
-		a.providerInstanceOverride != b.providerInstanceOverride ||
-		a.reqActiveID != b.reqActiveID ||
-		a.reqQuestionIdx != b.reqQuestionIdx ||
-		a.reqScopeSession != b.reqScopeSession {
-		return false
-	}
-	if len(a.attachments) != len(b.attachments) ||
-		len(a.media) != len(b.media) ||
-		len(a.selectedSkills) != len(b.selectedSkills) ||
-		len(a.mentions) != len(b.mentions) ||
-		len(a.reqDraftAnswers) != len(b.reqDraftAnswers) ||
-		len(a.reqOtherSelected) != len(b.reqOtherSelected) ||
-		len(a.reqOtherText) != len(b.reqOtherText) ||
-		len(a.reqMultiSelect) != len(b.reqMultiSelect) {
-		return false
-	}
-	if !slices.Equal(a.attachments, b.attachments) ||
-		!slices.Equal(a.media, b.media) ||
-		!slices.Equal(a.selectedSkills, b.selectedSkills) ||
-		!slices.Equal(a.mentions, b.mentions) {
-		return false
-	}
-	if !maps.Equal(a.reqOtherSelected, b.reqOtherSelected) ||
-		!maps.Equal(a.reqOtherText, b.reqOtherText) ||
-		!maps.Equal(a.reqMultiSelect, b.reqMultiSelect) {
-		return false
-	}
-	for k, av := range a.reqDraftAnswers {
-		bv, ok := b.reqDraftAnswers[k]
-		if !ok || !slices.Equal(av, bv) {
-			return false
-		}
-	}
-	return true
-}
-
-func persistedComposerDraftsEqual(a, b persistedComposerDraft) bool {
-	return a.Key == b.Key &&
-		a.SessionID == b.SessionID &&
-		a.ProjectID == b.ProjectID &&
-		composerDraftSnapshotsEqual(
-			composerDraftSnapshot{
-				key:                      a.Key,
-				draft:                    a.Draft,
-				engineOverride:           a.EngineOverride,
-				modelOverride:            a.ModelOverride,
-				effortOverride:           a.EffortOverride,
-				sandboxOverride:          a.SandboxOverride,
-				contextWindowOverride:    a.ContextWindowOverride,
-				alwaysThinkingOverride:   a.AlwaysThinkingOverride,
-				ultracodeOverride:        a.UltracodeOverride,
-				providerInstanceOverride: a.ProviderInstanceOverride,
-				attachments:              a.Attachments,
-				media:                    a.Media,
-				selectedSkills:           a.SelectedSkills,
-				mentions:                 a.Mentions,
-				reqActiveID:              a.ReqActiveID,
-				reqQuestionIdx:           a.ReqQuestionIdx,
-				reqScopeSession:          a.ReqScopeSession,
-				reqDraftAnswers:          a.ReqDraftAnswers,
-				reqOtherSelected:         a.ReqOtherSelected,
-				reqOtherText:             a.ReqOtherText,
-				reqMultiSelect:           a.ReqMultiSelect,
-			},
-			composerDraftSnapshot{
-				key:                      b.Key,
-				draft:                    b.Draft,
-				engineOverride:           b.EngineOverride,
-				modelOverride:            b.ModelOverride,
-				effortOverride:           b.EffortOverride,
-				sandboxOverride:          b.SandboxOverride,
-				contextWindowOverride:    b.ContextWindowOverride,
-				alwaysThinkingOverride:   b.AlwaysThinkingOverride,
-				ultracodeOverride:        b.UltracodeOverride,
-				providerInstanceOverride: b.ProviderInstanceOverride,
-				attachments:              b.Attachments,
-				media:                    b.Media,
-				selectedSkills:           b.SelectedSkills,
-				mentions:                 b.Mentions,
-				reqActiveID:              b.ReqActiveID,
-				reqQuestionIdx:           b.ReqQuestionIdx,
-				reqScopeSession:          b.ReqScopeSession,
-				reqDraftAnswers:          b.ReqDraftAnswers,
-				reqOtherSelected:         b.ReqOtherSelected,
-				reqOtherText:             b.ReqOtherText,
-				reqMultiSelect:           b.ReqMultiSelect,
-			},
-		)
-}
-
-func buildPersistedComposerDraftFromPane(key, sessionID, projectID string, pv *agentPaneView, nowMs int64) (persistedComposerDraft, bool) {
+func buildPersistedComposerDraftFromPane(key, sessionID, projectID string, pv *agentPaneView, nowMs int64) (agentchat.PersistedDraft, bool) {
 	if !agentPaneHasPersistableDraft(pv) {
-		return persistedComposerDraft{}, false
+		return agentchat.PersistedDraft{}, false
 	}
-	d := persistedComposerDraft{
+	d := agentchat.PersistedDraft{
 		Key:              key,
 		SessionID:        sessionID,
 		ProjectID:        projectID,
@@ -348,9 +158,9 @@ func buildPersistedComposerDraftFromPane(key, sessionID, projectID string, pv *a
 	return d, true
 }
 
-func buildPersistedComposerDraftFromSessionView(sessionID string, sv *agentSessionView, nowMs int64) (persistedComposerDraft, bool) {
+func buildPersistedComposerDraftFromSessionView(sessionID string, sv *agentSessionView, nowMs int64) (agentchat.PersistedDraft, bool) {
 	if sv == nil || sessionID == "" {
-		return persistedComposerDraft{}, false
+		return agentchat.PersistedDraft{}, false
 	}
 	tmp := &agentPaneView{
 		draft:                    sv.savedPane.savedDraft,
@@ -378,10 +188,10 @@ func buildPersistedComposerDraftFromSessionView(sessionID string, sv *agentSessi
 			reqMultiSelect:   sv.savedPane.savedReqMultiSelect,
 		},
 	}
-	return buildPersistedComposerDraftFromPane(agentSessionDraftKey(sessionID), sessionID, "", tmp, nowMs)
+	return buildPersistedComposerDraftFromPane(agentchat.SessionDraftKey(sessionID), sessionID, "", tmp, nowMs)
 }
 
-func applyPersistedDraftFieldsToPane(d persistedComposerDraft, pv *agentPaneView) {
+func applyPersistedDraftFieldsToPane(d agentchat.PersistedDraft, pv *agentPaneView) {
 	if pv == nil {
 		return
 	}
@@ -414,7 +224,7 @@ func applyPersistedDraftFieldsToPane(d persistedComposerDraft, pv *agentPaneView
 	pv.reqDeck.reqMultiSelect = cloneAgentBoolMap(d.ReqMultiSelect)
 }
 
-func applyPersistedDraftToPane(d persistedComposerDraft, pv *agentPaneView) {
+func applyPersistedDraftToPane(d agentchat.PersistedDraft, pv *agentPaneView) {
 	if pv == nil {
 		return
 	}
@@ -422,7 +232,7 @@ func applyPersistedDraftToPane(d persistedComposerDraft, pv *agentPaneView) {
 	pv.resetComposerTransientState()
 }
 
-func persistedDraftMatchesPane(key string, d persistedComposerDraft, pv *agentPaneView) bool {
+func persistedDraftMatchesPane(key string, d agentchat.PersistedDraft, pv *agentPaneView) bool {
 	if pv == nil {
 		return true
 	}
@@ -438,13 +248,13 @@ func persistedDraftMatchesPane(key string, d persistedComposerDraft, pv *agentPa
 		},
 	}
 	applyPersistedDraftFieldsToPane(d, &projected)
-	return composerDraftSnapshotsEqual(
+	return agentchat.DraftSnapshotsEqual(
 		captureComposerDraftSnapshot(key, pv),
 		captureComposerDraftSnapshot(key, &projected),
 	)
 }
 
-func applyPersistedDraftToSessionView(d persistedComposerDraft, sv *agentSessionView) {
+func applyPersistedDraftToSessionView(d agentchat.PersistedDraft, sv *agentSessionView) {
 	if sv == nil {
 		return
 	}
@@ -501,13 +311,13 @@ func (a *app) composerDraftKeyForPane(blk *UIBlock, pv *agentPaneView, fallbackP
 		return "", "", ""
 	}
 	if blk != nil && blk.SessionID != "" {
-		return agentSessionDraftKey(blk.SessionID), blk.SessionID, ""
+		return agentchat.SessionDraftKey(blk.SessionID), blk.SessionID, ""
 	}
 	projectID = a.agentDraftProjectIDForPane(blk, pv, fallbackProjectID)
-	return agentUnboundDraftKey(projectID), "", projectID
+	return agentchat.UnboundDraftKey(projectID), "", projectID
 }
 
-func (a *app) setPersistedComposerDraft(key string, entry persistedComposerDraft, ok bool) bool {
+func (a *app) setPersistedComposerDraft(key string, entry agentchat.PersistedDraft, ok bool) bool {
 	if a == nil || key == "" {
 		return false
 	}
@@ -516,7 +326,7 @@ func (a *app) setPersistedComposerDraft(key string, entry persistedComposerDraft
 	defer st.writeMu.Unlock()
 	ensureComposerDraftsLoadedLocked(st)
 	if st.entries == nil {
-		st.entries = make(map[string]persistedComposerDraft)
+		st.entries = make(map[string]agentchat.PersistedDraft)
 	}
 	if st.pendingKeys == nil {
 		st.pendingKeys = make(map[string]bool)
@@ -546,41 +356,17 @@ func (a *app) setPersistedComposerDraft(key string, entry persistedComposerDraft
 		return true
 	}
 	entry.Key = key
-	if existing, exists := st.entries[key]; exists && persistedComposerDraftsEqual(existing, entry) {
+	if existing, exists := st.entries[key]; exists && agentchat.DraftsEqual(existing, entry) {
 		return false
 	}
 	entry.UpdatedAtMs = nextLocalTs(entry.UpdatedAtMs)
-	st.entries[key] = clonePersistedComposerDraft(entry)
+	st.entries[key] = agentchat.CloneDraft(entry)
 	st.pendingKeys[key] = true
 	if len(st.entries) > composerDraftsMaxEntries {
-		pruneOldestPersistedComposerDrafts(st.entries, composerDraftsMaxEntries)
+		agentchat.PruneOldestDrafts(st.entries, composerDraftsMaxEntries)
 	}
 	st.dirty = true
 	return true
-}
-
-func pruneOldestPersistedComposerDrafts(entries map[string]persistedComposerDraft, maxEntries int) {
-	if len(entries) <= maxEntries || maxEntries < 0 {
-		return
-	}
-	type item struct {
-		key string
-		ts  int64
-	}
-	list := make([]item, 0, len(entries))
-	for k, v := range entries {
-		list = append(list, item{key: k, ts: v.UpdatedAtMs})
-	}
-	sort.Slice(list, func(i, j int) bool {
-		if list[i].ts != list[j].ts {
-			return list[i].ts < list[j].ts
-		}
-		return list[i].key < list[j].key
-	})
-	excess := len(list) - maxEntries
-	for i := 0; i < excess; i++ {
-		delete(entries, list[i].key)
-	}
 }
 
 func (a *app) scheduleComposerDraftFlush() {
@@ -645,7 +431,7 @@ func (a *app) syncAllOpenPanesToComposerDrafts() {
 		}
 		key, sessID, projID := a.composerDraftKeyForPane(blk, pv, "")
 		snap := captureComposerDraftSnapshot(key, pv)
-		if composerDraftSnapshotsEqual(snap, pv.citations.lastSyncedDraft) {
+		if agentchat.DraftSnapshotsEqual(snap, pv.citations.lastSyncedDraft) {
 			continue
 		}
 		pv.citations.lastSyncedDraft = snap
@@ -678,7 +464,7 @@ func (a *app) syncComposerDraftForPane(blk *UIBlock, pv *agentPaneView) {
 	}
 	key, sessID, projID := a.composerDraftKeyForPane(blk, pv, "")
 	snap := captureComposerDraftSnapshot(key, pv)
-	if composerDraftSnapshotsEqual(snap, pv.citations.lastSyncedDraft) {
+	if agentchat.DraftSnapshotsEqual(snap, pv.citations.lastSyncedDraft) {
 		return
 	}
 	pv.citations.lastSyncedDraft = snap
@@ -695,7 +481,7 @@ func (a *app) clearPersistedComposerDraftForPane(blk *UIBlock, pv *agentPaneView
 	key, _, _ := a.composerDraftKeyForPane(blk, pv, "")
 	pv.citations.draftRestoredKey = key
 	pv.citations.lastSyncedDraft = captureComposerDraftSnapshot(key, pv)
-	if a.setPersistedComposerDraft(key, persistedComposerDraft{}, false) {
+	if a.setPersistedComposerDraft(key, agentchat.PersistedDraft{}, false) {
 		a.flushComposerDraftsNow()
 	}
 }
@@ -704,7 +490,7 @@ func (a *app) clearPersistedComposerDraftByKey(key string) {
 	if a == nil || key == "" {
 		return
 	}
-	if a.setPersistedComposerDraft(key, persistedComposerDraft{}, false) {
+	if a.setPersistedComposerDraft(key, agentchat.PersistedDraft{}, false) {
 		a.flushComposerDraftsNow()
 	}
 }
@@ -715,8 +501,8 @@ func (a *app) deletePersistedSessionDrafts(sessionIDs ...string) {
 	}
 	changed := false
 	for _, sid := range sessionIDs {
-		key := agentSessionDraftKey(sid)
-		if key != "" && a.setPersistedComposerDraft(key, persistedComposerDraft{}, false) {
+		key := agentchat.SessionDraftKey(sid)
+		if key != "" && a.setPersistedComposerDraft(key, agentchat.PersistedDraft{}, false) {
 			changed = true
 		}
 	}
@@ -729,7 +515,7 @@ func (a *app) savePersistedSessionViewDraft(sessionID string, sv *agentSessionVi
 	if a == nil || sessionID == "" || sv == nil {
 		return
 	}
-	key := agentSessionDraftKey(sessionID)
+	key := agentchat.SessionDraftKey(sessionID)
 	entry, ok := buildPersistedComposerDraftFromSessionView(sessionID, sv, a.composerDraftsNow().UnixMilli())
 	if a.setPersistedComposerDraft(key, entry, ok) {
 		a.flushComposerDraftsNow()
@@ -755,7 +541,7 @@ func (a *app) restorePersistedSessionDraftToView(sessionID string, sv *agentSess
 	if a == nil || sessionID == "" || sv == nil || sv.savedPane.hasSavedPaneState {
 		return false
 	}
-	key := agentSessionDraftKey(sessionID)
+	key := agentchat.SessionDraftKey(sessionID)
 	d, ok := a.getPersistedComposerDraft(key)
 	if !ok {
 		return false
@@ -768,7 +554,7 @@ func (a *app) restorePersistedUnboundDraftToPane(projectID string, pv *agentPane
 	if a == nil || pv == nil {
 		return false
 	}
-	key := agentUnboundDraftKey(projectID)
+	key := agentchat.UnboundDraftKey(projectID)
 	d, ok := a.getPersistedComposerDraft(key)
 	if !ok {
 		pv.citations.draftRestoredKey = key
@@ -837,7 +623,7 @@ func (a *app) restoreComposerDraftMissingFieldsForPane(blk *UIBlock, pv *agentPa
 	if len(pv.mentions) == 0 && len(d.Mentions) > 0 {
 		pv.mentions = cloneAgentMentions(d.Mentions)
 	}
-	if !agentPaneHasRequestDraft(pv) && persistedComposerDraftHasRequestContent(d) {
+	if !agentPaneHasRequestDraft(pv) && agentchat.DraftHasRequestContent(d) {
 		pv.reqDeck.reqActiveID = d.ReqActiveID
 		pv.reqDeck.reqQuestionIdx = d.ReqQuestionIdx
 		pv.reqDeck.reqScopeSession = d.ReqScopeSession

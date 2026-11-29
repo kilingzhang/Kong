@@ -8,63 +8,66 @@ import (
 	"os"
 
 	"github.com/egoist/mygo/plugins/permissionflow"
+	"kong/internal/kongrpc"
 )
 
 // remoteHostDefaultPermissions is the only permission owner: the Kong Server
 // process. Every check, request and guide goes through permissionflow.
 type remoteHostPermissions struct{}
 
-func remoteHostDefaultPermissions() RemoteHostPermissionChecker { return remoteHostPermissions{} }
+func remoteHostDefaultPermissions() kongrpc.RemoteHostPermissionChecker {
+	return remoteHostPermissions{}
+}
 
-func remoteHostPermissionflow(p RemoteHostPermission) permissionflow.Permission {
-	if p == RemoteHostPermissionScreenRecording {
+func remoteHostPermissionflow(p kongrpc.RemoteHostPermission) permissionflow.Permission {
+	if p == kongrpc.RemoteHostPermissionScreenRecording {
 		return permissionflow.ScreenRecording
 	}
 	return permissionflow.Accessibility
 }
 
-func remoteHostPermissionFlowState(st permissionflow.Status) RemoteHostPermissionState {
+func remoteHostPermissionFlowState(st permissionflow.Status) kongrpc.RemoteHostPermissionState {
 	switch st {
 	case permissionflow.Granted:
-		return RemoteHostPermissionGranted
+		return kongrpc.RemoteHostPermissionGranted
 	case permissionflow.Denied, permissionflow.NotDetermined:
-		return RemoteHostPermissionDenied
+		return kongrpc.RemoteHostPermissionDenied
 	default:
-		return RemoteHostPermissionUnknown
+		return kongrpc.RemoteHostPermissionUnknown
 	}
 }
 
-func (remoteHostPermissions) Check(p RemoteHostPermission) (RemoteHostPermissionState, error) {
+func (remoteHostPermissions) Check(p kongrpc.RemoteHostPermission) (kongrpc.RemoteHostPermissionState, error) {
 	st, err := permissionflow.Check(remoteHostPermissionflow(p))
 	if errors.Is(err, errors.ErrUnsupported) {
-		return RemoteHostPermissionUnsupported, nil
+		return kongrpc.RemoteHostPermissionUnsupported, nil
 	}
 	if err != nil {
-		return RemoteHostPermissionUnknown, err
+		return kongrpc.RemoteHostPermissionUnknown, err
 	}
 	return remoteHostPermissionFlowState(st), nil
 }
 
-func (remoteHostPermissions) Request(ctx context.Context, p RemoteHostPermission) (RemoteHostPermissionState, error) {
+func (remoteHostPermissions) Request(ctx context.Context, p kongrpc.RemoteHostPermission) (kongrpc.RemoteHostPermissionState, error) {
 	st, err := permissionflow.Request(ctx, remoteHostPermissionflow(p))
 	if err != nil {
-		return RemoteHostPermissionUnknown, err
+		return kongrpc.RemoteHostPermissionUnknown, err
 	}
 	return remoteHostPermissionFlowState(st), nil
 }
 
-func (remoteHostPermissions) Guide(ctx context.Context, p RemoteHostPermission) (RemoteHostPermissionState, error) {
+func (remoteHostPermissions) Guide(ctx context.Context, p kongrpc.RemoteHostPermission) (kongrpc.RemoteHostPermissionState, error) {
 	st, err := permissionflow.Guide(ctx, remoteHostPermissionflow(p), permissionflow.GuideOptions{
 		App:  stableServerAppPath(),
 		Name: "Kong Server",
 	})
 	if err != nil {
-		return RemoteHostPermissionUnknown, err
+		return kongrpc.RemoteHostPermissionUnknown, err
 	}
 	return remoteHostPermissionFlowState(st), nil
 }
 
-func (remoteHostPermissions) OpenSettings(p RemoteHostPermission) error {
+func (remoteHostPermissions) OpenSettings(p kongrpc.RemoteHostPermission) error {
 	return permissionflow.OpenSettings(remoteHostPermissionflow(p))
 }
 
@@ -107,6 +110,6 @@ func filepathDir(p string) string {
 }
 
 // remoteHostDefaultIndicator has no UI until serverui installs one.
-func remoteHostDefaultIndicator(serverUI bool) RemoteHostIndicator {
+func remoteHostDefaultIndicator(serverUI bool) kongrpc.RemoteHostIndicator {
 	return remoteHostNoopIndicator{}
 }

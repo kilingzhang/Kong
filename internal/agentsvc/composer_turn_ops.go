@@ -6,8 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/dominicnunez/codex-sdk-go/appserver"
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 	"os"
 	"path/filepath"
 	"sort"
@@ -155,152 +153,6 @@ func (s *Service) waitForCrossEngineSteerSettle(ctx context.Context, sessionID s
 	}
 }
 
-func (s *Service) steerCodexTurn(ctx context.Context, sess Session, opts StartTurnOptions) (Session, string, bool, error) {
-	cleanAttachments, cleanMedia := normalizeMediaAndAttachments(opts.Attachments, opts.Media)
-	cleanSkills := normalizeSkillInputs(opts.Skills)
-	cleanMentions := normalizeMentionInputs(opts.Mentions)
-
-	threadID := sess.ActiveNativeThreadID()
-	expectedTurnID := s.activeTurn(sess.ID)
-	proc, _, hasProc := s.currentProc()
-	if sess.Status != "running" || threadID == "" || expectedTurnID == "" || !hasProc || proc == nil {
-		startedSess, startedTurn, err := s.StartTurnWithOptions(ctx, opts.SessionID, opts.Prompt, opts.toTurnOptions())
-		return startedSess, startedTurn, false, err
-	}
-
-	cleanMedia = s.prepareSessionMediaForSend(sess.ID, cleanMedia)
-	cleanAttachments = syncAttachmentsFromMedia(cleanMedia)
-	wirePrompt := orchestratorExecuteSteerDirective(sess, opts.Prompt)
-	if extra := strings.TrimSpace(opts.ExtraContext); extra != "" {
-		if !strings.Contains(extra, "<kong_scheduler_context>") {
-			extra = "<kong_scheduler_context>\n" + extra + "\n</kong_scheduler_context>"
-		}
-		wirePrompt = extra + "\n\n" + wirePrompt
-	}
-	inputs := buildTurnInputs(wirePrompt, cleanMedia, cleanSkills, cleanMentions)
-	clientMsgID := newID("steer")
-
-	// Pre-register the steer marker BEFORE calling Turn.Steer so item/started notifications
-	// arriving before the RPC response returns are immediately deduplicated by clientID.
-	s.recordSteeredTurnItem(sess.ID, steeredTurnMarker{
-		turnID:      expectedTurnID,
-		clientID:    clientMsgID,
-		prompt:      opts.Prompt,
-		attachments: cleanAttachments,
-		media:       cleanMedia,
-		skills:      cleanSkills,
-		mentions:    cleanMentions,
-	})
-
-	rpcCtx, cancel := context.WithTimeout(ctx, turnRPCWaitTimeout)
-	s.recordCodexWireRPC(sess.ID, threadID, "turn/steer", sess.UserSelection.Model, sess.UserSelection.Effort, "turn/steer", wirePrompt)
-	resp, err := proc.Client.Turn.Steer(rpcCtx, protocol.TurnSteerParams{
-		ThreadID:            threadID,
-		ExpectedTurnID:      expectedTurnID,
-		Input:               inputs,
-		ClientUserMessageID: protocol.Ptr(clientMsgID),
-	})
-	cancel()
-	if err != nil {
-		s.removeSteeredTurnItem(sess.ID, clientMsgID)
-		if ctx.Err() != nil {
-			return Session{}, "", false, err
-		}
-		if shouldFallbackSteerToStart(err) {
-			s.clearActiveTurnIfMatch(sess.ID, expectedTurnID)
-			startedSess, startedTurn, startErr := s.StartTurnWithOptions(ctx, opts.SessionID, opts.Prompt, opts.toTurnOptions())
-			return startedSess, startedTurn, false, startErr
-		}
-		return Session{}, "", false, err
-	}
-
-	turnID := resp.TurnID
-	if turnID == "" {
-		turnID = expectedTurnID
-	}
-	if turnID != expectedTurnID {
-		s.updateSteeredTurnItemTurnID(sess.ID, clientMsgID, turnID)
-	}
-
-	// Flush all buffered deltas from the interrupted/prior segment before appending the steered user message.
-	s.batcher.FlushTurn(sess.ID, expectedTurnID)
-	if turnID != "" && turnID != expectedTurnID {
-		s.batcher.FlushTurn(sess.ID, turnID)
-	}
-
-	steeredItem := TurnItem{
-		ID:          clientMsgID,
-		Kind:        "user",
-		Phase:       "steer",
-		Text:        opts.Prompt,
-		Attachments: append([]string(nil), cleanAttachments...),
-		Media:       append([]MediaInput(nil), cleanMedia...),
-		Skills:      append([]SkillInput(nil), cleanSkills...),
-		Mentions:    append([]MentionInput(nil), cleanMentions...),
-		StartedAtMs: time.Now().UnixMilli(),
-		Status:      "completed",
-	}
-	itemCopy := steeredItem
-	s.emitEvent(SessionEvent{
-		Type:      "item_completed",
-		SessionID: sess.ID,
-		ThreadID:  threadID,
-		TurnID:    turnID,
-		ItemID:    steeredItem.ID,
-		Phase:     "steer",
-		Text:      opts.Prompt,
-		Status:    "user",
-		Item:      &itemCopy,
-	})
-	// Emit scheduler interjection notice AFTER the user steer bubble so the
-	// reminder card renders directly underneath the sent message.
-	s.resetSchedulerLoopCount(sess.ID)
-	s.NotifyUserInterjection(sess.ID, opts.Prompt)
-
-	if latest, _, ok := s.store.FindSession(sess.ID); ok {
-		sess = latest
-	}
-	sess.PendingCount = s.pendingCountForSession(sess.ID)
-	return sess, turnID, true, nil
-}
-
-func shouldFallbackSteerToStart(err error) bool {
-	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return false
-	}
-	var rpcErr *protocol.RPCError
-	if errors.As(err, &rpcErr) {
-		msg := strings.ToLower(rpcErr.Message())
-		if isInactiveTurnMessage(msg) {
-			return true
-		}
-	}
-	return isInactiveTurnMessage(strings.ToLower(err.Error()))
-}
-
-func isInactiveTurnMessage(msg string) bool {
-	for _, needle := range []string{
-		"inactive",
-		"no active turn",
-		"not running",
-		"not in progress",
-		"already completed",
-		"already finished",
-		"already ended",
-		"turn finished",
-		"turn completed",
-		"expectedturnid",
-		"expected turn",
-		"turn mismatch",
-		"turn not found",
-	} {
-		if strings.Contains(msg, needle) {
-			return true
-		}
-	}
-	return false
-}
-
 func (s *Service) beginProjectFileSearch(projectID string, cancel context.CancelFunc) (string, uint64) {
 	seq := searchSeq.Add(1)
 	s.bgSearch.searchMu.Lock()
@@ -334,58 +186,25 @@ func (s *Service) SearchFiles(ctx context.Context, projectID, query string, limi
 
 	searchCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	token, seq := s.beginProjectFileSearch(proj.ID, cancel)
+	_, seq := s.beginProjectFileSearch(proj.ID, cancel)
 	defer s.endProjectFileSearch(proj.ID, seq)
 
-	proc, _, err := s.ensureProcess(searchCtx)
-	if err != nil {
-		if searchCtx.Err() != nil {
-			return nil, searchCtx.Err()
-		}
-		return fuzzySearchWorkspaceFilesLocal(proj.RootPath, query, limit), nil
-	}
-
-	rpcCtx, rpcCancel := context.WithTimeout(searchCtx, fuzzySearchWaitTimeout)
-	resp, err := proc.Client.FuzzyFileSearch.Search(rpcCtx, protocol.FuzzyFileSearchParams{
-		Query:             query,
-		Roots:             []string{proj.RootPath},
-		CancellationToken: protocol.Ptr(token),
-	})
-	rpcCancel()
-	if err != nil {
-		if searchCtx.Err() != nil {
-			return nil, searchCtx.Err()
-		}
-		return nil, err
-	}
-
-	hits := make([]FuzzyFileHit, 0, min(len(resp.Files), limit))
-	for _, f := range resp.Files {
-		if len(hits) >= limit {
-			break
-		}
-		root := f.Root
-		if root == "" {
-			root = proj.RootPath
-		}
-		fileName := f.FileName
-		if fileName == "" {
-			fileName = filepath.Base(f.Path)
-		}
-		var indices []int
-		if f.Indices != nil && len(*f.Indices) > 0 {
-			indices = make([]int, len(*f.Indices))
-			for i, idx := range *f.Indices {
-				indices[i] = int(idx)
+	var hits []FuzzyFileHit
+	if drv, ok := s.DriverForEngine(EngineCodex); ok && drv != nil {
+		if ws, ok := drv.(WorkspaceFileSearcher); ok && ws != nil {
+			res, err := ws.SearchFiles(searchCtx, []string{proj.RootPath}, query, limit)
+			if err != nil {
+				if searchCtx.Err() != nil {
+					return nil, searchCtx.Err()
+				}
+				return nil, err
 			}
+			hits = res
+		} else {
+			hits = fuzzySearchWorkspaceFilesLocal(proj.RootPath, query, limit)
 		}
-		hits = append(hits, FuzzyFileHit{
-			Root:     root,
-			Path:     f.Path,
-			FileName: fileName,
-			Score:    int32(f.Score),
-			Indices:  indices,
-		})
+	} else {
+		hits = fuzzySearchWorkspaceFilesLocal(proj.RootPath, query, limit)
 	}
 
 	if len(hits) == 0 && strings.TrimSpace(query) == "" {
@@ -493,11 +312,15 @@ func (s *Service) ListSkillsForEngine(ctx context.Context, projectID, engine str
 
 	if normEng != "" {
 		if normEng == EngineCodex && forceReload {
-			skills, err := s.listCodexSkillsForProject(ctx, proj, true)
-			if err != nil {
-				return nil, err
+			if drv, ok := s.DriverForEngine(EngineCodex); ok && drv != nil {
+				if rp, ok := drv.(SkillsReloadProvider); ok && rp != nil {
+					skills, err := rp.ListProjectSkillsReload(ctx, proj.RootPath, true)
+					if err != nil {
+						return nil, err
+					}
+					return storeAndReturn(skills)
+				}
 			}
-			return storeAndReturn(skills)
 		}
 		skills, err := s.ProviderSkills(ctx, normEng, "", proj.RootPath)
 		if err != nil {
@@ -506,11 +329,34 @@ func (s *Service) ListSkillsForEngine(ctx context.Context, projectID, engine str
 		return storeAndReturn(skills)
 	}
 
-	skills, err := s.listUnionSkillsForProject(ctx, proj, forceReload)
-	if err != nil {
-		return nil, err
+	if drv, ok := s.DriverForEngine(EngineCodex); ok && drv != nil {
+		if rp, ok := drv.(SkillsReloadProvider); ok && rp != nil {
+			skills, err := rp.ListUnionProjectSkills(ctx, proj, forceReload)
+			if err != nil {
+				return nil, err
+			}
+			return storeAndReturn(skills)
+		}
 	}
-	return storeAndReturn(skills)
+	localSkills := s.listLocalAndAntigravitySkills(proj.RootPath)
+	claudeSkills, _ := s.ListClaudeSkills(ctx, proj.RootPath)
+	seenLocal := make(map[string]bool, len(localSkills))
+	for _, lsk := range localSkills {
+		seenLocal[strings.ToLower(lsk.Name)] = true
+	}
+	for _, csk := range claudeSkills {
+		if !seenLocal[strings.ToLower(csk.Name)] {
+			seenLocal[strings.ToLower(csk.Name)] = true
+			localSkills = append(localSkills, csk)
+		}
+	}
+	for _, esk := range s.ExtensionSkillsForProject(proj.ID, proj.RootPath) {
+		if !seenLocal[strings.ToLower(esk.Name)] {
+			seenLocal[strings.ToLower(esk.Name)] = true
+			localSkills = append(localSkills, esk)
+		}
+	}
+	return storeAndReturn(localSkills)
 }
 
 func (s *Service) invalidateSkillsCache() {
@@ -577,95 +423,3 @@ func (s *Service) clearActiveTurnIfMatch(sessionID, turnID string) {
 		s.maybeRecycleDeferredDaemonAsync()
 	}
 }
-
-func userInputsMediaAndSkills(inputs []protocol.UserInput) ([]MediaInput, []string, []SkillInput) {
-	var media []MediaInput
-	var skills []SkillInput
-	for _, raw := range inputs {
-		switch in := raw.(type) {
-		case *protocol.LocalImageUserInput:
-			if in != nil && strings.TrimSpace(in.Path) != "" {
-				m := MediaInput{
-					Kind: MediaKindLocalImage,
-					Path: filepath.Clean(strings.TrimSpace(in.Path)),
-				}
-				if in.Detail != nil {
-					m.Detail = NormalizeImageDetail(string(*in.Detail))
-				}
-				media = append(media, m)
-			}
-		case *protocol.ImageUserInput:
-			if in != nil {
-				u := strings.TrimSpace(derefString(in.URL))
-				fid := strings.TrimSpace(derefString(in.FileID))
-				if u != "" || fid != "" {
-					m := MediaInput{
-						Kind:   MediaKindImage,
-						URL:    u,
-						FileID: fid,
-					}
-					if in.Detail != nil {
-						m.Detail = NormalizeImageDetail(string(*in.Detail))
-					}
-					media = append(media, m)
-				}
-			}
-		case *protocol.LocalAudioUserInput:
-			if in != nil && strings.TrimSpace(in.Path) != "" {
-				media = append(media, MediaInput{
-					Kind: MediaKindLocalAudio,
-					Path: filepath.Clean(strings.TrimSpace(in.Path)),
-				})
-			}
-		case *protocol.AudioUserInput:
-			if in != nil {
-				u := strings.TrimSpace(derefString(in.URL))
-				fid := strings.TrimSpace(derefString(in.FileID))
-				if u != "" || fid != "" {
-					media = append(media, MediaInput{
-						Kind:   MediaKindAudio,
-						URL:    u,
-						FileID: fid,
-					})
-				}
-			}
-		case *protocol.MentionUserInput:
-			if in != nil {
-				pth := cleanPathPreservingURI(in.Path)
-				name := strings.TrimSpace(in.Name)
-				if !isSchemeURI(pth) && (pth != "" || name != "") {
-					media = append(media, MediaInput{
-						Kind: MediaKindFile,
-						Path: pth,
-						Name: name,
-					})
-				}
-			}
-		case *protocol.SkillUserInput:
-			if in != nil && (in.Name != "" || in.Path != "") {
-				skills = append(skills, SkillInput{Name: in.Name, Path: in.Path})
-			}
-		}
-	}
-	return media, syncAttachmentsFromMedia(media), skills
-}
-
-func extractUserInputMentions(inputs []protocol.UserInput) []MentionInput {
-	var mentions []MentionInput
-	for _, raw := range inputs {
-		if in, ok := raw.(*protocol.MentionUserInput); ok && in != nil {
-			pth := cleanPathPreservingURI(in.Path)
-			name := strings.TrimSpace(in.Name)
-			if name == "" && pth != "" {
-				name = baseNamePreservingURI(pth)
-			}
-			if name != "" || pth != "" {
-				mentions = append(mentions, MentionInput{Name: name, Path: pth})
-			}
-		}
-	}
-	return mentions
-}
-
-// Compile-time guard verifying *appserver.Process remains aligned with composer operations.
-var _ = (*appserver.Process)(nil)

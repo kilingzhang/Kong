@@ -1,6 +1,8 @@
-package agentsvc
+package agentsvc_test
 
 import (
+	"kong/internal/agentsvc"
+	"kong/internal/agentsvc/codex"
 	"context"
 	"encoding/json"
 	"os"
@@ -10,9 +12,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dominicnunez/codex-sdk-go/appserver"
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 )
+
+type threadSampleParams struct {
+	ThreadID       string `json:"threadId"`
+	ExpectedTurnID string `json:"expectedTurnId"`
+	Prompt         string `json:"prompt"`
+	Effort         string `json:"effort,omitempty"`
+}
 
 func TestSanitizeGeneratedSessionTitle(t *testing.T) {
 	cases := []struct {
@@ -29,13 +36,13 @@ func TestSanitizeGeneratedSessionTitle(t *testing.T) {
 		{strings.Repeat("很长", 40), strings.Repeat("很长", 21) + "很…"},
 	}
 	for _, tc := range cases {
-		if got := sanitizeGeneratedSessionTitle(tc.raw); got != tc.want {
+		if got := agentsvc.SanitizeGeneratedSessionTitle(tc.raw); got != tc.want {
 			t.Fatalf("sanitize(%q) = %q, want %q", tc.raw, got, tc.want)
 		}
 	}
 }
 
-func newSessionTitleTestHarness(t *testing.T, handler func(context.Context, protocol.Request) (protocol.Response, bool, error)) (*Service, *mockTransport, Project) {
+func newSessionTitleTestHarness(t *testing.T, handler func(context.Context, agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error)) (*agentsvc.Service, *codexMockTransport, agentsvc.Project) {
 	t.Helper()
 	tmp := t.TempDir()
 	repoDir := filepath.Join(tmp, "repo")
@@ -43,21 +50,20 @@ func newSessionTitleTestHarness(t *testing.T, handler func(context.Context, prot
 		t.Fatal(err)
 	}
 
-	tr := &mockTransport{}
-	client := protocol.NewClient(tr)
-	proc := appserver.NewProcessFromClient(client)
+	tr := &codexMockTransport{}
 	m2BaseTransportHandlers(repoDir, tr, handler)
 
-	svc, err := New(Options{
+	svc, err := agentsvc.New(agentsvc.Options{
 		StateDir:      tmp,
 		ServerVersion: "0.169.0",
-		ProcessFactory: func(context.Context) (*appserver.Process, string, error) {
-			return proc, "mock-codex", nil
+		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
+			return tr, "mock-codex", nil
 		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	svc.RegisterDriver(codex.NewDriver(codex.Options{Service: svc}))
 	t.Cleanup(func() { _ = svc.Close() })
 
 	proj, _, err := svc.AddProject("Repo", repoDir)
@@ -73,7 +79,7 @@ func TestAutoSessionTitleGeneration(t *testing.T) {
 		samples     []threadSampleParams
 		upstreamSet []string
 	)
-	svc, tr, proj := newSessionTitleTestHarness(t, func(ctx context.Context, req protocol.Request) (protocol.Response, bool, error) {
+	svc, tr, proj := newSessionTitleTestHarness(t, func(ctx context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
 		switch req.Method {
 		case "thread/sample":
 			var p threadSampleParams
@@ -86,19 +92,19 @@ func TestAutoSessionTitleGeneration(t *testing.T) {
 				"sourceTurnId": p.ExpectedTurnID,
 				"text":         "  修复会话标题显示  ",
 			})
-			return protocol.Response{ID: req.ID, Result: b}, true, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, true, nil
 		case "thread/name/set":
-			var p protocol.ThreadSetNameParams
+			var p struct{ ThreadID string `json:"threadId"`; Name string `json:"name"` }
 			_ = json.Unmarshal(req.Params, &p)
 			mu.Lock()
 			upstreamSet = append(upstreamSet, p.Name)
 			mu.Unlock()
-			return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, true, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, true, nil
 		}
-		return protocol.Response{}, false, nil
+		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
-	svc.ConfigureExperimental(ExperimentalConfig{PromptSuggestions: true})
-	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+	svc.ConfigureExperimental(agentsvc.ExperimentalConfig{PromptSuggestions: true})
+	sess, _, err := svc.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
 		ProjectID: proj.ID,
 		Title:     "首句标题",
 		TitleAuto: true,
@@ -112,7 +118,7 @@ func TestAutoSessionTitleGeneration(t *testing.T) {
 	if _, _, err := svc.StartTurn(context.Background(), sess.ID, "排查会话标题", "", ""); err != nil {
 		t.Fatal(err)
 	}
-	tr.emitNotify(context.Background(), protocol.NotifyTurnCompleted, map[string]any{
+	tr.emitNotify(context.Background(), "turn/completed", map[string]any{
 		"threadId": "thr-m2",
 		"turn":     map[string]any{"id": "turn-m2-1", "status": "completed", "items": []any{}},
 	})
@@ -135,7 +141,7 @@ func TestAutoSessionTitleGeneration(t *testing.T) {
 	if len(gotSamples) != 1 {
 		t.Fatalf("expected exactly 1 title sample and no prompt suggestion, got %+v", gotSamples)
 	}
-	if gotSamples[0].Prompt != SessionTitlePrompt || gotSamples[0].Effort != "low" || gotSamples[0].ExpectedTurnID != "turn-m2-1" {
+	if gotSamples[0].Prompt != agentsvc.SessionTitlePrompt || gotSamples[0].Effort != "low" || gotSamples[0].ExpectedTurnID != "turn-m2-1" {
 		t.Fatalf("unexpected title sample params: %+v", gotSamples[0])
 	}
 	if len(gotSet) != 1 || gotSet[0] != "修复会话标题显示" {
@@ -152,7 +158,7 @@ func TestRegenerateSessionTitleUsesConversation(t *testing.T) {
 		mu      sync.Mutex
 		samples []threadSampleParams
 	)
-	svc, _, proj := newSessionTitleTestHarness(t, func(ctx context.Context, req protocol.Request) (protocol.Response, bool, error) {
+	svc, _, proj := newSessionTitleTestHarness(t, func(ctx context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
 		switch req.Method {
 		case "thread/turns/list":
 			b, _ := json.Marshal(map[string]any{
@@ -161,7 +167,7 @@ func TestRegenerateSessionTitleUsesConversation(t *testing.T) {
 					map[string]any{"id": "turn-m2-1", "status": "completed", "items": []any{}},
 				},
 			})
-			return protocol.Response{ID: req.ID, Result: b}, true, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, true, nil
 		case "thread/sample":
 			var p threadSampleParams
 			_ = json.Unmarshal(req.Params, &p)
@@ -173,9 +179,9 @@ func TestRegenerateSessionTitleUsesConversation(t *testing.T) {
 				"sourceTurnId": p.ExpectedTurnID,
 				"text":         "整理会话标题生成逻辑",
 			})
-			return protocol.Response{ID: req.ID, Result: b}, true, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, true, nil
 		}
-		return protocol.Response{}, false, nil
+		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
 	sess, _, err := svc.CreateSession(proj.ID, "旧标题", "", "")
 	if err != nil {
@@ -200,7 +206,7 @@ func TestRegenerateSessionTitleUsesConversation(t *testing.T) {
 	}
 }
 
-func waitSessionTitle(t *testing.T, svc *Service, sessionID, want string) {
+func waitSessionTitle(t *testing.T, svc *agentsvc.Service, sessionID, want string) {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
@@ -220,7 +226,7 @@ func TestForkSessionGeneratesTitleAfterFirstMessage(t *testing.T) {
 		nameSets []string
 		repoDir  string
 	)
-	svc, tr, proj := newSessionTitleTestHarness(t, func(ctx context.Context, req protocol.Request) (protocol.Response, bool, error) {
+	svc, tr, proj := newSessionTitleTestHarness(t, func(ctx context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
 		switch req.Method {
 		case "thread/fork":
 			b, _ := json.Marshal(map[string]any{
@@ -232,14 +238,14 @@ func TestForkSessionGeneratesTitleAfterFirstMessage(t *testing.T) {
 				"sandbox":           map[string]any{"type": "workspaceWrite"},
 				"thread":            m2ThreadWire("thr-forked-1", repoDir, []any{}),
 			})
-			return protocol.Response{ID: req.ID, Result: b}, true, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, true, nil
 		case "thread/turns/list":
 			b, _ := json.Marshal(map[string]any{
 				"data": []any{
 					map[string]any{"id": "turn-m2-1", "status": "completed", "items": []any{}},
 				},
 			})
-			return protocol.Response{ID: req.ID, Result: b}, true, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, true, nil
 		case "thread/sample":
 			var p threadSampleParams
 			_ = json.Unmarshal(req.Params, &p)
@@ -251,16 +257,16 @@ func TestForkSessionGeneratesTitleAfterFirstMessage(t *testing.T) {
 				"sourceTurnId": p.ExpectedTurnID,
 				"text":         "缓存方案新分支",
 			})
-			return protocol.Response{ID: req.ID, Result: b}, true, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, true, nil
 		case "thread/name/set":
-			var p protocol.ThreadSetNameParams
+			var p struct{ ThreadID string `json:"threadId"`; Name string `json:"name"` }
 			_ = json.Unmarshal(req.Params, &p)
 			mu.Lock()
 			nameSets = append(nameSets, p.Name)
 			mu.Unlock()
-			return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, true, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, true, nil
 		}
-		return protocol.Response{}, false, nil
+		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
 	repoDir = proj.RootPath
 	src, _, err := svc.CreateSession(proj.ID, "Source Session", "", "")
@@ -270,7 +276,7 @@ func TestForkSessionGeneratesTitleAfterFirstMessage(t *testing.T) {
 	if _, _, err := svc.StartTurn(context.Background(), src.ID, "original request", "", ""); err != nil {
 		t.Fatal(err)
 	}
-	forked, _, err := svc.ForkSession(context.Background(), ForkSessionOptions{SessionID: src.ID})
+	forked, _, err := svc.ForkSession(context.Background(), agentsvc.ForkSessionOptions{SessionID: src.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -283,11 +289,10 @@ func TestForkSessionGeneratesTitleAfterFirstMessage(t *testing.T) {
 	}
 	mu.Unlock()
 
-	svc.markThreadLoaded(forked.ActiveNativeThreadID())
 	if _, _, err := svc.StartTurn(context.Background(), forked.ID, "try a new cache strategy", "", ""); err != nil {
 		t.Fatal(err)
 	}
-	tr.emitNotify(context.Background(), protocol.NotifyTurnCompleted, map[string]any{
+	tr.emitNotify(context.Background(), "turn/completed", map[string]any{
 		"threadId": forked.ActiveNativeThreadID(),
 		"turn":     map[string]any{"id": "turn-m2-1", "status": "completed", "items": []any{}},
 	})

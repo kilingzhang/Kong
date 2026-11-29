@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 )
 
 func TestCloseServerPluginKeepsOtherHosts(t *testing.T) {
@@ -16,8 +16,8 @@ func TestCloseServerPluginKeepsOtherHosts(t *testing.T) {
 	t.Cleanup(func() { bridge.ClosePlugin("") })
 	open := func(serverID string) string {
 		t.Helper()
-		rawURL, err := bridge.EnsureOriginURL(func(string) *kongd.Client { return nil },
-			serverID, kongd.PluginIssueViewTicketInput{PluginID: "artideck", ProjectRoot: "/project", RouteKind: "hub", Subpath: "/document/test"}, kongd.PluginIssueViewTicketOutput{Ticket: "test-ticket"})
+		rawURL, err := bridge.EnsureOriginURL(func(string) *kongrpc.Client { return nil },
+			serverID, kongrpc.PluginIssueViewTicketInput{PluginID: "artideck", ProjectRoot: "/project", RouteKind: "hub", Subpath: "/document/test"}, kongrpc.PluginIssueViewTicketOutput{Ticket: "test-ticket"})
 		if err != nil {
 			t.Fatal(err)
 		}

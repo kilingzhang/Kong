@@ -3,6 +3,7 @@ package kongd
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/kongrpc"
 	"os"
 	"testing"
 )
@@ -12,7 +13,7 @@ func TestStatusIncludesServerDomainAndActiveTurns(t *testing.T) {
 	ServerDomainHash = "domain-test-0123456789"
 	t.Cleanup(func() { ServerDomainHash = prev })
 
-	cfg, err := ResolveConfig(Config{StateDir: t.TempDir()})
+	cfg, err := kongrpc.ResolveConfig(kongrpc.Config{StateDir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,7 +31,7 @@ func TestStatusIncludesServerDomainAndActiveTurns(t *testing.T) {
 }
 
 func TestClientPerformRelaunchAppRequiresLocalUnixApp(t *testing.T) {
-	cfg, err := ResolveConfig(Config{StateDir: t.TempDir()})
+	cfg, err := kongrpc.ResolveConfig(kongrpc.Config{StateDir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,14 +43,14 @@ func TestClientPerformRelaunchAppRequiresLocalUnixApp(t *testing.T) {
 	remoteConn := &controlConn{outCh: make(chan []byte, 4)}
 	srv.clients["client:remote-app"] = &clientState{
 		ID:         "client:remote-app",
-		Info:       &ClientSelfInfo{Label: "kong-dev", Kind: "app"},
-		Principal:  Principal{Transport: "p2p", Kind: "token"},
+		Info:       &kongrpc.ClientSelfInfo{Label: "kong-dev", Kind: "app"},
+		Principal:  kongrpc.Principal{Transport: "p2p", Kind: "token"},
 		ActiveConn: remoteConn,
 	}
 
 	uid := os.Getuid()
-	caller := Principal{Transport: "unix", Kind: "peer", Admission: "peer_credentials", UID: &uid}
-	payload, _ := json.Marshal(ClientPerformInput{Action: "relaunch_app"})
+	caller := kongrpc.Principal{Transport: "unix", Kind: "peer", Admission: "peer_credentials", UID: &uid}
+	payload, _ := json.Marshal(kongrpc.ClientPerformInput{Action: "relaunch_app"})
 	_, apiErr := srv.handleClientPerform(context.Background(), nil, caller, payload)
 	if apiErr == nil || apiErr.Status != 404 {
 		t.Fatalf("expected 404 when only a remote app client is connected for relaunch_app, got %+v", apiErr)
@@ -61,17 +62,17 @@ func TestClientPerformRelaunchAppRequiresLocalUnixApp(t *testing.T) {
 	localConn := &controlConn{outCh: make(chan []byte, 4)}
 	srv.clients["client:local-app"] = &clientState{
 		ID:         "client:local-app",
-		Info:       &ClientSelfInfo{Label: "Kong.app", Kind: "app"},
-		Principal:  Principal{Transport: "unix", Kind: "peer", UID: &uid},
+		Info:       &kongrpc.ClientSelfInfo{Label: "Kong.app", Kind: "app"},
+		Principal:  kongrpc.Principal{Transport: "unix", Kind: "peer", UID: &uid},
 		ActiveConn: localConn,
 	}
 
 	go func() {
 		raw := <-localConn.outCh
-		var env EventMessage
-		var ev ClientPerformEvent
+		var env kongrpc.EventMessage
+		var ev kongrpc.ClientPerformEvent
 		if json.Unmarshal(raw, &env) == nil && json.Unmarshal(env.Payload.Payload, &ev) == nil && ev.RequestID != "" {
-			replyRaw, _ := json.Marshal(ClientReplyInput{
+			replyRaw, _ := json.Marshal(kongrpc.ClientReplyInput{
 				RequestID: ev.RequestID,
 				Result:    json.RawMessage(`{"relaunching":true}`),
 			})

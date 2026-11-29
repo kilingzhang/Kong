@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"kong/internal/kongrpc"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -20,7 +21,7 @@ import (
 
 func TestArtideckUpdatePairSelection(t *testing.T) {
 	t.Parallel()
-	rec := ExtensionRecord{
+	rec := kongrpc.ExtensionRecord{
 		UpstreamVersion: "1.102.9",
 		CurrentVersion:  "1.102.9-kong.1",
 		RuntimeVersion:  "1.25.0",
@@ -59,15 +60,15 @@ func TestArtideckUpdateSkipsIneligibleInstallations(t *testing.T) {
 	}))
 	t.Cleanup(metadata.Close)
 	t.Setenv("KONG_ARTIDECK_UPSTREAM_API_URL", metadata.URL)
-	for _, rec := range []ExtensionRecord{
+	for _, rec := range []kongrpc.ExtensionRecord{
 		{},
-		{ID: "artideck", State: ExtStateActive, Source: "official_catalog"},
-		{ID: "artideck", State: ExtStateFailed, Enabled: true, Source: "official_catalog"},
-		{ID: "artideck", State: ExtStateActive, Enabled: true, Source: "local_dev"},
-		{ID: "artideck", State: ExtStateActive, Enabled: true, Source: "release_url"},
+		{ID: "artideck", State: kongrpc.ExtStateActive, Source: "official_catalog"},
+		{ID: "artideck", State: kongrpc.ExtStateFailed, Enabled: true, Source: "official_catalog"},
+		{ID: "artideck", State: kongrpc.ExtStateActive, Enabled: true, Source: "local_dev"},
+		{ID: "artideck", State: kongrpc.ExtStateActive, Enabled: true, Source: "release_url"},
 	} {
 		m := &ExtensionManager{
-			index:      ExtensionsIndex{Items: map[string]ExtensionRecord{"artideck": rec}},
+			index:      kongrpc.ExtensionsIndex{Items: map[string]kongrpc.ExtensionRecord{"artideck": rec}},
 			httpClient: metadata.Client(),
 		}
 		if m.checkArtideckUpdate(context.Background(), nil, false) {
@@ -123,15 +124,15 @@ func TestArtideckUpdateDefersForLiveView(t *testing.T) {
 	const initialVersion = "1.105.2"
 	const nextVersion = "1.105.4"
 	nextRelease, sourceDownloads := startMockArtideckUpdateRegistry(t, initialVersion, nextVersion)
-	m, err := NewExtensionManager(ExtensionManagerOptions{Config: Config{StateDir: t.TempDir()}})
+	m, err := NewExtensionManager(ExtensionManagerOptions{Config: kongrpc.Config{StateDir: t.TempDir()}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	if _, err := m.Install(ctx, PluginInstallInput{ID: "artideck", AutoGrant: true}); err != nil {
+	if _, err := m.Install(ctx, kongrpc.PluginInstallInput{ID: "artideck", AutoGrant: true}); err != nil {
 		t.Fatal(err)
 	}
-	ticket, err := m.IssueViewTicket(PluginIssueViewTicketInput{PluginID: "artideck"}, Principal{})
+	ticket, err := m.IssueViewTicket(kongrpc.PluginIssueViewTicketInput{PluginID: "artideck"}, kongrpc.Principal{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +165,7 @@ func TestArtideckUpdateDefersForLiveView(t *testing.T) {
 	assertUpdateStatus("updated", nextVersion)
 }
 
-func startArtideckUpdateTestServer(t *testing.T) (*Server, *Client, string, chan struct{}) {
+func startArtideckUpdateTestServer(t *testing.T) (*Server, *kongrpc.Client, string, chan struct{}) {
 	t.Helper()
 	t.Setenv("CLAUDE_USAGE_LIMITS_DISABLE", "1")
 	scrubLiveKongEnv(t)
@@ -191,8 +192,8 @@ func startArtideckUpdateTestServer(t *testing.T) (*Server, *Client, string, chan
 		agentsvc.DriverCodex: drv,
 	}
 	srv, _, stateDir := startPhase1TestServer(t, cfg)
-	cli, err := ConnectControl(t.Context(), ClientOptions{
-		Config:   Config{StateDir: stateDir, SocketPath: srv.cfg.SocketPath},
+	cli, err := kongrpc.ConnectControl(t.Context(), kongrpc.ClientOptions{
+		Config:   kongrpc.Config{StateDir: stateDir, SocketPath: srv.cfg.SocketPath},
 		Endpoint: srv.cfg.Endpoint,
 	})
 	if err != nil {
@@ -212,7 +213,7 @@ func TestArtideckManualUpdateAppliesWithActiveTurnAndPreviewWS(t *testing.T) {
 	srv, cli, _, releaseTurn := startArtideckUpdateTestServer(t)
 
 	ctx := t.Context()
-	if _, err := srv.extMgr.Install(ctx, PluginInstallInput{ID: "artideck", AutoGrant: true}); err != nil {
+	if _, err := srv.extMgr.Install(ctx, kongrpc.PluginInstallInput{ID: "artideck", AutoGrant: true}); err != nil {
 		t.Fatal(err)
 	}
 	projDir := t.TempDir()
@@ -241,7 +242,7 @@ func TestArtideckManualUpdateAppliesWithActiveTurnAndPreviewWS(t *testing.T) {
 		case "/api/status":
 			fmt.Fprint(w, `{"pid":1234}`)
 		case "/ws":
-			ws, wErr := upgradeWebSocket(w, r, nil, Principal{})
+			ws, wErr := kongrpc.UpgradeWebSocketWithOptions(w, r, kongrpc.WsUpgradeOptions{})
 			if wErr == nil {
 				defer ws.ForceClose()
 				for {
@@ -262,8 +263,8 @@ func TestArtideckManualUpdateAppliesWithActiveTurnAndPreviewWS(t *testing.T) {
 	if err := os.WriteFile(stateFile, []byte(fmt.Sprintf(`{"url":%q}`, hub.URL+"/?key=test")), 0600); err != nil {
 		t.Fatal(err)
 	}
-	var ticket PluginIssueViewTicketOutput
-	if _, err := cli.Call(ctx, "plugin.view_ticket", PluginIssueViewTicketInput{
+	var ticket kongrpc.PluginIssueViewTicketOutput
+	if _, err := cli.Call(ctx, "plugin.view_ticket", kongrpc.PluginIssueViewTicketInput{
 		PluginID: "artideck", ProjectRoot: projDir, SessionID: sess.ID, RouteKind: "hub",
 	}, &ticket); err != nil {
 		t.Fatal(err)
@@ -275,7 +276,7 @@ func TestArtideckManualUpdateAppliesWithActiveTurnAndPreviewWS(t *testing.T) {
 	}
 	cli.PrepareExtensionHTTPRequest(wsReq)
 	wsReq.Header.Set("X-Kong-Ext-Ticket", ticket.Ticket)
-	ws, err := dialWebSocketWithOptions(ctx, cli.DialRaw, ticket.HubPrefix+"ws", wsDialOptions{Host: wsReq.Host, Headers: wsReq.Header})
+	ws, err := kongrpc.DialWebSocketWithOptions(ctx, cli.DialRaw, ticket.HubPrefix+"ws", kongrpc.WsDialOptions{Host: wsReq.Host, Headers: wsReq.Header})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,7 +292,7 @@ func TestArtideckManualUpdateAppliesWithActiveTurnAndPreviewWS(t *testing.T) {
 	}
 
 	// Explicit manual check_update must apply without stalling on unrelated active turns or open preview WS.
-	var checkOut ExtensionStatusInfo
+	var checkOut kongrpc.ExtensionStatusInfo
 	if _, err := cli.Call(ctx, "plugin.check_update", json.RawMessage(`{"id":"artideck"}`), &checkOut); err != nil {
 		t.Fatalf("plugin.check_update: %v", err)
 	}
@@ -312,7 +313,7 @@ func TestArtideckWaitingForIdleWakesOnTurnCompletion(t *testing.T) {
 	srv, _, _, releaseTurn := startArtideckUpdateTestServer(t)
 
 	ctx := t.Context()
-	if _, err := srv.extMgr.Install(ctx, PluginInstallInput{ID: "artideck", AutoGrant: true}); err != nil {
+	if _, err := srv.extMgr.Install(ctx, kongrpc.PluginInstallInput{ID: "artideck", AutoGrant: true}); err != nil {
 		t.Fatal(err)
 	}
 	proj, _, err := srv.agent.AddProject("Artideck idle wake", t.TempDir())
@@ -357,7 +358,7 @@ func TestArtideckTicketExpiryWakesPromptly(t *testing.T) {
 	srv, _, _, _ := startArtideckUpdateTestServer(t)
 
 	ctx := t.Context()
-	if _, err := srv.extMgr.Install(ctx, PluginInstallInput{ID: "artideck", AutoGrant: true}); err != nil {
+	if _, err := srv.extMgr.Install(ctx, kongrpc.PluginInstallInput{ID: "artideck", AutoGrant: true}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -394,7 +395,7 @@ func TestArtideckForceRestartUpdateKillsStuckRuntimeAndRevokesTickets(t *testing
 	srv, cli, _, releaseTurn := startArtideckUpdateTestServer(t)
 
 	ctx := t.Context()
-	if _, err := srv.extMgr.Install(ctx, PluginInstallInput{ID: "artideck", AutoGrant: true}); err != nil {
+	if _, err := srv.extMgr.Install(ctx, kongrpc.PluginInstallInput{ID: "artideck", AutoGrant: true}); err != nil {
 		t.Fatal(err)
 	}
 	projDir := t.TempDir()
@@ -419,13 +420,13 @@ func TestArtideckForceRestartUpdateKillsStuckRuntimeAndRevokesTickets(t *testing
 
 	// Simulate a stuck managed Artideck Hub process whose graceful stop command fails.
 	stuckCmd := exec.Command("sleep", "60")
-	setExtProcessGroup(stuckCmd)
+	kongrpc.SetExtProcessGroup(stuckCmd)
 	if err := stuckCmd.Start(); err != nil {
 		t.Fatalf("start dummy hub process: %v", err)
 	}
 	stuckPID := stuckCmd.Process.Pid
 	go func() { _ = stuckCmd.Wait() }()
-	t.Cleanup(func() { killExtProcessGroup(stuckPID) })
+	t.Cleanup(func() { kongrpc.KillExtProcessGroup(stuckPID) })
 
 	serverDir := filepath.Join(srv.extMgr.pluginDataDir("artideck"), "server")
 	if err := os.MkdirAll(serverDir, 0700); err != nil {
@@ -444,9 +445,9 @@ func TestArtideckForceRestartUpdateKillsStuckRuntimeAndRevokesTickets(t *testing
 		t.Fatal(err)
 	}
 
-	ticket, err := srv.extMgr.IssueViewTicket(PluginIssueViewTicketInput{
+	ticket, err := srv.extMgr.IssueViewTicket(kongrpc.PluginIssueViewTicketInput{
 		PluginID: "artideck", ProjectRoot: projDir, SessionID: sess.ID, RouteKind: "hub",
-	}, Principal{})
+	}, kongrpc.Principal{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -457,8 +458,8 @@ func TestArtideckForceRestartUpdateKillsStuckRuntimeAndRevokesTickets(t *testing
 	}
 
 	// Non-forced manual update must fail when graceful stop fails.
-	var manualOut ExtensionStatusInfo
-	if _, err := cli.Call(ctx, "plugin.check_update", PluginCheckUpdateInput{ID: "artideck"}, &manualOut); err != nil {
+	var manualOut kongrpc.ExtensionStatusInfo
+	if _, err := cli.Call(ctx, "plugin.check_update", kongrpc.PluginCheckUpdateInput{ID: "artideck"}, &manualOut); err != nil {
 		t.Fatalf("manual plugin.check_update: %v", err)
 	}
 	waitForCondition(t, 10*time.Second, "non-forced update to report failed stop", func() bool {
@@ -468,8 +469,8 @@ func TestArtideckForceRestartUpdateKillsStuckRuntimeAndRevokesTickets(t *testing
 
 	// Forced restart update must kill the stuck managed Hub PID, revoke old tickets,
 	// install the new runtime, and leave the unrelated active turn running.
-	var forceOut ExtensionStatusInfo
-	if _, err := cli.Call(ctx, "plugin.check_update", PluginCheckUpdateInput{ID: "artideck", Force: true}, &forceOut); err != nil {
+	var forceOut kongrpc.ExtensionStatusInfo
+	if _, err := cli.Call(ctx, "plugin.check_update", kongrpc.PluginCheckUpdateInput{ID: "artideck", Force: true}, &forceOut); err != nil {
 		t.Fatalf("forced plugin.check_update: %v", err)
 	}
 	if forceOut.UpdateState != "checking" && forceOut.UpdateState != "applying" {

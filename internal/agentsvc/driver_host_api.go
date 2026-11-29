@@ -1,0 +1,709 @@
+//go:build !ios && !android
+
+// Active spec: docs/specs/scheduling-and-sessions.md
+package agentsvc
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"time"
+)
+
+// SubagentSyncInput carries vendor-free metadata for syncing a native provider subagent session.
+type SubagentSyncInput struct {
+	ParentSess     Session
+	ParentThreadID string
+	ParentTurnID   string
+	ChildThreadID  string
+	AgentPath      string
+	Role           string
+	Title          string
+	Status         string
+	Model          string
+	ModelExplicit  bool
+	Effort         string
+	Prompt         string
+	Result         string
+	StartedAtMs    int64
+	CompletedAtMs  int64
+	CreateMissing  bool
+}
+
+// Host returns and configuration accessors used by provider drivers in internal/agentsvc/codex.
+
+// Closed reports whether Service has begun or finished shutting down.
+func (s *Service) Closed() bool {
+	return s == nil || s.closed.Load()
+}
+
+// ServiceVersion returns the configured Kong host version string.
+func (s *Service) ServiceVersion() string {
+	if s == nil {
+		return ""
+	}
+	return s.version
+}
+
+// PurePATHOnly reports whether binary discovery skips interactive login shell probing.
+func (s *Service) PurePATHOnly() bool {
+	return s != nil && s.envProbes.purePATHOnly
+}
+
+// CodexTransportFactory returns the configured mock JSON-RPC transport factory, if any.
+func (s *Service) CodexTransportFactory() CodexMockTransportFactory {
+	if s == nil {
+		return nil
+	}
+	return s.codex.transportFactory
+}
+
+// ConfiguredCodexServerVersion returns any test/override Codex server version configured on Options.
+func (s *Service) ConfiguredCodexServerVersion() string {
+	if s == nil {
+		return ""
+	}
+	return s.codex.configuredServerVersion
+}
+
+// UserHomeDir returns the active home directory respected by skill/environment discovery.
+func (s *Service) UserHomeDir() string {
+	return s.userHomeDir()
+}
+
+// NewEntityID allocates a prefixed random identifier matching Store ID format.
+func NewEntityID(prefix string) string {
+	return newID(prefix)
+}
+
+// FindSessionByThreadID looks up an active session bound to native threadID.
+func (s *Service) FindSessionByThreadID(threadID string) (Session, Project, bool) {
+	if s == nil || s.store == nil {
+		return Session{}, Project{}, false
+	}
+	return s.store.FindSessionByThreadID(threadID)
+}
+
+// FindSessionByThreadIDAny looks up an active or archived session bound to native threadID.
+func (s *Service) FindSessionByThreadIDAny(threadID string) (Session, Project, bool) {
+	if s == nil || s.store == nil {
+		return Session{}, Project{}, false
+	}
+	return s.store.FindSessionByThreadIDAny(threadID)
+}
+
+// ResolveSessionByThreadID resolves a parent or subagent session by native threadID.
+func (s *Service) ResolveSessionByThreadID(threadID string) (Session, Project, bool) {
+	return s.resolveSessionByThreadID(threadID)
+}
+
+// StoreSnapshot returns a consistent snapshot of all projects and sessions.
+func (s *Service) StoreSnapshot() IndexSnapshot {
+	if s == nil || s.store == nil {
+		return IndexSnapshot{}
+	}
+	return s.store.Snapshot()
+}
+
+// CreateForkedSession persists a forked child session linked to src and notifies listeners.
+func (s *Service) CreateForkedSession(src Session, newThreadID, title, model, effort, runtimeMode string, titleAuto bool) (Session, IndexSnapshot, error) {
+	forked, snap, err := s.store.CreateForkedSession(src, newThreadID, title, model, effort, runtimeMode, titleAuto)
+	if err != nil {
+		return Session{}, IndexSnapshot{}, err
+	}
+	s.notifyIndexChanged(snap)
+	return forked, s.withPendingCounts(snap), nil
+}
+
+// ImportExternalCodexThread inserts or updates an imported Codex thread under projID.
+func (s *Service) ImportExternalCodexThread(projID string, rec ThreadImportRecord) (Session, bool, error) {
+	return s.store.ImportExternalThread(projID, rec)
+}
+
+// UpdateSessionAny mutates an active or archived session atomically and notifies index listeners when changed.
+func (s *Service) UpdateSessionAny(sessionID string, touchUpdatedAt bool, fn func(*Session) bool) (Session, bool, error) {
+	updated, snap, changed, err := s.store.UpdateSessionAny(sessionID, touchUpdatedAt, fn)
+	if err != nil {
+		return Session{}, false, err
+	}
+	if changed {
+		s.notifyIndexChanged(snap)
+	}
+	return updated, changed, nil
+}
+
+// NotifyRuntimeRevisionIndexChanged increments runtime revision and notifies index subscribers.
+func (s *Service) NotifyRuntimeRevisionIndexChanged() {
+	s.notifyIndexChanged(s.store.BumpRuntimeRevisionSnapshot())
+}
+
+// HasBackgroundWorkOrQueuedTurns reports whether sessionID has active background tasks or queued follow-up turns.
+func (s *Service) HasBackgroundWorkOrQueuedTurns(sessionID string) bool {
+	return s.hasBackgroundWorkForSession(sessionID, time.Now()) || len(s.QueuedTurns(sessionID)) > 0
+}
+
+// SideChatFramingConstant returns the canonical framing text marker used on forked sidechats.
+func SideChatFramingConstant() string {
+	return sideChatFraming
+}
+
+// EmitSessionEvent delivers a SessionEvent through Service's ordered batcher.
+func (s *Service) EmitSessionEvent(ev SessionEvent) {
+	s.emitEvent(ev)
+}
+
+// DiagEvent writes a low-noise structured diagnostic event if diagnostics are enabled.
+func (s *Service) DiagEvent(category, event string, fields map[string]any) {
+	s.diagEvent(category, event, fields)
+}
+
+// DiagOperationFailure records a categorized operation failure diagnostic entry.
+func (s *Service) DiagOperationFailure(event, stage string, sess Session, err error) {
+	s.diagOperationFailure(event, stage, sess, err)
+}
+
+// ResolveRuntimeEnvironment returns the active Codex CLI executable path and shell environment.
+func (s *Service) ResolveRuntimeEnvironment(ctx context.Context) (string, []string, error) {
+	return s.resolveRuntimeEnvironment(ctx)
+}
+
+// ResolveSessionCwd returns the effective working directory (leased worktree, worktree path, or project root).
+func (s *Service) ResolveSessionCwd(sess Session, proj Project) string {
+	return s.resolveSessionCwd(sess, proj)
+}
+
+// SessionToolEnvironment returns managed tool environment variables injected into session threads.
+func (s *Service) SessionToolEnvironment(sessionID string) map[string]string {
+	return s.sessionToolEnvironment(sessionID)
+}
+
+// SessionToolConfig returns the effective tool environment map and stable signature for sessionID.
+func (s *Service) SessionToolConfig(sessionID string) (map[string]string, string) {
+	return s.sessionToolConfig(sessionID)
+}
+
+// RecordToolConfig records the last applied thread tool-config signature for sessionID.
+func (s *Service) RecordToolConfig(sessionID, threadID, sig string) {
+	s.recordToolConfig(sessionID, threadID, sig)
+}
+
+// ToolConfigCurrent reports whether sessionID/threadID already uses sig without requiring reload.
+func (s *Service) ToolConfigCurrent(sessionID, threadID, sig string, shellEnv map[string]string) bool {
+	return s.toolConfigCurrent(sessionID, threadID, sig, shellEnv)
+}
+
+// ResetThreadToolConfigs clears cached thread tool-config signatures after process recycle or exit.
+func (s *Service) ResetThreadToolConfigs() {
+	s.resetThreadToolConfigs()
+}
+
+// LiveAttachedMCP returns any active dynamic MCP gateway endpoint and bearer token for sessionID.
+func (s *Service) LiveAttachedMCP(sessionID string) (string, string, bool) {
+	return s.liveAttachedMCP(sessionID)
+}
+
+// IsSharedMCPAttached reports whether sessionID/threadID already carries matching MCP configuration.
+func (s *Service) IsSharedMCPAttached(sessionID, threadID, endpoint, token, toolsSig string) bool {
+	return s.isSharedMCPAttached(sessionID, threadID, endpoint, token, toolsSig)
+}
+
+// RecordSharedMCPAttachment records the active MCP configuration attached to sessionID/threadID.
+func (s *Service) RecordSharedMCPAttachment(sessionID, threadID, endpoint, token, toolsSig string) {
+	s.recordSharedMCPAttachment(sessionID, threadID, endpoint, token, toolsSig)
+}
+
+// ClearAllSharedMCPAttachments drops all cached per-thread MCP attachments when the server restarts.
+func (s *Service) ClearAllSharedMCPAttachments() {
+	s.clearAllSharedMCPAttachments()
+}
+
+// ComposeCodexDeveloperInstructions builds the creation/scheduler developerInstructions block for a thread.
+func (s *Service) ComposeCodexDeveloperInstructions(sess Session, proj Project, plan TurnPlan, effProfile ExecutionProfile) (string, bool) {
+	return s.composeCodexDeveloperInstructions(sess, proj, plan, effProfile)
+}
+
+// BuildCodexThreadConfigWithShellEnv serializes reasoning effort, MCP config, and shell env into Codex thread config JSON.
+func BuildCodexThreadConfigWithShellEnv(effort, mcpEndpoint, mcpToken string, shellEnv map[string]string) json.RawMessage {
+	return buildCodexThreadConfigWithShellEnv(effort, mcpEndpoint, mcpToken, shellEnv)
+}
+
+// CodexResumeEffortConfig serializes an explicit reasoning effort override for thread/resume.
+func CodexResumeEffortConfig(effort string) json.RawMessage {
+	return codexResumeEffortConfig(effort)
+}
+
+// WaitPendingRequest registers req, awaits a UI decision, and returns the resolved response payload.
+func (s *Service) WaitPendingRequest(ctx context.Context, req PendingRequest, defaultResp any, resolve func(RequestDecision) (any, string, error)) (any, error) {
+	return s.waitPendingRequest(ctx, req, defaultResp, resolve)
+}
+
+// CancelPendingRequestsForSession resolves all outstanding interactive requests for sessionID with outcome.
+func (s *Service) CancelPendingRequestsForSession(sessionID, outcome string) {
+	s.cancelPendingRequestsForSession(sessionID, outcome)
+}
+
+// ResolveApprovalOwnerByThreadID maps threadID to its owning session, project, and optional subagent metadata.
+func (s *Service) ResolveApprovalOwnerByThreadID(threadID string) (Session, Project, *Session, bool) {
+	return s.resolveApprovalOwnerByThreadID(threadID)
+}
+
+// EvaluateSchedulerApproval runs synchronous HookChain approval policies before queuing a UI request.
+func (s *Service) EvaluateSchedulerApproval(ctx context.Context, sess Session, req ApprovalRequest) (ApprovalDecision, error) {
+	return s.evaluateSchedulerApproval(ctx, sess, req)
+}
+
+// CallGatewayTool invokes a registered programmatic dynamic tool handler or MCPGateway tool for sessionID.
+func (s *Service) CallGatewayTool(ctx context.Context, sessionID, callID, tool string, args any, rawArgs json.RawMessage) (handled bool, text string, success bool, err error) {
+	name := strings.TrimSpace(tool)
+	if s.hooks.dynamicTools != nil {
+		if handler := s.hooks.dynamicTools[name]; handler != nil {
+			resText, ok, callErr := handler(ctx, sessionID, callID, name, args)
+			return true, resText, ok, callErr
+		}
+	}
+	gw := s.Gateway()
+	if gw == nil || sessionID == "" {
+		return false, "", false, nil
+	}
+	if _, isCtrl := BuiltInControlToolBaseName(name); !isCtrl {
+		return false, "", false, nil
+	}
+	if gated, reason := gw.IsToolGated(sessionID, name); gated {
+		if reason == "" {
+			reason = "tool not currently allowed in this phase"
+		}
+		return true, "", false, errors.New(reason)
+	}
+	resJSON, callErr := gw.CallTool(ctx, sessionID, name, rawArgs)
+	if callErr != nil {
+		return true, callErr.Error(), false, nil
+	}
+	return true, string(resJSON), true, nil
+}
+
+// RefreshChatGPTAuthTokens invokes the configured ChatGPT OAuth token refresh callback, if any.
+func (s *Service) RefreshChatGPTAuthTokens(ctx context.Context, params ChatGPTAuthTokensRefreshParams) (ChatGPTAuthTokensRefreshResult, error) {
+	if s == nil || s.hooks.authRefreshHandler == nil {
+		return ChatGPTAuthTokensRefreshResult{}, errors.New("chatgpt auth token refresh handler not configured")
+	}
+	return s.hooks.authRefreshHandler(ctx, params)
+}
+
+// GenerateClientAttestation invokes the configured client attestation callback, if any.
+func (s *Service) GenerateClientAttestation(ctx context.Context) (string, error) {
+	if s == nil || s.hooks.attestationHandler == nil {
+		return "", errors.New("client attestation provider not configured")
+	}
+	return s.hooks.attestationHandler(ctx)
+}
+
+// RecordItemApproval stores an approval decision outcome and attribution onto an interactive item.
+func (s *Service) RecordItemApproval(sessionID, itemID, outcome, attribution string) {
+	s.recordItemApproval(sessionID, itemID, outcome, attribution)
+}
+
+// RecordAnsweredInput persists an answered interactive prompt summary for hydration matching.
+func (s *Service) RecordAnsweredInput(sessionID string, rec AnsweredInputRecord) {
+	s.recordAnsweredInput(sessionID, rec)
+}
+
+// HasActiveOrStartingTurn reports whether sessionID has an active or starting turn.
+func (s *Service) HasActiveOrStartingTurn(sessionID string) bool {
+	return s.hasActiveOrStartingTurn(sessionID)
+}
+
+// OnNotificationTurnStarted promotes a starting turn to active and returns whether an interrupt was queued.
+func (s *Service) OnNotificationTurnStarted(sessionID, turnID string) bool {
+	return s.onNotificationTurnStarted(sessionID, turnID)
+}
+
+// ResolveTurnIDForThread resolves a notification's turnID onto the active turn for sessionID when omitted.
+func (s *Service) ResolveTurnIDForThread(sess Session, rawThreadID, rawTurnID string) string {
+	return s.resolveTurnIDForThread(sess, rawThreadID, rawTurnID)
+}
+
+// RecordTurnSpeedTier records whether a turn ran on fast/priority tier vs standard tier.
+func (s *Service) RecordTurnSpeedTier(sessionID, turnID, tier string) {
+	switch strings.ToLower(strings.TrimSpace(tier)) {
+	case "fast", "priority":
+		s.recordTurnSpeed(sessionID, turnID, "fast")
+	default:
+		s.recordTurnSpeed(sessionID, turnID, "standard")
+	}
+}
+
+// RecordCodexTokenUsage stores updated token counters and emits token_usage_updated events.
+func (s *Service) RecordCodexTokenUsage(threadID string, snap TokenUsageSnapshot) {
+	s.recordTokenUsageSnapshot(threadID, snap)
+}
+
+// HydrateTokenUsageFromRollout backfills token usage from thread rollout files if memory is empty.
+func (s *Service) HydrateTokenUsageFromRollout(sessionID, rolloutPath string) {
+	s.hydrateTokenUsageFromRollout(sessionID, rolloutPath)
+}
+
+// SeedTokenUsageIfAbsent seeds in-memory token usage from hydrated turns when not already populated.
+func (s *Service) SeedTokenUsageIfAbsent(sessionID string, usage *TokenUsageSnapshot) {
+	s.seedTokenUsageIfAbsent(sessionID, usage)
+}
+
+// IsSteeredClientID reports whether clientID originated from a local steer operation in sessionID.
+func (s *Service) IsSteeredClientID(sessionID, clientID string) bool {
+	return s.isSteeredClientID(sessionID, clientID)
+}
+
+// HasLiveUserItemForTurn reports whether sessionID/turnID already recorded a non-steer user turn item other than excludeItemID.
+func (s *Service) HasLiveUserItemForTurn(sessionID, turnID, excludeItemID string) bool {
+	return s.hasLiveUserItemForTurn(sessionID, turnID, excludeItemID)
+}
+
+// ApplyTrackedItemMeta merges tracked local metadata onto ti during hydration or live conversion.
+func (s *Service) ApplyTrackedItemMeta(sessionID, turnID, clientID string, ti *TurnItem) {
+	s.applyTrackedItemMeta(sessionID, turnID, clientID, ti)
+}
+
+// OverlayHydratedTurnMeta applies tracked item metadata and running-compaction flags across turns.
+func (s *Service) OverlayHydratedTurnMeta(sessionID string, clientIDByItemID map[string]string, turns []HydrateTurn) {
+	s.overlayHydratedTurnMetaByClientID(sessionID, clientIDByItemID, turns)
+}
+
+// LookupLiveFileChanges returns streamed file-change entries buffered for sessionID/turnID/itemID.
+func (s *Service) LookupLiveFileChanges(sessionID, turnID, itemID string) []FileChangeMeta {
+	return s.lookupLiveFileChanges(sessionID, turnID, itemID)
+}
+
+// SetLiveFileChanges buffers streamed file-change entries until item completion.
+func (s *Service) SetLiveFileChanges(sessionID, turnID, itemID string, changes []FileChangeMeta) {
+	s.setLiveFileChanges(sessionID, turnID, itemID, changes)
+}
+
+// DeleteLiveFileChanges clears buffered streamed file-change entries for itemID.
+func (s *Service) DeleteLiveFileChanges(sessionID, turnID, itemID string) {
+	s.deleteLiveFileChanges(sessionID, turnID, itemID)
+}
+
+// MarkThoughtStarted records start timestamp for a reasoning/compaction item.
+func (s *Service) MarkThoughtStarted(sessionID, turnID, itemID string) {
+	s.markThoughtStarted(sessionID, turnID, itemID)
+}
+
+// TakeThoughtDurationMs consumes and returns elapsed duration in milliseconds for itemID.
+func (s *Service) TakeThoughtDurationMs(sessionID, turnID, itemID string) int64 {
+	return s.takeThoughtDurationMs(sessionID, turnID, itemID)
+}
+
+// OnStepToolStarted records active tool start for step-duration speed tracking.
+func (s *Service) OnStepToolStarted(sessionID, itemID string, at time.Time) {
+	s.onStepToolStarted(sessionID, itemID, at)
+}
+
+// OnStepToolCompleted records tool completion for step-duration speed tracking.
+func (s *Service) OnStepToolCompleted(sessionID, itemID string, at time.Time) {
+	s.onStepToolCompleted(sessionID, itemID, at)
+}
+
+// MaterializeInlineImage persists base64 inline image data into session media storage.
+func (s *Service) MaterializeInlineImage(sessionID, source, itemID, rawResult string) (string, bool) {
+	return s.materializeInlineImage(sessionID, source, itemID, rawResult)
+}
+
+// RestoreViewedImagesFromRollout recovers image media paths from rollout files for image_view items.
+func (s *Service) RestoreViewedImagesFromRollout(ctx context.Context, sessionID, rolloutPath string, turns []HydrateTurn) bool {
+	return s.restoreViewedImagesFromRollout(ctx, sessionID, rolloutPath, turns)
+}
+
+// NoteCompactionRequested records pre-compaction context size when manual compaction starts.
+func (s *Service) NoteCompactionRequested(sessionID string) {
+	s.noteCompactionRequested(sessionID)
+}
+
+// NoteCompactionItemStarted records pre-compaction token metrics for a compaction item.
+func (s *Service) NoteCompactionItemStarted(sessionID string, ti *TurnItem) {
+	s.noteCompactionItemStarted(sessionID, ti)
+}
+
+// NoteCompactionItemCompleted records post-compaction token metrics for a compaction item.
+func (s *Service) NoteCompactionItemCompleted(sessionID string, ti *TurnItem) {
+	s.noteCompactionItemCompleted(sessionID, ti)
+}
+
+// MarkCompactionItemRunning tracks an active compaction item so abort settlement can close it cleanly.
+func (s *Service) MarkCompactionItemRunning(sessionID, turnID, itemID string) {
+	s.markCompactionItemRunning(sessionID, turnID, itemID)
+}
+
+// UnmarkCompactionItemRunning removes an active compaction item once completed.
+func (s *Service) UnmarkCompactionItemRunning(sessionID, turnID, itemID string) {
+	s.unmarkCompactionItemRunning(sessionID, turnID, itemID)
+}
+
+// NoteCompactionContextRestoreNeeded flags that developer context items must be re-injected next turn.
+func (s *Service) NoteCompactionContextRestoreNeeded(sessionID string) {
+	s.noteCompactionContextRestoreNeeded(sessionID)
+}
+
+// TakePendingContextRestoreItems returns queued developer context items needing post-compaction injection.
+func (s *Service) TakePendingContextRestoreItems(sessionID string) []json.RawMessage {
+	return s.takePendingContextRestoreItems(sessionID)
+}
+
+// SettleAbortedCompactionItems marks incomplete compaction items as failed/interrupted on turn end.
+func (s *Service) SettleAbortedCompactionItems(sessionID, threadID, turnID, termStatus string) {
+	s.settleAbortedCompactionItems(sessionID, threadID, turnID, termStatus)
+}
+
+// StreamSeq returns the current stream sequence and active turn ID for sessionID.
+func (s *Service) StreamSeq(sessionID string) (uint64, string) {
+	s.streams.streamMu.Lock()
+	defer s.streams.streamMu.Unlock()
+	if st := s.streams.streamBySession[sessionID]; st != nil {
+		return st.lastSeq, st.activeTurnID
+	}
+	return 0, ""
+}
+
+// OverlayLiveStreamOnHydrateWithSeq overlays live streaming items on top of hydrated turns without sequence races.
+func (s *Service) OverlayLiveStreamOnHydrateWithSeq(sessionID, activeTurnID string, turns []HydrateTurn, preLoadSeq uint64, preActiveTurnID string) ([]HydrateTurn, string, uint64) {
+	return s.overlayLiveStreamOnHydrateWithSeq(sessionID, activeTurnID, turns, preLoadSeq, preActiveTurnID)
+}
+
+// OverlayPersistedSchedulerEvents merges persisted scheduler timeline cards into hydrated turns.
+func (s *Service) OverlayPersistedSchedulerEvents(sessionID string, turns []HydrateTurn) []HydrateTurn {
+	return s.overlayPersistedSchedulerEvents(sessionID, turns)
+}
+
+// InvalidateSkillsCache clears cached skill catalogs across sessions.
+func (s *Service) InvalidateSkillsCache() {
+	s.invalidateSkillsCache()
+}
+
+// SetSessionTurnDiff stores the latest cumulative turn diff for sessionID.
+func (s *Service) SetSessionTurnDiff(sessionID, diff string) (string, bool) {
+	return s.setSessionTurnDiff(sessionID, diff)
+}
+
+// ClearSessionTurnDiff removes stored cumulative turn diff for sessionID.
+func (s *Service) ClearSessionTurnDiff(sessionID string) {
+	s.clearSessionTurnDiff(sessionID)
+}
+
+// AppendSessionWarning records a deduplicated warning on sessionID and reports if newly added.
+func (s *Service) AppendSessionWarning(sessionID, msg string) bool {
+	return s.appendSessionWarning(sessionID, msg)
+}
+
+// BroadcastGlobalWarning appends and broadcasts a warning across Codex sessions.
+func (s *Service) BroadcastGlobalWarning(evType, msg string) {
+	s.broadcastGlobalWarning(evType, msg)
+}
+
+// SetSessionModelReroute records a model reroute summary for sessionID.
+func (s *Service) SetSessionModelReroute(sessionID, desc string) bool {
+	return s.setSessionModelReroute(sessionID, desc)
+}
+
+// ClearSessionRuntimeMeta clears tracked turn/item/token metadata after rewind or session deletion.
+func (s *Service) ClearSessionRuntimeMeta(sessionID string) {
+	s.clearSessionRuntimeMeta(sessionID)
+}
+
+// ApplyServerPredictionText stores and emits an updated prompt prediction text for threadID.
+func (s *Service) ApplyServerPredictionText(threadID, sourceTurnID, rawText string) {
+	s.applyServerPredictionText(threadID, sourceTurnID, rawText)
+}
+
+// ApplyGoalUpdate updates stored Goal metadata and optionally emits a goal_updated event.
+func (s *Service) ApplyGoalUpdate(sessionID, threadID string, goal *GoalState, emit bool) {
+	s.applyGoalUpdate(sessionID, threadID, goal, emit)
+}
+
+// RegisterChildThread records parentThreadID -> childThreadID linkage for subagent resolution.
+func (s *Service) RegisterChildThread(parentThreadID, childThreadID string) {
+	s.registerChildThread(parentThreadID, childThreadID)
+}
+
+// WaitForResourceTurnStop waits for sessionID's active turn to settle during resource abort.
+func (s *Service) WaitForResourceTurnStop(ctx context.Context, sessionID string) error {
+	return s.waitForResourceTurnStop(ctx, sessionID)
+}
+
+// MarkAncestorTurnInterrupted flags threadID/turnID as interrupted so spawning subagents cascade cleanly.
+func (s *Service) MarkAncestorTurnInterrupted(threadID, turnID string) {
+	s.markAncestorTurnInterrupted(threadID, turnID)
+}
+
+// SyncSubagentAndEmit persists subagent session updates and emits parent timeline updates.
+func (s *Service) SyncSubagentAndEmit(p SubagentSyncInput) {
+	s.syncSubagentAndEmit(subagentSyncParams{
+		parentSess:     p.ParentSess,
+		parentThreadID: p.ParentThreadID,
+		parentTurnID:   p.ParentTurnID,
+		childThreadID:  p.ChildThreadID,
+		agentPath:      p.AgentPath,
+		role:           p.Role,
+		title:          p.Title,
+		status:         p.Status,
+		model:          p.Model,
+		modelExplicit:  p.ModelExplicit,
+		effort:         p.Effort,
+		prompt:         p.Prompt,
+		result:         p.Result,
+		startedAtMs:    p.StartedAtMs,
+		completedAtMs:  p.CompletedAtMs,
+		createMissing:  p.CreateMissing,
+	})
+}
+
+// HandleChildTurnStarted updates subagent turn-start state and triggers prompt backfill.
+func (s *Service) HandleChildTurnStarted(sess Session, threadID, turnID string) {
+	s.handleChildTurnStarted(sess, threadID, turnID)
+}
+
+// HandleChildTurnCompleted finalizes subagent completion state and optional parent wakeup.
+func (s *Service) HandleChildTurnCompleted(sess Session, turnStatus string, completedItems []TurnItem, errMsg string) {
+	s.handleChildTurnCompleted(sess, turnStatus, completedItems, errMsg)
+}
+
+// HydrateSubagentInputItemsFromRollout fills subagent user prompt items from rollout logs.
+func (s *Service) HydrateSubagentInputItemsFromRollout(sess Session, rolloutPath, activeTurnID string, turns []HydrateTurn) ([]HydrateTurn, Session) {
+	return s.hydrateSubagentInputItemsFromRollout(sess, rolloutPath, activeTurnID, turns)
+}
+
+// RecordCodexWireRPC appends a wire RPC entry to sessionID's diagnostic wire trace buffer.
+func (s *Service) RecordCodexWireRPC(sessionID, threadID, method, model, effort, title, content string) {
+	s.recordCodexWireRPC(sessionID, threadID, method, model, effort, title, content)
+}
+
+// ReportCodexRateLimits stores the latest Codex rate-limit snapshot and emits usage updates.
+func (s *Service) ReportCodexRateLimits(data CodexRateLimitsData) {
+	s.reportCodexRateLimits(data)
+}
+
+// Package-level helper re-exports for internal/agentsvc/codex.
+
+func RecordCodexRolloutPath(threadID, rolloutPath string) {
+	recordCodexRolloutPath(threadID, rolloutPath)
+}
+
+func ResolveCodexRolloutSegments(threadID string, createdAtMs int64) []string {
+	return resolveCodexRolloutSegmentsFromDisk(threadID, createdAtMs)
+}
+
+func HydrateCompactionItemsFromRollout(rolloutPath string, turns []HydrateTurn) {
+	hydrateCompactionItemsFromRollout(rolloutPath, turns)
+}
+
+func TruncateUTF8Bytes(s string, maxBytes int) string {
+	return truncateUTF8Bytes(s, maxBytes)
+}
+
+func TruncateHeadTailUTF8Bytes(s string, maxBytes int) string {
+	return truncateHeadTailUTF8Bytes(s, maxBytes)
+}
+
+func NormalizeFileChangeDiffWithLimit(kind, raw string, rawIsPlainContent bool, diffCap int) (string, int, int, bool) {
+	return normalizeFileChangeDiffWithLimit(kind, raw, rawIsPlainContent, diffCap)
+}
+
+func StripConversationContextFromTurns(turns []HydrateTurn, sess Session) {
+	stripConversationContextFromTurns(turns, sess)
+}
+
+func (s *Service) ProbeProviderBinaryVersion(ctx context.Context, binPath string, env []string) Semver {
+	if s == nil {
+		return Semver{}
+	}
+	return s.probeBinaryVersionCached(ctx, binPath, env)
+}
+
+func (s *Service) MaybeBroadcastManagedProviderBinaryState(ctx context.Context) {
+	if s == nil {
+		return
+	}
+	s.broadcastCurrentBinaryState(ctx)
+}
+
+func (s *Service) ClearCachedCodexModels() {
+	s.clearCachedCodexModels()
+}
+
+func (s *Service) HydrateWithoutProviderHistory(res HydrateResult) HydrateResult {
+	return s.hydrateWithoutProviderHistory(res)
+}
+
+func (s *Service) PendingCountForSession(sessionID string) int {
+	return s.pendingCountForSession(sessionID)
+}
+
+func HydrateBudgetBytes() int {
+	return hydrateBudgetBytes
+}
+
+func FilterSideChatTurns(turns []HydrateTurn, sess Session) []HydrateTurn {
+	return filterSideChatTurns(turns, sess)
+}
+
+func SideChatOwnsTurn(sess Session, turnID string) bool {
+	return sideChatOwnsTurn(sess, turnID)
+}
+
+func (s *Service) BuildSideChatContext(ctx context.Context, sess Session) (string, string) {
+	return s.buildSideChatContext(ctx, sess)
+}
+
+func ApplySubagentAttribution(req *PendingRequest, sub *Session) {
+	applySubagentAttribution(req, sub)
+}
+
+func (s *Service) RegisterPendingChildTurn(threadID, turnID string) {
+	s.registerPendingChildTurn(threadID, turnID)
+}
+
+func (s *Service) ClearInterruptedThreadMarker(threadID string) {
+	s.clearInterruptedThreadMarker(threadID)
+}
+
+func (s *Service) ReportSubagentProgress(childSess Session, ti TurnItem) {
+	s.reportSubagentProgress(childSess, ti)
+}
+
+func (s *Service) UpdateSubagentTitleAndEmit(sess Session, newTitle string) {
+	s.updateSubagentTitleAndEmit(sess, newTitle)
+}
+
+func (s *Service) ClearSessionExtraRuntime(sessionID string) {
+	s.clearSessionExtraRuntime(sessionID)
+}
+
+func (s *Service) ClearPreCompactionTokens(sessionID string) {
+	s.clearPreCompactionTokens(sessionID)
+}
+
+func (s *Service) ActiveTurnForSession(sessionID string) string {
+	return s.activeTurn(sessionID)
+}
+
+func (s *Service) StartOutOfTurnRuntime(sessionID, turnID string) {
+	s.startOutOfTurnRuntime(sessionID, turnID)
+}
+
+func (s *Service) CompleteTurnRuntime(sessionID, turnID string) int64 {
+	return s.completeTurnRuntime(sessionID, turnID)
+}
+
+func IsBuiltInControlToolName(name string) bool {
+	return isBuiltInControlToolName(name)
+}
+
+func (s *Service) ListLocalAndAntigravitySkills(projectRoot string) []SkillMeta {
+	return s.listLocalAndAntigravitySkills(projectRoot)
+}
+
+func ExistingNativeThreadSet(snap IndexSnapshot, engine string) map[string]bool {
+	return existingNativeThreadSet(snap, engine)
+}
+
+func DiagTurnItemStats(items []TurnItem) (map[string]int, bool, int, string) {
+	return diagTurnItemStats(items)
+}

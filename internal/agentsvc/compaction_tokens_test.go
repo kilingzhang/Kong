@@ -1,6 +1,8 @@
-package agentsvc
+package agentsvc_test
 
 import (
+	"kong/internal/agentsvc"
+	"kong/internal/agentsvc/codex"
 	"context"
 	"encoding/json"
 	"os"
@@ -10,15 +12,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dominicnunez/codex-sdk-go/appserver"
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 )
 
 func TestCompactionTokensLiveBeforeCompleted(t *testing.T) {
-	svc, err := New(Options{StateDir: t.TempDir()})
+	svc, err := agentsvc.New(agentsvc.Options{StateDir: t.TempDir()})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
+	svc.RegisterDriver(codex.NewDriver(codex.Options{Service: svc}))
 	defer svc.Close()
 
 	proj, _, err := svc.AddProject("test", t.TempDir())
@@ -29,76 +30,66 @@ func TestCompactionTokensLiveBeforeCompleted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateSession: %v", err)
 	}
-	if _, _, err := svc.store.UpdateSession(sess.ID, func(s *Session) { s.SetActiveNativeThreadID("thr-compact-1") }); err != nil {
+	if _, _, err := svc.TestStore().UpdateSession(sess.ID, func(s *agentsvc.Session) { s.SetActiveNativeThreadID("thr-compact-1") }); err != nil {
 		t.Fatalf("UpdateSession: %v", err)
 	}
 
 	// 1. Active turn updates context usage to 449,500 tokens.
 	win := int64(258400)
-	svc.recordTokenUsage("thr-compact-1", protocol.ThreadTokenUsage{
-		Total: protocol.TokenUsageBreakdown{
-			TotalTokens:  1200000,
-			InputTokens:  1150000,
-			OutputTokens: 50000,
-		},
-		Last: protocol.TokenUsageBreakdown{
-			TotalTokens:  449500,
-			InputTokens:  448888,
-			OutputTokens: 612,
-		},
-		ModelContextWindow: &win,
+	svc.RecordCodexTokenUsage("thr-compact-1", agentsvc.TokenUsageSnapshot{
+		TotalTokens:         1200000,
+		InputTokens:         1150000,
+		OutputTokens:        50000,
+		LastTurnTotalTokens: 449500,
+		LastInputTokens:     448888,
+		LastOutputTokens:    612,
+		ModelContextWindow:  &win,
 	})
 
 	// 2. Compaction starts: captures 449,500 as CompactedFromTokens.
-	started := TurnItem{
+	started := agentsvc.TurnItem{
 		ID:     "cmp_live_1",
 		Kind:   "compaction",
 		Status: "running",
 	}
-	svc.noteCompactionItemStarted(sess.ID, &started)
+	svc.NoteCompactionItemStarted(sess.ID, &started)
 	if started.CompactedFromTokens != 449500 {
 		t.Fatalf("started CompactedFromTokens = %d, want 449500", started.CompactedFromTokens)
 	}
 
 	// 3. Codex emits post-compaction token_usage_updated right BEFORE item/completed.
-	svc.recordTokenUsage("thr-compact-1", protocol.ThreadTokenUsage{
-		Total: protocol.TokenUsageBreakdown{
-			TotalTokens:  1245499,
-			InputTokens:  1150000,
-			OutputTokens: 50000,
-		},
-		Last: protocol.TokenUsageBreakdown{
-			TotalTokens:  45499,
-			InputTokens:  0,
-			OutputTokens: 0,
-		},
-		ModelContextWindow: &win,
+	svc.RecordCodexTokenUsage("thr-compact-1", agentsvc.TokenUsageSnapshot{
+		TotalTokens:         1245499,
+		InputTokens:         1150000,
+		OutputTokens:        50000,
+		LastTurnTotalTokens: 45499,
+		ModelContextWindow:  &win,
 	})
 
 	// 4. Compaction completes: retains 449,500 -> 45,499 and duration.
-	completed := TurnItem{
+	completed := agentsvc.TurnItem{
 		ID:         "cmp_live_1",
 		Kind:       "compaction",
 		Status:     "completed",
 		DurationMs: 26400,
 	}
-	svc.applyTrackedItemMeta(sess.ID, "turn-1", "", &completed)
-	svc.noteCompactionItemCompleted(sess.ID, &completed)
+	svc.ApplyTrackedItemMeta(sess.ID, "turn-1", "", &completed)
+	svc.NoteCompactionItemCompleted(sess.ID, &completed)
 	if completed.CompactedFromTokens != 449500 || completed.CompactedToTokens != 45499 {
 		t.Fatalf("completed tokens = %d -> %d, want 449500 -> 45499", completed.CompactedFromTokens, completed.CompactedToTokens)
 	}
 
 	// 5. Subsequent hydrate overlays tracked compaction metadata onto SDK turn items.
-	hydrated := []HydrateTurn{{
+	hydrated := []agentsvc.HydrateTurn{{
 		TurnID: "turn-1",
 		Status: "completed",
-		Items: []TurnItem{{
+		Items: []agentsvc.TurnItem{{
 			ID:     "cmp_live_1",
 			Kind:   "compaction",
 			Status: "completed",
 		}},
 	}}
-	svc.overlayHydratedTurnMeta(sess.ID, nil, hydrated)
+	svc.OverlayHydratedTurnMeta(sess.ID, nil, hydrated)
 	got := hydrated[0].Items[0]
 	if got.CompactedFromTokens != 449500 || got.CompactedToTokens != 45499 || got.DurationMs != 26400 {
 		t.Fatalf("hydrated item = (%d -> %d, %dms), want (449500 -> 45499, 26400ms)",
@@ -107,10 +98,11 @@ func TestCompactionTokensLiveBeforeCompleted(t *testing.T) {
 }
 
 func TestCompactionTokensWithoutItemStartedAndLateTokenUsage(t *testing.T) {
-	svc, err := New(Options{StateDir: t.TempDir()})
+	svc, err := agentsvc.New(agentsvc.Options{StateDir: t.TempDir()})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
+	svc.RegisterDriver(codex.NewDriver(codex.Options{Service: svc}))
 	defer svc.Close()
 
 	proj, _, err := svc.AddProject("test", t.TempDir())
@@ -121,26 +113,24 @@ func TestCompactionTokensWithoutItemStartedAndLateTokenUsage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateSession: %v", err)
 	}
-	if _, _, err := svc.store.UpdateSession(sess.ID, func(s *Session) { s.SetActiveNativeThreadID("thr-compact-2") }); err != nil {
+	if _, _, err := svc.TestStore().UpdateSession(sess.ID, func(s *agentsvc.Session) { s.SetActiveNativeThreadID("thr-compact-2") }); err != nil {
 		t.Fatalf("UpdateSession: %v", err)
 	}
 
-	svc.recordTokenUsage("thr-compact-2", protocol.ThreadTokenUsage{
-		Last: protocol.TokenUsageBreakdown{
-			TotalTokens:  242100,
-			InputTokens:  241000,
-			OutputTokens: 1100,
-		},
+	svc.RecordCodexTokenUsage("thr-compact-2", agentsvc.TokenUsageSnapshot{
+		LastTurnTotalTokens: 242100,
+		LastInputTokens:     241000,
+		LastOutputTokens:    1100,
 	})
 
 	// Suppose item/completed arrives BEFORE the post-compaction token_usage_updated.
-	completed := TurnItem{
+	completed := agentsvc.TurnItem{
 		ID:         "cmp_late_1",
 		Kind:       "compaction",
 		Status:     "completed",
 		DurationMs: 14200,
 	}
-	svc.noteCompactionItemCompleted(sess.ID, &completed)
+	svc.NoteCompactionItemCompleted(sess.ID, &completed)
 	if completed.CompactedFromTokens != 242100 {
 		t.Fatalf("CompactedFromTokens = %d, want 242100", completed.CompactedFromTokens)
 	}
@@ -149,20 +139,16 @@ func TestCompactionTokensWithoutItemStartedAndLateTokenUsage(t *testing.T) {
 	}
 
 	// Now post-compaction token_usage_updated arrives and backfills pending item meta.
-	svc.recordTokenUsage("thr-compact-2", protocol.ThreadTokenUsage{
-		Last: protocol.TokenUsageBreakdown{
-			TotalTokens:  42700,
-			InputTokens:  0,
-			OutputTokens: 0,
-		},
+	svc.RecordCodexTokenUsage("thr-compact-2", agentsvc.TokenUsageSnapshot{
+		LastTurnTotalTokens: 42700,
 	})
 
-	hydrated := []HydrateTurn{{
+	hydrated := []agentsvc.HydrateTurn{{
 		TurnID: "turn-2",
 		Status: "completed",
-		Items:  []TurnItem{{ID: "cmp_late_1", Kind: "compaction", Status: "completed"}},
+		Items:  []agentsvc.TurnItem{{ID: "cmp_late_1", Kind: "compaction", Status: "completed"}},
 	}}
-	svc.overlayHydratedTurnMeta(sess.ID, nil, hydrated)
+	svc.OverlayHydratedTurnMeta(sess.ID, nil, hydrated)
 	got := hydrated[0].Items[0]
 	if got.CompactedFromTokens != 242100 || got.CompactedToTokens != 42700 || got.DurationMs != 14200 {
 		t.Fatalf("backfilled hydrated item = (%d -> %d, %dms), want (242100 -> 42700, 14200ms)",
@@ -187,17 +173,17 @@ func TestHydrateCompactionItemsFromRollout(t *testing.T) {
 		t.Fatalf("WriteFile: %v", err)
 	}
 
-	turns := []HydrateTurn{
+	turns := []agentsvc.HydrateTurn{
 		{
 			TurnID: "turn-1",
-			Items:  []TurnItem{{ID: "cmp_rollout_1", Kind: "compaction", Status: "completed"}},
+			Items:  []agentsvc.TurnItem{{ID: "cmp_rollout_1", Kind: "compaction", Status: "completed"}},
 		},
 		{
 			TurnID: "turn-2",
-			Items:  []TurnItem{{ID: "cmp_rollout_2", Kind: "compaction", Status: "completed"}},
+			Items:  []agentsvc.TurnItem{{ID: "cmp_rollout_2", Kind: "compaction", Status: "completed"}},
 		},
 	}
-	hydrateCompactionItemsFromRollout(rolloutPath, turns)
+	agentsvc.HydrateCompactionItemsFromRollout(rolloutPath, turns)
 
 	it1 := turns[0].Items[0]
 	if it1.CompactedFromTokens != 242310 || it1.CompactedToTokens != 42710 || it1.DurationMs != 26300 {
@@ -213,29 +199,28 @@ func TestHydrateCompactionItemsFromRollout(t *testing.T) {
 
 func TestCompactionAbortedTurnSettlesFailedAndInterruptedItems(t *testing.T) {
 	repoDir := t.TempDir()
-	tr := &mockTransport{}
-	client := protocol.NewClient(tr)
-	proc := appserver.NewProcessFromClient(client)
+	tr := &codexMockTransport{}
 	m2BaseTransportHandlers(repoDir, tr, nil)
 
 	var (
 		evMu   sync.Mutex
-		events []SessionEvent
+		events []agentsvc.SessionEvent
 	)
-	svc, err := New(Options{
+	svc, err := agentsvc.New(agentsvc.Options{
 		StateDir: t.TempDir(),
-		OnSessionEvent: func(ev SessionEvent) {
+		OnSessionEvent: func(ev agentsvc.SessionEvent) {
 			evMu.Lock()
 			events = append(events, ev)
 			evMu.Unlock()
 		},
-		ProcessFactory: func(context.Context) (*appserver.Process, string, error) {
-			return proc, "/opt/homebrew/bin/codex", nil
+		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
+			return tr, "/opt/homebrew/bin/codex", nil
 		},
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
+	svc.RegisterDriver(codex.NewDriver(codex.Options{Service: svc}))
 	defer svc.Close()
 
 	proj, _, err := svc.AddProject("Workspace", repoDir)
@@ -250,12 +235,10 @@ func TestCompactionAbortedTurnSettlesFailedAndInterruptedItems(t *testing.T) {
 		t.Fatalf("CompactSession: %v", err)
 	}
 
-	svc.recordTokenUsage("thr-m2", protocol.ThreadTokenUsage{
-		Last: protocol.TokenUsageBreakdown{
-			TotalTokens:  312000,
-			InputTokens:  311000,
-			OutputTokens: 1000,
-		},
+	svc.RecordCodexTokenUsage("thr-m2", agentsvc.TokenUsageSnapshot{
+		LastTurnTotalTokens: 312000,
+		LastInputTokens:     311000,
+		LastOutputTokens:    1000,
 	})
 
 	// 1. Compaction turn starts and fails without item/completed.
@@ -300,7 +283,7 @@ func TestCompactionAbortedTurnSettlesFailedAndInterruptedItems(t *testing.T) {
 	})
 
 	evMu.Lock()
-	snapshot := append([]SessionEvent(nil), events...)
+	snapshot := append([]agentsvc.SessionEvent(nil), events...)
 	evMu.Unlock()
 
 	var (
@@ -334,11 +317,11 @@ func TestCompactionAbortedTurnSettlesFailedAndInterruptedItems(t *testing.T) {
 			sawCompactEnqueueRunning, sawStartedRunning, sawFailedItemCompleted, sawStoppedItemCompleted, snapshot)
 	}
 
-	hydrated := []HydrateTurn{
-		{TurnID: "turn-cmp-fail", Status: "failed", Items: []TurnItem{{ID: "cmp-fail-1", Kind: "compaction", Status: "completed"}}},
-		{TurnID: "turn-cmp-stop", Status: "interrupted", Items: []TurnItem{{ID: "cmp-stop-1", Kind: "compaction", Status: "completed"}}},
+	hydrated := []agentsvc.HydrateTurn{
+		{TurnID: "turn-cmp-fail", Status: "failed", Items: []agentsvc.TurnItem{{ID: "cmp-fail-1", Kind: "compaction", Status: "completed"}}},
+		{TurnID: "turn-cmp-stop", Status: "interrupted", Items: []agentsvc.TurnItem{{ID: "cmp-stop-1", Kind: "compaction", Status: "completed"}}},
 	}
-	svc.overlayHydratedTurnMeta(sess.ID, nil, hydrated)
+	svc.OverlayHydratedTurnMeta(sess.ID, nil, hydrated)
 	if hydrated[0].Items[0].Status != "failed" {
 		t.Fatalf("hydrated failed compaction status = %q, want failed", hydrated[0].Items[0].Status)
 	}
@@ -349,18 +332,16 @@ func TestCompactionAbortedTurnSettlesFailedAndInterruptedItems(t *testing.T) {
 
 func TestCompactionRestoresInjectedDeveloperItemsAfterTurnCompleted(t *testing.T) {
 	repoDir := t.TempDir()
-	tr := &mockTransport{}
-	client := protocol.NewClient(tr)
-	proc := appserver.NewProcessFromClient(client)
+	tr := &codexMockTransport{}
 
 	var (
 		injMu         sync.Mutex
 		injectedCalls [][]json.RawMessage
 		restoredCh    = make(chan struct{}, 2)
 	)
-	m2BaseTransportHandlers(repoDir, tr, func(_ context.Context, req protocol.Request) (protocol.Response, bool, error) {
+	m2BaseTransportHandlers(repoDir, tr, func(_ context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
 		if req.Method == "thread/inject_items" {
-			var p protocol.ThreadInjectItemsParams
+			var p struct{ ThreadID string `json:"threadId"`; Items []json.RawMessage `json:"items"` }
 			_ = json.Unmarshal(req.Params, &p)
 			injMu.Lock()
 			injectedCalls = append(injectedCalls, p.Items)
@@ -372,20 +353,21 @@ func TestCompactionRestoresInjectedDeveloperItemsAfterTurnCompleted(t *testing.T
 				default:
 				}
 			}
-			return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, true, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, true, nil
 		}
-		return protocol.Response{}, false, nil
+		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
 
-	svc, err := New(Options{
+	svc, err := agentsvc.New(agentsvc.Options{
 		StateDir: t.TempDir(),
-		ProcessFactory: func(context.Context) (*appserver.Process, string, error) {
-			return proc, "/opt/homebrew/bin/codex", nil
+		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
+			return tr, "/opt/homebrew/bin/codex", nil
 		},
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
+	svc.RegisterDriver(codex.NewDriver(codex.Options{Service: svc}))
 	defer svc.Close()
 
 	proj, _, err := svc.AddProject("Workspace", repoDir)

@@ -19,8 +19,8 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"kong/internal/kongd"
 	"kong/internal/kongdb"
+	"kong/internal/kongrpc"
 	"os"
 	"path/filepath"
 	"sort"
@@ -93,7 +93,7 @@ func resolveServerDir(stateDir, explicit string) string {
 		return clean
 	}
 	// Primary candidate: deterministic endpoint hash for unix://<StateDir>/server.sock
-	cfg, err := kongd.ResolveConfig(kongd.Config{StateDir: stateDir})
+	cfg, err := kongrpc.ResolveConfig(kongrpc.Config{StateDir: stateDir})
 	if err == nil && cfg.ServerDir() != "" {
 		if st, sErr := os.Stat(cfg.ServerDir()); sErr == nil && st.IsDir() {
 			return cfg.ServerDir()
@@ -550,7 +550,7 @@ func loadLegacyIdentity(stateDir, serverDir, preservedICloudTokenID string, nowM
 			cert, pErr := tls.X509KeyPair(certPEM, keyPEM)
 			if pErr == nil && len(cert.Certificate) > 0 {
 				if leaf, xErr := x509.ParseCertificate(cert.Certificate[0]); xErr == nil {
-					if fp := kongd.SPKIFingerprint(leaf); fp != "" {
+					if fp := kongrpc.SPKIFingerprint(leaf); fp != "" {
 						id.TLSCertPEM = string(certPEM)
 						id.TLSKeyPEM = string(keyPEM)
 						id.TLSFP = fp
@@ -591,7 +591,7 @@ func loadLegacyIdentity(stateDir, serverDir, preservedICloudTokenID string, nowM
 	return id, files, warnings, nil
 }
 
-func peerSourceForRecord(r kongd.HostRecord) string {
+func peerSourceForRecord(r kongrpc.HostRecord) string {
 	if strings.EqualFold(strings.TrimSpace(r.Source), "icloud") {
 		return "icloud"
 	}
@@ -603,7 +603,7 @@ func peerSourceForRecord(r kongd.HostRecord) string {
 	return "paired"
 }
 
-func sshEndpointFromRecord(r kongd.HostRecord) string {
+func sshEndpointFromRecord(r kongrpc.HostRecord) string {
 	for _, ep := range r.Endpoints {
 		if clean := strings.TrimSpace(ep); strings.HasPrefix(clean, "ssh://") {
 			return clean

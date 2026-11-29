@@ -19,7 +19,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"kong/internal/testpreview"
 )
 
@@ -141,8 +141,8 @@ func TestUpdaterConfigAndKey(t *testing.T) {
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		t.Fatalf("parse mygo.json: %v", err)
 	}
-	if cfg.Version != kongd.Version {
-		t.Fatalf("mygo.json version = %q, want kongd.Version (%q)", cfg.Version, kongd.Version)
+	if cfg.Version != kongrpc.Version {
+		t.Fatalf("mygo.json version = %q, want kongd.Version (%q)", cfg.Version, kongrpc.Version)
 	}
 	if cfg.Updates.GitHub != "kilingzhang/kong-releases" {
 		t.Fatalf("updates.github = %q, want kilingzhang/kong-releases", cfg.Updates.GitHub)

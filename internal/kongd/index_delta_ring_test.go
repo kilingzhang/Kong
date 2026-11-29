@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/kongrpc"
 )
 
 func TestIndexDeltaRingCatchUpAndOverflow(t *testing.T) {
@@ -71,9 +72,9 @@ func TestBootstrapDeltaCatchUpAndPeerHubDiskCache(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	srvA, _, dirA := startPhase1TestServer(t, Config{})
-	cliA, err := ConnectControl(ctx, ClientOptions{
-		Config: Config{
+	srvA, _, dirA := startPhase1TestServer(t, kongrpc.Config{})
+	cliA, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
+		Config: kongrpc.Config{
 			StateDir:   dirA,
 			SocketPath: filepath.Join(dirA, "s.sock"),
 			Endpoint:   "unix://" + filepath.Join(dirA, "s.sock"),
@@ -81,7 +82,7 @@ func TestBootstrapDeltaCatchUpAndPeerHubDiskCache(t *testing.T) {
 		ClientLabel:     "Delta Test UI",
 		ClientKind:      "app",
 		AgentIndexDelta: true,
-		Bootstrap:       ClientBootstrapOptions{OmitArchived: true},
+		Bootstrap:       kongrpc.ClientBootstrapOptions{OmitArchived: true},
 	})
 	if err != nil {
 		t.Fatalf("ConnectControl A: %v", err)
@@ -101,8 +102,8 @@ func TestBootstrapDeltaCatchUpAndPeerHubDiskCache(t *testing.T) {
 	srvA.broadcastAgentIndexLocked(agentsvc.ProjectIndexForWire(srvA.agent.Index()))
 	srvA.mu.Unlock()
 
-	var baseBoot BootstrapOutput
-	if _, err := cliA.Call(ctx, "server.bootstrap", BootstrapInput{OmitArchived: true}, &baseBoot); err != nil {
+	var baseBoot kongrpc.BootstrapOutput
+	if _, err := cliA.Call(ctx, "server.bootstrap", kongrpc.BootstrapInput{OmitArchived: true}, &baseBoot); err != nil {
 		t.Fatalf("base bootstrap: %v", err)
 	}
 	baseRev := baseBoot.AgentIndex.Revision
@@ -118,8 +119,8 @@ func TestBootstrapDeltaCatchUpAndPeerHubDiskCache(t *testing.T) {
 	srvA.broadcastAgentIndexLocked(agentsvc.ProjectIndexForWire(srvA.agent.Index()))
 	srvA.mu.Unlock()
 
-	var deltaBoot BootstrapOutput
-	if _, err := cliA.Call(ctx, "server.bootstrap", BootstrapInput{
+	var deltaBoot kongrpc.BootstrapOutput
+	if _, err := cliA.Call(ctx, "server.bootstrap", kongrpc.BootstrapInput{
 		OmitArchived:       true,
 		KnownInstanceID:    baseBoot.ServerStatus.InstanceID,
 		KnownIndexRevision: baseRev,
@@ -150,7 +151,7 @@ func TestBootstrapDeltaCatchUpAndPeerHubDiskCache(t *testing.T) {
 
 	// Verify peerHub disk cache round-trip in kong.db survives a fresh peerEntry load.
 	peer := &peerEntry{
-		record: HostRecord{ID: "peer-cached-1", HostID: "host-peer-1", Label: "Peer Cached"},
+		record: kongrpc.HostRecord{ID: "peer-cached-1", HostID: "host-peer-1", Label: "Peer Cached"},
 		hostID: "host-peer-1",
 		label:  "Peer Cached",
 		idx: peerIndexSyncState{
@@ -161,7 +162,7 @@ func TestBootstrapDeltaCatchUpAndPeerHubDiskCache(t *testing.T) {
 	}
 	srvA.transports.peerHub.flushPeerIndexCache(peer)
 
-	reloaded := &peerEntry{record: HostRecord{ID: "peer-cached-1"}}
+	reloaded := &peerEntry{record: kongrpc.HostRecord{ID: "peer-cached-1"}}
 	srvA.transports.peerHub.loadPeerIndexCache(reloaded)
 	if !reloaded.idx.hasIndex || reloaded.idx.lastInstanceID != "peer-inst-9" || reloaded.idx.agentIndex.Revision != applied.Revision {
 		t.Fatalf("expected peerHub disk cache restored, got hasIndex=%v inst=%q rev=%d (want %d)",
@@ -176,9 +177,9 @@ func TestFastAttachMetadataAndSameRevisionDefensiveDelta(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	srvA, _, dirA := startPhase1TestServer(t, Config{})
-	cliA, err := ConnectControl(ctx, ClientOptions{
-		Config: Config{
+	srvA, _, dirA := startPhase1TestServer(t, kongrpc.Config{})
+	cliA, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
+		Config: kongrpc.Config{
 			StateDir:   dirA,
 			SocketPath: filepath.Join(dirA, "s.sock"),
 			Endpoint:   "unix://" + filepath.Join(dirA, "s.sock"),
@@ -186,7 +187,7 @@ func TestFastAttachMetadataAndSameRevisionDefensiveDelta(t *testing.T) {
 		ClientLabel:     "Fast Attach Test",
 		ClientKind:      "app",
 		AgentIndexDelta: true,
-		Bootstrap:       ClientBootstrapOptions{OmitArchived: true},
+		Bootstrap:       kongrpc.ClientBootstrapOptions{OmitArchived: true},
 	})
 	if err != nil {
 		t.Fatalf("ConnectControl A: %v", err)

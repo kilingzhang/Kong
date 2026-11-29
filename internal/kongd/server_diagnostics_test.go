@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"kong/internal/kongrpc"
 	"log"
 	"net"
 	"net/http"
@@ -24,16 +25,16 @@ func TestControlRPCServerDiagnostics(t *testing.T) {
 
 	var output bytes.Buffer
 	s := &Server{
-		cfg:       Config{AllowAnonymous: true},
+		cfg:       kongrpc.Config{AllowAnonymous: true},
 		logger:    log.New(&output, "", 0),
 		goMethods: make(map[string]goMethodEntry),
 		clients:   make(map[string]*clientState),
 		tokens:    make(map[string]string),
 	}
-	s.RegisterMethod("test.reject", "", true, func(context.Context, Principal, json.RawMessage) (any, *APIError) {
-		return nil, NewAPIError(ErrCodeBadRequest, 400, privateError)
+	s.RegisterMethod("test.reject", "", true, func(context.Context, kongrpc.Principal, json.RawMessage) (any, *kongrpc.APIError) {
+		return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, privateError)
 	})
-	s.RegisterMethod("test.success", "", false, func(context.Context, Principal, json.RawMessage) (any, *APIError) {
+	s.RegisterMethod("test.success", "", false, func(context.Context, kongrpc.Principal, json.RawMessage) (any, *kongrpc.APIError) {
 		return nil, nil
 	})
 
@@ -45,9 +46,9 @@ func TestControlRPCServerDiagnostics(t *testing.T) {
 	defer httpServer.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	ws, err := dialWebSocket(ctx, func(ctx context.Context) (net.Conn, error) {
+	ws, err := kongrpc.DialWebSocketWithOptions(ctx, func(ctx context.Context) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "tcp", httpServer.Listener.Addr().String())
-	}, "/api/control", ControlProtocol)
+	}, "/api/control", kongrpc.WsDialOptions{Host: httpServer.Listener.Addr().String(), Subprotocol: kongrpc.ControlProtocol})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,11 +76,11 @@ func TestControlRPCServerDiagnostics(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	call := func(id, method string, payload json.RawMessage) ResponseMessage {
+	call := func(id, method string, payload json.RawMessage) kongrpc.ResponseMessage {
 		t.Helper()
-		write(RequestMessage{Type: "request", ID: id, Method: method, Payload: payload})
+		write(kongrpc.RequestMessage{Type: "request", ID: id, Method: method, Payload: payload})
 		for {
-			var response ResponseMessage
+			var response kongrpc.ResponseMessage
 			read(&response)
 			if response.Type == "event" {
 				continue
@@ -91,15 +92,15 @@ func TestControlRPCServerDiagnostics(t *testing.T) {
 		}
 	}
 
-	rev := CurrentAPIRevision
-	write(HelloMessage{Type: "hello", Protocol: ControlProtocol, APIRevision: &rev, ReconnectToken: privateHello})
-	var welcome WelcomeMessage
+	rev := kongrpc.CurrentAPIRevision
+	write(kongrpc.HelloMessage{Type: "hello", Protocol: kongrpc.ControlProtocol, APIRevision: &rev, ReconnectToken: privateHello})
+	var welcome kongrpc.WelcomeMessage
 	read(&welcome)
 	if welcome.Type != "welcome" || welcome.Client == nil || welcome.APIRevision != rev {
 		t.Fatal("control handshake did not negotiate current revision")
 	}
 	response := call("1", "test.reject", json.RawMessage(`{"input":"`+privateInput+`"}`))
-	if response.Error == nil || response.Error.Code != ErrCodeBadRequest || response.Error.Message != privateError {
+	if response.Error == nil || response.Error.Code != kongrpc.ErrCodeBadRequest || response.Error.Message != privateError {
 		t.Fatal("dispatch error changed on the wire")
 	}
 	if response = call("2", "test.success", nil); response.Error != nil {
@@ -109,8 +110,8 @@ func TestControlRPCServerDiagnostics(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, _, err = ws.ReadMessage()
-	var closeErr *WSCloseError
-	if !errors.As(err, &closeErr) || closeErr.Code != WSCloseProtocolError {
+	var closeErr *kongrpc.WSCloseError
+	if !errors.As(err, &closeErr) || closeErr.Code != kongrpc.WSCloseProtocolError {
 		t.Fatalf("malformed RPC did not produce a protocol close: %v", err)
 	}
 	select {
@@ -131,7 +132,7 @@ func TestControlRPCServerDiagnostics(t *testing.T) {
 	for i, want := range []struct {
 		event, stage, id, method, code string
 	}{
-		{"request_failed", "dispatch", "1", "test.reject", ErrCodeBadRequest},
+		{"request_failed", "dispatch", "1", "test.reject", kongrpc.ErrCodeBadRequest},
 		{"connection_failed", "request_decode", "", "", ""},
 	} {
 		raw, ok := strings.CutPrefix(lines[i], "diag ")
@@ -149,7 +150,7 @@ func TestControlRPCServerDiagnostics(t *testing.T) {
 		if want.id != "" && (entry.Fields["request_id"] != want.id || entry.Fields["method"] != want.method || entry.Fields["code"] != want.code || entry.Fields["status"] != float64(400) || entry.Fields["duration_ms"] == nil) {
 			t.Fatalf("unlinked request diagnostic: %+v", entry)
 		}
-		if want.id == "" && entry.Fields["close_code"] != float64(WSCloseProtocolError) {
+		if want.id == "" && entry.Fields["close_code"] != float64(kongrpc.WSCloseProtocolError) {
 			t.Fatalf("unclassified protocol failure: %+v", entry)
 		}
 	}

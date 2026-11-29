@@ -1,6 +1,7 @@
 package main
 
 import (
+	"kong/internal/client/agentchat"
 	"context"
 	"encoding/json"
 	"strings"
@@ -63,7 +64,7 @@ func qualifyComposerDraftKey(serverID, key string) string {
 	return k
 }
 
-func persistedToAgentsvcDraft(d persistedComposerDraft) agentsvc.ComposerDraft {
+func persistedToAgentsvcDraft(d agentchat.PersistedDraft) agentsvc.ComposerDraft {
 	_, rawSession := splitServerEntityID(d.SessionID)
 	_, rawProject := splitServerEntityID(d.ProjectID)
 	return agentsvc.ComposerDraft{
@@ -94,7 +95,7 @@ func persistedToAgentsvcDraft(d persistedComposerDraft) agentsvc.ComposerDraft {
 	}
 }
 
-func draftKeyOwnerNodeID(key string, entry persistedComposerDraft) string {
+func draftKeyOwnerNodeID(key string, entry agentchat.PersistedDraft) string {
 	if entry.SessionID != "" {
 		sid, _ := splitServerEntityID(entry.SessionID)
 		return sid
@@ -292,7 +293,7 @@ func (a *app) handleServerDraftChangedEvent(nodeID string, raw json.RawMessage) 
 		ensureComposerDraftsLoadedLocked(st)
 		delete(st.entries, qKey)
 		st.writeMu.Unlock()
-		a.applyLiveComposerDraftToOpenPanes(qKey, persistedComposerDraft{}, false)
+		a.applyLiveComposerDraftToOpenPanes(qKey, agentchat.PersistedDraft{}, false)
 		return
 	}
 	d := *ev.Draft
@@ -305,7 +306,7 @@ func (a *app) handleServerDraftChangedEvent(nodeID string, raw json.RawMessage) 
 	}
 }
 
-func (a *app) applyLiveComposerDraftToOpenPanes(key string, entry persistedComposerDraft, hasEntry bool) {
+func (a *app) applyLiveComposerDraftToOpenPanes(key string, entry agentchat.PersistedDraft, hasEntry bool) {
 	if a == nil || key == "" {
 		return
 	}
@@ -316,12 +317,12 @@ func (a *app) applyLiveComposerDraftToOpenPanes(key string, entry persistedCompo
 			if hasEntry {
 				applyPersistedDraftToSessionView(entry, sv)
 			} else {
-				applyPersistedDraftToSessionView(persistedComposerDraft{}, sv)
+				applyPersistedDraftToSessionView(agentchat.PersistedDraft{}, sv)
 				sv.savedPane.hasSavedPaneState = false
 			}
 		}
 	}
-	target := persistedComposerDraft{Key: key}
+	target := agentchat.PersistedDraft{Key: key}
 	if hasEntry {
 		target = entry
 	}
@@ -343,7 +344,7 @@ func (a *app) applyLiveComposerDraftToOpenPanes(key string, entry persistedCompo
 		}
 		curSnap := captureComposerDraftSnapshot(paneKey, pv)
 		// Do not clobber unsaved local edits currently being typed in this pane.
-		if !composerDraftSnapshotsEqual(curSnap, pv.citations.lastSyncedDraft) {
+		if !agentchat.DraftSnapshotsEqual(curSnap, pv.citations.lastSyncedDraft) {
 			continue
 		}
 		// Skip self-echoes / identical server broadcasts so active transient UI

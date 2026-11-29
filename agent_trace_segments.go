@@ -20,6 +20,7 @@ const (
 	agentTimelineTools
 	agentTimelineSubagents
 	agentTimelineSchedulerEvent
+	agentTimelineAnsweredInput
 	agentTimelineText
 )
 
@@ -49,6 +50,7 @@ type agentAnsweredUserInput struct {
 	Answers   map[string][]string
 	At        time.Time
 	TurnID    string
+	ItemID    string
 }
 
 func agentTurnItemRunning(it *agentRenderItem) bool {
@@ -286,6 +288,8 @@ func agentTraceItemHasBody(it *agentRenderItem) bool {
 		return it.ArtifactCard != nil
 	case agentsvc.TurnItemKindExtensionEvent:
 		return it.ExtensionEvent != nil
+	case agentsvc.TurnItemKindAnsweredInput:
+		return it.AnsweredInput != nil && len(it.AnsweredInput.Questions) > 0
 	case "command", "file_change", "mcp_tool", "web_search", "image_view", "collab", "subagent",
 		"review_entered", "review_exited", "image_gen", "hook_prompt", "hook", "sleep", "tool_output", "unknown_item":
 		return true
@@ -471,13 +475,8 @@ func (a *app) renderStepInlineMetaSummary(
 			}
 		}
 	case "plan":
-		doneCount, totalCount := agentPlanProgress(strings.TrimSpace(item.Text))
-		if totalCount > 0 {
-			bg, fg := ct.BadgeBg, tones.Secondary
-			if doneCount == totalCount {
-				bg, fg = p.SuccessContainer, p.SuccessOnContainer
-			}
-			renderToolCardBadge(c, bg, ui.Color{}, fg, tx.AgentToolPlanProgress(strconv.Itoa(doneCount), strconv.Itoa(totalCount)), true)
+		if item.Source == "proposed" && proposedPlanTitle(item.Text) != "" {
+			renderToolCardBadge(c, ct.BadgeBg, ct.BadgeBorder, tones.Secondary, tx.AgentToolPlanBadge(), false)
 		}
 	case "collab":
 		if modelName := strings.TrimSpace(item.Query); modelName != "" {
@@ -626,16 +625,7 @@ func agentToolStepLabel(tx locales.Messages, projectRoot string, item *agentRend
 		return tx.AgentToolViewImage(rel)
 
 	case "plan":
-		if item.Source == "proposed" {
-			if running {
-				return tx.AgentToolRunningProposedPlan()
-			}
-			return tx.AgentToolProposedPlan()
-		}
-		if running {
-			return tx.AgentToolRunningPlan()
-		}
-		return tx.AgentToolPlan()
+		return agentPlanStepLabel(tx, item)
 
 	case "collab":
 		name := strings.TrimSpace(item.ToolName)
@@ -847,6 +837,11 @@ func agentAdvanceCollapsedTurnBookkeeping(sv *agentSessionView, turn []agentTurn
 			continue
 		}
 		_ = agentAllocateTraceKey(seg, curIdx, seenTraceKeys)
+		for _, it := range seg.traceItems {
+			if it != nil && it.Kind == agentsvc.TurnItemKindAnsweredInput {
+				markAnsweredInputItemSeen(seenAnswered, it)
+			}
+		}
 		if sv != nil && len(sv.disclosures.answeredUserInputs) > 0 {
 			for id, rec := range sv.disclosures.answeredUserInputs {
 				if seenAnswered[id] {

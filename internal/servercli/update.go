@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 )
 
 // updateInstallResult is the machine-readable outcome of `kong update install`.
@@ -98,7 +98,7 @@ func updateInstallCommand(args []string) int {
 
 	// Inspect the running server before touching the app bundle. The control
 	// client stays open so the app can be asked to relaunch after the swap.
-	cfg := kongd.Config{StateDir: strings.TrimSpace(*stateDir)}
+	cfg := kongrpc.Config{StateDir: strings.TrimSpace(*stateDir)}
 	status, client, probeErr := probeLocalServer(cfg)
 	if probeErr == nil {
 		defer client.Close(context.Background())
@@ -170,30 +170,30 @@ func updateInstallCommand(args []string) int {
 }
 
 // probeLocalServer connects to the local control socket without starting a server.
-func probeLocalServer(cfg kongd.Config) (kongd.ServerStatus, *kongd.Client, error) {
+func probeLocalServer(cfg kongrpc.Config) (kongrpc.ServerStatus, *kongrpc.Client, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	client, err := kongd.ConnectControl(ctx, kongd.ClientOptions{
+	client, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
 		Config:      cfg,
 		ClientLabel: "kong-update",
 		ClientKind:  "cli",
 	})
 	if err != nil {
-		return kongd.ServerStatus{}, nil, err
+		return kongrpc.ServerStatus{}, nil, err
 	}
 	st, err := client.ServerStatus(ctx)
 	if err != nil {
 		client.Close(context.Background())
-		return kongd.ServerStatus{}, nil, err
+		return kongrpc.ServerStatus{}, nil, err
 	}
 	return st, client, nil
 }
 
-func requestAppRelaunch(client *kongd.Client) error {
+func requestAppRelaunch(client *kongrpc.Client) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 	var out map[string]any
-	_, err := client.Call(ctx, "client.perform", kongd.ClientPerformInput{Action: "relaunch_app"}, &out)
+	_, err := client.Call(ctx, "client.perform", kongrpc.ClientPerformInput{Action: "relaunch_app"}, &out)
 	return err
 }
 

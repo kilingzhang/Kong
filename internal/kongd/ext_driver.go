@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"kong/internal/agentsvc"
+	"kong/internal/kongrpc"
 )
 
 // ExtensionRuntimeDriver encapsulates plugin-specific runtime integrations (environment
@@ -14,15 +15,15 @@ import (
 // event rewriting) so ExtensionManager stays generic across extension bundles.
 type ExtensionRuntimeDriver interface {
 	ID() string
-	AgentEnv(rec ExtensionRecord) map[string]string
-	OnReconcile(curDir string, rec *ExtensionRecord, mf *ExtensionManifest) (manifestMutated bool)
-	OnBeforeTurn(ctx context.Context, rec ExtensionRecord, mf ExtensionManifest, bundleDir, projRoot string, in agentsvc.ExtensionBeforeTurnInput)
+	AgentEnv(rec kongrpc.ExtensionRecord) map[string]string
+	OnReconcile(curDir string, rec *kongrpc.ExtensionRecord, mf *kongrpc.ExtensionManifest) (manifestMutated bool)
+	OnBeforeTurn(ctx context.Context, rec kongrpc.ExtensionRecord, mf kongrpc.ExtensionManifest, bundleDir, projRoot string, in agentsvc.ExtensionBeforeTurnInput)
 	ShouldRunBeforeTurnHook(projRoot, bundleDir, sessionID string) bool
 	FilterBeforeTurnOutput(outText, projRoot, bundleDir, sessionID string) string
 	RewriteOutputText(text, bundleDir string) string
-	OnStepObserved(rec ExtensionRecord, projRoot string, in agentsvc.ExtensionStepInput)
-	OnApprovalRequest(rec ExtensionRecord, projRoot string, in agentsvc.ExtensionApprovalInput)
-	OnTurnSettled(rec ExtensionRecord, mf *ExtensionManifest, projRoot string, in agentsvc.ExtensionSettledInput)
+	OnStepObserved(rec kongrpc.ExtensionRecord, projRoot string, in agentsvc.ExtensionStepInput)
+	OnApprovalRequest(rec kongrpc.ExtensionRecord, projRoot string, in agentsvc.ExtensionApprovalInput)
+	OnTurnSettled(rec kongrpc.ExtensionRecord, mf *kongrpc.ExtensionManifest, projRoot string, in agentsvc.ExtensionSettledInput)
 }
 
 // RegisterDriver registers an ExtensionRuntimeDriver on ExtensionManager.

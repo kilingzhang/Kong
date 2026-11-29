@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"kong/internal/agentsvc"
+	"kong/internal/kongrpc"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -73,7 +74,7 @@ func synthesizeUntrackedUnifiedDiff(root, relPath string) (string, bool) {
 }
 
 // BuildDeterministicCommitMessage synthesizes a concise Conventional Commit message from changed files.
-func BuildDeterministicCommitMessage(summary FSGitSummaryOutput, _ string) string {
+func BuildDeterministicCommitMessage(summary kongrpc.FSGitSummaryOutput, _ string) string {
 	if len(summary.Files) == 0 {
 		return ""
 	}
@@ -160,19 +161,19 @@ func BuildDeterministicCommitMessage(summary FSGitSummaryOutput, _ string) strin
 }
 
 // GitAction executes repository mutations (generate_message, commit, commit_push, push, pull, fetch, create_pr).
-func GitAction(ctx context.Context, in FSGitActionInput, msgGen GitCommitMessageGenerator) (FSGitActionOutput, error) {
+func GitAction(ctx context.Context, in kongrpc.FSGitActionInput, msgGen GitCommitMessageGenerator) (kongrpc.FSGitActionOutput, error) {
 	root, _, ok := findGitRepoRoot(ctx, in.Path)
 	if !ok {
-		return FSGitActionOutput{}, errors.New("not a git repository")
+		return kongrpc.FSGitActionOutput{}, errors.New("not a git repository")
 	}
 	action := strings.ToLower(strings.TrimSpace(in.Action))
 	if action == "" {
-		return FSGitActionOutput{}, errors.New("action is required")
+		return kongrpc.FSGitActionOutput{}, errors.New("action is required")
 	}
 
 	summary, err := GitSummary(ctx, root, "HEAD")
 	if err != nil {
-		return FSGitActionOutput{}, err
+		return kongrpc.FSGitActionOutput{}, err
 	}
 
 	switch action {
@@ -185,9 +186,9 @@ func GitAction(ctx context.Context, in FSGitActionInput, msgGen GitCommitMessage
 			RawFiles: in.Files, FeatureBranch: in.FeatureBranch, MsgGen: msgGen,
 		})
 		if err != nil {
-			return FSGitActionOutput{}, err
+			return kongrpc.FSGitActionOutput{}, err
 		}
-		return FSGitActionOutput{
+		return kongrpc.FSGitActionOutput{
 			Action:           action,
 			Branch:           branch,
 			CommitSHA:        sha,
@@ -201,9 +202,9 @@ func GitAction(ctx context.Context, in FSGitActionInput, msgGen GitCommitMessage
 	case "push":
 		pushOut, err := executeGitPush(ctx, root, summary)
 		if err != nil {
-			return FSGitActionOutput{}, err
+			return kongrpc.FSGitActionOutput{}, err
 		}
-		return FSGitActionOutput{
+		return kongrpc.FSGitActionOutput{
 			Action:  action,
 			Branch:  summary.Branch,
 			Summary: "Pushed to remote",
@@ -213,9 +214,9 @@ func GitAction(ctx context.Context, in FSGitActionInput, msgGen GitCommitMessage
 	case "pull":
 		stdout, stderr, err := runGitWithTimeout(ctx, gitActionTimeout, root, "", "pull")
 		if err != nil {
-			return FSGitActionOutput{}, errors.New(firstNonEmptyGitErr(stderr, stdout, err))
+			return kongrpc.FSGitActionOutput{}, errors.New(firstNonEmptyGitErr(stderr, stdout, err))
 		}
-		return FSGitActionOutput{
+		return kongrpc.FSGitActionOutput{
 			Action:  action,
 			Branch:  summary.Branch,
 			Summary: "Pulled latest changes",
@@ -225,9 +226,9 @@ func GitAction(ctx context.Context, in FSGitActionInput, msgGen GitCommitMessage
 	case "fetch":
 		stdout, stderr, err := runGitWithTimeout(ctx, gitActionTimeout, root, "", "fetch", "--prune")
 		if err != nil {
-			return FSGitActionOutput{}, errors.New(firstNonEmptyGitErr(stderr, stdout, err))
+			return kongrpc.FSGitActionOutput{}, errors.New(firstNonEmptyGitErr(stderr, stdout, err))
 		}
-		return FSGitActionOutput{
+		return kongrpc.FSGitActionOutput{
 			Action:  action,
 			Branch:  summary.Branch,
 			Summary: "Fetched remote refs",
@@ -238,11 +239,11 @@ func GitAction(ctx context.Context, in FSGitActionInput, msgGen GitCommitMessage
 		return gitActionCreatePR(ctx, action, root, in, summary)
 
 	default:
-		return FSGitActionOutput{}, fmt.Errorf("unsupported git action: %s", action)
+		return kongrpc.FSGitActionOutput{}, fmt.Errorf("unsupported git action: %s", action)
 	}
 }
 
-func gitActionGenerateMessage(ctx context.Context, root, action string, summary FSGitSummaryOutput, msgGen GitCommitMessageGenerator) (FSGitActionOutput, error) {
+func gitActionGenerateMessage(ctx context.Context, root, action string, summary kongrpc.FSGitSummaryOutput, msgGen GitCommitMessageGenerator) (kongrpc.FSGitActionOutput, error) {
 	var statB strings.Builder
 	for i, f := range summary.Files {
 		if i >= 40 {
@@ -265,14 +266,14 @@ func gitActionGenerateMessage(ctx context.Context, root, action string, summary 
 	if msg == "" {
 		msg = BuildDeterministicCommitMessage(summary, diffSample)
 	}
-	return FSGitActionOutput{
+	return kongrpc.FSGitActionOutput{
 		Action:           action,
 		Branch:           summary.Branch,
 		GeneratedMessage: msg,
 	}, nil
 }
 
-func gitActionCommitAndPush(ctx context.Context, action, root string, in FSGitActionInput, summary FSGitSummaryOutput, msgGen GitCommitMessageGenerator) (FSGitActionOutput, error) {
+func gitActionCommitAndPush(ctx context.Context, action, root string, in kongrpc.FSGitActionInput, summary kongrpc.FSGitSummaryOutput, msgGen GitCommitMessageGenerator) (kongrpc.FSGitActionOutput, error) {
 	var sha, usedMsg string
 	branch := summary.Branch
 	if len(summary.Files) > 0 {
@@ -282,7 +283,7 @@ func gitActionCommitAndPush(ctx context.Context, action, root string, in FSGitAc
 			RawFiles: in.Files, FeatureBranch: in.FeatureBranch, MsgGen: msgGen,
 		})
 		if err != nil {
-			return FSGitActionOutput{}, err
+			return kongrpc.FSGitActionOutput{}, err
 		}
 		if branch != summary.Branch {
 			summary.Branch = branch
@@ -290,17 +291,17 @@ func gitActionCommitAndPush(ctx context.Context, action, root string, in FSGitAc
 			summary.Detached = false
 		}
 	} else if summary.Ahead == 0 && summary.Upstream != "" {
-		return FSGitActionOutput{}, errors.New("working tree is clean and branch is up to date")
+		return kongrpc.FSGitActionOutput{}, errors.New("working tree is clean and branch is up to date")
 	}
 	pushOut, err := executeGitPush(ctx, root, summary)
 	if err != nil {
-		return FSGitActionOutput{}, err
+		return kongrpc.FSGitActionOutput{}, err
 	}
 	sumText := "Pushed to remote"
 	if sha != "" {
 		sumText = fmt.Sprintf("Committed %s and pushed", sha)
 	}
-	return FSGitActionOutput{
+	return kongrpc.FSGitActionOutput{
 		Action:           action,
 		Branch:           branch,
 		CommitSHA:        sha,
@@ -310,24 +311,24 @@ func gitActionCommitAndPush(ctx context.Context, action, root string, in FSGitAc
 	}, nil
 }
 
-func gitActionCreatePR(ctx context.Context, action, root string, in FSGitActionInput, summary FSGitSummaryOutput) (FSGitActionOutput, error) {
+func gitActionCreatePR(ctx context.Context, action, root string, in kongrpc.FSGitActionInput, summary kongrpc.FSGitSummaryOutput) (kongrpc.FSGitActionOutput, error) {
 	ghBin, ghErr := exec.LookPath("gh")
 	if ghErr != nil {
-		return FSGitActionOutput{}, errors.New("GitHub CLI (gh) is not installed")
+		return kongrpc.FSGitActionOutput{}, errors.New("GitHub CLI (gh) is not installed")
 	}
 	var sha string
 	if len(summary.Files) > 0 && strings.TrimSpace(in.Message) != "" {
 		var err error
 		sha, err = executeGitCommit(ctx, root, summary, in.Message, in.StageAll || !summary.HasStaged)
 		if err != nil {
-			return FSGitActionOutput{}, err
+			return kongrpc.FSGitActionOutput{}, err
 		}
 		if updated, sErr := GitSummary(ctx, root, "HEAD"); sErr == nil {
 			summary = updated
 		}
 	}
 	if _, err := executeGitPush(ctx, root, summary); err != nil {
-		return FSGitActionOutput{}, err
+		return kongrpc.FSGitActionOutput{}, err
 	}
 	title := strings.TrimSpace(in.PRTitle)
 	if title == "" {
@@ -351,7 +352,7 @@ func gitActionCreatePR(ctx context.Context, action, root string, in FSGitActionI
 	ghCtx, cancel := context.WithTimeout(ctx, gitActionTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ghCtx, ghBin, ghArgs...)
-	hideCmdWindow(cmd)
+	kongrpc.HideCmdWindow(cmd)
 	cmd.Dir = root
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
 	var outB, errB bytes.Buffer
@@ -365,12 +366,12 @@ func gitActionCreatePR(ctx context.Context, action, root string, in FSGitActionI
 		// If a PR already exists for this branch, surface its URL if readable.
 		if strings.Contains(strings.ToLower(errMsg), "already exists") {
 			viewCmd := exec.CommandContext(ghCtx, ghBin, "pr", "view", "--json", "url", "-q", ".url")
-			hideCmdWindow(viewCmd)
+			kongrpc.HideCmdWindow(viewCmd)
 			viewCmd.Dir = root
 			viewCmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
 			if viewOut, vErr := viewCmd.Output(); vErr == nil {
 				if u := strings.TrimSpace(string(viewOut)); u != "" {
-					return FSGitActionOutput{
+					return kongrpc.FSGitActionOutput{
 						Action:    action,
 						Branch:    summary.Branch,
 						CommitSHA: sha,
@@ -383,13 +384,13 @@ func gitActionCreatePR(ctx context.Context, action, root string, in FSGitActionI
 		if errMsg == "" {
 			errMsg = err.Error()
 		}
-		return FSGitActionOutput{}, errors.New(errMsg)
+		return kongrpc.FSGitActionOutput{}, errors.New(errMsg)
 	}
 	prURL := extractFirstURL(outB.String())
 	if prURL == "" {
 		prURL = extractFirstURL(errB.String())
 	}
-	return FSGitActionOutput{
+	return kongrpc.FSGitActionOutput{
 		Action:    action,
 		Branch:    summary.Branch,
 		CommitSHA: sha,
@@ -399,7 +400,7 @@ func gitActionCreatePR(ctx context.Context, action, root string, in FSGitActionI
 	}, nil
 }
 
-func executeGitCommit(ctx context.Context, root string, summary FSGitSummaryOutput, rawMsg string, stageAll bool) (string, error) {
+func executeGitCommit(ctx context.Context, root string, summary kongrpc.FSGitSummaryOutput, rawMsg string, stageAll bool) (string, error) {
 	msg := strings.TrimSpace(rawMsg)
 	if msg == "" {
 		return "", errors.New("commit message is required")
@@ -420,7 +421,7 @@ func executeGitCommit(ctx context.Context, root string, summary FSGitSummaryOutp
 	return strings.TrimSpace(shaOut), nil
 }
 
-func executeGitPush(ctx context.Context, root string, summary FSGitSummaryOutput) (string, error) {
+func executeGitPush(ctx context.Context, root string, summary kongrpc.FSGitSummaryOutput) (string, error) {
 	args := []string{"push"}
 	if summary.Upstream == "" {
 		hasRemote, remote := detectGitRemote(ctx, root)
@@ -526,7 +527,7 @@ func deriveFeatureBranchName(ctx context.Context, root, msg string) string {
 
 type gitCommitExecInput struct {
 	Root          string
-	Summary       FSGitSummaryOutput
+	Summary       kongrpc.FSGitSummaryOutput
 	RawMsg        string
 	StageAll      bool
 	RawFiles      []string
@@ -548,7 +549,7 @@ func executeGitCommitExt(ctx context.Context, in gitCommitExecInput) (sha, branc
 		for _, p := range selectedFiles {
 			selSet[p] = struct{}{}
 		}
-		filtered := make([]FSGitFileChange, 0, len(selectedFiles))
+		filtered := make([]kongrpc.FSGitFileChange, 0, len(selectedFiles))
 		for _, f := range summary.Files {
 			if _, ok := selSet[f.Path]; ok {
 				filtered = append(filtered, f)
@@ -657,12 +658,12 @@ func readBoundedConfigFile(path string) ([]byte, bool) {
 }
 
 // DiscoverWorkspaceFileScripts inspects t3.json and package.json in dir without spawning subprocesses.
-func DiscoverWorkspaceFileScripts(dir string) []FSFileScriptItem {
+func DiscoverWorkspaceFileScripts(dir string) []kongrpc.FSFileScriptItem {
 	dir = strings.TrimSpace(dir)
 	if dir == "" {
 		return nil
 	}
-	var out []FSFileScriptItem
+	var out []kongrpc.FSFileScriptItem
 	const maxDiscovered = 24
 
 	// 1. t3.json
@@ -689,7 +690,7 @@ func DiscoverWorkspaceFileScripts(dir string) []FSFileScriptItem {
 					} else {
 						icon = agentsvc.NormalizeProjectScriptIcon(icon)
 					}
-					out = append(out, FSFileScriptItem{
+					out = append(out, kongrpc.FSFileScriptItem{
 						Name:    name,
 						Command: cmd,
 						Icon:    icon,
@@ -713,7 +714,7 @@ func DiscoverWorkspaceFileScripts(dir string) []FSFileScriptItem {
 						if name == "" || cmd == "" {
 							continue
 						}
-						out = append(out, FSFileScriptItem{
+						out = append(out, kongrpc.FSFileScriptItem{
 							Name:    name,
 							Command: cmd,
 							Icon:    agentsvc.InferProjectScriptIcon(name, cmd),
@@ -747,7 +748,7 @@ func DiscoverWorkspaceFileScripts(dir string) []FSFileScriptItem {
 					continue
 				}
 				runCmd := runner + " " + name
-				out = append(out, FSFileScriptItem{
+				out = append(out, kongrpc.FSFileScriptItem{
 					Name:    name,
 					Command: runCmd,
 					Icon:    agentsvc.InferProjectScriptIcon(name, rawCmd),
@@ -764,18 +765,18 @@ func DiscoverWorkspaceFileScripts(dir string) []FSFileScriptItem {
 }
 
 // GitPullRequests queries GitHub CLI (gh) on demand for repository pull requests and active branch PR.
-func GitPullRequests(ctx context.Context, workspacePath string) (FSGitPullRequestsOutput, error) {
+func GitPullRequests(ctx context.Context, workspacePath string) (kongrpc.FSGitPullRequestsOutput, error) {
 	root, _, ok := findGitRepoRoot(ctx, workspacePath)
 	if !ok {
-		return FSGitPullRequestsOutput{IsRepo: false}, nil
+		return kongrpc.FSGitPullRequestsOutput{IsRepo: false}, nil
 	}
 	ghBin, err := exec.LookPath("gh")
 	if err != nil {
-		return FSGitPullRequestsOutput{IsRepo: true, Available: false}, nil
+		return kongrpc.FSGitPullRequestsOutput{IsRepo: true, Available: false}, nil
 	}
 	hasRemote, _ := detectGitRemote(ctx, root)
 	if !hasRemote {
-		return FSGitPullRequestsOutput{IsRepo: true, Available: false}, nil
+		return kongrpc.FSGitPullRequestsOutput{IsRepo: true, Available: false}, nil
 	}
 	curOut, _, _ := runGitWithTimeout(ctx, 2*time.Second, root, "", "branch", "--show-current")
 	currentBranch := strings.TrimSpace(curOut)
@@ -788,13 +789,13 @@ func GitPullRequests(ctx context.Context, workspacePath string) (FSGitPullReques
 		"--state", "all",
 		"--json", "number,title,state,isDraft,url,headRefName,baseRefName,author,updatedAt,additions,deletions,body",
 	)
-	hideCmdWindow(cmd)
+	kongrpc.HideCmdWindow(cmd)
 	cmd.Dir = root
 	cmd.Env = append(os.Environ(), "GH_PROMPT_DISABLED=1", "GIT_TERMINAL_PROMPT=0")
 	var stdout bytes.Buffer
 	cmd.Stdout = &stdout
 	if err := cmd.Run(); err != nil {
-		return FSGitPullRequestsOutput{IsRepo: true, Available: false}, nil
+		return kongrpc.FSGitPullRequestsOutput{IsRepo: true, Available: false}, nil
 	}
 
 	var rawItems []struct {
@@ -814,17 +815,17 @@ func GitPullRequests(ctx context.Context, workspacePath string) (FSGitPullReques
 		} `json:"author"`
 	}
 	if err := json.Unmarshal(stdout.Bytes(), &rawItems); err != nil {
-		return FSGitPullRequestsOutput{IsRepo: true, Available: false}, nil
+		return kongrpc.FSGitPullRequestsOutput{IsRepo: true, Available: false}, nil
 	}
 
-	items := make([]FSGitPullRequestItem, 0, len(rawItems))
-	var currentPR *FSGitPullRequestItem
+	items := make([]kongrpc.FSGitPullRequestItem, 0, len(rawItems))
+	var currentPR *kongrpc.FSGitPullRequestItem
 	for _, r := range rawItems {
 		body := r.Body
 		if len(body) > 4096 {
 			body = body[:4096]
 		}
-		item := FSGitPullRequestItem{
+		item := kongrpc.FSGitPullRequestItem{
 			Number:      r.Number,
 			Title:       strings.TrimSpace(r.Title),
 			State:       strings.ToUpper(strings.TrimSpace(r.State)),
@@ -847,7 +848,7 @@ func GitPullRequests(ctx context.Context, workspacePath string) (FSGitPullReques
 		}
 	}
 
-	return FSGitPullRequestsOutput{
+	return kongrpc.FSGitPullRequestsOutput{
 		IsRepo:       true,
 		Available:    true,
 		CurrentPR:    currentPR,

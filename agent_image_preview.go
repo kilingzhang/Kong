@@ -13,7 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"kong/locales"
 )
 
@@ -655,7 +655,7 @@ func decodeMarkdownImageBytes(ext string, data []byte) (ui.ImageSource, error) {
 	return ui.DecodeBitmap(data)
 }
 
-func (a *app) newMarkdownImageLoader(serverID string, localClient *kongd.Client, baseDir string, remoteFS bool) func(string) (ui.ImageSource, error) {
+func (a *app) newMarkdownImageLoader(serverID string, localClient *kongrpc.Client, baseDir string, remoteFS bool) func(string) (ui.ImageSource, error) {
 	sid := normalizeServerID(serverID)
 	return func(rawURL string) (ui.ImageSource, error) {
 		trimmed := strings.TrimSpace(rawURL)

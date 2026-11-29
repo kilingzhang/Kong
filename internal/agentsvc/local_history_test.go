@@ -273,20 +273,7 @@ func TestUnifiedProviderHistoryPersistsMediaAndAdaptsCrossCuttingFeatures(t *tes
 				t.Fatalf("assistant reply missing after restart: %+v", res.Turns[0].Items)
 			}
 
-			// 1. FirstUserMessages must work for Claude, ACP, and Pi without falling back to Codex.
-			firstMsgs := restarted.FirstUserMessages(context.Background(), []string{sess.ID})
-			preview := firstMsgs.Items[sess.ID]
-			if preview == nil {
-				t.Fatalf("FirstUserMessages returned nil for %s", tc.name)
-			}
-			if preview.Text != "Please fix this layout mismatch" {
-				t.Fatalf("FirstUserMessages text = %q", preview.Text)
-			}
-			if len(preview.Media) == 0 || preview.Media[0].Path != imgPath {
-				t.Fatalf("FirstUserMessages media = %+v, want %q", preview.Media, imgPath)
-			}
-
-			// 2. LoadOlderTurns must return turn1 before turn2.
+			// 1. LoadOlderTurns must return turn1 before turn2.
 			older, err := restarted.LoadOlderTurns(context.Background(), sess.ID, turn2, olderTurnsBudgetBytes)
 			if err != nil {
 				t.Fatalf("LoadOlderTurns: %v", err)

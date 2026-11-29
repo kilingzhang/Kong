@@ -166,10 +166,7 @@ func (s *Service) InvalidateAllExtensionCaches() {
 	s.invalidateSkillsCache()
 	s.syncAntigravitySkillConfig(false)
 	s.invalidateClaudeProbeCacheForExtensions()
-	if proc, _, ok := s.currentProc(); ok && proc != nil {
-		roots := s.CodexExtensionSkillRoots("")
-		go s.syncCodexExtensionSkillRootsOnProc(context.Background(), proc, roots)
-	}
+	go s.SyncCodexExtensionSkillRoots(context.Background(), "")
 	if drv, ok := s.Driver(DriverClaude); ok {
 		if recycler, ok := drv.(interface{ RecycleIdleSessions() }); ok {
 			recycler.RecycleIdleSessions()

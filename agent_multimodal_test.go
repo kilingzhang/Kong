@@ -19,13 +19,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 	"golang.org/x/image/bmp"
 	"golang.org/x/image/tiff"
 
 	"kong/internal/agentsvc"
+	"kong/internal/client/voice"
 	"kong/internal/testpreview"
 )
 
@@ -429,7 +429,7 @@ func TestAgentM2MultimodalVoiceRecordingAndAudioPlayback(t *testing.T) {
 		mu        sync.Mutex
 		recorders []*mockVoiceRecorder
 	)
-	a.agent.mediaModals.voiceRecorderFactory = func() agentVoiceRecorder {
+	a.agent.mediaModals.voiceRecorderFactory = func() voice.Recorder {
 		rec := newMockVoiceRecorder(1600)
 		mu.Lock()
 		recorders = append(recorders, rec)
@@ -670,11 +670,11 @@ func TestAgentM2MultimodalPasteDropMediaOnlySendAndSteer(t *testing.T) {
 		turnSteers []json.RawMessage
 		turnSeq    int
 	)
-	h, a, tt, _, sess, blkID := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req protocol.Request) (protocol.Response, bool, error) {
+	h, a, tt, _, sess, blkID := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
 		switch req.Method {
 		case "turn/start":
 			if strings.Contains(string(req.Params), "bootstrap turn") {
-				return protocol.Response{}, false, nil
+				return agentsvc.MockJSONRPCResponse{}, false, nil
 			}
 			var p struct {
 				ThreadID string          `json:"threadId"`
@@ -701,7 +701,7 @@ func TestAgentM2MultimodalPasteDropMediaOnlySendAndSteer(t *testing.T) {
 					"turn":     map[string]any{"id": tid, "status": "inProgress", "items": []any{}},
 				})
 			}(turnID, p.ThreadID)
-			return protocol.Response{ID: req.ID, Result: b}, true, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, true, nil
 
 		case "turn/steer":
 			var p struct {
@@ -712,9 +712,9 @@ func TestAgentM2MultimodalPasteDropMediaOnlySendAndSteer(t *testing.T) {
 			turnSteers = append(turnSteers, append([]byte(nil), req.Params...))
 			mu.Unlock()
 			b, _ := json.Marshal(map[string]any{"turnId": p.ExpectedTurnID})
-			return protocol.Response{ID: req.ID, Result: b}, true, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, true, nil
 		}
-		return protocol.Response{}, false, nil
+		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
 	defer a.agentStopAllAudioAndRecording()
 	a.motion = int(motionOff)
@@ -1157,7 +1157,7 @@ func TestAgentM2MultimodalRenderMatrixAndMotionOff(t *testing.T) {
 		tt.SetDark(false)
 		a.motion = int(motionOff)
 		rec := newMockVoiceRecorder(2500)
-		a.agent.mediaModals.voiceRecorderFactory = func() agentVoiceRecorder { return rec }
+		a.agent.mediaModals.voiceRecorderFactory = func() voice.Recorder { return rec }
 
 		click(t, tt, a.msg().AgentVoiceRecord())
 		tt.Frame()

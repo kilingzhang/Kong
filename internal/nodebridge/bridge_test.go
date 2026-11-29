@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 )
 
 func TestParseLocalhostURL(t *testing.T) {
@@ -42,11 +43,11 @@ func TestParseLocalhostURL(t *testing.T) {
 	}
 }
 
-func startBridgeTestKongd(t *testing.T) (*kongd.Server, *kongd.Client, string) {
+func startBridgeTestKongd(t *testing.T) (*kongd.Server, *kongrpc.Client, string) {
 	t.Helper()
 	dir := t.TempDir()
 	sock := filepath.Join(dir, "s.sock")
-	srv, err := kongd.NewServer(kongd.Config{
+	srv, err := kongd.NewServer(kongrpc.Config{
 		StateDir:       dir,
 		SocketPath:     sock,
 		Endpoint:       "unix://" + sock,
@@ -68,10 +69,10 @@ func startBridgeTestKongd(t *testing.T) (*kongd.Server, *kongd.Client, string) {
 	})
 
 	deadline := time.Now().Add(5 * time.Second)
-	var cli *kongd.Client
+	var cli *kongrpc.Client
 	for time.Now().Before(deadline) {
-		c, cErr := kongd.ConnectControl(context.Background(), kongd.ClientOptions{
-			Config: kongd.Config{
+		c, cErr := kongrpc.ConnectControl(context.Background(), kongrpc.ClientOptions{
+			Config: kongrpc.Config{
 				StateDir:   dir,
 				SocketPath: sock,
 				Endpoint:   "unix://" + sock,
@@ -88,7 +89,7 @@ func startBridgeTestKongd(t *testing.T) (*kongd.Server, *kongd.Client, string) {
 	}
 	t.Cleanup(func() { cli.Close(context.Background()) })
 
-	var st kongd.ServerStatus
+	var st kongrpc.ServerStatus
 	if _, err := cli.Call(context.Background(), "server.status", struct{}{}, &st); err != nil {
 		t.Fatalf("server.status: %v", err)
 	}
@@ -116,8 +117,8 @@ func TestNodeBridgeEndToEndLoopbackWSAndMediaCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("mint token on B: %v", err)
 	}
-	if _, err := cliA.CallRaw(ctx, "hosts.put", kongd.HostsPutInput{
-		Host: kongd.HostRecord{
+	if _, err := cliA.CallRaw(ctx, "hosts.put", kongrpc.HostsPutInput{
+		Host: kongrpc.HostRecord{
 			ID:        "host:target-b",
 			Label:     "Target B",
 			Endpoints: []string{tcpB},
@@ -130,7 +131,7 @@ func TestNodeBridgeEndToEndLoopbackWSAndMediaCleanup(t *testing.T) {
 	// Wait until target-b is online in A's mesh.
 	deadline := time.Now().Add(8 * time.Second)
 	for time.Now().Before(deadline) {
-		var list kongd.MeshNodesListOutput
+		var list kongrpc.MeshNodesListOutput
 		if _, err := cliA.Call(ctx, "mesh.nodes.list", struct{}{}, &list); err == nil {
 			online := false
 			for _, n := range list.Nodes {
@@ -175,7 +176,7 @@ func TestNodeBridgeEndToEndLoopbackWSAndMediaCleanup(t *testing.T) {
 		t.Fatalf("idle bridge must open 0 ports, got %d", bridge.ActiveListenerCount())
 	}
 
-	gateway := func() *kongd.Client { return cliA }
+	gateway := func() *kongrpc.Client { return cliA }
 
 	// 1. Open bridged URL for target-b's localhost:<devPort>.
 	localURL, err := bridge.EnsureLoopbackPortURL(gateway, "host:target-b", devPort, "/preview")

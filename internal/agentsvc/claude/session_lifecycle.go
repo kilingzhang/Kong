@@ -7,6 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	claudeSDK "github.com/kilingzhang/claude-sdk-go/claude"
+	"github.com/kilingzhang/claude-sdk-go/protocol"
+	"github.com/kilingzhang/claude-sdk-go/settings"
+	"github.com/kilingzhang/claude-sdk-go/transport"
 	"kong/internal/agentsvc"
 	"kong/internal/resourcediag"
 	"slices"
@@ -30,7 +34,7 @@ type Session struct {
 	onStep                func(agentsvc.StepEvent)
 	onApproval            func(ctx context.Context, req agentsvc.ApprovalRequest) (agentsvc.RequestDecision, error)
 	mu                    sync.Mutex
-	proc                  *liveClaudeProcess
+	proc                  *claudeSDK.Session
 	closed                bool
 	procState             claudeProcLifecycle
 	nativeThreadID        string
@@ -48,12 +52,6 @@ type Session struct {
 	tasks                 claudeTaskTrackerState
 }
 
-type claudeTaskItem struct {
-	ID      string
-	Subject string
-	Status  string
-}
-
 type activeTaskTail struct {
 	cancel context.CancelFunc
 	done   chan struct{}
@@ -62,6 +60,7 @@ type activeTaskTail struct {
 type claudeStreamBlockState struct {
 	blockType string // "thinking" | "text" | "tool_use"
 	streamed  bool
+	deferred  bool
 	text      string
 }
 
@@ -81,7 +80,7 @@ type claudeStreamMessageUsage struct {
 	ThinkingTokens           int64
 	Ephemeral1hInputTokens   int64
 	Ephemeral5mInputTokens   int64
-	Iterations               []claudeUsageIteration
+	Iterations               []protocol.UsageIteration
 }
 
 type pendingClaudeSteer struct {
@@ -129,8 +128,6 @@ func (s *Session) CurrentEffort() string {
 }
 
 // Alive reports whether the warm underlying Claude CLI child process is currently running.
-// After a 30m idle exit, Alive returns false (confirming zero resident idle processes) while
-// subsequent StartTurn or SwitchModelInSession calls transparently relaunch with `--resume`.
 func (s *Session) Alive() bool {
 	s.mu.Lock()
 	proc := s.proc
@@ -146,33 +143,74 @@ func (s *Session) SetResumeSessionAt(messageUUID string) {
 	s.mu.Unlock()
 }
 
-func (s *Session) startProcess(ctx context.Context, resumeID, resumeAt string, forkSession bool) error {
+func (s *Session) currentTurnID() string {
 	s.mu.Lock()
-	model := s.model
-	effort := s.effort
+	defer s.mu.Unlock()
+	return s.turn.activeTurnID
+}
+
+type claudeStartConfig struct {
+	model           string
+	effort          string
+	fastMode        bool
+	fastModeSet     bool
+	ultracode       bool
+	contextWindow   string
+	alwaysThinking  *bool
+	allowedTools    []string
+	disallowedTools []string
+	mcpURL          string
+	mcpTok          string
+}
+
+type claudeLaunchRuntime struct {
+	env               []string
+	pluginDirs        []string
+	cfgDir            string
+	cfg               agentsvc.ClaudeConfig
+	promptSuggestions bool
+	bypassAvail       settings.BypassAvailability
+	openedPerm        string
+	exePath           string
+	binRealPath       string
+	routedModel       string
+	pinnedAlias       string
+	autoCompactWin    int64
+}
+
+func (s *Session) prepareStartConfigLocked() claudeStartConfig {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	tier := strings.ToLower(strings.TrimSpace(s.serviceTier))
-	fastMode := tier == "fast"
-	fastModeSet := tier == "standard" || tier == "default"
-	ultracode := s.ultracode || tier == "ultracode"
-	contextWindow := s.contextWindow
 	var alwaysThinking *bool
 	if s.alwaysThinking != nil {
 		v := *s.alwaysThinking
 		alwaysThinking = &v
 	}
-	allowedTools := append([]string(nil), s.mcp.allowedTools...)
-	disallowedTools := append([]string(nil), s.mcp.disallowedTools...)
-	mcpURL := s.mcp.mcpEndpointURL
-	mcpTok := s.mcp.mcpBearerToken
 	if s.usage.attachmentBudget == nil {
-		s.usage.attachmentBudget = NewAttachmentBudget()
+		s.usage.attachmentBudget = protocol.NewAttachmentBudget()
 	}
-	s.mu.Unlock()
+	s.mcp.receivedInit = false
+	s.mcp.openedPermissionMode = ""
+	s.mcp.activePermissionMode = ""
+	return claudeStartConfig{
+		model:           s.model,
+		effort:          s.effort,
+		fastMode:        tier == "fast",
+		fastModeSet:     tier == "standard" || tier == "default",
+		ultracode:       s.ultracode || tier == "ultracode",
+		contextWindow:   s.contextWindow,
+		alwaysThinking:  alwaysThinking,
+		allowedTools:    append([]string(nil), s.mcp.allowedTools...),
+		disallowedTools: append([]string(nil), s.mcp.disallowedTools...),
+		mcpURL:          s.mcp.mcpEndpointURL,
+		mcpTok:          s.mcp.mcpBearerToken,
+	}
+}
 
+func (s *Session) resolveLaunchRuntime(ctx context.Context, resumeID string, startCfg *claudeStartConfig) claudeLaunchRuntime {
 	defaultOverrides := map[string]string{}
 	if strings.TrimSpace(resumeID) != "" {
-		// Match T3 Code claudeQueryEnvironment: wait for MCP servers to connect before first resumed turn
-		// (only when user has not explicitly configured MCP_CONNECTION_NONBLOCKING).
 		defaultOverrides["MCP_CONNECTION_NONBLOCKING"] = "0"
 	}
 	env := s.driver.envForSession(s.providerInstanceID, s.cwd, defaultOverrides)
@@ -186,142 +224,159 @@ func (s *Session) startProcess(ctx context.Context, resumeID, resumeAt string, f
 	if s.driver.pluginDirs != nil {
 		pluginDirs = s.driver.pluginDirs(s.cwd)
 	}
-	cfgDir := ResolveConfigDir(s.driver.configDirForInstance(s.providerInstanceID), env)
+	cfgDir := settings.ResolveConfigDir(s.driver.configDirForInstance(s.providerInstanceID), env)
 	cfg := s.driver.currentConfigForInstance(s.providerInstanceID)
-	promptSuggestions := s.driver.resolvePromptSugg != nil && s.driver.resolvePromptSugg()
-	parsedExtra := parseClaudeLaunchArgs(cfg.LaunchArgs, s.cwd)
-	bypassAvail := ResolveBypassAvailability(cfgDir, s.cwd, parsedExtra.settingsMap)
-	openedPerm, _ := RuntimeModeToClaudePermissionModeWithPolicy(s.runtimeMode, bypassAvail)
+	parsedExtra := settings.ParseLaunchArgs(cfg.LaunchArgs, s.cwd)
+	bypassAvail := settings.ResolveBypassAvailability(cfgDir, s.cwd, parsedExtra.SettingsMap)
+	openedPerm, _ := settings.RuntimeModeToPermissionModeWithPolicy(s.runtimeMode, bypassAvail)
 
 	exePath := s.driver.executablePath()
-	binRealPath := ResolveBinaryRealPath(exePath)
-	routedModel := s.driver.routeModelIDForSession(ctx, s.providerInstanceID, s.cwd, parsedExtra.settingsMap, model)
-	pinnedAlias := PinnedCustomModelAlias(routedModel, cfg.CustomModels)
+	binRealPath := settings.ResolveBinaryRealPath(exePath)
+	routedModel := s.driver.routeModelIDForSession(ctx, s.providerInstanceID, s.cwd, parsedExtra.SettingsMap, startCfg.model)
+	pinnedAlias := settings.PinnedCustomModelAlias(routedModel, cfg.CustomModels)
 
-	// Pre-approve Kong's own built-in control MCP tools (`mcp__kong__*`) in non-bypass modes
-	// when MCP is attached (matching T3 Code ClaudeAdapterV2:2756-2814).
-	if mcpURL != "" && openedPerm != "bypassPermissions" {
-		allowedTools = append(allowedTools, "mcp__kong__*")
+	if startCfg.mcpURL != "" && openedPerm != "bypassPermissions" {
+		startCfg.allowedTools = append(startCfg.allowedTools, "mcp__kong__*")
 	}
-
 	autoCompactWin := cfg.AutoCompactWindow
 	if autoCompactWin <= 0 {
-		if settingsWin := ResolveSettingsAutoCompactWindow(cfgDir, s.cwd, routedModel, env, parsedExtra.settingsMap); settingsWin > 0 {
+		if settingsWin := settings.ResolveSettingsAutoCompactWindow(cfgDir, s.cwd, routedModel, env, parsedExtra.SettingsMap); settingsWin > 0 {
 			autoCompactWin = settingsWin
 		}
 	}
-
-	// Only pass explicit fastMode:false when the model supports fastMode so unsupported models don't reject it.
-	if fastModeSet && routedModel != "" {
+	if startCfg.fastModeSet && routedModel != "" {
 		if cat, ok := agentsvc.ResolveClaudeCatalogModel(agentsvc.BuiltInClaudeModels(), routedModel); ok && !cat.SupportsFast() {
-			fastModeSet = false
+			startCfg.fastModeSet = false
 		}
 	}
+	return claudeLaunchRuntime{
+		env:               env,
+		pluginDirs:        pluginDirs,
+		cfgDir:            cfgDir,
+		cfg:               cfg,
+		promptSuggestions: s.driver.resolvePromptSugg != nil && s.driver.resolvePromptSugg(),
+		bypassAvail:       bypassAvail,
+		openedPerm:        openedPerm,
+		exePath:           exePath,
+		binRealPath:       binRealPath,
+		routedModel:       routedModel,
+		pinnedAlias:       pinnedAlias,
+		autoCompactWin:    autoCompactWin,
+	}
+}
 
-	bootAttempt := func(freshSessionID string) (*liveClaudeProcess, json.RawMessage, string, error) {
-		spec := BuildLaunchSpec(LaunchParams{
-			ExecutablePath:        exePath,
-			ConfigDir:             cfgDir,
-			Cwd:                   s.cwd,
-			Env:                   env,
-			Model:                 routedModel,
-			Effort:                effort,
-			FastMode:              fastMode,
-			FastModeSet:           fastModeSet,
-			Ultracode:             ultracode,
-			ContextWindow:         contextWindow,
-			AlwaysThinking:        alwaysThinking,
-			AutoCompactWindow:     autoCompactWin,
-			PromptSuggestions:     promptSuggestions,
-			LaunchArgs:            cfg.LaunchArgs,
-			CustomModels:          cfg.CustomModels,
-			AllowedTools:          allowedTools,
-			DisallowedTools:       disallowedTools,
-			PluginDirs:            pluginDirs,
-			RuntimeMode:           s.runtimeMode,
-			BypassAvailability:    bypassAvail,
-			SessionID:             freshSessionID,
-			ResumeNativeSessionID: resumeID,
-			ResumeSessionAt:       resumeAt,
-			ForkSession:           forkSession,
-			DeveloperInstructions: s.developerInstr,
-		})
-		proc, err := startLiveProcess(ctx, s.spawnProcessPipes, spec, s.handleStreamLine, s.handleProcessExit)
-		if err != nil {
-			return nil, nil, "", err
-		}
-		initReq := map[string]any{
-			"subtype":              ControlSubtypeInitialize,
-			"supportedDialogKinds": []string{"resume_return"},
-		}
-		if promptSuggestions {
-			initReq["promptSuggestions"] = true
-		}
-		initCtx, initCancel := context.WithTimeout(ctx, s.driver.bootTimeout)
-		initResp, err := proc.sendControlRequest(initCtx, initReq)
-		initCancel()
-		if err != nil {
-			stderrTail := proc.stderrTail.String()
+func (s *Session) bootProcessAttempt(
+	ctx context.Context,
+	startCfg claudeStartConfig,
+	rt claudeLaunchRuntime,
+	freshSID, resumeID, resumeAt string,
+	forkSession bool,
+) (*claudeSDK.Session, string, error) {
+	spec := buildClaudeLaunchSpec(settings.LaunchParams{
+		ExecutablePath:        rt.exePath,
+		ConfigDir:             rt.cfgDir,
+		Cwd:                   s.cwd,
+		Env:                   rt.env,
+		Model:                 rt.routedModel,
+		Effort:                startCfg.effort,
+		FastMode:              startCfg.fastMode,
+		FastModeSet:           startCfg.fastModeSet,
+		Ultracode:             startCfg.ultracode,
+		ContextWindow:         startCfg.contextWindow,
+		AlwaysThinking:        startCfg.alwaysThinking,
+		AutoCompactWindow:     rt.autoCompactWin,
+		PromptSuggestions:     rt.promptSuggestions,
+		LaunchArgs:            rt.cfg.LaunchArgs,
+		CustomModels:          rt.cfg.CustomModels,
+		AllowedTools:          startCfg.allowedTools,
+		DisallowedTools:       startCfg.disallowedTools,
+		PluginDirs:            rt.pluginDirs,
+		RuntimeMode:           s.runtimeMode,
+		BypassAvailability:    rt.bypassAvail,
+		SessionID:             freshSID,
+		ResumeNativeSessionID: resumeID,
+		ResumeSessionAt:       resumeAt,
+		ForkSession:           forkSession,
+		DeveloperInstructions: s.developerInstr,
+	})
+	proc, err := claudeSDK.StartSessionWithSpec(ctx, claudeSDK.SpecSessionOptions{
+		Spec:                 spec,
+		SessionID:            freshSID,
+		RequestPrefix:        "kong-ctl-",
+		PromptSuggestions:    rt.promptSuggestions,
+		SupportedDialogKinds: []string{"resume_return"},
+		ControlTimeout:       protocol.DefaultControlTimeout,
+		StartTimeout:         s.driver.bootTimeout,
+		ProcessFactory:       s.spawnProcessPipes,
+		Handlers: claudeSDK.Handlers{
+			OnEvent: s.handleSDKEvent,
+			OnCanUseTool: func(reqCtx context.Context, req protocol.CanUseToolRequest) map[string]any {
+				return s.evaluateCanUseTool(reqCtx, s.currentTurnID(), req)
+			},
+			OnElicitation: func(reqCtx context.Context, reqID string, req protocol.MCPElicitationRequest) map[string]any {
+				return s.evaluateMCPElicitation(reqCtx, s.currentTurnID(), reqID, req)
+			},
+			OnUserDialog: func(reqCtx context.Context, reqID string, req protocol.UserDialogRequest) (map[string]any, error) {
+				return s.evaluateUserDialog(reqCtx, s.currentTurnID(), reqID, req)
+			},
+			OnControlCancel: func(reqID string) {
+				if s.driver != nil && s.driver.onControlCancelRequest != nil {
+					s.driver.onControlCancelRequest(s.sessionID, reqID)
+				}
+			},
+			OnSessionExit: s.handleProcessExit,
+		},
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	if startCfg.mcpURL != "" {
+		if err := s.sendMCPServersControl(ctx, proc, startCfg.mcpURL, startCfg.mcpTok); err != nil {
 			_ = proc.Close()
-			if DetectClaudeRootRefusal(stderrTail) {
-				return nil, nil, "", fmt.Errorf("claude initialize refused under root/sudo: %s", ClaudeRootRefusalMarker)
-			}
-			if DetectClaudeConversationMissing(stderrTail) {
-				return nil, nil, "", fmt.Errorf("claude resume failed: %s", stderrTail)
-			}
-			return nil, nil, "", fmt.Errorf("claude initialize failed: %w", err)
+			return nil, "", err
 		}
-		if mcpURL != "" {
-			if err := s.sendMCPServersControl(ctx, proc, mcpURL, mcpTok); err != nil {
-				_ = proc.Close()
-				return nil, nil, "", err
-			}
-		}
-		return proc, initResp, spec.RequestedPermissionMode, nil
 	}
+	return proc, spec.RequestedPermissionMode, nil
+}
 
-	s.mu.Lock()
-	s.mcp.receivedInit = false
-	s.mcp.openedPermissionMode = ""
-	s.mcp.activePermissionMode = ""
-	s.mu.Unlock()
+func (s *Session) startProcess(ctx context.Context, resumeID, resumeAt string, forkSession bool) error {
+	startCfg := s.prepareStartConfigLocked()
+	rt := s.resolveLaunchRuntime(ctx, resumeID, &startCfg)
 
 	freshSID := ""
 	if strings.TrimSpace(resumeID) == "" && !forkSession {
-		freshSID = GenerateUUIDv4()
+		freshSID = protocol.GenerateUUIDv4()
 	}
-	proc, initResp, reqPerm, err := bootAttempt(freshSID)
-	// One-shot retry on boot/MCP registration timeout when starting a fresh session (#37943),
-	// rotating the pre-allocated session UUID so the retry never collides with a partial start.
+	proc, reqPerm, err := s.bootProcessAttempt(ctx, startCfg, rt, freshSID, resumeID, resumeAt, forkSession)
 	if err != nil && resumeID == "" && errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
 		if freshSID != "" {
-			freshSID = GenerateUUIDv4()
+			freshSID = protocol.GenerateUUIDv4()
 		}
-		proc, initResp, reqPerm, err = bootAttempt(freshSID)
+		proc, reqPerm, err = s.bootProcessAttempt(ctx, startCfg, rt, freshSID, resumeID, resumeAt, forkSession)
 	}
 	if err != nil {
 		return err
 	}
-	s.captureInitMetadata(initResp, forkSession)
+	s.captureInitMetadata(proc, forkSession)
 	s.recordStartedProcess(claudeProcessStartInfo{
 		proc:          proc,
 		freshSID:      freshSID,
-		env:           env,
-		openedPerm:    openedPerm,
+		env:           rt.env,
+		openedPerm:    rt.openedPerm,
 		reqPerm:       reqPerm,
 		resumeAt:      resumeAt,
-		binRealPath:   binRealPath,
-		routedModel:   routedModel,
-		pinnedAlias:   pinnedAlias,
-		contextWindow: contextWindow,
-		pluginDirs:    pluginDirs,
+		binRealPath:   rt.binRealPath,
+		routedModel:   rt.routedModel,
+		pinnedAlias:   rt.pinnedAlias,
+		contextWindow: startCfg.contextWindow,
+		pluginDirs:    rt.pluginDirs,
 	})
 	go s.checkExternalMCPAuthAsync(proc)
 	return nil
 }
 
 type claudeProcessStartInfo struct {
-	proc          *liveClaudeProcess
+	proc          *claudeSDK.Session
 	freshSID      string
 	env           []string
 	openedPerm    string
@@ -355,8 +410,6 @@ func (s *Session) recordStartedProcess(info claudeProcessStartInfo) {
 	if s.mcp.activePermissionMode == "" {
 		s.mcp.activePermissionMode = s.mcp.openedPermissionMode
 	}
-	// CRITICAL: clear one-shot `--resume-session-at` once applied so subsequent idle restarts
-	// do not silently rewind past newly completed turns!
 	if info.resumeAt != "" && s.resumeAtTurnID == info.resumeAt {
 		s.resumeAtTurnID = ""
 	}
@@ -366,8 +419,7 @@ func (s *Session) recordStartedProcess(info claudeProcessStartInfo) {
 	s.procState.startedContextWindow = info.contextWindow
 	s.procState.startedPluginDirs = slices.Clone(info.pluginDirs)
 	s.procState.recycleForExtensionChange = false
-	// Initialize explicit non-nil empty baseline so ComputeLedgerDelta detects backwards resets safely.
-	s.usage.modelLedger = make(ModelLedger)
+	s.usage.modelLedger = make(protocol.ModelLedger)
 }
 
 func (s *Session) maybeAnnounceAutoFallback(turnID string) {
@@ -379,7 +431,7 @@ func (s *Session) maybeAnnounceAutoFallback(turnID string) {
 	reqPerm := s.mcp.requestedPermissionMode
 	openedPerm := s.mcp.openedPermissionMode
 	nativeID := s.nativeThreadID
-	cfgDir := ResolveConfigDir(s.driver.configDirForInstance(s.providerInstanceID), s.procState.procEnv)
+	cfgDir := settings.ResolveConfigDir(s.driver.configDirForInstance(s.providerInstanceID), s.procState.procEnv)
 	cwd := s.cwd
 	s.mu.Unlock()
 	if !receivedInit || reqPerm != "auto" || openedPerm == "auto" {
@@ -392,75 +444,56 @@ func (s *Session) maybeAnnounceAutoFallback(turnID string) {
 	if s.driver != nil && !s.driver.markAutoFallbackAnnounced(dedupKey) {
 		return
 	}
-	var avail BypassAvailability
+	var avail settings.BypassAvailability
 	if s.driver != nil {
 		cfg := s.driver.currentConfigForInstance(s.providerInstanceID)
-		parsedExtra := parseClaudeLaunchArgs(cfg.LaunchArgs, cwd)
-		if len(parsedExtra.settingsMap) > 0 {
-			avail = ResolveBypassAvailability(cfgDir, cwd, parsedExtra.settingsMap)
+		parsedExtra := settings.ParseLaunchArgs(cfg.LaunchArgs, cwd)
+		if len(parsedExtra.SettingsMap) > 0 {
+			avail = settings.ResolveBypassAvailability(cfgDir, cwd, parsedExtra.SettingsMap)
 		} else {
-			avail = ResolveBypassAvailability(cfgDir, cwd)
+			avail = settings.ResolveBypassAvailability(cfgDir, cwd)
 		}
 	}
-	notice := claudeAutoModeFallbackNotice(avail.AutoSource)
 	s.emitEvent(agentsvc.SessionEvent{
 		Type:      "warning",
 		SessionID: s.sessionID,
 		ThreadID:  nativeID,
 		TurnID:    turnID,
-		Text:      notice,
+		Text:      claudeAutoModeFallbackNotice(avail.AutoSource),
 	})
 }
 
-func (s *Session) captureInitMetadata(raw json.RawMessage, forceSessionID bool) {
-	if len(raw) == 0 {
+func (s *Session) captureInitMetadata(proc *claudeSDK.Session, forceSessionID bool) {
+	if proc == nil {
 		return
 	}
-	var parsed struct {
-		SessionID    string          `json:"session_id"`
-		Capabilities map[string]bool `json:"capabilities"`
-		Models       []struct {
-			Value       string `json:"value"`
-			ID          string `json:"id"`
-			DisplayName string `json:"displayName"`
-			Name        string `json:"name"`
-		} `json:"models"`
-	}
-	if json.Unmarshal(raw, &parsed) != nil {
+	init := proc.InitInfo()
+	if init == nil {
 		return
 	}
 	s.mu.Lock()
-	if sid := strings.TrimSpace(parsed.SessionID); sid != "" {
+	if sid := strings.TrimSpace(init.SessionID); sid != "" {
 		if s.nativeThreadID == "" || forceSessionID {
 			s.nativeThreadID = sid
 		}
 	}
-	if len(parsed.Capabilities) > 0 {
+	if len(init.Capabilities) > 0 {
 		if s.mcp.mcpCapabilities == nil {
-			s.mcp.mcpCapabilities = make(map[string]bool, len(parsed.Capabilities))
+			s.mcp.mcpCapabilities = make(map[string]bool, len(init.Capabilities))
 		}
-		for k, v := range parsed.Capabilities {
+		for k, v := range init.Capabilities {
 			s.mcp.mcpCapabilities[k] = v
 		}
 	}
 	s.mu.Unlock()
-	if len(parsed.Models) > 0 {
-		models := make([]agentsvc.ModelOption, 0, len(parsed.Models))
-		for _, m := range parsed.Models {
-			id := strings.TrimSpace(m.Value)
-			if id == "" {
-				id = strings.TrimSpace(m.ID)
-			}
+	if len(init.Models) > 0 {
+		models := make([]agentsvc.ModelOption, 0, len(init.Models))
+		for _, m := range init.Models {
+			id := firstNonEmptyString(strings.TrimSpace(m.Value), strings.TrimSpace(m.ID))
 			if id == "" {
 				continue
 			}
-			name := strings.TrimSpace(m.DisplayName)
-			if name == "" {
-				name = strings.TrimSpace(m.Name)
-			}
-			if name == "" {
-				name = id
-			}
+			name := firstNonEmptyString(strings.TrimSpace(m.DisplayName), strings.TrimSpace(m.Name), id)
 			models = append(models, agentsvc.ModelOption{
 				ID:          id,
 				Model:       id,
@@ -475,61 +508,34 @@ func (s *Session) captureInitMetadata(raw json.RawMessage, forceSessionID bool) 
 	}
 }
 
-func (s *Session) sendMCPServersControl(ctx context.Context, proc *liveClaudeProcess, endpointURL, bearerToken string) error {
+func (s *Session) sendMCPServersControl(ctx context.Context, proc *claudeSDK.Session, endpointURL, bearerToken string) error {
 	serverCfg := map[string]any{
 		"type":    "http",
 		"url":     strings.TrimSpace(endpointURL),
 		"timeout": s.driver.mcpTimeoutMs,
 	}
-	if auth := formatBearerHeader(bearerToken); auth != "" {
-		serverCfg["headers"] = map[string]string{
-			"Authorization": auth,
-		}
+	if auth := protocol.FormatBearerHeader(bearerToken); auth != "" {
+		serverCfg["headers"] = map[string]string{"Authorization": auth}
 	}
-	servers := map[string]any{
-		"kong": serverCfg,
-	}
-
 	mcpCtx, cancel := context.WithTimeout(ctx, s.driver.mcpRegTimeout)
 	defer cancel()
 
-	// Send `mcp_set_servers` (real Claude Code CLI wire subtype); fall back to `set_mcp_servers` if rejected as unsupported.
-	rawResp, err := proc.sendControlRequest(mcpCtx, map[string]any{
-		"subtype": ControlSubtypeMCPSetServers,
-		"servers": servers,
-	})
-	if err != nil && isUnsupportedControlSubtypeErr(err) {
-		rawResp, err = proc.sendControlRequest(mcpCtx, map[string]any{
-			"subtype": ControlSubtypeSetMCPServers,
-			"servers": servers,
-		})
-	}
+	failedNames, err := proc.SetMCPServersWithErrors(mcpCtx, map[string]any{"kong": serverCfg})
 	if err != nil {
 		return fmt.Errorf("claude set_mcp_servers failed: %w", err)
 	}
-	// Inspect partial per-server errors inside a successful mcp_set_servers reply (never logging credentials).
-	if len(rawResp) > 0 {
-		var reply struct {
-			Errors map[string]any `json:"errors"`
-		}
-		if json.Unmarshal(rawResp, &reply) == nil && len(reply.Errors) > 0 {
-			failedNames := make([]string, 0, len(reply.Errors))
-			for k := range reply.Errors {
-				failedNames = append(failedNames, k)
-			}
-			slices.Sort(failedNames)
-			s.emitEvent(agentsvc.SessionEvent{
-				Type:      "warning",
-				SessionID: s.sessionID,
-				ThreadID:  s.NativeThreadID(),
-				Text:      "Claude MCP server registration reported errors for: " + strings.Join(failedNames, ", "),
-			})
-		}
+	if len(failedNames) > 0 {
+		s.emitEvent(agentsvc.SessionEvent{
+			Type:      "warning",
+			SessionID: s.sessionID,
+			ThreadID:  s.NativeThreadID(),
+			Text:      "Claude MCP server registration reported errors for: " + strings.Join(failedNames, ", "),
+		})
 	}
 	return nil
 }
 
-func (s *Session) ensureWarmProcess(ctx context.Context) (*liveClaudeProcess, error) {
+func (s *Session) ensureWarmProcess(ctx context.Context) (*claudeSDK.Session, error) {
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
@@ -544,7 +550,6 @@ func (s *Session) ensureWarmProcess(ctx context.Context) (*liveClaudeProcess, er
 	resumeAt := s.resumeAtTurnID
 	s.mu.Unlock()
 
-	// Transparent `--resume <nativeSessionId>` (plus `--resume-session-at` when set) after 30m idle exit.
 	if err := s.startProcess(ctx, resumeID, resumeAt, false); err != nil {
 		return nil, err
 	}
@@ -568,7 +573,7 @@ func (s *Session) armIdleTimer() {
 		s.mu.Unlock()
 		return
 	}
-	if s.procState.recycleForExtensionChange && s.runningBackgroundTaskCountLocked() == 0 {
+	if s.procState.recycleForExtensionChange && s.runningBackgroundTaskCountLocked() == 0 && !s.hasPendingWakeupLocked(time.Now()) {
 		proc := s.proc
 		s.proc = nil
 		s.procState.idleExited = true
@@ -590,7 +595,7 @@ func (s *Session) recycleForExtensionChangeNow() {
 		return
 	}
 	s.procState.recycleForExtensionChange = true
-	if s.turn.activeTurnID != "" || s.runningBackgroundTaskCountLocked() > 0 {
+	if s.turn.activeTurnID != "" || s.runningBackgroundTaskCountLocked() > 0 || s.hasPendingWakeupLocked(time.Now()) {
 		s.mu.Unlock()
 		return
 	}
@@ -611,19 +616,15 @@ func (s *Session) onIdleTimeout() {
 		s.mu.Unlock()
 		return
 	}
-	hasNativeBg := s.runningBackgroundTaskCountLocked() > 0
+	hasNativeBg := s.runningBackgroundTaskCountLocked() > 0 || s.hasPendingWakeupLocked(time.Now())
 	guard := s.delegatedTaskWillWake
 	pinStart := s.procState.idlePinStartedAt
 	s.mu.Unlock()
 
-	// Guard idle exit when native Claude background tasks/subagents are running (#41174).
 	if hasNativeBg {
 		s.armIdleTimer()
 		return
 	}
-
-	// Match t3code ProviderSessionManager's delegatedTaskWillWake guard with 4h max pin cap:
-	// while a delegated child task will wake this parent session, keep the process warm and re-arm.
 	if guard != nil && guard() {
 		now := time.Now()
 		s.mu.Lock()
@@ -632,7 +633,7 @@ func (s *Session) onIdleTimeout() {
 			pinStart = now
 		}
 		s.mu.Unlock()
-		if now.Sub(pinStart) < DefaultMaxIdlePinDuration {
+		if now.Sub(pinStart) < protocol.DefaultMaxIdlePinDuration {
 			s.armIdleTimer()
 			return
 		}
@@ -653,7 +654,7 @@ func (s *Session) onIdleTimeout() {
 	_ = proc.Close()
 }
 
-func (s *Session) spawnProcessPipes(ctx context.Context, spec LaunchSpec) (ProcessPipes, error) {
+func (s *Session) spawnProcessPipes(ctx context.Context, spec transport.LaunchSpec) (transport.ProcessPipes, error) {
 	pipes, err := s.driver.factory(ctx, spec)
 	if err == nil {
 		pipes.Wait = agentsvc.TrackResourceProcess(s.resourceEvent, agentsvc.EngineClaude, s.sessionID, pipes.PID, pipes.Wait)
@@ -661,9 +662,9 @@ func (s *Session) spawnProcessPipes(ctx context.Context, spec LaunchSpec) (Proce
 	return pipes, err
 }
 
-func (s *Session) handleProcessExit(proc *liveClaudeProcess, exitErr error) {
-	if proc != nil && proc.pipes.PID > 0 {
-		go sharedDescendantTracker.CleanupOnExit(proc.pipes.PID)
+func (s *Session) handleProcessExit(proc *claudeSDK.Session, exitErr error) {
+	if proc != nil && proc.PID() > 0 {
+		go sharedDescendantTracker.CleanupOnExit(proc.PID())
 	}
 
 	s.mu.Lock()
@@ -677,10 +678,14 @@ func (s *Session) handleProcessExit(proc *liveClaudeProcess, exitErr error) {
 	closed := s.closed
 	retryErr := s.turn.retryBudgetErr
 	unreadSteers := append([]pendingClaudeSteer(nil), s.turn.pendingSteers...)
-	hadBgTasks := s.runningBackgroundTaskCountLocked() > 0
+	hadBgTasks := s.runningBackgroundTaskCountLocked() > 0 || s.clearPendingWakeupLocked()
 	s.turn.activeTurnID = ""
 	s.turn.activeTurnDone = nil
 	s.turn.activePromptUUID = ""
+	s.turn.turnPromptUUIDs = nil
+	s.stream.streamThinkingCount = 0
+	s.stream.deferredThinkingText = ""
+	s.stream.streamPromotedThinking = ""
 	s.turn.promptStartedSeen = false
 	s.turn.steersClosed = true
 	s.turn.userInterrupted = false
@@ -714,10 +719,6 @@ func (s *Session) handleProcessExit(proc *liveClaudeProcess, exitErr error) {
 	s.usage.stepStartedAt = time.Time{}
 	s.usage.stepMeasured = false
 	s.usage.turnMeasuredSteps = 0
-	for reqID, cancelFn := range s.turn.pendingCancelMap {
-		cancelFn()
-		delete(s.turn.pendingCancelMap, reqID)
-	}
 	s.mu.Unlock()
 
 	drainDetachedTaskTails(tails)
@@ -730,8 +731,6 @@ func (s *Session) handleProcessExit(proc *liveClaudeProcess, exitErr error) {
 			ThreadID:            nativeID,
 			BackgroundTaskCount: 0,
 		})
-		// Match T3 Code #30214: when Claude exits unexpectedly while background work was active,
-		// emit a warning so the user/orchestrator knows the background work terminated with the process.
 		if !closed && !idleExited {
 			s.emitEvent(agentsvc.SessionEvent{
 				Type:      "warning",

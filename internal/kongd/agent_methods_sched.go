@@ -11,14 +11,15 @@ import (
 	"kong/internal/agentsvc/sched/goal"
 	"kong/internal/agentsvc/sched/orchestrator"
 	"kong/internal/agentsvc/sched/swarm"
+	"kong/internal/kongrpc"
 	"strings"
 )
 
-func (s *Server) dispatchAgentGoalMethod(ctx context.Context, method string, payload json.RawMessage) (json.RawMessage, *APIError) {
+func (s *Server) dispatchAgentGoalMethod(ctx context.Context, method string, payload json.RawMessage) (json.RawMessage, *kongrpc.APIError) {
 	switch method {
 	case "agent.goal.set":
 		if s.sched == nil || s.sched.Goal == nil {
-			return nil, NewAPIError(ErrCodeInternal, 500, "goal scheduler unavailable")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, "goal scheduler unavailable")
 		}
 		var in struct {
 			SessionID string `json:"session_id"`
@@ -29,7 +30,7 @@ func (s *Server) dispatchAgentGoalMethod(ctx context.Context, method string, pay
 			StartTurn bool   `json:"start_turn"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "session_id is required")
 		}
 		res, err := s.sched.Goal.SetGoal(ctx, in.SessionID, goal.SetOptions{
 			Objective: in.Objective,
@@ -66,14 +67,14 @@ func (s *Server) dispatchAgentGoalMethod(ctx context.Context, method string, pay
 
 	case "agent.goal.pause":
 		if s.sched == nil || s.sched.Goal == nil {
-			return nil, NewAPIError(ErrCodeInternal, 500, "goal scheduler unavailable")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, "goal scheduler unavailable")
 		}
 		var in struct {
 			SessionID string `json:"session_id"`
 			Reason    string `json:"reason"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "session_id is required")
 		}
 		wasActive := false
 		if curSess, _, ok := s.agent.FindSession(in.SessionID); ok && curSess.Schedulers.Goal != nil {
@@ -94,7 +95,7 @@ func (s *Server) dispatchAgentGoalMethod(ctx context.Context, method string, pay
 
 	case "agent.goal.resume":
 		if s.sched == nil || s.sched.Goal == nil {
-			return nil, NewAPIError(ErrCodeInternal, 500, "goal scheduler unavailable")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, "goal scheduler unavailable")
 		}
 		var in struct {
 			SessionID string `json:"session_id"`
@@ -104,7 +105,7 @@ func (s *Server) dispatchAgentGoalMethod(ctx context.Context, method string, pay
 			StartTurn bool   `json:"start_turn"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "session_id is required")
 		}
 		res, err := s.sched.Goal.ResumeGoal(ctx, in.SessionID, goal.BudgetOverrides{
 			MaxTurns:  in.MaxTurns,
@@ -140,13 +141,13 @@ func (s *Server) dispatchAgentGoalMethod(ctx context.Context, method string, pay
 
 	case "agent.goal.clear":
 		if s.sched == nil || s.sched.Goal == nil {
-			return nil, NewAPIError(ErrCodeInternal, 500, "goal scheduler unavailable")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, "goal scheduler unavailable")
 		}
 		var in struct {
 			SessionID string `json:"session_id"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "session_id is required")
 		}
 		wasActive := false
 		if curSess, _, ok := s.agent.FindSession(in.SessionID); ok && curSess.Schedulers.Goal != nil {
@@ -167,13 +168,13 @@ func (s *Server) dispatchAgentGoalMethod(ctx context.Context, method string, pay
 
 	case "agent.goal.status":
 		if s.sched == nil || s.sched.Goal == nil {
-			return nil, NewAPIError(ErrCodeInternal, 500, "goal scheduler unavailable")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, "goal scheduler unavailable")
 		}
 		var in struct {
 			SessionID string `json:"session_id"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "session_id is required")
 		}
 		res, err := s.sched.Goal.ShowGoal(in.SessionID)
 		if err != nil {
@@ -189,11 +190,11 @@ func (s *Server) dispatchAgentGoalMethod(ctx context.Context, method string, pay
 	}
 }
 
-func (s *Server) dispatchAgentOrchestratorMethod(method string, payload json.RawMessage) (json.RawMessage, *APIError) {
+func (s *Server) dispatchAgentOrchestratorMethod(method string, payload json.RawMessage) (json.RawMessage, *kongrpc.APIError) {
 	switch method {
 	case "agent.orchestrator.enable":
 		if s.sched == nil || s.sched.Orchestrator == nil {
-			return nil, NewAPIError(ErrCodeInternal, 500, "orchestrator scheduler unavailable")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, "orchestrator scheduler unavailable")
 		}
 		var in struct {
 			SessionID    string `json:"session_id"`
@@ -201,7 +202,7 @@ func (s *Server) dispatchAgentOrchestratorMethod(method string, payload json.Raw
 			ExecutorSlot string `json:"executor_slot"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "session_id is required")
 		}
 		sess, _, ok := s.agent.FindSession(in.SessionID)
 		if !ok {
@@ -218,13 +219,13 @@ func (s *Server) dispatchAgentOrchestratorMethod(method string, payload json.Raw
 
 	case "agent.orchestrator.disable":
 		if s.sched == nil || s.sched.Orchestrator == nil {
-			return nil, NewAPIError(ErrCodeInternal, 500, "orchestrator scheduler unavailable")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, "orchestrator scheduler unavailable")
 		}
 		var in struct {
 			SessionID string `json:"session_id"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "session_id is required")
 		}
 		sess, _, ok := s.agent.FindSession(in.SessionID)
 		if !ok {
@@ -241,13 +242,13 @@ func (s *Server) dispatchAgentOrchestratorMethod(method string, payload json.Raw
 
 	case "agent.orchestrator.force_review":
 		if s.sched == nil || s.sched.Orchestrator == nil {
-			return nil, NewAPIError(ErrCodeInternal, 500, "orchestrator scheduler unavailable")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, "orchestrator scheduler unavailable")
 		}
 		var in struct {
 			SessionID string `json:"session_id"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "session_id is required")
 		}
 		sess, _, ok := s.agent.FindSession(in.SessionID)
 		if !ok {
@@ -267,13 +268,13 @@ func (s *Server) dispatchAgentOrchestratorMethod(method string, payload json.Raw
 
 	case "agent.orchestrator.status":
 		if s.sched == nil || s.sched.Orchestrator == nil {
-			return nil, NewAPIError(ErrCodeInternal, 500, "orchestrator scheduler unavailable")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, "orchestrator scheduler unavailable")
 		}
 		var in struct {
 			SessionID string `json:"session_id"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "session_id is required")
 		}
 		sess, _, ok := s.agent.FindSession(in.SessionID)
 		if !ok {
@@ -291,11 +292,11 @@ func (s *Server) dispatchAgentOrchestratorMethod(method string, payload json.Raw
 	}
 }
 
-func (s *Server) dispatchAgentSwarmLifecycleMethod(ctx context.Context, method string, payload json.RawMessage) (json.RawMessage, *APIError) {
+func (s *Server) dispatchAgentSwarmLifecycleMethod(ctx context.Context, method string, payload json.RawMessage) (json.RawMessage, *kongrpc.APIError) {
 	switch method {
 	case "agent.swarm.start":
 		if s.sched == nil || s.sched.Swarm == nil {
-			return nil, NewAPIError(ErrCodeInternal, 500, "swarm scheduler unavailable")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, "swarm scheduler unavailable")
 		}
 		var in struct {
 			SessionID string                     `json:"session_id"`
@@ -306,7 +307,7 @@ func (s *Server) dispatchAgentSwarmLifecycleMethod(ctx context.Context, method s
 			Threads   []agentsvc.SwarmThreadMeta `json:"threads"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "session_id is required")
 		}
 		swarmID, err := s.sched.Swarm.StartCollaboration(ctx, in.SessionID, swarm.StartOptions{
 			SwarmID: in.SwarmID,
@@ -328,13 +329,13 @@ func (s *Server) dispatchAgentSwarmLifecycleMethod(ctx context.Context, method s
 
 	case "agent.swarm.stop":
 		if s.sched == nil || s.sched.Swarm == nil {
-			return nil, NewAPIError(ErrCodeInternal, 500, "swarm scheduler unavailable")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, "swarm scheduler unavailable")
 		}
 		var in struct {
 			SessionID string `json:"session_id"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "session_id is required")
 		}
 		if err := s.sched.Swarm.EndCollaboration(ctx, in.SessionID); err != nil {
 			return nil, mapAgentError(err)
@@ -347,14 +348,14 @@ func (s *Server) dispatchAgentSwarmLifecycleMethod(ctx context.Context, method s
 
 	case "agent.swarm.mode":
 		if s.sched == nil || s.sched.Swarm == nil {
-			return nil, NewAPIError(ErrCodeInternal, 500, "swarm scheduler unavailable")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, "swarm scheduler unavailable")
 		}
 		var in struct {
 			SessionID string `json:"session_id"`
 			Mode      string `json:"mode"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "session_id is required")
 		}
 		res, err := s.sched.Swarm.HandleManage(ctx, in.SessionID, swarm.ManageArgs{
 			Action: "mode",
@@ -367,7 +368,7 @@ func (s *Server) dispatchAgentSwarmLifecycleMethod(ctx context.Context, method s
 
 	case "agent.swarm.board.delta":
 		if s.sched == nil || s.sched.Swarm == nil {
-			return nil, NewAPIError(ErrCodeInternal, 500, "swarm scheduler unavailable")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, "swarm scheduler unavailable")
 		}
 		var in struct {
 			SessionID string `json:"session_id"`
@@ -376,7 +377,7 @@ func (s *Server) dispatchAgentSwarmLifecycleMethod(ctx context.Context, method s
 			MaxBytes  int    `json:"max_bytes"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
 		}
 		swarmID := strings.TrimSpace(in.SwarmID)
 		if swarmID == "" && strings.TrimSpace(in.SessionID) != "" {
@@ -385,7 +386,7 @@ func (s *Server) dispatchAgentSwarmLifecycleMethod(ctx context.Context, method s
 			}
 		}
 		if swarmID == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "swarm_id or active swarm session_id is required")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "swarm_id or active swarm session_id is required")
 		}
 		maxBytes := in.MaxBytes
 		if maxBytes <= 0 || maxBytes > swarm.MaxBoardDeltaBytes {
@@ -401,18 +402,18 @@ func (s *Server) dispatchAgentSwarmLifecycleMethod(ctx context.Context, method s
 	}
 }
 
-func (s *Server) dispatchAgentSwarmBoardMethod(ctx context.Context, method string, payload json.RawMessage) (json.RawMessage, *APIError) {
+func (s *Server) dispatchAgentSwarmBoardMethod(ctx context.Context, method string, payload json.RawMessage) (json.RawMessage, *kongrpc.APIError) {
 	switch method {
 	case "agent.swarm.post":
 		if s.sched == nil || s.sched.Swarm == nil {
-			return nil, NewAPIError(ErrCodeInternal, 500, "swarm scheduler unavailable")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, "swarm scheduler unavailable")
 		}
 		var in struct {
 			SessionID string `json:"session_id"`
 			Text      string `json:"text"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "session_id is required")
 		}
 		res, err := s.sched.Swarm.HandlePostMessage(ctx, in.SessionID, swarm.PostMessageArgs{
 			Text: in.Text,
@@ -424,14 +425,14 @@ func (s *Server) dispatchAgentSwarmBoardMethod(ctx context.Context, method strin
 
 	case "agent.swarm.member.kill":
 		if s.sched == nil || s.sched.Swarm == nil {
-			return nil, NewAPIError(ErrCodeInternal, 500, "swarm scheduler unavailable")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, "swarm scheduler unavailable")
 		}
 		var in struct {
 			SessionID string `json:"session_id"`
 			Name      string `json:"name"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "session_id is required")
 		}
 		res, err := s.sched.Swarm.HandleManage(ctx, in.SessionID, swarm.ManageArgs{
 			Action: "kill",
@@ -444,7 +445,7 @@ func (s *Server) dispatchAgentSwarmBoardMethod(ctx context.Context, method strin
 
 	case "agent.swarm.member.model":
 		if s.sched == nil || s.sched.Swarm == nil {
-			return nil, NewAPIError(ErrCodeInternal, 500, "swarm scheduler unavailable")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, "swarm scheduler unavailable")
 		}
 		var in struct {
 			SessionID string `json:"session_id"`
@@ -454,7 +455,7 @@ func (s *Server) dispatchAgentSwarmBoardMethod(ctx context.Context, method strin
 			Effort    string `json:"effort"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "session_id is required")
 		}
 		res, err := s.sched.Swarm.HandleManage(ctx, in.SessionID, swarm.ManageArgs{
 			Action:  "model",
@@ -470,14 +471,14 @@ func (s *Server) dispatchAgentSwarmBoardMethod(ctx context.Context, method strin
 
 	case "agent.swarm.status":
 		if s.sched == nil || s.sched.Swarm == nil {
-			return nil, NewAPIError(ErrCodeInternal, 500, "swarm scheduler unavailable")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, "swarm scheduler unavailable")
 		}
 		var in struct {
 			SessionID string `json:"session_id"`
 			SwarmID   string `json:"swarm_id"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
 		}
 		swarmID := strings.TrimSpace(in.SwarmID)
 		var sess agentsvc.Session
@@ -498,7 +499,7 @@ func (s *Server) dispatchAgentSwarmBoardMethod(ctx context.Context, method strin
 					"session": sess,
 				})
 			}
-			return nil, NewAPIError(ErrCodeBadRequest, 400, "swarm_id or session_id is required")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "swarm_id or session_id is required")
 		}
 		snap, err := s.sched.Swarm.DeriveSnapshot(swarmID)
 		if err != nil {
@@ -714,7 +715,11 @@ func (s *Server) emitAgentSessionEvent(ev agentsvc.SessionEvent) {
 	}
 }
 
-func mapAgentError(err error) *APIError {
+func mapAgentError(err error) *kongrpc.APIError {
+	var apiErr *kongrpc.APIError
+	if errors.As(err, &apiErr) && apiErr != nil {
+		return apiErr
+	}
 	switch {
 	case errors.Is(err, agentsvc.ErrProjectNotFound),
 		errors.Is(err, agentsvc.ErrSessionNotFound),
@@ -725,19 +730,19 @@ func mapAgentError(err error) *APIError {
 		errors.Is(err, agentsvc.ErrWebhookDeliveryNotFound),
 		errors.Is(err, swarm.ErrSwarmNotFound),
 		errors.Is(err, swarm.ErrMemberNotFound):
-		return NewAPIError(ErrCodeNotFound, 404, err.Error())
+		return kongrpc.NewAPIError(kongrpc.ErrCodeNotFound, 404, err.Error())
 	case errors.Is(err, agentsvc.ErrScheduledTaskRunning):
-		return NewAPIError(ErrCodeConflict, 409, err.Error())
+		return kongrpc.NewAPIError(kongrpc.ErrCodeConflict, 409, err.Error())
 	case errors.Is(err, ctrlmcp.ErrCapabilityDenied),
 		errors.Is(err, goal.ErrCapabilityDenied),
 		errors.Is(err, orchestrator.ErrCapabilityDenied),
 		errors.Is(err, swarm.ErrCapabilityDenied):
-		return NewAPIError(ErrCodeRefused, 403, err.Error())
+		return kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, err.Error())
 	case errors.Is(err, swarm.ErrRateLimited):
-		return NewAPIError(ErrCodeRefused, 429, err.Error())
+		return kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 429, err.Error())
 	case errors.Is(err, agentsvc.ErrInvalidRootPath):
-		return NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		return kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
 	default:
-		return NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		return kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
 	}
 }

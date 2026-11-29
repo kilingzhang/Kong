@@ -446,6 +446,7 @@ func (a *app) handleCompactSidebarTouchClose(c *ui.Context, touches []ui.Touch, 
 		fastFlick := -dx >= 28 && -vel >= compactSwipeVelocityMin && -dx > 1.5*absDY
 		if (-dx >= compactSidebarTravel && -dx > 1.5*absDY) || fastFlick || (wasDragging && (-dx >= compactSidebarTravel || a.compactNavA.compactDrawerDragProgress <= 0.65)) {
 			a.compactNavA.compactSidebarOpen = false
+			a.markVisibleActiveSessionRead()
 		}
 		c.Invalidate()
 	case ui.TouchCanceled:
@@ -551,6 +552,7 @@ func (a *app) handleCompactSidebarTrackpadCloseWithContext(c *ui.Context, ev ui.
 	if a.winLifecycle.gestureX >= compactSidebarTravel {
 		a.winLifecycle.gestureX = 0
 		a.compactNavA.compactSidebarOpen = false
+		a.markVisibleActiveSessionRead()
 		if c != nil {
 			c.Invalidate()
 		}

@@ -3,13 +3,12 @@ package main
 import (
 	"testing"
 
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 	"kong/internal/agentsvc"
 )
 
 func TestAgentTimelineProviderSwitchCardRendersLocalized(t *testing.T) {
-	_, a, tt, _, sess, blkID := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req protocol.Request) (protocol.Response, bool, error) {
-		return protocol.Response{}, false, nil
+	_, a, tt, _, sess, blkID := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, bool, error) {
+		return agentsvc.MockJSONRPCResponse{}, false, nil
 	})
 	_ = blkID
 	tt.SetSize(1100, 740)

@@ -3,7 +3,8 @@ package main
 import (
 	"fmt"
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
+	"kong/internal/configmeta"
+	"kong/internal/kongrpc"
 	"kong/internal/translate"
 	"sort"
 	"strings"
@@ -268,12 +269,12 @@ const (
 // networkPreferences records this device's outgoing relay, personal Iroh relay
 // nodes, and mobile keep-alive choices.
 type networkPreferences struct {
-	RelaySource              string                  `json:"relaySource,omitempty"`
-	RelayURL                 string                  `json:"relayURL,omitempty"`
-	IrohRelays               []kongd.CustomIrohRelay `json:"irohRelays,omitempty"`
-	IrohRelaysUpdatedAtUnix  int64                   `json:"irohRelaysUpdatedAtUnix,omitempty"`
-	IrohDisableDefaultRelays bool                    `json:"irohDisableDefaultRelays,omitempty"`
-	BackgroundKeepAlive      bool                    `json:"backgroundKeepAlive"`
+	RelaySource              string                    `json:"relaySource,omitempty"`
+	RelayURL                 string                    `json:"relayURL,omitempty"`
+	IrohRelays               []kongrpc.CustomIrohRelay `json:"irohRelays,omitempty"`
+	IrohRelaysUpdatedAtUnix  int64                     `json:"irohRelaysUpdatedAtUnix,omitempty"`
+	IrohDisableDefaultRelays bool                      `json:"irohDisableDefaultRelays,omitempty"`
+	BackgroundKeepAlive      bool                      `json:"backgroundKeepAlive"`
 }
 
 func defaultNetworkPreferences() networkPreferences {
@@ -297,7 +298,7 @@ func (p *networkPreferences) normalize() {
 		p.RelaySource = relaySourceOff
 	}
 	if len(p.IrohRelays) > 0 {
-		if norm, _, err := kongd.NormalizeCustomIrohRelays(p.IrohRelays, ""); err == nil {
+		if norm, _, err := kongrpc.NormalizeCustomIrohRelays(p.IrohRelays, ""); err == nil {
 			p.IrohRelays = norm
 		}
 	}
@@ -360,8 +361,10 @@ func (p *usagePreferences) normalize() {
 	}
 }
 
+//archlint:allow ARCH-STATE flat JSON serialization schema for developer settings
 type developerPreferences struct {
 	Enabled              bool   `json:"enabled"`
+	FakeAgentSandbox     bool   `json:"fakeAgentSandbox,omitempty"`
 	PromptSuggestions    bool   `json:"promptSuggestions,omitempty"`
 	MinimalStream        bool   `json:"minimalStream,omitempty"`
 	LayoutGuides         bool   `json:"layoutGuides,omitempty"`
@@ -604,4 +607,22 @@ func defaultTerminalPreferences() terminalPreferences {
 		ScrollSpeed:  1.0,
 		MinContrast:  1.0,
 	}
+}
+
+var defaultConfigMetaRegistry = configmeta.NewRegistry(func() any {
+	d := defaultPreferences()
+	return &d
+})
+
+func (a *app) promptSuggestionsEnabledForSession(sessionID string) bool {
+	if a == nil {
+		return false
+	}
+	if a.prefs.Developer.PromptSuggestions {
+		return true
+	}
+	if sess, ok := a.agentFindSession(sessionID); ok && sess.EffectiveEngine() == agentsvc.EngineFake {
+		return true
+	}
+	return false
 }

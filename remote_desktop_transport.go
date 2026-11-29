@@ -8,10 +8,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"kong/internal/kongd"
 	"kong/internal/transport/sshaskpass"
 
 	"kong/internal/client/gateway"
+	"kong/internal/kongrpc"
 )
 
 var (
@@ -20,14 +20,14 @@ var (
 )
 
 type remoteDesktopDialOptions struct {
-	Record          kongd.HostRecord
+	Record          kongrpc.HostRecord
 	PrimaryEndpoint string
 	StateDir        string
 	AllowSSH        bool
-	LocalNet        kongd.LocalNetSnapshot
+	LocalNet        kongrpc.LocalNetSnapshot
 	ClientLabel     string
 	AskpassHandler  sshaskpass.PromptHandler
-	P2PDialFor      func(rec kongd.HostRecord, ep string) func(context.Context) (kongd.P2PDialResult, error)
+	P2PDialFor      func(rec kongrpc.HostRecord, ep string) func(context.Context) (kongrpc.P2PDialResult, error)
 }
 
 // planRemoteDesktopEndpoints builds the ordered list of encrypted routes for an
@@ -35,7 +35,7 @@ type remoteDesktopDialOptions struct {
 // BuildHostDialPlan Pre-Dial Filter (skipping unavailable LAN/Tailscale routes
 // and disabling SSH on mobile), while preferring an already-active encrypted
 // control endpoint when provided.
-func planRemoteDesktopEndpoints(rec kongd.HostRecord, primaryEndpoint string, snap kongd.LocalNetSnapshot, allowSSH bool) []string {
+func planRemoteDesktopEndpoints(rec kongrpc.HostRecord, primaryEndpoint string, snap kongrpc.LocalNetSnapshot, allowSSH bool) []string {
 	var out []string
 	seen := make(map[string]bool, len(rec.Endpoints)+1)
 	add := func(ep string) {
@@ -46,7 +46,7 @@ func planRemoteDesktopEndpoints(rec kongd.HostRecord, primaryEndpoint string, sn
 		if !allowSSH && strings.HasPrefix(clean, "ssh://") {
 			return
 		}
-		if !kongd.EndpointCarriesEncryption(clean) {
+		if !kongrpc.EndpointCarriesEncryption(clean) {
 			return
 		}
 		seen[clean] = true
@@ -55,13 +55,13 @@ func planRemoteDesktopEndpoints(rec kongd.HostRecord, primaryEndpoint string, sn
 
 	add(primaryEndpoint)
 
-	in := kongd.HostDialInput{
-		Card:         kongd.NodeCardFromHostRecord(rec),
+	in := kongrpc.HostDialInput{
+		Card:         kongrpc.NodeCardFromHostRecord(rec),
 		RawEndpoints: slices.Clone(rec.Endpoints),
 		RelaySecret:  strings.TrimSpace(rec.RelayURL),
 		AllowSSH:     allowSSH,
 	}
-	plan := kongd.BuildHostDialPlan(in, snap, "")
+	plan := kongrpc.BuildHostDialPlan(in, snap, "")
 	for _, cand := range plan.Candidates {
 		for _, ep := range cand.Endpoints {
 			add(ep)
@@ -80,7 +80,7 @@ func planRemoteDesktopEndpoints(rec kongd.HostRecord, primaryEndpoint string, sn
 
 // desktopEndpointsFor orders encrypted direct media routes for rec using the
 // shared HostConnector Pre-Dial Filter, preferring the active route when known.
-func (a *app) desktopEndpointsFor(rec kongd.HostRecord) []string {
+func (a *app) desktopEndpointsFor(rec kongrpc.HostRecord) []string {
 	primary := ""
 	if conn, ok := a.remoteConnSnapshot(rec.ID); ok {
 		primary = conn.activeEndpoint
@@ -88,7 +88,7 @@ func (a *app) desktopEndpointsFor(rec kongd.HostRecord) []string {
 	return planRemoteDesktopEndpoints(rec, primary, a.remoteDesktopLocalNetSnapshot(), a.isDesktopPlatform())
 }
 
-func (a *app) desktopEndpointFor(rec kongd.HostRecord) string {
+func (a *app) desktopEndpointFor(rec kongrpc.HostRecord) string {
 	eps := a.desktopEndpointsFor(rec)
 	if len(eps) == 0 {
 		return ""
@@ -99,9 +99,9 @@ func (a *app) desktopEndpointFor(rec kongd.HostRecord) string {
 // mobileIngressRemoteDesktopHost constructs the dialable HostRecord for the
 // mobile client's active remote ingress gateway from BootstrapGatewayStore.
 // On desktop, the ingress gateway is the local machine itself and returns false.
-func (a *app) mobileIngressRemoteDesktopHost() (kongd.HostRecord, bool) {
+func (a *app) mobileIngressRemoteDesktopHost() (kongrpc.HostRecord, bool) {
 	if a == nil || a.isDesktopPlatform() {
-		return kongd.HostRecord{}, false
+		return kongrpc.HostRecord{}, false
 	}
 	a.gw.mu.RLock()
 	store := a.gw.bootstrapStore
@@ -109,7 +109,7 @@ func (a *app) mobileIngressRemoteDesktopHost() (kongd.HostRecord, bool) {
 	activeLabel := strings.TrimSpace(a.gw.activeGatewayLabel)
 	a.gw.mu.RUnlock()
 	if store == nil {
-		return kongd.HostRecord{}, false
+		return kongrpc.HostRecord{}, false
 	}
 	hostID := strings.TrimSpace(a.server.status.HostID)
 	selectedID := strings.TrimSpace(store.SelectedGatewayID())
@@ -131,10 +131,10 @@ func (a *app) mobileIngressRemoteDesktopHost() (kongd.HostRecord, bool) {
 		}
 	}
 	if matched == nil {
-		return kongd.HostRecord{}, false
+		return kongrpc.HostRecord{}, false
 	}
 	eps := slices.Clone(matched.Endpoints)
-	var card *kongd.NodeCard
+	var card *kongrpc.NodeCard
 	if matched.Card != nil {
 		cp := *matched.Card
 		card = &cp
@@ -147,7 +147,7 @@ func (a *app) mobileIngressRemoteDesktopHost() (kongd.HostRecord, bool) {
 		}
 	}
 	lbl := firstNonEmptyString(activeLabel, matched.Label, a.server.status.HostLabel)
-	return a.enrichRemoteDesktopHostRecord(kongd.HostRecord{
+	return a.enrichRemoteDesktopHostRecord(kongrpc.HostRecord{
 		ID:              matched.ID,
 		HostID:          firstNonEmptyString(matched.HostID, hostID),
 		Label:           lbl,
@@ -169,7 +169,7 @@ func (a *app) mobileIngressRemoteDesktopHost() (kongd.HostRecord, bool) {
 // In single-gateway mode, hosts.list / server.bootstrap redact peer tokens for
 // remote callers (such as iOS) and hosts_changed broadcasts redact tokens for
 // all callers, while Remote Desktop dials the target host directly for RTP media.
-func (a *app) enrichRemoteDesktopHostRecord(rec kongd.HostRecord) kongd.HostRecord {
+func (a *app) enrichRemoteDesktopHostRecord(rec kongrpc.HostRecord) kongrpc.HostRecord {
 	if a == nil {
 		return rec
 	}
@@ -194,7 +194,7 @@ func (a *app) enrichRemoteDesktopHostRecord(rec kongd.HostRecord) kongd.HostReco
 		}
 		return false
 	}
-	mergeFields := func(hostID, token, relayURL, tlsFP, irohRelay string, directAddrs, endpoints []string, card *kongd.NodeCard) {
+	mergeFields := func(hostID, token, relayURL, tlsFP, irohRelay string, directAddrs, endpoints []string, card *kongrpc.NodeCard) {
 		if strings.TrimSpace(rec.HostID) == "" && strings.TrimSpace(hostID) != "" {
 			rec.HostID = strings.TrimSpace(hostID)
 			wantHostID = rec.HostID
@@ -256,7 +256,7 @@ func (a *app) enrichRemoteDesktopHostRecord(rec kongd.HostRecord) kongd.HostReco
 	for _, entry := range regCopy {
 		if matchesIdentity("icloud:"+entry.HostID, entry.HostID, entry.TLSFingerprint) {
 			cardCopy := entry.Card
-			var cardPtr *kongd.NodeCard
+			var cardPtr *kongrpc.NodeCard
 			if cardCopy.HostID != "" || len(cardCopy.AllEndpoints()) > 0 {
 				cardPtr = &cardCopy
 			}
@@ -276,7 +276,7 @@ func (a *app) enrichRemoteDesktopHostRecord(rec kongd.HostRecord) kongd.HostReco
 // persistRemoteDesktopPairedHost stores a newly paired Remote Desktop bearer
 // token into BootstrapGatewayStore (on mobile) and the in-memory host cache so
 // subsequent Remote Desktop sessions connect directly without re-pairing.
-func (a *app) persistRemoteDesktopPairedHost(rec kongd.HostRecord) {
+func (a *app) persistRemoteDesktopPairedHost(rec kongrpc.HostRecord) {
 	if a == nil || strings.TrimSpace(rec.Token) == "" {
 		return
 	}
@@ -317,7 +317,7 @@ func (a *app) persistRemoteDesktopPairedHost(rec kongd.HostRecord) {
 	}
 }
 
-func (a *app) remoteDesktopLocalNetSnapshot() kongd.LocalNetSnapshot {
+func (a *app) remoteDesktopLocalNetSnapshot() kongrpc.LocalNetSnapshot {
 	if a != nil && !a.isDesktopPlatform() {
 		if svc := a.ensureAppleCloudService(); svc != nil {
 			if np, ok := svc.(cloudNetSnapshotProvider); ok {
@@ -325,7 +325,7 @@ func (a *app) remoteDesktopLocalNetSnapshot() kongd.LocalNetSnapshot {
 				st, err := np.CurrentNetwork(ctx)
 				cancel()
 				if err == nil {
-					return kongd.LocalNetSnapshot{
+					return kongrpc.LocalNetSnapshot{
 						HasAnyNetwork:  st.HasAnyNetwork,
 						HasLAN:         st.HasLAN,
 						TailscaleReady: st.TailscaleReady,
@@ -335,13 +335,13 @@ func (a *app) remoteDesktopLocalNetSnapshot() kongd.LocalNetSnapshot {
 			}
 		}
 	}
-	return kongd.DetectLocalNetSnapshot()
+	return kongrpc.DetectLocalNetSnapshot()
 }
 
 // dialRemoteDesktopControl opens an on-demand direct encrypted control channel
 // to a target host for Remote Desktop screen/audio streaming (preserving direct
 // Iroh QUIC datagram RTP delivery without an extra mesh hop).
-func dialRemoteDesktopControl(ctx context.Context, opts remoteDesktopDialOptions) (*kongd.Client, error) {
+func dialRemoteDesktopControl(ctx context.Context, opts remoteDesktopDialOptions) (*kongrpc.Client, error) {
 	candidates := planRemoteDesktopEndpoints(opts.Record, opts.PrimaryEndpoint, opts.LocalNet, opts.AllowSSH)
 	if len(candidates) == 0 {
 		return nil, errRemoteDesktopNoEncryptedRoute
@@ -352,7 +352,7 @@ func dialRemoteDesktopControl(ctx context.Context, opts remoteDesktopDialOptions
 	}
 	type dialResult struct {
 		idx    int
-		client *kongd.Client
+		client *kongrpc.Client
 		err    error
 	}
 	raceCtx, raceCancel := context.WithCancel(ctx)
@@ -362,7 +362,7 @@ func dialRemoteDesktopControl(ctx context.Context, opts remoteDesktopDialOptions
 	var won atomic.Bool
 
 	launchAttempt := func(i int, ep string) {
-		var p2pDial func(context.Context) (kongd.P2PDialResult, error)
+		var p2pDial func(context.Context) (kongrpc.P2PDialResult, error)
 		if opts.P2PDialFor != nil {
 			p2pDial = opts.P2PDialFor(opts.Record, ep)
 		}
@@ -372,8 +372,8 @@ func dialRemoteDesktopControl(ctx context.Context, opts remoteDesktopDialOptions
 		}
 		go func() {
 			dialCtx, cancelDial := context.WithTimeout(raceCtx, perTimeout)
-			client, err := kongd.ConnectControl(dialCtx, kongd.ClientOptions{
-				Config:          kongd.Config{StateDir: opts.StateDir},
+			client, err := kongrpc.ConnectControl(dialCtx, kongrpc.ClientOptions{
+				Config:          kongrpc.Config{StateDir: opts.StateDir},
 				Endpoint:        ep,
 				HostLabel:       opts.Record.Label,
 				TLSFingerprint:  opts.Record.TLSFingerprint,

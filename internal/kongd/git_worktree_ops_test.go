@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/kongrpc"
 )
 
 func runGitTest(t *testing.T, dir string, args ...string) string {
@@ -97,7 +98,7 @@ func TestSharedCheckoutGuardBlocksBusyCheckout(t *testing.T) {
 		t.Fatalf("SetSessionStatusForTest: %v", err)
 	}
 
-	client, _, err := Connect(ctx, ClientOptions{Config: cfg, ClientLabel: "guard-test"})
+	client, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{Config: cfg, ClientLabel: "guard-test"})
 	if err != nil {
 		t.Fatalf("Connect: %v", err)
 	}
@@ -105,8 +106,8 @@ func TestSharedCheckoutGuardBlocksBusyCheckout(t *testing.T) {
 
 	// Attempting fs.git_checkout on the repo root must be blocked (409 conflict) because
 	// a session inside the nested subdir of the same checkout is actively running.
-	var coOut FSGitCheckoutOutput
-	_, err = client.Call(ctx, "fs.git_checkout", FSGitCheckoutInput{
+	var coOut kongrpc.FSGitCheckoutOutput
+	_, err = client.Call(ctx, "fs.git_checkout", kongrpc.FSGitCheckoutInput{
 		Path:   repo,
 		Branch: "other-branch",
 	}, &coOut)
@@ -118,7 +119,7 @@ func TestSharedCheckoutGuardBlocksBusyCheckout(t *testing.T) {
 	if _, err := srv.agent.SetSessionStatusForTest(sess.ID, "idle"); err != nil {
 		t.Fatalf("SetSessionStatusForTest idle: %v", err)
 	}
-	if _, err := client.Call(ctx, "fs.git_checkout", FSGitCheckoutInput{
+	if _, err := client.Call(ctx, "fs.git_checkout", kongrpc.FSGitCheckoutInput{
 		Path:   repo,
 		Branch: "other-branch",
 	}, &coOut); err != nil {
@@ -156,14 +157,14 @@ func TestCheckoutPRWorktree(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AddProject: %v", err)
 	}
-	client, _, err := Connect(ctx, ClientOptions{Config: cfg, ClientLabel: "pr-test"})
+	client, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{Config: cfg, ClientLabel: "pr-test"})
 	if err != nil {
 		t.Fatalf("Connect: %v", err)
 	}
 	defer client.Close(ctx)
 
-	var out FSGitCheckoutPROutput
-	if _, err := client.Call(ctx, "fs.git.checkout_pr", FSGitCheckoutPRInput{
+	var out kongrpc.FSGitCheckoutPROutput
+	if _, err := client.Call(ctx, "fs.git.checkout_pr", kongrpc.FSGitCheckoutPRInput{
 		Path:           repo,
 		PRRef:          "https://github.com/acme/demo/pull/42",
 		CreateWorktree: true,
@@ -179,8 +180,8 @@ func TestCheckoutPRWorktree(t *testing.T) {
 	}
 
 	// Calling checkout_pr a second time reuses the existing worktree!
-	var out2 FSGitCheckoutPROutput
-	if _, err := client.Call(ctx, "fs.git.checkout_pr", FSGitCheckoutPRInput{
+	var out2 kongrpc.FSGitCheckoutPROutput
+	if _, err := client.Call(ctx, "fs.git.checkout_pr", kongrpc.FSGitCheckoutPRInput{
 		Path:           repo,
 		PRRef:          "#42",
 		CreateWorktree: true,

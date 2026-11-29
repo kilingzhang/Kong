@@ -20,6 +20,7 @@ import (
 	"kong/internal/agentsvc"
 	"kong/internal/agentsvc/ctrlmcp"
 	"kong/internal/devicesvc"
+	"kong/internal/kongrpc"
 )
 
 func makeKongdTestPNG(t *testing.T) []byte {
@@ -54,7 +55,7 @@ func TestDeviceHubProxyTicketAuthAllowlistAndMJPEG(t *testing.T) {
 	}))
 	t.Cleanup(upstream.Close)
 
-	srv, err := NewServer(Config{StateDir: t.TempDir(), DisableMCPHTTP: true}, nil)
+	srv, err := NewServer(kongrpc.Config{StateDir: t.TempDir(), DisableMCPHTTP: true}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +96,7 @@ func TestDeviceHubProxyTicketAuthAllowlistAndMJPEG(t *testing.T) {
 }
 
 func TestDeviceMCPToolsAndLazyHTTPZeroToolsInvariant(t *testing.T) {
-	srv, err := NewServer(Config{StateDir: t.TempDir(), DisableMCPHTTP: true}, nil)
+	srv, err := NewServer(kongrpc.Config{StateDir: t.TempDir(), DisableMCPHTTP: true}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +192,7 @@ func TestDeviceMCPToolsAndLazyHTTPZeroToolsInvariant(t *testing.T) {
 	}
 
 	// 3. Verify device.state RPC method via dispatchMethod reports disabled zero-footprint default state.
-	raw, apiErr := srv.dispatchMethod(t.Context(), nil, Principal{Kind: "internal", Transport: "internal"}, "device.state", nil)
+	raw, apiErr := srv.dispatchMethod(t.Context(), nil, kongrpc.Principal{Kind: "internal", Transport: "internal"}, "device.state", nil)
 	if apiErr != nil {
 		t.Fatalf("device.state RPC error: %+v", apiErr)
 	}

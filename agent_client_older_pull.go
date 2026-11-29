@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -182,8 +182,8 @@ func agentHydrateHasEarlierTurns(res agentsvc.HydrateResult) bool {
 // method_not_found response, which a newer app sees while the running server
 // predates the method it is calling.
 func agentErrIsMethodNotFound(err error) bool {
-	var apiErr *kongd.APIError
-	return errors.As(err, &apiErr) && apiErr.Code == kongd.ErrCodeMethodNotFound
+	var apiErr *kongrpc.APIError
+	return errors.As(err, &apiErr) && apiErr.Code == kongrpc.ErrCodeMethodNotFound
 }
 
 // codexOlderUnsupported reports whether the server that owns sessionID answered
@@ -781,6 +781,9 @@ func copyTurnItemMeta(dst *agentRenderItem, src *agentsvc.TurnItem) {
 	}
 	if src.FreshContext {
 		dst.detailMeta.FreshContext = true
+	}
+	if src.AnsweredInput != nil {
+		dst.AnsweredInput = cloneAgentAnsweredInputRecord(src.AnsweredInput)
 	}
 	if src.HasDetail {
 		dst.detailMeta.HasDetail = true

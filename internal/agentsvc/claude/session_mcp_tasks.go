@@ -3,112 +3,28 @@
 package claude
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
+	claudeSDK "github.com/kilingzhang/claude-sdk-go/claude"
+	"github.com/kilingzhang/claude-sdk-go/protocol"
 	"kong/internal/agentsvc"
-	"net/url"
 	"strings"
+	"sync"
 	"time"
 )
 
-func isClaudeToolResultContentError(raw json.RawMessage) bool {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || trimmed[0] != '{' {
-		return false
-	}
-	var obj struct {
-		Type string `json:"type"`
-	}
-	if json.Unmarshal(trimmed, &obj) != nil {
-		return false
-	}
-	switch obj.Type {
-	case "advisor_tool_result_error",
-		"bash_code_execution_tool_result_error",
-		"code_execution_tool_result_error",
-		"text_editor_code_execution_tool_result_error",
-		"tool_search_tool_result_error",
-		"web_fetch_tool_result_error",
-		"web_search_tool_result_error":
-		return true
-	default:
-		return false
-	}
-}
-
-// MCPServerStatusEntry aliases agentsvc.ClaudeMCPServerStatus for backwards compatibility.
-type MCPServerStatusEntry = agentsvc.ClaudeMCPServerStatus
-
-// MCPServerStatus queries Claude Code's `mcp_server_status` control request on the active process.
-func (s *Session) MCPServerStatus(ctx context.Context) ([]agentsvc.ClaudeMCPServerStatus, error) {
-	s.mu.Lock()
-	proc := s.proc
-	s.mu.Unlock()
-	if proc == nil || !proc.Alive() {
-		return nil, errors.New("claude session is not running")
-	}
-	ctlCtx, cancel := context.WithTimeout(ctx, DefaultControlTimeout)
-	defer cancel()
-	raw, err := proc.sendControlRequest(ctlCtx, map[string]any{
-		"subtype": ControlSubtypeMCPServerStatus,
-	})
-	if err != nil {
-		return nil, err
-	}
-	var out []agentsvc.ClaudeMCPServerStatus
-	if json.Unmarshal(raw, &out) == nil {
-		return out, nil
-	}
-	var wrapped struct {
-		Servers []agentsvc.ClaudeMCPServerStatus `json:"mcpServers"`
-	}
-	if json.Unmarshal(raw, &wrapped) == nil {
-		return wrapped.Servers, nil
-	}
-	return nil, nil
-}
-
-func isClaudeExternalAuthCandidate(name, scope string) bool {
-	n := strings.TrimSpace(name)
-	if n == "" || strings.EqualFold(n, "kong") {
-		return false
-	}
-	if strings.EqualFold(strings.TrimSpace(scope), "claudeai") {
-		return false
-	}
-	if strings.HasPrefix(strings.ToLower(n), "claude.ai ") {
-		return false
-	}
-	return true
-}
-
-// checkExternalMCPAuthAsync inspects external MCP servers (matching T3 Code announceMcpSignIns),
-// skipping claude.ai connectors, keeping checkMCPSignIns armed while any server stays `pending`,
-// and emitting a one-time `mcp_auth_required` event per server reporting `needs-auth`.
-func (s *Session) checkExternalMCPAuthAsync(proc *liveClaudeProcess) {
+// checkExternalMCPAuthAsync inspects external MCP servers (skipping claude.ai connectors),
+// keeping checkMCPSignIns armed while any server stays `pending`, and emitting a one-time
+// `mcp_auth_required` event per server reporting `needs-auth`.
+func (s *Session) checkExternalMCPAuthAsync(proc *claudeSDK.Session) {
 	if proc == nil || !proc.Alive() {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	raw, err := proc.sendControlRequest(ctx, map[string]any{
-		"subtype": ControlSubtypeMCPServerStatus,
-	})
-	if err != nil || len(raw) == 0 {
+	servers, err := proc.MCPServerStatus(ctx)
+	if err != nil || len(servers) == 0 {
 		return
-	}
-	var servers []agentsvc.ClaudeMCPServerStatus
-	if json.Unmarshal(raw, &servers) != nil {
-		var wrapped struct {
-			Servers []agentsvc.ClaudeMCPServerStatus `json:"mcpServers"`
-		}
-		if json.Unmarshal(raw, &wrapped) != nil {
-			return
-		}
-		servers = wrapped.Servers
 	}
 	s.mu.Lock()
 	nativeID := s.nativeThreadID
@@ -121,7 +37,7 @@ func (s *Session) checkExternalMCPAuthAsync(proc *liveClaudeProcess) {
 	var toNotify []string
 	var toClear []string
 	for _, srv := range servers {
-		if !isClaudeExternalAuthCandidate(srv.Name, srv.Scope) {
+		if !protocol.IsExternalMCPAuthCandidate(srv.Name, srv.Scope) {
 			continue
 		}
 		name := strings.TrimSpace(srv.Name)
@@ -176,7 +92,7 @@ func (s *Session) HasRunningBackgroundTasks() bool {
 
 // StopTask sends a `stop_task` control request to cancel a single background task or subagent
 // without interrupting the rest of the Claude session, awaiting task_notification confirmation
-// up to 2s (matching T3 Code ClaudeAdapterV2 stopSubagent).
+// up to 2s.
 func (s *Session) StopTask(ctx context.Context, taskID string) error {
 	tid := strings.TrimSpace(taskID)
 	if tid == "" {
@@ -210,13 +126,9 @@ func (s *Session) StopTask(ctx context.Context, taskID string) error {
 	}
 	s.mu.Unlock()
 
-	ctlCtx, cancel := context.WithTimeout(ctx, DefaultControlTimeout)
+	ctlCtx, cancel := context.WithTimeout(ctx, protocol.DefaultControlTimeout)
 	defer cancel()
-	_, err := proc.sendControlRequest(ctlCtx, map[string]any{
-		"subtype": ControlSubtypeStopTask,
-		"task_id": tid,
-	})
-	if err != nil {
+	if err := proc.StopTask(ctlCtx, tid); err != nil {
 		s.mu.Lock()
 		if s.tasks.stopTaskWaiters[tid] == waiter {
 			delete(s.tasks.stopTaskWaiters, tid)
@@ -269,6 +181,92 @@ func (s *Session) StopTask(ctx context.Context, taskID string) error {
 	return nil
 }
 
+func (s *Session) stopAllBackgroundTasks(ctx context.Context) error {
+	s.mu.Lock()
+	proc := s.proc
+	nativeID := s.nativeThreadID
+	var taskIDs []string
+	if len(s.tasks.activeBgTasks) > 0 {
+		taskIDs = make([]string, 0, len(s.tasks.activeBgTasks))
+		for tid := range s.tasks.activeBgTasks {
+			if strings.TrimSpace(tid) != "" {
+				taskIDs = append(taskIDs, tid)
+			}
+		}
+	}
+	if len(taskIDs) == 0 {
+		s.mu.Unlock()
+		return nil
+	}
+	if proc == nil || !proc.Alive() {
+		tails := s.clearBackgroundTasksLocked()
+		s.mu.Unlock()
+		drainDetachedTaskTails(tails)
+		s.emitEvent(agentsvc.SessionEvent{
+			Type:                "background_tasks_changed",
+			SessionID:           s.sessionID,
+			ThreadID:            nativeID,
+			BackgroundTaskCount: 0,
+		})
+		return nil
+	}
+	s.mu.Unlock()
+
+	var (
+		wg      sync.WaitGroup
+		errMu   sync.Mutex
+		stopErr error
+	)
+	for _, tid := range taskIDs {
+		wg.Add(1)
+		go func(id string) {
+			defer wg.Done()
+			if err := s.StopTask(ctx, id); err != nil {
+				errMu.Lock()
+				if stopErr == nil {
+					stopErr = err
+				}
+				errMu.Unlock()
+			}
+		}(tid)
+	}
+	wg.Wait()
+	if stopErr == nil {
+		return nil
+	}
+
+	s.mu.Lock()
+	if s.proc == proc && s.turn.activeTurnID == "" {
+		s.stopIdleTimerLocked()
+		s.proc = nil
+		s.procState.idleExited = true
+		s.procState.idlePinStartedAt = time.Time{}
+		tails := s.clearBackgroundTasksLocked()
+		s.mu.Unlock()
+		_ = proc.Close()
+		drainDetachedTaskTails(tails)
+		s.emitEvent(agentsvc.SessionEvent{
+			Type:                "background_tasks_changed",
+			SessionID:           s.sessionID,
+			ThreadID:            nativeID,
+			BackgroundTaskCount: 0,
+		})
+		return nil
+	}
+	s.mu.Unlock()
+	return stopErr
+}
+
+func (s *Session) clearBackgroundTasksLocked() []*activeTaskTail {
+	s.tasks.activeBgTasks = nil
+	s.tasks.monitorTasks = nil
+	s.tasks.scheduledWakeups = nil
+	s.tasks.inFlightSubagents = nil
+	s.tasks.toolUseToTaskID = nil
+	s.clearPendingWakeupLocked()
+	return s.detachAllTaskTailsLocked()
+}
+
 // AuthenticateMCPServer starts OAuth sign-in for an external MCP server configured in Claude Code.
 func (s *Session) AuthenticateMCPServer(ctx context.Context, serverName string) (authURL string, err error) {
 	s.mu.Lock()
@@ -277,27 +275,12 @@ func (s *Session) AuthenticateMCPServer(ctx context.Context, serverName string) 
 	if proc == nil || !proc.Alive() {
 		return "", errors.New("claude session is not running")
 	}
-	ctlCtx, cancel := context.WithTimeout(ctx, DefaultControlTimeout)
+	ctlCtx, cancel := context.WithTimeout(ctx, protocol.DefaultControlTimeout)
 	defer cancel()
-	raw, err := proc.sendControlRequest(ctlCtx, map[string]any{
-		"subtype":    ControlSubtypeMCPAuthenticate,
-		"serverName": strings.TrimSpace(serverName),
-	})
-	if err != nil {
-		return "", err
-	}
-	var reply struct {
-		AuthURL            string `json:"authUrl"`
-		RequiresUserAction *bool  `json:"requiresUserAction"`
-	}
-	_ = json.Unmarshal(raw, &reply)
-	if reply.RequiresUserAction != nil && !*reply.RequiresUserAction {
-		return "", nil
-	}
-	return strings.TrimSpace(reply.AuthURL), nil
+	return proc.AuthenticateMCPServer(ctlCtx, serverName)
 }
 
-// ReconnectMCPServer asks Claude Code to reconnect an external MCP server (required after OAuth callback).
+// ReconnectMCPServer asks Claude Code to reconnect an external MCP server.
 func (s *Session) ReconnectMCPServer(ctx context.Context, serverName string) error {
 	s.mu.Lock()
 	proc := s.proc
@@ -305,174 +288,18 @@ func (s *Session) ReconnectMCPServer(ctx context.Context, serverName string) err
 	if proc == nil || !proc.Alive() {
 		return errors.New("claude session is not running")
 	}
-	ctlCtx, cancel := context.WithTimeout(ctx, DefaultControlTimeout)
+	ctlCtx, cancel := context.WithTimeout(ctx, protocol.DefaultControlTimeout)
 	defer cancel()
-	_, err := proc.sendControlRequest(ctlCtx, map[string]any{
-		"subtype":    ControlSubtypeReconnectMCPServer,
-		"serverName": strings.TrimSpace(serverName),
-	})
-	return err
-}
-
-// ReadMCPResource invokes Claude Code's MCP Apps `mcp_read_resource` control request (`ui://` resources).
-func (s *Session) ReadMCPResource(ctx context.Context, serverName, uri string) (json.RawMessage, error) {
-	s.mu.Lock()
-	proc := s.proc
-	s.mu.Unlock()
-	if proc == nil || !proc.Alive() {
-		return nil, errors.New("claude session is not running")
-	}
-	ctlCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	return proc.sendControlRequest(ctlCtx, map[string]any{
-		"subtype":    ControlSubtypeMCPReadResource,
-		"serverName": strings.TrimSpace(serverName),
-		"uri":        strings.TrimSpace(uri),
-	})
-}
-
-// CallMCPTool invokes Claude Code's MCP Apps `mcp_call` control request with `result_not_for_model: true`.
-func (s *Session) CallMCPTool(ctx context.Context, serverName, toolName string, arguments map[string]any) (json.RawMessage, error) {
-	s.mu.Lock()
-	proc := s.proc
-	s.mu.Unlock()
-	if proc == nil || !proc.Alive() {
-		return nil, errors.New("claude session is not running")
-	}
-	ctlCtx, cancel := context.WithTimeout(ctx, DefaultControlTimeout)
-	defer cancel()
-	return proc.sendControlRequest(ctlCtx, map[string]any{
-		"subtype":              ControlSubtypeMCPCall,
-		"serverName":           strings.TrimSpace(serverName),
-		"toolName":             strings.TrimSpace(toolName),
-		"arguments":            arguments,
-		"result_not_for_model": true,
-	})
+	return proc.ReconnectMCPServer(ctlCtx, serverName)
 }
 
 // SubmitMCPOAuthCallback validates the pasted OAuth callback URL, skips if already connected,
-// forwards the callback URL to Claude Code, and explicitly reconnects the MCP server (matching T3 Code #39921).
+// forwards the callback URL to Claude Code, and explicitly reconnects the MCP server.
 func (s *Session) SubmitMCPOAuthCallback(ctx context.Context, serverName, callbackURL string) error {
-	name := strings.TrimSpace(serverName)
-	rawURL := strings.TrimSpace(callbackURL)
-	if name == "" {
-		return errors.New("serverName is required")
-	}
-	parsed, pErr := url.Parse(rawURL)
-	if pErr != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-		return errors.New("callback URL must be a valid http(s) URL")
-	}
-
 	s.mu.Lock()
 	proc := s.proc
 	s.mu.Unlock()
-	if proc == nil || !proc.Alive() {
-		return errors.New("claude session is not running")
-	}
-
-	// Short-circuit if the server already connected before user submitted the callback URL.
-	if statuses, stErr := s.MCPServerStatus(ctx); stErr == nil {
-		for _, st := range statuses {
-			if strings.EqualFold(strings.TrimSpace(st.Name), name) && strings.EqualFold(strings.TrimSpace(st.Status), "connected") {
-				return nil
-			}
-		}
-	}
-
-	ctlCtx, cancel := context.WithTimeout(ctx, DefaultControlTimeout)
+	ctlCtx, cancel := context.WithTimeout(ctx, protocol.DefaultControlTimeout)
 	defer cancel()
-	if _, err := proc.sendControlRequest(ctlCtx, map[string]any{
-		"subtype":     ControlSubtypeMCPOAuthCallbackURL,
-		"serverName":  name,
-		"callbackUrl": parsed.String(),
-	}); err != nil {
-		return err
-	}
-	// Claude CLI does not auto-reconnect after receiving a pasted OAuth callback URL.
-	if reconnErr := s.ReconnectMCPServer(ctx, name); reconnErr != nil && !isUnsupportedControlSubtypeErr(reconnErr) {
-		return reconnErr
-	}
-	return nil
-}
-
-// ListPermissionRules queries Claude Code's read-only `list_permission_rules` control request
-// on the active process, decoding real CLI `{"state":{"rules":[...],"errors":[...]}}` as well
-// as flat/wrapped test forms (matching T3 Code ClaudeAdapterV2:1062-1075, 2161-2173).
-func (s *Session) ListPermissionRules(ctx context.Context) ([]agentsvc.ClaudePermissionRule, error) {
-	s.mu.Lock()
-	proc := s.proc
-	s.mu.Unlock()
-	if proc == nil || !proc.Alive() {
-		return nil, errors.New("claude session is not running")
-	}
-	ctlCtx, cancel := context.WithTimeout(ctx, DefaultControlTimeout)
-	defer cancel()
-	raw, err := proc.sendControlRequest(ctlCtx, map[string]any{
-		"subtype": ControlSubtypeListPermissionRules,
-	})
-	if err != nil {
-		return nil, err
-	}
-	type rawRule struct {
-		Rule        string `json:"rule"`
-		RuleText    string `json:"ruleContent"`
-		Behavior    string `json:"behavior"`
-		Source      string `json:"source"`
-		ToolName    string `json:"toolName"`
-		ToolNameSnk string `json:"tool_name"`
-		NotInEffect bool   `json:"notInEffect"`
-	}
-	convertRules := func(items []rawRule) []agentsvc.ClaudePermissionRule {
-		out := make([]agentsvc.ClaudePermissionRule, 0, len(items))
-		for _, r := range items {
-			ruleStr := strings.TrimSpace(r.Rule)
-			if ruleStr == "" {
-				ruleStr = strings.TrimSpace(r.RuleText)
-			}
-			toolName := strings.TrimSpace(r.ToolName)
-			if toolName == "" {
-				toolName = strings.TrimSpace(r.ToolNameSnk)
-			}
-			if ruleStr == "" && toolName == "" {
-				continue
-			}
-			out = append(out, agentsvc.ClaudePermissionRule{
-				Rule:        ruleStr,
-				Behavior:    strings.TrimSpace(r.Behavior),
-				Source:      strings.TrimSpace(r.Source),
-				ToolName:    toolName,
-				NotInEffect: r.NotInEffect,
-			})
-		}
-		return out
-	}
-
-	// 1. Real Claude CLI envelope: `{"state": {"rules": [...], "errors": [...]}}`
-	var stateWrapped struct {
-		State *struct {
-			Rules  []rawRule `json:"rules"`
-			Errors []any     `json:"errors"`
-		} `json:"state"`
-	}
-	if json.Unmarshal(raw, &stateWrapped) == nil && stateWrapped.State != nil {
-		if len(stateWrapped.State.Errors) > 0 {
-			return nil, fmt.Errorf("claude list_permission_rules reported %d settings error(s)", len(stateWrapped.State.Errors))
-		}
-		return convertRules(stateWrapped.State.Rules), nil
-	}
-
-	// 2. Direct array `[...]`
-	var direct []rawRule
-	if json.Unmarshal(raw, &direct) == nil && len(direct) > 0 {
-		return convertRules(direct), nil
-	}
-
-	// 3. Top-level `{"rules": [...]}`
-	var wrapped struct {
-		Rules []rawRule `json:"rules"`
-	}
-	if json.Unmarshal(raw, &wrapped) == nil {
-		return convertRules(wrapped.Rules), nil
-	}
-	return nil, nil
+	return proc.SubmitMCPOAuthCallback(ctlCtx, serverName, callbackURL)
 }

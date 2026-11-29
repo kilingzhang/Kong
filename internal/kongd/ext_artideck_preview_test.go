@@ -13,11 +13,12 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/kongrpc"
 )
 
 func TestArtideckViewTicketRestoresLegacyPreview(t *testing.T) {
 	ctx := t.Context()
-	srv, err := NewServer(Config{StateDir: t.TempDir(), DisableMCPHTTP: true}, nil)
+	srv, err := NewServer(kongrpc.Config{StateDir: t.TempDir(), DisableMCPHTTP: true}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,9 +38,9 @@ func TestArtideckViewTicketRestoresLegacyPreview(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv.extMgr.mu.Lock()
-	srv.extMgr.index.Items["artideck"] = ExtensionRecord{
-		ID: "artideck", Source: "official_catalog", Enabled: true, State: ExtStateActive,
-		GrantedPermissions: []string{ExtPermServiceLocalHTTP, ExtPermFSProjectDotDirPfx + ".ryugi", ExtPermNetworkNPMRegistry, ExtPermSessionReviewWake},
+	srv.extMgr.index.Items["artideck"] = kongrpc.ExtensionRecord{
+		ID: "artideck", Source: "official_catalog", Enabled: true, State: kongrpc.ExtStateActive,
+		GrantedPermissions: []string{kongrpc.ExtPermServiceLocalHTTP, kongrpc.ExtPermFSProjectDotDirPfx + ".ryugi", kongrpc.ExtPermNetworkNPMRegistry, kongrpc.ExtPermSessionReviewWake},
 	}
 	srv.extMgr.mu.Unlock()
 	srv.extMgr.hasActive.Store(true)
@@ -85,17 +86,17 @@ fs.appendFileSync(%q, '1');
 fs.writeFileSync(%q, %q);
 `, starts, serverInfo, infoJSON(hub.URL)))
 
-	issueTicket := func(projectRoot string) (PluginIssueViewTicketOutput, *APIError) {
+	issueTicket := func(projectRoot string) (kongrpc.PluginIssueViewTicketOutput, *kongrpc.APIError) {
 		t.Helper()
-		request, err := json.Marshal(PluginIssueViewTicketInput{
+		request, err := json.Marshal(kongrpc.PluginIssueViewTicketInput{
 			PluginID: "artideck", ProjectRoot: projectRoot, SessionID: session.ID,
 			RouteKind: "hub", Subpath: "artboard/settings-page",
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		raw, apiErr := srv.dispatchMethod(ctx, nil, Principal{Kind: "internal", Transport: "internal"}, "plugin.view_ticket", request)
-		var result PluginIssueViewTicketOutput
+		raw, apiErr := srv.dispatchMethod(ctx, nil, kongrpc.Principal{Kind: "internal", Transport: "internal"}, "plugin.view_ticket", request)
+		var result kongrpc.PluginIssueViewTicketOutput
 		if apiErr == nil && json.Unmarshal(raw, &result) != nil {
 			t.Fatalf("invalid ticket response %q", raw)
 		}
@@ -132,7 +133,7 @@ fs.writeFileSync(%q, %q);
 }
 
 func TestArtideckManagedHubIgnoresExternalProjectServerInfoFlip(t *testing.T) {
-	srv, err := NewServer(Config{StateDir: t.TempDir(), DisableMCPHTTP: true}, nil)
+	srv, err := NewServer(kongrpc.Config{StateDir: t.TempDir(), DisableMCPHTTP: true}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +206,7 @@ func TestArtideckManagedHubIgnoresExternalProjectServerInfoFlip(t *testing.T) {
 
 func TestArtideckAgentIsolationEnvAndSelectionRewrite(t *testing.T) {
 	stateDir := t.TempDir()
-	srv, err := NewServer(Config{StateDir: stateDir, DisableMCPHTTP: true}, nil)
+	srv, err := NewServer(kongrpc.Config{StateDir: stateDir, DisableMCPHTTP: true}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -244,13 +245,13 @@ func TestArtideckAgentIsolationEnvAndSelectionRewrite(t *testing.T) {
 	writeFile(filepath.Join(cacheRoot, "1.105.2", "node_modules", "ryugi-artifacts", "dist", "cli.cjs"), "// cli\n")
 
 	srv.extMgr.mu.Lock()
-	srv.extMgr.index.Items["artideck"] = ExtensionRecord{
+	srv.extMgr.index.Items["artideck"] = kongrpc.ExtensionRecord{
 		ID:             "artideck",
 		Name:           "Artideck",
 		Source:         "official_catalog",
 		CurrentVersion: ver,
 		Enabled:        true,
-		State:          ExtStateActive,
+		State:          kongrpc.ExtStateActive,
 	}
 	if err := srv.extMgr.saveIndexLocked(); err != nil {
 		srv.extMgr.mu.Unlock()

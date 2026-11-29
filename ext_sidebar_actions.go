@@ -4,7 +4,7 @@ import (
 	"github.com/egoist/mygo/plugins/sfsymbols"
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 )
 
 var extensionSidebarGlyphs = map[string]iconRef{
@@ -24,7 +24,7 @@ func extensionSidebarIcon(name string) iconRef {
 
 type extensionSidebarAction struct {
 	pluginID string
-	action   kongd.ExtensionSidebarAction
+	action   kongrpc.ExtensionSidebarAction
 }
 
 func (a *app) renderExtensionSidebarActions(c *ui.Context, t *ui.Theme, p uiPalette, size, radius, gap float32, disableMotion bool) {

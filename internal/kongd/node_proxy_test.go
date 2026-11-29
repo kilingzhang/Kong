@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"kong/internal/kongrpc"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -25,15 +26,15 @@ func TestNodeProxyCrossNodeHTTPWebSocketSSRFAndMediaRange(t *testing.T) {
 	defer cancel()
 
 	// Spin up Ingress A and Target B.
-	srvA, _, dirA := startPhase1TestServer(t, Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
-	srvB, _, dirB := startPhase1TestServer(t, Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
+	srvA, _, dirA := startPhase1TestServer(t, kongrpc.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
+	srvB, _, dirB := startPhase1TestServer(t, kongrpc.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
 	tcpB := findTCPListenerEndpoint(t, srvB)
 	_, portBStr, _ := net.SplitHostPort(strings.TrimPrefix(tcpB, "tcp://"))
 	kongdPortB, _ := strconv.Atoi(portBStr)
 
-	connectLocal := func(dir string) *Client {
-		cli, err := ConnectControl(ctx, ClientOptions{
-			Config: Config{
+	connectLocal := func(dir string) *kongrpc.Client {
+		cli, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
+			Config: kongrpc.Config{
 				StateDir:   dir,
 				SocketPath: filepath.Join(dir, "s.sock"),
 				Endpoint:   "unix://" + filepath.Join(dir, "s.sock"),
@@ -52,8 +53,8 @@ func TestNodeProxyCrossNodeHTTPWebSocketSSRFAndMediaRange(t *testing.T) {
 	if err != nil {
 		t.Fatalf("mint token on B: %v", err)
 	}
-	if _, err := cliA.CallRaw(ctx, "hosts.put", HostsPutInput{
-		Host: HostRecord{
+	if _, err := cliA.CallRaw(ctx, "hosts.put", kongrpc.HostsPutInput{
+		Host: kongrpc.HostRecord{
 			ID:        "host:node-b",
 			Label:     "Dev Node B",
 			Endpoints: []string{tcpB},
@@ -92,14 +93,14 @@ func TestNodeProxyCrossNodeHTTPWebSocketSSRFAndMediaRange(t *testing.T) {
 	devPort, _ := strconv.Atoi(devPortStr)
 
 	// 1. SSRF Guard: workspace.loopback_ticket refuses kongd B's own listening TCP port (403).
-	var forbiddenTicket LoopbackTicketOutput
-	if _, err := cliA.CallNode(ctx, "host:node-b", "workspace.loopback_ticket", LoopbackTicketInput{Port: kongdPortB}, &forbiddenTicket); err == nil {
+	var forbiddenTicket kongrpc.LoopbackTicketOutput
+	if _, err := cliA.CallNode(ctx, "host:node-b", "workspace.loopback_ticket", kongrpc.LoopbackTicketInput{Port: kongdPortB}, &forbiddenTicket); err == nil {
 		t.Fatalf("expected 403 error requesting ticket for kongd B own listening port %d", kongdPortB)
 	}
 
 	// 2. Issue valid loopback ticket on Node B via Ingress A.
-	var ticketOut LoopbackTicketOutput
-	if _, err := cliA.CallNode(ctx, "host:node-b", "workspace.loopback_ticket", LoopbackTicketInput{Port: devPort}, &ticketOut); err != nil {
+	var ticketOut kongrpc.LoopbackTicketOutput
+	if _, err := cliA.CallNode(ctx, "host:node-b", "workspace.loopback_ticket", kongrpc.LoopbackTicketInput{Port: devPort}, &ticketOut); err != nil {
 		t.Fatalf("CallNode workspace.loopback_ticket on B: %v", err)
 	}
 	if ticketOut.Ticket == "" || ticketOut.Port != devPort {
@@ -248,19 +249,19 @@ func TestNodeProxyCrossNodeHTTPWebSocketSSRFAndMediaRange(t *testing.T) {
 	}
 
 	// 7. workspace.ports.list RPC works cross-node and validates bad workspace.ports.stop PID.
-	var portsOut WorkspacePortsListOutput
-	if _, err := cliA.CallNode(ctx, "host:node-b", "workspace.ports.list", WorkspacePortsListInput{RootPath: projB}, &portsOut); err != nil {
+	var portsOut kongrpc.WorkspacePortsListOutput
+	if _, err := cliA.CallNode(ctx, "host:node-b", "workspace.ports.list", kongrpc.WorkspacePortsListInput{RootPath: projB}, &portsOut); err != nil {
 		t.Fatalf("workspace.ports.list on B failed: %v", err)
 	}
 	var stopResp json.RawMessage
-	if _, err := cliA.CallNode(ctx, "host:node-b", "workspace.ports.stop", WorkspacePortStopInput{RootPath: projB, PID: 999999}, &stopResp); err == nil {
+	if _, err := cliA.CallNode(ctx, "host:node-b", "workspace.ports.stop", kongrpc.WorkspacePortStopInput{RootPath: projB, PID: 999999}, &stopResp); err == nil {
 		t.Fatalf("expected workspace.ports.stop for non-owned PID to fail")
 	}
 
 	// 8. Self-node passthrough on /api/mesh/node/<srvA.hostID>/... works cleanly without error.
 	_ = srvA
-	var localTicket LoopbackTicketOutput
-	if _, err := cliA.Call(ctx, "workspace.loopback_ticket", LoopbackTicketInput{Port: devPort}, &localTicket); err != nil {
+	var localTicket kongrpc.LoopbackTicketOutput
+	if _, err := cliA.Call(ctx, "workspace.loopback_ticket", kongrpc.LoopbackTicketInput{Port: devPort}, &localTicket); err != nil {
 		t.Fatalf("local loopback_ticket on A failed: %v", err)
 	}
 	reqSelf, _ := http.NewRequestWithContext(ctx, http.MethodGet,
@@ -278,7 +279,7 @@ func TestNodeProxyCrossNodeHTTPWebSocketSSRFAndMediaRange(t *testing.T) {
 	}
 
 	// 9. Cross-node raw binary attachment upload through /api/mesh/node/host:node-b/api/fs/upload (no Base64 RPC fallback).
-	uploadPayload := make([]byte, maxUploadChunkBytes+32768)
+	uploadPayload := make([]byte, kongrpc.MaxUploadChunkBytes+32768)
 	for i := range uploadPayload {
 		uploadPayload[i] = byte((i*29 + 11) & 0xff)
 	}
@@ -286,14 +287,9 @@ func TestNodeProxyCrossNodeHTTPWebSocketSSRFAndMediaRange(t *testing.T) {
 	if err := os.WriteFile(uploadSrc, uploadPayload, 0o600); err != nil {
 		t.Fatalf("write upload source: %v", err)
 	}
-	fUp, err := os.Open(uploadSrc)
+	directRemotePath, err := cliA.UploadNodeAttachmentFile(ctx, "host:node-b", uploadSrc, "mesh-clip.mp4", "video/mp4")
 	if err != nil {
-		t.Fatalf("open upload source: %v", err)
-	}
-	directRemotePath, fallback, err := cliA.tryBinaryUploadNode(ctx, "host:node-b", "mesh-clip.mp4", "video/mp4", fUp)
-	_ = fUp.Close()
-	if err != nil || fallback {
-		t.Fatalf("tryBinaryUploadNode cross-node failed: path=%q fallback=%v err=%v", directRemotePath, fallback, err)
+		t.Fatalf("UploadNodeAttachmentFile cross-node failed: path=%q err=%v", directRemotePath, err)
 	}
 	if !strings.HasPrefix(directRemotePath, dirB) {
 		t.Fatalf("expected uploaded file stored in node B state dir %q, got %q", dirB, directRemotePath)
@@ -308,13 +304,13 @@ func TestNodeProxyReusesLoopbackAndPeerHTTPTransports(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	srvA, _, dirA := startPhase1TestServer(t, Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
-	srvB, _, dirB := startPhase1TestServer(t, Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
+	srvA, _, dirA := startPhase1TestServer(t, kongrpc.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
+	srvB, _, dirB := startPhase1TestServer(t, kongrpc.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
 	tcpB := findTCPListenerEndpoint(t, srvB)
 
-	connectLocal := func(dir string) *Client {
-		cli, err := ConnectControl(ctx, ClientOptions{
-			Config: Config{
+	connectLocal := func(dir string) *kongrpc.Client {
+		cli, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
+			Config: kongrpc.Config{
 				StateDir:   dir,
 				SocketPath: filepath.Join(dir, "s.sock"),
 				Endpoint:   "unix://" + filepath.Join(dir, "s.sock"),
@@ -332,13 +328,13 @@ func TestNodeProxyReusesLoopbackAndPeerHTTPTransports(t *testing.T) {
 	if err != nil {
 		t.Fatalf("mint token on B: %v", err)
 	}
-	rec := HostRecord{
+	rec := kongrpc.HostRecord{
 		ID:        "host:node-b",
 		Label:     "Dev Node B",
 		Endpoints: []string{tcpB},
 		Token:     tokBforA,
 	}
-	if _, err := cliA.CallRaw(ctx, "hosts.put", HostsPutInput{Host: rec}); err != nil {
+	if _, err := cliA.CallRaw(ctx, "hosts.put", kongrpc.HostsPutInput{Host: rec}); err != nil {
 		t.Fatalf("hosts.put B on A: %v", err)
 	}
 	waitForMeshNodeOnline(t, ctx, cliA, rec.ID)

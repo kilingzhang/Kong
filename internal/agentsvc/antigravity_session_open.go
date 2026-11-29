@@ -56,7 +56,7 @@ func (s *Service) openOrResumeAntigravityThread(ctx context.Context, p antigravi
 	loadedMeta, alreadyLoaded := s.agy.rt.loadedSessions[threadID]
 	s.agy.rt.mu.Unlock()
 
-	loadedOnTarget := alreadyLoaded && (loadedMeta.client == nil || loadedMeta.client == p.client)
+	loadedOnTarget := alreadyLoaded && loadedMeta.client != nil && loadedMeta.client == p.client
 	if threadID != "" && alreadyLoaded && loadedMeta.client != nil && loadedMeta.client != p.client {
 		// Runtime mode switched between skip-permissions and restricted ACP processes:
 		// release the thread on the previous process before resuming on the new one.
@@ -263,4 +263,49 @@ func (s *Service) commitLoadedAntigravitySessionMeta(p antigravitySessionSetupPa
 	}
 	s.agy.rt.loadedSessions[st.threadID] = nextMeta
 	s.agy.rt.mu.Unlock()
+}
+
+func (s *Service) antigravityClientHasWorkLocked(target *agyACPClient, now time.Time) bool {
+	return s.antigravityClientHasOtherWorkLocked(target, "", now)
+}
+
+func (s *Service) antigravityClientHasOtherWorkLocked(target *agyACPClient, excludeThreadID string, now time.Time) bool {
+	if target == nil {
+		return false
+	}
+	for tid, ts := range s.agy.rt.activeTurns {
+		if ts != nil && tid != excludeThreadID && (ts.client == target || ts.client == nil) {
+			return true
+		}
+	}
+	for tid, byTool := range s.agy.rt.detachedTools {
+		if tid == excludeThreadID {
+			continue
+		}
+		for _, ref := range byTool {
+			if ref != nil && !ref.isDaemon && (ref.client == target || ref.client == nil) {
+				return true
+			}
+		}
+	}
+	for tid, meta := range s.agy.rt.loadedSessions {
+		if tid != excludeThreadID && meta.client == target && meta.pendingWakeupSessionID != "" && now.Before(meta.pendingWakeupUntil) {
+			return true
+		}
+	}
+	if s.agy.rt.client == target || s.agy.rt.restrictedClient == target {
+		for tid, n := range s.agy.rt.loadingSessions {
+			if n > 0 && tid != excludeThreadID {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isAntigravitySessionNotFoundError(err error) bool {
+	if err == nil {
+		return false
+	}
+	return strings.Contains(strings.ToLower(err.Error()), "session not found")
 }

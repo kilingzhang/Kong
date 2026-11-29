@@ -4,13 +4,10 @@ package agentsvc
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
 	"reflect"
 	"strings"
 	"time"
 
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 	"kong/internal/usagesvc"
 )
 
@@ -20,56 +17,12 @@ const (
 	agentMonthMins   = int64(30 * 24 * 60)
 )
 
-var rateLimitsRetryDelay = 200 * time.Millisecond
-
-func isTransientRateLimitsError(err error) bool {
-	if err == nil || errors.Is(err, context.Canceled) {
-		return false
-	}
-	lower := strings.ToLower(err.Error())
-	for _, nonRetryable := range []string{
-		"authentication required",
-		"unauthorized",
-		"forbidden",
-		"invalid_token",
-		"method not found",
-		"401",
-		"403",
-	} {
-		if strings.Contains(lower, nonRetryable) {
-			return false
-		}
-	}
-	for _, transient := range []string{
-		"error sending request",
-		"connection reset",
-		"connection refused",
-		"broken pipe",
-		"unexpected eof",
-		"eof",
-		"tls handshake",
-		"timed out",
-		"timeout",
-		"temporarily unavailable",
-		"http 502",
-		"http 503",
-		"http 504",
-		"status 502",
-		"status 503",
-		"status 504",
-	} {
-		if strings.Contains(lower, transient) {
-			return true
-		}
-	}
-	return false
-}
-
 // StateDir returns the persistent state directory configured for this service.
 func (s *Service) StateDir() string {
 	return s.stateDir
 }
 
+// recordTurnSpeed stores inference speed for a session turn when available.
 func (s *Service) recordTurnSpeed(sessionID, turnID string, speed usagesvc.Speed) {
 	if sessionID == "" || turnID == "" || speed == "" {
 		return
@@ -134,157 +87,93 @@ func labelForWindowKind(kind usagesvc.LimitWindowKind) string {
 	}
 }
 
-func agentSnapshotToWindows(snap *protocol.RateLimitSnapshot) []usagesvc.LimitWindow {
-	if snap == nil {
+func limitsDataToWindows(data CodexRateLimitsData) []usagesvc.LimitWindow {
+	if !data.HasSnapshot {
 		return nil
 	}
-	if snap.LimitId != nil && *snap.LimitId != "" && *snap.LimitId != "codex" {
-		return nil
-	}
-	isMonthly := snap.PlanType != nil && (*snap.PlanType == protocol.PlanTypeFree || *snap.PlanType == protocol.PlanTypeGo)
+	isMonthly := data.PlanType == "free" || data.PlanType == "go"
 	primaryFallback := agentSessionMins
 	if isMonthly {
 		primaryFallback = agentMonthMins
 	}
 
 	var windows []usagesvc.LimitWindow
-	addWindow := func(id string, w *protocol.RateLimitWindow, fallbackMins int64) {
+	addWindow := func(id string, w *CodexRateLimitWindowData, fallbackMins int64) {
 		if w == nil {
 			return
 		}
 		mins := fallbackMins
-		if w.WindowDurationMins != nil && *w.WindowDurationMins > 0 {
-			mins = *w.WindowDurationMins
+		if w.WindowDurationMins > 0 {
+			mins = w.WindowDurationMins
 		}
 		kind := kindForDurationMins(mins)
 		windows = append(windows, usagesvc.LimitWindow{
 			ID:                 id,
 			Kind:               kind,
 			Label:              labelForWindowKind(kind),
-			UsedPercent:        usagesvc.ClampPercent(float64(w.UsedPercent)),
+			UsedPercent:        usagesvc.ClampPercent(w.UsedPercent),
 			WindowDurationMins: mins,
 			ResetsAt:           isoFromEpochSecondsPtr(w.ResetsAt),
 		})
 	}
-	addWindow("primary", snap.Primary, primaryFallback)
-	addWindow("secondary", snap.Secondary, agentWeekMins)
+	addWindow("primary", data.Primary, primaryFallback)
+	addWindow("secondary", data.Secondary, agentWeekMins)
 
-	if snap.IndividualLimit != nil {
+	if data.IndividualRemainingPercent != nil {
+		resetsAt := ""
+		if data.IndividualResetsAt != nil {
+			resetsAt = isoFromEpochSeconds(*data.IndividualResetsAt)
+		}
 		windows = append(windows, usagesvc.LimitWindow{
 			ID:          "individual",
 			Kind:        usagesvc.LimitWindowMonthly,
 			Label:       "Monthly credit limit",
-			UsedPercent: usagesvc.ClampPercent(100.0 - float64(snap.IndividualLimit.RemainingPercent)),
-			ResetsAt:    isoFromEpochSeconds(snap.IndividualLimit.ResetsAt),
+			UsedPercent: usagesvc.ClampPercent(100.0 - *data.IndividualRemainingPercent),
+			ResetsAt:    resetsAt,
 		})
 	}
 	return windows
 }
 
-func mergeAgentRateLimitSnapshots(prev *protocol.RateLimitSnapshot, upd protocol.RateLimitSnapshot) (*protocol.RateLimitSnapshot, bool) {
-	if upd.LimitId != nil && *upd.LimitId != "" && *upd.LimitId != "codex" {
-		if prev != nil && upd.Credits != nil {
-			cp := *prev
-			cp.Credits = upd.Credits
-			return &cp, true
-		}
-		return prev, false
-	}
-	if prev == nil {
-		cp := upd
-		return &cp, true
-	}
-	cp := *prev
-	if upd.LimitId != nil {
-		cp.LimitId = upd.LimitId
-	}
-	if upd.PlanType != nil {
-		cp.PlanType = upd.PlanType
-	}
-	if upd.RateLimitReachedType != nil {
-		cp.RateLimitReachedType = upd.RateLimitReachedType
-	}
-	if upd.Primary != nil {
-		cp.Primary = upd.Primary
-	}
-	if upd.Secondary != nil {
-		cp.Secondary = upd.Secondary
-	}
-	if upd.IndividualLimit != nil {
-		cp.IndividualLimit = upd.IndividualLimit
-	}
-	if upd.Credits != nil {
-		cp.Credits = upd.Credits
-	}
-	if upd.SpendControlReached != nil {
-		cp.SpendControlReached = upd.SpendControlReached
-	}
-	return &cp, true
-}
-
-func parseCodexResetCredits(raw json.RawMessage) *usagesvc.ResetCredits {
-	if len(raw) == 0 || string(raw) == "null" {
-		return nil
-	}
-	var parsed struct {
-		AvailableCount int `json:"availableCount"`
-		Credits        []struct {
-			Status    string `json:"status"`
-			ExpiresAt *int64 `json:"expiresAt"`
-		} `json:"credits"`
-	}
-	if err := json.Unmarshal(raw, &parsed); err != nil {
+func limitsDataToResetCredits(rc *CodexResetCreditsData) *usagesvc.ResetCredits {
+	if rc == nil {
 		return nil
 	}
 	var earliest int64
-	for _, c := range parsed.Credits {
-		if c.Status == "available" && c.ExpiresAt != nil && *c.ExpiresAt > 0 {
-			if earliest == 0 || *c.ExpiresAt < earliest {
-				earliest = *c.ExpiresAt
-			}
-		}
+	if rc.NextExpiresAt != nil && *rc.NextExpiresAt > 0 {
+		earliest = *rc.NextExpiresAt
 	}
-	if parsed.AvailableCount <= 0 && earliest == 0 {
+	if rc.AvailableCount <= 0 && earliest == 0 {
 		return nil
 	}
 	return &usagesvc.ResetCredits{
-		AvailableCount: max(0, parsed.AvailableCount),
+		AvailableCount: max(0, rc.AvailableCount),
 		NextExpiresAt:  isoFromEpochSeconds(earliest),
 	}
 }
 
-func isChatGPTSharingPlan(acc *protocol.ChatgptAccount, snap *protocol.RateLimitSnapshot) bool {
-	if acc != nil && acc.WorkspaceName != nil && strings.TrimSpace(*acc.WorkspaceName) != "" {
+func isChatGPTSharingPlan(workspaceName, planType string) bool {
+	if strings.TrimSpace(workspaceName) != "" {
 		return true
 	}
-	var pt protocol.PlanType
-	if snap != nil && snap.PlanType != nil {
-		pt = *snap.PlanType
-	} else if acc != nil {
-		pt = acc.PlanType
-	}
-	switch pt {
-	case protocol.PlanTypeTeam, protocol.PlanTypeBusiness, protocol.PlanTypeEnterprise,
-		protocol.PlanTypeSelfServeBusinessUsageBased, protocol.PlanTypeEnterpriseCBPUsageBased,
-		protocol.PlanTypeSelfServeBusinessProLite, protocol.PlanTypeEnt26, protocol.PlanTypeEnterpriseCBPAutomation,
-		protocol.PlanTypeEdu, protocol.PlanTypeEduPlus, protocol.PlanTypeEduPro:
+	switch planType {
+	case "team", "business", "enterprise",
+		"self_serve_business_usage_based", "enterprise_cbp_usage_based",
+		"self_serve_business_pro_lite", "ent26", "enterprise_cbp_automation",
+		"edu", "edu_plus", "edu_pro":
 		return true
 	}
 	return false
 }
 
-func codexSnapshotToCredits(snap *protocol.RateLimitSnapshot) *usagesvc.AccountCredits {
-	if snap == nil || snap.Credits == nil {
+func limitsDataToCredits(c *CodexRateLimitCreditsData) *usagesvc.AccountCredits {
+	if c == nil {
 		return nil
 	}
-	var bal string
-	if snap.Credits.Balance != nil {
-		bal = strings.TrimSpace(*snap.Credits.Balance)
-	}
 	cand := &usagesvc.AccountCredits{
-		HasCredits: snap.Credits.HasCredits,
-		Unlimited:  snap.Credits.Unlimited,
-		Balance:    usagesvc.NormalizeCreditsBalance(bal),
+		HasCredits: c.HasCredits,
+		Unlimited:  c.Unlimited,
+		Balance:    usagesvc.NormalizeCreditsBalance(strings.TrimSpace(c.Balance)),
 	}
 	if !usagesvc.HasDisplayableCredits(cand) {
 		return nil
@@ -292,255 +181,253 @@ func codexSnapshotToCredits(snap *protocol.RateLimitSnapshot) *usagesvc.AccountC
 	return cand
 }
 
+func (s *Service) clearCodexRateLimits() {
+	s.codex.limits.mu.Lock()
+	s.codex.limits.probed = false
+	s.codex.limits.data = CodexRateLimitsData{}
+	s.codex.limits.mu.Unlock()
+}
+
 func (s *Service) buildProviderLimitsLocked(now time.Time) usagesvc.ProviderAccountLimits {
-	checkedAt := s.codex.rateLimits.checked
+	d := s.codex.limits.data
+	checkedAt := d.CheckedAt
 	if checkedAt.IsZero() {
 		checkedAt = now
 	}
 	out := usagesvc.ProviderAccountLimits{
-		Driver:      usagesvc.ProviderCodex,
-		WorkspaceID: s.codex.rateLimits.accountID,
-		AuthMode:    s.codex.rateLimits.authMode,
-		CheckedAt:   checkedAt.UTC().Format(time.RFC3339),
+		Driver:              usagesvc.ProviderCodex,
+		WorkspaceID:         d.AccountID,
+		AuthMode:            d.AuthMode,
+		Email:               strings.TrimSpace(d.Email),
+		WorkspaceName:       strings.TrimSpace(d.WorkspaceName),
+		PlanType:            d.PlanType,
+		CheckedAt:           checkedAt.UTC().Format(time.RFC3339),
+		Windows:             limitsDataToWindows(d),
+		Credits:             limitsDataToCredits(d.Credits),
+		ResetCredits:        limitsDataToResetCredits(d.ResetCredits),
+		SubscriptionSharing: d.SubscriptionSharing || isChatGPTSharingPlan(d.WorkspaceName, d.PlanType),
 	}
-	if s.codex.rateLimits.account != nil {
-		if s.codex.rateLimits.account.Email != nil {
-			out.Email = strings.TrimSpace(*s.codex.rateLimits.account.Email)
-		}
-		if s.codex.rateLimits.account.WorkspaceName != nil {
-			out.WorkspaceName = strings.TrimSpace(*s.codex.rateLimits.account.WorkspaceName)
-		}
-		if s.codex.rateLimits.account.PlanType != "" {
-			out.PlanType = string(s.codex.rateLimits.account.PlanType)
-		}
-	}
-	if s.codex.rateLimits.snapshot != nil {
-		if s.codex.rateLimits.snapshot.PlanType != nil && *s.codex.rateLimits.snapshot.PlanType != "" {
-			out.PlanType = string(*s.codex.rateLimits.snapshot.PlanType)
-		}
-		out.Windows = agentSnapshotToWindows(s.codex.rateLimits.snapshot)
-		out.Credits = codexSnapshotToCredits(s.codex.rateLimits.snapshot)
-	}
-	out.ResetCredits = s.codex.rateLimits.credits
 	out.Redeemable = out.ResetCredits != nil && out.ResetCredits.AvailableCount > 0
-	out.SubscriptionSharing = isChatGPTSharingPlan(s.codex.rateLimits.account, s.codex.rateLimits.snapshot)
 
 	key := out.Email
 	if key == "" {
-		key = s.codex.rateLimits.accountID
+		key = d.AccountID
 	}
 	if key == "" {
 		key = "codex-default"
 	}
 	out.AccountKey = key
 
-	if s.codex.rateLimits.err != "" && len(out.Windows) == 0 && !usagesvc.HasDisplayableCredits(out.Credits) {
+	if d.Error != "" && len(out.Windows) == 0 && !usagesvc.HasDisplayableCredits(out.Credits) {
 		out.UnavailableReason = "probeFailed"
-		out.Message = s.codex.rateLimits.err
-	} else if s.codex.rateLimits.authMode != "" && s.codex.rateLimits.authMode != "chatgpt" && len(out.Windows) == 0 && !usagesvc.HasDisplayableCredits(out.Credits) {
+		out.Message = d.Error
+	} else if d.AuthMode != "" && d.AuthMode != "chatgpt" && len(out.Windows) == 0 && !usagesvc.HasDisplayableCredits(out.Credits) {
 		out.UnavailableReason = "apiKey"
 	}
 	return out
 }
 
-func (s *Service) handleAccountRateLimitsUpdated(n protocol.AccountRateLimitsUpdatedNotification) {
-	s.codex.rateLimits.mu.Lock()
-	prevWindows := agentSnapshotToWindows(s.codex.rateLimits.snapshot)
-	prevCredits := codexSnapshotToCredits(s.codex.rateLimits.snapshot)
-	nextSnap, accepted := mergeAgentRateLimitSnapshots(s.codex.rateLimits.snapshot, n.RateLimits)
-	if !accepted {
-		s.codex.rateLimits.mu.Unlock()
-		return
+func (s *Service) reportCodexRateLimits(data CodexRateLimitsData) {
+	now := time.Now().UTC()
+	if !data.CheckedAt.IsZero() {
+		now = data.CheckedAt.UTC()
 	}
-	s.codex.rateLimits.snapshot = nextSnap
-	s.codex.rateLimits.checked = time.Now().UTC()
-	s.codex.rateLimits.err = ""
-	nextWindows := agentSnapshotToWindows(s.codex.rateLimits.snapshot)
-	nextCredits := codexSnapshotToCredits(s.codex.rateLimits.snapshot)
+	s.codex.limits.mu.Lock()
+	prevWindows := limitsDataToWindows(s.codex.limits.data)
+	prevCredits := limitsDataToCredits(s.codex.limits.data.Credits)
+
+	next := s.codex.limits.data
+	if data.DriverID != "" {
+		next.DriverID = data.DriverID
+	}
+	if data.AuthMode != "" {
+		next.AuthMode = data.AuthMode
+	}
+	if strings.TrimSpace(data.AccountID) != "" {
+		next.AccountID = strings.TrimSpace(data.AccountID)
+	}
+	if strings.TrimSpace(data.Email) != "" {
+		next.Email = strings.TrimSpace(data.Email)
+	}
+	if strings.TrimSpace(data.WorkspaceName) != "" {
+		next.WorkspaceName = strings.TrimSpace(data.WorkspaceName)
+	}
+	if data.PlanType != "" {
+		next.PlanType = data.PlanType
+	}
+	if data.HasSnapshot {
+		next.HasSnapshot = true
+		next.Primary = data.Primary
+		next.Secondary = data.Secondary
+		next.IndividualRemainingPercent = data.IndividualRemainingPercent
+		next.IndividualResetsAt = data.IndividualResetsAt
+		if data.Credits != nil {
+			next.Credits = data.Credits
+		}
+	}
+	if data.ResetCredits != nil {
+		next.ResetCredits = data.ResetCredits
+	}
+	next.SubscriptionSharing = data.SubscriptionSharing || isChatGPTSharingPlan(next.WorkspaceName, next.PlanType)
+	next.CheckedAt = now
+	next.Error = data.Error
+	if data.Probed {
+		s.codex.limits.probed = true
+		next.Probed = true
+	}
+	s.codex.limits.data = next
+
+	nextWindows := limitsDataToWindows(s.codex.limits.data)
+	nextCredits := limitsDataToCredits(s.codex.limits.data.Credits)
 	changed := !reflect.DeepEqual(prevWindows, nextWindows) || !reflect.DeepEqual(prevCredits, nextCredits)
 	// Do not broadcast unprobed partial notifications (missing email, accountId, and resetCredits):
 	// matches T3 Code, which waits for a full account/read + account/rateLimits/read probe to establish identity.
-	shouldBroadcast := changed && s.codex.rateLimits.probed
+	shouldBroadcast := changed && s.codex.limits.probed
 	var lim usagesvc.ProviderAccountLimits
 	if shouldBroadcast {
-		lim = s.buildProviderLimitsLocked(s.codex.rateLimits.checked)
+		lim = s.buildProviderLimitsLocked(s.codex.limits.data.CheckedAt)
 	}
 	cb := s.callbacks.onRateLimitsUpdated
-	s.codex.rateLimits.mu.Unlock()
+	s.codex.limits.mu.Unlock()
 
 	if shouldBroadcast && cb != nil {
 		cb(lim)
 	}
 }
 
-// UsageLimits returns current Codex account quota limits, probing Codex app-server when refresh is true or uncached.
+// UsageLimits returns current Codex account quota limits, probing the active Codex driver when refresh is true or uncached.
 func (s *Service) UsageLimits(ctx context.Context, refresh bool) usagesvc.ProviderAccountLimits {
 	now := time.Now().UTC()
-	s.codex.rateLimits.mu.Lock()
-	hasCached := s.codex.rateLimits.probed && !s.codex.rateLimits.checked.IsZero() && (len(s.rateLimitsSnapshotWindows()) > 0 || s.codex.rateLimits.authMode != "")
+	s.codex.limits.mu.Lock()
+	hasCached := s.codex.limits.probed && !s.codex.limits.data.CheckedAt.IsZero() && (len(limitsDataToWindows(s.codex.limits.data)) > 0 || s.codex.limits.data.AuthMode != "")
 	if !refresh && hasCached {
 		out := s.buildProviderLimitsLocked(now)
-		s.codex.rateLimits.mu.Unlock()
+		s.codex.limits.mu.Unlock()
 		return out
 	}
-	s.codex.rateLimits.mu.Unlock()
+	s.codex.limits.mu.Unlock()
 
-	proc, _, err := s.ensureProcess(ctx)
-	if err != nil {
-		s.codex.rateLimits.mu.Lock()
-		if s.codex.rateLimits.snapshot != nil {
+	drv, _ := s.DriverForEngine(EngineCodex)
+	arp, ok := drv.(AccountRateLimitsProvider)
+	if !ok || arp == nil {
+		s.codex.limits.mu.Lock()
+		if s.codex.limits.data.HasSnapshot {
 			out := s.buildProviderLimitsLocked(now)
-			s.codex.rateLimits.mu.Unlock()
+			s.codex.limits.mu.Unlock()
 			return out
 		}
-		s.codex.rateLimits.mu.Unlock()
+		s.codex.limits.mu.Unlock()
 		return usagesvc.ProviderAccountLimits{
 			Driver:            usagesvc.ProviderCodex,
 			AccountKey:        "codex-default",
 			CheckedAt:         now.Format(time.RFC3339),
 			UnavailableReason: "unavailable",
-			Message:           err.Error(),
+			Message:           "codex driver unavailable",
 		}
 	}
 
-	rpcCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-
-	var acctSummary AccountStatus
-	var chatgptAcct *protocol.ChatgptAccount
-	if acctResp, aErr := proc.Client.Account.Get(rpcCtx, protocol.GetAccountParams{}); aErr == nil {
-		acctSummary = summarizeAccount(acctResp)
-		if acctResp.Account != nil && acctResp.Account.Value != nil {
-			if cg, ok := acctResp.Account.Value.(*protocol.ChatgptAccount); ok {
-				cp := *cg
-				chatgptAcct = &cp
-			}
+	data := arp.ProbeAccountRateLimits(ctx, refresh)
+	if data.CheckedAt.IsZero() {
+		data.CheckedAt = now
+	}
+	if !data.HasSnapshot && !data.Probed && data.Error != "" && data.AuthMode == "" && data.Email == "" && data.AccountID == "" {
+		s.codex.limits.mu.Lock()
+		if s.codex.limits.data.HasSnapshot {
+			out := s.buildProviderLimitsLocked(now)
+			s.codex.limits.mu.Unlock()
+			return out
+		}
+		s.codex.limits.mu.Unlock()
+		return usagesvc.ProviderAccountLimits{
+			Driver:            usagesvc.ProviderCodex,
+			AccountKey:        "codex-default",
+			CheckedAt:         now.Format(time.RFC3339),
+			UnavailableReason: "unavailable",
+			Message:           data.Error,
 		}
 	}
 
-	if acctSummary.AuthMode != "" && acctSummary.AuthMode != "chatgpt" {
-		s.codex.rateLimits.mu.Lock()
-		s.codex.rateLimits.probed = true
-		s.codex.rateLimits.authMode = acctSummary.AuthMode
-		s.codex.rateLimits.account = nil
-		s.codex.rateLimits.accountID = ""
-		s.codex.rateLimits.snapshot = nil
-		s.codex.rateLimits.credits = nil
-		s.codex.rateLimits.checked = now
-		s.codex.rateLimits.err = ""
+	if data.AuthMode != "" && data.AuthMode != "chatgpt" {
+		s.codex.limits.mu.Lock()
+		s.codex.limits.probed = true
+		s.codex.limits.data = CodexRateLimitsData{
+			DriverID:  data.DriverID,
+			Probed:    true,
+			CheckedAt: now,
+			AuthMode:  data.AuthMode,
+		}
 		out := s.buildProviderLimitsLocked(now)
-		s.codex.rateLimits.mu.Unlock()
+		s.codex.limits.mu.Unlock()
 		return out
 	}
 
 	// Fallback to local Codex auth.json when account/read omits email or fails transiently.
-	var fallbackAccountID string
-	if chatgptAcct == nil || chatgptAcct.Email == nil || strings.TrimSpace(*chatgptAcct.Email) == "" {
+	if strings.TrimSpace(data.Email) == "" || data.PlanType == "" || strings.TrimSpace(data.AccountID) == "" {
 		fbEmail, fbAccountID, fbPlan, fbAuthMode := usagesvc.ReadCodexAuthIdentity("")
 		if fbAuthMode == "" || fbAuthMode == "chatgpt" {
-			fallbackAccountID = fbAccountID
-			if fbEmail != "" || fbPlan != "" {
-				if chatgptAcct == nil {
-					chatgptAcct = &protocol.ChatgptAccount{Type: "chatgpt"}
+			if strings.TrimSpace(data.AccountID) == "" && fbAccountID != "" {
+				data.AccountID = fbAccountID
+			}
+			if strings.TrimSpace(data.Email) == "" && fbEmail != "" {
+				data.Email = fbEmail
+				if data.AuthMode == "" {
+					data.AuthMode = "chatgpt"
 				}
-				if (chatgptAcct.Email == nil || strings.TrimSpace(*chatgptAcct.Email) == "") && fbEmail != "" {
-					e := fbEmail
-					chatgptAcct.Email = &e
-				}
-				if chatgptAcct.PlanType == "" && fbPlan != "" {
-					chatgptAcct.PlanType = protocol.PlanType(fbPlan)
+			}
+			if data.PlanType == "" && fbPlan != "" {
+				data.PlanType = fbPlan
+				if data.AuthMode == "" {
+					data.AuthMode = "chatgpt"
 				}
 			}
 		}
 	}
 
-	resp, rErr := proc.Client.Account.GetRateLimits(rpcCtx)
-	if rErr != nil && isTransientRateLimitsError(rErr) && rpcCtx.Err() == nil {
-		if rateLimitsRetryDelay > 0 {
-			timer := time.NewTimer(rateLimitsRetryDelay)
-			select {
-			case <-timer.C:
-			case <-rpcCtx.Done():
-				timer.Stop()
-			}
+	s.codex.limits.mu.Lock()
+	if data.Error != "" {
+		next := s.codex.limits.data
+		if data.AuthMode != "" {
+			next.AuthMode = data.AuthMode
 		}
-		if rpcCtx.Err() == nil {
-			if retryResp, retryErr := proc.Client.Account.GetRateLimits(rpcCtx); retryErr == nil {
-				resp, rErr = retryResp, nil
-			} else {
-				rErr = retryErr
-			}
+		if strings.TrimSpace(data.AccountID) != "" {
+			next.AccountID = strings.TrimSpace(data.AccountID)
 		}
-	}
-	s.codex.rateLimits.mu.Lock()
-	if chatgptAcct != nil {
-		s.codex.rateLimits.account = chatgptAcct
-		s.codex.rateLimits.authMode = "chatgpt"
-	} else if acctSummary.AuthMode != "" {
-		s.codex.rateLimits.authMode = acctSummary.AuthMode
-	}
-	if rErr != nil {
-		if fallbackAccountID != "" && s.codex.rateLimits.accountID == "" {
-			s.codex.rateLimits.accountID = fallbackAccountID
+		if strings.TrimSpace(data.Email) != "" {
+			next.Email = strings.TrimSpace(data.Email)
 		}
-		s.codex.rateLimits.err = rErr.Error()
-		s.codex.rateLimits.checked = now
+		if strings.TrimSpace(data.WorkspaceName) != "" {
+			next.WorkspaceName = strings.TrimSpace(data.WorkspaceName)
+		}
+		if data.PlanType != "" {
+			next.PlanType = data.PlanType
+		}
+		next.Error = data.Error
+		next.CheckedAt = now
+		s.codex.limits.data = next
 		out := s.buildProviderLimitsLocked(now)
-		s.codex.rateLimits.mu.Unlock()
+		s.codex.limits.mu.Unlock()
 		return out
 	}
-
-	chosen := resp.RateLimits
-	if agentSnap, ok := resp.RateLimitsByLimitId["codex"]; ok && agentSnap != nil {
-		if merged, ok := mergeAgentRateLimitSnapshots(&chosen, *agentSnap); ok && merged != nil {
-			chosen = *merged
-		} else {
-			chosen = *agentSnap
-		}
-	}
-	s.codex.rateLimits.snapshot = &chosen
-	if resp.AccountID != nil && strings.TrimSpace(*resp.AccountID) != "" {
-		s.codex.rateLimits.accountID = strings.TrimSpace(*resp.AccountID)
-	} else if fallbackAccountID != "" {
-		s.codex.rateLimits.accountID = fallbackAccountID
-	}
-	s.codex.rateLimits.credits = parseCodexResetCredits(resp.RateLimitResetCredits)
-	s.codex.rateLimits.probed = true
-	s.codex.rateLimits.checked = now
-	s.codex.rateLimits.err = ""
+	s.codex.limits.probed = true
+	data.Probed = true
+	data.SubscriptionSharing = data.SubscriptionSharing || isChatGPTSharingPlan(data.WorkspaceName, data.PlanType)
+	s.codex.limits.data = data
 	out := s.buildProviderLimitsLocked(now)
-	s.codex.rateLimits.mu.Unlock()
+	s.codex.limits.mu.Unlock()
 	return out
-}
-
-func (s *Service) rateLimitsSnapshotWindows() []usagesvc.LimitWindow {
-	return agentSnapshotToWindows(s.codex.rateLimits.snapshot)
 }
 
 // ConsumeResetCredit redeems one Codex reset credit using idempotencyKey and refreshes limits.
 func (s *Service) ConsumeResetCredit(ctx context.Context, requestID string) (string, error) {
-	proc, _, err := s.ensureProcess(ctx)
+	drv, _ := s.DriverForEngine(EngineCodex)
+	arp, ok := drv.(AccountRateLimitsProvider)
+	if !ok || arp == nil {
+		return "", ErrUnsupportedCapability
+	}
+	outcome, err := arp.ConsumeResetCredit(ctx, requestID)
 	if err != nil {
-		return "", err
-	}
-	rpcCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	paramsBytes, _ := json.Marshal(map[string]string{"idempotencyKey": requestID})
-	req := protocol.Request{
-		JSONRPC: "2.0",
-		Method:  "account/rateLimitResetCredit/consume",
-		Params:  paramsBytes,
-	}
-	resp, err := proc.Client.Send(rpcCtx, req)
-	if err != nil {
-		return "", err
-	}
-	var out struct {
-		Outcome string `json:"outcome"`
-	}
-	if err := json.Unmarshal(resp.Result, &out); err != nil {
 		return "", err
 	}
 	_ = s.UsageLimits(ctx, true)
-	return out.Outcome, nil
+	return outcome, nil
 }

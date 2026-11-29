@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"kong/internal/kongrpc"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,7 +22,7 @@ var (
 )
 
 func cachedLocalHardwareID() string {
-	if isTestBinary() {
+	if kongrpc.IsTestBinary() {
 		return ""
 	}
 	localHardwareIDOnce.Do(func() {

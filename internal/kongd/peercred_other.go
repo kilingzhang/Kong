@@ -4,17 +4,18 @@ package kongd
 
 import (
 	"fmt"
+	"kong/internal/kongrpc"
 	"net"
 	"os"
 )
 
-func identifyConn(conn net.Conn, transport string) Principal {
+func identifyConn(conn net.Conn, transport string) kongrpc.Principal {
 	if _, ok := conn.(*net.UnixConn); ok {
 		uid := os.Getuid()
 		gid := os.Getgid()
-		return Principal{
+		return kongrpc.Principal{
 			Kind:      "peer",
-			Admission: AdmissionPeerCredentials,
+			Admission: kongrpc.AdmissionPeerCredentials,
 			Transport: "unix",
 			Path:      "unix",
 			Display:   fmt.Sprintf("uid %d", uid),
@@ -26,9 +27,9 @@ func identifyConn(conn net.Conn, transport string) Principal {
 	if conn.RemoteAddr() != nil {
 		addr = conn.RemoteAddr().String()
 	}
-	return Principal{
+	return kongrpc.Principal{
 		Kind:       "anonymous",
-		Admission:  AdmissionAnonymous,
+		Admission:  kongrpc.AdmissionAnonymous,
 		Transport:  transport,
 		Path:       transport,
 		Display:    "anonymous",

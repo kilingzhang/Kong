@@ -15,34 +15,33 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dominicnunez/codex-sdk-go/appserver"
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 
 	"kong/internal/agentsvc"
+	"kong/internal/agentsvc/codex"
 	"kong/internal/agentsvc/ctrlmcp"
 	"kong/internal/agentsvc/sched/orchestrator"
 )
 
 type fakeCodexTransport struct {
 	mu           sync.Mutex
-	notify       protocol.NotificationHandler
-	onSend       func(ctx context.Context, req protocol.Request) (protocol.Response, error)
+	notify       agentsvc.MockJSONRPCNotificationHandler
+	onSend       func(ctx context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error)
 }
 
-func (f *fakeCodexTransport) Send(ctx context.Context, req protocol.Request) (protocol.Response, error) {
+func (f *fakeCodexTransport) Send(ctx context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
 	if f.onSend != nil {
 		return f.onSend(ctx, req)
 	}
-	return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+	return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
 }
 
-func (f *fakeCodexTransport) Notify(_ context.Context, _ protocol.Notification) error { return nil }
-func (f *fakeCodexTransport) OnNotify(h protocol.NotificationHandler) {
+func (f *fakeCodexTransport) Notify(_ context.Context, _ agentsvc.MockJSONRPCNotification) error { return nil }
+func (f *fakeCodexTransport) OnNotify(h agentsvc.MockJSONRPCNotificationHandler) {
 	f.mu.Lock()
 	f.notify = h
 	f.mu.Unlock()
 }
-func (f *fakeCodexTransport) OnRequest(_ protocol.RequestHandler) {}
+func (f *fakeCodexTransport) OnRequest(_ agentsvc.MockJSONRPCRequestHandler) {}
 func (f *fakeCodexTransport) Close() error                        { return nil }
 
 func (f *fakeCodexTransport) emitNotify(ctx context.Context, method string, params any) {
@@ -53,7 +52,7 @@ func (f *fakeCodexTransport) emitNotify(ctx context.Context, method string, para
 		return
 	}
 	raw, _ := json.Marshal(params)
-	h(ctx, protocol.Notification{Method: method, Params: raw})
+	h(ctx, agentsvc.MockJSONRPCNotification{Method: method, Params: raw})
 }
 
 func callRealCtrlMCP(t *testing.T, url, authHeader, method string, params any) map[string]any {
@@ -129,12 +128,12 @@ func TestCodexSharedPathInjectsCtrlMCPAndCompletesOrchestratorHandoff(t *testing
 	)
 
 	tr = &fakeCodexTransport{}
-	tr.onSend = func(ctx context.Context, req protocol.Request) (protocol.Response, error) {
+	tr.onSend = func(ctx context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
 		var body map[string]any
 		_ = json.Unmarshal(req.Params, &body)
 		switch req.Method {
 		case "initialize":
-			return protocol.Response{ID: req.ID, Result: json.RawMessage(`{"userAgent":"codex/0.170.0"}`)}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{"userAgent":"codex/0.170.0"}`)}, nil
 		case "thread/start":
 			mu.Lock()
 			threadStarts = append(threadStarts, body)
@@ -150,13 +149,13 @@ func TestCodexSharedPathInjectsCtrlMCPAndCompletesOrchestratorHandoff(t *testing
 				"sandbox":           map[string]any{"type": "dangerFullAccess"},
 				"reasoningEffort":   "high",
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "thread/unsubscribe":
 			tid, _ := body["threadId"].(string)
 			mu.Lock()
 			threadLifecycle = append(threadLifecycle, "unsubscribe:"+tid)
 			mu.Unlock()
-			return protocol.Response{ID: req.ID, Result: json.RawMessage(`{"status":"unsubscribed"}`)}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{"status":"unsubscribed"}`)}, nil
 		case "thread/resume":
 			tid, _ := body["threadId"].(string)
 			mu.Lock()
@@ -173,7 +172,7 @@ func TestCodexSharedPathInjectsCtrlMCPAndCompletesOrchestratorHandoff(t *testing
 				"sandbox":           map[string]any{"type": "dangerFullAccess"},
 				"reasoningEffort":   "high",
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "turn/start":
 			mu.Lock()
 			turnSeq++
@@ -242,17 +241,16 @@ func TestCodexSharedPathInjectsCtrlMCPAndCompletesOrchestratorHandoff(t *testing
 					close(turn2Done)
 				}
 			}()
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		default:
-			return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
 		}
 	}
 
-	proc := appserver.NewProcessFromClient(protocol.NewClient(tr))
 	svc, err := agentsvc.New(agentsvc.Options{
 		StateDir: filepath.Join(tmp, "state"),
-		ProcessFactory: func(context.Context) (*appserver.Process, string, error) {
-			return proc, "/opt/homebrew/bin/codex", nil
+		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
+			return tr, "/opt/homebrew/bin/codex", nil
 		},
 		OnSessionEvent: func(ev agentsvc.SessionEvent) {
 			if ev.Type == "scheduler_event" {
@@ -265,6 +263,7 @@ func TestCodexSharedPathInjectsCtrlMCPAndCompletesOrchestratorHandoff(t *testing
 	if err != nil {
 		t.Fatalf("agentsvc.New: %v", err)
 	}
+	svc.RegisterDriver(codex.NewDriver(codex.Options{Service: svc}))
 	defer svc.Close()
 
 	// Seed planner & executor Codex profiles (matching user's real configuration).
@@ -627,6 +626,7 @@ func TestOrchestratorCrossAgentPropagatesAgentAuthoredHandoff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	svc.RegisterDriver(codex.NewDriver(codex.Options{Service: svc}))
 	defer func() { _ = svc.Close() }()
 	svc.SetWarmHandoffEnabled(true)
 
@@ -709,7 +709,7 @@ func TestCrossAgentUserSwitchGeneratesWarmHandoffFromPreviousAgent(t *testing.T)
 		tr          *fakeCodexTransport
 	)
 	tr = &fakeCodexTransport{}
-	tr.onSend = func(_ context.Context, req protocol.Request) (protocol.Response, error) {
+	tr.onSend = func(_ context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
 		switch req.Method {
 		case "thread/start":
 			b, _ := json.Marshal(map[string]any{
@@ -723,7 +723,7 @@ func TestCrossAgentUserSwitchGeneratesWarmHandoffFromPreviousAgent(t *testing.T)
 				"model": "gpt-5.4", "modelProvider": "openai",
 				"sandbox": map[string]any{"type": "dangerFullAccess"}, "reasoningEffort": "high",
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "turn/start":
 			b, _ := json.Marshal(map[string]any{"turn": map[string]any{"id": "turn-c1", "status": "inProgress", "items": []any{}}})
 			go func() {
@@ -732,24 +732,23 @@ func TestCrossAgentUserSwitchGeneratesWarmHandoffFromPreviousAgent(t *testing.T)
 					"turn":     map[string]any{"id": "turn-c1", "status": "completed", "durationMs": 10, "items": []any{}},
 				})
 			}()
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "thread/sample":
 			mu.Lock()
 			sampleCalls++
 			mu.Unlock()
 			b, _ := json.Marshal(map[string]any{"text": codexHandoffSummary})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		default:
-			return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
 		}
 	}
 
-	proc := appserver.NewProcessFromClient(protocol.NewClient(tr))
 	svc, err := agentsvc.New(agentsvc.Options{
 		StateDir: filepath.Join(tmp, "state"),
 		Version:  "test",
-		ProcessFactory: func(context.Context) (*appserver.Process, string, error) {
-			return proc, "/opt/homebrew/bin/codex", nil
+		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
+			return tr, "/opt/homebrew/bin/codex", nil
 		},
 		OnSessionEvent: func(ev agentsvc.SessionEvent) {
 			mu.Lock()
@@ -760,6 +759,7 @@ func TestCrossAgentUserSwitchGeneratesWarmHandoffFromPreviousAgent(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
+	svc.RegisterDriver(codex.NewDriver(codex.Options{Service: svc}))
 	defer func() { _ = svc.Close() }()
 	svc.SetWarmHandoffEnabled(true)
 
@@ -890,7 +890,7 @@ func TestExecuteSteerSendsImmediateHandbackDirectiveAndKeepsUIBubbleClean(t *tes
 		releaseTurn    = make(chan struct{})
 	)
 	tr = &fakeCodexTransport{}
-	tr.onSend = func(_ context.Context, req protocol.Request) (protocol.Response, error) {
+	tr.onSend = func(_ context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
 		switch req.Method {
 		case "thread/start":
 			b, _ := json.Marshal(map[string]any{
@@ -904,7 +904,7 @@ func TestExecuteSteerSendsImmediateHandbackDirectiveAndKeepsUIBubbleClean(t *tes
 				"model": "gpt-5.4", "modelProvider": "openai",
 				"sandbox": map[string]any{"type": "dangerFullAccess"}, "reasoningEffort": "high",
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "turn/start":
 			b, _ := json.Marshal(map[string]any{"turn": map[string]any{"id": "turn-exec-1", "status": "inProgress", "items": []any{}}})
 			close(turnStarted)
@@ -915,27 +915,26 @@ func TestExecuteSteerSendsImmediateHandbackDirectiveAndKeepsUIBubbleClean(t *tes
 					"turn":     map[string]any{"id": "turn-exec-1", "status": "completed", "durationMs": 10, "items": []any{}},
 				})
 			}()
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "turn/steer":
-			rawBytes, _ := req.Params.MarshalJSON()
+			rawBytes := req.Params
 			mu.Lock()
 			steeredWire = string(rawBytes)
 			mu.Unlock()
 			b, _ := json.Marshal(map[string]any{"turnId": "turn-exec-1"})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		default:
-			return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
 		}
 	}
 
 	var eventOrder []string
 	var softGateTurnIDs []string
-	proc := appserver.NewProcessFromClient(protocol.NewClient(tr))
 	svc, err := agentsvc.New(agentsvc.Options{
 		StateDir: filepath.Join(tmp, "state"),
 		Version:  "test",
-		ProcessFactory: func(context.Context) (*appserver.Process, string, error) {
-			return proc, "/opt/homebrew/bin/codex", nil
+		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
+			return tr, "/opt/homebrew/bin/codex", nil
 		},
 		OnSessionEvent: func(ev agentsvc.SessionEvent) {
 			if ev.Item != nil && ev.Item.Kind == "user" && ev.Item.Phase == "steer" {
@@ -955,6 +954,7 @@ func TestExecuteSteerSendsImmediateHandbackDirectiveAndKeepsUIBubbleClean(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
+	svc.RegisterDriver(codex.NewDriver(codex.Options{Service: svc}))
 	defer func() {
 		close(releaseTurn)
 		_ = svc.Close()
@@ -1061,7 +1061,7 @@ func TestOrchestratorPreservesTurnStartedAtAcrossHandoff(t *testing.T) {
 	var mgrRef *orchestrator.Module
 	var sessID string
 
-	tr.onSend = func(_ context.Context, req protocol.Request) (protocol.Response, error) {
+	tr.onSend = func(_ context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
 		switch req.Method {
 		case "thread/start", "thread/resume":
 			b, _ := json.Marshal(map[string]any{
@@ -1075,7 +1075,7 @@ func TestOrchestratorPreservesTurnStartedAtAcrossHandoff(t *testing.T) {
 				"model": "gpt-5.4", "modelProvider": "openai",
 				"sandbox": map[string]any{"type": "dangerFullAccess"}, "reasoningEffort": "high",
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "turn/start":
 			mu.Lock()
 			turnCount++
@@ -1117,23 +1117,23 @@ func TestOrchestratorPreservesTurnStartedAtAcrossHandoff(t *testing.T) {
 					})
 				}()
 			}
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		default:
-			return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
 		}
 	}
 
-	proc := appserver.NewProcessFromClient(protocol.NewClient(tr))
 	svc, err := agentsvc.New(agentsvc.Options{
 		StateDir: filepath.Join(tmp, "state"),
 		Version:  "test",
-		ProcessFactory: func(context.Context) (*appserver.Process, string, error) {
-			return proc, "/opt/homebrew/bin/codex", nil
+		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
+			return tr, "/opt/homebrew/bin/codex", nil
 		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	svc.RegisterDriver(codex.NewDriver(codex.Options{Service: svc}))
 	svcRef = svc
 	seedCodexOrchProfiles(t, svc)
 	defer func() {
@@ -1261,7 +1261,7 @@ func TestPlannerPreservesUserRuntimeModeForDiagnosticsAndInternalSteerStaysHidde
 		releaseExec    = make(chan struct{})
 	)
 	tr = &fakeCodexTransport{}
-	tr.onSend = func(_ context.Context, req protocol.Request) (protocol.Response, error) {
+	tr.onSend = func(_ context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
 		switch req.Method {
 		case "thread/start":
 			b, _ := json.Marshal(map[string]any{
@@ -1275,12 +1275,12 @@ func TestPlannerPreservesUserRuntimeModeForDiagnosticsAndInternalSteerStaysHidde
 				"model": "gpt-5.4", "modelProvider": "openai",
 				"sandbox": map[string]any{"type": "dangerFullAccess"}, "reasoningEffort": "high",
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "thread/resume":
 			var rParams struct {
 				DeveloperInstructions string `json:"developerInstructions"`
 			}
-			if raw, err := req.Params.MarshalJSON(); err == nil {
+			if raw := req.Params; len(raw) > 0 {
 				_ = json.Unmarshal(raw, &rParams)
 			}
 			mu.Lock()
@@ -1297,7 +1297,7 @@ func TestPlannerPreservesUserRuntimeModeForDiagnosticsAndInternalSteerStaysHidde
 				"model": "gpt-5.4", "modelProvider": "openai",
 				"sandbox": map[string]any{"type": "dangerFullAccess"}, "reasoningEffort": "high",
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "turn/start":
 			var params struct {
 				SandboxPolicy struct {
@@ -1307,7 +1307,7 @@ func TestPlannerPreservesUserRuntimeModeForDiagnosticsAndInternalSteerStaysHidde
 					Text string `json:"text"`
 				} `json:"input"`
 			}
-			if raw, err := req.Params.MarshalJSON(); err == nil {
+			if raw := req.Params; len(raw) > 0 {
 				_ = json.Unmarshal(raw, &params)
 			}
 			var combined strings.Builder
@@ -1341,14 +1341,14 @@ func TestPlannerPreservesUserRuntimeModeForDiagnosticsAndInternalSteerStaysHidde
 					})
 				}()
 			}
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "turn/steer":
 			var steerParams struct {
 				Input []struct {
 					Text string `json:"text"`
 				} `json:"input"`
 			}
-			if rawBytes, err := req.Params.MarshalJSON(); err == nil {
+			if rawBytes := req.Params; len(rawBytes) > 0 {
 				_ = json.Unmarshal(rawBytes, &steerParams)
 			}
 			var combined strings.Builder
@@ -1363,18 +1363,17 @@ func TestPlannerPreservesUserRuntimeModeForDiagnosticsAndInternalSteerStaysHidde
 			default:
 			}
 			b, _ := json.Marshal(map[string]any{"turnId": "turn-ro-2"})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		default:
-			return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
 		}
 	}
 
-	proc := appserver.NewProcessFromClient(protocol.NewClient(tr))
 	svc, err := agentsvc.New(agentsvc.Options{
 		StateDir: filepath.Join(tmp, "state"),
 		Version:  "test",
-		ProcessFactory: func(context.Context) (*appserver.Process, string, error) {
-			return proc, "/opt/homebrew/bin/codex", nil
+		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
+			return tr, "/opt/homebrew/bin/codex", nil
 		},
 		OnSessionEvent: func(ev agentsvc.SessionEvent) {
 			if ev.Item != nil && ev.Item.Kind == "user" {
@@ -1387,6 +1386,7 @@ func TestPlannerPreservesUserRuntimeModeForDiagnosticsAndInternalSteerStaysHidde
 	if err != nil {
 		t.Fatal(err)
 	}
+	svc.RegisterDriver(codex.NewDriver(codex.Options{Service: svc}))
 	svcRef = svc
 	seedCodexOrchProfiles(t, svc)
 	defer func() {
@@ -1508,7 +1508,7 @@ func TestOrchestratorSuppressesExpectedCodexModelResumeWarning(t *testing.T) {
 		tr       *fakeCodexTransport
 	)
 	tr = &fakeCodexTransport{}
-	tr.onSend = func(_ context.Context, req protocol.Request) (protocol.Response, error) {
+	tr.onSend = func(_ context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
 		switch req.Method {
 		case "thread/start":
 			b, _ := json.Marshal(map[string]any{
@@ -1522,21 +1522,20 @@ func TestOrchestratorSuppressesExpectedCodexModelResumeWarning(t *testing.T) {
 				"model": "gpt-5.4", "modelProvider": "openai",
 				"sandbox": map[string]any{"type": "dangerFullAccess"}, "reasoningEffort": "high",
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		case "turn/start":
 			b, _ := json.Marshal(map[string]any{"turn": map[string]any{"id": "turn-warn-1", "status": "inProgress", "items": []any{}}})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		default:
-			return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
 		}
 	}
 
-	proc := appserver.NewProcessFromClient(protocol.NewClient(tr))
 	svc, err := agentsvc.New(agentsvc.Options{
 		StateDir: filepath.Join(tmp, "state"),
 		Version:  "test",
-		ProcessFactory: func(context.Context) (*appserver.Process, string, error) {
-			return proc, "/opt/homebrew/bin/codex", nil
+		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
+			return tr, "/opt/homebrew/bin/codex", nil
 		},
 		OnSessionEvent: func(ev agentsvc.SessionEvent) {
 			if ev.Type == "warning" {
@@ -1549,6 +1548,7 @@ func TestOrchestratorSuppressesExpectedCodexModelResumeWarning(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	svc.RegisterDriver(codex.NewDriver(codex.Options{Service: svc}))
 	defer func() { _ = svc.Close() }()
 	seedCodexOrchProfiles(t, svc)
 	svc.SetWarmHandoffEnabled(true)

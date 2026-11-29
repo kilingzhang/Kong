@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"kong/internal/agentsvc"
+	"kong/internal/kongrpc"
 )
 
 func TestExternalImportListAndSelectiveSyncRPC(t *testing.T) {
@@ -41,7 +42,7 @@ func TestExternalImportListAndSelectiveSyncRPC(t *testing.T) {
 		}
 	}
 
-	resolved, err := ResolveConfig(Config{StateDir: stateDir})
+	resolved, err := kongrpc.ResolveConfig(kongrpc.Config{StateDir: stateDir})
 	if err != nil {
 		t.Fatalf("ResolveConfig: %v", err)
 	}

@@ -9,11 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
 	"kong/internal/clientcache"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"kong/internal/testpreview"
 	"kong/locales"
 )
@@ -21,14 +20,14 @@ import (
 func TestHistoryImportSettingsImportsSelectedProject(t *testing.T) {
 	nowSec := time.Now().Unix()
 	var repoDir string
-	h := newAgentTestHarness(t, func(tr *testMockTransport, req protocol.Request) (protocol.Response, error) {
+	h := newAgentTestHarness(t, func(tr *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
 		if req.Method == "thread/list" {
 			var p struct {
 				Archived *bool `json:"archived"`
 			}
 			_ = json.Unmarshal(req.Params, &p)
 			if p.Archived != nil && *p.Archived {
-				return protocol.Response{ID: req.ID, Result: json.RawMessage(`{"data":[]}`)}, nil
+				return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{"data":[]}`)}, nil
 			}
 			b, _ := json.Marshal(map[string]any{
 				"data": []any{
@@ -68,9 +67,9 @@ func TestHistoryImportSettingsImportsSelectedProject(t *testing.T) {
 					},
 				},
 			})
-			return protocol.Response{ID: req.ID, Result: b}, nil
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
 		}
-		return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
 	})
 	repoDir = h.repoDir
 	a := newApp()
@@ -338,7 +337,7 @@ func (a *app) historyImportRun() {
 
 func TestAgentAddProjectOmittedIndexBindsPaneImmediately(t *testing.T) {
 	a := newApp()
-	a.server.cfg = kongd.Config{StateDir: t.TempDir()}
+	a.server.cfg = kongrpc.Config{StateDir: t.TempDir()}
 	defer a.shutdownRemoteHub()
 
 	fg := newFakeGateway("host:local")
@@ -388,7 +387,7 @@ func TestAgentAddProjectOmittedIndexBindsPaneImmediately(t *testing.T) {
 
 func TestMeshNodeEventAgentIndexDeltaPersistsClientCache(t *testing.T) {
 	a := newApp()
-	a.server.cfg = kongd.Config{StateDir: t.TempDir()}
+	a.server.cfg = kongrpc.Config{StateDir: t.TempDir()}
 	defer a.shutdownRemoteHub()
 
 	dbPath := filepath.Join(t.TempDir(), clientcache.FileName)
@@ -397,10 +396,10 @@ func TestMeshNodeEventAgentIndexDeltaPersistsClientCache(t *testing.T) {
 
 	const sid = "host:magic"
 	a.gw.nodes[sid] = &meshNodeState{
-		Summary: kongd.MeshNodeSummary{ID: sid, InstanceID: "magic-inst-1", Online: true},
+		Summary: kongrpc.MeshNodeSummary{ID: sid, InstanceID: "magic-inst-1", Online: true},
 		inMesh:  true,
 		serverConnState: serverConnState{
-			record:     kongd.HostRecord{ID: sid, Label: "kong-build-pc"},
+			record:     kongrpc.HostRecord{ID: sid, Label: "kong-build-pc"},
 			connected:  true,
 			gen:        1,
 			agentIndex: qualifyAgentIndex(sid, agentsvc.IndexSnapshot{Revision: 10, Projects: []agentsvc.Project{{ID: "proj-1", Name: "07", RootPath: `C:\Users\dev`}}}),
@@ -416,7 +415,7 @@ func TestMeshNodeEventAgentIndexDeltaPersistsClientCache(t *testing.T) {
 			{ID: "proj-2", Name: "DeepFace", RootPath: `F:\DeepFace`},
 		},
 	})
-	a.handleMeshNodeEvent(sid, kongd.SequencedEvent{Seq: 1, Type: "agent_index_delta", Data: deltaRaw})
+	a.handleMeshNodeEvent(sid, kongrpc.SequencedEvent{Seq: 1, Type: "agent_index_delta", Data: deltaRaw})
 
 	deadline := time.Now().Add(4 * time.Second)
 	for {
@@ -441,7 +440,7 @@ func TestMeshNodeEventAgentIndexDeltaPersistsClientCache(t *testing.T) {
 
 func TestSettingsTargetAcceptsMeshNodeID(t *testing.T) {
 	a := newApp()
-	a.applyMeshNodesSnapshot([]kongd.MeshNodeSummary{
+	a.applyMeshNodesSnapshot([]kongrpc.MeshNodeSummary{
 		{ID: "self", HostID: "hostid-local", IsIngress: true, IsLocalMachine: true, Online: true},
 		{ID: "host:magic", HostID: "hostid-magic", Label: "kong-build-pc", Online: true},
 	})

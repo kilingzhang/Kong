@@ -4,15 +4,12 @@ package agentsvc
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 )
 
 const (
@@ -161,45 +158,6 @@ func (s *Service) sampleWarmThreadHandoff(
 		})
 	}
 	return s.sampleProviderDriverThreadHandoff(ctx, drv, sess, cwd, prevBinding, crossAgentHandoffPrompt)
-}
-
-func (s *Service) sampleCodexThreadHandoff(ctx context.Context, threadID, prompt string) (string, error) {
-	if !s.ProtocolProfile().SupportsPromptSuggestion {
-		return "", errors.New("codex runtime does not support side-effect-free thread/sample")
-	}
-	proc, _, ok := s.currentProc()
-	if !ok || proc == nil || proc.Client == nil {
-		return "", errors.New("codex process unavailable")
-	}
-	paramsBytes, err := json.Marshal(threadSampleParams{
-		ThreadID: threadID,
-		Prompt:   prompt,
-		Effort:   "low",
-	})
-	if err != nil {
-		return "", err
-	}
-	reqID := fmt.Sprintf("kong-handoff-%d", s.turnRT.titleSeq.Add(1))
-	resp, err := proc.Client.Send(ctx, protocol.Request{
-		JSONRPC: "2.0",
-		ID:      protocol.RequestID{Value: reqID},
-		Method:  "thread/sample",
-		Params:  paramsBytes,
-	})
-	if err != nil {
-		return "", err
-	}
-	if len(resp.Result) == 0 {
-		return "", errors.New("empty thread/sample response")
-	}
-	var decoded threadSampleResponse
-	if err := json.Unmarshal(resp.Result, &decoded); err != nil {
-		return "", err
-	}
-	if decoded.Text == nil || strings.TrimSpace(*decoded.Text) == "" {
-		return "", errors.New("empty thread/sample text")
-	}
-	return strings.TrimSpace(*decoded.Text), nil
 }
 
 func (s *Service) sampleProviderDriverThreadHandoff(

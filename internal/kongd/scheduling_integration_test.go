@@ -27,6 +27,7 @@ import (
 	"kong/internal/agentsvc/ctrlmcp"
 	"kong/internal/agentsvc/sched/orchestrator"
 	"kong/internal/agentsvc/sched/swarm"
+	"kong/internal/kongrpc"
 )
 
 // --- Deterministic Mock ProviderDriver & WorktreeManager for 3-Layer Integration Tests ---
@@ -498,12 +499,12 @@ func (m *mockWorktreeManager) ReleasedLeaseIDs() []string {
 
 // spyHookChain wraps a real HookChainRunner to prove zero hook invocations in default single-model mode.
 type spyHookChain struct {
-	inner            agentsvc.HookChain
-	beforeCount      atomic.Int64
-	approvalCount    atomic.Int64
-	stepCount        atomic.Int64
-	settledCount     atomic.Int64
-	resetCount       atomic.Int64
+	inner         agentsvc.HookChain
+	beforeCount   atomic.Int64
+	approvalCount atomic.Int64
+	stepCount     atomic.Int64
+	settledCount  atomic.Int64
+	resetCount    atomic.Int64
 }
 
 func (s *spyHookChain) Register(mod agentsvc.SchedulerModule) { s.inner.Register(mod) }
@@ -564,7 +565,7 @@ func newTestSchedulingServer(
 		drivers[agentsvc.DriverClaude] = claudeDrv
 	}
 
-	srv, err := NewServer(Config{
+	srv, err := NewServer(kongrpc.Config{
 		StateDir:        stateDir,
 		SocketPath:      filepath.Join(stateDir, "s.sock"),
 		AllowAnonymous:  true,
@@ -587,7 +588,7 @@ func newTestSchedulingServer(
 	return srv, proj.ID, projDir
 }
 
-func callRPCJSON(t *testing.T, srv *Server, method string, params any, out any) *APIError {
+func callRPCJSON(t *testing.T, srv *Server, method string, params any, out any) *kongrpc.APIError {
 	t.Helper()
 	var payload json.RawMessage
 	if params != nil {
@@ -1249,11 +1250,11 @@ func TestSchedulingIntegration_ThreeLayerGoalOrchestratorSwarm(t *testing.T) {
 	var deltaMu sync.Mutex
 	var receivedDeltas []SwarmBoardDeltaNotification
 	var receivedDeltaBytes []int
-	wsClient, err := ConnectControl(context.Background(), ClientOptions{
-		Endpoint:    UnixEndpoint(srv.cfg.SocketPath),
+	wsClient, err := kongrpc.ConnectControl(context.Background(), kongrpc.ClientOptions{
+		Endpoint:    kongrpc.UnixEndpoint(srv.cfg.SocketPath),
 		ClientLabel: "test-swarm-ui",
 		ClientKind:  "app",
-		OnEvent: func(ev SequencedEvent) {
+		OnEvent: func(ev kongrpc.SequencedEvent) {
 			if ev.Type == "agent/swarmBoardDelta" {
 				var notif SwarmBoardDeltaNotification
 				if json.Unmarshal(ev.Data, &notif) == nil {
@@ -1472,7 +1473,7 @@ func TestSchedulingIntegration_ThreeLayerGoalOrchestratorSwarm(t *testing.T) {
 			"session_id": coordSessID,
 			"after_seq":  cursor,
 		})
-		var apiErr *APIError
+		var apiErr *kongrpc.APIError
 		rawDelta, apiErr = srv.dispatchAgentMethod(context.Background(), nil, "agent.swarm.board.delta", payload)
 		if apiErr != nil {
 			t.Fatalf("agent.swarm.board.delta page %d: %v", pages, apiErr)
@@ -1694,7 +1695,7 @@ func TestSchedulingIntegration_CleanShutdownNoLeakedSocketsOrGoroutines(t *testi
 
 	stateDir := t.TempDir()
 	projDir := t.TempDir()
-	srv, err := NewServer(Config{
+	srv, err := NewServer(kongrpc.Config{
 		StateDir:       stateDir,
 		SocketPath:     filepath.Join(stateDir, "s.sock"),
 		AllowAnonymous: true,
@@ -2215,7 +2216,7 @@ func TestSchedulingIntegration_ReusedSessionPreservesLiveMCPTokenAndIgnoresUnver
 	scrubLiveKongEnv(t)
 	stateDir := t.TempDir()
 	projDir := t.TempDir()
-	srv, err := NewServer(Config{
+	srv, err := NewServer(kongrpc.Config{
 		StateDir:       stateDir,
 		SocketPath:     filepath.Join(stateDir, "s.sock"),
 		AllowAnonymous: true,
@@ -2348,7 +2349,7 @@ func TestSchedulingIntegration_ACPAntigravityLiveProviderSessionInterruptSteerHy
 	scrubLiveKongEnv(t)
 	stateDir := t.TempDir()
 	projDir := t.TempDir()
-	srv, err := NewServer(Config{
+	srv, err := NewServer(kongrpc.Config{
 		StateDir:       stateDir,
 		SocketPath:     filepath.Join(stateDir, "s.sock"),
 		AllowAnonymous: true,

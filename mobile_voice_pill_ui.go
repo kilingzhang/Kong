@@ -311,6 +311,7 @@ func (a *app) navigateToVoiceBlock(voiceBlockID string) {
 		w.FocusedBlockID = voiceBlockID
 	}
 	a.agent.mediaModals.voice.floatingExpanded = false
+	a.markVisibleActiveSessionRead()
 	a.invalidateAllWindows()
 }
 

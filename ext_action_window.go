@@ -7,7 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 )
 
 type extensionActionWindowKey struct {
@@ -18,7 +18,7 @@ type extensionActionWindowKey struct {
 // Like Settings, it is an ordinary window that remembers its place and never
 // takes the whole screen: opening it while the main window is in full screen
 // shows it above the main window instead of going full screen with it.
-func extensionActionWindowOptions(pluginID string, action kongd.ExtensionSidebarAction) mygo.WindowOptions {
+func extensionActionWindowOptions(pluginID string, action kongrpc.ExtensionSidebarAction) mygo.WindowOptions {
 	return mygo.WindowOptions{
 		Title: action.Label, Width: 1040, Height: 720, MinWidth: 420, MinHeight: 320,
 		DisableFullScreen: true,
@@ -26,13 +26,13 @@ func extensionActionWindowOptions(pluginID string, action kongd.ExtensionSidebar
 	}
 }
 
-func (a *app) extensionActionRegistered(pluginID string, action kongd.ExtensionSidebarAction) bool {
+func (a *app) extensionActionRegistered(pluginID string, action kongrpc.ExtensionSidebarAction) bool {
 	ext, ok := a.installedExtensionByID(pluginID)
 	return ok && ext.Record.Enabled && ext.Manifest != nil && ext.Manifest.UI != nil &&
 		slices.Contains(ext.Manifest.UI.SidebarActions, action)
 }
 
-func (a *app) openExtensionActionWindow(pluginID string, action kongd.ExtensionSidebarAction) {
+func (a *app) openExtensionActionWindow(pluginID string, action kongrpc.ExtensionSidebarAction) {
 	if !a.canOpenInLocalHostShell(localServerID) || !a.extensionActionRegistered(pluginID, action) {
 		return
 	}

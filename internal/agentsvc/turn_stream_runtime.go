@@ -3,7 +3,6 @@
 package agentsvc
 
 import (
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -84,6 +83,10 @@ func cloneTurnItem(it TurnItem) TurnItem {
 	}
 	cp.ArtifactCard = it.ArtifactCard.Clone()
 	cp.ExtensionEvent = it.ExtensionEvent.Clone()
+	if it.AnsweredInput != nil {
+		recCopy := cloneAnsweredInputRecord(*it.AnsweredInput)
+		cp.AnsweredInput = &recCopy
+	}
 	return cp
 }
 
@@ -237,7 +240,7 @@ func (st *sessionStreamState) noteLiveEventLocked(ev SessionEvent) {
 			if ev.Status != "" {
 				li.item.Kind = ev.Status
 			} else if li.item.Kind == "" {
-				if li.item.Phase == string(protocol.MessagePhaseCommentary) {
+				if li.item.Phase == "commentary" {
 					li.item.Kind = "commentary"
 				} else {
 					li.item.Kind = "assistant"
@@ -476,6 +479,7 @@ func (s *Service) deliverSessionEvent(ev SessionEvent) {
 	}
 
 	if ev.SessionID != "" {
+		s.stallMonitor.noteSessionEvent(ev)
 		s.streams.streamMu.Lock()
 		st := s.ensureSessionStreamLocked(ev.SessionID)
 		st.lastSeq++
@@ -571,12 +575,12 @@ func (s *Service) activeSessionIDs(now time.Time) map[string]struct{} {
 	}
 	s.sched.schedMu.Unlock()
 
-	if provBg := s.providerBackgroundTaskCountsBySession(); len(provBg) > 0 {
+	if provBg := s.providerBackgroundStatesBySession(); len(provBg) > 0 {
 		if seen == nil {
 			seen = make(map[string]struct{}, len(provBg))
 		}
-		for id, count := range provBg {
-			if count > 0 {
+		for id, st := range provBg {
+			if st.count > 0 || st.wakeupPending {
 				seen[id] = struct{}{}
 			}
 		}

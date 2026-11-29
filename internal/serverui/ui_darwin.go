@@ -14,7 +14,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/i18n"
 
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"kong/locales"
 )
 
@@ -66,13 +66,13 @@ func showConfirm(_ context.Context, title, message string) (bool, error) {
 	return res.Button == 1, nil
 }
 
-func (i *Indicator) show(_ context.Context, summary kongd.RemoteHostIndicatorSummary) error {
+func (i *Indicator) show(_ context.Context, summary kongrpc.RemoteHostIndicatorSummary) error {
 	trayMu.Lock()
 	defer trayMu.Unlock()
 	if tray == nil {
 		icon, err := iconPNG()
 		if err != nil {
-			return kongd.RemoteHostAPIError(kongd.ErrCodeIndicatorUnavailable, "The sharing indicator could not be created.")
+			return kongrpc.RemoteHostAPIError(kongrpc.ErrCodeIndicatorUnavailable, "The sharing indicator could not be created.")
 		}
 		tx := locales.In(i18n.Locale())
 		t, err := mygo.NewTray(mygo.TrayOptions{
@@ -84,7 +84,7 @@ func (i *Indicator) show(_ context.Context, summary kongd.RemoteHostIndicatorSum
 			Menu:           trayMenu(trayOpts, summary),
 		})
 		if err != nil {
-			return kongd.RemoteHostAPIError(kongd.ErrCodeIndicatorUnavailable, "The sharing indicator could not be created.")
+			return kongrpc.RemoteHostAPIError(kongrpc.ErrCodeIndicatorUnavailable, "The sharing indicator could not be created.")
 		}
 		tray = t
 	}
@@ -97,7 +97,7 @@ func (i *Indicator) show(_ context.Context, summary kongd.RemoteHostIndicatorSum
 	return nil
 }
 
-func (i *Indicator) update(summary kongd.RemoteHostIndicatorSummary) {
+func (i *Indicator) update(summary kongrpc.RemoteHostIndicatorSummary) {
 	trayMu.Lock()
 	defer trayMu.Unlock()
 	updateTrayTitle(summary)
@@ -115,7 +115,7 @@ func (i *Indicator) hide() {
 	}
 }
 
-func updateTrayTitle(summary kongd.RemoteHostIndicatorSummary) {
+func updateTrayTitle(summary kongrpc.RemoteHostIndicatorSummary) {
 	if tray == nil {
 		return
 	}
@@ -130,7 +130,7 @@ func updateTrayTitle(summary kongd.RemoteHostIndicatorSummary) {
 	}
 }
 
-func trayMenu(opts Options, summary kongd.RemoteHostIndicatorSummary) *mygo.Menu {
+func trayMenu(opts Options, summary kongrpc.RemoteHostIndicatorSummary) *mygo.Menu {
 	tx := locales.In(i18n.Locale())
 	items := []*mygo.MenuItem{
 		{Label: tx.RemoteHostTrayStatus(), Disabled: true},

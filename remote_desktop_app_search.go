@@ -6,7 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"hash/fnv"
 	"image/png"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"kong/locales"
 	"sort"
 	"strings"
@@ -77,7 +77,7 @@ type rdRunningAppGroup struct {
 	pid       int
 	searchKey string
 	iconPNG   []byte
-	windows   []kongd.RemoteHostWindow
+	windows   []kongrpc.RemoteHostWindow
 }
 
 // rdCanQuitApp matches Snug AppList.canQuit: Finder has no Quit action on macOS
@@ -127,16 +127,16 @@ func rdAppSearchScore(normQuery string, fields ...string) int {
 	return best
 }
 
-func rdKeepWindowOrder(shown []uint32, fresh []kongd.RemoteHostWindow) []kongd.RemoteHostWindow {
+func rdKeepWindowOrder(shown []uint32, fresh []kongrpc.RemoteHostWindow) []kongrpc.RemoteHostWindow {
 	if len(shown) == 0 || len(fresh) <= 1 {
 		return fresh
 	}
-	byID := make(map[uint32]kongd.RemoteHostWindow, len(fresh))
+	byID := make(map[uint32]kongrpc.RemoteHostWindow, len(fresh))
 	for _, w := range fresh {
 		byID[w.ID] = w
 	}
 	seen := make(map[uint32]struct{}, len(shown))
-	out := make([]kongd.RemoteHostWindow, 0, len(fresh))
+	out := make([]kongrpc.RemoteHostWindow, 0, len(fresh))
 	for _, id := range shown {
 		if w, ok := byID[id]; ok {
 			out = append(out, w)
@@ -181,7 +181,7 @@ func rdKeepAppGroupOrder(shown []string, shownWins map[string][]uint32, fresh []
 // rdIsSystemDaemonWindow filters macOS non-app system UI daemons (widgets,
 // wallpaper, input switcher, menu bar, dock) as client-side defense-in-depth
 // even when connected to an older Kong Server build.
-func rdIsSystemDaemonWindow(w kongd.RemoteHostWindow) bool {
+func rdIsSystemDaemonWindow(w kongrpc.RemoteHostWindow) bool {
 	bid := strings.ToLower(strings.TrimSpace(w.BundleID))
 	switch bid {
 	case "com.apple.notificationcenterui",
@@ -217,17 +217,17 @@ func rdIsSystemDaemonWindow(w kongd.RemoteHostWindow) bool {
 // open windows after windowed apps, locks visual order while the library is open
 // (Snug AppList.keepingOrder), and scores search queries (prefix before contains).
 func rdGroupRunningWindowsOrdered(
-	windows []kongd.RemoteHostWindow,
-	apps []kongd.RemoteHostApp,
+	windows []kongrpc.RemoteHostWindow,
+	apps []kongrpc.RemoteHostApp,
 	query string,
 	shownOrder []string,
 	shownWinOrder map[string][]uint32,
 	orderLocked bool,
 ) []rdRunningAppGroup {
 	normQ := rdNormalizeSearch(query)
-	appByBundle := make(map[string]kongd.RemoteHostApp, len(apps))
-	appByPID := make(map[int]kongd.RemoteHostApp, len(apps))
-	appByName := make(map[string]kongd.RemoteHostApp, len(apps))
+	appByBundle := make(map[string]kongrpc.RemoteHostApp, len(apps))
+	appByPID := make(map[int]kongrpc.RemoteHostApp, len(apps))
+	appByName := make(map[string]kongrpc.RemoteHostApp, len(apps))
 	runningBundles := make(map[string]bool)
 	runningPIDs := make(map[int]bool)
 	hasRunningApps := false
@@ -272,7 +272,7 @@ func rdGroupRunningWindowsOrdered(
 		if appName == "" {
 			continue
 		}
-		var meta kongd.RemoteHostApp
+		var meta kongrpc.RemoteHostApp
 		if w.BundleID != "" {
 			meta = appByBundle[strings.ToLower(w.BundleID)]
 		}
@@ -368,10 +368,10 @@ func rdGroupRunningWindowsOrdered(
 	return out
 }
 
-func rdFilterAllApps(apps []kongd.RemoteHostApp, query string) []kongd.RemoteHostApp {
+func rdFilterAllApps(apps []kongrpc.RemoteHostApp, query string) []kongrpc.RemoteHostApp {
 	normQ := rdNormalizeSearch(query)
 	type scoredApp struct {
-		app   kongd.RemoteHostApp
+		app   kongrpc.RemoteHostApp
 		score int
 	}
 	scored := make([]scoredApp, 0, len(apps))
@@ -387,7 +387,7 @@ func rdFilterAllApps(apps []kongd.RemoteHostApp, query string) []kongd.RemoteHos
 			return scored[i].score > scored[j].score
 		})
 	}
-	out := make([]kongd.RemoteHostApp, len(scored))
+	out := make([]kongrpc.RemoteHostApp, len(scored))
 	for i, s := range scored {
 		out[i] = s.app
 	}
@@ -410,7 +410,7 @@ func rdOrderGroupActiveWindowFirst(grp rdRunningAppGroup, activeID uint32) rdRun
 	if idx <= 0 {
 		return grp
 	}
-	reordered := make([]kongd.RemoteHostWindow, 0, len(grp.windows))
+	reordered := make([]kongrpc.RemoteHostWindow, 0, len(grp.windows))
 	reordered = append(reordered, grp.windows[idx])
 	for i, w := range grp.windows {
 		if i != idx {
@@ -423,13 +423,13 @@ func rdOrderGroupActiveWindowFirst(grp rdRunningAppGroup, activeID uint32) rdRun
 
 type rdAppLetterGroup struct {
 	Letter string
-	Apps   []kongd.RemoteHostApp
+	Apps   []kongrpc.RemoteHostApp
 }
 
 // rdAppSortLetter extracts the uppercase ASCII initial (A..Z or #) from the
 // leading Mandarin-Pinyin token in SearchKey (falling back to Name), matching
 // Snug AppList.grouped.
-func rdAppSortLetter(ap kongd.RemoteHostApp) string {
+func rdAppSortLetter(ap kongrpc.RemoteHostApp) string {
 	src := strings.TrimSpace(ap.SearchKey)
 	if fields := strings.Fields(src); len(fields) > 0 {
 		src = fields[0]
@@ -450,8 +450,8 @@ func rdAppSortLetter(ap kongd.RemoteHostApp) string {
 }
 
 // rdGroupAppsByLetter groups apps alphabetically A..Z with "#" last (Snug AppList.grouped).
-func rdGroupAppsByLetter(apps []kongd.RemoteHostApp) []rdAppLetterGroup {
-	buckets := map[string][]kongd.RemoteHostApp{}
+func rdGroupAppsByLetter(apps []kongrpc.RemoteHostApp) []rdAppLetterGroup {
+	buckets := map[string][]kongrpc.RemoteHostApp{}
 	for _, ap := range apps {
 		l := rdAppSortLetter(ap)
 		buckets[l] = append(buckets[l], ap)
@@ -489,21 +489,21 @@ func rdGroupAppsByLetter(apps []kongd.RemoteHostApp) []rdAppLetterGroup {
 }
 
 type rdSearchResult struct {
-	Apps    []kongd.RemoteHostApp
-	Windows []kongd.RemoteHostWindow
+	Apps    []kongrpc.RemoteHostApp
+	Windows []kongrpc.RemoteHostWindow
 }
 
 // rdSearchAppsAndWindows matches Snug AppList.search: searches BOTH installed apps
 // AND running apps not in standard /Applications directories (e.g. dev builds /
 // Downloads apps), plus matching window titles, scoring prefix matches ahead of contains.
-func rdSearchAppsAndWindows(query string, installed []kongd.RemoteHostApp, windows []kongd.RemoteHostWindow) rdSearchResult {
+func rdSearchAppsAndWindows(query string, installed []kongrpc.RemoteHostApp, windows []kongrpc.RemoteHostWindow) rdSearchResult {
 	normQ := rdNormalizeSearch(query)
 	if normQ == "" {
 		return rdSearchResult{}
 	}
 	seenBundles := make(map[string]bool, len(installed))
 	seenPIDs := make(map[int]bool, len(installed))
-	candidates := make([]kongd.RemoteHostApp, 0, len(installed)+8)
+	candidates := make([]kongrpc.RemoteHostApp, 0, len(installed)+8)
 	runningBundles := make(map[string]bool)
 	runningPIDs := make(map[int]bool)
 	hasRunningApps := false
@@ -550,7 +550,7 @@ func rdSearchAppsAndWindows(query string, installed []kongd.RemoteHostApp, windo
 		if w.PID > 0 {
 			seenPIDs[w.PID] = true
 		}
-		candidates = append(candidates, kongd.RemoteHostApp{
+		candidates = append(candidates, kongrpc.RemoteHostApp{
 			Name:     name,
 			BundleID: w.BundleID,
 			Running:  true,
@@ -558,7 +558,7 @@ func rdSearchAppsAndWindows(query string, installed []kongd.RemoteHostApp, windo
 		})
 	}
 	apps := rdFilterAllApps(candidates, query)
-	var matchedWins []kongd.RemoteHostWindow
+	var matchedWins []kongrpc.RemoteHostWindow
 	for _, w := range windows {
 		if w.Width < 80 || w.Height < 60 || rdIsSystemDaemonWindow(w) {
 			continue

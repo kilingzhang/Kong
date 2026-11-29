@@ -688,10 +688,10 @@ chmod +x %q
 	}
 	defer svc.Close()
 
-	waitExt := func(driver string, pred func(CodexBinaryState) bool) CodexBinaryState {
+	waitExt := func(driver string, pred func(ProviderBinaryState) bool) ProviderBinaryState {
 		t.Helper()
 		deadline := time.Now().Add(5 * time.Second)
-		var last CodexBinaryState
+		var last ProviderBinaryState
 		for time.Now().Before(deadline) {
 			st, err := svc.ExternalCLIBinaryStatus(context.Background(), driver)
 			if err != nil {
@@ -730,7 +730,7 @@ chmod +x %q
 	if _, err := svc.StartExternalCLIBinaryUpdate(context.Background(), EngineClaude); err != nil {
 		t.Fatal(err)
 	}
-	waitExt(EngineClaude, func(st CodexBinaryState) bool {
+	waitExt(EngineClaude, func(st ProviderBinaryState) bool {
 		return st.Phase == BinaryPhaseSucceeded && st.InstalledVersion == "2.0.80"
 	})
 
@@ -742,7 +742,7 @@ chmod +x %q
 	if _, err := svc.StartExternalCLIBinaryUpdate(context.Background(), EngineOpenCode); err != nil {
 		t.Fatal(err)
 	}
-	waitExt(EngineOpenCode, func(st CodexBinaryState) bool {
+	waitExt(EngineOpenCode, func(st ProviderBinaryState) bool {
 		return st.Phase == BinaryPhaseSucceeded && st.InstalledVersion == "1.2.12"
 	})
 	if gotHome, _ := os.ReadFile(openCodeHomeLog); !sameBinaryPath(string(gotHome), homeDir) {
@@ -757,7 +757,7 @@ chmod +x %q
 	if _, err := svc.StartExternalCLIBinaryUpdate(context.Background(), EngineGrok); err != nil {
 		t.Fatal(err)
 	}
-	waitExt(EngineGrok, func(st CodexBinaryState) bool {
+	waitExt(EngineGrok, func(st ProviderBinaryState) bool {
 		return st.Phase == BinaryPhaseSucceeded && st.InstalledVersion == "0.1.9"
 	})
 	realGrokHome := grokHome
@@ -773,12 +773,12 @@ chmod +x %q
 	if _, err := svc.StartExternalCLIBinaryInstall(context.Background(), EnginePi); err != nil {
 		t.Fatalf("StartExternalCLIBinaryInstall(pi): %v", err)
 	}
-	waitExt(EnginePi, func(st CodexBinaryState) bool {
+	waitExt(EnginePi, func(st ProviderBinaryState) bool {
 		return st.Phase == BinaryPhaseSucceeded && st.Installed && st.InstalledVersion == "0.52.0"
 	})
 	_ = svc.ConfigureExternalCLISharedPolicy(context.Background(), BinaryUpdatePolicyAuto, 2)
 	_ = svc.MaybeAutoCheckExternalCLIBinaries(context.Background(), true)
-	waitExt(EnginePi, func(st CodexBinaryState) bool {
+	waitExt(EnginePi, func(st ProviderBinaryState) bool {
 		return st.Phase == BinaryPhaseSucceeded && st.InstalledVersion == "0.53.0" && !st.UpdateAvailable
 	})
 }

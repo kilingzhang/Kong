@@ -16,7 +16,7 @@ import (
 	"sync"
 	"time"
 
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 )
 
 type iosDeviceInfo struct {
@@ -62,14 +62,14 @@ type iosArchivePayload struct {
 }
 
 type discoveredIOSRoute struct {
-	Device      iosDeviceInfo
-	IsLocal     bool
-	HostLabel   string
-	HostID      string
-	Endpoint    string
-	StateDir    string
-	Client      *kongd.Client
-	ProbeErr    string
+	Device    iosDeviceInfo
+	IsLocal   bool
+	HostLabel string
+	HostID    string
+	Endpoint  string
+	StateDir  string
+	Client    *kongrpc.Client
+	ProbeErr  string
 }
 
 // parseDevicectlDevicesJSON extracts reachable paired physical iOS devices from
@@ -78,8 +78,8 @@ func parseDevicectlDevicesJSON(raw []byte, explicit []string) ([]iosDeviceInfo, 
 	var payload struct {
 		Result struct {
 			Devices []struct {
-				Identifier           string `json:"identifier"`
-				HardwareProperties   struct {
+				Identifier         string `json:"identifier"`
+				HardwareProperties struct {
 					Reality       string `json:"reality"`
 					Platform      string `json:"platform"`
 					UDID          string `json:"udid"`
@@ -512,8 +512,8 @@ func installIOSViaRemoteHost(route discoveredIOSRoute, payload iosArchivePayload
 	}
 
 	readCtx, cancelRead := context.WithTimeout(context.Background(), 10*time.Second)
-	outFile, _ := route.Client.FSRead(readCtx, kongd.FSReadInput{Path: outPath, Limit: 64 << 10})
-	errFile, _ := route.Client.FSRead(readCtx, kongd.FSReadInput{Path: errPath, Limit: 64 << 10})
+	outFile, _ := route.Client.FSRead(readCtx, kongrpc.FSReadInput{Path: outPath, Limit: 64 << 10})
+	errFile, _ := route.Client.FSRead(readCtx, kongrpc.FSReadInput{Path: errPath, Limit: 64 << 10})
 	cancelRead()
 
 	cleanupScript := fmt.Sprintf("rm -f %s %s", shellQuote(outPath), shellQuote(errPath))
@@ -558,7 +558,7 @@ func pushIOSAcrossMesh(
 
 	type hostConn struct {
 		label  string
-		client *kongd.Client
+		client *kongrpc.Client
 	}
 	var (
 		mu         sync.Mutex
@@ -635,7 +635,7 @@ func pushIOSAcrossMesh(
 			var devs []iosDeviceInfo
 			if runErr == nil && exitCode == 0 {
 				readCtx, cancelRead := context.WithTimeout(context.Background(), 10*time.Second)
-				resFile, rfErr := client.FSRead(readCtx, kongd.FSReadInput{Path: resPath, Limit: 2 << 20})
+				resFile, rfErr := client.FSRead(readCtx, kongrpc.FSReadInput{Path: resPath, Limit: 2 << 20})
 				cancelRead()
 				if rfErr == nil && resFile.Content != "" {
 					devs, _ = parseDevicectlDevicesJSON([]byte(resFile.Content), explicitDevices)

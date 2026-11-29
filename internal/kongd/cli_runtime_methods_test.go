@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/kongrpc"
 )
 
 func TestCLIRuntimeAndKongCLIManagementRPC(t *testing.T) {
@@ -73,7 +74,7 @@ func TestCLIRuntimeAndKongCLIManagementRPC(t *testing.T) {
 	defer os.RemoveAll(stateDir)
 	sockPath := filepath.Join(stateDir, "s.sock")
 
-	srv, err := NewServer(Config{
+	srv, err := NewServer(kongrpc.Config{
 		StateDir:       stateDir,
 		SocketPath:     sockPath,
 		Endpoint:       "unix://" + sockPath,
@@ -103,8 +104,8 @@ func TestCLIRuntimeAndKongCLIManagementRPC(t *testing.T) {
 	var evMu sync.Mutex
 	var kongEvents int
 	var extEvents int
-	cl, _, err := Connect(ctx, ClientOptions{
-		Config: Config{
+	cl, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
+		Config: kongrpc.Config{
 			StateDir:   stateDir,
 			SocketPath: sockPath,
 			Endpoint:   "unix://" + sockPath,
@@ -112,7 +113,7 @@ func TestCLIRuntimeAndKongCLIManagementRPC(t *testing.T) {
 		Endpoint:   "unix://" + sockPath,
 		ClientKind: "ui",
 		AutoStart:  false,
-		OnEvent: func(ev SequencedEvent) {
+		OnEvent: func(ev kongrpc.SequencedEvent) {
 			evMu.Lock()
 			switch ev.Type {
 			case "kong_cli_changed":
@@ -142,7 +143,7 @@ func TestCLIRuntimeAndKongCLIManagementRPC(t *testing.T) {
 		t.Fatalf("expected uninstalled Kong CLI over RPC, got %+v", kSt)
 	}
 
-	var listMap map[string]agentsvc.CodexBinaryState
+	var listMap map[string]agentsvc.ProviderBinaryState
 	if _, err := cl.Call(ctx, "provider.binary.list", nil, &listMap); err != nil {
 		t.Fatalf("provider.binary.list: %v", err)
 	}
@@ -150,7 +151,7 @@ func TestCLIRuntimeAndKongCLIManagementRPC(t *testing.T) {
 		t.Fatalf("unexpected claude state in list: %+v", listMap[agentsvc.EngineClaude])
 	}
 
-	var cSt agentsvc.CodexBinaryState
+	var cSt agentsvc.ProviderBinaryState
 	if _, err := cl.Call(ctx, "provider.binary.check_updates", map[string]any{"driver": "claude"}, &cSt); err != nil {
 		t.Fatalf("provider.binary.check_updates(claude): %v", err)
 	}
@@ -158,7 +159,7 @@ func TestCLIRuntimeAndKongCLIManagementRPC(t *testing.T) {
 		t.Fatalf("expected claude update 2.0.81 available, got %+v", cSt)
 	}
 
-	var uninstallSt agentsvc.CodexBinaryState
+	var uninstallSt agentsvc.ProviderBinaryState
 	if _, err := cl.Call(ctx, "provider.binary.uninstall", map[string]any{"driver": "claude"}, &uninstallSt); err != nil {
 		t.Fatalf("provider.binary.uninstall(claude): %v", err)
 	}

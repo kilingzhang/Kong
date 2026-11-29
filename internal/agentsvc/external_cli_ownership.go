@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"kong/internal/pathfmt"
 	"net/http"
 	"net/url"
 	"os"
@@ -23,7 +24,7 @@ import (
 func (s *Service) resolveExternalCLICandidate(
 	ctx context.Context,
 	drv string,
-	cfg CodexBinaryConfig,
+	cfg ProviderBinaryConfig,
 	baseEnv []string,
 	mergedPath string,
 ) extResolvedCandidate {
@@ -665,7 +666,7 @@ func readClaudeAutoUpdatesChannel(baseEnv []string) string {
 		var doc struct {
 			AutoUpdatesChannel string `json:"autoUpdatesChannel"`
 		}
-		if unmarshalLenientJSON(data, &doc) == nil {
+		if pathfmt.UnmarshalLenientJSON(data, &doc) == nil {
 			switch strings.ToLower(strings.TrimSpace(doc.AutoUpdatesChannel)) {
 			case "stable":
 				channel = "stable"
@@ -795,10 +796,10 @@ func (s *Service) invalidateAllExtCLIProbeCache() {
 	s.extCLI.probes.Clear()
 }
 
-func (s *Service) buildExternalCLIStateLocked(ctx context.Context, drv string, baseEnv []string, mergedPath string) CodexBinaryState {
+func (s *Service) buildExternalCLIStateLocked(ctx context.Context, drv string, baseEnv []string, mergedPath string) ProviderBinaryState {
 	rt := s.extCLI.runtimes[drv]
 	if rt == nil {
-		return CodexBinaryState{Driver: drv, Phase: BinaryPhaseIdle}
+		return ProviderBinaryState{Driver: drv, Phase: BinaryPhaseIdle}
 	}
 	cfg := rt.Config
 	cfg.UpdatePolicy = s.extCLI.updatePolicy
@@ -836,7 +837,7 @@ func (s *Service) buildExternalCLIStateLocked(ctx context.Context, drv string, b
 		}
 	}
 
-	return CodexBinaryState{
+	return ProviderBinaryState{
 		Driver:             drv,
 		Config:             cfg,
 		Installed:          cand.Valid,
@@ -869,7 +870,7 @@ func (s *Service) buildExternalCLIStateLocked(ctx context.Context, drv string, b
 	}
 }
 
-func (s *Service) maybeBroadcastExternalCLIState(st CodexBinaryState) {
+func (s *Service) maybeBroadcastExternalCLIState(st ProviderBinaryState) {
 	if s.extCLI.onStateChanged == nil || st.Driver == "" {
 		return
 	}

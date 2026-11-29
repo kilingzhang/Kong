@@ -77,3 +77,10 @@ func (s *Service) recordClearedResourceTurn(sessionID, turnID string) {
 	group := EngineForProfile(ExecutionProfile{Driver: binding.Driver, ProviderInstanceID: binding.ProviderInstanceID})
 	s.recordResourceSessionEvent(group, SessionEvent{Type: "turn_completed", SessionID: sessionID, TurnID: turnID})
 }
+
+// EmitResourceEvent forwards a lifecycle event to the configured resource diagnostic sink.
+func (s *Service) EmitResourceEvent(ev resourcediag.Event) {
+	if s != nil && s.resourceEvent != nil {
+		s.resourceEvent(ev)
+	}
+}

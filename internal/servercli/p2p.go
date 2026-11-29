@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"kong/internal/transport/relay"
 )
 
@@ -53,14 +54,14 @@ func ensureBundledIrohLib() {
 }
 
 type p2pClientDependencies struct {
-	dial func(ctx context.Context, opts kongd.IrohDialOptions) (kongd.P2PDialResult, error)
+	dial func(ctx context.Context, opts kongrpc.IrohDialOptions) (kongrpc.P2PDialResult, error)
 }
 
 func defaultP2PClientDependencies() p2pClientDependencies {
 	return p2pClientDependencies{
-		dial: func(ctx context.Context, opts kongd.IrohDialOptions) (kongd.P2PDialResult, error) {
+		dial: func(ctx context.Context, opts kongrpc.IrohDialOptions) (kongrpc.P2PDialResult, error) {
 			ensureBundledIrohLib()
-			return kongd.DialIrohP2P(ctx, nil, opts)
+			return kongrpc.DialIrohP2P(ctx, nil, opts)
 		},
 	}
 }
@@ -68,14 +69,14 @@ func defaultP2PClientDependencies() p2pClientDependencies {
 // configureP2PClientOptions attaches the Iroh hybrid P2P dialer for `p2p://<64-hex>`
 // routes and the self-hosted Kong Relay TLS dialer for `relay://<host-id>` routes.
 func configureP2PClientOptions(
-	opts kongd.ClientOptions,
-	localCfg kongd.Config,
+	opts kongrpc.ClientOptions,
+	localCfg kongrpc.Config,
 	selector string,
 	deps p2pClientDependencies,
-) (kongd.ClientOptions, error) {
-	if irohID, _, isP2P := kongd.ParseP2PTarget(opts.Endpoint); isP2P {
+) (kongrpc.ClientOptions, error) {
+	if irohID, _, isP2P := kongrpc.ParseP2PTarget(opts.Endpoint); isP2P {
 		if irohID == "" {
-			return kongd.ClientOptions{}, fmt.Errorf("P2P endpoint %q is not an Iroh endpoint ID; update Kong on the target host", opts.Endpoint)
+			return kongrpc.ClientOptions{}, fmt.Errorf("P2P endpoint %q is not an Iroh endpoint ID; update Kong on the target host", opts.Endpoint)
 		}
 		irohRelayHint := strings.TrimSpace(opts.IrohRelayURL)
 		irohDirectAddrs := append([]string(nil), opts.IrohDirectAddrs...)
@@ -83,7 +84,7 @@ func configureP2PClientOptions(
 			if strings.TrimSpace(opts.BearerToken) == "" {
 				opts.BearerToken = strings.TrimSpace(rec.Token)
 			}
-			if fp, ok := kongd.NormalizeTLSFingerprint(rec.TLSFingerprint); ok && fp != "" {
+			if fp, ok := kongrpc.NormalizeTLSFingerprint(rec.TLSFingerprint); ok && fp != "" {
 				opts.TLSFingerprint = fp
 			}
 			if r := strings.TrimSpace(rec.IrohRelayURL); r != "" {
@@ -99,8 +100,8 @@ func configureP2PClientOptions(
 		if dialFn == nil {
 			dialFn = defaultP2PClientDependencies().dial
 		}
-		opts.P2PDial = func(ctx context.Context) (kongd.P2PDialResult, error) {
-			return dialFn(ctx, kongd.IrohDialOptions{
+		opts.P2PDial = func(ctx context.Context) (kongrpc.P2PDialResult, error) {
+			return dialFn(ctx, kongrpc.IrohDialOptions{
 				EndpointID:  irohID,
 				RelayURL:    irohRelayHint,
 				DirectAddrs: irohDirectAddrs,
@@ -109,37 +110,37 @@ func configureP2PClientOptions(
 		return opts, nil
 	}
 
-	if relayHostID, isRelay := kongd.ParseRelayEndpoint(opts.Endpoint); isRelay {
+	if relayHostID, isRelay := kongrpc.ParseRelayEndpoint(opts.Endpoint); isRelay {
 		rec, found, err := kongd.LookupHostRecord(localCfg.StateDir, selector)
 		if err != nil || !found {
-			return kongd.ClientOptions{}, fmt.Errorf("relay endpoint %q requires a saved host record with relay credentials", opts.Endpoint)
+			return kongrpc.ClientOptions{}, fmt.Errorf("relay endpoint %q requires a saved host record with relay credentials", opts.Endpoint)
 		}
 		if strings.TrimSpace(opts.BearerToken) == "" {
 			opts.BearerToken = strings.TrimSpace(rec.Token)
 		}
-		if fp, ok := kongd.NormalizeTLSFingerprint(rec.TLSFingerprint); ok && fp != "" {
+		if fp, ok := kongrpc.NormalizeTLSFingerprint(rec.TLSFingerprint); ok && fp != "" {
 			opts.TLSFingerprint = fp
 		}
 		if strings.TrimSpace(rec.RelayURL) == "" {
-			return kongd.ClientOptions{}, fmt.Errorf("host %q has no relay_url credential configured", rec.Label)
+			return kongrpc.ClientOptions{}, fmt.Errorf("host %q has no relay_url credential configured", rec.Label)
 		}
 		cfg, pErr := relay.ParseURL(rec.RelayURL)
 		if pErr != nil {
-			return kongd.ClientOptions{}, fmt.Errorf("parse relay_url for %q: %w", rec.Label, pErr)
+			return kongrpc.ClientOptions{}, fmt.Errorf("parse relay_url for %q: %w", rec.Label, pErr)
 		}
 		targetHID := relayHostID
 		if strings.TrimSpace(rec.HostID) != "" {
 			targetHID = strings.TrimSpace(rec.HostID)
 		}
 		pinnedFP := opts.TLSFingerprint
-		opts.P2PDial = func(ctx context.Context) (kongd.P2PDialResult, error) {
-			firstConn, dErr := kongd.DialKongRelayTLS(ctx, cfg, targetHID, pinnedFP)
+		opts.P2PDial = func(ctx context.Context) (kongrpc.P2PDialResult, error) {
+			firstConn, dErr := kongrpc.DialKongRelayTLS(ctx, cfg, targetHID, pinnedFP)
 			if dErr != nil {
-				return kongd.P2PDialResult{}, dErr
+				return kongrpc.P2PDialResult{}, dErr
 			}
 			var mu sync.Mutex
 			cached := firstConn
-			return kongd.P2PDialResult{
+			return kongrpc.P2PDialResult{
 				PathKind: "relay",
 				RawDial: func(sCtx context.Context) (net.Conn, error) {
 					mu.Lock()
@@ -150,7 +151,7 @@ func configureP2PClientOptions(
 						return c, nil
 					}
 					mu.Unlock()
-					return kongd.DialKongRelayTLS(sCtx, cfg, targetHID, pinnedFP)
+					return kongrpc.DialKongRelayTLS(sCtx, cfg, targetHID, pinnedFP)
 				},
 				CloseFn: func() {
 					mu.Lock()

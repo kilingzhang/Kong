@@ -9,7 +9,8 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
+	"kong/internal/client/previewfs"
+	"kong/internal/kongrpc"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -501,7 +502,7 @@ func isValidRemoteStatPath(p string) bool {
 }
 
 func isTerminalBadStatError(err error) bool {
-	var apiErr *kongd.APIError
+	var apiErr *kongrpc.APIError
 	if !errors.As(err, &apiErr) || apiErr == nil {
 		return false
 	}
@@ -558,8 +559,8 @@ func (a *app) agentCachedFileExistsForServer(serverID, absPath string) (exists b
 			defer func() { <-remoteCodeLinkStatSem }()
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), remoteCodeLinkStatTimeout)
-		var st kongd.FSStatOutput
-		_, err := a.callServerNode(ctx, sid, "fs.stat", kongd.FSStatInput{Path: absPath}, &st)
+		var st kongrpc.FSStatOutput
+		_, err := a.callServerNode(ctx, sid, "fs.stat", kongrpc.FSStatInput{Path: absPath}, &st)
 		cancel()
 
 		finish := func() {
@@ -828,7 +829,7 @@ type filePreviewPane struct {
 	frontMatter       *markdownFrontMatter
 	agentContext      *agentContextPreview
 	tokenEstimate     int
-	git               gitFileInfo
+	git               previewfs.GitFileInfo
 	contextCopiedAt   time.Time
 	gitDiffLoading    bool
 	gitDiffErr        string

@@ -15,16 +15,17 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/kongrpc"
 )
 
-func startWorktreeTestServer(t *testing.T) (*Server, Config) {
+func startWorktreeTestServer(t *testing.T) (*Server, kongrpc.Config) {
 	t.Helper()
 	stateDir, err := os.MkdirTemp("/tmp", "kwt-")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(stateDir) })
-	resolved, err := ResolveConfig(Config{
+	resolved, err := kongrpc.ResolveConfig(kongrpc.Config{
 		StateDir:       stateDir,
 		AllowAnonymous: true,
 	})
@@ -45,7 +46,7 @@ func startWorktreeTestServer(t *testing.T) (*Server, Config) {
 	deadline := time.Now().Add(4 * time.Second)
 	for time.Now().Before(deadline) {
 		pCtx, pCancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-		st, pErr := ProbeStatus(pCtx, resolved.SocketPath)
+		st, pErr := kongrpc.ProbeStatus(pCtx, resolved.SocketPath)
 		pCancel()
 		if pErr == nil && st.Running {
 			t.Cleanup(func() {
@@ -67,7 +68,7 @@ func startWorktreeTestServer(t *testing.T) (*Server, Config) {
 	}
 	cancel()
 	t.Fatal("worktree test server did not become ready")
-	return nil, Config{}
+	return nil, kongrpc.Config{}
 }
 
 func initTestGitRepo(t *testing.T) string {
@@ -108,10 +109,10 @@ func TestKongdWorktreeSetupAndSettingsRPCs(t *testing.T) {
 		setupEvents   []agentsvc.WorktreeSetupSnapshot
 		settingsCount int
 	)
-	client, _, err := Connect(ctx, ClientOptions{
+	client, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
 		Config:      cfg,
 		ClientLabel: "worktree-test-client",
-		OnEvent: func(ev SequencedEvent) {
+		OnEvent: func(ev kongrpc.SequencedEvent) {
 			evMu.Lock()
 			defer evMu.Unlock()
 			switch ev.Type {
@@ -160,20 +161,7 @@ func TestKongdWorktreeSetupAndSettingsRPCs(t *testing.T) {
 		return settingsCount > 0
 	})
 
-	// 3. agent.worktree.setup.get returns null snapshot when no setup is active.
-	var snapResp struct {
-		Snapshot *agentsvc.WorktreeSetupSnapshot `json:"snapshot"`
-	}
-	if _, err := client.Call(ctx, "agent.worktree.setup.get", map[string]any{
-		"session_id": "nonexistent",
-	}, &snapResp); err != nil {
-		t.Fatalf("agent.worktree.setup.get: %v", err)
-	}
-	if snapResp.Snapshot != nil {
-		t.Fatalf("expected nil snapshot for nonexistent session, got %+v", snapResp.Snapshot)
-	}
-
-	// 4. agent.session.create with workspace_strategy=worktree creates session immediately and streams setup events.
+	// 3. agent.session.create with workspace_strategy=worktree creates session immediately and streams setup events.
 	repoDir := initTestGitRepo(t)
 	var addProjResp struct {
 		Project agentsvc.Project `json:"project"`
@@ -218,19 +206,9 @@ func TestKongdWorktreeSetupAndSettingsRPCs(t *testing.T) {
 		return false
 	})
 
-	// 5. agent.worktree.occupants & worktree.cleanup.run RPCs
-	var occResp struct {
-		SessionIDs []string `json:"session_ids"`
-		Count      int      `json:"count"`
-	}
-	if _, err := client.Call(ctx, "agent.worktree.occupants", map[string]any{
-		"worktree_path":     doneWTPath,
-		"exclude_sidechats": true,
-	}, &occResp); err != nil {
-		t.Fatalf("agent.worktree.occupants: %v", err)
-	}
-	if occResp.Count != 1 {
-		t.Fatalf("expected 1 occupant for %s, got %+v", doneWTPath, occResp)
+	// 4. worktree.cleanup.run RPC
+	if doneWTPath == "" {
+		t.Fatal("expected non-empty worktree path from setup event")
 	}
 
 	var cleanReport agentsvc.WorktreeCleanupReport

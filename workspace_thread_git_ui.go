@@ -2,25 +2,25 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
-	"kong/internal/kongd"
 	"kong/locales"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
+	"kong/internal/kongrpc"
 	"kong/internal/pathfmt"
 )
 
 type tdBranchListData struct {
 	qTrim        string
 	exactLocal   bool
-	localList    []kongd.FSGitBranchItem
-	remoteList   []kongd.FSGitBranchItem
+	localList    []kongrpc.FSGitBranchItem
+	remoteList   []kongrpc.FSGitBranchItem
 	hasAnyRemote bool
 }
 
-func collectTDBranchLists(branches []kongd.FSGitBranchItem, query string) tdBranchListData {
+func collectTDBranchLists(branches []kongrpc.FSGitBranchItem, query string) tdBranchListData {
 	qTrim := strings.TrimSpace(query)
 	ql := strings.ToLower(qTrim)
 	out := tdBranchListData{qTrim: qTrim}
@@ -100,7 +100,7 @@ func (a *app) renderTDBranchPickerHeader(
 		})
 	}
 	if lists.qTrim != "" {
-		if prNum, ok := kongd.ParsePRReference(lists.qTrim); ok {
+		if prNum, ok := kongrpc.ParsePRReference(lists.qTrim); ok {
 			prLbl := tx.WtBranchCheckoutPRFmt(strconv.Itoa(prNum))
 			prBtn := ui.ButtonBase(c.Key("ws-branch-pr-"+blk.ID)).
 				FillWidth().Height(30).Padding(0, 8).Radius(7).Gap(8).AlignItems(ui.Center).
@@ -273,12 +273,12 @@ func (a *app) renderThreadDetailsBranchPickerPopover(c *ui.Context, args threadD
 		}
 		pv.wsGitA.wsCheckoutBusy = true
 		pv.wsGitA.wsBranchesErr = ""
-		a.checkoutGitBranchForServer(sid, kongd.FSGitCheckoutInput{
+		a.checkoutGitBranchForServer(sid, kongrpc.FSGitCheckoutInput{
 			Path:       root,
 			Branch:     strings.TrimSpace(branchName),
 			Create:     create,
 			StartPoint: strings.TrimSpace(startPoint),
-		}, func(out kongd.FSGitCheckoutOutput, err error) {
+		}, func(out kongrpc.FSGitCheckoutOutput, err error) {
 			cur := a.agent.panes[blk.ID]
 			if cur == nil {
 				return
@@ -480,10 +480,10 @@ func (a *app) renderThreadDetailsGitActionsRow(c *ui.Context, args threadDetails
 		pv.wsGitB.wsGitBusy = true
 		pv.wsGitB.wsGitErr = ""
 		pv.closeAllTDMenus()
-		a.execGitActionForServer(sid, kongd.FSGitActionInput{
+		a.execGitActionForServer(sid, kongrpc.FSGitActionInput{
 			Path:   root,
 			Action: op,
-		}, func(out kongd.FSGitActionOutput, err error) {
+		}, func(out kongrpc.FSGitActionOutput, err error) {
 			cur := a.agent.panes[blk.ID]
 			if cur != nil {
 				cur.wsGitB.wsGitBusy = false
@@ -566,7 +566,7 @@ func (a *app) renderThreadDetailsGitActionsRow(c *ui.Context, args threadDetails
 
 func (a *app) renderThreadDetailsDiffRow(
 	c *ui.Context, p uiPalette, tones agentTones, surf agentSurfaceSpec, tx locales.Messages,
-	blk *UIBlock, sum kongd.FSGitSummaryOutput,
+	blk *UIBlock, sum kongrpc.FSGitSummaryOutput,
 ) {
 	effBase := sum.EffectiveBase
 	if effBase == "" {

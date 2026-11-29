@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/client/hostsys"
 	"kong/internal/previewfmt"
 	"kong/locales"
 
@@ -19,7 +20,7 @@ type (
 )
 
 func loadSQLitePreview(ctx context.Context, path string) *sqlitePreviewData {
-	return previewfmt.LoadSQLite(ctx, path, hideCmdWindow)
+	return previewfmt.LoadSQLite(ctx, path, hostsys.HideCmdWindow)
 }
 
 type sqlitePreviewViewArgs struct {

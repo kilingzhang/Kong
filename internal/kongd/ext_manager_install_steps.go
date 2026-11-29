@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"kong/internal/kongrpc"
 	"maps"
 	"os"
 	"path/filepath"
@@ -19,16 +20,17 @@ type extInstallStageReq struct {
 	source    string
 	stageDir  string
 	unpackDir string
-	in        PluginInstallInput
-	prevRec   *ExtensionRecord
+	in        kongrpc.PluginInstallInput
+	artideck  pluginArtideckInstallCtx
+	prevRec   *kongrpc.ExtensionRecord
 }
 
 type extInstallStageResult struct {
-	mf         ExtensionManifest
+	mf         kongrpc.ExtensionManifest
 	sourceKind string
 	sourceURL  string
 	trustTier  string
-	prevRec    *ExtensionRecord
+	prevRec    *kongrpc.ExtensionRecord
 }
 
 type extInstallPrepared struct {
@@ -45,7 +47,7 @@ func (m *ExtensionManager) stageInstallSource(ctx context.Context, req extInstal
 	in, targetID, source := req.in, req.targetID, req.source
 	stageDir, unpackDir, prevRec := req.stageDir, req.unpackDir, req.prevRec
 	var (
-		mf         ExtensionManifest
+		mf         kongrpc.ExtensionManifest
 		sourceKind string
 		sourceURL  string
 		trustTier  string
@@ -55,14 +57,14 @@ func (m *ExtensionManager) stageInstallSource(ctx context.Context, req extInstal
 	switch {
 	case source == "artideck" || source == "ryugi" || (targetID == "artideck" && (source == "artideck" || source == "ryugi")):
 		bundleURL := strings.TrimSpace(os.Getenv("KONG_ARTIDECK_BUNDLE_URL"))
-		if bundleURL != "" && !in.artideck.automatic {
+		if bundleURL != "" && !req.artideck.automatic {
 			mf, err = m.stageSignedArchiveSource(ctx, bundleURL, "artideck", stageDir, unpackDir, prevRec, in.AllowDowngrade)
 			if err != nil {
 				return extInstallStageResult{}, err
 			}
-			sourceKind, sourceURL, trustTier = "release_url", bundleURL, ExtTrustOfficial
+			sourceKind, sourceURL, trustTier = "release_url", bundleURL, kongrpc.ExtTrustOfficial
 		} else {
-			release := in.artideck.artideckRelease
+			release := req.artideck.artideckRelease
 			if release == nil {
 				resolved, resolveErr := m.resolveArtideckRelease(ctx, strings.TrimSpace(in.Version))
 				if resolveErr != nil {
@@ -74,7 +76,7 @@ func (m *ExtensionManager) stageInstallSource(ctx context.Context, req extInstal
 			if err != nil {
 				return extInstallStageResult{}, err
 			}
-			sourceKind, trustTier = "official_catalog", ExtTrustOfficial
+			sourceKind, trustTier = "official_catalog", kongrpc.ExtTrustOfficial
 		}
 
 	case strings.HasPrefix(source, "http://") || strings.HasPrefix(source, "https://"):
@@ -85,7 +87,7 @@ func (m *ExtensionManager) stageInstallSource(ctx context.Context, req extInstal
 		sourceKind, sourceURL = "release_url", source
 		trustTier = mf.Publisher.TrustTier
 		if trustTier == "" {
-			trustTier = ExtTrustThirdPartySigned
+			trustTier = kongrpc.ExtTrustThirdPartySigned
 		}
 
 	default:
@@ -102,7 +104,7 @@ func (m *ExtensionManager) stageInstallSource(ctx context.Context, req extInstal
 			sourceKind, sourceURL = "release_archive", cleanSrc
 			trustTier = mf.Publisher.TrustTier
 			if trustTier == "" {
-				trustTier = ExtTrustOfficial
+				trustTier = kongrpc.ExtTrustOfficial
 			}
 		} else {
 			if !in.AllowLocal {
@@ -132,7 +134,7 @@ func (m *ExtensionManager) stageInstallSource(ctx context.Context, req extInstal
 			if err != nil {
 				return extInstallStageResult{}, err
 			}
-			sourceKind, sourceURL, trustTier = "local_dev", cleanSrc, ExtTrustLocalDev
+			sourceKind, sourceURL, trustTier = "local_dev", cleanSrc, kongrpc.ExtTrustLocalDev
 		}
 	}
 
@@ -144,8 +146,8 @@ func (m *ExtensionManager) stageInstallSource(ctx context.Context, req extInstal
 		}
 		m.mu.RUnlock()
 	}
-	if prevRec != nil && !in.AllowDowngrade && trustTier != ExtTrustLocalDev {
-		if cmp, cErr := CompareExtensionVersions(mf.Version, prevRec.CurrentVersion); cErr == nil && cmp < 0 {
+	if prevRec != nil && !in.AllowDowngrade && trustTier != kongrpc.ExtTrustLocalDev {
+		if cmp, cErr := kongrpc.CompareExtensionVersions(mf.Version, prevRec.CurrentVersion); cErr == nil && cmp < 0 {
 			return extInstallStageResult{}, fmt.Errorf("refusing downgrade of %s from %s to %s without --allow-downgrade", mf.ID, prevRec.CurrentVersion, mf.Version)
 		}
 	}
@@ -158,7 +160,7 @@ func (m *ExtensionManager) prepareAndLockExtensionInstall(
 	ctx context.Context,
 	req extInstallStageReq,
 	st *extInstallStageResult,
-) (prep extInstallPrepared, early *PluginInstallOutput, release func(), err error) {
+) (prep extInstallPrepared, early *kongrpc.PluginInstallOutput, release func(), err error) {
 	mf, prevRec := st.mf, st.prevRec
 	if err := m.checkCommandCollisions(mf); err != nil {
 		return prep, nil, nil, err
@@ -191,14 +193,14 @@ func (m *ExtensionManager) prepareAndLockExtensionInstall(
 	runtimeVersion := ""
 	if managedArtideck {
 		var installed bool
-		mf, runtimeVersion, installed, err = m.prepareArtideckPair(ctx, mf, req.unpackDir, req.stageDir, nodeBin, prevRec, req.in)
+		mf, runtimeVersion, installed, err = m.prepareArtideckPair(ctx, mf, nodeBin, req)
 		if err != nil {
 			return prep, nil, nil, err
 		}
 		st.mf = mf
 		if installed {
 			status, stErr := m.Status(ctx, mf.ID)
-			return prep, &PluginInstallOutput{Extension: status, Prewarmed: true}, nil, stErr
+			return prep, &kongrpc.PluginInstallOutput{Extension: status, Prewarmed: true}, nil, stErr
 		}
 		if err := atomicWriteFile(filepath.Join(req.unpackDir, "kong", "upstream-source"), []byte(st.sourceURL+"\n"), 0600); err != nil {
 			return prep, nil, nil, err
@@ -212,7 +214,7 @@ func (m *ExtensionManager) prepareAndLockExtensionInstall(
 	if managedArtideck && prevRec != nil {
 		var acquired bool
 		switch {
-		case req.in.artideck.artideckForce:
+		case req.artideck.artideckForce:
 			m.revokeViewTicketsForPlugin(mf.ID)
 			acquired = m.tryAcquireArtideckWriteLease(ctx, 3*time.Second)
 			if !acquired && ctx.Err() == nil {
@@ -222,7 +224,7 @@ func (m *ExtensionManager) prepareAndLockExtensionInstall(
 				_, _ = m.stopExtensionProcessesMode(ctx, mf.ID, prevMF, true)
 				acquired = m.tryAcquireArtideckWriteLease(ctx, 5*time.Second)
 			}
-		case req.in.artideck.artideckManual || !req.in.artideck.automatic:
+		case req.artideck.artideckManual || !req.artideck.automatic:
 			acquired = m.tryAcquireArtideckWriteLease(ctx, 2*time.Second)
 		default:
 			acquired = m.tryAcquireIdleArtideck(m.agent)
@@ -255,20 +257,20 @@ func (m *ExtensionManager) commitAndPersistExtensionInstall(
 	req extInstallStageReq,
 	st extInstallStageResult,
 	prep extInstallPrepared,
-) (PluginInstallOutput, error) {
+) (kongrpc.PluginInstallOutput, error) {
 	mf, prevRec := st.mf, st.prevRec
 	verDest := m.versionBundleDir(mf.ID, mf.Version)
 	if err := os.MkdirAll(filepath.Dir(verDest), 0700); err != nil {
-		return PluginInstallOutput{}, err
+		return kongrpc.PluginInstallOutput{}, err
 	}
 	var savedDir string
 	if _, err := os.Lstat(verDest); err == nil {
 		savedDir = filepath.Join(req.stageDir, "replaced-bundle")
 		if err := os.Rename(verDest, savedDir); err != nil {
-			return PluginInstallOutput{}, err
+			return kongrpc.PluginInstallOutput{}, err
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return PluginInstallOutput{}, err
+		return kongrpc.PluginInstallOutput{}, err
 	}
 	committed := false
 	defer func() {
@@ -280,32 +282,32 @@ func (m *ExtensionManager) commitAndPersistExtensionInstall(
 		}
 	}()
 	if err := os.Rename(req.unpackDir, verDest); err != nil {
-		return PluginInstallOutput{}, fmt.Errorf("commit version directory: %w", err)
+		return kongrpc.PluginInstallOutput{}, fmt.Errorf("commit version directory: %w", err)
 	}
 	if err := ctx.Err(); err != nil {
-		return PluginInstallOutput{}, err
+		return kongrpc.PluginInstallOutput{}, err
 	}
 	if prevRec != nil {
 		m.mu.RLock()
 		previousManifest := m.manifests[mf.ID]
 		m.mu.RUnlock()
-		if _, stopErr := m.stopExtensionProcessesMode(ctx, mf.ID, previousManifest, req.in.artideck.artideckForce); stopErr != nil && prep.managedArtideck {
-			return PluginInstallOutput{}, stopErr
+		if _, stopErr := m.stopExtensionProcessesMode(ctx, mf.ID, previousManifest, req.artideck.artideckForce); stopErr != nil && prep.managedArtideck {
+			return kongrpc.PluginInstallOutput{}, stopErr
 		}
 	}
 	if err := ctx.Err(); err != nil {
-		return PluginInstallOutput{}, err
+		return kongrpc.PluginInstallOutput{}, err
 	}
 
 	curLink := m.currentBundleDir(mf.ID)
 	if err := atomicSymlink(filepath.Join("versions", mf.Version), curLink); err != nil {
-		return PluginInstallOutput{}, fmt.Errorf("activate current symlink: %w", err)
+		return kongrpc.PluginInstallOutput{}, fmt.Errorf("activate current symlink: %w", err)
 	}
 
 	now := time.Now().UTC()
 	m.mu.Lock()
 	settings := mf.DefaultSettingsMap()
-	var projOverrides map[string]ExtensionProjectOverride
+	var projOverrides map[string]kongrpc.ExtensionProjectOverride
 	installedAt := now
 	var versions []string
 	if prevRec != nil {
@@ -321,7 +323,7 @@ func (m *ExtensionManager) commitAndPersistExtensionInstall(
 	}
 	retainedVersions := []string{mf.Version}
 
-	rec := ExtensionRecord{
+	rec := kongrpc.ExtensionRecord{
 		ID:                 mf.ID,
 		Mechanism:          "plugin",
 		Runtime:            "bundle",
@@ -333,7 +335,7 @@ func (m *ExtensionManager) commitAndPersistExtensionInstall(
 		RuntimeVersion:     prep.runtimeVersion,
 		InstalledVersions:  retainedVersions,
 		Enabled:            true,
-		State:              ExtStateActive,
+		State:              kongrpc.ExtStateActive,
 		Source:             st.sourceKind,
 		SourceURL:          st.sourceURL,
 		TrustTier:          st.trustTier,
@@ -347,7 +349,7 @@ func (m *ExtensionManager) commitAndPersistExtensionInstall(
 	if prevRec != nil {
 		rec.Enabled = prevRec.Enabled
 		if !rec.Enabled {
-			rec.State = ExtStateInstalledDisabled
+			rec.State = kongrpc.ExtStateInstalledDisabled
 		}
 	}
 	previousManifest := m.manifests[mf.ID]
@@ -371,7 +373,7 @@ func (m *ExtensionManager) commitAndPersistExtensionInstall(
 	if err := m.materializeExtensionRuntimeLocked(mf.ID, rec, mf); err != nil {
 		restore()
 		m.mu.Unlock()
-		return PluginInstallOutput{}, err
+		return kongrpc.PluginInstallOutput{}, err
 	}
 	if !rec.Enabled {
 		m.removePluginShimsLocked(mf.ID, &mf)
@@ -384,7 +386,7 @@ func (m *ExtensionManager) commitAndPersistExtensionInstall(
 	if err := m.saveIndexLocked(); err != nil {
 		restore()
 		m.mu.Unlock()
-		return PluginInstallOutput{}, err
+		return kongrpc.PluginInstallOutput{}, err
 	}
 	committed = true
 	m.pruneOldVersionsLocked(mf.ID, retainedVersions, versions)
@@ -401,7 +403,7 @@ func (m *ExtensionManager) commitAndPersistExtensionInstall(
 	}
 
 	m.notifyChanged(true)
-	return PluginInstallOutput{
+	return kongrpc.PluginInstallOutput{
 		Extension: statusInfo,
 		Prewarmed: prewarmed,
 	}, nil

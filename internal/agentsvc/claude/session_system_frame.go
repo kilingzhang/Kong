@@ -3,65 +3,66 @@
 package claude
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
+	"github.com/kilingzhang/claude-sdk-go/protocol"
+	"github.com/kilingzhang/claude-sdk-go/transport"
 	"kong/internal/agentsvc"
-	"strconv"
 	"strings"
 	"time"
 )
 
-func (s *Session) handleSystemFrame(subtype string, line []byte) {
+func (s *Session) handleSystemEvent(ev protocol.Event) {
 	s.mu.Lock()
 	turnID := s.turn.activeTurnID
 	nativeID := s.nativeThreadID
 	s.mu.Unlock()
 
-	switch subtype {
-	case "init":
-		s.handleSystemInitFrame(line)
-	case "status":
-		s.handleSystemStatusFrame(turnID, nativeID, line)
-	case "conversation_reset":
-		s.handleConversationReset()
-	case "session_title_changed":
-		s.handleSystemTitleChangedFrame(line)
-	case "background_tasks_changed":
-		s.handleBackgroundTasksChangedFrame(turnID, nativeID, line)
-	case "informational", "model_refusal_fallback":
-		s.handleSystemInformationalFrame(turnID, nativeID, line)
-	case "ui_panes":
-		s.handleSystemUIPanesFrame(turnID, nativeID, line)
-	case "compact_boundary":
-		s.handleCompactBoundaryFrame(turnID, nativeID, line)
-	case "task_started":
-		s.handleTaskStartedFrame(turnID, nativeID, line)
-	case "task_progress":
-		s.handleTaskProgressFrame(turnID, nativeID, line)
-	case "task_notification":
-		s.handleTaskNotificationFrame(turnID, nativeID, line)
-	case "api_retry":
-		s.handleAPIRetryFrame(turnID, nativeID, line)
+	switch e := ev.(type) {
+	case protocol.SystemInitEvent:
+		s.handleSystemInitFrame(e.Frame)
+	case protocol.SystemStatusEvent:
+		s.handleSystemStatusFrame(turnID, nativeID, e)
+	case protocol.SystemTitleChangedEvent:
+		if title := strings.TrimSpace(e.Title); title != "" && s.driver.onSessionTitleChanged != nil {
+			s.driver.onSessionTitleChanged(s.sessionID, title)
+		}
+	case protocol.BackgroundTasksChangedEvent:
+		s.handleBackgroundTasksChangedFrame(turnID, nativeID, e.Tasks)
+	case protocol.SystemInformationalEvent:
+		if e.ShouldEmitWarning() {
+			s.emitEvent(agentsvc.SessionEvent{
+				Type:      "warning",
+				SessionID: s.sessionID,
+				ThreadID:  nativeID,
+				TurnID:    turnID,
+				Text:      e.EffectiveMessage(),
+			})
+		}
+	case protocol.SystemUIPanesEvent:
+		if strings.TrimSpace(e.FocusRequestedID) != "" {
+			s.emitEvent(agentsvc.SessionEvent{
+				Type:      "warning",
+				SessionID: s.sessionID,
+				ThreadID:  nativeID,
+				TurnID:    turnID,
+				Text:      "Claude requested an interactive terminal UI pane that is not supported in headless mode.",
+			})
+		}
+	case protocol.CompactBoundaryEvent:
+		s.handleCompactBoundaryFrame(turnID, nativeID, e.CompactMetadata)
+	case protocol.TaskStartedEvent:
+		s.handleTaskStartedFrame(turnID, nativeID, e.Frame)
+	case protocol.TaskProgressEvent:
+		s.handleTaskProgressFrame(turnID, nativeID, e.Frame)
+	case protocol.TaskNotificationEvent:
+		s.handleTaskNotificationFrame(turnID, nativeID, e.Frame)
+	case protocol.APIRetryEvent:
+		s.handleAPIRetryFrame(turnID, nativeID, e)
 	}
 }
 
-func (s *Session) handleSystemInitFrame(line []byte) {
-	var sysInit struct {
-		SessionID      string          `json:"session_id"`
-		Model          string          `json:"model"`
-		PermissionMode string          `json:"permissionMode"`
-		Capabilities   map[string]bool `json:"capabilities"`
-		MCPServers     []struct {
-			Name   string `json:"name"`
-			Status string `json:"status"`
-			Scope  string `json:"scope"`
-		} `json:"mcp_servers"`
-	}
-	if json.Unmarshal(line, &sysInit) != nil {
-		return
-	}
+func (s *Session) handleSystemInitFrame(sysInit protocol.SystemInitFrame) {
 	s.mu.Lock()
 	s.mcp.receivedInit = true
 	if strings.TrimSpace(sysInit.SessionID) != "" {
@@ -84,7 +85,7 @@ func (s *Session) handleSystemInitFrame(line []byte) {
 	}
 	var connectedMCP []string
 	for _, srv := range sysInit.MCPServers {
-		if isClaudeExternalAuthCandidate(srv.Name, srv.Scope) {
+		if protocol.IsExternalMCPAuthCandidate(srv.Name, srv.Scope) {
 			st := strings.ToLower(strings.TrimSpace(srv.Status))
 			if st == "connected" && strings.TrimSpace(srv.Name) != "" {
 				connectedMCP = append(connectedMCP, strings.TrimSpace(srv.Name))
@@ -96,10 +97,7 @@ func (s *Session) handleSystemInitFrame(line []byte) {
 	}
 	turnID := s.turn.activeTurnID
 	instID := s.providerInstanceID
-	scopeKey := s.nativeThreadID
-	if scopeKey == "" {
-		scopeKey = s.sessionID
-	}
+	scopeKey := firstNonEmptyString(s.nativeThreadID, s.sessionID)
 	s.mu.Unlock()
 	if s.driver != nil {
 		for _, name := range connectedMCP {
@@ -111,16 +109,7 @@ func (s *Session) handleSystemInitFrame(line []byte) {
 	}
 }
 
-func (s *Session) handleSystemStatusFrame(turnID, nativeID string, line []byte) {
-	var st struct {
-		Status         *string `json:"status"`
-		CompactResult  *string `json:"compact_result"`
-		CompactError   string  `json:"compact_error"`
-		PermissionMode string  `json:"permissionMode"`
-	}
-	if json.Unmarshal(line, &st) != nil {
-		return
-	}
+func (s *Session) handleSystemStatusFrame(turnID, nativeID string, st protocol.SystemStatusEvent) {
 	if strings.TrimSpace(st.PermissionMode) != "" {
 		s.mu.Lock()
 		s.mcp.activePermissionMode = strings.TrimSpace(st.PermissionMode)
@@ -136,6 +125,9 @@ func (s *Session) handleSystemStatusFrame(turnID, nativeID string, line []byte) 
 		compactRes = strings.ToLower(strings.TrimSpace(*st.CompactResult))
 	}
 	if normStatus == "requesting" {
+		if turnID == "" {
+			turnID, nativeID = s.ensureAutonomousTurn()
+		}
 		s.mu.Lock()
 		s.armUnansweredTimerLocked(s.turn.activeTurnID)
 		if s.usage.stepStartedAt.IsZero() {
@@ -158,7 +150,6 @@ func (s *Session) handleSystemStatusFrame(turnID, nativeID string, line []byte) 
 			s.usage.attachmentBudget.BeginCompaction()
 		}
 		s.mu.Unlock()
-		nowMs := time.Now().UnixMilli()
 		s.emitEvent(agentsvc.SessionEvent{
 			Type:      "item_started",
 			SessionID: s.sessionID,
@@ -170,14 +161,11 @@ func (s *Session) handleSystemStatusFrame(turnID, nativeID string, line []byte) 
 				ID:          itemID,
 				Kind:        "compaction",
 				Status:      "running",
-				StartedAtMs: nowMs,
+				StartedAtMs: time.Now().UnixMilli(),
 			},
 		})
 		return
 	}
-	// Match T3 Code ClaudeAdapterV2:11468-11469: only finalize compaction on explicit compact_result
-	// OR status==null when permissionMode is NOT set (prevents permissionMode status frames from
-	// spuriously failing an active compaction!).
 	if hasCompactRes || (normStatus == "" && strings.TrimSpace(st.PermissionMode) == "") {
 		s.mu.Lock()
 		itemID := s.stream.compactionItemID
@@ -191,7 +179,7 @@ func (s *Session) handleSystemStatusFrame(turnID, nativeID string, line []byte) 
 		s.mu.Unlock()
 		if itemID != "" {
 			errTxt := strings.TrimSpace(st.CompactError)
-			finalStatus := resolveCompactionFinalStatus(compactRes, wasUserInterrupted, errTxt)
+			finalStatus := st.ResolveCompactionFinalStatus(wasUserInterrupted)
 			s.emitEvent(agentsvc.SessionEvent{
 				Type:      "item_completed",
 				SessionID: s.sessionID,
@@ -211,142 +199,61 @@ func (s *Session) handleSystemStatusFrame(turnID, nativeID string, line []byte) 
 	}
 }
 
-func resolveCompactionFinalStatus(compactRes string, wasUserInterrupted bool, errTxt string) string {
-	if compactRes == "failed" {
-		if wasUserInterrupted {
-			return "interrupted"
-		}
-		return "failed"
-	}
-	if compactRes != "success" {
-		if wasUserInterrupted || errTxt == "" {
-			return "interrupted"
-		}
-		return "failed"
-	}
-	return "completed"
-}
-
-func (s *Session) handleSystemTitleChangedFrame(line []byte) {
-	var tc struct {
-		Title string `json:"title"`
-	}
-	if json.Unmarshal(line, &tc) == nil && strings.TrimSpace(tc.Title) != "" {
-		if s.driver.onSessionTitleChanged != nil {
-			s.driver.onSessionTitleChanged(s.sessionID, strings.TrimSpace(tc.Title))
-		}
-	}
-}
-
-func (s *Session) handleBackgroundTasksChangedFrame(turnID, nativeID string, line []byte) {
-	var btc struct {
-		Tasks []struct {
-			TaskID      string `json:"task_id"`
-			ID          string `json:"id"`
-			TaskType    string `json:"task_type"`
-			Type        string `json:"type"`
-			Description string `json:"description"`
-			Command     string `json:"command"`
-		} `json:"tasks"`
-	}
-	if json.Unmarshal(line, &btc) != nil {
-		return
-	}
+func (s *Session) handleBackgroundTasksChangedFrame(turnID, nativeID string, tasks []protocol.BackgroundTaskInfo) {
 	s.mu.Lock()
 	prevBgCount := s.runningBackgroundTaskCountLocked()
-	nextBg := make(map[string]string, len(btc.Tasks))
+	nextBg := make(map[string]string, len(tasks))
 	nextMonitors := make(map[string]bool)
 	nextWakeups := make(map[string]bool)
-	for _, t := range btc.Tasks {
-		id := strings.TrimSpace(t.TaskID)
-		if id == "" {
-			id = strings.TrimSpace(t.ID)
-		}
+	for _, t := range tasks {
+		id := t.EffectiveID()
 		if id == "" {
 			continue
 		}
-		desc := strings.TrimSpace(t.Description)
-		if desc == "" {
-			desc = strings.TrimSpace(t.Command)
-		}
-		nextBg[id] = desc
-		tt := strings.ToLower(strings.TrimSpace(t.TaskType))
-		if tt == "" {
-			tt = strings.ToLower(strings.TrimSpace(t.Type))
-		}
-		if strings.Contains(tt, "monitor") {
+		nextBg[id] = t.EffectiveDescription()
+		if t.IsMonitor() {
 			nextMonitors[id] = true
 		}
-		if strings.Contains(tt, "wakeup") || strings.Contains(tt, "schedule") {
+		if t.IsWakeup() {
 			nextWakeups[id] = true
 		}
 	}
 	s.tasks.activeBgTasks = nextBg
 	s.tasks.monitorTasks = nextMonitors
 	s.tasks.scheduledWakeups = nextWakeups
+	var closedWaiters []chan struct{}
+	for tid, waiter := range s.tasks.stopTaskWaiters {
+		if _, stillRunning := nextBg[tid]; !stillRunning {
+			delete(s.tasks.stopTaskWaiters, tid)
+			if waiter != nil {
+				closedWaiters = append(closedWaiters, waiter)
+			}
+		}
+	}
 	nextBgCount := s.runningBackgroundTaskCountLocked()
+	if nextBgCount > 0 || len(closedWaiters) > 0 {
+		s.clearPendingWakeupLocked()
+	} else if prevBgCount > 0 && s.turn.activeTurnID == "" {
+		s.armPendingWakeupLocked()
+	}
+	wakeupPending := nextBgCount == 0 && s.turn.activeTurnID == "" && s.hasPendingWakeupLocked(time.Now())
 	s.mu.Unlock()
+	for _, waiter := range closedWaiters {
+		close(waiter)
+	}
 	if nextBgCount != prevBgCount {
 		s.emitEvent(agentsvc.SessionEvent{
-			Type:                "background_tasks_changed",
-			SessionID:           s.sessionID,
-			ThreadID:            nativeID,
-			TurnID:              turnID,
-			BackgroundTaskCount: nextBgCount,
+			Type:                    "background_tasks_changed",
+			SessionID:               s.sessionID,
+			ThreadID:                nativeID,
+			TurnID:                  turnID,
+			BackgroundTaskCount:     nextBgCount,
+			BackgroundWakeupPending: wakeupPending,
 		})
 	}
 }
 
-func (s *Session) handleSystemInformationalFrame(turnID, nativeID string, line []byte) {
-	var info struct {
-		Message             string `json:"message"`
-		Text                string `json:"text"`
-		PreventContinuation bool   `json:"prevent_continuation"`
-	}
-	if json.Unmarshal(line, &info) != nil {
-		return
-	}
-	msg := strings.TrimSpace(info.Message)
-	if msg == "" {
-		msg = strings.TrimSpace(info.Text)
-	}
-	// Suppress passive `Stop says:` hook messages unless prevent_continuation is true (T3 Code:11613-11661).
-	if msg != "" && (info.PreventContinuation || !strings.HasPrefix(msg, "Stop says:")) {
-		s.emitEvent(agentsvc.SessionEvent{
-			Type:      "warning",
-			SessionID: s.sessionID,
-			ThreadID:  nativeID,
-			TurnID:    turnID,
-			Text:      msg,
-		})
-	}
-}
-
-func (s *Session) handleSystemUIPanesFrame(turnID, nativeID string, line []byte) {
-	var panes struct {
-		FocusRequestedID string `json:"focus_requested_id"`
-	}
-	if json.Unmarshal(line, &panes) == nil && strings.TrimSpace(panes.FocusRequestedID) != "" {
-		s.emitEvent(agentsvc.SessionEvent{
-			Type:      "warning",
-			SessionID: s.sessionID,
-			ThreadID:  nativeID,
-			TurnID:    turnID,
-			Text:      "Claude requested an interactive terminal UI pane that is not supported in headless mode.",
-		})
-	}
-}
-
-func (s *Session) handleCompactBoundaryFrame(turnID, nativeID string, line []byte) {
-	var cb struct {
-		CompactMetadata *struct {
-			PreTokens         int64           `json:"pre_tokens"`
-			PostTokens        int64           `json:"post_tokens"`
-			PreservedSegment  json.RawMessage `json:"preserved_segment,omitempty"`
-			PreservedMessages json.RawMessage `json:"preserved_messages,omitempty"`
-		} `json:"compact_metadata"`
-	}
-	_ = json.Unmarshal(line, &cb)
+func (s *Session) handleCompactBoundaryFrame(turnID, nativeID string, cb *protocol.CompactBoundaryMetadata) {
 	s.mu.Lock()
 	itemID := s.stream.compactionItemID
 	if itemID == "" {
@@ -360,25 +267,21 @@ func (s *Session) handleCompactBoundaryFrame(turnID, nativeID string, line []byt
 	s.usage.lastStepUsage = nil
 	s.usage.stepStartedAt = time.Time{}
 	s.usage.stepMeasured = false
-	isPartial := cb.CompactMetadata != nil && (len(bytes.TrimSpace(cb.CompactMetadata.PreservedSegment)) > 0 || len(bytes.TrimSpace(cb.CompactMetadata.PreservedMessages)) > 0)
-	if !isPartial && s.usage.attachmentBudget != nil {
+	if !cb.IsPartial() && s.usage.attachmentBudget != nil {
 		s.usage.attachmentBudget.OnFullCompaction()
 	}
-	if cb.CompactMetadata != nil && cb.CompactMetadata.PostTokens > 0 {
-		s.usage.compactionTokens = cb.CompactMetadata.PostTokens
+	if cb != nil && cb.PostTokens > 0 {
+		s.usage.compactionTokens = cb.PostTokens
 		s.usage.hasCompactionTokens = true
 	}
 	cum := s.usage.cumUsage
 	ctxWin := s.resolveContextWindowLocked(nil)
 	s.mu.Unlock()
-	item := &agentsvc.TurnItem{
-		ID:     itemID,
-		Kind:   "compaction",
-		Status: "completed",
-	}
-	if cb.CompactMetadata != nil {
-		item.CompactedFromTokens = cb.CompactMetadata.PreTokens
-		item.CompactedToTokens = cb.CompactMetadata.PostTokens
+
+	item := &agentsvc.TurnItem{ID: itemID, Kind: "compaction", Status: "completed"}
+	if cb != nil {
+		item.CompactedFromTokens = cb.PreTokens
+		item.CompactedToTokens = cb.PostTokens
 	}
 	s.emitEvent(agentsvc.SessionEvent{
 		Type:      "item_completed",
@@ -389,7 +292,7 @@ func (s *Session) handleCompactBoundaryFrame(turnID, nativeID string, line []byt
 		Status:    "completed",
 		Item:      item,
 	})
-	if cb.CompactMetadata != nil && cb.CompactMetadata.PostTokens > 0 {
+	if cb != nil && cb.PostTokens > 0 {
 		s.emitEvent(agentsvc.SessionEvent{
 			Type:      "token_usage_updated",
 			SessionID: s.sessionID,
@@ -402,38 +305,29 @@ func (s *Session) handleCompactBoundaryFrame(turnID, nativeID string, line []byt
 				CachedInputTokens:     cum.CachedInputTokens,
 				OutputTokens:          cum.OutputTokens,
 				ReasoningOutputTokens: cum.ReasoningOutputTokens,
-				LastTurnTotalTokens:   cb.CompactMetadata.PostTokens,
+				LastTurnTotalTokens:   cb.PostTokens,
 				ModelContextWindow:    ctxWin,
 			},
 		})
 	}
-	s.emitStep(agentsvc.StepEvent{
-		TurnID: turnID,
-		ItemID: itemID,
-		Kind:   agentsvc.StepKindCompaction,
-	})
+	s.emitStep(agentsvc.StepEvent{TurnID: turnID, ItemID: itemID, Kind: agentsvc.StepKindCompaction})
 }
 
-func (s *Session) handleTaskStartedFrame(turnID, nativeID string, line []byte) {
-	var ts taskStartedFramePayload
-	if json.Unmarshal(line, &ts) != nil {
-		return
-	}
+func (s *Session) handleTaskStartedFrame(turnID, nativeID string, ts protocol.TaskStartedFrame) {
 	taskID := strings.TrimSpace(ts.TaskID)
-	toolUseID := strings.TrimSpace(ts.ToolUseID)
-	taskType := strings.ToLower(strings.TrimSpace(ts.TaskType))
 	if taskID == "" {
 		return
 	}
-	effToolUseID, isForkedSkill := detectForkedSkillToolUseID(taskType, toolUseID, ts.Description, ts.SpawnDepth)
+	toolUseID := strings.TrimSpace(ts.ToolUseID)
+	taskType := strings.ToLower(strings.TrimSpace(ts.TaskType))
+	effToolUseID, isForkedSkill := protocol.DetectForkedSkillToolUseID(taskType, toolUseID, ts.Description, ts.SpawnDepth)
 	isSubagentTask := taskType == "local_agent" || taskType == "subagent" || taskType == "agent" || taskType == "local_workflow"
 	isMonitorTask := taskType == "monitor" || strings.Contains(taskType, "monitor")
-	isWakeupTask := taskType == "schedule_wakeup" || strings.Contains(taskType, "wakeup")
+	isSleepTimerTask := ts.IsBackgrounded && (taskType == "local_bash" || taskType == "command" || taskType == "bash") && protocol.IsSleepTimerCommand(ts.Description)
+	isWakeupTask := taskType == "schedule_wakeup" || strings.Contains(taskType, "wakeup") || isSleepTimerTask
 
 	s.mu.Lock()
 	prevBgCount := s.runningBackgroundTaskCountLocked()
-	// CRITICAL: Only record genuinely backgrounded tasks (or monitors/wakeups) in activeBgTasks so
-	// foreground `local_bash` commands NEVER leak permanently when they finish via tool_result without task_notification!
 	if ts.IsBackgrounded || isMonitorTask || isWakeupTask {
 		if s.tasks.activeBgTasks == nil {
 			s.tasks.activeBgTasks = make(map[string]string)
@@ -474,6 +368,7 @@ func (s *Session) handleTaskStartedFrame(turnID, nativeID string, line []byte) {
 	}
 	nextBgCount := s.runningBackgroundTaskCountLocked()
 	s.mu.Unlock()
+
 	if isSubagentTask {
 		s.registerClaudeSubagentStart(turnID, nativeID, effToolUseID, isForkedSkill, ts)
 	}
@@ -487,19 +382,15 @@ func (s *Session) handleTaskStartedFrame(turnID, nativeID string, line []byte) {
 		})
 	}
 	isForegroundLocalBash := taskType == "local_bash" && !ts.IsBackgrounded
-	if isSubagentTask || !isForegroundLocalBash || effToolUseID == "" {
-		return
+	if !isSubagentTask && isForegroundLocalBash && effToolUseID != "" {
+		s.startForegroundBashTaskTail(turnID, taskID, effToolUseID, strings.TrimSpace(ts.SessionID))
 	}
-	s.startForegroundBashTaskTail(turnID, taskID, effToolUseID, strings.TrimSpace(ts.SessionID))
 }
 
 func (s *Session) startForegroundBashTaskTail(turnID, taskID, toolUseID, rawSessionID string) {
 	s.mu.Lock()
 	procEnv := s.procState.procEnv
-	sessNative := rawSessionID
-	if sessNative == "" {
-		sessNative = s.nativeThreadID
-	}
+	sessNative := firstNonEmptyString(rawSessionID, s.nativeThreadID)
 	if s.tasks.taskTails == nil {
 		s.tasks.taskTails = make(map[string]*activeTaskTail)
 	}
@@ -515,11 +406,11 @@ func (s *Session) startForegroundBashTaskTail(turnID, taskID, toolUseID, rawSess
 	}
 	s.mu.Unlock()
 
-	root := TaskOutputRoot(procEnv, s.cwd)
+	root := transport.TaskOutputRoot(procEnv, s.cwd)
 	if root != "" && sessNative != "" {
 		go func() {
 			defer close(tail.done)
-			TailTaskOutput(tailCtx, root, sessNative, taskID, func(chunk string) {
+			transport.TailTaskOutput(tailCtx, root, sessNative, taskID, func(chunk string) {
 				s.emitEvent(agentsvc.SessionEvent{
 					Type:      "command_output_delta",
 					SessionID: s.sessionID,
@@ -536,19 +427,12 @@ func (s *Session) startForegroundBashTaskTail(turnID, taskID, toolUseID, rawSess
 	}
 }
 
-func (s *Session) handleTaskProgressFrame(turnID, nativeID string, line []byte) {
-	var tp taskProgressFramePayload
-	if json.Unmarshal(line, &tp) != nil {
-		return
-	}
+func (s *Session) handleTaskProgressFrame(turnID, nativeID string, tp protocol.TaskProgressFrame) {
 	effTurn, handled := s.onClaudeTaskProgressSubagent(tp, nativeID, turnID)
 	if handled {
 		return
 	}
-	itemID := strings.TrimSpace(tp.ToolUseID)
-	if itemID == "" {
-		itemID = strings.TrimSpace(tp.TaskID)
-	}
+	itemID := firstNonEmptyString(strings.TrimSpace(tp.ToolUseID), strings.TrimSpace(tp.TaskID))
 	if itemID != "" && strings.TrimSpace(tp.Description) != "" {
 		s.emitEvent(agentsvc.SessionEvent{
 			Type:      "command_output_delta",
@@ -561,18 +445,7 @@ func (s *Session) handleTaskProgressFrame(turnID, nativeID string, line []byte) 
 	}
 }
 
-func (s *Session) handleTaskNotificationFrame(turnID, nativeID string, line []byte) {
-	var tn struct {
-		TaskID     string                `json:"task_id"`
-		ToolUseID  string                `json:"tool_use_id"`
-		Status     string                `json:"status"`
-		Summary    string                `json:"summary"`
-		OutputFile string                `json:"output_file"`
-		Usage      *claudeTaskUsageFrame `json:"usage,omitempty"`
-	}
-	if json.Unmarshal(line, &tn) != nil {
-		return
-	}
+func (s *Session) handleTaskNotificationFrame(turnID, nativeID string, tn protocol.TaskNotificationFrame) {
 	s.stopTaskTail(strings.TrimSpace(tn.ToolUseID))
 	tid := strings.TrimSpace(tn.TaskID)
 	if tid == "" {
@@ -607,49 +480,37 @@ func (s *Session) handleTaskNotificationFrame(turnID, nativeID string, line []by
 	waiter := s.tasks.stopTaskWaiters[tid]
 	delete(s.tasks.stopTaskWaiters, tid)
 	nextBgCount := s.runningBackgroundTaskCountLocked()
+	wasStopped := waiter != nil || protocol.IsStoppedTaskNotificationStatus(tn.Status)
+	if nextBgCount > 0 || wasStopped {
+		s.clearPendingWakeupLocked()
+	} else if prevBgCount > 0 && s.turn.activeTurnID == "" {
+		s.armPendingWakeupLocked()
+	}
+	wakeupPending := nextBgCount == 0 && s.turn.activeTurnID == "" && s.hasPendingWakeupLocked(time.Now())
 	s.mu.Unlock()
 	if waiter != nil {
 		close(waiter)
 	}
 	if nextBgCount != prevBgCount {
 		s.emitEvent(agentsvc.SessionEvent{
-			Type:                "background_tasks_changed",
-			SessionID:           s.sessionID,
-			ThreadID:            nativeID,
-			TurnID:              effTurn,
-			BackgroundTaskCount: nextBgCount,
+			Type:                    "background_tasks_changed",
+			SessionID:               s.sessionID,
+			ThreadID:                nativeID,
+			TurnID:                  effTurn,
+			BackgroundTaskCount:     nextBgCount,
+			BackgroundWakeupPending: wakeupPending,
 		})
 	}
 }
 
-func (s *Session) handleAPIRetryFrame(turnID, nativeID string, line []byte) {
-	var ar struct {
-		Error        string `json:"error"`
-		Message      string `json:"message"`
-		Attempt      int    `json:"attempt"`
-		MaxAttempts  int    `json:"max_attempts"`
-		MaxRetries   int    `json:"max_retries"`
-		RetryDelayMs int64  `json:"retry_delay_ms"`
-	}
-	if json.Unmarshal(line, &ar) != nil {
-		return
-	}
-	msg := strings.TrimSpace(ar.Message)
-	if msg == "" {
-		msg = strings.TrimSpace(ar.Error)
-	}
-	maxAtt := ar.MaxAttempts
-	if maxAtt == 0 {
-		maxAtt = ar.MaxRetries
-	}
+func (s *Session) handleAPIRetryFrame(turnID, nativeID string, ar protocol.APIRetryEvent) {
+	msg := ar.EffectiveMessage()
+	maxAtt := ar.EffectiveMaxAttempts()
 	s.mu.Lock()
 	if s.turn.activeTurnID != "" && s.turn.retryBudgetTimer == nil {
 		expectedTurn := s.turn.activeTurnID
-		capturedErr := msg
-		if capturedErr == "" {
-			capturedErr = "Claude API retry budget (10m) exhausted."
-		}
-		s.turn.retryBudgetTimer = time.AfterFunc(DefaultRetryBudgetTimeout, func() {
+		capturedErr := firstNonEmptyString(msg, "Claude API retry budget (10m) exhausted.")
+		s.turn.retryBudgetTimer = time.AfterFunc(protocol.DefaultRetryBudgetTimeout, func() {
 			s.mu.Lock()
 			if s.turn.activeTurnID != expectedTurn {
 				s.mu.Unlock()
@@ -660,8 +521,8 @@ func (s *Session) handleAPIRetryFrame(turnID, nativeID string, line []byte) {
 			s.turn.retryBudgetTimer = nil
 			s.mu.Unlock()
 			if proc != nil {
-				intrCtx, cancel := context.WithTimeout(context.Background(), DefaultInterruptGrace)
-				_, _ = proc.sendControlRequest(intrCtx, map[string]any{"subtype": ControlSubtypeInterrupt})
+				intrCtx, cancel := context.WithTimeout(context.Background(), protocol.DefaultInterruptGrace)
+				_ = proc.Interrupt(intrCtx)
 				cancel()
 				_ = proc.Close()
 			}
@@ -681,97 +542,4 @@ func (s *Session) handleAPIRetryFrame(turnID, nativeID string, line []byte) {
 			RetryDelayMs:     ar.RetryDelayMs,
 		})
 	}
-}
-
-func (s *Session) handleInboundControlRequest(env controlRequestEnvelope) {
-	s.mu.Lock()
-	proc := s.proc
-	turnID := s.turn.activeTurnID
-	s.mu.Unlock()
-	if proc == nil {
-		return
-	}
-
-	var reqHead struct {
-		Subtype string `json:"subtype"`
-	}
-	if json.Unmarshal(env.Request, &reqHead) != nil {
-		_ = proc.sendControlResponse(env.RequestID, nil, "invalid control_request payload")
-		return
-	}
-
-	reqCtx, reqCancel := context.WithCancel(proc.reqCtx)
-	if env.RequestID != "" {
-		s.mu.Lock()
-		if s.turn.pendingCancelMap == nil {
-			s.turn.pendingCancelMap = make(map[string]context.CancelFunc)
-		}
-		s.turn.pendingCancelMap[env.RequestID] = reqCancel
-		s.mu.Unlock()
-		defer func() {
-			reqCancel()
-			s.mu.Lock()
-			delete(s.turn.pendingCancelMap, env.RequestID)
-			s.mu.Unlock()
-		}()
-	} else {
-		defer reqCancel()
-	}
-
-	switch reqHead.Subtype {
-	case ControlSubtypeCanUseTool:
-		var payload canUseToolPayload
-		if err := json.Unmarshal(env.Request, &payload); err != nil {
-			_ = proc.sendControlResponse(env.RequestID, nil, err.Error())
-			return
-		}
-		resp := s.evaluateCanUseTool(reqCtx, turnID, payload)
-		_ = proc.sendControlResponse(env.RequestID, resp, "")
-
-	case ControlSubtypeMCPElicitation, "mcp_elicitation":
-		resp := s.evaluateMCPElicitation(reqCtx, turnID, env.RequestID, env.Request)
-		_ = proc.sendControlResponse(env.RequestID, resp, "")
-
-	case ControlSubtypeUserDialog, "user_dialog":
-		resp, errMsg := s.evaluateUserDialog(reqCtx, turnID, env.RequestID, env.Request)
-		_ = proc.sendControlResponse(env.RequestID, resp, errMsg)
-
-	default:
-		// Hook / Stop / unknown control callbacks default to continue cleanly.
-		_ = proc.sendControlResponse(env.RequestID, map[string]any{"continue": true}, "")
-	}
-}
-
-func formatCommaInt64(n int64) string {
-	s := strconv.FormatInt(n, 10)
-	if len(s) <= 3 {
-		return s
-	}
-	var out strings.Builder
-	rem := len(s) % 3
-	if rem > 0 {
-		out.WriteString(s[:rem])
-		if len(s) > rem {
-			out.WriteByte(',')
-		}
-	}
-	for i := rem; i < len(s); i += 3 {
-		if i > rem {
-			out.WriteByte(',')
-		}
-		out.WriteString(s[i : i+3])
-	}
-	return out.String()
-}
-
-func formatSessionAgeMinutes(mins int) string {
-	if mins >= 60 {
-		h := mins / 60
-		m := mins % 60
-		if m > 0 {
-			return fmt.Sprintf("%dh %dm", h, m)
-		}
-		return fmt.Sprintf("%dh", h)
-	}
-	return fmt.Sprintf("%dm", mins)
 }

@@ -10,9 +10,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/dominicnunez/codex-sdk-go/appserver"
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 )
 
 const (
@@ -254,17 +251,11 @@ func (s *Service) regenerateSessionTitle(ctx context.Context, sessionID string, 
 		current, _, _ := s.store.FindSession(sessionID)
 		return current, s.Index(), nil
 	}
-	proc, _, err := s.ensureProcess(ctx)
-	if err != nil {
-		return Session{}, IndexSnapshot{}, err
+	sd, ok := s.codexSamplingDriver()
+	if !ok {
+		return Session{}, IndexSnapshot{}, errors.New("codex driver unavailable")
 	}
-	loadCtx, loadCancel := context.WithTimeout(ctx, 20*time.Second)
-	loadErr := s.ensureSessionLoadedProc(loadCtx, proc, sess, proj)
-	loadCancel()
-	if loadErr != nil {
-		return Session{}, IndexSnapshot{}, loadErr
-	}
-	turnID, err := s.latestCompletedThreadTurn(ctx, proc, threadID)
+	turnID, err := sd.LatestCompletedTurnID(ctx, sess, proj)
 	if err != nil {
 		return Session{}, IndexSnapshot{}, err
 	}
@@ -303,8 +294,7 @@ func (s *Service) maybeGenerateSessionTitle(sess Session, threadID, turnID strin
 	if !s.ProtocolProfile().SupportsPromptSuggestion {
 		return false
 	}
-	proc, _, ok := s.currentProc()
-	if !ok || proc == nil || proc.Client == nil {
+	if _, ok := s.codexSamplingDriver(); !ok {
 		return false
 	}
 
@@ -379,6 +369,7 @@ func (s *Service) maybeGenerateClaudeSessionTitle(sess Session) bool {
 
 	prevTitle := current.Title
 	go func() {
+		defer entry.finish()
 		defer cancel()
 		title, genErr := s.GenerateClaudeSessionTitle(sampleCtx, current, false)
 		if genErr != nil || title == "" {
@@ -404,17 +395,8 @@ func (s *Service) maybeGenerateClaudeSessionTitle(sess Session) bool {
 }
 
 func (s *Service) startSessionTitleSample(sess Session, threadID, turnID, prompt, previousTitle string, origin titleSampleOrigin) (Session, IndexSnapshot, bool) {
-	proc, _, ok := s.currentProc()
-	if !ok || proc == nil || proc.Client == nil {
-		return Session{}, IndexSnapshot{}, false
-	}
-	paramsBytes, err := json.Marshal(threadSampleParams{
-		ThreadID:       threadID,
-		ExpectedTurnID: turnID,
-		Prompt:         prompt,
-		Effort:         "low",
-	})
-	if err != nil {
+	sd, ok := s.codexSamplingDriver()
+	if !ok {
 		return Session{}, IndexSnapshot{}, false
 	}
 
@@ -442,31 +424,24 @@ func (s *Service) startSessionTitleSample(sess Session, threadID, turnID, prompt
 	s.notifyIndexChanged(snap)
 
 	go func() {
+		defer entry.finish()
 		defer cancel()
-		resp, sendErr := proc.Client.Send(sampleCtx, protocol.Request{
-			JSONRPC: "2.0",
-			ID:      protocol.RequestID{Value: reqID},
-			Method:  "thread/sample",
-			Params:  paramsBytes,
+		res, genErr := sd.SampleThreadText(sampleCtx, ThreadSampleRequest{
+			RequestID:      reqID,
+			SessionID:      sess.ID,
+			ThreadID:       threadID,
+			ExpectedTurnID: turnID,
+			Prompt:         prompt,
+			Effort:         "low",
 		})
-		var raw string
-		genErr := sendErr
-		if genErr == nil && len(resp.Result) > 0 {
-			var decoded threadSampleResponse
-			if err := json.Unmarshal(resp.Result, &decoded); err != nil {
-				genErr = err
-			} else {
-				if decoded.SourceTurnID != "" && decoded.SourceTurnID != turnID {
-					genErr = errors.New("title sample came from a different turn")
-				} else if decoded.Text != nil {
-					raw = *decoded.Text
-				}
-			}
-		}
 		title := ""
 		if genErr == nil {
-			title = sanitizeGeneratedSessionTitle(raw)
-			if title == "" {
+			if res.SourceTurnID != "" && res.SourceTurnID != turnID {
+				genErr = errors.New("title sample came from a different turn")
+			} else {
+				title = SanitizeGeneratedSessionTitle(res.Text)
+			}
+			if title == "" && genErr == nil {
 				genErr = errors.New("empty generated title")
 			}
 		}
@@ -561,7 +536,6 @@ func (s *Service) removeSessionTitleSample(sessionID string, entry *inFlightTitl
 	}
 	delete(s.turnRT.titleSamples, sessionID)
 	s.turnRT.runtimeMu.Unlock()
-	entry.finish()
 	return true
 }
 
@@ -574,7 +548,6 @@ func (s *Service) cancelSessionTitleSample(sessionID string) {
 	s.turnRT.runtimeMu.Unlock()
 	if entry != nil {
 		entry.cancel()
-		entry.finish()
 	}
 }
 
@@ -588,7 +561,15 @@ func (s *Service) cancelAllSessionTitleSamples() {
 	s.turnRT.runtimeMu.Unlock()
 	for _, entry := range entries {
 		entry.cancel()
-		entry.finish()
+	}
+	deadline := time.NewTimer(5 * time.Second)
+	defer deadline.Stop()
+	for _, entry := range entries {
+		select {
+		case <-entry.done:
+		case <-deadline.C:
+			return
+		}
 	}
 }
 
@@ -600,62 +581,9 @@ func (s *Service) clearSessionTitlePending(sessionID string) {
 	}
 }
 
-// latestCompletedThreadTurn finds the newest turn a title sample can attach to.
-func (s *Service) latestCompletedThreadTurn(ctx context.Context, proc *appserver.Process, threadID string) (string, error) {
-	rpcCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	view := protocol.TurnItemsViewSummary
-	dir := protocol.SortDirectionDesc
-	limit := uint32(3)
-	resp, err := proc.Client.Thread.TurnsList(rpcCtx, protocol.ThreadTurnsListParams{
-		ThreadID:      threadID,
-		Limit:         &limit,
-		SortDirection: &dir,
-		ItemsView:     &view,
-	})
-	if err == nil {
-		for _, turn := range resp.Data {
-			if turn.Status != protocol.TurnStatusInProgress && strings.TrimSpace(turn.ID) != "" {
-				return turn.ID, nil
-			}
-		}
-		if len(resp.Data) > 0 {
-			return "", nil
-		}
-	}
-	// Legacy and ephemeral threads do not support thread/turns/list in v2.
-	meta, metaErr := proc.Client.Thread.Read(rpcCtx, protocol.ThreadReadParams{ThreadID: threadID})
-	if metaErr != nil {
-		if err != nil {
-			return "", err
-		}
-		return "", metaErr
-	}
-	if !meta.Thread.Ephemeral && meta.Thread.HistoryMode != protocol.ThreadHistoryModeLegacy {
-		if err != nil {
-			return "", err
-		}
-		return "", nil
-	}
-	full, fullErr := proc.Client.Thread.Read(rpcCtx, protocol.ThreadReadParams{
-		ThreadID:     threadID,
-		IncludeTurns: protocol.Ptr(true),
-	})
-	if fullErr != nil {
-		return "", fullErr
-	}
-	for i := len(full.Thread.Turns) - 1; i >= 0; i-- {
-		turn := full.Thread.Turns[i]
-		if turn.Status != protocol.TurnStatusInProgress && strings.TrimSpace(turn.ID) != "" {
-			return turn.ID, nil
-		}
-	}
-	return "", nil
-}
-
-// sanitizeGeneratedSessionTitle keeps a single line, strips model formatting, and caps
+// SanitizeGeneratedSessionTitle keeps a single line, strips model formatting, and caps
 // the title at the same rune budget as first-prompt placeholder titles.
-func sanitizeGeneratedSessionTitle(raw string) string {
+func SanitizeGeneratedSessionTitle(raw string) string {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return ""

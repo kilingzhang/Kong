@@ -1,0 +1,469 @@
+//go:build !ios && !android
+
+// Active spec: docs/specs/scheduling-and-sessions.md
+
+package codex
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
+
+	"kong/internal/agentsvc"
+)
+
+func (d *Driver) attachNotificationListeners(client *protocol.Client, acceptLegacy bool) []func() {
+	out := make([]func(), 0, 28)
+	out = append(out, d.attachThreadLifecycleListeners(client)...)
+	out = append(out, d.attachReviewListeners(client)...)
+	out = append(out, d.attachHookAndNoticeListeners(client)...)
+	if acceptLegacy {
+		out = append(out, d.attachLegacyListeners(client)...)
+	}
+	return out
+}
+
+func (d *Driver) attachThreadLifecycleListeners(client *protocol.Client) []func() {
+	return []func(){
+		client.AddTurnDiffUpdatedListener(func(n protocol.TurnDiffUpdatedNotification) {
+			if d.svc == nil {
+				if openSess, isSub := d.resolveSessionByThreadID(n.ThreadID); openSess != nil && !isSub {
+					openSess.setTurnRuntimeMeta(nil, n.Diff)
+					openSess.emitSessionEvent(agentsvc.SessionEvent{
+						Type: "turn_diff_updated", ThreadID: n.ThreadID, TurnID: n.TurnID, Text: n.Diff,
+					})
+				}
+				return
+			}
+			sess, _, ok := d.svc.FindSessionByThreadID(n.ThreadID)
+			if !ok {
+				return
+			}
+			capped, changed := d.svc.SetSessionTurnDiff(sess.ID, n.Diff)
+			if !changed {
+				return
+			}
+			d.svc.EmitSessionEvent(agentsvc.SessionEvent{
+				Type:      "turn_diff_updated",
+				SessionID: sess.ID,
+				ThreadID:  n.ThreadID,
+				TurnID:    n.TurnID,
+				Text:      capped,
+			})
+		}),
+		client.AddThreadRevertedListener(func(n protocol.ThreadRevertedNotification) {
+			if d.svc != nil {
+				d.svc.HandleUpstreamThreadReverted(n.ThreadID)
+				return
+			}
+			if openSess, isSub := d.resolveSessionByThreadID(n.ThreadID); openSess != nil && !isSub {
+				openSess.emitSessionEvent(agentsvc.SessionEvent{
+					Type:     "thread_reverted",
+					ThreadID: n.ThreadID,
+				})
+			}
+		}),
+		client.AddThreadDeletedListener(func(n protocol.ThreadDeletedNotification) {
+			d.unmarkThreadLoaded(n.ThreadID)
+			if d.svc != nil {
+				d.svc.HandleUpstreamThreadDeleted(n.ThreadID)
+			}
+		}),
+		client.AddThreadArchivedListener(func(n protocol.ThreadArchivedNotification) {
+			if d.svc != nil {
+				d.svc.HandleUpstreamThreadArchived(n.ThreadID)
+			}
+		}),
+		client.AddThreadUnarchivedListener(func(n protocol.ThreadUnarchivedNotification) {
+			if d.svc != nil {
+				d.svc.HandleUpstreamThreadUnarchived(n.ThreadID)
+			}
+		}),
+		client.AddThreadClosedListener(func(n protocol.ThreadClosedNotification) {
+			d.unmarkThreadLoaded(n.ThreadID)
+		}),
+		client.AddThreadStatusChangedListener(func(n protocol.ThreadStatusChangedNotification) {
+			if d.svc != nil {
+				d.svc.HandleUpstreamThreadStatusChanged(n.ThreadID, threadStatusToSessionStatus(n.Status.Value))
+			}
+		}),
+		client.AddThreadGoalUpdatedListener(func(n protocol.ThreadGoalUpdatedNotification) {
+			if d.svc == nil || d.svc.HasRegisteredSlashHandlers() {
+				return
+			}
+			sess, _, ok := d.svc.FindSessionByThreadID(n.ThreadID)
+			if !ok {
+				return
+			}
+			g := n.Goal
+			d.svc.ApplyGoalUpdate(sess.ID, n.ThreadID, convertProtocolGoal(&g), true)
+		}),
+		client.AddThreadGoalClearedListener(func(n protocol.ThreadGoalClearedNotification) {
+			if d.svc == nil || d.svc.HasRegisteredSlashHandlers() {
+				return
+			}
+			sess, _, ok := d.svc.FindSessionByThreadID(n.ThreadID)
+			if !ok {
+				return
+			}
+			d.svc.ApplyGoalUpdate(sess.ID, n.ThreadID, nil, true)
+		}),
+		client.AddThreadReadStateChangedListener(func(n protocol.ThreadReadStateChangedNotification) {
+			if d.svc != nil {
+				d.svc.HandleUpstreamThreadReadStateChanged(n.ThreadID, threadUnreadPositionKey(n.ReadState.FirstUnread))
+			}
+		}),
+		client.AddThreadNameUpdatedListener(func(n protocol.ThreadNameUpdatedNotification) {
+			if n.ThreadName == nil || strings.TrimSpace(*n.ThreadName) == "" {
+				return
+			}
+			newTitle := strings.TrimSpace(*n.ThreadName)
+			if d.svc != nil {
+				d.svc.HandleUpstreamThreadNameUpdated(n.ThreadID, newTitle)
+				return
+			}
+			if openSess, isSub := d.resolveSessionByThreadID(n.ThreadID); openSess != nil && !isSub {
+				openSess.emitSessionEvent(agentsvc.SessionEvent{
+					Type:     "thread_name_updated",
+					ThreadID: n.ThreadID,
+					Title:    newTitle,
+				})
+			}
+		}),
+	}
+}
+
+func (d *Driver) attachReviewListeners(client *protocol.Client) []func() {
+	return []func(){
+		client.AddWarningListener(func(n protocol.WarningNotification) {
+			if n.ThreadID == nil || strings.TrimSpace(*n.ThreadID) == "" || d.svc == nil {
+				return
+			}
+			sess, _, ok := d.svc.FindSessionByThreadID(*n.ThreadID)
+			if !ok || !d.svc.AppendSessionWarning(sess.ID, n.Message) {
+				return
+			}
+			d.svc.EmitSessionEvent(agentsvc.SessionEvent{
+				Type: "warning", SessionID: sess.ID, ThreadID: *n.ThreadID, Text: n.Message,
+			})
+		}),
+		client.AddGuardianWarningListener(func(n protocol.GuardianWarningNotification) {
+			if d.svc == nil {
+				return
+			}
+			sess, _, ok := d.svc.FindSessionByThreadID(n.ThreadID)
+			if !ok || !d.svc.AppendSessionWarning(sess.ID, n.Message) {
+				return
+			}
+			d.svc.EmitSessionEvent(agentsvc.SessionEvent{
+				Type: "guardian_warning", SessionID: sess.ID, ThreadID: n.ThreadID, Text: n.Message,
+			})
+		}),
+		client.AddStrictReviewRequiredListener(func(n protocol.StrictReviewRequiredNotification) {
+			if d.svc == nil {
+				return
+			}
+			if sess, _, ok := d.svc.FindSessionByThreadID(n.ThreadID); ok {
+				d.svc.EmitSessionEvent(agentsvc.SessionEvent{
+					Type: "strict_review_required", SessionID: sess.ID, ThreadID: n.ThreadID, TurnID: n.TurnID,
+				})
+			}
+		}),
+		client.AddItemGuardianApprovalReviewStartedListener(func(n protocol.ItemGuardianApprovalReviewStartedNotification) {
+			if d.svc == nil {
+				return
+			}
+			sess, _, ok := d.svc.FindSessionByThreadID(n.ThreadID)
+			if !ok {
+				return
+			}
+			rawAction, _ := json.Marshal(n.Action)
+			d.svc.EmitSessionEvent(agentsvc.SessionEvent{
+				Type:      "guardian_review",
+				SessionID: sess.ID,
+				ThreadID:  n.ThreadID,
+				TurnID:    n.TurnID,
+				ItemID:    derefStr(n.TargetItemID),
+				Status:    string(n.Review.Status),
+				Text:      derefStr(n.Review.Rationale),
+				RawEvent:  rawAction,
+			})
+		}),
+		client.AddItemGuardianApprovalReviewCompletedListener(func(n protocol.ItemGuardianApprovalReviewCompletedNotification) {
+			if d.svc == nil {
+				return
+			}
+			sess, _, ok := d.svc.FindSessionByThreadID(n.ThreadID)
+			if !ok {
+				return
+			}
+			rationale := derefStr(n.Review.Rationale)
+			if strings.EqualFold(string(n.Review.Status), "denied") && rationale != "" {
+				if d.svc.AppendSessionWarning(sess.ID, rationale) {
+					rawAction, _ := json.Marshal(n.Action)
+					d.svc.EmitSessionEvent(agentsvc.SessionEvent{
+						Type:      "guardian_warning",
+						SessionID: sess.ID,
+						ThreadID:  n.ThreadID,
+						TurnID:    n.TurnID,
+						ItemID:    derefStr(n.TargetItemID),
+						Status:    string(n.Review.Status),
+						Text:      rationale,
+						RawEvent:  rawAction,
+					})
+					return
+				}
+			}
+			d.svc.EmitSessionEvent(agentsvc.SessionEvent{
+				Type:      "guardian_review",
+				SessionID: sess.ID,
+				ThreadID:  n.ThreadID,
+				TurnID:    n.TurnID,
+				ItemID:    derefStr(n.TargetItemID),
+				Status:    string(n.Review.Status),
+				Text:      rationale,
+			})
+		}),
+		client.AddModelReroutedListener(func(n protocol.ModelReroutedNotification) {
+			summary := fmt.Sprintf("%s → %s (%s)", n.FromModel, n.ToModel, string(n.Reason))
+			if d.svc == nil {
+				if openSess, isSub := d.resolveSessionByThreadID(n.ThreadID); openSess != nil && !isSub {
+					openSess.emitSessionEvent(agentsvc.SessionEvent{
+						Type: "model_rerouted", ThreadID: n.ThreadID, TurnID: n.TurnID, Text: summary,
+					})
+				}
+				return
+			}
+			sess, _, ok := d.svc.FindSessionByThreadID(n.ThreadID)
+			if !ok {
+				return
+			}
+			if !d.svc.SetSessionModelReroute(sess.ID, summary) {
+				return
+			}
+			d.svc.EmitSessionEvent(agentsvc.SessionEvent{
+				Type: "model_rerouted", SessionID: sess.ID, ThreadID: n.ThreadID, TurnID: n.TurnID, Text: summary,
+			})
+		}),
+		client.AddThreadPredictionUpdatedListener(func(n protocol.ThreadPredictionUpdatedNotification) {
+			if d.svc == nil || n.ThreadID == "" || n.SourceTurnID == "" || n.Result.Value == nil {
+				return
+			}
+			res, ok := n.Result.Value.(*protocol.CompletedThreadPredictionResult)
+			if !ok || res == nil || res.Text == nil {
+				return
+			}
+			d.svc.ApplyServerPredictionText(n.ThreadID, n.SourceTurnID, *res.Text)
+		}),
+	}
+}
+
+func (d *Driver) attachHookAndNoticeListeners(client *protocol.Client) []func() {
+	return []func(){
+		client.AddTerminalInteractionListener(func(n protocol.TerminalInteractionNotification) {
+			stdinLine := n.Stdin
+			if strings.TrimSpace(stdinLine) == "" {
+				return
+			}
+			if !strings.HasSuffix(stdinLine, "\n") {
+				stdinLine += "\n"
+			}
+			if d.svc == nil {
+				if openSess, isSub := d.resolveSessionByThreadID(n.ThreadID); openSess != nil && !isSub {
+					openSess.emitSessionEvent(agentsvc.SessionEvent{
+						Type:     "command_output_delta",
+						ThreadID: n.ThreadID,
+						TurnID:   n.TurnID,
+						ItemID:   n.ItemID,
+						Delta:    "stdin> " + stdinLine,
+					})
+				}
+				return
+			}
+			sess, _, ok := d.svc.ResolveSessionByThreadID(n.ThreadID)
+			if !ok {
+				return
+			}
+			turnID := d.svc.ResolveTurnIDForThread(sess, n.ThreadID, n.TurnID)
+			d.emitForResolvedSession(sess.ID, sess.ActiveNativeThreadID(), agentsvc.SessionEvent{
+				Type:     "command_output_delta",
+				ThreadID: sess.ActiveNativeThreadID(),
+				TurnID:   turnID,
+				ItemID:   n.ItemID,
+				Delta:    "stdin> " + stdinLine,
+			})
+		}),
+		client.AddHookStartedListener(func(n protocol.HookStartedNotification) {
+			if d.svc == nil {
+				return
+			}
+			sess, _, ok := d.svc.ResolveSessionByThreadID(n.ThreadID)
+			if !ok {
+				return
+			}
+			turnID := d.svc.ResolveTurnIDForThread(sess, n.ThreadID, derefStr(n.TurnID))
+			itemID := "hook-" + strings.TrimSpace(n.Run.ID)
+			if itemID == "hook-" {
+				return
+			}
+			ti := agentsvc.TurnItem{
+				ID:       itemID,
+				Kind:     "hook_prompt",
+				Source:   "hook_run",
+				ToolName: string(n.Run.EventName),
+				Query:    n.Run.SourcePath,
+				Text:     strings.TrimSpace(derefStr(n.Run.StatusMessage)),
+				Status:   "running",
+			}
+			tiCopy := ti
+			d.svc.EmitSessionEvent(agentsvc.SessionEvent{
+				Type:      "item_started",
+				SessionID: sess.ID,
+				ThreadID:  sess.ActiveNativeThreadID(),
+				TurnID:    turnID,
+				ItemID:    ti.ID,
+				Status:    ti.Kind,
+				Text:      ti.Text,
+				Item:      &tiCopy,
+			})
+		}),
+		client.AddHookCompletedListener(func(n protocol.HookCompletedNotification) {
+			if d.svc == nil {
+				return
+			}
+			sess, _, ok := d.svc.ResolveSessionByThreadID(n.ThreadID)
+			if !ok {
+				return
+			}
+			turnID := d.svc.ResolveTurnIDForThread(sess, n.ThreadID, derefStr(n.TurnID))
+			itemID := "hook-" + strings.TrimSpace(n.Run.ID)
+			if itemID == "hook-" {
+				return
+			}
+			var outLines []string
+			for _, entry := range n.Run.Entries {
+				if t := strings.TrimSpace(entry.Text); t != "" {
+					outLines = append(outLines, t)
+				}
+			}
+			var durMs int64
+			if n.Run.DurationMs != nil && *n.Run.DurationMs > 0 {
+				durMs = *n.Run.DurationMs
+			}
+			status := "completed"
+			switch strings.ToLower(string(n.Run.Status)) {
+			case "failed", "error", "blocked":
+				status = "failed"
+			}
+			ti := agentsvc.TurnItem{
+				ID:         itemID,
+				Kind:       "hook_prompt",
+				Source:     "hook_run",
+				ToolName:   string(n.Run.EventName),
+				Query:      n.Run.SourcePath,
+				Text:       strings.TrimSpace(derefStr(n.Run.StatusMessage)),
+				Output:     agentsvc.TruncateHeadTailUTF8Bytes(strings.Join(outLines, "\n"), maxItemOutputBytes),
+				DurationMs: durMs,
+				Status:     status,
+			}
+			tiCopy := ti
+			d.svc.EmitSessionEvent(agentsvc.SessionEvent{
+				Type:       "item_completed",
+				SessionID:  sess.ID,
+				ThreadID:   sess.ActiveNativeThreadID(),
+				TurnID:     turnID,
+				ItemID:     ti.ID,
+				Status:     ti.Kind,
+				Text:       ti.Text,
+				DurationMs: durMs,
+				Item:       &tiCopy,
+			})
+		}),
+		client.AddConfigWarningListener(func(n protocol.ConfigWarningNotification) {
+			if d.svc == nil {
+				return
+			}
+			if msg := formatWarningNotice(n.Summary, n.Details); msg != "" {
+				d.svc.BroadcastGlobalWarning("warning", msg)
+			}
+		}),
+		client.AddDeprecationNoticeListener(func(n protocol.DeprecationNoticeNotification) {
+			if d.svc == nil {
+				return
+			}
+			if msg := formatWarningNotice(n.Summary, n.Details); msg != "" {
+				d.svc.BroadcastGlobalWarning("warning", msg)
+			}
+		}),
+	}
+}
+
+func (d *Driver) attachLegacyListeners(client *protocol.Client) []func() {
+	return []func(){
+		client.AddFileChangeOutputDeltaListener(func(n protocol.FileChangeOutputDeltaNotification) {
+			if d.svc == nil {
+				if openSess, isSub := d.resolveSessionByThreadID(n.ThreadID); openSess != nil && !isSub {
+					openSess.emitSessionEvent(agentsvc.SessionEvent{
+						Type: "file_change_delta", ThreadID: n.ThreadID, TurnID: n.TurnID, ItemID: n.ItemID, Delta: n.Delta,
+					})
+				}
+				return
+			}
+			if sess, _, ok := d.svc.FindSessionByThreadID(n.ThreadID); ok {
+				d.emitForResolvedSession(sess.ID, n.ThreadID, agentsvc.SessionEvent{
+					Type: "file_change_delta", ThreadID: n.ThreadID, TurnID: n.TurnID, ItemID: n.ItemID, Delta: n.Delta,
+				})
+			}
+		}),
+		client.AddContextCompactedListener(func(n protocol.ContextCompactedNotification) {
+			if d.svc == nil {
+				if openSess, isSub := d.resolveSessionByThreadID(n.ThreadID); openSess != nil && !isSub {
+					openSess.emitSessionEvent(agentsvc.SessionEvent{
+						Type: "compacted", ThreadID: n.ThreadID, TurnID: n.TurnID, Status: "completed",
+					})
+				}
+				return
+			}
+			if sess, _, ok := d.svc.FindSessionByThreadID(n.ThreadID); ok {
+				d.svc.EmitSessionEvent(agentsvc.SessionEvent{
+					Type: "compacted", SessionID: sess.ID, ThreadID: n.ThreadID, TurnID: n.TurnID, Status: "completed",
+				})
+			}
+		}),
+	}
+}
+
+func formatWarningNotice(summary string, details *string) string {
+	msg := strings.TrimSpace(summary)
+	if d := strings.TrimSpace(derefStr(details)); d != "" {
+		if msg != "" {
+			return msg + ": " + d
+		}
+		return d
+	}
+	return msg
+}
+
+func threadUnreadPositionKey(pos protocol.OptionalNullable[protocol.ThreadUnreadPositionWrapper]) string {
+	if !pos.Present || pos.Value == nil {
+		return ""
+	}
+	switch v := pos.Value.Value.(type) {
+	case protocol.ThreadStartThreadUnreadPosition, *protocol.ThreadStartThreadUnreadPosition:
+		return "threadStart"
+	case protocol.TurnThreadUnreadPosition:
+		if v.TurnID != "" {
+			return "turn:" + v.TurnID
+		}
+		return "turn"
+	case *protocol.TurnThreadUnreadPosition:
+		if v != nil && v.TurnID != "" {
+			return "turn:" + v.TurnID
+		}
+		return "turn"
+	default:
+		return "unread"
+	}
+}

@@ -16,9 +16,9 @@ import (
 
 	"kong/internal/applecloud"
 	"kong/internal/irohp2p"
-	"kong/internal/kongd"
 
 	"kong/internal/client/gateway"
+	"kong/internal/kongrpc"
 )
 
 type cloudPeerDiscoveryBackend interface {
@@ -41,7 +41,7 @@ type cloudRegistryHost struct {
 	IrohDirectAddrs []string
 	Token           string
 	RelayURL        string
-	Card            kongd.NodeCard
+	Card            kongrpc.NodeCard
 }
 
 type appleCloudState struct {
@@ -86,11 +86,11 @@ func shouldDisableRealAppleCloudFor(testBinary, e2eBuild, desktop bool, stateDir
 	if !desktop {
 		return false
 	}
-	if kongd.IsIsolatedStateDir(stateDir) {
+	if kongrpc.IsIsolatedStateDir(stateDir) {
 		return true
 	}
 	if pref := strings.TrimSpace(os.Getenv("KONG_PREFERENCES_PATH")); pref != "" &&
-		kongd.IsIsolatedStateDir(filepath.Dir(pref)) {
+		kongrpc.IsIsolatedStateDir(filepath.Dir(pref)) {
 		return true
 	}
 	return false
@@ -173,7 +173,7 @@ func (a *app) fetchICloudPeerHosts(ctx context.Context) []applecloud.CloudNodeEn
 	}
 
 	localHID := ""
-	var localSelfCard *kongd.NodeCard
+	var localSelfCard *kongrpc.NodeCard
 	if a.isDesktopPlatform() {
 		localHID = strings.TrimSpace(a.server.status.HostID)
 		if a.server.status.NodeCard != nil {
@@ -192,7 +192,7 @@ func (a *app) fetchICloudPeerHosts(ctx context.Context) []applecloud.CloudNodeEn
 	reg := make([]cloudRegistryHost, 0, len(entries))
 	validEntries := make([]applecloud.CloudNodeEntry, 0, len(entries))
 	for _, entry := range entries {
-		var card kongd.NodeCard
+		var card kongrpc.NodeCard
 		if err := json.Unmarshal([]byte(entry.NodeCardJSON), &card); err != nil {
 			continue
 		}
@@ -203,11 +203,11 @@ func (a *app) fetchICloudPeerHosts(ctx context.Context) []applecloud.CloudNodeEn
 		if card.HostID == "" || card.TLSFP == "" {
 			continue
 		}
-		if localSelfCard != nil && kongd.IsSupersededSelfNodeCard(*localSelfCard, card, entry.UpdatedAtMs) {
+		if localSelfCard != nil && kongrpc.IsSupersededSelfNodeCard(*localSelfCard, card, entry.UpdatedAtMs) {
 			continue
 		}
-		if card.Channels.P2P.Enabled && kongd.IsIrohEndpointID(card.Channels.P2P.EndpointID) && len(card.Channels.P2P.DirectAddrs) > 0 {
-			kongd.AddSharedIrohPeerAddr(irohp2p.PeerAddr{
+		if card.Channels.P2P.Enabled && kongrpc.IsIrohEndpointID(card.Channels.P2P.EndpointID) && len(card.Channels.P2P.DirectAddrs) > 0 {
+			kongrpc.AddSharedIrohPeerAddr(irohp2p.PeerAddr{
 				EndpointID:  card.Channels.P2P.EndpointID,
 				RelayURL:    card.Channels.P2P.RelayURL,
 				DirectAddrs: slices.Clone(card.Channels.P2P.DirectAddrs),
@@ -336,6 +336,9 @@ func (a *app) startAppleCloudRuntime() {
 				if watchCtx.Err() != nil || err != nil {
 					return
 				}
+				if sig == "os-will-sleep" || sig == "os-did-wake" || sig == "os-will-poweroff" {
+					continue
+				}
 				if sig != "icloud-ck-change" {
 					a.notifyNetworkPathChanged()
 				}
@@ -421,6 +424,9 @@ func (a *app) triggerCloudMeshSync() {
 		a.subsystems.cloudMesh.syncing = false
 		a.subsystems.cloudMesh.mu.Unlock()
 		a.postHubUIUpdate(func() {
+			if !desktop {
+				a.updateMobileConnectorFromBootstrapStore()
+			}
 			if hasReadyPeer {
 				a.triggerMobileAutoConnectIfNeeded()
 			}
@@ -435,11 +441,11 @@ func (a *app) cloudRegistrySnapshot() []cloudRegistryHost {
 	return slices.Clone(a.subsystems.cloudMesh.registry)
 }
 
-func (a *app) cloudRegistryDiscoveredHosts() []kongd.DiscoveredHost {
+func (a *app) cloudRegistryDiscoveredHosts() []kongrpc.DiscoveredHost {
 	reg := a.cloudRegistrySnapshot()
-	out := make([]kongd.DiscoveredHost, 0, len(reg))
+	out := make([]kongrpc.DiscoveredHost, 0, len(reg))
 	for _, h := range reg {
-		out = append(out, kongd.DiscoveredHost{
+		out = append(out, kongrpc.DiscoveredHost{
 			Label:          h.Label,
 			HostID:         h.HostID,
 			Endpoints:      append([]string(nil), h.Endpoints...),
@@ -464,7 +470,7 @@ func normalizeCloudEndpoints(endpoints []string) []string {
 			out = append(out, clean)
 		}
 	}
-	return kongd.SortEndpointsByPreference(out)
+	return kongrpc.SortEndpointsByPreference(out)
 }
 
 func (a *app) effectiveRelayURL() string {

@@ -5,7 +5,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
+	"kong/internal/kongrpc"
 	"slices"
 	"strings"
 	"time"
@@ -40,7 +40,7 @@ type rightPanelSurface struct {
 	BrowserBridgeNodeID    string
 	BrowserBridgePort      int
 	BrowserWindow          *mygo.Window // standalone host; embedded surfaces belong to the main window
-	SidebarAction          *kongd.ExtensionSidebarAction
+	SidebarAction          *kongrpc.ExtensionSidebarAction
 	BrowserView            *mygo.WebView
 	BrowserRefreshing      bool
 	BrowserCrashRecoveries int
@@ -99,7 +99,7 @@ type rightPanelPane struct {
 	prLoading   bool
 	prLoaded    bool
 	prFetchedAt time.Time
-	prOut       kongd.FSGitPullRequestsOutput
+	prOut       kongrpc.FSGitPullRequestsOutput
 	prScroll    ui.ScrollState
 }
 

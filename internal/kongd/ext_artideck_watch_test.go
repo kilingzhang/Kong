@@ -17,11 +17,12 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/kongrpc"
 )
 
 func TestArtideckInProcessWatchHubDispatchesAndUnsubscribesWithoutProcesses(t *testing.T) {
 	ctx := t.Context()
-	srv, err := NewServer(Config{StateDir: t.TempDir(), DisableMCPHTTP: true}, nil)
+	srv, err := NewServer(kongrpc.Config{StateDir: t.TempDir(), DisableMCPHTTP: true}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,14 +49,14 @@ func TestArtideckInProcessWatchHubDispatchesAndUnsubscribesWithoutProcesses(t *t
 	}
 
 	srv.extMgr.mu.Lock()
-	srv.extMgr.index.Items["artideck"] = ExtensionRecord{
+	srv.extMgr.index.Items["artideck"] = kongrpc.ExtensionRecord{
 		ID:                 "artideck",
 		Name:               "Artideck",
 		Source:             "official_catalog",
 		Enabled:            true,
-		State:              ExtStateActive,
+		State:              kongrpc.ExtStateActive,
 		RuntimeVersion:     "1.105.3",
-		GrantedPermissions: []string{ExtPermServiceLocalHTTP, ExtPermFSProjectDotDirPfx + ".ryugi", ExtPermSessionReviewWake, ExtPermHookBeforeTurnStart},
+		GrantedPermissions: []string{kongrpc.ExtPermServiceLocalHTTP, kongrpc.ExtPermFSProjectDotDirPfx + ".ryugi", kongrpc.ExtPermSessionReviewWake, kongrpc.ExtPermHookBeforeTurnStart},
 	}
 	srv.extMgr.mu.Unlock()
 	srv.extMgr.hasActive.Store(true)
@@ -168,7 +169,7 @@ func TestArtideckInProcessWatchHubDispatchesAndUnsubscribesWithoutProcesses(t *t
 
 	// Settling sessA immediately sends {"t":"unsubscribe"} and tears down the monitor.
 	settleReq, _ := json.Marshal(map[string]any{"session_id": sessA.ID, "settled": true})
-	if _, apiErr := srv.dispatchMethod(ctx, nil, Principal{Kind: "internal", Transport: "internal"}, "agent.session.settle", settleReq); apiErr != nil {
+	if _, apiErr := srv.dispatchMethod(ctx, nil, kongrpc.Principal{Kind: "internal", Transport: "internal"}, "agent.session.settle", settleReq); apiErr != nil {
 		t.Fatalf("agent.session.settle: %v", apiErr)
 	}
 	waitForCondition(t, 2*time.Second, "hub socket unsubscribe on session settle", func() bool {
@@ -180,7 +181,7 @@ func TestArtideckInProcessWatchHubDispatchesAndUnsubscribesWithoutProcesses(t *t
 
 func TestArtideckSelectionContextSessionIsolationDedupAndHTTPFlush(t *testing.T) {
 	ctx := t.Context()
-	srv, err := NewServer(Config{StateDir: t.TempDir(), DisableMCPHTTP: true}, nil)
+	srv, err := NewServer(kongrpc.Config{StateDir: t.TempDir(), DisableMCPHTTP: true}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,8 +259,8 @@ func TestArtideckSelectionContextSessionIsolationDedupAndHTTPFlush(t *testing.T)
 	_ = os.WriteFile(filepath.Join(stateDir, "server-info"), []byte(fmt.Sprintf(`{"url":%q}`, hubHTTP.URL+"/?key=k1")), 0600)
 
 	srv.extMgr.mu.Lock()
-	srv.extMgr.index.Items["artideck"] = ExtensionRecord{ID: "artideck", Enabled: true, State: ExtStateActive}
-	srv.extMgr.manifests["artideck"] = &ExtensionManifest{ID: "artideck", Name: "Artideck"}
+	srv.extMgr.index.Items["artideck"] = kongrpc.ExtensionRecord{ID: "artideck", Enabled: true, State: kongrpc.ExtStateActive}
+	srv.extMgr.manifests["artideck"] = &kongrpc.ExtensionManifest{ID: "artideck", Name: "Artideck"}
 	srv.extMgr.mu.Unlock()
 	srv.extMgr.hasActive.Store(true)
 
@@ -282,7 +283,7 @@ func TestArtideckSelectionContextSessionIsolationDedupAndHTTPFlush(t *testing.T)
 
 func TestArtideckNotifyArtifactProviderThreadResolutionAndAutoSubscribe(t *testing.T) {
 	ctx := t.Context()
-	srv, err := NewServer(Config{StateDir: t.TempDir(), DisableMCPHTTP: true}, nil)
+	srv, err := NewServer(kongrpc.Config{StateDir: t.TempDir(), DisableMCPHTTP: true}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -355,12 +356,12 @@ func TestArtideckNotifyArtifactProviderThreadResolutionAndAutoSubscribe(t *testi
 	}
 
 	srv.extMgr.mu.Lock()
-	srv.extMgr.index.Items["artideck"] = ExtensionRecord{
+	srv.extMgr.index.Items["artideck"] = kongrpc.ExtensionRecord{
 		ID:                 "artideck",
 		Name:               "Artideck",
 		Enabled:            true,
-		State:              ExtStateActive,
-		GrantedPermissions: []string{ExtPermServiceLocalHTTP, ExtPermFSProjectDotDirPfx + ".ryugi", ExtPermSessionReviewWake},
+		State:              kongrpc.ExtStateActive,
+		GrantedPermissions: []string{kongrpc.ExtPermServiceLocalHTTP, kongrpc.ExtPermFSProjectDotDirPfx + ".ryugi", kongrpc.ExtPermSessionReviewWake},
 	}
 	srv.extMgr.mu.Unlock()
 	srv.extMgr.hasActive.Store(true)
@@ -390,7 +391,7 @@ func TestArtideckNotifyArtifactProviderThreadResolutionAndAutoSubscribe(t *testi
 
 func TestArtideckFetchReviewSummaryOverHTTPAndProjectOpenMode(t *testing.T) {
 	ctx := t.Context()
-	srv, err := NewServer(Config{StateDir: t.TempDir(), DisableMCPHTTP: true}, nil)
+	srv, err := NewServer(kongrpc.Config{StateDir: t.TempDir(), DisableMCPHTTP: true}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -482,15 +483,15 @@ func TestArtideckFetchReviewSummaryOverHTTPAndProjectOpenMode(t *testing.T) {
 
 	// Verify NotifyArtifact honors per-project open_mode overrides.
 	srv.extMgr.mu.Lock()
-	srv.extMgr.index.Items["artideck"] = ExtensionRecord{
+	srv.extMgr.index.Items["artideck"] = kongrpc.ExtensionRecord{
 		ID:      "artideck",
 		Name:    "Artideck",
 		Enabled: true,
-		State:   ExtStateActive,
+		State:   kongrpc.ExtStateActive,
 		Settings: map[string]string{
 			"open_mode": "timeline_card_only",
 		},
-		ProjectOverrides: map[string]ExtensionProjectOverride{
+		ProjectOverrides: map[string]kongrpc.ExtensionProjectOverride{
 			proj.ID: {
 				Settings: map[string]string{"open_mode": "right_panel"},
 			},

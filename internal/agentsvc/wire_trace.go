@@ -5,7 +5,6 @@ package agentsvc
 import (
 	"context"
 	"fmt"
-	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 	"kong/internal/usagesvc"
 	"os"
 	"path/filepath"
@@ -425,16 +424,15 @@ func (s *Service) LoadCodexWireTrace(ctx context.Context, sessionID string, afte
 
 	// If not found on disk yet, try thread/read on an already-running Codex process (never spawns a new one if idle).
 	if len(segments) == 0 && threadID != "" && sess.EffectiveEngine() == EngineCodex {
-		if proc, _, alive := s.currentProc(); alive && proc != nil && proc.Client != nil {
-			rpcCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-			if resp, err := proc.Client.Thread.Read(rpcCtx, protocol.ThreadReadParams{
-				ThreadID:     threadID,
-				IncludeTurns: protocol.Ptr(false),
-			}); err == nil && resp.Thread.Path != nil && strings.TrimSpace(*resp.Thread.Path) != "" {
-				recordCodexRolloutPath(threadID, *resp.Thread.Path)
-				segments = resolveCodexRolloutSegmentsFromDisk(threadID, sess.CreatedAt)
+		if drv, ok := s.DriverForEngine(EngineCodex); ok && drv != nil {
+			if rr, ok := drv.(RolloutPathResolver); ok && rr != nil {
+				rpcCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+				if rolloutPath, found := rr.ResolveThreadRolloutPath(rpcCtx, threadID); found && strings.TrimSpace(rolloutPath) != "" {
+					recordCodexRolloutPath(threadID, rolloutPath)
+					segments = resolveCodexRolloutSegmentsFromDisk(threadID, sess.CreatedAt)
+				}
+				cancel()
 			}
-			cancel()
 		}
 	}
 

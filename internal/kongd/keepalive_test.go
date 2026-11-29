@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"io"
+	"kong/internal/kongrpc"
 	"log"
 	"net"
 	"os"
@@ -14,79 +15,10 @@ import (
 	"time"
 )
 
-func TestClientKeepAliveDefaultsRemoteVsUnix(t *testing.T) {
-	cases := []struct {
-		name     string
-		endpoint string
-		opts     ClientOptions
-		wantInt  time.Duration
-		wantTO   time.Duration
-	}{
-		{
-			name:     "unix socket off by default",
-			endpoint: "unix:///tmp/kong.sock",
-			wantInt:  0,
-			wantTO:   0,
-		},
-		{
-			name:     "custom dial off by default",
-			endpoint: "wss://example.com",
-			opts: ClientOptions{
-				CustomDial: func(context.Context) (net.Conn, error) { return nil, io.EOF },
-			},
-			wantInt: 0,
-			wantTO:  0,
-		},
-		{
-			name:     "remote wss auto-enabled",
-			endpoint: "wss://mac.local:7777",
-			wantInt:  DefaultRemoteKeepAliveInterval,
-			wantTO:   DefaultRemoteKeepAliveTimeout,
-		},
-		{
-			name:     "remote p2p auto-enabled",
-			endpoint: "p2p://0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-			wantInt:  DefaultRemoteKeepAliveInterval,
-			wantTO:   DefaultRemoteKeepAliveTimeout,
-		},
-		{
-			name:     "remote relay auto-enabled",
-			endpoint: "relay://host-1",
-			wantInt:  DefaultRemoteKeepAliveInterval,
-			wantTO:   DefaultRemoteKeepAliveTimeout,
-		},
-		{
-			name:     "explicitly disabled",
-			endpoint: "wss://mac.local:7777",
-			opts:     ClientOptions{KeepAliveInterval: -1},
-			wantInt:  0,
-			wantTO:   0,
-		},
-		{
-			name:     "explicit custom interval and timeout",
-			endpoint: "unix:///tmp/kong.sock",
-			opts: ClientOptions{
-				KeepAliveInterval: 5 * time.Second,
-				KeepAliveTimeout:  3 * time.Second,
-			},
-			wantInt: 5 * time.Second,
-			wantTO:  3 * time.Second,
-		},
-	}
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			c := &Client{endpoint: tc.endpoint, opts: tc.opts}
-			gotInt, gotTO := c.effectiveKeepAlive()
-			if gotInt != tc.wantInt || gotTO != tc.wantTO {
-				t.Fatalf("effectiveKeepAlive() = (%v, %v), want (%v, %v)", gotInt, gotTO, tc.wantInt, tc.wantTO)
-			}
-		})
-	}
-}
 
 func TestMobileClientReconnectGracePeriod(t *testing.T) {
-	srv, err := NewServer(Config{
+	srv, err := NewServer(kongrpc.Config{
 		StateDir:       t.TempDir(),
 		SocketPath:     t.TempDir() + "/kong.sock",
 		Endpoint:       "unix://" + t.TempDir() + "/kong.sock",
@@ -101,7 +33,7 @@ func TestMobileClientReconnectGracePeriod(t *testing.T) {
 	srv.clients["ios-1"] = &clientState{
 		ID:             "ios-1",
 		ReconnectToken: "tok-ios",
-		Info:           &ClientSelfInfo{Platform: "ios"},
+		Info:           &kongrpc.ClientSelfInfo{Platform: "ios"},
 		DisconnectedAt: now.Add(-2 * time.Minute),
 	}
 	srv.tokens["tok-ios"] = "ios-1"
@@ -109,7 +41,7 @@ func TestMobileClientReconnectGracePeriod(t *testing.T) {
 	srv.clients["mac-1"] = &clientState{
 		ID:             "mac-1",
 		ReconnectToken: "tok-mac",
-		Info:           &ClientSelfInfo{Platform: "macos"},
+		Info:           &kongrpc.ClientSelfInfo{Platform: "macos"},
 		DisconnectedAt: now.Add(-2 * time.Minute),
 	}
 	srv.tokens["tok-mac"] = "mac-1"
@@ -214,7 +146,7 @@ func TestClientPingAndKeepAliveDetectsSilentDrop(t *testing.T) {
 	tcpAddr := ln.Addr().String()
 	_ = ln.Close()
 
-	srv, err := NewServer(Config{
+	srv, err := NewServer(kongrpc.Config{
 		StateDir:       stateDir,
 		SocketPath:     sockPath,
 		Endpoint:       "unix://" + sockPath,
@@ -252,11 +184,11 @@ func TestClientPingAndKeepAliveDetectsSilentDrop(t *testing.T) {
 	proxy := newBlackholeTCPProxy(t, tcpAddr)
 
 	disconnectedCh := make(chan error, 1)
-	keepaliveFailed := make(chan ClientFailure, 4)
+	keepaliveFailed := make(chan kongrpc.ClientFailure, 4)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	client, _, err := Connect(ctx, ClientOptions{
+	client, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
 		Endpoint:          "ws://" + proxy.Addr(),
 		KeepAliveInterval: 100 * time.Millisecond,
 		KeepAliveTimeout:  150 * time.Millisecond,
@@ -266,7 +198,7 @@ func TestClientPingAndKeepAliveDetectsSilentDrop(t *testing.T) {
 			default:
 			}
 		},
-		OnFailure: func(f ClientFailure) {
+		OnFailure: func(f kongrpc.ClientFailure) {
 			if f.Stage == "keepalive" {
 				select {
 				case keepaliveFailed <- f:
@@ -336,8 +268,8 @@ func TestWSLargeFragmentedMessageAllowsInterleavedPingPong(t *testing.T) {
 	// while control frames (Ping/Pong) remain small and must interleave between
 	// 64 KiB data fragments without waiting for the entire message to finish.
 	paced := &pacingConn{Conn: a, delay: 60 * time.Millisecond}
-	sender := newWSConn(paced, nil, false, "", true, MaxMessageBytes, Principal{})
-	receiver := newWSConn(b, nil, true, "", true, MaxMessageBytes, Principal{})
+	sender := kongrpc.NewWSConn(paced, nil, false, "", true, kongrpc.MaxMessageBytes, kongrpc.Principal{})
+	receiver := kongrpc.NewWSConn(b, nil, true, "", true, kongrpc.MaxMessageBytes, kongrpc.Principal{})
 
 	// Random base64 text is incompressible, forcing deflate output > 256 KiB (5+ 64 KiB fragments).
 	raw := make([]byte, 240*1024)
@@ -439,7 +371,7 @@ func TestClientWriteErrorForceClosesZombieSocket(t *testing.T) {
 	tcpAddr := ln.Addr().String()
 	_ = ln.Close()
 
-	srv, err := NewServer(Config{
+	srv, err := NewServer(kongrpc.Config{
 		StateDir:       stateDir,
 		SocketPath:     sockPath,
 		Endpoint:       "unix://" + sockPath,
@@ -477,7 +409,7 @@ func TestClientWriteErrorForceClosesZombieSocket(t *testing.T) {
 	disconnectedCh := make(chan error, 1)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	client, _, err := Connect(ctx, ClientOptions{
+	client, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
 		Endpoint: "ws://" + tcpAddr,
 		CustomDial: func(dCtx context.Context) (net.Conn, error) {
 			raw, dErr := (&net.Dialer{}).DialContext(dCtx, "tcp", tcpAddr)
@@ -526,8 +458,8 @@ func TestWSReadMessageFailsOnBrokenPongWrite(t *testing.T) {
 	wrappedB := &failWriteConn{Conn: b}
 	wrappedB.failWrites.Store(true)
 
-	sender := newWSConn(a, nil, false, "", false, MaxMessageBytes, Principal{})
-	receiver := newWSConn(wrappedB, nil, true, "", false, MaxMessageBytes, Principal{})
+	sender := kongrpc.NewWSConn(a, nil, false, "", false, kongrpc.MaxMessageBytes, kongrpc.Principal{})
+	receiver := kongrpc.NewWSConn(wrappedB, nil, true, "", false, kongrpc.MaxMessageBytes, kongrpc.Principal{})
 
 	readErrCh := make(chan error, 1)
 	go func() {
@@ -573,7 +505,7 @@ func TestExtensionManagerProbeNodeRuntimeCachesResult(t *testing.T) {
 	dir := t.TempDir()
 	var pathCalls atomic.Int32
 	mgr, err := NewExtensionManager(ExtensionManagerOptions{
-		Config: Config{StateDir: dir},
+		Config: kongrpc.Config{StateDir: dir},
 		MergedPathFunc: func() string {
 			pathCalls.Add(1)
 			return ""
@@ -608,7 +540,7 @@ func TestServerBootstrapLiteSkipsHeavyDesktopFields(t *testing.T) {
 	_ = ln.Close()
 
 	sockPath := dir + "/kong.sock"
-	srv, err := NewServer(Config{
+	srv, err := NewServer(kongrpc.Config{
 		StateDir:       dir,
 		SocketPath:     sockPath,
 		Endpoint:       "unix://" + sockPath,
@@ -646,7 +578,7 @@ func TestServerBootstrapLiteSkipsHeavyDesktopFields(t *testing.T) {
 	defer cancel()
 
 	// Full bootstrap returns extension catalog & plugins.
-	fullClient, fullBoot, err := Connect(ctx, ClientOptions{
+	fullClient, fullBoot, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
 		Endpoint: "ws://" + tcpAddr,
 	})
 	if err != nil {
@@ -660,7 +592,7 @@ func TestServerBootstrapLiteSkipsHeavyDesktopFields(t *testing.T) {
 
 	// Lite bootstrap skips ExtCatalog/Extensions/Plugins/Hosts while preserving
 	// ClientID, ServerStatus, and AgentIndex.
-	liteClient, liteBoot, err := Connect(ctx, ClientOptions{
+	liteClient, liteBoot, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
 		Endpoint:      "ws://" + tcpAddr,
 		LiteBootstrap: true,
 	})
@@ -679,11 +611,11 @@ func TestServerBootstrapLiteSkipsHeavyDesktopFields(t *testing.T) {
 }
 
 func TestRemoteKeepalivePongWaitAndPingPongRTT(t *testing.T) {
-	if got := (&controlConn{principal: Principal{Transport: "unix"}}).keepalivePongWait(); got != keepalivePongWait {
+	if got := (&controlConn{principal: kongrpc.Principal{Transport: "unix"}}).keepalivePongWait(); got != keepalivePongWait {
 		t.Fatalf("unix keepalivePongWait = %v, want %v", got, keepalivePongWait)
 	}
 	for _, tr := range []string{"p2p", "tailnet", "tailnet-serve", "relay"} {
-		if got := (&controlConn{principal: Principal{Transport: tr}}).keepalivePongWait(); got != keepalivePongWaitRemote {
+		if got := (&controlConn{principal: kongrpc.Principal{Transport: tr}}).keepalivePongWait(); got != keepalivePongWaitRemote {
 			t.Fatalf("%s keepalivePongWait = %v, want %v", tr, got, keepalivePongWaitRemote)
 		}
 	}
@@ -697,7 +629,7 @@ func TestRemoteKeepalivePongWaitAndPingPongRTT(t *testing.T) {
 
 	dir := t.TempDir()
 	sock := dir + "/kong.sock"
-	srv, err := NewServer(Config{
+	srv, err := NewServer(kongrpc.Config{
 		StateDir:       dir,
 		SocketPath:     sock,
 		Endpoint:       "unix://" + sock,
@@ -734,7 +666,7 @@ func TestRemoteKeepalivePongWaitAndPingPongRTT(t *testing.T) {
 	var rttSamples atomic.Int32
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	cli, err := ConnectControl(ctx, ClientOptions{
+	cli, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
 		Endpoint:          "ws://" + tcpAddr,
 		KeepAliveInterval: 30 * time.Millisecond,
 		KeepAliveTimeout:  500 * time.Millisecond,

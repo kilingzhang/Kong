@@ -15,20 +15,25 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/kilingzhang/claude-sdk-go/protocol"
+	"github.com/kilingzhang/claude-sdk-go/settings"
+	"github.com/kilingzhang/claude-sdk-go/transport"
 	"kong/internal/agentsvc"
 )
 
 type alignmentFakeProc struct {
-	mu      sync.Mutex
-	outW    *io.PipeWriter
-	written []string
+	mu           sync.Mutex
+	outW         *io.PipeWriter
+	written      []string
+	onControl    func(subtype string, req json.RawMessage) (map[string]any, string)
+	afterControl func(subtype string, req json.RawMessage)
 }
 
 func newAlignmentFakeProc() *alignmentFakeProc {
 	return &alignmentFakeProc{}
 }
 
-func (f *alignmentFakeProc) factory(_ context.Context, _ LaunchSpec) (ProcessPipes, error) {
+func (f *alignmentFakeProc) factory(_ context.Context, _ transport.LaunchSpec) (transport.ProcessPipes, error) {
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
 	errR, errW := io.Pipe()
@@ -59,24 +64,45 @@ func (f *alignmentFakeProc) factory(_ context.Context, _ LaunchSpec) (ProcessPip
 				}
 				_ = json.Unmarshal(env.Request, &req)
 				respPayload := map[string]any{"ok": true}
-				if req.Subtype == ControlSubtypeInitialize {
+				errMsg := ""
+				if req.Subtype == protocol.ControlSubtypeInitialize {
 					respPayload = map[string]any{"session_id": "fake-sess-1"}
-				} else if req.Subtype == ControlSubtypeMCPServerStatus {
+				} else if req.Subtype == protocol.ControlSubtypeMCPServerStatus {
 					respPayload = map[string]any{"mcpServers": []map[string]any{}}
 				}
+				f.mu.Lock()
+				onCtl := f.onControl
+				afterCtl := f.afterControl
+				f.mu.Unlock()
+				if onCtl != nil {
+					if customResp, customErr := onCtl(req.Subtype, env.Request); customErr != "" {
+						errMsg = customErr
+					} else if customResp != nil {
+						respPayload = customResp
+					}
+				}
+				respObj := map[string]any{
+					"request_id": env.RequestID,
+				}
+				if errMsg != "" {
+					respObj["subtype"] = "error"
+					respObj["error"] = errMsg
+				} else {
+					respObj["subtype"] = "success"
+					respObj["response"] = respPayload
+				}
 				f.emit(map[string]any{
-					"type": "control_response",
-					"response": map[string]any{
-						"subtype":    "success",
-						"request_id": env.RequestID,
-						"response":   respPayload,
-					},
+					"type":     "control_response",
+					"response": respObj,
 				})
+				if afterCtl != nil {
+					afterCtl(req.Subtype, env.Request)
+				}
 			}
 		}
 	}()
 
-	return ProcessPipes{
+	return transport.ProcessPipes{
 		PID:    99999,
 		Stdin:  inW,
 		Stdout: outR,
@@ -110,14 +136,14 @@ func (f *alignmentFakeProc) writtenFrames() []string {
 }
 
 func TestPlanSkillDispatchAdjacentScientificAndGoalGuard(t *testing.T) {
-	skills := map[string]SkillTarget{
+	skills := map[string]protocol.SkillTarget{
 		"review": {Path: "/skills/review/SKILL.md", UserInvocationOnly: true},
 		"deploy": {Path: "/skills/deploy/SKILL.md", UserInvocationOnly: false},
 		"1e5":    {Path: "/skills/sci/SKILL.md"},
 	}
 
 	// Adjacent skill mentions `$review $deploy` must match BOTH without consuming the separating space.
-	plan := PlanSkillDispatch("Run $review $deploy now", skills)
+	plan := protocol.PlanSkillDispatch("Run $review $deploy now", skills)
 	if plan == nil {
 		t.Fatal("expected non-nil dispatch plan for adjacent skills")
 	}
@@ -129,27 +155,27 @@ func TestPlanSkillDispatchAdjacentScientificAndGoalGuard(t *testing.T) {
 	}
 
 	// Scientific notation currency token `$1e5` must be ignored.
-	if p := PlanSkillDispatch("budget is $1e5 dollars", skills); p != nil {
+	if p := protocol.PlanSkillDispatch("budget is $1e5 dollars", skills); p != nil {
 		t.Fatalf("expected scientific notation $1e5 to be ignored, got %+v", p)
 	}
 
 	// `/goal` prompts stay a single text block while still rewriting `$skill` -> `/skill` and annotating paths.
-	goalPlan := PlanSkillDispatch("/goal ship $review cleanly", skills)
+	goalPlan := protocol.PlanSkillDispatch("/goal ship $review cleanly", skills)
 	if goalPlan == nil || goalPlan.LeadingText != "" || !strings.Contains(goalPlan.CommandText, "/review [The user invoked this skill.") {
 		t.Fatalf("expected /goal prompt to stay single block with rewritten /review annotation, got %+v", goalPlan)
 	}
 }
 
 func TestAttachmentBudgetPDFPagesAndBase64Limits(t *testing.T) {
-	budget := NewAttachmentBudget()
+	budget := protocol.NewAttachmentBudget()
 
 	onePagePDF := []byte("%PDF-1.4\n1 0 obj\n<< /Type /Page >>\nendobj\n%%EOF\n")
-	pages, ok := EstimateClaudePDFPages(onePagePDF)
+	pages, ok := protocol.EstimatePDFPages(onePagePDF)
 	if !ok || pages != 1 {
 		t.Fatalf("expected 1 page for simple PDF, got pages=%d ok=%v", pages, ok)
 	}
 	encryptedPDF := []byte("%PDF-1.4\n<< /Encrypt 5 0 R /Type /Page >>\n%%EOF\n")
-	if _, ok := EstimateClaudePDFPages(encryptedPDF); ok {
+	if _, ok := protocol.EstimatePDFPages(encryptedPDF); ok {
 		t.Fatal("expected encrypted PDF to fall back to path reference")
 	}
 
@@ -174,7 +200,7 @@ func TestAttachmentBudgetPDFPagesAndBase64Limits(t *testing.T) {
 func TestFormatTurnErrorUTF8SafeAndCLIProxyOuterCooldown(t *testing.T) {
 	// Multi-byte UTF-8 truncation (#40075): never split a CJK rune.
 	longCJK := "API Error: " + strings.Repeat("中文测试错误消息", 100)
-	_, msg, _ := FormatTurnErrorDetailed("error", longCJK, nil, "api_error", 0, time.Now())
+	_, msg, _ := protocol.FormatTurnErrorDetailed("error", longCJK, nil, "api_error", 0, time.Now())
 	if !utf8.ValidString(msg) {
 		t.Fatalf("expected valid UTF-8 after truncation, got invalid bytes")
 	}
@@ -185,29 +211,29 @@ func TestFormatTurnErrorUTF8SafeAndCLIProxyOuterCooldown(t *testing.T) {
 	// CLIProxyAPI nested 429 cooldown (#37692): outer cooldown (2m10s) must win over inner (10s).
 	now := time.Date(2026, 11, 23, 12, 0, 0, 0, time.UTC)
 	nested := `API Error: Request rejected (429) · All credentials for model claude-opus-4-6 are cooling down (last error: rate_limit (reset after 10s)) (reset after 2m10s)`
-	status, _, resetAt := FormatTurnErrorDetailed("error", nested, nil, "api_error", 429, now)
+	status, _, resetAt := protocol.FormatTurnErrorDetailed("error", nested, nil, "api_error", 429, now)
 	if status != "failed" || resetAt != "2026-11-23T12:02:10Z" {
 		t.Fatalf("expected outer cooldown 12:02:10Z, got status=%q resetAt=%q", status, resetAt)
 	}
 }
 
 func TestComputeLedgerDeltaNonNilBaseline(t *testing.T) {
-	if d := ComputeLedgerDelta(nil, ModelLedger{"m": {Input: 100, Output: 50}}); d != nil {
+	if d := protocol.ComputeLedgerDelta(nil, protocol.ModelLedger{"m": {Input: 100, Output: 50}}); d != nil {
 		t.Fatalf("expected nil delta when prev baseline is nil, got %+v", d)
 	}
-	d := ComputeLedgerDelta(ModelLedger{}, ModelLedger{"m": {Input: 100, Output: 50}})
+	d := protocol.ComputeLedgerDelta(protocol.ModelLedger{}, protocol.ModelLedger{"m": {Input: 100, Output: 50}})
 	if d == nil || d.InputTokens != 100 || d.OutputTokens != 50 {
 		t.Fatalf("expected initial delta from empty map baseline, got %+v", d)
 	}
 	// Backwards counter must return nil (no overcount).
-	if d2 := ComputeLedgerDelta(ModelLedger{"m": {Input: 100, Output: 50}}, ModelLedger{"m": {Input: 20, Output: 10}}); d2 != nil {
+	if d2 := protocol.ComputeLedgerDelta(protocol.ModelLedger{"m": {Input: 100, Output: 50}}, protocol.ModelLedger{"m": {Input: 20, Output: 10}}); d2 != nil {
 		t.Fatalf("expected nil delta on backwards ledger reset, got %+v", d2)
 	}
 }
 
 func TestMergeWorkflowProgressRegressionGuard(t *testing.T) {
 	now := int64(1700000000000)
-	wf1 := MergeStructuredWorkflowProgress(nil, "", nil, []WorkflowProgressEntry{
+	wf1 := mergeWorkflowProgress(nil, "", nil, []protocol.WorkflowProgressEntry{
 		{Type: "workflow_phase", Title: "Audit"},
 		{Type: "workflow_agent", ID: "a1", Label: "Scanner", State: "start"},
 	}, nil)
@@ -215,7 +241,7 @@ func TestMergeWorkflowProgressRegressionGuard(t *testing.T) {
 		len(wf1.Agents) != 1 || wf1.Agents[0].Label != "Scanner" || wf1.Agents[0].State != "queued" {
 		t.Fatalf("expected queued state when startedAt is nil, got %+v", wf1)
 	}
-	wf2 := MergeStructuredWorkflowProgress(wf1, "", nil, []WorkflowProgressEntry{
+	wf2 := mergeWorkflowProgress(wf1, "", nil, []protocol.WorkflowProgressEntry{
 		{Type: "workflow_agent", ID: "a1", Label: "Scanner", State: "completed", StartedAt: &now, ToolCalls: 3, TotalTokens: 1200},
 	}, nil)
 	if wf2 == nil || len(wf2.Agents) != 1 || wf2.Agents[0].State != "completed" ||
@@ -223,7 +249,7 @@ func TestMergeWorkflowProgressRegressionGuard(t *testing.T) {
 		t.Fatalf("unexpected completed workflow progress: %+v", wf2)
 	}
 	// Out-of-order regression back to running must be ignored.
-	wf3 := MergeStructuredWorkflowProgress(wf2, "", nil, []WorkflowProgressEntry{
+	wf3 := mergeWorkflowProgress(wf2, "", nil, []protocol.WorkflowProgressEntry{
 		{Type: "workflow_agent", ID: "a1", Label: "Scanner", State: "running", StartedAt: &now},
 	}, nil)
 	if !wf3.Equal(wf2) {
@@ -241,7 +267,7 @@ func TestParseAskUserQuestionsKeysByQuestionTextAndPreview(t *testing.T) {
 			]
 		}]
 	}`)
-	qs := ParseAskUserQuestions(raw)
+	qs := protocol.ParseAskUserQuestions(raw)
 	if len(qs) != 1 {
 		t.Fatalf("expected 1 question, got %d", len(qs))
 	}
@@ -262,7 +288,7 @@ func TestBuildLaunchSpecMergesSettingsUltracodeFableAndToolSearch(t *testing.T) 
 	if err := os.WriteFile(userSettings, []byte("// jsonc comment\n{\"foo\": \"bar\", \"env\": {\"ENABLE_TOOL_SEARCH\": \"auto:20\"},}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	spec := BuildLaunchSpec(LaunchParams{
+	spec := buildClaudeLaunchSpec(settings.LaunchParams{
 		ExecutablePath: "claude",
 		Cwd:            tmpDir,
 		Model:          "fable",
@@ -300,7 +326,7 @@ func TestBuildLaunchSpecMergesSettingsUltracodeFableAndToolSearch(t *testing.T) 
 	if modelVal != "fable" {
 		t.Fatalf("expected fixed-1M fable model to stay without [1m] suffix, got %q", modelVal)
 	}
-	specOpus46 := BuildLaunchSpec(LaunchParams{
+	specOpus46 := buildClaudeLaunchSpec(settings.LaunchParams{
 		ExecutablePath: "claude",
 		Cwd:            tmpDir,
 		Model:          "claude-opus-4-6",
@@ -497,7 +523,7 @@ func TestMCPOAuthCallbackReconnectsAndBypassOverridePrompts(t *testing.T) {
 	cs := ps.(*Session)
 
 	// 1. Trigger bypassPermissions ask-rule override -> must pass BypassOverride, cleaned DecisionReason, SuppressAlwaysAllowRule.
-	resp := cs.evaluateCanUseTool(ctx, "t1", canUseToolPayload{
+	resp := cs.evaluateCanUseTool(ctx, "t1", protocol.CanUseToolRequest{
 		ToolName:                "Bash",
 		ToolUseID:               "tu-ask-1",
 		Input:                   json.RawMessage(`{"command":"git push --force"}`),
@@ -510,7 +536,7 @@ func TestMCPOAuthCallbackReconnectsAndBypassOverridePrompts(t *testing.T) {
 	}
 
 	// 2. AskUserQuestion must return answers keyed by exact question text.
-	askResp := cs.evaluateCanUseTool(ctx, "t1", canUseToolPayload{
+	askResp := cs.evaluateCanUseTool(ctx, "t1", protocol.CanUseToolRequest{
 		ToolName:  "AskUserQuestion",
 		ToolUseID: "tu-q-1",
 		Input:     json.RawMessage(`{"questions":[{"question":"Which port?","options":[{"label":"8080"}]}]}`),
@@ -536,23 +562,23 @@ func TestMCPOAuthCallbackReconnectsAndBypassOverridePrompts(t *testing.T) {
 		if strings.Contains(raw, `"mcp_oauth_callback_url"`) {
 			sawCallback = true
 		}
-		if strings.Contains(raw, `"`+ControlSubtypeReconnectMCPServer+`"`) {
+		if strings.Contains(raw, `"`+protocol.ControlSubtypeReconnectMCPServer+`"`) {
 			sawReconnect = true
 		}
 	}
 	if !sawCallback || !sawReconnect {
-		t.Fatalf("expected both mcp_oauth_callback_url and %s, callback=%v reconnect=%v", ControlSubtypeReconnectMCPServer, sawCallback, sawReconnect)
+		t.Fatalf("expected both mcp_oauth_callback_url and %s, callback=%v reconnect=%v", protocol.ControlSubtypeReconnectMCPServer, sawCallback, sawReconnect)
 	}
 }
 
 func TestRealWireSubtypesBgTaskGuardConversationResetAndDocExtraction(t *testing.T) {
 	// 1. Verify real Claude CLI wire subtype constants.
-	if ControlSubtypeMCPServerStatus != "mcp_status" ||
-		ControlSubtypeReconnectMCPServer != "mcp_reconnect" ||
-		ControlSubtypeMCPElicitation != "elicitation" ||
-		ControlSubtypeUserDialog != "request_user_dialog" {
+	if protocol.ControlSubtypeMCPServerStatus != "mcp_status" ||
+		protocol.ControlSubtypeReconnectMCPServer != "mcp_reconnect" ||
+		protocol.ControlSubtypeMCPElicitation != "elicitation" ||
+		protocol.ControlSubtypeUserDialog != "request_user_dialog" {
 		t.Fatalf("unexpected real wire subtypes: status=%q reconnect=%q elicitation=%q dialog=%q",
-			ControlSubtypeMCPServerStatus, ControlSubtypeReconnectMCPServer, ControlSubtypeMCPElicitation, ControlSubtypeUserDialog)
+			protocol.ControlSubtypeMCPServerStatus, protocol.ControlSubtypeReconnectMCPServer, protocol.ControlSubtypeMCPElicitation, protocol.ControlSubtypeUserDialog)
 	}
 
 	// 2. Verify document text sidecar extraction for .ipynb and .rtf.
@@ -562,7 +588,7 @@ func TestRealWireSubtypesBgTaskGuardConversationResetAndDocExtraction(t *testing
 	if err := os.WriteFile(nbPath, []byte(nbContent), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	sidecar := ExtractDocumentTextSidecar(nbPath)
+	sidecar := protocol.ExtractDocumentTextSidecar(nbPath)
 	if sidecar == "" {
 		t.Fatal("expected .ipynb text sidecar extraction to succeed")
 	}
@@ -575,7 +601,7 @@ func TestRealWireSubtypesBgTaskGuardConversationResetAndDocExtraction(t *testing
 	if err := os.WriteFile(rtfPath, []byte(`{\rtf1\ansi Hello \b World\b0\par Second line}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	rtfSidecar := ExtractDocumentTextSidecar(rtfPath)
+	rtfSidecar := protocol.ExtractDocumentTextSidecar(rtfPath)
 	if rtfSidecar == "" {
 		t.Fatal("expected .rtf text sidecar extraction to succeed")
 	}
@@ -617,7 +643,7 @@ func TestRealWireSubtypesBgTaskGuardConversationResetAndDocExtraction(t *testing
 		},
 		OnApproval: func(_ context.Context, req agentsvc.ApprovalRequest) (agentsvc.RequestDecision, error) {
 			if req.Kind == agentsvc.PendingRequestUserInput {
-				if qs := ParseAskUserQuestions(req.Arguments); len(qs) > 0 {
+				if qs := protocol.ParseAskUserQuestions(req.Arguments); len(qs) > 0 {
 					return agentsvc.RequestDecision{
 						Action:  "answered",
 						Answers: map[string][]string{qs[0].ID: {"Never ask again"}},
@@ -641,7 +667,7 @@ func TestRealWireSubtypesBgTaskGuardConversationResetAndDocExtraction(t *testing
 	}
 
 	// mcp__kong__* must be auto-approved even in approval_required mode.
-	kongResp := cs.evaluateCanUseTool(ctx, "t1", canUseToolPayload{
+	kongResp := cs.evaluateCanUseTool(ctx, "t1", protocol.CanUseToolRequest{
 		ToolName:  "mcp__kong__goal_complete",
 		ToolUseID: "tu-kong-1",
 		Input:     json.RawMessage(`{"summary":"done"}`),
@@ -667,12 +693,15 @@ func TestRealWireSubtypesBgTaskGuardConversationResetAndDocExtraction(t *testing
 	}
 
 	// request_user_dialog with real payload.{sessionAgeMinutes,estimatedTokens} + "Never ask again".
-	dlgResp, dlgErr := cs.evaluateUserDialog(ctx, "t1", "dlg-1", json.RawMessage(`{
-		"dialog_kind": "resume_return",
-		"payload": {"sessionAgeMinutes": 75, "estimatedTokens": 250000}
-	}`))
-	if dlgErr != "" || dlgResp["behavior"] != "completed" || dlgResp["result"] != "never" {
-		t.Fatalf("expected resume_return dialog behavior=completed result=never, got resp=%+v err=%q", dlgResp, dlgErr)
+	dlgResp, dlgErr := cs.evaluateUserDialog(ctx, "t1", "dlg-1", protocol.UserDialogRequest{
+		DialogKind: "resume_return",
+		Payload: &protocol.UserDialogPayload{
+			SessionAgeMinutes: 75,
+			EstimatedTokens:   250000,
+		},
+	})
+	if dlgErr != nil || dlgResp["behavior"] != "completed" || dlgResp["result"] != "never" {
+		t.Fatalf("expected resume_return dialog behavior=completed result=never, got resp=%+v err=%v", dlgResp, dlgErr)
 	}
 
 	mu.Lock()
@@ -744,7 +773,7 @@ func TestStopTaskResolvesToolUseIDToTaskID(t *testing.T) {
 			continue
 		}
 		req, _ := msg["request"].(map[string]any)
-		if req["subtype"] == ControlSubtypeStopTask {
+		if req["subtype"] == protocol.ControlSubtypeStopTask {
 			sentTaskID, _ = req["task_id"].(string)
 		}
 	}
@@ -964,7 +993,7 @@ func TestDriverMCPAuthDedupAcrossReopenAndClearOnConnected(t *testing.T) {
 	var events []agentsvc.SessionEvent
 	var evMu sync.Mutex
 
-	factory := func(_ context.Context, _ LaunchSpec) (ProcessPipes, error) {
+	factory := func(_ context.Context, _ transport.LaunchSpec) (transport.ProcessPipes, error) {
 		inR, inW := io.Pipe()
 		outR, outW := io.Pipe()
 		errR, errW := io.Pipe()
@@ -993,9 +1022,9 @@ func TestDriverMCPAuthDedupAcrossReopenAndClearOnConnected(t *testing.T) {
 					reqObj, _ := raw["request"].(map[string]any)
 					resp := map[string]any{"ok": true}
 					switch reqObj["subtype"] {
-					case ControlSubtypeInitialize:
+					case protocol.ControlSubtypeInitialize:
 						resp = map[string]any{"session_id": "mcp-dedup-thread"}
-					case ControlSubtypeMCPServerStatus:
+					case protocol.ControlSubtypeMCPServerStatus:
 						statusMu.Lock()
 						st := linearStatus
 						statusMu.Unlock()
@@ -1032,7 +1061,7 @@ func TestDriverMCPAuthDedupAcrossReopenAndClearOnConnected(t *testing.T) {
 				}
 			}
 		}()
-		return ProcessPipes{
+		return transport.ProcessPipes{
 			Stdin:  inW,
 			Stdout: outR,
 			Stderr: errR,
@@ -1156,7 +1185,12 @@ func TestForkedSkillSubagentTranscriptModelAndCrossTurnGrouping(t *testing.T) {
 	cfgDir := t.TempDir()
 	cwd := t.TempDir()
 	nativeSID := "sess-subagent-1"
-	slug := claudeProjectSlugUnsafeRE.ReplaceAllString(cwd, "-")
+	slug := strings.Map(func(r rune) rune {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-' {
+			return r
+		}
+		return '-'
+	}, cwd)
 	subDir := filepath.Join(cfgDir, "projects", slug, nativeSID, "subagents")
 	if err := os.MkdirAll(subDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -1333,5 +1367,470 @@ func TestForkedSkillSubagentTranscriptModelAndCrossTurnGrouping(t *testing.T) {
 		if tid != turn1ID {
 			t.Fatalf("expected background subagent updates anchored to launching turn %q, got %v", turn1ID, bgTurns)
 		}
+	}
+}
+
+func TestInterruptTurnStopsSettledBackgroundTasks(t *testing.T) {
+	ctx := context.Background()
+
+	// 1. Settled turn with active background command -> InterruptTurn sends stop_task (not interrupt),
+	//    background_tasks_changed wakes StopTask waiter promptly, and keeps the process alive.
+	fp := newAlignmentFakeProc()
+	fp.afterControl = func(subtype string, _ json.RawMessage) {
+		if subtype == protocol.ControlSubtypeStopTask {
+			fp.emit(map[string]any{
+				"type":    "system",
+				"subtype": "background_tasks_changed",
+				"tasks":   []any{},
+			})
+		}
+	}
+	var (
+		mu     sync.Mutex
+		events []agentsvc.SessionEvent
+	)
+	drv := NewDriver(Options{
+		ExecutablePath: "/fake/claude",
+		ProcessFactory: fp.factory,
+	})
+	defer drv.Close()
+
+	ps, err := drv.OpenSession(ctx, agentsvc.ProviderSessionConfig{
+		SessionID:   "sess-bg-stop",
+		Cwd:         t.TempDir(),
+		RuntimeMode: agentsvc.RuntimeModeFullAccess,
+		OnEvent: func(ev agentsvc.SessionEvent) {
+			mu.Lock()
+			events = append(events, ev)
+			mu.Unlock()
+		},
+	})
+	if err != nil {
+		t.Fatalf("OpenSession(1): %v", err)
+	}
+	cs := ps.(*Session)
+
+	fp.emit(map[string]any{
+		"type":            "system",
+		"subtype":         "task_started",
+		"task_id":         "bg-ps-1",
+		"tool_use_id":     "toolu_ps_1",
+		"task_type":       "local_bash",
+		"is_backgrounded": true,
+		"description":     "powershell wait",
+	})
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && cs.RunningBackgroundTaskCount() != 1 {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if cs.RunningBackgroundTaskCount() != 1 {
+		t.Fatalf("expected RunningBackgroundTaskCount=1, got %d", cs.RunningBackgroundTaskCount())
+	}
+
+	start := time.Now()
+	if err := cs.InterruptTurn(ctx, ""); err != nil {
+		t.Fatalf("InterruptTurn(1): %v", err)
+	}
+	if elapsed := time.Since(start); elapsed >= 500*time.Millisecond {
+		t.Fatalf("expected background_tasks_changed to wake StopTask promptly, took %v", elapsed)
+	}
+	if cs.RunningBackgroundTaskCount() != 0 {
+		t.Fatalf("expected RunningBackgroundTaskCount=0 after InterruptTurn, got %d", cs.RunningBackgroundTaskCount())
+	}
+	if !cs.Alive() {
+		t.Fatal("expected idle Claude process to stay alive after clean stop_task")
+	}
+
+	var sawStopTask, sawInterrupt bool
+	for _, rawLine := range fp.writtenFrames() {
+		var msg map[string]any
+		if json.Unmarshal([]byte(rawLine), &msg) != nil || msg["type"] != "control_request" {
+			continue
+		}
+		req, _ := msg["request"].(map[string]any)
+		switch req["subtype"] {
+		case protocol.ControlSubtypeStopTask:
+			if req["task_id"] == "bg-ps-1" {
+				sawStopTask = true
+			}
+		case protocol.ControlSubtypeInterrupt:
+			sawInterrupt = true
+		}
+	}
+	if !sawStopTask || sawInterrupt {
+		t.Fatalf("expected stop_task for bg-ps-1 without interrupt, got stopTask=%v interrupt=%v", sawStopTask, sawInterrupt)
+	}
+	mu.Lock()
+	sawBgCleared := false
+	for _, ev := range events {
+		if ev.Type == "background_tasks_changed" && ev.BackgroundTaskCount == 0 {
+			sawBgCleared = true
+		}
+	}
+	mu.Unlock()
+	if !sawBgCleared {
+		t.Fatalf("expected background_tasks_changed(0) event, got %+v", events)
+	}
+
+	// 2. Fallback: when stop_task fails on an idle session, recycle the idle process cleanly
+	//    without emitting an unexpected-exit warning.
+	fp2 := newAlignmentFakeProc()
+	fp2.onControl = func(subtype string, _ json.RawMessage) (map[string]any, string) {
+		if subtype == protocol.ControlSubtypeStopTask {
+			return nil, "task not found"
+		}
+		return nil, ""
+	}
+	var (
+		mu2     sync.Mutex
+		events2 []agentsvc.SessionEvent
+	)
+	drv2 := NewDriver(Options{
+		ExecutablePath: "/fake/claude",
+		ProcessFactory: fp2.factory,
+	})
+	defer drv2.Close()
+
+	ps2, err := drv2.OpenSession(ctx, agentsvc.ProviderSessionConfig{
+		SessionID:   "sess-bg-stop-fallback",
+		Cwd:         t.TempDir(),
+		RuntimeMode: agentsvc.RuntimeModeFullAccess,
+		OnEvent: func(ev agentsvc.SessionEvent) {
+			mu2.Lock()
+			events2 = append(events2, ev)
+			mu2.Unlock()
+		},
+	})
+	if err != nil {
+		t.Fatalf("OpenSession(2): %v", err)
+	}
+	cs2 := ps2.(*Session)
+
+	fp2.emit(map[string]any{
+		"type":            "system",
+		"subtype":         "task_started",
+		"task_id":         "bg-ps-2",
+		"tool_use_id":     "toolu_ps_2",
+		"task_type":       "local_bash",
+		"is_backgrounded": true,
+	})
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && cs2.RunningBackgroundTaskCount() != 1 {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if cs2.RunningBackgroundTaskCount() != 1 {
+		t.Fatalf("expected second session RunningBackgroundTaskCount=1, got %d", cs2.RunningBackgroundTaskCount())
+	}
+	if err := cs2.InterruptTurn(ctx, ""); err != nil {
+		t.Fatalf("InterruptTurn fallback error: %v", err)
+	}
+	if cs2.Alive() {
+		t.Fatal("expected idle Claude process to be recycled after stop_task failure")
+	}
+	if cs2.RunningBackgroundTaskCount() != 0 {
+		t.Fatalf("expected RunningBackgroundTaskCount=0 after fallback teardown, got %d", cs2.RunningBackgroundTaskCount())
+	}
+	time.Sleep(50 * time.Millisecond)
+	mu2.Lock()
+	sawBg2 := false
+	sawUnexpectedWarn := false
+	for _, ev := range events2 {
+		if ev.Type == "background_tasks_changed" && ev.BackgroundTaskCount == 0 {
+			sawBg2 = true
+		}
+		if ev.Type == "warning" && strings.Contains(ev.Text, "exited unexpectedly") {
+			sawUnexpectedWarn = true
+		}
+	}
+	mu2.Unlock()
+	if !sawBg2 || sawUnexpectedWarn {
+		t.Fatalf("expected background_tasks_changed(0) without unexpected-exit warning, got bg2=%v warn=%v events=%+v", sawBg2, sawUnexpectedWarn, events2)
+	}
+}
+
+func TestClaudeResultMismatchedUserMessageUUIDIgnoredRegardlessOfNumTurns(t *testing.T) {
+	fp := newAlignmentFakeProc()
+
+	d := NewDriver(Options{
+		ExecutablePath: "/fake/claude",
+		ProcessFactory: fp.factory,
+	})
+	defer d.Close()
+	var (
+		mu     sync.Mutex
+		events []agentsvc.SessionEvent
+	)
+	ctx := context.Background()
+	ps, err := d.OpenSession(ctx, agentsvc.ProviderSessionConfig{
+		SessionID:   "sess-result-uuid-guard",
+		Cwd:         t.TempDir(),
+		RuntimeMode: agentsvc.RuntimeModeFullAccess,
+		OnEvent: func(ev agentsvc.SessionEvent) {
+			mu.Lock()
+			events = append(events, ev)
+			mu.Unlock()
+		},
+	})
+	if err != nil {
+		t.Fatalf("OpenSession: %v", err)
+	}
+	defer ps.Close()
+	cs := ps.(*Session)
+
+	turnID, err := ps.StartTurn(ctx, agentsvc.ProviderTurnRequest{Prompt: "new question"})
+	if err != nil {
+		t.Fatalf("StartTurn: %v", err)
+	}
+	cs.mu.Lock()
+	activePromptUUID := cs.turn.activePromptUUID
+	cs.mu.Unlock()
+	if activePromptUUID == "" {
+		t.Fatal("expected non-empty activePromptUUID")
+	}
+
+	// Stale result from a prior turn with num_turns > 0 must NOT close the active turn.
+	fp.emit(map[string]any{
+		"type":              "result",
+		"subtype":           "success",
+		"num_turns":         2,
+		"user_message_uuid": "stale-prior-prompt-uuid",
+		"result":            "old reply",
+	})
+	time.Sleep(40 * time.Millisecond)
+	cs.mu.Lock()
+	stillActive := cs.turn.activeTurnID
+	cs.mu.Unlock()
+	if stillActive != turnID {
+		t.Fatalf("stale result with mismatched user_message_uuid closed active turn: got %q want %q", stillActive, turnID)
+	}
+
+	// Matching result closes the turn cleanly.
+	fp.emit(map[string]any{
+		"type":              "result",
+		"subtype":           "success",
+		"num_turns":         1,
+		"user_message_uuid": activePromptUUID,
+		"result":            "fresh reply",
+	})
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		cs.mu.Lock()
+		cur := cs.turn.activeTurnID
+		cs.mu.Unlock()
+		mu.Lock()
+		doneCnt := 0
+		for _, ev := range events {
+			if ev.Type == "turn_completed" && ev.TurnID == turnID {
+				doneCnt++
+			}
+		}
+		mu.Unlock()
+		if cur == "" && doneCnt > 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cs.mu.Lock()
+	after := cs.turn.activeTurnID
+	cs.mu.Unlock()
+	if after != "" {
+		t.Fatalf("expected matching result to close active turn, still %q", after)
+	}
+	mu.Lock()
+	completedCount := 0
+	for _, ev := range events {
+		if ev.Type == "turn_completed" && ev.TurnID == turnID {
+			completedCount++
+		}
+	}
+	mu.Unlock()
+	if completedCount != 1 {
+		t.Fatalf("expected exactly 1 turn_completed for %q, got %d", turnID, completedCount)
+	}
+}
+
+func TestClaude51StreamedThinkingPromotionDoesNotDuplicateThought(t *testing.T) {
+	fp := newAlignmentFakeProc()
+
+	d := NewDriver(Options{
+		ExecutablePath: "/fake/claude",
+		ProcessFactory: fp.factory,
+	})
+	defer d.Close()
+	var (
+		mu     sync.Mutex
+		events []agentsvc.SessionEvent
+	)
+	ctx := context.Background()
+	ps, err := d.OpenSession(ctx, agentsvc.ProviderSessionConfig{
+		SessionID:   "sess-claude51-dedup",
+		Cwd:         t.TempDir(),
+		RuntimeMode: agentsvc.RuntimeModeFullAccess,
+		Profile:     agentsvc.ExecutionProfile{Model: "claude-opus-5-5"},
+		OnEvent: func(ev agentsvc.SessionEvent) {
+			mu.Lock()
+			events = append(events, ev)
+			mu.Unlock()
+		},
+	})
+	if err != nil {
+		t.Fatalf("OpenSession: %v", err)
+	}
+	defer ps.Close()
+
+	if _, err := ps.StartTurn(ctx, agentsvc.ProviderTurnRequest{Prompt: "inspect repo"}); err != nil {
+		t.Fatalf("StartTurn: %v", err)
+	}
+
+	// Stream message 1: thinking #1 -> thinking #2 (deferred) -> tool_use (cross-frame assistant frames).
+	fp.emit(map[string]any{
+		"type": "stream_event",
+		"event": map[string]any{
+			"type":    "message_start",
+			"message": map[string]any{"id": "msg_1", "model": "claude-opus-5-5"},
+		},
+	})
+	fp.emit(map[string]any{
+		"type":  "stream_event",
+		"event": map[string]any{"type": "content_block_start", "index": 0, "content_block": map[string]any{"type": "thinking"}},
+	})
+	fp.emit(map[string]any{
+		"type":  "stream_event",
+		"event": map[string]any{"type": "content_block_delta", "index": 0, "delta": map[string]any{"type": "thinking_delta", "thinking": "Internal reasoning 1"}},
+	})
+	fp.emit(map[string]any{
+		"type":  "stream_event",
+		"event": map[string]any{"type": "content_block_stop", "index": 0},
+	})
+	fp.emit(map[string]any{
+		"type": "assistant",
+		"uuid": "asst-1a",
+		"message": map[string]any{
+			"id": "msg_1", "model": "claude-opus-5-5",
+			"content": []map[string]any{{"type": "thinking", "thinking": "Internal reasoning 1"}},
+		},
+	})
+	fp.emit(map[string]any{
+		"type":  "stream_event",
+		"event": map[string]any{"type": "content_block_start", "index": 1, "content_block": map[string]any{"type": "thinking"}},
+	})
+	fp.emit(map[string]any{
+		"type":  "stream_event",
+		"event": map[string]any{"type": "content_block_delta", "index": 1, "delta": map[string]any{"type": "thinking_delta", "thinking": "Checking repository status..."}},
+	})
+	fp.emit(map[string]any{
+		"type":  "stream_event",
+		"event": map[string]any{"type": "content_block_stop", "index": 1},
+	})
+	fp.emit(map[string]any{
+		"type": "assistant",
+		"uuid": "asst-1b",
+		"message": map[string]any{
+			"id": "msg_1", "model": "claude-opus-5-5",
+			"content": []map[string]any{{"type": "thinking", "thinking": "Checking repository status..."}},
+		},
+	})
+	fp.emit(map[string]any{
+		"type": "assistant",
+		"uuid": "asst-1c",
+		"message": map[string]any{
+			"id": "msg_1", "model": "claude-opus-5-5",
+			"content": []map[string]any{{"type": "tool_use", "id": "tool_1", "name": "Bash", "input": map[string]any{"command": "git status"}}},
+		},
+	})
+
+	// Stream message 2: thinking #1 -> thinking #2 -> text (NO tool_use, so thinking #2 must flush once as thought).
+	fp.emit(map[string]any{
+		"type": "stream_event",
+		"event": map[string]any{
+			"type":    "message_start",
+			"message": map[string]any{"id": "msg_2", "model": "claude-opus-5-5"},
+		},
+	})
+	fp.emit(map[string]any{
+		"type":  "stream_event",
+		"event": map[string]any{"type": "content_block_start", "index": 0, "content_block": map[string]any{"type": "thinking"}},
+	})
+	fp.emit(map[string]any{
+		"type":  "stream_event",
+		"event": map[string]any{"type": "content_block_delta", "index": 0, "delta": map[string]any{"type": "thinking_delta", "thinking": "Reasoning before answer"}},
+	})
+	fp.emit(map[string]any{
+		"type":  "stream_event",
+		"event": map[string]any{"type": "content_block_stop", "index": 0},
+	})
+	fp.emit(map[string]any{
+		"type":  "stream_event",
+		"event": map[string]any{"type": "content_block_start", "index": 1, "content_block": map[string]any{"type": "thinking"}},
+	})
+	fp.emit(map[string]any{
+		"type":  "stream_event",
+		"event": map[string]any{"type": "content_block_delta", "index": 1, "delta": map[string]any{"type": "thinking_delta", "thinking": "Second thought without tool"}},
+	})
+	fp.emit(map[string]any{
+		"type":  "stream_event",
+		"event": map[string]any{"type": "content_block_stop", "index": 1},
+	})
+	fp.emit(map[string]any{
+		"type":  "stream_event",
+		"event": map[string]any{"type": "content_block_start", "index": 2, "content_block": map[string]any{"type": "text"}},
+	})
+	fp.emit(map[string]any{
+		"type":  "stream_event",
+		"event": map[string]any{"type": "content_block_delta", "index": 2, "delta": map[string]any{"type": "text_delta", "text": "All clean."}},
+	})
+	fp.emit(map[string]any{
+		"type":  "stream_event",
+		"event": map[string]any{"type": "content_block_stop", "index": 2},
+	})
+	fp.emit(map[string]any{
+		"type":    "result",
+		"subtype": "success",
+	})
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		done := false
+		for _, ev := range events {
+			if ev.Type == "turn_completed" {
+				done = true
+				break
+			}
+		}
+		mu.Unlock()
+		if done {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	var promotedThoughtCount, promotedCommentaryCount, fallbackThoughtCount, fallbackCommentaryCount int
+	for _, ev := range events {
+		if ev.Type == "reasoning_text_delta" && strings.Contains(ev.Delta, "Checking repository status...") {
+			promotedThoughtCount++
+		}
+		if ev.Type == "item_completed" && ev.Item != nil {
+			if ev.Item.Kind == "thought" && (strings.Contains(ev.Item.ThoughtText, "Checking repository status...") || strings.Contains(ev.Item.Text, "Checking repository status...")) {
+				promotedThoughtCount++
+			}
+			if ev.Item.Kind == "assistant" && ev.Item.Phase == "commentary" && strings.Contains(ev.Item.Text, "Checking repository status...") {
+				promotedCommentaryCount++
+			}
+			if ev.Item.Kind == "thought" && (strings.Contains(ev.Item.ThoughtText, "Second thought without tool") || strings.Contains(ev.Item.Text, "Second thought without tool")) {
+				fallbackThoughtCount++
+			}
+			if ev.Item.Kind == "assistant" && ev.Item.Phase == "commentary" && strings.Contains(ev.Item.Text, "Second thought without tool") {
+				fallbackCommentaryCount++
+			}
+		}
+	}
+	if promotedThoughtCount != 0 || promotedCommentaryCount != 1 {
+		t.Fatalf("expected promoted pre-tool thinking emitted 0x thought and 1x commentary, got thought=%d commentary=%d", promotedThoughtCount, promotedCommentaryCount)
+	}
+	if fallbackThoughtCount != 1 || fallbackCommentaryCount != 0 {
+		t.Fatalf("expected non-tool 2nd thinking emitted 1x thought and 0x commentary, got thought=%d commentary=%d", fallbackThoughtCount, fallbackCommentaryCount)
 	}
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/agentsvc"
 	"kong/locales"
 	"math"
@@ -9,6 +10,14 @@ import (
 	"strings"
 	"time"
 )
+
+func noteChatStreamReveal(pv *agentPaneView, el ui.Element) bool {
+	revealed := markdown.Revealed(el)
+	if !revealed && pv != nil {
+		pv.scrollAnchor.streamRevealFrames = 2
+	}
+	return revealed
+}
 
 type chatPaneRenderFlags struct {
 	hasMobileOutbox       bool
@@ -110,6 +119,7 @@ func (a *app) syncChatPaneScrollLock(c *ui.Context, rc *chatPaneRenderCtx) {
 		a.closeInlineMarkdownVideo()
 		pv.scrollAnchor.lastDisclosureSeq = sv.disclosures.disclosureExpandSeq
 		pv.scrollAnchor.holdScrollFrames = 0
+		pv.scrollAnchor.streamRevealFrames = 0
 		clearAgentDisclosureAnchor(pv)
 		pv.creating.pendingChipLabel = ""
 		pv.creating.pendingChipError = false
@@ -118,20 +128,26 @@ func (a *app) syncChatPaneScrollLock(c *ui.Context, rc *chatPaneRenderCtx) {
 		pv.scrollAnchor.lastRenderedScrollY = pv.scroll.Y
 		clear(pv.mdLayout.turnHeights)
 		clear(pv.mdLayout.turnHeightSegCounts)
-	} else if pv.scrollAnchor.lastDisclosureSeq != sv.disclosures.disclosureExpandSeq {
-		pv.scrollAnchor.lastDisclosureSeq = sv.disclosures.disclosureExpandSeq
-		pv.creating.pinnedBottom = false
-		// Keep the clicked header stationary for about half a second when the
-		// disclosure animates. Motion Off is instant, so two frames are enough
-		// to settle without blocking the pinned bottom.
-		if a.agentMotionDisabled(c) {
-			pv.scrollAnchor.holdScrollFrames = 2
-		} else {
-			pv.scrollAnchor.holdScrollFrames = 30
+	} else {
+		if pv.scrollAnchor.streamRevealFrames > 0 {
+			pv.scrollAnchor.streamRevealFrames--
+		}
+		if pv.scrollAnchor.lastDisclosureSeq != sv.disclosures.disclosureExpandSeq {
+			pv.scrollAnchor.lastDisclosureSeq = sv.disclosures.disclosureExpandSeq
+			pv.creating.pinnedBottom = false
+			// Keep the clicked header stationary for about half a second when the
+			// disclosure animates. Motion Off is instant, so two frames are enough
+			// to settle without blocking the pinned bottom.
+			if a.agentMotionDisabled(c) {
+				pv.scrollAnchor.holdScrollFrames = 2
+			} else {
+				pv.scrollAnchor.holdScrollFrames = 30
+			}
 		}
 	}
 	if pv != nil && !sessionChanged {
 		pv.scrollAnchor.scrollMoving = pv.scroll.Active() || math.Abs(float64(pv.scroll.Y-pv.scrollAnchor.lastRenderedScrollY)) > 0.5
+		pv.scrollAnchor.lastRenderedScrollY = pv.scroll.Y
 	}
 
 	prevMaxY := pv.scrollAnchor.lastMaxY
@@ -154,9 +170,6 @@ func (a *app) syncChatPaneScrollLock(c *ui.Context, rc *chatPaneRenderCtx) {
 		}
 	}
 	followBottom := sessionChanged || pv.scrollAnchor.lastContentSeq != sv.contentSeq || maxYGrewWhilePinned
-	if pv.creating.pinnedBottom && !pv.scroll.Active() && followBottom && !holdingDisclosure && !pendingArtideckReveal {
-		pv.scroll.Y = math.MaxFloat32
-	}
 	pv.scrollAnchor.disclosureAnimating = false
 	pv.creating.streamingActive = sess.Status == "running" || sv.status == "running"
 	activeWin := a.ensureLayout().activeWindow()
@@ -173,6 +186,7 @@ func (a *app) renderChatPaneTopStrips(c *ui.Context, rc *chatPaneRenderCtx) {
 	p, tones, tx := rc.p, rc.tones, rc.tx
 	blk, sv, sess, lane := rc.blk, rc.sv, rc.sess, rc.lane
 	sidePad, colMaxW := rc.sidePad, rc.colMaxW
+	a.renderChatPaneHostOfflineStrip(c, rc)
 	if sess.Lineage.ForkedFromID != "" {
 		ui.Row(c.Key("chat-fork-context-wrap-"+blk.ID)).FillWidth().Justify(ui.Center).
 			Padding(8, sidePad+lane.InsetEnd, 2, sidePad+lane.InsetStart).Children(func() {
@@ -198,6 +212,7 @@ func (a *app) renderChatPaneTimelineViewport(c *ui.Context, rc *chatPaneRenderCt
 	holdingDisclosure, followBottom := rc.flags.holdingDisclosure, rc.flags.followBottom
 
 	timelineWrap := ui.Box(c.Key("chat-timeline-wrap-" + blk.ID)).Grow(1).MinHeight(0).MinWidth(0)
+	touchActive := false
 	if pv != nil {
 		pv.mdLayout.chatViewportBounds = timelineWrap.Bounds()
 		clear(pv.citations.citationMessageIDs)
@@ -206,14 +221,23 @@ func (a *app) renderChatPaneTimelineViewport(c *ui.Context, rc *chatPaneRenderCt
 		if pv.scroll.Scrolling() {
 			a.clearCitationSelectionFor(pv)
 		}
-		if a.useTouchUI(c) && pv.compFocus.composerFocused {
-			for _, touch := range timelineWrap.Touches() {
-				dx := touch.X - touch.StartX
-				dy := touch.Y - touch.StartY
-				if dy > 36 && dy > 1.5*max(dx, -dx) {
-					pv.compFocus.touchFocusTracked = false
-					a.blurFocusedInputs(c)
+		if a.useTouchUI(c) {
+			touches := timelineWrap.Touches()
+			for _, touch := range touches {
+				if touch.Phase != ui.TouchEnded && touch.Phase != ui.TouchCanceled {
+					touchActive = true
 					break
+				}
+			}
+			if pv.compFocus.composerFocused {
+				for _, touch := range touches {
+					dx := touch.X - touch.StartX
+					dy := touch.Y - touch.StartY
+					if dy > 36 && dy > 1.5*max(dx, -dx) {
+						pv.compFocus.touchFocusTracked = false
+						a.blurFocusedInputs(c)
+						break
+					}
 				}
 			}
 		}
@@ -254,7 +278,8 @@ func (a *app) renderChatPaneTimelineViewport(c *ui.Context, rc *chatPaneRenderCt
 		if a.viewport.DockedComposer {
 			a.renderMobileTopScrollEdge(c, "chat-top-edge-"+blk.ID, p.Canvas, 18)
 		}
-		if pv.creating.pinnedBottom && !pv.scroll.Active() && !holdingDisclosure && followBottom {
+		followStream := pv.scrollAnchor.streamRevealFrames > 0
+		if pv.creating.pinnedBottom && !pv.scroll.Active() && !touchActive && !holdingDisclosure && !rc.flags.pendingArtideckReveal && !pv.mdLayout.hasChatSelection && (followBottom || followStream) {
 			pv.scroll.Y = math.MaxFloat32
 		}
 		if pv.scrollAnchor.disclosureAnimating && !pv.creating.pinnedBottom {
@@ -265,7 +290,6 @@ func (a *app) renderChatPaneTimelineViewport(c *ui.Context, rc *chatPaneRenderCt
 			pv.scrollAnchor.holdScrollFrames--
 		}
 		pv.scrollAnchor.lastMaxY = pv.scroll.MaxY
-		pv.scrollAnchor.lastRenderedScrollY = pv.scroll.Y
 		pv.scrollAnchor.lastSessionID = sess.ID
 		pv.scrollAnchor.lastContentSeq = sv.contentSeq
 
@@ -683,6 +707,11 @@ func (a *app) renderChatPaneTurnSegments(
 			replyGap = 10
 		}
 		ui.Column(c.Key("turn-reply-" + traceKey)).FillWidth().MinWidth(0).Gap(replyGap).PassThrough().Children(func() {
+			for _, it := range seg.traceItems {
+				if it != nil && it.Kind == agentsvc.TurnItemKindAnsweredInput {
+					markAnsweredInputItemSeen(seenAnswered, it)
+				}
+			}
 			if traceInfo.show {
 				a.renderAgentTurnTrace(c, agentTimelineTraceCtx{
 					t: t, p: p, tones: tones, tx: tx, pv: pv, blockID: blk.ID,
@@ -698,7 +727,6 @@ func (a *app) renderChatPaneTurnSegments(
 			} else if seg.answerItem != nil {
 				pv.creating.streamingActive = true
 			}
-			a.renderAgentAnsweredUserInputs(c, p, tones, tx, sv, seg.turnID, seenAnswered)
 		})
 	}
 	if len(turn) > 0 && turn[0].turnID != "" && len(sv.olderPull.turnOmitted) > 0 && !seenOmittedTurns[turn[0].turnID] {

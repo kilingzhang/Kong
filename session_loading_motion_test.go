@@ -129,7 +129,7 @@ func TestSessionTimelineLoadingLibraryAndThinkingGlow(t *testing.T) {
 			appView.prefs.Themes.LightID = sh.themeID
 		}
 
-		// Render 4 time slices of the full showcase (all 11 loaders inline with glowing
+		// Render 4 time slices of the full showcase (all 16 loaders inline with glowing
 		// "Thinking" / "思考中", plus 38pt close-ups and Animation Style: Off).
 		times := []time.Duration{
 			0,
@@ -177,7 +177,7 @@ func TestSessionTimelineLoadingLibraryAndThinkingGlow(t *testing.T) {
 						})
 					})
 				})
-				// 38pt close-ups of all 11 loaders + static Reduce Motion tile (2 rows of 6).
+				// 38pt close-ups of all 16 loaders + static Reduce Motion tile (3 rows of 6).
 				type closeupItem struct {
 					label         string
 					kind          pixelart.LoaderKind
@@ -203,7 +203,7 @@ func TestSessionTimelineLoadingLibraryAndThinkingGlow(t *testing.T) {
 					})
 				}
 			})
-		}, 430, 392)
+		}, 430, 544)
 		st.SetScale(2)
 
 		// Align to exact phase 0ms of ShimmerPeriod so the 4 stitched frames

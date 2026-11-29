@@ -1,20 +1,22 @@
 package main
 
 import (
+	"kong/internal/client/agentchat"
 	"context"
 	"fmt"
 	"math"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
 	"kong/internal/agentsvc"
-	"kong/internal/translate"
 )
 
-// agentResolvePaneClaudeExtras resolves Claude-specific extended execution controls
-// (1M context window, always-thinking toggle, ultracode mode, and account instance ID).
+// agentResolvePaneClaudeExtras resolves extended execution controls
+// (1M context window, always-thinking toggle, ultracode mode, and account instance ID)
+// when supported by the selected engine or model capabilities.
 func (a *app) agentResolvePaneClaudeExtras(blk *UIBlock, pv *agentPaneView) (contextWindow string, alwaysThinking *bool, ultracode bool, providerInstanceID string) {
 	var sess agentsvc.Session
 	hasSession := false
@@ -24,7 +26,19 @@ func (a *app) agentResolvePaneClaudeExtras(blk *UIBlock, pv *agentPaneView) (con
 		sess, hasSession = draftSess, true
 	}
 	effEngine := a.effectivePaneEngine(blk, pv)
-	if effEngine != agentsvc.EngineClaude {
+	sid := a.blockWorkspaceServerID(blk)
+	if sid == localServerID && hasSession && sess.ProjectID != "" {
+		sid, _ = splitServerEntityID(sess.ProjectID)
+	} else if sid == localServerID {
+		if proj, ok := a.agentPaneProject(blk); ok && proj.ID != "" {
+			sid, _ = splitServerEntityID(proj.ID)
+		}
+	}
+	caps := a.providerCapabilitiesForServer(sid, effEngine)
+	effModel, _, _, _ := a.agentResolvePaneTurnOptions(blk, pv)
+	modOpt, hasMod := a.modelOptionForEngine(sid, effEngine, effModel)
+	supportsExtras := caps.SupportsPromptUltrathink || caps.SupportsMCPOAuth || (hasMod && (slices.Contains(modOpt.ContextWindows, "1m") || modOpt.SupportsThinkingToggle || modOpt.SupportsUltracodeMode()))
+	if !supportsExtras {
 		return "", nil, false, ""
 	}
 	sameEngine := !hasSession || effEngine == sess.EffectiveEngine()
@@ -77,7 +91,9 @@ func (a *app) agentSyncSessionSelectionIfEligible(blk *UIBlock, pv *agentPaneVie
 	model, effort, _, serviceTier := a.agentResolvePaneTurnOptions(blk, pv)
 	ctxWin, alwaysThink, ultra, instID := a.agentResolvePaneClaudeExtras(blk, pv)
 	var ultraPtr *bool
-	if effEngine == agentsvc.EngineClaude {
+	sid := a.blockWorkspaceServerID(blk)
+	modOpt, hasMod := a.modelOptionForEngine(sid, effEngine, model)
+	if a.providerCapabilitiesForServer(sid, effEngine).SupportsPromptUltrathink || (hasMod && modOpt.SupportsUltracodeMode()) {
 		u := ultra
 		ultraPtr = &u
 	}
@@ -278,58 +294,10 @@ func (a *app) agentSubmitOrSteerModeWithSkip(blockID, prompt string, steerNow, s
 	}
 	pv.transUI.transErr = ""
 	pv.transUI.transFailedDraft = ""
-	if !skipTranslation && a.isTranslationBeforeSendCandidate(blk, pv, prompt) {
-		effEngine := a.effectivePaneEngine(blk, pv)
-		sessionID := blk.SessionID
-		in := chatBeforeSendInput{
-			ServerID:  a.blockWorkspaceServerID(blk),
-			SessionID: sessionID,
-			Engine:    effEngine,
-			Prompt:    prompt,
-			IsSteer:   steerNow,
-		}
-		if translate.ShouldTranslateInput(prompt) {
-			pv.transUI.transReqSeq++
-			reqSeq := pv.transUI.transReqSeq
-			pv.transUI.transBusy = true
-			a.invalidateAllWindows()
-			run := func() {
-				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-				defer cancel()
-				res, err := a.runChatBeforeSendTranslation(ctx, in)
-				a.postTranslationUIUpdate(func() {
-					liveBlk := a.ensureLayout().Blocks[blockID]
-					if liveBlk == nil || pv.transUI.transReqSeq != reqSeq || liveBlk.SessionID != sessionID {
-						return
-					}
-					pv.transUI.transBusy = false
-					if err != nil {
-						pv.transUI.transErr = err.Error()
-						pv.transUI.transFailedDraft = prompt
-						pv.transUI.transFailedSteer = steerNow
-						if strings.TrimSpace(pv.draft) == "" {
-							pv.draft = prompt
-							pv.triggerUI.pendingTextReplace = &agentPendingReplace{Start: 0, End: math.MaxInt, Text: prompt}
-						}
-						a.invalidateAllWindows()
-						return
-					}
-					a.recordPendingUserTranslation(sessionID, blockID, res.SentPrompt, res.UserOverlay, res.ExtraContext)
-					a.agentSubmitOrSteerModeDispatch(blockID, res.SentPrompt, steerNow)
-				})
-			}
-			if a.winLifecycle.runtimeReady {
-				go run()
-			} else {
-				run()
-			}
-			return
-		}
-	}
-	a.agentSubmitOrSteerModeDispatch(blockID, prompt, steerNow)
+	a.agentSubmitOrSteerModeDispatch(blockID, prompt, steerNow, skipTranslation)
 }
 
-func (a *app) agentSubmitOrSteerModeDispatch(blockID, prompt string, steerNow bool) {
+func (a *app) agentSubmitOrSteerModeDispatch(blockID, prompt string, steerNow, skipTranslation bool) {
 	blk := a.ensureLayout().Blocks[blockID]
 	if blk == nil {
 		return
@@ -354,7 +322,7 @@ func (a *app) agentSubmitOrSteerModeDispatch(blockID, prompt string, steerNow bo
 			atts := cloneAgentStrings(pv.attachments)
 			media := cloneAgentMedia(pv.media)
 			skills := a.agentResolveSubmissionSkills(blk, pv, prompt, pv.selectedSkills)
-			mentions := agentPruneMentions(prompt, pv.mentions)
+			mentions := agentchat.PruneMentions(prompt, pv.mentions)
 			effEngine := a.effectivePaneEngine(blk, pv)
 			model, effort, sandbox, serviceTier := a.agentResolvePaneTurnOptions(blk, pv)
 			if a.mobileOutboxEnabled() {
@@ -369,7 +337,7 @@ func (a *app) agentSubmitOrSteerModeDispatch(blockID, prompt string, steerNow bo
 					a.enqueueMobileOutboxWithEngine(agentTurnEnqueueReq{
 						sessionID: blk.SessionID, blockID: blockID, prompt: prompt, engine: effEngine,
 						model: model, effort: effort, sandboxMode: sandbox, serviceTier: serviceTier,
-						attachments: atts, media: media, skills: skills, mentions: mentions,
+						attachments: atts, media: media, skills: skills, mentions: mentions, skipTranslation: skipTranslation,
 					})
 					return
 				}
@@ -389,6 +357,7 @@ func (a *app) agentSubmitOrSteerModeDispatch(blockID, prompt string, steerNow bo
 					blockID: blockID, sessionID: blk.SessionID, prompt: prompt, engine: effEngine,
 					model: model, effort: effort, sandboxMode: sandbox, serviceTier: serviceTier,
 					attachments: atts, media: media, skills: skills, mentions: mentions, priority: priority,
+					skipTranslation: skipTranslation,
 				})
 				return
 			}
@@ -397,6 +366,7 @@ func (a *app) agentSubmitOrSteerModeDispatch(blockID, prompt string, steerNow bo
 					blockID: blockID, sessionID: blk.SessionID, prompt: prompt,
 					model: model, effort: effort, sandboxMode: sandbox, serviceTier: serviceTier,
 					attachments: atts, media: media, skills: skills, mentions: mentions,
+					skipTranslation: skipTranslation,
 				})
 				return
 			}
@@ -404,11 +374,12 @@ func (a *app) agentSubmitOrSteerModeDispatch(blockID, prompt string, steerNow bo
 				blockID: blockID, sessionID: blk.SessionID, prompt: prompt, engine: effEngine,
 				model: model, effort: effort, sandboxMode: sandbox, serviceTier: serviceTier,
 				attachments: atts, media: media, skills: skills, mentions: mentions, priority: priority,
+				skipTranslation: skipTranslation,
 			})
 			return
 		}
 	}
-	a.agentSubmitPrompt(blockID, prompt)
+	a.agentSubmitPrompt(blockID, prompt, skipTranslation)
 }
 
 func (a *app) agentSteerFirstQueuedTurn(blockID string) bool {
@@ -478,7 +449,7 @@ func (a *app) agentSubmitGoalCommand(blockID, prompt string) {
 	})
 }
 
-func (a *app) agentSubmitPrompt(blockID, prompt string) {
+func (a *app) agentSubmitPrompt(blockID, prompt string, skipTranslation bool) {
 	blk := a.ensureLayout().Blocks[blockID]
 	if blk == nil {
 		return
@@ -495,7 +466,7 @@ func (a *app) agentSubmitPrompt(blockID, prompt string) {
 	atts := cloneAgentStrings(pv.attachments)
 	media := cloneAgentMedia(pv.media)
 	skills := a.agentResolveSubmissionSkills(blk, pv, prompt, pv.selectedSkills)
-	mentions := agentPruneMentions(prompt, pv.mentions)
+	mentions := agentchat.PruneMentions(prompt, pv.mentions)
 	if strings.TrimSpace(prompt) == "" && len(media) == 0 && len(atts) == 0 && len(skills) == 0 && len(mentions) == 0 {
 		return
 	}
@@ -529,7 +500,7 @@ func (a *app) agentSubmitPrompt(blockID, prompt string) {
 				a.enqueueMobileOutboxWithEngine(agentTurnEnqueueReq{
 					sessionID: blk.SessionID, blockID: blockID, prompt: prompt, engine: effEngine,
 					model: model, effort: effort, sandboxMode: sandbox, serviceTier: serviceTier,
-					attachments: atts, media: media, skills: skills, mentions: mentions,
+					attachments: atts, media: media, skills: skills, mentions: mentions, skipTranslation: skipTranslation,
 				})
 				return
 			}
@@ -537,7 +508,7 @@ func (a *app) agentSubmitPrompt(blockID, prompt string) {
 		a.submitAgentTurn(agentTurnSubmitRequest{
 			SessionID: blk.SessionID, BlockID: blockID, Prompt: prompt, Engine: effEngine,
 			Model: model, Effort: effort, SandboxMode: sandbox, ServiceTier: serviceTier,
-			Attachments: atts, Media: media, Skills: skills, Mentions: mentions,
+			Attachments: atts, Media: media, Skills: skills, Mentions: mentions, SkipTranslation: skipTranslation,
 		})
 		return
 	}
@@ -575,7 +546,7 @@ func (a *app) agentSubmitPrompt(blockID, prompt string) {
 	a.createAndSubmitAgentTurn(agentTurnSubmitRequest{
 		ProjectID: proj.ID, BlockID: blockID, Prompt: prompt,
 		Model: model, Effort: effort, SandboxMode: sandbox, ServiceTier: serviceTier,
-		Attachments: atts, Media: media, Skills: skills, Mentions: mentions,
+		Attachments: atts, Media: media, Skills: skills, Mentions: mentions, SkipTranslation: skipTranslation,
 	})
 }
 

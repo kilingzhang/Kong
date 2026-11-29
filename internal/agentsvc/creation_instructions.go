@@ -4,10 +4,37 @@ package agentsvc
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"kong/internal/creation"
 )
+
+func (s *Service) composeCodexDeveloperInstructions(sess Session, proj Project, plan TurnPlan, effProfile ExecutionProfile) (string, bool) {
+	var parts []string
+	if sess.IsCreation() {
+		if base := strings.TrimSpace(BuildCreationDeveloperInstructions(s.stateDir, proj.RootPath, os.Getenv("KONG_CREATION_HELPERS_DIR"))); base != "" {
+			parts = append(parts, base)
+		}
+	}
+	hasScheduled := false
+	var ctxBlocks []string
+	for _, blk := range plan.AppendContext {
+		if t := strings.TrimSpace(blk); t != "" && !slices.Contains(ctxBlocks, t) {
+			ctxBlocks = append(ctxBlocks, t)
+		}
+	}
+	if ap := strings.TrimSpace(effProfile.AppendPrompt); ap != "" && !slices.Contains(ctxBlocks, ap) {
+		ctxBlocks = append(ctxBlocks, ap)
+	}
+	if len(ctxBlocks) > 0 {
+		hasScheduled = true
+		parts = append(parts, schedulerContextOpenTag+"\n"+strings.Join(ctxBlocks, "\n\n")+"\n"+schedulerContextCloseTag)
+	}
+	return strings.Join(parts, "\n\n"), hasScheduled
+}
 
 // BuildCreationDeveloperInstructions builds concise, safety-bounded developer instructions
 // injected whenever a creation Codex session starts or resumes a thread.

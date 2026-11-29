@@ -397,13 +397,13 @@ func executeBinaryRemovalPlan(ctx context.Context, plan binaryRemovalPlan, baseE
 // attached to its resolved state. Kong-managed Codex and Antigravity runtimes
 // keep their existing uninstall path so their versioned directories and leases
 // remain handled by the owning subsystem.
-func (s *Service) UninstallCLIRuntime(ctx context.Context, driver string) (CodexBinaryState, error) {
+func (s *Service) UninstallCLIRuntime(ctx context.Context, driver string) (ProviderBinaryState, error) {
 	drv := strings.ToLower(strings.TrimSpace(driver))
 	switch drv {
 	case EngineCodex:
-		st := s.CodexBinaryStatus(ctx)
+		st := s.ManagedProviderBinaryStatus(ctx)
 		if st.Source == BinarySourceManaged && st.CanRemoveManaged {
-			return s.UninstallCodexBinary(ctx)
+			return s.UninstallManagedProviderBinary(ctx)
 		}
 		if st.CanRemove {
 			if st.ActiveSessionCount > 0 {
@@ -426,7 +426,7 @@ func (s *Service) UninstallCLIRuntime(ctx context.Context, driver string) (Codex
 			s.broadcastCurrentBinaryState(ctx)
 			return s.executeResolvedRemoval(ctx, st,
 				func() { s.invalidateAllProbeCache() },
-				func() CodexBinaryState { return s.CodexBinaryStatus(ctx) },
+				func() ProviderBinaryState { return s.ManagedProviderBinaryStatus(ctx) },
 				func() {
 					s.codex.bin.mu.Lock()
 					s.codex.bin.phase = BinaryPhaseIdle
@@ -446,7 +446,7 @@ func (s *Service) UninstallCLIRuntime(ctx context.Context, driver string) (Codex
 			)
 		}
 		if st.CanRemoveManaged {
-			return s.UninstallCodexBinary(ctx)
+			return s.UninstallManagedProviderBinary(ctx)
 		}
 		return st, newBinaryOpError("remove_unavailable", "This Codex installation cannot be removed automatically.", nil)
 	case EngineAntigravity:
@@ -472,7 +472,7 @@ func (s *Service) UninstallCLIRuntime(ctx context.Context, driver string) (Codex
 			s.broadcastCurrentAntigravityBinaryState(ctx)
 			return s.executeResolvedRemoval(ctx, st,
 				func() { s.invalidateAllAgyProbeCache() },
-				func() CodexBinaryState { return s.AntigravityBinaryStatus(ctx) },
+				func() ProviderBinaryState { return s.AntigravityBinaryStatus(ctx) },
 				func() {
 					s.agy.bin.mu.Lock()
 					s.agy.bin.phase = BinaryPhaseIdle
@@ -497,7 +497,7 @@ func (s *Service) UninstallCLIRuntime(ctx context.Context, driver string) (Codex
 		return st, newBinaryOpError("remove_unavailable", "This Antigravity installation cannot be removed automatically.", nil)
 	default:
 		if !IsExternalCLIDriver(drv) {
-			return CodexBinaryState{}, newBinaryOpError("unknown_driver", "Unsupported CLI runtime driver: "+driver, nil)
+			return ProviderBinaryState{}, newBinaryOpError("unknown_driver", "Unsupported CLI runtime driver: "+driver, nil)
 		}
 		return s.UninstallExternalCLIBinary(ctx, drv)
 	}
@@ -507,10 +507,10 @@ func (s *Service) UninstallCLIRuntime(ctx context.Context, driver string) (Codex
 // external CLI runtime. Package-manager installations are removed through their
 // owning package manager; official standalone installers remove only the
 // executable or version directory and leave credentials and session data intact.
-func (s *Service) UninstallExternalCLIBinary(ctx context.Context, driver string) (CodexBinaryState, error) {
+func (s *Service) UninstallExternalCLIBinary(ctx context.Context, driver string) (ProviderBinaryState, error) {
 	drv := strings.ToLower(strings.TrimSpace(driver))
 	if !IsExternalCLIDriver(drv) {
-		return CodexBinaryState{}, newBinaryOpError("unknown_driver", "Unsupported CLI runtime driver: "+driver, nil)
+		return ProviderBinaryState{}, newBinaryOpError("unknown_driver", "Unsupported CLI runtime driver: "+driver, nil)
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -521,7 +521,7 @@ func (s *Service) UninstallExternalCLIBinary(ctx context.Context, driver string)
 	rt := s.extCLI.runtimes[drv]
 	if rt == nil {
 		s.extCLI.mu.Unlock()
-		return CodexBinaryState{}, newBinaryOpError("unknown_driver", "Unsupported CLI runtime driver: "+driver, nil)
+		return ProviderBinaryState{}, newBinaryOpError("unknown_driver", "Unsupported CLI runtime driver: "+driver, nil)
 	}
 	if isBinaryPhaseActive(rt.Phase) {
 		st := s.buildExternalCLIStateLocked(ctx, drv, baseEnv, mergedPath)
@@ -606,13 +606,13 @@ func (s *Service) UninstallExternalCLIBinary(ctx context.Context, driver string)
 
 func (s *Service) executeResolvedRemoval(
 	ctx context.Context,
-	st CodexBinaryState,
+	st ProviderBinaryState,
 	invalidate func(),
-	reload func() CodexBinaryState,
+	reload func() ProviderBinaryState,
 	markDone func(),
 	markFailed func(string),
-	broadcast func(CodexBinaryState),
-) (CodexBinaryState, error) {
+	broadcast func(ProviderBinaryState),
+) (ProviderBinaryState, error) {
 	plan := binaryRemovalPlan{
 		Bin:   st.RemoveBin,
 		Args:  st.RemoveArgs,

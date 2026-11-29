@@ -4,9 +4,10 @@ package claude
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
+	claudeSDK "github.com/kilingzhang/claude-sdk-go/claude"
+	"github.com/kilingzhang/claude-sdk-go/protocol"
+	"github.com/kilingzhang/claude-sdk-go/settings"
 	"kong/internal/agentsvc"
 	"strings"
 	"time"
@@ -82,7 +83,7 @@ func (s *Session) armUnansweredTimerLocked(expectedTurn string) {
 	if expectedTurn == "" || s.turn.unansweredTimer != nil {
 		return
 	}
-	s.turn.unansweredTimer = time.AfterFunc(DefaultRetryBudgetTimeout, func() {
+	s.turn.unansweredTimer = time.AfterFunc(protocol.DefaultRetryBudgetTimeout, func() {
 		s.mu.Lock()
 		if s.turn.activeTurnID != expectedTurn {
 			s.mu.Unlock()
@@ -93,8 +94,8 @@ func (s *Session) armUnansweredTimerLocked(expectedTurn string) {
 		proc := s.proc
 		s.mu.Unlock()
 		if proc != nil {
-			intrCtx, cancel := context.WithTimeout(context.Background(), DefaultInterruptGrace)
-			_, _ = proc.sendControlRequest(intrCtx, map[string]any{"subtype": ControlSubtypeInterrupt})
+			intrCtx, cancel := context.WithTimeout(context.Background(), protocol.DefaultInterruptGrace)
+			_ = proc.Interrupt(intrCtx)
 			cancel()
 			_ = proc.Close()
 		}
@@ -118,12 +119,7 @@ func (s *Session) RenameSession(ctx context.Context, title string) error {
 	}
 	ctlCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	_, err := proc.sendControlRequest(ctlCtx, map[string]any{
-		"subtype": ControlSubtypeRenameSession,
-		"title":   clean,
-		"source":  "host",
-	})
-	return err
+	return proc.RenameSessionWithSource(ctlCtx, clean, "host")
 }
 
 // InterruptTurn sends a `control_request` interrupt frame to Claude; if the turn does not
@@ -135,8 +131,28 @@ func (s *Session) InterruptTurn(ctx context.Context, _ string) error {
 	s.mu.Lock()
 	proc := s.proc
 	doneCh := s.turn.activeTurnDone
-	s.turn.userInterrupted = true
+	nativeID := s.nativeThreadID
+	var wasWakeupPending bool
+	if doneCh != nil {
+		s.turn.userInterrupted = true
+	} else {
+		wasWakeupPending = s.clearPendingWakeupLocked()
+	}
 	s.mu.Unlock()
+
+	if doneCh == nil {
+		err := s.stopAllBackgroundTasks(ctx)
+		if wasWakeupPending && s.RunningBackgroundTaskCount() == 0 {
+			s.emitEvent(agentsvc.SessionEvent{
+				Type:                    "background_tasks_changed",
+				SessionID:               s.sessionID,
+				ThreadID:                nativeID,
+				BackgroundTaskCount:     0,
+				BackgroundWakeupPending: false,
+			})
+		}
+		return err
+	}
 
 	if proc == nil || !proc.Alive() {
 		return nil
@@ -144,16 +160,13 @@ func (s *Session) InterruptTurn(ctx context.Context, _ string) error {
 
 	intrCtx, cancel := context.WithTimeout(ctx, s.driver.interruptWait)
 	defer cancel()
-	_, intrErr := proc.sendControlRequest(intrCtx, map[string]any{
-		"subtype": ControlSubtypeInterrupt,
-	})
+	intrErr := proc.Interrupt(intrCtx)
 
 	if doneCh != nil {
 		select {
 		case <-doneCh:
 			return intrErr
 		case <-time.After(s.driver.interruptWait):
-			// Full process-group teardown when interrupt does not settle gracefully.
 			_ = proc.Close()
 		case <-ctx.Done():
 			_ = proc.Close()
@@ -165,33 +178,17 @@ func (s *Session) InterruptTurn(ctx context.Context, _ string) error {
 	return intrErr
 }
 
-// ForkSession branches an existing native Claude session using `--resume <sourceID> --fork-session`
-// (plus `--resume-session-at` when LastTurnID is specified) and returns the new native session ID.
+// ForkSession branches an existing native Claude session using `--resume <sourceID> --fork-session`.
 func (s *Session) ForkSession(ctx context.Context, opts agentsvc.ProviderForkOptions) (string, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	s.mu.Lock()
-	srcID := strings.TrimSpace(opts.SourceNativeThreadID)
-	if srcID == "" {
-		srcID = s.nativeThreadID
-	}
-	cwd := strings.TrimSpace(opts.Cwd)
-	if cwd == "" {
-		cwd = s.cwd
-	}
-	model := strings.TrimSpace(opts.Model)
-	if model == "" {
-		model = s.model
-	}
-	effort := strings.TrimSpace(opts.Effort)
-	if effort == "" {
-		effort = s.effort
-	}
-	mode := strings.TrimSpace(opts.RuntimeMode)
-	if mode == "" {
-		mode = s.runtimeMode
-	}
+	srcID := firstNonEmptyString(strings.TrimSpace(opts.SourceNativeThreadID), s.nativeThreadID)
+	cwd := firstNonEmptyString(strings.TrimSpace(opts.Cwd), s.cwd)
+	model := firstNonEmptyString(strings.TrimSpace(opts.Model), s.model)
+	effort := firstNonEmptyString(strings.TrimSpace(opts.Effort), s.effort)
+	mode := firstNonEmptyString(strings.TrimSpace(opts.RuntimeMode), s.runtimeMode)
 	s.mu.Unlock()
 
 	if srcID == "" {
@@ -199,9 +196,9 @@ func (s *Session) ForkSession(ctx context.Context, opts agentsvc.ProviderForkOpt
 	}
 
 	cfg := s.driver.currentConfigForInstance(s.providerInstanceID)
-	parsedExtra := parseClaudeLaunchArgs(cfg.LaunchArgs, cwd)
-	routedModel := s.driver.routeModelIDForSession(ctx, s.providerInstanceID, cwd, parsedExtra.settingsMap, model)
-	spec := BuildLaunchSpec(LaunchParams{
+	parsedExtra := settings.ParseLaunchArgs(cfg.LaunchArgs, cwd)
+	routedModel := s.driver.routeModelIDForSession(ctx, s.providerInstanceID, cwd, parsedExtra.SettingsMap, model)
+	spec := buildClaudeLaunchSpec(settings.LaunchParams{
 		ExecutablePath:        s.driver.executablePath(),
 		Cwd:                   cwd,
 		Env:                   s.driver.envForSession(s.providerInstanceID, cwd, map[string]string{"MCP_CONNECTION_NONBLOCKING": "0"}),
@@ -213,48 +210,11 @@ func (s *Session) ForkSession(ctx context.Context, opts agentsvc.ProviderForkOpt
 		ResumeSessionAt:       strings.TrimSpace(opts.LastTurnID),
 		ForkSession:           true,
 	})
-
-	forkedIDCh := make(chan string, 1)
-	proc, err := startLiveProcess(ctx, s.driver.factory, spec, func(line []byte) {
-		var frame struct {
-			Type      string `json:"type"`
-			Subtype   string `json:"subtype"`
-			SessionID string `json:"session_id"`
-		}
-		if json.Unmarshal(line, &frame) == nil && frame.SessionID != "" {
-			select {
-			case forkedIDCh <- strings.TrimSpace(frame.SessionID):
-			default:
-			}
-		}
-	}, nil)
-	if err != nil {
-		return "", err
-	}
-	defer proc.Close()
-
-	initCtx, cancel := context.WithTimeout(ctx, s.driver.bootTimeout)
-	defer cancel()
-	resp, err := proc.sendControlRequest(initCtx, map[string]any{
-		"subtype": ControlSubtypeInitialize,
+	return claudeSDK.ForkSessionWithSpec(ctx, spec, claudeSDK.SpecSessionOptions{
+		RequestPrefix:  "kong-ctl-",
+		StartTimeout:   s.driver.bootTimeout,
+		ProcessFactory: s.driver.factory,
 	})
-	if err != nil {
-		return "", fmt.Errorf("claude forkSession initialize failed: %w", err)
-	}
-	var initParsed struct {
-		SessionID string `json:"session_id"`
-	}
-	if json.Unmarshal(resp, &initParsed) == nil && strings.TrimSpace(initParsed.SessionID) != "" {
-		return strings.TrimSpace(initParsed.SessionID), nil
-	}
-	select {
-	case sid := <-forkedIDCh:
-		return sid, nil
-	case <-time.After(2 * time.Second):
-		return "", errors.New("claude forkSession did not emit forked session_id")
-	case <-ctx.Done():
-		return "", ctx.Err()
-	}
 }
 
 // Close permanently closes the session, cancels the idle timer, and tears down the full process group.
@@ -267,6 +227,7 @@ func (s *Session) Close() error {
 	s.closed = true
 	s.stopIdleTimerLocked()
 	s.stopRetryBudgetTimerLocked()
+	s.clearPendingWakeupLocked()
 	tails := s.detachAllTaskTailsLocked()
 	proc := s.proc
 	s.proc = nil
@@ -284,109 +245,85 @@ func (s *Session) Close() error {
 	return nil
 }
 
-type claudeStreamLineHead struct {
-	Type             string   `json:"type"`
-	Subtype          string   `json:"subtype,omitempty"`
-	State            string   `json:"state,omitempty"`
-	SessionID        string   `json:"session_id,omitempty"`
-	UUID             string   `json:"uuid,omitempty"`
-	ParentToolUseID  string   `json:"parent_tool_use_id,omitempty"`
-	CommandUUID      string   `json:"command_uuid,omitempty"`
-	UserMessageUUID  string   `json:"user_message_uuid,omitempty"`
-	UserMessageUUIDs []string `json:"user_message_uuids,omitempty"`
-}
+func (s *Session) handleSDKEvent(ev protocol.Event) {
+	if ev == nil {
+		return
+	}
+	meta := ev.Meta()
+	s.trackClaudeStreamMeta(meta)
 
-func (s *Session) handleStreamLine(line []byte) {
-	var head claudeStreamLineHead
-	if json.Unmarshal(line, &head) != nil {
+	if lc, ok := ev.(protocol.CommandLifecycleEvent); ok {
+		s.handleClaudeCommandLifecycle(strings.TrimSpace(lc.CommandUUID), strings.ToLower(strings.TrimSpace(lc.State)))
 		return
 	}
 
-	s.trackClaudeStreamLineHead(head)
-
-	// Match T3 Code ClaudeAdapterV2: only command_lifecycle state="started" acknowledges a steer;
-	// cancelled/discarded/refused removes that steer, refunds its PDF budget, and releases heldResult
-	// ONLY when no other steers remain pending. Also detects completed-without-started for activePromptUUID.
-	if head.Type == "command_lifecycle" {
-		s.handleClaudeCommandLifecycle(strings.TrimSpace(head.CommandUUID), strings.ToLower(strings.TrimSpace(head.State)))
-		return
-	}
-
-	// Cancel unanswered watchdog on first substantive root frame.
-	if strings.TrimSpace(head.ParentToolUseID) == "" &&
-		(head.Type == "stream_event" || head.Type == "assistant" || head.Type == "result" || head.Type == "control_request") {
+	if strings.TrimSpace(meta.ParentToolUseID) == "" &&
+		(meta.Type == "stream_event" || meta.Type == "assistant" || meta.Type == "result" || meta.Type == "control_request") {
 		s.mu.Lock()
 		s.stopUnansweredTimerLocked()
 		s.mu.Unlock()
 	}
 
-	switch head.Type {
-	case "control_request":
-		var env controlRequestEnvelope
-		if json.Unmarshal(line, &env) == nil {
-			go s.handleInboundControlRequest(env)
-		}
-
-	case "control_cancel_request":
-		s.handleClaudeControlCancelRequest(line)
-
-	case "conversation_reset":
+	switch typed := ev.(type) {
+	case protocol.ConversationResetEvent:
 		s.handleConversationReset()
-
-	case "system":
-		s.handleSystemFrame(head.Subtype, line)
-
-	case "rate_limit_event":
-		s.handleRateLimitEvent(line)
-
-	case "prompt_suggestion":
-		s.handleClaudePromptSuggestion(line)
-
-	case "stream_event":
-		s.handleStreamEvent(line)
-
-	case "assistant":
-		s.handleAssistantFrame(line)
-
-	case "user":
-		s.handleUserFrame(line)
-
-	case "result":
-		s.handleResultFrame(line)
+	case protocol.RateLimitEvent:
+		s.handleRateLimitEvent(typed)
+	case protocol.PromptSuggestionEvent:
+		s.handleClaudePromptSuggestion(typed)
+	case protocol.StreamEvent:
+		s.handleStreamEvent(typed)
+	case protocol.AssistantEvent:
+		s.handleAssistantFrame(typed)
+	case protocol.UserEvent:
+		s.handleUserFrame(typed)
+	case protocol.ResultEvent:
+		s.finalizeResultFrame(&typed.Frame, false)
+	case protocol.SystemInitEvent,
+		protocol.SystemStatusEvent,
+		protocol.SystemTitleChangedEvent,
+		protocol.BackgroundTasksChangedEvent,
+		protocol.SystemInformationalEvent,
+		protocol.SystemUIPanesEvent,
+		protocol.CompactBoundaryEvent,
+		protocol.TaskStartedEvent,
+		protocol.TaskProgressEvent,
+		protocol.TaskNotificationEvent,
+		protocol.APIRetryEvent:
+		s.handleSystemEvent(typed)
 	}
 }
 
-func (s *Session) trackClaudeStreamLineHead(head claudeStreamLineHead) {
-	if sid := strings.TrimSpace(head.SessionID); sid != "" {
+func (s *Session) trackClaudeStreamMeta(meta protocol.FrameMeta) {
+	if sid := strings.TrimSpace(meta.SessionID); sid != "" {
 		s.mu.Lock()
-		if s.nativeThreadID == "" || head.Type == "system" {
+		if s.nativeThreadID == "" || meta.Type == "system" {
 			s.nativeThreadID = sid
 		}
 		s.mu.Unlock()
 	}
-	if head.UUID != "" {
+	if meta.UUID != "" {
 		s.mu.Lock()
-		s.stream.lastMsgUUID = head.UUID
-		if (head.Type == "user" || head.Type == "assistant") && strings.TrimSpace(head.ParentToolUseID) == "" {
+		s.stream.lastMsgUUID = meta.UUID
+		if (meta.Type == "user" || meta.Type == "assistant") && strings.TrimSpace(meta.ParentToolUseID) == "" {
 			if s.stream.emittedMessageUUIDs == nil {
 				s.stream.emittedMessageUUIDs = make(map[string]struct{})
 			}
-			s.stream.emittedMessageUUIDs[head.UUID] = struct{}{}
+			s.stream.emittedMessageUUIDs[meta.UUID] = struct{}{}
 		}
 		s.mu.Unlock()
 	}
-	// Track prompt echo mode & mark steered prompts as read when Claude echoes their UUID.
-	if head.Type == "user" && head.UUID != "" {
+	if meta.Type == "user" && meta.UUID != "" {
 		s.mu.Lock()
-		if head.UUID == s.turn.activePromptUUID && s.turn.promptEchoMode == "" {
+		if meta.UUID == s.turn.activePromptUUID && s.turn.promptEchoMode == "" {
 			s.turn.promptEchoMode = "early"
 		}
 		s.mu.Unlock()
 	}
-	if head.UserMessageUUID != "" || len(head.UserMessageUUIDs) > 0 {
+	if meta.UserMessageUUID != "" || len(meta.UserMessageUUIDs) > 0 {
 		s.mu.Lock()
 		if s.turn.promptEchoMode == "" {
-			if head.Type == "result" {
+			if meta.Type == "result" {
 				s.turn.promptEchoMode = "result_only"
 			} else {
 				s.turn.promptEchoMode = "acknowledged"
@@ -394,16 +331,22 @@ func (s *Session) trackClaudeStreamLineHead(head claudeStreamLineHead) {
 		}
 		s.mu.Unlock()
 	}
-	if head.UserMessageUUID != "" {
-		s.acknowledgeSteerUUIDs(head.UserMessageUUID)
+	if meta.UserMessageUUID != "" {
+		s.acknowledgeSteerUUIDs(meta.UserMessageUUID)
 	}
-	if len(head.UserMessageUUIDs) > 0 {
-		s.acknowledgeSteerUUIDs(head.UserMessageUUIDs...)
+	if len(meta.UserMessageUUIDs) > 0 {
+		s.acknowledgeSteerUUIDs(meta.UserMessageUUIDs...)
 	}
 }
 
 func (s *Session) handleClaudeCommandLifecycle(cmdUUID, state string) {
 	switch state {
+	case "queued":
+		s.mu.Lock()
+		if s.turn.promptEchoMode == "" {
+			s.turn.promptEchoMode = "acknowledged"
+		}
+		s.mu.Unlock()
 	case "started":
 		s.mu.Lock()
 		if s.turn.promptEchoMode == "" {
@@ -420,7 +363,7 @@ func (s *Session) handleClaudeCommandLifecycle(cmdUUID, state string) {
 		if cmdUUID != "" && !isPrompt {
 			s.acknowledgeSteerUUIDs(cmdUUID)
 		}
-		if len(held) > 0 {
+		if held != nil {
 			s.absorbHeldResultSegment(held)
 		}
 	case "completed":
@@ -471,8 +414,8 @@ func (s *Session) handleClaudeCommandLifecycle(cmdUUID, state string) {
 			}
 			s.turn.pendingSteers = kept
 		}
-		var releaseHeld []byte
-		if len(s.turn.heldResult) > 0 && len(s.turn.pendingSteers) == 0 {
+		var releaseHeld *protocol.ResultFrame
+		if s.turn.heldResult != nil && len(s.turn.pendingSteers) == 0 {
 			releaseHeld = s.turn.heldResult
 			s.turn.heldResult = nil
 		}
@@ -480,51 +423,19 @@ func (s *Session) handleClaudeCommandLifecycle(cmdUUID, state string) {
 		if rejectedSteer != nil && s.driver.onUnreadSteer != nil {
 			s.driver.onUnreadSteer(s.sessionID, rejectedSteer.req)
 		}
-		if len(releaseHeld) > 0 {
+		if releaseHeld != nil {
 			s.finalizeResultFrame(releaseHeld, true)
 		}
 	}
 }
 
-func (s *Session) handleClaudeControlCancelRequest(line []byte) {
-	var cancelReq struct {
-		RequestID string `json:"request_id"`
-	}
-	if json.Unmarshal(line, &cancelReq) == nil && strings.TrimSpace(cancelReq.RequestID) != "" {
-		reqID := strings.TrimSpace(cancelReq.RequestID)
-		s.mu.Lock()
-		cancelFn := s.turn.pendingCancelMap[reqID]
-		delete(s.turn.pendingCancelMap, reqID)
-		s.mu.Unlock()
-		if cancelFn != nil {
-			cancelFn()
-		}
-		if s.driver.onControlCancelRequest != nil {
-			s.driver.onControlCancelRequest(s.sessionID, reqID)
-		}
-	}
-}
-
-func (s *Session) handleClaudePromptSuggestion(line []byte) {
-	var ps struct {
-		Suggestion string `json:"suggestion"`
-		Text       string `json:"text"`
-	}
-	if json.Unmarshal(line, &ps) != nil {
-		return
-	}
-	txt := strings.TrimSpace(ps.Suggestion)
-	if txt == "" {
-		txt = strings.TrimSpace(ps.Text)
-	}
+func (s *Session) handleClaudePromptSuggestion(ev protocol.PromptSuggestionEvent) {
+	txt := ev.EffectiveText()
 	if txt == "" {
 		return
 	}
 	s.mu.Lock()
-	turnID := s.turn.activeTurnID
-	if turnID == "" {
-		turnID = s.turn.lastTurnID
-	}
+	turnID := firstNonEmptyString(s.turn.activeTurnID, s.turn.lastTurnID)
 	nativeID := s.nativeThreadID
 	s.mu.Unlock()
 	s.emitEvent(agentsvc.SessionEvent{
@@ -575,24 +486,11 @@ func (s *Session) handleConversationReset() {
 	})
 }
 
-func (s *Session) absorbHeldResultSegment(held []byte) {
-	var res struct {
-		Result     string          `json:"result"`
-		ModelUsage json.RawMessage `json:"modelUsage,omitempty"`
-		Usage      *struct {
-			InputTokens              int64 `json:"input_tokens"`
-			CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
-			CacheReadInputTokens     int64 `json:"cache_read_input_tokens"`
-			OutputTokens             int64 `json:"output_tokens"`
-			OutputTokensDetails      *struct {
-				ThinkingTokens int64 `json:"thinking_tokens"`
-			} `json:"output_tokens_details,omitempty"`
-		} `json:"usage"`
-	}
-	if json.Unmarshal(held, &res) != nil {
+func (s *Session) absorbHeldResultSegment(res *protocol.ResultFrame) {
+	if res == nil {
 		return
 	}
-	curLedger, reportedWindows := ParseModelLedger(res.ModelUsage)
+	curLedger, reportedWindows := protocol.ParseModelLedger(res.ModelUsage)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if len(reportedWindows) > 0 {
@@ -603,7 +501,7 @@ func (s *Session) absorbHeldResultSegment(held []byte) {
 			s.usage.contextWindows[m] = cw
 		}
 	}
-	ledgerDelta := ComputeLedgerDelta(s.usage.modelLedger, curLedger)
+	ledgerDelta := protocol.ComputeLedgerDelta(s.usage.modelLedger, curLedger)
 	if curLedger != nil {
 		s.usage.modelLedger = curLedger
 	}
@@ -614,10 +512,17 @@ func (s *Session) absorbHeldResultSegment(held []byte) {
 		s.usage.steeredLedgerValid = false
 	}
 	if res.Usage != nil {
-		inSeg := res.Usage.InputTokens + res.Usage.CacheCreationInputTokens + res.Usage.CacheReadInputTokens
+		var inRaw, outRaw int64
+		if res.Usage.InputTokens != nil {
+			inRaw = *res.Usage.InputTokens
+		}
+		if res.Usage.OutputTokens != nil {
+			outRaw = *res.Usage.OutputTokens
+		}
+		inSeg := inRaw + res.Usage.CacheCreationInputTokens + res.Usage.CacheReadInputTokens
 		s.usage.steeredSegmentUsage.InputTokens += inSeg
 		s.usage.steeredSegmentUsage.CachedTokens += res.Usage.CacheReadInputTokens
-		s.usage.steeredSegmentUsage.OutputTokens += res.Usage.OutputTokens
+		s.usage.steeredSegmentUsage.OutputTokens += outRaw
 		if res.Usage.OutputTokensDetails != nil && res.Usage.OutputTokensDetails.ThinkingTokens > 0 {
 			s.usage.steeredSegmentUsage.ReasoningTokens += res.Usage.OutputTokensDetails.ThinkingTokens
 		}

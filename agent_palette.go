@@ -593,7 +593,7 @@ func (a *app) collectQuickPaletteSessions(c *ui.Context, pc paletteBuildCtx) []p
 	}
 	// Ensure sessions hidden behind an active sidebar project filter stay reachable in Cmd+K.
 	for _, sess := range a.agent.index.Sessions {
-		if sess.IsHiddenChild() {
+		if sess.IsHiddenChild() || a.isRemoteHostConfirmedOffline(agentSessionServerID(sess)) {
 			continue
 		}
 		appendSession(sess)

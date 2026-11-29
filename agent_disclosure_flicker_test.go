@@ -5,6 +5,7 @@ package main
 import (
 	"fmt"
 	"math"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -450,5 +451,321 @@ func TestSidebarBottomDrawersDoNotJumpFromTopToBottomOnFirstFrame(t *testing.T) 
 	y2 := settled2.Bounds.Y
 	if math.Abs(float64(y2-y1)) > 48 {
 		t.Fatalf("sidebar bottom drawer jumped vertically between Frame 1 (y=%.1f) and Frame 2 (y=%.1f)", y1, y2)
+	}
+}
+
+func TestAgentMinimalWorkGroupDebouncesSubSecondTailThinking(t *testing.T) {
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.prefs.Developer.MinimalStream = true
+	a.motion = int(motionOff)
+	a.setTestAgentService(h.svc)
+
+	proj, _, err := h.svc.AddProject("TailThink-Debounce", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, snap, err := h.svc.CreateSession(proj.ID, "Tail thinking debounce", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+
+	tt := newTester(t, a)
+	tt.SetSize(1024, 760)
+	tt.SetDark(false)
+	a.bindActivePaneToSession(sess.ID)
+	tx := a.msg()
+
+	sv := a.agent.ensureSessionView(sess.ID)
+	sv.hydration.hydrated = true
+	sv.status = "running"
+	sv.activeTurnID = "t-tail"
+
+	exitOne := int32(1)
+	nowMs := tt.Now().UnixMilli()
+	sv.items = []*agentRenderItem{
+		{ID: "u1", TurnID: "t-tail", Kind: "user", Completed: true, Status: "completed", SentAtMs: nowMs - 5000, Text: "Inspect files"},
+		{
+			ID: "cmd1", TurnID: "t-tail", Kind: "command", Completed: true, Status: "completed", DurationMs: 500,
+			Command: "sed -n '1,10p' main.go", Actions: []agentsvc.CommandActionMeta{{Kind: "read", Path: filepath.Join(h.repoDir, "main.go"), Name: "main.go"}},
+		},
+		{ID: "cmd2", TurnID: "t-tail", Kind: "command", Completed: true, Status: "failed", DurationMs: 200, Command: "false", ExitCode: &exitOne},
+		{ID: "th-tail", TurnID: "t-tail", Kind: "thought", Completed: false, Status: "running", StartedAtMs: nowMs, ThoughtSummary: "Quick tail check"},
+	}
+	for _, it := range sv.items {
+		sv.indexRenderItem(it)
+	}
+	sv.contentSeq++
+
+	wantSummary := agentToolGroupSummary(tx, h.repoDir, sv.items[1:3])
+	wantExitBadge := tx.AgentToolExitCode("1")
+
+	tt.Frame()
+	if !tt.HasText(wantSummary) || tt.HasText(tx.AgentThinkingBare()) || !tt.HasText(wantExitBadge) {
+		t.Fatalf("expected tool summary %q and exit badge %q during <1s thought at 0ms, texts=%v", wantSummary, wantExitBadge, tt.Texts())
+	}
+
+	tt.Advance(500 * time.Millisecond)
+	tt.Frame()
+	if !tt.HasText(wantSummary) || tt.HasText(tx.AgentThinkingBare()) {
+		t.Fatalf("expected tool summary %q without bare thinking at 500ms, texts=%v", wantSummary, tt.Texts())
+	}
+
+	tt.Advance(600 * time.Millisecond)
+	tt.Frame()
+	wantThinking1s := tx.AgentThinkingFor("1s")
+	if !tt.HasText(wantThinking1s) {
+		t.Fatalf("expected %q once tail thought crosses 1s, texts=%v", wantThinking1s, tt.Texts())
+	}
+	if tt.HasText(wantExitBadge) {
+		t.Fatalf("did not expect stale tool failure badge %q while showing %q, texts=%v", wantExitBadge, wantThinking1s, tt.Texts())
+	}
+
+	sv.items[3].Completed = true
+	sv.items[3].Status = "completed"
+	sv.contentSeq++
+	tt.Frame()
+	if !tt.HasText(wantSummary) || !tt.HasText(wantExitBadge) {
+		t.Fatalf("expected restored tool summary %q and badge %q after thought completes, texts=%v", wantSummary, wantExitBadge, tt.Texts())
+	}
+}
+
+func TestAgentSubagentRowsHugContentAndTooltipDoesNotStealSiblingHover(t *testing.T) {
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.motion = int(motionOff)
+	a.setTestAgentService(h.svc)
+
+	proj, _, err := h.svc.AddProject("Subagent-Hover-Fix", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent, _, err := h.svc.CreateSession(proj.ID, "Subagent hover isolation", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nowMs := time.Now().UnixMilli()
+	sub1, _, _, err := h.svc.UpsertSubagentSession(agentsvc.UpsertSubagentSessionOptions{
+		ParentSessionID: parent.ID, ParentThreadID: "th-p", ParentTurnID: "turn-1",
+		ThreadID: "th-s27", SubagentID: "codex:th-s27", AgentPath: "/root/schema27",
+		Origin: agentsvc.SubagentOriginProviderNative, Status: agentsvc.SubagentStatusFailed,
+		Model: "gpt-5.4", Result: "Schema27 failure preview.", StartedAtMs: nowMs - 9000, CompletedAtMs: nowMs - 8000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub2, snap, _, err := h.svc.UpsertSubagentSession(agentsvc.UpsertSubagentSessionOptions{
+		ParentSessionID: parent.ID, ParentThreadID: "th-p", ParentTurnID: "turn-1",
+		ThreadID: "th-s27b", SubagentID: "codex:th-s27b", AgentPath: "/root/schema27b",
+		Origin: agentsvc.SubagentOriginProviderNative, Status: agentsvc.SubagentStatusRunning,
+		Model: "gpt-5.4-mini", StartedAtMs: nowMs - 4000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+
+	sv := a.agent.ensureSessionView(parent.ID)
+	sv.hydration.hydrated = true
+	sv.status = "running"
+	sv.activeTurnID = "turn-1"
+	sv.items = []*agentRenderItem{
+		{ID: "u1", TurnID: "turn-1", Kind: "user", Completed: true, Status: "completed", Text: "Run two schema workers"},
+		{ID: "cmd1", TurnID: "turn-1", Kind: "command", Completed: true, Status: "completed", Command: "echo prep", StartedAtMs: nowMs - 9500, CompletedAtMs: nowMs - 9100},
+		{
+			ID: "sub:1", TurnID: "turn-1", Kind: "subagent", Status: agentsvc.SubagentStatusFailed, StartedAtMs: nowMs - 9000, CompletedAtMs: nowMs - 8000,
+			Subagents: []agentsvc.SubagentStateMeta{{
+				SessionID: sub1.ID, SubagentID: "codex:th-s27", ThreadID: "th-s27",
+				Title: "Schema27", Status: agentsvc.SubagentStatusFailed, Message: "Schema27 failure preview.", StartedAtMs: nowMs - 9000, CompletedAtMs: nowMs - 8000,
+			}},
+		},
+		{ID: "cmd2", TurnID: "turn-1", Kind: "command", Completed: false, Status: "running", Command: "echo wait", StartedAtMs: nowMs - 4500},
+		{
+			ID: "sub:2", TurnID: "turn-1", Kind: "subagent", Status: agentsvc.SubagentStatusRunning, StartedAtMs: nowMs - 4000,
+			Subagents: []agentsvc.SubagentStateMeta{{
+				SessionID: sub2.ID, SubagentID: "codex:th-s27b", ThreadID: "th-s27b",
+				Title: "Schema27b", Status: agentsvc.SubagentStatusRunning, Progress: "Schema27b active preview.", StartedAtMs: nowMs - 4000,
+			}},
+		},
+	}
+	for _, it := range sv.items {
+		sv.indexRenderItem(it)
+	}
+	sv.contentSeq++
+
+	tt := newTester(t, a)
+	tt.SetSize(1024, 760)
+	tt.SetDark(false)
+	a.bindActivePaneToSession(parent.ID)
+	tt.Frame()
+	tt.Frame()
+
+	r1, ok1 := tt.Find("Schema27 · Failed")
+	if !ok1 {
+		t.Fatalf("expected Schema27 row button, texts=%v", tt.Texts())
+	}
+	var r2 ui.Rect
+	var ok2 bool
+	for _, info := range tt.AccessAll() {
+		if info.Role == ui.RoleButton && strings.HasPrefix(info.Name, "Schema27b · ") {
+			r2 = info.Bounds
+			ok2 = true
+			break
+		}
+	}
+	if !ok2 {
+		t.Fatalf("expected Schema27b row button, texts=%v", tt.Texts())
+	}
+	if r1.W >= 360 || r2.W >= 360 {
+		t.Fatalf("expected subagent rows to hug content (<360pt), got r1.W=%.1f r2.W=%.1f", r1.W, r2.W)
+	}
+
+	tt.Move(r2.X+20, r2.Y+r2.H/2)
+	tt.Advance(600 * time.Millisecond)
+	tt.Frame()
+	tipNode, okTip := tt.Find("Running · gpt-5.4-mini")
+	if !okTip {
+		t.Fatalf("expected Schema27b tooltip visible on hover, texts=%v", tt.Texts())
+	}
+	if tipNode.X < r2.X+r2.W {
+		t.Fatalf("expected Schema27b tooltip to open right of row (rowEnd=%.1f tipX=%.1f)", r2.X+r2.W, tipNode.X)
+	}
+
+	// Moving pointer into empty space right of Schema27 must not hit Schema27 or open its tooltip.
+	tt.Move(r1.X+r1.W+120, r1.Y+r1.H/2)
+	tt.Advance(100 * time.Millisecond)
+	tt.Frame()
+	if tt.HasText("Schema27 failure preview.") || tt.HasText("Failed · gpt-5.4") {
+		t.Fatalf("moving right of Schema27 unexpectedly hovered Schema27, texts=%v", tt.Texts())
+	}
+}
+
+func TestAgentPinnedStreamContentSeqDoesNotPulseScrollMoving(t *testing.T) {
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.prefs.Developer.MinimalStream = true
+	a.motion = int(motionOff)
+	a.setTestAgentService(h.svc)
+
+	proj, _, err := h.svc.AddProject("Pinned-ScrollMoving", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, snap, err := h.svc.CreateSession(proj.ID, "Pinned scrollMoving check", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+
+	sv := a.agent.ensureSessionView(sess.ID)
+	sv.hydration.hydrated = true
+	sv.status = "running"
+	sv.activeTurnID = "t-live"
+	var items []*agentRenderItem
+	for i := range 18 {
+		tid := fmt.Sprintf("t-hist-%02d", i)
+		items = append(items,
+			&agentRenderItem{ID: fmt.Sprintf("u-%02d", i), TurnID: tid, Kind: "user", Completed: true, Status: "completed", Text: fmt.Sprintf("Prompt %02d for tall transcript.", i)},
+			&agentRenderItem{ID: fmt.Sprintf("a-%02d", i), TurnID: tid, Kind: "assistant", Completed: true, Status: "completed", Text: fmt.Sprintf("Answer %02d with enough text to ensure scroll MaxY grows past viewport height.", i)},
+		)
+	}
+	items = append(items,
+		&agentRenderItem{ID: "u-live", TurnID: "t-live", Kind: "user", Completed: true, Status: "completed", Text: "Live prompt"},
+		&agentRenderItem{ID: "cmd-live", TurnID: "t-live", Kind: "command", Completed: false, Status: "running", Command: "echo running"},
+	)
+	sv.items = items
+	for _, it := range sv.items {
+		sv.indexRenderItem(it)
+	}
+	sv.contentSeq++
+
+	tt := newTester(t, a)
+	tt.SetSize(960, 640)
+	a.bindActivePaneToSession(sess.ID)
+	pv := a.agent.ensurePaneView(a.ensureLayout().activeWindow().FocusedBlockID)
+	pv.creating.pinnedBottom = true
+	pv.scroll.Y = 1e9
+	tt.Frame()
+	tt.Frame()
+	if pv.scroll.MaxY < 200 {
+		t.Fatalf("expected scrollable transcript, got MaxY=%.1f", pv.scroll.MaxY)
+	}
+
+	for step := range 3 {
+		sv.contentSeq++
+		tt.Frame()
+		if pv.scrollAnchor.scrollMoving {
+			t.Fatalf("step %d: unchanged-height contentSeq update pulsed scrollMoving (scrollY=%.1f lastRendered=%.1f maxY=%.1f)",
+				step, pv.scroll.Y, pv.scrollAnchor.lastRenderedScrollY, pv.scroll.MaxY)
+		}
+		if pv.scrollAnchor.lastRenderedScrollY > pv.scroll.MaxY+1 {
+			t.Fatalf("step %d: lastRenderedScrollY leaked unclamped sentinel %.1f > maxY %.1f", step, pv.scrollAnchor.lastRenderedScrollY, pv.scroll.MaxY)
+		}
+	}
+}
+
+func TestAgentPostCompactionTimerDoesNotTickSettledSegment(t *testing.T) {
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.prefs.Developer.MinimalStream = true
+	a.motion = int(motionOff)
+	a.setTestAgentService(h.svc)
+
+	proj, _, err := h.svc.AddProject("Compaction-Timer", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, snap, err := h.svc.CreateSession(proj.ID, "Compaction timer isolation", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+
+	tt := newTester(t, a)
+	tt.SetSize(1024, 820)
+	a.bindActivePaneToSession(sess.ID)
+
+	sv := a.agent.ensureSessionView(sess.ID)
+	sv.hydration.hydrated = true
+	sv.status = "running"
+	sv.activeTurnID = "t-cmp"
+
+	t0 := tt.Now()
+	sv.items = []*agentRenderItem{
+		{ID: "u1", TurnID: "t-cmp", Kind: "user", Completed: true, Status: "completed", SentAtMs: t0.Add(-90 * time.Second).UnixMilli(), Text: "Long multi-stage turn"},
+		{ID: "th0", TurnID: "t-cmp", Kind: "thought", Completed: true, Status: "completed", DurationMs: 5000, ThoughtSummary: "Before compaction thinking"},
+		{ID: "cmd0", TurnID: "t-cmp", Kind: "command", Completed: true, Status: "completed", DurationMs: 10000, Command: "echo pre-compact"},
+		{ID: "a0", TurnID: "t-cmp", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", Text: "Pre-compaction checkpoint."},
+		{ID: "cmp1", TurnID: "t-cmp", Kind: "compaction", Completed: true, Status: "completed", DurationMs: 2000},
+		{ID: "cm-post-1", TurnID: "t-cmp", Kind: "assistant", Phase: "commentary", Completed: true, Status: "completed", SentAtMs: t0.Add(-25 * time.Second).UnixMilli(), Text: "Post-compaction update 1."},
+		{ID: "cm-post-2", TurnID: "t-cmp", Kind: "assistant", Phase: "commentary", Completed: true, Status: "completed", SentAtMs: t0.Add(-10 * time.Second).UnixMilli(), Text: "Post-compaction update 2."},
+		{ID: "cmd1", TurnID: "t-cmp", Kind: "command", Completed: false, Status: "running", StartedAtMs: t0.UnixMilli(), Command: "echo post-compact"},
+	}
+	for _, it := range sv.items {
+		sv.indexRenderItem(it)
+	}
+	sv.contentSeq++
+
+	tt.Frame()
+	wantSettled := a.msg().AgentWorkedFor("15s")
+	if !tt.HasText(wantSettled) {
+		t.Fatalf("expected settled pre-compaction label %q, texts=%v", wantSettled, tt.Texts())
+	}
+
+	tt.Advance(5 * time.Second)
+	tt.Frame()
+	if !tt.HasText(wantSettled) {
+		t.Fatalf("settled pre-compaction label %q mutated after advancing post-compaction live timer, texts=%v", wantSettled, tt.Texts())
+	}
+	if !tt.HasText(a.msg().AgentWorkedForUpdates("30s", 1)) {
+		t.Fatalf("expected live post-compaction updates label %q after 5s, texts=%v", a.msg().AgentWorkedForUpdates("30s", 1), tt.Texts())
+	}
+	if gotTurnMs := agentSingleTurnWorkedMs(sv, "t-cmp"); gotTurnMs < 29_000 {
+		t.Fatalf("expected post-compaction live turn clock under turn key >= 29s, got %dms", gotTurnMs)
 	}
 }

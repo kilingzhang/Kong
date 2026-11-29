@@ -3,10 +3,10 @@ package main
 import (
 	"fmt"
 	"github.com/egoist/mygo"
+	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"kong/locales"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -315,6 +315,7 @@ func (a *app) insertCompletedTurnItem(sv *agentSessionView, rc *agentReconcileTu
 		Subagents:          cloneAgentSubagents(ti.Subagents),
 		ApprovalOutcome:    ti.ApprovalOutcome,
 		HandlerAttribution: ti.HandlerAttribution,
+		AnsweredInput:      cloneAgentAnsweredInputRecord(ti.AnsweredInput),
 		ExtensionOverlays:  agentsvc.CloneOverlayMap(ti.ExtensionOverlays),
 		detailMeta: agentRenderDetailMeta{
 			CompactedFromTokens: ti.CompactedFromTokens,
@@ -552,7 +553,7 @@ func finalizeAgentStaleTurnItemsForSession(sv *agentSessionView, sess agentsvc.S
 		driver = strings.ToLower(strings.TrimSpace(th.Driver))
 	}
 	if sess.Status == "idle" &&
-		(driver == agentsvc.DriverACP || driver == agentsvc.DriverClaude) &&
+		!agentproto.DefaultCapabilitiesForEngine(driver).PreserveBackgroundOnIdle &&
 		sess.BackgroundTaskCount == 0 && !sess.BackgroundWakeupPending {
 		preserveBg = false
 	}
@@ -606,37 +607,6 @@ func clearAgentSessionRetry(sv *agentSessionView) {
 	sv.hydration.retryNotice = ""
 	sv.hydration.retryAttempt = 0
 	sv.hydration.retryMax = 0
-}
-
-func parseAgentReconnectProgress(msg string) (attempt, max int, detail string, isReconnect bool) {
-	trimmed := strings.TrimSpace(msg)
-	if len(trimmed) < len("reconnecting") || !strings.EqualFold(trimmed[:len("reconnecting")], "reconnecting") {
-		return 0, 0, "", false
-	}
-	rest := strings.TrimSpace(trimmed[len("reconnecting"):])
-	rest = strings.TrimLeft(rest, ".…:- \t")
-	cand := rest
-	if strings.HasPrefix(cand, "(") {
-		cand = strings.TrimSpace(cand[1:])
-	}
-	if slash := strings.IndexByte(cand, '/'); slash > 0 {
-		aStr := cand[:slash]
-		after := cand[slash+1:]
-		end := 0
-		for end < len(after) && after[end] >= '0' && after[end] <= '9' {
-			end++
-		}
-		if end > 0 {
-			aVal, errA := strconv.Atoi(aStr)
-			mVal, errM := strconv.Atoi(after[:end])
-			if errA == nil && errM == nil && aVal > 0 && mVal > 0 {
-				tail := strings.TrimSpace(after[end:])
-				tail = strings.TrimLeft(tail, ").…:- \t")
-				return aVal, mVal, tail, true
-			}
-		}
-	}
-	return 0, 0, rest, true
 }
 
 func (a *app) agentPaneFastMode(pv *agentPaneView) bool {

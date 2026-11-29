@@ -1,16 +1,21 @@
 //go:build !ios && !android
 
+// Active spec: docs/specs/scheduling-and-sessions.md
+
 package acp
 
 import (
 	"context"
 	"errors"
 	"fmt"
-	"kong/internal/agentsvc"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+
+	acpSDK "github.com/kilingzhang/acp-sdk-go/acp"
+	"github.com/kilingzhang/acp-sdk-go/protocol"
+	"kong/internal/agentsvc"
 )
 
 var (
@@ -21,26 +26,16 @@ var (
 // Options configures the standard ACP stdio JSON-RPC ProviderDriver covering
 // agy/antigravity, kimi, grok, opencode, and pi.
 type Options struct {
-	// Service optionally backs local history hydration and session forking through HistoryProvider / SessionForkDriver.
-	Service *agentsvc.Service
-	// KongExecutable overrides the path to the `kong` binary used for `kong __internal mcp-bridge`.
-	KongExecutable string
-	ClientVersion  string
-	// Backends optionally overrides executable path, args, or env per backend slug.
-	Backends map[string]BackendConfig
-	// ResolveExecutablePath dynamically resolves a managed/custom executable path for an ACP backend
-	// (e.g. from Service.ResolveExternalCLIBinaryPath) when no static Backends override is set.
+	Service               *agentsvc.Service
+	KongExecutable        string
+	ClientVersion         string
+	Backends              map[string]BackendConfig
 	ResolveExecutablePath func(ctx context.Context, backend string) string
-	// TransportFactory overrides subprocess spawning in unit tests.
-	TransportFactory TransportFactory
-	// ModelCatalogProvider optionally supplies discovered models for an ACP backend instance.
-	// If nil or returning ErrUnsupportedCapability, Driver.ListModels returns agentsvc.ErrUnsupportedCapability.
-	ModelCatalogProvider func(ctx context.Context, providerInstanceID string) ([]agentsvc.ModelOption, error)
-	// SkillCatalogProvider optionally supplies discovered skills for cwd.
-	// If nil or returning ErrUnsupportedCapability, Driver.ListSkills returns agentsvc.ErrUnsupportedCapability.
-	SkillCatalogProvider func(ctx context.Context, cwd string) ([]agentsvc.SkillMeta, error)
-	// IdleTimeout overrides the idle subprocess reaping timeout (default 30m, matching T3 Code).
-	IdleTimeout time.Duration
+	TransportFactory      TransportFactory
+	StdioFactory          agentsvc.StdioPipeFactory
+	ModelCatalogProvider  func(ctx context.Context, providerInstanceID string) ([]agentsvc.ModelOption, error)
+	SkillCatalogProvider  func(ctx context.Context, cwd string) ([]agentsvc.SkillMeta, error)
+	IdleTimeout           time.Duration
 }
 
 const defaultACPIdleTimeout = 30 * time.Minute
@@ -77,13 +72,32 @@ func NewDriver(opts Options) *Driver {
 	if idleTimeout <= 0 {
 		idleTimeout = defaultACPIdleTimeout
 	}
+	factory := opts.TransportFactory
+	if factory == nil && opts.StdioFactory != nil {
+		stdioFactory := opts.StdioFactory
+		factory = func(ctx context.Context, spec SpawnSpec) (StdioPipes, error) {
+			pipes, err := stdioFactory(ctx, spec.ExecutablePath, spec.Args, spec.Dir, spec.Env)
+			if err != nil {
+				return StdioPipes{}, err
+			}
+			return StdioPipes{
+				PID:           pipes.PID,
+				Stdin:         pipes.Stdin,
+				Stdout:        pipes.Stdout,
+				Stderr:        pipes.Stderr,
+				ServerVersion: pipes.ServerVersion,
+				Wait:          pipes.Wait,
+				Kill:          pipes.Kill,
+			}, nil
+		}
+	}
 	return &Driver{
 		svc:                opts.Service,
 		kongExe:            strings.TrimSpace(opts.KongExecutable),
 		clientVer:          strings.TrimSpace(opts.ClientVersion),
 		backends:           backends,
 		resolveExe:         opts.ResolveExecutablePath,
-		factory:            opts.TransportFactory,
+		factory:            factory,
 		modelCatalog:       opts.ModelCatalogProvider,
 		skillCatalog:       opts.SkillCatalogProvider,
 		idleTimeout:        idleTimeout,
@@ -93,7 +107,7 @@ func NewDriver(opts Options) *Driver {
 	}
 }
 
-// Name returns `"acp"`.
+// Name returns "acp".
 func (d *Driver) Name() string {
 	return agentsvc.DriverACP
 }
@@ -145,9 +159,7 @@ func (d *Driver) resolveBackendSpec(ctx context.Context, cfg agentsvc.ProviderSe
 	}, backend, nil
 }
 
-// OpenSession launches an ACP stdio session for agy, kimi, grok, opencode, or pi,
-// attaches Kong's MCP endpoint via `kong __internal mcp-bridge` when configured, and
-// opens, resumes, or forks the native ACP session.
+// OpenSession launches an ACP stdio session and initializes, opens, or forks the native thread.
 func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionConfig) (agentsvc.ProviderSession, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -191,16 +203,19 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 		alive:                 true,
 	}
 
-	client, err := startRPCClient(ctx, clientOptions{
-		Spec:            spec,
-		SessionID:       cfg.SessionID,
-		ResourceEvent:   cfg.ResourceEvent,
-		ClientVersion:   d.clientVer,
-		Factory:         d.factory,
-		OnSessionUpdate: s.handleSessionUpdate,
-		OnPermission:    s.handlePermissionRequest,
-		OnElicitation:   s.handleElicitationRequest,
-		OnDisconnected:  s.handleDisconnected,
+	client, err := acpSDK.StartClient(ctx, acpSDK.ClientOptions{
+		Spec: spec,
+		WrapWait: func(pid int, wait func() error) func() error {
+			return agentsvc.TrackResourceProcess(cfg.ResourceEvent, spec.Backend, cfg.SessionID, pid, wait)
+		},
+		ClientName:     "kong",
+		ClientTitle:    "Kong",
+		ClientVersion:  d.clientVer,
+		Factory:        d.factory,
+		OnUpdate:       s.handleSessionUpdate,
+		OnPermission:   s.handlePermissionRequest,
+		OnElicitation:  s.handleElicitationRequest,
+		OnDisconnected: s.handleDisconnected,
 	})
 	if err != nil {
 		return nil, err
@@ -209,7 +224,7 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 
 	mcpServers := s.currentMCPServersLocked()
 
-	rpcCtx, cancel := context.WithTimeout(ctx, defaultRPCTimeout)
+	rpcCtx, cancel := context.WithTimeout(ctx, protocol.DefaultRPCTimeout)
 	defer cancel()
 
 	res, err := d.openACPThread(rpcCtx, cfg, s, client, mcpServers)
@@ -227,71 +242,59 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 	return s, nil
 }
 
-func (d *Driver) openACPThread(rpcCtx context.Context, cfg agentsvc.ProviderSessionConfig, s *Session, client *rpcClient, mcpServers []any) (sessionResult, error) {
-	var res sessionResult
-	var err error
+func (d *Driver) openACPThread(rpcCtx context.Context, cfg agentsvc.ProviderSessionConfig, s *Session, client *acpSDK.Client, mcpServers []any) (protocol.SessionResult, error) {
+	var (
+		res protocol.SessionResult
+		err error
+	)
 	switch {
 	case strings.TrimSpace(cfg.ForkFromNativeThreadID) != "":
 		if !client.SupportsFork() {
 			_ = client.Close()
-			return sessionResult{}, fmt.Errorf("ACP (%s) did not negotiate session/fork: %w", s.backend, agentsvc.ErrUnsupportedCapability)
+			return protocol.SessionResult{}, fmt.Errorf("ACP (%s) did not negotiate session/fork: %w", s.backend, agentsvc.ErrUnsupportedCapability)
 		}
 		if strings.TrimSpace(cfg.ResumeAtTurnID) != "" {
 			_ = client.Close()
-			return sessionResult{}, fmt.Errorf("ACP (%s) session/fork can only fork the current session head: %w", s.backend, agentsvc.ErrUnsupportedCapability)
+			return protocol.SessionResult{}, fmt.Errorf("ACP (%s) session/fork can only fork the current session head: %w", s.backend, agentsvc.ErrUnsupportedCapability)
 		}
-		params := map[string]any{
-			"sessionId":  strings.TrimSpace(cfg.ForkFromNativeThreadID),
-			"cwd":        s.cwd,
-			"mcpServers": mcpServers,
-		}
-		err = client.Call(rpcCtx, "session/fork", params, &res)
-		if err != nil && isMethodNotFound(err) {
+		res, err = client.ForkSession(rpcCtx, cfg.ForkFromNativeThreadID, s.cwd, mcpServers)
+		if err != nil && protocol.IsMethodNotFound(err) {
 			err = fmt.Errorf("ACP (%s) session/fork unsupported: %w", s.backend, agentsvc.ErrUnsupportedCapability)
 		}
 
 	case strings.TrimSpace(cfg.ResumeNativeThreadID) != "":
-		method := "session/resume"
-		if client.initRes.AgentCapabilities.SessionCapabilities.Resume == nil && client.initRes.AgentCapabilities.LoadSession {
-			method = "session/load"
-		}
-		params := map[string]any{
-			"sessionId":  strings.TrimSpace(cfg.ResumeNativeThreadID),
-			"cwd":        s.cwd,
-			"mcpServers": mcpServers,
-		}
-		err = client.Call(rpcCtx, method, params, &res)
-		if err == nil && strings.TrimSpace(res.SessionID) == "" {
-			res.SessionID = strings.TrimSpace(cfg.ResumeNativeThreadID)
-		}
+		res, err = client.ResumeOrLoadSession(rpcCtx, cfg.ResumeNativeThreadID, s.cwd, mcpServers)
 
 	default:
-		params := map[string]any{
-			"cwd":        s.cwd,
-			"mcpServers": mcpServers,
-		}
-		err = client.Call(rpcCtx, "session/new", params, &res)
+		res, err = client.NewSession(rpcCtx, s.cwd, mcpServers)
 	}
 	if err != nil {
 		_ = client.Close()
-		return sessionResult{}, fmt.Errorf("ACP (%s) open session failed: %w", s.backend, err)
+		return protocol.SessionResult{}, fmt.Errorf("ACP (%s) open session failed: %w", s.backend, err)
 	}
 	if strings.TrimSpace(res.SessionID) == "" {
 		_ = client.Close()
-		return sessionResult{}, fmt.Errorf("ACP (%s) returned empty sessionId", s.backend)
+		return protocol.SessionResult{}, fmt.Errorf("ACP (%s) returned empty sessionId", s.backend)
 	}
 	return res, nil
 }
 
-func (d *Driver) configureOpenedACPSession(ctx, rpcCtx context.Context, cfg agentsvc.ProviderSessionConfig, s *Session, client *rpcClient, res sessionResult) error {
+func (d *Driver) configureOpenedACPSession(ctx, rpcCtx context.Context, cfg agentsvc.ProviderSessionConfig, s *Session, client *acpSDK.Client, res protocol.SessionResult) error {
 	reqModel := strings.TrimSpace(cfg.Profile.Model)
 	reqEffort := strings.TrimSpace(cfg.Profile.Effort)
 
 	s.mu.Lock()
 	s.nativeThreadID = strings.TrimSpace(res.SessionID)
 	s.applyConfigOptionsLocked(res.ConfigOptions)
-	serverModel := s.model
-	serverEffort := s.effort
+	cfgIDs := protocol.ResolveConfigIDs(res.ConfigOptions)
+	serverModel := cfgIDs.DefaultModel
+	if serverModel == "" {
+		serverModel = s.model
+	}
+	serverEffort := cfgIDs.DefaultEffort
+	if serverEffort == "" {
+		serverEffort = s.effort
+	}
 	var availModes []string
 	if res.Modes != nil {
 		s.currentMode = strings.TrimSpace(res.Modes.CurrentModeID)
@@ -309,7 +312,6 @@ func (d *Driver) configureOpenedACPSession(ctx, rpcCtx context.Context, cfg agen
 	}
 	s.mu.Unlock()
 
-	// Cache any advertised models from session metadata for subsequent ListModels queries.
 	if models := extractModelsFromSessionResult(res); len(models) > 0 {
 		d.mu.Lock()
 		d.discoveredModel[s.providerInstanceID] = models
@@ -317,31 +319,25 @@ func (d *Driver) configureOpenedACPSession(ctx, rpcCtx context.Context, cfg agen
 		d.mu.Unlock()
 	}
 
-	// Align backend permission/interaction mode with Kong's RuntimeMode via session/set_mode when advertised.
-	if targetMode := pickACPModeForRuntime(availModes, s.runtimeMode); targetMode != "" && !strings.EqualFold(targetMode, s.CurrentMode()) {
-		if err := client.Call(rpcCtx, "session/set_mode", map[string]any{
-			"sessionId": strings.TrimSpace(res.SessionID),
-			"modeId":    targetMode,
-		}, nil); err == nil {
+	if targetMode := protocol.PickModeForRuntime(availModes, s.runtimeMode); targetMode != "" && !strings.EqualFold(targetMode, s.CurrentMode()) {
+		if err := client.SetMode(rpcCtx, res.SessionID, targetMode); err == nil {
 			s.mu.Lock()
 			s.currentMode = targetMode
 			s.mu.Unlock()
 		}
 	}
 
-	// Apply requested initial model / effort only when explicitly requested and different from server defaults.
 	needModel := reqModel != "" && reqModel != serverModel
 	needEffort := reqEffort != "" && reqEffort != serverEffort
 	if needModel || needEffort {
-		applyModel := ""
+		applyModel, applyEffort := "", ""
 		if needModel {
 			applyModel = reqModel
 		}
-		applyEffort := ""
 		if needEffort {
 			applyEffort = reqEffort
 		}
-		if err := s.SwitchModelInSession(ctx, applyModel, applyEffort, s.serviceTier); err != nil && !isMethodNotFound(err) {
+		if err := s.SwitchModelInSession(ctx, applyModel, applyEffort, s.serviceTier); err != nil && !protocol.IsMethodNotFound(err) {
 			_ = s.Close()
 			return err
 		}
@@ -349,8 +345,7 @@ func (d *Driver) configureOpenedACPSession(ctx, rpcCtx context.Context, cfg agen
 	return nil
 }
 
-// ListModels returns discovered models for providerInstanceID or agentsvc.ErrUnsupportedCapability
-// when the ACP backend does not expose a model catalog (never fabricating an empty list).
+// ListModels returns discovered models for providerInstanceID or ErrUnsupportedCapability.
 func (d *Driver) ListModels(ctx context.Context, providerInstanceID string) ([]agentsvc.ModelOption, error) {
 	if d.modelCatalog != nil {
 		return d.modelCatalog(ctx, providerInstanceID)
@@ -372,8 +367,7 @@ func (d *Driver) ListModels(ctx context.Context, providerInstanceID string) ([]a
 	return nil, agentsvc.ErrUnsupportedCapability
 }
 
-// ListSkills returns skills from an injected catalog provider, or agentsvc.ErrUnsupportedCapability
-// when the ACP binary lacks skill catalog listing.
+// ListSkills returns discovered skills for cwd or ErrUnsupportedCapability.
 func (d *Driver) ListSkills(ctx context.Context, cwd string) ([]agentsvc.SkillMeta, error) {
 	if d.skillCatalog != nil {
 		return d.skillCatalog(ctx, cwd)
@@ -381,7 +375,7 @@ func (d *Driver) ListSkills(ctx context.Context, cwd string) ([]agentsvc.SkillMe
 	return nil, agentsvc.ErrUnsupportedCapability
 }
 
-// Close closes all open ACP sessions managed by d.
+// Close closes all active ACP sessions managed by d.
 func (d *Driver) Close() error {
 	d.mu.Lock()
 	d.closed = true
@@ -405,7 +399,7 @@ func (d *Driver) Close() error {
 type Session struct {
 	driver             *Driver
 	backend            string
-	client             *rpcClient
+	client             *acpSDK.Client
 	sessionID          string
 	providerInstanceID string
 	serverID           string
@@ -427,7 +421,7 @@ type Session struct {
 	mcpBearerToken          string
 	defaultDeveloperInstr   string
 	deliveredDeveloperInstr string
-	configOptions           []configOption
+	configOptions           []protocol.ConfigOption
 	modelConfigID           string
 	effortConfigID          string
 	tierConfigID            string
@@ -526,7 +520,6 @@ func (s *Session) onIdleTimeout() {
 	guard := s.delegatedTaskWillWake
 	s.mu.Unlock()
 
-	// Match T3 Code ProviderSessionManager's delegatedTaskWillWake guard.
 	if guard != nil && guard() {
 		s.armIdleTimer()
 		return
@@ -549,7 +542,7 @@ func (d *Driver) ListSlashCommands(providerInstanceID string) []string {
 }
 
 func (s *Session) currentMCPServersLocked() []any {
-	if s.client != nil && s.client.initRes.AgentCapabilities.MCPCapabilities.HTTP {
+	if s.client != nil && s.client.SupportsHTTPMCP() {
 		if httpSrv, ok := BuildKongHTTPMCPServer(s.mcpEndpointURL, s.mcpBearerToken); ok {
 			return []any{httpSrv}
 		}
@@ -561,57 +554,30 @@ func (s *Session) currentMCPServersLocked() []any {
 	return []any{srv}
 }
 
-func pickACPModeForRuntime(available []string, runtimeMode string) string {
-	if len(available) == 0 {
-		return ""
-	}
-	var prefs []string
-	switch agentsvc.NormalizeRuntimeMode(runtimeMode) {
-	case agentsvc.RuntimeModeFullAccess:
-		prefs = []string{"yolo", "full-access", "full_access", "always-approve", "always_approve", "bypasspermissions", "bypass", "agent", "code"}
-	case agentsvc.RuntimeModeReadOnly:
-		prefs = []string{"plan", "ask", "read-only", "read_only", "readonly"}
-	default:
-		prefs = []string{"workspace-write", "workspace_write", "default", "normal", "edit"}
-	}
-	for _, want := range prefs {
-		for _, avail := range available {
-			if strings.EqualFold(strings.TrimSpace(avail), want) {
-				return strings.TrimSpace(avail)
-			}
-		}
-	}
-	return ""
-}
-
-func (s *Session) applyConfigOptionsLocked(opts []configOption) {
+func (s *Session) applyConfigOptionsLocked(opts []protocol.ConfigOption) {
 	if len(opts) == 0 {
 		return
 	}
-	s.configOptions = append([]configOption(nil), opts...)
-	for _, opt := range opts {
-		cat := strings.ToLower(strings.TrimSpace(opt.Category))
-		id := strings.ToLower(strings.TrimSpace(opt.ID))
-		switch {
-		case cat == "model" || id == "model" || id == "model_id":
-			s.modelConfigID = opt.ID
-			if s.model == "" && strings.TrimSpace(opt.CurrentValue) != "" {
-				s.model = strings.TrimSpace(opt.CurrentValue)
-			}
-		case cat == "thought_level" || cat == "reasoning" || cat == "thinking" ||
-			id == "reasoning_effort" || id == "effort" || id == "thought_level":
-			s.effortConfigID = opt.ID
-			if s.effort == "" && strings.TrimSpace(opt.CurrentValue) != "" {
-				s.effort = strings.TrimSpace(opt.CurrentValue)
-			}
-		case cat == "service_tier" || id == "service_tier":
-			s.tierConfigID = opt.ID
-		}
+	s.configOptions = append([]protocol.ConfigOption(nil), opts...)
+	ids := protocol.ResolveConfigIDs(opts)
+	if ids.ModelConfigID != "" {
+		s.modelConfigID = ids.ModelConfigID
+	}
+	if s.model == "" && ids.DefaultModel != "" {
+		s.model = ids.DefaultModel
+	}
+	if ids.EffortConfigID != "" {
+		s.effortConfigID = ids.EffortConfigID
+	}
+	if s.effort == "" && ids.DefaultEffort != "" {
+		s.effort = ids.DefaultEffort
+	}
+	if ids.ServiceTierConfigID != "" {
+		s.tierConfigID = ids.ServiceTierConfigID
 	}
 }
 
-// SwitchModelInSession hot-switches model and/or reasoning effort inside the live ACP session
-// using standard `session/set_model` and `session/set_config_option` without restarting the process.
+// SwitchModelInSession hot-switches model and/or reasoning effort inside the live ACP session.
 func (s *Session) SwitchModelInSession(ctx context.Context, model, effort, serviceTier string) error {
 	if ctx == nil {
 		ctx = context.Background()
@@ -628,22 +594,8 @@ func (s *Session) SwitchModelInSession(ctx context.Context, model, effort, servi
 	client := s.client
 	s.mu.Unlock()
 
-	rpcCtx, cancel := context.WithTimeout(ctx, defaultRPCTimeout)
-	defer cancel()
-
 	if trimmedModel := strings.TrimSpace(model); trimmedModel != "" {
-		var res setConfigResult
-		err := client.Call(rpcCtx, "session/set_model", map[string]any{
-			"sessionId": nativeID,
-			"modelId":   trimmedModel,
-		}, &res)
-		if err != nil && isMethodNotFound(err) && modelConfigID != "" {
-			err = client.Call(rpcCtx, "session/set_config_option", map[string]any{
-				"sessionId": nativeID,
-				"configId":  modelConfigID,
-				"value":     trimmedModel,
-			}, &res)
-		}
+		res, err := client.SetModel(ctx, nativeID, trimmedModel, modelConfigID)
 		if err != nil {
 			return err
 		}
@@ -661,12 +613,8 @@ func (s *Session) SwitchModelInSession(ctx context.Context, model, effort, servi
 		if cfgID == "" {
 			cfgID = "reasoning_effort"
 		}
-		var res setConfigResult
-		if err := client.Call(rpcCtx, "session/set_config_option", map[string]any{
-			"sessionId": nativeID,
-			"configId":  cfgID,
-			"value":     trimmedEffort,
-		}, &res); err != nil {
+		res, err := client.SetConfigOption(ctx, nativeID, cfgID, trimmedEffort)
+		if err != nil {
 			return err
 		}
 		s.mu.Lock()
@@ -677,12 +625,7 @@ func (s *Session) SwitchModelInSession(ctx context.Context, model, effort, servi
 
 	if trimmedTier := strings.TrimSpace(serviceTier); trimmedTier != "" {
 		if tierConfigID != "" {
-			var res setConfigResult
-			_ = client.Call(rpcCtx, "session/set_config_option", map[string]any{
-				"sessionId": nativeID,
-				"configId":  tierConfigID,
-				"value":     trimmedTier,
-			}, &res)
+			_, _ = client.SetConfigOption(ctx, nativeID, tierConfigID, trimmedTier)
 		}
 		s.mu.Lock()
 		s.serviceTier = trimmedTier
@@ -691,8 +634,7 @@ func (s *Session) SwitchModelInSession(ctx context.Context, model, effort, servi
 	return nil
 }
 
-// AttachMCP updates the Kong MCP bridge configuration (`kong __internal mcp-bridge --endpoint <url> --token-env KONG_MCP_TOKEN`)
-// and attempts dynamic update on the ACP server when supported.
+// AttachMCP updates the Kong MCP bridge configuration dynamically via `session/set_mcp_servers`.
 func (s *Session) AttachMCP(ctx context.Context, endpointURL, bearerToken string) error {
 	if ctx == nil {
 		ctx = context.Background()
@@ -709,13 +651,8 @@ func (s *Session) AttachMCP(ctx context.Context, endpointURL, bearerToken string
 	client := s.client
 	s.mu.Unlock()
 
-	rpcCtx, cancel := context.WithTimeout(ctx, defaultRPCTimeout)
-	defer cancel()
-	err := client.Call(rpcCtx, "session/set_mcp_servers", map[string]any{
-		"sessionId":  nativeID,
-		"mcpServers": servers,
-	}, nil)
-	if err != nil && isMethodNotFound(err) {
+	err := client.SetMCPServers(ctx, nativeID, servers)
+	if err != nil && protocol.IsMethodNotFound(err) {
 		if len(servers) > 0 {
 			return agentsvc.ErrDynamicMCPNotSupported
 		}

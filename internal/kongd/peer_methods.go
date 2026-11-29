@@ -5,52 +5,62 @@ package kongd
 import (
 	"context"
 	"encoding/json"
+	"kong/internal/kongrpc"
 	"strings"
 	"time"
 )
 
 func (s *Server) registerPeerMethods() {
-	s.RegisterMethod("mesh.nodes.list", "Return all nodes visible across the interconnected server mesh along with live or cached session indexes.", false, func(_ context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
+	s.RegisterMethod("mesh.nodes.list", "Return all nodes visible across the interconnected server mesh along with live or cached session indexes.", false, func(_ context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
 		if !canManageDevice(p) {
-			return nil, NewAPIError(ErrCodeRefused, 403, "Listing mesh nodes requires an authenticated owner or paired device.")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "Listing mesh nodes requires an authenticated owner or paired device.")
 		}
-		var in MeshNodesListInput
+		var in kongrpc.MeshNodesListInput
 		if len(payload) > 0 && string(payload) != "null" {
 			_ = json.Unmarshal(payload, &in)
 		}
-		return MeshNodesListOutput{
+		return kongrpc.MeshNodesListOutput{
 			IngressHostID: s.hostID,
 			Nodes:         s.transports.peerHub.meshNodesSnapshot(sameUserManagement(p), !in.StatusOnly, !in.StatusOnly, nil, false),
 		}, nil
 	})
 
-	s.RegisterMethod("mesh.profile.sync", "Reconcile a MeshProfile update received from a mesh peer.", true, func(_ context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
+	s.RegisterMethod("mesh.profile.sync", "Reconcile a MeshProfile update received from a mesh peer.", true, func(_ context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
 		if !canManageDevice(p) {
-			return nil, NewAPIError(ErrCodeRefused, 403, "Synchronizing mesh profile requires an authenticated owner or paired device.")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "Synchronizing mesh profile requires an authenticated owner or paired device.")
 		}
-		var in MeshProfileSyncInput
+		var in kongrpc.MeshProfileSyncInput
 		if err := json.Unmarshal(payload, &in); err != nil {
-			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
 		}
 		merged, changed, err := s.MergeIncomingMeshProfile(in.Profile)
 		if err != nil {
-			return nil, NewAPIError(ErrCodeInternal, 500, err.Error())
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, err.Error())
 		}
 		if changed && !in.Forwarded && s.transports.peerHub != nil {
 			s.transports.peerHub.BroadcastMeshProfile(merged)
 		}
-		return MeshProfileSyncOutput{Profile: merged, Changed: changed}, nil
+		return kongrpc.MeshProfileSyncOutput{Profile: merged, Changed: changed}, nil
 	})
 
-	s.RegisterMethod("mesh.peers.reconcile", "Reconcile server-to-server mesh peer connections immediately.", true, func(ctx context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
+	s.RegisterMethod("mesh.peers.reconcile", "Reconcile server-to-server mesh peer connections immediately.", true, func(ctx context.Context, p kongrpc.Principal, payload json.RawMessage) (any, *kongrpc.APIError) {
 		if !canManageDevice(p) {
-			return nil, NewAPIError(ErrCodeRefused, 403, "Reconciling mesh peers requires an authenticated owner or paired device.")
+			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeRefused, 403, "Reconciling mesh peers requires an authenticated owner or paired device.")
 		}
-		var in MeshPeersReconcileInput
+		var in kongrpc.MeshPeersReconcileInput
 		if len(payload) > 0 && string(payload) != "null" {
 			_ = json.Unmarshal(payload, &in)
 		}
 		target := strings.TrimSpace(in.HostID)
+		if in.ProbeOnce && target != "" {
+			if s.transports.peerHub != nil {
+				s.transports.peerHub.ProbePeerOnce(target)
+			}
+			return kongrpc.MeshNodesListOutput{
+				IngressHostID: s.hostID,
+				Nodes:         s.transports.peerHub.meshNodesSnapshot(sameUserManagement(p), false, false, nil, false),
+			}, nil
+		}
 		if in.Retry || target != "" {
 			s.mu.Lock()
 			reg := s.meshSync.meshRegistrar
@@ -67,7 +77,7 @@ func (s *Server) registerPeerMethods() {
 				s.transports.peerHub.RetryPeer(target)
 			}
 		}
-		return MeshNodesListOutput{
+		return kongrpc.MeshNodesListOutput{
 			IngressHostID: s.hostID,
 			Nodes:         s.transports.peerHub.meshNodesSnapshot(sameUserManagement(p), false, false, nil, false),
 		}, nil
