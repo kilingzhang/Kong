@@ -545,7 +545,7 @@ func (a *app) renderSidebarUpdateButton(c *ui.Context, t *ui.Theme, p kit.Palett
 		glyphBox := ui.Box(c.Key("sidebar-update-glyph")).Size(20, 20).Center().Shrink(0)
 		if phase == updatePhaseReady {
 			glyphBox.Draw(func(pt *ui.Painter, r ui.Rect) {
-				kit.DrawHD2DGlow(pt, r.X+r.W*0.5, r.Y+r.H*0.5, r.W*0.72, p.Success, mapBoolFloat(t.Dark, 0.30, 0.20))
+				kit.DrawHD2DGlow(pt, r.X+r.W*0.5, r.Y+r.H*0.5, r.W*0.72, p.Success, kit.MapBoolFloat(t.Dark, 0.30, 0.20))
 			})
 		}
 		glyphBox.Children(func() {

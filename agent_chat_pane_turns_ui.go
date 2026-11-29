@@ -293,7 +293,7 @@ func (a *app) renderChatPaneTimelineViewport(c *ui.Context, rc *chatPaneRenderCt
 			})
 		})
 		if a.viewport.DockedComposer {
-			a.renderMobileTopScrollEdge(c, "chat-top-edge-"+blk.ID, p.Canvas, 18)
+			kit.RenderMobileTopScrollEdge(c, "chat-top-edge-"+blk.ID, p.Canvas, 18, a.isDesktopPlatform(), a.material == 0)
 		}
 		followStream := pv.scrollAnchor.streamRevealFrames > 0
 		if pv.creating.pinnedBottom && !pv.scroll.Active() && !touchActive && !holdingDisclosure && !rc.flags.pendingArtideckReveal && !pv.mdLayout.hasChatSelection && (followBottom || followStream) {
@@ -789,9 +789,9 @@ func (a *app) renderDesktopChatFloatingPills(
 		if !disableMotion {
 			jp.Transition(ui.ElementTransition{Width: true, Colors: true, Duration: 175 * time.Millisecond, Ease: kit.MotionEaseOut})
 		}
-		a.applyPillSurfaceSolid(jp, c, p, pillH/2, jp.Hovered(), jp.Pressed())
+		kit.ApplyPillSurfaceSolid(jp, c, p, pillH/2, jp.Hovered(), jp.Pressed(), a.material == 0)
 		if liveStreamPill {
-			jp.Border(0.75, p.Accent.Alpha(mapBoolFloat(t.Dark, 0.45, 0.35)))
+			jp.Border(0.75, p.Accent.Alpha(kit.MapBoolFloat(t.Dark, 0.45, 0.35)))
 		}
 		var pressScale float32 = 1
 		pressTarget := float32(1)
@@ -873,15 +873,15 @@ func (a *app) renderDesktopChatFloatingPills(
 		} else {
 			chip.LeftPercent(50)
 		}
-		a.applyPillSurfaceSolid(chip, c, p, 14, false, false)
+		kit.ApplyPillSurfaceSolid(chip, c, p, 14, false, false, a.material == 0)
 		if pv.creating.pendingChipError {
 			chip.Border(0.5, p.Danger.Alpha(0.32))
 		}
 		chip.Children(func() {
 			if pv.creating.pendingChipError {
-				tone := resolvePillTone("error", p)
-				renderPillStatusGlyph(c, "pending-chip-glyph-"+blk.ID, tone.glyphKind, tone.indicatorColor, t.Dark, p, a.agentMotionDisabled(c))
-				ui.Text(c, pv.creating.pendingChipLabel).FontSize(11.5).FontWeight(500).TextColor(tone.titleColor).
+				tone := kit.ResolvePillTone("error", p)
+				kit.RenderPillStatusGlyph(c, "pending-chip-glyph-"+blk.ID, tone.GlyphKind, tone.IndicatorColor, t.Dark, p, a.agentMotionDisabled(c))
+				ui.Text(c, pv.creating.pendingChipLabel).FontSize(11.5).FontWeight(500).TextColor(tone.TitleColor).
 					MaxWidth(max(float32(80), colMaxW-52)).SingleLine().Ellipsis("…")
 				return
 			}

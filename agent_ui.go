@@ -489,7 +489,7 @@ func (a *app) renderAgentSidebarBody(c *ui.Context, t *ui.Theme, p kit.Palette, 
 				})
 			})
 			if phoneRoot {
-				a.renderMobileTopScrollEdge(c, "sidebar-top-edge", p.Canvas, 16)
+				kit.RenderMobileTopScrollEdge(c, "sidebar-top-edge", p.Canvas, 16, a.isDesktopPlatform(), a.material == 0)
 			}
 			a.renderAgentSidebarHoverCard(c, t, p, tx, previews.hover)
 		})

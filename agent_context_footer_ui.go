@@ -349,12 +349,12 @@ func (a *app) renderAgentContextFooter(c *ui.Context, args agentContextFooterArg
 }
 
 func (a *app) renderAgentDaemonErrBanner(c *ui.Context, p kit.Palette, tx locales.Messages) {
-	tone := resolvePillTone("error", p)
+	tone := kit.ResolvePillTone("error", p)
 	banner := ui.Row(c.Key("daemon-err-banner")).FillWidth().MinHeight(36).Padding(6, 10, 6, 12).Gap(10).AlignItems(ui.Center).MinWidth(0)
-	a.applyPillSurface(banner, c, p, 18, false)
+	kit.ApplyPillSurface(banner, c, p, 18, false, a.material == 0)
 	banner.Children(func() {
-		renderPillStatusGlyph(c, "daemon-err-glyph", tone.glyphKind, tone.indicatorColor, c.Theme().Dark, p, a.pillMotionDisabled(c))
-		ui.Text(c, pathfmt.ShortenHomeInText(a.agent.providerStat.daemonErr)).FontSize(12.5).FontWeight(500).TextColor(tone.titleColor).Grow(1).MinWidth(0).Selectable()
+		kit.RenderPillStatusGlyph(c, "daemon-err-glyph", tone.GlyphKind, tone.IndicatorColor, c.Theme().Dark, p, a.pillMotionDisabled(c))
+		ui.Text(c, pathfmt.ShortenHomeInText(a.agent.providerStat.daemonErr)).FontSize(12.5).FontWeight(500).TextColor(tone.TitleColor).Grow(1).MinWidth(0).Selectable()
 
 		retryBtn := ui.ButtonBase(c.Key("daemon-err-retry")).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
 			Background(p.Danger.Alpha(0.14)).Border(0.5, p.Danger.Alpha(0.35)).

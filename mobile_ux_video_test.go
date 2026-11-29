@@ -18,6 +18,7 @@ import (
 
 	"kong/internal/mobilevoice"
 	"kong/internal/ui/kit"
+	shellui "kong/internal/ui/shell"
 )
 
 type mobileVideoRecorder struct {
@@ -560,16 +561,16 @@ func TestRecordMobileUXVideos(t *testing.T) {
 		rec.drag(40, 320, 330, 320, 14, 14)
 
 		// 3. Onboarding Steps 1 -> 2 -> 3 (swipe left through steps).
-		a.reopenOnboarding()
-		a.setOnboardingStep(onboardStepWelcome, tt.Now())
+		a.shell().ReopenOnboarding()
+		a.shell().SetOnboardingStep(shellui.OnboardStepWelcome, tt.Now())
 		rec.hold(20)
 		rec.drag(310, 420, 80, 420, 14, 18)
 		rec.drag(310, 420, 80, 420, 14, 22)
-		a.subsystems.onboarding.open = false
+		a.shell().Onboarding.Open = false
 		rec.hold(8)
 
 		// 4. Screensaver -> hold resting state clearly, then swipe up to unlock.
-		a.subsystems.screensaver.open = true
+		a.shell().Screensaver.Open = true
 		rec.hold(34)
 		rec.drag(196, 680, 196, 460, 14, 14)
 	})

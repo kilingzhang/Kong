@@ -22,6 +22,7 @@ import (
 	"kong/internal/agentsvc/antigravity"
 	"kong/internal/testpreview"
 	"kong/internal/ui/kit"
+	shellui "kong/internal/ui/shell"
 )
 
 func maybeWriteRenderSnapshot(t *testing.T, name string, tt *testpreview.Tester) {
@@ -881,8 +882,8 @@ func TestAntigravitySettingsAccountImportAndOnboarding(t *testing.T) {
 
 	// 3. Onboarding Step 3 -> Antigravity CLI ready row.
 	a.agent.providerStat.antigravity.Account = agentproto.AccountStatus{SignedIn: true, AccountLabel: "dev@example.com"}
-	a.startOnboarding(false)
-	a.subsystems.onboarding.step = onboardStepReady
+	a.shell().StartOnboarding(false)
+	a.shell().Onboarding.Step = shellui.OnboardStepReady
 	ttMain := newTester(t, a)
 	ttMain.SetSize(1020, 720)
 	ttMain.SetDark(true)

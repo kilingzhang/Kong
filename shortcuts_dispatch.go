@@ -73,9 +73,9 @@ func (a *app) executeClientControlShortcut(id string) (bool, bool) {
 		a.preferencesChanged()
 		a.syncShortcutMenu()
 	case "client.screensaver":
-		a.toggleScreensaver()
+		a.shell().ToggleScreensaver()
 	case "client.layout_guides.toggle":
-		a.toggleLayoutGuides()
+		a.shell().ToggleLayoutGuides()
 	case "client.update.check":
 		a.checkForUpdatesInteractive(mygo.FocusedWindow())
 	case "client.update.install", "client.update.accept":

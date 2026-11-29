@@ -10,6 +10,7 @@ import (
 	"kong/internal/ui/explorer"
 	extensionsui "kong/internal/ui/extensions"
 	"kong/internal/ui/remotedesktop"
+	shellui "kong/internal/ui/shell"
 	"kong/internal/ui/simdevices"
 	"kong/internal/windowchrome"
 	"sync"
@@ -32,17 +33,6 @@ type appWindowLifecycleState struct {
 	windowMinimized bool
 	windowUnfocused bool
 	windowChrome    windowchrome.Service
-}
-
-type appMetalHUDState struct {
-	motionSeg             int
-	metalHUDLayoutSeg     int
-	metalHUDScale         float64
-	metalHUDMainEnabled   bool
-	metalHUDAppliedLayout string
-	metalHUDSampledAt     time.Time
-	metalHUDSampledLayout string
-	metalHUDSampled       ui.PerfMetrics
 }
 
 type appCompactPhoneState struct {
@@ -68,8 +58,6 @@ type appCompactOffsetsState struct {
 	usageRefresh              ui.RefreshState
 	usageDismissOffset        ui.Point
 	settingsBackOffset        ui.Point
-	onboardingSwipeOffset     ui.Point
-	screensaverDragOffset     ui.Point
 	touchInputActive          bool
 	platformDesktopOverride   *bool
 	hwSafeBottom              float32
@@ -125,9 +113,7 @@ type appFeatureSubsystems struct {
 	pendingOpenURL     string
 	tray               *mygo.Tray
 	trayPanel          trayPanelState
-	onboarding         onboardingState
-	screensaver        screensaverState
+	shell              *shellui.Controller
 	updater            appUpdaterState
 	launchOpts         LaunchOptions
-	layoutGuides       layoutGuidesState
 }

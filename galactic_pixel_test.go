@@ -18,6 +18,7 @@ import (
 	"kong/internal/agentsvc"
 	"kong/internal/testpreview"
 	"kong/internal/ui/kit"
+	shellui "kong/internal/ui/shell"
 )
 
 func regionDiffCount(a, b image.Image, r image.Rectangle) int {
@@ -775,7 +776,7 @@ func TestGalacticPixelRenderSnapshots(t *testing.T) {
 	ob := newApp()
 	ob.prefs.Interface.Language = "en"
 	ob.prefs.Interface.Scheme = 2
-	ob.startOnboarding(false)
+	ob.shell().StartOnboarding(false)
 	obt := newTester(t, ob)
 	obt.SetDark(true)
 	obt.Advance(300 * time.Millisecond)
@@ -968,7 +969,7 @@ func TestHD2DFullOpticalPixelAndOverdriveMode(t *testing.T) {
 	oa := newApp()
 	oa.prefs.Interface.Language = "en"
 	oa.motion = int(kit.MotionOff)
-	oa.startOnboarding(false)
+	oa.shell().StartOnboarding(false)
 	ott := newTester(t, oa)
 	ott.SetSize(920, 620)
 	ott.SetDark(true)
@@ -981,7 +982,7 @@ func TestHD2DFullOpticalPixelAndOverdriveMode(t *testing.T) {
 		t.Fatalf("expected Onboarding Welcome HD-2D badge + fluid to be deterministic with 0 diff under MotionOff (diff=%d)", diff)
 	}
 	// Go to Step 2 and click Overdrive segment.
-	oa.setOnboardingStep(onboardStepAppearance, ott.Now())
+	oa.shell().SetOnboardingStep(shellui.OnboardStepAppearance, ott.Now())
 	ott.Frame()
 	obOD, okObOD := ott.Find(oa.msg().MotionOverdrive())
 	if !okObOD || obOD.W <= 20 {
@@ -1120,11 +1121,11 @@ func TestHD2DFullOpticalPixelAndOverdriveMode(t *testing.T) {
 
 		// Onboarding Welcome & Appearance Step 2 HD-2D (Overdrive, Obsidian Dusk).
 		oa.motion = int(kit.MotionOverdrive)
-		oa.setOnboardingStep(onboardStepWelcome, ott.Now())
+		oa.shell().SetOnboardingStep(shellui.OnboardStepWelcome, ott.Now())
 		ott.Advance(100 * time.Millisecond)
 		savePNG(ott, "hd2d-onboarding-welcome.png")
 
-		oa.setOnboardingStep(onboardStepAppearance, ott.Now())
+		oa.shell().SetOnboardingStep(shellui.OnboardStepAppearance, ott.Now())
 		ott.Advance(300 * time.Millisecond)
 		savePNG(ott, "hd2d-onboarding-step2-en.png")
 
@@ -1314,7 +1315,7 @@ func TestGoldenRatioProportionsAndSplits(t *testing.T) {
 		ob.prefs.Interface.Language = "en"
 		ob.prefs.Interface.Scheme = 2
 		ob.motion = int(kit.MotionOverdrive)
-		ob.startOnboarding(false)
+		ob.shell().StartOnboarding(false)
 		ott := testpreview.NewTester(t, ob.view, 1360, 840)
 		ott.SetDark(true)
 		ott.Advance(200 * time.Millisecond)

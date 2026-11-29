@@ -25,6 +25,7 @@ import (
 	"kong/internal/agentsvc"
 	"kong/internal/agentsvc/codex"
 	"kong/internal/ui/kit"
+	shellui "kong/internal/ui/shell"
 )
 
 func newMobileAdaptiveTestApp(t *testing.T, desktop bool) (*app, *agentsvc.Service, agentproto.Project, agentproto.Session, *UIBlock, *agentSessionView) {
@@ -461,7 +462,7 @@ func TestMobileDockedComposerTrackScrollThreeInputs(t *testing.T) {
 func TestMobileOnboardingAndScreensaver(t *testing.T) {
 	a, _, _, _, _, _ := newMobileAdaptiveTestApp(t, false)
 	tx := a.msg()
-	a.reopenOnboarding()
+	a.shell().ReopenOnboarding()
 
 	coarsePrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
 	tt := ui.NewTesterWith(a.view, 390, 844, ui.TesterOptions{Preferences: coarsePrefs, Dark: true})
@@ -485,8 +486,8 @@ func TestMobileOnboardingAndScreensaver(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.subsystems.onboarding.step != 1 {
-		t.Fatalf("expected onboarding step=1, got %d", a.subsystems.onboarding.step)
+	if a.shell().Onboarding.Step != 1 {
+		t.Fatalf("expected onboarding step=1, got %d", a.shell().Onboarding.Step)
 	}
 	offR, ok := tt.AccessByRole(ui.RoleButton, tx.MotionOff())
 	if !ok || offR.Bounds.X < 0 || offR.Bounds.X+offR.Bounds.W > 390 {
@@ -498,8 +499,8 @@ func TestMobileOnboardingAndScreensaver(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.subsystems.onboarding.step != 2 {
-		t.Fatalf("expected onboarding step=2, got %d", a.subsystems.onboarding.step)
+	if a.shell().Onboarding.Step != 2 {
+		t.Fatalf("expected onboarding step=2, got %d", a.shell().Onboarding.Step)
 	}
 	for _, label := range []string{tx.RemoteScanQR(), tx.RemotePastePairing(), tx.RemoteAddHost()} {
 		btn, found := tt.AccessByRole(ui.RoleButton, label)
@@ -520,8 +521,8 @@ func TestMobileOnboardingAndScreensaver(t *testing.T) {
 
 	// Dismiss onboarding & test Screensaver 44pt exit button + upward swipe dismiss.
 	a.subsystems.devices.RemoteHosts.EditorOpen = false
-	a.subsystems.onboarding.open = false
-	a.subsystems.screensaver.open = true
+	a.shell().Onboarding.Open = false
+	a.shell().Screensaver.Open = true
 	tt.Frame()
 	tt.Frame()
 	exitBtn, ok := tt.AccessByRole(ui.RoleButton, tx.ScreensaverExitButton())
@@ -532,7 +533,7 @@ func TestMobileOnboardingAndScreensaver(t *testing.T) {
 	tt.TouchMove(1, 200, 620)
 	tt.TouchUp(1, 200, 580)
 	tt.Frame()
-	if a.subsystems.screensaver.open {
+	if a.shell().Screensaver.Open {
 		t.Fatal("expected upward swipe (-dy >= 48) to close screensaver")
 	}
 }
@@ -737,8 +738,8 @@ func TestMobileAdaptiveRenderArtifacts(t *testing.T) {
 
 	// 8: Mobile Onboarding Step 3.
 	aOnb, _, _, _, _, _ := newMobileAdaptiveTestApp(t, false)
-	aOnb.reopenOnboarding()
-	aOnb.subsystems.onboarding.step = 2
+	aOnb.shell().ReopenOnboarding()
+	aOnb.shell().Onboarding.Step = 2
 	ttOnb := ui.NewTesterWith(aOnb.view, 390, 844, ui.TesterOptions{Preferences: coarsePrefs, Dark: true})
 	ttOnb.SetInsets(47, 0, 34, 0)
 	ttOnb.Frame()
@@ -1163,19 +1164,19 @@ func TestMobileRealIOSFingerGestures(t *testing.T) {
 	}
 
 	// 8. Onboarding horizontal step swipe.
-	a.reopenOnboarding()
-	a.setOnboardingStep(onboardStepWelcome, tt.Now())
+	a.shell().ReopenOnboarding()
+	a.shell().SetOnboardingStep(shellui.OnboardStepWelcome, tt.Now())
 	tt.Frame()
 	tt.Frame()
 	dragFinger(tt, 310, 420, 90, 422, nil)
-	if a.subsystems.onboarding.step != onboardStepAppearance {
-		t.Fatalf("expected swipe-left on Onboarding Welcome step to advance to step 1, got %d", a.subsystems.onboarding.step)
+	if a.shell().Onboarding.Step != shellui.OnboardStepAppearance {
+		t.Fatalf("expected swipe-left on Onboarding Welcome step to advance to step 1, got %d", a.shell().Onboarding.Step)
 	}
 	dragFinger(tt, 90, 420, 310, 422, nil)
-	if a.subsystems.onboarding.step != onboardStepWelcome {
-		t.Fatalf("expected swipe-right on Onboarding Appearance step to return to step 0, got %d", a.subsystems.onboarding.step)
+	if a.shell().Onboarding.Step != shellui.OnboardStepWelcome {
+		t.Fatalf("expected swipe-right on Onboarding Appearance step to return to step 0, got %d", a.shell().Onboarding.Step)
 	}
-	a.subsystems.onboarding.open = false
+	a.shell().Onboarding.Open = false
 	tt.Frame()
 
 	// 9. Image Preview pinch zoom + swipe-up dismiss.
@@ -1209,11 +1210,11 @@ func TestMobileRealIOSFingerGestures(t *testing.T) {
 	}
 
 	// 10. Screensaver finger swipe-up unlock.
-	a.subsystems.screensaver.open = true
+	a.shell().Screensaver.Open = true
 	tt.Frame()
 	tt.Frame()
 	dragFinger(tt, 196, 700, 196, 500, nil)
-	if a.subsystems.screensaver.open {
+	if a.shell().Screensaver.Open {
 		t.Fatal("expected upward finger swipe on screensaver to unlock and close it")
 	}
 }
@@ -1596,11 +1597,11 @@ func TestMobileHeaderButtonProportionsAndMargins(t *testing.T) {
 
 	// Verify Onboarding mobile topbar controls & margins.
 	a.usage.Open = false
-	a.reopenOnboarding()
+	a.shell().ReopenOnboarding()
 	tt.Frame()
 	tt.Frame()
 	skipLabel := tx.OnboardingSkip()
-	if a.subsystems.onboarding.replay {
+	if a.shell().Onboarding.Replay {
 		skipLabel = tx.OnboardingClose()
 	}
 	skipBtn, ok := tt.AccessByRole(ui.RoleButton, skipLabel)

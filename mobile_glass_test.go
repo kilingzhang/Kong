@@ -24,7 +24,7 @@ func TestMobileLiquidGlassMaterialAndFallbacks(t *testing.T) {
 	var gotActive bool
 	tt := ui.NewTesterWith(func(c *ui.Context) {
 		a.view(c)
-		gotActive = a.mobileLiquidGlassActive(c)
+		gotActive = kit.MobileLiquidGlassActive(c, a.isDesktopPlatform(), a.material == 0)
 	}, 393, 852, ui.TesterOptions{
 		Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true},
 		Dark:        true,

@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/ui/kit"
+	shellui "kong/internal/ui/shell"
 )
 
 // logsSummaryRows renders compact local logs and pending crash rows inside
@@ -48,7 +49,7 @@ func (a *app) systemDebugAdvancedSection(c *ui.Context, p kit.Palette, card ui.C
 	target := a.effectiveSettingsTarget()
 	prefs := &a.prefs
 	isLocal := target == localServerID
-	hudLayoutSeg := &a.metalPerf.metalHUDLayoutSeg
+	hudLayoutSeg := &a.shell().MetalHUD.LayoutSeg
 	onChange := a.preferencesChanged
 
 	if isLocal {
@@ -121,24 +122,24 @@ func (a *app) systemDebugAdvancedSection(c *ui.Context, p kit.Palette, card ui.C
 				Label(tx.LayoutGuidesTitle()).
 				OnChange(onChange)
 		})
-		if metalHUDSupported() && kit.PlatformDesktop {
+		if shellui.MetalHUDSupported() && kit.PlatformDesktop {
 			kit.SettingsRule(c, p)
 			kit.SettingsRow(c, p, tx.MetalHudTitle(), tx.MetalHudDesc(), func() {
 				kit.SettingsSwitchKeyed(c.Key("labs-metal-hud"), &prefs.Developer.MetalHUD).
 					Label(tx.MetalHudTitle()).
 					OnChange(func() {
-						a.metalHUDSettingChanged()
+						a.shell().MetalHUDSettingChanged()
 					})
 			})
 			if prefs.Developer.MetalHUD {
 				kit.SettingsRule(c, p)
 				kit.SettingsRow(c, p, tx.MetalHudLayoutTitle(), "", func() {
-					*hudLayoutSeg = metalHUDLayoutSegment(prefs.Developer.MetalHUDLayout)
+					*hudLayoutSeg = shellui.MetalHUDLayoutSegment(prefs.Developer.MetalHUDLayout)
 					kit.SettingsSegmented(c, "labs-hud-layout", kit.MotionMode(a.motion), hudLayoutSeg, tx.MetalHudLayoutFPS(), tx.MetalHudLayoutFull()).
 						Label(tx.MetalHudLayoutTitle()).
 						MinWidth(176).
 						OnChange(func() {
-							prefs.Developer.MetalHUDLayout = metalHUDLayoutFromSegment(*hudLayoutSeg)
+							prefs.Developer.MetalHUDLayout = shellui.MetalHUDLayoutFromSegment(*hudLayoutSeg)
 							onChange()
 						})
 				})

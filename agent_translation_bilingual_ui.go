@@ -151,7 +151,7 @@ func (a *app) agentBilingualSubtextMarkdownOptions(
 	th.Link = p.Accent.Mix(tones.Secondary, 0.28)
 	th.LinkWeight = 500
 	th.Code = tones.Secondary.Mix(p.Text, 0.35)
-	th.CodeBackground = p.Text.Alpha(mapBoolFloat(t.Dark, 0.065, 0.038))
+	th.CodeBackground = p.Text.Alpha(kit.MapBoolFloat(t.Dark, 0.065, 0.038))
 	th.QuoteText = tones.Tertiary
 	th.QuoteBar = p.Accent.Alpha(0.32)
 	th.BlockSpacing = max(float32(0.35), baseOpts.Theme.BlockSpacing*0.72)
@@ -198,7 +198,7 @@ type bilingualSubtextRailArgs struct {
 }
 
 func (a *app) renderBilingualSubtextWithRail(c *ui.Context, args bilingualSubtextRailArgs) {
-	railAlpha := mapBoolFloat(args.t.Dark, 0.28, 0.24)
+	railAlpha := kit.MapBoolFloat(args.t.Dark, 0.28, 0.24)
 	ui.Row(c.Key(args.key)).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Stretch).Children(func() {
 		ui.Box(c).Width(1.5).Radius(1).Background(args.p.Accent.Alpha(railAlpha)).Shrink(0)
 		ui.Column(c).Grow(1).MinWidth(0).Children(func() {

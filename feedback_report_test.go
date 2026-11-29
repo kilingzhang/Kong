@@ -386,16 +386,16 @@ func TestMobileScreenshotAndScreenRecordingCapturePrompts(t *testing.T) {
 	ap.settings.Window.InWindowOpen = false
 	ap.dismissCapturePrompt(time.Now())
 
-	ap.subsystems.onboarding.open = true
+	ap.shell().Onboarding.Open = true
 	ap.handleMobileKeepAliveStatus(mobilekeepalive.Status{Supported: true, LastEvent: "user_screenshot"})
 	tp.Frame()
 	if !ap.subsystems.feedback.capture.capturePromptVisible || !tp.HasText(ap.msg().FeedbackCaptureScreenshotTitle()) {
 		t.Fatalf("expected capture prompt visible during Onboarding, visible=%v texts=%v", ap.subsystems.feedback.capture.capturePromptVisible, tp.Texts())
 	}
-	ap.subsystems.onboarding.open = false
+	ap.shell().Onboarding.Open = false
 	ap.dismissCapturePrompt(time.Now())
 
-	ap.subsystems.screensaver.open = true
+	ap.shell().Screensaver.Open = true
 	ap.handleMobileKeepAliveStatus(mobilekeepalive.Status{Supported: true, LastEvent: "screen_recording_stopped"})
 	tp.Frame()
 	if !ap.subsystems.feedback.capture.capturePromptVisible || !tp.HasText(ap.msg().FeedbackCaptureRecordingTitle()) {

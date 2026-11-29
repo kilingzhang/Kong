@@ -303,7 +303,7 @@ func (a *app) renderTranslationExpressionsCard(c *ui.Context, args translationEx
 		}
 	}
 	hdr := tx.ChatTransExpressionsFmt(strconv.Itoa(len(phrases)))
-	cardBg := tones.CardBg.Alpha(mapBoolFloat(t.Dark, 0.72, 0.56))
+	cardBg := tones.CardBg.Alpha(kit.MapBoolFloat(t.Dark, 0.72, 0.56))
 	ui.Column(c.Key("tr-expr-"+itemKey)).FillWidth().MinWidth(0).Padding(10, 0, 6, 0).Gap(6).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Children(func() {
 			toggleBtn := ui.ButtonBase(c.Key("tr-expr-toggle-"+itemKey)).
@@ -576,7 +576,7 @@ func (a *app) renderSelectionTranslationPopupWith(c *ui.Context, host ui.Element
 							FontSize(a.contentFontSize()).LineHeight(a.proseLineHeight()).
 							TextColor(p.Text).FillWidth().MinWidth(0).Selectable()
 						if !pop.loading && len(pop.phrases) > 0 {
-							cardBg := tones.CardBg.Alpha(mapBoolFloat(t.Dark, 0.72, 0.56))
+							cardBg := tones.CardBg.Alpha(kit.MapBoolFloat(t.Dark, 0.72, 0.56))
 							ui.Column(c.Key("sel-tr-phrases-"+keyID)).FillWidth().MinWidth(0).Margin(4, 0, 0, 0).Padding(9, 11).Radius(9).
 								Background(cardBg).Border(0.5, tones.CardBorder.Alpha(0.75)).Gap(7).Children(func() {
 								ui.Text(c, tx.ChatTransExpressionsFmt(strconv.Itoa(len(pop.phrases)))).
@@ -649,7 +649,7 @@ func (a *app) renderSelectionTranslationPopupWith(c *ui.Context, host ui.Element
 			Width(400).MaxWidthPercent(92).
 			Padding(12).Radius(12).Gap(8).
 			Background(bg).Border(0.5, surf.PopoverBorder).
-			Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, mapBoolFloat(t.Dark, 0.38, 0.16))).
+			Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, kit.MapBoolFloat(t.Dark, 0.38, 0.16))).
 			AttachTo(marker, ui.AnchorBottomStart, ui.AnchorTopStart).Margin(6, 0).AttachEdgeMargin(10)
 		card.Children(renderBody)
 		if card.OverlayShortcut(0, ui.KeyEscape) || card.PressedOutside() {

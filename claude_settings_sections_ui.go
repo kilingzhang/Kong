@@ -47,12 +47,12 @@ func (a *app) renderClaudeComposerBanner(
 	}
 
 	if st.AuthStatus == agentproto.ClaudeAuthStatusUnauthenticated {
-		tone := resolvePillTone("warning", p)
+		tone := kit.ResolvePillTone("warning", p)
 		banner := ui.Row(c.Key("claude-signin-banner-"+blkKey)).FillWidth().MinHeight(36).Padding(6, 10, 6, 12).Gap(8).AlignItems(ui.Center).MinWidth(0)
-		a.applyPillSurface(banner, c, p, 18, false)
+		kit.ApplyPillSurface(banner, c, p, 18, false, a.material == 0)
 		banner.Children(func() {
-			renderPillStatusGlyph(c, "claude-signin-glyph-"+blkKey, tone.glyphKind, tone.indicatorColor, c.Theme().Dark, p, a.pillMotionDisabled(c))
-			ui.Text(c, tx.ClaudeStatusAuthRequired()).FontSize(12.5).FontWeight(500).TextColor(tone.titleColor).Grow(1).MinWidth(0)
+			kit.RenderPillStatusGlyph(c, "claude-signin-glyph-"+blkKey, tone.GlyphKind, tone.IndicatorColor, c.Theme().Dark, p, a.pillMotionDisabled(c))
+			ui.Text(c, tx.ClaudeStatusAuthRequired()).FontSize(12.5).FontWeight(500).TextColor(tone.TitleColor).Grow(1).MinWidth(0)
 			signBtn := ui.ButtonBase(c.Key("claude-banner-signin-"+blkKey)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
 				Background(p.Accent).Label(tx.ClaudeBannerSignInAction())
 			signBtn.Children(func() {
@@ -91,17 +91,17 @@ func (a *app) renderClaudeComposerBanner(
 }
 
 func (a *app) renderClaudeMissingBinaryBanner(c *ui.Context, p kit.Palette, tx locales.Messages, blkKey string, binSt agentproto.ProviderBinaryState) {
-	tone := resolvePillTone("warning", p)
+	tone := kit.ResolvePillTone("warning", p)
 	active := kit.BinaryPhaseActive(binSt.Phase)
 	msg := tx.ClaudeStatusMissingBinary()
 	if active && strings.TrimSpace(binSt.ProgressLine) != "" {
 		msg = msg + " · " + strings.TrimSpace(binSt.ProgressLine)
 	}
 	banner := ui.Row(c.Key("claude-missing-bin-banner-"+blkKey)).FillWidth().MinHeight(36).Padding(6, 10, 6, 12).Gap(10).AlignItems(ui.Center).MinWidth(0)
-	a.applyPillSurface(banner, c, p, 18, false)
+	kit.ApplyPillSurface(banner, c, p, 18, false, a.material == 0)
 	banner.Children(func() {
-		renderPillStatusGlyph(c, "claude-missing-bin-glyph-"+blkKey, tone.glyphKind, tone.indicatorColor, c.Theme().Dark, p, a.pillMotionDisabled(c))
-		ui.Text(c, pathfmt.ShortenHomeInText(msg)).FontSize(12.5).FontWeight(500).TextColor(tone.titleColor).Grow(1).MinWidth(0)
+		kit.RenderPillStatusGlyph(c, "claude-missing-bin-glyph-"+blkKey, tone.GlyphKind, tone.IndicatorColor, c.Theme().Dark, p, a.pillMotionDisabled(c))
+		ui.Text(c, pathfmt.ShortenHomeInText(msg)).FontSize(12.5).FontWeight(500).TextColor(tone.TitleColor).Grow(1).MinWidth(0)
 		if !active {
 			instBtn := ui.ButtonBase(c.Key("claude-banner-install-"+blkKey)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
 				Background(p.Accent).Label(tx.ClaudeBannerInstallAction())
@@ -116,17 +116,17 @@ func (a *app) renderClaudeMissingBinaryBanner(c *ui.Context, p kit.Palette, tx l
 }
 
 func (a *app) renderClaudeWaitingAuthBanner(c *ui.Context, p kit.Palette, tx locales.Messages, sid, blkKey string, st agentproto.ClaudeStatus) {
-	tone := resolvePillTone("info", p)
+	tone := kit.ResolvePillTone("info", p)
 	services := c.Services()
 	msg := tx.ClaudeStatusStartingAuth()
 	if st.AuthState.Phase == agentproto.ClaudeAuthPhaseWaiting {
 		msg = tx.ClaudeStatusWaitingAuth()
 	}
 	banner := ui.Row(c.Key("claude-wait-auth-banner-"+blkKey)).FillWidth().MinHeight(36).Padding(6, 10, 6, 12).Gap(8).AlignItems(ui.Center).MinWidth(0)
-	a.applyPillSurface(banner, c, p, 18, false)
+	kit.ApplyPillSurface(banner, c, p, 18, false, a.material == 0)
 	banner.Children(func() {
-		renderPillStatusGlyph(c, "claude-wait-auth-glyph-"+blkKey, tone.glyphKind, tone.indicatorColor, c.Theme().Dark, p, a.pillMotionDisabled(c))
-		ui.Text(c, msg).FontSize(12.5).FontWeight(500).TextColor(tone.titleColor).Grow(1).MinWidth(0)
+		kit.RenderPillStatusGlyph(c, "claude-wait-auth-glyph-"+blkKey, tone.GlyphKind, tone.IndicatorColor, c.Theme().Dark, p, a.pillMotionDisabled(c))
+		ui.Text(c, msg).FontSize(12.5).FontWeight(500).TextColor(tone.TitleColor).Grow(1).MinWidth(0)
 		if authURL := strings.TrimSpace(st.AuthState.AuthorizationURL); authURL != "" {
 			openBtn := ui.ButtonBase(c.Key("claude-wait-open-"+blkKey)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
 				Background(p.Accent).Label(tx.AgyBannerOpenLinkAction())
@@ -297,13 +297,13 @@ func (a *app) renderClaudeStaleCompactionBanner(c *ui.Context, p kit.Palette, tx
 	if dismissedAt == sess.UpdatedAt || time.Since(time.UnixMilli(sess.UpdatedAt)) < claudePromptCacheTTL(st) {
 		return
 	}
-	tone := resolvePillTone("info", p)
+	tone := kit.ResolvePillTone("info", p)
 	msg := tx.ClaudeBannerStaleCompactFmt(formatClaudeCompactTokenCount(ctxTok))
 	banner := ui.Row(c.Key("claude-stale-compact-banner-"+blkKey)).FillWidth().MinHeight(36).Padding(6, 10, 6, 12).Gap(8).AlignItems(ui.Center).MinWidth(0)
-	a.applyPillSurface(banner, c, p, 18, false)
+	kit.ApplyPillSurface(banner, c, p, 18, false, a.material == 0)
 	banner.Children(func() {
-		renderPillStatusGlyph(c, "claude-stale-compact-glyph-"+blkKey, tone.glyphKind, tone.indicatorColor, c.Theme().Dark, p, a.pillMotionDisabled(c))
-		ui.Text(c, msg).FontSize(12.5).FontWeight(500).TextColor(tone.titleColor).Grow(1).MinWidth(0)
+		kit.RenderPillStatusGlyph(c, "claude-stale-compact-glyph-"+blkKey, tone.GlyphKind, tone.IndicatorColor, c.Theme().Dark, p, a.pillMotionDisabled(c))
+		ui.Text(c, msg).FontSize(12.5).FontWeight(500).TextColor(tone.TitleColor).Grow(1).MinWidth(0)
 		cmpBtn := ui.ButtonBase(c.Key("claude-banner-compact-"+blkKey)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
 			Background(p.Accent).Label(tx.ClaudeBannerCompactAction())
 		cmpBtn.Children(func() {

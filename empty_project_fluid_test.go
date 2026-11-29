@@ -28,7 +28,7 @@ func newEmptyFluidTestApp(lang string, material int, dark bool, motion kit.Motio
 	a.prefs.Interface.Motion = int(motion)
 	a.motion = int(motion)
 	a.prefs.Interface.OnboardingCompleted = true
-	a.subsystems.onboarding.open = false
+	a.shell().Onboarding.Open = false
 	return a
 }
 
@@ -237,7 +237,7 @@ func TestEmptyProjectFluidAnimationAndMotionModes(t *testing.T) {
 			}
 			blkID := a.ensureLayout().activeWindow().FocusedBlockID
 			pv := a.agent.ensurePaneView(blkID)
-			startFlow := pv.emptyFluid.flowTime
+			startFlow := pv.emptyFluid.FlowTime
 
 			fluidRect := image.Rect(int(pane.X+30), int(pane.Y+50), int(pane.X+pane.W-30), int(pane.Y+pane.H-30))
 			img0 := tt.Image()
@@ -249,7 +249,7 @@ func TestEmptyProjectFluidAnimationAndMotionModes(t *testing.T) {
 			if diff <= 100 {
 				t.Fatalf("mode=%d expected fluid to evolve over 240ms, diff=%d", mode, diff)
 			}
-			return diff, pv.emptyFluid.flowTime - startFlow
+			return diff, pv.emptyFluid.FlowTime - startFlow
 		}
 
 		_, snappyDelta := runMode(kit.MotionSnappy)
@@ -287,7 +287,7 @@ func TestEmptyProjectFluidAnimationAndMotionModes(t *testing.T) {
 
 		skyX := pane.X + pane.W*0.30
 		skyY := pane.Y + pane.H*0.28
-		prevHead := pv.emptyFluid.waveHead
+		prevHead := pv.emptyFluid.WaveHead
 
 		tt.Press(skyX, skyY)
 		tt.Release(skyX, skyY)
@@ -297,10 +297,10 @@ func TestEmptyProjectFluidAnimationAndMotionModes(t *testing.T) {
 		ttRef.Advance(90 * time.Millisecond)
 		ttRef.Frame()
 
-		if pv.emptyFluid.waveHead != prevHead+1 {
-			t.Fatalf("expected sky pointer press to increment waveHead from %d to %d, got %d", prevHead, prevHead+1, pv.emptyFluid.waveHead)
+		if pv.emptyFluid.WaveHead != prevHead+1 {
+			t.Fatalf("expected sky pointer press to increment waveHead from %d to %d, got %d", prevHead, prevHead+1, pv.emptyFluid.WaveHead)
 		}
-		if !pv.emptyFluid.waves[prevHead%len(pv.emptyFluid.waves)].active {
+		if !pv.emptyFluid.Waves[prevHead%len(pv.emptyFluid.Waves)].Active {
 			t.Fatal("expected emitted wave to be active")
 		}
 		waveRect := image.Rect(int(skyX-120), int(skyY-120), int(skyX+120), int(skyY+120))
@@ -349,8 +349,8 @@ func TestEmptyProjectFluidAnimationAndMotionModes(t *testing.T) {
 		}
 		leftPV := a.agent.ensurePaneView(ids[0])
 		rightPV := a.agent.ensurePaneView(ids[1])
-		if leftPV == rightPV || !leftPV.emptyFluid.initialized || !rightPV.emptyFluid.initialized {
-			t.Fatalf("expected independent initialized emptyFluid per split pane: left=%v right=%v", leftPV.emptyFluid.initialized, rightPV.emptyFluid.initialized)
+		if leftPV == rightPV || !leftPV.emptyFluid.Initialized || !rightPV.emptyFluid.Initialized {
+			t.Fatalf("expected independent initialized emptyFluid per split pane: left=%v right=%v", leftPV.emptyFluid.Initialized, rightPV.emptyFluid.Initialized)
 		}
 
 		_, rightPane := splitPaneBounds(t, tt, a.msg().ContentPaneLabel())
@@ -362,19 +362,19 @@ func TestEmptyProjectFluidAnimationAndMotionModes(t *testing.T) {
 		tt.Advance(80 * time.Millisecond)
 		tt.Frame()
 
-		if rightPV.emptyFluid.waveHead == 0 || leftPV.emptyFluid.waveHead != 0 {
-			t.Fatalf("expected wave only in clicked right pane: leftHead=%d rightHead=%d", leftPV.emptyFluid.waveHead, rightPV.emptyFluid.waveHead)
+		if rightPV.emptyFluid.WaveHead == 0 || leftPV.emptyFluid.WaveHead != 0 {
+			t.Fatalf("expected wave only in clicked right pane: leftHead=%d rightHead=%d", leftPV.emptyFluid.WaveHead, rightPV.emptyFluid.WaveHead)
 		}
-		if !rightPV.emptyFluid.waves[0].active || leftPV.emptyFluid.waves[0].active {
-			t.Fatalf("expected active wave isolated to right pane: leftActive=%v rightActive=%v", leftPV.emptyFluid.waves[0].active, rightPV.emptyFluid.waves[0].active)
+		if !rightPV.emptyFluid.Waves[0].Active || leftPV.emptyFluid.Waves[0].Active {
+			t.Fatalf("expected active wave isolated to right pane: leftActive=%v rightActive=%v", leftPV.emptyFluid.Waves[0].Active, rightPV.emptyFluid.Waves[0].Active)
 		}
 
 		// Advancing again updates each pane's own lastTick independently.
-		prevLeftTick := leftPV.emptyFluid.lastTick
-		prevRightTick := rightPV.emptyFluid.lastTick
+		prevLeftTick := leftPV.emptyFluid.LastTick
+		prevRightTick := rightPV.emptyFluid.LastTick
 		tt.Advance(80 * time.Millisecond)
 		tt.Frame()
-		if !leftPV.emptyFluid.lastTick.After(prevLeftTick) || !rightPV.emptyFluid.lastTick.After(prevRightTick) {
+		if !leftPV.emptyFluid.LastTick.After(prevLeftTick) || !rightPV.emptyFluid.LastTick.After(prevRightTick) {
 			t.Fatalf("expected independent lastTick updates in both split panes")
 		}
 	})
@@ -391,7 +391,7 @@ func TestEmptyProjectFluidAnimationAndMotionModes(t *testing.T) {
 
 		blkID := a.ensureLayout().activeWindow().FocusedBlockID
 		pv := a.agent.ensurePaneView(blkID)
-		ftRunning := pv.emptyFluid.flowTime
+		ftRunning := pv.emptyFluid.FlowTime
 		if ftRunning <= 4.2 {
 			t.Fatalf("expected active emptyFluid flowTime to advance, got %v", ftRunning)
 		}
@@ -399,15 +399,15 @@ func TestEmptyProjectFluidAnimationAndMotionModes(t *testing.T) {
 		tt.SetWindowHidden(true)
 		tt.Advance(500 * time.Millisecond)
 		tt.Frame()
-		if pv.emptyFluid.flowTime != ftRunning {
-			t.Fatalf("expected hidden window to freeze emptyFluid flowTime at %v, got %v", ftRunning, pv.emptyFluid.flowTime)
+		if pv.emptyFluid.FlowTime != ftRunning {
+			t.Fatalf("expected hidden window to freeze emptyFluid flowTime at %v, got %v", ftRunning, pv.emptyFluid.FlowTime)
 		}
 
 		tt.SetWindowHidden(false)
 		tt.Advance(120 * time.Millisecond)
 		tt.Frame()
-		if pv.emptyFluid.flowTime <= ftRunning {
-			t.Fatalf("expected restored window to resume emptyFluid flowTime after %v, got %v", ftRunning, pv.emptyFluid.flowTime)
+		if pv.emptyFluid.FlowTime <= ftRunning {
+			t.Fatalf("expected restored window to resume emptyFluid flowTime after %v, got %v", ftRunning, pv.emptyFluid.FlowTime)
 		}
 	})
 }
@@ -443,8 +443,8 @@ func TestEmptyProjectFluidOffAndReduceMotion(t *testing.T) {
 	tt.Release(skyX, skyY)
 	tt.Advance(120 * time.Millisecond)
 	tt.Frame()
-	if pv.emptyFluid.waveHead != 0 {
-		t.Fatalf("expected zero waves emitted on click under motionOff, got waveHead=%d", pv.emptyFluid.waveHead)
+	if pv.emptyFluid.WaveHead != 0 {
+		t.Fatalf("expected zero waves emitted on click under motionOff, got waveHead=%d", pv.emptyFluid.WaveHead)
 	}
 	if diff := imageDiffCount(off1, tt.Image()); diff != 0 {
 		t.Fatalf("expected zero pixel diff after sky click under motionOff, got %d", diff)
@@ -468,8 +468,8 @@ func TestEmptyProjectFluidOffAndReduceMotion(t *testing.T) {
 	tt.Release(skyX, skyY)
 	tt.Advance(120 * time.Millisecond)
 	tt.Frame()
-	if pv.emptyFluid.waveHead != 0 {
-		t.Fatalf("expected zero waves emitted on click under ReduceMotion, got waveHead=%d", pv.emptyFluid.waveHead)
+	if pv.emptyFluid.WaveHead != 0 {
+		t.Fatalf("expected zero waves emitted on click under ReduceMotion, got waveHead=%d", pv.emptyFluid.WaveHead)
 	}
 	if diff := imageDiffCount(rm1, tt.Image()); diff != 0 {
 		t.Fatalf("expected zero pixel diff after sky click under ReduceMotion, got %d", diff)

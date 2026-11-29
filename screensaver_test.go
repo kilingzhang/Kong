@@ -5,6 +5,7 @@ import (
 	"image/png"
 	"kong/internal/agentproto"
 	"kong/internal/client/prefs"
+	"kong/internal/cosmos"
 	"os"
 	"path/filepath"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/testpreview"
 	"kong/internal/ui/kit"
+	shellui "kong/internal/ui/shell"
 )
 
 func findMenuItemByID(items []*mygo.MenuItem, id string) *mygo.MenuItem {
@@ -33,8 +35,8 @@ func findMenuItemByID(items []*mygo.MenuItem, id string) *mygo.MenuItem {
 
 func activeScreensaverPellets(a *app) int {
 	n := 0
-	for i := range a.subsystems.screensaver.aquarium.Pellets {
-		if a.subsystems.screensaver.aquarium.Pellets[i].Active {
+	for i := range a.shell().Screensaver.Aquarium.Pellets {
+		if a.shell().Screensaver.Aquarium.Pellets[i].Active {
 			n++
 		}
 	}
@@ -66,8 +68,8 @@ func TestScreensaverEntryPointsAndPreferences(t *testing.T) {
 		if got := prefs.NormalizeScreensaverIdle(tc.in); got != tc.want {
 			t.Fatalf("prefs.NormalizeScreensaverIdle(%q) = %q, want %q", tc.in, got, tc.want)
 		}
-		if got := screensaverIdleDuration(tc.in); got != tc.dur {
-			t.Fatalf("screensaverIdleDuration(%q) = %v, want %v", tc.in, got, tc.dur)
+		if got := shellui.ScreensaverIdleDuration(tc.in); got != tc.dur {
+			t.Fatalf("shellui.ScreensaverIdleDuration(%q) = %v, want %v", tc.in, got, tc.dur)
 		}
 	}
 
@@ -122,11 +124,11 @@ func TestScreensaverEntryPointsAndPreferences(t *testing.T) {
 		t.Fatalf("expected app menu accelerator restored after recording, got %q", appItem.Accelerator)
 	}
 	appItem.Click(appItem, nil)
-	if !a.subsystems.screensaver.open {
+	if !a.shell().Screensaver.Open {
 		t.Fatal("applicationMenu screensaver Click did not open screensaver")
 	}
 	appItem.Click(appItem, nil)
-	if a.subsystems.screensaver.open {
+	if a.shell().Screensaver.Open {
 		t.Fatal("applicationMenu screensaver second Click did not toggle screensaver off")
 	}
 
@@ -138,10 +140,10 @@ func TestScreensaverEntryPointsAndPreferences(t *testing.T) {
 		t.Fatalf("unexpected en tray screensaver accelerator: %q", trayItem.Accelerator)
 	}
 	trayItem.Click(trayItem, nil)
-	if !a.subsystems.screensaver.open {
+	if !a.shell().Screensaver.Open {
 		t.Fatal("trayMenu screensaver Click did not open screensaver")
 	}
-	a.stopScreensaver(time.Time{})
+	a.shell().StopScreensaver(time.Time{})
 
 	aZh := newEmptyFluidTestApp("zh-Hans", 1, false, kit.MotionOff)
 	if item := findMenuItemByID(aZh.applicationMenu().Items(), "screensaver"); item == nil || item.Label != "屏幕保护" {
@@ -157,53 +159,53 @@ func TestScreensaverEntryPointsAndPreferences(t *testing.T) {
 		t.Fatalf("missing ScreenSaver entry or shortcut in en trayPanelView: %v", trayEnTT.Texts())
 	}
 	click(t, trayEnTT, "ScreenSaver")
-	if !a.subsystems.screensaver.open {
+	if !a.shell().Screensaver.Open {
 		t.Fatal("clicking ScreenSaver in trayPanelView did not start screensaver")
 	}
-	a.stopScreensaver(time.Time{})
+	a.shell().StopScreensaver(time.Time{})
 	trayEnTT.Key(ui.Ctrl|ui.Super, ui.KeyS)
 	trayEnTT.Frame()
-	if !a.subsystems.screensaver.open {
+	if !a.shell().Screensaver.Open {
 		t.Fatal("Ctrl+Cmd+S inside trayPanelView did not start screensaver")
 	}
-	a.stopScreensaver(time.Time{})
+	a.shell().StopScreensaver(time.Time{})
 
 	trayZhTT := testpreview.NewTester(t, aZh.trayPanelView, trayPanelWidth, trayPanelRootHeight)
 	if !trayZhTT.HasText("屏幕保护") || !trayZhTT.HasText("⌃⌘S") {
 		t.Fatalf("missing 屏幕保护 entry or shortcut in zh-Hans trayPanelView: %v", trayZhTT.Texts())
 	}
 	click(t, trayZhTT, "屏幕保护")
-	if !aZh.subsystems.screensaver.open {
+	if !aZh.shell().Screensaver.Open {
 		t.Fatal("clicking 屏幕保护 in trayPanelView did not start screensaver")
 	}
-	aZh.stopScreensaver(time.Time{})
+	aZh.shell().StopScreensaver(time.Time{})
 
 	// Shortcut (Ctrl+Cmd+S) and Quick Switcher in main tester.
 	tt := newTester(t, a)
 	tt.Frame()
 	tt.Key(ui.Ctrl|ui.Super, ui.KeyS)
 	tt.Frame()
-	if !a.subsystems.screensaver.open {
+	if !a.shell().Screensaver.Open {
 		t.Fatal("Ctrl+Cmd+S shortcut did not activate screensaver")
 	}
 	tt.Key(ui.Ctrl|ui.Super, ui.KeyS)
 	tt.Frame()
-	if a.subsystems.screensaver.open {
+	if a.shell().Screensaver.Open {
 		t.Fatal("Ctrl+Cmd+S did not exit the screensaver")
 	}
 	tt.Key(ui.Ctrl|ui.Super, ui.KeyS)
 	tt.Frame()
-	if !a.subsystems.screensaver.open {
+	if !a.shell().Screensaver.Open {
 		t.Fatal("Ctrl+Cmd+S did not reopen the screensaver")
 	}
 	tt.Key(0, ui.KeySpace)
 	tt.Frame()
-	if !a.subsystems.screensaver.open {
+	if !a.shell().Screensaver.Open {
 		t.Fatal("Space unexpectedly exited the screensaver")
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.subsystems.screensaver.open {
+	if a.shell().Screensaver.Open {
 		t.Fatal("Esc did not exit the screensaver")
 	}
 
@@ -213,7 +215,7 @@ func TestScreensaverEntryPointsAndPreferences(t *testing.T) {
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if !a.subsystems.screensaver.open {
+	if !a.shell().Screensaver.Open {
 		t.Fatal("Quick Switcher command did not activate screensaver")
 	}
 	tt.Key(0, ui.KeyEscape)
@@ -259,8 +261,8 @@ func TestScreensaverEntryPointsAndPreferences(t *testing.T) {
 
 func TestScreensaverFluidInteractionAndExit(t *testing.T) {
 	a := newEmptyFluidTestApp("en", 1, true, kit.MotionSnappy)
-	a.subsystems.onboarding.seedOverride = 42
-	a.subsystems.screensaver.clockOverride = "23:45"
+	a.shell().Onboarding.SeedOverride = 42
+	a.shell().Screensaver.ClockOverride = "23:45"
 
 	tt := newTester(t, a)
 	tt.SetSize(1120, 720)
@@ -280,10 +282,10 @@ func TestScreensaverFluidInteractionAndExit(t *testing.T) {
 	clickX := hideSidebarBtn.Bounds.X + hideSidebarBtn.Bounds.W*0.5
 	clickY := hideSidebarBtn.Bounds.Y + hideSidebarBtn.Bounds.H*0.5
 
-	a.startScreensaver()
+	a.shell().StartScreensaver()
 	tt.Advance(260 * time.Millisecond)
 	tt.Frame()
-	if !a.subsystems.screensaver.open {
+	if !a.shell().Screensaver.Open {
 		t.Fatal("screensaver did not open")
 	}
 
@@ -292,10 +294,10 @@ func TestScreensaverFluidInteractionAndExit(t *testing.T) {
 	tt.Advance(110 * time.Millisecond)
 	tt.Move(340, 290)
 	tt.Frame()
-	if !a.subsystems.screensaver.open {
+	if !a.shell().Screensaver.Open {
 		t.Fatal("pointer move unexpectedly exited screensaver")
 	}
-	if !a.subsystems.screensaver.fluid.pointerOver || !a.subsystems.screensaver.fluid.hasActiveWaves(tt.Now()) {
+	if !a.shell().Screensaver.Fluid.PointerOver || !a.shell().Screensaver.Fluid.HasActiveWaves(tt.Now()) {
 		t.Fatal("pointer move did not activate fluid warmth / ripple wave")
 	}
 	f1 := tt.Image()
@@ -312,7 +314,7 @@ func TestScreensaverFluidInteractionAndExit(t *testing.T) {
 	pelletsBefore := activeScreensaverPellets(a)
 	tt.ClickAt(clickX, clickY)
 	tt.Frame()
-	if !a.subsystems.screensaver.open {
+	if !a.shell().Screensaver.Open {
 		t.Fatal("click unexpectedly exited screensaver")
 	}
 	if a.collapsed != wasCollapsed {
@@ -325,7 +327,7 @@ func TestScreensaverFluidInteractionAndExit(t *testing.T) {
 	// Keys other than Esc are swallowed rather than waking the app.
 	tt.Key(ui.Super, ui.KeyK)
 	tt.Frame()
-	if !a.subsystems.screensaver.open {
+	if !a.shell().Screensaver.Open {
 		t.Fatal("Cmd+K unexpectedly exited screensaver")
 	}
 	if a.agent.paletteNav.paletteOpen {
@@ -333,14 +335,14 @@ func TestScreensaverFluidInteractionAndExit(t *testing.T) {
 	}
 	tt.Type("hello")
 	tt.Frame()
-	if !a.subsystems.screensaver.open {
+	if !a.shell().Screensaver.Open {
 		t.Fatal("typed text unexpectedly exited screensaver")
 	}
 
 	// Esc is the exit.
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.subsystems.screensaver.open {
+	if a.shell().Screensaver.Open {
 		t.Fatal("Esc did not exit screensaver")
 	}
 	if a.agent.paletteNav.paletteOpen {
@@ -355,7 +357,7 @@ func TestScreensaverIdleAutoStartAndSuppression(t *testing.T) {
 	ttOff.Frame()
 	ttOff.Advance(45 * time.Minute)
 	ttOff.Frame()
-	if aOff.subsystems.screensaver.open {
+	if aOff.shell().Screensaver.Open {
 		t.Fatal("screensaver auto-started while ScreensaverIdle == Off")
 	}
 
@@ -367,19 +369,19 @@ func TestScreensaverIdleAutoStartAndSuppression(t *testing.T) {
 	ttBg.Frame()
 	ttBg.Advance(10 * time.Minute)
 	ttBg.Frame()
-	if aBg.subsystems.screensaver.open {
+	if aBg.shell().Screensaver.Open {
 		t.Fatal("screensaver auto-started while app was backgrounded")
 	}
 
 	// Onboarding suppression.
 	aOnboard := newEmptyFluidTestApp("en", 1, true, kit.MotionOff)
 	aOnboard.prefs.Interface.ScreensaverIdle = "5m"
-	aOnboard.subsystems.onboarding.open = true
+	aOnboard.shell().Onboarding.Open = true
 	ttOnboard := newTester(t, aOnboard)
 	ttOnboard.Frame()
 	ttOnboard.Advance(10 * time.Minute)
 	ttOnboard.Frame()
-	if aOnboard.subsystems.screensaver.open {
+	if aOnboard.shell().Screensaver.Open {
 		t.Fatal("screensaver auto-started over onboarding")
 	}
 
@@ -391,7 +393,7 @@ func TestScreensaverIdleAutoStartAndSuppression(t *testing.T) {
 
 	tt.Advance(4 * time.Minute)
 	tt.Frame()
-	if a.subsystems.screensaver.open {
+	if a.shell().Screensaver.Open {
 		t.Fatal("screensaver triggered early at 4m")
 	}
 
@@ -399,25 +401,25 @@ func TestScreensaverIdleAutoStartAndSuppression(t *testing.T) {
 	tt.Move(320, 260)
 	tt.Advance(4 * time.Minute)
 	tt.Frame()
-	if a.subsystems.screensaver.open {
+	if a.shell().Screensaver.Open {
 		t.Fatal("pointer activity did not reset 5m idle timer (triggered at t=8m)")
 	}
 
 	tt.Advance(65 * time.Second)
 	tt.Frame()
-	if !a.subsystems.screensaver.open {
+	if !a.shell().Screensaver.Open {
 		t.Fatal("screensaver failed to auto-start after 5m idle")
 	}
 
 	// Esc wakes the idle-started screensaver without immediately re-triggering.
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.subsystems.screensaver.open {
+	if a.shell().Screensaver.Open {
 		t.Fatal("Esc did not exit idle-started screensaver")
 	}
 	tt.Advance(260 * time.Millisecond)
 	tt.Frame()
-	if a.subsystems.screensaver.open {
+	if a.shell().Screensaver.Open {
 		t.Fatal("screensaver immediately re-triggered right after wake")
 	}
 }
@@ -434,9 +436,9 @@ func TestScreensaverHUDPluralizationPureAndMotionOff(t *testing.T) {
 		{"zh-Hans", "工作区静默待命", "1 个会话运行中", "2 个会话运行中", "移动鼠标激起波纹 · 点击投喂 · 按 Esc 退出"},
 	} {
 		a := newEmptyFluidTestApp(lang.code, 1, true, kit.MotionOff)
-		a.subsystems.onboarding.seedOverride = 42
-		a.subsystems.screensaver.clockOverride = "23:45"
-		a.startScreensaver()
+		a.shell().Onboarding.SeedOverride = 42
+		a.shell().Screensaver.ClockOverride = "23:45"
+		a.shell().StartScreensaver()
 
 		tt := newTester(t, a)
 		tt.SetSize(1120, 720)
@@ -463,11 +465,11 @@ func TestScreensaverHUDPluralizationPureAndMotionOff(t *testing.T) {
 
 	// Pure mode hides clock, status, and hint cleanly.
 	aPure := newEmptyFluidTestApp("en", 1, true, kit.MotionOff)
-	aPure.subsystems.onboarding.seedOverride = 42
-	aPure.subsystems.screensaver.clockOverride = "23:45"
+	aPure.shell().Onboarding.SeedOverride = 42
+	aPure.shell().Screensaver.ClockOverride = "23:45"
 	aPure.prefs.Interface.ScreensaverShowHUD = false
 	aPure.agent.index.Sessions = []agentproto.Session{{ID: "s1", Status: "running"}}
-	aPure.startScreensaver()
+	aPure.shell().StartScreensaver()
 	ttPure := newTester(t, aPure)
 	ttPure.SetSize(1120, 720)
 	ttPure.Frame()
@@ -486,9 +488,9 @@ func TestScreensaverHUDPluralizationPureAndMotionOff(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := newEmptyFluidTestApp("en", 1, true, tc.motion)
-			a.subsystems.onboarding.seedOverride = 42
-			a.subsystems.screensaver.clockOverride = "23:45"
-			a.startScreensaver()
+			a.shell().Onboarding.SeedOverride = 42
+			a.shell().Screensaver.ClockOverride = "23:45"
+			a.shell().StartScreensaver()
 			tt := newTester(t, a)
 			tt.SetSize(1120, 720)
 			if tc.reduceMotion {
@@ -517,8 +519,8 @@ func TestScreensaverRenderArtifacts(t *testing.T) {
 	}
 
 	save := func(name string, a *app, glass bool, dark bool, reduceMotion bool) {
-		a.subsystems.onboarding.seedOverride = 42
-		a.startScreensaver()
+		a.shell().Onboarding.SeedOverride = 42
+		a.shell().StartScreensaver()
 		tt := newTester(t, a)
 		tt.SetSize(1120, 720)
 		tt.SetDark(dark)
@@ -540,7 +542,7 @@ func TestScreensaverRenderArtifacts(t *testing.T) {
 	}
 
 	aDark := newEmptyFluidTestApp("en", 1, true, kit.MotionSnappy)
-	aDark.subsystems.screensaver.clockOverride = "23:45"
+	aDark.shell().Screensaver.ClockOverride = "23:45"
 	aDark.agent.index.Sessions = []agentproto.Session{
 		{ID: "s1", Status: "running"},
 		{ID: "s2", Status: "running"},
@@ -549,7 +551,7 @@ func TestScreensaverRenderArtifacts(t *testing.T) {
 	save("screensaver-dark-hud-en", aDark, false, true, false)
 
 	aLight := newEmptyFluidTestApp("zh-Hans", 0, false, kit.MotionSnappy)
-	aLight.subsystems.screensaver.clockOverride = "09:30"
+	aLight.shell().Screensaver.ClockOverride = "09:30"
 	save("screensaver-glass-light-zh", aLight, true, false, false)
 
 	aPure := newEmptyFluidTestApp("en", 1, true, kit.MotionSnappy)
@@ -557,20 +559,20 @@ func TestScreensaverRenderArtifacts(t *testing.T) {
 	save("screensaver-pure-dark", aPure, false, true, false)
 
 	aReduced := newEmptyFluidTestApp("en", 1, true, kit.MotionOff)
-	aReduced.subsystems.screensaver.clockOverride = "23:45"
+	aReduced.shell().Screensaver.ClockOverride = "23:45"
 	save("screensaver-reduced-motion", aReduced, false, true, true)
 
 	aApproval := newEmptyFluidTestApp("en", 1, true, kit.MotionSnappy)
-	aApproval.subsystems.screensaver.clockOverride = "23:48"
+	aApproval.shell().Screensaver.ClockOverride = "23:48"
 	aApproval.agent.index.Sessions = []agentproto.Session{
 		{ID: "s1", Status: "running", PendingCount: 2},
 	}
 	save("screensaver-en-approval", aApproval, false, true, false)
 
 	aFed := newEmptyFluidTestApp("en", 1, true, kit.MotionSnappy)
-	aFed.subsystems.onboarding.seedOverride = 42
-	aFed.subsystems.screensaver.clockOverride = "23:50"
-	aFed.startScreensaver()
+	aFed.shell().Onboarding.SeedOverride = 42
+	aFed.shell().Screensaver.ClockOverride = "23:50"
+	aFed.shell().StartScreensaver()
 	ttFed := newTester(t, aFed)
 	ttFed.SetSize(1120, 720)
 	ttFed.SetDark(true)
@@ -590,11 +592,11 @@ func TestScreensaverRenderArtifacts(t *testing.T) {
 	}
 
 	// Some well-fed fish for the growth stage of the ecosystem.
-	for i := range aFed.subsystems.screensaver.aquarium.Fish {
+	for i := range aFed.shell().Screensaver.Aquarium.Fish {
 		if i == 0 || i == 3 {
-			aFed.subsystems.screensaver.aquarium.Fish[i].Eaten = 12
-			aFed.subsystems.screensaver.aquarium.Fish[i].Growth = 1.54
-			aFed.subsystems.screensaver.aquarium.Fish[i].GrowthTarget = 1.54
+			aFed.shell().Screensaver.Aquarium.Fish[i].Eaten = 12
+			aFed.shell().Screensaver.Aquarium.Fish[i].Growth = 1.54
+			aFed.shell().Screensaver.Aquarium.Fish[i].GrowthTarget = 1.54
 		}
 	}
 	ttFed.Advance(120 * time.Millisecond)
@@ -609,10 +611,10 @@ func TestScreensaverRenderArtifacts(t *testing.T) {
 	}
 
 	aCompleted := newEmptyFluidTestApp("zh-Hans", 1, false, kit.MotionSnappy)
-	aCompleted.subsystems.onboarding.seedOverride = 42
-	aCompleted.subsystems.screensaver.clockOverride = "09:42"
+	aCompleted.shell().Onboarding.SeedOverride = 42
+	aCompleted.shell().Screensaver.ClockOverride = "09:42"
 	aCompleted.agent.index.Sessions = []agentproto.Session{{ID: "s1", Status: "running"}}
-	aCompleted.startScreensaver()
+	aCompleted.shell().StartScreensaver()
 	ttDone := newTester(t, aCompleted)
 	ttDone.SetSize(1120, 720)
 	ttDone.SetDark(false)
@@ -633,15 +635,15 @@ func TestScreensaverRenderArtifacts(t *testing.T) {
 
 func TestScreensaverAquariumFishAndFeeding(t *testing.T) {
 	a := newEmptyFluidTestApp("en", 1, true, kit.MotionSnappy)
-	a.subsystems.onboarding.seedOverride = 42
-	a.subsystems.screensaver.clockOverride = "23:45"
-	a.startScreensaver()
+	a.shell().Onboarding.SeedOverride = 42
+	a.shell().Screensaver.ClockOverride = "23:45"
+	a.shell().StartScreensaver()
 
 	tt := newTester(t, a)
 	tt.SetSize(1120, 720)
 	tt.Frame()
 
-	aq := &a.subsystems.screensaver.aquarium
+	aq := &a.shell().Screensaver.Aquarium
 	if !aq.Initialized {
 		t.Fatal("aquarium did not initialize")
 	}
@@ -653,8 +655,8 @@ func TestScreensaverAquariumFishAndFeeding(t *testing.T) {
 		}
 		speciesSeen[f.Species] = true
 	}
-	if len(speciesSeen) < len(screensaverFishSpeciesTable) {
-		t.Fatalf("expected %d fish species, saw %d", len(screensaverFishSpeciesTable), len(speciesSeen))
+	if len(speciesSeen) < len(cosmos.AquariumFishSpeciesTable) {
+		t.Fatalf("expected %d fish species, saw %d", len(cosmos.AquariumFishSpeciesTable), len(speciesSeen))
 	}
 	startX, startY := aq.Fish[0].X, aq.Fish[0].Y
 	tt.Advance(1400 * time.Millisecond)
@@ -697,29 +699,29 @@ func TestScreensaverAquariumFishAndFeeding(t *testing.T) {
 	if aq.Fish[0].Eaten <= firstEaten {
 		t.Fatalf("second feeding did not grow the fish further: %d -> %d", firstEaten, aq.Fish[0].Eaten)
 	}
-	if !a.subsystems.screensaver.open {
+	if !a.shell().Screensaver.Open {
 		t.Fatal("feeding unexpectedly exited screensaver")
 	}
 
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.subsystems.screensaver.open {
+	if a.shell().Screensaver.Open {
 		t.Fatal("Esc did not exit screensaver")
 	}
 }
 
 func TestScreensaverAquariumFreezesWithReducedMotion(t *testing.T) {
 	a := newEmptyFluidTestApp("en", 1, true, kit.MotionOff)
-	a.subsystems.onboarding.seedOverride = 42
-	a.subsystems.screensaver.clockOverride = "23:45"
-	a.startScreensaver()
+	a.shell().Onboarding.SeedOverride = 42
+	a.shell().Screensaver.ClockOverride = "23:45"
+	a.shell().StartScreensaver()
 
 	tt := newTester(t, a)
 	tt.SetSize(1120, 720)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tt.Frame()
 
-	aq := &a.subsystems.screensaver.aquarium
+	aq := &a.shell().Screensaver.Aquarium
 	if !aq.Initialized {
 		t.Fatal("aquarium did not initialize")
 	}
@@ -734,27 +736,27 @@ func TestScreensaverAquariumFreezesWithReducedMotion(t *testing.T) {
 	if got := activeScreensaverPellets(a); got != 0 {
 		t.Fatalf("Reduce Motion click dropped %d pellets", got)
 	}
-	if !a.subsystems.screensaver.open {
+	if !a.shell().Screensaver.Open {
 		t.Fatal("Reduce Motion click exited screensaver")
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.subsystems.screensaver.open {
+	if a.shell().Screensaver.Open {
 		t.Fatal("Esc did not exit screensaver")
 	}
 }
 
 func TestScreensaverHiddenAndMinimizedStopsFrames(t *testing.T) {
 	a := newEmptyFluidTestApp("en", 1, true, kit.MotionSnappy)
-	a.subsystems.onboarding.seedOverride = 42
-	a.startScreensaver()
+	a.shell().Onboarding.SeedOverride = 42
+	a.shell().StartScreensaver()
 
 	tt := newTester(t, a)
 	tt.SetSize(1120, 720)
 	tt.Frame()
 	tt.Advance(120 * time.Millisecond)
 	tt.Frame()
-	ftRunning := a.subsystems.screensaver.fluid.flowTime
+	ftRunning := a.shell().Screensaver.Fluid.FlowTime
 	if ftRunning <= 4.2 {
 		t.Fatalf("expected active screensaver flowTime to advance, got %v", ftRunning)
 	}
@@ -762,38 +764,38 @@ func TestScreensaverHiddenAndMinimizedStopsFrames(t *testing.T) {
 	tt.SetWindowHidden(true)
 	tt.Advance(500 * time.Millisecond)
 	tt.Frame()
-	if a.subsystems.screensaver.fluid.flowTime != ftRunning {
-		t.Fatalf("expected hidden window to freeze flowTime at %v, got %v", ftRunning, a.subsystems.screensaver.fluid.flowTime)
+	if a.shell().Screensaver.Fluid.FlowTime != ftRunning {
+		t.Fatalf("expected hidden window to freeze flowTime at %v, got %v", ftRunning, a.shell().Screensaver.Fluid.FlowTime)
 	}
 
 	tt.SetWindowHidden(false)
 	tt.Advance(120 * time.Millisecond)
 	tt.Frame()
-	if a.subsystems.screensaver.fluid.flowTime <= ftRunning {
-		t.Fatalf("expected visible window to resume flowTime after %v, got %v", ftRunning, a.subsystems.screensaver.fluid.flowTime)
+	if a.shell().Screensaver.Fluid.FlowTime <= ftRunning {
+		t.Fatalf("expected visible window to resume flowTime after %v, got %v", ftRunning, a.shell().Screensaver.Fluid.FlowTime)
 	}
 
-	ftBeforeMin := a.subsystems.screensaver.fluid.flowTime
+	ftBeforeMin := a.shell().Screensaver.Fluid.FlowTime
 	a.winLifecycle.windowMinimized = true
 	tt.Frame()
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
-	if a.subsystems.screensaver.fluid.flowTime != ftBeforeMin {
-		t.Fatalf("expected minimized window to freeze flowTime at %v, got %v", ftBeforeMin, a.subsystems.screensaver.fluid.flowTime)
+	if a.shell().Screensaver.Fluid.FlowTime != ftBeforeMin {
+		t.Fatalf("expected minimized window to freeze flowTime at %v, got %v", ftBeforeMin, a.shell().Screensaver.Fluid.FlowTime)
 	}
 	a.winLifecycle.windowMinimized = false
 	tt.Frame()
 	tt.Advance(120 * time.Millisecond)
 	tt.Frame()
-	if a.subsystems.screensaver.fluid.flowTime <= ftBeforeMin {
-		t.Fatalf("expected restored window to resume flowTime after %v, got %v", ftBeforeMin, a.subsystems.screensaver.fluid.flowTime)
+	if a.shell().Screensaver.Fluid.FlowTime <= ftBeforeMin {
+		t.Fatalf("expected restored window to resume flowTime after %v, got %v", ftBeforeMin, a.shell().Screensaver.Fluid.FlowTime)
 	}
 }
 
 func TestScreensaverApprovalCompletionAndDynamicMenus(t *testing.T) {
 	a := newEmptyFluidTestApp("en", 1, true, kit.MotionSnappy)
-	a.subsystems.onboarding.seedOverride = 42
-	a.subsystems.screensaver.clockOverride = "23:45"
+	a.shell().Onboarding.SeedOverride = 42
+	a.shell().Screensaver.ClockOverride = "23:45"
 	a.agent.index.Projects = []agentproto.Project{{ID: "p1", Name: "Kong", RootPath: "/tmp/kong"}}
 	a.agent.index.Sessions = []agentproto.Session{
 		{ID: "sess-idle", ProjectID: "p1", Title: "Idle", Status: "idle"},
@@ -801,7 +803,7 @@ func TestScreensaverApprovalCompletionAndDynamicMenus(t *testing.T) {
 	}
 	a.bindActivePaneToSession("sess-idle")
 
-	a.startScreensaver()
+	a.shell().StartScreensaver()
 	tt := newTester(t, a)
 	tt.SetSize(1120, 720)
 	tt.Frame()
@@ -831,7 +833,7 @@ func TestScreensaverApprovalCompletionAndDynamicMenus(t *testing.T) {
 		t.Fatalf("expected 退出屏幕保护 in active zh-Hans trayPanelView: %v", trayZhTT.Texts())
 	}
 	click(t, trayZhTT, "退出屏幕保护")
-	if a.subsystems.screensaver.open {
+	if a.shell().Screensaver.Open {
 		t.Fatal("clicking 退出屏幕保护 in trayPanelView did not exit screensaver")
 	}
 
@@ -839,13 +841,13 @@ func TestScreensaverApprovalCompletionAndDynamicMenus(t *testing.T) {
 	a.setLanguage("en")
 	tt.Advance(260 * time.Millisecond)
 	tt.Frame()
-	a.startScreensaver()
+	a.shell().StartScreensaver()
 	tt.Frame()
 	tt.Advance(180 * time.Millisecond)
 	tt.Frame()
 	click(t, tt, "2 approvals waiting — click to review")
 	tt.Frame()
-	if a.subsystems.screensaver.open {
+	if a.shell().Screensaver.Open {
 		t.Fatal("clicking approval card did not close screensaver")
 	}
 	wl := a.ensureLayout()
@@ -860,14 +862,14 @@ func TestScreensaverApprovalCompletionAndDynamicMenus(t *testing.T) {
 	}
 	tt.Advance(260 * time.Millisecond)
 	tt.Frame()
-	a.startScreensaver()
+	a.shell().StartScreensaver()
 	tt.Frame()
 	a.agent.index.Sessions[0].Status = "idle"
 	tt.Frame()
 	if !tt.HasText("All sessions completed") {
 		t.Fatalf("expected completion HUD label in en, got: %v", tt.Texts())
 	}
-	if !a.subsystems.screensaver.fluid.hasActiveWaves(tt.Now()) {
+	if !a.shell().Screensaver.Fluid.HasActiveWaves(tt.Now()) {
 		t.Fatal("expected completion transition to emit wave ripple")
 	}
 	a.setLanguage("zh-Hans")
@@ -879,30 +881,31 @@ func TestScreensaverApprovalCompletionAndDynamicMenus(t *testing.T) {
 
 func TestScreensaverAntiMistouchDragbarAndFullscreen(t *testing.T) {
 	a := newEmptyFluidTestApp("en", 1, true, kit.MotionSnappy)
-	a.subsystems.screensaver.clockOverride = "23:45"
+	a.shell().Screensaver.ClockOverride = "23:45"
 	tt := newTester(t, a)
 	tt.SetSize(1120, 720)
 	tt.Frame()
 
-	a.startScreensaverAt(tt.Now())
+	a.shell().StartScreensaver()
+	a.shell().Screensaver.OpenedAt = tt.Now()
 	tt.Advance(40 * time.Millisecond)
 	tt.Frame()
 
 	// Click within 150ms grace period is absorbed without waking.
 	tt.ClickAt(500, 400)
 	tt.Frame()
-	if !a.subsystems.screensaver.open {
+	if !a.shell().Screensaver.Open {
 		t.Fatal("click inside 150ms anti-mistouch guard unexpectedly exited screensaver")
 	}
 
 	// Bare modifier keys and early repeats do not exit.
-	if !a.handleScreensaverInput(nil, false, ui.InputEvent{Kind: ui.InputKeyDown, Code: ui.CodeShiftLeft, Mods: ui.Shift, Time: tt.Now()}) || !a.subsystems.screensaver.open {
+	if !a.shell().HandleScreensaverInput(nil, false, ui.InputEvent{Kind: ui.InputKeyDown, Code: ui.CodeShiftLeft, Mods: ui.Shift, Time: tt.Now()}) || !a.shell().Screensaver.Open {
 		t.Fatal("bare Shift key unexpectedly exited screensaver")
 	}
-	if !a.handleScreensaverInput(nil, false, ui.InputEvent{Kind: ui.InputKeyDown, Code: ui.CodeSuperLeft, Mods: ui.Super, Time: tt.Now()}) || !a.subsystems.screensaver.open {
+	if !a.shell().HandleScreensaverInput(nil, false, ui.InputEvent{Kind: ui.InputKeyDown, Code: ui.CodeSuperLeft, Mods: ui.Super, Time: tt.Now()}) || !a.shell().Screensaver.Open {
 		t.Fatal("bare Command key unexpectedly exited screensaver")
 	}
-	if !a.handleScreensaverInput(nil, false, ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyS, Mods: ui.Ctrl | ui.Super, Repeat: true, Time: tt.Now()}) || !a.subsystems.screensaver.open {
+	if !a.shell().HandleScreensaverInput(nil, false, ui.InputEvent{Kind: ui.InputKeyDown, Key: ui.KeyS, Mods: ui.Ctrl | ui.Super, Repeat: true, Time: tt.Now()}) || !a.shell().Screensaver.Open {
 		t.Fatal("early key repeat unexpectedly exited screensaver")
 	}
 
@@ -912,27 +915,27 @@ func TestScreensaverAntiMistouchDragbarAndFullscreen(t *testing.T) {
 	// Top dragbar area allows window drag without exiting screensaver.
 	tt.ClickAt(600, 18)
 	tt.Frame()
-	if !a.subsystems.screensaver.open {
+	if !a.shell().Screensaver.Open {
 		t.Fatal("clicking top dragbar region unexpectedly exited screensaver")
 	}
 
 	// Fullscreen shortcut toggles fullscreen while staying in screensaver.
 	tt.Key(ui.Ctrl|ui.Super, ui.KeyF)
 	tt.Frame()
-	if !a.winLifecycle.fullScreen || !a.subsystems.screensaver.open {
-		t.Fatalf("Ctrl+Cmd+F should toggle fullscreen inside screensaver: fullScreen=%v open=%v", a.winLifecycle.fullScreen, a.subsystems.screensaver.open)
+	if !a.winLifecycle.fullScreen || !a.shell().Screensaver.Open {
+		t.Fatalf("Ctrl+Cmd+F should toggle fullscreen inside screensaver: fullScreen=%v open=%v", a.winLifecycle.fullScreen, a.shell().Screensaver.Open)
 	}
 	tt.Key(ui.Ctrl|ui.Super, ui.KeyF)
 	tt.Frame()
-	if a.winLifecycle.fullScreen || !a.subsystems.screensaver.open {
-		t.Fatalf("second Ctrl+Cmd+F should exit fullscreen while staying in screensaver: fullScreen=%v open=%v", a.winLifecycle.fullScreen, a.subsystems.screensaver.open)
+	if a.winLifecycle.fullScreen || !a.shell().Screensaver.Open {
+		t.Fatalf("second Ctrl+Cmd+F should exit fullscreen while staying in screensaver: fullScreen=%v open=%v", a.winLifecycle.fullScreen, a.shell().Screensaver.Open)
 	}
 
 	// A deliberate backdrop click feeds the fish and keeps the screensaver open.
 	before := activeScreensaverPellets(a)
 	tt.ClickAt(500, 400)
 	tt.Frame()
-	if !a.subsystems.screensaver.open {
+	if !a.shell().Screensaver.Open {
 		t.Fatal("deliberate backdrop click exited screensaver")
 	}
 	if got := activeScreensaverPellets(a); got <= before {
@@ -942,7 +945,7 @@ func TestScreensaverAntiMistouchDragbarAndFullscreen(t *testing.T) {
 	// Esc is the only key that leaves.
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.subsystems.screensaver.open {
+	if a.shell().Screensaver.Open {
 		t.Fatal("Esc did not exit screensaver")
 	}
 }

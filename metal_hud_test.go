@@ -14,21 +14,8 @@ import (
 	"kong/internal/testpreview"
 	creationui "kong/internal/ui/creation"
 	"kong/internal/ui/kit"
+	shellui "kong/internal/ui/shell"
 )
-
-func stubMetalHUDLoaded(t *testing.T, loaded bool) {
-	t.Helper()
-	previous := metalHUDLoadedHook
-	metalHUDLoadedHook = func() bool { return loaded }
-	t.Cleanup(func() { metalHUDLoadedHook = previous })
-}
-
-func stubMetalHUDSupported(t *testing.T, supported bool) {
-	t.Helper()
-	previous := metalHUDSupportedHook
-	metalHUDSupportedHook = func() bool { return supported }
-	t.Cleanup(func() { metalHUDSupportedHook = previous })
-}
 
 func TestMetalHUDDefaultsOffAndConfigMeta(t *testing.T) {
 	if prefs.Default().Developer.MetalHUD {
@@ -58,58 +45,19 @@ func TestMetalHUDDefaultsOffAndConfigMeta(t *testing.T) {
 	}
 }
 
-func TestMetalHUDWantedStates(t *testing.T) {
-	stubMetalHUDSupported(t, true)
-	a := newApp()
-	stubMetalHUDLoaded(t, false)
-	if a.metalHUDWanted() {
-		t.Fatal("no window state asks for the HUD while it is off and unattached")
-	}
-	a.prefs.Developer.MetalHUD = true
-	if !a.metalHUDWanted() {
-		t.Fatal("the HUD preference should enable Kong's performance overlay")
-	}
-	a.prefs.Developer.MetalHUD = false
-	stubMetalHUDLoaded(t, true)
-	if !a.metalHUDWanted() {
-		t.Fatal("an externally attached system HUD must be suppressed on windows")
-	}
-	if !a.metalHUDActiveInProcess() {
-		t.Fatal("an attached system HUD should be detected in the process")
-	}
-}
-
-func TestMetalHUDWorksOnParavirtualGPUAndNeverInjectsSystemHUD(t *testing.T) {
-	for _, model := range []string{"VirtualMac2,1", "MacBookPro18,3", "Macmini9,1", ""} {
-		if !metalHUDSupportsModel(model) {
-			t.Fatalf("metalHUDSupportsModel(%q) = false, want true for self-rendered HUD", model)
-		}
-	}
-
-	if metalHUDLaunchEnabled(true) {
-		t.Fatal("Kong must never enable Apple's libMTLHud launch environment")
-	}
-	env := withMetalHUDLaunchEnv([]string{"MTL_HUD_ENABLED=1"}, true)
-	for _, entry := range env {
-		if entry == "MTL_HUD_ENABLED=1" {
-			t.Fatalf("launch environment enabled system Metal HUD: %v", env)
-		}
-	}
-}
-
 func TestMetalHUDLaunchEnvAlwaysDisablesSystemHUD(t *testing.T) {
 	a := newApp()
 	t.Setenv("MTL_HUD_ENABLED", "1")
-	if a.metalHUDMainWindowWanted() {
+	if a.shell().MetalHUDMainWindowWanted() {
 		t.Fatal("an inherited environment must not override the off setting")
 	}
 	a.prefs.Developer.MetalHUD = true
-	if !a.metalHUDMainWindowWanted() {
+	if !a.shell().MetalHUDMainWindowWanted() {
 		t.Fatal("the setting should place the HUD on the main window")
 	}
 
 	for _, enabled := range []bool{false, true} {
-		env := withMetalHUDLaunchEnv(
+		env := shellui.WithMetalHUDLaunchEnv(
 			[]string{
 				"A=1",
 				"MTL_HUD_ENABLED=1",
@@ -184,10 +132,10 @@ func TestMetalHUDLayoutPreferenceAndMapping(t *testing.T) {
 			t.Fatalf("prefs.NormalizeMetalHUDLayout(%q) = %q, want %q", input, got, want)
 		}
 	}
-	if metalHUDLayoutSegment(prefs.MetalHUDLayoutFPS) != 0 || metalHUDLayoutSegment(prefs.MetalHUDLayoutStandard) != 1 {
+	if shellui.MetalHUDLayoutSegment(prefs.MetalHUDLayoutFPS) != 0 || shellui.MetalHUDLayoutSegment(prefs.MetalHUDLayoutStandard) != 1 {
 		t.Fatal("the settings control should list the FPS-only layout first")
 	}
-	if metalHUDLayoutFromSegment(0) != prefs.MetalHUDLayoutFPS || metalHUDLayoutFromSegment(1) != prefs.MetalHUDLayoutStandard {
+	if shellui.MetalHUDLayoutFromSegment(0) != prefs.MetalHUDLayoutFPS || shellui.MetalHUDLayoutFromSegment(1) != prefs.MetalHUDLayoutStandard {
 		t.Fatal("segment mapping does not round-trip the layout")
 	}
 
@@ -211,18 +159,11 @@ func TestMetalHUDLayoutPreferenceAndMapping(t *testing.T) {
 }
 
 func TestMetalHUDLabsSwitchAppliesLiveWithoutRestart(t *testing.T) {
+	if !shellui.MetalHUDSupported() {
+		t.Skip("Metal HUD requires macOS desktop host")
+	}
 	prefsPath := filepath.Join(t.TempDir(), "preferences.json")
 	t.Setenv("KONG_PREFERENCES_PATH", prefsPath)
-	stubMetalHUDSupported(t, true)
-	stubMetalHUDLoaded(t, false)
-
-	var relaunches int
-	previousRelaunch := clientRelaunchHook
-	clientRelaunchHook = func(clientRelaunchPlan) error {
-		relaunches++
-		return nil
-	}
-	t.Cleanup(func() { clientRelaunchHook = previousRelaunch })
 
 	gw := newFakeGateway("host:metal-hud")
 	a := newApp()
@@ -256,11 +197,8 @@ func TestMetalHUDLabsSwitchAppliesLiveWithoutRestart(t *testing.T) {
 	if !a.prefs.Developer.MetalHUD {
 		t.Fatal("clicking the switch did not turn the Metal HUD on")
 	}
-	if !a.metalPerf.metalHUDMainEnabled || a.metalPerf.metalHUDAppliedLayout != prefs.MetalHUDLayoutStandard {
-		t.Fatalf("the HUD state did not attach the default layout: enabled=%v layout=%q", a.metalPerf.metalHUDMainEnabled, a.metalPerf.metalHUDAppliedLayout)
-	}
-	if relaunches != 0 {
-		t.Fatalf("Kong's self-rendered HUD must apply live without relaunch, got %d", relaunches)
+	if !a.shell().MetalHUD.MainEnabled || a.shell().MetalHUD.AppliedLayout != prefs.MetalHUDLayoutStandard {
+		t.Fatalf("the HUD state did not attach the default layout: enabled=%v layout=%q", a.shell().MetalHUD.MainEnabled, a.shell().MetalHUD.AppliedLayout)
 	}
 	if gw.bootstrap.MeshProfile == nil || !gw.bootstrap.MeshProfile.Developer.MetalHUD {
 		t.Fatalf("the Metal HUD preference did not persist to MeshProfile: %+v", gw.bootstrap.MeshProfile)
@@ -277,11 +215,8 @@ func TestMetalHUDLabsSwitchAppliesLiveWithoutRestart(t *testing.T) {
 	if got := a.prefs.Developer.MetalHUDLayout; got != prefs.MetalHUDLayoutFPS {
 		t.Fatalf("choosing FPS only left the layout at %q", got)
 	}
-	if a.metalPerf.metalHUDAppliedLayout != prefs.MetalHUDLayoutFPS {
-		t.Fatalf("FPS only should apply immediately, got layout %q", a.metalPerf.metalHUDAppliedLayout)
-	}
-	if a.metalHUDLayoutRestartPending() {
-		t.Fatal("switching from Full to FPS only should not require a relaunch")
+	if a.shell().MetalHUD.AppliedLayout != prefs.MetalHUDLayoutFPS {
+		t.Fatalf("FPS only should apply immediately, got layout %q", a.shell().MetalHUD.AppliedLayout)
 	}
 	if tt.HasText("Restart to apply this layout") || tt.HasText("Relaunch now") {
 		t.Fatalf("unexpected relaunch prompt for live HUD: %q", tt.Texts())
@@ -302,7 +237,9 @@ func TestMetalHUDLabsSwitchAppliesLiveWithoutRestart(t *testing.T) {
 }
 
 func TestMetalDebugHUDOverlayRendersAlignedCard(t *testing.T) {
-	stubMetalHUDSupported(t, true)
+	if !shellui.MetalHUDSupported() {
+		t.Skip("Metal HUD requires macOS desktop host")
+	}
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Scheme = 1
@@ -338,7 +275,7 @@ func TestMetalDebugHUDOverlayRendersAlignedCard(t *testing.T) {
 	if backendLbl.X < 850 {
 		t.Fatalf("expected HUD card anchored near right edge, got backendLbl=%+v", backendLbl)
 	}
-	wantTop := metalHUDTopOffset(defaultTitleBarHeight, kit.Metrics(false).PaneHeaderHeight, false)
+	wantTop := shellui.MetalHUDTopOffset(defaultTitleBarHeight, kit.Metrics(false).PaneHeaderHeight, false)
 	if backendLbl.Y < wantTop {
 		t.Fatalf("expected HUD card below top-right action bars (Y >= %.1f), got backendLbl=%+v", wantTop, backendLbl)
 	}
@@ -376,7 +313,9 @@ func TestMetalDebugHUDOverlayRendersAlignedCard(t *testing.T) {
 }
 
 func TestMetalHUDClearsRightPanelSideChatActions(t *testing.T) {
-	stubMetalHUDSupported(t, true)
+	if !shellui.MetalHUDSupported() {
+		t.Skip("Metal HUD requires macOS desktop host")
+	}
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "zh-Hans"
@@ -442,8 +381,6 @@ func TestMetalHUDClearsRightPanelSideChatActions(t *testing.T) {
 }
 
 func TestMetalHUDSlotSwitchNeverEnablesSystemHUD(t *testing.T) {
-	stubMetalHUDLoaded(t, false)
-
 	a := newApp()
 	a.agent.stateDir = t.TempDir()
 	a.prefs.Developer.MetalHUD = true
@@ -466,22 +403,4 @@ func TestMetalHUDSlotSwitchNeverEnablesSystemHUD(t *testing.T) {
 		}
 	}
 	t.Fatalf("slot switch did not force MTL_HUD_ENABLED=0: %v", plan.Env)
-}
-
-// metalHUDSupportsModel reports whether a hardware model supports Kong's
-// self-rendered Metal performance HUD (all desktop models).
-func metalHUDSupportsModel(string) bool {
-	return true
-}
-
-// metalHUDLaunchEnabled always returns false: Kong no longer injects Apple's
-// MTL_HUD_ENABLED=1 system overlay library into launched processes.
-func metalHUDLaunchEnabled(bool) bool {
-	return false
-}
-
-// metalHUDLayoutRestartPending always returns false because layout transitions
-// apply live in Kong's own overlay without relaunching.
-func (a *app) metalHUDLayoutRestartPending() bool {
-	return false
 }

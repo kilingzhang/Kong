@@ -1,15 +1,65 @@
-package main
+package kit
 
 import (
-	"github.com/egoist/mygo/ui"
-	"kong/internal/ui/kit"
 	"math"
 	"time"
+
+	"github.com/egoist/mygo/ui"
 )
 
-func newPillWarpState() pillWarpState {
-	st := pillWarpState{initialized: true}
-	// Deterministic Mulberry32 seed matching Proposal D (Starship Warp Capsule).
+type pillWarpStar struct {
+	uX, uY float32
+	size   float32
+	layer  float32
+	hue    uint8
+	phase  float32
+	speed  float32
+}
+
+// PillWarpState holds animated state for a Starship Warp Capsule button.
+type PillWarpState struct {
+	initialized  bool
+	stars        [22]pillWarpStar
+	lastTick     time.Time
+	hovered      bool
+	pressed      bool
+	wasPressed   bool
+	highContr    bool
+	mx, my       float32
+	smx, smy     float32
+	energy       float32
+	phase        float32
+	warpOffset   float32
+	pressFlash   float32
+	holdElapsed  float32
+	holdCharge   float32
+	releaseBurst float32
+}
+
+// PillWarpOpts configures Starship Warp Capsule rendering on a pill button.
+type PillWarpOpts struct {
+	Palette       Palette
+	Radius        float32
+	GlassMaterial bool
+	Motion        MotionMode
+	HasRightBadge bool
+	DisableMotion bool
+}
+
+type pillWarpDrawCfg struct {
+	p             Palette
+	faceBase      ui.Color
+	primary       ui.Color
+	secondary     ui.Color
+	tertiary      ui.Color
+	warning       ui.Color
+	radius        float32
+	dark          bool
+	hasRightBadge bool
+}
+
+func newPillWarpState() PillWarpState {
+	st := PillWarpState{initialized: true}
 	seed := uint32('D') * 9973
 	nextRng := func() float32 {
 		seed += 0x6D2B79F5
@@ -70,13 +120,12 @@ func pillWarpHueColor(hue uint8, primary, secondary, tertiary, warning ui.Color)
 	}
 }
 
-// renderPillPixelKongIcon draws the crisp 7x7 square-pixel Kong Eclipsed Ring
-// emblem used inside Galactic New Session glass pill buttons.
-func renderPillPixelKongIcon(c *ui.Context, boxSize, iconSize float32, dark bool, p kit.Palette, st *pillWarpState, disableMotion bool) ui.Element {
-	primary, secondary, tertiary := kit.PixelAccents(dark, p)
+// RenderPillPixelKongIcon draws the 7x7 square-pixel Kong Eclipsed Ring emblem inside a warp pill.
+func RenderPillPixelKongIcon(c *ui.Context, boxSize, iconSize float32, dark bool, p Palette, st *PillWarpState, disableMotion bool) ui.Element {
+	primary, secondary, tertiary := PixelAccents(dark, p)
 	warning := p.Warning
 	if warning.A == 0 {
-		warning = kit.Colors(dark).Warning
+		warning = Colors(dark).Warning
 	}
 	return ui.Box(c).Size(boxSize, boxSize).Shrink(0).IgnoreInput(true).AccessHidden(true).Draw(func(pt *ui.Painter, box ui.Rect) {
 		var rows = [7]string{
@@ -141,57 +190,39 @@ func renderPillPixelKongIcon(c *ui.Context, boxSize, iconSize float32, dark bool
 	})
 }
 
-// attachPillStarshipWarp seals Proposal D (Starship Warp Capsule) inside an
-// interactive optical-rim pill button: idle renders a 0-FPS deterministic pixel
-// constellation, while hover/press wakes rightward discrete-pixel warp streaks,
-// cursor parallax, and an optical crystal specular glint painted over the cosmos.
-type pillWarpDrawCfg struct {
-	p             kit.Palette
-	faceBase      ui.Color
-	primary       ui.Color
-	secondary     ui.Color
-	tertiary      ui.Color
-	warning       ui.Color
-	radius        float32
-	dark          bool
-	hasRightBadge bool
-}
-
-func (a *app) attachPillStarshipWarp(btn ui.Element, c *ui.Context, p kit.Palette, radius float32, hasRightBadge, disableMotion bool) *pillWarpState {
+// AttachPillStarshipWarp binds the Starship Warp Capsule crystal/constellation visual layer onto btn.
+func AttachPillStarshipWarp(btn ui.Element, c *ui.Context, o PillWarpOpts) *PillWarpState {
 	t := c.Theme()
 	dark := t.Dark
-	glass := a.material == 0 && !c.Preferences().ReduceTransparency
-	primary, secondary, tertiary := kit.PixelAccents(dark, p)
-	warning := p.Warning
+	glass := o.GlassMaterial && !c.Preferences().ReduceTransparency
+	primary, secondary, tertiary := PixelAccents(dark, o.Palette)
+	warning := o.Palette.Warning
 	if warning.A == 0 {
-		warning = kit.Colors(dark).Warning
+		warning = Colors(dark).Warning
 	}
 	cfg := pillWarpDrawCfg{
-		p: p, faceBase: pillSurfaceBaseFace(t, p, glass, false),
+		p: o.Palette, faceBase: pillSurfaceBaseFace(t, o.Palette, glass, false),
 		primary: primary, secondary: secondary, tertiary: tertiary, warning: warning,
-		radius: radius, dark: dark, hasRightBadge: hasRightBadge,
+		radius: o.Radius, dark: dark, hasRightBadge: o.HasRightBadge,
 	}
-	mode := kit.MotionMode(a.motion)
 
 	st := ui.Local(btn, "pill-warp", newPillWarpState)
 	if !st.initialized {
 		*st = newPillWarpState()
 	}
-	syncPillWarpPointerState(btn, st, c.Preferences().HighContrast, disableMotion)
+	syncPillWarpPointerState(btn, st, c.Preferences().HighContrast, o.DisableMotion)
 
 	btn.Draw(func(pt *ui.Painter, box ui.Rect) {
 		if box.W < 24 || box.H < 16 {
 			return
 		}
-		stepPillWarpMotion(pt, box, st, mode, disableMotion)
+		stepPillWarpMotion(pt, box, st, o.Motion, o.DisableMotion)
 		inner := ui.Rect{X: box.X + 0.5, Y: box.Y + 0.5, W: max(0, box.W-1), H: max(0, box.H-1)}
-		innerRad := max(0, radius-0.5)
+		innerRad := max(0, o.Radius-0.5)
 		pxShift, pyShift := st.smx*5.5, st.smy*2.5
 		pt.Clip(inner, innerRad, func() {
-			od := max(st.holdCharge, st.releaseBurst*0.72)
 			drawPillWarpNebulaAndLattice(pt, box, inner, innerRad, st, cfg, pxShift)
 			drawPillWarpStarStreaks(pt, box, inner, st, cfg, pxShift, pyShift)
-			_ = od
 		})
 	})
 
@@ -202,7 +233,7 @@ func (a *app) attachPillStarshipWarp(btn ui.Element, c *ui.Context, p kit.Palett
 	return st
 }
 
-func syncPillWarpPointerState(btn ui.Element, st *pillWarpState, highContrast, disableMotion bool) {
+func syncPillWarpPointerState(btn ui.Element, st *PillWarpState, highContrast, disableMotion bool) {
 	hovered := btn.Hovered()
 	pressed := btn.Pressed()
 	st.highContr = highContrast
@@ -228,99 +259,97 @@ func syncPillWarpPointerState(btn ui.Element, st *pillWarpState, highContrast, d
 	st.hovered, st.pressed, st.wasPressed = hovered, pressed, pressed
 }
 
-func stepPillWarpMotion(pt *ui.Painter, box ui.Rect, st *pillWarpState, mode kit.MotionMode, disableMotion bool) {
+func stepPillWarpMotion(pt *ui.Painter, box ui.Rect, st *PillWarpState, mode MotionMode, disableMotion bool) {
+	if disableMotion {
+		return
+	}
 	now := pt.Now()
-	if !disableMotion {
-		var dt float64
-		if st.lastTick.IsZero() {
-			if st.hovered || st.pressed || st.pressFlash > 0.01 {
-				dt = 1.0 / 60.0
-				st.lastTick = now
-			}
-		} else {
-			dt = now.Sub(st.lastTick).Seconds()
+	var dt float64
+	if st.lastTick.IsZero() {
+		if st.hovered || st.pressed || st.pressFlash > 0.01 {
+			dt = 1.0 / 60.0
 			st.lastTick = now
-			if dt <= 0 {
-				dt = 1.0 / 60.0
-			} else if dt > 0.05 {
-				dt = 0.05
-			}
 		}
-		if dt > 0 {
-			targetEnergy := float32(0)
-			eRate := float32(4.2)
-			if st.hovered || st.pressed {
-				targetEnergy = 1.0
-				eRate = 9.0
-			}
-			stepE := min(float32(1), float32(dt)*eRate)
-			st.energy += (targetEnergy - st.energy) * stepE
-			if math.Abs(float64(targetEnergy-st.energy)) < 0.005 {
-				st.energy = targetEnergy
-			}
+	} else {
+		dt = now.Sub(st.lastTick).Seconds()
+		st.lastTick = now
+		if dt <= 0 {
+			dt = 1.0 / 60.0
+		} else if dt > 0.05 {
+			dt = 0.05
+		}
+	}
+	if dt > 0 {
+		targetEnergy := float32(0)
+		eRate := float32(4.2)
+		if st.hovered || st.pressed {
+			targetEnergy = 1.0
+			eRate = 9.0
+		}
+		stepE := min(float32(1), float32(dt)*eRate)
+		st.energy += (targetEnergy - st.energy) * stepE
+		if math.Abs(float64(targetEnergy-st.energy)) < 0.005 {
+			st.energy = targetEnergy
+		}
 
-			targetMx, targetMy := float32(0), float32(0)
-			if st.hovered && box.W > 0 && box.H > 0 {
-				targetMx = clamp01f(st.mx/box.W)*2 - 1
-				targetMy = clamp01f(st.my/box.H)*2 - 1
+		targetMx, targetMy := float32(0), float32(0)
+		if st.hovered && box.W > 0 && box.H > 0 {
+			targetMx = clamp01f(st.mx/box.W)*2 - 1
+			targetMy = clamp01f(st.my/box.H)*2 - 1
+		}
+		stepM := min(float32(1), float32(dt)*10.0)
+		st.smx += (targetMx - st.smx) * stepM
+		st.smy += (targetMy - st.smy) * stepM
+		if !st.hovered {
+			if math.Abs(float64(st.smx)) < 0.004 {
+				st.smx = 0
 			}
-			stepM := min(float32(1), float32(dt)*10.0)
-			st.smx += (targetMx - st.smx) * stepM
-			st.smy += (targetMy - st.smy) * stepM
-			if !st.hovered {
-				if math.Abs(float64(st.smx)) < 0.004 {
-					st.smx = 0
-				}
-				if math.Abs(float64(st.smy)) < 0.004 {
-					st.smy = 0
-				}
-			}
-
-			st.pressFlash = max(float32(0), st.pressFlash-float32(dt)*2.4)
-			if st.pressed {
-				st.holdElapsed += float32(dt)
-				// Asymmetric hold charge: wait 60ms so quick clicks stay snappy, then ramp linearly to 1.0 at 820ms.
-				st.holdCharge = clamp01f((st.holdElapsed - 0.06) / 0.76)
-			} else {
-				st.holdElapsed = 0
-				st.holdCharge = max(float32(0), st.holdCharge-float32(dt)*8.5)
-			}
-			st.releaseBurst = max(float32(0), st.releaseBurst-float32(dt)*2.8)
-			boost := max(st.holdCharge, st.releaseBurst*0.75)
-			if st.energy > 0.005 || boost > 0.005 {
-				mScale := float32(1.0)
-				switch mode {
-				case kit.MotionNatural:
-					mScale = 0.85
-				case kit.MotionSnappy:
-					mScale = 1.08
-				case kit.MotionOverdrive:
-					mScale = 1.28
-				}
-				accel := boost * (0.35 + 0.65*boost)
-				st.phase += float32(dt) * (0.75 + 0.55*st.energy + 2.8*boost) * mScale
-				st.warpOffset += float32(dt) * (14 + 82*st.energy + 420*accel) * mScale
+			if math.Abs(float64(st.smy)) < 0.004 {
+				st.smy = 0
 			}
 		}
 
-		awake := st.hovered || st.pressed || st.energy > 0.005 ||
-			st.holdCharge > 0.005 || st.releaseBurst > 0.005 ||
-			math.Abs(float64(st.smx)) > 0.004 || math.Abs(float64(st.smy)) > 0.004 ||
-			st.pressFlash > 0.01
-		if awake {
-			pt.AnimationFrame()
+		st.pressFlash = max(float32(0), st.pressFlash-float32(dt)*2.4)
+		if st.pressed {
+			st.holdElapsed += float32(dt)
+			st.holdCharge = clamp01f((st.holdElapsed - 0.06) / 0.76)
 		} else {
-			st.lastTick = time.Time{}
+			st.holdElapsed = 0
+			st.holdCharge = max(float32(0), st.holdCharge-float32(dt)*8.5)
+		}
+		st.releaseBurst = max(float32(0), st.releaseBurst-float32(dt)*2.8)
+		boost := max(st.holdCharge, st.releaseBurst*0.75)
+		if st.energy > 0.005 || boost > 0.005 {
+			mScale := float32(1.0)
+			switch mode {
+			case MotionNatural:
+				mScale = 0.85
+			case MotionSnappy:
+				mScale = 1.08
+			case MotionOverdrive:
+				mScale = 1.28
+			}
+			accel := boost * (0.35 + 0.65*boost)
+			st.phase += float32(dt) * (0.75 + 0.55*st.energy + 2.8*boost) * mScale
+			st.warpOffset += float32(dt) * (14 + 82*st.energy + 420*accel) * mScale
 		}
 	}
 
+	awake := st.hovered || st.pressed || st.energy > 0.005 ||
+		st.holdCharge > 0.005 || st.releaseBurst > 0.005 ||
+		math.Abs(float64(st.smx)) > 0.004 || math.Abs(float64(st.smy)) > 0.004 ||
+		st.pressFlash > 0.01
+	if awake {
+		pt.AnimationFrame()
+	} else {
+		st.lastTick = time.Time{}
+	}
 }
 
-func drawPillWarpNebulaAndLattice(pt *ui.Painter, box, inner ui.Rect, innerRad float32, st *pillWarpState, cfg pillWarpDrawCfg, pxShift float32) {
+func drawPillWarpNebulaAndLattice(pt *ui.Painter, box, inner ui.Rect, innerRad float32, st *PillWarpState, cfg pillWarpDrawCfg, pxShift float32) {
 	p, secondary, tertiary := cfg.p, cfg.secondary, cfg.tertiary
 	dark, hasRightBadge := cfg.dark, cfg.hasRightBadge
 	od := max(st.holdCharge, st.releaseBurst*0.72)
-	// 1. Subtle pixel-matrix lattice inside the glass (scrolls during overdrive).
 	if !st.highContr {
 		gridShift := float32(0)
 		latAlpha := float32(0.032)
@@ -346,7 +375,6 @@ func drawPillWarpNebulaAndLattice(pt *ui.Painter, box, inner ui.Rect, innerRad f
 		pt.Fill(ui.Rect{X: box.X, Y: box.Y + midY, W: box.W, H: 1}, latticeCol, 0)
 	}
 
-	// 2. Soft Violet/Cyan nebula underglow & overdrive core shockwave rings in glass cavity.
 	nebulaCx := float32(0.66)
 	if hasRightBadge {
 		nebulaCx = 0.60
@@ -425,14 +453,12 @@ func drawPillWarpNebulaAndLattice(pt *ui.Painter, box, inner ui.Rect, innerRad f
 			}, tertiary.Mix(ui.Hex("#ffffff"), 0.80).Alpha(sparkA), 0)
 		}
 	}
-
 }
 
-func drawPillWarpStarStreaks(pt *ui.Painter, box, inner ui.Rect, st *pillWarpState, cfg pillWarpDrawCfg, pxShift, pyShift float32) {
+func drawPillWarpStarStreaks(pt *ui.Painter, box, inner ui.Rect, st *PillWarpState, cfg pillWarpDrawCfg, pxShift, pyShift float32) {
 	faceBase, primary, secondary, tertiary, warning := cfg.faceBase, cfg.primary, cfg.secondary, cfg.tertiary, cfg.warning
 	dark, hasRightBadge := cfg.dark, cfg.hasRightBadge
 	od := max(st.holdCharge, st.releaseBurst*0.72)
-	// 3. Deterministic 2pt/3pt square pixel stars & rightward warp streaks.
 	xMin := float32(14)
 	spanW := max(float32(28), box.W-28)
 	if hasRightBadge && box.W > 76 {
@@ -504,7 +530,6 @@ func drawPillWarpStarStreaks(pt *ui.Painter, box, inner ui.Rect, st *pillWarpSta
 		}
 	}
 
-	// 4. Gentle text-zone legibility scrim during active warp & overdrive.
 	if !st.highContr && ((hasRightBadge && box.W > 130) || (od > 0.08 && box.W > 96)) {
 		scrimCol := faceBase
 		scrimCol.A = 255
@@ -537,7 +562,7 @@ func drawPillWarpStarStreaks(pt *ui.Painter, box, inner ui.Rect, st *pillWarpSta
 	}
 }
 
-func drawPillWarpSpecularOver(pt *ui.Painter, box ui.Rect, st *pillWarpState, cfg pillWarpDrawCfg) {
+func drawPillWarpSpecularOver(pt *ui.Painter, box ui.Rect, st *PillWarpState, cfg pillWarpDrawCfg) {
 	primary, secondary, tertiary, radius, dark := cfg.primary, cfg.secondary, cfg.tertiary, cfg.radius, cfg.dark
 	if box.W < 24 || box.H < 16 {
 		return
@@ -552,7 +577,6 @@ func drawPillWarpSpecularOver(pt *ui.Painter, box ui.Rect, st *pillWarpState, cf
 	pt.Clip(inner, innerRad, func() {
 		od := max(st.holdCharge, st.releaseBurst*0.75)
 
-		// Optical crystal specular glint band tracking pointer & surging on press/overdrive.
 		sheenAlpha := float32(0.10 + 0.12*st.energy + 0.16*st.pressFlash + 0.08*od)
 		if dark {
 			sheenAlpha = 0.032 + 0.052*st.energy + 0.14*st.pressFlash + 0.12*od
@@ -577,7 +601,6 @@ func drawPillWarpSpecularOver(pt *ui.Painter, box ui.Rect, st *pillWarpState, cf
 			},
 		}, 0)
 
-		// Secondary repeating prism sweep across crystal lens during overdrive.
 		if od > 0.05 && !st.highContr {
 			sweepPos := pillMod32(st.phase*1.35, 1.0)
 			sweepW := float32(54)
@@ -605,7 +628,6 @@ func drawPillWarpSpecularOver(pt *ui.Painter, box ui.Rect, st *pillWarpState, cf
 			}, 0)
 		}
 
-		// Upper 1pt specular crest & bottom 0.75pt bounce rim above the cosmos layer.
 		crestInset := min(box.W*0.18, max(float32(8), radius*0.55))
 		topA := float32(0.88 + 0.10*st.energy)
 		botA := float32(0.45 + 0.12*st.energy)

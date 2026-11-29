@@ -32,7 +32,7 @@ func (a *app) renderLeafBlock(c *ui.Context, spec leafPaneRenderSpec, blk *UIBlo
 	isTiled := layer.Kind == layerKindTiled
 
 	leaf := ui.Column(c.Key("leaf-" + blk.ID)).Bind(&blk.leafHandle).Fill()
-	a.trackLayoutGuide(a.blockTitle(tx, blk), &blk.leafHandle)
+	a.shell().TrackLayoutGuide(a.blockTitle(tx, blk), &blk.leafHandle)
 	if b := blk.leafHandle.Bounds(c); b.W > 0 {
 		blk.lastBounds = b
 	}

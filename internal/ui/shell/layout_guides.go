@@ -1,4 +1,4 @@
-package main
+package shell
 
 import (
 	"fmt"
@@ -10,36 +10,34 @@ import (
 	"kong/internal/ui/kit"
 )
 
-// layoutGuidesShortcutID is the rebindable shortcut that toggles the layout
-// guides, so the hint in the HUD follows the user's own binding.
 const layoutGuidesShortcutID = "client.layout_guides.toggle"
 
-// layoutGuideTarget is one region the guides outline by name: a pane, the
-// sidebar, or another surface a layout question usually names.
 type layoutGuideTarget struct {
 	label  string
 	handle *ui.Handle
 }
 
-type layoutGuidesState struct {
+// LayoutGuidesState holds registered layout guide regions for the current frame.
+type LayoutGuidesState struct {
 	targets []layoutGuideTarget
-	sidebar ui.Handle
+	Sidebar ui.Handle
 	hover   int
 }
 
-func (a *app) layoutGuidesOn() bool {
-	return a.prefs.Developer.LayoutGuides
+// LayoutGuidesOn reports whether the developer layout guides overlay is enabled.
+func (ctrl *Controller) LayoutGuidesOn() bool {
+	return ctrl.host.Prefs().Developer.LayoutGuides
 }
 
-// beginLayoutGuides starts a frame's list of named targets; the view
-// registers them as it builds, so closing panes never leave stale regions.
-func (a *app) beginLayoutGuides() {
-	a.subsystems.layoutGuides.targets = a.subsystems.layoutGuides.targets[:0]
-	a.subsystems.layoutGuides.hover = -1
+// BeginLayoutGuides clears the previous frame's layout guide regions.
+func (ctrl *Controller) BeginLayoutGuides() {
+	ctrl.LayoutGuides.targets = ctrl.LayoutGuides.targets[:0]
+	ctrl.LayoutGuides.hover = -1
 }
 
-func (a *app) trackLayoutGuide(label string, handle *ui.Handle) {
-	if !a.layoutGuidesOn() || handle == nil {
+// TrackLayoutGuide registers one named layout element bounds handle for inspection.
+func (ctrl *Controller) TrackLayoutGuide(label string, handle *ui.Handle) {
+	if !ctrl.LayoutGuidesOn() || handle == nil {
 		return
 	}
 	label = strings.TrimSpace(label)
@@ -49,20 +47,22 @@ func (a *app) trackLayoutGuide(label string, handle *ui.Handle) {
 	if utf8.RuneCountInString(label) > 40 {
 		label = string([]rune(label)[:40]) + "…"
 	}
-	a.subsystems.layoutGuides.targets = append(a.subsystems.layoutGuides.targets, layoutGuideTarget{label: label, handle: handle})
+	ctrl.LayoutGuides.targets = append(ctrl.LayoutGuides.targets, layoutGuideTarget{label: label, handle: handle})
 }
 
-func (a *app) toggleLayoutGuides() {
-	a.prefs.Developer.LayoutGuides = !a.prefs.Developer.LayoutGuides
-	a.preferencesChanged()
+// ToggleLayoutGuides flips the layout guides preference and saves preferences.
+func (ctrl *Controller) ToggleLayoutGuides() {
+	pr := ctrl.host.Prefs()
+	pr.Developer.LayoutGuides = !pr.Developer.LayoutGuides
+	ctrl.host.PreferencesChanged()
 }
 
 // updateLayoutGuidesHover finds the smallest registered region under the
-// pointer, so a pane wins over the sidebar or window around it.
-func (a *app) updateLayoutGuidesHover(c *ui.Context) int {
-	st := &a.subsystems.layoutGuides
+// pointer so a pane wins over the sidebar or window around it.
+func (ctrl *Controller) updateLayoutGuidesHover(c *ui.Context) int {
+	st := &ctrl.LayoutGuides
 	st.hover = -1
-	if !a.layoutGuidesOn() {
+	if !ctrl.LayoutGuidesOn() {
 		return -1
 	}
 	x, y, over := c.Root().PointerPosition()
@@ -93,16 +93,14 @@ func layoutGuideSize(w, h float32) string {
 	return layoutGuideNumber(w) + " × " + layoutGuideNumber(h)
 }
 
-// renderLayoutGuides draws the named region outlines and the HUD over the
-// window. MyGo's own Debug pass, which the view enables with the same
-// preference, paints every element's box, padding, and margin underneath.
-func (a *app) renderLayoutGuides(c *ui.Context, p kit.Palette) {
-	if !a.layoutGuidesOn() {
+// RenderLayoutGuides paints region outlines and the bottom inspector HUD pill.
+func (ctrl *Controller) RenderLayoutGuides(c *ui.Context, p kit.Palette) {
+	if !ctrl.LayoutGuidesOn() {
 		return
 	}
-	tx := a.tx(c)
-	hover := a.updateLayoutGuidesHover(c)
-	st := &a.subsystems.layoutGuides
+	tx := ctrl.host.Messages(c)
+	hover := ctrl.updateLayoutGuidesHover(c)
+	st := &ctrl.LayoutGuides
 	width, height := c.Size()
 
 	ui.Overlay(c, func() {
@@ -123,8 +121,6 @@ func (a *app) renderLayoutGuides(c *ui.Context, p kit.Palette) {
 			}
 		})
 
-		// A single status line at the bottom stays out of the composer and
-		// the pane headers that most layout questions are about.
 		ui.Row(c.Key("layout-guides-hud-row")).Absolute().Left(0).Right(0).Bottom(8).
 			Justify(ui.Center).IgnoreInput(true).Children(func() {
 			hud := ui.Row(c.Key("layout-guides-hud")).Height(24).MaxWidthPercent(96).
@@ -134,7 +130,7 @@ func (a *app) renderLayoutGuides(c *ui.Context, p kit.Palette) {
 				IgnoreInput(true).AlignItems(ui.Center)
 			hud.Children(func() {
 				ui.Text(c, tx.LayoutGuidesTitle()).FontSize(10.5).FontWeight(600).TextColor(p.Text).SingleLine().Shrink(0)
-				ui.Text(c, a.shortcutDisplayFor(layoutGuidesShortcutID)).FontSize(10).TextColor(p.Muted).SingleLine().Shrink(0)
+				ui.Text(c, ctrl.host.ShortcutDisplayFor(layoutGuidesShortcutID)).FontSize(10).TextColor(p.Muted).SingleLine().Shrink(0)
 				layoutGuideDivider(c, p)
 				ui.Text(c, tx.LayoutGuidesWindowFmt(layoutGuideSize(width, height))).
 					FontSize(10).TextColor(p.Muted).SingleLine().Shrink(0)

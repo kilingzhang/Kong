@@ -15,6 +15,7 @@ import (
 	creationui "kong/internal/ui/creation"
 	extensionsui "kong/internal/ui/extensions"
 	settingsui "kong/internal/ui/settings"
+	shellui "kong/internal/ui/shell"
 	"kong/internal/ui/simdevices"
 	terminalui "kong/internal/ui/terminal"
 	usageui "kong/internal/ui/usage"
@@ -97,7 +98,7 @@ type app struct {
 	material            int // 0 = Glass, 1 = Classic.
 	density             int // 0 = Compact, 1 = Comfortable.
 	motion              int
-	metalPerf           appMetalHUDState
+	motionSeg           int
 	collapsed           bool
 	compactNavA         appCompactPhoneState
 	compactNavB         appCompactOffsetsState
@@ -146,6 +147,7 @@ func newApp() *app {
 	a.subsystems.wireInspector = wireinspector.New(&wireInspectorHost{a: a})
 	a.subsystems.gitPanel = gitpanel.New(&gitPanelHost{a: a})
 	a.subsystems.media = mediaui.New(&mediaHost{a: a})
+	a.subsystems.shell = shellui.New(&shellHost{a: a})
 	a.layout.onCloseBlock = a.parkSideChatPanesForClosingBlock
 	a.layout.onDeleteBlock = a.deletePaneBlock
 	return a
@@ -452,7 +454,7 @@ func (a *app) renderMainSafeInsetBands(c *ui.Context, t *ui.Theme, p kit.Palette
 	}
 	if !a.compactNavA.compactWorkspace && f.Layout != 0 {
 		shown := !a.collapsed && f.ToolbarBehavior != "Hidden" &&
-			(f.ToolbarBehavior != "Show on hover" || kit.EffectiveNoHover(c) || a.subsystems.layoutGuides.sidebar.Bounds(c).W > 0)
+			(f.ToolbarBehavior != "Show on hover" || kit.EffectiveNoHover(c) || a.shell().LayoutGuides.Sidebar.Bounds(c).W > 0)
 		if shown {
 			sidebarSurface, _, _, _ := a.mainSurfaces(t, p)
 			if sidebarSurface.A > 0 {
@@ -526,16 +528,16 @@ func (a *app) bindMainShellNavigation(c *ui.Context, shell ui.Element, windowW f
 		if touches := shell.Touches(); len(touches) > 0 {
 			a.handleCompactSidebarTouchOpen(c, touches, windowW)
 		}
-		if !a.useTouchUI(c) || a.canPopCompactPane() || a.subsystems.onboarding.open || a.subsystems.screensaver.open || a.usage.Open || a.settings.Window.InWindowOpen {
+		if !a.useTouchUI(c) || a.canPopCompactPane() || a.shell().Onboarding.Open || a.shell().Screensaver.Open || a.usage.Open || a.settings.Window.InWindowOpen {
 			a.compactNavB.compactDrawerOpenOffset = ui.Point{}
 		}
 	} else {
 		a.compactNavB.compactDrawerOpenOffset = ui.Point{}
 	}
-	if !a.subsystems.screensaver.open {
+	if !a.shell().Screensaver.Open {
 		c.OnWindowShortcut(0, ui.KeyBack, func() { a.navigateHistory(-1) })
 		c.OnWindowShortcut(0, ui.KeyForward, func() { a.navigateHistory(1) })
-		if !a.subsystems.onboarding.open && !a.usage.Open && !a.settings.Window.InWindowOpen && !a.agent.paletteNav.paletteOpen {
+		if !a.shell().Onboarding.Open && !a.usage.Open && !a.settings.Window.InWindowOpen && !a.agent.paletteNav.paletteOpen {
 			c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyT, func() {
 				if win := a.ensureLayout().activeWindow(); win != nil {
 					a.reopenLastClosedRightPanelTab(win.FocusedBlockID)
@@ -561,7 +563,7 @@ func (a *app) renderCompactMainShell(c *ui.Context, shell ui.Element, t *ui.Them
 		return
 	}
 	shell.Children(func() {
-		if !a.compactNavA.compactSidebarOpen && a.useTouchUI(c) && !a.canPopCompactPane() && !a.subsystems.onboarding.open && !a.subsystems.screensaver.open && !a.usage.Open && !a.settings.Window.InWindowOpen {
+		if !a.compactNavA.compactSidebarOpen && a.useTouchUI(c) && !a.canPopCompactPane() && !a.shell().Onboarding.Open && !a.shell().Screensaver.Open && !a.usage.Open && !a.settings.Window.InWindowOpen {
 			drawerW := max(1, a.compactDrawerWidth(c, vp.WindowW))
 			drawerEdge := ui.Box(c.Key("compact-drawer-edge-open")).Absolute().
 				Left(0).Top(h).Bottom(0).Width(16).ZIndex(25)
@@ -623,15 +625,15 @@ func (a *app) renderMainGlobalOverlays(c *ui.Context, t *ui.Theme, p kit.Palette
 	a.renderWindowPillToasts(c, p)
 	a.notificationOverlay(c, p)
 	hasTopTabBar := !a.compactNavA.compactWorkspace && a.prefs.Interface.Layout == 0 && !a.collapsed
-	hudTop := metalHUDTopOffset(h, m.PaneHeaderHeight, hasTopTabBar)
-	a.renderMetalDebugHUD(c, a.tx(c), hudTop)
-	a.renderLayoutGuides(c, p)
+	hudTop := shellui.MetalHUDTopOffset(h, m.PaneHeaderHeight, hasTopTabBar)
+	a.shell().RenderMetalDebugHUD(c, a.tx(c), hudTop)
+	a.shell().RenderLayoutGuides(c, p)
 }
 
 func (a *app) view(c *ui.Context) {
 	c.SetZoom(a.resolvedUIZoom())
-	a.syncMetalPerfMonitor(c)
-	a.beginLayoutGuides()
+	a.shell().SyncMetalPerfMonitor(c)
+	a.shell().BeginLayoutGuides()
 	t, p, m := a.applyTheme(c)
 	a.observeRenderDiagnostics(c, t.Dark)
 	desktopPlatform := a.isDesktopPlatform()
@@ -653,7 +655,7 @@ func (a *app) view(c *ui.Context) {
 				a.compactNavB.touchInputActive = false
 			}
 		}
-		a.noteUserActivity(ev, c.Now())
+		a.shell().NoteUserActivity(ev, c.Now())
 	})
 	a.applyMainRootBackdrop(c, root, t, p)
 	bar := c.TitleBar()
@@ -669,15 +671,15 @@ func (a *app) view(c *ui.Context) {
 		a.compactNavA.compactSidebarOpen = false
 		a.compactNavA.compactDrawerDragMode = compactDrawerDragIdle
 	}
-	a.observeIdlePointerActivity(root, c)
-	a.armScreensaverIdleTimer(c)
+	a.shell().ObserveIdlePointerActivity(root, c)
+	a.shell().ArmScreensaverIdleTimer(c)
 	if a.subsystems.extUI.MobilePreview != nil {
 		a.subsystems.extUI.RenderMobilePreview(c, t, p, vp)
 		return
 	}
-	onboardProg := a.onboardingVisibilityProgress(root, c)
-	if a.subsystems.onboarding.open && onboardProg >= 0.999 {
-		a.onboardingView(c, t, p, m, h, bar)
+	onboardProg := a.shell().OnboardingVisibilityProgress(root, c)
+	if a.shell().Onboarding.Open && onboardProg >= 0.999 {
+		a.shell().OnboardingView(c, a.shellOverlayFrame(t, p, m, h, bar))
 		a.renderPlatformQRScanner(c, p)
 		a.renderGlobalRemoteModals(c, p, false)
 		a.renderFeedbackOverlay(c, p, false)
@@ -688,9 +690,9 @@ func (a *app) view(c *ui.Context) {
 		a.notificationOverlay(c, p)
 		return
 	}
-	saverProg := a.screensaverVisibilityProgress(root, c)
-	if a.subsystems.screensaver.open && saverProg >= 0.999 {
-		a.screensaverView(c, t, p, m, h, bar)
+	saverProg := a.shell().ScreensaverVisibilityProgress(root, c)
+	if a.shell().Screensaver.Open && saverProg >= 0.999 {
+		a.shell().ScreensaverView(c, a.shellOverlayFrame(t, p, m, h, bar))
 		a.renderFeedbackOverlay(c, p, false)
 		a.media().RenderImagePreviewOverlayForWindow(c, t, p, false)
 		a.media().RenderEditorOverlayForWindow(c, t, p, false)
@@ -699,12 +701,12 @@ func (a *app) view(c *ui.Context) {
 		a.notificationOverlay(c, p)
 		return
 	}
-	if !a.subsystems.screensaver.open {
+	if !a.shell().Screensaver.Open {
 		a.registerShortcuts(c)
 	}
 	a.renderMainSafeInsetBands(c, t, p, vp, vp.UsableW)
 	shell := ui.Column(c.Key("shell")).Fill().AlignItems(ui.Stretch).Radius(m.WindowRadius)
-	if a.layoutGuidesOn() {
+	if a.shell().LayoutGuidesOn() {
 		shell.Debug()
 	}
 	prefs := c.Preferences()
@@ -730,10 +732,10 @@ func (a *app) view(c *ui.Context) {
 	a.renderOrphanWorktreeDeleteModal(c, t, p, a.agentChatTones(t, p), a.agentSurfaces(t, p), a.tx(c))
 	a.media().RenderVideoPreviewOverlay(c, t, p)
 	if onboardProg > 0.005 {
-		a.onboardingTransitionLayer(c, t, p, m, h, bar, onboardProg)
+		a.shell().OnboardingTransitionLayer(c, a.shellOverlayFrame(t, p, m, h, bar), onboardProg)
 	}
-	if saverProg > 0.005 || a.subsystems.screensaver.open {
-		a.screensaverTransitionLayer(c, t, p, m, h, bar, saverProg)
+	if saverProg > 0.005 || a.shell().Screensaver.Open {
+		a.shell().ScreensaverTransitionLayer(c, a.shellOverlayFrame(t, p, m, h, bar), saverProg)
 	}
 	a.renderMainGlobalOverlays(c, t, p, m, h)
 }
@@ -777,13 +779,13 @@ func (a *app) applicationMenu() *mygo.Menu {
 		{Role: mygo.RoleAbout, Label: m.MenuAboutKong()},
 		a.checkUpdatesMenuItem(),
 		{ID: "welcome-guide", Label: m.MenuWelcomeGuide(), Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
-			a.reopenOnboarding()
+			a.shell().ReopenOnboarding()
 		}},
 		{ID: "send-feedback", Label: m.MenuSendFeedback(), Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 			a.openFeedbackDialog(false, false)
 		}},
-		{ID: "screensaver", Label: m.MenuScreensaver(), Checked: a.subsystems.screensaver.open, Accelerator: a.shortcutMenuAccelerator("client.screensaver"), Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
-			a.toggleScreensaver()
+		{ID: "screensaver", Label: m.MenuScreensaver(), Checked: a.shell().Screensaver.Open, Accelerator: a.shortcutMenuAccelerator("client.screensaver"), Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
+			a.shell().ToggleScreensaver()
 		}},
 		{ID: "usage", Label: m.MenuUsage(), Accelerator: a.shortcutMenuAccelerator("client.usage.open"), Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 			a.usage.Toggle()

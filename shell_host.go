@@ -1,0 +1,318 @@
+package main
+
+import (
+	"log"
+	"path/filepath"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+	"kong/internal/client/prefs"
+	"kong/internal/ui/kit"
+	settingsui "kong/internal/ui/settings"
+	shellui "kong/internal/ui/shell"
+	"kong/internal/windowchrome"
+	"kong/locales"
+)
+
+func (a *app) isMainSurfaceHidden(c *ui.Context) bool {
+	return a.backgrounded || a.winLifecycle.windowMinimized || c.WindowHidden()
+}
+
+func (a *app) pixelFluidEnv(c *ui.Context, disableMotion bool) kit.PixelFluidEnv {
+	var safeTop float32
+	if c != nil && !a.isDesktopPlatform() {
+		safeTop = a.viewport.SafeTop
+	}
+	return kit.PixelFluidEnv{
+		SeedOverride:  a.agent.cosmosSeedOverride,
+		Motion:        kit.MotionMode(a.motion),
+		Desktop:       a.isDesktopPlatform(),
+		GlassMaterial: a.material == 0,
+		SafeTop:       safeTop,
+		DisableMotion: disableMotion,
+	}
+}
+
+func (a *app) shell() *shellui.Controller {
+	if a.subsystems.shell == nil {
+		a.subsystems.shell = shellui.New(&shellHost{a: a})
+	}
+	return a.subsystems.shell
+}
+
+func (a *app) shellOverlayFrame(t *ui.Theme, p kit.Palette, m kit.UIMetrics, h float32, bar ui.TitleBar) shellui.OverlayFrame {
+	return shellui.OverlayFrame{
+		Theme:    t,
+		Palette:  p,
+		Metrics:  m,
+		BarH:     h,
+		TitleBar: bar,
+	}
+}
+
+type shellHost struct {
+	a *app
+}
+
+func (h *shellHost) Prefs() *prefs.Preferences                  { return &h.a.prefs }
+func (h *shellHost) Messages(c *ui.Context) locales.Messages    { return h.a.tx(c) }
+func (h *shellHost) EffectiveLocale(c *ui.Context) string       { return h.a.effectiveLocale(c) }
+func (h *shellHost) IsDesktopPlatform() bool                  { return h.a.isDesktopPlatform() }
+func (h *shellHost) UseTouchUI(c *ui.Context) bool              { return h.a.useTouchUI(c) }
+func (h *shellHost) TouchControlSize(c *ui.Context, b float32) float32 { return h.a.touchControlSize(c, b) }
+func (h *shellHost) TouchHapticLight(c *ui.Context)             { h.a.touchHapticLight(c) }
+func (h *shellHost) TouchHapticMedium(c *ui.Context)            { h.a.touchHapticMedium(c) }
+func (h *shellHost) TouchHapticSelection(c *ui.Context)         { h.a.touchHapticSelection(c) }
+func (h *shellHost) GestureNavAnim(c *ui.Context) ui.Animation  { return h.a.gestureNavAnim(c) }
+func (h *shellHost) GestureSheetAnim(c *ui.Context) ui.Animation { return h.a.gestureSheetAnim(c) }
+func (h *shellHost) Viewport() kit.ViewportProfile              { return h.a.viewport }
+func (h *shellHost) UpdateViewportProfile(c *ui.Context) kit.ViewportProfile {
+	return h.a.updateViewportProfile(c)
+}
+func (h *shellHost) EffectiveSidebarWidth(winW float32) float32 { return h.a.effectiveSidebarWidth(winW) }
+
+func (h *shellHost) MaterialPtr() *int                   { return &h.a.material }
+func (h *shellHost) MotionPtr() *int                     { return &h.a.motion }
+func (h *shellHost) MotionSegPtr() *int                  { return &h.a.motionSeg }
+func (h *shellHost) MotionDisabled(c *ui.Context) bool   { return h.a.agentMotionDisabled(c) }
+func (h *shellHost) IsMainSurfaceHidden(c *ui.Context) bool { return h.a.isMainSurfaceHidden(c) }
+func (h *shellHost) IsBackgrounded() bool                { return h.a.backgrounded }
+func (h *shellHost) MainWindowFullScreen() bool          { return h.a.winLifecycle.fullScreen }
+func (h *shellHost) IsCanary() bool                      { return h.a.subsystems.launchOpts.Canary }
+func (h *shellHost) RuntimeReady() bool                  { return h.a.winLifecycle.runtimeReady }
+func (h *shellHost) PersistSettings() bool               { return h.a.persistSettings }
+func (h *shellHost) DefaultTitleBarHeight() float32      { return defaultTitleBarHeight }
+
+func (h *shellHost) ToggleMainWindowFullScreen() {
+	if h.a.win != nil && !h.a.win.IsDestroyed() {
+		if h.a.windowSupportsFullScreen(h.a.win) {
+			h.a.win.ToggleFullScreen()
+		}
+		return
+	}
+	h.a.winLifecycle.fullScreen = !h.a.winLifecycle.fullScreen
+	h.a.refreshMain()
+}
+
+func (h *shellHost) PreferencesChanged()     { h.a.preferencesChanged() }
+func (h *shellHost) SetLanguage(lang string) { h.a.setLanguage(lang) }
+func (h *shellHost) RefreshMain()            { h.a.refreshMain() }
+func (h *shellHost) OpenMainWindow()         { h.a.openMainWindow() }
+func (h *shellHost) CloseQuickPalette()      { h.a.closeQuickPalette() }
+func (h *shellHost) MarkVisibleActiveSessionRead() { h.a.markVisibleActiveSessionRead() }
+func (h *shellHost) BindActivePaneToSession(sessionID string) {
+	h.a.bindActivePaneToSession(sessionID)
+}
+
+func (h *shellHost) InvalidateSettingsWindow() {
+	if h.a.winLifecycle.settingsWin != nil {
+		h.a.winLifecycle.settingsWin.Invalidate()
+	}
+}
+
+func (h *shellHost) SyncScreensaverMenus(open bool) {
+	for _, native := range h.a.subsystems.shortcuts.nativeKeys {
+		if native.item != nil && native.item.ID == "screensaver" {
+			native.item.SetChecked(open)
+		}
+	}
+	h.a.syncTrayMenu()
+}
+
+func (h *shellHost) LanguageSelectOptions(tx locales.Messages) []kit.SelectOption {
+	return settingsui.LanguageSelectOptions(tx)
+}
+
+func (h *shellHost) RenderAppearanceChoice(c *ui.Context, spec shellui.AppearanceChoiceSpec) {
+	h.a.settings.AppearanceChoice(c, spec.Palette, settingsui.AppearanceChoiceOpts{
+		Key:           spec.Key,
+		Label:         spec.Label,
+		Selected:      spec.Selected,
+		Action:        spec.OnSelect,
+		PreviewHeight: spec.PreviewHeight,
+		Body: func() {
+			h.a.settings.AppearancePreview(c, spec.SchemeIdx, false)
+		},
+	})
+}
+
+func (h *shellHost) CurrentAppIconBadge() ui.ImageSource { return h.a.currentAppIconBadge() }
+func (h *shellHost) SparkIcon() kit.IconRef              { return agentSparkIcon }
+func (h *shellHost) FolderIcon() kit.IconRef             { return agentFolderIcon }
+func (h *shellHost) ForwardIcon() kit.IconRef            { return navForwardIcon }
+
+func (h *shellHost) BootstrapOnboardingDismissed() (bool, bool) {
+	h.a.gw.mu.RLock()
+	store := h.a.gw.bootstrapStore
+	h.a.gw.mu.RUnlock()
+	if store == nil {
+		return false, false
+	}
+	return store.OnboardingDismissed() || len(store.List()) > 0, true
+}
+
+func (h *shellHost) SetBootstrapOnboardingDismissed(v bool) {
+	h.a.gw.mu.RLock()
+	store := h.a.gw.bootstrapStore
+	h.a.gw.mu.RUnlock()
+	if store != nil {
+		_ = store.SetOnboardingDismissed(v)
+	}
+}
+
+func (h *shellHost) IsReleaseBuild() bool {
+	return h.a.creation.CurrentBundleMeta().ReleaseBuild
+}
+
+func (h *shellHost) PushLocalOnboardingCompletedAsync() {
+	if h.a == nil || !h.a.isDesktopPlatform() {
+		return
+	}
+	nc, _ := h.a.nodeConfigFor(localServerID)
+	if nc.OnboardingCompleted {
+		return
+	}
+	nc.OnboardingCompleted = true
+	h.a.storeNodeConfig(localServerID, nc)
+	h.a.pushNodeConfigToGatewayAsync(localServerID, nc, nil, false, nil)
+}
+
+func (h *shellHost) ReadyEnvStatus() shellui.ReadyEnvSnapshot {
+	ps := &h.a.agent.providerStat
+	snap := shellui.ReadyEnvSnapshot{
+		DaemonLoaded:    ps.daemonLoaded,
+		AgyLoaded:       ps.antigravityLoaded,
+		ServerConnected: h.a.server.connected,
+	}
+	if ps.daemonLoaded {
+		switch {
+		case ps.daemon.CodexPath == "":
+			snap.CodexState = "missing"
+		case ps.daemon.Account.RequiresOpenaiAuth && !ps.daemon.Account.SignedIn:
+			snap.CodexState = "auth_needed"
+		default:
+			snap.CodexState = "ready"
+		}
+	}
+	if ps.antigravityLoaded && ps.antigravity.Installed {
+		if ps.antigravity.Account.SignedIn {
+			snap.AgyState = "ready"
+		} else {
+			snap.AgyState = "auth_needed"
+		}
+	}
+	return snap
+}
+
+func (h *shellHost) ReadyProject(tx locales.Messages) shellui.ReadyProjectSnapshot {
+	count := len(h.a.agent.index.Projects)
+	if count == 0 {
+		return shellui.ReadyProjectSnapshot{}
+	}
+	proj, ok := h.a.agentFindProject(h.a.agent.sidebarSearch.selectedProjectID)
+	if !ok {
+		proj = h.a.agent.index.Projects[0]
+	}
+	return shellui.ReadyProjectSnapshot{
+		Count:    count,
+		Name:     h.a.projectDisplayName(tx, proj),
+		RootPath: proj.RootPath,
+	}
+}
+
+func (h *shellHost) MobileReadyStatus() shellui.MobileReadySnapshot {
+	connectedCount := len(h.a.remoteHostsSnapshot())
+	if h.a.server.connected && connectedCount == 0 {
+		connectedCount = 1
+	}
+	h.a.gw.mu.RLock()
+	gwStore := h.a.gw.bootstrapStore
+	h.a.gw.mu.RUnlock()
+	if gwStore != nil {
+		if n := len(gwStore.List()); n > connectedCount {
+			connectedCount = n
+		}
+	}
+	return shellui.MobileReadySnapshot{ConnectedCount: connectedCount}
+}
+
+func (h *shellHost) OpenMobileQRScanner()                    { h.a.openMobileQRScanner() }
+func (h *shellHost) PairRemoteHostFromClipboard(text string) { h.a.subsystems.devices.PairRemoteHostFromInput(text) }
+func (h *shellHost) OpenAddRemoteHostModal()                 { h.a.subsystems.devices.OpenAddRemoteHostModal() }
+func (h *shellHost) OpenProjectPicker(targetBlockID string)  { h.a.agentOpenProjectPicker(targetBlockID) }
+
+func (h *shellHost) primaryOnboardingBlockID() string {
+	if wl := h.a.ensureLayout(); wl != nil {
+		if win := wl.activeWindow(); win != nil {
+			if blk := h.a.primaryChatBlockInWindow(win); blk != nil {
+				return blk.ID
+			}
+		}
+	}
+	return ""
+}
+
+func (h *shellHost) AddProjectFromDir(dirPath string) {
+	h.a.agentAddProject(filepath.Base(dirPath), dirPath, h.primaryOnboardingBlockID())
+}
+
+func (h *shellHost) OpenProjectPickerWithDone(onDone func()) {
+	h.a.agentOpenProjectPickerWithDone(h.primaryOnboardingBlockID(), onDone)
+}
+
+func (h *shellHost) ShortcutDisplayFor(id string) string {
+	return h.a.shortcutDisplayFor(id)
+}
+
+func (h *shellHost) ShortcutBindingFor(id string) (ui.Modifiers, ui.Key, bool) {
+	return parseShortcut(shortcutKey(h.a.prefs.Shortcuts, id))
+}
+
+func (h *shellHost) ScreensaverSessionSummary() shellui.ScreensaverSummary {
+	var runningCount, pendingTotal int
+	var firstPendingID, fallbackPendingID string
+	for _, sess := range h.a.agent.index.Sessions {
+		if sess.HasActiveWork() {
+			runningCount++
+		}
+		pc := sess.PendingCount
+		if sv := h.a.agent.sessions[sess.ID]; sv != nil && len(sv.pendingRequests) > pc {
+			pc = len(sv.pendingRequests)
+		}
+		if pc > 0 {
+			pendingTotal += pc
+			if firstPendingID == "" && sess.HasActiveWork() {
+				firstPendingID = sess.ID
+			}
+			if fallbackPendingID == "" {
+				fallbackPendingID = sess.ID
+			}
+		}
+	}
+	if firstPendingID == "" {
+		firstPendingID = fallbackPendingID
+	}
+	return shellui.ScreensaverSummary{
+		RunningCount:          runningCount,
+		PendingTotal:          pendingTotal,
+		FirstPendingSessionID: firstPendingID,
+	}
+}
+
+func (h *shellHost) EnsureWindowChrome() windowchrome.Service { return h.a.ensureWindowChrome() }
+
+func (a *app) ensureWindowChrome() windowchrome.Service {
+	if a.winLifecycle.windowChrome == nil {
+		chrome, err := windowchrome.NewService()
+		if err != nil {
+			log.Printf("Initialize native window chrome: %v", err)
+			return nil
+		}
+		a.winLifecycle.windowChrome = chrome
+	}
+	return a.winLifecycle.windowChrome
+}
+func (h *shellHost) MainWindow() *mygo.Window                  { return h.a.win }
+func (h *shellHost) AuxiliaryWindows() []*mygo.Window {
+	return []*mygo.Window{h.a.winLifecycle.settingsWin, h.a.settings.ThemeEditor.Editor}
+}

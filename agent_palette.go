@@ -321,10 +321,10 @@ func (a *app) collectQuickPaletteCommands(c *ui.Context, pc paletteBuildCtx) []p
 		a.stepContentWidth(-40)
 	})
 	addCmd("cmd-welcome-guide", tx.PaletteCmdWelcomeGuide(), "", func() {
-		a.reopenOnboarding()
+		a.shell().ReopenOnboarding()
 	})
 	addCmd("cmd-screensaver", tx.PaletteCmdScreensaver(), a.shortcutDisplayFor("client.screensaver"), func() {
-		a.startScreensaver()
+		a.shell().StartScreensaver()
 	})
 
 	return cmds

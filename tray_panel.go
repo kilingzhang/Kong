@@ -415,7 +415,7 @@ func (a *app) trayPanelView(c *ui.Context) {
 		},
 		toggleScreensaverItem: func(ui.Services) {
 			a.closeTrayPanel()
-			a.toggleScreensaver()
+			a.shell().ToggleScreensaver()
 		},
 		checkUpdates: func(ui.Services) {
 			a.closeTrayPanel()

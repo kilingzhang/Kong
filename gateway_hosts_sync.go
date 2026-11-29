@@ -275,7 +275,7 @@ func (a *app) applyBootstrapSnapshot(boot kongrpc.BootstrapOutput) {
 		a.storeNodeConfig(hid, *boot.NodeConfig)
 		a.prefs.Interface.FavoriteModels = slices.Clone(boot.NodeConfig.Integrations.FavoriteModels)
 		if a.isDesktopPlatform() {
-			a.applyLocalNodeOnboarding(*boot.NodeConfig)
+			a.shell().ApplyLocalNodeOnboarding(*boot.NodeConfig)
 		}
 	}
 	if len(boot.MeshNodes) > 0 {

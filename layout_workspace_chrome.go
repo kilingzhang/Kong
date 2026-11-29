@@ -265,7 +265,7 @@ func (a *app) renderWorkspaceSlideOverInspector(
 	if inspProg > 0.001 && inspProg < 0.999 {
 		inspCol.Cache()
 	}
-	a.applyMobileOverlayPaneGlass(c, inspCol, inspSurf)
+	kit.ApplyMobileOverlayPaneGlass(c, inspCol, inspSurf, a.isDesktopPlatform(), a.material == 0)
 	dismissedBySwipe := false
 	if inspOpen && a.useTouchUI(c) {
 		inspCol.Draggable(&a.compactNavB.compactSlideOverOffset, ui.DraggableOptions{
@@ -326,7 +326,13 @@ func (a *app) renderMinimizedFloatDock(
 			restoreBtn := ui.ButtonBase(c.Key("restore-"+fl.ID)).
 				Height(restoreH).Padding(0, 11).Radius(restoreH / 2).Center().Shrink(0).
 				Label(restoreLbl)
-			a.applyPillButtonSurface(restoreBtn, c, p, restoreH/2, false, a.pillMotionDisabled(c), 0.96)
+			kit.ApplyPillButtonSurface(restoreBtn, c, kit.PillButtonOpts{
+				Palette:          p,
+				Radius:           restoreH / 2,
+				GlassMaterial:    a.material == 0,
+				DisableMotion:    a.pillMotionDisabled(c),
+				PressScaleTarget: 0.96,
+			})
 			restoreBtn.Children(func() {
 				ui.Text(c, restoreLbl).FontSize(11).FontWeight(500).TextColor(p.Text).SingleLine()
 			})

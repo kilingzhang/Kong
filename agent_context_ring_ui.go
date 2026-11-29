@@ -167,7 +167,7 @@ func (a *app) renderAgentContextRingControl(c *ui.Context, args agentContextRing
 		ringBox := ui.Box(c).Size(14, 14).Center().Shrink(0)
 		if pct >= 75 {
 			ringBox.Draw(func(pt *ui.Painter, r ui.Rect) {
-				kit.DrawHD2DGlow(pt, r.X+r.W*0.5, r.Y+r.H*0.5, r.W*0.68, ringCol, mapBoolFloat(t.Dark, 0.32, 0.22))
+				kit.DrawHD2DGlow(pt, r.X+r.W*0.5, r.Y+r.H*0.5, r.W*0.68, ringCol, kit.MapBoolFloat(t.Dark, 0.32, 0.22))
 			})
 		}
 		ringBox.Children(func() {

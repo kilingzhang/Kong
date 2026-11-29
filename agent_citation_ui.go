@@ -570,7 +570,7 @@ func (a *app) renderAgentCitationCommentEditor(
 			Width(320).MaxWidthPercent(92).
 			Padding(12).Radius(12).Gap(8).
 			Background(bg).Border(0.5, surf.PopoverBorder).
-			Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, mapBoolFloat(t.Dark, 0.36, 0.17))).
+			Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, kit.MapBoolFloat(t.Dark, 0.36, 0.17))).
 			AttachTo(marker, at, self).Margin(6, 0).AttachEdgeMargin(10)
 		card.Children(func() {
 			a.renderAgentCitationCommentBody(c, args, false, false, onSend)

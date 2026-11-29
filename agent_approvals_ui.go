@@ -169,7 +169,7 @@ func (a *app) drawAgentApprovalSparkBurst(
 		if raw < 0.75 {
 			beamProg := float32(raw / 0.75)
 			sx := r.X + beamProg*r.W
-			sweepAlpha := float32(math.Sin(float64(beamProg)*math.Pi)) * mapBoolFloat(t.Dark, 0.85, 0.65)
+			sweepAlpha := float32(math.Sin(float64(beamProg)*math.Pi)) * kit.MapBoolFloat(t.Dark, 0.85, 0.65)
 			kit.DrawHD2DGlow(pt, sx, r.Y+2, 22, tertiary.Mix(primary, 0.30), sweepAlpha*0.55)
 			barStart := max(r.X, sx-12)
 			barEnd := min(r.X+r.W, sx+12)

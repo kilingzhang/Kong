@@ -8,7 +8,7 @@ import (
 )
 
 func (a *app) handlePhoneRootTouchPop(c *ui.Context, touches []ui.Touch, windowW float32) {
-	if len(touches) != 1 || a.canPopCompactPane() || a.subsystems.onboarding.open || a.subsystems.screensaver.open || a.usage.Open || a.settings.Window.InWindowOpen {
+	if len(touches) != 1 || a.canPopCompactPane() || a.shell().Onboarding.Open || a.shell().Screensaver.Open || a.usage.Open || a.settings.Window.InWindowOpen {
 		return
 	}
 	touch := touches[0]
@@ -128,7 +128,7 @@ func (a *app) renderPhoneRootNavigationStack(c *ui.Context, bar ui.TitleBar, she
 
 		// Live 1:1 left-edge swipe-back from Level 1 (Thread) to Level 0 (Session List).
 		allowEdgePop := !a.compactNavA.phoneOnSessionList && !nav.animating && a.useTouchUI(c) &&
-			!a.canPopCompactPane() && !a.subsystems.onboarding.open && !a.subsystems.screensaver.open && !a.usage.Open && !a.settings.Window.InWindowOpen
+			!a.canPopCompactPane() && !a.shell().Onboarding.Open && !a.shell().Screensaver.Open && !a.usage.Open && !a.settings.Window.InWindowOpen
 		if !allowEdgePop {
 			a.compactNavB.phoneRootPopOffset = ui.Point{}
 		}
@@ -443,7 +443,7 @@ func (a *app) renderCompactSidebar(c *ui.Context, t *ui.Theme, p kit.Palette, m 
 			}
 			surface.A = 255
 			edge, edgeWidth := a.sidebarEdgeColor(t.Dark, p)
-			drawer := ui.Column(c.Key("sidebar-slot")).Bind(&a.subsystems.layoutGuides.sidebar).Absolute().
+			drawer := ui.Column(c.Key("sidebar-slot")).Bind(&a.shell().LayoutGuides.Sidebar).Absolute().
 				Top(0).Bottom(0).Left(0).Width(sheetWidth).Padding(top, 0, bottom, left).
 				Translate((progress-1)*sheetWidth, 0).
 				Shadow(10, 0, 28, 0, ui.RGBA(0, 0, 0, 0.28*progress)).
@@ -451,12 +451,12 @@ func (a *app) renderCompactSidebar(c *ui.Context, t *ui.Theme, p kit.Palette, m 
 			if progress > 0.001 && progress < 0.999 {
 				drawer.Cache()
 			}
-			a.applyMobileOverlayPaneGlass(c, drawer, surface)
+			kit.ApplyMobileOverlayPaneGlass(c, drawer, surface, a.isDesktopPlatform(), a.material == 0)
 			if edge.A > 0 {
 				drawer.BorderWidth(0, edgeWidth, 0, 0).BorderColor(edge)
 			}
 			drawer.Children(func() { a.sidebar(c, t, p, m, barHeight) })
-			a.trackLayoutGuide(a.tx(c).LayoutGuidesSidebar(), &a.subsystems.layoutGuides.sidebar)
+			a.shell().TrackLayoutGuide(a.tx(c).LayoutGuidesSidebar(), &a.shell().LayoutGuides.Sidebar)
 		})
 	})
 }

@@ -313,7 +313,7 @@ func (a *app) renderAgentAssistantItem(c *ui.Context, args agentAssistantItemArg
 
 			if item.Status == "interrupted" {
 				intPill := ui.Box(c).Height(20).Padding(0, 8).Center()
-				a.applyPillSurface(intPill, c, p, 10, false)
+				kit.ApplyPillSurface(intPill, c, p, 10, false, a.material == 0)
 				intPill.Children(func() {
 					ui.Text(c, tx.AgentTurnInterrupted()).FontSize(10.5).TextColor(tones.Secondary).SingleLine()
 				})

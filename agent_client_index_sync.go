@@ -289,7 +289,7 @@ func (a *app) isActiveSessionVisibleForAutoRead() bool {
 	if a == nil || a.backgrounded || a.winLifecycle.windowMinimized || a.isMobileInBackground() {
 		return false
 	}
-	if a.subsystems.screensaver.open || a.subsystems.onboarding.open || a.settings.Window.InWindowOpen || a.usage.Open {
+	if a.shell().Screensaver.Open || a.shell().Onboarding.Open || a.settings.Window.InWindowOpen || a.usage.Open {
 		return false
 	}
 	if a.usesPhoneSessionRoot() && a.compactNavA.phoneOnSessionList {

@@ -367,17 +367,17 @@ func runMain(args []string, baseOpts LaunchOptions) int {
 	a.subsystems.devices.ApplyPersonalIrohRelaysToClient()
 	if opts.Canary {
 		a.persistSettings = false
-		a.subsystems.onboarding.open = false
-		a.subsystems.screensaver.open = false
+		a.shell().Onboarding.Open = false
+		a.shell().Screensaver.Open = false
 	}
 	a.refreshSystemAppearance()
 	a.syncNativeAppearance()
 	if !opts.Canary && os.Getenv("KONG_OPEN_ONBOARDING") == "1" && os.Getenv("KONG_SKIP_ONBOARDING") != "1" {
-		a.subsystems.onboarding.promptChecked = true
-		a.startOnboarding(false)
+		a.shell().Onboarding.PromptChecked = true
+		a.shell().StartOnboarding(false)
 	}
-	if !opts.Canary && !a.subsystems.onboarding.open && os.Getenv("KONG_OPEN_SCREENSAVER") == "1" {
-		a.startScreensaver()
+	if !opts.Canary && !a.shell().Onboarding.Open && os.Getenv("KONG_OPEN_SCREENSAVER") == "1" {
+		a.shell().StartScreensaver()
 	}
 	if a.prefs.Interface.Language != "" {
 		mygo.App.SetLocale(a.prefs.Interface.Language)
@@ -418,7 +418,7 @@ func runMain(args []string, baseOpts LaunchOptions) int {
 				a.startMobileLiveActivityRuntime()
 			}
 		}
-		if !kit.PlatformDesktop || opts.Canary || a.prefs.Interface.ShowOnLaunch || a.subsystems.onboarding.open || a.subsystems.screensaver.open {
+		if !kit.PlatformDesktop || opts.Canary || a.prefs.Interface.ShowOnLaunch || a.shell().Onboarding.Open || a.shell().Screensaver.Open {
 			a.openMainWindow()
 		} else {
 			a.backgrounded = a.subsystems.tray != nil

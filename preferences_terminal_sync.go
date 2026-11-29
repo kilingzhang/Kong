@@ -274,7 +274,7 @@ func (a *app) preferencesChanged() {
 	a.term.ApplySettingsLive()
 	a.syncMobileKeepAlive()
 	a.syncDiagnosticsCollection()
-	a.syncMetalHUDWindows()
+	a.shell().SyncMetalHUDWindows()
 	if a.persistSettings {
 		a.pushMeshProfileToGatewayAsync()
 	}

@@ -140,14 +140,14 @@ func TestPillUpdateWorkflowGeometryAndMotion(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected close control %q", a.msg().NotifDismiss())
 	}
-	if math.Abs(float64(clsRect.W-pillCloseSize)) > 0.6 || math.Abs(float64(clsRect.H-pillCloseSize)) > 0.6 {
+	if math.Abs(float64(clsRect.W-kit.PillCloseSize)) > 0.6 || math.Abs(float64(clsRect.H-kit.PillCloseSize)) > 0.6 {
 		t.Fatalf("expected 24x24 close circle, got %.2fx%.2f", clsRect.W, clsRect.H)
 	}
-	if math.Abs(float64(actRect.H-pillControlHeight)) > 0.6 {
+	if math.Abs(float64(actRect.H-kit.PillControlHeight)) > 0.6 {
 		t.Fatalf("expected 24pt action pill height, got %.2f", actRect.H)
 	}
 	gapPx := clsRect.X - (actRect.X + actRect.W)
-	wantGap := pillGap + pillCloseJoinMargin
+	wantGap := kit.PillGap + kit.PillCloseJoinMargin
 	if math.Abs(float64(gapPx-wantGap)) > 0.8 {
 		t.Fatalf("expected joined control gap %.1fpt, got %.2fpt", wantGap, gapPx)
 	}
@@ -506,7 +506,7 @@ func TestPillStandaloneControlsWindowToastsAndNoticeBanners(t *testing.T) {
 	// 6. Onboarding capsule hero pills in Dark mode.
 	aOnb := newApp()
 	aOnb.prefs.Interface.Language = "en"
-	aOnb.subsystems.onboarding.open = true
+	aOnb.shell().Onboarding.Open = true
 	ttOnb := newTester(t, aOnb)
 	ttOnb.SetSize(960, 640)
 	ttOnb.SetDark(true)

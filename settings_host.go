@@ -46,7 +46,7 @@ type settingsHost struct {
 
 func (h *settingsHost) Prefs() *prefs.Preferences { return &h.a.prefs }
 func (h *settingsHost) AppearanceMirrors() (*int, *int, *int, *int, *int) {
-	return &h.a.material, &h.a.density, &h.a.paneStyle, &h.a.motion, &h.a.metalPerf.motionSeg
+	return &h.a.material, &h.a.density, &h.a.paneStyle, &h.a.motion, &h.a.motionSeg
 }
 func (h *settingsHost) PreferencesChanged()            { h.a.preferencesChanged() }
 func (h *settingsHost) UpdatePreferencesChanged()      { h.a.updatePreferencesChanged() }
@@ -395,8 +395,8 @@ func (h *settingsHost) OpenThemeEditorWindow(view func(*ui.Context), onClosed fu
 		TitleBarStyle: mygo.TitleBarHidden,
 		Content:       ui.View(view),
 	})
-	if a.metalHUDWanted() {
-		a.syncMetalHUDWindow(w, false)
+	if a.shell().MetalHUDWanted() {
+		a.shell().SyncMetalHUDWindow(w, false)
 	}
 	w.OnClosed(func() {
 		if onClosed != nil {

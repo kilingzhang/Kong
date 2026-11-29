@@ -301,15 +301,15 @@ func secondaryCLILoginCommand(engine string) string {
 }
 
 func (a *app) renderSecondaryCLIAuthBanner(c *ui.Context, p kit.Palette, tx locales.Messages, serverID, engine string) {
-	tone := resolvePillTone("warning", p)
+	tone := kit.ResolvePillTone("warning", p)
 	label := a.engineDisplayLabel(tx, engine)
 	cmd := secondaryCLILoginCommand(engine)
 	msg := tx.ExtCliAuthRequiredBannerFmt(label, cmd)
 	banner := ui.Row(c.Key("ext-cli-auth-banner-"+serverID+"-"+engine)).FillWidth().MinHeight(36).Padding(6, 10, 6, 12).Gap(8).AlignItems(ui.Center).MinWidth(0)
-	a.applyPillSurface(banner, c, p, 18, false)
+	kit.ApplyPillSurface(banner, c, p, 18, false, a.material == 0)
 	banner.Children(func() {
-		renderPillStatusGlyph(c, "ext-cli-auth-glyph-"+engine, tone.glyphKind, tone.indicatorColor, c.Theme().Dark, p, a.pillMotionDisabled(c))
-		ui.Text(c, pathfmt.ShortenHomeInText(msg)).FontSize(12.5).FontWeight(500).TextColor(tone.titleColor).Grow(1).MinWidth(0)
+		kit.RenderPillStatusGlyph(c, "ext-cli-auth-glyph-"+engine, tone.GlyphKind, tone.IndicatorColor, c.Theme().Dark, p, a.pillMotionDisabled(c))
+		ui.Text(c, pathfmt.ShortenHomeInText(msg)).FontSize(12.5).FontWeight(500).TextColor(tone.TitleColor).Grow(1).MinWidth(0)
 
 		refreshBtn := ui.ButtonBase(c.Key("ext-cli-auth-refresh-"+serverID+"-"+engine)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
 			Background(p.Hover).Border(0.5, p.Border).Label(tx.ClaudeBannerRefreshAction())
@@ -337,7 +337,7 @@ func (a *app) renderAntigravityMissingBinaryBanner(c *ui.Context, p kit.Palette,
 	active := kit.BinaryPhaseActive(binSt.Phase)
 	hasControlBackend := a.hasControlBackendFor(localServerID)
 
-	tone := resolvePillTone("warning", p)
+	tone := kit.ResolvePillTone("warning", p)
 	msg := tx.AgyStatusMissingBinary()
 	if active {
 		msg = msg + " · " + kit.AgyBinStatusSummary(tx, binSt)
@@ -346,10 +346,10 @@ func (a *app) renderAntigravityMissingBinaryBanner(c *ui.Context, p kit.Palette,
 	}
 
 	banner := ui.Row(c.Key("agy-missing-bin-banner")).FillWidth().MinHeight(36).Padding(6, 10, 6, 12).Gap(10).AlignItems(ui.Center).MinWidth(0)
-	a.applyPillSurface(banner, c, p, 18, false)
+	kit.ApplyPillSurface(banner, c, p, 18, false, a.material == 0)
 	banner.Children(func() {
-		renderPillStatusGlyph(c, "agy-missing-bin-glyph", tone.glyphKind, tone.indicatorColor, c.Theme().Dark, p, a.pillMotionDisabled(c))
-		ui.Text(c, pathfmt.ShortenHomeInText(msg)).FontSize(12.5).FontWeight(500).TextColor(tone.titleColor).Grow(1).MinWidth(0)
+		kit.RenderPillStatusGlyph(c, "agy-missing-bin-glyph", tone.GlyphKind, tone.IndicatorColor, c.Theme().Dark, p, a.pillMotionDisabled(c))
+		ui.Text(c, pathfmt.ShortenHomeInText(msg)).FontSize(12.5).FontWeight(500).TextColor(tone.TitleColor).Grow(1).MinWidth(0)
 
 		if binSt.Phase == agentproto.BinaryPhaseDownloading || binSt.Phase == agentproto.BinaryPhaseUpdating {
 			cancelBtn := ui.ButtonBase(c.Key("agy-banner-cancel-btn")).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
@@ -389,16 +389,16 @@ func (a *app) renderAntigravityMissingBinaryBanner(c *ui.Context, p kit.Palette,
 }
 
 func (a *app) renderAntigravitySignInBanner(c *ui.Context, p kit.Palette, tx locales.Messages, serverID string, st agentproto.AntigravityStatus) {
-	tone := resolvePillTone("warning", p)
+	tone := kit.ResolvePillTone("warning", p)
 	banner := ui.Row(c.Key("agy-auth-req-banner-"+serverID)).FillWidth().MinHeight(36).Padding(6, 10, 6, 12).Gap(8).AlignItems(ui.Center).MinWidth(0)
-	a.applyPillSurface(banner, c, p, 18, false)
+	kit.ApplyPillSurface(banner, c, p, 18, false, a.material == 0)
 	banner.Children(func() {
-		renderPillStatusGlyph(c, "agy-auth-req-glyph", tone.glyphKind, tone.indicatorColor, c.Theme().Dark, p, a.pillMotionDisabled(c))
+		kit.RenderPillStatusGlyph(c, "agy-auth-req-glyph", tone.GlyphKind, tone.IndicatorColor, c.Theme().Dark, p, a.pillMotionDisabled(c))
 		msg := tx.AgyStatusAuthRequired()
 		if st.AuthState.Phase == agentproto.AntigravityAuthPhaseFailed && strings.TrimSpace(st.AuthState.Message) != "" {
 			msg = st.AuthState.Message
 		}
-		ui.Text(c, pathfmt.ShortenHomeInText(msg)).FontSize(12.5).FontWeight(500).TextColor(tone.titleColor).Grow(1).MinWidth(0)
+		ui.Text(c, pathfmt.ShortenHomeInText(msg)).FontSize(12.5).FontWeight(500).TextColor(tone.TitleColor).Grow(1).MinWidth(0)
 
 		signInBtn := ui.ButtonBase(c.Key("agy-banner-signin-btn-"+serverID)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
 			Background(p.Accent).Label(tx.AgyBannerSignInAction()).Disabled(a.agent.providerStat.agySettings.busy)
@@ -437,7 +437,7 @@ func (a *app) renderAntigravityWaitingAuthBanner(
 	}
 
 	card := ui.Column(c.Key("agy-waiting-auth-card-"+blkKey)).FillWidth().Padding(8, 12).Gap(8).MinWidth(0)
-	a.applyPillSurface(card, c, p, 14, false)
+	kit.ApplyPillSurface(card, c, p, 14, false, a.material == 0)
 	card.Children(func() {
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).MinWidth(0).Children(func() {
 			kit.RenderPixelOrbitSpinner(c, 11, c.Theme().Dark, p, a.agentMotionDisabled(c))

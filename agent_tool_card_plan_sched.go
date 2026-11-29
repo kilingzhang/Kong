@@ -745,7 +745,7 @@ func (a *app) renderAgentSchedulerEventCard(c *ui.Context, args agentSchedulerEv
 	isGoalEvent := false
 	goalIcon := agentGoalIcon
 	accentColor := p.Accent
-	cardBg := p.Text.Alpha(mapBoolFloat(t.Dark, 0.04, 0.03))
+	cardBg := p.Text.Alpha(kit.MapBoolFloat(t.Dark, 0.04, 0.03))
 	cardBorder := tones.CardBorder
 	titleColor := p.Text
 
@@ -753,24 +753,24 @@ func (a *app) renderAgentSchedulerEventCard(c *ui.Context, args agentSchedulerEv
 	case agentproto.EventKindProviderSwitch:
 		accentColor = tones.Secondary
 		titleColor = tones.Secondary
-		cardBg = p.Text.Alpha(mapBoolFloat(t.Dark, 0.035, 0.025))
+		cardBg = p.Text.Alpha(kit.MapBoolFloat(t.Dark, 0.035, 0.025))
 		cardBorder = tones.CardBorder
 	case "goal_set", "goal_resumed":
 		isGoalEvent = true
 		accentColor = p.Accent
-		cardBg = p.Accent.Alpha(mapBoolFloat(t.Dark, 0.075, 0.045))
-		cardBorder = p.Accent.Alpha(mapBoolFloat(t.Dark, 0.25, 0.18))
+		cardBg = p.Accent.Alpha(kit.MapBoolFloat(t.Dark, 0.075, 0.045))
+		cardBorder = p.Accent.Alpha(kit.MapBoolFloat(t.Dark, 0.25, 0.18))
 	case "goal_completed":
 		isGoalEvent = true
 		goalIcon = kit.StatusDoneIcon
 		accentColor = p.Success
-		cardBg = p.Success.Alpha(mapBoolFloat(t.Dark, 0.085, 0.055))
-		cardBorder = p.Success.Alpha(mapBoolFloat(t.Dark, 0.28, 0.22))
+		cardBg = p.Success.Alpha(kit.MapBoolFloat(t.Dark, 0.085, 0.055))
+		cardBorder = p.Success.Alpha(kit.MapBoolFloat(t.Dark, 0.28, 0.22))
 	case "goal_paused":
 		isGoalEvent = true
 		accentColor = p.Warning
-		cardBg = p.Warning.Alpha(mapBoolFloat(t.Dark, 0.085, 0.055))
-		cardBorder = p.Warning.Alpha(mapBoolFloat(t.Dark, 0.30, 0.22))
+		cardBg = p.Warning.Alpha(kit.MapBoolFloat(t.Dark, 0.085, 0.055))
+		cardBorder = p.Warning.Alpha(kit.MapBoolFloat(t.Dark, 0.30, 0.22))
 	case "goal_cleared":
 		isGoalEvent = true
 		accentColor = tones.Tertiary
@@ -837,9 +837,9 @@ func (a *app) renderAgentSchedulerEventCardBody(c *ui.Context, args agentSchedul
 				Label(title)
 			if hasDetails {
 				if hdr.Pressed() {
-					hdr.Background(p.Text.Alpha(mapBoolFloat(t.Dark, 0.08, 0.06)))
+					hdr.Background(p.Text.Alpha(kit.MapBoolFloat(t.Dark, 0.08, 0.06)))
 				} else if hdr.Hovered() {
-					hdr.Background(p.Text.Alpha(mapBoolFloat(t.Dark, 0.045, 0.032)))
+					hdr.Background(p.Text.Alpha(kit.MapBoolFloat(t.Dark, 0.045, 0.032)))
 				}
 			}
 			hdr.Children(func() {

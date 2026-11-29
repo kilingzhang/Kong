@@ -661,7 +661,7 @@ func (a *app) renderAgentVoiceRecordingBar(c *ui.Context, args agentComposerDeck
 			}
 			by := float32(math.Round(float64(midY - bh*0.5)))
 			if !disableMotion && amp > 0.45 {
-				kit.DrawHD2DGlow(pt, bx+barW*0.5, midY, max(float32(8), bh*0.72), primary.Mix(p.Danger, 0.55), mapBoolFloat(dark, 0.28, 0.16))
+				kit.DrawHD2DGlow(pt, bx+barW*0.5, midY, max(float32(8), bh*0.72), primary.Mix(p.Danger, 0.55), kit.MapBoolFloat(dark, 0.28, 0.16))
 			}
 			col := p.Danger.Mix(primary, 0.32).Alpha(0.84)
 			pt.Fill(ui.Rect{X: bx, Y: by, W: barW, H: bh}, col, 0)

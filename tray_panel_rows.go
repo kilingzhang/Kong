@@ -133,7 +133,7 @@ func (a *app) buildTrayPanelFullSpecs(c *ui.Context, fc *trayPanelFrameCtx) []tr
 	openKong, toggleScreensaverItem, checkUpdates := fc.acts.openKong, fc.acts.toggleScreensaverItem, fc.acts.checkUpdates
 	openSettings, quitApp := fc.acts.openSettings, fc.acts.quitApp
 	screensaverLabel := tx.MenuScreensaver()
-	if a.subsystems.screensaver.open {
+	if a.shell().Screensaver.Open {
 		screensaverLabel = tx.TrayExitScreensaver()
 	}
 	screensaverShortcut := shortcutDisplay(shortcutKey(a.prefs.Shortcuts, "client.screensaver"))

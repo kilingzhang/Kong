@@ -424,7 +424,7 @@ func TestAgentBackgroundTaskSidebarAndComposerBanner(t *testing.T) {
 	if !a.hasActiveAgentTurn() || a.runningSessionCount() != 1 {
 		t.Fatalf("expected active turn & running count == 1 during BackgroundWakeupPending, got active=%v count=%d", a.hasActiveAgentTurn(), a.runningSessionCount())
 	}
-	if got := a.screensaverRunningSessionCount(); got != 1 {
+	if got := (&shellHost{a: a}).ScreensaverSessionSummary().RunningCount; got != 1 {
 		t.Fatalf("expected screensaverRunningSessionCount() == 1 during BackgroundWakeupPending, got %d", got)
 	}
 	if tt.HasText("1 background task running") || tt.HasText("1 background task · No output for 10m") {

@@ -1,50 +1,98 @@
-package main
+package kit
 
 import (
-	"github.com/egoist/mygo/ui"
-	"kong/internal/ui/kit"
 	"math"
 	"strconv"
 	"time"
+
+	"github.com/egoist/mygo/ui"
 )
 
 const (
-	pillMinHeight         = float32(40)
-	pillCollapsedRadius   = float32(20)
-	pillExpandedRadius    = float32(13)
-	pillPadStart          = float32(13)
-	pillPadEnd            = float32(8)
-	pillPadBlock          = float32(8)
-	pillGap               = float32(8)
-	pillIndicatorSize     = float32(18)
-	pillControlHeight     = float32(24)
-	pillCloseSize         = float32(24)
-	pillCloseJoinMargin   = float32(-4)
-	pillEnterDuration     = 180 * time.Millisecond
-	pillSwapDuration      = 240 * time.Millisecond
-	pillAppearDuration    = 180 * time.Millisecond
+	PillMinHeight         = float32(40)
+	PillCollapsedRadius   = float32(20)
+	PillExpandedRadius    = float32(13)
+	PillPadStart          = float32(13)
+	PillPadEnd            = float32(8)
+	PillPadBlock          = float32(8)
+	PillGap               = float32(8)
+	PillIndicatorSize     = float32(18)
+	PillControlHeight     = float32(24)
+	PillCloseSize         = float32(24)
+	PillCloseJoinMargin   = float32(-4)
+	PillEnterDuration     = 180 * time.Millisecond
+	PillSwapDuration      = 240 * time.Millisecond
+	PillAppearDuration    = 180 * time.Millisecond
 	pillMarqueePauseMs    = 1200.0
 	pillMarqueeSpeedPtSec = 28.0
 )
 
 var (
-	// Stiffness/Damping physical springs matching Lenso's PillMotion & PillNumber.
-	pillResizeSpring = ui.Animation{Spring: ui.SpringOptions{Stiffness: 480, Damping: 40, Precision: 0.25}}
-	pillDigitSpring  = ui.Animation{Spring: ui.SpringOptions{Stiffness: 900, Damping: 54, Precision: 0.01}}
+	// PillResizeSpring and PillDigitSpring match Lenso's PillMotion & PillNumber physical springs.
+	PillResizeSpring = ui.Animation{Spring: ui.SpringOptions{Stiffness: 480, Damping: 40, Precision: 0.25}}
+	PillDigitSpring  = ui.Animation{Spring: ui.SpringOptions{Stiffness: 900, Damping: 54, Precision: 0.01}}
 )
 
-type pillToneSpec struct {
-	titleColor     ui.Color
-	indicatorColor ui.Color
-	controlColor   ui.Color
-	loading        bool
-	progress       bool
-	accentTint     bool
-	glyphKind      string
+// PillToneSpec describes semantic colors and glyph kind for a floating pill status.
+type PillToneSpec struct {
+	TitleColor     ui.Color
+	IndicatorColor ui.Color
+	ControlColor   ui.Color
+	Loading        bool
+	Progress       bool
+	AccentTint     bool
+	GlyphKind      string
 }
 
-func (a *app) pillMotionDisabled(c *ui.Context) bool {
-	return a.agentMotionDisabled(c)
+// PillSurfaceOpts configures optical-rim pill surface styling.
+type PillSurfaceOpts struct {
+	Palette       Palette
+	Radius        float32
+	GlassMaterial bool
+	Tinted        bool
+	Hovered       bool
+	Pressed       bool
+	Opaque        bool
+}
+
+// PillButtonOpts configures interactive pill button optics and press-scale spring motion.
+type PillButtonOpts struct {
+	Palette          Palette
+	Radius           float32
+	Tinted           bool
+	GlassMaterial    bool
+	DisableMotion    bool
+	PressScaleTarget float32
+}
+
+// PillCloseControlOpts configures the circular close button inside a floating pill.
+type PillCloseControlOpts struct {
+	Key           string
+	Label         string
+	Tone          ui.Color
+	HasPrevAction bool
+	DisableMotion bool
+	DynamicAppear bool
+	OnClick       func()
+}
+
+// PillMarqueeOpts configures inline title/body rendering with optional marquee scroll.
+type PillMarqueeOpts struct {
+	Key           string
+	Title         string
+	Body          string
+	TitleColor    ui.Color
+	BodyColor     ui.Color
+	MaxTextW      float32
+	DisableMotion bool
+}
+
+// MapBoolFloat returns yes when cond is true, otherwise no.
+func MapBoolFloat(cond bool, yes, no float32) float32 {
+	if cond {
+		return yes
+	}
+	return no
 }
 
 func clamp01f(v float32) float32 {
@@ -57,72 +105,73 @@ func clamp01f(v float32) float32 {
 	return v
 }
 
-func resolvePillTone(status string, p kit.Palette) pillToneSpec {
+// ResolvePillTone maps a notification/status key to its pill color and indicator tokens.
+func ResolvePillTone(status string, p Palette) PillToneSpec {
 	switch status {
 	case "working", "loading":
-		return pillToneSpec{
-			titleColor:     p.Text,
-			indicatorColor: p.Muted,
-			controlColor:   p.Text,
-			loading:        true,
-			glyphKind:      "loading",
+		return PillToneSpec{
+			TitleColor:     p.Text,
+			IndicatorColor: p.Muted,
+			ControlColor:   p.Text,
+			Loading:        true,
+			GlyphKind:      "loading",
 		}
 	case "progress", "downloading":
-		return pillToneSpec{
-			titleColor:     p.Text,
-			indicatorColor: p.Accent,
-			controlColor:   p.AccentOnContainer,
-			progress:       true,
-			accentTint:     true,
-			glyphKind:      "progress",
+		return PillToneSpec{
+			TitleColor:     p.Text,
+			IndicatorColor: p.Accent,
+			ControlColor:   p.AccentOnContainer,
+			Progress:       true,
+			AccentTint:     true,
+			GlyphKind:      "progress",
 		}
 	case "available":
-		return pillToneSpec{
-			titleColor:     p.Text,
-			indicatorColor: p.Accent,
-			controlColor:   p.Text,
-			glyphKind:      "available",
+		return PillToneSpec{
+			TitleColor:     p.Text,
+			IndicatorColor: p.Accent,
+			ControlColor:   p.Text,
+			GlyphKind:      "available",
 		}
 	case "accent":
-		return pillToneSpec{
-			titleColor:     p.AccentOnContainer,
-			indicatorColor: p.Accent,
-			controlColor:   p.AccentOnContainer,
-			accentTint:     true,
-			glyphKind:      "available",
+		return PillToneSpec{
+			TitleColor:     p.AccentOnContainer,
+			IndicatorColor: p.Accent,
+			ControlColor:   p.AccentOnContainer,
+			AccentTint:     true,
+			GlyphKind:      "available",
 		}
 	case "done", "success":
-		return pillToneSpec{
-			titleColor:     p.SuccessOnContainer,
-			indicatorColor: p.SuccessOnContainer,
-			controlColor:   p.SuccessOnContainer,
-			glyphKind:      "success",
+		return PillToneSpec{
+			TitleColor:     p.SuccessOnContainer,
+			IndicatorColor: p.SuccessOnContainer,
+			ControlColor:   p.SuccessOnContainer,
+			GlyphKind:      "success",
 		}
 	case "blocked", "warning":
-		return pillToneSpec{
-			titleColor:     p.WarningOnContainer,
-			indicatorColor: p.WarningOnContainer,
-			controlColor:   p.WarningOnContainer,
-			glyphKind:      "warning",
+		return PillToneSpec{
+			TitleColor:     p.WarningOnContainer,
+			IndicatorColor: p.WarningOnContainer,
+			ControlColor:   p.WarningOnContainer,
+			GlyphKind:      "warning",
 		}
 	case "error", "danger":
-		return pillToneSpec{
-			titleColor:     p.DangerOnContainer,
-			indicatorColor: p.DangerOnContainer,
-			controlColor:   p.DangerOnContainer,
-			glyphKind:      "danger",
+		return PillToneSpec{
+			TitleColor:     p.DangerOnContainer,
+			IndicatorColor: p.DangerOnContainer,
+			ControlColor:   p.DangerOnContainer,
+			GlyphKind:      "danger",
 		}
 	default:
-		return pillToneSpec{
-			titleColor:     p.Text,
-			indicatorColor: p.Text,
-			controlColor:   p.Text,
-			glyphKind:      "info",
+		return PillToneSpec{
+			TitleColor:     p.Text,
+			IndicatorColor: p.Text,
+			ControlColor:   p.Text,
+			GlyphKind:      "info",
 		}
 	}
 }
 
-func pillSurfaceBaseFace(t *ui.Theme, p kit.Palette, glass, tinted bool) ui.Color {
+func pillSurfaceBaseFace(t *ui.Theme, p Palette, glass, tinted bool) ui.Color {
 	var face ui.Color
 	if !t.Dark {
 		face = p.SurfaceRaised.Mix(ui.Hex("#ffffff"), 0.88)
@@ -145,31 +194,26 @@ func pillSurfaceBaseFace(t *ui.Theme, p kit.Palette, glass, tinted bool) ui.Colo
 	return face
 }
 
-type pillSurfaceOpts struct {
-	p       kit.Palette
-	radius  float32
-	tinted  bool
-	hovered bool
-	pressed bool
-	opaque  bool
+// ApplyPillSurface applies Kong's compact classic glass/elevated pill optics.
+func ApplyPillSurface(el ui.Element, c *ui.Context, p Palette, radius float32, tinted, glassMaterial bool) ui.Element {
+	return ApplyPillSurfaceCore(el, c, PillSurfaceOpts{
+		Palette: p, Radius: radius, Tinted: tinted, GlassMaterial: glassMaterial,
+	})
 }
 
-func (a *app) applyPillSurfaceCore(el ui.Element, c *ui.Context, p kit.Palette, radius float32, tinted, hovered, pressed bool) ui.Element {
-	return a.applyPillSurfaceCoreOpaque(el, c, pillSurfaceOpts{p: p, radius: radius, tinted: tinted, hovered: hovered, pressed: pressed})
+// ApplyPillSurfaceSolid paints an opaque optical-rim pill face for chips above scrolling content.
+func ApplyPillSurfaceSolid(el ui.Element, c *ui.Context, p Palette, radius float32, hovered, pressed, glassMaterial bool) ui.Element {
+	return ApplyPillSurfaceCore(el, c, PillSurfaceOpts{
+		Palette: p, Radius: radius, Hovered: hovered, Pressed: pressed, GlassMaterial: glassMaterial, Opaque: true,
+	})
 }
 
-// applyPillSurfaceSolid keeps the same pill optics but paints an opaque face.
-// Floating chips such as "Jump to latest" sit above scrolling content, where a
-// translucent glass face would let message text show through the capsule.
-func (a *app) applyPillSurfaceSolid(el ui.Element, c *ui.Context, p kit.Palette, radius float32, hovered, pressed bool) ui.Element {
-	return a.applyPillSurfaceCoreOpaque(el, c, pillSurfaceOpts{p: p, radius: radius, hovered: hovered, pressed: pressed, opaque: true})
-}
-
-func (a *app) applyPillSurfaceCoreOpaque(el ui.Element, c *ui.Context, o pillSurfaceOpts) ui.Element {
-	p, radius, tinted, hovered, pressed, opaque := o.p, o.radius, o.tinted, o.hovered, o.pressed, o.opaque
+// ApplyPillSurfaceCore applies full pill optical surface options (translucent/opaque, hover, press, tint).
+func ApplyPillSurfaceCore(el ui.Element, c *ui.Context, o PillSurfaceOpts) ui.Element {
+	p, radius, tinted, hovered, pressed, opaque := o.Palette, o.Radius, o.Tinted, o.Hovered, o.Pressed, o.Opaque
 	t := c.Theme()
 	prefs := c.Preferences()
-	glass := a.material == 0 && !prefs.ReduceTransparency
+	glass := o.GlassMaterial && !prefs.ReduceTransparency
 
 	el.Radius(radius)
 
@@ -267,27 +311,26 @@ func (a *app) applyPillSurfaceCoreOpaque(el ui.Element, c *ui.Context, o pillSur
 	return el
 }
 
-// applyPillSurface applies Lenso's compact classic glass/elevated pill optics:
-// a bright frosted light surface with a 1pt white upper crest (no dark inner band)
-// and a quiet exterior shadow, or a dark specular-rimmed surface in dark mode.
-func (a *app) applyPillSurface(el ui.Element, c *ui.Context, p kit.Palette, radius float32, tinted bool) ui.Element {
-	return a.applyPillSurfaceCore(el, c, p, radius, tinted, false, false)
-}
-
-// applyPillButtonSurface applies Lenso's interactive optical-rim pill surface
-// with Light/Dark hover & press surface mixing and physical press-scale motion.
-func (a *app) applyPillButtonSurface(btn ui.Element, c *ui.Context, p kit.Palette, radius float32, tinted, disableMotion bool, pressScaleTarget float32) ui.Element {
-	a.applyPillSurfaceCore(btn, c, p, radius, tinted, btn.Hovered(), btn.Pressed())
+// ApplyPillButtonSurface applies interactive optical-rim pill optics with hover/press and press-scale motion.
+func ApplyPillButtonSurface(btn ui.Element, c *ui.Context, o PillButtonOpts) ui.Element {
+	ApplyPillSurfaceCore(btn, c, PillSurfaceOpts{
+		Palette:       o.Palette,
+		Radius:        o.Radius,
+		GlassMaterial: o.GlassMaterial,
+		Tinted:        o.Tinted,
+		Hovered:       btn.Hovered(),
+		Pressed:       btn.Pressed(),
+	})
 
 	target := float32(1)
-	if btn.Pressed() && pressScaleTarget > 0 && pressScaleTarget < 1 {
-		target = pressScaleTarget
+	if btn.Pressed() && o.PressScaleTarget > 0 && o.PressScaleTarget < 1 {
+		target = o.PressScaleTarget
 	}
 	scale := float32(1)
-	if disableMotion {
+	if o.DisableMotion {
 		scale = btn.Jump("pill-press", target)
 	} else {
-		scale = btn.AnimateTo("pill-press", target, kit.PillPressAnim)
+		scale = btn.AnimateTo("pill-press", target, PillPressAnim)
 	}
 	if scale != 1 {
 		btn.Scale(scale, scale)
@@ -295,11 +338,12 @@ func (a *app) applyPillButtonSurface(btn ui.Element, c *ui.Context, p kit.Palett
 	return btn
 }
 
-func renderPillActionControl(c *ui.Context, key, label string, tone ui.Color, disableMotion, dynamicAppear bool, onClick func()) ui.Element {
+// RenderPillActionControl renders a capsule action button inside a pill surface.
+func RenderPillActionControl(c *ui.Context, key, label string, tone ui.Color, disableMotion, dynamicAppear bool, onClick func()) ui.Element {
 	btn := ui.ButtonBase(c.Key(key)).
-		Height(pillControlHeight).Padding(0, 10).Radius(pillControlHeight / 2).
+		Height(PillControlHeight).Padding(0, 10).Radius(PillControlHeight / 2).
 		Center().Shrink(0).Label(label)
-	kit.StylePillControl(c, btn, tone, false, disableMotion, dynamicAppear)
+	StylePillControl(c, btn, tone, false, disableMotion, dynamicAppear)
 	btn.Children(func() {
 		ui.Text(c, label).FontSize(13).FontWeight(500).TextColor(tone).SingleLine()
 	})
@@ -309,31 +353,20 @@ func renderPillActionControl(c *ui.Context, key, label string, tone ui.Color, di
 	return btn
 }
 
-type pillCloseControlOpts struct {
-	key           string
-	label         string
-	tone          ui.Color
-	hasPrevAction bool
-	disableMotion bool
-	dynamicAppear bool
-	onClick       func()
-}
-
-func renderPillCloseControl(c *ui.Context, o pillCloseControlOpts) ui.Element {
-	key, label, tone, hasPrevAction, disableMotion, dynamicAppear, onClick :=
-		o.key, o.label, o.tone, o.hasPrevAction, o.disableMotion, o.dynamicAppear, o.onClick
-	btn := ui.ButtonBase(c.Key(key)).
-		Size(pillCloseSize, pillCloseSize).Radius(pillCloseSize / 2).
-		Center().Shrink(0).Label(label).Tooltip(label)
-	if hasPrevAction {
-		btn.Margin(0, 0, 0, pillCloseJoinMargin)
+// RenderPillCloseControl renders the circular close icon button inside a floating pill.
+func RenderPillCloseControl(c *ui.Context, o PillCloseControlOpts) ui.Element {
+	btn := ui.ButtonBase(c.Key(o.Key)).
+		Size(PillCloseSize, PillCloseSize).Radius(PillCloseSize / 2).
+		Center().Shrink(0).Label(o.Label).Tooltip(o.Label)
+	if o.HasPrevAction {
+		btn.Margin(0, 0, 0, PillCloseJoinMargin)
 	}
-	kit.StylePillControl(c, btn, tone, false, disableMotion, dynamicAppear)
+	StylePillControl(c, btn, o.Tone, false, o.DisableMotion, o.DynamicAppear)
 	btn.Children(func() {
-		kit.CloseIcon.StandardView(c, tone)
+		CloseIcon.StandardView(c, o.Tone)
 	})
-	if onClick != nil {
-		btn.OnClick(onClick)
+	if o.OnClick != nil {
+		btn.OnClick(o.OnClick)
 	}
 	return btn
 }
@@ -346,9 +379,9 @@ type pillSwapState struct {
 	changedAt   time.Time
 }
 
-// renderPillSwap cross-transitions content with vertical translate (+/-5pt),
+// RenderPillSwap cross-transitions content with vertical translate (+/-5pt),
 // blur (0 <-> 2.5), and opacity over 240ms when identity changes.
-func renderPillSwap(c *ui.Context, key, identity string, disableMotion bool, renderFn func(*ui.Context)) ui.Element {
+func RenderPillSwap(c *ui.Context, key, identity string, disableMotion bool, renderFn func(*ui.Context)) ui.Element {
 	wrap := ui.Box(c.Key(key)).MinWidth(0)
 	st := ui.Local(wrap, "pill-swap", func() pillSwapState { return pillSwapState{} })
 	if !st.initialized {
@@ -376,14 +409,14 @@ func renderPillSwap(c *ui.Context, key, identity string, disableMotion bool, ren
 		return wrap
 	}
 
-	raw := c.Now().Sub(st.changedAt).Seconds() / pillSwapDuration.Seconds()
+	raw := c.Now().Sub(st.changedAt).Seconds() / PillSwapDuration.Seconds()
 	if raw >= 1 {
 		st.prevRender = nil
 		wrap.Children(func() { renderFn(c) })
 		return wrap
 	}
 
-	u := kit.PillFluidEase(clamp01f(float32(raw)))
+	u := PillFluidEase(clamp01f(float32(raw)))
 	c.AnimationFrame()
 	prevFn := st.prevRender
 	wrap.Children(func() {
@@ -397,35 +430,36 @@ func renderPillSwap(c *ui.Context, key, identity string, disableMotion bool, ren
 	return wrap
 }
 
-func renderPillStatusGlyph(c *ui.Context, key, kind string, color ui.Color, dark bool, p kit.Palette, disableMotion bool) ui.Element {
-	renderInner := func(kind string, col ui.Color, animOff bool) func(*ui.Context) {
+// RenderPillStatusGlyph draws the pill indicator icon/spinner with HD-2D glow and cross-swap transitions.
+func RenderPillStatusGlyph(c *ui.Context, key, kind string, color ui.Color, dark bool, p Palette, disableMotion bool) ui.Element {
+	renderInner := func(k string, col ui.Color, animOff bool) func(*ui.Context) {
 		return func(ctx *ui.Context) {
-			box := ui.Box(ctx).Size(pillIndicatorSize, pillIndicatorSize).Center().Shrink(0)
+			box := ui.Box(ctx).Size(PillIndicatorSize, PillIndicatorSize).Center().Shrink(0)
 			if col.A > 0 {
-				glowA := mapBoolFloat(dark, 0.24, 0.14)
+				glowA := MapBoolFloat(dark, 0.24, 0.14)
 				box.Draw(func(pt *ui.Painter, r ui.Rect) {
-					kit.DrawHD2DGlow(pt, r.X+r.W*0.5, r.Y+r.H*0.5, r.W*0.62, col, glowA)
+					DrawHD2DGlow(pt, r.X+r.W*0.5, r.Y+r.H*0.5, r.W*0.62, col, glowA)
 				})
 			}
 			box.Children(func() {
-				kit.RenderPixelStatusGlyph(ctx, kind, 15, col, dark, p, animOff)
+				RenderPixelStatusGlyph(ctx, k, 15, col, dark, p, animOff)
 			})
 		}
 	}
-
-	return renderPillSwap(c, key, kind, disableMotion, renderInner(kind, color, disableMotion))
+	return RenderPillSwap(c, key, kind, disableMotion, renderInner(kind, color, disableMotion))
 }
 
-func renderPillProgressRing(c *ui.Context, key string, pct float32, accent ui.Color, dark, disableMotion bool) ui.Element {
-	box := ui.Box(c).Size(pillIndicatorSize, pillIndicatorSize).Center().Shrink(0)
+// RenderPillProgressRing draws a circular progress indicator inside a pill header.
+func RenderPillProgressRing(c *ui.Context, key string, pct float32, accent ui.Color, dark, disableMotion bool) ui.Element {
+	box := ui.Box(c).Size(PillIndicatorSize, PillIndicatorSize).Center().Shrink(0)
 	if accent.A > 0 {
-		glowA := mapBoolFloat(dark, 0.24, 0.14)
+		glowA := MapBoolFloat(dark, 0.24, 0.14)
 		box.Draw(func(pt *ui.Painter, r ui.Rect) {
-			kit.DrawHD2DGlow(pt, r.X+r.W*0.5, r.Y+r.H*0.5, r.W*0.62, accent, glowA)
+			DrawHD2DGlow(pt, r.X+r.W*0.5, r.Y+r.H*0.5, r.W*0.62, accent, glowA)
 		})
 	}
 	return box.Children(func() {
-		kit.RenderPixelProgressRing(c, key, 15, pct, accent, disableMotion)
+		RenderPixelProgressRing(c, key, 15, pct, accent, disableMotion)
 	})
 }
 
@@ -444,7 +478,8 @@ type pillNumberState struct {
 	cols        [3]pillDigitColState
 }
 
-func renderPillRollingNumber(c *ui.Context, key string, value int, color ui.Color, disableMotion bool) ui.Element {
+// RenderPillRollingNumber draws an animated rolling percentage readout inside a progress pill.
+func RenderPillRollingNumber(c *ui.Context, key string, value int, color ui.Color, disableMotion bool) ui.Element {
 	if value < 0 {
 		value = 0
 	} else if value > 100 {
@@ -465,8 +500,6 @@ func renderPillRollingNumber(c *ui.Context, key string, value int, color ui.Colo
 				initialized: true,
 				digit:       digits[i],
 				prevDigit:   digits[i],
-				targetStep:  0,
-				prevStep:    0,
 			}
 		}
 	} else if value != st.lastValue {
@@ -502,14 +535,14 @@ func renderPillRollingNumber(c *ui.Context, key string, value int, color ui.Colo
 		for i := 0; i < 3; i++ {
 			col := &st.cols[i]
 			colEl := ui.Box(c.Key("d-" + strconv.Itoa(i))).Height(20).Clip().Shrink(0)
-			presTarget := kit.BoolToFloat(visibles[i])
+			presTarget := BoolToFloat(visibles[i])
 			var pres, pos float32
 			if disableMotion {
 				pres = colEl.Jump("pres", presTarget)
 				pos = colEl.Jump("step", col.targetStep)
 			} else {
-				pres = colEl.AnimateTo("pres", presTarget, pillDigitSpring)
-				pos = colEl.AnimateTo("step", col.targetStep, pillDigitSpring)
+				pres = colEl.AnimateTo("pres", presTarget, PillDigitSpring)
+				pos = colEl.AnimateTo("step", col.targetStep, PillDigitSpring)
 			}
 			w := max(float32(0), digitW*clamp01f(pres))
 			colEl.Width(w)
@@ -556,67 +589,56 @@ type pillMarqueeState struct {
 	started time.Time
 }
 
-type pillMarqueeOpts struct {
-	key           string
-	title         string
-	body          string
-	titleColor    ui.Color
-	bodyColor     ui.Color
-	maxTextW      float32
-	disableMotion bool
-}
-
-func renderPillInlineTextOrMarquee(c *ui.Context, o pillMarqueeOpts) {
-	key, title, body, titleColor, bodyColor, maxTextW, disableMotion :=
-		o.key, o.title, o.body, o.titleColor, o.bodyColor, o.maxTextW, o.disableMotion
+// RenderPillInlineTextOrMarquee renders pill title and body inline, oscillating smoothly when overflowing.
+func RenderPillInlineTextOrMarquee(c *ui.Context, o PillMarqueeOpts) {
 	renderInline := func() {
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			if title != "" {
-				ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(titleColor).SingleLine().Shrink(0)
+			if o.Title != "" {
+				ui.Text(c, o.Title).FontSize(13).FontWeight(600).TextColor(o.TitleColor).SingleLine().Shrink(0)
 			}
-			if body != "" {
-				ui.Text(c, body).FontSize(13).FontWeight(500).TextColor(bodyColor).SingleLine().Shrink(0)
+			if o.Body != "" {
+				ui.Text(c, o.Body).FontSize(13).FontWeight(500).TextColor(o.BodyColor).SingleLine().Shrink(0)
 			}
 		})
 	}
 
-	if title == "" && body == "" {
+	if o.Title == "" && o.Body == "" {
 		return
 	}
 
 	var totalW float32
-	if title != "" {
-		w, _ := c.MeasureText(0, ui.Span{Text: title, Size: 13, Weight: 600})
+	if o.Title != "" {
+		w, _ := c.MeasureText(0, ui.Span{Text: o.Title, Size: 13, Weight: 600})
 		totalW += w
 	}
-	if body != "" {
-		w, _ := c.MeasureText(0, ui.Span{Text: body, Size: 13, Weight: 500})
-		if title != "" {
+	if o.Body != "" {
+		w, _ := c.MeasureText(0, ui.Span{Text: o.Body, Size: 13, Weight: 500})
+		if o.Title != "" {
 			totalW += 6
 		}
 		totalW += w
 	}
 
-	overflow := totalW - maxTextW
-	if overflow <= 2 || disableMotion || maxTextW <= 0 {
+	overflow := totalW - o.MaxTextW
+	if overflow <= 2 || o.DisableMotion || o.MaxTextW <= 0 {
 		ui.Row(c).FillWidth().MinWidth(0).Height(20).Clip().Gap(6).AlignItems(ui.Center).Children(func() {
-			if title != "" {
-				t := ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(titleColor).SingleLine().Ellipsis("…")
-				if body == "" {
+			if o.Title != "" {
+				t := ui.Text(c, o.Title).FontSize(13).FontWeight(600).TextColor(o.TitleColor).SingleLine().Ellipsis("…")
+				if o.Body == "" {
 					t.Shrink(1)
 				} else {
 					t.Shrink(0)
 				}
 			}
-			if body != "" {
-				ui.Text(c, body).FontSize(13).FontWeight(500).TextColor(bodyColor).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+			if o.Body != "" {
+				ui.Text(c, o.Body).FontSize(13).FontWeight(500).TextColor(o.BodyColor).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 			}
 		})
 		return
 	}
 
-	sig := title + "\x00" + body
-	marquee := ui.Box(c.Key(key + "\x00" + sig)).Width(maxTextW).Height(20).Clip().AlignItems(ui.Center)
+	sig := o.Title + "\x00" + o.Body
+	marquee := ui.Box(c.Key(o.Key + "\x00" + sig)).Width(o.MaxTextW).Height(20).Clip().AlignItems(ui.Center)
 	st := ui.Local(marquee, "mq", func() pillMarqueeState { return pillMarqueeState{} })
 	if st.textKey != sig || st.started.IsZero() {
 		st.textKey = sig
@@ -630,7 +652,6 @@ func renderPillInlineTextOrMarquee(c *ui.Context, o pillMarqueeOpts) {
 	fwd := min(1.0, max(0.0, (phase-pillMarqueePauseMs)/travelMs))
 	bwd := min(1.0, max(0.0, (phase-travelMs-2.0*pillMarqueePauseMs)/travelMs))
 	offsetX := -overflow * float32(fwd-bwd)
-	// Avoid spinning 60/120fps frames while the marquee rests at either end.
 	switch {
 	case phase < pillMarqueePauseMs:
 		c.After(time.Duration(max(16.0, pillMarqueePauseMs-phase)) * time.Millisecond)

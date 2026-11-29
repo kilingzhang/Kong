@@ -79,11 +79,11 @@ func (a *app) notificationOverlay(c *ui.Context, p kit.Palette) {
 	}
 	overlay.Children(func() {
 		var needHoldTimer bool
-		a.renderPillToastCard(c, pillToastCardArgs{
-			p:           p,
-			cardKey:     "activity-notification-card",
-			instanceSeq: seq,
-			m: pillToastModel{
+		kit.RenderPillToastCard(c, kit.PillToastCardArgs{
+			Palette:     p,
+			CardKey:     "activity-notification-card",
+			InstanceSeq: seq,
+			Model: kit.PillToastModel{
 				ID:               ev.ID,
 				Title:            title,
 				Body:             body,
@@ -104,22 +104,24 @@ func (a *app) notificationOverlay(c *ui.Context, p kit.Palette) {
 					a.ClearActivity(ev.ID)
 				},
 			},
-			expanded: expanded,
-			onToggleExpand: func() {
+			Expanded: expanded,
+			OnToggleExpand: func() {
 				a.subsystems.notices.mu.Lock()
 				if a.subsystems.notices.toast != nil && a.subsystems.notices.instanceSeq == seq {
 					a.subsystems.notices.expanded = !a.subsystems.notices.expanded
 				}
 				a.subsystems.notices.mu.Unlock()
 			},
-			closeLabel:    tx.NotifDismiss(),
-			expandHint:    tx.PillExpandDetails(),
-			collapseHint:  tx.PillCollapseDetails(),
-			pos:           pos,
-			shownAt:       shownAt,
-			disableMotion: disableMotion,
-			availW:        availW,
-			onHoverOrFocus: func(held bool) {
+			CloseLabel:    tx.NotifDismiss(),
+			ExpandHint:    tx.PillExpandDetails(),
+			CollapseHint:  tx.PillCollapseDetails(),
+			Pos:           pos,
+			ShownAt:       shownAt,
+			DisableMotion: disableMotion,
+			GlassMaterial: a.material == 0,
+			SheetAnim:     a.gestureSheetAnim(c),
+			AvailW:        availW,
+			OnHoverOrFocus: func(held bool) {
 				if !held || ev.Persist || previewPos >= 0 {
 					return
 				}

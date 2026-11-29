@@ -129,7 +129,7 @@ func (a *app) updateViewportProfile(c *ui.Context) kit.ViewportProfile {
 		a.viewport = vp
 		a.compactNavA.phoneWorkspace = singlePane
 		a.compactNavA.compactWorkspace = compactShell
-		kit.SetMobileGlassContext(c, a.mobileLiquidGlassActive(c))
+		kit.SetMobileGlassContext(c, kit.MobileLiquidGlassActive(c, a.isDesktopPlatform(), a.material == 0))
 	}
 	return vp
 }

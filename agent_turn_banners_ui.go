@@ -150,12 +150,12 @@ func (a *app) renderAgentItemPullStatus(c *ui.Context, args agentItemPullStatusA
 }
 
 func (a *app) renderAgentNoticeBanner(c *ui.Context, p kit.Palette, status, msg string) {
-	tone := resolvePillTone(status, p)
+	tone := kit.ResolvePillTone(status, p)
 	banner := ui.Row(c).FillWidth().MinHeight(36).Padding(8, 12, 8, 12).Gap(10).AlignItems(ui.Center).MinWidth(0)
-	a.applyPillSurface(banner, c, p, 18, false)
+	kit.ApplyPillSurface(banner, c, p, 18, false, a.material == 0)
 	banner.Children(func() {
-		renderPillStatusGlyph(c, "banner-glyph", tone.glyphKind, tone.indicatorColor, c.Theme().Dark, p, a.pillMotionDisabled(c))
-		ui.Text(c, pathfmt.ShortenHomeInText(msg)).FontSize(12.5).FontWeight(500).TextColor(tone.titleColor).Grow(1).MinWidth(0).Selectable()
+		kit.RenderPillStatusGlyph(c, "banner-glyph", tone.GlyphKind, tone.IndicatorColor, c.Theme().Dark, p, a.pillMotionDisabled(c))
+		ui.Text(c, pathfmt.ShortenHomeInText(msg)).FontSize(12.5).FontWeight(500).TextColor(tone.TitleColor).Grow(1).MinWidth(0).Selectable()
 	})
 }
 
@@ -168,7 +168,7 @@ func (a *app) renderCodexMissingBinaryBanner(c *ui.Context, p kit.Palette, tx lo
 		return
 	}
 
-	tone := resolvePillTone("warning", p)
+	tone := kit.ResolvePillTone("warning", p)
 	msg := tx.CodexStatusMissingBinary()
 	if active {
 		msg = msg + " · " + kit.CodexBinStatusSummary(tx, binSt)
@@ -177,10 +177,10 @@ func (a *app) renderCodexMissingBinaryBanner(c *ui.Context, p kit.Palette, tx lo
 	}
 
 	banner := ui.Row(c.Key("missing-bin-banner")).FillWidth().MinHeight(36).Padding(6, 10, 6, 12).Gap(10).AlignItems(ui.Center).MinWidth(0)
-	a.applyPillSurface(banner, c, p, 18, false)
+	kit.ApplyPillSurface(banner, c, p, 18, false, a.material == 0)
 	banner.Children(func() {
-		renderPillStatusGlyph(c, "missing-bin-glyph", tone.glyphKind, tone.indicatorColor, c.Theme().Dark, p, a.pillMotionDisabled(c))
-		ui.Text(c, pathfmt.ShortenHomeInText(msg)).FontSize(12.5).FontWeight(500).TextColor(tone.titleColor).Grow(1).MinWidth(0).Selectable()
+		kit.RenderPillStatusGlyph(c, "missing-bin-glyph", tone.GlyphKind, tone.IndicatorColor, c.Theme().Dark, p, a.pillMotionDisabled(c))
+		ui.Text(c, pathfmt.ShortenHomeInText(msg)).FontSize(12.5).FontWeight(500).TextColor(tone.TitleColor).Grow(1).MinWidth(0).Selectable()
 
 		if binSt.Phase == agentproto.BinaryPhaseDownloading || binSt.Phase == agentproto.BinaryPhaseUpdating {
 			cancelBtn := ui.ButtonBase(c.Key("codex-banner-cancel-btn")).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
@@ -335,7 +335,7 @@ func (a *app) renderAgentTurnErrorBanner(c *ui.Context, tones agentTones, p kit.
 	if sv == nil || sv.turnError == "" {
 		return
 	}
-	tone := resolvePillTone("error", p)
+	tone := kit.ResolvePillTone("error", p)
 	summary := summarizeAgentTurnError(tx, sv.turnError)
 	if sv.hydration.hydrateError {
 		summary = tx.AgentSessionLoadFailed()
@@ -353,21 +353,21 @@ func (a *app) renderAgentTurnErrorBanner(c *ui.Context, tones agentTones, p kit.
 	if summary == "" {
 		banner.AlignItems(ui.Center)
 	}
-	a.applyPillSurface(banner, c, p, 18, false)
+	kit.ApplyPillSurface(banner, c, p, 18, false, a.material == 0)
 	banner.Children(func() {
 		glyphWrap := ui.Box(c).Shrink(0)
 		if summary != "" {
 			glyphWrap.Padding(2, 0, 0, 0)
 		}
 		glyphWrap.Children(func() {
-			renderPillStatusGlyph(c, "turn-err-glyph-"+sessID, tone.glyphKind, tone.indicatorColor, c.Theme().Dark, p, disableMotion)
+			kit.RenderPillStatusGlyph(c, "turn-err-glyph-"+sessID, tone.GlyphKind, tone.IndicatorColor, c.Theme().Dark, p, disableMotion)
 		})
 		ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
 			if summary != "" {
-				ui.Text(c, summary).FontSize(12.5).FontWeight(500).TextColor(tone.titleColor).MinWidth(0)
+				ui.Text(c, summary).FontSize(12.5).FontWeight(500).TextColor(tone.TitleColor).MinWidth(0)
 				ui.Text(c, pathfmt.ShortenHomeInText(sv.turnError)).FontSize(11.5).TextColor(tones.Secondary).MinWidth(0)
 			} else {
-				ui.Text(c, pathfmt.ShortenHomeInText(sv.turnError)).FontSize(12.5).FontWeight(500).TextColor(tone.titleColor).MinWidth(0)
+				ui.Text(c, pathfmt.ShortenHomeInText(sv.turnError)).FontSize(12.5).FontWeight(500).TextColor(tone.TitleColor).MinWidth(0)
 			}
 			if rawReset := strings.TrimSpace(sv.turnErrorResetAt); rawReset != "" {
 				if resetAt, pErr := time.Parse(time.RFC3339, rawReset); pErr == nil {
@@ -501,15 +501,15 @@ func (a *app) renderAgentClaudePoolCooldownBanner(c *ui.Context, tones agentTone
 			c.After(tick)
 		}
 	}
-	tone := resolvePillTone("warning", p)
+	tone := kit.ResolvePillTone("warning", p)
 	disableMotion := a.pillMotionDisabled(c)
 	bannerKey := "claude-pool-cooldown-" + firstNonEmptyString(blk.SessionID, blk.ID)
 	banner := ui.Row(c.Key(bannerKey)).FillWidth().MinHeight(34).Padding(7, 12).Gap(9).AlignItems(ui.Center).MinWidth(0)
-	a.applyPillSurface(banner, c, p, 17, false)
+	kit.ApplyPillSurface(banner, c, p, 17, false, a.material == 0)
 	banner.Children(func() {
-		renderPillStatusGlyph(c, "claude-pool-glyph-"+firstNonEmptyString(blk.SessionID, blk.ID), tone.glyphKind, tone.indicatorColor, c.Theme().Dark, p, disableMotion)
+		kit.RenderPillStatusGlyph(c, "claude-pool-glyph-"+firstNonEmptyString(blk.SessionID, blk.ID), tone.GlyphKind, tone.IndicatorColor, c.Theme().Dark, p, disableMotion)
 		ui.Text(c, tx.ClaudePoolCooldownFmt(formatAgentWorkDuration(rem.Milliseconds()))).
-			FontSize(12).FontWeight(500).FontFeatures("tnum").TextColor(tone.titleColor).Grow(1).MinWidth(0)
+			FontSize(12).FontWeight(500).FontFeatures("tnum").TextColor(tone.TitleColor).Grow(1).MinWidth(0)
 	})
 }
 

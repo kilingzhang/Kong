@@ -111,21 +111,21 @@ func agentGoalCardStyle(dark bool, p kit.Palette, tones agentTones, surf kit.Age
 			isComplete: true,
 		}
 	case pres.pausedForBudget:
-		tintBg := cardBg.Mix(p.Warning, mapBoolFloat(dark, 0.10, 0.055))
+		tintBg := cardBg.Mix(p.Warning, kit.MapBoolFloat(dark, 0.10, 0.055))
 		tintBg.A = 255
 		return agentGoalCardVisuals{
 			tone:      p.Warning,
 			cardBg:    tintBg,
-			tintedRim: p.Warning.Alpha(mapBoolFloat(dark, 0.36, 0.30)),
+			tintedRim: p.Warning.Alpha(kit.MapBoolFloat(dark, 0.36, 0.30)),
 			icon:      agentGoalIcon,
 		}
 	case isBlocked:
-		tintBg := cardBg.Mix(p.Danger, mapBoolFloat(dark, 0.10, 0.055))
+		tintBg := cardBg.Mix(p.Danger, kit.MapBoolFloat(dark, 0.10, 0.055))
 		tintBg.A = 255
 		return agentGoalCardVisuals{
 			tone:      p.Danger,
 			cardBg:    tintBg,
-			tintedRim: p.Danger.Alpha(mapBoolFloat(dark, 0.34, 0.28)),
+			tintedRim: p.Danger.Alpha(kit.MapBoolFloat(dark, 0.34, 0.28)),
 			icon:      kit.StatusErrorIcon,
 		}
 	case pres.status == "paused":
@@ -295,7 +295,7 @@ func (a *app) renderAgentSessionGoalLine(c *ui.Context, args agentComposerDeckAr
 				objToggle := ui.ButtonBase(c.Key("session-goal-obj-toggle-"+sess.ID)).
 					FillWidth().MinWidth(0).Radius(6).Padding(2, 0).Label(previewLine)
 				if objToggle.Hovered() || objToggle.Pressed() {
-					objToggle.Background(p.Text.Alpha(mapBoolFloat(t.Dark, 0.04, 0.028)))
+					objToggle.Background(p.Text.Alpha(kit.MapBoolFloat(t.Dark, 0.04, 0.028)))
 				}
 				objToggle.Children(func() {
 					ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
@@ -374,13 +374,13 @@ func (a *app) renderAgentGoalActionButton(c *ui.Context, o agentGoalActionBtnOpt
 		btn.Padding(0, 9)
 		weight = 600
 		fg = o.p.Accent
-		bg := o.p.Accent.Alpha(mapBoolFloat(o.t.Dark, 0.16, 0.11))
+		bg := o.p.Accent.Alpha(kit.MapBoolFloat(o.t.Dark, 0.16, 0.11))
 		if btn.Pressed() {
-			bg = o.p.Accent.Alpha(mapBoolFloat(o.t.Dark, 0.28, 0.22))
+			bg = o.p.Accent.Alpha(kit.MapBoolFloat(o.t.Dark, 0.28, 0.22))
 		} else if btn.Hovered() {
-			bg = o.p.Accent.Alpha(mapBoolFloat(o.t.Dark, 0.22, 0.16))
+			bg = o.p.Accent.Alpha(kit.MapBoolFloat(o.t.Dark, 0.22, 0.16))
 		}
-		btn.Background(bg).Border(0.5, o.p.Accent.Alpha(mapBoolFloat(o.t.Dark, 0.34, 0.26)))
+		btn.Background(bg).Border(0.5, o.p.Accent.Alpha(kit.MapBoolFloat(o.t.Dark, 0.34, 0.26)))
 	case "secondary":
 		fg = o.tones.Secondary
 		if btn.Pressed() {
@@ -409,8 +409,8 @@ func (a *app) renderAgentSessionGoalCompletionFooter(
 	c *ui.Context, args agentComposerDeckArgs, comp agentGoalCompletionInfo,
 ) {
 	t, p, tones, tx, sv, sess := args.t, args.p, args.tones, args.tx, args.sv, args.sess
-	dividerCol := tones.CardBorder.Alpha(mapBoolFloat(t.Dark, 0.75, 0.65))
-	footerBg := p.Text.Alpha(mapBoolFloat(t.Dark, 0.032, 0.022))
+	dividerCol := tones.CardBorder.Alpha(kit.MapBoolFloat(t.Dark, 0.75, 0.65))
+	footerBg := p.Text.Alpha(kit.MapBoolFloat(t.Dark, 0.032, 0.022))
 	ui.Box(c).Height(0.5).FillWidth().Background(dividerCol)
 	ui.Column(c).FillWidth().MinWidth(0).Background(footerBg).Children(func() {
 		previewText := comp.summary
@@ -422,9 +422,9 @@ func (a *app) renderAgentSessionGoalCompletionFooter(
 			FillWidth().MinWidth(0).Padding(8, comp.padX).
 			Label(toggleLabel)
 		if toggleRow.Pressed() {
-			toggleRow.Background(p.Text.Alpha(mapBoolFloat(t.Dark, 0.06, 0.04)))
+			toggleRow.Background(p.Text.Alpha(kit.MapBoolFloat(t.Dark, 0.06, 0.04)))
 		} else if toggleRow.Hovered() {
-			toggleRow.Background(p.Text.Alpha(mapBoolFloat(t.Dark, 0.035, 0.022)))
+			toggleRow.Background(p.Text.Alpha(kit.MapBoolFloat(t.Dark, 0.035, 0.022)))
 		}
 		toggleRow.Children(func() {
 			ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {

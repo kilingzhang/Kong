@@ -684,7 +684,7 @@ func (a *app) applyServerMeshProfileLive(mp kongproto.MeshProfile) {
 	a.density = a.prefs.Interface.Density
 	a.paneStyle = 1 - a.density
 	a.motion = a.prefs.Interface.Motion
-	a.metalPerf.motionSeg = kit.MotionToSegmentIndex(kit.MotionMode(a.motion))
+	a.motionSeg = kit.MotionToSegmentIndex(kit.MotionMode(a.motion))
 	a.sidebarWidth = a.prefs.Interface.SidebarWidth
 	a.invalidateThemeCache()
 	if a.winLifecycle.runtimeReady && mygo.App.IsReady() {
@@ -693,7 +693,7 @@ func (a *app) applyServerMeshProfileLive(mp kongproto.MeshProfile) {
 	a.term.ApplySettingsLive()
 	a.subsystems.devices.ApplyPersonalIrohRelaysToClient()
 	a.syncDiagnosticsCollection()
-	a.syncMetalHUDWindows()
+	a.shell().SyncMetalHUDWindows()
 	a.invalidateAllWindows()
 }
 

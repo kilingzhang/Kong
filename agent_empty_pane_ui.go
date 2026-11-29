@@ -188,7 +188,13 @@ func (a *app) renderAgentNewSessionPane(c *ui.Context, args agentNewSessionPaneA
 		})
 	}
 	col.Draw(func(pt *ui.Painter, box ui.Rect) {
-		a.drawAgentNewSessionCosmos(pt, box, darkTheme, p, pv, disableMotion || surfaceHidden)
+		kit.DrawNewSessionCosmos(pt, box, &pv.cosmos, kit.NewSessionCosmosOpts{
+			Dark:           darkTheme,
+			Palette:        p,
+			SeedOverride:   a.agent.cosmosSeedOverride,
+			Mode:           kit.MotionMode(a.motion),
+			MotionDisabled: disableMotion || surfaceHidden,
+		})
 	}).Children(func() {
 		// Golden-section vertical focal composition (38.2% top / 61.8% bottom).
 		ui.Box(c).Grow(kit.GoldenMinor).MinHeight(4)
@@ -355,16 +361,16 @@ func (a *app) renderAgentEmptyPane(c *ui.Context, args agentEmptyPaneArgs) {
 		}
 		if !disableMotion {
 			px, py, over := col.PointerPosition()
-			pv.emptyFluid.syncPointer(c.Now(), px, py, over)
+			pv.emptyFluid.SyncPointer(c.Now(), px, py, over)
 			col.HandleInput(func(ev ui.InputEvent) bool {
 				if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
-					pv.emptyFluid.emitWave(ev.Time, ev.X, ev.Y, 220, 0.28, 0.78)
+					pv.emptyFluid.EmitWave(ev.Time, ev.X, ev.Y, 220, 0.28, 0.78)
 				}
 				return false
 			})
 		}
 		col.Draw(func(pt *ui.Painter, box ui.Rect) {
-			a.drawEmptyProjectFluid(pt, box, darkTheme, p, &pv.emptyFluid, disableMotion, surfaceHidden)
+			kit.DrawEmptyProjectFluid(pt, box, darkTheme, p, &pv.emptyFluid, a.pixelFluidEnv(c, disableMotion), surfaceHidden)
 		}).Children(func() {
 			ui.Box(c).Grow(kit.GoldenMinor).MinHeight(0)
 
@@ -487,10 +493,22 @@ func (a *app) renderAgentEmptyPane(c *ui.Context, args agentEmptyPaneArgs) {
 				Height(32).Padding(0, 14, 0, 12).Gap(7).
 				AlignItems(ui.Center).Justify(ui.Center).Label(tx.AgentNewSession())
 			disableEmptyPillMotion := a.pillMotionDisabled(c)
-			a.applyPillButtonSurface(emptyNewBtn, c, p, 16, false, disableEmptyPillMotion, 0.94)
-			emptyWarpSt := a.attachPillStarshipWarp(emptyNewBtn, c, p, 16, false, disableEmptyPillMotion)
+			kit.ApplyPillButtonSurface(emptyNewBtn, c, kit.PillButtonOpts{
+				Palette:          p,
+				Radius:           16,
+				GlassMaterial:    a.material == 0,
+				DisableMotion:    disableEmptyPillMotion,
+				PressScaleTarget: 0.94,
+			})
+			emptyWarpSt := kit.AttachPillStarshipWarp(emptyNewBtn, c, kit.PillWarpOpts{
+				Palette:       p,
+				Radius:        16,
+				GlassMaterial: a.material == 0,
+				Motion:        kit.MotionMode(a.motion),
+				DisableMotion: disableEmptyPillMotion,
+			})
 			emptyNewBtn.Children(func() {
-				renderPillPixelKongIcon(c, 14, 14, t.Dark, p, emptyWarpSt, disableEmptyPillMotion)
+				kit.RenderPillPixelKongIcon(c, 14, 14, t.Dark, p, emptyWarpSt, disableEmptyPillMotion)
 				ui.Text(c, tx.AgentNewSession()).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine()
 			})
 			emptyNewBtn.OnClick(func() {

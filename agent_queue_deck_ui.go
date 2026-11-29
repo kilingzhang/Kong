@@ -152,7 +152,7 @@ func (a *app) renderAgentQueuedTurnsDeckBody(c *ui.Context, args agentQueueDeckB
 	}
 	sessionID := blk.SessionID
 	primary, _, _ := kit.PixelAccents(t.Dark, p)
-	sectionBg := surf.SegmentTrackBg.Alpha(mapBoolFloat(t.Dark, 0.55, 0.65))
+	sectionBg := surf.SegmentTrackBg.Alpha(kit.MapBoolFloat(t.Dark, 0.55, 0.65))
 	dotCol := primary
 	if !running {
 		dotCol = p.Warning
@@ -308,7 +308,7 @@ func (a *app) renderCollapsedMobileQueueBar(c *ui.Context, args agentQueueDeckBo
 				quickBtn.Background(p.Accent)
 				fg = p.AccentOnSolid
 			} else {
-				quickBtn.Background(p.Accent.Alpha(mapBoolFloat(t.Dark, 0.18, 0.12))).
+				quickBtn.Background(p.Accent.Alpha(kit.MapBoolFloat(t.Dark, 0.18, 0.12))).
 					Border(0.75, p.Accent.Alpha(0.42))
 			}
 			kit.ApplyTouchPressScale(c, quickBtn, 0.95, disableMotion)
@@ -372,7 +372,7 @@ func (a *app) renderCompactMobileQueuedTurnRow(c *ui.Context, args agentQueueDec
 			actBtn.Background(p.Accent)
 			fg = p.AccentOnSolid
 		} else {
-			actBtn.Background(p.Accent.Alpha(mapBoolFloat(t.Dark, 0.18, 0.12))).
+			actBtn.Background(p.Accent.Alpha(kit.MapBoolFloat(t.Dark, 0.18, 0.12))).
 				Border(0.75, p.Accent.Alpha(0.42))
 		}
 		kit.ApplyTouchPressScale(c, actBtn, 0.95, disableMotion)
@@ -655,7 +655,7 @@ func (a *app) renderDesktopQueuedTurnRowActions(c *ui.Context, args agentQueueDe
 			steerBtn.Background(p.Accent)
 			fg = p.AccentOnSolid
 		} else {
-			steerBtn.Background(p.Accent.Alpha(mapBoolFloat(t.Dark, 0.18, 0.12))).
+			steerBtn.Background(p.Accent.Alpha(kit.MapBoolFloat(t.Dark, 0.18, 0.12))).
 				Border(0.75, p.Accent.Alpha(0.42))
 		}
 		steerBtn.Children(func() {
@@ -687,7 +687,7 @@ func (a *app) renderDesktopQueuedTurnRowActions(c *ui.Context, args agentQueueDe
 			sendNowBtn.Background(p.Accent)
 			fg = p.AccentOnSolid
 		} else {
-			sendNowBtn.Background(p.Accent.Alpha(mapBoolFloat(t.Dark, 0.18, 0.12))).
+			sendNowBtn.Background(p.Accent.Alpha(kit.MapBoolFloat(t.Dark, 0.18, 0.12))).
 				Border(0.75, p.Accent.Alpha(0.42))
 		}
 		sendNowBtn.Children(func() {

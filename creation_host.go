@@ -14,6 +14,7 @@ import (
 	"kong/internal/ui/kit"
 	creationui "kong/internal/ui/creation"
 	settingsui "kong/internal/ui/settings"
+	shellui "kong/internal/ui/shell"
 	"kong/internal/workshopslot"
 	"kong/locales"
 )
@@ -32,7 +33,7 @@ func (h *creationHost) ServerConnected() bool      { return h.a.server.connected
 func (h *creationHost) GatewayAvailable() bool     { return h.a.gateway() != nil }
 func (h *creationHost) RuntimeReady() bool         { return h.a.winLifecycle.runtimeReady }
 func (h *creationHost) WithMetalHUDLaunchEnv(env []string) []string {
-	return withMetalHUDLaunchEnv(env, false)
+	return shellui.WithMetalHUDLaunchEnv(env, false)
 }
 
 func (h *creationHost) CallLocalNode(ctx context.Context, method string, params, out any) error {

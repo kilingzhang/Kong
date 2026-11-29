@@ -4,7 +4,9 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/prefs"
+	"kong/internal/cosmos"
 	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
 	"strings"
 	"time"
 )
@@ -269,8 +271,8 @@ type agentPaneView struct {
 	composerSelApplied       prefs.ComposerProjectSelection
 	targetProjectID          string
 	projectPickerVal         string
-	cosmos                   cosmosDirectorState
-	emptyFluid               onboardingFluidState
+	cosmos                   cosmos.DirectorState
+	emptyFluid               kit.PixelFluidState
 	compFocus                paneComposerFocusState
 	transUI                  paneTranslationState
 	pendingOrchestrationID   string

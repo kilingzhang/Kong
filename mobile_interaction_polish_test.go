@@ -18,6 +18,7 @@ import (
 	"kong/internal/agentsvc"
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
+	shellui "kong/internal/ui/shell"
 )
 
 func advanceAndFrame(tt *ui.Tester, step time.Duration, frames int) {
@@ -896,8 +897,8 @@ func mobileSheetSpring() ui.Animation {
 	// =========================================================================
 	// 1. Onboarding (3 horizontal swipe steps -> lands directly on standalone Session List root page)
 	// =========================================================================
-	a.reopenOnboarding()
-	a.setOnboardingStep(onboardStepWelcome, tt.Now())
+	a.shell().ReopenOnboarding()
+	a.shell().SetOnboardingStep(shellui.OnboardStepWelcome, tt.Now())
 	rec.hold60(38)
 	rec.drag60(325, 430, 68, 430, 22, 30) // Step 1 -> Step 2 (Appearance)
 	rec.tapRole60(ui.RoleButton, tx.MotionOverdrive(), 18)
@@ -1126,7 +1127,7 @@ func mobileSheetSpring() ui.Animation {
 	// =========================================================================
 	// 8. Pixel Screensaver (swipe up scale unlock) & Light Mode Session List + thread tour
 	// =========================================================================
-	a.subsystems.screensaver.open = true
+	a.shell().Screensaver.Open = true
 	rec.hold60(48)
 	rec.drag60(196, 680, 196, 410, 24, 26)
 

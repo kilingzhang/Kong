@@ -55,7 +55,7 @@ func renderTurnCopyButton(c *ui.Context, o agentTurnCopyOpts) {
 		iconColor = p.Text
 	}
 	cb.Children(func() {
-		renderPillSwap(c, swapKey, strconv.FormatBool(copied), disableMotion, func(ctx *ui.Context) {
+		kit.RenderPillSwap(c, swapKey, strconv.FormatBool(copied), disableMotion, func(ctx *ui.Context) {
 			icon.StandardView(ctx, iconColor)
 		})
 	})

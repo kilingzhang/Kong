@@ -18,6 +18,7 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
+	shellui "kong/internal/ui/shell"
 )
 
 func imageDiffCount(a, b image.Image) int {
@@ -52,6 +53,14 @@ func imageDiffCount(a, b image.Image) int {
 	return diffs
 }
 
+func checkOnboardingLaunch(a *app, showByDefault bool) bool {
+	s := a.shell()
+	s.Onboarding.Open = false
+	s.Onboarding.PromptChecked = false
+	s.MaybeOpenOnboardingAfterBootstrap(showByDefault)
+	return s.Onboarding.Open
+}
+
 func TestOnboardingFirstLaunchAndPersistence(t *testing.T) {
 	prefsPath := filepath.Join(t.TempDir(), "preferences.json")
 	t.Setenv("KONG_PREFERENCES_PATH", prefsPath)
@@ -68,28 +77,30 @@ func TestOnboardingFirstLaunchAndPersistence(t *testing.T) {
 	if a.prefs.Interface.OnboardingCompleted {
 		t.Fatal("fresh app unexpectedly marked onboarding completed")
 	}
-	if a.shouldShowOnboardingOnLaunch(false) {
+	if checkOnboardingLaunch(a, false) {
 		t.Fatal("test build opened onboarding by default")
 	}
-	if !a.shouldShowOnboardingOnLaunch(true) {
+	if !checkOnboardingLaunch(a, true) {
 		t.Fatal("release build did not open onboarding on first launch")
 	}
 
 	t.Run("skip env overrides first launch", func(t *testing.T) {
 		t.Setenv("KONG_SKIP_ONBOARDING", "1")
-		if a.shouldShowOnboardingOnLaunch(true) {
+		if checkOnboardingLaunch(a, true) {
 			t.Fatal("KONG_SKIP_ONBOARDING=1 should suppress launch onboarding")
 		}
 	})
 
 	t.Setenv("KONG_OPEN_ONBOARDING", "1")
-	if !a.shouldShowOnboardingOnLaunch(false) {
+	if !checkOnboardingLaunch(a, false) {
 		t.Fatal("KONG_OPEN_ONBOARDING=1 should open onboarding in a test build")
 	}
 	t.Setenv("KONG_OPEN_ONBOARDING", "")
+	a.shell().Onboarding.Open = false
+	a.shell().Onboarding.PromptChecked = false
 
 	a.prefs.Interface.Language = "en"
-	a.startOnboarding(false)
+	a.shell().StartOnboarding(false)
 	tt := newTester(t, a)
 
 	if !tt.HasText("Meet") || !tt.HasText("Kong") {
@@ -102,15 +113,15 @@ func TestOnboardingFirstLaunchAndPersistence(t *testing.T) {
 	click(t, tt, "Get Started")
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
-	if a.subsystems.onboarding.step != onboardStepAppearance || !tt.HasText("Shape your surface") {
-		t.Fatalf("expected Step 2 Appearance, got step=%d", a.subsystems.onboarding.step)
+	if a.shell().Onboarding.Step != shellui.OnboardStepAppearance || !tt.HasText("Shape your surface") {
+		t.Fatalf("expected Step 2 Appearance, got step=%d", a.shell().Onboarding.Step)
 	}
 
 	click(t, tt, "Continue")
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
-	if a.subsystems.onboarding.step != onboardStepReady || !tt.HasText("Ready to build") {
-		t.Fatalf("expected Step 3 Ready, got step=%d", a.subsystems.onboarding.step)
+	if a.shell().Onboarding.Step != shellui.OnboardStepReady || !tt.HasText("Ready to build") {
+		t.Fatalf("expected Step 3 Ready, got step=%d", a.shell().Onboarding.Step)
 	}
 	if !tt.HasText("Choose Folder…") || !tt.HasText("⌘K") || !tt.HasText("⌘/") {
 		t.Fatal("expected Step 3 project folder action and keyboard shortcut chips")
@@ -119,7 +130,7 @@ func TestOnboardingFirstLaunchAndPersistence(t *testing.T) {
 	click(t, tt, "Enter Kong")
 	tt.Advance(350 * time.Millisecond)
 	tt.Frame()
-	if a.subsystems.onboarding.open {
+	if a.shell().Onboarding.Open {
 		t.Fatal("onboarding still open after clicking Enter Kong")
 	}
 	if !a.prefs.Interface.OnboardingCompleted {
@@ -148,7 +159,7 @@ func TestOnboardingFirstLaunchAndPersistence(t *testing.T) {
 	if !b.prefs.Interface.OnboardingCompleted {
 		t.Fatal("onboardingCompleted did not persist via local NodeConfig")
 	}
-	if b.shouldShowOnboardingOnLaunch(true) {
+	if checkOnboardingLaunch(b, true) {
 		t.Fatal("completed onboarding should not auto-open on subsequent launch")
 	}
 
@@ -161,12 +172,12 @@ func TestOnboardingFirstLaunchAndPersistence(t *testing.T) {
 	if !b.prefs.Interface.OnboardingCompleted {
 		t.Fatal("incoming peer MeshProfile unexpectedly cleared local OnboardingCompleted")
 	}
-	if b.shouldShowOnboardingOnLaunch(true) {
+	if checkOnboardingLaunch(b, true) {
 		t.Fatal("local device must stay onboarded after peer MeshProfile sync")
 	}
 
 	t.Setenv("KONG_OPEN_ONBOARDING", "1")
-	if !b.shouldShowOnboardingOnLaunch(false) {
+	if !checkOnboardingLaunch(b, false) {
 		t.Fatal("KONG_OPEN_ONBOARDING=1 should force launch onboarding")
 	}
 }
@@ -180,8 +191,8 @@ func TestOnboardingStateIsolatedPerDevice(t *testing.T) {
 	deskA := newApp()
 	_ = deskA.loadPreferences()
 	deskA.setTestGateway(gwA)
-	deskA.startOnboarding(false)
-	deskA.completeOnboarding()
+	deskA.shell().StartOnboarding(false)
+	deskA.shell().CompleteOnboarding()
 	if gwA.bootstrap.NodeConfig == nil || !gwA.bootstrap.NodeConfig.OnboardingCompleted {
 		t.Fatalf("desktop A failed to persist NodeConfig.OnboardingCompleted")
 	}
@@ -196,7 +207,7 @@ func TestOnboardingStateIsolatedPerDevice(t *testing.T) {
 	if deskB.prefs.Interface.OnboardingCompleted {
 		t.Fatal("desktop B unexpectedly inherited OnboardingCompleted from desktop A")
 	}
-	if !deskB.shouldShowOnboardingOnLaunch(true) {
+	if !checkOnboardingLaunch(deskB, true) {
 		t.Fatal("desktop B should still show onboarding independently")
 	}
 
@@ -219,17 +230,17 @@ func TestOnboardingStateIsolatedPerDevice(t *testing.T) {
 	mob.gw.mu.Lock()
 	mob.gw.bootstrapStore = store
 	mob.gw.mu.Unlock()
-	mob.maybeOpenOnboardingAfterBootstrap(true)
-	if !mob.subsystems.onboarding.open {
+	mob.shell().MaybeOpenOnboardingAfterBootstrap(true)
+	if !mob.shell().Onboarding.Open {
 		t.Fatal("fresh mobile device should open its own onboarding")
 	}
 	mob.setTestGateway(gwA)
-	if !mob.subsystems.onboarding.open {
+	if !mob.shell().Onboarding.Open {
 		t.Fatal("connecting to an already-onboarded desktop must not dismiss mobile onboarding")
 	}
 	mob.setTestGateway(gwB)
 	nodeSetBefore := gwB.CallCount("config.node.set")
-	mob.completeOnboarding()
+	mob.shell().CompleteOnboarding()
 	if !store.OnboardingDismissed() {
 		t.Fatal("mobile completeOnboarding did not persist to local bootstrap_gateways.json")
 	}
@@ -245,7 +256,7 @@ func TestOnboardingStepFlowLiveControlsAndI18n(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.motion = int(kit.MotionOff)
-	a.startOnboarding(false)
+	a.shell().StartOnboarding(false)
 	tt := newTester(t, a)
 
 	// Menu action check in English & Simplified Chinese.
@@ -271,20 +282,20 @@ func TestOnboardingStepFlowLiveControlsAndI18n(t *testing.T) {
 	tt.Key(0, ui.KeyRight)
 	tt.Advance(260 * time.Millisecond)
 	tt.Frame()
-	if a.subsystems.onboarding.step != onboardStepAppearance {
-		t.Fatalf("KeyRight failed to advance to step 1, got %d", a.subsystems.onboarding.step)
+	if a.shell().Onboarding.Step != shellui.OnboardStepAppearance {
+		t.Fatalf("KeyRight failed to advance to step 1, got %d", a.shell().Onboarding.Step)
 	}
 	tt.Key(0, ui.KeyLeft)
 	tt.Advance(260 * time.Millisecond)
 	tt.Frame()
-	if a.subsystems.onboarding.step != onboardStepWelcome {
-		t.Fatalf("KeyLeft failed to return to step 0, got %d", a.subsystems.onboarding.step)
+	if a.shell().Onboarding.Step != shellui.OnboardStepWelcome {
+		t.Fatalf("KeyLeft failed to return to step 0, got %d", a.shell().Onboarding.Step)
 	}
 	tt.Key(0, ui.KeyEnter)
 	tt.Advance(260 * time.Millisecond)
 	tt.Frame()
-	if a.subsystems.onboarding.step != onboardStepAppearance {
-		t.Fatalf("KeyEnter failed to advance to step 1, got %d", a.subsystems.onboarding.step)
+	if a.shell().Onboarding.Step != shellui.OnboardStepAppearance {
+		t.Fatalf("KeyEnter failed to advance to step 1, got %d", a.shell().Onboarding.Step)
 	}
 
 	// Exercise live Scheme, Material, and Motion controls on Step 2.
@@ -318,14 +329,14 @@ func TestOnboardingStepFlowLiveControlsAndI18n(t *testing.T) {
 	click(t, tt, "Back")
 	tt.Advance(260 * time.Millisecond)
 	tt.Frame()
-	if a.subsystems.onboarding.step != onboardStepWelcome {
-		t.Fatalf("Back button failed to return to step 0, got %d", a.subsystems.onboarding.step)
+	if a.shell().Onboarding.Step != shellui.OnboardStepWelcome {
+		t.Fatalf("Back button failed to return to step 0, got %d", a.shell().Onboarding.Step)
 	}
 	click(t, tt, "Step 3 of 3")
 	tt.Advance(260 * time.Millisecond)
 	tt.Frame()
-	if a.subsystems.onboarding.step != onboardStepReady {
-		t.Fatalf("Step dot click failed to jump to step 2, got %d", a.subsystems.onboarding.step)
+	if a.shell().Onboarding.Step != shellui.OnboardStepReady {
+		t.Fatalf("Step dot click failed to jump to step 2, got %d", a.shell().Onboarding.Step)
 	}
 
 	// Project folder state and compact layout check in both languages.
@@ -357,7 +368,7 @@ func TestOnboardingStepFlowLiveControlsAndI18n(t *testing.T) {
 	click(t, tt, "Skip")
 	tt.Advance(350 * time.Millisecond)
 	tt.Frame()
-	if a.subsystems.onboarding.open {
+	if a.shell().Onboarding.Open {
 		t.Fatal("expected Skip to close onboarding")
 	}
 
@@ -370,8 +381,8 @@ func TestOnboardingStepFlowLiveControlsAndI18n(t *testing.T) {
 	click(t, tt, "Open Welcome Guide")
 	tt.Advance(260 * time.Millisecond)
 	tt.Frame()
-	if !a.subsystems.onboarding.open || !a.subsystems.onboarding.replay {
-		t.Fatalf("expected Quick Switcher to reopen onboarding in replay mode, open=%v replay=%v", a.subsystems.onboarding.open, a.subsystems.onboarding.replay)
+	if !a.shell().Onboarding.Open || !a.shell().Onboarding.Replay {
+		t.Fatalf("expected Quick Switcher to reopen onboarding in replay mode, open=%v replay=%v", a.shell().Onboarding.Open, a.shell().Onboarding.Replay)
 	}
 	if !tt.HasText("Close") {
 		t.Fatal("expected replay mode top action label to be Close")
@@ -381,7 +392,7 @@ func TestOnboardingStepFlowLiveControlsAndI18n(t *testing.T) {
 	tt.Key(0, ui.KeyEscape)
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
-	if a.subsystems.onboarding.open {
+	if a.shell().Onboarding.Open {
 		t.Fatal("Escape should close replay onboarding")
 	}
 
@@ -391,15 +402,15 @@ func TestOnboardingStepFlowLiveControlsAndI18n(t *testing.T) {
 		t.Fatal("missing Welcome Guide menu item")
 	}
 	welcomeItem.Click(welcomeItem, nil)
-	if !a.subsystems.onboarding.open || !a.subsystems.onboarding.replay {
+	if !a.shell().Onboarding.Open || !a.shell().Onboarding.Replay {
 		t.Fatal("Application menu -> Welcome Guide did not reopen onboarding")
 	}
 
 	// KONG_ONBOARDING_STEP env override.
 	t.Setenv("KONG_ONBOARDING_STEP", "1")
-	a.startOnboarding(false)
-	if a.subsystems.onboarding.step != onboardStepAppearance {
-		t.Fatalf("expected KONG_ONBOARDING_STEP=1 to select step 1, got %d", a.subsystems.onboarding.step)
+	a.shell().StartOnboarding(false)
+	if a.shell().Onboarding.Step != shellui.OnboardStepAppearance {
+		t.Fatalf("expected KONG_ONBOARDING_STEP=1 to select step 1, got %d", a.shell().Onboarding.Step)
 	}
 }
 
@@ -411,7 +422,7 @@ func TestOnboardingFluidMotionAndReducedMotion(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Scheme = 2
 	a.motion = int(kit.MotionSnappy)
-	a.startOnboarding(false)
+	a.shell().StartOnboarding(false)
 	tt := newTester(t, a)
 	tt.SetDark(true)
 	tt.Frame()
@@ -430,7 +441,7 @@ func TestOnboardingFluidMotionAndReducedMotion(t *testing.T) {
 	tt.Release(550, 380)
 	tt.Advance(100 * time.Millisecond)
 	tt.Frame()
-	if a.subsystems.onboarding.fluid.waveHead == 0 {
+	if a.shell().Onboarding.Fluid.WaveHead == 0 {
 		t.Fatal("expected pointer press to emit fluid wave")
 	}
 
@@ -440,8 +451,8 @@ func TestOnboardingFluidMotionAndReducedMotion(t *testing.T) {
 	tt.Frame()
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
-	if a.subsystems.onboarding.step != onboardStepAppearance {
-		t.Fatalf("expected step to settle at Appearance, got %d", a.subsystems.onboarding.step)
+	if a.shell().Onboarding.Step != shellui.OnboardStepAppearance {
+		t.Fatalf("expected step to settle at Appearance, got %d", a.shell().Onboarding.Step)
 	}
 
 	// 4. Exit fade/scale overlay retargets cleanly, then reaches 0.
@@ -450,13 +461,13 @@ func TestOnboardingFluidMotionAndReducedMotion(t *testing.T) {
 	tt.Frame()
 	tt.Advance(320 * time.Millisecond)
 	tt.Frame()
-	if a.subsystems.onboarding.open {
+	if a.shell().Onboarding.Open {
 		t.Fatal("onboarding remained open after Skip")
 	}
 
 	// 5. Animation Style: Off strictly freezes pixel matrix & uses instant Jump transitions.
 	a.motion = int(kit.MotionOff)
-	a.reopenOnboarding()
+	a.shell().ReopenOnboarding()
 	tt.Frame()
 	off0 := tt.Image()
 	tt.Advance(500 * time.Millisecond)
@@ -467,13 +478,13 @@ func TestOnboardingFluidMotionAndReducedMotion(t *testing.T) {
 	}
 	click(t, tt, "Get Started")
 	// No Advance() needed: Jump settles step immediately.
-	if a.subsystems.onboarding.step != onboardStepAppearance {
-		t.Fatalf("expected instant transition under MotionOff, got step %d", a.subsystems.onboarding.step)
+	if a.shell().Onboarding.Step != shellui.OnboardStepAppearance {
+		t.Fatalf("expected instant transition under MotionOff, got step %d", a.shell().Onboarding.Step)
 	}
 
 	// 6. OS ReduceMotion also freezes fluid matrix & uses instant Jump transitions.
 	a.motion = int(kit.MotionSnappy)
-	a.startOnboarding(false)
+	a.shell().StartOnboarding(false)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tt.Frame()
 	red0 := tt.Image()
@@ -485,23 +496,23 @@ func TestOnboardingFluidMotionAndReducedMotion(t *testing.T) {
 	}
 	// 7. Hidden window freezes onboarding fluid flowTime cleanly and resumes on show.
 	a.motion = int(kit.MotionSnappy)
-	a.startOnboarding(false)
+	a.shell().StartOnboarding(false)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: false})
 	tt.Frame()
 	tt.Advance(120 * time.Millisecond)
 	tt.Frame()
-	ftBeforeHide := a.subsystems.onboarding.fluid.flowTime
+	ftBeforeHide := a.shell().Onboarding.Fluid.FlowTime
 	tt.SetWindowHidden(true)
 	tt.Advance(450 * time.Millisecond)
 	tt.Frame()
-	if a.subsystems.onboarding.fluid.flowTime != ftBeforeHide {
-		t.Fatalf("expected hidden onboarding window to pause flowTime at %v, got %v", ftBeforeHide, a.subsystems.onboarding.fluid.flowTime)
+	if a.shell().Onboarding.Fluid.FlowTime != ftBeforeHide {
+		t.Fatalf("expected hidden onboarding window to pause flowTime at %v, got %v", ftBeforeHide, a.shell().Onboarding.Fluid.FlowTime)
 	}
 	tt.SetWindowHidden(false)
 	tt.Advance(120 * time.Millisecond)
 	tt.Frame()
-	if a.subsystems.onboarding.fluid.flowTime <= ftBeforeHide {
-		t.Fatalf("expected restored onboarding window to resume flowTime after %v, got %v", ftBeforeHide, a.subsystems.onboarding.fluid.flowTime)
+	if a.shell().Onboarding.Fluid.FlowTime <= ftBeforeHide {
+		t.Fatalf("expected restored onboarding window to resume flowTime after %v, got %v", ftBeforeHide, a.shell().Onboarding.Fluid.FlowTime)
 	}
 }
 
@@ -518,8 +529,8 @@ func TestOnboardingDirectOpenFolderAndStart(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.setTestAgentService(svc)
-	a.startOnboarding(false)
-	a.setOnboardingStep(onboardStepReady, time.Time{})
+	a.shell().StartOnboarding(false)
+	a.shell().SetOnboardingStep(shellui.OnboardStepReady, time.Time{})
 	tt := newTester(t, a)
 	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
 	tt.Frame()
@@ -537,11 +548,11 @@ func TestOnboardingDirectOpenFolderAndStart(t *testing.T) {
 	tt.Frame()
 
 	// Canceling folder picker stays on Step 3 cleanly.
-	a.subsystems.onboarding.pickDirOverride = func() (string, bool) { return "", false }
+	a.shell().Onboarding.PickDirOverride = func() (string, bool) { return "", false }
 	click(t, tt, "Open Folder & Start…")
 	tt.Frame()
-	if !a.subsystems.onboarding.open || len(a.agent.index.Projects) != 0 {
-		t.Fatalf("canceled picker should leave onboarding open with 0 projects: open=%v projects=%d", a.subsystems.onboarding.open, len(a.agent.index.Projects))
+	if !a.shell().Onboarding.Open || len(a.agent.index.Projects) != 0 {
+		t.Fatalf("canceled picker should leave onboarding open with 0 projects: open=%v projects=%d", a.shell().Onboarding.Open, len(a.agent.index.Projects))
 	}
 
 	// Picking a real folder links the project, binds pane, and completes onboarding.
@@ -550,11 +561,11 @@ func TestOnboardingDirectOpenFolderAndStart(t *testing.T) {
 	if err != nil {
 		wantRoot = projDir
 	}
-	a.subsystems.onboarding.pickDirOverride = func() (string, bool) { return projDir, true }
+	a.shell().Onboarding.PickDirOverride = func() (string, bool) { return projDir, true }
 	click(t, tt, "Open Folder & Start…")
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
-	if a.subsystems.onboarding.open {
+	if a.shell().Onboarding.Open {
 		t.Fatal("expected onboarding to complete after direct folder selection")
 	}
 	if !a.prefs.Interface.OnboardingCompleted {
@@ -565,8 +576,8 @@ func TestOnboardingDirectOpenFolderAndStart(t *testing.T) {
 	}
 
 	// Reopening once a project is already linked omits Open Folder & Start….
-	a.reopenOnboarding()
-	a.setOnboardingStep(onboardStepReady, time.Time{})
+	a.shell().ReopenOnboarding()
+	a.shell().SetOnboardingStep(shellui.OnboardStepReady, time.Time{})
 	tt.Frame()
 	if tt.HasText("Open Folder & Start…") {
 		t.Fatal("expected Open Folder & Start… hidden once a project is already linked")
@@ -586,7 +597,7 @@ func TestOnboardingRenderArtifacts(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Scheme = 2
-	a.startOnboarding(false)
+	a.shell().StartOnboarding(false)
 
 	tt := testpreview.NewTester(t, a.view, 1357, 862)
 	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
@@ -619,7 +630,7 @@ func TestOnboardingRenderArtifacts(t *testing.T) {
 
 	a.prefs.Interface.Scheme = 2
 	tt.SetDark(true)
-	a.setOnboardingStep(onboardStepAppearance, time.Time{})
+	a.shell().SetOnboardingStep(shellui.OnboardStepAppearance, time.Time{})
 	tt.Frame()
 	tt.Advance(280 * time.Millisecond)
 	save("onboarding-step2-appearance-dark")
@@ -634,20 +645,20 @@ func TestOnboardingRenderArtifacts(t *testing.T) {
 		RootPath: "/Users/example/Kong",
 	}}
 	a.agent.sidebarSearch.selectedProjectID = "proj-kong"
-	a.setOnboardingStep(onboardStepReady, time.Time{})
+	a.shell().SetOnboardingStep(shellui.OnboardStepReady, time.Time{})
 	tt.Frame()
 	tt.Advance(280 * time.Millisecond)
 	save("onboarding-step3-ready-dark")
 
-	a.setOnboardingStep(onboardStepWelcome, time.Time{})
+	a.shell().SetOnboardingStep(shellui.OnboardStepWelcome, time.Time{})
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	save("onboarding-step1-reduced-motion-dark")
 
 	a2 := newApp()
 	a2.prefs.Interface.Language = "en"
 	a2.prefs.Interface.Scheme = 1
-	a2.startOnboarding(false)
-	a2.setOnboardingStep(onboardStepReady, time.Time{})
+	a2.shell().StartOnboarding(false)
+	a2.shell().SetOnboardingStep(shellui.OnboardStepReady, time.Time{})
 	tt2 := testpreview.NewTester(t, a2.view, 1357, 862)
 	tt2.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
 	tt2.SetDark(false)
@@ -684,12 +695,12 @@ func TestMobileOnboardingDismissPersistsWithoutPairedServerAndSkipsWhenPaired(t 
 	a.gw.bootstrapStore = store
 	a.gw.mu.Unlock()
 
-	a.maybeOpenOnboardingAfterBootstrap(true)
-	if !a.subsystems.onboarding.open {
+	a.shell().MaybeOpenOnboardingAfterBootstrap(true)
+	if !a.shell().Onboarding.Open {
 		t.Fatal("expected fresh unpaired mobile to open onboarding once")
 	}
-	a.completeOnboarding()
-	if a.subsystems.onboarding.open {
+	a.shell().CompleteOnboarding()
+	if a.shell().Onboarding.Open {
 		t.Fatal("expected completeOnboarding to close onboarding")
 	}
 
@@ -706,8 +717,8 @@ func TestMobileOnboardingDismissPersistsWithoutPairedServerAndSkipsWhenPaired(t 
 	a2.gw.mu.Lock()
 	a2.gw.bootstrapStore = store2
 	a2.gw.mu.Unlock()
-	a2.maybeOpenOnboardingAfterBootstrap(true)
-	if a2.subsystems.onboarding.open {
+	a2.shell().MaybeOpenOnboardingAfterBootstrap(true)
+	if a2.shell().Onboarding.Open {
 		t.Fatal("restarted mobile app must not reopen onboarding after user skipped/completed it")
 	}
 
@@ -726,8 +737,8 @@ func TestMobileOnboardingDismissPersistsWithoutPairedServerAndSkipsWhenPaired(t 
 	a3.gw.mu.Lock()
 	a3.gw.bootstrapStore = pairedStore
 	a3.gw.mu.Unlock()
-	a3.maybeOpenOnboardingAfterBootstrap(true)
-	if a3.subsystems.onboarding.open {
+	a3.shell().MaybeOpenOnboardingAfterBootstrap(true)
+	if a3.shell().Onboarding.Open {
 		t.Fatal("already-paired mobile must not flash onboarding on cold start")
 	}
 }

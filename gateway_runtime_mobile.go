@@ -37,7 +37,7 @@ func (a *app) startServerRuntime() {
 		a.gw.mu.Unlock()
 	}
 	a.initClientCache()
-	a.maybeOpenOnboardingAfterBootstrap(true)
+	a.shell().MaybeOpenOnboardingAfterBootstrap(true)
 	a.startOrUpdateMobileHostConnector(false)
 	if pending := a.subsystems.pendingOpenURL; pending != "" {
 		a.subsystems.pendingOpenURL = ""

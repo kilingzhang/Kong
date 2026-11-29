@@ -443,7 +443,7 @@ func (h *gitPanelHost) OpenFilePreview(blockID, serverID, rootPath, relPath stri
 }
 
 func (h *gitPanelHost) RenderMobileTopScrollEdge(c *ui.Context, key string, bg ui.Color, height float32) {
-	h.a.renderMobileTopScrollEdge(c, key, bg, height)
+	kit.RenderMobileTopScrollEdge(c, key, bg, height, h.a.isDesktopPlatform(), h.a.material == 0)
 }
 
 func (h *gitPanelHost) ReviewScopeKey(serverID, rootPath string) string {

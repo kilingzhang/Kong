@@ -1,6 +1,7 @@
 package main
 
 import (
+	"kong/internal/cosmos"
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -4814,14 +4815,14 @@ func TestAgentNewSessionCosmosRandomnessInteractionsAndReducedMotion(t *testing.
 
 	// 8. Terraria Starfury & Star Wrath: ambient weights, click-to-summon ("指哪落哪"), composer isolation, submit volley, and impact burst.
 	var sawStarfury, sawWrath bool
-	var probe cosmosDirectorState
+	var probe cosmos.DirectorState
 	probe.Init(0x51a4f00d, time.Now())
 	for i := 0; i < 200; i++ {
 		k := probe.PickKindAndAdvance()
-		if k == cosmosKindStarfury {
+		if k == cosmos.KindStarfury {
 			sawStarfury = true
 		}
-		if k == cosmosKindMeteorTrio {
+		if k == cosmos.KindMeteorTrio {
 			sawWrath = true
 		}
 	}

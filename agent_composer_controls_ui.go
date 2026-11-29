@@ -582,7 +582,7 @@ func (a *app) applyComposerPointerAndFocusGlow(c *ui.Context, fc *composerRender
 		}
 		cardRadius := fc.cardRadius
 		card.Draw(func(pt *ui.Painter, r ui.Rect) {
-			glowAlpha := mapBoolFloat(t.Dark, 0.14, 0.08) * glowStrength
+			glowAlpha := kit.MapBoolFloat(t.Dark, 0.14, 0.08) * glowStrength
 			pt.Clip(r, cardRadius, func() {
 				kit.DrawHD2DGlow(pt, r.X+22, r.Y+16, 46, primary, glowAlpha)
 				kit.DrawHD2DGlow(pt, r.X+r.W-24, r.Y+r.H-16, 46, tertiary, glowAlpha)

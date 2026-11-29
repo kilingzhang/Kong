@@ -599,7 +599,7 @@ func (a *app) renderAgentComposerTriggerPopup(c *ui.Context, card ui.Element, ar
 						row.Background(surf.RowSelected)
 						primary, _, tertiary := kit.PixelAccents(t.Dark, p)
 						row.Draw(func(pt *ui.Painter, r ui.Rect) {
-							kit.DrawHD2DGlow(pt, r.X+4, r.Y+r.H*0.5, 16, tertiary.Mix(primary, 0.4), mapBoolFloat(t.Dark, 0.24, 0.14))
+							kit.DrawHD2DGlow(pt, r.X+4, r.Y+r.H*0.5, 16, tertiary.Mix(primary, 0.4), kit.MapBoolFloat(t.Dark, 0.24, 0.14))
 							pt.Fill(ui.Rect{X: r.X + 1, Y: r.Y + 6, W: 2, H: max(4, r.H-12)}, primary, 0)
 						})
 					} else if kit.TouchHover(c, row) {

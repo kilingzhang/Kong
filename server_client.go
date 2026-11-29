@@ -392,7 +392,7 @@ func (a *app) handleGatewaySequencedEvent(gen uint64, ev kongrpc.SequencedEvent)
 				if a.eventServerID(ev.NodeID) == localServerID {
 					a.prefs.Interface.FavoriteModels = append([]string(nil), nc.Integrations.FavoriteModels...)
 					if a.isDesktopPlatform() {
-						a.applyLocalNodeOnboarding(nc)
+						a.shell().ApplyLocalNodeOnboarding(nc)
 					}
 				}
 			}

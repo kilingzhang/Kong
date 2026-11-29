@@ -130,14 +130,14 @@ func (a *app) renderTranslationSideOrb(c *ui.Context, args translationSideOrbArg
 		Size(orbSize, orbSize).Radius(orbSize / 2).Center().
 		Label(orbTip).Tooltip(orbTip)
 	orb.KeepFocus()
-	usedGlass := a.applyMobileFloatingPillGlass(c, orb, p, orbSize/2, true, orb.Hovered(), orb.Pressed())
+	usedGlass := kit.ApplyMobileFloatingPillGlass(c, orb, kit.MobileFloatingPillOpts{Palette: p, Radius: orbSize / 2, Interactive: true, Hovered: orb.Hovered(), Pressed: orb.Pressed(), Desktop: a.isDesktopPlatform(), GlassMaterial: a.material == 0})
 	if pv.transUI.transErr != "" {
 		orb.Border(1, p.Danger.Alpha(0.65))
 	} else if active {
-		orb.Border(0.75, p.Accent.Alpha(mapBoolFloat(t.Dark, 0.50, 0.42)))
+		orb.Border(0.75, p.Accent.Alpha(kit.MapBoolFloat(t.Dark, 0.50, 0.42)))
 	}
 	if !usedGlass {
-		orb.Shadow(0, 4, 14, 0, ui.RGBA(0, 0, 0, mapBoolFloat(t.Dark, 0.34, 0.12)))
+		orb.Shadow(0, 4, 14, 0, ui.RGBA(0, 0, 0, kit.MapBoolFloat(t.Dark, 0.34, 0.12)))
 	}
 	if orb.Pressed() && !disableMotion {
 		orb.Scale(0.93, 0.93)
@@ -184,8 +184,8 @@ func (a *app) renderTranslationSideOrbPopover(
 			Width(276).MaxWidthPercent(92).Padding(12, 14).Radius(14).Gap(10).
 			AttachTo(orb, ui.AnchorTopEnd, ui.AnchorBottomEnd).
 			Margin(0, 0, 10, 0).AttachEdgeMargin(10)
-		a.applyPillSurfaceSolid(pop, c, p, 14, false, false)
-		pop.Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, mapBoolFloat(t.Dark, 0.38, 0.14)))
+		kit.ApplyPillSurfaceSolid(pop, c, p, 14, false, false, a.material == 0)
+		pop.Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, kit.MapBoolFloat(t.Dark, 0.38, 0.14)))
 		pop.Children(func() {
 			ui.Column(c.Key("trans-pop-hdr-" + blk.ID)).FillWidth().Gap(3).Children(func() {
 				ui.Text(c, tx.ExtTransName()).FontSize(12.5).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…")

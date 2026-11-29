@@ -205,7 +205,7 @@ func (a *app) renderMobileDictationToolbar(c *ui.Context, args agentComposerDeck
 				waveBox := ui.Box(c.Key("voice-dictate-wave-" + blk.ID)).Grow(1).MinWidth(48).Height(26).
 					Label(tx.AgentVoiceDictating()).Tooltip(tx.AgentVoiceDictating())
 				activeCol := p.Text
-				idleCol := p.Text.Alpha(mapBoolFloat(t.Dark, 0.22, 0.16))
+				idleCol := p.Text.Alpha(kit.MapBoolFloat(t.Dark, 0.22, 0.16))
 				waveBox.Draw(func(pt *ui.Painter, r ui.Rect) {
 					drawSmoothVoiceWaveform(pt, r, levels, activeCol, idleCol, agentVoiceWaveBars, disableMotion)
 				})
@@ -279,7 +279,7 @@ func (a *app) isVoiceTargetComposerVisibleOnScreen(voiceBlockID string) bool {
 	if a == nil || voiceBlockID == "" {
 		return false
 	}
-	if a.settings.Window.InWindowOpen || a.usage.Open || a.subsystems.onboarding.open || a.subsystems.screensaver.open || a.agent.paletteNav.paletteOpen {
+	if a.settings.Window.InWindowOpen || a.usage.Open || a.shell().Onboarding.Open || a.shell().Screensaver.Open || a.agent.paletteNav.paletteOpen {
 		return false
 	}
 	wl := a.ensureLayout()
@@ -473,7 +473,7 @@ func (a *app) renderMobileVoicePillExpanded(c *ui.Context, spec mobileVoicePillR
 				levels := a.agentVoiceLevelsAt(voiceBlockID, c.Now())
 				wave := ui.Box(c.Key("mobile-global-voice-wave")).Size(38, 18).Shrink(0)
 				activeCol := p.Danger
-				idleCol := p.Text.Alpha(mapBoolFloat(t.Dark, 0.24, 0.18))
+				idleCol := p.Text.Alpha(kit.MapBoolFloat(t.Dark, 0.24, 0.18))
 				wave.Draw(func(pt *ui.Painter, r ui.Rect) {
 					drawSmoothVoiceWaveform(pt, r, levels, activeCol, idleCol, 8, disableMotion)
 				})
@@ -582,9 +582,9 @@ func (a *app) renderMobileFloatingVoicePill(
 	pill := ui.Row(c.Key("mobile-global-voice-pill")).
 		Absolute().Right(0).Bottom(bottomY).ZIndex(28).
 		AlignItems(ui.Center).Clip().
-		Shadow(0, 6, 20, 0, ui.RGBA(0, 0, 0, mapBoolFloat(t.Dark, 0.36, 0.16)))
+		Shadow(0, 6, 20, 0, ui.RGBA(0, 0, 0, kit.MapBoolFloat(t.Dark, 0.36, 0.16)))
 
-	targetProg := mapBoolFloat(expanded, 1, 0)
+	targetProg := kit.MapBoolFloat(expanded, 1, 0)
 	morphProg := targetProg
 	if !disableMotion && !c.Instant() {
 		morphProg = pill.AnimateTo("mobile-global-voice-morph", targetProg, ui.Animation{
@@ -603,7 +603,7 @@ func (a *app) renderMobileFloatingVoicePill(
 		pad := 12 - 6*morphProg
 		pill.Width(curW).Height(curH).Padding(0, pad, 0, pad).Gap(7 + morphProg)
 	}
-	a.applyMobileFloatingPillGlass(c, pill, p, curH/2, true, false, false)
+	kit.ApplyMobileFloatingPillGlass(c, pill, kit.MobileFloatingPillOpts{Palette: p, Radius: curH/2, Interactive: true, Hovered: false, Pressed: false, Desktop: a.isDesktopPlatform(), GlassMaterial: a.material == 0})
 	pill.Radius(curH/2, 0, 0, curH/2).BorderWidth(0.75, 0, 0.75, 0.75).BorderColor(borderCol)
 
 	clockText, clockUrgency := formatVoiceRecordingClock(elapsed)

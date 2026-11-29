@@ -103,7 +103,7 @@ func TestMobileICloudSingleTableNodeCardSyncAndZeroQR(t *testing.T) {
 	}
 
 	a := newApp()
-	a.subsystems.onboarding.open = true
+	a.shell().Onboarding.Open = true
 	a.gw.mu.Lock()
 	a.gw.bootstrapStore = store
 	a.gw.mu.Unlock()
@@ -147,7 +147,7 @@ func TestMobileICloudSingleTableNodeCardSyncAndZeroQR(t *testing.T) {
 	mp := kongproto.DefaultMeshProfile()
 	mp.Interface.OnboardingCompleted = true
 	a.applyServerMeshProfileLive(mp)
-	if !a.subsystems.onboarding.open {
+	if !a.shell().Onboarding.Open {
 		t.Fatalf("expected mobile onboarding to stay per-device and ignore MeshProfile OnboardingCompleted")
 	}
 

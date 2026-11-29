@@ -169,7 +169,7 @@ func (a *app) trayMenu() *mygo.Menu {
 		updateLabel = m.MenuRestartToUpdate()
 	}
 	screensaverLabel := m.MenuScreensaver()
-	if a.subsystems.screensaver.open {
+	if a.shell().Screensaver.Open {
 		screensaverLabel = m.TrayExitScreensaver()
 	}
 	return mygo.NewMenu([]*mygo.MenuItem{
@@ -178,7 +178,7 @@ func (a *app) trayMenu() *mygo.Menu {
 		{ID: "tray-version", Label: "Kong " + a.appVersion(), Subtitle: "Kong Server " + version, ToolTip: m.ServerCopyVersions(), Click: func(*mygo.MenuItem, *mygo.Window) { mygo.Clipboard.WriteText(versionInfo) }},
 		mygo.Separator(),
 		{ID: "tray-open", Label: m.TrayOpenKong(), Click: func(*mygo.MenuItem, *mygo.Window) { a.openMainWindow() }},
-		{ID: "tray-screensaver", Label: screensaverLabel, Checked: a.subsystems.screensaver.open, Accelerator: a.shortcutMenuAccelerator("client.screensaver"), Click: func(*mygo.MenuItem, *mygo.Window) { a.toggleScreensaver() }},
+		{ID: "tray-screensaver", Label: screensaverLabel, Checked: a.shell().Screensaver.Open, Accelerator: a.shortcutMenuAccelerator("client.screensaver"), Click: func(*mygo.MenuItem, *mygo.Window) { a.shell().ToggleScreensaver() }},
 		{ID: "tray-usage", Label: m.MenuUsage(), Accelerator: a.shortcutMenuAccelerator("client.usage.open"), Click: func(*mygo.MenuItem, *mygo.Window) {
 			a.backgrounded = false
 			a.updateDockVisibility()

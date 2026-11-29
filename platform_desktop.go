@@ -55,8 +55,8 @@ func (a *app) openSettings() {
 	if a.settings.Nav.Selected >= 0 && a.settings.Nav.Selected < len(settingsui.Categories) && settingsui.Categories[a.settings.Nav.Selected].ID == "devices" {
 		a.subsystems.devices.EnsureRemoteHostStatus(true)
 	}
-	if a.metalHUDWanted() {
-		a.syncMetalHUDWindow(w, false)
+	if a.shell().MetalHUDWanted() {
+		a.shell().SyncMetalHUDWindow(w, false)
 	}
 	w.OnClosed(func() {
 		a.cancelShortcutRecording()

@@ -65,10 +65,10 @@ func (a *app) renderDesktopWorkspace(c *ui.Context, bar ui.TitleBar, shell ui.El
 		} else {
 			ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
 				side := func() {
-					ui.Box(c.Key("sidebar-slot")).Bind(&a.subsystems.layoutGuides.sidebar).Width(width).Shrink(0).Clip().Children(func() {
+					ui.Box(c.Key("sidebar-slot")).Bind(&a.shell().LayoutGuides.Sidebar).Width(width).Shrink(0).Clip().Children(func() {
 						ui.Column(c).Width(sidebarW).FillHeight().Margin(0, 0, 0, width-sidebarW).Children(func() { a.sidebar(c, t, p, m, h) })
 					})
-					a.trackLayoutGuide(tx.LayoutGuidesSidebar(), &a.subsystems.layoutGuides.sidebar)
+					a.shell().TrackLayoutGuide(tx.LayoutGuidesSidebar(), &a.shell().LayoutGuides.Sidebar)
 				}
 				if f.Layout == 1 {
 					side()
@@ -540,8 +540,8 @@ func (a *app) ensureMainWindow() *mygo.Window {
 			log.Printf("Configure native window chrome: %v", err)
 		}
 	}
-	if a.metalHUDWanted() {
-		a.syncMetalHUDMainWindow(w)
+	if a.shell().MetalHUDWanted() {
+		a.shell().SyncMetalHUDMainWindow(w)
 	}
 	a.winLifecycle.fullScreen = w.IsFullScreen()
 	a.winLifecycle.windowMinimized = w.IsMinimized()

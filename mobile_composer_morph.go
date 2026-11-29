@@ -152,7 +152,7 @@ func (a *app) applyMobileComposerCardChrome(
 	bg := surf.PopoverBg
 	bg.A = 255
 	card.Background(bg).NoShadow()
-	if a.mobileLiquidGlassActive(c) {
+	if kit.MobileLiquidGlassActive(c, a.isDesktopPlatform(), a.material == 0) {
 		shadowAlpha := float32(0.06)
 		if t.Dark {
 			shadowAlpha = 0.22
@@ -327,15 +327,15 @@ func (a *app) renderMobileFloatingStatusCluster(c *ui.Context, timelineWrap ui.E
 			AlignItems(ui.Center).Justify(ui.Center).
 			MaxWidth(statusMaxW).
 			Opacity(statusProg).IgnoreInput(true)
-		a.applyMobileFloatingPillGlass(c, statusEl, p, pillH/2, false, false, false)
+		kit.ApplyMobileFloatingPillGlass(c, statusEl, kit.MobileFloatingPillOpts{Palette: p, Radius: pillH/2, Interactive: false, Hovered: false, Pressed: false, Desktop: a.isDesktopPlatform(), GlassMaterial: a.material == 0})
 		if pv.creating.pendingChipError && !hasAuxStatus {
 			statusEl.Border(0.75, p.Danger.Alpha(0.45))
 		}
 		statusEl.Children(func() {
 			if pv.creating.pendingChipError && !hasAuxStatus {
-				tone := resolvePillTone("error", p)
-				renderPillStatusGlyph(c, "pending-chip-glyph-"+blk.ID, tone.glyphKind, tone.indicatorColor, t.Dark, p, a.agentMotionDisabled(c))
-				ui.Text(c, pv.creating.pendingChipLabel).FontSize(12).FontWeight(500).TextColor(tone.titleColor).
+				tone := kit.ResolvePillTone("error", p)
+				kit.RenderPillStatusGlyph(c, "pending-chip-glyph-"+blk.ID, tone.GlyphKind, tone.IndicatorColor, t.Dark, p, a.agentMotionDisabled(c))
+				ui.Text(c, pv.creating.pendingChipLabel).FontSize(12).FontWeight(500).TextColor(tone.TitleColor).
 					MaxWidth(statusTextMaxW).SingleLine().Ellipsis("…")
 				return
 			}
@@ -375,7 +375,7 @@ func (a *app) renderMobileFloatingStatusCluster(c *ui.Context, timelineWrap ui.E
 		} else {
 			jp.Size(jumpHitH, jumpHitH).Radius(jumpHitH / 2)
 		}
-		a.applyMobileFloatingPillGlass(c, jp, p, jumpHitH/2, true, jp.Hovered(), jp.Pressed())
+		kit.ApplyMobileFloatingPillGlass(c, jp, kit.MobileFloatingPillOpts{Palette: p, Radius: jumpHitH / 2, Interactive: true, Hovered: jp.Hovered(), Pressed: jp.Pressed(), Desktop: a.isDesktopPlatform(), GlassMaterial: a.material == 0})
 		kit.ApplyTouchPressScale(c, jp, 0.92, disableMotion)
 		jp.Children(func() {
 			if liveStreamPill {

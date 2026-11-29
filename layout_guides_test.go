@@ -75,18 +75,14 @@ func TestLayoutGuidesHoverNamesPaneAndSize(t *testing.T) {
 	tt := newTester(t, a)
 	tt.Move(700, 300)
 	tt.Frame()
-	if a.subsystems.layoutGuides.hover < 0 {
-		t.Fatalf("no pane under the pointer among %d guides", len(a.subsystems.layoutGuides.targets))
+	if hasTextWith(tt, a.msg().LayoutGuidesIdle()) {
+		t.Fatalf("no pane under the pointer in HUD: %q", tt.Texts())
 	}
-	label := a.subsystems.layoutGuides.targets[a.subsystems.layoutGuides.hover].label
-	if label == "" || label == a.msg().LayoutGuidesSidebar() {
-		t.Fatalf("the pointer over the content chose %q", label)
+	if !tt.HasText("Agent Session") {
+		t.Fatalf("expected hovered Agent Session pane label in HUD: %q", tt.Texts())
 	}
-	if !tt.HasText(label) {
-		t.Fatalf("the HUD does not name the hovered pane %q: %q", label, tt.Texts())
-	}
-	if !hasTextWith(tt, " at ") {
-		t.Fatalf("the HUD does not report the hovered pane's position: %q", tt.Texts())
+	if !hasTextWith(tt, " at ") || !hasTextWith(tt, " × ") {
+		t.Fatalf("the HUD does not report hovered pane size/position: %q", tt.Texts())
 	}
 }
 

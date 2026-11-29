@@ -69,7 +69,13 @@ func (a *app) renderMobileCapturePromptOverlay(c *ui.Context, p kit.Palette) {
 			Absolute().Left(pillLeft).Top(pillTop).ZIndex(1000).
 			Width(pillW).MinHeight(pillH).Padding(8, 10, 8, 9).Gap(9).
 			AlignItems(ui.Center)
-		a.applyMobileFloatingPillGlass(c, pill, p, pillRadius, true, false, false)
+		kit.ApplyMobileFloatingPillGlass(c, pill, kit.MobileFloatingPillOpts{
+			Palette:       p,
+			Radius:        pillRadius,
+			Interactive:   true,
+			Desktop:       a.isDesktopPlatform(),
+			GlassMaterial: a.material == 0,
+		})
 		kit.ApplyHD2DCrystalRim(pill, t.Dark, c.Preferences().HighContrast, p, pillRadius, 0.35)
 
 		if !drag.prevOpen {

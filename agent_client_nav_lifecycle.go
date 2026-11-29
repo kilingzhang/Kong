@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
+	"kong/internal/cosmos"
 	creationui "kong/internal/ui/creation"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -350,8 +351,8 @@ func (a *app) agentCreateSession(projectID, bindBlockID string) {
 	pv.pickerUI.modelOverride = ""
 	pv.pickerUI.effortOverride = ""
 	pv.pendingOrchestrationID = ""
-	pv.cosmos = cosmosDirectorState{}
-	pv.emptyFluid = onboardingFluidState{}
+	pv.cosmos = cosmos.DirectorState{}
+	pv.emptyFluid = kit.PixelFluidState{}
 	pv.targetProjectID = projectID
 	a.agent.sidebarSearch.selectedProjectID = projectID
 	a.agent.sidebarSearch.selectedProjectAuto = false
