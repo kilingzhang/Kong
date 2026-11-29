@@ -422,7 +422,7 @@ func (a *app) setAgentSessionStatus(sessionID, status, lastError string) {
 		a.shell().ClearActivityIfPresent(shellui.AgentWorkingActivityID(sessionID))
 		a.shell().MaybeApplyUpdateWhenIdle()
 		if ownerSID == localServerID {
-			a.maybeAdvanceServerUpdate()
+			a.shell().MaybeAdvanceServerUpdate()
 		}
 	}
 	a.mobileRuntime().SyncLiveActivity()
@@ -470,7 +470,7 @@ func (a *app) setAgentSessionBackgroundState(sessionID string, count int, wakeup
 	if ownerSID, _ := splitServerEntityID(sessionID); ownerSID == localServerID {
 		a.syncLocalServerActiveTurnsFromIndex()
 		if count == 0 && !wakeupPending {
-			a.maybeAdvanceServerUpdate()
+			a.shell().MaybeAdvanceServerUpdate()
 		}
 	}
 }
@@ -575,7 +575,7 @@ func (a *app) reconcileAgentSessionRuntimeStatus(sessionID string, authoritative
 		a.shell().ClearActivityIfPresent(shellui.AgentWorkingActivityID(sessionID))
 		a.shell().MaybeApplyUpdateWhenIdle()
 		if ownerSID == localServerID {
-			a.maybeAdvanceServerUpdate()
+			a.shell().MaybeAdvanceServerUpdate()
 		}
 		a.mobileRuntime().SyncLiveActivity()
 	}
@@ -634,7 +634,7 @@ func (a *app) reconcileAgentServerConnected(bootIndex agentproto.IndexSnapshot, 
 	a.invalidateAllWindows()
 	// The index is now available, so a server update held back during the
 	// cold-start window can be evaluated against real session state.
-	a.maybeAdvanceServerUpdate()
+	a.shell().MaybeAdvanceServerUpdate()
 }
 
 func (a *app) onAgentServerDisconnected() {

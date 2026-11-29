@@ -70,7 +70,7 @@ func (a *app) openMobileQRScanner() {
 		mygo.RunOnMain(func() {
 			a.subsystems.qrScanner.loading = false
 			if err != nil {
-				a.actionBlockedToast(a.msg().RemoteScanQR(), err.Error())
+				a.shell().ActionBlockedToast(a.msg().RemoteScanQR(), err.Error())
 				return
 			}
 			if !granted {
@@ -81,7 +81,7 @@ func (a *app) openMobileQRScanner() {
 			}
 			cam, camErr := camera.New(a.win, camera.Options{ScanCodes: true})
 			if camErr != nil {
-				a.actionBlockedToast(a.msg().RemoteScanQR(), camErr.Error())
+				a.shell().ActionBlockedToast(a.msg().RemoteScanQR(), camErr.Error())
 				return
 			}
 			a.closeMobileQRScanner()
@@ -216,7 +216,7 @@ func (a *app) feedbackPickImages(camera bool) {
 			if permErr != nil {
 				a.agentRunOnMain(func() {
 					tx := a.msg()
-					a.actionBlockedToast(tx.AgentAttachTakePhoto(), permErr.Error())
+					a.shell().ActionBlockedToast(tx.AgentAttachTakePhoto(), permErr.Error())
 				})
 				return
 			}
@@ -234,7 +234,7 @@ func (a *app) feedbackPickImages(camera bool) {
 		if err != nil {
 			a.agentRunOnMain(func() {
 				tx := a.msg()
-				a.actionBlockedToast(tx.FeedbackAddAttachmentsAction(), err.Error())
+				a.shell().ActionBlockedToast(tx.FeedbackAddAttachmentsAction(), err.Error())
 			})
 			return
 		}
@@ -266,7 +266,7 @@ func (a *app) agentPickImages(blockID string, camera bool) {
 			if permErr != nil {
 				a.agentRunOnMain(func() {
 					tx := a.msg()
-					a.actionBlockedToast(tx.AgentAttachTakePhoto(), permErr.Error())
+					a.shell().ActionBlockedToast(tx.AgentAttachTakePhoto(), permErr.Error())
 				})
 				return
 			}
@@ -284,7 +284,7 @@ func (a *app) agentPickImages(blockID string, camera bool) {
 		if err != nil {
 			a.agentRunOnMain(func() {
 				tx := a.msg()
-				a.actionBlockedToast(tx.AgentAttachFiles(), err.Error())
+				a.shell().ActionBlockedToast(tx.AgentAttachFiles(), err.Error())
 			})
 			return
 		}

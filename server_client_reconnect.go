@@ -101,7 +101,7 @@ func (a *app) stopServerAsyncWithForce(force bool) {
 	if !kit.PlatformDesktop {
 		return
 	}
-	autoUpdate := !force && a.server.domainUpd.updatePending
+	autoUpdate := !force && a.shell().ServerUpdate.UpdatePending
 	a.server.gen++
 	gen := a.server.gen
 	a.server.lastErrScope = serverErrScopeServer
@@ -123,7 +123,7 @@ func (a *app) stopServerAsyncWithForce(force bool) {
 		go old.Close(context.Background())
 	}
 	stopReason := kongproto.StopReasonStopping
-	if a.server.ops.restartRequested || autoUpdate || a.server.domainUpd.updateRestarting {
+	if a.server.ops.restartRequested || autoUpdate || a.shell().ServerUpdate.UpdateRestarting {
 		stopReason = kongproto.StopReasonRestarting
 	}
 	a.invalidateAllWindows()
@@ -146,8 +146,7 @@ func (a *app) stopServerAsyncWithForce(force bool) {
 				var apiErr *kongproto.APIError
 				if autoUpdate && errors.As(err, &apiErr) && apiErr.Code == kongproto.ErrCodeConflict {
 					a.server.connLife.stopRequested = false
-					a.server.domainUpd.updateRestarting = false
-					a.server.domainUpd.updateRestartAt = time.Time{}
+					a.shell().ResetServerUpdateRestarting()
 					a.server.lastErr = ""
 					a.connectServerAsync()
 					a.invalidateAllWindows()
@@ -278,7 +277,7 @@ func (a *app) acceptServerStatus(st kongproto.ServerStatus) {
 	}
 	a.cloudMesh().SyncRelaySelectionIfNeeded()
 	a.subsystems.devices.SyncPersonalIrohRelaysToServer()
-	a.noteServerUpdateStatus(st)
+	a.shell().NoteServerUpdateStatus(st.ServerDomain)
 }
 
 func (a *app) pollServerStatus(gen uint64) {
@@ -603,7 +602,7 @@ func (a *app) handleClientPerformRequest(ctx context.Context, action string, _ j
 			// then relaunch into the bundle that replaced this one on disk.
 			done <- result{value: map[string]any{"relaunching": true}}
 			time.AfterFunc(300*time.Millisecond, func() {
-				mygo.RunOnMain(func() { a.relaunchForInstall() })
+				mygo.RunOnMain(func() { a.shell().RelaunchForInstall() })
 			})
 		default:
 			done <- result{err: fmt.Errorf("unsupported UI action %q", action)}

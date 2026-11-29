@@ -120,7 +120,7 @@ func (a *app) syncChatPaneScrollLock(c *ui.Context, rc *chatPaneRenderCtx) {
 	blk, pv, sv, sess := rc.blk, rc.pv, rc.sv, rc.sess
 	sessionChanged := pv.scrollAnchor.lastSessionID != sess.ID
 	if sessionChanged {
-		a.closeInlineMarkdownVideo()
+		a.markdown().CloseInlineVideo()
 		pv.scrollAnchor.lastDisclosureSeq = sv.disclosures.disclosureExpandSeq
 		pv.scrollAnchor.holdScrollFrames = 0
 		pv.scrollAnchor.streamRevealFrames = 0

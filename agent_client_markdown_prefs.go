@@ -39,7 +39,7 @@ func (a *app) configureAgentMarkdownLinks(c *ui.Context, opts *markdown.Options,
 		}
 		return tx
 	}
-	a.configureMarkdownRichTokens(opts, getServices, getTx, dark, p)
+	a.markdown().ConfigureRichTokens(opts, getServices, getTx, dark, p)
 	opts.LinkIcon = func(dest string, size float32) (markdown.InlineObject, bool) {
 		return kit.MarkdownFileLinkIcon(dest, projectRoot, size, dark, p)
 	}
@@ -142,7 +142,7 @@ func (a *app) configureAgentMarkdownLinks(c *ui.Context, opts *markdown.Options,
 			localClient = a.activeKongdClient()
 		}
 		opts.LoadImage = a.newMarkdownImageLoader(sid, localClient, projectRoot, remoteFS)
-		a.configureMarkdownMediaBlock(opts, sid, blockID, projectRoot, remoteFS)
+		a.markdown().ConfigureMediaBlock(opts, sid, blockID, projectRoot, remoteFS)
 	}
 }
 
@@ -275,7 +275,7 @@ func (a *app) agentMarkdownOptions(c *ui.Context, t *ui.Theme, pv *agentPaneView
 			opts.Theme.CodeSize = 0.86
 			opts.Theme.CodeBlockPadding = 0.70
 		}
-		a.configureMarkdownCodeBlock(opts, blockID)
+		a.markdown().ConfigureCodeBlock(opts, blockID)
 		opts.Code = map[string]func(*ui.Context, *markdown.CodeBlockView){
 			"mermaid": func(mc *ui.Context, b *markdown.CodeBlockView) {
 				curDark := mc.Theme().Dark
@@ -366,7 +366,7 @@ func (a *app) agentTraceMarkdownOptions(c *ui.Context, args agentMarkdownOptsArg
 	a.configureAgentMarkdownLinks(c, opts, agentMarkdownLinkArgs{
 		pv: pv, blockID: blockID, serverID: serverID, projectRoot: projectRoot, remoteFS: remoteFS, tx: tx,
 	})
-	a.configureMarkdownCodeBlock(opts, blockID)
+	a.markdown().ConfigureCodeBlock(opts, blockID)
 	if cachedKey != nil {
 		*cachedKey = key
 	}
@@ -468,7 +468,7 @@ func (a *app) agentCardMarkdownOptions(c *ui.Context, args agentMarkdownOptsArgs
 	a.configureAgentMarkdownLinks(c, opts, agentMarkdownLinkArgs{
 		pv: pv, blockID: blockID, serverID: serverID, projectRoot: projectRoot, remoteFS: remoteFS, tx: tx,
 	})
-	a.configureMarkdownCodeBlock(opts, blockID)
+	a.markdown().ConfigureCodeBlock(opts, blockID)
 	if cachedKey != nil {
 		*cachedKey = key
 	}

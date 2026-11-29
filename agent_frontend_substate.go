@@ -185,6 +185,4 @@ type agentMediaOverlayState struct {
 	stopTaskConfirmAt     time.Time
 	imageEditorOriginals  map[string]agentproto.MediaInput
 	streamHaptics         mobileStreamHapticsState
-	inlineVideo           agentInlineVideoState
-	inlineMediaStats      map[string]agentInlineMediaStat
 }

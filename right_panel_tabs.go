@@ -202,7 +202,7 @@ func (a *app) tryReuseRightPanelSurface(wl *workspaceLayout, rp *rightPanelPane,
 			}
 		} else {
 			if reason := a.agentSideChatDisabledReason(tx, ownerChat); reason != "" {
-				a.actionBlockedToast(tx.RpSurfaceSideChat(), reason)
+				a.shell().ActionBlockedToast(tx.RpSurfaceSideChat(), reason)
 				a.invalidateAllWindows()
 				return "", true
 			}

@@ -207,14 +207,14 @@ func (a *app) agentCreateSideChatAndStartTurn(req agentSideChatTurnReq) {
 	if !ok || parent.ArchivedAt != nil {
 		cleanMedia, cleanAtts := agentNormalizeMediaAndAttachments(media, atts)
 		restoreAgentFailedDraft(pv, a.translation().UserOriginalPromptForSent("", blockID, prompt), cleanAtts, cleanMedia, agentchat.CleanSkills(skills), agentchat.PruneMentions(prompt, mentions))
-		a.actionBlockedToast(tx.AgentSideChatFleeting(), tx.AgentSideChatParentMissing())
+		a.shell().ActionBlockedToast(tx.AgentSideChatFleeting(), tx.AgentSideChatParentMissing())
 		a.invalidateAllWindows()
 		return
 	}
 	if reason := a.agentSideChatDisabledReasonForSession(tx, parent, true); reason != "" {
 		cleanMedia, cleanAtts := agentNormalizeMediaAndAttachments(media, atts)
 		restoreAgentFailedDraft(pv, a.translation().UserOriginalPromptForSent("", blockID, prompt), cleanAtts, cleanMedia, agentchat.CleanSkills(skills), agentchat.PruneMentions(prompt, mentions))
-		a.actionBlockedToast(tx.AgentSideChatFleeting(), reason)
+		a.shell().ActionBlockedToast(tx.AgentSideChatFleeting(), reason)
 		a.invalidateAllWindows()
 		return
 	}

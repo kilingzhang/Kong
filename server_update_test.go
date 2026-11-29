@@ -9,53 +9,19 @@ import (
 	"kong/internal/kongproto"
 )
 
-func TestRelaunchForInstallUsesExitThenOpenOrFallback(t *testing.T) {
-	prevRelaunch := relaunchInstalledBundleFn
-	prevQuit := relaunchQuitFn
-	prevFallback := relaunchFallbackFn
-	t.Cleanup(func() {
-		relaunchInstalledBundleFn = prevRelaunch
-		relaunchQuitFn = prevQuit
-		relaunchFallbackFn = prevFallback
-	})
-
-	var quitCalls, fallbackCalls int
-	relaunchInstalledBundleFn = func() bool { return true }
-	relaunchQuitFn = func() { quitCalls++ }
-	relaunchFallbackFn = func() { fallbackCalls++ }
-
-	a := newApp()
-	a.relaunchForInstall()
-	if !a.allowQuit {
-		t.Fatal("relaunchForInstall must allow quit")
-	}
-	if quitCalls != 1 || fallbackCalls != 0 {
-		t.Fatalf("expected exit-then-open relaunch: quit=%d fallback=%d", quitCalls, fallbackCalls)
-	}
-
-	relaunchInstalledBundleFn = func() bool { return false }
-	a.relaunchForInstall()
-	if quitCalls != 1 || fallbackCalls != 1 {
-		t.Fatalf("expected fallback relaunch when bundle helper declines: quit=%d fallback=%d", quitCalls, fallbackCalls)
-	}
-}
-
 func TestServerUpdateCountsOnlyCurrentDeviceAndClearsStaleBootstrapActiveTurns(t *testing.T) {
-	prevStop := serverUpdateStop
-	t.Cleanup(func() { serverUpdateStop = prevStop })
-
-	var stopCalls int
-	var lastForce bool
-	serverUpdateStop = func(_ *app, force bool) {
-		stopCalls++
-		lastForce = force
-	}
-
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.server.connected = true
-	a.server.domainUpd.localDomainReady = true
-	a.server.domainUpd.localDomain = "domain-new"
+	a.shell().ServerUpdate.LocalDomainReady = true
+	a.shell().ServerUpdate.LocalDomain = "domain-new"
+
+	var stopCalls int
+	var lastForce bool
+	a.shell().ServerUpdate.StopHook = func(force bool) {
+		stopCalls++
+		lastForce = force
+	}
 
 	// Remote device has 2 running sessions (in both merged index and session views).
 	remoteHost := "host:peer-game"
@@ -93,10 +59,10 @@ func TestServerUpdateCountsOnlyCurrentDeviceAndClearsStaleBootstrapActiveTurns(t
 	if got := a.runningSessionCount(); got != 1 {
 		t.Fatalf("runningSessionCount = %d, want 1 (ignore remote sessions)", got)
 	}
-	if got, known := a.serverUpdateTurns(); !known || got != 1 {
-		t.Fatalf("serverUpdateTurns = (%d, %v), want (1, true)", got, known)
+	if got, known := a.shell().ServerUpdateTurns(); !known || got != 1 {
+		t.Fatalf("ServerUpdateTurns = (%d, %v), want (1, true)", got, known)
 	}
-	if !a.server.domainUpd.updatePromptOpen {
+	if !a.shell().ServerUpdate.UpdatePromptOpen {
 		t.Fatal("expected server update prompt open while 1 local session is running")
 	}
 	if stopCalls != 0 {
@@ -114,7 +80,7 @@ func TestServerUpdateCountsOnlyCurrentDeviceAndClearsStaleBootstrapActiveTurns(t
 	}
 
 	// User chooses "When Idle" while local session is still running.
-	a.applyServerUpdateWhenIdle()
+	a.shell().ApplyServerUpdateWhenIdle()
 	if stopCalls != 0 {
 		t.Fatalf("expected restart deferred while local session still runs, got %d", stopCalls)
 	}
@@ -156,10 +122,10 @@ func TestServerUpdatePromptDoesNotShowZeroInterruptedSessionsWhenIdle(t *testing
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.server.connected = true
-	a.server.domainUpd.localDomainReady = true
-	a.server.domainUpd.localDomain = "domain-new"
-	a.server.domainUpd.updatePending = true
-	a.server.domainUpd.updateManual = true
+	a.shell().ServerUpdate.LocalDomainReady = true
+	a.shell().ServerUpdate.LocalDomain = "domain-new"
+	a.shell().ServerUpdate.UpdatePending = true
+	a.shell().ServerUpdate.UpdateManual = true
 	a.agent.indexLoaded = true
 
 	// Only a remote session is active; local device is idle.
@@ -167,7 +133,7 @@ func TestServerUpdatePromptDoesNotShowZeroInterruptedSessionsWhenIdle(t *testing
 		{ID: qualifyServerEntityID("host:peer-remote", "sess-r1"), Status: "running"},
 	}
 
-	a.openServerUpdatePrompt()
+	a.shell().OpenServerUpdatePrompt()
 	tt := newTester(t, a)
 	tt.Frame()
 	if tt.HasText("0 running session") {

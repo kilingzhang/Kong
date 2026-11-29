@@ -1,4 +1,4 @@
-package main
+package shell
 
 import (
 	"sync"
@@ -9,10 +9,10 @@ import (
 )
 
 const (
-	// maxQueuedUIUpdates bounds memory if the OS main thread stalls while
+	// MaxQueuedUIUpdates bounds memory if the OS main thread stalls while
 	// background network readers stay alive. Excess oldest updates are dropped
 	// rather than blocking network readLoops, keepalive Pongs, or RPC replies.
-	maxQueuedUIUpdates = 4096
+	MaxQueuedUIUpdates = 4096
 
 	// maxUIUpdatesPerBatch caps how many queued updates run in one main-thread
 	// hop so sustained bursts never starve native input or frame pacing.
@@ -30,13 +30,14 @@ type uiDispatchBatch struct {
 	maxWait atomic.Int64
 }
 
-type uiMainDispatchState struct {
+// UIDispatcher coalesces main-thread UI work posted from background network/RPC goroutines.
+type UIDispatcher struct {
 	mu             sync.Mutex
 	queue          []queuedUIUpdate
 	pumping        bool
 	dropped        uint64
 	handledDropped uint64
-	runOnMain      func(func()) // nil uses mygo.RunOnMain; tests may override
+	RunOnMainHook  func(func()) // nil uses mygo.RunOnMain; tests may override
 	inFlight       *uiDispatchBatch
 	evidence       uiDispatchEvidence
 
@@ -46,7 +47,8 @@ type uiMainDispatchState struct {
 	batchTraySync    bool
 }
 
-func (d *uiMainDispatchState) deferInvalidate() bool {
+// DeferInvalidate records an invalidate request while a UI update batch is running.
+func (d *UIDispatcher) DeferInvalidate() bool {
 	if d.batchDepth > 0 {
 		d.batchInvalidated = true
 		return true
@@ -54,7 +56,8 @@ func (d *uiMainDispatchState) deferInvalidate() bool {
 	return false
 }
 
-func (d *uiMainDispatchState) deferTraySync() bool {
+// DeferTraySync records a tray menu refresh while a UI update batch is running.
+func (d *UIDispatcher) DeferTraySync() bool {
 	if d.batchDepth > 0 {
 		d.batchTraySync = true
 		return true
@@ -62,25 +65,41 @@ func (d *uiMainDispatchState) deferTraySync() bool {
 	return false
 }
 
-// postHubUIUpdate schedules fn to run on the UI main thread in FIFO order
-// without ever blocking the caller. It is the required bridge for network
-// readLoops (kongd.Client OnEvent/OnDisconnect, RemoteHostStream callbacks) and
-// background sync loops so a main-thread hiccup never cascades into keepalive
-// timeouts, RPC stalls, or server write-buffer drops.
-//
-// When idle, the pump and stall watchdog stop. In headless tests
-// (!runtimeReady), fn executes synchronously to preserve deterministic tests.
-func (a *app) postHubUIUpdate(fn func()) {
-	if a == nil || fn == nil {
+// Snapshot returns internal queue and batch status under the dispatcher mutex.
+func (d *UIDispatcher) Snapshot() (pumping bool, qlen int, dropped uint64, batchDepth int, batchInv, batchTray bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.pumping, len(d.queue), d.dropped, d.batchDepth, d.batchInvalidated, d.batchTraySync
+}
+
+// EvidenceStatus reports the active diagnostics directory and whether the stall timer is armed.
+func (d *UIDispatcher) EvidenceStatus() (stateDir string, alarmArmed bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.evidence.stateDir, d.evidence.alarm != nil
+}
+
+// TouchEvidenceLastReport updates lastReport for tests controlling periodic sampling intervals.
+func (d *UIDispatcher) TouchEvidenceLastReport(t time.Time) {
+	d.mu.Lock()
+	d.evidence.lastReport = t
+	d.mu.Unlock()
+}
+
+// PostHubUIUpdate schedules fn to run on the UI main thread in FIFO order
+// without ever blocking the caller. In headless tests (!RuntimeReady), fn
+// executes synchronously for deterministic assertions.
+func (ctl *Controller) PostHubUIUpdate(fn func()) {
+	if ctl == nil || fn == nil {
 		return
 	}
-	if !a.winLifecycle.runtimeReady {
+	if !ctl.host.RuntimeReady() {
 		fn()
 		return
 	}
-	d := &a.subsystems.uiDispatch
+	d := &ctl.Dispatch
 	d.mu.Lock()
-	if len(d.queue) >= maxQueuedUIUpdates {
+	if len(d.queue) >= MaxQueuedUIUpdates {
 		// Drop the oldest queued update so memory stays bounded and network
 		// readers never stall.
 		d.queue[0] = queuedUIUpdate{}
@@ -102,12 +121,12 @@ func (a *app) postHubUIUpdate(fn func()) {
 	}
 	d.mu.Unlock()
 	if startPump {
-		go a.drainUIUpdates()
+		go ctl.drainUIUpdates()
 	}
 }
 
-func (a *app) drainUIUpdates() {
-	d := &a.subsystems.uiDispatch
+func (ctl *Controller) drainUIUpdates() {
+	d := &ctl.Dispatch
 	for {
 		d.mu.Lock()
 		n := len(d.queue)
@@ -118,14 +137,14 @@ func (a *app) drainUIUpdates() {
 			}
 			d.pumping = false
 			d.finishEvidenceLocked()
-			runner := d.runOnMain
+			runner := d.RunOnMainHook
 			d.mu.Unlock()
 			if droppedDelta > 0 {
 				if runner == nil {
 					runner = mygo.RunOnMain
 				}
 				runner(func() {
-					a.recoverAfterUIUpdateDrop(droppedDelta)
+					ctl.host.RecoverAfterUIUpdateDrop(droppedDelta)
 				})
 			}
 			return
@@ -148,7 +167,7 @@ func (a *app) drainUIUpdates() {
 			clear(d.queue[remaining:])
 			d.queue = d.queue[:remaining]
 		}
-		runner := d.runOnMain
+		runner := d.RunOnMainHook
 		collect := d.evidence.stateDir != ""
 		if collect {
 			d.inFlight = batch
@@ -159,7 +178,7 @@ func (a *app) drainUIUpdates() {
 			runner = mygo.RunOnMain
 		}
 		runner(func() {
-			a.withUIUpdateBatch(func() {
+			ctl.WithUIUpdateBatch(func() {
 				for i, update := range batch.updates {
 					if collect && !update.queuedAt.IsZero() {
 						wait := time.Since(update.queuedAt)
@@ -187,8 +206,9 @@ func (a *app) drainUIUpdates() {
 	}
 }
 
-func (a *app) withUIUpdateBatch(fn func()) {
-	d := &a.subsystems.uiDispatch
+// WithUIUpdateBatch coalesces window invalidations and tray syncs across a batch of updates.
+func (ctl *Controller) WithUIUpdateBatch(fn func()) {
+	d := &ctl.Dispatch
 	d.batchDepth++
 	defer func() {
 		d.batchDepth--
@@ -200,56 +220,21 @@ func (a *app) withUIUpdateBatch(fn func()) {
 		d.batchInvalidated = false
 		d.batchTraySync = false
 		if needInvalidate {
-			a.invalidateAllWindows()
+			ctl.host.InvalidateAllWindows()
 		}
 		if needTray {
-			a.shell().SyncTrayMenu()
+			ctl.SyncTrayMenu()
 		}
 	}()
 	fn()
 }
 
-// recoverAfterUIUpdateDrop repairs client state if a prolonged OS main-thread
-// freeze ever overflowed uiDispatch.queue and dropped older server frames.
-// Re-syncing active indexes and re-hydrating attached sessions guarantees no
-// session stays stranded on stale streaming or running state.
-func (a *app) recoverAfterUIUpdateDrop(dropped uint64) {
-	if a == nil || (!a.server.connected && len(a.agent.attached) == 0) {
-		return
-	}
-	a.shell().RecordDiag("session", "ui_dispatch_drop_recover", map[string]any{
-		"dropped":  dropped,
-		"attached": len(a.agent.attached),
-	})
-	if a.server.connected {
-		a.resyncAgentIndexAsync(localServerID)
-	}
-	a.gw.mu.RLock()
-	remoteIDs := make([]string, 0, len(a.gw.nodes))
-	for id, node := range a.gw.nodes {
-		if node != nil && node.connected && !node.Summary.IsIngress {
-			remoteIDs = append(remoteIDs, id)
-		}
-	}
-	a.gw.mu.RUnlock()
-	for _, rid := range remoteIDs {
-		a.resyncAgentIndexAsync(rid)
-	}
-	for sid := range a.agent.attached {
-		sv := a.agent.ensureSessionView(sid)
-		sv.hydration.needsHydrate = true
-		sv.hydration.attachSeq++
-		if !sv.hydration.attachInFlight {
-			a.agentAttachSession(sid, true)
-		}
-	}
-}
-
-func (a *app) agentRunOnMain(fn func()) {
+// RunOnMain executes fn on the OS main thread when native runtime is ready, or directly in tests.
+func (ctl *Controller) RunOnMain(fn func()) {
 	if fn == nil {
 		return
 	}
-	if a != nil && a.winLifecycle.runtimeReady {
+	if ctl != nil && ctl.host.RuntimeReady() {
 		mygo.RunOnMain(fn)
 		return
 	}

@@ -490,7 +490,7 @@ func TestMobileFastResumeReattachesActiveSessionAndReplaysEvents(t *testing.T) {
 	isDesktop := false
 	a.compactNavB.platformDesktopOverride = &isDesktop
 	a.winLifecycle.runtimeReady = true
-	a.subsystems.uiDispatch.runOnMain = enqueueMain
+	a.shell().Dispatch.RunOnMainHook = enqueueMain
 	a.agent.binCodex.binaryDispatchMain = enqueueMain
 	a.mobileRuntime().KeepAlive.ProbeTimeout = 200 * time.Millisecond
 	fake := newFakeMobileKeepAliveService()

@@ -26,6 +26,18 @@ func (ctl *Controller) QueueToast(kind, title, body string) {
 	ctl.host.InvalidateAllWindows()
 }
 
+// ActionBlockedToast explains why an action cannot run right now so controls stay clickable.
+func (ctl *Controller) ActionBlockedToast(title, reason string) {
+	if strings.TrimSpace(reason) == "" {
+		return
+	}
+	if strings.TrimSpace(title) == "" {
+		title = reason
+		reason = ""
+	}
+	ctl.QueueToast("blocked", title, reason)
+}
+
 func (ctl *Controller) QueueErrorToast(err error) {
 	if err == nil {
 		return

@@ -8,13 +8,14 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	markdownui "kong/internal/ui/chat/markdown"
 	mediaui "kong/internal/ui/chat/media"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
 type agentToolFileMedia struct {
-	kind markdownMediaKind
+	kind markdownui.MediaKind
 	raw  string
 	path string
 }
@@ -25,22 +26,22 @@ type agentToolOutputMediaState struct {
 	files           []agentToolFileMedia
 }
 
-func agentToolFileMediaKind(path string) markdownMediaKind {
+func agentToolFileMediaKind(path string) markdownui.MediaKind {
 	switch {
 	case kit.IsImageFileExt(path):
-		return markdownMediaImage
+		return markdownui.MediaImage
 	case kit.IsVideoPreviewExt(path):
-		return markdownMediaVideo
+		return markdownui.MediaVideo
 	case kit.IsAudioPreviewExt(path):
-		return markdownMediaAudio
+		return markdownui.MediaAudio
 	default:
-		return markdownMediaNone
+		return markdownui.MediaNone
 	}
 }
 
 func resolveAgentToolFileMedia(raw, baseDir string, remote bool) agentToolFileMedia {
-	paths := resolveMarkdownMediaCandidates(raw, baseDir, remote, func(path string) bool {
-		return agentToolFileMediaKind(path) != markdownMediaNone
+	paths := markdownui.ResolveMediaCandidates(raw, baseDir, remote, func(path string) bool {
+		return agentToolFileMediaKind(path) != markdownui.MediaNone
 	})
 	if len(paths) == 0 {
 		return agentToolFileMedia{}
@@ -58,7 +59,7 @@ func agentToolOutputMedia(output, baseDir string, remote bool) []agentToolFileMe
 			continue
 		}
 		media := resolveAgentToolFileMedia(path, baseDir, remote)
-		if media.kind == markdownMediaNone {
+		if media.kind == markdownui.MediaNone {
 			continue
 		}
 		duplicate := false
@@ -127,9 +128,9 @@ func (a *app) renderAgentToolFileMedia(c *ui.Context, args agentToolMediaArgs) {
 	p, tones, tx, serverID, blockID, baseDir, key, label, media :=
 		args.p, args.tones, args.tx, args.serverID, args.blockID, args.baseDir, args.key, args.label, args.media
 	action := tx.AgentPreviewFileTooltip(label)
-	if media.kind == markdownMediaVideo {
+	if media.kind == markdownui.MediaVideo {
 		action = tx.FilePreviewVideoPlay() + ": " + label
-	} else if media.kind == markdownMediaAudio {
+	} else if media.kind == markdownui.MediaAudio {
 		action = tx.AgentAudioPlay() + ": " + label
 	}
 	tile := ui.ButtonBase(c.Key("tool-file-media-"+key)).
@@ -142,21 +143,21 @@ func (a *app) renderAgentToolFileMedia(c *ui.Context, args agentToolMediaArgs) {
 	var src ui.ImageSource
 	if !c.WindowHidden() {
 		switch media.kind {
-		case markdownMediaImage:
+		case markdownui.MediaImage:
 			image = a.agentLoadMarkdownImage(serverID, baseDir, media.raw)
 			if image != nil && image.ok {
 				src = image.src
 			}
-		case markdownMediaVideo:
+		case markdownui.MediaVideo:
 			src = a.agentToolVideoPoster(c, tile, serverID, media.path)
 		}
 	}
 
 	tile.OnClick(func() {
 		switch {
-		case media.kind == markdownMediaImage && src != nil:
+		case media.kind == markdownui.MediaImage && src != nil:
 			a.openImagePreviewFromThumb(label, image, nil)
-		case media.kind == markdownMediaVideo && src != nil && a.canOpenInLocalHostShell(serverID):
+		case media.kind == markdownui.MediaVideo && src != nil && a.canOpenInLocalHostShell(serverID):
 			a.media().OpenVideoPreview(mediaui.VideoPreviewOpenOpts{
 				Title: label, Path: media.path, BlockID: blockID, BaseDir: baseDir,
 			})
@@ -166,14 +167,14 @@ func (a *app) renderAgentToolFileMedia(c *ui.Context, args agentToolMediaArgs) {
 	})
 	tile.Children(func() {
 		ui.Column(c).FillWidth().MinWidth(0).Children(func() {
-			if media.kind != markdownMediaAudio {
+			if media.kind != markdownui.MediaAudio {
 				ui.Box(c).FillWidth().Height(99).Center().Background(p.SurfaceRaised).IgnoreInput(true).Children(func() {
 					if src != nil {
 						ui.Image(c, src).Fill().Fit(ui.Contain)
-					} else if media.kind != markdownMediaVideo {
+					} else if media.kind != markdownui.MediaVideo {
 						kit.FilePreviewIconForPath(media.path).StandardView(c, tones.Secondary)
 					}
-					if media.kind == markdownMediaVideo {
+					if media.kind == markdownui.MediaVideo {
 						ui.Box(c).Absolute().Fill().Center().Children(func() {
 							ui.Box(c).Size(30, 30).Radius(15).Center().Background(ui.RGBA(0, 0, 0, 0.62)).Children(func() {
 								agentPlayIcon.StandardView(c, ui.RGBA(255, 255, 255, 1))
@@ -183,7 +184,7 @@ func (a *app) renderAgentToolFileMedia(c *ui.Context, args agentToolMediaArgs) {
 				})
 			}
 			ui.Row(c).MinHeight(23).Padding(4, 7).Gap(5).FillWidth().AlignItems(ui.Center).Children(func() {
-				if media.kind == markdownMediaAudio {
+				if media.kind == markdownui.MediaAudio {
 					kit.AudioWaveIcon.StandardView(c, tones.Secondary).Shrink(0)
 				}
 				ui.Text(c, label).FontSize(11).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0)

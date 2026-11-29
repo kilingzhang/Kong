@@ -38,7 +38,6 @@ type serverRuntime struct {
 	connectMu    sync.Mutex
 	connectCh    chan struct{}
 	waitClient   *kongrpc.Client
-	domainUpd    srvDomainUpdateState
 }
 
 // serverConnectionLost reports an established server connection that dropped
@@ -49,7 +48,7 @@ func (a *app) serverConnectionLost() bool {
 }
 
 func (a *app) invalidateAllWindows() {
-	if a.subsystems.uiDispatch.deferInvalidate() {
+	if a.shell().Dispatch.DeferInvalidate() {
 		return
 	}
 	if a.win != nil && !a.win.IsDestroyed() {
@@ -540,4 +539,114 @@ func sameKongdProcessEpoch(prev, next kongproto.ServerStatus) bool {
 		return prev.InstanceID != "" && prev.InstanceID == next.InstanceID
 	}
 	return prev.PID > 0 && prev.PID == next.PID && !prev.StartedAt.IsZero() && prev.StartedAt.Equal(next.StartedAt)
+}
+
+// recoverAfterUIUpdateDrop forces a clean index + open-session rehydrate if the
+// main-thread UI freeze ever overflowed uiDispatch.queue and dropped older frames.
+func (a *app) recoverAfterUIUpdateDrop(dropped uint64) {
+	if a == nil || (!a.server.connected && len(a.agent.attached) == 0) {
+		return
+	}
+	a.shell().RecordDiag("session", "ui_dispatch_drop_recover", map[string]any{
+		"dropped":  dropped,
+		"attached": len(a.agent.attached),
+	})
+	if a.server.connected {
+		a.resyncAgentIndexAsync(localServerID)
+	}
+	a.gw.mu.RLock()
+	remoteIDs := make([]string, 0, len(a.gw.nodes))
+	for id, node := range a.gw.nodes {
+		if node != nil && node.connected && !node.Summary.IsIngress {
+			remoteIDs = append(remoteIDs, id)
+		}
+	}
+	a.gw.mu.RUnlock()
+	for _, rid := range remoteIDs {
+		a.resyncAgentIndexAsync(rid)
+	}
+	for sid := range a.agent.attached {
+		sv := a.agent.ensureSessionView(sid)
+		sv.hydration.needsHydrate = true
+		sv.hydration.attachSeq++
+		if !sv.hydration.attachInFlight {
+			a.agentAttachSession(sid, true)
+		}
+	}
+}
+
+func (a *app) restartServerAsync() {
+	a.server.ops.restartRequested = true
+	a.stopServerAsync()
+}
+
+func (a *app) runningSessionCount() int {
+	n := 0
+	for _, s := range a.agent.index.Sessions {
+		if sid, _ := splitServerEntityID(s.ID); sid != localServerID {
+			continue
+		}
+		if agentSessionHasActiveWork(s) {
+			n++
+		}
+	}
+	return n
+}
+
+// localServerActiveTurns returns the number of active sessions on the local
+// device that a local Kong Server stop/restart would interrupt.
+func (a *app) localServerActiveTurns() int {
+	return max(a.runningSessionCount(), a.server.status.ActiveTurns)
+}
+
+// syncLocalServerActiveTurnsFromIndex reconciles the cached ServerStatus
+// ActiveTurns snapshot with the live local session index after post-bootstrap
+// local session updates, preventing completed turns from staying latched.
+func (a *app) syncLocalServerActiveTurnsFromIndex() {
+	if !a.agent.indexLoaded {
+		return
+	}
+	a.server.status.ActiveTurns = a.runningSessionCount()
+}
+
+// serverStopDetail warns how many live sessions the stop will interrupt.
+func (a *app) serverStopDetail() string {
+	tx := a.msg()
+	if n := a.server.status.ScreenViewers; n > 0 {
+		return tx.ServerStopDetailSharing(n)
+	}
+	if n := a.server.status.ControlLeases; n > 0 {
+		return tx.ServerStopDetailSharing(n)
+	}
+	if n := a.localServerActiveTurns(); n > 0 {
+		return tx.ServerStopDetailActive(n)
+	}
+	return tx.ServerStopDetail()
+}
+
+func (a *app) confirmStopServer() {
+	tx := a.msg()
+	a.refreshServerStatus()
+	a.subsystems.devices.ConfirmServerAction(tx.ServerStopTitle(), a.serverStopDetail(), tx.ServerStopConfirm(), a.stopServerAsync)
+}
+
+func (a *app) confirmRestartServer() {
+	tx := a.msg()
+	a.refreshServerStatus()
+	a.subsystems.devices.ConfirmServerAction(tx.ServerRestartTitle(), a.serverStopDetail(), tx.ServerRestartConfirm(), a.restartServerAsync)
+}
+
+func (a *app) runServerMain(fn func()) {
+	if a.winLifecycle.runtimeReady {
+		mygo.RunOnMain(fn)
+	} else {
+		fn()
+	}
+}
+
+func (a *app) openServerExternalURL(rawURL string) error {
+	if a.subsystems.devices != nil && a.subsystems.devices.Tailscale.OpenExternalURL != nil {
+		return a.subsystems.devices.Tailscale.OpenExternalURL(rawURL)
+	}
+	return mygo.Shell.OpenExternal(rawURL)
 }

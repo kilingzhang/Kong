@@ -1,4 +1,4 @@
-package main
+package shell
 
 import (
 	"os"
@@ -6,16 +6,16 @@ import (
 
 	"kong/internal/resourcediag"
 	"kong/internal/ui/kit"
-	shellui "kong/internal/ui/shell"
 )
 
 const (
-	uiDispatchSlowWait       = 250 * time.Millisecond
+	// UIDispatchSlowWait marks the main-thread dispatch stall threshold for UI resource logs.
+	UIDispatchSlowWait       = 250 * time.Millisecond
 	uiDispatchEvidencePeriod = 30 * time.Second
-	uiDispatchHighQueue      = maxQueuedUIUpdates / 4
+	uiDispatchHighQueue      = MaxQueuedUIUpdates / 4
 )
 
-// uiDispatchEvidence is protected by uiMainDispatchState.mu. The alarm runs
+// uiDispatchEvidence is protected by UIDispatcher.mu. The alarm runs
 // independently of the main thread, and only while work or a report is pending.
 type uiDispatchEvidence struct {
 	stateDir        string
@@ -28,7 +28,8 @@ type uiDispatchEvidence struct {
 	maxWait         time.Duration
 }
 
-type uiDispatchRecord struct {
+// UIDispatchRecord captures a JSONL diagnostics snapshot when UI queue dispatch stalls or recovers.
+type UIDispatchRecord struct {
 	At             time.Time `json:"ts"`
 	Kind           string    `json:"kind"`
 	PID            int       `json:"pid"`
@@ -42,17 +43,19 @@ type uiDispatchRecord struct {
 	DroppedTotal   uint64    `json:"dropped_total"`
 }
 
-func (a *app) syncUIDispatchEvidence() {
+// SyncUIDispatchEvidence updates UI dispatch stall logging directory based on developer/canary settings.
+func (ctl *Controller) SyncUIDispatchEvidence() {
 	stateDir := ""
-	if kit.PlatformDesktop && a.winLifecycle.runtimeReady && a.prefs.Developer.Enabled && !a.subsystems.launchOpts.Canary {
-		if dir := a.server.cfg.StateDir; dir != "" && !shellui.IsProductionStateDirForTestProcess(dir) {
+	if kit.PlatformDesktop && ctl.host.RuntimeReady() && ctl.host.Prefs().Developer.Enabled && !ctl.host.IsCanary() {
+		if dir := ctl.host.ServerStateDir(); dir != "" && !IsProductionStateDirForTestProcess(dir) {
 			stateDir = dir
 		}
 	}
-	a.subsystems.uiDispatch.setEvidenceStateDir(stateDir)
+	ctl.Dispatch.SetEvidenceStateDir(stateDir)
 }
 
-func (d *uiMainDispatchState) setEvidenceStateDir(stateDir string) {
+// SetEvidenceStateDir updates or clears the target directory for UI dispatch stall JSONL logs.
+func (d *UIDispatcher) SetEvidenceStateDir(stateDir string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	e := &d.evidence
@@ -74,7 +77,7 @@ func (d *uiMainDispatchState) setEvidenceStateDir(stateDir string) {
 	e.maxWait = 0
 }
 
-func (d *uiMainDispatchState) pendingEvidenceLocked() (time.Time, int) {
+func (d *UIDispatcher) pendingEvidenceLocked() (time.Time, int) {
 	updates := d.queue
 	pending := len(updates)
 	if batch := d.inFlight; batch != nil {
@@ -96,7 +99,7 @@ func firstTimedUIUpdate(updates []queuedUIUpdate) time.Time {
 	return time.Time{}
 }
 
-func (d *uiMainDispatchState) evidenceDeadlineLocked(now, oldest time.Time) time.Time {
+func (d *UIDispatcher) evidenceDeadlineLocked(now, oldest time.Time) time.Time {
 	e := &d.evidence
 	if !d.pumping && e.reportedPending {
 		// Pair a stalled-pending sample with one recovery sample as soon as the
@@ -108,11 +111,11 @@ func (d *uiMainDispatchState) evidenceDeadlineLocked(now, oldest time.Time) time
 		maxWait = max(maxWait, time.Duration(batch.maxWait.Load()))
 	}
 	deadline := now
-	if maxWait < uiDispatchSlowWait && e.highWater < uiDispatchHighQueue && d.dropped == e.lastDropped {
+	if maxWait < UIDispatchSlowWait && e.highWater < uiDispatchHighQueue && d.dropped == e.lastDropped {
 		if oldest.IsZero() {
 			return time.Time{}
 		}
-		deadline = oldest.Add(uiDispatchSlowWait)
+		deadline = oldest.Add(UIDispatchSlowWait)
 	}
 	if nextReport := e.lastReport.Add(uiDispatchEvidencePeriod); nextReport.After(deadline) {
 		deadline = nextReport
@@ -123,7 +126,7 @@ func (d *uiMainDispatchState) evidenceDeadlineLocked(now, oldest time.Time) time
 	return deadline
 }
 
-func (d *uiMainDispatchState) scheduleEvidenceLocked(now time.Time) {
+func (d *UIDispatcher) scheduleEvidenceLocked(now time.Time) {
 	e := &d.evidence
 	if e.stateDir == "" || e.alarm != nil || e.writing {
 		return
@@ -134,7 +137,7 @@ func (d *uiMainDispatchState) scheduleEvidenceLocked(now time.Time) {
 	}
 }
 
-func (d *uiMainDispatchState) finishEvidenceLocked() {
+func (d *UIDispatcher) finishEvidenceLocked() {
 	e := &d.evidence
 	if e.stateDir == "" {
 		return
@@ -145,7 +148,7 @@ func (d *uiMainDispatchState) finishEvidenceLocked() {
 	d.scheduleEvidenceLocked(time.Now())
 }
 
-func (d *uiMainDispatchState) recordEvidence() {
+func (d *UIDispatcher) recordEvidence() {
 	d.mu.Lock()
 	e := &d.evidence
 	e.alarm = nil
@@ -166,7 +169,7 @@ func (d *uiMainDispatchState) recordEvidence() {
 		pendingWait = now.Sub(oldest)
 	}
 	state := "observed"
-	if pendingWait >= uiDispatchSlowWait {
+	if pendingWait >= UIDispatchSlowWait {
 		state = "pending"
 	} else if !d.pumping && e.reportedPending {
 		state = "recovered"
@@ -175,7 +178,7 @@ func (d *uiMainDispatchState) recordEvidence() {
 	if batch := d.inFlight; batch != nil {
 		maxWait = max(maxWait, time.Duration(batch.maxWait.Swap(0)))
 	}
-	record := uiDispatchRecord{
+	record := UIDispatchRecord{
 		At: now.UTC(), Kind: "ui_dispatch", PID: os.Getpid(), State: state,
 		QueueDepth: len(d.queue), QueueHighWater: max(e.highWater, len(d.queue)), PendingUpdates: pending,
 		PendingWaitMS: pendingWait.Milliseconds(), MaxWaitMS: maxWait.Milliseconds(),

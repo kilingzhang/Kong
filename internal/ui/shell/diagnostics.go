@@ -207,7 +207,7 @@ func (ctl *Controller) SyncDiagnosticsCollection() {
 		ctl.stopDiagnosticsCollection()
 		return
 	}
-	ctl.host.SyncUIDispatchEvidence(true)
+	ctl.SyncUIDispatchEvidence()
 	stateDir := ctl.DiagnosticsStateDir()
 	if stateDir == "" {
 		return
@@ -338,7 +338,7 @@ func (d *DiagnosticsRuntime) stopAsyncWriter() {
 }
 
 func (ctl *Controller) stopDiagnosticsCollection() {
-	ctl.host.SyncUIDispatchEvidence(false)
+	ctl.Dispatch.SetEvidenceStateDir("")
 	wasEnabled := ctl.Diag.enabled.Swap(false)
 	if diagActiveSink.Load() == &ctl.Diag {
 		diagActiveSink.Store(nil)

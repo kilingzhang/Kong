@@ -7,8 +7,10 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
+	"kong/internal/agentproto"
 	"kong/internal/client/gateway"
 	"kong/internal/client/prefs"
+	creationui "kong/internal/ui/creation"
 	"kong/internal/ui/kit"
 )
 
@@ -282,4 +284,64 @@ func (a *app) preferencesChanged() {
 	if a.winLifecycle.settingsWin != nil {
 		a.winLifecycle.settingsWin.Invalidate()
 	}
+}
+
+func (a *app) composerSelectionForProject(projectID string) (prefs.ComposerProjectSelection, bool) {
+	ownHostID := strings.TrimSpace(a.server.status.HostID)
+	if ownHostID == "" {
+		if gw := a.gateway(); gw != nil {
+			ownHostID = strings.TrimSpace(gw.HostID())
+		}
+	}
+	return a.prefs.Composer.LookupProjectSelection(projectID, localServerID, ownHostID, splitServerEntityID, func(rawID string) bool {
+		_, ok := a.agentFindProject(rawID)
+		return ok
+	})
+}
+
+func (a *app) setComposerSelectionForProjectFull(projectID string, sel prefs.ComposerProjectSelection) {
+	if !a.prefs.Composer.SetProjectSelection(projectID, sel) {
+		return
+	}
+	if a.persistSettings {
+		a.profileSync().PushMeshProfileAsync()
+	}
+}
+
+func (a *app) rememberedNewSessionProjectID() string {
+	if a == nil {
+		return ""
+	}
+	return strings.TrimSpace(a.prefs.Composer.LastProjectID)
+}
+
+func (a *app) setRememberedNewSessionProjectID(projectID string) {
+	if a == nil {
+		return
+	}
+	if !a.prefs.Composer.SetLastProjectID(projectID, func(pid string) bool {
+		if pid == creationui.VirtualProjectID {
+			return true
+		}
+		proj, ok := a.agentFindProject(pid)
+		return ok && proj.IsCreation()
+	}) {
+		return
+	}
+	if a.persistSettings {
+		a.profileSync().PushMeshProfileAsync()
+	}
+}
+
+func (a *app) promptSuggestionsEnabledForSession(sessionID string) bool {
+	if a == nil {
+		return false
+	}
+	if a.prefs.Developer.PromptSuggestions {
+		return true
+	}
+	if sess, ok := a.agentFindSession(sessionID); ok && sess.EffectiveEngine() == agentproto.EngineFake {
+		return true
+	}
+	return false
 }

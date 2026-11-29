@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	markdownui "kong/internal/ui/chat/markdown"
 	"kong/internal/ui/kit"
 )
 
@@ -87,7 +88,7 @@ func TestExtractShellCodeBlockCommand(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, ok := extractShellCodeBlockCommand(tc.lang, tc.code)
+			got, ok := markdownui.ExtractShellCodeBlockCommand(tc.lang, tc.code)
 			if ok != tc.ok || got != tc.want {
 				t.Fatalf("extractShellCodeBlockCommand(%q, %q) = (%q, %v), want (%q, %v)", tc.lang, tc.code, got, ok, tc.want, tc.ok)
 			}

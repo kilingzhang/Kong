@@ -35,18 +35,3 @@ type srvConnLifecycleState struct {
 	ensureScheduled bool
 	superviseTimer  *time.Timer
 }
-
-type srvDomainUpdateState struct {
-	// Graceful server updates: the app bundle's server domain is compared with
-	// the running server's, so a UI-only update keeps the server running while
-	// a server change restarts it when idle (or after the user confirms).
-	localDomain      string
-	localDomainReady bool
-	runningDomain    string
-	updatePending    bool
-	updatePrompted   bool
-	updatePromptOpen bool
-	updateManual     bool
-	updateRestarting bool
-	updateRestartAt  time.Time
-}

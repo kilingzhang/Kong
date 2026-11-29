@@ -188,18 +188,22 @@ func (f *fakeHost) UpdaterMarkdownTones(_ *ui.Theme, p kit.Palette) MarkdownTone
 func (f *fakeHost) TrayServerSnapshot() TrayServerSnapshot { return f.serverSnap }
 func (f *fakeHost) LaunchEnv() LaunchEnvSnapshot           { return f.launchEnv }
 func (f *fakeHost) RenderEnv() RenderEnvSnapshot           { return f.renderEnv }
-func (f *fakeHost) DeferTraySync() bool                    { return false }
+func (f *fakeHost) ServerStateDir() string                 { return "" }
+func (f *fakeHost) RecoverAfterUIUpdateDrop(uint64)        {}
 func (f *fakeHost) ShowDevicesSettings()                   {}
 func (f *fakeHost) CreateServerPairing()                   {}
 func (f *fakeHost) ConnectServerAsync()                    {}
-func (f *fakeHost) ConfirmStopServer()                     {}
-func (f *fakeHost) ConfirmRestartServer()                  {}
-func (f *fakeHost) ShowServerUpdatePrompt()                {}
-func (f *fakeHost) OpenUsageFromTray()                     {}
+func (f *fakeHost) ConfirmStopServer()                       {}
+func (f *fakeHost) ConfirmRestartServer()                    {}
+func (f *fakeHost) ServerUpdateSnapshot() ServerUpdateSnapshot { return ServerUpdateSnapshot{} }
+func (f *fakeHost) LocalServerActiveTurns() int              { return 0 }
+func (f *fakeHost) MarkServerUpdateFailed()                  {}
+func (f *fakeHost) StopServerForUpdate(bool)                 {}
+func (f *fakeHost) RefreshServerStatus()                     {}
+func (f *fakeHost) OpenUsageFromTray()                       {}
 func (f *fakeHost) OpenSettingsFromTray()                  {}
 func (f *fakeHost) QuitFromTray()                          {}
 func (f *fakeHost) ClientDataDirFallback() string          { return "" }
-func (f *fakeHost) SyncUIDispatchEvidence(bool)            {}
 func (f *fakeHost) ApplyTheme(c *ui.Context) (*ui.Theme, kit.Palette, kit.UIMetrics) {
 	dark := c.Theme().Dark
 	if f.prefs.Interface.Scheme == 1 {

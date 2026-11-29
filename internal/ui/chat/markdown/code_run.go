@@ -1,13 +1,11 @@
-package main
+package markdown
 
 import (
-	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
-	"kong/internal/ui/kit"
+	md "github.com/egoist/mygo/ui/markdown"
 )
 
 var codeBlockRunIconSVG = ui.MustParseSVG([]byte(
@@ -16,7 +14,9 @@ var codeBlockRunIconSVG = ui.MustParseSVG([]byte(
 		`</svg>`,
 ))
 
-func isRunnableShellLanguage(lang string) bool {
+// IsRunnableShellLanguage reports whether lang names a shell dialect whose
+// code blocks can be staged in the workspace terminal.
+func IsRunnableShellLanguage(lang string) bool {
 	switch strings.ToLower(strings.TrimSpace(lang)) {
 	case "bash", "sh", "zsh", "shell", "console", "fish", "ksh", "dash":
 		return true
@@ -25,10 +25,10 @@ func isRunnableShellLanguage(lang string) bool {
 	}
 }
 
-// extractShellCodeBlockCommand extracts a terminal-ready command from a shell
+// ExtractShellCodeBlockCommand extracts a terminal-ready command from a shell
 // code block without a trailing newline so staging it never auto-executes.
-func extractShellCodeBlockCommand(lang, code string) (string, bool) {
-	if !isRunnableShellLanguage(lang) {
+func ExtractShellCodeBlockCommand(lang, code string) (string, bool) {
+	if !IsRunnableShellLanguage(lang) {
 		return "", false
 	}
 	normalized := strings.ReplaceAll(code, "\r\n", "\n")
@@ -274,16 +274,18 @@ func detectShellHeredoc(line string) (delim string, stripTabs bool) {
 	return "", false
 }
 
-func (a *app) configureMarkdownCodeBlock(opts *markdown.Options, sourceBlockID string) {
+// ConfigureCodeBlock installs a custom renderer that adds a terminal Run button
+// on shell code blocks inside opts.
+func (ctl *Controller) ConfigureCodeBlock(opts *md.Options, sourceBlockID string) {
 	if opts == nil {
 		return
 	}
-	opts.CodeBlock = func(mc *ui.Context, b *markdown.CodeBlockView) {
-		a.renderMarkdownCodeBlock(mc, opts, sourceBlockID, b)
+	opts.CodeBlock = func(mc *ui.Context, b *md.CodeBlockView) {
+		ctl.renderCodeBlock(mc, opts, sourceBlockID, b)
 	}
 }
 
-func resolveMarkdownCodeBlockTheme(c *ui.Context, custom *markdown.Theme) (fontSize float32, text, muted, bg, border ui.Color, radius, pad float32) {
+func resolveMarkdownCodeBlockTheme(c *ui.Context, custom *md.Theme) (fontSize float32, text, muted, bg, border ui.Color, radius, pad float32) {
 	if custom != nil &&
 		custom.FontSize != 0 &&
 		custom.Text != (ui.Color{}) &&
@@ -294,7 +296,7 @@ func resolveMarkdownCodeBlockTheme(c *ui.Context, custom *markdown.Theme) (fontS
 		custom.CodeBlockPadding != 0 {
 		return custom.FontSize, custom.Text, custom.Muted, custom.CodeBlockBackground, custom.CodeBlockBorder, custom.CodeBlockRadius, custom.CodeBlockPadding
 	}
-	def := markdown.DefaultTheme(c.Theme())
+	def := md.DefaultTheme(c.Theme())
 	fontSize = def.FontSize
 	text = def.Text
 	muted = def.Muted
@@ -329,18 +331,18 @@ func resolveMarkdownCodeBlockTheme(c *ui.Context, custom *markdown.Theme) (fontS
 	return
 }
 
-func (a *app) renderMarkdownCodeBlock(c *ui.Context, opts *markdown.Options, sourceBlockID string, b *markdown.CodeBlockView) {
-	if b == nil || !isRunnableShellLanguage(b.Language) {
-		markdown.DefaultCodeBlock(c, b)
+func (ctl *Controller) renderCodeBlock(c *ui.Context, opts *md.Options, sourceBlockID string, b *md.CodeBlockView) {
+	if b == nil || !IsRunnableShellLanguage(b.Language) {
+		md.DefaultCodeBlock(c, b)
 		return
 	}
-	cmd, ok := extractShellCodeBlockCommand(b.Language, b.Code())
+	cmd, ok := ExtractShellCodeBlockCommand(b.Language, b.Code())
 	if !b.Open && !ok {
-		markdown.DefaultCodeBlock(c, b)
+		md.DefaultCodeBlock(c, b)
 		return
 	}
 
-	var customTheme *markdown.Theme
+	var customTheme *md.Theme
 	if opts != nil {
 		customTheme = opts.Theme
 	}
@@ -361,21 +363,21 @@ func (a *app) renderMarkdownCodeBlock(c *ui.Context, opts *markdown.Options, sou
 		head.Children(func() {
 			ui.Text(c, b.Language).FontSize(em(0.8)).TextColor(muted).Unselectable()
 			ui.Spacer(c)
-			a.renderCodeBlockRunButton(c, b, sourceBlockID, cmd, fontSize, text, muted)
+			ctl.renderCodeBlockRunButton(c, b, sourceBlockID, cmd, fontSize, text, muted)
 			b.CopyButton(c)
 		})
 		b.Body(c)
 	})
 }
 
-func (a *app) renderCodeBlockRunButton(
+func (ctl *Controller) renderCodeBlockRunButton(
 	c *ui.Context,
-	b *markdown.CodeBlockView,
+	b *md.CodeBlockView,
 	sourceBlockID, cmd string,
 	fontSize float32,
 	text, muted ui.Color,
 ) ui.Element {
-	tx := a.tx(c)
+	tx := ctl.host.Messages(c)
 	services := c.Services()
 	em := func(v float32) float32 { return v * fontSize }
 	disabled := b.Open || strings.TrimSpace(cmd) == ""
@@ -407,155 +409,8 @@ func (a *app) renderCodeBlockRunButton(
 		if cmd == "" {
 			return
 		}
-		a.stageCommandInWorkspaceTerminal(sourceBlockID, cmd)
+		ctl.host.StageCommandInWorkspaceTerminal(sourceBlockID, cmd)
 		services.Invalidate()
 	})
 	return btn
-}
-
-// stageCommandInWorkspaceTerminal reuses an open terminal split pane belonging
-// to the active session/window (or opens a new terminal split pane if none is
-// open), focuses the terminal, and fills rawCommand without pressing Enter.
-func (a *app) stageCommandInWorkspaceTerminal(sourceBlockID, rawCommand string) string {
-	cmd := strings.TrimRight(rawCommand, "\r\n")
-	if strings.TrimSpace(cmd) == "" {
-		return ""
-	}
-
-	wl := a.ensureLayout()
-	win := wl.windowContainingBlock(sourceBlockID)
-	if win == nil {
-		win = wl.activeWindow()
-	}
-	if win == nil {
-		return ""
-	}
-	wl.ActiveWindowID = win.ID
-
-	sourceBlk := wl.Blocks[sourceBlockID]
-	var chatBlk *UIBlock
-	if sourceBlk != nil && sourceBlk.Kind == blockKindAgentChat {
-		chatBlk = sourceBlk
-	} else {
-		chatBlk = a.primaryChatBlockInWindow(win)
-	}
-
-	var parentSessionID string
-	if chatBlk != nil && chatBlk.SessionID != "" {
-		if sess, ok := a.agentFindSession(chatBlk.SessionID); ok && sess.IsHiddenChild() {
-			parentSessionID = a.agentRootCompanionParentID(sess.ID)
-		}
-	}
-
-	singleChat := a.countPrimaryChatBlocksInWindow(win) <= 1
-	canReuse := func(candidate *UIBlock) bool {
-		if candidate == nil || candidate.Kind != blockKindTerminal {
-			return false
-		}
-		if chatBlk != nil {
-			if owned, _ := a.blockBelongsToChatSlot(win, candidate, chatBlk, chatBlk.SessionID, singleChat); owned {
-				return true
-			}
-			if parentSessionID != "" && firstNonEmptyString(candidate.OwnerSessionID, candidate.AgentSessionID) == parentSessionID {
-				return true
-			}
-			return false
-		}
-		if sourceBlk != nil {
-			return a.blockWorkspaceServerID(candidate) == a.blockWorkspaceServerID(sourceBlk)
-		}
-		return true
-	}
-
-	var tiled *WindowLayer
-	for _, l := range win.Layers {
-		if l != nil && l.Kind == layerKindTiled {
-			tiled = l
-			break
-		}
-	}
-	var tiledIDs []string
-	if tiled != nil {
-		collectLeafBlockIDs(tiled.Layout, &tiledIDs)
-	}
-
-	var termBlk *UIBlock
-	if focused := wl.Blocks[win.FocusedBlockID]; canReuse(focused) {
-		for _, l := range win.Layers {
-			var ids []string
-			collectLeafBlockIDs(l.Layout, &ids)
-			if slices.Contains(ids, focused.ID) {
-				l.Minimized = false
-				termBlk = focused
-				break
-			}
-		}
-	}
-	if termBlk == nil {
-		for _, id := range tiledIDs {
-			if cand := wl.Blocks[id]; canReuse(cand) {
-				termBlk = cand
-				break
-			}
-		}
-	}
-	if termBlk == nil {
-		for _, l := range win.Layers {
-			if l == nil || l.Kind != layerKindFloating {
-				continue
-			}
-			var ids []string
-			collectLeafBlockIDs(l.Layout, &ids)
-			for _, id := range ids {
-				if cand := wl.Blocks[id]; canReuse(cand) {
-					l.Minimized = false
-					termBlk = cand
-					break
-				}
-			}
-			if termBlk != nil {
-				break
-			}
-		}
-	}
-
-	if termBlk == nil {
-		anchorID := sourceBlockID
-		if anchorID == "" || !slices.Contains(tiledIDs, anchorID) {
-			if chatBlk != nil && slices.Contains(tiledIDs, chatBlk.ID) {
-				anchorID = chatBlk.ID
-			} else if slices.Contains(tiledIDs, win.FocusedBlockID) {
-				anchorID = win.FocusedBlockID
-			} else if len(tiledIDs) > 0 {
-				anchorID = tiledIDs[len(tiledIDs)-1]
-			}
-		}
-		if anchorID == "" {
-			return ""
-		}
-		direction := "horizontal"
-		if len(tiledIDs) >= 2 && tiled.Layout != nil && tiled.Layout.Direction == "horizontal" {
-			direction = "vertical"
-		}
-		newID := wl.splitBlockWithPercent(anchorID, direction, blockKindTerminal, kit.GoldenSplitPct)
-		if newID == "" {
-			return ""
-		}
-		termBlk = wl.Blocks[newID]
-		if termBlk == nil {
-			return ""
-		}
-		anchorBlk := wl.Blocks[anchorID]
-		if chatBlk != nil {
-			anchorBlk = chatBlk
-		}
-		a.initTerminalBlockDefaults(termBlk, anchorBlk)
-	}
-
-	win.FocusedBlockID = termBlk.ID
-	if win.ZoomedBlockID != "" && win.ZoomedBlockID != termBlk.ID {
-		win.ZoomedBlockID = ""
-	}
-	a.term.StageInput(termBlk.ID, cmd, false, true)
-	return termBlk.ID
 }

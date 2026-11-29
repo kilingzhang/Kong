@@ -1,4 +1,4 @@
-package main
+package markdown
 
 import (
 	"fmt"
@@ -7,16 +7,23 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
+	md "github.com/egoist/mygo/ui/markdown"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
-// configureMarkdownRichTokens enables color/gradient swatches, <kbd> keycaps,
+type tokenTipEnv struct {
+	dark  bool
+	p     kit.Palette
+	tones Tones
+	tx    locales.Messages
+}
+
+// ConfigureRichTokens enables color/gradient swatches, <kbd> keycaps,
 // HTTP badges, timestamp & cron hover cards, click-to-copy, and format-aware
 // context menus on opts.
-func (a *app) configureMarkdownRichTokens(
-	opts *markdown.Options,
+func (ctl *Controller) ConfigureRichTokens(
+	opts *md.Options,
 	getServices func() ui.Services,
 	getTx func() locales.Messages,
 	dark bool,
@@ -27,28 +34,32 @@ func (a *app) configureMarkdownRichTokens(
 	}
 	opts.ColorLiterals = true
 	opts.RichTokens = true
-	opts.OnTokenClick = func(c *ui.Context, tok markdown.InlineToken) {
+	opts.OnTokenClick = func(c *ui.Context, tok md.InlineToken) {
 		services := c.Services()
-		tx := a.tx(c)
+		tx := ctl.host.Messages(c)
 		copyVal := tok.Raw
-		if tok.Kind == markdown.TokenTimestamp && tok.UnixNano != 0 {
+		if tok.Kind == md.TokenTimestamp && tok.UnixNano != 0 {
 			copyVal = time.Unix(0, tok.UnixNano).In(time.Local).Format("2006-01-02 15:04:05 MST")
 		}
 		if copyVal != "" {
 			services.WriteClipboard(copyVal)
-			a.shell().QueueToast("success", tx.MdTokenCopied(copyVal), "")
+			ctl.host.QueueToast("success", tx.MdTokenCopied(copyVal), "")
 		}
 	}
-	opts.TokenPreview = func(c *ui.Context, tok markdown.InlineToken) func(tip ui.Element) {
+	opts.TokenPreview = func(c *ui.Context, tok md.InlineToken) func(tip ui.Element) {
 		curDark := c.Theme().Dark
-		curP := a.themePalette(curDark, kit.Colors(curDark))
-		tones := a.agentChatTones(c.Theme(), curP)
-		tx := a.tx(c)
+		curP := ctl.host.ThemePalette(curDark, kit.Colors(curDark))
+		env := tokenTipEnv{
+			dark:  curDark,
+			p:     curP,
+			tones: ctl.host.ChatTones(c.Theme(), curP),
+			tx:    ctl.host.Messages(c),
+		}
 		return func(tip ui.Element) {
-			a.renderMarkdownTokenTooltip(c, tip, curDark, curP, tones, tx, tok)
+			ctl.renderTokenTooltip(c, tip, env, tok)
 		}
 	}
-	opts.TokenMenu = func(m *ui.Menu, tok markdown.InlineToken) {
+	opts.TokenMenu = func(m *ui.Menu, tok md.InlineToken) {
 		var services ui.Services
 		if getServices != nil {
 			services = getServices()
@@ -57,22 +68,22 @@ func (a *app) configureMarkdownRichTokens(
 		if getTx != nil {
 			tx = getTx()
 		} else {
-			tx = a.msg()
+			tx = ctl.host.Msg()
 		}
 		copyItem := func(label, value string) {
 			if m.Item(label).Chosen() {
 				if getServices != nil {
 					services.WriteClipboard(value)
 				}
-				a.shell().QueueToast("success", tx.MdTokenCopied(value), "")
+				ctl.host.QueueToast("success", tx.MdTokenCopied(value), "")
 			}
 		}
 		switch tok.Kind {
-		case markdown.TokenColor:
-			hex := markdown.FormatColorHex(tok.Color)
-			rgb := markdown.FormatColorRGB(tok.Color)
-			hsl := markdown.FormatColorHSL(tok.Color)
-			oklch := markdown.FormatColorOKLCH(tok.Color)
+		case md.TokenColor:
+			hex := md.FormatColorHex(tok.Color)
+			rgb := md.FormatColorRGB(tok.Color)
+			hsl := md.FormatColorHSL(tok.Color)
+			oklch := md.FormatColorOKLCH(tok.Color)
 			if !strings.EqualFold(tok.Raw, hex) {
 				copyItem(tx.MdTokenCopyRaw(tok.Raw), tok.Raw)
 			}
@@ -80,18 +91,18 @@ func (a *app) configureMarkdownRichTokens(
 			copyItem(tx.MdTokenCopyAsRGB(rgb), rgb)
 			copyItem(tx.MdTokenCopyAsHSL(hsl), hsl)
 			copyItem(tx.MdTokenCopyAsOKLCH(oklch), oklch)
-		case markdown.TokenGradient:
+		case md.TokenGradient:
 			copyItem(tx.MdTokenCopyGradient(), tok.Raw)
-		case markdown.TokenTimestamp:
+		case md.TokenTimestamp:
 			tm := time.Unix(0, tok.UnixNano)
 			localStr := tm.In(time.Local).Format("2006-01-02 15:04:05 MST")
 			utcStr := tm.UTC().Format(time.RFC3339)
 			copyItem(tx.MdTokenCopyLocalTime(), localStr)
 			copyItem(tx.MdTokenCopyUTCTime(), utcStr)
 			copyItem(tx.MdTokenCopyRaw(tok.Raw), tok.Raw)
-		case markdown.TokenCron:
-			if cs, ok := markdown.ParseCron(tok.Raw); ok {
-				desc := cs.Describe(isChineseLocale(a.prefs.Interface.Language))
+		case md.TokenCron:
+			if cs, ok := md.ParseCron(tok.Raw); ok {
+				desc := cs.Describe(IsChineseLocale(ctl.host.Language()))
 				copyItem(tx.MdTokenCronCopyDesc(), desc)
 			}
 			copyItem(tx.MdTokenCopyRaw(tok.Raw), tok.Raw)
@@ -103,68 +114,53 @@ func (a *app) configureMarkdownRichTokens(
 	_ = p
 }
 
-func isChineseLocale(lang string) bool {
+// IsChineseLocale reports whether lang is a Chinese locale prefix.
+func IsChineseLocale(lang string) bool {
 	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(lang)), "zh")
 }
 
-func (a *app) isChineseContext(c *ui.Context) bool {
-	if lang := strings.TrimSpace(a.prefs.Interface.Language); lang != "" {
-		return isChineseLocale(lang)
+func (ctl *Controller) isChineseContext(c *ui.Context) bool {
+	if lang := strings.TrimSpace(ctl.host.Language()); lang != "" {
+		return IsChineseLocale(lang)
 	}
 	if c != nil {
-		return isChineseLocale(c.Locale())
+		return IsChineseLocale(c.Locale())
 	}
 	return false
 }
 
-func (a *app) renderMarkdownTokenTooltip(
-	c *ui.Context,
-	tip ui.Element,
-	dark bool,
-	p kit.Palette,
-	tones agentTones,
-	tx locales.Messages,
-	tok markdown.InlineToken,
-) {
-	surf := a.agentSurfaces(c.Theme(), p)
+func (ctl *Controller) renderTokenTooltip(c *ui.Context, tip ui.Element, env tokenTipEnv, tok md.InlineToken) {
 	tip.MaxWidth(280).Padding(10, 12).Radius(10).
-		Background(surf.PopoverBg).Border(1, surf.PopoverBorder).
+		Background(env.tones.PopoverBg).Border(1, env.tones.PopoverBorder).
 		Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.24))
 	tip.Column().Gap(7).MinWidth(210)
 
 	switch tok.Kind {
-	case markdown.TokenColor:
-		a.renderColorTokenTooltipBody(c, tip, dark, p, tones, tx, tok)
-	case markdown.TokenGradient:
-		a.renderGradientTokenTooltipBody(c, tip, dark, p, tones, tx, tok)
-	case markdown.TokenTimestamp:
-		a.renderTimestampTokenTooltipBody(c, tip, p, tones, tx, tok)
-	case markdown.TokenCron:
-		a.renderCronTokenTooltipBody(c, tip, p, tones, tx, tok)
+	case md.TokenColor:
+		ctl.renderColorTokenTooltipBody(c, tip, env, tok)
+	case md.TokenGradient:
+		ctl.renderGradientTokenTooltipBody(c, tip, env, tok)
+	case md.TokenTimestamp:
+		ctl.renderTimestampTokenTooltipBody(c, tip, env, tok)
+	case md.TokenCron:
+		ctl.renderCronTokenTooltipBody(c, tip, env, tok)
 	}
 }
 
-func (a *app) renderColorTokenTooltipBody(
-	c *ui.Context,
-	tip ui.Element,
-	dark bool,
-	p kit.Palette,
-	tones agentTones,
-	tx locales.Messages,
-	tok markdown.InlineToken,
-) {
+func (ctl *Controller) renderColorTokenTooltipBody(c *ui.Context, tip ui.Element, env tokenTipEnv, tok md.InlineToken) {
+	p, tones, tx := env.p, env.tones, env.tx
 	raw := tok.Color
-	hex := markdown.FormatColorHex(raw)
-	rgb := markdown.FormatColorRGB(raw)
-	hsl := markdown.FormatColorHSL(raw)
-	oklch := markdown.FormatColorOKLCH(raw)
+	hex := md.FormatColorHex(raw)
+	rgb := md.FormatColorRGB(raw)
+	hsl := md.FormatColorHSL(raw)
+	oklch := md.FormatColorOKLCH(raw)
 
 	surface := p.Canvas
 	if surface.A == 0 {
 		surface = c.Theme().Background
 	}
 	vis := raw.Over(surface)
-	cr := markdown.ColorContrastRatio(vis, surface)
+	cr := md.ColorContrastRatio(vis, surface)
 	grade := "< AA"
 	gradeColor := p.Warning
 	if cr >= 7.0 {
@@ -184,7 +180,7 @@ func (a *app) renderColorTokenTooltipBody(
 			if raw.A < 255 {
 				cLight := ui.RGB(238, 240, 244)
 				cDark := ui.RGB(192, 198, 208)
-				if dark {
+				if env.dark {
 					cLight = ui.RGB(112, 118, 132)
 					cDark = ui.RGB(58, 63, 76)
 				}
@@ -206,7 +202,7 @@ func (a *app) renderColorTokenTooltipBody(
 			pt.Stroke(r, p.Text.Alpha(0.18), 7, 0.75)
 		})
 
-		mono := a.monoFontFamily()
+		mono := ctl.host.MonoFontFamily()
 		rows := [][2]string{
 			{"HEX", hex},
 			{"RGB", rgb},
@@ -233,15 +229,8 @@ func (a *app) renderColorTokenTooltipBody(
 	})
 }
 
-func (a *app) renderGradientTokenTooltipBody(
-	c *ui.Context,
-	tip ui.Element,
-	dark bool,
-	p kit.Palette,
-	tones agentTones,
-	tx locales.Messages,
-	tok markdown.InlineToken,
-) {
+func (ctl *Controller) renderGradientTokenTooltipBody(c *ui.Context, tip ui.Element, env tokenTipEnv, tok md.InlineToken) {
+	p, tones, tx := env.p, env.tones, env.tx
 	stops := tok.Gradient
 	if len(stops) < 2 {
 		return
@@ -255,14 +244,14 @@ func (a *app) renderGradientTokenTooltipBody(
 		gStops[i] = ui.GradientStop{At: float32(i) / float32(len(stops)-1), Color: col}
 	}
 	grad := ui.LinearGradient{Angle: 90, Stops: gStops}
-	mono := a.monoFontFamily()
+	mono := ctl.host.MonoFontFamily()
 
 	tip.Children(func() {
 		ui.Box(c).FillWidth().Height(36).Radius(7).Draw(func(pt *ui.Painter, r ui.Rect) {
 			if hasAlpha {
 				cLight := ui.RGB(238, 240, 244)
 				cDark := ui.RGB(192, 198, 208)
-				if dark {
+				if env.dark {
 					cLight = ui.RGB(112, 118, 132)
 					cDark = ui.RGB(58, 63, 76)
 				}
@@ -292,7 +281,7 @@ func (a *app) renderGradientTokenTooltipBody(
 				cCopy := col
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
 					ui.Box(c).Size(10, 10).Radius(2.5).Background(cCopy).Border(0.75, p.Text.Alpha(0.22)).Shrink(0)
-					ui.Text(c, markdown.FormatColorHex(cCopy)).Font(mono).FontSize(11).TextColor(p.Text).FontFeatures("tnum")
+					ui.Text(c, md.FormatColorHex(cCopy)).Font(mono).FontSize(11).TextColor(p.Text).FontFeatures("tnum")
 				})
 			}
 		})
@@ -304,7 +293,8 @@ func (a *app) renderGradientTokenTooltipBody(
 	})
 }
 
-func formatMarkdownRelativeTime(now, target time.Time, tx locales.Messages) string {
+// FormatRelativeTime formats target relative to now using localized Markdown token strings.
+func FormatRelativeTime(now, target time.Time, tx locales.Messages) string {
 	diff := now.Sub(target)
 	past := diff >= 0
 	if !past {
@@ -341,20 +331,14 @@ func formatMarkdownRelativeTime(now, target time.Time, tx locales.Messages) stri
 	}
 }
 
-func (a *app) renderTimestampTokenTooltipBody(
-	c *ui.Context,
-	tip ui.Element,
-	p kit.Palette,
-	tones agentTones,
-	tx locales.Messages,
-	tok markdown.InlineToken,
-) {
+func (ctl *Controller) renderTimestampTokenTooltipBody(c *ui.Context, tip ui.Element, env tokenTipEnv, tok md.InlineToken) {
+	p, tones, tx := env.p, env.tones, env.tx
 	tm := time.Unix(0, tok.UnixNano)
 	localStr := tm.In(time.Local).Format("2006-01-02 15:04:05 MST")
 	utcStr := tm.UTC().Format("2006-01-02 15:04:05 UTC")
-	relStr := formatMarkdownRelativeTime(time.Now(), tm, tx)
+	relStr := FormatRelativeTime(time.Now(), tm, tx)
 	unixStr := strconv.FormatInt(tm.Unix(), 10)
-	mono := a.monoFontFamily()
+	mono := ctl.host.MonoFontFamily()
 
 	tip.Children(func() {
 		ui.Column(c).FillWidth().Gap(4).Children(func() {
@@ -381,21 +365,15 @@ func (a *app) renderTimestampTokenTooltipBody(
 	})
 }
 
-func (a *app) renderCronTokenTooltipBody(
-	c *ui.Context,
-	tip ui.Element,
-	p kit.Palette,
-	tones agentTones,
-	tx locales.Messages,
-	tok markdown.InlineToken,
-) {
-	cs, ok := markdown.ParseCron(tok.Raw)
+func (ctl *Controller) renderCronTokenTooltipBody(c *ui.Context, tip ui.Element, env tokenTipEnv, tok md.InlineToken) {
+	p, tones, tx := env.p, env.tones, env.tx
+	cs, ok := md.ParseCron(tok.Raw)
 	if !ok {
 		return
 	}
-	desc := cs.Describe(a.isChineseContext(c))
+	desc := cs.Describe(ctl.isChineseContext(c))
 	runs := cs.NextRuns(time.Now().In(time.Local), 3)
-	mono := a.monoFontFamily()
+	mono := ctl.host.MonoFontFamily()
 
 	tip.Children(func() {
 		ui.Text(c, desc).FontSize(12).FontWeight(600).TextColor(p.Text)

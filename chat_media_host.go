@@ -17,6 +17,7 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/client/prefs"
 	"kong/internal/kongrpc"
+	markdownui "kong/internal/ui/chat/markdown"
 	mediaui "kong/internal/ui/chat/media"
 	voiceui "kong/internal/ui/chat/voice"
 	"kong/internal/ui/kit"
@@ -119,11 +120,11 @@ func (h *mediaHost) ReplaceFeedbackAttachment(attID string, pngBytes []byte, pre
 }
 
 func (h *mediaHost) StopAudioPlayback()          { h.a.voice().StopAudioPlayback() }
-func (h *mediaHost) PauseInlineMarkdownVideo()   { h.a.pauseInlineMarkdownVideo() }
+func (h *mediaHost) PauseInlineMarkdownVideo()   { h.a.markdown().PauseInlineVideo() }
 func (h *mediaHost) PauseExplorerVideoPreviews() { h.a.explorer().PauseAllVideoPreviews() }
 func (h *mediaHost) SyncInlineVideoState(muted, loop bool) {
-	h.a.agent.mediaModals.inlineVideo.muted = muted
-	h.a.agent.mediaModals.inlineVideo.loop = loop
+	h.a.markdown().InlineVideo.Muted = muted
+	h.a.markdown().InlineVideo.Loop = loop
 }
 func (h *mediaHost) OpenFilePreviewInSplit(blockID, baseDir, path string) {
 	h.a.explorer().OpenFilePreviewFromBlock(blockID, baseDir, kit.FilePreviewTarget{Path: path})
@@ -408,7 +409,7 @@ func (a *app) agentPreviewComposerMedia(blockID, projectRoot string, mediaIdx in
 }
 
 func resolveMarkdownImageCandidatesForFS(rawURL, baseDir string, remoteFS bool) []string {
-	return resolveMarkdownMediaCandidates(rawURL, baseDir, remoteFS, kit.IsImageFileExt)
+	return markdownui.ResolveMediaCandidates(rawURL, baseDir, remoteFS, kit.IsImageFileExt)
 }
 
 func decodeMarkdownImageBytes(ext string, data []byte) (ui.ImageSource, error) {

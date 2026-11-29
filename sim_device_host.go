@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"math"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -14,6 +16,8 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/nodebridge"
+	markdownui "kong/internal/ui/chat/markdown"
+	mediaui "kong/internal/ui/chat/media"
 	creationui "kong/internal/ui/creation"
 	"kong/internal/ui/kit"
 	"kong/internal/ui/simdevices"
@@ -447,4 +451,277 @@ func (a *app) resetTypography() {
 	f.ContentWidth = ""
 	f.SidebarText = 13
 	a.preferencesChanged()
+}
+
+func (a *app) agentRunOnMain(fn func()) {
+	if fn == nil {
+		return
+	}
+	if a == nil {
+		fn()
+		return
+	}
+	a.shell().RunOnMain(fn)
+}
+
+func (a *app) postHubUIUpdate(fn func()) {
+	if a == nil || fn == nil {
+		return
+	}
+	a.shell().PostHubUIUpdate(fn)
+}
+
+func (a *app) markdown() *markdownui.Controller {
+	if a != nil && a.subsystems.markdown == nil {
+		a.subsystems.markdown = markdownui.New(&markdownHost{a: a})
+	}
+	if a == nil {
+		return markdownui.New(nil)
+	}
+	return a.subsystems.markdown
+}
+
+type markdownHost struct {
+	a *app
+}
+
+func (h *markdownHost) Messages(c *ui.Context) locales.Messages { return h.a.tx(c) }
+func (h *markdownHost) Msg() locales.Messages                    { return h.a.msg() }
+func (h *markdownHost) Language() string                         { return h.a.prefs.Interface.Language }
+func (h *markdownHost) Viewport() kit.ViewportProfile            { return h.a.viewport }
+func (h *markdownHost) RuntimeReady() bool                       { return h.a.winLifecycle.runtimeReady }
+func (h *markdownHost) InvalidateAllWindows()                    { h.a.invalidateAllWindows() }
+func (h *markdownHost) MotionDisabled(c *ui.Context) bool        { return h.a.agentMotionDisabled(c) }
+func (h *markdownHost) ThemePalette(dark bool, base kit.Palette) kit.Palette {
+	return h.a.themePalette(dark, base)
+}
+func (h *markdownHost) ChatTones(t *ui.Theme, p kit.Palette) markdownui.Tones {
+	tones := h.a.agentChatTones(t, p)
+	surf := h.a.agentSurfaces(t, p)
+	return markdownui.Tones{
+		Secondary:     tones.Secondary,
+		Tertiary:      tones.Tertiary,
+		CardBg:        tones.CardBg,
+		CardBorder:    tones.CardBorder,
+		PopoverBg:     surf.PopoverBg,
+		PopoverBorder: surf.PopoverBorder,
+	}
+}
+func (h *markdownHost) MonoFontFamily() string                    { return h.a.monoFontFamily() }
+func (h *markdownHost) ScaledCardMonoFont(base float32) float32   { return h.a.scaledCardMonoFont(base) }
+func (h *markdownHost) QueueToast(kind, title, body string)       { h.a.shell().QueueToast(kind, title, body) }
+func (h *markdownHost) NormalizeServerID(serverID string) string  { return normalizeServerID(serverID) }
+func (h *markdownHost) CanOpenInLocalHostShell(sid string) bool   { return h.a.canOpenInLocalHostShell(sid) }
+func (h *markdownHost) StageCommandInWorkspaceTerminal(sourceBlockID, rawCommand string) string {
+	return h.a.stageCommandInWorkspaceTerminal(sourceBlockID, rawCommand)
+}
+func (h *markdownHost) LoadMarkdownImage(serverID, baseDir, rawDest string) *markdownui.ImageThumb {
+	thumb := h.a.agentLoadMarkdownImage(serverID, baseDir, rawDest)
+	if thumb == nil {
+		return nil
+	}
+	return &markdownui.ImageThumb{
+		Src:     thumb.src,
+		OK:      thumb.ok,
+		Loading: thumb.loading,
+		Raw:     thumb,
+	}
+}
+func (h *markdownHost) RetryMarkdownImage(serverID, baseDir, rawDest string) {
+	h.a.agentRetryMarkdownImage(serverID, baseDir, rawDest)
+}
+func (h *markdownHost) OpenImagePreview(label string, thumb *markdownui.ImageThumb) {
+	if thumb == nil {
+		return
+	}
+	if raw, ok := thumb.Raw.(*agentThumbEntry); ok {
+		h.a.openImagePreviewFromThumb(label, raw, nil)
+	}
+}
+func (h *markdownHost) OpenVideoPreview(req markdownui.VideoPreviewRequest) {
+	h.a.media().OpenVideoPreview(mediaui.VideoPreviewOpenOpts{
+		Title:      req.Title,
+		Path:       req.Path,
+		ModTime:    req.ModTime,
+		Size:       req.Size,
+		BlockID:    req.BlockID,
+		BaseDir:    req.BaseDir,
+		Borrowed:   req.Borrowed,
+		FromInline: req.FromInline,
+	})
+}
+func (h *markdownHost) IsVideoPlayerInLightbox(player *ui.VideoPlayer) bool {
+	return h.a.media().IsVideoPlayerInLightbox(player)
+}
+func (h *markdownHost) DetachInlineVideoIfBorrowed(player *ui.VideoPlayer) {
+	h.a.media().DetachInlineVideoIfBorrowed(player)
+}
+func (h *markdownHost) OpenFilePreviewFromBlock(blockID, baseDir, path, serverID string) {
+	h.a.explorer().OpenFilePreviewFromBlock(blockID, baseDir, kit.FilePreviewTarget{Path: path, ServerID: serverID})
+}
+func (h *markdownHost) PauseExplorerVideoPreviews() { h.a.explorer().PauseAllVideoPreviews() }
+func (h *markdownHost) StopAudioPlayback()          { h.a.voice().StopAudioPlayback() }
+func (h *markdownHost) ResolvedAudioSource(serverID, source string) string {
+	return h.a.voice().ResolvedAudioSource(serverID, source)
+}
+func (h *markdownHost) RemoteAudioLoading(serverID, source string) bool {
+	return h.a.voice().RemoteAudioLoading(serverID, source)
+}
+func (h *markdownHost) AudioPlaybackState(source string) (active, playing bool, pos, dur time.Duration) {
+	active, playing, pos, dur, _ = h.a.voice().AudioPlaybackState(source)
+	return active, playing, pos, dur
+}
+func (h *markdownHost) AudioDurationMeta(source string) time.Duration {
+	return h.a.voice().ProbeAudioMeta(source).Duration
+}
+func (h *markdownHost) ToggleAudioPlaybackForServer(serverID, source string) {
+	h.a.voice().ToggleAudioPlaybackForServer(serverID, source)
+}
+func (h *markdownHost) SeekAudioPlayback(frac float64) { h.a.voice().SeekAudioPlayback(frac) }
+
+// stageCommandInWorkspaceTerminal reuses an open terminal split pane belonging
+// to the active session/window (or opens a new terminal split pane if none is
+// open), focuses the terminal, and fills rawCommand without pressing Enter.
+func (a *app) stageCommandInWorkspaceTerminal(sourceBlockID, rawCommand string) string {
+	cmd := strings.TrimRight(rawCommand, "\r\n")
+	if strings.TrimSpace(cmd) == "" {
+		return ""
+	}
+
+	wl := a.ensureLayout()
+	win := wl.windowContainingBlock(sourceBlockID)
+	if win == nil {
+		win = wl.activeWindow()
+	}
+	if win == nil {
+		return ""
+	}
+	wl.ActiveWindowID = win.ID
+
+	sourceBlk := wl.Blocks[sourceBlockID]
+	var chatBlk *UIBlock
+	if sourceBlk != nil && sourceBlk.Kind == blockKindAgentChat {
+		chatBlk = sourceBlk
+	} else {
+		chatBlk = a.primaryChatBlockInWindow(win)
+	}
+
+	var parentSessionID string
+	if chatBlk != nil && chatBlk.SessionID != "" {
+		if sess, ok := a.agentFindSession(chatBlk.SessionID); ok && sess.IsHiddenChild() {
+			parentSessionID = a.agentRootCompanionParentID(sess.ID)
+		}
+	}
+
+	singleChat := a.countPrimaryChatBlocksInWindow(win) <= 1
+	canReuse := func(candidate *UIBlock) bool {
+		if candidate == nil || candidate.Kind != blockKindTerminal {
+			return false
+		}
+		if chatBlk != nil {
+			if owned, _ := a.blockBelongsToChatSlot(win, candidate, chatBlk, chatBlk.SessionID, singleChat); owned {
+				return true
+			}
+			if parentSessionID != "" && firstNonEmptyString(candidate.OwnerSessionID, candidate.AgentSessionID) == parentSessionID {
+				return true
+			}
+			return false
+		}
+		if sourceBlk != nil {
+			return a.blockWorkspaceServerID(candidate) == a.blockWorkspaceServerID(sourceBlk)
+		}
+		return true
+	}
+
+	var tiled *WindowLayer
+	for _, l := range win.Layers {
+		if l != nil && l.Kind == layerKindTiled {
+			tiled = l
+			break
+		}
+	}
+	var tiledIDs []string
+	if tiled != nil {
+		collectLeafBlockIDs(tiled.Layout, &tiledIDs)
+	}
+
+	var termBlk *UIBlock
+	if focused := wl.Blocks[win.FocusedBlockID]; canReuse(focused) {
+		for _, l := range win.Layers {
+			var ids []string
+			collectLeafBlockIDs(l.Layout, &ids)
+			if slices.Contains(ids, focused.ID) {
+				l.Minimized = false
+				termBlk = focused
+				break
+			}
+		}
+	}
+	if termBlk == nil {
+		for _, id := range tiledIDs {
+			if cand := wl.Blocks[id]; canReuse(cand) {
+				termBlk = cand
+				break
+			}
+		}
+	}
+	if termBlk == nil {
+		for _, l := range win.Layers {
+			if l == nil || l.Kind != layerKindFloating {
+				continue
+			}
+			var ids []string
+			collectLeafBlockIDs(l.Layout, &ids)
+			for _, id := range ids {
+				if cand := wl.Blocks[id]; canReuse(cand) {
+					l.Minimized = false
+					termBlk = cand
+					break
+				}
+			}
+			if termBlk != nil {
+				break
+			}
+		}
+	}
+
+	if termBlk == nil {
+		anchorID := sourceBlockID
+		if anchorID == "" || !slices.Contains(tiledIDs, anchorID) {
+			if chatBlk != nil && slices.Contains(tiledIDs, chatBlk.ID) {
+				anchorID = chatBlk.ID
+			} else if slices.Contains(tiledIDs, win.FocusedBlockID) {
+				anchorID = win.FocusedBlockID
+			} else if len(tiledIDs) > 0 {
+				anchorID = tiledIDs[len(tiledIDs)-1]
+			}
+		}
+		if anchorID == "" {
+			return ""
+		}
+		direction := "horizontal"
+		if len(tiledIDs) >= 2 && tiled.Layout != nil && tiled.Layout.Direction == "horizontal" {
+			direction = "vertical"
+		}
+		newID := wl.splitBlockWithPercent(anchorID, direction, blockKindTerminal, kit.GoldenSplitPct)
+		if newID == "" {
+			return ""
+		}
+		termBlk = wl.Blocks[newID]
+		if termBlk == nil {
+			return ""
+		}
+		anchorBlk := wl.Blocks[anchorID]
+		if chatBlk != nil {
+			anchorBlk = chatBlk
+		}
+		a.initTerminalBlockDefaults(termBlk, anchorBlk)
+	}
+
+	win.FocusedBlockID = termBlk.ID
+	if win.ZoomedBlockID != "" && win.ZoomedBlockID != termBlk.ID {
+		win.ZoomedBlockID = ""
+	}
+	a.term.StageInput(termBlk.ID, cmd, false, true)
+	return termBlk.ID
 }

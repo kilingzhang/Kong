@@ -616,7 +616,7 @@ func (a *app) renderMainGlobalOverlays(c *ui.Context, t *ui.Theme, p kit.Palette
 	a.media().RenderImagePreviewOverlayForWindow(c, t, p, false)
 	a.media().RenderEditorOverlayForWindow(c, t, p, false)
 	a.voice().RenderMobileFloatingVoicePill(c, t, p)
-	a.serverUpdateOverlay(c, p)
+	a.shell().RenderServerUpdateOverlay(c, p)
 	a.shell().RenderMobileCapturePromptOverlay(c, p)
 	a.shell().RenderWindowPillToasts(c, p)
 	a.shell().NotificationOverlay(c, p)

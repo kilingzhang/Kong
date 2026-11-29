@@ -479,7 +479,7 @@ func (h *explorerHost) ReleaseBorrowedVideoPlayer(player *ui.VideoPlayer) {
 }
 
 func (h *explorerHost) PauseInlineMarkdownVideo() {
-	h.a.pauseInlineMarkdownVideo()
+	h.a.markdown().PauseInlineVideo()
 }
 
 func (h *explorerHost) ProbeAudioMeta(source string) explorer.AudioMeta {
@@ -515,15 +515,15 @@ func (h *explorerHost) NewMarkdownImageLoader(serverID, baseDir string, remoteFS
 }
 
 func (h *explorerHost) ConfigureMarkdownRichTokens(opts *markdown.Options, getServices func() ui.Services, getTx func() locales.Messages, dark bool, p kit.Palette) {
-	h.a.configureMarkdownRichTokens(opts, getServices, getTx, dark, p)
+	h.a.markdown().ConfigureRichTokens(opts, getServices, getTx, dark, p)
 }
 
 func (h *explorerHost) ConfigureMarkdownCodeBlock(opts *markdown.Options, sourceBlockID string) {
-	h.a.configureMarkdownCodeBlock(opts, sourceBlockID)
+	h.a.markdown().ConfigureCodeBlock(opts, sourceBlockID)
 }
 
 func (h *explorerHost) ConfigureMarkdownMediaBlock(opts *markdown.Options, serverID, sourceBlockID, baseDir string, remoteFS bool) {
-	h.a.configureMarkdownMediaBlock(opts, serverID, sourceBlockID, baseDir, remoteFS)
+	h.a.markdown().ConfigureMediaBlock(opts, serverID, sourceBlockID, baseDir, remoteFS)
 }
 
 func (h *explorerHost) FilePreviewMarkdownMaxWidth(paneW float32) float32 {

@@ -197,7 +197,7 @@ func (h *remoteDesktopHost) ThemePalette(dark bool, base kit.Palette) kit.Palett
 func (h *remoteDesktopHost) PostHubUIUpdate(fn func()) { h.a.postHubUIUpdate(fn) }
 func (h *remoteDesktopHost) RunHubUIUpdate(fn func())  { h.a.runHubUIUpdate(fn) }
 func (h *remoteDesktopHost) DeferInvalidate() bool {
-	return h.a.subsystems.uiDispatch.deferInvalidate()
+	return h.a.shell().Dispatch.DeferInvalidate()
 }
 func (h *remoteDesktopHost) InvalidateAllWindows()           { h.a.invalidateAllWindows() }
 func (h *remoteDesktopHost) BlurFocusedInputs(c *ui.Context) { h.a.blurFocusedInputs(c) }
@@ -387,10 +387,23 @@ func (h *remoteDesktopHost) QuickInputs() []remotedesktop.QuickInput {
 	}
 	return out
 }
-func (h *remoteDesktopHost) AddQuickInput(label, text string)   { h.a.addRDQuickInput(label, text) }
-func (h *remoteDesktopHost) RemoveQuickInput(id string)         { h.a.removeRDQuickInput(id) }
-func (h *remoteDesktopHost) IsToolbarItemHidden(id string) bool { return h.a.isRDToolbarItemHidden(id) }
-func (h *remoteDesktopHost) ToggleToolbarItemHidden(id string)  { h.a.toggleRDToolbarItemHidden(id) }
+func (h *remoteDesktopHost) AddQuickInput(label, text string) {
+	if h.a.prefs.RemoteDesktop.AddQuickInput(label, text) {
+		h.a.preferencesChanged()
+	}
+}
+func (h *remoteDesktopHost) RemoveQuickInput(id string) {
+	h.a.prefs.RemoteDesktop.RemoveQuickInput(id)
+	h.a.preferencesChanged()
+}
+func (h *remoteDesktopHost) IsToolbarItemHidden(id string) bool {
+	return h.a.prefs.RemoteDesktop.IsToolbarItemHidden(id)
+}
+func (h *remoteDesktopHost) ToggleToolbarItemHidden(id string) {
+	if h.a.prefs.RemoteDesktop.ToggleToolbarItemHidden(id) {
+		h.a.preferencesChanged()
+	}
+}
 
 func (a *app) shortcuts() *shortcutsui.Controller {
 	if a.subsystems.shortcuts == nil {
@@ -468,7 +481,7 @@ func (h *shortcutsHost) UsageHandleCloseShortcut() bool         { return h.a.usa
 func (h *shortcutsHost) VersionClipboardText(fb string) string  { return h.a.shell().VersionClipboardText(fb) }
 func (h *shortcutsHost) DebugSummaryClipboardText() string      { return h.a.shell().DebugSummaryClipboardText() }
 func (h *shortcutsHost) ClientStateConfigPath() string          { return clientStateConfigPath() }
-func (h *shortcutsHost) ActionBlockedToast(title, body string)  { h.a.actionBlockedToast(title, body) }
+func (h *shortcutsHost) ActionBlockedToast(title, body string)  { h.a.shell().ActionBlockedToast(title, body) }
 func (h *shortcutsHost) ContentFontSizeFloat() float64          { return h.a.contentFontSizeFloat() }
 func (h *shortcutsHost) InvalidateAllWindows()                  { h.a.invalidateAllWindows() }
 func (h *shortcutsHost) RefreshMain()                           { h.a.refreshMain() }

@@ -77,7 +77,7 @@ func (ctl *Controller) TrayMenu() *mygo.Menu {
 			ID:       "tray-server-update",
 			Label:    m.ServerUpdatePending(),
 			Disabled: busy || !running,
-			Click:    func(*mygo.MenuItem, *mygo.Window) { ctl.host.ShowServerUpdatePrompt() },
+			Click:    func(*mygo.MenuItem, *mygo.Window) { ctl.ShowServerUpdatePrompt() },
 		})
 	}
 	submenu = append(submenu,
@@ -121,7 +121,7 @@ func (ctl *Controller) TrayMenu() *mygo.Menu {
 }
 
 func (ctl *Controller) SyncTrayMenu() {
-	if ctl.host.DeferTraySync() {
+	if ctl.Dispatch.DeferTraySync() {
 		return
 	}
 	if runtime.GOOS == "darwin" {

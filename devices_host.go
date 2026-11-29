@@ -76,7 +76,7 @@ func (h *devicesHost) RuntimeReady() bool             { return h.a.winLifecycle.
 func (h *devicesHost) FormatAppError(err error) string { return h.a.formatAppError(err) }
 func (h *devicesHost) QueueErrorToast(err error)      { h.a.shell().QueueErrorToast(err) }
 func (h *devicesHost) ActionBlockedToast(title, body string) {
-	h.a.actionBlockedToast(title, body)
+	h.a.shell().ActionBlockedToast(title, body)
 }
 func (h *devicesHost) SetPendingOpenURL(raw string) { h.a.subsystems.pendingOpenURL = raw }
 
@@ -127,7 +127,7 @@ func (h *devicesHost) LocalServerSnapshot() devicesui.LocalServerSnapshot {
 			Connecting:    s.connecting,
 			Stopping:      s.ops.stopping,
 			Busy:          s.ops.busy,
-			UpdatePending: s.domainUpd.updatePending,
+			UpdatePending: h.a.shell().ServerUpdate.UpdatePending,
 		},
 		Status:       s.status,
 		Draft:        s.prefsSync.draft,
@@ -184,7 +184,7 @@ func (h *devicesHost) ConfirmRestartServer()                         { h.a.confi
 func (h *devicesHost) RefreshServerStatus()                          { h.a.refreshServerStatus() }
 func (h *devicesHost) ApplyServerSettings()                          { h.a.applyServerSettings() }
 func (h *devicesHost) FlushServerEdits()                             { h.a.flushServerEdits() }
-func (h *devicesHost) OpenServerUpdatePrompt()                       { h.a.openServerUpdatePrompt() }
+func (h *devicesHost) OpenServerUpdatePrompt()                       { h.a.shell().OpenServerUpdatePrompt() }
 func (h *devicesHost) RunServerOperation(work func(context.Context, *kongrpc.Client) error) {
 	h.a.runServerOperation(work)
 }

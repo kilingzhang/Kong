@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
+	markdownui "kong/internal/ui/chat/markdown"
 	"kong/internal/ui/kit"
 	"kong/internal/workbench"
 	"kong/locales"
@@ -459,7 +460,7 @@ func (a *app) prepareAgentMcpCard(c *ui.Context, args agentToolCardPrepArgs) age
 						src := agentMediaItemSource(m)
 						label := agentMediaDisplayName(tx, m)
 						tileKey := "mcp-media-tile-" + itemKey + "-" + strconv.Itoa(idx)
-						if media := resolveAgentToolFileMedia(m.Path, projectRoot, remote); media.kind != markdownMediaNone {
+						if media := resolveAgentToolFileMedia(m.Path, projectRoot, remote); media.kind != markdownui.MediaNone {
 							a.renderAgentToolFileMedia(c, agentToolMediaArgs{
 								p: p, tones: tones, tx: tx,
 								serverID: serverID, blockID: blockID, baseDir: projectRoot,
@@ -477,7 +478,7 @@ func (a *app) prepareAgentMcpCard(c *ui.Context, args agentToolCardPrepArgs) age
 							if canOpen {
 								a.agentPreviewMedia(blockID, projectRoot, m, label)
 							} else {
-								a.actionBlockedToast(label, tx.AgentMediaPreviewBlocked())
+								a.shell().ActionBlockedToast(label, tx.AgentMediaPreviewBlocked())
 							}
 						})
 						tile.Children(func() {

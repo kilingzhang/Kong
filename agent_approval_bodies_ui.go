@@ -484,7 +484,7 @@ func (a *app) renderAgentFileChangeList(c *ui.Context, rc agentReqRenderCtx, pre
 						if canOpen {
 							a.explorer().OpenFilePreviewFromBlock(blk.ID, targetRoot, tgt)
 						} else {
-							a.actionBlockedToast(tx.AgentOpenFileAction(), tx.AgentOpenFileBlocked())
+							a.shell().ActionBlockedToast(tx.AgentOpenFileAction(), tx.AgentOpenFileBlocked())
 						}
 					})
 					openBtn.Children(func() {
@@ -582,7 +582,7 @@ func (a *app) renderAgentFileChangeMicroPreview(c *ui.Context, rc agentReqRender
 		if prev.canOpen {
 			a.explorer().OpenFilePreviewFromBlock(blk.ID, prev.rootFound, prev.target)
 		} else {
-			a.actionBlockedToast(tx.AgentReqViewDiff(), tx.AgentOpenFileBlocked())
+			a.shell().ActionBlockedToast(tx.AgentReqViewDiff(), tx.AgentOpenFileBlocked())
 		}
 	})
 	previewBox.Children(func() {

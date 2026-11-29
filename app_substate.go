@@ -7,6 +7,7 @@ import (
 	mobileclient "kong/internal/client/mobile"
 	devicesui "kong/internal/ui/devices"
 	"kong/internal/ui/chat/gitpanel"
+	markdownui "kong/internal/ui/chat/markdown"
 	mediaui "kong/internal/ui/chat/media"
 	outboxui "kong/internal/ui/chat/outbox"
 	translationui "kong/internal/ui/chat/translation"
@@ -100,10 +101,10 @@ type appFeatureSubsystems struct {
 	simDevices         *simdevices.Controller
 	translation        *translationui.Controller
 	voice              *voiceui.Controller
-	uiDispatch         uiMainDispatchState
 	devices            *devicesui.Controller
 	wireInspector      *wireinspector.Controller
 	gitPanel           *gitpanel.Controller
+	markdown           *markdownui.Controller
 	media              *mediaui.Controller
 	remoteDesktop      *remotedesktop.Controller
 	cloudMesh  *cloudmesh.Controller

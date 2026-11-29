@@ -70,5 +70,5 @@ func (a *app) agentForkSourceOpen(sessionID string) {
 		})
 		return
 	}
-	a.actionBlockedToast(a.msg().AgentForkedFrom(), a.msg().AgentForkedFromMissing())
+	a.shell().ActionBlockedToast(a.msg().AgentForkedFrom(), a.msg().AgentForkedFromMissing())
 }

@@ -34,9 +34,9 @@ func TestDiagnosticBundleRecoversStalledUIAfterKill(t *testing.T) {
 	if os.Getenv(helperEnv) == "1" {
 		a := newApp()
 		a.winLifecycle.runtimeReady = true
-		a.subsystems.uiDispatch.evidence.stateDir = os.Getenv("KONG_STATE_DIR")
+		a.shell().Dispatch.SetEvidenceStateDir(os.Getenv("KONG_STATE_DIR"))
 		stalled := make(chan struct{})
-		a.subsystems.uiDispatch.runOnMain = func(func()) { <-stalled }
+		a.shell().Dispatch.RunOnMainHook = func(func()) { <-stalled }
 		defer close(stalled)
 		a.postHubUIUpdate(func() { t.Error("blocked update unexpectedly executed") })
 		<-time.After(15 * time.Second)
@@ -71,7 +71,7 @@ func TestDiagnosticBundleRecoversStalledUIAfterKill(t *testing.T) {
 	resourceDir := filepath.Join(stateDir, "resource-diagnostics")
 	pending := waitForUIDispatchRecord(t, filepath.Join(resourceDir, "ui.jsonl"), "pending", 5*time.Second)
 	if pending.PID != cmd.Process.Pid || pending.Kind != "ui_dispatch" || pending.PendingUpdates != 1 ||
-		pending.PendingWaitMS < uiDispatchSlowWait.Milliseconds() || pending.MaxWaitMS != 0 {
+		pending.PendingWaitMS < shellui.UIDispatchSlowWait.Milliseconds() || pending.MaxWaitMS != 0 {
 		t.Fatalf("unexpected stalled helper record: %+v", pending)
 	}
 	if err := cmd.Process.Kill(); err != nil {
@@ -124,7 +124,7 @@ func TestDiagnosticBundleRecoversStalledUIAfterKill(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer entry.Close()
-	var record uiDispatchRecord
+	var record shellui.UIDispatchRecord
 	if err := json.NewDecoder(entry).Decode(&record); err != nil || record != pending {
 		t.Fatalf("unexpected diagnostic record: %+v, %v", record, err)
 	}

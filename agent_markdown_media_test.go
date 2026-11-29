@@ -16,6 +16,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	markdownui "kong/internal/ui/chat/markdown"
 	mediaui "kong/internal/ui/chat/media"
 	"kong/internal/ui/explorer"
 	"kong/internal/ui/kit"
@@ -236,11 +237,11 @@ func TestMarkdownInlineMediaAndPercentEncodedSplitAndBottomFade(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.agent.mediaModals.inlineVideo = agentInlineVideoState{
-		key:     chatID + "|2|0|" + videoPath,
-		path:    videoPath,
-		modTime: info.ModTime(),
-		player:  mockPlayer,
+	a.markdown().InlineVideo = markdownui.InlineVideoState{
+		Key:     chatID + "|2|0|" + videoPath,
+		Path:    videoPath,
+		ModTime: info.ModTime(),
+		Player:  mockPlayer,
 	}
 	tt.Frame()
 	if _, ok := tt.AccessByRole(ui.RoleButton, tx.FilePreviewVideoPlay()); !ok {
@@ -283,7 +284,7 @@ func TestMarkdownInlineMediaAndPercentEncodedSplitAndBottomFade(t *testing.T) {
 	}
 	a.media().CloseVideoPreview()
 	tt.Frame()
-	if a.media().VideoPreview.Open || a.agent.mediaModals.inlineVideo.player != mockPlayer {
+	if a.media().VideoPreview.Open || a.markdown().InlineVideo.Player != mockPlayer {
 		t.Fatalf("expected closing video lightbox to hand player back to inline video")
 	}
 	savePNG := func(name string) {
@@ -304,7 +305,7 @@ func TestMarkdownInlineMediaAndPercentEncodedSplitAndBottomFade(t *testing.T) {
 		}
 	}
 	savePNG("markdown-inline-media-active-light.png")
-	a.agent.mediaModals.inlineVideo = agentInlineVideoState{}
+	a.markdown().InlineVideo = markdownui.InlineVideoState{}
 	tt.Frame()
 	savePNG("markdown-inline-media-idle-light.png")
 }
@@ -334,40 +335,40 @@ func (d *sizedTestVideoDecoder) Duration() time.Duration { return 4 * time.Secon
 
 func TestFitMediaBoxSizeAndVideoCardSizing(t *testing.T) {
 	// Tall iPhone portrait screenshot (786x1704) must scale down by height while keeping portrait aspect ratio.
-	pw, ph := kit.FitMediaBoxSize(786, 1704, inlineMarkdownImageMaxWidth, inlineMarkdownImageMaxHeight)
-	if pw <= 0 || pw > inlineMarkdownImageMaxWidth || ph != inlineMarkdownImageMaxHeight {
-		t.Fatalf("portrait fit = %.0fx%.0f, want width<=%.0f height==%.0f", pw, ph, inlineMarkdownImageMaxWidth, inlineMarkdownImageMaxHeight)
+	pw, ph := kit.FitMediaBoxSize(786, 1704, markdownui.InlineMarkdownImageMaxWidth, markdownui.InlineMarkdownImageMaxHeight)
+	if pw <= 0 || pw > markdownui.InlineMarkdownImageMaxWidth || ph != markdownui.InlineMarkdownImageMaxHeight {
+		t.Fatalf("portrait fit = %.0fx%.0f, want width<=%.0f height==%.0f", pw, ph, markdownui.InlineMarkdownImageMaxWidth, markdownui.InlineMarkdownImageMaxHeight)
 	}
 	if math.Abs(float64(pw/ph)-786.0/1704.0) > 0.02 {
 		t.Fatalf("portrait aspect ratio distorted: got %.3f want %.3f", pw/ph, 786.0/1704.0)
 	}
 
 	// Wide Retina desktop screenshot (2560x1440) must scale down by width (480x270).
-	lw, lh := kit.FitMediaBoxSize(2560, 1440, inlineMarkdownImageMaxWidth, inlineMarkdownImageMaxHeight)
+	lw, lh := kit.FitMediaBoxSize(2560, 1440, markdownui.InlineMarkdownImageMaxWidth, markdownui.InlineMarkdownImageMaxHeight)
 	if lw != 480 || lh != 270 {
 		t.Fatalf("landscape fit = %.0fx%.0f, want 480x270", lw, lh)
 	}
 
 	// Small image (120x48) must never upscale.
-	sw, sh := kit.FitMediaBoxSize(120, 48, inlineMarkdownImageMaxWidth, inlineMarkdownImageMaxHeight)
+	sw, sh := kit.FitMediaBoxSize(120, 48, markdownui.InlineMarkdownImageMaxWidth, markdownui.InlineMarkdownImageMaxHeight)
 	if sw != 120 || sh != 48 {
 		t.Fatalf("small image fit = %.0fx%.0f, want 120x48", sw, sh)
 	}
 
 	// Portrait video shrinks card width to minimum active controls width instead of 480pt wide pillarboxes.
-	vcw, vsh := sizeInlineMarkdownVideoCard(786, 1704, inlineMarkdownVideoMaxWidth, inlineMarkdownVideoMaxStageHeight)
-	if vcw != inlineMarkdownVideoMinActiveWidth || vsh != inlineMarkdownVideoMaxStageHeight {
-		t.Fatalf("portrait video card = %.0fx%.0f, want %.0fx%.0f", vcw, vsh, inlineMarkdownVideoMinActiveWidth, inlineMarkdownVideoMaxStageHeight)
+	vcw, vsh := markdownui.SizeInlineVideoCard(786, 1704, markdownui.InlineMarkdownVideoMaxWidth, markdownui.InlineMarkdownVideoMaxStageHeight)
+	if vcw != markdownui.InlineMarkdownVideoMinActiveWidth || vsh != markdownui.InlineMarkdownVideoMaxStageHeight {
+		t.Fatalf("portrait video card = %.0fx%.0f, want %.0fx%.0f", vcw, vsh, markdownui.InlineMarkdownVideoMinActiveWidth, markdownui.InlineMarkdownVideoMaxStageHeight)
 	}
 
 	// Landscape 16:9 video fills max width with proportional height.
-	lcw, lsh := sizeInlineMarkdownVideoCard(1920, 1080, inlineMarkdownVideoMaxWidth, inlineMarkdownVideoMaxStageHeight)
+	lcw, lsh := markdownui.SizeInlineVideoCard(1920, 1080, markdownui.InlineMarkdownVideoMaxWidth, markdownui.InlineMarkdownVideoMaxStageHeight)
 	if lcw != 480 || lsh != 270 {
 		t.Fatalf("landscape video card = %.0fx%.0f, want 480x270", lcw, lsh)
 	}
 
 	// Compact mobile viewport caps both width and stage height.
-	mcw, msh := sizeInlineMarkdownVideoCard(1920, 1080, inlineMarkdownVideoCompactMaxWidth, inlineMarkdownVideoCompactMaxHeight)
+	mcw, msh := markdownui.SizeInlineVideoCard(1920, 1080, markdownui.InlineMarkdownVideoCompactMaxWidth, markdownui.InlineMarkdownVideoCompactMaxHeight)
 	if mcw != 320 || msh != 180 {
 		t.Fatalf("compact landscape video card = %.0fx%.0f, want 320x180", mcw, msh)
 	}
@@ -451,9 +452,9 @@ func TestMarkdownInlineImageAndVideoMaxBounds(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing portrait markdown image %q", portraitAlt)
 	}
-	if pInfo.Bounds.H > inlineMarkdownImageMaxHeight+2 || pInfo.Bounds.W > inlineMarkdownImageMaxWidth+2 {
+	if pInfo.Bounds.H > markdownui.InlineMarkdownImageMaxHeight+2 || pInfo.Bounds.W > markdownui.InlineMarkdownImageMaxWidth+2 {
 		t.Fatalf("portrait image exceeded max bounds: got %.1fx%.1f, max %.0fx%.0f",
-			pInfo.Bounds.W, pInfo.Bounds.H, inlineMarkdownImageMaxWidth, inlineMarkdownImageMaxHeight)
+			pInfo.Bounds.W, pInfo.Bounds.H, markdownui.InlineMarkdownImageMaxWidth, markdownui.InlineMarkdownImageMaxHeight)
 	}
 	if pInfo.Bounds.W >= pInfo.Bounds.H || math.Abs(float64(pInfo.Bounds.W/pInfo.Bounds.H)-786.0/1704.0) > 0.04 {
 		t.Fatalf("portrait image lost aspect ratio: got %.1fx%.1f (ratio %.3f, want %.3f)",
@@ -464,9 +465,9 @@ func TestMarkdownInlineImageAndVideoMaxBounds(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing landscape markdown image %q", landscapeAlt)
 	}
-	if lInfo.Bounds.W > inlineMarkdownImageMaxWidth+2 || lInfo.Bounds.H > inlineMarkdownImageMaxHeight+2 {
+	if lInfo.Bounds.W > markdownui.InlineMarkdownImageMaxWidth+2 || lInfo.Bounds.H > markdownui.InlineMarkdownImageMaxHeight+2 {
 		t.Fatalf("landscape image exceeded max bounds: got %.1fx%.1f, max %.0fx%.0f",
-			lInfo.Bounds.W, lInfo.Bounds.H, inlineMarkdownImageMaxWidth, inlineMarkdownImageMaxHeight)
+			lInfo.Bounds.W, lInfo.Bounds.H, markdownui.InlineMarkdownImageMaxWidth, markdownui.InlineMarkdownImageMaxHeight)
 	}
 	if lInfo.Bounds.W <= lInfo.Bounds.H || math.Abs(float64(lInfo.Bounds.W/lInfo.Bounds.H)-2560.0/1440.0) > 0.04 {
 		t.Fatalf("landscape image lost aspect ratio: got %.1fx%.1f (ratio %.3f, want %.3f)",
@@ -484,11 +485,11 @@ func TestMarkdownInlineImageAndVideoMaxBounds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.agent.mediaModals.inlineVideo = agentInlineVideoState{
-		key:     chatID + "|4|0|" + portraitVid,
-		path:    portraitVid,
-		modTime: vInfo.ModTime(),
-		player:  portraitPlayer,
+	a.markdown().InlineVideo = markdownui.InlineVideoState{
+		Key:     chatID + "|4|0|" + portraitVid,
+		Path:    portraitVid,
+		ModTime: vInfo.ModTime(),
+		Player:  portraitPlayer,
 	}
 	tt.Frame()
 	tt.Frame()
@@ -497,11 +498,11 @@ func TestMarkdownInlineImageAndVideoMaxBounds(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected active portrait video stage button %q, got texts: %v", videoAlt, tt.Texts())
 	}
-	if stageInfo.Bounds.W > inlineMarkdownVideoMinActiveWidth+4 {
-		t.Fatalf("expected portrait video card width capped near %.0f, got %.1f", inlineMarkdownVideoMinActiveWidth, stageInfo.Bounds.W)
+	if stageInfo.Bounds.W > markdownui.InlineMarkdownVideoMinActiveWidth+4 {
+		t.Fatalf("expected portrait video card width capped near %.0f, got %.1f", markdownui.InlineMarkdownVideoMinActiveWidth, stageInfo.Bounds.W)
 	}
-	if stageInfo.Bounds.H > inlineMarkdownVideoMaxStageHeight+2 {
-		t.Fatalf("expected portrait video stage height <= %.0f, got %.1f", inlineMarkdownVideoMaxStageHeight, stageInfo.Bounds.H)
+	if stageInfo.Bounds.H > markdownui.InlineMarkdownVideoMaxStageHeight+2 {
+		t.Fatalf("expected portrait video stage height <= %.0f, got %.1f", markdownui.InlineMarkdownVideoMaxStageHeight, stageInfo.Bounds.H)
 	}
 
 	if renderDir := strings.TrimSpace(os.Getenv("KONG_RENDER_DIR")); renderDir != "" {

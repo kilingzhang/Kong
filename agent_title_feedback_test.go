@@ -129,7 +129,7 @@ func TestTitleRegenBlockedReasonOrderAndToast(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.shell().Toasts.Pending = nil
 	a.shell().Toasts.Closes = nil
-	a.actionBlockedToast(tx.AgentRegenerateTitle(), tx.AgentTitleRegenBlockedRunning())
+	a.shell().ActionBlockedToast(tx.AgentRegenerateTitle(), tx.AgentTitleRegenBlockedRunning())
 	texts := pendingToastTexts(a)
 	if len(texts) != 1 || !strings.Contains(texts[0], tx.AgentTitleRegenBlockedRunning()) {
 		t.Fatalf("expected a toast carrying the blocked reason, got %v", texts)

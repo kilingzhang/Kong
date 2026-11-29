@@ -28,7 +28,7 @@ func (a *app) handleAgentServerEvent(evType string, raw json.RawMessage) bool {
 			a.recordLocalAgentIndex(snap)
 			a.syncLocalServerActiveTurnsFromIndex()
 			a.shell().MaybeApplyUpdateWhenIdle()
-			a.maybeAdvanceServerUpdate()
+			a.shell().MaybeAdvanceServerUpdate()
 			a.pruneStaleBlockSessions()
 			a.syncAgentAttachments()
 			return true
@@ -53,7 +53,7 @@ func (a *app) handleAgentServerEvent(evType string, raw json.RawMessage) bool {
 			a.recordLocalAgentIndex(next)
 			a.syncLocalServerActiveTurnsFromIndex()
 			a.shell().MaybeApplyUpdateWhenIdle()
-			a.maybeAdvanceServerUpdate()
+			a.shell().MaybeAdvanceServerUpdate()
 			a.pruneStaleBlockSessions()
 			a.syncAgentAttachments()
 			return true
@@ -257,7 +257,7 @@ func (a *app) applyAgentIndex(snap agentproto.IndexSnapshot) {
 	}
 	a.markVisibleActiveSessionRead()
 	a.shell().MaybeApplyUpdateWhenIdle()
-	a.maybeAdvanceServerUpdate()
+	a.shell().MaybeAdvanceServerUpdate()
 	a.mobileRuntime().FlushPendingSessionDeepLink()
 	a.mobileRuntime().SyncLiveActivity()
 }

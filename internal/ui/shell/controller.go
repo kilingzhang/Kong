@@ -22,6 +22,8 @@ type Controller struct {
 	TrayPanel     TrayPanelState
 	Diag          DiagnosticsRuntime
 	AppIcon       AppIconState
+	Dispatch      UIDispatcher
+	ServerUpdate  ServerUpdateState
 	OpenInAppHook func(appID, dirPath string) error
 }
 

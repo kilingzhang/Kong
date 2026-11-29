@@ -144,6 +144,19 @@ type LaunchEnvSnapshot struct {
 	BootFallbackReason string
 }
 
+// ServerUpdateSnapshot exposes local server runtime fields needed to evaluate
+// and prompt for pending server domain updates.
+type ServerUpdateSnapshot struct {
+	Connected     bool
+	Connecting    bool
+	Stopping      bool
+	ActiveTurns   int
+	ScreenViewers int
+	ControlLeases int
+	IndexLoaded   bool
+	ServerDomain  string
+}
+
 // RenderEnvSnapshot captures root window presentation flags for render diagnostics.
 type RenderEnvSnapshot struct {
 	AppliedVibrancy string
@@ -374,19 +387,23 @@ type Host interface {
 	TrayServerSnapshot() TrayServerSnapshot
 	LaunchEnv() LaunchEnvSnapshot
 	RenderEnv() RenderEnvSnapshot
-	DeferTraySync() bool
+	ServerStateDir() string
+	RecoverAfterUIUpdateDrop(dropped uint64)
 	ShowDevicesSettings()
 	CreateServerPairing()
 	ConnectServerAsync()
 	ConfirmStopServer()
 	ConfirmRestartServer()
-	ShowServerUpdatePrompt()
+	ServerUpdateSnapshot() ServerUpdateSnapshot
+	LocalServerActiveTurns() int
+	MarkServerUpdateFailed()
+	StopServerForUpdate(force bool)
+	RefreshServerStatus()
 	OpenUsageFromTray()
 	OpenSettingsFromTray()
 	QuitFromTray()
 
 	ClientDataDirFallback() string
-	SyncUIDispatchEvidence(enabled bool)
 	ApplyTheme(c *ui.Context) (*ui.Theme, kit.Palette, kit.UIMetrics)
 	EffectiveSettingsTargetIsLocal() bool
 	FakeAgentSessionIDs() []string

@@ -200,7 +200,7 @@ func (a *app) agentStartSideChatInternal(parentBlockID, rawCommand, prompt strin
 	tx := a.msg()
 	if reason := a.agentSideChatDisabledReason(tx, blk); reason != "" {
 		restoreComposerDraft()
-		a.actionBlockedToast(tx.AgentSideChatFleeting(), reason)
+		a.shell().ActionBlockedToast(tx.AgentSideChatFleeting(), reason)
 		a.invalidateAllWindows()
 		return
 	}

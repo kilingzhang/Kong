@@ -262,7 +262,7 @@ func (a *app) buildSidebarSessionMenuItems(c *ui.Context, rc *sidebarRowRenderCt
 					if canUp {
 						a.agentMovePinnedSession(sess.ID, -1)
 					} else {
-						a.actionBlockedToast(tx.AgentMovePinUp(), tx.AgentPinMoveBlockedTop())
+						a.shell().ActionBlockedToast(tx.AgentMovePinUp(), tx.AgentPinMoveBlockedTop())
 					}
 				},
 			},
@@ -273,7 +273,7 @@ func (a *app) buildSidebarSessionMenuItems(c *ui.Context, rc *sidebarRowRenderCt
 					if canDown {
 						a.agentMovePinnedSession(sess.ID, 1)
 					} else {
-						a.actionBlockedToast(tx.AgentMovePinDown(), tx.AgentPinMoveBlockedBottom())
+						a.shell().ActionBlockedToast(tx.AgentMovePinDown(), tx.AgentPinMoveBlockedBottom())
 					}
 				},
 			},
@@ -364,7 +364,7 @@ func (a *app) buildSidebarSessionMenuItems(c *ui.Context, rc *sidebarRowRenderCt
 			icon:  &regenIc,
 			run: func() {
 				if reason := agentTitleRegenBlockedReason(tx, sess, turnRunning); reason != "" {
-					a.actionBlockedToast(tx.AgentRegenerateTitle(), reason)
+					a.shell().ActionBlockedToast(tx.AgentRegenerateTitle(), reason)
 				} else {
 					a.agentRegenerateSessionTitle(sess.ID)
 				}

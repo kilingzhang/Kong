@@ -425,7 +425,7 @@ func (h *shellHost) TrayServerSnapshot() shellui.TrayServerSnapshot {
 		Connected:      a.server.connected,
 		Running:        a.server.status.Running,
 		CanPairServer:  a.canPairServer(),
-		UpdatePending:  a.server.domainUpd.updatePending,
+		UpdatePending:  a.shell().ServerUpdate.UpdatePending,
 		Transition:     transition,
 		IsLocalUnix:    a.canOpenInLocalHostShell(localServerID),
 		Version:        a.server.status.Version,
@@ -454,13 +454,41 @@ func (h *shellHost) RenderEnv() shellui.RenderEnvSnapshot {
 	}
 }
 
-func (h *shellHost) DeferTraySync() bool            { return h.a.subsystems.uiDispatch.deferTraySync() }
-func (h *shellHost) ShowDevicesSettings()           { h.a.showDevicesSettings() }
+func (h *shellHost) ServerStateDir() string                 { return h.a.server.cfg.StateDir }
+func (h *shellHost) RecoverAfterUIUpdateDrop(dropped uint64) { h.a.recoverAfterUIUpdateDrop(dropped) }
+func (h *shellHost) ShowDevicesSettings()                    { h.a.showDevicesSettings() }
 func (h *shellHost) CreateServerPairing()           { h.a.subsystems.devices.CreateServerPairing() }
 func (h *shellHost) ConnectServerAsync()            { h.a.connectServerAsync() }
 func (h *shellHost) ConfirmStopServer()             { h.a.confirmStopServer() }
 func (h *shellHost) ConfirmRestartServer()          { h.a.confirmRestartServer() }
-func (h *shellHost) ShowServerUpdatePrompt()        { h.a.showServerUpdatePrompt() }
+func (h *shellHost) ServerUpdateSnapshot() shellui.ServerUpdateSnapshot {
+	s := &h.a.server
+	return shellui.ServerUpdateSnapshot{
+		Connected:     s.connected,
+		Connecting:    s.connecting,
+		Stopping:      s.ops.stopping,
+		ActiveTurns:   s.status.ActiveTurns,
+		ScreenViewers: s.status.ScreenViewers,
+		ControlLeases: s.status.ControlLeases,
+		IndexLoaded:   h.a.agent.indexLoaded,
+		ServerDomain:  s.status.ServerDomain,
+	}
+}
+func (h *shellHost) LocalServerActiveTurns() int { return h.a.localServerActiveTurns() }
+func (h *shellHost) MarkServerUpdateFailed() {
+	s := &h.a.server
+	s.lastErrScope = serverErrScopeServer
+	s.lastErr = h.a.msg().ServerUpdateFailed()
+}
+func (h *shellHost) StopServerForUpdate(force bool) {
+	if force {
+		h.a.restartServerAsync()
+		return
+	}
+	h.a.server.ops.restartRequested = true
+	h.a.stopServerAsyncWithForce(false)
+}
+func (h *shellHost) RefreshServerStatus() { h.a.refreshServerStatus() }
 func (h *shellHost) OpenUsageFromTray() {
 	h.a.backgrounded = false
 	h.a.shell().UpdateDockVisibility()
@@ -474,13 +502,6 @@ func (h *shellHost) OpenSettingsFromTray() {
 }
 func (h *shellHost) QuitFromTray()                 { h.a.quitFromTray() }
 func (h *shellHost) ClientDataDirFallback() string { return clientDataDir() }
-func (h *shellHost) SyncUIDispatchEvidence(enabled bool) {
-	if enabled {
-		h.a.syncUIDispatchEvidence()
-		return
-	}
-	h.a.subsystems.uiDispatch.setEvidenceStateDir("")
-}
 func (h *shellHost) ApplyTheme(c *ui.Context) (*ui.Theme, kit.Palette, kit.UIMetrics) {
 	return h.a.applyTheme(c)
 }
@@ -602,7 +623,7 @@ func (a *app) hasActiveAgentTurn() bool {
 }
 
 func (h *shellHost) ConfigureMarkdownRichTokens(req shellui.MarkdownRichTokensRequest) {
-	h.a.configureMarkdownRichTokens(req.Opts, req.GetServices, req.GetTx, req.Dark, req.Palette)
+	h.a.markdown().ConfigureRichTokens(req.Opts, req.GetServices, req.GetTx, req.Dark, req.Palette)
 }
 
 func (h *shellHost) UpdaterMarkdownTones(t *ui.Theme, p kit.Palette) shellui.MarkdownToneColors {

@@ -342,7 +342,7 @@ func TestAgentAttachBatchReplayFIFOOrderingWithStalledMainThread(t *testing.T) {
 	releaseBatch1 := make(chan struct{})
 	var mainCalls atomic.Int32
 	var mainMu sync.Mutex
-	a.subsystems.uiDispatch.runOnMain = func(fn func()) {
+	a.shell().Dispatch.RunOnMainHook = func(fn func()) {
 		if mainCalls.Add(1) == 1 {
 			select {
 			case enteredBatch1 <- struct{}{}:
@@ -643,7 +643,7 @@ func TestStaleHydrateNeverRollsBackNewerLiveViewAndColdViewCatchesUp(t *testing.
 	b.winLifecycle.runtimeReady = true
 	b.server.connected = true
 	var bMainMu sync.Mutex
-	b.subsystems.uiDispatch.runOnMain = func(fn func()) {
+	b.shell().Dispatch.RunOnMainHook = func(fn func()) {
 		bMainMu.Lock()
 		defer bMainMu.Unlock()
 		fn()
