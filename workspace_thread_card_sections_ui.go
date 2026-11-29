@@ -144,7 +144,7 @@ func (a *app) renderTDAutomationsSection(c *ui.Context, tc *tdCardRenderCtx, in 
 			}
 			if len(boundSchedTasks) > 0 {
 				now := c.Now()
-				st := &a.settings.schedTasks
+				st := &a.settingsDeferred.schedTasks
 				if st.busyTaskKeys == nil {
 					st.busyTaskKeys = make(map[string]bool)
 				}

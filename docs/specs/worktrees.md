@@ -7,7 +7,7 @@
 
 - **Worktree Engine & APFS Cache**: [manager.go](../../internal/agentsvc/worktree/manager.go)
 - **Session Launch, Sync & MCP Handoff**: `internal/agentsvc/worktree_*.go`
-- **Composer, Setup Card & Settings UI**: [agent_worktree_ui.go](../../agent_worktree_ui.go), [worktrees_settings_ui.go](../../worktrees_settings_ui.go)
+- **Composer, Setup Card & Settings UI**: [agent_worktree_ui.go](../../agent_worktree_ui.go), [worktrees.go](../../internal/ui/settings/worktrees.go)
 
 ## 2. Architecture & State Boundaries
 

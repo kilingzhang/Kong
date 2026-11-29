@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	settingsui "kong/internal/ui/settings"
 	"net/url"
 	"os/exec"
 	"regexp"
@@ -467,9 +468,9 @@ func (a *app) renderGlobalRemoteModals(c *ui.Context, p kit.Palette, inSettingsW
 	// Settings is also open on the Devices page.
 	a.remoteDesktop().RenderGlobalOverlays(c, p, bothOpen, inSettingsWindow)
 	if bothOpen {
-		onRemoteSettings := a.settings.selected >= 0 &&
-			a.settings.selected < len(settingsCategories) &&
-			settingsCategories[a.settings.selected].id == "devices"
+		onRemoteSettings := a.settings.Nav.Selected >= 0 &&
+			a.settings.Nav.Selected < len(settingsui.Categories) &&
+			settingsui.Categories[a.settings.Nav.Selected].ID == "devices"
 		if inSettingsWindow != onRemoteSettings {
 			return
 		}

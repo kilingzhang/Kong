@@ -8,7 +8,7 @@ import (
 )
 
 func (a *app) handlePhoneRootTouchPop(c *ui.Context, touches []ui.Touch, windowW float32) {
-	if len(touches) != 1 || a.canPopCompactPane() || a.subsystems.onboarding.open || a.subsystems.screensaver.open || a.usage.open || a.settings.inWindowOpen {
+	if len(touches) != 1 || a.canPopCompactPane() || a.subsystems.onboarding.open || a.subsystems.screensaver.open || a.usage.open || a.settings.Window.InWindowOpen {
 		return
 	}
 	touch := touches[0]
@@ -128,7 +128,7 @@ func (a *app) renderPhoneRootNavigationStack(c *ui.Context, bar ui.TitleBar, she
 
 		// Live 1:1 left-edge swipe-back from Level 1 (Thread) to Level 0 (Session List).
 		allowEdgePop := !a.compactNavA.phoneOnSessionList && !nav.animating && a.useTouchUI(c) &&
-			!a.canPopCompactPane() && !a.subsystems.onboarding.open && !a.subsystems.screensaver.open && !a.usage.open && !a.settings.inWindowOpen
+			!a.canPopCompactPane() && !a.subsystems.onboarding.open && !a.subsystems.screensaver.open && !a.usage.open && !a.settings.Window.InWindowOpen
 		if !allowEdgePop {
 			a.compactNavB.phoneRootPopOffset = ui.Point{}
 		}

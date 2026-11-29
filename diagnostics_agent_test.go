@@ -405,7 +405,7 @@ func TestLogsSettingsClearButtonClearsLogs(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	_, logPath := enableAgentDiagStateForTest(t, a)
 
-	a.settings.navigate(logsCategoryIndex())
+	a.settings.Navigate(logsCategoryIndex())
 	tt := testpreview.NewTester(t, a.settingsView, 900, 580)
 	tt.Frame()
 	var btn ui.AccessInfo

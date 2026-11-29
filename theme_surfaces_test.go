@@ -1039,7 +1039,7 @@ func TestThemeCarouselFirstSelectedTileOutlineNotClipped(t *testing.T) {
 	}
 
 	// Switch theme strip mode to Light and verify Starlight Mist tile clearance too.
-	a.settings.themeStripMode = "light"
+	a.settings.Window.ThemeStripMode = "light"
 	tt.Frame()
 	tt.Frame()
 	lightBtn, okLight := tt.AccessByRole(ui.RoleButton, tx.ThemesSelectLabel("Starlight Mist"))

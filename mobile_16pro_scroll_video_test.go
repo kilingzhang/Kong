@@ -336,9 +336,9 @@ func TestRecord16ProScrollAndDragVideos(t *testing.T) {
 		rec.hold(14)
 		// Tap Appearance header title to smoothly scroll back to top!
 		rec.tapAccess(tx.CatAppearance(), 18)
-		t.Logf("[03] Settings after tap-title scroll-to-top: detailScrollY=%.1f", a.settings.detailScroll.Y)
+		t.Logf("[03] Settings after tap-title scroll-to-top: detailScrollY=%.1f", a.settings.Nav.DetailScroll.Y)
 		// Left-edge swipe back to categories.
 		rec.drag(14, 420, 300, 422, 12, 12)
-		t.Logf("[03] Settings after edge swipe back: showCategories=%v open=%v", a.settings.showCategories, a.settings.inWindowOpen)
+		t.Logf("[03] Settings after edge swipe back: showCategories=%v open=%v", a.settings.Nav.ShowCategories, a.settings.Window.InWindowOpen)
 	})
 }

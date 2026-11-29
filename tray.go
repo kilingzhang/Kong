@@ -3,11 +3,13 @@ package main
 import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
+	"math"
 	"runtime"
 	"strings"
 
 	"github.com/egoist/mygo"
 
+	"kong/internal/client/hostsys"
 	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
 )
@@ -84,7 +86,7 @@ func (a *app) canPairServer() bool {
 }
 
 func (a *app) showDevicesSettings() {
-	a.settings.navigate(0)
+	a.settings.Navigate(0)
 	a.server.scroll.ScrollTo(0, 0, ui.Animation{})
 	a.backgrounded = false
 	a.updateDockVisibility()
@@ -252,4 +254,132 @@ func (a *app) updateDockVisibility() {
 			mygo.App.SetMenu(a.applicationMenu())
 		}
 	}
+}
+
+func (a *app) toggleSidebar() {
+	if a.usesPhoneSessionRoot() {
+		a.compactNavA.phoneOnSessionList = !a.compactNavA.phoneOnSessionList
+		a.compactNavB.phoneRootPopOffset = ui.Point{}
+		if !a.compactNavA.phoneOnSessionList {
+			a.markVisibleActiveSessionRead()
+		}
+		a.refreshMain()
+		return
+	}
+	if a.compactNavA.compactWorkspace {
+		a.compactNavA.compactSidebarOpen = !a.compactNavA.compactSidebarOpen
+		if !a.compactNavA.compactSidebarOpen {
+			a.markVisibleActiveSessionRead()
+		}
+		a.refreshMain()
+		return
+	}
+	if a.win != nil && !a.prefs.Interface.PreserveWidth && a.prefs.Interface.Layout != 0 && !a.win.IsFullScreen() {
+		w, h := a.win.Size()
+		next := a.sidebarWindowWidth(w)
+		if next != w {
+			a.win.SetSize(next, h)
+		}
+	} else {
+		a.sidebarDrag.sidebarWindowResize = 0
+	}
+	a.collapsed = !a.collapsed
+	a.refreshMain()
+}
+
+// sidebarWindowWidth preserves the actual size change across a collapse/expand
+// pair, keeping automatic resizing in the docked layout.
+func (a *app) sidebarWindowWidth(width int) int {
+	if a.collapsed {
+		width += a.sidebarDrag.sidebarWindowResize
+		a.sidebarDrag.sidebarWindowResize = 0
+		return width
+	}
+	zoom := a.resolvedUIZoom()
+	scaledSidebar := int(math.Round(float64(a.effectiveSidebarWidth(float32(width)) * zoom)))
+	dockedFloor := max(mainWindowAutoResizeFloor, int(math.Ceil(float64(kit.CompactWorkspaceWidth*zoom))))
+	a.sidebarDrag.sidebarWindowResize = min(scaledSidebar, max(0, width-dockedFloor))
+	return width - a.sidebarDrag.sidebarWindowResize
+}
+
+// refreshSystemAppearance separates the host appearance from the in-app
+// Light/Dark override used for native materials and controls.
+func (a *app) refreshSystemAppearance() bool {
+	dark := hostsys.SystemAppearanceIsDark()
+	changed := a.winLifecycle.systemDark != dark
+	a.winLifecycle.systemDark = dark
+	return changed
+}
+
+var (
+	nativeRuntimeReady = func() bool { return mygo.App.IsReady() }
+	setDockIconFn      = func(icon []byte) error { return mygo.App.Dock.SetIcon(icon) }
+	createTrayFn       func(a *app, icon *appIconArtwork) (*mygo.Tray, error)
+	setTrayIconFn      = func(tray *mygo.Tray, icon []byte) error { return tray.SetIcon(icon, false) }
+	destroyTrayFn      func(a *app)
+)
+
+func (a *app) updateAppIcon() {
+	if !kit.PlatformDesktop || !a.winLifecycle.runtimeReady {
+		return
+	}
+	appearanceChanged := a.refreshSystemAppearance()
+	iconChanged := a.refreshThemedAppIcon()
+	icon := a.currentAppIcon()
+	if appearanceChanged || iconChanged {
+		a.invalidateAllWindows()
+	}
+	a.clearSettingsError(errCreateTrayIcon, errSetTrayIcon, errSetDockIcon)
+	if !nativeRuntimeReady() {
+		return
+	}
+	if runtime.GOOS == "darwin" && a.winLifecycle.appliedDockIcon != icon {
+		if err := setDockIconFn(icon.dock); err != nil {
+			a.setSettingsError(errSetDockIcon, err)
+		} else {
+			a.winLifecycle.appliedDockIcon = icon
+		}
+	}
+	location := a.prefs.Interface.IconLocation
+	if location != "Dock only" {
+		if a.subsystems.tray == nil {
+			var (
+				tray *mygo.Tray
+				err  error
+			)
+			if createTrayFn != nil {
+				tray, err = createTrayFn(a, icon)
+			} else {
+				tray, err = mygo.NewTray(mygo.TrayOptions{ID: "kong", Icon: icon.tray, ToolTip: a.msg().AppName(), Menu: a.trayMenu()})
+				if err == nil {
+					a.subsystems.tray = tray
+					a.installTrayPanel()
+				}
+			}
+			if err != nil {
+				a.setSettingsError(errCreateTrayIcon, err)
+				a.updateDockVisibility()
+				return
+			}
+			a.subsystems.tray = tray
+			a.winLifecycle.appliedTrayIcon = icon
+		} else if a.winLifecycle.appliedTrayIcon != icon {
+			if err := setTrayIconFn(a.subsystems.tray, icon.tray); err != nil {
+				a.setSettingsError(errSetTrayIcon, err)
+			} else {
+				a.winLifecycle.appliedTrayIcon = icon
+			}
+			a.syncTrayMenu()
+		}
+	} else if a.subsystems.tray != nil {
+		if destroyTrayFn != nil {
+			destroyTrayFn(a)
+		} else {
+			a.closeTrayPanel()
+			a.subsystems.tray.Destroy()
+			a.subsystems.tray = nil
+			a.winLifecycle.appliedTrayIcon = nil
+		}
+	}
+	a.updateDockVisibility()
 }

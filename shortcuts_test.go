@@ -5,6 +5,7 @@ import (
 	"image/png"
 	"kong/internal/agentproto"
 	"kong/internal/client/prefs"
+	settingsui "kong/internal/ui/settings"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -194,8 +195,8 @@ func TestShortcutRenderArtifacts(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := newApp()
-	a.settings.navigate(settingsCategoryIndex("general"))
-	a.settings.navigateSubpage("shortcuts")
+	a.settings.Navigate(settingsui.CategoryIndex("general"))
+	a.settings.NavigateSubpage("shortcuts")
 	tt := testpreview.NewTester(t, a.settingsView, 900, 580)
 	for _, name := range []string{"shortcuts", "shortcuts-recording"} {
 		if name == "shortcuts-recording" {
@@ -344,16 +345,16 @@ func TestShortcutUnavailableActionsAreDisabled(t *testing.T) {
 func TestShortcutRecordingLifecycleRestoresNativeMenu(t *testing.T) {
 	a := newApp()
 	item := a.settingsMenuItem()
-	a.settings.navigate(settingsCategoryIndex("general"))
-	a.settings.navigateSubpage("shortcuts")
+	a.settings.Navigate(settingsui.CategoryIndex("general"))
+	a.settings.NavigateSubpage("shortcuts")
 	a.setShortcutRecording("client.sidebar.toggle")
-	a.settings.navigate(settingsCategoryIndex("appearance"))
+	a.settings.Navigate(settingsui.CategoryIndex("appearance"))
 	a.shortcutSettingsDidNavigate()
 	if a.subsystems.shortcuts.recording != "" || item.Accelerator != "CmdOrCtrl+," {
 		t.Fatal("leaving Shortcuts did not restore native accelerator")
 	}
-	a.settings.navigate(settingsCategoryIndex("general"))
-	a.settings.navigateSubpage("shortcuts")
+	a.settings.Navigate(settingsui.CategoryIndex("general"))
+	a.settings.NavigateSubpage("shortcuts")
 	a.setShortcutRecording("client.sidebar.toggle")
 	a.cancelShortcutRecording()
 	a.cancelShortcutRecording()
@@ -381,8 +382,8 @@ func TestShortcutDisabledLegacyBindingDoesNotMaskWorkingAction(t *testing.T) {
 
 func TestShortcutSettingsNavigationRestoresNativeMenu(t *testing.T) {
 	a := newApp()
-	a.settings.navigate(settingsCategoryIndex("general"))
-	a.settings.navigateSubpage("shortcuts")
+	a.settings.Navigate(settingsui.CategoryIndex("general"))
+	a.settings.NavigateSubpage("shortcuts")
 	a.subsystems.shortcuts.query = "Toggle Sidebar"
 	item := a.settingsMenuItem()
 	tt := testpreview.NewTester(t, a.settingsView, 893, 572)

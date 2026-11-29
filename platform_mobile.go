@@ -161,9 +161,8 @@ func (a *app) renderPlatformQRScanner(c *ui.Context, p kit.Palette) {
 }
 
 func (a *app) openSettings() {
-	s := &a.settings
-	s.showCategories = a.viewport.IsCompactOrShort()
-	s.inWindowOpen = true
+	a.settings.Nav.ShowCategories = a.viewport.IsCompactOrShort()
+	a.settings.Window.InWindowOpen = true
 	a.invalidateAllWindows()
 }
 

@@ -144,7 +144,7 @@ func (a *app) renderCreationPopoverCollectionsSection(c *ui.Context, pc *creatio
 
 func (a *app) creationSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 	tx := a.tx(c)
-	if a.settings.subpage == "creative_workshop" {
+	if a.settings.Nav.Subpage == "creative_workshop" {
 		a.creationWorkshopSubpage(c, p, card)
 		return
 	}
@@ -224,7 +224,7 @@ func (a *app) creationSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 		timelineSummary = strings.TrimPrefix(timelineSummary, tx.CreationSubpageWorkshop()+"：")
 		timelineSummary = strings.TrimPrefix(timelineSummary, tx.CreationSubpageWorkshop()+": ")
 		kit.SettingsDrillRow(c, "dev-open-workshop", p, tx.CreationSubpageWorkshop(), "", timelineSummary, func() {
-			a.settings.navigateSubpage("creative_workshop")
+			a.settings.NavigateSubpage("creative_workshop")
 			if a.server.connected {
 				a.refreshCreationStatus()
 			}
@@ -366,7 +366,7 @@ func (a *app) systemDebugAdvancedSection(c *ui.Context, p kit.Palette, card ui.C
 				kit.SettingsRule(c, p)
 				kit.SettingsRow(c, p, tx.MetalHudLayoutTitle(), "", func() {
 					*hudLayoutSeg = metalHUDLayoutSegment(prefs.Developer.MetalHUDLayout)
-					a.keyedSegmented(c, "labs-hud-layout", hudLayoutSeg, tx.MetalHudLayoutFPS(), tx.MetalHudLayoutFull()).
+					kit.SettingsSegmented(c, "labs-hud-layout", kit.MotionMode(a.motion), hudLayoutSeg, tx.MetalHudLayoutFPS(), tx.MetalHudLayoutFull()).
 						Label(tx.MetalHudLayoutTitle()).
 						MinWidth(176).
 						OnChange(func() {

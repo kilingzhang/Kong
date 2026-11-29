@@ -239,21 +239,21 @@ func profileDriverProviderForEngine(engine string) (driver, providerID string) {
 
 func (a *app) setProfileStatusError(serverID, msg string) {
 	sid := normalizeServerID(serverID)
-	if a.settings.profiles.statusErrorByServer == nil {
-		a.settings.profiles.statusErrorByServer = make(map[string]string)
+	if a.settingsDeferred.profiles.statusErrorByServer == nil {
+		a.settingsDeferred.profiles.statusErrorByServer = make(map[string]string)
 	}
 	if msg == "" {
-		delete(a.settings.profiles.statusErrorByServer, sid)
+		delete(a.settingsDeferred.profiles.statusErrorByServer, sid)
 	} else {
-		a.settings.profiles.statusErrorByServer[sid] = msg
+		a.settingsDeferred.profiles.statusErrorByServer[sid] = msg
 	}
 }
 
 func (a *app) profileStatusErrorFor(serverID string) string {
-	if a.settings.profiles.statusErrorByServer == nil {
+	if a.settingsDeferred.profiles.statusErrorByServer == nil {
 		return ""
 	}
-	return a.settings.profiles.statusErrorByServer[normalizeServerID(serverID)]
+	return a.settingsDeferred.profiles.statusErrorByServer[normalizeServerID(serverID)]
 }
 
 func (a *app) upsertProfileImmediateFor(serverID string, prof agentproto.ExecutionProfile) {
@@ -332,7 +332,7 @@ func (a *app) applyProfileModelSelectionFor(tx locales.Messages, serverID string
 
 func (a *app) executionProfilesSettingsSection(c *ui.Context, p kit.Palette, card ui.Color, firstArg ...bool) {
 	tx := a.tx(c)
-	ps := &a.settings.profiles
+	ps := &a.settingsDeferred.profiles
 	previewSID := a.settingsPreviewServerID()
 	if previewSID == localServerID && !ps.requestedInitial && len(a.agent.profiles) == 0 && len(a.agent.index.Profiles) == 0 {
 		ps.requestedInitial = true
@@ -372,7 +372,7 @@ func (a *app) renderProfileModelEffortPill(
 	c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages,
 	keyID string, prof agentproto.ExecutionProfile,
 ) {
-	ps := &a.settings.profiles
+	ps := &a.settingsDeferred.profiles
 	tones := a.agentChatTones(t, p)
 	isOpen := ps.pickerOpenID == keyID
 
@@ -388,17 +388,17 @@ func (a *app) renderProfileModelEffortPill(
 	is1M := supportsUltrathink && strings.EqualFold(strings.TrimSpace(prof.ContextWindow), "1m")
 	isUltra := supportsUltrathink && prof.Ultracode
 
-	pill := a.renderSettingsModelEffortPill(c, t, p, tones, tx, settingsModelEffortPillOpts{
-		key:         "profile-me-pill-" + keyID,
-		engine:      profileEngineIconKey(prof.Driver, prof.ProviderInstanceID),
-		modelName:   modelName,
-		effortLabel: effortLbl,
-		isFast:      isFast,
-		is1M:        is1M,
-		isUltra:     isUltra,
-		isOpen:      isOpen,
-		minWidth:    180,
-		maxWidth:    380,
+	pill := kit.RenderSettingsModelEffortPill(c, t, p, tones.Tertiary, tones.Secondary, tx, kit.SettingsModelEffortPillOpts{
+		Key:         "profile-me-pill-" + keyID,
+		Engine:      profileEngineIconKey(prof.Driver, prof.ProviderInstanceID),
+		ModelName:   modelName,
+		EffortLabel: effortLbl,
+		IsFast:      isFast,
+		Is1M:        is1M,
+		IsUltra:     isUltra,
+		IsOpen:      isOpen,
+		MinWidth:    180,
+		MaxWidth:    380,
 	})
 
 	pill.OnClick(func() {
@@ -424,7 +424,7 @@ func (a *app) renderProfileModelEffortPill(
 // effort slider, and Fast toggle) so Settings and Composer share one exact UI and linked behavior.
 func (a *app) renderProfileModelEffortPopover(c *ui.Context, anchor ui.Element, args profileModelEffortPopoverArgs) {
 	t, p, tones, tx, keyID, prof := args.t, args.p, args.tones, args.tx, args.keyID, args.prof
-	ps := &a.settings.profiles
+	ps := &a.settingsDeferred.profiles
 	open := ps.pickerOpenID == keyID
 	if !open {
 		return
@@ -473,7 +473,7 @@ func (a *app) renderProfileModelEffortPopover(c *ui.Context, anchor ui.Element, 
 				return nil
 			}
 			lbl := a.engineDisplayLabel(tx, engine)
-			ic := engineBrandIcon(engine)
+			ic := kit.EngineBrandIcon(engine)
 			builtIn := agentproto.BuiltInClaudeModels()
 			out := make([]composerModelRowItem, 0, len(builtIn))
 			for _, m := range builtIn {

@@ -611,17 +611,17 @@ func (a *app) agentFetchWorktreeSettingsForServer(serverID string, onDone func(a
 	if target == "" {
 		target = localServerID
 	}
-	if a.agent.wtPrefsB.wtSettingsLoading {
+	if a.settings.Worktrees.Loading {
 		return
 	}
-	a.agent.wtPrefsB.wtSettingsLoading = true
+	a.settings.Worktrees.Loading = true
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
 		var out agentproto.WorktreeSettings
 		_, _, err := a.callAgentRPCWithGeneration(ctx, target, "worktree.settings.get", nil, &out)
 		mygo.RunOnMain(func() {
-			a.agent.wtPrefsB.wtSettingsLoading = false
+			a.settings.Worktrees.Loading = false
 			if err == nil {
 				cp := out
 				if a.agent.wtPrefsA.worktreeSettingsByServer == nil {
@@ -632,15 +632,7 @@ func (a *app) agentFetchWorktreeSettingsForServer(serverID string, onDone func(a
 					localCopy := cp
 					a.agent.wtPrefsA.worktreeSettings = &localCopy
 				}
-				if a.agent.wtPrefsA.wtSettingsTargetServerID == "" || a.agent.wtPrefsA.wtSettingsTargetServerID == target {
-					a.agent.wtPrefsB.wtSettingsHydrated = true
-					a.agent.wtPrefsA.wtSettingsDirDraft = cp.WorktreesDirectory
-					a.agent.wtPrefsA.wtSettingsDirInited = true
-					a.agent.wtPrefsA.wtSettingsPrefixDraft = cp.BranchNamePrefix
-					a.agent.wtPrefsA.wtSettingsPrefixInited = true
-					a.agent.wtPrefsA.wtSettingsInstrDraft = cp.BranchNameInstructions
-					a.agent.wtPrefsA.wtSettingsInstrInited = true
-				}
+				a.settings.SyncHydratedWorktreeDraft(target, cp)
 			}
 			if onDone != nil {
 				onDone(out, err)

@@ -321,7 +321,7 @@ func (a *app) renderFeedbackFormScrollBody(c *ui.Context, p kit.Palette, cardCol
 	}
 	ui.Scroll(c.Key("feedback-body-scroll")).FillWidth().MaxHeight(bodyMaxH).Shrink(1).Children(func() {
 		ui.Column(c).FillWidth().Gap(12).Selectable().Children(func() {
-			a.keyedSegmented(c, "feedback-kind-seg", &f.kind,
+			kit.SettingsSegmented(c, "feedback-kind-seg", kit.MotionMode(a.motion), &f.kind,
 				tx.FeedbackKindFeedback(), tx.FeedbackKindBug(), tx.FeedbackKindCrash()).
 				FillWidth().
 				OnChange(func() {

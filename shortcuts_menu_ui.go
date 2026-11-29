@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/client/prefs"
 	"kong/internal/ui/kit"
+	settingsui "kong/internal/ui/settings"
 	"kong/locales"
 	"runtime"
 	"slices"
@@ -377,7 +378,7 @@ func (a *app) cancelShortcutRecording() {
 
 // shortcutSettingsDidNavigate must run after settings navigation or history.
 func (a *app) shortcutSettingsDidNavigate() {
-	if a.settings.selected != settingsCategoryIndex("general") || a.settings.subpage != "shortcuts" {
+	if a.settings.Nav.Selected != settingsui.CategoryIndex("general") || a.settings.Nav.Subpage != "shortcuts" {
 		a.cancelShortcutRecording()
 	}
 }

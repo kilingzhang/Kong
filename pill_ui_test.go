@@ -358,7 +358,7 @@ func TestPillStandaloneControlsWindowToastsAndNoticeBanners(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.prefs.Notifications.Position = 5 // BottomRight
-	a.settings.navigate(1)
+	a.settings.Navigate(1)
 	fireToast := true
 	undone := false
 	ttSettings := testpreview.NewTester(t, func(c *ui.Context) {

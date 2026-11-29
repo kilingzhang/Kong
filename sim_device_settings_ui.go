@@ -23,7 +23,7 @@ func (a *app) mobileDevicesSummaryRow(c *ui.Context, p kit.Palette) {
 		summary = tx.ToolsMobileDevicesSummaryOn()
 	}
 	kit.SettingsDrillRow(c, "tools-open-mobile-devices", p, tx.DevSettingsHeading(), "", summary, func() {
-		a.settings.navigateSubpage("mobile_devices")
+		a.settings.NavigateSubpage("mobile_devices")
 	})
 }
 

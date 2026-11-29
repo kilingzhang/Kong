@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/client/prefs"
 	"kong/internal/ui/kit"
+	settingsui "kong/internal/ui/settings"
 	"runtime"
 	"slices"
 )
@@ -29,8 +30,8 @@ func (a *app) executeClientControlShortcut(id string) (bool, bool) {
 	case "client.diagnostics":
 		a.openLogsSettings()
 	case "client.shortcuts.edit":
-		a.settings.navigate(settingsCategoryIndex("general"))
-		a.settings.navigateSubpage("shortcuts")
+		a.settings.Navigate(settingsui.CategoryIndex("general"))
+		a.settings.NavigateSubpage("shortcuts")
 		a.openSettings()
 	case "client.sidebar.toggle":
 		a.toggleSidebar()
@@ -337,7 +338,7 @@ func (a *app) executePaneShortcut(id string) (bool, bool) {
 }
 
 func (a *app) runFontShortcutAction(fn func()) {
-	if (a.winLifecycle.settingsWin != nil && !a.winLifecycle.settingsWin.IsDestroyed() && mygo.FocusedWindow() == a.winLifecycle.settingsWin) || a.settings.inWindowOpen {
+	if (a.winLifecycle.settingsWin != nil && !a.winLifecycle.settingsWin.IsDestroyed() && mygo.FocusedWindow() == a.winLifecycle.settingsWin) || a.settings.Window.InWindowOpen {
 		if fn != nil {
 			fn()
 		}
@@ -348,9 +349,9 @@ func (a *app) runFontShortcutAction(fn func()) {
 
 func (a *app) fontShortcutTargetsTerminal() bool {
 	if a.winLifecycle.settingsWin != nil && !a.winLifecycle.settingsWin.IsDestroyed() && mygo.FocusedWindow() == a.winLifecycle.settingsWin {
-		return a.settings.selected >= 0 && a.settings.selected < len(settingsCategories) && settingsCategories[a.settings.selected].id == "tools"
+		return a.settings.Nav.Selected >= 0 && a.settings.Nav.Selected < len(settingsui.Categories) && settingsui.Categories[a.settings.Nav.Selected].ID == "tools"
 	}
-	if !a.winLifecycle.runtimeReady && a.settings.selected >= 0 && a.settings.selected < len(settingsCategories) && settingsCategories[a.settings.selected].id == "tools" {
+	if !a.winLifecycle.runtimeReady && a.settings.Nav.Selected >= 0 && a.settings.Nav.Selected < len(settingsui.Categories) && settingsui.Categories[a.settings.Nav.Selected].ID == "tools" {
 		return true
 	}
 	if blk, _ := a.activeTerminalBlock(); blk != nil {

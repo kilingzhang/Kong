@@ -7,6 +7,7 @@ import (
 	"image/png"
 	"io"
 	"kong/internal/agentproto"
+	settingsui "kong/internal/ui/settings"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -175,7 +176,7 @@ func TestSettingsTwoSectionSidebarAndDeviceSwitcher(t *testing.T) {
 	saveSettingsRedesignPNG(t, tt.Image(), "settings-redesign-local-en.png")
 
 	// Navigate to a node-scoped page (Devices & Network): the header pill now shows the active local node.
-	a.settings.navigate(settingsCategoryIndex("devices"))
+	a.settings.Navigate(settingsui.CategoryIndex("devices"))
 	tt.Frame()
 	if !tt.HasText("local-mac") {
 		t.Fatalf("expected local-mac header target pill on node-scoped Devices & Network page, got %v", tt.Texts())
@@ -183,7 +184,7 @@ func TestSettingsTwoSectionSidebarAndDeviceSwitcher(t *testing.T) {
 
 	// Switch target device to Mac Studio via the header device switcher.
 	a.selectSettingsTargetDevice("mac-studio")
-	a.settings.navigate(settingsCategoryIndex("devices"))
+	a.settings.Navigate(settingsui.CategoryIndex("devices"))
 	tt.Frame()
 	for _, want := range []string{
 		"Mac Studio · Kong Server",
@@ -198,12 +199,12 @@ func TestSettingsTwoSectionSidebarAndDeviceSwitcher(t *testing.T) {
 			t.Fatalf("did not expect redundant %q on Devices & Network main page, got %v", unwanted, tt.Texts())
 		}
 	}
-	a.settings.navigateSubpage("shared_desktop")
+	a.settings.NavigateSubpage("shared_desktop")
 	tt.Frame()
 	if !tt.HasText("Requires operating on Mac Studio directly") {
 		t.Fatalf("missing Mac Studio shared desktop text in %v", tt.Texts())
 	}
-	a.settings.navigate(settingsCategoryIndex("devices"))
+	a.settings.Navigate(settingsui.CategoryIndex("devices"))
 	tt.Frame()
 	saveSettingsRedesignPNG(t, tt.Image(), "settings-redesign-remote-studio-en.png")
 
@@ -211,7 +212,7 @@ func TestSettingsTwoSectionSidebarAndDeviceSwitcher(t *testing.T) {
 	// MeshProfile category (synced across all devices in the mesh, not per-device),
 	// and keeps a clean header/body with no extra sync hint banner.
 	a.prefs.Interface.Scheme = 1 // Light
-	a.settings.navigate(settingsCategoryIndex("appearance"))
+	a.settings.Navigate(settingsui.CategoryIndex("appearance"))
 	tt.Frame()
 	if tt.HasText("Synced across all devices in your mesh") {
 		t.Fatalf("did not expect mesh-synced banner on Appearance personal category, got %v", tt.Texts())
@@ -229,14 +230,14 @@ func TestSettingsTwoSectionSidebarAndDeviceSwitcher(t *testing.T) {
 	}
 
 	// Navigate to Coding Agents while targeting Mac Studio -> shows Mac Studio's Codex version.
-	a.settings.navigate(settingsCategoryIndex("agents"))
+	a.settings.Navigate(settingsui.CategoryIndex("agents"))
 	tt.Frame()
 	if !tt.HasText("0.99.0-studio") {
 		t.Fatalf("expected Mac Studio Codex version in Coding Agents, got %v", tt.Texts())
 	}
 
 	// Chinese locale verification while targeting Mac Studio (all 8 categories under unified top switcher).
-	a.settings.navigate(settingsCategoryIndex("devices"))
+	a.settings.Navigate(settingsui.CategoryIndex("devices"))
 	a.prefs.Interface.Language = "zh-Hans"
 	tt.Frame()
 	if tt.HasText("全部已连接设备") {
@@ -508,7 +509,7 @@ func TestMobileSettingsAllowsIntegrationsForConnectedMac(t *testing.T) {
 	a.motion = int(kit.MotionOff)
 
 	// Open mobile in-window settings; verify unified top device switcher and tap Coding Agents.
-	a.settings.inWindowOpen = true
+	a.settings.Window.InWindowOpen = true
 	tt := testpreview.NewTester(t, func(c *ui.Context) {
 		_, p, _ := a.applyTheme(c)
 		a.renderInWindowSettings(c, p)
@@ -745,7 +746,7 @@ func TestRemoteDeviceCodexSystemPathUpdateEndToEnd(t *testing.T) {
 	a.applyAntigravityStatus("dev-remote", agentproto.AntigravityStatus{})
 
 	a.selectSettingsTargetDevice("dev-remote")
-	a.settings.navigate(settingsCategoryIndex("agents"))
+	a.settings.Navigate(settingsui.CategoryIndex("agents"))
 
 	tt := testpreview.NewTester(t, a.settingsView, 920, 640)
 	pumpUntil := func(timeout time.Duration, pred func() bool) {
@@ -923,7 +924,7 @@ func TestMobileSettingsIngressServerNoFakeLocalAndNoDuplicateGateway(t *testing.
 	}
 
 	// Mobile Devices & Network view when targeting ingress "dev" must render "dev · Kong Server".
-	a.settings.navigate(settingsCategoryIndex("devices"))
+	a.settings.Navigate(settingsui.CategoryIndex("devices"))
 	tt := testpreview.NewTester(t, func(c *ui.Context) {
 		p := kit.Colors(false)
 		ui.Column(c).Fill().Background(p.Canvas).Padding(16).Children(func() {
@@ -1012,10 +1013,10 @@ func TestMobileSettingsHeaderNodePillPopoverBelowAndNoDuplicateBar(t *testing.T)
 		t.Fatalf("applyConnectedGateway must clear a.server.connecting")
 	}
 
-	a.settings.inWindowOpen = true
-	a.settings.wasStacked = true
-	a.settings.showCategories = false
-	a.settings.navigate(settingsCategoryIndex("devices"))
+	a.settings.Window.InWindowOpen = true
+	a.settings.Nav.WasStacked = true
+	a.settings.Nav.ShowCategories = false
+	a.settings.Navigate(settingsui.CategoryIndex("devices"))
 
 	coarse := ui.Preferences{Pointer: ui.PointerCoarse}
 	tt := ui.NewTesterWith(func(c *ui.Context) {
@@ -1103,7 +1104,7 @@ func TestRemoteNodeKongCLIVisibleAndInstallRoutesToRemote(t *testing.T) {
 	a.gw.mu.Unlock()
 
 	a.selectSettingsTargetDevice("peer-remote")
-	a.settings.navigate(settingsCategoryIndex("tools"))
+	a.settings.Navigate(settingsui.CategoryIndex("tools"))
 	tt := testpreview.NewTester(t, a.settingsView, 920, 640)
 	tt.Frame()
 
@@ -1167,8 +1168,8 @@ func (a *app) invalidateRemoteDeviceSettingsCache(serverID string) {
 	if a.agent.binExtB.extBinariesServerLoaded != nil {
 		a.agent.binExtB.extBinariesServerLoaded[sid] = false
 	}
-	if a.settings.remoteDevices != nil {
-		if st := a.settings.remoteDevices[sid]; st != nil {
+	if a.settingsDeferred.remoteDevices != nil {
+		if st := a.settingsDeferred.remoteDevices[sid]; st != nil {
 			st.srvConn.statusLoaded = false
 			st.srvConn.pairedLoaded = false
 			st.srvConn.remoteHostLoaded = false

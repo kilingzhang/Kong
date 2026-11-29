@@ -202,8 +202,8 @@ func (h *remoteDesktopHost) BlurFocusedInputs(c *ui.Context) { h.a.blurFocusedIn
 func (h *remoteDesktopHost) MarkVisibleActiveSessionRead()   { h.a.markVisibleActiveSessionRead() }
 func (h *remoteDesktopHost) OpenSettingsCategory(id string)  { h.a.openSettingsCategory(id) }
 func (h *remoteDesktopHost) CloseInWindowSettings() {
-	if h.a.settings.inWindowOpen {
-		h.a.settings.inWindowOpen = false
+	if h.a.settings.Window.InWindowOpen {
+		h.a.settings.Window.InWindowOpen = false
 	}
 }
 func (h *remoteDesktopHost) MainWindow() *mygo.Window      { return h.a.win }
@@ -351,7 +351,7 @@ func (h *remoteDesktopHost) IsEmbeddedTabFocused(rpID string) bool {
 	if h.a == nil || h.a.layout == nil || rpID == "" {
 		return false
 	}
-	if h.a.agent.paletteNav.paletteOpen || h.a.settings.inWindowOpen {
+	if h.a.agent.paletteNav.paletteOpen || h.a.settings.Window.InWindowOpen {
 		return false
 	}
 	win := h.a.layout.windowContainingBlock(rpID)

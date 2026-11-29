@@ -6,6 +6,7 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/client/prefs"
 	"kong/internal/ui/kit"
+	settingsui "kong/internal/ui/settings"
 	"kong/locales"
 	"slices"
 	"strings"
@@ -419,22 +420,22 @@ func (a *app) modelSupportsFastForEngine(serverID, engine, modelID string) bool 
 }
 
 func (a *app) openSettingsCategory(catID string) {
-	a.settings.navigate(settingsCategoryIndex(catID))
+	a.settings.Navigate(settingsui.CategoryIndex(catID))
 	switch catID {
 	case "shortcuts":
-		a.settings.navigateSubpage("shortcuts")
+		a.settings.NavigateSubpage("shortcuts")
 	case "notifications":
-		a.settings.navigateSubpage("notifications")
+		a.settings.NavigateSubpage("notifications")
 	case "archive":
-		a.settings.navigateSubpage("archive")
+		a.settings.NavigateSubpage("archive")
 	case "worktrees":
-		a.settings.navigateSubpage("worktrees")
+		a.settings.NavigateSubpage("worktrees")
 	case "terminal":
-		a.settings.navigateSubpage("terminal")
+		a.settings.NavigateSubpage("terminal")
 	case "logs", "labs":
-		a.settings.navigateSubpage("system_advanced")
+		a.settings.NavigateSubpage("system_advanced")
 	}
-	a.settings.showCategories = false
+	a.settings.Nav.ShowCategories = false
 	a.shortcutSettingsDidNavigate()
 	a.refreshActiveSettingsTargetData(false)
 	a.openSettings()
@@ -517,27 +518,6 @@ type composerModelRowItem struct {
 	ShowAgent       bool
 	LockedOther     bool
 	IsOrchestration bool
-}
-
-func engineBrandIcon(engine string) kit.IconRef {
-	switch prefs.NormalizeFavoriteAgentID(engine) {
-	case agentproto.EngineAntigravity:
-		return kit.AntigravityBrandIcon
-	case "claudecode", "claude":
-		return kit.ClaudeCodeBrandIcon
-	case "pi":
-		return kit.PiBrandIcon
-	case "opencode":
-		return kit.OpenCodeBrandIcon
-	case "cursor":
-		return kit.CursorBrandIcon
-	case "grok":
-		return kit.GrokBrandIcon
-	case "kimi":
-		return kit.KimiBrandIcon
-	default:
-		return kit.CodexBrandIcon
-	}
 }
 
 func (a *app) engineDisplayLabel(tx locales.Messages, engine string) string {
@@ -731,7 +711,7 @@ func (a *app) availableComposerAgents(tx locales.Messages, serverID string) []co
 			out = append(out, composerAgentSpec{
 				ID:        drv,
 				Label:     a.engineDisplayLabel(tx, drv),
-				Icon:      engineBrandIcon(drv),
+				Icon:      kit.EngineBrandIcon(drv),
 				Installed: true,
 			})
 		}
@@ -740,7 +720,7 @@ func (a *app) availableComposerAgents(tx locales.Messages, serverID string) []co
 		out = append(out, composerAgentSpec{
 			ID:        agentproto.EngineFake,
 			Label:     tx.ComposerEngineFake(),
-			Icon:      engineBrandIcon(agentproto.EngineFake),
+			Icon:      kit.EngineBrandIcon(agentproto.EngineFake),
 			Installed: true,
 		})
 	}

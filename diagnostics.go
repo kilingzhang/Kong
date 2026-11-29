@@ -10,6 +10,7 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/client/prefs"
 	"kong/internal/daemonctl"
+	settingsui "kong/internal/ui/settings"
 	"log"
 	"os"
 	"path/filepath"
@@ -637,11 +638,11 @@ func (a *app) observeRenderDiagnostics(c *ui.Context, dark bool) {
 }
 
 func logsCategoryIndex() int {
-	return settingsCategoryIndex("advanced")
+	return settingsui.CategoryIndex("advanced")
 }
 
 func (a *app) openLogsSettings() {
-	a.settings.navigate(logsCategoryIndex())
+	a.settings.Navigate(logsCategoryIndex())
 	a.openSettings()
 }
 

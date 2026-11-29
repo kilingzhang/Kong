@@ -65,15 +65,15 @@ func (a *app) renderScheduledTaskModelAndRuntimeRow(
 	ui.Row(c).FillWidth().Wrap().Gap(10).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(220).Children(func() {
 			a.schedEditorField(c, p, tx.SchedTaskFieldModel(), func() {
-				pill := a.renderSettingsModelEffortPill(c, t, p, tones, tx, settingsModelEffortPillOpts{
-					key:         "sched-ed-model-effort",
-					engine:      effEngine,
-					modelName:   modelName,
-					effortLabel: effortLbl,
-					isFast:      isFast,
-					isOpen:      st.editorUI.pickerOpen,
-					disabled:    controlsDisabled,
-					fillWidth:   true,
+				pill := kit.RenderSettingsModelEffortPill(c, t, p, tones.Tertiary, tones.Secondary, tx, kit.SettingsModelEffortPillOpts{
+					Key:         "sched-ed-model-effort",
+					Engine:      effEngine,
+					ModelName:   modelName,
+					EffortLabel: effortLbl,
+					IsFast:      isFast,
+					IsOpen:      st.editorUI.pickerOpen,
+					Disabled:    controlsDisabled,
+					FillWidth:   true,
 				})
 				pill.OnClick(func() {
 					if controlsDisabled {
@@ -124,7 +124,7 @@ func (a *app) scheduledTaskEditorDialog(c *ui.Context, p kit.Palette) {
 	tx := a.tx(c)
 	t := c.Theme()
 	_, _, _, _, _, _, _, popupColor := kit.SettingsSurfacesFor(t)
-	st := &a.settings.schedTasks
+	st := &a.settingsDeferred.schedTasks
 	d := &st.editorUI.draft
 
 	cancel := func() {
@@ -225,7 +225,7 @@ func (a *app) schedEditorField(c *ui.Context, p kit.Palette, label string, conte
 func (a *app) renderScheduledTaskModelEffortPopover(c *ui.Context, anchor ui.Element, args agentComposerDeckArgs) {
 	t, p, tones, tx, effEngine, effModel, shownEffort, isFast :=
 		args.t, args.p, args.tones, args.tx, args.effEngine, args.effModel, args.shownEffort, args.isFast
-	st := &a.settings.schedTasks
+	st := &a.settingsDeferred.schedTasks
 	d := &st.editorUI.draft
 	open := st.editorUI.pickerOpen
 	if !open {
@@ -299,7 +299,7 @@ func (a *app) renderScheduledTaskModelEffortPopover(c *ui.Context, anchor ui.Ele
 }
 
 func (a *app) renderWebhookEditorFields(c *ui.Context, p kit.Palette, tx locales.Messages, d *scheduledTaskDraft, disabled bool) {
-	st := &a.settings.schedTasks
+	st := &a.settingsDeferred.schedTasks
 	ui.Column(c).FillWidth().Gap(10).Children(func() {
 		// Endpoint URL + Copy + Rotate
 		a.schedEditorField(c, p, tx.SchedTaskWebhookURL(), func() {
@@ -460,7 +460,7 @@ func (a *app) renderWebhookEditorFields(c *ui.Context, p kit.Palette, tx locales
 }
 
 func (a *app) submitScheduledTaskEditor(tx locales.Messages) {
-	st := &a.settings.schedTasks
+	st := &a.settingsDeferred.schedTasks
 	d := &st.editorUI.draft
 	st.editorUI.editorErr = ""
 
@@ -614,7 +614,7 @@ func (a *app) submitScheduledTaskEditor(tx locales.Messages) {
 }
 
 func (a *app) buildScheduledTaskWorkspaceStrategy(tx locales.Messages, d *scheduledTaskDraft) (agentproto.ScheduledTaskWorkspaceStrategy, bool) {
-	st := &a.settings.schedTasks
+	st := &a.settingsDeferred.schedTasks
 	ws := agentproto.ScheduledTaskWorkspaceStrategy{Type: d.workspaceMode}
 	switch d.workspaceMode {
 	case agentproto.ScheduledWorkspaceWorktree:
@@ -633,7 +633,7 @@ func (a *app) buildScheduledTaskWorkspaceStrategy(tx locales.Messages, d *schedu
 }
 
 func (a *app) saveScheduledTaskUpsert(title, prompt string, ws agentproto.ScheduledTaskWorkspaceStrategy, sched agentproto.ScheduledTaskUpsertSchedule) {
-	st := &a.settings.schedTasks
+	st := &a.settingsDeferred.schedTasks
 	d := &st.editorUI.draft
 	input := agentproto.ScheduledTaskUpsertInput{
 		ID:                d.editingID,

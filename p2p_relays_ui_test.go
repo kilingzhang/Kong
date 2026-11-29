@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	settingsui "kong/internal/ui/settings"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -107,8 +108,8 @@ func TestPersonalIrohRelaysSettingsAndDiagnosticsUI(t *testing.T) {
 		},
 	}
 
-	a.settings.navigate(settingsCategoryIndex("devices"))
-	a.settings.navigateSubpage("network_advanced")
+	a.settings.Navigate(settingsui.CategoryIndex("devices"))
+	a.settings.NavigateSubpage("network_advanced")
 	tt := testpreview.NewTester(t, a.settingsView, 920, 1700)
 	for _, want := range []string{
 		"Iroh 已就绪 · 示例中继 · 乙地",

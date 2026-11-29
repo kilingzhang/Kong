@@ -9,6 +9,7 @@ import (
 	"kong/internal/client/prefs"
 	"kong/internal/testpreview"
 	"kong/internal/ui/kit"
+	settingsui "kong/internal/ui/settings"
 	"path/filepath"
 	"runtime"
 	"sync"
@@ -33,8 +34,9 @@ func TestSystemNotificationRowsExplainMissingPermission(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.subsystems.notices.permission = "not-determined"
+	a.settings.Navigate(settingsui.CategoryIndex("general"))
 	tt := testpreview.NewTester(t, func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() { a.generalNotificationsMainSection(c, kit.Colors(false), ui.Hex("#eae6ef")) })
+		ui.Column(c).Fill().Children(func() { a.settings.RenderBody(c, kit.Colors(false), ui.Hex("#eae6ef")) })
 	}, 680, 900)
 	tt.Frame()
 	if !tt.HasText(a.msg().NotifSystemNeedsPermission()) {
@@ -305,29 +307,15 @@ func TestHandleActivityDeduplicatesSameActiveEventSound(t *testing.T) {
 	}
 }
 
-func TestNotificationPermissionActionLabel(t *testing.T) {
-	tx := newApp().msg()
-	if got := notificationPermissionActionLabel(tx, ""); got != tx.NotifCheck() {
-		t.Fatalf("unchecked permission action = %q", got)
-	}
-	if got := notificationPermissionActionLabel(tx, "not-determined"); got != tx.NotifAllow() {
-		t.Fatalf("undetermined permission action = %q", got)
-	}
-	if got := notificationPermissionActionLabel(tx, "denied"); got != tx.NotifOpenSettings() {
-		t.Fatalf("denied permission action = %q", got)
-	}
-	if got := notificationPermissionActionLabel(tx, "authorized"); got != tx.NotifCheck() {
-		t.Fatalf("authorized permission action = %q", got)
-	}
-}
-
 func TestTerminalNotificationsFollowDoneStatus(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.prefs.Notifications.Done.Enabled = false
+	a.settings.Navigate(settingsui.CategoryIndex("general"))
+	a.settings.NavigateSubpage("notifications")
 	tt := testpreview.NewTester(t, func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() { a.generalNotificationsSubpage(c, kit.Colors(false), ui.Hex("#eae6ef")) })
+		ui.Column(c).Fill().Children(func() { a.settings.RenderBody(c, kit.Colors(false), ui.Hex("#eae6ef")) })
 	}, 680, 1200)
 	tt.Frame()
 	terminal, ok := tt.AccessByRole(ui.RoleSwitch, a.msg().NotifTerminal())
@@ -345,8 +333,10 @@ func TestTailscaleAlertsFollowTheirStatuses(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.prefs.Notifications.Blocked.Enabled = false
 	a.prefs.Notifications.Error.Enabled = false
+	a.settings.Navigate(settingsui.CategoryIndex("general"))
+	a.settings.NavigateSubpage("notifications")
 	tt := testpreview.NewTester(t, func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() { a.generalNotificationsSubpage(c, kit.Colors(false), ui.Hex("#eae6ef")) })
+		ui.Column(c).Fill().Children(func() { a.settings.RenderBody(c, kit.Colors(false), ui.Hex("#eae6ef")) })
 	}, 680, 1200)
 	tt.Frame()
 	tsSwitch, ok := tt.AccessByRole(ui.RoleSwitch, a.msg().NotifTailscaleAlerts())
@@ -422,8 +412,10 @@ func TestNotificationCheckShowsTestNotificationOnEveryClick(t *testing.T) {
 		}
 	}
 
+	a.settings.Navigate(settingsui.CategoryIndex("general"))
+	a.settings.NavigateSubpage("notifications")
 	tt := testpreview.NewTester(t, func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() { a.generalNotificationsSubpage(c, kit.Colors(false), ui.Hex("#eae6ef")) })
+		ui.Column(c).Fill().Children(func() { a.settings.RenderBody(c, kit.Colors(false), ui.Hex("#eae6ef")) })
 	}, 680, 1200)
 	tt.Frame()
 

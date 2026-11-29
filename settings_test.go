@@ -13,16 +13,12 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/testpreview"
 	"kong/internal/ui/kit"
+	settingsui "kong/internal/ui/settings"
 	"kong/locales"
 )
 
-func settingsCategoryIndexForTest(id string) int {
-	for i, category := range settingsCategories {
-		if category.id == id {
-			return i
-		}
-	}
-	return -1
+func (a *app) previewPalette(dark bool) kit.Palette {
+	return a.themePalette(dark, kit.Colors(dark))
 }
 
 func TestSettingsNavigationSearchAndAppearance(t *testing.T) {
@@ -30,7 +26,7 @@ func TestSettingsNavigationSearchAndAppearance(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	tt := testpreview.NewTester(t, a.settingsView, 893, 900)
 	click(t, tt, "Appearance")
-	a.settings.navigateSubpage("appearance_advanced")
+	a.settings.NavigateSubpage("appearance_advanced")
 	tt.Frame()
 	click(t, tt, "Classic")
 	if a.material != 1 {
@@ -38,25 +34,25 @@ func TestSettingsNavigationSearchAndAppearance(t *testing.T) {
 	}
 	click(t, tt, "Sessions")
 	click(t, tt, "Back")
-	if a.settings.selected != settingsCategoryIndex("appearance") {
+	if a.settings.Nav.Selected != settingsui.CategoryIndex("appearance") {
 		t.Fatal("back did not restore appearance")
 	}
 	click(t, tt, "Sessions")
-	a.settings.navigateSubpage("archive")
+	a.settings.NavigateSubpage("archive")
 	tt.Frame()
 	if !tt.HasText(a.msg().ArchiveNoThreads()) {
 		t.Fatalf("archive subpage missing empty state, texts=%v", tt.Texts())
 	}
 	click(t, tt, "Back")
-	if a.settings.subpage != "" {
+	if a.settings.Nav.Subpage != "" {
 		t.Fatal("back did not restore parent")
 	}
 	click(t, tt, "Forward")
-	if a.settings.subpage != "archive" {
+	if a.settings.Nav.Subpage != "archive" {
 		t.Fatal("forward lost subpage")
 	}
 	click(t, tt, "General")
-	if a.settings.subpage != "" {
+	if a.settings.Nav.Subpage != "" {
 		t.Fatal("category kept unrelated child")
 	}
 	click(t, tt, "Search Settings")
@@ -67,8 +63,8 @@ func TestSettingsNavigationSearchAndAppearance(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if a.settings.selected != settingsCategoryIndex("tools") {
-		t.Fatalf("search submission navigated to %d, want tools (%d)", a.settings.selected, settingsCategoryIndex("tools"))
+	if a.settings.Nav.Selected != settingsui.CategoryIndex("tools") {
+		t.Fatalf("search submission navigated to %d, want tools (%d)", a.settings.Nav.Selected, settingsui.CategoryIndex("tools"))
 	}
 	tt.Key(ui.Super, ui.KeyA)
 	tt.Type("no-such-setting")
@@ -99,13 +95,13 @@ func TestAdvancedResetAllSettingsRestoresDefaults(t *testing.T) {
 	a.prefs.Updates.SkippedVersion = "9.9.9"
 	a.prefs.Shortcuts.Set("client.settings", "cmd+shift+j")
 	a.preferencesChanged()
-	if !a.settingsDifferFromDefaults() {
+	if !prefs.DifferFromDefaults(a.prefs) {
 		t.Fatal("customized settings were reported as defaults")
 	}
 
 	advanced := -1
-	for i, category := range settingsCategories {
-		if category.id == "advanced" {
+	for i, category := range settingsui.Categories {
+		if category.ID == "advanced" {
 			advanced = i
 			break
 		}
@@ -113,11 +109,11 @@ func TestAdvancedResetAllSettingsRestoresDefaults(t *testing.T) {
 	if advanced < 0 {
 		t.Fatal("missing Advanced settings category")
 	}
-	a.settings.query = "reset"
-	if !a.settings.matches(settingsCategories[advanced], locales.In("en")) {
+	a.settings.Nav.Query = "reset"
+	if !a.settings.Matches(settingsui.Categories[advanced], locales.In("en")) {
 		t.Fatal("Advanced category did not match a reset search")
 	}
-	a.settings.query = ""
+	a.settings.Nav.Query = ""
 
 	tt := testpreview.NewTester(t, a.settingsView, 893, 572)
 	click(t, tt, a.msg().CatAdvanced())
@@ -140,7 +136,7 @@ func TestAdvancedResetAllSettingsRestoresDefaults(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.settings.resetConfirm.resetConfirmOpen || a.prefs.Interface.Scheme != 2 {
+	if a.settings.ResetConfirm.Open || a.prefs.Interface.Scheme != 2 {
 		t.Fatal("escape did not cancel the reset")
 	}
 
@@ -148,7 +144,7 @@ func TestAdvancedResetAllSettingsRestoresDefaults(t *testing.T) {
 	tt.Frame()
 	click(t, tt, "Reset")
 	tt.Frame()
-	if a.settings.resetConfirm.resetConfirmOpen {
+	if a.settings.ResetConfirm.Open {
 		t.Fatal("confirmation stayed open after reset")
 	}
 	if a.prefs.Interface.Scheme != 0 || a.prefs.Interface.Motion != 0 || a.prefs.Interface.SidebarText != 13 ||
@@ -159,7 +155,7 @@ func TestAdvancedResetAllSettingsRestoresDefaults(t *testing.T) {
 	if a.material != 1 || a.density != 0 || a.motion != 0 {
 		t.Fatalf("runtime appearance mirrors kept old values: material=%d density=%d motion=%d", a.material, a.density, a.motion)
 	}
-	if a.settingsDifferFromDefaults() {
+	if prefs.DifferFromDefaults(a.prefs) {
 		t.Fatalf("settings still differ from defaults after reset: %+v", a.prefs)
 	}
 	if !tt.HasText("All settings are back to their defaults.") {
@@ -242,9 +238,9 @@ func TestSettingsRenderArtifacts(t *testing.T) {
 		t.Helper()
 		saveView(name, tt)
 	}
-	for i, category := range settingsCategories {
-		a.settings.navigate(i)
-		save(category.id)
+	for i, category := range settingsui.Categories {
+		a.settings.Navigate(i)
+		save(category.ID)
 	}
 	// Render key A+C drill-down subpages (Light EN)
 	subpageShots := []struct {
@@ -271,19 +267,19 @@ func TestSettingsRenderArtifacts(t *testing.T) {
 		{"advanced", "system_advanced", "subpage-system-advanced"},
 	}
 	for _, sc := range subpageShots {
-		a.settings.navigate(settingsCategoryIndexForTest(sc.cat))
-		a.settings.navigateSubpage(sc.sub)
+		a.settings.Navigate(settingsui.CategoryIndex(sc.cat))
+		a.settings.NavigateSubpage(sc.sub)
 		save(sc.name)
 	}
 
 	// Built-in Dark mode across all 8 categories
 	a.prefs.Interface.Scheme = 2
 	tt.SetDark(true)
-	for _, category := range settingsCategories {
-		a.settings.navigate(settingsCategoryIndexForTest(category.id))
-		save("dark-" + category.id)
+	for _, category := range settingsui.Categories {
+		a.settings.Navigate(settingsui.CategoryIndex(category.ID))
+		save("dark-" + category.ID)
 	}
-	a.settings.navigate(settingsCategoryIndexForTest("appearance"))
+	a.settings.Navigate(settingsui.CategoryIndex("appearance"))
 	save("dark")
 
 	// Custom purple theme (#17121f / #a855f7) matching reported settings appearance in zh-Hans
@@ -314,9 +310,9 @@ func TestSettingsRenderArtifacts(t *testing.T) {
 	a.server.prefsSync.draft.Serve = true
 	a.server.prefsSync.draft.ControlURL = "https://controlplane.tailscale.com"
 	a.server.prefsSync.draft.Hostname = "office-mac"
-	for _, category := range settingsCategories {
-		a.settings.navigate(settingsCategoryIndexForTest(category.id))
-		save("purple-zh-" + category.id)
+	for _, category := range settingsui.Categories {
+		a.settings.Navigate(settingsui.CategoryIndex(category.ID))
+		save("purple-zh-" + category.ID)
 	}
 	for _, sc := range []struct {
 		cat, sub, name string
@@ -328,25 +324,25 @@ func TestSettingsRenderArtifacts(t *testing.T) {
 		{"tools", "terminal", "purple-zh-subpage-terminal"},
 		{"devices", "network_advanced", "purple-zh-subpage-network-advanced"},
 	} {
-		a.settings.navigate(settingsCategoryIndexForTest(sc.cat))
-		a.settings.navigateSubpage(sc.sub)
+		a.settings.Navigate(settingsui.CategoryIndex(sc.cat))
+		a.settings.NavigateSubpage(sc.sub)
 		save(sc.name)
 	}
 
 	// Recording shortcut state + confirmation modal + theme editor modal
-	a.settings.navigate(settingsCategoryIndexForTest("general"))
-	a.settings.navigateSubpage("shortcuts")
+	a.settings.Navigate(settingsui.CategoryIndex("general"))
+	a.settings.NavigateSubpage("shortcuts")
 	a.subsystems.shortcuts.recording = "client.sidebar.toggle"
 	save("purple-zh-shortcuts-recording")
 	a.subsystems.shortcuts.recording = ""
 
 	// Reset-all-settings confirmation modal
-	a.settings.navigate(settingsCategoryIndexForTest("advanced"))
-	a.settings.resetConfirm.resetConfirmOpen = true
+	a.settings.Navigate(settingsui.CategoryIndex("advanced"))
+	a.settings.ResetConfirm.Open = true
 	save("advanced-reset-confirm")
-	a.settings.resetConfirm.resetConfirmOpen = false
+	a.settings.ResetConfirm.Open = false
 
-	a.settings.navigate(settingsCategoryIndexForTest("devices"))
+	a.settings.Navigate(settingsui.CategoryIndex("devices"))
 	a.server.confirmModal.confirmTitle = "停止 Kong Server？"
 	a.server.confirmModal.confirmDetail = "所有活动会话的远程访问将中断。"
 	a.server.confirmModal.confirmLabel = "停止服务器"
@@ -365,7 +361,7 @@ func TestSettingsRenderArtifacts(t *testing.T) {
 
 	// Accessibility, narrow width, and empty search
 	a.prefs.Interface.Language = "en"
-	a.settings.navigate(settingsCategoryIndexForTest("appearance"))
+	a.settings.Navigate(settingsui.CategoryIndex("appearance"))
 	tt.SetPreferences(ui.Preferences{HighContrast: true, ReduceTransparency: true})
 	save("contrast")
 	tt.SetPreferences(ui.Preferences{})
@@ -373,10 +369,10 @@ func TestSettingsRenderArtifacts(t *testing.T) {
 	tt.SetDark(false)
 	tt.SetSize(760, 520)
 	save("narrow")
-	a.settings.navigate(settingsCategoryIndexForTest("advanced"))
+	a.settings.Navigate(settingsui.CategoryIndex("advanced"))
 	save("advanced-narrow")
-	a.settings.navigate(settingsCategoryIndexForTest("general"))
-	a.settings.query = "no-such-setting"
+	a.settings.Navigate(settingsui.CategoryIndex("general"))
+	a.settings.Nav.Query = "no-such-setting"
 	save("empty-search")
 }
 
@@ -456,10 +452,10 @@ func TestSettingsGlobalSpacingAndAlignment(t *testing.T) {
 
 	// 1. Agents: Automatic updates on main screen aligns with built-in profile rows on agent_profiles subpage,
 	// and redundant Execution Profiles heading/subtitle and read-only Inherit row are omitted.
-	a.settings.navigate(settingsCategoryIndexForTest("agents"))
+	a.settings.Navigate(settingsui.CategoryIndex("agents"))
 	tt.Frame()
 	autoUpdateTitle := scrollUntilVisible(tx.CliRuntimesAutoLabel())
-	a.settings.navigateSubpage("agent_profiles")
+	a.settings.NavigateSubpage("agent_profiles")
 	tt.Frame()
 	scrollUntilVisible(tx.SchedProfilesBuiltInHeading())
 	if _, ok := tt.Find(tx.SchedProfilesHeading()); ok {
@@ -478,7 +474,7 @@ func TestSettingsGlobalSpacingAndAlignment(t *testing.T) {
 	}
 
 	// 2. Sessions: Workspace & Behavior heading has normal section top margin below Archive card.
-	a.settings.navigate(settingsCategoryIndexForTest("sessions"))
+	a.settings.Navigate(settingsui.CategoryIndex("sessions"))
 	tt.Frame()
 	importDesc := scrollUntilVisible(tx.SessionsImportHistoryDesc())
 	wsHead := scrollUntilVisible(tx.SessionsWorkspaceAdvancedHeading())
@@ -487,7 +483,7 @@ func TestSettingsGlobalSpacingAndAlignment(t *testing.T) {
 	}
 
 	// 3. Devices: This Mac sits above My Devices, and Network & Sharing sits below My Devices.
-	a.settings.navigate(settingsCategoryIndexForTest("devices"))
+	a.settings.Navigate(settingsui.CategoryIndex("devices"))
 	tt.Frame()
 	thisMac := scrollUntilVisible(tx.ServerThisMacHeading())
 	myDevicesHead := scrollUntilVisible(tx.MyDevicesHeading())
@@ -497,8 +493,8 @@ func TestSettingsGlobalSpacingAndAlignment(t *testing.T) {
 	}
 
 	// 4. Plugins & Tools -> Terminal subpage: Terminal section has clean vertical spacing.
-	a.settings.navigate(settingsCategoryIndexForTest("tools"))
-	a.settings.navigateSubpage("terminal")
+	a.settings.Navigate(settingsui.CategoryIndex("tools"))
+	a.settings.NavigateSubpage("terminal")
 	tt.Frame()
 	previewLabel := scrollUntilVisible(tx.TerminalPreviewTitle())
 	copyOnSelect := scrollUntilVisible(tx.TerminalCopyOnSelect())
@@ -515,15 +511,15 @@ func TestSettingsReorganizedEightTabIAAndUnifiedAdvanced(t *testing.T) {
 
 	// 1. Exact 8 categories in 3 logical groups.
 	wantIDs := []string{"general", "appearance", "agents", "sessions", "scheduled_tasks", "tools", "devices", "advanced"}
-	if len(settingsCategories) != len(wantIDs) {
-		t.Fatalf("expected %d settings categories, got %d", len(wantIDs), len(settingsCategories))
+	if len(settingsui.Categories) != len(wantIDs) {
+		t.Fatalf("expected %d settings categories, got %d", len(wantIDs), len(settingsui.Categories))
 	}
 	for i, id := range wantIDs {
-		if settingsCategories[i].id != id {
-			t.Fatalf("settingsCategories[%d].id = %q, want %q", i, settingsCategories[i].id, id)
+		if settingsui.Categories[i].ID != id {
+			t.Fatalf("settingsui.Categories[%d].ID = %q, want %q", i, settingsui.Categories[i].ID, id)
 		}
 	}
-	if !settingsCategories[2].gapBefore || !settingsCategories[6].gapBefore {
+	if !settingsui.Categories[2].GapBefore || !settingsui.Categories[6].GapBefore {
 		t.Fatalf("expected 3 sidebar groups breaking at agents (2) and devices (6)")
 	}
 
@@ -547,25 +543,25 @@ func TestSettingsReorganizedEightTabIAAndUnifiedAdvanced(t *testing.T) {
 		{"重置", "advanced", "zh-Hans"},
 	}
 	for _, tc := range searchCases {
-		a.settings.query = tc.query
-		idx := settingsCategoryIndexForTest(tc.wantID)
-		if !a.settings.matches(settingsCategories[idx], locales.In(tc.lang)) {
+		a.settings.Nav.Query = tc.query
+		idx := settingsui.CategoryIndex(tc.wantID)
+		if !a.settings.Matches(settingsui.Categories[idx], locales.In(tc.lang)) {
 			t.Fatalf("search %q (%s) did not match category %q", tc.query, tc.lang, tc.wantID)
 		}
 	}
-	a.settings.query = ""
+	a.settings.Nav.Query = ""
 
 	// 3. General main page keeps detailed notification position, sounds & triggers in a clean drill-down subpage.
 	tt := testpreview.NewTester(t, a.settingsView, 900, 1200)
-	a.settings.navigate(settingsCategoryIndexForTest("general"))
+	a.settings.Navigate(settingsui.CategoryIndex("general"))
 	tt.Frame()
 	if tt.HasText(tx.NotifTailscaleAlerts()) {
 		t.Fatal("expected detailed notification triggers to stay inside the notifications subpage")
 	}
 	click(t, tt, tx.GeneralNotifTriggersTitle())
 	tt.Frame()
-	if a.settings.subpage != "notifications" || !tt.HasText(tx.NotifPosition()) || !tt.HasText(tx.NotifTailscaleAlerts()) {
-		t.Fatalf("clicking Notification row did not navigate to notifications subpage with position grid, subpage=%q texts=%v", a.settings.subpage, tt.Texts())
+	if a.settings.Nav.Subpage != "notifications" || !tt.HasText(tx.NotifPosition()) || !tt.HasText(tx.NotifTailscaleAlerts()) {
+		t.Fatalf("clicking Notification row did not navigate to notifications subpage with position grid, subpage=%q texts=%v", a.settings.Nav.Subpage, tt.Texts())
 	}
 
 	// Notification position 6-grid updates preferences and live preview.
@@ -604,18 +600,18 @@ func TestSettingsReorganizedEightTabIAAndUnifiedAdvanced(t *testing.T) {
 	// Per-status drill-down renders independent controls and 3-level breadcrumb, and Back unwinds cleanly.
 	click(t, tt, tx.NotifStatusWorking())
 	tt.Frame()
-	if a.settings.subpage != "working" || !tt.HasText(tx.NotifEnableStatus()) {
-		t.Fatalf("clicking Working status did not open status subpage, subpage=%q", a.settings.subpage)
+	if a.settings.Nav.Subpage != "working" || !tt.HasText(tx.NotifEnableStatus()) {
+		t.Fatalf("clicking Working status did not open status subpage, subpage=%q", a.settings.Nav.Subpage)
 	}
 	click(t, tt, tx.SettingsBack())
 	tt.Frame()
-	if a.settings.subpage != "notifications" {
-		t.Fatalf("Back from status subpage did not return to notifications, subpage=%q", a.settings.subpage)
+	if a.settings.Nav.Subpage != "notifications" {
+		t.Fatalf("Back from status subpage did not return to notifications, subpage=%q", a.settings.Nav.Subpage)
 	}
 	click(t, tt, tx.SettingsBack())
 	tt.Frame()
-	if a.settings.subpage != "" || tt.HasText(tx.NotifTailscaleAlerts()) {
-		t.Fatalf("Back button did not return to General main screen, subpage=%q", a.settings.subpage)
+	if a.settings.Nav.Subpage != "" || tt.HasText(tx.NotifTailscaleAlerts()) {
+		t.Fatalf("Back button did not return to General main screen, subpage=%q", a.settings.Nav.Subpage)
 	}
 
 	// 5. Legacy category IDs map cleanly via settingsCategoryIndex.
@@ -631,8 +627,8 @@ func TestSettingsReorganizedEightTabIAAndUnifiedAdvanced(t *testing.T) {
 		"labs":          "advanced",
 	}
 	for oldID, newID := range legacyMap {
-		if got := settingsCategoryIndex(oldID); got != settingsCategoryIndexForTest(newID) {
-			t.Fatalf("settingsCategoryIndex(%q) = %d, want %d (%q)", oldID, got, settingsCategoryIndexForTest(newID), newID)
+		if got := settingsui.CategoryIndex(oldID); got != settingsui.CategoryIndex(newID) {
+			t.Fatalf("settingsui.CategoryIndex(%q) = %d, want %d (%q)", oldID, got, settingsui.CategoryIndex(newID), newID)
 		}
 	}
 }
@@ -648,7 +644,7 @@ func TestSettingsDisclosureHoverBoundsAndToolsAlignment(t *testing.T) {
 	tx := locales.In("zh-Hans")
 
 	tt := testpreview.NewTester(t, a.settingsView, 1180, 620)
-	a.settings.navigate(settingsCategoryIndexForTest("tools"))
+	a.settings.Navigate(settingsui.CategoryIndex("tools"))
 	tt.Frame()
 
 	cliTitle, ok := tt.Find(tx.KongCliTitle())
@@ -704,7 +700,7 @@ func TestSettingsDisclosureHoverBoundsAndToolsAlignment(t *testing.T) {
 				_ = f.Close()
 			}
 			// Also capture Agents with hover over "Show more CLIs"
-			a.settings.navigate(settingsCategoryIndexForTest("agents"))
+			a.settings.Navigate(settingsui.CategoryIndex("agents"))
 			tt.Frame()
 			if moreBtn, ok := tt.AccessByRole(ui.RoleButton, tx.CliRuntimesMoreShowFmt(5)); ok {
 				tt.Move(moreBtn.Bounds.X+moreBtn.Bounds.W/2, moreBtn.Bounds.Y+moreBtn.Bounds.H/2)
@@ -715,7 +711,7 @@ func TestSettingsDisclosureHoverBoundsAndToolsAlignment(t *testing.T) {
 				_ = f.Close()
 			}
 			// Also capture General with hover over Advanced
-			a.settings.navigate(settingsCategoryIndexForTest("general"))
+			a.settings.Navigate(settingsui.CategoryIndex("general"))
 			tt.Frame()
 			if advBtn, ok := tt.AccessByRole(ui.RoleButton, tx.SettingsAdvancedOptions()); ok {
 				tt.Move(advBtn.Bounds.X+advBtn.Bounds.W/2, advBtn.Bounds.Y+advBtn.Bounds.H/2)

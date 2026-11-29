@@ -294,8 +294,8 @@ func newDefaultScheduledTaskDraft(a *app, serverID string) scheduledTaskDraft {
 	rawProjID := ""
 	if len(projs) > 0 {
 		_, rawProjID = splitServerEntityID(projs[0].ID)
-		if a.settings.schedTasks.filterProjectID != "" {
-			fOwner, fRaw := splitServerEntityID(a.settings.schedTasks.filterProjectID)
+		if a.settingsDeferred.schedTasks.filterProjectID != "" {
+			fOwner, fRaw := splitServerEntityID(a.settingsDeferred.schedTasks.filterProjectID)
 			if normalizeServerID(fOwner) == sid && fRaw != "" {
 				rawProjID = fRaw
 			}
@@ -456,7 +456,7 @@ func (a *app) ensureScheduledTaskModelCatalogsAsync(serverID string) {
 
 func (a *app) openNewScheduledTaskEditor(serverID string) {
 	sid := normalizeServerID(serverID)
-	st := &a.settings.schedTasks
+	st := &a.settingsDeferred.schedTasks
 	st.editorUI.draft = newDefaultScheduledTaskDraft(a, sid)
 	st.closePicker()
 	st.editorUI.pickerScope = st.editorUI.draft.engine
@@ -472,7 +472,7 @@ func (a *app) openNewScheduledTaskEditor(serverID string) {
 
 func (a *app) openEditScheduledTaskEditor(serverID string, task agentproto.ScheduledTask) {
 	sid := normalizeServerID(serverID)
-	st := &a.settings.schedTasks
+	st := &a.settingsDeferred.schedTasks
 	st.editorUI.draft = scheduledTaskToDraft(sid, task)
 	st.closePicker()
 	st.editorUI.pickerScope = st.editorUI.draft.engine
@@ -487,7 +487,7 @@ func (a *app) openEditScheduledTaskEditor(serverID string, task agentproto.Sched
 }
 
 func (a *app) openScheduledTaskDeliveries(serverID string, task agentproto.ScheduledTask) {
-	st := &a.settings.schedTasks
+	st := &a.settingsDeferred.schedTasks
 	st.delivUI.deliveriesOpen = true
 	st.delivUI.deliveriesServerID = normalizeServerID(serverID)
 	st.delivUI.deliveriesTaskID = task.ID
@@ -512,7 +512,7 @@ func (a *app) openScheduledTaskDeliveries(serverID string, task agentproto.Sched
 }
 
 func (a *app) refreshDeliveriesFromDialog() {
-	st := &a.settings.schedTasks
+	st := &a.settingsDeferred.schedTasks
 	if !st.delivUI.deliveriesOpen {
 		return
 	}
@@ -541,7 +541,7 @@ func (a *app) refreshDeliveriesFromDialog() {
 func (a *app) scheduledTasksSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 	tx := a.tx(c)
 	target := a.effectiveSettingsTarget()
-	st := &a.settings.schedTasks
+	st := &a.settingsDeferred.schedTasks
 	if st.busyTaskKeys == nil {
 		st.busyTaskKeys = make(map[string]bool)
 	}
@@ -663,7 +663,7 @@ func (a *app) renderScheduledTaskRow(
 	timeZone string,
 	now time.Time,
 ) {
-	st := &a.settings.schedTasks
+	st := &a.settingsDeferred.schedTasks
 	taskKey := serverID + ":" + task.ID
 	busy := st.busyTaskKeys[taskKey]
 	isWebhook := task.Schedule.Type == agentproto.ScheduleTypeWebhook
@@ -726,7 +726,7 @@ func (a *app) renderScheduledTaskRow(
 					})
 					linkBtn.OnClick(func() {
 						a.bindActivePaneToSession(qualSessID)
-						a.settings.inWindowOpen = false
+						a.settings.Window.InWindowOpen = false
 						if a.winLifecycle.settingsWin != nil && !a.winLifecycle.settingsWin.IsDestroyed() {
 							a.winLifecycle.settingsWin.Close()
 						}

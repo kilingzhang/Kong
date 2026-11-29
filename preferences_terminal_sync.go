@@ -10,7 +10,6 @@ import (
 	"kong/internal/client/gateway"
 	"kong/internal/client/prefs"
 	"kong/internal/ui/kit"
-	"kong/locales"
 )
 
 func (a *app) favoriteModelsForServer(serverID string) []string {
@@ -215,18 +214,6 @@ func (a *app) setPreferredProjectScriptID(projectID, scriptID string) {
 	if a.persistSettings {
 		a.pushMeshProfileToGatewayAsync()
 	}
-}
-
-func languageSelectOptions(tx locales.Messages) []kit.SelectOption {
-	options := make([]kit.SelectOption, len(prefs.SupportedLanguages))
-	for i, opt := range prefs.SupportedLanguages {
-		label := opt.Autonym
-		if opt.Tag == "" {
-			label = tx.LanguageFollowSystem()
-		}
-		options[i] = kit.SelectOption{Value: opt.Tag, Label: label}
-	}
-	return options
 }
 
 // loadPreferences initializes pure in-memory preference defaults without reading

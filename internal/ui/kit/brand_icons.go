@@ -2,6 +2,7 @@ package kit
 
 import (
 	"fmt"
+	"strings"
 	"sync"
 
 	"github.com/egoist/mygo/ui"
@@ -36,4 +37,30 @@ func brandSVG(name string) *ui.SVG {
 // every available mark.
 func brandIcon(name string) IconRef {
 	return IconRef{SVG: brandSVG(name)}
+}
+
+// EngineBrandIcon returns the bundled brand IconRef for an AI engine identifier.
+func EngineBrandIcon(engine string) IconRef {
+	v := strings.ToLower(strings.TrimSpace(engine))
+	if v == "" {
+		v = "codex"
+	}
+	switch v {
+	case "antigravity":
+		return AntigravityBrandIcon
+	case "claudecode", "claude":
+		return ClaudeCodeBrandIcon
+	case "pi":
+		return PiBrandIcon
+	case "opencode":
+		return OpenCodeBrandIcon
+	case "cursor":
+		return CursorBrandIcon
+	case "grok":
+		return GrokBrandIcon
+	case "kimi":
+		return KimiBrandIcon
+	default:
+		return CodexBrandIcon
+	}
 }

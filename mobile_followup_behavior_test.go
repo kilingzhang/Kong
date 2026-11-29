@@ -10,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/ui/kit"
+	settingsui "kong/internal/ui/settings"
 )
 
 func TestFollowUpBehaviorPreferenceAndKeyboardShortcuts(t *testing.T) {
@@ -135,13 +136,13 @@ func TestMobileSendLongPressFollowUpChoiceAndSettings(t *testing.T) {
 	}
 
 	// Verify Sessions settings renders the follow-up behavior choices and toggles preference.
-	a.settings.selected = settingsCategoryIndex("sessions")
-	a.settings.subpage = ""
+	a.settings.Nav.Selected = settingsui.CategoryIndex("sessions")
+	a.settings.Nav.Subpage = ""
 	ttSet := ui.NewTesterWith(func(c *ui.Context) {
 		p := a.themePalette(c.Theme().Dark, kit.Colors(c.Theme().Dark))
 		ui.Scroll(c.Key("test-ws-settings")).Fill().Children(func() {
 			ui.Column(c).FillWidth().Padding(16).Children(func() {
-				a.sessionsSettings(c, p, p.SurfaceRaised)
+				a.settings.RenderBody(c, p, p.SurfaceRaised)
 			})
 		})
 	}, 393, 852, ui.TesterOptions{Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}, Dark: true})

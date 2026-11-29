@@ -389,7 +389,7 @@ func (a *app) renderCLIRuntimeRowCore(c *ui.Context, p kit.Palette, spec cliRunt
 				}
 				if opts.summaryMode && opts.allowManageWhenUninstalled && opts.subpage != "" {
 					kit.SettingsButton(c, spec.keyPrefix+"-manage", p, tx.AgentsManageAction()).
-						OnClick(func() { a.settings.navigateSubpage(opts.subpage) })
+						OnClick(func() { a.settings.NavigateSubpage(opts.subpage) })
 				}
 				return
 			}
@@ -417,7 +417,7 @@ func (a *app) renderCLIRuntimeRowCore(c *ui.Context, p kit.Palette, spec cliRunt
 			if opts.summaryMode {
 				if opts.subpage != "" {
 					kit.SettingsButton(c, spec.keyPrefix+"-manage", p, tx.AgentsManageAction()).
-						OnClick(func() { a.settings.navigateSubpage(opts.subpage) })
+						OnClick(func() { a.settings.NavigateSubpage(opts.subpage) })
 				}
 			} else if st.CanRemoveManaged || st.CanRemove {
 				btn := kit.SettingsDangerButton(c, spec.keyPrefix+"-uninstall", p, tx.CodexBinUninstallAction()).

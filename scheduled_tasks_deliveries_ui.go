@@ -192,7 +192,7 @@ func filterWebhookDeliveries(
 }
 
 func (a *app) deleteDeliveriesFromDialog(in agentproto.ScheduledTaskDeleteWebhookDeliveriesInput) {
-	st := &a.settings.schedTasks
+	st := &a.settingsDeferred.schedTasks
 	if st.delivUI.deliveriesDeleting || !st.delivUI.deliveriesOpen {
 		return
 	}
@@ -260,7 +260,7 @@ func (a *app) scheduledTaskDeliveriesDialog(c *ui.Context, p kit.Palette) {
 	tx := a.tx(c)
 	t := c.Theme()
 	_, _, cardColor, searchBg, _, _, _, popupColor := kit.SettingsSurfacesFor(t)
-	st := &a.settings.schedTasks
+	st := &a.settingsDeferred.schedTasks
 
 	closeDialog := func() {
 		st.delivUI.deliveriesOpen = false
@@ -400,7 +400,7 @@ type deliveriesFilterBarArgs struct {
 func (a *app) renderDeliveriesFilterBar(c *ui.Context, args deliveriesFilterBarArgs) {
 	t, p, tx, cardColor, searchBg, counts, queryMatchCount, filteredCount :=
 		args.t, args.p, args.tx, args.cardColor, args.searchBg, args.counts, args.queryMatchCount, args.filteredCount
-	st := &a.settings.schedTasks
+	st := &a.settingsDeferred.schedTasks
 	fieldBg := searchBg
 	borderCol := t.Text.Alpha(.16)
 	if !t.Dark {
@@ -557,7 +557,7 @@ func (a *app) renderDeliveriesFilterBar(c *ui.Context, args deliveriesFilterBarA
 }
 
 func (a *app) renderDeliveryDetailView(c *ui.Context, p kit.Palette, tx locales.Messages, cardColor ui.Color, now time.Time) {
-	st := &a.settings.schedTasks
+	st := &a.settingsDeferred.schedTasks
 	if st.delivUI.selectedDeliveryErr != "" {
 		ui.Text(c, st.delivUI.selectedDeliveryErr).FontSize(12).TextColor(p.Danger).Selectable()
 		return
@@ -631,7 +631,7 @@ func (a *app) renderDeliveriesListView(
 	filtered []agentproto.ScheduledTaskWebhookDeliverySummary,
 	now time.Time,
 ) {
-	st := &a.settings.schedTasks
+	st := &a.settingsDeferred.schedTasks
 	if st.delivUI.deliveriesErr != "" {
 		ui.Text(c, st.delivUI.deliveriesErr).FontSize(12).TextColor(p.Danger).Selectable()
 		return

@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	settingsui "kong/internal/ui/settings"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -24,24 +25,23 @@ func (a *app) openSettings() {
 	a.refreshCodexBinaryStatusAsync()
 	a.refreshAntigravityBinaryStatusAsync()
 	if !a.isDesktopPlatform() {
-		s := &a.settings
 		if a.viewport.IsCompactOrShort() {
-			s.showCategories = true
+			a.settings.Nav.ShowCategories = true
 		} else {
-			s.showCategories = false
+			a.settings.Nav.ShowCategories = false
 		}
-		s.inWindowOpen = true
+		a.settings.Window.InWindowOpen = true
 		a.invalidateAllWindows()
 		return
 	}
 	if a.winLifecycle.settingsWin != nil && !a.winLifecycle.settingsWin.IsDestroyed() {
-		if a.mainWindowFullScreen() && !a.settings.onFullScreenSpace {
+		if a.mainWindowFullScreen() && !a.settings.Window.OnFullScreenSpace {
 			// Recreate the window on the active Space.
 			a.winLifecycle.settingsWin.Close()
 		} else {
 			a.winLifecycle.settingsWin.Show()
 			a.winLifecycle.settingsWin.Focus()
-			if a.settings.selected >= 0 && a.settings.selected < len(settingsCategories) && settingsCategories[a.settings.selected].id == "devices" {
+			if a.settings.Nav.Selected >= 0 && a.settings.Nav.Selected < len(settingsui.Categories) && settingsui.Categories[a.settings.Nav.Selected].ID == "devices" {
 				a.ensureRemoteHostStatus(true)
 			}
 			return
@@ -49,10 +49,10 @@ func (a *app) openSettings() {
 	}
 	w := mygo.NewWindow(a.settingsWindowOptions())
 	a.winLifecycle.settingsWin = w
-	a.settings.onFullScreenSpace = a.mainWindowFullScreen()
+	a.settings.Window.OnFullScreenSpace = a.mainWindowFullScreen()
 	a.syncSettingsFullScreenSpace()
 	a.refreshNotificationPermission()
-	if a.settings.selected >= 0 && a.settings.selected < len(settingsCategories) && settingsCategories[a.settings.selected].id == "devices" {
+	if a.settings.Nav.Selected >= 0 && a.settings.Nav.Selected < len(settingsui.Categories) && settingsui.Categories[a.settings.Nav.Selected].ID == "devices" {
 		a.ensureRemoteHostStatus(true)
 	}
 	if a.metalHUDWanted() {
@@ -62,14 +62,14 @@ func (a *app) openSettings() {
 		a.cancelShortcutRecording()
 		if a.winLifecycle.settingsWin == w {
 			a.winLifecycle.settingsWin = nil
-			a.settings.onFullScreenSpace = false
+			a.settings.Window.OnFullScreenSpace = false
 		}
 	})
 	w.OnFocus(func() {
-		if a.winLifecycle.settingsWin != w || a.settings.selected < 0 || a.settings.selected >= len(settingsCategories) {
+		if a.winLifecycle.settingsWin != w || a.settings.Nav.Selected < 0 || a.settings.Nav.Selected >= len(settingsui.Categories) {
 			return
 		}
-		switch settingsCategories[a.settings.selected].id {
+		switch settingsui.Categories[a.settings.Nav.Selected].ID {
 		case "general":
 			a.refreshNotificationPermission()
 		case "devices":
@@ -80,7 +80,7 @@ func (a *app) openSettings() {
 }
 
 func (a *app) renderPlatformSettings(c *ui.Context, p kit.Palette) {
-	if a.settings.inWindowOpen {
+	if a.settings.Window.InWindowOpen {
 		a.renderInWindowSettings(c, p)
 	}
 }

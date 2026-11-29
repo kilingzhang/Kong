@@ -746,7 +746,7 @@ func (a *app) renderFullSidebarSessionRow(c *ui.Context, row ui.Element, rc *sid
 			}
 			brandCol := sidebarEngineBrandColor(effEngine, t.Dark, sideTones.Meta, active || rowHovered, false)
 			ui.Box(c).Size(pinW, metaLineH).Center().Shrink(0).Children(func() {
-				engineBrandIcon(effEngine).DrawView(c, 13.5, brandCol, 0, false).
+				kit.EngineBrandIcon(effEngine).DrawView(c, 13.5, brandCol, 0, false).
 					Label(engineLabel).Tooltip(engineLabel).Translate(0, 0.25)
 			})
 		})

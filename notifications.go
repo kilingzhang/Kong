@@ -6,133 +6,13 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/client/prefs"
 	"kong/internal/notices"
-	"kong/locales"
 	"runtime"
 	"strings"
 	"sync"
 	"time"
 
 	"kong/internal/pathfmt"
-	"kong/internal/ui/kit"
 )
-
-func notificationSoundOptions(tx locales.Messages) []kit.SelectOption {
-	return []kit.SelectOption{
-		{Value: "Attention", Label: tx.NotifSoundAttention()},
-		{Value: "Warning", Label: tx.NotifSoundWarning()},
-		{Value: "Error", Label: tx.NotifSoundError()},
-		{Value: "Success", Label: tx.NotifSoundSuccess()},
-		{Value: "Ready", Label: tx.NotifSoundReady()},
-		{Value: "Loading", Label: tx.NotifSoundLoading()},
-		{Value: "Tap", Label: tx.NotifSoundTap()},
-	}
-}
-
-func notificationSoundLabel(tx locales.Messages, name string) string {
-	for _, option := range notificationSoundOptions(tx) {
-		if option.Value == name {
-			return option.Label
-		}
-	}
-	if name == "" {
-		return tx.NotifSoundAttention()
-	}
-	return name
-}
-
-func notificationStatusSummary(tx locales.Messages, n prefs.NotificationPreferences, s *prefs.StatusNotificationPreferences) []string {
-	if s == nil || !s.Enabled {
-		return nil
-	}
-	var summary []string
-	if n.Tabs && s.Tabs {
-		summary = append(summary, tx.NotifSummaryTabs())
-	}
-	if n.System && s.System {
-		summary = append(summary, tx.NotifSummaryNotifications())
-	}
-	if runtime.GOOS == "darwin" && n.Dock && s.Dock {
-		summary = append(summary, tx.NotifSummaryDockBadge())
-	}
-	if runtime.GOOS == "darwin" && n.SoundEnabled(s) {
-		summary = append(summary, tx.NotifSummarySound(notificationSoundLabel(tx, s.SoundName)))
-	}
-	return summary
-}
-
-func notificationSoundPreviewButton(c *ui.Context, p kit.Palette, key, label, accessibility string, disabled bool) ui.Element {
-	t := c.Theme()
-	_, _, _, _, _, _, segmentColor, _ := kit.SettingsSurfacesFor(t)
-	foreground := p.Text
-	if disabled {
-		foreground = p.Muted.Alpha(.45)
-	}
-	h := kit.WorkspaceControlSize(c, 26)
-	r := float32(7)
-	if kit.UsesTouchControls(c) {
-		h = max(h, 38)
-		r = 9
-	}
-	b := ui.ButtonBase(c.Key(key)).Label(accessibility).Height(h).Padding(0, 10).Radius(r).
-		Gap(6).Center().Shrink(0).Disabled(disabled)
-	b.Background(kit.SettingsButtonFill(t, segmentColor, kit.TouchHover(c, b), b.Pressed())).Border(1, t.Text.Alpha(.12))
-	kit.ApplyTouchPressScale(c, b, 0.95, c.Preferences().ReduceMotion)
-	if b.Clicked() {
-		kit.PlayTouchHapticSelection(c)
-	}
-	b.Children(func() {
-		kit.PlayIcon.StandardView(c, foreground)
-		ui.Text(c, label).FontSize(12.5).SingleLine().TextColor(foreground)
-	})
-	return b
-}
-
-func notificationPositionLabel(tx locales.Messages, index int) string {
-	switch max(0, min(5, index)) {
-	case 0:
-		return tx.NotifPosTopLeft()
-	case 1:
-		return tx.NotifPosTopCenter()
-	case 2:
-		return tx.NotifPosTopRight()
-	case 3:
-		return tx.NotifPosBottomLeft()
-	case 4:
-		return tx.NotifPosBottomCenter()
-	default:
-		return tx.NotifPosBottomRight()
-	}
-}
-
-func notifStatusTitle(tx locales.Messages, name string) string {
-	switch name {
-	case "working":
-		return tx.NotifStatusWorking()
-	case "blocked":
-		return tx.NotifStatusBlocked()
-	case "error":
-		return tx.NotifStatusError()
-	case "done":
-		return tx.NotifStatusDone()
-	default:
-		return name
-	}
-}
-
-func notifStatusDesc(tx locales.Messages, name string) string {
-	switch name {
-	case "working":
-		return tx.NotifStatusWorkingDesc()
-	case "blocked":
-		return tx.NotifStatusBlockedDesc()
-	case "error":
-		return tx.NotifStatusErrorDesc()
-	case "done":
-		return tx.NotifStatusDoneDesc()
-	default:
-		return ""
-	}
-}
 
 // ActivityEvent is the common input for process, agent and terminal activity.
 // Runtime producers must deliver actual activity instead of inferring it from UI state.
@@ -164,26 +44,6 @@ type notificationRuntime struct {
 	pendingReveal          bool
 	permission, problem    string
 	permissionErr          error
-}
-
-func notifPermissionText(tx locales.Messages, state string, err error) string {
-	if err != nil {
-		return tx.NotifPermCheckError(err.Error())
-	}
-	switch state {
-	case "authorized":
-		return tx.NotifPermAuthorized()
-	case "denied":
-		return tx.NotifPermDenied()
-	case "not-determined":
-		return tx.NotifPermNotDetermined()
-	case "unknown":
-		return tx.NotifPermUnknown()
-	case "":
-		return tx.NotifPermUnchecked()
-	default:
-		return state
-	}
 }
 
 func (a *app) notificationService() (notices.Service, error) {
@@ -233,10 +93,6 @@ func notificationPermissionDenied(err error) bool {
 	message := strings.ToLower(err.Error())
 	return strings.Contains(message, "does not allow notifications") ||
 		strings.Contains(message, "notifications are not allowed")
-}
-
-func notificationPermissionMissing(state string) bool {
-	return state == "denied" || state == "not-determined"
 }
 
 func (a *app) previewNotificationSoundWith(c *ui.Context, n *prefs.NotificationPreferences, name string) {

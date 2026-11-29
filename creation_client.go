@@ -10,6 +10,7 @@ import (
 	"io"
 	"kong/internal/agentproto"
 	"kong/internal/kongproto"
+	settingsui "kong/internal/ui/settings"
 	"os"
 	"path/filepath"
 	"strings"
@@ -454,7 +455,7 @@ func (a *app) revealCreationError(errMsg string) {
 		Body:   errMsg,
 		Status: "danger",
 	})
-	a.settings.navigate(creationCategoryIndex())
+	a.settings.Navigate(creationCategoryIndex())
 	if a.winLifecycle.runtimeReady {
 		a.openSettings()
 	}
@@ -535,12 +536,12 @@ func (a *app) hasCreationProject() bool {
 }
 
 func creationCategoryIndex() int {
-	return settingsCategoryIndex("advanced")
+	return settingsui.CategoryIndex("advanced")
 }
 
 func (a *app) openCreativeWorkshop() {
-	a.settings.navigate(creationCategoryIndex())
-	a.settings.navigateSubpage("creative_workshop")
+	a.settings.Navigate(creationCategoryIndex())
+	a.settings.NavigateSubpage("creative_workshop")
 	if a.winLifecycle.runtimeReady {
 		a.openSettings()
 	}

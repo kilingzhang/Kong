@@ -11,6 +11,7 @@ import (
 	"image/png"
 	"kong/internal/agentproto"
 	"kong/internal/client/prefs"
+	settingsui "kong/internal/ui/settings"
 	"os"
 	"path/filepath"
 	"strings"
@@ -515,8 +516,8 @@ func TestUpdaterShortcutsMenusAndTray(t *testing.T) {
 	}
 
 	// Verify status and set_channel shortcuts open Settings General -> Updates.
-	if !a.executeShortcut("client.update.set_channel") || a.settings.selected != settingsCategoryIndex("general") || a.settings.subpage != "updates" {
-		t.Fatalf("set_channel shortcut did not navigate to updates subpage: selected=%d subpage=%q", a.settings.selected, a.settings.subpage)
+	if !a.executeShortcut("client.update.set_channel") || a.settings.Nav.Selected != settingsui.CategoryIndex("general") || a.settings.Nav.Subpage != "updates" {
+		t.Fatalf("set_channel shortcut did not navigate to updates subpage: selected=%d subpage=%q", a.settings.Nav.Selected, a.settings.Nav.Subpage)
 	}
 }
 
@@ -537,15 +538,15 @@ func TestUpdaterSettingsUIAndPillAnimations(t *testing.T) {
 		a.subsystems.updater.backend = fb
 
 		// Search matches auto-update and 自动更新 in both locales.
-		generalIdx := settingsCategoryIndex("general")
-		st := newSettingsState()
-		st.query = "auto-update"
-		if !st.matches(settingsCategories[generalIdx], a.msg()) {
+		generalIdx := settingsui.CategoryIndex("general")
+		st := settingsui.New(nil)
+		st.Nav.Query = "auto-update"
+		if !st.Matches(settingsui.Categories[generalIdx], a.msg()) {
 			t.Fatal("expected settings search 'auto-update' to match General category")
 		}
 		a.prefs.Interface.Language = "zh-Hans"
-		st.query = "自动更新"
-		if !st.matches(settingsCategories[generalIdx], a.msg()) {
+		st.Nav.Query = "自动更新"
+		if !st.Matches(settingsui.Categories[generalIdx], a.msg()) {
 			t.Fatal("expected zh-Hans search '自动更新' to match General category")
 		}
 		a.prefs.Interface.Language = "en"
@@ -830,8 +831,8 @@ func TestUpdaterSettingsUIAndPillAnimations(t *testing.T) {
 
 				// Clicking while downloading opens Settings -> updates without cancelling install.
 				tt.ClickAt(dlBtn.Bounds.X+dlBtn.Bounds.W/2, dlBtn.Bounds.Y+dlBtn.Bounds.H/2)
-				if a.subsystems.updater.phase != updatePhaseDownloading || a.settings.subpage != "updates" {
-					t.Fatalf("expected click during download to open updates settings without cancelling: phase=%v subpage=%q", a.subsystems.updater.phase, a.settings.subpage)
+				if a.subsystems.updater.phase != updatePhaseDownloading || a.settings.Nav.Subpage != "updates" {
+					t.Fatalf("expected click during download to open updates settings without cancelling: phase=%v subpage=%q", a.subsystems.updater.phase, a.settings.Nav.Subpage)
 				}
 
 				// Live locale switch to zh-Hans updates label while downloading.

@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"kong/internal/client/prefs"
+	settingsui "kong/internal/ui/settings"
 	"os"
 	"path/filepath"
 	"slices"
@@ -54,11 +55,11 @@ func TestLanguageDefaultsNormalizationAndPersistence(t *testing.T) {
 		}
 	}
 
-	enOpts := languageSelectOptions(locales.In("en"))
+	enOpts := settingsui.LanguageSelectOptions(locales.In("en"))
 	if len(enOpts) != 3 || enOpts[0] != (kit.SelectOption{Value: "", Label: "Follow System"}) || enOpts[1] != (kit.SelectOption{Value: "en", Label: "English"}) || enOpts[2] != (kit.SelectOption{Value: "zh-Hans", Label: "简体中文"}) {
 		t.Fatalf("unexpected en languageSelectOptions: %+v", enOpts)
 	}
-	zhOpts := languageSelectOptions(locales.In("zh-Hans"))
+	zhOpts := settingsui.LanguageSelectOptions(locales.In("zh-Hans"))
 	if len(zhOpts) != 3 || zhOpts[0] != (kit.SelectOption{Value: "", Label: "跟随系统"}) || zhOpts[1] != (kit.SelectOption{Value: "en", Label: "English"}) || zhOpts[2] != (kit.SelectOption{Value: "zh-Hans", Label: "简体中文"}) {
 		t.Fatalf("unexpected zh-Hans languageSelectOptions: %+v", zhOpts)
 	}
@@ -236,8 +237,8 @@ func TestSettingsBilingualSearchAndShortcutLocalization(t *testing.T) {
 	tt.Key(ui.Super, ui.KeyA)
 	tt.Key(0, ui.KeyBackspace)
 	tt.Frame()
-	a.settings.navigate(settingsCategoryIndex("general"))
-	a.settings.navigateSubpage("shortcuts")
+	a.settings.Navigate(settingsui.CategoryIndex("general"))
+	a.settings.NavigateSubpage("shortcuts")
 	tt.Frame()
 	if !tt.HasText("切换侧栏") {
 		t.Fatal("expected Chinese shortcut title '切换侧栏' in Shortcuts settings")
@@ -290,7 +291,7 @@ func TestLiveRetranslationOfPermissionErrorAndPreviewToast(t *testing.T) {
 	a.prefs.Notifications.Position = 0
 	a.subsystems.notices.mu.Lock()
 	a.subsystems.notices.previewPos = 0
-	a.subsystems.notices.toast = &ActivityEvent{ID: "notif-pos-preview", Title: a.msg().NotifPreviewTitle(), Body: notificationPositionLabel(a.msg(), 0), Status: "info"}
+	a.subsystems.notices.toast = &ActivityEvent{ID: "notif-pos-preview", Title: a.msg().NotifPreviewTitle(), Body: settingsui.NotificationPositionLabel(a.msg(), 0), Status: "info"}
 	a.subsystems.notices.until = time.Now().Add(4 * time.Second)
 	a.subsystems.notices.mu.Unlock()
 	ttMain.Frame()
@@ -311,21 +312,6 @@ func TestLiveRetranslationOfPermissionErrorAndPreviewToast(t *testing.T) {
 	if !ttMain.HasText("通知预览") || !ttMain.HasText("左上角") {
 		t.Fatal("preview toast did not re-translate live to Chinese")
 	}
-
-	// Verify all permission status variants & check error formatting.
-	txZh := locales.In("zh-Hans")
-	if got := notifPermissionText(txZh, "denied", nil); got != "已拒绝" {
-		t.Fatalf("denied=%q", got)
-	}
-	if got := notifPermissionText(txZh, "not-determined", nil); got != "尚未请求" {
-		t.Fatalf("not-determined=%q", got)
-	}
-	if got := notifPermissionText(txZh, "unknown", nil); got != "未知" {
-		t.Fatalf("unknown=%q", got)
-	}
-	if got := notifPermissionText(txZh, "", errors.New("boom")); got != "检查失败：boom" {
-		t.Fatalf("check error=%q", got)
-	}
 }
 
 func TestShortcutConflictShowsLocalizedActionTitle(t *testing.T) {
@@ -334,8 +320,8 @@ func TestShortcutConflictShowsLocalizedActionTitle(t *testing.T) {
 	a.prefs.Shortcuts.Set("client.sidebar.toggle", "cmd+shift+k")
 	a.subsystems.shortcuts.query = "cmd+shift+k"
 
-	a.settings.navigate(settingsCategoryIndex("general"))
-	a.settings.navigateSubpage("shortcuts")
+	a.settings.Navigate(settingsui.CategoryIndex("general"))
+	a.settings.NavigateSubpage("shortcuts")
 	tt := testpreview.NewTester(t, a.settingsView, 893, 572)
 	if !tt.HasText("Conflicts with Toggle Sidebar; the higher priority binding takes precedence. Unavailable actions do not run.") {
 		t.Fatal("expected conflict text with localized English action title 'Toggle Sidebar'")
@@ -372,10 +358,10 @@ func TestMultiLanguageNarrowWindowLayout(t *testing.T) {
 
 			ttSettings := testpreview.NewTester(t, a.settingsView, 760, 520)
 			for _, id := range []string{"general", "appearance", "agents", "sessions", "scheduled_tasks", "tools", "devices", "advanced"} {
-				a.settings.navigate(settingsCategoryIndex(id))
+				a.settings.Navigate(settingsui.CategoryIndex(id))
 				ttSettings.Frame()
 			}
-			a.settings.navigate(settingsCategoryIndex("general"))
+			a.settings.Navigate(settingsui.CategoryIndex("general"))
 			ttSettings.Frame()
 			tx := locales.In(lang)
 			info, ok := ttSettings.AccessByRole(ui.RolePopUpButton, tx.LanguageLabel())
@@ -384,7 +370,7 @@ func TestMultiLanguageNarrowWindowLayout(t *testing.T) {
 			}
 			ttSettings.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
 			ttSettings.Frame()
-			for _, opt := range languageSelectOptions(tx) {
+			for _, opt := range settingsui.LanguageSelectOptions(tx) {
 				rect, ok := ttSettings.Find(opt.Label)
 				if !ok || rect.W <= 0 || rect.H <= 0 || rect.X+rect.W > 760 {
 					t.Fatalf("language select option %q clipped or missing in narrow window (%s): ok=%v rect=%+v", opt.Label, lang, ok, rect)

@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/client/prefs"
 	"kong/internal/kongproto"
+	settingsui "kong/internal/ui/settings"
 	"math"
 	"os"
 	"strings"
@@ -246,9 +247,9 @@ func (a *app) hasVisibleUpdateSurface() bool {
 	// the user cannot see it.
 	if a.winLifecycle.settingsWin != nil && !a.winLifecycle.settingsWin.IsDestroyed() && mygo.FocusedWindow() == a.winLifecycle.settingsWin {
 		return a.effectiveSettingsTarget() == localServerID &&
-			a.settings.selected >= 0 && a.settings.selected < len(settingsCategories) &&
-			settingsCategories[a.settings.selected].id == "general" &&
-			(a.settings.subpage == "" || a.settings.subpage == "updates")
+			a.settings.Nav.Selected >= 0 && a.settings.Nav.Selected < len(settingsui.Categories) &&
+			settingsui.Categories[a.settings.Nav.Selected].ID == "general" &&
+			(a.settings.Nav.Subpage == "" || a.settings.Nav.Subpage == "updates")
 	}
 	return a.win != nil && !a.win.IsDestroyed() && a.win.IsVisible()
 }
@@ -267,8 +268,8 @@ func (a *app) openUpdateSettings() {
 	a.backgrounded = false
 	a.updateDockVisibility()
 	a.selectSettingsTargetDevice(localServerID)
-	a.settings.navigate(settingsCategoryIndex("general"))
-	a.settings.navigateSubpage("updates")
+	a.settings.Navigate(settingsui.CategoryIndex("general"))
+	a.settings.NavigateSubpage("updates")
 	a.shortcutSettingsDidNavigate()
 	if a.winLifecycle.runtimeReady {
 		a.openSettings()

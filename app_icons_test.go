@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"kong/internal/client/prefs"
+	settingsui "kong/internal/ui/settings"
 )
 
 import (
@@ -139,7 +140,7 @@ func TestAppIconInteractionAndMotionOff(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.settings.navigate(settingsCategoryIndex("general"))
+	a.settings.Navigate(settingsui.CategoryIndex("general"))
 	tt := testpreview.NewTester(t, a.settingsView, 893, 1800)
 
 	for _, retired := range []string{"Bright", "Twilight"} {
@@ -234,7 +235,7 @@ func TestAppIconSettingsAndTrayHeadlessSnapshots(t *testing.T) {
 			a.prefs.Interface.IconLocation = tc.iconLocation
 		}
 		a.motion = tc.motion
-		a.settings.navigate(settingsCategoryIndex("general"))
+		a.settings.Navigate(settingsui.CategoryIndex("general"))
 		tt := testpreview.NewTester(t, a.settingsView, tc.width, 572)
 		tt.SetDark(tc.dark)
 		tt.SetPreferences(ui.Preferences{ReduceMotion: tc.reduce})

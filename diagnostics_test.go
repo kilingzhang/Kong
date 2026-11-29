@@ -7,6 +7,7 @@ import (
 	"kong/internal/kongrpc"
 	"kong/internal/redact"
 	"kong/internal/ui/kit"
+	settingsui "kong/internal/ui/settings"
 )
 
 import (
@@ -239,8 +240,8 @@ func TestDiagnosticLoggingGateCollectionAndBundleExport(t *testing.T) {
 	// Render both main view and Logs & Diagnostics settings while diagnostic logging is OFF:
 	// zero diagnostic files may be created.
 	ttMain := newTester(t, a)
-	a.settings.navigate(logsCategoryIndex())
-	a.settings.navigateSubpage("system_advanced")
+	a.settings.Navigate(logsCategoryIndex())
+	a.settings.NavigateSubpage("system_advanced")
 	ttSettings := testpreview.NewTester(t, a.settingsView, 900, 900)
 	ttMain.Frame()
 	ttSettings.Frame()
@@ -698,8 +699,8 @@ func TestSessionContextMenuCopySessionIDAcrossAllSurfaces(t *testing.T) {
 	a.setLanguage("zh-Hans")
 	tt.Frame()
 	archiveSettingsTester := testpreview.NewTester(t, a.settingsView, 900, 580)
-	a.settings.navigate(settingsCategoryIndexForTest("sessions"))
-	a.settings.navigateSubpage("archive")
+	a.settings.Navigate(settingsui.CategoryIndex("sessions"))
+	a.settings.NavigateSubpage("archive")
 	archiveSettingsTester.Frame()
 	archivedRow, ok := archiveSettingsTester.Find("Archived Session")
 	if !ok {
@@ -774,7 +775,7 @@ func TestDiagnosticsAndSessionCopyRenderArtifacts(t *testing.T) {
 	a.server.cfg.StateDir = tmp
 	defer a.closeDiagnostics()
 
-	a.settings.navigate(logsCategoryIndex())
+	a.settings.Navigate(logsCategoryIndex())
 	ttDev := testpreview.NewTester(t, a.settingsView, 900, 580)
 	ttDev.Scroll(500, 300, 0, 500)
 	savePNG("developer-diagnostics-off-en", ttDev)

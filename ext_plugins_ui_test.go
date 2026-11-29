@@ -661,7 +661,7 @@ func TestArtideckSettingsShowRuntimeAndUpdateStatus(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	tt := testpreview.NewTester(t, a.settingsView, 960, 1680)
 	click(t, tt, "Plugins & Tools")
-	a.settings.navigateSubpage("plugin_artideck")
+	a.settings.NavigateSubpage("plugin_artideck")
 	setStatus := func(state, detail string) {
 		t.Helper()
 		ext := kongrpc.ExtensionStatusInfo{

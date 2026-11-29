@@ -4,6 +4,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
+	settingsui "kong/internal/ui/settings"
 	"kong/locales"
 	"path/filepath"
 	"runtime"
@@ -301,8 +302,8 @@ func (a *app) collectQuickPaletteCommands(c *ui.Context, pc paletteBuildCtx) []p
 		a.openSettings()
 	})
 	addCmd("cmd-typography", tx.PaletteCmdCustomizeTypography(), "", func() {
-		a.settings.navigate(settingsCategoryIndex("appearance"))
-		a.settings.navigateSubpage("appearance_advanced")
+		a.settings.Navigate(settingsui.CategoryIndex("appearance"))
+		a.settings.NavigateSubpage("appearance_advanced")
 		a.openSettings()
 	})
 	addCmd("cmd-font-increase", tx.PaletteCmdIncreaseFont(), a.shortcutDisplayFor("client.font.increase"), func() {

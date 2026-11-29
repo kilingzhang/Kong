@@ -66,7 +66,7 @@ func TestPromptSuggestionExperimentalSettings(t *testing.T) {
 	tt.SetDark(false)
 	tt.SetVibrancy(false)
 	click(t, tt, "Sessions")
-	a.settings.navigateSubpage("sessions_advanced")
+	a.settings.NavigateSubpage("sessions_advanced")
 	tt.Frame()
 
 	if !tt.HasText("Session behavior") || !tt.HasText("Prompt suggestions") {
@@ -108,7 +108,7 @@ func TestPromptSuggestionExperimentalSettings(t *testing.T) {
 
 	// Search keyword matching in both languages.
 	a.prefs.Interface.Language = "en"
-	a.settings.navigate(0)
+	a.settings.Navigate(0)
 	tt.Frame()
 	click(t, tt, "Search Settings")
 	tt.Type("prompt suggestion")
@@ -359,7 +359,7 @@ func TestMinimalStreamExperimentalSettings(t *testing.T) {
 	tt.SetDark(false)
 	tt.SetVibrancy(false)
 	click(t, tt, "Sessions")
-	a.settings.navigateSubpage("sessions_advanced")
+	a.settings.NavigateSubpage("sessions_advanced")
 	tt.Frame()
 	tt.Scroll(500, 400, 0, 500)
 	tt.Frame()
@@ -395,7 +395,7 @@ func TestMinimalStreamExperimentalSettings(t *testing.T) {
 
 	// Search keyword matching in both languages.
 	a.prefs.Interface.Language = "en"
-	a.settings.navigate(0)
+	a.settings.Navigate(0)
 	tt.Frame()
 	click(t, tt, "Search Settings")
 	tt.Type("minimal stream")

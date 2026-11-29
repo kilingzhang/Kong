@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
+	settingsui "kong/internal/ui/settings"
 	"strings"
 	"testing"
 	"time"
@@ -179,20 +180,20 @@ func BenchmarkDesktopMultiSplitChatAndGitGlass(b *testing.B) {
 
 func BenchmarkDesktopSettingsThemesScroll(b *testing.B) {
 	a, _, _, _, _ := seedDesktopFPSApp(b, 20, 2, 0)
-	a.settings.selected = settingsCategoryIndex("appearance")
+	a.settings.Nav.Selected = settingsui.CategoryIndex("appearance")
 	prefs := ui.Preferences{Pointer: ui.PointerFine, NoHover: false, ReduceMotion: false}
 	tt := ui.NewTesterWith(a.settingsView, 920, 680, ui.TesterOptions{Preferences: prefs, Dark: true})
 	tt.SetScale(2)
 	tt.Frame()
 	tt.Frame()
-	maxY := a.settings.detailScroll.MaxY
+	maxY := a.settings.Nav.DetailScroll.MaxY
 	if maxY < 100 {
 		b.Fatalf("expected scrollable appearance settings, got maxY=%.1f", maxY)
 	}
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		a.settings.detailScroll.Y = float32((i*37)%int(maxY-20)) + 10
+		a.settings.Nav.DetailScroll.Y = float32((i*37)%int(maxY-20)) + 10
 		tt.Advance(8 * time.Millisecond)
 		tt.Frame()
 	}
@@ -214,21 +215,21 @@ func BenchmarkDesktopSettingsArchive150Scroll(b *testing.B) {
 	}
 	a.agent.index.ArchivedSessions = archived
 	a.markArchivedSessionsStale(localServerID, true)
-	a.settings.navigate(settingsCategoryIndex("sessions"))
-	a.settings.navigateSubpage("archive")
+	a.settings.Navigate(settingsui.CategoryIndex("sessions"))
+	a.settings.NavigateSubpage("archive")
 	prefs := ui.Preferences{Pointer: ui.PointerFine, NoHover: false, ReduceMotion: false}
 	tt := ui.NewTesterWith(a.settingsView, 920, 680, ui.TesterOptions{Preferences: prefs, Dark: true})
 	tt.SetScale(2)
 	tt.Frame()
 	tt.Frame()
-	maxY := a.settings.detailScroll.MaxY
+	maxY := a.settings.Nav.DetailScroll.MaxY
 	if maxY < 200 {
 		b.Fatalf("expected scrollable archive settings, got maxY=%.1f", maxY)
 	}
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		a.settings.detailScroll.Y = float32((i*47)%int(maxY-20)) + 10
+		a.settings.Nav.DetailScroll.Y = float32((i*47)%int(maxY-20)) + 10
 		tt.Advance(8 * time.Millisecond)
 		tt.Frame()
 	}
@@ -236,20 +237,20 @@ func BenchmarkDesktopSettingsArchive150Scroll(b *testing.B) {
 
 func BenchmarkDesktopSettingsShortcutsScroll(b *testing.B) {
 	a, _, _, _, _ := seedDesktopFPSApp(b, 10, 2, 0)
-	a.settings.selected = settingsCategoryIndex("shortcuts")
+	a.settings.Nav.Selected = settingsui.CategoryIndex("shortcuts")
 	prefs := ui.Preferences{Pointer: ui.PointerFine, NoHover: false, ReduceMotion: false}
 	tt := ui.NewTesterWith(a.settingsView, 920, 680, ui.TesterOptions{Preferences: prefs, Dark: true})
 	tt.SetScale(2)
 	tt.Frame()
 	tt.Frame()
-	maxY := a.settings.detailScroll.MaxY
+	maxY := a.settings.Nav.DetailScroll.MaxY
 	if maxY < 200 {
 		b.Fatalf("expected scrollable shortcuts settings, got maxY=%.1f", maxY)
 	}
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		a.settings.detailScroll.Y = float32((i*43)%int(maxY-20)) + 10
+		a.settings.Nav.DetailScroll.Y = float32((i*43)%int(maxY-20)) + 10
 		tt.Advance(8 * time.Millisecond)
 		tt.Frame()
 	}
@@ -326,8 +327,8 @@ func TestDesktopArchiveSettingsVirtualScrollAndCache(t *testing.T) {
 	}
 	a.agent.index.ArchivedSessions = archived
 	a.markArchivedSessionsStale(localServerID, true)
-	a.settings.navigate(settingsCategoryIndex("sessions"))
-	a.settings.navigateSubpage("archive")
+	a.settings.Navigate(settingsui.CategoryIndex("sessions"))
+	a.settings.NavigateSubpage("archive")
 	prefs := ui.Preferences{Pointer: ui.PointerFine, NoHover: false, ReduceMotion: false}
 	tt := ui.NewTesterWith(a.settingsView, 920, 680, ui.TesterOptions{Preferences: prefs, Dark: true})
 	tt.SetScale(2)
@@ -346,14 +347,14 @@ func TestDesktopArchiveSettingsVirtualScrollAndCache(t *testing.T) {
 	if m := countMounted(); m == 0 || m > 50 {
 		t.Fatalf("expected virtualized archive settings to mount 1..50 rows, got %d", m)
 	}
-	if !a.settings.archiveCache.valid || len(a.settings.archiveCache.all) != 150 {
+	if !a.settings.ArchiveCache.Valid || len(a.settings.ArchiveCache.All) != 150 {
 		t.Fatalf("expected archiveCache to hold 150 cached archived sessions")
 	}
-	firstPtr := &a.settings.archiveCache.all[0]
-	a.settings.detailScroll.Y = a.settings.detailScroll.MaxY * 0.6
+	firstPtr := &a.settings.ArchiveCache.All[0]
+	a.settings.Nav.DetailScroll.Y = a.settings.Nav.DetailScroll.MaxY * 0.6
 	tt.Advance(16 * time.Millisecond)
 	tt.Frame()
-	if &a.settings.archiveCache.all[0] != firstPtr {
+	if &a.settings.ArchiveCache.All[0] != firstPtr {
 		t.Fatalf("expected archiveCache slice to be reused across scroll frames")
 	}
 }

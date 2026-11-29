@@ -2537,10 +2537,10 @@ func TestSidebarAutoReadVisibilityGuards(t *testing.T) {
 	a.remoteDesktop().Close(false)
 	assertUnread("closing RD clears unread", s1.ID, false)
 
-	a.settings.inWindowOpen = true
+	a.settings.Window.InWindowOpen = true
 	markUnreadFromServer(s1.ID)
 	assertUnread("in-window settings", s1.ID, true)
-	a.settings.inWindowOpen = false
+	a.settings.Window.InWindowOpen = false
 	a.markVisibleActiveSessionRead()
 	assertUnread("closing settings clears unread", s1.ID, false)
 

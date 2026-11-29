@@ -15,7 +15,7 @@ func (a *app) renderDeliveriesActionConfirmBar(
 	filtered []agentproto.ScheduledTaskWebhookDeliverySummary,
 	detailPending bool,
 ) {
-	st := &a.settings.schedTasks
+	st := &a.settingsDeferred.schedTasks
 	ui.Row(c.Key("sched-deliv-confirm-bar")).FillWidth().Padding(10, 20).Gap(10).Wrap().
 		AlignItems(ui.Center).Background(p.DangerContainer).Shrink(0).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(160).Gap(2).Children(func() {
@@ -91,7 +91,7 @@ func (a *app) renderDeliveriesDialogFooter(
 	filtered []agentproto.ScheduledTaskWebhookDeliverySummary,
 	closeDialog func(),
 ) {
-	st := &a.settings.schedTasks
+	st := &a.settingsDeferred.schedTasks
 	ui.Row(c).FillWidth().Padding(12, 20).Gap(8).Wrap().AlignItems(ui.Center).Shrink(0).Children(func() {
 		if st.delivUI.selectedDeliveryID != "" {
 			isPending := st.delivUI.selectedDelivery != nil && st.delivUI.selectedDelivery.PendingWindow
@@ -166,7 +166,7 @@ func (a *app) scheduledTaskDeleteConfirmDialog(c *ui.Context, p kit.Palette) {
 	tx := a.tx(c)
 	t := c.Theme()
 	_, _, _, _, _, _, _, popupColor := kit.SettingsSurfacesFor(t)
-	st := &a.settings.schedTasks
+	st := &a.settingsDeferred.schedTasks
 	cancel := func() {
 		st.deleteOpen = false
 		st.deleteTaskID = ""
@@ -213,7 +213,7 @@ func (a *app) scheduledTaskRotateConfirmDialog(c *ui.Context, p kit.Palette) {
 	tx := a.tx(c)
 	t := c.Theme()
 	_, _, _, _, _, _, _, popupColor := kit.SettingsSurfacesFor(t)
-	st := &a.settings.schedTasks
+	st := &a.settingsDeferred.schedTasks
 	cancel := func() {
 		st.rotateOpen = false
 		st.rotateTaskID = ""

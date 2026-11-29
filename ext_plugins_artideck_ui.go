@@ -131,7 +131,7 @@ func (a *app) extensionBundlesSummaryRows(c *ui.Context, p kit.Palette) {
 						})
 						manageBtn := kit.SettingsButton(c, "ext-manage-btn-"+entry.ID, p, tx.AgentsManageAction())
 						manageBtn.OnClick(func() {
-							a.settings.navigateSubpage("plugin_" + entry.ID)
+							a.settings.NavigateSubpage("plugin_" + entry.ID)
 						})
 					}
 				})

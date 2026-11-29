@@ -5,6 +5,7 @@ package main
 import (
 	"image/png"
 	"kong/internal/agentproto"
+	settingsui "kong/internal/ui/settings"
 	"math"
 	"os"
 	"path/filepath"
@@ -291,14 +292,14 @@ func TestTabletResponsiveSafeAreaGesturesAndTouchAffordances(t *testing.T) {
 	}
 
 	// 5. In-window Settings -> Theme Editor opens an in-window modal without NewWindow.
-	a.settings.inWindowOpen = true
+	a.settings.Window.InWindowOpen = true
 	a.openThemeEditor(a.subsystems.themes.builtin[0])
 	if !a.subsystems.themes.inWindowOpen || a.subsystems.themes.editor != nil {
 		t.Fatalf("expected in-window theme editor modal, inWindow=%v win=%v", a.subsystems.themes.inWindowOpen, a.subsystems.themes.editor)
 	}
 	ttModal := ui.NewTesterWith(func(c *ui.Context) {
 		_, p, _ := a.applyTheme(c)
-		a.renderSettingsOverlays(c, p)
+		a.renderInWindowSettings(c, p)
 	}, 820, 900, ui.TesterOptions{Preferences: coarsePrefs, Dark: true})
 	ttModal.SetInsets(24, 0, 20, 0)
 	ttModal.Frame()
@@ -521,18 +522,14 @@ func TestPhoneWorkspaceOptimizations(t *testing.T) {
 	tt.Frame()
 
 	// 3. Narrow-screen settingsRow wraps wide controls onto a second line without squishing labels.
-	a.settings.selected = settingsCategoryIndex("general")
-	a.settings.subpage = ""
-	a.settings.showCategories = false
-	a.settings.inWindowOpen = true
+	a.settings.Nav.Selected = settingsui.CategoryIndex("general")
+	a.settings.Nav.Subpage = ""
+	a.settings.Nav.WasStacked = true
+	a.settings.Nav.ShowCategories = false
+	a.settings.Window.InWindowOpen = true
 	ttSettings := ui.NewTesterWith(func(c *ui.Context) {
-		tTheme, p, m := a.applyTheme(c)
-		_ = tTheme
-		_, content, _, _, _, _, _, _ := kit.AppSettingsSurfaces(c.Theme().Dark, p)
-		top, right, bottom, left := c.SafeArea()
-		ui.Column(c).Fill().Background(content).Padding(top, right, bottom, left).Children(func() {
-			a.renderSettingsContent(c, p, m, true, true)
-		})
+		_, p, _ := a.applyTheme(c)
+		a.renderInWindowSettings(c, p)
 	}, 390, 1020, ui.TesterOptions{Preferences: phonePrefs, Dark: false})
 	ttSettings.SetInsets(59, 0, 34, 0)
 	ttSettings.Frame()
@@ -557,8 +554,8 @@ func TestPhoneWorkspaceOptimizations(t *testing.T) {
 		t.Fatalf("expected compact switch row to stay inline on 390pt phone: label=%+v sw=%+v", notifLabel, notifSw.Bounds)
 	}
 
-	a.settings.selected = settingsCategoryIndex("appearance")
-	a.settings.navigateSubpage("appearance_advanced")
+	a.settings.Nav.Selected = settingsui.CategoryIndex("appearance")
+	a.settings.NavigateSubpage("appearance_advanced")
 	ttSettings.Frame()
 	animLabel, ok := ttSettings.Find(tx.InterfaceAnimationStyle())
 	if !ok {
@@ -571,7 +568,7 @@ func TestPhoneWorkspaceOptimizations(t *testing.T) {
 	if !(snappyBtn.Y > animLabel.Y) {
 		t.Fatalf("expected Animation Style options wrapped cleanly below label: label=%+v opt=%+v", animLabel, snappyBtn)
 	}
-	a.settings.inWindowOpen = false
+	a.settings.Window.InWindowOpen = false
 
 	// 4. Deep link kong://pair?b=... queuing & clipboard pairing validation.
 	deepLink, err := kongrpc.EncodePairingCode(kongproto.PairingBundle{

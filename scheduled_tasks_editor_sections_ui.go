@@ -13,7 +13,7 @@ import (
 
 func (a *app) renderSchedEditorTargetAndWorkspaceFields(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages) []agentproto.Project {
 	_, _, cardColor, searchBg, _, _, _, _ := kit.SettingsSurfacesFor(t)
-	st := &a.settings.schedTasks
+	st := &a.settingsDeferred.schedTasks
 	d := &st.editorUI.draft
 	// Server selector when multiple servers are connected.
 	serverIDs := a.scheduledTasksServerIDs()
@@ -164,7 +164,7 @@ func (a *app) renderSchedEditorTargetAndWorkspaceFields(c *ui.Context, t *ui.The
 }
 
 func (a *app) renderSchedEditorModelAndRuntimeRow(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, projs []agentproto.Project) {
-	st := &a.settings.schedTasks
+	st := &a.settingsDeferred.schedTasks
 	d := &st.editorUI.draft
 	// Shared Agent · Model · Effort + Runtime Mode row (disabled when bound to an existing thread)
 	boundToExisting := d.threadMode != agentproto.ScheduledThreadModeNewThread && d.sessionID != ""
@@ -180,14 +180,14 @@ func (a *app) renderSchedEditorModelAndRuntimeRow(c *ui.Context, t *ui.Theme, p 
 }
 
 func (a *app) renderSchedEditorCadenceFields(c *ui.Context, p kit.Palette, tx locales.Messages) {
-	st := &a.settings.schedTasks
+	st := &a.settingsDeferred.schedTasks
 	d := &st.editorUI.draft
 	// Schedule type 4-way segmented selector
 	ui.Column(c).FillWidth().Gap(10).Children(func() {
 		ui.Column(c).FillWidth().Gap(6).Children(func() {
 			ui.Text(c, tx.SchedTaskFieldSchedule()).FontSize(12).FontWeight(500).TextColor(p.Text)
 			prevMode := d.scheduleModeIdx
-			seg := a.keyedSegmented(c, "sched-ed-mode-seg", &d.scheduleModeIdx,
+			seg := kit.SettingsSegmented(c, "sched-ed-mode-seg", kit.MotionMode(a.motion), &d.scheduleModeIdx,
 				tx.SchedTaskModeFixed(),
 				tx.SchedTaskModeOnce(),
 				tx.SchedTaskModeInterval(),

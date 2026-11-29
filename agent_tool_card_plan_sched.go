@@ -845,7 +845,7 @@ func (a *app) renderAgentSchedulerEventCardBody(c *ui.Context, args agentSchedul
 			hdr.Children(func() {
 				ui.Row(c).FillWidth().MinWidth(0).Gap(7).AlignItems(ui.Center).Children(func() {
 					if isProviderSwitch && switchToEngine != "" {
-						engineBrandIcon(switchToEngine).DrawView(c, 12, tones.Secondary, 0, false).Shrink(0)
+						kit.EngineBrandIcon(switchToEngine).DrawView(c, 12, tones.Secondary, 0, false).Shrink(0)
 					} else if isGoalEvent {
 						goalIcon.StandardView(c, accentColor).Shrink(0)
 					} else {

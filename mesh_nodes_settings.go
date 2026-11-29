@@ -264,7 +264,7 @@ func (a *app) buildRemoteDeviceNodeView(tx locales.Messages, sid string) deviceN
 func (a *app) renderDevicesNodeHeaderRow(c *ui.Context, p kit.Palette, tx locales.Messages, m deviceNodeView, text func(string) string) {
 	t := c.Theme()
 	ui.Row(c).Padding(12, 0).Gap(12).AlignItems(ui.Center).Children(func() {
-		settingsCategoryIcon(c, settingsCategories[settingsCategoryIndex("devices")], 34)
+		ui.Image(c, kit.KubaiIcon("devices")).Size(34, 34).Shrink(0)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
 			ui.Text(c, m.serverTitle).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…")
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
@@ -358,7 +358,7 @@ func (a *app) renderDevicesNodeTailscaleRows(c *ui.Context, p kit.Palette, tx lo
 	}
 	kit.SettingsRule(c, p)
 	kit.SettingsRow(c, p, "Tailscale", "", func() {
-		a.keyedSegmented(c, "node-ts-mode-"+m.serverID, &modeIdx, tx.ServerTailscaleModeAuto(), tx.ServerTailscaleModeOff()).
+		kit.SettingsSegmented(c, "node-ts-mode-"+m.serverID, kit.MotionMode(a.motion), &modeIdx, tx.ServerTailscaleModeAuto(), tx.ServerTailscaleModeOff()).
 			Label(tx.ServerTailscaleModeLabel()).
 			MinWidth(152).Shrink(0).
 			Disabled(m.disabled).
@@ -490,7 +490,7 @@ func (a *app) renderDevicesPrimaryNodeCard(c *ui.Context, p kit.Palette, card ui
 func (a *app) devicesSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 	target := a.effectiveSettingsTarget()
 	if target == localServerID && !a.isDesktopPlatform() && !a.hasControlBackendFor(localServerID) {
-		if a.settings.subpage == "network_advanced" {
+		if a.settings.Nav.Subpage == "network_advanced" {
 			a.mobileNetworkAdvancedSubpage(c, p, card)
 			ui.Box(c).Height(8)
 			return
@@ -500,7 +500,7 @@ func (a *app) devicesSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 		a.mobileDeviceStatusSection(c, p, card)
 		a.discoveredHostsSection(c, p, card)
 		a.remoteHostsSettings(c, p, card)
-		a.settingsAdvancedSubpageRow(c, p, card, "devices", "network_advanced", tx.ServerBackgroundKeepAlive())
+		a.settings.RenderAdvancedSubpageRow(c, p, card, "devices", "network_advanced", tx.ServerBackgroundKeepAlive())
 		ui.Box(c).Height(8)
 		return
 	}
@@ -508,7 +508,7 @@ func (a *app) devicesSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 	tx := a.tx(c)
 	m := a.buildDeviceNodeView(c, tx, target)
 
-	switch a.settings.subpage {
+	switch a.settings.Nav.Subpage {
 	case "shared_desktop":
 		if m.isIngress {
 			a.remoteHostSettingsSection(c, p, card, true)
@@ -546,12 +546,12 @@ func (a *app) devicesSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 	kit.SettingsCard(c, card, func() {
 		if a.targetSupportsRemoteDesktop(m.serverID) {
 			kit.SettingsDrillRow(c, "devices-open-shared-desktop-"+m.serverID, p, tx.RemoteDesktopTitle(), tx.DevicesSharedDesktopDesc(), "", func() {
-				a.settings.navigateSubpage("shared_desktop")
+				a.settings.NavigateSubpage("shared_desktop")
 			})
 			kit.SettingsRule(c, p)
 		}
 		kit.SettingsDrillRow(c, "devices-open-paired-"+m.serverID, p, text("PairedDevices"), "", tx.DevicesPairedCountFmt(len(m.pairView.pairedClients)), func() {
-			a.settings.navigateSubpage("paired_devices")
+			a.settings.NavigateSubpage("paired_devices")
 		})
 		kit.SettingsRule(c, p)
 		advHint := tx.DevicesNetworkAdvancedHint()
@@ -559,7 +559,7 @@ func (a *app) devicesSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 			advHint = strings.TrimSuffix(advHint, " · Tailscale")
 		}
 		kit.SettingsDrillRow(c, "devices-open-network-advanced-"+m.serverID, p, tx.SettingsAdvancedOptions(), advHint, "", func() {
-			a.settings.navigateSubpage("network_advanced")
+			a.settings.NavigateSubpage("network_advanced")
 		})
 	})
 	if !a.isDesktopPlatform() {

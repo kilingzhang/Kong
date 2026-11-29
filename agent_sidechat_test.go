@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
+	settingsui "kong/internal/ui/settings"
 	"os"
 	"path/filepath"
 	"slices"
@@ -758,8 +759,8 @@ func TestArchivedSideChatIsHidden(t *testing.T) {
 	}
 
 	archiveSettingsTester := testpreview.NewTester(t, a.settingsView, 900, 580)
-	a.settings.navigate(settingsCategoryIndexForTest("sessions"))
-	a.settings.navigateSubpage("archive")
+	a.settings.Navigate(settingsui.CategoryIndex("sessions"))
+	a.settings.NavigateSubpage("archive")
 	archiveSettingsTester.Frame()
 	if !archiveSettingsTester.HasText("Archived main thread") {
 		t.Fatalf("missing archived main thread from settings (texts=%v)", archiveSettingsTester.Texts())

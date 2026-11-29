@@ -549,7 +549,7 @@ func TestMobileAndTabletSettingsNavigation(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 
-	if !a.settings.showCategories {
+	if !a.settings.Nav.ShowCategories {
 		t.Fatal("expected mobile Settings to start on category list")
 	}
 	for _, hidden := range []string{tx.CatShortcuts()} {
@@ -565,7 +565,7 @@ func TestMobileAndTabletSettingsNavigation(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.settings.showCategories {
+	if a.settings.Nav.ShowCategories {
 		t.Fatal("tapping General category should push detail view")
 	}
 	if !tt.HasText(tx.LanguageLabel()) {
@@ -582,7 +582,7 @@ func TestMobileAndTabletSettingsNavigation(t *testing.T) {
 	tt.TouchMove(2, 140, 422)
 	tt.TouchUp(2, 180, 422)
 	tt.Frame()
-	if !a.settings.showCategories {
+	if !a.settings.Nav.ShowCategories {
 		t.Fatal("left-edge swipe should pop mobile Settings detail back to category list")
 	}
 
@@ -1213,7 +1213,7 @@ func TestMobileRealIOSFingerGestures(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.settings.showCategories {
+	if a.settings.Nav.ShowCategories {
 		t.Fatal("expected tapping Appearance category to push detail page")
 	}
 	scaleSlider, ok := tt.AccessByRole(ui.RoleSlider, tx.InterfaceTextSize())
@@ -1222,11 +1222,11 @@ func TestMobileRealIOSFingerGestures(t *testing.T) {
 	}
 	dragFinger(tt, scaleSlider.Bounds.X+scaleSlider.Bounds.W*0.3, scaleSlider.Bounds.Y+scaleSlider.Bounds.H/2,
 		scaleSlider.Bounds.X+scaleSlider.Bounds.W*0.8, scaleSlider.Bounds.Y+scaleSlider.Bounds.H/2, nil)
-	if a.settings.showCategories {
+	if a.settings.Nav.ShowCategories {
 		t.Fatal("dragging StepSlider inside Appearance settings must not trigger swipe-back")
 	}
 	dragFinger(tt, 12, 420, 290, 422, nil)
-	if !a.settings.showCategories {
+	if !a.settings.Nav.ShowCategories {
 		t.Fatal("left-edge swipe-right inside Appearance settings must pop back to category list")
 	}
 	if err := tt.Click(tx.CatGeneral()); err != nil {
@@ -1234,11 +1234,11 @@ func TestMobileRealIOSFingerGestures(t *testing.T) {
 	}
 	tt.Frame()
 	dragFinger(tt, 140, 420, 355, 422, nil)
-	if !a.settings.showCategories {
+	if !a.settings.Nav.ShowCategories {
 		t.Fatal("full-width swipe-right inside non-slider Notifications settings must pop back to category list")
 	}
 	dragFinger(tt, 120, 420, 355, 422, nil)
-	if a.settings.inWindowOpen {
+	if a.settings.Window.InWindowOpen {
 		t.Fatal("swipe-right on stacked Settings category list must close Settings")
 	}
 
@@ -1587,21 +1587,21 @@ func TestMobile16ProLongScrollSwipeDrag(t *testing.T) {
 	if err := tt.Click(tx.CatGeneral()); err != nil {
 		t.Fatalf("open General settings: %v", err)
 	}
-	a.settings.navigateSubpage("shortcuts")
+	a.settings.NavigateSubpage("shortcuts")
 	tt.Frame()
 	drag(tt, 196, 680, 196, 240)
 	drag(tt, 196, 680, 196, 240)
-	if a.settings.detailScroll.Y <= 100 {
-		t.Fatalf("expected Shortcuts settings to scroll down, got Y=%.1f MaxY=%.1f", a.settings.detailScroll.Y, a.settings.detailScroll.MaxY)
+	if a.settings.Nav.DetailScroll.Y <= 100 {
+		t.Fatalf("expected Shortcuts settings to scroll down, got Y=%.1f MaxY=%.1f", a.settings.Nav.DetailScroll.Y, a.settings.Nav.DetailScroll.MaxY)
 	}
 	if err := tt.Click(tx.CatShortcuts()); err != nil {
 		t.Fatalf("tap Shortcuts title to scroll to top: %v", err)
 	}
 	tt.Frame()
-	if a.settings.detailScroll.Y > 1 {
-		t.Fatalf("expected tapping Settings detail title to scroll back to top, got Y=%.1f", a.settings.detailScroll.Y)
+	if a.settings.Nav.DetailScroll.Y > 1 {
+		t.Fatalf("expected tapping Settings detail title to scroll back to top, got Y=%.1f", a.settings.Nav.DetailScroll.Y)
 	}
-	a.settings.inWindowOpen = false
+	a.settings.Window.InWindowOpen = false
 }
 
 func TestMobileHeaderButtonProportionsAndMargins(t *testing.T) {
@@ -1674,7 +1674,7 @@ func TestMobileHeaderButtonProportionsAndMargins(t *testing.T) {
 	saveMobileRenderPNG(t, dir, "mobile_settings_categories_en_light", ttLight)
 
 	// Verify Usage mobile topbar controls & margins.
-	a.settings.inWindowOpen = false
+	a.settings.Window.InWindowOpen = false
 	a.usage.open = true
 	tt.Frame()
 	tt.Frame()

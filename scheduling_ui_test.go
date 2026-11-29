@@ -5,6 +5,7 @@ import (
 	"image/color"
 	"image/png"
 	"kong/internal/agentproto"
+	settingsui "kong/internal/ui/settings"
 	"math"
 	"os"
 	"os/exec"
@@ -102,13 +103,13 @@ func TestProfilesSettingsUI(t *testing.T) {
 	a.setTestAgentService(h.svc)
 
 	// Navigate settings to "agents" -> "agent_profiles" subpage where Execution Profiles live.
-	for i, cat := range settingsCategories {
-		if cat.id == "agents" {
-			a.settings.selected = i
+	for i, cat := range settingsui.Categories {
+		if cat.ID == "agents" {
+			a.settings.Nav.Selected = i
 			break
 		}
 	}
-	a.settings.navigateSubpage("agent_profiles")
+	a.settings.NavigateSubpage("agent_profiles")
 
 	ut := ui.NewTester(a.settingsView, 960, 720)
 	ut.Frame()
@@ -148,18 +149,18 @@ func TestProfilesSettingsUI(t *testing.T) {
 	ut.Frame()
 	saveUITesterRenderSnapshot(t, ut, "02c-profiles-builtin-zh")
 	// Open signature Model·Effort pixel-art popover (Stage 1) on Planner in zh-Hans!
-	a.settings.profiles.pickerOpenID = agentproto.ProfileSlotPlanner
-	a.settings.profiles.pickerScope = agentproto.DriverClaude
+	a.settingsDeferred.profiles.pickerOpenID = agentproto.ProfileSlotPlanner
+	a.settingsDeferred.profiles.pickerScope = agentproto.DriverClaude
 	ut.Frame()
 	saveUITesterRenderSnapshot(t, ut, "02d-profiles-picker-zh")
 	// Stage 2: drill into cross-engine model list and ensure Orchestration is NOT shown inside Settings -> Execution Profiles.
-	a.settings.profiles.pickerListOpen = true
+	a.settingsDeferred.profiles.pickerListOpen = true
 	ut.Frame()
 	if _, ok := ut.Find(tx.ComposerPickerOrchestration()); ok {
 		t.Fatalf("expected Orchestration scope hidden inside Settings Execution Profiles picker")
 	}
 	saveUITesterRenderSnapshot(t, ut, "02e-profiles-picker-stage2-zh")
-	a.settings.profiles.closePicker()
+	a.settingsDeferred.profiles.closePicker()
 	a.setLanguage("en")
 	ut.Frame()
 

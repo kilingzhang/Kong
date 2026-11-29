@@ -844,8 +844,8 @@ func TestAntigravitySettingsAccountImportAndOnboarding(t *testing.T) {
 	click(t, tt, "Import History")
 	tt.Frame()
 
-	a.historyImport.agent = agentproto.EngineAntigravity
-	a.historyImport.projectID = proj.ID
+	a.settings.HistoryImport.Agent = agentproto.EngineAntigravity
+	a.settings.HistoryImport.ProjectID = proj.ID
 	tt.Frame()
 	if !tt.HasText("Import History") || !tt.HasText("Antigravity") {
 		t.Fatalf("expected Antigravity selected in Import History, texts=%v", tt.Texts())
@@ -854,28 +854,28 @@ func TestAntigravitySettingsAccountImportAndOnboarding(t *testing.T) {
 	for time.Now().Before(loadDeadline) {
 		drain()
 		tt.Frame()
-		if a.historyImport.loaded && len(a.historyImport.candidates) > 0 {
+		if a.settings.HistoryImport.Loaded && len(a.settings.HistoryImport.Candidates) > 0 {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
-	if !a.historyImport.loaded || len(a.historyImport.candidates) == 0 {
-		t.Fatalf("expected Antigravity history import candidates to load, state=%+v", a.historyImport)
+	if !a.settings.HistoryImport.Loaded || len(a.settings.HistoryImport.Candidates) == 0 {
+		t.Fatalf("expected Antigravity history import candidates to load, state=%+v", a.settings.HistoryImport)
 	}
-	a.historyImport.selected = map[string]bool{a.historyImport.candidates[0].ThreadID: true}
+	a.settings.HistoryImport.Selected = map[string]bool{a.settings.HistoryImport.Candidates[0].ThreadID: true}
 	tt.Frame()
-	a.historyImportRun()
+	a.settings.HistoryImportRunFor(localServerID)
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		drain()
 		tt.Frame()
-		if a.historyImport.completed {
+		if a.settings.HistoryImport.Completed {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
-	if !a.historyImport.completed || a.historyImport.imported != 1 {
-		t.Fatalf("expected Antigravity history import to import 1 thread, state=%+v", a.historyImport)
+	if !a.settings.HistoryImport.Completed || a.settings.HistoryImport.Imported != 1 {
+		t.Fatalf("expected Antigravity history import to import 1 thread, state=%+v", a.settings.HistoryImport)
 	}
 	maybeWriteRenderSnapshot(t, "agy-settings-import-history-dark.png", tt)
 

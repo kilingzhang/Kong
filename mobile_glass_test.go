@@ -4,6 +4,7 @@ package main
 
 import (
 	"image/color"
+	settingsui "kong/internal/ui/settings"
 	"os"
 	"path/filepath"
 	"testing"
@@ -95,11 +96,11 @@ func TestMobileLiquidGlassMaterialAndFallbacks(t *testing.T) {
 	// Mobile Settings Appearance must expose the Classic / Glass style toggle.
 	mob := false
 	a.compactNavB.platformDesktopOverride = &mob
-	a.settings.inWindowOpen = true
-	a.settings.wasStacked = true
-	a.settings.showCategories = false
-	a.settings.selected = settingsCategoryIndex("appearance")
-	a.settings.navigateSubpage("appearance_advanced")
+	a.settings.Window.InWindowOpen = true
+	a.settings.Nav.WasStacked = true
+	a.settings.Nav.ShowCategories = false
+	a.settings.Nav.Selected = settingsui.CategoryIndex("appearance")
+	a.settings.NavigateSubpage("appearance_advanced")
 	tt.SetSize(393, 852)
 	tt.SetInsets(59, 0, 34, 0)
 	tt.Frame()

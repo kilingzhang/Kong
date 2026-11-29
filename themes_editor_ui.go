@@ -22,7 +22,7 @@ func (a *app) themesSingleStripSection(c *ui.Context, p kit.Palette, card ui.Col
 	t := c.Theme()
 	tx := a.tx(c)
 	showDark := t.Dark
-	switch a.settings.themeStripMode {
+	switch a.settings.Window.ThemeStripMode {
 	case "light":
 		showDark = false
 	case "dark":
@@ -41,14 +41,14 @@ func (a *app) themesSingleStripSection(c *ui.Context, p kit.Palette, card ui.Col
 	}
 	kit.SettingsHeadingRow(c, p, tx.AppearanceThemeHeading(), func() {
 		ui.Box(c).Grow(1)
-		a.segmented(c.Key("themes-strip-mode"), &modeIdx, tx.SchemeLight(), tx.SchemeDark()).
+		kit.SettingsSegmented(c, c.Key("themes-strip-mode"), kit.MotionMode(a.motion), &modeIdx, tx.SchemeLight(), tx.SchemeDark()).
 			Label(tx.AppearanceThemeHeading()).
 			MinWidth(120).
 			OnChange(func() {
 				if modeIdx == 0 {
-					a.settings.themeStripMode = "light"
+					a.settings.Window.ThemeStripMode = "light"
 				} else {
-					a.settings.themeStripMode = "dark"
+					a.settings.Window.ThemeStripMode = "dark"
 				}
 			})
 	}, false)
@@ -257,7 +257,7 @@ func (a *app) openThemeEditor(t prefs.AppTheme) {
 		a.subsystems.themes.editor.Invalidate()
 		return
 	}
-	if !a.isDesktopPlatform() || a.settings.inWindowOpen {
+	if !a.isDesktopPlatform() || a.settings.Window.InWindowOpen {
 		a.subsystems.themes.inWindowOpen = true
 		a.invalidateAllWindows()
 		return

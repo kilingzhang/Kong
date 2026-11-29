@@ -6,6 +6,7 @@ import (
 	"errors"
 	"image/png"
 	"kong/internal/agentproto"
+	settingsui "kong/internal/ui/settings"
 	"math"
 	"os"
 	"path/filepath"
@@ -808,9 +809,9 @@ func TestRemoteHostsSettingsEditorAndSSHImport(t *testing.T) {
 		TermGuardActive: true,
 	}
 
-	for idx, cat := range settingsCategories {
-		if cat.id == "devices" {
-			a.settings.navigate(idx)
+	for idx, cat := range settingsui.Categories {
+		if cat.ID == "devices" {
+			a.settings.Navigate(idx)
 			break
 		}
 	}
@@ -1330,9 +1331,9 @@ func TestTailscaleCustomDomainTransportBadge(t *testing.T) {
 	a.gw.mu.Unlock()
 
 	// Verify Settings -> Devices & Network badge shows Tailscale (and NOT HTTPS).
-	for idx, cat := range settingsCategories {
-		if cat.id == "devices" {
-			a.settings.navigate(idx)
+	for idx, cat := range settingsui.Categories {
+		if cat.ID == "devices" {
+			a.settings.Navigate(idx)
 			break
 		}
 	}
@@ -1622,7 +1623,7 @@ func TestRemoteMutationOmittedIndexPreservesPeerSessions(t *testing.T) {
 	}
 	rawDelta, _ := json.Marshal(profileDelta)
 	a.handleMeshNodeEvent(sid, kongrpc.SequencedEvent{Seq: 1, Type: "agent_index_delta", Data: rawDelta})
-	if st := a.settings.remoteDevices[sid]; st == nil || !st.extCatalogState.profilesLoaded || len(st.profiles) != 1 || st.profiles[0].ID != "prof-fast" {
+	if st := a.settingsDeferred.remoteDevices[sid]; st == nil || !st.extCatalogState.profilesLoaded || len(st.profiles) != 1 || st.profiles[0].ID != "prof-fast" {
 		t.Fatalf("expected remoteDevices[%q] profiles updated from agent_index_delta, got %+v", sid, st)
 	}
 }

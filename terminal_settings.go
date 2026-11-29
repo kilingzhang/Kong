@@ -168,7 +168,7 @@ func (a *app) terminalAdvancedSection(c *ui.Context, p kit.Palette, card ui.Colo
 			*cursorSeg = 2
 		}
 		kit.SettingsRow(c, p, tx.TerminalCursor(), tx.TerminalCursorDesc(), func() {
-			a.segmented(c.Key("term-cursor-style"), cursorSeg,
+			kit.SettingsSegmented(c, c.Key("term-cursor-style"), kit.MotionMode(a.motion), cursorSeg,
 				tx.TerminalCursorBlock(), tx.TerminalCursorBar(), tx.TerminalCursorUnderline()).
 				Label(tx.TerminalCursor()).MinWidth(270).
 				OnChange(func() {
@@ -184,21 +184,21 @@ func (a *app) terminalAdvancedSection(c *ui.Context, p kit.Palette, card ui.Colo
 				})
 		})
 		kit.SettingsRule(c, p)
-		a.switchSetting(c, p, "term-cursor-blink", tx.TerminalCursorBlink(), tx.TerminalCursorBlinkDesc(), &tp.CursorBlink)
+		a.settings.SwitchSetting(c, p, "term-cursor-blink", tx.TerminalCursorBlink(), tx.TerminalCursorBlinkDesc(), &tp.CursorBlink)
 		kit.SettingsRule(c, p)
-		a.selectSetting(c, p, "term-exit-behavior", tx.TerminalExitBehavior(), &tp.ExitBehavior, []kit.SelectOption{
+		a.settings.SelectSetting(c, p, "term-exit-behavior", tx.TerminalExitBehavior(), &tp.ExitBehavior, []kit.SelectOption{
 			{Value: "keep", Label: tx.TerminalExitKeep()},
 			{Value: "close-clean", Label: tx.TerminalExitCloseClean()},
 			{Value: "close-always", Label: tx.TerminalExitCloseAlways()},
 		})
 		if runtime.GOOS == "darwin" {
 			kit.SettingsRule(c, p)
-			a.switchSetting(c, p, "term-option-alt", tx.TerminalOptionAsAlt(), tx.TerminalOptionAsAltDesc(), &tp.OptionAsAlt)
+			a.settings.SwitchSetting(c, p, "term-option-alt", tx.TerminalOptionAsAlt(), tx.TerminalOptionAsAltDesc(), &tp.OptionAsAlt)
 		}
 		kit.SettingsRule(c, p)
-		a.switchSetting(c, p, "term-copy-select", tx.TerminalCopyOnSelect(), tx.TerminalCopyOnSelectDesc(), &tp.CopyOnSelect)
+		a.settings.SwitchSetting(c, p, "term-copy-select", tx.TerminalCopyOnSelect(), tx.TerminalCopyOnSelectDesc(), &tp.CopyOnSelect)
 		kit.SettingsRule(c, p)
-		a.selectSetting(c, p, "term-right-click", tx.TerminalRightClick(), &tp.RightClick, []kit.SelectOption{
+		a.settings.SelectSetting(c, p, "term-right-click", tx.TerminalRightClick(), &tp.RightClick, []kit.SelectOption{
 			{Value: "menu", Label: tx.TerminalRightClickMenu()},
 			{Value: "copy-or-paste", Label: tx.TerminalRightClickCopyOrPaste()},
 			{Value: "paste", Label: tx.TerminalRightClickPaste()},
@@ -248,7 +248,7 @@ func terminalFontChoiceValueFor(fontFamily string) string {
 
 func (a *app) renderTerminalSettingsPreview(c *ui.Context, p kit.Palette, _ ui.Color, tx locales.Messages, tp *prefs.TerminalPreferences, sticky bool) {
 	light, dark := a.resolvedTerminalThemes()
-	shellDark := a.resolvedShellDark(a.targetPreviewDark(c))
+	shellDark := a.resolvedShellDark(a.settings.TargetPreviewDark(c))
 	th := light
 	if shellDark {
 		th = dark

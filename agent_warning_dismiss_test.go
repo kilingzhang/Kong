@@ -4,6 +4,7 @@ import (
 	"context"
 	"image/png"
 	"kong/internal/agentproto"
+	settingsui "kong/internal/ui/settings"
 	"os"
 	"path/filepath"
 	"strings"
@@ -133,8 +134,8 @@ func TestInterfaceHideModelServiceTierWarningsSetting(t *testing.T) {
 	a.setTestGateway(gw)
 	a.prefs.Interface.Language = "en"
 	a.motion = int(kit.MotionOff)
-	a.settings.navigate(settingsCategoryIndexForTest("sessions"))
-	a.settings.navigateSubpage("sessions_advanced")
+	a.settings.Navigate(settingsui.CategoryIndex("sessions"))
+	a.settings.NavigateSubpage("sessions_advanced")
 
 	tt := testpreview.NewTester(t, a.settingsView, 900, 1100)
 	tt.SetDark(false)

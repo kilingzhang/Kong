@@ -17,10 +17,10 @@ import (
 // handleRemoteDeviceSettingsEvent keeps cached remote device settings fresh on
 // live server push events without polling.
 func (a *app) handleRemoteDeviceSettingsEvent(serverID string, ev kongrpc.SequencedEvent) bool {
-	if a.settings.remoteDevices == nil {
+	if a.settingsDeferred.remoteDevices == nil {
 		return false
 	}
-	st := a.settings.remoteDevices[serverID]
+	st := a.settingsDeferred.remoteDevices[serverID]
 	if st == nil {
 		return false
 	}

@@ -8,6 +8,7 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
+	settingsui "kong/internal/ui/settings"
 	"kong/locales"
 	"slices"
 	"strings"
@@ -476,7 +477,7 @@ func (a *app) renderSettingsTargetHeaderPill(c *ui.Context, p kit.Palette, tx lo
 		}
 		pill.OnClick(func() {
 			a.touchHapticSelection(c)
-			a.settings.headerTargetMenuOpen = !a.settings.headerTargetMenuOpen
+			a.settings.Scope.HeaderTargetMenuOpen = !a.settings.Scope.HeaderTargetMenuOpen
 			a.invalidateAllWindows()
 		})
 	}
@@ -488,8 +489,8 @@ func (a *app) renderSettingsTargetHeaderPill(c *ui.Context, p kit.Palette, tx lo
 		}
 	})
 
-	if a.settings.headerTargetMenuOpen && len(targets) > 1 {
-		pop := ui.Popover(c, pill, &a.settings.headerTargetMenuOpen, func() {
+	if a.settings.Scope.HeaderTargetMenuOpen && len(targets) > 1 {
+		pop := ui.Popover(c, pill, &a.settings.Scope.HeaderTargetMenuOpen, func() {
 			ui.Column(c).FillWidth().Gap(2).Children(func() {
 				for _, tgt := range targets {
 					item := tgt
@@ -521,7 +522,7 @@ func (a *app) renderSettingsTargetHeaderPill(c *ui.Context, p kit.Palette, tx lo
 					})
 					row.OnClick(func() {
 						a.touchHapticSelection(c)
-						a.settings.headerTargetMenuOpen = false
+						a.settings.Scope.HeaderTargetMenuOpen = false
 						a.selectSettingsTargetDevice(item.ID)
 					})
 				}
@@ -536,10 +537,10 @@ func (a *app) renderSettingsTargetHeaderPill(c *ui.Context, p kit.Palette, tx lo
 
 func (a *app) renderSettingsTargetBanner(c *ui.Context, p kit.Palette, card ui.Color, tx locales.Messages) {
 	catID := ""
-	if a.settings.selected >= 0 && a.settings.selected < len(settingsCategories) {
-		catID = settingsCategories[a.settings.selected].id
+	if a.settings.Nav.Selected >= 0 && a.settings.Nav.Selected < len(settingsui.Categories) {
+		catID = settingsui.Categories[a.settings.Nav.Selected].ID
 	}
-	nodeScoped := isNodeScopedSettingsPage(catID, a.settings.subpage)
+	nodeScoped := settingsui.IsNodeScopedPage(catID, a.settings.Nav.Subpage)
 	if !nodeScoped {
 		return
 	}

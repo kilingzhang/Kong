@@ -8,6 +8,7 @@ import (
 	"image/color"
 	"image/png"
 	"io"
+	settingsui "kong/internal/ui/settings"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -121,7 +122,7 @@ func TestFeedbackReportSubmitAndUIModalDesktopAndMobile(t *testing.T) {
 	}
 
 	// Render Settings -> Advanced & Developer on desktop and open crash report dialog.
-	a.settings.selected = settingsCategoryIndex("advanced")
+	a.settings.Nav.Selected = settingsui.CategoryIndex("advanced")
 	st := testpreview.NewTester(t, a.settingsView, 920, 680)
 	st.SetDark(true)
 	st.Frame()
@@ -376,13 +377,13 @@ func TestMobileScreenshotAndScreenRecordingCapturePrompts(t *testing.T) {
 	}
 
 	// Must trigger & render visibly on top of in-window Settings, Onboarding, and Screensaver.
-	ap.settings.inWindowOpen = true
+	ap.settings.Window.InWindowOpen = true
 	ap.handleMobileKeepAliveStatus(mobilekeepalive.Status{Supported: true, LastEvent: "user_screenshot"})
 	tp.Frame()
 	if !ap.subsystems.feedback.capture.capturePromptVisible || !tp.HasText(ap.msg().FeedbackCaptureScreenshotTitle()) {
 		t.Fatalf("expected capture prompt visible over mobile Settings, visible=%v texts=%v", ap.subsystems.feedback.capture.capturePromptVisible, tp.Texts())
 	}
-	ap.settings.inWindowOpen = false
+	ap.settings.Window.InWindowOpen = false
 	ap.dismissCapturePrompt(time.Now())
 
 	ap.subsystems.onboarding.open = true

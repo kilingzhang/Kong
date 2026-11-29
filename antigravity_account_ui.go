@@ -134,7 +134,7 @@ func (a *app) agentComposerModelRows(tx locales.Messages, serverID, engine strin
 		}
 	}
 	agLabel := a.engineDisplayLabel(tx, normEngine)
-	agIcon := engineBrandIcon(normEngine)
+	agIcon := kit.EngineBrandIcon(normEngine)
 	opts := a.modelSelectOptionsForEngine(tx, serverID, normEngine)
 	rows := make([]composerModelRowItem, 0, len(opts))
 	for _, opt := range opts {

@@ -3,6 +3,7 @@ package main
 import (
 	"image/png"
 	"kong/internal/agentproto"
+	settingsui "kong/internal/ui/settings"
 	"os"
 	"path/filepath"
 	"strings"
@@ -80,12 +81,12 @@ func TestArchiveSettingsMovesThreadsOutOfSidebarAndSupportsSearchAndBatch(t *tes
 	}
 
 	settings := testpreview.NewTester(t, a.settingsView, 900, 720)
-	sessionsIndex := settingsCategoryIndexForTest("sessions")
+	sessionsIndex := settingsui.CategoryIndex("sessions")
 	if sessionsIndex < 0 {
 		t.Fatal("missing sessions settings category")
 	}
-	a.settings.navigate(sessionsIndex)
-	a.settings.navigateSubpage("archive")
+	a.settings.Navigate(sessionsIndex)
+	a.settings.NavigateSubpage("archive")
 	settings.Frame()
 	if !settings.HasText("Release checklist") || !settings.HasText("Voice notes") {
 		t.Fatalf("archive settings missing archived threads (texts=%v)", settings.Texts())
@@ -94,22 +95,22 @@ func TestArchiveSettingsMovesThreadsOutOfSidebarAndSupportsSearchAndBatch(t *tes
 		t.Fatal("archived side chat appeared in archive settings")
 	}
 
-	a.settings.archiveFilter.archiveQuery = "voice"
+	a.settings.ArchiveFilter.Query = "voice"
 	settings.Frame()
 	if settings.HasText("Release checklist") || !settings.HasText("Voice notes") {
 		t.Fatalf("archive search did not filter rows (texts=%v)", settings.Texts())
 	}
-	a.settings.archiveFilter.archiveQuery = filepath.Base(projA.RootPath)
+	a.settings.ArchiveFilter.Query = filepath.Base(projA.RootPath)
 	settings.Frame()
 	if !settings.HasText("Release checklist") || settings.HasText("Voice notes") {
 		t.Fatalf("archive search did not match the project path (texts=%v)", settings.Texts())
 	}
-	a.settings.archiveFilter.archiveQuery = ""
+	a.settings.ArchiveFilter.Query = ""
 	settings.Frame()
 
 	clickAccessLabel(t, settings, ui.RoleCheckBox, tx.ArchiveSelectAll())
-	if len(a.settings.archiveFilter.archiveSelected) != 2 {
-		t.Fatalf("select all selected %d threads, want 2", len(a.settings.archiveFilter.archiveSelected))
+	if len(a.settings.ArchiveFilter.Selected) != 2 {
+		t.Fatalf("select all selected %d threads, want 2", len(a.settings.ArchiveFilter.Selected))
 	}
 	clickAccessLabel(t, settings, ui.RoleButton, tx.ArchiveRestoreSelected(2))
 	if _, ok := a.agentFindSession(sessionA.ID); !ok {
@@ -124,7 +125,7 @@ func TestArchiveSettingsMovesThreadsOutOfSidebarAndSupportsSearchAndBatch(t *tes
 	settings.Frame()
 	clickAccessLabel(t, settings, ui.RoleCheckBox, tx.ArchiveSelectAll())
 	clickAccessLabel(t, settings, ui.RoleButton, tx.ArchiveDeleteSelected(2))
-	if !a.settings.archiveFilter.archiveDeleteOpen {
+	if !a.settings.ArchiveFilter.DeleteOpen {
 		t.Fatal("batch delete did not ask for confirmation")
 	}
 	clickAccessLabel(t, settings, ui.RoleButton, tx.ArchiveDeleteConfirmAction())
@@ -134,7 +135,7 @@ func TestArchiveSettingsMovesThreadsOutOfSidebarAndSupportsSearchAndBatch(t *tes
 	if _, ok := a.agentFindSessionAny(sessionB.ID); ok {
 		t.Fatal("batch delete kept the second archived thread")
 	}
-	if a.settings.archiveFilter.archiveDeleteOpen {
+	if a.settings.ArchiveFilter.DeleteOpen {
 		t.Fatal("delete confirmation stayed open")
 	}
 }
@@ -143,8 +144,8 @@ func TestArchiveSettingsOpenRestoresAndBindsThread(t *testing.T) {
 	a, _, _, _, sessionA, _ := setupArchiveSettingsTestApp(t)
 	tx := a.msg()
 	settings := testpreview.NewTester(t, a.settingsView, 900, 720)
-	a.settings.navigate(settingsCategoryIndexForTest("sessions"))
-	a.settings.navigateSubpage("archive")
+	a.settings.Navigate(settingsui.CategoryIndex("sessions"))
+	a.settings.NavigateSubpage("archive")
 	settings.Frame()
 	clickAccessLabel(t, settings, ui.RoleButton, tx.ArchiveOpenThread("Release checklist"))
 	if _, ok := a.agentFindSession(sessionA.ID); !ok {
@@ -162,12 +163,14 @@ func TestArchiveSettingsOpenRestoresAndBindsThread(t *testing.T) {
 }
 
 func TestArchiveSettingsDeleteConfirmationNamesSingleThread(t *testing.T) {
-	a, _, _, _, sessionA, _ := setupArchiveSettingsTestApp(t)
+	a, _, _, _, _, _ := setupArchiveSettingsTestApp(t)
 	tx := a.msg()
 	settings := testpreview.NewTester(t, a.settingsView, 900, 720)
-	a.settings.navigate(settingsCategoryIndexForTest("sessions"))
-	a.settings.navigateSubpage("archive")
-	a.archiveRequestDelete([]string{sessionA.ID})
+	a.settings.Navigate(settingsui.CategoryIndex("sessions"))
+	a.settings.NavigateSubpage("archive")
+	settings.Frame()
+	delBtn := requireButtonByAccessOrText(t, settings, tx.ArchiveDeleteThread("Release checklist"))
+	settings.ClickAt(delBtn.X+delBtn.W/2, delBtn.Y+delBtn.H/2)
 	settings.Frame()
 	if !settings.HasText(tx.ArchiveDeleteConfirmTitleNamed("Release checklist")) {
 		t.Fatalf("delete confirmation did not name the thread (texts=%v)", settings.Texts())
@@ -218,7 +221,7 @@ func TestArchiveSettingsAutoArchiveSettledSelectorAndSweep(t *testing.T) {
 
 	tx := a.msg()
 	settings := testpreview.NewTester(t, a.settingsView, 900, 720)
-	a.settings.navigate(settingsCategoryIndexForTest("sessions"))
+	a.settings.Navigate(settingsui.CategoryIndex("sessions"))
 	settings.Frame()
 
 	if !settings.HasText(tx.ArchiveAutoSettledLabel()) {
@@ -239,7 +242,7 @@ func TestArchiveSettingsAutoArchiveSettledSelectorAndSweep(t *testing.T) {
 	if _, ok := a.agentFindSession(sess.ID); ok {
 		t.Fatal("expected 5d-old settled session to move out of active sessions after switching to 3d")
 	}
-	a.settings.navigateSubpage("archive")
+	a.settings.NavigateSubpage("archive")
 	settings.Frame()
 	if !settings.HasText("Five days settled") {
 		t.Fatalf("expected auto-archived thread to appear in Archive subpage list (texts=%v)", settings.Texts())
@@ -263,14 +266,14 @@ func TestArchiveSettingsAutoArchiveSettledSelectorAndSweep(t *testing.T) {
 	}
 
 	// Verify bilingual Settings search finds Sessions & Workspaces for auto-archive keywords.
-	sessionsCat := settingsCategories[settingsCategoryIndexForTest("sessions")]
+	sessionsCat := settingsui.Categories[settingsui.CategoryIndex("sessions")]
 	for _, query := range []string{"auto-archive", "自动归档", "已完结"} {
-		a.settings.query = query
-		if !a.settings.matches(sessionsCat, tx) {
+		a.settings.Nav.Query = query
+		if !a.settings.Matches(sessionsCat, tx) {
 			t.Fatalf("expected settings search %q to match Sessions category", query)
 		}
 	}
-	a.settings.query = ""
+	a.settings.Nav.Query = ""
 }
 
 func TestArchiveSettingsRenderArtifacts(t *testing.T) {
@@ -283,8 +286,8 @@ func TestArchiveSettingsRenderArtifacts(t *testing.T) {
 	}
 	a, _, _, _, sessionA, _ := setupArchiveSettingsTestApp(t)
 	settings := testpreview.NewTester(t, a.settingsView, 900, 580)
-	a.settings.navigate(settingsCategoryIndexForTest("sessions"))
-	a.settings.navigateSubpage("archive")
+	a.settings.Navigate(settingsui.CategoryIndex("sessions"))
+	a.settings.NavigateSubpage("archive")
 	save := func(name string) {
 		t.Helper()
 		settings.Frame()
@@ -299,19 +302,19 @@ func TestArchiveSettingsRenderArtifacts(t *testing.T) {
 	}
 
 	save("en-light")
-	a.settings.archiveFilter.archiveSelected[sessionA.ID] = true
+	a.settings.ArchiveFilter.Selected[sessionA.ID] = true
 	save("en-selected")
-	a.settings.archiveFilter.archiveQuery = "voice"
+	a.settings.ArchiveFilter.Query = "voice"
 	save("en-search")
-	a.settings.archiveFilter.archiveQuery = "no-such-archive"
+	a.settings.ArchiveFilter.Query = "no-such-archive"
 	save("en-empty-search")
-	a.settings.archiveFilter.archiveQuery = ""
-	a.settings.archiveFilter.archiveSelected = map[string]bool{}
-	a.settings.archiveFilter.archiveDeleteIDs = []string{sessionA.ID}
-	a.settings.archiveFilter.archiveDeleteOpen = true
+	a.settings.ArchiveFilter.Query = ""
+	a.settings.ArchiveFilter.Selected = map[string]bool{}
+	a.settings.ArchiveFilter.DeleteIDs = []string{sessionA.ID}
+	a.settings.ArchiveFilter.DeleteOpen = true
 	save("en-delete-confirm")
-	a.settings.archiveFilter.archiveDeleteOpen = false
-	a.settings.archiveFilter.archiveDeleteIDs = nil
+	a.settings.ArchiveFilter.DeleteOpen = false
+	a.settings.ArchiveFilter.DeleteIDs = nil
 
 	a.prefs.Interface.Language = "zh-Hans"
 	a.prefs.Interface.Scheme = 2

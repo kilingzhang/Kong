@@ -173,7 +173,7 @@ func TestTypographySettingsUIAndSubpageFlow(t *testing.T) {
 	saveTypographyRenderArtifact(t, tt, "typography-interface-en")
 
 	// Expand Appearance -> Advanced to access Interface scale, fonts, line height, and reset.
-	a.settings.navigateSubpage("appearance_advanced")
+	a.settings.NavigateSubpage("appearance_advanced")
 	tt.Frame()
 	tt.Scroll(560, 400, 0, 800)
 	tt.Frame()

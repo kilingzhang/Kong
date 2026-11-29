@@ -4,6 +4,7 @@ import (
 	"context"
 	"kong/internal/agentproto"
 	"kong/internal/client/prefs"
+	settingsui "kong/internal/ui/settings"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -282,17 +283,7 @@ func TestClaudeComposerPickerFastModeSelectionAndBanners(t *testing.T) {
 	}
 	maybeWriteRenderSnapshot(t, "claude-banner-mcp-oauth-dark.png", tt)
 
-	// Verify history import includes Claude Code and effortSelectOptionsForEngine honors EffortLabels.
-	hasClaudeImporter := false
-	for _, ag := range historyImportAgents {
-		if ag.id == "claude" {
-			hasClaudeImporter = true
-			break
-		}
-	}
-	if !hasClaudeImporter {
-		t.Fatal("expected Claude Code to be registered in historyImportAgents")
-	}
+	// Verify effortSelectOptionsForEngine honors EffortLabels.
 	a.applyClaudeStatus(localServerID, agentproto.ClaudeStatus{
 		Installed:  true,
 		Probed:     true,
@@ -335,9 +326,9 @@ func TestClaudeIntegrationsSettingsCard(t *testing.T) {
 		a.setTestAgentService(h.svc)
 		a.agent.binCodex.binaryLoaded = true
 		a.agent.providerStat.antigravityLoaded = true
-		for i, cat := range settingsCategories {
-			if cat.id == "agents" {
-				a.settings.navigate(i)
+		for i, cat := range settingsui.Categories {
+			if cat.ID == "agents" {
+				a.settings.Navigate(i)
 				break
 			}
 		}
@@ -381,7 +372,7 @@ func TestClaudeIntegrationsSettingsCard(t *testing.T) {
 			},
 			Models: agentproto.BuiltInClaudeModels(),
 		})
-		a.settings.navigateSubpage("agent_claude")
+		a.settings.NavigateSubpage("agent_claude")
 
 		tt := testpreview.NewTester(t, a.settingsView, 960, 1600)
 		tt.SetDark(dark)

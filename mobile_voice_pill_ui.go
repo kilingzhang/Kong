@@ -279,7 +279,7 @@ func (a *app) isVoiceTargetComposerVisibleOnScreen(voiceBlockID string) bool {
 	if a == nil || voiceBlockID == "" {
 		return false
 	}
-	if a.settings.inWindowOpen || a.usage.open || a.subsystems.onboarding.open || a.subsystems.screensaver.open || a.agent.paletteNav.paletteOpen {
+	if a.settings.Window.InWindowOpen || a.usage.open || a.subsystems.onboarding.open || a.subsystems.screensaver.open || a.agent.paletteNav.paletteOpen {
 		return false
 	}
 	wl := a.ensureLayout()
@@ -300,7 +300,7 @@ func (a *app) navigateToVoiceBlock(voiceBlockID string) {
 	if a == nil || voiceBlockID == "" {
 		return
 	}
-	a.settings.inWindowOpen = false
+	a.settings.Window.InWindowOpen = false
 	a.usage.open = false
 	a.agent.paletteNav.paletteOpen = false
 	a.compactNavA.compactSidebarOpen = false

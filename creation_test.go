@@ -655,7 +655,7 @@ func TestCreationTimelineDiffToggleExportAndReducedMotion(t *testing.T) {
 	a.server.client = client
 	a.server.connected = true
 
-	a.settings.navigate(creationCategoryIndex())
+	a.settings.Navigate(creationCategoryIndex())
 	tt := testpreview.NewTester(t, a.settingsView, 893, 572)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	a.refreshCreationStatus()
@@ -752,8 +752,8 @@ func TestCreationHotSwapContinuityAndServerLifecycle(t *testing.T) {
 
 	a := newApp()
 	a.server.cfg = daemonctl.Config{StateDir: stateDir}
-	a.settings.navigate(creationCategoryIndex())
-	a.settings.navigateSubpage("creative_workshop")
+	a.settings.Navigate(creationCategoryIndex())
+	a.settings.NavigateSubpage("creative_workshop")
 	wl := a.ensureLayout()
 	win := wl.activeWindow()
 	splitBlkID := wl.splitBlock(win.FocusedBlockID, "horizontal", blockKindAgentChat)
@@ -804,8 +804,8 @@ func TestCreationHotSwapContinuityAndServerLifecycle(t *testing.T) {
 	if b.agent.panes[splitBlkID] == nil || b.agent.panes[splitBlkID].draft != "keep my unsaved draft" || b.agent.panes[splitBlkID].pickerUI.modelOverride != "gpt-5" {
 		t.Fatalf("unsaved draft/model override not restored: %+v", b.agent.panes[splitBlkID])
 	}
-	if b.settings.selected != creationCategoryIndex() || b.settings.subpage != "creative_workshop" {
-		t.Fatalf("settings route not restored: selected=%d subpage=%q", b.settings.selected, b.settings.subpage)
+	if b.settings.Nav.Selected != creationCategoryIndex() || b.settings.Nav.Subpage != "creative_workshop" {
+		t.Fatalf("settings route not restored: selected=%d subpage=%q", b.settings.Nav.Selected, b.settings.Nav.Subpage)
 	}
 	thirdID := b.layout.splitBlock(splitBlkID, "vertical", blockKindAgentChat)
 	if thirdID == "" || thirdID == splitBlkID || thirdID == win.FocusedBlockID {
@@ -1004,8 +1004,8 @@ func TestCreationRenderArtifacts(t *testing.T) {
 	// 3. Settings -> Evolution Timeline EN Light with expanded diff.
 	a.setLanguage("en")
 	a.prefs.Interface.Scheme = 1
-	a.settings.navigate(creationCategoryIndex())
-	a.settings.navigateSubpage("creative_workshop")
+	a.settings.Navigate(creationCategoryIndex())
+	a.settings.NavigateSubpage("creative_workshop")
 	a.ensureCreationState().expandedDiffs["fp-pill"] = true
 	ttSettings := testpreview.NewTester(t, a.settingsView, 893, 572)
 	ttSettings.SetDark(false)
@@ -1075,8 +1075,8 @@ func TestCreationSidebarButtonErrorFeedbackAndOpenSession(t *testing.T) {
 		if a.subsystems.notices.toast == nil || a.subsystems.notices.toast.ID != "creation-open-error" || a.subsystems.notices.toast.Body != a.creation.lastErr {
 			t.Fatalf("expected creation-open-error toast, got %+v", a.subsystems.notices.toast)
 		}
-		if a.settings.selected != creationCategoryIndex() {
-			t.Fatalf("expected navigation to Developer settings (%d), got %d", creationCategoryIndex(), a.settings.selected)
+		if a.settings.Nav.Selected != creationCategoryIndex() {
+			t.Fatalf("expected navigation to Developer settings (%d), got %d", creationCategoryIndex(), a.settings.Nav.Selected)
 		}
 		ttSettings := testpreview.NewTester(t, a.settingsView, 893, 572)
 		ttSettings.Frame()
@@ -1116,8 +1116,8 @@ func TestCreationSidebarButtonErrorFeedbackAndOpenSession(t *testing.T) {
 		if a.subsystems.notices.toast == nil || a.subsystems.notices.toast.ID != "creation-open-error" {
 			t.Fatalf("expected in-app error toast, got %+v", a.subsystems.notices.toast)
 		}
-		if a.settings.selected != creationCategoryIndex() {
-			t.Fatalf("expected Developer settings selected (%d), got %d", creationCategoryIndex(), a.settings.selected)
+		if a.settings.Nav.Selected != creationCategoryIndex() {
+			t.Fatalf("expected Developer settings selected (%d), got %d", creationCategoryIndex(), a.settings.Nav.Selected)
 		}
 		ttSettings := testpreview.NewTester(t, a.settingsView, 893, 572)
 		ttSettings.Frame()
@@ -1588,8 +1588,8 @@ func TestCreationNamedVersionsHeaderPopoverAndTimelineUI(t *testing.T) {
 
 	// 4. Open Creative Workshop subpage ("创意工坊") and inspect Overview -> Workshop Items -> Collections + Vanilla card + items + diff + ReduceMotion.
 	a.agent.ensurePaneView(blkID).reqDeck.creationPopoverOpen = false
-	a.settings.navigate(creationCategoryIndex())
-	a.settings.navigateSubpage("creative_workshop")
+	a.settings.Navigate(creationCategoryIndex())
+	a.settings.NavigateSubpage("creative_workshop")
 	a.ensureCreationState().expandedVersionIDs["ver-1"] = true
 	a.ensureCreationState().expandedCollectionItems["ver-1"] = true
 

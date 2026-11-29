@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"kong/internal/agentproto"
+	settingsui "kong/internal/ui/settings"
 	"strings"
 	"time"
 )
@@ -370,8 +371,8 @@ func (a *app) openScheduledTasksSettings(serverID, editTaskID string) {
 	}
 	sid := normalizeServerID(serverID)
 	a.selectSettingsTargetDevice(sid)
-	a.settings.navigate(settingsCategoryIndex("scheduled_tasks"))
-	a.settings.showCategories = false
+	a.settings.Navigate(settingsui.CategoryIndex("scheduled_tasks"))
+	a.settings.Nav.ShowCategories = false
 	a.refreshScheduledTasksForServerAsync(sid)
 	a.openSettings()
 	if tid := strings.TrimSpace(editTaskID); tid != "" {

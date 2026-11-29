@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"kong/internal/agentproto"
+	settingsui "kong/internal/ui/settings"
 	"os"
 	"path/filepath"
 	"slices"
@@ -93,7 +94,7 @@ func TestHistoryImportSettingsImportsSelectedProject(t *testing.T) {
 	loadDeadline := time.Now().Add(3 * time.Second)
 	for {
 		tt.Frame()
-		if a.historyImport.loaded && !a.historyImport.loading {
+		if a.settings.HistoryImport.Loaded && !a.settings.HistoryImport.Loading {
 			break
 		}
 		if time.Now().After(loadDeadline) {
@@ -101,36 +102,36 @@ func TestHistoryImportSettingsImportsSelectedProject(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if a.historyImport.loadErr != "" {
-		t.Fatalf("failed to load external sessions: %s", a.historyImport.loadErr)
+	if a.settings.HistoryImport.LoadErr != "" {
+		t.Fatalf("failed to load external sessions: %s", a.settings.HistoryImport.LoadErr)
 	}
-	if a.historyImport.projectID != proj.ID {
-		t.Fatalf("expected the only project preselected, got %q", a.historyImport.projectID)
+	if a.settings.HistoryImport.ProjectID != proj.ID {
+		t.Fatalf("expected the only project preselected, got %q", a.settings.HistoryImport.ProjectID)
 	}
-	if a.historyImport.agent != "codex" {
-		t.Fatalf("expected Codex preselected, got %q", a.historyImport.agent)
+	if a.settings.HistoryImport.Agent != "codex" {
+		t.Fatalf("expected Codex preselected, got %q", a.settings.HistoryImport.Agent)
 	}
-	if len(a.historyImport.candidates) != 2 {
-		t.Fatalf("expected 2 candidates, got %+v", a.historyImport.candidates)
+	if len(a.settings.HistoryImport.Candidates) != 2 {
+		t.Fatalf("expected 2 candidates, got %+v", a.settings.HistoryImport.Candidates)
 	}
-	if len(a.historyImport.selected) != 0 {
-		t.Fatalf("expected 0 sessions selected by default, got %+v", a.historyImport.selected)
+	if len(a.settings.HistoryImport.Selected) != 0 {
+		t.Fatalf("expected 0 sessions selected by default, got %+v", a.settings.HistoryImport.Selected)
 	}
 	if !tt.HasText("Refactor parser") || !tt.HasText("Fix login bug") {
 		t.Fatal("expected both external sessions to render in the selector list")
 	}
 
 	// Clicking Import while nothing is selected must not start an import.
-	a.historyImportRun()
-	if a.historyImport.pending {
+	a.settings.HistoryImportRunFor(localServerID)
+	if a.settings.HistoryImport.Pending {
 		t.Fatal("expected historyImportRun to stay idle when no sessions are selected")
 	}
 
 	// Select only "Refactor parser" and import it.
 	click(t, tt, "Refactor parser")
 	tt.Frame()
-	if !a.historyImport.selected["thr-pick-1"] || a.historyImport.selected["thr-skip-2"] {
-		t.Fatalf("expected only thr-pick-1 selected, got %+v", a.historyImport.selected)
+	if !a.settings.HistoryImport.Selected["thr-pick-1"] || a.settings.HistoryImport.Selected["thr-skip-2"] {
+		t.Fatalf("expected only thr-pick-1 selected, got %+v", a.settings.HistoryImport.Selected)
 	}
 	if !tt.HasText(m.HistoryImportSelectionSummary(1, 2)) {
 		t.Fatal("missing selection summary after selecting one session")
@@ -140,7 +141,7 @@ func TestHistoryImportSettingsImportsSelectedProject(t *testing.T) {
 	deadline := time.Now().Add(3 * time.Second)
 	for {
 		tt.Frame()
-		if !a.historyImport.pending && (a.historyImport.completed || a.historyImport.errText != "") {
+		if !a.settings.HistoryImport.Pending && (a.settings.HistoryImport.Completed || a.settings.HistoryImport.ErrText != "") {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -148,12 +149,12 @@ func TestHistoryImportSettingsImportsSelectedProject(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if a.historyImport.errText != "" {
-		t.Fatalf("history import failed: %s", a.historyImport.errText)
+	if a.settings.HistoryImport.ErrText != "" {
+		t.Fatalf("history import failed: %s", a.settings.HistoryImport.ErrText)
 	}
-	if !a.historyImport.completed || a.historyImport.imported != 1 {
+	if !a.settings.HistoryImport.Completed || a.settings.HistoryImport.Imported != 1 {
 		t.Fatalf("unexpected import result: completed=%v imported=%d",
-			a.historyImport.completed, a.historyImport.imported)
+			a.settings.HistoryImport.Completed, a.settings.HistoryImport.Imported)
 	}
 	if !slices.ContainsFunc(a.agent.index.Sessions, func(s agentproto.Session) bool { return s.ActiveNativeThreadID() == "thr-pick-1" }) {
 		t.Fatalf("expected thr-pick-1 to be imported into sessions: %+v", a.agent.index.Sessions)
@@ -161,11 +162,11 @@ func TestHistoryImportSettingsImportsSelectedProject(t *testing.T) {
 	if slices.ContainsFunc(a.agent.index.Sessions, func(s agentproto.Session) bool { return s.ActiveNativeThreadID() == "thr-skip-2" }) {
 		t.Fatalf("expected unselected thr-skip-2 not to be imported: %+v", a.agent.index.Sessions)
 	}
-	if len(a.historyImport.selected) != 0 {
-		t.Fatalf("expected imported session to be deselected, got %+v", a.historyImport.selected)
+	if len(a.settings.HistoryImport.Selected) != 0 {
+		t.Fatalf("expected imported session to be deselected, got %+v", a.settings.HistoryImport.Selected)
 	}
-	if !a.historyImport.candidates[0].AlreadyImported || a.historyImport.candidates[1].AlreadyImported {
-		t.Fatalf("expected only imported candidate to be marked AlreadyImported, got %+v", a.historyImport.candidates)
+	if !a.settings.HistoryImport.Candidates[0].AlreadyImported || a.settings.HistoryImport.Candidates[1].AlreadyImported {
+		t.Fatalf("expected only imported candidate to be marked AlreadyImported, got %+v", a.settings.HistoryImport.Candidates)
 	}
 	tt.Frame()
 	if !tt.HasText(m.HistoryImportDone(1)) {
@@ -186,15 +187,15 @@ func TestHistoryImportSelectAllAndFilter(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.applyAgentIndex(snap)
-	a.historyImport = historyImportState{
-		agent:           "codex",
-		projectID:       proj.ID,
-		loaded:          true,
-		loadedAgent:     "codex",
-		loadedProjectID: proj.ID,
-		loadedGen:       a.serverGenFor(localServerID),
-		selected:        map[string]bool{},
-		candidates: []agentproto.ExternalThreadCandidate{
+	a.settings.HistoryImport = settingsui.HistoryImportState{
+		Agent:           "codex",
+		ProjectID:       proj.ID,
+		Loaded:          true,
+		LoadedAgent:     "codex",
+		LoadedProjectID: proj.ID,
+		LoadedGen:       a.serverGenFor(localServerID),
+		Selected:        map[string]bool{},
+		Candidates: []agentproto.ExternalThreadCandidate{
 			{ThreadID: "thr-1", Title: "Refactor parser", Model: "gpt-5.4"},
 			{ThreadID: "thr-2", Title: "Fix login bug", Model: "gpt-5.4", AlreadyImported: true},
 			{ThreadID: "thr-3", Title: "Add parser tests", Model: "gpt-5.4", Archived: true},
@@ -210,15 +211,15 @@ func TestHistoryImportSelectAllAndFilter(t *testing.T) {
 	// Select all selects all 3 visible candidates.
 	clickAccessLabel(t, tt, ui.RoleCheckBox, m.HistoryImportSelectAll())
 	tt.Frame()
-	if len(a.historyImport.selected) != 3 {
-		t.Fatalf("expected 3 selected after Select All, got %+v", a.historyImport.selected)
+	if len(a.settings.HistoryImport.Selected) != 3 {
+		t.Fatalf("expected 3 selected after Select All, got %+v", a.settings.HistoryImport.Selected)
 	}
 
 	// Filtering prunes non-matching selections so hidden items are never imported accidentally.
-	a.historyImport.query = "parser"
+	a.settings.HistoryImport.Query = "parser"
 	tt.Frame()
-	if len(a.historyImport.selected) != 2 || a.historyImport.selected["thr-2"] {
-		t.Fatalf("expected filter to prune thr-2 from selection, got %+v", a.historyImport.selected)
+	if len(a.settings.HistoryImport.Selected) != 2 || a.settings.HistoryImport.Selected["thr-2"] {
+		t.Fatalf("expected filter to prune thr-2 from selection, got %+v", a.settings.HistoryImport.Selected)
 	}
 	if !tt.HasText(m.HistoryImportSelectionSummary(2, 2)) {
 		t.Fatal("expected 2 of 2 selected after filtering to parser")
@@ -227,8 +228,8 @@ func TestHistoryImportSelectAllAndFilter(t *testing.T) {
 	// Clear button deselects everything.
 	click(t, tt, m.HistoryImportClearSelection())
 	tt.Frame()
-	if len(a.historyImport.selected) != 0 {
-		t.Fatalf("expected 0 selected after Clear, got %+v", a.historyImport.selected)
+	if len(a.settings.HistoryImport.Selected) != 0 {
+		t.Fatalf("expected 0 selected after Clear, got %+v", a.settings.HistoryImport.Selected)
 	}
 }
 
@@ -246,7 +247,7 @@ func TestHistoryImportProjectOptionsSkipSystemProjects(t *testing.T) {
 		creation,
 		{ID: "proj-old", Name: "Old", ArchivedAt: &archivedAt},
 	}
-	opts := a.historyImportProjectOptions(locales.In("en"))
+	opts := a.settings.HistoryImportProjectOptions(locales.In("en"))
 	if len(opts) != 1 || opts[0].Value != "proj-a" {
 		t.Fatalf("expected only the normal project in the import list, got %+v", opts)
 	}
@@ -268,15 +269,15 @@ func TestRenderHistoryImportSettings(t *testing.T) {
 	a.applyAgentIndex(snap)
 
 	nowMs := time.Now().UnixMilli()
-	a.historyImport = historyImportState{
-		agent:           "codex",
-		projectID:       proj.ID,
-		loaded:          true,
-		loadedAgent:     "codex",
-		loadedProjectID: proj.ID,
-		loadedGen:       a.serverGenFor(localServerID),
-		selected:        map[string]bool{"thr-1": true},
-		candidates: []agentproto.ExternalThreadCandidate{
+	a.settings.HistoryImport = settingsui.HistoryImportState{
+		Agent:           "codex",
+		ProjectID:       proj.ID,
+		Loaded:          true,
+		LoadedAgent:     "codex",
+		LoadedProjectID: proj.ID,
+		LoadedGen:       a.serverGenFor(localServerID),
+		Selected:        map[string]bool{"thr-1": true},
+		Candidates: []agentproto.ExternalThreadCandidate{
 			{ThreadID: "thr-1", Title: "Refactor parser for streaming tokens", Model: "gpt-5.4", UpdatedAtMs: nowMs - int64(18*time.Minute/time.Millisecond)},
 			{ThreadID: "thr-2", Title: "Fix sidebar keyboard navigation", Model: "gpt-5.4", UpdatedAtMs: nowMs - int64(3*time.Hour/time.Millisecond), AlreadyImported: true},
 			{ThreadID: "thr-3", Title: "Investigate worktree cleanup race", Model: "gpt-5.3-codex", UpdatedAtMs: nowMs - int64(26*time.Hour/time.Millisecond), Archived: true},
@@ -289,27 +290,27 @@ func TestRenderHistoryImportSettings(t *testing.T) {
 	tt.Frame()
 	writeRender(t, dir, "history-import-settings-light.png", tt)
 
-	a.historyImport.pending = true
+	a.settings.HistoryImport.Pending = true
 	tt.Frame()
 	writeRender(t, dir, "history-import-settings-importing.png", tt)
 
-	a.historyImport.pending = false
-	a.historyImport.selected = map[string]bool{}
-	a.historyImport.candidates[0].AlreadyImported = true
-	a.historyImport.imported = 1
-	a.historyImport.completed = true
-	a.historyImport.doneUntil = time.Now().Add(time.Minute)
+	a.settings.HistoryImport.Pending = false
+	a.settings.HistoryImport.Selected = map[string]bool{}
+	a.settings.HistoryImport.Candidates[0].AlreadyImported = true
+	a.settings.HistoryImport.Imported = 1
+	a.settings.HistoryImport.Completed = true
+	a.settings.HistoryImport.DoneUntil = time.Now().Add(time.Minute)
 	tt.Frame()
 	writeRender(t, dir, "history-import-settings-done.png", tt)
 
-	a.historyImport.completed = false
-	a.historyImport.errText = "connection refused"
+	a.settings.HistoryImport.Completed = false
+	a.settings.HistoryImport.ErrText = "connection refused"
 	tt.Frame()
 	writeRender(t, dir, "history-import-settings-error.png", tt)
 
-	a.historyImport.errText = ""
-	a.historyImport.selected = map[string]bool{"thr-1": true, "thr-3": true}
-	a.historyImport.candidates[0].AlreadyImported = false
+	a.settings.HistoryImport.ErrText = ""
+	a.settings.HistoryImport.Selected = map[string]bool{"thr-1": true, "thr-3": true}
+	a.settings.HistoryImport.Candidates[0].AlreadyImported = false
 	tt.SetDark(true)
 	tt.Frame()
 	writeRender(t, dir, "history-import-settings-dark.png", tt)
@@ -335,7 +336,7 @@ func TestProjectFilterPopoverHasNoHistorySyncRow(t *testing.T) {
 // The shared pending-op record keeps the sidebar header's spinner in sync, and the
 // result stays on the page instead of raising a window-level toast.
 func (a *app) historyImportRun() {
-	a.historyImportRunFor(a.effectiveSettingsTarget())
+	a.settings.HistoryImportRunFor(a.effectiveSettingsTarget())
 }
 
 func TestAgentAddProjectOmittedIndexBindsPaneImmediately(t *testing.T) {
@@ -447,7 +448,7 @@ func TestSettingsTargetAcceptsMeshNodeID(t *testing.T) {
 		{ID: "self", HostID: "hostid-local", IsIngress: true, IsLocalMachine: true, Online: true},
 		{ID: "host:magic", HostID: "hostid-magic", Label: "kong-build-pc", Online: true},
 	})
-	a.settings.targetServerID = "host:magic"
+	a.settings.Scope.TargetServerID = "host:magic"
 	if got := a.effectiveSettingsTarget(); got != "host:magic" {
 		t.Fatalf("expected effectiveSettingsTarget to preserve mesh node ID host:magic, got %q", got)
 	}

@@ -1,6 +1,9 @@
 package kit
 
-import "github.com/egoist/mygo/ui"
+import (
+	"github.com/egoist/mygo/ui"
+	"kong/locales"
+)
 
 type SettingsHistoryBtnOpts struct {
 	Key           string
@@ -196,4 +199,124 @@ func SettingsUnavailable(c *ui.Context, label string) {
 	b.Children(func() {
 		ui.Text(c, label).FontSize(fontSize).SingleLine().TextColor(t.Text.Alpha(.45))
 	})
+}
+
+func SettingsSegmented(c *ui.Context, key any, motion MotionMode, value *int, labels ...string) ui.Element {
+	return SettingsSegmentedCustom(c, key, MotionControlAnim(motion), 10, value, labels...)
+}
+
+type MotionSegmentedOpts struct {
+	Key          string
+	Label        string
+	MinWidth     float32
+	MotionPtr    *int
+	MotionSegPtr *int
+	OnChange     func()
+}
+
+func MotionSegmented(c *ui.Context, tx locales.Messages, opts MotionSegmentedOpts) ui.Element {
+	minW := opts.MinWidth
+	if IsPhoneWorkspace(c) {
+		w, _ := c.Size()
+		_, right, _, left := c.SafeArea()
+		minW = min(minW, max(float32(180), w-left-right-88))
+	}
+	*opts.MotionSegPtr = MotionToSegmentIndex(MotionMode(*opts.MotionPtr))
+	anim := MotionControlAnim(MotionMode(*opts.MotionPtr))
+	return SettingsSegmentedCustom(c, opts.Key, anim, 5.5, opts.MotionSegPtr,
+		tx.MotionSnappy(), tx.MotionNatural(), tx.MotionOverdrive(), tx.MotionOff()).
+		Label(opts.Label).MinWidth(minW).OnChange(func() {
+		*opts.MotionPtr = int(SegmentIndexToMotion(*opts.MotionSegPtr))
+		if opts.OnChange != nil {
+			opts.OnChange()
+		}
+	})
+}
+
+type SettingsModelEffortPillOpts struct {
+	Key         string
+	Engine      string
+	ModelName   string
+	EffortLabel string
+	IsFast      bool
+	Is1M        bool
+	IsUltra     bool
+	IsOpen      bool
+	Disabled    bool
+	FillWidth   bool
+	MinWidth    float32
+	MaxWidth    float32
+}
+
+func RenderSettingsModelEffortPill(
+	c *ui.Context, t *ui.Theme, p Palette, tertiary, secondary ui.Color, tx locales.Messages,
+	opts SettingsModelEffortPillOpts,
+) ui.Element {
+	combinedLabel := opts.ModelName
+	if opts.EffortLabel != "" {
+		combinedLabel = opts.ModelName + " · " + opts.EffortLabel
+	}
+	if opts.Is1M {
+		combinedLabel += " · 1M"
+	}
+	if opts.IsUltra {
+		combinedLabel += " · " + tx.ClaudeOptionUltracode()
+	}
+
+	_, _, _, _, _, _, segmentColor, _ := SettingsSurfacesFor(t)
+	pill := ui.ButtonBase(c.Key(opts.Key)).
+		Height(28).Padding(0, 8, 0, 10).Radius(8).Gap(6).
+		AlignItems(ui.Center).Justify(ui.SpaceBetween).
+		Label(combinedLabel).AccessSelected(opts.IsOpen).Disabled(opts.Disabled)
+	if opts.FillWidth {
+		pill.FillWidth()
+	} else {
+		pill.Shrink(0)
+	}
+	if opts.minWidth() > 0 {
+		pill.MinWidth(opts.MinWidth)
+	}
+	if opts.MaxWidth > 0 {
+		pill.MaxWidth(opts.MaxWidth)
+	}
+	if opts.Disabled {
+		pill.Opacity(0.55)
+	} else {
+		ApplyInteractivePressScale(c, pill, 0.975, 0.95, false)
+	}
+
+	fill := SettingsButtonFill(t, segmentColor, !opts.Disabled && pill.Hovered(), !opts.Disabled && pill.Pressed())
+	if opts.IsOpen && !opts.Disabled {
+		fill = p.Accent.Alpha(0.10)
+		pill.Border(1, p.Accent.Alpha(0.40))
+	} else {
+		pill.Border(1, t.Text.Alpha(0.12))
+	}
+	pill.Background(fill).Children(func() {
+		ui.Row(c).Gap(6).AlignItems(ui.Center).MinWidth(0).Grow(1).Children(func() {
+			EngineBrandIcon(opts.Engine).StandardView(c, p.Text).Shrink(0)
+			ui.Text(c, opts.ModelName).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+			if opts.EffortLabel != "" {
+				ui.Text(c, "·").FontSize(12).TextColor(tertiary).Shrink(0)
+				ui.Text(c, opts.EffortLabel).FontSize(12).TextColor(secondary).SingleLine().Shrink(0)
+			}
+			if opts.Is1M {
+				ui.Text(c, "1M").FontSize(10.5).FontWeight(600).TextColor(p.Accent).SingleLine().Shrink(0)
+			}
+			if opts.IsUltra {
+				ui.Text(c, tx.ClaudeOptionUltracode()).FontSize(10.5).FontWeight(600).TextColor(p.Accent).SingleLine().Shrink(0)
+			}
+			if opts.IsFast {
+				AgentBoltIcon.StandardView(c, p.Accent).Shrink(0)
+			}
+		})
+		ui.Box(c).Size(16, 16).Radius(4).Shrink(0).Center().Background(t.Text.Alpha(0.06)).Children(func() {
+			ChevronUpDown.StandardView(c, t.TextMuted)
+		})
+	})
+	return pill
+}
+
+func (o SettingsModelEffortPillOpts) minWidth() float32 {
+	return o.MinWidth
 }

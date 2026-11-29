@@ -239,7 +239,7 @@ func TestMetalHUDLabsSwitchAppliesLiveWithoutRestart(t *testing.T) {
 	tt.SetDark(false)
 	tt.SetVibrancy(false)
 	click(t, tt, "System & Creation")
-	a.settings.navigateSubpage("system_advanced")
+	a.settings.NavigateSubpage("system_advanced")
 	tt.Frame()
 
 	if !tt.HasText("Metal performance HUD") {

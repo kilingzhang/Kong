@@ -38,7 +38,7 @@ func (a *app) renderModelPickerEmptyState(c *ui.Context, fc *modelEffortFrameCtx
 			}
 			kit.ApplyTouchPressScale(c, browseBtn, 0.96, fc.disableMotion)
 			browseBtn.Children(func() {
-				engineBrandIcon(fc.effEngine).DrawView(c, 12, p.Accent, 0, false).Shrink(0)
+				kit.EngineBrandIcon(fc.effEngine).DrawView(c, 12, p.Accent, 0, false).Shrink(0)
 				ui.Text(c, browseLbl).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine()
 				agentChevronRight.StandardView(c, tones.Tertiary).Shrink(0)
 			})
@@ -784,7 +784,7 @@ func (a *app) renderModelEffortPopoverCore(
 				if allowUnlisted {
 					agents = append(agents, composerAgentSpec{
 						ID: effEngine, Label: a.engineDisplayLabel(tx, effEngine),
-						Icon: engineBrandIcon(effEngine), Installed: true,
+						Icon: kit.EngineBrandIcon(effEngine), Installed: true,
 					})
 				}
 			}

@@ -56,16 +56,6 @@ var (
 				`</svg>`,
 		)),
 	}
-	agentUnarchiveIcon = kit.IconRef{
-		Symbol: "tray.and.arrow.up",
-		Weight: sfsymbols.Medium,
-		SVG: ui.MustParseSVG([]byte(
-			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
-				`<path d="M2.5 9.25v3a1.5 1.5 0 0 0 1.5 1.5h8a1.5 1.5 0 0 0 1.5-1.5v-3"/>` +
-				`<path d="M8 9.25V2.75M5.5 5.25 8 2.75l2.5 2.5"/>` +
-				`</svg>`,
-		)),
-	}
 	agentTrashIcon = kit.IconRef{
 		Symbol: "trash",
 		Weight: sfsymbols.Medium,

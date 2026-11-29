@@ -7,6 +7,7 @@ import (
 	"image/png"
 	"io"
 	"iter"
+	settingsui "kong/internal/ui/settings"
 	"log"
 	"os"
 	"path/filepath"
@@ -102,7 +103,7 @@ func TestMobileRemoteDevicePageMarksCurrentNodeInMyDevices(t *testing.T) {
 	// The page is configuring dev, so its row in My Devices must be labelled as
 	// the current node instead of reading like a separately discovered device.
 	a.selectSettingsTargetDevice(dev.ID)
-	a.settings.navigate(settingsCategoryIndex("devices"))
+	a.settings.Navigate(settingsui.CategoryIndex("devices"))
 	tt.Frame()
 	for _, want := range []string{"My Devices", "dev", "dev-remote"} {
 		if !tt.HasText(want) {
@@ -146,8 +147,8 @@ func TestDevicesNetworkUnifiedPageLocalesICloudAndMobile(t *testing.T) {
 	t.Setenv("KONG_STATE_DIR", t.TempDir())
 
 	// Verify legacy "remote" category was cleanly removed and "devices" represents Devices & Network.
-	for _, cat := range settingsCategories {
-		if cat.id == "remote" {
+	for _, cat := range settingsui.Categories {
+		if cat.ID == "remote" {
 			t.Fatalf("unexpected legacy remote settings category remaining: %+v", cat)
 		}
 	}
@@ -188,7 +189,7 @@ func TestDevicesNetworkUnifiedPageLocalesICloudAndMobile(t *testing.T) {
 	a.subsystems.cloudMesh.mu.Lock()
 	a.subsystems.cloudMesh.status = applecloud.AccountStatus{State: "available", ContainerID: "iCloud.app.kong"}
 	a.subsystems.cloudMesh.mu.Unlock()
-	a.settings.navigate(settingsCategoryIndex("devices"))
+	a.settings.Navigate(settingsui.CategoryIndex("devices"))
 
 	// Desktop English main view
 	tt := testpreview.NewTester(t, a.settingsView, 893, 1400)
@@ -213,7 +214,7 @@ func TestDevicesNetworkUnifiedPageLocalesICloudAndMobile(t *testing.T) {
 	saveDevicesTestPNG(t, tt.Image(), "devices-network-en.png")
 
 	// Drill into Network Advanced subpage and verify LAN/Relays/Private Discovery.
-	a.settings.navigateSubpage("network_advanced")
+	a.settings.NavigateSubpage("network_advanced")
 	tt.Frame()
 	for _, want := range []string{
 		"Local Network (LAN)",
@@ -225,7 +226,7 @@ func TestDevicesNetworkUnifiedPageLocalesICloudAndMobile(t *testing.T) {
 			t.Fatalf("missing desktop en network_advanced text %q in %v", want, tt.Texts())
 		}
 	}
-	a.settings.navigate(settingsCategoryIndex("devices"))
+	a.settings.Navigate(settingsui.CategoryIndex("devices"))
 	tt.Frame()
 
 	// Switch to unprovisioned iCloud state -> graceful fallback copy.
@@ -259,14 +260,14 @@ func TestDevicesNetworkUnifiedPageLocalesICloudAndMobile(t *testing.T) {
 	}
 	saveDevicesTestPNG(t, tt.Image(), "devices-network-zh.png")
 
-	a.settings.navigateSubpage("network_advanced")
+	a.settings.NavigateSubpage("network_advanced")
 	tt.Frame()
 	for _, want := range []string{"局域网直连", "仅使用私有发现"} {
 		if !tt.HasText(want) {
 			t.Fatalf("missing desktop zh-Hans network_advanced text %q in %v", want, tt.Texts())
 		}
 	}
-	a.settings.navigate(settingsCategoryIndex("devices"))
+	a.settings.Navigate(settingsui.CategoryIndex("devices"))
 	tt.Frame()
 
 	// Settle with Animation Style: Off -> 0 pending frames when idle.
@@ -352,7 +353,7 @@ func TestDevicesNetworkDiscoveryPINModalAndRoutesDisclosure(t *testing.T) {
 	}}
 	a.gw.mu.Unlock()
 
-	a.settings.navigate(settingsCategoryIndex("devices"))
+	a.settings.Navigate(settingsui.CategoryIndex("devices"))
 	tt := testpreview.NewTester(t, a.settingsView, 893, 1280)
 	for _, want := range []string{
 		"Workstation TS", "同账号 Tailscale", "直接连接",
@@ -449,7 +450,7 @@ func TestDevicesNetworkTrackScrollThreeInputs(t *testing.T) {
 		{ID: "h-scroll-2", HostID: "hs2", Label: "Beta", Endpoints: []string{"https://beta.ts.net"}, Source: "lan"},
 	}
 
-	a.settings.navigate(settingsCategoryIndex("devices"))
+	a.settings.Navigate(settingsui.CategoryIndex("devices"))
 	tt := testpreview.NewTester(t, a.settingsView, 893, 520)
 	tt.Frame()
 	if a.server.scroll.MaxY <= 120 {
@@ -530,7 +531,7 @@ func TestDevicesNetworkOfflineHostKeepsManualRetryCTA(t *testing.T) {
 	}}
 	a.gw.mu.Unlock()
 
-	a.settings.navigate(settingsCategoryIndex("devices"))
+	a.settings.Navigate(settingsui.CategoryIndex("devices"))
 	tt := testpreview.NewTester(t, a.settingsView, 893, 960)
 	if !tt.HasText("https://10.0.0.231:8421") {
 		t.Fatalf("missing zh-Hans offline route in %v", tt.Texts())
@@ -630,7 +631,7 @@ func TestDevicesNetworkP2PAndRelayViews(t *testing.T) {
 	}}
 	a.gw.mu.Unlock()
 
-	a.settings.navigate(settingsCategoryIndex("devices"))
+	a.settings.Navigate(settingsui.CategoryIndex("devices"))
 	tt := testpreview.NewTester(t, a.settingsView, 893, 1800)
 	for _, want := range []string{
 		"P2P 直连",
@@ -641,7 +642,7 @@ func TestDevicesNetworkP2PAndRelayViews(t *testing.T) {
 			t.Fatalf("missing zh-Hans P2P/Relay route badge %q in %v", want, tt.Texts())
 		}
 	}
-	a.settings.navigateSubpage("network_advanced")
+	a.settings.NavigateSubpage("network_advanced")
 	tt.Frame()
 	for _, want := range []string{
 		"跨网直连 (P2P)",
@@ -655,7 +656,7 @@ func TestDevicesNetworkP2PAndRelayViews(t *testing.T) {
 	saveDevicesTestPNG(t, tt.Image(), "p2p-and-relay-zh.png")
 
 	a.prefs.Interface.Language = "en"
-	a.settings.navigate(settingsCategoryIndex("devices"))
+	a.settings.Navigate(settingsui.CategoryIndex("devices"))
 	tt.Frame()
 	for _, want := range []string{
 		"P2P Direct",
@@ -666,7 +667,7 @@ func TestDevicesNetworkP2PAndRelayViews(t *testing.T) {
 			t.Fatalf("missing en P2P/Relay route badge %q in %v", want, tt.Texts())
 		}
 	}
-	a.settings.navigateSubpage("network_advanced")
+	a.settings.NavigateSubpage("network_advanced")
 	tt.Frame()
 	for _, want := range []string{
 		"Cross-Network Direct (P2P)",
@@ -723,8 +724,8 @@ func TestDevicesNetworkP2PDiagnosticsUI(t *testing.T) {
 		},
 	}
 
-	a.settings.navigate(settingsCategoryIndex("devices"))
-	a.settings.navigateSubpage("network_advanced")
+	a.settings.Navigate(settingsui.CategoryIndex("devices"))
+	a.settings.NavigateSubpage("network_advanced")
 	tt := testpreview.NewTester(t, a.settingsView, 893, 1800)
 	for _, want := range []string{
 		"检测到 Fake-IP TUN (198.18.x.x)",
@@ -813,7 +814,7 @@ func TestP2PDiagnosticsModalShowsVerdictRelaysAndRemotePeers(t *testing.T) {
 	}}
 	a.gw.mu.Unlock()
 
-	a.settings.navigate(settingsCategoryIndex("devices"))
+	a.settings.Navigate(settingsui.CategoryIndex("devices"))
 	tt := testpreview.NewTester(t, a.settingsView, 920, 820)
 	for _, want := range []string{
 		"P2P 连接诊断",
@@ -887,7 +888,7 @@ func TestDevicesNetworkWaitingKeychainHint(t *testing.T) {
 	}}
 	a.gw.mu.Unlock()
 
-	a.settings.navigate(settingsCategoryIndex("devices"))
+	a.settings.Navigate(settingsui.CategoryIndex("devices"))
 	tt := testpreview.NewTester(t, a.settingsView, 893, 960)
 	if !tt.HasText("等待 Kong 配对密钥 · p2p://macmini") {
 		t.Fatalf("missing zh-Hans waiting-keychain status in %v", tt.Texts())
@@ -927,7 +928,7 @@ func TestDevicesNetworkRegistryNoRouteStatus(t *testing.T) {
 	}}
 	a.gw.mu.Unlock()
 
-	a.settings.navigate(settingsCategoryIndex("devices"))
+	a.settings.Navigate(settingsui.CategoryIndex("devices"))
 	tt := testpreview.NewTester(t, a.settingsView, 893, 960)
 	if !tt.HasText("没有可用注册线路") {
 		t.Fatalf("missing registry no-route status in %v", tt.Texts())
@@ -996,7 +997,7 @@ func TestDevicesNetworkDiscoveryShowsSourceAndEveryRegisteredMethod(t *testing.T
 		}
 	}
 
-	a.settings.navigate(settingsCategoryIndex("devices"))
+	a.settings.Navigate(settingsui.CategoryIndex("devices"))
 	tt := testpreview.NewTester(t, a.settingsView, 893, 1000)
 	for _, want := range []string{
 		"dev-remote",
@@ -1071,7 +1072,7 @@ func TestDevicesNetworkDiscoveryMergesLANIntoCloudIdentity(t *testing.T) {
 	a.subsystems.remoteHostsUI.disc.discoverDone = true
 	a.subsystems.remoteHostsUI.disc.discovered = merged
 
-	a.settings.navigate(settingsCategoryIndex("devices"))
+	a.settings.Navigate(settingsui.CategoryIndex("devices"))
 	tt := testpreview.NewTester(t, a.settingsView, 893, 700)
 	for _, want := range []string{"dev-remote", "iCloud", "引入"} {
 		if !tt.HasText(want) {
@@ -1115,7 +1116,7 @@ func TestDevicesSettingsPairedClientsShowDeviceNames(t *testing.T) {
 	}
 	a.gw.mu.Unlock()
 
-	a.settings.navigateSubpage("paired_devices")
+	a.settings.NavigateSubpage("paired_devices")
 	tt := ui.NewTester(func(c *ui.Context) {
 		p := kit.Colors(false)
 		ui.Column(c).Fill().Background(p.Canvas).Padding(16).Children(func() {
@@ -1435,7 +1436,7 @@ func TestDiscoverRemoteHostsLocalTimeoutRendersLocalizedMessage(t *testing.T) {
 			a.subsystems.remoteHostsUI.disc.discoverTimedOut, a.subsystems.remoteHostsUI.disc.discoverErr)
 	}
 
-	a.settings.navigate(settingsCategoryIndex("devices"))
+	a.settings.Navigate(settingsui.CategoryIndex("devices"))
 	tt := testpreview.NewTester(t, a.settingsView, 893, 900)
 	if tt.HasText("context deadline exceeded") {
 		t.Fatalf("raw context deadline exceeded leaked to UI: %v", tt.Texts())
@@ -1667,7 +1668,7 @@ func TestDesktopRemoteIngressGatewayHidesLocalOnlyControls(t *testing.T) {
 		Version:   "0.2.33",
 		StartedAt: time.Now().Add(-time.Hour),
 	}
-	a.settings.navigate(settingsCategoryIndex("devices"))
+	a.settings.Navigate(settingsui.CategoryIndex("devices"))
 
 	tt := testpreview.NewTester(t, a.settingsView, 893, 900)
 	if !tt.HasText("dev · Kong Server") {
@@ -1693,7 +1694,7 @@ func TestDesktopRemoteIngressGatewayHidesLocalOnlyControls(t *testing.T) {
 	}
 
 	// Shared desktop subpage shows local-Mac-only notice instead of remote host admin controls.
-	a.settings.navigateSubpage("shared_desktop")
+	a.settings.NavigateSubpage("shared_desktop")
 	tt.Frame()
 	if !tt.HasText("Requires operating on dev directly") {
 		t.Fatalf("expected local-Mac-only notice on shared_desktop subpage, got %v", tt.Texts())
@@ -1770,7 +1771,7 @@ func TestDevicesSettingsPairedClientsSharedICloudAndPeerFallback(t *testing.T) {
 	}
 	a.gw.mu.Unlock()
 
-	a.settings.navigateSubpage("paired_devices")
+	a.settings.NavigateSubpage("paired_devices")
 
 	assertPage := func(tt *ui.Tester) {
 		t.Helper()

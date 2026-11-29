@@ -112,7 +112,7 @@ func TestLayoutGuidesLabsSwitch(t *testing.T) {
 	tt := testpreview.NewTester(t, a.settingsView, 893, 1200)
 	tt.Frame()
 	click(t, tt, "System & Creation")
-	a.settings.navigateSubpage("system_advanced")
+	a.settings.NavigateSubpage("system_advanced")
 	tt.Frame()
 	if !tt.HasText("Layout Guides") {
 		t.Fatalf("the System & Creation page does not offer layout guides: %q", tt.Texts())

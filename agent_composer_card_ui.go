@@ -537,7 +537,7 @@ func (a *app) renderComposerModelEffortControl(c *ui.Context, args composerModel
 		if args.isFast && a.modelSupportsFastForEngine(metaSID, effEngine, effModel) {
 			kit.AgentBoltIcon.StandardView(c, p.Accent).Shrink(0)
 		} else {
-			engineBrandIcon(effEngine).DrawView(c, 13, iconCol, 0, false).Shrink(0)
+			kit.EngineBrandIcon(effEngine).DrawView(c, 13, iconCol, 0, false).Shrink(0)
 		}
 		ui.Text(c, modelLabel).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").MaxWidth(meMaxW).Shrink(1).MinWidth(0)
 		if effortLabel != "" && !compactSideChat {

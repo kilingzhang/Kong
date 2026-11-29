@@ -1,9 +1,11 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"kong/internal/agentproto"
 	"strings"
+	"time"
 
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
@@ -22,7 +24,7 @@ func (a *app) handleMeshNodeEvent(serverID string, ev kongrpc.SequencedEvent) {
 		var snap agentproto.IndexSnapshot
 		if json.Unmarshal(ev.Data, &snap) == nil {
 			a.recordServerAgentIndex(sid, snap)
-			if st := a.settings.remoteDevices[sid]; st != nil && len(snap.Profiles) > 0 {
+			if st := a.settingsDeferred.remoteDevices[sid]; st != nil && len(snap.Profiles) > 0 {
 				st.profiles = snap.Profiles
 				st.extCatalogState.profilesLoaded = true
 			}
@@ -63,7 +65,7 @@ func (a *app) handleMeshNodeEvent(serverID string, ev kongrpc.SequencedEvent) {
 				needRedraw = false
 			case applied:
 				if profilesReplaced {
-					if st := a.settings.remoteDevices[sid]; st != nil {
+					if st := a.settingsDeferred.remoteDevices[sid]; st != nil {
 						st.profiles = appliedProfiles
 						st.extCatalogState.profilesLoaded = true
 					}
@@ -171,4 +173,113 @@ func (a *app) handleMeshNodeEvent(serverID string, ev kongrpc.SequencedEvent) {
 	if needRedraw {
 		a.invalidateAllWindows()
 	}
+}
+
+func (a *app) resolveBootstrapAgentIndex(boot kongrpc.BootstrapOutput) agentproto.IndexSnapshot {
+	if boot.AgentIndexUnchanged {
+		a.gw.mu.RLock()
+		cached := a.gw.localAgentIndex
+		a.gw.mu.RUnlock()
+		return cached
+	}
+	if len(boot.AgentIndexDeltas) > 0 {
+		a.gw.mu.RLock()
+		cur := a.gw.localAgentIndex
+		a.gw.mu.RUnlock()
+		appliedAll := cur.Revision > 0
+		if appliedAll {
+			for _, d := range boot.AgentIndexDeltas {
+				next, ok := agentproto.ApplyIndexDelta(cur, d)
+				if !ok {
+					appliedAll = false
+					break
+				}
+				cur = next
+			}
+		}
+		if appliedAll {
+			return cur
+		}
+		a.resyncAgentIndexAsync(localServerID)
+		return cur
+	}
+	a.markArchivedSessionsStale(localServerID, len(boot.AgentIndex.ArchivedSessions) > 0)
+	return boot.AgentIndex
+}
+
+func (a *app) markArchivedSessionsStale(serverID string, loaded bool) {
+	if a == nil {
+		return
+	}
+	sid := normalizeServerID(serverID)
+	a.gw.mu.Lock()
+	if a.gw.archivedLoaded == nil {
+		a.gw.archivedLoaded = make(map[string]bool)
+	}
+	if a.gw.archivedLoading == nil {
+		a.gw.archivedLoading = make(map[string]bool)
+	}
+	a.gw.archivedLoaded[sid] = loaded
+	a.gw.archivedLoading[sid] = false
+	a.gw.mu.Unlock()
+}
+
+func (a *app) ensureArchivedSessionsLoadedAsync(serverID string) {
+	if a == nil {
+		return
+	}
+	sid := normalizeServerID(serverID)
+	if !a.hasControlBackendFor(sid) {
+		return
+	}
+	a.gw.mu.Lock()
+	if a.gw.archivedLoaded == nil {
+		a.gw.archivedLoaded = make(map[string]bool)
+	}
+	if a.gw.archivedLoading == nil {
+		a.gw.archivedLoading = make(map[string]bool)
+	}
+	if a.gw.archivedLoaded[sid] || a.gw.archivedLoading[sid] {
+		a.gw.mu.Unlock()
+		return
+	}
+	a.gw.archivedLoading[sid] = true
+	a.gw.mu.Unlock()
+
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		var out struct {
+			Revision         uint64               `json:"revision"`
+			ArchivedSessions []agentproto.Session `json:"archived_sessions"`
+		}
+		_, err := a.callServerNode(ctx, sid, "agent.index.archived.list", nil, &out)
+		a.postHubUIUpdate(func() {
+			a.gw.mu.Lock()
+			if a.gw.archivedLoading != nil {
+				a.gw.archivedLoading[sid] = false
+			}
+			if err != nil {
+				a.gw.mu.Unlock()
+				return
+			}
+			if a.gw.archivedLoaded == nil {
+				a.gw.archivedLoaded = make(map[string]bool)
+			}
+			a.gw.archivedLoaded[sid] = true
+			if sid == localServerID {
+				a.gw.localAgentIndex.ArchivedSessions = out.ArchivedSessions
+			} else {
+				st := a.ensureGatewayNodeLocked(sid)
+				qualified := make([]agentproto.Session, len(out.ArchivedSessions))
+				for i, s := range out.ArchivedSessions {
+					qualified[i] = qualifyAgentSessionStruct(sid, s)
+				}
+				st.agentIndex.ArchivedSessions = qualified
+			}
+			a.gw.mu.Unlock()
+			a.rebuildMergedAgentIndex()
+			a.invalidateAllWindows()
+		})
+	}()
 }

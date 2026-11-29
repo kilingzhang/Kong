@@ -8,6 +8,7 @@ import (
 	"kong/internal/client/hostsys"
 	"kong/internal/daemonctl"
 	"kong/internal/kongproto"
+	settingsui "kong/internal/ui/settings"
 	"kong/internal/workshopslot"
 	"os"
 	"strconv"
@@ -340,7 +341,7 @@ func (a *app) developFromCreationVersion(versionID string) {
 					}
 				}
 			}
-			a.settings.navigateSubpage("")
+			a.settings.NavigateSubpage("")
 			if a.winLifecycle.settingsWin != nil && !a.winLifecycle.settingsWin.IsDestroyed() {
 				a.winLifecycle.settingsWin.Close()
 			}
@@ -614,8 +615,8 @@ func (a *app) saveCreationUISnapshot(path string) error {
 		PaneDrafts:       drafts,
 		SelectedProject:  a.agent.sidebarSearch.selectedProjectID,
 		SettingsOpen:     a.winLifecycle.settingsWin != nil && !a.winLifecycle.settingsWin.IsDestroyed(),
-		SettingsSelected: a.settings.selected,
-		SettingsSubpage:  a.settings.subpage,
+		SettingsSelected: a.settings.Nav.Selected,
+		SettingsSubpage:  a.settings.Nav.Subpage,
 	}
 	return workshopslot.WriteJSONAtomic(path, snap)
 }
@@ -707,10 +708,10 @@ func (a *app) restoreCreationUISnapshot(path string) {
 			a.restoreComposerDraftMissingFieldsForPane(blk, pv)
 		}
 	}
-	if snap.SettingsSelected >= 0 && snap.SettingsSelected < len(settingsCategories) {
-		a.settings.selected = snap.SettingsSelected
+	if snap.SettingsSelected >= 0 && snap.SettingsSelected < len(settingsui.Categories) {
+		a.settings.Nav.Selected = snap.SettingsSelected
 	}
-	a.settings.subpage = snap.SettingsSubpage
+	a.settings.Nav.Subpage = snap.SettingsSubpage
 }
 
 func formatCreationClipboardLog(buildLog, errText string) string {

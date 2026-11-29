@@ -6,6 +6,7 @@ import (
 	"image/png"
 	"kong/internal/agentproto"
 	"kong/internal/client/prefs"
+	settingsui "kong/internal/ui/settings"
 	"math"
 	"os"
 	"path/filepath"
@@ -592,7 +593,7 @@ func TestGalacticPixelNotificationsAndInterfacePreviews(t *testing.T) {
 	st760.SetDark(true)
 	st760.Frame()
 	click(t, st760, "Appearance")
-	a.settings.navigateSubpage("appearance_advanced")
+	a.settings.NavigateSubpage("appearance_advanced")
 	st760.Frame()
 	st760.Scroll(500, 300, 0, 1500)
 	st760.Advance(500 * time.Millisecond)
@@ -628,32 +629,32 @@ func TestGalacticPixelNotificationsAndInterfacePreviews(t *testing.T) {
 	if st.HasText("Galactic Pixel Dark") || st.HasText("Galactic Pixel Light") {
 		t.Fatalf("expected no Galactic Pixel theme names in Settings -> Appearance, texts=%v", st.Texts())
 	}
-	a.settings.navigateSubpage("appearance_advanced")
+	a.settings.NavigateSubpage("appearance_advanced")
 	st.Frame()
 	if !st.HasText(a.msg().MaterialGlass()) {
 		t.Fatal("expected Material procedural preview choices in Settings -> Appearance -> Advanced")
 	}
 
-	a.settings.query = "obsidian dusk"
+	a.settings.Nav.Query = "obsidian dusk"
 	st.Frame()
 	if !st.HasText(a.msg().CatAppearance()) {
 		t.Fatal("expected English search 'obsidian dusk' to match Appearance")
 	}
 
-	a.settings.query = "pixel"
+	a.settings.Nav.Query = "pixel"
 	st.Frame()
 	if !st.HasText(a.msg().CatGeneral()) && !st.HasText(a.msg().CatAppearance()) {
 		t.Fatal("expected English search 'pixel' to match General/Appearance")
 	}
 
 	a.setLanguage("zh-Hans")
-	a.settings.query = "黑曜"
+	a.settings.Nav.Query = "黑曜"
 	st.Frame()
 	if !st.HasText(a.msg().CatAppearance()) {
 		t.Fatal("expected Chinese search '黑曜' to match Appearance")
 	}
 
-	a.settings.query = "像素"
+	a.settings.Nav.Query = "像素"
 	st.Frame()
 	if !st.HasText(a.msg().CatGeneral()) && !st.HasText(a.msg().CatAppearance()) {
 		t.Fatal("expected Chinese search '像素' to match General/Appearance")
@@ -755,7 +756,7 @@ func TestGalacticPixelRenderSnapshots(t *testing.T) {
 	st760.SetDark(true)
 	st760.Frame()
 	click(t, st760, "Appearance")
-	a.settings.navigateSubpage("appearance_advanced")
+	a.settings.NavigateSubpage("appearance_advanced")
 	st760.Frame()
 	st760.Scroll(500, 300, 0, 1500)
 	st760.Advance(500 * time.Millisecond)
@@ -782,8 +783,8 @@ func TestGalacticPixelRenderSnapshots(t *testing.T) {
 }
 
 func TestDesignComplianceAlignmentAndEffortThemeCoupling(t *testing.T) {
-	if settingsSidebarWidth != 212 {
-		t.Fatalf("expected settingsSidebarWidth=212 matching DESIGN.md golden-third ratio, got %.1f", settingsSidebarWidth)
+	if settingsui.SidebarWidth != 212 {
+		t.Fatalf("expected settingsui.SidebarWidth=212 matching DESIGN.md golden-third ratio, got %.1f", settingsui.SidebarWidth)
 	}
 
 	// 1. projectBadgeColors dynamically derives muted/bright badge pairs per theme.
@@ -917,7 +918,7 @@ func TestHD2DFullOpticalPixelAndOverdriveMode(t *testing.T) {
 	st.SetDark(true)
 	st.Frame()
 	click(t, st, "Appearance")
-	sa.settings.navigateSubpage("appearance_advanced")
+	sa.settings.NavigateSubpage("appearance_advanced")
 	st.Frame()
 	st.Scroll(500, 300, 0, 1500)
 	st.Advance(500 * time.Millisecond)
@@ -954,8 +955,8 @@ func TestHD2DFullOpticalPixelAndOverdriveMode(t *testing.T) {
 		t.Fatalf("expected zh-Hans Overdrive segment '超载', texts=%v", st.Texts())
 	}
 	// Open Updates subpage to verify HD-2D dithered download bar settles cleanly to 0 idle timers.
-	sa.settings.navigate(1)
-	sa.settings.navigateSubpage("updates")
+	sa.settings.Navigate(1)
+	sa.settings.NavigateSubpage("updates")
 	st.Frame()
 	st.Advance(300 * time.Millisecond)
 	st.Frame()
@@ -1130,8 +1131,8 @@ func TestHD2DFullOpticalPixelAndOverdriveMode(t *testing.T) {
 		// Settings -> Interface Overdrive & Updates download dithered bar.
 		st.SetSize(900, 556)
 		sa.setLanguage("en")
-		sa.settings.navigate(1)
-		sa.settings.navigateSubpage("updates")
+		sa.settings.Navigate(1)
+		sa.settings.NavigateSubpage("updates")
 		savePNG(st, "hd2d-settings-updates-dither.png")
 
 		// Active Composer Focused + Context Popover Open + Copper Dusk theme.
@@ -1169,8 +1170,8 @@ func TestGoldenRatioProportionsAndSplits(t *testing.T) {
 	if mf.ContentInset != 34 {
 		t.Fatalf("expected comfortable ContentInset=34 (Fibonacci), got %.1f", mf.ContentInset)
 	}
-	if settingsSidebarWidth != 212 {
-		t.Fatalf("expected settingsSidebarWidth=212 (900*phi^-3), got %.1f", settingsSidebarWidth)
+	if settingsui.SidebarWidth != 212 {
+		t.Fatalf("expected settingsui.SidebarWidth=212 (900*phi^-3), got %.1f", settingsui.SidebarWidth)
 	}
 
 	a := newApp()

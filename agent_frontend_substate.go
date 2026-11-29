@@ -136,33 +136,17 @@ type agentFrontendCaches struct {
 }
 
 type agentWorktreeDraftState struct {
-	worktreeSetupBySession    map[string]*agentproto.WorktreeSetupSnapshot
-	worktreeSettings          *agentproto.WorktreeSettings
-	worktreeSettingsByServer  map[string]*agentproto.WorktreeSettings
-	lastWorktreeByProject     map[string]lastWorktreeChoice
-	worktreeActionHooks       *worktreeUIActionHooks
-	wtSettingsTargetServerID  string
-	wtSettingsScopeProjectID  string
-	wtSettingsDirDraft        string
-	wtSettingsDirInited       bool
-	wtSettingsPrefixDraft     string
-	wtSettingsPrefixInited    bool
-	wtSettingsInstrDraft      string
-	wtSettingsInstrInited     bool
-	wtSettingsAfterDaysDraft  string
-	wtSettingsAfterDaysInited bool
-	wtSettingsSettledDraft    string
-	wtSettingsSettledInited   bool
+	worktreeSetupBySession   map[string]*agentproto.WorktreeSetupSnapshot
+	worktreeSettings         *agentproto.WorktreeSettings
+	worktreeSettingsByServer map[string]*agentproto.WorktreeSettings
+	lastWorktreeByProject    map[string]lastWorktreeChoice
+	worktreeActionHooks      *worktreeUIActionHooks
 }
 
 type agentWorktreeCleanupState struct {
-	wtSettingsCreationAdvOpen bool
-	wtSettingsCleanupAdvOpen  bool
-	wtSettingsHydrated        bool
-	wtSettingsLoading         bool
-	wtCleanupBusy             bool
-	wtLastCleanupReport       *agentproto.WorktreeCleanupReport
-	selectedReposByProject    map[string][]string
+	wtCleanupBusy          bool
+	wtLastCleanupReport    *agentproto.WorktreeCleanupReport
+	selectedReposByProject map[string][]string
 }
 
 type agentCodexBinUIState struct {

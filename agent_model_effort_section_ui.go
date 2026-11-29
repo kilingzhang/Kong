@@ -382,7 +382,7 @@ func (a *app) renderModelEffortDrillControl(c *ui.Context, fc *modelEffortFrameC
 	keyID, popSID, effEngine := fc.keyID, fc.popSID, fc.effEngine
 	if !allowDrill {
 		ui.Row(c).Gap(4).AlignItems(ui.Center).MaxWidthPercent(100).Children(func() {
-			engineBrandIcon(effEngine).DrawView(c, 11.5, tones.Secondary, 0, false).Shrink(0)
+			kit.EngineBrandIcon(effEngine).DrawView(c, 11.5, tones.Secondary, 0, false).Shrink(0)
 			ui.Text(c, fc.shownModelName).FontSize(12).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 		})
 		return
@@ -404,7 +404,7 @@ func (a *app) renderModelEffortDrillControl(c *ui.Context, fc *modelEffortFrameC
 		modelDrillBtn.Background(surf.RowHover)
 	}
 	modelDrillBtn.Children(func() {
-		engineBrandIcon(effEngine).DrawView(c, 11.5, tones.Secondary, 0, false).Shrink(0)
+		kit.EngineBrandIcon(effEngine).DrawView(c, 11.5, tones.Secondary, 0, false).Shrink(0)
 		ui.Text(c, fc.shownModelName).FontSize(12).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 		agentChevronRight.StandardView(c, tones.Tertiary).Shrink(0)
 	})

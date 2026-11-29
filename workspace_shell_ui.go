@@ -565,14 +565,14 @@ func (a *app) ensureMainWindow() *mygo.Window {
 	})
 	w.OnEnterFullScreen(func() {
 		a.winLifecycle.fullScreen = true
-		a.settings.onFullScreenSpace = false
+		a.settings.Window.OnFullScreenSpace = false
 		w.Invalidate()
 	})
 	w.OnLeaveFullScreen(func() {
 		a.winLifecycle.fullScreen = false
 		a.syncExtensionActionFullScreenSpaces()
-		if a.settings.onFullScreenSpace {
-			a.settings.onFullScreenSpace = false
+		if a.settings.Window.OnFullScreenSpace {
+			a.settings.Window.OnFullScreenSpace = false
 			a.syncSettingsFullScreenSpace()
 			if a.winLifecycle.settingsWin != nil && !a.winLifecycle.settingsWin.IsDestroyed() {
 				a.winLifecycle.settingsWin.ShowInactive()

@@ -733,8 +733,8 @@ func (a *app) onRemoteHostAgentDisconnected(serverID string) {
 	if a.agent.binExtB.extBinariesServerFailedAt != nil {
 		delete(a.agent.binExtB.extBinariesServerFailedAt, sid)
 	}
-	if a.settings.remoteDevices != nil {
-		if r := a.settings.remoteDevices[sid]; r != nil {
+	if a.settingsDeferred.remoteDevices != nil {
+		if r := a.settingsDeferred.remoteDevices[sid]; r != nil {
 			r.claudeForm.statusQuery = nil
 		}
 	}

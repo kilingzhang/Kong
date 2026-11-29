@@ -597,7 +597,7 @@ func TestRecordMobileUXVideos(t *testing.T) {
 		// Open Settings in short landscape
 		a.openSettings()
 		rec.hold(22)
-		a.settings.inWindowOpen = false
+		a.settings.Window.InWindowOpen = false
 		rec.hold(8)
 	})
 
@@ -628,7 +628,7 @@ func TestRecordMobileUXVideos(t *testing.T) {
 		// 3. Open Settings centered split dialog on iPad Portrait.
 		a.openSettings()
 		rec.hold(24)
-		a.settings.inWindowOpen = false
+		a.settings.Window.InWindowOpen = false
 		rec.hold(10)
 	})
 
@@ -664,7 +664,7 @@ func TestRecordMobileUXVideos(t *testing.T) {
 		rec.hold(18)
 		rec.tapAccess(a.msg().CatAppearance(), 22)
 		rec.drag(188, 520, 188, 220, 12, 18)
-		a.settings.inWindowOpen = false
+		a.settings.Window.InWindowOpen = false
 		rec.hold(8)
 	})
 

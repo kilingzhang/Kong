@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/ui/kit"
+	settingsui "kong/internal/ui/settings"
 	"kong/locales"
 )
 
@@ -75,7 +76,7 @@ func TestWorktreesSettingsPanelAndProjectInheritanceUI(t *testing.T) {
 
 	// Verify scope dropdown excludes remote-machine projects AND Creation Mode, and disambiguates
 	// duplicate names on the selected machine ("team-a/07", "team-b/07").
-	scopeOpts := a.worktreeScopeProjects(tx)
+	scopeOpts := a.settings.WorktreeScopeProjects(tx)
 	if len(scopeOpts) != 4 {
 		t.Fatalf("expected 4 scope options (All + 3 local user projects, excluding remote & Creation), got %+v", scopeOpts)
 	}
@@ -88,12 +89,14 @@ func TestWorktreesSettingsPanelAndProjectInheritanceUI(t *testing.T) {
 		}
 	}
 
+	a.settings.Navigate(settingsui.CategoryIndex("sessions"))
+	a.settings.NavigateSubpage("worktrees")
 	tt := ui.NewTester(func(c *ui.Context) {
 		theme := c.Theme()
 		p := a.previewPalette(theme.Dark)
 		_, _, cardColor, _, _, _, _, _ := kit.SettingsSurfacesFor(theme)
 		ui.Column(c).Fill().Background(p.Canvas).Padding(20).Children(func() {
-			a.worktreesAdvancedSection(c, p, cardColor)
+			a.settings.RenderBody(c, p, cardColor)
 		})
 	}, 760, 860)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
@@ -153,8 +156,8 @@ func TestWorktreesSettingsPanelAndProjectInheritanceUI(t *testing.T) {
 
 	// 6. Switch scope via single Scope Select dropdown to "Alpha" -> project cleanup policy select appears!
 	selectOptionInSettingsSelect(t, tt, tx.WtSetScopeLabel(), "Alpha")
-	if a.agent.wtPrefsA.wtSettingsScopeProjectID != projA.ID {
-		t.Fatalf("expected scope project %q, got %q", projA.ID, a.agent.wtPrefsA.wtSettingsScopeProjectID)
+	if a.settings.Worktrees.Draft.ScopeProjectID != projA.ID {
+		t.Fatalf("expected scope project %q, got %q", projA.ID, a.settings.Worktrees.Draft.ScopeProjectID)
 	}
 	if !tt.HasText(tx.WtSetCleanupModeLabel()) {
 		t.Fatalf("expected project cleanup policy row")

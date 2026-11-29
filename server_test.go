@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"image/png"
+	settingsui "kong/internal/ui/settings"
 	"os"
 	"path/filepath"
 	"testing"
@@ -51,7 +52,7 @@ func TestSettingsServerCardAndSidebarStatus(t *testing.T) {
 		ClientCount: 1,
 	}
 
-	a.settings.navigate(settingsCategoryIndex("devices"))
+	a.settings.Navigate(settingsui.CategoryIndex("devices"))
 	tt := testpreview.NewTester(t, a.settingsView, 893, 572)
 	if !tt.HasText("Running") {
 		t.Fatal("missing running subtitle in Settings sidebar")
@@ -179,7 +180,7 @@ func TestServerTaggedNodeDisablesAccountRestriction(t *testing.T) {
 	if !tt.HasText("Signed in as test@example.com") {
 		t.Fatal("missing actual signed-in identity")
 	}
-	a.settings.navigateSubpage("network_advanced")
+	a.settings.NavigateSubpage("network_advanced")
 	tt.Frame()
 	control, ok := tt.AccessByRole(ui.RoleSwitch, "Limit access to your Tailscale account")
 	if !ok || !control.Disabled {
@@ -279,7 +280,7 @@ func TestServerAddressCopyShowsFeedback(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.server.connected = true
 	a.server.status.Network.Address = "https://kong.test.ts.net"
-	a.settings.navigateSubpage("network_advanced")
+	a.settings.NavigateSubpage("network_advanced")
 	tt := testpreview.NewTester(t, func(c *ui.Context) {
 		ui.Column(c).Fill().Children(func() { a.devicesSettings(c, kit.Colors(false), ui.Hex("#eae6ef")) })
 	}, 680, 1500)
@@ -303,7 +304,7 @@ func TestServerTextFieldsCommitOnFocusLossAndKeepDirtyDraft(t *testing.T) {
 			a := newApp()
 			a.prefs.Interface.Language = "en"
 			a.server.connected = true
-			a.settings.navigateSubpage("network_advanced")
+			a.settings.NavigateSubpage("network_advanced")
 			st := kongproto.ServerStatus{Settings: kongproto.ServerSettings{TailscaleEnabled: true, TailscaleMode: "tsnet", Hostname: "saved-host", ControlURL: "https://controlplane.tailscale.com"}}
 			a.acceptServerStatus(st)
 			tt := testpreview.NewTester(t, func(c *ui.Context) {
@@ -335,7 +336,7 @@ func TestServerFieldUnmountCommitsAndUnchangedBlurDoesNotSubmit(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.server.connected = true
-	a.settings.navigateSubpage("network_advanced")
+	a.settings.NavigateSubpage("network_advanced")
 	st := kongproto.ServerStatus{Settings: kongproto.ServerSettings{TailscaleEnabled: true, TailscaleMode: "tsnet", Hostname: "saved-host", ControlURL: "https://controlplane.tailscale.com"}}
 	a.acceptServerStatus(st)
 	shown := true
@@ -398,7 +399,7 @@ func TestServerHostnameCommitsWhenWindowLosesFocus(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.server.connected = true
-	a.settings.navigateSubpage("network_advanced")
+	a.settings.NavigateSubpage("network_advanced")
 	a.acceptServerStatus(kongproto.ServerStatus{Settings: kongproto.ServerSettings{TailscaleEnabled: true, TailscaleMode: "tsnet", Hostname: "saved-host", ControlURL: "https://controlplane.tailscale.com"}})
 	tt := testpreview.NewTester(t, func(c *ui.Context) {
 		ui.Column(c).Fill().Children(func() { a.devicesSettings(c, kit.Colors(false), ui.Hex("#eae6ef")) })
@@ -418,8 +419,8 @@ func TestServerFieldWidthsAdaptToSettingsWindow(t *testing.T) {
 			a := newApp()
 			a.prefs.Interface.Language = "en"
 			a.server.connected = true
-			a.settings.navigate(settingsCategoryIndex("devices"))
-			a.settings.navigateSubpage("network_advanced")
+			a.settings.Navigate(settingsui.CategoryIndex("devices"))
+			a.settings.NavigateSubpage("network_advanced")
 			a.acceptServerStatus(kongproto.ServerStatus{Running: true, Version: kongproto.Version, APIRevision: kongproto.APIRevision, Settings: kongproto.ServerSettings{TailscaleEnabled: true, TailscaleMode: "tsnet", Hostname: "kong-test", ControlURL: "https://controlplane.tailscale.com"}})
 			tt := testpreview.NewTester(t, a.settingsView, width, 2000)
 			field, ok := tt.AccessByRole(ui.RoleTextField, "Preferred Hostname")
@@ -439,7 +440,7 @@ func TestServerVersionPopoverCompactGeometryAndDismissal(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.server.connected = true
 	a.acceptServerStatus(kongproto.ServerStatus{Running: true, Version: "0.0.9-fixture", APIRevision: 2})
-	a.settings.navigate(settingsCategoryIndex("devices"))
+	a.settings.Navigate(settingsui.CategoryIndex("devices"))
 	tt := testpreview.NewTester(t, a.settingsView, 893, 572)
 	if err := tt.Click("Server Information"); err != nil {
 		t.Fatal(err)
@@ -516,7 +517,7 @@ func TestStoppedServerRejectsLateRunningStatus(t *testing.T) {
 	a.server.connLife.stopRequested = true
 	a.server.connected = false
 	a.acceptServerStatus(kongproto.ServerStatus{Running: true, PID: 1234, ClientCount: 1})
-	a.settings.navigate(settingsCategoryIndex("devices"))
+	a.settings.Navigate(settingsui.CategoryIndex("devices"))
 	tt := testpreview.NewTester(t, a.settingsView, 893, 572)
 	if a.server.status.Running || !tt.HasText("Stopped") || !tt.HasText("Start Server") || tt.HasText("Disconnected") {
 		t.Fatal("late status replaced the stopped server state")
@@ -527,7 +528,7 @@ func TestServerErrorStaysInItsCard(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.server.connected = true
-	a.settings.navigate(settingsCategoryIndex("devices"))
+	a.settings.Navigate(settingsui.CategoryIndex("devices"))
 	tt := testpreview.NewTester(t, a.settingsView, 893, 1700)
 	tt.Frame()
 	tailscale, ok := tt.Find("Tailscale")
@@ -583,8 +584,8 @@ func TestTailscaleSignInSheetAndEnrollmentStates(t *testing.T) {
 	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.motion = int(kit.MotionOff)
 	a.server.connected = false
-	a.settings.navigate(settingsCategoryIndex("devices"))
-	a.settings.navigateSubpage("network_advanced")
+	a.settings.Navigate(settingsui.CategoryIndex("devices"))
+	a.settings.NavigateSubpage("network_advanced")
 
 	tt := testpreview.NewTester(t, a.settingsView, 893, 2100)
 	if !tt.HasText("Waiting for Kong Server to start.") {
@@ -618,7 +619,7 @@ func TestTailscaleSignInSheetAndEnrollmentStates(t *testing.T) {
 	}
 
 	// Return to Devices main page to verify Tailscale mode segmented control and open TailnetSignInSheet via "Sign In…".
-	a.settings.navigate(settingsCategoryIndex("devices"))
+	a.settings.Navigate(settingsui.CategoryIndex("devices"))
 	tt.Frame()
 	for _, want := range []string{"Tailscale", "Auto", "Off"} {
 		if !tt.HasText(want) {
@@ -736,7 +737,7 @@ func TestTailscaleSignInSheetAndEnrollmentStates(t *testing.T) {
 			DNSName:   "office-mac-1.ts.example.net",
 		},
 	})
-	a.settings.navigateSubpage("network_advanced")
+	a.settings.NavigateSubpage("network_advanced")
 	tt.Frame()
 	if !tt.HasText("Not serving over Tailscale.") {
 		t.Fatal("expected Not serving over Tailscale. when Serve is disabled")
@@ -784,7 +785,7 @@ func TestTailscaleSignInSheetAndEnrollmentStates(t *testing.T) {
 			t.Fatalf("missing expected zh-Hans Reference-aligned label %q", wantZH)
 		}
 	}
-	a.settings.navigate(settingsCategoryIndex("devices"))
+	a.settings.Navigate(settingsui.CategoryIndex("devices"))
 	tt.Frame()
 	if !tt.HasText("已登录 Tailscale") {
 		t.Fatalf("missing expected zh-Hans Reference-aligned label %q on Devices main screen", "已登录 Tailscale")

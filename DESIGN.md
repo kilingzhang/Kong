@@ -18,7 +18,7 @@ Three boundaries divide responsibilities across areas:
 
 ## 2. Interface Skeleton, Geometry, and Two-Tier Materials
 
-Related implementation: [tokens.go](internal/ui/kit/tokens.go), [interface.go](interface.go), [settings.go](settings.go)
+Related implementation: [tokens.go](internal/ui/kit/tokens.go), [general_appearance.go](internal/ui/settings/general_appearance.go), [controller.go](internal/ui/settings/controller.go)
 
 ### 2.1 Core Dimensions (`UIMetrics` and Settings Panels)
 
@@ -140,7 +140,7 @@ Related implementation: [kubai_icons.go](internal/ui/kit/kubai_icons.go), [icons
 
 ## 6. Motion Rhythm, Bilingual Constraints, and Performance Red Lines
 
-Related implementation: [tokens.go](internal/ui/kit/tokens.go), [settings_controls.go](settings_controls.go), [agent_ui.go](agent_ui.go)
+Related implementation: [tokens.go](internal/ui/kit/tokens.go), [settings_chrome.go](internal/ui/kit/settings_chrome.go), [agent_ui.go](agent_ui.go)
 
 - **Four global animation styles**:
   - **`Snappy` (fast, default)**: uses the crisp ease-out curve `pixelEaseOut = cubic-bezier(0.23, 1, 0.32, 1)`. Sidebar and onboarding steps run `220ms`, popovers and bubbles `170–180ms`, and switch thumb travel `140ms` (`60ms` ease-out press scale, `250ms` damped spring release). Peak interactions use restrained HD-2D optical glow and pixel sparks.

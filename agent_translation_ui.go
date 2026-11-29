@@ -153,7 +153,7 @@ func (a *app) renderTranslationSummaryRow(c *ui.Context, p kit.Palette) {
 			})
 			cfgBtn := kit.SettingsButton(c, "ext-config-btn-translation", p, tx.ToolsConfigureAction())
 			cfgBtn.OnClick(func() {
-				a.settings.navigateSubpage("plugin_translation")
+				a.settings.NavigateSubpage("plugin_translation")
 			})
 		})
 	})

@@ -738,7 +738,7 @@ func (a *app) renderAgentComposerCitations(
 				if match.session == nil {
 					ui.Image(c, kit.CitationQuoteSVG).Size(iconSize, iconSize).Shrink(0).TextColor(ink)
 				} else {
-					engineBrandIcon(match.session.AgentType).DrawView(c, iconSize, ink, 0, false).Shrink(0)
+					kit.EngineBrandIcon(match.session.AgentType).DrawView(c, iconSize, ink, 0, false).Shrink(0)
 				}
 				text := ui.Text(c, chip.text).FontSize(fontSize).FontWeight(500).TextColor(ink).
 					SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)

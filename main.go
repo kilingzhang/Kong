@@ -8,8 +8,10 @@ import (
 	_ "kong/internal/fdlimit"
 	"kong/internal/nodebridge"
 	"kong/internal/ui/kit"
+	settingsui "kong/internal/ui/settings"
 	"kong/locales"
 	"os"
+	"runtime"
 )
 
 // CoreBuildID identifies the active libKongCore.dylib build ("factory" for stock builds).
@@ -85,7 +87,8 @@ type app struct {
 	allowQuit           bool
 	backgrounded        bool
 	win                 *mygo.Window
-	settings            settingsState
+	settings            *settingsui.Controller
+	settingsDeferred    settingsDeferredState
 	section             string
 	material            int // 0 = Glass, 1 = Classic.
 	density             int // 0 = Compact, 1 = Comfortable.
@@ -102,7 +105,6 @@ type app struct {
 	paneMaps            appWorkspacePaneMaps
 	creation            creationFrontendState
 	usage               usageState
-	historyImport       historyImportState
 	diag                diagnosticsRuntime
 	remoteHost          remoteHostUIState
 }
@@ -115,7 +117,6 @@ func newApp() *app {
 		section:      sectionWorkspace,
 		layout:       newWorkspaceLayout(),
 		sidebarWidth: kit.Metrics(false).SidebarWidth,
-		settings:     newSettingsState(),
 		gw:           newGatewayRuntime(),
 		agent:        newAgentFrontendState(),
 		term:         newTerminalRuntime(),
@@ -135,6 +136,7 @@ func newApp() *app {
 			rpSubBlockParents:    make(map[string]string),
 		},
 	}
+	a.settings = settingsui.New(&settingsHost{a: a})
 	a.subsystems.sshPrompts = newSSHPromptCenter(a)
 	a.layout.onCloseBlock = a.parkSideChatPanesForClosingBlock
 	a.layout.onDeleteBlock = a.deletePaneBlock
@@ -516,7 +518,7 @@ func (a *app) bindMainShellNavigation(c *ui.Context, shell ui.Element, windowW f
 		if touches := shell.Touches(); len(touches) > 0 {
 			a.handleCompactSidebarTouchOpen(c, touches, windowW)
 		}
-		if !a.useTouchUI(c) || a.canPopCompactPane() || a.subsystems.onboarding.open || a.subsystems.screensaver.open || a.usage.open || a.settings.inWindowOpen {
+		if !a.useTouchUI(c) || a.canPopCompactPane() || a.subsystems.onboarding.open || a.subsystems.screensaver.open || a.usage.open || a.settings.Window.InWindowOpen {
 			a.compactNavB.compactDrawerOpenOffset = ui.Point{}
 		}
 	} else {
@@ -525,7 +527,7 @@ func (a *app) bindMainShellNavigation(c *ui.Context, shell ui.Element, windowW f
 	if !a.subsystems.screensaver.open {
 		c.OnWindowShortcut(0, ui.KeyBack, func() { a.navigateHistory(-1) })
 		c.OnWindowShortcut(0, ui.KeyForward, func() { a.navigateHistory(1) })
-		if !a.subsystems.onboarding.open && !a.usage.open && !a.settings.inWindowOpen && !a.agent.paletteNav.paletteOpen {
+		if !a.subsystems.onboarding.open && !a.usage.open && !a.settings.Window.InWindowOpen && !a.agent.paletteNav.paletteOpen {
 			c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyT, func() {
 				if win := a.ensureLayout().activeWindow(); win != nil {
 					a.reopenLastClosedRightPanelTab(win.FocusedBlockID)
@@ -551,7 +553,7 @@ func (a *app) renderCompactMainShell(c *ui.Context, shell ui.Element, t *ui.Them
 		return
 	}
 	shell.Children(func() {
-		if !a.compactNavA.compactSidebarOpen && a.useTouchUI(c) && !a.canPopCompactPane() && !a.subsystems.onboarding.open && !a.subsystems.screensaver.open && !a.usage.open && !a.settings.inWindowOpen {
+		if !a.compactNavA.compactSidebarOpen && a.useTouchUI(c) && !a.canPopCompactPane() && !a.subsystems.onboarding.open && !a.subsystems.screensaver.open && !a.usage.open && !a.settings.Window.InWindowOpen {
 			drawerW := max(1, a.compactDrawerWidth(c, vp.WindowW))
 			drawerEdge := ui.Box(c.Key("compact-drawer-edge-open")).Absolute().
 				Left(0).Top(h).Bottom(0).Width(16).ZIndex(25)
@@ -726,4 +728,79 @@ func (a *app) view(c *ui.Context) {
 		a.screensaverTransitionLayer(c, t, p, m, h, bar, saverProg)
 	}
 	a.renderMainGlobalOverlays(c, t, p, m, h)
+}
+
+// mainWindowFullScreen reports whether the main window is in full screen.
+func (a *app) mainWindowFullScreen() bool {
+	return a.win != nil && !a.win.IsDestroyed() && a.win.IsFullScreen()
+}
+
+// syncSettingsFullScreenSpace lets the settings window join the main window's
+// full-screen Space while it is in full screen, so that it shows above the
+// main window instead of on another Space. The window stays independent: a
+// child window would keep macOS from giving the main window a Space of its
+// own when it enters full screen while Settings is open.
+func (a *app) syncSettingsFullScreenSpace() {
+	a.syncWindowFullScreenSpace(a.winLifecycle.settingsWin)
+}
+
+// syncWindowFullScreenSpace lets an independent window (Settings, an
+// extension action) join the main window's full-screen Space as an ordinary
+// window while it is in full screen, instead of being taken full screen with
+// it. It also drops that behavior again once the main window leaves full
+// screen, so the window goes back to its own Space.
+func (a *app) syncWindowFullScreenSpace(w *mygo.Window) {
+	if w == nil || w.IsDestroyed() {
+		return
+	}
+	w.SetVisibleOnAllWorkspaces(a.mainWindowFullScreen())
+}
+
+func (a *app) refreshMain() {
+	if a.win != nil && !a.win.IsDestroyed() {
+		a.syncMainWindowMaterial()
+		a.win.Invalidate()
+	}
+}
+
+func (a *app) applicationMenu() *mygo.Menu {
+	m := a.msg()
+	appSubmenu := []*mygo.MenuItem{
+		{Role: mygo.RoleAbout, Label: m.MenuAboutKong()},
+		a.checkUpdatesMenuItem(),
+		{ID: "welcome-guide", Label: m.MenuWelcomeGuide(), Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
+			a.reopenOnboarding()
+		}},
+		{ID: "send-feedback", Label: m.MenuSendFeedback(), Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
+			a.openFeedbackDialog(false, false)
+		}},
+		{ID: "screensaver", Label: m.MenuScreensaver(), Checked: a.subsystems.screensaver.open, Accelerator: a.shortcutMenuAccelerator("client.screensaver"), Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
+			a.toggleScreensaver()
+		}},
+		{ID: "usage", Label: m.MenuUsage(), Accelerator: a.shortcutMenuAccelerator("client.usage.open"), Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
+			a.toggleUsage()
+		}},
+		mygo.Separator(),
+		a.settingsMenuItem(),
+		mygo.Separator(),
+	}
+	if runtime.GOOS == "darwin" {
+		appSubmenu = append(appSubmenu,
+			&mygo.MenuItem{Role: mygo.RoleServices}, mygo.Separator(),
+			&mygo.MenuItem{Role: mygo.RoleHide}, &mygo.MenuItem{Role: mygo.RoleHideOthers}, &mygo.MenuItem{Role: mygo.RoleUnhide}, mygo.Separator(),
+		)
+	}
+	appSubmenu = append(appSubmenu, &mygo.MenuItem{Role: mygo.RoleQuit})
+	return a.attachShortcutMenu(mygo.NewMenu([]*mygo.MenuItem{
+		{Role: mygo.RoleAppMenu, Submenu: appSubmenu},
+		// File > Close is Kong's own item: it gives ⌘W/Ctrl+W to the focused pane,
+		// and to the main window only when that pane was the last one.
+		{Label: m.MenuFile(), Submenu: []*mygo.MenuItem{
+			{ID: closePaneMenuItemID, Label: m.MenuClosePane(), Accelerator: a.shortcutMenuAccelerator("client.close"),
+				Click: func(_ *mygo.MenuItem, w *mygo.Window) {
+					a.performCloseShortcut(w)
+				}},
+		}},
+		{Role: mygo.RoleEditMenu}, {Role: mygo.RoleViewMenu}, {Role: mygo.RoleWindowMenu},
+	}))
 }

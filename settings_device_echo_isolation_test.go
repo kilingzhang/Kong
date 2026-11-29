@@ -3,6 +3,7 @@ package main
 import (
 	"kong/internal/agentproto"
 	"kong/internal/client/prefs"
+	settingsui "kong/internal/ui/settings"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -197,7 +198,7 @@ func seedTwoMachineSettingsApp(t *testing.T) (*app, *remoteDeviceSettingsState) 
 func TestSettingsScheduledTasksScopedToSelectedDevice(t *testing.T) {
 	a, devSt := seedTwoMachineSettingsApp(t)
 	a.selectSettingsTargetDevice("dev-host")
-	a.settings.navigate(settingsCategoryIndex("scheduled_tasks"))
+	a.settings.Navigate(settingsui.CategoryIndex("scheduled_tasks"))
 
 	tt := testpreview.NewTester(t, a.settingsView, 920, 640)
 	tt.Frame()
@@ -213,10 +214,10 @@ func TestSettingsScheduledTasksScopedToSelectedDevice(t *testing.T) {
 	// 2. Clicking "New task" must default draft.serverID to dev-host, NOT local.
 	click(t, tt, "New task")
 	tt.Frame()
-	if got := a.settings.schedTasks.editorUI.draft.serverID; got != "dev-host" {
+	if got := a.settingsDeferred.schedTasks.editorUI.draft.serverID; got != "dev-host" {
 		t.Fatalf("New task draft.serverID = %q, want %q", got, "dev-host")
 	}
-	a.settings.schedTasks.editorUI.editorOpen = false
+	a.settingsDeferred.schedTasks.editorUI.editorOpen = false
 	tt.Frame()
 
 	// 3. Editing dev-host task and opening Model picker:
@@ -224,9 +225,9 @@ func TestSettingsScheduledTasksScopedToSelectedDevice(t *testing.T) {
 	//    - Once dev-host's Codex status arrives, it must echo "Dev Codex Model" without leaking local.
 	//    - Favorites must echo dev-host's favorites ("Dev Claude Model"), NOT local's ("Local Codex Model"/"Local Claude Model").
 	a.openEditScheduledTaskEditor("dev-host", a.scheduledTasksStateForServer("dev-host").tasks[0])
-	a.settings.schedTasks.editorUI.pickerOpen = true
-	a.settings.schedTasks.editorUI.pickerListOpen = true
-	a.settings.schedTasks.editorUI.pickerScope = agentproto.EngineCodex
+	a.settingsDeferred.schedTasks.editorUI.pickerOpen = true
+	a.settingsDeferred.schedTasks.editorUI.pickerListOpen = true
+	a.settingsDeferred.schedTasks.editorUI.pickerScope = agentproto.EngineCodex
 	tt.Frame()
 	if tt.HasText("Local Codex Model") {
 		t.Fatalf("local Codex model leaked into dev-host scheduled task model picker, texts=%v", tt.Texts())
@@ -256,8 +257,8 @@ func TestSettingsScheduledTasksScopedToSelectedDevice(t *testing.T) {
 		t.Fatalf("remote applyCodexStatus clobbered local daemon models: %+v", a.agent.providerStat.daemon.Models)
 	}
 
-	a.settings.schedTasks.editorUI.pickerScope = composerScopeFavorites
-	a.settings.schedTasks.editorUI.pickerFavOnly = true
+	a.settingsDeferred.schedTasks.editorUI.pickerScope = composerScopeFavorites
+	a.settingsDeferred.schedTasks.editorUI.pickerFavOnly = true
 	tt.Frame()
 	if !tt.HasText("Dev Claude Model") {
 		t.Fatalf("expected dev-host favorite model in picker, texts=%v", tt.Texts())
@@ -268,8 +269,8 @@ func TestSettingsScheduledTasksScopedToSelectedDevice(t *testing.T) {
 
 	// Toggling a favorite in dev-host's editor removes it from dev-host's per-node NodeConfig
 	// without touching local's NodeConfig or leaking local models into dev-host's filtered view.
-	a.settings.schedTasks.editorUI.pickerScope = agentproto.EngineClaude
-	a.settings.schedTasks.editorUI.pickerFavOnly = false
+	a.settingsDeferred.schedTasks.editorUI.pickerScope = agentproto.EngineClaude
+	a.settingsDeferred.schedTasks.editorUI.pickerFavOnly = false
 	tt.Frame()
 	if star, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentModelFavoriteRemove()); ok {
 		tt.ClickAt(star.Bounds.X+star.Bounds.W/2, star.Bounds.Y+star.Bounds.H/2)
@@ -320,7 +321,7 @@ func TestSettingsIntegrationsHistoryImportAndTranslationScopedToDevice(t *testin
 		},
 	}
 	a.selectSettingsTargetDevice("dev-host")
-	a.settings.navigate(settingsCategoryIndex("integrations"))
+	a.settings.Navigate(settingsui.CategoryIndex("integrations"))
 
 	// Execution Profiles display name must resolve from dev-host's Codex catalog, not local.
 	if got := a.profileModelDisplayName(a.msg(), agentproto.DriverCodex, "codex:default", "dev-codex-model"); got != "Dev Codex Model" {
@@ -331,7 +332,7 @@ func TestSettingsIntegrationsHistoryImportAndTranslationScopedToDevice(t *testin
 	}
 
 	// History Import project options must ONLY list dev-host projects.
-	opts := a.historyImportProjectOptions(a.msg())
+	opts := a.settings.HistoryImportProjectOptions(a.msg())
 	for _, opt := range opts {
 		if strings.Contains(opt.Label, "LocalRepo") || opt.Value == "proj-local" {
 			t.Fatalf("local project leaked into dev-host History Import options: %+v", opts)
@@ -343,8 +344,8 @@ func TestSettingsIntegrationsHistoryImportAndTranslationScopedToDevice(t *testin
 
 	// Translation card (under Plugins & Tools -> plugin_translation) echoes dev-host's
 	// machine-local NodeConfig BaseURL and Model without leaking local's gateway URL.
-	a.settings.navigate(settingsCategoryIndex("tools"))
-	a.settings.navigateSubpage("plugin_translation")
+	a.settings.Navigate(settingsui.CategoryIndex("tools"))
+	a.settings.NavigateSubpage("plugin_translation")
 	tt := testpreview.NewTester(t, a.settingsView, 920, 900)
 	tt.Frame()
 	if a.subsystems.translation.baseURLDraft != "https://dev-translate.example/v1" {
@@ -379,19 +380,19 @@ func TestSettingsAdvancedGeneralNotificationsScopedToDevice(t *testing.T) {
 
 	// 1. General is a global MeshProfile page (not node-scoped);
 	//    node-scoped pages like System & Creation (advanced) isolate local-only surfaces.
-	a.settings.navigate(settingsCategoryIndex("general"))
-	if isNodeScopedSettingsPage("general", "") {
+	a.settings.Navigate(settingsui.CategoryIndex("general"))
+	if settingsui.IsNodeScopedPage("general", "") {
 		t.Fatal("General must be mesh-global, not node-scoped")
 	}
-	if !isNodeScopedSettingsPage("advanced", "") {
+	if !settingsui.IsNodeScopedPage("advanced", "") {
 		t.Fatal("Advanced must remain node-scoped")
 	}
 
 	// 2. Sessions -> Advanced must echo mesh-wide PromptSuggestions from a.prefs
 	//    and must NOT echo local Codex <0.165 footnote when targeting dev-host.
 	a.prefs.Developer.PromptSuggestions = true
-	a.settings.navigate(settingsCategoryIndex("sessions"))
-	a.settings.navigateSubpage("sessions_advanced")
+	a.settings.Navigate(settingsui.CategoryIndex("sessions"))
+	a.settings.NavigateSubpage("sessions_advanced")
 	tt.Frame()
 	for range 6 {
 		if sw, ok := tt.AccessByRole(ui.RoleSwitch, a.msg().ExperimentalPromptSuggestionsTitle()); ok && sw.Bounds.Y >= 40 && sw.Bounds.Y+sw.Bounds.H <= 750 {
@@ -408,7 +409,7 @@ func TestSettingsAdvancedGeneralNotificationsScopedToDevice(t *testing.T) {
 	}
 
 	// 3. System & Creation (advanced) is node-scoped and must NOT echo local Creation Mode or local Logs storage.
-	a.settings.navigate(settingsCategoryIndex("advanced"))
+	a.settings.Navigate(settingsui.CategoryIndex("advanced"))
 	tt.Frame()
 	if tt.HasText(a.msg().CreationDevCardTitle()) {
 		t.Fatalf("local Creation Mode section leaked into dev-host Advanced settings, texts=%v", tt.Texts())
@@ -436,7 +437,7 @@ func TestSettingsAllTabsCrossMachineEchoIsolation(t *testing.T) {
 		{ID: "r-dev", Name: "Dev Relay", URL: "https://dev-relay.example", Enabled: true},
 	}
 	// 1. Navigate to a node-scoped category (Devices) and verify settingsError is scoped per device.
-	a.settings.navigate(settingsCategoryIndex("devices"))
+	a.settings.Navigate(settingsui.CategoryIndex("devices"))
 	a.setSettingsErrorForServer("dev-host", "dev-only-error")
 	a.selectSettingsTargetDevice(localServerID)
 	if got := a.settingsErrorText(a.msg()); got != "" {
@@ -456,7 +457,7 @@ func TestSettingsAllTabsCrossMachineEchoIsolation(t *testing.T) {
 
 	// 3. Appearance & General are global MeshProfile tabs (consistent across mesh nodes).
 	tt := testpreview.NewTester(t, a.settingsView, 920, 900)
-	a.settings.navigate(settingsCategoryIndex("appearance"))
+	a.settings.Navigate(settingsui.CategoryIndex("appearance"))
 	tt.Frame()
 	if !tt.HasText("Local Custom Dark") {
 		t.Fatalf("expected MeshProfile custom theme on Appearance page")
@@ -501,9 +502,9 @@ func TestSettingsAllTabsCrossMachineEchoIsolation(t *testing.T) {
 	}
 
 	// History import state & profile error isolation:
-	a.historyImportStateFor("dev-host").errText = "dev-import-fail"
+	a.settings.HistoryImportStateFor("dev-host").ErrText = "dev-import-fail"
 	a.setProfileStatusError("dev-host", "dev-profile-fail")
-	if a.historyImportStateFor(localServerID).errText != "" {
+	if a.settings.HistoryImportStateFor(localServerID).ErrText != "" {
 		t.Fatalf("dev-host history import error leaked to local")
 	}
 	if a.profileStatusErrorFor(localServerID) != "" {
@@ -511,22 +512,22 @@ func TestSettingsAllTabsCrossMachineEchoIsolation(t *testing.T) {
 	}
 
 	// 9. Shortcuts (under General -> shortcuts subpage): navigating away to agents must cancel recording.
-	a.settings.navigate(settingsCategoryIndex("general"))
-	a.settings.navigateSubpage("shortcuts")
+	a.settings.Navigate(settingsui.CategoryIndex("general"))
+	a.settings.NavigateSubpage("shortcuts")
 	a.subsystems.shortcuts.recording = "client.font.increase"
-	a.settings.navigate(settingsCategoryIndex("agents"))
+	a.settings.Navigate(settingsui.CategoryIndex("agents"))
 	a.shortcutSettingsDidNavigate()
 	if a.subsystems.shortcuts.recording != "" {
 		t.Fatalf("expected shortcutSettingsDidNavigate() to cancel recording on navigating to agents")
 	}
 
 	// 10. Archive & transient dialogs: switching device clears transient dialogs/queries, and disconnect invalidates remote *Loaded caches.
-	a.settings.archiveFilter.archiveQuery = "dev-only-query"
-	a.settings.archiveFilter.archiveDeleteOpen = true
+	a.settings.ArchiveFilter.Query = "dev-only-query"
+	a.settings.ArchiveFilter.DeleteOpen = true
 	a.agent.binCodex.binaryConfirmOpen = true
-	a.settings.resetConfirm.resetConfirmOpen = true
+	a.settings.ResetConfirm.Open = true
 	a.selectSettingsTargetDevice(localServerID)
-	if a.settings.archiveFilter.archiveQuery != "" || a.settings.archiveFilter.archiveDeleteOpen || a.agent.binCodex.binaryConfirmOpen || a.settings.resetConfirm.resetConfirmOpen {
+	if a.settings.ArchiveFilter.Query != "" || a.settings.ArchiveFilter.DeleteOpen || a.agent.binCodex.binaryConfirmOpen || a.settings.ResetConfirm.Open {
 		t.Fatalf("selectSettingsTargetDevice left stale transient modal/query state")
 	}
 	a.invalidateRemoteDeviceSettingsCache("dev-host")
@@ -589,12 +590,12 @@ func TestModelPickerSWRFavoritesAndLoadingState(t *testing.T) {
 		t.Fatal("expected modelCatalogLoadingForEngine(dev-host, codex) == true while daemonLoading")
 	}
 	a.selectSettingsTargetDevice("dev-host")
-	a.settings.navigate(settingsCategoryIndex("scheduled_tasks"))
+	a.settings.Navigate(settingsui.CategoryIndex("scheduled_tasks"))
 	a.openEditScheduledTaskEditor("dev-host", a.scheduledTasksStateForServer("dev-host").tasks[0])
-	a.settings.schedTasks.editorUI.pickerOpen = true
-	a.settings.schedTasks.editorUI.pickerListOpen = true
-	a.settings.schedTasks.editorUI.pickerScope = agentproto.EngineCodex
-	a.settings.schedTasks.editorUI.pickerFavOnly = false
+	a.settingsDeferred.schedTasks.editorUI.pickerOpen = true
+	a.settingsDeferred.schedTasks.editorUI.pickerListOpen = true
+	a.settingsDeferred.schedTasks.editorUI.pickerScope = agentproto.EngineCodex
+	a.settingsDeferred.schedTasks.editorUI.pickerFavOnly = false
 	tt := testpreview.NewTester(t, a.settingsView, 920, 640)
 	tt.Frame()
 	if !tt.HasText(a.msg().ExplorerLoading()) {

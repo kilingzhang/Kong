@@ -223,14 +223,14 @@ func TestScreensaverEntryPointsAndPreferences(t *testing.T) {
 	aSettings := newEmptyFluidTestApp("en", 1, false, kit.MotionOff)
 	st := testpreview.NewTester(t, aSettings.settingsView, 900, 620)
 	st.Frame()
-	aSettings.settings.query = "屏保"
+	aSettings.settings.Nav.Query = "屏保"
 	st.Frame()
 	if !st.HasText("General") {
 		t.Fatal("expected Chinese keyword 屏保 to match General settings in English UI")
 	}
 	click(t, st, "General")
-	aSettings.settings.query = ""
-	aSettings.settings.navigateSubpage("general_advanced")
+	aSettings.settings.Nav.Query = ""
+	aSettings.settings.NavigateSubpage("general_advanced")
 	st.Frame()
 	st.Scroll(650, 300, 0, 2400)
 	st.Frame()
@@ -241,14 +241,14 @@ func TestScreensaverEntryPointsAndPreferences(t *testing.T) {
 	aSettingsZh := newEmptyFluidTestApp("zh-Hans", 1, false, kit.MotionOff)
 	stZh := testpreview.NewTester(t, aSettingsZh.settingsView, 900, 620)
 	stZh.Frame()
-	aSettingsZh.settings.query = "screensaver"
+	aSettingsZh.settings.Nav.Query = "screensaver"
 	stZh.Frame()
 	if !stZh.HasText("通用") {
 		t.Fatal("expected English keyword screensaver to match 通用 in zh-Hans UI")
 	}
 	click(t, stZh, "通用")
-	aSettingsZh.settings.query = ""
-	aSettingsZh.settings.navigateSubpage("general_advanced")
+	aSettingsZh.settings.Nav.Query = ""
+	aSettingsZh.settings.NavigateSubpage("general_advanced")
 	stZh.Frame()
 	stZh.Scroll(650, 300, 0, 2400)
 	stZh.Frame()

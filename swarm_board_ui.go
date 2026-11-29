@@ -515,7 +515,7 @@ func (a *app) renderSwarmBoardBlock(
 				if mode == "strict" {
 					st.modeSeg = 1
 				}
-				a.segmented(c.Key("swarm-mode-seg-"+blk.ID), &st.modeSeg, tx.SwarmBoardModeAdaptive(), tx.SwarmBoardModeStrict()).
+				kit.SettingsSegmented(c, c.Key("swarm-mode-seg-"+blk.ID), kit.MotionMode(a.motion), &st.modeSeg, tx.SwarmBoardModeAdaptive(), tx.SwarmBoardModeStrict()).
 					Width(156).Label(tx.SwarmBoardTitle()).
 					OnChange(func() {
 						if st.modeSeg == 1 {

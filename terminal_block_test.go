@@ -6,6 +6,7 @@ import (
 	"image/png"
 	"io"
 	"kong/internal/agentproto"
+	settingsui "kong/internal/ui/settings"
 	"log"
 	"os"
 	"path/filepath"
@@ -522,12 +523,12 @@ func TestTerminalSettingsAndInterfaceControlsLiveUpdateAndI18n(t *testing.T) {
 	a.persistSettings = true
 	defer a.shutdownTerminals()
 
-	toolsIdx := settingsCategoryIndex("tools")
+	toolsIdx := settingsui.CategoryIndex("tools")
 	if toolsIdx < 0 {
 		t.Fatal("missing tools settings category")
 	}
-	a.settings.navigate(toolsIdx)
-	a.settings.navigateSubpage("terminal")
+	a.settings.Navigate(toolsIdx)
+	a.settings.NavigateSubpage("terminal")
 
 	tt := testpreview.NewTester(t, a.settingsView, 893, 1800)
 	tt.Frame()
@@ -1112,12 +1113,12 @@ func TestTerminalParkedBellJumpQuickPaletteAndDaemonReconnect(t *testing.T) {
 func TestTerminalPreviewSticksWhileScrolling(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	toolsIdx := settingsCategoryIndex("tools")
+	toolsIdx := settingsui.CategoryIndex("tools")
 	if toolsIdx < 0 {
 		t.Fatal("missing tools settings category")
 	}
-	a.settings.navigate(toolsIdx)
-	a.settings.navigateSubpage("terminal")
+	a.settings.Navigate(toolsIdx)
+	a.settings.NavigateSubpage("terminal")
 	tt := testpreview.NewTester(t, a.settingsView, 893, 520)
 	tt.Frame()
 	var preview ui.Rect

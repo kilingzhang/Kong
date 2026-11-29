@@ -2,6 +2,7 @@ package main
 
 import (
 	"kong/internal/agentproto"
+	"kong/internal/client/prefs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -339,7 +340,7 @@ func TestNewSessionProjectRemembersLastSelectionAndDefaultsToLocal(t *testing.T)
 	if got := b.rememberedNewSessionProjectID(); got != remoteProjID {
 		t.Fatalf("expected persisted LastProjectID %q after restart, got %q", remoteProjID, got)
 	}
-	if b.settingsDifferFromDefaults() {
+	if prefs.DifferFromDefaults(b.prefs) {
 		t.Fatal("composer last project memory should not count as modified settings")
 	}
 	b.gw.hosts = []kongproto.HostRecord{host}

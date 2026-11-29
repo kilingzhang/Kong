@@ -9,6 +9,7 @@ import (
 
 	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
+	settingsui "kong/internal/ui/settings"
 )
 
 func (a *app) renderOnboardingWelcomeStep(c *ui.Context, t *ui.Theme, p kit.Palette, tones agentTones, tx locales.Messages, disableMotion, compact bool) {
@@ -145,16 +146,16 @@ func (a *app) renderOnboardingAppearanceStep(c *ui.Context, t *ui.Theme, p kit.P
 				}
 				for i, opt := range schemes {
 					idx := i
-					a.appearanceChoice(c, p, appearanceChoiceOpts{
-						key: opt.key, label: opt.label, selected: f.Scheme == idx,
-						action: func() {
+					a.settings.AppearanceChoice(c, p, settingsui.AppearanceChoiceOpts{
+						Key: opt.key, Label: opt.label, Selected: f.Scheme == idx,
+						Action: func() {
 							f.Scheme = idx
 							a.preferencesChanged()
 						},
-						body: func() {
-							a.appearancePreview(c, idx, false)
+						Body: func() {
+							a.settings.AppearancePreview(c, idx, false)
 						},
-						previewHeight: previewH,
+						PreviewHeight: previewH,
 					})
 				}
 			})
@@ -168,7 +169,7 @@ func (a *app) renderOnboardingAppearanceStep(c *ui.Context, t *ui.Theme, p kit.P
 			}
 			matRow.Children(func() {
 				ui.Text(c, tx.InterfaceStyle()).FontSize(13).TextColor(p.Text)
-				matSeg := a.segmented(c.Key("onboard-material"), &a.subsystems.onboarding.materialSeg, tx.MaterialClassic(), tx.MaterialGlass()).
+				matSeg := kit.SettingsSegmented(c, c.Key("onboard-material"), kit.MotionMode(a.motion), &a.subsystems.onboarding.materialSeg, tx.MaterialClassic(), tx.MaterialGlass()).
 					Label(tx.InterfaceStyle()).OnChange(func() {
 					a.material = 1 - a.subsystems.onboarding.materialSeg
 					a.preferencesChanged()
@@ -231,7 +232,14 @@ func (a *app) renderOnboardingAppearanceStep(c *ui.Context, t *ui.Theme, p kit.P
 		} else {
 			ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
 				ui.Text(c, tx.InterfaceAnimationStyle()).FontSize(13).TextColor(p.Text)
-				a.motionSegmented(c, "onboard-motion", tx.InterfaceAnimationStyle(), 336)
+				kit.MotionSegmented(c, tx, kit.MotionSegmentedOpts{
+					Key:          "onboard-motion",
+					Label:        tx.InterfaceAnimationStyle(),
+					MinWidth:     336,
+					MotionPtr:    &a.motion,
+					MotionSegPtr: &a.metalPerf.motionSeg,
+					OnChange:     a.preferencesChanged,
+				})
 			})
 		}
 

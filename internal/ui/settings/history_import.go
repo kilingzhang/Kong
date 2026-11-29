@@ -1,42 +1,38 @@
-package main
+package settings
 
 import (
-	"kong/internal/agentproto"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"kong/locales"
-
+	"kong/internal/agentproto"
 	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
+	"kong/locales"
 )
 
-// historyImportResultTTL keeps a finished import's result visible long enough
-// to read, then lets the page fall back to its normal explanation.
 const historyImportResultTTL = 6 * time.Second
 
-// historyImportState is the Sessions > Import History panel's draft selection.
-// It stays in memory: the panel is an action surface, not a preference.
-type historyImportState struct {
-	agent     string
-	projectID string
-	pending   bool
-	imported  int
-	completed bool
-	doneUntil time.Time
-	errText   string
+// HistoryImportState is the Sessions > Import History panel's draft selection.
+type HistoryImportState struct {
+	Agent     string
+	ProjectID string
+	Pending   bool
+	Imported  int
+	Completed bool
+	DoneUntil time.Time
+	ErrText   string
 
-	loading         bool
-	loaded          bool
-	loadedAgent     string
-	loadedProjectID string
-	loadedGen       uint64
-	loadSeq         uint64
-	loadErr         string
-	candidates      []agentproto.ExternalThreadCandidate
-	selected        map[string]bool
-	query           string
+	Loading         bool
+	Loaded          bool
+	LoadedAgent     string
+	LoadedProjectID string
+	LoadedGen       uint64
+	LoadSeq         uint64
+	LoadErr         string
+	Candidates      []agentproto.ExternalThreadCandidate
+	Selected        map[string]bool
+	Query           string
 }
 
 type historyImportAgent struct {
@@ -44,7 +40,6 @@ type historyImportAgent struct {
 	label func(locales.Messages) string
 }
 
-// historyImportAgents lists the external session sources supported by Settings import.
 var historyImportAgents = []historyImportAgent{
 	{id: "codex", label: func(tx locales.Messages) string { return tx.HistoryImportAgentCodex() }},
 	{id: "claude", label: func(tx locales.Messages) string { return tx.HistoryImportAgentClaude() }},
@@ -77,25 +72,29 @@ func historyImportAgentLabel(tx locales.Messages, agentID string) string {
 	return agentID
 }
 
-func (a *app) historyImportStateFor(serverID string) *historyImportState {
-	sid := normalizeServerID(serverID)
-	if sid == localServerID {
-		return &a.historyImport
+func (s *Controller) HistoryImportStateFor(serverID string) *HistoryImportState {
+	sid := kit.NormalizeServerID(serverID)
+	if sid == kit.LocalServerID {
+		return &s.HistoryImport
 	}
-	if r := a.remoteDeviceSettings(sid); r != nil {
-		return &r.historyImport
+	if s.HistoryImportsByServer == nil {
+		s.HistoryImportsByServer = map[string]*HistoryImportState{}
 	}
-	return &a.historyImport
+	st := s.HistoryImportsByServer[sid]
+	if st == nil {
+		st = &HistoryImportState{}
+		s.HistoryImportsByServer[sid] = st
+	}
+	return st
 }
 
-// historyImportSection renders the import panel on the Sessions -> Import History subpage.
-func (a *app) historyImportSection(c *ui.Context, p kit.Palette, card ui.Color, firstArg ...bool) {
-	tx := a.tx(c)
-	target := a.effectiveSettingsTarget()
-	st := a.historyImportStateFor(target)
-	a.historyImportEnsureSelectionFor(target)
-	if st.selected == nil {
-		st.selected = map[string]bool{}
+func (s *Controller) historyImportSection(c *ui.Context, p kit.Palette, card ui.Color, firstArg ...bool) {
+	tx := s.host.Tx(c)
+	target := s.host.EffectiveSettingsTarget()
+	st := s.HistoryImportStateFor(target)
+	s.historyImportEnsureSelectionFor(target)
+	if st.Selected == nil {
+		st.Selected = map[string]bool{}
 	}
 
 	first := false
@@ -103,95 +102,95 @@ func (a *app) historyImportSection(c *ui.Context, p kit.Palette, card ui.Color, 
 		first = firstArg[0]
 	}
 	kit.SettingsHeading(c, p, tx.HistoryImportHeading(), first)
-	ready := a.historyImportReady(st.projectID)
+	ready := s.historyImportReady(st.ProjectID)
 	kit.SettingsCard(c, card, func() {
 		kit.SettingsRow(c, p, tx.HistoryImportAgentTitle(), tx.HistoryImportAgentDesc(), func() {
-			sel := kit.SettingsSelect(c, &st.agent, historyImportAgentOptions(tx))
-			sel.Disabled(st.pending)
-			sel.OnChange(func() { a.historyImportSelectionChangedFor(target) })
+			sel := kit.SettingsSelect(c, &st.Agent, historyImportAgentOptions(tx))
+			sel.Disabled(st.Pending)
+			sel.OnChange(func() { s.historyImportSelectionChangedFor(target) })
 		})
 		kit.SettingsRule(c, p)
-		projectOptions := a.historyImportProjectOptions(tx)
+		projectOptions := s.HistoryImportProjectOptions(tx)
 		kit.SettingsRow(c, p, tx.HistoryImportProjectTitle(), tx.HistoryImportProjectDesc(), func() {
 			if len(projectOptions) == 0 {
 				kit.SettingsUnavailable(c, tx.HistoryImportNoProject())
 				return
 			}
-			sel := kit.SettingsSelect(c, &st.projectID, projectOptions)
-			sel.Disabled(st.pending)
-			sel.OnChange(func() { a.historyImportSelectionChangedFor(target) })
+			sel := kit.SettingsSelect(c, &st.ProjectID, projectOptions)
+			sel.Disabled(st.Pending)
+			sel.OnChange(func() { s.historyImportSelectionChangedFor(target) })
 		})
 	})
 
-	if st.projectID != "" && ready {
-		sid, _ := splitServerEntityID(st.projectID)
-		gen := a.serverGenFor(sid)
-		if !st.loading && !st.pending &&
-			(!st.loaded || st.loadedAgent != st.agent || st.loadedProjectID != st.projectID || st.loadedGen != gen) {
-			a.historyImportLoadFor(target)
+	if st.ProjectID != "" && ready {
+		sid, _ := kit.SplitServerEntityID(st.ProjectID)
+		gen := s.host.ServerGenFor(sid)
+		if !st.Loading && !st.Pending &&
+			(!st.Loaded || st.LoadedAgent != st.Agent || st.LoadedProjectID != st.ProjectID || st.LoadedGen != gen) {
+			s.historyImportLoadFor(target)
 		}
 	}
 
 	kit.SettingsHeading(c, p, tx.HistoryImportSessionsHeading(), false)
-	if st.projectID == "" || !ready {
+	if st.ProjectID == "" || !ready {
 		msg := tx.HistoryImportFootnote()
-		if st.projectID != "" && !ready {
-			msg = a.historyImportUnavailableTextFor(tx, st.projectID)
+		if st.ProjectID != "" && !ready {
+			msg = s.historyImportUnavailableTextFor(tx, st.ProjectID)
 		}
 		kit.SettingsFootnote(c, p, msg)
 		return
 	}
 
-	filtered := historyImportFilteredCandidates(st.candidates, st.query)
-	if len(st.selected) > 0 {
+	filtered := historyImportFilteredCandidates(st.Candidates, st.Query)
+	if len(st.Selected) > 0 {
 		visible := make(map[string]bool, len(filtered))
 		for _, cand := range filtered {
 			visible[cand.ThreadID] = true
 		}
-		for id := range st.selected {
+		for id := range st.Selected {
 			if !visible[id] {
-				delete(st.selected, id)
+				delete(st.Selected, id)
 			}
 		}
 	}
-	selectedIDs := historyImportSelectedIDs(filtered, st.selected)
+	selectedIDs := historyImportSelectedIDs(filtered, st.Selected)
 
-	if len(st.candidates) > 0 {
+	if len(st.Candidates) > 0 {
 		ui.Row(c.Key("history-import-search-row")).FillWidth().Gap(8).AlignItems(ui.Center).
 			Margin(0, 0, 10, 0).Children(func() {
 			kit.SearchIcon.StandardView(c, p.Muted).Shrink(0)
-			kit.SettingsTextField(c, "history-import-search", &st.query,
+			kit.SettingsTextField(c, "history-import-search", &st.Query,
 				tx.HistoryImportSearchLabel(), tx.HistoryImportSearchPlaceholder(), 0).Grow(1)
-			if st.query != "" {
+			if st.Query != "" {
 				clear := kit.SettingsIconButton(c, "history-import-search-clear", p, tx.HistoryImportClearSearch(), kit.CloseIcon)
 				clear.OnClick(func() {
-					st.query = ""
-					st.selected = map[string]bool{}
-					a.invalidateAllWindows()
+					st.Query = ""
+					st.Selected = map[string]bool{}
+					s.host.InvalidateAllWindows()
 				})
 			}
 		})
 	}
 
-	a.historyImportActionsBar(c, historyImportActionsArgs{
+	s.historyImportActionsBar(c, historyImportActionsArgs{
 		p: p, tx: tx, target: target, st: st, filtered: filtered, selectedIDs: selectedIDs, ready: ready,
 	})
-	a.historyImportCandidateList(c, p, card, tx, st, filtered)
+	s.historyImportCandidateList(c, p, card, tx, st, filtered)
 
 	now := c.Now()
-	if st.completed && !now.Before(st.doneUntil) {
-		st.completed = false
-		st.imported = 0
+	if st.Completed && !now.Before(st.DoneUntil) {
+		st.Completed = false
+		st.Imported = 0
 	}
 	switch {
-	case st.errText != "":
-		ui.Text(c, tx.HistoryImportFailed(pathfmt.ShortenHomeInText(st.errText))).
+	case st.ErrText != "":
+		ui.Text(c, tx.HistoryImportFailed(pathfmt.ShortenHomeInText(st.ErrText))).
 			FontSize(11.5).TextColor(p.Danger).Margin(8, 0, 0, 0).Selectable()
-	case st.pending:
+	case st.Pending:
 		kit.SettingsFootnote(c, p, tx.HistoryImportFootnote())
-	case st.completed:
-		c.After(st.doneUntil.Sub(now))
-		kit.SettingsFootnote(c, p, tx.HistoryImportDone(st.imported))
+	case st.Completed:
+		c.After(st.DoneUntil.Sub(now))
+		kit.SettingsFootnote(c, p, tx.HistoryImportDone(st.Imported))
 	default:
 		kit.SettingsFootnote(c, p, tx.HistoryImportFootnote())
 	}
@@ -201,13 +200,13 @@ type historyImportActionsArgs struct {
 	p           kit.Palette
 	tx          locales.Messages
 	target      string
-	st          *historyImportState
+	st          *HistoryImportState
 	filtered    []agentproto.ExternalThreadCandidate
 	selectedIDs []string
 	ready       bool
 }
 
-func (a *app) historyImportActionsBar(c *ui.Context, args historyImportActionsArgs) {
+func (s *Controller) historyImportActionsBar(c *ui.Context, args historyImportActionsArgs) {
 	p, tx, target, st, filtered, selectedIDs, ready :=
 		args.p, args.tx, args.target, args.st, args.filtered, args.selectedIDs, args.ready
 	allSelected := len(filtered) > 0 && len(selectedIDs) == len(filtered)
@@ -216,66 +215,65 @@ func (a *app) historyImportActionsBar(c *ui.Context, args historyImportActionsAr
 		AlignItems(ui.Center).Margin(0, 0, 10, 0).Children(func() {
 		switch {
 		case len(filtered) > 0:
-			selectAll := archiveSettingsCheckbox(c, "history-import-select-all", &checked,
-				tx.HistoryImportSelectAll(), p)
-			if st.pending {
+			selectAll := archiveSettingsCheckbox(c, "history-import-select-all", &checked, tx.HistoryImportSelectAll(), p)
+			if st.Pending {
 				selectAll.Disabled(true).Opacity(0.5)
 			} else if selectAll.Changed() {
 				if checked {
 					for _, cand := range filtered {
-						st.selected[cand.ThreadID] = true
+						st.Selected[cand.ThreadID] = true
 					}
 				} else {
 					for _, cand := range filtered {
-						delete(st.selected, cand.ThreadID)
+						delete(st.Selected, cand.ThreadID)
 					}
 				}
 			}
 			ui.Text(c, tx.HistoryImportSelectionSummary(len(selectedIDs), len(filtered))).
 				FontSize(11.5).TextColor(p.Muted).SingleLine()
-		case st.loading:
+		case st.Loading:
 			ui.Text(c, tx.HistoryImportLoading()).FontSize(11.5).TextColor(p.Muted).SingleLine()
 		}
 		ui.Box(c).Grow(1)
-		if len(selectedIDs) > 0 && !st.pending {
+		if len(selectedIDs) > 0 && !st.Pending {
 			kit.SettingsButton(c, "history-import-clear-selection", p, tx.HistoryImportClearSelection()).
 				OnClick(func() {
-					st.selected = map[string]bool{}
-					a.invalidateAllWindows()
+					st.Selected = map[string]bool{}
+					s.host.InvalidateAllWindows()
 				})
 		}
 		refBtn := kit.SettingsIconButton(c, "history-import-refresh", p, tx.HistoryImportRefresh(), kit.RefreshIcon).
 			Tooltip(tx.HistoryImportRefresh())
-		if st.loading || st.pending {
+		if st.Loading || st.Pending {
 			refBtn.Disabled(true).Opacity(0.5)
 		} else {
-			refBtn.OnClick(func() { a.historyImportLoadFor(target) })
+			refBtn.OnClick(func() { s.historyImportLoadFor(target) })
 		}
 		label := tx.HistoryImportAction()
-		if st.pending {
+		if st.Pending {
 			label = tx.HistoryImporting()
 		} else if len(selectedIDs) > 0 {
 			label = tx.HistoryImportActionSelected(len(selectedIDs))
 		}
 		btn := kit.SettingsPrimaryButton(c, "history-import-run", p, label)
-		if st.pending || st.loading || !ready || len(selectedIDs) == 0 {
+		if st.Pending || st.Loading || !ready || len(selectedIDs) == 0 {
 			btn.Disabled(true).Opacity(0.5)
 			return
 		}
-		btn.OnClick(func() { a.historyImportRunFor(target) })
+		btn.OnClick(func() { s.HistoryImportRunFor(target) })
 	})
 }
 
-func (a *app) historyImportCandidateList(
+func (s *Controller) historyImportCandidateList(
 	c *ui.Context,
 	p kit.Palette,
 	card ui.Color,
 	tx locales.Messages,
-	st *historyImportState,
+	st *HistoryImportState,
 	filtered []agentproto.ExternalThreadCandidate,
 ) {
 	switch {
-	case st.loading && len(st.candidates) == 0:
+	case st.Loading && len(st.Candidates) == 0:
 		kit.SettingsCard(c, card, func() {
 			ui.Row(c.Key("history-import-loading")).FillWidth().MinHeight(kit.Metrics(false).SettingsRowHeight).
 				Padding(9, 0).Gap(10).AlignItems(ui.Center).Children(func() {
@@ -283,24 +281,24 @@ func (a *app) historyImportCandidateList(
 			})
 		})
 		return
-	case st.loadErr != "":
+	case st.LoadErr != "":
 		kit.SettingsCard(c, card, func() {
 			ui.Row(c.Key("history-import-load-error")).FillWidth().MinHeight(kit.Metrics(false).SettingsRowHeight).
 				Padding(9, 0).Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, tx.HistoryImportLoadFailed(pathfmt.ShortenHomeInText(st.loadErr))).
+				ui.Text(c, tx.HistoryImportLoadFailed(pathfmt.ShortenHomeInText(st.LoadErr))).
 					FontSize(12.5).TextColor(p.Danger).Grow(1).MinWidth(0).Selectable()
 				kit.SettingsButton(c, "history-import-retry", p, tx.HistoryImportRetry()).
-					OnClick(func() { a.historyImportLoadFor(a.effectiveSettingsTarget()) })
+					OnClick(func() { s.historyImportLoadFor(s.host.EffectiveSettingsTarget()) })
 			})
 		})
 		return
-	case len(st.candidates) == 0:
+	case len(st.Candidates) == 0:
 		kit.SettingsCard(c, card, func() {
 			ui.Row(c.Key("history-import-empty")).FillWidth().MinHeight(kit.Metrics(false).SettingsRowHeight).
 				Padding(9, 0).Gap(10).AlignItems(ui.Center).Children(func() {
 				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 					ui.Text(c, tx.HistoryImportEmptyTitle()).FontSize(13).TextColor(p.Text)
-					ui.Text(c, tx.HistoryImportEmptyHint(historyImportAgentLabel(tx, st.agent))).
+					ui.Text(c, tx.HistoryImportEmptyHint(historyImportAgentLabel(tx, st.Agent))).
 						FontSize(11.5).TextColor(p.Muted)
 				})
 			})
@@ -319,10 +317,10 @@ func (a *app) historyImportCandidateList(
 		return
 	}
 
-	scrollY := a.settings.detailScroll.Y
+	scrollY := s.Nav.DetailScroll.Y
 	viewH := float32(680)
-	if a.viewport.WindowH > 0 {
-		viewH = a.viewport.WindowH
+	if wh := s.host.Viewport().WindowH; wh > 0 {
+		viewH = wh
 	}
 	const rowsTopY = float32(230)
 	const rowH = float32(52)
@@ -334,7 +332,7 @@ func (a *app) historyImportCandidateList(
 				if i > 0 {
 					kit.SettingsRule(c, p)
 				}
-				a.historyImportCandidateRow(c, p, tx, st, cand)
+				s.historyImportCandidateRow(c, p, tx, st, cand)
 			}
 			return
 		}
@@ -351,7 +349,7 @@ func (a *app) historyImportCandidateList(
 			if i > first {
 				kit.SettingsRule(c, p)
 			}
-			a.historyImportCandidateRow(c, p, tx, st, filtered[i])
+			s.historyImportCandidateRow(c, p, tx, st, filtered[i])
 		}
 		if botH > 0 {
 			ui.Box(c.Key("history-import-vpad-bot")).FillWidth().Height(botH).Shrink(0)
@@ -359,11 +357,11 @@ func (a *app) historyImportCandidateList(
 	})
 }
 
-func (a *app) historyImportCandidateRow(
+func (s *Controller) historyImportCandidateRow(
 	c *ui.Context,
 	p kit.Palette,
 	tx locales.Messages,
-	st *historyImportState,
+	st *HistoryImportState,
 	cand agentproto.ExternalThreadCandidate,
 ) {
 	t := c.Theme()
@@ -372,50 +370,47 @@ func (a *app) historyImportCandidateRow(
 		title = tx.AgentUntitledSession()
 	}
 	meta := historyImportCandidateMeta(c, tx, cand)
-	checked := st.selected[cand.ThreadID]
+	checked := st.Selected[cand.ThreadID]
 	toggle := func() {
-		if st.pending {
+		if st.Pending {
 			return
 		}
-		if st.selected[cand.ThreadID] {
-			delete(st.selected, cand.ThreadID)
+		if st.Selected[cand.ThreadID] {
+			delete(st.Selected, cand.ThreadID)
 		} else {
-			st.selected[cand.ThreadID] = true
+			st.Selected[cand.ThreadID] = true
 		}
-		a.invalidateAllWindows()
+		s.host.InvalidateAllWindows()
 	}
 
 	ui.Row(c.Key("history-import-row-"+cand.ThreadID)).FillWidth().MinHeight(52).
 		Padding(9, 0).Gap(10).AlignItems(ui.Center).Children(func() {
-		box := archiveSettingsCheckbox(c, "history-import-check-"+cand.ThreadID, &checked,
-			tx.HistoryImportSelectSession(title), p)
-		if st.pending {
+		box := archiveSettingsCheckbox(c, "history-import-check-"+cand.ThreadID, &checked, tx.HistoryImportSelectSession(title), p)
+		if st.Pending {
 			box.Disabled(true).Opacity(0.5)
 		} else if box.Changed() {
 			if checked {
-				st.selected[cand.ThreadID] = true
+				st.Selected[cand.ThreadID] = true
 			} else {
-				delete(st.selected, cand.ThreadID)
+				delete(st.Selected, cand.ThreadID)
 			}
 		}
 
 		body := ui.ButtonBase(c.Key("history-import-toggle-"+cand.ThreadID)).Label(title).
 			Grow(1).MinWidth(0).Radius(6).Padding(2, 4)
-		if !st.pending && kit.TouchHover(c, body) {
+		if !st.Pending && kit.TouchHover(c, body) {
 			body.Background(t.Text.Alpha(.035))
 		}
-		if st.pending {
+		if st.Pending {
 			body.Disabled(true)
 		} else {
 			body.OnClick(toggle)
 		}
 		body.Children(func() {
 			ui.Column(c).FillWidth().MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, title).FontSize(13).TextColor(p.Text).SingleLine().
-					Ellipsis("…").FillWidth().MinWidth(0)
+				ui.Text(c, title).FontSize(13).TextColor(p.Text).SingleLine().Ellipsis("…").FillWidth().MinWidth(0)
 				if meta != "" {
-					ui.Text(c, meta).FontSize(11.5).TextColor(p.Muted).SingleLine().
-						Ellipsis("…").FillWidth().MinWidth(0)
+					ui.Text(c, meta).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…").FillWidth().MinWidth(0)
 				}
 			})
 		})
@@ -475,195 +470,191 @@ func historyImportSelectedIDs(candidates []agentproto.ExternalThreadCandidate, s
 	return out
 }
 
-// historyImportProjectOptions lists the projects a history import can target,
-// qualified by host when remote servers are configured.
 func historyImportImportable(proj agentproto.Project) bool {
 	return !proj.IsCreation() && proj.ArchivedAt == nil
 }
 
-func (a *app) historyImportProjectOptions(tx locales.Messages) []kit.SelectOption {
-	target := a.effectiveSettingsTarget()
-	projects := a.projectsOnServer(target)
+func (s *Controller) HistoryImportProjectOptions(tx locales.Messages) []kit.SelectOption {
+	target := s.host.EffectiveSettingsTarget()
+	projects := s.host.ProjectsOnServer(target)
 	opts := make([]kit.SelectOption, 0, len(projects))
 	for _, proj := range projects {
 		if !historyImportImportable(proj) {
 			continue
 		}
-		opts = append(opts, kit.SelectOption{Value: proj.ID, Label: a.projectDisplayName(tx, proj)})
+		opts = append(opts, kit.SelectOption{Value: proj.ID, Label: s.host.ProjectDisplayName(tx, proj)})
 	}
 	return opts
 }
 
-func (a *app) historyImportEnsureSelectionFor(target string) {
-	target = normalizeServerID(target)
-	st := a.historyImportStateFor(target)
-	if st.agent == "" && len(historyImportAgents) > 0 {
-		st.agent = historyImportAgents[0].id
+func (s *Controller) historyImportEnsureSelectionFor(target string) {
+	target = kit.NormalizeServerID(target)
+	st := s.HistoryImportStateFor(target)
+	if st.Agent == "" && len(historyImportAgents) > 0 {
+		st.Agent = historyImportAgents[0].id
 	}
 	onTarget := func(projectID string) bool {
-		owner, _ := splitServerEntityID(projectID)
-		return normalizeServerID(owner) == target
+		owner, _ := kit.SplitServerEntityID(projectID)
+		return kit.NormalizeServerID(owner) == target
 	}
-	if st.projectID != "" {
-		if onTarget(st.projectID) {
-			if proj, ok := a.agentFindProject(st.projectID); ok && historyImportImportable(proj) {
+	if st.ProjectID != "" {
+		if onTarget(st.ProjectID) {
+			if proj, ok := s.host.FindProject(st.ProjectID); ok && historyImportImportable(proj) {
 				return
 			}
 		}
-		st.projectID = ""
+		st.ProjectID = ""
 	}
-	if a.agent.sidebarSearch.selectedProjectID != "" && onTarget(a.agent.sidebarSearch.selectedProjectID) {
-		if proj, ok := a.agentFindProject(a.agent.sidebarSearch.selectedProjectID); ok && historyImportImportable(proj) {
-			st.projectID = a.agent.sidebarSearch.selectedProjectID
+	if selPID := s.host.SelectedProjectID(); selPID != "" && onTarget(selPID) {
+		if proj, ok := s.host.FindProject(selPID); ok && historyImportImportable(proj) {
+			st.ProjectID = selPID
 			return
 		}
 	}
-	for _, proj := range a.projectsOnServer(target) {
+	for _, proj := range s.host.ProjectsOnServer(target) {
 		if !historyImportImportable(proj) {
 			continue
 		}
-		st.projectID = proj.ID
+		st.ProjectID = proj.ID
 		return
 	}
 }
 
-// historyImportReady reports whether the selected project's server can take
-// the import right now, without creating a local service just to render.
-func (a *app) historyImportReady(projectID string) bool {
+func (s *Controller) historyImportReady(projectID string) bool {
 	if projectID == "" {
 		return false
 	}
-	sid, _ := splitServerEntityID(projectID)
-	return a.hasControlBackendFor(sid)
+	sid, _ := kit.SplitServerEntityID(projectID)
+	return s.host.HasControlBackendFor(sid)
 }
 
-func (a *app) historyImportUnavailableTextFor(tx locales.Messages, projectID string) string {
-	sid, _ := splitServerEntityID(projectID)
-	if normalizeServerID(sid) != localServerID && !a.hasControlBackendFor(sid) {
+func (s *Controller) historyImportUnavailableTextFor(tx locales.Messages, projectID string) string {
+	sid, _ := kit.SplitServerEntityID(projectID)
+	if kit.NormalizeServerID(sid) != kit.LocalServerID && !s.host.HasControlBackendFor(sid) {
 		return tx.HistoryImportHostOffline()
 	}
 	return tx.HistoryImportServiceUnavailable()
 }
 
-func (a *app) historyImportSelectionChangedFor(serverID string) {
-	st := a.historyImportStateFor(serverID)
-	if st.pending {
+func (s *Controller) historyImportSelectionChangedFor(serverID string) {
+	st := s.HistoryImportStateFor(serverID)
+	if st.Pending {
 		return
 	}
-	st.errText = ""
-	st.completed = false
-	st.imported = 0
-	st.loadSeq++
-	st.loading = false
-	st.loaded = false
-	st.loadErr = ""
-	st.candidates = nil
-	st.selected = map[string]bool{}
-	st.query = ""
-	a.invalidateAllWindows()
+	st.ErrText = ""
+	st.Completed = false
+	st.Imported = 0
+	st.LoadSeq++
+	st.Loading = false
+	st.Loaded = false
+	st.LoadErr = ""
+	st.Candidates = nil
+	st.Selected = map[string]bool{}
+	st.Query = ""
+	s.host.InvalidateAllWindows()
 }
 
-func (a *app) historyImportLoadFor(serverID string) {
-	st := a.historyImportStateFor(serverID)
-	if st.pending || st.projectID == "" || !isSupportedHistoryImportAgent(st.agent) {
+func (s *Controller) historyImportLoadFor(serverID string) {
+	st := s.HistoryImportStateFor(serverID)
+	if st.Pending || st.ProjectID == "" || !isSupportedHistoryImportAgent(st.Agent) {
 		return
 	}
-	if !a.historyImportReady(st.projectID) {
+	if !s.historyImportReady(st.ProjectID) {
 		return
 	}
-	sid, _ := splitServerEntityID(st.projectID)
-	gen := a.serverGenFor(sid)
-	agent := st.agent
-	projectID := st.projectID
-	st.loadSeq++
-	seq := st.loadSeq
-	st.loading = true
-	st.loadErr = ""
-	a.invalidateAllWindows()
+	sid, _ := kit.SplitServerEntityID(st.ProjectID)
+	gen := s.host.ServerGenFor(sid)
+	agent := st.Agent
+	projectID := st.ProjectID
+	st.LoadSeq++
+	seq := st.LoadSeq
+	st.Loading = true
+	st.LoadErr = ""
+	s.host.InvalidateAllWindows()
 
 	onLoaded := func(threads []agentproto.ExternalThreadCandidate, err error) {
-		if st.loadSeq != seq {
+		if st.LoadSeq != seq {
 			return
 		}
-		st.loading = false
-		st.loaded = true
-		st.loadedAgent = agent
-		st.loadedProjectID = projectID
-		st.loadedGen = gen
+		st.Loading = false
+		st.Loaded = true
+		st.LoadedAgent = agent
+		st.LoadedProjectID = projectID
+		st.LoadedGen = gen
 		if err != nil {
-			st.loadErr = err.Error()
-			st.candidates = nil
-			st.selected = map[string]bool{}
+			st.LoadErr = err.Error()
+			st.Candidates = nil
+			st.Selected = map[string]bool{}
 		} else {
-			st.loadErr = ""
-			st.candidates = threads
-			if st.selected == nil {
-				st.selected = map[string]bool{}
-			} else if len(st.selected) > 0 {
+			st.LoadErr = ""
+			st.Candidates = threads
+			if st.Selected == nil {
+				st.Selected = map[string]bool{}
+			} else if len(st.Selected) > 0 {
 				valid := make(map[string]bool, len(threads))
 				for _, cand := range threads {
 					valid[cand.ThreadID] = true
 				}
-				for id := range st.selected {
+				for id := range st.Selected {
 					if !valid[id] {
-						delete(st.selected, id)
+						delete(st.Selected, id)
 					}
 				}
 			}
 		}
-		a.invalidateAllWindows()
+		s.host.InvalidateAllWindows()
 	}
 
-	a.providerListExternalThreads(agent, projectID, onLoaded)
+	s.host.ProviderListExternalThreads(agent, projectID, onLoaded)
 }
 
-func (a *app) historyImportRunFor(serverID string) {
-	st := a.historyImportStateFor(serverID)
-	if st.pending || st.projectID == "" || !isSupportedHistoryImportAgent(st.agent) {
+func (s *Controller) HistoryImportRunFor(serverID string) {
+	st := s.HistoryImportStateFor(serverID)
+	if st.Pending || st.ProjectID == "" || !isSupportedHistoryImportAgent(st.Agent) {
 		return
 	}
-	if !a.historyImportReady(st.projectID) {
-		st.errText = a.historyImportUnavailableTextFor(a.msg(), st.projectID)
-		a.invalidateAllWindows()
+	if !s.historyImportReady(st.ProjectID) {
+		st.ErrText = s.historyImportUnavailableTextFor(locales.In(s.host.Prefs().Interface.Language), st.ProjectID)
+		s.host.InvalidateAllWindows()
 		return
 	}
-	filtered := historyImportFilteredCandidates(st.candidates, st.query)
-	selectedIDs := historyImportSelectedIDs(filtered, st.selected)
+	filtered := historyImportFilteredCandidates(st.Candidates, st.Query)
+	selectedIDs := historyImportSelectedIDs(filtered, st.Selected)
 	if len(selectedIDs) == 0 {
 		return
 	}
-	if a.agentPendingOpActive(nil, agentPendingOpKey(agentPendingSync, st.projectID)) {
+	if s.host.IsSyncExternalThreadsActive(st.ProjectID) {
 		return
 	}
-	agent := st.agent
-	projectID := st.projectID
-	st.pending = true
-	st.completed = false
-	st.imported = 0
-	st.errText = ""
-	a.invalidateAllWindows()
+	agent := st.Agent
+	projectID := st.ProjectID
+	st.Pending = true
+	st.Completed = false
+	st.Imported = 0
+	st.ErrText = ""
+	s.host.InvalidateAllWindows()
 	onDone := func(imported int, err error) {
-		st.pending = false
+		st.Pending = false
 		if err != nil {
-			st.errText = err.Error()
+			st.ErrText = err.Error()
 		} else {
-			st.imported = imported
-			st.completed = true
-			st.doneUntil = time.Now().Add(historyImportResultTTL)
-			if st.agent == agent && st.projectID == projectID {
+			st.Imported = imported
+			st.Completed = true
+			st.DoneUntil = time.Now().Add(historyImportResultTTL)
+			if st.Agent == agent && st.ProjectID == projectID {
 				doneSet := make(map[string]bool, len(selectedIDs))
 				for _, id := range selectedIDs {
 					doneSet[id] = true
-					delete(st.selected, id)
+					delete(st.Selected, id)
 				}
-				for i := range st.candidates {
-					if doneSet[st.candidates[i].ThreadID] {
-						st.candidates[i].AlreadyImported = true
+				for i := range st.Candidates {
+					if doneSet[st.Candidates[i].ThreadID] {
+						st.Candidates[i].AlreadyImported = true
 					}
 				}
 			}
 		}
-		a.invalidateAllWindows()
+		s.host.InvalidateAllWindows()
 	}
-	a.providerSyncExternalThreads(agent, projectID, selectedIDs, onDone)
+	s.host.ProviderSyncExternalThreads(agent, projectID, selectedIDs, onDone)
 }

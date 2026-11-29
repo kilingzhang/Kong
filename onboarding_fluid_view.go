@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/ui/kit"
+	settingsui "kong/internal/ui/settings"
 	"kong/locales"
 	"math"
 	"strconv"
@@ -458,7 +459,7 @@ func (a *app) renderOnboardingTopBar(c *ui.Context, t *ui.Theme, p kit.Palette, 
 		})
 
 		ui.Row(c.Key("onboarding-top-actions")).Shrink(0).AlignItems(ui.Center).Gap(8).Children(func() {
-			langSel := kit.SettingsSelect(c.Key("onboarding-language"), &a.prefs.Interface.Language, languageSelectOptions(tx)).
+			langSel := kit.SettingsSelect(c.Key("onboarding-language"), &a.prefs.Interface.Language, settingsui.LanguageSelectOptions(tx)).
 				MinWidth(min(132, max(92, opts.usableW*0.30))).Label(tx.LanguageLabel()).OnChange(func() {
 				a.setLanguage(a.prefs.Interface.Language)
 			})

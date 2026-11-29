@@ -5,6 +5,7 @@ package main
 import (
 	"fmt"
 	"kong/internal/agentproto"
+	settingsui "kong/internal/ui/settings"
 	"math"
 	"os"
 	"os/exec"
@@ -238,15 +239,15 @@ func TestMobileBottomSheetSpringLifecycleAndNativePickers(t *testing.T) {
 	tt.Frame()
 
 	// Check General notifications switches and touch layout on mobile.
-	a.settings.navigate(settingsCategoryIndex("general"))
-	a.settings.showCategories = false
+	a.settings.Navigate(settingsui.CategoryIndex("general"))
+	a.settings.Nav.ShowCategories = false
 	tt.Frame()
 	tt.Frame()
 	saveMobileRenderPNG(t, dir, "06c-settings-notifications", tt)
 	if _, ok := tt.AccessByRole(ui.RoleSwitch, tx.NotifShowSystem()); !ok {
 		t.Fatalf("expected System notifications switch on mobile General settings, texts=%v", tt.Texts())
 	}
-	a.settings.inWindowOpen = false
+	a.settings.Window.InWindowOpen = false
 	tt.Frame()
 
 	// 8. Usage mobile 1-tap full-width metric segmented control + Host/Provider/Period bottom sheets.
@@ -392,10 +393,10 @@ func TestMobileParallaxNavToastsRightPanelAndChatCards(t *testing.T) {
 		saveMobileRenderPNG(t, dir, "11b-settings-swipe-back-peek", tt)
 	})
 	advanceAndFrame(tt, 24*time.Millisecond, 25)
-	if !a.settings.showCategories {
+	if !a.settings.Nav.ShowCategories {
 		t.Fatal("expected swipe-right in stacked Settings detail to pop back to categories")
 	}
-	a.settings.inWindowOpen = false
+	a.settings.Window.InWindowOpen = false
 	tt.Frame()
 
 	// 3. Bottom-anchored (default pos=5) notification toast swipe-down dismiss!

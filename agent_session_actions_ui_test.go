@@ -8,6 +8,7 @@ import (
 	"image/png"
 	"io"
 	"kong/internal/agentproto"
+	settingsui "kong/internal/ui/settings"
 	"log"
 	"math"
 	"os"
@@ -1030,8 +1031,8 @@ func TestAgentBatch1ItemsInterleavingDynamicToolSidebarAndTrackScroll(t *testing
 	a.agentArchiveSession(sess2.ID)
 	tt.Frame()
 	archiveSettingsTester := testpreview.NewTester(t, a.settingsView, 900, 580)
-	a.settings.navigate(settingsCategoryIndexForTest("sessions"))
-	a.settings.navigateSubpage("archive")
+	a.settings.Navigate(settingsui.CategoryIndex("sessions"))
+	a.settings.NavigateSubpage("archive")
 	archiveSettingsTester.Frame()
 	unarchR := requireButtonByAccessOrText(t, archiveSettingsTester, tx.ArchiveRestoreThread("Unread Archived Candidate"))
 	archiveSettingsTester.ClickAt(unarchR.X+unarchR.W/2, unarchR.Y+unarchR.H/2)

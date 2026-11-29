@@ -2,6 +2,7 @@ package main
 
 import (
 	"kong/internal/agentproto"
+	settingsui "kong/internal/ui/settings"
 	"path/filepath"
 	"testing"
 
@@ -92,15 +93,15 @@ func TestUnifiedSettingsNodeCapabilitiesAndMeshProfileParity(t *testing.T) {
 	tt := ui.NewTesterWith(a.settingsView, 1024, 1400, ui.TesterOptions{Preferences: prefs, Dark: true})
 
 	// 1. General: Shortcuts row is exposed on mobile/iPad identically to desktop.
-	a.settings.navigate(settingsCategoryIndex("general"))
+	a.settings.Navigate(settingsui.CategoryIndex("general"))
 	tt.Frame()
 	if !tt.HasText(tx.GeneralShortcutsRowTitle()) {
 		t.Fatalf("expected Shortcuts row (%q) visible on mobile MeshProfile General settings; got %v", tx.GeneralShortcutsRowTitle(), tt.Texts())
 	}
 
 	// 2. Appearance (Advanced subpage): Density and Max Content Width controls are exposed on mobile identically to desktop.
-	a.settings.navigate(settingsCategoryIndex("appearance"))
-	a.settings.navigateSubpage("appearance_advanced")
+	a.settings.Navigate(settingsui.CategoryIndex("appearance"))
+	a.settings.NavigateSubpage("appearance_advanced")
 	tt.Frame()
 	if !tt.HasText(tx.AppearanceDensityLabel()) {
 		t.Fatalf("expected Appearance Density (%q) visible on mobile", tx.AppearanceDensityLabel())
@@ -110,7 +111,7 @@ func TestUnifiedSettingsNodeCapabilitiesAndMeshProfileParity(t *testing.T) {
 	}
 
 	// 3. Sessions: Built-in Mic preference AND Resource Protection (from macOS NodeCapabilities) are visible!
-	a.settings.navigate(settingsCategoryIndex("sessions"))
+	a.settings.Navigate(settingsui.CategoryIndex("sessions"))
 	tt.Frame()
 	if !tt.HasText(tx.InterfaceVoicePreferBuiltInMic()) {
 		t.Fatalf("expected VoicePreferBuiltInMic visible in Sessions settings")
@@ -120,14 +121,14 @@ func TestUnifiedSettingsNodeCapabilitiesAndMeshProfileParity(t *testing.T) {
 	}
 
 	// 4. Tools: Kong CLI section is visible when target node SupportsKongCLI=true!
-	a.settings.navigate(settingsCategoryIndex("tools"))
+	a.settings.Navigate(settingsui.CategoryIndex("tools"))
 	tt.Frame()
 	if !tt.HasText(tx.KongCliTitle()) {
 		t.Fatalf("expected Kong CLI section visible on mobile when target node SupportsKongCLI=true")
 	}
 
 	// 5. Advanced: Creation Mode is visible when target node SupportsCreationMode=true!
-	a.settings.navigate(settingsCategoryIndex("advanced"))
+	a.settings.Navigate(settingsui.CategoryIndex("advanced"))
 	tt.Frame()
 	if !tt.HasText(tx.CreationDevCardTitle()) {
 		t.Fatalf("expected Creation Mode (%q) visible on mobile when target node SupportsCreationMode=true", tx.CreationDevCardTitle())
@@ -135,7 +136,7 @@ func TestUnifiedSettingsNodeCapabilitiesAndMeshProfileParity(t *testing.T) {
 
 	// 6. Unified Devices & Network page on mobile connected to Mac Studio:
 	//    shows Current Ingress Host switcher, SSH config import, Shared Desktop, and hides Stop Server!
-	a.settings.navigate(settingsCategoryIndex("devices"))
+	a.settings.Navigate(settingsui.CategoryIndex("devices"))
 	tt.Frame()
 	saveDevicesTestPNG(t, tt.Image(), "unified_devices_mobile_mac_target.png")
 	if !tt.HasText(tx.GatewayIngressTitle()) {
@@ -157,13 +158,13 @@ func TestUnifiedSettingsNodeCapabilitiesAndMeshProfileParity(t *testing.T) {
 	a.gw.hosts = []kongproto.HostRecord{{ID: "host:linux-gpu", HostID: "hostid:linux-gpu", Label: "Linux GPU", Endpoints: []string{"ssh://dev@10.0.0.9"}}}
 	a.gw.nodes["host:linux-gpu"] = &meshNodeState{serverConnState: serverConnState{connected: true, status: kongproto.ServerStatus{Capabilities: &linuxCaps}}}
 	a.gw.mu.Unlock()
-	a.settings.targetServerID = "host:linux-gpu"
-	a.settings.subpage = ""
+	a.settings.Scope.TargetServerID = "host:linux-gpu"
+	a.settings.Nav.Subpage = ""
 	tt.Frame()
 	if tt.HasText(tx.RemoteDesktopTitle()) {
 		t.Fatalf("expected Shared Desktop hidden when viewing Linux target node (SupportsRemoteDesktop=false)")
 	}
-	a.settings.navigate(settingsCategoryIndex("advanced"))
+	a.settings.Navigate(settingsui.CategoryIndex("advanced"))
 	tt.Frame()
 	if tt.HasText(tx.CreationDevCardTitle()) {
 		t.Fatalf("expected Creation Mode hidden when viewing Linux target node (SupportsCreationMode=false)")
@@ -246,7 +247,7 @@ func TestUnifiedDevicesChannelHealthAndTailscaleGating(t *testing.T) {
 
 	tx := a.msg()
 	a.subsystems.remoteHostsUI.disc.routesExpanded = map[string]bool{"peer:office-mac": true}
-	a.settings.navigate(settingsCategoryIndex("devices"))
+	a.settings.Navigate(settingsui.CategoryIndex("devices"))
 	tt := ui.NewTester(func(c *ui.Context) {
 		p := kit.Colors(false)
 		ui.Column(c).Fill().Background(p.Canvas).Padding(16).Children(func() {
@@ -267,8 +268,8 @@ func TestUnifiedDevicesChannelHealthAndTailscaleGating(t *testing.T) {
 	}
 
 	// 2. Remote node with SupportsTailscale=true uses unified 2-option Auto/Off (no legacy Built-in segment).
-	a.settings.targetServerID = "peer:office-mac"
-	a.settings.subpage = ""
+	a.settings.Scope.TargetServerID = "peer:office-mac"
+	a.settings.Nav.Subpage = ""
 	tt.Frame()
 	if !tt.HasText("Tailscale") {
 		t.Fatalf("expected Tailscale section for remote node with SupportsTailscale=true, got %v", tt.Texts())
@@ -278,13 +279,13 @@ func TestUnifiedDevicesChannelHealthAndTailscaleGating(t *testing.T) {
 	}
 
 	// 3. Remote node with SupportsTailscale=false hides Tailscale on both main and network_advanced views.
-	a.settings.targetServerID = "peer:linux-no-ts"
-	a.settings.subpage = ""
+	a.settings.Scope.TargetServerID = "peer:linux-no-ts"
+	a.settings.Nav.Subpage = ""
 	tt.Frame()
 	if tt.HasText("Tailscale") {
 		t.Fatalf("expected Tailscale hidden when target node SupportsTailscale=false, got %v", tt.Texts())
 	}
-	a.settings.navigateSubpage("network_advanced")
+	a.settings.NavigateSubpage("network_advanced")
 	tt.Frame()
 	if tt.HasText(tx.DevicesTailscaleAdvancedHeading()) {
 		t.Fatalf("expected Tailscale Advanced hidden when target node SupportsTailscale=false, got %v", tt.Texts())

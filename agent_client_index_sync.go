@@ -176,7 +176,7 @@ func (a *app) applyLocalProviderBinaryState(st agentproto.ProviderBinaryState) b
 func (a *app) applyAgentIndex(snap agentproto.IndexSnapshot) {
 	prevSelected := a.agent.sidebarSearch.selectedProjectID
 	a.agent.index = snap
-	a.settings.archiveCache.valid = false
+	a.settings.ArchiveCache.Valid = false
 	if len(snap.Profiles) > 0 {
 		a.agent.profiles = snap.Profiles
 	}
@@ -289,7 +289,7 @@ func (a *app) isActiveSessionVisibleForAutoRead() bool {
 	if a == nil || a.backgrounded || a.winLifecycle.windowMinimized || a.isMobileInBackground() {
 		return false
 	}
-	if a.subsystems.screensaver.open || a.subsystems.onboarding.open || a.settings.inWindowOpen || a.usage.open {
+	if a.subsystems.screensaver.open || a.subsystems.onboarding.open || a.settings.Window.InWindowOpen || a.usage.open {
 		return false
 	}
 	if a.usesPhoneSessionRoot() && a.compactNavA.phoneOnSessionList {

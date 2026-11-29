@@ -1,0 +1,216 @@
+package settings
+
+import (
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
+)
+
+func (s *Controller) agentsSettings(c *ui.Context, p kit.Palette, card ui.Color) {
+	tx := s.host.Tx(c)
+	previewSID := s.host.SettingsPreviewServerID()
+	if !s.host.PlatformDesktop() && previewSID == kit.LocalServerID && !s.host.HasControlBackendFor(kit.LocalServerID) {
+		kit.SettingsCard(c, card, func() {
+			ui.Column(c).FillWidth().Padding(16, 4).Gap(10).AlignItems(ui.Start).Children(func() {
+				ui.Text(c, tx.SettingsTargetNoRemoteConnected()).FontSize(13).TextColor(p.Muted)
+				kit.SettingsPrimaryButton(c, "agents-goto-devices", p, tx.CatDevices()).
+					OnClick(func() {
+						s.Navigate(CategoryIndex("devices"))
+						s.host.InvalidateAllWindows()
+					})
+			})
+		})
+		return
+	}
+	if previewSID != kit.LocalServerID {
+		s.host.RefreshRemoteDeviceIntegrationsAsync(previewSID, false)
+	}
+	switch s.Nav.Subpage {
+	case "agent_codex":
+		s.host.RenderCLIRuntimeSingleSubpage(c, p, card, agentproto.EngineCodex)
+		return
+	case "agent_claude":
+		s.host.RenderCLIRuntimeSingleSubpage(c, p, card, agentproto.EngineClaude)
+		s.host.RenderClaudeAccountMainSection(c, p, card)
+		s.host.RenderClaudeAccountAdvancedSection(c, p, card)
+		return
+	case "agent_antigravity":
+		s.host.RenderCLIRuntimeSingleSubpage(c, p, card, agentproto.EngineAntigravity)
+		s.host.RenderAntigravityAccountSettingsSection(c, p, card)
+		return
+	case "agent_profiles":
+		s.host.RenderExecutionProfilesSettingsSection(c, p, card, true)
+		return
+	}
+
+	s.host.RenderCLIRuntimesMainSection(c, p, card)
+
+	kit.SettingsHeading(c, p, tx.AgentsOrchestrationHeading())
+	kit.SettingsCard(c, card, func() {
+		kit.SettingsDrillRow(c, "agents-open-profiles", p, tx.SchedProfilesBuiltInHeading(), "", tx.AgentsRoleSlotsCountFmt(4), func() {
+			s.NavigateSubpage("agent_profiles")
+		})
+		kit.SettingsRule(c, p)
+		s.host.RenderCLIRuntimesUpdatePolicyRow(c, p)
+	})
+}
+
+func (s *Controller) sessionsSettings(c *ui.Context, p kit.Palette, card ui.Color) {
+	tx := s.host.Tx(c)
+	switch s.Nav.Subpage {
+	case "archive":
+		s.archiveSettingsSubpage(c, p, card)
+		return
+	case "import_history":
+		s.historyImportSection(c, p, card, true)
+		return
+	case "worktrees":
+		s.worktreesAdvancedSection(c, p, card)
+		return
+	case "sessions_advanced":
+		s.sessionsBehaviorAdvancedSection(c, p, card, true)
+		return
+	}
+	s.followUpBehaviorCard(c, p, card)
+
+	archivedCount := len(s.archiveSettingsSessions())
+	kit.SettingsHeading(c, p, tx.CatArchive())
+	kit.SettingsCard(c, card, func() {
+		s.archiveAutoSettledRow(c, p, tx)
+		kit.SettingsRule(c, p)
+		kit.SettingsDrillRow(c, "sessions-open-archive", p, tx.SessionsArchiveManageTitle(), "", tx.SessionsArchiveCountFmt(archivedCount), func() {
+			s.NavigateSubpage("archive")
+		})
+		kit.SettingsRule(c, p)
+		kit.SettingsDrillRow(c, "sessions-open-import", p, tx.HistoryImportHeading(), tx.SessionsImportHistoryDesc(), "", func() {
+			s.NavigateSubpage("import_history")
+		})
+	})
+
+	kit.SettingsHeading(c, p, tx.SessionsWorkspaceAdvancedHeading())
+	kit.SettingsCard(c, card, func() {
+		kit.SettingsDrillRow(c, "sessions-open-worktrees", p, tx.CatWorktrees(), "", "", func() {
+			s.NavigateSubpage("worktrees")
+		})
+		if s.host.TargetSupportsResourceProtection(s.host.EffectiveSettingsTarget()) {
+			kit.SettingsRule(c, p)
+			kit.SettingsDrillRow(c, "resource-protection-settings", p, tx.ResourceProtectionSettingsTitle(), "", "", func() {
+				s.NavigateSubpage(ResourceProtectionPage)
+			})
+		}
+		kit.SettingsRule(c, p)
+		kit.SettingsDrillRow(c, "sessions-open-advanced", p, tx.SessionsBehaviorAdvancedHeading(), tx.SessionsBehaviorHint(), "", func() {
+			s.NavigateSubpage("sessions_advanced")
+		})
+	})
+}
+
+func (s *Controller) toolsSettings(c *ui.Context, p kit.Palette, card ui.Color) {
+	tx := s.host.Tx(c)
+	target := s.host.EffectiveSettingsTarget()
+	prefDoc := s.host.Prefs()
+	previewSID := s.host.SettingsPreviewServerID()
+	hasRemoteOrDesktop := s.host.PlatformDesktop() || previewSID != kit.LocalServerID || s.host.HasControlBackendFor(kit.LocalServerID)
+
+	if previewSID != kit.LocalServerID {
+		s.host.RefreshRemoteDeviceIntegrationsAsync(previewSID, false)
+	}
+	s.host.EnsureTranslationSettingsDrafts(target, prefDoc)
+
+	switch s.Nav.Subpage {
+	case "plugin_artideck":
+		if hasRemoteOrDesktop {
+			s.host.RenderArtideckPluginSubpage(c, p, card)
+			return
+		}
+	case "plugin_translation":
+		kit.SettingsCard(c, card, func() {
+			s.host.RenderTranslationSettingsMainCard(c, p, card)
+		})
+		if prefDoc.Translation.Enabled {
+			kit.SettingsHeading(c, p, tx.SettingsAdvancedOptions())
+			kit.SettingsCard(c, card, func() {
+				s.host.RenderTranslationSettingsAdvancedCard(c, p, card)
+			})
+		}
+		return
+	case "mobile_devices":
+		if hasRemoteOrDesktop {
+			s.host.RenderMobileDevicesMainSection(c, p, card, true)
+			s.host.RenderMobileDeviceSourcesSection(c, p, card, false)
+			return
+		}
+	case "terminal":
+		s.host.RenderTerminalMainSection(c, p, card, true)
+		s.host.RenderTerminalAdvancedSection(c, p, card, false)
+		return
+	}
+
+	kit.SettingsHeading(c, p, tx.ExtPluginsHeading(), true)
+	kit.SettingsCard(c, card, func() {
+		if hasRemoteOrDesktop {
+			s.host.RenderExtensionBundlesSummaryRows(c, p)
+			kit.SettingsRule(c, p)
+			s.host.RenderMobileDevicesSummaryRow(c, p)
+		} else {
+			s.host.RenderTranslationSummaryRow(c, p)
+		}
+	})
+
+	kit.SettingsHeading(c, p, tx.ToolsCLITerminalHeading())
+	kit.SettingsCard(c, card, func() {
+		if hasRemoteOrDesktop {
+			if s.host.RenderKongCLISettingsRow(c, p) {
+				kit.SettingsRule(c, p)
+			}
+		}
+		kit.SettingsDrillRow(c, "tools-open-terminal", p, tx.CatTerminal(), "", s.host.TerminalSummaryText(tx), func() {
+			s.NavigateSubpage("terminal")
+		})
+	})
+}
+
+func (s *Controller) sessionsBehaviorAdvancedSection(c *ui.Context, p kit.Palette, card ui.Color, firstArg ...bool) {
+	tx := s.host.Tx(c)
+	target := s.host.EffectiveSettingsTarget()
+	prefDoc := s.host.Prefs()
+	f := &prefDoc.Interface
+	onChange := s.host.PreferencesChanged
+	first := false
+	if len(firstArg) > 0 {
+		first = firstArg[0]
+	}
+	kit.SettingsHeading(c, p, tx.SessionsBehaviorAdvancedHeading(), first)
+	kit.SettingsCard(c, card, func() {
+		s.SwitchSetting(c, p, "integrations-auto-continue-restarted-sessions",
+			tx.InterfaceAutoContinueRestartedSessions(), tx.InterfaceAutoContinueRestartedSessionsDesc(),
+			&f.AutoContinueRestartedSessions)
+		kit.SettingsRule(c, p)
+		s.SwitchSetting(c, p, "integrations-hide-model-service-tier-warnings",
+			tx.InterfaceHideModelServiceTierWarnings(), tx.InterfaceHideModelServiceTierWarningsDesc(),
+			&f.HideModelServiceTierWarnings)
+		kit.SettingsRule(c, p)
+		kit.SettingsRow(c, p, tx.ExperimentalPromptSuggestionsTitle(), tx.ExperimentalPromptSuggestionsDesc(), func() {
+			kit.SettingsSwitchKeyed(c.Key("labs-prompt-suggestions"), &prefDoc.Developer.PromptSuggestions).
+				Label(tx.ExperimentalPromptSuggestionsTitle()).
+				OnChange(func() {
+					onChange()
+					s.host.SyncAgentExperimentalSettings()
+				})
+		})
+		kit.SettingsRule(c, p)
+		kit.SettingsRow(c, p, tx.ExperimentalMinimalStreamTitle(), tx.ExperimentalMinimalStreamDesc(), func() {
+			kit.SettingsSwitchKeyed(c.Key("labs-minimal-stream"), &prefDoc.Developer.MinimalStream).
+				Label(tx.ExperimentalMinimalStreamTitle()).
+				OnChange(onChange)
+		})
+	})
+	codexSt := s.host.CodexBinaryStateForTarget(target)
+	if codexSt.Installed && strings.TrimSpace(codexSt.InstalledVersion) != "" {
+		if sv := agentproto.ParseCodexServerVersion("", codexSt.InstalledVersion); sv.Known && !sv.AtLeast(0, 165, 0) {
+			kit.SettingsFootnote(c, p, tx.ExperimentalPromptSuggestionsUnsupportedFmt(codexSt.InstalledVersion))
+		}
+	}
+}

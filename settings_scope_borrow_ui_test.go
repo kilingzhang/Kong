@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	settingsui "kong/internal/ui/settings"
 	"sync"
 	"testing"
 	"time"
@@ -65,7 +66,7 @@ func TestGroup6SettingsTwoTierScopeTranslationBorrowAndIngressStrip(t *testing.T
 	a.storeNodeConfig("mac-studio", studioNC)
 
 	// 1. Personal settings page ("general"): no mesh-synced banner and no offline device warning.
-	a.settings.navigate(settingsCategoryIndex("general"))
+	a.settings.Navigate(settingsui.CategoryIndex("general"))
 	tt := testpreview.NewTester(t, a.settingsView, 920, 680)
 	tt.Frame()
 	if tt.HasText("Synced across all devices in your mesh") {
@@ -76,8 +77,8 @@ func TestGroup6SettingsTwoTierScopeTranslationBorrowAndIngressStrip(t *testing.T
 	// 2. Node-scoped Translation backend page targeting remote "mac-studio":
 	//    shows node backend heading, Base URL, API Key, Allow Mesh Borrowing switch, and sends config.node.set to mac-studio.
 	a.selectSettingsTargetDevice("mac-studio")
-	a.settings.navigate(settingsCategoryIndex("tools"))
-	a.settings.navigateSubpage("plugin_translation")
+	a.settings.Navigate(settingsui.CategoryIndex("tools"))
+	a.settings.NavigateSubpage("plugin_translation")
 	tt.Frame()
 	for _, want := range []string{
 		"Mac Studio Translation Backend",

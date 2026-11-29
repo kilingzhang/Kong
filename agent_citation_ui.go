@@ -227,7 +227,7 @@ func (a *app) renderAgentUserCitationBody(c *ui.Context, args agentCitationCardA
 			}
 			a.configureAgentSessionReferenceLink(link, match.session, label)
 			link.Children(func() {
-				engineBrandIcon(match.session.AgentType).DrawView(c, 14, p.AccentOnContainer, 0, false).Shrink(0)
+				kit.EngineBrandIcon(match.session.AgentType).DrawView(c, 14, p.AccentOnContainer, 0, false).Shrink(0)
 				ui.Text(c, "· "+match.session.displayTitle(tx)).FontSize(12).FontWeight(500).TextColor(p.AccentOnContainer).
 					SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 			})

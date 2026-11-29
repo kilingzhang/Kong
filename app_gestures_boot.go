@@ -8,6 +8,7 @@ import (
 	"kong/internal/client/hostsys"
 	"kong/internal/daemonctl"
 	"kong/internal/ui/kit"
+	settingsui "kong/internal/ui/settings"
 	"kong/internal/workshopslot"
 	"log"
 	"math"
@@ -440,7 +441,7 @@ func runMain(args []string, baseOpts LaunchOptions) int {
 			a.startUpdaterRuntime()
 		}
 		if os.Getenv("KONG_OPEN_SETTINGS") == "1" {
-			a.settings.navigate(settingsCategoryIndex("general"))
+			a.settings.Navigate(settingsui.CategoryIndex("general"))
 			a.openSettings()
 		}
 		if os.Getenv("KONG_DEMO_PILL_WORKFLOW") == "1" {

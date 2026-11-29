@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"kong/internal/client/prefs"
+	settingsui "kong/internal/ui/settings"
 	"math"
 	"testing"
 
@@ -14,7 +15,7 @@ func TestInterfaceAppearanceResponsiveGeometry(t *testing.T) {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
 			a := newApp()
 			a.prefs.Interface.Language = "en"
-			a.settings.navigate(settingsCategoryIndex("appearance"))
+			a.settings.Navigate(settingsui.CategoryIndex("appearance"))
 			tt := ui.NewTester(a.settingsView, width, 1800)
 			find := func(label string) ui.Rect {
 				t.Helper()
@@ -40,19 +41,19 @@ func TestInterfaceAppearanceResponsiveGeometry(t *testing.T) {
 				close("scheme height", r.H, auto.H, 0.5)
 				close("scheme Y", r.Y, auto.Y, 0.5)
 			}
-			if auto.X < settingsSidebarWidth+24 {
+			if auto.X < settingsui.SidebarWidth+24 {
 				t.Fatalf("first scheme choice overlaps sidebar inset: X=%.2f", auto.X)
 			}
 			if dark.X+dark.W > float32(width)-24 {
 				t.Fatalf("last scheme choice overflows window right inset: right=%.2f width=%d", dark.X+dark.W, width)
 			}
-			leftMargin := auto.X - (settingsSidebarWidth + 1)
+			leftMargin := auto.X - (settingsui.SidebarWidth + 1)
 			rightMargin := float32(width) - (dark.X + dark.W)
 			close("left/right content margin symmetry", leftMargin, rightMargin, 2.0)
 			close("scheme gap 1", light.X-auto.X-auto.W, 12, 1.5)
 			close("scheme gap 2", dark.X-light.X-light.W, 12, 1.5)
 
-			a.settings.navigateSubpage("appearance_advanced")
+			a.settings.NavigateSubpage("appearance_advanced")
 			tt.Frame()
 			classic, glass := find("Classic"), find("Glass")
 			for _, r := range []ui.Rect{classic, glass} {
@@ -68,7 +69,7 @@ func TestInterfaceAppearanceResponsiveGeometry(t *testing.T) {
 				t.Fatalf("last style choice overflows window right inset: right=%.2f width=%d", glass.X+glass.W, width)
 			}
 
-			a.settings.navigate(settingsCategoryIndex("general"))
+			a.settings.Navigate(settingsui.CategoryIndex("general"))
 			tt.Frame()
 			for _, retired := range []string{"Bright", "Twilight"} {
 				if _, ok := tt.Find(retired); ok {
@@ -84,7 +85,7 @@ func TestSettingsReferenceChromeGeometry(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.prefs.Themes = prefs.DefaultThemePreferences()
-	a.settings.navigate(settingsCategoryIndex("appearance"))
+	a.settings.Navigate(settingsui.CategoryIndex("appearance"))
 	tt := ui.NewTester(a.settingsView, 893, 572)
 	back, ok := tt.Find("Back")
 	if !ok {

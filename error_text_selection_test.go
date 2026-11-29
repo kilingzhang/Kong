@@ -67,7 +67,7 @@ func TestErrorAndFeedbackTextSelection(t *testing.T) {
 	tt.Frame()
 
 	// 3. Settings floating error banner is selectable & copyable.
-	a.settings.inWindowOpen = true
+	a.settings.Window.InWindowOpen = true
 	a.settingsError = "dial unix /tmp/kongd.sock: connection refused"
 	tt.Frame()
 	tt.Frame()
@@ -75,7 +75,7 @@ func TestErrorAndFeedbackTextSelection(t *testing.T) {
 		t.Fatalf("expected settings error banner copy=%q, got %q", a.settingsError, got)
 	}
 	a.settingsError = ""
-	a.settings.inWindowOpen = false
+	a.settings.Window.InWindowOpen = false
 	tt.Frame()
 
 	// 4. Expanded error toast body is selectable & copyable.

@@ -6,6 +6,7 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/transport/p2p"
+	settingsui "kong/internal/ui/settings"
 	"kong/locales"
 	"runtime"
 	"strings"
@@ -37,7 +38,6 @@ type remoteDeviceSettingsState struct {
 	profiles        []agentproto.ExecutionProfile
 	claudeForm      claudeSettingsFormState
 	agyForm         antigravitySettingsFormState
-	historyImport   historyImportState
 }
 
 type remoteDevFormState struct {
@@ -103,29 +103,15 @@ type remoteDevExtensionsState struct {
 	extDoctorChecks   []kongrpc.PluginDoctorCheck
 }
 
-// isNodeScopedSettingsPage reports whether the active settings page configures
-// node-local environment/runtime state (NodeConfig / per-node services) rather
-// than personal preferences synced across the entire mesh (MeshProfile).
-func isNodeScopedSettingsPage(catID, subpage string) bool {
-	switch catID {
-	case "devices", "agents", "integrations", "scheduled_tasks", "tools", "advanced":
-		return true
-	case "sessions":
-		return subpage == resourceProtectionSettingsPage || subpage == "import_history" || subpage == "worktrees" || subpage == "archive"
-	default:
-		return false
-	}
-}
-
 func (a *app) remoteDeviceSettings(serverID string) *remoteDeviceSettingsState {
 	sid := normalizeServerID(serverID)
 	if sid == localServerID {
 		return nil
 	}
-	if a.settings.remoteDevices == nil {
-		a.settings.remoteDevices = make(map[string]*remoteDeviceSettingsState)
+	if a.settingsDeferred.remoteDevices == nil {
+		a.settingsDeferred.remoteDevices = make(map[string]*remoteDeviceSettingsState)
 	}
-	st, ok := a.settings.remoteDevices[sid]
+	st, ok := a.settingsDeferred.remoteDevices[sid]
 	if !ok || st == nil {
 		st = &remoteDeviceSettingsState{
 			serverID: sid,
@@ -134,7 +120,7 @@ func (a *app) remoteDeviceSettings(serverID string) *remoteDeviceSettingsState {
 				extCLIs:    make(map[string]agentproto.ProviderBinaryState),
 			},
 		}
-		a.settings.remoteDevices[sid] = st
+		a.settingsDeferred.remoteDevices[sid] = st
 	}
 	if st.extKongBins.extCLIBusy == nil {
 		st.extKongBins.extCLIBusy = make(map[string]bool)
@@ -317,7 +303,7 @@ func (a *app) settingsDeviceTargets(tx locales.Messages) []settingsDeviceTarget 
 // Returns localServerID (local daemon on desktop, or active ingress server on mobile)
 // or a configured remote host ID.
 func (a *app) effectiveSettingsTarget() string {
-	raw := strings.TrimSpace(a.settings.targetServerID)
+	raw := strings.TrimSpace(a.settings.Scope.TargetServerID)
 	if raw != "" && raw != localServerID {
 		for _, h := range a.remoteHostsSnapshot() {
 			if h.ID == raw {
@@ -436,42 +422,36 @@ func (a *app) selectSettingsTargetDevice(targetID string) {
 	if targetID == "" {
 		targetID = localServerID
 	}
-	if a.settings.targetServerID == targetID {
-		a.settings.headerTargetMenuOpen = false
+	if a.settings.Scope.TargetServerID == targetID {
+		a.settings.Scope.HeaderTargetMenuOpen = false
 		return
 	}
-	a.settings.targetServerID = targetID
-	a.settings.headerTargetMenuOpen = false
-	a.settings.profiles.closePicker()
-	a.settings.schedTasks.filterProjectID = ""
-	a.settings.schedTasks.closePicker()
-	a.settings.schedTasks.editorUI.editorOpen = false
-	a.settings.schedTasks.editorUI.editorSaving = false
-	a.settings.schedTasks.editorUI.editorSaveSeq++
-	a.settings.schedTasks.delivUI.deliveriesOpen = false
-	a.settings.schedTasks.delivUI.deliveriesLoading = false
-	a.settings.schedTasks.delivUI.deliveriesDeleting = false
-	a.settings.schedTasks.delivUI.deliveriesConfirmClear = false
-	a.settings.schedTasks.delivUI.deliveriesConfirmDeleteID = ""
-	a.settings.schedTasks.delivUI.deliveriesActionErr = ""
-	a.settings.schedTasks.delivUI.deliveriesReqSeq++
-	a.settings.schedTasks.deleteOpen = false
-	a.settings.schedTasks.rotateOpen = false
-	a.settings.archiveFilter.archiveQuery = ""
-	a.settings.archiveFilter.archiveSelected = map[string]bool{}
-	a.settings.archiveFilter.archiveDeleteOpen = false
-	a.settings.archiveFilter.archiveDeleteIDs = nil
-	a.settings.archiveCache.valid = false
-	a.settings.resetConfirm.resetConfirmOpen = false
-	a.settings.resetConfirm.resetConfirmTarget = ""
+	a.settings.Scope.TargetServerID = targetID
+	a.settings.Scope.HeaderTargetMenuOpen = false
+	a.settingsDeferred.profiles.closePicker()
+	a.settingsDeferred.schedTasks.filterProjectID = ""
+	a.settingsDeferred.schedTasks.closePicker()
+	a.settingsDeferred.schedTasks.editorUI.editorOpen = false
+	a.settingsDeferred.schedTasks.editorUI.editorSaving = false
+	a.settingsDeferred.schedTasks.editorUI.editorSaveSeq++
+	a.settingsDeferred.schedTasks.delivUI.deliveriesOpen = false
+	a.settingsDeferred.schedTasks.delivUI.deliveriesLoading = false
+	a.settingsDeferred.schedTasks.delivUI.deliveriesDeleting = false
+	a.settingsDeferred.schedTasks.delivUI.deliveriesConfirmClear = false
+	a.settingsDeferred.schedTasks.delivUI.deliveriesConfirmDeleteID = ""
+	a.settingsDeferred.schedTasks.delivUI.deliveriesActionErr = ""
+	a.settingsDeferred.schedTasks.delivUI.deliveriesReqSeq++
+	a.settingsDeferred.schedTasks.deleteOpen = false
+	a.settingsDeferred.schedTasks.rotateOpen = false
+	a.settings.ClearTransientDialogs()
 	a.agent.binCodex.binaryConfirmOpen = false
 	a.agent.binExtA.agyConfirmOpen = false
 	a.agent.binExtA.extConfirmOpen = false
 	a.agent.binExtA.extConfirmDriver = ""
 	a.subsystems.extUI.confirmUninstallID = ""
 	a.cancelShortcutRecording()
-	if targetID != localServerID && a.settings.subpage == "creative_workshop" {
-		a.settings.subpage = ""
+	if targetID != localServerID && a.settings.Nav.Subpage == "creative_workshop" {
+		a.settings.Nav.Subpage = ""
 	}
 	a.refreshActiveSettingsTargetData(false)
 	a.invalidateAllWindows()
@@ -479,21 +459,21 @@ func (a *app) selectSettingsTargetDevice(targetID string) {
 
 func (a *app) openDeviceSettingsForHost(serverID string, categoryID string) {
 	if serverID != "" {
-		a.settings.targetServerID = serverID
+		a.settings.Scope.TargetServerID = serverID
 	}
 	if categoryID != "" {
-		a.settings.navigate(settingsCategoryIndex(categoryID))
-		a.settings.showCategories = false
+		a.settings.Navigate(settingsui.CategoryIndex(categoryID))
+		a.settings.Nav.ShowCategories = false
 	}
-	a.settings.headerTargetMenuOpen = false
+	a.settings.Scope.HeaderTargetMenuOpen = false
 	a.refreshActiveSettingsTargetData(true)
 	a.invalidateAllWindows()
 }
 
 func (a *app) refreshActiveSettingsTargetData(force bool) {
 	catID := ""
-	if a.settings.selected >= 0 && a.settings.selected < len(settingsCategories) {
-		catID = settingsCategories[a.settings.selected].id
+	if a.settings.Nav.Selected >= 0 && a.settings.Nav.Selected < len(settingsui.Categories) {
+		catID = settingsui.Categories[a.settings.Nav.Selected].ID
 	}
 	sid := a.effectiveSettingsTarget()
 	if sid == localServerID {

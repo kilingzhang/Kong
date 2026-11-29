@@ -4,6 +4,7 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
+	settingsui "kong/internal/ui/settings"
 	"strings"
 )
 
@@ -379,7 +380,7 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 	})
 
 	// Return to Agents main page before testing Antigravity install -> manage subpage.
-	a.settings.navigate(settingsCategoryIndex("agents"))
+	a.settings.Navigate(settingsui.CategoryIndex("agents"))
 	tt.Frame()
 
 	// 5. Exercise Antigravity CLI download -> cancel -> retry -> managed install -> update -> uninstall.
@@ -408,7 +409,7 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 		return tt.HasText("v1.5.10 · Ready") && a.agent.agyBinary.CanRemoveManaged
 	})
 
-	a.settings.navigateSubpage("agent_antigravity")
+	a.settings.NavigateSubpage("agent_antigravity")
 	tt.Frame()
 
 	mu.Lock()
@@ -480,7 +481,7 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 	tt.Frame()
 
 	// 7. Test live language switch EN -> zh-Hans + update policy controls + IPv6/page-size error copy.
-	a.settings.navigate(settingsCategoryIndex("agents"))
+	a.settings.Navigate(settingsui.CategoryIndex("agents"))
 	a.setLanguage("zh-Hans")
 	drain()
 	tt.Frame()
@@ -645,7 +646,7 @@ func TestCodexBinarySettingsRenderArtifacts(t *testing.T) {
 	a := newApp()
 	a.setTestGateway(newFakeGateway(""))
 	a.prefs.Interface.Language = "zh-Hans"
-	a.settings.navigate(settingsCategoryIndex("agents"))
+	a.settings.Navigate(settingsui.CategoryIndex("agents"))
 	a.applyCodexBinaryState(agentproto.ProviderBinaryState{
 		Driver:            agentproto.EngineCodex,
 		Installed:         true,
@@ -1110,7 +1111,7 @@ func TestKongCLIAndExternalCLIRuntimesUISettings(t *testing.T) {
 	if _, err := os.Stat(agyBin); !os.IsNotExist(err) {
 		t.Fatalf("expected Antigravity executable to be removed, err=%v", err)
 	}
-	a.settings.navigateSubpage("")
+	a.settings.NavigateSubpage("")
 	drain()
 	tt.Frame()
 
