@@ -248,7 +248,7 @@ func TestBatch1AgentRPCMethodsEndToEnd(t *testing.T) {
 		{"agent.session.rollback", map[string]any{"session_id": sessOut.Session.ID, "num_turns": 1}},
 		{"agent.session.revert", map[string]any{"session_id": sessOut.Session.ID, "before_turn_id": "t-1"}},
 		{"agent.session.mark_read", map[string]any{"session_id": sessOut.Session.ID}},
-		{"agent.threads.sync", map[string]any{"project_id": projOut.Project.ID}},
+		{"provider.external_sessions.sync", map[string]any{"driver": agentsvc.EngineCodex, "project_id": projOut.Project.ID}},
 		{"agent.review.start", agentsvc.ReviewStartOptions{SessionID: sessOut.Session.ID, TargetKind: "uncommittedChanges"}},
 	} {
 		if _, err := c.Call(ctx, call.method, call.params, nil); err != nil {

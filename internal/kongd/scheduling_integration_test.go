@@ -25,6 +25,7 @@ import (
 
 	"kong/internal/agentsvc"
 	"kong/internal/agentsvc/ctrlmcp"
+	"kong/internal/agentsvc/sched/goal"
 	"kong/internal/agentsvc/sched/orchestrator"
 	"kong/internal/agentsvc/sched/swarm"
 	"kong/internal/kongrpc"
@@ -677,7 +678,7 @@ func TestSchedulingIntegration_DefaultSingleModelDirectChatAndSwitching(t *testi
 	spy := &spyHookChain{inner: srv.agent.HookChain()}
 	srv.agent.SetHookChain(spy)
 
-	// Verify agent.profile.{list,upsert,delete} RPCs round-trip full ExecutionProfile fields.
+	// Verify agent.profile.{list,upsert} RPCs round-trip full ExecutionProfile fields.
 	var listResp struct {
 		Profiles []agentsvc.ExecutionProfile `json:"profiles"`
 	}
@@ -704,9 +705,6 @@ func TestSchedulingIntegration_DefaultSingleModelDirectChatAndSwitching(t *testi
 	}
 	if !upsertResp.Profile.PreferHeteroAuthor || !slices.Equal(upsertResp.Profile.FailoverChain, []string{"planner", "executor"}) {
 		t.Fatalf("upserted profile lost fields: %+v", upsertResp.Profile)
-	}
-	if apiErr := callRPCJSON(t, srv, "agent.profile.delete", map[string]any{"id": "custom-auditor"}, nil); apiErr != nil {
-		t.Fatalf("agent.profile.delete: %v", apiErr)
 	}
 
 	// Create default session (RuntimeMode omitted -> must normalize to "full-access").
@@ -1024,13 +1022,18 @@ func TestSchedulingIntegration_GoalPlusOrchestratorLifecycle(t *testing.T) {
 	}, nil); apiErr != nil {
 		t.Fatalf("agent.orchestrator.enable: %v", apiErr)
 	}
-	if apiErr := callRPCJSON(t, srv, "agent.goal.set", map[string]any{
-		"session_id": sessID,
-		"objective":  "Fix handler bug and verify tests pass",
-		"max_turns":  10,
-		"start_turn": true,
-	}, nil); apiErr != nil {
-		t.Fatalf("agent.goal.set: %v", apiErr)
+	goalRes, gErr := srv.sched.Goal.SetGoal(context.Background(), sessID, goal.SetOptions{
+		Objective: "Fix handler bug and verify tests pass",
+		MaxTurns:  10,
+	})
+	if gErr != nil {
+		t.Fatalf("SetGoal: %v", gErr)
+	}
+	if _, _, sErr := srv.agent.StartTurnWithOptions(context.Background(), sessID, goalRes.StartPrompt, agentsvc.TurnOptions{
+		IsSchedulerTurn: true,
+		TitleSeed:       goalRes.Goal.Objective,
+	}); sErr != nil {
+		t.Fatalf("StartTurnWithOptions(goal): %v", sErr)
 	}
 
 	select {
@@ -1291,12 +1294,11 @@ func TestSchedulingIntegration_ThreeLayerGoalOrchestratorSwarm(t *testing.T) {
 	}, nil); apiErr != nil {
 		t.Fatalf("enable orchestrator: %v", apiErr)
 	}
-	if apiErr := callRPCJSON(t, srv, "agent.goal.set", map[string]any{
-		"session_id": coordSessID,
-		"objective":  "Deliver feature via 3-layer swarm",
-		"max_turns":  10,
-	}, nil); apiErr != nil {
-		t.Fatalf("set goal: %v", apiErr)
+	if _, err := srv.sched.Goal.SetGoal(context.Background(), coordSessID, goal.SetOptions{
+		Objective: "Deliver feature via 3-layer swarm",
+		MaxTurns:  10,
+	}); err != nil {
+		t.Fatalf("SetGoal: %v", err)
 	}
 	var swarmStartResp struct {
 		SwarmID string                   `json:"swarm_id"`
@@ -1734,12 +1736,11 @@ func TestSchedulingIntegration_CleanShutdownNoLeakedSocketsOrGoroutines(t *testi
 	if err != nil {
 		t.Fatalf("CreateSession: %v", err)
 	}
-	if apiErr := callRPCJSON(t, srv, "agent.goal.set", map[string]any{
-		"session_id": sess.ID,
-		"objective":  "test shutdown",
-		"max_turns":  2,
-	}, nil); apiErr != nil {
-		t.Fatalf("set goal: %v", apiErr)
+	if _, err := srv.sched.Goal.SetGoal(context.Background(), sess.ID, goal.SetOptions{
+		Objective: "test shutdown",
+		MaxTurns:  2,
+	}); err != nil {
+		t.Fatalf("SetGoal: %v", err)
 	}
 	// Attach session + subscribe to SSE notifications to ensure Close() tears both down cleanly.
 	ep, tok, err := srv.Scheduling().Gateway.AttachSession(&agentsvc.Session{
@@ -1950,9 +1951,6 @@ func TestSchedulingIntegration_RPCsSlashCommandsAndUserInterjection(t *testing.T
 	if apiErr := callRPCJSON(t, srv, "agent.profile.upsert", customProf, nil); apiErr != nil {
 		t.Fatalf("agent.profile.upsert (flat): %v", apiErr)
 	}
-	if apiErr := callRPCJSON(t, srv, "agent.profile.delete", map[string]any{"id": "custom-auditor"}, nil); apiErr != nil {
-		t.Fatalf("agent.profile.delete: %v", apiErr)
-	}
 
 	// 2. Verify cross-engine slash commands (/orc, /goal, /swarm) on a Claude session.
 	var createResp struct {
@@ -2012,14 +2010,9 @@ func TestSchedulingIntegration_RPCsSlashCommandsAndUserInterjection(t *testing.T
 		c, _, ok := srv.agent.FindSession(sid)
 		return ok && c.Status == "idle"
 	})
-	var goalStatus struct {
-		Goal *agentsvc.GoalState `json:"goal"`
-	}
-	if apiErr := callRPCJSON(t, srv, "agent.goal.status", map[string]any{"session_id": sid}, &goalStatus); apiErr != nil {
-		t.Fatalf("agent.goal.status: %v", apiErr)
-	}
-	if goalStatus.Goal == nil || goalStatus.Goal.Status != "paused" {
-		t.Fatalf("expected paused goal, got %+v", goalStatus.Goal)
+	cur, _, _ = srv.agent.FindSession(sid)
+	if cur.Schedulers.Goal == nil || cur.Schedulers.Goal.Status != "paused" {
+		t.Fatalf("expected paused goal, got %+v", cur.Schedulers.Goal)
 	}
 	// Regression (Finding 1): /goal resume MUST keep Goal.Status == "active" (never immediately re-paused).
 	resetGoalGate()
@@ -2069,18 +2062,13 @@ func TestSchedulingIntegration_RPCsSlashCommandsAndUserInterjection(t *testing.T
 	}, nil); apiErr != nil {
 		t.Fatalf("agent.swarm.post: %v", apiErr)
 	}
-	var swarmSt struct {
-		Active   bool `json:"active"`
-		Snapshot *struct {
-			SwarmID string `json:"swarm_id"`
-			HeadSeq int64  `json:"head_seq"`
-		} `json:"snapshot"`
+	cur, _, _ = srv.agent.FindSession(sid)
+	if cur.Schedulers.Swarm == nil || cur.Schedulers.Swarm.SwarmID == "" {
+		t.Fatalf("expected active swarm binding on session, got %+v", cur.Schedulers.Swarm)
 	}
-	if apiErr := callRPCJSON(t, srv, "agent.swarm.status", map[string]any{"session_id": sid}, &swarmSt); apiErr != nil {
-		t.Fatalf("agent.swarm.status: %v", apiErr)
-	}
-	if !swarmSt.Active || swarmSt.Snapshot == nil || swarmSt.Snapshot.SwarmID == "" || swarmSt.Snapshot.HeadSeq < 1 {
-		t.Fatalf("expected active swarm snapshot with posted message from agent.swarm.status, got %+v", swarmSt)
+	swarmSnap, err := srv.sched.Swarm.DeriveSnapshot(cur.Schedulers.Swarm.SwarmID)
+	if err != nil || swarmSnap.SwarmID == "" || swarmSnap.HeadSeq < 1 {
+		t.Fatalf("expected active swarm snapshot with posted message, snap=%+v err=%v", swarmSnap, err)
 	}
 	if apiErr := callRPCJSON(t, srv, "agent.turn.start", map[string]any{
 		"session_id": sid,
@@ -2246,13 +2234,18 @@ func TestSchedulingIntegration_ReusedSessionPreservesLiveMCPTokenAndIgnoresUnver
 	}
 	sid := createResp.Session.ID
 
-	if apiErr := callRPCJSON(t, srv, "agent.goal.set", map[string]any{
-		"session_id": sid,
-		"objective":  "Verify reused MCP token survives across turns",
-		"max_turns":  5,
-		"start_turn": true,
-	}, nil); apiErr != nil {
-		t.Fatalf("agent.goal.set: %v", apiErr)
+	goalRes, gErr := srv.sched.Goal.SetGoal(context.Background(), sid, goal.SetOptions{
+		Objective: "Verify reused MCP token survives across turns",
+		MaxTurns:  5,
+	})
+	if gErr != nil {
+		t.Fatalf("SetGoal: %v", gErr)
+	}
+	if _, _, sErr := srv.agent.StartTurnWithOptions(context.Background(), sid, goalRes.StartPrompt, agentsvc.TurnOptions{
+		IsSchedulerTurn: true,
+		TitleSeed:       goalRes.Goal.Objective,
+	}); sErr != nil {
+		t.Fatalf("StartTurnWithOptions(goal): %v", sErr)
 	}
 
 	select {

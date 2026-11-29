@@ -87,7 +87,7 @@
 4. **机械切片替代拆包，破坏可读性与局部化**：
    - 根目录 `package main` 平铺 **607 个文件**（含 203 个 `agent_*`、198 个无统一前缀的 `other_root`、12 个 `*_substate` / `*_parts_ui` / `*_sections_ui` 切片文件），`archlint --gc-report` 仍有 **66 个文件卡在 850–967/1000 行**、**138 个函数卡在 150–179/180 行**。
 5. **僵尸残留、历史双轨与测试膨胀未做减法**：
-   - 存在 8 个零生产调用 RPC、[ext_manager_shims.go](../../internal/kongd/ext_manager_shims.go)（517 行）、一次性迁移脚本 [script/migrate-legacy-to-sqlite](../../script/migrate-legacy-to-sqlite/main.go)（1,448 行）、两套扩展宿主桥（`internal/extbridge` vs `internal/nodebridge`）、两套 SSH 主机管理（[internal/devicesvc/ssh_host.go](../../internal/devicesvc/ssh_host.go) vs `kongd`）；`archlint` 跳过同包测试分层检查与循环内子进程检查；新测试体系上线后 23.3 万行旧测试尚未裁剪。
+   - 存在 8 个零生产调用 RPC、`ext_manager_shims.go`（实为扩展运行时管理，已正名为 [ext_manager_runtime.go](../../internal/kongd/ext_manager_runtime.go)）、一次性迁移脚本 `script/migrate-legacy-to-sqlite`（1,448 行，已删除）、两套扩展宿主桥（`internal/extbridge` vs `internal/nodebridge`）、两套 SSH 主机管理（[internal/devicesvc/ssh_host.go](../../internal/devicesvc/ssh_host.go) vs `kongd`）；`archlint` 跳过同包测试分层检查与循环内子进程检查；新测试体系上线后 23.3 万行旧测试尚未裁剪。
 
 ---
 
@@ -216,9 +216,9 @@ Kong/
      - [agent_methods_sched.go](../../internal/kongd/agent_methods_sched.go)：`agent.goal.set`（L20）、`agent.goal.status`（L169）、`agent.orchestrator.status`（L269）、`agent.swarm.status`（L472）；
      - [agent_methods_turn.go](../../internal/kongd/agent_methods_turn.go)：`agent.threads.list_external`（L571）、`agent.threads.sync`（L595）、`agent.profile.delete`（L659）；
      - 核查 `server.whoami`（[server_methods.go](../../internal/kongd/server_methods.go#L384)）：确认是否仍有 CLI 调试入口依赖，无则一并删除。
-  2. **清理兼容 shim 与一次性脚本**：
-     - 将 [ext_manager_shims.go](../../internal/kongd/ext_manager_shims.go)（517 行）的剩余调用方直接切到正式扩展管理方法后删除该文件；
-     - 确认现网全部节点已完成 SQLite 迁移后，删除 [script/migrate-legacy-to-sqlite](../../script/migrate-legacy-to-sqlite/main.go)（1,448 行）。
+  2. **清理命名误导与一次性脚本**：
+     - 将 [ext_manager_runtime.go](../../internal/kongd/ext_manager_runtime.go)（原 `ext_manager_shims.go`，517 行活跃扩展运行时）按真实职责正名保留；
+     - 确认现网全部节点已完成 SQLite 迁移后，删除 `script/migrate-legacy-to-sqlite`（1,448 行）。
   3. **补齐 `2026-11-27` 审计遗留的判空缺陷**：
      - 在 [worktree_setup_controls.go](../../internal/agentsvc/worktree_setup_controls.go) 与 [claude_runtime_instances.go](../../internal/agentsvc/claude_runtime_instances.go) 补齐 `DriverForEngine(EngineClaude)` 能力前置判空，避免裸 `Service` 走失败路径。
 
@@ -373,7 +373,7 @@ Kong/
 ### 全量执行跟踪清单
 
 - [x] **Stage 0.1**：验证并按主题分批提交当前 965 脏文件工作区（结束 `cf884f1d` 现场），建立首版 6 份基础测绘基线
-- [ ] **Stage 0.2**：删除 7 个零引用 RPC、`ext_manager_shims.go`、`script/migrate-legacy-to-sqlite`，补齐 `worktree_setup_controls.go` 能力判空
+- [x] **Stage 0.2**：删除 8 个零引用 RPC、正名 `ext_manager_runtime.go`、删除 `script/migrate-legacy-to-sqlite`，确认 `worktree_setup_controls.go` 能力判空
 - [ ] **Stage 0.3**：补齐 `archlint` 同包测试分层检查与循环内 `exec.Command` 拦截
 - [ ] **Stage 1.1**：将 `internal/kongrpc` 中 48 个非 RPC 文件拆入 `internal/transport/remotertp`、`internal/transport/meshconn`、`internal/daemonctl`，统一配置路径与日志轮转入口
 - [ ] **Stage 1.2**：抽离 `L0` 纯 DTO（`internal/agentproto` / `internal/kongproto`），实现 `go list -deps .` 彻底不含 `kongdb` / `agentsvc` / `devicesvc` / `termsvc` / `usagesvc` / `creation` / `archlint`

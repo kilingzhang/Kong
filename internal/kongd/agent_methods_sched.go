@@ -17,54 +17,6 @@ import (
 
 func (s *Server) dispatchAgentGoalMethod(ctx context.Context, method string, payload json.RawMessage) (json.RawMessage, *kongrpc.APIError) {
 	switch method {
-	case "agent.goal.set":
-		if s.sched == nil || s.sched.Goal == nil {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, "goal scheduler unavailable")
-		}
-		var in struct {
-			SessionID string `json:"session_id"`
-			Objective string `json:"objective"`
-			MaxTurns  int    `json:"max_turns"`
-			MaxTokens int64  `json:"max_tokens"`
-			Minutes   int    `json:"minutes"`
-			StartTurn bool   `json:"start_turn"`
-		}
-		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "session_id is required")
-		}
-		res, err := s.sched.Goal.SetGoal(ctx, in.SessionID, goal.SetOptions{
-			Objective: in.Objective,
-			MaxTurns:  in.MaxTurns,
-			MaxTokens: in.MaxTokens,
-			Minutes:   in.Minutes,
-		})
-		if err != nil {
-			return nil, mapAgentError(err)
-		}
-		turnID := ""
-		sess := res.Session
-		if in.StartTurn && strings.TrimSpace(res.StartPrompt) != "" {
-			if s.agent.HasActiveTurn(in.SessionID) {
-				_ = s.agent.InterruptTurnKeepGoal(ctx, in.SessionID)
-			}
-			startedSess, tid, startErr := s.agent.StartTurnWithOptions(ctx, in.SessionID, res.StartPrompt, agentsvc.TurnOptions{
-				IsSchedulerTurn: true,
-				TitleSeed:       res.Goal.Objective,
-			})
-			if startErr != nil {
-				return nil, mapAgentError(startErr)
-			}
-			sess = startedSess
-			turnID = tid
-		}
-		return marshalResp(map[string]any{
-			"session":      sess,
-			"goal":         res.Goal,
-			"summary":      res.Summary,
-			"start_prompt": res.StartPrompt,
-			"turn_id":      turnID,
-		})
-
 	case "agent.goal.pause":
 		if s.sched == nil || s.sched.Goal == nil {
 			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, "goal scheduler unavailable")
@@ -165,26 +117,6 @@ func (s *Server) dispatchAgentGoalMethod(ctx context.Context, method string, pay
 			"goal":    res.Goal,
 			"summary": res.Summary,
 		})
-
-	case "agent.goal.status":
-		if s.sched == nil || s.sched.Goal == nil {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, "goal scheduler unavailable")
-		}
-		var in struct {
-			SessionID string `json:"session_id"`
-		}
-		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "session_id is required")
-		}
-		res, err := s.sched.Goal.ShowGoal(in.SessionID)
-		if err != nil {
-			return nil, mapAgentError(err)
-		}
-		return marshalResp(map[string]any{
-			"session": res.Session,
-			"goal":    res.Goal,
-			"summary": res.Summary,
-		})
 	default:
 		return nil, errAgentMethodUnhandled
 	}
@@ -262,28 +194,6 @@ func (s *Server) dispatchAgentOrchestratorMethod(method string, payload json.Raw
 		return marshalResp(map[string]any{
 			"session":          latest,
 			"orchestrator":     latest.Schedulers.Orchestrator,
-			"soft_gate_active": active,
-			"soft_gate_notice": notice,
-		})
-
-	case "agent.orchestrator.status":
-		if s.sched == nil || s.sched.Orchestrator == nil {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, "orchestrator scheduler unavailable")
-		}
-		var in struct {
-			SessionID string `json:"session_id"`
-		}
-		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "session_id is required")
-		}
-		sess, _, ok := s.agent.FindSession(in.SessionID)
-		if !ok {
-			return nil, mapAgentError(agentsvc.ErrSessionNotFound)
-		}
-		active, notice := s.sched.Orchestrator.SoftGateNotice(in.SessionID)
-		return marshalResp(map[string]any{
-			"session":          sess,
-			"orchestrator":     sess.Schedulers.Orchestrator,
 			"soft_gate_active": active,
 			"soft_gate_notice": notice,
 		})
@@ -468,51 +378,6 @@ func (s *Server) dispatchAgentSwarmBoardMethod(ctx context.Context, method strin
 			return nil, mapAgentError(err)
 		}
 		return marshalResp(res)
-
-	case "agent.swarm.status":
-		if s.sched == nil || s.sched.Swarm == nil {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeInternal, 500, "swarm scheduler unavailable")
-		}
-		var in struct {
-			SessionID string `json:"session_id"`
-			SwarmID   string `json:"swarm_id"`
-		}
-		if err := json.Unmarshal(payload, &in); err != nil {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
-		}
-		swarmID := strings.TrimSpace(in.SwarmID)
-		var sess agentsvc.Session
-		hasSess := false
-		if strings.TrimSpace(in.SessionID) != "" {
-			if found, _, ok := s.agent.FindSession(in.SessionID); ok {
-				sess = found
-				hasSess = true
-				if swarmID == "" && found.Schedulers.Swarm != nil {
-					swarmID = strings.TrimSpace(found.Schedulers.Swarm.SwarmID)
-				}
-			}
-		}
-		if swarmID == "" {
-			if hasSess {
-				return marshalResp(map[string]any{
-					"active":  false,
-					"session": sess,
-				})
-			}
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "swarm_id or session_id is required")
-		}
-		snap, err := s.sched.Swarm.DeriveSnapshot(swarmID)
-		if err != nil {
-			return nil, mapAgentError(err)
-		}
-		resp := map[string]any{
-			"active":   true,
-			"snapshot": snap,
-		}
-		if hasSess {
-			resp["session"] = sess
-		}
-		return marshalResp(resp)
 
 	default:
 		return nil, errAgentMethodUnhandled

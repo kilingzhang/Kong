@@ -381,19 +381,6 @@ func (s *Server) dispatchMethod(ctx context.Context, cc *controlConn, p kongrpc.
 		s.mu.Unlock()
 		return marshalResp(st)
 
-	case "server.whoami":
-		respPath := ""
-		if sameUserManagement(p) || p.Transport == "internal" {
-			respPath = s.responsiblePath
-		}
-		return marshalResp(kongrpc.WhoAmIOutput{
-			You:             p,
-			HostID:          s.hostID,
-			ServerUID:       os.Getuid(),
-			ServerPID:       os.Getpid(),
-			ResponsiblePath: respPath,
-		})
-
 	case "server.bootstrap":
 		return s.handleServerBootstrap(ctx, cc, p, payload)
 

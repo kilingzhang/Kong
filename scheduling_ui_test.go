@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"fmt"
 	"image/color"
 	"image/png"
@@ -533,15 +532,16 @@ func TestGoalUICrossEngine(t *testing.T) {
 	pv := a.agent.ensurePaneView(blkID)
 	sv.hydration.hydrated = true
 	sv.status = "idle"
-	if _, err := a.callAgentRPC(context.Background(), localServerID, "agent.goal.set", map[string]any{
-		"session_id": sess.ID,
-		"objective":  "Complete Wave 2b native UI and pass all Stage 1 checks",
-		"max_turns":  12,
-		"max_tokens": int64(200000),
-		"minutes":    0,
-		"start_turn": false,
-	}, nil); err != nil {
-		t.Fatalf("seed active goal on test gateway: %v", err)
+	if _, _, err := h.svc.UpdateSessionAny(sess.ID, false, func(s *agentsvc.Session) bool {
+		s.Schedulers.Goal = &agentsvc.GoalState{
+			Status:    "active",
+			Objective: "Complete Wave 2b native UI and pass all Stage 1 checks",
+			MaxTurns:  12,
+			MaxTokens: 200000,
+		}
+		return true
+	}); err != nil {
+		t.Fatalf("seed active goal on test service: %v", err)
 	}
 	sv.goal = &agentsvc.GoalState{
 		Status:          "active",

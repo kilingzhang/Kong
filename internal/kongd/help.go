@@ -12,7 +12,6 @@ import (
 func builtinMethodDocs() []kongrpc.MethodDoc {
 	return []kongrpc.MethodDoc{
 		{Name: "server.status", Description: "Report server PID, instance_id, listeners, config generation, and caller identity."},
-		{Name: "server.whoami", Description: "Report caller Principal credentials and server responsible path."},
 		{Name: "server.bootstrap", Description: "Fetch initial server status, agent index, extensions, and mesh state in one call."},
 		{Name: "server.stop", Description: "Stop the server cleanly (supports if_idle: true)."},
 		{Name: "server.config_reload", Description: "Bump server configuration generation and list active plugins."},

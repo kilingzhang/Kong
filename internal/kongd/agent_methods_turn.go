@@ -567,24 +567,6 @@ func (s *Server) dispatchAgentSessionMutationMethod(ctx context.Context, method 
 		}
 		ok := s.agent.DismissSessionWarning(in.SessionID, in.Message)
 		return marshalResp(map[string]any{"ok": ok})
-
-	case "agent.threads.list_external":
-		var in struct {
-			ProjectID       string `json:"project_id"`
-			IncludeArchived bool   `json:"include_archived"`
-		}
-		if len(payload) > 0 {
-			if err := json.Unmarshal(payload, &in); err != nil {
-				return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
-			}
-		}
-		threads, err := s.agent.ListExternalThreads(ctx, in.ProjectID, in.IncludeArchived)
-		if err != nil {
-			return nil, mapAgentError(err)
-		}
-		return marshalResp(map[string]any{
-			"threads": threads,
-		})
 	default:
 		return nil, errAgentMethodUnhandled
 	}
@@ -592,26 +574,6 @@ func (s *Server) dispatchAgentSessionMutationMethod(ctx context.Context, method 
 
 func (s *Server) dispatchAgentThreadsProfileMethod(ctx context.Context, method string, payload json.RawMessage) (json.RawMessage, *kongrpc.APIError) {
 	switch method {
-	case "agent.threads.sync":
-		var in struct {
-			ProjectID       string   `json:"project_id"`
-			IncludeArchived bool     `json:"include_archived"`
-			ThreadIDs       []string `json:"thread_ids"`
-		}
-		if len(payload) > 0 {
-			if err := json.Unmarshal(payload, &in); err != nil {
-				return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, err.Error())
-			}
-		}
-		imported, snap, err := s.agent.SyncExternalThreadsSelected(ctx, in.ProjectID, in.IncludeArchived, in.ThreadIDs)
-		if err != nil {
-			return nil, mapAgentError(err)
-		}
-		return marshalResp(map[string]any{
-			"imported": imported,
-			"index":    snap,
-		})
-
 	case "agent.review.start":
 		var in agentsvc.ReviewStartOptions
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
@@ -654,21 +616,6 @@ func (s *Server) dispatchAgentThreadsProfileMethod(ctx context.Context, method s
 		return marshalResp(map[string]any{
 			"profile": prof,
 			"index":   snap,
-		})
-
-	case "agent.profile.delete":
-		var in struct {
-			ID string `json:"id"`
-		}
-		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ID) == "" {
-			return nil, kongrpc.NewAPIError(kongrpc.ErrCodeBadRequest, 400, "id is required")
-		}
-		snap, err := s.agent.DeleteProfile(in.ID)
-		if err != nil {
-			return nil, mapAgentError(err)
-		}
-		return marshalResp(map[string]any{
-			"index": snap,
 		})
 	default:
 		return nil, errAgentMethodUnhandled

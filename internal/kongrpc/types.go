@@ -99,14 +99,6 @@ type ServerStatus struct {
 	NodeCard      *NodeCard         `json:"node_card,omitempty"`
 }
 
-type WhoAmIOutput struct {
-	You             Principal `json:"you"`
-	HostID          string    `json:"host_id,omitempty"`
-	ServerUID       int       `json:"server_uid"`
-	ServerPID       int       `json:"server_pid"`
-	ResponsiblePath string    `json:"responsible_path,omitempty"`
-}
-
 // --- Control Connection Wire Protocol (`kong.control.v1`, re-exported from kongproto) ---
 
 type ClientSelfInfo = kongproto.ClientSelfInfo
