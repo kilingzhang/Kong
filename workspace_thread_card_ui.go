@@ -179,7 +179,7 @@ func (a *app) prepareThreadDetailsCardLayout(args threadDetailsCardArgs) threadD
 	st.extraVis.sideChats = density == tdDensityFull && a.isThreadDetailsItemVisible("sideChats") && st.dataFlags.hasSession && (len(st.sideChats) > 0 || st.dataFlags.canCreateChat)
 	st.extraVis.usageLimits = a.isThreadDetailsItemVisible("usageLimits")
 	if st.extraVis.usageLimits {
-		a.fetchUsageLimits(false)
+		a.usage.FetchLimits(false)
 	}
 	st.extraVis.contextWindow = a.isThreadDetailsItemVisible("contextWindow")
 

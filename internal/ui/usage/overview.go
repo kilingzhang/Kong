@@ -1,14 +1,15 @@
-package main
+package usage
 
 import (
 	"fmt"
+	"math"
+	"strconv"
+	"strings"
+
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
 	"kong/locales"
-	"math"
-	"strconv"
-	"strings"
 )
 
 type usageViewCtx struct {
@@ -44,8 +45,9 @@ func renderUsageNoticesCard(c *ui.Context, p kit.Palette, tx locales.Messages, m
 	})
 }
 
-func (a *app) renderUsageOverviewHero(c *ui.Context, uv usageViewCtx, isCost, compact bool) {
+func (u *Controller) renderUsageOverviewHero(c *ui.Context, uv usageViewCtx, isCost, compact bool) {
 	t, p, tx, win, merged := uv.t, uv.p, uv.tx, uv.win, uv.merged
+	metric := u.host.UsagePrefs().Metric
 	heroLeft := func() {
 		col := ui.Column(c).Gap(12)
 		if compact {
@@ -70,9 +72,9 @@ func (a *app) renderUsageOverviewHero(c *ui.Context, uv usageViewCtx, isCost, co
 							infoBtn.Background(p.Hover)
 						}
 						infoBtn.Children(func() { kit.InfoIcon.StandardView(c, p.Muted) })
-						infoBtn.OnClick(func() { a.usage.hostData.unpricedInfoOpen = !a.usage.hostData.unpricedInfoOpen })
-						specs := a.agentSurfaces(t, p)
-						kit.PhonePopoverOrSheet(c, infoBtn, kit.PhonePopoverSheetOpts{Key: "usage-unpriced-info-sheet", Open: &a.usage.hostData.unpricedInfoOpen, Title: tx.UsageUnpriced(), SheetBg: specs.PopoverBg, BorderCol: specs.PopoverBorder}, func(panel ui.Element, sheet bool) {
+						infoBtn.OnClick(func() { u.HostData.UnpricedInfoOpen = !u.HostData.UnpricedInfoOpen })
+						popBg, popBorder := u.host.PopoverSurface(t, p)
+						kit.PhonePopoverOrSheet(c, infoBtn, kit.PhonePopoverSheetOpts{Key: "usage-unpriced-info-sheet", Open: &u.HostData.UnpricedInfoOpen, Title: tx.UsageUnpriced(), SheetBg: popBg, BorderCol: popBorder}, func(panel ui.Element, sheet bool) {
 							if sheet {
 								ui.Column(c).FillWidth().Padding(4, 4, 10, 4).Gap(6).Children(func() {
 									ui.Text(c, tx.UsageUnpriced()).FontSize(14).FontWeight(600).TextColor(p.Text)
@@ -82,7 +84,7 @@ func (a *app) renderUsageOverviewHero(c *ui.Context, uv usageViewCtx, isCost, co
 								return
 							}
 							panel.Width(240).Padding(10, 12).Radius(8).
-								Background(specs.PopoverBg).Border(1, specs.PopoverBorder).
+								Background(popBg).Border(1, popBorder).
 								Shadow(0, 8, 22, 0, ui.RGBA(0, 0, 0, 0.22)).Children(func() {
 								ui.Text(c, tx.UsageUnpricedInfo(kongproto.FormatPercent(merged.UnpricedShare))).
 									FontSize(11.5).TextColor(p.Text)
@@ -92,7 +94,7 @@ func (a *app) renderUsageOverviewHero(c *ui.Context, uv usageViewCtx, isCost, co
 				})
 			})
 
-			ranked := kongproto.RankProvidersByMetric(merged, a.prefs.Usage.Metric)
+			ranked := kongproto.RankProvidersByMetric(merged, metric)
 			if len(ranked) > 0 {
 				ui.Column(c).FillWidth().Gap(6).Children(func() {
 					for _, pt := range ranked {
@@ -148,7 +150,7 @@ func (a *app) renderUsageOverviewHero(c *ui.Context, uv usageViewCtx, isCost, co
 		ui.Column(c).Grow(1).MinWidth(0).Padding(14, 16).Gap(10).Radius(13).
 			Background(p.SurfaceRaised).Border(1, p.Border).Children(func() {
 			ui.Text(c, chartTitle).FontSize(13).FontWeight(600).TextColor(p.Text)
-			a.renderUsageProviderChart(c, uv, usageChartSpec{key: "usage-main-chart", metric: a.prefs.Usage.Metric})
+			u.renderUsageProviderChart(c, uv, usageChartSpec{key: "usage-main-chart", metric: metric})
 		})
 	}
 
@@ -165,10 +167,10 @@ func (a *app) renderUsageOverviewHero(c *ui.Context, uv usageViewCtx, isCost, co
 	})
 }
 
-func (a *app) renderUsageOverview(c *ui.Context, uv usageViewCtx, loading, compact bool) {
+func (u *Controller) renderUsageOverview(c *ui.Context, uv usageViewCtx, loading, compact bool) {
 	t, p, tx, merged := uv.t, uv.p, uv.tx, uv.merged
-	isCost := a.prefs.Usage.Metric != "tokens"
-	targetIDs := a.usageSelectedHostIDs()
+	isCost := u.host.UsagePrefs().Metric != "tokens"
+	targetIDs := u.usageSelectedHostIDs()
 	if len(targetIDs) == 0 {
 		ui.Box(c).FillWidth().Padding(48, 24).Center().Children(func() {
 			ui.Text(c, tx.UsageEmptyHosts()).FontSize(13).TextColor(p.Muted)
@@ -178,14 +180,14 @@ func (a *app) renderUsageOverview(c *ui.Context, uv usageViewCtx, loading, compa
 
 	var hostErrors []string
 	for _, sid := range targetIDs {
-		if e := a.usage.hostData.summaryErr[sid]; e != "" {
-			hostErrors = append(hostErrors, a.serverLabel(sid)+": "+e)
+		if e := u.HostData.SummaryErr[sid]; e != "" {
+			hostErrors = append(hostErrors, u.host.ServerLabel(sid)+": "+e)
 		}
 	}
 	if loading && len(merged.Buckets) == 0 && len(hostErrors) == 0 {
 		ui.Column(c).FillWidth().Gap(16).Children(func() {
 			ui.Box(c).FillWidth().Height(220).Radius(13).Background(p.SurfaceRaised).Border(1, p.Border).Center().Children(func() {
-				kit.RenderPixelOrbitSpinner(c, 18, t.Dark, p, a.agentMotionDisabled(c))
+				kit.RenderPixelOrbitSpinner(c, 18, t.Dark, p, u.host.MotionDisabled(c))
 			})
 			ui.Box(c).FillWidth().Height(76).Radius(13).Background(p.SurfaceRaised).Border(1, p.Border)
 		})
@@ -193,7 +195,7 @@ func (a *app) renderUsageOverview(c *ui.Context, uv usageViewCtx, loading, compa
 	}
 
 	renderUsageNoticesCard(c, p, tx, merged, hostErrors)
-	a.renderUsageOverviewHero(c, uv, isCost, compact)
+	u.renderUsageOverviewHero(c, uv, isCost, compact)
 
 	ui.Row(c).FillWidth().Wrap().Gap(10).Children(func() {
 		renderUsageStatCard(c, p, tx.UsageStatProcessed(), kongproto.FormatTokens(merged.Totals.Total()))
@@ -216,7 +218,7 @@ func (a *app) renderUsageOverview(c *ui.Context, uv usageViewCtx, loading, compa
 		})
 	}
 
-	a.renderUsageBreakdownSection(c, uv, isCost, compact)
+	u.renderUsageBreakdownSection(c, uv, isCost, compact)
 }
 
 func renderUsageStatCard(c *ui.Context, p kit.Palette, label, value string) {
@@ -313,9 +315,9 @@ func renderUsageShareBar(
 	})
 }
 
-func (a *app) renderUsageModelBreakdownTable(c *ui.Context, uv usageViewCtx, isCost, compact bool) {
+func (u *Controller) renderUsageModelBreakdownTable(c *ui.Context, uv usageViewCtx, isCost, compact bool) {
 	t, p, tx, merged := uv.t, uv.p, uv.tx, uv.merged
-	models := kongproto.SortModelsByMetric(merged.Models, a.prefs.Usage.Metric)
+	models := kongproto.SortModelsByMetric(merged.Models, u.host.UsagePrefs().Metric)
 	if len(models) == 0 {
 		ui.Box(c).FillWidth().Padding(20, 0).Center().Children(func() {
 			ui.Text(c, tx.UsageEmptyActivity()).FontSize(12.5).TextColor(p.Muted)
@@ -397,7 +399,7 @@ func (a *app) renderUsageModelBreakdownTable(c *ui.Context, uv usageViewCtx, isC
 				})
 			})
 			provCopy, modelCopy := m.Provider, m.Model
-			btn.OnClick(func() { a.openUsageModelDialog(provCopy, modelCopy) })
+			btn.OnClick(func() { u.openUsageModelDialog(provCopy, modelCopy) })
 		}
 	})
 }
@@ -458,7 +460,7 @@ func renderUsageTimeBreakdownTable(c *ui.Context, uv usageViewCtx, timeLabel str
 	})
 }
 
-func (a *app) renderUsageBreakdownSection(c *ui.Context, uv usageViewCtx, isCost, compact bool) {
+func (u *Controller) renderUsageBreakdownSection(c *ui.Context, uv usageViewCtx, isCost, compact bool) {
 	p, tx, win := uv.p, uv.tx, uv.win
 	timeLabel := tx.UsageBreakdownTabDay()
 	if win.Resolution == kongproto.ResolutionHour {
@@ -467,24 +469,24 @@ func (a *app) renderUsageBreakdownSection(c *ui.Context, uv usageViewCtx, isCost
 	ui.Column(c.Key("usage-breakdown")).FillWidth().Padding(14, 16).Gap(12).Radius(13).
 		Background(p.SurfaceRaised).Border(1, p.Border).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-			usageSegmented(c, "usage-breakdown-seg", a.usageSegmentedAnim(), &a.usage.breakdownSeg, tx.UsageBreakdownTabModel(), timeLabel).OnChange(func() {
-				if a.usage.breakdownSeg == 1 {
-					a.selectUsageBreakdownTab("time")
+			usageSegmented(c, "usage-breakdown-seg", u.usageSegmentedAnim(), &u.BreakdownSeg, tx.UsageBreakdownTabModel(), timeLabel).OnChange(func() {
+				if u.BreakdownSeg == 1 {
+					u.selectUsageBreakdownTab("time")
 				} else {
-					a.selectUsageBreakdownTab("model")
+					u.selectUsageBreakdownTab("model")
 				}
 			})
 		})
-		if a.prefs.Usage.BreakdownTab != "time" {
-			a.renderUsageModelBreakdownTable(c, uv, isCost, compact)
+		if u.host.UsagePrefs().BreakdownTab != "time" {
+			u.renderUsageModelBreakdownTable(c, uv, isCost, compact)
 			return
 		}
 		renderUsageTimeBreakdownTable(c, uv, timeLabel, compact)
 	})
 }
 
-func (a *app) usageSegmentedAnim() ui.Animation {
-	return kit.MotionControlAnim(kit.MotionMode(a.motion))
+func (u *Controller) usageSegmentedAnim() ui.Animation {
+	return kit.MotionControlAnim(u.host.MotionMode())
 }
 
 func usageSegmented(c *ui.Context, key string, anim ui.Animation, value *int, labels ...string) ui.Element {

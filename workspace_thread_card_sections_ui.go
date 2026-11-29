@@ -532,7 +532,7 @@ func (a *app) renderTDUsageAndContextSections(c *ui.Context, tc *tdCardRenderCtx
 			ui.Row(c).FillWidth().Padding(2, 8).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, tx.TdItemUsageLimits()).FontSize(11).FontWeight(600).TextColor(tones.Tertiary).SingleLine()
 			})
-			snap := a.usage.limits[sid]
+			snap := a.usage.Limits[sid]
 			shownAny := false
 			for _, acct := range snap.Accounts {
 				for _, w := range acct.Windows {

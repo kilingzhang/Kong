@@ -451,18 +451,7 @@ func (a *app) performCloseShortcut(target *mygo.Window) bool {
 	if target == nil || target.IsDestroyed() {
 		return false
 	}
-	if target == a.win && a.usage.open {
-		if a.usage.dialogs.priceDialogOpen {
-			a.usage.dialogs.priceDialogOpen = false
-			a.invalidateAllWindows()
-			return true
-		}
-		if a.usage.dialogs.modelDialogOpen {
-			a.usage.dialogs.modelDialogOpen = false
-			a.invalidateAllWindows()
-			return true
-		}
-		a.closeUsage()
+	if target == a.win && a.usage.HandleCloseShortcut() {
 		return true
 	}
 	if target == a.win && a.closeFocusedPane() {

@@ -1,0 +1,138 @@
+package main
+
+import (
+	"context"
+	"slices"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+	"kong/internal/client/prefs"
+	"kong/internal/ui/kit"
+	"kong/locales"
+)
+
+type usageHost struct {
+	a *app
+}
+
+func (h *usageHost) UsagePrefs() *prefs.UsagePreferences { return &h.a.prefs.Usage }
+func (h *usageHost) PreferencesChanged()                 { h.a.preferencesChanged() }
+func (h *usageHost) Material() int                       { return h.a.material }
+func (h *usageHost) MotionMode() kit.MotionMode          { return kit.MotionMode(h.a.motion) }
+func (h *usageHost) MotionDisabled(c *ui.Context) bool   { return h.a.agentMotionDisabled(c) }
+func (h *usageHost) PopoverSurface(t *ui.Theme, p kit.Palette) (bg, border ui.Color) {
+	specs := h.a.agentSurfaces(t, p)
+	return specs.PopoverBg, specs.PopoverBorder
+}
+func (h *usageHost) UsesTouchUI(c *ui.Context) bool { return h.a.useTouchUI(c) }
+func (h *usageHost) Viewport() kit.ViewportProfile  { return h.a.viewport }
+func (h *usageHost) EnsureViewport(c *ui.Context) kit.ViewportProfile {
+	if h.a.viewport.WindowW == 0 {
+		return h.a.updateViewportProfile(c)
+	}
+	return h.a.viewport
+}
+func (h *usageHost) TouchControlSize(c *ui.Context, base float32) float32 {
+	return h.a.touchControlSize(c, base)
+}
+func (h *usageHost) GestureNavAnim(c *ui.Context) ui.Animation { return h.a.gestureNavAnim(c) }
+func (h *usageHost) TouchHapticSelection(c *ui.Context)        { h.a.touchHapticSelection(c) }
+func (h *usageHost) TouchHapticLight(c *ui.Context)            { h.a.touchHapticLight(c) }
+func (h *usageHost) Tx(c *ui.Context) locales.Messages         { return h.a.tx(c) }
+func (h *usageHost) Msg() locales.Messages                     { return h.a.msg() }
+func (h *usageHost) FormatAppError(_ locales.Messages, err error) string {
+	return h.a.formatAppError(err)
+}
+func (h *usageHost) PaletteOpen() bool             { return h.a.agent.paletteNav.paletteOpen }
+func (h *usageHost) DismissOffset() *ui.Point      { return &h.a.compactNavB.usageDismissOffset }
+func (h *usageHost) RefreshControl() *ui.RefreshState { return &h.a.compactNavB.usageRefresh }
+func (h *usageHost) CloseCompactSidebar()          { h.a.compactNavA.compactSidebarOpen = false }
+func (h *usageHost) ShowMainWindow() {
+	if h.a.winLifecycle.runtimeReady && h.a.win != nil && !h.a.win.IsDestroyed() {
+		h.a.win.Show()
+		h.a.win.Focus()
+	}
+}
+func (h *usageHost) InvalidateAllWindows()         { h.a.invalidateAllWindows() }
+func (h *usageHost) MarkVisibleActiveSessionRead() { h.a.markVisibleActiveSessionRead() }
+
+func (h *usageHost) ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, maxW float32) (bool, float32) {
+	return h.a.configureAdaptiveDialog(c, backdrop, panel, maxW)
+}
+
+func (h *usageHost) StyleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, opts kit.AdaptiveDialogPanelOpts) {
+	h.a.styleAdaptiveDialogPanel(c, panel, adaptiveDialogPanelOpts{
+		sheet:         opts.Sheet,
+		borderColor:   opts.BorderColor,
+		desktopRadius: opts.DesktopRadius,
+		topPad:        opts.TopPad,
+		horizPad:      opts.HorizPad,
+		bottomPad:     opts.BottomPad,
+	})
+}
+
+func (h *usageHost) BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, opts kit.AdaptiveSheetGestureOpts) bool {
+	return h.a.bindAdaptiveSheetGesture(c, backdrop, panel, adaptiveSheetGestureArgs{
+		key:         opts.Key,
+		sheet:       opts.Sheet,
+		open:        opts.Open,
+		onDismiss:   opts.OnDismiss,
+		baseAlpha:   opts.BaseAlpha,
+		borderColor: opts.BorderColor,
+	})
+}
+
+func (h *usageHost) AllHostIDs() []string {
+	ids := []string{localServerID}
+	for _, rm := range h.a.remoteHostsSnapshot() {
+		if rm.Disabled {
+			continue
+		}
+		sid := normalizeServerID(rm.ID)
+		if sid != localServerID && !slices.Contains(ids, sid) {
+			ids = append(ids, sid)
+		}
+	}
+	return ids
+}
+
+func (h *usageHost) HostReady(serverID string) (connected, connecting bool, errMsg string) {
+	sid := normalizeServerID(serverID)
+	if sid == localServerID {
+		if gw := h.a.gateway(); gw != nil && gw.Connected() {
+			return true, false, ""
+		}
+		if h.a.server.connected {
+			return true, false, ""
+		}
+		return false, h.a.server.connecting, h.a.server.lastErr
+	}
+	st, ok := h.a.remoteConnSnapshot(sid)
+	if !ok {
+		return false, false, ""
+	}
+	return st.connected, st.connecting, st.lastErr
+}
+
+func (h *usageHost) ServerLabel(serverID string) string {
+	return h.a.serverLabel(serverID)
+}
+
+func (h *usageHost) CallUsageRPC(ctx context.Context, hostID, method string, params, out any) error {
+	if h.a.hasControlBackendFor(hostID) {
+		_, err := h.a.callServerNode(ctx, hostID, method, params, out)
+		return err
+	}
+	return hostNotConnectedError{serverID: hostID}
+}
+
+func (h *usageHost) RunAsync(fn func()) { go fn() }
+func (h *usageHost) RunRPC(fn func())   { h.a.runAgentRPC(fn) }
+
+func (h *usageHost) PublishUI(fn func()) {
+	if h.a.winLifecycle.runtimeReady {
+		mygo.RunOnMain(fn)
+		return
+	}
+	fn()
+}

@@ -438,7 +438,7 @@ func (a *app) claudePoolCooldownResetAt(blk *UIBlock, pv *agentPaneView, now tim
 			sid, _ = splitServerEntityID(proj.ID)
 		}
 	}
-	snap, has := a.usage.limits[sid]
+	snap, has := a.usage.Limits[sid]
 	if !has || len(snap.Accounts) == 0 {
 		return time.Time{}, "", false
 	}

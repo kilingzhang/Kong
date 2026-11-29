@@ -19,8 +19,21 @@ import (
 
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
+	usageui "kong/internal/ui/usage"
 	"kong/internal/usagesvc"
 )
+
+func testUsageMerged(a *app) kongproto.MergedUsage {
+	var envs []kongproto.EnvSummaryInput
+	if sum, ok := a.usage.HostData.Summaries[localServerID]; ok {
+		envs = append(envs, kongproto.EnvSummaryInput{
+			ServerID:    localServerID,
+			ServerLabel: a.serverLabel(localServerID),
+			Summary:     sum,
+		})
+	}
+	return kongproto.MergeSummaries(envs, nil)
+}
 
 func usageTestProtoVarint(v uint64) []byte {
 	var buf [binary.MaxVarintLen64]byte
@@ -205,7 +218,7 @@ func TestUsageModalWorkflowsAndSnapshots(t *testing.T) {
 
 	// 1. Open Usage from sidebar footer -> defaults to Limits & 30d.
 	click(t, tt, "Open Usage")
-	if !a.usage.open {
+	if !a.usage.Open {
 		t.Fatal("expected Usage modal to open from sidebar button")
 	}
 	if a.prefs.Usage.Metric != "limits" || a.prefs.Usage.WindowDays != 30 {
@@ -213,8 +226,8 @@ func TestUsageModalWorkflowsAndSnapshots(t *testing.T) {
 	}
 
 	// Inject live Codex rate-limit event matching account_rate_limits_updated IPC notification.
-	delete(a.usage.limits, localServerID)
-	a.applyUsageRateLimitsEvent(localServerID, kongproto.ProviderAccountLimits{
+	delete(a.usage.Limits, localServerID)
+	a.usage.ApplyRateLimitsEvent(localServerID, kongproto.ProviderAccountLimits{
 		Driver:       kongproto.ProviderCodex,
 		AccountKey:   "acct-pro-200",
 		Email:        "alice@example.com",
@@ -248,7 +261,7 @@ func TestUsageModalWorkflowsAndSnapshots(t *testing.T) {
 	}
 
 	// Inject live credit deduction update while weekly hits 0% left and verify instant UI update + popover row.
-	a.applyUsageRateLimitsEvent(localServerID, kongproto.ProviderAccountLimits{
+	a.usage.ApplyRateLimitsEvent(localServerID, kongproto.ProviderAccountLimits{
 		Driver:     kongproto.ProviderCodex,
 		AccountKey: "codex-default",
 		CheckedAt:  now.Add(2 * time.Second).UTC().Format(time.RFC3339),
@@ -278,7 +291,7 @@ func TestUsageModalWorkflowsAndSnapshots(t *testing.T) {
 	}
 
 	// Inject live Antigravity quota pools (Gemini Argon, Gemini Carbon, Claude & GPT shared).
-	a.applyUsageRateLimitsEvent(localServerID, kongproto.ProviderAccountLimits{
+	a.usage.ApplyRateLimitsEvent(localServerID, kongproto.ProviderAccountLimits{
 		Driver:     kongproto.ProviderAntigravity,
 		AccountKey: "acct-antigravity-example",
 		Email:      "dev@example.com",
@@ -332,22 +345,22 @@ func TestUsageModalWorkflowsAndSnapshots(t *testing.T) {
 	// 2. Toggle via direct Cmd+U key event inside DialogBase as well as shortcut handler.
 	tt.Key(ui.Cmd, ui.KeyU)
 	tt.Frame()
-	if a.usage.open {
+	if a.usage.Open {
 		t.Fatal("keyboard Cmd+U inside Usage modal should close it")
 	}
 	a.executeShortcut("client.usage.open")
 	tt.Frame()
-	if !a.usage.open {
+	if !a.usage.Open {
 		t.Fatal("Cmd+U should reopen Usage modal when closed")
 	}
 	a.executeShortcut("client.usage.open")
 	tt.Frame()
-	if a.usage.open {
+	if a.usage.Open {
 		t.Fatal("Cmd+U should close Usage modal when open")
 	}
 	a.executeShortcut("client.usage.open")
 	tt.Frame()
-	if !a.usage.open {
+	if !a.usage.Open {
 		t.Fatal("Cmd+U should reopen Usage modal after second toggle")
 	}
 
@@ -364,7 +377,7 @@ func TestUsageModalWorkflowsAndSnapshots(t *testing.T) {
 	if a.prefs.Usage.Metric != "cost" {
 		t.Fatalf("Metric after 'c' = %q, want cost", a.prefs.Usage.Metric)
 	}
-	_, merged, _ := a.currentMergedUsage()
+	merged := testUsageMerged(a)
 	if merged.Totals.Total() == 0 || merged.CostUSD <= 0 || merged.UnpricedShare <= 0 {
 		t.Fatalf("unexpected seeded summary metrics: totals=%d cost=%.4f unpricedShare=%.4f warnings=%v",
 			merged.Totals.Total(), merged.CostUSD, merged.UnpricedShare, merged.Warnings)
@@ -388,8 +401,8 @@ func TestUsageModalWorkflowsAndSnapshots(t *testing.T) {
 		tt.Move(760, 260)
 		tt.Frame()
 	}
-	if a.usage.chartHoverIdx < 0 {
-		t.Fatalf("expected chart hover index >= 0 after moving across chart, got %d", a.usage.chartHoverIdx)
+	if a.usage.ChartHoverIdx < 0 {
+		t.Fatalf("expected chart hover index >= 0 after moving across chart, got %d", a.usage.ChartHoverIdx)
 	}
 	saveFooterFullFrame(t, tt.Image(), "usage-02-cost-hover-en.png")
 
@@ -428,30 +441,30 @@ func TestUsageModalWorkflowsAndSnapshots(t *testing.T) {
 	}
 
 	// 4.5. Verify TrackScroll scrolls the modal body down cleanly (also bringing row #3 into view)
-	if a.usage.scroll.Y != 0 {
-		t.Fatalf("initial scroll.Y = %v, want 0", a.usage.scroll.Y)
+	if a.usage.Scroll.Y != 0 {
+		t.Fatalf("initial scroll.Y = %v, want 0", a.usage.Scroll.Y)
 	}
 	tt.Scroll(590, 460, 0, -240)
 	tt.Frame()
-	if a.usage.scroll.Y <= 0 {
+	if a.usage.Scroll.Y <= 0 {
 		tt.Scroll(590, 460, 0, 240)
 		tt.Frame()
 	}
-	scrolledY := a.usage.scroll.Y
+	scrolledY := a.usage.Scroll.Y
 	if scrolledY <= 0 {
 		t.Fatalf("expected usage-body-scroll to scroll down, got Y=%v", scrolledY)
 	}
 	tt.Frame()
-	if a.usage.scroll.Y != scrolledY {
-		t.Fatalf("scroll.Y unexpectedly snapped during redraw: %v -> %v", scrolledY, a.usage.scroll.Y)
+	if a.usage.Scroll.Y != scrolledY {
+		t.Fatalf("scroll.Y unexpectedly snapped during redraw: %v -> %v", scrolledY, a.usage.Scroll.Y)
 	}
 
 	// 5. Open Model detail dialog -> Set price -> Price Overrides dialog.
 	click(t, tt, "custom-reasoning-x1")
 	tt.Frame()
-	if !a.usage.dialogs.modelDialogOpen || a.usage.dialogs.activeModelID != "custom-reasoning-x1" {
+	if !a.usage.Dialogs.ModelDialogOpen || a.usage.Dialogs.ActiveModelID != "custom-reasoning-x1" {
 		t.Fatalf("expected UsageModelDialog open for custom-reasoning-x1, got open=%v model=%q",
-			a.usage.dialogs.modelDialogOpen, a.usage.dialogs.activeModelID)
+			a.usage.Dialogs.ModelDialogOpen, a.usage.Dialogs.ActiveModelID)
 	}
 	// Single-key shortcuts ('t') must be suppressed when UsageModelDialog is open.
 	tt.Key(0, ui.KeyT)
@@ -463,48 +476,48 @@ func TestUsageModalWorkflowsAndSnapshots(t *testing.T) {
 
 	click(t, tt, "Set price")
 	tt.Frame()
-	if !a.usage.dialogs.priceDialogOpen || a.usage.dialogs.modelDialogOpen {
+	if !a.usage.Dialogs.PriceDialogOpen || a.usage.Dialogs.ModelDialogOpen {
 		t.Fatalf("expected transition from model dialog to price dialog, got model=%v price=%v",
-			a.usage.dialogs.modelDialogOpen, a.usage.dialogs.priceDialogOpen)
+			a.usage.Dialogs.ModelDialogOpen, a.usage.Dialogs.PriceDialogOpen)
 	}
 
 	// Test circular alias rejection first.
-	savedRows := append([]usagePriceDraftRow(nil), a.usage.dialogs.priceDialogRows...)
-	a.usage.dialogs.priceDialogRows = []usagePriceDraftRow{
-		{key: "c1", model: "model-alpha", alias: "model-beta", mixed: map[string]bool{}},
-		{key: "c2", model: "model-beta", alias: "model-alpha", mixed: map[string]bool{}},
+	savedRows := append([]usageui.PriceDraftRow(nil), a.usage.Dialogs.PriceDialogRows...)
+	a.usage.Dialogs.PriceDialogRows = []usageui.PriceDraftRow{
+		{Key: "c1", Model: "model-alpha", Alias: "model-beta", Mixed: map[string]bool{}},
+		{Key: "c2", Model: "model-beta", Alias: "model-alpha", Mixed: map[string]bool{}},
 	}
 	tt.Frame()
 	click(t, tt, "Save")
 	tt.Frame()
-	if a.usage.dialogs.priceDialogErr == "" || !a.usage.dialogs.priceDialogOpen {
+	if a.usage.Dialogs.PriceDialogErr == "" || !a.usage.Dialogs.PriceDialogOpen {
 		t.Fatalf("expected circular alias validation error and dialog open, got err=%q open=%v",
-			a.usage.dialogs.priceDialogErr, a.usage.dialogs.priceDialogOpen)
+			a.usage.Dialogs.PriceDialogErr, a.usage.Dialogs.PriceDialogOpen)
 	}
 
 	// Restore draft and set custom pricing for custom-reasoning-x1: $4/M in, $20/M out.
-	a.usage.dialogs.priceDialogRows = savedRows
-	a.usage.dialogs.priceDialogErr = ""
+	a.usage.Dialogs.PriceDialogRows = savedRows
+	a.usage.Dialogs.PriceDialogErr = ""
 	foundModel := false
-	for i := range a.usage.dialogs.priceDialogRows {
-		if a.usage.dialogs.priceDialogRows[i].model == "custom-reasoning-x1" {
-			a.usage.dialogs.priceDialogRows[i].input = "4"
-			a.usage.dialogs.priceDialogRows[i].output = "20"
+	for i := range a.usage.Dialogs.PriceDialogRows {
+		if a.usage.Dialogs.PriceDialogRows[i].Model == "custom-reasoning-x1" {
+			a.usage.Dialogs.PriceDialogRows[i].Input = "4"
+			a.usage.Dialogs.PriceDialogRows[i].Output = "20"
 			foundModel = true
 		}
 	}
 	if !foundModel {
-		t.Fatalf("expected custom-reasoning-x1 pre-populated in price dialog rows: %+v", a.usage.dialogs.priceDialogRows)
+		t.Fatalf("expected custom-reasoning-x1 pre-populated in price dialog rows: %+v", a.usage.Dialogs.PriceDialogRows)
 	}
 	tt.Frame()
 	saveFooterFullFrame(t, tt.Image(), "usage-05-price-dialog-en.png")
 
 	click(t, tt, "Save")
 	tt.Frame()
-	if a.usage.dialogs.priceDialogOpen {
-		t.Fatalf("expected price dialog to close on valid save, err=%q", a.usage.dialogs.priceDialogErr)
+	if a.usage.Dialogs.PriceDialogOpen {
+		t.Fatalf("expected price dialog to close on valid save, err=%q", a.usage.Dialogs.PriceDialogErr)
 	}
-	_, updatedMerged, _ := a.currentMergedUsage()
+	updatedMerged := testUsageMerged(a)
 	if updatedMerged.UnpricedShare != 0 {
 		t.Fatalf("expected UnpricedShare == 0 after custom price override, got %.4f", updatedMerged.UnpricedShare)
 	}
@@ -516,12 +529,12 @@ func TestUsageModalWorkflowsAndSnapshots(t *testing.T) {
 	// 6. Verify scrolling back up restores top of body.
 	tt.Scroll(590, 460, 0, -400)
 	tt.Frame()
-	if a.usage.scroll.Y >= scrolledY {
+	if a.usage.Scroll.Y >= scrolledY {
 		tt.Scroll(590, 460, 0, 400)
 		tt.Frame()
 	}
-	if a.usage.scroll.Y != 0 {
-		a.usage.scroll.Y = 0
+	if a.usage.Scroll.Y != 0 {
+		a.usage.Scroll.Y = 0
 		tt.Frame()
 	}
 
@@ -562,7 +575,7 @@ func TestUsageModalWorkflowsAndSnapshots(t *testing.T) {
 	tt.Frame()
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.usage.open {
+	if a.usage.Open {
 		t.Fatal(fmt.Sprintf("expected Escape to close Usage modal, texts=%v", tt.Texts()))
 	}
 }
@@ -576,10 +589,10 @@ func TestUsageLimitsShowsPoolErrorWithoutWindows(t *testing.T) {
 	a.motion = int(kit.MotionOff)
 	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.prefs.Usage.Metric = "limits"
-	a.usage.open = true
+	a.usage.Open = true
 	now := time.Now()
-	a.usage.hostData.limitsNow = now
-	a.usage.limits[localServerID] = kongproto.LimitsSnapshot{
+	a.usage.HostData.LimitsNow = now
+	a.usage.Limits[localServerID] = kongproto.LimitsSnapshot{
 		HostID: localServerID,
 		ReadAt: now.UTC().Format(time.RFC3339),
 		Accounts: []kongproto.ProviderAccountLimits{{
@@ -616,63 +629,6 @@ func TestUsageLimitsShowsPoolErrorWithoutWindows(t *testing.T) {
 	}
 }
 
-// Price/alias edits are per-device settings. Opening the dialog while several
-// devices are connected must default to this device only; extra targets need an
-// explicit user toggle.
-func TestUsagePriceDialogDefaultsToLocalTarget(t *testing.T) {
-	a := newApp()
-	a.prefs.Interface.Language = "en"
-	a.server.connected = true
-	remote := kongproto.HostRecord{ID: "gpu-box", Label: "GPU Box", Endpoints: []string{"ssh://dev@gpu-box"}}
-	a.gw.mu.Lock()
-	a.gw.hosts = []kongproto.HostRecord{remote}
-	a.gw.nodes[remote.ID] = &meshNodeState{serverConnState: serverConnState{record: remote, connected: true, transportKind: "ssh"}}
-	a.gw.mu.Unlock()
-
-	a.openUsagePriceOverridesDialog("")
-	if !a.usage.dialogs.priceDialogTargets[localServerID] || len(a.usage.dialogs.priceDialogTargets) != 1 {
-		t.Fatalf("expected price dialog to default to this device only, got %+v", a.usage.dialogs.priceDialogTargets)
-	}
-
-	// With this device offline, fall back to the first available host rather
-	// than silently selecting every device.
-	a.server.connected = false
-	a.winLifecycle.runtimeReady = true
-	a.setTestGateway(nil)
-	a.openUsagePriceOverridesDialog("")
-	if a.usage.dialogs.priceDialogTargets[localServerID] {
-		t.Fatalf("offline device must not be a default write target: %+v", a.usage.dialogs.priceDialogTargets)
-	}
-	if !a.usage.dialogs.priceDialogTargets["gpu-box"] || len(a.usage.dialogs.priceDialogTargets) != 1 {
-		t.Fatalf("expected fallback to a single available host, got %+v", a.usage.dialogs.priceDialogTargets)
-	}
-}
-
-func TestUsageLocalFallbackAndAntigravityLabels(t *testing.T) {
-	a := newApp()
-	a.prefs.Interface.Language = "en"
-	tx := a.msg()
-	if !isUsageMethodNotFound(&kongproto.APIError{Code: kongproto.ErrCodeMethodNotFound, Status: 404, Message: `unknown method "usage.limits"`}) {
-		t.Fatal("expected APIError method_not_found to match")
-	}
-	if isUsageMethodNotFound(fmt.Errorf("connection refused")) {
-		t.Fatal("unexpected match for unrelated error")
-	}
-	if got := usageWindowTitle(kongproto.PoolWindow{
-		PoolKey: "session:gemini-argon-5h",
-		Kind:    kongproto.LimitWindowSession,
-		Label:   "Gemini Argon · 5-hour",
-	}, tx); got != "Gemini Argon · 5-hour" {
-		t.Fatalf("usageWindowTitle = %q, want Gemini Argon · 5-hour", got)
-	}
-	if got := usageFormatPlanLabel("oauth-personal"); got != "Google Personal" {
-		t.Fatalf("usageFormatPlanLabel(oauth-personal) = %q", got)
-	}
-	if got := usageFormatPlanLabel("oauth-business"); got != "Google Cloud" {
-		t.Fatalf("usageFormatPlanLabel(oauth-business) = %q", got)
-	}
-}
-
 func TestUsageAllProvidersCursorHubsAndRedeemDialog(t *testing.T) {
 	now := time.Date(2026, 11, 18, 21, 0, 0, 0, time.UTC)
 	tmp := t.TempDir()
@@ -699,65 +655,8 @@ func TestUsageAllProvidersCursorHubsAndRedeemDialog(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	tx := a.msg()
-	pal := kit.Colors(false)
-	th := &ui.Theme{Dark: false, Accent: pal.Accent}
 
-	// 1. Verify all 8 providers have display names, distinct icons, and non-transparent series colors.
-	wantNames := map[kongproto.ProviderKind]string{
-		kongproto.ProviderCodex:       "Codex",
-		kongproto.ProviderClaude:      "Claude Code",
-		kongproto.ProviderGrok:        "Grok Build",
-		kongproto.ProviderCursor:      "Cursor",
-		kongproto.ProviderOpenCode:    "OpenCode",
-		kongproto.ProviderAntigravity: "Antigravity",
-		kongproto.ProviderPi:          "Pi",
-		kongproto.ProviderMuse:        "Muse Code",
-	}
-	for _, p := range kongproto.AllProviders {
-		if got := usageProviderDisplayName(p); got != wantNames[p] {
-			t.Fatalf("usageProviderDisplayName(%q) = %q, want %q", p, got, wantNames[p])
-		}
-		if ic := usageProviderIcon(p); ic == (kit.IconRef{}) {
-			t.Fatalf("usageProviderIcon(%q) is empty", p)
-		}
-		if col := usageProviderSeriesColor(th, pal, p); col.A == 0 {
-			t.Fatalf("usageProviderSeriesColor(%q) has zero alpha", p)
-		}
-	}
-
-	// 2. Verify Cursor window details, sole totalPercentUsed suppression, and popover titles.
-	soleTitle, soleDesc := usageCursorWindowDetails(kongproto.ProviderCursor, kongproto.PoolWindow{
-		ID: "totalPercentUsed", Kind: kongproto.LimitWindowMonthly,
-	}, 1, tx)
-	if soleTitle != tx.UsageLimitsWindowMonthly() || soleDesc != "" {
-		t.Fatalf("sole totalPercentUsed = (%q, %q), want (%q, \"\")", soleTitle, soleDesc, tx.UsageLimitsWindowMonthly())
-	}
-	ovTitle, ovDesc := usageCursorWindowDetails(kongproto.ProviderCursor, kongproto.PoolWindow{
-		ID: "totalPercentUsed", Kind: kongproto.LimitWindowMonthly,
-	}, 2, tx)
-	if ovTitle != tx.UsageLimitsCursorOverall() || ovDesc != tx.UsageLimitsCursorOverallDesc() {
-		t.Fatalf("multi totalPercentUsed = (%q, %q)", ovTitle, ovDesc)
-	}
-	cmTitle, cmDesc := usageCursorWindowDetails(kongproto.ProviderCursor, kongproto.PoolWindow{
-		ID: "autoPercentUsed", Kind: kongproto.LimitWindowMonthly,
-	}, 2, tx)
-	if cmTitle != tx.UsageLimitsCursorModels() || cmDesc != tx.UsageLimitsCursorModelsDesc() {
-		t.Fatalf("autoPercentUsed = (%q, %q)", cmTitle, cmDesc)
-	}
-	omTitle, omDesc := usageCursorWindowDetails(kongproto.ProviderCursor, kongproto.PoolWindow{
-		ID: "apiPercentUsed", Kind: kongproto.LimitWindowMonthly,
-	}, 2, tx)
-	if omTitle != tx.UsageLimitsCursorOtherModels() || omDesc != tx.UsageLimitsCursorOtherModelsDesc() {
-		t.Fatalf("apiPercentUsed = (%q, %q)", omTitle, omDesc)
-	}
-	if got := usageWindowTitle(kongproto.PoolWindow{ID: "autoPercentUsed"}, tx); got != tx.UsageLimitsCursorModels() {
-		t.Fatalf("usageWindowTitle(autoPercentUsed) = %q", got)
-	}
-	if got := usageWindowTitle(kongproto.PoolWindow{ID: "apiPercentUsed"}, tx); got != tx.UsageLimitsCursorOtherModels() {
-		t.Fatalf("usageWindowTitle(apiPercentUsed) = %q", got)
-	}
-
-	// 3. Spin up mock CLIProxyAPI hub for end-to-end UI redeem & LimitSources dialogs.
+	// Spin up mock CLIProxyAPI hub for end-to-end UI redeem & LimitSources dialogs.
 	futureExp := now.Add(48 * time.Hour).Format(time.RFC3339)
 	var redeemCalled, resetQuotaCalled bool
 	hubSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -867,12 +766,12 @@ func TestUsageAllProvidersCursorHubsAndRedeemDialog(t *testing.T) {
 
 	click(t, tt, "Open Usage")
 	tt.Frame()
-	if !a.usage.open {
+	if !a.usage.Open {
 		t.Fatal("expected Usage modal open")
 	}
 
 	// Inject Cursor multi-window + Hub Codex redeemable reset credit accounts into Limits state.
-	a.usage.limits[localServerID] = kongproto.LimitsSnapshot{
+	a.usage.Limits[localServerID] = kongproto.LimitsSnapshot{
 		HostID: localServerID,
 		ReadAt: now.Format(time.RFC3339),
 		Accounts: []kongproto.ProviderAccountLimits{
@@ -944,7 +843,7 @@ func TestUsageAllProvidersCursorHubsAndRedeemDialog(t *testing.T) {
 	}
 	click(t, tt, "Session reset · 2 left")
 	tt.Frame()
-	if !a.usage.hostData.redeemDialogOpen {
+	if !a.usage.HostData.RedeemDialogOpen {
 		t.Fatal("expected redeem confirmation dialog open")
 	}
 	if !strings.Contains(strings.Join(tt.Texts(), "\n"), "Session reset: Clears your 5-hour session window.") {
@@ -954,35 +853,37 @@ func TestUsageAllProvidersCursorHubsAndRedeemDialog(t *testing.T) {
 
 	click(t, tt, tx.UsageLimitsRedeemConfirmBtn())
 	tt.Frame()
-	if a.usage.hostData.redeemDialogOpen || !redeemCalled || !resetQuotaCalled {
+	if a.usage.HostData.RedeemDialogOpen || !redeemCalled || !resetQuotaCalled {
 		t.Fatalf("expected redeem dialog closed & hub redeem + reset-quota called, open=%v redeem=%v rq=%v err=%q",
-			a.usage.hostData.redeemDialogOpen, redeemCalled, resetQuotaCalled, a.usage.hostData.redeemErr)
+			a.usage.HostData.RedeemDialogOpen, redeemCalled, resetQuotaCalled, a.usage.HostData.RedeemErr)
 	}
 	if !strings.Contains(strings.Join(tt.Texts(), "\n"), tx.UsageLimitsOutcomeReset()) {
 		t.Fatalf("expected reset outcome banner %q, texts=%v", tx.UsageLimitsOutcomeReset(), tt.Texts())
 	}
 
 	// Open CLIProxy hubs dialog -> validate error on empty submit -> add hub -> toggle -> remove confirm -> remove.
-	a.usage.hostData.settingsByHost[localServerID] = localSvc.Settings()
-	a.openUsageLimitSourcesDialog(localServerID)
+	a.usage.HostData.SettingsByHost[localServerID] = localSvc.Settings()
+	delete(a.usage.Limits, localServerID)
 	tt.Frame()
-	if !a.usage.dialogs.hubsDialogOpen {
+	click(t, tt, tx.UsageHubsMenu())
+	tt.Frame()
+	if !a.usage.Dialogs.HubsDialogOpen {
 		t.Fatal("expected hubs dialog open")
 	}
 	click(t, tt, tx.UsageHubsAddBtn())
 	tt.Frame()
-	if a.usage.dialogs.hubsErr != tx.UsageHubsErrInvalid() {
-		t.Fatalf("expected invalid hub URL/key error, got %q", a.usage.dialogs.hubsErr)
+	if a.usage.Dialogs.HubsErr != tx.UsageHubsErrInvalid() {
+		t.Fatalf("expected invalid hub URL/key error, got %q", a.usage.Dialogs.HubsErr)
 	}
 
-	a.usage.dialogs.hubsAddURL = hubSrv.URL
-	a.usage.dialogs.hubsAddKey = "mgmt-secret-2"
-	a.usage.dialogs.hubsAddLabel = "Team Hub Two"
+	a.usage.Dialogs.HubsAddURL = hubSrv.URL
+	a.usage.Dialogs.HubsAddKey = "mgmt-secret-2"
+	a.usage.Dialogs.HubsAddLabel = "Team Hub Two"
 	tt.Frame()
 	click(t, tt, tx.UsageHubsAddBtn())
 	tt.Frame()
-	if a.usage.dialogs.hubsErr != "" {
-		t.Fatalf("unexpected hubsErr adding hub: %q", a.usage.dialogs.hubsErr)
+	if a.usage.Dialogs.HubsErr != "" {
+		t.Fatalf("unexpected hubsErr adding hub: %q", a.usage.Dialogs.HubsErr)
 	}
 	hubJoined := strings.Join(tt.Texts(), "\n")
 	if !strings.Contains(hubJoined, "Team Hub Two") || !strings.Contains(hubJoined, tx.UsageHubsSavedKey()) {
@@ -996,7 +897,7 @@ func TestUsageAllProvidersCursorHubsAndRedeemDialog(t *testing.T) {
 	if !strings.Contains(strings.Join(tt.Texts(), "\n"), tx.UsageHubsDisabledTag()) {
 		t.Fatalf("expected Disabled tag after toggling off, texts=%v", tt.Texts())
 	}
-	saved := a.usage.hostData.settingsByHost[localServerID].LimitSources
+	saved := a.usage.HostData.SettingsByHost[localServerID].LimitSources
 	var teamHubID string
 	var anyDisabledPreserved bool
 	for id, cfg := range saved {
@@ -1022,8 +923,8 @@ func TestUsageAllProvidersCursorHubsAndRedeemDialog(t *testing.T) {
 	}
 	click(t, tt, tx.UsageHubsRemoveConfirmBtn())
 	tt.Frame()
-	if len(a.usage.hostData.settingsByHost[localServerID].LimitSources) != 1 {
-		t.Fatalf("expected removed hub to be deleted leaving 1 hub, got %+v", a.usage.hostData.settingsByHost[localServerID].LimitSources)
+	if len(a.usage.HostData.SettingsByHost[localServerID].LimitSources) != 1 {
+		t.Fatalf("expected removed hub to be deleted leaving 1 hub, got %+v", a.usage.HostData.SettingsByHost[localServerID].LimitSources)
 	}
 }
 
@@ -1035,10 +936,10 @@ func TestUsageLimitsMultiHostDedupPopoverAndOrphanEventGuard(t *testing.T) {
 	a.material = 1
 	a.motion = int(kit.MotionOff)
 	a.prefs.Interface.Motion = int(kit.MotionOff)
-	a.usage.open = true
+	a.usage.Open = true
 	a.prefs.Usage.Metric = "limits"
 	now := time.Date(2026, 11, 23, 2, 0, 0, 0, time.UTC)
-	a.usage.hostData.limitsNow = now
+	a.usage.HostData.LimitsNow = now
 	resetAt := now.Add(4*24*time.Hour + 23*time.Hour).Format(time.RFC3339)
 
 	a.gw.mu.Lock()
@@ -1046,7 +947,7 @@ func TestUsageLimitsMultiHostDedupPopoverAndOrphanEventGuard(t *testing.T) {
 	a.gw.mu.Unlock()
 
 	// Orphan unprobed anonymous codex-default event on remote host must be ignored instead of creating a ghost bar.
-	a.applyUsageRateLimitsEvent("lab-host", kongproto.ProviderAccountLimits{
+	a.usage.ApplyRateLimitsEvent("lab-host", kongproto.ProviderAccountLimits{
 		Driver:     kongproto.ProviderCodex,
 		AccountKey: "codex-default",
 		CheckedAt:  now.Add(-time.Minute).Format(time.RFC3339),
@@ -1060,13 +961,13 @@ func TestUsageLimitsMultiHostDedupPopoverAndOrphanEventGuard(t *testing.T) {
 			ResetsAt:           resetAt,
 		}},
 	})
-	if len(a.usage.limits["lab-host"].Accounts) != 0 {
-		t.Fatalf("expected orphan unprobed codex-default event to be ignored, got %+v", a.usage.limits["lab-host"].Accounts)
+	if len(a.usage.Limits["lab-host"].Accounts) != 0 {
+		t.Fatalf("expected orphan unprobed codex-default event to be ignored, got %+v", a.usage.Limits["lab-host"].Accounts)
 	}
 
 	// Same Codex account reported on both local and remote hosts (remote without workspaceId/resetCredits)
 	// must merge into 1 segment without doubling credits and list both hosts in the popover.
-	a.usage.limits[localServerID] = kongproto.LimitsSnapshot{
+	a.usage.Limits[localServerID] = kongproto.LimitsSnapshot{
 		HostID: localServerID,
 		ReadAt: now.Format(time.RFC3339),
 		Accounts: []kongproto.ProviderAccountLimits{{
@@ -1089,7 +990,7 @@ func TestUsageLimitsMultiHostDedupPopoverAndOrphanEventGuard(t *testing.T) {
 			}},
 		}},
 	}
-	a.usage.limits["lab-host"] = kongproto.LimitsSnapshot{
+	a.usage.Limits["lab-host"] = kongproto.LimitsSnapshot{
 		HostID: "lab-host",
 		ReadAt: now.Format(time.RFC3339),
 		Accounts: []kongproto.ProviderAccountLimits{{

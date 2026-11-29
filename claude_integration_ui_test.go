@@ -664,7 +664,7 @@ func TestClaudePoolCooldownBannerAndSubagentStopButton(t *testing.T) {
 	resetStr := now.Add(15 * time.Minute).Format(time.RFC3339)
 
 	// Pool has Opus 100% exhausted on seven_day_opus, Sonnet unaffected.
-	a.usage.limits[localServerID] = kongproto.LimitsSnapshot{
+	a.usage.Limits[localServerID] = kongproto.LimitsSnapshot{
 		ReadAt: now.Format(time.RFC3339),
 		Accounts: []kongproto.ProviderAccountLimits{{
 			Driver:     kongproto.ProviderClaude,

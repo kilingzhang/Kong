@@ -436,12 +436,12 @@ func (a *app) handleGatewaySequencedEvent(gen uint64, ev kongrpc.SequencedEvent)
 		case "usage_settings_changed":
 			var st kongproto.UsageSettings
 			if json.Unmarshal(ev.Data, &st) == nil {
-				a.applyUsageSettingsEvent(localServerID, st)
+				a.usage.ApplySettingsEvent(localServerID, st)
 			}
 		case "account_rate_limits_updated":
 			var lim kongproto.ProviderAccountLimits
 			if json.Unmarshal(ev.Data, &lim) == nil {
-				a.applyUsageRateLimitsEvent(localServerID, lim)
+				a.usage.ApplyRateLimitsEvent(localServerID, lim)
 			}
 		case "client_joined", "client_left":
 			a.refreshServerStatus()

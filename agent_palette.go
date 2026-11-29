@@ -236,7 +236,7 @@ func (a *app) collectQuickPaletteCommands(c *ui.Context, pc paletteBuildCtx) []p
 		})
 	}
 	addCmd("cmd-open-usage", tx.PaletteCmdOpenUsage(), a.shortcutDisplayFor("client.usage.open"), func() {
-		a.openUsage()
+		a.usage.OpenModal()
 	})
 	addCmd("cmd-open-scheduled-tasks", tx.PaletteCmdScheduledTasks(), "", func() {
 		a.openScheduledTasksSettings(localServerID, "")

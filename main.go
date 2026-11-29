@@ -9,6 +9,7 @@ import (
 	"kong/internal/nodebridge"
 	"kong/internal/ui/kit"
 	settingsui "kong/internal/ui/settings"
+	usageui "kong/internal/ui/usage"
 	"kong/locales"
 	"os"
 	"runtime"
@@ -104,7 +105,7 @@ type app struct {
 	term                terminalRuntime
 	paneMaps            appWorkspacePaneMaps
 	creation            creationFrontendState
-	usage               usageState
+	usage               *usageui.Controller
 	diag                diagnosticsRuntime
 	remoteHost          remoteHostUIState
 }
@@ -121,7 +122,6 @@ func newApp() *app {
 		agent:        newAgentFrontendState(),
 		term:         newTerminalRuntime(),
 		creation:     newCreationFrontendState(),
-		usage:        newUsageState(),
 		compactNavA: appCompactPhoneState{
 			phoneOnSessionList: true,
 		},
@@ -137,6 +137,7 @@ func newApp() *app {
 		},
 	}
 	a.settings = settingsui.New(&settingsHost{a: a})
+	a.usage = usageui.New(&usageHost{a: a})
 	a.subsystems.sshPrompts = newSSHPromptCenter(a)
 	a.layout.onCloseBlock = a.parkSideChatPanesForClosingBlock
 	a.layout.onDeleteBlock = a.deletePaneBlock
@@ -518,7 +519,7 @@ func (a *app) bindMainShellNavigation(c *ui.Context, shell ui.Element, windowW f
 		if touches := shell.Touches(); len(touches) > 0 {
 			a.handleCompactSidebarTouchOpen(c, touches, windowW)
 		}
-		if !a.useTouchUI(c) || a.canPopCompactPane() || a.subsystems.onboarding.open || a.subsystems.screensaver.open || a.usage.open || a.settings.Window.InWindowOpen {
+		if !a.useTouchUI(c) || a.canPopCompactPane() || a.subsystems.onboarding.open || a.subsystems.screensaver.open || a.usage.Open || a.settings.Window.InWindowOpen {
 			a.compactNavB.compactDrawerOpenOffset = ui.Point{}
 		}
 	} else {
@@ -527,7 +528,7 @@ func (a *app) bindMainShellNavigation(c *ui.Context, shell ui.Element, windowW f
 	if !a.subsystems.screensaver.open {
 		c.OnWindowShortcut(0, ui.KeyBack, func() { a.navigateHistory(-1) })
 		c.OnWindowShortcut(0, ui.KeyForward, func() { a.navigateHistory(1) })
-		if !a.subsystems.onboarding.open && !a.usage.open && !a.settings.Window.InWindowOpen && !a.agent.paletteNav.paletteOpen {
+		if !a.subsystems.onboarding.open && !a.usage.Open && !a.settings.Window.InWindowOpen && !a.agent.paletteNav.paletteOpen {
 			c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyT, func() {
 				if win := a.ensureLayout().activeWindow(); win != nil {
 					a.reopenLastClosedRightPanelTab(win.FocusedBlockID)
@@ -553,7 +554,7 @@ func (a *app) renderCompactMainShell(c *ui.Context, shell ui.Element, t *ui.Them
 		return
 	}
 	shell.Children(func() {
-		if !a.compactNavA.compactSidebarOpen && a.useTouchUI(c) && !a.canPopCompactPane() && !a.subsystems.onboarding.open && !a.subsystems.screensaver.open && !a.usage.open && !a.settings.Window.InWindowOpen {
+		if !a.compactNavA.compactSidebarOpen && a.useTouchUI(c) && !a.canPopCompactPane() && !a.subsystems.onboarding.open && !a.subsystems.screensaver.open && !a.usage.Open && !a.settings.Window.InWindowOpen {
 			drawerW := max(1, a.compactDrawerWidth(c, vp.WindowW))
 			drawerEdge := ui.Box(c.Key("compact-drawer-edge-open")).Absolute().
 				Left(0).Top(h).Bottom(0).Width(16).ZIndex(25)
@@ -715,7 +716,7 @@ func (a *app) view(c *ui.Context) {
 	} else {
 		a.renderDesktopWorkspace(c, bar, shell, desktopWorkspaceArgs{t: t, p: p, m: m, windowW: vp.WindowW, h: h})
 	}
-	a.usageOverlay(c, t, p, m)
+	a.usage.RenderOverlay(c, t, p, m)
 	a.quickPaletteOverlay(c, t, p, m)
 	a.agentRollbackOverlay(c, t, p)
 	a.agentSideChatDeleteOverlay(c, t, p)
@@ -778,7 +779,7 @@ func (a *app) applicationMenu() *mygo.Menu {
 			a.toggleScreensaver()
 		}},
 		{ID: "usage", Label: m.MenuUsage(), Accelerator: a.shortcutMenuAccelerator("client.usage.open"), Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
-			a.toggleUsage()
+			a.usage.Toggle()
 		}},
 		mygo.Separator(),
 		a.settingsMenuItem(),

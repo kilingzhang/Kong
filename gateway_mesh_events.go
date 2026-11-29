@@ -135,12 +135,12 @@ func (a *app) handleMeshNodeEvent(serverID string, ev kongrpc.SequencedEvent) {
 	case "usage_settings_changed":
 		var st kongproto.UsageSettings
 		if json.Unmarshal(ev.Data, &st) == nil {
-			a.applyUsageSettingsEvent(sid, st)
+			a.usage.ApplySettingsEvent(sid, st)
 		}
 	case "account_rate_limits_updated":
 		var lim kongproto.ProviderAccountLimits
 		if json.Unmarshal(ev.Data, &lim) == nil {
-			a.applyUsageRateLimitsEvent(sid, lim)
+			a.usage.ApplyRateLimitsEvent(sid, lim)
 		}
 	case "provider_status_changed":
 		var snap agentproto.ProviderStatusSnapshot

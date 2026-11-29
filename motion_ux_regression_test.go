@@ -15,10 +15,9 @@ func TestMotionTokensModesAndDisableGate(t *testing.T) {
 
 	// Usage segmented anim must never return a zero ui.Animation{} (which MyGo treats as 500ms Smooth spring).
 	for _, mode := range []kit.MotionMode{kit.MotionSnappy, kit.MotionNatural, kit.MotionOverdrive, kit.MotionOff} {
-		a.motion = int(mode)
-		anim := a.usageSegmentedAnim()
+		anim := kit.MotionControlAnim(mode)
 		if anim.Duration == 0 && anim.Spring == (ui.SpringOptions{}) {
-			t.Fatalf("usageSegmentedAnim(%v) returned zero ui.Animation{} (Smooth spring trap)", mode)
+			t.Fatalf("MotionControlAnim(%v) returned zero ui.Animation{} (Smooth spring trap)", mode)
 		}
 	}
 

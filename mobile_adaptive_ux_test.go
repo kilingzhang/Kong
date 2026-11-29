@@ -1243,14 +1243,14 @@ func TestMobileRealIOSFingerGestures(t *testing.T) {
 	}
 
 	// 7. Phone Usage 1:1 swipe-right dismiss.
-	a.openUsage()
+	a.usage.OpenModal()
 	tt.Frame()
 	tt.Frame()
-	if !a.usage.open {
+	if !a.usage.Open {
 		t.Fatal("expected Usage open")
 	}
 	dragFinger(tt, 48, 300, 330, 304, nil)
-	if a.usage.open {
+	if a.usage.Open {
 		t.Fatal("expected swipe-right on phone Usage to dismiss it")
 	}
 
@@ -1675,7 +1675,7 @@ func TestMobileHeaderButtonProportionsAndMargins(t *testing.T) {
 
 	// Verify Usage mobile topbar controls & margins.
 	a.settings.Window.InWindowOpen = false
-	a.usage.open = true
+	a.usage.Open = true
 	tt.Frame()
 	tt.Frame()
 	for _, label := range []string{tx.UsageClose(), tx.UsageRefresh()} {
@@ -1687,7 +1687,7 @@ func TestMobileHeaderButtonProportionsAndMargins(t *testing.T) {
 	saveMobileRenderPNG(t, dir, "mobile_usage_zh_dark", tt)
 
 	// Verify Onboarding mobile topbar controls & margins.
-	a.usage.open = false
+	a.usage.Open = false
 	a.reopenOnboarding()
 	tt.Frame()
 	tt.Frame()

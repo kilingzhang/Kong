@@ -1,4 +1,4 @@
-package main
+package usage
 
 import (
 	"fmt"
@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -124,7 +123,7 @@ type usagePoolRenderCtx struct {
 	compact bool
 }
 
-func (a *app) renderUsageLimitsEmptyState(
+func (u *Controller) renderUsageLimitsEmptyState(
 	c *ui.Context,
 	p kit.Palette,
 	tx locales.Messages,
@@ -146,10 +145,10 @@ func (a *app) renderUsageLimitsEmptyState(
 		ui.Text(c, body).FontSize(12.5).TextColor(p.Muted).TextAlign(ui.Center).MaxWidth(460)
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 			kit.SettingsButton(c, "usage-limits-switch-cost", p, tx.UsageLimitsSwitchToCost()).OnClick(func() {
-				a.selectUsageMetric("cost")
+				u.selectUsageMetric("cost")
 			})
 			kit.SettingsButton(c, "usage-limits-hubs", p, tx.UsageHubsMenu()).OnClick(func() {
-				a.openUsageLimitSourcesDialog("")
+				u.openUsageLimitSourcesDialog("")
 			})
 		})
 	})
@@ -163,48 +162,48 @@ func (a *app) renderUsageLimitsEmptyState(
 	}
 }
 
-func (a *app) renderUsageLimitsRedeemBanner(c *ui.Context, p kit.Palette, tx locales.Messages) {
-	if a.usage.hostData.redeemErr != "" {
+func (u *Controller) renderUsageLimitsRedeemBanner(c *ui.Context, p kit.Palette, tx locales.Messages) {
+	if u.HostData.RedeemErr != "" {
 		kit.ApplyCollapseTransition(c, ui.Row(c.Key("usage-redeem-err-banner")).FillWidth().Padding(10, 12).Radius(10).
 			Background(p.DangerContainer).Border(1, p.Danger.Alpha(0.35)).AlignItems(ui.Center).Gap(10)).Children(func() {
-			ui.Text(c, a.usage.hostData.redeemErr).FontSize(12).TextColor(p.DangerOnContainer).Grow(1).MinWidth(0).Selectable()
+			ui.Text(c, u.HostData.RedeemErr).FontSize(12).TextColor(p.DangerOnContainer).Grow(1).MinWidth(0).Selectable()
 			cls := ui.ButtonBase(c.Key("usage-redeem-err-close")).Size(22, 22).Radius(6).Center().Label(tx.UsageClose())
 			if cls.Hovered() {
 				cls.Background(p.Hover)
 			}
 			cls.Children(func() { kit.CloseIcon.StandardView(c, p.DangerOnContainer) })
-			cls.OnClick(func() { a.usage.hostData.redeemErr = "" })
+			cls.OnClick(func() { u.HostData.RedeemErr = "" })
 		})
 		return
 	}
-	if a.usage.hostData.redeemStatus != "" {
+	if u.HostData.RedeemStatus != "" {
 		kit.ApplyCollapseTransition(c, ui.Row(c.Key("usage-redeem-status-banner")).FillWidth().Padding(10, 12).Radius(10).
 			Background(p.AccentContainer).Border(1, p.Accent.Alpha(0.35)).AlignItems(ui.Center).Gap(10)).Children(func() {
-			ui.Text(c, a.usage.hostData.redeemStatus).FontSize(12).TextColor(p.AccentOnContainer).Grow(1).MinWidth(0)
+			ui.Text(c, u.HostData.RedeemStatus).FontSize(12).TextColor(p.AccentOnContainer).Grow(1).MinWidth(0)
 			cls := ui.ButtonBase(c.Key("usage-redeem-status-close")).Size(22, 22).Radius(6).Center().Label(tx.UsageClose())
 			if cls.Hovered() {
 				cls.Background(p.Hover)
 			}
 			cls.Children(func() { kit.CloseIcon.StandardView(c, p.AccentOnContainer) })
-			cls.OnClick(func() { a.usage.hostData.redeemStatus = "" })
+			cls.OnClick(func() { u.HostData.RedeemStatus = "" })
 		})
 	}
 }
 
-func (a *app) renderUsageLimitsSection(
+func (u *Controller) renderUsageLimitsSection(
 	c *ui.Context,
 	t *ui.Theme,
 	p kit.Palette,
 	tx locales.Messages,
 	compact bool,
 ) {
-	pools, loading := a.currentLimitPools()
-	now := a.usage.hostData.limitsNow
+	pools, loading := u.currentLimitPools()
+	now := u.HostData.LimitsNow
 	if now.IsZero() {
 		now = time.Now()
 	}
 
-	targetIDs := a.usageSelectedHostIDs()
+	targetIDs := u.usageSelectedHostIDs()
 	if len(targetIDs) == 0 {
 		ui.Box(c).FillWidth().Padding(48, 24).Center().Children(func() {
 			ui.Text(c, tx.UsageEmptyHosts()).FontSize(13).TextColor(p.Muted)
@@ -215,10 +214,10 @@ func (a *app) renderUsageLimitsSection(
 	var hostErrors []string
 	onlyAPIKey, antigravityAuthUnavailable := false, false
 	for _, sid := range targetIDs {
-		if e := a.usage.hostData.limitsErr[sid]; e != "" {
-			hostErrors = append(hostErrors, a.serverLabel(sid)+": "+e)
+		if e := u.HostData.LimitsErr[sid]; e != "" {
+			hostErrors = append(hostErrors, u.host.ServerLabel(sid)+": "+e)
 		}
-		if snap, ok := a.usage.limits[sid]; ok {
+		if snap, ok := u.Limits[sid]; ok {
 			for _, acct := range snap.Accounts {
 				if acct.UnavailableReason == "apiKey" {
 					onlyAPIKey = true
@@ -229,7 +228,7 @@ func (a *app) renderUsageLimitsSection(
 			}
 			for _, se := range snap.SourceErrors {
 				if msg := strings.TrimSpace(se); msg != "" {
-					hostErrors = append(hostErrors, a.serverLabel(sid)+": "+msg)
+					hostErrors = append(hostErrors, u.host.ServerLabel(sid)+": "+msg)
 				}
 			}
 		}
@@ -251,7 +250,7 @@ func (a *app) renderUsageLimitsSection(
 	if !hasWindows && loading {
 		ui.Column(c).FillWidth().Gap(12).Children(func() {
 			ui.Box(c).FillWidth().Height(92).Radius(13).Background(p.SurfaceRaised).Border(1, p.Border).Center().Children(func() {
-				kit.RenderPixelOrbitSpinner(c, 16, t.Dark, p, a.agentMotionDisabled(c))
+				kit.RenderPixelOrbitSpinner(c, 16, t.Dark, p, u.host.MotionDisabled(c))
 			})
 			ui.Box(c).FillWidth().Height(92).Radius(13).Background(p.SurfaceRaised).Border(1, p.Border)
 		})
@@ -262,12 +261,12 @@ func (a *app) renderUsageLimitsSection(
 		if antigravityAuthUnavailable && len(poolErrors) == 1 {
 			poolErrors = nil
 		}
-		a.renderUsageLimitsEmptyState(c, p, tx, antigravityAuthUnavailable, onlyAPIKey, append(hostErrors, poolErrors...))
+		u.renderUsageLimitsEmptyState(c, p, tx, antigravityAuthUnavailable, onlyAPIKey, append(hostErrors, poolErrors...))
 		return
 	}
 
 	ui.Column(c.Key("usage-limits-pools")).FillWidth().Gap(20).Children(func() {
-		a.renderUsageLimitsRedeemBanner(c, p, tx)
+		u.renderUsageLimitsRedeemBanner(c, p, tx)
 		allErrors := append(append([]string(nil), hostErrors...), poolErrors...)
 		for _, pool := range pools {
 			if len(pool.Windows) == 0 && !pool.HasCredits {
@@ -307,7 +306,7 @@ func (a *app) renderUsageLimitsSection(
 					}
 				})
 				for _, win := range pool.Windows {
-					a.renderPoolWindowCard(c, usagePoolRenderCtx{
+					u.renderPoolWindowCard(c, usagePoolRenderCtx{
 						t: t, p: p, tx: tx, prov: prov, win: win, now: now, compact: compact,
 					}, len(pool.Windows))
 				}
@@ -325,7 +324,7 @@ func (a *app) renderUsageLimitsSection(
 	})
 }
 
-func (a *app) renderPoolWindowCard(c *ui.Context, pc usagePoolRenderCtx, winCount int) {
+func (u *Controller) renderPoolWindowCard(c *ui.Context, pc usagePoolRenderCtx, winCount int) {
 	t, p, tx, prov, win, now, compact := pc.t, pc.p, pc.tx, pc.prov, pc.win, pc.now, pc.compact
 	_ = t
 	card := ui.Column(c.Key("pool-win-"+string(prov)+"-"+win.PoolKey)).FillWidth().
@@ -366,7 +365,7 @@ func (a *app) renderPoolWindowCard(c *ui.Context, pc usagePoolRenderCtx, winCoun
 		ui.Row(c).Grow(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
 			for idx, seg := range win.Segments {
 				segKey := string(prov) + "|" + win.PoolKey + "|" + seg.AccountKey + "|" + fmt.Sprintf("%d", idx)
-				a.renderPoolSegment(c, pc, seg, segKey, multi)
+				u.renderPoolSegment(c, pc, seg, segKey, multi)
 			}
 		})
 	}
@@ -401,7 +400,6 @@ func paintPoolSegmentFill(pt *ui.Painter, r ui.Rect, barColor ui.Color, fillAlph
 		paceX = max(r.X+4, min(r.X+r.W-4, paceX))
 	}
 
-	// Clip fill around a 6pt transparent notch centered at paceX (T3 Code pace gap)
 	paintFillRect := func(rect ui.Rect, col ui.Color) {
 		if rect.W <= 0 {
 			return
@@ -427,7 +425,6 @@ func paintPoolSegmentFill(pt *ui.Painter, r ui.Rect, barColor ui.Color, fillAlph
 		}
 	}
 
-	// Weekly-exhausted session refill hatch preview
 	if seg.RemainingPercent == 0 && seg.RefillPercent > 0 {
 		hatchCol := barColor.Alpha(0.14)
 		pt.Clip(r, 8, func() {
@@ -447,11 +444,11 @@ func paintPoolSegmentFill(pt *ui.Painter, r ui.Rect, barColor ui.Color, fillAlph
 	}
 }
 
-func (a *app) renderPoolSegmentBadgesAndContent(c *ui.Context, pc usagePoolRenderCtx, seg kongproto.PoolSegment, creditsBadgeTxt string, trackBg ui.Color, multi, stackedSeg bool) {
+func (u *Controller) renderPoolSegmentBadgesAndContent(c *ui.Context, pc usagePoolRenderCtx, seg kongproto.PoolSegment, creditsBadgeTxt string, trackBg ui.Color, multi, stackedSeg bool) {
 	p, now := pc.p, pc.now
 	nameText := seg.ServerLabel
 	if seg.Email != "" {
-		if a.usage.revealedEmails[seg.Email] {
+		if u.RevealedEmails[seg.Email] {
 			nameText = seg.Email
 		} else {
 			nameText = kongproto.MaskEmail(seg.Email)
@@ -507,14 +504,14 @@ func (a *app) renderPoolSegmentBadgesAndContent(c *ui.Context, pc usagePoolRende
 	})
 }
 
-func (a *app) renderPoolSegmentPopover(c *ui.Context, btn ui.Element, pc usagePoolRenderCtx, seg kongproto.PoolSegment, segKey string) {
+func (u *Controller) renderPoolSegmentPopover(c *ui.Context, btn ui.Element, pc usagePoolRenderCtx, seg kongproto.PoolSegment, segKey string) {
 	t, p, tx, prov, win, now := pc.t, pc.p, pc.tx, pc.prov, pc.win, pc.now
-	specs := a.agentSurfaces(t, p)
-	kit.PhonePopoverOrSheet(c, btn, kit.PhonePopoverSheetOpts{Key: "usage-limit-sheet-" + segKey, Open: &a.usage.limitPopoverOpen, Title: usageWindowTitle(win, tx),
-		SheetBg: specs.PopoverBg, BorderCol: specs.PopoverBorder}, func(panel ui.Element, sheet bool) {
+	popBg, popBorder := u.host.PopoverSurface(t, p)
+	kit.PhonePopoverOrSheet(c, btn, kit.PhonePopoverSheetOpts{Key: "usage-limit-sheet-" + segKey, Open: &u.LimitPopoverOpen, Title: usageWindowTitle(win, tx),
+		SheetBg: popBg, BorderCol: popBorder}, func(panel ui.Element, sheet bool) {
 		if !sheet {
 			panel.Width(286).Padding(12, 14).Gap(8).Radius(10).
-				Background(specs.PopoverBg).Border(1, specs.PopoverBorder).
+				Background(popBg).Border(1, popBorder).
 				Shadow(0, 10, 28, 0, ui.RGBA(0, 0, 0, 0.24))
 		}
 		ui.Column(c).FillWidth().Gap(7).Children(func() {
@@ -531,7 +528,7 @@ func (a *app) renderPoolSegmentPopover(c *ui.Context, btn ui.Element, pc usagePo
 			}
 			if seg.Email != "" {
 				shownEmail := kongproto.MaskEmail(seg.Email)
-				if a.usage.revealedEmails[seg.Email] {
+				if u.RevealedEmails[seg.Email] {
 					shownEmail = seg.Email
 				}
 				emailBtn := ui.ButtonBase(c.Key("reveal-email-"+segKey)).FillWidth().Padding(4, 6).Radius(6).
@@ -546,7 +543,7 @@ func (a *app) renderPoolSegmentPopover(c *ui.Context, btn ui.Element, pc usagePo
 					})
 				})
 				emailBtn.OnClick(func() {
-					a.usage.revealedEmails[seg.Email] = !a.usage.revealedEmails[seg.Email]
+					u.RevealedEmails[seg.Email] = !u.RevealedEmails[seg.Email]
 				})
 			}
 			hostVal := seg.ServerLabel
@@ -605,9 +602,9 @@ func (a *app) renderPoolSegmentPopover(c *ui.Context, btn ui.Element, pc usagePo
 								}
 								btnLabel := tx.UsageLimitsRedeemLeft(lbl, optCopy.AvailableCount)
 								kit.SettingsButton(c, "usage-redeem-"+segKey+"-"+optCopy.CreditID, p, btnLabel).
-									FillWidth().Disabled(a.usage.hostData.redeemBusy).OnClick(func() {
-									a.usage.limitPopoverOpen = false
-									a.openUsageRedeemDialog(redeemHost, prov, segCopy, &optCopy)
+									FillWidth().Disabled(u.HostData.RedeemBusy).OnClick(func() {
+									u.LimitPopoverOpen = false
+									u.openUsageRedeemDialog(redeemHost, prov, segCopy, &optCopy)
 								})
 							}
 						})
@@ -620,9 +617,9 @@ func (a *app) renderPoolSegmentPopover(c *ui.Context, btn ui.Element, pc usagePo
 						}
 						ui.Box(c).FillWidth().Margin(2, 0, 0, 0).Children(func() {
 							kit.SettingsButton(c, "usage-redeem-"+segKey, p, tx.UsageLimitsUseReset()).
-								FillWidth().Disabled(a.usage.hostData.redeemBusy).OnClick(func() {
-								a.usage.limitPopoverOpen = false
-								a.openUsageRedeemDialog(redeemHost, prov, segCopy, nil)
+								FillWidth().Disabled(u.HostData.RedeemBusy).OnClick(func() {
+								u.LimitPopoverOpen = false
+								u.openUsageRedeemDialog(redeemHost, prov, segCopy, nil)
 							})
 						})
 					}
@@ -632,7 +629,7 @@ func (a *app) renderPoolSegmentPopover(c *ui.Context, btn ui.Element, pc usagePo
 	})
 }
 
-func (a *app) renderPoolSegment(c *ui.Context, pc usagePoolRenderCtx, seg kongproto.PoolSegment, segKey string, multi bool) {
+func (u *Controller) renderPoolSegment(c *ui.Context, pc usagePoolRenderCtx, seg kongproto.PoolSegment, segKey string, multi bool) {
 	t, p, tx, prov := pc.t, pc.p, pc.tx, pc.prov
 	if seg.ZeroSpendCap {
 		ui.Box(c.Key("seg-"+segKey)).Grow(1).MinWidth(0).Height(32).Radius(8).
@@ -673,8 +670,8 @@ func (a *app) renderPoolSegment(c *ui.Context, pc usagePoolRenderCtx, seg kongpr
 		labelParts = append(labelParts, creditsBadgeTxt)
 	}
 
-	isActive := a.usage.limitPopoverOpen && a.usage.activeSegKey == segKey
-	stackedSeg := a.viewport.IsCompact()
+	isActive := u.LimitPopoverOpen && u.ActiveSegKey == segKey
+	stackedSeg := u.host.Viewport().IsCompact()
 	segH := float32(32)
 	if stackedSeg {
 		segH = 54
@@ -689,10 +686,10 @@ func (a *app) renderPoolSegment(c *ui.Context, pc usagePoolRenderCtx, seg kongpr
 	btn.Background(trackBg).Border(1, borderCol)
 	targetRemFrac := float32(max(0, min(100, seg.RemainingPercent))) / 100.0
 	var animRemFrac float32
-	if a.agentMotionDisabled(c) {
+	if u.host.MotionDisabled(c) {
 		animRemFrac = btn.Jump("fill-frac", targetRemFrac)
 	} else {
-		animRemFrac = btn.AnimateTo("fill-frac", targetRemFrac, kit.MotionControlAnim(kit.MotionMode(a.motion)))
+		animRemFrac = btn.AnimateTo("fill-frac", targetRemFrac, kit.MotionControlAnim(u.host.MotionMode()))
 	}
 
 	btn.Draw(func(pt *ui.Painter, r ui.Rect) {
@@ -700,20 +697,20 @@ func (a *app) renderPoolSegment(c *ui.Context, pc usagePoolRenderCtx, seg kongpr
 	})
 
 	btn.Children(func() {
-		a.renderPoolSegmentBadgesAndContent(c, pc, seg, creditsBadgeTxt, trackBg, multi, stackedSeg)
+		u.renderPoolSegmentBadgesAndContent(c, pc, seg, creditsBadgeTxt, trackBg, multi, stackedSeg)
 	})
 
 	btn.OnClick(func() {
-		if a.usage.limitPopoverOpen && a.usage.activeSegKey == segKey {
-			a.usage.limitPopoverOpen = false
-			a.usage.activeSegKey = ""
+		if u.LimitPopoverOpen && u.ActiveSegKey == segKey {
+			u.LimitPopoverOpen = false
+			u.ActiveSegKey = ""
 		} else {
-			a.usage.activeSegKey = segKey
-			a.usage.limitPopoverOpen = true
+			u.ActiveSegKey = segKey
+			u.LimitPopoverOpen = true
 		}
 	})
 
 	if isActive {
-		a.renderPoolSegmentPopover(c, btn, pc, seg, segKey)
+		u.renderPoolSegmentPopover(c, btn, pc, seg, segKey)
 	}
 }

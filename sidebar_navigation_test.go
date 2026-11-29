@@ -2544,10 +2544,10 @@ func TestSidebarAutoReadVisibilityGuards(t *testing.T) {
 	a.markVisibleActiveSessionRead()
 	assertUnread("closing settings clears unread", s1.ID, false)
 
-	a.openUsage()
+	a.usage.OpenModal()
 	markUnreadFromServer(s1.ID)
 	assertUnread("usage overlay", s1.ID, true)
-	a.closeUsage()
+	a.usage.Close()
 	assertUnread("closing usage clears unread", s1.ID, false)
 
 	tt.SetSize(760, 844)

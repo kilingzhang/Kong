@@ -42,7 +42,7 @@ func (a *app) bindRightPanelWindowShortcuts(c *ui.Context, rc *rightPanelRenderC
 	win, blk, ownerChat, rp, options := rc.win, rc.blk, rc.ownerChat, rc.rp, rc.options
 	// Single-key shortcuts (B/T/F/D/P/L/M/R/S/W) and ArrowUp/ArrowDown/Enter for "+" add-surface popover or empty launcher.
 	typingActive := a.agent.paletteNav.paletteOpen
-	rpOverlaysBlocked := a.agent.paletteNav.paletteOpen || a.subsystems.screensaver.open || a.subsystems.onboarding.open || a.usage.open || a.settings.Window.InWindowOpen || a.agent.sidebarSearch.projectFilterOpen
+	rpOverlaysBlocked := a.agent.paletteNav.paletteOpen || a.subsystems.screensaver.open || a.subsystems.onboarding.open || a.usage.Open || a.settings.Window.InWindowOpen || a.agent.sidebarSearch.projectFilterOpen
 	if ownerChat != nil {
 		if chatPV := a.agent.panes[ownerChat.ID]; chatPV != nil {
 			if chatPV.compFocus.composerFocused || chatPV.tdLayout.tdCommitDialogOpen || chatPV.tdMenusB.tdScriptModalOpen || chatPV.anyTDMenuOpen() {

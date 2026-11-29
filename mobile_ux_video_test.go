@@ -555,7 +555,7 @@ func TestRecordMobileUXVideos(t *testing.T) {
 		rec.drag(100, 420, 350, 420, 14, 14)
 
 		// 2. Usage dialog -> swipe-right dismiss.
-		a.openUsage()
+		a.usage.OpenModal()
 		rec.hold(20)
 		rec.drag(40, 320, 330, 320, 14, 14)
 

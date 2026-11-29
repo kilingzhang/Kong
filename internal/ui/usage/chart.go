@@ -1,4 +1,4 @@
-package main
+package usage
 
 import (
 	"math"
@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -60,7 +59,6 @@ func usageBuildChartSeries(
 		points = append(points, pt)
 	}
 
-	// Draw largest series in back and smaller series on top so none get occluded.
 	seriesOrder := append([]kongproto.ProviderKind(nil), merged.ActiveProviders...)
 	sort.SliceStable(seriesOrder, func(i, j int) bool {
 		pi := merged.Providers[seriesOrder[i]]
@@ -79,7 +77,6 @@ func usageBuildChartSeries(
 	return points, seriesOrder
 }
 
-// niceChartScale snaps the y-axis ceiling to 1, 2, 5, 10 × 10^k increments matching T3 Code's niceScale.
 func niceChartScale(peak float64, tickCount int) (float64, []float64) {
 	if tickCount < 2 {
 		tickCount = 4
@@ -109,8 +106,6 @@ func niceChartScale(peak float64, tickCount int) (float64, []float64) {
 	return top, ticks
 }
 
-// monotoneTangents implements Fritsch-Carlson monotone cubic Hermite interpolation slopes
-// so overlaid usage splines never overshoot below zero or above peaks.
 func monotoneTangents(xs, ys []float64) []float64 {
 	n := len(xs)
 	m := make([]float64, n)
@@ -227,7 +222,7 @@ type usageChartPlotArgs struct {
 	hoverIdx int
 }
 
-func (a *app) renderUsageChartTooltip(c *ui.Context, args usageChartTooltipArgs) {
+func (u *Controller) renderUsageChartTooltip(c *ui.Context, args usageChartTooltipArgs) {
 	uv, spec, ptItem, series, bounds, px, py :=
 		args.uv, args.spec, args.ptItem, args.series, args.bounds, args.px, args.py
 	t, p, tx := uv.t, uv.p, uv.tx
@@ -244,12 +239,12 @@ func (a *app) renderUsageChartTooltip(c *ui.Context, args usageChartTooltipArgs)
 	}
 	tipY := max(plotTop, min(bounds.H-tipH-4, py-16))
 
-	specs := a.agentSurfaces(t, p)
+	popBg, popBorder := u.host.PopoverSurface(t, p)
 	tip := ui.Column(c.Key(spec.key+"-tooltip")).Absolute().Left(tipX).Top(tipY).
 		Width(tipW).Padding(8, 10).Gap(4).Radius(10).
-		Background(specs.PopoverBg).Border(1, specs.PopoverBorder).
+		Background(popBg).Border(1, popBorder).
 		Shadow(0, 8, 22, 0, ui.RGBA(0, 0, 0, 0.22)).IgnoreInput(true)
-	if !a.agentMotionDisabled(c) {
+	if !u.host.MotionDisabled(c) {
 		tip.Transition(ui.ElementTransition{
 			Position: true, Duration: 95 * time.Millisecond, ExitDuration: 75 * time.Millisecond, Ease: kit.MotionEaseOut,
 			Enter: &ui.Motion{Scale: 0.96, Opacity: 0}, Exit: &ui.Motion{Opacity: 0},
@@ -287,7 +282,7 @@ func (a *app) renderUsageChartTooltip(c *ui.Context, args usageChartTooltipArgs)
 	})
 }
 
-func (a *app) paintUsageChartPlot(pt *ui.Painter, r ui.Rect, args usageChartPlotArgs) {
+func (u *Controller) paintUsageChartPlot(pt *ui.Painter, r ui.Rect, args usageChartPlotArgs) {
 	uv, spec, points, series, ticks, maxVal, hoverIdx :=
 		args.uv, args.spec, args.points, args.series, args.ticks, args.maxVal, args.hoverIdx
 	t, p := uv.t, uv.p
@@ -366,7 +361,7 @@ func (a *app) paintUsageChartPlot(pt *ui.Painter, r ui.Rect, args usageChartPlot
 	}
 }
 
-func (a *app) renderUsageProviderChart(c *ui.Context, uv usageViewCtx, spec usageChartSpec) {
+func (u *Controller) renderUsageProviderChart(c *ui.Context, uv usageViewCtx, spec usageChartSpec) {
 	p, tx := uv.p, uv.tx
 	isCost := spec.metric != "tokens"
 	points, series := usageBuildChartSeries(uv.win, uv.merged, spec.metric, tx)
@@ -401,9 +396,9 @@ func (a *app) renderUsageProviderChart(c *ui.Context, uv usageViewCtx, spec usag
 				}
 			})
 
-			plotHandle := &a.usage.chartPlotHandle
+			plotHandle := &u.ChartPlotHandle
 			if spec.singleSeriesOnly {
-				plotHandle = &a.usage.modelChartPlotHandle
+				plotHandle = &u.ModelChartPlotHandle
 			}
 			plotBox := ui.Box(c.Key(spec.key + "-plot")).Bind(plotHandle).Grow(1).MinWidth(0).Height(plotHeight)
 			px, py, over := plotBox.PointerPosition()
@@ -417,22 +412,22 @@ func (a *app) renderUsageProviderChart(c *ui.Context, uv usageViewCtx, spec usag
 					hoverIdx = max(0, min(len(points)-1, int(math.Round(frac*float64(len(points)-1)))))
 				}
 				if !spec.singleSeriesOnly {
-					a.usage.chartHoverIdx = hoverIdx
-					a.usage.chartHoverPt = ui.Point{X: px, Y: py}
+					u.ChartHoverIdx = hoverIdx
+					u.ChartHoverPt = ui.Point{X: px, Y: py}
 				}
 			} else if !over && !spec.singleSeriesOnly {
-				a.usage.chartHoverIdx = -1
+				u.ChartHoverIdx = -1
 			}
 
 			plotBox.Draw(func(pt *ui.Painter, r ui.Rect) {
-				a.paintUsageChartPlot(pt, r, usageChartPlotArgs{
+				u.paintUsageChartPlot(pt, r, usageChartPlotArgs{
 					uv: uv, spec: spec, points: points, series: series,
 					ticks: ticks, maxVal: maxVal, hoverIdx: hoverIdx,
 				})
 			})
 			if hoverIdx >= 0 && hoverIdx < len(points) && bounds.W > 20 {
 				plotBox.Children(func() {
-					a.renderUsageChartTooltip(c, usageChartTooltipArgs{
+					u.renderUsageChartTooltip(c, usageChartTooltipArgs{
 						uv: uv, spec: spec, ptItem: points[hoverIdx], series: series,
 						bounds: bounds, px: px, py: py,
 					})

@@ -97,7 +97,7 @@ func (a *app) executeClientControlShortcut(id string) (bool, bool) {
 		}
 		a.openCreativeWorkshop()
 	case "client.usage.open":
-		a.toggleUsage()
+		a.usage.Toggle()
 	case "client.find.open":
 		return a.executeFindShortcut("open"), true
 	case "client.find.next":

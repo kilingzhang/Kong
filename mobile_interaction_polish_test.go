@@ -251,7 +251,7 @@ func TestMobileBottomSheetSpringLifecycleAndNativePickers(t *testing.T) {
 	tt.Frame()
 
 	// 8. Usage mobile 1-tap full-width metric segmented control + Host/Provider/Period bottom sheets.
-	a.openUsage()
+	a.usage.OpenModal()
 	tt.Frame()
 	tt.Frame()
 	saveMobileRenderPNG(t, dir, "07a-usage-mobile-segmented", tt)
@@ -270,7 +270,7 @@ func TestMobileBottomSheetSpringLifecycleAndNativePickers(t *testing.T) {
 	saveMobileRenderPNG(t, dir, "07b-usage-provider-sheet", tt)
 	tt.ClickAt(196, 100)
 	tt.Frame()
-	a.closeUsage()
+	a.usage.Close()
 	tt.Frame()
 
 	// 9. Git Changes mobile collapsible file list + Base Branch bottom sheet.

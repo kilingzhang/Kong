@@ -183,7 +183,7 @@ func (a *app) trayMenu() *mygo.Menu {
 			a.backgrounded = false
 			a.updateDockVisibility()
 			a.openMainWindow()
-			a.openUsage()
+			a.usage.OpenModal()
 		}},
 		mygo.Separator(),
 		{ID: "tray-check-updates", Label: updateLabel, Accelerator: a.shortcutMenuAccelerator("client.update.check"), Click: func(*mygo.MenuItem, *mygo.Window) { a.triggerTrayUpdateAction() }},

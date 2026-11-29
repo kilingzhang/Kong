@@ -83,7 +83,7 @@ func newSandboxIntegrationHarness(t *testing.T, lang string) *sandboxIntegration
 		OnRateLimitsUpdated: func(acct kongproto.ProviderAccountLimits) {
 			post(func() {
 				if a != nil {
-					a.applyUsageRateLimitsEvent(localServerID, acct)
+					a.usage.ApplyRateLimitsEvent(localServerID, acct)
 					a.invalidateAllWindows()
 				}
 			})
@@ -104,7 +104,7 @@ func newSandboxIntegrationHarness(t *testing.T, lang string) *sandboxIntegration
 	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(svc)
 	for _, lim := range svc.CachedDriverUsageLimits() {
-		a.applyUsageRateLimitsEvent(localServerID, lim)
+		a.usage.ApplyRateLimitsEvent(localServerID, lim)
 	}
 
 	return &sandboxIntegrationHarness{

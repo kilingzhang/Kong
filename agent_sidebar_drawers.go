@@ -621,18 +621,18 @@ func (a *app) renderAgentSidebarFooter(c *ui.Context, t *ui.Theme, p kit.Palette
 
 			usageBtn := ui.ButtonBase(c.Key("sidebar-usage-btn")).Size(buttonSize, buttonSize).Shrink(0).Radius(btnRadius).Center().
 				Label(tx.SidebarOpenUsage()).Tooltip(tx.SidebarOpenUsage())
-			if usageBtn.Pressed() || a.usage.open {
+			if usageBtn.Pressed() || a.usage.Open {
 				usageBtn.Background(p.Pressed)
 			} else if kit.TouchHover(c, usageBtn) {
 				usageBtn.Background(p.Hover)
 			}
 			kit.ApplyTouchPressScale(c, usageBtn, 0.92, disableMotion)
 			usageBtn.Children(func() {
-				kit.UsageIcon.StandardView(c, footerIconTone(kit.TouchHover(c, usageBtn) || usageBtn.Pressed() || a.usage.open))
+				kit.UsageIcon.StandardView(c, footerIconTone(kit.TouchHover(c, usageBtn) || usageBtn.Pressed() || a.usage.Open))
 			})
 			usageBtn.OnClick(func() {
 				a.touchHapticSelection(c)
-				a.openUsage()
+				a.usage.OpenModal()
 			})
 
 			cfgBtn := ui.ButtonBase(c.Key("sidebar-settings-btn")).Size(buttonSize, buttonSize).Shrink(0).Radius(btnRadius).Center().
