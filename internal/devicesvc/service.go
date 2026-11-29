@@ -20,10 +20,9 @@ import (
 const deviceSettingsConfigKey = "device_settings"
 
 type persistedSettings struct {
-	Enabled             bool                      `json:"enabled"`
-	AgentAccessEnabled  bool                      `json:"agentAccessEnabled"`
-	OnboardingCompleted bool                      `json:"onboardingCompleted"`
-	SSHHosts            []kongproto.SSHHostConfig `json:"sshHosts,omitempty"`
+	Enabled             bool `json:"enabled"`
+	AgentAccessEnabled  bool `json:"agentAccessEnabled"`
+	OnboardingCompleted bool `json:"onboardingCompleted"`
 }
 
 type ServiceOptions struct {
@@ -42,14 +41,12 @@ type Service struct {
 	baseEnvFn     func() []string
 	onStateChange func(kongproto.ServiceState)
 
-	lifecycleMu   sync.Mutex
-	mu            sync.RWMutex
-	settings      persistedSettings
-	hosts         map[string]DeviceHost
-	hostOrder     []string
-	state         kongproto.ServiceState
-	discDetails   map[string]string
-	localSSHCache map[string]bool // ssh host ID -> resolves to local machine (evaluated lazily when enabled)
+	lifecycleMu sync.Mutex
+	mu          sync.RWMutex
+	settings    persistedSettings
+	local       DeviceHost
+	state       kongproto.ServiceState
+	discDetails map[string]string
 }
 
 func NewService(opts ServiceOptions) (*Service, error) {
@@ -69,6 +66,7 @@ func NewService(opts ServiceOptions) (*Service, error) {
 		db, _ = kongdb.OpenStateDir(opts.StateDir)
 	}
 	tc := NewToolchain(opts.StateDir)
+	localHost := NewLocalHost(opts.StateDir, tc, opts.Logger, opts.BaseEnvFunc)
 	s := &Service{
 		stateDir:      opts.StateDir,
 		db:            db,
@@ -76,25 +74,17 @@ func NewService(opts ServiceOptions) (*Service, error) {
 		toolchain:     tc,
 		baseEnvFn:     opts.BaseEnvFunc,
 		onStateChange: opts.OnStateChange,
-		hosts:         make(map[string]DeviceHost),
+		local:         localHost,
 		discDetails:   make(map[string]string),
-		localSSHCache: make(map[string]bool),
 	}
 	s.loadSettings()
-
-	localHost := NewLocalHost(opts.StateDir, tc, opts.Logger, opts.BaseEnvFunc)
-	s.hosts[kongproto.LocalHostID] = localHost
-	s.hostOrder = []string{kongproto.LocalHostID}
-	for _, cfg := range s.settings.SSHHosts {
-		s.registerSSHHostLocked(cfg)
-	}
 
 	// Prune any orphaned launchers left behind by a prior server run.
 	PruneAgentDeviceLaunchers(opts.StateDir, map[string]struct{}{})
 
 	initCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	initHosts := s.collectHostSummariesLocked(initCtx)
+	initHosts := s.collectHostSummaries(initCtx)
 	hostStatus := kongproto.HostStatusDisabled
 	if s.settings.Enabled {
 		hostStatus = kongproto.HostStatusIdle
@@ -104,7 +94,6 @@ func NewService(opts ServiceOptions) (*Service, error) {
 		SupportsToolUpdate:     true,
 		SupportsToolInspection: true,
 		Hosts:                  initHosts,
-		SSHHosts:               cloneSSHHostConfigs(s.settings.SSHHosts),
 		HostStatus:             hostStatus,
 		HostStatuses:           map[string]kongproto.HostStatusEntry{},
 		Devices:                []kongproto.DeviceSummary{},
@@ -117,26 +106,12 @@ func NewService(opts ServiceOptions) (*Service, error) {
 	return s, nil
 }
 
-func (s *Service) registerSSHHostLocked(cfg kongproto.SSHHostConfig) {
-	c := normalizeSSHHostConfig(cfg)
-	h := NewSSHHost(s.stateDir, c, s.logger, func(st kongproto.HostStatus, detail string) {
-		s.setHostStatus(c.ID, kongproto.HostStatusEntry{Status: st, Detail: detail})
-	})
-	s.hosts[c.ID] = h
-	if !slices.Contains(s.hostOrder, c.ID) {
-		s.hostOrder = append(s.hostOrder, c.ID)
-	}
-}
-
 func (s *Service) loadSettings() {
 	if s.db == nil {
 		return
 	}
 	var cfg persistedSettings
 	if _, ok, err := s.db.GetConfigJSON(deviceSettingsConfigKey, &cfg); err == nil && ok {
-		for i := range cfg.SSHHosts {
-			cfg.SSHHosts[i] = normalizeSSHHostConfig(cfg.SSHHosts[i])
-		}
 		s.settings = cfg
 	}
 }
@@ -148,19 +123,9 @@ func (s *Service) saveSettingsLocked() error {
 	return s.db.PutConfigJSON(deviceSettingsConfigKey, 1, "", time.Now().UnixMilli(), s.settings)
 }
 
-func cloneSSHHostConfigs(in []kongproto.SSHHostConfig) []kongproto.SSHHostConfig {
-	if len(in) == 0 {
-		return nil
-	}
-	out := make([]kongproto.SSHHostConfig, len(in))
-	copy(out, in)
-	return out
-}
-
 func cloneServiceState(st kongproto.ServiceState) kongproto.ServiceState {
 	out := st
 	out.Hosts = slices.Clone(st.Hosts)
-	out.SSHHosts = cloneSSHHostConfigs(st.SSHHosts)
 	out.Devices = slices.Clone(st.Devices)
 	out.Sessions = slices.Clone(st.Sessions)
 	out.BootingDevices = slices.Clone(st.BootingDevices)
@@ -209,86 +174,16 @@ func (s *Service) pruneLaunchers(sessions []kongproto.DeviceSession) {
 	PruneAgentDeviceLaunchers(s.stateDir, live)
 }
 
-func (s *Service) collectHostSummariesLocked(ctx context.Context) []kongproto.HostSummary {
-	out := make([]kongproto.HostSummary, 0, len(s.hostOrder))
-	for _, id := range s.hostOrder {
-		if h, ok := s.hosts[id]; ok {
-			out = append(out, h.Summary(ctx))
-		}
-	}
-	return out
-}
-
-func (s *Service) allHosts() []DeviceHost {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	out := make([]DeviceHost, 0, len(s.hostOrder))
-	for _, id := range s.hostOrder {
-		if s.localSSHCache[id] {
-			continue
-		}
-		if h, ok := s.hosts[id]; ok {
-			out = append(out, h)
-		}
-	}
-	return out
-}
-
-// filterSelfPointingSSHHosts lazily evaluates IsLocalSSHHost for SSH hosts only
-// when device support is active (zero subprocesses while disabled), deduplicating
-// any SSH host that resolves directly to this machine so we never open a duplicate
-// loopback tunnel to ourselves.
-func (s *Service) filterSelfPointingSSHHosts(ctx context.Context) {
-	s.mu.RLock()
-	var toCheck []*SSHHost
-	for _, id := range s.hostOrder {
-		if id == kongproto.LocalHostID {
-			continue
-		}
-		if _, known := s.localSSHCache[id]; known {
-			continue
-		}
-		if sh, ok := s.hosts[id].(*SSHHost); ok {
-			toCheck = append(toCheck, sh)
-		}
-	}
-	s.mu.RUnlock()
-	if len(toCheck) == 0 {
-		return
-	}
-	results := make(map[string]bool, len(toCheck))
-	var resMu sync.Mutex
-	var wg sync.WaitGroup
-	for _, sh := range toCheck {
-		wg.Add(1)
-		go func(h *SSHHost) {
-			defer wg.Done()
-			isSelf := IsLocalSSHHost(ctx, h.cfg)
-			resMu.Lock()
-			results[h.ID()] = isSelf
-			resMu.Unlock()
-		}(sh)
-	}
-	wg.Wait()
-	s.mu.Lock()
-	for id, isSelf := range results {
-		s.localSSHCache[id] = isSelf
-	}
-	s.mu.Unlock()
+func (s *Service) collectHostSummaries(ctx context.Context) []kongproto.HostSummary {
+	return []kongproto.HostSummary{s.local.Summary(ctx)}
 }
 
 func (s *Service) resolveHost(hostID string) (DeviceHost, error) {
 	id := strings.TrimSpace(hostID)
-	if id == "" {
-		id = kongproto.LocalHostID
+	if id == "" || id == kongproto.LocalHostID {
+		return s.local, nil
 	}
-	s.mu.RLock()
-	h, ok := s.hosts[id]
-	s.mu.RUnlock()
-	if !ok {
-		return nil, fmt.Errorf("unknown device host %q", id)
-	}
-	return h, nil
+	return nil, fmt.Errorf("unknown device host %q", id)
 }
 
 func (s *Service) setHostStatus(hostID string, entry kongproto.HostStatusEntry) kongproto.ServiceState {
@@ -360,18 +255,16 @@ func (s *Service) readinessIfSupported(ctx context.Context, hostID string) (*Hos
 	if err != nil {
 		return nil, err
 	}
-	if h.Kind() == kongproto.HostKindLocal {
-		sum := h.Summary(ctx)
-		anyAvail := false
-		for _, p := range sum.Platforms {
-			if p.Available {
-				anyAvail = true
-				break
-			}
+	sum := h.Summary(ctx)
+	anyAvail := false
+	for _, p := range sum.Platforms {
+		if p.Available {
+			anyAvail = true
+			break
 		}
-		if !anyAvail {
-			return nil, nil
-		}
+	}
+	if !anyAvail {
+		return nil, nil
 	}
 	return s.readiness(ctx, h.ID())
 }
@@ -391,18 +284,16 @@ func (s *Service) agentReadinessIfSupported(ctx context.Context, hostID string) 
 	if err != nil {
 		return nil, err
 	}
-	if h.Kind() == kongproto.HostKindLocal {
-		sum := h.Summary(ctx)
-		anyAvail := false
-		for _, p := range sum.Platforms {
-			if p.Available {
-				anyAvail = true
-				break
-			}
+	sum := h.Summary(ctx)
+	anyAvail := false
+	for _, p := range sum.Platforms {
+		if p.Available {
+			anyAvail = true
+			break
 		}
-		if !anyAvail {
-			return nil, nil
-		}
+	}
+	if !anyAvail {
+		return nil, nil
 	}
 	ready, err := h.EnsureAgentReady(ctx, func(phase kongproto.HostStatus, detail string) {
 		s.setHostStatus(h.ID(), kongproto.HostStatusEntry{Status: phase, Detail: detail})
@@ -411,7 +302,7 @@ func (s *Service) agentReadinessIfSupported(ctx context.Context, hostID string) 
 		s.setHostStatus(h.ID(), kongproto.HostStatusEntry{Status: kongproto.HostStatusFailed, Detail: err.Error()})
 		return nil, fmt.Errorf("%s is unavailable: %w", h.Label(), err)
 	}
-	summaries := s.collectAllHostSummaries(ctx)
+	summaries := s.collectHostSummaries(ctx)
 	s.publish(func(st *kongproto.ServiceState) {
 		st.Hosts = summaries
 		st.HostStatuses[h.ID()] = kongproto.HostStatusEntry{Status: kongproto.HostStatusReady}
@@ -423,27 +314,12 @@ func (s *Service) agentReadinessIfSupported(ctx context.Context, hostID string) 
 	return ready, nil
 }
 
-func (s *Service) collectAllHostSummaries(ctx context.Context) []kongproto.HostSummary {
-	hosts := s.allHosts()
-	out := make([]kongproto.HostSummary, len(hosts))
-	var wg sync.WaitGroup
-	for i, h := range hosts {
-		wg.Add(1)
-		go func(idx int, host DeviceHost) {
-			defer wg.Done()
-			out[idx] = host.Summary(ctx)
-		}(i, h)
-	}
-	wg.Wait()
-	return out
-}
-
 func (s *Service) refreshHost(ctx context.Context, ready *HostReady) (kongproto.ServiceState, error) {
 	listed, err := ready.Devices.List(ctx)
 	if err != nil {
 		return s.State(), err
 	}
-	summaries := s.collectAllHostSummaries(ctx)
+	summaries := s.collectHostSummaries(ctx)
 
 	s.lifecycleMu.Lock()
 	defer s.lifecycleMu.Unlock()
@@ -514,81 +390,55 @@ func (s *Service) List(ctx context.Context, in kongproto.ListInput) (kongproto.S
 	enabled := s.settings.Enabled
 	s.mu.RUnlock()
 	if !enabled {
-		summaries := s.collectAllHostSummaries(ctx)
+		summaries := s.collectHostSummaries(ctx)
 		return s.publish(func(st *kongproto.ServiceState) {
 			st.Hosts = summaries
 		}), nil
 	}
 
-	s.filterSelfPointingSSHHosts(ctx)
-	hosts := s.allHosts()
-	var wg sync.WaitGroup
-	for _, h := range hosts {
-		wg.Add(1)
-		go func(host DeviceHost) {
-			defer wg.Done()
-			ready, err := s.readinessIfSupported(ctx, host.ID())
-			if err != nil {
-				s.setHostStatus(host.ID(), kongproto.HostStatusEntry{Status: kongproto.HostStatusFailed, Detail: err.Error()})
-				return
-			}
-			if ready == nil {
-				summaries := s.collectAllHostSummaries(ctx)
-				s.publish(func(st *kongproto.ServiceState) {
-					st.Hosts = summaries
-				})
-				return
-			}
-			if _, rErr := s.refreshHost(ctx, ready); rErr != nil {
-				s.setHostStatus(host.ID(), kongproto.HostStatusEntry{Status: kongproto.HostStatusFailed, Detail: rErr.Error()})
-			}
-		}(h)
+	ready, err := s.readinessIfSupported(ctx, s.local.ID())
+	if err != nil {
+		s.setHostStatus(s.local.ID(), kongproto.HostStatusEntry{Status: kongproto.HostStatusFailed, Detail: err.Error()})
+		return s.State(), nil
 	}
-	wg.Wait()
+	if ready == nil {
+		summaries := s.collectHostSummaries(ctx)
+		s.publish(func(st *kongproto.ServiceState) {
+			st.Hosts = summaries
+		})
+		return s.State(), nil
+	}
+	if _, rErr := s.refreshHost(ctx, ready); rErr != nil {
+		s.setHostStatus(s.local.ID(), kongproto.HostStatusEntry{Status: kongproto.HostStatusFailed, Detail: rErr.Error()})
+	}
 	return s.State(), nil
 }
 
 func (s *Service) Inspect(ctx context.Context) kongproto.ServiceState {
-	s.mu.RLock()
-	enabled := s.settings.Enabled
-	s.mu.RUnlock()
-	if enabled {
-		s.filterSelfPointingSSHHosts(ctx)
-	}
-	hosts := s.allHosts()
-	var wg sync.WaitGroup
-	for _, h := range hosts {
-		wg.Add(1)
-		go func(host DeviceHost) {
-			defer wg.Done()
-			sum, err := host.Inspect(ctx)
-			if err != nil {
-				s.publish(func(st *kongproto.ServiceState) {
-					for i := range st.Hosts {
-						if st.Hosts[i].ID == host.ID() {
-							st.Hosts[i].ToolInspectionError = "Cannot check versions. Reconnect the host and check again. Installed tools have not been changed."
-						}
-					}
-				})
-				return
+	sum, err := s.local.Inspect(ctx)
+	if err != nil {
+		s.publish(func(st *kongproto.ServiceState) {
+			for i := range st.Hosts {
+				if st.Hosts[i].ID == s.local.ID() {
+					st.Hosts[i].ToolInspectionError = "Cannot check versions. Reconnect the host and check again. Installed tools have not been changed."
+				}
 			}
-			s.publish(func(st *kongproto.ServiceState) {
-				replaced := false
-				for i := range st.Hosts {
-					if st.Hosts[i].ID == host.ID() {
-						st.Hosts[i] = sum
-						replaced = true
-						break
-					}
-				}
-				if !replaced {
-					st.Hosts = append(st.Hosts, sum)
-				}
-			})
-		}(h)
+		})
+		return s.State()
 	}
-	wg.Wait()
-	return s.State()
+	return s.publish(func(st *kongproto.ServiceState) {
+		replaced := false
+		for i := range st.Hosts {
+			if st.Hosts[i].ID == s.local.ID() {
+				st.Hosts[i] = sum
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			st.Hosts = append(st.Hosts, sum)
+		}
+	})
 }
 
 func (s *Service) UpdateTool(ctx context.Context, tool string) (kongproto.ServiceState, error) {

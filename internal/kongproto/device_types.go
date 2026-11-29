@@ -22,7 +22,6 @@ type HostKind string
 
 const (
 	HostKindLocal HostKind = "local"
-	HostKindSSH   HostKind = "ssh"
 )
 
 type HostStatus string
@@ -35,15 +34,6 @@ const (
 	HostStatusReady      HostStatus = "ready"
 	HostStatusFailed     HostStatus = "failed"
 )
-
-type SSHHostConfig struct {
-	Kind         string `json:"kind,omitempty"`
-	ID           string `json:"id"`
-	Label        string `json:"label"`
-	Target       string `json:"target"`
-	IdentityFile string `json:"identityFile,omitempty"`
-	Port         int    `json:"port,omitempty"`
-}
 
 type DeviceSummary struct {
 	HostID   string   `json:"hostId"`
@@ -109,7 +99,6 @@ type ServiceState struct {
 	SupportsToolUpdate     bool                       `json:"supportsToolUpdate"`
 	SupportsToolInspection bool                       `json:"supportsToolInspection"`
 	Hosts                  []HostSummary              `json:"hosts"`
-	SSHHosts               []SSHHostConfig            `json:"sshHosts,omitempty"`
 	HostStatus             HostStatus                 `json:"hostStatus"`
 	HostStatusDetail       string                     `json:"hostStatusDetail,omitempty"`
 	HostStatuses           map[string]HostStatusEntry `json:"hostStatuses"`
@@ -239,10 +228,6 @@ type HubTicketOutput struct {
 	Ticket      string `json:"ticket"`
 	ExpiresAtMs int64  `json:"expiresAtMs"`
 	HubBasePath string `json:"hubBasePath"`
-}
-
-type SaveSSHHostsInput struct {
-	Hosts []SSHHostConfig `json:"hosts"`
 }
 
 // ToolInstallMessage matches t3code's deviceToolInstallMessage formatting.

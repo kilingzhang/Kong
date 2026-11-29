@@ -76,19 +76,6 @@ type serverDeviceClientState struct {
 	actionErr     map[string]string
 	foregrounds   map[string]*kongproto.ForegroundApp
 	eventLogs     map[string][]deviceEventLogEntry
-
-	// Settings SSH host editor & connection test
-	sshEditorOpen    bool
-	sshEditingID     string
-	sshDraftLabel    string
-	sshDraftTarget   string
-	sshDraftIdentity string
-	sshDraftPort     string
-	sshDraftErr      string
-	sshSaveBusy      bool
-	sshTestBusyID    string
-	sshTestResults   map[string]*kongproto.HostSummary
-	sshTestErrors    map[string]string
 }
 
 type deviceFloatingState struct {
@@ -156,15 +143,13 @@ func (a *app) ensureDeviceUIState(serverID string) *serverDeviceClientState {
 	st, ok := a.subsystems.deviceUI.servers[sid]
 	if !ok || st == nil {
 		st = &serverDeviceClientState{
-			dismissedWarn:  make(map[string]string),
-			details:        make(map[string]*kongproto.DeviceDetail),
-			detailLoading:  make(map[string]bool),
-			actionBusy:     make(map[string]bool),
-			actionErr:      make(map[string]string),
-			foregrounds:    make(map[string]*kongproto.ForegroundApp),
-			eventLogs:      make(map[string][]deviceEventLogEntry),
-			sshTestResults: make(map[string]*kongproto.HostSummary),
-			sshTestErrors:  make(map[string]string),
+			dismissedWarn: make(map[string]string),
+			details:       make(map[string]*kongproto.DeviceDetail),
+			detailLoading: make(map[string]bool),
+			actionBusy:    make(map[string]bool),
+			actionErr:     make(map[string]string),
+			foregrounds:   make(map[string]*kongproto.ForegroundApp),
+			eventLogs:     make(map[string][]deviceEventLogEntry),
 		}
 		a.subsystems.deviceUI.servers[sid] = st
 	}

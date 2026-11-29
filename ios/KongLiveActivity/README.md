@@ -10,7 +10,7 @@ This directory contains the iOS WidgetKit Live Activity extension rendering real
 - Host `Info.plist` keys (configured in `mygo.json`):
   - `NSSupportsLiveActivities = true`
   - `NSSupportsLiveActivitiesFrequentUpdates = true`
-- Deep link scheme: `kong://session/<session-id>` (handled by `handleOpenURL` in `devices_remote_ui.go`).
+- Deep link scheme: `kong://session/<session-id>` (handled by `handleOpenURL` in `mesh_nodes_remote_ui.go`).
 
 ## Automated Build & Embedding
 

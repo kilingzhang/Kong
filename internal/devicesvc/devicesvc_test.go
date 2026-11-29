@@ -12,7 +12,6 @@ import (
 	"kong/internal/kongproto"
 	"net/http"
 	"net/http/httptest"
-	"net/netip"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -273,7 +272,7 @@ func TestAgentDeviceShimAndQuickStart(t *testing.T) {
 	}
 }
 
-func TestServiceDisabledZeroSubprocessAndSSHCRUD(t *testing.T) {
+func TestServiceDisabledZeroSubprocessAndSettingsPersist(t *testing.T) {
 	stateDir := t.TempDir()
 	var changed int
 	svc, err := NewService(ServiceOptions{
@@ -296,14 +295,17 @@ func TestServiceDisabledZeroSubprocessAndSSHCRUD(t *testing.T) {
 	}
 
 	ctx := t.Context()
-	st, err = svc.SaveSSHHosts(ctx, []kongproto.SSHHostConfig{
-		{ID: "mac-studio", Label: "Mac Studio", Target: "dev@mac-studio.local", Port: 2222},
+	disabled := false
+	onboarded := true
+	st, err = svc.Configure(ctx, kongproto.ConfigureInput{
+		Enabled:             &disabled,
+		OnboardingCompleted: &onboarded,
 	})
 	if err != nil {
-		t.Fatalf("SaveSSHHosts failed: %v", err)
+		t.Fatalf("Configure failed: %v", err)
 	}
-	if len(st.SSHHosts) != 1 || st.SSHHosts[0].ID != "mac-studio" || st.SSHHosts[0].Port != 2222 {
-		t.Fatalf("unexpected SSH hosts after save: %+v", st.SSHHosts)
+	if !st.OnboardingCompleted || st.HostStatus != kongproto.HostStatusDisabled {
+		t.Fatalf("unexpected state after Configure: %+v", st)
 	}
 	if changed == 0 {
 		t.Fatal("expected onChange callback to fire on state mutation")
@@ -316,8 +318,8 @@ func TestServiceDisabledZeroSubprocessAndSSHCRUD(t *testing.T) {
 	}
 	t.Cleanup(func() { svc2.CloseAll(context.Background()) })
 	st2 := svc2.State()
-	if len(st2.SSHHosts) != 1 || st2.SSHHosts[0].Target != "dev@mac-studio.local" {
-		t.Fatalf("expected SSH hosts to persist across restarts, got %+v", st2.SSHHosts)
+	if !st2.OnboardingCompleted || st2.HostStatus != kongproto.HostStatusDisabled {
+		t.Fatalf("expected settings to persist across restarts, got %+v", st2)
 	}
 }
 
@@ -397,64 +399,6 @@ func TestToolchainPruneKeepsRequiredPreviousAndInUse(t *testing.T) {
 	}
 	if _, err := os.Stat(pStale.InstallDir); !os.IsNotExist(err) {
 		t.Fatalf("expected stale unused version %s to be pruned", pStale.InstallDir)
-	}
-}
-
-func TestIsLocalSSHConfigDedup(t *testing.T) {
-	localIPs := map[netip.Addr]struct{}{
-		netip.MustParseAddr("192.168.1.42"): {},
-	}
-	cases := []struct {
-		name    string
-		stdout  string
-		resolve func(string) []string
-		want    bool
-	}{
-		{
-			name:   "loopback ipv4 port 22",
-			stdout: "hostname 127.0.0.1\nport 22\nproxycommand none\nproxyjump none\n",
-			want:   true,
-		},
-		{
-			name:   "ipv4-mapped ipv6 loopback",
-			stdout: "hostname ::ffff:127.0.0.1\nport 22\n",
-			want:   true,
-		},
-		{
-			name:   "local interface via dns",
-			stdout: "hostname my-mac.local\nport 22\n",
-			resolve: func(host string) []string {
-				return []string{"192.168.1.42"}
-			},
-			want: true,
-		},
-		{
-			name:   "non-22 forwarded port rejected",
-			stdout: "hostname 127.0.0.1\nport 2222\n",
-			want:   false,
-		},
-		{
-			name:   "proxyjump rejected",
-			stdout: "hostname 127.0.0.1\nport 22\nproxyjump bastion.example.com\n",
-			want:   false,
-		},
-		{
-			name:   "remote host rejected",
-			stdout: "hostname mac-studio.local\nport 22\n",
-			resolve: func(host string) []string {
-				return []string{"10.0.0.99"}
-			},
-			want: false,
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			parsed := parseSSHConfigOutput(tc.stdout)
-			got := isLocalSSHConfig(parsed, tc.resolve, localIPs)
-			if got != tc.want {
-				t.Fatalf("isLocalSSHConfig=%v, want %v (parsed=%v)", got, tc.want, parsed)
-			}
-		})
 	}
 }
 

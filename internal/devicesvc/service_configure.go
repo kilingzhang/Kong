@@ -41,15 +41,10 @@ func (s *Service) Configure(ctx context.Context, in kongproto.ConfigureInput) (k
 		return s.State(), fmt.Errorf("saving device settings: %w", saveErr)
 	}
 
-	hosts := s.allHosts()
 	if !nextEnabled {
-		for _, h := range hosts {
-			h.Stop(ctx)
-		}
+		s.local.Stop(ctx)
 	} else if in.AgentAccessEnabled != nil && !*in.AgentAccessEnabled {
-		for _, h := range hosts {
-			h.StopAgent(ctx)
-		}
+		s.local.StopAgent(ctx)
 	}
 
 	s.publish(func(st *kongproto.ServiceState) {
@@ -569,113 +564,6 @@ func (s *Service) CurrentReadiness(hostID string) *HostReady {
 	return h.Current()
 }
 
-func (s *Service) TestSSHHost(ctx context.Context, cfg kongproto.SSHHostConfig) (kongproto.HostSummary, error) {
-	c := normalizeSSHHostConfig(cfg)
-	if err := ValidateSSHHostConfig(c); err != nil {
-		return kongproto.HostSummary{}, err
-	}
-	return ProbeSSHHost(ctx, s.stateDir, c)
-}
-
-func (s *Service) SaveSSHHosts(ctx context.Context, cfgs []kongproto.SSHHostConfig) (kongproto.ServiceState, error) {
-	seen := map[string]struct{}{}
-	cleaned := make([]kongproto.SSHHostConfig, 0, len(cfgs))
-	for _, raw := range cfgs {
-		c := normalizeSSHHostConfig(raw)
-		if err := ValidateSSHHostConfig(c); err != nil {
-			return s.State(), err
-		}
-		if _, dup := seen[c.ID]; dup {
-			return s.State(), fmt.Errorf("duplicate SSH host id %q", c.ID)
-		}
-		seen[c.ID] = struct{}{}
-		cleaned = append(cleaned, c)
-	}
-
-	s.lifecycleMu.Lock()
-	var removed []DeviceHost
-	s.mu.Lock()
-	for id, h := range s.hosts {
-		if id == kongproto.LocalHostID {
-			continue
-		}
-		if _, stillPresent := seen[id]; !stillPresent {
-			removed = append(removed, h)
-			delete(s.hosts, id)
-		}
-	}
-	s.hostOrder = []string{kongproto.LocalHostID}
-	for id := range s.localSSHCache {
-		if _, stillPresent := seen[id]; !stillPresent {
-			delete(s.localSSHCache, id)
-		}
-	}
-	for _, c := range cleaned {
-		if existing, ok := s.hosts[c.ID]; ok {
-			// Replace if config changed.
-			if sh, okSSH := existing.(*SSHHost); okSSH && sh.cfg != c {
-				removed = append(removed, existing)
-				delete(s.hosts, c.ID)
-				delete(s.localSSHCache, c.ID)
-				s.registerSSHHostLocked(c)
-			} else {
-				s.hostOrder = append(s.hostOrder, c.ID)
-			}
-		} else {
-			delete(s.localSSHCache, c.ID)
-			s.registerSSHHostLocked(c)
-		}
-	}
-	s.settings.SSHHosts = cleaned
-	saveErr := s.saveSettingsLocked()
-	s.mu.Unlock()
-	s.lifecycleMu.Unlock()
-
-	if saveErr != nil {
-		return s.State(), saveErr
-	}
-	for _, h := range removed {
-		h.Stop(ctx)
-	}
-	summaries := s.collectAllHostSummaries(ctx)
-	s.publish(func(st *kongproto.ServiceState) {
-		st.Hosts = summaries
-		st.SSHHosts = cloneSSHHostConfigs(cleaned)
-		// Drop sessions & devices belonging to removed hosts.
-		keptDevs := st.Devices[:0]
-		for _, d := range st.Devices {
-			if d.HostID == kongproto.LocalHostID {
-				keptDevs = append(keptDevs, d)
-			} else if _, ok := seen[d.HostID]; ok {
-				keptDevs = append(keptDevs, d)
-			}
-		}
-		st.Devices = keptDevs
-		keptSess := st.Sessions[:0]
-		for _, sess := range st.Sessions {
-			if sess.HostID == kongproto.LocalHostID {
-				keptSess = append(keptSess, sess)
-			} else if _, ok := seen[sess.HostID]; ok {
-				keptSess = append(keptSess, sess)
-			}
-		}
-		st.Sessions = keptSess
-		for k := range st.HostStatuses {
-			if k != kongproto.LocalHostID {
-				if _, ok := seen[k]; !ok {
-					delete(st.HostStatuses, k)
-				}
-			}
-		}
-	})
-	if s.State().HostStatus != kongproto.HostStatusDisabled {
-		return s.List(ctx, kongproto.ListInput{})
-	}
-	return s.State(), nil
-}
-
 func (s *Service) CloseAll(ctx context.Context) {
-	for _, h := range s.allHosts() {
-		h.Stop(ctx)
-	}
+	s.local.Stop(ctx)
 }

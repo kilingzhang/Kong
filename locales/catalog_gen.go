@@ -34938,11 +34938,11 @@ func (msgs Messages) DevGroupAndroid() string {
 	return Catalog.Format(msgs.locale, "devGroupAndroid", nil)
 }
 
-// DevNoLocalPlatformHint says "No local simulator runtime detected yet. You can finish setup now and add a remote SSH device host in Settings."
+// DevNoLocalPlatformHint says "No local simulator runtime detected yet. You can finish setup now and connect a remote host in Settings → Devices &…"
 // in the language the app shows.
 func DevNoLocalPlatformHint() string { return In(i18n.Locale()).DevNoLocalPlatformHint() }
 
-// DevNoLocalPlatformHint says "No local simulator runtime detected yet. You can finish setup now and add a remote SSH device host in Settings."
+// DevNoLocalPlatformHint says "No local simulator runtime detected yet. You can finish setup now and connect a remote host in Settings → Devices &…"
 // in the language of msgs.
 func (msgs Messages) DevNoLocalPlatformHint() string {
 	return Catalog.Format(msgs.locale, "devNoLocalPlatformHint", nil)
@@ -35960,174 +35960,14 @@ func (msgs Messages) DevCheckVersions() string {
 	return Catalog.Format(msgs.locale, "devCheckVersions", nil)
 }
 
-// DevTestConnection says "Test"
+// DevManageRemoteHosts says "Manage remote hosts"
 // in the language the app shows.
-func DevTestConnection() string { return In(i18n.Locale()).DevTestConnection() }
+func DevManageRemoteHosts() string { return In(i18n.Locale()).DevManageRemoteHosts() }
 
-// DevTestConnection says "Test"
+// DevManageRemoteHosts says "Manage remote hosts"
 // in the language of msgs.
-func (msgs Messages) DevTestConnection() string {
-	return Catalog.Format(msgs.locale, "devTestConnection", nil)
-}
-
-// DevTesting says "Testing…"
-// in the language the app shows.
-func DevTesting() string { return In(i18n.Locale()).DevTesting() }
-
-// DevTesting says "Testing…"
-// in the language of msgs.
-func (msgs Messages) DevTesting() string {
-	return Catalog.Format(msgs.locale, "devTesting", nil)
-}
-
-// DevEdit says "Edit"
-// in the language the app shows.
-func DevEdit() string { return In(i18n.Locale()).DevEdit() }
-
-// DevEdit says "Edit"
-// in the language of msgs.
-func (msgs Messages) DevEdit() string {
-	return Catalog.Format(msgs.locale, "devEdit", nil)
-}
-
-// DevRemove says "Remove"
-// in the language the app shows.
-func DevRemove() string { return In(i18n.Locale()).DevRemove() }
-
-// DevRemove says "Remove"
-// in the language of msgs.
-func (msgs Messages) DevRemove() string {
-	return Catalog.Format(msgs.locale, "devRemove", nil)
-}
-
-// DevAddSSHHost says "Add SSH device host"
-// in the language the app shows.
-func DevAddSSHHost() string { return In(i18n.Locale()).DevAddSSHHost() }
-
-// DevAddSSHHost says "Add SSH device host"
-// in the language of msgs.
-func (msgs Messages) DevAddSSHHost() string {
-	return Catalog.Format(msgs.locale, "devAddSSHHost", nil)
-}
-
-// DevEditSSHHost says "Edit SSH device host"
-// in the language the app shows.
-func DevEditSSHHost() string { return In(i18n.Locale()).DevEditSSHHost() }
-
-// DevEditSSHHost says "Edit SSH device host"
-// in the language of msgs.
-func (msgs Messages) DevEditSSHHost() string {
-	return Catalog.Format(msgs.locale, "devEditSSHHost", nil)
-}
-
-// DevSSHLabelField says "Label"
-// in the language the app shows.
-func DevSSHLabelField() string { return In(i18n.Locale()).DevSSHLabelField() }
-
-// DevSSHLabelField says "Label"
-// in the language of msgs.
-func (msgs Messages) DevSSHLabelField() string {
-	return Catalog.Format(msgs.locale, "devSSHLabelField", nil)
-}
-
-// DevSSHLabelPlaceholder says "e.g. Mac Studio"
-// in the language the app shows.
-func DevSSHLabelPlaceholder() string { return In(i18n.Locale()).DevSSHLabelPlaceholder() }
-
-// DevSSHLabelPlaceholder says "e.g. Mac Studio"
-// in the language of msgs.
-func (msgs Messages) DevSSHLabelPlaceholder() string {
-	return Catalog.Format(msgs.locale, "devSSHLabelPlaceholder", nil)
-}
-
-// DevSSHTargetField says "SSH target"
-// in the language the app shows.
-func DevSSHTargetField() string { return In(i18n.Locale()).DevSSHTargetField() }
-
-// DevSSHTargetField says "SSH target"
-// in the language of msgs.
-func (msgs Messages) DevSSHTargetField() string {
-	return Catalog.Format(msgs.locale, "devSSHTargetField", nil)
-}
-
-// DevSSHTargetPlaceholder says "user@host.local"
-// in the language the app shows.
-func DevSSHTargetPlaceholder() string { return In(i18n.Locale()).DevSSHTargetPlaceholder() }
-
-// DevSSHTargetPlaceholder says "user@host.local"
-// in the language of msgs.
-func (msgs Messages) DevSSHTargetPlaceholder() string {
-	return Catalog.Format(msgs.locale, "devSSHTargetPlaceholder", nil)
-}
-
-// DevSSHIdentityField says "Identity file"
-// in the language the app shows.
-func DevSSHIdentityField() string { return In(i18n.Locale()).DevSSHIdentityField() }
-
-// DevSSHIdentityField says "Identity file"
-// in the language of msgs.
-func (msgs Messages) DevSSHIdentityField() string {
-	return Catalog.Format(msgs.locale, "devSSHIdentityField", nil)
-}
-
-// DevSSHIdentityPlaceholder says "~/.ssh/id_ed25519 (optional)"
-// in the language the app shows.
-func DevSSHIdentityPlaceholder() string { return In(i18n.Locale()).DevSSHIdentityPlaceholder() }
-
-// DevSSHIdentityPlaceholder says "~/.ssh/id_ed25519 (optional)"
-// in the language of msgs.
-func (msgs Messages) DevSSHIdentityPlaceholder() string {
-	return Catalog.Format(msgs.locale, "devSSHIdentityPlaceholder", nil)
-}
-
-// DevSSHPortField says "Port"
-// in the language the app shows.
-func DevSSHPortField() string { return In(i18n.Locale()).DevSSHPortField() }
-
-// DevSSHPortField says "Port"
-// in the language of msgs.
-func (msgs Messages) DevSSHPortField() string {
-	return Catalog.Format(msgs.locale, "devSSHPortField", nil)
-}
-
-// DevCancel says "Cancel"
-// in the language the app shows.
-func DevCancel() string { return In(i18n.Locale()).DevCancel() }
-
-// DevCancel says "Cancel"
-// in the language of msgs.
-func (msgs Messages) DevCancel() string {
-	return Catalog.Format(msgs.locale, "devCancel", nil)
-}
-
-// DevSave says "Save"
-// in the language the app shows.
-func DevSave() string { return In(i18n.Locale()).DevSave() }
-
-// DevSave says "Save"
-// in the language of msgs.
-func (msgs Messages) DevSave() string {
-	return Catalog.Format(msgs.locale, "devSave", nil)
-}
-
-// DevSSHTargetRequired says "SSH target is required."
-// in the language the app shows.
-func DevSSHTargetRequired() string { return In(i18n.Locale()).DevSSHTargetRequired() }
-
-// DevSSHTargetRequired says "SSH target is required."
-// in the language of msgs.
-func (msgs Messages) DevSSHTargetRequired() string {
-	return Catalog.Format(msgs.locale, "devSSHTargetRequired", nil)
-}
-
-// DevSSHPortInvalid says "Port must be between 1 and 65535."
-// in the language the app shows.
-func DevSSHPortInvalid() string { return In(i18n.Locale()).DevSSHPortInvalid() }
-
-// DevSSHPortInvalid says "Port must be between 1 and 65535."
-// in the language of msgs.
-func (msgs Messages) DevSSHPortInvalid() string {
-	return Catalog.Format(msgs.locale, "devSSHPortInvalid", nil)
+func (msgs Messages) DevManageRemoteHosts() string {
+	return Catalog.Format(msgs.locale, "devManageRemoteHosts", nil)
 }
 
 // DevVersionRequired says "required"

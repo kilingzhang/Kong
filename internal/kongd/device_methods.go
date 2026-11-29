@@ -134,30 +134,6 @@ func (s *Server) registerDeviceMethods() {
 		return s.transports.deviceTickets.issue(), nil
 	})
 
-	s.RegisterMethod("device.ssh_hosts.test", "Probe an SSH device host without installing tools", false, func(ctx context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-		var cfg kongproto.SSHHostConfig
-		if err := json.Unmarshal(payload, &cfg); err != nil {
-			return nil, &kongproto.APIError{Code: "bad_request", Message: "invalid SSH host config: " + err.Error()}
-		}
-		sum, err := s.devices.TestSSHHost(ctx, cfg)
-		if err != nil {
-			return nil, &kongproto.APIError{Code: "device_error", Message: err.Error()}
-		}
-		return sum, nil
-	})
-
-	s.RegisterMethod("device.ssh_hosts.save", "Save configured SSH device hosts", true, func(ctx context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-		var in kongproto.SaveSSHHostsInput
-		if err := json.Unmarshal(payload, &in); err != nil {
-			return nil, &kongproto.APIError{Code: "bad_request", Message: "invalid SSH hosts payload: " + err.Error()}
-		}
-		st, err := s.devices.SaveSSHHosts(ctx, in.Hosts)
-		if err != nil {
-			return nil, &kongproto.APIError{Code: "device_error", Message: err.Error()}
-		}
-		return st, nil
-	})
-
 	s.registerDeviceMCPHandlers()
 }
 

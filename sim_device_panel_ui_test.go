@@ -9,8 +9,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/devicesvc"
 	"kong/internal/kongproto"
+	"kong/internal/kongrpc"
 )
 
 func seedDeviceUIState(a *app, state kongproto.ServiceState) *serverDeviceClientState {
@@ -293,9 +293,15 @@ func TestDevicePanelWorkspaceControlsToolsAndFloatingMiniPlayer(t *testing.T) {
 	}
 }
 
-func TestDeviceSettingsMobileDevicesAndSSHForm(t *testing.T) {
+func TestDeviceSettingsMobileDevicesAndSources(t *testing.T) {
 	a := newRemoteHostUITestApp(t)
 	a.setLanguage("en")
+	desktop := true
+	a.compactNavB.platformDesktopOverride = &desktop
+	a.applyMeshNodesSnapshot([]kongrpc.MeshNodeSummary{
+		{ID: "self", HostID: "hostid-local", Label: "Local Mac", IsIngress: true, IsLocalMachine: true, Online: true, Direct: true, ActiveRoute: "local"},
+		{ID: "host:mac-mini", HostID: "hostid-mini", Label: "Mac Mini", Online: true, Direct: true, ActiveRoute: "ssh"},
+	})
 	seedDeviceUIState(a, kongproto.ServiceState{
 		HostStatus:             kongproto.HostStatusReady,
 		OnboardingCompleted:    true,
@@ -311,13 +317,10 @@ func TestDeviceSettingsMobileDevicesAndSSHForm(t *testing.T) {
 					{Platform: kongproto.PlatformIOS, Available: true},
 				},
 				Tools: &kongproto.ToolVersions{
-					Hub:   kongproto.ToolVersion{RequiredVersion: devicesvc.DeviceHubVersion, InstalledVersions: []string{devicesvc.DeviceHubVersion}, RunningVersion: devicesvc.DeviceHubVersion},
-					Agent: kongproto.ToolVersion{RequiredVersion: devicesvc.AgentDeviceVersion, InstalledVersions: []string{"0.20.0"}},
+					Hub:   kongproto.ToolVersion{RequiredVersion: "0.26.1", InstalledVersions: []string{"0.26.1"}, RunningVersion: "0.26.1"},
+					Agent: kongproto.ToolVersion{RequiredVersion: "0.21.41", InstalledVersions: []string{"0.20.0"}},
 				},
 			},
-		},
-		SSHHosts: []kongproto.SSHHostConfig{
-			{ID: "mac-mini", Label: "Mac Mini", Target: "dev@mac-mini.local", Port: 22},
 		},
 	})
 
@@ -339,21 +342,15 @@ func TestDeviceSettingsMobileDevicesAndSSHForm(t *testing.T) {
 		}
 	}
 
-	// Open Add SSH host editor and validate required target
-	addBtn, ok := tt.AccessByRole(ui.RoleButton, tx.DevAddSSHHost())
+	// Clicking the remote mesh node row switches the settings target to that node.
+	nodeBtn, ok := tt.AccessByRole(ui.RoleButton, "Mac Mini")
 	if !ok {
-		t.Fatal("Add SSH device host button missing")
+		t.Fatal("Remote mesh node row missing in Device Sources")
 	}
-	tt.ClickAt(addBtn.Bounds.X+addBtn.Bounds.W/2, addBtn.Bounds.Y+addBtn.Bounds.H/2)
+	tt.ClickAt(nodeBtn.Bounds.X+nodeBtn.Bounds.W/2, nodeBtn.Bounds.Y+nodeBtn.Bounds.H/2)
 	tt.Frame()
-	saveBtn, ok := tt.AccessByRole(ui.RoleButton, tx.DevSave())
-	if !ok {
-		t.Fatal("Save button missing in SSH host editor")
-	}
-	tt.ClickAt(saveBtn.Bounds.X+saveBtn.Bounds.W/2, saveBtn.Bounds.Y+saveBtn.Bounds.H/2)
-	tt.Frame()
-	if !strings.Contains(strings.Join(tt.Texts(), " | "), tx.DevSSHTargetRequired()) {
-		t.Fatalf("expected SSH target validation message, got %v", tt.Texts())
+	if got := a.effectiveSettingsTarget(); got != "host:mac-mini" {
+		t.Fatalf("expected effectiveSettingsTarget=host:mac-mini after clicking Mac Mini, got %q", got)
 	}
 
 	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {

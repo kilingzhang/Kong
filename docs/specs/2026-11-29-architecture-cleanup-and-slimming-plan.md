@@ -87,7 +87,7 @@
 4. **机械切片替代拆包，破坏可读性与局部化**：
    - 根目录 `package main` 平铺 **607 个文件**（含 203 个 `agent_*`、198 个无统一前缀的 `other_root`、12 个 `*_substate` / `*_parts_ui` / `*_sections_ui` 切片文件），`archlint --gc-report` 仍有 **66 个文件卡在 850–967/1000 行**、**138 个函数卡在 150–179/180 行**。
 5. **僵尸残留、历史双轨与测试膨胀未做减法**：
-   - 存在 8 个零生产调用 RPC、`ext_manager_shims.go`（实为扩展运行时管理，已正名为 [ext_manager_runtime.go](../../internal/kongd/ext_manager_runtime.go)）、一次性迁移脚本 `script/migrate-legacy-to-sqlite`（1,448 行，已删除）、两套扩展宿主桥（`internal/extbridge` vs `internal/nodebridge`）、两套 SSH 主机管理（[internal/devicesvc/ssh_host.go](../../internal/devicesvc/ssh_host.go) vs `kongd`）；`archlint` 跳过同包测试分层检查与循环内子进程检查；新测试体系上线后 23.3 万行旧测试尚未裁剪。
+   - 存在 8 个零生产调用 RPC、`ext_manager_shims.go`（实为扩展运行时管理，已正名为 [ext_manager_runtime.go](../../internal/kongd/ext_manager_runtime.go)）、一次性迁移脚本 `script/migrate-legacy-to-sqlite`（1,448 行，已删除）、两套扩展宿主桥（`internal/extbridge` vs `internal/nodebridge`）、两套 SSH 主机管理（`internal/devicesvc/ssh_host.go` vs `kongd`）；`archlint` 跳过同包测试分层检查与循环内子进程检查；新测试体系上线后 23.3 万行旧测试尚未裁剪。
 
 ---
 
@@ -297,7 +297,7 @@ Kong/
 - **动作**：保留统一的扩展宿主桥包（`internal/nodebridge`），把 `extbridge` 的桥接逻辑合入后删除 `internal/extbridge` 与根目录 `ext_view_bridge.go` 浅包装壳文件（Deletion Test 淘汰），并更新 [layers.go](../../internal/archlint/layers.go) 与 [extensions.md](extensions.md)。
 
 #### 3.2 合并 `internal/devicesvc` 的私有 SSH 栈到 `kongd`
-- **现状**：[internal/devicesvc/ssh_host.go](../../internal/devicesvc/ssh_host.go) 在 `"device_settings"` 下维护第二套 SSH 主机列表与重连循环，与 `kongd` 统一的 `peer_nodes`（`source = 'ssh'`）+ `internal/transport/sshtunnel` 重复；前端 `device_*.go`（模拟器）与 `devices_*.go`（多机节点）命名撞车。
+- **现状**：`internal/devicesvc/ssh_host.go` 在 `"device_settings"` 下维护第二套 SSH 主机列表与重连循环，与 `kongd` 统一的 `peer_nodes`（`source = 'ssh'`）+ `internal/transport/sshtunnel` 重复；前端 `device_*.go`（模拟器）与 `devices_*.go`（多机节点）命名撞车。
 - **动作**：
   1. `devicesvc` 的远端设备发现改为消费 `kongd` 统一的 SSH 节点与 `sshtunnel` 能力，删除 `devicesvc` 私有 SSH 表、独立重连循环与编辑弹窗。
   2. 统一文件命名：模拟器相关统一使用 `sim_device_*`（配合 Stage 4 迁入 `internal/ui/simdevices`），多机节点统一使用 `mesh_nodes_*`。
@@ -381,7 +381,7 @@ Kong/
 - [x] **Stage 2.2**：迁出 `internal/agentsvc/claude_*.go`（13 文件）至 `L2`
 - [x] **Stage 2.3**：迁出剩余 7 个 `codex`/`acp`/`fake` 残留文件并由 `archlint` 锁定 `L1` 根包零引擎前缀文件
 - [x] **Stage 3.1**：合并 `internal/extbridge` 与 `internal/nodebridge`，通过 Deletion Test 删除 `ext_view_bridge.go` 壳文件
-- [ ] **Stage 3.2**：将 `internal/devicesvc/ssh_host.go` 私有 SSH 栈与重连循环并入 `kongd` `peer_nodes` + `sshtunnel`，统一模拟器与多机节点命名
+- [x] **Stage 3.2**：将 `internal/devicesvc/ssh_host.go` 私有 SSH 栈与重连循环并入 `kongd` `peer_nodes` + `sshtunnel`，统一模拟器与多机节点命名
 - [ ] **Stage 3.3**：清理与压缩 `internal/usagesvc`（2.2 万行 → `<= 1 万行`）
 - [ ] **Stage 4 (Wave 1–4)**：根包迁出 `internal/ui/{remotedesktop,explorer,settings,usage,creation,simdevices,devices}`
 - [ ] **Stage 4 (Wave 5–6)**：根包迁出 `internal/ui/chat` 与 `internal/ui/shell`，将根目录 `package main` 压至 `<= 2 万行` / `<= 40` 生产文件
