@@ -270,7 +270,7 @@ func (s *Service) finishDriverTurn(sessionID string, ev agentproto.SessionEvent)
 		return
 	}
 	bgState := s.backgroundTaskStateForSession(sessionID)
-	hasBgWork := status == "completed" && (bgState.count > 0 || bgState.wakeupPending)
+	hasBgWork := status == "completed" && (bgState.Count > 0 || bgState.WakeupPending)
 	resourcePaused := !s.resourceTurnAllowed(sessionID, "")
 	willDrainQueue := (!sess.IsSubagent() || !sess.IsProviderNativeSubagent()) &&
 		!hasBgWork && !resourcePaused && s.hasQueuedTurns(sessionID) &&
@@ -295,8 +295,8 @@ func (s *Service) finishDriverTurn(sessionID string, ev agentproto.SessionEvent)
 	ev.Status = status
 	ev.DurationMs = durMs
 	ev.Error = errMsg
-	ev.BackgroundTaskCount = bgState.count
-	ev.BackgroundWakeupPending = bgState.wakeupPending
+	ev.BackgroundTaskCount = bgState.Count
+	ev.BackgroundWakeupPending = bgState.WakeupPending
 	// Persist the completed turn before marking the session idle so callers
 	// observing Status=="idle" immediately see the turn in HydrateSession.
 	s.persistProviderTurnSnapshot(sessionID, sess, ev, tr)
@@ -701,7 +701,7 @@ func (s *Service) interruptLiveProviderSession(ctx context.Context, sessionID st
 	}
 	if turnID == "" {
 		bgSt := providerSessionBackgroundState(managed.ps)
-		hasBg := bgSt.count > 0 || bgSt.wakeupPending
+		hasBg := bgSt.Count > 0 || bgSt.WakeupPending
 		isRemote := strings.EqualFold(strings.TrimSpace(managed.ps.Driver()), agentproto.DriverRemote)
 		if !hasBg && !isRemote {
 			return true, nil

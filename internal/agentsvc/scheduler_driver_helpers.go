@@ -422,3 +422,13 @@ func (s *Service) persistAndDispatchDriverTurn(
 
 	return updated, turnID, nil
 }
+
+func isNativeSlashCommandPrompt(prompt string) bool {
+	trimmed := strings.TrimSpace(prompt)
+	return strings.HasPrefix(trimmed, "/")
+}
+
+// IsNativeSlashCommandPrompt reports whether prompt invokes a native driver slash command.
+func IsNativeSlashCommandPrompt(prompt string) bool {
+	return isNativeSlashCommandPrompt(prompt)
+}

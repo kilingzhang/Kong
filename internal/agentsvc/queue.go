@@ -291,7 +291,7 @@ func (s *Service) EnqueueTurn(ctx context.Context, opts agentproto.StartTurnOpti
 		SessionID: sessionID,
 		ThreadID:  sess.ActiveNativeThreadID(),
 	})
-	s.ensureAntigravityPendingWakeupQueueWatcher(sessionID)
+	s.ensureDriverPendingWakeupQueueWatchers(sessionID)
 	qtCopy := agentproto.CloneQueuedTurn(qt)
 	return agentproto.EnqueueTurnResult{
 		Session:     sess,

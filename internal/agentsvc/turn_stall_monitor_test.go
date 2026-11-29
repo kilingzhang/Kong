@@ -21,6 +21,8 @@ type stallTestDriver struct {
 	name        string
 	onStart     func(turnID string, emit func(agentproto.SessionEvent))
 	onInterrupt func(turnID string, emit func(agentproto.SessionEvent))
+	probeFn     func(sessionID string, cachedPaths map[string]string, cachedStats map[string]TurnStallTaskLogStat, cachedChildren map[string]int64, now time.Time) TurnStallProbeResult
+	timeoutFn   func(sessionID, turnID, kind, reason string) bool
 }
 
 func (d *stallTestDriver) Name() string { return d.name }
@@ -34,6 +36,22 @@ func (d *stallTestDriver) ListSkills(context.Context, string) ([]agentproto.Skil
 	return nil, nil
 }
 func (d *stallTestDriver) Close() error { return nil }
+
+func (d *stallTestDriver) ExtendDetachedTools(string, time.Time, time.Duration) bool { return false }
+
+func (d *stallTestDriver) ProbeActiveTurnActivity(sessionID string, cachedPaths map[string]string, cachedStats map[string]TurnStallTaskLogStat, cachedChildren map[string]int64, now time.Time) TurnStallProbeResult {
+	if d.probeFn != nil {
+		return d.probeFn(sessionID, cachedPaths, cachedStats, cachedChildren, now)
+	}
+	return TurnStallProbeResult{}
+}
+
+func (d *stallTestDriver) TimeoutActiveTurn(sessionID, turnID, kind, reason string) bool {
+	if d.timeoutFn != nil {
+		return d.timeoutFn(sessionID, turnID, kind, reason)
+	}
+	return false
+}
 
 type stallTestSession struct {
 	cfg     ProviderSessionConfig
@@ -345,43 +363,63 @@ func TestTurnStallMonitorResourceActivityFusion(t *testing.T) {
 }
 
 func TestTurnStallMonitorAntigravityInTurnCommandBlindSpotRegression(t *testing.T) {
-	prevLogsFn := inspectAntigravityBackgroundTaskLogsFn
-	t.Cleanup(func() { inspectAntigravityBackgroundTaskLogsFn = prevLogsFn })
-
 	logPath := filepath.Join(t.TempDir(), "task-4097.log")
 	if err := os.WriteFile(logPath, []byte("started\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	inspectAntigravityBackgroundTaskLogsFn = func(string, int64) (map[string]string, error) {
-		return map[string]string{"call_in_turn_4097": logPath}, nil
-	}
 
 	ctx := context.Background()
-	peer := newMockACPPeer(t)
-	svc, stateDir := setupIsolatedAntigravityService(t, peer, nil)
-	writeMockAntigravityToken(t, stateDir)
-	configureFastStallMonitor(svc, 15*time.Millisecond, 60*time.Millisecond, 180*time.Millisecond, 60*time.Millisecond, 180*time.Millisecond, 180*time.Millisecond)
-
-	releasePrompt := make(chan struct{})
-	t.Cleanup(func() { close(releasePrompt) })
-	peer.mu.Lock()
-	peer.promptHandler = func(c *mockACPPeerConn, sessionID string, _ []map[string]any) (string, error) {
-		c.sendUpdate(sessionID, map[string]any{
-			"sessionUpdate": "tool_call",
-			"toolCallId":    "call_in_turn_4097",
-			"title":         "python3 migrate_agentsvc.py",
-			"kind":          "execute",
-			"status":        "in_progress",
-			"rawInput":      map[string]any{"CommandLine": "python3 migrate_agentsvc.py"},
-		})
-		// Session prompt stays open while background tool runs!
-		select {
-		case <-releasePrompt:
-		case <-time.After(3 * time.Second):
-		}
-		return "cancelled", nil
+	svc, err := New(Options{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
 	}
-	peer.mu.Unlock()
+	defer svc.Close()
+
+	var timedOut atomic.Bool
+	drv := &stallTestDriver{
+		name: agentproto.EngineAntigravity,
+		onInterrupt: func(turnID string, emit func(agentproto.SessionEvent)) {
+			emit(agentproto.SessionEvent{Type: "turn_completed", TurnID: turnID, Status: "failed", Error: "auto-stopped stalled turn"})
+		},
+		probeFn: func(_ string, _ map[string]string, cachedStats map[string]TurnStallTaskLogStat, _ map[string]int64, _ time.Time) TurnStallProbeResult {
+			fi, sErr := os.Stat(logPath)
+			if sErr != nil {
+				return TurnStallProbeResult{IsAntigravity: true, HasOpenNonDaemonTools: true, ActiveCommand: "python3 migrate_agentsvc.py"}
+			}
+			cur := TurnStallTaskLogStat{Size: fi.Size(), ModTimeNano: fi.ModTime().UnixNano()}
+			grew := false
+			if prev, ok := cachedStats["call_in_turn_4097"]; ok && (cur.Size != prev.Size || cur.ModTimeNano != prev.ModTimeNano) {
+				grew = true
+			}
+			return TurnStallProbeResult{
+				IsAntigravity:         true,
+				HasOpenNonDaemonTools: true,
+				ActiveCommand:         "python3 migrate_agentsvc.py",
+				Grew:                  grew,
+				InitialModTime:        fi.ModTime(),
+				LogPaths:              map[string]string{"call_in_turn_4097": logPath},
+				LogStats:              map[string]TurnStallTaskLogStat{"call_in_turn_4097": cur},
+			}
+		},
+		timeoutFn: func(sessionID, turnID, _, reason string) bool {
+			if timedOut.Swap(true) {
+				return true
+			}
+			go func() {
+				time.Sleep(10 * time.Millisecond)
+				svc.handleDriverSessionEvent(sessionID, agentproto.SessionEvent{
+					Type:      "turn_completed",
+					SessionID: sessionID,
+					TurnID:    turnID,
+					Status:    "failed",
+					Error:     reason,
+				})
+			}()
+			return true
+		},
+	}
+	svc.RegisterDriver(drv)
+	configureFastStallMonitor(svc, 15*time.Millisecond, 60*time.Millisecond, 180*time.Millisecond, 60*time.Millisecond, 180*time.Millisecond, 180*time.Millisecond)
 
 	proj, _, err := svc.AddProject("AgyBlindSpot", t.TempDir())
 	if err != nil {
@@ -391,24 +429,8 @@ func TestTurnStallMonitorAntigravityInTurnCommandBlindSpotRegression(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Ensure ts.dbPath is non-empty so probe queries inspectAntigravityBackgroundTaskLogsFn.
-	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "run migration", agentproto.TurnOptions{}); err != nil {
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "run migration", agentproto.TurnOptions{Engine: agentproto.EngineAntigravity}); err != nil {
 		t.Fatal(err)
-	}
-
-	// Ensure ts.dbPath is set if mock peer ACPDir wasn't configured.
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		ts := svc.antigravityActiveTurnForSession(sess.ID)
-		if ts != nil {
-			ts.mu.Lock()
-			if ts.dbPath == "" {
-				ts.dbPath = filepath.Join(t.TempDir(), "conv.db")
-			}
-			ts.mu.Unlock()
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
 	}
 
 	// While task-4097.log keeps growing past 100ms (> 60ms warnAfter), TurnStall must NOT appear.
@@ -425,7 +447,7 @@ func TestTurnStallMonitorAntigravityInTurnCommandBlindSpotRegression(t *testing.
 		}
 	}
 
-	// Now freeze task-4097.log -> even though session/prompt is still open, TurnStall warns and auto-stops!
+	// Now freeze task-4097.log -> TurnStall warns and auto-stops!
 	warned := waitForSessionIndex(t, svc, sess.ID, 2*time.Second, func(s agentproto.Session) bool {
 		return s.TurnStall != nil
 	})

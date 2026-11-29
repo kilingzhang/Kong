@@ -265,3 +265,67 @@ type ThreadItemInjector interface {
 type ReviewStarter interface {
 	StartReview(ctx context.Context, sess agentproto.Session, proj agentproto.Project, opts agentproto.ReviewStartOptions) (agentproto.Session, string, error)
 }
+
+// SessionBackgroundSnapshot carries a driver's active detached background-task state for one session.
+type SessionBackgroundSnapshot struct {
+	Count          int
+	StalledSinceMs int64
+	WakeupPending  bool
+	Stall          *agentproto.SessionStallState
+}
+
+// BackgroundWorkProvider exposes driver-owned detached background work and pending-wakeup polling.
+type BackgroundWorkProvider interface {
+	HasBackgroundWorkForSession(sessionID string, now time.Time) bool
+	BackgroundStateForSession(sessionID string, now time.Time) SessionBackgroundSnapshot
+	BackgroundStatesBySession() map[string]SessionBackgroundSnapshot
+	ActiveSessions(now time.Time) []string
+	EnsurePendingWakeupQueueWatcher(sessionID string)
+}
+
+// DriverHistoryHook overlays detached tool outputs, repairs hydrated token usage, and clears driver thread caches on rewind.
+type DriverHistoryHook interface {
+	OverlayDetachedToolOutputs(threadID string, turns []agentproto.HydrateTurn)
+	HealHydratedTokenUsage(sess agentproto.Session, turns []agentproto.HydrateTurn)
+	OnThreadRewound(oldThreadID string)
+}
+
+// PendingRequestObserver reacts when an interactive pending request is answered for a session.
+type PendingRequestObserver interface {
+	OnAnsweredInputRecorded(req agentproto.PendingRequest, item agentproto.TurnItem)
+}
+
+// TurnStallTaskLogStat captures stat info observed for an active turn's log file or command output.
+type TurnStallTaskLogStat struct {
+	Size        int64
+	ModTimeNano int64
+}
+
+// TurnStallProbeResult reports active-turn activity observed by TurnStallInspector.
+type TurnStallProbeResult struct {
+	IsAntigravity         bool
+	HasOpenNonDaemonTools bool
+	ActiveCommand         string
+	Grew                  bool
+	InitialModTime        time.Time
+	LogPaths              map[string]string
+	LogStats              map[string]TurnStallTaskLogStat
+	ChildSteps            map[string]int64
+}
+
+// TurnStallInspector lets turnStallMonitor inspect driver-managed active turns without touching driver internals.
+type TurnStallInspector interface {
+	ProbeActiveTurnActivity(sessionID string, cachedPaths map[string]string, cachedStats map[string]TurnStallTaskLogStat, cachedChildren map[string]int64, now time.Time) TurnStallProbeResult
+	TimeoutActiveTurn(sessionID, turnID, kind, reason string) bool
+	ExtendDetachedTools(sessionID string, now time.Time, d time.Duration) bool
+}
+
+// ThreadLoadedChecker reports whether a native thread ID is currently loaded in a driver runtime.
+type ThreadLoadedChecker interface {
+	IsThreadLoaded(threadID string) bool
+}
+
+// CustomConnAntigravityDriver marks an Antigravity driver initialized with a test/custom transport factory.
+type CustomConnAntigravityDriver interface {
+	HasCustomConnFactory() bool
+}

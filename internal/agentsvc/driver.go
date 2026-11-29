@@ -35,6 +35,9 @@ var ErrUnsupportedCapability = errors.New("capability unsupported by provider")
 // in place and must be reopened/reloaded so control tools (e.g. goal_complete) are exposed.
 var ErrDynamicMCPNotSupported = errors.New("dynamic mcp server update not supported")
 
+// ErrDriverClosed indicates a ProviderDriver has already been closed and cannot open or drive sessions.
+var ErrDriverClosed = errors.New("provider driver is closed")
+
 // TransitionKind classifies how ProviderSwitchService transitions a session's provider runtime before a turn.
 type TransitionKind string
 

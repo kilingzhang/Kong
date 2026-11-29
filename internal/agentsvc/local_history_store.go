@@ -239,6 +239,19 @@ func (s *Service) saveLocalHistory(namespace, sessionID string, doc PersistedSes
 	delete(s.localHist.stamps, key)
 }
 
+func validSessionHistoryKey(sessionID string) string {
+	cleanKey := cleanSessionMediaKey(sessionID)
+	if cleanKey == "" || cleanKey == "draft" {
+		return ""
+	}
+	return cleanKey
+}
+
+// ValidSessionHistoryKey returns the safe cache/database history key for sessionID.
+func ValidSessionHistoryKey(sessionID string) string {
+	return validSessionHistoryKey(sessionID)
+}
+
 func (s *Service) deleteLocalHistory(namespace, sessionID string) {
 	ns := strings.TrimSpace(namespace)
 	if ns == "" {

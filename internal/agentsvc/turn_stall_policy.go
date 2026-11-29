@@ -64,9 +64,14 @@ func pickEarlierSessionStall(a, b *agentproto.SessionStallState) *agentproto.Ses
 	return a
 }
 
+const (
+	defaultDetachedCommandStallWarnAfter = 10 * time.Minute
+	defaultDetachedCommandStallTimeout   = 60 * time.Minute
+)
+
 func detachedStallPolicy(act resourcediag.SessionActivity, actOK bool) (warnAfter, stallTimeout time.Duration, kind string) {
-	warnAfter = agyDetachedCommandStallWarnAfter
-	stallTimeout = agyDetachedCommandStallTimeout
+	warnAfter = defaultDetachedCommandStallWarnAfter
+	stallTimeout = defaultDetachedCommandStallTimeout
 	kind = agentproto.StallKindSilentOutput
 	if !actOK {
 		return warnAfter, stallTimeout, kind

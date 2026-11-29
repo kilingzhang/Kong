@@ -58,7 +58,9 @@ func (s *Service) antigravityWireCandidateDirs(sess agentproto.Session) []string
 
 	hist := s.loadLocalHistory(LocalHistoryNamespaceAntigravity, sess.ID)
 	addDir(hist.ExternalAppDataDir)
-	addDir(s.antigravityACPDataDir())
+	if profileRoot := s.AntigravityProfileRootDir(); profileRoot != "" {
+		addDir(filepath.Join(profileRoot, "antigravity-acp"))
+	}
 
 	if s.stateDir != "" {
 		if matches, err := filepath.Glob(filepath.Join(s.stateDir, "providers", "antigravity", "*", "antigravity-acp")); err == nil {
@@ -118,6 +120,11 @@ func (s *Service) resolveAntigravityWireFiles(sess agentproto.Session, threadID 
 	return dbPath, transcriptPath
 }
 
+// ResolveAntigravityWireFiles resolves conversation DB and transcript paths for a session thread.
+func (s *Service) ResolveAntigravityWireFiles(sess agentproto.Session, threadID string) (dbPath, transcriptPath string) {
+	return s.resolveAntigravityWireFiles(sess, threadID)
+}
+
 func computeAntigravityWireFingerprint(dbPath, transcriptPath string) int64 {
 	h := fnv.New64a()
 	addStat := func(p string) {
@@ -144,6 +151,11 @@ func computeAntigravityWireFingerprint(dbPath, transcriptPath string) int64 {
 
 func cleanAntigravityUserPreview(raw string) string {
 	return makeWirePreview(agentproto.UnwrapAntigravityTranscriptUserText(raw))
+}
+
+// DefaultAntigravityContextWindow returns the fallback context window in tokens for model.
+func DefaultAntigravityContextWindow(model string) int64 {
+	return defaultAntigravityContextWindow(model)
 }
 
 func defaultAntigravityContextWindow(model string) int64 {

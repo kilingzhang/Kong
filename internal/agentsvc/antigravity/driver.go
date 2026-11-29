@@ -1,95 +1,121 @@
 //go:build !ios && !android
 
+// Active spec: docs/specs/scheduling-and-sessions.md
 package antigravity
 
 import (
 	"context"
-	"errors"
 	"kong/internal/agentproto"
-	"strings"
-	"sync"
-
 	"kong/internal/agentsvc"
+	"sync"
 )
 
 var (
-	_ agentsvc.ProviderDriver            = (*Driver)(nil)
-	_ agentsvc.ProviderSession           = (*Session)(nil)
-	_ agentsvc.CapabilitiesProvider      = (*Driver)(nil)
-	_ agentsvc.StatusProvider            = (*Driver)(nil)
-	_ agentsvc.BinaryManagerProvider     = (*Driver)(nil)
-	_ agentsvc.AuthProvider              = (*Driver)(nil)
-	_ agentsvc.ExternalSessionProvider   = (*Driver)(nil)
-	_ agentsvc.HistoryProvider           = (*Driver)(nil)
-	_ agentsvc.SessionForkDriver         = (*Driver)(nil)
-	_ agentsvc.HandoffSampler            = (*Driver)(nil)
-	_ agentsvc.CompactableDriver         = (*Driver)(nil)
-	_ agentsvc.SessionInterruptDriver    = (*Driver)(nil)
-	_ agentsvc.RuntimeModeLimitsProvider = (*Driver)(nil)
+	_ agentsvc.ProviderDriver              = (*Driver)(nil)
+	_ agentsvc.CapabilitiesProvider        = (*Driver)(nil)
+	_ agentsvc.StatusProvider              = (*Driver)(nil)
+	_ agentsvc.BinaryManagerProvider       = (*Driver)(nil)
+	_ agentsvc.AuthProvider                = (*Driver)(nil)
+	_ agentsvc.ExternalSessionProvider     = (*Driver)(nil)
+	_ agentsvc.HistoryProvider             = (*Driver)(nil)
+	_ agentsvc.SessionForkDriver           = (*Driver)(nil)
+	_ agentsvc.SessionRollbackDriver       = (*Driver)(nil)
+	_ agentsvc.HandoffSampler              = (*Driver)(nil)
+	_ agentsvc.CompactableDriver           = (*Driver)(nil)
+	_ agentsvc.SessionInterruptDriver      = (*Driver)(nil)
+	_ agentsvc.RuntimeModeLimitsProvider   = (*Driver)(nil)
+	_ agentsvc.BackgroundWorkProvider      = (*Driver)(nil)
+	_ agentsvc.DriverHistoryHook           = (*Driver)(nil)
+	_ agentsvc.PendingRequestObserver      = (*Driver)(nil)
+	_ agentsvc.TurnStallInspector          = (*Driver)(nil)
+	_ agentsvc.ThreadLoadedChecker         = (*Driver)(nil)
+	_ agentsvc.CustomConnAntigravityDriver = (*Driver)(nil)
+	_ agentsvc.ResourceAbortDriver         = (*Driver)(nil)
+	_ agentsvc.SessionLifecycleObserver    = (*Driver)(nil)
 )
 
-// Options configures the managed Antigravity ACP ProviderDriver.
+// Options configures an Antigravity ACP ProviderDriver.
 type Options struct {
-	Service *agentsvc.Service
+	Service              *agentsvc.Service
+	ReleaseFeedURL       string
+	ConnFactory          agentproto.AntigravityConnFactory
+	MCPProvider          agentproto.AntigravityMCPProvider
+	OnBinaryStateChanged func(agentproto.ProviderBinaryState)
+	OnStatusChanged      func(agentproto.AntigravityStatus)
 }
 
-// Driver implements agentsvc.ProviderDriver and capability interfaces for
-// Antigravity ACP over the L1 agentsvc runtime bridge.
+// Driver implements the dedicated first-class Antigravity ACP ProviderDriver.
 type Driver struct {
-	svc      *agentsvc.Service
-	closedMu sync.RWMutex
-	closed   bool
+	svc       *agentsvc.Service
+	agy       antigravityState
+	closedMu  sync.RWMutex
+	closeOnce sync.Once
+	closed    bool
 }
 
-// NewDriver constructs an Antigravity ProviderDriver backed by opts.Service.
+// NewDriver constructs the dedicated first-class Antigravity ProviderDriver.
 func NewDriver(opts Options) *Driver {
-	return &Driver{svc: opts.Service}
-}
-
-// Name returns `"antigravity"`.
-func (d *Driver) Name() string {
-	return agentsvc.DriverAntigravity
-}
-
-// OpenSession creates an Antigravity ProviderSession handle for cfg.
-func (d *Driver) OpenSession(_ context.Context, cfg agentsvc.ProviderSessionConfig) (agentsvc.ProviderSession, error) {
-	if d == nil || d.svc == nil {
-		return nil, errors.New("antigravity service unavailable")
+	d := &Driver{
+		svc: opts.Service,
+		agy: newAntigravityState(opts),
 	}
+	if opts.Service != nil {
+		d.initAntigravityBinaryManager()
+		d.initAntigravityRuntimeManager()
+	}
+	return d
+}
+
+// Name implements ProviderDriver.
+func (d *Driver) Name() string { return agentproto.EngineAntigravity }
+
+// HasCustomConnFactory reports whether a test/custom ACP connection factory is installed.
+func (d *Driver) HasCustomConnFactory() bool {
+	if d == nil {
+		return false
+	}
+	d.agy.rt.mu.Lock()
+	defer d.agy.rt.mu.Unlock()
+	return d.agy.rt.connFactory != nil
+}
+
+// OpenSession creates a session binding backed by Driver's ACP runtime.
+func (d *Driver) OpenSession(_ context.Context, cfg agentsvc.ProviderSessionConfig) (agentsvc.ProviderSession, error) {
 	d.closedMu.RLock()
 	closed := d.closed
 	d.closedMu.RUnlock()
 	if closed {
-		return nil, errors.New("antigravity driver closed")
+		return nil, agentsvc.ErrDriverClosed
 	}
-	instID := strings.TrimSpace(cfg.ProviderInstanceID)
-	if instID == "" {
-		instID = "acp:antigravity"
-	}
-	return &Session{
-		svc:          d.svc,
-		sessionID:    strings.TrimSpace(cfg.SessionID),
-		instanceID:   instID,
-		serverID:     strings.TrimSpace(cfg.ServerID),
-		nativeThread: strings.TrimSpace(cfg.ResumeNativeThreadID),
-		cwd:          strings.TrimSpace(cfg.Cwd),
-		runtimeMode:  agentproto.NormalizeRuntimeMode(cfg.RuntimeMode),
-		model:        strings.TrimSpace(cfg.Profile.Model),
-		effort:       strings.TrimSpace(cfg.Profile.Effort),
-		mcpURL:       strings.TrimSpace(cfg.MCPEndpointURL),
-		mcpToken:     strings.TrimSpace(cfg.MCPBearerToken),
-		toolsSig:     agentsvc.VisibleToolsSignature(cfg.DynamicTools),
-		alive:        true,
-	}, nil
+	return newAntigravitySession(d, cfg), nil
 }
 
-// Close marks the driver closed for subsequent OpenSession calls.
+// Close shuts down the driver's ACP processes, timers, and resource marker hooks.
 func (d *Driver) Close() error {
-	if d == nil {
-		return nil
-	}
-	d.closedMu.Lock()
-	d.closed = true
-	d.closedMu.Unlock()
+	d.closeOnce.Do(func() {
+		d.closedMu.Lock()
+		d.closed = true
+		d.closedMu.Unlock()
+		if d.svc != nil {
+			d.closeAntigravityBinaryManager()
+			d.closeAntigravityRuntime()
+			if d.svc.ResourceMarkers() != nil {
+				d.agy.rt.spawnMu.Lock()
+				if profileDir := d.svc.AntigravityProfileRootDir(); profileDir != "" {
+					_ = agentsvc.UpdateAntigravityResourceHook(profileDir, false)
+				}
+				d.agy.rt.spawnMu.Unlock()
+			}
+		}
+	})
 	return nil
+}
+
+func (d *Driver) currentCapabilities() agentproto.ProviderCapabilities {
+	caps := agentproto.DefaultCapabilitiesForEngine(agentproto.EngineAntigravity)
+	if d != nil && d.svc != nil {
+		caps.SupportsNonDestructiveSteer = d.antigravitySupportsNonDestructiveSteer()
+		caps.SupportsManualCompact = d.antigravitySupportsManualCompact()
+	}
+	return caps
 }

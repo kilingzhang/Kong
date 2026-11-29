@@ -5,14 +5,92 @@ package agentsvc
 import (
 	"context"
 	"kong/internal/agentproto"
+	"os"
 	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"kong/internal/customizations"
 )
+
+func osUserHomeDir() string {
+	h, _ := os.UserHomeDir()
+	return h
+}
+
+func listSkillDirectory(dir, scope string) []agentproto.SkillMeta {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var out []agentproto.SkillMeta
+	for _, entry := range entries {
+		skillPath := filepath.Join(dir, entry.Name(), "SKILL.md")
+		raw, rErr := os.ReadFile(skillPath)
+		if rErr != nil {
+			continue
+		}
+		name, desc := parseSkillFrontmatter(string(raw), entry.Name())
+		if name == "" {
+			continue
+		}
+		shortDesc := desc
+		if utf8.RuneCountInString(shortDesc) > 100 {
+			runes := []rune(shortDesc)
+			shortDesc = strings.TrimSpace(string(runes[:99])) + "…"
+		}
+		out = append(out, agentproto.SkillMeta{
+			Name:             name,
+			Description:      desc,
+			ShortDescription: shortDesc,
+			Path:             skillPath,
+			Scope:            scope,
+			Enabled:          true,
+		})
+	}
+	return out
+}
+
+// ListSkillDirectory discovers skills under dir and tags them with scope.
+func ListSkillDirectory(dir, scope string) []agentproto.SkillMeta {
+	return listSkillDirectory(dir, scope)
+}
+
+func parseSkillFrontmatter(content, fallbackName string) (name, description string) {
+	name = fallbackName
+	trimmed := strings.TrimLeft(content, "\ufeff \t\r\n")
+	if !strings.HasPrefix(trimmed, "---") {
+		return name, ""
+	}
+	rest := trimmed[3:]
+	endIdx := strings.Index(rest, "\n---")
+	if endIdx < 0 {
+		return name, ""
+	}
+	block := rest[:endIdx]
+	for _, line := range strings.Split(block, "\n") {
+		k, v, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		key := strings.ToLower(strings.TrimSpace(k))
+		val := strings.Trim(strings.TrimSpace(v), `"'`)
+		switch key {
+		case "name":
+			if val != "" {
+				name = val
+			}
+		case "description":
+			if val != "" {
+				description = val
+			}
+		}
+	}
+	return name, description
+}
 
 type extensionSkillViewProvider interface {
 	SkillViewDirs(projectID, projectRoot string) []string
@@ -62,7 +140,7 @@ func (s *Service) userHomeDir() string {
 	if s != nil && strings.TrimSpace(s.kongCLI.homeDir) != "" {
 		return filepath.Clean(strings.TrimSpace(s.kongCLI.homeDir))
 	}
-	if s != nil && (s.envProbes.purePATHOnly || s.codex.transportFactory != nil || s.agy.rt.connFactory != nil) {
+	if s != nil && (s.envProbes.purePATHOnly || s.codex.transportFactory != nil || s.hasCustomAntigravityConnFactory()) {
 		return ""
 	}
 	return strings.TrimSpace(osUserHomeDir())
@@ -118,7 +196,7 @@ func (s *Service) syncAntigravitySkillConfig(ensureDir bool) {
 		sources = toCustomizationExtSources(b.EnabledSkillDirs("", ""))
 	}
 	customizations.SyncAntigravitySkillsJSON(
-		s.antigravityProfileRootDir(),
+		s.AntigravityProfileRootDir(),
 		s.userHomeDir(),
 		s.envProbes.purePATHOnly,
 		sources,

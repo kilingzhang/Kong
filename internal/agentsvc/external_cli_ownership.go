@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"kong/internal/agentproto"
+	"kong/internal/binmgr"
 	"kong/internal/pathfmt"
 	"net/http"
 	"net/url"
@@ -745,7 +746,7 @@ func (s *Service) fetchNPMPackageLatestVersion(ctx context.Context, pkgName stri
 }
 
 func (s *Service) probeExternalCLIVersionCached(ctx context.Context, execPath, realPath string, env []string) (agentproto.Semver, bool) {
-	fpKey, ok := buildAgyFingerprintKey(execPath, realPath)
+	fpKey, ok := binmgr.BuildExecutableFingerprint(execPath, realPath)
 	if !ok {
 		return agentproto.Semver{}, false
 	}
@@ -786,7 +787,7 @@ func (s *Service) probeExternalCLIVersionCached(ctx context.Context, execPath, r
 		return agentproto.Semver{}, false
 	}
 
-	s.extCLI.probes.Put(fpKey, persistedAgyProbe{
+	s.extCLI.probes.Put(fpKey, binmgr.ProbeRecord{
 		RealPath:   realPath,
 		VersionRaw: sv.Raw,
 	})

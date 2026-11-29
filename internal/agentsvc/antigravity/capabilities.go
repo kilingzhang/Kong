@@ -6,223 +6,160 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strings"
-
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
+	"strings"
 )
 
-// Capabilities advertises live Antigravity runtime capabilities.
 func (d *Driver) Capabilities() agentproto.ProviderCapabilities {
-	caps := agentproto.DefaultCapabilitiesForEngine(agentproto.EngineAntigravity)
-	if d != nil && d.svc != nil {
-		caps.SupportsNonDestructiveSteer = d.svc.AntigravitySupportsNonDestructiveSteer()
-		caps.SupportsManualCompact = d.svc.AntigravitySupportsManualCompact()
-	}
-	return caps
+	return d.currentCapabilities()
 }
 
-func (d *Driver) Status(ctx context.Context, _ agentproto.ProviderStatusOptions) (agentproto.ProviderStatusSnapshot, error) {
-	if d == nil || d.svc == nil {
-		return agentproto.ProviderStatusSnapshot{}, errors.New("antigravity service unavailable")
-	}
-	return agentproto.BuildAntigravityProviderStatusSnapshot(d.svc.AntigravityStatus(ctx)), nil
+func (d *Driver) RuntimeModeLimits(_ context.Context, instanceID, cwd string) (agentproto.RuntimeModeLimitsResponse, error) {
+	return agentproto.RuntimeModeLimitsResponse{
+		Driver:         agentproto.EngineAntigravity,
+		InstanceID:     strings.TrimSpace(instanceID),
+		Cwd:            strings.TrimSpace(cwd),
+		SupportedModes: d.antigravitySupportedRuntimeModes(),
+	}, nil
 }
 
-func (d *Driver) RefreshStatus(ctx context.Context, _ agentproto.ProviderStatusOptions) (agentproto.ProviderStatusSnapshot, error) {
-	if d == nil || d.svc == nil {
-		return agentproto.ProviderStatusSnapshot{}, errors.New("antigravity service unavailable")
+func (d *Driver) Status(ctx context.Context, opts agentproto.ProviderStatusOptions) (agentproto.ProviderStatusSnapshot, error) {
+	if opts.RefreshModels || opts.Force {
+		return d.RefreshStatus(ctx, opts)
 	}
-	st, err := d.svc.RefreshAntigravityModels(ctx)
+	return agentproto.BuildAntigravityProviderStatusSnapshot(d.antigravityStatus(ctx)), nil
+}
+
+func (d *Driver) RefreshStatus(ctx context.Context, opts agentproto.ProviderStatusOptions) (agentproto.ProviderStatusSnapshot, error) {
+	_ = opts
+	st, err := d.refreshModels(ctx)
 	return agentproto.BuildAntigravityProviderStatusSnapshot(st), err
 }
 
-func (d *Driver) Configure(ctx context.Context, raw json.RawMessage) (agentproto.ProviderStatusSnapshot, error) {
-	return d.ConfigureAuth(ctx, raw)
+func (d *Driver) Configure(ctx context.Context, rawCfg json.RawMessage) (agentproto.ProviderStatusSnapshot, error) {
+	return d.ConfigureAuth(ctx, rawCfg)
 }
 
 func (d *Driver) BinaryStatus(ctx context.Context) (agentproto.ProviderBinaryState, error) {
-	if d == nil || d.svc == nil {
-		return agentproto.ProviderBinaryState{}, errors.New("antigravity service unavailable")
-	}
-	return d.svc.AntigravityBinaryStatus(ctx), nil
+	return d.binaryStatus(ctx), nil
 }
 
 func (d *Driver) ConfigureBinary(ctx context.Context, cfg agentproto.ProviderBinaryConfig) (agentproto.ProviderBinaryState, error) {
-	if d == nil || d.svc == nil {
-		return agentproto.ProviderBinaryState{}, errors.New("antigravity service unavailable")
-	}
-	return d.svc.ConfigureAntigravityBinary(ctx, cfg)
+	return d.configureBinary(ctx, cfg)
 }
 
 func (d *Driver) CheckBinaryUpdates(ctx context.Context) (agentproto.ProviderBinaryState, error) {
-	if d == nil || d.svc == nil {
-		return agentproto.ProviderBinaryState{}, errors.New("antigravity service unavailable")
-	}
-	return d.svc.CheckAntigravityBinaryUpdates(ctx)
+	return d.checkBinaryUpdates(ctx)
 }
 
 func (d *Driver) AutoCheckBinary(ctx context.Context, force bool) (agentproto.ProviderBinaryState, error) {
-	if d == nil || d.svc == nil {
-		return agentproto.ProviderBinaryState{}, errors.New("antigravity service unavailable")
-	}
-	return d.svc.MaybeAutoCheckAntigravityBinary(ctx, force)
+	return d.autoCheckBinary(ctx, force)
 }
 
 func (d *Driver) StartBinaryInstall(ctx context.Context, opts agentproto.ProviderInstallOptions) (agentproto.ProviderBinaryState, error) {
-	if d == nil || d.svc == nil {
-		return agentproto.ProviderBinaryState{}, errors.New("antigravity service unavailable")
-	}
-	return d.svc.StartAntigravityBinaryInstall(ctx, opts)
+	return d.startBinaryInstall(ctx, opts)
 }
 
 func (d *Driver) StartBinaryUpdate(ctx context.Context) (agentproto.ProviderBinaryState, error) {
-	if d == nil || d.svc == nil {
-		return agentproto.ProviderBinaryState{}, errors.New("antigravity service unavailable")
-	}
-	return d.svc.StartAntigravityBinaryUpdate(ctx)
+	return d.startBinaryUpdate(ctx)
 }
 
 func (d *Driver) CancelBinaryOp(ctx context.Context, operationID string) (agentproto.ProviderBinaryState, error) {
-	if d == nil || d.svc == nil {
-		return agentproto.ProviderBinaryState{}, errors.New("antigravity service unavailable")
-	}
-	return d.svc.CancelAntigravityBinaryInstall(ctx, operationID)
+	return d.cancelBinaryInstall(ctx, operationID)
 }
 
 func (d *Driver) UninstallBinary(ctx context.Context) (agentproto.ProviderBinaryState, error) {
-	if d == nil || d.svc == nil {
-		return agentproto.ProviderBinaryState{}, errors.New("antigravity service unavailable")
-	}
-	return d.svc.UninstallCLIRuntime(ctx, agentproto.EngineAntigravity)
+	return d.uninstallBinary(ctx)
 }
 
-func (d *Driver) ConfigureAuth(ctx context.Context, raw json.RawMessage) (agentproto.ProviderStatusSnapshot, error) {
-	if d == nil || d.svc == nil {
-		return agentproto.ProviderStatusSnapshot{}, errors.New("antigravity service unavailable")
-	}
+func (d *Driver) ConfigureAuth(ctx context.Context, rawCfg json.RawMessage) (agentproto.ProviderStatusSnapshot, error) {
 	var cfg agentproto.AntigravityAuthConfig
-	if len(raw) > 0 {
-		if err := json.Unmarshal(raw, &cfg); err != nil {
+	if len(rawCfg) > 0 {
+		if err := json.Unmarshal(rawCfg, &cfg); err != nil {
 			return agentproto.ProviderStatusSnapshot{}, err
 		}
 	}
-	st, err := d.svc.ConfigureAntigravityAuth(ctx, cfg)
+	st, err := d.configureAuth(ctx, cfg)
 	return agentproto.BuildAntigravityProviderStatusSnapshot(st), err
 }
 
 func (d *Driver) StartLogin(ctx context.Context, _ string) (agentproto.ProviderStatusSnapshot, error) {
-	if d == nil || d.svc == nil {
-		return agentproto.ProviderStatusSnapshot{}, errors.New("antigravity service unavailable")
-	}
-	st, err := d.svc.StartAntigravityLogin(ctx)
+	st, err := d.startLogin(ctx)
 	return agentproto.BuildAntigravityProviderStatusSnapshot(st), err
 }
 
 func (d *Driver) SubmitAuthCallback(ctx context.Context, callbackURL string) (agentproto.ProviderStatusSnapshot, error) {
-	if d == nil || d.svc == nil {
-		return agentproto.ProviderStatusSnapshot{}, errors.New("antigravity service unavailable")
-	}
-	st, err := d.svc.SubmitAntigravityAuthCallback(ctx, callbackURL)
+	st, err := d.SubmitAntigravityAuthCallback(ctx, callbackURL)
 	return agentproto.BuildAntigravityProviderStatusSnapshot(st), err
 }
 
 func (d *Driver) CancelLogin(ctx context.Context) (agentproto.ProviderStatusSnapshot, error) {
-	if d == nil || d.svc == nil {
-		return agentproto.ProviderStatusSnapshot{}, errors.New("antigravity service unavailable")
-	}
-	st, err := d.svc.CancelAntigravityLogin(ctx)
+	st, err := d.cancelLogin(ctx)
 	return agentproto.BuildAntigravityProviderStatusSnapshot(st), err
 }
 
 func (d *Driver) Logout(ctx context.Context, _ string) (agentproto.ProviderStatusSnapshot, error) {
-	if d == nil || d.svc == nil {
-		return agentproto.ProviderStatusSnapshot{}, errors.New("antigravity service unavailable")
-	}
-	st, err := d.svc.LogoutAntigravity(ctx)
+	st, err := d.logout(ctx)
 	return agentproto.BuildAntigravityProviderStatusSnapshot(st), err
 }
 
 func (d *Driver) ListExternalThreads(ctx context.Context, projectID string, includeArchived bool) ([]agentproto.ExternalThreadCandidate, error) {
-	if d == nil || d.svc == nil {
-		return nil, errors.New("antigravity service unavailable")
-	}
-	return d.svc.ListExternalAntigravityThreads(ctx, projectID, includeArchived)
+	return d.listExternalThreads(ctx, projectID, includeArchived)
 }
 
 func (d *Driver) SyncExternalThreads(ctx context.Context, projectID string, includeArchived bool, threadIDs []string) (int, agentproto.IndexSnapshot, error) {
-	if d == nil || d.svc == nil {
-		return 0, agentproto.IndexSnapshot{}, errors.New("antigravity service unavailable")
-	}
-	return d.svc.SyncExternalAntigravityThreadsSelected(ctx, projectID, includeArchived, threadIDs)
+	return d.syncExternalThreadsSelected(ctx, projectID, includeArchived, threadIDs)
 }
 
 func (d *Driver) HydrateSession(ctx context.Context, sess agentproto.Session, _ agentproto.Project, _ []agentproto.KnownTurnFingerprint) (agentproto.HydrateResult, error) {
-	if d == nil || d.svc == nil {
-		return agentproto.HydrateResult{}, errors.New("antigravity service unavailable")
-	}
-	return d.svc.HydrateAntigravityDriverSession(ctx, sess)
+	return d.hydrateAntigravitySession(ctx, sess)
 }
 
 func (d *Driver) LoadPersistedTurns(_ context.Context, sess agentproto.Session, _ agentproto.Project, _ agentsvc.HistoryLoadOptions) (agentsvc.HistorySnapshot, error) {
-	if d == nil || d.svc == nil {
-		return agentsvc.HistorySnapshot{}, errors.New("antigravity service unavailable")
-	}
-	return d.svc.LoadAntigravityDriverTurns(sess), nil
+	return d.loadAntigravityPersistedHistory(sess), nil
 }
 
 func (d *Driver) ForkSession(ctx context.Context, sess agentproto.Session, proj agentproto.Project, opts agentproto.ForkSessionOptions) (agentproto.Session, agentproto.IndexSnapshot, error) {
-	if d == nil || d.svc == nil {
-		return agentproto.Session{}, agentproto.IndexSnapshot{}, errors.New("antigravity service unavailable")
-	}
-	return d.svc.ForkAntigravityDriverSession(ctx, sess, proj, opts)
+	return d.forkAntigravitySession(ctx, sess, proj, opts)
+}
+
+func (d *Driver) RollbackSession(ctx context.Context, sess agentproto.Session, _ agentproto.Project, numTurns uint32) (agentproto.HydrateResult, error) {
+	return d.rollbackAntigravitySession(ctx, sess, numTurns)
+}
+
+func (d *Driver) RevertSession(ctx context.Context, sess agentproto.Session, _ agentproto.Project, beforeTurnID string) (agentproto.HydrateResult, error) {
+	return d.revertAntigravitySession(ctx, sess, beforeTurnID)
+}
+
+func (d *Driver) RewindNativeThread(_ context.Context, _ agentproto.Session, _ agentproto.Project, _ string, _ uint32) bool {
+	return false
 }
 
 func (d *Driver) SampleHandoff(ctx context.Context, req agentsvc.ProviderHandoffRequest) (string, error) {
-	if d == nil || d.svc == nil {
-		return "", errors.New("antigravity service unavailable")
-	}
-	return d.svc.SampleAntigravityDriverHandoff(ctx, req)
+	return d.sampleThreadHandoff(ctx, req.Session, req.Project, strings.TrimSpace(req.Binding.NativeThreadID), req.Prompt)
+}
+
+func (d *Driver) InterruptSession(ctx context.Context, sess agentproto.Session) error {
+	return d.interruptAntigravityTurn(ctx, sess)
 }
 
 func (d *Driver) CompactSession(ctx context.Context, sess agentproto.Session, _ agentproto.Project) error {
-	if d == nil || d.svc == nil || !d.svc.AntigravitySupportsManualCompact() {
+	if d == nil || d.svc == nil || !d.antigravitySupportsManualCompact() {
 		return errors.New("Antigravity manages conversation context automatically")
 	}
 	_, _, err := d.svc.StartTurnWithOptions(ctx, sess.ID, "/compact", agentproto.TurnOptions{SkipTranslation: true})
 	return err
 }
 
-func (d *Driver) InterruptSession(ctx context.Context, sess agentproto.Session) error {
-	if d == nil || d.svc == nil {
-		return nil
-	}
-	return d.svc.InterruptAntigravityDriverTurn(ctx, sess)
-}
-
 func (d *Driver) ListModels(ctx context.Context, _ string) ([]agentproto.ModelOption, error) {
-	if d == nil || d.svc == nil {
-		return nil, errors.New("antigravity service unavailable")
-	}
-	st := d.svc.AntigravityStatus(ctx)
+	st := d.antigravityStatus(ctx)
 	return agentproto.CloneModelOptions(st.Models), nil
 }
 
 func (d *Driver) ListSkills(_ context.Context, cwd string) ([]agentproto.SkillMeta, error) {
-	if d == nil || d.svc == nil {
-		return nil, errors.New("antigravity service unavailable")
+	if d.svc == nil {
+		return nil, nil
 	}
-	return d.svc.ListAntigravityDriverSkills(cwd), nil
-}
-
-func (d *Driver) RuntimeModeLimits(_ context.Context, instanceID, cwd string) (agentproto.RuntimeModeLimitsResponse, error) {
-	if d == nil || d.svc == nil {
-		return agentproto.RuntimeModeLimitsResponse{}, errors.New("antigravity service unavailable")
-	}
-	return agentproto.RuntimeModeLimitsResponse{
-		Driver:         agentproto.EngineAntigravity,
-		InstanceID:     strings.TrimSpace(instanceID),
-		Cwd:            strings.TrimSpace(cwd),
-		SupportedModes: d.svc.AntigravitySupportedRuntimeModes(),
-	}, nil
+	return d.svc.ListLocalAndAntigravitySkills(cwd), nil
 }

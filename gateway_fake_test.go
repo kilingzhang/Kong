@@ -381,11 +381,17 @@ func (a *app) setTestAgentService(svc *agentsvc.Service) *FakeGateway {
 	a.gw.mu.Unlock()
 	a.applyAgentIndex(svc.Index())
 	a.applyCodexStatus(localServerID, svc.Status(context.Background()))
-	a.applyAntigravityStatus(localServerID, svc.AntigravityStatus(context.Background()))
+	if snap, err := svc.ProviderStatus(context.Background(), agentproto.EngineAntigravity, agentproto.ProviderStatusOptions{Cached: true}); err == nil {
+		if agySt, ok := agentproto.DecodeProviderStatusDetail[agentproto.AntigravityStatus](snap); ok {
+			a.applyAntigravityStatus(localServerID, agySt)
+		}
+	}
 	if cBin, err := svc.ProviderBinaryStatus(context.Background(), agentproto.EngineCodex); err == nil {
 		a.applyCodexBinaryState(cBin)
 	}
-	a.applyAntigravityBinaryState(svc.AntigravityBinaryStatus(context.Background()))
+	if agyBin, err := svc.ProviderBinaryStatus(context.Background(), agentproto.EngineAntigravity); err == nil {
+		a.applyAntigravityBinaryState(agyBin)
+	}
 	a.applyExternalCLIRuntimesMap(svc.ExternalCLIRuntimesStatus(context.Background()))
 	a.applyKongCLIState(svc.KongCLIStatus(context.Background()))
 	a.applyAgentArchivePolicy(svc.ArchivePolicy())

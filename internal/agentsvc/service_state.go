@@ -167,6 +167,7 @@ type serviceEventCallbacks struct {
 	onSessionArchived       func(sessionID string)
 	onSessionEvent          func(agentproto.SessionEvent)
 	onTitleEvent            func(agentproto.TitleEvent)
+	onBinaryStateChanged    func(agentproto.ProviderBinaryState)
 	onProviderStatusChanged func(agentproto.ProviderStatusSnapshot)
 	onRateLimitsUpdated     func(kongproto.ProviderAccountLimits)
 	onScheduledTasksChanged func(agentproto.ScheduledTaskListResult)

@@ -359,22 +359,24 @@ func (s *Service) Close() error {
 	s.reqs.reqMu.Unlock()
 	s.checkpointBackgroundWork(true)
 	s.closeBinaryManager()
-	s.closeAntigravityBinaryManager()
-	s.closeAntigravityRuntime()
 	s.closeExternalCLIManager()
 	s.cancelAllPromptSuggestions()
 	s.cancelAllSessionTitleSamples()
 	if !s.closed.CompareAndSwap(false, true) {
 		return nil
 	}
-	s.clearAllSharedMCPAttachments()
-	if s.resourceMarkers != nil {
-		s.agy.rt.spawnMu.Lock()
-		if profileDir := s.antigravityProfileRootDir(); profileDir != "" {
-			_ = updateAntigravityResourceHook(profileDir, false)
+	s.hooks.hookMu.RLock()
+	drivers := make([]ProviderDriver, 0, len(s.hooks.drivers))
+	for _, drv := range s.hooks.drivers {
+		if drv != nil {
+			drivers = append(drivers, drv)
 		}
-		s.agy.rt.spawnMu.Unlock()
 	}
+	s.hooks.hookMu.RUnlock()
+	for _, drv := range drivers {
+		_ = drv.Close()
+	}
+	s.clearAllSharedMCPAttachments()
 	s.closeAutoArchiveManager()
 	s.closeScheduledTasksManager()
 	s.clearCachedCodexModels()

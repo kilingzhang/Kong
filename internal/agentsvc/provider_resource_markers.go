@@ -12,6 +12,72 @@ import (
 	"strings"
 )
 
+// AntigravityProfileRootDir returns the default Antigravity profile config root inside stateDir.
+func AntigravityProfileRootDir(stateDir string) string {
+	if strings.TrimSpace(stateDir) == "" {
+		return ""
+	}
+	return filepath.Join(filepath.Clean(stateDir), "providers", "antigravity", "default")
+}
+
+// AntigravityProfileRootDir returns Service's Antigravity profile root directory.
+func (s *Service) AntigravityProfileRootDir() string {
+	if s == nil {
+		return ""
+	}
+	return AntigravityProfileRootDir(s.stateDir)
+}
+
+// WriteAtomicSecretFile writes a 0600 secret/credential file atomically via temp file + rename.
+func WriteAtomicSecretFile(path string, data []byte) error {
+	clean := filepath.Clean(path)
+	if err := os.MkdirAll(filepath.Dir(clean), 0700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(clean), ".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if err := tmp.Chmod(0600); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, clean); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
+}
+
+// UpdateAntigravityResourceHook installs or removes Kong's session resource marker hook in profileDir.
+func UpdateAntigravityResourceHook(profileDir string, enable bool) error {
+	return updateAntigravityResourceHook(profileDir, enable)
+}
+
+// ConfigureAntigravityResourceHook attaches Kong's resource marker hook env vars to spec when enabled.
+func (s *Service) ConfigureAntigravityResourceHook(spec *agentproto.AntigravitySpawnSpec) {
+	s.configureAntigravityResourceHook(spec)
+}
+
+// BindAntigravityResourceMarker associates a native Antigravity thread ID with sessionID's resource marker.
+func (s *Service) BindAntigravityResourceMarker(sessionID, nativeID string) {
+	s.bindAntigravityResourceMarker(sessionID, nativeID)
+}
+
 func (s *Service) addCodexResourceMarker(env map[string]string, sessionID string) {
 	if s.resourceMarkers == nil || sessionID == "" || !s.resourceMarkers.Enabled(sessionID) {
 		return
@@ -92,7 +158,7 @@ func updateAntigravityResourceHook(profileDir string, enable bool) error {
 	if err != nil || !changed {
 		return err
 	}
-	return writeAtomicSecretFile(path, merged)
+	return WriteAtomicSecretFile(path, merged)
 }
 
 func mergeAntigravityResourceHook(raw []byte, enable bool) ([]byte, bool, error) {

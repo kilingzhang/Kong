@@ -381,9 +381,6 @@ func (s *Service) loadLocalHistorySnapshot(namespace string, sess agentproto.Ses
 }
 
 func (s *Service) hydrateLocalSession(ctx context.Context, sess agentproto.Session, namespace string) (agentproto.HydrateResult, error) {
-	if namespace == LocalHistoryNamespaceAntigravity {
-		return s.hydrateAntigravitySession(ctx, sess)
-	}
 	sess.PendingCount = s.pendingCountForSession(sess.ID)
 	activeTurnID := s.activeTurn(sess.ID)
 	preSeq := s.SessionLastSeq(sess.ID)
@@ -471,8 +468,10 @@ func (s *Service) loadOlderLocalTurns(sess agentproto.Session, beforeTurnID stri
 	for i, t := range olderAll[start:] {
 		slice[i] = cloneTurnForBudget(t)
 	}
-	if s.usesSharedAntigravityRuntime(sess) {
-		s.overlayAntigravityDetachedToolOutputs(effThreadID, slice)
+	if drv, ok := s.DriverForProfile(sess.UserSelection); ok && drv != nil {
+		if hk, ok := drv.(DriverHistoryHook); ok {
+			hk.OverlayDetachedToolOutputs(effThreadID, slice)
+		}
 	}
 	stripConversationContextFromTurns(slice, sess)
 	res := agentproto.HydrateResult{Turns: slice}

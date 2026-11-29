@@ -7,7 +7,6 @@ import (
 	"context"
 	"kong/internal/agentproto"
 	"maps"
-	"os"
 	"strings"
 	"sync"
 	"time"
@@ -28,11 +27,6 @@ const (
 	stallInterruptGrace        = 5 * time.Second
 )
 
-type agyTaskLogStat struct {
-	size        int64
-	modTimeNano int64
-}
-
 type stallTimeoutRecord struct {
 	turnID  string
 	kind    string
@@ -49,7 +43,7 @@ type trackedTurnStall struct {
 	openToolIDs    map[string]struct{}
 	openCommands   map[string]string
 	taskLogPaths   map[string]string
-	taskLogStats   map[string]agyTaskLogStat
+	taskLogStats   map[string]TurnStallTaskLogStat
 	childStepIdx   map[string]int64
 	stall          *agentproto.SessionStallState
 	endedCh        chan struct{}
@@ -204,7 +198,7 @@ func (m *turnStallMonitor) noteTurnStarted(sessionID, turnID string) {
 			openToolIDs:    make(map[string]struct{}),
 			openCommands:   make(map[string]string),
 			taskLogPaths:   make(map[string]string),
-			taskLogStats:   make(map[string]agyTaskLogStat),
+			taskLogStats:   make(map[string]TurnStallTaskLogStat),
 			childStepIdx:   make(map[string]int64),
 			endedCh:        make(chan struct{}),
 		}
@@ -460,19 +454,11 @@ func (s *Service) ExtendTurnStall(sessionID string, d time.Duration) error {
 	extendedMonitor := s.stallMonitor.extend(sid, d, now)
 
 	extendedDetached := false
-	s.agy.rt.mu.Lock()
-	for _, byTool := range s.agy.rt.detachedTools {
-		for _, ref := range byTool {
-			if ref != nil && !ref.isDaemon && ref.sessionID == sid {
-				ref.extendedUntil = now.Add(d)
-				ref.lastOutputAt = now
-				ref.stalledSinceMs = 0
-				ref.stallState = nil
-				extendedDetached = true
-			}
+	if drv, ok := s.DriverForEngine(agentproto.EngineAntigravity); ok && drv != nil {
+		if ins, ok := drv.(TurnStallInspector); ok {
+			extendedDetached = ins.ExtendDetachedTools(sid, now, d)
 		}
 	}
-	s.agy.rt.mu.Unlock()
 
 	if extendedMonitor || extendedDetached {
 		s.notifyIndexChanged(s.store.BumpRuntimeRevisionSnapshot())
@@ -488,7 +474,7 @@ type stallEvalSnapshot struct {
 	activeCommand  string
 	hasOpenTools   bool
 	cachedLogPaths map[string]string
-	cachedLogStats map[string]agyTaskLogStat
+	cachedLogStats map[string]TurnStallTaskLogStat
 	cachedChildren map[string]int64
 }
 
@@ -501,7 +487,7 @@ type stallEvalOutcome struct {
 	grew          bool
 	seedActivity  time.Time
 	logPaths      map[string]string
-	logStats      map[string]agyTaskLogStat
+	logStats      map[string]TurnStallTaskLogStat
 	childSteps    map[string]int64
 	activeCommand string
 	nextStall     *agentproto.SessionStallState
@@ -595,20 +581,24 @@ func (m *turnStallMonitor) evaluateSessionSnapshot(snap stallEvalSnapshot, now t
 
 	hasOpenTools := snap.hasOpenTools
 	lastActivity := snap.lastActivityAt
-	if probe := s.probeAntigravityActiveTurnActivity(snap.sessionID, snap.cachedLogPaths, snap.cachedLogStats, snap.cachedChildren, now); probe.isAntigravity {
-		hasOpenTools = probe.hasOpenNonDaemonTools
-		if probe.activeCommand != "" {
-			out.activeCommand = probe.activeCommand
-		}
-		out.logPaths = probe.logPaths
-		out.logStats = probe.logStats
-		out.childSteps = probe.childSteps
-		if probe.grew {
-			out.grew = true
-			lastActivity = now
-		} else if !probe.initialModTime.IsZero() && probe.initialModTime.After(lastActivity) {
-			out.seedActivity = probe.initialModTime
-			lastActivity = probe.initialModTime
+	if drv, ok := s.DriverForEngine(agentproto.EngineAntigravity); ok && drv != nil {
+		if ins, ok := drv.(TurnStallInspector); ok {
+			if probe := ins.ProbeActiveTurnActivity(snap.sessionID, snap.cachedLogPaths, snap.cachedLogStats, snap.cachedChildren, now); probe.IsAntigravity {
+				hasOpenTools = probe.HasOpenNonDaemonTools
+				if probe.ActiveCommand != "" {
+					out.activeCommand = probe.ActiveCommand
+				}
+				out.logPaths = probe.LogPaths
+				out.logStats = probe.LogStats
+				out.childSteps = probe.ChildSteps
+				if probe.Grew {
+					out.grew = true
+					lastActivity = now
+				} else if !probe.InitialModTime.IsZero() && probe.InitialModTime.After(lastActivity) {
+					out.seedActivity = probe.InitialModTime
+					lastActivity = probe.InitialModTime
+				}
+			}
 		}
 	}
 
@@ -735,141 +725,6 @@ func (m *turnStallMonitor) commitOutcomes(outcomes []stallEvalOutcome, now time.
 	return indexDirty, timeouts, len(m.sessions) == 0
 }
 
-type agyTurnProbeResult struct {
-	isAntigravity         bool
-	hasOpenNonDaemonTools bool
-	activeCommand         string
-	grew                  bool
-	initialModTime        time.Time
-	logPaths              map[string]string
-	logStats              map[string]agyTaskLogStat
-	childSteps            map[string]int64
-}
-
-func (s *Service) antigravityActiveTurnForSession(sessionID string) *agyActiveTurnState {
-	s.agy.rt.mu.Lock()
-	defer s.agy.rt.mu.Unlock()
-	for _, ts := range s.agy.rt.activeTurns {
-		if ts != nil && ts.sessionID == sessionID {
-			return ts
-		}
-	}
-	return nil
-}
-
-func (s *Service) probeAntigravityActiveTurnActivity(
-	sessionID string,
-	cachedPaths map[string]string,
-	cachedStats map[string]agyTaskLogStat,
-	cachedChildren map[string]int64,
-	now time.Time,
-) agyTurnProbeResult {
-	ts := s.antigravityActiveTurnForSession(sessionID)
-	if ts == nil {
-		return agyTurnProbeResult{}
-	}
-	var openCmdIDs []string
-	var childThreadIDs []string
-	ts.mu.Lock()
-	hasOpenNonDaemon := ts.hasOpenForegroundToolsLocked()
-	dbPath := ts.dbPath
-	preStepIdx := ts.preStepIdx
-	activeCmd := ""
-	for _, it := range ts.items {
-		if it.Status != "running" && it.Status != "inProgress" && it.Status != "pending" && it.Status != agentproto.SubagentStatusWaiting {
-			continue
-		}
-		if ts.toolIsDaemonByID[it.ID] {
-			continue
-		}
-		if it.Kind == "command" {
-			hasOpenNonDaemon = true
-			openCmdIDs = append(openCmdIDs, it.ID)
-			if cmd := strings.TrimSpace(firstNonEmptyString(it.Command, it.Text)); cmd != "" {
-				activeCmd = cmd
-			}
-		} else if it.Kind == "subagent" && hasAntigravityAsyncChildThreads(it) {
-			hasOpenNonDaemon = true
-			for _, sub := range it.Subagents {
-				if cid := strings.TrimSpace(sub.ThreadID); cid != "" {
-					childThreadIDs = append(childThreadIDs, cid)
-				}
-			}
-		}
-	}
-	ts.mu.Unlock()
-
-	res := agyTurnProbeResult{
-		isAntigravity:         true,
-		hasOpenNonDaemonTools: hasOpenNonDaemon,
-		activeCommand:         activeCmd,
-		logPaths:              maps.Clone(cachedPaths),
-		logStats:              make(map[string]agyTaskLogStat, len(openCmdIDs)),
-		childSteps:            make(map[string]int64, len(childThreadIDs)),
-	}
-	if res.logPaths == nil && len(openCmdIDs) > 0 {
-		res.logPaths = make(map[string]string, len(openCmdIDs))
-	}
-	if len(openCmdIDs) > 0 && dbPath != "" {
-		needLookup := false
-		for _, id := range openCmdIDs {
-			if res.logPaths[id] == "" {
-				needLookup = true
-				break
-			}
-		}
-		if needLookup {
-			if logs, err := inspectAntigravityBackgroundTaskLogsFn(dbPath, preStepIdx); err == nil {
-				for _, id := range openCmdIDs {
-					if p := strings.TrimSpace(logs[id]); p != "" {
-						res.logPaths[id] = p
-					}
-				}
-			}
-		}
-	}
-
-	for _, id := range openCmdIDs {
-		p := res.logPaths[id]
-		if p == "" {
-			continue
-		}
-		fi, err := os.Stat(p)
-		if err != nil {
-			continue
-		}
-		cur := agyTaskLogStat{size: fi.Size(), modTimeNano: fi.ModTime().UnixNano()}
-		res.logStats[id] = cur
-		if prev, seen := cachedStats[id]; seen {
-			if cur.size != prev.size || cur.modTimeNano != prev.modTimeNano {
-				res.grew = true
-			}
-		} else if mod := fi.ModTime(); !mod.IsZero() && !mod.After(now) {
-			if res.initialModTime.IsZero() || mod.After(res.initialModTime) {
-				res.initialModTime = mod
-			}
-		}
-	}
-
-	if dbPath != "" {
-		for _, cid := range childThreadIDs {
-			childDB := antigravitySiblingDBPath(dbPath, cid)
-			if childDB == "" {
-				continue
-			}
-			st := inspectAntigravityConversationStateFn(childDB, -1)
-			if !st.Known {
-				continue
-			}
-			res.childSteps[cid] = st.MaxStepIdx
-			if prevStep, seen := cachedChildren[cid]; seen && st.MaxStepIdx > prevStep {
-				res.grew = true
-			}
-		}
-	}
-	return res
-}
-
 func (s *Service) executeStalledTurnTimeout(act stallTimeoutAction) {
 	if s == nil || s.closed.Load() {
 		return
@@ -896,8 +751,10 @@ func (s *Service) executeStalledTurnTimeout(act stallTimeoutAction) {
 	})
 
 	endedCh := s.stallMonitor.setTimeoutReason(act.sessionID, act.turnID, kind, reason, act.endedCh)
-	if s.timeoutAntigravityActiveTurn(act.sessionID, act.turnID, kind, reason) {
-		return
+	if drv, ok := s.DriverForEngine(agentproto.EngineAntigravity); ok && drv != nil {
+		if ins, ok := drv.(TurnStallInspector); ok && ins.TimeoutActiveTurn(act.sessionID, act.turnID, kind, reason) {
+			return
+		}
 	}
 
 	pauseGoal := kind != agentproto.StallKindChannelSilent
@@ -940,22 +797,4 @@ func (s *Service) executeStalledTurnTimeout(act stallTimeoutAction) {
 			s.notifyIndexChanged(s.withPendingCounts(snap))
 		}
 	}
-}
-
-func (s *Service) timeoutAntigravityActiveTurn(sessionID, turnID, kind, reason string) bool {
-	ts := s.antigravityActiveTurnForSession(sessionID)
-	if ts == nil {
-		return false
-	}
-	if s.stallMonitor != nil {
-		s.stallMonitor.setTimeoutReason(sessionID, firstNonEmptyString(ts.turnID, turnID), kind, reason, nil)
-	}
-	ts.inactivityTimedOut.Store(true)
-	if ts.client != nil && ts.threadID != "" {
-		_ = ts.client.SessionCancel(ts.threadID)
-	}
-	if ts.cancelPrompt != nil {
-		ts.cancelPrompt()
-	}
-	return true
 }

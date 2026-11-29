@@ -118,7 +118,7 @@ func TestAntigravitySkillConfigProjectionAndDirtyCheck(t *testing.T) {
 
 	// Materialize Antigravity profile config/skills.json.
 	svc.syncAntigravitySkillConfig(true)
-	skillsJSONPath := filepath.Join(svc.antigravityProfileRootDir(), "config", "skills.json")
+	skillsJSONPath := filepath.Join(svc.AntigravityProfileRootDir(), "config", "skills.json")
 	raw, err := os.ReadFile(skillsJSONPath)
 	if err != nil {
 		t.Fatalf("read skills.json: %v", err)

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"kong/internal/agentproto"
+	"kong/internal/binmgr"
 	"os"
 	"regexp"
 	"runtime"
@@ -48,7 +49,7 @@ type persistedExternalCLIsDoc struct {
 	UpdatePolicy       string                            `json:"update_policy,omitempty"`
 	CheckIntervalHours float64                           `json:"check_interval_hours,omitempty"`
 	Runtimes           map[string]persistedExtCLIRuntime `json:"runtimes,omitempty"`
-	ProbeCache         map[string]persistedAgyProbe      `json:"probe_cache,omitempty"`
+	ProbeCache         map[string]binmgr.ProbeRecord      `json:"probe_cache,omitempty"`
 }
 
 type externalCLISpec struct {
@@ -131,7 +132,7 @@ func (s *Service) initExternalCLIManager() {
 		}
 	}
 
-	var loadedProbes map[string]persistedAgyProbe
+	var loadedProbes map[string]binmgr.ProbeRecord
 	var doc persistedExternalCLIsDoc
 	if s.readConfigJSON(externalCLIsConfigKey, &doc) {
 		normShared := normalizeProviderBinaryConfig(agentproto.ProviderBinaryConfig{

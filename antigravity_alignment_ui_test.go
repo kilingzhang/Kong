@@ -83,14 +83,18 @@ func TestAntigravityUIAlignmentSlashCompactEffortModalityAndSendBlock(t *testing
 	if !slices.Contains(titles, "/brainstorm") || !slices.Contains(titles, "/plan-review") {
 		t.Fatalf("expected Antigravity native slash commands in menu, got %v", titles)
 	}
-	a.agent.providerStat.antigravity.SlashCommands = []string{"clear", "brainstorm", "/plan-review"}
+	stNoCompact := a.agent.providerStat.antigravity
+	stNoCompact.SlashCommands = []string{"clear", "brainstorm", "/plan-review"}
+	a.applyAntigravityStatus(localServerID, stNoCompact)
 	noCompactItems := a.buildAgentComposerPopupItems(agentComposerTriggerArgs{blk: blk, pv: pv, proj: proj, hasProj: true, effModel: "gemini-3-pro", tx: tx, trig: agentComposerTrigger{kind: "/", query: ""}})
 	for _, it := range noCompactItems {
 		if it.title == "/compact" {
 			t.Fatalf("expected /compact to stay hidden when Antigravity does not advertise it, got %+v", noCompactItems)
 		}
 	}
-	a.agent.providerStat.antigravity.SlashCommands = []string{"clear", "compact", "brainstorm", "/plan-review"}
+	stWithCompact := a.agent.providerStat.antigravity
+	stWithCompact.SlashCommands = []string{"clear", "compact", "brainstorm", "/plan-review"}
+	a.applyAntigravityStatus(localServerID, stWithCompact)
 
 	// 2. /effort cycles Antigravity model efforts rather than Codex efforts.
 	nextEffort := a.agentCycleReasoningEffortForEngine(tx, localServerID, agentproto.EngineAntigravity, "gemini-3-pro", "medium")
@@ -138,13 +142,15 @@ func TestAntigravityUIAlignmentSlashCompactEffortModalityAndSendBlock(t *testing
 	if !slices.Contains(tt.Texts(), tx.AgentCompactAction()) {
 		t.Fatalf("expected manual Compact button when Antigravity advertises /compact, texts=%v", tt.Texts())
 	}
-	a.agent.providerStat.antigravity.SlashCommands = []string{"clear", "brainstorm", "/plan-review"}
+	stNoCompact.SlashCommands = []string{"clear", "brainstorm", "/plan-review"}
+	a.applyAntigravityStatus(localServerID, stNoCompact)
 	sv.contentSeq++
 	tt.Frame()
 	if slices.Contains(tt.Texts(), tx.AgentCompactAction()) {
 		t.Fatalf("expected manual Compact button to be hidden when Antigravity omits /compact, texts=%v", tt.Texts())
 	}
-	a.agent.providerStat.antigravity.SlashCommands = []string{"clear", "compact", "brainstorm", "/plan-review"}
+	stWithCompact.SlashCommands = []string{"clear", "compact", "brainstorm", "/plan-review"}
+	a.applyAntigravityStatus(localServerID, stWithCompact)
 	for _, forbidden := range []string{"Context is managed automatically", "上下文由引擎自动管理"} {
 		if slices.Contains(tt.Texts(), forbidden) {
 			t.Fatalf("expected Antigravity context popover to omit %q, texts=%v", forbidden, tt.Texts())

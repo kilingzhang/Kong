@@ -891,3 +891,32 @@ func (s *Service) ResolveResumeSessionAt(sess agentproto.Session, keptTurnCount 
 	}
 	return ""
 }
+
+// FindSessionAndProject returns the active session and its owning project by sessionID.
+func (s *Service) FindSessionAndProject(sessionID string) (agentproto.Session, agentproto.Project, bool) {
+	if s == nil || s.store == nil {
+		return agentproto.Session{}, agentproto.Project{}, false
+	}
+	return s.store.FindSession(sessionID)
+}
+
+// ActiveNativeThreadIDForSession returns sess's current native thread ID, or "".
+func (s *Service) ActiveNativeThreadIDForSession(sessionID string) string {
+	if s == nil || s.store == nil || sessionID == "" {
+		return ""
+	}
+	if sess, _, ok := s.store.FindSession(sessionID); ok {
+		return sess.ActiveNativeThreadID()
+	}
+	return ""
+}
+
+// NotifyProviderBinaryStateChanged forwards a driver's binary state update to subscribers.
+func (s *Service) NotifyProviderBinaryStateChanged(st agentproto.ProviderBinaryState) {
+	if s == nil {
+		return
+	}
+	if cb := s.callbacks.onBinaryStateChanged; cb != nil {
+		cb(st)
+	}
+}

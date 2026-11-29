@@ -168,7 +168,7 @@ func (s *Service) TestSyncAntigravitySkillConfig(force bool) {
 	s.syncAntigravitySkillConfig(force)
 }
 func (s *Service) TestAntigravityProfileRootDir() string {
-	return s.antigravityProfileRootDir()
+	return s.AntigravityProfileRootDir()
 }
 func (s *Service) TestResolveAndSyncDaemon(ctx context.Context) (string, []string, error) {
 	return s.resolveAndSyncDaemon(ctx)

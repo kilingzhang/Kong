@@ -581,13 +581,13 @@ func (s *Service) activeSessionIDs(now time.Time) map[string]struct{} {
 			seen = make(map[string]struct{}, len(provBg))
 		}
 		for id, st := range provBg {
-			if st.count > 0 || st.wakeupPending {
+			if st.Count > 0 || st.WakeupPending {
 				seen[id] = struct{}{}
 			}
 		}
 	}
 
-	return s.addAntigravityActiveSessions(seen, now)
+	return s.addDriverActiveSessions(seen, now)
 }
 
 // ActiveTurnCount counts sessions with a running, starting, or queue-draining turn,

@@ -461,12 +461,13 @@ func NewServer(cfg daemonctl.Config, logger *log.Logger, opts ...ServerOption) (
 	s.agentSubState.hasLastWireIndex = true
 
 	schedRuntime, err := AttachSchedulingRuntime(agentSvc, SchedulingRuntimeOptions{
-		KongExecutable: exePath,
-		Drivers:        deps.AgentDrivers,
-		Worktrees:      deps.WorktreeManager,
-		DisableMCPHTTP: resolved.DisableMCPHTTP,
-		RemoteDialer:   s.dialRemoteAgentHost,
-		ClaudeProbe:    deps.ClaudeProbe,
+		KongExecutable:         exePath,
+		Drivers:                deps.AgentDrivers,
+		Worktrees:              deps.WorktreeManager,
+		DisableMCPHTTP:         resolved.DisableMCPHTTP,
+		RemoteDialer:           s.dialRemoteAgentHost,
+		ClaudeProbe:            deps.ClaudeProbe,
+		AntigravityConnFactory: deps.AntigravityConnFactory,
 	})
 	if err != nil {
 		_ = agentSvc.Close()

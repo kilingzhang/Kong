@@ -34,6 +34,9 @@ func computeOutputTokensPerSec(outputTokens int64, dur time.Duration) float64 {
 	return tps
 }
 
+// SessionSpeedTracker tracks smoothed token-per-second throughput for a session.
+type SessionSpeedTracker = sessionSpeedTracker
+
 type sessionSpeedTracker struct {
 	model           string
 	sumOutputTokens int64
@@ -48,6 +51,14 @@ func normalizeSpeedModel(model string) string {
 		return ""
 	}
 	return m
+}
+
+// Model returns the normalized model name currently tracked.
+func (t *sessionSpeedTracker) Model() string { return t.model }
+
+// ResetIfModelChanged resets accumulated averages if model changed.
+func (t *sessionSpeedTracker) ResetIfModelChanged(model string) bool {
+	return t.resetIfModelChanged(model)
 }
 
 func (t *sessionSpeedTracker) resetIfModelChanged(model string) bool {
@@ -67,6 +78,11 @@ func (t *sessionSpeedTracker) resetIfModelChanged(model string) bool {
 	return true
 }
 
+// RecordStep records a single model turn/step timing sample and returns the smoothed rate.
+func (t *sessionSpeedTracker) RecordStep(model string, outputTokens int64, dur time.Duration, excludeFromSpeed bool) (float64, bool) {
+	return t.recordStep(model, outputTokens, dur, excludeFromSpeed)
+}
+
 func (t *sessionSpeedTracker) recordStep(model string, outputTokens int64, dur time.Duration, excludeFromSpeed bool) (float64, bool) {
 	t.resetIfModelChanged(model)
 	if excludeFromSpeed || outputTokens <= 0 || dur < minSpeedStepDuration {
@@ -84,6 +100,9 @@ func (t *sessionSpeedTracker) recordStep(model string, outputTokens int64, dur t
 	}
 	return t.displayRate(), true
 }
+
+// DisplayRate returns the smoothed average tokens/sec rate.
+func (t *sessionSpeedTracker) DisplayRate() float64 { return t.displayRate() }
 
 func (t *sessionSpeedTracker) displayRate() float64 {
 	if t.sampleCount > 0 && t.sumDurationNs > 0 {

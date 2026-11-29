@@ -43,9 +43,8 @@ func (s *Server) buildAgentServiceOptions(
 		StateDir:                resolved.StateDir,
 		ServerSocketPath:        resolved.SocketPath,
 		ServerEndpoint:          resolved.Endpoint,
-		Version:                 kongproto.Version,
-		CodexTransportFactory:   s.deps.CodexTransportFactory,
-		AntigravityConnFactory:  s.deps.AntigravityConnFactory,
+		Version:               kongproto.Version,
+		CodexTransportFactory: s.deps.CodexTransportFactory,
 		OnIndexChanged: func(snap agentproto.IndexSnapshot) {
 			wireSnap := agentproto.ProjectIndexForWire(snap)
 			s.mu.Lock()
@@ -109,19 +108,6 @@ func (s *Server) buildAgentServiceOptions(
 		OnCodexStatusChanged: func(st agentproto.DaemonStatus) {
 			s.mu.Lock()
 			s.broadcastAllLocked("provider_status_changed", agentproto.BuildCodexProviderStatusSnapshot(st))
-			s.mu.Unlock()
-		},
-		OnAntigravityBinaryStateChanged: func(st agentproto.ProviderBinaryState) {
-			if st.Driver == "" {
-				st.Driver = agentproto.EngineAntigravity
-			}
-			s.mu.Lock()
-			s.broadcastAllLocked("provider_binary_changed", st)
-			s.mu.Unlock()
-		},
-		OnAntigravityStatusChanged: func(st agentproto.AntigravityStatus) {
-			s.mu.Lock()
-			s.broadcastAllLocked("provider_status_changed", agentproto.BuildAntigravityProviderStatusSnapshot(st))
 			s.mu.Unlock()
 		},
 		OnProviderStatusChanged: func(snap agentproto.ProviderStatusSnapshot) {

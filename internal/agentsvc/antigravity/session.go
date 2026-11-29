@@ -6,112 +6,99 @@ import (
 	"context"
 	"errors"
 	"kong/internal/agentproto"
+	"kong/internal/agentsvc"
 	"slices"
 	"strings"
 	"sync"
-
-	"kong/internal/agentsvc"
 )
 
-// Session is an active Antigravity ProviderSession backed by Service's managed ACP pool.
-type Session struct {
-	svc          *agentsvc.Service
-	mu           sync.RWMutex
-	sessionID    string
-	instanceID   string
-	serverID     string
-	nativeThread string
-	cwd          string
-	runtimeMode  string
-	model        string
-	effort       string
-	mcpURL       string
-	mcpToken     string
-	toolsSig     string
-	alive        bool
+type session struct {
+	drv      *Driver
+	svc      *agentsvc.Service
+	cfg      agentsvc.ProviderSessionConfig
+	mu       sync.Mutex
+	cwd      string
+	model    string
+	eff      string
+	mode     string
+	mcpURL   string
+	mcpToken string
+	toolsSig string
+	alive    bool
+}
+
+func newAntigravitySession(drv *Driver, cfg agentsvc.ProviderSessionConfig) *session {
+	instID := strings.TrimSpace(cfg.ProviderInstanceID)
+	if instID == "" {
+		instID = "acp:antigravity"
+	}
+	cfg.ProviderInstanceID = instID
+	return &session{
+		drv:      drv,
+		svc:      drv.svc,
+		cfg:      cfg,
+		cwd:      strings.TrimSpace(cfg.Cwd),
+		model:    strings.TrimSpace(cfg.Profile.Model),
+		eff:      strings.TrimSpace(cfg.Profile.Effort),
+		mode:     agentproto.NormalizeRuntimeMode(cfg.RuntimeMode),
+		mcpURL:   strings.TrimSpace(cfg.MCPEndpointURL),
+		mcpToken: strings.TrimSpace(cfg.MCPBearerToken),
+		alive:    true,
+	}
 }
 
 // Driver preserves `"acp"` wire persistence compatibility for Antigravity sessions.
-func (s *Session) Driver() string { return agentproto.DriverACP }
+func (s *session) Driver() string { return agentproto.DriverACP }
 
-func (s *Session) ProviderInstanceID() string {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.instanceID
-}
+func (s *session) ProviderInstanceID() string { return s.cfg.ProviderInstanceID }
 
-func (s *Session) ServerID() string {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.serverID
-}
+func (s *session) ServerID() string { return s.cfg.ServerID }
 
-func (s *Session) NativeThreadID() string {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if s.svc != nil && s.sessionID != "" {
-		if tid := s.svc.ActiveNativeThreadIDForSession(s.sessionID); tid != "" {
-			return tid
-		}
+func (s *session) NativeThreadID() string {
+	if s.svc != nil {
+		return s.svc.ActiveNativeThreadIDForSession(s.cfg.SessionID)
 	}
-	return s.nativeThread
+	return ""
 }
 
-func (s *Session) Cwd() string {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+func (s *session) Cwd() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return s.cwd
 }
 
-func (s *Session) RuntimeMode() string {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.runtimeMode
+func (s *session) RuntimeMode() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.mode
 }
 
-func (s *Session) CurrentModel() string {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+func (s *session) CurrentModel() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return s.model
 }
 
-func (s *Session) CurrentEffort() string {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.effort
-}
-
-func (s *Session) Alive() bool {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.alive
-}
-
-func (s *Session) SwitchModelInSession(_ context.Context, model, effort, _ string) error {
+func (s *session) CurrentEffort() string {
 	s.mu.Lock()
-	if strings.TrimSpace(model) != "" {
-		s.model = strings.TrimSpace(model)
-	}
-	if strings.TrimSpace(effort) != "" {
-		s.effort = strings.TrimSpace(effort)
-	}
-	s.mu.Unlock()
-	return nil
+	defer s.mu.Unlock()
+	return s.eff
 }
 
-func (s *Session) AttachMCP(_ context.Context, endpointURL, bearerToken string) error {
+func (s *session) Alive() bool {
 	s.mu.Lock()
-	s.mcpURL = strings.TrimSpace(endpointURL)
-	s.mcpToken = strings.TrimSpace(bearerToken)
-	s.mu.Unlock()
-	return nil
+	defer s.mu.Unlock()
+	return s.alive && s.drv != nil && s.svc != nil && !s.svc.Closed()
 }
 
-func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnRequest) (string, error) {
-	if s.svc == nil {
-		return "", errors.New("antigravity service unavailable")
+// UsesHostManagedTurnLifecycle reports that Antigravity manages turn streaming and persistence natively.
+func (s *session) UsesHostManagedTurnLifecycle() bool { return true }
+
+func (s *session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnRequest) (string, error) {
+	if s.drv == nil || s.svc == nil {
+		return "", agentsvc.ErrDriverClosed
 	}
-	sess, proj, ok := s.svc.FindSessionAndProject(s.sessionID)
+	sess, proj, ok := s.svc.FindSessionAndProject(s.cfg.SessionID)
 	if !ok {
 		return "", agentsvc.ErrSessionNotFound
 	}
@@ -120,14 +107,14 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 		s.model = strings.TrimSpace(req.Model)
 	}
 	if strings.TrimSpace(req.Effort) != "" {
-		s.effort = strings.TrimSpace(req.Effort)
+		s.eff = strings.TrimSpace(req.Effort)
 	}
 	if strings.TrimSpace(req.RuntimeMode) != "" {
-		s.runtimeMode = agentproto.NormalizeRuntimeMode(req.RuntimeMode)
+		s.mode = agentproto.NormalizeRuntimeMode(req.RuntimeMode)
 	}
 	effModel := s.model
-	effEffort := s.effort
-	effMode := s.runtimeMode
+	effEffort := s.eff
+	effMode := s.mode
 	mcpURL := agentsvc.FirstNonEmptyString(req.MCPEndpointURL, s.mcpURL)
 	mcpTok := agentsvc.FirstNonEmptyString(req.MCPBearerToken, s.mcpToken)
 	toolsSig := agentsvc.FirstNonEmptyString(req.ToolsSignature, s.toolsSig)
@@ -140,18 +127,22 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	}
 	appendCtx := append(slices.Clone(req.AppendContext), req.UserTurnContext...)
 	turnOpts := agentproto.TurnOptions{
-		Model:           effModel,
-		ReasoningEffort: effEffort,
-		RuntimeMode:     effMode,
-		TitleSeed:       req.TitleSeed,
-		ProfileOverride: profOverride,
-		AppendContext:   appendCtx,
-		Handoff:         req.Handoff,
-		Attachments:     append([]string(nil), req.Attachments...),
-		Media:           append([]agentproto.MediaInput(nil), req.Media...),
-		Skills:          append([]agentproto.SkillInput(nil), req.Skills...),
-		Mentions:        append([]agentproto.MentionInput(nil), req.Mentions...),
-		IsSchedulerTurn: req.IsSchedulerTurn,
+		Engine:               agentproto.EngineAntigravity,
+		Model:                effModel,
+		ReasoningEffort:      effEffort,
+		RuntimeMode:          effMode,
+		RuntimeModeOverride:  req.RuntimeModeOverride,
+		AppendPrompt:         agentsvc.FirstNonEmptyString(req.AppendPrompt, req.DeveloperInstr),
+		AppendContext:        appendCtx,
+		Handoff:              req.Handoff,
+		Attachments:          append([]string(nil), req.Attachments...),
+		Media:                append([]agentproto.MediaInput(nil), req.Media...),
+		Skills:               append([]agentproto.SkillInput(nil), req.Skills...),
+		Mentions:             append([]agentproto.MentionInput(nil), req.Mentions...),
+		TitleSeed:            req.TitleSeed,
+		IsSchedulerTurn:      req.IsSchedulerTurn,
+		ResourceDiagnosticID: req.ResourceDiagnosticID,
+		ProfileOverride:      profOverride,
 	}
 	agyPrompt := req.RawPrompt
 	if agyPrompt == "" {
@@ -160,32 +151,23 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	if prefix := strings.TrimSpace(req.PromptPrefix); prefix != "" {
 		agyPrompt = prefix + "\n\n" + agyPrompt
 	}
-	updatedSess, turnID, err := s.svc.StartAntigravityDriverTurn(ctx, agentsvc.AntigravityTurnStartInput{
-		Session:              sess,
-		Project:              proj,
-		Prompt:               agyPrompt,
-		Opts:                 turnOpts,
-		RuntimeModeOverride:  req.RuntimeModeOverride,
-		AppendPrompt:         agentsvc.FirstNonEmptyString(req.AppendPrompt, req.DeveloperInstr),
-		ResourceDiagnosticID: req.ResourceDiagnosticID,
-		MCPEndpoint:          mcpURL,
-		MCPToken:             mcpTok,
-		ToolsSig:             toolsSig,
+	_, turnID, err := s.drv.startAntigravityTurn(ctx, antigravityTurnStartRequest{
+		sess:        sess,
+		proj:        proj,
+		prompt:      agyPrompt,
+		opts:        turnOpts,
+		mcpEndpoint: mcpURL,
+		mcpToken:    mcpTok,
+		toolsSig:    toolsSig,
 	})
-	if err != nil {
-		return "", err
-	}
-	s.mu.Lock()
-	s.nativeThread = updatedSess.ActiveNativeThreadID()
-	s.mu.Unlock()
-	return turnID, nil
+	return turnID, err
 }
 
-func (s *Session) SteerTurn(ctx context.Context, req agentsvc.ProviderTurnRequest) (string, bool, error) {
-	if s.svc == nil {
-		return "", false, errors.New("antigravity service unavailable")
+func (s *session) SteerTurn(ctx context.Context, req agentsvc.ProviderTurnRequest) (string, bool, error) {
+	if s.drv == nil || s.svc == nil {
+		return "", false, agentsvc.ErrDriverClosed
 	}
-	sess, _, ok := s.svc.FindSessionAndProject(s.sessionID)
+	sess, _, ok := s.svc.FindSessionAndProject(s.cfg.SessionID)
 	if !ok {
 		return "", false, agentsvc.ErrSessionNotFound
 	}
@@ -193,41 +175,64 @@ func (s *Session) SteerTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	if rawPrompt == "" {
 		rawPrompt = req.Prompt
 	}
-	_, turnID, steered, err := s.svc.SteerAntigravityDriverTurn(ctx, sess, agentproto.StartTurnOptions{
-		SessionID:    s.sessionID,
-		Prompt:       rawPrompt,
-		Attachments:  req.Attachments,
-		Media:        req.Media,
-		Skills:       req.Skills,
-		Mentions:     req.Mentions,
-		ExtraContext: req.ExtraContext,
-	})
+	turnOpts := agentproto.StartTurnOptions{
+		SessionID:       s.cfg.SessionID,
+		Prompt:          rawPrompt,
+		Engine:          agentproto.EngineAntigravity,
+		Model:           req.Model,
+		ReasoningEffort: req.Effort,
+		RuntimeMode:     req.RuntimeMode,
+		Attachments:     append([]string(nil), req.Attachments...),
+		Media:           append([]agentproto.MediaInput(nil), req.Media...),
+		Skills:          append([]agentproto.SkillInput(nil), req.Skills...),
+		Mentions:        append([]agentproto.MentionInput(nil), req.Mentions...),
+		ExtraContext:    req.ExtraContext,
+	}
+	_, turnID, steered, err := s.drv.steerAntigravityTurn(ctx, sess, turnOpts)
 	return turnID, steered, err
 }
 
-func (s *Session) InterruptTurn(ctx context.Context, _ string) error {
-	if s.svc == nil {
+func (s *session) InterruptTurn(ctx context.Context, _ string) error {
+	if s.drv == nil || s.svc == nil {
 		return nil
 	}
-	sess, _, ok := s.svc.FindSessionAndProject(s.sessionID)
+	sess, _, ok := s.svc.FindSessionAndProject(s.cfg.SessionID)
 	if !ok {
 		return nil
 	}
-	return s.svc.InterruptAntigravityDriverTurn(ctx, sess)
+	return s.drv.interruptAntigravityTurn(ctx, sess)
 }
 
-func (s *Session) ForkSession(_ context.Context, _ agentsvc.ProviderForkOptions) (string, error) {
-	return "", agentsvc.ErrUnsupportedCapability
-}
-
-func (s *Session) Close() error {
+func (s *session) AttachMCP(_ context.Context, endpointURL, bearerToken string) error {
 	s.mu.Lock()
-	s.alive = false
+	s.mcpURL = strings.TrimSpace(endpointURL)
+	s.mcpToken = strings.TrimSpace(bearerToken)
 	s.mu.Unlock()
 	return nil
 }
 
-// UsesHostManagedTurnLifecycle routes Antigravity's direct ACP turn lifecycle through Service's pooled runtime.
-func (s *Session) UsesHostManagedTurnLifecycle() bool {
-	return true
+func (s *session) SwitchModelInSession(_ context.Context, model, effort, runtimeMode string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if strings.TrimSpace(model) != "" {
+		s.model = strings.TrimSpace(model)
+	}
+	if strings.TrimSpace(effort) != "" {
+		s.eff = strings.TrimSpace(effort)
+	}
+	if strings.TrimSpace(runtimeMode) != "" {
+		s.mode = agentproto.NormalizeRuntimeMode(runtimeMode)
+	}
+	return nil
+}
+
+func (s *session) ForkSession(_ context.Context, _ agentsvc.ProviderForkOptions) (string, error) {
+	return "", errors.Join(agentsvc.ErrUnsupportedCapability, errors.New("antigravity forks through SessionForkDriver"))
+}
+
+func (s *session) Close() error {
+	s.mu.Lock()
+	s.alive = false
+	s.mu.Unlock()
+	return nil
 }

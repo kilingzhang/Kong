@@ -274,10 +274,10 @@ func (s *Service) verifyResourceThreadResumable(ctx context.Context, sess agentp
 	ctx, cancel := context.WithTimeout(ctx, turnRPCWaitTimeout)
 	defer cancel()
 	switch r.Engine {
-	case agentproto.EngineCodex:
-		drv, ok := s.DriverForEngine(agentproto.EngineCodex)
+	case agentproto.EngineCodex, agentproto.EngineAntigravity:
+		drv, ok := s.DriverForEngine(r.Engine)
 		if !ok || drv == nil {
-			return errors.New("codex driver unavailable")
+			return errors.New("provider driver unavailable")
 		}
 		ra, ok := drv.(ResourceAbortDriver)
 		if !ok {
@@ -285,17 +285,6 @@ func (s *Service) verifyResourceThreadResumable(ctx context.Context, sess agentp
 		}
 		proj.RootPath = s.resolveSessionCwd(sess, proj)
 		return ra.VerifyThreadResumable(ctx, sess, proj)
-	case agentproto.EngineAntigravity:
-		mode := agentproto.NormalizeRuntimeMode(sess.RuntimeMode)
-		client, err := s.ensureAntigravityClientForMode(ctx, proj.RootPath, mode == agentproto.RuntimeModeFullAccess && allSchedulersNil(&sess))
-		if err != nil {
-			return err
-		}
-		_, _, _, err = s.ensureAntigravitySession(ctx, antigravitySessionSetupParams{
-			client: client, sess: sess, proj: proj, wantModel: sess.UserSelection.Model, wantEffort: sess.UserSelection.Effort,
-			wantRuntimeMode: mode, requireOriginal: true,
-		})
-		return err
 	default:
 		return nil
 	}
@@ -399,9 +388,6 @@ func (s *Service) interruptResourceSession(ctx context.Context, r *agentproto.Re
 	if threadID == "" && !s.hasActiveOrStartingTurn(sessionID) {
 		return nil
 	}
-	if r.Engine == agentproto.EngineAntigravity {
-		return s.interruptAntigravityResourceSession(ctx, sessionID, threadID, r.Event.TurnID)
-	}
 	drv, ok := s.DriverForEngine(r.Engine)
 	if !ok || drv == nil {
 		return errors.New("session-scoped resource interruption unavailable for this provider")
@@ -415,59 +401,6 @@ func (s *Service) interruptResourceSession(ctx context.Context, r *agentproto.Re
 		return errors.New("resource event does not identify the active thread and turn")
 	}
 	return abortDrv.AbortSessionResources(ctx, sessionID, threadID, turnID)
-}
-
-func (s *Service) interruptAntigravityResourceSession(ctx context.Context, sessionID, threadID, exceededTurnID string) error {
-	if threadID == "" {
-		return errors.New("Antigravity session identity unavailable")
-	}
-	turnID, starting := s.activeOrRequestInterrupt(sessionID)
-	if exceededTurnID != "" && turnID != "" && exceededTurnID != turnID {
-		return errors.New("resource event does not identify the active Antigravity turn")
-	}
-	s.agy.rt.mu.Lock()
-	ts := s.agy.rt.activeTurns[threadID]
-	client := s.antigravityClientForThreadLocked(threadID)
-	if meta, ok := s.agy.rt.loadedSessions[threadID]; ok {
-		meta.clearPendingWakeup()
-		s.agy.rt.loadedSessions[threadID] = meta
-	}
-	s.agy.rt.mu.Unlock()
-	if ts != nil {
-		if ts.isOutOfTurn {
-			ts.requestOutOfTurnFinish("interrupted")
-		}
-		if ts.cancelPrompt != nil {
-			ts.cancelPrompt()
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-ts.doneCh:
-		}
-	} else if client != nil && !starting {
-		if err := client.SessionCancel(threadID); err != nil {
-			return err
-		}
-	}
-	if err := s.waitForResourceTurnStop(ctx, sessionID); err != nil {
-		return err
-	}
-	if client != nil {
-		err := client.SessionClose(ctx, threadID)
-		if err == nil {
-			s.agy.rt.mu.Lock()
-			if s.agy.rt.loadedSessions[threadID].client == client {
-				delete(s.agy.rt.loadedSessions, threadID)
-			}
-			s.agy.rt.mu.Unlock()
-		} else if !isAntigravityMethodNotFound(err) || (ts != nil && ts.resourceCancelForced.Load()) {
-			return err
-		}
-	}
-	s.settleAntigravityDetachedTools(threadID, "interrupted")
-	s.notifyBackgroundWorkChanged()
-	return nil
 }
 
 func (s *Service) resourceTurnAllowed(sessionID, diagnosisID string) bool {
@@ -502,8 +435,8 @@ func (s *Service) launchResourceDiagnostic(ctx context.Context, sess agentproto.
 	profile.AppendPrompt = ""
 	s.beginTurnTracking(sess.ID, prompt, profile, true, r.ID)
 	switch r.Engine {
-	case agentproto.EngineCodex:
-		drv, ok := s.DriverForEngine(agentproto.EngineCodex)
+	case agentproto.EngineCodex, agentproto.EngineAntigravity:
+		drv, ok := s.DriverForEngine(r.Engine)
 		if !ok || drv == nil {
 			return sess, "", ErrUnsupportedCapability
 		}
@@ -520,11 +453,6 @@ func (s *Service) launchResourceDiagnostic(ctx context.Context, sess agentproto.
 			effProfile:          profile,
 			effRuntime:          agentproto.RuntimeModeReadOnly,
 			isScheduledOverride: true,
-		})
-	case agentproto.EngineAntigravity:
-		opts.RuntimeModeOverride = agentproto.RuntimeModeReadOnly
-		return s.startAntigravityTurn(ctx, antigravityTurnStartRequest{
-			sess: sess, proj: proj, prompt: prompt, opts: opts,
 		})
 	default:
 		return sess, "", ErrUnsupportedCapability

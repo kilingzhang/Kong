@@ -794,9 +794,12 @@ func (s *Service) liveSessionSnapshot(sessionID string, sess agentproto.Session)
 				}
 			}
 		case agentproto.DriverACP:
-			s.agy.rt.mu.Lock()
-			_, loaded := s.agy.rt.loadedSessions[tid]
-			s.agy.rt.mu.Unlock()
+			loaded := false
+			if agyDrv, ok := s.DriverForEngine(agentproto.EngineAntigravity); ok && agyDrv != nil {
+				if lc, ok := agyDrv.(ThreadLoadedChecker); ok {
+					loaded = lc.IsThreadLoaded(tid)
+				}
+			}
 			if loaded {
 				return LiveSessionSnapshot{
 					Active:             true,

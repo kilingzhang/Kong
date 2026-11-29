@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
+	"kong/internal/agentsvc/antigravity"
 	"kong/internal/agentsvc/claude"
 	"kong/internal/agentsvc/codex"
 	"os"
@@ -228,6 +229,7 @@ func TestAntigravityListAndSelectiveImportExternalThreads(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc.RegisterDriver(codex.NewDriver(codex.Options{Service: svc}))
+	svc.RegisterDriver(antigravity.NewDriver(antigravity.Options{Service: svc}))
 	svc.TestSetKongCLIHomeDir(homeDir)
 	t.Cleanup(func() { _ = svc.Close() })
 
@@ -237,9 +239,9 @@ func TestAntigravityListAndSelectiveImportExternalThreads(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	candidates, err := svc.ListExternalAntigravityThreads(ctx, proj.ID, true)
+	candidates, err := svc.ProviderExternalSessionsList(ctx, agentproto.EngineAntigravity, proj.ID, true)
 	if err != nil {
-		t.Fatalf("ListExternalAntigravityThreads: %v", err)
+		t.Fatalf("ProviderExternalSessionsList: %v", err)
 	}
 	if len(candidates) != 2 {
 		t.Fatalf("expected 2 Antigravity candidates, got %+v", candidates)
@@ -248,9 +250,9 @@ func TestAntigravityListAndSelectiveImportExternalThreads(t *testing.T) {
 		t.Fatalf("expected newest Antigravity conversation first, got %+v", candidates)
 	}
 
-	imported, snap, err := svc.SyncExternalAntigravityThreadsSelected(ctx, proj.ID, true, []string{"agy-conv-1"})
+	imported, snap, err := svc.ProviderExternalSessionsSync(ctx, agentproto.EngineAntigravity, proj.ID, true, []string{"agy-conv-1"})
 	if err != nil {
-		t.Fatalf("SyncExternalAntigravityThreadsSelected: %v", err)
+		t.Fatalf("ProviderExternalSessionsSync: %v", err)
 	}
 	if imported != 1 {
 		t.Fatalf("expected 1 imported Antigravity session, got %d", imported)
@@ -262,9 +264,9 @@ func TestAntigravityListAndSelectiveImportExternalThreads(t *testing.T) {
 		t.Fatalf("expected unselected agy-conv-2 not to be imported")
 	}
 
-	after, err := svc.ListExternalAntigravityThreads(ctx, proj.ID, true)
+	after, err := svc.ProviderExternalSessionsList(ctx, agentproto.EngineAntigravity, proj.ID, true)
 	if err != nil {
-		t.Fatalf("ListExternalAntigravityThreads(after): %v", err)
+		t.Fatalf("ProviderExternalSessionsList(after): %v", err)
 	}
 	for _, cand := range after {
 		want := cand.ThreadID == "agy-conv-1"

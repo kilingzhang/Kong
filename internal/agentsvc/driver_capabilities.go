@@ -190,6 +190,46 @@ func (s *Service) DriverForEngine(engine string) (ProviderDriver, bool) {
 	})
 }
 
+// DriverAntigravity registers the first-class Antigravity ProviderDriver on Service.
+const DriverAntigravity = agentproto.EngineAntigravity
+
+// hasCustomAntigravityConnFactory reports whether the registered Antigravity driver
+// was constructed with a test/custom ACP connection factory.
+func (s *Service) hasCustomAntigravityConnFactory() bool {
+	if s == nil {
+		return false
+	}
+	if drv, ok := s.Driver(DriverAntigravity); ok && drv != nil {
+		if cp, ok := drv.(CustomConnAntigravityDriver); ok {
+			return cp.HasCustomConnFactory()
+		}
+	}
+	return false
+}
+
+// DriverForProfile resolves the effective ProviderDriver for prof.
+// Remote profiles always route to DriverRemote; Antigravity profiles route to
+// DriverAntigravity unless a test injected a custom DriverACP without a custom ConnFactory.
+func (s *Service) DriverForProfile(prof agentproto.ExecutionProfile) (ProviderDriver, bool) {
+	norm := agentproto.NormalizeExecutionProfile(prof)
+	if srvID := strings.TrimSpace(norm.ServerID); srvID != "" && !strings.EqualFold(srvID, "local") {
+		return s.Driver(agentproto.DriverRemote)
+	}
+	if agentproto.EngineForProfile(norm) == agentproto.EngineAntigravity {
+		if !s.hasCustomAntigravityConnFactory() {
+			if acpDrv, ok := s.Driver(agentproto.DriverACP); ok {
+				if custom, isACP := acpDrv.(CustomTransportACPDriver); !isACP || custom.HasCustomTransportFactory() {
+					return acpDrv, true
+				}
+			}
+		}
+		if agyDrv, ok := s.Driver(DriverAntigravity); ok {
+			return agyDrv, true
+		}
+	}
+	return s.Driver(norm.Driver)
+}
+
 func (s *Service) loadPersistedHistory(ctx context.Context, sess agentproto.Session, proj agentproto.Project, opts HistoryLoadOptions) (HistorySnapshot, bool, error) {
 	if drv, ok := s.DriverForProfile(sess.UserSelection); ok && drv != nil {
 		if hp, ok := drv.(HistoryProvider); ok {
@@ -200,9 +240,6 @@ func (s *Service) loadPersistedHistory(ctx context.Context, sess agentproto.Sess
 		}
 	}
 	if ns, ok := s.localHistoryNamespaceForSession(sess); ok {
-		if ns == LocalHistoryNamespaceAntigravity {
-			return s.loadAntigravityPersistedHistory(sess), true, nil
-		}
 		eng := ""
 		if ns == LocalHistoryNamespaceClaude {
 			eng = agentproto.EngineClaude
@@ -223,9 +260,6 @@ func (s *Service) loadPersistedHistoryForEngine(ctx context.Context, engine stri
 		}
 	}
 	if ns, ok := localHistoryNamespaceForEngine(eng); ok {
-		if ns == LocalHistoryNamespaceAntigravity {
-			return s.loadAntigravityPersistedHistory(sess), true, nil
-		}
 		return s.loadLocalHistorySnapshot(ns, sess, eng), true, nil
 	}
 	return HistorySnapshot{}, false, nil
@@ -358,10 +392,14 @@ func (s *Service) ProviderRuntimeModeLimits(ctx context.Context, driver, instanc
 		}, nil
 	case agentproto.EngineAntigravity:
 		return agentproto.RuntimeModeLimitsResponse{
-			Driver:         eng,
-			InstanceID:     cleanInst,
-			Cwd:            cleanCwd,
-			SupportedModes: s.antigravitySupportedRuntimeModes(),
+			Driver:     eng,
+			InstanceID: cleanInst,
+			Cwd:        cleanCwd,
+			SupportedModes: []string{
+				agentproto.RuntimeModeFullAccess,
+				agentproto.RuntimeModeWorkspaceWrite,
+				agentproto.RuntimeModeReadOnly,
+			},
 		}, nil
 	default:
 		return agentproto.RuntimeModeLimitsResponse{

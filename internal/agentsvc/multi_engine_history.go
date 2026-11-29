@@ -54,9 +54,13 @@ func (s *Service) hydrateMultiEngineSession(ctx context.Context, sess agentproto
 		res.TokenUsage = cloneTokenUsage(tokenFallback)
 		s.seedTokenUsageIfAbsent(sess.ID, res.TokenUsage)
 	}
-	if res.Session.EffectiveEngine() == agentproto.EngineAntigravity {
-		agyThreadID := res.Session.NativeThreadIDForEngine(agentproto.EngineAntigravity)
-		res.TokenUsage = s.healAntigravityHydratedTokenUsage(res.Session, agyThreadID, res.TokenUsage)
+	if drv, ok := s.DriverForEngine(res.Session.EffectiveEngine()); ok && drv != nil {
+		if hk, ok := drv.(DriverHistoryHook); ok {
+			hk.HealHydratedTokenUsage(res.Session, turns)
+			if res.TokenUsage == nil {
+				res.TokenUsage = s.tokenUsageForSession(sess.ID)
+			}
+		}
 	}
 	res.TurnDiff = firstNonEmptyString(s.sessionTurnDiff(sess.ID), diffFallback)
 	res.Session.PendingCount = s.pendingCountForSession(sess.ID)
@@ -368,7 +372,11 @@ type multiEngineRewindState struct {
 }
 
 func (s *Service) applyMultiEngineRewind(ctx context.Context, sess agentproto.Session, proj agentproto.Project, allTurns []agentproto.HydrateTurn, cutIdx int) (agentproto.HydrateResult, error) {
-	_ = s.interruptAntigravityTurn(ctx, sess)
+	if drv, ok := s.DriverForEngine(agentproto.EngineAntigravity); ok && drv != nil {
+		if intr, ok := drv.(SessionInterruptDriver); ok {
+			_ = intr.InterruptSession(ctx, sess)
+		}
+	}
 	s.closeLiveProviderSession(sess.ID)
 	s.cancelPendingRequestsForSession(sess.ID, "cancelled")
 	s.clearActiveTurn(sess.ID)
@@ -443,24 +451,10 @@ func (s *Service) rewindAntigravityHistoryForCut(sess agentproto.Session, rw *mu
 	s.saveLocalHistory(LocalHistoryNamespaceAntigravity, sess.ID, hist)
 	rw.dropEngineBindings[agentproto.EngineAntigravity] = true
 	if oldAgyTID != "" {
-		var cancels []context.CancelFunc
-		s.agy.rt.mu.Lock()
-		curClient := s.antigravityClientForThreadLocked(oldAgyTID)
-		delete(s.agy.rt.loadedSessions, oldAgyTID)
-		for _, ref := range s.agy.rt.detachedTools[oldAgyTID] {
-			if ref != nil && ref.tailCancel != nil {
-				cancels = append(cancels, ref.tailCancel)
+		if drv, ok := s.DriverForEngine(agentproto.EngineAntigravity); ok && drv != nil {
+			if hk, ok := drv.(DriverHistoryHook); ok {
+				hk.OnThreadRewound(oldAgyTID)
 			}
-		}
-		delete(s.agy.rt.detachedTools, oldAgyTID)
-		s.agy.rt.mu.Unlock()
-		for _, cancel := range cancels {
-			cancel()
-		}
-		if curClient != nil {
-			closeCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			_ = curClient.SessionClose(closeCtx, oldAgyTID)
-			cancel()
 		}
 	}
 }

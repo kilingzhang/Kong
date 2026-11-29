@@ -2,7 +2,12 @@
 
 package agentsvc
 
-import "strings"
+import (
+	"strings"
+	"time"
+)
+
+type sessionBackgroundState = SessionBackgroundSnapshot
 
 type backgroundTaskGuardSession interface {
 	HasRunningBackgroundTasks() bool
@@ -16,37 +21,37 @@ type backgroundWakeupPendingSession interface {
 	HasPendingBackgroundWakeup() bool
 }
 
-func providerSessionBackgroundState(ps ProviderSession) sessionBackgroundState {
+func providerSessionBackgroundState(ps ProviderSession) SessionBackgroundSnapshot {
 	if ps == nil {
-		return sessionBackgroundState{}
+		return SessionBackgroundSnapshot{}
 	}
-	var st sessionBackgroundState
+	var st SessionBackgroundSnapshot
 	if cs, ok := ps.(backgroundTaskCountSession); ok {
-		st.count = cs.RunningBackgroundTaskCount()
+		st.Count = cs.RunningBackgroundTaskCount()
 	} else if guard, ok := ps.(backgroundTaskGuardSession); ok && guard.HasRunningBackgroundTasks() {
-		st.count = 1
+		st.Count = 1
 	}
 	if wp, ok := ps.(backgroundWakeupPendingSession); ok && wp.HasPendingBackgroundWakeup() {
-		st.wakeupPending = true
+		st.WakeupPending = true
 	}
 	return st
 }
 
-func (s *Service) providerBackgroundStatesBySession() map[string]sessionBackgroundState {
+func (s *Service) providerBackgroundStatesBySession() map[string]SessionBackgroundSnapshot {
 	s.providers.providerMu.Lock()
 	defer s.providers.providerMu.Unlock()
 	if len(s.providers.providerSessions) == 0 {
 		return nil
 	}
-	var states map[string]sessionBackgroundState
+	var states map[string]SessionBackgroundSnapshot
 	for sid, managed := range s.providers.providerSessions {
 		if managed == nil || managed.ps == nil || sid == "" {
 			continue
 		}
 		st := providerSessionBackgroundState(managed.ps)
-		if st.count > 0 || st.wakeupPending {
+		if st.Count > 0 || st.WakeupPending {
 			if states == nil {
-				states = make(map[string]sessionBackgroundState, 2)
+				states = make(map[string]SessionBackgroundSnapshot, 2)
 			}
 			states[sid] = st
 		}
@@ -54,12 +59,101 @@ func (s *Service) providerBackgroundStatesBySession() map[string]sessionBackgrou
 	return states
 }
 
-func (s *Service) providerBackgroundState(sessionID string) sessionBackgroundState {
+func (s *Service) providerBackgroundState(sessionID string) SessionBackgroundSnapshot {
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
-		return sessionBackgroundState{}
+		return SessionBackgroundSnapshot{}
 	}
 	return providerSessionBackgroundState(s.activeProviderSession(sid))
+}
+
+func (s *Service) registeredBackgroundWorkProviders() []BackgroundWorkProvider {
+	if s == nil {
+		return nil
+	}
+	s.hooks.hookMu.RLock()
+	var out []BackgroundWorkProvider
+	for _, drv := range s.hooks.drivers {
+		if bg, ok := drv.(BackgroundWorkProvider); ok && bg != nil {
+			out = append(out, bg)
+		}
+	}
+	s.hooks.hookMu.RUnlock()
+	return out
+}
+
+func (s *Service) backgroundTaskStatesBySession() map[string]SessionBackgroundSnapshot {
+	var states map[string]SessionBackgroundSnapshot
+	if provStates := s.providerBackgroundStatesBySession(); len(provStates) > 0 {
+		states = make(map[string]SessionBackgroundSnapshot, len(provStates))
+		for sid, pst := range provStates {
+			states[sid] = pst
+		}
+	}
+	for _, bg := range s.registeredBackgroundWorkProviders() {
+		for sid, st := range bg.BackgroundStatesBySession() {
+			if states == nil {
+				states = make(map[string]SessionBackgroundSnapshot, 1)
+			}
+			cur := states[sid]
+			cur.Count += st.Count
+			cur.WakeupPending = cur.WakeupPending || st.WakeupPending
+			if st.StalledSinceMs > 0 && (cur.StalledSinceMs == 0 || st.StalledSinceMs < cur.StalledSinceMs) {
+				cur.StalledSinceMs = st.StalledSinceMs
+			}
+			cur.Stall = pickEarlierSessionStall(cur.Stall, st.Stall)
+			states[sid] = cur
+		}
+	}
+	return states
+}
+
+func (s *Service) backgroundTaskStateForSession(sessionID string) SessionBackgroundSnapshot {
+	if s == nil || sessionID == "" {
+		return SessionBackgroundSnapshot{}
+	}
+	st := s.providerBackgroundState(sessionID)
+	now := time.Now()
+	for _, bg := range s.registeredBackgroundWorkProviders() {
+		dst := bg.BackgroundStateForSession(sessionID, now)
+		st.Count += dst.Count
+		st.WakeupPending = st.WakeupPending || dst.WakeupPending
+		if dst.StalledSinceMs > 0 && (st.StalledSinceMs == 0 || dst.StalledSinceMs < st.StalledSinceMs) {
+			st.StalledSinceMs = dst.StalledSinceMs
+		}
+		st.Stall = pickEarlierSessionStall(st.Stall, dst.Stall)
+	}
+	return st
+}
+
+func (s *Service) hasBackgroundWorkForSession(sessionID string, now time.Time) bool {
+	if pSt := s.providerBackgroundState(sessionID); pSt.Count > 0 || pSt.WakeupPending {
+		return true
+	}
+	for _, bg := range s.registeredBackgroundWorkProviders() {
+		if bg.HasBackgroundWorkForSession(sessionID, now) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Service) addDriverActiveSessions(seen map[string]struct{}, now time.Time) map[string]struct{} {
+	for _, bg := range s.registeredBackgroundWorkProviders() {
+		for _, sid := range bg.ActiveSessions(now) {
+			if seen == nil {
+				seen = make(map[string]struct{}, 1)
+			}
+			seen[sid] = struct{}{}
+		}
+	}
+	return seen
+}
+
+func (s *Service) ensureDriverPendingWakeupQueueWatchers(sessionID string) {
+	for _, bg := range s.registeredBackgroundWorkProviders() {
+		bg.EnsurePendingWakeupQueueWatcher(sessionID)
+	}
 }
 
 func (s *Service) activeProviderSession(sessionID string) ProviderSession {

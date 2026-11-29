@@ -83,7 +83,7 @@
 2. **`internal/kongrpc` 职责失焦（108 文件的新杂物间）**：
    - 原本只需承载线协议 DTO 与 RPC 客户端，却把 **48 个非 RPC 文件**（远程桌面 RTP/FEC 编解码 3,040 行、daemon 进程生命周期与 `launchd`/包替换约 4,200 行、Mesh 连接器与 P2P 代理约 4,800 行）全部塞进了 `internal/kongrpc`。
 3. **`internal/agentsvc` 半拉子迁移与双份驱动并存**：
-   - `internal/agentsvc` 根包仍残留 **58 个引擎私有文件（37,745 行）**，其中 Antigravity 独占 38 文件（27,759 行）并在 [antigravity_driver_bridge.go](../../internal/agentsvc/antigravity_driver_bridge.go) 维持着与 `L2` [internal/agentsvc/antigravity](../../internal/agentsvc/antigravity) 双份重复的 `builtinAntigravityDriver`；Claude 残留 13 文件（8,466 行）。
+   - `internal/agentsvc` 根包仍残留 **58 个引擎私有文件（37,745 行）**，其中 Antigravity 独占 38 文件（27,759 行）并在 `antigravity_driver_bridge.go` 维持着与 `L2` [internal/agentsvc/antigravity](../../internal/agentsvc/antigravity) 双份重复的 `builtinAntigravityDriver`；Claude 残留 13 文件（8,466 行）。
 4. **机械切片替代拆包，破坏可读性与局部化**：
    - 根目录 `package main` 平铺 **607 个文件**（含 203 个 `agent_*`、198 个无统一前缀的 `other_root`、12 个 `*_substate` / `*_parts_ui` / `*_sections_ui` 切片文件），`archlint --gc-report` 仍有 **66 个文件卡在 850–967/1000 行**、**138 个函数卡在 150–179/180 行**。
 5. **僵尸残留、历史双轨与测试膨胀未做减法**：
@@ -220,7 +220,7 @@ Kong/
      - 将 [ext_manager_runtime.go](../../internal/kongd/ext_manager_runtime.go)（原 `ext_manager_shims.go`，517 行活跃扩展运行时）按真实职责正名保留；
      - 确认现网全部节点已完成 SQLite 迁移后，删除 `script/migrate-legacy-to-sqlite`（1,448 行）。
   3. **补齐 `2026-11-27` 审计遗留的判空缺陷**：
-     - 在 [worktree_setup_controls.go](../../internal/agentsvc/worktree_setup_controls.go) 与 [claude_runtime_instances.go](../../internal/agentsvc/claude_runtime_instances.go) 补齐 `DriverForEngine(EngineClaude)` 能力前置判空，避免裸 `Service` 走失败路径。
+     - 在 [worktree_setup_controls.go](../../internal/agentsvc/worktree_setup_controls.go) 与 [claude/runtime_instances.go](../../internal/agentsvc/claude/runtime_instances.go) 补齐 `DriverForEngine(EngineClaude)` 能力前置判空，避免裸 `Service` 走失败路径。
 
 #### 0.3 补齐 `archlint` 两项检查盲区
 - **位置**：[linter.go](../../internal/archlint/linter.go)、[checks_decls.go](../../internal/archlint/checks_decls.go)
@@ -273,7 +273,7 @@ Kong/
 - **目标文件**：`internal/agentsvc/antigravity_*.go`（32 个生产文件 18,545 行 + 6 个测试文件 9,214 行）。
 - **动作**：
   1. 将全部运行时、ACP 回调、审批、登录认证、二进制管理、子代理监听、流式分片、水合与 Swarm 适配代码迁入 [internal/agentsvc/antigravity](../../internal/agentsvc/antigravity)，仅通过 [driver_host_api.go](../../internal/agentsvc/driver_host_api.go) 等窄宿主接口与 `agentsvc` 交互。
-  2. **删除 [antigravity_driver_bridge.go](../../internal/agentsvc/antigravity_driver_bridge.go)（521 行）中的 `builtinAntigravityDriver` 副本**，将原本直接调 `agentsvc.New` 测 Antigravity 的单测迁入 `internal/agentsvc/antigravity` 或外部黑盒测试包 `package agentsvc_test`。
+  2. **删除 `antigravity_driver_bridge.go`（521 行）中的 `builtinAntigravityDriver` 副本**，将原本直接调 `agentsvc.New` 测 Antigravity 的单测迁入 `internal/agentsvc/antigravity` 或外部黑盒测试包 `package agentsvc_test`。
   3. 同步拆解 7,799 行的 `antigravity_runtime_test.go`（按认证/水合/审批/子代理/流式分拆并剔除重复场景）。
 
 #### 2.2 迁完 Claude 13 个文件（8,466 行）
@@ -377,9 +377,9 @@ Kong/
 - [x] **Stage 0.3**：补齐 `archlint` 同包测试分层检查与循环内 `exec.Command` 拦截
 - [x] **Stage 1.1**：将 `internal/kongrpc` 中 48 个非 RPC 文件拆入 `internal/transport/remotertp`、`internal/transport/meshconn`、`internal/daemonctl`，统一配置路径与日志轮转入口
 - [x] **Stage 1.2**：抽离 `L0` 纯 DTO（`internal/agentproto` / `internal/kongproto`），实现 `go list -deps .` 彻底不含 `kongdb` / `agentsvc` / `devicesvc` / `termsvc` / `usagesvc` / `creation` / `archlint`
-- [ ] **Stage 2.1**：迁出 `internal/agentsvc/antigravity_*.go`（38 文件）至 `L2` 并删除 `antigravity_driver_bridge.go` 双份驱动
+- [x] **Stage 2.1**：迁出 `internal/agentsvc/antigravity_*.go`（38 文件）至 `L2` 并删除 `antigravity_driver_bridge.go` 双份驱动
 - [x] **Stage 2.2**：迁出 `internal/agentsvc/claude_*.go`（13 文件）至 `L2`
-- [ ] **Stage 2.3**：迁出剩余 7 个 `codex`/`acp`/`fake` 残留文件并由 `archlint` 锁定 `L1` 根包零引擎前缀文件
+- [x] **Stage 2.3**：迁出剩余 7 个 `codex`/`acp`/`fake` 残留文件并由 `archlint` 锁定 `L1` 根包零引擎前缀文件
 - [ ] **Stage 3.1**：合并 `internal/extbridge` 与 `internal/nodebridge`，通过 Deletion Test 删除 `ext_view_bridge.go` 壳文件
 - [ ] **Stage 3.2**：将 `internal/devicesvc/ssh_host.go` 私有 SSH 栈与重连循环并入 `kongd` `peer_nodes` + `sshtunnel`，统一模拟器与多机节点命名
 - [ ] **Stage 3.3**：清理与压缩 `internal/usagesvc`（2.2 万行 → `<= 1 万行`）

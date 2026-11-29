@@ -6,6 +6,7 @@ import (
 	"context"
 	"kong/internal/agentproto"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -245,5 +246,77 @@ func TestAutoArchivePolicyPersistsAcrossRestartAndHonorsOffAnd30d(t *testing.T) 
 	defer func() { _ = svc3.Close() }()
 	if got := svc3.ArchivePolicy().SettledAfter; got != agentproto.AutoArchiveSettled30d {
 		t.Fatalf("persisted policy = %q, want %q", got, agentproto.AutoArchiveSettled30d)
+	}
+}
+
+type stubBgCountProviderSession struct {
+	ProviderSession
+	bgCount atomic.Int32
+}
+
+func (s *stubBgCountProviderSession) Close() error                    { return nil }
+func (s *stubBgCountProviderSession) RunningBackgroundTaskCount() int { return int(s.bgCount.Load()) }
+func (s *stubBgCountProviderSession) HasRunningBackgroundTasks() bool { return s.bgCount.Load() > 0 }
+
+func TestUnifiedSessionLivenessAcrossProviderBgTasksHeldCompletionAndAutoArchive(t *testing.T) {
+	svc, err := New(Options{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = svc.Close() }()
+	proj, _, err := svc.AddProject("UnifiedLivenessRepo", t.TempDir())
+	if err != nil {
+		t.Fatalf("AddProject: %v", err)
+	}
+	sess, _, err := svc.CreateSession(proj.ID, "Claude Bg Session", "", "")
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+
+	ps := &stubBgCountProviderSession{}
+	ps.bgCount.Store(2)
+	svc.providers.providerMu.Lock()
+	if svc.providers.providerSessions == nil {
+		svc.providers.providerSessions = make(map[string]*managedProviderSession)
+	}
+	svc.providers.providerSessions[sess.ID] = &managedProviderSession{ps: ps}
+	svc.providers.providerMu.Unlock()
+
+	if idx := svc.Index(); len(idx.Sessions) != 1 || idx.Sessions[0].BackgroundTaskCount != 2 || !idx.Sessions[0].HasActiveWork() {
+		t.Fatalf("expected provider BackgroundTaskCount=2 and HasActiveWork=true, got %+v", idx.Sessions)
+	}
+	if got := svc.ActiveTurnCount(); got != 1 {
+		t.Fatalf("expected ActiveTurnCount() == 1 for provider background tasks, got %d", got)
+	}
+	if !svc.isSessionBackendBusyForQueue(sess.ID) {
+		t.Fatal("expected isSessionBackendBusyForQueue == true while provider has background tasks")
+	}
+
+	oldSettled := time.Now().Add(-48 * time.Hour).UnixMilli()
+	if _, _, err := svc.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
+		st.SettledAt = &oldSettled
+	}); err != nil {
+		t.Fatalf("UpdateSession SettledAt: %v", err)
+	}
+	if svc.canAutoArchiveSettledSession(sess.ID, time.Now().Add(-24*time.Hour).UnixMilli()) {
+		t.Fatal("expected canAutoArchiveSettledSession == false while provider background tasks are active")
+	}
+
+	ps.bgCount.Store(0)
+	if got := svc.ActiveTurnCount(); got != 0 {
+		t.Fatalf("expected ActiveTurnCount() == 0 once provider bg tasks clear, got %d", got)
+	}
+	svc.sched.schedMu.Lock()
+	if svc.sched.heldCompletionBySess == nil {
+		svc.sched.heldCompletionBySess = make(map[string]heldTurnCompletion)
+	}
+	svc.sched.heldCompletionBySess[sess.ID] = heldTurnCompletion{epoch: 1}
+	svc.sched.schedMu.Unlock()
+	if got := svc.ActiveTurnCount(); got != 1 {
+		t.Fatalf("expected ActiveTurnCount() == 1 while heldCompletionBySess holds post-turn settlement, got %d", got)
+	}
+	svc.clearHeldTurnCompletion(sess.ID)
+	if got := svc.ActiveTurnCount(); got != 0 {
+		t.Fatalf("expected ActiveTurnCount() == 0 after releasing heldCompletionBySess, got %d", got)
 	}
 }

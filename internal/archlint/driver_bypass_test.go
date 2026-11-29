@@ -131,3 +131,55 @@ import _ "github.com/kilingzhang/fake-agent-sdk-go/fakeagent"
 			gotBadProdSDK, gotBadTestSDK, gotBadFakeProd, gotRetiredFlag, gotRetiredBinary, viols)
 	}
 }
+
+func TestEnginePrefixedFilesInAgentsvcRootRejected(t *testing.T) {
+	root := t.TempDir()
+	mustWrite := func(rel, src string) {
+		t.Helper()
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	mustWrite("go.mod", "module kong\n\ngo 1.24\n")
+	badFiles := []string{
+		"internal/agentsvc/antigravity_foo.go",
+		"internal/agentsvc/antigravity_foo_test.go",
+		"internal/agentsvc/codex_foo.go",
+		"internal/agentsvc/claude_foo.go",
+		"internal/agentsvc/acp_foo.go",
+		"internal/agentsvc/pi_foo.go",
+		"internal/agentsvc/fake_foo.go",
+	}
+	for _, rel := range badFiles {
+		pkg := "agentsvc"
+		if filepath.Ext(rel) == ".go" {
+			mustWrite(rel, "package "+pkg+"\n")
+		}
+	}
+	mustWrite("internal/agentsvc/antigravity/foo.go", "package antigravity\nfunc Foo() {}\n")
+	mustWrite("internal/agentsvc/wire_trace_antigravity.go", "package agentsvc\nfunc wireHelper() {}\n")
+
+	viols, err := CheckRepo(Options{RootDir: root})
+	if err != nil {
+		t.Fatalf("CheckRepo: %v", err)
+	}
+	got := make(map[string]bool)
+	for _, v := range viols {
+		if v.Code == CodeDriverBypass {
+			got[v.File] = true
+		}
+	}
+	for _, rel := range badFiles {
+		if !got[rel] {
+			t.Fatalf("expected %s violation for %s, all=%+v", CodeDriverBypass, rel, viols)
+		}
+	}
+	if got["internal/agentsvc/antigravity/foo.go"] || got["internal/agentsvc/wire_trace_antigravity.go"] {
+		t.Fatalf("unexpected violation on allowed paths: %+v", viols)
+	}
+}

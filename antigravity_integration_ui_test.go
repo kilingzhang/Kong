@@ -19,6 +19,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
+	"kong/internal/agentsvc/antigravity"
 	"kong/internal/testpreview"
 )
 
@@ -462,26 +463,32 @@ func TestAntigravityLiveSessionTimelineAndAskCard(t *testing.T) {
 	}
 
 	svc, err := agentsvc.New(agentsvc.Options{
-		StateDir:               t.TempDir(),
-		Version:                "test",
-		PurePATHOnly:           true,
-		AntigravityConnFactory: connFactory,
-		OnIndexChanged:         func(s agentproto.IndexSnapshot) { idxCh <- s },
-		OnSessionEvent:         func(e agentproto.SessionEvent) { evtCh <- e },
+		StateDir:       t.TempDir(),
+		Version:        "test",
+		PurePATHOnly:   true,
+		OnIndexChanged: func(s agentproto.IndexSnapshot) { idxCh <- s },
+		OnSessionEvent: func(e agentproto.SessionEvent) { evtCh <- e },
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	agyDrv := antigravity.NewDriver(antigravity.Options{
+		Service:     svc,
+		ConnFactory: connFactory,
+	})
+	svc.RegisterDriver(agyDrv)
 	defer svc.Close()
 
 	ctx := context.Background()
-	st, err := svc.ConfigureAntigravityAuth(ctx, agentproto.AntigravityAuthConfig{
+	authCfgRaw, _ := json.Marshal(agentproto.AntigravityAuthConfig{
 		Method: agentproto.AntigravityAuthGeminiAPIKey,
 		APIKey: "AIzaSyUITestKey",
 	})
+	snapAuth, err := svc.ProviderAuthConfigure(ctx, agentproto.EngineAntigravity, authCfgRaw)
 	if err != nil {
 		t.Fatal(err)
 	}
+	st, _ := agentproto.DecodeProviderStatusDetail[agentproto.AntigravityStatus](snapAuth)
 
 	a := newApp()
 	a.prefs.Interface.Language = "en"
@@ -590,7 +597,7 @@ func TestAntigravityLiveSessionTimelineAndAskCard(t *testing.T) {
 	for _, it := range sv.items {
 		renderedKinds = append(renderedKinds, it.Kind)
 	}
-	wantRenderKinds := []string{"user", "thought", "file_change", "thought", "assistant"}
+	wantRenderKinds := []string{"user", "thought", "file_change", agentproto.TurnItemKindAnsweredInput, "thought", "assistant"}
 	if fmt.Sprint(renderedKinds) != fmt.Sprint(wantRenderKinds) {
 		t.Fatalf("session view item kinds = %v, want %v", renderedKinds, wantRenderKinds)
 	}
@@ -698,17 +705,20 @@ func TestAntigravitySettingsAccountImportAndOnboarding(t *testing.T) {
 	svc, err := agentsvc.New(agentsvc.Options{
 		StateDir:     t.TempDir(),
 		PurePATHOnly: true,
-		OnAntigravityStatusChanged: func(st agentproto.AntigravityStatus) {
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.RegisterDriver(antigravity.NewDriver(antigravity.Options{
+		Service: svc,
+		OnStatusChanged: func(st agentproto.AntigravityStatus) {
 			cp := st
 			enqueue(func() {
 				a.agent.providerStat.antigravityLoaded = true
 				a.agent.providerStat.antigravity = cp
 			})
 		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	}))
 	defer svc.Close()
 	a.setTestAgentService(svc)
 
@@ -731,8 +741,14 @@ func TestAntigravitySettingsAccountImportAndOnboarding(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(extConvDir, "ui-ext-conv-1.meta"), metaRaw, 0600)
 
 	a.agent.providerStat.antigravityLoaded = true
-	a.agent.providerStat.antigravity = svc.AntigravityStatus(context.Background())
-	a.applyAntigravityBinaryState(svc.AntigravityBinaryStatus(context.Background()))
+	if snapAgy, sErr := svc.ProviderStatus(context.Background(), agentproto.EngineAntigravity, agentproto.ProviderStatusOptions{}); sErr == nil {
+		if stAgy, ok := agentproto.DecodeProviderStatusDetail[agentproto.AntigravityStatus](snapAgy); ok {
+			a.agent.providerStat.antigravity = stAgy
+		}
+	}
+	if binSt, bErr := svc.ProviderBinaryStatus(context.Background(), agentproto.EngineAntigravity); bErr == nil {
+		a.applyAntigravityBinaryState(binSt)
+	}
 
 	tt := testpreview.NewTester(t, a.settingsView, 940, 660)
 	tt.SetDark(true)

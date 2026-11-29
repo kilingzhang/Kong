@@ -217,6 +217,109 @@ func (s *Service) SearchFiles(ctx context.Context, projectID, query string, limi
 	return hits, nil
 }
 
+func fuzzySearchWorkspaceFilesLocal(rootPath, query string, limit int) []agentproto.FuzzyFileHit {
+	cleanQuery := strings.ToLower(strings.TrimSpace(query))
+	if cleanQuery == "" {
+		return listShallowWorkspaceFiles(rootPath, limit)
+	}
+	type dirFrame struct {
+		rel   string
+		depth int
+	}
+	queue := []dirFrame{{rel: "", depth: 0}}
+	visitedDirs := 0
+	const maxVisited = 256
+	const maxDepth = 6
+
+	var hits []agentproto.FuzzyFileHit
+	for len(queue) > 0 && visitedDirs < maxVisited && len(hits) < limit*4 {
+		frame := queue[0]
+		queue = queue[1:]
+		visitedDirs++
+
+		fullDir := rootPath
+		if frame.rel != "" {
+			fullDir = filepath.Join(rootPath, frame.rel)
+		}
+		entries, err := os.ReadDir(fullDir)
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			name := entry.Name()
+			if entry.IsDir() {
+				switch name {
+				case ".git", "node_modules", "build", "vendor", ".next", "dist", "target":
+					continue
+				}
+				if frame.depth < maxDepth {
+					relSub := name
+					if frame.rel != "" {
+						relSub = filepath.Join(frame.rel, name)
+					}
+					queue = append(queue, dirFrame{rel: relSub, depth: frame.depth + 1})
+				}
+				continue
+			}
+			relPath := name
+			if frame.rel != "" {
+				relPath = filepath.ToSlash(filepath.Join(frame.rel, name))
+			}
+			if score, indices, matched := matchSubsequenceScore(relPath, cleanQuery); matched {
+				hits = append(hits, agentproto.FuzzyFileHit{
+					Root:     rootPath,
+					Path:     relPath,
+					FileName: name,
+					Score:    score,
+					Indices:  indices,
+				})
+			}
+		}
+	}
+	sort.Slice(hits, func(i, j int) bool {
+		if hits[i].Score != hits[j].Score {
+			return hits[i].Score > hits[j].Score
+		}
+		return hits[i].Path < hits[j].Path
+	})
+	if len(hits) > limit {
+		hits = hits[:limit]
+	}
+	return hits
+}
+
+func matchSubsequenceScore(candidate, lowerQuery string) (int32, []int, bool) {
+	lowerCand := strings.ToLower(candidate)
+	qRunes := []rune(lowerQuery)
+	if len(qRunes) == 0 {
+		return 0, nil, true
+	}
+	indices := make([]int, 0, len(qRunes))
+	qi := 0
+	score := int32(100)
+	prevMatch := -2
+	charIdx := 0
+	for _, r := range lowerCand {
+		if qi < len(qRunes) && r == qRunes[qi] {
+			indices = append(indices, charIdx)
+			if charIdx == prevMatch+1 {
+				score += 15
+			}
+			if charIdx == 0 || lowerCand[max(0, charIdx-1)] == '/' || lowerCand[max(0, charIdx-1)] == '_' || lowerCand[max(0, charIdx-1)] == '-' {
+				score += 10
+			}
+			prevMatch = charIdx
+			qi++
+		}
+		charIdx++
+	}
+	if qi < len(qRunes) {
+		return 0, nil, false
+	}
+	score -= int32(min(len(candidate), 80))
+	return score, indices, true
+}
+
 func listShallowWorkspaceFiles(rootPath string, limit int) []agentproto.FuzzyFileHit {
 	if limit <= 0 || rootPath == "" {
 		return []agentproto.FuzzyFileHit{}

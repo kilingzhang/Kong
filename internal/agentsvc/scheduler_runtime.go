@@ -592,7 +592,7 @@ func (s *Service) releaseHeldTurnCompletion(sessionID string, expectedEpoch uint
 	if s == nil || sessionID == "" {
 		return
 	}
-	if s.hasActiveOrStartingTurn(sessionID) || s.hasAntigravityBackgroundWorkForSession(sessionID, time.Now()) {
+	if s.hasActiveOrStartingTurn(sessionID) || s.hasBackgroundWorkForSession(sessionID, time.Now()) {
 		return
 	}
 	s.sched.schedMu.Lock()

@@ -28,6 +28,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
+	"kong/internal/agentsvc/antigravity"
 	"kong/internal/testpreview"
 	"kong/locales"
 )
@@ -234,26 +235,29 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 	a.agent.binCodex.binaryDispatchMain = enqueue
 
 	svc, err := agentsvc.New(agentsvc.Options{
-		StateDir:                  stateDir,
-		ReleaseFeedURL:            srv.URL + "/feed",
-		AntigravityReleaseFeedURL: srv.URL + "/agy-feed",
-		PurePATHOnly:              true,
+		StateDir:       stateDir,
+		ReleaseFeedURL: srv.URL + "/feed",
+		PurePATHOnly:   true,
 		OnBinaryStateChanged: func(st agentproto.ProviderBinaryState) {
 			cp := st
 			enqueue(func() {
 				a.applyCodexBinaryState(cp)
 			})
 		},
-		OnAntigravityBinaryStateChanged: func(st agentproto.ProviderBinaryState) {
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.RegisterDriver(antigravity.NewDriver(antigravity.Options{
+		Service:        svc,
+		ReleaseFeedURL: srv.URL + "/agy-feed",
+		OnBinaryStateChanged: func(st agentproto.ProviderBinaryState) {
 			cp := st
 			enqueue(func() {
 				a.applyAntigravityBinaryState(cp)
 			})
 		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	}))
 	defer svc.Close()
 	a.setTestAgentService(svc)
 
@@ -435,7 +439,11 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 	if err := os.WriteFile(pathAgy, buildUITestAntigravityScript("1.5.11"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	a.applyAntigravityBinaryState(svc.AntigravityBinaryStatus(context.Background()))
+	agyBinSt := func() agentproto.ProviderBinaryState {
+		st, _ := svc.ProviderBinaryStatus(context.Background(), agentproto.EngineAntigravity)
+		return st
+	}
+	a.applyAntigravityBinaryState(agyBinSt())
 	drain()
 	tt.Frame()
 	for _, want := range []string{"System PATH", "v1.5.11 · Ready", "Check Updates"} {
@@ -466,7 +474,7 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 	if err := os.Remove(pathAgy); err != nil {
 		t.Fatal(err)
 	}
-	a.applyAntigravityBinaryState(svc.AntigravityBinaryStatus(context.Background()))
+	a.applyAntigravityBinaryState(agyBinSt())
 	drain()
 	tt.Frame()
 
@@ -494,7 +502,7 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 	a.cliRuntimeUpdatePreferencesChanged()
 	drain()
 	tt.Frame()
-	if got := svc.AntigravityBinaryStatus(context.Background()).Config; got.UpdatePolicy != agentproto.BinaryUpdatePolicyAuto || got.CheckIntervalHours != 3 || !got.AutoUpdateEngines {
+	if got := agyBinSt().Config; got.UpdatePolicy != agentproto.BinaryUpdatePolicyAuto || got.CheckIntervalHours != 3 || !got.AutoUpdateEngines {
 		t.Fatalf("expected Antigravity config synced to auto / 3h, got %+v", got)
 	}
 	if got := svc.ManagedProviderBinaryStatus(context.Background()).Config; got.UpdatePolicy != agentproto.BinaryUpdatePolicyAuto || got.CheckIntervalHours != 3 || !got.AutoUpdateEngines {
@@ -521,7 +529,7 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 	a.prefs.Integrations.RuntimeUpdatePolicy = agentproto.BinaryUpdatePolicyCheck
 	a.prefs.Integrations.RuntimeCheckIntervalHours = 1
 	a.cliRuntimeUpdatePreferencesChanged()
-	a.applyAntigravityBinaryState(svc.AntigravityBinaryStatus(context.Background()))
+	a.applyAntigravityBinaryState(agyBinSt())
 	drain()
 	tt.Frame()
 
@@ -547,7 +555,7 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 	if tt.FramePending() {
 		t.Fatal("expected zero continuous animation frames during download when Animation Style: Off")
 	}
-	a.applyAntigravityBinaryState(svc.AntigravityBinaryStatus(context.Background()))
+	a.applyAntigravityBinaryState(agyBinSt())
 
 	// 9. Verify Integrations TrackScroll works smoothly across wheel, small swipe, and scrollbar drag (down and back up).
 	a.setLanguage("en")

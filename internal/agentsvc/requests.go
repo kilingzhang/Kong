@@ -125,21 +125,21 @@ func (s *Service) applySessionBackgroundState(sess *agentproto.Session, state se
 	if sess == nil {
 		return
 	}
-	sess.BackgroundTaskCount = state.count
-	sess.BackgroundWakeupPending = state.wakeupPending
-	if state.count > 0 {
-		sess.BackgroundTaskStalledSinceMs = state.stalledSinceMs
+	sess.BackgroundTaskCount = state.Count
+	sess.BackgroundWakeupPending = state.WakeupPending
+	if state.Count > 0 {
+		sess.BackgroundTaskStalledSinceMs = state.StalledSinceMs
 	} else {
 		sess.BackgroundTaskStalledSinceMs = 0
 	}
 	if activeStall := s.stallMonitor.snapshot(sess.ID); activeStall != nil {
 		sess.TurnStall = activeStall
-	} else if state.count > 0 && state.stall != nil {
-		sess.TurnStall = agentproto.CloneSessionStallState(state.stall)
+	} else if state.Count > 0 && state.Stall != nil {
+		sess.TurnStall = agentproto.CloneSessionStallState(state.Stall)
 	} else {
 		sess.TurnStall = nil
 	}
-	if state.count > 0 || state.wakeupPending {
+	if state.Count > 0 || state.WakeupPending {
 		// Project finite background tasks and post-task wakeup handoffs as "running"
 		// across Index, Hydrate, Live Activity, and older remote/iOS clients while
 		// keeping the persisted store status untouched on disk.
@@ -360,7 +360,13 @@ func (s *Service) recordAndEmitAnsweredInput(req agentproto.PendingRequest, deci
 		return
 	}
 	answeredItem := buildAnsweredInputTurnItem(req, rec)
-	s.appendAntigravityAnsweredInputItem(req, answeredItem)
+	if sess, _, ok := s.store.FindSession(req.SessionID); ok {
+		if drv, ok := s.DriverForProfile(sess.UserSelection); ok && drv != nil {
+			if obs, ok := drv.(PendingRequestObserver); ok {
+				obs.OnAnsweredInputRecorded(req, answeredItem)
+			}
+		}
+	}
 	itemCopy := cloneTurnItem(answeredItem)
 	s.emitEvent(agentproto.SessionEvent{
 		Type:      "item_completed",
@@ -371,51 +377,6 @@ func (s *Service) recordAndEmitAnsweredInput(req agentproto.PendingRequest, deci
 		Status:    "completed",
 		Item:      &itemCopy,
 	})
-}
-
-func (s *Service) appendAntigravityAnsweredInputItem(req agentproto.PendingRequest, item agentproto.TurnItem) {
-	s.agy.rt.mu.Lock()
-	var ts *agyActiveTurnState
-	if req.ThreadID != "" {
-		ts = s.agy.rt.activeTurns[req.ThreadID]
-	}
-	if ts == nil && req.SessionID != "" {
-		for _, cand := range s.agy.rt.activeTurns {
-			if cand != nil && cand.sessionID == req.SessionID && (req.TurnID == "" || cand.turnID == req.TurnID) {
-				ts = cand
-				break
-			}
-		}
-	}
-	s.agy.rt.mu.Unlock()
-	if ts == nil {
-		return
-	}
-
-	var preClose *agentproto.SessionEvent
-	ts.mu.Lock()
-	if ev, ok := s.closeOpenAntigravityStreamItemLocked(ts); ok {
-		preClose = &ev
-	}
-	replaced := false
-	for i := range ts.items {
-		if ts.items[i].ID == item.ID {
-			ts.items[i] = cloneTurnItem(item)
-			replaced = true
-			break
-		}
-	}
-	if !replaced {
-		ts.items = append(ts.items, cloneTurnItem(item))
-	}
-	ts.mu.Unlock()
-
-	if preClose != nil {
-		if s.batcher != nil {
-			s.batcher.FlushItem(ts.sessionID, ts.turnID, preClose.ItemID)
-		}
-		s.emitEvent(*preClose)
-	}
 }
 
 func (s *Service) cancelPendingRequestsForSession(sessionID, outcome string) {

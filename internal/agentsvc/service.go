@@ -52,8 +52,6 @@ type Options struct {
 	OnTitleEvent                    func(agentproto.TitleEvent)
 	OnBinaryStateChanged            func(agentproto.ProviderBinaryState)
 	OnCodexStatusChanged            func(agentproto.DaemonStatus)
-	OnAntigravityBinaryStateChanged func(agentproto.ProviderBinaryState)
-	OnAntigravityStatusChanged      func(agentproto.AntigravityStatus)
 	OnProviderStatusChanged         func(agentproto.ProviderStatusSnapshot)
 	OnExternalCLIBinaryStateChanged func(agentproto.ProviderBinaryState)
 	OnKongCLIStateChanged           func(agentproto.KongCLICommandState)
@@ -75,7 +73,6 @@ type Options struct {
 	// carry user message text, only ids, kinds, counts, and status strings.
 	Diag                            func(category, event string, fields map[string]any)
 	ReleaseFeedURL                  string
-	AntigravityReleaseFeedURL       string
 	NPMRegistryURL                  string
 	ClaudeReleasesURL               string
 	ExternalInstallCommands         map[string][]string
@@ -87,15 +84,11 @@ type Options struct {
 	PurePATHOnly                    bool
 	// CodexTransportFactory overrides spawning `codex app-server` (primarily for unit tests).
 	CodexTransportFactory CodexMockTransportFactory
-	// AntigravityConnFactory overrides spawning `agy acp` (primarily for deterministic unit/UI tests).
-	AntigravityConnFactory agentproto.AntigravityConnFactory
 	// Optional multi-engine drivers, HookChain, MCPGateway, and WorktreeManager wired by kongd.
 	Drivers    map[string]ProviderDriver
 	HookChain  HookChain
 	MCPGateway MCPGateway
 	Worktrees  WorktreeManager
-	// AntigravityMCPProvider resolves capability-negotiated per-session MCP servers for conversational Antigravity sessions.
-	AntigravityMCPProvider agentproto.AntigravityMCPProvider
 	// Now optionally overrides the wall clock for deterministic tests.
 	Now func() time.Time
 	// Locale optionally returns the current UI BCP 47 locale tag (for example "zh-Hans" or "en")
@@ -144,7 +137,6 @@ type Service struct {
 	serverEndpoint     string
 	envProbes          serviceProbeState
 	codex              codexHostState
-	agy                antigravityState
 	extCLI             extCLIRuntimeState
 	kongCLI            kongCLIState
 	turnRT             turnRuntimeState
@@ -212,7 +204,6 @@ func New(opts Options) (*Service, error) {
 		serverSocketPath:   strings.TrimSpace(opts.ServerSocketPath),
 		serverEndpoint:     strings.TrimSpace(opts.ServerEndpoint),
 		codex:              newCodexHostState(opts, configuredVer),
-		agy:                newAntigravityState(opts),
 		extCLI:             newExtCLIRuntimeState(opts),
 		kongCLI:            newKongCLIState(opts),
 		extInbox:           newExtensionSessionInbox(),
@@ -224,6 +215,7 @@ func New(opts Options) (*Service, error) {
 			onSessionArchived:       opts.OnSessionArchived,
 			onSessionEvent:          opts.OnSessionEvent,
 			onTitleEvent:            opts.OnTitleEvent,
+			onBinaryStateChanged:    opts.OnBinaryStateChanged,
 			onProviderStatusChanged: opts.OnProviderStatusChanged,
 			onDraftChanged:          opts.OnDraftChanged,
 			onRateLimitsUpdated:     opts.OnRateLimitsUpdated,
@@ -332,8 +324,6 @@ func New(opts Options) (*Service, error) {
 	svc.stallMonitor = newTurnStallMonitor(svc, opts.SessionResourceActivity)
 	svc.initBinaryManager()
 	svc.initCodexModelsCache()
-	svc.initAntigravityBinaryManager()
-	svc.initAntigravityRuntimeManager()
 	svc.initExternalCLIManager()
 	svc.initExperimentalConfig()
 	svc.initAutoArchivePolicy()
@@ -597,13 +587,9 @@ func (s *Service) ArchiveSession(ctx context.Context, sessionID string) (agentpr
 	if s.callbacks.onSessionArchived != nil {
 		s.callbacks.onSessionArchived(sessionID)
 	}
-	if sess.EffectiveEngine() == agentproto.EngineAntigravity {
-		s.cleanupAntigravitySessionRuntime(ctx, sessionID, sess.ActiveNativeThreadID())
-	} else if sess.ActiveNativeThreadID() != "" {
-		if drv, ok := s.DriverForProfile(sess.UserSelection); ok && drv != nil {
-			if obs, ok := drv.(SessionLifecycleObserver); ok {
-				obs.OnSessionArchived(ctx, sess)
-			}
+	if drv, ok := s.DriverForProfile(sess.UserSelection); ok && drv != nil {
+		if obs, ok := drv.(SessionLifecycleObserver); ok {
+			obs.OnSessionArchived(ctx, sess)
 		}
 	}
 	if s.resourceMarkers != nil {

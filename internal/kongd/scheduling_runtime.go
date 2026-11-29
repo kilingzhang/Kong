@@ -40,8 +40,9 @@ type SchedulingRuntimeOptions struct {
 	Worktrees         agentsvc.WorktreeManager
 	DisableMCPHTTP    bool
 	SkipOrphanReclaim bool
-	RemoteDialer      remote.ClientDialer
-	ClaudeProbe       agentproto.ClaudeProbeFunc
+	RemoteDialer           remote.ClientDialer
+	ClaudeProbe            agentproto.ClaudeProbeFunc
+	AntigravityConnFactory agentproto.AntigravityConnFactory
 }
 
 // SchedulingRuntime holds the concrete multi-engine scheduling modules wired onto an *agentsvc.Service.
@@ -135,7 +136,10 @@ func AttachSchedulingRuntime(svc *agentsvc.Service, opts SchedulingRuntimeOption
 	}
 	defaultDrivers := []agentsvc.ProviderDriver{
 		codex.NewDriver(codex.Options{Service: svc}),
-		antigravity.NewDriver(antigravity.Options{Service: svc}),
+		antigravity.NewDriver(antigravity.Options{
+			Service:     svc,
+			ConnFactory: opts.AntigravityConnFactory,
+		}),
 		claude.NewDriver(claude.Options{
 			Service:                 svc,
 			ProbeFunc:               opts.ClaudeProbe,

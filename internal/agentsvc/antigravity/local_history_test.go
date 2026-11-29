@@ -1,0 +1,153 @@
+//go:build !ios && !android
+
+package antigravity
+
+import (
+	"context"
+	"encoding/json"
+	"kong/internal/agentproto"
+	"kong/internal/agentsvc"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func TestParseAntigravityTranscriptRestoresInlineAttachments(t *testing.T) {
+	dir := t.TempDir()
+	transcriptPath := filepath.Join(dir, "transcript.jsonl")
+	row := map[string]any{
+		"step_index": 1,
+		"type":       "USER_INPUT",
+		"content":    "Check this screen\n\n[Image: /tmp/screen-a.png]\n[File: /tmp/design.pdf]",
+		"created_at": time.Now().UTC().Format(time.RFC3339Nano),
+	}
+	raw, _ := json.Marshal(row)
+	if err := os.WriteFile(transcriptPath, append(raw, '\n'), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	turns := parseAntigravityTranscriptJSONL(transcriptPath, "conv-1")
+	if len(turns) != 1 || len(turns[0].Items) != 1 {
+		t.Fatalf("unexpected turns: %+v", turns)
+	}
+	u := turns[0].Items[0]
+	if u.Text != "Check this screen" {
+		t.Fatalf("text = %q, want Check this screen", u.Text)
+	}
+	if len(u.Media) != 2 || u.Media[0].Kind != agentproto.MediaKindLocalImage || u.Media[0].Path != "/tmp/screen-a.png" || u.Media[1].Path != "/tmp/design.pdf" {
+		t.Fatalf("media = %+v", u.Media)
+	}
+}
+
+func TestAntigravityThreadReadDoesNotDuplicateActiveTurn(t *testing.T) {
+	for _, k := range []string{"KONG_SERVER_SOCK", "KONG_SERVER", "KONG_STATE_DIR"} {
+		t.Setenv(k, "")
+	}
+	stateDir := t.TempDir()
+	projDir := t.TempDir()
+	extAppDir := t.TempDir()
+	threadID := "33333333-4444-4555-8666-777777777777"
+
+	logDir := filepath.Join(extAppDir, "brain", threadID, ".system_generated", "logs")
+	if err := os.MkdirAll(logDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	row, _ := json.Marshal(map[string]any{
+		"step_index": 1,
+		"type":       "USER_INPUT",
+		"content":    "Investigate duplicate user bubble",
+		"created_at": time.Now().UTC().Format(time.RFC3339Nano),
+	})
+	if err := os.WriteFile(filepath.Join(logDir, "transcript.jsonl"), append(row, '\n'), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	svc, err := agentsvc.New(agentsvc.Options{StateDir: stateDir})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	drv := NewDriver(Options{Service: svc})
+	svc.RegisterDriver(drv)
+	defer func() {
+		_ = drv.Close()
+		_ = svc.Close()
+	}()
+
+	proj, _, err := svc.AddProject("ActiveAgy", projDir)
+	if err != nil {
+		t.Fatalf("AddProject: %v", err)
+	}
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
+		ProjectID: proj.ID,
+		Engine:    agentproto.EngineAntigravity,
+	})
+	if err != nil {
+		t.Fatalf("CreateSessionWithOptions: %v", err)
+	}
+	sess, _, err = svc.Store().UpdateSession(sess.ID, func(st *agentproto.Session) {
+		st.Status = "running"
+		st.BindProviderThread(agentsvc.DriverAntigravity, "antigravity:default", "", threadID, time.Now().UnixMilli())
+	})
+	if err != nil {
+		t.Fatalf("UpdateSession: %v", err)
+	}
+	svc.SaveLocalHistory(agentsvc.LocalHistoryNamespaceAntigravity, sess.ID, agentsvc.PersistedSessionHistory{
+		SessionID:          sess.ID,
+		ThreadID:           threadID,
+		ExternalAppDataDir: extAppDir,
+	})
+
+	turnID := "turn-agy-live-1"
+	p := svc.BeginTurnStart(sess.ID)
+	if p == nil {
+		t.Fatal("expected BeginTurnStart to return pending start")
+	}
+	_ = svc.FinishTurnStart(sess.ID, p, turnID)
+	if gotTurn := svc.ActiveTurnForSession(sess.ID); gotTurn != turnID {
+		t.Fatalf("ActiveTurnForSession = %q, want %q", gotTurn, turnID)
+	}
+	liveUser := agentproto.TurnItem{
+		ID:          "user-1",
+		Kind:        "user",
+		Text:        "Investigate duplicate user bubble",
+		StartedAtMs: time.Now().UnixMilli(),
+		Status:      "completed",
+	}
+	svc.EmitSessionEvent(agentproto.SessionEvent{
+		Type:      "turn_started",
+		SessionID: sess.ID,
+		ThreadID:  threadID,
+		TurnID:    turnID,
+		Status:    "running",
+	})
+	svc.EmitSessionEvent(agentproto.SessionEvent{
+		Type:      "item_completed",
+		SessionID: sess.ID,
+		ThreadID:  threadID,
+		TurnID:    turnID,
+		ItemID:    liveUser.ID,
+		Text:      liveUser.Text,
+		Status:    "user",
+		Item:      &liveUser,
+	})
+
+	hyd, err := svc.HydrateSession(context.Background(), sess.ID)
+	if err != nil {
+		t.Fatalf("HydrateSession: %v", err)
+	}
+	if len(hyd.Turns) != 1 || hyd.Turns[0].TurnID != turnID {
+		t.Fatalf("Antigravity HydrateSession got %d turns (%+v), want 1 live turn", len(hyd.Turns), hyd.Turns)
+	}
+	readRes, err := svc.ReadThreadHistory(context.Background(), sess.ID, agentsvc.ThreadReadRequest{
+		ThreadID: sess.ID,
+		View:     "messages",
+	})
+	if err != nil {
+		t.Fatalf("ReadThreadHistory: %v", err)
+	}
+	if readRes.Thread.TurnCount != 1 || len(readRes.Items) != 1 {
+		t.Fatalf("Antigravity ReadThreadHistory got %d turns / %d items (%+v), want 1 live turn", readRes.Thread.TurnCount, len(readRes.Items), readRes)
+	}
+}
+
+

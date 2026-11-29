@@ -43,12 +43,7 @@ func (s *Service) ForkSession(ctx context.Context, opts agentproto.ForkSessionOp
 		}
 	}
 	if ns, ok := s.localHistoryNamespaceForSession(sess); ok {
-		switch ns {
-		case LocalHistoryNamespaceAntigravity:
-			return s.forkAntigravitySession(ctx, sess, proj, opts)
-		default:
-			return s.ForkLocalHistorySession(ctx, sess, proj, ns, opts, s.NativeDriverForkFn(sess, proj, ns == LocalHistoryNamespaceACP, agentproto.DriverACP))
-		}
+		return s.ForkLocalHistorySession(ctx, sess, proj, ns, opts, s.NativeDriverForkFn(sess, proj, ns == LocalHistoryNamespaceACP, agentproto.DriverACP))
 	}
 	if sess.ActiveNativeThreadID() == "" {
 		effModel := strings.TrimSpace(opts.Model)
@@ -87,9 +82,6 @@ func (s *Service) RollbackSession(ctx context.Context, sessionID string, numTurn
 	if len(sess.DistinctProviderEngines()) > 1 {
 		return s.rollbackMultiEngineSession(ctx, sess, proj, numTurns)
 	}
-	if s.usesSharedAntigravityRuntime(sess) {
-		return s.rollbackAntigravitySession(ctx, sess, numTurns)
-	}
 	if drv, ok := s.DriverForProfile(sess.UserSelection); ok && drv != nil {
 		if rb, ok := drv.(SessionRollbackDriver); ok {
 			return rb.RollbackSession(ctx, sess, proj, numTurns)
@@ -116,9 +108,6 @@ func (s *Service) RevertSession(ctx context.Context, sessionID, beforeTurnID str
 	}
 	if len(sess.DistinctProviderEngines()) > 1 {
 		return s.revertMultiEngineSession(ctx, sess, proj, cleanTurn)
-	}
-	if s.usesSharedAntigravityRuntime(sess) {
-		return s.revertAntigravitySession(ctx, sess, cleanTurn)
 	}
 	if drv, ok := s.DriverForProfile(sess.UserSelection); ok && drv != nil {
 		if rb, ok := drv.(SessionRollbackDriver); ok {
@@ -234,7 +223,7 @@ func (s *Service) DeleteSession(ctx context.Context, sessionID string) (agentpro
 	for _, eng := range engines {
 		switch {
 		case eng == agentproto.EngineAntigravity:
-			s.deleteAntigravitySessionHistory(sess)
+			s.deleteLocalHistory(LocalHistoryNamespaceAntigravity, sess.ID)
 		case eng == agentproto.EngineClaude:
 			s.deleteLocalHistory(LocalHistoryNamespaceClaude, sess.ID)
 		case isNonAntigravityACPEngine(eng):
@@ -242,11 +231,10 @@ func (s *Service) DeleteSession(ctx context.Context, sessionID string) (agentpro
 				deletedACP = true
 				s.deleteLocalHistory(LocalHistoryNamespaceACP, sess.ID)
 			}
-		case eng == agentproto.EngineCodex:
-			if drv, ok := s.DriverForEngine(agentproto.EngineCodex); ok && drv != nil {
-				if obs, ok := drv.(SessionLifecycleObserver); ok {
-					obs.OnSessionDeleted(ctx, sess)
-				}
+		}
+		if drv, ok := s.DriverForEngine(eng); ok && drv != nil {
+			if obs, ok := drv.(SessionLifecycleObserver); ok {
+				obs.OnSessionDeleted(ctx, sess)
 			}
 		}
 	}

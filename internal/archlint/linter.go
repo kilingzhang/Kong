@@ -46,7 +46,8 @@ var (
 		"resources":    true,
 	}
 
-	patchFileRe = regexp.MustCompile(`(?i)(batch\d+|(?:^|_)m[1-9](?:_|\.go$)|phase\d+|^group\d+_|_fix(es)?_test\.go$|_v[2-9](?:_test)?\.go$|workaround|(?:^|_)(?:legacy|compat|shim|deprecated)(?:_|\.go$))`)
+	patchFileRe      = regexp.MustCompile(`(?i)(batch\d+|(?:^|_)m[1-9](?:_|\.go$)|phase\d+|^group\d+_|_fix(es)?_test\.go$|_v[2-9](?:_test)?\.go$|workaround|(?:^|_)(?:legacy|compat|shim|deprecated)(?:_|\.go$))`)
+	engineRootFileRe = regexp.MustCompile(`(?i)^(codex|claude|antigravity|acp|pi|fake)_.*\.go$`)
 	patchSymRe  = regexp.MustCompile(`(?:M[1-9]$|M[1-9][A-Z_]|^batch\d+|Batch\d+|^group\d+|Group\d+|Phase\d+|V[2-9]$|Compat$|Shim$|Workaround$)`)
 	twinSufRe   = regexp.MustCompile(`^(.*)(V[2-9]|M[1-9]|Legacy|Old|Compat|Shim)$`)
 
@@ -103,6 +104,11 @@ var (
 		"StartCodexBinaryUpdate":                         true,
 		"CancelCodexBinaryInstall":                       true,
 		"UninstallCodexBinary":                           true,
+		"StartAntigravityDriverTurn":                     true,
+		"SteerAntigravityDriverTurn":                     true,
+		"InterruptAntigravityDriverTurn":                 true,
+		"AntigravityBinaryStatus":                        true,
+		"UninstallAntigravityBinary":                     true,
 	}
 
 	legacyProviderRPCPrefixes = []string{
@@ -470,6 +476,18 @@ func checkOrphanInternalPkgs(internalDirs map[string]*parsedPkg, prodImporters m
 }
 
 func checkFileInvariants(pp *parsedPkg, pf *parsedFile, violations *[]Violation) {
+	if pp.relDir == "internal/agentsvc" && engineRootFileRe.MatchString(pf.baseName) {
+		prefix := strings.ToLower(strings.SplitN(pf.baseName, "_", 2)[0])
+		*violations = append(*violations, Violation{
+			File:        pf.relPath,
+			Line:        1,
+			Col:         1,
+			Code:        CodeDriverBypass,
+			Summary:     fmt.Sprintf("禁止在 internal/agentsvc/ 根目录放置引擎前缀文件 %q", pf.baseName),
+			Rule:        "具体引擎的实现、协议适配与测试必须放在 internal/agentsvc/<engine>/ 子包中，禁止回流到 internal/agentsvc/ 根目录。",
+			Remediation: fmt.Sprintf("请将 %s 迁入 internal/agentsvc/%s/ 子包并通过 ProviderDriver 接口注册。", pf.relPath, prefix),
+		})
+	}
 	if patchFileRe.MatchString(pf.baseName) {
 		candidates := pp.cleanProdList
 		if pf.isTest {

@@ -27,6 +27,11 @@ func (p binaryRemovalPlan) valid() bool {
 	return strings.TrimSpace(p.Bin) != "" || len(p.Paths) > 0
 }
 
+// Valid reports whether the removal plan targets an executable command or filesystem path.
+func (p binaryRemovalPlan) Valid() bool {
+	return p.valid()
+}
+
 func commandRemovalPlan(bin string, args []string, env []string) binaryRemovalPlan {
 	if strings.TrimSpace(bin) == "" || len(args) == 0 {
 		return binaryRemovalPlan{}
@@ -158,6 +163,25 @@ func npmRemovalPlan(npmBin, pkg, realPath string, env []string, mergedPath strin
 	}
 	args = append(args, pkg)
 	return commandRemovalPlan(npmBin, args, env)
+}
+
+func extractNodeModulePackageName(rest string) string {
+	parts := strings.Split(strings.Trim(rest, "/"), "/")
+	if len(parts) == 0 || parts[0] == "" {
+		return ""
+	}
+	if strings.HasPrefix(parts[0], "@") {
+		if len(parts) < 2 || parts[1] == "" {
+			return ""
+		}
+		return parts[0] + "/" + parts[1]
+	}
+	return parts[0]
+}
+
+// ExtractNodeModulePackageName extracts an npm package identifier from a node_modules subpath.
+func ExtractNodeModulePackageName(rest string) string {
+	return extractNodeModulePackageName(rest)
 }
 
 func nodeModulePackageNameFromPath(realPath string) string {
@@ -451,51 +475,12 @@ func (s *Service) UninstallCLIRuntime(ctx context.Context, driver string) (agent
 		}
 		return st, newBinaryOpError("remove_unavailable", "This Codex installation cannot be removed automatically.", nil)
 	case agentproto.EngineAntigravity:
-		st := s.AntigravityBinaryStatus(ctx)
-		if st.Source == agentproto.BinarySourceManaged && st.CanRemoveManaged {
-			return s.UninstallAntigravityBinary(ctx)
-		}
-		if st.CanRemove {
-			if st.ActiveSessionCount > 0 {
-				return st, newBinaryOpError("active_sessions", "Stop active Antigravity sessions before uninstalling.", nil)
+		if agyDrv, ok := s.DriverForEngine(agentproto.EngineAntigravity); ok && agyDrv != nil {
+			if bm, ok := agyDrv.(BinaryManagerProvider); ok {
+				return bm.UninstallBinary(ctx)
 			}
-			s.agy.bin.mu.Lock()
-			if s.isAgyPhaseActiveLocked() {
-				busy := s.buildAntigravityBinaryStateLocked(ctx)
-				s.agy.bin.mu.Unlock()
-				return busy, newBinaryOpError("remove_busy", "Finish or cancel the active Antigravity operation before uninstalling.", nil)
-			}
-			s.agy.bin.phase = agentproto.BinaryPhaseRemoving
-			s.agy.bin.errorKind = ""
-			s.agy.bin.errorDetail = ""
-			s.agy.bin.progressLine = st.RemoveCommand
-			s.agy.bin.mu.Unlock()
-			s.broadcastCurrentAntigravityBinaryState(ctx)
-			return s.executeResolvedRemoval(ctx, st,
-				func() { s.invalidateAllAgyProbeCache() },
-				func() agentproto.ProviderBinaryState { return s.AntigravityBinaryStatus(ctx) },
-				func() {
-					s.agy.bin.mu.Lock()
-					s.agy.bin.phase = agentproto.BinaryPhaseIdle
-					s.agy.bin.progressLine = ""
-					s.agy.bin.errorKind = ""
-					s.agy.bin.errorDetail = ""
-					s.agy.bin.mu.Unlock()
-				},
-				func(detail string) {
-					s.agy.bin.mu.Lock()
-					s.agy.bin.phase = agentproto.BinaryPhaseFailed
-					s.agy.bin.errorKind = "remove_failed"
-					s.agy.bin.errorDetail = detail
-					s.agy.bin.mu.Unlock()
-				},
-				s.maybeBroadcastAntigravityBinaryState,
-			)
 		}
-		if st.CanRemoveManaged {
-			return s.UninstallAntigravityBinary(ctx)
-		}
-		return st, newBinaryOpError("remove_unavailable", "This Antigravity installation cannot be removed automatically.", nil)
+		return agentproto.ProviderBinaryState{Driver: agentproto.EngineAntigravity}, newBinaryOpError("remove_unavailable", "Antigravity binary manager is unavailable.", nil)
 	default:
 		if !agentproto.IsExternalCLIDriver(drv) {
 			return agentproto.ProviderBinaryState{}, newBinaryOpError("unknown_driver", "Unsupported CLI runtime driver: "+driver, nil)
