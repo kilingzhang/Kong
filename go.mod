@@ -14,6 +14,9 @@ require (
 	github.com/dominicnunez/codex-sdk-go v0.0.0-20261115153820-0f80ca55be55
 	github.com/ebitengine/purego v0.11.1
 	github.com/egoist/mygo v0.10.0
+	github.com/kilingzhang/acp-sdk-go v0.0.0
+	github.com/kilingzhang/claude-sdk-go v0.0.0
+	github.com/kilingzhang/fake-agent-sdk-go v0.0.0
 	github.com/klauspost/compress v1.20.5
 	github.com/pion/interceptor v0.1.51
 	github.com/pion/rtcp v1.2.20
@@ -108,3 +111,9 @@ require (
 replace github.com/egoist/mygo => github.com/kilingzhang/mygo v0.10.1-0.20261127150320-861e81ae4129
 
 replace github.com/dominicnunez/codex-sdk-go => ./third_party/codex-sdk-go
+
+replace github.com/kilingzhang/acp-sdk-go => ./third_party/acp-sdk-go
+
+replace github.com/kilingzhang/claude-sdk-go => ./third_party/claude-sdk-go
+
+replace github.com/kilingzhang/fake-agent-sdk-go => ./third_party/fake-agent-sdk-go

@@ -1,0 +1,11 @@
+{"type":"transcript_start","provider":"acp","protocol":"acp.stdio.jsonrpc-2.0","backend":"antigravity","scenario":"session_resume_and_load_fallback"}
+{"type":"expect_outbound","frame":{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{}}}}}
+{"type":"expect_outbound","frame":{"jsonrpc":"2.0","id":2,"method":"session/load","params":{"sessionId":"acp-resume-1","cwd":"/tmp/acp-replay-session_resume_and_load_fallback","mcpServers":[]}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","id":2,"result":{"sessionId":""}}}
+{"type":"expect_outbound","frame":{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"acp-resume-1","prompt":[{"type":"text","text":"Continue"}]}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-resume-1","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"Previous question"}}}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-resume-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Resumed ok"}}}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}}
+{"type":"expect_outbound","frame":{"jsonrpc":"2.0","id":4,"method":"session/close","params":{"sessionId":"acp-resume-1"}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","id":4,"result":{}}}

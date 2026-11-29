@@ -389,6 +389,39 @@ func (s *ThreadService) CleanBackgroundTerminals(ctx context.Context, params Thr
 	return s.client.sendEmptyObjectRequest(ctx, methodThreadBackgroundTerminalsClean, params)
 }
 
+// ThreadBackgroundTerminalsTerminateParams selects a single background terminal process to terminate.
+type ThreadBackgroundTerminalsTerminateParams struct {
+	ThreadID  string `json:"threadId"`
+	ProcessID string `json:"processId"`
+}
+
+// ThreadBackgroundTerminalsTerminateResponse is the response from thread/backgroundTerminals/terminate.
+type ThreadBackgroundTerminalsTerminateResponse struct {
+	Terminated bool `json:"terminated"`
+}
+
+func (r *ThreadBackgroundTerminalsTerminateResponse) UnmarshalJSON(data []byte) error {
+	if err := validateRequiredObjectFields(data, "terminated"); err != nil {
+		return err
+	}
+	type wire ThreadBackgroundTerminalsTerminateResponse
+	var decoded wire
+	if err := jsondecode.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	*r = ThreadBackgroundTerminalsTerminateResponse(decoded)
+	return nil
+}
+
+// TerminateBackgroundTerminals terminates a running background terminal process on a thread.
+func (s *ThreadService) TerminateBackgroundTerminals(ctx context.Context, params ThreadBackgroundTerminalsTerminateParams) (ThreadBackgroundTerminalsTerminateResponse, error) {
+	var response ThreadBackgroundTerminalsTerminateResponse
+	if err := s.client.sendRequest(ctx, methodThreadBackgroundTerminalsTerminate, params, &response); err != nil {
+		return ThreadBackgroundTerminalsTerminateResponse{}, err
+	}
+	return response, nil
+}
+
 // ThreadApproveGuardianDeniedActionParams approves a guardian-denied action.
 type ThreadApproveGuardianDeniedActionParams struct {
 	Event    json.RawMessage `json:"event"`

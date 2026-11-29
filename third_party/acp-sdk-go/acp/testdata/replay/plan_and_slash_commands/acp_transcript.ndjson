@@ -1,0 +1,12 @@
+{"type":"transcript_start","provider":"acp","protocol":"acp.stdio.jsonrpc-2.0","backend":"antigravity","scenario":"plan_and_slash_commands"}
+{"type":"expect_outbound","frame":{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}}
+{"type":"expect_outbound","frame":{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/tmp/acp-replay-plan_and_slash_commands","mcpServers":[]}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","id":2,"result":{"sessionId":"acp-plan-1"}}}
+{"type":"expect_outbound","frame":{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"acp-plan-1","prompt":[{"type":"text","text":"Plan work"}]}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-plan-1","update":{"sessionUpdate":"available_commands_update","availableCommands":[{"name":"review"},{"name":"/compact"}]}}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-plan-1","update":{"sessionUpdate":"plan","entries":[{"content":"Inspect files","status":"completed"},{"content":"Write SDK","status":"in_progress"},{"content":"Old step","status":"cancelled"}]}}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-plan-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Plan ready."}}}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}}
+{"type":"expect_outbound","frame":{"jsonrpc":"2.0","id":4,"method":"session/close","params":{"sessionId":"acp-plan-1"}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","id":4,"result":{}}}

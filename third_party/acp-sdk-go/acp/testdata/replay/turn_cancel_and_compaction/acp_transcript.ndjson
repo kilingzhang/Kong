@@ -1,0 +1,13 @@
+{"type":"transcript_start","provider":"acp","protocol":"acp.stdio.jsonrpc-2.0","backend":"kimi","scenario":"turn_cancel_and_compaction"}
+{"type":"expect_outbound","frame":{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{}}}}
+{"type":"expect_outbound","frame":{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/tmp/acp-replay-turn_cancel_and_compaction","mcpServers":[]}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","id":2,"result":{"sessionId":"acp-cancel-1"}}}
+{"type":"expect_outbound","frame":{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"acp-cancel-1","prompt":[{"type":"text","text":"Compact and stream"}]}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-cancel-1","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"Compacting"}}}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-cancel-1","update":{"sessionUpdate":"usage_update","used":50000,"size":200000}}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-cancel-1","update":{"sessionUpdate":"tool_call","toolCallId":"acp-compaction:1","title":"Compact context","kind":"compaction","status":"completed"}}}}
+{"type":"expect_outbound","frame":{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"acp-cancel-1"}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","id":3,"result":{"stopReason":"cancelled"}}}
+{"type":"expect_outbound","frame":{"jsonrpc":"2.0","id":4,"method":"session/close","params":{"sessionId":"acp-cancel-1"}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","id":4,"result":{}}}

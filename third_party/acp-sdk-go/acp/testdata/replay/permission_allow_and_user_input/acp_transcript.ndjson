@@ -1,0 +1,14 @@
+{"type":"transcript_start","provider":"acp","protocol":"acp.stdio.jsonrpc-2.0","backend":"grok","scenario":"permission_allow_and_user_input"}
+{"type":"expect_outbound","frame":{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{}}}}
+{"type":"expect_outbound","frame":{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/tmp/acp-replay-permission_allow_and_user_input","mcpServers":[]}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","id":2,"result":{"sessionId":"acp-perm-1"}}}
+{"type":"expect_outbound","frame":{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"acp-perm-1","prompt":[{"type":"text","text":"Ask and write"}]}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","id":901,"method":"session/request_permission","params":{"sessionId":"acp-perm-1","toolCall":{"toolCallId":"tc-perm-1","title":"Bash","kind":"execute","rawInput":{"command":"ls -la"}},"options":[{"optionId":"opt-once","name":"Allow once","kind":"allow_once"},{"optionId":"opt-deny","name":"Deny","kind":"reject_once"}]}}}
+{"type":"expect_outbound","frame":{"jsonrpc":"2.0","id":901,"result":{"outcome":{"outcome":"selected","optionId":"opt-once"}}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","id":902,"method":"session/request_permission","params":{"sessionId":"acp-perm-1","toolCall":{"toolCallId":"tc-ask-1","title":"AskUserQuestion","kind":"user_input"},"options":[{"optionId":"opt-answer","name":"Submit","kind":"allow_once"}]}}}
+{"type":"expect_outbound","frame":{"jsonrpc":"2.0","id":902,"result":{"_meta":{"answers":{"target":["staging"]}},"outcome":{"outcome":"selected","optionId":"opt-answer"}}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-perm-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Proceeding with staging."}}}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}}
+{"type":"expect_outbound","frame":{"jsonrpc":"2.0","id":4,"method":"session/close","params":{"sessionId":"acp-perm-1"}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","id":4,"result":{}}}

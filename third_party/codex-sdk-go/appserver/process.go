@@ -120,6 +120,37 @@ func NewProcessFromClient(client *Client) *Process {
 	}
 }
 
+// NewProcessFromTransport wraps an existing StdioTransport in a Process without
+// spawning a child OS process. Initialize sends both the initialize request and
+// the initialized notification, and Close shuts down the transport.
+func NewProcessFromTransport(transport *codextransport.StdioTransport, initParams *InitializeParams, clientOpts ...ClientOption) (*Process, error) {
+	if transport == nil {
+		return nil, errors.New("app-server transport must not be nil")
+	}
+	resolvedInit := defaultInitializeParams()
+	if initParams != nil {
+		var err error
+		resolvedInit, err = cloneInitializeParams(*initParams)
+		if err != nil {
+			return nil, fmt.Errorf("initialize params: %w", err)
+		}
+	}
+	done := make(chan struct{})
+	close(done)
+	return &Process{
+		Client:           NewClient(transport, clientOpts...),
+		transport:        transport,
+		initializeParams: resolvedInit,
+		waitDone:         done,
+	}, nil
+}
+
+// OwnsTransport reports whether the Process owns a StdioTransport (either spawned or wrapped)
+// capable of sending the client `initialized` notification during Initialize.
+func (p *Process) OwnsTransport() bool {
+	return p != nil && p.transport != nil
+}
+
 var commonChildEnvKeys = []string{
 	"HOME",
 	"LANG",

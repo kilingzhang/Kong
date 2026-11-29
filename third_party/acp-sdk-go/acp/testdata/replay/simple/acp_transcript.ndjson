@@ -1,0 +1,11 @@
+{"type":"transcript_start","provider":"acp","protocol":"acp.stdio.jsonrpc-2.0","backend":"kimi","scenario":"simple"}
+{"type":"expect_outbound","frame":{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false,"elicitation":{"form":{},"url":{}}},"clientInfo":{"name":"kong","title":"Kong","version":"0.2.12"}}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentInfo":{"name":"kimi-acp","version":"1.0.0"},"agentCapabilities":{"loadSession":true}}}}
+{"type":"expect_outbound","frame":{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/tmp/acp-replay-simple","mcpServers":[]}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","id":2,"result":{"sessionId":"acp-simple-1"}}}
+{"type":"expect_outbound","frame":{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"acp-simple-1","prompt":[{"type":"text","text":"Reply ok"}]}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-simple-1","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"Checking request."}}}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-simple-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ok"}}}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn","usage":{"inputTokens":120,"outputTokens":14,"totalTokens":134}}}}
+{"type":"expect_outbound","frame":{"jsonrpc":"2.0","id":4,"method":"session/close","params":{"sessionId":"acp-simple-1"}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","id":4,"result":{}}}

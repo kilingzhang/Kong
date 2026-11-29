@@ -1,0 +1,287 @@
+package protocol
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+	"unicode/utf8"
+)
+
+func TestGenerateUUIDv4Format(t *testing.T) {
+	u1 := GenerateUUIDv4()
+	u2 := GenerateUUIDv4()
+	if len(u1) != 36 || u1 == u2 {
+		t.Fatalf("unexpected uuids: %q %q", u1, u2)
+	}
+	if u1[14] != '4' {
+		t.Fatalf("expected version 4 marker, got %q", u1)
+	}
+}
+
+func TestWritesUpdatesAsThinking(t *testing.T) {
+	cases := map[string]bool{
+		"claude-sonnet-4-6":      false,
+		"claude-opus-4-7":        false,
+		"claude-sonnet-5-0":      false,
+		"claude-sonnet-5-1":      true,
+		"claude-opus-5-2[1m]":    true,
+		"claude-haiku-6-0":       true,
+		"custom-gateway-unknown": false,
+	}
+	for model, want := range cases {
+		if got := WritesUpdatesAsThinking(model); got != want {
+			t.Fatalf("WritesUpdatesAsThinking(%q) = %v, want %v", model, got, want)
+		}
+	}
+}
+
+func TestIsSleepTimerCommand(t *testing.T) {
+	for _, cmd := range []string{"sleep 5", "sleep 2.5m", "start-sleep -Seconds 10", "timeout 30", "timeout /t 10"} {
+		if !IsSleepTimerCommand(cmd) {
+			t.Fatalf("expected %q to be detected as sleep command", cmd)
+		}
+	}
+	for _, cmd := range []string{"", "sleep 5 && echo hi", "sleep foo", "echo sleep 5", "sleep 1 2"} {
+		if IsSleepTimerCommand(cmd) {
+			t.Fatalf("expected %q NOT to be detected as pure sleep command", cmd)
+		}
+	}
+}
+
+func TestExtractContextTokensPrefersLastMessageIteration(t *testing.T) {
+	iters := []UsageIteration{
+		{Type: "message", InputTokens: 100, CacheCreationInputTokens: 20, CacheReadInputTokens: 30, OutputTokens: 10},
+		{Type: "advisor_message", InputTokens: 999, OutputTokens: 50},
+		{Type: "message", InputTokens: 200, CacheCreationInputTokens: 50, CacheReadInputTokens: 40, OutputTokens: 25},
+	}
+	ctxTok, cachedTok, outTok := ExtractContextTokens(iters, 1, 2, 3, 4)
+	if ctxTok != 290 || cachedTok != 40 || outTok != 25 {
+		t.Fatalf("got (%d, %d, %d), want (290, 40, 25)", ctxTok, cachedTok, outTok)
+	}
+	if !HasMessageIteration(iters) {
+		t.Fatal("expected HasMessageIteration true")
+	}
+
+	ctxTok2, cachedTok2, outTok2 := ExtractContextTokens([]UsageIteration{{Type: "advisor_message", InputTokens: 10}}, 10, 5, 2, 7)
+	if ctxTok2 != 17 || cachedTok2 != 2 || outTok2 != 7 {
+		t.Fatalf("fallback got (%d, %d, %d), want (17, 2, 7)", ctxTok2, cachedTok2, outTok2)
+	}
+}
+
+func TestPermissionHelpersAndAskUserQuestions(t *testing.T) {
+	if !IsDangerousRemovalDecisionReason("\x1b[31mDangerous rm detected\x1b[0m") {
+		t.Fatal("expected ANSI-wrapped dangerous rm reason to match")
+	}
+	if got := ParseExitPlanMode(json.RawMessage(`{"plan":"  # Step 1  "}`)); got != "# Step 1" {
+		t.Fatalf("ParseExitPlanMode = %q", got)
+	}
+
+	resp := BuildPermissionResponse("Bash", "toolu_1", map[string]any{"command": "ls"}, []map[string]any{
+		{"type": "setMode", "mode": "acceptEdits"},
+		{"type": "addRules", "rules": []map[string]any{{"toolName": "Bash"}}},
+	}, PermissionDecision{
+		Action: "acceptForSession",
+	})
+	if resp["behavior"] != "allow" || resp["decisionClassification"] != "user_permanent" {
+		t.Fatalf("unexpected allow response: %#v", resp)
+	}
+	if ups := ToSessionPermissionUpdatesFiltered("Bash", []map[string]any{{"type": "setMode"}}, true); len(ups) != 1 || ups[0]["type"] != "addRules" {
+		t.Fatalf("expected filtered fallback addRules, got %#v", ups)
+	}
+
+	qs := ParseAskUserQuestions(json.RawMessage(`{"questions":[{"question":"Pick target?","options":[{"label":"macOS","preview":"arm64"}]}]}`))
+	if len(qs) != 1 || qs[0].ID != "Pick target?" || qs[0].Header != "Question 1" || qs[0].Options[0].Preview != "arm64" {
+		t.Fatalf("unexpected parsed questions: %#v", qs)
+	}
+}
+
+func TestDetectGitPushRepoHooks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX execute bit test")
+	}
+	dir := t.TempDir()
+	hooksDir := filepath.Join(dir, ".git", "hooks")
+	if err := os.MkdirAll(hooksDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	hook := filepath.Join(hooksDir, "pre-push")
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := DetectGitPushRepoHooks(dir, "git push origin main"); len(got) != 1 || got[0] != "pre-push" {
+		t.Fatalf("DetectGitPushRepoHooks = %#v, want [pre-push]", got)
+	}
+	if got := DetectGitPushRepoHooks(dir, "git push --no-verify origin main"); len(got) != 0 {
+		t.Fatalf("expected --no-verify to return no hooks, got %#v", got)
+	}
+}
+
+func TestLedgerDeltaAndFormatTurnErrorDetailed(t *testing.T) {
+	l1, wins := ParseModelLedger(json.RawMessage(`{"claude-opus-4-7":{"inputTokens":10,"cacheReadInputTokens":5,"cacheCreationInputTokens":2,"outputTokens":8,"contextWindow":200000}}`))
+	l2, _ := ParseModelLedger(json.RawMessage(`{"claude-opus-4-7":{"inputTokens":20,"cacheReadInputTokens":10,"cacheCreationInputTokens":2,"outputTokens":15,"contextWindow":200000}}`))
+	if wins["claude-opus-4-7"] != 200000 {
+		t.Fatalf("expected contextWindow 200000, got %#v", wins)
+	}
+	if d := ComputeLedgerDelta(nil, l1); d != nil {
+		t.Fatal("expected nil delta when prev is nil")
+	}
+	d := ComputeLedgerDelta(l1, l2)
+	if d == nil || d.InputTokens != 15 || d.OutputTokens != 7 {
+		t.Fatalf("unexpected delta: %#v", d)
+	}
+
+	longCJK := strings.Repeat("中", 600)
+	_, msg, _ := FormatTurnErrorDetailed("error", longCJK, nil, "api_error", 403, time.Now())
+	if !utf8.ValidString(msg) || len([]rune(msg)) != 500 {
+		t.Fatalf("expected valid 500-rune UTF-8 string, valid=%v len=%d", utf8.ValidString(msg), len([]rune(msg)))
+	}
+
+	now := time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
+	raw429 := "API Error: Request rejected (429) · All credentials for model claude-sonnet: (reset after 1s) outer (reset after 1m)"
+	status, _, resetAt := FormatTurnErrorDetailed("error", raw429, nil, "api_error", 429, now)
+	if status != "failed" || resetAt != "2026-11-27T10:01:00Z" {
+		t.Fatalf("status=%q resetAt=%q, want failed / +1m", status, resetAt)
+	}
+}
+
+func TestDecodeFrameAllTypesAndSubtypes(t *testing.T) {
+	lines := []string{
+		`{"type":"control_request","request_id":"req-1","request":{"subtype":"can_use_tool"}}`,
+		`{"type":"control_cancel_request","request_id":"req-1"}`,
+		`{"type":"control_response","response":{"request_id":"req-2","subtype":"success","response":{}}}`,
+		`{"type":"command_lifecycle","command_uuid":"cmd-1","state":"started","session_id":"s1"}`,
+		`{"type":"conversation_reset","session_id":"s1"}`,
+		`{"type":"system","subtype":"init","session_id":"s1","model":"claude-sonnet-4-6"}`,
+		`{"type":"system","subtype":"status","status":"requesting","permissionMode":"default"}`,
+		`{"type":"system","subtype":"session_title_changed","title":"Renamed"}`,
+		`{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"t1"}]}`,
+		`{"type":"system","subtype":"model_refusal_fallback","message":"fallback notice"}`,
+		`{"type":"system","subtype":"ui_panes","focus_pane_id":"pane-1"}`,
+		`{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"auto","pre_tokens":12000}}`,
+		`{"type":"system","subtype":"task_started","task_id":"t1","tool_use_id":"toolu_1"}`,
+		`{"type":"system","subtype":"task_progress","task_id":"t1","usage":{"tool_uses":2,"total_tokens":50}}`,
+		`{"type":"system","subtype":"task_notification","task_id":"t1","status":"completed"}`,
+		`{"type":"system","subtype":"task_updated","task_id":"t1","patch":{"status":"completed"}}`,
+		`{"type":"system","subtype":"api_retry","attempt":1,"max_attempts":3,"retry_delay_ms":500}`,
+		`{"type":"system","subtype":"hook_started","hook_id":"h1","hook_name":"pre-tool"}`,
+		`{"type":"system","subtype":"commands_changed","commands":[{"name":"/plan"}]}`,
+		`{"type":"system","subtype":"thinking_tokens","estimated_tokens":42,"estimated_tokens_delta":12}`,
+		`{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","utilization":0.9}}`,
+		`{"type":"prompt_suggestion","suggestion":"Run go test"}`,
+		`{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"hi"}}}`,
+		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"hi"}]}}`,
+		`{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"ok"}]}}`,
+		`{"type":"result","subtype":"success","uuid":"res-1","session_id":"s1","user_message_uuid":"u-1","result":"done"}`,
+	}
+
+	for _, line := range lines {
+		ev, err := DecodeFrame([]byte(line))
+		if err != nil {
+			t.Fatalf("DecodeFrame(%s): %v", line, err)
+		}
+		switch ev.(type) {
+		case UnknownFrameEvent, UnknownSystemEvent:
+			t.Fatalf("unexpected unknown event %T for %s", ev, line)
+		}
+		if res, ok := ev.(ResultEvent); ok {
+			if !res.Frame.HasEchoedUUID() || res.Frame.UUID != "res-1" {
+				t.Fatalf("unexpected ResultEvent frame: %+v", res.Frame)
+			}
+		}
+	}
+}
+
+func TestToolsDialogsWorkflowBudgetSkillsAndSidecars(t *testing.T) {
+	changes := ExtractToolFileChanges("Edit", json.RawMessage(`{"file_path":"a.go","old_string":"a\nb","new_string":"a\nc\nd"}`))
+	if len(changes) != 1 || changes[0].Additions != 3 || changes[0].Deletions != 2 {
+		t.Fatalf("ExtractToolFileChanges = %+v", changes)
+	}
+	adds, dels := CountUnifiedDiffLines("--- a\n+++ b\n-old\n+new1\n+new2\n")
+	if adds != 2 || dels != 1 {
+		t.Fatalf("CountUnifiedDiffLines = (%d, %d)", adds, dels)
+	}
+	if md := ExtractTodosMarkdown(json.RawMessage(`{"todos":[{"content":"ship","status":"completed"}]}`)); !strings.Contains(md, "- [x] ship") {
+		t.Fatalf("ExtractTodosMarkdown = %q", md)
+	}
+
+	var checklist TaskChecklistState
+	md1 := checklist.Apply("taskcreate", json.RawMessage(`{"subject":"Build SDK"}`), json.RawMessage(`{"task":{"id":"1","subject":"Build SDK","status":"pending"}}`))
+	md2 := checklist.Apply("taskupdate", json.RawMessage(`{"taskId":"1","status":"completed"}`), nil)
+	if !strings.Contains(md1, "- [ ] Build SDK") || !strings.Contains(md2, "- [x] Build SDK") {
+		t.Fatalf("unexpected checklist progression:\n%s\n%s", md1, md2)
+	}
+	if !IsExternalMCPAuthCandidate("local-fs", "") || IsExternalMCPAuthCandidate("claude.ai Notion", "") || IsExternalMCPAuthCandidate("notion", "claudeai") {
+		t.Fatal("unexpected IsExternalMCPAuthCandidate result")
+	}
+
+	schema := StripSchemaDefaults(map[string]any{
+		"properties": map[string]any{
+			"count":   map[string]any{"type": "integer", "default": 3},
+			"default": map[string]any{"type": "boolean"},
+		},
+	})
+	form := BuildMCPElicitationFormContent(schema, map[string][]string{
+		"count":   {"7"},
+		"default": {"true"},
+	})
+	if form["count"] != int64(7) || form["default"] != true {
+		t.Fatalf("BuildMCPElicitationFormContent = %#v", form)
+	}
+	dlg := UserDialogRequest{
+		DialogKind: "resume_return",
+		Payload:    &UserDialogPayload{SessionAgeMinutes: 75, EstimatedTokens: 12345},
+	}
+	if q := dlg.FormatResumeReturnQuestion(); !strings.Contains(q, "1h 15m") || !strings.Contains(q, "12,345") {
+		t.Fatalf("FormatResumeReturnQuestion = %q", q)
+	}
+
+	pIdx := 0
+	aIdx := 0
+	wf := MergeWorkflowProgress(nil, "build-pipeline", &WorkflowRunHandles{RunID: "run-1"}, []WorkflowProgressEntry{
+		{Type: "workflow_phase", Index: &pIdx, Title: "Phase 1"},
+		{Type: "workflow_agent", Index: &aIdx, PhaseIndex: &pIdx, Label: "worker-1", State: "running", Attempt: 1},
+	}, &TaskUsage{TotalTokens: 100, ToolUses: 2, DurationMs: 500})
+	if wf == nil || wf.RunHandles.RunID != "run-1" || len(wf.Phases) != 1 || len(wf.Agents) != 1 || wf.TotalTokens != 100 {
+		t.Fatalf("unexpected workflow state: %+v", wf)
+	}
+
+	b := NewAttachmentBudget()
+	if !b.ReservePDF("turn-1", 10, 1024) {
+		t.Fatal("ReservePDF failed unexpectedly")
+	}
+	b.Commit("turn-1")
+	b.BeginCompaction()
+	b.OnFullCompaction()
+	if snap := b.Snapshot(); snap.UsedPages != 0 || snap.UsedBytes != 0 {
+		t.Fatalf("expected budget reset after compaction, got %+v", snap)
+	}
+
+	disp := PlanSkillDispatch("fix bug $deploy prod", map[string]SkillTarget{
+		"deploy": {Path: "/skills/deploy/SKILL.md", CommandName: "deploy"},
+	})
+	if disp == nil || disp.LeadingText != "fix bug" || disp.CommandText != "/deploy prod" {
+		t.Fatalf("PlanSkillDispatch = %+v", disp)
+	}
+
+	nbPath := filepath.Join(t.TempDir(), "sample.ipynb")
+	nbJSON := `{"cells":[{"cell_type":"markdown","source":["# Title\n"]},{"cell_type":"code","source":["print(1)"]}]}`
+	if err := os.WriteFile(nbPath, []byte(nbJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sidecar := ExtractDocumentTextSidecar(nbPath)
+	if sidecar == "" {
+		t.Fatal("expected non-empty ExtractDocumentTextSidecar path")
+	}
+	defer func() { _ = os.Remove(sidecar) }()
+	sidecarRaw, err := os.ReadFile(sidecar)
+	if err != nil {
+		t.Fatalf("read sidecar %s: %v", sidecar, err)
+	}
+	if !strings.Contains(string(sidecarRaw), "# Title") || !strings.Contains(string(sidecarRaw), "print(1)") {
+		t.Fatalf("sidecar content = %q", string(sidecarRaw))
+	}
+}

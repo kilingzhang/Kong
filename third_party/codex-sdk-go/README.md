@@ -32,6 +32,7 @@ required. CI reads the Go version from `go.mod`.
 | `appserver/protocol` | Typed JSON-RPC requests, responses, notifications, approval handlers, and schema coverage | `codex-rs/app-server-protocol` |
 | `appserver/transport` | Newline-delimited JSON-RPC stdio transport and notification ordering | `codex-rs/app-server-transport/src/transport` |
 | `appserver` | `codex app-server --listen stdio://` process startup, client lifecycle, single-turn `Run`, streamed turns, and persistent conversations | `codex-rs/app-server`, `codex-rs/app-server-client` |
+| `appserver/replay` | Offline NDJSON transcript parser, workspace redactor, in-memory stdio replay peer, and deterministic scenario runner | Kong / T3 Code fixtures |
 | `login` | Codex OAuth authorization-code flow with PKCE and local/manual callback handling | `codex-rs/login` |
 | `login/auth` | Credential storage, JWT claim extraction, redaction, and `chatgptAuthTokens` payload helpers | `codex-rs/login`, `codex-rs/app-server-protocol` |
 
@@ -148,6 +149,16 @@ func runCodex(ctx context.Context) error {
 
 Use `RunStreamed` for range-over-func streaming events, or `StartConversation` when you need a persistent thread across multiple turns.
 
+## Offline Protocol Replay
+
+Real recorded `codex app-server` sessions live under `appserver/testdata/replay/<scenario>/codex_transcript.ndjson` (28 scenarios covering streaming deltas, approvals, user input questions, proposed plans, todo updates, subagents, thread resume/fork/rollback, interrupts, model rerouting, and web search).
+
+The stdlib-only `appserver/replay` package parses and redacts these NDJSON transcripts (`replay.LoadTranscript`, `replay.RedactTranscript`), runs an in-memory stdio peer (`replay.NewSegmentPeer`) backing an `appserver.Process` and `protocol.Client`, and drives full multi-segment scenarios deterministically (`replay.ReplayTranscript`) without spawning a real `codex` binary:
+
+```bash
+GOWORK=off go test -v -count=1 ./appserver/...
+```
+
 ## Codex OAuth
 
 Use `login` and `login/auth` to obtain ChatGPT/Codex subscription-backed tokens and pass them to the app-server as `chatgptAuthTokens`.
@@ -261,7 +272,7 @@ JSON-RPC 2.0 over a pluggable transport layer. The protocol is bidirectional:
 Services: `client.Thread`, `client.Turn`, `client.Account`, `client.Config`, `client.Model`, `client.Skills`, `client.Apps`, `client.Mcp`, `client.Command`, `client.Review`, `client.Feedback`, `client.ExternalAgent`, `client.Experimental`, `client.System`
 
 Runtime helpers import the protocol package instead of redefining schema-owned
-types, so `appserver/protocol/schema/json/` remains the source of truth for the app-server contract.
+types, so `appserver/protocol/schema/json/` remains the canonical definition for the app-server contract.
 
 Process helpers reject relative binary paths. Pass credentials through supported environment variables or `login/auth` payloads instead of command-line arguments.
 

@@ -1,0 +1,19 @@
+{"type":"transcript_start","provider":"acp","protocol":"acp.stdio.jsonrpc-2.0","backend":"kimi","scenario":"hot_switch_model_and_config"}
+{"type":"expect_outbound","frame":{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{}}}}
+{"type":"expect_outbound","frame":{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/tmp/acp-replay-hot_switch_model_and_config","mcpServers":[]}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","id":2,"result":{"sessionId":"acp-cfg-1","models":{"currentModelId":"kimi-k2","availableModels":[{"modelId":"kimi-k2","name":"Kimi K2"},{"modelId":"kimi-k2-thinking","name":"Kimi K2 Thinking"}]},"configOptions":[{"id":"thought_level","name":"Reasoning Effort","category":"thought_level","type":"select","currentValue":"medium","options":[{"value":"low","name":"Low"},{"value":"medium","name":"Medium"},{"value":"high","name":"High"}]}],"modes":{"currentModeId":"default","availableModes":[{"id":"default","name":"Default"},{"id":"yolo","name":"Full Access"}]}}}}
+{"type":"expect_outbound","frame":{"jsonrpc":"2.0","id":3,"method":"session/set_mode","params":{"sessionId":"acp-cfg-1","modeId":"yolo"}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","id":3,"result":{}}}
+{"type":"expect_outbound","frame":{"jsonrpc":"2.0","id":4,"method":"session/set_model","params":{"sessionId":"acp-cfg-1","modelId":"kimi-k2-thinking"}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","id":4,"result":{"configOptions":[{"id":"thought_level","category":"thought_level","type":"select","currentValue":"medium"}]}}}
+{"type":"expect_outbound","frame":{"jsonrpc":"2.0","id":5,"method":"session/set_config_option","params":{"sessionId":"acp-cfg-1","configId":"thought_level","value":"high"}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","id":5,"result":{"configOptions":[{"id":"thought_level","category":"thought_level","type":"select","currentValue":"high"}]}}}
+{"type":"expect_outbound","frame":{"jsonrpc":"2.0","id":6,"method":"session/prompt","params":{"sessionId":"acp-cfg-1","prompt":[{"type":"text","text":"Solve deeply"}]}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-cfg-1","update":{"sessionUpdate":"current_mode_update","currentModeId":"yolo"}}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-cfg-1","update":{"sessionUpdate":"config_option_update","configOptions":[{"id":"thought_level","category":"thought_level","type":"select","currentValue":"high"}]}}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-cfg-1","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"Deep check."}}}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-cfg-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Done."}}}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","id":6,"result":{"stopReason":"end_turn"}}}
+{"type":"expect_outbound","frame":{"jsonrpc":"2.0","id":7,"method":"session/close","params":{"sessionId":"acp-cfg-1"}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","id":7,"result":{}}}

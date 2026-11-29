@@ -1,0 +1,14 @@
+{"type":"transcript_start","provider":"acp","protocol":"acp.stdio.jsonrpc-2.0","backend":"opencode","scenario":"tool_call_command_and_file"}
+{"type":"expect_outbound","frame":{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}}
+{"type":"expect_outbound","frame":{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/tmp/acp-replay-tool_call_command_and_file","mcpServers":[]}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","id":2,"result":{"sessionId":"acp-tools-1"}}}
+{"type":"expect_outbound","frame":{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"acp-tools-1","prompt":[{"type":"text","text":"Run tests and update README"}]}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-tools-1","update":{"sessionUpdate":"tool_call","toolCallId":"tc-exec-1","title":"Run go test","kind":"execute","status":"in_progress","rawInput":{"command":"go test ./..."}}}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-tools-1","update":{"sessionUpdate":"tool_call_update","toolCallId":"tc-exec-1","status":"failed","rawOutput":{"exitCode":2,"stderr":"FAIL pkg/foo"}}}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-tools-1","update":{"sessionUpdate":"tool_call","toolCallId":"tc-edit-1","title":"Edit README.md","kind":"edit","status":"in_progress","locations":[{"path":"/tmp/acp-replay-tool_call_command_and_file/README.md","line":10}]}}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-tools-1","update":{"sessionUpdate":"tool_call_update","toolCallId":"tc-edit-1","status":"completed","rawOutput":{"text":"Updated README.md"}}}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-tools-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Checked tests and edited README."}}}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn","usage":{"inputTokens":250,"cachedReadTokens":50,"outputTokens":40,"thoughtTokens":12,"totalTokens":340}}}}
+{"type":"expect_outbound","frame":{"jsonrpc":"2.0","id":4,"method":"session/close","params":{"sessionId":"acp-tools-1"}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","id":4,"result":{}}}

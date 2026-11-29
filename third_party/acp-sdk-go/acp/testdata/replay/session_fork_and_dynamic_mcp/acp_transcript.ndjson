@@ -1,0 +1,14 @@
+{"type":"transcript_start","provider":"acp","protocol":"acp.stdio.jsonrpc-2.0","backend":"cursor","scenario":"session_fork_and_dynamic_mcp"}
+{"type":"expect_outbound","frame":{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"mcpCapabilities":{"http":true},"sessionCapabilities":{"fork":{}}}}}}
+{"type":"expect_outbound","frame":{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/tmp/acp-replay-session_fork_and_dynamic_mcp","mcpServers":[]}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","id":2,"result":{"sessionId":"acp-base-1"}}}
+{"type":"expect_outbound","frame":{"jsonrpc":"2.0","id":3,"method":"session/set_mcp_servers","params":{"sessionId":"acp-base-1","mcpServers":[{"type":"http","name":"kong","url":"http://127.0.0.1:45555/mcp","headers":[{"name":"Authorization","value":"Bearer REDACT_TOKEN"}]}]}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","id":3,"result":{}}}
+{"type":"expect_outbound","frame":{"jsonrpc":"2.0","id":4,"method":"session/prompt","params":{"sessionId":"acp-base-1","prompt":[{"type":"text","text":"Inspect"}]}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-base-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Inspected"}}}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}}
+{"type":"expect_outbound","frame":{"jsonrpc":"2.0","id":5,"method":"session/fork","params":{"sessionId":"acp-base-1","cwd":"/tmp/acp-replay-session_fork_and_dynamic_mcp","mcpServers":[{"type":"http","name":"kong","url":"http://127.0.0.1:45555/mcp","headers":[{"name":"Authorization","value":"Bearer REDACT_TOKEN"}]}]}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","id":5,"result":{"sessionId":"acp-fork-2"}}}
+{"type":"expect_outbound","frame":{"jsonrpc":"2.0","id":6,"method":"session/close","params":{"sessionId":"acp-base-1"}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","id":6,"result":{}}}

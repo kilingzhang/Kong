@@ -1,0 +1,12 @@
+{"type":"transcript_start","provider":"acp","protocol":"acp.stdio.jsonrpc-2.0","backend":"cursor","scenario":"elicitation_form"}
+{"type":"expect_outbound","frame":{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{}}}}
+{"type":"expect_outbound","frame":{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/tmp/acp-replay-elicitation_form","mcpServers":[]}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","id":2,"result":{"sessionId":"acp-el-1"}}}
+{"type":"expect_outbound","frame":{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"acp-el-1","prompt":[{"type":"text","text":"Deploy app"}]}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","id":903,"method":"elicitation/create","params":{"sessionId":"acp-el-1","elicitationId":"el-env","message":"Pick deployment target","requestedSchema":{"properties":{"env":{"title":"Environment","description":"Target cluster","enum":["staging","prod"]}}}}}}
+{"type":"expect_outbound","frame":{"jsonrpc":"2.0","id":903,"result":{"action":"accept","content":{"env":"staging"}}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-el-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Deployed to staging."}}}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}}
+{"type":"expect_outbound","frame":{"jsonrpc":"2.0","id":4,"method":"session/close","params":{"sessionId":"acp-el-1"}}}
+{"type":"emit_inbound","frame":{"jsonrpc":"2.0","id":4,"result":{}}}
