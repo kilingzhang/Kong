@@ -1,0 +1,398 @@
+package main
+
+import (
+	"encoding/json"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"kong/internal/agentsvc"
+	"kong/internal/client/gateway"
+	"kong/internal/kongrpc"
+	"kong/internal/testpreview"
+)
+
+func textsContainSubstr(texts []string, sub string) bool {
+	for _, txt := range texts {
+		if strings.Contains(txt, sub) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestDevicesPresenceRemoteHostCardsCalmStatesAndRetryCTA(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	t.Setenv("KONG_STATE_DIR", t.TempDir())
+
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.prefs.Interface.Motion = int(motionOff)
+	a.motion = int(motionOff)
+
+	now := time.Now()
+	stoppedRec := kongrpc.HostRecord{ID: "h-stopped", Label: "mac-studio", Endpoints: []string{"https://studio.ts.test"}}
+	sleepingRec := kongrpc.HostRecord{ID: "h-sleeping", Label: "macbook-air", Endpoints: []string{"https://air.ts.test"}}
+	restartingRec := kongrpc.HostRecord{ID: "h-restarting", Label: "mac-mini", Endpoints: []string{"https://mini.ts.test"}}
+	offlineRec := kongrpc.HostRecord{ID: "h-offline", Label: "workstation", Endpoints: []string{"https://ws.ts.test"}}
+	authRec := kongrpc.HostRecord{
+		ID:         "h-auth",
+		Label:      "locked-mac",
+		Endpoints:  []string{"https://locked.ts.test"},
+		AuthFailed: true,
+		AuthError:  "HTTP 401 unauthorized",
+	}
+
+	a.gw.mu.Lock()
+	a.gw.hosts = []kongrpc.HostRecord{stoppedRec, sleepingRec, restartingRec, offlineRec, authRec}
+	a.gw.nodes["h-stopped"] = &meshNodeState{serverConnState: serverConnState{
+		record: stoppedRec,
+		presence: hostPresenceView{
+			state:      kongrpc.NodePresenceStopped,
+			lastSeenMs: now.Add(-15 * time.Minute).UnixMilli(),
+			dormant:    true,
+		},
+		lastErr: "unexpected EOF",
+	}}
+	a.gw.nodes["h-sleeping"] = &meshNodeState{serverConnState: serverConnState{
+		record: sleepingRec,
+		presence: hostPresenceView{
+			state:      kongrpc.NodePresenceSleeping,
+			lastSeenMs: now.Add(-2 * time.Hour).UnixMilli(),
+			dormant:    true,
+		},
+		lastErr: "connection reset",
+	}}
+	a.gw.nodes["h-restarting"] = &meshNodeState{serverConnState: serverConnState{
+		record:   restartingRec,
+		presence: hostPresenceView{state: kongrpc.NodePresenceRestarting},
+	}}
+	a.gw.nodes["h-offline"] = &meshNodeState{serverConnState: serverConnState{
+		record: offlineRec,
+		presence: hostPresenceView{
+			state:      kongrpc.NodePresenceOffline,
+			lastSeenMs: now.Add(-20 * time.Minute).UnixMilli(),
+			dormant:    true,
+		},
+		lastErr: "dial tcp 10.0.0.5:8421: i/o timeout",
+	}}
+	a.gw.nodes["h-auth"] = &meshNodeState{serverConnState: serverConnState{
+		record:     authRec,
+		authFailed: true,
+		authErr:    "HTTP 401 unauthorized",
+		lastErr:    "HTTP 401 unauthorized",
+	}}
+	a.gw.mu.Unlock()
+
+	view := func(c *ui.Context) {
+		p := uiColors(c.Theme().Dark)
+		_, _, card, _, _, _, _, _ := settingsSurfacesFor(c.Theme())
+		ui.Column(c).Fill().Background(p.Canvas).Padding(18, 16).Children(func() {
+			a.remoteHostsSettings(c, p, card)
+		})
+	}
+	tt := testpreview.NewTester(t, view, 900, 980)
+	tt.Frame()
+
+	verifyTheme := func(dark bool, snapName string) {
+		tt.SetDark(dark)
+		tt.Frame()
+		texts := tt.Texts()
+		for _, want := range []string{
+			"Stopped · Last seen 15m ago",
+			"Sleeping · Last seen 2h ago",
+			"Restarting…",
+			"Offline · Last seen 20m ago",
+			"HTTP 401 unauthorized",
+		} {
+			if !textsContainSubstr(texts, want) {
+				t.Fatalf("dark=%v missing %q in %v", dark, want, texts)
+			}
+		}
+		for _, noisy := range []string{"unexpected EOF", "connection reset", "i/o timeout"} {
+			if textsContainSubstr(texts, noisy) {
+				t.Fatalf("dark=%v normal offline host leaked noisy error %q in %v", dark, noisy, texts)
+			}
+		}
+		if _, ok := tt.AccessByRole(ui.RoleButton, "Retry"); !ok {
+			t.Fatalf("dark=%v expected Retry CTA button, got %v", dark, texts)
+		}
+
+		pal := uiColors(dark)
+		checks := []struct {
+			label string
+			want  ui.Color
+		}{
+			{"mac-studio · Retry", pal.Muted},
+			{"macbook-air · Retry", pal.Muted},
+			{"mac-mini · Retry", pal.Warning},
+			{"workstation · Retry", pal.Muted},
+			{"locked-mac · Retry", pal.Danger},
+		}
+		for _, ch := range checks {
+			dot, ok := tt.AccessByRole(ui.RoleButton, ch.label)
+			if !ok {
+				t.Fatalf("dark=%v missing status dot button %q", dark, ch.label)
+			}
+			assertDotColor(t, tt, dot.Bounds, ch.want)
+		}
+		saveSnapshot(t, tt, snapName)
+	}
+
+	verifyTheme(false, "devices-presence-cards-light")
+	verifyTheme(true, "devices-presence-cards-dark")
+}
+
+func TestDevicesPresenceChatOfflineStripAndMobileOnlineSwitch(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	t.Setenv("KONG_STATE_DIR", t.TempDir())
+
+	// 1. Desktop remote session top strip across Stopped / Sleeping / Offline.
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.prefs.Interface.Motion = int(motionOff)
+	a.motion = int(motionOff)
+
+	studioRec := kongrpc.HostRecord{ID: "host-studio", Label: "Mac Studio", Endpoints: []string{"https://studio.ts.test"}}
+	a.gw.mu.Lock()
+	a.gw.hosts = []kongrpc.HostRecord{studioRec}
+	a.gw.nodes["host-studio"] = &meshNodeState{serverConnState: serverConnState{
+		record: studioRec,
+		presence: hostPresenceView{
+			state:      kongrpc.NodePresenceStopped,
+			lastSeenMs: time.Now().Add(-12 * time.Minute).UnixMilli(),
+			dormant:    true,
+		},
+	}}
+	a.gw.mu.Unlock()
+
+	deskBlk := &UIBlock{ID: "blk-desk", ServerID: "host-studio"}
+	deskSess := agentsvc.Session{ID: "sess-desk"}
+	deskView := func(c *ui.Context) {
+		tTheme := c.Theme()
+		p := uiColors(tTheme.Dark)
+		tx := a.tx(c)
+		rc := &chatPaneRenderCtx{
+			t:       tTheme,
+			p:       p,
+			tx:      tx,
+			tones:   a.agentChatTones(tTheme, p),
+			blk:     deskBlk,
+			sess:    deskSess,
+			colMaxW: 720,
+			sidePad: 16,
+		}
+		ui.Column(c).Fill().Background(p.Canvas).Padding(16).Children(func() {
+			a.renderChatPaneHostOfflineStrip(c, rc)
+		})
+	}
+	deskTester := testpreview.NewTester(t, deskView, 760, 180)
+	deskTester.Frame()
+	if !textsContainSubstr(deskTester.Texts(), "Mac Studio is stopped · Viewing cached history · Last seen 12m ago") {
+		t.Fatalf("expected stopped chat banner, got %v", deskTester.Texts())
+	}
+	if _, ok := deskTester.AccessByRole(ui.RoleButton, "Check online"); !ok {
+		t.Fatalf("expected Check online button in desktop strip, got %v", deskTester.Texts())
+	}
+	saveSnapshot(t, deskTester, "devices-presence-chat-strip-desktop")
+
+	a.gw.mu.Lock()
+	a.gw.nodes["host-studio"].presence.state = kongrpc.NodePresenceSleeping
+	a.gw.mu.Unlock()
+	deskTester.Frame()
+	if !textsContainSubstr(deskTester.Texts(), "Mac Studio is sleeping · Viewing cached history") {
+		t.Fatalf("expected sleeping chat banner, got %v", deskTester.Texts())
+	}
+
+	a.gw.mu.Lock()
+	a.gw.nodes["host-studio"].presence.state = kongrpc.NodePresenceOffline
+	a.gw.mu.Unlock()
+	deskTester.Frame()
+	if !textsContainSubstr(deskTester.Texts(), "Mac Studio is offline · Viewing cached history") {
+		t.Fatalf("expected offline chat banner, got %v", deskTester.Texts())
+	}
+
+	// 2. Mobile offline ingress + one-tap Switch to Mac mini pill in strip & gateway card.
+	mob, _, _, _, mobBlk, _ := newMobileAdaptiveTestApp(t, false)
+	mob.prefs.Interface.Language = "en"
+	mob.prefs.Interface.Motion = int(motionOff)
+	mob.motion = int(motionOff)
+	mob.server.connected = false
+	mob.server.connecting = false
+	mob.server.lastErr = ""
+
+	store := gateway.NewBootstrapGatewayStore(filepath.Join(t.TempDir(), "bootstrap_gateways.json"), nil)
+	_ = store.Put(gateway.BootstrapGateway{
+		ID:        "icloud:hostid-studio",
+		HostID:    "hostid-studio",
+		Label:     "Mac Studio",
+		Endpoints: []string{"https://studio.ts.net"},
+		Source:    "icloud",
+		Token:     "tok-studio",
+	})
+	miniCard := kongrpc.NodeCard{
+		HostID: "hostid-mini",
+		Label:  "Mac mini",
+		TLSFP:  "fp-mini",
+		Presence: kongrpc.NodePresence{
+			State:         kongrpc.NodePresenceOnline,
+			HeartbeatAtMs: time.Now().UnixMilli(),
+		},
+	}
+	_ = store.Put(gateway.BootstrapGateway{
+		ID:             "icloud:hostid-mini",
+		HostID:         "hostid-mini",
+		Label:          "Mac mini",
+		Endpoints:      []string{"https://mini.ts.net"},
+		TLSFingerprint: "fp-mini",
+		Card:           &miniCard,
+		Source:         "icloud",
+		Token:          "tok-mini",
+	})
+	_ = store.SetSelectedGatewayID("icloud:hostid-studio")
+
+	mob.gw.mu.Lock()
+	mob.gw.bootstrapStore = store
+	mob.gw.activeGatewayID = "icloud:hostid-studio"
+	mob.gw.activeGatewayLabel = "Mac Studio"
+	mob.gw.ingressPresence = hostPresenceView{
+		state:      kongrpc.NodePresenceStopped,
+		lastSeenMs: time.Now().Add(-8 * time.Minute).UnixMilli(),
+		dormant:    true,
+	}
+	mob.gw.mu.Unlock()
+	mob.subsystems.cloudMesh.mu.Lock()
+	mob.subsystems.cloudMesh.registry = []cloudRegistryHost{{
+		HostID:         "hostid-mini",
+		Label:          "Mac mini",
+		Endpoints:      []string{"https://mini.ts.net"},
+		TLSFingerprint: "fp-mini",
+		Token:          "tok-mini",
+		Card:           miniCard,
+	}}
+	mob.subsystems.cloudMesh.mu.Unlock()
+
+	mobBlk.ServerID = ""
+	mobSess := agentsvc.Session{ID: "sess-mob-1"}
+	mobView := func(c *ui.Context) {
+		tTheme := c.Theme()
+		p := uiColors(tTheme.Dark)
+		_, _, card, _, _, _, _, _ := settingsSurfacesFor(tTheme)
+		tx := mob.tx(c)
+		rc := &chatPaneRenderCtx{
+			t:       tTheme,
+			p:       p,
+			tx:      tx,
+			tones:   mob.agentChatTones(tTheme, p),
+			blk:     mobBlk,
+			sess:    mobSess,
+			colMaxW: 396,
+			sidePad: 12,
+		}
+		ui.Column(c).Fill().Background(p.Canvas).Padding(12).Gap(16).Children(func() {
+			mob.renderChatPaneHostOfflineStrip(c, rc)
+			mob.renderActiveIngressGatewaySection(c, p, card, true)
+		})
+	}
+	mobTester := testpreview.NewTester(t, mobView, 430, 440)
+	mobTester.Frame()
+
+	mobTexts := mobTester.Texts()
+	for _, want := range []string{
+		"Mac Studio is stopped · Viewing cached history · Last seen 8m ago",
+		"Stopped · Last seen 8m ago",
+		"Switch to Mac mini",
+		"Check online",
+		"Retry",
+	} {
+		if !textsContainSubstr(mobTexts, want) {
+			t.Fatalf("mobile offline view missing %q in %v", want, mobTexts)
+		}
+	}
+	saveSnapshot(t, mobTester, "devices-presence-mobile-switch")
+
+	if err := mobTester.Click("Switch to Mac mini"); err != nil {
+		t.Fatalf("click Switch to Mac mini: %v", err)
+	}
+	if got := store.SelectedGatewayID(); got != "icloud:hostid-mini" {
+		t.Fatalf("expected SelectedGatewayID to switch to icloud:hostid-mini, got %q", got)
+	}
+}
+
+func TestWakeIdleRemoteHostConnectSkipsStoppedAndProbesUncertainOnce(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	t.Setenv("KONG_STATE_DIR", t.TempDir())
+
+	a := newApp()
+	gw := newFakeGateway("host:local")
+	a.setTestGateway(gw)
+
+	a.gw.mu.Lock()
+	a.gw.nodes["host-stopped"] = &meshNodeState{serverConnState: serverConnState{
+		record:   kongrpc.HostRecord{ID: "host-stopped"},
+		presence: hostPresenceView{state: kongrpc.NodePresenceStopped, dormant: true},
+	}}
+	a.gw.nodes["host-sleeping"] = &meshNodeState{serverConnState: serverConnState{
+		record:   kongrpc.HostRecord{ID: "host-sleeping"},
+		presence: hostPresenceView{state: kongrpc.NodePresenceSleeping, dormant: true},
+	}}
+	a.gw.nodes["host-disabled"] = &meshNodeState{serverConnState: serverConnState{
+		record:   kongrpc.HostRecord{ID: "host-disabled", Disabled: true},
+		presence: hostPresenceView{state: kongrpc.NodePresenceOffline, dormant: true},
+	}}
+	a.gw.nodes["host-auth"] = &meshNodeState{serverConnState: serverConnState{
+		record:     kongrpc.HostRecord{ID: "host-auth"},
+		authFailed: true,
+		presence:   hostPresenceView{state: kongrpc.NodePresenceOffline, dormant: true},
+	}}
+	a.gw.nodes["host-connected"] = &meshNodeState{serverConnState: serverConnState{
+		record:    kongrpc.HostRecord{ID: "host-connected"},
+		connected: true,
+		presence:  hostPresenceView{state: kongrpc.NodePresenceOnline},
+	}}
+	a.gw.nodes["host-uncertain"] = &meshNodeState{serverConnState: serverConnState{
+		record:   kongrpc.HostRecord{ID: "host-uncertain"},
+		presence: hostPresenceView{state: kongrpc.NodePresenceOffline, dormant: true},
+	}}
+	a.gw.mu.Unlock()
+
+	for _, id := range []string{"host-stopped", "host-sleeping", "host-disabled", "host-auth", "host-connected"} {
+		a.wakeIdleRemoteHostConnect(id)
+	}
+	time.Sleep(40 * time.Millisecond)
+	if n := gw.CallCount("mesh.peers.reconcile"); n != 0 {
+		t.Fatalf("expected 0 reconcile calls for skipped host states, got %d (%+v)", n, gw.Calls())
+	}
+
+	a.wakeIdleRemoteHostConnect("host-uncertain")
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && gw.CallCount("mesh.peers.reconcile") == 0 {
+		time.Sleep(15 * time.Millisecond)
+	}
+	if n := gw.CallCount("mesh.peers.reconcile"); n != 1 {
+		t.Fatalf("expected 1 reconcile call for uncertain offline host, got %d", n)
+	}
+
+	// Second immediate session click must stay throttled.
+	a.wakeIdleRemoteHostConnect("host-uncertain")
+	time.Sleep(40 * time.Millisecond)
+	if n := gw.CallCount("mesh.peers.reconcile"); n != 1 {
+		t.Fatalf("expected throttle to suppress repeat reconcile call, got %d", n)
+	}
+
+	var params kongrpc.MeshPeersReconcileInput
+	for _, call := range gw.Calls() {
+		if call.Method != "mesh.peers.reconcile" {
+			continue
+		}
+		if err := json.Unmarshal(call.Params, &params); err != nil {
+			t.Fatalf("unmarshal reconcile params: %v", err)
+		}
+	}
+	if params.HostID != "host-uncertain" || !params.ProbeOnce {
+		t.Fatalf("expected host_id=host-uncertain probe_once=true, got %+v", params)
+	}
+}
