@@ -24,7 +24,7 @@ func (a *app) agentOpenProjectPickerWithDone(targetBlockID string, onPicked func
 			return
 		}
 		a.compactNavA.compactSidebarOpen = false
-		a.openRemoteFolderPicker(sid, func(chosenSID, chosenPath string) {
+		a.subsystems.devices.OpenRemoteFolderPicker(sid, func(chosenSID, chosenPath string) {
 			a.addRemoteProjectForBlock(chosenSID, chosenPath, targetBlockID)
 			if onPicked != nil {
 				onPicked()

@@ -33,7 +33,7 @@ func TestRemoteHostDeviceControlsShowSwitchesForAnyPairedDevice(t *testing.T) {
 	a := newRemoteHostUITestApp(t)
 	device := kongproto.PairedClientSummary{ID: "pc_1", Label: "Paired iPad"}
 	tt := ui.NewTester(func(c *ui.Context) {
-		a.remoteHostDeviceControls(c, kit.Colors(false), device)
+		a.subsystems.devices.RenderRemoteHostDeviceControls(c, kit.Colors(false), device)
 	}, 420, 200)
 	tt.Frame()
 	if !tt.HasText("View") || !tt.HasText("Control") {
@@ -50,7 +50,7 @@ func TestRemoteHostDeviceControlsDesktopSwitches(t *testing.T) {
 		HostDesktopControl: false,
 	}
 	tt := ui.NewTester(func(c *ui.Context) {
-		a.remoteHostDeviceControls(c, kit.Colors(false), device)
+		a.subsystems.devices.RenderRemoteHostDeviceControls(c, kit.Colors(false), device)
 	}, 420, 200)
 	tt.Frame()
 	if !tt.HasText("View") || !tt.HasText("Control") {
@@ -62,34 +62,34 @@ func TestRemoteHostPermissionBusyDoesNotLockOtherSettingsActions(t *testing.T) {
 	a := newRemoteHostUITestApp(t)
 	a.server.connected = true
 	a.setTestGateway(newFakeGateway("host:local"))
-	a.remoteHost.loaded = true
-	a.remoteHost.status.ActiveSessions = 1
-	a.remoteHost.busyPerm = "screen_recording:guide"
+	a.subsystems.devices.RemoteHost.Loaded = true
+	a.subsystems.devices.RemoteHost.Status.ActiveSessions = 1
+	a.subsystems.devices.RemoteHost.BusyPerm = "screen_recording:guide"
 	p := kit.Colors(false)
 	tt := ui.NewTester(func(c *ui.Context) {
-		a.remoteHostSettingsSection(c, p, ui.RGB(255, 255, 255))
+		a.subsystems.devices.RenderRemoteHostSettingsSection(c, p, ui.RGB(255, 255, 255))
 	}, 720, 420)
 	tt.Frame()
 	authBtn, ok := tt.AccessByRole(ui.RoleButton, "Authorize")
 	if !ok || !authBtn.Disabled {
-		t.Fatalf("expected Authorize button disabled while busyPerm is active (found=%v disabled=%v)", ok, authBtn.Disabled)
+		t.Fatalf("expected Authorize button disabled while BusyPerm is active (found=%v disabled=%v)", ok, authBtn.Disabled)
 	}
 	stopBtn, ok := tt.AccessByRole(ui.RoleButton, "Stop sharing")
 	if !ok || stopBtn.Disabled {
-		t.Fatalf("expected Stop sharing button to remain enabled while busyPerm is active (found=%v disabled=%v)", ok, stopBtn.Disabled)
+		t.Fatalf("expected Stop sharing button to remain enabled while BusyPerm is active (found=%v disabled=%v)", ok, stopBtn.Disabled)
 	}
 }
 
 func TestRemoteHostPermissionRowsExposeOneActionEach(t *testing.T) {
 	a := newRemoteHostUITestApp(t)
 	a.server.connected = true
-	a.remoteHost.loaded = true
-	a.remoteHost.status.ScreenRecording = kongproto.RemoteHostPermissionDenied
-	a.remoteHost.status.Accessibility = kongproto.RemoteHostPermissionDenied
+	a.subsystems.devices.RemoteHost.Loaded = true
+	a.subsystems.devices.RemoteHost.Status.ScreenRecording = kongproto.RemoteHostPermissionDenied
+	a.subsystems.devices.RemoteHost.Status.Accessibility = kongproto.RemoteHostPermissionDenied
 	p := kit.Colors(false)
 	render := func() *ui.Tester {
 		return ui.NewTester(func(c *ui.Context) {
-			a.remoteHostSettingsSection(c, p, ui.RGB(255, 255, 255))
+			a.subsystems.devices.RenderRemoteHostSettingsSection(c, p, ui.RGB(255, 255, 255))
 		}, 720, 420)
 	}
 
@@ -103,7 +103,7 @@ func TestRemoteHostPermissionRowsExposeOneActionEach(t *testing.T) {
 		t.Fatalf("denied rows show %d Open Settings labels, want none; texts=%v", got, texts)
 	}
 
-	a.remoteHost.status.ScreenRecording = kongproto.RemoteHostPermissionGranted
+	a.subsystems.devices.RemoteHost.Status.ScreenRecording = kongproto.RemoteHostPermissionGranted
 	tt = render()
 	tt.Frame()
 	texts = tt.Texts()
@@ -119,12 +119,12 @@ func TestRemoteHostAutoUnlockAndKeepAwakeSettingsRows(t *testing.T) {
 	a := newRemoteHostUITestApp(t)
 	a.server.connected = true
 	a.setTestGateway(newFakeGateway("host:local"))
-	a.remoteHost.loaded = true
-	a.remoteHost.status.KeepAwake = true
+	a.subsystems.devices.RemoteHost.Loaded = true
+	a.subsystems.devices.RemoteHost.Status.KeepAwake = true
 	p := kit.Colors(false)
 	render := func() *ui.Tester {
 		tt := ui.NewTester(func(c *ui.Context) {
-			a.remoteHostSettingsSection(c, p, ui.RGB(255, 255, 255))
+			a.subsystems.devices.RenderRemoteHostSettingsSection(c, p, ui.RGB(255, 255, 255))
 		}, 760, 720)
 		tt.Frame()
 		return tt
@@ -148,7 +148,7 @@ func TestRemoteHostAutoUnlockAndKeepAwakeSettingsRows(t *testing.T) {
 	}
 	tt.Click("Enable")
 	tt.Frame()
-	if !a.remoteHost.unlockEditing {
+	if !a.subsystems.devices.RemoteHost.UnlockEditing {
 		t.Fatal("clicking Enable must open the password prompt dialog")
 	}
 	texts = tt.Texts()
@@ -158,10 +158,10 @@ func TestRemoteHostAutoUnlockAndKeepAwakeSettingsRows(t *testing.T) {
 		}
 	}
 
-	a.remoteHost.unlockEditing = false
-	a.remoteHost.status.AutoUnlockEnabled = true
-	a.remoteHost.status.AutoUnlockPasswordSet = true
-	a.remoteHost.status.ScreenSharingEnabled = true
+	a.subsystems.devices.RemoteHost.UnlockEditing = false
+	a.subsystems.devices.RemoteHost.Status.AutoUnlockEnabled = true
+	a.subsystems.devices.RemoteHost.Status.AutoUnlockPasswordSet = true
+	a.subsystems.devices.RemoteHost.Status.ScreenSharingEnabled = true
 	tt = render()
 	texts = tt.Texts()
 	for _, want := range []string{

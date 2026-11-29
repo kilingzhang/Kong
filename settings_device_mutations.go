@@ -9,6 +9,7 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/transport/p2p"
+	"kong/internal/ui/kit"
 	"strings"
 	"sync"
 	"time"
@@ -35,14 +36,13 @@ func (a *app) handleRemoteDeviceSettingsEvent(serverID string, ev kongrpc.Sequen
 			PairedClient kongproto.PairedClientSummary `json:"paired_client"`
 		}
 		if json.Unmarshal(ev.Data, &pEv) == nil && pEv.PairedClient.ID != "" &&
-			a.server.pairModal.pairOpen && a.server.pairModal.pairTargetServerID == serverID &&
 			strings.TrimSpace(pEv.PairedClient.ICloudPeerID) == "" &&
 			!strings.EqualFold(strings.TrimSpace(pEv.PairedClient.Label), "iCloud Mesh") {
 			lbl := strings.TrimSpace(pEv.PairedClient.Label)
 			if lbl == "" {
 				lbl = pEv.PairedClient.ID
 			}
-			a.server.pairModal.pairedConfirmClient = lbl
+			a.subsystems.devices.NotePairedClientConnected(serverID, lbl)
 		}
 		if st.srvConn.pairedLoaded {
 			a.refreshRemoteDevicePairedClientsAsync(serverID, true)
@@ -146,14 +146,9 @@ func (a *app) confirmRemoteDisconnectAction(serverID, transport string, customDe
 	devLabel := a.serverLabel(serverID)
 	detail := customDetail
 	if detail == "" {
-		detail = tx.SettingsRemoteDisconnectGuardDetail(devLabel, transportBadgeText(tx, transport))
+		detail = tx.SettingsRemoteDisconnectGuardDetail(devLabel, kit.TransportBadgeText(tx, transport))
 	}
-	a.server.confirmModal.confirmTitle = tx.SettingsRemoteDisconnectGuardTitle(devLabel)
-	a.server.confirmModal.confirmDetail = detail
-	a.server.confirmModal.confirmLabel = tx.SettingsRemoteDisconnectGuardConfirm()
-	a.server.confirmModal.confirmAction = apply
-	a.server.confirmModal.confirmOpen = true
-	a.invalidateAllWindows()
+	a.subsystems.devices.ConfirmServerAction(tx.SettingsRemoteDisconnectGuardTitle(devLabel), detail, tx.SettingsRemoteDisconnectGuardConfirm(), apply)
 }
 
 func (a *app) applyRemoteServerSettings(serverID string, next kongproto.ServerSettings, confirmed bool) {
@@ -342,14 +337,7 @@ func (a *app) remoteServerCreatePairing(serverID string) {
 				a.invalidateAllWindows()
 				return
 			}
-			a.stopPairCountdownLocked()
-			a.server.pairModal.pairTargetServerID = serverID
-			a.server.pairModal.pairing = pair
-			a.server.pairModal.qr = bitmap
-			a.server.pairModal.pairedConfirmClient = ""
-			a.server.pairModal.pairOpen = true
-			a.startPairCountdownLocked(pair.ExpiresAt)
-			a.invalidateAllWindows()
+			a.subsystems.devices.ShowPairingModal(serverID, pair, bitmap)
 		})
 	}()
 }

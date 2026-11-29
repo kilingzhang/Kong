@@ -3,8 +3,10 @@ package main
 import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	devicesui "kong/internal/ui/devices"
 	"kong/internal/ui/explorer"
 	extensionsui "kong/internal/ui/extensions"
+	"kong/internal/ui/remotedesktop"
 	"kong/internal/ui/simdevices"
 	"kong/internal/windowchrome"
 	"sync"
@@ -110,9 +112,8 @@ type appFeatureSubsystems struct {
 	translation        translationPluginRuntime
 	speech             speechRuntime
 	uiDispatch         uiMainDispatchState
-	sshPrompts         sshPromptCenter
-	remotePicker       remoteFolderPickerState
-	remoteHostsUI      remoteHostsUIState
+	devices            *devicesui.Controller
+	remoteDesktop      *remotedesktop.Controller
 	cloudMesh          appleCloudState
 	mobileKeepAlive    mobileKeepAliveState
 	mobileLiveActivity mobileLiveActivityState

@@ -92,7 +92,7 @@ func (a *app) openMobileQRScanner() {
 					return
 				}
 				a.closeMobileQRScanner()
-				a.pairRemoteHostFromInput(code)
+				a.subsystems.devices.PairRemoteHostFromInput(code)
 			})
 			a.invalidateAllWindows()
 		})
@@ -151,7 +151,7 @@ func (a *app) renderPlatformQRScanner(c *ui.Context, p kit.Palette) {
 			kit.SettingsButton(c, "qr-scan-paste", p, tx.RemotePastePairing()).FillWidth().MinHeight(44).OnClick(func() {
 				clip := services.ReadClipboard()
 				a.closeMobileQRScanner()
-				a.pairRemoteHostFromInput(clip)
+				a.subsystems.devices.PairRemoteHostFromInput(clip)
 			})
 		})
 	})

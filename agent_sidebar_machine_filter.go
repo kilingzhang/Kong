@@ -154,7 +154,7 @@ func (a *app) renderSidebarMachineChoices(c *ui.Context, t *ui.Theme, p kit.Pale
 				} else if !a.server.connected && ingressState == kongproto.NodePresenceRestarting {
 					status = tx.RemoteStatusRestarting()
 				} else if !a.server.connected {
-					status = remotePresenceShortStatusLabel(tx, ingressState)
+					status = kit.RemotePresenceShortStatusLabel(tx, ingressState)
 				}
 				option(localServerID, a.serverLabel(localServerID), status)
 			}
@@ -169,7 +169,7 @@ func (a *app) renderSidebarMachineChoices(c *ui.Context, t *ui.Theme, p kit.Pale
 				case conn.connecting:
 					status = tx.SidebarConnecting()
 				case !conn.connected:
-					status = remotePresenceShortStatusLabel(tx, conn.presence.state)
+					status = kit.RemotePresenceShortStatusLabel(tx, conn.presence.state)
 				}
 				option(rec.ID, a.serverLabel(rec.ID), status)
 			}

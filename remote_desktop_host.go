@@ -20,10 +20,10 @@ import (
 )
 
 func (a *app) remoteDesktop() *remotedesktop.Controller {
-	if a.subsystems.remoteHostsUI.rd == nil {
-		a.subsystems.remoteHostsUI.rd = remotedesktop.New(&remoteDesktopHost{a: a})
+	if a.subsystems.remoteDesktop == nil {
+		a.subsystems.remoteDesktop = remotedesktop.New(&remoteDesktopHost{a: a})
 	}
-	return a.subsystems.remoteHostsUI.rd
+	return a.subsystems.remoteDesktop
 }
 
 type remoteDesktopHost struct {
@@ -77,7 +77,7 @@ func (h *remoteDesktopHost) FetchICloudPeerHosts(ctx context.Context) {
 }
 
 func (h *remoteDesktopHost) AskpassHandlerForHost(hostID, label string) sshaskpass.PromptHandler {
-	return h.a.subsystems.sshPrompts.HandlerForHost(hostID, label)
+	return h.a.subsystems.devices.SSHPrompts.HandlerForHost(hostID, label)
 }
 
 func (h *remoteDesktopHost) P2PDialFor(rec kongproto.HostRecord, ep string) func(context.Context) (meshconn.P2PDialResult, error) {

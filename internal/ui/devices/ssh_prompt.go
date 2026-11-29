@@ -1,23 +1,20 @@
-package main
+package devices
 
 import (
 	"context"
 	"fmt"
-	settingsui "kong/internal/ui/settings"
 	"net/url"
 	"os/exec"
 	"regexp"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/client/hostsys"
-	"kong/internal/transport/sshaskpass"
-
 	"kong/internal/pathfmt"
+	"kong/internal/transport/sshaskpass"
 	"kong/internal/ui/kit"
 )
 
@@ -26,60 +23,31 @@ var (
 	reChangedHostTarget  = regexp.MustCompile(`(?i)Host key for ([^\s]+) has changed`)
 )
 
-type sshPromptEntry struct {
-	id              string
-	serverID        string
-	hostLabel       string
-	sshTargetHint   string
-	prompt          sshaskpass.Prompt
-	inputValue      string
-	errText         string
-	removingHostKey bool
-	dialogOpen      bool
-	replyCh         chan sshaskpass.Response
-	doneOnce        sync.Once
-}
-
-func (e *sshPromptEntry) resolve(resp sshaskpass.Response) {
+func (e *SSHPromptEntry) resolve(resp sshaskpass.Response) {
 	e.doneOnce.Do(func() {
 		e.replyCh <- resp
 		close(e.replyCh)
 	})
 }
 
-type sshPromptCenter struct {
-	mu       sync.Mutex
-	queue    []*sshPromptEntry
-	notifyFn func()
-	targetFn func(serverID string) string
-}
-
-func newSSHPromptCenter(a *app) sshPromptCenter {
-	return sshPromptCenter{
+func newSSHPromptCenter(h Host) SSHPromptCenter {
+	return SSHPromptCenter{
 		notifyFn: func() {
-			if a != nil && a.winLifecycle.runtimeReady {
-				mygo.RunOnMain(a.invalidateAllWindows)
+			if h != nil && h.RuntimeReady() {
+				mygo.RunOnMain(h.InvalidateAllWindows)
 			}
 		},
 		targetFn: func(serverID string) string {
-			if a == nil || serverID == "" {
+			if h == nil || serverID == "" {
 				return ""
 			}
-			a.gw.mu.RLock()
-			defer a.gw.mu.RUnlock()
-			if st := a.gw.nodes[serverID]; st != nil {
-				for _, ep := range st.record.Endpoints {
-					if strings.HasPrefix(strings.TrimSpace(ep), "ssh://") {
-						return extractKnownHostsTargetFromEndpoint(ep)
-					}
-				}
-			}
-			return ""
+			return h.SSHTargetHintForHost(serverID)
 		},
 	}
 }
 
-func extractKnownHostsTargetFromEndpoint(ep string) string {
+// ExtractKnownHostsTargetFromEndpoint formats a host or [host]:port known_hosts token for ep.
+func ExtractKnownHostsTargetFromEndpoint(ep string) string {
 	u, err := url.Parse(strings.TrimSpace(ep))
 	if err != nil || u.Hostname() == "" {
 		return ""
@@ -92,7 +60,8 @@ func extractKnownHostsTargetFromEndpoint(ep string) string {
 	return host
 }
 
-func (p *sshPromptCenter) HandlerForHost(serverID, hostLabel string) sshaskpass.PromptHandler {
+// HandlerForHost returns an sshaskpass.PromptHandler scoped to serverID and hostLabel.
+func (p *SSHPromptCenter) HandlerForHost(serverID, hostLabel string) sshaskpass.PromptHandler {
 	return func(ctx context.Context, pr sshaskpass.Prompt) (sshaskpass.Response, error) {
 		id := pr.ID
 		if id == "" {
@@ -102,13 +71,13 @@ func (p *sshPromptCenter) HandlerForHost(serverID, hostLabel string) sshaskpass.
 		if p.targetFn != nil {
 			hint = p.targetFn(serverID)
 		}
-		entry := &sshPromptEntry{
+		entry := &SSHPromptEntry{
 			id:            id,
 			serverID:      serverID,
 			hostLabel:     strings.TrimSpace(hostLabel),
 			sshTargetHint: hint,
 			prompt:        pr,
-			dialogOpen:    true,
+			DialogOpen:    true,
 			replyCh:       make(chan sshaskpass.Response, 1),
 		}
 
@@ -132,7 +101,7 @@ func (p *sshPromptCenter) HandlerForHost(serverID, hostLabel string) sshaskpass.
 	}
 }
 
-func (p *sshPromptCenter) removeEntry(id string) {
+func (p *SSHPromptCenter) removeEntry(id string) {
 	p.mu.Lock()
 	removed := false
 	for i, e := range p.queue {
@@ -149,7 +118,7 @@ func (p *sshPromptCenter) removeEntry(id string) {
 	}
 }
 
-func (p *sshPromptCenter) activeEntry() *sshPromptEntry {
+func (p *SSHPromptCenter) activeEntry() *SSHPromptEntry {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if len(p.queue) == 0 {
@@ -158,13 +127,14 @@ func (p *sshPromptCenter) activeEntry() *sshPromptEntry {
 	return p.queue[0]
 }
 
-func (p *sshPromptCenter) PendingCount() int {
+// PendingCount returns the number of queued SSH askpass prompts.
+func (p *SSHPromptCenter) PendingCount() int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return len(p.queue)
 }
 
-func resolveKnownHostsRemovalTarget(entry *sshPromptEntry) (target, knownHostsFile string) {
+func resolveKnownHostsRemovalTarget(entry *SSHPromptEntry) (target, knownHostsFile string) {
 	if entry == nil {
 		return "", ""
 	}
@@ -195,24 +165,24 @@ func resolveKnownHostsRemovalTarget(entry *sshPromptEntry) (target, knownHostsFi
 	return target, knownHostsFile
 }
 
-func (a *app) removeOffendingHostKeyAsync(entry *sshPromptEntry) {
-	a.subsystems.sshPrompts.mu.Lock()
+func (d *Controller) removeOffendingHostKeyAsync(entry *SSHPromptEntry) {
+	d.SSHPrompts.mu.Lock()
 	if entry.removingHostKey {
-		a.subsystems.sshPrompts.mu.Unlock()
+		d.SSHPrompts.mu.Unlock()
 		return
 	}
 	target, khFile := resolveKnownHostsRemovalTarget(entry)
 	if target == "" {
-		entry.errText = a.msg().SshPromptErrMissingHostTarget()
-		a.subsystems.sshPrompts.mu.Unlock()
-		a.invalidateAllWindows()
+		entry.ErrText = d.host.Msg().SshPromptErrMissingHostTarget()
+		d.SSHPrompts.mu.Unlock()
+		d.host.InvalidateAllWindows()
 		return
 	}
 	entry.removingHostKey = true
-	entry.errText = ""
+	entry.ErrText = ""
 	serverID := entry.serverID
-	a.subsystems.sshPrompts.mu.Unlock()
-	a.invalidateAllWindows()
+	d.SSHPrompts.mu.Unlock()
+	d.host.InvalidateAllWindows()
 
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -225,29 +195,27 @@ func (a *app) removeOffendingHostKeyAsync(entry *sshPromptEntry) {
 		hostsys.HideCmdWindow(cmd)
 		out, err := cmd.CombinedOutput()
 		done := func() {
-			a.subsystems.sshPrompts.mu.Lock()
+			d.SSHPrompts.mu.Lock()
 			entry.removingHostKey = false
 			if err != nil {
 				detail := strings.TrimSpace(string(out))
 				if detail == "" {
 					detail = err.Error()
 				}
-				entry.errText = detail
-				a.subsystems.sshPrompts.mu.Unlock()
-				a.invalidateAllWindows()
+				entry.ErrText = detail
+				d.SSHPrompts.mu.Unlock()
+				d.host.InvalidateAllWindows()
 				return
 			}
-			a.subsystems.sshPrompts.mu.Unlock()
-			// Dismiss the current failed prompt and trigger an immediate reconnect
-			// so the new host key is presented cleanly as KindHostKeyNew.
+			d.SSHPrompts.mu.Unlock()
 			entry.resolve(sshaskpass.Response{Canceled: true})
-			a.subsystems.sshPrompts.removeEntry(entry.id)
+			d.SSHPrompts.removeEntry(entry.id)
 			if serverID != "" {
-				a.retryRemoteHostAsync(serverID)
+				d.host.RetryRemoteHostAsync(serverID)
 			}
-			a.invalidateAllWindows()
+			d.host.InvalidateAllWindows()
 		}
-		if a.winLifecycle.runtimeReady {
+		if d.host.RuntimeReady() {
 			mygo.RunOnMain(done)
 		} else {
 			done()
@@ -255,31 +223,32 @@ func (a *app) removeOffendingHostKeyAsync(entry *sshPromptEntry) {
 	}()
 }
 
-func (a *app) sshPromptOverlay(c *ui.Context, p kit.Palette) {
-	entry := a.subsystems.sshPrompts.activeEntry()
+// RenderSSHPromptOverlay renders the active interactive SSH prompt dialog when queued.
+func (d *Controller) RenderSSHPromptOverlay(c *ui.Context, p kit.Palette) {
+	entry := d.SSHPrompts.activeEntry()
 	if entry == nil {
 		return
 	}
-	tx := a.tx(c)
+	tx := d.host.Tx(c)
 	t := c.Theme()
 	_, _, _, _, _, trackColor, _, popupColor := kit.SettingsSurfacesFor(t)
 
 	cancelPrompt := func() {
-		entry.dialogOpen = false
+		entry.DialogOpen = false
 		entry.resolve(sshaskpass.Response{Canceled: true})
-		a.subsystems.sshPrompts.removeEntry(entry.id)
-		a.invalidateAllWindows()
+		d.SSHPrompts.removeEntry(entry.id)
+		d.host.InvalidateAllWindows()
 	}
 
 	submitValue := func(val string) {
-		entry.dialogOpen = false
+		entry.DialogOpen = false
 		entry.resolve(sshaskpass.Response{Value: val})
-		a.subsystems.sshPrompts.removeEntry(entry.id)
-		a.invalidateAllWindows()
+		d.SSHPrompts.removeEntry(entry.id)
+		d.host.InvalidateAllWindows()
 	}
 
-	entry.dialogOpen = true
-	ui.DialogBase(c.Key("ssh-prompt-"+entry.id), &entry.dialogOpen, func(backdrop, panel ui.Element) {
+	entry.DialogOpen = true
+	ui.DialogBase(c.Key("ssh-prompt-"+entry.id), &entry.DialogOpen, func(backdrop, panel ui.Element) {
 		scrimAlpha := float32(.30)
 		shadowAlpha := float32(.26)
 		borderCol := t.Text.Alpha(.13)
@@ -292,13 +261,13 @@ func (a *app) sshPromptOverlay(c *ui.Context, p kit.Palette) {
 			borderCol = p.Danger.Alpha(.45)
 		}
 		backdrop.Background(ui.Hex("#000000").Alpha(scrimAlpha))
-		sheet, bodyMaxH := a.configureAdaptiveDialog(c, backdrop, panel, 420)
+		sheet, bodyMaxH := d.host.ConfigureAdaptiveDialog(c, backdrop, panel, 420)
 		panel.Background(popupColor).Shadow(0, 18, 48, 0, ui.Hex("#000000").Alpha(shadowAlpha)).Gap(14).Clip()
-		a.styleAdaptiveDialogPanel(c, panel, adaptiveDialogPanelOpts{sheet: sheet, borderColor: borderCol, desktopRadius: 12, topPad: 18, horizPad: 18, bottomPad: 18})
-		if a.bindAdaptiveSheetGesture(c, backdrop, panel, adaptiveSheetGestureArgs{key: "ssh-prompt-" + entry.id, sheet: sheet, open: &entry.dialogOpen, onDismiss: cancelPrompt, baseAlpha: scrimAlpha, borderColor: borderCol}) {
+		d.host.StyleAdaptiveDialogPanel(c, panel, kit.AdaptiveDialogPanelOpts{Sheet: sheet, BorderColor: borderCol, DesktopRadius: 12, TopPad: 18, HorizPad: 18, BottomPad: 18})
+		if d.host.BindAdaptiveSheetGesture(c, backdrop, panel, kit.AdaptiveSheetGestureOpts{Key: "ssh-prompt-" + entry.id, Sheet: sheet, Open: &entry.DialogOpen, OnDismiss: cancelPrompt, BaseAlpha: scrimAlpha, BorderColor: borderCol}) {
 			return
 		}
-		btnH := a.touchControlSize(c, 30)
+		btnH := d.host.TouchControlSize(c, 30)
 		panel.Children(func() {
 			c.OnShortcut(0, ui.KeyEscape, cancelPrompt)
 
@@ -313,15 +282,15 @@ func (a *app) sshPromptOverlay(c *ui.Context, p kit.Palette) {
 					case sshaskpass.KindHostKeyNew:
 						ui.Column(c).Gap(6).Children(func() {
 							ui.Text(c, tx.SshPromptHostKeyNewTitle()).FontSize(14.5).FontWeight(600).TextColor(p.Text)
-							target := firstNonEmptyString(entry.prompt.Host, hostHeader)
+							target := kit.FirstNonEmptyString(entry.prompt.Host, hostHeader)
 							ui.Text(c, tx.SshPromptHostKeyNewDesc(target)).FontSize(12.5).TextColor(p.Muted)
 						})
 						ui.Column(c).FillWidth().Padding(10, 12).Radius(8).Background(trackColor).Border(1, t.Text.Alpha(.09)).Gap(4).Children(func() {
 							if entry.prompt.KeyType != "" {
 								ui.Text(c, entry.prompt.KeyType).FontSize(11).FontWeight(600).TextColor(p.Muted)
 							}
-							fp := firstNonEmptyString(entry.prompt.Fingerprint, entry.prompt.RawPrompt)
-							ui.Text(c, fp).FontSize(12).Font(a.monoFontFamily()).TextColor(p.Text)
+							fp := kit.FirstNonEmptyString(entry.prompt.Fingerprint, entry.prompt.RawPrompt)
+							ui.Text(c, fp).FontSize(12).Font(d.host.MonoFontFamily()).TextColor(p.Text)
 						})
 						ui.Row(c).Gap(8).FillWidth().Justify(ui.End).Children(func() {
 							kit.SettingsButton(c, "ssh-prompt-cancel-"+entry.id, p, tx.ServerCancel()).MinHeight(btnH).OnClick(cancelPrompt)
@@ -335,32 +304,32 @@ func (a *app) sshPromptOverlay(c *ui.Context, p kit.Palette) {
 							kit.StatusErrorIcon.StandardView(c, p.Danger)
 							ui.Text(c, tx.SshPromptHostKeyChangedTitle()).FontSize(14.5).FontWeight(600).TextColor(p.Danger)
 						})
-						ui.Text(c, tx.SshPromptHostKeyChangedDesc(firstNonEmptyString(hostHeader, entry.sshTargetHint))).FontSize(12.5).TextColor(p.Text)
+						ui.Text(c, tx.SshPromptHostKeyChangedDesc(kit.FirstNonEmptyString(hostHeader, entry.sshTargetHint))).FontSize(12.5).TextColor(p.Text)
 						ui.Column(c).FillWidth().Padding(10, 12).Radius(8).Background(p.Danger.Alpha(.08)).Border(1, p.Danger.Alpha(.25)).Gap(4).Selectable().Children(func() {
 							if entry.prompt.KnownHostsLine != "" {
-								ui.Text(c, tx.SshPromptOffendingKey(pathfmt.ShortenHomeInText(entry.prompt.KnownHostsLine))).FontSize(11.5).Font(a.monoFontFamily()).TextColor(p.Text)
+								ui.Text(c, tx.SshPromptOffendingKey(pathfmt.ShortenHomeInText(entry.prompt.KnownHostsLine))).FontSize(11.5).Font(d.host.MonoFontFamily()).TextColor(p.Text)
 							}
 							if entry.prompt.Fingerprint != "" {
-								ui.Text(c, entry.prompt.Fingerprint).FontSize(11.5).Font(a.monoFontFamily()).TextColor(p.Muted)
+								ui.Text(c, entry.prompt.Fingerprint).FontSize(11.5).Font(d.host.MonoFontFamily()).TextColor(p.Muted)
 							}
 						})
-						if entry.errText != "" {
-							serverErrorRow(c, "ssh-prompt-err-"+entry.id, p, tx, entry.errText, func() {
-								entry.errText = ""
-								a.invalidateAllWindows()
+						if entry.ErrText != "" {
+							kit.ServerErrorRow(c, "ssh-prompt-err-"+entry.id, p, tx, entry.ErrText, func() {
+								entry.ErrText = ""
+								d.host.InvalidateAllWindows()
 							})
 						}
 						ui.Row(c).Gap(8).FillWidth().Justify(ui.End).Children(func() {
 							kit.SettingsButton(c, "ssh-prompt-cancel-"+entry.id, p, tx.ServerCancel()).MinHeight(btnH).OnClick(cancelPrompt)
 							kit.SettingsDangerButton(c, "ssh-prompt-remove-kh-"+entry.id, p, tx.SshPromptRemoveOldKey()).
 								MinHeight(btnH).Disabled(entry.removingHostKey).
-								OnClick(func() { a.removeOffendingHostKeyAsync(entry) })
+								OnClick(func() { d.removeOffendingHostKeyAsync(entry) })
 						})
 
 					case sshaskpass.KindFIDOTouch:
 						if entry.prompt.TouchOnly {
 							ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-								kit.RenderPixelStateDot(c, 10, p.Accent, p.Accent.Mix(ui.Hex("#ffffff"), .3), true, a.agentMotionDisabled(c))
+								kit.RenderPixelStateDot(c, 10, p.Accent, p.Accent.Mix(ui.Hex("#ffffff"), .3), true, d.host.MotionDisabled(c))
 								ui.Column(c).Grow(1).Gap(4).Children(func() {
 									ui.Text(c, tx.SshPromptTouchKeyTitle()).FontSize(14.5).FontWeight(600).TextColor(p.Text)
 									desc := tx.SshPromptTouchKeyDesc()
@@ -377,7 +346,7 @@ func (a *app) sshPromptOverlay(c *ui.Context, p kit.Palette) {
 								kit.SettingsButton(c, "ssh-prompt-cancel-"+entry.id, p, tx.ServerCancel()).MinHeight(btnH).OnClick(cancelPrompt)
 							})
 						} else {
-							a.renderSecretPromptBody(c, secretPromptBodyArgs{
+							d.renderSecretPromptBody(c, secretPromptBodyArgs{
 								p: p, entry: entry, title: tx.SshPromptSecurityKeyPINTitle(),
 								subtitle: pathfmt.ShortenHomeInText(entry.prompt.RawPrompt), confirmLabel: tx.SshPromptUnlock(),
 								onSubmit: submitValue, onCancel: cancelPrompt,
@@ -389,7 +358,7 @@ func (a *app) sshPromptOverlay(c *ui.Context, p kit.Palette) {
 						if entry.prompt.KeyPath != "" {
 							subtitle = tx.SshPromptPassphraseDesc(pathfmt.ShortenHomeInText(entry.prompt.KeyPath))
 						}
-						a.renderSecretPromptBody(c, secretPromptBodyArgs{
+						d.renderSecretPromptBody(c, secretPromptBodyArgs{
 							p: p, entry: entry, title: tx.SshPromptPassphraseTitle(),
 							subtitle: subtitle, confirmLabel: tx.SshPromptUnlock(),
 							onSubmit: submitValue, onCancel: cancelPrompt,
@@ -400,18 +369,18 @@ func (a *app) sshPromptOverlay(c *ui.Context, p kit.Palette) {
 						if hostHeader != "" && !strings.Contains(subtitle, hostHeader) {
 							subtitle = hostHeader + " — " + subtitle
 						}
-						a.renderSecretPromptBody(c, secretPromptBodyArgs{
+						d.renderSecretPromptBody(c, secretPromptBodyArgs{
 							p: p, entry: entry, title: tx.SshPromptOTPTitle(),
 							subtitle: subtitle, confirmLabel: tx.SshPromptVerify(),
 							onSubmit: submitValue, onCancel: cancelPrompt,
 						})
 
-					default: // KindPassword and any unknown askpass prompt
+					default:
 						subtitle := pathfmt.ShortenHomeInText(entry.prompt.RawPrompt)
 						if entry.prompt.Host != "" {
 							subtitle = tx.SshPromptPasswordDesc(entry.prompt.Host)
 						}
-						a.renderSecretPromptBody(c, secretPromptBodyArgs{
+						d.renderSecretPromptBody(c, secretPromptBodyArgs{
 							p: p, entry: entry, title: tx.SshPromptPasswordTitle(),
 							subtitle: subtitle, confirmLabel: tx.SshPromptContinue(),
 							onSubmit: submitValue, onCancel: cancelPrompt,
@@ -421,14 +390,14 @@ func (a *app) sshPromptOverlay(c *ui.Context, p kit.Palette) {
 			})
 		})
 	})
-	if !entry.dialogOpen {
+	if !entry.DialogOpen {
 		cancelPrompt()
 	}
 }
 
 type secretPromptBodyArgs struct {
 	p            kit.Palette
-	entry        *sshPromptEntry
+	entry        *SSHPromptEntry
 	title        string
 	subtitle     string
 	confirmLabel string
@@ -436,47 +405,28 @@ type secretPromptBodyArgs struct {
 	onCancel     func()
 }
 
-func (a *app) renderSecretPromptBody(c *ui.Context, args secretPromptBodyArgs) {
+func (d *Controller) renderSecretPromptBody(c *ui.Context, args secretPromptBodyArgs) {
 	p, entry, title, subtitle, confirmLabel, onSubmit, onCancel :=
 		args.p, args.entry, args.title, args.subtitle, args.confirmLabel, args.onSubmit, args.onCancel
-	tx := a.tx(c)
+	tx := d.host.Tx(c)
 	ui.Column(c).Gap(5).Children(func() {
 		ui.Text(c, title).FontSize(14.5).FontWeight(600).TextColor(p.Text)
 		if subtitle != "" {
 			ui.Text(c, subtitle).FontSize(12.5).TextColor(p.Muted)
 		}
 	})
-	in := kit.SettingsTextField(c, "ssh-prompt-secret-"+entry.id, &entry.inputValue, title, "", 0).
+	in := kit.SettingsTextField(c, "ssh-prompt-secret-"+entry.id, &entry.InputValue, title, "", 0).
 		FillWidth().AutoFocus().OnSubmit(func() {
-		onSubmit(entry.inputValue)
+		onSubmit(entry.InputValue)
 	})
 	if entry.prompt.Secret {
 		in.Password()
 	}
-	btnH := a.touchControlSize(c, 30)
+	btnH := d.host.TouchControlSize(c, 30)
 	ui.Row(c).Gap(8).FillWidth().Justify(ui.End).Children(func() {
 		kit.SettingsButton(c, "ssh-prompt-cancel-"+entry.id, p, tx.ServerCancel()).MinHeight(btnH).OnClick(onCancel)
 		kit.SettingsPrimaryButton(c, "ssh-prompt-submit-"+entry.id, p, confirmLabel).MinHeight(btnH).OnClick(func() {
-			onSubmit(entry.inputValue)
+			onSubmit(entry.InputValue)
 		})
 	})
-}
-
-func (a *app) renderGlobalRemoteModals(c *ui.Context, p kit.Palette, inSettingsWindow bool) {
-	bothOpen := a.win != nil && !a.win.IsDestroyed() && a.winLifecycle.settingsWin != nil && !a.winLifecycle.settingsWin.IsDestroyed()
-	// Remote desktop dialogs render in whichever window launched them, even when
-	// Settings is also open on the Devices page.
-	a.remoteDesktop().RenderGlobalOverlays(c, p, bothOpen, inSettingsWindow)
-	if bothOpen {
-		onRemoteSettings := a.settings.Nav.Selected >= 0 &&
-			a.settings.Nav.Selected < len(settingsui.Categories) &&
-			settingsui.Categories[a.settings.Nav.Selected].ID == "devices"
-		if inSettingsWindow != onRemoteSettings {
-			return
-		}
-	}
-	a.remoteFolderPickerOverlay(c, p)
-	a.sshPromptOverlay(c, p)
-	a.remoteHostEditorDialog(c, p)
-	a.renderPlatformQRScanner(c, p)
 }

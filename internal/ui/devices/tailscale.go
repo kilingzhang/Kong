@@ -1,14 +1,17 @@
-package main
+package devices
 
 import (
 	"context"
-	"github.com/egoist/mygo/ui"
-	"kong/internal/kongrpc"
-	"kong/internal/ui/kit"
-	"kong/locales"
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"kong/internal/kongproto"
+	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
+	"kong/locales"
 )
 
 func normalizeTailscaleTag(raw string) (string, bool) {
@@ -50,7 +53,6 @@ func appendTailscaleTags(existingRaw, rawInput string, onlyOnDelimiter bool) (ne
 	var toks []string
 	var tail string
 	if onlyOnDelimiter {
-		// Commit every complete token before the last delimiter; keep any partial token typed after it.
 		lastDelim := strings.LastIndexAny(rawInput, ",; \t\n")
 		head := rawInput[:lastDelim]
 		tail = rawInput[lastDelim+1:]
@@ -113,7 +115,7 @@ type tailscaleTagControlOpts struct {
 	onSubmit     func()
 }
 
-func (a *app) renderTailscaleTagChips(c *ui.Context, o tailscaleTagControlOpts) {
+func (d *Controller) renderTailscaleTagChips(c *ui.Context, o tailscaleTagControlOpts) {
 	t := c.Theme()
 	if len(o.tags) == 0 {
 		return
@@ -123,7 +125,7 @@ func (a *app) renderTailscaleTagChips(c *ui.Context, o tailscaleTagControlOpts) 
 			tagVal := tag
 			ui.Row(c.Key(o.keyPrefix+"-chip-"+tagVal)).Height(24).Radius(6).Padding(0, 4, 0, 8).Gap(4).
 				Background(o.trackColor).Border(1, t.Text.Alpha(.12)).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, tagVal).Font(a.monoFontFamily()).FontSize(11.5).TextColor(o.p.Text).SingleLine()
+				ui.Text(c, tagVal).Font(d.host.MonoFontFamily()).FontSize(11.5).TextColor(o.p.Text).SingleLine()
 				if !o.disabled && o.onRemove != nil {
 					rm := ui.ButtonBase(c.Key(o.keyPrefix+"-rm-"+tagVal)).Size(16, 16).Radius(4).Center().
 						Label(o.tx.ServerTagRemoveTooltipFmt(tagVal)).Tooltip(o.tx.ServerTagRemoveTooltipFmt(tagVal))
@@ -138,10 +140,10 @@ func (a *app) renderTailscaleTagChips(c *ui.Context, o tailscaleTagControlOpts) 
 	})
 }
 
-func (a *app) renderTailscaleTagInputRow(c *ui.Context, o tailscaleTagControlOpts) {
+func (d *Controller) renderTailscaleTagInputRow(c *ui.Context, o tailscaleTagControlOpts) {
 	ui.Row(c.Key(o.keyPrefix + "-input-row")).Gap(6).AlignItems(ui.Center).Children(func() {
 		in := kit.SettingsTextField(c, o.keyPrefix+"-input", o.input, o.tx.ServerTags(), o.tx.ServerTagInputPlaceholder(), o.fieldWidth).
-			Font(a.monoFontFamily()).Disabled(o.disabled).
+			Font(d.host.MonoFontFamily()).Disabled(o.disabled).
 			OnChange(func() {
 				if o.onAutoCommit != nil {
 					o.onAutoCommit()
@@ -166,53 +168,58 @@ func (a *app) renderTailscaleTagInputRow(c *ui.Context, o tailscaleTagControlOpt
 	})
 }
 
-func (a *app) commitMainTailscaleTags(onlyOnDelimiter bool) {
-	s := &a.server
-	nextRaw, remaining, changed, invalid := appendTailscaleTags(s.prefsSync.draft.AdvertiseTags, s.tsSignIn.tagsInput, onlyOnDelimiter)
-	s.tsSignIn.tagsInput = remaining
+// CommitMainTailscaleTags parses pending tag tokens into the server settings draft.
+func (d *Controller) CommitMainTailscaleTags(onlyOnDelimiter bool) {
+	s := d.host.LocalServerSnapshot()
+	nextRaw, remaining, changed, invalid := appendTailscaleTags(s.Draft.AdvertiseTags, d.Tailscale.TagsInput, onlyOnDelimiter)
+	d.Tailscale.TagsInput = remaining
 	if invalid {
-		s.tsSignIn.tagsInputErr = a.msg().ServerSignInTagsError()
-		a.invalidateAllWindows()
+		d.Tailscale.TagsInputErr = d.host.Msg().ServerSignInTagsError()
+		d.host.InvalidateAllWindows()
 		return
 	}
-	s.tsSignIn.tagsInputErr = ""
+	d.Tailscale.TagsInputErr = ""
 	if !changed {
-		a.invalidateAllWindows()
+		d.host.InvalidateAllWindows()
 		return
 	}
-	s.prefsSync.draft.AdvertiseTags = nextRaw
-	if nextRaw != "" {
-		s.prefsSync.draft.RestrictAccount = false
-		s.prefsSync.draft.AllowTailnetMembers = true
-	}
-	a.applyServerSettings()
+	d.host.UpdateLocalServerDraft(func(draft *kongproto.ServerSettings) {
+		draft.AdvertiseTags = nextRaw
+		if nextRaw != "" {
+			draft.RestrictAccount = false
+			draft.AllowTailnetMembers = true
+		}
+	})
+	d.host.ApplyServerSettings()
 }
 
-func (a *app) removeMainTailscaleTag(tag string) {
-	s := &a.server
-	s.tsSignIn.tagsInputErr = ""
-	nextRaw := removeTailscaleTag(s.prefsSync.draft.AdvertiseTags, tag)
-	if nextRaw == s.prefsSync.draft.AdvertiseTags && s.status.Network.SignedIn && len(s.status.Network.Tags) > 0 && s.prefsSync.draft.AdvertiseTags == "" {
-		// Initialize draft tags from active network tags when editing live node tags for the first time.
-		nextRaw = removeTailscaleTag(strings.Join(s.status.Network.Tags, ","), tag)
+// RemoveMainTailscaleTag deletes one tag from the server settings draft and applies it.
+func (d *Controller) RemoveMainTailscaleTag(tag string) {
+	s := d.host.LocalServerSnapshot()
+	d.Tailscale.TagsInputErr = ""
+	nextRaw := removeTailscaleTag(s.Draft.AdvertiseTags, tag)
+	if nextRaw == s.Draft.AdvertiseTags && s.Status.Network.SignedIn && len(s.Status.Network.Tags) > 0 && s.Draft.AdvertiseTags == "" {
+		nextRaw = removeTailscaleTag(strings.Join(s.Status.Network.Tags, ","), tag)
 	}
-	s.prefsSync.draft.AdvertiseTags = nextRaw
-	if nextRaw != "" {
-		s.prefsSync.draft.RestrictAccount = false
-		s.prefsSync.draft.AllowTailnetMembers = true
-	}
-	a.applyServerSettings()
+	d.host.UpdateLocalServerDraft(func(draft *kongproto.ServerSettings) {
+		draft.AdvertiseTags = nextRaw
+		if nextRaw != "" {
+			draft.RestrictAccount = false
+			draft.AllowTailnetMembers = true
+		}
+	})
+	d.host.ApplyServerSettings()
 }
 
-func (a *app) tailscaleMainTagsSection(c *ui.Context, p kit.Palette, tx locales.Messages, trackColor ui.Color, disabled bool) {
-	s := &a.server
-	n := s.status.Network
+func (d *Controller) tailscaleMainTagsSection(c *ui.Context, p kit.Palette, tx locales.Messages, trackColor ui.Color, disabled bool) {
+	s := d.host.LocalServerSnapshot()
+	n := s.Status.Network
 	tagsDetail := tx.ServerTagsDetailSignedOut()
 	if n.SignedIn {
 		tagsDetail = tx.ServerTagsDetailSignedIn()
 	}
-	displayTags := parseDisplayTags(s.prefsSync.draft.AdvertiseTags)
-	if len(displayTags) == 0 && !s.prefsSync.draftReady && n.SignedIn && len(n.Tags) > 0 {
+	displayTags := parseDisplayTags(s.Draft.AdvertiseTags)
+	if len(displayTags) == 0 && !s.DraftReady && n.SignedIn && len(n.Tags) > 0 {
 		displayTags = n.Tags
 	}
 	ui.Column(c.Key("server-tags-section")).FillWidth().Padding(9, 0).Gap(8).Children(func() {
@@ -221,23 +228,23 @@ func (a *app) tailscaleMainTagsSection(c *ui.Context, p kit.Palette, tx locales.
 				ui.Text(c, tx.ServerTags()).FontSize(13).TextColor(p.Text)
 				ui.Text(c, tagsDetail).FontSize(11.5).TextColor(p.Muted)
 			})
-			a.renderTailscaleTagInputRow(c, tailscaleTagControlOpts{
-				p: p, tx: tx, keyPrefix: "server-tags", input: &s.tsSignIn.tagsInput,
+			d.renderTailscaleTagInputRow(c, tailscaleTagControlOpts{
+				p: p, tx: tx, keyPrefix: "server-tags", input: &d.Tailscale.TagsInput,
 				disabled: disabled, fieldWidth: 180,
-				onAutoCommit: func() { a.commitMainTailscaleTags(true) },
-				onSubmit:     func() { a.commitMainTailscaleTags(false) },
+				onAutoCommit: func() { d.CommitMainTailscaleTags(true) },
+				onSubmit:     func() { d.CommitMainTailscaleTags(false) },
 			})
 		})
 		if len(displayTags) == 0 {
 			ui.Text(c, tx.ServerNone()).FontSize(11.5).TextColor(p.Muted)
 		} else {
-			a.renderTailscaleTagChips(c, tailscaleTagControlOpts{
+			d.renderTailscaleTagChips(c, tailscaleTagControlOpts{
 				p: p, trackColor: trackColor, tx: tx, keyPrefix: "server-tags",
-				tags: displayTags, disabled: disabled, onRemove: a.removeMainTailscaleTag,
+				tags: displayTags, disabled: disabled, onRemove: d.RemoveMainTailscaleTag,
 			})
 		}
-		if s.tsSignIn.tagsInputErr != "" {
-			ui.Text(c, s.tsSignIn.tagsInputErr).FontSize(11.5).TextColor(p.Danger).Selectable()
+		if d.Tailscale.TagsInputErr != "" {
+			ui.Text(c, d.Tailscale.TagsInputErr).FontSize(11.5).TextColor(p.Danger).Selectable()
 		}
 		if n.SignedIn && len(n.Tags) > 0 && !tailscaleTagsMatch(n.Tags, displayTags) {
 			ui.Text(c, tx.ServerTagsPendingSyncFmt(strings.Join(n.Tags, ", "))).FontSize(11.5).TextColor(p.Warning).Selectable()
@@ -245,25 +252,25 @@ func (a *app) tailscaleMainTagsSection(c *ui.Context, p kit.Palette, tx locales.
 	})
 }
 
-func tailscaleActiveAuthURL(s *serverRuntime) string {
-	if u := strings.TrimSpace(s.status.Network.AuthURL); u != "" {
+func (d *Controller) tailscaleActiveAuthURL(s LocalServerSnapshot) string {
+	if u := strings.TrimSpace(s.Status.Network.AuthURL); u != "" {
 		return u
 	}
-	return strings.TrimSpace(s.tsSignIn.pendingAuthURL)
+	return strings.TrimSpace(d.Tailscale.PendingAuthURL)
 }
 
-func serverRemoteAddressDetail(tx locales.Messages, s *serverRuntime) string {
-	n := s.status.Network
+func (d *Controller) serverRemoteAddressDetail(tx locales.Messages, s LocalServerSnapshot) string {
+	n := s.Status.Network
 	if n.Address != "" {
 		return n.Address
 	}
-	if !s.connected {
+	if !s.Ops.Connected {
 		return tx.ServerAddrWaitingServer()
 	}
 	if !n.SignedIn {
 		return tx.ServerAddrSignInFirst()
 	}
-	if !s.prefsSync.draft.Serve {
+	if !s.Draft.Serve {
 		return tx.ServerAddrNotServing()
 	}
 	if n.NeedsMachineAuth {
@@ -278,9 +285,9 @@ func serverRemoteAddressDetail(tx locales.Messages, s *serverRuntime) string {
 	return tx.ServerNotAvailable()
 }
 
-func tailscaleStatusPresentation(tx locales.Messages, s *serverRuntime) (title, detail string) {
-	n := s.status.Network
-	if s.tsSignIn.signingOut {
+func (d *Controller) tailscaleStatusPresentation(tx locales.Messages, s LocalServerSnapshot) (title, detail string) {
+	n := s.Status.Network
+	if d.Tailscale.SigningOut {
 		return tx.ServerTailscaleSigningOutTitle(), tx.ServerTailscaleSigningOutDetail()
 	}
 	if n.NeedsMachineAuth {
@@ -298,13 +305,13 @@ func tailscaleStatusPresentation(tx locales.Messages, s *serverRuntime) (title, 
 		}
 		return tx.ServerSignedIn(), ""
 	}
-	if tailscaleActiveAuthURL(s) != "" {
-		if s.tsSignIn.browserOpenFailed {
+	if d.tailscaleActiveAuthURL(s) != "" {
+		if d.Tailscale.BrowserOpenFailed {
 			return tx.ServerTailscaleReadyTitle(), tx.ServerTailscaleBrowserOpenFailed()
 		}
 		return tx.ServerTailscaleReadyTitle(), tx.ServerTailscaleReadyDetail()
 	}
-	if s.tsSignIn.signingIn || (s.prefsSync.draft.TailscaleEnabled && s.prefsSync.draft.TailscaleMode != "off" && n.State == "starting") {
+	if d.Tailscale.SigningIn || (s.Draft.TailscaleEnabled && s.Draft.TailscaleMode != "off" && n.State == "starting") {
 		return tx.ServerTailscalePreparingTitle(), tx.ServerTailscalePreparingDetail()
 	}
 	return tx.ServerTailscaleSignInTitle(), tx.ServerTailscaleSignInSubtitle()
@@ -345,71 +352,72 @@ func validateTailnetSignInFields(hostname, tags, controlURL string) (normHost, n
 	return normHost, normTags, normControl, ""
 }
 
-func (a *app) openTailnetSignInSheet() {
-	s := &a.server
-	s.tsSignIn.signInOpen = true
-	s.tsSignIn.signInHostname = strings.TrimSpace(s.prefsSync.draft.Hostname)
-	if s.tsSignIn.signInHostname == "" {
-		s.tsSignIn.signInHostname = "kong-mac"
+// OpenTailnetSignInSheet initializes and opens the Tailscale sign-in sheet.
+func (d *Controller) OpenTailnetSignInSheet() {
+	s := d.host.LocalServerSnapshot()
+	d.Tailscale.SignInOpen = true
+	d.Tailscale.SignInHostname = strings.TrimSpace(s.Draft.Hostname)
+	if d.Tailscale.SignInHostname == "" {
+		d.Tailscale.SignInHostname = "kong-mac"
 	}
-	s.tsSignIn.signInTags = strings.Join(parseDisplayTags(s.prefsSync.draft.AdvertiseTags), ",")
-	s.tsSignIn.signInTagInput = ""
-	if isDefaultTailscaleControlURL(s.prefsSync.draft.ControlURL) {
-		s.tsSignIn.signInControlURL = ""
+	d.Tailscale.SignInTags = strings.Join(parseDisplayTags(s.Draft.AdvertiseTags), ",")
+	d.Tailscale.SignInTagInput = ""
+	if isDefaultTailscaleControlURL(s.Draft.ControlURL) {
+		d.Tailscale.SignInControlURL = ""
 	} else {
-		s.tsSignIn.signInControlURL = strings.TrimSpace(s.prefsSync.draft.ControlURL)
+		d.Tailscale.SignInControlURL = strings.TrimSpace(s.Draft.ControlURL)
 	}
-	s.tsSignIn.signInAuthKeyOpen = false
-	s.tsSignIn.signInAuthKey = ""
-	s.tsSignIn.signInErrKind = ""
-	a.invalidateAllWindows()
+	d.Tailscale.SignInAuthKeyOpen = false
+	d.Tailscale.SignInAuthKey = ""
+	d.Tailscale.SignInErrKind = ""
+	d.host.InvalidateAllWindows()
 }
 
-func (a *app) commitSignInTags(onlyOnDelimiter bool) bool {
-	s := &a.server
-	nextRaw, remaining, _, invalid := appendTailscaleTags(s.tsSignIn.signInTags, s.tsSignIn.signInTagInput, onlyOnDelimiter)
-	s.tsSignIn.signInTags = nextRaw
-	s.tsSignIn.signInTagInput = remaining
+// CommitSignInTags validates and appends tag tokens in the Tailscale sign-in sheet.
+func (d *Controller) CommitSignInTags(onlyOnDelimiter bool) bool {
+	nextRaw, remaining, _, invalid := appendTailscaleTags(d.Tailscale.SignInTags, d.Tailscale.SignInTagInput, onlyOnDelimiter)
+	d.Tailscale.SignInTags = nextRaw
+	d.Tailscale.SignInTagInput = remaining
 	if invalid {
-		s.tsSignIn.signInErrKind = "tags"
-		a.invalidateAllWindows()
+		d.Tailscale.SignInErrKind = "tags"
+		d.host.InvalidateAllWindows()
 		return false
 	}
-	if s.tsSignIn.signInErrKind == "tags" {
-		s.tsSignIn.signInErrKind = ""
+	if d.Tailscale.SignInErrKind == "tags" {
+		d.Tailscale.SignInErrKind = ""
 	}
-	a.invalidateAllWindows()
+	d.host.InvalidateAllWindows()
 	return true
 }
 
-func (a *app) submitTailnetSignIn() {
-	s := &a.server
-	if strings.TrimSpace(s.tsSignIn.signInTagInput) != "" {
-		if !a.commitSignInTags(false) {
+// SubmitTailnetSignIn validates inputs, applies Tailscale settings, and starts sign-in.
+func (d *Controller) SubmitTailnetSignIn() {
+	if strings.TrimSpace(d.Tailscale.SignInTagInput) != "" {
+		if !d.CommitSignInTags(false) {
 			return
 		}
 	}
-	normHost, normTags, normControl, errKind := validateTailnetSignInFields(s.tsSignIn.signInHostname, s.tsSignIn.signInTags, s.tsSignIn.signInControlURL)
+	normHost, normTags, normControl, errKind := validateTailnetSignInFields(d.Tailscale.SignInHostname, d.Tailscale.SignInTags, d.Tailscale.SignInControlURL)
 	if errKind != "" {
-		s.tsSignIn.signInErrKind = errKind
-		a.invalidateAllWindows()
+		d.Tailscale.SignInErrKind = errKind
+		d.host.InvalidateAllWindows()
 		return
 	}
-	client := s.client
-	if !s.connected || client == nil || s.confirmModal.busy {
+	s := d.host.LocalServerSnapshot()
+	client := d.host.ActiveKongdClient()
+	if !s.Ops.Connected || client == nil || s.Ops.Busy {
 		return
 	}
-	authKey := strings.TrimSpace(s.tsSignIn.signInAuthKey)
-	s.tsSignIn.signInOpen = false
-	s.tsSignIn.signInErrKind = ""
-	s.tsSignIn.signInAuthKey = ""
-	s.lastErr = ""
-	s.lastErrScope = serverErrScopeTailscale
-	s.tsSignIn.signingIn = true
-	s.tsSignIn.browserOpenFailed = false
-	s.tsSignIn.pendingAuthURL = ""
+	authKey := strings.TrimSpace(d.Tailscale.SignInAuthKey)
+	d.Tailscale.SignInOpen = false
+	d.Tailscale.SignInErrKind = ""
+	d.Tailscale.SignInAuthKey = ""
+	d.host.SetLocalServerErr(kit.ServerErrScopeTailscale, "")
+	d.Tailscale.SigningIn = true
+	d.Tailscale.BrowserOpenFailed = false
+	d.Tailscale.PendingAuthURL = ""
 
-	next := s.prefsSync.draft
+	next := s.Draft
 	next.TailscaleEnabled = true
 	next.TailscaleMode = "tsnet"
 	next.Serve = true
@@ -426,20 +434,19 @@ func (a *app) submitTailnetSignIn() {
 	}
 	persistedDraft := next
 	persistedDraft.AuthKey = ""
-	s.prefsSync.draft = persistedDraft
-	s.prefsSync.settingsDirty = false
-	s.prefsSync.settingsQueued = false
+	d.host.SetLocalServerDraft(persistedDraft, false)
+	d.host.ClearLocalServerSettingsQueue()
 
-	if s.tsSignIn.signInCancel != nil {
-		s.tsSignIn.signInCancel()
+	if d.Tailscale.SignInCancel != nil {
+		d.Tailscale.SignInCancel()
 	}
 	opCtx, opCancel := context.WithTimeout(context.Background(), 30*time.Second)
-	s.tsSignIn.signInCancel = opCancel
-	s.confirmModal.busy = true
-	s.statusSeq++
-	gen := s.gen
-	a.invalidateAllWindows()
-	a.syncTrayMenu()
+	d.Tailscale.SignInCancel = opCancel
+	d.host.SetLocalServerOpsBusy(true)
+	d.host.BumpLocalServerStatusSeq()
+	gen := s.Gen
+	d.host.InvalidateAllWindows()
+	d.host.SyncTrayMenu()
 
 	go func() {
 		defer opCancel()
@@ -457,132 +464,132 @@ func (a *app) submitTailnetSignIn() {
 			} else if !st.Network.SignedIn {
 				authURL, err = client.Login(opCtx)
 				if err == nil && authURL != "" {
-					browserErr = a.openServerExternalURL(authURL)
+					browserErr = d.host.OpenServerExternalURL(authURL)
 				}
 			}
 		}
-		a.runServerMain(func() {
-			if a.server.gen != gen {
+		d.host.RunServerMain(func() {
+			cur := d.host.LocalServerSnapshot()
+			if cur.Gen != gen {
 				return
 			}
-			a.server.confirmModal.busy = false
-			a.server.tsSignIn.signInCancel = nil
+			d.host.SetLocalServerOpsBusy(false)
+			d.Tailscale.SignInCancel = nil
 			if opCtx.Err() == context.Canceled {
-				a.server.tsSignIn.signingIn = false
-				a.server.tsSignIn.pendingAuthURL = ""
-				a.server.tsSignIn.browserOpenFailed = false
-				a.invalidateAllWindows()
+				d.Tailscale.SigningIn = false
+				d.Tailscale.PendingAuthURL = ""
+				d.Tailscale.BrowserOpenFailed = false
+				d.host.InvalidateAllWindows()
 				return
 			}
 			if err != nil {
-				a.server.tsSignIn.signingIn = false
-				a.server.lastErrScope = serverErrScopeTailscale
-				a.server.lastErr = err.Error()
+				d.Tailscale.SigningIn = false
+				d.host.SetLocalServerErr(kit.ServerErrScopeTailscale, err.Error())
 			} else {
-				a.acceptServerStatus(st)
-				if authURL != "" && !a.server.status.Network.SignedIn {
-					a.server.tsSignIn.pendingAuthURL = authURL
-					a.server.tsSignIn.browserOpenFailed = browserErr != nil
+				d.host.AcceptServerStatus(st)
+				if authURL != "" && !d.host.LocalServerSnapshot().Status.Network.SignedIn {
+					d.Tailscale.PendingAuthURL = authURL
+					d.Tailscale.BrowserOpenFailed = browserErr != nil
 				}
 			}
-			a.flushServerEdits()
-			a.refreshServerStatus()
-			a.invalidateAllWindows()
-			a.syncTrayMenu()
+			d.host.FlushServerEdits()
+			d.host.RefreshServerStatus()
+			d.host.InvalidateAllWindows()
+			d.host.SyncTrayMenu()
 		})
 	}()
 }
 
-func (a *app) reopenTailscaleSignIn() {
-	s := &a.server
-	u := tailscaleActiveAuthURL(s)
+// ReopenTailscaleSignIn re-opens the pending Tailscale authentication URL in the browser.
+func (d *Controller) ReopenTailscaleSignIn() {
+	s := d.host.LocalServerSnapshot()
+	u := d.tailscaleActiveAuthURL(s)
 	if u == "" {
 		return
 	}
-	err := a.openServerExternalURL(u)
-	s.tsSignIn.browserOpenFailed = err != nil
+	err := d.host.OpenServerExternalURL(u)
+	d.Tailscale.BrowserOpenFailed = err != nil
 	if err != nil {
-		s.lastErrScope = serverErrScopeTailscale
-		s.lastErr = err.Error()
+		d.host.SetLocalServerErr(kit.ServerErrScopeTailscale, err.Error())
 	} else {
-		s.lastErr = ""
+		d.host.ClearLocalServerErr()
 	}
-	a.invalidateAllWindows()
+	d.host.InvalidateAllWindows()
 }
 
-func (a *app) cancelTailscaleSignIn() {
-	s := &a.server
-	if s.tsSignIn.signInCancel != nil {
-		s.tsSignIn.signInCancel()
-		s.tsSignIn.signInCancel = nil
+// CancelTailscaleSignIn cancels any in-flight Tailscale login flow and logs out.
+func (d *Controller) CancelTailscaleSignIn() {
+	s := d.host.LocalServerSnapshot()
+	if d.Tailscale.SignInCancel != nil {
+		d.Tailscale.SignInCancel()
+		d.Tailscale.SignInCancel = nil
 	}
-	s.tsSignIn.signingIn = false
-	s.tsSignIn.pendingAuthURL = ""
-	s.tsSignIn.browserOpenFailed = false
-	s.lastErr = ""
-	s.lastErrScope = serverErrScopeTailscale
-	client := s.client
-	if client == nil || !s.connected {
-		a.invalidateAllWindows()
+	d.Tailscale.SigningIn = false
+	d.Tailscale.PendingAuthURL = ""
+	d.Tailscale.BrowserOpenFailed = false
+	d.host.SetLocalServerErr(kit.ServerErrScopeTailscale, "")
+	client := d.host.ActiveKongdClient()
+	if client == nil || !s.Ops.Connected {
+		d.host.InvalidateAllWindows()
 		return
 	}
-	gen := s.gen
+	gen := s.Gen
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		err := client.Logout(ctx)
 		st, stErr := client.GetStatus(ctx)
-		a.runServerMain(func() {
-			if a.server.gen != gen {
+		d.host.RunServerMain(func() {
+			if d.host.LocalServerSnapshot().Gen != gen {
 				return
 			}
-			a.server.confirmModal.busy = false
+			d.host.SetLocalServerOpsBusy(false)
 			if err != nil {
-				a.server.lastErrScope = serverErrScopeTailscale
-				a.server.lastErr = err.Error()
+				d.host.SetLocalServerErr(kit.ServerErrScopeTailscale, err.Error())
 			} else if stErr == nil {
-				a.acceptServerStatus(st)
+				d.host.AcceptServerStatus(st)
 			}
-			a.invalidateAllWindows()
-			a.syncTrayMenu()
+			d.host.InvalidateAllWindows()
+			d.host.SyncTrayMenu()
 		})
 	}()
-	a.invalidateAllWindows()
+	d.host.InvalidateAllWindows()
 }
 
-func (a *app) signOutTailscale() {
-	a.server.tsSignIn.signingOut = true
-	a.server.lastErrScope = serverErrScopeTailscale
-	gen := a.server.gen
-	a.runServerOperation(func(ctx context.Context, client *kongrpc.Client) error {
+// SignOutTailscale signs the active ingress server out of Tailscale.
+func (d *Controller) SignOutTailscale() {
+	d.Tailscale.SigningOut = true
+	d.host.SetLocalServerErr(kit.ServerErrScopeTailscale, "")
+	gen := d.host.LocalServerSnapshot().Gen
+	d.host.RunServerOperation(func(ctx context.Context, client *kongrpc.Client) error {
 		err := client.Logout(ctx)
-		a.runServerMain(func() {
-			if a.server.gen == gen {
-				a.server.tsSignIn.signingOut = false
+		d.host.RunServerMain(func() {
+			if d.host.LocalServerSnapshot().Gen == gen {
+				d.Tailscale.SigningOut = false
 			}
 		})
 		return err
 	})
 }
 
-func (a *app) retryTailscaleServe() {
-	s := &a.server
-	s.lastErr = ""
-	s.lastErrScope = serverErrScopeServer
-	submitted := s.prefsSync.draft
+// RetryTailscaleServe re-submits Tailscale serve settings on the ingress server.
+func (d *Controller) RetryTailscaleServe() {
+	s := d.host.LocalServerSnapshot()
+	d.host.SetLocalServerErr(kit.ServerErrScopeServer, "")
+	submitted := s.Draft
 	submitted.TailscaleEnabled = true
 	if submitted.TailscaleMode == "" || submitted.TailscaleMode == "off" {
 		submitted.TailscaleMode = "tsnet"
 	}
 	submitted.Serve = true
-	s.prefsSync.draft = submitted
-	gen := s.gen
-	a.runServerOperation(func(ctx context.Context, client *kongrpc.Client) error {
+	d.host.SetLocalServerDraft(submitted, false)
+	gen := s.Gen
+	d.host.RunServerOperation(func(ctx context.Context, client *kongrpc.Client) error {
 		st, err := client.UpdateSettings(ctx, submitted)
 		if err == nil {
-			a.runServerMain(func() {
-				if a.server.gen == gen {
-					a.acceptServerStatus(st)
+			d.host.RunServerMain(func() {
+				if d.host.LocalServerSnapshot().Gen == gen {
+					d.host.AcceptServerStatus(st)
 				}
 			})
 		}
@@ -590,8 +597,30 @@ func (a *app) retryTailscaleServe() {
 	})
 }
 
-func (a *app) tailnetSignInErrorText(tx locales.Messages) string {
-	switch a.server.tsSignIn.signInErrKind {
+// SyncTailscaleStatus reconciles transient Tailscale sign-in/out UI flags with ServerStatus.
+func (d *Controller) SyncTailscaleStatus(st kongproto.ServerStatus, opsBusy bool) {
+	if st.Network.SignedIn {
+		d.Tailscale.SigningIn = false
+		d.Tailscale.SigningOut = false
+		d.Tailscale.PendingAuthURL = ""
+		d.Tailscale.BrowserOpenFailed = false
+		return
+	}
+	if (!st.Settings.TailscaleEnabled || st.Network.State == "disabled") && !opsBusy {
+		d.Tailscale.SigningIn = false
+		d.Tailscale.SigningOut = false
+		d.Tailscale.PendingAuthURL = ""
+		d.Tailscale.BrowserOpenFailed = false
+	}
+}
+
+// IsTailscaleBusy reports whether a Tailscale sign-in or sign-out is active.
+func (d *Controller) IsTailscaleBusy() bool {
+	return d.Tailscale.SigningIn || d.Tailscale.SigningOut
+}
+
+func (d *Controller) tailnetSignInErrorText(tx locales.Messages) string {
+	switch d.Tailscale.SignInErrKind {
 	case "hostname":
 		return tx.ServerSignInHostnameHint()
 	case "tags":
@@ -603,24 +632,26 @@ func (a *app) tailnetSignInErrorText(tx locales.Messages) string {
 	}
 }
 
-func (a *app) tailnetSignInDialog(c *ui.Context, p kit.Palette) {
-	s := &a.server
-	if !s.tsSignIn.signInOpen {
+// RenderTailnetSignInDialog renders the interactive Tailscale sign-in dialog when open.
+func (d *Controller) RenderTailnetSignInDialog(c *ui.Context, p kit.Palette) {
+	ts := &d.Tailscale
+	if !ts.SignInOpen {
 		return
 	}
-	tx := a.tx(c)
+	s := d.host.LocalServerSnapshot()
+	tx := d.host.Tx(c)
 	t := c.Theme()
 	_, _, _, _, _, trackColor, _, popupColor := kit.SettingsSurfacesFor(t)
 
 	closeSheet := func() {
-		s.tsSignIn.signInOpen = false
-		s.tsSignIn.signInErrKind = ""
-		s.tsSignIn.signInAuthKey = ""
-		s.tsSignIn.signInTagInput = ""
-		a.invalidateAllWindows()
+		ts.SignInOpen = false
+		ts.SignInErrKind = ""
+		ts.SignInAuthKey = ""
+		ts.SignInTagInput = ""
+		d.host.InvalidateAllWindows()
 	}
 
-	ui.DialogBase(c.Key("tailnet-signin-sheet"), &s.tsSignIn.signInOpen, func(backdrop, panel ui.Element) {
+	ui.DialogBase(c.Key("tailnet-signin-sheet"), &ts.SignInOpen, func(backdrop, panel ui.Element) {
 		scrimAlpha := float32(.30)
 		shadowAlpha := float32(.26)
 		borderAlpha := float32(.13)
@@ -630,13 +661,13 @@ func (a *app) tailnetSignInDialog(c *ui.Context, p kit.Palette) {
 			borderAlpha = .18
 		}
 		backdrop.Background(ui.Hex("#000000").Alpha(scrimAlpha))
-		sheet, bodyMaxH := a.configureAdaptiveDialog(c, backdrop, panel, 448)
+		sheet, bodyMaxH := d.host.ConfigureAdaptiveDialog(c, backdrop, panel, 448)
 		panel.Background(popupColor).Shadow(0, 20, 52, 0, ui.Hex("#000000").Alpha(shadowAlpha)).Gap(14).Clip()
-		a.styleAdaptiveDialogPanel(c, panel, adaptiveDialogPanelOpts{sheet: sheet, borderColor: t.Text.Alpha(borderAlpha), desktopRadius: 12, topPad: 18, horizPad: 18, bottomPad: 18})
-		if a.bindAdaptiveSheetGesture(c, backdrop, panel, adaptiveSheetGestureArgs{key: "tailnet-signin-sheet", sheet: sheet, open: &s.tsSignIn.signInOpen, onDismiss: closeSheet, baseAlpha: scrimAlpha, borderColor: t.Text.Alpha(borderAlpha)}) {
+		d.host.StyleAdaptiveDialogPanel(c, panel, kit.AdaptiveDialogPanelOpts{Sheet: sheet, BorderColor: t.Text.Alpha(borderAlpha), DesktopRadius: 12, TopPad: 18, HorizPad: 18, BottomPad: 18})
+		if d.host.BindAdaptiveSheetGesture(c, backdrop, panel, kit.AdaptiveSheetGestureOpts{Key: "tailnet-signin-sheet", Sheet: sheet, Open: &ts.SignInOpen, OnDismiss: closeSheet, BaseAlpha: scrimAlpha, BorderColor: t.Text.Alpha(borderAlpha)}) {
 			return
 		}
-		btnH := a.touchControlSize(c, 30)
+		btnH := d.host.TouchControlSize(c, 30)
 		panel.Children(func() {
 			c.OnShortcut(0, ui.KeyEscape, closeSheet)
 
@@ -647,64 +678,60 @@ func (a *app) tailnetSignInDialog(c *ui.Context, p kit.Palette) {
 
 			ui.Scroll(c.Key("tailnet-signin-scroll")).FillWidth().MaxHeight(bodyMaxH).Shrink(1).Children(func() {
 				ui.Column(c).FillWidth().Gap(14).Children(func() {
-					// 1. Hostname
 					ui.Column(c).FillWidth().Gap(5).Children(func() {
 						ui.Text(c, tx.ServerSignInHostnameLabel()).FontSize(12).FontWeight(500).TextColor(p.Text)
-						kit.SettingsTextField(c, "tailnet-signin-hostname", &s.tsSignIn.signInHostname, tx.ServerSignInHostnameLabel(), "kong-mac", 0).
+						kit.SettingsTextField(c, "tailnet-signin-hostname", &ts.SignInHostname, tx.ServerSignInHostnameLabel(), "kong-mac", 0).
 							FillWidth().AutoFocus().
 							OnChange(func() {
-								if s.tsSignIn.signInErrKind == "hostname" {
-									s.tsSignIn.signInErrKind = ""
+								if ts.SignInErrKind == "hostname" {
+									ts.SignInErrKind = ""
 								}
 							}).
-							OnSubmit(a.submitTailnetSignIn)
+							OnSubmit(d.SubmitTailnetSignIn)
 						ui.Text(c, tx.ServerSignInHostnameHint()).FontSize(11).TextColor(p.Muted)
 					})
 
-					// 2. Tags (optional, multi-tag chips)
 					ui.Column(c).FillWidth().Gap(6).Children(func() {
 						ui.Text(c, tx.ServerTags()).FontSize(12).FontWeight(500).TextColor(p.Text)
-						signInTagList := parseDisplayTags(s.tsSignIn.signInTags)
+						signInTagList := parseDisplayTags(ts.SignInTags)
 						if len(signInTagList) > 0 {
-							a.renderTailscaleTagChips(c, tailscaleTagControlOpts{
+							d.renderTailscaleTagChips(c, tailscaleTagControlOpts{
 								p: p, trackColor: trackColor, tx: tx, keyPrefix: "tailnet-signin-tags",
 								tags: signInTagList,
 								onRemove: func(tag string) {
-									s.tsSignIn.signInTags = removeTailscaleTag(s.tsSignIn.signInTags, tag)
-									if s.tsSignIn.signInErrKind == "tags" {
-										s.tsSignIn.signInErrKind = ""
+									ts.SignInTags = removeTailscaleTag(ts.SignInTags, tag)
+									if ts.SignInErrKind == "tags" {
+										ts.SignInErrKind = ""
 									}
-									a.invalidateAllWindows()
+									d.host.InvalidateAllWindows()
 								},
 							})
 						}
-						a.renderTailscaleTagInputRow(c, tailscaleTagControlOpts{
-							p: p, tx: tx, keyPrefix: "tailnet-signin-tags", input: &s.tsSignIn.signInTagInput,
-							onAutoCommit: func() { a.commitSignInTags(true) },
-							onSubmit:     func() { a.commitSignInTags(false) },
+						d.renderTailscaleTagInputRow(c, tailscaleTagControlOpts{
+							p: p, tx: tx, keyPrefix: "tailnet-signin-tags", input: &ts.SignInTagInput,
+							onAutoCommit: func() { d.CommitSignInTags(true) },
+							onSubmit:     func() { d.CommitSignInTags(false) },
 						})
 						ui.Text(c, tx.ServerSignInTagsHint()).FontSize(11).TextColor(p.Muted)
 					})
 
-					// 3. Control server (optional)
 					ui.Column(c).FillWidth().Gap(5).Children(func() {
 						ui.Text(c, tx.ServerSignInControlLabel()).FontSize(12).FontWeight(500).TextColor(p.Text)
-						kit.SettingsTextField(c, "tailnet-signin-control", &s.tsSignIn.signInControlURL, tx.ServerSignInControlLabel(), "https://controlplane.tailscale.com", 0).
-							FillWidth().Font(a.monoFontFamily()).
+						kit.SettingsTextField(c, "tailnet-signin-control", &ts.SignInControlURL, tx.ServerSignInControlLabel(), "https://controlplane.tailscale.com", 0).
+							FillWidth().Font(d.host.MonoFontFamily()).
 							OnChange(func() {
-								if s.tsSignIn.signInErrKind == "control" {
-									s.tsSignIn.signInErrKind = ""
+								if ts.SignInErrKind == "control" {
+									ts.SignInErrKind = ""
 								}
 							}).
-							OnSubmit(a.submitTailnetSignIn)
+							OnSubmit(d.SubmitTailnetSignIn)
 						ui.Text(c, tx.ServerSignInControlHint()).FontSize(11).TextColor(p.Muted)
 					})
 
-					// Optional Auth Key disclosure for pre-authenticated / unattended enrollment
-					if !s.tsSignIn.signInAuthKeyOpen {
+					if !ts.SignInAuthKeyOpen {
 						ui.Row(c).FillWidth().Children(func() {
 							toggle := ui.ButtonBase(c.Key("tailnet-signin-toggle-authkey")).
-								MinHeight(a.touchControlSize(c, 22)).Padding(0, 6).Margin(0, -6).Radius(5).Center().
+								MinHeight(d.host.TouchControlSize(c, 22)).Padding(0, 6).Margin(0, -6).Radius(5).Center().
 								Label(tx.ServerSignInUseAuthKey())
 							if toggle.Hovered() {
 								toggle.Background(p.Hover)
@@ -713,24 +740,24 @@ func (a *app) tailnetSignInDialog(c *ui.Context, p kit.Palette) {
 								ui.Text(c, tx.ServerSignInUseAuthKey()).FontSize(11.5).TextColor(p.Muted)
 							})
 							toggle.OnClick(func() {
-								s.tsSignIn.signInAuthKeyOpen = true
-								a.invalidateAllWindows()
+								ts.SignInAuthKeyOpen = true
+								d.host.InvalidateAllWindows()
 							})
 						})
 					} else {
 						ui.Column(c).FillWidth().Gap(5).Children(func() {
 							ui.Text(c, tx.ServerAuthKey()).FontSize(12).FontWeight(500).TextColor(p.Text)
-							kit.SettingsTextField(c, "tailnet-signin-authkey", &s.tsSignIn.signInAuthKey, tx.ServerAuthKey(), "tskey-auth-…", 0).
+							kit.SettingsTextField(c, "tailnet-signin-authkey", &ts.SignInAuthKey, tx.ServerAuthKey(), "tskey-auth-…", 0).
 								FillWidth().Password().
-								OnSubmit(a.submitTailnetSignIn)
+								OnSubmit(d.SubmitTailnetSignIn)
 							ui.Text(c, tx.ServerAuthKeyDetail()).FontSize(11).TextColor(p.Muted)
 						})
 					}
 
-					if errText := a.tailnetSignInErrorText(tx); errText != "" {
-						serverErrorRow(c, "tailnet-signin-error", p, tx, errText, func() {
-							s.tsSignIn.signInErrKind = ""
-							a.invalidateAllWindows()
+					if errText := d.tailnetSignInErrorText(tx); errText != "" {
+						kit.ServerErrorRow(c, "tailnet-signin-error", p, tx, errText, func() {
+							ts.SignInErrKind = ""
+							d.host.InvalidateAllWindows()
 						})
 					}
 				})
@@ -740,8 +767,8 @@ func (a *app) tailnetSignInDialog(c *ui.Context, p kit.Palette) {
 				kit.SettingsButton(c, "tailnet-signin-cancel", p, tx.ServerCancel()).MinHeight(btnH).OnClick(closeSheet)
 				kit.SettingsPrimaryButton(c, "tailnet-signin-submit", p, tx.ServerSignIn()).
 					MinHeight(btnH).
-					Disabled(s.confirmModal.busy || strings.TrimSpace(s.tsSignIn.signInHostname) == "").
-					OnClick(a.submitTailnetSignIn)
+					Disabled(s.Ops.Busy || strings.TrimSpace(ts.SignInHostname) == "").
+					OnClick(d.SubmitTailnetSignIn)
 			})
 		})
 	})

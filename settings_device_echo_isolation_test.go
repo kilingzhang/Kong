@@ -449,8 +449,8 @@ func TestSettingsAllTabsCrossMachineEchoIsolation(t *testing.T) {
 	}
 	a.clearSettingsError()
 
-	// 2. Devices: personalIrohRelaysSnapshot under dev-host must NOT echo local a.server.draft.IrohRelays.
-	relays, _ := a.personalIrohRelaysSnapshot()
+	// 2. Devices: PersonalIrohRelaysSnapshot under dev-host must NOT echo local a.server.draft.IrohRelays.
+	relays, _ := a.subsystems.devices.PersonalIrohRelaysSnapshot()
 	if len(relays) != 1 || relays[0].Name != "Dev Relay" {
 		t.Fatalf("remote personalIrohRelaysSnapshot = %+v, want Dev Relay only", relays)
 	}

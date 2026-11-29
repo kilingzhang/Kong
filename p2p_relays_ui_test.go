@@ -25,18 +25,18 @@ func TestPersonalIrohRelaysLifecycle(t *testing.T) {
 	a.server.prefsSync.draft = kongproto.ServerSettings{LANEnabled: true, P2PEnabled: true}
 
 	// Add two named personal relays via editor workflow.
-	a.openAddPersonalIrohRelay()
-	a.server.p2pDiag.p2pRelayDraftName = "示例中继 · 甲地"
-	a.server.p2pDiag.p2pRelayDraftURL = "https://203.0.113.10:7842/"
-	a.savePersonalIrohRelayDraft()
-	if a.server.p2pDiag.p2pRelayEditorOpen {
-		t.Fatalf("expected editor closed after valid save, err=%q", a.server.p2pDiag.p2pRelayDraftErr)
+	a.subsystems.devices.OpenAddPersonalIrohRelay()
+	a.subsystems.devices.P2PDiag.P2PRelayDraftName = "示例中继 · 甲地"
+	a.subsystems.devices.P2PDiag.P2PRelayDraftURL = "https://203.0.113.10:7842/"
+	a.subsystems.devices.SavePersonalIrohRelayDraft()
+	if a.subsystems.devices.P2PDiag.P2PRelayEditorOpen {
+		t.Fatalf("expected editor closed after valid save, err=%q", a.subsystems.devices.P2PDiag.P2PRelayDraftErr)
 	}
 
-	a.openAddPersonalIrohRelay()
-	a.server.p2pDiag.p2pRelayDraftName = "示例中继 · 乙地"
-	a.server.p2pDiag.p2pRelayDraftURL = "https://198.51.100.20:7842/"
-	a.savePersonalIrohRelayDraft()
+	a.subsystems.devices.OpenAddPersonalIrohRelay()
+	a.subsystems.devices.P2PDiag.P2PRelayDraftName = "示例中继 · 乙地"
+	a.subsystems.devices.P2PDiag.P2PRelayDraftURL = "https://198.51.100.20:7842/"
+	a.subsystems.devices.SavePersonalIrohRelayDraft()
 
 	if len(a.prefs.Network.IrohRelays) != 2 {
 		t.Fatalf("expected 2 personal relays, got %+v", a.prefs.Network.IrohRelays)
@@ -47,12 +47,12 @@ func TestPersonalIrohRelaysLifecycle(t *testing.T) {
 
 	// Disable one relay without deleting it.
 	szID := a.prefs.Network.IrohRelays[0].ID
-	a.togglePersonalIrohRelay(szID, false)
+	a.subsystems.devices.TogglePersonalIrohRelay(szID, false)
 	if a.server.prefsSync.draft.IrohRelayURL != "https://198.51.100.20:7842/" {
 		t.Fatalf("expected only enabled relay in CSV, got %q", a.server.prefsSync.draft.IrohRelayURL)
 	}
-	if a.formatIrohRelayDisplay("https://198.51.100.20:7842/") != "示例中继 · 乙地" {
-		t.Fatalf("alias formatting failed: %q", a.formatIrohRelayDisplay("https://198.51.100.20:7842/"))
+	if a.subsystems.devices.FormatIrohRelayDisplay("https://198.51.100.20:7842/") != "示例中继 · 乙地" {
+		t.Fatalf("alias formatting failed: %q", a.subsystems.devices.FormatIrohRelayDisplay("https://198.51.100.20:7842/"))
 	}
 }
 
@@ -94,7 +94,7 @@ func TestPersonalIrohRelaysSettingsAndDiagnosticsUI(t *testing.T) {
 			P2PAddresses:       []string{"p2p://" + strings.Repeat("ab", 32)},
 		},
 	}
-	a.server.p2pDiag.p2pProbe = p2p.ProbeResult{
+	a.subsystems.devices.P2PDiag.P2PProbe = p2p.ProbeResult{
 		IrohEndpointID: strings.Repeat("ab", 32),
 		IrohRelayURL:   "https://198.51.100.20:7842/",
 		RelayConnected: true,
@@ -130,10 +130,10 @@ func TestPersonalIrohRelaysSettingsAndDiagnosticsUI(t *testing.T) {
 	saveDevicesTestPNG(t, tt.Image(), "personal-relays-settings-zh.png")
 
 	// Open diagnostics modal + toggle inline Manage Relays editor.
-	a.server.p2pDiag.p2pDiagOpen = true
-	a.server.p2pDiag.p2pDiagManageRelays = true
-	a.openAddPersonalIrohRelay()
-	a.server.p2pDiag.p2pRelayTestResult = &p2p.RelayProbeResult{
+	a.subsystems.devices.P2PDiag.P2PDiagOpen = true
+	a.subsystems.devices.P2PDiag.P2PDiagManageRelays = true
+	a.subsystems.devices.OpenAddPersonalIrohRelay()
+	a.subsystems.devices.P2PDiag.P2PRelayTestResult = &p2p.RelayProbeResult{
 		URL:       "https://198.51.100.20:7842/",
 		Reachable: true,
 		RTTMs:     43,
@@ -196,14 +196,14 @@ func TestMobileReceivesAndSyncsPersonalIrohRelaysViaMeshProfile(t *testing.T) {
 	}
 	a.applyServerMeshProfileLive(mp)
 
-	got, disableDef := a.personalIrohRelaysSnapshot()
+	got, disableDef := a.subsystems.devices.PersonalIrohRelaysSnapshot()
 	if disableDef || len(got) != 2 || got[0].Name != "示例中继 · 甲地" || got[1].Name != "示例中继 · 乙地" {
 		t.Fatalf("expected mobile to see 2 synced relays from MeshProfile, got relays=%+v disableDef=%v", got, disableDef)
 	}
 
 	// 2. Mobile edits relay list -> pushes updated Network.IrohRelays back to ingress gateway via config.mesh.set.
-	if err := a.commitPersonalIrohRelays(got[:1], true); err != nil {
-		t.Fatalf("commitPersonalIrohRelays: %v", err)
+	if err := a.subsystems.devices.CommitPersonalIrohRelays(got[:1], true); err != nil {
+		t.Fatalf("CommitPersonalIrohRelays: %v", err)
 	}
 	if len(pushedRelays) != 1 || pushedRelays[0].Name != "示例中继 · 甲地" {
 		t.Fatalf("expected mobile edit to push 1 relay via config.mesh.set, got %+v", pushedRelays)

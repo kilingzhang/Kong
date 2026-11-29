@@ -262,7 +262,7 @@ func (a *app) armSubmenuCloseGrace(now time.Time) {
 }
 
 func (a *app) traySubmenuEnabled() []bool {
-	busy := a.server.connecting || a.server.confirmModal.busy || a.server.confirmModal.stopping
+	busy := a.server.connecting || a.server.ops.busy || a.server.ops.stopping
 	running := a.server.connected && a.server.status.Running
 	hasLocal := a.serverLocalEndpoint() != ""
 	hasRemote := a.server.status.Network.Address != ""
@@ -391,7 +391,7 @@ func (a *app) trayPanelView(c *ui.Context) {
 	reduced := c.Preferences().ReduceMotion
 	noSpatial := instant || reduced
 
-	busy := a.server.connecting || a.server.confirmModal.stopping || a.server.confirmModal.busy
+	busy := a.server.connecting || a.server.ops.stopping || a.server.ops.busy
 	statusText := a.trayPanelServerStatusText(tx, now)
 	if !busy && !a.server.connected && a.server.lastErr != "" {
 		statusText = strings.TrimSpace(pathfmt.ShortenHomeInText(a.server.lastErr))

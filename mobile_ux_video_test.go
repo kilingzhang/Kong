@@ -544,11 +544,11 @@ func TestRecordMobileUXVideos(t *testing.T) {
 		rec.drag(196, 620, 196, 300, 14, 12)
 		rec.drag(12, 420, 290, 420, 14, 16)
 		rec.tapAccess(tx.CatDevices(), 18)
-		a.openAddRemoteHostModal()
+		a.subsystems.devices.OpenAddRemoteHostModal()
 		rec.hold(14)
 		rec.animateIME(336, 8)
 		rec.hold(16)
-		a.subsystems.remoteHostsUI.editorOpen = false
+		a.subsystems.devices.RemoteHosts.EditorOpen = false
 		rec.animateIME(34, 8)
 		// Swipe back to categories, then swipe right to close Settings.
 		rec.drag(12, 420, 290, 420, 14, 14)

@@ -1,9 +1,45 @@
 package kit
 
 import (
+	"strings"
+
 	"github.com/egoist/mygo/ui"
+	"kong/internal/pathfmt"
 	"kong/locales"
 )
+
+// ServerErrorRow keeps a failure inside the card whose control caused it, next
+// to the action instead of after the whole page, with a dismiss control so an
+// old error does not linger over later attempts.
+func ServerErrorRow(c *ui.Context, key string, p Palette, tx locales.Messages, message string, onDismiss func()) {
+	message = strings.TrimSpace(pathfmt.ShortenHomeInText(message))
+	if message == "" {
+		return
+	}
+	ui.Row(c.Key(key)).FillWidth().Padding(8, 0, 2, 0).Gap(8).AlignItems(ui.Start).Children(func() {
+		ui.Text(c, message).FontSize(11.5).TextColor(p.Danger).Grow(1).MinWidth(0).Selectable()
+		if onDismiss == nil {
+			return
+		}
+		dismiss := ui.ButtonBase(c.Key(key+"-dismiss")).Size(18, 18).Radius(4).Center().Shrink(0).
+			Label(tx.NotifDismiss()).Tooltip(tx.NotifDismiss())
+		if dismiss.Hovered() {
+			dismiss.Background(p.Hover)
+		}
+		dismiss.Children(func() {
+			CloseIcon.StandardView(c, p.Danger)
+		})
+		dismiss.OnClick(onDismiss)
+	})
+}
+
+func ServerIdentityRow(c *ui.Context, p Palette, title, detail string, badgeBg ui.Color, control func()) {
+	t := c.Theme()
+	ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+		ui.Box(c).Size(30, 30).Radius(8).Background(badgeBg).Border(1, t.Text.Alpha(.08)).Center().Children(func() { TailnetIcon.StandardView(c, p.Muted) })
+		ui.Column(c).Grow(1).Children(func() { SettingsRow(c, p, title, detail, control) })
+	})
+}
 
 type SettingsHistoryBtnOpts struct {
 	Key           string

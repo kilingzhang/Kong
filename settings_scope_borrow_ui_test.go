@@ -125,14 +125,17 @@ func TestGroup6SettingsTwoTierScopeTranslationBorrowAndIngressStrip(t *testing.T
 	a.gw.activeGatewayRTTMs = 12
 	a.gw.mu.Unlock()
 
+	a.selectSettingsTargetDevice(localServerID)
+	a.settings.Navigate(settingsui.CategoryIndex("devices"))
+	a.settings.NavigateSubpage("")
 	mobileView := func(c *ui.Context) {
 		p := kit.Colors(c.Theme().Dark)
 		_, _, card, _, _, _, _, _ := kit.SettingsSurfacesFor(c.Theme())
 		ui.Column(c).FillWidth().Padding(16).Children(func() {
-			a.renderActiveIngressGatewaySection(c, p, card, true)
+			a.subsystems.devices.RenderDevicesSettings(c, p, card)
 		})
 	}
-	mtt := testpreview.NewTester(t, mobileView, 420, 320)
+	mtt := testpreview.NewTester(t, mobileView, 420, 1200)
 	mtt.Frame()
 	for _, want := range []string{"Active Ingress Gateway", "Mac Studio", "LAN · 12 ms", "Switch"} {
 		if !mtt.HasText(want) {

@@ -691,7 +691,7 @@ func (a *app) applyServerMeshProfileLive(mp kongproto.MeshProfile) {
 		a.syncNativeAppearance()
 	}
 	a.term.ApplySettingsLive()
-	a.applyPersonalIrohRelaysToClient()
+	a.subsystems.devices.ApplyPersonalIrohRelaysToClient()
 	a.syncDiagnosticsCollection()
 	a.syncMetalHUDWindows()
 	a.invalidateAllWindows()

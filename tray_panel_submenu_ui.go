@@ -211,7 +211,7 @@ func (a *app) bindTraySubmenuShortcuts(c *ui.Context, tx locales.Messages) {
 }
 
 func (a *app) traySubmenuActions(tx locales.Messages) []trayMenuItemSpec {
-	busy := a.server.connecting || a.server.confirmModal.busy || a.server.confirmModal.stopping
+	busy := a.server.connecting || a.server.ops.busy || a.server.ops.stopping
 	running := a.server.connected && a.server.status.Running
 	isLocalUnix := a.canOpenInLocalHostShell(localServerID)
 	localEndpoint := a.serverLocalEndpoint()
@@ -264,7 +264,7 @@ func (a *app) traySubmenuActions(tx locales.Messages) []trayMenuItemSpec {
 			activate: func(ui.Services) {
 				a.closeTrayPanel()
 				a.showDevicesSettings()
-				a.createServerPairing()
+				a.subsystems.devices.CreateServerPairing()
 			},
 		},
 		{
@@ -317,7 +317,7 @@ func (a *app) traySubmenuActions(tx locales.Messages) []trayMenuItemSpec {
 }
 
 func (a *app) traySubmenuItems(c *ui.Context, _ *ui.Theme, p kit.Palette, tx locales.Messages, localCopied, addressCopied bool) []trayMenuItemSpec {
-	busy := a.server.connecting || a.server.confirmModal.busy || a.server.confirmModal.stopping
+	busy := a.server.connecting || a.server.ops.busy || a.server.ops.stopping
 	running := a.server.connected && a.server.status.Running
 	localEndpoint := a.serverLocalEndpoint()
 	address := a.server.status.Network.Address
@@ -555,7 +555,7 @@ func (a *app) trayStatusDotColors(p kit.Palette, selBg ui.Color) (base, hi ui.Co
 	white := ui.Hex("#ffffff")
 	black := ui.Hex("#000000")
 	switch {
-	case a.server.connecting || a.server.confirmModal.stopping || a.server.confirmModal.busy:
+	case a.server.connecting || a.server.ops.stopping || a.server.ops.busy:
 		if darkSel {
 			return p.Warning, p.Warning.Mix(white, 0.30)
 		}
@@ -575,9 +575,9 @@ func (a *app) trayStatusDotColors(p kit.Palette, selBg ui.Color) (base, hi ui.Co
 
 func (a *app) trayPanelServerStatusFor(tx locales.Messages) string {
 	switch {
-	case a.server.confirmModal.stopping:
+	case a.server.ops.stopping:
 		return tx.ServerStopping()
-	case a.server.connecting || a.server.confirmModal.busy:
+	case a.server.connecting || a.server.ops.busy:
 		return tx.SidebarConnecting()
 	case a.server.connected:
 		return tx.ServerRunning()
@@ -588,8 +588,8 @@ func (a *app) trayPanelServerStatusFor(tx locales.Messages) string {
 
 func (a *app) trayPanelServerStatusText(tx locales.Messages, now time.Time) string {
 	status := a.trayPanelServerStatusFor(tx)
-	if a.server.connected && !a.server.confirmModal.stopping && !a.server.connecting && !a.server.confirmModal.busy && !a.server.status.StartedAt.IsZero() && now.After(a.server.status.StartedAt) {
-		return status + " · " + serverUptimeAt(a.server.status.StartedAt, now)
+	if a.server.connected && !a.server.ops.stopping && !a.server.connecting && !a.server.ops.busy && !a.server.status.StartedAt.IsZero() && now.After(a.server.status.StartedAt) {
+		return status + " · " + kit.FormatUptimeAt(a.server.status.StartedAt, now)
 	}
 	return status
 }

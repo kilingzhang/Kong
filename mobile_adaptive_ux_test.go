@@ -296,7 +296,7 @@ func TestMobileIMEComposerCitationAndAdaptiveDialog(t *testing.T) {
 	}
 
 	// Open an adaptive modal above IME and verify its Save footer button remains visible above IME.
-	a.openAddRemoteHostModal()
+	a.subsystems.devices.OpenAddRemoteHostModal()
 	tt.Frame()
 	tt.Frame()
 	saveBtn, ok := tt.AccessByRole(ui.RoleButton, tx.RemoteSaveHost())
@@ -511,15 +511,15 @@ func TestMobileOnboardingAndScreensaver(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !a.subsystems.remoteHostsUI.editorOpen {
-		t.Fatal("expected Add Host click on mobile onboarding step 3 to open remoteHostsUI editor modal")
+	if !a.subsystems.devices.RemoteHosts.EditorOpen {
+		t.Fatal("expected Add Host click on mobile onboarding step 3 to open devices remote-host editor modal")
 	}
 	if _, ok := tt.AccessByRole(ui.RoleButton, tx.RemoteSaveHost()); !ok {
 		t.Fatal("expected global remote host modal Save button visible during mobile onboarding")
 	}
 
 	// Dismiss onboarding & test Screensaver 44pt exit button + upward swipe dismiss.
-	a.subsystems.remoteHostsUI.editorOpen = false
+	a.subsystems.devices.RemoteHosts.EditorOpen = false
 	a.subsystems.onboarding.open = false
 	a.subsystems.screensaver.open = true
 	tt.Frame()
@@ -818,7 +818,7 @@ func TestMobile16ProLandscapeAndIME(t *testing.T) {
 	pv.pickerUI.modelPickerOpen = false
 
 	// 4. Add Remote Host sheet above IME.
-	a.openAddRemoteHostModal()
+	a.subsystems.devices.OpenAddRemoteHostModal()
 	ttPort.Frame()
 	ttPort.Frame()
 	saveBtn, ok := ttPort.AccessByRole(ui.RoleButton, tx.RemoteSaveHost())
@@ -826,7 +826,7 @@ func TestMobile16ProLandscapeAndIME(t *testing.T) {
 		t.Fatalf("Save Host button clipped under IME: ok=%v bounds=%+v", ok, saveBtn.Bounds)
 	}
 	saveMobileRenderPNG(t, dir, "08b-host-editor-ime336", ttPort)
-	a.subsystems.remoteHostsUI.editorOpen = false
+	a.subsystems.devices.RemoteHosts.EditorOpen = false
 
 	// 5. Verify docked composer jump-to-latest pill stays directly above docked composer, not mid-screen.
 	origItems := append([]*agentRenderItem(nil), sv.items...)
@@ -1022,7 +1022,7 @@ func TestMobileRealIOSFingerGestures(t *testing.T) {
 		t.Fatal("expected downward drag on Quick Palette sheet to dismiss it")
 	}
 
-	a.openAddRemoteHostModal()
+	a.subsystems.devices.OpenAddRemoteHostModal()
 	tt.Frame()
 	tt.Frame()
 	saveMobileRenderPNG(t, dir, "08c-host-editor-grabber", tt)
@@ -1031,7 +1031,7 @@ func TestMobileRealIOSFingerGestures(t *testing.T) {
 		t.Fatalf("missing Add Remote Host sheet title %q", tx.RemoteAddHostTitle())
 	}
 	dragFinger(tt, hostTitle.Bounds.X+40, hostTitle.Bounds.Y+8, hostTitle.Bounds.X+40, hostTitle.Bounds.Y+170, nil)
-	if a.subsystems.remoteHostsUI.editorOpen {
+	if a.subsystems.devices.RemoteHosts.EditorOpen {
 		t.Fatal("expected downward drag on Add Remote Host sheet to dismiss it")
 	}
 

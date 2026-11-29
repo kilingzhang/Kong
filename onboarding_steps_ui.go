@@ -319,8 +319,8 @@ func (a *app) renderOnboardingMobileReadyStep(c *ui.Context, opts onboardingRead
 				addBtn.FillWidth()
 			}
 			scanBtn.OnClick(a.openMobileQRScanner)
-			pasteBtn.OnClick(func() { a.pairRemoteHostFromInput(services.ReadClipboard()) })
-			addBtn.OnClick(a.openAddRemoteHostModal)
+			pasteBtn.OnClick(func() { a.subsystems.devices.PairRemoteHostFromInput(services.ReadClipboard()) })
+			addBtn.OnClick(a.subsystems.devices.OpenAddRemoteHostModal)
 		})
 
 		ui.Box(c).Height(1).FillWidth().Background(p.Border)

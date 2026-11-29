@@ -653,7 +653,7 @@ func (a *app) renderRemoteNodeSharedDesktopSubpage(c *ui.Context, p kit.Palette,
 		})
 		if st.srvConn.remoteHostErr != "" {
 			kit.SettingsRule(c, p)
-			serverErrorRow(c, "remote-rh-err-"+serverID, p, tx, st.srvConn.remoteHostErr, func() {
+			kit.ServerErrorRow(c, "remote-rh-err-"+serverID, p, tx, st.srvConn.remoteHostErr, func() {
 				st.srvConn.remoteHostErr = ""
 				a.invalidateAllWindows()
 			})

@@ -8,7 +8,7 @@
 - **Native Capture, Input & TCC Bridge**: [remotehost.go](../../internal/remotehost/remotehost.go), `internal/remotehostsvc`, `internal/serverui`
 - **Host Session, Transport & Lease Manager**: `internal/kongd/remotehost_*.go`
 - **Native Client Video/Audio View**: [remoteview.go](../../internal/remoteview/remoteview.go)
-- **Remote Desktop & Permission UI**: [controller.go](../../internal/ui/remotedesktop/controller.go), [app_mode.go](../../internal/ui/remotedesktop/app_mode.go), [remote_desktop_host.go](../../remote_desktop_host.go), [remotehost_settings_ui.go](../../remotehost_settings_ui.go)
+- **Remote Desktop & Permission UI**: [controller.go](../../internal/ui/remotedesktop/controller.go), [app_mode.go](../../internal/ui/remotedesktop/app_mode.go), [remote_desktop_host.go](../../remote_desktop_host.go), [devices_host.go](../../devices_host.go), `internal/ui/devices/`
 
 ## 2. Architecture & State Boundaries
 

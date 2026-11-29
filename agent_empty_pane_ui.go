@@ -453,7 +453,7 @@ func (a *app) renderAgentEmptyPane(c *ui.Context, args agentEmptyPaneArgs) {
 						pasteBtn := kit.SettingsButton(c, "empty-paste-pair-"+blk.ID, p, tx.RemotePastePairing()).
 							Height(btnH).Padding(0, 14).Radius(10).
 							OnClick(func() {
-								a.pairRemoteHostFromInput(services.ReadClipboard())
+								a.subsystems.devices.PairRemoteHostFromInput(services.ReadClipboard())
 							})
 						if narrowBtn {
 							qrBtn.FillWidth()

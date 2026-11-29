@@ -42,7 +42,7 @@ func (a *app) openSettings() {
 			a.winLifecycle.settingsWin.Show()
 			a.winLifecycle.settingsWin.Focus()
 			if a.settings.Nav.Selected >= 0 && a.settings.Nav.Selected < len(settingsui.Categories) && settingsui.Categories[a.settings.Nav.Selected].ID == "devices" {
-				a.ensureRemoteHostStatus(true)
+				a.subsystems.devices.EnsureRemoteHostStatus(true)
 			}
 			return
 		}
@@ -53,7 +53,7 @@ func (a *app) openSettings() {
 	a.syncSettingsFullScreenSpace()
 	a.refreshNotificationPermission()
 	if a.settings.Nav.Selected >= 0 && a.settings.Nav.Selected < len(settingsui.Categories) && settingsui.Categories[a.settings.Nav.Selected].ID == "devices" {
-		a.ensureRemoteHostStatus(true)
+		a.subsystems.devices.EnsureRemoteHostStatus(true)
 	}
 	if a.metalHUDWanted() {
 		a.syncMetalHUDWindow(w, false)
@@ -73,7 +73,7 @@ func (a *app) openSettings() {
 		case "general":
 			a.refreshNotificationPermission()
 		case "devices":
-			a.ensureRemoteHostStatus(true)
+			a.subsystems.devices.EnsureRemoteHostStatus(true)
 		}
 	})
 	w.Focus()

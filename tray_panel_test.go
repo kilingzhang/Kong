@@ -270,7 +270,7 @@ func TestTrayPanelStatusReflectsBusyAndConnection(t *testing.T) {
 	if got := a.trayPanelServerStatusText(a.msg(), now); got != "Running · 24m" {
 		t.Fatalf("unexpected status+uptime: %q", got)
 	}
-	a.server.confirmModal.stopping = true
+	a.server.ops.stopping = true
 	if got := a.trayPanelServerStatus(); got != "Stopping…" {
 		t.Fatal(got)
 	}

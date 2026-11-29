@@ -34,7 +34,7 @@ func TestRemoteHostStatusDotShowsLatencyAndPings(t *testing.T) {
 		p := kit.Colors(c.Theme().Dark)
 		_, _, card, _, _, _, _, _ := kit.SettingsSurfacesFor(c.Theme())
 		ui.Column(c).FillWidth().Padding(20, 16).Children(func() {
-			a.remoteHostsSettings(c, p, card)
+			a.subsystems.devices.RenderRemoteHostsSettings(c, p, card)
 		})
 	}
 	tt := testpreview.NewTester(t, view, 900, 480)

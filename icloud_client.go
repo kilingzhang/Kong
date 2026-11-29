@@ -494,7 +494,7 @@ func (a *app) syncRelaySelectionIfNeeded() {
 		a.server.prefsSync.draft.RelayURL = want
 	}
 	if !a.server.connected || a.gateway() == nil ||
-		a.server.connecting || a.server.confirmModal.stopping || a.server.connLife.stopRequested {
+		a.server.connecting || a.server.ops.stopping || a.server.connLife.stopRequested {
 		return
 	}
 	if strings.TrimSpace(a.server.status.Settings.RelayURL) == want {

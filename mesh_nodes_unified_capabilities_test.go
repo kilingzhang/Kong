@@ -246,12 +246,12 @@ func TestUnifiedDevicesChannelHealthAndTailscaleGating(t *testing.T) {
 	})
 
 	tx := a.msg()
-	a.subsystems.remoteHostsUI.disc.routesExpanded = map[string]bool{"peer:office-mac": true}
+	a.subsystems.devices.RemoteHosts.Disc.RoutesExpanded = map[string]bool{"peer:office-mac": true}
 	a.settings.Navigate(settingsui.CategoryIndex("devices"))
 	tt := ui.NewTester(func(c *ui.Context) {
 		p := kit.Colors(false)
 		ui.Column(c).Fill().Background(p.Canvas).Padding(16).Children(func() {
-			a.devicesSettings(c, p, ui.Hex("#ffffff"))
+			a.subsystems.devices.RenderDevicesSettings(c, p, ui.Hex("#ffffff"))
 		})
 	}, 760, 1200)
 	tt.Frame()

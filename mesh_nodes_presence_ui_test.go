@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"kong/internal/agentproto"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -14,7 +13,9 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/testpreview"
+	devicesui "kong/internal/ui/devices"
 	"kong/internal/ui/kit"
+	settingsui "kong/internal/ui/settings"
 )
 
 func textsContainSubstr(texts []string, sub string) bool {
@@ -93,7 +94,7 @@ func TestDevicesPresenceRemoteHostCardsCalmStatesAndRetryCTA(t *testing.T) {
 		p := kit.Colors(c.Theme().Dark)
 		_, _, card, _, _, _, _, _ := kit.SettingsSurfacesFor(c.Theme())
 		ui.Column(c).Fill().Background(p.Canvas).Padding(18, 16).Children(func() {
-			a.remoteHostsSettings(c, p, card)
+			a.subsystems.devices.RenderRemoteHostsSettings(c, p, card)
 		})
 	}
 	tt := testpreview.NewTester(t, view, 900, 980)
@@ -172,23 +173,22 @@ func TestDevicesPresenceChatOfflineStripAndMobileOnlineSwitch(t *testing.T) {
 	a.gw.mu.Unlock()
 
 	deskBlk := &UIBlock{ID: "blk-desk", ServerID: "host-studio"}
-	deskSess := agentproto.Session{ID: "sess-desk"}
 	deskView := func(c *ui.Context) {
 		tTheme := c.Theme()
 		p := kit.Colors(tTheme.Dark)
 		tx := a.tx(c)
-		rc := &chatPaneRenderCtx{
-			t:       tTheme,
-			p:       p,
-			tx:      tx,
-			tones:   a.agentChatTones(tTheme, p),
-			blk:     deskBlk,
-			sess:    deskSess,
-			colMaxW: 720,
-			sidePad: 16,
-		}
+		tones := a.agentChatTones(tTheme, p)
 		ui.Column(c).Fill().Background(p.Canvas).Padding(16).Children(func() {
-			a.renderChatPaneHostOfflineStrip(c, rc)
+			a.subsystems.devices.RenderChatHostOfflineStrip(c, devicesui.OfflineStripOpts{
+				Palette:       p,
+				Tx:            tx,
+				CardBorder:    tones.CardBorder,
+				TextSecondary: tones.Secondary,
+				BlockID:       deskBlk.ID,
+				ServerID:      deskBlk.ServerID,
+				SidePad:       16,
+				ColMaxW:       720,
+			})
 		})
 	}
 	deskTester := testpreview.NewTester(t, deskView, 760, 180)
@@ -278,28 +278,29 @@ func TestDevicesPresenceChatOfflineStripAndMobileOnlineSwitch(t *testing.T) {
 	mob.subsystems.cloudMesh.mu.Unlock()
 
 	mobBlk.ServerID = ""
-	mobSess := agentproto.Session{ID: "sess-mob-1"}
+	mob.settings.Navigate(settingsui.CategoryIndex("devices"))
+	mob.settings.NavigateSubpage("")
 	mobView := func(c *ui.Context) {
 		tTheme := c.Theme()
 		p := kit.Colors(tTheme.Dark)
 		_, _, card, _, _, _, _, _ := kit.SettingsSurfacesFor(tTheme)
 		tx := mob.tx(c)
-		rc := &chatPaneRenderCtx{
-			t:       tTheme,
-			p:       p,
-			tx:      tx,
-			tones:   mob.agentChatTones(tTheme, p),
-			blk:     mobBlk,
-			sess:    mobSess,
-			colMaxW: 396,
-			sidePad: 12,
-		}
+		tones := mob.agentChatTones(tTheme, p)
 		ui.Column(c).Fill().Background(p.Canvas).Padding(12).Gap(16).Children(func() {
-			mob.renderChatPaneHostOfflineStrip(c, rc)
-			mob.renderActiveIngressGatewaySection(c, p, card, true)
+			mob.subsystems.devices.RenderChatHostOfflineStrip(c, devicesui.OfflineStripOpts{
+				Palette:       p,
+				Tx:            tx,
+				CardBorder:    tones.CardBorder,
+				TextSecondary: tones.Secondary,
+				BlockID:       mobBlk.ID,
+				ServerID:      mobBlk.ServerID,
+				SidePad:       12,
+				ColMaxW:       396,
+			})
+			mob.subsystems.devices.RenderDevicesSettings(c, p, card)
 		})
 	}
-	mobTester := testpreview.NewTester(t, mobView, 430, 440)
+	mobTester := testpreview.NewTester(t, mobView, 430, 860)
 	mobTester.Frame()
 
 	mobTexts := mobTester.Texts()

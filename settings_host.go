@@ -142,17 +142,17 @@ func (h *settingsHost) OpenExternalURL(url string) {
 
 func (h *settingsHost) RenderSettingsOverlaysExtra(c *ui.Context, p kit.Palette, inWindow bool) {
 	a := h.a
-	a.serverConfirmation(c, p)
+	a.subsystems.devices.RenderConfirmation(c, p)
 	a.serverUpdateOverlay(c, p)
-	a.serverPairingDialog(c, p)
-	a.serverP2PDiagnosticsDialog(c, p)
-	a.pinPairingDialog(c, p)
-	a.cloudImportDialog(c, p)
+	a.subsystems.devices.RenderPairingDialog(c, p)
+	a.subsystems.devices.RenderP2PDiagnosticsDialog(c, p)
+	a.subsystems.devices.RenderPINPairingDialog(c, p)
+	a.subsystems.devices.RenderCloudImportDialog(c, p)
 	if a.targetSupportsSSHOutbound(a.effectiveSettingsTarget()) {
-		a.remoteSSHImportDialog(c, p)
+		a.subsystems.devices.RenderRemoteSSHImportDialog(c, p)
 	}
 	if a.targetSupportsTailscale(a.effectiveSettingsTarget()) {
-		a.tailnetSignInDialog(c, p)
+		a.subsystems.devices.RenderTailnetSignInDialog(c, p)
 	}
 	if !inWindow {
 		t := c.Theme()
@@ -222,7 +222,7 @@ func (h *settingsHost) NumDeviceTargets(tx locales.Messages) int {
 }
 
 func (h *settingsHost) RenderDevicesCategory(c *ui.Context, p kit.Palette, card ui.Color) {
-	h.a.devicesSettings(c, p, card)
+	h.a.subsystems.devices.RenderDevicesSettings(c, p, card)
 }
 func (h *settingsHost) RenderCreationSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 	h.a.creation.RenderSettings(c, p, card, h.a.settings.Nav.Subpage == "creative_workshop")

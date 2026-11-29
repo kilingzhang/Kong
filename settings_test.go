@@ -343,13 +343,13 @@ func TestSettingsRenderArtifacts(t *testing.T) {
 	a.settings.ResetConfirm.Open = false
 
 	a.settings.Navigate(settingsui.CategoryIndex("devices"))
-	a.server.confirmModal.confirmTitle = "停止 Kong Server？"
-	a.server.confirmModal.confirmDetail = "所有活动会话的远程访问将中断。"
-	a.server.confirmModal.confirmLabel = "停止服务器"
-	a.server.confirmModal.confirmAction = nil
-	a.server.confirmModal.confirmOpen = true
+	a.subsystems.devices.ConfirmModal.ConfirmTitle = "停止 Kong Server？"
+	a.subsystems.devices.ConfirmModal.ConfirmDetail = "所有活动会话的远程访问将中断。"
+	a.subsystems.devices.ConfirmModal.ConfirmLabel = "停止服务器"
+	a.subsystems.devices.ConfirmModal.ConfirmAction = nil
+	a.subsystems.devices.ConfirmModal.ConfirmOpen = true
 	save("purple-zh-confirm-modal")
-	a.server.confirmModal.confirmOpen = false
+	a.subsystems.devices.ConfirmModal.ConfirmOpen = false
 
 	// Theme editor modal
 	a.settings.ThemeEditor.Draft = prefs.CloneTheme(purple)

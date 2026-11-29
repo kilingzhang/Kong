@@ -7,6 +7,7 @@ import (
 	"kong/internal/client/prefs"
 	_ "kong/internal/fdlimit"
 	"kong/internal/nodebridge"
+	devicesui "kong/internal/ui/devices"
 	"kong/internal/ui/kit"
 	creationui "kong/internal/ui/creation"
 	extensionsui "kong/internal/ui/extensions"
@@ -106,7 +107,6 @@ type app struct {
 	creation            *creationui.Controller
 	usage               *usageui.Controller
 	diag                diagnosticsRuntime
-	remoteHost          remoteHostUIState
 }
 
 func newApp() *app {
@@ -140,7 +140,7 @@ func newApp() *app {
 	a.usage = usageui.New(&usageHost{a: a})
 	a.subsystems.simDevices = simdevices.New(&simDeviceHost{a: a})
 	a.subsystems.extUI = extensionsui.New(&extHost{a: a})
-	a.subsystems.sshPrompts = newSSHPromptCenter(a)
+	a.subsystems.devices = devicesui.New(&devicesHost{a: a})
 	a.layout.onCloseBlock = a.parkSideChatPanesForClosingBlock
 	a.layout.onDeleteBlock = a.deletePaneBlock
 	return a

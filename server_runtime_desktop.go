@@ -137,7 +137,7 @@ func (a *app) installRemoteServerOverSSH(serverID string, onDone func(error)) {
 			Endpoint:       sshEndpoint,
 			Version:        kongproto.Version,
 			SSHAgent:       rec.SSHAgent,
-			AskpassHandler: a.subsystems.sshPrompts.HandlerForHost(sid, rec.Label),
+			AskpassHandler: a.subsystems.devices.SSHPrompts.HandlerForHost(sid, rec.Label),
 		})
 		mygo.RunOnMain(func() {
 			a.gw.mu.Lock()

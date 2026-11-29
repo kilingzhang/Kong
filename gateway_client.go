@@ -14,6 +14,7 @@ import (
 	"kong/internal/client/gateway"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
@@ -456,7 +457,7 @@ func (a *app) ingressGatewayCandidates(tx locales.Messages) []ingressGatewayOpti
 	activeID, _, activeRoute, _, _ := a.activeGatewaySummary()
 	activeRouteLabel := ""
 	if activeRoute != "" && activeRoute != "local" {
-		activeRouteLabel = transportBadgeText(tx, activeRoute)
+		activeRouteLabel = kit.TransportBadgeText(tx, activeRoute)
 	}
 
 	nodes := a.meshNodesSnapshot()
@@ -481,7 +482,7 @@ func (a *app) ingressGatewayCandidates(tx locales.Messages) []ingressGatewayOpti
 			}
 			sub := ""
 			if n.Online && n.ActiveRoute != "" {
-				sub = transportBadgeText(tx, n.ActiveRoute)
+				sub = kit.TransportBadgeText(tx, n.ActiveRoute)
 			}
 			opts = append(opts, ingressGatewayOption{
 				ID:       n.ID,

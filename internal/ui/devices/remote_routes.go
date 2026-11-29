@@ -1,30 +1,28 @@
-package main
+package devices
 
 import (
-	"context"
 	"fmt"
-	"github.com/egoist/mygo"
+	"strings"
+
 	"github.com/egoist/mygo/ui"
-	"kong/internal/client/previewfs"
+
 	"kong/internal/kongproto"
 	"kong/internal/transport/sshconfig"
 	"kong/internal/ui/kit"
 	"kong/locales"
-	"strings"
-	"time"
 )
 
-func (a *app) renderRemoteHostRoutes(c *ui.Context, p kit.Palette, card ui.Color, hostRec kongproto.HostRecord, conn serverConnState) {
-	tx := a.tx(c)
+func (d *Controller) renderRemoteHostRoutes(c *ui.Context, p kit.Palette, card ui.Color, hostRec kongproto.HostRecord, conn RemoteConnInfo) {
+	tx := d.host.Tx(c)
 	t := c.Theme()
-	st := &a.subsystems.remoteHostsUI
+	st := &d.RemoteHosts
 	_, _, _, _, _, _, segmentColor, _ := kit.SettingsSurfacesFor(t)
-	disableMotion := a.agentMotionDisabled(c)
-	desktop := a.isDesktopPlatform()
+	disableMotion := d.host.MotionDisabled(c)
+	desktop := d.host.IsDesktopPlatform()
 	touch := kit.UsesTouchControls(c)
 
-	expanded := st.disc.routesExpanded != nil && st.disc.routesExpanded[hostRec.ID]
-	routeList, extraChannels := a.mergeRemoteHostRouteList(hostRec, conn)
+	expanded := st.Disc.RoutesExpanded != nil && st.Disc.RoutesExpanded[hostRec.ID]
+	routeList, extraChannels := d.mergeRemoteHostRouteList(hostRec, conn)
 
 	toggleLbl := tx.RemoteRoutesToggle(len(routeList) + len(extraChannels))
 	anyProbing := false
@@ -42,7 +40,7 @@ func (a *app) renderRemoteHostRoutes(c *ui.Context, p kit.Palette, card ui.Color
 	}
 
 	ui.Column(c.Key("remote-routes-section-" + hostRec.ID)).FillWidth().Gap(4).Children(func() {
-		a.renderRemoteRoutesToggleBar(c, remoteRoutesToggleBarArgs{
+		d.renderRemoteRoutesToggleBar(c, remoteRoutesToggleBarArgs{
 			t: t, p: p, tx: tx, hostID: hostRec.ID, toggleLbl: toggleLbl,
 			toggleH: toggleH, routeCount: len(routeList),
 			expanded: expanded, anyProbing: anyProbing, allProbing: allProbing, disableMotion: disableMotion,
@@ -83,24 +81,24 @@ func (a *app) renderRemoteHostRoutes(c *ui.Context, p kit.Palette, card ui.Color
 				if rIdx > 0 {
 					ui.Box(c).Height(1).FillWidth().Shrink(0).Background(routeDivider)
 				}
-				a.renderRemoteRouteEndpointRow(c, rc, rIdx, rState)
+				d.renderRemoteRouteEndpointRow(c, rc, rIdx, rState)
 			}
 			for eIdx, cs := range extraChannels {
 				if len(routeList) > 0 || eIdx > 0 {
 					ui.Box(c).Height(1).FillWidth().Shrink(0).Background(routeDivider)
 				}
-				a.renderRemoteExtraChannelRow(c, rc, cs)
+				d.renderRemoteExtraChannelRow(c, rc, cs)
 			}
 		})
 	})
 }
 
-func (a *app) renderRemoteHostEndpointsSection(c *ui.Context, p kit.Palette, tx locales.Messages, st *remoteHostsUIState) {
+func (d *Controller) renderRemoteHostEndpointsSection(c *ui.Context, p kit.Palette, tx locales.Messages, st *RemoteHostsUIState) {
 	ui.Column(c).FillWidth().Gap(6).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Grow(1).Gap(2).Children(func() {
 				ui.Text(c, tx.RemoteFieldEndpoints()).FontSize(12).FontWeight(500).TextColor(p.Text)
-				supportsTargetSSH := a.targetSupportsSSHOutbound(a.effectiveSettingsTarget())
+				supportsTargetSSH := d.host.TargetSupportsSSHOutbound(d.host.EffectiveSettingsTarget())
 				hint := tx.RemoteFieldEndpointsHint()
 				if !supportsTargetSSH {
 					hint = tx.RemoteMobileEndpointsHint()
@@ -108,28 +106,28 @@ func (a *app) renderRemoteHostEndpointsSection(c *ui.Context, p kit.Palette, tx 
 				ui.Text(c, hint).FontSize(11).TextColor(p.Muted)
 			})
 			kit.SettingsButton(c, "remote-editor-add-ep", p, tx.RemoteAddEndpoint()).
-				MinHeight(a.touchControlSize(c, 24)).Disabled(len(st.draftEndpoints) >= 8).
+				MinHeight(d.host.TouchControlSize(c, 24)).Disabled(len(st.DraftEndpoints) >= 8).
 				OnClick(func() {
-					st.draftEndpoints = append(st.draftEndpoints, "")
+					st.DraftEndpoints = append(st.DraftEndpoints, "")
 				})
 		})
 
 		endpointExample := "https://host.ts.net"
-		if a.targetSupportsSSHOutbound(a.effectiveSettingsTarget()) {
+		if d.host.TargetSupportsSSHOutbound(d.host.EffectiveSettingsTarget()) {
 			endpointExample = "ssh://user@host or https://host.ts.net"
 		}
 		hasInsecure := false
-		epBtnSize := a.touchControlSize(c, 24)
-		for idx := range st.draftEndpoints {
+		epBtnSize := d.host.TouchControlSize(c, 24)
+		for idx := range st.DraftEndpoints {
 			epIdx := idx
-			if isInsecureRemoteEndpoint(st.draftEndpoints[epIdx]) {
+			if d.host.IsInsecureRemoteEndpoint(st.DraftEndpoints[epIdx]) {
 				hasInsecure = true
 			}
 			ui.Row(c.Key(fmt.Sprintf("remote-ep-row-%d", epIdx))).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, fmt.Sprintf("%d.", epIdx+1)).Width(18).FontSize(11.5).TextColor(p.Muted).Shrink(0)
-				kit.SettingsTextField(c, fmt.Sprintf("remote-ep-input-%d", epIdx), &st.draftEndpoints[epIdx],
+				kit.SettingsTextField(c, fmt.Sprintf("remote-ep-input-%d", epIdx), &st.DraftEndpoints[epIdx],
 					tx.RemoteFieldEndpoints(), endpointExample, 0).
-					Grow(1).MinWidth(0).Font(a.monoFontFamily())
+					Grow(1).MinWidth(0).Font(d.host.MonoFontFamily())
 
 				if epIdx > 0 {
 					upBtn := ui.ButtonBase(c.Key(fmt.Sprintf("remote-ep-up-%d", epIdx))).Size(epBtnSize, epBtnSize).Radius(6).Center().
@@ -139,10 +137,10 @@ func (a *app) renderRemoteHostEndpointsSection(c *ui.Context, p kit.Palette, tx 
 					}
 					upBtn.Children(func() { ui.Text(c, "↑").FontSize(12).TextColor(p.Muted) })
 					upBtn.OnClick(func() {
-						st.draftEndpoints[epIdx-1], st.draftEndpoints[epIdx] = st.draftEndpoints[epIdx], st.draftEndpoints[epIdx-1]
+						st.DraftEndpoints[epIdx-1], st.DraftEndpoints[epIdx] = st.DraftEndpoints[epIdx], st.DraftEndpoints[epIdx-1]
 					})
 				}
-				if len(st.draftEndpoints) > 1 {
+				if len(st.DraftEndpoints) > 1 {
 					delBtn := ui.ButtonBase(c.Key(fmt.Sprintf("remote-ep-del-%d", epIdx))).Size(epBtnSize, epBtnSize).Radius(6).Center().
 						Label(tx.RemoteRemove())
 					if delBtn.Hovered() {
@@ -150,7 +148,7 @@ func (a *app) renderRemoteHostEndpointsSection(c *ui.Context, p kit.Palette, tx 
 					}
 					delBtn.Children(func() { kit.CloseIcon.StandardView(c, p.Muted) })
 					delBtn.OnClick(func() {
-						st.draftEndpoints = append(st.draftEndpoints[:epIdx], st.draftEndpoints[epIdx+1:]...)
+						st.DraftEndpoints = append(st.DraftEndpoints[:epIdx], st.DraftEndpoints[epIdx+1:]...)
 					})
 				}
 			})
@@ -161,7 +159,7 @@ func (a *app) renderRemoteHostEndpointsSection(c *ui.Context, p kit.Palette, tx 
 				Background(p.Warning.Alpha(.12)).Border(1, p.Warning.Alpha(.34)).AlignItems(ui.Center).Children(func() {
 				kit.StatusErrorIcon.StandardView(c, p.Warning)
 				warning := tx.RemoteInsecureEndpointWarning()
-				if !a.targetSupportsSSHOutbound(a.effectiveSettingsTarget()) {
+				if !d.host.TargetSupportsSSHOutbound(d.host.EffectiveSettingsTarget()) {
 					warning = tx.RemoteMobileInsecureEndpointWarning()
 				}
 				ui.Text(c, warning).FontSize(11.5).TextColor(p.Text).Grow(1).MinWidth(0).Selectable()
@@ -170,15 +168,15 @@ func (a *app) renderRemoteHostEndpointsSection(c *ui.Context, p kit.Palette, tx 
 	})
 }
 
-func (a *app) renderRemoteHostAuthSection(c *ui.Context, p kit.Palette, tx locales.Messages, st *remoteHostsUIState) {
-	if a.targetSupportsSSHOutbound(a.effectiveSettingsTarget()) {
+func (d *Controller) renderRemoteHostAuthSection(c *ui.Context, p kit.Palette, tx locales.Messages, st *RemoteHostsUIState) {
+	if d.host.TargetSupportsSSHOutbound(d.host.EffectiveSettingsTarget()) {
 		ui.Column(c).FillWidth().Gap(6).Children(func() {
 			ui.Text(c, tx.RemoteFieldSSHAgent()).FontSize(12).FontWeight(500).TextColor(p.Text)
 			opts := []kit.SelectOption{
 				{Value: "", Label: tx.RemoteSSHAgentDefault()},
 			}
-			for _, ag := range st.agents {
-				if !ag.Available && ag.SocketPath != st.draftAgentChoice {
+			for _, ag := range st.Agents {
+				if !ag.Available && ag.SocketPath != st.DraftAgentChoice {
 					continue
 				}
 				lbl := ag.Label
@@ -188,38 +186,39 @@ func (a *app) renderRemoteHostAuthSection(c *ui.Context, p kit.Palette, tx local
 				opts = append(opts, kit.SelectOption{Value: ag.SocketPath, Label: lbl})
 			}
 			opts = append(opts, kit.SelectOption{Value: sshAgentCustomOption, Label: tx.RemoteSSHAgentCustom()})
-			kit.SettingsSelect(c.Key("remote-editor-agent"), &st.draftAgentChoice, opts).FillWidth()
+			kit.SettingsSelect(c.Key("remote-editor-agent"), &st.DraftAgentChoice, opts).FillWidth()
 
-			if st.draftAgentChoice == sshAgentCustomOption {
-				kit.SettingsTextField(c, "remote-editor-custom-sock", &st.draftCustomSock, tx.RemoteSSHAgentCustom(), "~/.1password/agent.sock", 0).
-					FillWidth().Font(a.monoFontFamily())
+			if st.DraftAgentChoice == sshAgentCustomOption {
+				kit.SettingsTextField(c, "remote-editor-custom-sock", &st.DraftCustomSock, tx.RemoteSSHAgentCustom(), "~/.1password/agent.sock", 0).
+					FillWidth().Font(d.host.MonoFontFamily())
 			}
 		})
 	}
 
 	ui.Column(c).FillWidth().Gap(5).Children(func() {
 		ui.Text(c, tx.RemoteFieldToken()).FontSize(12).FontWeight(500).TextColor(p.Text)
-		kit.SettingsTextField(c, "remote-editor-token", &st.draftToken, tx.RemoteFieldToken(), tx.RemoteFieldTokenPlaceholder(), 0).
+		kit.SettingsTextField(c, "remote-editor-token", &st.DraftToken, tx.RemoteFieldToken(), tx.RemoteFieldTokenPlaceholder(), 0).
 			FillWidth().Password()
 	})
 }
 
-func (a *app) remoteHostEditorDialog(c *ui.Context, p kit.Palette) {
-	st := &a.subsystems.remoteHostsUI
-	if !st.editorOpen {
+// RenderRemoteHostEditorDialog renders the add/edit remote host dialog when open.
+func (d *Controller) RenderRemoteHostEditorDialog(c *ui.Context, p kit.Palette) {
+	st := &d.RemoteHosts
+	if !st.EditorOpen {
 		return
 	}
-	tx := a.tx(c)
+	tx := d.host.Tx(c)
 	t := c.Theme()
 	_, _, _, _, _, trackColor, _, popupColor := kit.SettingsSurfacesFor(t)
 
 	closeEditor := func() {
-		st.editorOpen = false
-		st.editorErr = ""
-		a.invalidateAllWindows()
+		st.EditorOpen = false
+		st.EditorErr = ""
+		d.host.InvalidateAllWindows()
 	}
 
-	ui.DialogBase(c.Key("remote-host-editor"), &st.editorOpen, func(backdrop, panel ui.Element) {
+	ui.DialogBase(c.Key("remote-host-editor"), &st.EditorOpen, func(backdrop, panel ui.Element) {
 		scrimAlpha := float32(.30)
 		shadowAlpha := float32(.26)
 		borderAlpha := float32(.13)
@@ -229,59 +228,59 @@ func (a *app) remoteHostEditorDialog(c *ui.Context, p kit.Palette) {
 			borderAlpha = .18
 		}
 		backdrop.Background(ui.Hex("#000000").Alpha(scrimAlpha))
-		sheet, bodyMaxH := a.configureAdaptiveDialog(c, backdrop, panel, 490)
+		sheet, bodyMaxH := d.host.ConfigureAdaptiveDialog(c, backdrop, panel, 490)
 		panel.Background(popupColor).Shadow(0, 20, 52, 0, ui.Hex("#000000").Alpha(shadowAlpha)).Gap(12).Clip()
-		a.styleAdaptiveDialogPanel(c, panel, adaptiveDialogPanelOpts{sheet: sheet, borderColor: t.Text.Alpha(borderAlpha), desktopRadius: 12, topPad: 18, horizPad: 18, bottomPad: 18})
-		if a.bindAdaptiveSheetGesture(c, backdrop, panel, adaptiveSheetGestureArgs{key: "remote-host-editor", sheet: sheet, open: &st.editorOpen, onDismiss: closeEditor, baseAlpha: scrimAlpha, borderColor: t.Text.Alpha(borderAlpha)}) {
+		d.host.StyleAdaptiveDialogPanel(c, panel, kit.AdaptiveDialogPanelOpts{Sheet: sheet, BorderColor: t.Text.Alpha(borderAlpha), DesktopRadius: 12, TopPad: 18, HorizPad: 18, BottomPad: 18})
+		if d.host.BindAdaptiveSheetGesture(c, backdrop, panel, kit.AdaptiveSheetGestureOpts{Key: "remote-host-editor", Sheet: sheet, Open: &st.EditorOpen, OnDismiss: closeEditor, BaseAlpha: scrimAlpha, BorderColor: t.Text.Alpha(borderAlpha)}) {
 			return
 		}
 		panel.Children(func() {
 			c.OnShortcut(0, ui.KeyEscape, closeEditor)
 
 			title := tx.RemoteAddHostTitle()
-			if st.editingID != "" {
+			if st.EditingID != "" {
 				title = tx.RemoteEditHostTitle()
 			}
 			ui.Text(c, title).FontSize(14.5).FontWeight(600).TextColor(p.Text).Shrink(0)
-			if !a.isDesktopPlatform() && st.editingID == "" {
+			if !d.host.IsDesktopPlatform() && st.EditingID == "" {
 				services := c.Services()
 				ui.Row(c).FillWidth().Gap(8).Shrink(0).Children(func() {
 					kit.SettingsButton(c, "remote-editor-scan-qr", p, tx.RemoteScanQR()).
-						Grow(1).MinWidth(0).MinHeight(a.touchControlSize(c, 38)).OnClick(func() {
-						st.editorOpen = false
-						a.openMobileQRScanner()
+						Grow(1).MinWidth(0).MinHeight(d.host.TouchControlSize(c, 38)).OnClick(func() {
+						st.EditorOpen = false
+						d.host.OpenMobileQRScanner()
 					})
 					kit.SettingsButton(c, "remote-editor-paste-pair", p, tx.RemotePastePairing()).
-						Grow(1).MinWidth(0).MinHeight(a.touchControlSize(c, 38)).OnClick(func() {
-						a.pairRemoteHostFromInput(services.ReadClipboard())
+						Grow(1).MinWidth(0).MinHeight(d.host.TouchControlSize(c, 38)).OnClick(func() {
+						d.PairRemoteHostFromInput(services.ReadClipboard())
 					})
 				})
 			}
 
 			formMaxH := bodyMaxH
-			if !a.isDesktopPlatform() && st.editingID == "" {
+			if !d.host.IsDesktopPlatform() && st.EditingID == "" {
 				formMaxH = max(float32(100), bodyMaxH-56)
 			}
 			ui.Scroll(c.Key("remote-editor-form-scroll")).FillWidth().Grow(1).MinHeight(0).MaxHeight(formMaxH).Children(func() {
 				ui.Column(c).FillWidth().Gap(12).Children(func() {
 					ui.Column(c).FillWidth().Gap(5).Children(func() {
 						ui.Text(c, tx.RemoteFieldLabel()).FontSize(12).FontWeight(500).TextColor(p.Text)
-						kit.SettingsTextField(c, "remote-editor-label", &st.draftLabel, tx.RemoteFieldLabel(), "gpu-box", 0).
+						kit.SettingsTextField(c, "remote-editor-label", &st.DraftLabel, tx.RemoteFieldLabel(), "gpu-box", 0).
 							FillWidth().AutoFocus()
 					})
-					a.renderRemoteHostEndpointsSection(c, p, tx, st)
-					a.renderRemoteHostAuthSection(c, p, tx, st)
-					if st.editorErr != "" {
-						serverErrorRow(c, "remote-editor-error", p, tx, st.editorErr, func() {
-							st.editorErr = ""
-							a.invalidateAllWindows()
+					d.renderRemoteHostEndpointsSection(c, p, tx, st)
+					d.renderRemoteHostAuthSection(c, p, tx, st)
+					if st.EditorErr != "" {
+						kit.ServerErrorRow(c, "remote-editor-error", p, tx, st.EditorErr, func() {
+							st.EditorErr = ""
+							d.host.InvalidateAllWindows()
 						})
 					}
 				})
 			})
 
 			_ = trackColor
-			btnH := a.touchControlSize(c, 30)
+			btnH := d.host.TouchControlSize(c, 30)
 			footerRow := ui.Row(c).FillWidth().Gap(8).Shrink(0)
 			if !sheet {
 				footerRow.Justify(ui.End)
@@ -289,8 +288,8 @@ func (a *app) remoteHostEditorDialog(c *ui.Context, p kit.Palette) {
 			footerRow.Children(func() {
 				cancelBtn := kit.SettingsButton(c, "remote-editor-cancel", p, tx.ServerCancel()).MinHeight(btnH).OnClick(closeEditor)
 				saveBtn := kit.SettingsPrimaryButton(c, "remote-editor-save", p, tx.RemoteSaveHost()).
-					MinHeight(btnH).Disabled(st.editorSaving || strings.TrimSpace(st.draftLabel) == "").
-					OnClick(a.saveRemoteHostDraft)
+					MinHeight(btnH).Disabled(st.EditorSaving || strings.TrimSpace(st.DraftLabel) == "").
+					OnClick(d.SaveRemoteHostDraft)
 				if sheet {
 					cancelBtn.Grow(1).MinWidth(0)
 					saveBtn.Grow(1).MinWidth(0)
@@ -300,29 +299,30 @@ func (a *app) remoteHostEditorDialog(c *ui.Context, p kit.Palette) {
 	})
 }
 
-func (a *app) remoteSSHImportDialog(c *ui.Context, p kit.Palette) {
-	st := &a.subsystems.remoteHostsUI
-	if !st.sshImport.importOpen {
+// RenderRemoteSSHImportDialog renders the SSH config import dialog when open.
+func (d *Controller) RenderRemoteSSHImportDialog(c *ui.Context, p kit.Palette) {
+	st := &d.RemoteHosts
+	if !st.SSHImport.ImportOpen {
 		return
 	}
-	tx := a.tx(c)
+	tx := d.host.Tx(c)
 	t := c.Theme()
 	_, _, cardColor, _, selectedColor, trackColor, _, popupColor := kit.SettingsSurfacesFor(t)
 
 	existingEndpoints := make(map[string]bool)
-	for _, h := range a.remoteHostsSnapshot() {
+	for _, h := range d.host.RemoteHostsSnapshot() {
 		for _, ep := range h.Endpoints {
 			existingEndpoints[strings.TrimSpace(ep)] = true
 		}
 	}
 
 	closeImport := func() {
-		st.sshImport.importOpen = false
-		st.sshImport.importErr = ""
-		a.invalidateAllWindows()
+		st.SSHImport.ImportOpen = false
+		st.SSHImport.ImportErr = ""
+		d.host.InvalidateAllWindows()
 	}
 
-	ui.DialogBase(c.Key("remote-ssh-import-dialog"), &st.sshImport.importOpen, func(backdrop, panel ui.Element) {
+	ui.DialogBase(c.Key("remote-ssh-import-dialog"), &st.SSHImport.ImportOpen, func(backdrop, panel ui.Element) {
 		scrimAlpha := float32(.30)
 		shadowAlpha := float32(.26)
 		borderAlpha := float32(.13)
@@ -332,10 +332,10 @@ func (a *app) remoteSSHImportDialog(c *ui.Context, p kit.Palette) {
 			borderAlpha = .18
 		}
 		backdrop.Background(ui.Hex("#000000").Alpha(scrimAlpha))
-		sheet, bodyMaxH := a.configureAdaptiveDialog(c, backdrop, panel, 520)
+		sheet, bodyMaxH := d.host.ConfigureAdaptiveDialog(c, backdrop, panel, 520)
 		panel.Background(popupColor).Shadow(0, 20, 52, 0, ui.Hex("#000000").Alpha(shadowAlpha)).Gap(12).Clip()
-		a.styleAdaptiveDialogPanel(c, panel, adaptiveDialogPanelOpts{sheet: sheet, borderColor: t.Text.Alpha(borderAlpha), desktopRadius: 12, topPad: 18, horizPad: 18, bottomPad: 18})
-		if a.bindAdaptiveSheetGesture(c, backdrop, panel, adaptiveSheetGestureArgs{key: "remote-ssh-import-dialog", sheet: sheet, open: &st.sshImport.importOpen, onDismiss: closeImport, baseAlpha: scrimAlpha, borderColor: t.Text.Alpha(borderAlpha)}) {
+		d.host.StyleAdaptiveDialogPanel(c, panel, kit.AdaptiveDialogPanelOpts{Sheet: sheet, BorderColor: t.Text.Alpha(borderAlpha), DesktopRadius: 12, TopPad: 18, HorizPad: 18, BottomPad: 18})
+		if d.host.BindAdaptiveSheetGesture(c, backdrop, panel, kit.AdaptiveSheetGestureOpts{Key: "remote-ssh-import-dialog", Sheet: sheet, Open: &st.SSHImport.ImportOpen, OnDismiss: closeImport, BaseAlpha: scrimAlpha, BorderColor: t.Text.Alpha(borderAlpha)}) {
 			return
 		}
 		listH := min(float32(250), max(float32(140), bodyMaxH-70))
@@ -347,24 +347,24 @@ func (a *app) remoteSSHImportDialog(c *ui.Context, p kit.Palette) {
 				ui.Text(c, tx.RemoteSSHImportDetail()).FontSize(12).TextColor(p.Muted)
 			})
 
-			ui.Row(c).FillWidth().Height(a.touchControlSize(c, 28)).Padding(0, 9).Gap(6).AlignItems(ui.Center).Radius(7).Shrink(0).
+			ui.Row(c).FillWidth().Height(d.host.TouchControlSize(c, 28)).Padding(0, 9).Gap(6).AlignItems(ui.Center).Radius(7).Shrink(0).
 				Background(cardColor).Border(1, t.Text.Alpha(.10)).Children(func() {
 				kit.SearchIcon.StandardView(c, p.Muted)
-				ui.TextInput(c.Key("remote-ssh-import-filter"), &st.sshImport.importFilter).
+				ui.TextInput(c.Key("remote-ssh-import-filter"), &st.SSHImport.ImportFilter).
 					Label(tx.SettingsSearchPlaceholder()).Placeholder(tx.SettingsSearchPlaceholder()).
 					Grow(1).MinWidth(0).Background(ui.Color{}).Border(0, ui.Color{}).Padding(0).FontSize(12.5)
 			})
 
-			filterLower := strings.ToLower(strings.TrimSpace(st.sshImport.importFilter))
+			filterLower := strings.ToLower(strings.TrimSpace(st.SSHImport.ImportFilter))
 			ui.Box(c).FillWidth().Height(listH).Shrink(1).Radius(8).Background(cardColor).Border(1, t.Text.Alpha(.09)).Clip().Children(func() {
-				if st.sshImport.importLoading {
+				if st.SSHImport.ImportLoading {
 					ui.Box(c).Fill().Center().Children(func() {
 						ui.Text(c, tx.RemotePickerLoading()).FontSize(12.5).TextColor(p.Muted)
 					})
 					return
 				}
 				var visible []sshconfig.DiscoveredHost
-				for _, h := range st.sshImport.discoveredSSH {
+				for _, h := range st.SSHImport.DiscoveredSSH {
 					if filterLower != "" &&
 						!strings.Contains(strings.ToLower(h.Alias), filterLower) &&
 						!strings.Contains(strings.ToLower(h.HostName), filterLower) {
@@ -378,12 +378,12 @@ func (a *app) remoteSSHImportDialog(c *ui.Context, p kit.Palette) {
 					})
 					return
 				}
-				ui.Scroll(c.Key("remote-ssh-import-scroll")).Fill().TrackScroll(&st.sshImport.importScroll).Children(func() {
+				ui.Scroll(c.Key("remote-ssh-import-scroll")).Fill().TrackScroll(&st.SSHImport.ImportScroll).Children(func() {
 					ui.Column(c).FillWidth().Padding(4).Gap(2).Children(func() {
 						for _, item := range visible {
 							h := item
 							alreadyAdded := existingEndpoints[h.Endpoint]
-							checked := st.sshImport.importSelected[h.Alias]
+							checked := st.SSHImport.ImportSelected[h.Alias]
 							row := ui.ButtonBase(c.Key("ssh-import-item-"+h.Alias)).FillWidth().MinHeight(36).
 								Padding(6, 10).Radius(6).Gap(10).AlignItems(ui.Center).Justify(ui.Start).
 								Label(h.Alias).Disabled(alreadyAdded)
@@ -411,7 +411,7 @@ func (a *app) remoteSSHImportDialog(c *ui.Context, p kit.Palette) {
 										target += " · via " + h.ProxyJump
 									}
 									if target != "" {
-										ui.Text(c, target).FontSize(11).Font(a.monoFontFamily()).TextColor(p.Muted).SingleLine().Ellipsis("…")
+										ui.Text(c, target).FontSize(11).Font(d.host.MonoFontFamily()).TextColor(p.Muted).SingleLine().Ellipsis("…")
 									}
 								})
 								if alreadyAdded {
@@ -422,7 +422,7 @@ func (a *app) remoteSSHImportDialog(c *ui.Context, p kit.Palette) {
 							})
 							row.OnClick(func() {
 								if !alreadyAdded {
-									st.sshImport.importSelected[h.Alias] = !st.sshImport.importSelected[h.Alias]
+									st.SSHImport.ImportSelected[h.Alias] = !st.SSHImport.ImportSelected[h.Alias]
 								}
 							})
 						}
@@ -430,83 +430,26 @@ func (a *app) remoteSSHImportDialog(c *ui.Context, p kit.Palette) {
 				})
 			})
 
-			if st.sshImport.importErr != "" {
-				serverErrorRow(c, "remote-ssh-import-err", p, tx, st.sshImport.importErr, func() {
-					st.sshImport.importErr = ""
-					a.invalidateAllWindows()
+			if st.SSHImport.ImportErr != "" {
+				kit.ServerErrorRow(c, "remote-ssh-import-err", p, tx, st.SSHImport.ImportErr, func() {
+					st.SSHImport.ImportErr = ""
+					d.host.InvalidateAllWindows()
 				})
 			}
 
 			selectedCount := 0
-			for _, v := range st.sshImport.importSelected {
+			for _, v := range st.SSHImport.ImportSelected {
 				if v {
 					selectedCount++
 				}
 			}
-			btnH := a.touchControlSize(c, 30)
+			btnH := d.host.TouchControlSize(c, 30)
 			ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Shrink(0).Children(func() {
 				kit.SettingsButton(c, "remote-ssh-import-cancel", p, tx.ServerCancel()).MinHeight(btnH).OnClick(closeImport)
 				kit.SettingsPrimaryButton(c, "remote-ssh-import-confirm", p, tx.RemoteImportSelected(selectedCount)).
-					MinHeight(btnH).Disabled(selectedCount == 0 || st.sshImport.importSaving).
-					OnClick(a.importSelectedSSHHosts)
+					MinHeight(btnH).Disabled(selectedCount == 0 || st.SSHImport.ImportSaving).
+					OnClick(d.ImportSelectedSSHHosts)
 			})
 		})
 	})
-}
-
-func (a *app) openRemoteProjectPicker(serverID, bindBlockID string) {
-	sid := normalizeServerID(serverID)
-	if sid == localServerID {
-		a.agentOpenProjectPicker(bindBlockID)
-		return
-	}
-	a.openRemoteFolderPicker(sid, func(chosenSID, chosenPath string) {
-		a.addRemoteProjectForBlock(chosenSID, chosenPath, bindBlockID)
-	})
-}
-
-func (a *app) addRemoteProjectAndOpen(serverID, remotePath string) {
-	a.addRemoteProjectForBlock(serverID, remotePath, "")
-}
-
-func (a *app) addRemoteProjectForBlock(serverID, remotePath, bindBlockID string) {
-	sid := normalizeServerID(serverID)
-	cleanPath := strings.TrimSpace(remotePath)
-	if cleanPath == "" {
-		return
-	}
-	if !a.hasControlBackendFor(sid) {
-		return
-	}
-	baseName := previewfs.RemotePathBase(cleanPath)
-	if baseName == "" || baseName == "." || baseName == "/" {
-		baseName = cleanPath
-	}
-	gen := a.serverGenFor(sid)
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		defer cancel()
-		raw, _, err := a.callNodeRaw(ctx, sid, "agent.project.add", map[string]any{
-			"name":      baseName,
-			"root_path": cleanPath,
-		})
-		apply := func() {
-			if a.serverGenFor(sid) != gen {
-				return
-			}
-			if err != nil {
-				a.subsystems.remoteHostsUI.pageErr = err.Error()
-				a.queueErrorToast(err)
-				a.invalidateAllWindows()
-				return
-			}
-			qualified := qualifyAgentRawPayload(sid, raw)
-			a.onRemoteProjectAddedForBlock(sid, qualified, bindBlockID)
-		}
-		if a.winLifecycle.runtimeReady {
-			mygo.RunOnMain(apply)
-		} else {
-			apply()
-		}
-	}()
 }

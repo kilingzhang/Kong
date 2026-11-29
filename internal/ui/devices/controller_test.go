@@ -1,0 +1,343 @@
+package devices
+
+import (
+	"context"
+	"encoding/json"
+	"reflect"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/skip2/go-qrcode"
+
+	"kong/internal/kongproto"
+	"kong/internal/transport/p2p"
+	"kong/internal/ui/kit"
+)
+
+type stubRemoteHostStore struct {
+	discoverFn func(context.Context) (kongproto.HostsDiscoverOutput, error)
+	hosts      []kongproto.HostRecord
+}
+
+func (s *stubRemoteHostStore) ListHosts(context.Context) (kongproto.HostsListOutput, error) {
+	return kongproto.HostsListOutput{Hosts: slices.Clone(s.hosts), Hash: "h1"}, nil
+}
+
+func (s *stubRemoteHostStore) PutHost(_ context.Context, host kongproto.HostRecord) (kongproto.HostsPutOutput, error) {
+	s.hosts = append(s.hosts, host)
+	return kongproto.HostsPutOutput{Host: host, Hosts: slices.Clone(s.hosts), Hash: "h2", Changed: true}, nil
+}
+
+func (s *stubRemoteHostStore) PairHost(context.Context, kongproto.HostsPairInput) (kongproto.HostsPutOutput, error) {
+	return kongproto.HostsPutOutput{}, nil
+}
+
+func (s *stubRemoteHostStore) RemoveHost(context.Context, string, string) (kongproto.HostsRemoveOutput, error) {
+	return kongproto.HostsRemoveOutput{}, nil
+}
+
+func (s *stubRemoteHostStore) DiscoverHosts(ctx context.Context) (kongproto.HostsDiscoverOutput, error) {
+	if s.discoverFn != nil {
+		return s.discoverFn(ctx)
+	}
+	return kongproto.HostsDiscoverOutput{}, nil
+}
+
+func TestCloudImportTransportChoicesPreservesAndDeduplicates(t *testing.T) {
+	target := kongproto.DiscoveredHost{
+		Endpoints: []string{
+			"https://10.0.0.8:8421",
+			"https://100.64.0.8:8421",
+			"p2p://peer",
+			"relay://peer",
+		},
+	}
+	choices := cloudImportTransportChoices(target, []string{"tailscale", "lan", "tailscale", "relay"})
+	if !reflect.DeepEqual(choices, []string{"lan", "tailscale", "p2p", "relay"}) {
+		t.Fatalf("connection method choices = %v, want [lan tailscale p2p relay]", choices)
+	}
+	if got := cloudImportTransportChoices(kongproto.DiscoveredHost{
+		Endpoints: []string{"https://192.168.32.28:63274"},
+	}, nil); !reflect.DeepEqual(got, []string{"lan"}) {
+		t.Fatalf("single-endpoint choices = %v, want [lan]", got)
+	}
+}
+
+func TestDiscoverRemoteHostsSlowCloudKitDoesNotSurfaceDeadlineExceeded(t *testing.T) {
+	prevGrace := discoverCloudGraceTimeout
+	discoverCloudGraceTimeout = 40 * time.Millisecond
+	t.Cleanup(func() { discoverCloudGraceTimeout = prevGrace })
+
+	gate := make(chan struct{})
+	h := newFakeHost()
+	h.fetchICloudFn = func(ctx context.Context) {
+		select {
+		case <-gate:
+			h.mu.Lock()
+			h.cloudDiscovered = []kongproto.DiscoveredHost{{
+				HostID:    "hostid:cloud-peer",
+				Label:     "Cloud Mac",
+				Endpoints: []string{"https://10.0.0.55:8421"},
+				Source:    "icloud",
+			}}
+			h.mu.Unlock()
+		case <-ctx.Done():
+		}
+	}
+	d := New(h)
+	store := &stubRemoteHostStore{
+		discoverFn: func(context.Context) (kongproto.HostsDiscoverOutput, error) {
+			return kongproto.HostsDiscoverOutput{Hosts: []kongproto.DiscoveredHost{}}, nil
+		},
+	}
+
+	d.DiscoverRemoteHostsWithStore(store)
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if !d.RemoteHosts.Disc.DiscoverLoading && d.RemoteHosts.Disc.DiscoverDone {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if d.RemoteHosts.Disc.DiscoverLoading || !d.RemoteHosts.Disc.DiscoverDone {
+		t.Fatalf("expected scan spinner to settle after grace window; loading=%v done=%v",
+			d.RemoteHosts.Disc.DiscoverLoading, d.RemoteHosts.Disc.DiscoverDone)
+	}
+	if d.RemoteHosts.Disc.DiscoverErr != "" || d.RemoteHosts.Disc.DiscoverTimedOut {
+		t.Fatalf("slow CloudKit polluted local discovery error: err=%q timedOut=%v",
+			d.RemoteHosts.Disc.DiscoverErr, d.RemoteHosts.Disc.DiscoverTimedOut)
+	}
+
+	close(gate)
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if len(d.RemoteHosts.Disc.Discovered) == 1 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(d.RemoteHosts.Disc.Discovered) != 1 || d.RemoteHosts.Disc.Discovered[0].HostID != "hostid:cloud-peer" {
+		t.Fatalf("expected background CloudKit peer to merge after grace window, got %+v", d.RemoteHosts.Disc.Discovered)
+	}
+}
+
+func TestDiscoverRemoteHostsLocalTimeoutRendersLocalizedMessage(t *testing.T) {
+	prevLocal := localDiscoveryTimeout
+	prevGrace := discoverCloudGraceTimeout
+	localDiscoveryTimeout = 30 * time.Millisecond
+	discoverCloudGraceTimeout = 30 * time.Millisecond
+	t.Cleanup(func() {
+		localDiscoveryTimeout = prevLocal
+		discoverCloudGraceTimeout = prevGrace
+	})
+
+	h := newFakeHost()
+	d := New(h)
+	store := &stubRemoteHostStore{
+		discoverFn: func(ctx context.Context) (kongproto.HostsDiscoverOutput, error) {
+			<-ctx.Done()
+			return kongproto.HostsDiscoverOutput{}, ctx.Err()
+		},
+	}
+
+	d.DiscoverRemoteHostsWithStore(store)
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if !d.RemoteHosts.Disc.DiscoverLoading && d.RemoteHosts.Disc.DiscoverDone {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !d.RemoteHosts.Disc.DiscoverTimedOut || d.RemoteHosts.Disc.DiscoverErr != "" {
+		t.Fatalf("expected DiscoverTimedOut=true with empty raw DiscoverErr, got timedOut=%v err=%q",
+			d.RemoteHosts.Disc.DiscoverTimedOut, d.RemoteHosts.Disc.DiscoverErr)
+	}
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		p := kit.Colors(false)
+		ui.Column(c).Fill().Children(func() {
+			d.RenderDevicesSettings(c, p, ui.Hex("#ffffff"))
+		})
+	}, 893, 900)
+	tt.Frame()
+	if tt.HasText("context deadline exceeded") {
+		t.Fatalf("raw context deadline exceeded leaked to UI: %v", tt.Texts())
+	}
+	if !tt.HasText("Device scan timed out. Try scanning again.") {
+		t.Fatalf("missing localized discovery timeout text in %v", tt.Texts())
+	}
+}
+
+func TestControllerConfirmationAndPairingDialog(t *testing.T) {
+	h := newFakeHost()
+	d := New(h)
+
+	called := false
+	d.ConfirmServerAction("Stop Kong Server?", "All clients disconnect.", "Stop Server", func() {
+		called = true
+	})
+	tt := ui.NewTester(func(c *ui.Context) {
+		p := kit.Colors(false)
+		ui.Column(c).Fill()
+		d.RenderConfirmation(c, p)
+	}, 640, 480)
+	if !tt.HasText("Stop Kong Server?") {
+		t.Fatalf("expected confirmation modal title, got %v", tt.Texts())
+	}
+	if err := tt.Click("Stop Server"); err != nil {
+		t.Fatal(err)
+	}
+	if !called || d.ConfirmModal.ConfirmOpen {
+		t.Fatalf("expected confirmation action to run and modal close: called=%v open=%v", called, d.ConfirmModal.ConfirmOpen)
+	}
+
+	code, err := qrcode.New("kong://pair?b=unit", qrcode.Medium)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.ShowPairingModal(localServerID, kongproto.PairingInfo{
+		Code:      "kong://pair?b=unit",
+		PIN:       "654321",
+		ExpiresAt: time.Now().Add(3 * time.Minute),
+	}, ui.NewBitmap(code.Image(256)))
+	defer d.StopPairCountdownLocked()
+
+	ttPair := ui.NewTester(func(c *ui.Context) {
+		p := kit.Colors(false)
+		ui.Column(c).Fill()
+		d.RenderPairingDialog(c, p)
+	}, 640, 640)
+	if !ttPair.HasText("654 321") {
+		t.Fatalf("expected PIN in pairing dialog, got %v", ttPair.Texts())
+	}
+	d.NotePairedClientConnected(localServerID, "iPad Pro")
+	ttPair.Frame()
+	if !ttPair.HasText("iPad Pro") {
+		t.Fatalf("expected paired confirmation for iPad Pro, got %v", ttPair.Texts())
+	}
+}
+
+func TestControllerTailscaleValidationAndP2PDiagnosticsReport(t *testing.T) {
+	h := newFakeHost()
+	d := New(h)
+
+	d.OpenTailnetSignInSheet()
+	d.Tailscale.SignInHostname = "-bad-host-"
+	d.SubmitTailnetSignIn()
+	if d.Tailscale.SignInErrKind != "hostname" {
+		t.Fatalf("expected hostname error kind, got %q", d.Tailscale.SignInErrKind)
+	}
+	d.Tailscale.SignInOpen = false
+
+	h.localSnap.Status = kongproto.ServerStatus{
+		HostID:    "hostid:local",
+		HostLabel: "Studio Mac",
+		Network: kongproto.NetworkStatus{
+			P2PEnabled:        true,
+			IrohEndpointID:    strings.Repeat("ab", 32),
+			IrohRelayURL:      "https://relay.example.com/",
+			IrohRelayConnected: true,
+		},
+	}
+	d.P2PDiag.P2PProbe = p2p.ProbeResult{
+		IrohEndpointID:    strings.Repeat("ab", 32),
+		IrohRelayURL:      "https://relay.example.com/",
+		RelayConnected:    true,
+		FakeIPTUNDetected: true,
+		RelayProbes: []p2p.RelayProbeResult{{
+			URL:       "https://relay.example.com/",
+			Reachable: true,
+			RTTMs:     32,
+			FakeIP:    true,
+		}},
+	}
+	d.P2PDiag.P2PDiagOpen = true
+	report := d.formatP2PDiagnosticsReport(d.effectiveP2PProbeSnapshot())
+	if !strings.Contains(report, "[FAKE-IP]") {
+		t.Fatalf("expected [FAKE-IP] in P2P diagnostics report, got:\n%s", report)
+	}
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		p := kit.Colors(false)
+		ui.Column(c).Fill()
+		d.RenderP2PDiagnosticsDialog(c, p)
+	}, 720, 680)
+	if !tt.HasText("Copy Report") {
+		t.Fatalf("expected Copy Report button in P2P diagnostics dialog, got %v", tt.Texts())
+	}
+	if err := tt.Click("Copy Report"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(tt.Clipboard(), "[FAKE-IP]") {
+		t.Fatalf("expected clipboard report to contain [FAKE-IP], got %q", tt.Clipboard())
+	}
+}
+
+func TestControllerRemoteFolderPickerLoadsAndCreatesSubfolder(t *testing.T) {
+	h := newFakeHost()
+	var mu sync.Mutex
+	var createdPath string
+	h.callServerNodeFn = func(_ context.Context, _ string, method string, params, out any) (uint64, error) {
+		switch method {
+		case "fs.list":
+			raw, _ := json.Marshal(map[string]any{
+				"path":     "/srv/work",
+				"parent":   "/srv",
+				"home_dir": "/srv",
+				"entries":  []map[string]any{{"name": "repo-a", "path": "/srv/work/repo-a", "is_dir": true}},
+			})
+			return 1, json.Unmarshal(raw, out)
+		case "fs.mkdir":
+			if m, ok := params.(map[string]any); ok {
+				if p, _ := m["path"].(string); p != "" {
+					mu.Lock()
+					createdPath = p
+					mu.Unlock()
+				}
+			}
+			raw, _ := json.Marshal(map[string]any{"path": "/srv/work/new-dir"})
+			return 1, json.Unmarshal(raw, out)
+		}
+		return 1, nil
+	}
+
+	d := New(h)
+	d.OpenRemoteFolderPicker("host:gpu", nil)
+	d.LoadRemoteFolderPickerDir("/srv/work")
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if !d.FolderPicker.Loading && d.FolderPicker.CurrentPath == "/srv/work" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(d.FolderPicker.Entries) != 1 || d.FolderPicker.Entries[0].Name != "repo-a" {
+		t.Fatalf("expected repo-a entry, got %+v", d.FolderPicker.Entries)
+	}
+
+	d.FolderPicker.NewFolderOpen = true
+	d.FolderPicker.NewFolderName = "new-dir"
+	d.CreateRemotePickerSubfolder()
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		got := createdPath
+		mu.Unlock()
+		if !d.FolderPicker.CreatingDir && got != "" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	mu.Lock()
+	gotCreated := createdPath
+	mu.Unlock()
+	if !strings.HasSuffix(gotCreated, "new-dir") {
+		t.Fatalf("expected mkdir for new-dir, got %q", gotCreated)
+	}
+}

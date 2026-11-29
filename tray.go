@@ -78,7 +78,7 @@ func (a *app) configureLifecycle() {
 }
 
 func (a *app) canPairServer() bool {
-	if a == nil || !a.server.connected || !a.server.status.Running || a.server.connecting || a.server.confirmModal.busy || a.server.confirmModal.stopping {
+	if a == nil || !a.server.connected || !a.server.status.Running || a.server.connecting || a.server.ops.busy || a.server.ops.stopping {
 		return false
 	}
 	n := a.server.status.Network
@@ -91,7 +91,7 @@ func (a *app) showDevicesSettings() {
 	a.backgrounded = false
 	a.updateDockVisibility()
 	a.openSettings()
-	a.discoverRemoteHostsAsync()
+	a.subsystems.devices.DiscoverRemoteHostsAsync()
 }
 
 func (a *app) versionClipboardText(notStarted string) string {
@@ -118,7 +118,7 @@ func (a *app) serverLocalEndpoint() string {
 
 func (a *app) trayMenu() *mygo.Menu {
 	m := a.msg()
-	busy := a.server.connecting || a.server.confirmModal.busy || a.server.confirmModal.stopping
+	busy := a.server.connecting || a.server.ops.busy || a.server.ops.stopping
 	running := a.server.connected && a.server.status.Running
 	subtitle := m.TrayServerDisconnected()
 	if busy {
@@ -142,7 +142,7 @@ func (a *app) trayMenu() *mygo.Menu {
 	submenu := []*mygo.MenuItem{
 		{ID: "tray-local-endpoint", Label: localLabel, Disabled: localEndpoint == "", ToolTip: pathfmt.ShortenHome(localEndpoint), Click: func(*mygo.MenuItem, *mygo.Window) { mygo.Clipboard.WriteText(localEndpoint) }},
 		{ID: "tray-remote-address", Label: remoteLabel, Disabled: address == "", ToolTip: m.ServerRemoteAddress(), Click: func(*mygo.MenuItem, *mygo.Window) { mygo.Clipboard.WriteText(address) }},
-		{ID: "tray-pair", Label: m.ServerPair() + "…", Disabled: !a.canPairServer(), Click: func(*mygo.MenuItem, *mygo.Window) { a.showDevicesSettings(); a.createServerPairing() }},
+		{ID: "tray-pair", Label: m.ServerPair() + "…", Disabled: !a.canPairServer(), Click: func(*mygo.MenuItem, *mygo.Window) { a.showDevicesSettings(); a.subsystems.devices.CreateServerPairing() }},
 		mygo.Separator(),
 		action,
 	}

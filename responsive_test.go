@@ -589,10 +589,10 @@ func TestPhoneWorkspaceOptimizations(t *testing.T) {
 	if a.subsystems.pendingOpenURL != deepLink {
 		t.Fatalf("expected cold-start kong://pair URL queued in pendingOpenURL, got %q", a.subsystems.pendingOpenURL)
 	}
-	a.subsystems.remoteHostsUI.editorOpen = true
-	a.subsystems.remoteHostsUI.editorErr = ""
-	a.pairRemoteHostFromInput("plain text without pairing")
-	if a.subsystems.remoteHostsUI.editorErr != tx.RemoteClipboardNoPairing() {
-		t.Fatalf("expected invalid clipboard pairing message %q, got %q", tx.RemoteClipboardNoPairing(), a.subsystems.remoteHostsUI.editorErr)
+	a.subsystems.devices.RemoteHosts.EditorOpen = true
+	a.subsystems.devices.RemoteHosts.EditorErr = ""
+	a.subsystems.devices.PairRemoteHostFromInput("plain text without pairing")
+	if a.subsystems.devices.RemoteHosts.EditorErr != tx.RemoteClipboardNoPairing() {
+		t.Fatalf("expected invalid clipboard pairing message %q, got %q", tx.RemoteClipboardNoPairing(), a.subsystems.devices.RemoteHosts.EditorErr)
 	}
 }

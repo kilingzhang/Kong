@@ -21,11 +21,8 @@ type serverRuntime struct {
 	statusSeq    uint64
 	scroll       ui.ScrollState
 	pollSeq      uint64
-	confirmModal srvConfirmDialogState
+	ops          srvOpState
 	prefsSync    srvSettingsSyncState
-	pairModal    srvPairingModalState
-	p2pDiag      srvP2PDiagState
-	tsSignIn     srvTailscaleSignInState
 	state        kongproto.StateSnapshot
 	plugins      []kongproto.PluginInfo
 	cfg          daemonctl.Config
@@ -48,7 +45,7 @@ type serverRuntime struct {
 // and is being re-established. Initial startup connects are not reported,
 // because the chat has no live content to lose yet.
 func (a *app) serverConnectionLost() bool {
-	return a.server.connLife.lost && !a.server.connected && !a.server.confirmModal.stopping && !a.server.connLife.stopRequested && !a.allowQuit
+	return a.server.connLife.lost && !a.server.connected && !a.server.ops.stopping && !a.server.connLife.stopRequested && !a.allowQuit
 }
 
 func (a *app) invalidateAllWindows() {
@@ -69,9 +66,9 @@ func (a *app) invalidateAllWindows() {
 // Server errors render inside the card that owns the control that failed, so
 // the reason stays next to the action instead of after the whole page.
 const (
-	serverErrScopeServer    = "server"
-	serverErrScopeTailscale = "tailscale"
-	serverErrScopeClient    = "client"
+	serverErrScopeServer    = kit.ServerErrScopeServer
+	serverErrScopeTailscale = kit.ServerErrScopeTailscale
+	serverErrScopeClient    = kit.ServerErrScopeClient
 )
 
 func (a *app) beginLocalConnectWait() {
@@ -124,7 +121,7 @@ func (a *app) ensureServerReadyForAction(serverID string) {
 	if !a.winLifecycle.runtimeReady || a.allowQuit || a.isInlineTestGateway() {
 		return
 	}
-	if !a.server.connected && !a.server.connecting && !a.server.confirmModal.stopping {
+	if !a.server.connected && !a.server.connecting && !a.server.ops.stopping {
 		a.connectServerAsync()
 	}
 }
@@ -137,7 +134,7 @@ func (a *app) scheduleExternalServerRestartProbes(gen uint64) {
 		d := delay
 		time.AfterFunc(d, func() {
 			mygo.RunOnMain(func() {
-				if a.server.gen != gen || a.allowQuit || a.server.connected || a.server.connecting || a.server.confirmModal.stopping {
+				if a.server.gen != gen || a.allowQuit || a.server.connected || a.server.connecting || a.server.ops.stopping {
 					return
 				}
 				cfg := a.server.cfg
@@ -149,7 +146,7 @@ func (a *app) scheduleExternalServerRestartProbes(gen uint64) {
 						return
 					}
 					mygo.RunOnMain(func() {
-						if a.server.gen != gen || a.allowQuit || a.server.connected || a.server.connecting || a.server.confirmModal.stopping {
+						if a.server.gen != gen || a.allowQuit || a.server.connected || a.server.connecting || a.server.ops.stopping {
 							return
 						}
 						a.connectServerAsync()
@@ -175,8 +172,8 @@ func (a *app) connectServerAsync() {
 	a.server.lastErrScope = serverErrScopeServer
 	a.server.connecting = true
 	a.beginLocalConnectWait()
-	a.server.confirmModal.refreshing = false
-	a.server.confirmModal.busy = false
+	a.server.ops.refreshing = false
+	a.server.ops.busy = false
 	a.server.connLife.networkObserved = false
 	if a.server.prefsSync.settingsInFlight != nil {
 		a.server.prefsSync.settingsQueued = true
@@ -421,15 +418,13 @@ func (a *app) handleGatewaySequencedEvent(gen uint64, ev kongrpc.SequencedEvent)
 				PairedClient kongproto.PairedClientSummary `json:"paired_client"`
 			}
 			if json.Unmarshal(ev.Data, &pEv) == nil && pEv.PairedClient.ID != "" &&
-				a.server.pairModal.pairOpen &&
-				(a.server.pairModal.pairTargetServerID == "" || a.server.pairModal.pairTargetServerID == localServerID) &&
 				strings.TrimSpace(pEv.PairedClient.ICloudPeerID) == "" &&
 				!pEv.PairedClient.IsSharedICloud() {
 				lbl := strings.TrimSpace(pEv.PairedClient.Label)
 				if lbl == "" {
 					lbl = pEv.PairedClient.ID
 				}
-				a.server.pairModal.pairedConfirmClient = lbl
+				a.subsystems.devices.NotePairedClientConnected(localServerID, lbl)
 			}
 			a.refreshServerStatus()
 			a.syncRemoteHostsFromLocalServer()
@@ -495,10 +490,10 @@ func (a *app) handleGatewayStoppingEvent(gen uint64, data json.RawMessage) {
 		a.invalidateAllWindows()
 		return
 	}
-	externalStop := !a.server.confirmModal.stopping && !a.server.connLife.stopRequested
+	externalStop := !a.server.ops.stopping && !a.server.connLife.stopRequested
 	a.server.statusSeq++
 	a.server.pollSeq++
-	a.server.confirmModal.refreshing = false
+	a.server.ops.refreshing = false
 	a.server.connLife.stopRequested = true
 	a.stopLocalServerSupervisor()
 	a.server.connected = false

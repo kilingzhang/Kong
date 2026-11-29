@@ -4,6 +4,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/agentproto"
+	devicesui "kong/internal/ui/devices"
 	"kong/internal/ui/kit"
 	"kong/locales"
 	"math"
@@ -187,7 +188,22 @@ func (a *app) renderChatPaneTopStrips(c *ui.Context, rc *chatPaneRenderCtx) {
 	p, tones, tx := rc.p, rc.tones, rc.tx
 	blk, sv, sess, lane := rc.blk, rc.sv, rc.sess, rc.lane
 	sidePad, colMaxW := rc.sidePad, rc.colMaxW
-	a.renderChatPaneHostOfflineStrip(c, rc)
+	ownerSID, _ := splitServerEntityID(sess.ID)
+	if (ownerSID == "" || ownerSID == localServerID) && strings.TrimSpace(blk.ServerID) != "" {
+		ownerSID = normalizeServerID(blk.ServerID)
+	}
+	a.subsystems.devices.RenderChatHostOfflineStrip(c, devicesui.OfflineStripOpts{
+		Palette:       p,
+		Tx:            tx,
+		CardBorder:    tones.CardBorder,
+		TextSecondary: tones.Secondary,
+		BlockID:       blk.ID,
+		ServerID:      ownerSID,
+		SidePad:       sidePad,
+		InsetStart:    lane.InsetStart,
+		InsetEnd:      lane.InsetEnd,
+		ColMaxW:       colMaxW,
+	})
 	if sess.Lineage.ForkedFromID != "" {
 		ui.Row(c.Key("chat-fork-context-wrap-"+blk.ID)).FillWidth().Justify(ui.Center).
 			Padding(8, sidePad+lane.InsetEnd, 2, sidePad+lane.InsetStart).Children(func() {

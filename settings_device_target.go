@@ -7,6 +7,7 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/transport/p2p"
+	"kong/internal/ui/kit"
 	settingsui "kong/internal/ui/settings"
 	"kong/locales"
 	"runtime"
@@ -166,7 +167,7 @@ func (a *app) settingsDeviceTargets(tx locales.Messages) []settingsDeviceTarget 
 				switch {
 				case a.server.connected:
 					if !isLocal && ingressRoute != "" && ingressRoute != "local" {
-						sub = transportBadgeText(tx, ingressRoute)
+						sub = kit.TransportBadgeText(tx, ingressRoute)
 					} else {
 						sub = tx.SettingsTargetOnlineBadge()
 					}
@@ -208,7 +209,7 @@ func (a *app) settingsDeviceTargets(tx locales.Messages) []settingsDeviceTarget 
 				sub = tx.SidebarConnecting()
 			case n.Online:
 				if n.ActiveRoute != "" {
-					sub = transportBadgeText(tx, n.ActiveRoute)
+					sub = kit.TransportBadgeText(tx, n.ActiveRoute)
 				}
 				if sub == "" {
 					sub = tx.SettingsTargetOnlineBadge()
@@ -250,7 +251,7 @@ func (a *app) settingsDeviceTargets(tx locales.Messages) []settingsDeviceTarget 
 		switch {
 		case a.server.connected:
 			if ingressRoute != "" && ingressRoute != "local" {
-				sub = transportBadgeText(tx, ingressRoute)
+				sub = kit.TransportBadgeText(tx, ingressRoute)
 			} else {
 				sub = tx.SettingsTargetOnlineBadge()
 			}
@@ -283,7 +284,7 @@ func (a *app) settingsDeviceTargets(tx locales.Messages) []settingsDeviceTarget 
 		case conn.connected:
 			tk := a.hostTransportKind(h, conn)
 			if tk != "" {
-				sub = transportBadgeText(tx, tk)
+				sub = kit.TransportBadgeText(tx, tk)
 			} else {
 				sub = tx.SettingsTargetOnlineBadge()
 			}
@@ -461,10 +462,10 @@ func (a *app) refreshActiveSettingsTargetData(force bool) {
 		if a.isDesktopPlatform() || a.hasControlBackendFor(localServerID) {
 			switch catID {
 			case "devices":
-				a.discoverRemoteHostsAsync()
+				a.subsystems.devices.DiscoverRemoteHostsAsync()
 				a.refreshIngressPairedClientsAsync()
 				if a.targetSupportsRemoteDesktop(localServerID) {
-					a.ensureRemoteHostStatus(force)
+					a.subsystems.devices.EnsureRemoteHostStatus(force)
 				}
 			case "agents":
 				a.refreshIntegrationsRuntimesAsync()

@@ -279,18 +279,18 @@ func TestRemoteDisconnectRiskGuard(t *testing.T) {
 	next := st.formState.draft
 	next.LANEnabled = false
 	a.applyRemoteServerSettings("mac-studio", next, false)
-	if !a.server.confirmModal.confirmOpen {
+	if !a.subsystems.devices.ConfirmModal.ConfirmOpen {
 		t.Fatal("expected disconnect-risk confirmation dialog when disabling active LAN transport")
 	}
-	if !strings.Contains(a.server.confirmModal.confirmTitle, "Mac Studio") {
-		t.Fatalf("unexpected confirmTitle: %q", a.server.confirmModal.confirmTitle)
+	if !strings.Contains(a.subsystems.devices.ConfirmModal.ConfirmTitle, "Mac Studio") {
+		t.Fatalf("unexpected ConfirmTitle: %q", a.subsystems.devices.ConfirmModal.ConfirmTitle)
 	}
 	if !st.formState.draft.LANEnabled {
 		t.Fatal("draft should revert to current server setting until user confirms")
 	}
 
 	// Turning off P2P while connected over LAN is safe (no disconnect guard).
-	a.server.confirmModal.confirmOpen = false
+	a.subsystems.devices.ConfirmModal.ConfirmOpen = false
 	risky, _ := a.remoteSettingDisconnectRisk("mac-studio", st.status.Settings, kongproto.ServerSettings{
 		LANEnabled: true,
 		P2PEnabled: false,
@@ -928,7 +928,7 @@ func TestMobileSettingsIngressServerNoFakeLocalAndNoDuplicateGateway(t *testing.
 	tt := testpreview.NewTester(t, func(c *ui.Context) {
 		p := kit.Colors(false)
 		ui.Column(c).Fill().Background(p.Canvas).Padding(16).Children(func() {
-			a.devicesSettings(c, p, ui.Hex("#ffffff"))
+			a.subsystems.devices.RenderDevicesSettings(c, p, ui.Hex("#ffffff"))
 		})
 	}, 393, 852)
 	tt.Frame()

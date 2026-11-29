@@ -108,7 +108,7 @@ func (a *app) stopServerAsyncWithForce(force bool) {
 	a.stopLocalServerSupervisor()
 	a.server.connecting = false
 	a.finishLocalConnectWait(nil)
-	a.server.confirmModal.stopping = true
+	a.server.ops.stopping = true
 	a.server.connected = false
 	a.server.connLife.lost = false
 	a.server.connLife.networkObserved = false
@@ -122,7 +122,7 @@ func (a *app) stopServerAsyncWithForce(force bool) {
 		go old.Close(context.Background())
 	}
 	stopReason := kongproto.StopReasonStopping
-	if a.server.confirmModal.restartRequested || autoUpdate || a.server.domainUpd.updateRestarting {
+	if a.server.ops.restartRequested || autoUpdate || a.server.domainUpd.updateRestarting {
 		stopReason = kongproto.StopReasonRestarting
 	}
 	a.invalidateAllWindows()
@@ -136,9 +136,9 @@ func (a *app) stopServerAsyncWithForce(force bool) {
 			if a.server.gen != gen {
 				return
 			}
-			a.server.confirmModal.stopping = false
+			a.server.ops.stopping = false
 			if err != nil {
-				a.server.confirmModal.restartRequested = false
+				a.server.ops.restartRequested = false
 				// The update was armed for an idle server. A conflict means
 				// work appeared between the status poll and the stop, so keep
 				// the update pending and let the idle watcher try again.
@@ -165,8 +165,8 @@ func (a *app) stopServerAsyncWithForce(force bool) {
 				a.server.lastErr = err.Error()
 			} else {
 				a.server.lastErr = ""
-				if a.server.confirmModal.restartRequested {
-					a.server.confirmModal.restartRequested = false
+				if a.server.ops.restartRequested {
+					a.server.ops.restartRequested = false
 					a.connectServerAsync()
 					return
 				}
@@ -184,7 +184,7 @@ func (a *app) disconnectServerClient() {
 	a.server.connLife.stopRequested = true
 	a.stopLocalServerSupervisor()
 	a.server.connecting = false
-	a.stopPairCountdownLocked()
+	a.subsystems.devices.StopPairCountdownLocked()
 	a.finishLocalConnectWait(nil)
 	client := a.activeKongdClient()
 	a.server.client = nil
@@ -266,28 +266,16 @@ func (a *app) acceptServerStatus(st kongproto.ServerStatus) {
 	changed := !a.server.prefsSync.draftReady || !st.Settings.Equal(prevStatus.Settings)
 	a.server.status = st
 	if changed {
-		a.adoptServerIrohRelaysIfPrefsEmpty(st.Settings)
+		a.subsystems.devices.AdoptServerIrohRelaysIfPrefsEmpty(st.Settings)
 		effCSV := meshconn.EffectiveIrohRelayDialCSV(st.Settings.IrohRelays, st.Settings.IrohRelayURL)
 		meshconn.SetSharedIrohClientOptions(effCSV, st.Settings.IrohDisablePublicDiscovery, st.Settings.IrohDisableDefaultRelays)
 	}
-	if st.Network.SignedIn {
-		a.server.tsSignIn.signingIn = false
-		a.server.tsSignIn.signingOut = false
-		a.server.tsSignIn.pendingAuthURL = ""
-		a.server.tsSignIn.browserOpenFailed = false
-	} else if !st.Settings.TailscaleEnabled || st.Network.State == "disabled" {
-		if !a.server.confirmModal.busy {
-			a.server.tsSignIn.signingIn = false
-			a.server.tsSignIn.signingOut = false
-			a.server.tsSignIn.pendingAuthURL = ""
-			a.server.tsSignIn.browserOpenFailed = false
-		}
-	}
+	a.subsystems.devices.SyncTailscaleStatus(st, a.server.ops.busy)
 	a.observeTailscaleNotifications(wasObserved, prevNet, st.Network, st.Settings)
-	if !a.server.confirmModal.busy && !a.server.prefsSync.settingsDirty && !a.server.prefsSync.settingsQueued && changed {
+	if !a.server.ops.busy && !a.server.prefsSync.settingsDirty && !a.server.prefsSync.settingsQueued && changed {
 		a.server.prefsSync.draft = st.Settings
 		a.server.prefsSync.draftReady = true
-		a.server.tsSignIn.tagsInputErr = ""
+		a.subsystems.devices.Tailscale.TagsInputErr = ""
 	}
 	for _, client := range st.Clients {
 		if client.ID == a.server.clientID {
@@ -297,13 +285,13 @@ func (a *app) acceptServerStatus(st kongproto.ServerStatus) {
 		}
 	}
 	a.syncRelaySelectionIfNeeded()
-	a.syncPersonalIrohRelaysToServer()
+	a.subsystems.devices.SyncPersonalIrohRelaysToServer()
 	a.noteServerUpdateStatus(st)
 }
 
 func (a *app) pollServerStatus(gen uint64) {
 	a.server.pollSeq++
-	if !a.server.tsSignIn.signingIn && !a.server.tsSignIn.signingOut && !a.server.confirmModal.busy && a.server.lastErr == "" {
+	if !a.subsystems.devices.IsTailscaleBusy() && !a.server.ops.busy && a.server.lastErr == "" {
 		// Healthy connected state relies on push events (server_settings_changed,
 		// network_changed, client_joined/left/changed) and WS keepalive; avoid
 		// periodic idle server.status RPC polling.
@@ -323,10 +311,10 @@ func (a *app) pollServerStatus(gen uint64) {
 
 func (a *app) refreshServerStatus() {
 	client := a.activeKongdClient()
-	if client == nil || !a.server.connected || a.server.connLife.stopRequested || a.server.confirmModal.refreshing || a.server.confirmModal.busy {
+	if client == nil || !a.server.connected || a.server.connLife.stopRequested || a.server.ops.refreshing || a.server.ops.busy {
 		return
 	}
-	a.server.confirmModal.refreshing = true
+	a.server.ops.refreshing = true
 	gen, seq := a.server.gen, a.server.statusSeq
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -336,7 +324,7 @@ func (a *app) refreshServerStatus() {
 			if a.server.gen != gen {
 				return
 			}
-			a.server.confirmModal.refreshing = false
+			a.server.ops.refreshing = false
 			if a.server.statusSeq != seq {
 				a.refreshServerStatus()
 				return
@@ -379,7 +367,7 @@ const serverPollFailureLimit = 2
 // rebuilds it, starting the daemon again when it is gone. Deliberate stops are
 // excluded so a stopped server is never resurrected behind the user's back.
 func (a *app) recoverUnreachableServer(gen uint64) {
-	if a.server.gen != gen || a.server.connLife.stopRequested || a.server.confirmModal.stopping || a.allowQuit {
+	if a.server.gen != gen || a.server.connLife.stopRequested || a.server.ops.stopping || a.allowQuit {
 		return
 	}
 	a.recordDiag("server", "unreachable", map[string]any{"failures": a.server.connLife.pollFailures, "error": a.server.lastErr})
@@ -408,7 +396,7 @@ func (a *app) stopLocalServerSupervisor() {
 // zero periodic timers run; OnDisconnect, connect failure, or unreachable recovery
 // re-arms the supervisor on demand.
 func (a *app) superviseLocalServer() {
-	if !kit.PlatformDesktop || a == nil || a.allowQuit || a.server.connLife.stopRequested || a.server.confirmModal.stopping || a.server.connected {
+	if !kit.PlatformDesktop || a == nil || a.allowQuit || a.server.connLife.stopRequested || a.server.ops.stopping || a.server.connected {
 		a.stopLocalServerSupervisor()
 		return
 	}
@@ -422,7 +410,7 @@ func (a *app) superviseLocalServer() {
 			if a.server.connLife.superviseTimer == timer {
 				a.server.connLife.superviseTimer = nil
 			}
-			if !kit.PlatformDesktop || a.allowQuit || a.server.connLife.stopRequested || a.server.confirmModal.stopping || a.server.connected {
+			if !kit.PlatformDesktop || a.allowQuit || a.server.connLife.stopRequested || a.server.ops.stopping || a.server.connected {
 				return
 			}
 			if a.winLifecycle.runtimeReady && !a.server.connecting {
@@ -436,10 +424,10 @@ func (a *app) superviseLocalServer() {
 
 func (a *app) runServerOperation(work func(context.Context, *kongrpc.Client) error) {
 	client := a.activeKongdClient()
-	if a.server.confirmModal.busy || client == nil {
+	if a.server.ops.busy || client == nil {
 		return
 	}
-	a.server.confirmModal.busy = true
+	a.server.ops.busy = true
 	a.server.statusSeq++
 	a.server.lastErr = ""
 	gen := a.server.gen
@@ -453,7 +441,7 @@ func (a *app) runServerOperation(work func(context.Context, *kongrpc.Client) err
 			if a.server.gen != gen {
 				return
 			}
-			a.server.confirmModal.busy = false
+			a.server.ops.busy = false
 			if err != nil {
 				a.server.lastErr = err.Error()
 			}
@@ -484,7 +472,7 @@ func (a *app) applyServerSettings() {
 // flushServerEdits serializes deferred field commits with network operations.
 // Each result is published only to the connection generation that submitted it.
 func (a *app) flushServerEdits() {
-	if a.server.confirmModal.busy || a.activeKongdClient() == nil || !a.server.connected || a.server.connecting || a.server.confirmModal.stopping {
+	if a.server.ops.busy || a.activeKongdClient() == nil || !a.server.connected || a.server.connecting || a.server.ops.stopping {
 		return
 	}
 	if a.server.prefsSync.settingsQueued {
@@ -635,38 +623,6 @@ func (a *app) handleClientPerformRequest(ctx context.Context, action string, _ j
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
-}
-
-func (a *app) probeP2PAsync() {
-	cli := a.activeKongdClient()
-	if a.server.p2pDiag.p2pProbing || !a.server.connected || cli == nil {
-		return
-	}
-	a.server.p2pDiag.p2pProbing = true
-	a.invalidateAllWindows()
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		res, err := cli.ProbeP2P(ctx, true)
-		cancel()
-		mygo.RunOnMain(func() {
-			a.server.p2pDiag.p2pProbing = false
-			if err == nil {
-				a.server.p2pDiag.p2pProbe = res
-				if res.IrohEndpointID != "" {
-					a.server.status.Network.IrohEndpointID = res.IrohEndpointID
-				}
-				if res.IrohRelayURL != "" {
-					a.server.status.Network.IrohRelayURL = res.IrohRelayURL
-				}
-				a.server.status.Network.IrohDirectAddrs = append([]string(nil), res.DirectAddrs...)
-				a.server.status.Network.IrohHasPublicAddr = res.HasPublicAddr
-				a.server.status.Network.IrohFakeIPTUN = res.FakeIPTUNDetected
-				a.server.status.Network.IrohRelayConnected = res.RelayConnected
-				a.server.status.Network.IrohRelayError = res.RelayError
-			}
-			a.invalidateAllWindows()
-		})
-	}()
 }
 
 func (a *app) hostTransportDialer(rec kongproto.HostRecord, ep string) func(context.Context) (meshconn.P2PDialResult, error) {

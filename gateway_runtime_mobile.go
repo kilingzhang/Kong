@@ -41,7 +41,7 @@ func (a *app) startServerRuntime() {
 	a.startOrUpdateMobileHostConnector(false)
 	if pending := a.subsystems.pendingOpenURL; pending != "" {
 		a.subsystems.pendingOpenURL = ""
-		a.pairRemoteHostFromInput(pending)
+		a.subsystems.devices.PairRemoteHostFromInput(pending)
 	}
 }
 

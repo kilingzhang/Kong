@@ -95,11 +95,11 @@ func TestServerConnectionLostIgnoresIntentionalStops(t *testing.T) {
 		t.Fatal("connected server should not be reported as lost")
 	}
 	a.server.connected = false
-	a.server.confirmModal.stopping = true
+	a.server.ops.stopping = true
 	if a.serverConnectionLost() {
 		t.Fatal("intentional stop should not be reported as lost")
 	}
-	a.server.confirmModal.stopping = false
+	a.server.ops.stopping = false
 	a.server.connLife.stopRequested = true
 	if a.serverConnectionLost() {
 		t.Fatal("requested stop should not be reported as lost")

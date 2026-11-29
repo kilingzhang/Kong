@@ -801,8 +801,8 @@ func TestRemoteHostsSettingsEditorAndSSHImport(t *testing.T) {
 	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.motion = int(kit.MotionOff)
 	a.server.connected = true
-	a.subsystems.remoteHostsUI.probeLoaded = true
-	a.subsystems.remoteHostsUI.sshCaps = sshconfig.ClientCapabilities{
+	a.subsystems.devices.RemoteHosts.ProbeLoaded = true
+	a.subsystems.devices.RemoteHosts.SSHCaps = sshconfig.ClientCapabilities{
 		Available:       true,
 		SupportsSetEnv:  true,
 		VersionRaw:      "OpenSSH_9.8p1",
@@ -822,9 +822,9 @@ func TestRemoteHostsSettingsEditorAndSSHImport(t *testing.T) {
 	}
 
 	// Open Add Device modal and check cleartext warning on non-loopback tcp:// endpoint.
-	a.openAddRemoteHostModal()
-	a.subsystems.remoteHostsUI.draftLabel = "Staging Box"
-	a.subsystems.remoteHostsUI.draftEndpoints = []string{"tcp://203.0.113.42:9800"}
+	a.subsystems.devices.OpenAddRemoteHostModal()
+	a.subsystems.devices.RemoteHosts.DraftLabel = "Staging Box"
+	a.subsystems.devices.RemoteHosts.DraftEndpoints = []string{"tcp://203.0.113.42:9800"}
 	tt.Frame()
 	if !tt.HasText("Add Device") {
 		t.Fatal("expected Add Device dialog title")
@@ -834,21 +834,21 @@ func TestRemoteHostsSettingsEditorAndSSHImport(t *testing.T) {
 	}
 
 	// Switching to ssh:// clears the warning.
-	a.subsystems.remoteHostsUI.draftEndpoints = []string{"ssh://ubuntu@203.0.113.42"}
+	a.subsystems.devices.RemoteHosts.DraftEndpoints = []string{"ssh://ubuntu@203.0.113.42"}
 	tt.Frame()
 	if tt.HasText("Unencrypted endpoint over a non-local network. Prefer ssh:// or https:// (Tailscale) to protect credentials and traffic.") {
 		t.Fatal("ssh:// endpoint should not trigger cleartext warning")
 	}
-	a.subsystems.remoteHostsUI.editorOpen = false
+	a.subsystems.devices.RemoteHosts.EditorOpen = false
 
 	// Verify ~/.ssh/config import modal with deduplication.
 	a.gw.hosts = []kongproto.HostRecord{
 		{ID: "already", Label: "prod-1", Endpoints: []string{"ssh://prod-1"}},
 	}
-	a.subsystems.remoteHostsUI.sshImport.importOpen = true
-	a.subsystems.remoteHostsUI.sshImport.importLoading = false
-	a.subsystems.remoteHostsUI.sshImport.importSelected = make(map[string]bool)
-	a.subsystems.remoteHostsUI.sshImport.discoveredSSH = []sshconfig.DiscoveredHost{
+	a.subsystems.devices.RemoteHosts.SSHImport.ImportOpen = true
+	a.subsystems.devices.RemoteHosts.SSHImport.ImportLoading = false
+	a.subsystems.devices.RemoteHosts.SSHImport.ImportSelected = make(map[string]bool)
+	a.subsystems.devices.RemoteHosts.SSHImport.DiscoveredSSH = []sshconfig.DiscoveredHost{
 		{Alias: "prod-1", HostName: "10.0.1.10", User: "root", Endpoint: "ssh://prod-1"},
 		{Alias: "dev-gpu", HostName: "10.0.1.25", User: "dev", Port: 2222, Endpoint: "ssh://dev-gpu"},
 	}
@@ -931,22 +931,22 @@ func TestRemoteFolderPickerAndAttachmentStaging(t *testing.T) {
 	// Open RemoteFolderPicker, navigate to remoteHome, create a new subfolder, and select it!
 	tt := ui.NewTester(a.view, 1100, 720)
 	a.openRemoteProjectPicker(gpuSID, "")
-	a.loadRemoteFolderPickerDir(remoteHome)
+	a.subsystems.devices.LoadRemoteFolderPickerDir(remoteHome)
 
 	waitUntil(t, 2*time.Second, func() bool {
-		return !a.subsystems.remotePicker.loading && a.subsystems.remotePicker.currentPath == remoteHome
+		return !a.subsystems.devices.FolderPicker.Loading && a.subsystems.devices.FolderPicker.CurrentPath == remoteHome
 	})
 	tt.Frame()
 	if !tt.HasText("Open Folder on GPU Box") || !tt.HasText("existing-proj") {
 		t.Fatal("expected RemoteFolderPicker to list existing-proj")
 	}
 
-	a.subsystems.remotePicker.newFolderOpen = true
-	a.subsystems.remotePicker.newFolderName = "fresh-service"
-	a.createRemotePickerSubfolder()
+	a.subsystems.devices.FolderPicker.NewFolderOpen = true
+	a.subsystems.devices.FolderPicker.NewFolderName = "fresh-service"
+	a.subsystems.devices.CreateRemotePickerSubfolder()
 	newDirPath := filepath.Join(remoteHome, "fresh-service")
 	waitUntil(t, 2*time.Second, func() bool {
-		return !a.subsystems.remotePicker.creatingDir && !a.subsystems.remotePicker.loading && a.subsystems.remotePicker.currentPath == newDirPath
+		return !a.subsystems.devices.FolderPicker.CreatingDir && !a.subsystems.devices.FolderPicker.Loading && a.subsystems.devices.FolderPicker.CurrentPath == newDirPath
 	})
 	tt.Frame()
 
@@ -1035,7 +1035,7 @@ func TestSSHPromptCenterAllSixPromptKindsBilingual(t *testing.T) {
 	}
 
 	tt := ui.NewTester(a.view, 1024, 680)
-	handler := a.subsystems.sshPrompts.HandlerForHost("gpu-box", "GPU Box")
+	handler := a.subsystems.devices.SSHPrompts.HandlerForHost("gpu-box", "GPU Box")
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1048,15 +1048,13 @@ func TestSSHPromptCenterAllSixPromptKindsBilingual(t *testing.T) {
 				resCh <- resp
 			}()
 
-			waitUntil(t, time.Second, func() bool { return a.subsystems.sshPrompts.PendingCount() == 1 })
+			waitUntil(t, time.Second, func() bool { return a.subsystems.devices.SSHPrompts.PendingCount() == 1 })
 			tt.Frame()
 			if !tt.HasText(tc.wantTitle) {
 				t.Fatalf("missing prompt title %q for %s", tc.wantTitle, tc.name)
 			}
 			if tc.typeText != "" {
-				if entry := a.subsystems.sshPrompts.activeEntry(); entry != nil {
-					entry.inputValue = tc.typeText
-				}
+				tt.Type(tc.typeText)
 				tt.Frame()
 			}
 			if err := tt.Click(tc.clickBtn); err != nil {
@@ -1099,7 +1097,7 @@ func TestSSHPromptCenterAllSixPromptKindsBilingual(t *testing.T) {
 				resp, _ := handler(ctx, extra.prompt)
 				resCh <- resp
 			}()
-			waitUntil(t, time.Second, func() bool { return a.subsystems.sshPrompts.PendingCount() == 1 })
+			waitUntil(t, time.Second, func() bool { return a.subsystems.devices.SSHPrompts.PendingCount() == 1 })
 			tt.Frame()
 			if !tt.HasText(extra.wantTitle) {
 				t.Fatalf("missing title %q", extra.wantTitle)

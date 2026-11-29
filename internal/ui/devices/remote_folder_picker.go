@@ -1,4 +1,4 @@
-package main
+package devices
 
 import (
 	"context"
@@ -14,118 +14,97 @@ import (
 	"kong/locales"
 )
 
-type remoteFolderPickerState struct {
-	open          bool
-	serverID      string
-	currentPath   string
-	parentPath    string
-	homeDir       string
-	pathInput     string
-	filterQuery   string
-	showHidden    bool
-	loading       bool
-	creatingDir   bool
-	newFolderOpen bool
-	newFolderName string
-	selectedPath  string
-	entries       []kongrpc.FSEntry
-	truncated     bool
-	errText       string
-	gen           uint64
-	lastClickPath string
-	lastClickAt   time.Time
-	scroll        ui.ScrollState
-	onSelect      func(serverID, chosenPath string)
+// OpenRemoteFolderPicker opens the remote directory picker modal for serverID.
+func (d *Controller) OpenRemoteFolderPicker(serverID string, onSelect func(serverID, chosenPath string)) {
+	sid := kit.NormalizeServerID(serverID)
+	st := &d.FolderPicker
+	st.Gen++
+	st.Open = true
+	st.ServerID = sid
+	st.CurrentPath = ""
+	st.ParentPath = ""
+	st.HomeDir = ""
+	st.PathInput = "~"
+	st.FilterQuery = ""
+	st.Loading = false
+	st.CreatingDir = false
+	st.NewFolderOpen = false
+	st.NewFolderName = ""
+	st.SelectedPath = ""
+	st.Entries = nil
+	st.Truncated = false
+	st.ErrText = ""
+	st.OnSelect = onSelect
+	d.LoadRemoteFolderPickerDir("~")
+	d.host.InvalidateAllWindows()
 }
 
-func (a *app) openRemoteFolderPicker(serverID string, onSelect func(serverID, chosenPath string)) {
-	sid := normalizeServerID(serverID)
-	st := &a.subsystems.remotePicker
-	st.gen++
-	st.open = true
-	st.serverID = sid
-	st.currentPath = ""
-	st.parentPath = ""
-	st.homeDir = ""
-	st.pathInput = "~"
-	st.filterQuery = ""
-	st.loading = false
-	st.creatingDir = false
-	st.newFolderOpen = false
-	st.newFolderName = ""
-	st.selectedPath = ""
-	st.entries = nil
-	st.truncated = false
-	st.errText = ""
-	st.onSelect = onSelect
-	a.loadRemoteFolderPickerDir("~")
-	a.invalidateAllWindows()
+// CloseRemoteFolderPicker closes the remote folder picker modal and clears selection callback.
+func (d *Controller) CloseRemoteFolderPicker() {
+	st := &d.FolderPicker
+	st.Gen++
+	st.Open = false
+	st.Loading = false
+	st.CreatingDir = false
+	st.OnSelect = nil
+	d.host.InvalidateAllWindows()
 }
 
-func (a *app) closeRemoteFolderPicker() {
-	st := &a.subsystems.remotePicker
-	st.gen++
-	st.open = false
-	st.loading = false
-	st.creatingDir = false
-	st.onSelect = nil
-	a.invalidateAllWindows()
-}
-
-func (a *app) loadRemoteFolderPickerDir(targetPath string) {
-	st := &a.subsystems.remotePicker
-	if !st.open {
+// LoadRemoteFolderPickerDir fetches remote directory entries for targetPath.
+func (d *Controller) LoadRemoteFolderPickerDir(targetPath string) {
+	st := &d.FolderPicker
+	if !st.Open {
 		return
 	}
-	if !a.hasControlBackendFor(st.serverID) {
-		st.loading = false
-		st.errText = a.msg().RemoteHostNotConnected(a.serverLabel(st.serverID))
-		a.invalidateAllWindows()
+	if !d.host.HasControlBackendFor(st.ServerID) {
+		st.Loading = false
+		st.ErrText = d.host.Msg().RemoteHostNotConnected(d.host.ServerLabel(st.ServerID))
+		d.host.InvalidateAllWindows()
 		return
 	}
-	st.gen++
-	gen := st.gen
-	includeHidden := st.showHidden
+	st.Gen++
+	gen := st.Gen
+	includeHidden := st.ShowHidden
 	cleanTarget := strings.TrimSpace(targetPath)
 	if cleanTarget == "" {
 		cleanTarget = "~"
 	}
-	st.loading = true
-	st.errText = ""
-	a.invalidateAllWindows()
+	st.Loading = true
+	st.ErrText = ""
+	d.host.InvalidateAllWindows()
 
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		var out kongrpc.FSListOutput
-		_, err := a.callServerNode(ctx, st.serverID, "fs.list", kongrpc.FSListInput{
+		_, err := d.host.CallServerNode(ctx, st.ServerID, "fs.list", kongrpc.FSListInput{
 			Path:          cleanTarget,
 			IncludeHidden: includeHidden,
 			DirsOnly:      true,
 		}, &out)
 		apply := func() {
-			if !st.open || st.gen != gen {
+			if !st.Open || st.Gen != gen {
 				return
 			}
-			st.loading = false
+			st.Loading = false
 			if err != nil {
-				st.errText = err.Error()
-				a.invalidateAllWindows()
+				st.ErrText = err.Error()
+				d.host.InvalidateAllWindows()
 				return
 			}
-			st.currentPath = out.Path
-			st.parentPath = out.Parent
+			st.CurrentPath = out.Path
+			st.ParentPath = out.Parent
 			if out.HomeDir != "" {
-				st.homeDir = out.HomeDir
+				st.HomeDir = out.HomeDir
 			}
-			st.pathInput = out.Path
-			st.selectedPath = ""
-			st.entries = out.Entries
-			st.truncated = out.Truncated
-			st.errText = ""
-			a.invalidateAllWindows()
+			st.PathInput = out.Path
+			st.SelectedPath = ""
+			st.Entries = out.Entries
+			st.Truncated = out.Truncated
+			st.ErrText = ""
+			d.host.InvalidateAllWindows()
 		}
-		if a.winLifecycle.runtimeReady {
+		if d.host.RuntimeReady() {
 			mygo.RunOnMain(apply)
 		} else {
 			apply()
@@ -133,31 +112,32 @@ func (a *app) loadRemoteFolderPickerDir(targetPath string) {
 	}()
 }
 
-func (a *app) createRemotePickerSubfolder() {
-	st := &a.subsystems.remotePicker
-	if !st.open || st.creatingDir {
+// CreateRemotePickerSubfolder creates a subfolder under the current remote directory.
+func (d *Controller) CreateRemotePickerSubfolder() {
+	st := &d.FolderPicker
+	if !st.Open || st.CreatingDir {
 		return
 	}
-	name := strings.TrimSpace(st.newFolderName)
+	name := strings.TrimSpace(st.NewFolderName)
 	if name == "" || strings.ContainsAny(name, `/\`) || name == "." || name == ".." {
-		st.errText = a.msg().RemotePickerInvalidFolderName()
-		a.invalidateAllWindows()
+		st.ErrText = d.host.Msg().RemotePickerInvalidFolderName()
+		d.host.InvalidateAllWindows()
 		return
 	}
-	if !a.hasControlBackendFor(st.serverID) {
-		st.errText = a.msg().RemoteHostNotConnected(a.serverLabel(st.serverID))
-		a.invalidateAllWindows()
+	if !d.host.HasControlBackendFor(st.ServerID) {
+		st.ErrText = d.host.Msg().RemoteHostNotConnected(d.host.ServerLabel(st.ServerID))
+		d.host.InvalidateAllWindows()
 		return
 	}
-	base := st.currentPath
+	base := st.CurrentPath
 	if base == "" {
 		base = "~"
 	}
 	fullPath := previewfs.JoinRemotePath(base, name)
-	st.creatingDir = true
-	st.errText = ""
-	gen := st.gen
-	a.invalidateAllWindows()
+	st.CreatingDir = true
+	st.ErrText = ""
+	gen := st.Gen
+	d.host.InvalidateAllWindows()
 
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
@@ -165,26 +145,26 @@ func (a *app) createRemotePickerSubfolder() {
 		var created struct {
 			Path string `json:"path"`
 		}
-		_, err := a.callServerNode(ctx, st.serverID, "fs.mkdir", map[string]any{"path": fullPath}, &created)
+		_, err := d.host.CallServerNode(ctx, st.ServerID, "fs.mkdir", map[string]any{"path": fullPath}, &created)
 		apply := func() {
-			if !st.open || st.gen != gen {
+			if !st.Open || st.Gen != gen {
 				return
 			}
-			st.creatingDir = false
+			st.CreatingDir = false
 			if err != nil {
-				st.errText = err.Error()
-				a.invalidateAllWindows()
+				st.ErrText = err.Error()
+				d.host.InvalidateAllWindows()
 				return
 			}
-			st.newFolderOpen = false
-			st.newFolderName = ""
+			st.NewFolderOpen = false
+			st.NewFolderName = ""
 			target := fullPath
 			if created.Path != "" {
 				target = created.Path
 			}
-			a.loadRemoteFolderPickerDir(target)
+			d.LoadRemoteFolderPickerDir(target)
 		}
-		if a.winLifecycle.runtimeReady {
+		if d.host.RuntimeReady() {
 			mygo.RunOnMain(apply)
 		} else {
 			apply()
@@ -192,11 +172,12 @@ func (a *app) createRemotePickerSubfolder() {
 	}()
 }
 
-func (st *remoteFolderPickerState) effectiveSelection() string {
-	if strings.TrimSpace(st.selectedPath) != "" {
-		return st.selectedPath
+// EffectiveSelection returns the selected directory path or the current working directory.
+func (st *RemoteFolderPickerState) EffectiveSelection() string {
+	if strings.TrimSpace(st.SelectedPath) != "" {
+		return st.SelectedPath
 	}
-	return st.currentPath
+	return st.CurrentPath
 }
 
 type remotePickerListOpts struct {
@@ -209,30 +190,30 @@ type remotePickerListOpts struct {
 	compact       bool
 }
 
-func (a *app) renderRemotePickerToolbar(c *ui.Context, p kit.Palette, tx locales.Messages, st *remoteFolderPickerState, controlH float32, compact bool) {
+func (d *Controller) renderRemotePickerToolbar(c *ui.Context, p kit.Palette, tx locales.Messages, st *RemoteFolderPickerState, controlH float32, compact bool) {
 	renderPath := func() {
-		kit.SettingsTextField(c, "remote-picker-path", &st.pathInput, tx.RemotePickerPathLabel(), "/path/to/project", 0).
-			Grow(1).MinWidth(0).Height(controlH).Font(a.monoFontFamily()).
-			OnSubmit(func() { a.loadRemoteFolderPickerDir(st.pathInput) })
+		kit.SettingsTextField(c, "remote-picker-path", &st.PathInput, tx.RemotePickerPathLabel(), "/path/to/project", 0).
+			Grow(1).MinWidth(0).Height(controlH).Font(d.host.MonoFontFamily()).
+			OnSubmit(func() { d.LoadRemoteFolderPickerDir(st.PathInput) })
 	}
 	if compact {
 		ui.Row(c).FillWidth().Shrink(0).Children(renderPath)
 	}
 	ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-		canUp := st.parentPath != "" && st.parentPath != st.currentPath && !st.loading
+		canUp := st.ParentPath != "" && st.ParentPath != st.CurrentPath && !st.Loading
 		kit.SettingsIconButton(c, "remote-picker-up", p, tx.RemotePickerUp(), kit.BackIcon).
 			MinWidth(kit.WorkspaceControlSize(c, 0)).MinHeight(kit.WorkspaceControlSize(c, 0)).
 			Tooltip(tx.RemotePickerUp()).Disabled(!canUp).
-			OnClick(func() { a.loadRemoteFolderPickerDir(st.parentPath) })
+			OnClick(func() { d.LoadRemoteFolderPickerDir(st.ParentPath) })
 
-		kit.SettingsButton(c, "remote-picker-home", p, "~").Height(controlH).MinWidth(kit.WorkspaceControlSize(c, 0)).Disabled(st.loading).
+		kit.SettingsButton(c, "remote-picker-home", p, "~").Height(controlH).MinWidth(kit.WorkspaceControlSize(c, 0)).Disabled(st.Loading).
 			Tooltip(tx.RemotePickerHome()).
 			OnClick(func() {
 				target := "~"
-				if st.homeDir != "" {
-					target = st.homeDir
+				if st.HomeDir != "" {
+					target = st.HomeDir
 				}
-				a.loadRemoteFolderPickerDir(target)
+				d.LoadRemoteFolderPickerDir(target)
 			})
 
 		if !compact {
@@ -240,37 +221,37 @@ func (a *app) renderRemotePickerToolbar(c *ui.Context, p kit.Palette, tx locales
 		}
 
 		hiddenIcon := kit.EyeSlashIcon
-		if st.showHidden {
+		if st.ShowHidden {
 			hiddenIcon = kit.EyeIcon
 		}
 		kit.SettingsIconButton(c, "remote-picker-hidden", p, tx.RemotePickerToggleHidden(), hiddenIcon).
 			MinWidth(kit.WorkspaceControlSize(c, 0)).MinHeight(kit.WorkspaceControlSize(c, 0)).
-			Tooltip(tx.RemotePickerToggleHidden()).Disabled(st.loading).
+			Tooltip(tx.RemotePickerToggleHidden()).Disabled(st.Loading).
 			OnClick(func() {
-				st.showHidden = !st.showHidden
-				a.loadRemoteFolderPickerDir(firstNonEmptyString(st.currentPath, st.pathInput, "~"))
+				st.ShowHidden = !st.ShowHidden
+				d.LoadRemoteFolderPickerDir(kit.FirstNonEmptyString(st.CurrentPath, st.PathInput, "~"))
 			})
 
 		kit.SettingsIconButton(c, "remote-picker-refresh", p, tx.RemotePickerRefresh(), kit.RefreshIcon).
 			MinWidth(kit.WorkspaceControlSize(c, 0)).MinHeight(kit.WorkspaceControlSize(c, 0)).
-			Tooltip(tx.RemotePickerRefresh()).Disabled(st.loading).
+			Tooltip(tx.RemotePickerRefresh()).Disabled(st.Loading).
 			OnClick(func() {
-				a.loadRemoteFolderPickerDir(firstNonEmptyString(st.currentPath, st.pathInput, "~"))
+				d.LoadRemoteFolderPickerDir(kit.FirstNonEmptyString(st.CurrentPath, st.PathInput, "~"))
 			})
 
 		kit.SettingsIconButton(c, "remote-picker-mkdir-toggle", p, tx.RemotePickerNewFolder(), kit.NewTabIcon).
 			MinWidth(kit.WorkspaceControlSize(c, 0)).MinHeight(kit.WorkspaceControlSize(c, 0)).
-			Tooltip(tx.RemotePickerNewFolder()).Disabled(st.loading || st.currentPath == "").
+			Tooltip(tx.RemotePickerNewFolder()).Disabled(st.Loading || st.CurrentPath == "").
 			OnClick(func() {
-				st.newFolderOpen = !st.newFolderOpen
-				st.errText = ""
+				st.NewFolderOpen = !st.NewFolderOpen
+				st.ErrText = ""
 			})
 	})
 }
 
-func (a *app) renderRemotePickerDirectoryList(c *ui.Context, st *remoteFolderPickerState, opts remotePickerListOpts) {
+func (d *Controller) renderRemotePickerDirectoryList(c *ui.Context, st *RemoteFolderPickerState, opts remotePickerListOpts) {
 	p, tx := opts.p, opts.tx
-	filterLower := strings.ToLower(strings.TrimSpace(st.filterQuery))
+	filterLower := strings.ToLower(strings.TrimSpace(st.FilterQuery))
 	list := ui.Box(c).FillWidth().Radius(8).Background(opts.cardColor).Border(1, opts.borderColor).Clip()
 	if opts.compact {
 		list.Grow(1).MinHeight(0)
@@ -278,14 +259,14 @@ func (a *app) renderRemotePickerDirectoryList(c *ui.Context, st *remoteFolderPic
 		list.Height(260)
 	}
 	list.Children(func() {
-		if st.loading {
+		if st.Loading {
 			ui.Box(c).Fill().Center().Children(func() {
 				ui.Text(c, tx.RemotePickerLoading()).FontSize(12.5).TextColor(p.Muted)
 			})
 			return
 		}
 		var visible []kongrpc.FSEntry
-		for _, e := range st.entries {
+		for _, e := range st.Entries {
 			if !e.IsDir {
 				continue
 			}
@@ -300,12 +281,12 @@ func (a *app) renderRemotePickerDirectoryList(c *ui.Context, st *remoteFolderPic
 			})
 			return
 		}
-		sc := ui.Scroll(c.Key("remote-picker-scroll")).Fill().TrackScroll(&st.scroll)
+		sc := ui.Scroll(c.Key("remote-picker-scroll")).Fill().TrackScroll(&st.Scroll)
 		scViewH := sc.LayoutBounds().H
 		rowH := kit.WorkspaceControlSize(c, 28)
 		sc.Children(func() {
 			ui.Column(c).FillWidth().Padding(4).Gap(2).Children(func() {
-				first, last, topH, botH, virtual := kit.VirtualRowRange(st.scroll.Y, scViewH, 4, rowH, 2, len(visible), max(220, scViewH*0.6))
+				first, last, topH, botH, virtual := kit.VirtualRowRange(st.Scroll.Y, scViewH, 4, rowH, 2, len(visible), max(220, scViewH*0.6))
 				if virtual && first == last {
 					if topH > 0 {
 						ui.Box(c.Key("remote-dir-vpad-all")).FillWidth().Height(topH).Shrink(0)
@@ -317,7 +298,7 @@ func (a *app) renderRemotePickerDirectoryList(c *ui.Context, st *remoteFolderPic
 				}
 				for _, entry := range visible[first:last] {
 					ent := entry
-					isSel := st.selectedPath == ent.Path
+					isSel := st.SelectedPath == ent.Path
 					row := ui.Row(c.Key("remote-dir-"+ent.Path)).FillWidth().Height(rowH).Padding(0, 8).Gap(8).
 						Radius(6).AlignItems(ui.Center)
 					if isSel {
@@ -334,14 +315,14 @@ func (a *app) renderRemotePickerDirectoryList(c *ui.Context, st *remoteFolderPic
 						})
 						pickBtn.OnClick(func() {
 							now := time.Now()
-							if st.lastClickPath == ent.Path && now.Sub(st.lastClickAt) < 400*time.Millisecond {
-								st.lastClickPath = ""
-								a.loadRemoteFolderPickerDir(ent.Path)
+							if st.LastClickPath == ent.Path && now.Sub(st.LastClickAt) < 400*time.Millisecond {
+								st.LastClickPath = ""
+								d.LoadRemoteFolderPickerDir(ent.Path)
 								return
 							}
-							st.selectedPath = ent.Path
-							st.lastClickPath = ent.Path
-							st.lastClickAt = now
+							st.SelectedPath = ent.Path
+							st.LastClickPath = ent.Path
+							st.LastClickAt = now
 						})
 
 						openBtn := ui.ButtonBase(c.Key("remote-dir-open-"+ent.Path)).Size(opts.iconSize, opts.iconSize).Radius(5).Center().
@@ -351,7 +332,7 @@ func (a *app) renderRemotePickerDirectoryList(c *ui.Context, st *remoteFolderPic
 						}
 						openBtn.Children(func() { kit.ForwardIcon.StandardView(c, p.Muted) })
 						openBtn.OnClick(func() {
-							a.loadRemoteFolderPickerDir(ent.Path)
+							d.LoadRemoteFolderPickerDir(ent.Path)
 						})
 					})
 				}
@@ -363,12 +344,13 @@ func (a *app) renderRemotePickerDirectoryList(c *ui.Context, st *remoteFolderPic
 	})
 }
 
-func (a *app) remoteFolderPickerOverlay(c *ui.Context, p kit.Palette) {
-	st := &a.subsystems.remotePicker
-	if !st.open {
+// RenderRemoteFolderPickerOverlay renders the remote directory browser dialog when open.
+func (d *Controller) RenderRemoteFolderPickerOverlay(c *ui.Context, p kit.Palette) {
+	st := &d.FolderPicker
+	if !st.Open {
 		return
 	}
-	tx := a.tx(c)
+	tx := d.host.Tx(c)
 	t := c.Theme()
 	windowW, windowH := c.Size()
 	top, right, bottom, left := c.SafeArea()
@@ -379,23 +361,23 @@ func (a *app) remoteFolderPickerOverlay(c *ui.Context, p kit.Palette) {
 	_, _, cardColor, _, selectedColor, trackColor, _, popupColor := kit.SettingsSurfacesFor(t)
 
 	closeModal := func() {
-		a.closeRemoteFolderPicker()
+		d.CloseRemoteFolderPicker()
 	}
 
 	confirmChoice := func() {
-		chosen := strings.TrimSpace(st.effectiveSelection())
+		chosen := strings.TrimSpace(st.EffectiveSelection())
 		if chosen == "" {
 			return
 		}
-		cb := st.onSelect
-		sid := st.serverID
-		a.closeRemoteFolderPicker()
+		cb := st.OnSelect
+		sid := st.ServerID
+		d.CloseRemoteFolderPicker()
 		if cb != nil {
 			cb(sid, chosen)
 		}
 	}
 
-	ui.DialogBase(c.Key("remote-folder-picker"), &st.open, func(backdrop, panel ui.Element) {
+	ui.DialogBase(c.Key("remote-folder-picker"), &st.Open, func(backdrop, panel ui.Element) {
 		scrimAlpha := float32(.30)
 		shadowAlpha := float32(.26)
 		borderAlpha := float32(.13)
@@ -406,27 +388,26 @@ func (a *app) remoteFolderPickerOverlay(c *ui.Context, p kit.Palette) {
 		}
 		backdrop.Background(ui.Hex("#000000").Alpha(scrimAlpha))
 		panel.Background(popupColor).Shadow(0, 20, 52, 0, ui.Hex("#000000").Alpha(shadowAlpha)).Gap(12).Clip()
-		sheet, _ := a.configureAdaptiveDialog(c, backdrop, panel, 540)
+		sheet, _ := d.host.ConfigureAdaptiveDialog(c, backdrop, panel, 540)
 		if compact || sheet {
 			panel.Gap(6)
-			a.styleAdaptiveDialogPanel(c, panel, adaptiveDialogPanelOpts{sheet: sheet, borderColor: t.Text.Alpha(borderAlpha), desktopRadius: 12, topPad: 10, horizPad: 10, bottomPad: 10})
+			d.host.StyleAdaptiveDialogPanel(c, panel, kit.AdaptiveDialogPanelOpts{Sheet: sheet, BorderColor: t.Text.Alpha(borderAlpha), DesktopRadius: 12, TopPad: 10, HorizPad: 10, BottomPad: 10})
 		} else {
-			a.styleAdaptiveDialogPanel(c, panel, adaptiveDialogPanelOpts{sheet: sheet, borderColor: t.Text.Alpha(borderAlpha), desktopRadius: 12, topPad: 18, horizPad: 18, bottomPad: 18})
+			d.host.StyleAdaptiveDialogPanel(c, panel, kit.AdaptiveDialogPanelOpts{Sheet: sheet, BorderColor: t.Text.Alpha(borderAlpha), DesktopRadius: 12, TopPad: 18, HorizPad: 18, BottomPad: 18})
 		}
-		if a.bindAdaptiveSheetGesture(c, backdrop, panel, adaptiveSheetGestureArgs{key: "remote-folder-picker", sheet: sheet, open: &st.open, onDismiss: closeModal, baseAlpha: scrimAlpha, borderColor: t.Text.Alpha(borderAlpha)}) {
+		if d.host.BindAdaptiveSheetGesture(c, backdrop, panel, kit.AdaptiveSheetGestureOpts{Key: "remote-folder-picker", Sheet: sheet, Open: &st.Open, OnDismiss: closeModal, BaseAlpha: scrimAlpha, BorderColor: t.Text.Alpha(borderAlpha)}) {
 			return
 		}
 		panel.Children(func() {
 			c.OnShortcut(0, ui.KeyEscape, closeModal)
 
-			// Header row
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 				kit.FolderIcon.StandardView(c, p.Accent)
 				ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-					ui.Text(c, tx.RemotePickerTitle(a.serverLabel(st.serverID))).FontSize(14).FontWeight(600).
+					ui.Text(c, tx.RemotePickerTitle(d.host.ServerLabel(st.ServerID))).FontSize(14).FontWeight(600).
 						TextColor(p.Text).SingleLine().Ellipsis("…")
-					if st.currentPath != "" {
-						ui.Text(c, st.currentPath).FontSize(11.5).Font(a.monoFontFamily()).TextColor(p.Muted).SingleLine().Ellipsis("…")
+					if st.CurrentPath != "" {
+						ui.Text(c, st.CurrentPath).FontSize(11.5).Font(d.host.MonoFontFamily()).TextColor(p.Muted).SingleLine().Ellipsis("…")
 					}
 				})
 				closeSize := kit.WorkspaceControlSize(c, 24)
@@ -438,61 +419,56 @@ func (a *app) remoteFolderPickerOverlay(c *ui.Context, p kit.Palette) {
 				closeBtn.OnClick(closeModal)
 			})
 
-			// Navigation + Path bar
-			a.renderRemotePickerToolbar(c, p, tx, st, controlH, compact)
+			d.renderRemotePickerToolbar(c, p, tx, st, controlH, compact)
 
-			// Optional New Folder inline bar
-			if st.newFolderOpen {
+			if st.NewFolderOpen {
 				ui.Row(c.Key("remote-picker-mkdir-row")).FillWidth().Gap(6).AlignItems(ui.Center).
 					Padding(8, 10).Radius(8).Background(trackColor).Border(1, t.Text.Alpha(.09)).Children(func() {
-					kit.SettingsTextField(c, "remote-picker-mkdir-name", &st.newFolderName, tx.RemotePickerNewFolderPlaceholder(), tx.RemotePickerNewFolderPlaceholder(), 0).
+					kit.SettingsTextField(c, "remote-picker-mkdir-name", &st.NewFolderName, tx.RemotePickerNewFolderPlaceholder(), tx.RemotePickerNewFolderPlaceholder(), 0).
 						Grow(1).MinWidth(0).Height(controlH).AutoFocus().
-						OnSubmit(a.createRemotePickerSubfolder)
+						OnSubmit(d.CreateRemotePickerSubfolder)
 					kit.SettingsPrimaryButton(c, "remote-picker-mkdir-create", p, tx.RemotePickerCreate()).
-						Height(controlH).Disabled(st.creatingDir || strings.TrimSpace(st.newFolderName) == "").
-						OnClick(a.createRemotePickerSubfolder)
+						Height(controlH).Disabled(st.CreatingDir || strings.TrimSpace(st.NewFolderName) == "").
+						OnClick(d.CreateRemotePickerSubfolder)
 				})
 			}
 
-			// Filter input
 			ui.Row(c).FillWidth().Height(kit.WorkspaceControlSize(c, 28)).Padding(0, 9).Gap(6).AlignItems(ui.Center).Radius(7).
 				Background(cardColor).Border(1, t.Text.Alpha(.10)).Children(func() {
 				kit.SearchIcon.StandardView(c, p.Muted)
-				ui.TextInput(c.Key("remote-picker-filter"), &st.filterQuery).
+				ui.TextInput(c.Key("remote-picker-filter"), &st.FilterQuery).
 					Label(tx.RemotePickerFilterPlaceholder()).Placeholder(tx.RemotePickerFilterPlaceholder()).
 					Grow(1).MinWidth(0).Background(ui.Color{}).Border(0, ui.Color{}).Padding(0).FontSize(12.5)
-				if st.filterQuery != "" {
+				if st.FilterQuery != "" {
 					clearSize := kit.WorkspaceControlSize(c, 18)
 					clr := ui.ButtonBase(c.Key("remote-picker-filter-clear")).Size(clearSize, clearSize).Radius(9).Center().Label(tx.SettingsClearSearch())
 					if clr.Hovered() {
 						clr.Background(p.Hover)
 					}
 					clr.Children(func() { kit.CloseIcon.StandardView(c, p.Muted) })
-					clr.OnClick(func() { st.filterQuery = "" })
+					clr.OnClick(func() { st.FilterQuery = "" })
 				}
 			})
 
-			// Directory entries list
-			a.renderRemotePickerDirectoryList(c, st, remotePickerListOpts{
+			d.renderRemotePickerDirectoryList(c, st, remotePickerListOpts{
 				p: p, tx: tx, cardColor: cardColor, selectedColor: selectedColor,
 				borderColor: t.Text.Alpha(.09), iconSize: iconSize, compact: compact,
 			})
 
-			if st.errText != "" {
-				serverErrorRow(c, "remote-picker-error", p, tx, st.errText, func() {
-					st.errText = ""
-					a.invalidateAllWindows()
+			if st.ErrText != "" {
+				kit.ServerErrorRow(c, "remote-picker-error", p, tx, st.ErrText, func() {
+					st.ErrText = ""
+					d.host.InvalidateAllWindows()
 				})
 			}
 
-			// Footer: selected target & Open button
-			chosen := st.effectiveSelection()
+			chosen := st.EffectiveSelection()
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, chosen).Grow(1).MinWidth(0).FontSize(11.5).Font(a.monoFontFamily()).
+				ui.Text(c, chosen).Grow(1).MinWidth(0).FontSize(11.5).Font(d.host.MonoFontFamily()).
 					TextColor(p.Muted).SingleLine().Ellipsis("…")
 				kit.SettingsButton(c, "remote-picker-cancel", p, tx.ServerCancel()).Height(kit.WorkspaceControlSize(c, 30)).OnClick(closeModal)
 				kit.SettingsPrimaryButton(c, "remote-picker-select", p, tx.RemotePickerSelect()).
-					Height(kit.WorkspaceControlSize(c, 30)).Disabled(chosen == "" || st.loading).
+					Height(kit.WorkspaceControlSize(c, 30)).Disabled(chosen == "" || st.Loading).
 					OnClick(confirmChoice)
 			})
 		})

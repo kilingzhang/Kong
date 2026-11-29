@@ -1,14 +1,16 @@
-package main
+package devices
 
 import (
 	"fmt"
+	"slices"
+	"time"
+
 	"github.com/egoist/mygo/ui"
+
 	"kong/internal/kongproto"
 	"kong/internal/transport/meshconn"
 	"kong/internal/ui/kit"
 	"kong/locales"
-	"slices"
-	"time"
 )
 
 type remoteRoutesToggleBarArgs struct {
@@ -40,13 +42,13 @@ type remoteHostRoutesCtx struct {
 	disableMotion bool
 }
 
-func (a *app) mergeRemoteHostRouteList(hostRec kongproto.HostRecord, conn serverConnState) ([]endpointRouteState, []meshconn.ChannelStatus) {
-	routeList := slices.Clone(conn.routes)
+func (d *Controller) mergeRemoteHostRouteList(hostRec kongproto.HostRecord, conn RemoteConnInfo) ([]RouteEndpointState, []meshconn.ChannelStatus) {
+	routeList := slices.Clone(conn.Routes)
 	if len(routeList) != len(hostRec.Endpoints) {
-		routeList = buildInitialRouteStates(hostRec.Endpoints, a.server.status.Network)
+		routeList = d.host.BuildInitialRouteStates(hostRec.Endpoints, d.host.LocalServerSnapshot().Status.Network)
 	}
-	chByKey := make(map[string]meshconn.ChannelStatus, len(conn.channelStatuses))
-	for _, cs := range conn.channelStatuses {
+	chByKey := make(map[string]meshconn.ChannelStatus, len(conn.ChannelStatuses))
+	for _, cs := range conn.ChannelStatuses {
 		key := normalizeRouteChannelKey(cs.Channel)
 		if key != "" {
 			chByKey[key] = cs
@@ -74,7 +76,7 @@ func (a *app) mergeRemoteHostRouteList(hostRec kongproto.HostRecord, conn server
 		}
 	}
 	var extraChannels []meshconn.ChannelStatus
-	for _, cs := range conn.channelStatuses {
+	for _, cs := range conn.ChannelStatuses {
 		key := normalizeRouteChannelKey(cs.Channel)
 		if key == "" || coveredChannels[key] {
 			continue
@@ -86,25 +88,24 @@ func (a *app) mergeRemoteHostRouteList(hostRec kongproto.HostRecord, conn server
 	return routeList, extraChannels
 }
 
-func (a *app) renderRemoteRoutesToggleBar(c *ui.Context, args remoteRoutesToggleBarArgs) {
+func (d *Controller) renderRemoteRoutesToggleBar(c *ui.Context, args remoteRoutesToggleBarArgs) {
 	t, p, tx := args.t, args.p, args.tx
 	toggleLbl, toggleH := args.toggleLbl, args.toggleH
 	expanded, anyProbing, allProbing, disableMotion := args.expanded, args.anyProbing, args.allProbing, args.disableMotion
-	st := &a.subsystems.remoteHostsUI
-	hostRec := struct{ ID string }{ID: args.hostID}
-	routeList := make([]struct{}, args.routeCount)
-	ui.Row(c.Key("remote-routes-bar-" + hostRec.ID)).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-		routeBtn := ui.ButtonBase(c.Key("remote-routes-toggle-"+hostRec.ID)).
+	st := &d.RemoteHosts
+	hostID := args.hostID
+	ui.Row(c.Key("remote-routes-bar-" + hostID)).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+		routeBtn := ui.ButtonBase(c.Key("remote-routes-toggle-"+hostID)).
 			Height(toggleH).Padding(0, 8, 0, 6).Margin(0, 0, 0, -6).Radius(6).Shrink(0).
 			AlignItems(ui.Center).Justify(ui.Start).
 			Label(toggleLbl).Expanded(expanded).
 			OnClick(func() {
 				kit.PlayTouchHapticSelection(c)
-				if st.disc.routesExpanded == nil {
-					st.disc.routesExpanded = make(map[string]bool)
+				if st.Disc.RoutesExpanded == nil {
+					st.Disc.RoutesExpanded = make(map[string]bool)
 				}
-				st.disc.routesExpanded[hostRec.ID] = !st.disc.routesExpanded[hostRec.ID]
-				a.invalidateAllWindows()
+				st.Disc.RoutesExpanded[hostID] = !st.Disc.RoutesExpanded[hostID]
+				d.host.InvalidateAllWindows()
 			})
 		hovered := kit.TouchHover(c, routeBtn)
 		switch {
@@ -123,7 +124,7 @@ func (a *app) renderRemoteRoutesToggleBar(c *ui.Context, args remoteRoutesToggle
 		if disableMotion {
 			chevDeg = routeBtn.Jump("routes-chev-deg", targetDeg)
 		} else {
-			chevDeg = routeBtn.AnimateTo("routes-chev-deg", targetDeg, a.agentDisclosureAnim())
+			chevDeg = routeBtn.AnimateTo("routes-chev-deg", targetDeg, d.host.DisclosureAnim(c))
 		}
 		labelColor := p.Muted
 		if expanded || hovered {
@@ -136,18 +137,18 @@ func (a *app) renderRemoteRoutesToggleBar(c *ui.Context, args remoteRoutesToggle
 			})
 		})
 
-		if expanded && len(routeList) > 1 {
+		if expanded && args.routeCount > 1 {
 			ui.Box(c).Grow(1)
 			allLbl := tx.RemoteRoutesTestAll()
 			if allProbing {
 				allLbl = tx.RemoteRouteTesting()
 			}
-			allBtn := ui.ButtonBase(c.Key("remote-routes-test-all-"+hostRec.ID)).
+			allBtn := ui.ButtonBase(c.Key("remote-routes-test-all-"+hostID)).
 				Height(toggleH).Padding(0, 8).Margin(0, -8, 0, 0).Radius(6).Shrink(0).Center().
 				Label(allLbl).Disabled(anyProbing).
 				OnClick(func() {
 					kit.PlayTouchHapticSelection(c)
-					a.pingAllEndpointsAsync(hostRec.ID)
+					d.host.PingAllEndpointsAsync(hostID)
 				})
 			allHovered := !anyProbing && kit.TouchHover(c, allBtn)
 			if anyProbing {
@@ -177,18 +178,16 @@ func (a *app) renderRemoteRoutesToggleBar(c *ui.Context, args remoteRoutesToggle
 			})
 		}
 	})
-
 }
 
-func (a *app) renderRemoteRouteReorderButtons(c *ui.Context, rc *remoteHostRoutesCtx, idxCopy int) {
+func (d *Controller) renderRemoteRouteReorderButtons(c *ui.Context, rc *remoteHostRoutesCtx, idxCopy int) {
 	p, tx, hostRec, actH, disableMotion := rc.p, rc.tx, rc.hostRec, rc.actH, rc.disableMotion
-	routeList := make([]struct{}, rc.routeCount)
 	renderMoveBtn := func(key, label string, deg float32, disabled bool, delta int) {
 		mb := ui.ButtonBase(c.Key(key)).Size(actH, actH).Radius(6).Center().Shrink(0).
 			Label(label).Tooltip(label).Disabled(disabled).
 			OnClick(func() {
 				kit.PlayTouchHapticSelection(c)
-				a.moveHostEndpoint(hostRec, idxCopy, delta)
+				d.host.MoveHostEndpoint(hostRec, idxCopy, delta)
 			})
 		iconCol := p.Muted
 		if disabled {
@@ -209,10 +208,10 @@ func (a *app) renderRemoteRouteReorderButtons(c *ui.Context, rc *remoteHostRoute
 		})
 	}
 	renderMoveBtn(fmt.Sprintf("remote-route-up-%s-%d", hostRec.ID, idxCopy), tx.RemoteRouteMoveUp(), -90, idxCopy == 0, -1)
-	renderMoveBtn(fmt.Sprintf("remote-route-down-%s-%d", hostRec.ID, idxCopy), tx.RemoteRouteMoveDown(), 90, idxCopy == len(routeList)-1, +1)
+	renderMoveBtn(fmt.Sprintf("remote-route-down-%s-%d", hostRec.ID, idxCopy), tx.RemoteRouteMoveDown(), 90, idxCopy == rc.routeCount-1, +1)
 }
 
-func (a *app) renderRemoteRouteCopyAndTestButtons(c *ui.Context, rc *remoteHostRoutesCtx, idxCopy int, route endpointRouteState) {
+func (d *Controller) renderRemoteRouteCopyAndTestButtons(c *ui.Context, rc *remoteHostRoutesCtx, idxCopy int, route RouteEndpointState) {
 	t, p, tx, hostRec := rc.t, rc.p, rc.tx, rc.hostRec
 	segmentColor, actH, disableMotion := rc.segmentColor, rc.actH, rc.disableMotion
 	services := c.Services()
@@ -234,7 +233,7 @@ func (a *app) renderRemoteRouteCopyAndTestButtons(c *ui.Context, rc *remoteHostR
 			kit.PlayTouchHapticSelection(c)
 			services.WriteClipboard(route.Endpoint)
 			*copiedUntil = c.Now().Add(2 * time.Second)
-			a.invalidateAllWindows()
+			d.host.InvalidateAllWindows()
 		})
 	copyCol := p.Muted
 	if isCopied {
@@ -264,7 +263,7 @@ func (a *app) renderRemoteRouteCopyAndTestButtons(c *ui.Context, rc *remoteHostR
 		Label(testLbl).Disabled(route.Probing).
 		OnClick(func() {
 			kit.PlayTouchHapticSelection(c)
-			a.pingSingleEndpointAsync(hostRec.ID, idxCopy)
+			d.host.PingSingleEndpointAsync(hostRec.ID, idxCopy)
 		})
 	testHovered := !route.Probing && kit.TouchHover(c, testBtn)
 	testPressed := !route.Probing && testBtn.Pressed()
@@ -285,10 +284,9 @@ func (a *app) renderRemoteRouteCopyAndTestButtons(c *ui.Context, rc *remoteHostR
 	})
 }
 
-func (a *app) renderRemoteRouteEndpointRow(c *ui.Context, rc *remoteHostRoutesCtx, idxCopy int, route endpointRouteState) {
+func (d *Controller) renderRemoteRouteEndpointRow(c *ui.Context, rc *remoteHostRoutesCtx, idxCopy int, route RouteEndpointState) {
 	t, p, tx, hostRec := rc.t, rc.p, rc.tx, rc.hostRec
 	activeRowWash, desktop, canReorder := rc.activeRowWash, rc.desktop, rc.canReorder
-	routeList := make([]struct{}, rc.routeCount)
 	dotColor := p.Muted.Alpha(.38)
 	switch {
 	case route.Probing:
@@ -312,7 +310,7 @@ func (a *app) renderRemoteRouteEndpointRow(c *ui.Context, rc *remoteHostRoutesCt
 		})
 	}
 
-	routeBadge := transportBadgeText(tx, route.Transport)
+	routeBadge := kit.TransportBadgeText(tx, route.Transport)
 	if route.Transport == "p2p" && route.IrohPathKind == "relay" {
 		routeBadge = tx.RemoteTransportP2PRelay()
 	}
@@ -365,8 +363,8 @@ func (a *app) renderRemoteRouteEndpointRow(c *ui.Context, rc *remoteHostRoutesCt
 		}
 	}
 
-	renderReorderButtons := func() { a.renderRemoteRouteReorderButtons(c, rc, idxCopy) }
-	renderCopyAndTestButtons := func() { a.renderRemoteRouteCopyAndTestButtons(c, rc, idxCopy, route) }
+	renderReorderButtons := func() { d.renderRemoteRouteReorderButtons(c, rc, idxCopy) }
+	renderCopyAndTestButtons := func() { d.renderRemoteRouteCopyAndTestButtons(c, rc, idxCopy, route) }
 
 	if desktop {
 		row := ui.Row(c.Key(fmt.Sprintf("remote-route-%s-%d", hostRec.ID, idxCopy))).
@@ -375,15 +373,15 @@ func (a *app) renderRemoteRouteEndpointRow(c *ui.Context, rc *remoteHostRoutesCt
 			row.Background(activeRowWash)
 		}
 		row.Children(func() {
-			if len(routeList) > 1 {
+			if rc.routeCount > 1 {
 				ui.Text(c, fmt.Sprintf("%d", idxCopy+1)).
-					FontSize(10.5).Font(a.monoFontFamily()).FontFeatures("tnum").
+					FontSize(10.5).Font(d.host.MonoFontFamily()).FontFeatures("tnum").
 					TextColor(p.Muted.Alpha(.72)).Width(12).TextAlign(ui.End).Shrink(0)
 			}
 			renderRouteDot()
 			renderRouteBadge()
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, route.Endpoint).FontSize(12).Font(a.monoFontFamily()).
+				ui.Text(c, route.Endpoint).FontSize(12).Font(d.host.MonoFontFamily()).
 					TextColor(p.Text).SingleLine().Ellipsis("…").Tooltip(route.Endpoint)
 				renderRouteStatus(true)
 			})
@@ -402,9 +400,9 @@ func (a *app) renderRemoteRouteEndpointRow(c *ui.Context, rc *remoteHostRoutesCt
 		}
 		row.Children(func() {
 			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-				if len(routeList) > 1 {
+				if rc.routeCount > 1 {
 					ui.Text(c, fmt.Sprintf("%d", idxCopy+1)).
-						FontSize(10.5).Font(a.monoFontFamily()).FontFeatures("tnum").
+						FontSize(10.5).Font(d.host.MonoFontFamily()).FontFeatures("tnum").
 						TextColor(p.Muted.Alpha(.72)).Shrink(0)
 				}
 				renderRouteDot()
@@ -415,7 +413,7 @@ func (a *app) renderRemoteRouteEndpointRow(c *ui.Context, rc *remoteHostRoutesCt
 				}
 			})
 			if canReorder {
-				ui.Text(c, route.Endpoint).FontSize(12).Font(a.monoFontFamily()).
+				ui.Text(c, route.Endpoint).FontSize(12).Font(d.host.MonoFontFamily()).
 					TextColor(p.Text).SingleLine().Ellipsis("…").Tooltip(route.Endpoint).FillWidth()
 				if route.LastErr != "" {
 					renderRouteStatus(false)
@@ -427,7 +425,7 @@ func (a *app) renderRemoteRouteEndpointRow(c *ui.Context, rc *remoteHostRoutesCt
 				})
 			} else {
 				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, route.Endpoint).FontSize(12).Font(a.monoFontFamily()).
+					ui.Text(c, route.Endpoint).FontSize(12).Font(d.host.MonoFontFamily()).
 						TextColor(p.Text).SingleLine().Ellipsis("…").Tooltip(route.Endpoint).
 						Grow(1).MinWidth(0)
 					ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(renderCopyAndTestButtons)
@@ -440,7 +438,7 @@ func (a *app) renderRemoteRouteEndpointRow(c *ui.Context, rc *remoteHostRoutesCt
 	}
 }
 
-func (a *app) renderRemoteExtraChannelRow(c *ui.Context, rc *remoteHostRoutesCtx, ch meshconn.ChannelStatus) {
+func (d *Controller) renderRemoteExtraChannelRow(c *ui.Context, rc *remoteHostRoutesCtx, ch meshconn.ChannelStatus) {
 	t, p, tx, hostRec, activeRowWash, desktop := rc.t, rc.p, rc.tx, rc.hostRec, rc.activeRowWash, rc.desktop
 	dotCol := p.Muted.Alpha(.38)
 	statusTxt := tx.RemoteRouteStandby()
@@ -466,7 +464,7 @@ func (a *app) renderRemoteExtraChannelRow(c *ui.Context, rc *remoteHostRoutesCtx
 			statusCol = p.Warning
 		}
 	}
-	badgeLbl := transportBadgeText(tx, normalizeRouteChannelKey(ch.Channel))
+	badgeLbl := kit.TransportBadgeText(tx, normalizeRouteChannelKey(ch.Channel))
 	row := ui.Row(c.Key(fmt.Sprintf("remote-channel-%s-%s", hostRec.ID, ch.Channel))).
 		FillWidth().Padding(8, 12).Gap(10).AlignItems(ui.Center)
 	if ch.Active {

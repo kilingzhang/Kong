@@ -364,7 +364,7 @@ func runMain(args []string, baseOpts LaunchOptions) int {
 	if !opts.Canary {
 		a.installGoCrashOutput()
 	}
-	a.applyPersonalIrohRelaysToClient()
+	a.subsystems.devices.ApplyPersonalIrohRelaysToClient()
 	if opts.Canary {
 		a.persistSettings = false
 		a.subsystems.onboarding.open = false
