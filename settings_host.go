@@ -164,8 +164,8 @@ func (h *settingsHost) RenderStandaloneChromeOverlays(c *ui.Context, t *ui.Theme
 	a := h.a
 	a.renderGlobalRemoteModals(c, p, true)
 	a.renderFeedbackOverlay(c, p, true)
-	a.agentImagePreviewOverlayForWindow(c, t, p, true)
-	a.agentImageEditorOverlayForWindow(c, t, p, true)
+	a.media().RenderImagePreviewOverlayForWindow(c, t, p, true)
+	a.media().RenderEditorOverlayForWindow(c, t, p, true)
 	a.renderWindowPillToasts(c, p)
 }
 

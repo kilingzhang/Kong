@@ -288,25 +288,8 @@ var (
 				`</svg>`,
 		)),
 	}
-	agentPlayIcon = kit.IconRef{
-		Symbol: "play.fill",
-		Weight: sfsymbols.Medium,
-		SVG: ui.MustParseSVG([]byte(
-			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor">` +
-				`<path d="M4.2 3.1a.9.9 0 0 1 1.36-.77l7.5 4.65a.9.9 0 0 1 0 1.54l-7.5 4.65A.9.9 0 0 1 4.2 12.4V3.1z"/>` +
-				`</svg>`,
-		)),
-	}
-	agentPauseIcon = kit.IconRef{
-		Symbol: "pause.fill",
-		Weight: sfsymbols.Medium,
-		SVG: ui.MustParseSVG([]byte(
-			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor">` +
-				`<rect x="3.5" y="2.5" width="3" height="11" rx="1"/>` +
-				`<rect x="9.5" y="2.5" width="3" height="11" rx="1"/>` +
-				`</svg>`,
-		)),
-	}
+	agentPlayIcon  = kit.PlayIcon
+	agentPauseIcon = kit.PauseIcon
 
 	agentVisionIcon = kit.IconRef{
 		Symbol: "photo",

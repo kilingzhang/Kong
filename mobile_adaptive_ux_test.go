@@ -1193,18 +1193,18 @@ func TestMobileRealIOSFingerGestures(t *testing.T) {
 	a.agentPreviewMedia(blk.ID, "", agentproto.MediaInput{Kind: agentproto.MediaKindImage, URL: dataURL}, "gesture-sample.png")
 	tt.Frame()
 	tt.Frame()
-	if !a.agent.mediaModals.imagePreview.open {
+	if !a.media().ImagePreview.Open {
 		t.Fatal("expected image preview lightbox open")
 	}
 	tt.Pinch(196, 426, 2.0)
 	tt.Frame()
-	if a.agent.mediaModals.imagePreview.zoom < 1.8 {
-		t.Fatalf("expected pinch zoom >= 1.8, got %v", a.agent.mediaModals.imagePreview.zoom)
+	if a.media().ImagePreview.Zoom < 1.8 {
+		t.Fatalf("expected pinch zoom >= 1.8, got %v", a.media().ImagePreview.Zoom)
 	}
-	a.agent.mediaModals.imagePreview.zoom = 1
+	a.media().ImagePreview.Zoom = 1
 	tt.Frame()
 	dragFinger(tt, 196, 480, 196, 300, nil)
-	if a.agent.mediaModals.imagePreview.open {
+	if a.media().ImagePreview.Open {
 		t.Fatal("expected upward swipe on 1x image preview lightbox to dismiss it")
 	}
 

@@ -624,9 +624,9 @@ func TestFeedbackAttachmentImagePreviewAndEditorRoundTrip(t *testing.T) {
 		t.Fatalf("click feedback thumbnail to preview: %v", err)
 	}
 	tt.Frame()
-	if !a.agent.mediaModals.imagePreview.open || a.agent.mediaModals.imagePreview.editTarget == nil || a.agent.mediaModals.imagePreview.editTarget.feedbackAttID != attID {
+	if !a.media().ImagePreview.Open || a.media().ImagePreview.EditTarget == nil || a.media().ImagePreview.EditTarget.FeedbackAttID != attID {
 		t.Fatalf("expected lightbox preview open for feedback attachment %q, got open=%v target=%+v",
-			attID, a.agent.mediaModals.imagePreview.open, a.agent.mediaModals.imagePreview.editTarget)
+			attID, a.media().ImagePreview.Open, a.media().ImagePreview.EditTarget)
 	}
 
 	// 2. Clicking Edit in the preview toolbar opens Kong's full Image Editor for that attachment.
@@ -634,9 +634,9 @@ func TestFeedbackAttachmentImagePreviewAndEditorRoundTrip(t *testing.T) {
 		t.Fatalf("click edit inside preview toolbar: %v", err)
 	}
 	tt.Frame()
-	if !a.agent.mediaModals.imageEditor.open || a.agent.mediaModals.imageEditor.target.feedbackAttID != attID || a.agent.mediaModals.imageEditor.workingRGBA == nil {
+	if !a.media().Editor.Open || a.media().Editor.Target.FeedbackAttID != attID || a.media().Editor.WorkingRGBA == nil {
 		t.Fatalf("expected image editor open and decoded for %q, got open=%v target=%+v rgba=%v",
-			attID, a.agent.mediaModals.imageEditor.open, a.agent.mediaModals.imageEditor.target, a.agent.mediaModals.imageEditor.workingRGBA != nil)
+			attID, a.media().Editor.Open, a.media().Editor.Target, a.media().Editor.WorkingRGBA != nil)
 	}
 	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -654,10 +654,11 @@ func TestFeedbackAttachmentImagePreviewAndEditorRoundTrip(t *testing.T) {
 	}
 
 	// 3. Apply a real edit (rotate 90° CW + save) and verify the feedback attachment bytes & dimensions updated in-place.
-	a.agent.mediaModals.imageEditor.rotate90CW()
-	a.saveImageEditor()
+	click(t, tt, a.msg().AgentImageEditorRotate())
 	tt.Frame()
-	if a.agent.mediaModals.imageEditor.open {
+	click(t, tt, a.msg().AgentImageEditorDone())
+	tt.Frame()
+	if a.media().Editor.Open {
 		t.Fatal("expected image editor closed after save")
 	}
 	if !a.subsystems.feedback.open {

@@ -1,128 +1,59 @@
-package main
+package media
 
 import (
 	"context"
-	"kong/internal/agentproto"
 	"math"
-	"os"
-	"path/filepath"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
-// openImagePreview shows an already loaded image over the workspace.
-func (a *app) openImagePreview(label string, src ui.ImageSource, width, height int, size int64, gifData []byte) {
-	a.openImagePreviewWithEditTarget(label, src, width, height, size, gifData, nil)
+// ImagePreviewState holds the active workspace image lightbox state.
+type ImagePreviewState struct {
+	Open             bool
+	InSettingsWindow bool
+	Src              ui.ImageSource
+	Label            string
+	Width            int
+	Height           int
+	Size             int64
+	Zoom             float32
+	Scroll           ui.ScrollState
+	GIFPlayer        *ui.VideoPlayer
+	cancelGIF        func()
+	CancelFullRes    func()
+	UpgradingFullRes bool
+	EditTarget       *EditTarget
 }
 
-// openImagePreviewFromThumb opens the workspace lightbox immediately with the
-// cached image and, if thumb is a downscaled remote preview, progressively
-// upgrades to the full-resolution original in the background.
-func (a *app) openImagePreviewFromThumb(label string, thumb *agentThumbEntry, editTarget *agentImageEditTarget) {
-	if thumb == nil || !thumb.ok || thumb.src == nil {
+// OpenImagePreview opens the workspace image lightbox overlay with the configured image and metadata.
+func (ctr *Controller) OpenImagePreview(opts ImagePreviewOpenOpts) {
+	if ctr == nil {
 		return
 	}
-	w, h := thumb.w, thumb.h
-	if thumb.origW > 0 && thumb.origH > 0 {
-		w, h = thumb.origW, thumb.origH
+	if ctr.ImagePreview.Src != nil {
+		ctr.CloseImagePreview()
 	}
-	if w <= 0 || h <= 0 {
-		iw, ih := ui.ImageSize(thumb.src)
-		w, h = int(iw+0.5), int(ih+0.5)
+	ctr.ImagePreview = ImagePreviewState{
+		Open:             true,
+		InSettingsWindow: opts.InSettingsWindow,
+		Src:              opts.Src,
+		Label:            opts.Label,
+		Width:            opts.Width,
+		Height:           opts.Height,
+		Size:             opts.Size,
+		Zoom:             1,
+		EditTarget:       opts.EditTarget,
 	}
-	a.openImagePreviewWithEditTarget(label, thumb.src, w, h, thumb.size, thumb.gifData, editTarget)
-	if !thumb.isPreview || !a.winLifecycle.runtimeReady || thumb.remoteSID == "" || thumb.remotePath == "" {
-		return
+	if len(opts.GIFData) != 0 {
+		ctr.LoadImagePreviewGIF(opts.GIFData)
 	}
-	if !a.hasControlBackendFor(thumb.remoteSID) {
-		return
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	previewSrc := thumb.src
-	a.agent.mediaModals.imagePreview.cancelFullRes = cancel
-	a.agent.mediaModals.imagePreview.upgradingFullRes = true
-	sid, remotePath := thumb.remoteSID, thumb.remotePath
-	go func() {
-		res, err := a.readNodeImagePreviewBytes(sid, remotePath, kit.FilePreviewMaxImageSize, false)
-		if err != nil || ctx.Err() != nil || len(res.data) == 0 || res.truncated {
-			mygo.RunOnMain(func() {
-				if a.agent.mediaModals.imagePreview.src == previewSrc {
-					a.agent.mediaModals.imagePreview.upgradingFullRes = false
-					a.invalidateAllWindows()
-				}
-			})
-			return
-		}
-		fullSrc, decErr := decodeMarkdownImageBytes(filepath.Ext(remotePath), res.data)
-		if decErr != nil || fullSrc == nil || ctx.Err() != nil {
-			mygo.RunOnMain(func() {
-				if a.agent.mediaModals.imagePreview.src == previewSrc {
-					a.agent.mediaModals.imagePreview.upgradingFullRes = false
-					a.invalidateAllWindows()
-				}
-			})
-			return
-		}
-		fw, fh := ui.ImageSize(fullSrc)
-		fullGIF := kit.ImagePreviewGIFData(res.data)
-		mygo.RunOnMain(func() {
-			if ctx.Err() != nil {
-				return
-			}
-			// Cache the full-res bitmap on the thumb entry too so subsequent zooms are instant.
-			if thumb.remoteSID == sid && thumb.remotePath == remotePath {
-				thumb.src = fullSrc
-				thumb.isPreview = false
-				thumb.w = int(fw + 0.5)
-				thumb.h = int(fh + 0.5)
-				thumb.origW = thumb.w
-				thumb.origH = thumb.h
-				thumb.size = res.totalSize
-				thumb.gifData = fullGIF
-			}
-			if a.agent.mediaModals.imagePreview.open && a.agent.mediaModals.imagePreview.src == previewSrc {
-				a.agent.mediaModals.imagePreview.src = fullSrc
-				a.agent.mediaModals.imagePreview.width = int(fw + 0.5)
-				a.agent.mediaModals.imagePreview.height = int(fh + 0.5)
-				if res.totalSize > 0 {
-					a.agent.mediaModals.imagePreview.size = res.totalSize
-				}
-				a.agent.mediaModals.imagePreview.upgradingFullRes = false
-				if len(fullGIF) > 0 && a.agent.mediaModals.imagePreview.gifPlayer == nil {
-					a.loadImagePreviewGIF(fullGIF)
-				}
-				a.invalidateAllWindows()
-			}
-		})
-	}()
-}
-
-func (a *app) openImagePreviewWithEditTarget(label string, src ui.ImageSource, width, height int, size int64, gifData []byte, editTarget *agentImageEditTarget) {
-	if a.agent.mediaModals.imagePreview.src != nil {
-		a.closeImagePreview()
-	}
-	a.agent.mediaModals.imagePreview = agentImagePreview{
-		open:       true,
-		src:        src,
-		label:      label,
-		width:      width,
-		height:     height,
-		size:       size,
-		zoom:       1,
-		editTarget: editTarget,
-	}
-	if len(gifData) != 0 {
-		a.loadImagePreviewGIF(gifData)
-	}
-	a.invalidateAllWindows()
+	ctr.invalidateAll()
 }
 
 func newImagePreviewGIFPlayer(data []byte) *ui.VideoPlayer {
@@ -130,7 +61,6 @@ func newImagePreviewGIFPlayer(data []byte) *ui.VideoPlayer {
 	if err != nil {
 		return nil
 	}
-	// A single-frame GIF is already displayed as a bitmap.
 	if _, err := decoder.Next(); err != nil {
 		return nil
 	}
@@ -147,9 +77,13 @@ func newImagePreviewGIFPlayer(data []byte) *ui.VideoPlayer {
 	return player
 }
 
-func (a *app) loadImagePreviewGIF(data []byte) {
+// LoadImagePreviewGIF decodes multi-frame GIF bytes and attaches a looping player to the active preview.
+func (ctr *Controller) LoadImagePreviewGIF(data []byte) {
+	if ctr == nil {
+		return
+	}
 	ctx, cancel := context.WithCancel(context.Background())
-	a.agent.mediaModals.imagePreview.cancelGIF = cancel
+	ctr.ImagePreview.cancelGIF = cancel
 	publish := func(player *ui.VideoPlayer) {
 		if ctx.Err() != nil {
 			if player != nil {
@@ -157,16 +91,16 @@ func (a *app) loadImagePreviewGIF(data []byte) {
 			}
 			return
 		}
-		st := &a.agent.mediaModals.imagePreview
+		st := &ctr.ImagePreview
 		st.cancelGIF = nil
 		cancel()
 		if player != nil {
-			st.gifPlayer = player.SetLoop(true)
-			st.width, st.height = player.Size()
-			a.invalidateAllWindows()
+			st.GIFPlayer = player.SetLoop(true)
+			st.Width, st.Height = player.Size()
+			ctr.invalidateAll()
 		}
 	}
-	if !a.winLifecycle.runtimeReady {
+	if ctr.host == nil || !ctr.host.IsRuntimeReady() {
 		publish(newImagePreviewGIFPlayer(data))
 		return
 	}
@@ -176,62 +110,23 @@ func (a *app) loadImagePreviewGIF(data []byte) {
 	}()
 }
 
-// codexPreviewMedia opens the preview that fits an attachment: images over the
-// chat wherever they come from, other files in the file preview pane, audio
-// with nothing to open inline, and a remote URL in the browser.
-func (a *app) agentPreviewMedia(blockID, projectRoot string, m agentproto.MediaInput, label string) {
-	a.agentPreviewMediaAt(a.agentMessageLocation(blockID, projectRoot), m, label)
-}
-
-func (a *app) agentPreviewMediaAt(location agentUserMessageLocation, m agentproto.MediaInput, label string) {
-	switch m.Kind {
-	case agentproto.MediaKindLocalImage, agentproto.MediaKindImage:
-		if thumb := a.agentLoadImageThumbForServer(location.serverID, agentMediaItemSource(m)); thumb != nil && thumb.ok && thumb.src != nil {
-			a.openImagePreview(label, thumb.src, thumb.w, thumb.h, thumb.size, thumb.gifData)
-			return
-		}
-	case agentproto.MediaKindLocalAudio, agentproto.MediaKindAudio:
-		if m.Path == "" && !agentMediaIsHTTPURL(m.URL) {
-			if src := agentMediaItemSource(m); strings.HasPrefix(strings.ToLower(src), "data:audio/") {
-				a.agentToggleAudioPlayback(src)
-				return
-			}
-		}
+// CloseImagePreview dismisses the image lightbox and cancels any pending decode/upgrade tasks.
+func (ctr *Controller) CloseImagePreview() {
+	if ctr == nil {
+		return
 	}
-	a.agentOpenMediaSource(location, m)
-}
-
-func (a *app) agentPreviewComposerMedia(blockID, projectRoot string, mediaIdx int, m agentproto.MediaInput, label string) {
-	location := a.agentMessageLocation(blockID, projectRoot)
-	switch m.Kind {
-	case agentproto.MediaKindLocalImage, agentproto.MediaKindImage:
-		if thumb := a.agentLoadImageThumbForServer(location.serverID, agentMediaItemSource(m)); thumb != nil && thumb.ok && thumb.src != nil {
-			target := &agentImageEditTarget{
-				blockID:  blockID,
-				mediaIdx: mediaIdx,
-				serverID: location.serverID,
-				media:    m,
-			}
-			a.openImagePreviewWithEditTarget(label, thumb.src, thumb.w, thumb.h, thumb.size, thumb.gifData, target)
-			return
-		}
-	}
-	a.agentPreviewMediaAt(location, m, label)
-}
-
-func (a *app) closeImagePreview() {
-	st := &a.agent.mediaModals.imagePreview
-	if st.cancelFullRes != nil {
-		st.cancelFullRes()
+	st := &ctr.ImagePreview
+	if st.CancelFullRes != nil {
+		st.CancelFullRes()
 	}
 	if st.cancelGIF != nil {
 		st.cancelGIF()
 	}
-	if st.gifPlayer != nil {
-		st.gifPlayer.Close()
+	if st.GIFPlayer != nil {
+		st.GIFPlayer.Close()
 	}
-	a.agent.mediaModals.imagePreview = agentImagePreview{}
-	a.invalidateAllWindows()
+	ctr.ImagePreview = ImagePreviewState{}
+	ctr.invalidateAll()
 }
 
 type imagePreviewGeometry struct {
@@ -306,13 +201,13 @@ type imagePreviewBodyArgs struct {
 	whiteMuted ui.Color
 }
 
-func (a *app) applyImagePreviewPanelMotion(c *ui.Context, backdrop, panel ui.Element, dragSt *imagePreviewDragState, in imagePreviewMotionInput) bool {
-	st := &a.agent.mediaModals.imagePreview
-	if !st.open {
+func (ctr *Controller) applyPreviewPanelMotion(c *ui.Context, backdrop, panel ui.Element, dragSt *imagePreviewDragState, in imagePreviewMotionInput) bool {
+	st := &ctr.ImagePreview
+	if !st.Open {
 		dragSt.offset = ui.Point{}
 		dragSt.prevOpen = false
 		dragSt.enterPrimed = false
-		if st.src == nil && st.gifPlayer == nil {
+		if st.Src == nil && st.GIFPlayer == nil {
 			backdrop.Background(ui.RGBA(0, 0, 0, 0))
 			panel.Opacity(0)
 			return true
@@ -358,7 +253,7 @@ func (a *app) applyImagePreviewPanelMotion(c *ui.Context, backdrop, panel ui.Ele
 		dragSt.enterPrimed = true
 		c.AnimationFrame()
 	} else {
-		enterProg = panel.AnimateTo("img-enter", 1, a.gestureSheetAnim(c))
+		enterProg = panel.AnimateTo("img-enter", 1, ctr.host.GestureSheetAnim(c))
 	}
 	enterProg = max(0, min(1, enterProg))
 
@@ -378,7 +273,7 @@ func (a *app) applyImagePreviewPanelMotion(c *ui.Context, backdrop, panel ui.Ele
 				}
 				return ui.Point{}
 			},
-			Animation: a.gestureSheetAnim(c),
+			Animation: ctr.host.GestureSheetAnim(c),
 		}
 		panel.Draggable(&dragSt.offset, dragOpts)
 		shownY := panel.DragOffset().Y
@@ -391,8 +286,8 @@ func (a *app) applyImagePreviewPanelMotion(c *ui.Context, backdrop, panel ui.Ele
 			dragSt.enterPrimed = false
 			backdrop.Background(ui.RGBA(0, 0, 0, 0)).Transition(ui.ElementTransition{Duration: -1})
 			panel.Opacity(0).Transition(ui.ElementTransition{Duration: -1})
-			a.touchHapticLight(c)
-			a.closeImagePreview()
+			ctr.host.TouchHapticLight(c)
+			ctr.CloseImagePreview()
 			return true
 		}
 		dragFrac = max(float32(0), min(float32(1), absShownY/dismissTarget))
@@ -424,24 +319,24 @@ func (a *app) applyImagePreviewPanelMotion(c *ui.Context, backdrop, panel ui.Ele
 	return false
 }
 
-func (a *app) renderImagePreviewToolbar(c *ui.Context, args imagePreviewToolbarArgs, setZoom func(float32)) {
-	st := &a.agent.mediaModals.imagePreview
+func (ctr *Controller) renderPreviewToolbar(c *ui.Context, args imagePreviewToolbarArgs, setZoom func(float32)) {
+	st := &ctr.ImagePreview
 	tx := args.tx
 	ui.Row(c.Key("codex-image-preview-head")).Width(args.panelW).Justify(ui.End).Children(func() {
 		ui.Row(c).Padding(3).Radius(10).Gap(2).AlignItems(ui.Center).
 			Background(ui.RGBA(18, 18, 22, 0.72)).Border(0.5, ui.RGBA(255, 255, 255, 0.14)).Children(func() {
-			if st.editTarget != nil {
-				tgt := *st.editTarget
-				lbl := st.label
+			if st.EditTarget != nil {
+				tgt := *st.EditTarget
+				lbl := st.Label
 				editBtn := ui.ButtonBase(c.Key("codex-image-preview-edit")).
 					Height(args.btnSize).Padding(0, 8).Radius(8).Gap(5).AlignItems(ui.Center).
 					Label(tx.AgentImageEdit()).Tooltip(tx.AgentImageEdit()).OnClick(func() {
 					kit.PlayTouchHapticSelection(c)
-					a.closeImagePreview()
-					if tgt.feedbackAttID != "" {
-						a.openImageEditorForFeedbackAttachment(tgt.feedbackAttID)
+					ctr.CloseImagePreview()
+					if tgt.FeedbackAttID != "" {
+						ctr.OpenEditorForFeedbackAttachment(tgt.FeedbackAttID)
 					} else {
-						a.openImageEditorForComposer(tgt.blockID, tgt.mediaIdx, tgt.media, lbl)
+						ctr.OpenEditorForComposer(tgt.BlockID, tgt.MediaIdx, tgt.Media, lbl)
 					}
 				})
 				if editBtn.Pressed() {
@@ -466,28 +361,28 @@ func (a *app) renderImagePreviewToolbar(c *ui.Context, args imagePreviewToolbarA
 			imagePreviewControl(c, "codex-image-preview-zoom-in", tx.AgentImagePreviewZoomIn(), args.btnSize, args.btnSize, args.zoom < args.maxZoom,
 				func() { setZoom(args.zoom * args.step) }).Children(func() { kit.NewTabIcon.StandardView(c, args.white) })
 			imagePreviewControl(c, "codex-image-preview-close", tx.AgentImagePreviewClose(), args.btnSize, args.btnSize, true,
-				a.closeImagePreview).Children(func() { kit.CloseIcon.StandardView(c, args.whiteMuted) })
+				ctr.CloseImagePreview).Children(func() { kit.CloseIcon.StandardView(c, args.whiteMuted) })
 		})
 	})
 }
 
-func (a *app) renderImagePreviewViewportAndCaption(c *ui.Context, args imagePreviewBodyArgs, setZoomAt func(float32, float32, float32, bool)) {
-	st := &a.agent.mediaModals.imagePreview
+func (ctr *Controller) renderPreviewViewportAndCaption(c *ui.Context, args imagePreviewBodyArgs, setZoomAt func(float32, float32, float32, bool)) {
+	st := &ctr.ImagePreview
 	g, tx := args.g, args.tx
 	picture := func() {
 		var img ui.Element
-		if st.gifPlayer != nil {
-			img = ui.Video(c, st.gifPlayer)
+		if st.GIFPlayer != nil {
+			img = ui.Video(c, st.GIFPlayer)
 		} else {
-			img = ui.Image(c, st.src)
+			img = ui.Image(c, st.Src)
 		}
-		img.Size(g.width, g.height).Shrink(0).Fit(ui.Contain).Radius(10).Label(st.label).
+		img.Size(g.width, g.height).Shrink(0).Fit(ui.Contain).Radius(10).Label(st.Label).
 			Border(0.5, ui.RGBA(255, 255, 255, 0.10)).Shadow(0, 22, 60, 0, ui.RGBA(0, 0, 0, 0.50))
 	}
 	var viewWrap ui.Element
 	if g.width > g.viewWidth || g.height > g.viewHeight {
 		viewWrap = ui.ScrollBoth(c.Key("codex-image-preview-scroll")).Size(g.viewWidth, g.viewHeight).
-			Radius(10).Clip().TrackScroll(&st.scroll).Children(func() {
+			Radius(10).Clip().TrackScroll(&st.Scroll).Children(func() {
 			ui.Box(c).Size(max(g.width, g.viewWidth), max(g.height, g.viewHeight)).Center().Children(picture)
 		})
 	} else {
@@ -503,7 +398,7 @@ func (a *app) renderImagePreviewViewportAndCaption(c *ui.Context, args imagePrev
 			return true
 		case ui.InputPointerDown:
 			if ev.Button == 0 && ev.Clicks == 2 {
-				a.touchHapticSelection(c)
+				ctr.host.TouchHapticSelection(c)
 				if args.zoom > 1.05 {
 					setZoomAt(1, ev.X, ev.Y, true)
 				} else {
@@ -516,7 +411,7 @@ func (a *app) renderImagePreviewViewportAndCaption(c *ui.Context, args imagePrev
 	})
 	if viewWrap.DoubleClicked() {
 		px, py, ok := viewWrap.PointerPosition()
-		a.touchHapticSelection(c)
+		ctr.host.TouchHapticSelection(c)
 		if args.zoom > 1.05 {
 			setZoomAt(1, px, py, ok)
 		} else {
@@ -528,45 +423,46 @@ func (a *app) renderImagePreviewViewportAndCaption(c *ui.Context, args imagePrev
 		MaxWidth(args.panelW).Padding(4, 10).Radius(8).
 		Background(ui.RGBA(0, 0, 0, 0.46)).
 		Border(0.5, ui.RGBA(255, 255, 255, 0.08)).Children(func() {
-		ui.Text(c, st.label).FontSize(11.5).FontWeight(500).TextColor(args.white).
+		ui.Text(c, st.Label).FontSize(11.5).FontWeight(500).TextColor(args.white).
 			MaxWidth(max(float32(120), args.panelW-170)).SingleLine().Ellipsis("…")
-		if st.width > 0 && st.height > 0 {
-			ui.Text(c, tx.AgentImagePreviewSize(strconv.Itoa(st.width), strconv.Itoa(st.height))).
+		if st.Width > 0 && st.Height > 0 {
+			ui.Text(c, tx.AgentImagePreviewSize(strconv.Itoa(st.Width), strconv.Itoa(st.Height))).
 				FontSize(11).TextColor(args.whiteMuted).FontFeatures("tnum").SingleLine().Shrink(0)
 		}
-		if st.size > 0 {
+		if st.Size > 0 {
 			ui.Text(c, "·").FontSize(11).TextColor(args.whiteMuted).Shrink(0)
-			ui.Text(c, kit.FormatByteSize(st.size)).FontSize(11).TextColor(args.whiteMuted).
+			ui.Text(c, kit.FormatByteSize(st.Size)).FontSize(11).TextColor(args.whiteMuted).
 				FontFeatures("tnum").SingleLine().Shrink(0)
 		}
 	})
 }
 
-func (a *app) agentImagePreviewOverlayForWindow(c *ui.Context, t *ui.Theme, p kit.Palette, inSettingsWindow bool) {
-	st := &a.agent.mediaModals.imagePreview
-	if !st.open || st.src == nil {
+// RenderImagePreviewOverlayForWindow renders the image lightbox overlay for the target host window.
+func (ctr *Controller) RenderImagePreviewOverlayForWindow(c *ui.Context, _ *ui.Theme, _ kit.Palette, inSettingsWindow bool) {
+	if ctr == nil || ctr.host == nil {
 		return
 	}
-	bothOpen := a.win != nil && !a.win.IsDestroyed() && a.winLifecycle.settingsWin != nil && !a.winLifecycle.settingsWin.IsDestroyed()
-	if bothOpen && st.inSettingsWindow != inSettingsWindow {
+	st := &ctr.ImagePreview
+	if !st.Open || st.Src == nil {
 		return
 	}
-	if !bothOpen && inSettingsWindow && !st.inSettingsWindow {
+	bothOpen := ctr.host.IsMainWindowLive() && ctr.host.IsSettingsWindowLive()
+	if bothOpen && st.InSettingsWindow != inSettingsWindow {
 		return
 	}
-	tx := a.tx(c)
+	if !bothOpen && inSettingsWindow && !st.InSettingsWindow {
+		return
+	}
+	tx := ctr.host.Tx(c)
 
-	iw, ih := float32(st.width), float32(st.height)
+	iw, ih := float32(st.Width), float32(st.Height)
 	if iw <= 0 || ih <= 0 {
-		iw, ih = ui.ImageSize(st.src)
+		iw, ih = ui.ImageSize(st.Src)
 	}
 	if iw <= 0 || ih <= 0 {
 		iw, ih = 320, 240
 	}
-	vp := a.viewport
-	if vp.WindowW == 0 {
-		vp = a.updateViewportProfile(c)
-	}
+	vp := ctr.host.Viewport(c)
 	winW, winH := vp.WindowW, vp.WindowH
 	safeTop, safeRight, hwBottom, safeLeft := vp.SafeTop, vp.SafeRight, vp.HWBottom, vp.SafeLeft
 	maxW := max(float32(220), winW-safeLeft-safeRight-32)
@@ -574,7 +470,7 @@ func (a *app) agentImagePreviewOverlayForWindow(c *ui.Context, t *ui.Theme, p ki
 	fit := min(1, maxW/iw, maxH/ih)
 	const minZoom, step = 0.25, 1.25
 	maxZoom := max(4, 2/fit)
-	zoom := min(maxZoom, max(minZoom, st.zoom))
+	zoom := min(maxZoom, max(minZoom, st.Zoom))
 	g := sizeImagePreview(iw, ih, maxW, maxH, fit, zoom)
 	panelW := min(max(g.viewWidth, 240), max(240, winW-safeLeft-safeRight-24))
 	setZoomAt := func(next, anchorX, anchorY float32, hasAnchor bool) {
@@ -587,20 +483,20 @@ func (a *app) agentImagePreviewOverlayForWindow(c *ui.Context, t *ui.Theme, p ki
 		if hasAnchor && g.width > 0 && g.height > 0 {
 			offX := max(float32(0), (g.viewWidth-g.width)/2)
 			offY := max(float32(0), (g.viewHeight-g.height)/2)
-			x = max(0, min(1, (st.scroll.X+anchorX-offX)/g.width))
-			y = max(0, min(1, (st.scroll.Y+anchorY-offY)/g.height))
+			x = max(0, min(1, (st.Scroll.X+anchorX-offX)/g.width))
+			y = max(0, min(1, (st.Scroll.Y+anchorY-offY)/g.height))
 			offNewX := max(float32(0), (target.viewWidth-target.width)/2)
 			offNewY := max(float32(0), (target.viewHeight-target.height)/2)
-			st.scroll.X = min(max(0, target.width-target.viewWidth), max(0, x*target.width-(anchorX-offNewX)))
-			st.scroll.Y = min(max(0, target.height-target.viewHeight), max(0, y*target.height-(anchorY-offNewY)))
+			st.Scroll.X = min(max(0, target.width-target.viewWidth), max(0, x*target.width-(anchorX-offNewX)))
+			st.Scroll.Y = min(max(0, target.height-target.viewHeight), max(0, y*target.height-(anchorY-offNewY)))
 		} else {
-			x = (st.scroll.X + min(g.viewWidth, g.width)/2) / g.width
-			y = (st.scroll.Y + min(g.viewHeight, g.height)/2) / g.height
-			st.scroll.X = min(max(0, target.width-target.viewWidth), max(0, x*target.width-target.viewWidth/2))
-			st.scroll.Y = min(max(0, target.height-target.viewHeight), max(0, y*target.height-target.viewHeight/2))
+			x = (st.Scroll.X + min(g.viewWidth, g.width)/2) / g.width
+			y = (st.Scroll.Y + min(g.viewHeight, g.height)/2) / g.height
+			st.Scroll.X = min(max(0, target.width-target.viewWidth), max(0, x*target.width-target.viewWidth/2))
+			st.Scroll.Y = min(max(0, target.height-target.viewHeight), max(0, y*target.height-target.viewHeight/2))
 		}
-		st.zoom = next
-		a.invalidateAllWindows()
+		st.Zoom = next
+		ctr.invalidateAll()
 	}
 	setZoom := func(next float32) {
 		setZoomAt(next, 0, 0, false)
@@ -608,88 +504,32 @@ func (a *app) agentImagePreviewOverlayForWindow(c *ui.Context, t *ui.Theme, p ki
 
 	white := ui.RGBA(255, 255, 255, 0.94)
 	whiteMuted := ui.RGBA(255, 255, 255, 0.62)
-	btnSize := a.touchControlSize(c, 24)
+	btnSize := ctr.host.TouchControlSize(c, 24)
 	fitBtnW := max(float32(48), btnSize)
 	dragSt := ui.Local(c.Root(), "codex-img-drag", func() imagePreviewDragState { return imagePreviewDragState{} })
-	disableMotion := a.agentMotionDisabled(c) || c.Instant()
+	disableMotion := ctr.host.MotionDisabled(c) || c.Instant()
 
-	dialog := ui.DialogBase(c.Key("codex-image-preview"), &st.open, func(backdrop, panel ui.Element) {
+	dialog := ui.DialogBase(c.Key("codex-image-preview"), &st.Open, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.80)).Center().
 			Padding(max(16, safeTop+8), max(16, safeRight+8), max(16, hwBottom+8), max(16, safeLeft+8))
 		panel.Column().Width(panelW).MaxWidthPercent(96).Gap(10).AlignItems(ui.Center).
 			Label(tx.AgentImagePreviewTitle())
-		if a.applyImagePreviewPanelMotion(c, backdrop, panel, dragSt, imagePreviewMotionInput{zoom: zoom, winH: winH, disableMotion: disableMotion}) {
+		if ctr.applyPreviewPanelMotion(c, backdrop, panel, dragSt, imagePreviewMotionInput{zoom: zoom, winH: winH, disableMotion: disableMotion}) {
 			return
 		}
 		panel.Children(func() {
-			a.renderImagePreviewToolbar(c, imagePreviewToolbarArgs{
+			ctr.renderPreviewToolbar(c, imagePreviewToolbarArgs{
 				tx: tx, panelW: panelW, btnSize: btnSize, fitBtnW: fitBtnW,
 				fit: fit, zoom: zoom, minZoom: minZoom, maxZoom: maxZoom, step: step,
 				white: white, whiteMuted: whiteMuted, disableMotion: disableMotion,
 			}, setZoom)
-			a.renderImagePreviewViewportAndCaption(c, imagePreviewBodyArgs{
+			ctr.renderPreviewViewportAndCaption(c, imagePreviewBodyArgs{
 				tx: tx, g: g, panelW: panelW, zoom: zoom, maxZoom: maxZoom,
 				white: white, whiteMuted: whiteMuted,
 			}, setZoomAt)
 		})
 	})
 	if dialog.Dismissed() {
-		a.closeImagePreview()
-	}
-}
-
-func resolveMarkdownImageCandidatesForFS(rawURL, baseDir string, remoteFS bool) []string {
-	return resolveMarkdownMediaCandidates(rawURL, baseDir, remoteFS, kit.IsImageFileExt)
-}
-
-func decodeMarkdownImageBytes(ext string, data []byte) (ui.ImageSource, error) {
-	if strings.EqualFold(ext, ".svg") {
-		return ui.ParseSVG(data)
-	}
-	return ui.DecodeBitmap(data)
-}
-
-func (a *app) newMarkdownImageLoader(serverID string, localClient *kongrpc.Client, baseDir string, remoteFS bool) func(string) (ui.ImageSource, error) {
-	sid := normalizeServerID(serverID)
-	return func(rawURL string) (ui.ImageSource, error) {
-		trimmed := strings.TrimSpace(rawURL)
-		if trimmed == "" {
-			return nil, os.ErrNotExist
-		}
-		if len(trimmed) >= 11 && strings.EqualFold(trimmed[:11], "data:image/") {
-			_, ext, isImg, _, data, ok := decodeAgentDataURI(trimmed)
-			if !ok || !isImg || len(data) == 0 || int64(len(data)) > kit.FilePreviewMaxImageSize {
-				return nil, os.ErrNotExist
-			}
-			return decodeMarkdownImageBytes(ext, data)
-		}
-		candidates := resolveMarkdownImageCandidatesForFS(trimmed, baseDir, remoteFS)
-		if len(candidates) == 0 {
-			return nil, os.ErrNotExist
-		}
-		if remoteFS {
-			if !a.hasControlBackendFor(sid) {
-				return nil, os.ErrNotExist
-			}
-			for _, pth := range candidates {
-				data, totalSize, truncated, _, err := a.readNodeImageBytes(sid, pth, kit.FilePreviewMaxImageSize)
-				if err == nil && !truncated && totalSize <= kit.FilePreviewMaxImageSize && len(data) > 0 {
-					return decodeMarkdownImageBytes(filepath.Ext(pth), data)
-				}
-			}
-			return nil, os.ErrNotExist
-		}
-		for _, pth := range candidates {
-			info, err := os.Stat(pth)
-			if err != nil || info.IsDir() || info.Size() > kit.FilePreviewMaxImageSize {
-				continue
-			}
-			data, err := os.ReadFile(pth)
-			if err != nil {
-				continue
-			}
-			return decodeMarkdownImageBytes(filepath.Ext(pth), data)
-		}
-		return nil, os.ErrNotExist
+		ctr.CloseImagePreview()
 	}
 }

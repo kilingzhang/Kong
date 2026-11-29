@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	devicesui "kong/internal/ui/devices"
 	"kong/internal/ui/chat/gitpanel"
+	mediaui "kong/internal/ui/chat/media"
 	"kong/internal/ui/chat/wireinspector"
 	"kong/internal/ui/explorer"
 	extensionsui "kong/internal/ui/extensions"
@@ -115,6 +116,7 @@ type appFeatureSubsystems struct {
 	devices            *devicesui.Controller
 	wireInspector      *wireinspector.Controller
 	gitPanel           *gitpanel.Controller
+	media              *mediaui.Controller
 	remoteDesktop      *remotedesktop.Controller
 	cloudMesh          appleCloudState
 	mobileKeepAlive    mobileKeepAliveState

@@ -85,10 +85,10 @@ func TestAgentToolFileResultPreviews(t *testing.T) {
 			click(t, tt, label)
 			tt.Frame()
 			if tc.video {
-				if !a.agent.mediaModals.videoPreview.open || a.agent.mediaModals.videoPreview.path != path {
+				if !a.media().VideoPreview.Open || a.media().VideoPreview.Path != path {
 					t.Fatal("video poster did not open the in-app player")
 				}
-			} else if !a.agent.mediaModals.imagePreview.open || a.agent.mediaModals.imagePreview.label != tc.name {
+			} else if !a.media().ImagePreview.Open || a.media().ImagePreview.Label != tc.name {
 				t.Fatal("image thumbnail did not open the in-app image preview")
 			}
 		})
@@ -117,7 +117,7 @@ func TestAgentViewedImageThumbnailSurvivesOriginalCleanup(t *testing.T) {
 	}
 	tt.Frame()
 	click(t, tt, preview)
-	if !a.agent.mediaModals.imagePreview.open || a.agent.mediaModals.imagePreview.width != 300 {
+	if !a.media().ImagePreview.Open || a.media().ImagePreview.Width != 300 {
 		t.Fatal("expected the full image from the preview after the source file was cleaned up")
 	}
 }

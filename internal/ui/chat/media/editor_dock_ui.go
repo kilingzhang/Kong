@@ -1,13 +1,16 @@
-package main
+package media
 
 import (
-	"github.com/egoist/mygo/ui"
-	"kong/internal/ui/kit"
 	"math"
 	"strconv"
+
+	"github.com/egoist/mygo/ui"
+
+	"kong/internal/imageeditor"
+	"kong/internal/ui/kit"
 )
 
-func (a *app) renderImageEditorDockedTextBar(c *ui.Context, ec *imageEditorFrameCtx) {
+func (ctr *Controller) renderEditorDockedTextBar(c *ui.Context, ec *editorFrameCtx) {
 	tx, p, st := ec.tx, ec.p, ec.st
 	kbDock := ui.Column(c.Key("img-editor-kb-dock")).FillWidth().Gap(4).Padding(4, 0, 4, 0).Shrink(0).
 		Background(ui.RGB(18, 19, 24)).BorderWidth(0.5, 0, 0, 0).BorderColor(ec.pillBorder)
@@ -19,7 +22,7 @@ func (a *app) renderImageEditorDockedTextBar(c *ui.Context, ec *imageEditorFrame
 		kit.ApplyHorizontalScrollFadeMask(styleScroll, &st.optBarScroll)
 		styleScroll.Children(func() {
 			ui.Row(c.Key("img-editor-options")).Padding(3, 10).Gap(5).AlignItems(ui.Center).Children(func() {
-				a.renderImageEditorStyleControls(c, ec, 32, true, false)
+				ctr.renderStyleControls(c, ec, 32, true, false)
 			})
 		})
 
@@ -30,33 +33,33 @@ func (a *app) renderImageEditorDockedTextBar(c *ui.Context, ec *imageEditorFrame
 				OnClick(func() {
 					kit.PlayTouchHapticSelection(c)
 					st.cancelInlineText()
-					a.invalidateAllWindows()
+					ctr.invalidateAll()
 				})
 			cancelEditBtn.Children(func() { kit.CloseIcon.StandardView(c, ec.whiteMuted) })
 
 			placeholder := tx.AgentImageEditorTextPlaceholder()
-			if st.textEdit.editingTextKind == imgToolCallout {
+			if st.TextEdit.EditingTextKind == imageeditor.ToolCallout {
 				placeholder = tx.AgentImageEditorCalloutPlaceholder()
 			}
 			ui.Row(c).Grow(1).MinWidth(0).Height(38).Padding(0, 10).Radius(10).AlignItems(ui.Center).
 				Background(ui.RGBA(255, 255, 255, 0.10)).
-				Border(1.25, imageEditorColorAt(st.colorIdx).Alpha(0.85)).Children(func() {
-				in := ui.TextInputBase(c.Key("img-editor-inline-text-in"), &st.textEdit.textDraft).
-					Bind(&st.textEdit.textInputHandle).Grow(1).MinWidth(0).FontSize(15).
-					TextColor(ec.white).CaretColor(imageEditorColorAt(st.colorIdx)).
+				Border(1.25, imageeditor.ColorAt(st.ColorIdx).Alpha(0.85)).Children(func() {
+				in := ui.TextInputBase(c.Key("img-editor-inline-text-in"), &st.TextEdit.textDraft).
+					Bind(&st.TextEdit.textInputHandle).Grow(1).MinWidth(0).FontSize(15).
+					TextColor(ec.white).CaretColor(imageeditor.ColorAt(st.ColorIdx)).
 					Placeholder(placeholder).PlaceholderColor(ec.whiteMuted).Label(placeholder)
-				if st.textEdit.textWantFocus {
-					st.textEdit.textWantFocus = false
-					st.textEdit.textInputHandle.Focus(c)
+				if st.TextEdit.textWantFocus {
+					st.TextEdit.textWantFocus = false
+					st.TextEdit.textInputHandle.Focus(c)
 				}
 				in.OnSubmit(func() {
 					st.commitInlineText()
-					a.invalidateAllWindows()
+					ctr.invalidateAll()
 				})
 				in.OnTextKey(func(k ui.TextKey) bool {
 					if k.Key == ui.KeyEscape {
 						st.cancelInlineText()
-						a.invalidateAllWindows()
+						ctr.invalidateAll()
 						return true
 					}
 					return false
@@ -69,7 +72,7 @@ func (a *app) renderImageEditorDockedTextBar(c *ui.Context, ec *imageEditorFrame
 				OnClick(func() {
 					kit.PlayTouchHapticSelection(c)
 					st.commitInlineText()
-					a.invalidateAllWindows()
+					ctr.invalidateAll()
 				})
 			kit.ApplyTouchPressScale(c, confirmBtn, 0.94, c.Preferences().ReduceMotion)
 			confirmBtn.Children(func() { kit.CheckIcon.StandardView(c, ui.RGB(255, 255, 255)) })
@@ -77,21 +80,21 @@ func (a *app) renderImageEditorDockedTextBar(c *ui.Context, ec *imageEditorFrame
 	})
 }
 
-func (a *app) renderImageEditorOptionsContent(c *ui.Context, ec *imageEditorFrameCtx, optBtnH float32) {
+func (ctr *Controller) renderEditorOptionsContent(c *ui.Context, ec *editorFrameCtx, optBtnH float32) {
 	tx, p, st := ec.tx, ec.p, ec.st
-	switch st.tool {
-	case imgToolBrush, imgToolRect, imgToolArrow, imgToolStep, imgToolCallout, imgToolText:
-		a.renderImageEditorStyleControls(c, ec, optBtnH, false, true)
+	switch st.Tool {
+	case imageeditor.ToolBrush, imageeditor.ToolRect, imageeditor.ToolArrow, imageeditor.ToolStep, imageeditor.ToolCallout, imageeditor.ToolText:
+		ctr.renderStyleControls(c, ec, optBtnH, false, true)
 
-	case imgToolMosaic:
+	case imageeditor.ToolMosaic:
 		sizeLabels := [3]string{tx.AgentImageEditorSizeSmall(), tx.AgentImageEditorSizeMedium(), tx.AgentImageEditorSizeLarge()}
 		dotSizes := [3]float32{6, 10, 14}
 		for idx := range 3 {
 			sIdx := idx
-			active := st.sizeIdx == sIdx
-			b := imageEditorToolbarButton(c, imageEditorToolbarBtnOpts{
+			active := st.SizeIdx == sIdx
+			b := toolbarButton(c, toolbarBtnOpts{
 				key: "img-editor-mosaic-size-" + strconv.Itoa(sIdx), label: sizeLabels[sIdx], size: optBtnH, active: active, enabled: true, accent: p.Accent,
-				action: func() { st.sizeIdx = sIdx; a.invalidateAllWindows() },
+				action: func() { st.SizeIdx = sIdx; ctr.invalidateAll() },
 			})
 			b.Children(func() {
 				ds := dotSizes[sIdx]
@@ -103,16 +106,16 @@ func (a *app) renderImageEditorOptionsContent(c *ui.Context, ec *imageEditorFram
 			})
 		}
 
-	case imgToolCrop:
+	case imageeditor.ToolCrop:
 		presets := []struct {
-			aspect imageEditorCropAspect
+			aspect imageeditor.CropAspect
 			key    string
 			label  string
 		}{
-			{imgCropFree, "free", tx.AgentImageEditorCropFree()},
-			{imgCrop1x1, "1x1", "1:1"},
-			{imgCrop4x3, "4x3", "4:3"},
-			{imgCrop16x9, "16x9", "16:9"},
+			{imageeditor.CropFree, "free", tx.AgentImageEditorCropFree()},
+			{imageeditor.Crop1x1, "1x1", "1:1"},
+			{imageeditor.Crop4x3, "4x3", "4:3"},
+			{imageeditor.Crop16x9, "16x9", "16:9"},
 		}
 		for _, pr := range presets {
 			aspect, active := pr.aspect, st.cropAspect == pr.aspect
@@ -121,7 +124,7 @@ func (a *app) renderImageEditorOptionsContent(c *ui.Context, ec *imageEditorFram
 				Label(pr.label).Tooltip(pr.label).OnClick(func() {
 				kit.PlayTouchHapticSelection(c)
 				st.applyCropAspect(aspect)
-				a.invalidateAllWindows()
+				ctr.invalidateAll()
 			})
 			if active {
 				pb.Background(p.Accent.Alpha(0.28)).Border(0.75, p.Accent.Alpha(0.72))
@@ -139,15 +142,15 @@ func (a *app) renderImageEditorOptionsContent(c *ui.Context, ec *imageEditorFram
 			})
 		}
 		ui.Box(c).Size(1, 14).Background(ec.sepCol).Shrink(0)
-		canResetCrop := !st.crop.IsFull()
+		canResetCrop := !st.Crop.IsFull()
 		rcBtn := ui.ButtonBase(c.Key("img-editor-crop-reset")).
 			Height(optBtnH).Padding(0, 11).Radius(8).Center().Shrink(0).
 			Label(tx.AgentImageEditorCropReset()).Tooltip(tx.AgentImageEditorCropReset()).
 			Disabled(!canResetCrop).OnClick(func() {
 			kit.PlayTouchHapticSelection(c)
 			st.pushUndo()
-			st.crop, st.cropAspect = fullNormRect(), imgCropFree
-			a.invalidateAllWindows()
+			st.Crop, st.cropAspect = imageeditor.FullNormRect(), imageeditor.CropFree
+			ctr.invalidateAll()
 		})
 		if canResetCrop && kit.TouchHover(c, rcBtn) {
 			rcBtn.Background(ui.RGBA(255, 255, 255, 0.10))
@@ -162,23 +165,23 @@ func (a *app) renderImageEditorOptionsContent(c *ui.Context, ec *imageEditorFram
 	}
 }
 
-func (a *app) renderImageEditorBottomToolbars(c *ui.Context, ec *imageEditorFrameCtx, optBtnH float32) {
+func (ctr *Controller) renderEditorBottomToolbars(c *ui.Context, ec *editorFrameCtx, optBtnH float32) {
 	tx, p, st := ec.tx, ec.p, ec.st
 	tools := []struct {
-		tool       imageEditorTool
+		tool       imageeditor.Tool
 		key        string
 		label      string
 		shortLabel string
 		icon       kit.IconRef
 	}{
-		{imgToolBrush, "brush", tx.AgentImageEditorToolBrush(), tx.AgentImageEditorToolBrush(), kit.ImgEditBrushIcon},
-		{imgToolRect, "rect", tx.AgentImageEditorToolRect(), tx.AgentImageEditorToolRectShort(), kit.ImgEditRectIcon},
-		{imgToolArrow, "arrow", tx.AgentImageEditorToolArrow(), tx.AgentImageEditorToolArrow(), kit.ImgEditArrowIcon},
-		{imgToolStep, "step", tx.AgentImageEditorToolStep(), tx.AgentImageEditorToolStepShort(), kit.ImgEditStepIcon},
-		{imgToolCallout, "callout", tx.AgentImageEditorToolCallout(), tx.AgentImageEditorToolCalloutShort(), kit.ImgEditCalloutIcon},
-		{imgToolText, "text", tx.AgentImageEditorToolText(), tx.AgentImageEditorToolText(), kit.ImgEditTextIcon},
-		{imgToolMosaic, "mosaic", tx.AgentImageEditorToolMosaic(), tx.AgentImageEditorToolMosaic(), kit.ImgEditMosaicIcon},
-		{imgToolCrop, "crop", tx.AgentImageEditorToolCrop(), tx.AgentImageEditorToolCrop(), kit.ImgEditCropIcon},
+		{imageeditor.ToolBrush, "brush", tx.AgentImageEditorToolBrush(), tx.AgentImageEditorToolBrush(), kit.ImgEditBrushIcon},
+		{imageeditor.ToolRect, "rect", tx.AgentImageEditorToolRect(), tx.AgentImageEditorToolRectShort(), kit.ImgEditRectIcon},
+		{imageeditor.ToolArrow, "arrow", tx.AgentImageEditorToolArrow(), tx.AgentImageEditorToolArrow(), kit.ImgEditArrowIcon},
+		{imageeditor.ToolStep, "step", tx.AgentImageEditorToolStep(), tx.AgentImageEditorToolStepShort(), kit.ImgEditStepIcon},
+		{imageeditor.ToolCallout, "callout", tx.AgentImageEditorToolCallout(), tx.AgentImageEditorToolCalloutShort(), kit.ImgEditCalloutIcon},
+		{imageeditor.ToolText, "text", tx.AgentImageEditorToolText(), tx.AgentImageEditorToolText(), kit.ImgEditTextIcon},
+		{imageeditor.ToolMosaic, "mosaic", tx.AgentImageEditorToolMosaic(), tx.AgentImageEditorToolMosaic(), kit.ImgEditMosaicIcon},
+		{imageeditor.ToolCrop, "crop", tx.AgentImageEditorToolCrop(), tx.AgentImageEditorToolCrop(), kit.ImgEditCropIcon},
 	}
 
 	if ec.isPhone {
@@ -188,7 +191,7 @@ func (a *app) renderImageEditorBottomToolbars(c *ui.Context, ec *imageEditorFram
 			kit.ApplyHorizontalScrollFadeMask(optScroll, &st.optBarScroll)
 			optScroll.Children(func() {
 				ui.Row(c.Key("img-editor-options")).Padding(4, 10).Gap(5).AlignItems(ui.Center).Children(func() {
-					a.renderImageEditorOptionsContent(c, ec, optBtnH)
+					ctr.renderEditorOptionsContent(c, ec, optBtnH)
 				})
 			})
 
@@ -197,22 +200,22 @@ func (a *app) renderImageEditorBottomToolbars(c *ui.Context, ec *imageEditorFram
 			toolScroll.Children(func() {
 				ui.Row(c.Key("img-editor-toolbar")).Padding(4, 10).Gap(6).AlignItems(ui.Center).Children(func() {
 					for _, td := range tools {
-						tl, ic, shortLbl, active := td.tool, td.icon, td.shortLabel, st.tool == td.tool
+						tl, ic, shortLbl, active := td.tool, td.icon, td.shortLabel, st.Tool == td.tool
 						b := ui.ButtonBase(c.Key("img-editor-tool-"+td.key)).
 							MinWidth(48).Height(50).Padding(4, 6).Radius(11).
 							Column().Center().Gap(3).Shrink(0).
-							Label(td.label).Disabled(st.saving).OnClick(func() {
+							Label(td.label).Disabled(st.Saving).OnClick(func() {
 							kit.PlayTouchHapticSelection(c)
 							st.commitInlineText()
-							st.tool = tl
-							if !isSelectableAnnotationKind(tl) {
-								st.textEdit.selectedTextIdx = -1
+							st.Tool = tl
+							if !imageeditor.IsSelectableAnnotationKind(tl) {
+								st.TextEdit.selectedTextIdx = -1
 							}
-							a.invalidateAllWindows()
+							ctr.invalidateAll()
 						})
 						if active {
 							b.Background(p.Accent.Alpha(0.28)).Border(0.75, p.Accent.Alpha(0.72))
-						} else if b.Pressed() && !st.saving {
+						} else if b.Pressed() && !st.Saving {
 							b.Background(ui.RGBA(255, 255, 255, 0.16))
 						}
 						kit.ApplyTouchPressScale(c, b, 0.93, c.Preferences().ReduceMotion)
@@ -226,14 +229,14 @@ func (a *app) renderImageEditorBottomToolbars(c *ui.Context, ec *imageEditorFram
 						})
 					}
 					ui.Box(c).Size(1, 24).Background(ec.sepCol).Shrink(0)
-					rotEnabled := !st.loading && !st.saving && st.workingRGBA != nil
+					rotEnabled := !st.Loading && !st.Saving && st.WorkingRGBA != nil
 					rotBtn := ui.ButtonBase(c.Key("img-editor-rotate")).
 						MinWidth(48).Height(50).Padding(4, 6).Radius(11).
 						Column().Center().Gap(3).Shrink(0).
 						Label(tx.AgentImageEditorRotate()).Disabled(!rotEnabled).OnClick(func() {
 						kit.PlayTouchHapticSelection(c)
 						st.rotate90CW()
-						a.invalidateAllWindows()
+						ctr.invalidateAll()
 					})
 					if rotBtn.Pressed() && rotEnabled {
 						rotBtn.Background(ui.RGBA(255, 255, 255, 0.16))
@@ -257,22 +260,22 @@ func (a *app) renderImageEditorBottomToolbars(c *ui.Context, ec *imageEditorFram
 
 	ui.Row(c.Key("img-editor-options")).Padding(4, 8).Radius(11).Gap(6).AlignItems(ui.Center).Wrap().
 		Background(ec.pillBg).Border(0.5, ec.pillBorder).Children(func() {
-		a.renderImageEditorOptionsContent(c, ec, optBtnH)
+		ctr.renderEditorOptionsContent(c, ec, optBtnH)
 	})
 	toolBtnSize := ec.btnSize
 	ui.Row(c.Key("img-editor-toolbar")).Padding(4, 6).Radius(12).Gap(4).AlignItems(ui.Center).Wrap().
 		Background(ec.pillBg).Border(0.5, ec.pillBorder).Children(func() {
 		for _, td := range tools {
-			tl, ic, active := td.tool, td.icon, st.tool == td.tool
-			b := imageEditorToolbarButton(c, imageEditorToolbarBtnOpts{
-				key: "img-editor-tool-" + td.key, label: td.label, size: toolBtnSize, active: active, enabled: !st.saving, accent: p.Accent,
+			tl, ic, active := td.tool, td.icon, st.Tool == td.tool
+			b := toolbarButton(c, toolbarBtnOpts{
+				key: "img-editor-tool-" + td.key, label: td.label, size: toolBtnSize, active: active, enabled: !st.Saving, accent: p.Accent,
 				action: func() {
 					st.commitInlineText()
-					st.tool = tl
-					if !isSelectableAnnotationKind(tl) {
-						st.textEdit.selectedTextIdx = -1
+					st.Tool = tl
+					if !imageeditor.IsSelectableAnnotationKind(tl) {
+						st.TextEdit.selectedTextIdx = -1
 					}
-					a.invalidateAllWindows()
+					ctr.invalidateAll()
 				},
 			})
 			b.Children(func() {
@@ -284,10 +287,10 @@ func (a *app) renderImageEditorBottomToolbars(c *ui.Context, ec *imageEditorFram
 			})
 		}
 		ui.Box(c).Size(1, 18).Background(ec.sepCol).Shrink(0)
-		rotEnabled := !st.loading && !st.saving && st.workingRGBA != nil
-		rotBtn := imageEditorToolbarButton(c, imageEditorToolbarBtnOpts{
+		rotEnabled := !st.Loading && !st.Saving && st.WorkingRGBA != nil
+		rotBtn := toolbarButton(c, toolbarBtnOpts{
 			key: "img-editor-rotate", label: tx.AgentImageEditorRotate(), size: toolBtnSize, enabled: rotEnabled, accent: p.Accent,
-			action: func() { st.rotate90CW(); a.invalidateAllWindows() },
+			action: func() { st.rotate90CW(); ctr.invalidateAll() },
 		})
 		rotBtn.Children(func() {
 			col := ec.whiteDim
@@ -296,36 +299,37 @@ func (a *app) renderImageEditorBottomToolbars(c *ui.Context, ec *imageEditorFram
 			}
 			kit.ImgEditRotateIcon.StandardView(c, col)
 		})
-		a.renderImageEditorHistoryButtons(c, ec, toolBtnSize)
+		ctr.renderHistoryButtons(c, ec, toolBtnSize)
 	})
 }
 
-func (a *app) agentImageEditorOverlayForWindow(c *ui.Context, _ *ui.Theme, p kit.Palette, inSettingsWindow bool) {
-	st := &a.agent.mediaModals.imageEditor
-	if !st.open {
+// RenderEditorOverlayForWindow renders the active image editor dialog in the target host window.
+func (ctr *Controller) RenderEditorOverlayForWindow(c *ui.Context, _ *ui.Theme, p kit.Palette, inSettingsWindow bool) {
+	if ctr == nil || ctr.host == nil {
 		return
 	}
-	bothOpen := a.win != nil && !a.win.IsDestroyed() && a.winLifecycle.settingsWin != nil && !a.winLifecycle.settingsWin.IsDestroyed()
-	if bothOpen && st.inSettingsWindow != inSettingsWindow {
+	st := &ctr.Editor
+	if !st.Open {
 		return
 	}
-	if !bothOpen && inSettingsWindow && !st.inSettingsWindow {
+	bothOpen := ctr.host.IsMainWindowLive() && ctr.host.IsSettingsWindowLive()
+	if bothOpen && st.InSettingsWindow != inSettingsWindow {
 		return
 	}
-	tx := a.tx(c)
+	if !bothOpen && inSettingsWindow && !st.InSettingsWindow {
+		return
+	}
+	tx := ctr.host.Tx(c)
 
-	vp := a.viewport
-	if vp.WindowW == 0 {
-		vp = a.updateViewportProfile(c)
-	}
+	vp := ctr.host.Viewport(c)
 	winW, winH := vp.WindowW, vp.WindowH
 	safeTop, safeRight, hwBottom, safeLeft := vp.SafeTop, vp.SafeRight, vp.HWBottom, vp.SafeLeft
 	bottomInset := max(vp.SafeBottom, hwBottom)
-	isTouch := a.useTouchUI(c)
-	isPhone := vp.IsCompact() || winW < 620 || (!a.isDesktopPlatform() && winW < 760)
-	dockedTextInput := st.textEdit.editingText && (isPhone || vp.KeyboardOpen)
+	isTouch := ctr.host.UseTouchUI(c)
+	isPhone := vp.IsCompact() || winW < 620 || (!ctr.host.IsDesktopPlatform() && winW < 760)
+	dockedTextInput := st.TextEdit.EditingText && (isPhone || vp.KeyboardOpen)
 
-	btnSize := a.touchControlSize(c, 30)
+	btnSize := ctr.host.TouchControlSize(c, 30)
 	topPad, botPad := max(float32(12), safeTop+8), max(float32(12), bottomInset+8)
 	sidePadL, sidePadR := max(float32(12), safeLeft+8), max(float32(12), safeRight+8)
 	stagePad := float32(12)
@@ -359,8 +363,8 @@ func (a *app) agentImageEditorOverlayForWindow(c *ui.Context, _ *ui.Theme, p kit
 	}
 
 	var iw, ih int
-	if st.workingRGBA != nil {
-		iw, ih = st.workingRGBA.Bounds().Dx(), st.workingRGBA.Bounds().Dy()
+	if st.WorkingRGBA != nil {
+		iw, ih = st.WorkingRGBA.Bounds().Dx(), st.WorkingRGBA.Bounds().Dy()
 	}
 	dispW, dispH := min(availW, 420), min(availH, 280)
 	if iw > 0 && ih > 0 {
@@ -370,7 +374,7 @@ func (a *app) agentImageEditorOverlayForWindow(c *ui.Context, _ *ui.Theme, p kit
 	}
 	panelW := min(max(dispW+stagePad*2, min(availW+stagePad*2, 560)), max(280, winW-safeLeft-safeRight-24))
 
-	ec := &imageEditorFrameCtx{
+	ec := &editorFrameCtx{
 		tx: tx, p: p, st: st,
 		dispW: dispW, dispH: dispH, stagePad: stagePad, panelW: panelW,
 		topBarH: topBarH, btnSize: btnSize, iw: iw, ih: ih, winW: winW,
@@ -380,7 +384,7 @@ func (a *app) agentImageEditorOverlayForWindow(c *ui.Context, _ *ui.Theme, p kit
 		pillBorder: ui.RGBA(255, 255, 255, 0.14), sepCol: ui.RGBA(255, 255, 255, 0.14),
 	}
 
-	dialog := ui.DialogBase(c.Key("kong-image-editor"), &st.open, func(backdrop, panel ui.Element) {
+	dialog := ui.DialogBase(c.Key("kong-image-editor"), &st.Open, func(backdrop, panel ui.Element) {
 		if isPhone {
 			backdrop.Background(ui.RGB(8, 9, 13)).Padding(topPad, sidePadR, botPad, sidePadL)
 			panel.Column().FillWidth().FillHeight().Gap(6).AlignItems(ui.Center).Label(tx.AgentImageEditorTitle())
@@ -388,26 +392,26 @@ func (a *app) agentImageEditorOverlayForWindow(c *ui.Context, _ *ui.Theme, p kit
 			backdrop.Background(ui.RGBA(8, 9, 13, 0.88)).Center().Padding(topPad, sidePadR, botPad, sidePadL)
 			panel.Column().Width(panelW).MaxWidthPercent(98).Gap(10).AlignItems(ui.Center).Label(tx.AgentImageEditorTitle())
 		}
-		if !st.open {
+		if !st.Open {
 			return
 		}
 		panel.Children(func() {
-			a.registerImageEditorShortcuts(c, ec)
-			a.renderImageEditorHeaderBar(c, ec)
+			ctr.registerEditorShortcuts(c, ec)
+			ctr.renderEditorHeaderBar(c, ec)
 			if isPhone {
 				ui.Column(c.Key("img-editor-stage-wrap")).FillWidth().Grow(1).MinHeight(0).Center().Gap(4).Children(func() {
-					if !dockedTextInput && iw > 0 && ih > 0 && (st.tool == imgToolCrop || st.rotation != 0) {
-						cropPx := st.crop.PixelBounds(iw, ih)
+					if !dockedTextInput && iw > 0 && ih > 0 && (st.Tool == imageeditor.ToolCrop || st.Rotation != 0) {
+						cropPx := st.Crop.PixelBounds(iw, ih)
 						ui.Row(c.Key("img-editor-dim-pill")).Padding(2, 8).Radius(8).
 							Background(ec.pillBg).Border(0.5, ec.pillBorder).Children(func() {
 							ui.Text(c, tx.AgentImagePreviewSize(strconv.Itoa(cropPx.Dx()), strconv.Itoa(cropPx.Dy()))).
 								FontSize(10.5).FontWeight(500).TextColor(ec.whiteMuted).FontFeatures("tnum").SingleLine()
 						})
 					}
-					a.renderImageEditorStage(c, ec)
+					ctr.renderEditorStage(c, ec)
 				})
 			} else {
-				a.renderImageEditorStage(c, ec)
+				ctr.renderEditorStage(c, ec)
 			}
 			if st.errKind == "save" {
 				ui.Row(c.Key("img-editor-err")).Padding(4, 10).Radius(8).Shrink(0).
@@ -416,26 +420,26 @@ func (a *app) agentImageEditorOverlayForWindow(c *ui.Context, _ *ui.Theme, p kit
 				})
 			}
 			if dockedTextInput {
-				a.renderImageEditorDockedTextBar(c, ec)
+				ctr.renderEditorDockedTextBar(c, ec)
 				return
 			}
-			optBtnH := a.touchControlSize(c, 26)
+			optBtnH := ctr.host.TouchControlSize(c, 26)
 			if isPhone {
 				optBtnH = 34
 			}
-			a.renderImageEditorBottomToolbars(c, ec, optBtnH)
+			ctr.renderEditorBottomToolbars(c, ec, optBtnH)
 		})
 	})
 
 	if dialog.Dismissed() {
-		if st.textEdit.editingText {
-			st.open = true
+		if st.TextEdit.EditingText {
+			st.Open = true
 			st.commitInlineText()
-			a.invalidateAllWindows()
-		} else if !st.saving {
-			a.closeImageEditor()
+			ctr.invalidateAll()
+		} else if !st.Saving {
+			ctr.CloseEditor()
 		} else {
-			st.open = true
+			st.Open = true
 		}
 	}
 }

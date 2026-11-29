@@ -340,44 +340,6 @@ type agentThumbEntry struct {
 	lastUsedAt   time.Time
 }
 
-// codexImagePreview holds the image shown in the workspace lightbox shared by
-// chat attachments and file preview panes.
-type agentImagePreview struct {
-	open             bool
-	inSettingsWindow bool
-	src              ui.ImageSource
-	label            string
-	width            int
-	height           int
-	size             int64
-	zoom             float32
-	scroll           ui.ScrollState
-	gifPlayer        *ui.VideoPlayer
-	cancelGIF        func()
-	cancelFullRes    func()
-	upgradingFullRes bool
-	editTarget       *agentImageEditTarget
-}
-
-// agentVideoPreview holds the video shown in the workspace lightbox/fullscreen
-// overlay shared by inline Markdown videos and split file preview panes.
-type agentVideoPreview struct {
-	open           bool
-	title          string
-	path           string
-	modTime        time.Time
-	size           int64
-	blockID        string
-	baseDir        string
-	player         *ui.VideoPlayer
-	borrowedInline bool
-	borrowedReturn func(muted, loop bool)
-	fullscreen     bool
-	errMsg         string
-	muted          bool
-	loop           bool
-}
-
 type workspaceNavEntry struct {
 	WindowID          string
 	BlockID           string

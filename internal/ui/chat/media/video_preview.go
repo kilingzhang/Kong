@@ -1,4 +1,4 @@
-package main
+package media
 
 import (
 	"math"
@@ -10,64 +10,73 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/video"
-	"kong/locales"
 
 	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
+	"kong/locales"
 )
 
-type videoPreviewOpenOpts struct {
-	title          string
-	path           string
+// VideoPreviewState holds state for the workspace video lightbox/fullscreen modal.
+type VideoPreviewState struct {
+	Open           bool
+	Title          string
+	Path           string
 	modTime        time.Time
 	size           int64
 	blockID        string
 	baseDir        string
-	borrowed       *ui.VideoPlayer
-	fromInline     bool
-	borrowedReturn func(muted, loop bool)
+	Player         *ui.VideoPlayer
+	BorrowedInline bool
+	BorrowedReturn func(muted, loop bool)
+	Fullscreen     bool
+	errMsg         string
+	Muted          bool
+	Loop           bool
 }
 
-// openVideoPreview opens a video in the full-window lightbox / fullscreen
-// overlay. When borrowed is non-nil it reuses the live player directly
-// (preserving playback position, mute, and loop) and returns ownership on close.
-func (a *app) openVideoPreview(opts videoPreviewOpenOpts) {
+// OpenVideoPreview opens a video in the full-window lightbox / fullscreen overlay.
+func (ctr *Controller) OpenVideoPreview(opts VideoPreviewOpenOpts) {
+	if ctr == nil {
+		return
+	}
 	title, path, modTime, size, blockID, baseDir, borrowed, fromInline, borrowedReturn :=
-		opts.title, opts.path, opts.modTime, opts.size, opts.blockID, opts.baseDir, opts.borrowed, opts.fromInline, opts.borrowedReturn
-	if a.agent.mediaModals.videoPreview.open {
-		a.closeVideoPreview()
+		opts.Title, opts.Path, opts.ModTime, opts.Size, opts.BlockID, opts.BaseDir, opts.Borrowed, opts.FromInline, opts.BorrowedReturn
+	if ctr.VideoPreview.Open {
+		ctr.CloseVideoPreview()
 	}
 	if title == "" {
 		title = filepath.Base(path)
 	}
-	a.agentStopAudioPlayback()
-	if !fromInline {
-		a.pauseInlineMarkdownVideo()
-	}
-	if borrowedReturn == nil {
-		a.explorer().PauseAllVideoPreviews()
+	if ctr.host != nil {
+		ctr.host.StopAudioPlayback()
+		if !fromInline {
+			ctr.host.PauseInlineMarkdownVideo()
+		}
+		if borrowedReturn == nil {
+			ctr.host.PauseExplorerVideoPreviews()
+		}
 	}
 
-	vp := agentVideoPreview{
-		open:           true,
-		title:          title,
-		path:           path,
+	vp := VideoPreviewState{
+		Open:           true,
+		Title:          title,
+		Path:           path,
 		modTime:        modTime,
 		size:           size,
 		blockID:        blockID,
 		baseDir:        baseDir,
-		borrowedInline: fromInline && borrowed != nil,
-		borrowedReturn: borrowedReturn,
+		BorrowedInline: fromInline && borrowed != nil,
+		BorrowedReturn: borrowedReturn,
 	}
 
 	if borrowed != nil {
-		vp.player = borrowed
-		vp.muted = borrowed.Muted()
-		vp.loop = borrowed.Loop()
+		vp.Player = borrowed
+		vp.Muted = borrowed.Muted()
+		vp.Loop = borrowed.Loop()
 		if !borrowed.Playing() && borrowed.Ready() {
 			borrowed.Play()
 		}
-	} else if path != "" && a.winLifecycle.runtimeReady {
+	} else if path != "" && ctr.host != nil && ctr.host.IsRuntimeReady() {
 		player, err := video.Open(path)
 		if err != nil {
 			vp.errMsg = err.Error()
@@ -75,57 +84,58 @@ func (a *app) openVideoPreview(opts videoPreviewOpenOpts) {
 			player.SetMuted(false)
 			player.SetLoop(false)
 			player.Play()
-			vp.player = player
+			vp.Player = player
 		}
 	}
 
-	a.agent.mediaModals.videoPreview = vp
-	a.invalidateAllWindows()
+	ctr.VideoPreview = vp
+	ctr.invalidateAll()
 }
 
-func (a *app) closeVideoPreview() {
-	st := &a.agent.mediaModals.videoPreview
-	if !st.open && st.player == nil {
+// CloseVideoPreview dismisses the video lightbox and returns or closes the underlying player.
+func (ctr *Controller) CloseVideoPreview() {
+	if ctr == nil {
 		return
 	}
-	if st.player != nil {
-		if st.borrowedInline {
-			// Sync mute/loop back to inline video state; keep inline player alive.
-			a.agent.mediaModals.inlineVideo.muted = st.player.Muted()
-			a.agent.mediaModals.inlineVideo.loop = st.player.Loop()
-		} else if st.borrowedReturn != nil {
-			st.borrowedReturn(st.player.Muted(), st.player.Loop())
+	st := &ctr.VideoPreview
+	if !st.Open && st.Player == nil {
+		return
+	}
+	if st.Player != nil {
+		if st.BorrowedInline {
+			if ctr.host != nil {
+				ctr.host.SyncInlineVideoState(st.Player.Muted(), st.Player.Loop())
+			}
+		} else if st.BorrowedReturn != nil {
+			st.BorrowedReturn(st.Player.Muted(), st.Player.Loop())
 		} else {
-			st.player.Close()
+			st.Player.Close()
 		}
 	}
-	a.agent.mediaModals.videoPreview = agentVideoPreview{}
-	a.invalidateAllWindows()
+	ctr.VideoPreview = VideoPreviewState{}
+	ctr.invalidateAll()
 }
 
-func (a *app) toggleVideoPreviewFullScreen() {
-	if !a.agent.mediaModals.videoPreview.open {
+func (ctr *Controller) toggleVideoPreviewFullScreen() {
+	if !ctr.VideoPreview.Open {
 		return
 	}
-	a.agent.mediaModals.videoPreview.fullscreen = !a.agent.mediaModals.videoPreview.fullscreen
-	a.invalidateAllWindows()
+	ctr.VideoPreview.Fullscreen = !ctr.VideoPreview.Fullscreen
+	ctr.invalidateAll()
 }
 
-func (a *app) configureVideoPreviewDialog(
+func (ctr *Controller) configureVideoDialog(
 	c *ui.Context,
 	backdrop ui.Element,
 	panel ui.Element,
 	togglePlay func(),
 	seekBy func(time.Duration),
 ) {
-	st := &a.agent.mediaModals.videoPreview
-	tx := a.tx(c)
-	vp := a.viewport
-	if vp.WindowW == 0 {
-		vp = a.updateViewportProfile(c)
-	}
+	st := &ctr.VideoPreview
+	tx := ctr.host.Tx(c)
+	vp := ctr.host.Viewport(c)
 	winW, winH := vp.WindowW, vp.WindowH
-	isFull := st.fullscreen
+	isFull := st.Fullscreen
 	var padTop, padRight, padBot, padLeft, panelW, panelH, panelRadius float32
 	if isFull {
 		panelW = max(float32(320), winW)
@@ -148,13 +158,13 @@ func (a *app) configureVideoPreviewDialog(
 	backdrop.Background(ui.RGBA(0, 0, 0, backdropAlpha)).Center().Padding(padTop, padRight, padBot, padLeft)
 	panel.Column().Width(panelW).Height(panelH).Radius(panelRadius).Clip().
 		Background(ui.RGBA(8, 9, 13, 1)).Label(tx.MdVideoPreviewTitle())
-	disableMotion := a.agentMotionDisabled(c) || c.Instant()
+	disableMotion := ctr.host.MotionDisabled(c) || c.Instant()
 	if !disableMotion {
 		backdrop.Transition(ui.ElementTransition{
 			Duration: 170 * time.Millisecond, ExitDuration: 120 * time.Millisecond, Ease: kit.MotionEaseOut,
 			Enter: &ui.Motion{Opacity: 0}, Exit: &ui.Motion{Opacity: 0},
 		})
-		panelAnim := kit.MotionPopoverAnim(kit.MotionMode(a.motion))
+		panelAnim := kit.MotionPopoverAnim(ctr.host.MotionMode())
 		panel.Transition(ui.ElementTransition{
 			Size: true, Position: true, Animation: &panelAnim,
 			ExitDuration: 130 * time.Millisecond, ExitEase: kit.MotionEaseOut,
@@ -166,8 +176,8 @@ func (a *app) configureVideoPreviewDialog(
 			Border(0.75, ui.RGBA(255, 255, 255, 0.12)).
 			Shadow(0, 24, 64, 0, ui.RGBA(0, 0, 0, 0.58))
 	}
-	if st.open {
-		player := st.player
+	if st.Open {
+		player := st.Player
 		panel.HandleInput(func(ev ui.InputEvent) bool {
 			if ev.Kind != ui.InputKeyDown {
 				return false
@@ -184,13 +194,13 @@ func (a *app) configureVideoPreviewDialog(
 				return true
 			case ui.KeyM:
 				if player != nil {
-					st.muted = !player.Muted()
-					player.SetMuted(st.muted)
+					st.Muted = !player.Muted()
+					player.SetMuted(st.Muted)
 					c.Services().Invalidate()
 				}
 				return true
 			case ui.KeyF:
-				a.toggleVideoPreviewFullScreen()
+				ctr.toggleVideoPreviewFullScreen()
 				return true
 			}
 			return false
@@ -198,27 +208,27 @@ func (a *app) configureVideoPreviewDialog(
 	}
 }
 
-func (a *app) renderVideoPreviewHeader(c *ui.Context, tx locales.Messages) {
-	st := &a.agent.mediaModals.videoPreview
-	vp := a.viewport
+func (ctr *Controller) renderVideoHeader(c *ui.Context, tx locales.Messages) {
+	st := &ctr.VideoPreview
+	vp := ctr.host.Viewport(c)
 	white := ui.RGBA(255, 255, 255, 0.94)
 	whiteMuted := ui.RGBA(255, 255, 255, 0.64)
-	btnSize := a.touchControlSize(c, 28)
+	btnSize := ctr.host.TouchControlSize(c, 28)
 	headPadTop, headPadLeft, headPadRight := float32(8), float32(12), float32(12)
-	if st.fullscreen {
+	if st.Fullscreen {
 		headPadTop = max(float32(10), vp.SafeTop+6)
 		headPadLeft = max(float32(16), vp.SafeLeft+12)
 		headPadRight = max(float32(16), vp.SafeRight+12)
 	}
 	var vw, vh int
-	if st.player != nil {
-		vw, vh = st.player.Size()
+	if st.Player != nil {
+		vw, vh = st.Player.Size()
 	}
 	ui.Row(c.Key("kong-video-preview-head")).FillWidth().Padding(headPadTop, headPadRight, 8, headPadLeft).Gap(8).AlignItems(ui.Center).
 		Background(ui.RGBA(14, 16, 22, 0.92)).BorderWidth(0, 0, 0.5, 0).BorderColor(ui.RGBA(255, 255, 255, 0.08)).
 		Children(func() {
 			kit.FileVideoIcon.StandardView(c, whiteMuted).Shrink(0)
-			ui.Text(c, st.title).FontSize(12.5).FontWeight(500).TextColor(white).
+			ui.Text(c, st.Title).FontSize(12.5).FontWeight(500).TextColor(white).
 				Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 			var metaParts []string
 			if vw > 0 && vh > 0 {
@@ -228,25 +238,25 @@ func (a *app) renderVideoPreviewHeader(c *ui.Context, tx locales.Messages) {
 				metaParts = append(metaParts, kit.FormatByteSize(st.size))
 			}
 			if len(metaParts) > 0 {
-				ui.Text(c, strings.Join(metaParts, " · ")).Font(a.monoFontFamily()).
+				ui.Text(c, strings.Join(metaParts, " · ")).Font(ctr.host.MonoFontFamily()).
 					FontSize(11).TextColor(whiteMuted).FontFeatures("tnum").SingleLine().Shrink(0)
 			}
-			if st.path != "" && st.blockID != "" && st.borrowedReturn == nil {
+			if st.Path != "" && st.blockID != "" && st.BorrowedReturn == nil {
 				imagePreviewControl(c, "kong-video-preview-split", tx.FilePreviewOpenSplit(), btnSize, btnSize, true, func() {
-					pth, blk, base := st.path, st.blockID, st.baseDir
-					a.closeVideoPreview()
-					a.explorer().OpenFilePreviewFromBlock(blk, base, kit.FilePreviewTarget{Path: pth})
+					pth, blk, base := st.Path, st.blockID, st.baseDir
+					ctr.CloseVideoPreview()
+					ctr.host.OpenFilePreviewInSplit(blk, base, pth)
 					c.Services().Invalidate()
 				}).Children(func() { kit.ExternalOpenIcon.StandardView(c, whiteMuted) })
 			}
 			imagePreviewControl(c, "kong-video-preview-close", tx.AgentImagePreviewClose(), btnSize, btnSize, true,
-				a.closeVideoPreview).Children(func() { kit.CloseIcon.StandardView(c, whiteMuted) })
+				ctr.CloseVideoPreview).Children(func() { kit.CloseIcon.StandardView(c, whiteMuted) })
 		})
 }
 
-func (a *app) renderVideoPreviewStage(c *ui.Context, p kit.Palette, tx locales.Messages, togglePlay func()) {
-	st := &a.agent.mediaModals.videoPreview
-	player := st.player
+func (ctr *Controller) renderVideoStage(c *ui.Context, p kit.Palette, tx locales.Messages, togglePlay func()) {
+	st := &ctr.VideoPreview
+	player := st.Player
 	ready := player != nil && player.Ready()
 	buffering := player != nil && player.Buffering()
 	playing := player != nil && player.Playing()
@@ -256,14 +266,14 @@ func (a *app) renderVideoPreviewStage(c *ui.Context, p kit.Palette, tx locales.M
 	}
 	white := ui.RGBA(255, 255, 255, 0.94)
 	whiteMuted := ui.RGBA(255, 255, 255, 0.64)
-	disableMotion := a.agentMotionDisabled(c) || c.Instant()
+	disableMotion := ctr.host.MotionDisabled(c) || c.Instant()
 
 	stage := ui.ButtonBase(c.Key("kong-video-preview-stage")).
 		FillWidth().Grow(1).MinHeight(120).Clip().Background(ui.RGBA(6, 7, 10, 1)).
-		Label(st.title)
+		Label(st.Title)
 	stage.OnClick(togglePlay)
 	if stage.DoubleClicked() {
-		a.toggleVideoPreviewFullScreen()
+		ctr.toggleVideoPreviewFullScreen()
 	}
 	stage.Children(func() {
 		if player == nil || playErr != nil {
@@ -277,7 +287,7 @@ func (a *app) renderVideoPreviewStage(c *ui.Context, p kit.Palette, tx locales.M
 				if errText != "" {
 					ui.Text(c, pathfmt.ShortenHomeInText(errText)).FontSize(11.5).TextColor(whiteMuted).MaxWidth(420)
 				}
-				if st.path != "" && a.winLifecycle.runtimeReady {
+				if st.Path != "" && ctr.host.IsRuntimeReady() {
 					openExt := ui.ButtonBase(c.Key("kong-video-preview-ext")).Height(28).Padding(0, 12).Radius(7).Center().
 						Background(ui.RGBA(255, 255, 255, 0.12)).Border(0.5, ui.RGBA(255, 255, 255, 0.18)).
 						Label(tx.FilePreviewOpenExternal())
@@ -288,7 +298,7 @@ func (a *app) renderVideoPreviewStage(c *ui.Context, p kit.Palette, tx locales.M
 						ui.Text(c, tx.FilePreviewOpenExternal()).FontSize(11.5).TextColor(white).SingleLine()
 					})
 					openExt.OnClick(func() {
-						go func(pth string) { _ = mygo.Shell.OpenPath(pth) }(st.path)
+						go func(pth string) { _ = mygo.Shell.OpenPath(pth) }(st.Path)
 					})
 				}
 			})
@@ -315,16 +325,16 @@ func (a *app) renderVideoPreviewStage(c *ui.Context, p kit.Palette, tx locales.M
 					})
 				}
 				badge.Children(func() {
-					agentPlayIcon.StandardView(c, ui.RGBA(255, 255, 255, 0.96)).Translate(1, 0)
+					kit.PlayIcon.StandardView(c, ui.RGBA(255, 255, 255, 0.96)).Translate(1, 0)
 				})
 			})
 		}
 	})
 }
 
-func (a *app) renderVideoPreviewControls(c *ui.Context, p kit.Palette, tx locales.Messages, togglePlay func()) {
-	st := &a.agent.mediaModals.videoPreview
-	player := st.player
+func (ctr *Controller) renderVideoControls(c *ui.Context, p kit.Palette, tx locales.Messages, togglePlay func()) {
+	st := &ctr.VideoPreview
+	player := st.Player
 	if player == nil || player.Err() != nil {
 		return
 	}
@@ -336,15 +346,15 @@ func (a *app) renderVideoPreviewControls(c *ui.Context, p kit.Palette, tx locale
 	loop := player.Loop()
 	white := ui.RGBA(255, 255, 255, 0.94)
 	whiteMuted := ui.RGBA(255, 255, 255, 0.64)
-	btnSize := a.touchControlSize(c, 28)
-	disableMotion := a.agentMotionDisabled(c) || c.Instant()
+	btnSize := ctr.host.TouchControlSize(c, 28)
+	disableMotion := ctr.host.MotionDisabled(c) || c.Instant()
 
 	ui.Row(c.Key("kong-video-preview-controls")).FillWidth().Padding(10, 14).Gap(10).AlignItems(ui.Center).
 		Background(ui.RGBA(16, 18, 24, 0.94)).BorderWidth(0.5, 0, 0, 0).BorderColor(ui.RGBA(255, 255, 255, 0.08)).
 		Children(func() {
-			playLabel, playIcon := tx.FilePreviewVideoPlay(), agentPlayIcon
+			playLabel, playIcon := tx.FilePreviewVideoPlay(), kit.PlayIcon
 			if playing {
-				playLabel, playIcon = tx.FilePreviewVideoPause(), agentPauseIcon
+				playLabel, playIcon = tx.FilePreviewVideoPause(), kit.PauseIcon
 			}
 			playBg, playFg := p.Accent, p.AccentOnSolid
 			if !ready {
@@ -369,7 +379,7 @@ func (a *app) renderVideoPreviewControls(c *ui.Context, p kit.Palette, tx locale
 			})
 			playBtn.OnClick(togglePlay)
 
-			ui.Text(c, kit.FormatMediaClock(pos)).Font(a.monoFontFamily()).FontSize(11).
+			ui.Text(c, kit.FormatMediaClock(pos)).Font(ctr.host.MonoFontFamily()).FontSize(11).
 				TextColor(whiteMuted).FontFeatures("tnum").SingleLine().Shrink(0)
 
 			scrub := ui.ButtonBase(c.Key("kong-video-preview-scrub")).
@@ -408,7 +418,7 @@ func (a *app) renderVideoPreviewControls(c *ui.Context, p kit.Palette, tx locale
 			}
 			scrub.OnClick(seekAtPointer)
 
-			ui.Text(c, kit.FormatMediaClock(dur)).Font(a.monoFontFamily()).FontSize(11).
+			ui.Text(c, kit.FormatMediaClock(dur)).Font(ctr.host.MonoFontFamily()).FontSize(11).
 				TextColor(whiteMuted).FontFeatures("tnum").SingleLine().Shrink(0)
 
 			muteLabel, muteIco := tx.FilePreviewVideoMute(), kit.SpeakerLoudIcon
@@ -416,8 +426,8 @@ func (a *app) renderVideoPreviewControls(c *ui.Context, p kit.Palette, tx locale
 				muteLabel, muteIco = tx.FilePreviewVideoUnmute(), kit.SpeakerMutedIcon
 			}
 			muteBtn := imagePreviewControl(c, "kong-video-preview-mute", muteLabel, btnSize, btnSize, true, func() {
-				st.muted = !player.Muted()
-				player.SetMuted(st.muted)
+				st.Muted = !player.Muted()
+				player.SetMuted(st.Muted)
 			})
 			if muted {
 				muteBtn.Background(p.Accent.Alpha(0.24))
@@ -425,8 +435,8 @@ func (a *app) renderVideoPreviewControls(c *ui.Context, p kit.Palette, tx locale
 			muteBtn.Children(func() { muteIco.StandardView(c, white) })
 
 			loopBtn := imagePreviewControl(c, "kong-video-preview-loop", tx.FilePreviewVideoLoop(), btnSize, btnSize, true, func() {
-				st.loop = !player.Loop()
-				player.SetLoop(st.loop)
+				st.Loop = !player.Loop()
+				player.SetLoop(st.Loop)
 			})
 			if loop {
 				loopBtn.Background(p.Accent.Alpha(0.24))
@@ -434,21 +444,25 @@ func (a *app) renderVideoPreviewControls(c *ui.Context, p kit.Palette, tx locale
 			loopBtn.Children(func() { kit.LoopIcon.StandardView(c, white) })
 
 			fsIcon, fsTip := kit.RDFullScreenIcon, tx.RemoteDesktopFullScreen()
-			if st.fullscreen {
+			if st.Fullscreen {
 				fsIcon, fsTip = kit.RDExitFullIcon, tx.RemoteDesktopExitFullScreen()
 			}
 			imagePreviewControl(c, "kong-video-preview-fs-bottom", fsTip, btnSize, btnSize, true,
-				a.toggleVideoPreviewFullScreen).Children(func() { fsIcon.StandardView(c, white) })
+				ctr.toggleVideoPreviewFullScreen).Children(func() { fsIcon.StandardView(c, white) })
 		})
 }
 
-func (a *app) agentVideoPreviewOverlay(c *ui.Context, t *ui.Theme, p kit.Palette) {
-	st := &a.agent.mediaModals.videoPreview
-	if !st.open {
+// RenderVideoPreviewOverlay renders the modal/fullscreen video player overlay when open.
+func (ctr *Controller) RenderVideoPreviewOverlay(c *ui.Context, _ *ui.Theme, p kit.Palette) {
+	if ctr == nil || ctr.host == nil {
 		return
 	}
-	tx := a.tx(c)
-	player := st.player
+	st := &ctr.VideoPreview
+	if !st.Open {
+		return
+	}
+	tx := ctr.host.Tx(c)
+	player := st.Player
 	ready := player != nil && player.Ready()
 	var pos, dur time.Duration
 	if player != nil {
@@ -465,7 +479,7 @@ func (a *app) agentVideoPreviewOverlay(c *ui.Context, t *ui.Theme, p kit.Palette
 		if player.Playing() {
 			player.Pause()
 		} else {
-			a.agentStopAudioPlayback()
+			ctr.host.StopAudioPlayback()
 			player.Play()
 		}
 		c.Services().Invalidate()
@@ -484,15 +498,15 @@ func (a *app) agentVideoPreviewOverlay(c *ui.Context, t *ui.Theme, p kit.Palette
 		c.Services().Invalidate()
 	}
 
-	dialog := ui.DialogBase(c.Key("kong-video-preview"), &st.open, func(backdrop, panel ui.Element) {
-		a.configureVideoPreviewDialog(c, backdrop, panel, togglePlay, seekBy)
+	dialog := ui.DialogBase(c.Key("kong-video-preview"), &st.Open, func(backdrop, panel ui.Element) {
+		ctr.configureVideoDialog(c, backdrop, panel, togglePlay, seekBy)
 		panel.Children(func() {
-			a.renderVideoPreviewHeader(c, tx)
-			a.renderVideoPreviewStage(c, p, tx, togglePlay)
-			a.renderVideoPreviewControls(c, p, tx, togglePlay)
+			ctr.renderVideoHeader(c, tx)
+			ctr.renderVideoStage(c, p, tx, togglePlay)
+			ctr.renderVideoControls(c, p, tx, togglePlay)
 		})
 	})
 	if dialog.Dismissed() {
-		a.closeVideoPreview()
+		ctr.CloseVideoPreview()
 	}
 }

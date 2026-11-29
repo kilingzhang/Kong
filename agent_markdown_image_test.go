@@ -217,10 +217,10 @@ func TestAgentAssistantMarkdownImagesWithSpaces(t *testing.T) {
 	}
 	tt.ClickAt(imgInfo.Bounds.X+imgInfo.Bounds.W*0.5, imgInfo.Bounds.Y+imgInfo.Bounds.H*0.5)
 	tt.Frame()
-	if !a.agent.mediaModals.imagePreview.open || a.agent.mediaModals.imagePreview.label != alt1 || a.agent.mediaModals.imagePreview.width != 120 || a.agent.mediaModals.imagePreview.height != 48 {
-		t.Fatalf("expected clicking Markdown image to open lightbox preview, got %+v", a.agent.mediaModals.imagePreview)
+	if !a.media().ImagePreview.Open || a.media().ImagePreview.Label != alt1 || a.media().ImagePreview.Width != 120 || a.media().ImagePreview.Height != 48 {
+		t.Fatalf("expected clicking Markdown image to open lightbox preview, got %+v", a.media().ImagePreview)
 	}
-	a.closeImagePreview()
+	a.media().CloseImagePreview()
 	tt.Frame()
 }
 

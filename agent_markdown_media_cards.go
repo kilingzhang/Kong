@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	mediaui "kong/internal/ui/chat/media"
 	"kong/internal/ui/kit"
 	"kong/locales"
 	"path/filepath"
@@ -120,12 +121,12 @@ func (a *app) renderActiveMarkdownVideoCard(c *ui.Context, m inlineVideoCardMeta
 		FillWidth().Height(stageH).Clip().Background(stageBackdrop).
 		Label(title)
 	openLightbox := func() {
-		a.openVideoPreview(videoPreviewOpenOpts{
-			title: title, path: item.resolved, modTime: item.modTime, size: item.size,
-			blockID: blockID, baseDir: baseDir, borrowed: player, fromInline: true,
+		a.media().OpenVideoPreview(mediaui.VideoPreviewOpenOpts{
+			Title: title, Path: item.resolved, ModTime: item.modTime, Size: item.size,
+			BlockID: blockID, BaseDir: baseDir, Borrowed: player, FromInline: true,
 		})
 	}
-	inLightbox := a.agent.mediaModals.videoPreview.open && a.agent.mediaModals.videoPreview.player == player
+	inLightbox := a.media().IsVideoPlayerInLightbox(player)
 	stage.OnClick(func() {
 		if inLightbox {
 			return
@@ -424,9 +425,9 @@ func (a *app) renderIdleMarkdownVideoCard(c *ui.Context, m inlineVideoCardMeta) 
 			kit.RDFullScreenIcon.StandardView(c, tones.Secondary)
 		})
 		fsBtn.OnClick(func() {
-			a.openVideoPreview(videoPreviewOpenOpts{
-				title: title, path: item.resolved, modTime: item.modTime, size: item.size,
-				blockID: blockID, baseDir: baseDir,
+			a.media().OpenVideoPreview(mediaui.VideoPreviewOpenOpts{
+				Title: title, Path: item.resolved, ModTime: item.modTime, Size: item.size,
+				BlockID: blockID, BaseDir: baseDir,
 			})
 		})
 

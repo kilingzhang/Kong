@@ -15,6 +15,7 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/client/previewfs"
 	"kong/internal/kongrpc"
+	mediaui "kong/internal/ui/chat/media"
 	"kong/internal/ui/explorer"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -452,33 +453,34 @@ func (h *explorerHost) MainWindow() *mygo.Window {
 }
 
 func (h *explorerHost) OpenImagePreview(label string, src ui.ImageSource, w, hPx int, size int64, gifData []byte) {
-	h.a.openImagePreview(label, src, w, hPx, size, gifData)
+	h.a.media().OpenImagePreview(mediaui.ImagePreviewOpenOpts{
+		Label:   label,
+		Src:     src,
+		Width:   w,
+		Height:  hPx,
+		Size:    size,
+		GIFData: gifData,
+	})
 }
 
 func (h *explorerHost) OpenVideoLightbox(opts explorer.VideoLightboxOpts) {
-	h.a.openVideoPreview(videoPreviewOpenOpts{
-		title:          opts.Title,
-		path:           opts.Path,
-		size:           opts.Size,
-		blockID:        opts.BlockID,
-		baseDir:        opts.BaseDir,
-		borrowed:       opts.Borrowed,
-		borrowedReturn: opts.OnReturn,
+	h.a.media().OpenVideoPreview(mediaui.VideoPreviewOpenOpts{
+		Title:          opts.Title,
+		Path:           opts.Path,
+		Size:           opts.Size,
+		BlockID:        opts.BlockID,
+		BaseDir:        opts.BaseDir,
+		Borrowed:       opts.Borrowed,
+		BorrowedReturn: opts.OnReturn,
 	})
 }
 
 func (h *explorerHost) IsVideoLightboxPlayer(player *ui.VideoPlayer) bool {
-	vp := &h.a.agent.mediaModals.videoPreview
-	return vp.open && vp.player == player
+	return h.a.media().IsVideoPlayerInLightbox(player)
 }
 
 func (h *explorerHost) ReleaseBorrowedVideoPlayer(player *ui.VideoPlayer) {
-	vp := &h.a.agent.mediaModals.videoPreview
-	if vp.open && vp.player == player && vp.borrowedReturn != nil {
-		vp.borrowedReturn = nil
-		vp.player = nil
-		h.a.closeVideoPreview()
-	}
+	h.a.media().ReleaseBorrowedExplorerPlayer(player)
 }
 
 func (h *explorerHost) PauseInlineMarkdownVideo() {

@@ -190,10 +190,7 @@ type agentMediaOverlayState struct {
 	orphanWTConfirm       agentOrphanWorktreeConfirm
 	stopTaskConfirmKey    string
 	stopTaskConfirmAt     time.Time
-	imagePreview          agentImagePreview
-	imageEditor           agentImageEditor
 	imageEditorOriginals  map[string]agentproto.MediaInput
-	videoPreview          agentVideoPreview
 	voiceRecorderFactory  func() voice.Recorder
 	voice                 agentVoiceState
 	streamHaptics         mobileStreamHapticsState

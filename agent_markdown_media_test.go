@@ -16,6 +16,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	mediaui "kong/internal/ui/chat/media"
 	"kong/internal/ui/explorer"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -78,17 +79,17 @@ func TestVideoPreviewScrubberPaintsDuringExit(t *testing.T) {
 	}
 	t.Cleanup(player.Close)
 	player.Pause()
-	a.agent.mediaModals.videoPreview = agentVideoPreview{open: true, title: "Video", player: player}
+	a.media().VideoPreview = mediaui.VideoPreviewState{Open: true, Title: "Video", Player: player}
 
 	tt := ui.NewTester(func(c *ui.Context) {
-		a.agentVideoPreviewOverlay(c, nil, kit.Palette{})
+		a.media().RenderVideoPreviewOverlay(c, nil, kit.Palette{})
 	}, 960, 640)
 	tt.Advance(300 * time.Millisecond)
 	if _, ok := tt.AccessByRole(ui.RoleButton, a.msg().FilePreviewVideoSeek()); !ok {
 		t.Fatal("video preview scrubber did not render")
 	}
 
-	a.closeVideoPreview()
+	a.media().CloseVideoPreview()
 	tt.Frame()
 	tt.Advance(50 * time.Millisecond)
 	tt.Advance(150 * time.Millisecond)
@@ -255,10 +256,10 @@ func TestMarkdownInlineMediaAndPercentEncodedSplitAndBottomFade(t *testing.T) {
 	}
 	tt.ClickAt(fsBtn.Bounds.X+fsBtn.Bounds.W*0.5, fsBtn.Bounds.Y+fsBtn.Bounds.H*0.5)
 	tt.Frame()
-	if !a.agent.mediaModals.videoPreview.open || a.agent.mediaModals.videoPreview.player != mockPlayer || !a.agent.mediaModals.videoPreview.borrowedInline {
-		t.Fatalf("expected video lightbox open borrowing inline player, got %+v", a.agent.mediaModals.videoPreview)
+	if !a.media().VideoPreview.Open || a.media().VideoPreview.Player != mockPlayer || !a.media().VideoPreview.BorrowedInline {
+		t.Fatalf("expected video lightbox open borrowing inline player, got %+v", a.media().VideoPreview)
 	}
-	if a.agent.mediaModals.videoPreview.fullscreen {
+	if a.media().VideoPreview.Fullscreen {
 		t.Fatal("expected video lightbox to start in modal mode")
 	}
 	// Toggling full screen inside the video lightbox must only expand the overlay within the window, never altering main window fullscreen state.
@@ -268,7 +269,7 @@ func TestMarkdownInlineMediaAndPercentEncodedSplitAndBottomFade(t *testing.T) {
 	}
 	tt.ClickAt(overlayFS.Bounds.X+overlayFS.Bounds.W*0.5, overlayFS.Bounds.Y+overlayFS.Bounds.H*0.5)
 	tt.Frame()
-	if !a.agent.mediaModals.videoPreview.fullscreen {
+	if !a.media().VideoPreview.Fullscreen {
 		t.Fatal("expected video lightbox fullscreen state to toggle on")
 	}
 	exitFS, ok := tt.AccessByRole(ui.RoleButton, tx.RemoteDesktopExitFullScreen())
@@ -277,12 +278,12 @@ func TestMarkdownInlineMediaAndPercentEncodedSplitAndBottomFade(t *testing.T) {
 	}
 	tt.ClickAt(exitFS.Bounds.X+exitFS.Bounds.W*0.5, exitFS.Bounds.Y+exitFS.Bounds.H*0.5)
 	tt.Frame()
-	if a.agent.mediaModals.videoPreview.fullscreen {
+	if a.media().VideoPreview.Fullscreen {
 		t.Fatal("expected video lightbox fullscreen state to toggle off")
 	}
-	a.closeVideoPreview()
+	a.media().CloseVideoPreview()
 	tt.Frame()
-	if a.agent.mediaModals.videoPreview.open || a.agent.mediaModals.inlineVideo.player != mockPlayer {
+	if a.media().VideoPreview.Open || a.agent.mediaModals.inlineVideo.player != mockPlayer {
 		t.Fatalf("expected closing video lightbox to hand player back to inline video")
 	}
 	savePNG := func(name string) {

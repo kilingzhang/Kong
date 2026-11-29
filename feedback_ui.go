@@ -259,7 +259,7 @@ func (a *app) renderFeedbackOverlay(c *ui.Context, p kit.Palette, inSettingsWind
 		}
 
 		panel.Children(func() {
-			if !a.agent.mediaModals.imagePreview.open && !a.agent.mediaModals.imageEditor.open {
+			if !a.media().HasOpenModal() {
 				c.OnShortcut(0, ui.KeyEscape, dismiss)
 			}
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Shrink(0).Children(func() {
@@ -303,7 +303,7 @@ func (a *app) renderFeedbackOverlay(c *ui.Context, p kit.Palette, inSettingsWind
 			})
 		})
 	})
-	if dialog.Dismissed() && !f.sending && !a.agent.mediaModals.imagePreview.open && !a.agent.mediaModals.imageEditor.open {
+	if dialog.Dismissed() && !f.sending && !a.media().HasOpenModal() {
 		a.closeFeedbackDialog()
 	}
 }
@@ -607,7 +607,7 @@ func (a *app) renderFeedbackAttachmentThumbs(c *ui.Context, p kit.Palette, chipB
 					kit.WSEditIcon.StandardView(c, ui.Hex("#FFFFFF"))
 				})
 				editBtn.OnClick(func() {
-					a.openImageEditorForFeedbackAttachment(attID)
+					a.media().OpenEditorForFeedbackAttachment(attID)
 				})
 			})
 		}

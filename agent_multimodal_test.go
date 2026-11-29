@@ -343,8 +343,8 @@ func TestAgentM2MultimodalAttachDetailAndPreview(t *testing.T) {
 	// Open .png chip -> the image shows over the chat, decoded, not in the split pane.
 	click(t, tt, "sample.png")
 	tt.Frame()
-	if !a.agent.mediaModals.imagePreview.open || a.agent.mediaModals.imagePreview.width <= 0 || a.agent.mediaModals.imagePreview.height <= 0 {
-		t.Fatalf("expected PNG image preview decoded, got open=%v w=%d h=%d", a.agent.mediaModals.imagePreview.open, a.agent.mediaModals.imagePreview.width, a.agent.mediaModals.imagePreview.height)
+	if !a.media().ImagePreview.Open || a.media().ImagePreview.Width <= 0 || a.media().ImagePreview.Height <= 0 {
+		t.Fatalf("expected PNG image preview decoded, got open=%v w=%d h=%d", a.media().ImagePreview.Open, a.media().ImagePreview.Width, a.media().ImagePreview.Height)
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
@@ -352,8 +352,8 @@ func TestAgentM2MultimodalAttachDetailAndPreview(t *testing.T) {
 	// Open .bmp chip -> the BMP decodes into the same preview, 4x4.
 	click(t, tt, "bitmap.bmp")
 	tt.Frame()
-	if !a.agent.mediaModals.imagePreview.open || a.agent.mediaModals.imagePreview.width != 4 || a.agent.mediaModals.imagePreview.height != 4 {
-		t.Fatalf("expected BMP 4x4 image preview, got open=%v w=%d h=%d", a.agent.mediaModals.imagePreview.open, a.agent.mediaModals.imagePreview.width, a.agent.mediaModals.imagePreview.height)
+	if !a.media().ImagePreview.Open || a.media().ImagePreview.Width != 4 || a.media().ImagePreview.Height != 4 {
+		t.Fatalf("expected BMP 4x4 image preview, got open=%v w=%d h=%d", a.media().ImagePreview.Open, a.media().ImagePreview.Width, a.media().ImagePreview.Height)
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()

@@ -3659,8 +3659,8 @@ func TestAgentToolCardsSpecializedRenderingAndProgressiveMore(t *testing.T) {
 		t.Fatalf("expected ImageView card dimension badge, texts=%v", tt.Texts())
 	}
 	clickBtn(imageButton)
-	if preview := a.agent.mediaModals.imagePreview; !preview.open || preview.label != "preview.png" || preview.width != 24 || preview.height != 16 {
-		t.Fatalf("expected the viewed image in the lightbox, got open=%v name=%q size=%dx%d", preview.open, preview.label, preview.width, preview.height)
+	if preview := a.media().ImagePreview; !preview.Open || preview.Label != "preview.png" || preview.Width != 24 || preview.Height != 16 {
+		t.Fatalf("expected the viewed image in the lightbox, got open=%v name=%q size=%dx%d", preview.Open, preview.Label, preview.Width, preview.Height)
 	}
 	for _, blk := range a.ensureLayout().Blocks {
 		if blk != nil && blk.Kind == blockKindFilePreview {
@@ -3669,7 +3669,7 @@ func TestAgentToolCardsSpecializedRenderingAndProgressiveMore(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.agent.mediaModals.imagePreview.open {
+	if a.media().ImagePreview.Open {
 		t.Fatal("expected Escape to close the viewed image lightbox")
 	}
 	clickBtn("Viewed image preview.png")

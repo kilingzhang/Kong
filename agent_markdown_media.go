@@ -361,10 +361,7 @@ func (a *app) closeInlineMarkdownVideo() {
 		return
 	}
 	iv := &a.agent.mediaModals.inlineVideo
-	if a.agent.mediaModals.videoPreview.open && a.agent.mediaModals.videoPreview.borrowedInline && a.agent.mediaModals.videoPreview.player == iv.player {
-		a.agent.mediaModals.videoPreview.borrowedInline = false
-		a.closeVideoPreview()
-	}
+	a.media().DetachInlineVideoIfBorrowed(iv.player)
 	if iv.player != nil {
 		iv.player.Close()
 		iv.player = nil

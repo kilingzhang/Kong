@@ -329,8 +329,8 @@ func TestAgentQueueRendersRichMessageContent(t *testing.T) {
 	}
 	saveSnapshot(t, tt, "codex-queue-rich")
 	click(t, tt, "queue-image.png")
-	if preview := a.agent.mediaModals.imagePreview; !preview.open || preview.width != 80 || preview.height != 60 {
-		t.Fatalf("queued image did not open its preview: open=%v size=%dx%d", preview.open, preview.width, preview.height)
+	if preview := a.media().ImagePreview; !preview.Open || preview.Width != 80 || preview.Height != 60 {
+		t.Fatalf("queued image did not open its preview: open=%v size=%dx%d", preview.Open, preview.Width, preview.Height)
 	}
 	tt.Key(0, ui.KeyEscape)
 

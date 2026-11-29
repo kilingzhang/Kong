@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"io"
 	"kong/internal/redact"
+	mediaui "kong/internal/ui/chat/media"
 	"kong/internal/ui/kit"
 	"net/http"
 	"net/url"
@@ -438,9 +439,16 @@ func (a *app) previewFeedbackAttachment(attID string) {
 	if att.MimeType == "image/gif" && len(raw) > 0 {
 		gifData = raw
 	}
-	target := &agentImageEditTarget{feedbackAttID: att.ID}
-	a.openImagePreviewWithEditTarget(att.Name, src, int(w), int(h), att.SizeBytes, gifData, target)
-	a.agent.mediaModals.imagePreview.inSettingsWindow = a.subsystems.feedback.openInSettings
+	a.media().OpenImagePreview(mediaui.ImagePreviewOpenOpts{
+		Label:            att.Name,
+		Src:              src,
+		Width:            int(w),
+		Height:           int(h),
+		Size:             att.SizeBytes,
+		GIFData:          gifData,
+		EditTarget:       &mediaui.EditTarget{FeedbackAttID: att.ID},
+		InSettingsWindow: a.subsystems.feedback.openInSettings,
+	})
 }
 
 func (a *app) replaceFeedbackAttachmentImage(attID string, pngBytes []byte, previewBmp *ui.Bitmap) bool {

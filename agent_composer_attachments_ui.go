@@ -354,7 +354,7 @@ func (a *app) renderAgentComposerImageChip(c *ui.Context, args agentComposerDeck
 				editBtn.Background(surf.RowHover)
 			}
 			editBtn.Children(func() { kit.WSEditIcon.StandardView(c, tones.Secondary) })
-			editBtn.OnClick(func() { a.openImageEditorForComposer(blk.ID, i, m, displayName) })
+			editBtn.OnClick(func() { a.media().OpenEditorForComposer(blk.ID, i, m, displayName) })
 		}
 		renderRemove()
 	})

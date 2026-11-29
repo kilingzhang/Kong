@@ -20,7 +20,7 @@ import (
 
 func TestAgentPreviewAnimatedGIF(t *testing.T) {
 	_, a, tt, _, _, blockID := newM2AppHarness(t, nil)
-	defer a.closeImagePreview()
+	defer a.media().CloseImagePreview()
 	area := image.Rect(0, 0, 180, 120)
 	var data bytes.Buffer
 	if err := gif.EncodeAll(&data, &gif.GIF{
@@ -45,7 +45,7 @@ func TestAgentPreviewAnimatedGIF(t *testing.T) {
 		Kind: agentproto.MediaKindImage, URL: "data:image/gif;base64," + base64.StdEncoding.EncodeToString(data.Bytes()),
 	}, name)
 	tt.Frame()
-	player := a.agent.mediaModals.imagePreview.gifPlayer
+	player := a.media().ImagePreview.GIFPlayer
 	if player == nil || !player.Playing() || !player.Loop() {
 		t.Fatal("expected the GIF preview to start looping")
 	}
@@ -76,7 +76,7 @@ func TestAgentPreviewAnimatedGIF(t *testing.T) {
 	saveMMRenderSnapshot(t, tt, "codex_image_preview_gif.png")
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if player.Playing() || a.agent.mediaModals.imagePreview.gifPlayer != nil {
+	if player.Playing() || a.media().ImagePreview.GIFPlayer != nil {
 		t.Fatal("closing the overlay must stop GIF playback")
 	}
 }
@@ -122,7 +122,7 @@ func TestAgentUserImageAttachmentClickPreview(t *testing.T) {
 	if !found {
 		t.Fatalf("expected a clickable image tile labelled image.png, texts=%v", tt.Texts())
 	}
-	if a.agent.mediaModals.imagePreview.open {
+	if a.media().ImagePreview.Open {
 		t.Fatal("image preview must stay closed until the tile is clicked")
 	}
 
@@ -132,7 +132,7 @@ func TestAgentUserImageAttachmentClickPreview(t *testing.T) {
 
 	tt.ClickAt(tileRect.X+tileRect.W/2, tileRect.Y+tileRect.H/2)
 	tt.Frame()
-	if !a.agent.mediaModals.imagePreview.open {
+	if !a.media().ImagePreview.Open {
 		t.Fatal("expected clicking an attached pasted image to open the in-app preview")
 	}
 	if !tt.HasText("image.png") {
@@ -147,7 +147,7 @@ func TestAgentUserImageAttachmentClickPreview(t *testing.T) {
 	// Escape closes the preview.
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.agent.mediaModals.imagePreview.open {
+	if a.media().ImagePreview.Open {
 		t.Fatal("expected Escape to close the image preview")
 	}
 	if tt.HasText(dims) {
@@ -157,12 +157,12 @@ func TestAgentUserImageAttachmentClickPreview(t *testing.T) {
 	// Clicking the backdrop closes the preview too.
 	tt.ClickAt(tileRect.X+tileRect.W/2, tileRect.Y+tileRect.H/2)
 	tt.Frame()
-	if !a.agent.mediaModals.imagePreview.open {
+	if !a.media().ImagePreview.Open {
 		t.Fatal("expected the image preview to reopen on a second click")
 	}
 	tt.ClickAt(6, 6)
 	tt.Frame()
-	if a.agent.mediaModals.imagePreview.open {
+	if a.media().ImagePreview.Open {
 		t.Fatal("expected a backdrop click to close the image preview")
 	}
 
@@ -182,7 +182,7 @@ func TestAgentUserImageAttachmentClickPreview(t *testing.T) {
 	saveMMRenderSnapshot(t, tt, "codex_image_preview_glass_dark_zh.png")
 	click(t, tt, txZh.AgentImagePreviewClose())
 	tt.Frame()
-	if a.agent.mediaModals.imagePreview.open {
+	if a.media().ImagePreview.Open {
 		t.Fatal("expected the close control to close the image preview")
 	}
 	a.setLanguage("en")
@@ -232,7 +232,7 @@ func TestAgentUserLocalImageClickOpensPreview(t *testing.T) {
 
 	tt.ClickAt(tileRect.X+tileRect.W/2, tileRect.Y+tileRect.H/2)
 	tt.Frame()
-	if !a.agent.mediaModals.imagePreview.open {
+	if !a.media().ImagePreview.Open {
 		t.Fatal("expected a local image to open the in-app preview")
 	}
 	if !tt.HasText("diagram.png") {
@@ -240,7 +240,7 @@ func TestAgentUserLocalImageClickOpensPreview(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.agent.mediaModals.imagePreview.open {
+	if a.media().ImagePreview.Open {
 		t.Fatal("expected Escape to close the image preview")
 	}
 }
@@ -270,13 +270,13 @@ func TestAgentViewedImageThumbnailUsesRestoredMedia(t *testing.T) {
 	saveMMRenderSnapshot(t, tt, "codex_viewed_image_thumbnail.png")
 	tt.ClickAt(thumbnail.Bounds.X+thumbnail.Bounds.W/2, thumbnail.Bounds.Y+thumbnail.Bounds.H/2)
 	tt.Frame()
-	if preview := a.agent.mediaModals.imagePreview; !preview.open || preview.label != name || preview.width != 960 || preview.height != 540 {
-		t.Fatalf("expected the restored image under the original file name, got open=%v name=%q size=%dx%d", preview.open, preview.label, preview.width, preview.height)
+	if preview := a.media().ImagePreview; !preview.Open || preview.Label != name || preview.Width != 960 || preview.Height != 540 {
+		t.Fatalf("expected the restored image under the original file name, got open=%v name=%q size=%dx%d", preview.Open, preview.Label, preview.Width, preview.Height)
 	}
 	saveMMRenderSnapshot(t, tt, "codex_viewed_image_overlay.png")
 	click(t, tt, a.msg().AgentImagePreviewClose())
 	tt.Frame()
-	if a.agent.mediaModals.imagePreview.open {
+	if a.media().ImagePreview.Open {
 		t.Fatal("expected the close control to dismiss the viewed image overlay")
 	}
 }
@@ -301,13 +301,13 @@ func TestAgentComposerAttachmentsClickPreview(t *testing.T) {
 	saveMMRenderSnapshot(t, tt, "codex_composer_attachment_chips.png")
 	tt.ClickAt(rect.X+rect.W/2, rect.Y+rect.H/2)
 	tt.Frame()
-	if !a.agent.mediaModals.imagePreview.open {
+	if !a.media().ImagePreview.Open {
 		t.Fatal("expected a pasted image chip in the composer to open the in-app preview")
 	}
 	saveMMRenderSnapshot(t, tt, "codex_composer_image_preview.png")
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.agent.mediaModals.imagePreview.open {
+	if a.media().ImagePreview.Open {
 		t.Fatal("expected Escape to close the composer image preview")
 	}
 
@@ -324,7 +324,7 @@ func TestAgentComposerAttachmentsClickPreview(t *testing.T) {
 	rect = requireButtonByAccessOrText(t, tt, "draft.png")
 	tt.ClickAt(rect.X+rect.W/2, rect.Y+rect.H/2)
 	tt.Frame()
-	if !a.agent.mediaModals.imagePreview.open {
+	if !a.media().ImagePreview.Open {
 		t.Fatal("expected a local image chip in the composer to open the in-app preview")
 	}
 	tt.Key(0, ui.KeyEscape)
@@ -342,7 +342,7 @@ func TestAgentComposerAttachmentsClickPreview(t *testing.T) {
 	rect = requireButtonByAccessOrText(t, tt, "voice.wav")
 	tt.ClickAt(rect.X+rect.W/2, rect.Y+rect.H/2)
 	tt.Frame()
-	if a.agent.mediaModals.imagePreview.open {
+	if a.media().ImagePreview.Open {
 		t.Fatal("an audio attachment should not open the image preview")
 	}
 	if fp := waitForFilePreviewPath(t, a, tt, wavPath); fp.Path != wavPath {
@@ -367,7 +367,7 @@ func TestAgentComposerAttachmentsClickPreview(t *testing.T) {
 	rect = requireButtonByAccessOrText(t, tt, "notes.md")
 	tt.ClickAt(rect.X+rect.W/2, rect.Y+rect.H/2)
 	tt.Frame()
-	if a.agent.mediaModals.imagePreview.open {
+	if a.media().ImagePreview.Open {
 		t.Fatal("a file attachment should not open the image preview")
 	}
 	fp := waitForFilePreviewPath(t, a, tt, docPath)

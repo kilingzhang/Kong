@@ -614,7 +614,7 @@ func TestFilePreviewImageClickOpensOverlay(t *testing.T) {
 	x, y := tile.Bounds.X+tile.Bounds.W/2, tile.Bounds.Y+tile.Bounds.H/2
 	tt.ClickAt(tile.Bounds.X-20, y)
 	tt.Frame()
-	if a.agent.mediaModals.imagePreview.open {
+	if a.media().ImagePreview.Open {
 		t.Fatal("clicking next to the image opened the overlay")
 	}
 	saveMMRenderSnapshot(t, tt, "file_preview_image_split.png")
@@ -630,12 +630,12 @@ func TestFilePreviewImageClickOpensOverlay(t *testing.T) {
 	} {
 		tt.ClickAt(x, y)
 		tt.Frame()
-		preview := a.agent.mediaModals.imagePreview
+		preview := a.media().ImagePreview
 		if loadedImgSrc == nil {
-			loadedImgSrc = preview.src
+			loadedImgSrc = preview.Src
 		}
-		if !preview.open || preview.src == nil || preview.src != loadedImgSrc || preview.label != name ||
-			preview.width != 1280 || preview.height != 800 || preview.size != int64(len(data)) {
+		if !preview.Open || preview.Src == nil || preview.Src != loadedImgSrc || preview.Label != name ||
+			preview.Width != 1280 || preview.Height != 800 || preview.Size != int64(len(data)) {
 			t.Fatalf("expected the loaded split image and its metadata in the shared preview, got %+v", preview)
 		}
 		dialog, ok := tt.AccessByRole(ui.RoleDialog, a.msg().AgentImagePreviewTitle())
@@ -645,30 +645,30 @@ func TestFilePreviewImageClickOpensOverlay(t *testing.T) {
 		if dismiss.name == "Escape" {
 			saveMMRenderSnapshot(t, tt, "file_preview_image_overlay.png")
 			tx := a.msg()
-			st := &a.agent.mediaModals.imagePreview
+			st := &a.media().ImagePreview
 			click(t, tt, tx.AgentImagePreviewZoomIn())
 			tt.Frame()
-			if st.zoom <= 1 || st.scroll.MaxX <= 0 || st.scroll.MaxY <= 0 {
-				t.Fatalf("expected the enlarged image to pan on both axes, zoom=%v scroll=%+v", st.zoom, st.scroll)
+			if st.Zoom <= 1 || st.Scroll.MaxX <= 0 || st.Scroll.MaxY <= 0 {
+				t.Fatalf("expected the enlarged image to pan on both axes, zoom=%v scroll=%+v", st.Zoom, st.Scroll)
 			}
-			scrollY := st.scroll.Y
+			scrollY := st.Scroll.Y
 			tt.Wheel(dialog.Bounds.X+dialog.Bounds.W/2, dialog.Bounds.Y+dialog.Bounds.H/2, 0, 40)
 			tt.Advance(250 * time.Millisecond)
 			tt.Frame()
-			if st.scroll.Y == scrollY {
+			if st.Scroll.Y == scrollY {
 				t.Fatal("expected scrolling to reveal another part of the enlarged image")
 			}
 			saveMMRenderSnapshot(t, tt, "file_preview_image_zoomed.png")
 			click(t, tt, tx.AgentImagePreviewFit())
 			click(t, tt, tx.AgentImagePreviewZoomOut())
 			tt.Frame()
-			if st.zoom >= 1 || st.scroll.X != 0 || st.scroll.Y != 0 {
-				t.Fatalf("expected the image to shrink without retaining the pan position, zoom=%v scroll=%+v", st.zoom, st.scroll)
+			if st.Zoom >= 1 || st.Scroll.X != 0 || st.Scroll.Y != 0 {
+				t.Fatalf("expected the image to shrink without retaining the pan position, zoom=%v scroll=%+v", st.Zoom, st.Scroll)
 			}
 		}
 		dismiss.run()
 		tt.Frame()
-		if a.agent.mediaModals.imagePreview.open || a.agent.mediaModals.imagePreview.src != nil {
+		if a.media().ImagePreview.Open || a.media().ImagePreview.Src != nil {
 			t.Fatalf("expected %s to close the overlay and release its reference to the image", dismiss.name)
 		}
 		if snap, ok := a.explorer().PreviewSnapshot(pane.ID); findTiledBlockByKind(wl, win, blockKindFilePreview) != pane || !ok || snap.Path != imagePath {

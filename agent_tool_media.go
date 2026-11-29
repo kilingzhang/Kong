@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	mediaui "kong/internal/ui/chat/media"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -156,8 +157,8 @@ func (a *app) renderAgentToolFileMedia(c *ui.Context, args agentToolMediaArgs) {
 		case media.kind == markdownMediaImage && src != nil:
 			a.openImagePreviewFromThumb(label, image, nil)
 		case media.kind == markdownMediaVideo && src != nil && a.canOpenInLocalHostShell(serverID):
-			a.openVideoPreview(videoPreviewOpenOpts{
-				title: label, path: media.path, blockID: blockID, baseDir: baseDir,
+			a.media().OpenVideoPreview(mediaui.VideoPreviewOpenOpts{
+				Title: label, Path: media.path, BlockID: blockID, BaseDir: baseDir,
 			})
 		default:
 			a.explorer().OpenFilePreviewFromBlock(blockID, baseDir, kit.FilePreviewTarget{Path: media.path, ServerID: serverID})

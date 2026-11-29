@@ -335,16 +335,6 @@ type agentEmptyPaneArgs struct {
 	pv    *agentPaneView
 }
 
-type imageEditorToolbarBtnOpts struct {
-	key     string
-	label   string
-	size    float32
-	active  bool
-	enabled bool
-	accent  ui.Color
-	action  func()
-}
-
 type agentUserMetaRowArgs struct {
 	tones       agentTones
 	p           kit.Palette

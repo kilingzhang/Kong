@@ -9,6 +9,7 @@ import (
 	"kong/internal/nodebridge"
 	devicesui "kong/internal/ui/devices"
 	"kong/internal/ui/chat/gitpanel"
+	mediaui "kong/internal/ui/chat/media"
 	"kong/internal/ui/chat/wireinspector"
 	"kong/internal/ui/kit"
 	creationui "kong/internal/ui/creation"
@@ -144,6 +145,7 @@ func newApp() *app {
 	a.subsystems.devices = devicesui.New(&devicesHost{a: a})
 	a.subsystems.wireInspector = wireinspector.New(&wireInspectorHost{a: a})
 	a.subsystems.gitPanel = gitpanel.New(&gitPanelHost{a: a})
+	a.subsystems.media = mediaui.New(&mediaHost{a: a})
 	a.layout.onCloseBlock = a.parkSideChatPanesForClosingBlock
 	a.layout.onDeleteBlock = a.deletePaneBlock
 	return a
@@ -613,8 +615,8 @@ func (a *app) renderMainGlobalOverlays(c *ui.Context, t *ui.Theme, p kit.Palette
 	a.renderGlobalRemoteModals(c, p, false)
 	a.subsystems.simDevices.RenderFloatingMiniPlayer(c, t, p)
 	a.renderFeedbackOverlay(c, p, false)
-	a.agentImagePreviewOverlayForWindow(c, t, p, false)
-	a.agentImageEditorOverlayForWindow(c, t, p, false)
+	a.media().RenderImagePreviewOverlayForWindow(c, t, p, false)
+	a.media().RenderEditorOverlayForWindow(c, t, p, false)
 	a.renderMobileFloatingVoicePill(c, t, p, m, h)
 	a.serverUpdateOverlay(c, p)
 	a.renderMobileCapturePromptOverlay(c, p)
@@ -679,8 +681,8 @@ func (a *app) view(c *ui.Context) {
 		a.renderPlatformQRScanner(c, p)
 		a.renderGlobalRemoteModals(c, p, false)
 		a.renderFeedbackOverlay(c, p, false)
-		a.agentImagePreviewOverlayForWindow(c, t, p, false)
-		a.agentImageEditorOverlayForWindow(c, t, p, false)
+		a.media().RenderImagePreviewOverlayForWindow(c, t, p, false)
+		a.media().RenderEditorOverlayForWindow(c, t, p, false)
 		a.renderMobileCapturePromptOverlay(c, p)
 		a.renderWindowPillToasts(c, p)
 		a.notificationOverlay(c, p)
@@ -690,8 +692,8 @@ func (a *app) view(c *ui.Context) {
 	if a.subsystems.screensaver.open && saverProg >= 0.999 {
 		a.screensaverView(c, t, p, m, h, bar)
 		a.renderFeedbackOverlay(c, p, false)
-		a.agentImagePreviewOverlayForWindow(c, t, p, false)
-		a.agentImageEditorOverlayForWindow(c, t, p, false)
+		a.media().RenderImagePreviewOverlayForWindow(c, t, p, false)
+		a.media().RenderEditorOverlayForWindow(c, t, p, false)
 		a.renderMobileCapturePromptOverlay(c, p)
 		a.renderWindowPillToasts(c, p)
 		a.notificationOverlay(c, p)
@@ -726,7 +728,7 @@ func (a *app) view(c *ui.Context) {
 	a.agentRollbackOverlay(c, t, p)
 	a.agentSideChatDeleteOverlay(c, t, p)
 	a.renderOrphanWorktreeDeleteModal(c, t, p, a.agentChatTones(t, p), a.agentSurfaces(t, p), a.tx(c))
-	a.agentVideoPreviewOverlay(c, t, p)
+	a.media().RenderVideoPreviewOverlay(c, t, p)
 	if onboardProg > 0.005 {
 		a.onboardingTransitionLayer(c, t, p, m, h, bar, onboardProg)
 	}
