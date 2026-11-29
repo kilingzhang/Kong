@@ -1,22 +1,34 @@
-//go:build !e2e
+//go:build e2e
 
-package main
+package creation
 
 import (
 	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/egoist/mygo"
 	"kong/internal/kongproto"
 )
 
-const creationWithE2E = false
+const (
+	creationTestHostKeyEnv = "KONG_CREATION_TEST_HOST_KEY_HEX"
+	WithE2E                = true
+)
 
-// loadOrCreateCreationHostKey reads (or initializes on first creation promote) the 32-byte
-// per-bundle HMAC key stored in the user's macOS Login Keychain.
-func loadOrCreateCreationHostKey(bundleID string) ([]byte, []string, error) {
+// LoadOrCreateHostKey supports an isolated test hex key env var in E2E builds (for locked
+// headless SSH sessions) while preserving standard Login Keychain operation when unset.
+func LoadOrCreateHostKey(bundleID string) ([]byte, []string, error) {
+	if hexEnv := strings.TrimSpace(os.Getenv(creationTestHostKeyEnv)); hexEnv != "" {
+		raw, err := hex.DecodeString(hexEnv)
+		if err != nil || len(raw) != 32 {
+			return nil, nil, fmt.Errorf("invalid %s: expected 64 hex chars", creationTestHostKeyEnv)
+		}
+		return raw, []string{creationTestHostKeyEnv + "=" + hexEnv}, nil
+	}
 	acct := strings.TrimSpace(bundleID)
 	if acct == "" {
 		acct = "app.kong"
@@ -39,8 +51,9 @@ func loadOrCreateCreationHostKey(bundleID string) ([]byte, []string, error) {
 	return key, nil, nil
 }
 
-func rebindCreationHostKey(bundleID string, key []byte) error {
-	if len(key) != 32 {
+// RebindHostKey replaces a mismatched keychain HMAC key with key.
+func RebindHostKey(bundleID string, key []byte) error {
+	if len(key) != 32 || strings.TrimSpace(os.Getenv(creationTestHostKeyEnv)) != "" {
 		return nil
 	}
 	acct := strings.TrimSpace(bundleID)

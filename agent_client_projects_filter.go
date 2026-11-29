@@ -5,6 +5,7 @@ import (
 	"errors"
 	"github.com/egoist/mygo"
 	"kong/internal/agentproto"
+	creationui "kong/internal/ui/creation"
 	"kong/internal/ui/kit"
 	"os"
 	"path/filepath"
@@ -574,9 +575,9 @@ func (a *app) agentClearSidebarFilters() {
 }
 
 func (a *app) agentToggleProjectFilter(projectID string) {
-	if projectID == virtualCreationProjectID {
+	if projectID == creationui.VirtualProjectID {
 		a.agent.sidebarSearch.projectFilterOpen = false
-		a.openCreationSession(false)
+		a.creation.OpenSession(false)
 		return
 	}
 	a.agent.sidebarShelves.sidebarRecentSessionID = ""
@@ -600,9 +601,9 @@ func (a *app) agentToggleProjectFilter(projectID string) {
 }
 
 func (a *app) agentSetSingleProjectFilter(projectID string) {
-	if projectID == virtualCreationProjectID {
+	if projectID == creationui.VirtualProjectID {
 		a.agent.sidebarSearch.projectFilterOpen = false
-		a.openCreationSession(false)
+		a.creation.OpenSession(false)
 		return
 	}
 	a.agent.sidebarShelves.sidebarRecentSessionID = ""
@@ -677,7 +678,7 @@ func (a *app) agentFilteredProjects(query string) []agentproto.Project {
 		}
 	}
 	virtualCreation := agentproto.Project{
-		ID:   virtualCreationProjectID,
+		ID:   creationui.VirtualProjectID,
 		Name: agentproto.CreationProjectName,
 		Meta: map[string]string{agentproto.ProjectMetaSystemKey: agentproto.SessionRoleCreation},
 	}
@@ -924,4 +925,13 @@ func (a *app) agentScopedFilterProjects() []agentproto.Project {
 		}
 	}
 	return out
+}
+
+func (a *app) hasCreationProject() bool {
+	for _, p := range a.agent.index.Projects {
+		if p.IsCreation() {
+			return true
+		}
+	}
+	return false
 }

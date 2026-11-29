@@ -1,32 +1,30 @@
-package main
+package creation
 
 import (
-	"github.com/egoist/mygo/ui"
-	"kong/internal/pixelart"
-	"kong/locales"
 	"math"
-	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
 
+	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
 	"kong/internal/pathfmt"
+	"kong/internal/pixelart"
 	"kong/internal/ui/kit"
+	"kong/locales"
 )
 
-func (a *app) renderCreationPopoverCollectionsSection(c *ui.Context, pc *creationPopoverRenderCtx) {
-	t, p, tones, surf, tx, st, se, pv, disableMotion :=
-		pc.t, pc.p, pc.tones, pc.surf, pc.tx, pc.st, pc.se, pc.pv, pc.disableMotion
+func (u *Controller) renderPopoverCollectionsSection(c *ui.Context, pc *creationPopoverRenderCtx) {
+	t, p, secondaryTone, tertiaryTone, surf, tx, st, disableMotion :=
+		pc.t, pc.p, pc.secondaryTone, pc.tertiaryTone, pc.surf, pc.tx, pc.st, pc.disableMotion
 	ui.Column(c.Key("creation-pop-versions")).FillWidth().Gap(6).MinWidth(0).Children(func() {
 		ui.Row(c.Key("creation-pop-versions-hdr")).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tx.CreationSavedVersionsTitle()).FontSize(11.5).FontWeight(600).TextColor(tones.Secondary)
+			ui.Text(c, tx.CreationSavedVersionsTitle()).FontSize(11.5).FontWeight(600).TextColor(secondaryTone)
 			creationHeaderActionButton(c, creationHeaderBtnOpts{
 				t: t, p: p, surf: surf, key: "creation-pop-all-versions",
 				label: tx.CreationManageVersionsBtn(len(st.Versions)), disableMotion: disableMotion,
 				onClick: func() {
-					pv.reqDeck.creationPopoverOpen = false
-					a.openCreativeWorkshop()
+					*pc.popoverOpen = false
+					u.OpenWorkshop()
 				},
 			})
 		})
@@ -34,31 +32,31 @@ func (a *app) renderCreationPopoverCollectionsSection(c *ui.Context, pc *creatio
 			Background(p.Canvas.Alpha(0.7)).Border(1, p.Border.Alpha(0.7)).Clip().Children(func() {
 			ui.Scroll(c.Key("creation-pop-versions-scroll")).FillWidth().MaxHeight(168).Padding(6).Children(func() {
 				ui.Column(c.Key("creation-pop-versions-list")).FillWidth().Gap(6).MinWidth(0).Children(func() {
-					busy := st.BuildRunning || a.creation.applying
+					busy := st.BuildRunning || u.Applying
 					for _, v := range st.Versions {
 						v := v
 						isActive := st.ActiveSlot != "" && st.ActiveSlot != kongproto.SlotFactory && v.ID == st.ActiveVersionID
 						isWorking := v.ID == st.WorkingVersionID
 						canDevelop := !isWorking || st.WorktreeDirty
-						deleting := se.modals.confirmDeleteVersionID == v.ID
+						deleting := u.Modals.ConfirmDeleteVersionID == v.ID
 
 						ui.Column(c.Key("creation-pop-ver-"+v.ID)).FillWidth().Padding(6, 8).Gap(5).Radius(7).
 							Background(t.Text.Alpha(0.035)).Border(0.5, p.Border.Alpha(0.55)).MinWidth(0).Children(func() {
-							if se.modals.renamingVersionID == v.ID {
+							if u.Modals.RenamingVersionID == v.ID {
 								renderCreationVersionNameInputRow(c, creationVersionNameRowOpts{
-									t: t, p: p, tones: tones, surf: surf,
+									t: t, p: p, tertiaryTone: tertiaryTone, surf: surf, host: u.host,
 									key:           "creation-pop-ren-" + v.ID,
-									draft:         &se.modals.renamingDraft,
-									handle:        &se.modals.renameHandle,
-									focusPending:  &se.modals.renamingFocus,
+									draft:         &u.Modals.RenamingDraft,
+									handle:        &u.Modals.RenameHandle,
+									focusPending:  &u.Modals.RenamingFocus,
 									placeholder:   tx.CreationVersionNamePlaceholder(),
 									saveLabel:     tx.CreationSaveConfirm(),
 									cancelLabel:   tx.CreationCancel(),
 									disableMotion: disableMotion,
-									onSave:        func() { a.renameCreationVersion(v.ID, se.modals.renamingDraft) },
+									onSave:        func() { u.renameVersion(v.ID, u.Modals.RenamingDraft) },
 									onCancel: func() {
-										se.modals.renamingVersionID = ""
-										se.modals.renamingDraft = ""
+										u.Modals.RenamingVersionID = ""
+										u.Modals.RenamingDraft = ""
 									},
 								})
 								return
@@ -78,7 +76,7 @@ func (a *app) renderCreationPopoverCollectionsSection(c *ui.Context, pc *creatio
 									}
 								})
 								if buildTag := shortCreationBuildID(v.BuildID); buildTag != "" {
-									ui.Text(c, buildTag).Font(a.monoFontFamily()).FontSize(a.scaledCardMonoFont(10)).TextColor(tones.Tertiary)
+									ui.Text(c, buildTag).Font(u.host.MonoFontFamily()).FontSize(u.host.ScaledCardMonoFont(10)).TextColor(tertiaryTone)
 								}
 							})
 
@@ -91,7 +89,7 @@ func (a *app) renderCreationPopoverCollectionsSection(c *ui.Context, pc *creatio
 									creationHeaderActionButton(c, creationHeaderBtnOpts{
 										t: t, p: p, surf: surf, key: "creation-pop-ver-apply-" + v.ID,
 										label: actLabel, accentTint: true, disabled: busy, disableMotion: disableMotion,
-										onClick: func() { a.switchToSavedCreationVersion(v) },
+										onClick: func() { u.switchToSavedVersion(v) },
 									})
 								}
 								if canDevelop {
@@ -99,8 +97,8 @@ func (a *app) renderCreationPopoverCollectionsSection(c *ui.Context, pc *creatio
 										t: t, p: p, surf: surf, key: "creation-pop-ver-dev-" + v.ID,
 										label: tx.CreationDevelopFromVersion(), disabled: busy, disableMotion: disableMotion,
 										onClick: func() {
-											pv.reqDeck.creationPopoverOpen = false
-											a.developFromCreationVersion(v.ID)
+											*pc.popoverOpen = false
+											u.developFromVersion(v.ID)
 										},
 									})
 								}
@@ -108,29 +106,29 @@ func (a *app) renderCreationPopoverCollectionsSection(c *ui.Context, pc *creatio
 									t: t, p: p, surf: surf, key: "creation-pop-ver-ren-" + v.ID,
 									label: tx.CreationRenameVersion(), disableMotion: disableMotion,
 									onClick: func() {
-										se.modals.savingCurrentOpen = false
-										se.modals.confirmDeleteVersionID = ""
-										se.modals.renamingVersionID = v.ID
-										se.modals.renamingDraft = v.Name
-										se.modals.renamingFocus = true
+										u.Modals.SavingCurrentOpen = false
+										u.Modals.ConfirmDeleteVersionID = ""
+										u.Modals.RenamingVersionID = v.ID
+										u.Modals.RenamingDraft = v.Name
+										u.Modals.RenamingFocus = true
 									},
 								})
 								if deleting {
 									creationHeaderActionButton(c, creationHeaderBtnOpts{
 										t: t, p: p, surf: surf, key: "creation-pop-ver-del-ok-" + v.ID,
 										label: tx.CreationConfirmDeleteVersion(), disableMotion: disableMotion,
-										onClick: func() { a.deleteCreationVersion(v.ID) },
+										onClick: func() { u.deleteVersion(v.ID) },
 									})
 									creationHeaderActionButton(c, creationHeaderBtnOpts{
 										t: t, p: p, surf: surf, key: "creation-pop-ver-del-no-" + v.ID,
 										label: tx.CreationCancel(), disableMotion: disableMotion,
-										onClick: func() { se.modals.confirmDeleteVersionID = "" },
+										onClick: func() { u.Modals.ConfirmDeleteVersionID = "" },
 									})
 								} else {
 									creationHeaderActionButton(c, creationHeaderBtnOpts{
 										t: t, p: p, surf: surf, key: "creation-pop-ver-del-" + v.ID,
 										label: tx.CreationDeleteVersion(), disableMotion: disableMotion,
-										onClick: func() { se.modals.confirmDeleteVersionID = v.ID },
+										onClick: func() { u.Modals.ConfirmDeleteVersionID = v.ID },
 									})
 								}
 							})
@@ -142,13 +140,14 @@ func (a *app) renderCreationPopoverCollectionsSection(c *ui.Context, pc *creatio
 	})
 }
 
-func (a *app) creationSettings(c *ui.Context, p kit.Palette, card ui.Color) {
-	tx := a.tx(c)
-	if a.settings.Nav.Subpage == "creative_workshop" {
-		a.creationWorkshopSubpage(c, p, card)
+func (u *Controller) RenderSettings(c *ui.Context, p kit.Palette, card ui.Color, inWorkshopSubpage bool) {
+	tx := u.host.Tx(c)
+	if inWorkshopSubpage {
+		u.RenderWorkshopSubpage(c, p, card)
 		return
 	}
-	st := a.effectiveCreationStatus()
+	u.ensureMaps()
+	st := u.EffectiveStatus()
 	activeCount := 0
 	for _, fp := range st.Features {
 		if fp.Enabled && fp.Status == kongproto.FeatureStatusActive {
@@ -156,9 +155,9 @@ func (a *app) creationSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 		}
 	}
 
-	errNotice := strings.TrimSpace(a.creation.applyErr)
+	errNotice := strings.TrimSpace(u.ApplyErr)
 	if errNotice == "" {
-		errNotice = strings.TrimSpace(a.creation.lastErr)
+		errNotice = strings.TrimSpace(u.LastErr)
 	}
 	if errNotice == "" {
 		errNotice = strings.TrimSpace(st.SourceError)
@@ -175,15 +174,15 @@ func (a *app) creationSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				if st.ActiveSlot != "" && st.ActiveSlot != kongproto.SlotFactory {
 					kit.SettingsButton(c, "dev-revert-factory", p, tx.CreationRevertFactory()).
-						Disabled(a.creation.applying).
+						Disabled(u.Applying).
 						OnClick(func() {
-							a.revertToFactoryBuild()
+							u.RevertToFactory()
 						})
 				}
 				kit.SettingsPrimaryButton(c, "dev-open-creation", p, tx.CreationSidebarAction()).
-					Disabled(a.creation.opening).
+					Disabled(u.Opening).
 					OnClick(func() {
-						a.openCreationSession(false)
+						u.OpenSession(false)
 					})
 			})
 		})
@@ -208,9 +207,9 @@ func (a *app) creationSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 					kit.SettingsButton(c, "dev-setup-tc", p, setupBtn).
 						OnClick(func() {
 							if sourceOnly {
-								a.setupCreationSource()
+								u.SetupSource()
 							} else {
-								a.setupCreationToolchain()
+								u.SetupToolchain()
 							}
 						})
 				}
@@ -224,187 +223,43 @@ func (a *app) creationSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 		timelineSummary = strings.TrimPrefix(timelineSummary, tx.CreationSubpageWorkshop()+"：")
 		timelineSummary = strings.TrimPrefix(timelineSummary, tx.CreationSubpageWorkshop()+": ")
 		kit.SettingsDrillRow(c, "dev-open-workshop", p, tx.CreationSubpageWorkshop(), "", timelineSummary, func() {
-			a.settings.NavigateSubpage("creative_workshop")
-			if a.server.connected {
-				a.refreshCreationStatus()
-			}
+			u.OpenWorkshop()
 		})
 	})
-	// The error sits below the card, so a failure never pushes the control the
-	// user just pressed out from under the pointer.
 	if errNotice != "" {
 		ui.Row(c).FillWidth().Margin(10, 0, 0, 0).Children(func() {
-			a.renderAgentNoticeBanner(c, p, "error", errNotice)
-		})
-	}
-
-}
-
-// logsSummaryRows renders compact local logs and pending crash rows inside
-// the System & Creation main Logs & System card.
-func (a *app) logsSummaryRows(c *ui.Context, p kit.Palette) {
-	tx := a.tx(c)
-	now := c.Now()
-	usageBytes, usageFiles := diagnosticsUsage(a.diagnosticsStateDir())
-	logsCleared := !a.diag.logsClearedUntil.IsZero() && now.Before(a.diag.logsClearedUntil)
-	if logsCleared {
-		c.After(a.diag.logsClearedUntil.Sub(now))
-	}
-	clearLabel := tx.LogsClearAction()
-	if logsCleared {
-		clearLabel = "✓ " + tx.LogsClearedAction()
-	}
-	kit.SettingsRow(c, p, tx.LogsStorageTitle(), tx.LogsUsageFmt(formatDiagnosticSize(usageBytes), usageFiles), func() {
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			kit.SettingsButton(c, "logs-reveal-folder", p, tx.LogsRevealAction()).
-				OnClick(func() { a.revealDiagnosticsFolder() })
-			kit.SettingsButton(c, "logs-clear", p, clearLabel).
-				OnClick(func() { a.clearDiagnosticLogs() })
-		})
-	})
-	if a.subsystems.feedback.capture.pendingCrash != nil {
-		kit.SettingsRule(c, p)
-		kit.SettingsRow(c, p, tx.FeedbackSettingsTitle(), tx.FeedbackSettingsCrashReadyDesc(), func() {
-			kit.SettingsPrimaryButton(c, "logs-report-crash", p, tx.FeedbackSettingsReportCrashAction()).
-				OnClick(func() {
-					a.openFeedbackDialog(true, true)
-				})
+			u.host.RenderNoticeBanner(c, p, "error", errNotice)
 		})
 	}
 }
 
-// systemDebugAdvancedSection renders low-frequency diagnostics & developer
-// inspection tools inside System & Creation -> Advanced.
-func (a *app) systemDebugAdvancedSection(c *ui.Context, p kit.Palette, card ui.Color) {
-	tx := a.tx(c)
-	target := a.effectiveSettingsTarget()
-	prefs := &a.prefs
-	isLocal := target == localServerID
-	hudLayoutSeg := &a.metalPerf.metalHUDLayoutSeg
-	onChange := a.preferencesChanged
-
-	if isLocal {
-		a.renderDeveloperSandboxSection(c, p, card)
-	}
-	kit.SettingsHeading(c, p, tx.SystemDebugAdvancedHeading(), !isLocal)
-	kit.SettingsCard(c, card, func() {
-		kit.SettingsRow(c, p, tx.DeveloperModeTitle(), tx.DeveloperModeDesc(), func() {
-			kit.SettingsSwitchKeyed(c.Key("logs-collection-switch"), &prefs.Developer.Enabled).
-				Label(tx.DeveloperModeTitle()).
-				OnChange(func() {
-					onChange()
-					if target == localServerID {
-						a.syncDiagnosticsCollection()
-					}
-				})
-		})
-		if isLocal {
-			kit.SettingsRule(c, p)
-			bundleDesc := tx.DeveloperBundleDisabledDesc()
-			switch {
-			case a.diag.exporting:
-				bundleDesc = tx.DeveloperBundleExportingDesc()
-			case a.prefs.Developer.Enabled && a.diag.lastExportPath != "":
-				bundleDesc = tx.DeveloperBundleSavedFmt(filepath.Base(a.diag.lastExportPath))
-			case a.prefs.Developer.Enabled:
-				bundleDesc = tx.DeveloperBundleReadyDesc()
-			}
-			exportLabel := tx.DeveloperExportBundleAction()
-			if a.diag.exporting {
-				exportLabel = tx.DeveloperExportingAction()
-			}
-			kit.SettingsRow(c, p, tx.DeveloperBundleTitle(), bundleDesc, func() {
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					if a.prefs.Developer.Enabled && !a.diag.exporting && a.diag.lastExportPath != "" {
-						kit.SettingsButton(c, "logs-reveal-bundle", p, tx.FilePreviewRevealInFinder()).
-							OnClick(func() {
-								a.revealLastDiagnosticBundle()
-							})
-					}
-					kit.SettingsButton(c, "logs-export-bundle", p, exportLabel).
-						Disabled(!a.prefs.Developer.Enabled || a.diag.exporting).
-						OnClick(func() {
-							a.exportDiagnosticsInteractive()
-						})
-				})
-			})
-			kit.SettingsRule(c, p)
-			services := c.Services()
-			now := c.Now()
-			debugCopied := !a.diag.debugCopiedUntil.IsZero() && now.Before(a.diag.debugCopiedUntil)
-			if debugCopied {
-				c.After(a.diag.debugCopiedUntil.Sub(now))
-			}
-			copyLabel := tx.ShortcutActionClientDebugCopy()
-			if debugCopied {
-				copyLabel = "✓ " + tx.ServerCopied()
-			}
-			kit.SettingsRow(c, p, tx.DeveloperDebugSummaryTitle(), tx.DeveloperDebugSummaryDesc(), func() {
-				kit.SettingsButton(c, "logs-copy-debug", p, copyLabel).
-					OnClick(func() {
-						services.WriteClipboard(a.debugSummaryClipboardText())
-						a.diag.debugCopiedUntil = now.Add(1400 * time.Millisecond)
-					})
-			})
-		}
-		kit.SettingsRule(c, p)
-		kit.SettingsRow(c, p, tx.LayoutGuidesTitle(), tx.LayoutGuidesDesc(), func() {
-			kit.SettingsSwitchKeyed(c.Key("labs-layout-guides"), &prefs.Developer.LayoutGuides).
-				Label(tx.LayoutGuidesTitle()).
-				OnChange(onChange)
-		})
-		if metalHUDSupported() && kit.PlatformDesktop {
-			kit.SettingsRule(c, p)
-			kit.SettingsRow(c, p, tx.MetalHudTitle(), tx.MetalHudDesc(), func() {
-				kit.SettingsSwitchKeyed(c.Key("labs-metal-hud"), &prefs.Developer.MetalHUD).
-					Label(tx.MetalHudTitle()).
-					OnChange(func() {
-						a.metalHUDSettingChanged()
-					})
-			})
-			if prefs.Developer.MetalHUD {
-				kit.SettingsRule(c, p)
-				kit.SettingsRow(c, p, tx.MetalHudLayoutTitle(), "", func() {
-					*hudLayoutSeg = metalHUDLayoutSegment(prefs.Developer.MetalHUDLayout)
-					kit.SettingsSegmented(c, "labs-hud-layout", kit.MotionMode(a.motion), hudLayoutSeg, tx.MetalHudLayoutFPS(), tx.MetalHudLayoutFull()).
-						Label(tx.MetalHudLayoutTitle()).
-						MinWidth(176).
-						OnChange(func() {
-							prefs.Developer.MetalHUDLayout = metalHUDLayoutFromSegment(*hudLayoutSeg)
-							onChange()
-						})
-				})
-			}
-		}
-	})
-}
-
-func (a *app) creationWorkshopSubpage(c *ui.Context, p kit.Palette, card ui.Color) {
+func (u *Controller) RenderWorkshopSubpage(c *ui.Context, p kit.Palette, card ui.Color) {
+	u.ensureMaps()
 	t := c.Theme()
-	tx := a.tx(c)
-	st := a.effectiveCreationStatus()
-	se := a.ensureCreationState()
+	tx := u.host.Tx(c)
+	st := u.EffectiveStatus()
 	activeItemsCount := 0
 	for _, fp := range st.Features {
 		if fp.Enabled && fp.Status == kongproto.FeatureStatusActive {
 			activeItemsCount++
 		}
 	}
+	_, tertiaryTone, _ := u.host.ChatTones(t, p)
 	vc := creationWorkshopViewCtx{
 		t: t, p: p, card: card, tx: tx,
-		surf: a.agentSurfaces(t, p), tones: a.agentChatTones(t, p),
-		st: st, se: se, now: c.Now(), activeItemsCount: activeItemsCount,
-		disableMotion: a.pillMotionDisabled(c), busy: st.BuildRunning || a.creation.applying,
+		surf: u.host.AgentSurfaces(t, p), tertiaryTone: tertiaryTone,
+		st: st, now: c.Now(), activeItemsCount: activeItemsCount,
+		disableMotion: u.host.PillMotionDisabled(c), busy: st.BuildRunning || u.Applying,
 	}
-	a.renderCreationOverviewCard(c, vc)
-	a.renderCreationFeaturesSection(c, vc)
-	a.renderCreationCollectionsSection(c, vc)
+	u.renderOverviewCard(c, vc)
+	u.renderFeaturesSection(c, vc)
+	u.renderCollectionsSection(c, vc)
 }
 
-func renderCreationDiffViewer(c *ui.Context, a *app, p kit.Palette, key string, files []kongproto.FileDelta) {
-	monoFont := a.monoFontFamily()
-	pathFont := a.scaledCardMonoFont(11)
-	diffFont := a.scaledCardMonoFont(10.5)
+func (u *Controller) renderDiffViewer(c *ui.Context, p kit.Palette, key string, files []kongproto.FileDelta) {
+	monoFont := u.host.MonoFontFamily()
+	pathFont := u.host.ScaledCardMonoFont(11)
+	diffFont := u.host.ScaledCardMonoFont(10.5)
 	ui.Column(c.Key(key)).FillWidth().Padding(8, 10).Gap(6).Radius(8).
 		Background(p.Canvas).Border(1, p.Border).Selectable().MinWidth(0).Children(func() {
 		for _, fd := range files {

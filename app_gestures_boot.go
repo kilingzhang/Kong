@@ -431,10 +431,10 @@ func runMain(args []string, baseOpts LaunchOptions) int {
 			return
 		}
 		if opts.RestoreSnapshotPath != "" {
-			restoreCreationUISnapshotFn(a, opts.RestoreSnapshotPath)
+			a.restoreCreationUISnapshot(opts.RestoreSnapshotPath)
 		}
 		if opts.BootFallbackReason != "" {
-			handleCreationBootNoticesFn(a)
+			a.creation.HandleBootNotices()
 		}
 		if kit.PlatformDesktop {
 			a.clearCreationBootSentinel()

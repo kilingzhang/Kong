@@ -586,7 +586,7 @@ func (a *app) renderAgentSidebarFooter(c *ui.Context, t *ui.Theme, p kit.Palette
 		ui.Row(c.Key("sidebar-footer-right")).MinWidth(0).Gap(actionGap).AlignItems(ui.Center).Justify(ui.End).Children(func() {
 			if desktop {
 				a.renderSidebarUpdateButton(c, t, p, tx)
-				a.drainCreationMain()
+				a.creation.DrainMain()
 			}
 
 			hasPendingCrash := a.subsystems.feedback.capture.pendingCrash != nil

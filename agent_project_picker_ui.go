@@ -10,6 +10,7 @@ import (
 	"kong/locales"
 
 	"kong/internal/pathfmt"
+	creationui "kong/internal/ui/creation"
 	"kong/internal/ui/kit"
 )
 
@@ -74,7 +75,7 @@ func (a *app) collectProjectPickerHosts() ([]agentProjectPickerHost, int) {
 	allProjs := a.agentUserProjects()
 	if a.isDesktopPlatform() && runtime.GOOS == "darwin" && !a.hasCreationProject() {
 		allProjs = append(allProjs, agentproto.Project{
-			ID:   virtualCreationProjectID,
+			ID:   creationui.VirtualProjectID,
 			Name: agentproto.CreationProjectName,
 			Meta: map[string]string{agentproto.ProjectMetaSystemKey: agentproto.SessionRoleCreation},
 		})
@@ -111,7 +112,7 @@ func (a *app) collectProjectPickerHosts() ([]agentProjectPickerHost, int) {
 	}
 	for _, proj := range allProjs {
 		sid := localServerID
-		if proj.ID != virtualCreationProjectID {
+		if proj.ID != creationui.VirtualProjectID {
 			sid, _ = splitServerEntityID(proj.ID)
 		}
 		b := ensureBucket(sid)
@@ -238,7 +239,7 @@ func (a *app) renderAgentProjectPickerPopover(
 		visibleHosts, visibleCount := a.filterProjectPickerHosts(tx, hosts, st.scopeServerID, st.query)
 		activeSID := ""
 		if props.currentProjID != "" {
-			if props.currentProjID == virtualCreationProjectID {
+			if props.currentProjID == creationui.VirtualProjectID {
 				activeSID = localServerID
 			} else {
 				activeSID, _ = splitServerEntityID(props.currentProjID)
@@ -853,7 +854,7 @@ func (a *app) renderProjectPickerListBody(c *ui.Context, fc *projectPickerRender
 			flatIdx++
 			projLabel := a.projectDisplayName(tx, proj)
 			tip := pathfmt.ShortenHome(proj.RootPath)
-			if proj.ID == virtualCreationProjectID {
+			if proj.ID == creationui.VirtualProjectID {
 				tip = tx.CreationSidebarTooltip()
 			}
 			rowRole := ui.RoleOption

@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"kong/internal/pathfmt"
+	creationui "kong/internal/ui/creation"
 	"kong/internal/ui/kit"
 )
 
@@ -49,7 +50,7 @@ type leafHeaderCtx struct {
 	blk              *UIBlock
 	companionSess    agentproto.Session
 	creationPV       *agentPaneView
-	creationHdr      creationHeaderLayout
+	creationHdr      creationui.HeaderLayout
 	hdrIconColor     ui.Color
 	hdrTextColor     ui.Color
 	headerActionTone ui.Color
@@ -121,7 +122,7 @@ func (a *app) renderLeafHeaderArea(c *ui.Context, hc *leafHeaderCtx) {
 		creationW = availW
 	}
 	if isCreationPane {
-		hc.creationHdr = computeCreationHeaderLayout(creationW, showHeaderActions, isSingleInLayer, a.effectiveCreationStatus().PendingReady)
+		hc.creationHdr = creationui.ComputeHeaderLayout(creationW, showHeaderActions, isSingleInLayer, a.creation.EffectiveStatus().PendingReady)
 	}
 	isRegularAgentChat := blk.Kind == blockKindAgentChat && !isSideChatPane && !isCreationPane
 	wsPopoverOpen := false
@@ -345,7 +346,7 @@ func (a *app) renderLeafHeaderTitleRow(c *ui.Context, hc *leafHeaderCtx, proj ag
 					crumb.Children(crumbChildren)
 					crumb.OnClick(func() {
 						a.touchHapticSelection(c)
-						a.openCreativeWorkshop()
+						a.creation.OpenWorkshop()
 					})
 				} else {
 					pv := a.agent.ensurePaneView(blk.ID)
@@ -417,8 +418,16 @@ func (a *app) renderLeafHeaderTitleRow(c *ui.Context, hc *leafHeaderCtx, proj ag
 			hdrIcon.StandardView(c, hdrIconColor).Shrink(0)
 			ui.Text(c, a.blockTitle(tx, blk)).FontSize(m.FontSize).FontWeight(500).TextColor(hdrTextColor).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 		}
-		if isCreationPane && creationHdr.showStatusPill {
-			a.renderCreationHeaderStatusPill(c, creationHeaderStatusPillArgs{t: t, p: p, m: m, tx: tx, blk: blk, pv: creationPV, hdrLayout: creationHdr})
+		if isCreationPane && creationHdr.ShowStatusPill && creationPV != nil {
+			a.creation.RenderHeaderStatusPill(c, creationui.HeaderStatusPillArgs{
+				Theme:       t,
+				Palette:     p,
+				Metrics:     m,
+				Tx:          tx,
+				BlockID:     blk.ID,
+				PopoverOpen: &creationPV.reqDeck.creationPopoverOpen,
+				Layout:      creationHdr,
+			})
 		}
 		if blk.Kind == blockKindFilePreview {
 			if snap, ok := a.explorer().PreviewSnapshot(blk.ID); ok && snap.TargetLine > 0 {
@@ -443,7 +452,7 @@ func (a *app) renderLeafHeaderRightChrome(c *ui.Context, hdr ui.Element, hc *lea
 	creationHdr := hc.creationHdr
 
 	if isCreationPane {
-		a.renderCreationHeaderActions(c, t, p, m, tx, blk, creationHdr)
+		a.creation.RenderHeaderActions(c, t, p, m, tx, blk.ID, creationHdr)
 	}
 	if blk.Kind == blockKindAgentChat && isCreationPane && blk.SessionID != "" && !(showHeaderActions && leafW > 0 && leafW < 280) {
 		if leafW <= 0 || leafW >= 320 {

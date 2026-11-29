@@ -322,7 +322,7 @@ func (a *app) connectServerAsync() {
 			} else if len(boot.MeshNodes) == 0 {
 				a.syncRemoteHostsFromLocalServer()
 			}
-			a.refreshCreationStatus()
+			a.creation.RefreshStatus()
 			if resolved, resolveErr := daemonctl.ResolveConfig(daemonctl.Config{StateDir: a.server.cfg.StateDir}); resolveErr == nil {
 				go func(stateDir string) {
 					if metaErr := prefs.DefaultConfigMetaRegistry.WriteSnapshot(stateDir); metaErr != nil {
@@ -378,7 +378,7 @@ func (a *app) handleGatewaySequencedEvent(gen uint64, ev kongrpc.SequencedEvent)
 		case "terminal_index_changed", "terminal_event":
 			a.handleTerminalServerEvent(ev.Type, ev.Data)
 		case "creation_changed":
-			a.handleCreationEvent(ev.Data)
+			a.creation.HandleEvent(ev.Data)
 		case "extensions_changed":
 			a.handleExtensionsChangedEvent(ev.Data)
 		case "device_state_changed":

@@ -103,7 +103,7 @@ Every pixel element is built from grid-aligned, right-angled square blocks aroun
 
 ### 3.3 HD-2D Modern Optical Pixels and Arcade Overload Feedback
 
-Related implementation: [pixel_sprites.go](internal/ui/kit/pixel_sprites.go), [agent_effort_slider.go](agent_effort_slider.go), [agent_approvals_ui.go](agent_approvals_ui.go), [agent_ui.go](agent_ui.go), [creation_ui.go](creation_ui.go)
+Related implementation: [pixel_sprites.go](internal/ui/kit/pixel_sprites.go), [agent_effort_slider.go](agent_effort_slider.go), [agent_approvals_ui.go](agent_approvals_ui.go), [agent_ui.go](agent_ui.go), [header_ui.go](internal/ui/creation/header_ui.go)
 
 1. **Optical crystal rims and engraved lines (`applyHD2DCrystalRim`, `drawHD2DPixelLattice`)**: interactive pills, the composer bay, the slash-command popover, and onboarding cards carry fine, sharp optical highlight ridges along their top edges. When the composer is focused or hovered during a drag, corner pixel brackets and two-tone soft corner glows light up (with zero timers while focused at rest).
 2. **Checkerboard pixel-dither progress bars (`renderHD2DDitherProgressBar`)**: the context usage popover, update downloads, and Creation Mode build and transfer bars share a `2×2` Bayer pixel-dither fill, a `2px` bright leading edge, and a soft optical leading bloom (stronger at high load, `≥ 75%`).

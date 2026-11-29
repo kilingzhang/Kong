@@ -374,7 +374,7 @@ func (a *app) applyLocalNodeOnboarding(nc kongproto.NodeConfig) {
 	if a.prefs.Interface.OnboardingCompleted {
 		return
 	}
-	showOnboardingByDefault := runtime.GOOS != "darwin" || currentCreationBundleMeta(a).ReleaseBuild
+	showOnboardingByDefault := runtime.GOOS != "darwin" || a.creation.CurrentBundleMeta().ReleaseBuild
 	a.maybeOpenOnboardingAfterBootstrap(showOnboardingByDefault)
 }
 

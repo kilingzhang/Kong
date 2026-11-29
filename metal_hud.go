@@ -338,6 +338,18 @@ func (a *app) renderMetalDebugHUD(c *ui.Context, tx locales.Messages, topOff flo
 	})
 }
 
+// clientRelaunchPlan is the isolated client restart used by settings that
+// need a fresh process but must keep the running kongd and its sessions.
+type clientRelaunchPlan struct {
+	Reason       string
+	SnapshotPath string
+	HostBinary   string
+	Args         []string
+	Env          []string
+}
+
+var clientRelaunchHook func(plan clientRelaunchPlan) error
+
 func formatMetalPerfMs(d time.Duration) string {
 	ms := float64(d) / float64(time.Millisecond)
 	if ms < 10 {

@@ -1,28 +1,28 @@
-package main
+package creation
 
 import (
-	"github.com/egoist/mygo/ui"
-	"kong/locales"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
 	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
+	"kong/locales"
 )
 
 type creationPopoverRenderCtx struct {
 	t             *ui.Theme
 	p             kit.Palette
-	tones         agentTones
+	secondaryTone ui.Color
+	tertiaryTone  ui.Color
 	surf          kit.AgentSurfaceSpec
 	tx            locales.Messages
-	blk           *UIBlock
-	pv            *agentPaneView
-	hdrLayout     creationHeaderLayout
+	blockID       string
+	popoverOpen   *bool
+	hdrLayout     HeaderLayout
 	st            kongproto.StatusSnapshot
-	se            *creationFrontendState
 	now           time.Time
 	errText       string
 	setupPrompt   string
@@ -34,18 +34,17 @@ type creationPopoverRenderCtx struct {
 	disableMotion bool
 }
 
-func (a *app) renderCreationPopoverBody(c *ui.Context, pc *creationPopoverRenderCtx) {
-	a.renderCreationPopoverHeaderSection(c, pc)
-	a.renderCreationPopoverProgressSection(c, pc)
-	a.renderCreationPopoverActionsAndLogs(c, pc)
+func (u *Controller) renderPopoverBody(c *ui.Context, pc *creationPopoverRenderCtx) {
+	u.renderPopoverHeaderSection(c, pc)
+	u.renderPopoverProgressSection(c, pc)
+	u.renderPopoverActionsAndLogs(c, pc)
 }
 
-func (a *app) renderCreationPopoverHeaderSection(c *ui.Context, pc *creationPopoverRenderCtx) {
-	t, p, tones, surf, tx := pc.t, pc.p, pc.tones, pc.surf, pc.tx
-	blk, pv, hdrLayout := pc.blk, pc.pv, pc.hdrLayout
-	st, se, errText, disableMotion := pc.st, pc.se, pc.errText, pc.disableMotion
-	// Header row inside popover: title + slot/version/toolchain badges + rename/save + revert.
-	ui.Row(c.Key("creation-popover-head-" + blk.ID)).FillWidth().Wrap().Gap(8).
+func (u *Controller) renderPopoverHeaderSection(c *ui.Context, pc *creationPopoverRenderCtx) {
+	t, p, secondaryTone, tertiaryTone, surf, tx := pc.t, pc.p, pc.secondaryTone, pc.tertiaryTone, pc.surf, pc.tx
+	blockID, hdrLayout := pc.blockID, pc.hdrLayout
+	st, errText, disableMotion := pc.st, pc.errText, pc.disableMotion
+	ui.Row(c.Key("creation-popover-head-" + blockID)).FillWidth().Wrap().Gap(8).
 		Justify(ui.SpaceBetween).AlignItems(ui.Center).MinWidth(0).Children(func() {
 		ui.Column(c).Gap(2).Shrink(1).MinWidth(0).Children(func() {
 			ui.Row(c).Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
@@ -56,7 +55,7 @@ func (a *app) renderCreationPopoverHeaderSection(c *ui.Context, pc *creationPopo
 					creationBadge(c, p, "done", tx.CreationToolchainReadyBadge())
 				}
 			})
-			ui.Text(c, tx.CreationBannerDesc()).FontSize(11.5).TextColor(tones.Secondary)
+			ui.Text(c, tx.CreationBannerDesc()).FontSize(11.5).TextColor(secondaryTone)
 		})
 		ui.Row(c).Wrap().Gap(5).AlignItems(ui.Center).Shrink(0).Children(func() {
 			if st.ActiveVersionID != "" {
@@ -64,11 +63,11 @@ func (a *app) renderCreationPopoverHeaderSection(c *ui.Context, pc *creationPopo
 					t: t, p: p, surf: surf, key: "creation-pop-rename-active",
 					label: tx.CreationRenameVersion(), disableMotion: disableMotion,
 					onClick: func() {
-						se.modals.savingCurrentOpen = false
-						se.modals.confirmDeleteVersionID = ""
-						se.modals.renamingVersionID = st.ActiveVersionID
-						se.modals.renamingDraft = st.ActiveVersionName
-						se.modals.renamingFocus = true
+						u.Modals.SavingCurrentOpen = false
+						u.Modals.ConfirmDeleteVersionID = ""
+						u.Modals.RenamingVersionID = st.ActiveVersionID
+						u.Modals.RenamingDraft = st.ActiveVersionName
+						u.Modals.RenamingFocus = true
 					},
 				})
 			} else if st.ActiveSlot != "" && st.ActiveSlot != kongproto.SlotFactory {
@@ -76,52 +75,52 @@ func (a *app) renderCreationPopoverHeaderSection(c *ui.Context, pc *creationPopo
 					t: t, p: p, surf: surf, key: "creation-pop-save-active",
 					label: tx.CreationSaveVersionBtn(), disableMotion: disableMotion,
 					onClick: func() {
-						se.modals.renamingVersionID = ""
-						se.modals.savingCurrentOpen = true
-						se.modals.savingCurrentSlot = st.ActiveSlot
-						se.modals.savingCurrentDraft = ""
-						se.modals.savingCurrentFocus = true
+						u.Modals.RenamingVersionID = ""
+						u.Modals.SavingCurrentOpen = true
+						u.Modals.SavingCurrentSlot = st.ActiveSlot
+						u.Modals.SavingCurrentDraft = ""
+						u.Modals.SavingCurrentFocus = true
 					},
 				})
 			}
-			if !hdrLayout.showInlineTimeline {
-				creationPopoverButton(c, agentReqButtonOpts{
-					Palette: p, Tones: tones, Surface: surf, Key: "creation-open-workshop-btn",
+			if !hdrLayout.ShowInlineTimeline {
+				u.host.RenderPopoverActionButton(c, PopoverButtonOpts{
+					Palette: p, Key: "creation-open-workshop-btn",
 					Label: tx.CreationOpenWorkshop(), DisableMotion: disableMotion,
 					OnClick: func() {
-						pv.reqDeck.creationPopoverOpen = false
-						a.openCreativeWorkshop()
+						*pc.popoverOpen = false
+						u.OpenWorkshop()
 					},
 				})
 			}
 			if st.ActiveSlot != "" && st.ActiveSlot != kongproto.SlotFactory {
-				creationPopoverButton(c, agentReqButtonOpts{
-					Palette: p, Tones: tones, Surface: surf, Key: "creation-revert-btn",
-					Label: tx.CreationRevertFactory(), Disabled: a.creation.applying, DisableMotion: disableMotion,
-					OnClick: func() { a.revertToFactoryBuild() },
+				u.host.RenderPopoverActionButton(c, PopoverButtonOpts{
+					Palette: p, Key: "creation-revert-btn",
+					Label: tx.CreationRevertFactory(), Disabled: u.Applying, DisableMotion: disableMotion,
+					OnClick: func() { u.RevertToFactory() },
 				})
 			}
 		})
 	})
 
-	if se.modals.savingCurrentOpen {
+	if u.Modals.SavingCurrentOpen {
 		renderCreationVersionNameInputRow(c, creationVersionNameRowOpts{
-			t: t, p: p, tones: tones, surf: surf,
+			t: t, p: p, tertiaryTone: tertiaryTone, surf: surf, host: u.host,
 			key:           "creation-pop-save-active-row",
-			draft:         &se.modals.savingCurrentDraft,
-			handle:        &se.modals.savingNameHandle,
-			focusPending:  &se.modals.savingCurrentFocus,
+			draft:         &u.Modals.SavingCurrentDraft,
+			handle:        &u.Modals.SavingNameHandle,
+			focusPending:  &u.Modals.SavingCurrentFocus,
 			placeholder:   tx.CreationVersionNamePlaceholder(),
 			saveLabel:     tx.CreationSaveConfirm(),
 			cancelLabel:   tx.CreationCancel(),
 			disableMotion: disableMotion,
 			onSave: func() {
-				a.saveCreationVersion(se.modals.savingCurrentSlot, se.modals.savingCurrentDraft, false)
+				u.saveVersion(u.Modals.SavingCurrentSlot, u.Modals.SavingCurrentDraft, false)
 			},
 			onCancel: func() {
-				se.modals.savingCurrentOpen = false
-				se.modals.savingCurrentDraft = ""
-				se.modals.savingCurrentSlot = ""
+				u.Modals.SavingCurrentOpen = false
+				u.Modals.SavingCurrentDraft = ""
+				u.Modals.SavingCurrentSlot = ""
 			},
 		})
 	}
@@ -130,15 +129,15 @@ func (a *app) renderCreationPopoverHeaderSection(c *ui.Context, pc *creationPopo
 		canResetToFactory := st.WorkingVersionID != "" || st.WorktreeDirty
 		ui.Row(c.Key("creation-pop-working-base")).FillWidth().Padding(6, 9).Gap(8).Radius(8).
 			Background(t.Text.Alpha(0.04)).AlignItems(ui.Center).Justify(ui.SpaceBetween).MinWidth(0).Children(func() {
-			ui.Text(c, creationWorkingBaseText(tx, st)).FontSize(11.5).TextColor(tones.Secondary).
+			ui.Text(c, creationWorkingBaseText(tx, st)).FontSize(11.5).TextColor(secondaryTone).
 				Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 			if canResetToFactory {
 				creationHeaderActionButton(c, creationHeaderBtnOpts{
 					t: t, p: p, surf: surf, key: "creation-pop-dev-factory",
-					label: tx.CreationDevelopFromFactory(), disabled: st.BuildRunning || a.creation.applying, disableMotion: disableMotion,
+					label: tx.CreationDevelopFromFactory(), disabled: st.BuildRunning || u.Applying, disableMotion: disableMotion,
 					onClick: func() {
-						pv.reqDeck.creationPopoverOpen = false
-						a.developFromCreationVersion(kongproto.SlotFactory)
+						*pc.popoverOpen = false
+						u.developFromVersion(kongproto.SlotFactory)
 					},
 				})
 			}
@@ -146,10 +145,10 @@ func (a *app) renderCreationPopoverHeaderSection(c *ui.Context, pc *creationPopo
 	}
 
 	if st.UpgradeFallbackReason != "" {
-		a.renderAgentNoticeBanner(c, p, "warning", tx.CreationFallbackNotice(st.UpgradeFallbackReason))
+		u.host.RenderNoticeBanner(c, p, "warning", tx.CreationFallbackNotice(st.UpgradeFallbackReason))
 	}
 	if errText != "" {
-		a.renderAgentNoticeBanner(c, p, "error", errText)
+		u.host.RenderNoticeBanner(c, p, "error", errText)
 	}
 
 	if st.NeedsAdaptationCount > 0 || st.UpgradedFromSlot != "" {
@@ -162,22 +161,21 @@ func (a *app) renderCreationPopoverHeaderSection(c *ui.Context, pc *creationPopo
 			}
 			ui.Text(c, msg).FontSize(12).FontWeight(500).TextColor(p.Text).Grow(1).MinWidth(0)
 			if firstID := firstNeedsAdaptFeatureID(st.Features); firstID != "" {
-				creationPopoverButton(c, agentReqButtonOpts{
-					Palette: p, Tones: tones, Surface: surf, Key: "creation-adapt-first-btn",
+				u.host.RenderPopoverActionButton(c, PopoverButtonOpts{
+					Palette: p, Key: "creation-adapt-first-btn",
 					Label: tx.CreationAdaptWithAI(), DisableMotion: disableMotion,
 					OnClick: func() {
-						pv.reqDeck.creationPopoverOpen = false
-						a.adaptCreationMigration(firstID, false)
+						*pc.popoverOpen = false
+						u.adaptMigration(firstID, false)
 					},
 				})
 			}
 		})
 	}
-
 }
 
-func (a *app) renderCreationPopoverProgressSection(c *ui.Context, pc *creationPopoverRenderCtx) {
-	p, tones, surf, tx := pc.p, pc.tones, pc.surf, pc.tx
+func (u *Controller) renderPopoverProgressSection(c *ui.Context, pc *creationPopoverRenderCtx) {
+	p, secondaryTone, tx := pc.p, pc.secondaryTone, pc.tx
 	hdrLayout, st := pc.hdrLayout, pc.st
 	setupPrompt, setupBtn := pc.setupPrompt, pc.setupBtn
 	srcPct, tcPct, buildPct := pc.srcPct, pc.tcPct, pc.buildPct
@@ -195,16 +193,16 @@ func (a *app) renderCreationPopoverProgressSection(c *ui.Context, pc *creationPo
 	} else if setupPrompt != "" {
 		ui.Row(c.Key("creation-tc-setup")).FillWidth().Wrap().Gap(8).
 			Justify(ui.SpaceBetween).AlignItems(ui.Center).MinWidth(0).Children(func() {
-			ui.Text(c, setupPrompt).FontSize(12).TextColor(tones.Secondary).Grow(1).MinWidth(0)
-			if !hdrLayout.showInlineSecondary {
-				creationPopoverButton(c, agentReqButtonOpts{
-					Palette: p, Tones: tones, Surface: surf, Key: "creation-setup-tc-btn",
+			ui.Text(c, setupPrompt).FontSize(12).TextColor(secondaryTone).Grow(1).MinWidth(0)
+			if !hdrLayout.ShowInlineSecondary {
+				u.host.RenderPopoverActionButton(c, PopoverButtonOpts{
+					Palette: p, Key: "creation-setup-tc-btn",
 					Label: setupBtn, Primary: true, DisableMotion: disableMotion,
 					OnClick: func() {
 						if sourceOnly {
-							a.setupCreationSource()
+							u.SetupSource()
 						} else {
-							a.setupCreationToolchain()
+							u.SetupToolchain()
 						}
 					},
 				})
@@ -212,10 +210,10 @@ func (a *app) renderCreationPopoverProgressSection(c *ui.Context, pc *creationPo
 		})
 	}
 
-	if a.creation.applying || st.BuildRunning {
+	if u.Applying || st.BuildRunning {
 		prog := st.BuildProgress
 		stageLine := tx.CreationApplying()
-		if a.creation.applying {
+		if u.Applying {
 			if prog < 0.96 {
 				prog = 0.96
 			}
@@ -234,46 +232,45 @@ func (a *app) renderCreationPopoverProgressSection(c *ui.Context, pc *creationPo
 			creationProgressBar(c, p, prog, disableMotion)
 			if st.BuildRunning && strings.TrimSpace(st.BuildDetail) != "" {
 				ui.Text(c, strings.TrimSpace(st.BuildDetail)).
-					Font(a.monoFontFamily()).FontSize(a.scaledCardMonoFont(10.5)).
-					TextColor(tones.Secondary).SingleLine().Ellipsis("…")
+					Font(u.host.MonoFontFamily()).FontSize(u.host.ScaledCardMonoFont(10.5)).
+					TextColor(secondaryTone).SingleLine().Ellipsis("…")
 			}
 		})
 	}
-
 }
 
-func (a *app) renderCreationPopoverActionsAndLogs(c *ui.Context, pc *creationPopoverRenderCtx) {
-	t, p, tones, surf, tx := pc.t, pc.p, pc.tones, pc.surf, pc.tx
-	hdrLayout, st, se, now := pc.hdrLayout, pc.st, pc.se, pc.now
+func (u *Controller) renderPopoverActionsAndLogs(c *ui.Context, pc *creationPopoverRenderCtx) {
+	t, p, secondaryTone, tx := pc.t, pc.p, pc.secondaryTone, pc.tx
+	hdrLayout, st, now := pc.hdrLayout, pc.st, pc.now
 	errText, disableMotion := pc.errText, pc.disableMotion
 	statusText := ""
 	statusColor := p.Accent
-	if st.PendingReady && st.LastReceipt != nil && !st.BuildRunning && !a.creation.applying {
+	if st.PendingReady && st.LastReceipt != nil && !st.BuildRunning && !u.Applying {
 		statusText = tx.CreationBuildPendingReady(shortCreationBuildID(st.LastReceipt.BuildID))
 		statusColor = p.Text
 	}
 	hasLogs := strings.TrimSpace(st.BuildLog) != ""
-	copyPayload := formatCreationClipboardLog(st.BuildLog, errText)
+	copyPayload := formatClipboardLog(st.BuildLog, errText)
 	hasCopyable := copyPayload != ""
-	logCopied := now.Before(se.copiedLogUntil)
+	logCopied := now.Before(u.CopiedLogUntil)
 	if logCopied {
-		c.After(se.copiedLogUntil.Sub(now))
+		c.After(u.CopiedLogUntil.Sub(now))
 	}
-	showPopoverBuild := !hdrLayout.showInlineSecondary && st.ToolchainReady && st.RepoReady && !st.SourceUpdateNeeded
-	showPopoverApply := !hdrLayout.showInlineActions && st.PendingReady
+	showPopoverBuild := !hdrLayout.ShowInlineSecondary && st.ToolchainReady && st.RepoReady && !st.SourceUpdateNeeded
+	showPopoverApply := !hdrLayout.ShowInlineActions && st.PendingReady
 	if statusText != "" || hasLogs || hasCopyable || showPopoverBuild || showPopoverApply {
 		popActionsRow := ui.Row(c.Key("creation-actions")).FillWidth().Wrap().Gap(8).
 			Justify(ui.SpaceBetween).AlignItems(ui.Center).MinWidth(0)
-		if !disableMotion && !a.creation.ritualBurstAt.IsZero() {
-			raw := c.Now().Sub(a.creation.ritualBurstAt).Seconds() / 0.36
+		if !disableMotion && !u.RitualBurstAt.IsZero() {
+			raw := c.Now().Sub(u.RitualBurstAt).Seconds() / 0.36
 			if raw >= 0 && raw < 1 {
-				scale := max(float32(1.0), a.hd2dEnergyScale(c)*0.95)
+				scale := max(float32(1.0), u.host.HD2DEnergyScale(c)*0.95)
 				c.AnimationFrame()
 				popActionsRow.DrawOver(func(pt *ui.Painter, r ui.Rect) {
 					kit.DrawHD2DShockwaveBurst(pt, r.X+r.W*0.76, r.Y+r.H*0.5, float32(raw), scale, t.Dark, p)
 				})
-			} else if !hdrLayout.showInlineActions && !hdrLayout.showInlineSecondary {
-				a.creation.ritualBurstAt = time.Time{}
+			} else if !hdrLayout.ShowInlineActions && !hdrLayout.ShowInlineSecondary {
+				u.RitualBurstAt = time.Time{}
 			}
 		}
 		popActionsRow.Children(func() {
@@ -289,37 +286,37 @@ func (a *app) renderCreationPopoverActionsAndLogs(c *ui.Context, pc *creationPop
 						copyLabel = tx.CreationLogsCopied()
 					}
 					services := c.Services()
-					creationPopoverButton(c, agentReqButtonOpts{
-						Palette: p, Tones: tones, Surface: surf, Key: "creation-copy-logs",
+					u.host.RenderPopoverActionButton(c, PopoverButtonOpts{
+						Palette: p, Key: "creation-copy-logs",
 						Label: copyLabel, DisableMotion: disableMotion,
 						OnClick: func() {
 							services.WriteClipboard(copyPayload)
-							se.copiedLogUntil = now.Add(1800 * time.Millisecond)
+							u.CopiedLogUntil = now.Add(1800 * time.Millisecond)
 						},
 					})
 				}
 				if hasLogs {
 					logLabel := tx.CreationShowLogs()
-					if a.creation.bannerLogExpanded {
+					if u.BannerLogExpanded {
 						logLabel = tx.CreationHideLogs()
 					}
-					creationPopoverButton(c, agentReqButtonOpts{
-						Palette: p, Tones: tones, Surface: surf, Key: "creation-toggle-logs",
+					u.host.RenderPopoverActionButton(c, PopoverButtonOpts{
+						Palette: p, Key: "creation-toggle-logs",
 						Label: logLabel, DisableMotion: disableMotion,
 						OnClick: func() {
-							a.creation.bannerLogExpanded = !a.creation.bannerLogExpanded
+							u.BannerLogExpanded = !u.BannerLogExpanded
 						},
 					})
 				}
 				if showPopoverBuild {
-					creationPopoverButton(c, agentReqButtonOpts{
-						Palette: p, Tones: tones, Surface: surf, Key: "creation-build-btn",
-						Label: tx.CreationBuildAction(), Disabled: st.BuildRunning || a.creation.applying, DisableMotion: disableMotion,
+					u.host.RenderPopoverActionButton(c, PopoverButtonOpts{
+						Palette: p, Key: "creation-build-btn",
+						Label: tx.CreationBuildAction(), Disabled: st.BuildRunning || u.Applying, DisableMotion: disableMotion,
 						OnClick: func() {
 							if !disableMotion {
-								a.creation.ritualBurstAt = c.Now()
+								u.RitualBurstAt = c.Now()
 							}
-							a.triggerCreationBuild("", "")
+							u.TriggerBuild("", "")
 						},
 					})
 				}
@@ -328,14 +325,14 @@ func (a *app) renderCreationPopoverActionsAndLogs(c *ui.Context, pc *creationPop
 					if st.PendingServerChanged {
 						applyLabel = tx.CreationApplyWithServerRestart()
 					}
-					creationPopoverButton(c, agentReqButtonOpts{
-						Palette: p, Tones: tones, Surface: surf, Key: "creation-apply-btn",
-						Label: applyLabel, Primary: true, Disabled: st.BuildRunning || a.creation.applying, DisableMotion: disableMotion,
+					u.host.RenderPopoverActionButton(c, PopoverButtonOpts{
+						Palette: p, Key: "creation-apply-btn",
+						Label: applyLabel, Primary: true, Disabled: st.BuildRunning || u.Applying, DisableMotion: disableMotion,
 						OnClick: func() {
 							if !disableMotion {
-								a.creation.ritualBurstAt = c.Now()
+								u.RitualBurstAt = c.Now()
 							}
-							a.applyPendingCreationBuild()
+							u.applyPendingBuild()
 						},
 					})
 				}
@@ -343,23 +340,23 @@ func (a *app) renderCreationPopoverActionsAndLogs(c *ui.Context, pc *creationPop
 		})
 	}
 
-	if st.PendingReady && st.LastReceipt != nil && !st.BuildRunning && !a.creation.applying {
-		a.renderCreationPendingSaveRow(c, pc)
+	if st.PendingReady && st.LastReceipt != nil && !st.BuildRunning && !u.Applying {
+		u.renderPendingSaveRow(c, pc)
 	}
 
-	if a.creation.bannerLogExpanded && hasLogs {
+	if u.BannerLogExpanded && hasLogs {
 		ui.Box(c.Key("creation-build-log")).FillWidth().Radius(8).
 			Background(p.Canvas).Border(1, p.Border).Clip().Children(func() {
 			ui.Scroll(c.Key("creation-build-log-scroll")).FillWidth().MaxHeight(220).Padding(8, 10).Children(func() {
 				ui.Column(c.Key("creation-build-log-content")).FillWidth().Selectable().Children(func() {
 					ui.Text(c, pathfmt.ShortenHomeInText(strings.TrimSpace(st.BuildLog))).
-						Font(a.monoFontFamily()).FontSize(a.scaledCardMonoFont(11)).TextColor(tones.Secondary)
+						Font(u.host.MonoFontFamily()).FontSize(u.host.ScaledCardMonoFont(11)).TextColor(secondaryTone)
 				})
 			})
 		})
 	}
 
 	if len(st.Versions) > 0 {
-		a.renderCreationPopoverCollectionsSection(c, pc)
+		u.renderPopoverCollectionsSection(c, pc)
 	}
 }

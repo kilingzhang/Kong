@@ -15,6 +15,7 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/pathfmt"
 	"kong/internal/transport/sshtunnel"
+	creationui "kong/internal/ui/creation"
 )
 
 func (a *app) startServerRuntime() {
@@ -26,13 +27,13 @@ func (a *app) startServerRuntime() {
 }
 
 func (a *app) isTestManagedServer(stateDir string) bool {
-	return creationWithE2E || strings.TrimSpace(os.Getenv("MYGO_AUTOMATION")) != "" || pathfmt.IsIsolatedStateDir(stateDir)
+	return creationui.WithE2E || strings.TrimSpace(os.Getenv("MYGO_AUTOMATION")) != "" || pathfmt.IsIsolatedStateDir(stateDir)
 }
 
 func (*app) triggerMobileAutoConnectIfNeeded() {}
 
 func (a *app) isTestAutoQuit() bool {
-	if creationWithE2E || strings.TrimSpace(os.Getenv("MYGO_AUTOMATION")) != "" {
+	if creationui.WithE2E || strings.TrimSpace(os.Getenv("MYGO_AUTOMATION")) != "" {
 		return true
 	}
 	if a == nil {

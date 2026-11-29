@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"kong/internal/agentproto"
 	"kong/internal/client/prefs"
+	creationui "kong/internal/ui/creation"
 	"strings"
 )
 
@@ -151,7 +152,7 @@ func (a *app) setRememberedNewSessionProjectID(projectID string) {
 		return
 	}
 	pid := strings.TrimSpace(projectID)
-	if pid == "" || pid == virtualCreationProjectID {
+	if pid == "" || pid == creationui.VirtualProjectID {
 		return
 	}
 	if proj, ok := a.agentFindProject(pid); ok && proj.IsCreation() {

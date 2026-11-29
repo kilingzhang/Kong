@@ -243,10 +243,10 @@ func (a *app) collectQuickPaletteCommands(c *ui.Context, pc paletteBuildCtx) []p
 	})
 	if a.isDesktopPlatform() && runtime.GOOS == "darwin" {
 		addCmd("cmd-creation-open", tx.ShortcutActionClientCreationOpen(), a.shortcutDisplayFor("client.creation.open"), func() {
-			a.openCreationSession(false)
+			a.creation.OpenSession(false)
 		})
 		addCmd("cmd-creation-workshop", tx.ShortcutActionClientCreationWorkshop(), a.shortcutDisplayFor("client.creation.workshop"), func() {
-			a.openCreativeWorkshop()
+			a.creation.OpenWorkshop()
 		})
 	}
 	if hasActiveSess {

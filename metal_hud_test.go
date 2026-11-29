@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
 	"kong/internal/testpreview"
+	creationui "kong/internal/ui/creation"
 	"kong/internal/ui/kit"
 )
 
@@ -443,18 +444,17 @@ func TestMetalHUDClearsRightPanelSideChatActions(t *testing.T) {
 func TestMetalHUDSlotSwitchNeverEnablesSystemHUD(t *testing.T) {
 	stubMetalHUDLoaded(t, false)
 
-	var plan *creationSwitchPlan
-	previousHook := creationSlotSwitchHook
-	creationSlotSwitchHook = func(p creationSwitchPlan) error {
-		plan = &p
-		return nil
-	}
-	t.Cleanup(func() { creationSlotSwitchHook = previousHook })
-
 	a := newApp()
 	a.agent.stateDir = t.TempDir()
 	a.prefs.Developer.MetalHUD = true
-	if err := a.switchCreationSlot(kongproto.SlotA, "build-hud", "test", false); err != nil {
+
+	var plan *creationui.SwitchPlan
+	a.creation.SlotSwitchHook = func(p creationui.SwitchPlan) error {
+		plan = &p
+		return nil
+	}
+
+	if err := a.creation.SwitchSlot(kongproto.SlotA, "build-hud", "test", false); err != nil {
 		t.Fatal(err)
 	}
 	if plan == nil {

@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
+	creationui "kong/internal/ui/creation"
 	"kong/internal/ui/kit"
 	"kong/locales"
 	"math"
@@ -294,7 +295,7 @@ func (a *app) agentCreateSession(projectID, bindBlockID string) {
 	if projectID == "" {
 		return
 	}
-	if projectID == virtualCreationProjectID {
+	if projectID == creationui.VirtualProjectID {
 		if bindBlockID != "" {
 			if wl := a.ensureLayout(); wl != nil {
 				if win := wl.activeWindow(); win != nil {
@@ -302,7 +303,7 @@ func (a *app) agentCreateSession(projectID, bindBlockID string) {
 				}
 			}
 		}
-		a.openCreationSession(true)
+		a.creation.OpenSession(true)
 		return
 	}
 	if _, ok := a.agentFindProject(projectID); !ok {

@@ -205,7 +205,7 @@ func (h *settingsHost) CategoryScrollState(catID string) *ui.ScrollState {
 	case "agents":
 		return &h.a.agent.binCodex.binarySettingsScroll
 	case "advanced", "creation":
-		return &h.a.creation.settingsScroll
+		return &h.a.creation.SettingsScroll
 	default:
 		return nil
 	}
@@ -224,10 +224,10 @@ func (h *settingsHost) RenderDevicesCategory(c *ui.Context, p kit.Palette, card 
 	h.a.devicesSettings(c, p, card)
 }
 func (h *settingsHost) RenderCreationSettings(c *ui.Context, p kit.Palette, card ui.Color) {
-	h.a.creationSettings(c, p, card)
+	h.a.creation.RenderSettings(c, p, card, h.a.settings.Nav.Subpage == "creative_workshop")
 }
 func (h *settingsHost) RenderCreationWorkshopSubpage(c *ui.Context, p kit.Palette, card ui.Color) {
-	h.a.creationWorkshopSubpage(c, p, card)
+	h.a.creation.RenderWorkshopSubpage(c, p, card)
 }
 func (h *settingsHost) RenderSystemDebugAdvancedSection(c *ui.Context, p kit.Palette, card ui.Color) {
 	h.a.systemDebugAdvancedSection(c, p, card)

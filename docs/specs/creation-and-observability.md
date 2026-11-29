@@ -7,7 +7,7 @@
 
 - **Creation Workspace, Patch Stack & Gates**: [layout.go](../../internal/workshopslot/layout.go), [patchstack.go](../../internal/creation/patchstack.go), [gates.go](../../internal/creation/gates.go), [promote.go](../../internal/workshopslot/promote.go), [versions.go](../../internal/creation/versions.go)
 - **Server Creation RPCs & Host Loader**: [creation_methods.go](../../internal/kongd/creation_methods.go), `cmd/kong-host`
-- **Creative Workshop UI**: [creation_client.go](../../creation_client.go), [creation_ui.go](../../creation_ui.go)
+- **Creative Workshop UI**: [internal/ui/creation](../../internal/ui/creation), [controller.go](../../internal/ui/creation/controller.go), [header_ui.go](../../internal/ui/creation/header_ui.go), [creation_host.go](../../creation_host.go)
 - **Read-Only Inspection CLI (`kong inspect`)**: [store.go](../../internal/agentinspect/store.go), `internal/agentinspect`
 
 ## 2. Architecture & State Boundaries

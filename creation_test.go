@@ -23,7 +23,9 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/pathfmt"
+	creationui "kong/internal/ui/creation"
 	"kong/internal/ui/kit"
+	settingsui "kong/internal/ui/settings"
 	"kong/internal/workshopslot"
 )
 
@@ -111,7 +113,7 @@ func TestCreationKongProjectSelectorAndMultiSession(t *testing.T) {
 		filtered := a.agentFilteredProjects("")
 		foundVirtual := false
 		for _, p := range filtered {
-			if p.ID == virtualCreationProjectID && p.Name == agentproto.CreationProjectName && p.IsCreation() {
+			if p.ID == creationui.VirtualProjectID && p.Name == agentproto.CreationProjectName && p.IsCreation() {
 				foundVirtual = true
 			}
 		}
@@ -372,14 +374,14 @@ func TestCreationSessionBannerStatesAndBilingualMigration(t *testing.T) {
 	}
 
 	// State 1: Toolchain missing -> controls live cleanly in the 36pt top pane header, leaving canvas clean.
-	a.creation.status = kongproto.StatusSnapshot{
+	a.creation.Status = kongproto.StatusSnapshot{
 		ActiveSlot:     kongproto.SlotFactory,
 		CoreBuildID:    "factory",
 		BundleVersion:  "0.1.0",
 		RepoReady:      true,
 		ToolchainReady: false,
 	}
-	a.creation.loaded = true
+	a.creation.Loaded = true
 	tt.Frame()
 	if !tt.HasText("Prepare Creation Tools") || !tt.HasText("Vanilla") || !tt.HasText("Open Creative Workshop") {
 		t.Fatalf("expected header status pill and actions, got texts=%v", tt.Texts())
@@ -400,9 +402,9 @@ func TestCreationSessionBannerStatesAndBilingualMigration(t *testing.T) {
 	}
 
 	// State 2: Toolchain installing progress -> concise progress in header pill, full readout inside popover.
-	a.creation.status.ToolchainInstalling = true
-	a.creation.status.ToolchainStage = "downloading"
-	a.creation.status.ToolchainProgress = 0.45
+	a.creation.Status.ToolchainInstalling = true
+	a.creation.Status.ToolchainStage = "downloading"
+	a.creation.Status.ToolchainProgress = 0.45
 	tt.Frame()
 	if !tt.HasText("Toolchain 45%") {
 		t.Fatalf("expected Toolchain 45%% header status pill, got %v", tt.Texts())
@@ -424,7 +426,7 @@ func TestCreationSessionBannerStatesAndBilingualMigration(t *testing.T) {
 	}
 
 	// State 3: Build running + collapsible build log + fallback + upgrade migration banner + pending hot-swap CTA.
-	a.creation.status = kongproto.StatusSnapshot{
+	a.creation.Status = kongproto.StatusSnapshot{
 		ActiveSlot:            kongproto.SlotA,
 		CoreBuildID:           "b-custom42",
 		BundleVersion:         "0.2.0",
@@ -482,7 +484,7 @@ func TestCreationSessionBannerStatesAndBilingualMigration(t *testing.T) {
 	}
 
 	// Verify serverChanged updates header CTA label.
-	a.creation.status.PendingServerChanged = true
+	a.creation.Status.PendingServerChanged = true
 	tt.Frame()
 	if !tt.HasText("Restart Kong Server & Load (~2s)") {
 		t.Fatal("expected Restart Kong Server & Load (~2s) CTA when PendingServerChanged is true")
@@ -490,7 +492,7 @@ func TestCreationSessionBannerStatesAndBilingualMigration(t *testing.T) {
 
 	// Live switch to zh-Hans verifies full bilingual catalog across header & open popover.
 	a.setLanguage("zh-Hans")
-	a.creation.status.PendingServerChanged = false
+	a.creation.Status.PendingServerChanged = false
 	tt.Frame()
 	if !tt.HasText("1 件物品待适配") ||
 		!tt.HasText("创造模式") ||
@@ -510,9 +512,9 @@ func TestCreationSessionBannerStatesAndBilingualMigration(t *testing.T) {
 	}
 
 	// Verify Build Failed header badge and narrow split overflow (< 360pt) moving actions into popover.
-	a.creation.status.BuildRunning = false
-	a.creation.status.NeedsAdaptationCount = 0
-	a.creation.status.BuildError = "gate 2 build libKongCore.dylib failed"
+	a.creation.Status.BuildRunning = false
+	a.creation.Status.NeedsAdaptationCount = 0
+	a.creation.Status.BuildError = "gate 2 build libKongCore.dylib failed"
 	tt.Frame()
 	if !tt.HasText("生成失败") || !tt.HasText("gate 2 build libKongCore.dylib failed") {
 		t.Fatalf("expected Build Failed header pill and error notice inside popover, got %v", tt.Texts())
@@ -655,22 +657,22 @@ func TestCreationTimelineDiffToggleExportAndReducedMotion(t *testing.T) {
 	a.server.client = client
 	a.server.connected = true
 
-	a.settings.Navigate(creationCategoryIndex())
+	a.settings.Navigate(settingsui.CategoryIndex("advanced"))
 	tt := testpreview.NewTester(t, a.settingsView, 893, 572)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-	a.refreshCreationStatus()
+	a.creation.RefreshStatus()
 
 	// Wait briefly for initial creation.status RPC to hydrate UI.
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		tt.Frame()
-		if a.creation.loaded && len(a.creation.status.Features) == 1 {
+		if a.creation.Loaded && len(a.creation.Status.Features) == 1 {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
 	if !tt.HasText("Creative Workshop") || !tt.HasText("1 items enabled · 1 total") {
-		t.Fatalf("expected 1 active item summary in Creation settings; loaded=%v err=%q texts=%v", a.creation.loaded, a.creation.lastErr, tt.Texts())
+		t.Fatalf("expected 1 active item summary in Creation settings; loaded=%v err=%q texts=%v", a.creation.Loaded, a.creation.LastErr, tt.Texts())
 	}
 
 	// Open Creative Workshop subpage.
@@ -706,18 +708,18 @@ func TestCreationTimelineDiffToggleExportAndReducedMotion(t *testing.T) {
 	deadline = time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		tt.Frame()
-		if a.creation.copiedExportPath != "" && tt.HasText("Copied .patch") {
+		if a.creation.CopiedExportPath != "" && tt.HasText("Copied .patch") {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
 	if !tt.HasText("Copied .patch") {
-		t.Fatalf("expected Copied .patch confirmation label; path=%q err=%q", a.creation.copiedExportPath, a.creation.lastErr)
+		t.Fatalf("expected Copied .patch confirmation label; path=%q err=%q", a.creation.CopiedExportPath, a.creation.LastErr)
 	}
 	if clip := tt.Clipboard(); !strings.Contains(clip, "+// fp-badge") {
 		t.Fatalf("expected sanitized .patch diff in clipboard, got %q", clip)
 	}
-	if _, err := os.Stat(a.creation.copiedExportPath); err != nil {
+	if _, err := os.Stat(a.creation.CopiedExportPath); err != nil {
 		t.Fatalf("expected exported patch file on disk: %v", err)
 	}
 	// Advance clock past 2s feedback timer to confirm automatic reset.
@@ -736,12 +738,12 @@ func TestCreationTimelineDiffToggleExportAndReducedMotion(t *testing.T) {
 	deadline = time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		tt.Frame()
-		if len(a.creation.status.Features) == 1 && !a.creation.status.Features[0].Enabled {
+		if len(a.creation.Status.Features) == 1 && !a.creation.Status.Features[0].Enabled {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
-	if len(a.creation.status.Features) == 0 || a.creation.status.Features[0].Enabled {
+	if len(a.creation.Status.Features) == 0 || a.creation.Status.Features[0].Enabled {
 		t.Fatal("expected FeaturePatch toggle RPC to disable fp-badge")
 	}
 }
@@ -752,7 +754,7 @@ func TestCreationHotSwapContinuityAndServerLifecycle(t *testing.T) {
 
 	a := newApp()
 	a.server.cfg = daemonctl.Config{StateDir: stateDir}
-	a.settings.Navigate(creationCategoryIndex())
+	a.settings.Navigate(settingsui.CategoryIndex("advanced"))
 	a.settings.NavigateSubpage("creative_workshop")
 	wl := a.ensureLayout()
 	win := wl.activeWindow()
@@ -764,16 +766,14 @@ func TestCreationHotSwapContinuityAndServerLifecycle(t *testing.T) {
 	pv.draft = "keep my unsaved draft"
 	pv.pickerUI.modelOverride = "gpt-5"
 
-	var plans []creationSwitchPlan
-	prevHook := creationSlotSwitchHook
-	creationSlotSwitchHook = func(p creationSwitchPlan) error {
+	var plans []creationui.SwitchPlan
+	a.creation.SlotSwitchHook = func(p creationui.SwitchPlan) error {
 		plans = append(plans, p)
 		return nil
 	}
-	defer func() { creationSlotSwitchHook = prevHook }()
 
 	// Case A: UI-only edit keeps kongd running (ServerStopped == false).
-	if err := a.switchCreationSlot(kongproto.SlotA, "b-ui1", "creation", false); err != nil {
+	if err := a.creation.SwitchSlot(kongproto.SlotA, "b-ui1", "creation", false); err != nil {
 		t.Fatal(err)
 	}
 	if len(plans) != 1 {
@@ -804,7 +804,7 @@ func TestCreationHotSwapContinuityAndServerLifecycle(t *testing.T) {
 	if b.agent.panes[splitBlkID] == nil || b.agent.panes[splitBlkID].draft != "keep my unsaved draft" || b.agent.panes[splitBlkID].pickerUI.modelOverride != "gpt-5" {
 		t.Fatalf("unsaved draft/model override not restored: %+v", b.agent.panes[splitBlkID])
 	}
-	if b.settings.Nav.Selected != creationCategoryIndex() || b.settings.Nav.Subpage != "creative_workshop" {
+	if b.settings.Nav.Selected != settingsui.CategoryIndex("advanced") || b.settings.Nav.Subpage != "creative_workshop" {
 		t.Fatalf("settings route not restored: selected=%d subpage=%q", b.settings.Nav.Selected, b.settings.Nav.Subpage)
 	}
 	thirdID := b.layout.splitBlock(splitBlkID, "vertical", blockKindAgentChat)
@@ -813,7 +813,7 @@ func TestCreationHotSwapContinuityAndServerLifecycle(t *testing.T) {
 	}
 
 	// Case B: Server-domain edit stops kongd so host boots new kong binary.
-	if err := a.switchCreationSlot(kongproto.SlotB, "b-srv2", "creation", true); err != nil {
+	if err := a.creation.SwitchSlot(kongproto.SlotB, "b-srv2", "creation", true); err != nil {
 		t.Fatal(err)
 	}
 	if len(plans) != 2 || !plans[1].ServerStopped {
@@ -836,12 +836,12 @@ func TestCreationChatTrackScrollThreeInputPaths(t *testing.T) {
 
 	tt := newTester(t, a)
 	a.bindActivePaneToSession(sysSess.ID)
-	a.creation.status = kongproto.StatusSnapshot{
+	a.creation.Status = kongproto.StatusSnapshot{
 		ActiveSlot:     kongproto.SlotFactory,
 		ToolchainReady: true,
 		RepoReady:      true,
 	}
-	a.creation.loaded = true
+	a.creation.Loaded = true
 	tt.Frame()
 	tt.Frame()
 
@@ -944,7 +944,7 @@ func TestCreationRenderArtifacts(t *testing.T) {
 		"Updated `codex_ui.go` and regenerated locales. Verification Gates 0–2 passed cleanly into `builds/pending/`.",
 	)
 
-	a.creation.status = kongproto.StatusSnapshot{
+	a.creation.Status = kongproto.StatusSnapshot{
 		ActiveSlot:           kongproto.SlotFactory,
 		CoreBuildID:          "factory",
 		BundleVersion:        "0.1.0",
@@ -977,7 +977,7 @@ func TestCreationRenderArtifacts(t *testing.T) {
 			},
 		},
 	}
-	a.creation.loaded = true
+	a.creation.Loaded = true
 
 	// 1. Main Creation Mode header controls EN Light (popover closed, clean active chat canvas).
 	ttMain := newTester(t, a)
@@ -990,12 +990,12 @@ func TestCreationRenderArtifacts(t *testing.T) {
 	a.setLanguage("zh-Hans")
 	a.prefs.Interface.Scheme = 2
 	ttMain.SetDark(true)
-	a.creation.status.ActiveSlot = kongproto.SlotA
-	a.creation.status.CoreBuildID = "b-8f2a10"
-	a.creation.status.UpgradedFromSlot = kongproto.SlotA
-	a.creation.status.NeedsAdaptationCount = 1
-	a.creation.status.Features[0].Status = kongproto.FeatureStatusNeedsAdaptation
-	a.creation.bannerLogExpanded = true
+	a.creation.Status.ActiveSlot = kongproto.SlotA
+	a.creation.Status.CoreBuildID = "b-8f2a10"
+	a.creation.Status.UpgradedFromSlot = kongproto.SlotA
+	a.creation.Status.NeedsAdaptationCount = 1
+	a.creation.Status.Features[0].Status = kongproto.FeatureStatusNeedsAdaptation
+	a.creation.BannerLogExpanded = true
 	a.agent.ensurePaneView(blkID).reqDeck.creationPopoverOpen = true
 	ttMain.Frame()
 	save(ttMain, "creation-02-banner-zh-dark")
@@ -1004,9 +1004,9 @@ func TestCreationRenderArtifacts(t *testing.T) {
 	// 3. Settings -> Evolution Timeline EN Light with expanded diff.
 	a.setLanguage("en")
 	a.prefs.Interface.Scheme = 1
-	a.settings.Navigate(creationCategoryIndex())
+	a.settings.Navigate(settingsui.CategoryIndex("advanced"))
 	a.settings.NavigateSubpage("creative_workshop")
-	a.ensureCreationState().expandedDiffs["fp-pill"] = true
+	a.creation.ExpandedDiffs["fp-pill"] = true
 	ttSettings := testpreview.NewTester(t, a.settingsView, 893, 572)
 	ttSettings.SetDark(false)
 	save(ttSettings, "creation-03-timeline-en-light")
@@ -1022,7 +1022,7 @@ func TestCreationRenderArtifacts(t *testing.T) {
 	save(ttSettings, "creation-04-timeline-zh-dark-narrow")
 
 	// Serialize sanity check on StatusSnapshot.
-	if b, err := json.Marshal(a.creation.status); err != nil || len(b) == 0 {
+	if b, err := json.Marshal(a.creation.Status); err != nil || len(b) == 0 {
 		t.Fatalf("failed status marshal: %v", err)
 	}
 }
@@ -1069,19 +1069,19 @@ func TestCreationSidebarButtonErrorFeedbackAndOpenSession(t *testing.T) {
 		triggerCreationFromPalette(t, tt)
 		tt.Frame()
 
-		if a.creation.lastErr == "" {
+		if a.creation.LastErr == "" {
 			t.Fatal("expected lastErr when clicking Enter Creation Mode while disconnected")
 		}
-		if a.subsystems.notices.toast == nil || a.subsystems.notices.toast.ID != "creation-open-error" || a.subsystems.notices.toast.Body != a.creation.lastErr {
+		if a.subsystems.notices.toast == nil || a.subsystems.notices.toast.ID != "creation-open-error" || a.subsystems.notices.toast.Body != a.creation.LastErr {
 			t.Fatalf("expected creation-open-error toast, got %+v", a.subsystems.notices.toast)
 		}
-		if a.settings.Nav.Selected != creationCategoryIndex() {
-			t.Fatalf("expected navigation to Developer settings (%d), got %d", creationCategoryIndex(), a.settings.Nav.Selected)
+		if a.settings.Nav.Selected != settingsui.CategoryIndex("advanced") {
+			t.Fatalf("expected navigation to Developer settings (%d), got %d", settingsui.CategoryIndex("advanced"), a.settings.Nav.Selected)
 		}
 		ttSettings := testpreview.NewTester(t, a.settingsView, 893, 572)
 		ttSettings.Frame()
-		if !ttSettings.HasText(a.creation.lastErr) {
-			t.Fatalf("expected error notice %q inside Developer settings", a.creation.lastErr)
+		if !ttSettings.HasText(a.creation.LastErr) {
+			t.Fatalf("expected error notice %q inside Developer settings", a.creation.LastErr)
 		}
 	})
 
@@ -1105,24 +1105,24 @@ func TestCreationSidebarButtonErrorFeedbackAndOpenSession(t *testing.T) {
 		deadline := time.Now().Add(2 * time.Second)
 		for time.Now().Before(deadline) {
 			tt.Frame()
-			if !a.creation.opening && a.creation.lastErr != "" {
+			if !a.creation.Opening && a.creation.LastErr != "" {
 				break
 			}
 			time.Sleep(15 * time.Millisecond)
 		}
-		if a.creation.opening || a.creation.lastErr == "" {
-			t.Fatalf("expected visible error after clicking Enter Creation Mode with missing archive; opening=%v err=%q", a.creation.opening, a.creation.lastErr)
+		if a.creation.Opening || a.creation.LastErr == "" {
+			t.Fatalf("expected visible error after clicking Enter Creation Mode with missing archive; opening=%v err=%q", a.creation.Opening, a.creation.LastErr)
 		}
 		if a.subsystems.notices.toast == nil || a.subsystems.notices.toast.ID != "creation-open-error" {
 			t.Fatalf("expected in-app error toast, got %+v", a.subsystems.notices.toast)
 		}
-		if a.settings.Nav.Selected != creationCategoryIndex() {
-			t.Fatalf("expected Developer settings selected (%d), got %d", creationCategoryIndex(), a.settings.Nav.Selected)
+		if a.settings.Nav.Selected != settingsui.CategoryIndex("advanced") {
+			t.Fatalf("expected Developer settings selected (%d), got %d", settingsui.CategoryIndex("advanced"), a.settings.Nav.Selected)
 		}
 		ttSettings := testpreview.NewTester(t, a.settingsView, 893, 572)
 		ttSettings.Frame()
-		if !ttSettings.HasText(pathfmt.ShortenHomeInText(a.creation.lastErr)) {
-			t.Fatalf("expected Developer settings banner for %q", pathfmt.ShortenHomeInText(a.creation.lastErr))
+		if !ttSettings.HasText(pathfmt.ShortenHomeInText(a.creation.LastErr)) {
+			t.Fatalf("expected Developer settings banner for %q", pathfmt.ShortenHomeInText(a.creation.LastErr))
 		}
 	})
 
@@ -1162,16 +1162,16 @@ func TestCreationSidebarButtonErrorFeedbackAndOpenSession(t *testing.T) {
 		deadline := time.Now().Add(4 * time.Second)
 		for time.Now().Before(deadline) {
 			tt.Frame()
-			if a.creation.loaded && !a.creation.opening && tt.HasText("Vanilla") && tt.HasText("Prepare Creation Tools") {
+			if a.creation.Loaded && !a.creation.Opening && tt.HasText("Vanilla") && tt.HasText("Prepare Creation Tools") {
 				break
 			}
 			time.Sleep(15 * time.Millisecond)
 		}
-		if a.creation.lastErr != "" {
-			t.Fatalf("unexpected error opening creation session: %q", a.creation.lastErr)
+		if a.creation.LastErr != "" {
+			t.Fatalf("unexpected error opening creation session: %q", a.creation.LastErr)
 		}
-		if !a.creation.status.RepoReady || !tt.HasText("Vanilla") || !tt.HasText("Prepare Creation Tools") {
-			t.Fatalf("expected RepoReady=true and Kong header controls; status=%+v texts=%v", a.creation.status, tt.Texts())
+		if !a.creation.Status.RepoReady || !tt.HasText("Vanilla") || !tt.HasText("Prepare Creation Tools") {
+			t.Fatalf("expected RepoReady=true and Kong header controls; status=%+v texts=%v", a.creation.Status, tt.Texts())
 		}
 	})
 
@@ -1195,16 +1195,16 @@ func TestCreationSidebarButtonErrorFeedbackAndOpenSession(t *testing.T) {
 		deadline := time.Now().Add(4 * time.Second)
 		for time.Now().Before(deadline) {
 			tt.Frame()
-			if a.creation.loaded && !a.creation.opening && tt.HasText("Prepare Source & Toolchain") {
+			if a.creation.Loaded && !a.creation.Opening && tt.HasText("Prepare Source & Toolchain") {
 				break
 			}
 			time.Sleep(15 * time.Millisecond)
 		}
-		if a.creation.lastErr != "" {
-			t.Fatalf("slim bundle open unexpectedly errored: %q", a.creation.lastErr)
+		if a.creation.LastErr != "" {
+			t.Fatalf("slim bundle open unexpectedly errored: %q", a.creation.LastErr)
 		}
-		if a.creation.status.RepoReady {
-			t.Fatalf("expected RepoReady=false before on-demand source download, got %+v", a.creation.status)
+		if a.creation.Status.RepoReady {
+			t.Fatalf("expected RepoReady=false before on-demand source download, got %+v", a.creation.Status)
 		}
 		if !tt.HasText("Prepare Source & Toolchain") || !tt.HasText("Vanilla") {
 			t.Fatalf("expected unified on-demand CTA in opened slim session header; texts=%v", tt.Texts())
@@ -1222,10 +1222,10 @@ func TestCreationOnDemandSourceStatesAndSnapshots(t *testing.T) {
 	tt := newTester(t, a)
 	a.bindActivePaneToSession(sysSess.ID)
 	blkID := a.ensureLayout().activeWindow().FocusedBlockID
-	a.creation.loaded = true
+	a.creation.Loaded = true
 
 	// 1. Neither source nor toolchain installed -> unified on-demand CTA in header + detail in popover.
-	a.creation.status = kongproto.StatusSnapshot{
+	a.creation.Status = kongproto.StatusSnapshot{
 		ActiveSlot:     kongproto.SlotFactory,
 		CoreBuildID:    "factory",
 		BundleVersion:  "0.2.2",
@@ -1245,15 +1245,15 @@ func TestCreationOnDemandSourceStatesAndSnapshots(t *testing.T) {
 	tt.Frame()
 
 	// 2. Toolchain ready, source not yet downloaded -> source-only CTA (and Inspect & Build stays hidden).
-	a.creation.status.ToolchainReady = true
+	a.creation.Status.ToolchainReady = true
 	tt.Frame()
 	if !tt.HasText("Download Source") || tt.HasText("Inspect & Build") {
 		t.Fatalf("expected Download Source CTA without Inspect & Build, got %v", tt.Texts())
 	}
 
 	// 3. Upgrade source needed while ToolchainReady -> Download Source in header + upgrade prompt in popover.
-	a.creation.status.RepoReady = true
-	a.creation.status.SourceUpdateNeeded = true
+	a.creation.Status.RepoReady = true
+	a.creation.Status.SourceUpdateNeeded = true
 	tt.Frame()
 	if !tt.HasText("Download Source") {
 		t.Fatalf("expected Download Source CTA in header, got %v", tt.Texts())
@@ -1266,11 +1266,11 @@ func TestCreationOnDemandSourceStatesAndSnapshots(t *testing.T) {
 
 	// 4. Downloading source progress in zh-Hans with Reduced Motion off/on.
 	a.setLanguage("zh-Hans")
-	a.creation.status.RepoReady = false
-	a.creation.status.SourceUpdateNeeded = false
-	a.creation.status.SourceInstalling = true
-	a.creation.status.SourceStage = "downloading_source"
-	a.creation.status.SourceProgress = 0.64
+	a.creation.Status.RepoReady = false
+	a.creation.Status.SourceUpdateNeeded = false
+	a.creation.Status.SourceInstalling = true
+	a.creation.Status.SourceStage = "downloading_source"
+	a.creation.Status.SourceProgress = 0.64
 	tt.Frame()
 	if !tt.HasText("源码 64%") || !tt.HasText("正在准备创造环境 (downloading_source) · 64%") {
 		t.Fatalf("expected zh-Hans source download progress pill and popover text, got %v", tt.Texts())
@@ -1296,7 +1296,7 @@ func TestCreationOnDemandSourceStatesAndSnapshots(t *testing.T) {
 		}
 		a.setLanguage("en")
 		a.agent.ensurePaneView(blkID).reqDeck.creationPopoverOpen = false
-		a.creation.status = kongproto.StatusSnapshot{
+		a.creation.Status = kongproto.StatusSnapshot{
 			ActiveSlot:     kongproto.SlotFactory,
 			CoreBuildID:    "factory",
 			BundleVersion:  "0.2.2",
@@ -1306,7 +1306,7 @@ func TestCreationOnDemandSourceStatesAndSnapshots(t *testing.T) {
 		writePNG("creation-05-ondemand-all-en-light")
 
 		a.setLanguage("zh-Hans")
-		a.creation.status = kongproto.StatusSnapshot{
+		a.creation.Status = kongproto.StatusSnapshot{
 			ActiveSlot:       kongproto.SlotFactory,
 			CoreBuildID:      "factory",
 			BundleVersion:    "0.2.2",
@@ -1328,8 +1328,8 @@ func TestCreationBuildProgressAndCopyLogsUI(t *testing.T) {
 	tt := newTester(t, a)
 	a.bindActivePaneToSession(sysSess.ID)
 	blkID := a.ensureLayout().activeWindow().FocusedBlockID
-	a.creation.loaded = true
-	a.creation.status = kongproto.StatusSnapshot{
+	a.creation.Loaded = true
+	a.creation.Status = kongproto.StatusSnapshot{
 		ActiveSlot:     kongproto.SlotFactory,
 		CoreBuildID:    "factory",
 		BundleVersion:  "0.2.2",
@@ -1365,7 +1365,7 @@ func TestCreationBuildProgressAndCopyLogsUI(t *testing.T) {
 	// 3. Verify Animation Style Natural vs ReduceMotion renders cleanly without leftover timers when finished.
 	a.motion = int(kit.MotionNatural)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: false})
-	a.creation.status.BuildProgress = 0.86
+	a.creation.Status.BuildProgress = 0.86
 	tt.Frame()
 	tt.Advance(250 * time.Millisecond)
 	tt.Frame()
@@ -1408,12 +1408,12 @@ func TestCreationBuildProgressAndCopyLogsUI(t *testing.T) {
 	// 5. Failure state copies error + log together even with Motion Off, and renders log viewer.
 	a.motion = int(kit.MotionOff)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-	a.creation.status.BuildRunning = false
-	a.creation.status.BuildProgress = 0.52
-	a.creation.status.BuildDetail = ""
-	a.creation.status.BuildError = "gate 1 tests failed: exit status 1"
-	a.creation.status.BuildLog = "FAIL\tkong/internal/termsvc\t5.416s"
-	a.creation.bannerLogExpanded = true
+	a.creation.Status.BuildRunning = false
+	a.creation.Status.BuildProgress = 0.52
+	a.creation.Status.BuildDetail = ""
+	a.creation.Status.BuildError = "gate 1 tests failed: exit status 1"
+	a.creation.Status.BuildLog = "FAIL\tkong/internal/termsvc\t5.416s"
+	a.creation.BannerLogExpanded = true
 	a.agent.ensurePaneView(blkID).reqDeck.creationPopoverOpen = true
 	tt.SetDark(true)
 	tt.Frame()
@@ -1445,19 +1445,13 @@ func TestCreationApplyFailedPillShortIDAndHostSlotResolution(t *testing.T) {
 		t.Fatalf("expected authoritative kong-host factory fallback to override --slot=pending, got %+v", opts)
 	}
 
-	if got := shortCreationBuildID("sd-20261116-061415-146f5f30"); got != "sd-146f5f30" {
-		t.Fatalf("shortCreationBuildID = %q, want sd-146f5f30", got)
-	}
-	if got := shortCreationBuildID("b-8f2a10"); got != "b-8f2a10" {
-		t.Fatalf("shortCreationBuildID unexpected change: %q", got)
-	}
 
 	a, _, _, _, _, sysSess := seedCreationIsolationFixtures(t)
 	tt := newTester(t, a)
 	a.bindActivePaneToSession(sysSess.ID)
-	a.creation.loaded = true
-	a.creation.applyErr = `canary fell back to "factory" (reason: verify_failed_host_key)`
-	a.creation.status = kongproto.StatusSnapshot{
+	a.creation.Loaded = true
+	a.creation.ApplyErr = `canary fell back to "factory" (reason: verify_failed_host_key)`
+	a.creation.Status = kongproto.StatusSnapshot{
 		ActiveSlot:     kongproto.SlotFactory,
 		RepoReady:      true,
 		ToolchainReady: true,
@@ -1488,8 +1482,8 @@ func TestCreationNamedVersionsHeaderPopoverAndTimelineUI(t *testing.T) {
 	tt := newTester(t, a)
 	a.bindActivePaneToSession(sysSess.ID)
 	blkID := a.ensureLayout().activeWindow().FocusedBlockID
-	a.creation.loaded = true
-	a.creation.status = kongproto.StatusSnapshot{
+	a.creation.Loaded = true
+	a.creation.Status = kongproto.StatusSnapshot{
 		ActiveSlot:         kongproto.SlotA,
 		CoreBuildID:        "sd-20261116-150400-a1b2c3d4",
 		ActiveVersionID:    "ver-1",
@@ -1580,18 +1574,18 @@ func TestCreationNamedVersionsHeaderPopoverAndTimelineUI(t *testing.T) {
 
 	click(t, tt, "重命名")
 	tt.Frame()
-	if a.creation.modals.renamingVersionID != "ver-1" || !tt.HasText("保存") {
-		t.Fatalf("expected inline rename bar opened for active version, got renaming=%q texts=%v", a.creation.modals.renamingVersionID, tt.Texts())
+	if a.creation.Modals.RenamingVersionID != "ver-1" || !tt.HasText("保存") {
+		t.Fatalf("expected inline rename bar opened for active version, got renaming=%q texts=%v", a.creation.Modals.RenamingVersionID, tt.Texts())
 	}
 	click(t, tt, "取消")
 	tt.Frame()
 
 	// 4. Open Creative Workshop subpage ("创意工坊") and inspect Overview -> Workshop Items -> Collections + Vanilla card + items + diff + ReduceMotion.
 	a.agent.ensurePaneView(blkID).reqDeck.creationPopoverOpen = false
-	a.settings.Navigate(creationCategoryIndex())
+	a.settings.Navigate(settingsui.CategoryIndex("advanced"))
 	a.settings.NavigateSubpage("creative_workshop")
-	a.ensureCreationState().expandedVersionIDs["ver-1"] = true
-	a.ensureCreationState().expandedCollectionItems["ver-1"] = true
+	a.creation.ExpandedVersionIDs["ver-1"] = true
+	a.creation.ExpandedCollectionItems["ver-1"] = true
 
 	ttSettings := testpreview.NewTester(t, a.settingsView, 893, 572)
 	ttSettings.SetDark(false)

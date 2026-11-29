@@ -22,6 +22,7 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/pathfmt"
 	"kong/internal/transport/meshconn"
+	creationui "kong/internal/ui/creation"
 	"kong/internal/ui/kit"
 )
 
@@ -105,7 +106,7 @@ func (a *app) shouldDisableRealAppleCloud() bool {
 	if a != nil {
 		stateDir = a.server.cfg.StateDir
 	}
-	return shouldDisableRealAppleCloudFor(isGoTestProcess(), creationWithE2E, kit.PlatformDesktop, stateDir)
+	return shouldDisableRealAppleCloudFor(isGoTestProcess(), creationui.WithE2E, kit.PlatformDesktop, stateDir)
 }
 
 func (a *app) ensureAppleCloudService() cloudPeerDiscoveryBackend {

@@ -7,16 +7,6 @@ import (
 	"kong/locales"
 )
 
-type creationHeaderStatusPillArgs struct {
-	t         *ui.Theme
-	p         kit.Palette
-	m         kit.UIMetrics
-	tx        locales.Messages
-	blk       *UIBlock
-	pv        *agentPaneView
-	hdrLayout creationHeaderLayout
-}
-
 type extensionArtifactCardArgs struct {
 	t           *ui.Theme
 	p           kit.Palette

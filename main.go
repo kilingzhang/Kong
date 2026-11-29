@@ -8,6 +8,7 @@ import (
 	_ "kong/internal/fdlimit"
 	"kong/internal/nodebridge"
 	"kong/internal/ui/kit"
+	creationui "kong/internal/ui/creation"
 	settingsui "kong/internal/ui/settings"
 	usageui "kong/internal/ui/usage"
 	"kong/locales"
@@ -29,11 +30,6 @@ type LaunchOptions struct {
 	UpgradedFromSlot    string
 	HostResolvedSlot    bool
 }
-
-var (
-	restoreCreationUISnapshotFn = func(*app, string) {}
-	handleCreationBootNoticesFn = func(*app) {}
-)
 
 const (
 	mainWindowMinWidth        = 480
@@ -104,7 +100,7 @@ type app struct {
 	agent               agentFrontendState
 	term                terminalRuntime
 	paneMaps            appWorkspacePaneMaps
-	creation            creationFrontendState
+	creation            *creationui.Controller
 	usage               *usageui.Controller
 	diag                diagnosticsRuntime
 	remoteHost          remoteHostUIState
@@ -121,7 +117,6 @@ func newApp() *app {
 		gw:           newGatewayRuntime(),
 		agent:        newAgentFrontendState(),
 		term:         newTerminalRuntime(),
-		creation:     newCreationFrontendState(),
 		compactNavA: appCompactPhoneState{
 			phoneOnSessionList: true,
 		},
@@ -137,6 +132,7 @@ func newApp() *app {
 		},
 	}
 	a.settings = settingsui.New(&settingsHost{a: a})
+	a.creation = creationui.New(&creationHost{a: a})
 	a.usage = usageui.New(&usageHost{a: a})
 	a.subsystems.sshPrompts = newSSHPromptCenter(a)
 	a.layout.onCloseBlock = a.parkSideChatPanesForClosingBlock

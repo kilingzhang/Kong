@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"kong/internal/pathfmt"
+	creationui "kong/internal/ui/creation"
 	"kong/internal/ui/kit"
 )
 
@@ -393,7 +394,7 @@ func (a *app) renderProjectFilterSingleProjectRow(
 	sheet, disableMotion := fc.sheet, fc.disableMotion
 	hlIdx := a.agent.sidebarSearch.projectFilterHighlight
 	services := c.Services()
-	isVirtualCreation := proj.ID == virtualCreationProjectID
+	isVirtualCreation := proj.ID == creationui.VirtualProjectID
 	inScope := !isVirtualCreation && a.agent.sidebarSearch.projectFilterIDs[proj.ID]
 	pinned := !isVirtualCreation && proj.PinnedAt != nil
 	row := ui.Row(c.Key("filter-proj-row-" + proj.ID)).FillWidth().Height(rowH).Radius(8).AlignItems(ui.Center).MinWidth(0)

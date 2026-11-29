@@ -90,12 +90,12 @@ func (a *app) executeClientControlShortcut(id string) (bool, bool) {
 		if runtime.GOOS != "darwin" {
 			return false, true
 		}
-		a.openCreationSession(false)
+		a.creation.OpenSession(false)
 	case "client.creation.workshop":
 		if runtime.GOOS != "darwin" {
 			return false, true
 		}
-		a.openCreativeWorkshop()
+		a.creation.OpenWorkshop()
 	case "client.usage.open":
 		a.usage.Toggle()
 	case "client.find.open":

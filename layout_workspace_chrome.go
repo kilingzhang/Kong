@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
+	creationui "kong/internal/ui/creation"
 	"kong/internal/ui/kit"
 	"kong/locales"
 	"path/filepath"
@@ -617,13 +618,13 @@ func (a *app) reconcilePaneProjectPicker(blk *UIBlock) {
 		a.openRemoteProjectPicker(sid, blk.ID)
 		return
 	}
-	if picked == virtualCreationProjectID {
+	if picked == creationui.VirtualProjectID {
 		if wl := a.ensureLayout(); wl != nil {
 			if win := wl.activeWindow(); win != nil {
 				win.FocusedBlockID = blk.ID
 			}
 		}
-		a.openCreationSession(false)
+		a.creation.OpenSession(false)
 		return
 	}
 	a.agentSelectProjectForPane(blk.ID, picked)

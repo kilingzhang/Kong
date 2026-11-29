@@ -1,12 +1,13 @@
-package main
+package creation
 
 import (
+	"strings"
+	"time"
+
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
 	"kong/locales"
-	"strings"
-	"time"
 )
 
 type creationWorkshopViewCtx struct {
@@ -15,17 +16,16 @@ type creationWorkshopViewCtx struct {
 	card             ui.Color
 	tx               locales.Messages
 	surf             kit.AgentSurfaceSpec
-	tones            agentTones
+	tertiaryTone     ui.Color
 	st               kongproto.StatusSnapshot
-	se               *creationFrontendState
 	now              time.Time
 	activeItemsCount int
 	disableMotion    bool
 	busy             bool
 }
 
-func (a *app) renderCreationOverviewCard(c *ui.Context, vc creationWorkshopViewCtx) {
-	t, p, card, tx, st, se := vc.t, vc.p, vc.card, vc.tx, vc.st, vc.se
+func (u *Controller) renderOverviewCard(c *ui.Context, vc creationWorkshopViewCtx) {
+	t, p, card, tx, st := vc.t, vc.p, vc.card, vc.tx, vc.st
 	kit.SettingsHeading(c, p, tx.CreationOverviewSectionTitle(), true)
 	kit.SettingsCard(c, card, func() {
 		ui.Column(c.Key("timeline-summary-col")).FillWidth().Padding(10, 0).Gap(8).MinWidth(0).Children(func() {
@@ -49,7 +49,7 @@ func (a *app) renderCreationOverviewCard(c *ui.Context, vc creationWorkshopViewC
 			})
 			ui.Row(c.Key("timeline-summary-actions")).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
 				kit.SettingsButton(c, "timeline-open-chat", p, tx.CreationSidebarAction()).
-					OnClick(func() { a.openCreationSession(false) })
+					OnClick(func() { u.OpenSession(false) })
 				if st.ToolchainReady && st.RepoReady {
 					buildLabel := tx.CreationBuildAction()
 					if len(st.Features) > 0 {
@@ -57,7 +57,7 @@ func (a *app) renderCreationOverviewCard(c *ui.Context, vc creationWorkshopViewC
 					}
 					kit.SettingsButton(c, "timeline-rebuild-btn", p, buildLabel).
 						Disabled(vc.busy).
-						OnClick(func() { a.triggerCreationBuild("", "") })
+						OnClick(func() { u.TriggerBuild("", "") })
 				}
 				saveSlot := ""
 				switch {
@@ -66,15 +66,15 @@ func (a *app) renderCreationOverviewCard(c *ui.Context, vc creationWorkshopViewC
 				case st.ActiveSlot != "" && st.ActiveSlot != kongproto.SlotFactory && st.ActiveVersionID == "":
 					saveSlot = st.ActiveSlot
 				}
-				if saveSlot != "" && !se.modals.savingCurrentOpen {
+				if saveSlot != "" && !u.Modals.SavingCurrentOpen {
 					kit.SettingsButton(c, "timeline-save-version-btn", p, tx.CreationSaveVersionBtn()).
 						Disabled(vc.busy).
 						OnClick(func() {
-							se.modals.renamingVersionID = ""
-							se.modals.savingCurrentOpen = true
-							se.modals.savingCurrentSlot = saveSlot
-							se.modals.savingCurrentDraft = ""
-							se.modals.savingCurrentFocus = true
+							u.Modals.RenamingVersionID = ""
+							u.Modals.SavingCurrentOpen = true
+							u.Modals.SavingCurrentSlot = saveSlot
+							u.Modals.SavingCurrentDraft = ""
+							u.Modals.SavingCurrentFocus = true
 						})
 				}
 				if st.PendingReady {
@@ -84,35 +84,35 @@ func (a *app) renderCreationOverviewCard(c *ui.Context, vc creationWorkshopViewC
 					}
 					kit.SettingsPrimaryButton(c, "timeline-apply-btn", p, applyLabel).
 						Disabled(vc.busy).
-						OnClick(func() { a.applyPendingCreationBuild() })
+						OnClick(func() { u.applyPendingBuild() })
 				}
 				if st.ActiveSlot != "" && st.ActiveSlot != kongproto.SlotFactory {
 					kit.SettingsButton(c, "timeline-revert-btn", p, tx.CreationRevertFactory()).
-						Disabled(a.creation.applying).
-						OnClick(func() { a.revertToFactoryBuild() })
+						Disabled(u.Applying).
+						OnClick(func() { u.RevertToFactory() })
 				}
 				if st.RepoReady && (st.WorkingVersionID != "" || st.WorktreeDirty) {
 					kit.SettingsButton(c, "timeline-dev-factory-btn", p, tx.CreationDevelopFromFactory()).
 						Disabled(vc.busy).
-						OnClick(func() { a.developFromCreationVersion(kongproto.SlotFactory) })
+						OnClick(func() { u.developFromVersion(kongproto.SlotFactory) })
 				}
 			})
-			if se.modals.savingCurrentOpen {
+			if u.Modals.SavingCurrentOpen {
 				renderCreationVersionNameInputRow(c, creationVersionNameRowOpts{
-					t: t, p: p, tones: vc.tones, surf: vc.surf,
+					t: t, p: p, tertiaryTone: vc.tertiaryTone, surf: vc.surf, host: u.host,
 					key:           "timeline-save-cur-row",
-					draft:         &se.modals.savingCurrentDraft,
-					handle:        &se.modals.savingNameHandle,
-					focusPending:  &se.modals.savingCurrentFocus,
+					draft:         &u.Modals.SavingCurrentDraft,
+					handle:        &u.Modals.SavingNameHandle,
+					focusPending:  &u.Modals.SavingCurrentFocus,
 					placeholder:   tx.CreationVersionNamePlaceholder(),
 					saveLabel:     tx.CreationSaveConfirm(),
 					cancelLabel:   tx.CreationCancel(),
 					disableMotion: vc.disableMotion,
-					onSave:        func() { a.saveCreationVersion(se.modals.savingCurrentSlot, se.modals.savingCurrentDraft, false) },
+					onSave:        func() { u.saveVersion(u.Modals.SavingCurrentSlot, u.Modals.SavingCurrentDraft, false) },
 					onCancel: func() {
-						se.modals.savingCurrentOpen = false
-						se.modals.savingCurrentDraft = ""
-						se.modals.savingCurrentSlot = ""
+						u.Modals.SavingCurrentOpen = false
+						u.Modals.SavingCurrentDraft = ""
+						u.Modals.SavingCurrentSlot = ""
 					},
 				})
 			}
@@ -125,19 +125,19 @@ func (a *app) renderCreationOverviewCard(c *ui.Context, vc creationWorkshopViewC
 			msg = tx.CreationUpgradeBannerTitle(st.NeedsAdaptationCount)
 		}
 		kit.SettingsCardGap(c)
-		a.renderAgentNoticeBanner(c, p, "warning", msg)
+		u.host.RenderNoticeBanner(c, p, "warning", msg)
 	}
-	if a.creation.applyErr != "" {
+	if u.ApplyErr != "" {
 		kit.SettingsCardGap(c)
-		a.renderAgentNoticeBanner(c, p, "error", a.creation.applyErr)
-	} else if a.creation.lastErr != "" {
+		u.host.RenderNoticeBanner(c, p, "error", u.ApplyErr)
+	} else if u.LastErr != "" {
 		kit.SettingsCardGap(c)
-		a.renderAgentNoticeBanner(c, p, "error", a.creation.lastErr)
+		u.host.RenderNoticeBanner(c, p, "error", u.LastErr)
 	}
 }
 
-func (a *app) renderCreationFeaturesSection(c *ui.Context, vc creationWorkshopViewCtx) {
-	p, card, tx, st, se := vc.p, vc.card, vc.tx, vc.st, vc.se
+func (u *Controller) renderFeaturesSection(c *ui.Context, vc creationWorkshopViewCtx) {
+	p, card, tx, st := vc.p, vc.card, vc.tx, vc.st
 	kit.SettingsHeading(c, p, tx.CreationItemsSectionTitle())
 	if len(st.Features) == 0 {
 		kit.SettingsCard(c, card, func() {
@@ -153,11 +153,11 @@ func (a *app) renderCreationFeaturesSection(c *ui.Context, vc creationWorkshopVi
 			kit.SettingsCardGap(c)
 		}
 		fp := fp
-		isCopied := se.copiedExportID == fp.ID && vc.now.Before(se.copiedExportUntil)
+		isCopied := u.CopiedExportID == fp.ID && vc.now.Before(u.CopiedExportUntil)
 		if isCopied {
-			c.After(se.copiedExportUntil.Sub(vc.now))
+			c.After(u.CopiedExportUntil.Sub(vc.now))
 		}
-		expanded := se.expandedDiffs[fp.ID]
+		expanded := u.ExpandedDiffs[fp.ID]
 
 		kit.SettingsCard(c, card, func() {
 			ui.Column(c.Key("creation-fp-"+fp.ID)).FillWidth().Padding(10, 0).Gap(8).MinWidth(0).Children(func() {
@@ -178,7 +178,7 @@ func (a *app) renderCreationFeaturesSection(c *ui.Context, vc creationWorkshopVi
 						if fp.Status == kongproto.FeatureStatusNeedsAdaptation {
 							kit.SettingsPrimaryButton(c, "creation-adapt-"+fp.ID, p, tx.CreationAdaptWithAI()).
 								OnClick(func() {
-									a.adaptCreationMigration(fp.ID, false)
+									u.adaptMigration(fp.ID, false)
 								})
 						}
 						diffLabel := tx.CreationInspectDiff(len(fp.Files))
@@ -187,7 +187,7 @@ func (a *app) renderCreationFeaturesSection(c *ui.Context, vc creationWorkshopVi
 						}
 						kit.SettingsButton(c, "creation-diff-btn-"+fp.ID, p, diffLabel).
 							OnClick(func() {
-								se.expandedDiffs[fp.ID] = !expanded
+								u.ExpandedDiffs[fp.ID] = !expanded
 							})
 
 						exportLabel := tx.CreationContributePatch()
@@ -197,52 +197,52 @@ func (a *app) renderCreationFeaturesSection(c *ui.Context, vc creationWorkshopVi
 						services := c.Services()
 						kit.SettingsButton(c, "creation-export-"+fp.ID, p, exportLabel).
 							OnClick(func() {
-								a.exportCreationPatch(fp.ID, vc.now, services.WriteClipboard)
+								u.ExportPatch(fp.ID, vc.now, services.WriteClipboard)
 							})
 
 						enabledVal := fp.Enabled
 						kit.SettingsSwitchKeyed(c.Key("creation-toggle-"+fp.ID), &enabledVal).Label(fp.Title).
 							Disabled(fp.Status == kongproto.FeatureStatusUpstreamed).
 							OnChange(func() {
-								a.toggleCreationFeature(fp.ID, enabledVal)
+								u.ToggleFeature(fp.ID, enabledVal)
 							})
 					})
 				})
 
 				if expanded && len(fp.Files) > 0 {
-					renderCreationDiffViewer(c, a, p, "creation-diff-view-"+fp.ID, fp.Files)
+					u.renderDiffViewer(c, p, "creation-diff-view-"+fp.ID, fp.Files)
 				}
 			})
 		})
 	}
 }
 
-func (a *app) renderCreationSavedVersionCard(c *ui.Context, vc creationWorkshopViewCtx, v kongproto.SavedVersion) {
-	t, p, card, tx, st, se := vc.t, vc.p, vc.card, vc.tx, vc.st, vc.se
+func (u *Controller) renderSavedVersionCard(c *ui.Context, vc creationWorkshopViewCtx, v kongproto.SavedVersion) {
+	t, p, card, tx, st := vc.t, vc.p, vc.card, vc.tx, vc.st
 	isActive := st.ActiveSlot != "" && st.ActiveSlot != kongproto.SlotFactory && v.ID == st.ActiveVersionID
 	isWorking := v.ID == st.WorkingVersionID
 	canDevelop := !isWorking || st.WorktreeDirty
-	expanded := se.expandedVersionIDs[v.ID]
-	itemsExpanded := se.expandedCollectionItems[v.ID]
-	deleting := se.modals.confirmDeleteVersionID == v.ID
+	expanded := u.ExpandedVersionIDs[v.ID]
+	itemsExpanded := u.ExpandedCollectionItems[v.ID]
+	deleting := u.Modals.ConfirmDeleteVersionID == v.ID
 
 	kit.SettingsCard(c, card, func() {
 		ui.Column(c.Key("creation-ver-"+v.ID)).FillWidth().Padding(10, 0).Gap(8).MinWidth(0).Children(func() {
-			if se.modals.renamingVersionID == v.ID {
+			if u.Modals.RenamingVersionID == v.ID {
 				renderCreationVersionNameInputRow(c, creationVersionNameRowOpts{
-					t: t, p: p, tones: vc.tones, surf: vc.surf,
+					t: t, p: p, tertiaryTone: vc.tertiaryTone, surf: vc.surf, host: u.host,
 					key:           "timeline-ver-ren-" + v.ID,
-					draft:         &se.modals.renamingDraft,
-					handle:        &se.modals.renameHandle,
-					focusPending:  &se.modals.renamingFocus,
+					draft:         &u.Modals.RenamingDraft,
+					handle:        &u.Modals.RenameHandle,
+					focusPending:  &u.Modals.RenamingFocus,
 					placeholder:   tx.CreationVersionNamePlaceholder(),
 					saveLabel:     tx.CreationSaveConfirm(),
 					cancelLabel:   tx.CreationCancel(),
 					disableMotion: vc.disableMotion,
-					onSave:        func() { a.renameCreationVersion(v.ID, se.modals.renamingDraft) },
+					onSave:        func() { u.renameVersion(v.ID, u.Modals.RenamingDraft) },
 					onCancel: func() {
-						se.modals.renamingVersionID = ""
-						se.modals.renamingDraft = ""
+						u.Modals.RenamingVersionID = ""
+						u.Modals.RenamingDraft = ""
 					},
 				})
 				return
@@ -282,20 +282,20 @@ func (a *app) renderCreationSavedVersionCard(c *ui.Context, vc creationWorkshopV
 					}
 					kit.SettingsPrimaryButton(c, "timeline-ver-apply-"+v.ID, p, actLabel).
 						Disabled(vc.busy).
-						OnClick(func() { a.switchToSavedCreationVersion(v) })
+						OnClick(func() { u.switchToSavedVersion(v) })
 				}
 				if canDevelop {
 					kit.SettingsButton(c, "timeline-ver-dev-"+v.ID, p, tx.CreationDevelopFromVersionLong()).
 						Disabled(vc.busy).
-						OnClick(func() { a.developFromCreationVersion(v.ID) })
+						OnClick(func() { u.developFromVersion(v.ID) })
 				}
 				kit.SettingsButton(c, "timeline-ver-rename-"+v.ID, p, tx.CreationRenameVersion()).
 					OnClick(func() {
-						se.modals.savingCurrentOpen = false
-						se.modals.confirmDeleteVersionID = ""
-						se.modals.renamingVersionID = v.ID
-						se.modals.renamingDraft = v.Name
-						se.modals.renamingFocus = true
+						u.Modals.SavingCurrentOpen = false
+						u.Modals.ConfirmDeleteVersionID = ""
+						u.Modals.RenamingVersionID = v.ID
+						u.Modals.RenamingDraft = v.Name
+						u.Modals.RenamingFocus = true
 					})
 				if len(v.Items) > 0 {
 					itemsLabel := tx.CreationCollectionItemsBtn(len(v.Items))
@@ -304,7 +304,7 @@ func (a *app) renderCreationSavedVersionCard(c *ui.Context, vc creationWorkshopV
 					}
 					kit.SettingsButton(c, "timeline-ver-items-"+v.ID, p, itemsLabel).
 						OnClick(func() {
-							se.expandedCollectionItems[v.ID] = !itemsExpanded
+							u.ExpandedCollectionItems[v.ID] = !itemsExpanded
 						})
 				}
 				if len(v.Files) > 0 {
@@ -314,17 +314,17 @@ func (a *app) renderCreationSavedVersionCard(c *ui.Context, vc creationWorkshopV
 					}
 					kit.SettingsButton(c, "timeline-ver-diff-"+v.ID, p, diffLabel).
 						OnClick(func() {
-							se.expandedVersionIDs[v.ID] = !expanded
+							u.ExpandedVersionIDs[v.ID] = !expanded
 						})
 				}
 				if deleting {
 					kit.SettingsDangerButton(c, "timeline-ver-del-ok-"+v.ID, p, tx.CreationConfirmDeleteVersion()).
-						OnClick(func() { a.deleteCreationVersion(v.ID) })
+						OnClick(func() { u.deleteVersion(v.ID) })
 					kit.SettingsButton(c, "timeline-ver-del-no-"+v.ID, p, tx.CreationCancel()).
-						OnClick(func() { se.modals.confirmDeleteVersionID = "" })
+						OnClick(func() { u.Modals.ConfirmDeleteVersionID = "" })
 				} else {
 					kit.SettingsButton(c, "timeline-ver-del-"+v.ID, p, tx.CreationDeleteVersion()).
-						OnClick(func() { se.modals.confirmDeleteVersionID = v.ID })
+						OnClick(func() { u.Modals.ConfirmDeleteVersionID = v.ID })
 				}
 			})
 
@@ -340,13 +340,13 @@ func (a *app) renderCreationSavedVersionCard(c *ui.Context, vc creationWorkshopV
 			}
 
 			if expanded && len(v.Files) > 0 {
-				renderCreationDiffViewer(c, a, p, "timeline-ver-diff-view-"+v.ID, v.Files)
+				u.renderDiffViewer(c, p, "timeline-ver-diff-view-"+v.ID, v.Files)
 			}
 		})
 	})
 }
 
-func (a *app) renderCreationCollectionsSection(c *ui.Context, vc creationWorkshopViewCtx) {
+func (u *Controller) renderCollectionsSection(c *ui.Context, vc creationWorkshopViewCtx) {
 	p, card, tx, st := vc.p, vc.card, vc.tx, vc.st
 	kit.SettingsHeading(c, p, tx.CreationSavedVersionsTitle())
 	vanillaActive := st.ActiveSlot == "" || st.ActiveSlot == kongproto.SlotFactory
@@ -370,12 +370,12 @@ func (a *app) renderCreationCollectionsSection(c *ui.Context, vc creationWorksho
 					if !vanillaActive {
 						kit.SettingsPrimaryButton(c, "timeline-vanilla-load", p, tx.CreationSwitchToVersion()).
 							Disabled(vc.busy).
-							OnClick(func() { a.revertToFactoryBuild() })
+							OnClick(func() { u.RevertToFactory() })
 					}
 					if st.RepoReady && (st.WorkingVersionID != "" || st.WorktreeDirty) {
 						kit.SettingsButton(c, "timeline-vanilla-dev", p, tx.CreationDevelopFromFactory()).
 							Disabled(vc.busy).
-							OnClick(func() { a.developFromCreationVersion(kongproto.SlotFactory) })
+							OnClick(func() { u.developFromVersion(kongproto.SlotFactory) })
 					}
 				})
 			})
@@ -397,6 +397,6 @@ func (a *app) renderCreationCollectionsSection(c *ui.Context, vc creationWorksho
 		if i > 0 {
 			kit.SettingsCardGap(c)
 		}
-		a.renderCreationSavedVersionCard(c, vc, v)
+		u.renderSavedVersionCard(c, vc, v)
 	}
 }
