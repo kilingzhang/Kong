@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
-	"kong/internal/client/prefs"
 	"kong/internal/ui/kit"
 	"kong/locales"
 	"slices"
@@ -332,12 +331,7 @@ func (a *app) renderCompactMobileQueuedTurnRow(c *ui.Context, args agentQueueDec
 	blk, items := args.blk, args.items
 	running, disableMotion, closing := args.running, args.disableMotion, args.closing
 	sessionID := blk.SessionID
-	qOv := a.lookupQueuedUserOverlay(sessionID, item.Prompt)
-	qDisplay := item.Prompt
-	if qOv != nil && qOv.OriginalText != "" && a.prefs.Translation.Enabled && a.prefs.Translation.ReadingMode != prefs.TranslationModeEnglish {
-		qDisplay = qOv.OriginalText
-	}
-	preview := strings.Join(strings.Fields(qDisplay), " ")
+	preview := strings.Join(strings.Fields(item.Prompt), " ")
 	if preview == "" {
 		preview = a.agentQueuedTurnLabel(tx, item)
 	}
@@ -611,9 +605,6 @@ func (a *app) renderDesktopQueuedTurnRow(
 				qItem := &agentRenderItem{
 					uiKey: messageKey, Text: item.Prompt, Attachments: item.Attachments,
 					Media: item.Media, Skills: item.Skills, Mentions: item.Mentions,
-				}
-				if qOv := a.lookupQueuedUserOverlay(sessionID, item.Prompt); qOv != nil {
-					qItem.ExtensionOverlays = map[string]*agentproto.TurnItemOverlay{translationPluginID: qOv}
 				}
 				a.renderAgentUserMessageBody(c, body, agentUserMsgBodyArgs{
 					tones: tones, p: p, tx: tx,

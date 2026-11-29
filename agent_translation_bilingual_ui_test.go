@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongrpc"
 	"kong/internal/speech"
+	translationui "kong/internal/ui/chat/translation"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -114,8 +115,8 @@ Why it reads like teamwork: the lead picks a task and everyone copies it.
 		Text:      "Checking the starter state machine first.",
 		Completed: true,
 		ExtensionOverlays: map[string]*agentproto.TurnItemOverlay{
-			translationPluginID: {
-				PluginID:    translationPluginID,
+			translationui.PluginID: {
+				PluginID:    translationui.PluginID,
 				Kind:        "assistant_translation",
 				Status:      "ready",
 				Translated:  "先检查启动状态机。",
@@ -133,8 +134,8 @@ Why it reads like teamwork: the lead picks a task and everyone copies it.
 		Completed: true,
 		Status:    "completed",
 		ExtensionOverlays: map[string]*agentproto.TurnItemOverlay{
-			translationPluginID: {
-				PluginID:    translationPluginID,
+			translationui.PluginID: {
+				PluginID:    translationui.PluginID,
 				Kind:        "assistant_translation",
 				Status:      "ready",
 				Translated:  zhReply,
@@ -216,7 +217,7 @@ func TestSelectionToolbarSpeakActionAndTranslationPopup(t *testing.T) {
 	a.prefs.Translation.LearningEnabled = false
 
 	doneCh := make(chan struct{}, 4)
-	a.subsystems.translation.dispatchMain = func(fn func()) {
+	a.translation().DispatchMain = func(fn func()) {
 		fn()
 		select {
 		case doneCh <- struct{}{}:
@@ -325,7 +326,7 @@ func TestSelectionToolbarSpeakActionAndTranslationPopup(t *testing.T) {
 	click(t, tt, tx.ChatTransActionTranslate())
 	tt.Frame()
 	deadline := time.After(3 * time.Second)
-	for pv.transUI.transSelectionPopup != nil && pv.transUI.transSelectionPopup.loading {
+	for pv.transUI.SelectionPopup != nil && pv.transUI.SelectionPopup.Loading {
 		select {
 		case <-doneCh:
 		case <-deadline:

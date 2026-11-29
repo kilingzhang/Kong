@@ -273,11 +273,6 @@ func (a *app) agentEnqueueTurnWithEngine(req agentTurnEnqueueReq) {
 	}
 	a.invalidateAllWindows()
 
-	if uOv := a.consumePendingUserOverlay(sessionID, blockID, prompt); uOv != nil {
-		a.recordQueuedUserOverlay(sessionID, prompt, uOv)
-		a.persistTranslationOverlayAsync(sessionID, "", a.userOverlayContentHash(uOv, prompt), *uOv)
-	}
-	queueExtraCtx := a.consumePendingExtraContext(sessionID, blockID)
 	opts := agentproto.StartTurnOptions{
 		SessionID:       sessionID,
 		Prompt:          a.canonicalizeSessionReferences(prompt),
@@ -291,7 +286,6 @@ func (a *app) agentEnqueueTurnWithEngine(req agentTurnEnqueueReq) {
 		Skills:          cleanSkills,
 		Mentions:        cleanMentions,
 		Priority:        priority,
-		ExtraContext:    queueExtraCtx,
 		SkipTranslation: req.skipTranslation,
 	}
 
@@ -409,9 +403,6 @@ func (a *app) agentInsertDispatchedQueueOptimisticItem(sv *agentSessionView, ses
 		Mentions:    cloneAgentMentions(qt.Mentions),
 		optimistic:  true,
 	}
-	if uOv := a.lookupQueuedUserOverlay(sessionID, optText); uOv != nil {
-		optItem.ExtensionOverlays = map[string]*agentproto.TurnItemOverlay{translationPluginID: uOv}
-	}
 	sv.items = append(sv.items, optItem)
 	sv.indexRenderItem(optItem)
 	sv.contentSeq++
@@ -520,7 +511,7 @@ func (a *app) agentEditQueuedTurn(c *ui.Context, blockID, sessionID, queueID str
 	}
 
 	pv := a.agent.ensurePaneView(blockID)
-	editPrompt := a.userOriginalPromptForSent(sessionID, blockID, target.Prompt)
+	editPrompt := a.translation().UserOriginalPromptForSent(sessionID, blockID, target.Prompt)
 	nextDraft := editPrompt
 	if strings.TrimSpace(pv.draft) != "" && strings.TrimSpace(editPrompt) != "" {
 		nextDraft = strings.TrimRight(pv.draft, "\n") + "\n" + editPrompt
@@ -645,9 +636,6 @@ func (a *app) agentSteerQueuedTurn(blockID, sessionID, queueID string) {
 		Skills:      cloneAgentSkills(qt.Skills),
 		Mentions:    cloneAgentMentions(qt.Mentions),
 		optimistic:  true,
-	}
-	if uOv := a.lookupQueuedUserOverlay(sessionID, optText); uOv != nil {
-		optItem.ExtensionOverlays = map[string]*agentproto.TurnItemOverlay{translationPluginID: uOv}
 	}
 	sv.items = append(sv.items, optItem)
 	sv.indexRenderItem(optItem)

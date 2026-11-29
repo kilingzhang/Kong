@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"kong/internal/pathfmt"
+	translationui "kong/internal/ui/chat/translation"
 	"kong/internal/ui/kit"
 )
 
@@ -151,7 +152,7 @@ func (a *app) renderAgentUserMetaRow(c *ui.Context, args agentUserMetaRowArgs) {
 					renderTurnCopyButton(c, agentTurnCopyOpts{
 						tones: tones, p: p,
 						btnKey: "user-copy-" + itemKey, swapKey: "user-copy-swap-" + itemKey,
-						copyLabel: tx.AgentCopyUserMessage(), copiedLabel: tx.AgentCopiedUserMessage(), textToCopy: a.userBubbleDisplayText(item),
+						copyLabel: tx.AgentCopyUserMessage(), copiedLabel: tx.AgentCopiedUserMessage(), textToCopy: a.translation().UserBubbleDisplayText(translationItemSnapshot(item)),
 						copied: copied, disableMotion: disableMotion, sv: sv, itemID: itemKey,
 					})
 				}
@@ -234,7 +235,7 @@ func (a *app) agentOpenRollbackConfirm(blockID string, sv *agentSessionView, ite
 		projectRoot: projectRoot,
 		restore: agentRestoreDraft{
 			blockID:     blockID,
-			text:        a.userOriginalPromptForItem(sessID, item),
+			text:        translationui.UserOriginalPromptForItem(translationItemSnapshot(item)),
 			attachments: cloneAgentStrings(item.Attachments),
 			media:       cloneAgentMedia(item.Media),
 			skills:      cloneAgentSkills(item.Skills),

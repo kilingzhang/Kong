@@ -6,6 +6,7 @@ import (
 	"errors"
 	"kong/internal/agentproto"
 	"kong/internal/kongproto"
+	translationui "kong/internal/ui/chat/translation"
 	"kong/internal/ui/kit"
 	"strings"
 	"time"
@@ -701,7 +702,7 @@ func copyTurnItemMeta(dst *agentRenderItem, src *agentproto.TurnItem) {
 	preferText := agentShouldPreferIncomingText(dst.Text, src.Text)
 	if dst.Kind == "user" {
 		if strings.TrimSpace(src.Text) != "" && src.ExtensionOverlays != nil {
-			if ov := src.ExtensionOverlays[translationPluginID]; ov != nil && ov.Kind == "user_translation" {
+			if ov := src.ExtensionOverlays[translationui.PluginID]; ov != nil && ov.Kind == "user_translation" {
 				preferText = !assistantCitationProviderForm(src.Text) || assistantCitationProviderForm(dst.Text)
 			} else {
 				preferText = agentPreferIncomingUserText(dst.Text, src.Text)

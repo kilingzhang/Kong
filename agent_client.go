@@ -6,6 +6,7 @@ import (
 	"kong/internal/client/prefs"
 	"kong/internal/cosmos"
 	"kong/internal/kongrpc"
+	translationui "kong/internal/ui/chat/translation"
 	"kong/internal/ui/kit"
 	"strings"
 	"time"
@@ -274,7 +275,7 @@ type agentPaneView struct {
 	cosmos                   cosmos.DirectorState
 	emptyFluid               kit.PixelFluidState
 	compFocus                paneComposerFocusState
-	transUI                  paneTranslationState
+	transUI                  translationui.PaneState
 	pendingOrchestrationID   string
 	lastSendAt               time.Time
 	turnMinimapY             []float32

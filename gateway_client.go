@@ -16,7 +16,7 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
-	"kong/locales"
+	"kong/locales" 
 )
 
 // meshNodeState is the single unified client-side view of one Kong Server node
@@ -857,14 +857,14 @@ func (a *app) handleServerOverlayUpdatedEvent(nodeID string, raw json.RawMessage
 		sentClean := citation.RestoreInPrompt(ev.Overlay.Translated)
 		origCopy := ev.Overlay
 		origCopy.OriginalText = citation.RestoreInPrompt(origCopy.OriginalText)
-		a.recordPendingUserTranslation(sid, "", sentClean, &origCopy, "")
+		a.translation().RecordPendingUser(sid, "", sentClean, &origCopy, "")
 	}
 	sv := a.agent.sessions[sid]
 	if sv == nil {
 		return
 	}
 	beforeSeq := sv.contentSeq
-	a.applyAgentExtensionOverlayEvent(sv, agentproto.SessionEvent{
+	a.translation().ApplyExtensionOverlayEvent(&sessionOverlayTarget{sv: sv, sessID: sid}, agentproto.SessionEvent{
 		SessionID: sid,
 		ItemID:    ev.ItemID,
 		Type:      agentproto.SessionEventExtensionOverlay,

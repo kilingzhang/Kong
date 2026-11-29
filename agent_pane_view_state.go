@@ -46,17 +46,6 @@ type paneCreatingSessionState struct {
 	pinnedBottom        bool
 }
 
-type paneTranslationState struct {
-	transBusy           bool
-	transReqSeq         uint64
-	transErr            string
-	transFailedDraft    string
-	transFailedSteer    bool
-	transScopeMenuOpen  bool
-	transExprExpanded   map[string]bool
-	transSelectionPopup *agentTranslationSelectionPopup
-}
-
 type paneComposerFocusState struct {
 	composerHandle     ui.Handle
 	composerFocusBind  bool
@@ -226,16 +215,12 @@ type paneMarkdownLayoutCache struct {
 	traceMdOptsDark       *markdown.Options
 	cardMdOptsLight       *markdown.Options
 	cardMdOptsDark        *markdown.Options
-	bilingualMdOpts       [2]*markdown.Options
-	bilingualTraceMdOpts  [2]*markdown.Options
 	mdOptsKeyLight        agentMdOptsKey
 	mdOptsKeyDark         agentMdOptsKey
 	traceMdOptsKeyLight   agentMdOptsKey
 	traceMdOptsKeyDark    agentMdOptsKey
 	cardMdOptsKeyLight    agentMdOptsKey
 	cardMdOptsKeyDark     agentMdOptsKey
-	bilingualMdKeys       [2]agentMdOptsKey
-	bilingualTraceMdKeys  [2]agentMdOptsKey
 	mdFrameServices       ui.Services
 	mdFrameTx             locales.Messages
 	codeLinkCacheRoot     string

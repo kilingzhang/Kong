@@ -491,8 +491,14 @@ func (h *shellHost) ApplyTheme(c *ui.Context) (*ui.Theme, kit.Palette, kit.UIMet
 func (h *shellHost) EffectiveSettingsTargetIsLocal() bool {
 	return h.a.effectiveSettingsTarget() == localServerID
 }
-func (h *shellHost) RenderDeveloperSandboxSection(c *ui.Context, p kit.Palette, card ui.Color) {
-	h.a.renderDeveloperSandboxSection(c, p, card)
+func (h *shellHost) FakeAgentSessionIDs() []string     { return h.a.fakeAgentSessionIDs() }
+func (h *shellHost) ResetFakeAgentSessions()           { h.a.resetFakeAgentSessions() }
+func (h *shellHost) ClearFakeEngineComposerOverrides() { h.a.clearFakeEngineComposerOverrides() }
+func (h *shellHost) RefreshFakeProviderStatusAsync() {
+	h.a.refreshFakeProviderStatusForServerAsync(localServerID)
+}
+func (h *shellHost) FakeAgentSandboxFlag() *bool {
+	return &h.a.prefs.Developer.FakeAgentSandbox
 }
 func (h *shellHost) CaptureDiagnosticAppSnapshot() shellui.DiagnosticAppSnapshot {
 	return h.a.captureDiagnosticSnapshot()

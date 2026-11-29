@@ -11,7 +11,8 @@ import (
 	"strings"
 
 	"kong/internal/pathfmt"
-	"kong/internal/ui/kit"
+	translationui "kong/internal/ui/chat/translation"
+	"kong/internal/ui/kit" 
 )
 
 func (a *app) renderAgentTurnMinimap(c *ui.Context, args agentTurnMinimapArgs) {
@@ -225,7 +226,12 @@ func (a *app) renderAgentNewSessionPane(c *ui.Context, args agentNewSessionPaneA
 			}
 
 			// Composer Card + Bottom Context Metadata Strip (unified with active chat)
-			a.renderComposerTranslationErrorBar(c, p, tones, tx, blk, pv)
+			if pv != nil {
+				a.translation().RenderComposerErrorBar(c, translationui.ComposerErrorBarOpts{
+					Palette: p, Secondary: tones.Secondary, CardBorder: tones.CardBorder, Tx: tx,
+					BlockID: blk.ID, SessionID: blk.SessionID, Draft: pv.draft, Pane: &pv.transUI,
+				})
+			}
 			a.renderAgentUnifiedComposer(c, agentUnifiedComposerArgs{t: t, p: p, tones: tones, tx: tx, blk: blk, pv: pv, proj: proj, hasProj: true, effModel: effModel, shownEffort: shownEffort, effSandbox: effSandbox, isDraft: true, onSubmit: submitPrompt})
 		})
 
@@ -234,11 +240,16 @@ func (a *app) renderAgentNewSessionPane(c *ui.Context, args agentNewSessionPaneA
 		if a.viewport.DockedComposer && a.viewport.IsCompact() {
 			orbBottom = 12
 		}
-		if a.translationSideOrbVisible(blk, pv) && !(a.viewport.IsShort() && a.viewport.KeyboardOpen) {
-			bottomSpacerMinH = max(bottomSpacerMinH, orbBottom+translationSideOrbSize(c)+12-20)
+		if a.translation().SideOrbVisible(blk.SessionID, pv != nil) && !(a.viewport.IsShort() && a.viewport.KeyboardOpen) {
+			bottomSpacerMinH = max(bottomSpacerMinH, orbBottom+translationui.SideOrbSize(c)+12-20)
 		}
 		ui.Box(c).Grow(kit.GoldenInv).MinHeight(bottomSpacerMinH)
-		a.renderTranslationSideOrb(c, translationSideOrbArgs{t: t, p: p, tones: tones, tx: tx, blk: blk, pv: pv, effEngine: effEngine, bottomOffset: orbBottom})
+		if pv != nil {
+			a.translation().RenderSideOrb(c, translationui.SideOrbOpts{
+				T: t, P: p, Secondary: tones.Secondary, Tertiary: tones.Tertiary, CardBorder: tones.CardBorder,
+				Tx: tx, BlockID: blk.ID, SessionID: blk.SessionID, EffEngine: effEngine, Pane: &pv.transUI, BottomOffset: orbBottom,
+			})
+		}
 	})
 }
 

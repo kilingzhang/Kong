@@ -364,14 +364,14 @@ func (a *app) renderUserMessageTextAndClamp(c *ui.Context, mc userMessageBodyRen
 		}
 		return ui.Element{}, false, nil
 	}
-	displayText := a.userBubbleDisplayText(item)
+	displayText := a.translation().UserBubbleDisplayText(translationItemSnapshot(item))
 	if refs := collectAgentPromptReferences(displayText); len(refs) > 0 {
 		a.renderAgentUserCitationBody(c, agentCitationCardArgs{
 			p: p, tones: tones, tx: tx,
 			blockID: location.blockID, key: itemKey, text: displayText,
 			refs: refs, item: item, sidebarPreview: sidebarPreview,
 		})
-		a.renderUserTranslationSubtext(c, tones, tx, item, sidebarPreview)
+		a.translation().RenderUserSubtext(c, tones.Tertiary, tx.ChatTransEnglishPrefix(), translationItemSnapshot(item), sidebarPreview)
 		return ui.Element{}, false, nil
 	}
 	fontSize := a.contentFontSize()
@@ -385,7 +385,7 @@ func (a *app) renderUserMessageTextAndClamp(c *ui.Context, mc userMessageBodyRen
 		if sidebarPreview {
 			prose.SingleLine().Ellipsis("…")
 		}
-		a.renderUserTranslationSubtext(c, tones, tx, item, sidebarPreview)
+		a.translation().RenderUserSubtext(c, tones.Tertiary, tx.ChatTransEnglishPrefix(), translationItemSnapshot(item), sidebarPreview)
 		return ui.Element{}, false, nil
 	}
 	maxLines := agentUserBubbleMaxLines(fontSize, lineHeight)
@@ -451,6 +451,6 @@ func (a *app) renderUserMessageTextAndClamp(c *ui.Context, mc userMessageBodyRen
 			a.renderAgentUserMessageToggle(c, tones, p, tx, sv, item, false)
 		}
 	}
-	a.renderUserTranslationSubtext(c, tones, tx, item, sidebarPreview)
+	a.translation().RenderUserSubtext(c, tones.Tertiary, tx.ChatTransEnglishPrefix(), translationItemSnapshot(item), sidebarPreview)
 	return measureEl, hasMeasure, recordOverflow
 }

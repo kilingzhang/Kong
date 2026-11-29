@@ -290,11 +290,11 @@ func (a *app) agentSubmitOrSteerModeWithSkip(blockID, prompt string, steerNow, s
 		}
 	}
 	pv := a.agent.ensurePaneView(blockID)
-	if pv.transUI.transBusy {
+	if pv.transUI.Busy {
 		return
 	}
-	pv.transUI.transErr = ""
-	pv.transUI.transFailedDraft = ""
+	pv.transUI.Err = ""
+	pv.transUI.FailedDraft = ""
 	a.agentSubmitOrSteerModeDispatch(blockID, prompt, steerNow, skipTranslation)
 }
 
@@ -529,7 +529,7 @@ func (a *app) agentSubmitPrompt(blockID, prompt string, skipTranslation bool) {
 			}
 			if strings.TrimSpace(gCmd.Objective) == "" {
 				a.shell().QueueToast("info", a.msg().AgentGoalNone(), "")
-				restoreAgentFailedDraft(pv, a.userOriginalPromptForSent(blk.SessionID, blockID, prompt), atts, media, skills, mentions)
+				restoreAgentFailedDraft(pv, a.translation().UserOriginalPromptForSent(blk.SessionID, blockID, prompt), atts, media, skills, mentions)
 				return
 			}
 		}
@@ -537,7 +537,7 @@ func (a *app) agentSubmitPrompt(blockID, prompt string, skipTranslation bool) {
 
 	proj, hasProj := a.agentPaneProject(blk)
 	if !hasProj || proj.ID == "" {
-		pv.draft = a.userOriginalPromptForSent(blk.SessionID, blockID, prompt)
+		pv.draft = a.translation().UserOriginalPromptForSent(blk.SessionID, blockID, prompt)
 		pv.attachments = atts
 		pv.media = media
 		pv.selectedSkills = skills
@@ -589,7 +589,7 @@ func (a *app) restoreAgentPaneDraftOnError(blockID, prompt string, atts []string
 	if blk := a.ensureLayout().Blocks[blockID]; blk != nil {
 		sessID = blk.SessionID
 	}
-	restoreAgentFailedDraft(pv, a.userOriginalPromptForSent(sessID, blockID, prompt), atts, cleanMedia, cleanSkills, cleanMentions)
+	restoreAgentFailedDraft(pv, a.translation().UserOriginalPromptForSent(sessID, blockID, prompt), atts, cleanMedia, cleanSkills, cleanMentions)
 	if blk := a.ensureLayout().Blocks[blockID]; blk != nil && pv != nil {
 		a.savePersistedPaneDraft(blk, pv, "")
 	}
@@ -633,7 +633,7 @@ func (a *app) restoreAgentFailedDraftToSessionView(sessionID string, prompt stri
 }
 
 func (a *app) restoreAgentTurnDraftOnError(sessionID, blockID, prompt string, atts []string, media []agentproto.MediaInput, skills []agentproto.SkillInput, mentions []agentproto.MentionInput) {
-	prompt = a.userOriginalPromptForSent(sessionID, blockID, prompt)
+	prompt = a.translation().UserOriginalPromptForSent(sessionID, blockID, prompt)
 	if blockID == "" {
 		a.restoreAgentFailedDraftToSessionView(sessionID, prompt, atts, media, skills, mentions)
 		return

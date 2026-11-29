@@ -14,11 +14,12 @@ import (
 
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	translationui "kong/internal/ui/chat/translation"
 )
 
 func TestStatelessClientTranslationDelegatesAllExecutionToServerGateway(t *testing.T) {
 	a := newApp()
-	a.subsystems.translation.dispatchMain = func(fn func()) { fn() }
+	a.translation().DispatchMain = func(fn func()) { fn() }
 	a.prefs.Translation.Enabled = true
 	a.prefs.Translation.DefaultEnabled = true
 
@@ -39,7 +40,7 @@ func TestStatelessClientTranslationDelegatesAllExecutionToServerGateway(t *testi
 		var in kongrpc.TranslationRetranslateInput
 		_ = json.Unmarshal(params, &in)
 		return agentproto.TurnItemOverlay{
-			PluginID:     translationPluginID,
+			PluginID:     translationui.PluginID,
 			Kind:         "assistant_translation",
 			OriginalText: in.Text,
 			Translated:   "来自服务端的重新翻译",
@@ -64,7 +65,7 @@ func TestStatelessClientTranslationDelegatesAllExecutionToServerGateway(t *testi
 	a.prefs.Translation.ReadingMode = prefs.TranslationModeBilingual
 
 	// 1. Before-send is a pure pass-through on the client (server owns turn transform).
-	before, err := a.runChatBeforeSendTranslation(context.Background(), chatBeforeSendInput{
+	before, err := a.translation().RunBeforeSend(context.Background(), translationui.BeforeSendInput{
 		SessionID: "sess-1",
 		Engine:    agentproto.EngineCodex,
 		Prompt:    "帮我修一下构建错误",
@@ -74,26 +75,26 @@ func TestStatelessClientTranslationDelegatesAllExecutionToServerGateway(t *testi
 	}
 
 	// 2. Models & test RPCs run strictly through GatewayClient.
-	a.refreshTranslationModelsAsync()
-	a.testTranslationConnectionAsync()
-	a.saveTranslationAPIKeyAsync("sk-node-only-key")
+	a.translation().RefreshModelsAsync()
+	a.translation().TestConnectionAsync()
+	a.translation().SaveAPIKeyAsync("sk-node-only-key")
 
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		a.subsystems.translation.mu.Lock()
-		done := len(a.subsystems.translation.testProbe.models) == 2 && a.subsystems.translation.testProbe.testOK && a.subsystems.translation.hasAPIKey
-		a.subsystems.translation.mu.Unlock()
+		a.translation().Mu.Lock()
+		done := len(a.translation().TestProbe.Models) == 2 && a.translation().TestProbe.TestOK && a.translation().HasAPIKey
+		a.translation().Mu.Unlock()
 		if done {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
-	a.subsystems.translation.mu.Lock()
-	if len(a.subsystems.translation.testProbe.models) != 2 || !a.subsystems.translation.testProbe.testOK || !a.subsystems.translation.hasAPIKey {
+	a.translation().Mu.Lock()
+	if len(a.translation().TestProbe.Models) != 2 || !a.translation().TestProbe.TestOK || !a.translation().HasAPIKey {
 		t.Fatalf("expected server-delegated models/test/key state, got models=%v testOK=%v hasKey=%v",
-			a.subsystems.translation.testProbe.models, a.subsystems.translation.testProbe.testOK, a.subsystems.translation.hasAPIKey)
+			a.translation().TestProbe.Models, a.translation().TestProbe.TestOK, a.translation().HasAPIKey)
 	}
-	a.subsystems.translation.mu.Unlock()
+	a.translation().Mu.Unlock()
 	if savedAPIKey != "sk-node-only-key" {
 		t.Fatalf("expected API key sent to server config.node.set, got %q", savedAPIKey)
 	}
@@ -105,7 +106,7 @@ func TestStatelessClientTranslationDelegatesAllExecutionToServerGateway(t *testi
 		SessionID: "sess-1",
 		ItemID:    "item-1",
 		Overlay: agentproto.TurnItemOverlay{
-			PluginID:     translationPluginID,
+			PluginID:     translationui.PluginID,
 			Kind:         "assistant_translation",
 			OriginalText: "Build succeeded.",
 			Translated:   "构建成功。",
@@ -113,27 +114,27 @@ func TestStatelessClientTranslationDelegatesAllExecutionToServerGateway(t *testi
 		},
 	})
 	a.handleServerOverlayUpdatedEvent("", rawEv)
-	if ov := sv.items[0].ExtensionOverlays[translationPluginID]; ov == nil || ov.Translated != "构建成功。" {
+	if ov := sv.items[0].ExtensionOverlays[translationui.PluginID]; ov == nil || ov.Translated != "构建成功。" {
 		t.Fatalf("expected server overlay applied, got %+v", ov)
 	}
 
 	// 4. Manual retranslate triggers plugin.translation.retranslate_item RPC.
-	a.requestItemTranslation("sess-1", agentproto.EngineCodex, sv, sv.items[0], true)
+	a.translation().RequestItemTranslation("sess-1", agentproto.EngineCodex, sv.items[0].ID, sv.items[0].Text, true)
 	deadline = time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		if ov := sv.items[0].ExtensionOverlays[translationPluginID]; ov != nil && ov.Translated == "来自服务端的重新翻译" {
+		if ov := sv.items[0].ExtensionOverlays[translationui.PluginID]; ov != nil && ov.Translated == "来自服务端的重新翻译" {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
-	if ov := sv.items[0].ExtensionOverlays[translationPluginID]; ov == nil || ov.Translated != "来自服务端的重新翻译" {
+	if ov := sv.items[0].ExtensionOverlays[translationui.PluginID]; ov == nil || ov.Translated != "来自服务端的重新翻译" {
 		t.Fatalf("expected retranslate RPC overlay, got %+v", ov)
 	}
 }
 
 func TestTranslationQueuedRetranslateAndOptimisticUserBubbleAlignment(t *testing.T) {
 	a := newApp()
-	a.subsystems.translation.dispatchMain = func(fn func()) { fn() }
+	a.translation().DispatchMain = func(fn func()) { fn() }
 	a.prefs.Translation.Enabled = true
 	a.prefs.Translation.DefaultEnabled = true
 	a.prefs.Translation.ReadingMode = prefs.TranslationModeBilingual
@@ -169,8 +170,8 @@ func TestTranslationQueuedRetranslateAndOptimisticUserBubbleAlignment(t *testing
 			Status:    "completed",
 			Completed: true,
 			ExtensionOverlays: map[string]*agentproto.TurnItemOverlay{
-				translationPluginID: {
-					PluginID:   translationPluginID,
+				translationui.PluginID: {
+					PluginID:   translationui.PluginID,
 					Kind:       "assistant_translation",
 					Status:     "ready",
 					Translated: "旧翻译",
@@ -182,7 +183,7 @@ func TestTranslationQueuedRetranslateAndOptimisticUserBubbleAlignment(t *testing
 	sv.indexRenderItem(sv.items[1])
 
 	// 1. Retranslate returning {"queued": true} must pass Force=true and MUST NOT clear existing overlay.
-	a.requestItemTranslation("sess-align-1", agentproto.EngineClaude, sv, sv.items[1], true)
+	a.translation().RequestItemTranslation("sess-align-1", agentproto.EngineClaude, sv.items[1].ID, sv.items[1].Text, true)
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) && !gotForce {
 		time.Sleep(10 * time.Millisecond)
@@ -191,7 +192,7 @@ func TestTranslationQueuedRetranslateAndOptimisticUserBubbleAlignment(t *testing
 		t.Fatalf("expected Force=true forwarded to plugin.translation.retranslate_item")
 	}
 	time.Sleep(30 * time.Millisecond)
-	if ov := sv.items[1].ExtensionOverlays[translationPluginID]; ov == nil || ov.Translated != "旧翻译" {
+	if ov := sv.items[1].ExtensionOverlays[translationui.PluginID]; ov == nil || ov.Translated != "旧翻译" {
 		t.Fatalf("expected existing overlay preserved while async retranslate is queued, got %+v", ov)
 	}
 
@@ -210,8 +211,8 @@ func TestTranslationQueuedRetranslateAndOptimisticUserBubbleAlignment(t *testing
 			Status: "completed",
 			Text:   "Fix nil ptr",
 			ExtensionOverlays: map[string]*agentproto.TurnItemOverlay{
-				translationPluginID: {
-					PluginID:     translationPluginID,
+				translationui.PluginID: {
+					PluginID:     translationui.PluginID,
 					Kind:         "user_translation",
 					Status:       "ready",
 					OriginalText: "帮我修一下这里的空指针问题",
@@ -233,10 +234,10 @@ func TestTranslationQueuedRetranslateAndOptimisticUserBubbleAlignment(t *testing
 	if userItem.Text != "Fix nil ptr" {
 		t.Fatalf("expected item.Text updated to shorter English sent text, got %q", userItem.Text)
 	}
-	if gotDisp := a.userBubbleDisplayText(userItem); gotDisp != "帮我修一下这里的空指针问题" {
+	if gotDisp := a.translation().UserBubbleDisplayText(translationItemSnapshot(userItem)); gotDisp != "帮我修一下这里的空指针问题" {
 		t.Fatalf("expected bilingual primary bubble text to show original Chinese, got %q", gotDisp)
 	}
-	if gotOrig := a.userOriginalPromptForSent("sess-align-1", "", "Fix nil ptr"); gotOrig != "帮我修一下这里的空指针问题" {
+	if gotOrig := a.translation().UserOriginalPromptForSent("sess-align-1", "", "Fix nil ptr"); gotOrig != "帮我修一下这里的空指针问题" {
 		t.Fatalf("expected original Chinese prompt recoverable for rollback/edit, got %q", gotOrig)
 	}
 
@@ -254,7 +255,7 @@ func TestTranslationQueuedRetranslateAndOptimisticUserBubbleAlignment(t *testing
 		SessionID: "sess-align-2",
 		ItemID:    "",
 		Overlay: agentproto.TurnItemOverlay{
-			PluginID:     translationPluginID,
+			PluginID:     translationui.PluginID,
 			Kind:         "user_translation",
 			Status:       "ready",
 			OriginalText: "在吗",
@@ -262,9 +263,9 @@ func TestTranslationQueuedRetranslateAndOptimisticUserBubbleAlignment(t *testing
 		},
 	})
 	a.handleServerOverlayUpdatedEvent("", rawUserOv)
-	if sv2.items[0].Text != "Are you there?" || a.userBubbleDisplayText(sv2.items[0]) != "在吗" {
+	if sv2.items[0].Text != "Are you there?" || a.translation().UserBubbleDisplayText(translationItemSnapshot(sv2.items[0])) != "在吗" {
 		t.Fatalf("expected itemless user_translation overlay to align optimistic bubble, got text=%q disp=%q",
-			sv2.items[0].Text, a.userBubbleDisplayText(sv2.items[0]))
+			sv2.items[0].Text, a.translation().UserBubbleDisplayText(translationItemSnapshot(sv2.items[0])))
 	}
 
 	// 4. Even if an early user event arrives for the same TurnID BEFORE ExtensionOverlays is attached,
@@ -292,7 +293,7 @@ func TestTranslationQueuedRetranslateAndOptimisticUserBubbleAlignment(t *testing
 	if len(sv3.items) != 1 || sv3.items[0].ID != "user-real-3" {
 		t.Fatalf("expected exactly 1 merged user bubble, got %d items (%+v)", len(sv3.items), sv3.items)
 	}
-	if got := a.userBubbleDisplayText(sv3.items[0]); got != "有现成的官方接口吗 文档啥的 " {
+	if got := a.translation().UserBubbleDisplayText(translationItemSnapshot(sv3.items[0])); got != "有现成的官方接口吗 文档啥的 " {
 		t.Fatalf("expected original Chinese text preserved without flash, got %q", got)
 	}
 }
@@ -300,7 +301,7 @@ func TestTranslationQueuedRetranslateAndOptimisticUserBubbleAlignment(t *testing
 func TestSelectionTranslationRoutesToSessionOwnerAndFallsBackToIngress(t *testing.T) {
 	a := newApp()
 	doneCh := make(chan struct{}, 4)
-	a.subsystems.translation.dispatchMain = func(fn func()) {
+	a.translation().DispatchMain = func(fn func()) {
 		fn()
 		select {
 		case doneCh <- struct{}{}:
@@ -346,14 +347,14 @@ func TestSelectionTranslationRoutesToSessionOwnerAndFallsBackToIngress(t *testin
 	pv := a.agent.ensurePaneView(blk.ID)
 
 	// 1. Primary path: routes directly to session owner "host:dev".
-	a.startSelectionTranslation(pv, "architecture", ui.Rect{X: 10, Y: 10, W: 80, H: 20})
+	a.translation().StartPaneSelection(a.selectionTranslationTargetNode(nil, pv, ""), &pv.transUI, "architecture", ui.Rect{X: 10, Y: 10, W: 80, H: 20})
 	select {
 	case <-doneCh:
 	case <-time.After(3 * time.Second):
 		t.Fatal("timed out waiting for remote-owned selection translation")
 	}
-	if pv.transUI.transSelectionPopup == nil || pv.transUI.transSelectionPopup.errText != "" || pv.transUI.transSelectionPopup.translation != "架构（来自 dev）" {
-		t.Fatalf("expected translation from host:dev, got %+v", pv.transUI.transSelectionPopup)
+	if pv.transUI.SelectionPopup == nil || pv.transUI.SelectionPopup.ErrText != "" || pv.transUI.SelectionPopup.Translation != "架构（来自 dev）" {
+		t.Fatalf("expected translation from host:dev, got %+v", pv.transUI.SelectionPopup)
 	}
 	mu.Lock()
 	if len(calledOn) != 1 || calledOn[0] != "host:dev" {
@@ -364,14 +365,14 @@ func TestSelectionTranslationRoutesToSessionOwnerAndFallsBackToIngress(t *testin
 	mu.Unlock()
 
 	// 2. Fallback path: if remote owner has no translation backend, automatically falls back to ingress node "".
-	a.startSelectionTranslation(pv, "architecture", ui.Rect{X: 10, Y: 10, W: 80, H: 20})
+	a.translation().StartPaneSelection(a.selectionTranslationTargetNode(nil, pv, ""), &pv.transUI, "architecture", ui.Rect{X: 10, Y: 10, W: 80, H: 20})
 	select {
 	case <-doneCh:
 	case <-time.After(3 * time.Second):
 		t.Fatal("timed out waiting for ingress fallback selection translation")
 	}
-	if pv.transUI.transSelectionPopup == nil || pv.transUI.transSelectionPopup.errText != "" || pv.transUI.transSelectionPopup.translation != "架构（来自入口回退）" {
-		t.Fatalf("expected fallback translation from ingress node, got %+v", pv.transUI.transSelectionPopup)
+	if pv.transUI.SelectionPopup == nil || pv.transUI.SelectionPopup.ErrText != "" || pv.transUI.SelectionPopup.Translation != "架构（来自入口回退）" {
+		t.Fatalf("expected fallback translation from ingress node, got %+v", pv.transUI.SelectionPopup)
 	}
 	mu.Lock()
 	if len(calledOn) != 2 || calledOn[0] != "host:dev" || calledOn[1] != "" {
@@ -380,16 +381,9 @@ func TestSelectionTranslationRoutesToSessionOwnerAndFallsBackToIngress(t *testin
 	mu.Unlock()
 }
 
-// startSelectionTranslation delegates on-demand selection translation to the
-// session's owning server (or ingress server) via plugin.translation.translate,
-// which runs local-first with automatic mesh borrowing.
-func (a *app) startSelectionTranslation(pv *agentPaneView, rawText string, anchor ui.Rect) {
-	a.startSelectionTranslationForNode(a.selectionTranslationTargetNode(nil, pv, ""), pv, rawText, anchor)
-}
-
 func TestTranslationOverlayOrderingAndStop(t *testing.T) {
 	a := newApp()
-	a.subsystems.translation.dispatchMain = func(fn func()) { fn() }
+	a.translation().DispatchMain = func(fn func()) { fn() }
 	a.prefs.Translation.Enabled = true
 
 	var mu sync.Mutex
@@ -415,7 +409,7 @@ func TestTranslationOverlayOrderingAndStop(t *testing.T) {
 			ItemID:    "item-1",
 			Type:      agentproto.SessionEventExtensionOverlay,
 			Overlay: &agentproto.TurnItemOverlay{
-				PluginID:    translationPluginID,
+				PluginID:    translationui.PluginID,
 				Kind:        "assistant_translation",
 				Status:      status,
 				Translated:  translated,
@@ -425,26 +419,27 @@ func TestTranslationOverlayOrderingAndStop(t *testing.T) {
 	}
 
 	// 1. A translating marker appears, then an OLDER ready frame must not apply.
-	a.applyAgentExtensionOverlayEvent(sv, ev("translating", "", 1000))
-	if ov := item.ExtensionOverlays[translationPluginID]; ov == nil || ov.Status != "translating" {
+	ovTarget := &sessionOverlayTarget{sv: sv, sessID: "sess-1"}
+	a.translation().ApplyExtensionOverlayEvent(ovTarget, ev("translating", "", 1000))
+	if ov := item.ExtensionOverlays[translationui.PluginID]; ov == nil || ov.Status != "translating" {
 		t.Fatalf("expected translating overlay, got %+v", ov)
 	}
-	a.applyAgentExtensionOverlayEvent(sv, ev("ready", "构建成功。", 990))
-	if ov := item.ExtensionOverlays[translationPluginID]; ov == nil || ov.Status != "translating" {
+	a.translation().ApplyExtensionOverlayEvent(ovTarget, ev("ready", "构建成功。", 990))
+	if ov := item.ExtensionOverlays[translationui.PluginID]; ov == nil || ov.Status != "translating" {
 		t.Fatalf("older ready frame must not overwrite translating, got %+v", ov)
 	}
 
 	// 2. A newer ready frame wins, and older translating/canceled frames are ignored.
-	a.applyAgentExtensionOverlayEvent(sv, ev("ready", "构建成功。", 1010))
-	a.applyAgentExtensionOverlayEvent(sv, ev("translating", "", 1005))
-	a.applyAgentExtensionOverlayEvent(sv, ev("canceled", "", 1001))
-	if ov := item.ExtensionOverlays[translationPluginID]; ov == nil || ov.Status != "ready" || ov.Translated != "构建成功。" {
+	a.translation().ApplyExtensionOverlayEvent(ovTarget, ev("ready", "构建成功。", 1010))
+	a.translation().ApplyExtensionOverlayEvent(ovTarget, ev("translating", "", 1005))
+	a.translation().ApplyExtensionOverlayEvent(ovTarget, ev("canceled", "", 1001))
+	if ov := item.ExtensionOverlays[translationui.PluginID]; ov == nil || ov.Status != "ready" || ov.Translated != "构建成功。" {
 		t.Fatalf("expected ready overlay preserved against stale frames, got %+v", ov)
 	}
 
 	// 3. A newer canceled frame drops the overlay entirely.
-	a.applyAgentExtensionOverlayEvent(sv, ev("canceled", "", 1020))
-	if ov := item.ExtensionOverlays[translationPluginID]; ov != nil {
+	a.translation().ApplyExtensionOverlayEvent(ovTarget, ev("canceled", "", 1020))
+	if ov := item.ExtensionOverlays[translationui.PluginID]; ov != nil {
 		t.Fatalf("expected canceled overlay removed, got %+v", ov)
 	}
 	if item.ExtensionOverlays != nil {
@@ -452,9 +447,9 @@ func TestTranslationOverlayOrderingAndStop(t *testing.T) {
 	}
 
 	// 4. Stop removes the local spinner immediately and asks the owning node to cancel.
-	a.applyAgentExtensionOverlayEvent(sv, ev("translating", "", 1030))
-	a.stopItemTranslation("sess-1", item)
-	if ov := item.ExtensionOverlays[translationPluginID]; ov != nil {
+	a.translation().ApplyExtensionOverlayEvent(ovTarget, ev("translating", "", 1030))
+	a.translation().StopItemTranslation("sess-1", item.ID)
+	if ov := item.ExtensionOverlays[translationui.PluginID]; ov != nil {
 		t.Fatalf("expected local overlay removed on stop, got %+v", ov)
 	}
 	deadline := time.Now().Add(3 * time.Second)
@@ -477,7 +472,7 @@ func TestTranslationOverlayOrderingAndStop(t *testing.T) {
 
 func TestHoverTranslateActionUsesCacheAndAppliesImmediateResult(t *testing.T) {
 	a := newApp()
-	a.subsystems.translation.dispatchMain = func(fn func()) { fn() }
+	a.translation().DispatchMain = func(fn func()) { fn() }
 	a.prefs.Translation.Enabled = true
 	a.prefs.Translation.DefaultEnabled = true
 
@@ -495,7 +490,7 @@ func TestHoverTranslateActionUsesCacheAndAppliesImmediateResult(t *testing.T) {
 		called = true
 		mu.Unlock()
 		return agentproto.TurnItemOverlay{
-			PluginID:    translationPluginID,
+			PluginID:    translationui.PluginID,
 			Kind:        "assistant_translation",
 			Status:      "ready",
 			Translated:  "直接命中的缓存译文",
@@ -519,13 +514,13 @@ func TestHoverTranslateActionUsesCacheAndAppliesImmediateResult(t *testing.T) {
 	sv.indexRenderItem(item)
 
 	// Simulate the hover Translate action (force=false) and verify it applies the cached overlay immediately.
-	a.requestItemTranslation("sess-hover-cache", agentproto.EngineCodex, sv, item, false)
+	a.translation().RequestItemTranslation("sess-hover-cache", agentproto.EngineCodex, item.ID, item.Text, false)
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		mu.Lock()
 		done := called
 		mu.Unlock()
-		if done && item.ExtensionOverlays[translationPluginID] != nil {
+		if done && item.ExtensionOverlays[translationui.PluginID] != nil {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -537,7 +532,7 @@ func TestHoverTranslateActionUsesCacheAndAppliesImmediateResult(t *testing.T) {
 	if !wasCalled || forceFlag {
 		t.Fatalf("expected hover translation to call retranslate_item with Force=false, called=%v force=%v", wasCalled, forceFlag)
 	}
-	if ov := item.ExtensionOverlays[translationPluginID]; ov == nil || ov.Translated != "直接命中的缓存译文" {
+	if ov := item.ExtensionOverlays[translationui.PluginID]; ov == nil || ov.Translated != "直接命中的缓存译文" {
 		t.Fatalf("expected immediate cached overlay applied, got %+v", ov)
 	}
 }

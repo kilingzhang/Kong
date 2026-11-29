@@ -9,8 +9,9 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	translationui "kong/internal/ui/chat/translation"
 	"kong/internal/ui/kit"
-	"kong/locales"
+	"kong/locales" 
 )
 
 const (
@@ -212,7 +213,11 @@ func (a *app) mobileFloatingBottomClearance(
 		hasChip = a.agentPendingOverlayLabel(c, tx, pv, sessID) != "" || a.agentActionNoticeActive(c, sessID) != ""
 		hasSubagents = a.activeSubagentCountForSession(sessID) > 0
 	}
-	hasOrb := a.translationSideOrbVisible(blk, pv) && !(a.viewport.IsShort() && a.viewport.KeyboardOpen)
+	sidForOrb := ""
+	if blk != nil {
+		sidForOrb = blk.SessionID
+	}
+	hasOrb := a.translation().SideOrbVisible(sidForOrb, pv != nil) && !(a.viewport.IsShort() && a.viewport.KeyboardOpen)
 	if !hasChip && !hasSubagents && !hasOrb {
 		return 0
 	}
@@ -221,7 +226,7 @@ func (a *app) mobileFloatingBottomClearance(
 		clearH = mobileFloatingPillH + a.mobileFloatingBottomInset() + 8
 	}
 	if hasOrb {
-		clearH = max(clearH, translationSideOrbSize(c)+a.mobileFloatingBottomInset()+4)
+		clearH = max(clearH, translationui.SideOrbSize(c)+a.mobileFloatingBottomInset()+4)
 	}
 	return clearH
 }
@@ -292,12 +297,16 @@ func (a *app) renderMobileFloatingStatusCluster(c *ui.Context, timelineWrap ui.E
 	clusterMaxW := max(float32(120), colMaxW-12)
 	statusMaxW := max(float32(120), colMaxW-64)
 	statusTextMaxW := max(float32(80), colMaxW-110)
-	if a.translationSideOrbVisible(blk, pv) {
+	sidForOrb := ""
+	if blk != nil {
+		sidForOrb = blk.SessionID
+	}
+	if a.translation().SideOrbVisible(sidForOrb, pv != nil) {
 		rightInset := float32(18)
 		if a.viewport.IsCompact() {
 			rightInset = 12
 		}
-		rightReserve := rightInset + translationSideOrbSize(c) + 10
+		rightReserve := rightInset + translationui.SideOrbSize(c) + 10
 		if availW := a.viewport.UsableW - 2*rightReserve; availW > 0 {
 			clusterMaxW = min(clusterMaxW, max(float32(100), availW))
 			statusMaxW = min(statusMaxW, clusterMaxW)

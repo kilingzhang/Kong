@@ -14,6 +14,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/testpreview"
+	translationui "kong/internal/ui/chat/translation"
 	"kong/internal/ui/kit"
 )
 
@@ -622,10 +623,10 @@ func runScrollFeelBilingualStreamCheck(t *testing.T) {
 	accum := ""
 	for cIdx, chunk := range zhChunks {
 		accum += chunk
-		a.applyAgentExtensionOverlayEvent(sv, agentproto.SessionEvent{
+		a.translation().ApplyExtensionOverlayEvent(&sessionOverlayTarget{sv: sv, sessID: sess.ID}, agentproto.SessionEvent{
 			SessionID: sess.ID, ItemID: asst.ID, Type: agentproto.SessionEventExtensionOverlay,
 			Overlay: &agentproto.TurnItemOverlay{
-				PluginID: translationPluginID, Kind: "assistant_translation",
+				PluginID: translationui.PluginID, Kind: "assistant_translation",
 				Status: "translating", Translated: accum, ReadingText: accum,
 			},
 		})
@@ -653,10 +654,10 @@ func runScrollFeelBilingualStreamCheck(t *testing.T) {
 	if nonSeqWrapGrows < 2 {
 		t.Fatalf("expected >= 2 non-contentSeq reveal height grows during bilingual stream, got %d", nonSeqWrapGrows)
 	}
-	a.applyAgentExtensionOverlayEvent(sv, agentproto.SessionEvent{
+	a.translation().ApplyExtensionOverlayEvent(&sessionOverlayTarget{sv: sv, sessID: sess.ID}, agentproto.SessionEvent{
 		SessionID: sess.ID, ItemID: asst.ID, Type: agentproto.SessionEventExtensionOverlay,
 		Overlay: &agentproto.TurnItemOverlay{
-			PluginID: translationPluginID, Kind: "assistant_translation",
+			PluginID: translationui.PluginID, Kind: "assistant_translation",
 			Status: "ready", Translated: accum, ReadingText: accum,
 		},
 	})

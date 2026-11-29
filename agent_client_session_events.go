@@ -139,7 +139,7 @@ func (a *app) applyAgentImmediateControlEvent(sv *agentSessionView, ev agentprot
 		a.applyAgentExtensionTimelineEvent(sv, ev)
 		return true
 	case agentproto.SessionEventExtensionOverlay:
-		a.applyAgentExtensionOverlayEvent(sv, ev)
+		a.translation().ApplyExtensionOverlayEvent(&sessionOverlayTarget{sv: sv, sessID: ev.SessionID}, ev)
 		return true
 	case "swarm_board_delta":
 		if ev.SwarmDelta != nil {
@@ -554,9 +554,6 @@ func (a *app) applyAgentItemCompletedEvent(sv *agentSessionView, ev agentproto.S
 	}
 	if ri.Kind == "assistant" {
 		a.recordAgentAnswerItemDiag(sv, ev, ri)
-	}
-	if ri.Kind == "assistant" || ri.Kind == "commentary" {
-		a.observeCompletedTurnItemForTranslation(ev.SessionID, "", sv, ri)
 	}
 	if ri.Kind == "thought" {
 		a.recordAgentThoughtCompletedDiag(sv, ev, ri, thoughtWasRunning)

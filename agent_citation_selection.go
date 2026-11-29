@@ -14,6 +14,7 @@ import (
 	"kong/locales"
 
 	"kong/internal/pathfmt"
+	translationui "kong/internal/ui/chat/translation"
 	"kong/internal/ui/kit"
 )
 
@@ -36,7 +37,7 @@ type panelSelectionState struct {
 	editorBound bool
 	source      kit.TextSelectionSource
 	clearFn     func()
-	transPopup  *agentTranslationSelectionPopup
+	transPopup  *translationui.SelectionPopup
 	transReqSeq uint64
 }
 
@@ -277,8 +278,27 @@ func (a *app) renderCitationToolbar(c *ui.Context, host ui.Element, args citatio
 	if pv == nil {
 		return
 	}
-	if pv.transUI.transSelectionPopup != nil {
-		a.renderSelectionTranslationPopup(c, host, selectionTranslationPopupArgs{t: t, p: p, tones: tones, tx: tx, blk: blk, pv: pv})
+	if pv.transUI.SelectionPopup != nil {
+		pop := pv.transUI.SelectionPopup
+		a.translation().RenderSelectionPopupWith(c, host, translationui.SelectionPopupWithOpts{
+			T: t, P: p, Secondary: tones.Secondary, Tertiary: tones.Tertiary,
+			CardBg: tones.CardBg, CardBorder: tones.CardBorder,
+			PopoverBorder: a.agentSurfaces(t, p).PopoverBorder,
+			Tx: tx, KeyID: blk.ID, Pop: pop,
+			DisableMotion: a.agentMotionDisabled(c),
+			Dismiss: func() {
+				pop.CancelStream()
+				pv.transUI.SelectionPopup = nil
+				c.Invalidate()
+			},
+			Retry: func() {
+				targetNodeID := pop.TargetNodeID
+				if targetNodeID == "" {
+					targetNodeID = a.selectionTranslationTargetNode(blk, pv, "")
+				}
+				a.translation().StartPaneSelection(targetNodeID, &pv.transUI, pop.SourceText, pop.Anchor)
+			},
+		})
 	}
 	sel := citationSelectionFor(pv)
 	selText := strings.TrimSpace(pv.mdLayout.chatSelectionText)
@@ -371,7 +391,7 @@ func (a *app) clearPanelSelection(blockID string, dismissPopup bool) {
 	st.elHandle = ui.Handle{}
 	st.elID = nil
 	if dismissPopup && st.transPopup != nil {
-		st.transPopup.cancelStream()
+		st.transPopup.CancelStream()
 		st.transPopup = nil
 	}
 }
@@ -382,7 +402,7 @@ func (a *app) destroyPanelSelection(blockID string) {
 	}
 	if st := a.paneMaps.panelSelections[blockID]; st != nil {
 		if st.transPopup != nil {
-			st.transPopup.cancelStream()
+			st.transPopup.CancelStream()
 			st.transPopup = nil
 		}
 		delete(a.paneMaps.panelSelections, blockID)
@@ -676,15 +696,24 @@ func (a *app) renderPanelSelectionOverlay(c *ui.Context, host ui.Element, args p
 	}
 	if st.transPopup != nil {
 		pop := st.transPopup
-		a.renderSelectionTranslationPopupWith(c, host, selectionTranslationPopupWithArgs{
-			t: t, p: p, tones: tones, tx: tx, keyID: "panel-" + hostID, pop: pop,
-			dismiss: func() { pop.cancelStream(); st.transPopup = nil; c.Invalidate() },
-			retry: func() {
-				targetNodeID := pop.targetNodeID
+		a.translation().RenderSelectionPopupWith(c, host, translationui.SelectionPopupWithOpts{
+			T: t, P: p, Secondary: tones.Secondary, Tertiary: tones.Tertiary,
+			CardBg: tones.CardBg, CardBorder: tones.CardBorder,
+			PopoverBorder: a.agentSurfaces(t, p).PopoverBorder,
+			Tx: tx, KeyID: "panel-" + hostID, Pop: pop,
+			DisableMotion: a.agentMotionDisabled(c),
+			Dismiss:       func() { pop.CancelStream(); st.transPopup = nil; c.Invalidate() },
+			Retry: func() {
+				targetNodeID := pop.TargetNodeID
 				if targetNodeID == "" {
 					targetNodeID = a.selectionTranslationTargetNode(blk, nil, "")
 				}
-				a.startPanelSelectionTranslationForNode(targetNodeID, hostID, pop.sourceText, pop.anchor)
+				st.transReqSeq++
+				a.translation().RunSelection(
+					targetNodeID, pop.SourceText, pop.Anchor, st.transReqSeq,
+					func(p2 *translationui.SelectionPopup) { st.transPopup = p2 },
+					func() *translationui.SelectionPopup { return st.transPopup },
+				)
 			},
 		})
 	}

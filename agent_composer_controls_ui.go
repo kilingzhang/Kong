@@ -441,7 +441,7 @@ func (a *app) renderComposerPrimaryAction(c *ui.Context, fc *composerRenderCtx, 
 			a.agentResumeSession(blk.ID, continuePrompt)
 			return
 		}
-		if pv.transUI.transBusy {
+		if pv.transUI.Busy {
 			return
 		}
 		fc.fireSend(pv.draft)
@@ -705,7 +705,7 @@ func (a *app) handleComposerTextKey(
 		}
 		text := k.Text()
 		hasContent := strings.TrimSpace(text) != "" || len(pv.media) > 0 || len(pv.attachments) > 0 || len(pv.selectedSkills) > 0 || len(pv.mentions) > 0
-		if pv.creating.creatingSession || pv.transUI.transBusy {
+		if pv.creating.creatingSession || pv.transUI.Busy {
 			return true
 		}
 		_, sideChat := parseAgentSideChatCommand(text)
@@ -728,7 +728,7 @@ func (a *app) handleComposerTextKey(
 	if agentComposerSubmitKey(k, fc.vpFlags.touchTargets) {
 		text := k.Text()
 		hasContent := strings.TrimSpace(text) != "" || len(pv.media) > 0 || len(pv.attachments) > 0 || len(pv.selectedSkills) > 0 || len(pv.mentions) > 0
-		if !hasContent || pv.creating.creatingSession || pv.transUI.transBusy {
+		if !hasContent || pv.creating.creatingSession || pv.transUI.Busy {
 			return true
 		}
 		_, sideChat := parseAgentSideChatCommand(text)

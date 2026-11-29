@@ -4,7 +4,8 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/citation"
-	"kong/internal/ui/kit"
+	translationui "kong/internal/ui/chat/translation"
+	"kong/internal/ui/kit" 
 	"kong/locales"
 	"math"
 	"slices"
@@ -153,7 +154,7 @@ type agentAssistantItemArgs struct {
 func (a *app) renderAgentAssistantItem(c *ui.Context, args agentAssistantItemArgs) {
 	t, p, tones, tx := args.t, args.p, args.tones, args.tx
 	pv, blockID, sv, projectRoot, item := args.pv, args.blockID, args.sv, args.projectRoot, args.item
-	turnHovered, isLatestTurn, terminalAnswer, reserveFooter := args.turnHovered, args.isLatestTurn, args.terminalAnswer, args.reserveFooter
+	reserveFooter := args.reserveFooter
 	mdOpts := a.agentMarkdownOptions(c, t, pv, blockID, projectRoot, tx, agentMarkdownChatStyle)
 	itemKey := agentItemKey(item)
 	msgCol := ui.Column(c.Key("msg-" + itemKey)).MinWidth(0).Gap(3)
@@ -196,7 +197,21 @@ func (a *app) renderAgentAssistantItem(c *ui.Context, args agentAssistantItemArg
 			}
 			a.renderAgentItemPullStatus(c, agentItemPullStatusArgs{t: t, p: p, tones: tones, tx: tx, sessionID: sessID, sv: sv, item: item, key: "assistant-pull-" + itemKey})
 		}
-		a.renderAssistantTranslationOverlay(c, assistantTranslationOverlayArgs{t: t, p: p, tones: tones, tx: tx, pv: pv, blockID: blockID, sv: sv, item: item})
+		var paneTr *translationui.PaneState
+		if pv != nil {
+			paneTr = &pv.transUI
+		}
+		sessIDForTr, engForTr := "", ""
+		if blk := a.ensureLayout().Blocks[blockID]; blk != nil {
+			sessIDForTr = blk.SessionID
+			engForTr = a.effectivePaneEngine(blk, pv)
+		}
+		a.translation().RenderAssistantOverlay(c, translationui.AssistantOverlayOpts{
+			T: t, P: p, Secondary: tones.Secondary, Tertiary: tones.Tertiary,
+			CardBg: tones.CardBg, CardBorder: tones.CardBorder, Tx: tx,
+			Pane: paneTr, SessionID: sessIDForTr, EffEngine: engForTr,
+			Item: translationItemSnapshot(item), DisableMotion: a.agentMotionDisabled(c),
+		})
 
 		// Only the terminal assistant message of a turn owns the footer. When
 		// one turn includes several final answers, repeating Copy/Fork/Ended
@@ -204,121 +219,130 @@ func (a *app) renderAgentAssistantItem(c *ui.Context, args agentAssistantItemArg
 		if !reserveFooter {
 			return
 		}
+		a.renderAgentAssistantFooter(c, args, itemKey, revealed)
+	})
+}
 
-		citCount := agentMemoryCitationCount(item.Citations)
-		// Always reserve the 22pt footer slot so stream completion never shifts
-		// content height by +25pt; keep buttons unmounted until revealed so
-		// streaming messages expose no Copy/Fork controls prematurely.
-		disableMotion := a.agentMotionDisabled(c)
-		footReady := terminalAnswer && item.Completed && revealed
-		if !footReady && a.viewport.DockedComposer && a.viewport.IsCompactOrShort() {
-			// On compact/short mobile viewports, skip the invisible 44pt touch footer
-			// placeholder while streaming so live output stays visible right above the
-			// composer (especially with the keyboard open or in landscape).
-			return
-		}
-		touchControls := kit.UsesTouchControls(c)
-		btnW, btnH := turnFooterActionSize(c)
-		footGap := float32(3)
-		actionGap := float32(1)
-		if touchControls {
-			footGap = 2
-			actionGap = 0
-		}
-		footRow := ui.Row(c.Key("msg-foot-" + itemKey)).Gap(footGap).AlignItems(ui.Center).Wrap()
-		if touchControls && footReady {
-			footRow.MinHeight(btnH)
-		} else {
-			footRow.Height(btnH)
-		}
-		if !footReady {
-			turnActionVisibility(footRow, "foot-vis", 0, true)
-			footRow.Opacity(0).IgnoreInput(true).AccessHidden(true)
-			return
-		}
-		copied := agentItemCopyState(c, sv, itemKey)
-		footTarget := float32(0)
-		if touchControls || turnHovered || copied || item.Status == "interrupted" || citCount > 0 || footRow.Hovered() {
-			footTarget = 1
-		} else if isLatestTurn {
-			footTarget = 0.78
-		}
-		if vis := turnActionVisibility(footRow, "foot-vis", footTarget, disableMotion); vis < 0.999 {
-			footRow.Opacity(vis)
-		}
-		footRow.Children(func() {
-			ui.Row(c).Gap(actionGap).AlignItems(ui.Center).Shrink(0).Children(func() {
-				renderTurnCopyButton(c, agentTurnCopyOpts{
-					tones: tones, p: p,
-					btnKey: "msg-copy-" + itemKey, swapKey: "copy-swap-" + itemKey,
-					copyLabel: tx.AgentCopyMessage(), copiedLabel: tx.AgentCopiedMessage(), textToCopy: item.Text,
-					copied: copied, disableMotion: disableMotion, sv: sv, itemID: itemKey,
-				})
-
-				sessID := ""
-				engine := ""
-				if blk := a.ensureLayout().Blocks[blockID]; blk != nil {
-					sessID = blk.SessionID
-					engine = a.effectivePaneEngine(blk, pv)
-				}
-				if sessID != "" && agentTurnCanFork(sv, item) {
-					forkKey := agentPendingOpKey(agentPendingFork, sessID)
-					forkActive := a.agentPendingOpActive(c, forkKey)
-					forkTarget := a.agentPendingOpDetail(forkKey)
-					forkPending := forkActive && (forkTarget == item.TurnID || (forkTarget == "" && isLatestTurn))
-					forkLabel := tx.AgentTurnForkAction()
-					if forkPending {
-						forkLabel = tx.AgentForkingAction()
-					}
-					forkBtn := ui.ButtonBase(c.Key("msg-fork-"+itemKey)).Size(btnW, btnH).Radius(min(btnW, btnH) / 2).Center().
-						Label(forkLabel).Tooltip(forkLabel).Disabled(forkPending)
-					styleTurnGhostAction(c, forkBtn, p, false, disableMotion)
-					forkColor := tones.Secondary
-					if kit.TouchHover(c, forkBtn) || forkBtn.Pressed() {
-						forkColor = p.Text
-					}
-					forkBtn.Children(func() {
-						if forkPending {
-							kit.RenderPixelOrbitSpinner(c, 12.5, t.Dark, p, disableMotion)
-							return
-						}
-						agentForkIcon.StandardView(c, forkColor)
-					})
-					if !forkPending {
-						turnID := item.TurnID
-						forkBtn.OnClick(func() {
-							a.touchHapticMedium(c)
-							a.agentForkSession(sessID, turnID)
-						})
-					}
-				}
-				a.renderHoverTranslateActionButton(c, hoverTranslateBtnArgs{tones: tones, p: p, tx: tx, sessID: sessID, engine: engine, sv: sv, item: item, disableMotion: disableMotion})
+func (a *app) renderAgentAssistantFooter(c *ui.Context, args agentAssistantItemArgs, itemKey string, revealed bool) {
+	t, p, tones, tx := args.t, args.p, args.tones, args.tx
+	pv, blockID, sv, projectRoot, item := args.pv, args.blockID, args.sv, args.projectRoot, args.item
+	turnHovered, isLatestTurn, terminalAnswer := args.turnHovered, args.isLatestTurn, args.terminalAnswer
+	citCount := agentMemoryCitationCount(item.Citations)
+	// Always reserve the 22pt footer slot so stream completion never shifts
+	// content height by +25pt; keep buttons unmounted until revealed so
+	// streaming messages expose no Copy/Fork controls prematurely.
+	disableMotion := a.agentMotionDisabled(c)
+	footReady := terminalAnswer && item.Completed && revealed
+	if !footReady && a.viewport.DockedComposer && a.viewport.IsCompactOrShort() {
+		// On compact/short mobile viewports, skip the invisible 44pt touch footer
+		// placeholder while streaming so live output stays visible right above the
+		// composer (especially with the keyboard open or in landscape).
+		return
+	}
+	touchControls := kit.UsesTouchControls(c)
+	btnW, btnH := turnFooterActionSize(c)
+	footGap := float32(3)
+	actionGap := float32(1)
+	if touchControls {
+		footGap = 2
+		actionGap = 0
+	}
+	footRow := ui.Row(c.Key("msg-foot-" + itemKey)).Gap(footGap).AlignItems(ui.Center).Wrap()
+	if touchControls && footReady {
+		footRow.MinHeight(btnH)
+	} else {
+		footRow.Height(btnH)
+	}
+	if !footReady {
+		turnActionVisibility(footRow, "foot-vis", 0, true)
+		footRow.Opacity(0).IgnoreInput(true).AccessHidden(true)
+		return
+	}
+	copied := agentItemCopyState(c, sv, itemKey)
+	footTarget := float32(0)
+	if touchControls || turnHovered || copied || item.Status == "interrupted" || citCount > 0 || footRow.Hovered() {
+		footTarget = 1
+	} else if isLatestTurn {
+		footTarget = 0.78
+	}
+	if vis := turnActionVisibility(footRow, "foot-vis", footTarget, disableMotion); vis < 0.999 {
+		footRow.Opacity(vis)
+	}
+	footRow.Children(func() {
+		ui.Row(c).Gap(actionGap).AlignItems(ui.Center).Shrink(0).Children(func() {
+			renderTurnCopyButton(c, agentTurnCopyOpts{
+				tones: tones, p: p,
+				btnKey: "msg-copy-" + itemKey, swapKey: "copy-swap-" + itemKey,
+				copyLabel: tx.AgentCopyMessage(), copiedLabel: tx.AgentCopiedMessage(), textToCopy: item.Text,
+				copied: copied, disableMotion: disableMotion, sv: sv, itemID: itemKey,
 			})
 
-			if endMs := agentTurnEndMsFor(sv, item); endMs > 0 {
-				endTime := time.UnixMilli(endMs).Local()
-				full := endTime.Format("2006-01-02 15:04:05")
-				ui.Text(c, tx.AgentTurnEndedAt(formatAgentSentTime(endMs, c.Now()))).FontSize(11).
-					FontFeatures("tnum").TextColor(tones.Secondary).SingleLine().
-					Tooltip(tx.AgentTurnEndedAt(full))
+			sessID := ""
+			engine := ""
+			if blk := a.ensureLayout().Blocks[blockID]; blk != nil {
+				sessID = blk.SessionID
+				engine = a.effectivePaneEngine(blk, pv)
 			}
-
-			if citCount > 0 {
-				a.renderAgentMemoryCitations(c, agentMemoryCiteArgs{
-					t: t, p: p, tones: tones, tx: tx,
-					blockID: blockID, projectRoot: projectRoot, itemKey: itemKey,
-					count: citCount, cit: item.Citations,
+			if sessID != "" && agentTurnCanFork(sv, item) {
+				forkKey := agentPendingOpKey(agentPendingFork, sessID)
+				forkActive := a.agentPendingOpActive(c, forkKey)
+				forkTarget := a.agentPendingOpDetail(forkKey)
+				forkPending := forkActive && (forkTarget == item.TurnID || (forkTarget == "" && isLatestTurn))
+				forkLabel := tx.AgentTurnForkAction()
+				if forkPending {
+					forkLabel = tx.AgentForkingAction()
+				}
+				forkBtn := ui.ButtonBase(c.Key("msg-fork-"+itemKey)).Size(btnW, btnH).Radius(min(btnW, btnH) / 2).Center().
+					Label(forkLabel).Tooltip(forkLabel).Disabled(forkPending)
+				styleTurnGhostAction(c, forkBtn, p, false, disableMotion)
+				forkColor := tones.Secondary
+				if kit.TouchHover(c, forkBtn) || forkBtn.Pressed() {
+					forkColor = p.Text
+				}
+				forkBtn.Children(func() {
+					if forkPending {
+						kit.RenderPixelOrbitSpinner(c, 12.5, t.Dark, p, disableMotion)
+						return
+					}
+					agentForkIcon.StandardView(c, forkColor)
 				})
+				if !forkPending {
+					turnID := item.TurnID
+					forkBtn.OnClick(func() {
+						a.touchHapticMedium(c)
+						a.agentForkSession(sessID, turnID)
+					})
+				}
 			}
-
-			if item.Status == "interrupted" {
-				intPill := ui.Box(c).Height(20).Padding(0, 8).Center()
-				kit.ApplyPillSurface(intPill, c, p, 10, false, a.material == 0)
-				intPill.Children(func() {
-					ui.Text(c, tx.AgentTurnInterrupted()).FontSize(10.5).TextColor(tones.Secondary).SingleLine()
-				})
-			}
+			a.translation().RenderHoverActionButton(c, translationui.HoverBtnOpts{
+				P: p, Secondary: tones.Secondary, Tx: tx, SessionID: sessID, Engine: engine,
+				Item: translationItemSnapshot(item), DisableMotion: disableMotion,
+			})
 		})
+
+		if endMs := agentTurnEndMsFor(sv, item); endMs > 0 {
+			endTime := time.UnixMilli(endMs).Local()
+			full := endTime.Format("2006-01-02 15:04:05")
+			ui.Text(c, tx.AgentTurnEndedAt(formatAgentSentTime(endMs, c.Now()))).FontSize(11).
+				FontFeatures("tnum").TextColor(tones.Secondary).SingleLine().
+				Tooltip(tx.AgentTurnEndedAt(full))
+		}
+
+		if citCount > 0 {
+			a.renderAgentMemoryCitations(c, agentMemoryCiteArgs{
+				t: t, p: p, tones: tones, tx: tx,
+				blockID: blockID, projectRoot: projectRoot, itemKey: itemKey,
+				count: citCount, cit: item.Citations,
+			})
+		}
+
+		if item.Status == "interrupted" {
+			intPill := ui.Box(c).Height(20).Padding(0, 8).Center()
+			kit.ApplyPillSurface(intPill, c, p, 10, false, a.material == 0)
+			intPill.Children(func() {
+				ui.Text(c, tx.AgentTurnInterrupted()).FontSize(10.5).TextColor(tones.Secondary).SingleLine()
+			})
+		}
 	})
 }
 
@@ -430,7 +454,12 @@ func (a *app) renderAgentComposer(c *ui.Context, args agentComposerPaneArgs) {
 			// where the user reads and acts, instead of at the top of a long
 			// transcript that scrolls out of view while the session is active.
 			a.renderRuntimeSetupBanners(c, p, tones, tx, blk, effEngine, sessSID)
-			a.renderComposerTranslationErrorBar(c, p, tones, tx, blk, pv)
+			if blk != nil && pv != nil {
+				a.translation().RenderComposerErrorBar(c, translationui.ComposerErrorBarOpts{
+					Palette: p, Secondary: tones.Secondary, CardBorder: tones.CardBorder, Tx: tx,
+					BlockID: blk.ID, SessionID: blk.SessionID, Draft: pv.draft, Pane: &pv.transUI,
+				})
+			}
 			if sessSID == localServerID {
 				if a.serverConnectionLost() {
 					a.renderAgentNoticeBanner(c, p, "warning", tx.AgentReconnectingGeneric())

@@ -12,6 +12,7 @@ import (
 
 	"kong/internal/client/agentchat"
 	outboxui "kong/internal/ui/chat/outbox"
+	translationui "kong/internal/ui/chat/translation"
 )
 
 type agentTurnSubmitRequest struct {
@@ -98,13 +99,6 @@ func (a *app) submitAgentTurn(req agentTurnSubmitRequest) {
 	if optItem == nil {
 		optItem = a.newOptimisticAgentUserItem(prompt, trimmed, atts, cleanMedia, cleanSkills, cleanMentions)
 	}
-	if optItem.ExtensionOverlays != nil && optItem.ExtensionOverlays[translationPluginID] != nil {
-		ov := optItem.ExtensionOverlays[translationPluginID]
-		a.persistTranslationOverlayAsync(sessionID, "", a.userOverlayContentHash(ov, prompt), *ov)
-	} else {
-		a.attachAndPersistPendingUserOverlay(sessionID, blockID, prompt, optItem)
-	}
-	extraCtx := a.consumePendingExtraContext(sessionID, blockID)
 	optID := optItem.uiKey
 	if optID == "" {
 		optID = optItem.ID
@@ -171,7 +165,6 @@ func (a *app) submitAgentTurn(req agentTurnSubmitRequest) {
 				Media:           wireMedia,
 				Skills:          cleanSkills,
 				Mentions:        cleanMentions,
-				ExtraContext:    extraCtx,
 				SkipTranslation: req.SkipTranslation,
 			}
 			var sentGen uint64
@@ -219,7 +212,7 @@ func (a *app) finishSubmittedTurnOnMain(o submittedTurnOutcome) {
 			a.invalidateAllWindows()
 			return
 		}
-		if a.outbox().Enabled() && req.OnStart == nil && !isTranslationSendError(o.err) && outboxui.IsRetryableNetErr(o.err) {
+		if a.outbox().Enabled() && req.OnStart == nil && !translationui.IsSendError(o.err) && outboxui.IsRetryableNetErr(o.err) {
 			removeUnacceptedOptimisticAgentItem(sv, o.optID)
 			sv.clearTurnError()
 			sv.status = "idle"
@@ -235,7 +228,7 @@ func (a *app) finishSubmittedTurnOnMain(o submittedTurnOutcome) {
 		if removeUnacceptedOptimisticAgentItem(sv, o.optID) && !req.PreserveDraft {
 			a.restoreAgentTurnDraftOnError(sessionID, blockID, prompt, o.atts, o.cleanMedia, o.cleanSkills, o.cleanMentions)
 		}
-		if msg, isTransErr := translationSendErrorMessage(o.err); isTransErr {
+		if msg, isTransErr := translationui.SendErrorMessage(o.err); isTransErr {
 			sv.clearTurnError()
 			sv.status = "idle"
 			sv.contentSeq++
@@ -357,9 +350,6 @@ func (a *app) createAndSubmitAgentTurn(req agentTurnSubmitRequest) {
 	var prebuiltOpt *agentRenderItem
 	if pv != nil {
 		prebuiltOpt = a.newOptimisticAgentUserItem(prompt, trimmed, atts, cleanMedia, cleanSkills, cleanMentions)
-		if uOv := a.consumePendingUserOverlay("", blockID, prompt); uOv != nil {
-			prebuiltOpt.ExtensionOverlays = map[string]*agentproto.TurnItemOverlay{translationPluginID: uOv}
-		}
 		creatingSV := newAgentSessionView()
 		creatingSV.hydration.hydrated = true
 		creatingSV.status = "running"
@@ -457,7 +447,6 @@ func (a *app) runCreateSessionAndTurnRPC(plan createSessionTurnPlan) {
 		}
 		applyCreateTurnSelectionFields(params, req, plan.ctxWindow, plan.alwaysThinking, plan.ultracode)
 		if plan.atomicInitialTurn {
-			extraCtx := a.consumePendingExtraContext("", req.BlockID)
 			initialTurn := map[string]any{
 				"prompt":           plan.providerPrompt,
 				"model":            req.Model,
@@ -475,9 +464,6 @@ func (a *app) runCreateSessionAndTurnRPC(plan createSessionTurnPlan) {
 			}
 			if len(plan.cleanMentions) > 0 {
 				initialTurn["mentions"] = plan.cleanMentions
-			}
-			if extraCtx != "" {
-				initialTurn["extra_context"] = extraCtx
 			}
 			if req.SkipTranslation {
 				initialTurn["skip_translation"] = true
@@ -502,7 +488,7 @@ func (a *app) runCreateSessionAndTurnRPC(plan createSessionTurnPlan) {
 		handedOpt := plan.clearCreatingPane()
 		if err != nil {
 			plan.restoreOnError()
-			if msg, isTransErr := translationSendErrorMessage(err); isTransErr {
+			if msg, isTransErr := translationui.SendErrorMessage(err); isTransErr {
 				a.recordComposerTranslationSendFailure(req.BlockID, req.Prompt, false, msg)
 			} else {
 				a.agent.providerStat.daemonErr = a.formatAppError(err)
@@ -613,8 +599,6 @@ func (a *app) agentSteerTurnWithOptions(req agentTurnEnqueueReq) {
 		Mentions:    cloneAgentMentions(cleanMentions),
 		optimistic:  true,
 	}
-	a.attachAndPersistPendingUserOverlay(sessionID, blockID, prompt, optItem)
-	steerExtraCtx := a.consumePendingExtraContext(sessionID, blockID)
 	sv.items = append(sv.items, optItem)
 	sv.indexRenderItem(optItem)
 	sv.contentSeq++
@@ -651,7 +635,6 @@ func (a *app) agentSteerTurnWithOptions(req agentTurnEnqueueReq) {
 		ContextWindow:   steerCtxWin,
 		AlwaysThinking:  steerAlwaysThink,
 		Ultracode:       steerUltra,
-		ExtraContext:    steerExtraCtx,
 		Attachments:     atts,
 		Media:           cleanMedia,
 		Skills:          cleanSkills,

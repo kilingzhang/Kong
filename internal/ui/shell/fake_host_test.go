@@ -211,8 +211,12 @@ func (f *fakeHost) ApplyTheme(c *ui.Context) (*ui.Theme, kit.Palette, kit.UIMetr
 	c.SetTheme(&t)
 	return &t, kit.Colors(dark), kit.Metrics(false)
 }
-func (f *fakeHost) EffectiveSettingsTargetIsLocal() bool                  { return f.localTarget }
-func (f *fakeHost) RenderDeveloperSandboxSection(*ui.Context, kit.Palette, ui.Color) {}
+func (f *fakeHost) EffectiveSettingsTargetIsLocal() bool     { return f.localTarget }
+func (f *fakeHost) FakeAgentSessionIDs() []string            { return nil }
+func (f *fakeHost) ResetFakeAgentSessions()                  {}
+func (f *fakeHost) ClearFakeEngineComposerOverrides()        {}
+func (f *fakeHost) RefreshFakeProviderStatusAsync()          {}
+func (f *fakeHost) FakeAgentSandboxFlag() *bool              { return &f.prefs.Developer.FakeAgentSandbox }
 func (f *fakeHost) CaptureDiagnosticAppSnapshot() DiagnosticAppSnapshot   { return DiagnosticAppSnapshot{} }
 func (f *fakeHost) SetDiagnosticsExportError(error)                       {}
 func (f *fakeHost) ClearDiagnosticsExportError()                          {}

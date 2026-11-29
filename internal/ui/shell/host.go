@@ -388,7 +388,11 @@ type Host interface {
 	SyncUIDispatchEvidence(enabled bool)
 	ApplyTheme(c *ui.Context) (*ui.Theme, kit.Palette, kit.UIMetrics)
 	EffectiveSettingsTargetIsLocal() bool
-	RenderDeveloperSandboxSection(c *ui.Context, p kit.Palette, card ui.Color)
+	FakeAgentSessionIDs() []string
+	ResetFakeAgentSessions()
+	ClearFakeEngineComposerOverrides()
+	RefreshFakeProviderStatusAsync()
+	FakeAgentSandboxFlag() *bool
 	CaptureDiagnosticAppSnapshot() DiagnosticAppSnapshot
 	SetDiagnosticsExportError(err error)
 	ClearDiagnosticsExportError()

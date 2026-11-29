@@ -10,8 +10,11 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentproto"
+	"kong/internal/client/prefs"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	translationui "kong/internal/ui/chat/translation"
+	voiceui "kong/internal/ui/chat/voice"
 	extensionsui "kong/internal/ui/extensions"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -301,4 +304,370 @@ func syncRightPanelSurfacePageTitle(s *rightPanelSurface, page *extensionsui.Pag
 	if strings.TrimSpace(page.RelPath) != "" {
 		s.RelPath = page.RelPath
 	}
+}
+
+func (a *app) translation() *translationui.Controller {
+	if a != nil && a.subsystems.translation == nil {
+		a.subsystems.translation = translationui.NewController(&translationHost{a: a})
+	}
+	if a == nil {
+		return translationui.NewController(nil)
+	}
+	return a.subsystems.translation
+}
+
+func translationItemSnapshot(it *agentRenderItem) translationui.ItemSnapshot {
+	if it == nil {
+		return translationui.ItemSnapshot{}
+	}
+	return translationui.ItemSnapshot{
+		Key: agentItemKey(it), ID: it.ID, Kind: it.Kind, Status: it.Status,
+		Text: it.Text, Completed: it.Completed, ExtensionOverlays: it.ExtensionOverlays,
+	}
+}
+
+func (a *app) recordComposerTranslationSendFailure(blockID, prompt string, steerNow bool, errMsg string) {
+	if a == nil || blockID == "" {
+		return
+	}
+	pv := a.agent.ensurePaneView(blockID)
+	pv.transUI.Err = strings.TrimSpace(errMsg)
+	pv.transUI.FailedDraft = prompt
+	pv.transUI.FailedSteer = steerNow
+}
+
+func (a *app) recordFollowUpSendError(sv *agentSessionView, blockID, prompt string, steerNow bool, err error) {
+	if msg, isTransErr := translationui.SendErrorMessage(err); isTransErr {
+		if sv != nil {
+			sv.clearTurnError()
+			sv.contentSeq++
+		}
+		a.recordComposerTranslationSendFailure(blockID, prompt, steerNow, msg)
+		return
+	}
+	if sv != nil {
+		sv.setTurnError(a.formatAppError(err), "", "")
+		sv.contentSeq++
+	}
+}
+
+// Compat no-op stubs retained while concurrent dirty agent_client_turn_reconcile.go still references them.
+func (a *app) bindRealUserItemOverlay(string, *agentRenderItem) {}
+func (a *app) observeCompletedTurnItemForTranslation(string, string, *agentSessionView, *agentRenderItem) {
+}
+
+func (a *app) selectionTranslationTargetNode(blk *UIBlock, pv *agentPaneView, sessionID string) string {
+	if a == nil {
+		return ""
+	}
+	tryEntity := func(id string) (string, bool) {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			return "", false
+		}
+		if ownerSID, _ := splitServerEntityID(id); ownerSID != "" && ownerSID != localServerID {
+			return ownerSID, true
+		}
+		return "", false
+	}
+	if sid, ok := tryEntity(sessionID); ok {
+		return sid
+	}
+	if blk == nil && pv != nil {
+		for blockID, pane := range a.agent.panes {
+			if pane == pv {
+				blk = a.ensureLayout().Blocks[blockID]
+				break
+			}
+		}
+	}
+	for cur, depth := blk, 0; cur != nil && depth < 4; depth++ {
+		for _, id := range []string{cur.SessionID, cur.OwnerSessionID, cur.AgentSessionID, cur.TurnDiffSessionID, cur.ProjectID} {
+			if sid, ok := tryEntity(id); ok {
+				return sid
+			}
+		}
+		if s := normalizeServerID(cur.ServerID); s != "" && s != localServerID {
+			return s
+		}
+		if cur.OwnerChatBlockID == "" {
+			break
+		}
+		cur = a.ensureLayout().Blocks[cur.OwnerChatBlockID]
+	}
+	return ""
+}
+
+func builtInTranslateSelectionAction(a *app, tx locales.Messages, _ *UIBlock, _ *agentPaneView, sel chatSelectionContext) *chatSelectionAction {
+	if a == nil || !a.prefs.Translation.Enabled || strings.TrimSpace(sel.Text) == "" {
+		return nil
+	}
+	label := tx.ChatTransActionTranslate()
+	return &chatSelectionAction{
+		ID:       "translate",
+		PluginID: translationui.PluginID,
+		Label:    label,
+		Tooltip:  label,
+		Icon:     &kit.GlobeIcon,
+		Accent:   false,
+		Order:    20,
+		OnInvoke: func(c *ui.Context, blk *UIBlock, pv *agentPaneView, sel chatSelectionContext) {
+			anchor := sel.Bounds
+			if pv != nil {
+				chatCol := c.Resolve(pv.mdLayout.chatColHandle)
+				if (anchor.W <= 0 || anchor.H <= 0) && chatCol.Valid() {
+					if b, ok := chatCol.SelectionBounds(); ok {
+						anchor = b
+					}
+				}
+				a.clearCitationSelectionFor(pv)
+				if chatCol.Valid() {
+					chatCol.ClearSelection()
+				}
+				targetNodeID := a.selectionTranslationTargetNode(blk, pv, sel.SessionID)
+				a.translation().StartPaneSelection(targetNodeID, &pv.transUI, sel.Text, anchor)
+				c.Invalidate()
+				return
+			}
+			if sel.Clear != nil {
+				sel.Clear()
+			}
+			targetBlk := blk
+			if targetBlk == nil {
+				targetBlk = sel.OwnerChat
+			}
+			if targetBlk == nil && sel.BlockID != "" {
+				targetBlk = a.ensureLayout().Blocks[sel.BlockID]
+			}
+			targetNodeID := a.selectionTranslationTargetNode(targetBlk, nil, sel.SessionID)
+			if st := a.ensurePanelSelection(sel.BlockID); st != nil {
+				if st.transPopup != nil {
+					st.transPopup.CancelStream()
+				}
+				st.transReqSeq++
+				a.translation().RunSelection(
+					targetNodeID, sel.Text, anchor, st.transReqSeq,
+					func(pop *translationui.SelectionPopup) { st.transPopup = pop },
+					func() *translationui.SelectionPopup { return st.transPopup },
+				)
+			}
+			c.Invalidate()
+		},
+	}
+}
+
+type sessionOverlayTarget struct {
+	sv     *agentSessionView
+	sessID string
+}
+
+func (t *sessionOverlayTarget) SessionID() string { return t.sessID }
+func (t *sessionOverlayTarget) FindByID(itemID string) (*map[string]*agentproto.TurnItemOverlay, bool) {
+	if target := t.sv.lookupRenderItem("", itemID); target != nil {
+		return &target.ExtensionOverlays, true
+	}
+	for _, it := range t.sv.items {
+		if it != nil && it.ID == itemID {
+			return &it.ExtensionOverlays, true
+		}
+	}
+	return nil, false
+}
+func (t *sessionOverlayTarget) FindAndNormalizeUser(want, rawWant, orig, rawOrig string) (*map[string]*agentproto.TurnItemOverlay, bool) {
+	for i := len(t.sv.items) - 1; i >= 0; i-- {
+		it := t.sv.items[i]
+		if it == nil || it.Kind != "user" {
+			continue
+		}
+		cur := strings.TrimSpace(it.Text)
+		if cur == want || cur == rawWant || (orig != "" && cur == orig) || (rawOrig != "" && cur == rawOrig) {
+			if want != "" && cur != want {
+				it.Text = want
+			}
+			return &it.ExtensionOverlays, true
+		}
+	}
+	return nil, false
+}
+func (t *sessionOverlayTarget) BumpContentSeq() { t.sv.contentSeq++ }
+
+type translationHost struct {
+	a *app
+}
+
+func (h *translationHost) Prefs() *prefs.TranslationPluginPreferences { return &h.a.prefs.Translation }
+func (h *translationHost) PreferencesChanged()                      { h.a.preferencesChanged() }
+func (h *translationHost) NodeConfigFor(target string) (kongproto.NodeConfig, bool) {
+	return h.a.nodeConfigFor(target)
+}
+func (h *translationHost) StoreNodeConfig(target string, nc kongproto.NodeConfig) {
+	h.a.storeNodeConfig(target, nc)
+}
+func (h *translationHost) PushNodeConfigAsync(target string, nc kongproto.NodeConfig, apiKey *string, clearAPIKey bool, onDone func(kongproto.NodeConfig, error)) {
+	h.a.pushNodeConfigToGatewayAsync(target, nc, apiKey, clearAPIKey, onDone)
+}
+func (h *translationHost) FetchNodeConfigAsync(target string, onDone func(kongproto.NodeConfig, error)) {
+	h.a.fetchNodeConfigAsync(target, onDone)
+}
+func (h *translationHost) RuntimeReady() bool            { return h.a.winLifecycle.runtimeReady }
+func (h *translationHost) EffectiveSettingsTarget() string { return h.a.effectiveSettingsTarget() }
+func (h *translationHost) SettingsTargetLabel(tx locales.Messages, targetID string) string {
+	return h.a.settingsTargetLabel(tx, targetID)
+}
+func (h *translationHost) HasControlBackendFor(target string) bool {
+	return h.a.hasControlBackendFor(target)
+}
+func (h *translationHost) TargetNodeID(sid string) string { return h.a.targetNodeID(sid) }
+func (h *translationHost) CallNode(ctx context.Context, nodeID, method string, params, out any) (uint64, error) {
+	return h.a.callNode(ctx, nodeID, method, params, out)
+}
+func (h *translationHost) NavigateSubpage(sub string)      { h.a.settings.NavigateSubpage(sub) }
+func (h *translationHost) OpenSettingsCategory(cat string) { h.a.openSettingsCategory(cat) }
+func (h *translationHost) PostHubUIUpdate(fn func())       { h.a.postHubUIUpdate(fn) }
+func (h *translationHost) InvalidateAllWindows()           { h.a.invalidateAllWindows() }
+func (h *translationHost) InvalidateSettingsViews()        { h.a.invalidateSettingsViews() }
+func (h *translationHost) Tx(c *ui.Context) locales.Messages { return h.a.tx(c) }
+func (h *translationHost) Messages() locales.Messages      { return h.a.msg() }
+func (h *translationHost) IsDesktopPlatform() bool         { return h.a.isDesktopPlatform() }
+func (h *translationHost) CompactDockedComposer() bool {
+	return h.a.viewport.DockedComposer && h.a.viewport.IsCompact()
+}
+func (h *translationHost) UseGlassMaterial() bool { return h.a.material == 0 }
+func (h *translationHost) UseAdaptiveSheetViewport() bool {
+	return h.a.viewport.IsCompactOrShort() || h.a.viewport.KeyboardOpen
+}
+func (h *translationHost) MotionDisabled(c *ui.Context) bool { return h.a.agentMotionDisabled(c) }
+func (h *translationHost) ContentFontSize() float32          { return h.a.contentFontSize() }
+func (h *translationHost) ProseLineHeight() float32          { return h.a.proseLineHeight() }
+func (h *translationHost) ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, maxW float32) (bool, float32) {
+	return h.a.configureAdaptiveDialog(c, backdrop, panel, maxW)
+}
+func (h *translationHost) StyleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, sheet bool, borderColor ui.Color) {
+	h.a.styleAdaptiveDialogPanel(c, panel, adaptiveDialogPanelOpts{
+		sheet: sheet, borderColor: borderColor, desktopRadius: 12,
+		topPad: 12, horizPad: 12, bottomPad: 12,
+	})
+}
+func (h *translationHost) BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, key string, sheet bool, onDismiss func(), borderColor ui.Color) bool {
+	return h.a.bindAdaptiveSheetGesture(c, backdrop, panel, adaptiveSheetGestureArgs{
+		key: key, sheet: sheet, onDismiss: onDismiss, baseAlpha: 0.36, borderColor: borderColor,
+	})
+}
+func (h *translationHost) TouchHapticLight(c *ui.Context) { h.a.touchHapticLight(c) }
+func (h *translationHost) IsSubagentOrSwarmSession(sessionID string) bool {
+	sess, ok := h.a.agentFindSession(sessionID)
+	return ok && (sess.IsProviderNativeSubagent() || sess.IsSwarmChild())
+}
+func (h *translationHost) ItemTextForTranslation(sessionID, itemID string) string {
+	sv := h.a.agent.sessions[sessionID]
+	if sv == nil {
+		return ""
+	}
+	for _, it := range sv.items {
+		if it != nil && it.ID == itemID {
+			return h.a.itemTextForTranslation(sessionID, sv, it)
+		}
+	}
+	return ""
+}
+func (h *translationHost) ApplyDirectItemOverlay(sessionID, itemID string, ov *agentproto.TurnItemOverlay) {
+	sv := h.a.agent.sessions[sessionID]
+	if sv == nil || ov == nil {
+		return
+	}
+	for _, it := range sv.items {
+		if it != nil && it.ID == itemID {
+			if it.ExtensionOverlays == nil {
+				it.ExtensionOverlays = make(map[string]*agentproto.TurnItemOverlay, 1)
+			}
+			it.ExtensionOverlays[translationui.PluginID] = ov.Clone()
+			sv.contentSeq++
+			h.a.invalidateAllWindows()
+			return
+		}
+	}
+}
+func (h *translationHost) DeleteDirectItemOverlay(sessionID, itemID string) {
+	sv := h.a.agent.sessions[sessionID]
+	if sv == nil {
+		return
+	}
+	for _, it := range sv.items {
+		if it != nil && it.ID == itemID && it.ExtensionOverlays != nil {
+			delete(it.ExtensionOverlays, translationui.PluginID)
+			if len(it.ExtensionOverlays) == 0 {
+				it.ExtensionOverlays = nil
+			}
+			sv.contentSeq++
+			h.a.scheduleClientCacheSaveSession(sessionID)
+			h.a.invalidateAllWindows()
+			return
+		}
+	}
+}
+func (h *translationHost) UserOriginalPromptInSession(sessionID, sent string) string {
+	sv := h.a.agent.sessions[sessionID]
+	if sv == nil {
+		return ""
+	}
+	for i := len(sv.items) - 1; i >= 0; i-- {
+		it := sv.items[i]
+		if it != nil && it.Kind == "user" && strings.TrimSpace(it.Text) == sent {
+			if orig := translationui.UserOriginalPromptForItem(translationItemSnapshot(it)); orig != "" {
+				return orig
+			}
+		}
+	}
+	return ""
+}
+func (h *translationHost) ScheduleClientCacheSaveSession(sessionID string) {
+	h.a.scheduleClientCacheSaveSession(sessionID)
+}
+func (h *translationHost) FormatError(err error) string { return h.a.formatAppError(err) }
+func (h *translationHost) SubmitOrSteer(blockID, prompt string, steerNow, skipTranslation bool) {
+	if skipTranslation {
+		h.a.agentSubmitOrSteerSkipTranslation(blockID, prompt, steerNow)
+		return
+	}
+	h.a.agentSubmitOrSteerMode(blockID, prompt, steerNow)
+}
+func (h *translationHost) PromptReferenceSpans(text string) []translationui.TextSpan {
+	refs := collectAgentPromptReferences(text)
+	if len(refs) == 0 {
+		return nil
+	}
+	out := make([]translationui.TextSpan, len(refs))
+	for i, r := range refs {
+		out[i] = translationui.TextSpan{Start: r.start, End: r.end}
+	}
+	return out
+}
+func (h *translationHost) RegisterBilingualCitationElement(c *ui.Context, p kit.Palette, blockID, itemID string, mdEl ui.Element) {
+	pv := h.a.agent.panes[blockID]
+	if pv == nil || !mdEl.Valid() {
+		return
+	}
+	if pv.citations.citationMessageIDs == nil {
+		pv.citations.citationMessageIDs = make(map[uint64]string)
+	}
+	pv.citations.citationMessageIDs[mdEl.ID()] = itemID
+	if pv.citations.citationMessageElementIDs == nil {
+		pv.citations.citationMessageElementIDs = make(map[string][]uint64)
+	}
+	pv.citations.citationMessageElementIDs[itemID] = append(pv.citations.citationMessageElementIDs[itemID], mdEl.ID())
+	h.a.renderAgentCitationHighlight(c, p, pv, itemID, mdEl.ID(), mdEl)
+}
+func (h *translationHost) NoteStreamReveal(blockID string, el ui.Element) {
+	noteChatStreamReveal(h.a.agent.panes[blockID], el)
+}
+func (h *translationHost) TurnFooterActionSize(c *ui.Context) (float32, float32) {
+	return turnFooterActionSize(c)
+}
+func (h *translationHost) StyleTurnGhostAction(c *ui.Context, btn ui.Element, p kit.Palette, activeAccent, disableMotion bool) ui.Element {
+	return styleTurnGhostAction(c, btn, p, activeAccent, disableMotion)
+}
+func (h *translationHost) IsTextSpeakable(text string) bool { return voiceui.HasSpeakableText(text) }
+func (h *translationHost) IsSpeakingText(text string) bool  { return h.a.voice().IsSpeakingText(text) }
+func (h *translationHost) ToggleSpeakText(c *ui.Context, text, lang string) {
+	h.a.voice().ToggleSpeakText(c, text, lang)
 }

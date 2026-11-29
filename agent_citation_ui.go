@@ -11,8 +11,9 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	translationui "kong/internal/ui/chat/translation"
 	"kong/internal/ui/kit"
-	"kong/internal/workbench"
+	"kong/internal/workbench" 
 )
 
 type agentCitationCommentAction uint8
@@ -189,7 +190,7 @@ func (a *app) renderAgentUserCitationBody(c *ui.Context, args agentCitationCardA
 	var altCitations []citpkg.Match
 	enOnly := a.prefs.Translation.ReadingMode == prefs.TranslationModeEnglish
 	if !sidebarPreview && item != nil {
-		if ov := a.itemTranslationOverlay(item); ov != nil && ov.OriginalText != "" {
+		if ov := a.translation().ItemOverlay(translationItemSnapshot(item)); ov != nil && ov.OriginalText != "" {
 			altSource := item.Text
 			if enOnly {
 				altSource = ov.OriginalText
@@ -268,9 +269,10 @@ func (a *app) renderAgentAssistantBody(c *ui.Context, args agentCitationCardArgs
 	if !item.Completed || item.Status == "running" {
 		return workbench.RenderMarkdown(c, item.Text, mdOpts, true), true
 	}
-	renderText := a.assistantDisplayTextForRender(item)
+	snap := translationItemSnapshot(item)
+	renderText := a.translation().AssistantDisplayTextForRender(snap)
 	streamingChinese := false
-	if ov := a.itemTranslationOverlay(item); ov != nil &&
+	if ov := a.translation().ItemOverlay(snap); ov != nil && 
 		a.prefs.Translation.ReadingMode == prefs.TranslationModeChinese &&
 		ov.Status == "translating" && strings.TrimSpace(ov.Translated) != "" {
 		streamingChinese = true
@@ -283,10 +285,16 @@ func (a *app) renderAgentAssistantBody(c *ui.Context, args agentCitationCardArgs
 		}
 	}
 	if len(standalone) == 0 {
-		if _, _, isBilingual := a.bilingualTranslationOverlayText(item); isBilingual {
-			return a.renderAgentBilingualMarkdown(c, agentBilingualMarkdownArgs{
-				t: t, p: p, tones: tones, pv: pv,
-				keyPrefix: "msg-bi-" + agentItemKey(item), item: item, renderText: renderText, mdOpts: mdOpts,
+		if _, _, isBilingual := a.translation().BilingualOverlayText(snap); isBilingual {
+			var paneTr *translationui.PaneState
+			if pv != nil {
+				paneTr = &pv.transUI
+			}
+			return a.translation().RenderBilingualMarkdown(c, translationui.BilingualOpts{
+				T: t, P: p, Secondary: tones.Secondary, Tertiary: tones.Tertiary,
+				CardBg: tones.CardBg, CardBorder: tones.CardBorder, BlockID: blockID,
+				Pane: paneTr, KeyPrefix: "msg-bi-" + snap.Key, Item: snap,
+				RenderText: renderText, MdOpts: mdOpts,
 			}), false
 		}
 		return workbench.RenderMarkdown(c, renderText, mdOpts, streamingChinese), true

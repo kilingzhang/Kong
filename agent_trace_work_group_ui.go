@@ -6,8 +6,9 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/agentproto"
 	"kong/internal/labelmotion"
+	translationui "kong/internal/ui/chat/translation"
 	extensionsui "kong/internal/ui/extensions"
-	"kong/internal/ui/kit"
+	"kong/internal/ui/kit" 
 	"kong/internal/workbench"
 	"kong/locales"
 	"strconv"
@@ -238,7 +239,7 @@ func (a *app) renderAgentTimelineGroup(c *ui.Context, tc agentTimelineTraceCtx, 
 		body := ""
 		if len(g.items) > 0 && g.items[0] != nil {
 			first = g.items[0]
-			body = strings.TrimSpace(a.assistantDisplayTextForRender(first))
+			body = strings.TrimSpace(a.translation().AssistantDisplayTextForRender(translationItemSnapshot(first)))
 		}
 		if body == "" && (first == nil || !first.detailMeta.DetailTruncated) {
 			return
@@ -254,10 +255,17 @@ func (a *app) renderAgentTimelineGroup(c *ui.Context, tc agentTimelineTraceCtx, 
 		disableMotion := a.agentMotionDisabled(c)
 		commCol.Children(func() {
 			if body != "" {
-				if _, _, isBilingual := a.bilingualTranslationOverlayText(first); isBilingual {
-					a.renderAgentBilingualMarkdown(c, agentBilingualMarkdownArgs{
-						t: t, p: p, tones: tones, pv: pv,
-						keyPrefix: "comm-bi-" + g.key, item: first, renderText: body, mdOpts: mdOpts, trace: true,
+				snap := translationItemSnapshot(first)
+				if _, _, isBilingual := a.translation().BilingualOverlayText(snap); isBilingual {
+					var paneTr *translationui.PaneState
+					if pv != nil {
+						paneTr = &pv.transUI
+					}
+					a.translation().RenderBilingualMarkdown(c, translationui.BilingualOpts{
+						T: t, P: p, Secondary: tones.Secondary, Tertiary: tones.Tertiary,
+						CardBg: tones.CardBg, CardBorder: tones.CardBorder, BlockID: blockID,
+						Pane: paneTr, KeyPrefix: "comm-bi-" + g.key, Item: snap,
+						RenderText: body, MdOpts: mdOpts, Trace: true,
 					})
 				} else {
 					workbench.RenderMarkdown(c, body, mdOpts, false)
@@ -267,9 +275,20 @@ func (a *app) renderAgentTimelineGroup(c *ui.Context, tc agentTimelineTraceCtx, 
 				a.renderAgentItemPullStatus(c, agentItemPullStatusArgs{t: t, p: p, tones: tones, tx: tx, sessionID: sessID, sv: sv, item: first, key: "commentary-pull-" + g.key})
 			}
 			if first != nil {
-				a.renderAssistantTranslationOverlay(c, assistantTranslationOverlayArgs{t: t, p: p, tones: tones, tx: tx, pv: pv, blockID: blockID, sv: sv, item: first})
+				snap := translationItemSnapshot(first)
+				var paneTr *translationui.PaneState
+				if pv != nil {
+					paneTr = &pv.transUI
+				}
+				a.translation().RenderAssistantOverlay(c, translationui.AssistantOverlayOpts{
+					T: t, P: p, Secondary: tones.Secondary, Tertiary: tones.Tertiary,
+					CardBg: tones.CardBg, CardBorder: tones.CardBorder, Tx: tx,
+					Pane: paneTr, SessionID: sessID, EffEngine: engine, Item: snap, DisableMotion: disableMotion,
+				})
 				if commHovered {
-					a.renderHoverTranslateActionButton(c, hoverTranslateBtnArgs{tones: tones, p: p, tx: tx, sessID: sessID, engine: engine, sv: sv, item: first, disableMotion: disableMotion})
+					a.translation().RenderHoverActionButton(c, translationui.HoverBtnOpts{
+						P: p, Secondary: tones.Secondary, Tx: tx, SessionID: sessID, Engine: engine, Item: snap, DisableMotion: disableMotion,
+					})
 				}
 			}
 		})

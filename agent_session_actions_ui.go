@@ -187,7 +187,7 @@ func (a *app) agentForkSession(sessionID, lastTurnID string) {
 		a.finishAgentPendingOp(opKey)
 		a.recordMutationAgentIndex(sid, snap)
 		if sess.ID != "" {
-			a.inheritTranslationSessionOverride(sessionID, sess.ID)
+			a.translation().InheritSessionOverride(sessionID, sess.ID)
 			a.bindActivePaneToSession(sess.ID)
 			a.agentRehydrateSession(sess.ID)
 		}

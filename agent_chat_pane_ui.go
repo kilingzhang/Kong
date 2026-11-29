@@ -5,8 +5,9 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
+	translationui "kong/internal/ui/chat/translation"
 	extensionsui "kong/internal/ui/extensions"
-	"kong/internal/ui/kit"
+	"kong/internal/ui/kit" 
 	"math"
 	"strings"
 )
@@ -83,7 +84,11 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m 
 			if orbH <= 0 {
 				orbH = 112
 			}
-			a.renderTranslationSideOrb(c, translationSideOrbArgs{t: t, p: p, tones: tones, tx: tx, blk: blk, pv: pv, effEngine: a.effectivePaneEngine(blk, pv), bottomOffset: max(float32(158), orbH+14)})
+			a.translation().RenderSideOrb(c, translationui.SideOrbOpts{
+				T: t, P: p, Secondary: tones.Secondary, Tertiary: tones.Tertiary, CardBorder: tones.CardBorder,
+				Tx: tx, BlockID: blk.ID, SessionID: blk.SessionID, EffEngine: a.effectivePaneEngine(blk, pv),
+				Pane: &pv.transUI, BottomOffset: max(float32(158), orbH+14),
+			})
 		}
 	})
 }

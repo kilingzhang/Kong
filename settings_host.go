@@ -276,13 +276,17 @@ func (h *settingsHost) RefreshRemoteDeviceIntegrationsAsync(serverID string, for
 	h.a.refreshRemoteDeviceIntegrationsAsync(serverID, force)
 }
 func (h *settingsHost) RenderTranslationSettingsMainCard(c *ui.Context, p kit.Palette, card ui.Color) {
-	h.a.renderTranslationSettingsMainCard(c, p, card)
+	h.a.translation().RenderSettingsMainCard(c, p, card)
 }
 func (h *settingsHost) RenderTranslationSettingsAdvancedCard(c *ui.Context, p kit.Palette, card ui.Color) {
-	h.a.renderTranslationSettingsAdvancedCard(c, p, card)
+	h.a.translation().RenderSettingsAdvancedCard(c, p, card)
 }
 func (h *settingsHost) EnsureTranslationSettingsDrafts(target string, prefsDoc *prefs.Preferences) {
-	h.a.ensureTranslationSettingsDrafts(target, prefsDoc)
+	var tp *prefs.TranslationPluginPreferences
+	if prefsDoc != nil {
+		tp = &prefsDoc.Translation
+	}
+	h.a.translation().EnsureSettingsDrafts(target, tp)
 }
 func (h *settingsHost) RenderMobileDevicesMainSection(c *ui.Context, p kit.Palette, card ui.Color, first bool) {
 	h.a.subsystems.simDevices.RenderMainSection(c, p, card, first)
@@ -294,7 +298,7 @@ func (h *settingsHost) RenderMobileDevicesSummaryRow(c *ui.Context, p kit.Palett
 	h.a.subsystems.simDevices.RenderSummaryRow(c, p)
 }
 func (h *settingsHost) RenderTranslationSummaryRow(c *ui.Context, p kit.Palette) {
-	h.a.renderTranslationSummaryRow(c, p)
+	h.a.translation().RenderSummaryRow(c, p)
 }
 
 func (h *settingsHost) SetLanguage(lang string)         { h.a.setLanguage(lang) }

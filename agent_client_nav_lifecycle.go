@@ -671,30 +671,10 @@ func (a *app) applyBoundAtomicTurnStart(sv *agentSessionView, pv *agentPaneView,
 				cleanMentions := agentchat.PruneMentions(req.Prompt, req.Mentions)
 				optItem = a.newOptimisticAgentUserItem(req.Prompt, strings.TrimSpace(req.Prompt), cleanAtts, cleanMedia, cleanSkills, cleanMentions)
 			}
-			if optItem.ExtensionOverlays != nil && optItem.ExtensionOverlays[translationPluginID] != nil {
-				ov := optItem.ExtensionOverlays[translationPluginID]
-				a.persistTranslationOverlayAsync(sessID, "", a.userOverlayContentHash(ov, req.Prompt), *ov)
-			} else {
-				a.attachAndPersistPendingUserOverlay(sessID, req.BlockID, req.Prompt, optItem)
-			}
 			optItem.TurnID = startedTurnID
 			sv.items = append(sv.items, optItem)
 			sv.indexRenderItem(optItem)
 			sv.contentSeq++
-		} else if uOv := a.consumePendingUserOverlay(sessID, req.BlockID, req.Prompt); uOv != nil {
-			boundID := ""
-			for _, it := range sv.items {
-				if it != nil && it.Kind == "user" && !it.optimistic && strings.TrimSpace(it.Text) == strings.TrimSpace(req.Prompt) {
-					if it.ExtensionOverlays == nil {
-						it.ExtensionOverlays = make(map[string]*agentproto.TurnItemOverlay, 1)
-					}
-					it.ExtensionOverlays[translationPluginID] = uOv.Clone()
-					boundID = it.ID
-					sv.contentSeq++
-					break
-				}
-			}
-			a.persistTranslationOverlayAsync(sessID, boundID, a.userOverlayContentHash(uOv, req.Prompt), *uOv)
 		}
 		if sv.activeTurnID == "" && !sv.isTurnSettled(startedTurnID) && (sv.status == "" || sv.status == "running") {
 			sv.activeTurnID = startedTurnID

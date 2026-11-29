@@ -52,7 +52,7 @@ func (ctl *Controller) SystemDebugAdvancedSection(c *ui.Context, p kit.Palette, 
 	motion := *ctl.host.MotionPtr()
 
 	if isLocal {
-		ctl.host.RenderDeveloperSandboxSection(c, p, card)
+		ctl.renderDeveloperSandboxSection(c, p, card)
 	}
 	kit.SettingsHeading(c, p, tx.SystemDebugAdvancedHeading(), !isLocal)
 	kit.SettingsCard(c, card, func() {

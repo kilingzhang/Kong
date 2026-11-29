@@ -5,7 +5,8 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/agentproto"
 	outboxui "kong/internal/ui/chat/outbox"
-	devicesui "kong/internal/ui/devices"
+	translationui "kong/internal/ui/chat/translation"
+	devicesui "kong/internal/ui/devices" 
 	"kong/internal/ui/kit"
 	"kong/locales"
 	"math"
@@ -941,7 +942,13 @@ func (a *app) renderChatPaneViewportOverlays(c *ui.Context, timelineWrap ui.Elem
 		}
 		a.renderCitationToolbar(c, timelineWrap, citationToolbarArgs{t: t, p: p, tones: tones, tx: tx, blk: blk, pv: pv})
 		if a.viewport.DockedComposer {
-			a.renderTranslationSideOrb(c, translationSideOrbArgs{t: t, p: p, tones: tones, tx: tx, blk: blk, pv: pv, effEngine: a.effectivePaneEngine(blk, pv), bottomOffset: a.mobileFloatingBottomInset()})
+			if blk != nil && pv != nil {
+				a.translation().RenderSideOrb(c, translationui.SideOrbOpts{
+					T: t, P: p, Secondary: tones.Secondary, Tertiary: tones.Tertiary, CardBorder: tones.CardBorder,
+					Tx: tx, BlockID: blk.ID, SessionID: blk.SessionID, EffEngine: a.effectivePaneEngine(blk, pv),
+					Pane: &pv.transUI, BottomOffset: a.mobileFloatingBottomInset(),
+				})
+			}
 		}
 	}
 }

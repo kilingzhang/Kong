@@ -4,7 +4,8 @@ import (
 	"fmt"
 	"kong/internal/agentproto"
 	"kong/internal/citation"
-	"kong/internal/ui/kit"
+	translationui "kong/internal/ui/chat/translation"
+	"kong/internal/ui/kit" 
 	"net/url"
 	"path/filepath"
 	"reflect"
@@ -492,7 +493,7 @@ func agentUserItemMatchesOptimisticText(optText, serverText string, overlays map
 		return true
 	}
 	if overlays != nil {
-		if ov := overlays[translationPluginID]; ov != nil && ov.Kind == "user_translation" {
+		if ov := overlays[translationui.PluginID]; ov != nil && ov.Kind == "user_translation" {
 			origClean := strings.TrimSpace(agentUserMessageText(ov.OriginalText, sess))
 			origRaw := strings.TrimSpace(ov.OriginalText)
 			if (origClean != "" && optTrim == origClean) || (origRaw != "" && optTrim == origRaw) {
@@ -522,10 +523,10 @@ func (a *app) applyAgentUserEventItem(sv *agentSessionView, ev agentproto.Sessio
 	var itemOverlays map[string]*agentproto.TurnItemOverlay
 	if ev.Item != nil {
 		itemOverlays = ev.Item.ExtensionOverlays
-		if ov := itemOverlays[translationPluginID]; ov != nil && ov.Kind == "user_translation" {
+		if ov := itemOverlays[translationui.PluginID]; ov != nil && ov.Kind == "user_translation" {
 			origCopy := *ov
 			origCopy.OriginalText = agentUserMessageText(origCopy.OriginalText, sess)
-			a.recordPendingUserTranslation(ev.SessionID, "", ev.Text, &origCopy, "")
+			a.translation().RecordPendingUser(ev.SessionID, "", ev.Text, &origCopy, "")
 		}
 	}
 	if ev.ItemID != "" {
@@ -588,13 +589,13 @@ func (a *app) applyAgentUserEventItem(sv *agentSessionView, ev agentproto.Sessio
 		}
 		copyTurnItemMeta(it, ev.Item)
 		if sameTurnRootUser && !textMatched && !goalFlagMatch && itTrim != "" && evTrim != "" &&
-			(it.ExtensionOverlays == nil || it.ExtensionOverlays[translationPluginID] == nil) &&
+			(it.ExtensionOverlays == nil || it.ExtensionOverlays[translationui.PluginID] == nil) &&
 			a.prefs.Translation.Enabled {
 			if it.ExtensionOverlays == nil {
 				it.ExtensionOverlays = make(map[string]*agentproto.TurnItemOverlay, 1)
 			}
-			it.ExtensionOverlays[translationPluginID] = &agentproto.TurnItemOverlay{
-				PluginID:     translationPluginID,
+			it.ExtensionOverlays[translationui.PluginID] = &agentproto.TurnItemOverlay{
+				PluginID:     translationui.PluginID,
 				Kind:         "user_translation",
 				Status:       "ready",
 				OriginalText: prevOptText,

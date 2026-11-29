@@ -1,0 +1,671 @@
+package translation
+
+import (
+	"strconv"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+	"kong/internal/agentproto"
+	"kong/internal/client/prefs"
+	"kong/internal/kongproto"
+	"kong/internal/translate"
+	"kong/internal/ui/kit"
+	"kong/locales"
+)
+
+// EngineDisplayLabel returns the human-readable engine label for translation UI.
+func EngineDisplayLabel(engine string) string {
+	switch agentproto.NormalizeEngine(engine) {
+	case agentproto.EngineClaude:
+		return "Claude"
+	case agentproto.EngineCodex:
+		return "Codex"
+	case agentproto.EngineAntigravity:
+		return "Antigravity"
+	case agentproto.EngineOpenCode:
+		return "OpenCode"
+	case agentproto.EnginePi:
+		return "Pi"
+	case agentproto.EngineGrok:
+		return "Grok"
+	case agentproto.EngineKimi:
+		return "Kimi"
+	case agentproto.EngineCursor:
+		return "Cursor"
+	default:
+		return engine
+	}
+}
+
+// ReadingModeLabel returns the localized label for mode.
+func ReadingModeLabel(tx locales.Messages, mode string) string {
+	switch mode {
+	case prefs.TranslationModeChinese:
+		return tx.ExtTransModeChinese()
+	case prefs.TranslationModeEnglish:
+		return tx.ExtTransModeEnglish()
+	default:
+		return tx.ExtTransModeBilingual()
+	}
+}
+
+// RenderSummaryRow renders a single compact row for Phrase Translate in Plugins & Tools.
+func (c *Controller) RenderSummaryRow(ctx *ui.Context, p kit.Palette) {
+	tx := c.host.Tx(ctx)
+	target := c.host.EffectiveSettingsTarget()
+	tp := c.host.Prefs()
+	isLocal := target == localServerID
+	c.EnsureSettingsDrafts(target, tp)
+
+	c.Mu.Lock()
+	modelsLen := len(c.TestProbe.Models)
+	c.Mu.Unlock()
+
+	ui.Row(ctx.Key("ext-bundle-card-translation")).FillWidth().MinHeight(kit.Metrics(false).SettingsRowHeight).Padding(9, 0).Gap(16).AlignItems(ui.Center).Children(func() {
+		ui.Column(ctx).Grow(1).MinWidth(0).Gap(2).Children(func() {
+			ui.Row(ctx).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
+				ui.Text(ctx, tx.ExtTransName()).FontSize(13).TextColor(p.Text).SingleLine()
+				kit.SettingsTagBadge(ctx, p, tx.ExtTransBuiltinBadge())
+			})
+			ui.Text(ctx, tx.ExtTransSummary()).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…")
+		})
+		ui.Row(ctx).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
+			enabledVal := tp.Enabled
+			sw := kit.SettingsSwitchKeyed(ctx.Key("ext-enable-sw-translation"), &enabledVal).Label(tx.ExtPluginEnable())
+			sw.OnChange(func() {
+				tp.Enabled = enabledVal
+				tp.Normalize()
+				c.host.PreferencesChanged()
+				if isLocal && enabledVal && modelsLen == 0 && c.host.RuntimeReady() {
+					c.RefreshModelsAsync()
+				}
+				c.host.InvalidateAllWindows()
+			})
+			cfgBtn := kit.SettingsButton(ctx, "ext-config-btn-translation", p, tx.ToolsConfigureAction())
+			cfgBtn.OnClick(func() {
+				c.host.NavigateSubpage("plugin_translation")
+			})
+		})
+	})
+}
+
+type settingsCardState struct {
+	target        string
+	nodeTrans     kongproto.NodeTranslationServiceConfig
+	hasKey        bool
+	keyErr        string
+	models        []string
+	modelsLoading bool
+	modelsErr     string
+	autoModel     string
+	nodeOnline    bool
+}
+
+// RenderSettingsMainCard renders the primary connection & model controls for Phrase Translate.
+func (c *Controller) RenderSettingsMainCard(ctx *ui.Context, p kit.Palette, _ ui.Color) {
+	tx := c.host.Tx(ctx)
+	t := ctx.Theme()
+	target := c.host.EffectiveSettingsTarget()
+	tp := c.host.Prefs()
+	nc, _ := c.host.NodeConfigFor(target)
+	nodeTrans := nc.Translation
+	c.EnsureSettingsDrafts(target, tp)
+
+	c.Mu.Lock()
+	st := settingsCardState{
+		target:        target,
+		nodeTrans:     nodeTrans,
+		hasKey:        c.HasAPIKey || nodeTrans.HasAPIKey,
+		keyErr:        c.APIKeyErr,
+		models:        append([]string(nil), c.TestProbe.Models...),
+		modelsLoading: c.TestProbe.ModelsLoading,
+		modelsErr:     c.TestProbe.ModelsErr,
+		autoModel:     c.AutoResolvedModel,
+		nodeOnline:    c.host.HasControlBackendFor(target),
+	}
+	testBusy := c.TestProbe.TestBusy
+	testOK := c.TestProbe.TestOK
+	testMsg := c.TestProbe.TestMsg
+	c.Mu.Unlock()
+
+	ui.Column(ctx.Key("ext-bundle-card-translation")).FillWidth().Padding(12, 16).Gap(10).Children(func() {
+		c.renderMainCardHeader(ctx, p, t, tx, tp, st)
+		if !tp.Enabled {
+			return
+		}
+		ui.Box(ctx).FillWidth().Height(0.5).Background(t.Text.Alpha(.08))
+		c.renderNodeBackendSection(ctx, p, tx, st, testOK)
+		c.renderMainCardTestRow(ctx, p, tx, st, testBusy, testOK, testMsg)
+	})
+}
+
+func (c *Controller) renderMainCardHeader(ctx *ui.Context, p kit.Palette, t *ui.Theme, tx locales.Messages, tp *prefs.TranslationPluginPreferences, st settingsCardState) {
+	ui.Row(ctx.Key("ext-bundle-hdr-translation")).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+		ui.Column(ctx).Grow(1).MinWidth(0).Gap(3).Children(func() {
+			ui.Row(ctx).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+				ui.Text(ctx, tx.ExtTransName()).FontSize(13.5).FontWeight(600).TextColor(p.Text).SingleLine()
+				ui.Box(ctx).Padding(2, 6).Radius(5).Background(p.SurfaceSubtle).Border(0.5, t.Text.Alpha(.10)).Children(func() {
+					ui.Text(ctx, tx.ExtTransBuiltinBadge()).FontSize(11).TextColor(p.Muted).SingleLine()
+				})
+			})
+			ui.Text(ctx, tx.ExtTransSummary()).FontSize(12).TextColor(p.Muted)
+		})
+		enabledVal := tp.Enabled
+		sw := kit.SettingsSwitchKeyed(ctx.Key("ext-enable-sw-translation"), &enabledVal).Label(tx.ExtPluginEnable())
+		sw.OnChange(func() {
+			tp.Enabled = enabledVal
+			tp.Normalize()
+			c.host.PreferencesChanged()
+			if enabledVal && len(st.models) == 0 && c.host.RuntimeReady() && st.nodeOnline {
+				c.RefreshModelsAsync()
+			}
+			c.host.InvalidateAllWindows()
+		})
+	})
+}
+
+func (c *Controller) renderNodeBackendSection(ctx *ui.Context, p kit.Palette, tx locales.Messages, st settingsCardState, testOK bool) {
+	nodeTrans := st.nodeTrans
+	ui.Row(ctx.Key("ext-trans-node-hdr")).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Text(ctx, tx.ExtTransNodeBackendHeadingFmt(c.host.SettingsTargetLabel(tx, st.target))).FontSize(12.5).FontWeight(600).TextColor(p.Text).Grow(1).MinWidth(0)
+		if strings.TrimSpace(nodeTrans.BaseURL) != "" && (testOK || st.hasKey) {
+			ui.Box(ctx).Padding(1, 6).Radius(5).Background(p.Success.Alpha(.14)).Shrink(0).Children(func() {
+				ui.Text(ctx, tx.ExtTransNodeReadyBadge()).FontSize(10.5).FontWeight(500).TextColor(p.Success).SingleLine()
+			})
+		}
+	})
+
+	ui.Row(ctx.Key("ext-trans-baseurl-row")).FillWidth().MinHeight(34).Gap(12).AlignItems(ui.Center).Justify(ui.SpaceBetween).Wrap().Children(func() {
+		ui.Column(ctx).Grow(1).MinWidth(180).Gap(2).Children(func() {
+			ui.Text(ctx, tx.ExtTransBaseURLLabel()).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine()
+			ui.Text(ctx, tx.ExtTransBaseURLDesc()).FontSize(11.5).TextColor(p.Muted)
+		})
+		urlField := kit.SettingsTextField(ctx, "ext-trans-baseurl-in", &c.BaseURLDraft, tx.ExtTransBaseURLLabel(), translate.DefaultBaseURL, 260)
+		urlField.OnChange(func() {
+			next := strings.TrimSpace(c.BaseURLDraft)
+			if next == "" {
+				next = translate.DefaultBaseURL
+			}
+			if next != nodeTrans.BaseURL {
+				c.Mu.Lock()
+				c.AutoResolvedBase = ""
+				c.AutoResolvedModel = ""
+				c.TestProbe.Models = nil
+				c.TestProbe.ModelsErr = ""
+				c.Mu.Unlock()
+				c.CommitNodeConfig(st.target, func(nt *kongproto.NodeTranslationServiceConfig) {
+					nt.BaseURL = next
+					nt.Enabled = true
+				})
+			}
+		})
+	})
+
+	c.renderSettingsModelRow(ctx, p, tx, st)
+	c.renderSettingsAPIKeyRow(ctx, p, tx, st)
+
+	ui.Row(ctx.Key("ext-trans-allow-borrow-row")).FillWidth().MinHeight(34).Gap(12).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+		ui.Column(ctx).Grow(1).MinWidth(0).Gap(2).Children(func() {
+			ui.Text(ctx, tx.ExtTransAllowMeshBorrowLabel()).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine()
+			ui.Text(ctx, tx.ExtTransAllowMeshBorrowDesc()).FontSize(11.5).TextColor(p.Muted)
+		})
+		borrowVal := nodeTrans.AllowMeshBorrow
+		sw := kit.SettingsSwitchKeyed(ctx.Key("ext-trans-allow-borrow-sw"), &borrowVal).Label(tx.ExtTransAllowMeshBorrowLabel())
+		sw.OnChange(func() {
+			c.CommitNodeConfig(st.target, func(nt *kongproto.NodeTranslationServiceConfig) {
+				nt.AllowMeshBorrow = borrowVal
+			})
+			c.host.InvalidateAllWindows()
+		})
+	})
+}
+
+func (c *Controller) renderMainCardTestRow(ctx *ui.Context, p kit.Palette, tx locales.Messages, st settingsCardState, testBusy, testOK bool, testMsg string) {
+	ui.Row(ctx.Key("ext-trans-actions")).FillWidth().Padding(4, 0, 0, 0).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+		testLabel := tx.ExtTransTestConnection()
+		if testBusy {
+			testLabel = tx.ExtTransTesting()
+		}
+		testBtn := kit.SettingsButton(ctx, "ext-trans-test-btn", p, testLabel).Disabled(testBusy || !st.nodeOnline)
+		testBtn.OnClick(func() {
+			c.TestConnectionAsync()
+		})
+		if testMsg != "" && !testBusy {
+			if testOK {
+				ui.Text(ctx, tx.ExtTransTestOKFmt(testMsg)).FontSize(11.5).TextColor(p.Accent).SingleLine()
+			} else {
+				ui.Text(ctx, testMsg).FontSize(11.5).TextColor(p.Danger).Selectable()
+			}
+		}
+	})
+}
+
+func (c *Controller) renderSettingsModelRow(ctx *ui.Context, p kit.Palette, tx locales.Messages, st settingsCardState) {
+	ui.Column(ctx.Key("ext-trans-model-sec")).FillWidth().Gap(6).Children(func() {
+		ui.Row(ctx).FillWidth().MinHeight(34).Gap(12).AlignItems(ui.Center).Justify(ui.SpaceBetween).Wrap().Children(func() {
+			ui.Column(ctx).Grow(1).MinWidth(180).Gap(2).Children(func() {
+				ui.Text(ctx, tx.ExtTransModelLabel()).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine()
+				ui.Text(ctx, tx.ExtTransModelDesc()).FontSize(11.5).TextColor(p.Muted)
+			})
+			ui.Row(ctx).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+				autoLabel := tx.ExtTransModelAutoOption()
+				if st.autoModel != "" {
+					autoLabel = tx.ExtTransModelAutoResolvedFmt(st.autoModel)
+				}
+				opts := []kit.SelectOption{{Value: "", Label: autoLabel}}
+				curModel := st.nodeTrans.Model
+				inList := curModel == ""
+				for _, m := range st.models {
+					opts = append(opts, kit.SelectOption{Value: m, Label: m})
+					if m == curModel {
+						inList = true
+					}
+				}
+				if !inList && curModel != "" {
+					opts = append(opts, kit.SelectOption{Value: curModel, Label: curModel})
+				}
+				selVal := curModel
+				sel := kit.SettingsSelect(ctx.Key("ext-trans-model-sel"), &selVal, opts)
+				sel.OnChange(func() {
+					chosen := strings.TrimSpace(selVal)
+					c.ModelDraft = chosen
+					c.CommitNodeConfig(st.target, func(nt *kongproto.NodeTranslationServiceConfig) {
+						nt.Model = chosen
+						nt.Enabled = true
+					})
+					c.host.InvalidateAllWindows()
+				})
+
+				refBtn := kit.SettingsButton(ctx, "ext-trans-model-refresh", p, tx.ExtTransModelRefresh()).Disabled(st.modelsLoading || !st.nodeOnline)
+				refBtn.OnClick(func() {
+					c.RefreshModelsAsync()
+				})
+			})
+		})
+		if st.modelsErr != "" {
+			ui.Text(ctx, st.modelsErr).FontSize(11.5).TextColor(p.Danger).Selectable()
+		}
+	})
+}
+
+func (c *Controller) renderSettingsAPIKeyRow(ctx *ui.Context, p kit.Palette, tx locales.Messages, st settingsCardState) {
+	ui.Column(ctx.Key("ext-trans-apikey-sec")).FillWidth().Gap(6).Children(func() {
+		ui.Row(ctx).FillWidth().MinHeight(34).Gap(12).AlignItems(ui.Center).Justify(ui.SpaceBetween).Wrap().Children(func() {
+			ui.Column(ctx).Grow(1).MinWidth(160).Gap(2).Children(func() {
+				ui.Row(ctx).FillWidth().MinWidth(0).Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
+					ui.Text(ctx, tx.ExtTransAPIKeyLabel()).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine()
+					if st.hasKey {
+						ui.Box(ctx).Padding(1, 6).Radius(5).Background(p.Accent.Alpha(.12)).Shrink(0).Children(func() {
+							ui.Text(ctx, tx.ExtTransAPIKeySaved()).FontSize(10.5).FontWeight(500).TextColor(p.Accent).SingleLine()
+						})
+					}
+				})
+				ui.Text(ctx, tx.ExtTransAPIKeyDesc()).FontSize(11.5).TextColor(p.Muted)
+			})
+			ui.Row(ctx).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
+				placeholder := "sk-..."
+				if st.hasKey {
+					placeholder = "••••••••"
+				}
+				_ = kit.SettingsTextField(ctx, "ext-trans-apikey-in", &c.APIKeyDraft, tx.ExtTransAPIKeyLabel(), placeholder, 180).Password()
+				saveBtn := kit.SettingsButton(ctx, "ext-trans-apikey-save", p, tx.ExtTransAPIKeySave()).Disabled(strings.TrimSpace(c.APIKeyDraft) == "" || !st.nodeOnline)
+				saveBtn.OnClick(func() {
+					c.SaveAPIKeyAsync(c.APIKeyDraft)
+				})
+				if st.hasKey {
+					clrBtn := kit.SettingsButton(ctx, "ext-trans-apikey-clear", p, tx.ExtTransAPIKeyClear()).Disabled(!st.nodeOnline)
+					clrBtn.OnClick(func() {
+						c.SaveAPIKeyAsync("")
+					})
+				}
+			})
+		})
+		if st.keyErr != "" {
+			ui.Text(ctx, st.keyErr).FontSize(11.5).TextColor(p.Danger).Selectable()
+		}
+	})
+}
+
+// RenderSettingsAdvancedCard renders reading mode, learning mode, agent filters, and cache stats.
+func (c *Controller) RenderSettingsAdvancedCard(ctx *ui.Context, p kit.Palette, _ ui.Color) {
+	tx := c.host.Tx(ctx)
+	t := ctx.Theme()
+	target := c.host.EffectiveSettingsTarget()
+	tp := c.host.Prefs()
+	nodeOnline := c.host.HasControlBackendFor(target)
+	c.Mu.Lock()
+	cacheState := c.CacheState
+	shouldLoadCache := c.host.RuntimeReady() && nodeOnline &&
+		(cacheState.TargetID != target || (!cacheState.Loaded && !cacheState.Loading && cacheState.Err == ""))
+	c.Mu.Unlock()
+	if shouldLoadCache {
+		c.RefreshCacheStatsAsync()
+	}
+
+	ui.Column(ctx.Key("ext-adv-card-translation")).FillWidth().Padding(10, 0).Gap(10).Children(func() {
+		ui.Text(ctx, tx.ExtTransName()).FontSize(12.5).FontWeight(600).TextColor(p.Text).SingleLine()
+
+		ui.Row(ctx.Key("ext-trans-agents-row")).FillWidth().MinHeight(34).Gap(12).AlignItems(ui.Center).Justify(ui.SpaceBetween).Wrap().Children(func() {
+			ui.Column(ctx).Grow(1).MinWidth(180).Gap(2).Children(func() {
+				ui.Text(ctx, tx.ExtTransAgentsLabel()).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine()
+				ui.Text(ctx, tx.ExtTransAgentsDesc()).FontSize(11.5).TextColor(p.Muted)
+			})
+			c.RenderAgentsMultiSelect(ctx, t, p, tx, tp)
+		})
+
+		ui.Row(ctx.Key("ext-trans-mode-row")).FillWidth().MinHeight(34).Gap(12).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+			ui.Column(ctx).Grow(1).MinWidth(0).Gap(2).Children(func() {
+				ui.Text(ctx, tx.ExtTransReadingModeLabel()).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine()
+				ui.Text(ctx, tx.ExtTransReadingModeDesc()).FontSize(11.5).TextColor(p.Muted)
+			})
+			modeSel := tp.ReadingMode
+			sel := kit.SettingsSelect(ctx.Key("ext-trans-mode-sel"), &modeSel, []kit.SelectOption{
+				{Value: prefs.TranslationModeBilingual, Label: tx.ExtTransModeBilingual()},
+				{Value: prefs.TranslationModeChinese, Label: tx.ExtTransModeChinese()},
+				{Value: prefs.TranslationModeEnglish, Label: tx.ExtTransModeEnglish()},
+			})
+			sel.OnChange(func() {
+				tp.ReadingMode = modeSel
+				tp.Normalize()
+				c.host.PreferencesChanged()
+				c.host.InvalidateAllWindows()
+			})
+		})
+
+		ui.Row(ctx.Key("ext-trans-learn-row")).FillWidth().MinHeight(34).Gap(12).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+			ui.Column(ctx).Grow(1).MinWidth(0).Gap(2).Children(func() {
+				ui.Text(ctx, tx.ExtTransLearningLabel()).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine()
+				ui.Text(ctx, tx.ExtTransLearningDesc()).FontSize(11.5).TextColor(p.Muted)
+			})
+			learnVal := tp.LearningEnabled
+			sw := kit.SettingsSwitchKeyed(ctx.Key("ext-trans-learn-sw"), &learnVal).Label(tx.ExtTransLearningLabel())
+			sw.OnChange(func() {
+				tp.LearningEnabled = learnVal
+				c.host.PreferencesChanged()
+				c.host.InvalidateAllWindows()
+			})
+		})
+
+		c.renderCacheSection(ctx, p, tx, cacheState, nodeOnline)
+	})
+}
+
+func (c *Controller) renderCacheSection(ctx *ui.Context, p kit.Palette, tx locales.Messages, cacheState CacheUIState, nodeOnline bool) {
+	ui.Column(ctx.Key("ext-trans-cache-sec")).FillWidth().Gap(6).Children(func() {
+		ui.Row(ctx.Key("ext-trans-cache-row")).FillWidth().MinHeight(34).Gap(12).AlignItems(ui.Center).Justify(ui.SpaceBetween).Wrap().Children(func() {
+			ui.Column(ctx).Grow(1).MinWidth(180).Gap(2).Children(func() {
+				ui.Text(ctx, tx.ExtTransCacheLabel()).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine()
+				ui.Text(ctx, tx.ExtTransCacheDesc()).FontSize(11.5).TextColor(p.Muted)
+			})
+			ui.Row(ctx).Gap(8).AlignItems(ui.Center).Children(func() {
+				if cacheState.Loaded {
+					statusLbl := tx.ExtTransCacheEmpty()
+					if cacheState.Entries > 0 {
+						statusLbl = tx.ExtTransCacheCountFmt(strconv.FormatInt(cacheState.Entries, 10))
+					}
+					ui.Text(ctx, statusLbl).FontSize(11.5).TextColor(p.Muted).SingleLine()
+				}
+				clearLbl := tx.ExtTransCacheClear()
+				if cacheState.Clearing {
+					clearLbl = tx.ExtTransCacheClearing()
+				}
+				clrBtn := kit.SettingsButton(ctx, "ext-trans-cache-clear-btn", p, clearLbl).
+					Disabled(cacheState.Clearing || !nodeOnline || (cacheState.Loaded && cacheState.Entries == 0))
+				clrBtn.OnClick(func() {
+					c.ClearCacheAsync()
+				})
+			})
+		})
+		if cacheState.Err != "" {
+			ui.Text(ctx, cacheState.Err).FontSize(11.5).TextColor(p.Danger).Selectable()
+		}
+	})
+}
+
+func agentsSummaryLabel(tx locales.Messages, tp *prefs.TranslationPluginPreferences) (string, int) {
+	enabledNames := make([]string, 0, len(AgentEngines))
+	for _, eng := range AgentEngines {
+		if agentActiveInPrefs(tp, eng) {
+			enabledNames = append(enabledNames, EngineDisplayLabel(eng))
+		}
+	}
+	n := len(enabledNames)
+	switch {
+	case n == 0:
+		return tx.ExtTransAgentsNone(), 0
+	case n == len(AgentEngines):
+		return tx.ExtTransAgentsAllFmt(strconv.Itoa(n)), n
+	case n <= 2:
+		return strings.Join(enabledNames, ", "), n
+	default:
+		return tx.ExtTransAgentsCountFmt(strconv.Itoa(n)), n
+	}
+}
+
+// RenderAgentsMultiSelect renders the agent-filter multi-select button and popup/sheet.
+func (c *Controller) RenderAgentsMultiSelect(ctx *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, tp *prefs.TranslationPluginPreferences) {
+	_, _, _, _, selectedColor, _, segmentColor, popupColor := kit.SettingsSurfacesFor(t)
+	summary, enabledCount := agentsSummaryLabel(tx, tp)
+
+	ctrlH := kit.WorkspaceControlSize(ctx, 26)
+	radius := float32(7)
+	fontSize := float32(12.5)
+	if kit.UsesTouchControls(ctx) {
+		ctrlH = max(ctrlH, 40)
+		radius = 9
+		fontSize = 13.5
+	}
+
+	trigger := ui.ButtonBase(ctx.Key("ext-trans-agents-sel")).
+		Role(ui.RolePopUpButton).Label(summary).Tooltip(tx.ExtTransAgentsLabel()).
+		Height(ctrlH).Padding(0, 8, 0, 11).Gap(8).Radius(radius).
+		Justify(ui.SpaceBetween).AlignItems(ui.Center).MinWidth(156)
+	fill := kit.SettingsButtonFill(t, segmentColor, kit.TouchHover(ctx, trigger), trigger.Pressed())
+	trigger.Background(fill).Border(1, t.Text.Alpha(.12))
+	kit.ApplyTouchPressScale(ctx, trigger, 0.97, ctx.Preferences().ReduceMotion)
+	trigger.Children(func() {
+		ui.Text(ctx, summary).FontSize(fontSize).SingleLine().Ellipsis("…").TextColor(t.Text).Shrink(1)
+		ui.Box(ctx).Size(18, 18).Radius(5).Shrink(0).Center().Background(t.Text.Alpha(.06)).Children(func() {
+			kit.ChevronUpDown.StandardView(ctx, t.TextMuted)
+		})
+	})
+	trigger.OnClick(func() {
+		kit.PlayTouchHapticSelection(ctx)
+		c.AgentsMenuOpen = !c.AgentsMenuOpen
+		c.host.InvalidateAllWindows()
+	})
+
+	renderItems := func(touch bool) {
+		c.renderAgentsMultiSelectItems(ctx, agentsMultiSelectItemsOpts{
+			t:             t,
+			p:             p,
+			tx:            tx,
+			tp:            tp,
+			selectedColor: selectedColor,
+			enabledCount:  enabledCount,
+			touch:         touch,
+		})
+	}
+
+	if kit.IsPhoneWorkspace(ctx) {
+		kit.PhonePopoverOrSheet(ctx, trigger, kit.PhonePopoverSheetOpts{Key: "ext-trans-agents-sheet", Open: &c.AgentsMenuOpen, Title: tx.ExtTransAgentsLabel(), SheetBg: popupColor, BorderCol: t.Text.Alpha(.14)}, func(_ ui.Element, _ bool) {
+			ui.Scroll(ctx.Key("ext-trans-agents-sheet-scroll")).FillWidth().Grow(1).MinHeight(0).Children(func() {
+				ui.Column(ctx).FillWidth().Padding(4, 0, 10, 0).Gap(2).Children(func() {
+					renderItems(true)
+				})
+			})
+		})
+		return
+	}
+
+	if !c.AgentsMenuOpen {
+		return
+	}
+
+	ui.Overlay(ctx, func() {
+		panel := ui.Column(ctx.Key("ext-trans-agents-popover")).
+			Role(ui.RolePopup).Label(tx.ExtTransAgentsLabel()).
+			MinWidth(210).Padding(4).Radius(9).Gap(1).
+			Background(popupColor).Border(1, t.Text.Alpha(.12)).
+			Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, .22)).
+			AttachTo(trigger, ui.AnchorBottomEnd, ui.AnchorTopEnd).Margin(4, 0, 0, 0).AttachEdgeMargin(8)
+		kit.ApplyAttachedPopoverMotion(ctx, panel)
+		panel.Children(func() {
+			renderItems(false)
+		})
+		if panel.OverlayShortcut(0, ui.KeyEscape) || (panel.PressedOutside() && !trigger.Hovered() && !trigger.Pressed()) {
+			c.AgentsMenuOpen = false
+			c.host.InvalidateAllWindows()
+		}
+	})
+}
+
+type agentsMultiSelectItemsOpts struct {
+	t             *ui.Theme
+	p             kit.Palette
+	tx            locales.Messages
+	tp            *prefs.TranslationPluginPreferences
+	selectedColor ui.Color
+	enabledCount  int
+	touch         bool
+}
+
+func (c *Controller) renderAgentsMultiSelectItems(ctx *ui.Context, o agentsMultiSelectItemsOpts) {
+	t, p, tx, tp, selectedColor, enabledCount, touch := o.t, o.p, o.tx, o.tp, o.selectedColor, o.enabledCount, o.touch
+	rowH, rowPadV, rowPadH, itemFont := kit.WorkspaceControlSize(ctx, 26), float32(0), float32(8), float32(12.5)
+	if touch {
+		rowH, rowPadV, rowPadH, itemFont = 44, 6, 12, 14
+	}
+	for _, eng := range AgentEngines {
+		engineID := eng
+		active := agentActiveInPrefs(tp, engineID)
+		label := EngineDisplayLabel(engineID)
+		row := ui.ButtonBase(ctx.Key("ext-trans-agent-"+engineID)).
+			FillWidth().MinHeight(rowH).Padding(rowPadV, rowPadH).Gap(8).Radius(6).
+			AlignItems(ui.Center).Justify(ui.Start).Label(label)
+		switch {
+		case row.Pressed():
+			row.Background(t.Text.Alpha(.10))
+		case kit.TouchHover(ctx, row):
+			row.Background(selectedColor)
+		}
+		row.Children(func() {
+			box := ui.Box(ctx).Size(15, 15).Radius(4).Shrink(0).Center()
+			if active {
+				box.Background(p.Accent).Border(0.5, p.Accent)
+				box.Children(func() { kit.CheckIcon.StandardView(ctx, ui.RGB(255, 255, 255)) })
+			} else {
+				box.Background(t.Text.Alpha(.04)).Border(1, t.Text.Alpha(.24))
+			}
+			txt := ui.Text(ctx, label).FontSize(itemFont).SingleLine().Ellipsis("…").Grow(1).MinWidth(0).TextColor(t.Text)
+			if active {
+				txt.FontWeight(500)
+			}
+		})
+		row.OnClick(func() {
+			kit.PlayTouchHapticSelection(ctx)
+			c.SetAgentOverride(engineID, !active)
+		})
+	}
+	ui.Box(ctx).FillWidth().Height(0.5).Margin(3, 4).Background(t.Text.Alpha(.10))
+	ui.Row(ctx.Key("ext-trans-agents-bulk")).FillWidth().Gap(4).Padding(2, 4, 2, 4).Children(func() {
+		allDisabled := enabledCount == len(AgentEngines)
+		selAll := ui.ButtonBase(ctx.Key("ext-trans-agents-all")).
+			Grow(1).Height(kit.WorkspaceControlSize(ctx, 24)).Radius(6).Center().
+			Label(tx.ExtTransAgentsSelectAll()).Disabled(allDisabled)
+		if !allDisabled {
+			if selAll.Pressed() {
+				selAll.Background(t.Text.Alpha(.10))
+			} else if kit.TouchHover(ctx, selAll) {
+				selAll.Background(selectedColor)
+			}
+		}
+		selAll.Children(func() {
+			col := p.Accent
+			if allDisabled {
+				col = p.Muted.Alpha(.55)
+			}
+			ui.Text(ctx, tx.ExtTransAgentsSelectAll()).FontSize(11.5).FontWeight(500).TextColor(col).SingleLine()
+		})
+		selAll.OnClick(func() { c.SetAllAgentOverrides(true) })
+
+		noneDisabled := enabledCount == 0
+		clrAll := ui.ButtonBase(ctx.Key("ext-trans-agents-clear")).
+			Grow(1).Height(kit.WorkspaceControlSize(ctx, 24)).Radius(6).Center().
+			Label(tx.ExtTransAgentsClearAll()).Disabled(noneDisabled)
+		if !noneDisabled {
+			if clrAll.Pressed() {
+				clrAll.Background(t.Text.Alpha(.10))
+			} else if kit.TouchHover(ctx, clrAll) {
+				clrAll.Background(selectedColor)
+			}
+		}
+		clrAll.Children(func() {
+			col := p.Muted
+			if noneDisabled {
+				col = p.Muted.Alpha(.45)
+			}
+			ui.Text(ctx, tx.ExtTransAgentsClearAll()).FontSize(11.5).FontWeight(500).TextColor(col).SingleLine()
+		})
+		clrAll.OnClick(func() { c.SetAllAgentOverrides(false) })
+	})
+}
+
+// ComposerErrorBarOpts configures RenderComposerErrorBar.
+type ComposerErrorBarOpts struct {
+	Palette    kit.Palette
+	Secondary  ui.Color
+	CardBorder ui.Color
+	Tx         locales.Messages
+	BlockID    string
+	SessionID  string
+	Draft      string
+	Pane       *PaneState
+}
+
+// RenderComposerErrorBar renders the fail-closed inline banner above the composer when send translation fails.
+func (c *Controller) RenderComposerErrorBar(ctx *ui.Context, opts ComposerErrorBarOpts) {
+	p, secondary, cardBorder, tx := opts.Palette, opts.Secondary, opts.CardBorder, opts.Tx
+	blockID, sessionID, draft, ps := opts.BlockID, opts.SessionID, opts.Draft, opts.Pane
+	if c == nil || c.host == nil || ps == nil || ps.Err == "" {
+		return
+	}
+	tp := c.host.Prefs()
+	if tp == nil || !tp.Enabled {
+		return
+	}
+	if sessionID != "" && c.host.IsSubagentOrSwarmSession(sessionID) {
+		return
+	}
+	ui.Row(ctx.Key("trans-input-err-"+blockID)).FillWidth().Padding(7, 10).Radius(8).
+		Background(p.Danger.Alpha(0.10)).Border(0.5, p.Danger.Alpha(0.30)).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+		ui.Text(ctx, tx.ChatTransInputFailedFmt(ps.Err)).FontSize(11.5).TextColor(p.Danger).Grow(1).MinWidth(140).Selectable()
+		retryBtn := ui.ButtonBase(ctx.Key("trans-input-retry-"+blockID)).Height(24).Padding(0, 9).Radius(6).Center().
+			Background(p.SurfaceRaised).Border(0.5, p.Danger.Alpha(0.35)).Label(tx.ChatTransRetry())
+		retryBtn.Children(func() {
+			ui.Text(ctx, tx.ChatTransRetry()).FontSize(11).FontWeight(500).TextColor(p.Text).SingleLine()
+		})
+		retryBtn.OnClick(func() {
+			d := draft
+			if strings.TrimSpace(d) == "" {
+				d = ps.FailedDraft
+			}
+			c.host.SubmitOrSteer(blockID, d, ps.FailedSteer, false)
+		})
+
+		skipBtn := ui.ButtonBase(ctx.Key("trans-input-skip-"+blockID)).Height(24).Padding(0, 9).Radius(6).Center().
+			Background(p.SurfaceSubtle).Border(0.5, cardBorder).Label(tx.ChatTransSkipAndSend())
+		skipBtn.Children(func() {
+			ui.Text(ctx, tx.ChatTransSkipAndSend()).FontSize(11).TextColor(secondary).SingleLine()
+		})
+		skipBtn.OnClick(func() {
+			d := draft
+			if strings.TrimSpace(d) == "" {
+				d = ps.FailedDraft
+			}
+			ps.Err = ""
+			ps.FailedDraft = ""
+			c.host.SubmitOrSteer(blockID, d, ps.FailedSteer, true)
+		})
+	})
+}

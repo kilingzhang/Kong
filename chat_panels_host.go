@@ -14,6 +14,7 @@ import (
 	"kong/internal/kongrpc"
 	"kong/internal/ui/chat/gitpanel"
 	outboxui "kong/internal/ui/chat/outbox"
+	translationui "kong/internal/ui/chat/translation"
 	"kong/internal/ui/chat/wireinspector"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -562,22 +563,22 @@ func (h *outboxHost) DispatchEntry(entry outboxui.Entry, onResult func(error)) {
 			OnStart:         onResult,
 		})
 	}
-	if !entry.SkipTranslation && h.a.translationEnabledFor(entry.SessionID, entry.Engine) {
+	if !entry.SkipTranslation && h.a.translation().EnabledFor(entry.SessionID, entry.Engine) {
 		run := func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
-			res, err := h.a.runChatBeforeSendTranslation(ctx, chatBeforeSendInput{
+			res, err := h.a.translation().RunBeforeSend(ctx, translationui.BeforeSendInput{
 				ServerID:  entry.ServerID,
 				SessionID: entry.SessionID,
 				Engine:    entry.Engine,
 				Prompt:    entry.Prompt,
 			})
-			h.a.postTranslationUIUpdate(func() {
+			h.a.translation().PostUIUpdate(func() {
 				if err != nil {
 					onResult(err)
 					return
 				}
-				h.a.recordPendingUserTranslation(entry.SessionID, entry.BlockID, res.SentPrompt, res.UserOverlay, res.ExtraContext)
+				h.a.translation().RecordPendingUser(entry.SessionID, entry.BlockID, res.SentPrompt, res.UserOverlay, res.ExtraContext)
 				dispatchOutbox(res.SentPrompt)
 			})
 		}
@@ -591,9 +592,9 @@ func (h *outboxHost) DispatchEntry(entry outboxui.Entry, onResult func(error)) {
 	dispatchOutbox(entry.Prompt)
 }
 func (h *outboxHost) TranslationEnabledFor(sessionID, engine string) bool {
-	return h.a.translationEnabledFor(sessionID, engine)
+	return h.a.translation().EnabledFor(sessionID, engine)
 }
-func (h *outboxHost) IsTranslationError(err error) bool      { return isTranslationSendError(err) }
+func (h *outboxHost) IsTranslationError(err error) bool      { return translationui.IsSendError(err) }
 func (h *outboxHost) FormatError(err error) string           { return h.a.formatAppError(err) }
 func (h *outboxHost) ContentFontSize() float32               { return h.a.contentFontSize() }
 func (h *outboxHost) ProseLineHeight() float32               { return h.a.proseLineHeight() }

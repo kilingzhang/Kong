@@ -146,9 +146,9 @@ func (pv *agentPaneView) resetComposerTransientState() {
 	pv.triggerUI.pendingTextReplace = nil
 	pv.citations.citationSelection = nil
 	pv.mdLayout.chatSelectionText = ""
-	if pv.transUI.transSelectionPopup != nil {
-		pv.transUI.transSelectionPopup.cancelStream()
-		pv.transUI.transSelectionPopup = nil
+	if pv.transUI.SelectionPopup != nil {
+		pv.transUI.SelectionPopup.CancelStream()
+		pv.transUI.SelectionPopup = nil
 	}
 	pv.citations.citationComment = nil
 	pv.citations.citationPendingReveal = nil
@@ -164,11 +164,11 @@ func (pv *agentPaneView) resetComposerTransientState() {
 	pv.wsGitA.wsBranchesErr = ""
 	pv.wsGitA.wsScriptErr = ""
 	pv.reqDeck.reqSubmitting = false
-	pv.transUI.transReqSeq++
-	pv.transUI.transBusy = false
-	pv.transUI.transErr = ""
-	pv.transUI.transFailedDraft = ""
-	pv.transUI.transFailedSteer = false
+	pv.transUI.ReqSeq++
+	pv.transUI.Busy = false
+	pv.transUI.Err = ""
+	pv.transUI.FailedDraft = ""
+	pv.transUI.FailedSteer = false
 }
 
 func (pv *agentPaneView) clearRequestDraft() {

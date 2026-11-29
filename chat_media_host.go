@@ -15,6 +15,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentproto"
+	"kong/internal/client/prefs"
 	"kong/internal/kongrpc"
 	mediaui "kong/internal/ui/chat/media"
 	voiceui "kong/internal/ui/chat/voice"
@@ -761,5 +762,63 @@ func builtInSpeakSelectionAction(a *app, tx locales.Messages, _ *UIBlock, _ *age
 		OnInvoke: func(c *ui.Context, _ *UIBlock, _ *agentPaneView, selCtx chatSelectionContext) {
 			a.voice().ToggleSpeakText(c, selCtx.Text, "")
 		},
+	}
+}
+
+func (a *app) fakeAgentSessionIDs() []string {
+	if a == nil {
+		return nil
+	}
+	var ids []string
+	for _, s := range a.agent.index.Sessions {
+		if s.IsSubagent() {
+			continue
+		}
+		if sid, _ := splitServerEntityID(s.ID); sid != localServerID {
+			continue
+		}
+		if s.EffectiveEngine() == agentproto.EngineFake {
+			ids = append(ids, s.ID)
+		}
+	}
+	return ids
+}
+
+func (a *app) clearFakeEngineComposerOverrides() {
+	if a == nil {
+		return
+	}
+	for pid, sel := range a.prefs.Composer.Projects {
+		if agentproto.NormalizeEngine(sel.Engine) == agentproto.EngineFake {
+			a.setComposerSelectionForProjectFull(pid, prefs.ComposerProjectSelection{})
+		}
+	}
+	if a.layout == nil {
+		return
+	}
+	for _, blk := range a.layout.Blocks {
+		if blk == nil || blk.Kind != blockKindAgentChat {
+			continue
+		}
+		pv := a.agent.ensurePaneView(blk.ID)
+		if agentproto.NormalizeEngine(pv.pickerUI.engineOverride) != agentproto.EngineFake {
+			continue
+		}
+		if blk.SessionID != "" {
+			if sess, ok := a.agentFindSession(blk.SessionID); ok && sess.EffectiveEngine() == agentproto.EngineFake {
+				continue
+			}
+		}
+		pv.pickerUI.engineOverride = ""
+		pv.pickerUI.modelOverride = ""
+		pv.pickerUI.effortOverride = ""
+		pv.composerSelApplied = paneComposerProjectSelection(pv)
+	}
+}
+
+func (a *app) resetFakeAgentSessions() {
+	ids := a.fakeAgentSessionIDs()
+	if len(ids) > 0 {
+		a.agentDeleteSessions(ids)
 	}
 }

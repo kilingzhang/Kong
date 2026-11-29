@@ -6,6 +6,7 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	shellui "kong/internal/ui/shell"
+	translationui "kong/internal/ui/chat/translation"
 	"math"
 	"slices"
 	"strings"
@@ -123,7 +124,7 @@ func (a *app) dispatchAgentSideChatStart(in agentSideChatStartInput) {
 	apply := func(sess agentproto.Session, snap *agentproto.IndexSnapshot) {
 		a.recordMutationAgentIndex(sid, snap)
 		if sess.ID != "" {
-			a.inheritTranslationSessionOverride(parentSessionID, sess.ID)
+			a.translation().InheritSessionOverride(parentSessionID, sess.ID)
 		}
 		if !hasInput {
 			startFinished(sess, nil)
@@ -137,18 +138,18 @@ func (a *app) dispatchAgentSideChatStart(in agentSideChatStartInput) {
 				OnStart: func(err error) { startFinished(sess, err) },
 			})
 		}
-		if sess.ID != "" && a.translationEnabledFor(sess.ID, sess.EffectiveEngine()) {
-			trIn := chatBeforeSendInput{ServerID: sid, SessionID: sess.ID, Engine: sess.EffectiveEngine(), Prompt: prompt}
+		if sess.ID != "" && a.translation().EnabledFor(sess.ID, sess.EffectiveEngine()) {
+			trIn := translationui.BeforeSendInput{ServerID: sid, SessionID: sess.ID, Engine: sess.EffectiveEngine(), Prompt: prompt}
 			run := func() {
 				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 				defer cancel()
-				res, err := a.runChatBeforeSendTranslation(ctx, trIn)
-				a.postTranslationUIUpdate(func() {
+				res, err := a.translation().RunBeforeSend(ctx, trIn)
+				a.translation().PostUIUpdate(func() {
 					if err != nil {
 						startFinished(sess, err)
 						return
 					}
-					a.recordPendingUserTranslation(sess.ID, "", res.SentPrompt, res.UserOverlay, res.ExtraContext)
+					a.translation().RecordPendingUser(sess.ID, "", res.SentPrompt, res.UserOverlay, res.ExtraContext)
 					startTurn(res.SentPrompt)
 				})
 			}
@@ -205,14 +206,14 @@ func (a *app) agentCreateSideChatAndStartTurn(req agentSideChatTurnReq) {
 	parent, ok := a.agentFindSession(blk.OwnerSessionID)
 	if !ok || parent.ArchivedAt != nil {
 		cleanMedia, cleanAtts := agentNormalizeMediaAndAttachments(media, atts)
-		restoreAgentFailedDraft(pv, a.userOriginalPromptForSent("", blockID, prompt), cleanAtts, cleanMedia, agentchat.CleanSkills(skills), agentchat.PruneMentions(prompt, mentions))
+		restoreAgentFailedDraft(pv, a.translation().UserOriginalPromptForSent("", blockID, prompt), cleanAtts, cleanMedia, agentchat.CleanSkills(skills), agentchat.PruneMentions(prompt, mentions))
 		a.actionBlockedToast(tx.AgentSideChatFleeting(), tx.AgentSideChatParentMissing())
 		a.invalidateAllWindows()
 		return
 	}
 	if reason := a.agentSideChatDisabledReasonForSession(tx, parent, true); reason != "" {
 		cleanMedia, cleanAtts := agentNormalizeMediaAndAttachments(media, atts)
-		restoreAgentFailedDraft(pv, a.userOriginalPromptForSent("", blockID, prompt), cleanAtts, cleanMedia, agentchat.CleanSkills(skills), agentchat.PruneMentions(prompt, mentions))
+		restoreAgentFailedDraft(pv, a.translation().UserOriginalPromptForSent("", blockID, prompt), cleanAtts, cleanMedia, agentchat.CleanSkills(skills), agentchat.PruneMentions(prompt, mentions))
 		a.actionBlockedToast(tx.AgentSideChatFleeting(), reason)
 		a.invalidateAllWindows()
 		return
@@ -221,7 +222,6 @@ func (a *app) agentCreateSideChatAndStartTurn(req agentSideChatTurnReq) {
 	cleanSkills := agentchat.CleanSkills(skills)
 	cleanMentions := agentchat.PruneMentions(prompt, mentions)
 	optItem := a.newOptimisticAgentUserItem(prompt, strings.TrimSpace(prompt), cleanAtts, cleanMedia, cleanSkills, cleanMentions)
-	a.attachAndPersistPendingUserOverlay("", blockID, prompt, optItem)
 
 	pv.creating.creatingSession = true
 	pv.creating.creatingProjectID = parent.ProjectID
@@ -251,7 +251,7 @@ func (a *app) agentCreateSideChatAndStartTurn(req agentSideChatTurnReq) {
 	failCreate := func(err error) {
 		pv.creating.creatingSession = false
 		pv.creating.creatingSessionView = nil
-		restoreAgentFailedDraft(pv, a.userOriginalPromptForSent("", blockID, prompt), cleanAtts, cleanMedia, cleanSkills, cleanMentions)
+		restoreAgentFailedDraft(pv, a.translation().UserOriginalPromptForSent("", blockID, prompt), cleanAtts, cleanMedia, cleanSkills, cleanMentions)
 		if err != nil {
 			a.shell().QueueErrorToast(err)
 		}
@@ -260,7 +260,7 @@ func (a *app) agentCreateSideChatAndStartTurn(req agentSideChatTurnReq) {
 	bindAndStart := func(sess agentproto.Session, snap *agentproto.IndexSnapshot) {
 		a.recordMutationAgentIndex(sid, snap)
 		if sess.ID != "" {
-			a.inheritTranslationSessionOverride(parent.ID, sess.ID)
+			a.translation().InheritSessionOverride(parent.ID, sess.ID)
 		}
 		pv.creating.creatingSession = false
 		pv.creating.creatingSessionView = nil

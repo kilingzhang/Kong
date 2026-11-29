@@ -184,7 +184,7 @@ func (a *app) renderAgentRunningActionCluster(c *ui.Context, args agentRunningCl
 	showSendToQueue := hasContent && !pv.creating.creatingSession
 	defaultSteer := a.defaultFollowUpSteer()
 	sendDraftWithMode := func(steerNow bool) {
-		if pv.transUI.transBusy {
+		if pv.transUI.Busy {
 			return
 		}
 		text := pv.draft
@@ -283,7 +283,7 @@ func (a *app) renderAgentTouchRunningActions(
 ) {
 	p, tx, blk, pv, onInterrupt := args.p, args.tx, args.blk, args.pv, args.onInterrupt
 	sendDraftWithMode := func(steerNow bool) {
-		if pv.transUI.transBusy {
+		if pv.transUI.Busy {
 			return
 		}
 		args.fireWithMode(pv.draft, steerNow)

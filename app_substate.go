@@ -8,6 +8,7 @@ import (
 	"kong/internal/ui/chat/gitpanel"
 	mediaui "kong/internal/ui/chat/media"
 	outboxui "kong/internal/ui/chat/outbox"
+	translationui "kong/internal/ui/chat/translation"
 	voiceui "kong/internal/ui/chat/voice"
 	"kong/internal/ui/chat/wireinspector"
 	"kong/internal/ui/explorer"
@@ -98,7 +99,7 @@ type appFeatureSubsystems struct {
 	extDispatchMain    func(func())
 	selectionActions   chatSelectionActionRegistry
 	simDevices         *simdevices.Controller
-	translation        translationPluginRuntime
+	translation        *translationui.Controller
 	voice              *voiceui.Controller
 	uiDispatch         uiMainDispatchState
 	devices            *devicesui.Controller

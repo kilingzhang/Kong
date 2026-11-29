@@ -349,18 +349,18 @@ func TestSettingsIntegrationsHistoryImportAndTranslationScopedToDevice(t *testin
 	a.settings.NavigateSubpage("plugin_translation")
 	tt := testpreview.NewTester(t, a.settingsView, 920, 900)
 	tt.Frame()
-	if a.subsystems.translation.baseURLDraft != "https://dev-translate.example/v1" {
-		t.Fatalf("translation baseURLDraft = %q, want dev-host URL", a.subsystems.translation.baseURLDraft)
+	if a.translation().BaseURLDraft != "https://dev-translate.example/v1" {
+		t.Fatalf("translation baseURLDraft = %q, want dev-host URL", a.translation().BaseURLDraft)
 	}
-	if a.subsystems.translation.modelDraft != "dev-translate-model" {
-		t.Fatalf("translation modelDraft = %q, want dev-host model", a.subsystems.translation.modelDraft)
+	if a.translation().ModelDraft != "dev-translate-model" {
+		t.Fatalf("translation modelDraft = %q, want dev-host model", a.translation().ModelDraft)
 	}
 
 	// Switching back to local immediately re-echoes local's NodeConfig BaseURL and Model.
 	a.selectSettingsTargetDevice(localServerID)
 	tt.Frame()
-	if a.subsystems.translation.baseURLDraft != "https://local-translate.example/v1" {
-		t.Fatalf("translation baseURLDraft after switching back to local = %q, want local URL", a.subsystems.translation.baseURLDraft)
+	if a.translation().BaseURLDraft != "https://local-translate.example/v1" {
+		t.Fatalf("translation baseURLDraft after switching back to local = %q, want local URL", a.translation().BaseURLDraft)
 	}
 	if nc, ok := a.nodeConfigFor("dev-host"); !ok || nc.Translation.BaseURL != "https://dev-translate.example/v1" {
 		t.Fatalf("dev-host NodeConfig translation mutated: ok=%v nc=%+v", ok, nc.Translation)
@@ -484,8 +484,8 @@ func TestSettingsAllTabsCrossMachineEchoIsolation(t *testing.T) {
 	a.gw.mu.Lock()
 	delete(a.gw.nodeConfigs, "dev-host")
 	a.gw.mu.Unlock()
-	a.subsystems.translation.draftsInitialized = false
-	a.ensureTranslationSettingsDrafts("dev-host", &a.prefs)
+	a.translation().DraftsInitialized = false
+	a.translation().EnsureSettingsDrafts("dev-host", &a.prefs.Translation)
 	a.gw.mu.Lock()
 	a.gw.nodeConfigs["dev-host"] = kongproto.NodeConfig{
 		Version: 2,
@@ -496,10 +496,10 @@ func TestSettingsAllTabsCrossMachineEchoIsolation(t *testing.T) {
 		},
 	}
 	a.gw.mu.Unlock()
-	a.ensureTranslationSettingsDrafts("dev-host", &a.prefs)
-	if a.subsystems.translation.baseURLDraft != "https://dev-async.example/v1" || a.subsystems.translation.modelDraft != "dev-async-model" {
+	a.translation().EnsureSettingsDrafts("dev-host", &a.prefs.Translation)
+	if a.translation().BaseURLDraft != "https://dev-async.example/v1" || a.translation().ModelDraft != "dev-async-model" {
 		t.Fatalf("translation drafts stayed stale after async NodeConfig load: base=%q model=%q",
-			a.subsystems.translation.baseURLDraft, a.subsystems.translation.modelDraft)
+			a.translation().BaseURLDraft, a.translation().ModelDraft)
 	}
 
 	// History import state & profile error isolation:

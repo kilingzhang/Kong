@@ -917,7 +917,7 @@ func (a *app) agentRetryTurnError(blockID, sessionID string) {
 	}
 	if a.agentPaneHasComposerContent(blockID) {
 		pv := a.agent.ensurePaneView(blockID)
-		if pv.transUI.transBusy {
+		if pv.transUI.Busy {
 			return
 		}
 		text := pv.draft

@@ -9,6 +9,7 @@ import (
 
 	"kong/internal/agentsvc"
 	"kong/internal/clientcache"
+	translationui "kong/internal/ui/chat/translation"
 )
 
 func TestClientCacheColdStartAndKnownTurnFingerprints(t *testing.T) {
@@ -164,13 +165,13 @@ func TestClientCacheDiscardsTransientTranslationOverlayAndRepairsTurn(t *testing
 		t.Fatalf("SaveNodeIndex: %v", err)
 	}
 	translating := &agentproto.TurnItemOverlay{
-		PluginID:    translationPluginID,
+		PluginID:    translationui.PluginID,
 		Kind:        "assistant_translation",
 		Status:      "translating",
 		UpdatedAtMs: 100,
 	}
 	ready := &agentproto.TurnItemOverlay{
-		PluginID:    translationPluginID,
+		PluginID:    translationui.PluginID,
 		Kind:        "assistant_translation",
 		Status:      "ready",
 		Translated:  "构建成功。",
@@ -194,7 +195,7 @@ func TestClientCacheDiscardsTransientTranslationOverlayAndRepairsTurn(t *testing
 						Text:   "Build succeeded.",
 						Status: "completed",
 						ExtensionOverlays: map[string]*agentproto.TurnItemOverlay{
-							translationPluginID: translating,
+							translationui.PluginID: translating,
 						},
 					}},
 				},
@@ -207,7 +208,7 @@ func TestClientCacheDiscardsTransientTranslationOverlayAndRepairsTurn(t *testing
 						Text:   "Done.",
 						Status: "completed",
 						ExtensionOverlays: map[string]*agentproto.TurnItemOverlay{
-							translationPluginID: ready,
+							translationui.PluginID: ready,
 						},
 					}},
 				},
@@ -240,10 +241,10 @@ func TestClientCacheDiscardsTransientTranslationOverlayAndRepairsTurn(t *testing
 	if liveItem == nil || doneItem == nil {
 		t.Fatalf("expected both cached items restored, got %+v", sv.items)
 	}
-	if ov := liveItem.ExtensionOverlays[translationPluginID]; ov != nil {
+	if ov := liveItem.ExtensionOverlays[translationui.PluginID]; ov != nil {
 		t.Fatalf("expected transient translating overlay discarded, got %+v", ov)
 	}
-	if ov := doneItem.ExtensionOverlays[translationPluginID]; ov == nil || ov.Status != "ready" {
+	if ov := doneItem.ExtensionOverlays[translationui.PluginID]; ov == nil || ov.Status != "ready" {
 		t.Fatalf("expected ready overlay preserved, got %+v", ov)
 	}
 
@@ -503,7 +504,7 @@ func TestClientCachePreservesMetadataAndKnownTurnsActiveOrOverlay(t *testing.T) 
 		{
 			ID: "a-settled", TurnID: "t-settled", Kind: "assistant", Text: "Done", Status: "completed", Completed: true,
 			ExtensionOverlays: map[string]*agentproto.TurnItemOverlay{
-				translationPluginID: {PluginID: translationPluginID, Status: "ready", Translated: "完成", UpdatedAtMs: 420},
+				translationui.PluginID: {PluginID: translationui.PluginID, Status: "ready", Translated: "完成", UpdatedAtMs: 420},
 			},
 		},
 		{
