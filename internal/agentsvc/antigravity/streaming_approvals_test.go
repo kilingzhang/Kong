@@ -717,27 +717,7 @@ func TestAntigravitySystemPromptAndMCPParityWithT3Code(t *testing.T) {
 		t.Fatalf("expected ACP v2 stdio server to include type=stdio, got %+v", selStdioV2)
 	}
 
-	// 2. Verify isAntigravityProfileCleanForHelper matches T3 Code isAntigravityTextGenerationAvailable.
-	profDir := t.TempDir()
-	if !isAntigravityProfileCleanForHelper(profDir) {
-		t.Fatal("expected clean profile when hooks.json and mcp_config.json are absent")
-	}
-	cfgDir := filepath.Join(profDir, "config")
-	_ = os.MkdirAll(cfgDir, 0700)
-	_ = os.WriteFile(filepath.Join(cfgDir, "mcp_config.json"), []byte(""), 0600) // CLI 1.5.8 0-byte file
-	if !isAntigravityProfileCleanForHelper(profDir) {
-		t.Fatal("expected 0-byte mcp_config.json to be treated as clean")
-	}
-	_ = os.WriteFile(filepath.Join(cfgDir, "mcp_config.json"), []byte(`{"mcpServers":{}}`), 0600)
-	if !isAntigravityProfileCleanForHelper(profDir) {
-		t.Fatal("expected empty mcpServers object to be treated as clean")
-	}
-	_ = os.WriteFile(filepath.Join(cfgDir, "mcp_config.json"), []byte(`{"mcpServers":{"bad":{"command":"do-not-run"}}}`), 0600)
-	if isAntigravityProfileCleanForHelper(profDir) {
-		t.Fatal("expected non-empty mcp_config.json to fail helper cleanliness check")
-	}
-
-	// 3. End-to-end conversational session tests:
+	// 2. End-to-end conversational session tests:
 	//    - systemPrompt.append on initialize capability vs fallback when unadvertised
 	//    - Turn 1 wraps <kong_instructions> + <user_request> AND appends trailing <runtime_info>
 	//    - Turn 2 deduplicates both when mode/model/effort unchanged

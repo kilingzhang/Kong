@@ -822,3 +822,18 @@ func TestWaitSocketGoneCleansDeadUnixSocketAndRejectsLiveListener(t *testing.T) 
 		t.Fatalf("live socket was unexpectedly removed: %v", err)
 	}
 }
+
+func EnsureHelperActivated(ctx context.Context, cfg Config, candidateTag string) (string, error) {
+	plan, err := PrepareHelperActivation(ctx, cfg, candidateTag)
+	if err != nil {
+		return "", err
+	}
+	if err := plan.Verify(ctx); err != nil {
+		return "", plan.Rollback(err)
+	}
+	if err := plan.Commit(); err != nil {
+		return "", plan.Rollback(err)
+	}
+	go sweepHelperVersions(cfg.StateDir)
+	return plan.StableExe, nil
+}

@@ -1051,3 +1051,9 @@ func TestSharedMCPAttachmentPerThreadAndDynamicMCPChange(t *testing.T) {
 		t.Fatalf("expected liveAttachedMCP cleared, got (%q, %q, %v)", ep, tok, ok)
 	}
 }
+
+func (s *Service) buildWarmOrFallbackHandoffForSwitch(ctx context.Context, in switchHandoffInput) agentproto.HandoffBundle {
+	in.allowThreadReadHint = true
+	hb, _ := s.buildSwitchHandoffWithStrategy(ctx, in)
+	return hb
+}

@@ -3,6 +3,7 @@
 package daemonctl
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -110,4 +111,19 @@ func TestRemoteHostHasHardenedRuntimeRequiresFlag(t *testing.T) {
 	if !remoteHostHasHardenedRuntime(ident) {
 		t.Fatal("runtime flag should satisfy hardened runtime")
 	}
+}
+
+func verifyRemoteHostHelperIdentity(appPath string, reqs RemoteHostHelperRequirements) error {
+	appPath = strings.TrimSpace(appPath)
+	if appPath == "" {
+		return fmt.Errorf("%w: empty helper path", errRemoteHostHelperIdentity)
+	}
+	if _, err := os.Stat(filepath.Join(appPath, "Contents", "MacOS", "kong")); err != nil {
+		return fmt.Errorf("%w: helper executable missing: %v", errRemoteHostHelperIdentity, err)
+	}
+	ident, err := describeRemoteHostHelper(appPath)
+	if err != nil {
+		return err
+	}
+	return checkRemoteHostHelperIdentity(ident, reqs)
 }

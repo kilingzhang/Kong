@@ -131,14 +131,6 @@ func terminateProcess(pid int) {
 	}
 }
 
-//archlint:keep platform-specific helper invoked by package tests
-func SetExtProcessGroup(cmd *exec.Cmd) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{
-		HideWindow:    true,
-		CreationFlags: createNewProcessGroup | createNoWindow,
-	}
-}
-
 func SignalExtProcessGroup(pid int) {
 	KillExtProcessGroup(pid)
 }

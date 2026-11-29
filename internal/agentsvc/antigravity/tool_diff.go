@@ -11,12 +11,6 @@ import (
 	"strings"
 )
 
-//archlint:keep platform-specific helper invoked by package tests
-func mergeAntigravityToolItem(prev agentproto.TurnItem, u agyRawToolUpdate, projectRoot string) (agentproto.TurnItem, string) {
-	item, patch, _ := mergeAntigravityToolItemWithEditCache(prev, u, projectRoot, nil)
-	return item, patch
-}
-
 type agyParsedToolIO struct {
 	cmdStr           string
 	cwdStr           string

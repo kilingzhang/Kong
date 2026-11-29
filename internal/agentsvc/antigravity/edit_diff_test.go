@@ -212,24 +212,24 @@ func TestAntigravityPlanChecklistSubagentLiveToolsAndGoalHydrate(t *testing.T) {
 	// 4. list_files & web_search open_page mapping.
 	listTitle := "Running list_dir"
 	listKind := "read"
-	listItem, _ := mergeAntigravityToolItem(agentproto.TurnItem{ID: "t-list", Kind: "command", Status: "running"}, agyRawToolUpdate{
+	listItem, _, _ := mergeAntigravityToolItemWithEditCache(agentproto.TurnItem{ID: "t-list", Kind: "command", Status: "running"}, agyRawToolUpdate{
 		ToolCallID: "t-list",
 		Title:      &listTitle,
 		Kind:       &listKind,
 		RawInput:   json.RawMessage(`{"DirectoryPath": "/tmp/demo"}`),
-	}, repoDir)
+	}, repoDir, nil)
 	if len(listItem.Actions) != 1 || listItem.Actions[0].Kind != "list_files" {
 		t.Fatalf("expected list_files action, got %+v", listItem.Actions)
 	}
 
 	openTitle := "Running read_url_content"
 	openKind := "fetch"
-	openItem, _ := mergeAntigravityToolItem(agentproto.TurnItem{ID: "t-web", Kind: "command", Status: "running"}, agyRawToolUpdate{
+	openItem, _, _ := mergeAntigravityToolItemWithEditCache(agentproto.TurnItem{ID: "t-web", Kind: "command", Status: "running"}, agyRawToolUpdate{
 		ToolCallID: "t-web",
 		Title:      &openTitle,
 		Kind:       &openKind,
 		RawInput:   json.RawMessage(`{"Url": "https://example.com/docs"}`),
-	}, repoDir)
+	}, repoDir, nil)
 	if openItem.Kind != "web_search" || openItem.Source != "open_page" || openItem.Query != "https://example.com/docs" {
 		t.Fatalf("expected web_search open_page item, got %+v", openItem)
 	}

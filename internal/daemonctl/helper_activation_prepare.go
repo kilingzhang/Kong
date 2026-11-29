@@ -165,22 +165,6 @@ func PrepareHelperActivation(ctx context.Context, cfg Config, candidateTag strin
 // permanent instance passes its health check. Lifecycle uses the split
 // prepare/commit pair so the commit only happens once that instance is live.
 //
-//archlint:keep platform-specific helper invoked by package tests
-func EnsureHelperActivated(ctx context.Context, cfg Config, candidateTag string) (string, error) {
-	plan, err := PrepareHelperActivation(ctx, cfg, candidateTag)
-	if err != nil {
-		return "", err
-	}
-	if err := plan.Verify(ctx); err != nil {
-		return "", plan.Rollback(err)
-	}
-	if err := plan.Commit(); err != nil {
-		return "", plan.Rollback(err)
-	}
-	go sweepHelperVersions(cfg.StateDir)
-	return plan.StableExe, nil
-}
-
 // helperServerJob builds the job for the fixed per-endpoint real bundle
 // <ServerDir>/Kong Server.app. Both trial launches and rollback restarts run
 // from this same resolved path so macOS Local Network Privacy never records

@@ -278,67 +278,21 @@ func (d *Driver) completeAntigravityTurn(ts *agyActiveTurnState, promptRes agyPr
 	ts.mu.Unlock()
 
 	persistTurn := !ts.isOutOfTurn || len(finalItems) > 0 || errMsg != ""
-	var completedTurn agentproto.HydrateTurn
-	if persistTurn {
-		hist := d.svc.LoadLocalHistory(agentsvc.LocalHistoryNamespaceAntigravity, ts.sessionID)
-		hist.ThreadID = ts.threadID
-		if cumDiff != "" {
-			if hist.TurnDiff != "" {
-				hist.TurnDiff = agentsvc.TruncateHeadTailUTF8Bytes(hist.TurnDiff+"\n"+cumDiff, agentsvc.MaxTurnDiffBytes())
-			} else {
-				hist.TurnDiff = agentsvc.TruncateHeadTailUTF8Bytes(cumDiff, agentsvc.MaxTurnDiffBytes())
-			}
-		}
-		if u := d.svc.TokenUsageForSession(ts.sessionID); u != nil {
-			hist.TokenUsage = u
-		}
-		completedTurn = agentproto.HydrateTurn{
-			TurnID: ts.turnID, Status: turnStatus, StartedAtMs: ts.startedAtMs,
-			CompletedAtMs: nowMs, DurationMs: elapsedMs, ErrorMessage: errMsg, Items: finalItems,
-		}
-		hist.Turns = agentsvc.UpsertPersistedTurn(hist.Turns, completedTurn)
-		sanitizeAntigravityTurnsControlComments(hist.Turns)
-		d.svc.SaveLocalHistory(agentsvc.LocalHistoryNamespaceAntigravity, ts.sessionID, hist)
-		if inspectedOutcome != nil && inspectedOutcome.ThreadBroken && !superseded && !resourcePaused {
-			d.resetBrokenAntigravityThread(ts.sessionID, ts.threadID, ts.client, hist.Turns)
-		}
-	} else if inspectedOutcome != nil && inspectedOutcome.ThreadBroken && !superseded && !resourcePaused {
-		hist := d.svc.LoadLocalHistory(agentsvc.LocalHistoryNamespaceAntigravity, ts.sessionID)
-		d.resetBrokenAntigravityThread(ts.sessionID, ts.threadID, ts.client, hist.Turns)
-	}
+	completedTurn := d.persistCompletedAntigravityTurn(ts, agyPersistTurnInput{
+		persistTurn: persistTurn, turnStatus: turnStatus, nowMs: nowMs, elapsedMs: elapsedMs,
+		errMsg: errMsg, cumDiff: cumDiff, finalItems: finalItems,
+		inspectedOutcome: inspectedOutcome, superseded: superseded, resourcePaused: resourcePaused,
+	})
 
 	sess, _, foundSess := d.svc.Store().FindSessionAny(ts.sessionID)
 	hasBgWork := d.hasAntigravityBackgroundWorkForSession(ts.sessionID, time.Now())
 	willDrainQueue := !out.restartInterrupted && !resourcePaused && !superseded && !hasBgWork && d.svc.HasQueuedTurns(ts.sessionID) &&
 		(turnStatus == "completed" || (turnStatus == "interrupted" && d.svc.HasQueuedPriorityTurn(ts.sessionID)))
 
-	var tr *agentsvc.ActiveTurnTracking
-	var agyOutcome agentsvc.TurnOutcome
-	schedHandlesPostTurn := false
-	if !superseded && !out.restartInterrupted {
-		tr = d.svc.TakeTurnTracking(ts.sessionID)
-		agyOutcome = d.svc.BuildTurnOutcome(ts.sessionID, ts.turnID, turnStatus, errMsg, elapsedMs, tr, sess)
-		if out.inactivityTimedOut {
-			agyOutcome.IsTransientFault = true
-		}
-		if inspectedOutcome != nil {
-			if inspectedOutcome.Class == "usage_limit" {
-				agyOutcome.IsRateLimited = true
-			}
-			if inspectedOutcome.Retryable {
-				agyOutcome.IsTransientFault = true
-			}
-		}
-		if agyOutcome.AssistantText == "" {
-			for _, item := range finalItems {
-				if item.Kind == "assistant" && item.Text != "" {
-					agyOutcome.AssistantText = item.Text
-				}
-			}
-		}
-		schedHandlesPostTurn = !resourcePaused && foundSess && !(hasBgWork && turnStatus == "completed") &&
-			d.svc.HookChain() != nil && (!agentsvc.AllSchedulersNil(&sess) || agyOutcome.IsRateLimited || agyOutcome.IsTransientFault)
-	}
+	tr, agyOutcome, schedHandlesPostTurn := d.buildAntigravityPostTurnOutcome(ts, agyOutcomeBuildInput{
+		sess: sess, foundSess: foundSess, out: out, elapsedMs: elapsedMs, finalItems: finalItems,
+		superseded: superseded, resourcePaused: resourcePaused, hasBgWork: hasBgWork,
+	})
 
 	holdRunning := false
 	if foundSess && !superseded && !out.restartInterrupted {
@@ -407,6 +361,91 @@ func (d *Driver) completeAntigravityTurn(ts *agyActiveTurnState, promptRes agyPr
 		agyOutcome: agyOutcome, tr: tr, resourcePaused: resourcePaused, inactivityTimedOut: out.inactivityTimedOut,
 		hasBgWork: hasBgWork, schedHandlesPostTurn: schedHandlesPostTurn, willDrainQueue: willDrainQueue,
 	})
+}
+
+type agyPersistTurnInput struct {
+	persistTurn      bool
+	turnStatus       string
+	nowMs            int64
+	elapsedMs        int64
+	errMsg           string
+	cumDiff          string
+	finalItems       []agentproto.TurnItem
+	inspectedOutcome *AntigravityTurnErrorOutcome
+	superseded       bool
+	resourcePaused   bool
+}
+
+func (d *Driver) persistCompletedAntigravityTurn(ts *agyActiveTurnState, in agyPersistTurnInput) agentproto.HydrateTurn {
+	var completedTurn agentproto.HydrateTurn
+	if in.persistTurn {
+		hist := d.svc.LoadLocalHistory(agentsvc.LocalHistoryNamespaceAntigravity, ts.sessionID)
+		hist.ThreadID = ts.threadID
+		if in.cumDiff != "" {
+			if hist.TurnDiff != "" {
+				hist.TurnDiff = agentsvc.TruncateHeadTailUTF8Bytes(hist.TurnDiff+"\n"+in.cumDiff, agentsvc.MaxTurnDiffBytes())
+			} else {
+				hist.TurnDiff = agentsvc.TruncateHeadTailUTF8Bytes(in.cumDiff, agentsvc.MaxTurnDiffBytes())
+			}
+		}
+		if u := d.svc.TokenUsageForSession(ts.sessionID); u != nil {
+			hist.TokenUsage = u
+		}
+		completedTurn = agentproto.HydrateTurn{
+			TurnID: ts.turnID, Status: in.turnStatus, StartedAtMs: ts.startedAtMs,
+			CompletedAtMs: in.nowMs, DurationMs: in.elapsedMs, ErrorMessage: in.errMsg, Items: in.finalItems,
+		}
+		hist.Turns = agentsvc.UpsertPersistedTurn(hist.Turns, completedTurn)
+		sanitizeAntigravityTurnsControlComments(hist.Turns)
+		d.svc.SaveLocalHistory(agentsvc.LocalHistoryNamespaceAntigravity, ts.sessionID, hist)
+		if in.inspectedOutcome != nil && in.inspectedOutcome.ThreadBroken && !in.superseded && !in.resourcePaused {
+			d.resetBrokenAntigravityThread(ts.sessionID, ts.threadID, ts.client, hist.Turns)
+		}
+	} else if in.inspectedOutcome != nil && in.inspectedOutcome.ThreadBroken && !in.superseded && !in.resourcePaused {
+		hist := d.svc.LoadLocalHistory(agentsvc.LocalHistoryNamespaceAntigravity, ts.sessionID)
+		d.resetBrokenAntigravityThread(ts.sessionID, ts.threadID, ts.client, hist.Turns)
+	}
+	return completedTurn
+}
+
+type agyOutcomeBuildInput struct {
+	sess           agentproto.Session
+	foundSess      bool
+	out            agyClassifiedTurnOutcome
+	elapsedMs      int64
+	finalItems     []agentproto.TurnItem
+	superseded     bool
+	resourcePaused bool
+	hasBgWork      bool
+}
+
+func (d *Driver) buildAntigravityPostTurnOutcome(ts *agyActiveTurnState, in agyOutcomeBuildInput) (*agentsvc.ActiveTurnTracking, agentsvc.TurnOutcome, bool) {
+	if in.superseded || in.out.restartInterrupted {
+		return nil, agentsvc.TurnOutcome{}, false
+	}
+	tr := d.svc.TakeTurnTracking(ts.sessionID)
+	agyOutcome := d.svc.BuildTurnOutcome(ts.sessionID, ts.turnID, in.out.turnStatus, in.out.errMsg, in.elapsedMs, tr, in.sess)
+	if in.out.inactivityTimedOut {
+		agyOutcome.IsTransientFault = true
+	}
+	if in.out.inspectedOutcome != nil {
+		if in.out.inspectedOutcome.Class == "usage_limit" {
+			agyOutcome.IsRateLimited = true
+		}
+		if in.out.inspectedOutcome.Retryable {
+			agyOutcome.IsTransientFault = true
+		}
+	}
+	if agyOutcome.AssistantText == "" {
+		for _, item := range in.finalItems {
+			if item.Kind == "assistant" && item.Text != "" {
+				agyOutcome.AssistantText = item.Text
+			}
+		}
+	}
+	schedHandlesPostTurn := !in.resourcePaused && in.foundSess && !(in.hasBgWork && in.out.turnStatus == "completed") &&
+		d.svc.HookChain() != nil && (!agentsvc.AllSchedulersNil(&in.sess) || agyOutcome.IsRateLimited || agyOutcome.IsTransientFault)
+	return tr, agyOutcome, schedHandlesPostTurn
 }
 
 type antigravityPostTurnArgs struct {

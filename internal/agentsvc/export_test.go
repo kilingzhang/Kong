@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"kong/internal/agentproto"
+	"kong/internal/customizations"
 	"testing"
 	"time"
 )
@@ -49,9 +50,21 @@ type (
 	TestSessionStreamState       = sessionStreamState
 	TestPendingRequestEntry      = pendingRequestEntry
 	TestPersistedSessionHistory  = PersistedSessionHistory
+	antigravitySkillsJSONDoc     = customizations.AntigravitySkillsManifest
 	TestAntigravitySkillsJSONDoc = antigravitySkillsJSONDoc
 	TestStubProjectionExtBridge  = stubProjectionExtBridge
 )
+
+func (s *Service) setActiveTurn(sessionID, turnID string) {
+	if turnID == "" {
+		return
+	}
+	s.turnRT.runtimeMu.Lock()
+	if p := s.turnRT.startingTurnBySession[sessionID]; p == nil || !p.completedTurnIDs[turnID] {
+		s.turnRT.activeTurnBySession[sessionID] = turnID
+	}
+	s.turnRT.runtimeMu.Unlock()
+}
 
 func (s *Service) TestStore() *Store                { return s.store }
 func (s *Service) TestStateDir() string             { return s.stateDir }

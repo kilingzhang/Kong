@@ -232,11 +232,6 @@ func (p *pairingService) clearChallengeLocked() {
 	p.purpose = ""
 }
 
-//archlint:keep platform-specific helper invoked by package tests
-func (p *pairingService) create(card kongproto.HostCard) (kongproto.PairingInfo, error) {
-	return p.createWithNodeCard(card, nil)
-}
-
 func (p *pairingService) createWithNodeCard(card kongproto.HostCard, nodeCard *kongproto.NodeCard) (kongproto.PairingInfo, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -315,12 +310,6 @@ func (p *pairingService) cancel() {
 	p.mu.Lock()
 	p.clearChallengeLocked()
 	p.mu.Unlock()
-}
-
-//archlint:keep platform-specific helper invoked by package tests
-func (p *pairingService) exchange(secret, label string) (string, error) {
-	tok, _, err := p.exchangeSummary(secret, label, "")
-	return tok, err
 }
 
 func isInternalPeerLabel(label string) bool {
@@ -484,40 +473,6 @@ func (p *pairingService) ensureSharedICloudToken(label, existingID string) (stri
 	return token, summary, true, err
 }
 
-// ensureICloudMesh mints a credential for same-iCloud mesh traffic.
-// Same-account mesh devices default-allow RemoteView screen view and desktop
-// control while remaining individually toggleable and revocable on the host.
-//
-//archlint:keep platform-specific helper invoked by package tests
-func (p *pairingService) ensureICloudMesh(label, existingID string) (string, kongproto.PairedClientSummary, bool, error) {
-	label = strings.TrimSpace(label)
-	if label == "" {
-		label = "iCloud Mesh"
-	}
-	if len(label) > 128 {
-		return "", kongproto.PairedClientSummary{}, false, errors.New("Client label is too long.")
-	}
-	existingID = strings.TrimSpace(existingID)
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.loadErr != nil {
-		return "", kongproto.PairedClientSummary{}, false, p.loadErr
-	}
-	if existingID != "" {
-		for _, c := range p.credentials {
-			if c.ID != existingID {
-				continue
-			}
-			if c.Purpose == "" || c.Purpose == kongproto.PairingPurposeGeneral {
-				return "", summaryFromCredential(c), false, nil
-			}
-			break
-		}
-	}
-	token, summary, err := p.issueCredentialLocked(label, kongproto.PairingPurposeGeneral, "", "", true)
-	return token, summary, true, err
-}
-
 // updateLabelIfGeneric replaces a placeholder label (or refreshes a bound
 // iCloud peer's name) when the paired device connects and reports its real
 // device name in WebSocket hello.
@@ -623,25 +578,6 @@ func (p *pairingService) exchangeSummary(secret, label, purpose string) (string,
 	}
 	p.clearChallengeLocked()
 	return token, summary, nil
-}
-
-//archlint:keep platform-specific helper invoked by package tests
-func (p *pairingService) authenticate(token string) string {
-	cred, ok := p.authenticateInfo(token)
-	if !ok {
-		return ""
-	}
-	return cred.ID
-}
-
-func (p *pairingService) authenticateInfo(token string) (pairedCredential, bool) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if token == "" || p.loadErr != nil {
-		return pairedCredential{}, false
-	}
-	cred, ok := p.credentials[secretHash(token)]
-	return cred, ok && cred.ID != ""
 }
 
 // markAuthenticated authenticates a real peer request and lazily records

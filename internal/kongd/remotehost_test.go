@@ -879,36 +879,6 @@ func TestRemoteHostLiveSessionAndLeaseNeverExpireWhileConnected(t *testing.T) {
 	viewer.Close("test")
 }
 
-func TestICloudMeshUsesConnectivityCredentialWithoutDesktopAccess(t *testing.T) {
-	p := newPairingService(t.TempDir())
-
-	// A fresh mesh credential is connectivity-only.
-	tok, summary, changed, err := p.ensureICloudMesh("", "")
-	if err != nil {
-		t.Fatalf("ensureICloudMesh fresh: %v", err)
-	}
-	if !changed || len(tok) != 64 || summary.Label != "iCloud Mesh" {
-		t.Fatalf("unexpected fresh iCloud Mesh result: changed=%v tokLen=%d summary=%+v", changed, len(tok), summary)
-	}
-	if summary.Purpose != kongproto.PairingPurposeGeneral || summary.DesktopDeviceID != "" ||
-		!summary.HostScreenView || !summary.HostDesktopControl {
-		t.Fatalf("mesh credential did not default-allow same-account RemoteView permissions: %+v", summary)
-	}
-	credential, ok := p.authenticateInfo(tok)
-	if !ok || credential.Purpose != kongproto.PairingPurposeGeneral || credential.DesktopDeviceID != "" {
-		t.Fatalf("stored mesh credential = %+v, ok=%v", credential, ok)
-	}
-
-	// The cached general credential remains stable and is not re-minted.
-	tok2, summary2, changed2, err := p.ensureICloudMesh("iCloud Mesh", summary.ID)
-	if err != nil {
-		t.Fatalf("ensureICloudMesh existing general: %v", err)
-	}
-	if changed2 || tok2 != "" || summary2.ID != summary.ID || summary2.Purpose != kongproto.PairingPurposeGeneral {
-		t.Fatalf("general mesh credential changed: changed=%v tok=%q summary=%+v", changed2, tok2, summary2)
-	}
-}
-
 func TestRemoteHostStatusReportsPermissionsForPairedCallers(t *testing.T) {
 	env := newRemoteHostTestEnv(t, true)
 	env.addDevice("dd_icloud_1234", "iCloud Mesh", true, false)

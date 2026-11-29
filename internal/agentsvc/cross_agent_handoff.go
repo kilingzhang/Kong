@@ -44,13 +44,6 @@ func (s *Service) warmHandoffEnabled() bool {
 	return strings.TrimSpace(os.Getenv("KONG_WARM_HANDOFF")) == "1"
 }
 
-//archlint:keep platform-specific helper invoked by package tests
-func (s *Service) buildWarmOrFallbackHandoffForSwitch(ctx context.Context, in switchHandoffInput) agentproto.HandoffBundle {
-	in.allowThreadReadHint = true
-	hb, _ := s.buildSwitchHandoffWithStrategy(ctx, in)
-	return hb
-}
-
 type switchHandoffInput struct {
 	sess                agentproto.Session
 	proj                agentproto.Project

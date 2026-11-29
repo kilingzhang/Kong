@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 )
 
@@ -52,25 +51,6 @@ func ExpectedKongTeamID() string {
 		return v
 	}
 	return kongTeamID
-}
-
-// verifyRemoteHostHelperIdentity checks signature validity, bundle identifier,
-// Developer ID team, designated requirement, hardened runtime and timestamp.
-//
-//archlint:keep platform-specific helper invoked by package tests
-func verifyRemoteHostHelperIdentity(appPath string, reqs RemoteHostHelperRequirements) error {
-	appPath = strings.TrimSpace(appPath)
-	if appPath == "" {
-		return fmt.Errorf("%w: empty helper path", errRemoteHostHelperIdentity)
-	}
-	if _, err := os.Stat(filepath.Join(appPath, "Contents", "MacOS", "kong")); err != nil {
-		return fmt.Errorf("%w: helper executable missing: %v", errRemoteHostHelperIdentity, err)
-	}
-	ident, err := describeRemoteHostHelper(appPath)
-	if err != nil {
-		return err
-	}
-	return checkRemoteHostHelperIdentity(ident, reqs)
 }
 
 // describeRemoteHostHelper validates the seal and returns the parsed identity.

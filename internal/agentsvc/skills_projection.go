@@ -96,9 +96,6 @@ type extensionSkillViewProvider interface {
 	SkillViewDirs(projectID, projectRoot string) []string
 }
 
-//archlint:keep platform-specific helper invoked by package tests
-type antigravitySkillsJSONDoc = customizations.AntigravitySkillsManifest
-
 func toSkillMetas(entries []customizations.SkillEntry) []agentproto.SkillMeta {
 	if len(entries) == 0 {
 		return nil

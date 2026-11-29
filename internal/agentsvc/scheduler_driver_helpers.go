@@ -251,7 +251,7 @@ func (s *Service) persistAndDispatchDriverTurn(
 	cleanInput providerUserItemInput,
 ) (agentproto.Session, string, error) {
 	sess, prompt, opts, plan := in.sess, in.prompt, in.opts, in.plan
-	effProfile, effRuntime, handoff, isScheduledOverride := in.effProfile, in.effRuntime, in.handoff, in.isScheduledOverride
+	effProfile, effRuntime, isScheduledOverride := in.effProfile, in.effRuntime, in.isScheduledOverride
 	sessionID := sess.ID
 	nowMs := time.Now().UnixMilli()
 	turnStartedAt := s.resolveTurnStartedAt(sessionID, opts.IsSchedulerTurn, nowMs)
@@ -296,51 +296,7 @@ func (s *Service) persistAndDispatchDriverTurn(
 	s.setTurnTrackingUserInput(sessionID, cleanInput.attachments, cleanInput.media, cleanInput.skills, cleanInput.mentions, turnStartedAt)
 	s.setTurnTrackingSubagentWake(sessionID, cleanInput.isSubagentWake)
 
-	caps := CapabilitiesForDriver(in.drv)
-	appendCtx := append(slices.Clone(plan.AppendContext), plan.UserTurnContext...)
-	var userTurnCtx []string
-	if caps.SupportsDeveloperInstructions {
-		appendCtx = slices.Clone(plan.AppendContext)
-		userTurnCtx = slices.Clone(plan.UserTurnContext)
-	}
-	var profOverride *agentproto.ExecutionProfile
-	if plan.ProfileOverride != nil {
-		cp := plan.ProfileOverride.Clone()
-		profOverride = &cp
-	}
-	turnReq := ProviderTurnRequest{
-		SessionID:            sessionID,
-		Prompt:               prep.reqPrompt,
-		RawPrompt:            prompt,
-		TitleSeed:            firstNonEmptyString(opts.TitleSeed, opts.FallbackTitleSeed),
-		Model:                effProfile.Model,
-		Effort:               effProfile.Effort,
-		ServiceTier:          firstNonEmptyString(effProfile.ServiceTier, opts.ServiceTier),
-		ContextWindow:        firstNonEmptyString(opts.ContextWindow, effProfile.ContextWindow),
-		AlwaysThinking:       firstNonNilBool(opts.AlwaysThinking, effProfile.AlwaysThinking),
-		Ultracode:            opts.Ultracode || effProfile.Ultracode,
-		RuntimeMode:          effRuntime,
-		RuntimeModeOverride:  plan.RuntimeModeOverride,
-		DeveloperInstr:       effProfile.AppendPrompt,
-		AppendPrompt:         effProfile.AppendPrompt,
-		PromptPrefix:         plan.PromptPrefix,
-		AppendContext:        appendCtx,
-		UserTurnContext:      userTurnCtx,
-		Handoff:              handoff,
-		Attachments:          cleanInput.attachments,
-		Media:                cleanInput.media,
-		Skills:               cleanInput.skills,
-		Mentions:             cleanInput.mentions,
-		AllowedTools:         slices.Clone(plan.AllowedTools),
-		Profile:              effProfile.Clone(),
-		ProfileOverride:      profOverride,
-		IsSchedulerTurn:      opts.IsSchedulerTurn,
-		IsScheduledOverride:  isScheduledOverride,
-		ResourceDiagnosticID: opts.ResourceDiagnosticID,
-		MCPEndpointURL:       in.mcpEndpoint,
-		MCPBearerToken:       in.mcpToken,
-		ToolsSignature:       managed.toolsSig,
-	}
+	turnReq := buildProviderTurnRequest(in, managed, prep, cleanInput)
 
 	pending := s.beginTurnStart(sessionID, opts.ResourceDiagnosticID)
 	if pending == nil {
@@ -372,14 +328,81 @@ func (s *Service) persistAndDispatchDriverTurn(
 	cleanInput.startedAtMs = turnStartedAt
 	s.emitProviderTurnUserItem(cleanInput)
 
+	updated = s.recordDispatchedDriverTurn(updated, in, managed, prep, turnID, turnStartedAt)
+	return updated, turnID, nil
+}
+
+func buildProviderTurnRequest(
+	in providerDriverTurnInput,
+	managed *managedProviderSession,
+	prep driverTurnPreparedInput,
+	cleanInput providerUserItemInput,
+) ProviderTurnRequest {
+	sess, prompt, opts, plan := in.sess, in.prompt, in.opts, in.plan
+	effProfile, effRuntime := in.effProfile, in.effRuntime
+	caps := CapabilitiesForDriver(in.drv)
+	appendCtx := append(slices.Clone(plan.AppendContext), plan.UserTurnContext...)
+	var userTurnCtx []string
+	if caps.SupportsDeveloperInstructions {
+		appendCtx = slices.Clone(plan.AppendContext)
+		userTurnCtx = slices.Clone(plan.UserTurnContext)
+	}
+	var profOverride *agentproto.ExecutionProfile
+	if plan.ProfileOverride != nil {
+		cp := plan.ProfileOverride.Clone()
+		profOverride = &cp
+	}
+	return ProviderTurnRequest{
+		SessionID:            sess.ID,
+		Prompt:               prep.reqPrompt,
+		RawPrompt:            prompt,
+		TitleSeed:            firstNonEmptyString(opts.TitleSeed, opts.FallbackTitleSeed),
+		Model:                effProfile.Model,
+		Effort:               effProfile.Effort,
+		ServiceTier:          firstNonEmptyString(effProfile.ServiceTier, opts.ServiceTier),
+		ContextWindow:        firstNonEmptyString(opts.ContextWindow, effProfile.ContextWindow),
+		AlwaysThinking:       firstNonNilBool(opts.AlwaysThinking, effProfile.AlwaysThinking),
+		Ultracode:            opts.Ultracode || effProfile.Ultracode,
+		RuntimeMode:          effRuntime,
+		RuntimeModeOverride:  plan.RuntimeModeOverride,
+		DeveloperInstr:       effProfile.AppendPrompt,
+		AppendPrompt:         effProfile.AppendPrompt,
+		PromptPrefix:         plan.PromptPrefix,
+		AppendContext:        appendCtx,
+		UserTurnContext:      userTurnCtx,
+		Handoff:              in.handoff,
+		Attachments:          cleanInput.attachments,
+		Media:                cleanInput.media,
+		Skills:               cleanInput.skills,
+		Mentions:             cleanInput.mentions,
+		AllowedTools:         slices.Clone(plan.AllowedTools),
+		Profile:              effProfile.Clone(),
+		ProfileOverride:      profOverride,
+		IsSchedulerTurn:      opts.IsSchedulerTurn,
+		IsScheduledOverride:  in.isScheduledOverride,
+		ResourceDiagnosticID: opts.ResourceDiagnosticID,
+		MCPEndpointURL:       in.mcpEndpoint,
+		MCPBearerToken:       in.mcpToken,
+		ToolsSignature:       managed.toolsSig,
+	}
+}
+
+func (s *Service) recordDispatchedDriverTurn(
+	updated agentproto.Session,
+	in providerDriverTurnInput,
+	managed *managedProviderSession,
+	prep driverTurnPreparedInput,
+	turnID string,
+	turnStartedAt int64,
+) agentproto.Session {
 	isSlashCmd := isNativeSlashCommandPrompt(prep.reqPrompt)
-	finalSess, turnSnap, err := s.store.UpdateSession(sessionID, func(st *agentproto.Session) {
+	finalSess, turnSnap, err := s.store.UpdateSession(in.sess.ID, func(st *agentproto.Session) {
 		st.MessageCount++
-		if !isSlashCmd && handoff != nil {
+		if !isSlashCmd && in.handoff != nil {
 			st.PendingHandoff = nil
 		}
 		if tid := strings.TrimSpace(managed.ps.NativeThreadID()); tid != "" {
-			st.BindProviderThread(effProfile.Driver, effProfile.ProviderInstanceID, effProfile.ServerID, tid, turnStartedAt)
+			st.BindProviderThread(in.effProfile.Driver, in.effProfile.ProviderInstanceID, in.effProfile.ServerID, tid, turnStartedAt)
 		}
 		if prep.mergeBackPrefix != "" {
 			sc := st.EnsureSideChatState()
@@ -415,12 +438,11 @@ func (s *Service) persistAndDispatchDriverTurn(
 		}
 	})
 	if err == nil {
-		finalSess.PendingCount = s.pendingCountForSession(sessionID)
+		finalSess.PendingCount = s.pendingCountForSession(in.sess.ID)
 		updated = finalSess
 		s.notifyIndexChanged(s.withPendingCounts(turnSnap))
 	}
-
-	return updated, turnID, nil
+	return updated
 }
 
 func isNativeSlashCommandPrompt(prompt string) bool {

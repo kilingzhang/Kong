@@ -7,18 +7,6 @@ import (
 	"time"
 )
 
-//archlint:keep platform-specific helper invoked by package tests
-func (s *Service) setActiveTurn(sessionID, turnID string) {
-	if turnID == "" {
-		return
-	}
-	s.turnRT.runtimeMu.Lock()
-	if p := s.turnRT.startingTurnBySession[sessionID]; p == nil || !p.completedTurnIDs[turnID] {
-		s.turnRT.activeTurnBySession[sessionID] = turnID
-	}
-	s.turnRT.runtimeMu.Unlock()
-}
-
 func (s *Service) beginTurnStart(sessionID string, diagnosisIDs ...string) *pendingTurnStart {
 	p := &pendingTurnStart{completedTurnIDs: make(map[string]bool)}
 	diagnosisID := ""

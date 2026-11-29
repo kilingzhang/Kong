@@ -88,11 +88,6 @@ func terminateProcess(pid int) {
 	}
 }
 
-//archlint:keep platform-specific helper invoked by package tests
-func SetExtProcessGroup(cmd *exec.Cmd) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-}
-
 func SignalExtProcessGroup(pid int) {
 	if pid <= 1 || pid == os.Getpid() {
 		return
