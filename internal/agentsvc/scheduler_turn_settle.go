@@ -221,6 +221,10 @@ func (s *Service) promoteOutOfTurnDriverTurnStart(sessionID, turnID string) {
 func (s *Service) finishDriverTurn(sessionID string, ev agentproto.SessionEvent) {
 	s.batcher.FlushTurn(sessionID, ev.TurnID)
 	s.cancelPendingRequestsForTurn(sessionID, ev.TurnID, "cancelled")
+	// Claim a pending stall timeout before completeTurnRuntime closes the turn-ended
+	// channel. Otherwise the stall monitor's fallback can consume the reason first and
+	// this interrupted completion then overwrites the auto-stop error with "interrupted".
+	stallKind, stallReason, stallTimedOut := s.stallMonitor.consumeTimeoutReason(sessionID, ev.TurnID)
 	elapsedMs := s.completeTurnRuntime(sessionID, ev.TurnID)
 	durMs := ev.DurationMs
 	if durMs <= 0 {
@@ -250,7 +254,7 @@ func (s *Service) finishDriverTurn(sessionID string, ev agentproto.SessionEvent)
 
 	errMsg := strings.TrimSpace(ev.Error)
 	tr := s.takeTurnTrackingForCompletion(sessionID, ev.TurnID)
-	if stallKind, stallReason, ok := s.stallMonitor.consumeTimeoutReason(sessionID, ev.TurnID); ok {
+	if stallTimedOut {
 		status = "failed"
 		nextStatus = "error"
 		errMsg = stallReason

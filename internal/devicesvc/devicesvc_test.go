@@ -330,8 +330,18 @@ func TestDetectXcodeDeveloperDirOnDarwin(t *testing.T) {
 	if _, err := os.Stat("/Applications/Xcode.app/Contents/Developer/usr/bin/simctl"); err != nil {
 		t.Skip("Xcode.app not installed on this host")
 	}
-	// Strip DEVELOPER_DIR from base env to simulate xcode-select pointing to CommandLineTools.
+	// Simulate xcode-select pointing at CommandLineTools: this fake xcrun fails unless
+	// DEVELOPER_DIR is set, so only the installed Xcode.app fallback can make simctl work.
+	// Stripping DEVELOPER_DIR alone is not enough on hosts where xcode-select already
+	// points at Xcode, because the inherited toolchain keeps working.
+	binDir := t.TempDir()
+	xcrunPath := filepath.Join(binDir, "xcrun")
+	xcrunScript := "#!/bin/sh\nif [ -z \"$DEVELOPER_DIR\" ]; then exit 1; fi\nexec /usr/bin/xcrun \"$@\"\n"
+	if err := os.WriteFile(xcrunPath, []byte(xcrunScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	baseEnv := deleteEnvValue(os.Environ(), "DEVELOPER_DIR")
+	baseEnv = setEnvValue(baseEnv, "PATH", binDir+string(os.PathListSeparator)+envValue(baseEnv, "PATH"))
 	devDir, ok := DetectXcodeDeveloperDir(t.Context(), baseEnv)
 	if !ok || devDir == "" {
 		t.Fatalf("expected DetectXcodeDeveloperDir to locate installed Xcode.app, got dir=%q ok=%v", devDir, ok)
