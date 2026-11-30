@@ -294,10 +294,15 @@ Usage: script/publish-release.sh --publish [--beta] [--skip-windows] [--notes-fi
 verified iOS TestFlight upload while macOS packages. The macOS app and DMG
 must pass Apple notarization and ticket validation, and TestFlight must
 verify, before the macOS GitHub Release is published.
-If the macOS build fails after the IPA is ready, the internal TestFlight
+If the macOS build fails after the IPA is ready, the TestFlight
 build may already exist; fix the macOS build, run --upload (or --resume-upload
 if local macOS artifacts are already notarized), then rerun with --resume-ios.
 --beta requires a prerelease version such as 0.2.9-beta.1.
+Beta uploads target the internal Internal Testers group. Stable uploads target
+the external Stable group and wait for beta app review, which requires Test
+Information (contact name, email, and phone) in App Store Connect.
+KONG_TESTFLIGHT_REVIEW_TIMEOUT sets the external review wait in seconds
+(default 3600).
 --resume-ios continues an interrupted --publish using the same macOS draft
 and the already uploaded iOS build for the configured version and build number.
 It validates the tickets on the uploaded macOS assets before publishing.
@@ -352,6 +357,9 @@ fi
 if [ -n "$NOTES_FILE" ] && { [ ! -f "$NOTES_FILE" ] || [ ! -r "$NOTES_FILE" ]; }; then
   echo "error: cannot read release notes at $NOTES_FILE" >&2
   exit 1
+fi
+if [ -n "$NOTES_FILE" ]; then
+  export KONG_TESTFLIGHT_WHATS_NEW="$(cat "$NOTES_FILE")"
 fi
 
 CFG_VERSION="$(python3 -c 'import json; print(json.load(open("mygo.json"))["version"])')"

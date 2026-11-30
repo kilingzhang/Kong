@@ -81,9 +81,15 @@ An official version always comes from a promoted beta.
 Set the release version in `mygo.json` and `internal/kongd` before running.
 For a Beta such as `0.2.10-beta.1`, keep the iOS
 `ios.infoPlist.CFBundleShortVersionString` at `0.2.10`. Set a new
-`ios.buildNumber` for each new iOS upload. Both channels use Kong Remote's
-`Internal Testers` group by default. `KONG_ASC_APP_ID` and
-`KONG_TESTFLIGHT_GROUP` override the App Store Connect app and internal group.
+`ios.buildNumber` for each new iOS upload. Beta releases upload to the
+internal `Internal Testers` group. Stable promotions upload to the external
+`Stable` group and wait for Apple's beta app review, which requires Test
+Information (contact name, email, and phone) in App Store Connect.
+`KONG_ASC_APP_ID` overrides the App Store Connect app.
+`KONG_TESTFLIGHT_GROUP` overrides the channel's group name only when the group
+matches that channel's internal or external type.
+`KONG_TESTFLIGHT_REVIEW_TIMEOUT` sets the external review wait in seconds
+(default 3600).
 
 The script runs the full test suite, builds and verifies both packages, and
 prepares a GitHub draft. The verified iOS build uploads to TestFlight while

@@ -39,7 +39,13 @@ Publish macOS and iOS together for each Kong release. Releases default to the
 beta channel: use `./script/publish-release.sh --publish --beta` with a
 prerelease version such as `0.2.44-beta.1`. The script publishes the macOS
 GitHub prerelease after verifying that the matching iOS build is available to
-the configured internal TestFlight group.
+the channel's internal TestFlight group.
+
+Beta iOS builds upload to the internal `Internal Testers` group. A promoted
+stable iOS build uploads to the external `Stable` group, which requires Test
+Information in App Store Connect and Apple's beta app review. If review is
+still pending when the release would publish, the macOS release stays a draft;
+rerun with `--resume-ios` after Apple approves the build.
 
 Publish a stable release only when the user explicitly asks to promote a named
 beta. Promotion must reuse that beta's commit, change only the version and iOS

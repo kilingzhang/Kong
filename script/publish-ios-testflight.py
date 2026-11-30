@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Prepare Kong's signed iOS artifact and publish it to internal TestFlight."""
+"""Prepare Kong's signed iOS artifact and publish it to TestFlight.
+
+Beta releases use the internal Testers group. Stable promotions use the
+external Stable group, which requires Apple's beta app review.
+"""
 
 import argparse
 from datetime import datetime, timezone
@@ -21,6 +25,7 @@ ROOT = Path(__file__).resolve().parent.parent
 BUNDLE_ID = "app.kong"
 NUMERIC_VERSION = r"[0-9]+\.[0-9]+\.[0-9]+"
 RELEASE_VERSION = rf"({NUMERIC_VERSION})(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
+TESTFLIGHT_GROUPS = {"beta": "Internal Testers", "stable": "Stable"}
 
 
 class ReleaseError(Exception):
@@ -54,7 +59,7 @@ def read_config():
     # top-level version, including any prerelease suffix omitted from Info.plist.
     slug = config.get("slug") or re.sub(r"[^a-z0-9]+", "-", config["name"].lower()).strip("-")
     ipa = ROOT / config.get("out", "build") / "ios-arm64" / f"{slug}-{release}.ipa"
-    return match[1], build, team, ipa
+    return match[1], build, team, ipa, release
 
 
 _ACTIVE_PROC = None
@@ -118,16 +123,16 @@ def target_group(app_id, group_name):
     if app["id"] != app_id or app["attributes"]["bundleId"] != BUNDLE_ID:
         raise ReleaseError(f"App Store Connect app {app_id} must have bundle ID {BUNDLE_ID}.")
 
-    groups = asc("testflight", "groups", "list", "--app", app_id, "--internal", "--paginate")["data"]
+    groups = asc("testflight", "groups", "list", "--app", app_id, "--paginate")["data"]
     # Apple uses a non-breaking space in some default TestFlight group names.
     matches = [
-        group["id"] for group in groups
-        if group["attributes"]["isInternalGroup"] is True
-        and group["attributes"]["name"].replace("\u00a0", " ") == group_name.replace("\u00a0", " ")
+        group for group in groups
+        if group["attributes"]["name"].replace("\u00a0", " ") == group_name.replace("\u00a0", " ")
     ]
     if len(matches) != 1:
-        raise ReleaseError(f"Expected one internal TestFlight group named {group_name!r}.")
-    return matches[0]
+        raise ReleaseError(f"Expected one TestFlight group named {group_name!r}.")
+    group = matches[0]
+    return group["id"], group["attributes"]["isInternalGroup"] is True
 
 
 def exact_build(app_id, version, build_number):
@@ -346,7 +351,7 @@ def ipa_digest(path):
         return digest.hexdigest()
 
 
-def group_contains_build(app_id, group_id, build_id):
+def group_contains_build(app_id, group_id, internal, build_id):
     membership = asc("builds", "groups", "list", "--build-id", build_id)
     if (
         membership["appId"] != app_id
@@ -354,22 +359,32 @@ def group_contains_build(app_id, group_id, build_id):
         or membership["complete"] is not True
     ):
         raise ReleaseError("App Store Connect did not return complete membership for the requested build.")
-    return any(group["id"] == group_id and group["type"] == "internal" for group in membership["groups"])
+    expected_type = "internal" if internal else "external"
+    return any(
+        group["id"] == group_id and group["type"] == expected_type
+        for group in membership["groups"]
+    )
 
 
-def verify_distribution(app_id, group_id, build_id):
-    member = group_contains_build(app_id, group_id, build_id)
+def verify_distribution(app_id, group_id, group_name, internal, version, build_number, build_id):
+    member = group_contains_build(app_id, group_id, internal, build_id)
     if not member:
         asc("builds", "add-groups", "--build-id", build_id, "--group", group_id)
-        member = group_contains_build(app_id, group_id, build_id)
+        member = group_contains_build(app_id, group_id, internal, build_id)
+    if not member:
+        raise ReleaseError(f"The build is not a member of TestFlight group {group_name!r}.")
 
-    detail = asc("builds", "build-beta-detail", "view", "--build-id", build_id)["data"]
-    state = detail["attributes"]["internalBuildState"]
-    if not member or state != "IN_BETA_TESTING":
-        raise ReleaseError(
-            f"TestFlight group membership is {member} and internalBuildState is {state}. "
-            "Retry with --resume-ios once App Store Connect makes the build available."
-        )
+    if internal:
+        detail = asc("builds", "build-beta-detail", "view", "--build-id", build_id)["data"]
+        state = detail["attributes"]["internalBuildState"]
+        if state != "IN_BETA_TESTING":
+            raise ReleaseError(
+                f"TestFlight internalBuildState is {state}. "
+                "Retry with --resume-ios once App Store Connect makes the build available."
+            )
+        return
+
+    wait_for_external_testing(app_id, version, build_number, build_id)
 
 
 def _poll_config():
@@ -382,6 +397,113 @@ def _poll_config():
     except ValueError:
         timeout = 1800
     return poll_interval, timeout
+
+
+def _review_timeout():
+    try:
+        return max(60, int(os.environ.get("KONG_TESTFLIGHT_REVIEW_TIMEOUT", "3600")))
+    except ValueError:
+        return 3600
+
+
+def ensure_review_details(app_id):
+    details = asc("testflight", "review", "view", "--app", app_id)["data"]
+    if len(details) != 1:
+        raise ReleaseError("App Store Connect did not return one beta app review detail.")
+    attributes = details[0]["attributes"]
+    missing = [
+        label for key, label in (
+            ("contactFirstName", "contact first name"),
+            ("contactLastName", "contact last name"),
+            ("contactEmail", "contact email"),
+            ("contactPhone", "contact phone"),
+        )
+        if not (attributes.get(key) or "").strip()
+    ]
+    if missing:
+        raise ReleaseError(
+            "External TestFlight requires App Store Connect Test Information; missing "
+            + ", ".join(missing)
+            + ". Set it with `asc testflight review edit --id <detail-id> ...` "
+            "before promoting a stable build."
+        )
+
+
+def ensure_build_test_notes(build_id, version, build_number):
+    entries = asc("builds", "test-notes", "list", "--build-id", build_id)["data"]
+    missing = [
+        entry for entry in entries
+        if not (entry["attributes"].get("whatsNew") or "").strip()
+    ]
+    if not missing:
+        return
+    notes = os.environ.get("KONG_TESTFLIGHT_WHATS_NEW", "").strip()
+    if not notes:
+        notes = f"Kong {version} ({build_number}) stable release."
+    notes = notes[:4000]
+    for entry in missing:
+        asc(
+            "builds", "test-notes", "update",
+            "--build-id", build_id,
+            "--locale", entry["attributes"]["locale"],
+            "--whats-new", notes,
+        )
+
+
+def external_build_state(build_id):
+    detail = asc("builds", "build-beta-detail", "view", "--build-id", build_id)["data"]
+    return detail["attributes"].get("externalBuildState")
+
+
+def wait_for_external_testing(app_id, version, build_number, build_id):
+    label = f"iOS {version} ({build_number})"
+    poll_interval, _ = _poll_config()
+    timeout = _review_timeout()
+    start = time.monotonic()
+    submitted = False
+    last_summary = None
+    last_log = start
+
+    while True:
+        state = external_build_state(build_id)
+        if state == "IN_BETA_TESTING":
+            return
+        if state in ("BETA_REJECTED", "EXPIRED", "PROCESSING_EXCEPTION", "MISSING_EXPORT_COMPLIANCE"):
+            raise ReleaseError(
+                f"External TestFlight review for {label} is {state}. Resolve it in App Store "
+                "Connect, then retry with --resume-ios."
+            )
+        if not submitted and state in ("READY_FOR_BETA_SUBMISSION", "READY_FOR_BETA_TESTING"):
+            ensure_review_details(app_id)
+            ensure_build_test_notes(build_id, version, build_number)
+            try:
+                asc("testflight", "review", "submit", "--build-id", build_id, "--confirm")
+            except ReleaseError:
+                if external_build_state(build_id) not in ("WAITING_FOR_BETA_REVIEW", "IN_BETA_TESTING"):
+                    raise
+            submitted = True
+            state = external_build_state(build_id)
+            if state == "IN_BETA_TESTING":
+                return
+
+        now = time.monotonic()
+        elapsed = int(now - start)
+        if state != last_summary or (now - last_log) >= 60:
+            mins, secs = divmod(elapsed, 60)
+            print(
+                f"  • [{label}] external TestFlight state={state} "
+                f"(elapsed {mins:02d}:{secs:02d})",
+                flush=True,
+            )
+            last_summary = state
+            last_log = now
+
+        if elapsed >= timeout:
+            raise ReleaseError(
+                f"Timed out after {elapsed}s waiting for beta app review of {label} "
+                f"(externalBuildState {state}). Rerun with --resume-ios after Apple approves it."
+            )
+        time.sleep(poll_interval)
 
 
 def wait_for_upload_and_build(app_id, version, build_number, *, upload_id=None, build_id=None):
@@ -469,7 +591,7 @@ def upload_prepared(version, build_number, team, ipa, app_id, group_id):
     return build
 
 
-def finish_build(app_id, group_id, group_name, version, build_number):
+def finish_build(app_id, group_id, group_name, internal, version, build_number):
     label = f"iOS {version} ({build_number})"
     build = exact_build(app_id, version, build_number)
     if not build:
@@ -492,18 +614,26 @@ def finish_build(app_id, group_id, group_name, version, build_number):
         raise ReleaseError("The App Store Connect build has no build upload.")
     verify_upload(linked_upload["id"], version, build_number)
     check_build_state(build)
-    verify_distribution(app_id, group_id, build["id"])
+    verify_distribution(app_id, group_id, group_name, internal, version, build_number, build["id"])
     print(f"==> TestFlight {label} is VALID and IN_BETA_TESTING in {group_name}", flush=True)
 
 
 def release(phase, resume):
-    version, build_number, team, ipa = read_config()
+    version, build_number, team, ipa, release_version = read_config()
+    channel = "beta" if "-" in release_version else "stable"
     app_id = os.environ.get("KONG_ASC_APP_ID", "6836250287")
-    group_name = os.environ.get("KONG_TESTFLIGHT_GROUP", "Internal Testers")
+    group_name = os.environ.get("KONG_TESTFLIGHT_GROUP", TESTFLIGHT_GROUPS[channel])
     if not re.fullmatch(r"[0-9]+", app_id) or not group_name.strip():
         raise ReleaseError("Set a numeric KONG_ASC_APP_ID and a nonempty KONG_TESTFLIGHT_GROUP.")
 
-    group_id = target_group(app_id, group_name)
+    group_id, internal = target_group(app_id, group_name)
+    if internal != (channel == "beta"):
+        expected = "internal" if channel == "beta" else "external"
+        raise ReleaseError(
+            f"{channel} releases target the {expected} TestFlight group "
+            f"{TESTFLIGHT_GROUPS[channel]!r}; {group_name!r} is "
+            f"{'internal' if internal else 'external'}."
+        )
     build = exact_build(app_id, version, build_number)
     existing_upload = None if build else find_matching_upload(app_id, version, build_number)
     label = f"iOS {version} ({build_number})"
@@ -524,7 +654,9 @@ def release(phase, resume):
                 f"App Store Connect already has {label}. Use --resume-ios for that release "
                 "or increment ios.buildNumber for a new build."
             )
-        print(f"==> TestFlight preflight OK: {label} ready for {group_name}", flush=True)
+        if not internal:
+            ensure_review_details(app_id)
+        print(f"==> TestFlight preflight OK: {label} ({channel}) ready for {group_name}", flush=True)
         return
 
     if phase == "prepare":
@@ -577,13 +709,13 @@ def release(phase, resume):
         return
 
     if phase == "finish":
-        finish_build(app_id, group_id, group_name, version, build_number)
+        finish_build(app_id, group_id, group_name, internal, version, build_number)
         return
 
     if resume:
         if not build and not existing_upload:
             raise ReleaseError(f"No App Store Connect build matches {label} for --resume.")
-        finish_build(app_id, group_id, group_name, version, build_number)
+        finish_build(app_id, group_id, group_name, internal, version, build_number)
         return
 
     if build or existing_upload:
@@ -592,7 +724,7 @@ def release(phase, resume):
             "or increment ios.buildNumber for a new build."
         )
     upload_prepared(version, build_number, team, ipa, app_id, group_id)
-    finish_build(app_id, group_id, group_name, version, build_number)
+    finish_build(app_id, group_id, group_name, internal, version, build_number)
 
 
 def main():
