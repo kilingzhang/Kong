@@ -127,12 +127,12 @@ func (s *Server) ensureICloudMeshCredential(
 	s.meshSync.meshSecretMu.Lock()
 	defer s.meshSync.meshSecretMu.Unlock()
 
-	currentScope, err := s.currentAppleCloudAccountScope(ctx)
+	currentScope, legacyScope, err := s.currentAppleCloudAccountScopes(ctx)
 	if err != nil {
 		return "", kongproto.PairedClientSummary{}, false, err
 	}
 	requestedScope := strings.TrimSpace(accountScope)
-	if requestedScope != "" && requestedScope != currentScope {
+	if requestedScope != "" && !isSameAppleCloudAccount(requestedScope, currentScope, legacyScope) {
 		return "", kongproto.PairedClientSummary{}, false, errors.New("requested iCloud account scope is stale")
 	}
 	accountScope = currentScope
@@ -141,7 +141,7 @@ func (s *Server) ensureICloudMeshCredential(
 	}
 
 	var idRow, hasIDRow = s.loadNodeIdentityRow()
-	if hasIDRow && strings.TrimSpace(idRow.ICloudAccountScope) != "" && strings.TrimSpace(idRow.ICloudAccountScope) != accountScope {
+	if hasIDRow && strings.TrimSpace(idRow.ICloudAccountScope) != "" && !isSameAppleCloudAccount(idRow.ICloudAccountScope, accountScope, legacyScope) {
 		if err := s.revokeStoredICloudTokenLocked(idRow.ICloudTokenID); err != nil {
 			return "", kongproto.PairedClientSummary{}, false, err
 		}
@@ -290,44 +290,58 @@ func (s *Server) onPairedClientRevoked(cred pairedCredential) {
 	}
 }
 
-func (s *Server) currentAppleCloudAccountScope(ctx context.Context) (string, error) {
+func isSameAppleCloudAccount(storedScope, currentScope, legacyScope string) bool {
+	stored := strings.TrimSpace(storedScope)
+	if stored == "" {
+		return true
+	}
+	if cur := strings.TrimSpace(currentScope); cur != "" && stored == cur {
+		return true
+	}
+	if leg := strings.TrimSpace(legacyScope); leg != "" && stored == leg {
+		return true
+	}
+	return false
+}
+
+func (s *Server) currentAppleCloudAccountScopes(ctx context.Context) (string, string, error) {
 	if s == nil {
-		return "", errors.New("iCloud account status is unavailable")
+		return "", "", errors.New("iCloud account status is unavailable")
 	}
 	if s.cfg.AppleCloudStatus != nil {
-		return accountScopeFromStatus(s.cfg.AppleCloudStatus(ctx))
+		return accountScopesFromStatus(s.cfg.AppleCloudStatus(ctx))
 	}
 	s.mu.Lock()
 	backend := s.meshSync.meshBackend
 	s.mu.Unlock()
 	if backend != nil {
-		return accountScopeFromStatus(backend.Status(ctx))
+		return accountScopesFromStatus(backend.Status(ctx))
 	}
 	if s.shouldDisableRealAppleCloud() {
-		return "", errors.New("iCloud account status is unavailable")
+		return "", "", errors.New("iCloud account status is unavailable")
 	}
 	service, err := applecloud.NewService()
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	return accountScopeFromStatus(service.Status(ctx))
+	return accountScopesFromStatus(service.Status(ctx))
 }
 
-func accountScopeFromStatus(status applecloud.AccountStatus, err error) (string, error) {
+func accountScopesFromStatus(status applecloud.AccountStatus, err error) (string, string, error) {
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if status.State != "available" {
 		if strings.TrimSpace(status.State) == "" {
-			return "", errors.New("iCloud account status is unavailable")
+			return "", "", errors.New("iCloud account status is unavailable")
 		}
-		return "", errors.New("iCloud account is " + status.State)
+		return "", "", errors.New("iCloud account is " + status.State)
 	}
 	scope := strings.TrimSpace(status.AccountScope)
 	if scope == "" {
-		return "", errors.New("iCloud account scope is unavailable")
+		return "", "", errors.New("iCloud account scope is unavailable")
 	}
-	return scope, nil
+	return scope, strings.TrimSpace(status.LegacyAccountScope), nil
 }
 
 func (s *Server) handleICloudSync(w http.ResponseWriter, r *http.Request) {

@@ -107,7 +107,14 @@ func (c *Controller) FetchPeerHosts(ctx context.Context) []applecloud.CloudNodeE
 	}
 	prevScope := c.accountScope
 	c.Status = st
-	c.accountScope = strings.TrimSpace(st.AccountScope)
+	nextScope := strings.TrimSpace(st.AccountScope)
+	legacyScope := strings.TrimSpace(st.LegacyAccountScope)
+	switch {
+	case st.State == "available" && nextScope != "":
+		c.accountScope = nextScope
+	case st.State == "signed_out":
+		c.accountScope = ""
+	}
 	c.Mu.Unlock()
 
 	store := c.host.BootstrapStore()
@@ -120,7 +127,7 @@ func (c *Controller) FetchPeerHosts(ctx context.Context) []applecloud.CloudNodeE
 		c.Mu.Unlock()
 		return nil
 	}
-	if prevScope != "" && prevScope != strings.TrimSpace(st.AccountScope) && store != nil {
+	if prevScope != "" && prevScope != nextScope && (legacyScope == "" || prevScope != legacyScope) && store != nil {
 		store.RemoveBySource("icloud")
 	}
 
@@ -224,7 +231,12 @@ func (c *Controller) RefreshStatus(ctx context.Context) applecloud.AccountStatus
 		st = c.Status
 	} else {
 		c.Status = st
-		c.accountScope = strings.TrimSpace(st.AccountScope)
+		switch {
+		case st.State == "available" && strings.TrimSpace(st.AccountScope) != "":
+			c.accountScope = strings.TrimSpace(st.AccountScope)
+		case st.State == "signed_out":
+			c.accountScope = ""
+		}
 		c.LastErr = ""
 		c.LastSyncAt = time.Now()
 	}

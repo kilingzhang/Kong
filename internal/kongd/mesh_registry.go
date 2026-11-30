@@ -360,11 +360,12 @@ func (r *meshRegistrar) syncOnce(ctx context.Context, forceFetch bool) (error, b
 	}
 
 	scope := strings.TrimSpace(status.AccountScope)
+	legacyScope := strings.TrimSpace(status.LegacyAccountScope)
 	if scope == "" {
 		return errors.New("iCloud account scope is unavailable"), true
 	}
 	r.signedOutRevoked = false
-	if r.accountScope != "" && r.accountScope != scope {
+	if r.accountScope != "" && !isSameAppleCloudAccount(r.accountScope, scope, legacyScope) {
 		if r.revokeForAccount != nil {
 			if rErr := r.revokeForAccount(ctx, scope); rErr != nil {
 				r.reportError("revokeAccountSwitch", rErr)

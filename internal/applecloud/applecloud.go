@@ -13,10 +13,11 @@ const HostHeartbeatInterval = 5 * time.Minute
 // AccountStatus reports whether the host build is provisioned for iCloud and whether
 // the user is signed in to an Apple Account.
 type AccountStatus struct {
-	State        string // "available", "signed_out", "restricted", "not_provisioned", "temporarily_unavailable", "unsupported"
-	ContainerID  string
-	AccountScope string
-	Detail       string
+	State              string // "available", "signed_out", "restricted", "not_provisioned", "temporarily_unavailable", "unsupported"
+	ContainerID        string
+	AccountScope       string
+	LegacyAccountScope string
+	Detail             string
 }
 
 // CloudNodeEntry represents one row in the KongMesh CloudKit zone (recordName = HostID),

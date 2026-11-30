@@ -174,6 +174,79 @@ final class ApplecloudTests: XCTestCase {
         XCTAssertEqual(decoded?.relaySecret, "kong-relay://example:8443")
         XCTAssertEqual(decoded?.updatedAtMs, 1700000000123)
     }
+
+    func testAccountScopeCacheKeepsCloudKitScopeAcrossTransientOutage() async {
+        let cacheURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ck-account-scope-\(UUID().uuidString).plist")
+        defer { try? FileManager.default.removeItem(at: cacheURL) }
+
+        let state = ScopeProviderBox(ckScope: "", ubiquityScope: "ubiq-acct-1")
+        let cold = AccountScopeCache(
+            cacheURL: cacheURL,
+            fetchCloudKitScope: { state.ckScope },
+            currentUbiquityScope: { state.ubiquityScope }
+        )
+
+        // Never fall back to raw ubiquity hash when CloudKit has not resolved yet.
+        let beforeOnline = await cold.resolve()
+        XCTAssertEqual(beforeOnline, ResolvedAccountScope(accountScope: "", legacyAccountScope: "ubiq-acct-1"))
+
+        // Once CloudKit resolves, cache the mapping and return the canonical CloudKit scope.
+        state.setCKScope("ck-acct-1")
+        let online = await cold.resolve()
+        XCTAssertEqual(online, ResolvedAccountScope(accountScope: "ck-acct-1", legacyAccountScope: "ubiq-acct-1"))
+
+        // Transient CloudKit failure for the same ubiquity token reuses the cached CloudKit scope.
+        state.setCKScope("")
+        let transientOutage = await cold.resolve()
+        XCTAssertEqual(transientOutage, ResolvedAccountScope(accountScope: "ck-acct-1", legacyAccountScope: "ubiq-acct-1"))
+
+        // Reloading from disk keeps the same mapping across process restarts during an outage.
+        let reloaded = AccountScopeCache(
+            cacheURL: cacheURL,
+            fetchCloudKitScope: { "" },
+            currentUbiquityScope: { "ubiq-acct-1" }
+        )
+        let fromDisk = await reloaded.cachedForCurrentUbiquity()
+        XCTAssertEqual(fromDisk, ResolvedAccountScope(accountScope: "ck-acct-1", legacyAccountScope: "ubiq-acct-1"))
+
+        // Switching to a different ubiquity token while offline must NOT reuse the previous CloudKit scope.
+        let switchedOffline = AccountScopeCache(
+            cacheURL: cacheURL,
+            fetchCloudKitScope: { "" },
+            currentUbiquityScope: { "ubiq-acct-2" }
+        )
+        let mismatch = await switchedOffline.cachedForCurrentUbiquity()
+        XCTAssertEqual(mismatch, ResolvedAccountScope(accountScope: "", legacyAccountScope: "ubiq-acct-2"))
+
+        // Signing out clears the disk cache.
+        await reloaded.clear()
+        let afterClear = await reloaded.cachedForCurrentUbiquity()
+        XCTAssertEqual(afterClear, ResolvedAccountScope(accountScope: "", legacyAccountScope: "ubiq-acct-1"))
+    }
+}
+
+private final class ScopeProviderBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _ckScope: String
+    private var _ubiquityScope: String
+
+    init(ckScope: String, ubiquityScope: String) {
+        self._ckScope = ckScope
+        self._ubiquityScope = ubiquityScope
+    }
+
+    var ckScope: String {
+        lock.withLock { _ckScope }
+    }
+
+    var ubiquityScope: String {
+        lock.withLock { _ubiquityScope }
+    }
+
+    func setCKScope(_ val: String) {
+        lock.withLock { _ckScope = val }
+    }
 }
 
 private actor CallCounter {

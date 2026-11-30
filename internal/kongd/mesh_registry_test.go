@@ -652,3 +652,78 @@ func TestMeshRegistryPrunesSupersededSelfRecordAndRespectsRemoveOptOut(t *testin
 		}
 	}
 }
+
+func TestLegacyUbiquityAccountScopeMigratesWithoutRevokingToken(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	zone := newInMemoryMeshZone()
+	clientA := zone.client("legacy-ubiq-1")
+	srvA, err := NewServer(daemonctl.Config{
+		StateDir:         t.TempDir(),
+		DirectListenAddr: "127.0.0.1:0",
+	}, nil)
+	if err != nil {
+		t.Fatalf("NewServer A: %v", err)
+	}
+	srvA.meshSync.meshBackend = clientA
+	runCtxA, stopA := context.WithCancel(ctx)
+	doneA := make(chan error, 1)
+	go func() { doneA <- srvA.Run(runCtxA) }()
+	defer func() {
+		stopA()
+		<-doneA
+	}()
+
+	cliA, _ := waitConnectLocal(t, ctx, srvA.cfg.StateDir, srvA.cfg.Endpoint)
+	defer cliA.Close(ctx)
+
+	if err := srvA.meshSync.meshRegistrar.syncNow(ctx); err != nil {
+		t.Fatalf("initial syncNow: %v", err)
+	}
+	idBefore, ok, err := srvA.db.GetNodeIdentity()
+	if err != nil || !ok || idBefore.ICloudAccountScope != "legacy-ubiq-1" || idBefore.ICloudTokenID == "" {
+		t.Fatalf("unexpected initial node_identity: %+v (err=%v)", idBefore, err)
+	}
+	oldTokenID := idBefore.ICloudTokenID
+
+	// Seed an existing iCloud peer record as if synced before upgrade.
+	if _, _, _, err := srvA.transports.hosts.put(kongproto.HostRecord{
+		HostID:          "hostid:peer-remote",
+		Label:           "kong-dev-remote",
+		Endpoints:       []string{"https://10.0.0.9:8421"},
+		TLSFingerprint:  "sha256:" + strings.Repeat("aa", 32),
+		Token:           "peer-tok-1",
+		Source:          "icloud",
+		RegistryManaged: true,
+	}, true); err != nil {
+		t.Fatalf("seed icloud peer: %v", err)
+	}
+
+	// Simulate upgrade to CloudKit user-record scope for the same Apple Account.
+	clientA.setStatus(applecloud.AccountStatus{
+		State:              "available",
+		ContainerID:        "iCloud.app.kong",
+		AccountScope:       "ck-acct-1",
+		LegacyAccountScope: "legacy-ubiq-1",
+	})
+
+	tok, summary, changed, err := srvA.ensureICloudMeshCredential(ctx, "iCloud Mesh", "", "ck-acct-1")
+	if err != nil {
+		t.Fatalf("ensureICloudMeshCredential after scope upgrade: %v", err)
+	}
+	if tok == "" || changed || summary.ID != oldTokenID {
+		t.Fatalf("expected existing iCloud token %s preserved without rotation, got id=%s changed=%v", oldTokenID, summary.ID, changed)
+	}
+	if _, stillExists := srvA.transports.pairing.pairedCredentialByID(oldTokenID); !stillExists {
+		t.Fatalf("expected previous iCloud token %s NOT to be revoked on legacy scope upgrade", oldTokenID)
+	}
+	idAfter, ok, err := srvA.db.GetNodeIdentity()
+	if err != nil || !ok || idAfter.ICloudAccountScope != "ck-acct-1" || idAfter.ICloudTokenID != oldTokenID {
+		t.Fatalf("expected node_identity upgraded in place to ck-acct-1 keeping token %s, got %+v (err=%v)", oldTokenID, idAfter, err)
+	}
+	listOut, err := srvA.transports.hosts.list(true)
+	if err != nil || len(listOut.Hosts) != 1 || listOut.Hosts[0].Token != "peer-tok-1" {
+		t.Fatalf("expected existing iCloud peer preserved on legacy scope upgrade, got %+v (err=%v)", listOut.Hosts, err)
+	}
+}

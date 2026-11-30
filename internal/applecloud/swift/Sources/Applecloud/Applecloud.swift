@@ -479,6 +479,7 @@ final class AppleCloudService: Service {
                 state: "not_provisioned",
                 containerID: kongContainerID,
                 accountScope: "",
+                legacyAccountScope: "",
                 detail: ""
             )
         }
@@ -487,12 +488,13 @@ final class AppleCloudService: Service {
             let acct = try await container.accountStatus()
             switch acct {
             case .available:
-                let scope = await resolveAccountScope()
-                if !scope.isEmpty {
+                let resolved = await resolveAccountScope()
+                if !resolved.accountScope.isEmpty {
                     return AccountStatus(
                         state: "available",
                         containerID: kongContainerID,
-                        accountScope: scope,
+                        accountScope: resolved.accountScope,
+                        legacyAccountScope: resolved.legacyAccountScope,
                         detail: ""
                     )
                 }
@@ -500,13 +502,16 @@ final class AppleCloudService: Service {
                     state: "temporarily_unavailable",
                     containerID: kongContainerID,
                     accountScope: "",
+                    legacyAccountScope: resolved.legacyAccountScope,
                     detail: ""
                 )
             case .noAccount:
+                await AccountScopeCache.shared.clear()
                 return AccountStatus(
                     state: "signed_out",
                     containerID: kongContainerID,
                     accountScope: "",
+                    legacyAccountScope: "",
                     detail: ""
                 )
             case .restricted:
@@ -514,6 +519,7 @@ final class AppleCloudService: Service {
                     state: "restricted",
                     containerID: kongContainerID,
                     accountScope: "",
+                    legacyAccountScope: "",
                     detail: ""
                 )
             case .couldNotDetermine, .temporarilyUnavailable:
@@ -522,14 +528,16 @@ final class AppleCloudService: Service {
                 break
             }
         } catch {
-            // Fall back to ubiquityIdentityToken when CloudKit status is transiently unavailable.
+            // Fall back to the cached CloudKit user scope for the same ubiquity
+            // token when CloudKit account status is transiently unavailable.
         }
-        let fallbackScope = ubiquityAccountScope()
-        if !fallbackScope.isEmpty {
+        let cached = await AccountScopeCache.shared.cachedForCurrentUbiquity()
+        if !cached.accountScope.isEmpty {
             return AccountStatus(
                 state: "available",
                 containerID: kongContainerID,
-                accountScope: fallbackScope,
+                accountScope: cached.accountScope,
+                legacyAccountScope: cached.legacyAccountScope,
                 detail: ""
             )
         }
@@ -537,6 +545,7 @@ final class AppleCloudService: Service {
             state: "temporarily_unavailable",
             containerID: kongContainerID,
             accountScope: "",
+            legacyAccountScope: cached.legacyAccountScope,
             detail: ""
         )
     }
@@ -550,7 +559,7 @@ final class AppleCloudService: Service {
         let hostID = entry.hostID.trimmingCharacters(in: .whitespacesAndNewlines)
         let cardJSON = entry.nodeCardJSON.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !hostID.isEmpty, !cardJSON.isEmpty else { return }
-        let scope = await resolveAccountScope()
+        let scope = (await resolveAccountScope()).accountScope
         guard !scope.isEmpty else {
             throw CocoaError(.coderInvalidValue)
         }
@@ -571,7 +580,7 @@ final class AppleCloudService: Service {
 
     func fetchNodeCards(excludeHostID: String, forceRefresh: Bool) async throws -> [CloudNodeEntry] {
         guard hasCloudKitContainerEntitlement() else { return [] }
-        let scope = await resolveAccountScope()
+        let scope = (await resolveAccountScope()).accountScope
         guard !scope.isEmpty else { return [] }
         let excluded = excludeHostID.trimmingCharacters(in: .whitespacesAndNewlines)
         let all = try await CloudKitMeshStore.shared.fetchAll(accountScope: scope, forceRefresh: forceRefresh)
@@ -1311,15 +1320,133 @@ private func cloudKitAccountScope() async -> String {
     }
 }
 
-private func resolveAccountScope() async -> String {
-    // Prefer the CloudKit user record so every platform derives the same scope
-    // for the same account; the ubiquity token only backs platforms where the
-    // CloudKit identity is unavailable.
-    let ckScope = await cloudKitAccountScope()
-    if !ckScope.isEmpty {
-        return ckScope
+struct ResolvedAccountScope: Sendable, Equatable {
+    var accountScope: String
+    var legacyAccountScope: String
+}
+
+private struct AccountScopeDiskCache: Codable, Sendable {
+    var ubiquityScope: String
+    var cloudKitScope: String
+}
+
+private func defaultAccountScopeCacheURL() -> URL? {
+    guard let cachesDir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else {
+        return nil
     }
-    return ubiquityAccountScope()
+    return cachesDir
+        .appendingPathComponent("app.kong", isDirectory: true)
+        .appendingPathComponent("cloudkit-account-scope-v1.plist", isDirectory: false)
+}
+
+// Keeps the CloudKit user-record scope stable across transient CloudKit outages.
+// Never returns the raw ubiquity token hash as `accountScope`: mixing two
+// different hash spaces for the same Apple Account would look like an account
+// switch and trigger credential revocation and peer deletion.
+actor AccountScopeCache {
+    static let shared = AccountScopeCache(
+        cacheURL: defaultAccountScopeCacheURL(),
+        fetchCloudKitScope: { await cloudKitAccountScope() },
+        currentUbiquityScope: { ubiquityAccountScope() }
+    )
+
+    private let cacheURL: URL?
+    private let fetchCloudKitScope: @Sendable () async -> String
+    private let currentUbiquityScope: @Sendable () -> String
+
+    private var loadedFromDisk = false
+    private var cachedUbiquityScope = ""
+    private var cachedCloudKitScope = ""
+
+    init(
+        cacheURL: URL?,
+        fetchCloudKitScope: @escaping @Sendable () async -> String,
+        currentUbiquityScope: @escaping @Sendable () -> String
+    ) {
+        self.cacheURL = cacheURL
+        self.fetchCloudKitScope = fetchCloudKitScope
+        self.currentUbiquityScope = currentUbiquityScope
+    }
+
+    func resolve() async -> ResolvedAccountScope {
+        loadFromDiskIfNeeded()
+        let legacy = currentUbiquityScope().trimmingCharacters(in: .whitespacesAndNewlines)
+        let ckScope = (await fetchCloudKitScope()).trimmingCharacters(in: .whitespacesAndNewlines)
+        if !ckScope.isEmpty {
+            if cachedUbiquityScope != legacy || cachedCloudKitScope != ckScope {
+                cachedUbiquityScope = legacy
+                cachedCloudKitScope = ckScope
+                persistToDisk()
+            }
+            return ResolvedAccountScope(accountScope: ckScope, legacyAccountScope: legacy)
+        }
+        return cachedForUbiquityLocked(legacy)
+    }
+
+    func cachedForCurrentUbiquity() -> ResolvedAccountScope {
+        loadFromDiskIfNeeded()
+        let legacy = currentUbiquityScope().trimmingCharacters(in: .whitespacesAndNewlines)
+        return cachedForUbiquityLocked(legacy)
+    }
+
+    func clear() {
+        loadFromDiskIfNeeded()
+        let hadValues = !cachedUbiquityScope.isEmpty || !cachedCloudKitScope.isEmpty
+        cachedUbiquityScope = ""
+        cachedCloudKitScope = ""
+        if hadValues, let cacheURL {
+            try? FileManager.default.removeItem(at: cacheURL)
+        }
+    }
+
+    private func cachedForUbiquityLocked(_ legacy: String) -> ResolvedAccountScope {
+        if !legacy.isEmpty && legacy == cachedUbiquityScope && !cachedCloudKitScope.isEmpty {
+            return ResolvedAccountScope(accountScope: cachedCloudKitScope, legacyAccountScope: legacy)
+        }
+        return ResolvedAccountScope(accountScope: "", legacyAccountScope: legacy)
+    }
+
+    private func loadFromDiskIfNeeded() {
+        guard !loadedFromDisk else { return }
+        loadedFromDisk = true
+        guard let cacheURL,
+              let raw = try? Data(contentsOf: cacheURL),
+              let snap = try? PropertyListDecoder().decode(AccountScopeDiskCache.self, from: raw) else {
+            return
+        }
+        cachedUbiquityScope = snap.ubiquityScope.trimmingCharacters(in: .whitespacesAndNewlines)
+        cachedCloudKitScope = snap.cloudKitScope.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func persistToDisk() {
+        guard let cacheURL else { return }
+        let snap = AccountScopeDiskCache(
+            ubiquityScope: cachedUbiquityScope,
+            cloudKitScope: cachedCloudKitScope
+        )
+        let encoder = PropertyListEncoder()
+        encoder.outputFormat = .binary
+        guard let encoded = try? encoder.encode(snap) else { return }
+        let fm = FileManager.default
+        let dir = cacheURL.deletingLastPathComponent()
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let tmpURL = cacheURL.appendingPathExtension("tmp-\(UUID().uuidString)")
+        do {
+            try encoded.write(to: tmpURL, options: .atomic)
+            try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: tmpURL.path)
+            if fm.fileExists(atPath: cacheURL.path) {
+                _ = try fm.replaceItemAt(cacheURL, withItemAt: tmpURL)
+            } else {
+                try fm.moveItem(at: tmpURL, to: cacheURL)
+            }
+        } catch {
+            try? fm.removeItem(at: tmpURL)
+        }
+    }
+}
+
+private func resolveAccountScope() async -> ResolvedAccountScope {
+    await AccountScopeCache.shared.resolve()
 }
 
 private extension Data {

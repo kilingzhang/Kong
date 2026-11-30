@@ -195,3 +195,35 @@ func TestNormalizeCloudEndpoints(t *testing.T) {
 		t.Fatalf("unexpected normalized endpoints: %v", out)
 	}
 }
+
+func TestFetchPeerHostsMigratesLegacyAccountScopeWithoutWipingStore(t *testing.T) {
+	store := gateway.NewBootstrapGatewayStore(filepath.Join(t.TempDir(), "bootstrap.json"), nil)
+	if err := store.Put(gateway.BootstrapGateway{
+		ID:        "icloud:hostid:peer-1",
+		HostID:    "hostid:peer-1",
+		Label:     "Work Mac",
+		Endpoints: []string{"https://10.0.0.5:8421"},
+		Source:    "icloud",
+		Token:     "tok-123",
+	}); err != nil {
+		t.Fatalf("seed bootstrap store: %v", err)
+	}
+
+	ctrl := NewController(&fakeCloudHost{store: store})
+	ctrl.accountScope = "legacy-ubiq-1"
+	ctrl.Backend = &fakePeerBackend{
+		status: applecloud.AccountStatus{
+			State:              "available",
+			AccountScope:       "ck-acct-1",
+			LegacyAccountScope: "legacy-ubiq-1",
+		},
+	}
+
+	_ = ctrl.FetchPeerHosts(context.Background())
+	if list := store.List(); len(list) != 1 || list[0].ID != "icloud:hostid:peer-1" {
+		t.Fatalf("expected legacy-to-cloudkit scope upgrade to preserve iCloud bootstrap store, got %+v", list)
+	}
+	if ctrl.accountScope != "ck-acct-1" {
+		t.Fatalf("expected accountScope upgraded to ck-acct-1, got %q", ctrl.accountScope)
+	}
+}
