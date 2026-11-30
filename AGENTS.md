@@ -35,13 +35,21 @@ Do not run the full suite on every change or repeat it for reassurance.
 
 ## Publishing a Release
 
-Publish macOS and iOS together for each Kong release. Use
-`./script/publish-release.sh --publish` for stable or
-`./script/publish-release.sh --publish --beta` for a test release. The script
-publishes the macOS GitHub draft after verifying that the matching iOS build
-is available to the configured internal TestFlight group. Use `--resume-ios`
-with the same version and build number to finish an interrupted release when
-the iOS build is already uploaded and the macOS draft is complete.
+Publish macOS and iOS together for each Kong release. Releases default to the
+beta channel: use `./script/publish-release.sh --publish --beta` with a
+prerelease version such as `0.2.44-beta.1`. The script publishes the macOS
+GitHub prerelease after verifying that the matching iOS build is available to
+the configured internal TestFlight group.
+
+Publish a stable release only when the user explicitly asks to promote a named
+beta. Promotion must reuse that beta's commit, change only the version and iOS
+build number metadata, rebuild, and re-verify. Never publish stable on your own
+initiative; an official version always comes from a promoted beta. If new code
+is needed, publish another beta first.
+
+Use `--resume-ios` with the same version and build number to finish an
+interrupted release when the iOS build is already uploaded and the macOS draft
+is complete.
 
 ## Daily macOS Installation
 

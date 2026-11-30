@@ -69,9 +69,14 @@ distribution profile, and authenticated `gh` and `asc` CLIs.
 export KONG_SIGN_IDENTITY='Developer ID Application: Your Name (TEAMID)'
 export MYGO_UPDATER_PRIVATE_KEY_FILE="$HOME/Library/Application Support/mygo/update-keys/mygo-update.key"
 
-./script/publish-release.sh --publish        # stable macOS + iOS TestFlight
-./script/publish-release.sh --publish --beta # macOS prerelease + iOS TestFlight
+./script/publish-release.sh --publish --beta # beta macOS prerelease + iOS TestFlight
+./script/publish-release.sh --publish        # stable, only to promote a named beta
 ```
+
+Release policy: publish beta builds by default. Publish a stable release only
+when explicitly promoting a named beta; promotion reuses that beta's commit,
+changes only version and iOS build number metadata, rebuilds, and re-verifies.
+An official version always comes from a promoted beta.
 
 Set the release version in `mygo.json` and `internal/kongd` before running.
 For a Beta such as `0.2.10-beta.1`, keep the iOS
